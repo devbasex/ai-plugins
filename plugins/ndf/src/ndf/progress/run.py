@@ -70,7 +70,7 @@ from ndf.progress.folding import (
     step_progress,
 )
 from ndf.progress.records import Records, SyncFailure, github_records, sync_records
-from ndf.progress.run_failed import APPROVAL_STALE, failed_gaps, failed_routes, stale_routes
+from ndf.progress.run_failed import APPROVAL_STALE, failed_gaps, failed_routes, published_of, stale_routes, with_held
 from ndf.progress.run_approval import approved_seen, consume_answer, prior_approval, standing_approval
 from ndf.progress.run_view import (
     ACTOR,
@@ -283,7 +283,7 @@ def _failed_report(v: View, m: Move, st: Optional[store.Store] = None) -> dict[s
         routes, nxt = stale_routes(v.machine_id, m.stage.name)
         summary = f"{summary}。routes の retry で工程を流し直す記録を書き、next で承認ゲートから質問し直す"
         return result.stopped(TOOL, kind, detail, summary=summary, metrics=_metrics(v, m), routes=routes, next=nxt)
-    rec = recover.recovery_metrics(v, m.stage, m.event, gaps, st) if st is not None and m.event is not None and gaps else None
+    rec = recover.recovery_metrics(v, m.stage, m.event, gaps, st) if st is not None and m.event is not None else None
     metrics = {**_metrics(v, m), **({"recovery": rec} if rec is not None else {})}
     return result.stopped(TOOL, kind, detail, summary=summary, metrics=metrics, routes=failed_routes(v.machine_id, m.stage.name), **extra)
 
@@ -497,8 +497,7 @@ def _start_once(d: Drive, v: View, s: stages.StageDef) -> Optional[dict[str, Any
 def _prepare(d: Drive, v: View, s: stages.StageDef, prog: StepProgress, inputs: dict[str, Any]) -> Optional[dict[str, Any]]:
     """試行の始まりに、前の試行の値（`values.json` と課題のコピー）を工程のすべてのステップの保存先から消し（消せなければ
     precondition）、次に流すステップがプランならその差し込みを組んで確かめる（#3908 の決定 2・4）。組めなければ `invoke.plan_failure` の結果、組めれば None。
-    次に流すステップは、出力の失敗で初めから流し直す（`redo`）なら最初のステップ、ほかは終わっていない最初のステップである。
-    2 つ目以降のプランのステップは前のステップが作った値を差し込みに使うので、ここでは組まず、流すときに `plan_path` が組む。
+    次に流すステップは、出力の失敗で初めから流し直す（`redo`）なら最初、ほかは終わっていない最初のステップ。2 つ目以降のプランのステップは前のステップの値を差し込みに使うので、ここでは組まず、流すときに `plan_path` が組む。
     """
     try:
         issue_values.clear_values(step_dir(d.st, v, s, st) for st in s.steps)
@@ -513,6 +512,7 @@ def _prepare(d: Drive, v: View, s: stages.StageDef, prog: StepProgress, inputs: 
         approved=approved_seen(answers, d.st.root),
         released=_released_reader(answers),
         sprint=units_guard.sprint_plan(v, s, d.st.root),
+        published=published_of(v.row_events(s.name)),
         generation=prog.generation,
         resets=prog.resets[step.id] if step.id in prog.resets else 0,
     )
@@ -763,7 +763,7 @@ def _step_draft(v: View, s: stages.StageDef, step: stages.StepDef, prog: StepPro
         why = f"ステップ {step.id} が {APPROVAL_STALE} で止まったので、レビューから流し直す"
         back = design_record.stale_step_drafts(v, s, step.id, causes.kind_of(cause), why)
         gaps = res.report.get("gaps") if causes.kind_of(cause) == "incomplete" else None
-        return [*back, _failed_with(s, step.id, v.rev, cause, failed_gaps(cause, step.id, gaps))]
+        return [*back, with_held(_failed_with(s, step.id, v.rev, cause, failed_gaps(cause, step.id, gaps)), res.report)]
     errs = definition.validate_io(step.output_ref, res.report) if step.output_ref and res.status == result.OK else []
     if errs:
         return [_failed(s, step.id, v.rev, "bad_report", _step_gap_detail(step, res.report, errs))]
@@ -845,7 +845,7 @@ def _run_step(d: Drive, v: View, s: stages.StageDef, step: stages.StepDef) -> li
     resets = prog.resets[step.id] if step.id in prog.resets else 0
     run = replace(run, notes=prog.notes, retries=prog.retries, approved=approved, generation=prog.generation, resets=resets)
     run = judging_run(s, step, prog, run)
-    run = replace(run, sprint=units_guard.sprint_plan(v, s, d.st.root))
+    run = replace(run, sprint=units_guard.sprint_plan(v, s, d.st.root), published=published_of(v.row_events(s.name)))
     if run.kind == invoke.SCRIPT:
         run = replace(run, env_extra={"NDF_MACHINE_ID": v.machine_id})
     if invoke.kind_of(step) == invoke.PLAN:

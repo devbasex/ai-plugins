@@ -23,6 +23,7 @@ from typing import Any, NamedTuple, Optional
 from ndf import cli, contracts
 from ndf.adapters import claude
 from ndf.contracts import internal, result, worker_paths
+from ndf.contracts.causes import HELD_COMMITS
 from ndf.contracts.worker_kinds import PRODUCT_VERSION
 from ndf.contracts.exit_codes import GATE, OK, STOPPED
 from ndf.core import change_request
@@ -205,8 +206,20 @@ def outcome_of(
     if status == GATE:
         routes = given if isinstance(given := report.get("routes"), dict) and given else {"retry": None, "cancel": None}
         return result.result(TOOL, GATE, f"作業 {kind} の worker が判断を求めた: {said}", items, metrics, routes=routes, outputs=outputs)
+    held = _held_of(report) if status == STOPPED else None
+    if held is not None:
+        detail = f"作業 {kind} の worker がマージを止めた: {said}"
+        return result.stopped(TOOL, HELD_COMMITS, detail, items=items, metrics=metrics, outputs={"held": held})
     gaps = gaps or [{"kind": "work", "name": kind, "reason": said}]
     return result.stopped(TOOL, "incomplete", f"作業 {kind} の worker が作業を残した: {said}", items=items, metrics=metrics, gaps=gaps)
+
+
+def _held_of(report: Mapping[str, Any]) -> Optional[dict[str, Any]]:
+    """原因が `held_commits` で、`outputs.held` の形が合う結果ファイルの停止の値（形が違えばほかの停止と同じく incomplete にする）。"""
+    cause, held = report.get("cause"), result.outputs_of(report).get("held")
+    if not isinstance(cause, dict) or cause.get("kind") != HELD_COMMITS or held is None:
+        return None
+    return None if contracts.schema_errors({"held": held}, OUTPUTS_SCHEMA) else held
 
 
 class Uncleared(Exception):

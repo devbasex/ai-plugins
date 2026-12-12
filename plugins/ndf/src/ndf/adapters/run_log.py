@@ -94,6 +94,11 @@ class RunLogError(Exception):
     """記録を開けない（保存先に書けない・知らない出力先・既に開いている・保存先の名前や識別子が使えない）。"""
 
 
+def relay_name() -> Optional[str]:
+    """このプロセスを起動した中継のラッパーの名前（並列開発のレーンかを決める）。中継の外は None。"""
+    return os.environ.get("NDF_RELAY_NAME")
+
+
 def _safe_name(name: str, what: str) -> str:
     """パスの 1 要素として使える名前を返す。使えなければ、作る・書く・消すの前に `RunLogError`。"""
     if name in ("", ".", "..") or UNSAFE_LOCATION.search(name):

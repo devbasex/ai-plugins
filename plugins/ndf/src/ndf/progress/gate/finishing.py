@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import functools
 import os
 import time
 from collections.abc import Callable, Iterable, Mapping
@@ -15,6 +16,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
+from ndf.adapters import run_log
 from ndf.adapters.git import Git, GitError
 from ndf.adapters.github import GitHub, GitHubError
 from ndf.contracts import result
@@ -28,7 +30,9 @@ from ndf.progress import (
     delivery_decide,
     design_record,
     invoke,
+    lane,
     model,
+    plan,
     recover,
     redo,
     reopening,
@@ -38,7 +42,7 @@ from ndf.progress import (
     stages,
     store,
 )
-from ndf.progress.gate import delivery_check, requests
+from ndf.progress.gate import delivery_check, records, requests
 from ndf.progress.gate.answering import github_observe, reopened_items, shared_hub
 from ndf.progress.gate.asking import (
     busy_result,
@@ -68,6 +72,7 @@ from ndf.progress.run_view import (
     work_root,
 )
 from ndf.progress.records import github_records, sync_records
+from ndf.progress.recover import held
 
 # 手で終える操作が MVV 判定のステップを打つ口。テストは差し替える
 judge_invoker: run.Invoker = invoke.invoke
@@ -669,10 +674,24 @@ def _cmd_request_status(a: argparse.Namespace, _cwd: Path, st: store.Store) -> d
     return request_status(st, a.machine_id, a.request_id)
 
 
+def _lane_view(st: store.Store, machine_id: str) -> Optional[Any]:
+    """並列開発のレーン（`NDF_RELAY_NAME` が計画のレーンのラッパー）で動いていれば、その計画。レーンの外は None。"""
+    wrapper = run_log.relay_name()
+    if not wrapper:
+        return None
+    with store.transaction(st) as conn:
+        found = lane.sprint_row(conn, machine_id)
+        if found is None:
+            return None
+        view, _ = lane.read_plan(conn, found[0])
+    return view if plan.lane_of_wrapper(view, wrapper) is not None else None
+
+
 def _cmd_recover(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any]:
     """延長枠切れで止まった工程への続け方の回答（#5120）。工程を動かす操作は、手で打つ `retry`・`cancel` と同じ関数で行う。"""
     moves = {run_failed.EXTEND: _cmd_retry, run_failed.REOPEN: _cmd_retry, run_failed.CANCEL: command.COMMANDS["cancel"]}
-    return recover.run_recover(st, a, cwd, moves)
+    sources = held.Sources(records.mvv_record_path("reading-checks"), functools.partial(_lane_view, st), plan.QUESTION_KIND)
+    return recover.run_recover(st, a, cwd, moves, sources)
 
 
 COMMANDS: dict[str, command.Command] = {

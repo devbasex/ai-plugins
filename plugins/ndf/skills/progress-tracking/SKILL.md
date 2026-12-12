@@ -70,6 +70,7 @@ ndf progress show <ステートマシンの ID>
 | 工程を飛ばす・飛ばしを戻す | `ndf progress disable <ID> <工程> --reason "<理由>"`・`ndf progress enable <ID> <工程> --reason "<理由>"` |
 | 失敗した工程をやり直す | `ndf progress retry <ID> <工程> --reason "<理由>"` |
 | 延長ラウンドを使い切って止まった工程の続け方を、利用者の回答に合わせて実行する | `ndf progress recover <ID> <工程> --stop <停止> --choice <extend\|reopen\|cancel> ...`。コマンドは結果の `metrics.recovery` が返す。打つ場面と質問の仕方は下の「[延長ラウンドを使い切って止まった工程の続け方](#延長ラウンドを使い切って止まった工程の続け方)」 |
+| 工程「ドキュメントレビュー」が作業 `fix-push` の失敗（スプリントブランチにだけあるコミット。原因 `held_commits`）で止まった工程を続ける | [references/design-push-held-commits.md](references/design-push-held-commits.md) |
 | 終了した工程・手で終えて承認を待つ工程をやり直す | `ndf progress retry <ID> <工程> --reason "<理由>" --later reopen`（`--later keep` は後ろの工程を残す。下の「[工程を開き直す](#工程を開き直す)」） |
 | プランの外で済ませた工程を終える（supervisor で回したフェーズの工程を含む） | `ndf progress finish <ID> <工程> --output <工程の出力の JSON> --reason "<理由>"`。出力の `outputs` に要る文脈のキーは `show` の各行の `outputs`、型は [context.schema.json](../../contracts/workflow/context.schema.json)。要求と受け入れ条件の工程の `requirements_docs` だけは要求仕様書のパスの文字列の並びで書き、SHA-256 は書かない（形は [stage-io.schema.json](../../contracts/workflow/stage-io.schema.json) の `requirements-given`）。承認ゲートを持つ工程（設計・デプロイ）は下の「[承認ゲートを持つ工程を手で終える](#承認ゲートを持つ工程を手で終える)」 |
 | 回答を待っていない承認ゲートの工程の質問を作る | `ndf progress question <ID> <工程> [--pr <番号>]`。結果（`gate`）が承認資料と回答ごとの `ndf answer` を返す。打つ場面と回答の記録は `development-workflow` の `references/approval-answer.md` |

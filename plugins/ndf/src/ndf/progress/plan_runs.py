@@ -74,6 +74,8 @@ class StageRun:
     gated: bool = False
     # 記録済みの値（まとめたリリースでオーガナイザーが記録した値）を読む関数。リリースの識別子を使うプランだけが呼ぶ（#4513）
     released: Callable[[], Optional[Recorded]] = field(default=_no_released, compare=False)
+    # 利用者が公開を承認したコミット（`run_failed.published_of`）。push のステップと fix-push が、取り消されたものを送らない（#4987）
+    published: tuple[str, ...] = ()
     # 以下は工程を単位ごとに流すための欄（#4369）。既定のままの呼び出しは、欄が無いときと同じに動く
     # 工程の定義の `per_unit`
     per_unit: bool = False
@@ -247,6 +249,11 @@ def pool_values(run: StageRun, values: Mapping[str, route.Value], *, by_default:
     if not by_default or not pool or not isinstance(review, list):
         return {}
     return {"review": [*review, *pool]}
+
+
+def published_values(t: route.Template, run: StageRun) -> dict[str, route.Value]:
+    """差し込み `published_commits`（承認して公開したコミットがある工程だけ。#4987）。"""
+    return {"published_commits": list(run.published)} if "published_commits" in t.params and run.published else {}
 
 
 # --- 作業の結果 ----------------------------------------------------------------------------

@@ -3,6 +3,7 @@
 - `failed_routes`・`stale_routes`: 失敗した行で conductor が選ぶ手。`approval_stale` で止まった行は流し直しと承認ゲートの質問し直しの経路を持つ
 - `failed_gaps`: `incomplete` の失敗の事象へ載せ、結果へ返す欠けの一覧（#4857）
 - `recovery_target`・`recovery_of`: 延長枠切れで止まった工程の続け方の選択肢（`metrics.recovery`。#5120）
+- `held_questions`・`held_recovery`: スプリントブランチにだけあるコミットで止まった工程の質問の仕方（#4987）
 """
 
 from __future__ import annotations
@@ -10,12 +11,14 @@ from __future__ import annotations
 import shlex
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Optional
 
 from ndf.contracts import causes, result, review_gaps
+from ndf.contracts.causes import HELD_COMMITS as HELD_COMMITS
 from ndf.core import route
+from ndf.core.canonical_digest import single_choice
 from ndf.core.ruleset_permission import CHAT
 from ndf.core.plan import runner as plan_runner
 from ndf.progress import carry
@@ -100,11 +103,36 @@ RECOVERY_TEMPLATES = frozenset(route.REVIEW_SOURCES)
 REVIEW_STEP, REVIEW_FIXED_STEP = "review", "review-fixed"
 # 重要度の無い指摘を数える欄
 UNRATED = "unrated"
-# 選択肢（`ndf progress recover --choice`）
+# 延長枠切れの選択肢（`ndf progress recover --choice`。held_commits の停止の選択肢は `HELD_CHOICES`）
 EXTEND, REOPEN, CANCEL = "extend", "reopen", "cancel"
 CHOICES = (EXTEND, REOPEN, CANCEL)
 # 回答を受けた経路（会話・並列開発のレーンの質問のリクエスト）。会話の値は承認の経路の `CHAT` と同じ
 VIAS = (CHAT, "lane")
+# スプリントブランチにだけあるコミットで止まった停止（原因の名前と選択肢。#4987）
+INCLUDE, KEEP_PRIVATE, EXCLUDE, HOLD = "include", "keep_private", "exclude", "hold"
+HELD_CHOICES = (INCLUDE, KEEP_PRIVATE, EXCLUDE, HOLD)
+# 操作を伴う選択肢と、`--reask` の値 → その回の最初の質問の番号
+HELD_OPERATIONS = (INCLUDE, EXCLUDE)
+REASK_QUESTION = {INCLUDE: 1, EXCLUDE: 2}
+# 質問の番号 → （区分, 見出し, （選択肢, 名前, 説明）の並び）
+_HELD_ASK = {
+    1: (
+        "ndf-ask:redline:P4",
+        "公開の承認",
+        (
+            (INCLUDE, "載せてよい", "対象のコミットを含むマージのコミットを、スプリントブランチと設計 PR のブランチへ送ります"),
+            (KEEP_PRIVATE, "載せない", "何も送りません。続けて、リモートのスプリントブランチから外してよいかを質問します"),
+        ),
+    ),
+    2: (
+        "ndf-ask:redline:C4",
+        "履歴の書き換え",
+        (
+            (EXCLUDE, "書き換えてよい", "対象のコミットを退避先へ残し、リモートのスプリントブランチを戻し先へ強制の push で戻します"),
+            (HOLD, "書き換えない", "何もせず、この工程は止まったままにします"),
+        ),
+    ),
+}
 # 回答で埋める値（選択肢のコマンドの `ask`）
 _ANSWER_ASK = ("answer", "by", "via", "answer-id")
 # 元の clone のレビューの設定（表 ndf-files の行 review）を指す語
@@ -144,12 +172,12 @@ class Stop:
     earlier: Mapping[str, Sequence[str]]
 
 
-def recovery_target(template: str, gaps: Sequence[Mapping[str, Any]]) -> bool:
+def recovery_target(template: str, gaps: Sequence[Mapping[str, Any]], cause: Optional[str] = None) -> bool:
     """続け方を問う停止か。設計 PR のドキュメントレビュー（`design-pr-review`）の延長枠切れ（`no_extension_round`）だけが当たる。
 
     実装 PR（`impl`）の `resolved` の欠けは延長枠切れと未解決の指摘の残りを区別できず、ほかのテンプレートは打ち直しの経路を
-    確かめていないので当たらない（設計書の「対象にする停止」）。"""
-    return template in RECOVERY_TEMPLATES and any(g.get("kind") == review_gaps.GAP_NO_EXTENSION for g in gaps)
+    確かめていないので当たらない（設計書の「対象にする停止」）。`cause` が `held_commits` の停止も対象にする（#4987）。"""
+    return template in RECOVERY_TEMPLATES and (cause == HELD_COMMITS or any(g.get("kind") == review_gaps.GAP_NO_EXTENSION for g in gaps))
 
 
 def passes_review(restart: Restart, steps: Sequence[str]) -> bool:
@@ -275,3 +303,139 @@ def pending_command(machine_id: str, stage: str, answered: Mapping[str, Any]) ->
     shown = {**shown, "via": answered["via"], "answer-id": answered.get("answer_id")}
     rest = [f"--{key}={value}" for key, value in shown.items() if value is not None and value != ""]
     return _recover_cmd(machine_id, stage, int(answered["stop"]), str(answered["choice"]), *rest, ask=())
+
+
+# --- スプリントブランチにだけあるコミットで止まった工程の質問の仕方（#4987） --------------------------------------------
+
+
+@dataclass(frozen=True)
+class HeldState:
+    """1 つの停止の、回（`round`。`--reask` のたびに 1 つ上がる）と記録。どれも事象の payload で、無ければ None。"""
+
+    round: int
+    first: int
+    answer: Optional[str]
+    operation: Optional[Mapping[str, Any]]
+    applying: Optional[Mapping[str, Any]]
+    pushed: Optional[Mapping[str, Any]]
+    applied: Optional[Mapping[str, Any]]
+
+
+def held_state(rows: Sequence[tuple[str, Mapping[str, Any]]], stop: int) -> HeldState:
+    """事象の（種類, payload）の並びから、停止 `stop` の状態を組む。最新の回の回答だけを `answer` にする。"""
+    mine: dict[str, list[Mapping[str, Any]]] = {}
+    for kind, p in rows:
+        if p.get("stop") == stop:
+            mine.setdefault(kind.removeprefix("recovery_"), []).append(p)
+    answered = mine["answered"] if "answered" in mine else []
+    reasked = mine.get("reasked")
+    rnd, first = (int(reasked[-1]["round"]), int(reasked[-1]["first"])) if reasked else (0, 1)
+    latest = [a for a in answered if a.get("round") == rnd]
+    operation = next((a for a in answered if a.get("choice") in HELD_OPERATIONS), None)
+    firsts = {key: mine[key][0] if key in mine else None for key in ("applying", "pushed", "applied")}
+    return HeldState(rnd, first, str(latest[-1]["choice"]) if latest else None, operation, **firsts)
+
+
+def held_question_number(first: int, answered: Optional[str]) -> Optional[int]:
+    """今回答を待つ質問の番号（回の最初の質問 `first` と、その回の最後の回答 `answered` から）。待つ質問が無ければ None。"""
+    if answered is None:
+        return first
+    return 2 if answered == KEEP_PRIVATE else None
+
+
+def _held_text(held: Mapping[str, Any], number: int) -> str:
+    own, local = held["commits"], [c for c in held["published"] if c not in held["commits"]]
+    if number == 1:
+        return "\n".join(
+            [
+                "このコミットを公開の設計 PR に載せてよいですか。",
+                f"公開先: {held['pr']}",
+                f"push 先: {held['url']}",
+                f"公開されるコミット（スプリントブランチにだけあるもの）: {' '.join(own)}",
+                f"公開されるコミット（手元だけのもの）: {' '.join(local) if local else 'なし'}",
+                f"中身を確かめるコマンド: git show {' '.join(held['published'])}",
+            ]
+        )
+    return "\n".join(
+        [
+            "リモートのスプリントブランチの履歴を書き換え、対象のコミットを退避先へ移してよいですか。",
+            f"push 先: {held['url']}",
+            f"対象の git ref: {held['branch_ref']}",
+            f"退避先: {held['backup_ref']}",
+            f"更新前の SHA: {held['before']}",
+            f"戻し先（更新後の SHA）: {held['after']}",
+            f"対象のコミット: {' '.join(own)}",
+        ]
+    )
+
+
+def held_questions(held: Mapping[str, Any], stop: int, round: int, first: int, answered: Optional[str]) -> Optional[list[dict[str, Any]]]:
+    """今回答を待つ質問の `questions`。待つ質問が無ければ None。
+
+    `held` は停止の値に公開先（`pr`）と退避先（`backup_ref`）を足したもの。出し直した回の質問は回の番号を含むので、
+    前の回の同じ質問と `question_key` が違う。回答の確かめ（`ndf progress recover`）も同じ関数で組み直すので、本文はここだけが持つ。"""
+    number = held_question_number(first, answered)
+    if number is None:
+        return None
+    _, header, options = _HELD_ASK[number]
+    again = f"\n（停止 {stop} の出し直し 第 {round} 回）" if round else f"\n（停止 {stop}）"
+    shown = [{"label": label, "description": text} for _, label, text in options]
+    return [single_choice(_held_text(held, number) + again, header, shown)]
+
+
+def held_accepts(first: int, answered: Optional[str]) -> dict[str, str]:
+    """今回答を待つ質問で受け付ける選択肢 → その名前。"""
+    number = held_question_number(first, answered)
+    return {} if number is None else {choice: label for choice, label, _ in _HELD_ASK[number][2]}
+
+
+def held_recovery(machine_id: str, stage: str, stop: int, held: Mapping[str, Any], state: HeldState) -> dict[str, Any]:
+    """held_commits の停止の `metrics.recovery`。操作が承認済みなら質問は無く、続きを打つコマンドだけを載せる。"""
+    out: dict[str, Any] = {
+        "stop": stop,
+        "pr": held["pr"],
+        "backup_ref": held["backup_ref"],
+        "held": {k: v for k, v in held.items() if k not in ("pr", "backup_ref")},
+        "questions": [],
+        "choices": [],
+        "ask_source": "",
+    }
+    if state.operation is not None:
+        return {**out, "pending": pending_command(machine_id, stage, state.operation)}
+    questions = held_questions(held, stop, state.round, state.first, state.answer)
+    if questions is None:
+        return out
+    number = held_question_number(state.first, state.answer)
+    assert number is not None
+    choices = [
+        {"choice": choice, "label": label, "command": _recover_cmd(machine_id, stage, stop, choice, ask=_ANSWER_ASK)}
+        for choice, label in held_accepts(state.first, state.answer).items()
+    ]
+    return {**out, "questions": questions, "choices": choices, "ask_source": _HELD_ASK[number][0]}
+
+
+def published_of(events: Sequence[Any]) -> tuple[str, ...]:
+    """工程の事象の並びから、利用者が公開を承認したコミットの SHA（すべての停止の和。#4987）。
+
+    push のステップと fix-push は、この中で設計 PR に無いコミット（公開を取り消されたもの）を送らない。"""
+    found: dict[str, None] = {}
+    for ev in events:
+        payload = ev.draft.payload
+        if ev.draft.kind == "recovery_answered" and payload and payload.get("choice") == INCLUDE:
+            found.update(dict.fromkeys(payload["published"] if "published" in payload else []))
+    return tuple(found)
+
+
+def with_held(draft: Any, report: Mapping[str, Any]) -> Any:
+    """失敗の事象の下書き `draft` に、止まった結果の `outputs.held` を構造化したまま足す（`held_commits` の停止だけ）。"""
+    outputs, payload = report.get("outputs"), draft.payload
+    held = outputs.get("held") if isinstance(outputs, dict) else None
+    if held is None or causes.kind_of(payload["cause"]) != HELD_COMMITS:
+        return draft
+    return replace(draft, payload={**payload, "outputs": {"held": held}})
+
+
+def held_of(payload: Mapping[str, Any]) -> Optional[Mapping[str, Any]]:
+    """失敗の事象の payload が持つ、`held_commits` の停止の値。ほかの停止は None。"""
+    outputs = payload.get("outputs")
+    return outputs.get("held") if isinstance(outputs, dict) else None

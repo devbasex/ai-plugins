@@ -273,7 +273,7 @@ def test_metrics_without_recovery_are_left_as_they_are():
 
 def _args(tid, stop, choice, **kw) -> Namespace:
     base = {"machine_id": tid, "stage": STAGE, "stop": stop, "choice": choice, "value": None, "to": None}
-    return Namespace(**{**base, "answer": "回答", "by": "user", "via": "chat", "answer_id": None, **kw})
+    return Namespace(**{**base, "answer": "回答", "by": "user", "via": "chat", "answer_id": None, "reask": None, **kw})
 
 
 class Moves:

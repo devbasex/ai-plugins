@@ -72,7 +72,7 @@ graph TD
 | `contracts/review_gaps.py` | 欠けの種類と名前の語（`no_extension_round`・`extension_rounds>=`・`unreviewed_fix` など）と、問い合わせの区分 `ndf-ask:redline:C7`。cross-review と工程の層の両方が読む |
 | `progress/run_failed.py` | `recovery_target`（対象の停止か）・`recovery_of`（`metrics.recovery` を組む）・`Restart`・`recovery_reason`・`pending_command`・`_well_formed_gaps`（`severity` も写す） |
 | `progress/run.py` | `_failed_report` が `next` と `wait` の失敗の結果に `metrics.recovery` を載せる |
-| `progress/recover.py` | `ndf progress recover` の本体（`run_recover`）、設定の状態の判定（`settings_state`）、設定の書き換え（`write_extension_rounds`）、選択肢の材料の収集（`recovery_metrics`） |
+| `progress/recover/__init__.py` | `ndf progress recover` の本体（`run_recover`）、設定の状態の判定（`settings_state`）、設定の書き換え（`write_extension_rounds`）、選択肢の材料の収集（`recovery_metrics`） |
 | `progress/folding.py` | 事象 `recovery_answered`・`recovery_applying`・`recovery_applied` を停止ごとに読む（`recovery_records`） |
 | `contracts/result.py` | `carry_cwd` が `metrics.recovery` の `choices` と `pending` のコマンドにも `--cwd` を足す |
 | `experimental/ndf/cross_review_rounds.py`（リポジトリの根から） | 状態ファイルから設計側・実装側のラウンド数の分布を数え、規則の値を出す実験版 |

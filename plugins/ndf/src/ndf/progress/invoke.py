@@ -347,7 +347,7 @@ def template_values(
     values = merge_pending.ask(t, {**values, **issued}, pending)
     values, launched = route.launched(t, values, issues=issue_values.issue_numbers(run.inputs))
     values = {**values, **_fill_review(t, values, run, cwd, by_default="review" in launched)}
-    values = {**values, **plan_runs.pool_values(run, values, by_default="review" in launched)}
+    values = {**values, **plan_runs.pool_values(run, values, by_default="review" in launched), **plan_runs.published_values(t, run)}
     missing = _missing(names, values, {**FILL_SOURCES, **untrusted})
     if "merge_method" in missing:
         merge_pending.mark(pending)

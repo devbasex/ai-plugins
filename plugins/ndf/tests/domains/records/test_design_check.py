@@ -454,7 +454,9 @@ def test_probe_reuses_a_passed_check_only_for_the_same_inputs(tmp_path: Path, mo
         assert _probe(repo, out) == 0
         tree = subprocess.run(["git", "rev-parse", "HEAD^{tree}"], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
         identity = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
-        made = subprocess.run([*identity, "commit-tree", tree, "-p", branch, "-m", "next"], cwd=repo, capture_output=True, text=True, check=True)
+        made = subprocess.run(
+            [*identity, "commit-tree", tree, "-p", branch, "-m", "next"], cwd=repo, capture_output=True, text=True, check=True
+        )
         subprocess.run(["git", "update-ref", f"refs/heads/{branch}", made.stdout.strip()], cwd=repo, check=True)
         assert _probe(repo, out) == 1
         assert _cli(repo, monkeypatch, "--base", "main", "--remote", "origin", "--result", str(out)) == 0

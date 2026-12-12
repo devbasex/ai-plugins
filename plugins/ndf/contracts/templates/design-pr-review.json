@@ -2,7 +2,7 @@
   "template": "design-pr-review",
   "purpose": "design_pr_review",
   "summary": "設計 PR のレビュー: レビューの起動（--follow-base で PR の今のマージ先との差分を読み、レビューした対象を outputs.reviewed に返す。工程から組むプランは変更要求の指摘を保存先の findings.json で渡す。終わり切らなくても incomplete で進む）→ 設計の検査（起点は設計 PR の今のマージ先。番号の無い「人へ残す判断」の行。落ちれば同じ原因を数えて worker が直し、検査を通してから push して、push したバージョンをレビューし直してから検査へ戻る。直したバージョンのレビューが完了しなければ止まる）→ push。push が拒まれたら worker が直して、検査・push・再レビューを通してから終える",
-  "params": ["repo", "worktree", "branch", "pr_branch", "design_branch", "push_branches", "remote", "base", "design_pr", "review", "findings", "worker"],
+  "params": ["repo", "worktree", "branch", "pr_branch", "design_branch", "push_branches", "published_commits", "remote", "base", "design_pr", "review", "findings", "worker"],
   "plan": {
     "name": "design-pr-review-{{branch}}",
     "repo": "{{repo}}",

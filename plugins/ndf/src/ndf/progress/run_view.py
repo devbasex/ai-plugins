@@ -50,6 +50,8 @@ RETRY_EVENT = _event_kind("retry")
 RECOVERY_ANSWERED = _event_kind("recovery_answered")
 RECOVERY_APPLYING = _event_kind("recovery_applying")
 RECOVERY_APPLIED = _event_kind("recovery_applied")
+RECOVERY_REASKED = _event_kind("recovery_reasked")
+RECOVERY_PUSHED = _event_kind("recovery_pushed")
 # 工程の定義の写しの工程の順を置き換えた事象（このリリースの前に始めた状態機械の移行。#4409 の決定 6）
 DEFINITION_MIGRATED = _event_kind("definition_migrated")
 # デプロイの工程の回答待ちと回答の payload のキー: リリースしないで閉じる用途とその理由、起きたリリースの追認、
