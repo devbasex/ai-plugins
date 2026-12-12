@@ -14,6 +14,7 @@ from typing import Any, Optional
 from ndf import contracts
 from ndf.adapters.git import MERGE_HEAD, Git
 from ndf.core import json_pointer, places
+from ndf.domains.run.docs import docs
 from ndf.domains.run.flow import Action, Job
 from ndf.domains.run.outside import Behind, Failed
 from ndf.domains.worktree import deps
@@ -102,7 +103,8 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         raise Failed("AI が何も変えなかった")
     git.run("push", data["remote"], data["branch"])
     if "pr" not in data:
-        body = f"{data['summary']}\n\nCloses #{job.number}\n"
+        note = f"Docs: {data['docs']}\n\n" if data.get("docs_asked") else ""
+        body = f"{data['summary']}\n\n{note}Closes #{job.number}\n"
         job.save(pr=job.outside.create_pr(data["branch"], data["base"], data["title"], body))
         job.say(f"PR #{data['pr']} を出した")
 
@@ -139,4 +141,4 @@ def wrap_up(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         git.attempt("push", job.data["remote"], "--delete", branch)  # GitHub がマージの後に消していれば失敗する
 
 
-ACTIONS: dict[str, Action] = {f.__name__: f for f in (prepare, ai, check, pr, merge, wrap_up)}
+ACTIONS: dict[str, Action] = {f.__name__: f for f in (prepare, ai, check, docs, pr, merge, wrap_up)}
