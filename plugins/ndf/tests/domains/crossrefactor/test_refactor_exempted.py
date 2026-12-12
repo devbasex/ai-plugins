@@ -562,6 +562,41 @@ def test_the_final_gate_continues_from_the_round_that_could_not_check(world) -> 
     assert run.phases == [] and len(run.ci.waited) == 1
 
 
+def test_the_final_gate_starts_over_when_a_commit_was_added_after_the_stop(world) -> None:
+    run = Run(world)
+    failed = Watched("test_failed", ("pytest",))
+    acts = _acts(**{"final-fix": commit_at({"src/geo.py": NEW["src/geo.py"].replace("product", "size")}, "直す")})
+    run.at(GATE + 1, run.fail)
+    assert run(acts, ci=fake_ci(failed), max_fix=1).kind == "github"
+    commit_in(world.root() / "work", {"src/geo.py": NEW["src/geo.py"]}, "止まった後のコミット")
+    assert run(acts, ci=fake_ci(failed), max_fix=1).kind == "test_failed"
+    assert run.phases == ["final-fix"] and len(run.ci.waited) == 2
+
+
+def test_the_final_fixer_that_needs_the_user_stops_the_run_and_loses_its_commits(world) -> None:
+    def stopped(spec: agents.Launch, submit: Path) -> dict[str, Any]:
+        commit_in(spec.cwd, {"src/extra.py": "x = 1\n"}, "途中")
+        return {"needs_user": True}
+
+    run = Run(world)
+    got = run(_acts(**{"final-fix": stopped}), ci=fake_ci(Watched("test_failed", ("pytest",))), max_fix=1)
+    assert got.kind == "needs_human"
+    assert not (world.root() / "work" / "src" / "extra.py").exists()
+    assert f"records environments recheck --commit {OLD}" in dict(run.fake.prompts)["final-fix"]
+
+
+def test_the_output_left_by_a_killed_run_is_cleared_before_the_next_run(world) -> None:
+    run = Run(world)
+    run.at(IMPLEMENT, run.fail)
+    assert run().kind == "github"
+    left = world.root() / "raw" / "claude-implement-I-001.out"
+    left.parent.mkdir()
+    left.write_text(SECRET, encoding="utf-8")
+    run.at(1, run.fail)  # 定義を読めずに止まる実行でも、先に消す
+    assert run().kind == "github"
+    assert not left.parent.exists()
+
+
 def test_values_added_later_are_masked_and_removed_values_do_not_come_back(world, capsys, monkeypatch) -> None:
     run = Run(world)
     acts = _acts(
@@ -574,7 +609,9 @@ def test_values_added_later_are_masked_and_removed_values_do_not_come_back(world
     hub = FakeHub("clean", definitions=run.defs)
     monkeypatch.setattr(drive.Ports, "github", lambda self, work: hub)
     commands = ["state", "--pr", str(PR), "--work", str(world.main)]
+    run.defs.queries = 0
     assert cli.main(commands) == 0
+    assert run.defs.queries == 1
     out = capsys.readouterr().out
     shown = json.loads(out.splitlines()[-1])
     row = next(i for i in shown["items"] if i["kind"] == "item")
