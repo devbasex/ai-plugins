@@ -46,6 +46,8 @@ CARRY_DROPPED = "carry_dropped"
 CARRY_UNREAD = "carry_unread"
 # 回答の語（変更要求）
 REQUEST_CHANGES = answer_word("request_changes")
+# 設計承認ゲートの区分（承認した PR のマージまで確かめる承認ゲート）
+DESIGN_GATE = next(g for g in model.table()["gates"] if g == "design")
 # 工程の開始の事象の payload のキー。出力の失敗の後でも、終わったステップの記録を残して始めた
 KEEP_STEPS = "keep_steps"
 
@@ -338,10 +340,20 @@ def reading_args(v: View, s: stages.StageDef, gate: Optional[str]) -> list[str]:
 
 
 def reading_run(v: View, s: stages.StageDef, step: stages.StepDef, run: invoke.StageRun, work_dir: Path) -> invoke.StageRun:
-    """読み手役のステップの argv に、保存先・結果ファイルと工程の記録から作る引数（`reading_args`）を足す。"""
+    """読み手役のステップの argv に、保存先・結果ファイル・読む設計 PR と、工程の記録から作る引数（`reading_args`）を足す。"""
     out = ["--state-dir", str(work_dir), "--out", str(work_dir / stages.READING_OUT)]
-    args = {**run.args, "argv": [*run.args["argv"], *out, *reading_args(v, s, step.gate)]}
+    given = run.args["argv"]
+    args = {**run.args, "argv": [*given, *out, *_design_pr_flag(step.gate, given, run.inputs), *reading_args(v, s, step.gate)]}
     return replace(run, inputs=reading_inputs(v, s, step.gate, run.inputs), args=args)
+
+
+def _design_pr_flag(gate: Optional[str], argv: Iterable[str], inputs: Mapping[str, Any]) -> list[str]:
+    """設計の読み手役へ渡す、工程が持つ設計 PR の番号（`--pr`）。設計 PR の head は作業場所のブランチと違うので、ブランチからは
+    探させない（#4912）。起動の設定が `--pr` を持てば、その指定を使う。"""
+    number = inputs.get(stages.DESIGN_PR)
+    if gate != DESIGN_GATE or not isinstance(number, int) or any(a == "--pr" or a.startswith("--pr=") for a in argv):
+        return []
+    return ["--pr", str(number)]
 
 
 def reading_inputs(v: View, s: stages.StageDef, gate: Optional[str], inputs: Mapping[str, Any]) -> dict[str, Any]:

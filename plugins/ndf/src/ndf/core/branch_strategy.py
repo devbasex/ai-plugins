@@ -41,6 +41,8 @@ DEF = "BranchStrategy"
 PR_KINDS = ("sprint", "doc", "release")
 # 設計 PR の head のブランチ名の頭（`development-workflow` の決まり。回答を得るまでマージしない PR の見分け）
 DESIGN_PR_PREFIX = "design/"
+# 工程の入力と文脈で設計 PR の番号を持つキー
+DESIGN_PR_KEY = "design_pr"
 # リリースブランチの名前の書式の既定（設定 `release.branch` が無いとき。`{version}` を置き換える）。`domains/release` の名前の
 # 書式と、並列開発の耐久ワークフローが版上げの PR を見つける口（`progress/plan/release_ports.py`）が読む
 RELEASE_BRANCH_DEFAULT = "release/v{version}"

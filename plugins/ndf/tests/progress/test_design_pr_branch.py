@@ -6,15 +6,19 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from dataclasses import replace
 from pathlib import Path
 
+import git_sandbox
 import pytest
 import sprint_fixture
 
+from ndf.adapters.git import Git
 from ndf.core import branch_strategy, route
 from ndf.core.route import launch_scripts
-from ndf.progress import invoke, issue_values, recover
+from ndf.domains.docrebuild import gate
+from ndf.progress import definition, folding, invoke, issue_values, recover, run_view, stages
 
 BRANCH = "sprint/s1"
 DESIGN_BRANCH = f"design/{BRANCH}"
@@ -138,3 +142,187 @@ def test_braces_in_a_branch_name_are_not_read_as_a_placeholder(sprint_repo):
     names = ["feature/{{branch}}", "feature/{{topic}}"]
     plan = route.render(route.templates()["implementation-plan"], {**values, "push_branches": names})
     assert _pushed(next(s for s in plan["steps"] if s["id"] == "push")) == names
+
+
+# --- 承認の前の確認が読む PR と、直しを送る先（決定 6・7） ------------------------------------------------------
+
+DESIGN_PR = 12
+
+
+def _reading_argv(gate_name: str, inputs: dict, *given: str) -> list[str]:
+    """工程「ドキュメントレビュー」の読み手役のステップが打つ argv（保存先と結果ファイルの後ろに足した分）。"""
+    stage = definition.load_definition("standard").stage("ドキュメントレビュー")
+    step = replace(next(s for s in stage.steps if s.kind == stages.READING_KIND), gate=gate_name)
+    argv = ["ndf", "document-rebuild", "gate", "--gate", gate_name, *given]
+    view = run_view.View("m", 0, definition.load_definition("standard"), {"context": {}}, [])
+    call = invoke.StageRun(invoke.SCRIPT, "ndf", inputs, (), "none", step.id, {"argv": argv})
+    got = folding.reading_run(view, stage, step, call, Path("/w")).args["argv"]
+    assert got[: len(argv) + 4] == [*argv, "--state-dir", "/w", "--out", f"/w/{stages.READING_OUT}"]
+    return got[len(argv) + 4 :]
+
+
+@pytest.mark.parametrize(
+    ("gate_name", "inputs", "given", "added"),
+    [
+        ("design", {"design_pr": DESIGN_PR}, [], ["--pr", "12"]),
+        ("design", {"design_pr": DESIGN_PR}, ["--pr", "7"], []),
+        ("design", {"design_pr": DESIGN_PR}, ["--pr=7"], []),
+        ("design", {"design_pr": "12"}, [], []),
+        ("design", {}, [], []),
+        ("release", {"design_pr": DESIGN_PR}, [], []),
+    ],
+    ids=["設計", "指定あり", "= での指定あり", "整数でない", "design_pr が無い", "リリース"],
+)
+def test_the_design_reading_is_told_the_design_pr_of_the_stage(gate_name, inputs, given, added):
+    assert _reading_argv(gate_name, inputs, *given) == added
+
+
+class _Hub:
+    """スプリントブランチを head にする別の PR #99 と、設計 PR #12 が開いているリポジトリ。"""
+
+    repo = "o/r"
+
+    def __init__(self, tips: dict[str, str] | None = None) -> None:
+        self.tips = tips if tips is not None else {}
+
+    def repository(self, query: str, variables: dict | None = None) -> dict:
+        def node(number: int, head: str) -> dict:
+            return {
+                "number": number, "url": f"https://github.com/o/r/pull/{number}", "title": "題", "body": "", "headRefOid": self.tips.get(head, "a" * 40),
+                "headRefName": head, "baseRefName": "develop", "changedFiles": 1, "additions": 1, "deletions": 0,
+                "commits": {"totalCount": 1}, "comments": {"nodes": []},
+            }  # fmt: skip
+
+        found = node(DESIGN_PR, DESIGN_BRANCH) if f"number: {DESIGN_PR})" in query else {"nodes": [node(99, BRANCH)]}
+        if f'beside: ref(qualifiedName: "refs/heads/{BRANCH}")' not in query:
+            return {"found": found}
+        return {"found": found, "beside": {"target": {"oid": self.tips[BRANCH]}} if BRANCH in self.tips else None}
+
+
+def _gate_run(repo: Path, pr: int | None = DESIGN_PR, inputs: dict | None = None, g=None, tips: dict[str, str] | None = None) -> gate.Run:
+    """作業場所 `repo` で打った `ndf document-rebuild gate --gate design` の、PR を固定した後の文脈。"""
+    held = {"branch": BRANCH, "design_pr": DESIGN_PR} if inputs is None else inputs
+    args = gate.GateArgs("design", pr, None, None, False, repo / "state", repo, held)
+    g = Git(repo) if g is None else g
+    run = gate.Run(args, g, _Hub(tips), lambda number, cwd: {"status": "ok"}, repo="o/r", remote="origin")  # type: ignore[arg-type]
+    gate.fix_head(run)
+    return run
+
+
+@pytest.fixture
+def pushed_repo(tmp_path: Path, monkeypatch) -> Path:
+    """スプリントブランチと設計 PR のブランチをリモートへ送った後、手元に直しのコミットが 1 つある作業場所。"""
+    git_sandbox.isolate_git(tmp_path, monkeypatch)
+    repo = sprint_fixture.sprint_repo(tmp_path, PROJECT)
+    sprint_fixture.with_remote(repo)
+    git_sandbox.sh(repo, "add", "-A")
+    git_sandbox.sh(repo, "commit", "-q", "-m", "設計")
+    git_sandbox.sh(repo, "push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}", f"HEAD:refs/heads/{DESIGN_BRANCH}")
+    git_sandbox.sh(repo, "commit", "-q", "--allow-empty", "-m", "直し")
+    return repo
+
+
+def _tips(repo: Path) -> dict[str, str]:
+    """リモートのブランチ → コミット。"""
+    rows = git_sandbox.sh(repo, "ls-remote", "--heads", "origin").splitlines()
+    return {ref.removeprefix("refs/heads/"): sha for sha, ref in (row.split("\t") for row in rows)}
+
+
+def test_the_reading_sees_the_design_pr_even_if_the_sprint_branch_has_another_pr(pushed_repo):
+    assert _gate_run(pushed_repo).pr.number == DESIGN_PR
+    assert _gate_run(pushed_repo, pr=None).pr.number == 99
+
+
+def test_the_fix_of_the_reading_reaches_both_branches(pushed_repo):
+    run = _gate_run(pushed_repo)
+    assert gate._push_refs(run) == [DESIGN_BRANCH, BRANCH]
+    gate._push_head(run)
+    head = git_sandbox.sh(pushed_repo, "rev-parse", "HEAD", strip=True)
+    assert _tips(pushed_repo) == {BRANCH: head, DESIGN_BRANCH: head}
+    # 後に続く設計のプランの最後の push は、届いていると分かって打たない
+    values = {"repo": str(pushed_repo), "worktree": str(pushed_repo), "branch": BRANCH, "remote": "origin"}
+    plan = route.render(route.templates()["implementation-plan"], {**values, "push_branches": [BRANCH, DESIGN_BRANCH]})
+    probe = next(s for s in plan["steps"] if s["id"] == "push")["probe"]
+    assert subprocess.run(probe, cwd=pushed_repo, check=False).returncode == 0
+
+
+def test_a_rejected_fix_moves_neither_branch(pushed_repo):
+    """スプリントブランチだけが先へ進んでいても、設計 PR のブランチだけを進めない。"""
+    git_sandbox.sh(pushed_repo, "switch", "-q", "--detach", "HEAD~1")
+    git_sandbox.sh(pushed_repo, "commit", "-q", "--allow-empty", "-m", "別の人")
+    git_sandbox.sh(pushed_repo, "push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}")
+    git_sandbox.sh(pushed_repo, "switch", "-q", BRANCH)
+    before = _tips(pushed_repo)
+    with pytest.raises(gate.Precondition, match="push できない"):
+        gate._push_head(_gate_run(pushed_repo))
+    assert _tips(pushed_repo) == before
+
+
+@pytest.mark.parametrize("design_moved", [False, True], ids=["どちらにも未着", "設計 PR だけ先へ進んだ"])
+def test_resuming_sends_only_the_recorded_fix_to_the_branches_without_it(pushed_repo, monkeypatch, design_moved):
+    """再レビュー待ちからの再開は、記録した修正だけを未着のブランチへ送る。後で積まれた手元のコミットは送らない。"""
+    fix = git_sandbox.sh(pushed_repo, "rev-parse", "HEAD", strip=True)
+    git_sandbox.sh(pushed_repo, "commit", "-q", "--allow-empty", "-m", "利用者の別の変更")
+    if design_moved:
+        git_sandbox.sh(pushed_repo, "push", "-q", "origin", f"HEAD:refs/heads/{DESIGN_BRANCH}")
+    before = _tips(pushed_repo)
+    row = {"kind": "review_pending", "repo": "o/r", "check": "c0", "branch": DESIGN_BRANCH, "commit": fix, "docs": ["d.md"]}
+    monkeypatch.setattr(gate.reading, "doc_rows", lambda: [row])
+    got = gate.open_review_again(_gate_run(pushed_repo, tips=before))
+    assert got is not None and got["outputs"]["review_again"]["commit"] == fix
+    assert _tips(pushed_repo) == {BRANCH: fix, DESIGN_BRANCH: before[DESIGN_BRANCH] if design_moved else fix}
+
+
+class _ResumeGit:
+    """記録した修正 `FIX` が設計 PR に届いている作業場所の git。`local` は手元にあるコミット。プロセスは起動しない。"""
+
+    FIX, AHEAD = "f" * 40, "b" * 40
+
+    def __init__(self, local: set[str]) -> None:
+        self.local, self.calls = local, []
+
+    def run(self, *args: str) -> str:
+        assert args == ("branch", "--show-current")
+        return BRANCH + "\n"
+
+    def commit_or_none(self, ref: str) -> str | None:
+        return ref if ref in self.local else None
+
+    def is_ancestor(self, ancestor: str, descendant: str) -> bool:
+        return ancestor == self.FIX and descendant in (self.FIX, self.AHEAD, f"refs/remotes/origin/{BRANCH}")
+
+    def fetch_branch_or_raise(self, remote: str, name: str) -> None:
+        self.calls.append(("fetch", remote, name))
+
+
+@pytest.mark.parametrize(
+    ("tip", "calls"),
+    [(_ResumeGit.FIX, []), (_ResumeGit.AHEAD, [("fetch", "origin", BRANCH)])],
+    ids=["手元にある", "手元に無い"],
+)
+def test_resuming_fetches_the_sprint_branch_only_when_its_head_is_not_local(tmp_path, monkeypatch, tip, calls):
+    """届いているかは PR と一緒に読んだ head で確かめ、そのコミットが手元に無いときだけ取得する。届いていれば送らない。"""
+    fix = _ResumeGit.FIX
+    row = {"kind": "review_pending", "repo": "o/r", "check": "c0", "branch": DESIGN_BRANCH, "commit": fix, "docs": ["d.md"]}
+    monkeypatch.setattr(gate.reading, "doc_rows", lambda: [row])
+    g = _ResumeGit({fix})
+    got = gate.open_review_again(_gate_run(tmp_path, g=g, tips={DESIGN_BRANCH: fix, BRANCH: tip}))
+    assert got is not None and got["outputs"]["review_again"]["commit"] == fix
+    assert g.calls == calls
+
+
+@pytest.mark.parametrize("case", ["工程の入力が無い", "別の PR", "別のブランチの作業場所", "規則と違う head", "detached HEAD"])
+def test_the_fix_goes_only_to_the_pr_outside_the_split_stage(pushed_repo, case):
+    run = _gate_run(pushed_repo, inputs={} if case == "工程の入力が無い" else None)
+    if case == "別の PR":
+        run.view = run.pr._replace(number=99)
+    elif case == "別のブランチの作業場所":
+        git_sandbox.sh(pushed_repo, "switch", "-q", "-c", "topic")
+    elif case == "規則と違う head":
+        run.view = run.pr._replace(head_ref="design/other")
+    elif case == "detached HEAD":
+        git_sandbox.sh(pushed_repo, "switch", "-q", "--detach")
+    before = _tips(pushed_repo)
+    assert gate._push_refs(run) == [run.pr.head_ref]
+    gate._push_head(run)
+    assert _tips(pushed_repo) == {**before, run.pr.head_ref: git_sandbox.sh(pushed_repo, "rev-parse", "HEAD", strip=True)}

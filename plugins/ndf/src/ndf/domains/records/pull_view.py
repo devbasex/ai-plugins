@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from typing import NamedTuple, Optional
 
+from ndf.adapters.git import HEADS
 from ndf.adapters.github import GitHub, text_of
 
 # 読むコメントの件数（1 回の GraphQL の問い合わせで返る上限）と、読む PR の値
@@ -19,6 +20,7 @@ VIEW_FIELDS = (
 )
 QUERY = "query($owner: String!, $name: String!) {{ repository(owner: $owner, name: $name) {{ found: {selection} }} }}"
 BY_HEAD = "pullRequests(headRefName: {branch}, states: OPEN, first: 1, orderBy: {{field: CREATED_AT, direction: DESC}}) {{ nodes {{ {fields} }} }}"
+BESIDE = " beside: ref(qualifiedName: {ref}) {{ target {{ oid }} }}"
 
 
 class PullView(NamedTuple):
@@ -36,6 +38,8 @@ class PullView(NamedTuple):
     additions: int
     deletions: int
     comments: tuple[str, ...]
+    # 一緒に読んだ別のブランチ（`pull_view` の `beside`）の head。頼んでいないか、ブランチが無ければ None
+    beside_sha: Optional[str] = None
 
     @classmethod
     def from_graphql(cls, raw: dict) -> PullView:
@@ -47,16 +51,24 @@ class PullView(NamedTuple):
         )  # fmt: skip
 
 
-def pull_view(hub: GitHub, number: Optional[int], branch: Optional[str]) -> Optional[PullView]:
-    """PR を 1 回の問い合わせで読む。`number` が無ければ `branch` の開いた最新の PR。無ければ None。失敗は `GitHubError`。"""
+def pull_view(hub: GitHub, number: Optional[int], branch: Optional[str], beside: Optional[str] = None) -> Optional[PullView]:
+    """PR を 1 回の問い合わせで読む。`number` が無ければ `branch` の開いた最新の PR。無ければ None。失敗は `GitHubError`。
+
+    `beside` に別のブランチの名前を渡すと、同じ問い合わせでその head も読む（`PullView.beside_sha`）。"""
     if number is not None:
         selection = f"pullRequest(number: {int(number)}) {{ {VIEW_FIELDS} }}"
     elif branch:
         selection = BY_HEAD.format(branch=json.dumps(branch, ensure_ascii=False), fields=VIEW_FIELDS)
     else:
         raise ValueError("PR の番号かブランチの名前が要る")
-    got = hub.repository(QUERY.format(selection=selection))["found"]
+    if beside is not None:
+        selection += BESIDE.format(ref=json.dumps(f"{HEADS}{beside}", ensure_ascii=False))
+    answer = hub.repository(QUERY.format(selection=selection))
+    got = answer["found"]
     if number is None and isinstance(got, dict):
         nodes = got["nodes"]
         got = nodes[0] if nodes else None
-    return PullView.from_graphql(got) if isinstance(got, dict) else None
+    if not isinstance(got, dict):
+        return None
+    ref = answer["beside"] if beside is not None else None
+    return PullView.from_graphql(got)._replace(beside_sha=text_of(ref["target"]["oid"]) if isinstance(ref, dict) else None)
