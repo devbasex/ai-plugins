@@ -228,7 +228,9 @@ def test_issue_4543_the_distinction_goes_only_with_design_documents(tmp_path: Pa
         assert fix.index(handling) < fix.index(full)
 
 
-def test_issue_5304_a_design_pr_lets_the_fixer_fix_the_design_and_the_requirements(repos: Repos, tmp_path: Path, capsys, monkeypatch, hub) -> None:
+def test_issue_5304_a_design_pr_lets_the_fixer_fix_the_design_and_the_requirements(
+    repos: Repos, tmp_path: Path, capsys, monkeypatch, hub
+) -> None:
     """受け入れ条件 22（退行テスト）: 設計の PR で、修正担当はレビューの対象の設計書と要求仕様書を直してコミットでき、直しは PR のブランチへ届く。"""
     commit(repos.other, "issues/7/design.md", "# 設計\n\n## 方針\n\n誤り\n", "設計書")
     commit(repos.other, "issues/7/requirements.md", "# 要求\n\n## 条件\n\n誤り\n", "要求仕様書")
