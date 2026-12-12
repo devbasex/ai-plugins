@@ -190,7 +190,7 @@ plugins/ndf/
 
 `handover_of` の対応付けは次の規則による。同じ回答を 2 件の結果の受領の証拠に使わないためである。キーの無い回答を、番号の小さい順に 1 件ずつ見る。候補は、まだ回答を割り当てていないリクエストのうち、結果の語が回答の語と同じで `closed_release_at <= 回答の at` のものである。候補から、閉じた時刻が最も新しい 1 件に割り当てる（同じ時刻ならキーの順で後のもの。候補が無い回答は割り当てない）。リクエストと回答は一対一である（設計書の項目「旧いバージョンの回答」）。
 
-`Recovery` は `NamedTuple(origin: StandbyMark, round: int, attempts: int, ends: tuple[Optional[str], ...])` である。起点は、同じレーン・同じ行の最後の記録より後の `standby_left` のうち、その予約のキー（`act`）が `row.act_seqs`（受領した予約のキー）に載っているもの、つまり受領済みの予約である。複数あれば、最初に受領されたものを起点にする（設計書の決定 9 は起点を最初の受領に固定する）。回復を終えたかは、起点の予約を受領した記録（`row_resumed`）の番号より `row.entered_seq` か `row.held_seq` が大きいかで決める。
+`Recovery` は `NamedTuple(origin: StandbyMark, round: int, attempts: int, ends: tuple[Optional[str], ...])` である。起点は、同じレーン・同じ行の最後の記録（`standby_parked`）より後の `standby_left` のうち、その予約のキー（`act`）が `row.act_seqs`（受領した予約のキー）に載っているもの、つまり受領済みの予約である。複数あれば、最初に受領されたものを起点にする（設計書の決定 9 は起点を最初の受領に固定する）。回復を終えたかは、起点の予約を受領した記録（`row_resumed`）の番号より `row.entered_seq` か `row.held_seq` が大きいかで決める。
 
 ### 異常系の処理
 
@@ -765,7 +765,7 @@ plugins/ndf/
 | 最後の `standby_tried` | そのほかの事実 | 判定 | 次にすること |
 | --- | --- | --- | --- |
 | 無い | — | `fresh` | CLI をまだ打っていない。今の予約のまま、同じ経路を初めから打つ |
-| `launching`（同じ会話へ返せず、続きの起動へ進んだ） | 表 1 で、予約の後に起動した子が生きていない | `relaunch`（新しい判定。番号はその `standby_tried`） | `_inherited_verdict` は、番号が `act.counted` と違えば残りの回数を 1 減らす。残りが 0 以下なら予約を戻す（`standby_returned`、`spent`）。残りがあれば「続きの起動だけ」の印（今は `continue` のときだけ立てる `launch_only`）を立てて返し、`leave_standby` は続きの 1 行を打たずに続きの起動だけを打つ。旧ラッパーが動いていれば `Guard(act.pid, idle=True)` の置き換え。今の `retry` に流すと、`launch_only` が立たず続きの 1 行へ戻るので、別の判定にする |
+| `launching`（同じ会話へ返せず、続きの起動へ進んだ） | 表 1 で、予約の後に起動した子が生きていない | `relaunch`（新しい判定。番号はその `standby_tried`） | `_inherited_verdict` は、番号が `act.counted` と違えば残りの回数を 1 減らす。残りが 0 以下なら予約を戻す（`standby_returned`、`spent`）。残りがあれば「続きの起動だけ」の印（今は `continue` のときだけ立てる `launch_only`）を立てて返し、`leave_standby` は続きの 1 行を打たずに続きの起動だけを打つ。予約したときのラッパー（プロセス ID が `act.pid`。旧いバージョンのラッパーのことではない）が動いていれば `Guard(act.pid, idle=True)` の置き換え。今の `retry` に流すと、`launch_only` が立たず続きの 1 行へ戻るので、別の判定にする |
 | `refused` | `cause` が `busy`・`question_open` | `retry`（番号はその `standby_tried`） | 番号が `act.counted` と違えば回数を 1 使い、続きの 1 行を打ち直す。置き換えない |
 | `refused` | `cause` が `unsupported` などほかの値 | `continue` | 照合つきの続きの起動 |
 | `sending`・`pending` | 試行の正本が `entered`、ラッパーが動いている | `in-flight` | 続けた会話が受領を書くのを待つ |
