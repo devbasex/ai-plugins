@@ -154,7 +154,7 @@ def test_the_checked_out_branch_is_reviewed_in_place(repos: Repos, wt: Path, tmp
 
 
 def test_a_broken_workspace_is_made_again(repos: Repos, user: Path, tmp_path: Path, capsys, monkeypatch) -> None:
-    """持ち主の分からないディレクトリは動かさずに止まる。登録の消えた作業場所は消さずに移し、ディレクトリの消えた登録は片付けて、どちらも作り直す。"""
+    """NDF が作ったと確かめられないディレクトリは動かさずに止まる。登録の消えた作業場所は消さずに移し、ディレクトリの消えた登録は片付けて、どちらも作り直す。"""
     state_dir = tmp_path / "st"
     _work(state_dir).mkdir(parents=True)
     (_work(state_dir) / "kept.txt").write_text("残り", encoding="utf-8")
