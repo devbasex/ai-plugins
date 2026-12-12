@@ -18,6 +18,7 @@ from result_json import last_result
 
 from ndf.adapters import github
 from ndf.adapters.git import Git
+from ndf.core import branch_strategy
 from ndf.progress import command, definition, design_record, gate, run_view, stages, store, units_cli, units_sync
 
 URL, REPO = "git@github.com:o/r.git", "o/r"
@@ -170,6 +171,21 @@ def test_a_branch_that_already_has_the_approved_head_needs_no_pull_request(world
     assert world.read == [] and (_sh(world.work, "rev-parse", "HEAD"), _remote(world)) == world.before
 
 
+def test_the_merge_that_deletes_the_design_branch_leaves_the_sprint_branch_to_sync(world):
+    """設計のプランは 2 つのブランチへ送る。マージの自動削除で消えるのは設計 PR のブランチだけで、反映は成功する（#4912）。"""
+    design = branch_strategy.design_pr_branch(SPRINT)
+    _split_design_pr(world, "plugin", design)
+    _sh(world.work, "merge", "-q", "--ff-only", "design")
+    _sh(world.bare, "update-ref", "-d", "refs/heads/design")  # 名前が `design/...` と両立しない
+    refs = [f"HEAD:refs/heads/{name}" for name in (SPRINT, design)]
+    _sh(world.work, "push", "-q", "--atomic", str(world.bare), *refs)
+    _sh(world.bare, "update-ref", "refs/heads/main", world.head)
+    _sh(world.bare, "update-ref", "-d", f"refs/heads/{design}")
+
+    assert _sync(world)["status"] == "ok"
+    _delivered(world)
+
+
 def test_an_approved_head_only_in_the_local_branch_is_not_taken_as_delivered(world):
     _sh(world.work, "merge", "-q", "--ff-only", "design")
     world.pull.merged = False
@@ -283,6 +299,29 @@ def test_a_pull_request_that_is_not_the_approved_merge_stops(world, change, kind
 
 def test_a_record_base_that_is_not_the_documents_target_is_refused(world):
     world.record["review"]["base"] = world.pull.base_ref = "main"
+    _snapshot(world)
+
+    _untouched(world, _sync(world), "refused")
+
+
+def _split_design_pr(w, kind: str, head_ref: str) -> None:
+    """設計 PR を、スプリントブランチと別の `head_ref` から、スプリントの PR のマージ先へ出してマージした形にする（#4912）。"""
+    _write(w.work, {".ndf/project.json": json.dumps({"branch_strategy": strategy_fixture.section(kind)})})
+    w.pull.head_ref = head_ref
+    w.record["review"]["base"] = w.pull.base_ref = strategy_fixture.EXPECTED[kind][1]
+
+
+@pytest.mark.parametrize("kind", ["web-develop", "plugin"], ids=["doc_prs が base", "doc_prs が sprint"])
+@pytest.mark.parametrize("head_ref", [branch_strategy.design_pr_branch(SPRINT), SPRINT])
+def test_the_split_design_pr_is_checked_against_the_target_of_the_sprint_pr(world, kind, head_ref):
+    _split_design_pr(world, kind, head_ref)
+
+    assert _sync(world)["status"] == "ok"
+    _delivered(world)
+
+
+def test_a_design_pr_of_another_branch_is_checked_against_the_documents_target(world):
+    _split_design_pr(world, "plugin", branch_strategy.design_pr_branch("sprint/other"))
     _snapshot(world)
 
     _untouched(world, _sync(world), "refused")

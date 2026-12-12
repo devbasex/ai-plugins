@@ -23,7 +23,7 @@ from ndf.adapters import git
 from ndf.adapters.github import GitHub, GitHubError
 from ndf.adapters.publish import Publisher, Steady, SteadySecret, redacted_pattern
 from ndf.contracts import result
-from ndf.core import issue_docs
+from ndf.core import branch_strategy, issue_docs
 from ndf.domains.docrebuild import drive, held_fix
 from ndf.domains.docrebuild import gate_decide as gd
 from ndf.domains.docrebuild.drive import Precondition, Stop
@@ -311,8 +311,24 @@ def _contains(g: git.Git, commit: str, ref: str) -> bool:
         raise Precondition(f"コミット {commit} を確かめられない: {exc}") from None
 
 
+def _push_refs(run: Run) -> list[str]:
+    """直した文書を送るブランチ。PR の head のブランチと、工程がスプリントブランチから分けた設計 PR ならスプリントブランチも。
+
+    分けた設計 PR と見るのは、工程の入力の設計 PR を、入力のスプリントブランチの作業場所で読み、head が決まりの名前のときだけ
+    （#4912 の決定 7）。どれかが外れたら、利用者が更新先に指定していないブランチへ送らないよう、head のブランチだけにする。"""
+    inputs, head = run.args.inputs, run.pr.head_ref
+    branch, number = inputs.get("branch"), inputs.get(branch_strategy.DESIGN_PR_KEY)
+    if not isinstance(branch, str) or not isinstance(number, int) or run.pr.number != number:
+        return [head]
+    if head != branch_strategy.design_pr_branch(branch) or drive.checked_out(run.g) != branch:
+        return [head]
+    return [head, branch]
+
+
 def _push_head(run: Run) -> None:
-    done = run.g.attempt("push", run.remote, "HEAD:" + git.HEADS + run.pr.head_ref)
+    specs = ["HEAD:" + git.HEADS + branch for branch in _push_refs(run)]
+    # 2 つへ送るときは、片方だけが進まないようまとめて成否を決める
+    done = run.g.attempt("push", *(["--atomic", "--"] if len(specs) > 1 else []), run.remote, *specs)
     if done.returncode != 0:
         raise Precondition(f"直した文書を push できない（git の終了コード {done.returncode}）: {done.stderr.strip()}")
 

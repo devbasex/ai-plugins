@@ -18,6 +18,7 @@ from ndf.adapters.git import Git
 from ndf.contracts import result
 from ndf.progress import approval_decide, definition, gate, invoke, model, run, run_view, stage_inputs
 from ndf.progress import design_record as dr
+from ndf.progress.gate import finishing
 
 REVIEW = "ドキュメントレビュー"
 PR = 4565
@@ -153,6 +154,17 @@ def _answer(st, tid, observe, value: str = "approved", key: str = "k1", **extra)
     seen = observe(q)
     a = gate.Answer(q.id, value, "理由", "human:reviewer", key, seen=gate.Target(seen.head), **extra)
     return gate.answer(st, tid, a, observe)
+
+
+def test_the_reading_is_started_with_the_design_pr_at_first_and_after_a_retry(st, machine, capsys):
+    """設計 PR の head は作業場所のブランチと違うので、どちらの起動も工程が持つ番号で PR を決める（#4912 の決定 6）。"""
+    machine.fake.script["design-reading"] = invoke.StageResult(result.stopped("script", "incomplete", "欠けがある"), {})
+    machine.turn()
+    assert finishing.main(["retry", machine.tid, REVIEW, "--reason", "直した"]) == 0, capsys.readouterr().out
+    machine.turn()
+
+    argvs = [c.args["argv"] for c in machine.fake.calls if c.step == "design-reading"]
+    assert [a[a.index("--pr") + 1] for a in argvs] == [str(PR)] * 2
 
 
 # --- 承認資料と質問 ------------------------------------------------------------------------------
