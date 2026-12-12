@@ -56,18 +56,33 @@ def _recorded(record: Path) -> Optional[dict[str, Any]]:
     if record.stat().st_size == 0:
         # 記録を作った直後に終了した起動が残す。失う中身が無いので、記録が無いのと同じに扱う（片付けでは消す。r2-6）
         return None
+    return parse_output_record(record.read_bytes(), str(record))
+
+
+def parse_output_record(data: bytes, where: str) -> dict[str, Any]:
+    """記録の中身。NDF の記録と読めなければ `Unowned`。"""
     try:
-        held = json.loads(record.read_text(encoding="utf-8"))
+        held = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise Unowned(str(record)) from exc
+        raise Unowned(where) from exc
     if (
         not isinstance(held, dict)
         or held.get(KIND_KEY) != RECORD_KIND
         or not isinstance(held.get(TEXT_KEY), str)
         or not isinstance(held.get(FILE_KEY), list)
     ):
-        raise Unowned(str(record))
+        raise Unowned(where)
     return held
+
+
+def output_record_text(text: str, st: os.stat_result) -> str:
+    """中身 `text` を書いた、状態が `st` のファイルの記録。"""
+    return json.dumps({KIND_KEY: RECORD_KIND, TEXT_KEY: text, FILE_KEY: _file_of(st)}, ensure_ascii=False)
+
+
+def is_recorded(held: Optional[dict[str, Any]], data: bytes, st: os.stat_result) -> bool:
+    """中身が `data`、状態が `st` のファイルが、記録 `held` と同じファイルで中身全体も同じか。"""
+    return held is not None and held[FILE_KEY] == _file_of(st) and data == held[TEXT_KEY].encode("utf-8")
 
 
 def _probe_create(path: Path) -> None:
@@ -92,7 +107,7 @@ def check(path: Path) -> None:
             raise Unowned(str(path))
         # バイト列で比べる（UTF-8 として読めない中身も、記録と一致しない中身として扱う。r2-8）
         data = path.read_bytes()
-        if data and not (held is not None and held[FILE_KEY] == _file_of(os.stat(path)) and data == held[TEXT_KEY].encode("utf-8")):
+        if data and not is_recorded(held, data, os.stat(path)):
             raise Unowned(str(path))
         if not os.access(path, os.W_OK):
             raise OSError(f"出力先 {path} に書けない")
@@ -129,7 +144,7 @@ def write_recorded(path: Path, text: str) -> None:
     record = owner_record(path)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o666)
     try:
-        body = json.dumps({KIND_KEY: RECORD_KIND, TEXT_KEY: text, FILE_KEY: _file_of(os.fstat(fd))}, ensure_ascii=False)
+        body = output_record_text(text, os.fstat(fd))
         rfd = os.open(record, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, RECORD_MODE)
         try:
             os.fchmod(rfd, RECORD_MODE)

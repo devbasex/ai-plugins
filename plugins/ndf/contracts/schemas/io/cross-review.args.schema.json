@@ -27,13 +27,13 @@
           "type": "boolean",
           "description": "run と同じ。--base を使わず PR の今のマージ先を使う"
         },
-        "--base-commit": {
-          "type": "string",
-          "description": "run の結果の outputs.brief_commits.base（完全な SHA）。--head-commit と一緒に渡すと、--base と今の HEAD を使わず、run が確定したコミットの組で設計文書を決める"
+        "--from-run": {
+          "type": "boolean",
+          "description": "最後に終えた run が選んだ設計文書を、run の状態から読んで使う。HEAD やマージ先が進んだ後でも run と同じ入力になる。--base は使わず、--issue・--design-doc・--purpose は run と同じ値を渡す"
         },
-        "--head-commit": {
+        "--state-dir": {
           "type": "string",
-          "description": "run の結果の outputs.brief_commits.head（完全な SHA）。--base-commit と一緒に渡す"
+          "description": "--from-run が読む状態。状態の保存先。省くと保存先の表の行 cross-review-state（メインディレクトリの下）の <所有者>/<リポジトリ>/pr-<元の番号>/ に置き、対象のリポジトリは --repo か作業場所の origin から決める"
         },
         "--repo": {
           "type": "string"

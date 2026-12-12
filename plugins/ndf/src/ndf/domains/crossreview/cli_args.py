@@ -128,11 +128,12 @@ def _brief_parser(add: Callable[..., argparse.ArgumentParser], tool: str) -> Non
     b.add_argument("--base", help="run へ渡したのと同じ値。省くと PR のマージ先")
     b.add_argument("--follow-base", action="store_true", help="run と同じ。--base を使わず PR の今のマージ先を使う")
     b.add_argument(
-        "--base-commit",
-        help="run の結果の outputs.brief_commits.base（完全な SHA）。--head-commit と一緒に渡すと、--base と今の HEAD を使わず、"
-        "run が確定したコミットの組で設計文書を決める",
+        "--from-run",
+        action="store_true",
+        help="最後に終えた run が選んだ設計文書を、run の状態から読んで使う。HEAD やマージ先が進んだ後でも run と同じ入力になる。"
+        "--base は使わず、--issue・--design-doc・--purpose は run と同じ値を渡す",
     )
-    b.add_argument("--head-commit", help="run の結果の outputs.brief_commits.head（完全な SHA）。--base-commit と一緒に渡す")
+    b.add_argument("--state-dir", help="--from-run が読む状態。" + _STATE_DIR_HELP)
     b.add_argument("--repo")
     b.add_argument("--worktree")
     b.add_argument("--purpose", default=tool)

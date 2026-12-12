@@ -1,7 +1,7 @@
 """修正の入力（#5304 の決定 1・2・3・5）: 設計文書の探索と、修正担当・相手役へ渡す指示の行。
 
 行を組む `fixer_lines`・`reviewer_lines` は入力の値だけで決まる純粋な関数で、`brief` と `run` が同じ行を出す（不変条件 I1）。
-ファイルと git を読むのは `brief_docs` と `brief_docs_at` だけ。
+ファイルと git を読むのは `brief_docs` だけ。
 """
 
 from __future__ import annotations
@@ -10,10 +10,10 @@ import hashlib
 import json
 import os
 import stat
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import NamedTuple, Optional
+from typing import Any, NamedTuple, Optional
 
 from ndf.adapters import git
 from ndf.core import issue_docs
@@ -117,11 +117,12 @@ def _tracked_blobs(g: git.Git, commit: str, paths: Sequence[str]) -> dict[str, s
     return {p: oid for mode, kind, oid, p in g.tree_entries(commit, *paths) if kind == "blob" and mode in git.REGULAR_MODES}
 
 
-def brief_docs(g: git.Git, worktree: Path, base: str, args: BriefArgs, warnings: Optional[list[str]] = None) -> Docs:
+def brief_docs(g: git.Git, worktree: Path, base: str | Callable[[], str], args: BriefArgs, warnings: Optional[list[str]] = None) -> Docs:
     """`--issue` の番号の文書と `--design-doc` のパスを集め、範囲と承認済みかを確かめる。
 
     実装の PR は、マージ先との merge-base と HEAD で blob が同じ文書だけを承認済みとして渡す（違えば `skipped`）。
     設計の PR は設計書そのものがレビューの対象なので確かめない。候補が空なら git を起動しない。
+    `base` が関数なら、比べる文書があるときにだけ呼ぶ（取得に通信が要る呼び手が、不要な通信をしない）。
     """
     auto_req, auto_design = _auto_candidates(worktree, args.issues, warnings)
     explicit = [_explicit(worktree, rel) for rel in args.design_docs]
@@ -132,43 +133,7 @@ def brief_docs(g: git.Git, worktree: Path, base: str, args: BriefArgs, warnings:
         warnings += [f"{DOC_OUTSIDE}: {p}" for p in found if p not in inside]
     if not inside:
         return Docs((), ())
-    return _judged(g, (base, "HEAD"), args, _Candidates(auto_req, auto_design, explicit, inside), warnings)
-
-
-def brief_docs_at(g: git.Git, base: str, head: str, args: BriefArgs, warnings: Optional[list[str]] = None) -> Docs:
-    """`run` が確定したコミットの組（マージ先の先頭 `base` と `head`）だけで決める `brief_docs`。作業場所のファイルを読まないので、
-    その後に HEAD やマージ先が進んでも `run` と同じ文書になる。"""
-    for rel in args.design_docs:
-        if not rel or Path(rel).is_absolute() or ".." in Path(rel).parts:
-            raise BriefInvalid(f"設計文書のパスを使えない: {rel}")
-    explicit = [Path(rel).as_posix() for rel in args.design_docs]
-    wanted, folder = set(args.issues), issue_docs.folder()
-    names: list[str] = []
-    if wanted:
-        raw = g.run_bytes("ls-tree", "-r", "-z", "--name-only", git.FULL_TREE, head, "--", f"{folder}/")
-        names = [p for p in raw.decode("utf-8", git.SURROGATE).split("\0") if p]
-    auto_design = sorted(p for p in names if issue_docs.dir_numbers(p) & wanted and issue_docs.design_issues(p) & wanted)
-    auto_req = [p for p in (issue_docs.requirements_path(n) for n in args.issues) if p in names]
-    inside = list(dict.fromkeys([*auto_req, *auto_design, *explicit]))
-    if not inside:
-        return Docs((), ())
-    return _judged(g, (base, head), args, _Candidates(auto_req, auto_design, explicit, inside), warnings)
-
-
-class _Candidates(NamedTuple):
-    """候補のパス。`inside` は確かめる候補の並び（要求仕様書・設計書・明示の順で重複なし）。"""
-
-    auto_req: list[str]
-    auto_design: list[str]
-    explicit: list[str]
-    inside: list[str]
-
-
-def _judged(g: git.Git, pair: tuple[str, str], args: BriefArgs, found: _Candidates, warnings: Optional[list[str]]) -> Docs:
-    """候補を、コミットの組 `pair`（マージ先と HEAD）の blob で確かめて `Docs` に分ける。"""
-    base, head = pair
-    auto_req, auto_design, explicit, inside = found
-    tracked = _tracked_blobs(g, head, inside)
+    tracked = _tracked_blobs(g, "HEAD", inside)
     for p in inside:
         if p in explicit and p not in tracked:
             raise BriefInvalid(f"設計文書のパスが HEAD で通常ファイルとして追跡されていない: {p}")
@@ -176,8 +141,8 @@ def _judged(g: git.Git, pair: tuple[str, str], args: BriefArgs, found: _Candidat
     if warnings is not None:
         warnings += [f"{DOC_OUTSIDE}: {p}" for p in inside if p not in tracked]
     skipped: list[str] = []
-    if not args.design_pr:
-        origin = _tracked_blobs(g, g.merge_base(base, head), kept)
+    if kept and not args.design_pr:
+        origin = _tracked_blobs(g, g.merge_base(base if isinstance(base, str) else base(), "HEAD"), kept)
         skipped = [p for p in kept if origin.get(p) != tracked[p]]
         if warnings is not None:
             warnings += [f"{DOC_CHANGED_BY_PR}: {p}" for p in skipped]
@@ -189,6 +154,23 @@ def _judged(g: git.Git, pair: tuple[str, str], args: BriefArgs, found: _Candidat
         {p: tracked[p] for p in given},
         tuple(skipped),
     )
+
+
+def docs_record(docs: Docs, args: BriefArgs) -> dict[str, Any]:
+    """`run` が状態に残す、選んだ設計文書と、選ぶのに使った引数。"""
+    chosen = [list(docs.requirements), list(docs.designs), dict(docs.blobs), list(docs.skipped)]
+    return {"asked": [list(args.issues), list(args.design_docs), args.design_pr], "docs": chosen}
+
+
+def docs_of_run(record: Any, args: BriefArgs, warnings: list[str]) -> Docs:
+    """`docs_record` が残した設計文書。記録が無いか、選ぶのに使った引数が違えば `BriefInvalid`。"""
+    if not isinstance(record, dict):
+        raise BriefInvalid("run が選んだ設計文書の記録が状態に無い。run を終えてから打つ")
+    if record["asked"] != [list(args.issues), list(args.design_docs), args.design_pr]:
+        raise BriefInvalid("--issue・--design-doc・--purpose が run に渡した値と違う")
+    requirements, designs, blobs, skipped = record["docs"]
+    warnings += [f"{DOC_CHANGED_BY_PR}: {p}" for p in skipped]
+    return Docs(tuple(requirements), tuple(designs), blobs, tuple(skipped))
 
 
 def _section(title: str, body: str) -> list[str]:

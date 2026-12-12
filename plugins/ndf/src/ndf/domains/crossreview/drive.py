@@ -133,8 +133,7 @@ class Outcome(NamedTuple):
     の、書けなかった行（`key`・`outcome`）と固定の注意（`finish_decide.finish` の `record_failed`。#3959）。`reviewed_pr` は
     `reviewed_head` を head に持つと確かめた、実際に読んだ PR（`<所有者>/<リポジトリ>#<番号>`。確かめられなければ None。#4369）。
     `reviewed_base` は `reviewed_head` を読んだラウンドの比較元のブランチ（`reviewed_head` が None なら None。`--follow-base` の
-    起動の結果の `outputs.reviewed` に載せる。#3702）。`brief_commits` は修正の入力の設計文書を決めたコミットの組
-    （マージ先の先頭と HEAD。#5304）。"""
+    起動の結果の `outputs.reviewed` に載せる。#3702）。"""
 
     review: fin.Review
     summary_path: Path
@@ -146,7 +145,6 @@ class Outcome(NamedTuple):
     mvv_record_failed: Optional[dict[str, Any]] = None
     reviewed_pr: Optional[str] = None
     reviewed_base: Optional[str] = None
-    brief_commits: Optional[dict[str, str]] = None
 
 
 @dataclass
@@ -200,8 +198,6 @@ class _Run:
     target_repo: Optional[str] = None
     # 修正担当と相手役への指示へ入れる修正の入力（設計文書・範囲・脅威。#5304。`_found_brief`）
     brief: fix_brief.BriefInput = field(default_factory=fix_brief.BriefInput)
-    # `brief` の設計文書を決めた HEAD（同期の直後の HEAD。修正のコミットで進まない）
-    brief_head: str = ""
     documents: bool = False  # PR の全差分に Markdown のファイルがあるか（文書の基準を指示に入れる。#4285）
     distinction: bool = False  # 設計書か要求仕様のコピーを変えるか（偽なら書き分けの小見出しを外す。#4543）
     requirements_copy: bool = False  # 要求仕様のコピーを変えるか（修正担当への指示に扱いを足す。#4543）
@@ -362,7 +358,6 @@ def _start(cfg: RunConfig, reader_for: Optional[carry.ReaderFor], clean: report_
         seats=list(cfg.reviewers),
         filled=list(cfg.prefilled),
         brief=brief,
-        brief_head=synced.after,
     )
     _restore_fixer(run)
     if rebound:
@@ -826,8 +821,12 @@ def drive(
     run.ci_for = ci_for
     try:
         got = _drive_rounds(run, launch, reader_for, timer)
-        # 修正の入力を決めた組は起動の始めに決まり、終わり方によらない
-        return got._replace(brief_commits={"base": str(run.cfg.target_commit), "head": run.brief_head})
+        # `brief --from-run` が、HEAD やマージ先が進んだ後も同じ設計文書を渡せるよう、選んだ文書を状態に残す（#5304）
+        chosen = fix_brief.docs_record(run.brief.docs, replace(cfg.brief_args, design_pr=cfg.every_section))
+        if run.data.get(store.BRIEF_DOCS) != chosen:
+            run.data[store.BRIEF_DOCS] = chosen
+            _save(run)
+        return got
     finally:
         # 止まったときも資料を消す。消せなくても結果は変えない（次の実行は新しいディレクトリを作る。#3955）
         if run.input_dir is not None:

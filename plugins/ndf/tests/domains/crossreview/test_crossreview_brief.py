@@ -95,13 +95,16 @@ def test_run_hands_the_inputs_to_both_prompts_and_brief_writes_the_same_lines(
     text = out.read_text(encoding="utf-8")
     assert text.startswith(f"<!-- ndf-cross-review-brief -->\n# PR #{PR} の修正の入力\n")
     assert _body(out) in fixer
-    # run の後に HEAD と作業場所が変わっても、run が確定した組を渡せば同じ入力になる
-    commits = got["outputs"]["brief_commits"]
+    # run の後に HEAD と作業場所が変わっても、run が選んだ文書を使えば同じ入力になる
     commit(work.wt, DESIGN, "# run の後に変えた\n", "run の後の変更")
     before = out.read_text(encoding="utf-8")
-    pins = ("--base-commit", commits["base"], "--head-commit", commits["head"])
-    assert _brief(capsys, work, out, *_inputs(work), "--purpose", purpose, *pins)[0] == 0
-    assert out.read_text(encoding="utf-8") == before
+    again = ("--from-run", "--state-dir", str(fake.state_dir), "--purpose", purpose)
+    code, wrote = _brief(capsys, work, out, *_inputs(work), *again, "--repo", "o/r")
+    assert code == 0 and out.read_text(encoding="utf-8") == before, wrote
+    # 選ぶのに使った引数か対象のリポジトリが run と違えば、その記録を使わない
+    for extra in (["--issue", "8", "--repo", "o/r"], [*_inputs(work), "--repo", "o/other"]):
+        code, refused = _brief(capsys, work, out, *extra, *again)
+        assert (code, refused["cause"]["kind"]) == (2, "invalid"), refused
 
 
 def test_run_without_a_matching_document_keeps_the_rest_and_goes_on(work: Work, tmp_path: Path, capsys, monkeypatch) -> None:
@@ -227,6 +230,12 @@ def test_the_scope_file_is_not_read_through_the_checkout(tmp_path: Path) -> None
         with pytest.raises(ValueError):
             cli_brief._read_scope_file(str(bad), wt)
     assert cli_brief._read_scope_file(str(tmp_path / "ok.md"), wt) == "非公開"
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    (shared / "scope.md").symlink_to(secret)
+    shared.chmod(0o777)  # リンクをほかの利用者が差し替えられる
+    with pytest.raises(ValueError):
+        cli_brief._read_scope_file(str(shared / "scope.md"), wt)
     secret.chmod(0o666)
     with pytest.raises(ValueError):
         cli_brief._read_scope_file(str(secret), wt)
@@ -248,17 +257,38 @@ def test_the_brief_is_not_published_where_others_can_replace_it(tmp_path: Path) 
 def test_a_file_that_appears_after_the_check_is_kept(tmp_path: Path, monkeypatch, existing: bool) -> None:
     out = tmp_path / "brief.md"
     if existing:
-        out.write_text(cli_brief.MARK + "\n", encoding="utf-8")
-    held = cli_brief._held
+        cli_brief._publish(out, "前の本文", [])
+    existing_file = cli_brief._open_own_brief
 
     def then_saved(*args):
-        got = held(*args)
+        got = existing_file(*args)
         (tmp_path / "theirs").write_text("利用者のファイル", encoding="utf-8")
         (tmp_path / "theirs").replace(out)
         return got
 
-    monkeypatch.setattr(cli_brief, "_held", then_saved)
+    monkeypatch.setattr(cli_brief, "_open_own_brief", then_saved)
     with pytest.raises(ValueError):
         cli_brief._publish(out, "本文", [])
     assert out.read_text(encoding="utf-8") == "利用者のファイル"
-    assert [p.name for p in tmp_path.iterdir()] == ["brief.md"]
+    assert not list(tmp_path.glob(".ndf-brief-*"))
+
+
+def test_only_the_brief_left_as_written_is_rewritten(tmp_path: Path) -> None:
+    out = tmp_path / "brief.md"
+    cli_brief._publish(out, f"{cli_brief.MARK}\n1", [])
+    cli_brief._publish(out, f"{cli_brief.MARK}\n2", [])
+    assert out.read_text(encoding="utf-8") == f"{cli_brief.MARK}\n2"
+    copied = tmp_path / "copied.md"
+    copied.write_bytes(out.read_bytes())
+    with out.open("a", encoding="utf-8") as f:
+        f.write("\n利用者の書き足し")
+    for mine in (out, copied):
+        before = mine.read_bytes()
+        with pytest.raises(ValueError):
+            cli_brief._publish(mine, f"{cli_brief.MARK}\n3", [])
+        assert mine.read_bytes() == before
+
+
+def test_brief_without_a_matching_document_does_not_ask_for_the_merge_target(work: Work, tmp_path: Path, capsys, monkeypatch) -> None:
+    monkeypatch.setattr(cli_brief, "_approval_base", lambda *a: pytest.fail("マージ先を取得した"))
+    assert _brief(capsys, work, tmp_path / "brief.md", "--issue", "99", base=None)[0] == 0

@@ -599,6 +599,10 @@ def target_unknown(state_dir: Path) -> str:
     )
 
 
+# `run` が選んだ修正の入力の設計文書（`fix_brief.docs_record`）のキー
+BRIEF_DOCS = "brief_docs"
+
+
 def repo_of(data: Mapping[str, Any]) -> Optional[str]:
     """状態が持つ対象のリポジトリ。無いか、空でない文字列でなければ None（未確認）。"""
     value = data.get(REPO_KEY)
