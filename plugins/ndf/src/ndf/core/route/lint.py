@@ -8,10 +8,12 @@
   取り置きを引いた期限までの残りに合わせて縮める。
 - 打つたびに `--log-dir` の下の番号つきのディレクトリへ suite ごとの出力と結果の写し（`lint.json`）を残す。落ちている間は
   新しいものから `keep_runs()` 個、`ok` の回にはその回のほかを消す。消すのは NDF が作った回のディレクトリ（`RUN_MARK` のあるもの）だけ。
-- `ok` の回は合格の記録（`passed.json`: 木の id・上限・suite の並びと回のディレクトリ）を残す。作業場所に未コミットの変更が無く、
-  キーが同じなら、suite を打たずに合格の回の結果を使う（決定 8）。
-- SIGTERM を受けたら、動いている suite のプロセスの組へ猶予なしで SIGKILL を送ってから終わる。残った組は次の回の最初に、
-  ホスト・OS の起動時刻・PID の名前空間・組の先頭の起動時刻で前の回の組と確かめたときだけ止める。確かめられなければ止まる。
+- `ok` の回は合格の記録（`passed/<キーの sha256>.json`: 木の id・上限・suite の並びと回のディレクトリ）をキーごとのファイルに残す。
+  別の PR の記録で消えない。作業場所に未コミットの変更が無く、キーが同じなら、suite を打たずに合格の回の結果を使う（決定 8）。
+- SIGTERM を受けたら、動いている suite のプロセスの組へ猶予なしで SIGKILL を送ってから終わる。追跡の記録（回のディレクトリの
+  `running.json`）はオーナー（作業場所と親のプロセス）を持つ。残った組は次の回の最初に、同じ作業場所で親が終わった回の組だけを、
+  ホスト・OS の起動時刻・PID の名前空間・組の先頭の起動時刻で前の回の組と確かめたときに止める。確かめられなければ止まる。
+  親が動いている回と別の作業場所の回は止めない。
 - suite の出力・コマンド・名前は、ログ・結果 JSON・状態のファイルへ書く前に認証情報を伏せる。合格の記録は名前とコマンドの
   HMAC を持つ。HMAC のキーは `--log-dir` の、この利用者だけが読み書きできるファイル（`lint_secret.HMAC_KEY_FILE`）にだけ置く（キーの無いハッシュは総当たりで戻せる）。
 - suite へ渡す環境は `slots.allowed_env` で絞る。追加の変数はリモートの既定ブランチの `test.env_allow` だけが許す。
@@ -24,11 +26,11 @@
 from __future__ import annotations
 
 import argparse
+import fcntl
+import hashlib
 import json
 import os
 import shutil
-import signal
-import socket
 import subprocess
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -37,7 +39,6 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Optional
 
-import psutil
 
 from ndf import cli, identity, process_group
 from ndf.adapters.git import Git, GitError
@@ -51,6 +52,23 @@ from ndf.core.route.lint_pending import load_mapping as _load_mapping
 from ndf.core.route.lint_pending import clear_causes
 from ndf.core.route.lint_pending import remove_quietly as _remove_quietly
 from ndf.core.route.lint_pending import replaceable as _replaceable
+from ndf.core.route import lint_secret
+from ndf.core.route.lint_group import (  # noqa: F401 再公開
+    EXACT,
+    RUNNING_FILE,
+    UNREADABLE,
+    WALL,
+    GroupProbe,
+    Guard,
+    Identify,
+    leader_start,
+    leftover_action,
+    machine_identity,
+    parent_owner,
+    process_identity,
+    running_file,
+    stop_on_sigterm,
+)
 from ndf.core.route.lint_secret import read_secret, stamp_digest, stamp_secret
 from ndf.testing import declared, means, scoped, slots
 
@@ -59,8 +77,10 @@ TOOL = cli.tool_of(__package__)
 STOP_POLICY = slots.STOP_TEST
 # コマンドが見つからない終了コード（シェル）
 NOT_FOUND_EXIT = 127
-STAMP_FILE = "passed.json"
-RUNNING_FILE = "running.json"
+# 合格の記録はキー（木の id と設定）ごとのファイル `passed/<キーの sha256>.json`。別の PR の記録で消えない
+STAMP_DIR = "passed"
+# 実行ディレクトリの割り当てと合格の記録の更新だけが取る排他ロックのファイル（`log_dir` の直下）
+LOCK_FILE = ".ndf-lint.lock"
 RESULT_COPY = "lint.json"
 # NDF が作った回のディレクトリに置くファイル（`prune_runs` はこのファイルのあるディレクトリだけを消す）
 RUN_MARK = ".ndf-lint-run"
@@ -71,8 +91,6 @@ Runner = Callable[..., subprocess.CompletedProcess[str]]
 Probe = Callable[[Path], Optional[str]]
 # 子へ渡してよい追加の環境変数の名前を、作業ブランチの外の承認済みの設定から読む関数
 Allow = Callable[[Path], Sequence[str]]
-# 組の先頭のプロセスを確かめる値（ホスト・OS の起動時刻・PID の名前空間・先頭の起動時刻）。確かめられなければ None
-Identify = Callable[[int], Optional[dict[str, str]]]
 
 
 @dataclass(frozen=True)
@@ -160,12 +178,27 @@ def _run_dirs(log_dir: Path) -> list[tuple[int, Path]]:
     return sorted((int(p.name), p) for p in log_dir.iterdir() if p.is_dir() and p.name.isdigit())
 
 
-def next_run_dir(log_dir: Path) -> Path:
-    """既にある番号の最大に 1 を足した 3 桁の番号のディレクトリを作り、NDF が作ったことを示すファイル（`RUN_MARK`）を置いて返す。"""
+@contextmanager
+def lock_dir(log_dir: Path) -> Iterator[None]:
+    """`log_dir` の排他ロック。実行ディレクトリの割り当てと合格の記録の更新の短い間だけ取る（suite の実行中は取らない）。"""
+    log_dir.mkdir(parents=True, exist_ok=True)
+    with open(log_dir / LOCK_FILE, "a", encoding="utf-8") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+
+
+def next_run_dir(log_dir: Path, owner: Optional[Mapping[str, Any]] = None) -> Path:
+    """既にある番号の最大に 1 を足した 3 桁の番号のディレクトリを作り、NDF が作ったことを示すファイル（`RUN_MARK`）を置いて返す。
+
+    `owner`（作業場所と親のプロセス）があれば `RUN_MARK` に書く（`prune_runs` が動いている回を消さないために読む）。
+    """
     found = _run_dirs(log_dir)
     run_dir = log_dir / f"{(found[-1][0] if found else 0) + 1:03d}"
     run_dir.mkdir(parents=True)
-    (run_dir / RUN_MARK).touch(exist_ok=False)
+    mark = run_dir / RUN_MARK
+    mark.touch(exist_ok=False)
+    if owner is not None:
+        mark.write_text(json.dumps(owner) + "\n", encoding="utf-8")
     return run_dir
 
 
@@ -175,18 +208,28 @@ def _owned_run_dir(path: Path) -> bool:
     return not path.is_symlink() and path.is_dir() and mark.is_file() and not mark.is_symlink()
 
 
+def _run_in_flight(path: Path) -> bool:
+    """別の親のプロセスがまだ動かしている回のディレクトリか（`RUN_MARK` のオーナーの親が、自分でなく今も動いている）。"""
+    owner = _load_mapping(path / RUN_MARK)
+    pid, start = (owner.get("pid"), owner.get("start")) if owner is not None else (None, None)
+    return isinstance(pid, int) and pid != os.getpid() and isinstance(start, str) and leader_start(pid) == start
+
+
 def prune_runs(log_dir: Path, keep: Sequence[Path], *, limit: Optional[int]) -> None:
     """NDF が作った回のディレクトリを消す。`limit` が None なら `keep` 以外すべて、数なら新しい順にその数と `keep` を残す。
 
+    合格の記録が指す回（新しい順に `keep_runs()` 個の記録）と、別の親が動かしている回は、どちらの場合も消さない。
     `RUN_MARK` の無い番号の名前のディレクトリは、利用者のものとして数えず消さない。消せなければ残す。
+    消した回を指す合格の記録も消す。
     """
     found = [(n, p) for n, p in _run_dirs(log_dir) if _owned_run_dir(p)]
-    kept = {p.resolve() for p in keep}
+    kept = {p.resolve() for p in [*keep, *_stamped_dir(log_dir)]}
     if limit is not None:
         kept |= {p.resolve() for _, p in found[max(0, len(found) - limit) :]}
     for _, path in found:
-        if path.resolve() not in kept:
+        if path.resolve() not in kept and not _run_in_flight(path):
             shutil.rmtree(path, ignore_errors=True)
+    _prune_stamps(log_dir)
 
 
 def tree_state(cwd: Path, *, git_of: Callable[[Path], Git] = Git) -> Optional[str]:
@@ -242,11 +285,40 @@ def _stamp_key(stamp: Mapping[str, Any]) -> Optional[Key]:
     return Key(tree, float(timeout), tuple(pairs)) if len(pairs) == len(suites) else None  # type: ignore[arg-type]
 
 
+def stamp_path(log_dir: Path, key: Key) -> Path:
+    """キー `key` の合格の記録のファイル（`passed/<キーの sha256>.json`）。"""
+    body = json.dumps([key.tree, key.timeout, [list(s) for s in key.suites]], ensure_ascii=False)
+    return log_dir / STAMP_DIR / f"{hashlib.sha256(body.encode('utf-8')).hexdigest()}.json"
+
+
+def _stamp_files(log_dir: Path) -> list[Path]:
+    """合格の記録のファイル（新しい順）。"""
+    folder = log_dir / STAMP_DIR
+    if not folder.is_dir():
+        return []
+    files = [p for p in folder.glob("*.json") if p.is_file() and not p.is_symlink()]
+    return sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)
+
+
 def _stamped_dir(log_dir: Path) -> list[Path]:
-    """記録が指す回のディレクトリ（無ければ空）。"""
-    stamp = _load_mapping(log_dir / STAMP_FILE)
-    run_dir = stamp.get("run_dir") if stamp is not None else None
-    return [Path(run_dir)] if isinstance(run_dir, str) and run_dir else []
+    """新しい順に `keep_runs()` 個の記録が指す回のディレクトリ。"""
+    found = []
+    for path in _stamp_files(log_dir)[: keep_runs()]:
+        stamp = _load_mapping(path)
+        run_dir = stamp.get("run_dir") if stamp is not None else None
+        if isinstance(run_dir, str) and run_dir:
+            found.append(Path(run_dir))
+    return found
+
+
+def _prune_stamps(log_dir: Path) -> None:
+    """保持数を超えた古い記録と、指す回のディレクトリがもう無い記録を消す。NDF の記録でないファイルは消さない。"""
+    for index, path in enumerate(_stamp_files(log_dir)):
+        stamp = _load_mapping(path)
+        run_dir = stamp.get("run_dir") if stamp is not None else None
+        gone = isinstance(run_dir, str) and not Path(run_dir).is_dir()
+        if (index >= keep_runs() or gone) and _is_stamp(path):
+            _remove_quietly(path)
 
 
 def _failed_in(item: Mapping[str, Any]) -> bool:
@@ -261,7 +333,7 @@ def passed_before(log_dir: Path, key: Key, advisory: frozenset[int]) -> Optional
     `scoped.lint_suites` が返す一覧（テストの suite・形の違う要素・`test.lint_ci_only_suites` の suite を除いた後）の
     1 から数えた番号で、`test.suites` 全体の添字ではない。`advisory` は今の設定で止めない suite の、同じ一覧での位置。
     """
-    stamp = _load_mapping(log_dir / STAMP_FILE)
+    stamp = _load_mapping(stamp_path(log_dir, key))
     if stamp is None or _stamp_key(stamp) != key or not isinstance(stamp.get("run_dir"), str):
         return None
     run_dir = Path(stamp["run_dir"])
@@ -365,9 +437,10 @@ def write_stamp(log_dir: Path, key: Optional[Key], run_dir: Path, *, ok: bool) -
     `promote_stamp` で `passed.json` にする（途中で止まった回を合格として使わない）。既にある `passed.json` が NDF の
     記録でないか書き込めなければ、置き換えないので書かない。書けなければ仮の記録を消して例外を送る。
     """
-    if not ok or key is None or not _replaceable(log_dir / STAMP_FILE, _is_stamp):
+    target = stamp_path(log_dir, key) if key is not None else None
+    if not ok or key is None or target is None or not _replaceable(target, _is_stamp):
         return None
-    pending = lint_pending.temp_for(log_dir / STAMP_FILE)
+    pending = lint_pending.temp_for(target)
     body = {"tree": key.tree, "timeout": key.timeout, "suites": [list(s) for s in key.suites], "run_dir": str(run_dir)}
     try:
         pending.path.write_text(json.dumps(body, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -377,20 +450,24 @@ def write_stamp(log_dir: Path, key: Optional[Key], run_dir: Path, *, ok: bool) -
     return pending
 
 
-def drop_stamp(log_dir: Path) -> None:
-    """落ちた回の後に、前の合格の記録を消す。NDF の記録でないか書き込めないファイルは消さない。"""
-    path = log_dir / STAMP_FILE
-    if os.path.lexists(path) and _replaceable(path, _is_stamp):
-        _remove_quietly(path)
+def drop_stamp(log_dir: Path, key: Optional[Key]) -> None:
+    """落ちた回の後に、同じキーの前の合格の記録を消す。ほかのキーの記録には触れない。NDF の記録でないか書き込めないファイルは消さない。"""
+    if key is None:
+        return
+    path = stamp_path(log_dir, key)
+    with lock_dir(log_dir):
+        if os.path.lexists(path) and _replaceable(path, _is_stamp):
+            _remove_quietly(path)
 
 
 def promote_stamp(pending: Pending) -> None:
-    """仮の記録を `passed.json` に差し替える。できなければ仮の記録を消す（記録が無ければ次の回は suite を打つだけ）。"""
+    """仮の記録をキーのファイル（`passed/<キーの sha256>.json`）に差し替える。できなければ仮の記録を消す（記録が無ければ次の回は suite を打つだけ）。"""
     target = pending.target
     try:
         if not _replaceable(target, _is_stamp):
             raise FileExistsError(17, "NDF の合格の記録でないので置き換えない", str(target))
-        os.replace(pending.path, target)
+        with lock_dir(target.parent.parent):
+            os.replace(pending.path, target)
     except OSError:  # 合格の記録が無くても、次の回が suite を打ち直すだけで結果は変わらない
         lint_pending.drop_pending(pending)
         return
@@ -562,184 +639,32 @@ def reused_result(got: Reused, key: Key) -> dict[str, Any]:
     return result.result(TOOL, OK, text, [], metrics)
 
 
-def _running_file(log_dir: Path) -> Path:
-    return log_dir / RUNNING_FILE
-
-
-# 識別値の種類。`ticks` は時計の補正で変わらない値（Linux の boot_id と `/proc/<pid>/stat` の起動からの clock tick）で、
-# 違えば別のものと決められる。`wall` は時計の補正で変わりうる値（psutil の boot_time と create_time。macOS など）で、
-# 同じなら同じものと見るが、違っても別のものとは決めない
-EXACT, WALL = "ticks", "wall"
-_PROC = Path("/proc")
-# 先頭の起動時刻を照会できなかった（アクセス拒否など）。プロセスが無い（None）とは分ける
-UNREADABLE = "start-not-readable"
-
-
-def _linux() -> bool:
-    """`/proc` で自分を見られる OS（Linux）か。`machine_identity` と `leader_start` が同じ見分け方を使う。"""
-    return (_PROC / "self").exists()
-
-
-def _proc_line(path: Path) -> Optional[str]:
-    try:
-        return path.read_text(encoding="utf-8").strip()
-    except OSError:  # noqa: NDF401 ファイル: 読めなければ、その値で確かめない
-        return None
-
-
-def _linux_start(pid: int) -> Optional[str]:
-    """`/proc/<pid>/stat` の 22 番目の欄（起動からの clock tick）。プロセスが無ければ None、読めないか形が違えば `UNREADABLE`。"""
-    try:
-        stat = (_PROC / str(pid) / "stat").read_text(encoding="utf-8").strip()
-    except (FileNotFoundError, ProcessLookupError):  # noqa: NDF401 ファイル: プロセスが無い
-        return None
-    except OSError:  # 照会できない（アクセス拒否など）。無いとは決めない
-        return UNREADABLE
-    fields = stat.rsplit(")", 1)[1].split() if ")" in stat else []
-    return fields[19] if len(fields) > 19 else UNREADABLE
-
-
-def machine_identity() -> Optional[dict[str, str]]:
-    """組の番号が意味を持つ範囲: ホスト名・OS の起動の識別値・PID の名前空間・識別値の種類（`clock`）。読めなければ None。
-
-    Linux は boot_id と PID の名前空間（`ticks`）。`/proc` の無い OS（macOS）は psutil の boot_time と名前空間 `-`（`wall`）。
-    Linux で boot_id か名前空間を読めなければ None（名前空間を調べずに `-` と比べると、別の名前空間の組を止めうる）。
-    """
-    host = socket.gethostname()
-    if _linux():
-        boot_id = _proc_line(_PROC / "sys/kernel/random/boot_id")
-        try:
-            namespace = os.readlink(_PROC / "self/ns/pid")
-        except OSError:  # noqa: NDF401 ファイル: 名前空間を読めなければ範囲を決められない
-            return None
-        return {"host": host, "boot": boot_id, "pid_ns": namespace, "clock": EXACT} if boot_id else None
-    try:
-        return {"host": host, "boot": f"{psutil.boot_time():.0f}", "pid_ns": "-", "clock": WALL}
-    except (OSError, psutil.Error):  # noqa: NDF401 外部コマンド: OS の起動時刻を読めなければ確かめられない
-        return None
-
-
-def leader_start(pid: int) -> Optional[str]:
-    """プロセス `pid` の起動時刻。`/proc` があれば clock tick、無ければ psutil の create_time。
-
-    プロセスが無ければ None、照会できなければ（アクセス拒否など）`UNREADABLE`。
-    """
-    if _linux():
-        return _linux_start(pid)
-    try:
-        return f"{psutil.Process(pid).create_time():.3f}"
-    except psutil.NoSuchProcess:  # noqa: NDF401 外部コマンド: プロセスが無い
-        return None
-    except (psutil.Error, OSError):  # 照会できない。無いとは決めない
-        return UNREADABLE
-
-
-def process_identity(pid: int) -> Optional[dict[str, str]]:
-    """組の先頭 `pid` を後で同じものと確かめる値: `machine_identity` と先頭の起動時刻。1 つでも読めなければ None。"""
-    here, start = machine_identity(), leader_start(pid)
-    return {**here, "start": start} if here is not None and start not in (None, UNREADABLE) else None
-
-
-@dataclass(frozen=True)
-class GroupProbe:
-    """残った組を確かめる関数: 組に成員が残るか・今の `machine_identity`・先頭の起動時刻。テストが差し替える。"""
-
-    alive: Callable[[int], bool] = process_group.group_alive
-    machine: Callable[[], Optional[dict[str, str]]] = machine_identity
-    start: Callable[[int], Optional[str]] = leader_start
-
-
-def leftover_action(pgid: int, owner: object, probe: GroupProbe) -> str:
-    """前の回の組 `pgid` をどうするか: `stop`（前の回の組と確かめた）・`drop`（前の回の組はもう無い）・`unknown`（確かめられない）。
-
-    1. 記録のホスト・PID の名前空間・識別値の種類が今と違えば、ここから組を見ても意味が無いので `unknown`
-    2. 同じ範囲で組に成員が残っていなければ `drop`
-    3. POSIX では、組に成員が残る間はその番号を新しいプロセスに使わない。OS の起動が同じで、先頭が終わって子孫だけが
-       残るか、先頭の起動時刻が同じなら `stop`。先頭を照会できない（`UNREADABLE`）ときは、終わったとは決めず `unknown`
-    4. OS の起動か先頭の起動時刻が違うとき、時計の補正で変わらない値（`ticks`）なら `drop`、変わりうる値（`wall`）なら `unknown`
-    """
-    here = probe.machine()
-    if not isinstance(owner, Mapping) or here is None:
-        return "unknown"
-    if any(owner.get(k) != here[k] for k in ("host", "pid_ns", "clock")):
-        return "unknown"
-    if not probe.alive(pgid):
-        return "drop"
-    exact = here["clock"] == EXACT
-    if owner.get("boot") != here["boot"]:
-        return "drop" if exact else "unknown"
-    start = probe.start(pgid)
-    if start == UNREADABLE:
-        return "unknown"
-    if start is None or start == owner.get("start"):
-        return "stop"
-    return "drop" if exact else "unknown"
-
-
-class Guard:
-    """SIGTERM を受けたら、動いている suite の組へ猶予なしで SIGKILL を送ってから `SystemExit` を上げる見張り。
-
-    `track` は `slots.run_command` の `on_start` へ渡し、組の番号と確かめる値を `running.json` へ書く。起動の途中（`spawning`
-    の間で、まだ組を知らない時）に受けた SIGTERM は、`track` が組を知った直後に組を止めて終わる（起動した suite を残さない）。
-    """
-
-    def __init__(self, log_dir: Path, kill: Callable[[int, int], None], identify: Identify) -> None:
-        self.log_dir, self.kill, self.identify = log_dir, kill, identify
-        self.pgid: Optional[int] = None
-        self.spawning = False
-        self.pending: Optional[int] = None
-
-    def track(self, proc: subprocess.Popen) -> None:
-        self.pgid = proc.pid  # suite は自分のセッションで起動するので、組の番号は pid と同じ
-        if self.pending is not None:
-            self._exit(self.pending)
-        body = {"pgid": proc.pid, "group_owner": self.identify(proc.pid)}
-        _running_file(self.log_dir).write_text(json.dumps(body) + "\n", encoding="utf-8")
-
-    def on_term(self, signum: int, _frame: object) -> None:
-        if self.pgid is None and self.spawning:
-            self.pending = signum  # 起動の途中。組の番号を受けたら止める
-            return
-        self._exit(signum)
-
-    def _exit(self, signum: int) -> None:
-        if self.pgid is not None:
-            try:
-                self.kill(self.pgid, signal.SIGKILL)
-            except OSError:  # noqa: S110 外部コマンド: 組が既に無ければ送る先が無い
-                pass
-        raise SystemExit(128 + signum)
-
-
-@contextmanager
-def stop_on_sigterm(
-    log_dir: Path, *, kill: Callable[[int, int], None] = os.killpg, identify: Identify = process_identity
-) -> Iterator[Guard]:
-    """囲んだ間だけ、SIGTERM を `Guard` で受ける。
-
-    プランを実行する側は SIGTERM の 3 秒後に SIGKILL するので、`run_command` の 10 秒の猶予は待たない。
-    """
-    guard = Guard(log_dir, kill, identify)
-    try:
-        previous = signal.signal(signal.SIGTERM, guard.on_term)
-    except ValueError:  # 主スレッド以外はハンドラを置けない
-        previous = None
-    try:
-        yield guard
-    finally:
-        if previous is not None:
-            signal.signal(signal.SIGTERM, previous)
-
-
-def stop_leftover(log_dir: Path, *, stop: Optional[Callable[[int], None]] = None, probe: GroupProbe = GroupProbe()) -> Optional[str]:
-    """前の回が残した `running.json` の組を、前の回が起動した組と確かめられたときだけ止めてからファイルを消す。
+def stop_leftover(
+    log_dir: Path,
+    *,
+    cwd: Optional[Path] = None,
+    stop: Optional[Callable[[int], None]] = None,
+    probe: GroupProbe = GroupProbe(),
+) -> Optional[str]:
+    """前の回が残した追跡の記録（各実行ディレクトリの `running.json`）の組を、前の回が起動した組と確かめられたときだけ止めてから消す。
 
     組の番号はホスト・PID の名前空間をまたいで一意でなく、使い回されもする（`leftover_action`）。前の回の組がもう無ければ
     ファイルだけを消す。確かめられないときと、ファイルが NDF の記録と確かめられない（読めない・形が違う・リンク）ときは、
     止めず消さずに、利用者に確かめてもらう文を返す（ほかは None）。
+    記録にはオーナー（作業場所 `cwd` と親のプロセス）がある。`cwd` を渡せば、オーナーの作業場所が `cwd` でない記録には触れず
+    （別の作業場所の検査は並べて動かす）、同じ作業場所で親のプロセスがまだ動いている記録は止めずに理由を返す。
+    止めるのは、親が既に終わった回の組だけ。オーナーの無い記録は、前の回の記録として扱う。
     `stop` を省けば `process_group.stop_detached_group`。
     """
-    path = _running_file(log_dir)
+    for _, run_dir in _run_dirs(log_dir):
+        note = _stop_leftover_in(run_dir, cwd, stop, probe)
+        if note is not None:
+            return note
+    return None
+
+
+def _stop_leftover_in(run_dir: Path, cwd: Optional[Path], stop: Optional[Callable[[int], None]], probe: GroupProbe) -> Optional[str]:
+    path = running_file(run_dir)
     if not os.path.lexists(path):
         return None
     found = _load_mapping(path) if path.is_file() and not path.is_symlink() else None
@@ -749,6 +674,12 @@ def stop_leftover(log_dir: Path, *, stop: Optional[Callable[[int], None]] = None
             f"{path} は NDF の静的解析の追跡の記録と確かめられない（読めないか形が違うかリンク）ので、消さず上書きしない。"
             "中身を確かめて消すか移してから打ち直す"
         )
+    owner = found.get("owner")
+    if cwd is not None and isinstance(owner, Mapping):
+        if owner.get("cwd") != str(cwd.resolve()):
+            return None  # 別の作業場所の検査
+        if probe.parent(owner):
+            return f"同じ作業場所で静的解析が動いている（{path}。親のプロセス {owner.get('pid')}）ので、止めず起動しない。終わるのを待って打ち直す"
     action = leftover_action(pgid, found.get("group_owner"), probe)
     if action == "unknown":
         return (
@@ -764,7 +695,7 @@ def stop_leftover(log_dir: Path, *, stop: Optional[Callable[[int], None]] = None
     return None
 
 
-def _with_tracking(runner: Runner, guard: Guard, log_dir: Path) -> Runner:
+def _with_tracking(runner: Runner, guard: Guard, run_dir: Path) -> Runner:
     """suite の起動を `guard` へ知らせ、上限をスロットの待ちから数え、終わったら `running.json` を消す `Runner`。"""
 
     def run(command: str, cwd: Path, timeout: float, **kwargs: Any) -> subprocess.CompletedProcess[str]:
@@ -774,7 +705,7 @@ def _with_tracking(runner: Runner, guard: Guard, log_dir: Path) -> Runner:
             return runner(command, cwd, timeout, launch=launch, **kwargs)
         finally:
             guard.pgid, guard.spawning = None, False
-            _running_file(log_dir).unlink(missing_ok=True)
+            running_file(run_dir).unlink(missing_ok=True)
             if guard.pending is not None:
                 raise SystemExit(128 + guard.pending)  # 起動の前（スロットの待ち）に受けた SIGTERM。待ちは中断で抜ける
 
@@ -861,6 +792,51 @@ def _emit_lint(a: argparse.Namespace, found: Mapping[str, Any], causes_log: Path
 
 
 @dataclass(frozen=True)
+class Tracked:
+    """`run_tracked` の結果: 回の実行ディレクトリと suite の結果。前の回の組を止められなければ `blocked` に理由があり、起動していない。"""
+
+    run_dir: Optional[Path]
+    ran: list[Ran]
+    blocked: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class Hands:
+    """`run_tracked` が使う道具: suite の記述（重さの判定に渡す）・起動と時計の関数・子へ渡す環境（`slots.allowed_env` で絞った値）。"""
+
+    declared: Sequence[Mapping[str, object]]
+    runner: Runner
+    clock: Callable[[], float]
+    env: Mapping[str, str]
+
+
+def run_tracked(
+    log_dir: Path,
+    cwd: Path,
+    suites: Sequence[scoped.LintSuite],
+    hands: Hands,
+    bounds: LintBounds,
+    deadline: float,
+) -> Tracked:
+    """同じ作業場所の前の回から残った suite を止め、実行ディレクトリを短い排他の中で割り当て、追跡つきの runner で suite を打つ。
+
+    `_lint`（`ndf route lint`）と、cross-review のラウンドの静的解析（`round_lint`）が同じ手順を通る。排他は割り当てと間引きの間だけで、
+    suite の実行中は持たない。止められない前の回の suite か、同じ作業場所で動いている回があれば、起動せずに `blocked` を返す。
+    """
+    unsure = stop_leftover(log_dir, cwd=cwd)
+    if unsure is not None:
+        return Tracked(None, [], unsure)
+    owner = parent_owner(cwd)
+    with lock_dir(log_dir):
+        run_dir = next_run_dir(log_dir, owner)
+        prune_runs(log_dir, [run_dir], limit=keep_runs())
+    with stop_on_sigterm(run_dir, owner=owner) as guard:
+        box = Session(cwd, run_dir, hands.declared, _with_tracking(hands.runner, guard, run_dir), hands.clock, hands.env)
+        ran = run_lint_suites(suites, box, bounds.timeout, deadline=deadline, advisory=bounds.advisory)
+    return Tracked(run_dir, ran)
+
+
+@dataclass(frozen=True)
 class Tools:
     """`_lint` が使う起動・時計・木の照会の関数と、期限を数え始めた時刻（`clock` の時刻）。"""
 
@@ -876,7 +852,7 @@ def _lint(a: argparse.Namespace, cwd: Path, project: Mapping[str, Any], tools: T
     test, suites = _lint_section(project)
     causes_log = Path(a.causes_log)
     log_dir = Path(a.log_dir)
-    unsure = stop_leftover(log_dir)  # 検査の対象が無くなっていても、前の回から残った suite を止める
+    unsure = stop_leftover(log_dir, cwd=cwd)  # 検査の対象が無くなっていても、前の回から残った suite を止める
     if unsure is not None:
         return _emit_lint(a, result.stopped(TOOL, "precondition", unsure), causes_log)
     twice = _names_twice(suites)
@@ -896,12 +872,11 @@ def _lint(a: argparse.Namespace, cwd: Path, project: Mapping[str, Any], tools: T
         return _emit_lint(a, reused_result(reused, key), causes_log)
     raw = test.get("suites")
     declared_suites = [s for s in raw if isinstance(s, Mapping)] if isinstance(raw, list) else []
-    run_dir = next_run_dir(log_dir)
-    prune_runs(log_dir, [run_dir, *_stamped_dir(log_dir)], limit=keep_runs())
-    with stop_on_sigterm(log_dir) as guard:
-        env = slots.allowed_env(os.environ, allow=tuple((tools.allow or default_branch_env_allow)(cwd)))
-        box = Session(cwd, run_dir, declared_suites, _with_tracking(runner, guard, log_dir), clock, env)
-        ran = run_lint_suites(suites, box, timeout, deadline=start + step_budget(), advisory=advisory)
+    env = slots.allowed_env(os.environ, allow=tuple((tools.allow or default_branch_env_allow)(cwd)))
+    tracked = run_tracked(log_dir, cwd, suites, Hands(declared_suites, runner, clock, env), bounds, start + step_budget())
+    if tracked.run_dir is None:
+        return _emit_lint(a, result.stopped(TOOL, "precondition", tracked.blocked or "前の回の静的解析を止められない"), causes_log)
+    run_dir, ran = tracked.run_dir, tracked.ran
     seen = {r.suite for r in ran}
     unrun = [s.name for s in suites if s.name not in advisory and s.name not in seen]
     found = as_lint(verdict(ran, run_dir, timeout, clock() - start, unrun=unrun))
@@ -911,7 +886,7 @@ def _lint(a: argparse.Namespace, cwd: Path, project: Mapping[str, Any], tools: T
     if ok:
         prune_runs(log_dir, [run_dir], limit=None)  # 前の回の消去は、合格の後処理がすべて済んでから
     else:
-        drop_stamp(log_dir)  # 前の合格の記録は、この回の結果が見えてから消す
+        drop_stamp(log_dir, key)  # 同じキーの前の合格の記録は、この回の結果が見えてから消す
     return result.emit(found)
 
 
@@ -937,7 +912,8 @@ def cmd_lint(
         why = f"--result の {out} は ndf route lint の結果でないか書き込めないので、消さず上書きしない。別のパスを渡して打ち直す"
         return result.emit(as_lint(result.stopped(TOOL, "precondition", why)))
     lint_pending.reclaim_stale(out)  # 公開の途中で止まった前の回の仮の結果
-    lint_pending.reclaim_stale(Path(a.log_dir) / STAMP_FILE)  # 同じく、仮の合格の記録と書きかけの HMAC のキー（同じ保存先）
+    lint_pending.reclaim_stale(Path(a.log_dir) / STAMP_DIR / "_")  # 同じく、仮の合格の記録
+    lint_pending.reclaim_stale(Path(a.log_dir) / lint_secret.HMAC_KEY_FILE)  # 書きかけの HMAC のキー
     try:
         out.unlink(missing_ok=True)
         read = lint_steps.read_lint_settings(cwd)  # 組む側（`lint_steps.declares_lint`）と同じ範囲で探す（PR 5191 の指摘 r2-3）

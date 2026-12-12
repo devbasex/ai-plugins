@@ -101,6 +101,8 @@ class Executed:
     passed: bool
     reused: bool
     output: str = ""
+    # 静的解析の違反か（テストの失敗と見分ける）
+    lint: bool = False
 
     def as_json(self) -> dict[str, Any]:
         return {
@@ -173,6 +175,21 @@ def approved_tests(g: git.Git, base: str) -> Approved:
     env_allow = tuple(n for n in raw if isinstance(n, str) and n) if isinstance(raw, list) else ()
     differs = None if head is None else approved.get("suites") != head.get("suites")
     return Approved(approved.get("suites"), env_allow, differs)
+
+
+def approved_test(g: git.Git, base: str) -> Mapping[str, Any]:
+    """マージ先のコミット `base` の `test` セクション（ファイルが無ければ空）。読めなければ `DriveStopped("precondition")`。
+
+    静的解析の設定（`test.suites` の `kind: lint`・`test.lint_*`）をマージ先から読むための薄い関数で、作業場所の設定は読まない。
+    """
+    try:
+        blob = g.blobs(f"{base}:{PROJECT_FILE}")[0]
+    except git.GitError as exc:
+        raise DriveStopped("precondition", f"マージ先の {PROJECT_FILE} を読めない: {exc}") from None
+    try:
+        return _test_section(blob)
+    except ValueError as exc:
+        raise DriveStopped("precondition", f"マージ先 {base} の {PROJECT_FILE} が JSON でない: {exc}") from None
 
 
 def settings_hash(suites: Any, env_allow: Sequence[str] = ()) -> str:

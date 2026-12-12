@@ -6,11 +6,18 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from ndf.core.route import lint, lint_pending, lint_secret
 from .test_lint import OWNER, Clock, Script, _left_by, configure, probe_of, run, suite
+
+
+def stamp(work: SimpleNamespace) -> Path:
+    """合格の記録のファイル（キーごとに 1 つ。無ければ存在しないパス）。"""
+    found = sorted((work.logs / lint.STAMP_DIR).glob("*.json"))
+    return found[0] if found else work.logs / lint.STAMP_DIR / "none.json"
 
 
 def test_no_unkeyed_hash_of_a_suite_name_or_command_is_written(work, capsys, last_result):
@@ -22,7 +29,7 @@ def test_no_unkeyed_hash_of_a_suite_name_or_command_is_written(work, capsys, las
         json.dumps(found),
         Path(work.args.result).read_text(),
         (work.logs / "001" / "lint.json").read_text(),
-        (work.logs / "passed.json").read_text(),
+        stamp(work).read_text(),
     ]
     hashes = [hashlib.sha256(v.encode("utf-8")).hexdigest() for v in ("lint-pw1", "check --password pw1")]
     assert all(h not in t for h in hashes for t in texts)
@@ -49,9 +56,7 @@ def test_a_stamp_key_others_can_read_is_not_used(work, capsys, last_result):
     run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
     again = Script(Clock(), {})
     run(work, again, capsys, last_result, lambda _c: "t1")
-    assert (
-        again.commands == ["run-a"] and not (work.logs / "passed.json").exists() and key.read_bytes() == b"k" * lint_secret.HMAC_KEY_BYTES
-    )
+    assert again.commands == ["run-a"] and not stamp(work).exists() and key.read_bytes() == b"k" * lint_secret.HMAC_KEY_BYTES
 
 
 def test_a_result_of_another_route_subcommand_is_neither_removed_nor_overwritten(work, capsys, last_result):
@@ -83,7 +88,7 @@ def test_a_cause_log_that_is_not_ndf_s_is_kept_and_the_pass_is_not_reported(work
     log.write_bytes(content)
     code, found = run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
     assert code != 0 and found["cause"]["kind"] == "precondition" and log.read_bytes() == content
-    assert not (work.logs / "passed.json").exists()
+    assert not stamp(work).exists()
 
 
 @pytest.mark.parametrize("content", [b"", b" \n\n"])
@@ -94,7 +99,7 @@ def test_an_empty_cause_log_is_kept_and_read_as_no_history(work, capsys, last_re
     log.write_bytes(content)
     code, found = run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
     assert code == 0 and found["status"] == "ok" and log.read_bytes() == content
-    assert (work.logs / "passed.json").exists()
+    assert stamp(work).exists()
 
 
 def test_a_key_half_written_by_a_stopped_run_never_blocks_reuse(work, monkeypatch, capsys, last_result):
@@ -132,7 +137,8 @@ def test_a_key_published_by_a_concurrent_run_is_not_replaced(work, monkeypatch):
 @pytest.mark.parametrize("content", ["利用者のメモ\n", '{"pgid": 42', '{"pgid": "x"}\n', "[1]\n"])
 def test_a_running_file_that_is_not_ndf_s_is_kept_and_stops_the_command(tmp_path, content):
     """`--log-dir` の `running.json` が NDF の追跡の記録と確かめられなければ、消さずに止める（r5-6）。"""
-    running = tmp_path / lint.RUNNING_FILE
+    (tmp_path / "001").mkdir()
+    running = tmp_path / "001" / lint.RUNNING_FILE
     running.write_text(content)
     stopped: list[int] = []
     note = lint.stop_leftover(tmp_path, stop=stopped.append, probe=probe_of())
@@ -142,11 +148,11 @@ def test_a_running_file_that_is_not_ndf_s_is_kept_and_stops_the_command(tmp_path
 def test_a_running_file_that_is_a_link_is_kept(tmp_path):
     target = tmp_path / "users.json"
     target.write_text(json.dumps({"pgid": 4242, "group_owner": OWNER}))
-    (tmp_path / "logs").mkdir()
-    (tmp_path / "logs" / lint.RUNNING_FILE).symlink_to(target)
+    (tmp_path / "logs" / "001").mkdir(parents=True)
+    (tmp_path / "logs" / "001" / lint.RUNNING_FILE).symlink_to(target)
     stopped: list[int] = []
     assert lint.stop_leftover(tmp_path / "logs", stop=stopped.append, probe=probe_of()) is not None
-    assert (tmp_path / "logs" / lint.RUNNING_FILE).is_symlink() and target.exists() and stopped == []
+    assert (tmp_path / "logs" / "001" / lint.RUNNING_FILE).is_symlink() and target.exists() and stopped == []
 
 
 def test_files_named_like_the_old_journal_or_pending_files_outside_the_staging_directory_are_kept(work, monkeypatch, capsys, last_result):
