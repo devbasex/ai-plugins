@@ -83,9 +83,14 @@ def test_budget_counts_only_the_lint_time(monkeypatch) -> None:
 
 def test_settings_digest_changes_with_the_advisory_set_and_needs_the_private_key() -> None:
     a, key = settings(suite("a")), b"k" * 32
-    assert rl.settings_digest(a, key) != rl.settings_digest(settings(suite("a"), advisory=("a",)), key)
-    assert rl.settings_digest(a, key) == rl.settings_digest(settings(suite("a")), key) != rl.settings_digest(a, b"x" * 32)
-    assert rl.settings_digest(a, None) is None
+    assert rl.settings_digest(a, key, ()) != rl.settings_digest(settings(suite("a"), advisory=("a",)), key, ())
+    assert rl.settings_digest(a, key, ()) == rl.settings_digest(settings(suite("a")), key, ()) != rl.settings_digest(a, b"x" * 32, ())
+    assert rl.settings_digest(a, None, ()) is None
+
+
+def test_settings_digest_changes_with_the_names_added_to_the_environment() -> None:
+    a, key = settings(suite("a")), b"k" * 32
+    assert rl.settings_digest(a, key, ("A", "B")) == rl.settings_digest(a, key, ("B", "A")) != rl.settings_digest(a, key, ("A",))
 
 
 def test_check_never_starts_a_suite_when_local_is_not_ok(env) -> None:
@@ -158,6 +163,24 @@ def test_only_the_approved_names_are_added_to_the_suites_environment(env, monkey
     env.run.runner = runner
     rl.check(env.run, settings(suite("a")), rl.Budget(), True)
     assert seen[0]["SOME_TOOL_SETTING"] == "1" and "SOME_TOOL_TOKEN" not in seen[0]
+
+
+@pytest.mark.parametrize("timed_out", [False, True])
+def test_the_values_of_the_added_variables_are_hidden_in_the_log_and_from_the_fixer(env, monkeypatch, timed_out) -> None:
+    monkeypatch.setenv("SOME_TOOL_SETTING", "plain value-0123")
+    env.run.lint_env_allow = ("SOME_TOOL_SETTING",)
+
+    def runner(command: str, cwd: Path, timeout: float, **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        out, err = "E1 bad plain value-0123\n", "X_TOKEN=plain value-0123\n"
+        if timed_out:
+            raise subprocess.TimeoutExpired(command, timeout, output=out.encode(), stderr=err.encode())
+        return subprocess.CompletedProcess(command, 1, out, err)
+
+    env.run.runner = runner
+    ran = rl.run_once(env.run, settings(suite("a")), 1000.0).ran
+    log = Path(str(ran[0].log)).read_text(encoding="utf-8")
+    assert "E1 bad" in log and "plain" not in log and "value-0123" not in log
+    assert all("value-0123" not in e.output for e in rl.as_executed(ran, "h"))
 
 
 def test_check_without_suites_is_none(env) -> None:

@@ -91,19 +91,20 @@ def _lint_log(cfg: Any) -> tuple[Path, bool]:
 
 
 def lint_settings(run: Any) -> Optional[str]:
-    """静的解析の設定をマージ先から 1 回だけ読み、指紋（`round_lint.settings_digest`）を返す。キーを用意できなければ None。"""
+    """静的解析の設定をマージ先から 1 回だけ読み、指紋（`round_lint.settings_digest`）を返す。キーを用意できなければ None。
+    手元で実行しない PR は suite を起動しないので、子へ足す環境変数の名前を読まない。"""
     state: LintState = run.lint
     if not state.read:
         test_settings(run)
         state.approved = round_lint.approved_suites(run.test_section)
-        if state.approved.suites:
+        if state.approved.suites and run.local_ok:
             state.env_allow = lint.default_branch_env_allow(run.cfg.worktree)
         try:
             secret = lint.stamp_secret(_lint_log(run.cfg)[0])
         except OSError as exc:
             run.warnings.append(f"静的解析の記録の保存先を使えない: {exc}")
             secret = None
-        state.digest = round_lint.settings_digest(state.approved, secret)
+        state.digest = round_lint.settings_digest(state.approved, secret, state.env_allow)
         state.read = True
     return state.digest
 
@@ -145,11 +146,11 @@ def ensure_lint(run: Any, round_no: int, record: dict[str, Any], start: str, lau
     直させ、テストから実行し直す。実行したらテストの `status`（実行できなければ `errored`）を返し、実行しなければ None。"""
     if rd.LINT in record:
         return None
-    digest = lint_settings(run)
-    if lint_recorded(store.list_of(run.data, store.ROUNDS), run.g.rev_parse("HEAD"), digest, run.local_ok):
+    digest, head = lint_settings(run), run.g.rev_parse("HEAD")
+    if lint_recorded(store.list_of(run.data, store.ROUNDS), head, digest, run.local_ok):
         return None
     tests = record[fin.TESTS]
-    resume = round_tests.LintResume(int(tests["fix_attempts"]), tests)
+    resume = round_tests.LintResume(int(tests["fix_attempts"]), tests, head)
     return _round_tests(run, round_no, record, start, launch, resume)
 
 

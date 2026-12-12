@@ -18,7 +18,7 @@ import re
 import shutil
 import sys
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
@@ -198,11 +198,14 @@ def redact(value: Any, secrets: Optional[list[str]] = None) -> Any:
     return _mask(value if isinstance(value, str) else str(value), secrets)
 
 
-def redact_output(text: str) -> str:
+def redact_output(text: str, added: Sequence[str] = ()) -> str:
     """コマンド・出力・suite の名前の認証情報を伏せる。秘密鍵のブロックを原文で先に伏せ、全文と行ごとの伏せ字を掛ける。
 
     トークンの形に当たらない値も、オプション（`--token 値`）・JSON のキー（`"token": "値"`）・環境変数の代入（`GH_TOKEN=値`）の
     名前が資格情報を表せば値を伏せる（`STRUCTURED_SECRETS`）。
+
+    `added` は名前や形では秘密と分からない、呼び手が知っている伏せる値（#5304）。値の一部だけが先に伏せられて残りが出ないよう、
+    名前で探す伏せ字より前に伏せる。
 
     cross-refactoring の手元の最終ゲートと `ndf route lint` が、ログ・結果・状態のファイルへ書く前に使う。
     """
@@ -222,6 +225,8 @@ def redact_output(text: str) -> str:
             continue
         out.append(line)
     joined = "\n".join(out)
+    if added:
+        joined = str(redact(joined, list(added)))
     for pattern in STRUCTURED_SECRETS:
         joined = pattern.sub(lambda m: m.group(1) + MASK, joined)
     masked = str(redact(joined))

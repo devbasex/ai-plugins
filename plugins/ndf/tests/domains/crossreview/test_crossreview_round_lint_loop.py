@@ -152,7 +152,7 @@ def test_a_resumed_round_starts_from_the_lint_with_the_recorded_attempts(work, l
     tests = {"status": "passed", "head": head, "from": start, "fix_attempts": 1, "runs": []}
     handed: list[list[bool]] = []
     step = _Lint([_violation()], [_violation()])
-    resume = round_tests.LintResume(1, tests)
+    resume = round_tests.LintResume(1, tests, head)
     record = round_tests.run_round_tests(_Run(work), start, [], _fixing(work, handed), linting=round_tests.Linting(step, resume))
     assert handed == [[True]] and record["fix_attempts"] == 2
     assert step.heads[0] == head and len(launched) == 1  # 最初の回はテストを実行せず、直しの後に実行する
@@ -262,6 +262,31 @@ def test_a_recorded_head_is_not_linted_again(driven):
     driven.run.data["rounds"].insert(0, {"lint": {"status": "passed", "head": head, "settings": digest}})
     assert _after(driven) == fin.CONVERGED
     assert driven.lints.calls == 0
+
+
+def test_a_pass_recorded_before_the_added_variables_changed_is_linted_again(driven, monkeypatch):
+    digest = drive_tests.lint_settings(driven.run)
+    driven.run.data["rounds"].insert(0, {"lint": {"status": "passed", "head": _head(driven.run.cfg.worktree), "settings": digest}})
+    monkeypatch.setattr(lint, "default_branch_env_allow", lambda _cwd: ("SOME_TOOL_SETTING",))
+    driven.run.lint = drive_tests.LintState()  # 次の起動
+    assert _after(driven) == fin.CONVERGED
+    assert driven.lints.calls == 1
+
+
+def test_an_untrusted_pr_does_not_read_the_added_variables(driven, monkeypatch):
+    reads: list[Path] = []
+    monkeypatch.setattr(lint, "default_branch_env_allow", lambda cwd: reads.append(cwd) or ())
+    driven.run.local_ok = False
+    _after(driven)
+    assert reads == [] and driven.record["lint"]["status"] == "untrusted"
+
+
+def test_the_head_read_for_the_recorded_pass_is_handed_to_the_lint(driven, monkeypatch):
+    head, reads = _head(driven.run.cfg.worktree), []
+    monkeypatch.setattr(type(driven.run.g), "rev_parse", lambda _self, name: reads.append(name) or head)
+    driven.record["tests"] = {"status": "passed", "head": head, "from": driven.start, "fix_attempts": 0, "runs": []}
+    assert drive_tests.ensure_lint(driven.run, 1, driven.record, driven.start, None) == "passed"
+    assert reads == ["HEAD"] and driven.lints.calls == 1
 
 
 def test_a_violation_is_handed_to_the_fixer_and_the_round_goes_on(driven):

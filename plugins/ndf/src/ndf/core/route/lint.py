@@ -485,10 +485,12 @@ def promote_stamp(pending: Pending, within: Optional[float] = None) -> None:
     lint_pending.settled(pending)
 
 
-def _output_text(value: object) -> str:
-    if isinstance(value, bytes):
-        return value.decode("utf-8", "replace")
-    return value if isinstance(value, str) else ""
+def _output_text(found: Any, env: Optional[Mapping[str, str]]) -> str:
+    """結果か時間切れの標準出力と標準エラー。認証情報と、子へ足した環境変数の値を伏せる。"""
+    parts = [
+        v.decode("utf-8", "replace") if isinstance(v, bytes) else v if isinstance(v, str) else "" for v in (found.stdout, found.stderr)
+    ]
+    return redact_output("".join(parts), lint_secret.added_values(env))
 
 
 def _write_log(path: Path, text: str, append: bool) -> None:
@@ -504,11 +506,11 @@ def run_one(suite: scoped.LintSuite, index: int, box: Session, timeout: float, *
     try:
         done = box.runner(suite.command, box.cwd, timeout, suites=box.declared, env=box.env)
     except subprocess.TimeoutExpired as exc:
-        out = redact_output(_output_text(exc.stdout) + _output_text(exc.stderr))
+        out = _output_text(exc, box.env)
         _write_log(log, f"{out}上限 {timeout:g} 秒を超えた\n", append)
         return replace(base, timed_out=True, limit=timeout, seconds=box.clock() - started)
     seconds = box.clock() - started
-    _write_log(log, redact_output(_output_text(done.stdout) + _output_text(done.stderr)), append)
+    _write_log(log, _output_text(done, box.env), append)
     code = done.returncode
     if code == 0:
         return replace(base, exit_code=0, passed=True, seconds=seconds)

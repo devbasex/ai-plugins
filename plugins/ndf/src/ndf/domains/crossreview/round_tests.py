@@ -145,10 +145,11 @@ class LintNotRun(Exception):
 
 
 class LintResume(NamedTuple):
-    """静的解析から続けるラウンドの、共有の数えの使った回数と、記録済みの通ったテストの記録。"""
+    """静的解析から続けるラウンドの、共有の数えの使った回数・記録済みの通ったテストの記録・呼び手が読んだ今の HEAD（最初の回は読み直さない）。"""
 
     attempts: int
     tests: Mapping[str, Any]
+    head: str
 
 
 class Linting(NamedTuple):
@@ -517,7 +518,7 @@ def run_round_tests(
     attempts = resume.attempts if resume is not None else 0
     earlier, keep = list(previous), list(carried)
     while True:
-        head = run.g.rev_parse("HEAD")
+        head = resume.head if resume is not None else run.g.rev_parse("HEAD")
         sel: Optional[Selection] = None
         failed: list[Executed] = []
         if resume is not None:

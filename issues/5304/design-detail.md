@@ -369,7 +369,7 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | `Budget` | `round_lint.py` | 新設 | `class Budget: used: float = 0.0` と `left() -> float`・`spend(seconds: float) -> None` | 1 ラウンドの静的解析（`check` の全体。合格の鍵の準備と結果の保存を含む）に使った時間の合計。残りは `lint.step_budget()` から合計を引いた値。修正担当と関連テストの時間は数えない |
 | `LintNotRun` | `round_lint.py` | 新設 | `class LintNotRun(Exception)`（`cause`・`detail`・`ran` を持つ） | 止める suite を最後まで実行できなかった |
 | `approved_suites` | `round_lint.py` | 新設 | `approved_suites(test: Mapping[str, Any]) -> Approved` | `round_tests.approved_tests` が読んだマージ先の `test` のセクションから、静的解析の設定を取り出す（純粋。Git を起動しない） |
-| `settings_digest` | `round_lint.py` | 新設 | `settings_digest(a: Approved, secret: Optional[bytes]) -> Optional[str]` | suite の名前とコマンドの組と上限、止めない suite の集合（`test.lint_advisory_suites`）の HMAC。`secret` は合格の記録と同じキー（`lint.stamp_secret`）。コマンドは認証情報を含みうるので、記録を読める人が候補と照らし合わせられるキーの無いハッシュにしない。キーが無ければ None で、前の記録と同じ設定とは見なさない |
+| `settings_digest` | `round_lint.py` | 新設 | `settings_digest(a: Approved, secret: Optional[bytes], env_allow: Sequence[str]) -> Optional[str]` | suite の名前とコマンドの組と上限、止めない suite の集合（`test.lint_advisory_suites`）、子へ足す環境変数の名前（`lint.env_policy`）の HMAC。`secret` は合格の記録と同じキー（`lint.stamp_secret`）。コマンドは認証情報を含みうるので、記録を読める人が候補と照らし合わせられるキーの無いハッシュにしない。キーが無ければ None で、前の記録と同じ設定とは見なさない |
 | `check` | `round_lint.py` | 新設 | `check(run: LintRun, a: Approved, budget: Budget, local_ok: bool) -> Checked` | 静的解析の唯一の入口。`local_ok` が偽なら suite を起動せず `untrusted` を返す。真なら、実行の前に作業場所の木（`lint.tree_state`）を読んで合格の鍵を決め、`run_once` を呼んで `judge` する |
 | `run_once` | `round_lint.py` | 新設 | `run_once(run: LintRun, a: Approved, deadline: float) -> lint.Tracked` | `lint.run_tracked` を 1 回呼ぶ（`check` からだけ呼ぶ） |
 | `judge` | `round_lint.py` | 新設 | `judge(ran: Sequence[lint.Ran], a: Approved) -> Judged` | 結果を `passed`・`failed`・`not_run` に分ける（純粋） |
@@ -378,7 +378,7 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | `write_pass` | `round_lint.py` | 新設 | `write_pass(run: LintRun, key: lint.Key, ran: Sequence[lint.Ran], run_dir: Path, deadline: float) -> None` | すべて通った回に、push の前の静的解析と同じ形の suite の結果（`lint.json`）と合格の記録を書く |
 | `run_tracked` | `core/route/lint.py` | 新設 | `run_tracked(log_dir: Path, cwd: Path, suites, declared, runner, clock, env, timeout: float, deadline: float, advisory) -> Tracked` | 同じ作業場所の前の回から残った suite を止め、実行ディレクトリを短い排他の中で割り当て、その回の追跡つきの runner の中で `run_lint_suites` を呼ぶ。`_lint` も同じ関数を呼ぶ |
 | `run_round_tests` | `round_tests.py` | 変更 | `run_round_tests(run, start, carried, fix, previous=(), lint: Optional[LintStep] = None, resume: Optional[LintResume] = None) -> dict[str, Any]` | テストが通った後に `lint` を呼び、落ちていれば共有の数えで `fix` へ渡す。`LintNotRun` を捕まえ、通ったテストの記録と一緒に返す。`resume` があれば、テストを飛ばして静的解析から始める |
-| `LintResume` | `round_tests.py` | 新設 | `class LintResume(NamedTuple): attempts: int; tests: Mapping[str, Any]` | 再開するラウンドの共有の数えと、記録済みの通ったテストの記録 |
+| `LintResume` | `round_tests.py` | 新設 | `class LintResume(NamedTuple): attempts: int; tests: Mapping[str, Any]; head: str` | 再開するラウンドの共有の数えと、記録済みの通ったテストの記録と、呼び手が読んだ今の HEAD（最初の回は読み直さない） |
 | `Executed` | `round_tests.py` | 変更 | 欄 `lint: bool = False` を足す | 静的解析の違反を見分ける |
 | `Approved.test` | `round_tests.py` | 新設 | 欄 `test: Mapping[str, Any]` | `approved_tests` が 1 回の Git の起動で読んだ、マージ先の `test` のセクション。静的解析の設定も同じ読み込みから取り出す |
 | `lint_settings` | `drive_tests.py` | 新設 | `lint_settings(run: Any) -> Optional[str]` | 静的解析の設定をマージ先から 1 回だけ読み、指紋（`settings_digest` の値。None もある）を返す（`test_settings` と同じ形） |
@@ -391,7 +391,7 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 
 型 `LintStep = Callable[[str], Sequence[Executed]]`（`round_tests.py`）は、HEAD を受け取り、落ちた違反の並び（通れば空）を返す。実行できなければ `round_lint.LintNotRun` を送る。
 
-`run_round_tests` と `LintNotRun` の契約: `run_round_tests` は `LintNotRun` を捕まえ、その時点の通ったテストの記録（`tests` の `status`・`head`・`settings`）と、共有の数えの使った回数を、`lint_not_run`（`cause`・`detail`・`attempts`・`ran`）と一緒に返す。`drive_tests._round_tests` は、`record["tests"]` に通ったテストの記録を、`record["lint"]` に `NOT_RUN` の記録（`attempts` を含む）を置き、ラウンドを `errored` にする。これで、再開の前提の `tests.status ∈ TESTS_SETTLED` と、戻す回数の両方が記録に残る。再開では、`drive_resume.lint_resume` が `LintResume(attempts=記録の attempts, tests=記録の tests)` を作って `run_round_tests` に渡し、`run_round_tests` は最初の回だけテストを実行せず静的解析から始め、数えを `attempts` から続ける。
+`run_round_tests` と `LintNotRun` の契約: `run_round_tests` は `LintNotRun` を捕まえ、その時点の通ったテストの記録（`tests` の `status`・`head`・`settings`）と、共有の数えの使った回数を、`lint_not_run`（`cause`・`detail`・`attempts`・`ran`）と一緒に返す。`drive_tests._round_tests` は、`record["tests"]` に通ったテストの記録を、`record["lint"]` に `NOT_RUN` の記録（`attempts` を含む）を置き、ラウンドを `errored` にする。これで、再開の前提の `tests.status ∈ TESTS_SETTLED` と、戻す回数の両方が記録に残る。再開では、`drive_resume.lint_resume` が `LintResume(attempts=記録の attempts, tests=記録の tests, head=今の HEAD)` を作って `run_round_tests` に渡し、`run_round_tests` は最初の回だけテストを実行せず静的解析から始め、数えを `attempts` から続ける。
 
 どの経路でも、静的解析は `drive_tests.lint_step` が作る呼び出しを通り、その中の `round_lint.check` が最初に `local_ok`（`round_tests.may_run_locally` の今の値）を見る。偽なら suite を起動せず `untrusted` を返す。経路は、共有のテストのループ（修正の後）、修正の無いラウンドで終わる前（`ensure_lint`）、前回の結果を返す前（`drive_resume.reuse`）、`not_run` からの再開（`drive_resume.lint_resume`）の 4 つで、どれも `round_lint.run_once` を直に呼ばない。
 
