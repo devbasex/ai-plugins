@@ -58,3 +58,26 @@ def test_without_a_github_remote_history_is_neither_read_nor_written(work: git.G
 def test_metrics_dir_overrides_the_history_root(tmp_path: Path) -> None:
     got = allocation.history_path("o/r", {"NDF_METRICS_DIR": str(tmp_path / "m"), "XDG_STATE_HOME": str(tmp_path / "x")})
     assert got == tmp_path / "m" / "o--r" / allocation.HISTORY_NAME
+
+
+def test_append_and_rows_round_trip_by_kind_and_skip_broken_lines(work: git.Git) -> None:
+    path = allocation.append(work, {"kind": "rejected", "path": "a.py"})
+    allocation.append(work, {"kind": "outcome", "result": "completed"})
+    allocation.append(work, {"kind": "rejected", "path": "b.py"})
+    assert path == allocation.history_path("o/r")
+    path.write_text(path.read_text(encoding="utf-8") + "壊れた行\n[1]\n", encoding="utf-8")
+    assert [r["path"] for r in allocation.rows(work, "rejected")] == ["a.py", "b.py"]
+    assert [r["result"] for r in allocation.rows(work, "outcome")] == ["completed"]
+    assert allocation.rows(work, "run") == []
+
+
+def test_rows_without_a_file_or_a_github_remote_is_empty(work: git.Git) -> None:
+    assert allocation.rows(work, "outcome") == []
+    work.run("remote", "set-url", "origin", "/somewhere/else.git")
+    assert allocation.append(work, {"kind": "outcome"}) is None
+    assert allocation.rows(work, "outcome") == []
+
+
+def test_other_kinds_do_not_change_the_allocation_table(work: git.Git) -> None:
+    allocation.append(work, {"kind": "outcome", "kinds": {"test": {"count": 1, "seconds": 6000}}})
+    assert allocation.table(work, work.cwd)["source"] == "defaults"

@@ -114,3 +114,74 @@ def test_run_row_counts_only_adopted_items() -> None:
     }
     assert row["fix"] == {"launches": 2.0, "seconds": 50.0} and row["verify"] == {"items": 3.0, "seconds": 12.0}
     assert allocation_history_decide.build_table([row], allocation_decide.decide(_defaults(), None))["test"] == 0.5
+
+
+def test_rejected_row_keeps_the_target_the_reason_and_the_pr() -> None:
+    item = {"path": "a.py", "symbol": "f", "technique": "inline", "title": "t", "tier": 1}
+    assert allocation_history_decide.rejected_row(item, "テストが落ちた", 7, "T") == {
+        "schema": 2,
+        "kind": "rejected",
+        "at": "T",
+        "pr": 7,
+        "path": "a.py",
+        "symbol": "f",
+        "technique": "inline",
+        "reason": "テストが落ちた",
+    }
+    assert allocation_history_decide.rejected_row({}, "r", 1, "T")["technique"] == "unknown"
+
+
+def _effect(before: dict, after: dict) -> dict:
+    return {"before": before, "after": after}
+
+
+def test_outcome_row_counts_items_effect_and_the_base_merge() -> None:
+    state = {
+        "pr": 7,
+        "merges": [{"source": "pr_head", "commit": "c"}, {"source": "base", "commit": "d"}],
+        "items": [
+            {"status": "adopted", "effect": _effect({"complexity": 8, "length": 40}, {"complexity": 3, "length": 15})},
+            {"status": "adopted", "effect": _effect({"complexity": 6}, {"complexity": 4})},
+            {"status": "adopted"},
+            {"status": "reverted", "effect": _effect({"complexity": 99}, {"complexity": 1})},
+        ],
+    }
+    row = allocation_history_decide.outcome_row(state, "11.4.6", "completed", "T")
+    assert row["kind"] == "outcome" and row["version"] == "11.4.6" and row["result"] == "completed"
+    assert row["pr"] == 7 and row["base_merged"] is True and row["items"] == 3
+    assert row["effect"] == {"measured": 2, "before": {"complexity": 14.0, "length": 40.0}, "after": {"complexity": 7.0, "length": 15.0}}
+
+
+def test_outcome_row_without_merges_or_items() -> None:
+    row = allocation_history_decide.outcome_row({}, None, "pr_ci_failed", "T")
+    assert row["base_merged"] is False and row["items"] == 0 and row["version"] is None
+    assert row["effect"] == {"measured": 0, "before": {}, "after": {}}
+
+
+def test_summarize_groups_outcome_rows_by_version() -> None:
+    state = {"items": [{"status": "adopted", "effect": _effect({"length": 30}, {"length": 10})}]}
+    rows = [
+        allocation_history_decide.outcome_row(state, "11.4.5", "completed", "T1"),
+        _run({}),
+        allocation_history_decide.rejected_row({}, "r", 1, "T"),
+        allocation_history_decide.outcome_row(state, "11.4.6", "completed", "T2"),
+        allocation_history_decide.outcome_row({}, "11.4.5", "withdrawn", "T3"),
+        allocation_history_decide.outcome_row({}, None, "signed_off", "T4"),
+    ]
+    got = allocation_history_decide.summarize(rows)
+    assert [g["version"] for g in got] == ["11.4.5", "11.4.6", "不明"]
+    first = got[0]
+    assert first["runs"] == 2 and first["results"] == {"completed": 1, "withdrawn": 1} and first["items"] == 1
+    assert first["effect"] == {"measured": 1, "before": {"length": 30.0}, "after": {"length": 10.0}}
+    assert got[2]["results"] == {"signed_off": 1}
+
+
+def test_summarize_without_rows_is_empty() -> None:
+    assert allocation_history_decide.summarize([]) == []
+    assert allocation_history_decide.summarize([_run({})]) == []
+
+
+def test_table_ignores_rejected_and_outcome_rows() -> None:
+    values = allocation_decide.decide(_defaults(), None)
+    rows = [allocation_history_decide.outcome_row({}, "1", "completed", "T"), allocation_history_decide.rejected_row({}, "r", 1, "T")]
+    assert allocation_history_decide.build_table(rows, values)["source"] == "defaults"
