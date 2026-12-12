@@ -209,6 +209,20 @@ def focus_of(raw: Any, where: str) -> tuple[str, ...]:
     return tuple(x.strip() for x in focus)
 
 
+THREAT_SCOPE = "threat_scope"
+
+
+def threat_scope_of(raw: Mapping[str, Any], where: str) -> str:
+    """`.ndf/review.json` の中身（`focus_of` が version を確かめた後）から、プロジェクトがレビューで防ぐと決めた脅威の範囲（#5304 の決定 4）。
+    キーが無ければ空文字。文字列なら前後の空白を除いた値。文字列でなければ `ReviewDeclInvalid`。"""
+    if THREAT_SCOPE not in raw:
+        return ""
+    value = raw[THREAT_SCOPE]
+    if not isinstance(value, str):
+        raise ReviewDeclInvalid(f"{where} の {THREAT_SCOPE} が {value!r}。文字列を書く")
+    return value.strip()
+
+
 def fixer_sessions_of(raw: Mapping[str, Any], where: str) -> bool:
     """`.ndf/review.json` の中身（`focus_of` が version を確かめた後）から、修正担当の会話を保存するか（#4013）。
     キーが無ければ偽。真偽値でなければ `ReviewDeclInvalid`（どちらの側にも黙って倒さない）。"""
@@ -380,6 +394,23 @@ def citation_text(error: Mapping[str, Any], version: int) -> str:
 def fixer_tests_by_run() -> str:
     """修正担当への指示にいつも足す、テストは `run` が実行するので自分では打たない旨の文（`test.ci.only` によらない。#4850 の決定 5）。"""
     return str(_table()["fixer_tests_by_run"])
+
+
+def fixer_scope(design_pr: bool) -> str:
+    """修正担当へ渡す、直してよい範囲と直してはいけない範囲の文。設計の PR は設計書と要求仕様書を直してよい文（#5304 の決定 5）。"""
+    return str(_table()["fixer_scope"]["design" if design_pr else "code"])
+
+
+def reviewer_scope(with_design: bool) -> str:
+    """相手役へ渡す、範囲の外の指摘を critical・major にしない文。`with_design` は承認済みの設計の文書を渡せた実装の PR のとき真で、
+    設計の外も範囲の基準に入れる。退行の文と、範囲によらず重要度を下げない 2 つの例外が続く（#5304 の決定 5）。"""
+    t = _table()["reviewer_scope"]
+    return "\n".join([t["with_design" if with_design else "pr_only"], t["regression"], t["protect"], t["redline"]])
+
+
+def design_gap_howto() -> str:
+    """設計の不足の返し方と、例外を人に問う区分で返す書き方（#5304 の決定 6）。"""
+    return str(_table()["design_gap_howto"])
 
 
 def fixer_self_review() -> str:
