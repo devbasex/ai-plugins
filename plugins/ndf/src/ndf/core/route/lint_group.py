@@ -275,24 +275,33 @@ def _stop_confirmed(pgid: int, left: Callable[[], float]) -> bool:
     process_group.stop_detached_group(pgid, within=left())
     end = time.monotonic() + min(limits.seconds(process_group.STOP_TREE), max(0.0, left()))
     while _members_remain(pgid):
-        if time.monotonic() >= end:
+        rest = end - time.monotonic()
+        if rest <= 0:
             return False
-        time.sleep(limits.value(process_group.STOP_TREE, "interval"))
+        time.sleep(min(limits.value(process_group.STOP_TREE, "interval"), rest))
     return True
 
 
 def _members_remain(pgid: int) -> bool:
-    """組に動いている成員が残るか。終わったが親に回収されていない成員（ゾンビ）は、作業場所に触れないので数えない。"""
+    """組に動いている成員が残るか。終わったが親に回収されていない成員（ゾンビ）は、作業場所に触れないので数えない。
+
+    組の成員と分かったプロセスの状態を照会できなければ、終わったとは決めず、残っているとみなす。
+    """
     if not process_group.group_alive(pgid):
         return False
     for proc in psutil.process_iter():
         try:
-            if os.getpgid(proc.pid) == pgid and proc.status() != psutil.STATUS_ZOMBIE:
+            if os.getpgid(proc.pid) != pgid:
+                continue
+        except OSError:  # noqa: S112 外部コマンド: 終わったか、組を照会できない（この利用者が起動した組の成員でない）プロセスは数えない
+            continue
+        try:
+            if proc.status() != psutil.STATUS_ZOMBIE:
                 return True
-        except (psutil.NoSuchProcess, ProcessLookupError):  # noqa: S112 外部コマンド: 調べる間に終わったプロセスは数えない
+        except psutil.NoSuchProcess:  # noqa: S112 外部コマンド: 調べる間に終わった成員は数えない
             continue
-        except (psutil.Error, OSError):  # noqa: S112 外部コマンド: 組を照会できないプロセスは、この利用者が起動した組の成員でない
-            continue
+        except (psutil.Error, OSError):  # noqa: NDF401 外部コマンド: 成員の状態を照会できない。終わったとは決めない
+            return True
     return False
 
 

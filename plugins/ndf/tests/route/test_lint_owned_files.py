@@ -9,6 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
+import psutil
 import pytest
 
 from ndf.core.route import lint, lint_group, lint_pending, lint_secret
@@ -344,3 +345,60 @@ def test_only_the_registered_run_stops_the_leftover(tmp_path):
 
     assert lint.stop_leftover(tmp_path, cwd=tmp_path, stop=stop, probe=replace(probe_of(), parent=alive)) is None
     assert signalled == [4242] and second[0] is not None and not running.exists()
+
+
+@pytest.mark.parametrize("stopped", [True, False])
+def test_a_run_number_reused_after_the_reclaim_keeps_its_registration(tmp_path, monkeypatch, stopped):
+    """回収に使ったディレクトリを消した直後に別の起動が同じ番号を使っても、その登録を消さない（回収の成否によらない）。"""
+    _leftover(tmp_path)
+    remove = lint.shutil.rmtree
+    reused: list[Path] = []
+
+    def removed_then_reused(path: Path, **kwargs: bool) -> None:
+        remove(path, **kwargs)
+        made(path)
+        (path / lint_group.ACTIVE_FILE).touch()
+        reused.append(path)
+
+    monkeypatch.setattr(lint.shutil, "rmtree", removed_then_reused)
+    note = lint.stop_leftover(tmp_path, cwd=tmp_path, stop=lambda _p: stopped, probe=probe_of())
+    assert (note is None) is stopped
+    assert [p.name for p in reused] == ["002"] and (reused[0] / lint_group.ACTIVE_FILE).exists()
+
+
+@pytest.mark.parametrize(
+    ("status", "remains"),
+    [
+        (psutil.AccessDenied(7), True),
+        (PermissionError(), True),
+        (psutil.NoSuchProcess(7), False),
+        (psutil.STATUS_ZOMBIE, False),
+        (psutil.STATUS_SLEEPING, True),
+    ],
+)
+def test_a_member_whose_status_cannot_be_read_counts_as_remaining(monkeypatch, status, remains):
+    def read() -> str:
+        if isinstance(status, Exception):
+            raise status
+        return status
+
+    monkeypatch.setattr(lint_group.process_group, "group_alive", lambda _p: True)
+    monkeypatch.setattr(lint_group.os, "getpgid", lambda _p: 4242)
+    monkeypatch.setattr(lint_group.psutil, "process_iter", lambda: [SimpleNamespace(pid=7, status=read)])
+    assert lint_group._members_remain(4242) is remains
+
+
+def test_the_wait_for_a_stopped_group_does_not_pass_the_deadline(monkeypatch):
+    """止めた組の終わりを待つ間隔を、期限までの残り時間に縮める。"""
+    now, naps = [0.0], []
+
+    def sleep(seconds: float) -> None:
+        naps.append(seconds)
+        now[0] += seconds
+
+    monkeypatch.setattr(lint_group, "time", SimpleNamespace(monotonic=lambda: now[0], sleep=sleep))
+    monkeypatch.setattr(lint_group.process_group, "stop_detached_group", lambda _p, **_k: None)
+    monkeypatch.setattr(lint_group, "_members_remain", lambda _p: True)
+    left = lint_group.limits.value(lint_group.process_group.STOP_TREE, "interval") / 2
+    assert lint_group._stop_confirmed(4242, lambda: left - now[0]) is False
+    assert naps == [left]

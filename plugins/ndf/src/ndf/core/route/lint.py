@@ -799,7 +799,7 @@ def _claim_run(
     cwd: Path,
     left: Callable[[], float],
     *,
-    prune: bool = False,
+    runs_suites: bool = False,
     stop: Optional[Callable[[int], Optional[bool]]] = None,
     probe: GroupProbe = GroupProbe(),
 ) -> Iterator[Claim]:
@@ -807,19 +807,25 @@ def _claim_run(
 
     同じ作業場所の回の確かめと登録は 1 つの排他の中で行い、組の停止は登録の後・排他の外で行う。残った組を止めるのは登録できた
     1 つの起動だけになり、停止の待ちは別の作業場所を塞がない。ロックの取得と停止には残り時間 `left()` を渡す。
+
+    `runs_suites` は、登録の後に suite を打つか。打つ回は登録のときに古い回を間引く。打たない回（残った組を止められなかった回も
+    含む）のディレクトリは、終わりに消す。消した後の番号は別の起動が使い直せるので、登録を外してからディレクトリを消し、
+    その後は同じパスに触れない。
     """
     owner = parent_owner(cwd)
-    run_dir, leftover, blocked = _lock_and_register(log_dir, cwd, owner, left, prune=prune, probe=probe)
+    run_dir, leftover, blocked = _lock_and_register(log_dir, cwd, owner, left, prune=runs_suites, probe=probe)
     if run_dir is None:
         yield Claim(None, owner, blocked)
         return
+    discard = True
     try:
         blocked = stop_groups(leftover, left=left, stop=stop, probe=probe)
-        if blocked is not None:
-            shutil.rmtree(run_dir, ignore_errors=True)  # suite を打たないので、空の回を残さない
+        discard = blocked is not None or not runs_suites
         yield Claim(run_dir if blocked is None else None, owner, blocked)
     finally:
         _remove_quietly(run_dir / ACTIVE_FILE)
+        if discard:
+            shutil.rmtree(run_dir, ignore_errors=True)
 
 
 def stop_leftover(
@@ -839,8 +845,6 @@ def stop_leftover(
     if blocked is not None or not found:
         return blocked
     with _claim_run(log_dir, cwd, left, stop=stop, probe=probe) as claim:
-        if claim.run_dir is not None:
-            shutil.rmtree(claim.run_dir, ignore_errors=True)
         return claim.blocked
 
 
@@ -862,7 +866,7 @@ def run_tracked(
     def left() -> float:
         return deadline - hands.clock()
 
-    with _claim_run(log_dir, cwd, left, prune=True) as claim:
+    with _claim_run(log_dir, cwd, left, runs_suites=True) as claim:
         run_dir = claim.run_dir
         if run_dir is None:
             return Tracked(None, [], claim.blocked)
