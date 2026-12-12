@@ -807,8 +807,8 @@ class Git:
         """`git diff <options> <a> <b>` の標準出力。`a`・`b` を option として読ませない（3364-7）。"""
         return self.run("diff", *options, END_OF_OPTIONS, a, b)
 
-    def checkout_detached(self, ref: str) -> Completed:
-        """`ref` へ detached HEAD で移る。結果はそのまま返す。`ref` を option として読ませない（3364-7）。
+    def checkout_detached(self, ref: str, *options: str) -> Completed:
+        """`ref` へ detached HEAD で移る（`options` は `git checkout` に足す引数）。結果はそのまま返す。`ref` を option として読ませない（3364-7）。
 
         checkout はバージョンによって `END_OF_OPTIONS` を ref の側へ残して正しい ref でも失敗する（git 2.43 の
         parse-options）。先に `rev_parse` で完全な SHA へ解決し、16 進の SHA だけを渡す。SHA は `-` で始まらない。
@@ -817,7 +817,7 @@ class Git:
             sha = self.rev_parse(ref)
         except GitError as e:
             return Completed(128, "", str(e))
-        return self.attempt("checkout", "-q", "--detach", sha)
+        return self.attempt("checkout", "-q", *options, "--detach", sha)
 
     def checkout_paths(self, commit: str, paths: Sequence[str]) -> None:
         """`paths` の中身を `commit` のものにする（索引と作業場所）。`commit` は `-` で始まらない完全な SHA に限る。"""

@@ -249,7 +249,7 @@ plugins/ndf/
 | `merge_to_expand` | `adapters/git_merge.py` | 新設 | `(g: Git, ours: str, theirs: str) -> Expansion` | 作業場所の設定で `git merge-tree --write-tree` を打ち、終了コードで決めた衝突の有無・ツリー・衝突の行を返す。作業場所は変えない |
 | `hold_branch` | `adapters/git_index.py` | 新設 | `(g: Git, branch: str, old: str, new: Optional[str], ready: Callable[[Git], bool], message: str) -> Iterator[Hold]` | `index.lock` と、HEAD・ブランチの参照のロックを持ち、確かめたときのままなら `Hold` を渡す。抜けるときにブランチと `ORIG_HEAD` を確定し、index を置き換える。途中で失敗すれば元へ戻す。押さえられなければ `Unmoved`、戻しきれなければ `Unrestored`（どちらも `GitError`） |
 | `Hold.advance`・`Hold.put_conflicts`・`Hold.put`・`Hold.narrow`・`Hold.undo` | `adapters/git_index.py` | 新設 | `(commit) -> bool`・`(stages, id_length) -> None`・`(name, text) -> None`・`() -> None`・`() -> None` | 順に、作業場所と index を進める（上書きになるなら偽）・index に衝突の状態を置く・管理領域のファイルを書く・sparse checkout の範囲へ絞る・書き換えを戻す |
-| `own_head` | `adapters/git_isolated.py` | 新設 | `(git: G, gitdir: Path, common: Path) -> G` | HEAD などを一時の管理領域で、設定・オブジェクト・参照を共通の管理領域から読む `Git` |
+| `own_head` | `adapters/git_isolated.py` | 新設 | `(git: G, gitdir: Path, common: Path, top: Path) -> G` | HEAD などを一時の管理領域で、設定・オブジェクト・参照を共通の管理領域から読む `Git` |
 | `_outside_of` | `ci_base_check.py` | 新設 | `(g: Git, base_sha: str, touches: Sequence[str]) -> tuple[str, ...]` | `Git.changed_files(base_sha, "HEAD")` のうち、触る範囲の外のファイルを返す。`touches` が空なら空 |
 | `_fetch_units` | `ci_base_check.py` | 新設 | `(g: Git, remote: str, base: str, branches: Sequence[str]) -> tuple[Optional[str], dict[str, str]]` | マージ先と対象の head を 1 回の `git fetch` で取り、マージ先の SHA と、ブランチごとの取得した SHA を返す |
 | `_unit_rows` | `ci_base_check.py` | 新設 | `(hub: GitHub, base: str) -> list[HeadRow]` | `open_head_rows(base)` のうち、同じリポジトリの head で、ブランチ名が `<base>-u` で始まるものを返す |
@@ -400,7 +400,7 @@ plugins/ndf/
 | 衝突なし | 7 回 | 7 回 | `commit-tree`・`rev-parse --show-toplevel`・`update-ref --stdin`・`symbolic-ref HEAD`・`status`・`merge --ff-only`・`hook run post-merge` |
 | 衝突あり | 8 回（追跡していないファイルがあれば 9 回） | 9 回 | `merge-tree`・`commit-tree`・`rev-parse --show-toplevel`・`update-ref --stdin`・`symbolic-ref HEAD`・`status`・`merge --ff-only`・`update-index --index-info`・`rerere` |
 
-sparse checkout の作業場所では、今の形に 2 回（`config core.sparseCheckout`・`sparse-checkout reapply`）が加わる。途中で失敗して元へ戻すときは、さらに最大 4 回（`update-ref`・`checkout` と、sparse checkout の 2 回）が加わる。どの起動も通信をしない。
+sparse checkout の作業場所では、今の形に 2 回（`config core.sparseCheckout`・`sparse-checkout reapply`）が加わる。途中で失敗して元へ戻すときは、さらに最大 5 回（`update-ref`・`rev-parse`・`checkout` と、sparse checkout の 2 回）が加わる。どの起動も通信をしない。
 
 押さえることと展開を別の起動に分ける理由: `git merge` は自分で `index.lock` を取って放すので、確かめから反映までを 1 つのロックで覆えない。NDF がロックを持ち続け、その中で確かめと反映を打つ必要がある。衝突の展開で、マージした結果を作る起動（`merge-tree`）と作業場所へ進める起動（`merge --ff-only`）を分けるのは、無視対象のファイルの上書きを Git が断るのが fast-forward のときだけだからである。
 
@@ -446,6 +446,7 @@ sparse checkout の作業場所では、今の形に 2 回（`config core.sparse
 | `run_check`・`_worktree_state` | `Git.attempt`・`Git.rev_parse` | 読んだ | 使う（`MERGE_HEAD` は `rev-parse -q --verify MERGE_HEAD` の終了コード 1 で無いと読む） |
 | `_merge_clean`・`Hold.advance` | `Git.merge_ff`・`git_index.commit_tree` | 読んだ | 使う（`Git.merge_ff` に `--no-overwrite-ignore` を渡す） |
 | `hold_branch` | `git_index.move_head`・`git_isolated.scratch_index`・`git_layout.layout_of` | 読んだ | `move_head` は参照だけを進め、ロックを持ち続けられないので使えない。`scratch_index`・`layout_of` は使う |
+| `Hold.undo` | `Git.checkout_detached` | 読んだ | 使う（`--no-overwrite-ignore` を渡せるように、`git checkout` に足す引数を受ける形にする） |
 | `merge_to_expand` | `git_merge.merged_tree`・`Scratch.run` | 読んだ | `merged_tree` は終了コードと衝突の行を捨てるので使えない。`Scratch.run` は使う |
 | `run_check` の `--require-pushed` | `Git.remote_head` | 読んだ。完全な ref 名で `git ls-remote` を 1 回打ち、名前が同じ行だけを読む。照会できなければ `GitError` | 使う |
 | `sync_base` | `git_remote.fetch_ref` | 読んだ。`--porcelain` の出力から、その呼び出しが取得した SHA を返す。2.41 未満の Git では `ls-remote` で読んだ SHA を取得する | 使う（共有の `FETCH_HEAD` を読まない） |

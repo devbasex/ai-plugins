@@ -129,7 +129,10 @@ def merge_to_expand(g: Git, ours: str, theirs: str) -> Expansion:
 
     衝突の有無は終了コードで決める（フォルダの改名などでは、衝突でも `stages` が空のことがある）。"""
     env = {k: v for k, v in os.environ.items() if k != "GIT_CONFIG"}
-    here = Scratch(g.workdir(), {**env, **NO_PROMPT, **(g.env or {})})
+    env.update(NO_PROMPT)
+    if g.env:
+        env.update(g.env)
+    here = Scratch(g.workdir(), env)
     code, raw = here.run("merge-tree", "--write-tree", "--no-messages", "-z", ours, theirs, codes=(0, 1))
     tree, *stages = raw.split(b"\0")
     return Expansion(code == 1, tree.decode("ascii"), tuple(entry for entry in stages if entry))

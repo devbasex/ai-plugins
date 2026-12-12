@@ -135,9 +135,7 @@ class Hold:
         self.top, self.gitdir, self.lock, self.old = top, layout.gitdir, lock, old
         locked = scratch_index(Git(top), lock)
         self.index = _launching_with_env(locked)
-        # worktree の根を渡す。設定の `core.worktree`（サブモジュール）は元の管理領域からの相対なので、一時の管理領域からは解けない
-        env = {**_SCRATCH_CONFIG, "GIT_WORK_TREE": str(top)}
-        self.tree = _launching_with_env(git_with_env(own_head(locked, scratch, layout.common), env))
+        self.tree = _launching_with_env(git_with_env(own_head(locked, scratch, layout.common, top), _SCRATCH_CONFIG))
         self.moved = False
         # 進めた後のブランチ（参照の名前と SHA）。`undo` が `old` へ戻す
         self.ref_moved: Optional[tuple[str, str]] = None
@@ -181,7 +179,7 @@ class Hold:
         worktree は `git checkout` で戻す。反映の後に変わったファイルや、戻すファイルの場所に作られたファイルがあれば、Git が断って何も
         変えない。1 つでも戻せなければ `Unrestored`。"""
         steps = [functools.partial(self._put_back, path, before) for path, before in self._written]
-        failed = [why for step in (self._undo_ref, *steps, self._undo_tree) if (why := _tried(step))]
+        failed = [why for step in (self._undo_ref, *steps, self._undo_tree) if (why := _undo_failure(step))]
         if failed:
             raise Unrestored("、".join(failed))
 
@@ -204,13 +202,13 @@ class Hold:
             return ""
         if self._plain is not None:
             self.lock.write_bytes(self._plain)
-        if self.tree.attempt("checkout", "-q", "--no-overwrite-ignore", "--detach", self.old).returncode != 0:
+        if self.tree.checkout_detached(self.old, "--no-overwrite-ignore").returncode != 0:
             return f"{self.top} のファイルにマージの中身が残っている"
         self.narrow()
         return ""
 
 
-def _tried(step: Callable[[], str]) -> str:
+def _undo_failure(step: Callable[[], str]) -> str:
     """元へ戻す処理を 1 つ行い、戻せなかったものを返す（戻せたら空）。例外でも残りの処理を続けられるように文へ直す。"""
     try:
         return step()
