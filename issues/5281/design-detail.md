@@ -381,7 +381,7 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 
 - `_one`
   - 事前条件: `act` は `plan_errors` を通っている
-  - 事後条件: `applied` のときは、記録の状態が `applied` で、書いた差分の要約値も記録にある。マイルストーンの付与を含む変更は、API が成功したら `awaiting_history` を、要約値・`read_at`・`wrote`（`Wrote` の 3 つの値）とともに残す。`confirm_milestones` が履歴で確かめた後にだけ `applied` にする。履歴に競合があれば `needs_human` を理由と 3 つの値とともに残し、履歴を読めなければ `awaiting_history` のまま
+  - 事後条件: `applied` のときは、記録の状態が `applied` で、書いた差分の要約値も記録にある。マイルストーンの付与を含む変更は、API が成功したら `awaiting_history` を、要約値・`read_at`・`wrote`（`Wrote` の 3 つの値）とともに残す。`confirm_milestones` が履歴で確かめた後にだけ `applied` にする。履歴に競合があれば `needs_human` を、理由と、特定できた値と今の値（特定できなかった項目は理由）とともに残し、履歴を読めなければ `awaiting_history` のまま
   - 副作用: GitHub か Redmine への書き込み、`journal.json` の更新
 - `confirm_milestones`
   - 副作用: 履歴の読み取り（GitHub は 100 件ごとに 1 回、Redmine はチケットごとに 1 回）、書き手のアカウントの読み取り（GitHub は `hub.viewer()`、Redmine は `/users/current.json`。どちらも 1 回の実行で 1 回）、`journal.json` の更新
@@ -421,8 +421,8 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | `history_result` | 上の付与の前（読み取りの後）か後に、ほかの書き手の変更がある。同じ値を付け直した変更も含む | `moved_by_other` |
 | `history_result` | 上の付与が 0 個か 2 個以上、または書き手を読めない変更がある | `unknown`（`applied` にしない） |
 | `_one` | 操作キーの行が `awaiting_history` | 書かずに `confirm_milestones` へ回す（要約値との比較による `partial` の続きにはしない） |
-| `_one` | 操作キーの行が `needs_human` | 書かず、履歴も読まずに、記録の理由と値で人の判断待ちに載せる |
-| `_keyless_outcome` | `planned_keys` のすべての操作キーの行があり、最新の照合の結果が `applied` か `needs_human` | `ok`（`at_key_run`）。`needs_human` の行は、キーを持つ実行と同じ理由と値で人の判断待ちに載せる |
+| `_one` | 操作キーの行が `needs_human` | 書かず、履歴も読まずに、記録の番号・時刻・理由で `reported_conflicts` に載せる。人の判断待ちには数えない |
+| `_keyless_outcome` | `planned_keys` のすべての操作キーの行があり、最新の照合の結果が `applied` か `needs_human` | `ok`（`at_key_run`）。`needs_human` の行は、キーを持つ実行と同じく `reported_conflicts` に載せる |
 | `_keyless_outcome` | どれかの操作キーの行が `awaiting_history` | `stopped`（`needs_key`）。履歴の読み取りにキーが要る |
 | `_keyless_outcome` | どれかの操作キーの最新の照合の結果が `changed_since_apply` | `stopped`（`incomplete`）。キーの無い打ち直しでも、既知の食い違いを引き継ぐ |
 | `_keyless_outcome` | 上に当たらず、行の無い操作キーがある | `stopped`（`needs_key`） |
@@ -440,7 +440,7 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | `CHANGE_KEYS`・`CHANGE_SHAPES` | 定数 | `actions_decide.py` | 今の値に `milestone`（文字列）を足す |
 | `UNATTENDED_DROPS` | 定数 | 同上 | `("title", "body")` |
 | `MilestoneEvent` | 型（`actor`・`at`・`kind`・`title`・`order`）。`order` は履歴の中の順序（GitHub はタイムラインの並び、Redmine は journal の ID） | 同上 | 無し |
-| 記録の行の状態 | 定数 | `actions.py` | 今の `applied`・`unchanged`・`partial` に、`awaiting_history`（付与を書き、履歴の照合待ち。`read_at`・`wrote` を持つ）・`needs_human`（履歴で競合を確かめた。理由と 3 つの値を持つ）・`changed_since_apply` を足す |
+| 記録の行の状態 | 定数 | `actions.py` | 今の `applied`・`unchanged`・`partial` に、`awaiting_history`（付与を書き、履歴の照合待ち。`read_at`・`wrote` を持つ）・`needs_human`（履歴で競合を確かめた。理由と、特定できた値・今の値・特定できなかった項目を持つ）・`changed_since_apply` を足す |
 | `Wrote` | 型（`actor`・`title`・`upper`）。`actor` は NDF が書いたアカウント（GitHub は `hub.viewer()` のログイン、Redmine は `/users/current.json` の ID）、`upper` は書いた応答の更新時刻（GitHub は応答の `updated_at`。Redmine の更新は応答に本文が無いので空にする。Redmine では、`history_result` が、履歴の事象（`MilestoneEvent`）のうち書き手が `actor` で値が `title` の付与を 1 つに特定し、ほかの者の変更がその前か後かを、事象の `order`（journal の ID）の大小で決める） | 同上 | 無し |
 | `Conflict` | 型（`number`・`reason`・`section`・`journal_key`・`fields`） | `actions.py` | 無し |
 | `CONFLICTS_FILE` | 定数 | 同上 | `"apply-conflicts.json"` |
@@ -485,14 +485,14 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | `journal_key` | 外した `changes` でキーを作り、打ち直しで本文の差に止まらない | `changes` が同じで `updated_at` が違えば別のキー | 無し |
 | `reschedule_key`・`reschedule` | 移動を記録に書き、人のいる会話の反映を無人の照合が反映済みと読む | 移す元が None | 記録しない形が落ちる |
 | `milestone_action`・`diff` | 無いところへ付与する | 同じ値は `unchanged` | 別の値は失敗 |
-| `confirm_milestones`（打ち直し） | `awaiting_history` の行は、記録の `read_at` と `wrote` で履歴を照合し、付与を書き直さない | `needs_human` の行は履歴を読まず、同じ理由で人の判断待ちに載る（呼び出しの回数で確かめる） | 履歴を読めなければ `awaiting_history` のまま |
+| `confirm_milestones`（打ち直し） | `awaiting_history` の行は、記録の `read_at` と `wrote` で履歴を照合し、付与を書き直さない | `needs_human` の行は履歴を読まず、人の判断待ちに数えずに `reported_conflicts` に載る（呼び出しの回数で確かめる） | 履歴を読めなければ `awaiting_history` のまま |
 | `history_result`・`confirm_milestones` | ほかの変更が無ければ `applied` | 付与と同じ時刻のほかの書き手の変更は `moved_by_other`。付与の直後に人が同じ値を付け直したら `moved_by_other` | 人の値を置き換えたら人の判断待ち、自分の付与が履歴に 0 個か 2 個なら `unknown`、履歴が読めなければ記録の状態は `awaiting_history` のまま |
 | `reschedule` | `unattended` が真なら「自動」の前倒しだけを書く | `unattended` を省いた呼び出しは今と同じ | 承認待ちの移動を無人の実行で書くと落ちる |
 | `_one` | GitHub の応答で確かめ、読み直さない（呼び出しの回数で確かめる） | 本文を書いた後にラベルが失敗した `partial` の打ち直しは、ラベルだけを書く | 書き込みの失敗・書き換わり |
 | `recheck_recorded` | 記録にある Issue を 100 件ごとにまとめて読む | 101 件で 2 回 | マイルストーンが後から外されていれば止まる |
 | `write_conflicts` | 書き換わりで止めた Issue だけを書く | 0 件ならファイルを消す | 書き込みの失敗だけの実行では消える |
 | `_unattended_outcome` | 承認の印・起票・付け直しを反映せずに人の判断待ちで `ok` | 人の判断待ちだけの計画も `ok` | 理由の無い空の計画は `invalid` |
-| `_keyless_outcome` | 記録に反映済みなら `ok` と `at_key_run`。`needs_human` の行は、キーを持つ実行と同じ人の判断待ちで `ok` | 人の判断待ちだけなら `ok` | 残りがあれば `needs_key` と、`--unattended` 付きの案内。キーを持つ実行が `changed_since_apply` を書いた後のキーの無い打ち直しは `incomplete` |
+| `_keyless_outcome` | 記録に反映済みなら `ok` と `at_key_run`。`needs_human` の行は、キーを持つ実行と同じく `reported_conflicts` に載せて `ok` | 人の判断待ちだけなら `ok` | 残りがあれば `needs_key` と、`--unattended` 付きの案内。キーを持つ実行が `changed_since_apply` を書いた後のキーの無い打ち直しは `incomplete` |
 
 ## 手順書
 
@@ -506,7 +506,7 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | --- | --- | --- |
 | `skills/progress-tracking/SKILL.md` | 「閉じるのは worker ではない」 | 工程のプランでは、GitHub Issues で管理するリポジトリの振り返りの worker が「スプリントを閉じる」を行い、`retro-check` が確かめる。Redmine で管理するリポジトリでは、今と同じく工程の外で閉じる（worker は閉じない） |
 | `skills/retrospective/SKILL.md` | 投稿だけを求める | 工程のプランでは `retro-context.json` を読み、投稿・辿る行・クローズの後に `retro-result.json` を書く |
-| `skills/backlog-refinement/SKILL.md` | 無人の経路では提案だけ | 無人の経路では反映の計画を書き、反映は `ndf issues apply --unattended` が行う。計画の作り直しの規則を載せる。人のいる会話で、人の判断待ちの番号を `candidates --add` に渡して今の状態から区分を決め直し、各操作の Issue・変更の前と後・理由（付与の競合は 3 つの値も）を示して確かめ、確かめた操作だけの新しい計画を `--unattended` なしの `apply` で反映する手順を載せる。元の計画は使い回さない |
+| `skills/backlog-refinement/SKILL.md` | 無人の経路では提案だけ | 無人の経路では反映の計画を書き、反映は `ndf issues apply --unattended` が行う。計画の作り直しの規則を載せる。人のいる会話で、人の判断待ちの番号を `candidates --add` に渡して今の状態から区分を決め直し、各操作の Issue・変更の前と後・理由を示して確かめ、確かめた操作だけの新しい計画を `--unattended` なしの `apply` で反映する手順を載せる。元の計画は使い回さない。付与の競合は、番号で読み直して履歴から特定できた値と今の値（特定できなかった項目は理由）を示し、利用者が残す値を決め、違えば利用者が管理先で直す手順を載せる（設計書「付与の競合の解消」） |
 | `docs/contracts/commands.md` | 無し | `ndf records retro-check [--result <ファイル>] [--machine <ID>] [--context]` と `ndf issues apply [--plan <ファイル>] --unattended` の引数と結果 |
 
 ### 単体テストの観点
