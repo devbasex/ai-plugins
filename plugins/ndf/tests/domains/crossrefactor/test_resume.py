@@ -1,4 +1,4 @@
-"""打ち直しの比較・作業場所の合わせ方・記録の組と退避の参照の分類（`resume_decide`。#4879）。"""
+"""再開の比較・作業場所の合わせ方・記録の組と退避の参照の分類（`resume_decide`。#4879）。"""
 
 from __future__ import annotations
 
@@ -164,7 +164,7 @@ def test_ref_name_separates_refs_that_hold_someone_elses_commit() -> None:
 
 
 SAVED_AT = datetime(2026, 12, 1, 3, 4, 5, 250000, tzinfo=timezone.utc)
-KEEP = 100.0
+KEEP_SECONDS = 100.0
 
 
 def _ref(own: bool) -> str:
@@ -176,11 +176,11 @@ def _ref(own: bool) -> str:
     [
         pytest.param(_ref(own=True), True, 0.0, "delete", id="含まれる own はすぐ消す"),
         pytest.param(_ref(own=False), True, 0.0, "delete", id="含まれる other もすぐ消す"),
-        pytest.param(_ref(own=True), False, KEEP, "keep", id="own は期限ちょうどなら残す"),
-        pytest.param(_ref(own=True), False, KEEP + 1, "delete", id="own は期限を過ぎたら消す"),
-        pytest.param(_ref(own=False), False, KEEP + 1, "keep", id="other は期限を過ぎても残す"),
-        pytest.param("refs/ndf/refactor/pr12/own/unknown", False, KEEP + 1, "keep", id="時刻の読めない own は残す"),
+        pytest.param(_ref(own=True), False, KEEP_SECONDS, "keep", id="own は期限ちょうどなら残す"),
+        pytest.param(_ref(own=True), False, KEEP_SECONDS + 1, "delete", id="own は期限を過ぎたら消す"),
+        pytest.param(_ref(own=False), False, KEEP_SECONDS + 1, "keep", id="other は期限を過ぎても残す"),
+        pytest.param("refs/ndf/refactor/pr12/own/unknown", False, KEEP_SECONDS + 1, "keep", id="時刻の読めない own は残す"),
     ],
 )
 def test_ref_action(name: str, contained: bool, age: float, want: str) -> None:
-    assert resume_decide.ref_action(name, contained, SAVED_AT.timestamp() + age, KEEP) == want
+    assert resume_decide.ref_action(name, contained, SAVED_AT.timestamp() + age, KEEP_SECONDS) == want

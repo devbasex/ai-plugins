@@ -1,6 +1,6 @@
-"""打ち直しの比較・作業場所の合わせ方・記録の組と退避の参照の分類（#4879）。
+"""再開の比較・作業場所の合わせ方・記録の組と退避の参照の分類（#4879）。
 
-- 打ち直しで比べるのは、利用者が指定した引数だけ。差分から作った対象範囲は比べず、状態の値を使う
+- 再開で比べるのは、利用者が指定した引数だけ。差分から作った対象範囲は比べず、状態の値を使う
 - 最終ゲートの引数（`GATE_KEYS`）は、未完了の状態を続けるときに比べない（今の引数で回すため）
 - 記録の組は、この実行の担当か NDF が作ったコミットの範囲 1 つ分（`segments` の要素）
 - 退避の参照は、人のコミットを含むか（`other/`）含まないか（`own/`）で分ける。期限で消すのは `own/` だけ
@@ -10,34 +10,82 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, fields
 from datetime import datetime, timezone
 from enum import StrEnum
 from typing import Any, Optional
 
-# 打ち直しで比べる引数。候補は、パスがプランごとに変わるので中身の SHA-256 で持つ
-USER_KEYS = ("branch", "base", "scope", "symbols", "participants", "max_fix", "budget", "candidates")
-GATE_KEYS = ("required", "ci_test", "local_test")
+from ndf import identity
+
+
+# 再開で比べる引数。候補は、パスがプランごとに変わるので中身の SHA-256 で持つ
+@dataclass(frozen=True)
+class UserArgs:
+    """利用者が指定した引数。キーの名前だけをここで持つ（値の型は呼び手の `RunConfig` が持つ）。"""
+
+    branch: str
+    base: str
+    scope: Sequence[str]
+    symbols: Sequence[str]
+    participants: Sequence[str]
+    max_fix: int
+    budget: int
+    candidates: str
+
+
+@dataclass(frozen=True)
+class GateArgs:
+    """最終ゲートの引数。"""
+
+    required: Sequence[str]
+    ci_test: Sequence[str]
+    local_test: bool
+
+
+@dataclass(frozen=True)
+class Segment:
+    """記録の組。`kind` は `item`・`final-fix`・`lint-fix`・`flaky-fix`・`revert`。"""
+
+    kind: str
+    item: Optional[str]
+    start: str
+    end: str
+    reverted: bool = False
+
+
+USER_KEYS = tuple(f.name for f in fields(UserArgs))
+GATE_KEYS = tuple(f.name for f in fields(GateArgs))
 
 # 退避の参照の名前（`<REF_PREFIX>pr<PR>/<own|other>/<時刻>`）
-REF_PREFIX = "refs/ndf/refactor/"
-OWN = "own"
-OTHER = "other"
+REF_PREFIX = f"refs/{identity.FINAL_NAME}/refactor/"
+# 記録の `by`: NDF が作ったマージ
+BY_NDF = identity.FINAL_NAME
+# 比べる値のうち、パスでなく中身の SHA-256 で持つキー（最後のキー。候補のファイル）
+CANDIDATES = USER_KEYS[-1]
 STAMP = "%Y%m%dT%H%M%S%fZ"
+STAMP_PATTERN = re.compile(r"\d{8}T\d{12}Z")
 
-DELETE = "delete"
-KEEP = "keep"
+
+class Owner(StrEnum):
+    OWN = "own"
+    OTHER = "other"
+
+
+class Action(StrEnum):
+    DELETE = "delete"
+    KEEP = "keep"
 
 
 def identity_of(values: Mapping[str, Any]) -> dict[str, Any]:
-    """打ち直しで比べる値。`values` は引数の値で、`scope` は利用者が指定した並び、`candidates` はファイルの中身を渡す。
+    """再開で比べる値。`values` は引数の値で、`scope` は利用者が指定した並び、`candidates` はファイルの中身を渡す。
 
     状態ファイルから読み直した記録と比べられるよう、並びは JSON と同じ list にする。比べない引数は載せない。
     """
     out = {k: list(values[k]) if isinstance(values[k], (tuple, list)) else values[k] for k in (*USER_KEYS, *GATE_KEYS)}
-    text = out["candidates"]
-    out["candidates"] = hashlib.sha256(text.encode("utf-8")).hexdigest() if text else ""
+    text = out[CANDIDATES]
+    out[CANDIDATES] = hashlib.sha256(text.encode("utf-8")).hexdigest() if text else ""
     return out
 
 
@@ -88,7 +136,7 @@ class Resume:
     restore: Optional[str] = None
 
 
-def _move(facts: Facts) -> Move:
+def _workspace_move(facts: Facts) -> Move:
     if facts.in_progress is not None:
         return Move.STOP
     # `running` が無い未コミットの変更は、打ち切られた担当のものではなく人の作業の途中とみなす
@@ -105,14 +153,14 @@ def _move(facts: Facts) -> Move:
 
 def decide_workspace(facts: Facts) -> Resume:
     """作業場所の合わせ方。上から順に当て、最初に当たった条件で決める。"""
-    return Resume(_move(facts), facts.running_start)
+    return Resume(_workspace_move(facts), facts.running_start)
 
 
 def add_segment(segments: Sequence[Mapping[str, Any]], kind: str, item: Optional[str], start: str, end: str) -> list[dict[str, Any]]:
     """記録の組を足した並び。コミットが増えていなければ（`start == end`）足さない。"""
     out = [dict(s) for s in segments]
     if start != end:
-        out.append({"kind": kind, "item": item, "start": start, "end": end, "reverted": False})
+        out.append(asdict(Segment(kind, item, start, end)))
     return out
 
 
@@ -126,7 +174,7 @@ def own_commits(segment_commits: Collection[str], merges: Sequence[Mapping[str, 
 
     早送りの行は `merge` が相手側のコミットそのものなので数えない。
     """
-    merged = {m["merge"] for m in merges if m["by"] == "ndf" and m["merge"] != m["commit"]}
+    merged = {m["merge"] for m in merges if m["by"] == BY_NDF and m["merge"] != m["commit"]}
     return (frozenset(segment_commits) | merged) - frozenset(human)
 
 
@@ -142,24 +190,23 @@ def interrupted_commits(commits: Sequence[tuple[str, float]], started: float, en
 
 def ref_name(pr: int, unreached: Sequence[str], own: Collection[str], stamp: str) -> str:
     """退避の参照の名前。PR に届いていないコミット（`unreached`）に `own` でないものがあれば `other/` に置く。"""
-    owner = OWN if all(c in own for c in unreached) else OTHER
+    owner = Owner.OWN if all(c in own for c in unreached) else Owner.OTHER
     return f"{REF_PREFIX}pr{pr}/{owner}/{stamp}"
 
 
 def _saved_at(stamp: str) -> Optional[float]:
-    try:
-        return datetime.strptime(stamp, STAMP).replace(tzinfo=timezone.utc).timestamp()
-    except ValueError:
+    if not STAMP_PATTERN.fullmatch(stamp):
         return None
+    return datetime.strptime(stamp, STAMP).replace(tzinfo=timezone.utc).timestamp()
 
 
-def ref_action(name: str, contained: bool, now: float, keep: float) -> str:
+def ref_action(name: str, contained: bool, now: float, keep: float) -> Action:
     """退避の参照を消すか残すか。`contained` は、参照のコミットがすべて PR の先頭かリモートの追跡参照に含まれるか。
 
     含まれない `own/` は、名前の時刻から `keep` 秒を過ぎたら消す。`other/` と時刻を読めない参照は残す。
     """
     if contained:
-        return DELETE
+        return Action.DELETE
     *_, owner, stamp = name.split("/")
-    saved = _saved_at(stamp) if owner == OWN else None
-    return DELETE if saved is not None and now - saved > keep else KEEP
+    saved = _saved_at(stamp) if owner == Owner.OWN else None
+    return Action.DELETE if saved is not None and now - saved > keep else Action.KEEP
