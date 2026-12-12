@@ -64,6 +64,10 @@ class SyncRefused(Exception):
     """origin へ合わせると worktree の変更・コミット・ファイルを失うので合わせない。"""
 
 
+class NotOwned(SyncRefused):
+    """作業場所の位置に、この作業のために NDF が作ったと確かめられないものがある（通常の clone・別用途の worktree）。触らずに止まる。"""
+
+
 class Registration(NamedTuple):
     """worktree と、その管理情報のディレクトリ。"""
 

@@ -38,6 +38,15 @@ class Prior(NamedTuple):
     pr: Optional[threads.ReadPr] = None
 
 
+class PriorRun(Protocol):
+    """PR から読んだものを持つ、1 回の起動の値（`drive._Run`）。"""
+
+    cfg: RunConfig
+    warnings: list[str]
+    prs: Optional[threads.Reader]
+    prior: Optional[Prior]
+
+
 def reader(cfg: RunConfig, reader_for: Optional[ReaderFor], warnings: list[str]) -> Optional[threads.Reader]:
     """PR のコメントを読む口。作れなければ注意に載せて None（読まずに進む）。"""
     if reader_for is None:
@@ -67,6 +76,14 @@ def read_prior(prs: Optional[threads.Reader], warnings: list[str]) -> Prior:
         warnings.append(f"PR のコメントを読めない（既存の指摘を相手役へ渡さず、記録のコメントの未解決の指摘を引き継がない）: {exc}")
         comments = []
     return Prior(left, comments, read)
+
+
+def read_once(run: PriorRun, reader_for: Optional[ReaderFor]) -> Prior:
+    """`read_prior` を 1 回の起動で 1 回だけ打つ（2 回目からは読んだものを返す）。読む口は `run.prs` に置く。"""
+    if run.prior is None:
+        run.prs = reader(run.cfg, reader_for, run.warnings)
+        run.prior = read_prior(run.prs, run.warnings)
+    return run.prior
 
 
 def read_reviews(prs: Optional[threads.Reader], warnings: list[str]) -> list[prior_decide.Remark]:

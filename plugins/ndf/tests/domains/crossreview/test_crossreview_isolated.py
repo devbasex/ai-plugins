@@ -206,6 +206,98 @@ def test_sweeping_the_state_unregisters_the_workspace(repos: Repos, user: Path, 
     assert not layout.pr_dir(PR).exists() and str(work) not in sh(repos.main, "worktree", "list")
 
 
+def test_sweeping_keeps_what_ndf_cannot_prove_it_made(repos: Repos, tmp_path: Path) -> None:
+    """登録の無い作業場所と、作り直すときに退避したディレクトリは、消さずに移して知らせる。"""
+    layout = store.layout_for(None, "o/r", repos.main)
+    directory = layout.pr_dir(PR)
+    moved = store.leftover_path(directory, PR) / f"{_work(directory).name}-20260101T000000Z"
+    for place in (_work(directory), moved):
+        place.mkdir(parents=True)
+        (place / "mine.txt").write_text(place.name, encoding="utf-8")
+    [note] = store.sweep(layout, datetime.now(timezone.utc) + timedelta(days=400), lambda pr: True)
+    kept = layout.base / store.KEPT_DIR.format(pr=PR)
+    assert str(kept) in note and not directory.exists()
+    assert sorted(p.read_text(encoding="utf-8") for p in kept.rglob("mine.txt")) == sorted([_work(directory).name, moved.name])
+
+
+@pytest.mark.parametrize("kind", ["clone", "worktree"])
+def test_a_place_of_another_use_is_never_reset(repos: Repos, user: Path, tmp_path: Path, capsys, monkeypatch, kind: str) -> None:
+    """保存先に別の clone か別用途の作業場所があれば、中身を変えず、移さずに止まる。掃除でも消さない。"""
+    layout = store.layout_for(None, "o/r", repos.main)
+    state_dir = layout.pr_dir(PR)
+    work = _work(state_dir)
+    work.parent.mkdir(parents=True)
+    if kind == "clone":
+        sh(tmp_path, "clone", "-q", str(repos.origin), str(work))
+    else:
+        sh(repos.main, "worktree", "add", "-q", "--detach", str(work))
+    (work / "doc.md").write_text("書きかけ", encoding="utf-8")
+    (work / "mine.txt").write_text("未追跡", encoding="utf-8")
+    _, got = _run(capsys, monkeypatch, Fake(state_dir, CLEAN), user)
+    assert str(work) in _stopped(got)
+    [note] = store.sweep(layout, datetime.now(timezone.utc) + timedelta(days=400), lambda pr: True)
+    assert str(state_dir) in note
+    assert [(work / n).read_text(encoding="utf-8") for n in ("doc.md", "mine.txt")] == ["書きかけ", "未追跡"]
+
+
+def test_the_first_review_fetches_once(repos: Repos, user: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """初回も、PR の head と比較元を同期の 1 回の取得で読む。"""
+    calls = count_git(monkeypatch)
+    assert _run(capsys, monkeypatch, Fake(tmp_path / "st", CLEAN), user)[0] == 0
+    assert len([c for c in calls if c[0] == "fetch"]) == 1
+
+
+def test_a_branch_switched_during_the_review_is_not_moved(repos: Repos, user: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """レビューの間に利用者がブランチを切り替えたら、切り替え先へ PR の変更を入れずに止まる。"""
+    before = _head(user)
+    fake = Fake(tmp_path / "st", FOUND)
+    fake.after_commit = lambda: sh(user, "checkout", "-q", "-b", "another")
+    _, got = _run(capsys, monkeypatch, fake, user)
+    said = _stopped(got)
+    assert SPRINT in said and "another" in said
+    assert _head(user) == before
+
+
+@pytest.mark.parametrize(("wrong", "resend"), [("push 先", False), ("push 先", True), ("ブランチ", True)])
+def test_a_fix_is_sent_only_to_the_head_of_the_pr(
+    repos: Repos, user: Path, tmp_path: Path, capsys, monkeypatch, hub, wrong: str, resend: bool
+) -> None:
+    """初めの送信でも送り直しでも、push 先か head のブランチが PR と違えば送らない。直して打ち直せば送り直す。"""
+    state_dir, before, name = tmp_path / "st", _origin(repos), hub.port.repo_name
+    if resend:
+        with monkeypatch.context() as m:
+            m.setattr(fixer.push, "push_fix", lambda *a, **k: (_ for _ in ()).throw(git.GitError("切れた")))
+            _run(capsys, m, Fake(state_dir, FOUND), user)
+    with monkeypatch.context() as m:
+        if wrong == "push 先":
+            m.setattr(git.Git, "push_repos", lambda self, remote: [name, "someone/else"])
+        else:
+            m.setattr(hub.port, "read_pr", lambda: threads.ReadPr(f"{name}#{PR}", "feat/other", before, name))
+        assert _run(capsys, m, Fake(state_dir, FOUND), user)[1]["status"] == "stopped"
+    assert _origin(repos) == before
+    _run(capsys, monkeypatch, Fake(state_dir, CLEAN), user)
+    assert "fix0.txt" in sh(repos.origin, "ls-tree", "--name-only", BRANCH)
+
+
+def test_a_fix_refused_for_its_range_is_not_resent(repos: Repos, user: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """範囲の外のコミットが混ざって送るのをやめた修正は、打ち直しても送らずに保存し、指摘を未解決へ戻す。"""
+    state_dir, before = tmp_path / "st", _origin(repos)
+    refused = push.PushResult(False, True, before, "h", push.OUTSIDE_BOUNDARY, ("h",))
+    with monkeypatch.context() as m:
+        m.setattr(fixer.push, "push_fix", lambda *a, **k: refused)
+        assert _run(capsys, m, Fake(state_dir, FOUND), user)[1]["status"] == "stopped"
+    resend, seen = drive._resend, []
+
+    def observed(run, synced):
+        resend(run, synced)
+        seen.append((run.journal.rows["r1-1"]["outcome"], _origin(repos)))
+
+    monkeypatch.setattr(drive, "_resend", observed)
+    _run(capsys, monkeypatch, Fake(state_dir, CLEAN), user)
+    assert seen == [(fin.UNRESOLVED, before)]
+    assert len(list(store.leftover_path(state_dir, PR).rglob("*.patch"))) == 1
+
+
 # --- 同期（`workspace.sync_clean`） -------------------------------------------------------------
 
 
@@ -258,6 +350,17 @@ def test_an_ignored_file_is_copied_only_when_the_tip_overwrites_it(repos: Repos,
     _sync(own, tmp_path / "keep")
     assert (cwd / "a.dat").read_text(encoding="utf-8") == "追跡する a" and (cwd / "b.dat").is_file()
     assert _kept(tmp_path / "keep") == {"untracked/a.dat": "手元の a"}
+
+
+def test_an_ignored_file_at_a_path_removed_from_the_index_is_kept(repos: Repos, own: git.Git, tmp_path: Path) -> None:
+    """HEAD が先頭と同じでも、reset が上書きする未追跡のファイルは先に写す。"""
+    cwd = own.workdir()
+    _ignore(cwd, "doc.md")
+    sh(cwd, "rm", "-q", "--cached", "doc.md")
+    (cwd / "doc.md").write_text("手元の中身", encoding="utf-8")
+    _sync(own, tmp_path / "keep")
+    assert _kept(tmp_path / "keep")["untracked/doc.md"] == "手元の中身"
+    assert sh(cwd, "status", "--porcelain") == ""
 
 
 def test_recorded_commits_are_replayed_on_the_tip(repos: Repos, own: git.Git, tmp_path: Path) -> None:

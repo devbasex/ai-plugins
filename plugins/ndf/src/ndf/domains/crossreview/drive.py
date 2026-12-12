@@ -213,6 +213,9 @@ class _Run:
     ci_seen: dict[str, dict[str, Any]] = field(default_factory=dict)
     # PR を通したラウンドの計画（`_drive_rounds` が前回の結果を返すかを決める前に作る。#4850 の決定 2・4）
     plan: Optional[rd.RoundPlan] = None
+    # PR を読む口と、起動の始めに 1 回だけ読む PR のスレッドとコメント（`carry.read_once`）
+    prs: Optional[threads.Reader] = None
+    prior: Optional[carry.Prior] = None
 
     @property
     def mvv_items(self) -> tuple[str, ...]:
@@ -234,6 +237,10 @@ class _Run:
         if warning is not None:
             self.warnings.append(warning)
         self.process.append({"run": f"round {round_no} {who}", "result": result})
+
+    def unsendable(self) -> Optional[str]:
+        """読んだ PR の head へ修正を送ってよいと確かめられない理由（`fixer.send_fix` が呼ぶ。`reviewed_pr.unsendable`）。"""
+        return reviewed_pr.unsendable(self, self.prior.pr if self.prior is not None else None)
 
     def save(self) -> None:
         """状態ファイルへ書く（`drive_mvv` が呼ぶ。`_save`）。"""
@@ -338,6 +345,8 @@ def _start(cfg: RunConfig, reader_for: Optional[carry.ReaderFor], clean: report_
     if rebound:
         _save(run)
     _ingest_pending(run)
+    if cfg.isolated and synced.replayed:
+        carry.read_once(run, reader_for)  # 送り直す前に、送り先が PR の head かを確かめる
     _resend(run, synced)
     return run
 
@@ -851,9 +860,9 @@ def _note_lost_progress(run: _Run, prior: carry.Prior) -> None:
 
 def _drive_rounds(run: _Run, launch: Launcher, reader_for: Optional[carry.ReaderFor]) -> Outcome:
     cfg = run.cfg
-    prs = carry.reader(cfg, reader_for, run.warnings)
+    prior = carry.read_once(run, reader_for)
+    prs = run.prs
     run.target_repo = prs.repo() if prs is not None else None
-    prior = carry.read_prior(prs, run.warnings)
     _note_lost_progress(run, prior)
     run.read_pr = reviewed_pr.seen(run, prior.pr)
     run.local_ok = drive_tests.local_ok(prs, run.warnings)

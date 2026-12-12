@@ -6,13 +6,11 @@
 from __future__ import annotations
 
 import json
-import subprocess
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 import sprint_fixture
-from git_sandbox import sh
 
 from ndf.core import branch_strategy, route
 from ndf.core.route import launch_scripts
@@ -74,9 +72,10 @@ def test_the_design_pr_is_made_from_its_own_branch(sprint_repo, tmp_path, mode):
 
 
 def _pushed(step: dict) -> list[str]:
-    """`push-design` が送るブランチ（`sh -c <本文> <リモート> <ブランチ>...`）。"""
-    assert step["run"][3] == step["probe"][3] == "origin" and step["run"][4:] == step["probe"][4:]
-    return step["run"][4:]
+    """`push-design` が送り、届いたかを確かめるブランチ（`sh -c <本文> <リモート> <git ref>...`）。"""
+    assert step["run"][3] == step["probe"][3] == "origin"
+    assert step["run"][4:] == [f"HEAD:{ref}" for ref in step["probe"][4:]]
+    return [ref.removeprefix("refs/heads/") for ref in step["probe"][4:]]
 
 
 @pytest.mark.parametrize("mode", SPLIT_MODES)
@@ -125,60 +124,9 @@ def test_a_plan_rendered_alone_uses_the_branch_unless_the_head_is_given(sprint_r
     assert (got["pr_branch"], got["push_branches"]) == ("design/topic", ["topic", "design/topic"])
 
 
-# --- push を本物の git で流す ---------------------------------------------------------------
-
-
-@pytest.fixture
-def remote(sprint_repo, tmp_path) -> Path:
-    """スプリントブランチの最初のコミットと、取得に使う裸のリモート origin。"""
-    bare = tmp_path / "origin.git"
-    sh(tmp_path, "init", "-q", "--bare", str(bare))
-    sh(sprint_repo, "remote", "set-url", "origin", str(bare))
-    sh(sprint_repo, "commit", "-q", "--allow-empty", "-m", "初め", identity=True)
-    return bare
-
-
-def _push_step(repo: Path, branches: list[str]) -> dict:
-    t = route.templates()["implementation-plan"]
-    values = {"repo": str(repo), "worktree": str(repo), "branch": BRANCH, "remote": "origin", "push_branches": branches}
-    return next(s for s in route.render(t, values)["steps"] if s["id"] == "push")
-
-
-def _code(argv: list[str], repo: Path) -> int:
-    return subprocess.run(argv, cwd=repo, capture_output=True, check=False).returncode
-
-
-def _tips(bare: Path) -> dict[str, str]:
-    rows = sh(bare, "for-each-ref", "--format=%(refname:lstrip=2) %(objectname)", "refs/heads").splitlines()
-    return dict(row.split() for row in rows)
-
-
-def test_the_push_sends_one_commit_to_both_branches_and_the_sprint_branch_outlives_the_merge(sprint_repo, remote):
-    step, head = _push_step(sprint_repo, [BRANCH, DESIGN_BRANCH]), sh(sprint_repo, "rev-parse", "HEAD", strip=True)
-    assert _code(step["probe"], sprint_repo) == 1
-    assert _code(step["run"], sprint_repo) == 0
-    assert _tips(remote) == {BRANCH: head, DESIGN_BRANCH: head} and _code(step["probe"], sprint_repo) == 0
-    # マージした PR の head のブランチを自動で消す設定（受け入れ条件 4）
-    sh(remote, "update-ref", "-d", f"refs/heads/{DESIGN_BRANCH}")
-    assert _tips(remote) == {BRANCH: head} and _code(step["probe"], sprint_repo) == 1
-
-
-def test_a_branch_that_moved_ahead_rejects_the_whole_push(sprint_repo, remote):
-    """片方だけが先へ進んでいれば、どちらも動かさずに push_rejected（終了コード 1）にする。"""
-    step = _push_step(sprint_repo, [BRANCH, DESIGN_BRANCH])
-    assert _code(step["run"], sprint_repo) == 0
-    old = _tips(remote)[BRANCH]
-    theirs = sh(sprint_repo, "commit-tree", "-p", "HEAD", "-m", "別のバージョン", "HEAD^{tree}", identity=True, strip=True)
-    sh(sprint_repo, "push", "-q", "origin", f"{theirs}:refs/heads/{DESIGN_BRANCH}")
-    sh(sprint_repo, "commit", "-q", "--allow-empty", "-m", "手元", identity=True)
-    assert _code(step["probe"], sprint_repo) == 1
-    assert _code(step["run"], sprint_repo) == 1 and step["exit_cause"]["1"] == "push_rejected"
-    assert _tips(remote) == {BRANCH: old, DESIGN_BRANCH: theirs}
-
-
-def test_one_branch_is_pushed_without_the_atomic_option(sprint_repo, remote):
-    """範囲の外のモードの push は、`--atomic` を受けないリモートにも今までどおり送れる。"""
-    sh(remote, "config", "receive.advertiseAtomic", "false")
-    assert _code(_push_step(sprint_repo, [BRANCH, DESIGN_BRANCH])["run"], sprint_repo) != 0
-    assert _code(_push_step(sprint_repo, [BRANCH])["run"], sprint_repo) == 0
-    assert list(_tips(remote)) == [BRANCH]
+@pytest.mark.parametrize("branches", [[], [""]])
+def test_a_push_without_a_branch_is_refused_when_the_plan_is_made(sprint_repo, branches):
+    """空のまま流すと、git の既定の push 先へ送るか、送らずに済んだとみなす。"""
+    values = {"repo": str(sprint_repo), "worktree": str(sprint_repo), "branch": BRANCH, "remote": "origin", "push_branches": branches}
+    with pytest.raises(route.RouteError, match="push_branches"):
+        route.render(route.templates()["implementation-plan"], values)

@@ -41,6 +41,8 @@ _ENDED = (fin.CONVERGED, fin.SIGNED_OFF, fin.MAX_ROUNDS, fin.OSCILLATING, fin.TE
 TEST_FIXES = "test_fixes"
 # 修正の記録の、修正担当の後に HEAD がラウンドの読んだ head から進んだかを確かめた結果（偽なら報告のコミットを信じない。#5120）
 ADVANCED = "advanced"
+# 修正の記録の、範囲の外のコミットが混ざって送るのをやめた理由（次の起動は載せ直さない。#4912）
+REFUSED = "refused"
 # 前回の結果を返せる判定
 _REUSABLE = fin.REVIEWED
 # 途中で止まったラウンドの判定

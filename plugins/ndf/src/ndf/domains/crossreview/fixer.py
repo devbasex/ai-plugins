@@ -76,6 +76,8 @@ class FixRun(Protocol):
 
     def round_stem(self, round_no: int, suffix: str) -> Path: ...
 
+    def unsendable(self) -> Optional[str]: ...
+
     def note(self, round_no: int, who: str, result: str, warning: Optional[str] = None) -> None: ...
 
 
@@ -338,6 +340,12 @@ def send_fix(
     if head == reviewed_head:
         return True
     commit = fix.get("commit") if check_commit and isinstance(fix.get("commit"), str) else None
+    refused = run.unsendable() if run.cfg.isolated else None
+    if refused is not None:
+        # 修正の記録は残るので、直して打ち直せば次の起動が送り直す
+        run.journal.reopen(store.list_of(fix, "fixed"))
+        run.note(round_no, "push", "送れない（送り先を確かめられない）", f"round {round_no} の修正を送らなかった: {refused}")
+        return False
     # 専用の作業場所からは、この修正の範囲のコミットだけを送る（#4912）
     fixed = push.FixedRange(reviewed_head, head) if run.cfg.isolated else None
     sent = push.push_fix(run.g, run.cfg.branch, commit, fixed=fixed)
@@ -352,6 +360,8 @@ def send_fix(
             run.note(round_no, "push", "origin の先頭へ載せ直して送った", warning)
         return True
     run.journal.reopen(store.list_of(fix, "fixed"))
+    if sent.reason == push.OUTSIDE_BOUNDARY:
+        fix[rd.REFUSED] = sent.reason
     label = "範囲の外のコミット" if sent.reason == push.OUTSIDE_BOUNDARY else "衝突"
     tail = f"（{label}: {', '.join(sent.conflicts)}）" if sent.conflicts else ""
     run.note(round_no, "push", f"送れない（{sent.reason}）", f"round {round_no} の修正を送れなかった: {sent.reason}{tail}")

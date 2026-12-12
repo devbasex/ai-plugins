@@ -292,6 +292,8 @@ def _value_of(name: str, given: Mapping[str, Value], defs: Mapping[str, Param]) 
     value = given[name] if name in given else p.default
     if value is not None and isinstance(value, list) != p.is_list:
         raise RouteError(f"差し込み {name} は{'並び' if p.is_list else '文字列'}で渡す")
+    if name == PUSH_BRANCHES and value is not None and not (value and all(value)):
+        raise RouteError(f"差し込み {name} に送るブランチが無い（空だと、git の既定の push 先へ送るか、送らずに済んだとみなす）")
     return value
 
 

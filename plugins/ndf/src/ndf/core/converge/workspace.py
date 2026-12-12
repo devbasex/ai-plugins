@@ -29,15 +29,24 @@ REBASE_DIRS = ("rebase-merge", "rebase-apply")
 
 
 def detached_workspace(repo: git.Git, root: Path, head: str, *, tool: str, pr: int) -> git.Git:
-    """`root` の作業場所を `head` から detached で作り、作業のキー（`tool`・`pr`）の lock を掛ける。在れば登録を確かめて使い回す。
+    """`root` の作業場所を `head` から detached で作り、作業のキー（`tool`・`pr`）の lock を掛ける。在れば登録と lock を確かめて使い回す。
 
-    在って登録が消えていれば `worktree.WorktreeUnregistered`。
+    在って登録が消えていれば `worktree.WorktreeUnregistered`、`repo` の登録に同じキーの lock が無ければ `worktree.NotOwned`
+    （同期が中身を消すので、NDF が作ったものだけを使う）。
     """
-    if not worktree.resumable(root):
+    if worktree.resumable(root):
+        if not owned(repo, root, tool=tool, pr=pr):
+            raise worktree.NotOwned(f"{root} は {worktree.lock_reason(tool, pr)} のために作った作業場所でない。移してから流し直す")
+    else:
         root.parent.mkdir(parents=True, exist_ok=True)
         repo.run("worktree", "add", "--detach", str(root), head)
         worktree.lock_review_worktree(repo, root, tool, pr)
     return git.Git(root)
+
+
+def owned(repo: git.Git, root: Path, *, tool: str, pr: int) -> bool:
+    """`root` が、作業のキー（`tool`・`pr`）の lock を掛けて `repo` に登録した作業場所か（通常の clone は登録に無いか lock が無い）。"""
+    return worktree.lock_of(repo, root) == worktree.lock_reason(tool, pr)
 
 
 def release_workspace(repo: git.Git, root: Path) -> worktree.Release:
@@ -120,7 +129,8 @@ def sync_clean(
     ahead = before != tip and bool(g.run("rev-list", "-n", "1", f"{tip}..{before}").strip())
     others = git_untracked.untracked_paths(g)
     loose = git_untracked.untracked_paths(g, ignored=False) if others else []
-    blocking = git_untracked.untracked_in_the_way(g, tip) if others and before != tip else []
+    rewinds = before != tip or bool(dirty)
+    blocking = git_untracked.untracked_in_the_way(g, tip) if others and rewinds else []
     saved: list[Path] = []
 
     def leftover() -> Path:
@@ -136,7 +146,7 @@ def sync_clean(
         _remove(top / name)
     if ahead and not resumable:
         _save_commits(g, tip, before, leftover())
-    if before != tip or dirty:
+    if rewinds:
         g.run("reset", "--hard", tip)
     if loose:
         g.run("clean", "-q", "-fd")

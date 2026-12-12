@@ -64,8 +64,8 @@
     },
     "push-design": {
       "id": "push",
-      "run": ["sh", "-c", "for b in \"$@\"; do set -- \"$@\" \"HEAD:refs/heads/$b\"; shift; done; a=; [ $# -lt 2 ] || a=--atomic; exec git push $a -- \"$0\" \"$@\"", "{{remote}}", "{{push_branches}}"],
-      "probe": ["sh", "-c", "h=$(git rev-parse HEAD) || exit 1; for b in \"$@\"; do set -- \"$@\" \"refs/heads/$b\"; shift; done; o=$(git ls-remote -- \"$0\" \"$@\") || exit 1; for r in \"$@\"; do printf '%s\\n' \"$o\" | grep -Fqx -- \"$h\t$r\" || exit 1; done", "{{remote}}", "{{push_branches}}"],
+      "run": ["sh", "-c", "[ $# -gt 0 ] || { echo '送るブランチが無い' >&2; exit 2; }; a=; [ $# -lt 2 ] || a=--atomic; exec git push $a -- \"$0\" \"$@\"", "{{remote}}", "HEAD:refs/heads/{{push_branches}}"],
+      "probe": ["sh", "-c", "[ $# -gt 0 ] || { echo '送るブランチが無い' >&2; exit 2; }; h=$(git rev-parse HEAD) || exit 1; o=$(git ls-remote -- \"$0\" \"$@\") || exit 1; for r in \"$@\"; do printf '%s\\n' \"$o\" | grep -Fqx -- \"$h\t$r\" || exit 1; done", "{{remote}}", "refs/heads/{{push_branches}}"],
       "exit_cause": {"1": "push_rejected"},
       "on_cause": {"push_rejected": "retry"},
       "retry": {"push_rejected": {"attempts": 1, "interval": 30}},
