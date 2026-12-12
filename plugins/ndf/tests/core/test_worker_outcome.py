@@ -185,6 +185,16 @@ def test_guard_change_request_turns_a_shape_error_into_a_gap():
     assert out["status"] == "stopped"
 
 
+def test_a_change_request_shape_error_does_not_quote_the_input():
+    # 秘匿の前の値とキーの名前を、欠けの理由に写さない
+    secret = "架空の非公開の本文"
+    checked = _cr_checked([{"finding": {secret: secret}, "outcome": "fixed"}, {"finding": "A", "outcome": "fixed", secret: 1}])
+    got = worker_outcome.guard_change_request(checked, _cr_mask)
+    assert got.missing == ("change_request",) and secret not in str(got.report["gaps"])
+    out = worker_outcome.checked_outcome("design", Path("/r.json"), got, [], {"attempts": 1})
+    assert out["status"] == "stopped" and secret not in str(out)
+
+
 def test_guard_change_request_withholds_when_the_lookup_fails():
     checked = _cr_checked([{"finding": "A", "outcome": "fixed"}])
     got = worker_outcome.guard_change_request(checked, lambda texts: None)

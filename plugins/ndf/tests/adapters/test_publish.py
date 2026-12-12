@@ -256,6 +256,16 @@ def test_assume_public_does_not_look_up_a_bare_name_holding_a_secret(monkeypatch
     assert stub.asked == [] and secret not in got and "acme" not in got
 
 
+def test_full_names_looks_up_and_hides_other_repositories_named_alone() -> None:
+    # 書き先でないリポジトリの完全名も 1 回の照会にまとめ、公開と確かめたものだけを残す。パスと URL の一部は拾わない
+    stub = StubHub(PUBLIC_REPO, {"other/public": "PUBLIC", PRIVATE_REPO: "PRIVATE"})
+    kept = "docs/a/b.md と https://example.com/a/b と docs/..."
+    text = f"{PRIVATE_REPO}. と other/public と no-such/repo.git と {kept}"
+    (got,), _ = publish.Publisher(stub, ACCOUNTS).guarded(text, assume_public=True, full_names=True)  # type: ignore[arg-type]
+    assert got == f"{publish.PRIVATE_REF_TEXT}. と other/public と {publish.PRIVATE_REF_TEXT} と {kept}"
+    assert stub.asked == [sorted([PRIVATE_REPO, "no-such/repo", "other/public"])]
+
+
 def test_spellings_of_one_repository_are_looked_up_once() -> None:
     # 大文字・小文字の違う同じリポジトリの参照は、照会の前にまとめて 1 件だけ問う。どの表記も伏せる
     stub = StubHub(PRIVATE_REPO, {})
@@ -461,7 +471,7 @@ def test_steady_scrub_joins_pieces_in_order_and_sums_counts_over_unordered_spans
     first = len(outer)
     second = len(outer + inner + outer)
     spans = [(second, second + len(inner)), (first + 5, first + len(inner)), (3, 3), (first, first + 8), (9, 2)]
-    got = publish._steady_scrub(text, spans, True, set(), ACCOUNTS, None)
+    got = publish._steady_scrub(text, spans, True, set(), ACCOUNTS, ())
     safe_outer = f"{publish.ACCOUNT_TEXT} {publish.EMAIL_TEXT} {publish.run_log.MASK}\n"
     safe_inner = f"[alice-local {publish.HOME_TEXT}/x {publish.run_log.MASK}]\n"
     assert got.text == safe_outer + safe_inner + safe_outer + safe_inner + safe_outer
@@ -478,24 +488,24 @@ def test_steady_scrub_joins_pieces_in_order_and_sums_counts_over_unordered_spans
     ],
 )
 def test_steady_scrub_with_spans_at_the_edges(spans: list[tuple[int, int]], expected: str, count: int) -> None:
-    got = publish._steady_scrub("alice-local alice-local", spans, True, set(), ACCOUNTS, None)
+    got = publish._steady_scrub("alice-local alice-local", spans, True, set(), ACCOUNTS, ())
     assert got.text == expected.format(a=publish.ACCOUNT_TEXT)
     assert got.dropped == ({"account": count} if count else {})
 
 
 def test_steady_scrub_scrubs_each_piece_on_its_own() -> None:
     # 境をまたぐ値は一致せず、隣り合う範囲は 1 つにまとまらない（切れ目の後ろは本文の先頭と同じに見る）
-    assert publish._steady_scrub("a@example.co.jp", [(0, 5)], True, set(), (), None) == publish.Scrubbed("a@example.co.jp", {})
-    got = publish._steady_scrub("xalice-local", [(0, 1)], True, set(), ACCOUNTS, None)
+    assert publish._steady_scrub("a@example.co.jp", [(0, 5)], True, set(), (), ()) == publish.Scrubbed("a@example.co.jp", {})
+    got = publish._steady_scrub("xalice-local", [(0, 1)], True, set(), ACCOUNTS, ())
     assert got.text == f"x{publish.ACCOUNT_TEXT}" and got.dropped == {"account": 1}
-    assert publish._steady_scrub("", [(0, 0)], True, set(), ACCOUNTS, None) == publish.Scrubbed("", {})
+    assert publish._steady_scrub("", [(0, 0)], True, set(), ACCOUNTS, ()) == publish.Scrubbed("", {})
 
 
 def test_steady_scrub_passes_private_and_bare_to_both_sides_and_env_secrets_only_outside(monkeypatch: pytest.MonkeyPatch) -> None:
     value = "plain-secret-value-123"
     monkeypatch.setenv("MY_API_TOKEN", value)
     part = f"{PRIVATE_REPO}#3 と {PRIVATE_REPO} と {value}\n"
-    got = publish._steady_scrub(part + part, [(0, len(part))], True, {PRIVATE_REPO}, (), PRIVATE_REPO)
+    got = publish._steady_scrub(part + part, [(0, len(part))], True, {PRIVATE_REPO}, (), {PRIVATE_REPO})
     ref = publish.PRIVATE_REF_TEXT
     assert got.text == f"{ref} と {ref} と {value}\n{ref} と {ref} と {publish.run_log.MASK}\n"
     assert got.dropped == {"private_ref": 4, "secret": 1}
@@ -503,7 +513,7 @@ def test_steady_scrub_passes_private_and_bare_to_both_sides_and_env_secrets_only
 
 def test_steady_scrub_on_a_private_target_masks_only_secrets_on_both_sides() -> None:
     part = f"alice-local /home/bob {PRIVATE_REPO}#3 {TOKEN}\n"
-    got = publish._steady_scrub(part + part, [(0, len(part))], False, {PRIVATE_REPO}, ACCOUNTS, None)
+    got = publish._steady_scrub(part + part, [(0, len(part))], False, {PRIVATE_REPO}, ACCOUNTS, ())
     safe = f"alice-local /home/bob {PRIVATE_REPO}#3 {publish.run_log.MASK}\n"
     assert got.text == safe + safe and got.dropped == {"secret": 1}
 

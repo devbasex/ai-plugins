@@ -1,10 +1,16 @@
 """処理の記録（結果の outputs の `change_request`）の形の確かめと秘匿（`core/change_request.py`。#4431）。
 
-秘匿の照会（GitHub）は伏せる関数 `Guard` を差し替えて確かめる。
+秘匿は、伏せる関数 `Guard` を差し替えるか、本物の `Publisher` の照会（GitHub）だけを差し替えて確かめる。
 """
 
 from __future__ import annotations
 
+import pytest
+
+from ndf import contracts
+from ndf.adapters.github_limits import GitHubError
+from ndf.adapters.publish import PRIVATE_REF_TEXT, Publisher
+from ndf.contracts import internal
 from ndf.core import change_request as cr
 
 TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
@@ -71,18 +77,81 @@ def test_guard_items_withholds_when_the_lookup_fails():
     ]
 
 
-def test_publisher_guard_redacts_then_asks_publisher_and_none_on_error():
-    from ndf.adapters.github_limits import GitHubError
+def test_errors_never_quote_the_input():
+    secret = "架空の非公開の本文"
+    bad = [_ok(finding={secret: secret}), _ok(reason={secret: 1}), _ok(outcome=secret), _ok(**{secret: 1}), secret]
+    for raw in [*({"items": [item]} for item in bad), {"items": [_ok()], secret: secret}]:
+        errs = cr.check_items(raw)[1]
+        assert errs and secret not in str(errs)
 
-    class Pub:
-        def guarded(self, *texts, assume_public=False):
-            assert assume_public
-            return [t + "|g" for t in texts], {}
 
-    assert cr.publisher_guard(Pub())([f"x {TOKEN}"]) == ["x [REDACTED]|g"] or TOKEN not in cr.publisher_guard(Pub())([f"x {TOKEN}"])[0]
+SCHEMA = internal.CONTEXT + "#/$defs/change_request"
+HELD = {"finding": None, "outcome": "deferred", "reason": None, "withheld": True}
 
-    class Bad:
-        def guarded(self, *texts, assume_public=False):
+
+@pytest.mark.parametrize(
+    ("items", "valid"),
+    [
+        ([_ok(), _ok(reason=None), _ok(outcome="deferred", reason="範囲外"), HELD, {**HELD, "outcome": "fixed"}], True),
+        ([], False),
+        ([{"finding": "A"}], False),
+        ([_ok(outcome="done")], False),
+        ([_ok(finding=" ")], False),
+        ([_ok(outcome="deferred")], False),
+        ([_ok(outcome="deferred", reason=" ")], False),
+        ([{**HELD, "withheld": False}], False),
+        ([{**HELD, "finding": "A"}], False),
+        ([{k: v for k, v in HELD.items() if k != "reason"}], False),
+    ],
+)
+def test_the_saved_schema_and_check_items_agree(items, valid):
+    assert (contracts.schema_errors({"items": items}, SCHEMA) == []) is valid
+    assert (cr.check_items({"items": items}, guarded=True)[1] == []) is valid
+
+
+class StubHub:
+    """公開範囲の照会だけを差し替えた GitHub（`Publisher` は本物を使う）。"""
+
+    repo = "acme/target"
+
+    def __init__(self, down=False):
+        self.down, self.asked = down, []
+
+    def visibilities(self, repos):
+        self.asked.append(sorted(repos))
+        if self.down:
             raise GitHubError("down")
+        return {r: "PUBLIC" if r == "acme/open" else "PRIVATE" for r in repos}
 
-    assert cr.publisher_guard(Bad())(["x"]) is None
+
+def _guarded(hub, items):
+    return cr.guard_items(items, cr.publisher_guard(Publisher(hub, frozenset())))
+
+
+@pytest.mark.parametrize("ref", ["secret-org/private", "https://github.com/secret-org/private/issues/7", "secret-org/private#7"])
+def test_publisher_guard_hides_private_references_in_finding_and_reason(ref):
+    got = _guarded(StubHub(), [_ok(finding=f"{ref} を直す", outcome="deferred", reason=f"{ref} と acme/open の件")])
+    assert got == [{"finding": f"{PRIVATE_REF_TEXT} を直す", "outcome": "deferred", "reason": f"{PRIVATE_REF_TEXT} と acme/open の件"}]
+
+
+def test_publisher_guard_hides_a_whole_reference_overlapping_a_secret_without_asking():
+    hub = StubHub()
+    url = f"https://github.com/secret-org/{TOKEN}/issues/7"
+    got = str(_guarded(hub, [_ok(finding=f"{url} を直す", outcome="deferred", reason=f"{url} と {TOKEN}")]))
+    assert hub.asked == [] and not any(t in got for t in (TOKEN, "secret-org", "issues/7"))
+
+
+def test_guard_items_looks_up_the_whole_record_at_once():
+    hub = StubHub()
+    got = _guarded(hub, [_ok(finding="acme/open#1"), _ok(finding="b/two#2", outcome="deferred", reason="c/three#3"), _ok(finding="C")])
+    assert hub.asked == [["acme/open", "b/two", "c/three"]]
+    assert got == [
+        {"finding": "acme/open#1", "outcome": "fixed"},
+        {"finding": PRIVATE_REF_TEXT, "outcome": "deferred", "reason": PRIVATE_REF_TEXT},
+        {"finding": "C", "outcome": "fixed"},
+    ]
+
+
+def test_publisher_guard_withholds_when_github_fails():
+    got = _guarded(StubHub(down=True), [_ok(finding="acme/open#1")])
+    assert got == [{"finding": None, "outcome": "fixed", "reason": None, "withheld": True}]

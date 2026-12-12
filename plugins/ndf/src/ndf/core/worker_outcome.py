@@ -55,11 +55,14 @@ def _output_gap(report: Mapping[str, Any], name: str, version_number: bool = Fal
     """必須の名前 `name` の欠け。結果ファイルの `outputs` に無いか、値が形に合わなければ欠け、合えば None。
 
     形は結果 JSON の `$defs/outputs` に加えて、工程の文脈の形（`contracts.internal.CONTEXT`。後の工程が読む形）でも確かめる。
+    `change_request` は有無だけを見る。スキーマの誤りの文は秘匿の前の値を含むので、形は `guard_change_request` が値を出さずに確かめる。
     `version_number` が真なら `product_version` を `$defs/version_number`（バージョン番号の形）でも確かめる（#4513）。
     """
     have = result.outputs_of(report)
     if name not in have:
         return {"kind": "output", "name": name, "reason": "作業の結果ファイルの outputs に無い"}
+    if name == change_request.OUTPUT_KEY:
+        return None
     errs = contracts.schema_errors({name: have[name]}, OUTPUTS_SCHEMA) or contracts.schema_errors({name: have[name]}, internal.CONTEXT)
     if not errs and version_number and name == PRODUCT_VERSION:
         errs = [f"バージョン番号（例 1.2.3）でない: {e}" for e in contracts.schema_errors(have[name], VERSION_NUMBER_SCHEMA)]

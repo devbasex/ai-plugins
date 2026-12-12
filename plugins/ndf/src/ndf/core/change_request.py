@@ -4,8 +4,11 @@
 見送りは理由を持つ。worker・cross-review・承認ゲートの待ちが同じ順序で通す。
 
 1. 形の確かめ（`check_items`）を、担当が書いたままの値で行う。外れた項目は秘匿に通さず、本文も保存しない
-2. 形を通った項目の `finding`・`reason` を伏せる（`guard_items`）。秘密の形の値（`run_log.redact`）と、非公開のリポジトリへの
-   参照（`Publisher.guarded(assume_public=True)`）の両方を通す。照会に失敗したら本文を残さず `withheld` の項目にする
+2. 形を通った項目の `finding`・`reason` を、記録の全体でまとめて伏せる（`guard_items`）。秘密の形の値と、非公開のリポジトリへの
+   参照（完全名だけのものを含む）を `Publisher.guarded` が原文の上で同時に求める。照会に失敗したら本文を残さず `withheld` の項目にする
+
+保存済みの記録の形は `contracts/workflow/context.schema.json` の `$defs/change_request` も表す。担当が書いたままの値は
+そのスキーマで確かめない（スキーマの誤りの文は入力の値を含み、秘匿の前に外へ出るため）。
 """
 
 from __future__ import annotations
@@ -15,7 +18,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf.adapters import git, github, run_log
+from ndf.adapters import git, github
 from ndf.adapters.github_limits import GitHubError
 from ndf.adapters.publish import Publisher
 
@@ -25,6 +28,9 @@ log = logging.getLogger(__name__)
 OUTPUT_KEY = "change_request"
 FIXED = "fixed"
 DEFERRED = "deferred"
+
+# 項目に書ける欄
+ITEM_KEYS = frozenset({"finding", "outcome", "reason", "withheld"})
 
 # 本文の並びを伏せた並びにする関数。照会に失敗したら None
 Guard = Callable[[Sequence[str]], Optional[list[str]]]
@@ -38,30 +44,31 @@ def _item_errors(index: int, item: Any, guarded: bool) -> list[str]:
     where = f"items[{index}]"
     if not isinstance(item, Mapping):
         return [f"{where} が項目（オブジェクト）でない"]
+    if not ITEM_KEYS.issuperset(item):
+        return [f"{where} に finding・outcome・reason 以外の欄がある"]
     if item.get("outcome") not in (FIXED, DEFERRED):
         return [f"{where}.outcome を {FIXED} か {DEFERRED} にする"]
-    withheld = item.get("withheld")
-    if withheld is not None and withheld is not True:
-        return [f"{where}.withheld は true だけを書ける"]
-    if withheld:
+    if "withheld" in item:
         if not guarded:
             return [f"{where}.withheld は NDF が書く値で、担当は書けない（見送りの理由を reason に書く）"]
-        return (
-            []
-            if item.get("finding") is None and item.get("reason") is None
-            else [f"{where} は withheld なので finding・reason は null にする"]
-        )
-    errs = [] if _filled(item.get("finding")) else [f"{where}.finding が無いか空"]
-    if item["outcome"] == DEFERRED and not _filled(item.get("reason")):
+        held = {"finding": None, "outcome": item["outcome"], "reason": None, "withheld": True}
+        return [] if item["withheld"] is True and item == held else [f"{where} は withheld を true に、finding・reason を null にする"]
+    errs = [] if _filled(item.get("finding")) else [f"{where}.finding が無いか、空でない文字列でない"]
+    reason = item.get("reason")
+    if item["outcome"] == DEFERRED and not _filled(reason):
         errs.append(f"{where} は {DEFERRED} なので reason（見送りの理由）が必要")
+    elif reason is not None and not isinstance(reason, str):
+        errs.append(f"{where}.reason が文字列でない")
     return errs
 
 
 def check_items(raw: Any, *, guarded: bool = False) -> tuple[list[dict[str, Any]], list[str]]:
     """記録 `raw` を項目の並びと、形の誤りの文の並びに分ける。誤りがあれば項目の並びは空。
 
-    `guarded` は NDF が秘匿した後の記録を確かめるとき真にする（`withheld` の項目を受け付ける）。誤りの文に値は入れない。
+    `guarded` は NDF が秘匿した後の記録を確かめるとき真にする（`withheld` の項目を受け付ける）。誤りの文に入力の値と未知のキーの名前は入れない。
     """
+    if isinstance(raw, Mapping) and set(raw) - {"items"}:
+        return [], ["items 以外の欄がある"]
     items = raw.get("items") if isinstance(raw, Mapping) else None
     if not isinstance(items, list) or not items:
         return [], ["items が無いか空（項目を 1 つ以上書く）"]
@@ -70,27 +77,35 @@ def check_items(raw: Any, *, guarded: bool = False) -> tuple[list[dict[str, Any]
 
 
 def guard_items(items: Sequence[Mapping[str, Any]], guard: Guard) -> list[dict[str, Any]]:
-    """形を通った項目の `finding`・`reason` を伏せる。照会に失敗したら `withheld` の項目にする（本文を残さない）。"""
+    """形を通った項目の `finding`・`reason` を伏せる。照会に失敗したらすべて `withheld` の項目にする（本文を残さない）。
+
+    照会を項目の数だけ直列に待たないように、記録の全体の本文を 1 回で `guard` に渡す。
+    """
+    pairs = [[item["finding"], *([item["reason"]] if isinstance(item.get("reason"), str) else [])] for item in items]
+    texts = [t for pair in pairs for t in pair]
+    got = guard(texts)
+    if got is None or len(got) != len(texts):
+        return [{"finding": None, "outcome": item["outcome"], "reason": None, "withheld": True} for item in items]
+    safe = iter(got)
     out: list[dict[str, Any]] = []
-    for item in items:
-        outcome = item["outcome"]
-        reason = item.get("reason")
-        texts = [item["finding"], *([reason] if isinstance(reason, str) else [])]
-        got = guard(texts)
-        if got is None or len(got) != len(texts):
-            out.append({"finding": None, "outcome": outcome, "reason": None, "withheld": True})
-            continue
-        out.append({"finding": got[0], "outcome": outcome, **({"reason": got[1]} if len(got) > 1 else {})})
+    for item, pair in zip(items, pairs):
+        row = {"finding": next(safe), "outcome": item["outcome"]}
+        if len(pair) > 1:
+            row["reason"] = next(safe)
+        out.append(row)
     return out
 
 
 def publisher_guard(publisher: Publisher) -> Guard:
-    """`run_log.redact` の後に `publisher.guarded(assume_public=True)` を通す `Guard`。公開範囲を照会できなければ None。"""
+    """秘密と非公開のリポジトリへの参照を `publisher.guarded` で伏せる `Guard`。公開範囲を照会できなければ None。
+
+    先に `run_log.redact` を通さず原文のまま渡す。秘密を先に置き換えると、秘密と重なる参照が参照の形に一致しなくなり、
+    組織名や Issue のパスが残るためである（秘密の規則は `guarded` が同じものを当てる）。
+    """
 
     def guard(texts: Sequence[str]) -> Optional[list[str]]:
-        redacted = [run_log.redact(t) for t in texts]
         try:
-            guarded: Optional[list[str]] = publisher.guarded(*redacted, assume_public=True)[0]
+            guarded: Optional[list[str]] = publisher.guarded(*texts, assume_public=True, full_names=True)[0]
         except GitHubError:
             log.warning("公開範囲を照会できなかったため、処理の記録の本文を保存しない")
             guarded = None
