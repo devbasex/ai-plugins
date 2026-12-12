@@ -546,9 +546,8 @@ def test_issue_4363_kept_review_needs_the_same_request_but_not_the_citation_chec
     assert reviewing.kept(run, 1, now, basis) is None
 
 
-def test_pr_5690_kept_review_relaunches_only_the_seats_with_findings_of_an_old_answer_format() -> None:
-    """回答の形式を持たない（前のバージョンの）判定待ちの記録は、指摘を出した席の指摘を使わずにその席を起動し直し、指摘の無い席の
-    結果と、結果の無い席はそのまま扱う。旧い形式の指摘を表へ通すと軸の欠けで軽い指摘になるため（PR 5690 の r1-1）。"""
+def _pr_5690_held(fmt: bool) -> tuple[SimpleNamespace, reviewing.Prepared, scope_decide.Basis, dict]:
+    """codex が旧い形式の指摘を 1 件出し、kiro が指摘無しで答え、agy の結果が無い判定待ちの記録（`fmt` が偽なら形式を持たない）。"""
     record = {
         "round": 1,
         "head": "h" * 40,
@@ -562,17 +561,58 @@ def test_pr_5690_kept_review_relaunches_only_the_seats_with_findings_of_an_old_a
     then = SimpleNamespace(cfg=SimpleNamespace(handed=()), history=[])
     old = {"text": "設定を上書きする", "severity": "critical", "by": "codex"}
     got = reviewing.Reviewed([old], {"agy": None}, False, resolved={"codex": frozenset({"r1-1"}), "kiro": frozenset({"r1-2"})})
-    held = {k: v for k, v in reviewing.pending(then, record, prep, got).items() if k != "format"}
+    held = reviewing.pending(then, record, prep, got)
+    if not fmt:
+        held = {k: v for k, v in held.items() if k not in ("format", "reformat")}
     seated = ["codex", "kiro", "agy"]
     run = SimpleNamespace(cfg=then.cfg, data={store.PENDING_REVIEW: held}, seats=seated, filled=[], warnings=[], process=[], history=[])
-    basis = scope_decide.Basis("b" * 40, tuple(seated), (), None, unit="")
-    kept = reviewing.kept(run, 1, prep, basis)
-    assert kept is not None and kept.raised == [] and list(kept.unread) == ["codex", "agy"]
-    assert dict(kept.resolved) == {"kiro": frozenset({"r1-2"})}
-    # 今の形式の記録は、指摘をそのまま使う
-    run.data[store.PENDING_REVIEW] = reviewing.pending(then, record, prep, got)
+    return run, prep, scope_decide.Basis("b" * 40, tuple(seated), (), None, unit=""), old
+
+
+def test_pr_5690_kept_review_keeps_findings_of_an_old_answer_format_and_asks_their_seats_to_reformat() -> None:
+    """回答の形式を持たない（前のバージョンの）判定待ちの記録は、指摘を残したまま、指摘を出した席に出し直させる。指摘の無い席の
+    結果と、結果の無い席はそのまま扱う（PR 5690 の r1-1・r2-1）。"""
+    run, prep, basis, old = _pr_5690_held(False)
     kept = reviewing.kept(run, 1, prep, basis)
     assert kept is not None and kept.raised == [old] and list(kept.unread) == ["agy"]
+    assert dict(kept.reformat) == {"codex": ("設定を上書きする",)}
+    assert dict(kept.resolved) == {"codex": frozenset({"r1-1"}), "kiro": frozenset({"r1-2"})}
+    # 今の形式の記録は、出し直させない
+    run, prep, basis, old = _pr_5690_held(True)
+    kept = reviewing.kept(run, 1, prep, basis)
+    assert kept is not None and kept.raised == [old] and list(kept.unread) == ["agy"] and dict(kept.reformat) == {}
+
+
+@pytest.mark.parametrize("answered", [True, False])
+def test_pr_5690_reformat_replaces_only_the_findings_raised_again_and_keeps_the_original_output(monkeypatch, answered: bool) -> None:
+    """出し直させる起動は元の出力を上書きしない名前で、その席が元のラウンドで読んだ差分を渡す。同じ本文で出し直された指摘だけを
+    置き換え、出し直されなかった指摘と、結果の無い席の指摘は残す（PR 5690 の r2-1・r2-2）。"""
+    old = [{"text": "設定を上書きする", "severity": "critical", "by": "codex"}, {"text": "読み込みが止まる", "by": "codex"}]
+    again = {"text": "設定を上書きする", **axes("critical"), "by": "codex"}
+    calls: list = []
+
+    def launch_reviewers(run, round_no, prompts, required, launch, suffix=""):
+        calls.append((dict(prompts), tuple(required), suffix))
+        if not answered:
+            return [], {"codex": None}, {}
+        return [again], {}, {"codex": frozenset()}
+
+    monkeypatch.setattr(reviewing.seats, "launch_reviewers", launch_reviewers)
+    monkeypatch.setattr(reviewing, "review_prompt", lambda *a, **k: "P")
+    run = SimpleNamespace(documents=False)
+    scope = scope_decide.Scope(scope_decide.SINCE, "a" * 40, ())
+    prep = reviewing.Prepared(scope, [], set(), "h" * 40, Path("round1.diff"), (), "b" * 40, None)
+    # codex は元のラウンドでラウンドの差分を読んだ（埋めた席の記録に名前があっても、指摘のキーで決める）
+    read = reviewing.FilledRead(Path("full.diff"), frozenset(), frozenset(reviewing._text_keys([o["text"] for o in old])))
+    before = reviewing.Reviewed(old, {}, False, read, reformat={"codex": tuple(o["text"] for o in old)})
+    got = reviewing._reformat(run, 1, prep, None, before, None)
+    [(prompts, required, suffix)] = calls
+    assert suffix == reviewing.REFORMAT_SUFFIX and required == (Path("round1.diff"),)
+    assert all(o["text"] in prompts["codex"] for o in old) and reviewing.REFORMAT_HEAD in prompts["codex"]
+    if answered:
+        assert got.raised == [old[1], again] and dict(got.reformat) == {}
+    else:
+        assert got.raised == old and dict(got.reformat) == dict(before.reformat)
 
 
 def test_issue_4363_ask_does_not_launch_when_the_mvv_cannot_be_copied(tmp_path: Path) -> None:
