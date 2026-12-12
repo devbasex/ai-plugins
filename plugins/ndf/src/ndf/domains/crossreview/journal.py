@@ -41,6 +41,8 @@ from ndf.domains.crossreview.report_decide import (
     PINNED,
     UNCLASSIFIED,
     UNPINNED,
+    cites_design,
+    gap_notice,
 )
 from ndf.domains.records import jsonl
 from ndf.domains.records.mvv_decide import (
@@ -846,12 +848,20 @@ class FindingJournal:
         return self.handable(), undecided
 
     def apply_fix(
-        self, items: Sequence[Any], handed: Sequence[fin.Handed], round_no: int, *, mvv: Optional[str] = None, design_pr: bool = False
+        self,
+        items: Sequence[Any],
+        handed: Sequence[fin.Handed],
+        round_no: int,
+        *,
+        mvv: Optional[str] = None,
+        design_pr: bool = False,
+        design_docs: Sequence[str] = (),
     ) -> list[dict[str, Any]]:
         """修正の結果の指摘ごとの終わり方をマージし、決めた（直した・見送った）件を返す。足すべき内容は新しい行にする。
         `mvv` は修正担当を起動したときの MVV の識別子（分からなければ None）で、見送りに残す。見送りの区分（`defer`）は知っている
         値だけを残す（無い・知らない値の見送りは区分の無い見送りとして記録され、承認ゲートの保留になる。#3959）。
-        設計の不足の見送りは `_take_deferral` が根拠と例外を確かめて読み込む（`design_pr` は設計の PR か。#5304 の決定 6）。
+        設計の不足の見送りは `_take_deferral` が根拠と例外を確かめて読み込む（`design_pr` は設計の PR か、`design_docs` は
+        承認済みの設計として修正担当へ渡した文書のパス。#5304 の決定 6）。
 
         NDF が機械で確かめて作った指摘（閉じるのは機械の確かめだけ）への結果は、終わり方を変えず、修正担当の理由だけを残す。返す件にも入れない。返した件のうち直した指摘は、修正のコミットを
         送り直した後に直したへ戻るためである（#4109）。
@@ -883,7 +893,7 @@ class FindingJournal:
             if item["outcome"] == fin.SKIPPED:
                 if mvv is not None:
                     row[SKIPPED_MVV] = mvv
-                self._take_deferral(row, item, design_pr)
+                self._take_deferral(row, item, design_pr, design_docs)
             if item["outcome"] == fin.FIXED or item.get(REVIEW_DEFER) != DEFER_DESIGN_GAP or REVIEW_DEFER in row:
                 # 認めなかった設計の不足の見送りは、本文を公開してよいと分かる分類がまだ無い
                 row.pop(UNCLASSIFIED, None)
@@ -893,23 +903,24 @@ class FindingJournal:
                 row[REVIEW_FIXED_AT] = jsonl.now_exact()
         return taken
 
-    def _take_deferral(self, row: dict[str, Any], item: Mapping[str, Any], design_pr: bool) -> None:
+    def _take_deferral(self, row: dict[str, Any], item: Mapping[str, Any], design_pr: bool, design_docs: Sequence[str]) -> None:
         """見送りの区分を行へ読み込む。`design_gap` は、根拠の 2 つの欄がそろった実装の PR の指摘だけを認める（#5304 の決定 6）。
 
         設計の PR では修正担当が設計書を直せるので、未解決のまま残す。人に問う指摘（`_design_exception`）は保留へ置き換える。
-        根拠が欠ければ、区分も理由も残さない（理由の無い見送りの欠けになる）。修正担当が初めから人に問う区分で返した設計の不足も、
-        根拠の欄があれば同じ出所の保留にする。"""
+        根拠が欠けるか、当たる設計の決定が渡した文書 `design_docs` のものでなければ（渡した設計が無いときを含む）、
+        区分も理由も残さない（理由の無い見送りの欠けになる）。修正担当が初めから人に問う区分で返した設計の不足も、根拠の欄があれば
+        同じ出所の保留にする。"""
         defer = item.get(REVIEW_DEFER)
         basis = {k: text for k in (DESIGN_DECISION, DESIGN_MISSING) if (text := _text(item.get(k))) is not None}
         if defer == DEFER_DESIGN_GAP:
-            self._take_design_gap(row, basis, design_pr)
+            self._take_design_gap(row, basis, design_pr, design_docs)
         elif defer == DEFER_HUMAN and basis and _design_exception(row) is not None:
             row |= basis
             _ask_human(row)
         elif defer in DEFERS:
             row[REVIEW_DEFER] = defer
 
-    def _take_design_gap(self, row: dict[str, Any], basis: Mapping[str, str], design_pr: bool) -> None:
+    def _take_design_gap(self, row: dict[str, Any], basis: Mapping[str, str], design_pr: bool, design_docs: Sequence[str]) -> None:
         """修正担当が設計の不足として返した見送りを行へ読み込む（扱いは `_take_deferral`）。"""
         if design_pr:
             row["outcome"] = fin.UNRESOLVED
@@ -919,7 +930,7 @@ class FindingJournal:
             row |= basis
             _ask_human(row)
             self.replaced.append(str(row["id"]))
-        elif len(basis) < 2:
+        elif len(basis) < 2 or not cites_design(basis[DESIGN_DECISION], design_docs):
             row["reason"] = None
         else:
             row |= {REVIEW_DEFER: DEFER_DESIGN_GAP, **basis}
@@ -959,6 +970,7 @@ class FindingJournal:
                 f.get("by") == BY_NDF,
                 _text(f.get(REVIEW_DEFER)),
                 bool(f.get(PARKED)),
+                gap_notice(f),
             )
             for f in self.rows.values()
             if f.get("outcome") in fin.OUTCOMES

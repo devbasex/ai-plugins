@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 # コメントの先頭のマーカー（ほかのコメントと見分ける）
 MARKER = f"<!-- {identity.FIXED_WORDS['entrypoint']}:cross-review-report -->"
 # 指摘の行の欄: 設計の不足の根拠（当たる設計の決定と、その決定のどこが足りないか。#5304 の決定 6）と、根拠のうち公開してよいと
-# 確かめた参照（`public_decision` の値。確かめられなければ持たない）
+# 確かめた参照（`public_decision` の値。照らして一致しなければ None、まだ照らしていなければ欄を持たない）
 DESIGN_DECISION, DESIGN_MISSING, DESIGN_PUBLIC = "design_decision", "design_missing", "design_public"
 # 指摘の行の欄: 相手役が挙げてから、修正担当の分類をまだ受け取っていないか。設計の不足かは分類で初めて分かり、設計の不足の本文には
 # 非公開の事情がありうるので、分類を受け取るまで本文を PR へ書かない（#5304 の決定 6）
@@ -34,6 +34,7 @@ UNCLASSIFIED = "awaits_fixer"
 HELD_BY = "held_by"
 # 公開する欄で本文の代わりに書く固定の文
 GAP_TEXT = "設計の不足として見送った（本文は手元の結果だけにある）"
+REFUSED_GAP_TEXT = "設計の不足の見送りを、根拠を確かめられないので認めなかった（本文は手元の結果だけにある）"
 UNCLASSIFIED_TEXT = "修正担当の分類を受け取っていない（本文は分類の後に載る）"
 # 参照のパスと見出しの間で読み飛ばす文字
 _REFERENCE_EDGE = " \t\u3000:：#`「」"
@@ -122,16 +123,26 @@ def _bare(text: str) -> str:
     return " ".join(text.split()).strip(_REFERENCE_EDGE)
 
 
+def _cited(decision: str, docs: Sequence[str]) -> list[tuple[str, str]]:
+    """設計の決定の参照 `decision` が挙げた、修正担当へ渡した文書 `docs` のパスと見出しの文（見出しの文が無ければ空）。"""
+    given = decision.strip(_REFERENCE_EDGE + "\r\n")
+    named = [(path, _bare(given[len(path) :])) for path in docs if given.startswith(path)]
+    return [(path, wanted) for path, wanted in named if wanted]
+
+
+def cites_design(decision: str, docs: Sequence[str]) -> bool:
+    """設計の決定の参照 `decision` が、承認済みの設計として渡した文書 `docs` のどれかの決定を挙げているか。見出しが文書にあるかは、
+    公開の判断（`public_decision`）だけが確かめる。"""
+    return bool(_cited(decision, docs))
+
+
 def public_decision(decision: str, docs: Sequence[str], headings: Mapping[str, Sequence[str]]) -> Optional[str]:
     """設計の決定の参照 `decision` のうち、公開してよい値（`<パス>: <見出し>`）。修正担当へ渡した文書 `docs` のパスと、その文書に
     ある見出し `headings` の組に一致するときだけ返す。自由な文には非公開の事情がありうるので、一致しなければ None。"""
-    given = decision.strip(_REFERENCE_EDGE + "\r\n")
-    named = ((path, _bare(given[len(path) :])) for path in docs if given.startswith(path))
     return next(
         (
             f"{path}: {_bare(h)}"
-            for path, wanted in named
-            if wanted
+            for path, wanted in _cited(decision, docs)
             for h in (headings[path] if path in headings else ())
             if _bare(h) == wanted
         ),
@@ -157,6 +168,13 @@ def public_reason(f: Mapping[str, Any]) -> Any:
     if is_design_gap(f):
         return _gap_cells(f)[1]
     return None if is_withheld(f) else f.get("reason")
+
+
+def gap_notice(f: Mapping[str, Any]) -> Optional[str]:
+    """設計の不足として返った見送りを、承認資料に載る欠けと判断に書くときの文（固定の文と公開してよい参照だけ）。ほかの指摘は None。"""
+    if is_design_gap(f):
+        return "。".join(_gap_cells(f))
+    return REFUSED_GAP_TEXT if f.get("outcome") == fin.SKIPPED and is_withheld(f) else None
 
 
 def design_gap_key(repo: str, origin_pr: int, fid: str) -> str:
@@ -401,7 +419,10 @@ def _round_rows(rounds: Sequence[Mapping[str, Any]]) -> list[str]:
 
 
 def _place(f: Mapping[str, Any]) -> Any:
-    """表の「場所」（相手役が返した `path`・`line`、無ければ `section`）。"""
+    """表の「場所」（相手役が返した `path`・`line`、無ければ `section`）。どれも相手役の自由記述でありうるので、本文を伏せる行には
+    出さない。"""
+    if is_design_gap(f) or is_withheld(f):
+        return None
     path, line = f.get("path"), f.get("line")
     if isinstance(path, str) and path:
         return f"{path}:{line}" if type(line) is int else path

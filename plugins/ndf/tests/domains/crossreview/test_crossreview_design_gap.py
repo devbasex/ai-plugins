@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Optional
 
 import pytest
@@ -23,6 +24,7 @@ from .test_crossreview_run import IMPACT, PR, Fake, _run, _state
 BODY, MISSING, REASON = "顧客甲の経路で止まる", "顧客乙の場合が決まっていない", "顧客丙の都合で直せない"
 PRIVATE = (BODY, MISSING, REASON)
 DECISION = "doc.md: セクション A"
+DOCS = ("doc.md",)
 GAP = {
     "outcome": fin.SKIPPED,
     "defer": md.DEFER_DESIGN_GAP,
@@ -38,9 +40,11 @@ def _row(**extra: Any) -> dict[str, Any]:
     return {**base, report_decide.UNCLASSIFIED: True, **extra}
 
 
-def _apply(row: dict[str, Any], answer: dict[str, Any], design_pr: bool = False) -> tuple[dict[str, Any], journal.FindingJournal]:
+def _apply(
+    row: dict[str, Any], answer: dict[str, Any], design_pr: bool = False, docs: tuple[str, ...] = DOCS
+) -> tuple[dict[str, Any], journal.FindingJournal]:
     held = journal.FindingJournal([row])
-    held.apply_fix([{"id": "r1-1", **answer}], (), 1, mvv="m", design_pr=design_pr)
+    held.apply_fix([{"id": "r1-1", **answer}], (), 1, mvv="m", design_pr=design_pr, design_docs=docs)
     return held.rows["r1-1"], held
 
 
@@ -66,7 +70,11 @@ def test_an_exception_becomes_a_hold_for_a_human_with_its_origin(marks: dict[str
     row, held = _apply(_row(**marks), {**GAP, "defer": defer})
     assert (row["defer"], row[md.REVIEW_DEFER_ORIGIN]) == (md.DEFER_HUMAN, md.DEFER_DESIGN_GAP) and row[md.HOLD_UID]
     assert held.replaced == (["r1-1"] if defer == md.DEFER_DESIGN_GAP else [])
-    assert [g["kind"] for g in _finished(held).gaps] == [fin.GAP_HELD]
+    [gap] = _finished(held).gaps
+    assert gap["kind"] == fin.GAP_HELD and report_decide.GAP_TEXT in gap["reason"]
+    # 承認資料は欠けの理由をそのまま写すので、要約を書いて読み直しても本文を持たない
+    again = fin.finish(fin.as_review(fin.summary_of(fin.Review(fin.CONVERGED, 1, held.findings()), 7)), stop_on_hold=True)
+    assert again.gaps == (gap,) and not any(word in gap["reason"] for word in PRIVATE)
     assert report_decide.design_gaps_of([row], "o/r", 7, 7, "h") == []
 
 
@@ -87,6 +95,19 @@ def test_a_design_gap_without_its_basis_is_a_deferral_without_a_reason_and_stays
     assert BODY not in "\n".join(report_decide._finding_rows([row]))
 
 
+@pytest.mark.parametrize(
+    ("docs", "decision"),
+    [((), DECISION), (DOCS, "顧客甲のための決定"), (DOCS, "other.md: セクション A"), (DOCS, "doc.md")],
+    ids=["no-design", "free-text", "another-document", "no-heading"],
+)
+def test_a_design_gap_that_names_no_given_design_is_not_settled(docs: tuple[str, ...], decision: str) -> None:
+    """承認済みの設計を渡していない起動と、渡した文書の決定を挙げない応答は、理由の無い見送りの欠けにして収束させない。"""
+    row, held = _apply(_row(), {**GAP, "design_decision": decision}, docs=docs)
+    [gap] = _finished(held).gaps
+    assert "defer" not in row and gap["kind"] == fin.GAP_NO_REASON
+    assert not any(word in gap["reason"] for word in PRIVATE)
+
+
 def test_a_design_pr_does_not_accept_a_design_gap() -> None:
     row, held = _apply(_row(), GAP, design_pr=True)
     assert (row["outcome"], held.replaced, "defer" in row) == (fin.UNRESOLVED, ["r1-1"], False)
@@ -105,7 +126,7 @@ def test_a_design_gap_raised_again_as_protected_becomes_a_hold() -> None:
     held = journal.FindingJournal()
     said = {"text": BODY, "severity": "major", "impact": IMPACT, "by": "codex"}
     held.enter(1, [said])
-    held.apply_fix([{"id": "r1-1", **GAP}], (), 1)
+    held.apply_fix([{"id": "r1-1", **GAP}], (), 1, design_docs=DOCS)
     held.enter(2, [{**said, "protect": ["user_data"]}])
     row = held.rows["r1-1"]
     assert (row["defer"], row[md.REVIEW_DEFER_ORIGIN]) == (md.DEFER_HUMAN, md.DEFER_DESIGN_GAP)
@@ -118,13 +139,15 @@ def test_a_design_gap_raised_again_as_protected_becomes_a_hold() -> None:
 # --- 修正担当への指示 -----------------------------------------------------------------------
 
 
-def test_only_an_implementation_pr_offers_the_design_gap() -> None:
-    code, design = (fixer._defer_shape(flag) for flag in (False, True))
+def test_only_an_implementation_pr_with_an_approved_design_offers_the_design_gap() -> None:
+    code, design = (fixer._defer_shape(flag) for flag in (True, False))
     assert all(word in code and word not in design for word in (md.DEFER_DESIGN_GAP, "design_decision", "design_missing"))
-    blocks = ["\n".join(criteria_decide.fixer_block((), None, flag)) for flag in (False, True)]
+    blocks = ["\n".join(criteria_decide.fixer_block((), None, flag)) for flag in (True, False)]
     assert [md.DEFER_DESIGN_GAP in b for b in blocks] == [True, False]
-    lines = ["\n".join(fix_brief.fixer_lines(fix_brief.BriefInput(design_pr=flag))) for flag in (False, True)]
-    assert [criteria_decide.design_gap_howto() in text for text in lines] == [True, False]
+    docs = fix_brief.Docs((), DOCS, {"doc.md": "a" * 40})
+    inputs = (fix_brief.BriefInput(docs), fix_brief.BriefInput(docs, design_pr=True), fix_brief.BriefInput())
+    assert [fix_brief.offers_design_gap(i) for i in inputs] == [True, False, False]
+    assert [criteria_decide.design_gap_howto() in "\n".join(fix_brief.fixer_lines(i)) for i in inputs] == [True, False, False]
 
 
 # --- 結果の一覧と公開してよい参照 ---------------------------------------------------------------
@@ -175,6 +198,16 @@ def test_the_public_row_and_thread_show_only_fixed_text_and_the_reference(marks:
         assert not any(word in text for word in (*PRIVATE, "顧客"))
         assert (DECISION in text) is (public is not None)
     assert report_decide.GAP_TEXT in table and "r1-1" in table
+
+
+@pytest.mark.parametrize("place", [{"section": "顧客甲の見出し"}, {"path": "顧客甲の資料", "line": 3}], ids=["section", "path"])
+def test_the_place_the_reviewer_wrote_is_public_only_with_the_text(place: dict[str, Any]) -> None:
+    waiting = _row(**place)
+    gap, _ = _apply(_row(**place), GAP)
+    hold, _ = _apply(_row(protect=["authz"], **place), GAP)
+    assert not any("顧客甲" in line for line in report_decide._finding_rows([waiting, gap, hold]))
+    fixed, _ = _apply(_row(**place), {"outcome": fin.FIXED})
+    assert "顧客甲の" in report_decide._finding_rows([fixed])[-1]
 
 
 # --- `run` の起動から ----------------------------------------------------------------------
@@ -237,6 +270,26 @@ def test_a_heading_only_in_the_worktree_is_not_published(wt: Path, tmp_path: Pat
     _, got = _run(capsys, monkeypatch, fake, wt)
     assert got["outputs"]["design_gaps"][0]["design_decision"].endswith(secret)
     assert report_decide.GAP_TEXT in _published(hub) and secret not in _published(hub)
+
+
+def test_a_reference_that_is_not_public_is_looked_up_only_once() -> None:
+    """公開の見出しに一致しない参照が残っても、後の結果の読み込みで設計文書を読み直さない。"""
+    row, held = _apply(_row(), {**GAP, "design_decision": "doc.md: 無い見出し"})
+    reads: list[tuple[str, ...]] = []
+
+    class Pinned:
+        def pinned(self) -> Pinned:
+            return self
+
+        def blobs(self, *ids: str) -> list[bytes]:
+            reads.append(ids)
+            return ["# セクション A\n".encode()]
+
+    run = SimpleNamespace(journal=held, g=Pinned(), brief=fix_brief.BriefInput(fix_brief.Docs((), DOCS, {"doc.md": "a" * 40})))
+    for _ in range(2):
+        fixer._mark_public_decisions(run)  # type: ignore[arg-type]
+    assert reads == [("a" * 40,)] and row[report_decide.DESIGN_PUBLIC] is None
+    assert "無い見出し" not in report_decide._finding_rows([row])[-1]
 
 
 def test_run_returns_the_hold_uid_of_an_exception_and_records_the_same_value(
@@ -328,6 +381,7 @@ def test_findings_that_never_reach_the_fixer_are_published_as_before(wt: Path, t
 
 
 def test_the_state_file_keeps_the_private_text(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    _brief_doc(monkeypatch, wt)
     fake = Fake(tmp_path / "st", {"codex": [[CRITICAL]], "kiro": [[]]}, decide=lambda fid: GAP)
     _run(capsys, monkeypatch, fake, wt)
     [row] = store.read_object(store.state_pr(fake.state_dir, PR).path)["findings"]

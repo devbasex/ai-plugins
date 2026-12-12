@@ -97,7 +97,8 @@ UNSENT_CITATIONS = review_gaps.UNSENT_CITATIONS
 class Finding(NamedTuple):
     """レビューの指摘 1 件。足すべき内容を扱った件は、その `id` を持つ。`severity` は重要度（分からなければ None）、
     `mvv` は反する MVV の項目（無ければ None）、`by_ndf` は NDF が機械で確かめて
-    作った指摘か。`defer` は見送りの区分（無ければ None）、`parked` は線引きで直さずに残した指摘か。"""
+    作った指摘か。`defer` は見送りの区分（無ければ None）、`parked` は線引きで直さずに残した指摘か。
+    `shown` は、本文と理由に非公開の事情がありうる指摘（設計の不足）の、承認資料へ書いてよい文（ほかの指摘は None）。"""
 
     id: str
     text: str
@@ -108,6 +109,7 @@ class Finding(NamedTuple):
     by_ndf: bool = False
     defer: Optional[str] = None
     parked: bool = False
+    shown: Optional[str] = None
 
 
 def blocking(f: Finding) -> bool:
@@ -160,10 +162,11 @@ def _gap(kind: str, name: str, reason: str) -> dict[str, str]:
 
 
 def _gap_text(f: Finding) -> str:
-    """欠けに載せる指摘の文。根拠の記述の誤りの本文は、文書のパスと根拠欄の中身を含むので載せない。"""
+    """欠けに載せる指摘の文。根拠の記述の誤りの本文は、文書のパスと根拠欄の中身を含むので載せない。
+    設計の不足の本文は、承認資料が PR に載りうるので、公開してよい文（`shown`）に置き換える（#5304 の決定 6）。"""
     if f.by_ndf:
         return f"NDF が見つけた根拠の記述の誤り（中身は PR の記録のコメントの指摘 {f.id} にある）"
-    return f.text or f"指摘 {f.id} の本文が無い"
+    return f.shown or f.text or f"指摘 {f.id} の本文が無い"
 
 
 def _left_open(f: Finding) -> bool:
@@ -202,7 +205,7 @@ def _held_gaps(findings: Sequence[Finding], gaps: Sequence[Mapping[str, str]]) -
 
 
 def _handed_decision(h: Handed, found: Finding) -> dict[str, str]:
-    said = "直した" if found.outcome == FIXED else f"見送った（理由: {found.reason}）"
+    said = "直した" if found.outcome == FIXED else f"見送った（理由: {found.shown or found.reason}）"
     return {"decision": f"足すべき内容 {h.id} を{said}", "basis": h.text or h.id}
 
 
@@ -363,7 +366,9 @@ def as_findings(raw: Sequence[Any]) -> tuple[Finding, ...]:
         item_mvv = mvv if isinstance(mvv, str) else None
         found = Finding(name, text, item["outcome"], why, severity, item_mvv, bool(item.get(BY_NDF)))
         defer = item.get(mvv_decide.REVIEW_DEFER)
-        out.append(found._replace(defer=defer if isinstance(defer, str) else None, parked=bool(item.get("parked"))))
+        shown = item.get("shown")
+        found = found._replace(defer=defer if isinstance(defer, str) else None, parked=bool(item.get("parked")))
+        out.append(found._replace(shown=shown if isinstance(shown, str) else None))
     return tuple(out)
 
 

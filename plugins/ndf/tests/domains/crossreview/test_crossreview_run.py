@@ -546,7 +546,7 @@ def test_run_records_the_journal_process_and_summary(wt: Path, tmp_path: Path, c
         {"fix": fix, "judge_output": "round1-verify", "round": 1, "scope": "full", "verdict": drive.CHANGES_REQUIRED, **NORMAL},
         {"round": 2, "scope": "since", "verdict": fin.CONVERGED, **NORMAL},
     ]
-    made_by_reviewer = {"mvv": None, "by_ndf": False, "defer": None, "parked": False}
+    made_by_reviewer = {"mvv": None, "by_ndf": False, "defer": None, "parked": False, "shown": None}
     summary = store.read_object(fake.state_dir / drive.SUMMARY_NAME)
     assert summary.pop("tests")["status"] == "none"
     assert summary == {

@@ -485,8 +485,9 @@ def fixer_copy_dup(commit: str, decl: CopyDupDecl) -> str:
     return _COPY_DUP_SLOT.sub(lambda m: values[m.group(1)], str(_table()["document"][COPY_DUP]["fixer"]))
 
 
-def fixer_block(focus: Sequence[str], mvv: Optional[Snapshot] = None, design_pr: bool = False) -> list[str]:
-    """修正担当への「指摘の基準」のセクション。設計の PR（`design_pr`）では、見送りの区分の説明に `design_gap` を入れない（#5304 の決定 6）。"""
+def fixer_block(focus: Sequence[str], mvv: Optional[Snapshot] = None, design_gap: bool = False) -> list[str]:
+    """修正担当への「指摘の基準」のセクション。見送りの区分 `design_gap` の説明は、その区分を選べるとき（`design_gap`。
+    `fix_brief.offers_design_gap`）だけ入れる（#5304 の決定 6）。"""
     t = _table()
     return [
         "## 指摘の基準",
@@ -494,7 +495,7 @@ def fixer_block(focus: Sequence[str], mvv: Optional[Snapshot] = None, design_pr:
         "どの基準にも当たらない理由を添えて見送る（deferred）。",
         *criteria_lines(focus, mvv),
         f"当たらないもの: {'・'.join(t['not_written'])}",
-        t["out_of_scope"] + t["defer"] + ("" if design_pr else t["defer_design_gap"]),
+        t["out_of_scope"] + t["defer"] + (t["defer_design_gap"] if design_gap else ""),
         *_mvv_lines("fixer", mvv),
     ]
 

@@ -72,8 +72,9 @@ BY_HANDED = "handed"
 REVIEW_TARGET = "github_repo"
 # 終わり方ごとの、記録に残す自由記述の欄
 _REVIEW_NOTES = {REVIEW_DEFERRED: "reason"}
-# 前の記録と比べる欄（最初の組は MVV と指摘の状態、次の組は記録の中身）
-_REVIEW_STATE = ("head", "outcome", "mvv_version", "sha256", REVIEW_DEFER)
+# 前の記録と比べる欄（最初の組は MVV と指摘の状態、次の組は記録の中身）。設計の不足から来た保留の欄は伏せた記録にも書くので状態に入れ、
+# 通常の保留や別の `hold_uid` の保留を、書き込み済みと取り違えない（#5304 の決定 6）
+_REVIEW_STATE = ("head", "outcome", "mvv_version", "sha256", REVIEW_DEFER, REVIEW_ORIGIN, HOLD_UID, REVIEW_PROTECT)
 _REVIEW_CONTENT = ("item", "reason", "text", "withheld")
 # 判定の行が持つ、判定の中身（承認ゲートの判定が読む。再利用の行へも写す）
 VERDICT_DETAILS = ("reasons", "boundary", "basis")
