@@ -207,7 +207,7 @@ def _isolated_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.delenv("NDF_SHARED_CONFIG_DIR", raising=False)
     # 起動の値を選ぶ処理の月の掃除（#2944）が、テストを流す人の使用量ログの保存先の実験の記録を消さない
     monkeypatch.delenv("NDF_USAGE_DIR", raising=False)
-    # 単位のプランの作業者が打っても、その単位の範囲の指示を cross-review の指示へ混ぜない（#5271）
+    # ユニットのプランの作業者が実行しても、そのユニットの範囲の指示を cross-review の指示へ混ぜない（#5271）
     monkeypatch.delenv("NDF_UNIT_FILE", raising=False)
     monkeypatch.delenv(OK_TOOLS_OUT_ENV, raising=False)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
