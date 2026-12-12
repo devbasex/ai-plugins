@@ -483,7 +483,7 @@ def _findings(state: dict) -> list[dict]:
 
 
 def _rounds_without_heads(state: dict) -> list[dict]:
-    """ラウンドの記録から、コミットの時刻で変わる SHA（head・commit・pushed）と、どのテストも同じ比較基点（base。merge-base の
+    """ラウンドの記録から、コミットの時刻で変わる SHA（head・commit・last_commit・pushed）と、どのテストも同じ比較基点（base。merge-base の
     SHA）と相手役の並び（reviewers）と重点（focus）と PR の番号（pr_number）と、MVV が無いときの MVV の記録（mvv）を外す。判定役の
     出力の名前（judge_output）は、起動ごとに変わる接尾辞だけを落とす。"""
     out = []
@@ -493,7 +493,7 @@ def _rounds_without_heads(state: dict) -> list[dict]:
         assert r["pr_number"] == PR
         row = {k: v for k, v in r.items() if k not in ("head", "base", "reviewers", "focus", "mvv", "mvv_checked", "pr_number")}
         if "fix" in row:
-            row["fix"] = {k: v for k, v in row["fix"].items() if k not in ("commit", "pushed")}
+            row["fix"] = {k: v for k, v in row["fix"].items() if k not in ("commit", rd.LAST_COMMIT, "pushed")}
         if "judge_output" in row:
             row["judge_output"] = re.sub(r"-\w+$", "", row["judge_output"])
         out.append(row)
@@ -533,6 +533,8 @@ def test_run_records_the_journal_process_and_summary(wt: Path, tmp_path: Path, c
     assert state["reviewed_sections"] == ["doc.md#セクション A", "doc.md#セクション B", "doc.md#設計"]
     # 修正担当の後に HEAD がラウンドの読んだ head から進んだことを確かめた結果も残す（#5120）
     fix = {"fixed": ["r1-1", "r1-2"], "reported": 2, rd.ADVANCED: True}
+    # 送れなかったときに載せ直す範囲の終わりとして、修正の最後のコミットを残す（#4912）
+    assert state["rounds"][0]["fix"][rd.LAST_COMMIT] == state["rounds"][0]["fix"]["pushed"]
     rounds = _rounds_without_heads(state)
     assert [r.pop("tests")["status"] for r in rounds] == ["none", "none"]
     # 修正のコミットを残し、前の head からの差分のラウンドは新しい指摘の出所の数を持つ（#4850 の決定 10）
