@@ -113,7 +113,7 @@ def _filing_target(data: Mapping[str, Any], main: Optional[Path]) -> tuple[Optio
 
 def _file_leftovers(held: store.Held, ref: store.StateRef, data: dict[str, Any], hub: ReportHub, filer: Filer) -> list[str]:
     """直さずに残した指摘を起票し、注意を返す。起票の記録は元の PR に置くので、巻き直しの後は元の番号の公開のロックも取る。"""
-    rows = leftover.candidates(data, manual=filer.manual) if hub.leftovers is not None else []
+    rows = leftover.filing_rows(data, manual=filer.manual) if hub.leftovers is not None else []
     if not rows and (hub.leftovers is None or not leftover.unrecorded_urls(data)):
         return []
     # 起票の前提は、公開のロックの待ちとスレッドの同期の後に読む。公開し直すかの判定の結果は使い回さない

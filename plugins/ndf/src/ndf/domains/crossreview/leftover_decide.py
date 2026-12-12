@@ -190,7 +190,7 @@ def not_blocking(row: Mapping[str, Any]) -> bool:
 
 def files_issue(row: Mapping[str, Any]) -> bool:
     """起票してよい種類を持ち、表現だけの指摘（表の行 `wording`）でも閉じた指摘（`closed`）でもないか。重さの条件は
-    `leftover.candidates` が持つ（ここは候補に入った後の行の種類だけを見る）。"""
+    `leftover.candidates` と `leftover.files_alone` が持つ（ここは候補に入った後の行の種類だけを見る）。"""
     if row.get("rule") == WORDING_RULE or row.get("closed") is True:
         return False
     return bool(finding_kinds(row) & set(criteria_decide.filed_kinds()))
@@ -277,11 +277,10 @@ def matches_topic_creation(listed: Listed, ident: str, origin_pr: int) -> bool:
         if not line.startswith(f"<!-- {_ENTRY}:cross-review-leftover "):
             break
         marks.append(line)
-    return (
-        issue_mark(ident) in marks
-        and _has_mark(listed.body, ident)
-        and re.search(rf"/pull/{int(origin_pr)}(?!\d)", _prose(listed.body)) is not None
-    )
+    if issue_mark(ident) not in marks:
+        return False
+    prose = _prose(listed.body)
+    return _mark_line(prose, ident) and _names_pr(prose, origin_pr)
 
 
 def topic_issue_parts(
@@ -316,6 +315,17 @@ def _prose(text: str) -> str:
     return "\n".join(line for n, line in enumerate(lines) if n not in quoted)
 
 
+def _names_pr(prose: str, pr: int) -> bool:
+    """引用とコードブロックを除いた本文 `prose` に、PR の URL があるか。"""
+    return re.search(rf"/pull/{int(pr)}(?!\d)", prose) is not None
+
+
+def _mark_line(prose: str, ident: str) -> bool:
+    """引用とコードブロックを除いた本文 `prose` に、目印だけの行があるか。"""
+    mark = issue_mark(ident)
+    return any(line.strip() == mark for line in _split_lines(prose))
+
+
 def _final_line(body: str) -> str:
     """空でない最後の行。"""
     return next((line.strip() for line in reversed(_split_lines(body)) if line.strip()), "")
@@ -327,7 +337,7 @@ def matches_finding(listed: Listed, ident: str, origin_pr: int) -> bool:
     URL は伏せ字が変えない末尾の `/pull/<番号>` で見る。"""
     if listed.is_pull or _final_line(listed.body) != issue_mark(ident):
         return False
-    return re.search(rf"/pull/{int(origin_pr)}(?!\d)", _prose(listed.body)) is not None
+    return _names_pr(_prose(listed.body), origin_pr)
 
 
 def issue_prs(body: str) -> tuple[int, ...]:
@@ -337,8 +347,7 @@ def issue_prs(body: str) -> tuple[int, ...]:
 
 def _has_mark(body: str, ident: str) -> bool:
     """引用とコードブロックの外に、目印だけの行があるか。目印の文字列を含まない本文は解析しない。"""
-    mark = issue_mark(ident)
-    return mark in body and any(line.strip() == mark for line in _split_lines(_prose(body)))
+    return issue_mark(ident) in body and _mark_line(_prose(body), ident)
 
 
 def names_finding(listed: Listed, ident: str, text: str, prs_of: Callable[[str], Sequence[int]] = issue_prs) -> bool:

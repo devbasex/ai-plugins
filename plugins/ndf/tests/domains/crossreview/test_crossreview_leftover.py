@@ -770,6 +770,15 @@ def test_issue_5271_19_matches_topic_creation_needs_the_topic_mark_last_the_iden
     assert not leftover_decide.matches_topic_creation(_topic_issue(1, body=f"{single}\n{mark}\n"), "0123456789ab", 7)
 
 
+def test_matches_topic_creation_parses_the_body_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    parsed: list[str] = []
+    prose = leftover_decide._prose
+    monkeypatch.setattr(leftover_decide, "_prose", lambda text: parsed.append(text) or prose(text))
+    body = _created(["0123456789ab"])
+    assert leftover_decide.matches_topic_creation(_topic_issue(1, body=body), "0123456789ab", 7)
+    assert parsed == [body]
+
+
 def test_issue_5271_19_append_body_ends_with_the_mark_of_the_finding() -> None:
     body = leftover_decide.append_body("値を落とす", "利用者の値が消える", "a.py:5", [PR_URL], "0123456789ab")
     assert body.rstrip().splitlines()[-1] == leftover_decide.issue_mark("0123456789ab")

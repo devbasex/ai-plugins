@@ -569,6 +569,23 @@ def test_issue_3780_a_carried_url_is_found_by_the_issue_mark_without_the_text_of
     assert github.created() == 2
 
 
+@pytest.mark.parametrize(
+    "other",
+    [
+        pytest.param({"severity": "minor", "parked": False}, id="minor"),
+        pytest.param({"severity": "major"}, id="parked-major-with-only-the-row-tracks"),
+    ],
+)
+def test_issue_5271_20_a_widened_candidate_is_not_filed_one_by_one(other: dict) -> None:
+    """広げた候補は、論点ごとの起票ができるまで指摘ごとの起票へ渡さない（GitHub を呼ばない）。引き継いだ URL と照らしても作らない。"""
+    github = FakeGitHub()
+    run = Run(github, _row(protect=[], tracks=["delivered"], **other))
+    assert leftover.candidates(run.data) == [run.row]
+    assert run.go() == [] and github.calls == [] and Filed.URL not in run.row
+    run.data[leftover.CARRIED_URLS] = [f"{ISSUES}999"]
+    assert run.go() == [] and github.created() == 0 and Filed.URL not in run.row
+
+
 def test_issue_3780_a_finding_no_longer_filed_still_gets_its_carried_issue_back() -> None:
     github = FakeGitHub()
     Run(github).go()
@@ -580,12 +597,12 @@ def test_issue_3780_a_finding_no_longer_filed_still_gets_its_carried_issue_back(
     assert Filed.URL not in other and Filed.ERROR not in other and github.created() == 1
     # 指摘と引き継いだ URL の組が同じ間は照らし直さず、URL が増えれば照らし直す
     calls = len(github.calls)
-    assert leftover.candidates(again.data) == [] and again.go() == [] and len(github.calls) == calls
+    assert leftover.filing_rows(again.data) == [] and again.go() == [] and len(github.calls) == calls
     # 利用者が打った公開は照らし直し、書き足された目印の Issue を戻す
     github.issues[0]["body"] += "\n" + leftover_decide.issue_mark(leftover_decide.identity(7, other["text"]))
-    assert leftover.candidates(again.data, manual=True) == [other]
+    assert leftover.filing_rows(again.data, manual=True) == [other]
     again.data[leftover.CARRIED_URLS] = [url, f"{ISSUES}999"]
-    assert leftover.candidates(again.data) == [other]
+    assert leftover.filing_rows(again.data) == [other]
     assert again.go(manual=True) == [] and other[Filed.URL] == url and Filed.CHECKED not in other
 
 

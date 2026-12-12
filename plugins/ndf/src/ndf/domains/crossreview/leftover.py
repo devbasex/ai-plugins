@@ -171,6 +171,27 @@ def candidates(data: Mapping[str, Any], *, manual: bool = False) -> list[dict[st
     候補にする。起票する種類を持たない行は突き合わせるだけで、起票はしない（`_Filing.sort`）。同じ指摘と URL の組で照らして Issue が
     無かった行（`Filed.CHECKED`）は、候補にしない。Issue の本文や作者の権限はこの組に入らないので、利用者が打った公開
     （`manual`）は照らし直す。"""
+    return _select(
+        data, manual, lambda row: bool(row.get(PARKED) or leftover_decide.not_blocking(row)) and leftover_decide.files_issue(row)
+    )
+
+
+def files_alone(row: Mapping[str, Any]) -> bool:
+    """指摘ごとに Issue を 1 件作る起票（`_Filing`）へ渡してよい行か。直さずに残した重い指摘のうち、行の `protect` か判定役の
+    `tracks` が起票する種類に当たるもの。`candidates` が足した行（止めない重さ・相手役の `tracks` だけの行）は、論点ごとの Issue へ
+    寄せる起票ができるまで渡さない（指摘ごとに作ると、API の呼び出しと Issue が指摘の数だけ増える）。"""
+    if not row.get(PARKED) or leftover_decide.not_blocking(row):
+        return False
+    return leftover_decide.files_issue({**row, "tracks": None})
+
+
+def filing_rows(data: Mapping[str, Any], *, manual: bool = False) -> list[dict[str, Any]]:
+    """今の起票へ渡す行（`files_alone` の行と、引き継いだ起票の URL と照らす行）。"""
+    return _select(data, manual, files_alone)
+
+
+def _select(data: Mapping[str, Any], manual: bool, files: Callable[[Mapping[str, Any]], bool]) -> list[dict[str, Any]]:
+    """未解決でまだ起票していない行のうち、`files` が真の行と、引き継いだ起票の URL と照らす行。"""
     pool = _carried_urls(data)
     return [
         row
@@ -180,7 +201,7 @@ def candidates(data: Mapping[str, Any], *, manual: bool = False) -> list[dict[st
         and not row.get(Filed.URL)
         and isinstance(row.get("text"), str)
         and (
-            ((row.get(PARKED) or leftover_decide.not_blocking(row)) and leftover_decide.files_issue(row))
+            files(row)
             or (
                 row.get(PARKED)
                 and (row.get(Filed.PRIOR) or (pool and (manual or row.get(Filed.CHECKED) != _checked_value(row["text"], pool))))
@@ -439,7 +460,7 @@ class _Filing:
         if len(found) + len(absent) == len(unknown):
             self.data.pop(LIST_FULL, None)
         fresh = [i for i in pending if i not in self.entries or i in absent]
-        return [i for i in fresh if any(map(leftover_decide.files_issue, self.rows[i]))], bool(found)
+        return [i for i in fresh if any(map(files_alone, self.rows[i]))], bool(found)
 
     def write(self) -> str:
         """起票の記録を書き、GitHub が記録した更新時刻を返す。"""
@@ -558,7 +579,7 @@ class _Filing:
                 continue
             for row in rows:
                 row.pop(Filed.ERROR, None)
-                if pool and not row.get(Filed.URL) and not leftover_decide.files_issue(row):
+                if pool and not row.get(Filed.URL) and not files_alone(row):
                     row[Filed.CHECKED] = _checked_value(row["text"], pool)
         self.save()
         return [f"指摘 {'・'.join(ids)} を起票できなかった: {reason}" for reason, ids in reasons.items()]
@@ -577,7 +598,7 @@ def file_issues(
 
     呼び手は、今の PR の番号と元の PR の番号の公開のロック（同じ番号なら 1 回）を持つ。"""
     rows: dict[str, list[dict[str, Any]]] = {}
-    for row in candidates(data, manual=manual):
+    for row in filing_rows(data, manual=manual):
         rows.setdefault(leftover_decide.identity(ref.origin_pr, row["text"]), []).append(row)
     if not rows and not unrecorded_urls(data):
         return []
