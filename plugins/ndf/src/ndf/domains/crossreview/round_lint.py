@@ -2,16 +2,18 @@
 
 - エントリポイントは `check` だけ。`local_ok`（フォークでなく書き込みの権限のある作者の PR か）が偽なら suite を起動せず `untrusted` を返す
 - 設定（`test.suites` の `kind: lint`・`test.lint_*`）はマージ先のコミットから読み、作業場所の設定は読まない
+- suite へは親のプロセスの環境変数をそのまま渡す（プロジェクト MVV の Value 12）。渡す環境が違う `ndf route lint` とは合格を
+  共有しないよう、合格の記録のキーに環境の決め方（`lint.env_policy`）を入れる
 - 実行は `lint.run_tracked`（`ndf route lint` と同じ手順）。前の回の組の回収・実行ディレクトリの割り当て・追跡を共有する
 - 結果は止める suite だけで `passed`・`failed`・`not_run` に分ける。止めない suite（`test.lint_advisory_suites`）の落ちは数えない
-- 全部通った回は、push の前の静的解析（`ndf route lint`）と同じ形の結果と合格の記録を書き、後段の `lint-reviewed` が省けるようにする
+- 全部通った回は、push の前の静的解析（`ndf route lint`）と同じ形の結果と合格の記録を書き、環境の決め方も同じなら後段の
+  `lint-reviewed` が省けるようにする
 
 `round_tests` を import し、`round_tests` は import しない（静的解析は呼び出しの関数として受け取る）。
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 from collections import Counter
@@ -19,10 +21,9 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, Optional, Protocol
 
-from ndf.adapters import git
 from ndf.core.route import lint
 from ndf.domains.crossreview import round_tests
-from ndf.testing import scoped, slots
+from ndf.testing import scoped
 
 PASSED, NONE, FAILED, NOT_RUN = "passed", "none", "failed", "not_run"
 UNTRUSTED = round_tests.UNTRUSTED
@@ -40,7 +41,6 @@ class LintRun(Protocol):
     record_pass: bool
     runner: lint.Runner
     clock: Callable[[], float]
-    env_allow: Sequence[str]
 
 
 class Approved(NamedTuple):
@@ -74,7 +74,7 @@ class LintNotRun(Exception):
 
 
 class Budget:
-    """1 ラウンドの静的解析に使った時間の合計。残りは `lint.step_budget()` から合計を引いた値（修正担当と関連テストの時間は数えない）。"""
+    """1 ラウンドの静的解析（`check` の全体。合格のキーの準備と結果の保存を含む）に使った時間の合計。残りは `lint.step_budget()` から合計を引いた値（修正担当と関連テストの時間は数えない）。"""
 
     def __init__(self) -> None:
         self.used = 0.0
@@ -86,24 +86,34 @@ class Budget:
         self.used += max(0.0, seconds)
 
 
-def approved_suites(g: git.Git, base: str) -> Approved:
-    """マージ先のコミットの設定を読む。読めなければ `DriveStopped("precondition")`。"""
-    test = round_tests.approved_test(g, base)
+def approved_suites(test: Mapping[str, Any]) -> Approved:
+    """マージ先のコミットの `test` のセクション（`round_tests.approved_tests` が 1 回だけ読んだ `test`）から静的解析の設定を取り出す（純粋）。"""
     raw = test.get("suites")
     declared = tuple(s for s in raw if isinstance(s, Mapping)) if isinstance(raw, list) else ()
     return Approved(tuple(scoped.lint_suites(test)), lint.LintBounds.of({"test": test}), declared)
 
 
-def settings_digest(a: Approved) -> str:
-    """suite の名前とコマンドの組と上限、止めない suite の名前の集合の sha256。"""
+def settings_digest(a: Approved, secret: Optional[bytes]) -> Optional[str]:
+    """suite の名前とコマンドの組と上限、止めない suite の名前の集合の HMAC。`secret` は合格の記録と同じキー（`lint.stamp_secret`）。
+
+    コマンドは認証情報を含みうるので、記録を読める人が候補と照らし合わせられるキーの無いハッシュにしない。キーが無ければ None で、
+    前の記録と同じ設定とは見なさない。
+    """
+    if secret is None:
+        return None
     body = [[[s.name, s.command] for s in a.suites], a.bounds.timeout, sorted(a.bounds.advisory)]
-    return hashlib.sha256(json.dumps(body, ensure_ascii=False).encode("utf-8")).hexdigest()
+    return lint.stamp_digest(secret, json.dumps(body, ensure_ascii=False))
 
 
 def judge(ran: Sequence[lint.Ran], a: Approved) -> Judged:
-    """止める suite の結果を `passed`・`failed`・`not_run` に分ける（純粋）。落ちと未実行が混ざれば `not_run`。"""
+    """止める suite の結果を `passed`・`failed`・`not_run` に分ける（純粋）。落ちと未実行が混ざれば `not_run`。
+
+    止める suite が無いときも、止めない suite が期限で 1 本も打たれていなければ `not_run`（確かめていない回を合格にしない）。
+    """
     seen = {r.suite: r for r in ran}
     hard = [s.name for s in a.suites if s.name not in a.bounds.advisory]
+    if not hard and all(r.skipped_by == "budget" for r in ran):
+        return Judged(NOT_RUN)
     failed: list[lint.Ran] = []
     for name in hard:
         r = seen.get(name)
@@ -135,24 +145,27 @@ def as_executed(ran: Sequence[lint.Ran], head: str) -> list[round_tests.Executed
     ]
 
 
-def lint_record(status: str, head: str, digest: str, ran: Sequence[lint.Ran], attempts: int) -> dict[str, Any]:
+def lint_record(status: str, head: str, digest: Optional[str], ran: Sequence[lint.Ran], attempts: int) -> dict[str, Any]:
     """`rounds[].lint` の記録（純粋）。suite の出力は入れない。"""
     suites = [
-        {"suite": lint.shown(r.suite), "position": r.position, "passed": r.passed, "advisory": r.advisory, "code": r.exit_code} for r in ran
+        {"name": lint.shown(r.suite), "position": r.position, "passed": r.passed, "advisory": r.advisory, "exit": r.exit_code} for r in ran
     ]
     return {"status": status, "head": head, "settings": digest, "suites": suites, "attempts": attempts}
 
 
-def run_once(run: LintRun, a: Approved, budget: Budget) -> lint.Tracked:
-    """`lint.run_tracked` を 1 回呼ぶ（`check` からだけ呼ぶ）。期限は今の時刻 + `budget.left()`。経過した秒を `budget` へ足す。"""
-    cwd = run.cfg.worktree
-    env = slots.allowed_env(os.environ, allow=tuple(run.env_allow))
-    started = run.clock()
-    try:
-        hands = lint.Hands(a.declared, run.runner, run.clock, env)
-        return lint.run_tracked(run.log_dir, cwd, a.suites, hands, a.bounds, started + budget.left())
-    finally:
-        budget.spend(run.clock() - started)
+def run_once(run: LintRun, a: Approved, deadline: float) -> lint.Tracked:
+    """`lint.run_tracked` を 1 回呼ぶ（`check` からだけ呼ぶ）。`deadline` は `run.clock` の時刻。子へは親の環境変数をそのまま渡す。"""
+    hands = lint.Hands(a.declared, run.runner, run.clock, dict(os.environ))
+    return lint.run_tracked(run.log_dir, run.cfg.worktree, a.suites, hands, a.bounds, deadline)
+
+
+def _pass_key(run: LintRun, a: Approved) -> Optional[lint.Key]:
+    """実行の前の木の合格のキー。合格の記録を書かない起動では、Git もキーの準備も起動しないで None。"""
+    if not run.record_pass:
+        return None
+    tree = lint.tree_state(run.cfg.worktree)
+    secret = lint.stamp_secret(run.log_dir) if tree is not None else None
+    return lint.current_key(a.suites, a.bounds, tree, secret, lint.env_policy(None))[0]
 
 
 def write_pass(run: LintRun, key: lint.Key, ran: Sequence[lint.Ran], run_dir: Path) -> None:
@@ -161,8 +174,6 @@ def write_pass(run: LintRun, key: lint.Key, ran: Sequence[lint.Ran], run_dir: Pa
     実行の後にもう一度木を読み、実行の前のキーの木と同じで未コミットの変更が無いときだけ書く。結果を先に書くのは、
     `lint.passed_before` が記録の指す `lint.json` の `items` を照らし合わせるため。
     """
-    if not run.record_pass:
-        return
     if lint.tree_state(run.cfg.worktree) != key.tree:
         return
     found = lint.as_lint(lint.verdict(ran, run_dir, key.timeout, sum(r.seconds for r in ran), unrun=[]))
@@ -178,8 +189,8 @@ def write_pass(run: LintRun, key: lint.Key, ran: Sequence[lint.Ran], run_dir: Pa
 def check(run: LintRun, a: Approved, budget: Budget, local_ok: bool) -> Checked:
     """静的解析の唯一のエントリポイント。`local_ok` が偽なら suite を起動せず `untrusted`。
 
-    真なら、実行の前に作業場所の木を読んで合格のキーを決め、実行して判定する。止める suite を最後まで実行できなければ
-    `LintNotRun`。すべて通れば合格の記録を書く。suite が無ければ `none`。
+    真なら、時間が残っていることを確かめ、実行の前に作業場所の木を読んで合格のキーを決め、実行して判定する。
+    使った時間はすべて `budget` に足す。止める suite を最後まで実行できなければ `LintNotRun`。すべて通れば合格の記録を書く。suite が無ければ `none`。
     """
     if not local_ok:
         return Checked(UNTRUSTED)
@@ -188,15 +199,24 @@ def check(run: LintRun, a: Approved, budget: Budget, local_ok: bool) -> Checked:
     twice = [n for n, c in Counter(s.name for s in a.suites).items() if c > 1]
     if twice:
         raise LintNotRun("invalid", f"静的解析の suite の名前が重なっている: {', '.join(lint.shown(n) for n in twice)}")
-    cwd = run.cfg.worktree
-    tree = lint.tree_state(cwd)
-    key, _ = lint.current_key(a.suites, a.bounds, tree, lint.stamp_secret(run.log_dir) if tree is not None else None)
-    tracked = run_once(run, a, budget)
+    left = budget.left()
+    if left <= 0:
+        raise LintNotRun("check_failed", "このラウンドの静的解析の時間が残っていないので、suite を起動しなかった")
+    started = run.clock()
+    try:
+        return _checked(run, a, started + left)
+    finally:
+        budget.spend(run.clock() - started)
+
+
+def _checked(run: LintRun, a: Approved, deadline: float) -> Checked:
+    key = _pass_key(run, a)
+    tracked = run_once(run, a, deadline)
     if tracked.run_dir is None:
         raise LintNotRun("precondition", tracked.blocked or "前の回の静的解析を止められない")
     judged = judge(tracked.ran, a)
     if judged.status == NOT_RUN:
         raise LintNotRun("check_failed", "止める suite を最後まで実行できなかった（時間切れ・コマンドが無い・期限切れ）", tracked.ran)
-    if judged.status == PASSED and key is not None:
+    if judged.status == PASSED and key is not None and run.clock() < deadline:  # 時間が残っていなければ、記録を書かずに終える
         write_pass(run, key, tracked.ran, tracked.run_dir)
     return Checked(judged.status, tracked.ran)

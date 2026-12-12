@@ -150,11 +150,13 @@ def _test_section(raw: Optional[bytes]) -> Mapping[str, Any]:
 
 class Approved(NamedTuple):
     """マージ先のコミットから採ったラウンドテストの設定（`test.suites`・`test.env_allow`）と、作業場所の `HEAD` の `test.suites`
-    がそれと違うか。`HEAD` の設定が JSON でなく比べられなければ `differs` は None。"""
+    がそれと違うか。`HEAD` の設定が JSON でなく比べられなければ `differs` は None。`test` はマージ先の `test` のセクションの全体で、
+    静的解析の設定（`round_lint.approved_suites`）を Git を起動し直さずに同じ読み込みから取り出すために持つ。"""
 
     suites: Any
     env_allow: tuple[str, ...]
     differs: Optional[bool]
+    test: Mapping[str, Any]
 
 
 def approved_tests(g: git.Git, base: str) -> Approved:
@@ -178,22 +180,7 @@ def approved_tests(g: git.Git, base: str) -> Approved:
     raw = approved.get("env_allow")
     env_allow = tuple(n for n in raw if isinstance(n, str) and n) if isinstance(raw, list) else ()
     differs = None if head is None else approved.get("suites") != head.get("suites")
-    return Approved(approved.get("suites"), env_allow, differs)
-
-
-def approved_test(g: git.Git, base: str) -> Mapping[str, Any]:
-    """マージ先のコミット `base` の `test` セクション（ファイルが無ければ空）。読めなければ `DriveStopped("precondition")`。
-
-    静的解析の設定（`test.suites` の `kind: lint`・`test.lint_*`）をマージ先から読むための薄い関数で、作業場所の設定は読まない。
-    """
-    try:
-        blob = g.blobs(f"{base}:{PROJECT_FILE}")[0]
-    except git.GitError as exc:
-        raise DriveStopped("precondition", f"マージ先の {PROJECT_FILE} を読めない: {exc}") from None
-    try:
-        return _test_section(blob)
-    except ValueError as exc:
-        raise DriveStopped("precondition", f"マージ先 {base} の {PROJECT_FILE} が JSON でない: {exc}") from None
+    return Approved(approved.get("suites"), env_allow, differs, approved)
 
 
 def settings_hash(suites: Any, env_allow: Sequence[str] = ()) -> str:

@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from ndf.core.route import lint
+from ndf.core.route import lint, lint_secret
 from ndf.domains.crossreview import round_lint as rl
 from ndf.domains.crossreview import round_tests
 from ndf.testing import scoped
@@ -46,9 +46,7 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     wt.mkdir()
     monkeypatch.setattr(lint, "step_budget", lambda: 1000.0)
     monkeypatch.setattr(lint, "tree_state", lambda _cwd: "t1")
-    run = SimpleNamespace(
-        cfg=SimpleNamespace(worktree=wt), log_dir=tmp_path / "logs", record_pass=True, runner=Runner(), clock=lambda: 0.0, env_allow=()
-    )
+    run = SimpleNamespace(cfg=SimpleNamespace(worktree=wt), log_dir=tmp_path / "logs", record_pass=True, runner=Runner(), clock=lambda: 0.0)
     return SimpleNamespace(run=run, tmp=tmp_path)
 
 
@@ -81,14 +79,57 @@ def test_budget_counts_only_the_lint_time(monkeypatch) -> None:
     assert budget.left() == 0.0
 
 
-def test_settings_digest_changes_with_the_advisory_set() -> None:
-    assert rl.settings_digest(settings(suite("a"))) != rl.settings_digest(settings(suite("a"), advisory=("a",)))
-    assert rl.settings_digest(settings(suite("a"))) == rl.settings_digest(settings(suite("a")))
+def test_settings_digest_changes_with_the_advisory_set_and_needs_the_private_key() -> None:
+    a, key = settings(suite("a")), b"k" * 32
+    assert rl.settings_digest(a, key) != rl.settings_digest(settings(suite("a"), advisory=("a",)), key)
+    assert rl.settings_digest(a, key) == rl.settings_digest(settings(suite("a")), key) != rl.settings_digest(a, b"x" * 32)
+    assert rl.settings_digest(a, None) is None
 
 
 def test_check_never_starts_a_suite_when_local_is_not_ok(env) -> None:
     got = rl.check(env.run, settings(suite("a")), rl.Budget(), False)
     assert got.status == rl.UNTRUSTED and env.run.runner.commands == [] and not env.run.log_dir.exists()
+
+
+def test_check_without_time_left_is_not_run_even_when_no_suite_blocks(env) -> None:
+    budget = rl.Budget()
+    budget.spend(5000.0)
+    with pytest.raises(rl.LintNotRun) as raised:
+        rl.check(env.run, settings(suite("adv"), advisory=("adv",)), budget, True)
+    assert raised.value.cause == "check_failed" and env.run.runner.commands == [] and not env.run.log_dir.exists()
+
+
+def test_judge_is_not_run_when_every_advisory_suite_ran_out_of_time() -> None:
+    a = settings(suite("adv"), advisory=("adv",))
+    assert rl.judge([lint.Ran("adv", "run-adv", 1, advisory=True, skipped=True, skipped_by="budget")], a).status == rl.NOT_RUN
+    assert rl.judge([lint.Ran("adv", "run-adv", 1, 1, advisory=True)], a).status == rl.PASSED
+
+
+def test_the_budget_includes_preparing_the_key_and_writing_the_pass(env, monkeypatch) -> None:
+    now = [0.0]
+
+    def slow_tree(_cwd: Path) -> str:
+        now[0] += 10.0
+        return "t1"
+
+    monkeypatch.setattr(lint, "tree_state", slow_tree)
+    env.run.clock = lambda: now[0]
+    budget = rl.Budget()
+    assert rl.check(env.run, settings(suite("a")), budget, True).status == rl.PASSED
+    assert budget.used == 20.0
+
+
+def test_the_suites_receive_the_parent_s_environment(env, monkeypatch) -> None:
+    monkeypatch.setenv("SOME_TOOL_SETTING", "1")
+    seen: list[Any] = []
+
+    def runner(command: str, cwd: Path, timeout: float, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        seen.append(kwargs["env"])
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    env.run.runner = runner
+    rl.check(env.run, settings(suite("a")), rl.Budget(), True)
+    assert seen == [dict(os.environ)]
 
 
 def test_check_without_suites_is_none(env) -> None:
@@ -100,9 +141,11 @@ def test_check_runs_the_suites_and_a_pass_writes_the_result_and_the_stamp(env) -
     got = rl.check(env.run, a, rl.Budget(), True)
     assert got.status == rl.PASSED and env.run.runner.commands == ["run-a", "run-b"]
     secret = lint.stamp_secret(env.run.log_dir)
-    key, soft = lint.current_key(a.suites, a.bounds, "t1", secret)
+    key, soft = lint.current_key(a.suites, a.bounds, "t1", secret, lint.env_policy(None))
     reused = lint.passed_before(env.run.log_dir, key, soft)
     assert reused is not None
+    narrowed, _ = lint.current_key(a.suites, a.bounds, "t1", secret, lint.env_policy(()))
+    assert lint.passed_before(env.run.log_dir, narrowed, soft) is None  # 渡す環境を絞る `ndf route lint` とは共有しない
     saved = json.loads((reused.run_dir / lint.RESULT_COPY).read_text())
     assert [i["position"] for i in saved["items"]] == [1, 2] and all(i["passed"] for i in saved["items"])
 
@@ -114,10 +157,13 @@ def test_a_pass_is_not_recorded_when_the_tree_changed_during_the_run(env, monkey
     assert not list((env.run.log_dir / lint.STAMP_DIR).glob("*.json"))
 
 
-def test_a_pass_is_not_recorded_when_record_pass_is_off(env) -> None:
+def test_a_pass_is_neither_recorded_nor_prepared_when_record_pass_is_off(env, monkeypatch) -> None:
     env.run.record_pass = False
+    trees: list[Path] = []
+    monkeypatch.setattr(lint, "tree_state", trees.append)
     assert rl.check(env.run, settings(suite("a")), rl.Budget(), True).status == rl.PASSED
     assert not (env.run.log_dir / lint.STAMP_DIR).exists()
+    assert trees == [] and not (env.run.log_dir / lint_secret.HMAC_KEY_FILE).exists()
 
 
 def test_a_failure_is_returned_as_executed_with_the_output_tail(env) -> None:
@@ -149,26 +195,27 @@ def test_lint_record_has_no_output() -> None:
     rows = rl.lint_record(rl.FAILED, "h", "d", [lint.Ran("a", "run-a", 1, 1)], 2)
     assert rows == {
         "status": "failed", "head": "h", "settings": "d", "attempts": 2,
-        "suites": [{"suite": "a", "position": 1, "passed": False, "advisory": False, "code": 1}],
+        "suites": [{"name": "a", "position": 1, "passed": False, "advisory": False, "exit": 1}],
     }  # fmt: skip
 
 
-def test_approved_reads_the_lint_suites_from_the_base_commit() -> None:
+def test_approved_takes_the_lint_suites_from_the_settings_the_related_tests_already_read() -> None:
     project = {
         "test": {
             "suites": [{"name": "l", "command": "ruff", "kind": "lint"}, {"name": "u", "command": "pytest"}],
             "lint_advisory_suites": ["l"],
         }
     }
+    reads: list[tuple[str, ...]] = []
 
     class G:
         def blobs(self, *names: str) -> list[bytes]:
-            assert names == ("base:.ndf/project.json",)
-            return [json.dumps(project).encode()]
+            reads.append(names)
+            return [json.dumps(project).encode(), b"{}"]
 
-    got = rl.approved_suites(G(), "base")  # type: ignore[arg-type]
+    got = rl.approved_suites(round_tests.approved_tests(G(), "base").test)  # type: ignore[arg-type]
     assert [s.name for s in got.suites] == ["l"] and got.bounds.advisory == frozenset({"l"})
-    assert round_tests.approved_test(G(), "base")["lint_advisory_suites"] == ["l"]  # type: ignore[arg-type]
+    assert reads == [("base:.ndf/project.json", "HEAD:.ndf/project.json")]
 
 
 # --- run_tracked と合格の記録 ------------------------------------------------------------
@@ -227,6 +274,20 @@ def test_a_leftover_whose_parent_is_still_running_is_not_stopped_and_blocks(env)
     assert note is not None and "動いている" in note and stopped == [] and running.exists()
 
 
+def test_the_run_is_registered_for_the_same_workspace_until_every_suite_ends(env) -> None:
+    """suite を起動していない間（スロットの待ち・suite の間）でも、同じ作業場所の 2 つ目の回は始まらない。"""
+    inner: list[lint.Tracked] = []
+
+    class Nested(Runner):
+        def __call__(self, command: str, cwd: Path, timeout: float, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+            inner.append(tracked(env, env.run.cfg.worktree))
+            return super().__call__(command, cwd, timeout, **kwargs)
+
+    first = tracked(env, env.run.cfg.worktree, Nested())
+    assert first.run_dir is not None and inner[0].run_dir is None and inner[0].blocked is not None
+    assert tracked(env, env.run.cfg.worktree).run_dir is not None  # 終われば登録は残らない
+
+
 def test_run_tracked_does_not_start_when_the_same_workspace_is_running(env, monkeypatch) -> None:
     logs, wt = env.run.log_dir, env.run.cfg.worktree
     leave(logs / "001", wt, os.getpid(), lint.leader_start(os.getpid()) or "")
@@ -244,7 +305,7 @@ def test_stamps_are_one_file_per_key_and_another_run_does_not_remove_them(env) -
     env.run.runner = Runner({"other": 1})
     assert rl.check(env.run, other, rl.Budget(), True).status == rl.FAILED
     assert files[0].exists()
-    key, soft = lint.current_key(a.suites, a.bounds, "t1", lint.stamp_secret(env.run.log_dir))
+    key, soft = lint.current_key(a.suites, a.bounds, "t1", lint.stamp_secret(env.run.log_dir), lint.env_policy(None))
     assert lint.passed_before(env.run.log_dir, key, soft) is not None
 
 

@@ -1,4 +1,4 @@
-"""`ndf route lint` が追跡する suite の組の確かめと回収の部品: 組の識別値・前の回の組の判定・SIGTERM の見張り（#5007・#5304）。
+"""`ndf route lint` が追跡する suite の組の確かめと回収の部品: 組の識別値・前の回の組の判定と回収・SIGTERM の見張り（#5007・#5304）。
 
 `lint.py` が 1000 行を超えるので、プロセスの組を扱う部分を責務で分けた。`lint.py` が同じ名前で再公開する。
 """
@@ -19,8 +19,13 @@ from typing import Any, Optional
 import psutil
 
 from ndf import process_group
+from ndf.core.route.lint_pending import load_mapping
 
 RUNNING_FILE = "running.json"
+# NDF が作った回のディレクトリに置くファイル。中身は回のオーナー（作業場所と親のプロセス）
+RUN_MARK = ".ndf-lint-run"
+# 回の実行が続いている間（割り当てから suite の終わりまで。スロットの待ちも含む）だけ、回のディレクトリに置くファイル
+ACTIVE_FILE = ".ndf-lint-active"
 # 組の先頭のプロセスを確かめる値（ホスト・OS の起動時刻・PID の名前空間・先頭の起動時刻）。確かめられなければ None
 Identify = Callable[[int], Optional[dict[str, str]]]
 
@@ -109,23 +114,30 @@ def parent_owner(cwd: Path) -> dict[str, Any]:
     return {"cwd": str(cwd.resolve()), "pid": os.getpid(), "start": leader_start(os.getpid())}
 
 
-def _parent_running(owner: Mapping[str, Any]) -> bool:
-    """オーナーの親のプロセスがまだ動いているか。pid が無いか起動時刻が違えば終わった。照会できなければ動いているとみなす。"""
+def parent_running(owner: Mapping[str, Any]) -> Optional[bool]:
+    """オーナーの親のプロセスがまだ動いているか。pid が無いか、起動時刻が違えば終わった（False）。
+
+    オーナーの値の形が違う、起動時刻を照会できない、時計の補正で変わりうる起動時刻が違うときは、終わったと決めず None。
+    """
     pid, start = owner.get("pid"), owner.get("start")
-    if not isinstance(pid, int) or isinstance(pid, bool) or not isinstance(start, str):
-        return False
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0 or not isinstance(start, str) or start == UNREADABLE:
+        return None
     now = leader_start(pid)
-    return now is not None and (now == UNREADABLE or now == start)
+    if now is None:
+        return False
+    if now == UNREADABLE:
+        return None
+    return True if now == start else (False if _linux() else None)
 
 
 @dataclass(frozen=True)
 class GroupProbe:
-    """残った組を確かめる関数: 組に成員が残るか・今の `machine_identity`・先頭の起動時刻・オーナーの親が動いているか。テストが差し替える。"""
+    """残った組を確かめる関数: 組に成員が残るか・今の `machine_identity`・先頭の起動時刻・オーナーの親が動いているか（確かめられなければ None）。テストが差し替える。"""
 
     alive: Callable[[int], bool] = process_group.group_alive
     machine: Callable[[], Optional[dict[str, str]]] = machine_identity
     start: Callable[[int], Optional[str]] = leader_start
-    parent: Callable[[Mapping[str, Any]], bool] = _parent_running
+    parent: Callable[[Mapping[str, Any]], Optional[bool]] = parent_running
 
 
 def leftover_action(pgid: int, owner: object, probe: GroupProbe) -> str:
@@ -153,6 +165,144 @@ def leftover_action(pgid: int, owner: object, probe: GroupProbe) -> str:
     if start is None or start == owner.get("start"):
         return "stop"
     return "drop" if exact else "unknown"
+
+
+def run_dirs(log_dir: Path) -> list[tuple[int, Path]]:
+    """`log_dir` の下の番号つきのディレクトリ（番号の小さい順）。番号の割り当てに使うので、NDF が作っていないものも含む。"""
+    if not log_dir.is_dir():
+        return []
+    return sorted((int(p.name), p) for p in log_dir.iterdir() if p.is_dir() and p.name.isdigit())
+
+
+def owned_run_dir(path: Path) -> bool:
+    """NDF が作った回のディレクトリか（リンクでないディレクトリで、`RUN_MARK` が通常のファイルとしてある）。"""
+    mark = path / RUN_MARK
+    return not path.is_symlink() and path.is_dir() and mark.is_file() and not mark.is_symlink()
+
+
+def owned_run_dirs(log_dir: Path) -> list[Path]:
+    """NDF が作った回のディレクトリ（番号の小さい順）。回収と間引きはこれだけを対象にする。"""
+    return [p for _, p in run_dirs(log_dir) if owned_run_dir(p)]
+
+
+def _tracked(path: Path) -> Optional[tuple[int, Mapping[str, Any]]]:
+    """追跡の記録 `path` の組の番号と中身。リンク・読めない・形が違うなら None。"""
+    found = load_mapping(path) if path.is_file() and not path.is_symlink() else None
+    pgid = found.get("pgid") if found is not None else None
+    if found is None or not isinstance(pgid, int) or isinstance(pgid, bool) or pgid <= 1:
+        return None
+    return pgid, found
+
+
+def run_protected(path: Path, probe: GroupProbe = GroupProbe()) -> bool:
+    """回のディレクトリ `path` を間引いてはいけないか。
+
+    別の親のプロセスが動かしている（終わったと確かめられない）回と、追跡の記録があり、その組がもう無いと確かめられない回。
+    後者を消すと、その作業場所の次の回が残った suite を見つけられない。
+    """
+    record = running_file(path)
+    if os.path.lexists(record):
+        found = _tracked(record)
+        if found is None or leftover_action(found[0], found[1].get("group_owner"), probe) != "drop":
+            return True
+    owner = load_mapping(path / RUN_MARK)
+    return owner is not None and owner.get("pid") != os.getpid() and probe.parent(owner) is not False
+
+
+def stop_leftover(
+    log_dir: Path,
+    *,
+    cwd: Path,
+    stop: Optional[Callable[[int], None]] = None,
+    probe: GroupProbe = GroupProbe(),
+) -> Optional[str]:
+    """同じ作業場所 `cwd` の前の回が残した suite の組を止めて追跡の記録を消す。起動してはいけなければ理由を返す（ほかは None）。
+
+    - 見るのは、NDF が作った回のディレクトリ（`owned_run_dirs`）の `running.json` と、旧版が `log_dir` の直下に残した
+      `running.json` だけ。NDF が作っていないディレクトリとリンクの先の記録は読まない
+    - 止めるのは、記録のオーナーの作業場所が `cwd` で、親のプロセスが終わったと確かめられ、組も前の回が起動したものと
+      確かめられた（`leftover_action`）ときだけ。どれかを確かめられなければ、止めず消さずに理由を返す
+    - 別の作業場所の記録には触れない（別の作業場所の検査は並べて動かす）
+    - 同じ作業場所の回がまだ続いていれば（`ACTIVE_FILE` があり親が終わっていない。スロットの待ちの間も含む）理由を返す
+
+    `stop` を省けば `process_group.stop_detached_group`。
+    """
+    note = _old_leftover(running_file(log_dir), probe)
+    if note is not None:
+        return note
+    for run_dir in owned_run_dirs(log_dir):
+        note = _stop_leftover_in(run_dir, cwd, stop or process_group.stop_detached_group, probe) or _still_active(run_dir, cwd, probe)
+        if note is not None:
+            return note
+    return None
+
+
+def _not_ours(path: Path) -> str:
+    return (
+        f"{path} は NDF の静的解析の追跡の記録と確かめられない（読めないか形が違うかリンク）ので、消さず上書きしない。"
+        "中身を確かめて消すか移してから打ち直す"
+    )
+
+
+def _unsure_group(path: Path, pgid: int, why: str) -> str:
+    return (
+        f"前の回の静的解析の suite（プロセスの組 {pgid}）が動いているかもしれないが、前の回が起動したものか確かめられない"
+        f"（{why}）。止まっていることを確かめてから {path} を消して打ち直す"
+    )
+
+
+def _busy(path: Path, owner: Mapping[str, Any]) -> str:
+    return f"同じ作業場所で静的解析が動いている（{path}。親のプロセス {owner.get('pid')}）ので、止めず起動しない。終わるのを待ってもう一度実行する"
+
+
+def _old_leftover(path: Path, probe: GroupProbe) -> Optional[str]:
+    """旧版の追跡の記録。オーナーが無いので組を止めない。組がもう無いと確かめたときだけ消し、ほかは残して理由を返す。"""
+    if not os.path.lexists(path):
+        return None
+    found = _tracked(path)
+    if found is None:
+        return _not_ours(path)
+    if leftover_action(found[0], found[1].get("group_owner"), probe) != "drop":
+        return _unsure_group(path, found[0], "旧版の記録で、作業場所と親のプロセスが書かれていない")
+    path.unlink(missing_ok=True)
+    return None
+
+
+def _stop_leftover_in(run_dir: Path, cwd: Path, stop: Callable[[int], None], probe: GroupProbe) -> Optional[str]:
+    path = running_file(run_dir)
+    if not os.path.lexists(path):
+        return None
+    tracked = _tracked(path)
+    if tracked is None:
+        return _not_ours(path)
+    pgid, found = tracked
+    owner = found.get("owner")
+    if not isinstance(owner, Mapping) or not isinstance(owner.get("cwd"), str):
+        return _unsure_group(path, pgid, "記録に作業場所と親のプロセスが無い")
+    if owner["cwd"] != str(cwd.resolve()):
+        return None  # 別の作業場所の検査
+    running = probe.parent(owner)
+    if running:
+        return _busy(path, owner)
+    action = leftover_action(pgid, found.get("group_owner"), probe)
+    if action == "unknown":
+        return _unsure_group(path, pgid, "別のホストか PID の名前空間で起動したか、記録が古い")
+    if action == "stop":
+        if running is None:
+            return _unsure_group(path, pgid, "親のプロセスが終わったか確かめられない")
+        stop(pgid)
+    path.unlink(missing_ok=True)
+    return None
+
+
+def _still_active(run_dir: Path, cwd: Path, probe: GroupProbe) -> Optional[str]:
+    """同じ作業場所の回が、suite を起動していない間（スロットの待ち・suite の間）も含めて続いていれば理由を返す。"""
+    if not os.path.lexists(run_dir / ACTIVE_FILE):
+        return None
+    owner = load_mapping(run_dir / RUN_MARK)
+    if owner is None or owner.get("cwd") != str(cwd.resolve()) or probe.parent(owner) is False:
+        return None
+    return _busy(run_dir, owner)
 
 
 class Guard:

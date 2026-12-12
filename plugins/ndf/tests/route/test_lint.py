@@ -659,7 +659,7 @@ def test_sigterm_while_waiting_for_a_slot_exits_after_the_runner_returns(work, c
 
 
 def probe_of(alive: bool = True, here: Optional[dict[str, str]] = HERE, start: Optional[str] = OWNER["start"]) -> lint.GroupProbe:
-    return lint.GroupProbe(alive=lambda _p: alive, machine=lambda: here, start=lambda _p: start)
+    return lint.GroupProbe(alive=lambda _p: alive, machine=lambda: here, start=lambda _p: start, parent=lambda _o: False)
 
 
 @pytest.mark.parametrize(
@@ -688,17 +688,19 @@ def test_leftover_action(owner, probe, action):
 
 def test_a_leftover_group_is_stopped_when_confirmed_and_kept_when_it_cannot_be(tmp_path):
     stopped: list[int] = []
-    (tmp_path / "001").mkdir()
+    made(tmp_path / "001")
     running = tmp_path / "001" / "running.json"
-    running.write_text(json.dumps({"pgid": 4242, "group_owner": OWNER}))
-    assert lint.stop_leftover(tmp_path, stop=stopped.append, probe=probe_of()) is None
+    parent = {"cwd": str(tmp_path.resolve()), "pid": 1, "start": "x"}
+    ours = json.dumps({"pgid": 4242, "group_owner": OWNER, "owner": parent})
+    running.write_text(ours)
+    assert lint.stop_leftover(tmp_path, cwd=tmp_path, stop=stopped.append, probe=probe_of()) is None
     assert stopped == [4242] and not running.exists()
-    assert lint.stop_leftover(tmp_path, stop=stopped.append, probe=probe_of()) is None  # 無ければ何もしない
-    running.write_text(json.dumps({"pgid": 4242, "group_owner": OWNER}))
-    assert lint.stop_leftover(tmp_path, stop=stopped.append, probe=probe_of(alive=False)) is None
+    assert lint.stop_leftover(tmp_path, cwd=tmp_path, stop=stopped.append, probe=probe_of()) is None  # 無ければ何もしない
+    running.write_text(ours)
+    assert lint.stop_leftover(tmp_path, cwd=tmp_path, stop=stopped.append, probe=probe_of(alive=False)) is None
     assert stopped == [4242] and not running.exists()
-    running.write_text(json.dumps({"pgid": 4242}))
-    note = lint.stop_leftover(tmp_path, stop=stopped.append, probe=probe_of())
+    running.write_text(json.dumps({"pgid": 4242, "owner": parent}))
+    note = lint.stop_leftover(tmp_path, cwd=tmp_path, stop=stopped.append, probe=probe_of())
     assert note is not None and "4242" in note and stopped == [4242] and running.exists()
 
 

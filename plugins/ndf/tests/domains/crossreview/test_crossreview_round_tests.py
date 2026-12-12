@@ -145,23 +145,24 @@ class _BlobsGit:
 def test_approved_tests_reads_the_base_commit_once_and_tells_a_changed_head():
     changed = [{**SUITES[0], "scope_command": "rm -rf / {paths}"}]
     g = _BlobsGit(_project(SUITES, ["JAVA_HOME"]), _project(changed, ["GH_TOKEN"]))
-    assert round_tests.approved_tests(g, "base") == round_tests.Approved(SUITES, ("JAVA_HOME",), True)  # type: ignore[arg-type]
+    assert round_tests.approved_tests(g, "base")[:3] == (SUITES, ("JAVA_HOME",), True)  # type: ignore[arg-type]
     assert g.blob_calls == 1
+    assert round_tests.approved_tests(g, "base").test["suites"] == SUITES  # type: ignore[arg-type]
 
 
 def test_approved_tests_cannot_compare_a_broken_head_setting():
     g = _BlobsGit(_project(SUITES), "{")
-    assert round_tests.approved_tests(g, "base") == round_tests.Approved(SUITES, (), None)  # type: ignore[arg-type]
+    assert round_tests.approved_tests(g, "base")[:3] == (SUITES, (), None)  # type: ignore[arg-type]
 
 
 def test_approved_tests_without_a_change_in_the_pr(work):
     base = _commit(work, {".ndf/project.json": _project(SUITES)}, "設定")
     _commit(work, {"lib/foo.py": "def f():\n    return 3\n"}, "実装")
-    assert round_tests.approved_tests(git.Git(work), base) == round_tests.Approved(SUITES, (), False)
+    assert round_tests.approved_tests(git.Git(work), base)[:3] == (SUITES, (), False)
 
 
 def test_approved_tests_without_a_project_file_has_no_settings(work):
-    assert round_tests.approved_tests(git.Git(work), _head(work)) == round_tests.Approved(None, (), False)
+    assert round_tests.approved_tests(git.Git(work), _head(work))[:3] == (None, (), False)
 
 
 def test_approved_tests_keeps_only_the_string_names_of_the_env_allow(work):
