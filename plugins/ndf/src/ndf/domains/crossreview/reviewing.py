@@ -46,16 +46,10 @@ FINDINGS_SHAPE = (
     '"path": "<ファイルのパス か 空>", "line": <行の番号 か null>, "section": "<パス#見出し か 空>"%s}]} だけを出す。'
     "指摘が無ければ空の配列。"
 )
-# `FINDINGS_SHAPE` の回答の形式の名前。判定待ちの記録に残し、形式の違う記録の指摘は、出した席に今の形式で出し直させる（重さの軸を
-# 持たない旧い形式の指摘を表へ通すと、軸の欠けで軽い指摘になるため。PR 5690 の r1-1・r2-1）。形を変えたら名前も変える
+# `FINDINGS_SHAPE` の回答の形式の名前。判定待ちの記録に残し、形式の違う記録（前のバージョンの記録は持たない）は使わずに、
+# そのラウンドをレビューからやり直す。重さの軸を持たない旧い形式の指摘を表へ通すと、軸の欠けで軽い指摘になるため（PR 5690 の
+# r1-1・r3）。形を変えたら名前も変える
 ANSWER_FORMAT = "axes-5271"
-# 旧い形式の指摘を出し直させる起動の出力の名前の後ろ（`round<n>-<相手役>-reformat`。元の回答の出力を上書きしない。PR 5690 の r2-1）
-REFORMAT_SUFFIX = "-reformat"
-# 出し直させる指摘の前に置く指示
-REFORMAT_HEAD = (
-    "前のバージョンの回答の形式で、あなたが次の指摘を出した。今の差分で成り立つ指摘は、同じ本文のまま今の形式（effect・where・"
-    "defenses と証拠）で出し直す。成り立たない指摘は出さない:"
-)
 # 確かめ直しの指摘があるときに足す指示（#4850 の決定 9）
 RECHECK_HEAD = "まだ未解決の次の指摘が、今のコミットに残っているかを worktree のファイルで確かめる:"
 RECHECK_SHAPE = (
@@ -213,8 +207,6 @@ class Reviewed(NamedTuple):
     filled: Optional[FilledRead] = None
     full_seats: tuple[str, ...] = ()
     resolved: Mapping[str, frozenset[str]] = MappingProxyType({})
-    # 旧い形式の指摘を今の形式で出し直させる席と、その席の指摘の本文（PR 5690 の r2-1）
-    reformat: Mapping[str, tuple[str, ...]] = MappingProxyType({})
 
 
 def _raised_keys(raised: Sequence[Mapping[str, Any]]) -> frozenset[str]:
@@ -243,8 +235,6 @@ def review_round(
     どれも claude 以外なら、その席を claude の読むだけの起動で埋める（`participants.fill_targets`。#3955）。判定待ちで残った
     結果 `held` があれば、結果の無い席だけを起動して結果を足す（#4363）。"""
     before = Reviewed([], {}, False) if held is None else held
-    if before.reformat:
-        before = _reformat(run, round_no, prep, remarks, before, launch)
     asked = list(run.seats if held is None else held.unread)
     prompt = review_prompt(run, round_no, prep, remarks)
     required = _prompt_diffs(run, prep)
@@ -275,49 +265,7 @@ def review_round(
         unread = left
     read = _filled_read(before, full, from_full, from_round)
     full_seats = tuple(s for s in (*before.full_seats, *filled_now) if s in unread)
-    return Reviewed(raised, unread, len(unread) == len(run.seats), read, full_seats, resolved, before.reformat)
-
-
-def _reformat(run: ReviewingRun, round_no: int, prep: Prepared, remarks: Optional[Path], before: Reviewed, launch: Launcher) -> Reviewed:
-    """旧い形式の指摘を出した席（`before.reformat`）を、その指摘を並べたリクエストで起動し、同じ本文で出し直された指摘だけを今の
-    形式の指摘に置き換える。出し直されなかった指摘と、結果の無い席の指摘は残す（失わない）。結果の無い席は `reformat` に残し、
-    判定待ちで残れば次の再開でもう一度出し直させる。席へ渡す差分は、その席の指摘を全差分から出したとき（埋めた席が出した指摘の
-    キーにだけある）は全差分、ほかはラウンドの差分（元のラウンドで読んだ範囲。PR 5690 の r2-1・r2-2）。"""
-    old = before.filled
-    full_read = {seat for seat, texts in before.reformat.items() if old is not None and (_text_keys(texts) & old.keys) - old.others}
-    full = None if old is None else old.diff
-    groups: list[tuple[list[str], str, tuple[Path, ...]]] = []
-    if round_seats := [s for s in before.reformat if s not in full_read]:
-        groups.append((round_seats, review_prompt(run, round_no, prep, remarks), _prompt_diffs(run, prep)))
-    if full_read:
-        full, full_prompt, full_required = _full_request(run, round_no, prep, remarks, full)
-        groups.append(([s for s in before.reformat if s in full_read], full_prompt, full_required))
-    raised, resolved = list(before.raised), dict(before.resolved)
-    from_full: list[dict[str, Any]] = []
-    from_round: list[dict[str, Any]] = []
-    left: dict[str, tuple[str, ...]] = {}
-    for group, prompt, required in groups:
-        prompts = {seat: "\n".join([prompt, REFORMAT_HEAD, *_reformat_lines(before.reformat[seat])]) for seat in group}
-        found, unread, answered = seats.launch_reviewers(run, round_no, prompts, required, launch, REFORMAT_SUFFIX)
-        resolved |= answered
-        left |= {seat: before.reformat[seat] for seat in group if seat in unread}
-        for seat in (s for s in group if s not in unread):
-            again = _raised_keys([f for f in found if f["by"] == seat])
-            raised = [f for f in raised if f.get("by") != seat or _raised_keys([f]).isdisjoint(again)]
-        raised += found
-        (from_full if group[0] in full_read else from_round).extend(found)
-    read = _filled_read(before, full, from_full, from_round)
-    return before._replace(raised=raised, resolved=resolved, filled=read, reformat=left)
-
-
-def _text_keys(texts: Sequence[str]) -> frozenset[str]:
-    """指摘の本文のキー（`_raised_keys` と同じ作り方）。"""
-    return _raised_keys([{"text": t} for t in texts])
-
-
-def _reformat_lines(texts: Sequence[str]) -> list[str]:
-    """出し直させる指摘の行。ジャーナルの本文と同じく相手役の出力そのままなので、秘密（`run_log.redact`）を伏せる。"""
-    return [str(run_log.redact(f"- {t}")) for t in texts]
+    return Reviewed(raised, unread, len(unread) == len(run.seats), read, full_seats, resolved)
 
 
 def _retry_silent(
@@ -400,7 +348,6 @@ def pending(run: ReviewingRun, record: Mapping[str, Any], prep: Prepared, got: R
         "handed": _handed(run),
         "history": [sorted(keys) for keys in run.history[-2:]],
         "format": ANSWER_FORMAT,
-        "reformat": {seat: list(texts) for seat, texts in got.reformat.items()},
         "raised": got.raised,
         "unread": list(got.unread),
         "full_seats": list(got.full_seats),
@@ -412,10 +359,12 @@ def pending(run: ReviewingRun, record: Mapping[str, Any], prep: Prepared, got: R
 def kept(run: ReviewingRun, round_no: int, prep: Prepared, basis: scope_decide.Basis) -> Optional[Reviewed]:
     """判定待ちで残ったラウンドが、今回のラウンドと同じ番号・head・範囲・詳細レビューを求めるセクション・足すべき内容で、
     `basis` に合えば、その相手役の結果と席を返す。合わなければ None。返す結果の `unread` は結果の無い席で、呼び手がその席だけを
-    起動する（空なら相手役を起動しない）。振動の判定の履歴（`run.history`）も、保存してあれば戻す（持たない記録も、相手役の結果は使う）。前のバージョンが持たないことのあるキー（`handed`・`unread`・`full_seats`）の欠けた記録は合わないとする。回答の形式（`format`）が
-    違う記録は、指摘を残したまま、出した席に今の形式で出し直させる（`_reformat_of`・`_reformat`）。"""
+    起動する（空なら相手役を起動しない）。振動の判定の履歴（`run.history`）も、保存してあれば戻す（持たない記録も、相手役の結果は使う）。前のバージョンが持たないことのあるキー（`handed`・`unread`・`full_seats`）の欠けた記録と、回答の形式（`format`）が
+    `ANSWER_FORMAT` と違う記録は合わないとする（呼び手がそのラウンドをレビューからやり直す）。"""
     held = run.data.get(store.PENDING_REVIEW)
     if not isinstance(held, Mapping) or not {"handed", "unread", "full_seats"} <= held.keys():
+        return None
+    if held.get("format") != ANSWER_FORMAT:
         return None
     record = held["record"]
     seated = store.list_of(record, scope_decide.REVIEWERS)
@@ -434,28 +383,11 @@ def kept(run: ReviewingRun, round_no: int, prep: Prepared, basis: scope_decide.B
     if keys is not None:
         full = _full_diff(run, round_no, prep)
         read = FilledRead(full, frozenset(keys["keys"]), frozenset(keys["others"]))
-    reformat = _reformat_of(held)
     # 結果の無い席の理由は、起動し直した結果で作り直す
     unread = {seat: seats.Unread("", "", "") for seat in held["unread"]}
     started = f"結果の無い席（{'・'.join(unread)}）だけを起動する" if unread else "相手役を起動しない"
-    if reformat:
-        started += f"。{'・'.join(reformat)} には旧い回答の形式の指摘を出し直させる"
     run.process.append({"run": f"round {round_no}", "result": f"判定待ちで残った相手役の結果を使い、{started}"})
-    raised = list(held["raised"])
-    return Reviewed(raised, unread, False, read, tuple(held["full_seats"]), seats.recorded_resolved(held), reformat)
-
-
-def _reformat_of(held: Mapping[str, Any]) -> dict[str, tuple[str, ...]]:
-    """判定待ちの記録から、旧い形式の指摘を出し直させる席とその指摘の本文。記録の回答の形式が `ANSWER_FORMAT` と違えば（前の
-    バージョンの記録は形式を持たない）、指摘を出したすべての席。同じ形式なら、前の再開で出し直させて結果の無かった席（PR 5690 の
-    r1-1・r2-1）。"""
-    if held.get("format") == ANSWER_FORMAT:
-        return {str(seat): tuple(texts) for seat, texts in held.get("reformat", {}).items()}
-    out: dict[str, tuple[str, ...]] = {}
-    for f in held["raised"]:
-        if isinstance(f.get("by"), str) and isinstance(f.get("text"), str):
-            out[f["by"]] = (*out.get(f["by"], ()), f["text"].strip())
-    return out
+    return Reviewed(list(held["raised"]), unread, False, read, tuple(held["full_seats"]), seats.recorded_resolved(held))
 
 
 def _prompt_diffs(run: ReviewingRun, prep: Prepared) -> tuple[Path, ...]:
