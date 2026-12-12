@@ -1,0 +1,154 @@
+# コマンドの見本: `ndf run`
+
+`ndf run` に Issue の番号を渡したときに、利用者の端末に何が出るかを示す。Issue の番号・PR の番号・費用・パスは例である。中の動きは [自動開発の詳細設計書](../detail/run.md) にある。
+
+```text
+ndf run <Issue の番号>... [--lanes <数>] [--release <patch|minor|major>]
+```
+
+出力は 2 つに分かれる。
+
+| 出る先 | 中身 |
+| --- | --- |
+| 標準エラー | 途中の進み。1 行に 1 つ、`#<番号>` を頭に付けて出る。複数の Issue は同時に進むので、行が混ざる |
+| 標準出力 | 最後の結果。端末なら表、パイプやファイルへの書き出しなら 1 行の JSON |
+
+JSON にしたいときは `ndf --output-format=json run 101` のように、サブコマンドの前に書く。
+
+## 1. 2 つの Issue が最後まで進む
+
+```console
+$ ndf run 101 102
+#101 作業場所を作る
+#102 作業場所を作る
+#101 AI がコードを書く
+#102 AI がコードを書く
+#102 検査を流す
+#102 AI が文書の一式を実物に合わせる
+#101 検査を流す
+#101 検査が 1 件落ちた → AI が失敗を直す（1/3 回目）
+#102 PR を出す
+#102 PR #211 を出した
+#102 CI を待ってマージする
+#101 検査を流す
+#101 AI が文書の一式を実物に合わせる
+#101 PR を出す
+#101 PR #210 を出した
+#101 CI を待ってマージする
+#102 Issue を閉じて片付ける
+#102 終わった: PR #211 をマージした
+#101 Issue を閉じて片付ける
+#101 終わった: PR #210 をマージした
+2 件の Issue をマージした
+
+kind   name  result  pr   usd     docs
+-----  ----  ------  ---  ------  ------------------------
+issue  #101  done    210  0.9412  docs/app/detail/login.md
+issue  #102  done    211  0.893   文書だけの変更
+
+計数: done=2, stopped=0, usd=1.8342
+```
+
+- `#101` は検査に 1 度落ち、AI が直した後に検査からやり直している。直すのは 1 つの Issue につき 3 回までである
+- `docs` は、工程 `docs` で直した文書か、直さなかった理由である。`#102` は文書だけを変えたので、書き直す文書が無い
+- `usd` は AI の費用（USD）である
+
+## 2. 途中で止まり、同じコマンドで続きから進む
+
+`#103` の検査が、3 回直しても通らなかった場合である。止まるのは `#103` だけで、`#101` は最後まで進む。
+
+```console
+$ ndf run 101 103
+#101 作業場所を作る
+#103 作業場所を作る
+#101 AI がコードを書く
+#103 AI がコードを書く
+#103 検査を流す
+#103 検査が 1 件落ちた → AI が失敗を直す（1/3 回目）
+#103 検査を流す
+#103 検査が 1 件落ちた → AI が失敗を直す（2/3 回目）
+  （#101 の行は略す）
+#103 検査を流す
+#103 検査が 1 件落ちた → AI が失敗を直す（3/3 回目）
+#103 検査を流す
+#103 止まった（check）: 3 回直しても通らない: 検査が 1 件落ちた
+#101 終わった: PR #210 をマージした
+2 件のうち 1 件が止まった。理由を直して同じコマンドをもう一度実行すると続きから進む
+
+kind   name  result   pr   usd     docs                      step   reason                                   worktree
+-----  ----  -------  ---  ------  ------------------------  -----  ---------------------------------------  --------------------------------
+issue  #101  done     210  0.9412  docs/app/detail/login.md  -      -                                        -
+issue  #103  stopped  -    2.6107  -                         check  3 回直しても通らない: 検査が 1 件落ちた  /home/dev/app/.worktrees/run/103
+
+計数: done=1, stopped=1, usd=3.5519
+
+停止理由: incomplete
+  2 件のうち 1 件が止まった。理由を直して同じコマンドをもう一度実行すると続きから進む
+```
+
+止まった Issue の行は、止まった工程（`step`）・理由（`reason`）・途中のコードがある作業場所（`worktree`）を持つ。JSON では、止まった Issue が `gaps` にも並び、`cause.kind` が `incomplete` になる。
+
+利用者は作業場所で原因を見て、Issue の本文か環境を直す。その後、同じコマンドを打つ。
+
+```console
+$ ndf run 101 103
+#101 は終わっている
+#103 検査を流す
+#103 AI が文書の一式を実物に合わせる
+#103 PR を出す
+#103 PR #212 を出した
+#103 CI を待ってマージする
+#103 Issue を閉じて片付ける
+#103 終わった: PR #212 をマージした
+2 件の Issue をマージした
+
+kind   name  result  pr   usd     docs
+-----  ----  ------  ---  ------  -------------------------
+issue  #101  done    210  0.9412  docs/app/detail/login.md
+issue  #103  done    212  3.1875  docs/app/detail/export.md
+
+計数: done=2, stopped=0, usd=4.1287
+```
+
+- 終わった `#101` は何もせず、前の結果をそのまま返す
+- `#103` は、止まった工程 `check` から始まる。作業場所を作り直さず、AI にコードを書かせ直さない
+- 直す回数は、実行し直すたびに 0 から数える。費用は前の実行の分を含む
+
+## 3. `--release major` でバージョンを出す
+
+すべての Issue がマージされた後に、バージョンを上げる PR を作り、CI を待ってマージし、CD がタグと GitHub Release を作るまで待つ。バージョンを上げる工程は標準エラーに行を出さない。
+
+```console
+$ ndf --output-format=json run 104 --release major
+#104 作業場所を作る
+#104 AI がコードを書く
+#104 検査を流す
+#104 AI が文書の一式を実物に合わせる
+#104 PR を出す
+#104 PR #213 を出した
+#104 CI を待ってマージする
+#104 Issue を閉じて片付ける
+#104 終わった: PR #213 をマージした
+{"tool": "run", "status": "ok", "summary": "1 件の Issue をマージした", "items": [{"kind": "issue", "name": "#104", "result": "done", "pr": 213, "usd": 0.7021, "docs": "docs/app/detail/login.md, docs/app/design.md"}], "metrics": {"done": 1, "stopped": 0, "usd": 0.7021, "release": {"version": "2.0.0", "pr": "https://github.com/example/app/pull/214", "release": "https://github.com/example/app/releases/tag/v2.0.0"}}}
+```
+
+`metrics.release` が、出したバージョン・バージョンを上げた PR・GitHub Release の URL を持つ。端末の表では URL が途中で切れるので、URL を使うときは JSON で受ける。
+
+Issue の番号を省くと、リリースだけを行う。
+
+```console
+$ ndf --output-format=json run --release patch
+{"tool": "run", "status": "ok", "summary": "リリースした", "items": [], "metrics": {"done": 0, "stopped": 0, "usd": 0, "release": {"version": "2.0.0", "pr": "https://github.com/example/app/pull/214", "release": "https://github.com/example/app/releases/tag/v2.0.0"}}}
+```
+
+この例は、前のリリースの後にマージされた PR が無い場合である。新しいバージョンを作らず、今のバージョンの情報を返す。
+
+リリースの途中で止まったとき（CI が通らない、CD が失敗したなど）は、`status` が `stopped`、`cause.kind` が `unknown` になり、終了コードは 1 である。原因を直して同じコマンドを打つと、GitHub の状態から続きの位置を決める。開いている PR があれば CI の待ちから、マージ済みなら CD の待ちから進み、同じバージョンを 2 度作らない。同じ Issue の番号で実行し直しても、出したバージョンを出し直さない。
+
+## 終了コード
+
+| 終わり方 | `status` | `cause.kind` | 終了コード |
+| --- | --- | --- | --- |
+| すべての Issue が終わり、リリースも済んだ | `ok` | - | 0 |
+| 止まった Issue がある | `stopped` | `incomplete` | 6 |
+| リリースに失敗した | `stopped` | `unknown` | 1 |

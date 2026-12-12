@@ -1,0 +1,100 @@
+---
+covers:
+  - "plugins/ndf/src/ndf/domains/release/**"
+  - "plugins/ndf/src/ndf/core/release_*.py"
+  - "plugins/ndf/src/ndf/core/production_*.py"
+  - "plugins/ndf/skills/release/**"
+  - "plugins/ndf/skills/release-verification/**"
+  - "plugins/ndf/skills/deploy/**"
+  - "plugins/ndf/skills/cherry-pick-pr/**"
+---
+
+# バージョンのリリース
+
+マージした変更を、バージョンの番号・変更点・タグ・GitHub Release のそろった形で利用者へ届ける。利用者が決めるのはバージョン種別（patch・minor・major）だけで、バージョンを上げる Pull Request の作成からタグまでは、NDF と CD（リポジトリの GitHub Actions）が分けて受け持つ。
+
+## 2 つの入り口
+
+| 入り口 | 使う場面 | 受け持つ所 |
+| --- | --- | --- |
+| `ndf run --release <幅>` | 初期開発のリポジトリ。人の承認を待たない | 流れは [自動開発](run.md#リリース) の `domains/run/release.py`、部品はここ |
+| `ndf release-steps <段階>` | 11 系の工程。承認ゲートを通してから出す | すべてここ。会話の工程（`legacy-workflow.md`）と CD の workflow が段階ごとに打つ |
+
+どちらも、バージョンを上げる PR を本番ブランチへマージし、そのマージを受けた CD がタグと GitHub Release を作る、という形は同じである。タグを NDF の手元で打たないのは、公開したタグの作成を CD の 1 か所に寄せ、ruleset で更新と削除を禁じられるようにするためである。
+
+## 処理の流れ
+
+```mermaid
+sequenceDiagram
+    participant N as ndf（run --release か release-steps）
+    participant G as GitHub
+    participant CD as Release CD（release-steps publish）
+    N->>N: 前のバージョンの後に入った PR を集める
+    N->>N: バージョンを書き、変更点を組む
+    N->>G: release/v<バージョン> の PR（本文とコミットに変更点）
+    N->>G: 必須のチェックを待ってマージ
+    G->>CD: 本番ブランチへの push
+    CD->>CD: 入ったコミットのバージョンを読む
+    CD->>G: 足りないタグと GitHub Release を作る
+```
+
+## モジュールの構成
+
+`domains/release/` は 50 本ほどのモジュールからなる。判断だけのものは名前が `_decide` で終わる。
+
+| まとまり | 主なモジュール | 責務 |
+| --- | --- | --- |
+| バージョン | `version_store`・`version_decide`・`plugins` | バージョンの保存先の読み書きと、次のバージョンの計算 |
+| 名前と形 | `names_decide`・`forms_decide`・`route_decide` | タグとブランチの名前の書式、リリースの形、PR の起点とマージ先 |
+| 材料 | `gather`・`included_decide`・`since_decide`・`changes_decide` | 前のバージョンの後に入った PR と差分を Git と GitHub から集める |
+| 変更点 | `notes_decide`・`notes`・`placement` | 含む PR の本文から変更点のブロックを組み、読み戻して照らす |
+| 組み立て | `assemble`・`workspace`・`trusted_steps`・`ndf_settings` | 一時の作業場所でバージョンを書き、`.ndf/release.json` の手順を流し、PR を作る |
+| 公開 | `tagging` | 本番へ入ったコミットのバージョンで、足りないタグと GitHub Release を作る |
+| 承認とマージ | `trail`・`approval_decide`・`land*`・`dispatch*`・`merge_rejudge`・`core/release_approval`・`core/release_config` | 11 系の承認の証跡、証跡の後のマージ |
+| 記録 | `record*`・`acceptance_*`・`delivery_confirm`・`core/release_record`・`core/production_*` | 含めた PR へのリリース記録、リリース後テストの対応の記録 |
+| 入り口 | `cli`・`cli_args` | `ndf release-steps` の引数と結果 |
+
+`ndf run --release` が使うのは、バージョン・名前と形・材料・変更点・組み立ての一部（`ndf_settings`）だけである。承認と記録のまとまりは 11 系の工程のためにあり、置き換えたら消す。
+
+### バージョンの保存先
+
+バージョンをどこに持つかは `.ndf/project.json` の `branch_strategy.release.version_store` で決まり、`version_store.load` がアダプターを選ぶ。種類は `plugin`（マーケットプレイスの各プラグインの定義）・`json`・`pubspec`・`tag`（ファイルに持たずタグから読む）・`none` である。ほかのモジュールは種類の名前で分岐せず、アダプターの口だけを呼ぶ。言語やパッケージの形が増えても、アダプターを 1 つ足せば済むようにするためである。
+
+### 変更点
+
+変更点は、含む PR の本文から組む。バージョンを上げる PR の本文と、バージョンを上げるコミットの行 `Ndf-Notes`（変更点の SHA-256）の両方に同じブロックから書く。CD は本文のブロックを GitHub Release の本文にし、コミットの値と違えば公開しない。PR の本文が後から書き換えられても、照らせば気づける。理由は [設計書](../design.md#変更点は-pull-request-の本文から作る) にある。
+
+### 公開（CD）
+
+`release-steps publish` は、1 回の push で本番へ入った first-parent のコミットを古い順に見る。各コミットの設定で、タグの書式・GitHub Release の有無・バージョンの保存先を決め、バージョンが変わったコミットだけを公開する。
+
+## 異常系
+
+| 起きたこと | 扱い |
+| --- | --- |
+| 同じ名前のタグが別のコミットを指している | 動かさずに止まる（`refused`）。出したタグは利用者が戻る目印のため |
+| Claude Code と Codex の定義のバージョンが食い違う | タグを作らずに止まる |
+| 本文の変更点とコミットの値が違う・PR が見つからない | そのコミットの公開だけを止める。前のコミットで作ったものは残り、もう一度実行すると残りを作る |
+| 前のバージョンの後に PR が無い | バージョンを作らない（`not_applicable`） |
+| 設定が無い・形が違う・扱わない形 | `precondition` で止まる |
+| GitHub の書き込みの制限 | `infra_wait` で止まり、待つ秒を返す |
+
+`release-steps` は例外の種類を停止理由の種類に写す表を 1 つ持ち、呼ぶ側は文でなく種類で次の手を決める。
+
+## 手順（Skill）
+
+| Skill | 受け持つこと |
+| --- | --- |
+| `release` | リリースの形ごと（プラグイン・サービス・モバイル・文書・スライドなど）の届け方と、CD の置き方。AI が会話の中で読む |
+| `release-verification` | 出したバージョンを利用者の環境で確かめる |
+| `deploy` | 機能ブランチを `qa/*` などの環境ブランチへ出す PR を作る |
+| `cherry-pick-pr` | マージした直しを別の環境ブランチへ cherry-pick の PR で入れる |
+
+`deploy` と `cherry-pick-pr` は、利用者が名前で呼んだときだけ動く。環境ブランチへの書き込みを、会話の流れで AI が選ばないようにするためである。
+
+## 決めたことと理由
+
+- **リリースは記録のファイルを持たない。** バージョンのブランチの名前、PR の状態、GitHub Release の有無から続きを決められる。写しを持つと実物とずれる
+- **前のバージョンの後に PR が無ければバージョンを作らない。** 同じコマンドをもう一度実行しても、中身の無いバージョンが増えない
+- **リポジトリの違いは設定の値で受ける。** 保存先・タグの書式・形・CD の有無を `branch_strategy.release` に書き、コードに固有の名前を書かない
+- **初期開発では承認の段階を通らない。** `ndf run --release` は承認と記録のまとまりを呼ばない。承認を求めるかは [設計書](../design.md#承認はリポジトリのフェーズで決める) のとおりフェーズで決まる

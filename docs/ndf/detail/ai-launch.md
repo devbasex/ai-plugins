@@ -1,0 +1,107 @@
+---
+covers:
+  - "plugins/ndf/agents/**"
+  - "plugins/ndf/contracts/worker/**"
+  - "plugins/ndf/src/ndf/core/worker*.py"
+  - "plugins/ndf/src/ndf/adapters/agents.py"
+  - "plugins/ndf/src/ndf/adapters/claude*.py"
+  - "plugins/ndf/src/ndf/adapters/cli.py"
+  - "plugins/ndf/src/ndf/adapters/cli_floor.py"
+  - "plugins/ndf/src/ndf/adapters/experiment_rows.py"
+  - "plugins/ndf/src/ndf/adapters/launch_*.py"
+  - "plugins/ndf/src/ndf/adapters/llm.py"
+  - "plugins/ndf/src/ndf/adapters/model_*.py"
+  - "plugins/ndf/src/ndf/adapters/run_log.py"
+  - "plugins/ndf/src/ndf/adapters/training*.py"
+  - "plugins/ndf/src/ndf/adapters/transcript.py"
+  - "plugins/ndf/skills/external-ai/**"
+  - "plugins/ndf/skills/launch-config/**"
+---
+
+# AI の起動
+
+NDF のプログラムから AI（主に `claude -p`）を起動し、決まった形の回答を受け取る。呼び出しごとに許す操作を決め、起動してよいかを起動の直前に確かめる。
+
+## モジュールの構成
+
+| まとまり | 主なモジュール | 責務 |
+| --- | --- | --- |
+| `claude -p` の起動 | `claude.py`・`claude_precheck.py`・`claude_gate.py` | 権限ごとの引数を組み、起動し、回答を読む。期限を超えたらプロセスの組ごと止める |
+| 起動の前置き | `launch_slot.py`・`training*.py`・`cli_floor.py` | 学習に使わない設定か、メモリの空きがあるか、CLI が古すぎないかを確かめる |
+| 判断の呼び出し | `llm.py` | Tool を使わせずに選択肢か JSON のスキーマで回答させる |
+| worker | `core/worker*.py`・`contracts/worker/` | 11 系のプランの作業を `claude -p` の 1 回に渡し、結果ファイルで受け取る |
+| 起動の設定 | `launch_settings.py`・`launch_approval.py`・`launch_candidates.py`・`launch_records.py` | `.ndf/launch.json` の MCP と Tool の追加を、利用者の承認の後にだけ使う |
+| モデルの選択 | `model_*.py`・`claude_choice.py`・`experiment_rows.py` | 起動ごとのモデルと effort を、引数・環境変数・設定・実験の表の順で決める |
+| 外部の CLI | `agents.py`・`cli.py`・`skills/external-ai/` | codex・kiro・agy を起動して見張る（11 系のレビューの相手役） |
+| 記録 | `run_log.py`・`transcript.py`・`claude_usage.py` | 1 回の実行を識別子で追う記録、会話の記録の末尾、アカウントの使用率 |
+| 会話の中の役割 | `agents/*.md` | Claude Code のサブエージェントの定義 |
+
+`ndf run` が使うのは `claude -p` の起動と前置きだけである（[自動開発](run.md)）。worker・起動の設定・モデルの選択・外部の CLI は、11 系の工程とレビューのためにあり、置き換えたら消す。
+
+## 権限
+
+起動の権限は `Permission` の 3 つだけで、権限ごとの引数は 1 か所（`permission_args`）が持つ。
+
+| 権限 | 使う所 | 起動の形 |
+| --- | --- | --- |
+| `judge` | 判断の呼び出し | Tool を使わせない |
+| `tools` | `ndf run` のコードと文書の作成 | 渡した Tool だけを読み込んで許し、編集を受ける |
+| `full` | Skill を回す worker | 利用者の設定・プラグイン・hook を読み、決めた Tool を許す |
+
+`judge` と `tools` は最小の構成で起動する。設定の読み込み（`--setting-sources ""`）・MCP・スラッシュコマンドを外し、システムプロンプトを差し替える。利用者ごとの設定と Skill で結果が変わらず、読み込みの費用もかからない。どの権限でも、許可を飛ばすフラグ（`--dangerously-skip-permissions`・`bypassPermissions`）は使わない。
+
+## 起動の流れ
+
+```mermaid
+flowchart TD
+    A[呼び出し] --> T{学習に使わない<br/>設定か}
+    T -- いいえ --> R1[起動しない]
+    T -- はい --> S{スロットが<br/>空くか}
+    S -- 上限まで空かない --> R2[起動しない]
+    S -- 取れた --> T2{もう一度<br/>学習の設定}
+    T2 -- 変わった --> R1
+    T2 -- 同じ --> F{CLI が<br/>下限以上か}
+    F -- 古い --> R1
+    F -- 以上 --> L[起動して回答を読む]
+    L --> V{回答がスキーマに<br/>合うか}
+```
+
+- **学習に使わない設定。** アカウントの設定を確かめた記録を、期限と認証の文脈（アカウント・保存先・認証情報の要約）つきで持つ。記録が無い・期限切れ・文脈が違うときは、その場で確かめ直す。学習に使う設定なら、その項目を切って読み直し、それでも切れなければ起動しない
+- **スロット。** AI の起動 1 つをテストと同じ数え方の重みとして取る（[テスト・CI・マージ](ci.md#同時に動かす数)）。待つ間に学習の設定が変わりうるので、取った後にもう一度確かめる
+- **CLI の下限。** 実際に起動する実行ファイルの `--version` を下限の表（`contracts/domains/cli-floors.json`）と比べる。バージョンを読めないときは 1 行の警告を出して起動を通す
+- **回答。** 回答の JSON をスキーマで確かめ直す。合わなければ成功として扱わない
+
+起動の失敗・期限切れ・前置きで断ったことは、例外でなく「失敗の回答」として理由の種類（`REFUSED`・`NO_SLOT` など）つきで返す。呼ぶ側はその種類で、止まるか待つかを決める。期限を超えたら、AI が動かした Tool の子孫も含めてプロセスの組ごと止める。
+
+## 判断の呼び出し
+
+`llm.py` は、選択肢から 1 つを選ばせるか、任意の JSON のスキーマに合わせて回答させる。回答がスキーマに合わなければ 1 回だけもう一度呼び、なお合わなければ人へ戻す。回答の文から近い選択肢を拾わない。拾うと、AI が回答していない判断を NDF が作ることになる。
+
+## worker
+
+11 系のプランの各作業は、`ndf worker run` が `contracts/worker/prompt.md` に作業の名前（`kinds.json`）・入力・手順・読む Skill を差し込み、`full` の権限で起動する。worker は作業の結果を決まった保存先の結果ファイルに書き、`ndf worker run` はその `status`（`ok`・`gate`・`stopped`）だけで成否を決める。worker の応答の文から成否を読まないのは、文の書き方で結果が変わらないようにするためである。
+
+## 起動の設定
+
+`full` の起動で MCP や Tool を足すときは、リポジトリの `.ndf/launch.json` に書き、利用者がそのマシンで承認する（`launch-config` の Skill）。承認の記録は利用者の状態の保存先にだけ置き、リポジトリのファイルを承認の根拠にしない。リポジトリを書き換えられる人が、承認を書き足せないようにするためである。設定を確かめた後に書き換えられても効かないよう、MCP の定義は確かめた中身のコピーを渡す。
+
+## サブエージェント
+
+`agents/` は、会話の中の Claude Code が起動するサブエージェントの定義である。11 系の 3 層（conductor → supervisor → worker）の `supervisor`・`supervisor-waits`・`worker` と、調査・デバッグ・レビューなどの専門の役割を持つ。
+
+## 異常系
+
+| 起きたこと | 扱い |
+| --- | --- |
+| 学習に使う設定・確かめられない | 起動せず、確かめるコマンド（`ndf training check`）を理由に示す |
+| スロットが上限の時間まで空かない | 起動せずに `NO_SLOT` |
+| CLI が下限より古い | 起動せず、バージョンと下限を示す |
+| 回答の形が違う | 成功として扱わない（`ndf run` ではその Issue が止まる） |
+| 承認していない起動の設定 | 起動せず、`launch-config` の Skill を案内する |
+| アカウントの利用上限（11 系の中継の起動） | 登録済みの替え先で 1 回だけもう一度起動する |
+
+## 決めたことと理由
+
+- **権限の引数は 1 か所に置く。** 呼ぶ所ごとに引数を組むと、許す範囲が少しずつずれる
+- **前置きは起動の口に入れ、呼ぶ側に任せない。** 新しく AI を呼ぶ所を足しても、確かめが漏れない
+- **当面は Claude Code だけを使う。** 呼ぶ場所は 1 つなので、後で足せる（[設計書](../design.md#採らなかった案)）
