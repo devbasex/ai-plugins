@@ -58,9 +58,9 @@ plugins/ndf/
 | `src/ndf/domains/backlog/actions_decide.py` | 変更 | 反映の対象の `changes`・記録のキー・マイルストーンの扱いを決める | `model` | モジュール | `target_changes`・`unattended_gate`・`unattended_move`・`milestone_action`・`reschedule_key`・`reparent_key`・`history_result`・`empty_plan_error`・`undecided`・`Wrote`・`Held`（新設）、`journal_key`・`plan_errors`・`diff`・`after_write`・`Diff`（変更） |
 | `src/ndf/domains/backlog/actions.py` | 変更 | 書き込み・マイルストーンの付与の確かめ・記録・止めた Issue の書き出し | `actions_decide`・`issues_gh`・`issues_redmine` | `Journal`・モジュール | `apply_actions`・`reschedule`・`_one`・`create`（変更）、`recheck_recorded`・`confirm_milestones`・`write_conflicts`・`write_undecided`・`held_items`・`planned_keys`・`Journal.put_verified`・`Journal.put_check`・`Journal.put_decided`（新設） |
 | `src/ndf/domains/backlog/plan_decide.py` | 変更 | 決めた移動の候補と、算出し直した候補を照合する。`needs_decision` の付いた移動を保留にする | `rank_decide` | モジュール | `changed_candidates`（新設）、`check`・`_holds`（変更） |
-| `src/ndf/domains/backlog/reparent.py` | 変更 | 付け直しの前に、決めたときの親と照らす。済んだ付け直しを記録に残す | `actions`・`actions_decide` | モジュール | `entries_of`・`apply`（変更） |
-| `src/ndf/domains/backlog/issues_gh.py` | 変更 | Issue のまとめ読みとマイルストーンの履歴を読む。途中で止まった起票を探す | `adapters/github` | モジュール | `set_milestone`・`create_issue`（変更）、`issues_by_numbers`・`milestone_events`・`find_created`・`parent_ref`（新設） |
-| `src/ndf/domains/backlog/issues_redmine.py` | 変更 | チケットのまとめ読みと対象バージョンの履歴を読む | `adapters/redmine` | モジュール | `issues_by_numbers`・`version_events`・`parent_ref`（新設） |
+| `src/ndf/domains/backlog/reparent.py` | 変更 | 付け直しの前に、決めたときの親と照らす。付け直しの開始と成功を記録に残す。記録から結果の行を組み立てる | `actions`・`actions_decide` | モジュール | `entries_of`・`apply`（変更）、`reparent_items`（新設） |
+| `src/ndf/domains/backlog/issues_gh.py` | 変更 | Issue のまとめ読みとマイルストーンの履歴を読む。途中で止まった起票を探す | `adapters/github` | モジュール | `set_milestone`・`create_issue`・`set_parent`（変更）、`issues_by_numbers`・`milestone_events`・`find_created`・`parent_ref`（新設） |
+| `src/ndf/domains/backlog/issues_redmine.py` | 変更 | チケットのまとめ読みと対象バージョンの履歴を読む | `adapters/redmine` | モジュール | `issues_by_numbers`・`version_events`・`parent_ref`（新設）、`set_parent`（変更） |
 | `src/ndf/domains/backlog/cli.py` | 変更 | `--unattended` を受け、結果を組む | `actions`・`plan_decide`・`rank_decide` | モジュール | `cmd_apply`・`cmd_rank`・`_save_rank`・`_checked_rank`（変更）、`_unattended_outcome`・`_keyless_outcome`・`recorded_moves`（新設） |
 | `contracts/causes/needs_key.json` | 新設 | 停止理由 `needs_key`（課題管理の API キーが無い。終了コードは `precondition`、ルートは `conductor`、再試行なし） | 無し | 無し | 無し |
 | `contracts/domains/ndf-files.json`・`docs/contracts/files.md` | 変更 | 決定に使う順位の記録 `backlog-rank-decided`（`<repo>/rank-decided.json`。ほかの項目は `backlog-rank` と同じ）の行を足す | 無し | 無し | 無し |
@@ -383,7 +383,9 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | `create_issue` | `src/ndf/domains/backlog/issues_gh.py` | 変更 | 今の引数に `before_send: Optional[Callable[[], None]] = None` を足す | `before_send` があれば `GitHub.sending_once(before_send)` で送る。`create` は、`creating` の行を書く処理を渡す |
 | `find_created` | 同上 | 新設 | `(gh: GitHub, marker: str, since: str) -> Optional[int]` | `GitHub.pages` で Issue の一覧を `state=all`・`since` を付けて読み、本文に識別子の行を持つ Issue の最も小さい番号を返す。起票者では絞らず、`viewer()` も呼ばない。Pull Request は除く |
 | `entries_of` | `src/ndf/domains/backlog/reparent.py` | 変更 | `(plan: dict[str, Any]) -> list[dict[str, Any]]` | 付け直しの項目を、`before`・`read_at` を含めて返す |
-| `apply` | 同上 | 変更 | 今の引数に `journal: Optional[Journal] = None` を足す | 項目に `before` があれば（`decided` を持つ計画）、`parent_ref` で読んだ今の親を設計書「付け直しの照合」の表のとおり照らし、合わない Issue は書かずに失敗として返す。結果は `reparent_key` で記録する。書き込みが成功したら `applied`、書く前から新しい親なら `unchanged` とし、すでにある `applied` は変えない。取り消し用の記録（`before-<id>.json`）は書かないので、そのパスを表す戻り値のトップレベルの `before` は None にする。これとは別に、戻り値の `items` に付け直しごとの行を返す。`applied` の行は番号・計画に書いた元の親（`before`）・`parent` を持ち、`unchanged` の行は番号・`parent`・注記だけを持って `before` のキーを持たない。`before` の無い項目（`decided` を持たない計画）は、取り消し用の記録を含めて今と同じに扱う |
+| `apply` | 同上 | 変更 | 今の引数に `journal: Optional[Journal] = None` を足す | 項目に `before` があれば（`decided` を持つ計画）、`parent_ref` で読んだ今の親を設計書「付け直しの照合」の表のとおり照らし、合わない Issue は書かずに失敗として返す。結果は `reparent_key` で記録する。送る直前に `writing` を書き、書き込みが成功したら `applied` に書き替える。書く前から新しい親なら `unchanged` とし（`writing` の行も替える）、すでにある `applied` は変えない。今の親が新しい親と違い、`writing` の行があれば、`before` と同じでも書かずに失敗として返す。GitHub の 4xx（`status` が 400 以上 500 未満）と `unsent`、Redmine の `WriteError.kind` が `rejected` の失敗では行を消し、ほかの失敗では残す。取り消し用の記録（`before-<id>.json`）は書かないので、そのパスを表す戻り値のトップレベルの `before` は None にする。結果の行は返さず、`reparent_items` が記録から組み立てる。`before` の無い項目（`decided` を持たない計画）は、取り消し用の記録を含めて今と同じに扱う |
+| `reparent_items` | 同上 | 新設 | `(plan: Mapping[str, Any], journal: Journal, repo: str) -> list[dict[str, Any]]` | 決定の計画の `reparent` の項目ごとに `reparent_key` で記録の行を引き、結果の `items` に載せる行を返す。`applied` の行は番号・計画に書いた元の親（`before`。無ければ null）・`parent` を持つ。`unchanged` の行は番号・`parent`・注記だけを持ち、`before` のキーを持たない。記録に行が無い項目と `writing` の項目は返さない。`cmd_apply`（決定の計画）・`_unattended_outcome`・`_keyless_outcome` が同じ関数を使う。管理先は読まない |
+| `set_parent` | `src/ndf/domains/backlog/issues_gh.py`・`src/ndf/domains/backlog/issues_redmine.py` | 変更 | 今の引数に `before_send: Optional[Callable[[], None]] = None` を足す | `before_send` があるとき、GitHub では Issue の ID を今の接続で読み、付け直しの要求だけを `GitHub.sending_once(before_send)` で 1 回送る。Redmine では `write.set_attrs` を呼ぶ直前に `before_send` を呼ぶ。`reparent.apply` は、`writing` の行を書く処理を渡す。無ければ今と同じ |
 | `ParentRef` | `src/ndf/domains/backlog/actions_decide.py` | 新設 | `NamedTuple`（`repo: str`・`number: int`） | 親の Issue をリポジトリ付きで表す。Redmine の親は 1 つの管理先の中で番号が重ならないので、`repo` に記録の名前空間（`redmine/<プロジェクト>`）を入れる |
 | `parent_ref` | `src/ndf/domains/backlog/issues_gh.py`・`issues_redmine.py` | 新設 | `(gh, n: int) -> Optional[ParentRef]` | 今の `parent_of` と同じ 1 回の読み取りで、親の番号とリポジトリを返す。GitHub では応答の `repository_url` からリポジトリを読む。`decided` を持たない計画が使う `parent_of` は変えない |
 | `confirm_milestones` | `src/ndf/domains/backlog/actions.py` | 新設 | `(gh, journal: Journal, assigned: Sequence[Assigned], issues: ModuleType) -> Confirmed` | 付与した Issue の履歴をまとめて読み、記録の状態を `applied`・`milestone_conflict`・`awaiting_history` のどれかにする。`assigned` は、今回付与した行と、記録に `awaiting_history` で残った行（`read_at` と `wrote` を記録から復元したもの）を合わせたもの |
@@ -406,9 +408,9 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | `_holds`・`check` | `src/ndf/domains/backlog/plan_decide.py` | 変更 | 変えない | `_holds` は、扱い「承認」の移動に加えて、`needs_decision` が真の移動も保留の起点にする。依存先の関係でつながる移動へ広げる処理は今のまま使う。`check` は、`needs_decision` が真偽値でない `reschedule` の項目を誤りにする。`cmd_apply` は、`check` が返した `holds` を `reschedule`・`planned_keys`・`held_items` に渡す |
 | `_checked_rank` | `src/ndf/domains/backlog/cli.py` | 変更 | 変えない | `backlog-rank` と `backlog-rank-decided` のうち、`digest` が計画の `rank` と同じものを使う。どちらとも違えば今と同じく `invalid` |
 | `recorded_moves` | 同上 | 新設 | `(journal: Journal, plans: Sequence[Mapping[str, Any]], repo: str) -> tuple[dict[int, Optional[str]], set[int]]` | 元の計画と決定の計画の操作の記録から、確定した所属と、閉じた Issue を返す。所属は、反映済みの `reschedule` の移動・反映済みの `actions[].changes.milestone`・書き戻していない `milestone_conflict` の今の値から取る。解除と「今の値が無い」は、番号をキーに残して値を None にする（`retable` はキーが無い Issue だけを元の所属にする）。重ねる順は設計書「決定に使う順位の記録」のとおり。`cmd_apply` は、書き込みと履歴の確かめがすべて終わった後の記録で呼び、結果を `rank_decide.retable` に渡す |
-| `cmd_apply` | 同上 | 変更 | 変えない | `decided` を持つ計画では、`--run-id` があれば 1 件も書かずに `invalid` で止め、実行 ID はいつも新しく作る。`reparent.apply` の `items` を結果の `items` に載せ、失敗のときの要約に `ndf issues revert` の案内を、打ち直しのコマンドに `--run-id` を出さない。`--unattended` なら `_unattended_outcome`、Redmine でキーが無ければ `_keyless_outcome` へ進める。`--unattended` が無く、計画が `decided` を持ち、全件が反映されたら `Journal.put_decided` を呼ぶ。保留した移動（`holds`）が残れば呼ばず、結果の次の手順に「回答を受けて `needs_decision` を外し、同じ計画で打ち直す」と載せる（今の「`rank` を `--approved` で打ち直す」の案内は、`decided` を持つ計画では出さない）。Redmine でキーが無くても、計画の項目が 0 件（`decided` がすべて `declined`）なら管理先を読まずに同じ記録をする |
-| `_unattended_outcome` | 同上 | 新設 | `(repo: str, run_id: str, got: dict[str, Any], plan_path: Path) -> dict[str, Any]` | 無人の実行の結果（設計書の結果の表）を組む |
-| `_keyless_outcome` | 同上 | 新設 | `(repo: str, journal: Journal, plan: Mapping[str, Any], plan_path: Path) -> dict[str, Any]` | Redmine のキーが無い実行の結果を、記録だけから組む。`planned_keys` の操作キーごとに、その行の最新の照合の結果を使う。決定の計画の操作キーも、決定の反映が記録に済んでいれば同じく照らす |
+| `cmd_apply` | 同上 | 変更 | 変えない | `decided` を持つ計画では、`--run-id` があれば 1 件も書かずに `invalid` で止め、実行 ID はいつも新しく作る。`reparent_items` の行を結果の `items` に載せ、失敗のときの要約に `ndf issues revert` の案内を、打ち直しのコマンドに `--run-id` を出さない。`--unattended` なら `_unattended_outcome`、Redmine でキーが無ければ `_keyless_outcome` へ進める。`--unattended` が無く、計画が `decided` を持ち、全件が反映されたら `Journal.put_decided` を呼ぶ。保留した移動（`holds`）が残れば呼ばず、結果の次の手順に「回答を受けて `needs_decision` を外し、同じ計画で打ち直す」と載せる（今の「`rank` を `--approved` で打ち直す」の案内は、`decided` を持つ計画では出さない）。Redmine でキーが無くても、計画の項目が 0 件（`decided` がすべて `declined`）なら管理先を読まずに同じ記録をする |
+| `_unattended_outcome` | 同上 | 新設 | `(repo: str, run_id: str, got: dict[str, Any], journal: Journal, plan_path: Path) -> dict[str, Any]` | 無人の実行の結果（設計書の結果の表）を組む。`ok` のときは、決定の計画（`DECIDED_FILE`）と記録を `reparent_items` に渡し、付け直しの行を結果の `items` に載せる |
+| `_keyless_outcome` | 同上 | 新設 | `(repo: str, journal: Journal, plan: Mapping[str, Any], plan_path: Path) -> dict[str, Any]` | Redmine のキーが無い実行の結果を、記録だけから組む。`planned_keys` の操作キーごとに、その行の最新の照合の結果を使う。決定の計画の操作キーも、決定の反映が記録に済んでいれば同じく照らす。`ok` のときは、`_unattended_outcome` と同じく `reparent_items` の行を結果の `items` に載せる |
 
 シグネチャを詳細設計で決めた関数の理由:
 
@@ -445,6 +447,7 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | `confirm_milestones` | NDF 自身の付与を履歴で特定できない | 同じ書き手・同じ値の変更が 2 つ以上ある・書き手を読めない・付与が履歴に無い | `history_result` が `unknown` | 同上 | 同上。特定できなかった項目と理由を載せる | 同上（今の値を残す） |
 | `reschedule` | 反映した移動を、その後に人が変えた | 回答を待つ間の人の変更 | 記録に反映済みで、今の所属が移す先と違う | 書かずにその Issue を `failed` | `stopped`（`incomplete`）。理由「反映の後に所属が変わった」 | conductor が設計書「移動の競合の直し方」で決め直す |
 | `reparent.apply` | 決めたときの親と違う | 決めた後か反映した後の人の変更 | 今の親（リポジトリを含む）と `before`・記録の比較 | 書かずにその Issue を `failed` | `stopped`（`incomplete`）。理由に `before` と今の親 | conductor が設計書の競合の表の、付け直しの行で決め直す |
+| `reparent.apply` | 前の付け直しの成否が分からない | 書いた後、成功を記録する前に止まった・5xx・応答が無い | `writing` の行があり、今の親が新しい親と違う | 今の親が `before` と同じでも、書かずにその Issue を `failed` | `stopped`（`incomplete`）。理由「前の付け直しの成否が分からない」と `before`・今の親 | 同上。付け直すなら `read_at` を書き直す |
 | `create` | 前の起票の成否が分からない | 応答を受け取る前に止まった・5xx・一覧の読み取りの失敗 | `creating` の行があり、`find_created` が None か `GitHubError` | 起票せずに `failed` | `stopped`（`incomplete`）。理由「起票の成否が分からない」と識別子 | `creating` の行を残す。打ち直すと探し直す。作られていないと conductor が確かめたら、`resend` に識別子を書いて打ち直す |
 | `undecided` | 決定の無い項目が残る | conductor がまだ決めていない・理由が空・`proposal` が今の案と違う・`applied` なのに計画の項目が無い・ファイルの要約値が記録と違う | `_unattended_outcome`・`_keyless_outcome` の最後 | 止める | `stopped`（`incomplete`）。件数・番号・`backlog-undecided.json` のパス | 自動の範囲の反映は済んでいる。conductor が決めて打ち直す |
 | `diff` | `milestone_from` を使えない | 記録に競合の行が無い・今の値が `milestone_from` と違う | `_one` が記録を引いて `expected` を渡すとき | その Issue を `failed` | `stopped`（`incomplete`）。理由「競合の無い移動は `reschedule` で書く」か「決めた後に値が変わった」 | conductor が決め直す |
@@ -476,7 +479,7 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | `_keyless_outcome` | どれかの操作キーの最新の照合の結果が `changed_since_apply`（下の行より先に当てる） | `stopped`（`incomplete`）。キーの無い打ち直しでも、既知の食い違いを引き継ぐ |
 | `_keyless_outcome` | 上に当たらず、行の無い操作キーか `awaiting_history` の行がある（決定の無い項目が同時に残る場合を含む） | `stopped`（`needs_key`）。書き込みか履歴の読み取りにキーが要る |
 | `_keyless_outcome` | 上の 2 つに当たらず、`undecided` が残る | `stopped`（`incomplete`） |
-| `_keyless_outcome` | 上のどれにも当たらない（すべての操作キーの最新の照合の結果が `applied`・`unchanged`・`milestone_conflict` のどれかで、`undecided` が 0 件） | `ok`（`at_key_run`） |
+| `_keyless_outcome` | 上のどれにも当たらない（すべての操作キーの最新の照合の結果が `applied`・`unchanged`・`milestone_conflict` のどれかで、`undecided` が 0 件） | `ok`（`at_key_run`）。`reparent_items` の行も `items` に載せる |
 | `apply_actions`（`unattended`） | `create`・`reparent` | 書かずに conductor が決める項目へ載せる |
 | `milestone_action` | 今が計画と同じ（どちらも無い場合を含む） | `unchanged`（下の行より先に当てる） |
 | `milestone_action` | 今が無い | `assign` |
@@ -484,7 +487,7 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | `milestone_action` | 今が別の値で、上に当たらない | `moved` |
 | `_unattended_outcome` | 失敗・計画の後の書き換わり・反映の後の書き換わりのどれかがある | `stopped`（`incomplete`）。書き換わりは `gaps` に種類 `plan_conflict` で、書き込みの失敗は `write_failed` で載せる。`undecided` も残れば `needs_decision` の行も載せ、`write_undecided` で書く |
 | `_unattended_outcome` | 上に当たらず、`undecided` が残る | `stopped`（`incomplete`）。`write_undecided` で残りを書き、`gaps` に種類 `needs_decision`・名前（番号か題）・理由の行を項目ごとに載せる |
-| `_unattended_outcome` | 上のどれにも当たらない | `ok`。反映した番号と、conductor の決定（番号・決定・理由）を `items` と要約に載せる |
+| `_unattended_outcome` | 上のどれにも当たらない | `ok`。反映した番号と、conductor の決定（番号・決定・理由）を `items` と要約に載せる。付け直しは、`reparent_items` の行（元の親と新しい親、または注記）も `items` に載せる |
 
 ### 内部のデータと定数
 
@@ -494,7 +497,7 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | `MilestoneChange` | 型（`to: Optional[str]`）。`to` の None は解除 | 同上 | 無し |
 | `UNATTENDED_DROPS` | 定数 | 同上 | `("title", "body")` |
 | `MilestoneEvent` | 型（`actor`・`at`・`kind`・`title`・`order`）。`order` は履歴の中の順序（GitHub はタイムラインの並び、Redmine は journal の ID） | 同上 | 無し |
-| 記録の行の状態 | 定数 | `actions.py` | 今の `applied`・`unchanged`・`partial` に、`awaiting_history`（付与を書き、履歴の照合待ち。`read_at`・`wrote` を持つ）・`milestone_conflict`（履歴で競合を確かめた。理由と、特定できた値・今の値・特定できなかった項目と、読んだ履歴の最後の変更の `order` を持つ）・`changed_since_apply` を足す。起票の行には `creating`（起票の前。識別子 `marker` と時刻 `at` を持つ）を足す。記録の最上位に `decided`（決定のファイルの要約値と時刻）を足す |
+| 記録の行の状態 | 定数 | `actions.py` | 今の `applied`・`unchanged`・`partial` に、`awaiting_history`（付与を書き、履歴の照合待ち。`read_at`・`wrote` を持つ）・`milestone_conflict`（履歴で競合を確かめた。理由と、特定できた値・今の値・特定できなかった項目と、読んだ履歴の最後の変更の `order` を持つ）・`changed_since_apply` を足す。起票の行には `creating`（起票の前。識別子 `marker` と時刻 `at` を持つ）を足す。付け直しの行には `writing`（送る直前に書く。成否は未確定で、反映済みに数えない）を足す。記録の最上位に `decided`（決定のファイルの要約値と時刻）を足す |
 | `Wrote` | 型（`actor`・`title`・`upper`）。`title` は付けた値で、解除を書いたときは None。`history_result` は、None なら NDF 自身の解除の事象を、ほかは付与の事象を探す。`actor` は NDF が書いたアカウント（GitHub は `hub.viewer()` のログイン、Redmine は `/users/current.json` の ID）、`upper` は書いた応答の更新時刻（GitHub は応答の `updated_at`。Redmine の更新は応答に本文が無いので空にする。Redmine では、`history_result` が、履歴の事象（`MilestoneEvent`）のうち書き手が `actor` で値が `title` の付与を 1 つに特定し、ほかの者の変更がその前か後かを、事象の `order`（journal の ID）の大小で決める） | 同上 | 無し |
 | `create[].resend` | 計画の項目（文字列） | `backlog-decided.json` | 無し（送り直さない）。`create_key` には含めない |
 | `Conflict` | 型（`number`・`reason`・`section`・`plan`・`journal_key`・`fields`）。`plan` は、止めた項目を持つ計画を表し、元の計画なら `original`、conductor の決定の計画なら `decided` | `actions.py` | 無し |
@@ -516,8 +519,8 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 
 | 関数 | 出すもの | レベルまたは書き先 | 出さないもの |
 | --- | --- | --- | --- |
-| `_unattended_outcome` | 反映・conductor が決める項目の件数と番号、決定と理由、`answer` の `via`・`answer_id`・`at` | 結果 JSON の `items`・`summary` | 既存の Issue の題と本文（変更の前も後も）、回答者の名前（`answer.by`） |
-| `_keyless_outcome` | 確かめていないことと、最後に確かめた時刻 | 結果 JSON の `summary`・`metrics.verified` | Redmine の API キー |
+| `_unattended_outcome` | 反映・conductor が決める項目の件数と番号、決定と理由、`answer` の `via`・`answer_id`・`at`、付け直しの番号と元の親と新しい親（または注記） | 結果 JSON の `items`・`summary` | 既存の Issue の題と本文（変更の前も後も）、回答者の名前（`answer.by`） |
+| `_keyless_outcome` | 確かめていないことと、最後に確かめた時刻。付け直しの行は `_unattended_outcome` と同じ | 結果 JSON の `items`・`summary`・`metrics.verified` | Redmine の API キー |
 | `Journal.put_verified` | 確かめた番号と時刻 | `journal.json` の `verified` | 無し |
 
 ### 既存の部品の再利用
@@ -550,8 +553,9 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | `history_result`・`confirm_milestones` | ほかの変更が無ければ `applied` | 付与と同じ時刻のほかの書き手の変更は `moved_by_other`。付与の直後に人が同じ値を付け直したら `moved_by_other` | 人の値を置き換えたら `milestone_conflict`、自分の付与が履歴に 0 個か 2 個なら `unknown`、履歴が読めなければ記録の状態は `awaiting_history` のまま |
 | `reschedule` | `unattended` が真なら「自動」の前倒しだけを書く | `unattended` を省いた呼び出しは今と同じ | 承認待ちの移動を無人の実行で書くと落ちる |
 | `reschedule`（決定の計画の打ち直し） | `needs_decision` を外して打ち直すと、残った移動だけを書く | 記録に反映済みで今の所属が移す先と同じなら書かない。`read_at` が新しければ別の操作として書く | 反映の後に人が別の所属か元の所属へ動かしていれば、書かずに失敗 |
-| `reparent.apply` | 今の親が `before` と同じなら付け直して記録する | 今の親が新しい親なら書かずに記録する。`before` が null の Issue。`before` の無い計画は今と同じ | 今の親が `before` と違えば書かない。反映済みの後に親が変わっていれば、元の親へ戻されていても書かない。別のリポジトリの同じ番号の親は、`before` とも `parent` とも同じと見なさない |
-| `reparent.apply`（取り消し用の記録） | `decided` を持つ計画では `before-<id>.json` を書かず、戻り値のトップレベルの `before` は None、`applied` の項目の `before` は計画に書いた元の親になる（元の親が無ければ null） | `unchanged` の項目は `before` のキーを持たない。書いた直後に記録できずに止まった後の打ち直しは `unchanged` になり、`applied` の打ち直しは `applied` のまま。`decided` を持たない計画では、今のテストがそのまま通る | 結果の実行 ID で `revert` を打つと、1 件も書かずに止まる。決定の計画に `--run-id`（通常の計画で使用済みの ID を含む）を渡すと `invalid` で、何も書かない |
+| `reparent.apply` | 今の親が `before` と同じなら付け直して記録する | 今の親が新しい親なら書かずに記録する。`before` が null の Issue。`before` の無い計画は今と同じ | 今の親が `before` と違えば書かない。反映済みの後に親が変わっていれば、元の親へ戻されていても書かない。`writing` の行があり、利用者が元の親へ戻していれば、書かずに失敗にする。5xx では `writing` が残り、4xx・`unsent`・Redmine の `rejected` では消える。別のリポジトリの同じ番号の親は、`before` とも `parent` とも同じと見なさない |
+| `reparent.apply`（取り消し用の記録） | `decided` を持つ計画では `before-<id>.json` を書かず、戻り値のトップレベルの `before` は None になる | 書いた直後に `applied` と記録できずに止まり、親が変わっていなければ、打ち直しは `unchanged` になり、`applied` の打ち直しは `applied` のまま。`decided` を持たない計画では、今のテストがそのまま通る | 結果の実行 ID で `revert` を打つと、1 件も書かずに止まる。決定の計画に `--run-id`（通常の計画で使用済みの ID を含む）を渡すと `invalid` で、何も書かない |
+| `reparent_items` | `applied` の項目の `before` は、計画に書いた元の親になる（元の親が無ければ null） | `unchanged` の項目は `before` のキーを持たず、注記を持つ。`writing` の項目は載らない | 決定の計画の `apply` → 元の計画の `apply --unattended` の順に打って `ok` で終わると、後の結果の `items` に `applied` と `unchanged` の行が両方載る。Redmine のキーが無い打ち直しでも同じ。`tests/domains/backlog/test_issues_cli.py` で `cmd_apply` を直接呼び、子のプロセスは起動しない |
 | `parent_ref` | 親の番号とリポジトリを 1 回の読み取りで返す | 親が無ければ None | 404 以外の失敗は投げる |
 | `create`・`find_created` | `creating` の行があり識別子を持つ Issue があれば、起票せずに番号を記録する | `resend` が行の識別子と同じなら、新しい識別子で 1 回起票する。通常の起票では `pages` も `viewer` も呼ばない。復旧では `pages` だけを呼ぶ。4xx と `unsent` では行が消える | 見つからない・一覧を読めない・`resend` の識別子が違う、のどれでも起票せずに失敗し、行が残る。5xx で送り直さない |
 | `plan_errors`（決定の計画） | `answer` の 4 つと `read_at`・`before` がそろえば誤りなし | `answer` の無い行は誤りにしない | `answer` の欠け・知らない `via`・`read_at` の無い移動は誤り |

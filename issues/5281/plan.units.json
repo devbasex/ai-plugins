@@ -113,7 +113,7 @@
         "plugins/ndf/tests/domains/backlog/test_apply_actions.py",
         "plugins/ndf/tests/domains/backlog/test_issues_cli.py"
       ],
-      "lines": 560,
+      "lines": 610,
       "criteria": [
         "5281:7",
         "5281:11",
