@@ -652,7 +652,7 @@ def _outside_fixable(run: Run, plan: Plan, before: Mapping[str, Optional[str]]) 
     except OSError as exc:
         raise Precondition(
             f"直してよいファイルの外の変更が {len(outside)} 件、作業場所に残っている。そのパスか確認の記録を保存できなかった: {exc}。"
-            "原因を除き、作業場所に残った変更を `git status` で確かめて片付けてから打ち直す"
+            "原因を除き、作業場所に残った変更を `git status` で確かめて片付けてから実行し直す"
         ) from None
     return [{"kind": OUTSIDE, "name": name, "reason": _outside_detail(run.check, name, len(outside))}]
 

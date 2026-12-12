@@ -257,7 +257,7 @@ def test_a_retry_stopped_by_outside_changes_points_at_the_detail_file(tmp_path: 
 
 
 def test_a_failed_save_tells_that_the_changes_remain(tmp_path: Path, state: Path) -> None:
-    """詳細を保存できずに止まった回は、変更が残っていることと片付けてから打ち直すことを伝える。片付けずに打ち直すと止まる。"""
+    """詳細を保存できずに止まった回は、変更が残っていることと片付けてから実行し直すことを伝える。片付けずに実行し直すと止まる。"""
     w = _world(tmp_path)
     (state / "reading-held").write_text("", encoding="utf-8")  # 保存先のディレクトリを作れない
     got = w.run(FakeWorker(edit=_touch_outside))
