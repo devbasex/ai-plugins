@@ -295,7 +295,7 @@ def test_a_linked_stamp_directory_is_neither_read_nor_written_nor_pruned(work, t
 
 
 def test_a_pass_under_another_environment_policy_is_not_reused(work, capsys, last_result):
-    """渡してよい環境変数の設定が変われば、前の合格を使わず打ち直す。"""
+    """渡してよい環境変数の設定が変われば、前の合格を使わず実行し直す。"""
     configure(work, [suite("a")])
     run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
     script = Script(Clock(), {})

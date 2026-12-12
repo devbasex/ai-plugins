@@ -3,6 +3,7 @@
   "seconds": 3,
   "interval": 0.1,
   "read_by": [
+    "ndf.core.route.lint_group",
     "ndf.domains.relay.account_login",
     "ndf.process_group"
   ]

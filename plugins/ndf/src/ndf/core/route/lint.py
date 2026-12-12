@@ -767,15 +767,34 @@ class Hands:
 
 @dataclass(frozen=True)
 class Claim:
-    """`_claim` の結果。作業場所を登録できなければ `run_dir` は None で、`blocked` に理由がある。"""
+    """`_claim_run` の結果。作業場所を登録できなければ `run_dir` は None で、`blocked` に理由がある。"""
 
     run_dir: Optional[Path]
     owner: Mapping[str, Any]
     blocked: Optional[str] = None
 
 
+def _lock_and_register(
+    log_dir: Path, cwd: Path, owner: Mapping[str, Any], left: Callable[[], float], *, prune: bool, probe: GroupProbe
+) -> tuple[Optional[Path], list[Leftover], Optional[str]]:
+    """排他の中で同じ作業場所の回を確かめ、回の実行ディレクトリを登録する。登録した先・止めてよい組・起動してはいけない理由を返す。"""
+    run_dir: Optional[Path] = None
+    leftover: list[Leftover] = []
+    try:
+        with lock_dir(log_dir, left()):
+            blocked, leftover = find_leftover(log_dir, cwd=cwd, probe=probe)
+            if blocked is None:
+                run_dir = next_run_dir(log_dir, owner)
+                (run_dir / ACTIVE_FILE).touch()
+            if run_dir is not None and prune:
+                prune_runs(log_dir, [run_dir], limit=keep_runs())
+    except Timeout:
+        blocked = f"期限までに {log_dir / LOCK_FILE} のロックを取れなかったので、静的解析を起動しなかった"
+    return run_dir, leftover, blocked
+
+
 @contextmanager
-def _claim(
+def _claim_run(
     log_dir: Path,
     cwd: Path,
     left: Callable[[], float],
@@ -790,18 +809,7 @@ def _claim(
     1 つの起動だけになり、停止の待ちは別の作業場所を塞がない。ロックの取得と停止には残り時間 `left()` を渡す。
     """
     owner = parent_owner(cwd)
-    run_dir: Optional[Path] = None
-    leftover: list[Leftover] = []
-    try:
-        with lock_dir(log_dir, left()):
-            blocked, leftover = find_leftover(log_dir, cwd=cwd, probe=probe)
-            if blocked is None:
-                run_dir = next_run_dir(log_dir, owner)
-                (run_dir / ACTIVE_FILE).touch()
-                if prune:
-                    prune_runs(log_dir, [run_dir], limit=keep_runs())
-    except Timeout:
-        blocked = f"期限までに {log_dir / LOCK_FILE} のロックを取れなかったので、静的解析を起動しなかった"
+    run_dir, leftover, blocked = _lock_and_register(log_dir, cwd, owner, left, prune=prune, probe=probe)
     if run_dir is None:
         yield Claim(None, owner, blocked)
         return
@@ -824,13 +832,13 @@ def stop_leftover(
 ) -> Optional[str]:
     """suite を打たずに、同じ作業場所の前の回が残した組だけを止める。起動してはいけなければ理由を返す（ほかは None）。
 
-    残りが無ければ（ほとんどの回）、何も登録せず排他も取らない。残りがあれば `run_tracked` と同じ登録（`_claim`）をしてから止めるので、
+    残りが無ければ（ほとんどの回）、何も登録せず排他も取らない。残りがあれば `run_tracked` と同じ登録（`_claim_run`）をしてから止めるので、
     並んだ起動が同じ組を二重に止めない。登録に使った空の回のディレクトリは消す。
     """
     blocked, found = find_leftover(log_dir, cwd=cwd, probe=probe)
     if blocked is not None or not found:
         return blocked
-    with _claim(log_dir, cwd, left, stop=stop, probe=probe) as claim:
+    with _claim_run(log_dir, cwd, left, stop=stop, probe=probe) as claim:
         if claim.run_dir is not None:
             shutil.rmtree(claim.run_dir, ignore_errors=True)
         return claim.blocked
@@ -846,7 +854,7 @@ def run_tracked(
 ) -> Tracked:
     """同じ作業場所の前の回から残った suite を止め、実行ディレクトリを割り当て、追跡つきの runner で suite を打つ。
 
-    `_lint`（`ndf route lint`）と、cross-review のラウンドの静的解析（`round_lint`）が同じ手順を通る。登録（`_claim`）は suite がすべて
+    `_lint`（`ndf route lint`）と、cross-review のラウンドの静的解析（`round_lint`）が同じ手順を通る。登録（`_claim_run`）は suite がすべて
     終わるまで残す。期限までに止めたと確かめられない前の回の suite か、同じ作業場所で動いている回があるか、期限までに排他を
     取れなければ、起動せずに `blocked` を返す。
     """
@@ -854,7 +862,7 @@ def run_tracked(
     def left() -> float:
         return deadline - hands.clock()
 
-    with _claim(log_dir, cwd, left, prune=True) as claim:
+    with _claim_run(log_dir, cwd, left, prune=True) as claim:
         run_dir = claim.run_dir
         if run_dir is None:
             return Tracked(None, [], claim.blocked)

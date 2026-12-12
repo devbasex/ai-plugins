@@ -188,7 +188,7 @@ def owned_run_dirs(log_dir: Path) -> list[Path]:
     return [p for _, p in run_dirs(log_dir) if owned_run_dir(p)]
 
 
-def _tracked(path: Path) -> Optional[tuple[int, Mapping[str, Any]]]:
+def _group_record(path: Path) -> Optional[tuple[int, Mapping[str, Any]]]:
     """追跡の記録 `path` の組の番号と中身。リンク・読めない・形が違うなら None。"""
     found = load_mapping(path) if path.is_file() and not path.is_symlink() else None
     pgid = found.get("pgid") if found is not None else None
@@ -205,7 +205,7 @@ def run_protected(path: Path, probe: GroupProbe = GroupProbe()) -> bool:
     """
     record = running_file(path)
     if os.path.lexists(record):
-        found = _tracked(record)
+        found = _group_record(record)
         if found is None or leftover_action(found[0], found[1].get("group_owner"), probe) != "drop":
             return True
     owner = load_mapping(path / RUN_MARK)
@@ -299,25 +299,25 @@ def _members_remain(pgid: int) -> bool:
 def _unstopped(one: Leftover, why: str) -> str:
     return (
         f"前の回の静的解析の suite（プロセスの組 {one.pgid}）を止められなかった（{why}）ので、起動しない。"
-        f"追跡の記録 {one.record} は残した。時間をおいて打ち直す"
+        f"追跡の記録 {one.record} は残した。時間をおいてもう一度実行する"
     )
 
 
 def _not_ours(path: Path) -> str:
     return (
         f"{path} は NDF の静的解析の追跡の記録と確かめられない（読めないか形が違うかリンク）ので、消さず上書きしない。"
-        "中身を確かめて消すか移してから打ち直す"
+        "中身を確かめて消すか移してからもう一度実行する"
     )
 
 
 def _unsure_group(path: Path, pgid: int, why: str) -> str:
     return (
         f"前の回の静的解析の suite（プロセスの組 {pgid}）が動いているかもしれないが、前の回が起動したものか確かめられない"
-        f"（{why}）。止まっていることを確かめてから {path} を消して打ち直す"
+        f"（{why}）。止まっていることを確かめてから {path} を消してもう一度実行する"
     )
 
 
-def _busy(path: Path, owner: Mapping[str, Any]) -> str:
+def _busy_reason(path: Path, owner: Mapping[str, Any]) -> str:
     return f"同じ作業場所で静的解析が動いている（{path}。親のプロセス {owner.get('pid')}）ので、止めず起動しない。終わるのを待ってもう一度実行する"
 
 
@@ -325,7 +325,7 @@ def _old_leftover(path: Path, probe: GroupProbe) -> Optional[str]:
     """旧版の追跡の記録。オーナーが無いので組を止めない。組がもう無いと確かめたときだけ消し、ほかは残して理由を返す。"""
     if not os.path.lexists(path):
         return None
-    found = _tracked(path)
+    found = _group_record(path)
     if found is None:
         return _not_ours(path)
     if leftover_action(found[0], found[1].get("group_owner"), probe) != "drop":
@@ -339,7 +339,7 @@ def _leftover_in(run_dir: Path, cwd: Path, probe: GroupProbe) -> Union[str, Left
     path = running_file(run_dir)
     if not os.path.lexists(path):
         return None
-    tracked = _tracked(path)
+    tracked = _group_record(path)
     if tracked is None:
         return _not_ours(path) if os.path.lexists(path) else None  # 動いている回が suite の終わりに消した直後なら、残りは無い
     pgid, found = tracked
@@ -350,7 +350,7 @@ def _leftover_in(run_dir: Path, cwd: Path, probe: GroupProbe) -> Union[str, Left
         return None  # 別の作業場所の検査
     running = probe.parent(owner)
     if running:
-        return _busy(path, owner)
+        return _busy_reason(path, owner)
     action = leftover_action(pgid, found.get("group_owner"), probe)
     if action == "unknown":
         return _unsure_group(path, pgid, "別のホストか PID の名前空間で起動したか、記録が古い")
@@ -366,7 +366,7 @@ def _still_active(run_dir: Path, cwd: Path, probe: GroupProbe) -> Optional[str]:
     owner = load_mapping(run_dir / RUN_MARK)
     if owner is None or owner.get("cwd") != str(cwd.resolve()) or probe.parent(owner) is False:
         return None
-    return _busy(run_dir, owner)
+    return _busy_reason(run_dir, owner)
 
 
 class Guard:
