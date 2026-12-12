@@ -63,6 +63,15 @@ _REPO_PATTERNS = (_REPO_URL, _REPO_REF)
 _NAME_START, _NAME_END = r"(?<![A-Za-z0-9._/-])", r"(?:\.git)?(?![A-Za-z0-9_-])(?!\.[A-Za-z0-9_-])(?!/[A-Za-z0-9._-])"
 # 単独で現れる、完全名の形の語（`Publisher.guarded_each`）。パスや語の組とは形だけでは区別できない。名前の区切りだけの並び（`docs/...`）は拾わない
 _FULL_NAME = re.compile(_NAME_START + r"(?P<repo>[A-Za-z0-9][A-Za-z0-9-]*/(?=[._-]*[A-Za-z0-9_])[A-Za-z0-9._-]+?)" + _NAME_END)
+# `/` で区切ったパスの全体。`github.com/` で始まるものは URL（`_REPO_URL`）として扱うので除く
+_PATH = re.compile(_NAME_START + r"(?!(?i:(?:www\.|api\.)?github\.com/))/?(?:[A-Za-z0-9._@+-]+/)+[A-Za-z0-9._@+-]*[A-Za-z0-9_-]")
+# 別のリポジトリを `<所有者>/<リポジトリ>` の名前で置く慣習のあるディレクトリと、ホスト名のディレクトリ（小文字）
+_REPO_PARENTS = frozenset(
+    "vendor vendors third_party third-party thirdparty external externals deps submodules node_modules repos repositories"
+    " github.com gitlab.com bitbucket.org".split()
+)
+# 完全名の直後に来ると、ホストを省いた GitHub のページの参照と読める区切り（`<所有者>/<リポジトリ>/issues/12`）
+_REPO_PAGES = frozenset({"issues", "pull", "pulls", "commit", "tree", "blob"})
 _HOME = re.compile(r"/(?:home|Users)/[^/\s)\]>\"'`]+")
 _EMAIL = re.compile(r"(?<![\w.+-])(?P<local>[\w.+-]+)@(?P<domain>[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})(?![\w-])")
 # 由来の参照（`issue #12`・`PR #12`）。別のリポジトリへ書くときはリポジトリを足す（#3077）
@@ -154,6 +163,24 @@ def _overlaps(span: tuple[int, int], spans: Sequence[tuple[int, int]]) -> bool:
 def _tainted(repo: str, span: tuple[int, int], secrets: Sequence[tuple[int, int]]) -> bool:
     """参照が秘密を含むか（名前そのものを伏せると変わるか、原文の一致の範囲 `span` が秘密の範囲と重なる）。"""
     return run_log.redact(repo) != repo or _overlaps(span, secrets)
+
+
+def _names_other_repo(path: str, public: Collection[str], closed: Collection[str]) -> bool:
+    """パス `path` が、公開と確かめられないリポジトリの完全名を含むか。`public`・`closed` は確かめた名前（小文字）。
+
+    含むと見なすのは、`_REPO_PARENTS` の直下（ホスト名のディレクトリを挟んでよい）の 2 区切り、`_REPO_PAGES` の直前の 2 区切り、
+    `closed` の名前と同じ 2 区切りである。ほかの 3 区切り以上のパスは、通常のファイルのパスとして扱う。
+    """
+    parts = path.strip("/").lower().split("/")
+    pairs = ["/".join(pair).lstrip("@").removesuffix(".git") for pair in zip(parts, parts[1:])]
+    if len(parts) < 3:
+        return False
+    named = {pairs[0]} if len(parts) > 3 and parts[2] in _REPO_PAGES else set()
+    for at, part in enumerate(parts):
+        if part in _REPO_PARENTS:
+            at += 2 if len(parts) > at + 3 and "." in parts[at + 1] else 1
+            named.update(pairs[at : at + 1])
+    return any(name not in public for name in named) or any(name in closed for name in pairs)
 
 
 def _bare_repo(repo: str) -> re.Pattern[str]:
@@ -429,26 +456,34 @@ class Publisher:
         self._seen.update({r.lower(): v for r, v in got.items()})
 
     def _sort_names(self, texts: Sequence[str]) -> tuple[set[str], set[str]]:
-        """`_sort_refs` の分けに、単独で現れる完全名の形の語を足す。照会するものと、照会せずに伏せるもの。
+        """本文に現れる完全名の形の語を、公開範囲を照会するものと、照会せずに伏せるものに分ける（`guarded_each`）。
 
-        照会するのは、URL・番号付きの参照として本文に出るリポジトリと、書き先だけである。それらに無い `<語>/<語>` は
-        非公開のパスや別の組織の非公開のリポジトリかもしれないので、GitHub へ送らず、公開とも見なさずに伏せる。
+        照会するのは、GitHub の URL で本文に出るリポジトリと、書き先だけである。URL の無い `<語>/<語>` は、番号が付いていても
+        （`docs/roadmap.md#2026`）非公開のファイルのパスかもしれないので、GitHub へ送らず、公開とも見なさずに伏せる。
+        パスの途中の `github.com/`（`vendor/github.com/...`）も、URL と見なさない。
         """
-        asked, hidden = self._sort_refs(texts, True)
-        known = {r.lower() for r in asked}
+        backed: dict[str, str] = {}
+        hidden: set[str] = set()
+        loose: set[str] = set()
         for text in texts:
             secrets = run_log.secret_spans(text)
-            for m in _FULL_NAME.finditer(text):
-                if m["repo"].lower() not in known or _tainted(m["repo"], m.span(), secrets):
-                    hidden.add(m["repo"])
-        dirty = {r.lower() for r in hidden}
-        return {r for r in asked if r.lower() not in dirty}, hidden
+            for m in (m for pattern in (*_REPO_PATTERNS, _FULL_NAME) for m in pattern.finditer(text)):
+                name, url = m["repo"], m.re is _REPO_URL and text[: m.start()][-1:] != "/"
+                if _tainted(name, m.span(), secrets):
+                    hidden.add(name)
+                elif url or same_repo(name, self.hub.repo):
+                    backed.setdefault(name.lower(), name)
+                else:
+                    loose.add(name)
+        hidden |= {name for name in loose if name.lower() not in backed}
+        dirty = {name.lower() for name in hidden}
+        return {name for low, name in backed.items() if low not in dirty}, hidden
 
     def guarded_each(self, texts: Sequence[str]) -> list[Optional[str]]:
         """本文ごとに、公開の書き先として伏せた文。公開範囲を照会できなかった参照を持つ本文だけを None にする（#4431）。
 
-        `guarded(assume_public=True)` の検査に、単独で現れるほかのリポジトリの完全名を足す（`_sort_names`）。照会は全体で 1 回に
-        まとめる。
+        `guarded(assume_public=True)` より照会する名前を絞り（`_sort_names`）、単独で現れるほかのリポジトリの完全名と、それを含む
+        パスの全体（`_names_other_repo`）も伏せる。照会は全体で 1 回にまとめる。
         """
         asked, hidden = self._sort_names(texts)
         failed: set[str] = set()
@@ -456,10 +491,12 @@ class Publisher:
             self._read_refs(asked)
         except GitHubError:
             failed = {r.lower() for r in asked if r.lower() not in self._seen}
-        private = hidden | {r for r in asked if self._seen.get(r.lower()) != PUBLIC}
+        public = {r.lower() for r in asked if self._seen.get(r.lower()) == PUBLIC}
+        closed = {r.lower() for r in asked} - public
         out: list[Optional[str]] = []
         for text in texts:
             names = {m["repo"].lower() for pattern in (*_REPO_PATTERNS, _FULL_NAME) for m in pattern.finditer(text)}
+            private = hidden | closed | {m[0] for m in _PATH.finditer(text) if _names_other_repo(m[0], public, closed)}
             out.append(None if names & failed else scrub(text, True, private, self.accounts, private).text)
         return out
 

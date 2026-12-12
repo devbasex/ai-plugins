@@ -130,8 +130,14 @@ def _guarded(hub, items):
 
 @pytest.mark.parametrize("ref", ["secret-org/private", "https://github.com/secret-org/private/issues/7", "secret-org/private#7"])
 def test_publisher_guard_hides_private_references_in_finding_and_reason(ref):
-    got = _guarded(StubHub(), [_ok(finding=f"{ref} を直す", outcome="deferred", reason=f"{ref} と acme/open#1 の件")])
-    assert got == [{"finding": f"{PRIVATE_REF_TEXT} を直す", "outcome": "deferred", "reason": f"{PRIVATE_REF_TEXT} と acme/open#1 の件"}]
+    got = _guarded(StubHub(), [_ok(finding=f"{ref} を直す", outcome="deferred", reason=f"{ref} と https://github.com/acme/open の件")])
+    assert got == [
+        {
+            "finding": f"{PRIVATE_REF_TEXT} を直す",
+            "outcome": "deferred",
+            "reason": f"{PRIVATE_REF_TEXT} と https://github.com/acme/open の件",
+        }
+    ]
 
 
 def test_publisher_guard_hides_a_whole_reference_overlapping_a_secret_without_asking():
@@ -143,10 +149,11 @@ def test_publisher_guard_hides_a_whole_reference_overlapping_a_secret_without_as
 
 def test_guard_items_looks_up_the_whole_record_at_once():
     hub = StubHub()
-    got = _guarded(hub, [_ok(finding="acme/open#1"), _ok(finding="b/two#2", outcome="deferred", reason="c/three#3"), _ok(finding="C")])
+    urls = [f"https://github.com/{name}" for name in ("acme/open", "b/two", "c/three")]
+    got = _guarded(hub, [_ok(finding=urls[0]), _ok(finding=urls[1], outcome="deferred", reason=urls[2]), _ok(finding="C")])
     assert hub.asked == [["acme/open", "b/two", "c/three"]]
     assert got == [
-        {"finding": "acme/open#1", "outcome": "fixed"},
+        {"finding": urls[0], "outcome": "fixed"},
         {"finding": PRIVATE_REF_TEXT, "outcome": "deferred", "reason": PRIVATE_REF_TEXT},
         {"finding": "C", "outcome": "fixed"},
     ]
@@ -155,7 +162,12 @@ def test_guard_items_looks_up_the_whole_record_at_once():
 def test_publisher_guard_withholds_only_the_items_that_needed_the_failed_lookup():
     hub = StubHub(down=True)
     got = _guarded(
-        hub, [_ok(finding="acme/open#1"), _ok(finding="core/worker.py を直す"), _ok(outcome="deferred", reason="acme/open の件")]
+        hub,
+        [
+            _ok(finding="https://github.com/acme/open"),
+            _ok(finding="core/worker.py を直す"),
+            _ok(outcome="deferred", reason="acme/open の件"),
+        ],
     )
     assert got == [
         {"finding": None, "outcome": "fixed", "reason": None, "withheld": True},
@@ -167,6 +179,6 @@ def test_publisher_guard_withholds_only_the_items_that_needed_the_failed_lookup(
 
 def test_publisher_guard_does_not_ask_github_about_paths():
     hub = StubHub()
-    got = _guarded(hub, [_ok(finding="docs/a/b.md を直す", outcome="deferred", reason="acme/internal-roadmap.md の件")])
+    got = _guarded(hub, [_ok(finding="docs/a/b.md を直す", outcome="deferred", reason="docs/roadmap.md#2026 の件")])
     assert got == [{"finding": "docs/a/b.md を直す", "outcome": "deferred", "reason": f"{PRIVATE_REF_TEXT} の件"}]
     assert hub.asked == []

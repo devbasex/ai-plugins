@@ -256,19 +256,49 @@ def test_assume_public_does_not_look_up_a_bare_name_holding_a_secret(monkeypatch
     assert stub.asked == [] and secret not in got and "acme" not in got
 
 
-def test_guarded_each_hides_bare_names_without_asking_unless_a_reference_backs_them() -> None:
-    # 単独の名前は、URL か番号付きの参照の裏付けがあるものだけを照会する。書き先と同じ所有者でも、ほかは送らずに伏せる
+def test_guarded_each_asks_only_about_names_backed_by_a_url() -> None:
+    # 照会するのは URL の裏付けがある名前だけ。番号付きの表記・同じ所有者の名前・パスの途中の github.com は、送らずに伏せる
     owner = PUBLIC_REPO.partition("/")[0]
     stub = StubHub(PUBLIC_REPO, {"other-org/open": "PUBLIC"})
     hidden = publish.PRIVATE_REF_TEXT
     texts = [
-        f"other-org/hidden. と {owner}/internal-roadmap.md と core/worker.py と other-org/private",
-        "other-org/open と docs/a/b.md と https://example.com/a/b と docs/...",
-        "https://github.com/other-org/open/pull/1 と other-org/private#2",
+        f"other-org/hidden. と {owner}/internal-roadmap.md と docs/roadmap.md#2026 と vendor/github.com/acme/inner/a.go",
+        "other-org/open と other-org/open#3 と docs/a/b.md と https://example.com/a/b と docs/...",
+        "https://github.com/other-org/open/pull/1 と github.com/other-org/private/pull/2 と other-org/private",
     ]
     got = publish.Publisher(stub, ACCOUNTS).guarded_each(texts)  # type: ignore[arg-type]
-    assert got == [f"{hidden}. と {hidden} と {hidden} と {hidden}", texts[1], f"https://github.com/other-org/open/pull/1 と {hidden}"]
+    assert got == [
+        f"{hidden}. と {hidden} と {hidden} と {hidden}",
+        texts[1],
+        f"https://github.com/other-org/open/pull/1 と {hidden} と {hidden}",
+    ]
     assert stub.asked == [["other-org/open", "other-org/private"]]
+
+
+@pytest.mark.parametrize(
+    ("path", "kept"),
+    [
+        ("src/core/worker.py", True),
+        ("/src/core/worker.py", True),
+        ("issues/4431/design.md", True),
+        ("vendor/modules.txt", False),  # 2 区切りは完全名と区別できない
+        ("app/vendor/modules.txt", True),
+        ("vendor/acme/private", False),
+        ("src/vendor/acme/private/a.go", False),
+        ("Vendor/gitlab.com/acme/private/a.go", False),
+        ("node_modules/@acme/private/index.js", False),
+        ("acme/private/issues/12", False),
+        ("work/acme/closed/a.py", False),
+        ("vendor/acme/open/a.go", True),
+        ("vendor/github.com/acme/open/a.go", True),
+    ],
+)
+def test_guarded_each_hides_a_path_that_names_a_repository_not_known_to_be_public(path: str, kept: bool) -> None:
+    stub = StubHub(PUBLIC_REPO, {"acme/open": "PUBLIC", "acme/closed": "PRIVATE"})
+    texts = [f"{path} を直す。", "https://github.com/acme/open と https://github.com/acme/closed"]
+    got = publish.Publisher(stub, ACCOUNTS).guarded_each(texts)  # type: ignore[arg-type]
+    assert got[0] == (texts[0] if kept else f"{publish.PRIVATE_REF_TEXT} を直す。")
+    assert stub.asked == [["acme/closed", "acme/open"]]
 
 
 def test_spellings_of_one_repository_are_looked_up_once() -> None:
