@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+import sys
 import unicodedata
 from pathlib import Path
 
@@ -298,3 +300,479 @@ def test_name_to_term_stops_on_bytes_that_are_not_utf8() -> None:
     with pytest.raises(gs.StoreError) as err:
         gs.name_to_term("%FF.json")
     assert err.value.reason == "invalid_file"
+
+
+# ---- 読み書き（Task 3） ----------------------------------------------------------------------------------------------
+
+
+def make_store(root: Path, contexts: dict, terms: list[tuple[str, str, str]] = ()) -> Path:
+    """`contexts` は id → name、`terms` は（コンテキスト、ファイル名、本文）。"""
+    base = root / "docs" / "glossary"
+    (base / "contexts").mkdir(parents=True)
+    (base / "README.md").write_text(gs.readme_text(), encoding="utf-8")
+    for cid, name in contexts.items():
+        (base / "contexts" / f"{cid}.json").write_text(json.dumps({"name": name}), encoding="utf-8")
+    for cid, fname, body in terms:
+        (base / "terms" / cid).mkdir(parents=True, exist_ok=True)
+        (base / "terms" / cid / fname).write_text(body, encoding="utf-8")
+    return base
+
+
+def body(term: str, meaning: str = "意味", **more: object) -> str:
+    return json.dumps({"term": term, "meaning": meaning, **more}, ensure_ascii=False)
+
+
+SRC = "docs/glossary"
+
+
+def read_items(root: Path) -> list[dict]:
+    with pytest.raises(gs.StoreError) as err:
+        gs.read(root, SRC)
+    return err.value.items
+
+
+def test_read_returns_sorted_contexts_and_terms_with_unknown_keys_kept(tmp_path: Path) -> None:
+    make_store(
+        tmp_path,
+        {"b-ctx": "B", "a-ctx": "A"},
+        [("b-ctx", "z.json", body("z")), ("a-ctx", "b.json", body("b", extra=1)), ("a-ctx", "a.json", body("a"))],
+    )
+    g = gs.read(tmp_path, SRC)
+    assert [c["id"] for c in g["contexts"]] == ["a-ctx", "b-ctx"]
+    assert [(t["context"], t["term"]) for t in g["terms"]] == [("a-ctx", "a"), ("a-ctx", "b"), ("b-ctx", "z")]
+    assert g["terms"][1]["extra"] == 1
+
+
+def test_read_a_store_with_only_the_readme_is_empty(tmp_path: Path) -> None:
+    make_store(tmp_path, {})
+    (tmp_path / SRC / "contexts").rmdir()
+    assert gs.read(tmp_path, SRC) == {"contexts": [], "terms": []}
+
+
+def test_read_stops_without_the_readme(tmp_path: Path) -> None:
+    make_store(tmp_path, {})
+    (tmp_path / SRC / "README.md").unlink()
+    assert read_items(tmp_path)[0]["reason"] == "no_store"
+
+
+def test_read_rejects_a_file_name_that_the_term_does_not_lead_to(tmp_path: Path) -> None:
+    make_store(tmp_path, {"c": "C"}, [("c", "A.json", body("A")), ("c", "%41.json", body("A"))])
+    items = read_items(tmp_path)
+    assert [(i["path"].rsplit("/", 1)[1], i["reason"]) for i in items] == [("%41.json", "invalid_file")]
+
+
+def test_read_reports_duplicate_and_name_collision(tmp_path: Path) -> None:
+    make_store(
+        tmp_path,
+        {"c": "C"},
+        [("c", "API.json", body("API")), ("c", "api.json", body("api")), ("c", "ΐ.json", body("ΐ")), ("c", "Ϊ́.json", body("Ϊ́"))],
+    )
+    reasons = {(i["term"], i["reason"]) for i in read_items(tmp_path)}
+    assert ("api", "duplicate") in reasons
+    assert any(r == "name_collision" for _, r in reasons)
+
+
+def test_read_rejects_a_term_that_is_not_nfc(tmp_path: Path) -> None:
+    nfd = unicodedata.normalize("NFD", "がぎ")
+    make_store(tmp_path, {"c": "C"}, [("c", gs.term_filename("がぎ"), body(nfd))])
+    items = read_items(tmp_path)
+    assert items[0]["reason"] == "invalid_file" and "NFC" in items[0]["detail"]
+
+
+def test_read_rejects_terms_without_a_context_and_bad_files(tmp_path: Path) -> None:
+    make_store(tmp_path, {"c": "C"}, [("ghost", "a.json", body("a")), ("c", "n.json", "[]"), ("c", "e.json", body("e", ""))])
+    items = read_items(tmp_path)
+    assert {i["reason"] for i in items} == {"invalid_file"}
+    assert len(items) == 3
+    assert any("対応するコンテキストが無い" in i["detail"] for i in items)
+
+
+def test_read_collects_every_stop_condition_into_one_error(tmp_path: Path) -> None:
+    base = make_store(tmp_path, {"c": "C"}, [("c", "API.json", body("API")), ("c", "api.json", body("api"))])
+    (base / "terms" / "link").symlink_to(tmp_path)
+    with pytest.raises(gs.StoreError) as err:
+        gs.read(tmp_path, SRC)
+    assert err.value.reason == "mixed"
+    assert {i["reason"] for i in err.value.items} == {"outside_repo", "duplicate"}
+
+
+def test_read_skips_temporary_files(tmp_path: Path) -> None:
+    base = make_store(tmp_path, {"c": "C"}, [("c", "a.json", body("a"))])
+    (base / "terms" / "c" / ".tmp-1-abcdef01.tmp").write_text("{", encoding="utf-8")
+    assert len(gs.read(tmp_path, SRC)["terms"]) == 1
+
+
+@pytest.mark.skipif(os.name == "nt", reason="NFD の名前を別の名前として持てるのは POSIX だけ")
+def test_read_accepts_a_file_stored_under_an_nfd_name(tmp_path: Path) -> None:
+    name = gs.term_filename("がぎ")
+    make_store(tmp_path, {"c": "C"}, [("c", unicodedata.normalize("NFD", name), body("がぎ"))])
+    assert [t["term"] for t in gs.read(tmp_path, SRC)["terms"]] == ["がぎ"]
+
+
+def test_format_term_is_fixed_in_shape() -> None:
+    text = gs.format_term({"context": "c", "meaning": "m", "term": "t", "z_extra": 1, "code": ["a", "b"], "source": "s"})
+    assert text == '{\n  "term": "t",\n  "meaning": "m",\n  "source": "s",\n  "code": ["a", "b"],\n  "z_extra": 1\n}\n'
+
+
+def test_build_tree_matches_format_term_and_includes_the_readme() -> None:
+    g = {"contexts": [{"id": "c", "name": "C", "meaning": "m"}], "terms": [{"context": "c", "term": "a/b", "meaning": "m"}]}
+    tree = gs.build_tree(g)
+    assert tree["README.md"] == gs.readme_text()
+    assert tree["contexts/c.json"] == '{\n  "name": "C",\n  "meaning": "m"\n}\n'
+    assert tree["terms/c/a%2Fb.json"] == gs.format_term(g["terms"][0])
+    assert gs.readme_text().splitlines()[0] == gs.README_MARK
+
+
+def test_build_tree_collects_every_violation() -> None:
+    g = {
+        "contexts": [{"id": "Bad", "name": "x"}, {"id": "c", "name": "C"}],
+        "terms": [
+            {"context": "c", "term": "API", "meaning": "m"},
+            {"context": "c", "term": "api", "meaning": "m"},
+            {"context": "c", "term": "x" * 300, "meaning": "m"},
+            {"context": "none", "term": "t", "meaning": "m"},
+        ],
+    }
+    with pytest.raises(gs.StoreError) as err:
+        gs.build_tree(g)
+    assert {i["reason"] for i in err.value.items} == {"invalid_context_id", "duplicate", "name_too_long"}
+
+
+def term(t: str, meaning: str = "意味", ctx: str = "c", **more: object) -> dict:
+    return {"context": ctx, "term": t, "meaning": meaning, **more}
+
+
+def test_write_terms_adds_and_updates_a_term_without_counting_itself(tmp_path: Path) -> None:
+    make_store(tmp_path, {"c": "C"}, [("c", "a.json", body("a"))])
+    paths = gs.write_terms(tmp_path, SRC, [term("a", "直した", extra=1), term("b")])
+    assert paths == ["docs/glossary/terms/c/a.json", "docs/glossary/terms/c/b.json"]
+    g = gs.read(tmp_path, SRC)
+    assert [(t["term"], t["meaning"]) for t in g["terms"]] == [("a", "直した"), ("b", "意味")]
+    assert g["terms"][0]["extra"] == 1
+
+
+def test_write_terms_handles_a_255_byte_name(tmp_path: Path) -> None:
+    make_store(tmp_path, {"c": "C"})
+    long_term = "あ" * 83 + "x"  # 83*3 + 1 + 5 = 255 バイト
+    assert len(gs.term_filename(long_term).encode()) == 255
+    gs.write_terms(tmp_path, SRC, [term(long_term)])
+    gs.write_terms(tmp_path, SRC, [term(long_term, "直した")])
+    assert [t["meaning"] for t in gs.read(tmp_path, SRC)["terms"]] == ["直した"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="NFD の名前を別の名前として持てるのは POSIX だけ")
+def test_write_terms_rewrites_an_nfd_named_file_in_place(tmp_path: Path) -> None:
+    nfd_name = unicodedata.normalize("NFD", gs.term_filename("がぎ"))
+    base = make_store(tmp_path, {"c": "C"}, [("c", nfd_name, body("がぎ"))])
+    paths = gs.write_terms(tmp_path, SRC, [term("がぎ", "直した")])
+    assert paths == [f"docs/glossary/terms/c/{nfd_name}"]
+    assert len(list((base / "terms" / "c").iterdir())) == 1
+    assert json.loads((base / "terms" / "c" / nfd_name).read_text(encoding="utf-8"))["meaning"] == "直した"
+
+
+def test_write_terms_stops_on_a_case_only_difference_without_touching_the_file(tmp_path: Path) -> None:
+    base = make_store(tmp_path, {"c": "C"}, [("c", "api.json", body("api"))])
+    before = (base / "terms" / "c" / "api.json").read_text(encoding="utf-8")
+    with pytest.raises(gs.StoreError) as err:
+        gs.write_terms(tmp_path, SRC, [term("API")])
+    assert err.value.items[0]["reason"] == "duplicate"
+    assert (base / "terms" / "c" / "api.json").read_text(encoding="utf-8") == before
+    assert [p.name for p in (base / "terms" / "c").iterdir()] == ["api.json"]
+
+
+def test_write_terms_stops_when_the_batch_overlaps_itself_or_the_context_is_missing(tmp_path: Path) -> None:
+    make_store(tmp_path, {"c": "C"})
+    with pytest.raises(gs.StoreError):
+        gs.write_terms(tmp_path, SRC, [term("x"), term("X")])
+    with pytest.raises(gs.StoreError) as err:
+        gs.write_terms(tmp_path, SRC, [term("x", ctx="none")])
+    assert err.value.items[0]["reason"] == "invalid_file"
+    assert not (tmp_path / SRC / "terms").exists()
+
+
+def test_write_terms_reads_each_directory_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    make_store(tmp_path, {"c": "C"}, [("c", "z.json", body("z"))])
+    calls = []
+    real = os.scandir
+    monkeypatch.setattr(os, "scandir", lambda p: (calls.append(p), real(p))[1])
+    gs.write_terms(tmp_path, SRC, [term("a"), term("b"), term("c")])
+    assert len(calls) == 1
+
+
+def test_write_terms_leaves_nothing_when_a_later_file_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    base = make_store(tmp_path, {"c": "C"})
+    real = os.fdopen
+    count = []
+
+    def flaky(fd, *a, **k):
+        count.append(1)
+        if len(count) == 2:
+            os.close(fd)
+            raise OSError("disk full")
+        return real(fd, *a, **k)
+
+    monkeypatch.setattr(os, "fdopen", flaky)
+    with pytest.raises(OSError):
+        gs.write_terms(tmp_path, SRC, [term("a"), term("b")])
+    monkeypatch.undo()
+    assert not list((base / "terms" / "c").iterdir())
+    assert gs.read(tmp_path, SRC)["terms"] == []
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX のモードビット")
+def test_replace_files_keeps_the_mode_of_an_existing_file_and_follows_umask_for_a_new_one(tmp_path: Path) -> None:
+    old = tmp_path / "old.json"
+    old.write_text("x", encoding="utf-8")
+    old.chmod(0o640)
+    new = tmp_path / "new.json"
+    previous = os.umask(0o027)
+    try:
+        gs.replace_files([(old, "a"), (new, "b")])
+    finally:
+        os.umask(previous)
+    assert stat_mode(old) == 0o640
+    assert stat_mode(new) == 0o640  # 0o666 & ~0o027
+    assert old.read_text(encoding="utf-8") == "a"
+    assert [p.name for p in tmp_path.iterdir() if gs.is_temp(p.name)] == []
+
+
+def stat_mode(path: Path) -> int:
+    return os.stat(path).st_mode & 0o7777
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX のモードビット")
+def test_replace_files_private_writes_only_for_the_owner(tmp_path: Path) -> None:
+    target = tmp_path / "log.json"
+    target.write_text("x", encoding="utf-8")
+    target.chmod(0o644)
+    gs.replace_files([(target, "a")], private=True)
+    assert stat_mode(target) == 0o600
+
+
+@pytest.mark.skipif(os.name == "nt" or len(os.getgroups()) < 2, reason="別のグループへ属している利用者だけ")
+def test_replace_files_keeps_the_group_of_an_existing_file(tmp_path: Path) -> None:
+    target = tmp_path / "f.json"
+    target.write_text("x", encoding="utf-8")
+    other = next(g for g in os.getgroups() if g != os.stat(target).st_gid)
+    os.chown(target, -1, other)
+    gs.replace_files([(target, "a")])
+    assert os.stat(target).st_gid == other
+
+
+def test_replace_files_copies_access_before_the_body_is_written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = tmp_path / "f.json"
+    target.write_text("x", encoding="utf-8")
+    seen = []
+
+    def fake(src: Path, dst: Path) -> None:
+        seen.append((src, dst.stat().st_size))
+
+    monkeypatch.setattr(gs, "_copy_access", fake)
+    gs.replace_files([(target, "body")])
+    assert seen == [(target, 0)]
+
+
+def test_replace_files_does_not_copy_access_for_a_new_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gs, "_copy_access", lambda s, d: pytest.fail("呼ばない"))
+    gs.replace_files([(tmp_path / "new.json", "a")])
+
+
+@pytest.mark.skipif(sys.platform in ("win32", "darwin"), reason="Linux の ACL")
+def test_copy_access_linux_copies_the_acl_bytes_or_removes_the_inherited_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    src.write_text("", encoding="utf-8")
+    dst.write_text("", encoding="utf-8")
+    acls: dict[str, bytes] = {}
+    removed = []
+
+    def getx(p, name):
+        if str(p) not in acls:
+            raise OSError(61, "no data")
+        return acls[str(p)]
+
+    monkeypatch.setattr(os, "getxattr", getx, raising=False)
+    monkeypatch.setattr(os, "setxattr", lambda p, n, v: acls.__setitem__(str(p), v), raising=False)
+    monkeypatch.setattr(os, "removexattr", lambda p, n: (removed.append(str(p)), acls.pop(str(p)))[0], raising=False)
+    acls[str(src)] = b"ACL-BYTES"
+    gs._copy_access(src, dst)
+    assert acls[str(dst)] == b"ACL-BYTES" and not removed
+    del acls[str(src)]  # 元に ACL が無く、一時ファイルには引き継いだ ACL がある
+    gs._copy_access(src, dst)
+    assert removed == [str(dst)] and str(dst) not in acls
+
+
+@pytest.mark.skipif(sys.platform in ("win32", "darwin"), reason="Linux の ACL")
+def test_copy_access_linux_stops_when_the_acl_cannot_be_matched(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    src.write_text("", encoding="utf-8")
+    dst.write_text("", encoding="utf-8")
+    monkeypatch.setattr(
+        os, "getxattr", lambda p, n: b"A" if str(p) == str(src) else (_ for _ in ()).throw(OSError(61, "no data")), raising=False
+    )
+    monkeypatch.setattr(os, "setxattr", lambda p, n, v: None, raising=False)  # 写したつもりで写っていない
+    with pytest.raises(OSError):
+        gs._copy_access(src, dst)
+
+
+def two_files(tmp_path: Path) -> tuple[Path, Path]:
+    a, b = tmp_path / "a.json", tmp_path / "b.json"
+    a.write_text("a0", encoding="utf-8")
+    b.write_text("b0", encoding="utf-8")
+    return a, b
+
+
+def no_temps(tmp_path: Path) -> bool:
+    return not [p for p in tmp_path.iterdir() if gs.is_temp(p.name)]
+
+
+@pytest.mark.parametrize("failing", ["copy_access", "chown"])
+def test_replace_files_changes_nothing_when_the_access_cannot_be_matched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    a, b = two_files(tmp_path)
+    calls = []
+
+    def fail_second(*args):
+        calls.append(1)
+        if len(calls) == 2:
+            raise OSError(1, "cannot")
+
+    if failing == "copy_access":
+        monkeypatch.setattr(gs, "_copy_access", fail_second)
+    else:
+        monkeypatch.setattr(os, "chown", fail_second, raising=False)
+        monkeypatch.setattr(gs, "_copy_access", lambda s, d: None)
+        real_stat = os.stat
+        monkeypatch.setattr(
+            os,
+            "stat",
+            lambda p, *a, **k: (
+                os.stat_result((*real_stat(p, *a, **k)[:4], 99999, 99999, *real_stat(p, *a, **k)[6:]))
+                if str(p).endswith(".tmp")
+                else real_stat(p, *a, **k)
+            ),
+        )
+    with pytest.raises(OSError):
+        gs.replace_files([(a, "a1"), (b, "b1")])
+    assert (a.read_text(encoding="utf-8"), b.read_text(encoding="utf-8")) == ("a0", "b0")
+    assert no_temps(tmp_path)
+
+
+def test_replace_files_reports_the_failed_rename_and_keeps_the_renamed_ones(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    a, b = two_files(tmp_path)
+    real = os.replace
+    monkeypatch.setattr(os, "replace", lambda s, d: real(s, d) if Path(d) == a else (_ for _ in ()).throw(PermissionError("busy")))
+    with pytest.raises(gs.ReplaceError) as err:
+        gs.replace_files([(a, "a1"), (b, "b1")])
+    assert (err.value.replaced, err.value.failed) == ([a], b)
+    assert (a.read_text(encoding="utf-8"), b.read_text(encoding="utf-8")) == ("a1", "b0")
+    assert no_temps(tmp_path)
+
+
+def test_replace_files_stops_when_the_target_changed_after_the_plan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import hashlib
+
+    a, b = two_files(tmp_path)
+    digest = lambda t: hashlib.sha256(t.encode()).hexdigest()  # noqa: E731
+    real = os.replace
+
+    def replace(s, d):
+        real(s, d)
+        if Path(d) == a:
+            b.write_text("edited", encoding="utf-8")
+
+    monkeypatch.setattr(os, "replace", replace)
+    with pytest.raises(gs.ReplaceError) as err:
+        gs.replace_files([(a, "a1"), (b, "b1")], expected={a: digest("a0"), b: digest("b0")})
+    assert err.value.changed and err.value.failed == b and err.value.replaced == [a]
+    assert b.read_text(encoding="utf-8") == "edited"
+    assert no_temps(tmp_path)
+
+
+def test_make_private_on_windows_is_called_before_the_body(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = []
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(gs, "_make_private_windows", lambda p: seen.append(p.stat().st_size))
+    gs.replace_files([(tmp_path / "log.json", "body")], private=True)
+    assert seen == [0]
+
+
+def test_make_private_stops_when_it_cannot_be_done(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(path: Path) -> None:
+        raise OSError(5, "denied")
+
+    monkeypatch.setattr(gs, "_make_private", fail)
+    with pytest.raises(OSError):
+        gs.replace_files([(tmp_path / "log.json", "body")], private=True)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_is_temp_matches_only_the_name_replace_files_makes() -> None:
+    assert gs.is_temp(".tmp-1234567-0123abcd.tmp")
+    assert not gs.is_temp("a.tmp") and not gs.is_temp(".tmp-1-XYZ.tmp") and not gs.is_temp("x.json")
+    assert len(".tmp-1234567-0123abcd.tmp") == 25
+
+
+def test_sweep_temps_removes_only_the_files_of_dead_processes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    states = {111: "dead", 222: "alive", 333: "unknown", os.getpid(): "dead"}
+    monkeypatch.setattr(gs, "_pid_state", lambda pid: states[pid])
+    names = [f".tmp-{pid}-0123abcd.tmp" for pid in states] + ["keep.json", ".tmp-111-zz.tmp"]
+    for n in names:
+        (tmp_path / n).write_text("", encoding="utf-8")
+    gs.sweep_temps(names, tmp_path)
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(n for n in names if not n.startswith(".tmp-111-0"))
+
+
+class FakeKernel32:
+    def __init__(self, handle: int, exit_code: int = 259) -> None:
+        self.handle, self.exit_code, self.closed = handle, exit_code, False
+
+    def OpenProcess(self, access: int, inherit: bool, pid: int) -> int:  # noqa: N802
+        return self.handle
+
+    def GetExitCodeProcess(self, handle: int, ref: object) -> int:  # noqa: N802
+        ref._obj.value = self.exit_code  # type: ignore[attr-defined]
+        return 1
+
+    def CloseHandle(self, handle: int) -> None:  # noqa: N802
+        self.closed = True
+
+
+@pytest.mark.parametrize(
+    ("handle", "error", "code", "state"),
+    [(0, 87, 0, "dead"), (0, 5, 0, "unknown"), (7, 0, 259, "alive"), (7, 0, 0, "dead")],
+)
+def test_pid_state_on_windows_reads_the_exit_code_and_never_uses_os_kill(
+    monkeypatch: pytest.MonkeyPatch, handle: int, error: int, code: int, state: str
+) -> None:
+    monkeypatch.setattr(os, "kill", lambda *a: pytest.fail("os.kill を使わない"))
+    k32 = FakeKernel32(handle, code)
+    assert gs._pid_state_windows(4321, k32, lambda: error) == state
+    assert k32.closed == bool(handle)
+
+
+def test_pid_state_takes_the_windows_route_on_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(gs, "_pid_state_windows", lambda pid: "dead")
+    monkeypatch.setattr(os, "kill", lambda *a: pytest.fail("os.kill を使わない"))
+    assert gs._pid_state(1) == "dead"
+
+
+def test_pid_state_on_posix_distinguishes_dead_and_alive(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert gs._pid_state(os.getpid()) == "alive"
+
+    def kill(pid: int, sig: int) -> None:
+        raise {1: ProcessLookupError, 2: PermissionError}[pid]()
+
+    monkeypatch.setattr(os, "kill", kill)
+    assert (gs._pid_state(1), gs._pid_state(2)) == ("dead", "alive")
+
+
+def test_tree_digest_counts_only_the_store_files(tmp_path: Path) -> None:
+    base = make_store(tmp_path, {"c": "C"}, [("c", "a.json", body("a"))])
+    first = gs.tree_digest(tmp_path, SRC)
+    (base / "glossary.json").write_text("{}", encoding="utf-8")
+    (base / "c.md").write_text("old", encoding="utf-8")
+    assert gs.tree_digest(tmp_path, SRC) == first
+    (base / "terms" / "c" / "a.json").write_text(body("a", "別"), encoding="utf-8")
+    assert gs.tree_digest(tmp_path, SRC) != first

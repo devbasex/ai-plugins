@@ -7,15 +7,23 @@
 
 from __future__ import annotations
 
+import errno
+import hashlib
+import json
 import os
 import re
+import secrets
+import stat
+import sys
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path, PureWindowsPath
 from typing import Any, Optional
 from urllib.parse import unquote
 
+from ndf.contracts.worker_paths import ACL_ACCESS
 from ndf.core import places
+from ndf.domains.records import jsonfile
 
 # 文書の保存先（コミットしない）。本体のディレクトリとは実パスで重ねない
 DOC_DIR = places.relpath("glossary-doc")
@@ -32,6 +40,22 @@ MAX_ID_LENGTH = 64
 _DEVICE_NAMES = frozenset({"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"} | {f"{d}{n}" for d in ("COM", "LPT") for n in "0123456789¹²³"})
 # コンテキストの id に使えない名前。予約デバイス名のうち id の構文に合うもの（id は英小文字だけなので小文字にする）
 RESERVED_IDS = frozenset(n.lower() for n in _DEVICE_NAMES if CONTEXT_ID.fullmatch(n.lower()))
+
+# 本体の中身の名前（本体のディレクトリからの相対）
+README, CONTEXTS_DIR, TERMS_DIR = "README.md", "contexts", "terms"
+README_MARK = "<!-- ndf records glossary が作る。手で直さない -->"
+# 書く項目の順序。ファイルにこれ以外の項目があれば、その後に項目名の昇順で書く
+TERM_KEYS = (
+    "term",
+    "meaning",
+    "source",
+    "pending_source",
+    "code",
+    "deprecated",
+    "deprecated_standalone",
+    "deprecated_code",
+    "deprecated_except",
+)
 
 _FORMATS = {"json": True, "json-files": False}
 
@@ -194,3 +218,553 @@ def check_separate(root: Path, source: str) -> None:
     n = min(len(ks), len(kd))
     if ks[:n] == kd[:n] or _covers_path(src, doc) or _covers_path(doc, src):
         raise _path_error(source, f"文書の保存先 {DOC_DIR} と重なる")
+
+
+# ---- 本体の読み書き -------------------------------------------------------------------------------------------------
+
+# `replace_files` が作る一時ファイルの名前。この形の判定は `is_temp` だけが持つ
+_TEMP = re.compile(r"\.tmp-(\d+)-[0-9a-f]{8}\.tmp")
+
+
+class ReplaceError(OSError):
+    """`replace_files` が名前の変更の途中で止まった。`replaced` は名前を変え終えたパス、`failed` は失敗したパス。"""
+
+    def __init__(self, message: str, replaced: list[Path], failed: Path, changed: bool = False) -> None:
+        super().__init__(message)
+        self.replaced = replaced
+        self.failed = failed
+        self.changed = changed
+
+
+def is_temp(name: str) -> bool:
+    """`replace_files` が作る一時ファイルの名前（`.tmp-<pid>-<8 文字の乱数>.tmp`）か。"""
+    return _TEMP.fullmatch(name) is not None
+
+
+def readme_text() -> str:
+    """本体の `README.md` の固定の本文（1 行目がマーカー）。"""
+    return (
+        f"{README_MARK}\n\n# 用語集の本体\n\n"
+        "プロジェクトで使う言葉と意味を、1 語 1 ファイルで持つ。\n\n"
+        "- `contexts/<コンテキストの id>.json`: コンテキスト（語の意味が 1 つに決まる範囲）\n"
+        "- `terms/<コンテキストの id>/<語のファイル名>.json`: 語\n\n"
+        f"語を一覧で読むには、`ndf records glossary render` を打ち、`{DOC_DIR}/index.md` を開く。\n"
+    )
+
+
+def _dump_ordered(data: Mapping[str, Any], keys: Sequence[str]) -> str:
+    ordered = [k for k in keys if k in data] + sorted(k for k in data if k not in keys)
+    body = ",\n".join(f"  {json.dumps(k, ensure_ascii=False)}: {json.dumps(data[k], ensure_ascii=False)}" for k in ordered)
+    return "{\n" + body + "\n}\n"
+
+
+def format_term(term: Mapping[str, Any]) -> str:
+    """語ファイルの本文を固定の形（字下げ 2・項目 1 行・順序固定・末尾の改行）で組む。`context` は書かない。"""
+    data = {k: v for k, v in term.items() if k != "context"}
+    data["term"] = unicodedata.normalize("NFC", data["term"])
+    return _dump_ordered(data, TERM_KEYS)
+
+
+def _format_context(ctx: Mapping[str, Any]) -> str:
+    return _dump_ordered({k: v for k, v in ctx.items() if k != "id"}, ("name", "meaning"))
+
+
+def _overlap_items(cid: str, entries: Iterable[tuple[str, str, bool]]) -> list[dict[str, Any]]:
+    """（語・語ファイルの名前・報告するか）の並びで、先に出たものと重なる語を `duplicate`・`name_collision` にする。"""
+    seen_term: set[str] = set()
+    seen_path: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for term, fname, report in entries:
+        tk, pk = term_key(term), path_key(fname)
+        reason = "duplicate" if tk in seen_term else "name_collision" if pk in seen_path else None
+        if reason and report:
+            out.append({"context": cid, "term": term, "reason": reason})
+        seen_term.add(tk)
+        seen_path.add(pk)
+    return out
+
+
+def _invalid_item(path: str, detail: str) -> dict[str, Any]:
+    return {"path": path, "reason": "invalid_file", "detail": detail}
+
+
+def _scan_entries(root: Path, rel: str, items: list[dict[str, Any]]) -> list[tuple[str, os.DirEntry[str]]]:
+    """`rel` の下の（NFC の名前、エントリ）を名前順に返す。一時ファイルは飛ばし、シンボリックリンクは `outside_repo` にする。"""
+    try:
+        directory = safe_path(root, rel)
+    except StoreError as exc:
+        items.extend(exc.items)
+        return []
+    if not directory.is_dir():
+        return []
+    out = []
+    with os.scandir(directory) as it:
+        for entry in it:
+            if is_temp(entry.name):
+                continue
+            if entry.is_symlink():
+                items.append({"path": f"{rel}/{entry.name}", "reason": "outside_repo"})
+                continue
+            out.append((unicodedata.normalize("NFC", entry.name), entry))
+    return sorted(out, key=lambda e: e[0])
+
+
+def _read_object_entry(entry: os.DirEntry[str], rel: str, items: list[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    try:
+        return jsonfile.read_object(Path(entry.path))
+    except (jsonfile.JsonFileError, UnicodeDecodeError):
+        items.append(_invalid_item(rel, "JSON のオブジェクトとして読めない"))
+        return None
+
+
+def _nonempty_text(data: Mapping[str, Any], key: str) -> bool:
+    return isinstance(data.get(key), str) and bool(data[key])
+
+
+def _read_contexts(root: Path, source: str, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    contexts: list[dict[str, Any]] = []
+    for name, entry in _scan_entries(root, f"{source}/{CONTEXTS_DIR}", items):
+        rel = f"{source}/{CONTEXTS_DIR}/{name}"
+        if not entry.is_file() or not name.endswith(".json"):
+            items.append(_invalid_item(rel, ".json のファイルでない"))
+            continue
+        cid = name.removesuffix(".json")
+        try:
+            check_context_id(cid)
+        except StoreError as exc:
+            items.extend(exc.items)
+            continue
+        data = _read_object_entry(entry, rel, items)
+        if data is None:
+            continue
+        if not _nonempty_text(data, "name"):
+            items.append(_invalid_item(rel, "name が空でない文字列でない"))
+            continue
+        contexts.append({"id": cid, **data})
+    return contexts
+
+
+def read(root: Path, source: str) -> dict[str, Any]:
+    """本体を読み、`{contexts, terms}` の辞書で返す。止まる条件はすべて集めて 1 つの `StoreError` にする。"""
+    base = safe_path(root, source)
+    if not (base / README).is_file():
+        raise StoreError.from_items([{"path": f"{source}/{README}", "reason": "no_store"}], f"用語集の本体が無い: {source}")
+    items: list[dict[str, Any]] = []
+    contexts = _read_contexts(root, source, items)
+    known = {c["id"] for c in contexts}
+    terms: list[dict[str, Any]] = []
+    for cid, dentry in _scan_entries(root, f"{source}/{TERMS_DIR}", items):
+        drel = f"{source}/{TERMS_DIR}/{cid}"
+        if not dentry.is_dir():
+            items.append(_invalid_item(drel, "ディレクトリでない"))
+        elif cid not in known:
+            items.append(_invalid_item(drel, "対応するコンテキストが無い"))
+        else:
+            terms.extend(_read_context_terms(root, source, cid, items))
+    if items:
+        raise StoreError.from_items(items)
+    return {"contexts": contexts, "terms": sorted(terms, key=lambda t: (t["context"], t["term"]))}
+
+
+def _read_context_terms(root: Path, source: str, cid: str, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    terms, entries = [], []
+    for name, entry in _scan_entries(root, f"{source}/{TERMS_DIR}/{cid}", items):
+        rel = f"{source}/{TERMS_DIR}/{cid}/{name}"
+        if not entry.is_file() or not name.endswith(".json"):
+            items.append(_invalid_item(rel, ".json のファイルでない"))
+            continue
+        data = _read_object_entry(entry, rel, items)
+        if data is None:
+            continue
+        if not _nonempty_text(data, "term") or not _nonempty_text(data, "meaning"):
+            items.append(_invalid_item(rel, "term と meaning が空でない文字列でない"))
+            continue
+        if not unicodedata.is_normalized("NFC", data["term"]):
+            items.append(_invalid_item(rel, "term が NFC でない"))
+            continue
+        try:
+            expected = term_filename(data["term"])
+        except StoreError as exc:
+            items.extend({"path": rel, **i} for i in exc.items)
+            continue
+        if expected != name:
+            items.append(_invalid_item(rel, f"ファイル名が term から導く名前 {expected} と違う"))
+            continue
+        terms.append({**data, "context": cid})
+        entries.append((data["term"], name, True))
+    items.extend(_overlap_items(cid, entries))
+    return terms
+
+
+def build_tree(g: Mapping[str, Any]) -> dict[str, str]:
+    """旧い形の辞書から、本体のすべてのファイルを 本体からの相対パス → 本文 で組む。違反はすべて集めて `StoreError`。"""
+    items: list[dict[str, Any]] = []
+    tree = {README: readme_text()}
+    ids = set()
+    for ctx in g["contexts"]:
+        try:
+            check_context_id(ctx["id"])
+        except StoreError as exc:
+            items.extend(exc.items)
+            continue
+        ids.add(ctx["id"])
+        tree[f"{CONTEXTS_DIR}/{ctx['id']}.json"] = _format_context(ctx)
+    entries: dict[str, list[tuple[str, str, bool]]] = {}
+    for term in g["terms"]:
+        cid = term["context"]
+        if cid not in ids:
+            items.append({"context": cid, "term": term["term"], "reason": "invalid_context_id", "detail": "contexts に無い"})
+            continue
+        try:
+            fname = term_filename(term["term"])
+        except StoreError as exc:
+            items.extend({"context": cid, **i} for i in exc.items)
+            continue
+        entries.setdefault(cid, []).append((unicodedata.normalize("NFC", term["term"]), fname, True))
+        tree[f"{TERMS_DIR}/{cid}/{fname}"] = format_term(term)
+    for cid, es in entries.items():
+        items.extend(_overlap_items(cid, es))
+    if items:
+        raise StoreError.from_items(items)
+    return tree
+
+
+def _listdir(directory: Path) -> list[os.DirEntry[str]]:
+    with os.scandir(directory) as it:
+        return list(it)
+
+
+def _plan_context(root: Path, source: str, cid: str, terms: Sequence[Mapping[str, Any]]) -> tuple[list[tuple[Path, str]], Path, list[str]]:
+    """1 つのコンテキストの語の（書く先、本文）の並びと、読んだディレクトリ・名前の一覧を返す。ディレクトリは 1 回だけ読む。"""
+    check_context_id(cid)
+    ctx_file = safe_path(root, f"{source}/{CONTEXTS_DIR}/{cid}.json")
+    if not ctx_file.is_file():
+        raise StoreError.from_items(
+            [_invalid_item(f"{source}/{CONTEXTS_DIR}/{cid}.json", "コンテキストが無い")], f"コンテキストが無い: {cid}"
+        )
+    directory = safe_path(root, f"{source}/{TERMS_DIR}/{cid}")
+    names = [e.name for e in _listdir(directory)] if directory.is_dir() else []
+    actual = {unicodedata.normalize("NFC", n): n for n in names if not is_temp(n)}
+    batch, exact, pairs = [], set(), []
+    for term in terms:
+        fname = term_filename(term["term"])
+        batch.append((unicodedata.normalize("NFC", term["term"]), fname, True))
+        if fname in actual:
+            exact.add(fname)
+        pairs.append((directory / (actual[fname] if fname in actual else fname), format_term(term)))
+    # 読めない名前（`%XX` が UTF-8 でない）も、重なりの比べには置き換え文字で戻した語を使う
+    existing = [
+        (unicodedata.normalize("NFC", unquote(nfc.removesuffix(".json"))), nfc, False)
+        for nfc in actual
+        if nfc not in exact and nfc.endswith(".json")
+    ]
+    found = _overlap_items(cid, [*existing, *batch])
+    if found:
+        raise StoreError.from_items(found)
+    return pairs, directory, names
+
+
+def _plan_terms(root: Path, source: str, terms: Sequence[Mapping[str, Any]]) -> tuple[list[tuple[Path, str]], list[tuple[list[str], Path]]]:
+    by_context: dict[str, list[Mapping[str, Any]]] = {}
+    for term in terms:
+        by_context.setdefault(term["context"], []).append(term)
+    pairs, listings = [], []
+    for cid, group in by_context.items():
+        ps, directory, names = _plan_context(root, source, cid, group)
+        pairs += ps
+        listings.append((names, directory))
+    return pairs, listings
+
+
+def prepare_terms(root: Path, source: str, terms: Sequence[Mapping[str, Any]]) -> list[tuple[Path, str]]:
+    """`write_terms` の前半。既存の語と同じかの判定と書く先の決定だけを行い、（書く先、本文）の並びを返す。何も書かない。"""
+    return _plan_terms(root, source, terms)[0]
+
+
+def write_terms(root: Path, source: str, terms: Sequence[Mapping[str, Any]]) -> list[str]:
+    """語ファイルをまとめて書き、実際に書いたファイルの根からの相対パスを返す。判定で止まれば何も書かない。"""
+    pairs, listings = _plan_terms(root, source, terms)
+    for names, directory in listings:
+        sweep_temps(names, directory)
+        directory.mkdir(parents=True, exist_ok=True)
+    replace_files(pairs)
+    return [p.relative_to(root).as_posix() for p, _ in pairs]
+
+
+def tree_digest(root: Path, source: str) -> str:
+    """新しい形の用語集を構成するファイルだけの内容を表す SHA-256。ほかのファイルは数えない。"""
+    base = safe_path(root, source)
+    files = [base / README, *sorted((base / CONTEXTS_DIR).glob("*.json")), *sorted((base / TERMS_DIR).glob("*/*.json"))]
+    h = hashlib.sha256()
+    for path in sorted((f for f in files if f.is_file() and not is_temp(f.name)), key=lambda f: f.relative_to(base).as_posix()):
+        h.update(path.relative_to(base).as_posix().encode("utf-8") + b"\0" + path.read_bytes() + b"\0")
+    return h.hexdigest()
+
+
+# ---- 書き込み（一時ファイル → 名前の変更）・アクセス権・一時ファイルの片付け ------------------------------------------------
+
+
+def _file_digest(path: Path) -> Optional[str]:
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
+
+
+def replace_files(
+    pairs: Sequence[tuple[Path, str]], private: bool = False, expected: Optional[Mapping[Path, Optional[str]]] = None
+) -> None:
+    """渡したファイルをすべて一時ファイルへ書いてから、まとめて名前を変える。
+
+    `expected`（書く先 → 前提の本文の SHA-256。新しいファイルは `None`）を渡すと、名前を変える直前に読み直して確かめ、
+    違えば残りをやめて `ReplaceError`（`changed=True`）にする。`private=True` は作成者だけが読み書きできる状態で書く。
+    """
+    staged: list[tuple[Path, Path]] = []
+    try:
+        for dest, text in pairs:
+            staged.append((_stage_file(dest, text, private), dest))
+    except BaseException:
+        _remove_staged(t for t, _ in staged)
+        raise
+    done: list[Path] = []
+    for i, (tmp, dest) in enumerate(staged):
+        try:
+            if expected is not None and dest in expected and _file_digest(dest) != expected[dest]:
+                raise ReplaceError(f"書き換える直前に変わっていた: {dest}", done, dest, changed=True)
+            os.replace(tmp, dest)
+        except BaseException as exc:
+            _remove_staged(t for t, _ in staged[i:])
+            if isinstance(exc, ReplaceError):
+                raise
+            if isinstance(exc, OSError):
+                raise ReplaceError(f"名前を変えられない: {dest}: {exc}", done, dest) from exc
+            raise
+        done.append(dest)
+
+
+def _remove_staged(paths: Iterable[Path]) -> None:
+    for path in paths:
+        path.unlink(missing_ok=True)
+
+
+def _create_exclusive(dest: Path, mode: int) -> tuple[int, Path]:
+    """書く先と同じディレクトリへ一時ファイルを新しく作る。名前が既にあれば乱数を変えて作り直す。"""
+    clash: Optional[FileExistsError] = None
+    for _ in range(100):
+        tmp = dest.with_name(f".tmp-{os.getpid()}-{secrets.token_hex(4)}.tmp")
+        try:
+            return os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, mode), tmp
+        except FileExistsError as exc:
+            clash = exc
+    raise clash or FileExistsError(dest)
+
+
+def _stage_file(dest: Path, text: str, private: bool) -> Path:
+    """書く先と同じディレクトリへ一時ファイルを作り、アクセス権を整えてから本文を書く。"""
+    old = None if private else (os.stat(dest) if os.path.lexists(dest) else None)
+    mode = 0o666 if not private and old is None else 0o600
+    fd, tmp = _create_exclusive(dest, mode)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            if private:
+                _make_private(tmp)
+            elif old is not None:
+                _match_access(dest, tmp, old)
+            f.write(text.encode("utf-8"))
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return tmp
+
+
+def _match_access(src: Path, dst: Path, old: os.stat_result) -> None:
+    """元のファイルの所有者・グループ・ACL・モードビットを一時ファイルへそろえる。そろえられなければ `OSError`。"""
+    if hasattr(os, "chown") and (old.st_uid, old.st_gid) != (os.stat(dst).st_uid, os.stat(dst).st_gid):
+        os.chown(dst, old.st_uid, old.st_gid)
+    _copy_access(src, dst)
+    os.chmod(dst, stat.S_IMODE(old.st_mode))
+
+
+def _copy_access(src: Path, dst: Path) -> None:
+    """元のファイルの ACL（Windows は所有者とグループも）を一時ファイルへ写す。元に ACL が無ければ引き継いだ ACL を外す。"""
+    if sys.platform == "win32":
+        _copy_access_windows(src, dst)
+    elif sys.platform == "darwin":
+        _set_acl_darwin(dst, src)
+    else:
+        _copy_access_linux(src, dst)
+
+
+def _acl_linux(path: Path) -> Optional[bytes]:
+    try:
+        return os.getxattr(path, ACL_ACCESS)
+    except OSError as exc:
+        if exc.errno in (errno.ENODATA, errno.ENOTSUP):
+            return None
+        raise
+
+
+def _copy_access_linux(src: Path, dst: Path) -> None:
+    want = _acl_linux(src)
+    if want is not None:
+        os.setxattr(dst, ACL_ACCESS, want)
+    elif _acl_linux(dst) is not None:
+        os.removexattr(dst, ACL_ACCESS)
+    if _acl_linux(dst) != want:
+        raise OSError(errno.EIO, f"ACL を写せなかった: {dst}")
+
+
+def _set_acl_darwin(dst: Path, src: Optional[Path]) -> None:
+    """macOS: `src` の ACL を `dst` へ設定する。`src` が `None`、または ACL が無ければ空の ACL にする。"""
+    import ctypes
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    for fn in (libc.acl_get_file, libc.acl_init):
+        fn.restype = ctypes.c_void_p
+    acl = None
+    if src is not None:
+        acl = libc.acl_get_file(os.fsencode(src), 0x100)  # ACL_TYPE_EXTENDED
+        if not acl and ctypes.get_errno() != errno.ENOENT:
+            raise OSError(ctypes.get_errno(), f"ACL を読めない: {src}")
+    if not acl:
+        acl = libc.acl_init(0)
+    try:
+        libc.acl_set_file.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.c_void_p]
+        if libc.acl_set_file(os.fsencode(dst), 0x100, acl) != 0:
+            raise OSError(ctypes.get_errno(), f"ACL を設定できない: {dst}")
+    finally:
+        libc.acl_free.argtypes = [ctypes.c_void_p]
+        libc.acl_free(acl)
+
+
+_SE_FILE_OBJECT = 1
+_OWNER_GROUP_DACL = 0x1 | 0x2 | 0x4
+_PROTECTED_DACL = 0x80000000
+_UNPROTECTED_DACL = 0x20000000
+_SE_DACL_PROTECTED = 0x1000
+
+
+def _win_check(rc: int, what: str) -> None:
+    if rc:
+        raise OSError(None, what, None, rc)
+
+
+def _copy_access_windows(src: Path, dst: Path) -> None:
+    """Windows: 元のファイルの DACL・継承を止めているか・所有者・グループを一時ファイルへ写す。"""
+    import ctypes
+
+    adv = ctypes.WinDLL("advapi32", use_last_error=True)  # type: ignore[attr-defined]
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    owner, group, dacl, sd = (ctypes.c_void_p() for _ in range(4))
+    _win_check(
+        adv.GetNamedSecurityInfoW(
+            str(src),
+            _SE_FILE_OBJECT,
+            _OWNER_GROUP_DACL,
+            ctypes.byref(owner),
+            ctypes.byref(group),
+            ctypes.byref(dacl),
+            None,
+            ctypes.byref(sd),
+        ),
+        f"アクセス権を読めない: {src}",
+    )
+    try:
+        control, revision = ctypes.c_ushort(), ctypes.c_ulong()
+        adv.GetSecurityDescriptorControl(sd, ctypes.byref(control), ctypes.byref(revision))
+        flag = _PROTECTED_DACL if control.value & _SE_DACL_PROTECTED else _UNPROTECTED_DACL
+        _win_check(
+            adv.SetNamedSecurityInfoW(str(dst), _SE_FILE_OBJECT, _OWNER_GROUP_DACL | flag, owner, group, dacl, None),
+            f"アクセス権を設定できない: {dst}",
+        )
+    finally:
+        k32.LocalFree(sd)
+
+
+def _make_private_windows(path: Path) -> None:
+    """Windows: DACL を作成者（今のプロセスのトークンの利用者）だけに読み書きを許すものに替え、継承を止める。"""
+    import ctypes
+
+    adv = ctypes.WinDLL("advapi32", use_last_error=True)  # type: ignore[attr-defined]
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    k32.GetCurrentProcess.restype = ctypes.c_void_p
+    adv.OpenProcessToken.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_void_p)]
+    adv.GetTokenInformation.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong)]
+    k32.CloseHandle.argtypes = [ctypes.c_void_p]
+    token = ctypes.c_void_p()
+    if not adv.OpenProcessToken(k32.GetCurrentProcess(), 0x8, ctypes.byref(token)):  # TOKEN_QUERY
+        raise ctypes.WinError(ctypes.get_last_error())  # type: ignore[attr-defined]
+    try:
+        size = ctypes.c_ulong()
+        adv.GetTokenInformation(token, 1, None, 0, ctypes.byref(size))  # TokenUser。必要な大きさを得る
+        buf = ctypes.create_string_buffer(size.value)
+        if not adv.GetTokenInformation(token, 1, buf, size, ctypes.byref(size)):
+            raise ctypes.WinError(ctypes.get_last_error())  # type: ignore[attr-defined]
+        sid_text = ctypes.c_wchar_p()
+        if not adv.ConvertSidToStringSidW(ctypes.c_void_p.from_buffer_copy(buf), ctypes.byref(sid_text)):
+            raise ctypes.WinError(ctypes.get_last_error())  # type: ignore[attr-defined]
+        sddl = f"D:P(A;;FA;;;{sid_text.value})"
+    finally:
+        k32.CloseHandle(token)
+    sd, dacl, present, defaulted = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_int(), ctypes.c_int()
+    if not adv.ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, ctypes.byref(sd), None):
+        raise ctypes.WinError(ctypes.get_last_error())  # type: ignore[attr-defined]
+    try:
+        adv.GetSecurityDescriptorDacl(sd, ctypes.byref(present), ctypes.byref(dacl), ctypes.byref(defaulted))
+        _win_check(
+            adv.SetNamedSecurityInfoW(str(path), _SE_FILE_OBJECT, 0x4 | _PROTECTED_DACL, None, None, dacl, None),
+            f"アクセス権を設定できない: {path}",
+        )
+    finally:
+        k32.LocalFree(sd)
+
+
+def _make_private(path: Path) -> None:
+    """作ったばかりのファイルを、本文を書く前に作成者だけが読み書きできる状態にする。できなければ `OSError`。"""
+    if sys.platform == "win32":
+        _make_private_windows(path)
+        return
+    if sys.platform == "darwin":
+        _set_acl_darwin(path, None)
+    elif _acl_linux(path) is not None:
+        os.removexattr(path, ACL_ACCESS)
+    os.chmod(path, 0o600)
+    if stat.S_IMODE(os.stat(path).st_mode) & 0o077:
+        raise OSError(errno.EIO, f"作成者だけにできなかった: {path}")
+
+
+def _pid_state(pid: int) -> str:
+    """pid のプロセスが `alive`・`dead`・`unknown` のどれかを返す。Windows では `os.kill` を使わない。"""
+    if sys.platform == "win32":
+        return _pid_state_windows(pid)
+    state = "alive"
+    try:
+        os.kill(pid, 0)
+    except OSError as exc:
+        state = "dead" if isinstance(exc, ProcessLookupError) else "alive" if isinstance(exc, PermissionError) else "unknown"
+    return state
+
+
+def _pid_state_windows(pid: int, kernel32: Any = None, last_error: Any = None) -> str:
+    if kernel32 is None:
+        import ctypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+        last_error = ctypes.get_last_error  # type: ignore[attr-defined]
+    handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return "dead" if last_error() == 87 else "unknown"  # ERROR_INVALID_PARAMETER: その pid のプロセスが無い
+    try:
+        import ctypes
+
+        code = ctypes.c_ulong()
+        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+            return "unknown"
+        return "alive" if code.value == 259 else "dead"  # STILL_ACTIVE
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def sweep_temps(names: Iterable[str], directory: Path) -> None:
+    """`names`（呼び元が読んだ名前の一覧）のうち、pid のプロセスが無いと確かめられた一時ファイルだけを消す。"""
+    for name in names:
+        match = _TEMP.fullmatch(name)
+        if match and int(match.group(1)) != os.getpid() and _pid_state(int(match.group(1))) == "dead":
+            (directory / name).unlink(missing_ok=True)

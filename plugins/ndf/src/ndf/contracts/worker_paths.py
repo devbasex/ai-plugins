@@ -623,7 +623,7 @@ def _fill_data(wd: WorkDir, fd: int, name: str, data: bytes, existing: Optional[
         f.write(data)
 
 
-_ACL_ACCESS = "system.posix_acl_access"
+ACL_ACCESS = "system.posix_acl_access"
 
 
 def _refuse_acl(wd: WorkDir, name: str, existing: os.stat_result) -> None:
@@ -665,7 +665,7 @@ def has_acl(fd: int) -> bool:
 def _has_acl(fd: int) -> bool:
     """`O_PATH` で開いた記述子（`/proc/self/fd` 経由）に拡張 ACL があるか。確かめられなければ真（置き換えない側へ倒す）。"""
     try:
-        os.getxattr(f"/proc/self/fd/{fd}", _ACL_ACCESS)
+        os.getxattr(f"/proc/self/fd/{fd}", ACL_ACCESS)
     except OSError as e:
         return e.errno not in (errno.ENODATA, errno.ENOTSUP, errno.EOPNOTSUPP)
     return True
@@ -727,7 +727,7 @@ def _drop_inherited_acl(fd: int, name: str) -> None:
     if not hasattr(os, "removexattr"):
         return
     try:
-        os.removexattr(fd, _ACL_ACCESS)
+        os.removexattr(fd, ACL_ACCESS)
     except OSError as e:
         if e.errno not in (errno.ENODATA, errno.ENOTSUP, errno.EOPNOTSUPP):
             raise EntryUnsafe(name, "acl") from None
