@@ -92,6 +92,8 @@ _SCHEMA_VALUE_KEYS = (
     "attempts",
     "same_cause",
     "count",
+    "complexity",
+    "length",
     "requeue",
     "binding_seconds",
     "earlier_removals",

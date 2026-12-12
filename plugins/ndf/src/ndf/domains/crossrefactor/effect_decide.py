@@ -13,7 +13,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
 from ndf.contracts import limits
-from ndf.domains.crossrefactor.items_decide import Status
+from ndf.domains.crossrefactor.items_decide import TECHNIQUE, Status
 
 FLOOR_POLICY = "cross-refactoring.effect-floor"
 # 関数ごとに測る値。上限の方針のキーと効き目の種類も同じ名前を使う
@@ -27,11 +27,12 @@ NO_DUPLICATE = "重複を消す相手の場所が無いか実在しない"
 
 def effect_floor(project: Mapping[str, Any]) -> dict[str, int]:
     """基準 `{complexity, length}`。プロジェクトの設定に書いたキーだけが既定値に代わる（値の形は設定のスキーマが確かめる）。"""
-    declared = project.get("refactor", {}).get("effect_floor", {})
-    return {key: declared.get(key, int(limits.value(FLOOR_POLICY, key))) for key in MEASURES}
+    refactor = project["refactor"] if "refactor" in project else {}
+    declared = refactor["effect_floor"] if "effect_floor" in refactor else {}
+    return {key: declared[key] if key in declared else int(limits.value(FLOOR_POLICY, key)) for key in MEASURES}
 
 
-def kinds_of(item: Mapping[str, Any]) -> list[str]:
+def declared_kinds(item: Mapping[str, Any]) -> list[str]:
     """申告した効き目の種類のうち、知っている値。配列でない申告は、申告なしとして扱う。"""
     declared = item.get("effect_kinds")
     return [kind for kind in KINDS if kind in declared] if isinstance(declared, list) else []
@@ -42,7 +43,7 @@ def _rejection(item: Mapping[str, Any], rejected: Sequence[Mapping[str, Any]]) -
     answer = item.get("answers_rejection")
     if isinstance(answer, str) and answer.strip():
         return None
-    same = [r for r in rejected if all(r.get(key) == item.get(key) for key in ("path", "symbol", "technique"))]
+    same = [r for r in rejected if all(r.get(key) == item.get(key) for key in ("path", "symbol", TECHNIQUE))]
     return f"前に取り消した項目と同じで、その理由への対処が無い: {same[-1].get('reason')}" if same else None
 
 
@@ -59,7 +60,7 @@ def screen(
     if again is not None:
         return again
     if require_kind:
-        kinds = kinds_of(item)
+        kinds = declared_kinds(item)
         if not kinds:
             return NO_KIND
         if DUPLICATION in kinds and duplicate_ok:
@@ -80,7 +81,7 @@ def after_of(target: Optional[Mapping[str, int]], added: Sequence[Mapping[str, i
     return {key: max(values[key] for values in found) for key in MEASURES} if found else None
 
 
-def totals(items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+def effect_totals(items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """採った項目の前後の合計と、前後とも測れた項目の数（`measured`）。
 
     複雑度と行数は、片方だけを測れた項目を足すと前後を比べられなくなるため、前後とも測れた項目だけを足す。

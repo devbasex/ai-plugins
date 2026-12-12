@@ -17,13 +17,13 @@ from typing import Any, Optional
 import lizard
 from lizard_languages import get_reader_for
 
-from ndf.adapters.git import Git
+from ndf.adapters.git import NO_RENAMES, Git
 from ndf.domains.crossrefactor import effect_decide, symbols_decide, tests_decide
 
 Values = dict[str, int]
 
 
-def _inside(work: Path, path: str) -> Optional[Path]:
+def _within_work(work: Path, path: str) -> Optional[Path]:
     """`work` の中にあるファイル。無い・外を指す（シンボリックリンクの先を含む）・パスとして読めなければ None。"""
     try:
         found = (work / path).resolve()
@@ -32,17 +32,22 @@ def _inside(work: Path, path: str) -> Optional[Path]:
         return None
 
 
-def _decoded(data: Optional[bytes]) -> Optional[str]:
+def _utf8_or_none(data: Optional[bytes]) -> Optional[str]:
     try:
         return data.decode("utf-8") if data is not None else None
     except UnicodeDecodeError:  # noqa: NDF401 ファイル: UTF-8 でないファイルは未測定として扱う
         return None
 
 
-def _read(work: Path, path: str) -> Optional[str]:
-    found = _inside(work, path)
+def _blank_if_missing(text: Optional[str]) -> str:
+    """読めない・存在しないファイルは、空のファイルとして数える（消えたファイルと新しいファイルの行数を片側だけ数えるため）。"""
+    return "" if text is None else text
+
+
+def _source_of(work: Path, path: str) -> Optional[str]:
+    found = _within_work(work, path)
     try:
-        return _decoded(found.read_bytes()) if found is not None else None
+        return _utf8_or_none(found.read_bytes()) if found is not None else None
     except OSError:  # noqa: NDF401 ファイル: 読めないファイルは未測定として扱う
         return None
 
@@ -75,49 +80,57 @@ def _functions_in(path: str, source: str) -> Optional[dict[str, Values]]:
     return out
 
 
+def _defined(path: str, source: str) -> dict[str, Values]:
+    """測れない（対応しない言語・読めない中身）ファイルは、関数を持たないものとして扱う。"""
+    found = _functions_in(path, source)
+    return {} if found is None else found
+
+
 def functions(work: Path, path: str) -> Optional[dict[str, Values]]:
     """ファイルの関数ごとの `{complexity, length}`。対応しない言語と読めないファイルは None。"""
-    source = _read(work, path)
+    source = _source_of(work, path)
     return _functions_in(path, source) if source is not None else None
 
 
-def _last(name: str) -> str:
+def _leaf(name: str) -> str:
     return re.split(r"\.|::", name)[-1]
 
 
-def _named(path: str, symbol: str, names: Sequence[str]) -> list[str]:
+def _matching_names(path: str, symbol: str, names: Sequence[str]) -> list[str]:
     """`symbol` が指す名前。Python のクラス付きの名前は全体の一致だけを見て、別のクラスの同名のメソッドと混ぜない。"""
     if symbol in names:
         return [symbol]
     if path.endswith(symbols_decide.PYTHON_SUFFIX) and "." in symbol:
         return []
-    return [n for n in names if _last(n) == _last(symbol)]
+    return [n for n in names if _leaf(n) == _leaf(symbol)]
 
 
 def measure(work: Path, path: str, symbol: str) -> Optional[Values]:
     """対象の関数の値。関数でない・見つからない・測れなければ None。"""
-    found = functions(work, path) or {}
-    return effect_decide.after_of(None, [found[n] for n in _named(path, symbol, list(found))])
+    found = functions(work, path)
+    if found is None:
+        return None
+    return effect_decide.after_of(None, [found[n] for n in _matching_names(path, symbol, list(found))])
 
 
-def exists(work: Path, ref: Mapping[str, Any]) -> bool:
+def peer_exists(work: Path, ref: Mapping[str, Any]) -> bool:
     """重複の相手の場所 `{path, symbol}`（`symbol` は省略可）が作業場所に実在するか。"""
     path, symbol = ref.get("path"), ref.get("symbol")
-    if not isinstance(path, str) or not path or _inside(work, path) is None:
+    if not isinstance(path, str) or not path or _within_work(work, path) is None:
         return False
     if symbol is None:
         return True
-    source = _read(work, path)
+    source = _source_of(work, path)
     if not isinstance(symbol, str) or source is None:
         return False
     if not path.endswith(symbols_decide.PYTHON_SUFFIX):
         # 関数でない名前（クラス・SQL など）と、測れない言語の名前も相手になるため、語として現れるかを見る
-        return re.search(rf"(?<!\w){re.escape(_last(symbol))}(?!\w)", source) is not None
+        return re.search(rf"(?<!\w){re.escape(_leaf(symbol))}(?!\w)", source) is not None
     try:
         names = [s.name for s in symbols_decide.python_symbols(path, source)]
     except symbols_decide.SymbolsError:  # noqa: NDF401 ファイル: 構文の誤りのファイルは、相手の名前を確かめられない
         return False
-    return bool(_named(path, symbol, [*names, *(_functions_in(path, source) or {})]))
+    return bool(_matching_names(path, symbol, [*names, *_defined(path, source)]))
 
 
 def screen_items(
@@ -133,9 +146,9 @@ def screen_items(
     for item in items:
         before = measure(work, item["path"], item["symbol"])
         ref = item.get("duplicate_of")
-        why = effect_decide.screen(item, before, isinstance(ref, Mapping) and exists(work, ref), rejected, require_kind, floor)
+        why = effect_decide.screen(item, before, isinstance(ref, Mapping) and peer_exists(work, ref), rejected, require_kind, floor)
         if why is None:
-            kept.append({**item, "effect": {"kinds": effect_decide.kinds_of(item), "before": before}})
+            kept.append({**item, "effect": {"kinds": effect_decide.declared_kinds(item), "before": before}})
         else:
             skipped.append({**item, "reason": why})
     return kept, skipped
@@ -143,13 +156,13 @@ def screen_items(
 
 def _added(old: Mapping[str, str], new: Mapping[str, str], target: str, symbol: str) -> list[Values]:
     """変えたファイルで増えた関数の値。ほかのファイルから移しただけの関数は数えない（移した対象そのものは、対象の後の値として数える）。"""
-    known = {path: _functions_in(path, text) or {} for path, text in old.items()}
+    known = {path: _defined(path, text) for path, text in old.items()}
     moved = {name for names in known.values() for name in names}
-    moved -= set(_named(target, symbol, list(known[target]))) if target in known else set()
+    moved -= set(_matching_names(target, symbol, list(known[target]))) if target in known else set()
     return [
         values
         for path, text in new.items()
-        for name, values in (_functions_in(path, text) or {}).items()
+        for name, values in _defined(path, text).items()
         if name not in known[path] and name not in moved
     ]
 
@@ -163,12 +176,12 @@ def record_after(work: Path, item: dict[str, Any]) -> None:
     git = Git(work)
     start, target = item["start"], item["path"]
     # 改名を 1 つのファイルにまとめさせず、消えたファイルの行数も前の値に入れる
-    changed = git.changed_files(start, "HEAD", "--no-renames")
+    changed = git.changed_files(start, "HEAD", NO_RENAMES)
     if not tests_decide.is_test_file(target):
         changed = [path for path in changed if not tests_decide.is_test_file(path)]
     blobs = git.blobs(*(f"{start}:{path}" for path in changed)) if changed else []
-    old = {path: _decoded(blob) or "" for path, blob in zip(changed, blobs, strict=True)}
-    new = {path: _read(work, path) or "" for path in changed}
+    old = {path: _blank_if_missing(_utf8_or_none(blob)) for path, blob in zip(changed, blobs, strict=True)}
+    new = {path: _blank_if_missing(_source_of(work, path)) for path in changed}
     after = effect_decide.after_of(measure(work, target, item["symbol"]), _added(old, new, target, item["symbol"]))
     lines = {side: sum(len(text.splitlines()) for text in texts.values()) for side, texts in (("before", old), ("after", new))}
     item["effect"] = {**item["effect"], "after": after, effect_decide.FILES_LINES: lines}

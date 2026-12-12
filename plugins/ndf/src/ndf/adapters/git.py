@@ -71,6 +71,7 @@ NO_LAZY_FETCH = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
 # （diff・log・rev-parse）と、`--` を受けないもの（merge）は `END_OF_OPTIONS`（git 2.24 以降）を ref の
 # 前に置き、checkout は SHA へ解決してから渡し、`--` の後を ref として読むもの（merge-base・show-ref・remote・fetch）は `--` の後に置く。`-` で始まる値は option にならず、ref として読めずに失敗する
 END_OF_OPTIONS = "--end-of-options"
+NO_RENAMES = "--no-renames"
 # `ls-tree` の pathspec を、作業場所の位置に依らずリポジトリの根から読む指定
 FULL_TREE = "--full-tree"
 # 進行中のマージの相手を指す参照
@@ -739,7 +740,7 @@ class Git:
             "log",
             "--raw",
             "--no-abbrev",
-            "--no-renames",
+            NO_RENAMES,
             "--diff-merges=remerge",
             "--no-show-signature",
             "--no-relative",

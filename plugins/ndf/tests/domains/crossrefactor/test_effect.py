@@ -126,7 +126,7 @@ def test_totals_count_only_adopted_and_measured_items():
         one("reverted", {"complexity": 9, "length": 40}, {"complexity": 4, "length": 15}, {"before": 1, "after": 1}),
         {"status": "adopted"},
     ]
-    assert effect_decide.totals(items) == {
+    assert effect_decide.effect_totals(items) == {
         "measured": 1,
         "before": {"complexity": 9, "length": 40, "files_lines": 110},
         "after": {"complexity": 4, "length": 15, "files_lines": 102},
@@ -182,20 +182,20 @@ def test_unreadable_files_are_unmeasured(work):
 
 def test_duplicate_must_be_in_the_workspace(work):
     (work / "run.sh").write_text("foo() {\n  echo 1\n}\n", encoding="utf-8")
-    assert effect.exists(work, {"path": "lib/a.py"})
-    assert effect.exists(work, {"path": "lib/a.py", "symbol": "Runner"})
-    assert effect.exists(work, {"path": "lib/a.py", "symbol": "scale.twice"})
-    assert effect.exists(work, {"path": "run.sh", "symbol": "foo"})
-    assert not effect.exists(work, {"path": "run.sh", "symbol": "fo"})
-    assert not effect.exists(work, {"path": "lib/a.py", "symbol": "gone"})
-    assert not effect.exists(work, {"path": "lib/gone.py"})
-    assert not effect.exists(work / "lib", {"path": "../run.sh"})
-    assert not effect.exists(work / "lib", {"path": str(work / "run.sh")})
+    assert effect.peer_exists(work, {"path": "lib/a.py"})
+    assert effect.peer_exists(work, {"path": "lib/a.py", "symbol": "Runner"})
+    assert effect.peer_exists(work, {"path": "lib/a.py", "symbol": "scale.twice"})
+    assert effect.peer_exists(work, {"path": "run.sh", "symbol": "foo"})
+    assert not effect.peer_exists(work, {"path": "run.sh", "symbol": "fo"})
+    assert not effect.peer_exists(work, {"path": "lib/a.py", "symbol": "gone"})
+    assert not effect.peer_exists(work, {"path": "lib/gone.py"})
+    assert not effect.peer_exists(work / "lib", {"path": "../run.sh"})
+    assert not effect.peer_exists(work / "lib", {"path": str(work / "run.sh")})
 
 
 @pytest.mark.parametrize("ref", [{}, {"path": ""}, {"path": 1}, {"path": "lib/a.py", "symbol": 1}, {"path": "a\0b"}])
 def test_malformed_duplicate_does_not_exist(work, ref):
-    assert not effect.exists(work, ref)
+    assert not effect.peer_exists(work, ref)
 
 
 # --- screen_items / record_after ---
