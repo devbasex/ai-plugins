@@ -125,6 +125,9 @@ def test_resuming_with_only_the_judge_keeps_the_documents_given_to_the_reviewers
         raise KeyboardInterrupt
 
     heavy = {"text": "落ちる", "severity": "critical", "impact": IMPACT, "path": "doc.md", "line": 3}
+    # 本番の run は、PR を読めた時点で対象のリポジトリを状態ファイルへ書く（偽の環境はメモリにだけ置く）
+    state = store.state_pr(tmp_path / "st", PR)
+    store.write_object(state.path, {store.ORIGIN_KEY: PR, store.REPO_KEY: "o/r"})
     kept = []
     for script, issue in (({"codex": [[heavy]], "kiro": [[]]}, "7"), ({}, "99")):
         fake = Fake(tmp_path / "st", script)
@@ -132,7 +135,7 @@ def test_resuming_with_only_the_judge_keeps_the_documents_given_to_the_reviewers
         with pytest.raises(KeyboardInterrupt):
             _run(capsys, monkeypatch, fake, work.wt, "--issue", issue)
         assert len(fake.calls) == (2 if script else 0) and fake.judged
-        kept.append(store.read_state(store.state_pr(fake.state_dir, PR))[store.BRIEF_DOCS])
+        kept.append(store.read_state(state)[store.BRIEF_DOCS])
     assert kept[0] == kept[1] and kept[0]["asked"][0] == [7]
 
 
