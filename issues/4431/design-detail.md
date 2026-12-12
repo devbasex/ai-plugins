@@ -217,7 +217,7 @@ plugins/ndf/
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| `OUTPUT_KEY` | 定数 | `core/change_request.py` | `"change_request"`（結果の `outputs` のキー、作業の入力の名前、`when_input` のキーで同じ名前を使う。`kinds.json` は JSON なので字面で持ち、コードはこの定数を使う） |
+| `OUTPUT_KEY` | 定数 | `core/change_request.py` | `"change_request"`（結果の `outputs` のキー、作業の入力の名前、`when_input` のキーで同じ名前を使う。`kinds.json` は JSON なので字面で持ち、コードは、`contracts/worker_kinds.py` の定数 `CHANGE_REQUEST_KEY` を使う。`OUTPUT_KEY` もその値である。モジュールの依存の表（`checks/children.json`）が `progress/plan_runs.py` から `core/change_request.py` を読むことを認めていないので、両方が読める `contracts` に置く） |
 | `FIXED`・`DEFERRED` | 定数 | `core/change_request.py` | `"fixed"`・`"deferred"` |
 
 ### 既存の部品の再利用

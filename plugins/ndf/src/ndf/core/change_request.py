@@ -22,11 +22,12 @@ from typing import Any, Optional
 from ndf.adapters import git, github
 from ndf.adapters.github_limits import GitHubError
 from ndf.adapters.publish import Publisher
+from ndf.contracts.worker_kinds import CHANGE_REQUEST_KEY
 
 log = logging.getLogger(__name__)
 
 # 結果の `outputs` のキー・作業の入力の名前・`when_input` のキーで同じ名前を使う
-OUTPUT_KEY = "change_request"
+OUTPUT_KEY = CHANGE_REQUEST_KEY
 FIXED = "fixed"
 DEFERRED = "deferred"
 
