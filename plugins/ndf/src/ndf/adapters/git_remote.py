@@ -85,7 +85,7 @@ def fetched_shas(porcelain: str) -> list[str]:
     return [parts[2] for parts in (line.split(" ") for line in porcelain.splitlines()) if len(parts) == 4 and parts[3] == "FETCH_HEAD"]
 
 
-def fetch_ref(g: Git, remote: str, ref: str, *, probe: bool = False) -> str:
+def fetch_ref(g: Git, remote: str, ref: str, *, probe: bool = False, reuse: bool = False) -> str:
     """リモート `remote` の参照 `ref`（`refs/...` の完全な名前）を取得し、取得した SHA を返す。
 
     取得先を持たない refspec を `--porcelain` で 1 回取得し（`Git.fetch_reported`）、出力の `FETCH_HEAD` の行から SHA を読む。
@@ -95,9 +95,14 @@ def fetch_ref(g: Git, remote: str, ref: str, *, probe: bool = False) -> str:
 
     `probe` なら確かめのための取得にする（#5233 の F5）。Git のバージョンによらず `ls-remote` の出力の SHA を、作業場所の参照・`FETCH_HEAD`・
     設定を変えない取得（`Git.fetch_commits` の `probe`）で取得する。`FETCH_HEAD` を書かない取得では `--porcelain` の出力が空に
-    なるので使わない。照会・取得のどの失敗も `GitError`（`--porcelain` を前提にした `FetchUnsupported` は送出しない）。"""
+    なるので使わない。照会・取得のどの失敗も `GitError`（`--porcelain` を前提にした `FetchUnsupported` は送出しない）。
+
+    `reuse` は `probe` と一緒に渡し、照会した SHA のコミットが手元にあれば取得しない。コミットがあるかは `cat-file` 1 回で確かめる。
+    手元にあれば、git の起動は照会と確認の 2 回で済む。確かめずにいつも取得する案では、`fetch` が通信しなくても子の `rev-list` を
+    起動するので 3 回になる。手元に無ければ、確認の 1 回が増える。そのため、先頭がふつう手元にある呼び手だけが渡す（`brief` は、
+    マージ先を取得する `run` と同じ作業場所で実行する。#5304）。"""
     if probe:
-        return _fetch_by_sha(g, remote, ref, probe=True)
+        return _fetch_by_sha(g, remote, ref, probe=True, reuse=reuse)
     done = g.fetch_reported(remote, ref)
     if done.returncode == USAGE_ERROR and "porcelain" in done.stderr:
         return _fetch_by_sha(g, remote, ref)
@@ -109,7 +114,7 @@ def fetch_ref(g: Git, remote: str, ref: str, *, probe: bool = False) -> str:
     return fetched[0]
 
 
-def _fetch_by_sha(g: Git, remote: str, ref: str, probe: bool = False) -> str:
+def _fetch_by_sha(g: Git, remote: str, ref: str, probe: bool = False, reuse: bool = False) -> str:
     """`fetch --porcelain` の無い Git と `probe` での `fetch_ref`。`ls-remote` は末尾の一致で当たるので、名前が `ref` と同じ行だけを読む。"""
     listed = g.attempt(*(NO_REDIRECTS if probe else ()), "ls-remote", END_OF_OPTIONS, remote, ref)
     if listed.returncode != 0:
@@ -117,6 +122,8 @@ def _fetch_by_sha(g: Git, remote: str, ref: str, probe: bool = False) -> str:
     sha = next((s for s, _, name in (line.partition("\t") for line in listed.stdout.splitlines()) if name == ref), None)
     if sha is None:
         raise GitError(f"{remote} に {ref} が無い")
+    if reuse and not g.pinned().missing_objects([sha]):
+        return sha
     got = g.fetch_commits(remote, [sha], probe=probe)
     if got.returncode != 0 and probe:
         raise GitError(f"{remote} から {ref} の {sha[:12]} の取得に失敗した: {mask_urls(got.stderr.strip())}")

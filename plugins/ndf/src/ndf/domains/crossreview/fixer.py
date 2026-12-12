@@ -426,6 +426,15 @@ def take_fix(
     return fix
 
 
+def keep_brief_docs(run: FixRun) -> None:
+    """相手役か修正担当へ渡す設計文書を、起動の前に状態へ残す。`brief --from-run` が、run の途中でも中断した後でも同じ文書を渡せる
+    ようにする（#5304）。設計文書を渡さない起動（判定役だけの再開・前回の結果を返すだけの起動）では呼ばず、前の記録を変えない。"""
+    chosen = fix_brief.docs_record(run.brief.docs, replace(run.cfg.brief_args, design_pr=run.cfg.every_section))
+    if run.data.get(store.BRIEF_DOCS) != chosen:
+        store.note_docs(run.ref, chosen)
+        run.data[store.BRIEF_DOCS] = chosen  # 後の保存が前の記録へ戻さない
+
+
 def _note_designs(run: FixRun) -> None:
     """修正担当へ渡す承認済みの設計を、起動の前にラウンドの記録へ書いて保存する。結果を書いた後に中断しても、再開と `merge-fix` が、
     結果を読み込む起動の引数でなく、渡した設計で結果を照らせるようにする（PR 5722 の r2-6）。"""
@@ -502,6 +511,7 @@ def run_fixer(
     if extra.tests_only:
         open_, handed = (), ()
     prompt = _fix_prompt(run, open_, handed, result_path, extra)
+    keep_brief_docs(run)
     _note_designs(run)
     status, how = _launch_fixer(run, round_no, prompt, result_path, launch)
     _save_session(run)

@@ -873,6 +873,16 @@ def test_open_existing_subdir_opens_without_creating_or_following_a_link(workdir
     assert not (d / "none").exists()
 
 
+def test_create_file_unshared_leaves_nothing_where_others_can_replace_it(tmp_path):
+    with worker_paths.open_workdir(tmp_path) as wd:
+        tmp_path.chmod(0o777)
+        with pytest.raises(worker_paths.EntryUnsafe):
+            worker_paths.create_file(wd, "a.md", b"one", unshared=True)
+        assert list(tmp_path.iterdir()) == []
+        tmp_path.chmod(0o1777)
+        assert worker_paths.create_file(wd, "a.md", b"one", unshared=True) is True
+
+
 def test_create_file_creates_only_when_the_name_is_empty(tmp_path):
     d = tmp_path / "w"
     d.mkdir()

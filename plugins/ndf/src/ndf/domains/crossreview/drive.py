@@ -52,7 +52,6 @@ from __future__ import annotations
 
 import shutil
 import tempfile
-import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -648,6 +647,7 @@ def _round_results(run: _Run, round_no: int, prep: reviewing.Prepared, launch: L
         run.remarks = [*run.remarks, *run.unread_reviews()]
         run.unread_reviews = None
     remarks = reviewing.remarks_file(run, round_no, reviewing.remarks(run, prep))
+    fixer.keep_brief_docs(run)
     got = reviewing.review_round(run, round_no, prep, remarks, launch, held)
     if got.silent:
         # 誰も差分を読めないまま収束と判定しない（#3893）。状態ファイルはこのラウンドを持たないので、直して打ち直せば続く。
@@ -826,27 +826,11 @@ def drive(
     run = _start(cfg, reader_for, clean, timer.clock)
     run.ci_for = ci_for
     try:
-        return _drive_rounds(run, _noting_docs(run, launch), reader_for, timer)
+        return _drive_rounds(run, launch, reader_for, timer)
     finally:
         # 止まったときも資料を消す。消せなくても結果は変えない（次の実行は新しいディレクトリを作る。#3955）
         if run.input_dir is not None:
             shutil.rmtree(run.input_dir, ignore_errors=True)
-
-
-def _noting_docs(run: _Run, launch: Launcher) -> Launcher:
-    """最初の担当の起動の直前に、渡す設計文書を状態に残す起動。`brief --from-run` が、run の途中でも中断した後でも同じ文書を
-    渡せるようにする（#5304）。前回の結果を返しただけの起動は、選んだ文書を誰にも渡していないので前の記録を変えない。"""
-    lock = threading.Lock()  # 席は並べて起動する
-
-    def noted(spec: agents.Launch) -> agents.AgentStatus:
-        with lock:
-            chosen = fix_brief.docs_record(run.brief.docs, replace(run.cfg.brief_args, design_pr=run.cfg.every_section))
-            if run.data.get(store.BRIEF_DOCS) != chosen:
-                store.note_docs(run.ref, chosen)
-                run.data[store.BRIEF_DOCS] = chosen  # 後の `_save` が前の記録へ戻さない
-        return launch(spec)
-
-    return noted
 
 
 def _note_lost_progress(run: _Run, prior: carry.Prior) -> None:

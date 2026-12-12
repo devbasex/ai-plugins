@@ -94,6 +94,20 @@ def test_fetch_ref_probe_reads_ls_remote_and_fetches_the_sha_without_porcelain()
     assert fetching[-2:] == ["origin", SHA]
 
 
+@pytest.mark.parametrize("missing", [frozenset(), frozenset({SHA})], ids=["held", "absent"])
+def test_fetch_ref_with_reuse_fetches_only_an_absent_commit(monkeypatch: pytest.MonkeyPatch, missing: frozenset[str]) -> None:
+    calls: list[list[str]] = []
+
+    def runner(args: list[str], cwd: Any) -> git.Completed:
+        calls.append(args)
+        return git.Completed(0, f"{SHA}\trefs/heads/main\n" if "ls-remote" in args else "", "")
+
+    monkeypatch.setattr(git.Git, "missing_objects", lambda self, specs: missing)
+    assert git_remote.fetch_ref(git.Git(runner=runner), "origin", "refs/heads/main", probe=True, reuse=True) == SHA
+    assert calls[0][:3] == ["-c", "http.followRedirects=false", "ls-remote"]
+    assert ["fetch" in c for c in calls] == ([False, True] if missing else [False])
+
+
 def test_fetch_ref_without_probe_keeps_the_porcelain_fetch() -> None:
     runner = _runner({"fetch": git.Completed(0, f"* {'0' * 40} {SHA} FETCH_HEAD\n", "")})
     assert git_remote.fetch_ref(git.Git(runner=runner), "origin", "refs/heads/main") == SHA

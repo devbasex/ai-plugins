@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import secrets
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
@@ -157,8 +156,8 @@ def _approval_base(g: git.Git, wt: Path, args: argparse.Namespace, host: Host) -
 
         def fetch(branch: str) -> str:
             reviewed_pr.check_source(read, args.pr, g, remote, branch, "承認済みの文書を判定するマージ先")
-            # 利用者が直前に取得した記録（`FETCH_HEAD`）も追跡参照も変えない。先頭が手元にあれば、git は取得で通信しない
-            return git_remote.fetch_ref(g, remote, f"refs/heads/{branch}", probe=True)
+            # 利用者が直前に取得した記録（`FETCH_HEAD`）も追跡参照も変えない
+            return git_remote.fetch_ref(g, remote, f"refs/heads/{branch}", probe=True, reuse=True)
 
         if args.base is None or args.follow_base:
             return fetch(target())
@@ -167,33 +166,17 @@ def _approval_base(g: git.Git, wt: Path, args: argparse.Namespace, host: Host) -
         raise ValueError(f"PR #{args.pr} のマージ先を決められない: {exc}") from exc
 
 
-def _put(wd: worker_paths.WorkDir, name: str, body: str) -> None:
-    """`wd` の直下の `name` へ、書き終えた一時ファイルを公開する（`_publish` の本体）。"""
-    new = f".ndf-brief-{secrets.token_hex(8)}"
-    if not worker_paths.create_file(wd, new, f"{MARK}\n{body}".encode(), owner_only=True):
-        raise OSError(f"一時ファイル {new} が既にある")
-    made = os.stat(new, dir_fd=wd.fd, follow_symlinks=False)
-    try:
-        # 一時ファイルは公開するファイルと同じ親と所有者を持つので、公開する前に差し替えられるかが分かる
-        worker_paths.check_unshared(wd, new)
-        os.link(new, name, src_dir_fd=wd.fd, dst_dir_fd=wd.fd, follow_symlinks=False)
-    except FileExistsError as exc:
-        raise ValueError(f"--out {wd.path / name} に既にファイルがあるので書かない。別のパスを渡す") from exc
-    finally:
-        # 消すのは、この呼び出しが作った一時ファイルだけ
-        if os.path.samestat(os.stat(new, dir_fd=wd.fd, follow_symlinks=False), made):
-            os.unlink(new, dir_fd=wd.fd)
-
-
 def _publish(out: Path, body: str) -> None:
     """`body` を所有者だけが読み書きできる（0600）新しいファイル `out` にする。既にあるものは、`brief` が前に書いたファイルでも
     上書きも削除もしない（中身が同じでも、利用者が復元かコピーしたファイルと見分けられない）。ほかの利用者が差し替えられる場所か、
     既にある名前なら `ValueError`、書けなければ `OSError`。"""
     try:
         with worker_paths.open_or_create(out.parent) as wd:
-            _put(wd, out.name, body)
+            made = worker_paths.create_file(wd, out.name, f"{MARK}\n{body}".encode(), owner_only=True, unshared=True)
     except worker_paths.EntryError as exc:
         raise ValueError(f"--out {out} の親のディレクトリは、ほかの利用者が中身を差し替えられるか、安全に開けない: {exc}") from exc
+    if not made:
+        raise ValueError(f"--out {out} に既にファイルがあるので書かない。別のパスを渡す")
 
 
 def _write(args: argparse.Namespace, wt: Path, host: Host) -> tuple[Path, list[str]] | int:

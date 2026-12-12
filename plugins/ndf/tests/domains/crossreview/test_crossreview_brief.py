@@ -14,7 +14,7 @@ import pytest
 from ndf.domains.crossreview import cli, cli_brief, criteria_decide, fix_brief, reviewed_pr, settings, store
 
 from ._repos import BRANCH, Repos, commit, run_cli, sh
-from .test_crossreview_run import PR, Fake, _run
+from .test_crossreview_run import IMPACT, PR, Fake, _run
 
 REQ, DESIGN, ADDED = "issues/7/requirements.md", "issues/7/design.md", "issues/7/design-detail.md"
 SPEC = "docs/specifications/done.md"
@@ -116,6 +116,24 @@ def test_run_hands_the_inputs_to_both_prompts_and_brief_writes_the_same_lines(
     fake.state_dir.chmod(0o777)
     code, refused = _brief(capsys, work, tmp_path / "refused.md", *_inputs(work), *again, "--repo", "o/r")
     assert (code, refused["cause"]["kind"]) == (2, "invalid"), refused
+
+
+def test_resuming_with_only_the_judge_keeps_the_documents_given_to_the_reviewers(work: Work, tmp_path: Path, capsys, monkeypatch) -> None:
+    """判定役は設計文書を受け取らないので、判定役だけの再開では、別の `--issue` を渡しても前の記録を変えない。"""
+
+    def interrupted(row: dict) -> dict:
+        raise KeyboardInterrupt
+
+    heavy = {"text": "落ちる", "severity": "critical", "impact": IMPACT, "path": "doc.md", "line": 3}
+    kept = []
+    for script, issue in (({"codex": [[heavy]], "kiro": [[]]}, "7"), ({}, "99")):
+        fake = Fake(tmp_path / "st", script)
+        fake.verdict = interrupted
+        with pytest.raises(KeyboardInterrupt):
+            _run(capsys, monkeypatch, fake, work.wt, "--issue", issue)
+        assert len(fake.calls) == (2 if script else 0) and fake.judged
+        kept.append(store.read_state(store.state_pr(fake.state_dir, PR))[store.BRIEF_DOCS])
+    assert kept[0] == kept[1] and kept[0]["asked"][0] == [7]
 
 
 def test_run_without_a_matching_document_keeps_the_rest_and_goes_on(work: Work, tmp_path: Path, capsys, monkeypatch) -> None:
