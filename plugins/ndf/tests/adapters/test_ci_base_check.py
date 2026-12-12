@@ -220,7 +220,9 @@ def test_the_recorded_result_is_reused_only_for_the_same_pair_by_the_table_of_ch
         assert len(calls) == 2
 
 
-def test_a_clean_result_is_reused_without_a_tree_and_checked_again_when_the_tree_is_needed(world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_clean_result_is_reused_without_a_tree_and_checked_again_when_the_tree_is_needed(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     world.unit_commit({"u.txt": "unit\n"})
     world.advance_base({"b.txt": "base\n"})
     real, calls = git_merge.merge_check, []
@@ -239,7 +241,13 @@ def test_a_clean_result_is_reused_without_a_tree_and_checked_again_when_the_tree
         first = ci_base_check._checked(g, lambda: scratch, target, pair, False)
         again = ci_base_check._checked(g, lambda: scratch, target, pair, False)
         needed = ci_base_check._checked(g, lambda: scratch, target, pair, True)
-    assert (first.field.result, first.tree is not None, again.tree, needed.tree is not None, len(calls)) == (record.CLEAN, True, None, True, 2)
+    assert (first.field.result, first.tree is not None, again.tree, needed.tree is not None, len(calls)) == (
+        record.CLEAN,
+        True,
+        None,
+        True,
+        2,
+    )
 
 
 def test_ignored_files_the_merge_target_adds_are_kept_and_the_merge_is_not_made(world: World, tmp_path: Path) -> None:
@@ -288,7 +296,9 @@ def test_a_git_without_attr_source_merges_in_the_working_copy_and_records_unknow
     assert world.record().check.result == record.UNKNOWN  # type: ignore[union-attr]
 
 
-def test_a_conflict_the_drivers_of_the_working_copy_resolve_still_goes_to_the_fixer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_conflict_the_drivers_of_the_working_copy_resolve_still_goes_to_the_fixer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # 確かめでは衝突し、作業場所の独自のドライバがすべて解いた組。コミットせず `MERGE_HEAD` を残す
     git_sandbox.isolate_git(tmp_path, monkeypatch)
     made = World(tmp_path, {".gitattributes": "f.txt merge=mine\n", "f.txt": "f\n"})
@@ -325,7 +335,9 @@ def test_a_branch_that_is_not_the_one_checked_out_stops_with_precondition(world:
     assert (code, _cause(out)) == (3, "precondition")
 
 
-def test_the_result_is_written_to_the_out_file_and_to_the_standard_output(world: World, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_the_result_is_written_to_the_out_file_and_to_the_standard_output(
+    world: World, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     code, out = _run(tmp_path)
     shown = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert (code, shown) == (0, out)
@@ -342,7 +354,9 @@ def _forbid_ls_remote(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(git_mod.Git, "remote_head", no)
 
 
-def test_a_head_contained_in_the_tracking_ref_is_pushed_without_asking_the_remote(world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_head_contained_in_the_tracking_ref_is_pushed_without_asking_the_remote(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     git_sandbox.sh(world.unit, "push", "-q", "origin", UNIT)
     _forbid_ls_remote(monkeypatch)
     code, out = _run(tmp_path, "--require-pushed")
