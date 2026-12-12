@@ -19,7 +19,7 @@ import pytest
 
 from ndf.adapters import git, training
 from ndf.core.converge import participants, worktree
-from ndf.domains.crossrefactor import allocation, cli, drive, final_gate, store
+from ndf.domains.crossrefactor import allocation, cli, drive, final_gate, store, target
 
 from ._drive_world import (
     BRANCH,
@@ -419,7 +419,7 @@ def test_a_run_stopped_before_the_version_bump_with_a_local_base_name_continues(
     # この変更の前の既定の起動は `--base main` を記録した。今回の `--base origin/main` は同じブランチを取得する
     _stop_with(world, base="main")
     # 確かめの取得の結果を実行に使い、取得し直さない
-    monkeypatch.setattr(drive, "_fetch_both", lambda *a: pytest.fail("取得し直した"))
+    monkeypatch.setattr(target, "fetch_both", lambda *a: pytest.fail("取得し直した"))
     again, hub = FakeAgents(_acts()), FakeHub("clean")
     got = drive.drive(world.config(base="origin/main"), ports(again, hub, ci=fake_ci(Watched(None))))
     assert got.kind == "ok", got.detail
