@@ -1,0 +1,7 @@
+{
+  "path": "plugins/ndf/src/ndf/domains/records/mvv_decide.py",
+  "name": "remote-origin",
+  "kind": "not-a-violation",
+  "reason": "MVV の記録の行の欄の名前 origin（人に問う見送りの出所。#5304）。リモート名でない",
+  "count": 1
+}
