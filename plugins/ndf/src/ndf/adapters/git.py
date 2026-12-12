@@ -35,6 +35,7 @@ from ndf.adapters.git_parse import GitError as GitError
 from ndf.adapters.git_parse import GitHubTarget as GitHubTarget
 from ndf.adapters.git_parse import RemoteSource as RemoteSource
 from ndf.adapters.git_parse import LogEntry as LogEntry
+from ndf.adapters.git_parse import RawChange as RawChange
 from ndf.adapters.git_parse import WorktreeEntry as WorktreeEntry
 from ndf.adapters.git_parse import decode_output as decode_output
 from ndf.adapters.git_parse import first_parent_lines as first_parent_lines
@@ -42,6 +43,7 @@ from ndf.adapters.git_parse import github_target as github_target
 from ndf.adapters.git_parse import mask_urls as mask_urls
 from ndf.adapters.git_parse import nul_paths as nul_paths
 from ndf.adapters.git_parse import parse_name_status_log as parse_name_status_log
+from ndf.adapters.git_parse import parse_raw_diff as parse_raw_diff
 from ndf.adapters.git_parse import parse_shortstat as parse_shortstat
 from ndf.adapters.git_parse import parse_status_z as parse_status_z
 from ndf.adapters.git_parse import parse_tree as parse_tree
@@ -71,6 +73,7 @@ NO_LAZY_FETCH = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
 # （diff・log・rev-parse）と、`--` を受けないもの（merge）は `END_OF_OPTIONS`（git 2.24 以降）を ref の
 # 前に置き、checkout は SHA へ解決してから渡し、`--` の後を ref として読むもの（merge-base・show-ref・remote・fetch）は `--` の後に置く。`-` で始まる値は option にならず、ref として読めずに失敗する
 END_OF_OPTIONS = "--end-of-options"
+NO_RENAMES = "--no-renames"
 # `ls-tree` の pathspec を、作業場所の位置に依らずリポジトリの根から読む指定
 FULL_TREE = "--full-tree"
 # 進行中のマージの相手を指す参照
@@ -739,7 +742,7 @@ class Git:
             "log",
             "--raw",
             "--no-abbrev",
-            "--no-renames",
+            NO_RENAMES,
             "--diff-merges=remerge",
             "--no-show-signature",
             "--no-relative",
@@ -809,6 +812,10 @@ class Git:
     def diff_between(self, a: str, b: str, *options: str) -> str:
         """`git diff <options> <a> <b>` の標準出力。`a`・`b` を option として読ませない（3364-7）。"""
         return self.run("diff", *options, END_OF_OPTIONS, a, b)
+
+    def raw_diff(self, old: str, new: str) -> list[RawChange]:
+        """2 つのコミットの差分の、ファイルごとの状態・パス・前後の（モード, blob）。名前の変更は検出せず、消したファイルと足したファイルにする。"""
+        return parse_raw_diff(self.diff_between(old, new, "--raw", "-z", NO_RENAMES, "--no-abbrev"))
 
     def checkout_detached(self, ref: str) -> Completed:
         """`ref` へ detached HEAD で移る。結果はそのまま返す。`ref` を option として読ませない（3364-7）。

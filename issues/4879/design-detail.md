@@ -740,9 +740,9 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | `totals` | 同上 | 新設 | `(items: Sequence) -> dict` | 採った項目の前後の合計と、測れた項目の数 |
 | `functions` | `effect.py` | 新設 | `(work: Path, path: str) -> Optional[dict[str, dict]]` | ファイルの関数ごとの `{complexity, length}`。対応しない言語は None |
 | `measure` | 同上 | 新設 | `(work: Path, path: str, symbol: str) -> Optional[dict]` | 対象の関数の値。関数でない・見つからなければ None |
-| `exists` | 同上 | 新設 | `(work: Path, ref: Mapping) -> bool` | `duplicate_of` の場所（ファイルと、指定があれば名前）が実在するか |
+| `exists` | 同上 | 新設 | `(work: Path, ref: Mapping) -> bool` | `duplicate_of` の場所（ファイルと、指定があれば名前）が実在するか。確かめられなければ偽 |
 | `screen_items` | 同上 | 新設 | `(work: Path, items: Sequence, rejected: Sequence, require_kind: bool, floor: Mapping) -> tuple[list, list]` | 項目に `effect.before` を付け、残すものと理由つきの見送りに分ける。`floor` は `drive` が `effect_floor` で読んで渡す |
-| `record_after` | 同上 | 新設 | `(work: Path, item: dict) -> None` | 採った項目に `effect.after` と、変えたファイルの行数の合計を書く |
+| `record_after` | 同上 | 新設 | `(work: Path, item: dict, changes: Sequence[RawChange], head: str) -> None` | 採った項目の `effect.before` を項目の起点の値に置き換え、`effect.after` と、変えたファイルの行数の合計を書く。`changes` は起点から検証したコミット `head` までの `Git.raw_diff` で、`_verify` が検証で取った差分を渡す（測定のために差分を取り直さない）。`head` は完全な SHA で渡す |
 | `lint_fix` | `prompt_decide.py` | 新設 | `(pr: int, failures: Sequence[str]) -> str` | 静的解析の違反を直す指示文 |
 | `propose` | 同上 | 変更 | `(pr, touched, candidates="", mvv="", rejected=()) -> str` | 前の取り消しの対象・手法・理由を載せ、出し直すなら `answers_rejection` を求める |
 | `plan` | 同上 | 変更 | `(pr, proposals, mvv="", rejected=()) -> str` | `effect_kinds`・`duplicate_of`・`answers_rejection` を結果の形に足す |
@@ -751,6 +751,14 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | `plan_items` | 同上 | 変更 | シグネチャは変えない | `PLANNED` に `effect_kinds`・`duplicate_of`・`answers_rejection` を足す |
 
 `measure` は、Python では `symbols_decide.python_symbols` の行の範囲にある関数を、ほかの言語では名前の最後の要素（`.` と `::` で区切る）が一致する関数を選ぶ。`lizard` の関数名はクラス名を持たないためである（1.26.1 で確かめた）。行数は `FunctionInfo.length`、複雑度は `cyclomatic_complexity` を使う。
+
+`exists` は、クラス付きの名前（`A.foo`）を指定されたら名前の全体を照合する。`lizard` が所有するクラスを返さない言語（TypeScript など）では、別のクラスの同名のメソッドと見分けられないため、偽を返す。
+
+`record_after` は、次の規則で前後の値を測る。
+
+- **読む中身**: 変えたファイルは `changes` の前後の blob を読む。差分に無い対象のファイルは `head` のコミットから読む。作業場所のファイルは読まないので、検証の後に編集があっても、測り直しても、同じ値になる
+- **足した関数**: 起点の同じファイルに無い名前の関数を、足した関数とする。ただし、別のファイルから消えた同じ名前の関数と行の過半が一致すれば、移動とみなして除く
+- **足したテスト**: 起点に無いテストの定義の行は、行数にも複雑度にも数えない。対象がテストのファイルでも同じである。テストの定義は、JavaScript と TypeScript では `it`・`test` の呼び出し、ほかの言語では `test` で始まる名前の関数とする。中身の過半が既存のテストから消えた行なら、改名・分割・移動した既存のテストとみなして数える
 
 ### 異常系の処理
 

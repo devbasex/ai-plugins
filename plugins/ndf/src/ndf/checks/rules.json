@@ -238,7 +238,18 @@
     "min_chars": 8,
     "max_chars": 80,
     "min_body_nodes": 20,
-    "kept": [],
+    "kept": [
+      {
+        "functions": [{"path": "adapters/keychain.py", "name": "exists"}, {"path": "domains/crossrefactor/effect.py", "name": "exists"}],
+        "body": "differs",
+        "reason": "キーチェーンの項目の有無と、重複の相手の場所の実在の確かめで、引数も戻り値も違う。後者の名前は Issue #4879 の実装計画が指定する"
+      },
+      {
+        "functions": [{"path": "domains/crossrefactor/cost_decide.py", "name": "totals"}, {"path": "domains/crossrefactor/effect_decide.py", "name": "totals"}],
+        "body": "differs",
+        "reason": "フェーズごとの費用の合計と、項目の効き目の前後の合計で、引数も戻り値も違う。後者の名前は Issue #4879 の実装計画が指定する"
+      }
+    ],
     "allow_names": ["check", "main", "pick", "open_issues", "closed_since", "issue", "issue_state", "create_issue", "parent_of", "set_parent", "close_with_comment", "versions", "failure_of"]
   },
   "internal_names": {

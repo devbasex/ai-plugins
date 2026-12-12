@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.adapters import git_index, git_isolated, markdown
-from ndf.adapters.git import FULL_TREE, REGULAR_MODES, SURROGATE, Git
+from ndf.adapters.git import FULL_TREE, REGULAR_MODES, SURROGATE, Git, parse_raw_diff
 from ndf.domains.records import glossary, issues_decide
 from ndf.domains.records import glossary_decide as gd
 from ndf.domains.records.issues_files import content_sha256, file_bytes, relative_inside
@@ -253,12 +253,7 @@ def check_migration_commits(m: Migration, commit: str, *, settings: bool, settin
 
 def raw_diff(git: Git, old: str, new: str) -> list[tuple[str, str, tuple[str, str], tuple[str, str]]]:
     """2 つのコミットの差分（名前の変更を検出しない）の（状態, パス, 前の（モード, blob）, 後の（モード, blob））。"""
-    raw = git.diff_between(old, new, "--raw", "-z", "--no-renames", "--no-abbrev").split("\0")
-    out = []
-    for meta, path in zip(raw[0::2], raw[1::2]):
-        old_mode, new_mode, old_sha, new_sha, status = meta.lstrip(":").split(" ")
-        out.append((status, path, (old_mode, old_sha), (new_mode, new_sha)))
-    return out
+    return parse_raw_diff(git.diff_between(old, new, "--raw", "-z", "--no-renames", "--no-abbrev"))
 
 
 def _tree_faults(m: Migration, files: Mapping[str, bytes], commit: str) -> list[str]:

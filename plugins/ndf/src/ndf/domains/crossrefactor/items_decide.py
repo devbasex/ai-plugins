@@ -16,9 +16,10 @@ from ndf.core.converge import oscillation
 from ndf.domains.crossrefactor import symbols_decide
 
 FIELDS = ("path", "symbol", "title")
+TECHNIQUE = "technique"
 # 計画の項目が持つ欄（起動指示で求めた欄と、提案をそのまま項目にするときの担当）。計画の担当が足したほかの欄は持たない
 # （`ndf refactor state` が項目を結果の items へそのまま出すため、結果のコントラクトの欄と名前が重なりうる）
-PLANNED = (*FIELDS, "reason", "by", "tier", "technique", "tests")
+PLANNED = (*FIELDS, "reason", "by", "tier", TECHNIQUE, "tests")
 
 
 class Status(StrEnum):

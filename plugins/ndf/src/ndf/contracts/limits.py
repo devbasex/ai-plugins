@@ -43,6 +43,9 @@ class Policy(NamedTuple):
     attempts: Optional[int] = None
     same_cause: Optional[int] = None
     count: Optional[int] = None
+    # 改善の項目の効き目の基準（`cross-refactoring.effect-floor`。#4879）だけが持つ値
+    complexity: Optional[int] = None
+    length: Optional[int] = None
     # hook の予算（`hook.budget.<事象>`）だけが持つ値
     p95_ms: Optional[float] = None
     deadline: Optional[float] = None

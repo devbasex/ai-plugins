@@ -13,6 +13,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
 from ndf.domains.crossrefactor.allocation_decide import is_number
+from ndf.domains.crossrefactor.effect_decide import MEASURED
 
 RUN_KIND = "run"  # 履歴の実行の行（`kind` を持たない旧い行も実行の行として読む）
 REJECTED_KIND, OUTCOME_KIND = "rejected", "outcome"  # 戻した項目の行と、実行の出口の行
@@ -185,10 +186,10 @@ def _add_effect(into: dict[str, Any], effect: Mapping[str, Any]) -> bool:
 
 def _effect_total(items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """採った項目の、測定値ごとの前後の合計と、前後の組が 1 つでも測れた項目の数。"""
-    total: dict[str, Any] = {"measured": 0, "before": {}, "after": {}}
+    total: dict[str, Any] = {MEASURED: 0, "before": {}, "after": {}}
     for item in items:
         if _add_effect(total, _mapping(item, "effect")):
-            total["measured"] += 1
+            total[MEASURED] += 1
     return total
 
 
@@ -221,7 +222,7 @@ def summarize(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
         name = got if isinstance(got, str) and got else UNKNOWN
         entry = out.setdefault(
             name,
-            {"version": name, "runs": 0, "results": {}, "base_merged": 0, "items": 0, "effect": {"measured": 0, "before": {}, "after": {}}},
+            {"version": name, "runs": 0, "results": {}, "base_merged": 0, "items": 0, "effect": {MEASURED: 0, "before": {}, "after": {}}},
         )
         result = str(row["result"]) if "result" in row else UNKNOWN
         entry["runs"] += 1
@@ -229,6 +230,6 @@ def summarize(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
         entry["base_merged"] += 1 if (row["base_merged"] if "base_merged" in row else False) is True else 0
         entry["items"] += int(_field(row, "items"))
         effect = _mapping(row, "effect")
-        entry["effect"]["measured"] += int(_field(effect, "measured"))
+        entry["effect"][MEASURED] += int(_field(effect, MEASURED))
         _add_effect(entry["effect"], effect)
     return list(out.values())

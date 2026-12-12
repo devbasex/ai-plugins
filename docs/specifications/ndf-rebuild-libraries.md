@@ -70,6 +70,7 @@ NDF の作り直し（#1142）のうち、汎用の処理を外部ライブラ�
 | Python のバージョンの条件（PEP 440） | packaging | `ndf.checks.toolchain` | — |
 | パスのパターン | pathspec | `ndf.adapters.paths` ほか | `pathmatch.py` |
 | unified diff | unidiff | `ndf.domains.crossrefactor` | — |
+| 関数の複雑度と行数（多言語） | lizard | `ndf.domains.crossrefactor.effect` | — |
 | コードのコメント | pygments | `ndf.adapters.markdown` | — |
 | frontmatter と YAML | ruamel.yaml | `ndf.domains.manifests` | `yamlio.py` |
 | 待ちと再試行 | tenacity | `ndf.adapters.notify` | — |

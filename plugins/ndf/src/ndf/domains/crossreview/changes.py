@@ -149,8 +149,8 @@ _DIFF = (
     "--submodule=short",
 )
 # hunk の見出し（行数の省略は 1 行）
-# 名前を変えたファイルを削除と追加の 2 つに分けて数える（`round_scope` の起点どうしの比較も同じ）
-NO_RENAMES = "--no-renames"
+# 名前を変えたファイルを削除と追加の 2 つに分けて数える（`round_scope` の起点どうしの比較も同じ）。値は git のアダプターが持つ
+NO_RENAMES = git.NO_RENAMES
 
 _HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 # パスの行の始まりと、その行が示す側（ベースか）・パスの接頭辞

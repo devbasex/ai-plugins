@@ -45,6 +45,8 @@
     "attempts": {"type": "integer", "minimum": 1, "description": "打つ回数の上限（最初の 1 回を含む）"},
     "same_cause": {"type": "integer", "minimum": 1, "description": "同じ原因で続けてよい回数"},
     "count": {"type": "integer", "minimum": 1, "description": "秒でも回数でもない量の上限（行・文字・件）。単位は summary に書く"},
+    "complexity": {"type": "integer", "minimum": 1, "description": "効き目の基準の、関数の循環的複雑度の下限（cross-refactoring.effect-floor）"},
+    "length": {"type": "integer", "minimum": 1, "description": "効き目の基準の、関数の行数の下限（cross-refactoring.effect-floor）"},
     "p95_ms": {"type": "number", "minimum": 0, "description": "hook の予算: 所要の目標の p95 のミリ秒"},
     "deadline": {"type": "number", "minimum": 0, "description": "hook の予算: 処理を打ち切る締め切りの秒"},
     "margin": {"type": "number", "minimum": 0, "description": "hook の予算: 締め切りの手前に残す余白の秒"},
