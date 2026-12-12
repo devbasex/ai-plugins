@@ -79,7 +79,6 @@
       "samples": ["0.167.0"],
       "timeout_max": 600,
       "skipped": {
-        "read-repeat": "Codex には Read の Tool が無く、ファイルはシェルで読む",
         "ask-forward": "Codex には AskUserQuestion の Tool が無い",
         "ask-answered": "Codex には AskUserQuestion の Tool が無い",
         "ask-closed": "Codex には AskUserQuestion の Tool が無い",

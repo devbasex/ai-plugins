@@ -76,23 +76,12 @@ def test_outside_repository_is_precondition(tmp_path: Path, capsys: pytest.Captu
     assert out["cause"]["kind"] == "precondition"
 
 
-def test_guard_and_session(main_repo: Path, capsys: pytest.CaptureFixture[str], last_result: Callable) -> None:
-    code, out = _run(capsys, last_result, "--cwd", str(main_repo), "guard", "src/a.py", "issues/x.md")
-    assert code == 0 and {"path": "src/a.py"} in out["items"] and {"path": "issues/x.md"} not in out["items"]
-    _, out = _run(capsys, last_result, "--cwd", str(main_repo), "guard", "issues/x.md")
-    assert out["items"] == []
+def test_session(main_repo: Path, capsys: pytest.CaptureFixture[str], last_result: Callable) -> None:
     _, out = _run(capsys, last_result, "--cwd", str(main_repo), "session")
     assert out["items"] == [] and out["metrics"] == {"dirty": 0, "followed": False}
     (main_repo / ".gitignore").write_text(".worktrees/\nx\n", encoding="utf-8")
     _, out = _run(capsys, last_result, "--cwd", str(main_repo), "session")
     assert out["metrics"] == {"dirty": 1, "followed": False} and "1 件" in out["items"][0]["context"]
-
-
-def test_guard_inside_worktree_is_silent(main_repo: Path, capsys: pytest.CaptureFixture[str], last_result: Callable) -> None:
-    _run(capsys, last_result, "--cwd", str(main_repo), "create", "feat/a")
-    wt = main_repo / ".worktrees" / "feat" / "a"
-    _, out = _run(capsys, last_result, "--cwd", str(wt), "guard", "--unread", str(main_repo / "src" / "a.py"))
-    assert out["items"] == []
 
 
 def test_broken_ndf_settings_is_precondition(main_repo: Path, capsys: pytest.CaptureFixture[str], last_result: Callable) -> None:

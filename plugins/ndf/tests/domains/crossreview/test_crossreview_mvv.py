@@ -285,7 +285,7 @@ REDLINE_BODY = BODY + "\n## 必ず人の承認が要る操作\n\n| # | 操作 | 
 
 
 @pytest.mark.parametrize("severity", ["minor", "major"])
-@pytest.mark.parametrize("item", ["P1", "C1"])
+@pytest.mark.parametrize("item", ["P1", "C3"])
 def test_findings_on_approval_required_operations_are_handed_to_the_fixer(
     repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch, item: str, severity: str
 ) -> None:

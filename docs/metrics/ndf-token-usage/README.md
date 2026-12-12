@@ -6,7 +6,7 @@
 
 ## 例: 10.17.9 を正式版として出すとき
 
-`/ndf:release` の手順 3 で `.ndf/release.json` の段が走り、次を実行する。
+リリースの手順からは走らない（12.0.0 で外した）。記録が要るときに次を打つ。
 
 ```bash
 python3 scripts/token-usage-snapshot.py --released 10.17.9

@@ -3,10 +3,9 @@
 登録の command が用意済みの環境の python で `hooks/entry.py` を起動し、`hooks/entry.py` が `run_entry(sys.argv)` を
 呼ぶ。`argv[1]` がランタイム、`argv[2]` が事象、標準入力が payload である。
 
-1. `strict` の guard を、`dispatch` と依存の import より先に呼ぶ。止める回答ならそれを出して終わる
-2. 入力を `HookContext` で 1 回だけ解析し、guard の表を順に呼ぶ（`dispatch.run`）
-3. 判定をコントラクト表の形で出す。注入は事象ごとの上限の字数で切る
-4. 計測の 1 行を書く（書けなくても判定は変えない）
+1. 入力を `HookContext` で 1 回だけ解析し、guard の表を順に呼ぶ（`dispatch.run`）
+2. 判定をコントラクト表の形で出す。注入は事象ごとの上限の字数で切る
+3. 計測の 1 行を書く（書けなくても判定は変えない）
 
 例外・締め切り超え・知らない事象・入力の形の違いは、出力なし・終了コード 0 で通す。ただし締め切り超え（guard を呼ぶ前に
 残りが無い・途中で割り込みが来た）では、事象に当たる `fail_closed` の guard の `on_deadline` を呼び、拒否の理由を返したら
@@ -99,26 +98,7 @@ def _entry(argv: List[str], text: str, run: _Run) -> str:
     record["tool"] = payload.get("tool_name")
     off = tables.off_names(os.environ.get("NDF_HOOK_OFF"))
     run.runtime, run.event, run.payload, run.off = runtime, event, payload, off
-    strict_out = _strict(runtime, event, payload, off, run)
-    if strict_out is not None:
-        return strict_out
     return _guards(runtime, event, payload, off, run)
-
-
-def _strict(runtime: str, event: str, payload: dict, off: frozenset, run: _Run) -> Optional[str]:
-    """`strict` の guard。止める回答なら出力、ほかは None。"""
-    record = run.record
-    from ndf.domains.hooks import strict
-
-    verdict, ms = strict.judge(payload, off)
-    if ms is None:
-        return None
-    kind = "deny" if verdict is not None else "pass"
-    record["guards"].append({"name": strict.GUARD_NAME, "ms": ms, "kind": kind, "error": ""})
-    if verdict is None:
-        return None
-    record["verdict"] = "deny"
-    return tables.output_for(runtime, event, "deny", verdict.reason)
 
 
 def _guards(runtime: str, event: str, payload: dict, off: frozenset, run: _Run) -> str:
