@@ -200,13 +200,22 @@ def test_safe_path_returns_an_inner_path(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "rel",
-    ["..", "../x", "a/../../x", "a/../b", "/etc/passwd", "C:\\x", "\\\\host\\share", "docs/C:glossary", "docs/a:stream"],
+    ["..", "../x", "a/../../x", "a/../b", "/etc/passwd"],
 )
 def test_safe_path_rejects_paths_that_leave_the_root(tmp_path: Path, rel: str) -> None:
     with pytest.raises(gs.StoreError) as err:
         gs.safe_path(tmp_path, rel)
     assert err.value.reason == "outside_repo"
     assert err.value.items == [{"path": rel, "reason": "outside_repo"}]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="`:` と `\\` が普通の文字なのは POSIX だけ")
+@pytest.mark.parametrize("rel", ["docs/api:v2.md", "a:b.md", "\\x.md"])
+def test_safe_path_passes_an_ordinary_posix_file_with_windows_special_characters(tmp_path: Path, rel: str) -> None:
+    file = tmp_path / rel
+    file.parent.mkdir(exist_ok=True)
+    file.write_text("x", encoding="utf-8")
+    assert gs.safe_path(tmp_path, rel) == file
 
 
 def test_safe_path_rejects_a_symlink_to_the_outside_and_one_inside(tmp_path: Path) -> None:
@@ -249,6 +258,13 @@ def test_check_separate_rejects_a_source_that_contains_or_sits_in_the_doc_dir(tm
     assert err.value.reason == "outside_repo"
 
 
+@pytest.mark.parametrize("source", ["C:\\x", "C:x", "\\x", "\\\\host\\share", "docs/C:glossary", "docs/a:stream"])
+def test_check_separate_rejects_a_source_that_windows_reads_as_another_place(tmp_path: Path, source: str) -> None:
+    with pytest.raises(gs.StoreError) as err:
+        gs.check_separate(tmp_path, source)
+    assert err.value.items == [{"path": source, "reason": "outside_repo"}]
+
+
 def test_check_separate_rejects_a_symlinked_source_that_leads_into_the_doc_dir(tmp_path: Path) -> None:
     (tmp_path / gs.DOC_DIR).mkdir(parents=True)
     (tmp_path / "docs").mkdir()
@@ -269,11 +285,11 @@ def test_check_separate_rejects_a_source_that_differs_from_the_doc_dir_only_in_c
     assert err.value.reason == "outside_repo"
 
 
-@pytest.mark.skipif(os.name != "nt", reason="`\\` が区切りになるのは Windows だけ")
-def test_safe_path_checks_every_component_split_by_backslash_on_windows(tmp_path: Path) -> None:
+@pytest.mark.skipif(os.name != "nt", reason="`\\` が区切り、`:` がドライブ指定になるのは Windows だけ")
+def test_safe_path_follows_the_windows_path_rules_on_windows(tmp_path: Path) -> None:
     (tmp_path / "inner").mkdir()
     (tmp_path / "link").symlink_to(tmp_path / "inner", target_is_directory=True)
-    for rel in ("link\\terms", "a\\..\\b"):
+    for rel in ("link\\terms", "a\\..\\b", "C:\\x", "\\\\host\\share", "docs/C:glossary", "docs/a:stream"):
         with pytest.raises(gs.StoreError):
             gs.safe_path(tmp_path, rel)
 

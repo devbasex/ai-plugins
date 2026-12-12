@@ -11,7 +11,7 @@ import os
 import re
 import unicodedata
 from collections.abc import Mapping
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path, PureWindowsPath
 from typing import Any, Optional
 from urllib.parse import unquote
 
@@ -140,16 +140,15 @@ def _path_error(rel: str, why: str) -> StoreError:
 
 def safe_path(root: Path, rel: str) -> Path:
     """`root` からの相対パスを返す。外に出る・絶対パス・`..`・シンボリックリンクなら `outside_repo` で止まる。"""
-    posix, windows = PurePosixPath(rel), PureWindowsPath(rel)
-    if posix.is_absolute() or windows.is_absolute() or windows.drive or windows.root:
+    # 実際のファイル操作と同じ規則で分ける（Windows では `\` も区切りで、`C:` はドライブ指定。POSIX ではどちらも普通の文字）
+    path = Path(rel)
+    if path.drive or path.root:
         raise _path_error(rel, "絶対パス")
-    # 実際のファイル操作と同じ区切りで分ける（Windows では `\` も区切りになり、途中の要素も確かめる）
-    parts = Path(rel).parts
+    parts = path.parts
     if ".." in parts:
         raise _path_error(rel, "`..` を含む")
-    # Windows では要素の `C:` がドライブ指定、`a:b` が代替データストリームとして結合で読み替えられる。
-    # 設定はクローンの間で共有するので、どの OS でも `:` を含む要素を拒む
-    if any(":" in part for part in parts):
+    # Windows では途中の要素の `C:` がドライブ指定、`a:b` が代替データストリームとして読み替えられる
+    if os.name == "nt" and any(":" in part for part in parts):
         raise _path_error(rel, "`:` を含む要素")
     current = root
     for part in parts:
@@ -183,7 +182,12 @@ def _covers_path(outer: Path, inner: Path) -> bool:
 
 
 def check_separate(root: Path, source: str) -> None:
-    """本体のディレクトリと文書の保存先が実パスで重ならないことを確かめる。重なれば `outside_repo` で止まる。"""
+    """設定の本体のディレクトリを確かめる。文書の保存先と実パスで重なれば `outside_repo` で止まる。
+
+    設定はクローンの間で共有するので、Windows で絶対パス・ドライブ指定・代替データストリームになる値は、どの OS でも拒む。
+    """
+    if PureWindowsPath(source).root or ":" in source:
+        raise _path_error(source, "Windows でリポジトリの中を指さない")
     src = safe_path(root, source).resolve()
     doc = safe_path(root, DOC_DIR).resolve()
     ks, kd = _path_keys(src.parts), _path_keys(doc.parts)
