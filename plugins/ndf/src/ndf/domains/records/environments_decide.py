@@ -41,7 +41,6 @@ ALL_APPLY = "C1〜C4 はすべて当たる。当たらない判定は返さな�
 NOT_MATCHED = "このバージョンの NDF は未公開環境の定義と突き合わせない"
 SCHEMA = "schemas/ndf-settings/environments.schema.json"
 _HEADING = re.compile(r"(#+)\s+(.*)")
-_ROOT_KEYS = frozenset({"$schema", "version", "unreleased"})
 
 
 class UnreadableCause(Enum):
@@ -62,18 +61,12 @@ class Environment(NamedTuple):
 
 
 class Definition(NamedTuple):
-    """読んだ定義。`salvaged` は、形に合わない定義（`definition_invalid`）から漏れなく取り出せた `private` の値。
-
-    取り出せなければ None（値が 1 つも無いと確かめられた空の並びと区別する）。ほかの状態ではいつも None。
-    """
-
     state: State
     environments: tuple[Environment, ...]
     base: str = ""
     commit: str = ""
     problems: tuple[str, ...] = ()
     cause: Optional[UnreadableCause] = None
-    salvaged: Optional[tuple[str, ...]] = None
 
 
 class _DuplicateKey(ValueError):
@@ -110,38 +103,13 @@ def problems_of(raw: bytes) -> list[str]:
     return [f"unreleased/{i}/name: 名前がほかの環境と重なる" for i, n in enumerate(names) if names.count(n) > 1]
 
 
-def _salvaged(raw: bytes) -> Optional[tuple[str, ...]]:
-    """形に合わない定義から取り出した、すべての `private` の値。漏れが無いと確かめられなければ None。
-
-    同じ名前の欄が重なっていれば、どちらの値も集める。知らない欄があれば、`private` の書き誤りかもしれないので None にする。
-    """
-    try:
-        data = json.loads(raw, object_pairs_hook=tuple)  # オブジェクトは (欄, 値) の組の並び、配列は list になる
-    except ValueError:  # noqa: NDF401 ファイル: JSON として読めなければ値を取り出せないことを None で返し、呼ぶ側が投稿を止める
-        return None
-    if not isinstance(data, tuple) or not {k for k, _ in data} <= _ROOT_KEYS:
-        return None
-    lists = [v for k, v in data if k == "unreleased"]
-    if not lists or not all(isinstance(v, list) for v in lists):
-        return None
-    out: list[str] = []
-    for e in (e for envs in lists for e in envs):
-        if not isinstance(e, tuple) or not {k for k, _ in e} <= set(Environment._fields):
-            return None
-        held = [v for k, v in e if k == "private"]
-        if not held or not all(isinstance(v, list) and all(isinstance(x, str) and x for x in v) for v in held):
-            return None
-        out += [x for v in held for x in v]
-    return _longest_first(out)
-
-
 def definition_of(raw: Optional[bytes], *, base: str = "", commit: str = "") -> Definition:
     """読んだバイト列から状態と環境の一覧を決める。None は起点にファイルが無いと確かめたときだけ。"""
     if raw is None:
         return Definition(ABSENT, (), base, commit)
     problems = problems_of(raw)
     if problems:
-        return Definition(UNREADABLE, (), base, commit, tuple(problems), UnreadableCause.definition_invalid, _salvaged(raw))
+        return Definition(UNREADABLE, (), base, commit, tuple(problems), UnreadableCause.definition_invalid)
     envs = tuple(
         Environment(e["name"], e["stage"], tuple(e["targets"]), tuple(e["private"]), e.get("ended")) for e in _load(raw)["unreleased"]
     )
@@ -232,16 +200,8 @@ def block(principles: str, d: Definition) -> str:
 
 def private_values(d: Definition) -> tuple[str, ...]:
     """すべての環境（`ended` を含む）の `private` の値を、長い順に重なりを除いて並べる。"""
-    return _longest_first([v for e in d.environments for v in e.private])
-
-
-def _longest_first(values: Sequence[str]) -> tuple[str, ...]:
-    return tuple(sorted(set(values), key=lambda v: (-len(v), v)))
-
-
-def mask_values(d: Definition) -> Optional[tuple[str, ...]]:
-    """定義 `d` が効いていた間に書かれた文で伏せる値。伏せる範囲を確かめられなければ None（空の並びは、伏せる値が無いことが確か）。"""
-    return d.salvaged if d.state == UNREADABLE else private_values(d)
+    seen = {v for e in d.environments for v in e.private}
+    return tuple(sorted(seen, key=lambda v: (-len(v), v)))
 
 
 def masker(values: Sequence[str]) -> Callable[[Sequence[str]], list[str]]:
