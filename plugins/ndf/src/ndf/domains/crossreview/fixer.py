@@ -387,25 +387,37 @@ def _set_range(fix: dict[str, Any], start: str, last: str, checked: bool) -> Non
     fix[rd.START_COMMIT], fix[rd.LAST_COMMIT] = start, last
 
 
+def _send_target(run: FixRun, start: str) -> tuple[Optional[str], str]:
+    """専用の作業場所の修正の送り先か、送れない理由。範囲の始まり `start` が PR に届いた最後のコミットでなければ、その間の
+    コミットも一緒に公開されるので送らない（次の起動は、範囲だけを PR の先頭へ載せ直して送る）。"""
+    if start != run.sent:
+        return None, f"修正の始まり {start[:9]} が、PR に届いた最後のコミット {run.sent[:9]} と違う"
+    return run.destination()
+
+
 def send_fix(
     run: FixRun, round_no: int, reviewed_head: str, fix: dict[str, Any], check_commit: bool = True, head: Optional[str] = None
 ) -> bool:
     """修正のコミットを送る。コミットが無ければ送らない。拒まれて origin の先頭へ載せ直して送ったら、`fix[REBASED]` を真にして
     注意に載せる（下に入った origin のコミットは誰も読んでいない）。送れなければ、このラウンドで直したとした指摘を未解決へ戻し
-    （PR に届いていない）、注意に載せて False。`head` は呼び手が修正担当の後に読んだ HEAD（渡せば Git を起動し直さない）。"""
+    （PR に届いていない）、注意に載せて False。`head` は呼び手が修正担当の後に読んだ HEAD（渡せば Git を起動し直さない）。
+    専用の作業場所の初めの送信は、修正担当の直後に記録した範囲の最後を送る（後から積まれたコミットを送らない）。
+    `check_commit` を偽にするのは送り直しだけで、専用の作業場所では同期の前に照らし終えている（`reviewed_pr.synced_base`）。"""
+    if head is None and run.cfg.isolated and check_commit:
+        head = fix.get(rd.LAST_COMMIT)
     head = head if head is not None else run.g.rev_parse("HEAD")
     if head == reviewed_head:
         return True
     commit = fix.get("commit") if check_commit and isinstance(fix.get("commit"), str) else None
-    if run.cfg.isolated and (fix.get(rd.START_COMMIT), fix.get(rd.LAST_COMMIT)) != (reviewed_head, head):
+    if run.cfg.isolated and not check_commit:
         # 載せ直した修正は、送る前に止まっても次の起動が同じ範囲を読めるように、載せ直した後の範囲を先に残す
         _set_range(fix, reviewed_head, head, True)
         run.save()
-    to, refused = run.destination() if run.cfg.isolated else (None, "")
+    to, refused = _send_target(run, reviewed_head) if run.cfg.isolated else (None, "")
     if refused:
         # 修正の記録は残るので、原因を直して再実行すれば次の起動が送り直す
         run.journal.reopen(store.list_of(fix, "fixed"))
-        run.note(round_no, "push", "送れない（送り先を確かめられない）", f"round {round_no} の修正を送らなかった: {refused}")
+        run.note(round_no, "push", "送れない（送り先か範囲を確かめられない）", f"round {round_no} の修正を送らなかった: {refused}")
         return False
     # 専用の作業場所からは、この修正の範囲のコミットだけを送る（#4912）
     fixed = push.FixedRange(reviewed_head, head) if run.cfg.isolated else None

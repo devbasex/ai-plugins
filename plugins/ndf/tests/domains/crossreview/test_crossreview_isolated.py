@@ -536,6 +536,33 @@ def test_a_replayed_range_keeps_the_reported_commit(tmp_path: Path) -> None:
     assert reviewed_pr._resendable(cfg, SimpleNamespace()) == push.FixedRange("h1", "d1")
 
 
+@pytest.mark.parametrize(("start", "reported_in"), [("h0", True), ("h0", False), ("extra", True)])
+def test_the_first_send_records_no_check_it_did_not_pass(monkeypatch, start: str, reported_in: bool) -> None:
+    """初めの送信は、記録した範囲の最後だけを送り、報告のコミットを照らせずに止まっても、照らし終えたと残さない。範囲の始まりが
+    PR に届いた最後のコミットでなければ、間のコミットを公開しないように送らない。"""
+    sent: list[tuple] = []
+
+    def push_fix(g, branch, commit, *, fixed, to):
+        sent.append((commit, fixed))
+        return push.PushResult(reported_in, False, None, "c1" if reported_in else None, None if reported_in else push.NOT_ANCESTOR, ())
+
+    monkeypatch.setattr(fixer.push, "push_fix", push_fix)
+    run = SimpleNamespace(
+        g=SimpleNamespace(run=lambda *_: "c1\n"),  # HEAD は読み直さない（後から積まれたコミットを送らない）
+        cfg=SimpleNamespace(branch=BRANCH, isolated=True),
+        sent="h0",
+        data={},
+        journal=SimpleNamespace(reopen=lambda ids: None),
+        destination=lambda: ("url", ""),
+        note=lambda *_: None,
+        save=lambda: None,
+    )
+    fix = {"commit": "c1", rd.START_COMMIT: start, rd.LAST_COMMIT: "c1"}
+    assert fixer.send_fix(run, 1, start, fix) is (start == "h0" and reported_in)
+    assert sent == ([("c1", push.FixedRange("h0", "c1"))] if start == "h0" else [])
+    assert rd.COMMIT_CHECKED not in fix and (fix[rd.START_COMMIT], fix[rd.LAST_COMMIT]) == (start, "c1")
+
+
 @pytest.mark.parametrize("isolated", [True, False])
 def test_a_half_written_result_is_set_aside_on_the_restart(tmp_path: Path, isolated: bool) -> None:
     """書きかけの修正の結果は退避し、ラウンドを errored にして続ける。次の起動が同じファイルで止まらない。"""

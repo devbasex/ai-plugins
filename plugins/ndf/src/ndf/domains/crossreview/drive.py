@@ -264,7 +264,7 @@ def _resend(run: _Run, synced: worktree.SyncResult) -> None:
     round_no = len(store.list_of(run.data, store.ROUNDS))
     remote = run.synced_head
     # 載せ直しでコミットの SHA が変わるので、報告されたコミットとの検証はしない
-    sent = fixer.send_fix(run, round_no, remote, fix, check_commit=False)
+    sent = fixer.send_fix(run, round_no, remote, fix, check_commit=False, head=synced.after)
     if "pushed" in fix:
         run.pushed.add(run.sent)
     if sent:

@@ -144,7 +144,8 @@ def _placed_head(rounds: Sequence[Mapping[str, Any]], finding: Mapping[str, Any]
 
 
 def _fix_commit(rounds: Sequence[Mapping[str, Any]], finding: Mapping[str, Any]) -> Optional[str]:
-    """指摘を直したとした最初の修正のコミット。指摘のラウンド（再発したら再発したラウンド）より前の修正は使わない
+    """指摘を直したとした最初の修正の、PR に届いたコミット（`pushed`。送った記録が無ければ修正担当の報告）。載せ直して
+    送ると SHA が変わるので、報告のコミットは PR に無いことがある。指摘のラウンド（再発したら再発したラウンド）より前の修正は使わない
     （再発する前のコミットを修正として案内しない。PR 3944 の r7-3）。"""
     fid = str(finding.get("id"))
     since = finding.get("round") if type(finding.get("round")) is int else 0
@@ -152,8 +153,10 @@ def _fix_commit(rounds: Sequence[Mapping[str, Any]], finding: Mapping[str, Any])
         if type(r.get("round")) is int and r["round"] < since:
             continue
         fix = r.get("fix")
-        if isinstance(fix, Mapping) and isinstance(fix.get("fixed"), list) and fid in fix["fixed"] and isinstance(fix.get("commit"), str):
-            return str(fix["commit"])
+        if isinstance(fix, Mapping) and isinstance(fix.get("fixed"), list) and fid in fix["fixed"]:
+            landed = fix.get("pushed") or fix.get("commit")
+            if isinstance(landed, str):
+                return landed
     return None
 
 
