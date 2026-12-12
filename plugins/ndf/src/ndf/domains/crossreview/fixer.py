@@ -138,10 +138,11 @@ def _fix_prompt(
     lines += criteria_decide.unit_block(criteria_decide.FIXER, run.cfg.unit)
     if run.requirements_copy:
         lines.append(criteria_decide.fixer_requirements_copy())
-    readme, decl, blob = _readme_commit(run), run.readme_decl, run.readme_blob
-    run.readme_offer = None if readme is None or decl is None or blob is None else criteria_decide.ReadmeOffer(readme, decl, blob)
-    if run.readme_offer is not None:
-        lines.append(criteria_decide.fixer_copy_dup(run.readme_offer.commit, run.readme_offer.decl))
+    readme = _readme_commit(run)
+    run.readme_offer = None
+    if readme is not None and run.readme_decl is not None and run.readme_blob is not None:
+        run.readme_offer = criteria_decide.ReadmeOffer(readme, run.readme_decl, run.readme_blob)
+        lines.append(criteria_decide.fixer_copy_dup(readme, run.readme_decl))
     block = criteria_decide.document_block(criteria_decide.FIXER, run.documents)
     lines += block if run.distinction else map(writing.without_distinction, block)
     # テストは run が選んで実行する（修正担当は hook の無い起動なので、指示で伝える。#4030・#4850 の決定 5）
