@@ -251,7 +251,7 @@ def test_a_clean_result_is_reused_without_a_tree_and_checked_again_when_the_tree
 
 
 def test_ignored_files_the_merge_target_adds_are_kept_and_the_merge_is_not_made(world: World, tmp_path: Path) -> None:
-    # 無視対象のファイルの上書きになるマージは、書き換えず `UNKNOWN` の ok（`--no-overwrite-ignore`）
+    # 無視対象のファイルの上書きになるマージは、書き換えず `UNKNOWN` の ok
     world.unit_commit({".gitignore": "*.log\n"})
     (world.unit / "out.log").write_text("mine\n", encoding="utf-8")
     world.advance_base({"out.log": "base\n"})
@@ -261,6 +261,39 @@ def test_ignored_files_the_merge_target_adds_are_kept_and_the_merge_is_not_made(
     assert world.head() == before and (world.unit / "out.log").read_text(encoding="utf-8") == "mine\n"
     assert world.record().check.result == record.UNKNOWN  # type: ignore[union-attr]
     assert out["warnings"]
+
+
+def test_an_ignored_file_in_the_place_of_an_added_folder_is_kept(world: World, tmp_path: Path) -> None:
+    world.unit_commit({".gitignore": "cache\n"})
+    (world.unit / "cache").write_text("mine\n", encoding="utf-8")
+    (world.other / "cache").mkdir()
+    world.advance_base({"cache/x.txt": "base\n"})
+    before = world.head()
+    code, out = _run(tmp_path)
+    assert (code, out["status"], out["metrics"]["merged"]) == (0, "ok", False)
+    assert world.head() == before and (world.unit / "cache").read_text(encoding="utf-8") == "mine\n"
+
+
+@pytest.mark.parametrize("move", [("switch", "-q", "-c", "other"), ("reset", "-q", "--hard", "HEAD~1")])
+def test_a_working_copy_that_moved_just_before_the_update_is_not_merged_into(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, move: tuple[str, ...]
+) -> None:
+    # 照合の後に、同じ SHA の別のブランチへ切り替わるか、HEAD が祖先へ戻る（どちらも `--ff-only` なら通る）
+    world.unit_commit({"u.txt": "unit\n"})
+    world.advance_base({"b.txt": "base\n"})
+    real = ci_base_check._still_as_checked
+
+    def moving(g: git_mod.Git, branch: str, head_sha: str) -> bool:
+        kept = real(g, branch, head_sha)
+        git_sandbox.sh(world.unit, *move)
+        return kept
+
+    monkeypatch.setattr(ci_base_check, "_still_as_checked", moving)
+    code, out = _run(tmp_path)
+    assert (code, out["status"], out["metrics"]["merged"]) == (0, "ok", False)
+    assert not (world.unit / "b.txt").exists()
+    assert git_sandbox.sh(world.unit, "rev-list", "--merges", "--all") == ""
+    assert git_sandbox.sh(world.unit, "status", "--porcelain") == ""
 
 
 def test_a_head_that_moved_after_the_check_is_not_merged_over(world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -319,11 +352,13 @@ def test_a_clean_merge_of_the_working_copy_is_committed_and_a_rejecting_hook_goe
     world.unit_commit({"u.txt": "unit\n"})
     world.advance_base({"b.txt": "base\n"})
     hook = world.unit / ".git" / "hooks" / "pre-commit"
-    hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    hook.write_text("#!/bin/sh\necho 'push https://me:s3cret@example.com/r を拒んだ' >&2\nexit 1\n", encoding="utf-8")
     hook.chmod(0o755)
     code, out = _run(tmp_path)
     assert (code, _cause(out), out["metrics"]["merged"]) == (4, "base_conflict", False)
     assert world.merging()
+    # フックの診断は残し、URL の認証情報は載せない
+    assert "を拒んだ" in out["summary"] and "s3cret" not in json.dumps(out)
     hook.unlink()
     git_sandbox.sh(world.unit, "merge", "--abort")
     code, out = _run(tmp_path)
@@ -342,6 +377,53 @@ def test_the_result_is_written_to_the_out_file_and_to_the_standard_output(
     shown = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert (code, shown) == (0, out)
     assert out["metrics"]["record"] == str(record.base_record_path(world.unit, REPO, UNIT))
+
+
+def test_the_out_file_does_not_touch_a_file_of_another_name(world: World, tmp_path: Path) -> None:
+    others = tmp_path / "base-check.tmp"
+    others.write_text("mine\n", encoding="utf-8")
+    _run(tmp_path)
+    assert others.read_text(encoding="utf-8") == "mine\n"
+    assert [p.name for p in tmp_path.glob(".base-check.json.*")] == []
+
+
+def test_an_out_file_that_cannot_be_written_stops_before_the_working_copy_changes(
+    world: World, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    world.unit_commit({"a.txt": "unit\n"})
+    world.advance_base({"a.txt": "base\n"})
+    before = world.state()
+    code = ci_cli.main(["base-check", "--repo", REPO, "--branch", UNIT, "--base", SPRINT, "--out", str(tmp_path)])
+    shown = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert (code, _cause(shown)) == (3, "precondition")
+    assert world.state() == before and not world.merging()
+
+
+def test_a_failed_write_after_the_conflict_keeps_the_cause_and_the_files(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    world.unit_commit({"a.txt": "unit\n"})
+    world.advance_base({"a.txt": "base\n"})
+
+    def full(self: object, value: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(ci_base_check._OutFile, "put", full)
+    code = ci_cli.main(["base-check", "--repo", REPO, "--branch", UNIT, "--base", SPRINT, "--out", str(tmp_path / "o.json")])
+    shown = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert (code, _cause(shown), shown["metrics"]["files"]) == (4, "base_conflict", ["a.txt"])
+    assert any("No space left" in w for w in shown["warnings"])
+    assert list(tmp_path.glob(".o.json.*")) == []
+
+
+def test_the_record_is_kept_for_the_repository_of_the_remote_that_is_fetched(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    git_sandbox.sh(world.unit, "remote", "add", "fork", str(world.origin))
+    monkeypatch.setattr(git_mod.Git, "remote_repo", lambda self, remote=None: "fork/r" if remote == "fork" else REPO)
+    assert ci_cli.main(["base-check", "--branch", UNIT, "--base", SPRINT, "--remote", "fork"]) == 0
+    shown = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert shown["metrics"]["record"] == str(record.base_record_path(world.unit, "fork/r", UNIT))
 
 
 # --- `--require-pushed` ---------------------------------------------------------------------------------------------

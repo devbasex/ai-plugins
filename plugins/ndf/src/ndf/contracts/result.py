@@ -89,6 +89,12 @@ def stopped(
     return result(tool, STOPPED, summary if summary is not None else detail, cause=c, **extra)
 
 
+def add_warnings(out: dict[str, Any], *more: str) -> None:
+    """組んだ結果の `warnings` に `more` を足す（ほかの項目は変えない）。"""
+    if more:
+        out["warnings"] = [*out.get("warnings", []), *more]
+
+
 def deps_missing(tool: str, detail: str, **extra: Any) -> dict[str, Any]:
     """依存の欠け（コマンド・仮想環境が無い）で止まった結果。停止理由 `deps_missing` は人へ戻す。"""
     return stopped(tool, "deps_missing", detail, **extra)

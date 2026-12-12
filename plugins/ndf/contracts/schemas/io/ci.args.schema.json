@@ -93,7 +93,7 @@
         },
         "--require-pushed": {
           "type": "boolean",
-          "description": "結果が ok でも、手元の HEAD が push 済みと分からなければリモートの HEADを確かめ、push していなければ base_merged を返す"
+          "description": "結果が ok のときに、手元の HEAD が push 済みかを確かめる。追跡参照で判断できなければ、取得するリモートで --branch のブランチが指すコミットを照会する（リモートの既定ブランチではない）。push していなければ base_merged、照会に失敗したら precondition を返す"
         }
       },
       "required": [
