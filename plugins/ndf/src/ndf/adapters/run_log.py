@@ -18,7 +18,7 @@ import re
 import shutil
 import sys
 import uuid
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
@@ -121,15 +121,6 @@ def secret_values() -> list[str]:
     return sorted({*found, *_extra_secrets}, key=len, reverse=True)
 
 
-def _occurrences(text: str, value: str) -> list[tuple[int, int]]:
-    """`value` の一致範囲をすべて返す。重なる一致も拾い（次は一致の開始の 1 字後から探す）、和は `union_spans` がまとめる。"""
-    found, at = [], text.find(value)
-    while at >= 0:
-        found.append((at, at + len(value)))
-        at = text.find(value, at + 1)
-    return found
-
-
 def _shape_span(m: re.Match[str], repl: str) -> tuple[int, int]:
     """形の一致のうち伏せる範囲（置き換えが残す前置きの群と、URL の資格情報の後ろの `@` を除く）。"""
     start = m.end(1) if m.re.groups else m.start()
@@ -160,7 +151,7 @@ def secret_spans(text: str, secrets: Optional[list[str]] = None) -> list[tuple[i
     """
     secrets = secret_values() if secrets is None else secrets
     fixed = {m.end("user") for m in FIXED_SSH_USER.finditer(text)}
-    spans = [span for value in secrets for span in _occurrences(text, value)]
+    spans = [span for value in secrets for span in secret_lines.find_all(text, value)]
     for pattern, repl in SECRET_SHAPES:
         spans += [_shape_span(m, repl) for m in pattern.finditer(text) if not (repl.endswith("@") and m.end() in fixed)]
     return union_spans(spans)
@@ -243,22 +234,27 @@ def _secret_line_spans(text: str, spans: list[tuple[int, int]]) -> list[tuple[in
     return out
 
 
-def redact_output(text: str, added: Sequence[re.Pattern[str]] = ()) -> str:
+def redact_output(text: str, added: Sequence[str] = (), expired: Optional[Callable[[], bool]] = None) -> str:
     """コマンド・出力・suite の名前の認証情報を伏せる。秘密鍵のブロックの行を先に伏せ、残りは伏せる範囲をまとめてから 1 回で置き換える。
 
     トークンの形に当たらない値も、オプション（`--token 値`）・JSON のキー（`"token": "値"`）・環境変数の代入（`GH_TOKEN=値`）の
     名前が資格情報を表せば値を伏せる（`STRUCTURED_SECRETS`）。
 
-    `added` は、名前や形では秘密と分からない値を探すパターン（#5304）。群 1 の範囲を伏せる。どの範囲も置き換える前の文字列で探す。順に
-    置き換えると、先の置き換えがトークンの一部や代入の名前を消し、後の検出が残りの秘密を見つけられない。
+    `added` は、名前や形では秘密と分からない、呼び手が知っている伏せる値（#5304）。エスケープした形でも探す（`secret_lines.value_spans`）。どの範囲も
+    置き換える前の文字列で探す。順に置き換えると、先の置き換えがトークンの一部や代入の名前を消し、後の検出が残りの秘密を見つけられない。
+
+    `expired` が真を返せば、残りの処理をせずに `secret_lines.NotHidden` を送る（伏せ終えていない文字列は返さない）。
 
     cross-refactoring の手元の最終ゲートと `ndf route lint` が、ログ・結果・状態のファイルへ書く前に使う。
     """
     shown = _hide_key_blocks(text)
     structured = [(m.end(1), m.end()) for pattern in STRUCTURED_SECRETS for m in pattern.finditer(shown)]
+    secret_lines.check_time(expired)
     known = union_spans([*structured, *secret_spans(shown)])
+    secret_lines.check_time(expired)
     lines = _secret_line_spans(shown, known)
-    given = [m.span(1) for pattern in added for m in pattern.finditer(shown)]
+    secret_lines.check_time(expired)
+    given = secret_lines.value_spans(shown, added, expired)
     marked = [*((s, e, False) for s, e in [*known, *given]), *((s, e, True) for s, e in lines)]
     return replace_spans(shown, [(s, e, secret_lines.MASK if line else MASK) for s, e, line in union_marked_spans(marked)])
 

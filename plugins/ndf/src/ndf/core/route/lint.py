@@ -138,6 +138,10 @@ class Session:
     runner: Runner
     clock: Callable[[], float] = time.monotonic
     env: Optional[Mapping[str, str]] = None
+    deadline: float = math.inf  # 出力を伏せ終える期限（`clock` の時刻）
+
+    def expired(self) -> bool:
+        return self.clock() >= self.deadline
 
 
 @dataclass(frozen=True)
@@ -485,32 +489,27 @@ def promote_stamp(pending: Pending, within: Optional[float] = None) -> None:
     lint_pending.settled(pending)
 
 
-def _output_text(found: Any, env: Optional[Mapping[str, str]]) -> str:
-    """結果か時間切れの標準出力と標準エラー。認証情報と、子へ足した環境変数の値を伏せる。"""
-    parts = [
-        v.decode("utf-8", "replace") if isinstance(v, bytes) else v if isinstance(v, str) else "" for v in (found.stdout, found.stderr)
-    ]
-    return redact_output("".join(parts), lint_secret.added_patterns(env))
-
-
 def _write_log(path: Path, text: str, append: bool) -> None:
     with path.open("a" if append else "w", encoding="utf-8") as f:
         f.write(text)
 
 
 def run_one(suite: scoped.LintSuite, index: int, box: Session, timeout: float, *, advisory: bool, append: bool = False) -> Ran:
-    """suite 1 本を上限つきで打ち、出力をファイルへ書き、通った・落ちた・超えた・飛ばしたのどれかを返す。"""
+    """suite 1 本を上限つきで打ち、出力をファイルへ書き、通った・落ちた・超えた・飛ばしたのどれかを返す。
+
+    期限（`box.deadline`）までに出力の認証情報を伏せ終えられなければ、出力の代わりに理由を書く（`lint_secret.shown_output`）。
+    """
     log = log_path(box.run_dir, index, shown(suite.name))
     base = Ran(suite.name, suite.command, index, advisory=advisory, log=str(log))
     started = box.clock()
     try:
         done = box.runner(suite.command, box.cwd, timeout, suites=box.declared, env=box.env)
     except subprocess.TimeoutExpired as exc:
-        out = _output_text(exc, box.env)
+        out = lint_secret.shown_output(exc, box.env, box.expired)
         _write_log(log, f"{out}上限 {timeout:g} 秒を超えた\n", append)
         return replace(base, timed_out=True, limit=timeout, seconds=box.clock() - started)
     seconds = box.clock() - started
-    _write_log(log, _output_text(done, box.env), append)
+    _write_log(log, lint_secret.shown_output(done, box.env, box.expired), append)
     code = done.returncode
     if code == 0:
         return replace(base, exit_code=0, passed=True, seconds=seconds)
@@ -873,7 +872,7 @@ def run_tracked(
         if run_dir is None:
             return Tracked(None, [], claim.blocked)
         with stop_on_sigterm(run_dir, owner=claim.owner) as guard:
-            box = Session(cwd, run_dir, hands.declared, _with_tracking(hands.runner, guard, run_dir), hands.clock, hands.env)
+            box = Session(cwd, run_dir, hands.declared, _with_tracking(hands.runner, guard, run_dir), hands.clock, hands.env, deadline)
             ran = run_lint_suites(suites, box, bounds.timeout, deadline=deadline, advisory=bounds.advisory)
     return Tracked(run_dir, ran)
 

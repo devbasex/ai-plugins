@@ -3,11 +3,18 @@
 設定の解析（`ndf.domains.project`）と、cross-refactoring の手元の最終ゲートのログと指示文（`ndf.domains.crossrefactor.local_gate`）、
 起動の設定の検査（`adapters/launch_settings`・`ndf launch-config`）が同じ形を使う。下の層に置くのは、adapters が domains を
 読めないためである。標準ライブラリだけで書く。
+
+形では秘密と分からない値は、呼び手が渡した値の出現を `value_spans` で探す（#5304）。値は、そのままの形のほか、JSON などで
+エスケープした形と、途中に端末の色の指定が入った形でも出力に現れる。エスケープを 1 重ずつ戻した文字列でも同じ値を探し、見つけた
+範囲を元の文字列の位置へ戻す。値の形ごとの正規表現は使わない（続くバックスラッシュを各位置から走査し直し、時間が長さの 2 乗に増える）。
 """
 
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
+from collections.abc import Callable, Sequence
+from typing import NamedTuple, Optional
 
 SECRET_VALUE = re.compile(
     r"\b(?:AKIA|ASIA)[0-9A-Z]{16}"  # AWS のアクセスキー
@@ -47,3 +54,134 @@ def holds_secret(text: str) -> bool:
         not ONLY_REFERENCES.fullmatch(re.split(r"[=:]", m.group(0), maxsplit=1)[1].lstrip().lstrip("\"'"))
         for m in ASSIGNED_SECRET.finditer(text)
     )
+
+
+# 戻すエスケープ: `\uXXXX`（BMP の外は 2 つで 1 字）・`\xXX`・`\n` などの 1 字・記号の前のバックスラッシュ。端末の色の指定は取り除く
+_ESCAPE = re.compile(
+    r"\\[uU]([dD][89abAB][0-9a-fA-F]{2})\\[uU]([dD][c-fC-F][0-9a-fA-F]{2})"
+    r"|\\[uU]([0-9a-fA-F]{4})|\\[xX]([0-9a-fA-F]{2})|\\([nrtbf])|\\([^A-Za-z0-9])|\x1b\[[0-9;:]*[A-Za-z]"
+)
+_CONTROL = dict(zip("nrtbf", "\n\r\t\b\f"))
+# エスケープを戻す回数の上限。続くバックスラッシュは 1 回で半分になるので、実際の出力は収まる
+MAX_LEVELS = 64
+
+
+class NotHidden(Exception):
+    """値をすべて探し終えられなかった。呼び手は元の文字列を書き出さない。"""
+
+
+def check_time(expired: Optional[Callable[[], bool]]) -> None:
+    """期限を過ぎていれば `NotHidden`。"""
+    if expired is not None and expired():
+        raise NotHidden("期限までに伏せ字の処理が終わらなかった")
+
+
+def _shift(value: str) -> int:
+    """`value` が自分自身と重なる最小のずれ（重ならなければ長さ）。"""
+    border = [0] * len(value)
+    size = 0
+    for i in range(1, len(value)):
+        while size and value[i] != value[size]:
+            size = border[size - 1]
+        if value[i] == value[size]:
+            size += 1
+        border[i] = size
+    return len(value) - size
+
+
+def find_all(text: str, value: str) -> list[tuple[int, int]]:
+    """`value` の出現の範囲。一定のずれで重なって続く出現は 1 つの範囲にまとめ、同じ文字を走査し直さない。"""
+    at = text.find(value) if value else -1
+    if at < 0:
+        return []
+    size, step = len(value), _shift(value)
+    unit, out = value[-step:], []
+    while at >= 0:
+        end = at + size
+        while text.startswith(unit, end):
+            end += step
+        out.append((at, end))
+        at = text.find(value, end - size + step)
+    return out
+
+
+class _Piece(NamedTuple):
+    """戻した文字列の `at` から始まる部分の、元の位置。`end` があれば、元の `start`〜`end` のエスケープが 1 字になった部分。"""
+
+    start: int
+    end: Optional[int] = None
+
+
+class _Decoded(NamedTuple):
+    """エスケープを 1 重戻した文字列と、元の位置への対応（`at` は `pieces` の始まりの位置）。"""
+
+    text: str
+    at: list[int]
+    pieces: list[_Piece]
+
+    def back(self, span: tuple[int, int]) -> tuple[int, int]:
+        """戻した文字列の範囲を、戻す前の文字列の範囲にする。"""
+        first, last = span[0], span[1] - 1
+        i, j = bisect_right(self.at, first) - 1, bisect_right(self.at, last) - 1
+        tail = self.pieces[j]
+        start = self.pieces[i].start + first - self.at[i]
+        return start, tail.start + last - self.at[j] + 1 if tail.end is None else tail.end
+
+
+def _char(m: re.Match[str]) -> str:
+    high, low, code, byte, control, symbol = m.groups()
+    if high:
+        return chr(0x10000 + ((int(high, 16) - 0xD800) << 10) + int(low, 16) - 0xDC00)
+    if code or byte:
+        return chr(int(code or byte, 16))
+    if control:
+        return _CONTROL[control]
+    return "" if symbol is None else symbol
+
+
+def _unescape_once(text: str) -> Optional[_Decoded]:
+    """エスケープを 1 重戻す。戻すものが無ければ None。"""
+    parts: list[str] = []
+    at, pieces = [0], [_Piece(0)]
+    size = copied = 0
+    for m in _ESCAPE.finditer(text):
+        plain, char = text[copied : m.start()], _char(m)
+        parts += [plain, char]
+        size += len(plain)
+        if char:
+            at.append(size)
+            pieces.append(_Piece(m.start(), m.end()))
+            size += 1
+        at.append(size)
+        pieces.append(_Piece(m.end()))
+        copied = m.end()
+    if not parts:
+        return None
+    return _Decoded("".join(parts) + text[copied:], at, pieces)
+
+
+def value_spans(text: str, values: Sequence[str], expired: Optional[Callable[[], bool]] = None) -> list[tuple[int, int]]:
+    """`values` のどれかが、そのままか、エスケープした形で現れる `text` の範囲（重なりうる。順は決めない）。
+
+    期限を過ぎるか、エスケープの重なりが `MAX_LEVELS` を超えれば `NotHidden`。
+    """
+    if not values:
+        return []
+    found: set[tuple[int, int]] = set()
+    levels: list[_Decoded] = []
+    shown = text
+    while True:
+        for value in values:
+            check_time(expired)
+            spans = find_all(shown, value)
+            for level in reversed(levels):
+                spans = [level.back(span) for span in spans]
+            found.update(spans)
+        check_time(expired)
+        decoded = _unescape_once(shown)
+        if decoded is None:
+            return list(found)
+        if len(levels) == MAX_LEVELS:
+            raise NotHidden("エスケープの重なりが多すぎて、伏せる値を探し終えられない")
+        levels.append(decoded)
+        shown = decoded.text
