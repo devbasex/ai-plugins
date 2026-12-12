@@ -243,7 +243,11 @@ def record(tmp_path, monkeypatch):
             f"{side}:{path}": text.encode() for side, files in (("old", before), ("new", after)) for path, text in files.items() if text
         }
         monkeypatch.setattr(effect.Git, "blobs", lambda self, *ids: [texts[i] for i in ids])
-        monkeypatch.setattr(effect.Git, "tree_entries", lambda self, commit, path: [("100644", "blob", f"old:{path}", path)])
+        monkeypatch.setattr(
+            effect.Git,
+            "tree_entries",
+            lambda self, commit, path: [("100644", "blob", f"old:{path}", path)] if path in before else [],
+        )
         changes = [
             ("D" if text is None else "M" if path in before else "A", path, ("100644", f"old:{path}"), ("100644", f"new:{path}"))
             for path, text in after.items()
