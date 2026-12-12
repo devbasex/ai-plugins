@@ -302,3 +302,45 @@ def test_a_pass_under_another_environment_policy_is_not_reused(work, capsys, las
     lint.cmd_lint(work.args, runner=script, clock=script.clock, probe=lambda _c: "t1", allow=lambda _c: ("EXTRA",))
     assert script.commands == ["run-a"]
     assert lint.env_policy(("A", "B")) == lint.env_policy(("B", "A", "A")) != lint.env_policy(())
+
+
+def _leftover(tmp_path: Path) -> Path:
+    made(tmp_path / "001")
+    return _record(tmp_path / "001" / lint.RUNNING_FILE, tmp_path)
+
+
+def test_a_group_that_can_no_longer_be_confirmed_right_before_stopping_blocks(tmp_path):
+    """調べた後、止める直前の確かめで分からなくなった組は、止めず記録を残し、起動してはいけない理由を返す。"""
+    running = _leftover(tmp_path)
+    starts = iter([OWNER["start"], OWNER["start"]])  # 調べる 2 回だけ読め、止める直前には読めない
+    unsure = replace(probe_of(), start=lambda _p: next(starts, lint.UNREADABLE))
+    stopped: list[int] = []
+    note = lint.stop_leftover(tmp_path, cwd=tmp_path, stop=stopped.append, probe=unsure)
+    assert note is not None and "4242" in note and stopped == [] and running.exists()
+    assert [p.name for p in lint.owned_run_dirs(tmp_path)] == ["001"]  # 登録に使った空の回は残らない
+
+
+def test_a_group_is_neither_signalled_without_time_left_nor_forgotten_when_it_survives(tmp_path):
+    running = _leftover(tmp_path)
+    stopped: list[int] = []
+    note = lint.stop_leftover(tmp_path, cwd=tmp_path, left=lambda: 0.0, stop=stopped.append, probe=probe_of())
+    assert note is not None and stopped == [] and running.exists()
+    note = lint.stop_leftover(tmp_path, cwd=tmp_path, stop=lambda _p: False, probe=probe_of())
+    assert note is not None and running.exists()
+
+
+def test_only_the_registered_run_stops_the_leftover(tmp_path):
+    """suite を打たない回収でも作業場所を登録してから止めるので、並んだ起動は同じ組へ二重に送らない。"""
+    running = _leftover(tmp_path)
+    second: list[object] = []
+    signalled: list[int] = []
+
+    def stop(pgid: int) -> None:
+        signalled.append(pgid)
+        second.append(lint.stop_leftover(tmp_path, cwd=tmp_path, stop=signalled.append, probe=replace(probe_of(), parent=alive)))
+
+    def alive(owner: object) -> bool:
+        return isinstance(owner, dict) and owner.get("pid") == os.getpid()
+
+    assert lint.stop_leftover(tmp_path, cwd=tmp_path, stop=stop, probe=replace(probe_of(), parent=alive)) is None
+    assert signalled == [4242] and second[0] is not None and not running.exists()

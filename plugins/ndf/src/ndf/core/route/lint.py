@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -64,6 +65,7 @@ from ndf.core.route.lint_group import (  # noqa: F401 再公開
     GroupProbe,
     Guard,
     Identify,
+    Leftover,
     find_leftover,
     leader_start,
     leftover_action,
@@ -75,7 +77,6 @@ from ndf.core.route.lint_group import (  # noqa: F401 再公開
     run_protected,
     running_file,
     stop_groups,
-    stop_leftover,
     stop_on_sigterm,
 )
 from ndf.core.route.lint_secret import read_secret, stamp_digest, stamp_secret
@@ -185,7 +186,7 @@ def lock_dir(log_dir: Path, within: Optional[float] = None) -> Iterator[None]:
     （残った組の終了の待ちと suite の実行の間は取らない）。入れ子に取らない。`within` 秒で取れなければ `filelock.Timeout`
     （`OSError`）。省けば取れるまで待つ。"""
     log_dir.mkdir(parents=True, exist_ok=True)
-    timeout = -1 if within is None else max(0.0, within)
+    timeout = -1 if within is None or math.isinf(within) else max(0.0, within)
     with FileLock(log_dir / LOCK_FILE, timeout=timeout, fallback_to_soft=False, preserve_lock_file=True):
         yield
 
@@ -764,6 +765,77 @@ class Hands:
     env: Mapping[str, str]
 
 
+@dataclass(frozen=True)
+class Claim:
+    """`_claim` の結果。作業場所を登録できなければ `run_dir` は None で、`blocked` に理由がある。"""
+
+    run_dir: Optional[Path]
+    owner: Mapping[str, Any]
+    blocked: Optional[str] = None
+
+
+@contextmanager
+def _claim(
+    log_dir: Path,
+    cwd: Path,
+    left: Callable[[], float],
+    *,
+    prune: bool = False,
+    stop: Optional[Callable[[int], Optional[bool]]] = None,
+    probe: GroupProbe = GroupProbe(),
+) -> Iterator[Claim]:
+    """作業場所 `cwd` をこの回のものとして登録し、残った組を止める。囲んだ間だけ登録を残す。
+
+    同じ作業場所の回の確かめと登録は 1 つの排他の中で行い、組の停止は登録の後・排他の外で行う。残った組を止めるのは登録できた
+    1 つの起動だけになり、停止の待ちは別の作業場所を塞がない。ロックの取得と停止には残り時間 `left()` を渡す。
+    """
+    owner = parent_owner(cwd)
+    run_dir: Optional[Path] = None
+    leftover: list[Leftover] = []
+    try:
+        with lock_dir(log_dir, left()):
+            blocked, leftover = find_leftover(log_dir, cwd=cwd, probe=probe)
+            if blocked is None:
+                run_dir = next_run_dir(log_dir, owner)
+                (run_dir / ACTIVE_FILE).touch()
+                if prune:
+                    prune_runs(log_dir, [run_dir], limit=keep_runs())
+    except Timeout:
+        blocked = f"期限までに {log_dir / LOCK_FILE} のロックを取れなかったので、静的解析を起動しなかった"
+    if run_dir is None:
+        yield Claim(None, owner, blocked)
+        return
+    try:
+        blocked = stop_groups(leftover, left=left, stop=stop, probe=probe)
+        if blocked is not None:
+            shutil.rmtree(run_dir, ignore_errors=True)  # suite を打たないので、空の回を残さない
+        yield Claim(run_dir if blocked is None else None, owner, blocked)
+    finally:
+        _remove_quietly(run_dir / ACTIVE_FILE)
+
+
+def stop_leftover(
+    log_dir: Path,
+    *,
+    cwd: Path,
+    left: Callable[[], float] = lambda: math.inf,
+    stop: Optional[Callable[[int], Optional[bool]]] = None,
+    probe: GroupProbe = GroupProbe(),
+) -> Optional[str]:
+    """suite を打たずに、同じ作業場所の前の回が残した組だけを止める。起動してはいけなければ理由を返す（ほかは None）。
+
+    残りが無ければ（ほとんどの回）、何も登録せず排他も取らない。残りがあれば `run_tracked` と同じ登録（`_claim`）をしてから止めるので、
+    並んだ起動が同じ組を二重に止めない。登録に使った空の回のディレクトリは消す。
+    """
+    blocked, found = find_leftover(log_dir, cwd=cwd, probe=probe)
+    if blocked is not None or not found:
+        return blocked
+    with _claim(log_dir, cwd, left, stop=stop, probe=probe) as claim:
+        if claim.run_dir is not None:
+            shutil.rmtree(claim.run_dir, ignore_errors=True)
+        return claim.blocked
+
+
 def run_tracked(
     log_dir: Path,
     cwd: Path,
@@ -774,31 +846,21 @@ def run_tracked(
 ) -> Tracked:
     """同じ作業場所の前の回から残った suite を止め、実行ディレクトリを割り当て、追跡つきの runner で suite を打つ。
 
-    `_lint`（`ndf route lint`）と、cross-review のラウンドの静的解析（`round_lint`）が同じ手順を通る。同じ作業場所で動いている回の
-    確かめと、この回の登録（`RUN_MARK` と `ACTIVE_FILE`）は 1 つの排他の中で行い、並んで起動した 2 つの回がどちらも始まることを
-    防ぐ。残った組を止めて終わりを待つのは登録の後・排他の外で行い、別の作業場所の登録を待たせない。登録は suite がすべて
-    終わるまで残す。止められない前の回の suite か、同じ作業場所で動いている回があるか、期限までに排他を取れなければ、起動せずに
-    `blocked` を返す。
+    `_lint`（`ndf route lint`）と、cross-review のラウンドの静的解析（`round_lint`）が同じ手順を通る。登録（`_claim`）は suite がすべて
+    終わるまで残す。期限までに止めたと確かめられない前の回の suite か、同じ作業場所で動いている回があるか、期限までに排他を
+    取れなければ、起動せずに `blocked` を返す。
     """
-    owner = parent_owner(cwd)
-    try:
-        with lock_dir(log_dir, deadline - hands.clock()):
-            unsure, leftover = find_leftover(log_dir, cwd=cwd)
-            if unsure is not None:
-                return Tracked(None, [], unsure)
-            run_dir = next_run_dir(log_dir, owner)
-            active = run_dir / ACTIVE_FILE
-            active.touch()
-            prune_runs(log_dir, [run_dir], limit=keep_runs())
-    except Timeout:
-        return Tracked(None, [], f"期限までに {log_dir / LOCK_FILE} のロックを取れなかったので、静的解析を起動しなかった")
-    try:
-        stop_groups(leftover)
-        with stop_on_sigterm(run_dir, owner=owner) as guard:
+
+    def left() -> float:
+        return deadline - hands.clock()
+
+    with _claim(log_dir, cwd, left, prune=True) as claim:
+        run_dir = claim.run_dir
+        if run_dir is None:
+            return Tracked(None, [], claim.blocked)
+        with stop_on_sigterm(run_dir, owner=claim.owner) as guard:
             box = Session(cwd, run_dir, hands.declared, _with_tracking(hands.runner, guard, run_dir), hands.clock, hands.env)
             ran = run_lint_suites(suites, box, bounds.timeout, deadline=deadline, advisory=bounds.advisory)
-    finally:
-        _remove_quietly(active)
     return Tracked(run_dir, ran)
 
 
@@ -818,8 +880,9 @@ def _lint(a: argparse.Namespace, cwd: Path, project: Mapping[str, Any], tools: T
     test, suites = _lint_section(project)
     causes_log = Path(a.causes_log)
     log_dir = Path(a.log_dir)
-    # 検査の対象が無くなっていても、前の回から残った suite を止める。登録はしないので排他は取らない（登録の前に `run_tracked` が確かめ直す）
-    unsure = stop_leftover(log_dir, cwd=cwd)
+    deadline = start + step_budget()
+    # 検査の対象が無くなっていても、前の回から残った suite を止める
+    unsure = stop_leftover(log_dir, cwd=cwd, left=lambda: deadline - clock())
     if unsure is not None:
         return _emit_lint(a, result.stopped(TOOL, "precondition", unsure), causes_log)
     twice = _names_twice(suites)
@@ -842,7 +905,7 @@ def _lint(a: argparse.Namespace, cwd: Path, project: Mapping[str, Any], tools: T
     raw = test.get("suites")
     declared_suites = [s for s in raw if isinstance(s, Mapping)] if isinstance(raw, list) else []
     env = slots.allowed_env(os.environ, allow=allowed)
-    tracked = run_tracked(log_dir, cwd, suites, Hands(declared_suites, runner, clock, env), bounds, start + step_budget())
+    tracked = run_tracked(log_dir, cwd, suites, Hands(declared_suites, runner, clock, env), bounds, deadline)
     if tracked.run_dir is None:
         return _emit_lint(a, result.stopped(TOOL, "precondition", tracked.blocked or "前の回の静的解析を止められない"), causes_log)
     run_dir, ran = tracked.run_dir, tracked.ran

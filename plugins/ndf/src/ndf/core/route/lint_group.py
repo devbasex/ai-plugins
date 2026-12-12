@@ -6,10 +6,12 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import signal
 import socket
 import subprocess
+import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -19,6 +21,7 @@ from typing import Any, Optional, Union
 import psutil
 
 from ndf import process_group
+from ndf.contracts import limits
 from ndf.core.route.lint_pending import load_mapping
 
 RUNNING_FILE = "running.json"
@@ -241,31 +244,63 @@ def find_leftover(log_dir: Path, *, cwd: Path, probe: GroupProbe = GroupProbe())
     return None, found
 
 
-def stop_groups(found: Sequence[Leftover], *, stop: Optional[Callable[[int], None]] = None, probe: GroupProbe = GroupProbe()) -> None:
-    """`find_leftover` の組を止めて追跡の記録を消す。猶予を待つので、`log_dir` の排他ロックの外で呼ぶ。
+def stop_groups(
+    found: Sequence[Leftover],
+    *,
+    left: Callable[[], float] = lambda: math.inf,
+    stop: Optional[Callable[[int], Optional[bool]]] = None,
+    probe: GroupProbe = GroupProbe(),
+) -> Optional[str]:
+    """`find_leftover` の組を止めて追跡の記録を消す。すべて止まったと確かめられれば None、ほかは起動してはいけない理由。
 
-    調べてから止めるまでに組が終わり番号が使い回されうるので、送る直前にもう一度確かめる。確かめられなくなった記録は残す。
-    `stop` を省けば `process_group.stop_detached_group`。
+    猶予を待つので `log_dir` の排他ロックの外で呼ぶ。調べてから止めるまでに組が終わり番号が使い回されうるので、送る直前に
+    もう一度確かめる。確かめられない組・残り時間（`left()` の秒）が無くて止められない組・止めた後も残る組は、記録を残して理由を返す。
+    `stop` を省けば `_stop_confirmed`。偽を返せば、止まったと確かめられなかったとみなす。
     """
     for one in found:
         action = leftover_action(one.pgid, one.group_owner, probe)
+        if action == "unknown":
+            return _unsure_group(one.record, one.pgid, "止める直前の確かめで、前の回の組と確かめられなくなった")
         if action == "stop":
-            (stop or process_group.stop_detached_group)(one.pgid)
-        if action != "unknown":
-            one.record.unlink(missing_ok=True)
+            if left() <= 0:
+                return _unstopped(one, "静的解析の時間が残っていない")
+            if (stop(one.pgid) if stop is not None else _stop_confirmed(one.pgid, left)) is False:
+                return _unstopped(one, "終了のシグナルを送った後も終わったと確かめられない")
+        one.record.unlink(missing_ok=True)
+    return None
 
 
-def stop_leftover(
-    log_dir: Path,
-    *,
-    cwd: Path,
-    stop: Optional[Callable[[int], None]] = None,
-    probe: GroupProbe = GroupProbe(),
-) -> Optional[str]:
-    """`find_leftover` で調べ、起動してはいけなければ理由を返す。ほかは組を止めて None。この回の登録はしない。"""
-    note, found = find_leftover(log_dir, cwd=cwd, probe=probe)
-    stop_groups(found, stop=stop, probe=probe)
-    return note
+def _stop_confirmed(pgid: int, left: Callable[[], float]) -> bool:
+    """組を止め、残り時間の内に成員が居なくなったかを返す。"""
+    process_group.stop_detached_group(pgid, within=left())
+    end = time.monotonic() + min(limits.seconds(process_group.STOP_TREE), max(0.0, left()))
+    while _members_remain(pgid):
+        if time.monotonic() >= end:
+            return False
+        time.sleep(limits.value(process_group.STOP_TREE, "interval"))
+    return True
+
+
+def _members_remain(pgid: int) -> bool:
+    """組に動いている成員が残るか。終わったが親に回収されていない成員（ゾンビ）は、作業場所に触れないので数えない。"""
+    if not process_group.group_alive(pgid):
+        return False
+    for proc in psutil.process_iter():
+        try:
+            if os.getpgid(proc.pid) == pgid and proc.status() != psutil.STATUS_ZOMBIE:
+                return True
+        except (psutil.NoSuchProcess, ProcessLookupError):  # noqa: S112 外部コマンド: 調べる間に終わったプロセスは数えない
+            continue
+        except (psutil.Error, OSError):  # noqa: S112 外部コマンド: 組を照会できないプロセスは、この利用者が起動した組の成員でない
+            continue
+    return False
+
+
+def _unstopped(one: Leftover, why: str) -> str:
+    return (
+        f"前の回の静的解析の suite（プロセスの組 {one.pgid}）を止められなかった（{why}）ので、起動しない。"
+        f"追跡の記録 {one.record} は残した。時間をおいて打ち直す"
+    )
 
 
 def _not_ours(path: Path) -> str:

@@ -99,15 +99,18 @@ def stop_group(proc: subprocess.Popen, *, grace_key: str = STOP_TREE, send_first
         _reap(proc, grace)
 
 
-def stop_detached_group(pgid: int, *, grace_key: str = STOP_TREE) -> None:
+def stop_detached_group(pgid: int, *, grace_key: str = STOP_TREE, within: Optional[float] = None) -> None:
     """自分の子でない組（前の回の親が落ちて残した組）を、`stop_group` と同じ SIGTERM から SIGKILL までの手順で止める。
 
     先頭は自分の子でないので回収しない（回収は引き取った親が行う）。組が既に終わっていれば何もしない。
+    `within` があれば、猶予をその秒までに縮める（呼び手の期限を超えて待たない）。
     """
     if not group_alive(pgid):
         return
     signal_group(pgid, signal.SIGTERM)
     grace, interval = _grace(grace_key)
+    if within is not None:
+        grace = min(grace, max(0.0, within))
     _wait_or_kill(
         pgid,
         lambda: group_alive(pgid),
