@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from enum import Enum
 from collections.abc import Mapping
-from typing import Optional
+from typing import Callable, Optional
 
 from ndf import identity
 
@@ -122,6 +122,30 @@ def start_of(text: Optional[str], default: str) -> Optional[str]:
         return default
     base = held["base"]
     return base if isinstance(base, str) and base else None
+
+
+def production_of(text: Optional[str]) -> Optional[str]:
+    """既定ブランチの設定の本文 `text` の `branch_strategy.branches.production`。ファイル・欄が無い・読めない・空なら None。"""
+    if text is None:
+        return None
+    try:
+        data = json.loads(text)
+    except ValueError:  # noqa: NDF401 ファイル: 読めない設定は本番の名前を決められないとして None で返す
+        return None
+    held: object = data
+    for key in ("branch_strategy", "branches", "production"):
+        held = held.get(key) if isinstance(held, dict) else None
+    return held if isinstance(held, str) and held else None
+
+
+def pr_touches(tip: object, head: object, fork: Callable[[], object]) -> bool:
+    """PR が比べる相手のブランチの値を変えるか。相手の先頭 `tip` と PR の head `head` の値が同じなら変えない（`fork` を呼ばない）。
+
+    違うときだけ分岐点の値 `fork()` を読み、head が分岐点と同じなら変えない（head が古いだけ）。分岐点とも違えば変える。
+    """
+    if tip == head:
+        return False
+    return fork() != head
 
 
 def judge_project_text(text: Optional[str], base: str, *, source_repo: str, repo: str) -> Verdict:

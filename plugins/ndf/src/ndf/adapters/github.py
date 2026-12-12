@@ -535,6 +535,13 @@ class GitHub:
         """GitHub にある `head` が `base` の HEAD を含むか（比較の状態が `ahead` か `identical`）。GET 1 回で、一覧は 1 件に絞る（#4795）。"""
         return self.compare_tip(base, head)[0]
 
+    def merge_base(self, base: str, head: str) -> str:
+        """`base` と `head` の分岐点（merge base）のコミットの SHA。GET 1 回で、一覧は 1 件に絞る。応答に無ければ空文字（#5037）。"""
+        path = f"/repos/{self.repo}/compare/{quote(base, safe='')}...{quote(head, safe='')}"
+        body = self.rest("GET", path, params={"per_page": 1})
+        fork = body.get("merge_base_commit") if isinstance(body, dict) else None
+        return text_of(fork.get("sha")) if isinstance(fork, dict) else ""
+
     def compare_tip(self, base: str, head: str) -> tuple[bool, str]:
         """`compare_contains` と同じ GET 1 回で、`head` が `base` の HEAD を含むかと、比べた `base` の HEAD の SHA を返す（#4795）。
 

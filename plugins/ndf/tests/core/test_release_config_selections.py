@@ -46,7 +46,7 @@ def test_read_pair_sends_the_exact_blob_selections() -> None:
     assert selections["head"] == _blob(HEAD, "oid text")
     assert selections["strict"] == 'ref(qualifiedName: "refs/heads/main") { branchProtectionRule { requiresStrictStatusChecks } }'
     assert selections["default"] == "defaultBranchRef { name }"
-    assert set(selections) == {"head", "pull", "default", "strict"}
+    assert set(selections) == {"head", "pull", "default", "strict", "base_env", "head_env", "trial", "start"}
     assert pair.versions == ()
 
 
