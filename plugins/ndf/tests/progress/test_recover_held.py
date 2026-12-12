@@ -466,3 +466,36 @@ def test_the_question_is_read_from_the_record_of_reading_add(tmp_path, world, mo
 
     assert held_recover.asked(log, world.user, question_key(questions))
     assert not held_recover.asked(log, world.user, question_key([{**questions[0], "question": "別"}]))
+
+
+@pytest.mark.parametrize("sent", [False, True], ids=["before-push", "after-push"])
+@pytest.mark.parametrize("choice", ["include", "exclude"])
+def test_an_interrupted_push_resumes_with_the_recorded_commit(st, world, monkeypatch, choice, sent):
+    """送る前の中断は記録したコミットを送り、送った後の中断は push せずに済んだと記録する。"""
+    tid, stop = _held_stop(st, world) if choice == "include" else _excluding(st, world)
+    if choice == "include":
+        _show(world, st, tid)
+    real, pushes = held_git.Isolated.push, []
+
+    def interrupted(iso, leases, refspecs):
+        if sent:
+            real(iso, leases, refspecs)
+        raise OSError("中断")
+
+    monkeypatch.setattr(held_git.Isolated, "push", interrupted)
+    assert _recover(world, st, tid, stop, choice)["status"] == "stopped"
+    recorded = _kinds(st, tid, "recovery_applying")[-1]
+
+    def counted(iso, leases, refspecs):
+        pushes.append(refspecs)
+        return real(iso, leases, refspecs)
+
+    monkeypatch.setattr(held_git.Isolated, "push", counted)
+    got = _recover(world, st, tid, stop, choice)
+
+    assert got["status"] == "ok", got
+    assert len(pushes) == (0 if sent else 1)
+    applied = _kinds(st, tid, RECOVERY_APPLIED)[-1]
+    key = "merge" if choice == "include" else "commit"
+    assert applied[key] == recorded[key]
+    assert _heads(world)[REF] == (recorded["merge"] if choice == "include" else world.d)
