@@ -8,14 +8,6 @@
       "command": ["python3", "scripts/sync-version-mentions.py", "--root", "."],
       "writes": ["README.md", "docs/versioning-and-distribution.md", "plugins/ndf/README.md", ".claude-plugin/marketplace.json", "plugins/playwright-kit/plugin.json", "plugins/ndf/.claude-plugin/plugin.json", "plugins/ndf/.codex-plugin/plugin.json", "plugins/playwright-kit/.claude-plugin/plugin.json"],
       "timeout_seconds": 300
-    },
-    {
-      "name": "トークン消費の記録",
-      "stage": "production",
-      "command": ["python3", "scripts/token-usage-snapshot.py", "--released", "{version}"],
-      "writes": ["docs/metrics/ndf-token-usage/"],
-      "guide": "docs/metrics/ndf-token-usage/README.md",
-      "timeout_seconds": 600
     }
   ]
 }

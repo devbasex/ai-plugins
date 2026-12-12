@@ -1,0 +1,164 @@
+"""`ndf.domains.run.release`: バージョンを書いた PR を作って出し、途中からは続きだけを行う（本物の git と、偽の GitHub）。"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import git_sandbox
+import pytest
+from strategy_fixture import section
+
+from ndf.adapters import github
+from ndf.adapters.github_merge import MERGE_QUEUE_PENDING, MergeOutcome
+from ndf.domains.run import release as run_release
+
+PLUGIN = "plugins/sample/.claude-plugin/plugin.json"
+
+
+class Hub:
+    """リリースが使う分だけの GitHub。PR のマージで `cd` が真なら Release ができる。"""
+
+    repo = "o/r"
+
+    def __init__(self, origin: Path) -> None:
+        self.origin = origin
+        self.prs: list[github.Pull] = []
+        self.released: set[str] = set()
+        self.created: list[dict] = []
+        self.merges: list[int] = []
+        self.conclusion = "success"
+        self.runs: list[dict] = []
+        self.cd = True
+
+    def add_pr(self, version: str, merged: bool) -> github.Pull:
+        pr = github.Pull(len(self.prs) + 9, "open", merged, "a" * 40, f"release/v{version}", "main", "", "clean", "t", "OWNER", "b" * 40)
+        self.prs.append(pr)
+        return pr
+
+    def rest(self, method: str, path: str, payload: dict | None = None) -> dict:
+        if method == "POST":
+            self.created.append(payload or {})
+            return {"number": self.add_pr(payload["head"].removeprefix("release/v"), merged=False).number}
+        tag = path.rpartition("/")[2]
+        if tag not in self.released:
+            raise github.GitHubError("Not Found", 404)
+        return {"html_url": f"https://example.invalid/{tag}"}
+
+    def pulls_by_head(self, branches: list[str]) -> dict[str, list[github.Pull]]:
+        return {b: [p for p in self.prs if p.head_ref == b] for b in branches}
+
+    def pull(self, number: int) -> github.Pull:
+        return next(p for p in self.prs if p.number == number)
+
+    def nodes(self, numbers: list[int], *_: object, **__: object) -> dict[int, dict]:
+        return {n: {"title": f"変更 {n}", "body": "## 利用者向けの変化\n\n- 速くなる\n"} for n in numbers}
+
+    def visibilities(self, repos: list[str]) -> dict[str, str]:
+        return {r: "PUBLIC" for r in repos}
+
+    def branch_rules(self, _branch: str) -> list[dict]:
+        return [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "test"}]}}]
+
+    def check_runs(self, _sha: str) -> list[dict]:
+        return [
+            {
+                "id": 1,
+                "name": "test",
+                "status": "completed",
+                "conclusion": self.conclusion,
+                "started_at": "",
+                "completed_at": "2026-12-12T00:00:00Z",
+            }
+        ]
+
+    def merge(self, number: int, expect_head: str) -> MergeOutcome:
+        self.merges.append(number)
+        pr = self.pull(number)
+        self.prs[self.prs.index(pr)] = pr._replace(merged=True)
+        if self.cd:
+            self.released.add(f"sample--v{pr.head_ref.removeprefix('release/v')}")
+        return MergeOutcome(False, MERGE_QUEUE_PENDING, "", expect_head)
+
+    def in_merge_queue(self, _number: int) -> bool:
+        return False
+
+    def workflow_runs(self, *_: object) -> list[dict]:
+        return self.runs
+
+
+def _write(root: Path, rel: str, data: object) -> None:
+    (root / rel).parent.mkdir(parents=True, exist_ok=True)
+    (root / rel).write_text(json.dumps(data), encoding="utf-8")
+
+
+@pytest.fixture
+def made(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    """1.2.3 を出した後に #5 が入ったリポジトリと、その GitHub。"""
+    origin, work = tmp_path / "origin.git", tmp_path / "work"
+    git_sandbox.sh(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    git_sandbox.sh(tmp_path, "clone", "-q", str(origin), str(work))
+    for key, value in {"user.email": "t@example.invalid", "user.name": "t", "commit.gpgsign": "false"}.items():
+        git_sandbox.sh(work, "config", key, value)
+    git_sandbox.sh(work, "checkout", "-q", "-b", "main")
+    strategy = section("plugin")
+    strategy["branches"] = {"base": "main", "production": "main"}
+    strategy["release"] |= {"plugin": "sample", "tag": "{plugin}--v{version}", "github_release": True, "cd": {"workflow": "cd.yml"}}
+    _write(work, ".ndf/project.json", {"version": 1, "branch_strategy": strategy})
+    _write(work, ".claude-plugin/marketplace.json", {"plugins": [{"name": "sample", "source": "./plugins/sample"}]})
+    _write(work, PLUGIN, {"name": "sample", "version": "1.2.3"})
+    for message in ("最初", "Merge pull request #5 from o/fast"):
+        git_sandbox.sh(work, "add", "-A")
+        git_sandbox.sh(work, "commit", "-q", "--allow-empty", "-m", message)
+        if message == "最初":
+            git_sandbox.sh(work, "tag", "sample--v1.2.3")
+    git_sandbox.sh(work, "push", "-q", "origin", "main", "--tags")
+    hub = Hub(origin)
+    hub.released.add("sample--v1.2.3")
+    monkeypatch.setattr(run_release.git.Git, "remote_repo", lambda *_: "o/r")
+    monkeypatch.setattr(run_release.github, "client", lambda: None)
+    monkeypatch.setattr(run_release.github, "GitHub", lambda *_: hub)
+    monkeypatch.setattr(run_release.time, "sleep", lambda _: pytest.fail("待たずに終わるはず"))
+    return SimpleNamespace(work=work, origin=origin, hub=hub)
+
+
+def test_version_is_written_and_released(made: SimpleNamespace) -> None:
+    got = run_release.release("major", made.work)
+    assert got == {"version": "2.0.0", "pr": "https://github.com/o/r/pull/9", "release": "https://example.invalid/sample--v2.0.0"}
+    assert json.loads(git_sandbox.sh(made.origin, "show", f"release/v2.0.0:{PLUGIN}"))["version"] == "2.0.0"
+    body = made.hub.created[0]["body"]
+    assert "速くなる（#5）" in body
+    # CD は本文の変更点を、コミットに書いた値と照らしてから Release の本文にする
+    recorded = run_release.notes_decide.notes_of_message(git_sandbox.sh(made.origin, "log", "-1", "--format=%B", "release/v2.0.0"))
+    assert recorded and run_release.notes_decide.mismatched(body, recorded) == []
+    assert not (made.work / ".worktrees/run/release-v2.0.0").exists()
+
+
+def test_open_pull_request_is_merged_without_a_new_one(made: SimpleNamespace) -> None:
+    made.hub.add_pr("1.2.4", merged=False)
+    assert run_release.release("patch", made.work)["release"].endswith("v1.2.4")
+    assert (made.hub.created, made.hub.merges) == ([], [9])
+
+
+def test_merged_version_only_waits_for_the_release(made: SimpleNamespace) -> None:
+    made.hub.released.clear()
+    made.hub.add_pr("1.2.3", merged=True)
+    made.hub.runs = [{"conclusion": "failure", "html_url": "https://example.invalid/run"}]
+    with pytest.raises(run_release.ReleaseError, match="example.invalid/run"):
+        run_release.release("major", made.work)
+    assert (made.hub.created, made.hub.merges) == ([], [])
+
+
+def test_nothing_new_returns_the_current_release(made: SimpleNamespace) -> None:
+    git_sandbox.sh(made.work, "push", "-q", "--force", "origin", "sample--v1.2.3^{commit}:refs/heads/main")
+    made.hub.add_pr("1.2.3", merged=True)
+    assert run_release.release("minor", made.work)["version"] == "1.2.3"
+    assert made.hub.created == []
+
+
+def test_failed_check_stops_before_the_merge(made: SimpleNamespace) -> None:
+    made.hub.conclusion = "failure"
+    with pytest.raises(run_release.ReleaseError, match="test"):
+        run_release.release("patch", made.work)
+    assert made.hub.merges == []
