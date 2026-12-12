@@ -1,7 +1,6 @@
 {
-  "summary": "worktree を作った直後に打つ uv sync --frozen（依存物の共有）の時間切れの秒（seconds）と、失敗の警告に載せる標準エラーの末尾の行数（count）。超えたら作りかけの .venv を消し、警告にして worktree の作成は続ける（#5008）",
+  "summary": "worktree を作った直後に行う依存物の共有の時間の上限（秒）。uv のキャッシュの照会（uv cache dir）と uv sync --frozen の両方に、合わせてこの秒数を当てる。超えたら、この呼び出しが作った .venv を消し、警告にして worktree の作成は続ける（#5008）",
   "seconds": 600,
-  "count": 20,
   "read_by": [
     "ndf.core.uv_share"
   ]

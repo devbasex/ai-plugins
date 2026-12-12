@@ -238,17 +238,17 @@ def _make(folder: Path, ignore: bool, private: bool) -> None:
         raise PlaceError("precondition", f"{folder} を用意できない: {exc}", (folder,)) from None
 
 
-def prepare(name: str, cwd: Path, env: Optional[Mapping[str, str]] = None) -> Path:
+def prepare(name: str, cwd: Path, env: Optional[Mapping[str, str]] = None, *, migrate: bool = True) -> Path:
     """行 `name` のフォルダを作り、追跡しないものは無視させてからパスを返す。
 
     環境変数で差し替えた位置には `.gitignore` を書かない。利用者が指定した場所で、リポジトリの外や、ほかのリポジトリと
-    共有する場所のことがあるためである。
+    共有する場所のことがあるためである。`migrate` が偽なら前のバージョンの記録を移さない（記録を読み書きしない保存先）。
     """
-    path = resolve(name, cwd, env)
+    path = resolve(name, cwd, env, migrate=migrate)
     row = _row("locations", name)
     overridden = _override(row, os.environ if env is None else env) is not None
     if not overridden and "ignored_by" in row:
-        prepare(row["ignored_by"], cwd, env)
+        prepare(row["ignored_by"], cwd, env, migrate=migrate)
     ignore = not (overridden or row["tracked"] or "ignored_by" in row)
     _make(path, ignore, "private" in row and row["private"])
     return path

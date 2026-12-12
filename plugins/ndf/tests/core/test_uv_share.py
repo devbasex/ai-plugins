@@ -47,7 +47,9 @@ def env(tmp_path, monkeypatch):
     (wt / "uv.lock").write_text("", encoding="utf-8")
     default_cache = tmp_path / "home" / ".cache" / "uv"
     ndf_cache = tmp_path / "main" / ".ndf" / "var" / "uv-cache"
-    fake = SimpleNamespace(wt=wt, default_cache=default_cache, ndf_cache=ndf_cache, devices={}, args=None, prepared=[], uv=True)
+    fake = SimpleNamespace(
+        wt=wt, default_cache=default_cache, ndf_cache=ndf_cache, devices={}, args=None, prepared=[], uv=True, resolved=[]
+    )
     # 既定は全部が同じファイルシステム
     fake.devices = {wt: 1, default_cache: 1, ndf_cache: 1}
 
@@ -60,14 +62,19 @@ def env(tmp_path, monkeypatch):
             current = current.parent
         return current, fake.devices[current]
 
-    def prepare(name, cwd, environ=None):
+    def resolve(name, cwd, environ=None, **kwargs):
+        fake.resolved.append(kwargs)
+        return ndf_cache
+
+    def prepare(name, cwd, environ=None, **kwargs):
         assert name == "uv-cache"
+        fake.resolved.append(kwargs)
         if isinstance(fake.prepared, Exception):
             raise fake.prepared
         return ndf_cache
 
     monkeypatch.setattr(uv_share.disk_space, "device", device)
-    monkeypatch.setattr(uv_share.places, "resolve", lambda name, cwd, environ=None: ndf_cache)
+    monkeypatch.setattr(uv_share.places, "resolve", resolve)
     monkeypatch.setattr(uv_share.places, "prepare", prepare)
     monkeypatch.setattr(uv_share.shutil, "which", lambda name: "/usr/bin/uv" if fake.uv else None)
     monkeypatch.setattr(uv_share, "sync_args", lambda cwd: fake.args if fake.args is not None else ())
@@ -79,7 +86,7 @@ def _cache(env, path=None):
     return _done(out=f"{path or env.default_cache}\n")
 
 
-# --- share: 正常 ---
+# --- share_deps: 正常 ---
 
 
 def test_share_deps_runs_uv_sync_frozen_in_worktree_root(env):
@@ -87,16 +94,16 @@ def test_share_deps_runs_uv_sync_frozen_in_worktree_root(env):
     got = uv_share.share_deps(env.wt, run)
     assert got.result == uv_share.PREPARED
     (sync,) = run.syncs()
-    assert sync.cmd == ["uv", "sync", "--frozen"]
+    assert sync.cmd == ["uv", "sync", "--frozen", "--project", str(env.wt), "--no-build", "--no-install-local"]
     assert sync.cwd == env.wt
     assert got.warning() is None
 
 
 def test_share_deps_appends_configured_args_after_frozen_in_order(env):
-    env.args = ("--all-extras", "--group", "lint")
+    env.args = ("--all-extras", "--group=lint")
     run = FakeRun(cache=_cache(env))
     uv_share.share_deps(env.wt, run)
-    assert run.syncs()[0].cmd == ["uv", "sync", "--frozen", "--all-extras", "--group", "lint"]
+    assert run.syncs()[0].cmd[-2:] == ["--all-extras", "--group=lint"]
 
 
 def test_share_deps_drops_uv_project_environment_and_keeps_default_cache(env, monkeypatch):
@@ -109,6 +116,15 @@ def test_share_deps_drops_uv_project_environment_and_keeps_default_cache(env, mo
     assert "UV_CACHE_DIR" not in sync_env
 
 
+def test_share_deps_pins_the_sync_target_to_the_worktree_on_the_command_line(env, monkeypatch):
+    # uv は引数を環境変数（UV_PROJECT・UV_WORKING_DIR）より先に使うので、引き継いだ値は同期先を変えない
+    monkeypatch.setenv("UV_PROJECT", "/elsewhere")
+    run = FakeRun(cache=_cache(env))
+    uv_share.share_deps(env.wt, run)
+    cmd = run.syncs()[0].cmd
+    assert cmd[cmd.index("--project") + 1] == str(env.wt)
+
+
 def test_share_deps_passes_ndf_cache_when_default_cache_is_on_another_filesystem(env):
     env.devices[env.default_cache] = 2
     run = FakeRun(cache=_cache(env))
@@ -118,13 +134,63 @@ def test_share_deps_passes_ndf_cache_when_default_cache_is_on_another_filesystem
     assert got.cache == env.ndf_cache
 
 
-def test_share_deps_timeout_comes_from_the_limits(env):
-    run = FakeRun(cache=_cache(env))
+def test_share_deps_cache_query_and_sync_share_one_time_budget(env, monkeypatch):
+    clock = SimpleNamespace(now=100.0)
+    monkeypatch.setattr(uv_share.time, "monotonic", lambda: clock.now)
+
+    class Slow(FakeRun):
+        def __call__(self, cmd, **kwargs):
+            if list(cmd)[:3] == ["uv", "cache", "dir"]:
+                clock.now += 30
+            return super().__call__(cmd, **kwargs)
+
+    run = Slow(cache=_cache(env))
     uv_share.share_deps(env.wt, run)
-    assert run.syncs()[0].timeout == uv_share.limits.value(uv_share.POLICY, "seconds")
+    seconds = uv_share.limits.value(uv_share.POLICY, "seconds")
+    query, sync = run.calls
+    assert query.timeout == seconds
+    assert sync.timeout == seconds - 30
 
 
-# --- share: 打たない・失敗 ---
+def test_share_deps_resolves_and_prepares_ndf_cache_without_migrating(env):
+    env.devices[env.default_cache] = 2
+    uv_share.share_deps(env.wt, FakeRun(cache=_cache(env)))
+    assert env.resolved and all(kw == {"migrate": False} for kw in env.resolved)
+
+
+def test_share_deps_skips_and_warns_when_uv_copied_files_instead_of_linking(env, monkeypatch):
+    monkeypatch.setattr(uv_share.sys, "platform", "linux")
+    site = env.wt / ".venv" / "lib" / "python3.13" / "site-packages"
+
+    class Copying(FakeRun):
+        def __call__(self, cmd, **kwargs):
+            if list(cmd)[:2] == ["uv", "sync"]:
+                (site / "six-1.0.dist-info").mkdir(parents=True)
+                (site / "six.py").write_text("x", encoding="utf-8")
+            return super().__call__(cmd, **kwargs)
+
+    got = uv_share.share_deps(env.wt, Copying(cache=_cache(env)))
+    assert got.result == uv_share.SKIPPED
+    assert "link-mode" in got.warning()
+    assert (site / "six.py").exists()
+
+
+def test_share_deps_prepared_when_installed_files_are_hard_links(env, tmp_path):
+    site = env.wt / ".venv" / "lib" / "python3.13" / "site-packages"
+    source = tmp_path / "cache-file.py"
+    source.write_text("x", encoding="utf-8")
+
+    class Linking(FakeRun):
+        def __call__(self, cmd, **kwargs):
+            if list(cmd)[:2] == ["uv", "sync"]:
+                (site / "pkg").mkdir(parents=True)
+                (site / "pkg" / "__init__.py").hardlink_to(source)
+            return super().__call__(cmd, **kwargs)
+
+    assert uv_share.share_deps(env.wt, Linking(cache=_cache(env))).result == uv_share.PREPARED
+
+
+# --- share_deps: 打たない・失敗 ---
 
 
 def test_share_deps_skips_without_uv_lock_and_does_not_warn(env):
@@ -185,29 +251,60 @@ def test_share_deps_fails_without_running_uv_when_setting_is_invalid(env, monkey
     assert run.syncs() == []
 
 
-def test_share_deps_fails_removes_partial_venv_and_shows_stderr_tail(env):
+def test_share_deps_fails_removes_its_own_partial_venv_and_hides_stderr(env):
     class Partial(FakeRun):
         def __call__(self, cmd, **kwargs):
             if list(cmd)[:2] == ["uv", "sync"]:
-                (env.wt / ".venv").mkdir()
+                (env.wt / ".venv" / "pyvenv.cfg").write_text("", encoding="utf-8")
             return super().__call__(cmd, **kwargs)
 
-    err = "\n".join(f"line {i}" for i in range(50))
+    err = "error: invalid index URL https://user:s3cret@example.invalid/simple"
     run = Partial(cache=_cache(env), sync=_done(code=2, err=err))
     got = uv_share.share_deps(env.wt, run)
     assert got.result == uv_share.FAILED
     assert not (env.wt / ".venv").exists()
-    warning = got.warning()
-    assert "line 49" in warning
-    assert "line 30" in warning
-    assert "line 29" not in warning
+    assert "s3cret" not in got.warning()
+    assert "s3cret" not in json.dumps(got.item())
+    assert "終了コード 2" in got.warning()
+    assert run.syncs()[0].stderr == subprocess.DEVNULL
+
+
+def test_share_deps_failure_keeps_a_venv_replaced_by_someone_else(env, tmp_path):
+    class Replaced(FakeRun):
+        def __call__(self, cmd, **kwargs):
+            if list(cmd)[:2] == ["uv", "sync"]:
+                (env.wt / ".venv").rename(tmp_path / "ours")
+                (env.wt / ".venv").mkdir()
+                (env.wt / ".venv" / "keep").write_text("x", encoding="utf-8")
+            return super().__call__(cmd, **kwargs)
+
+    got = uv_share.share_deps(env.wt, Replaced(cache=_cache(env), sync=_done(code=2)))
+    assert got.result == uv_share.FAILED
+    assert (env.wt / ".venv" / "keep").exists()
+
+
+def test_share_deps_failure_does_not_follow_a_venv_symlink(env, tmp_path):
+    target = tmp_path / "users-venv"
+    target.mkdir()
+    (target / "keep").write_text("x", encoding="utf-8")
+
+    class Linked(FakeRun):
+        def __call__(self, cmd, **kwargs):
+            if list(cmd)[:2] == ["uv", "sync"]:
+                (env.wt / ".venv").rmdir()
+                (env.wt / ".venv").symlink_to(target)
+            return super().__call__(cmd, **kwargs)
+
+    got = uv_share.share_deps(env.wt, Linked(cache=_cache(env), sync=_done(code=2)))
+    assert got.result == uv_share.FAILED
+    assert (target / "keep").exists()
 
 
 def test_share_deps_fails_on_timeout_and_removes_partial_venv(env):
     class Partial(FakeRun):
         def __call__(self, cmd, **kwargs):
             if list(cmd)[:2] == ["uv", "sync"]:
-                (env.wt / ".venv").mkdir()
+                (env.wt / ".venv" / "pyvenv.cfg").write_text("", encoding="utf-8")
             return super().__call__(cmd, **kwargs)
 
     run = Partial(cache=_cache(env), sync=subprocess.TimeoutExpired(["uv"], 600))
@@ -220,6 +317,7 @@ def test_share_deps_fails_on_timeout_and_removes_partial_venv(env):
 def test_share_deps_fails_when_uv_cannot_start(env):
     run = FakeRun(cache=_cache(env), sync=FileNotFoundError(2, "No such file", "uv"))
     assert uv_share.share_deps(env.wt, run).result == uv_share.FAILED
+    assert not (env.wt / ".venv").exists()
 
 
 # --- choose_cache ---
@@ -290,8 +388,8 @@ def real_args(monkeypatch, tmp_path):
 
 
 def test_sync_args_returns_tuple_of_strings(real_args, tmp_path):
-    real_args({"version": 1, "deps": {"uv_sync_args": ["--all-extras", "--group", "lint"]}})
-    assert uv_share.sync_args(tmp_path) == ("--all-extras", "--group", "lint")
+    real_args({"version": 1, "deps": {"uv_sync_args": ["--all-extras", "--group=lint", "--no-dev"]}})
+    assert uv_share.sync_args(tmp_path) == ("--all-extras", "--group=lint", "--no-dev")
 
 
 def test_sync_args_empty_list_and_missing_setting_give_empty_tuple(real_args, tmp_path):
@@ -302,7 +400,20 @@ def test_sync_args_empty_list_and_missing_setting_give_empty_tuple(real_args, tm
     assert uv_share.sync_args(tmp_path) == ()
 
 
-@pytest.mark.parametrize("value", ["--all-extras", [1], ["--a", None], {"a": 1}])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "--all-extras",
+        [1],
+        ["--a", None],
+        {"a": 1},
+        ["--active"],
+        ["--project=/elsewhere"],
+        ["--dry-run"],
+        ["--group", "lint"],
+        ["--index-url=https://user:pw@example.invalid/simple"],
+    ],
+)
 def test_sync_args_rejects_non_string_lists(real_args, tmp_path, value):
     real_args({"version": 1, "deps": {"uv_sync_args": value}})
     with pytest.raises(disk_space.FloorInvalid):

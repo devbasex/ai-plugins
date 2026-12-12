@@ -197,17 +197,22 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `Shared` | `core/uv_share.py` | 新設 | `@dataclass(frozen=True) Shared(result: str, detail: str, cache: Optional[Path] = None)`、`item() -> dict[str, Any]`、`warning() -> Optional[str]` | 共有の結果（`prepared`・`skipped`・`failed`） |
 | `share_deps` | `core/uv_share.py` | 新設 | `(worktree: Path, run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run) -> Shared` | worktree の根で `uv sync --frozen` を、同じファイルシステムのキャッシュで打つ |
-| `sync_args` | `core/uv_share.py` | 新設 | `(cwd: Path) -> tuple[str, ...]` | 設定 `deps.uv_sync_args` の引数（無ければ空） |
-| `choose_cache` | `core/uv_share.py` | 新設 | `(worktree: Path, run: Callable[..., subprocess.CompletedProcess[str]]) -> tuple[Optional[Path], bool, str]` | 使うキャッシュと、`UV_CACHE_DIR` を渡すか、選べない理由 |
+| `sync_args` | `core/uv_share.py` | 新設 | `(cwd: Path) -> tuple[str, ...]` | 設定 `deps.uv_sync_args` の引数（extras と groups の選択だけ。無ければ空） |
+| `choose_cache` | `core/uv_share.py` | 新設 | `(worktree: Path, run: Callable[..., subprocess.CompletedProcess[str]], deadline: Optional[float] = None) -> tuple[Optional[Path], bool, str]` | 使うキャッシュと、`UV_CACHE_DIR` を渡すか、選べない理由。`deadline` は共有の全体の期限（`time.monotonic()` の値） |
+| `linked` | `core/uv_share.py` | 新設 | `(venv: Path) -> bool` | `.venv` に入ったファイルがキャッシュからのリンクか |
 
 - `share_deps`
   - 事前条件: worktree は作ったばかりで、AI がまだテストを打っていない
-  - 事後条件: 次のどれかが成り立つ。(1) `prepared`: `<worktree>/.venv` があり、ファイルはキャッシュからのリンクである (2) `skipped`: `.venv` に触れていない (3) `failed`: `<worktree>/.venv` が無い（作りかけを消した）
-  - 副作用: 子のプロセス `uv cache dir`・`uv sync --frozen <引数>` を、作業ディレクトリ worktree の根で起動する。環境変数から `UV_PROJECT_ENVIRONMENT` を外し、キャッシュを NDF の保存先にするときだけ `UV_CACHE_DIR` を足す。保存先 `uv-cache` を用意する（`places.prepare`）。ネットワークからパッケージを取得しうる
+  - 事後条件: 次のどれかが成り立つ。(1) `prepared`: `<worktree>/.venv` があり、ファイルはキャッシュからのリンクである (2) `skipped`: 打つ前に止めたときは `.venv` に触れていない。uv がリンクでなく複写で入れたとき（利用者の uv の設定 `link-mode` が `copy` など）は、作った `.venv` を使える状態のまま残す (3) `failed`: この呼び出しが作った `.venv` を消した。打っている間に利用者や別の処理が置き換えた `.venv` とシンボリックリンクは消さずに残す
+  - 副作用: 子のプロセス `uv cache dir`・`uv sync --frozen --project <worktree> --no-build --no-install-local <引数>` を、作業ディレクトリ worktree の根で起動する。2 つの起動には、合わせて上限の設定 `worktree.uv-share` の `seconds` を当てる（照会で使った秒を同期の上限から引く）。`.venv` は `uv sync` の前にこの呼び出しが空のディレクトリで作り、装置番号と inode を覚える。環境変数から `UV_PROJECT_ENVIRONMENT` を外し、キャッシュを NDF の保存先にするときだけ `UV_CACHE_DIR` を足す。保存先 `uv-cache` を、前のバージョンの記録を移さずに用意する（`places.prepare(..., migrate=False)`）。ネットワークからパッケージを取得しうる
+  - ビルドを起動しない理由: worktree は PR の head から作ることがあり、その内容を評価する前の準備で、PR が指定したビルド処理を開発者の権限で動かさないためである。`--no-build` で sdist のビルドを断り、`--no-install-local` でプロジェクト自身・ワークスペースのメンバー・手元のパスの依存を入れない。入るのはロックファイルにある公開済みの wheel だけで、手元のパッケージは後でテストのコマンド（`uv run`）が今と同じに入れる
+  - 同期先の固定: 同期先は `--project <worktree>` で worktree に固定する。uv は引数を環境変数（`UV_PROJECT`・`UV_WORKING_DIR`）より先に使うので、起動元から引き継いだ値は同期先を変えない
 - `choose_cache`
-  - 事後条件: `uv cache dir` の出力のディレクトリ（在る最も近い親）が worktree と同じ `st_dev` なら（そのパス, False, ""）。違えば `places.prepare("uv-cache", worktree)` のパスが同じ `st_dev` なら（そのパス, True, ""）。どちらも違えば（None, False, 理由）
+  - 事後条件: `uv cache dir` の出力のディレクトリ（在る最も近い親）が worktree と同じ `st_dev` なら（そのパス, False, ""）。違えば `places.resolve("uv-cache", worktree, migrate=False)` のパスが同じ `st_dev` なら、`places.prepare("uv-cache", worktree, migrate=False)` で作って（そのパス, True, ""）。どちらも違えば（None, False, 理由）。キャッシュは前のバージョンの記録を読み書きしないので、候補を調べるときも作るときも記録を移さない
 - `sync_args`
-  - 事後条件: `disk_space.worktree_setting(cwd, ("deps", "uv_sync_args"), "uv_sync_args")` の値を tuple にして返す
+  - 事後条件: `disk_space.worktree_setting(cwd, ("deps", "uv_sync_args"), "uv_sync_args")` の値を tuple にして返す。スキーマ（`$defs/uv_sync_args`）は extras と groups を選ぶ引数（`--all-extras`・`--all-groups`・`--no-default-groups`・`--dev`・`--no-dev`・`--only-dev` と、`--extra=<名前>`・`--no-extra=<名前>`・`--group=<名前>`・`--no-group=<名前>`・`--only-group=<名前>`）だけを受ける。同期先・取得元・実行の仕方を変える引数（`--project`・`--active`・`--dry-run`・`--index-url` など）は形の誤りとして断る
+- `linked`
+  - 事後条件: site-packages の直下から、uv が作るもの（`*.dist-info`・`*.pth`・`_virtualenv*`）を除いた最初のパッケージのファイルを 1 つ選ぶ。シンボリックリンクかリンク数が 2 以上なら真、1 なら偽。入ったファイルが無ければ真（共有するものが無い）。macOS の既定はコピーオンライトの複製（`clone`）で、リンク数では複写と見分けられないので真とみなす（macOS で利用者が `copy` を設定したときは見分けられず `prepared` になる）。uv の `link-mode` は利用者の設定（`UV_LINK_MODE`・uv の設定ファイル）に従い、NDF は変えないので、複写で入ったかを入れた結果から確かめる
 
 ### 異常系の処理
 
@@ -218,18 +223,19 @@ plugins/ndf/
 | `choose_cache` | `uv cache dir` が失敗する | uv の設定の誤り | 終了コードが 0 でない・`OSError` | 既定のキャッシュを使えないとみなし、NDF の保存先を試す | 無し | — |
 | `choose_cache` | どちらのキャッシュも別のファイルシステム | `NDF_WORKTREE_BASE` で別のディスクへ移した | `st_dev` の比較 | 既定値で続ける（`skipped`、決定 2） | `warnings` に理由 | — |
 | `choose_cache` | 保存先 `uv-cache` を用意できない | 権限が無い | `places.PlaceError`・`OSError` | 既定値で続ける（`skipped`） | `warnings` に理由 | — |
-| `sync_args` | 設定の形が違う | 文字列の並びでない | `disk_space.FloorInvalid` | `uv sync` を打たずに `failed` を返し、worktree の作成は続ける（共有の失敗は止めない。決定 3） | `warnings` に設定の誤り | 設定を直し、次に作る worktree から効く |
-| `share_deps` | `uv sync` が 0 以外で終わる | extras の衝突・取得の失敗 | 終了コード | 既定値で続ける（`failed`）。`.venv` を消す | `warnings` に標準エラーの末尾 | テストのコマンドが今と同じに `.venv` を作る |
-| `share_deps` | `uv sync` が時間切れ | 回線が遅い | `subprocess.TimeoutExpired`（上限は `worktree.uv-share` の `seconds`） | 同上 | 同上 | 同上 |
+| `sync_args` | 設定の形が違う | 文字列の並びでない・extras と groups の選択でない引数 | `disk_space.FloorInvalid` | `uv sync` を打たずに `failed` を返し、worktree の作成は続ける（共有の失敗は止めない。決定 3） | `warnings` に設定の誤り | 設定を直し、次に作る worktree から効く |
+| `share_deps` | `uv sync` が 0 以外で終わる | extras の衝突・取得の失敗・sdist しか無い依存 | 終了コード | 既定値で続ける（`failed`）。この呼び出しが作った `.venv` だけを消す | `warnings` に打ったコマンドと終了コード。標準エラーは読まない（uv は入力の URL をエラーに再掲し、URL に認証情報が含まれうるため） | テストのコマンドが今と同じに `.venv` を作る。原因は worktree の根で同じコマンドを打って確かめる |
+| `share_deps` | 照会と `uv sync` が合わせて時間切れ | 回線が遅い | `subprocess.TimeoutExpired`（上限は `worktree.uv-share` の `seconds`） | 同上 | `warnings` に上限の秒 | 同上 |
+| `share_deps` | uv が複写で入れた | 利用者の uv の設定 `link-mode` が `copy` など | `linked` が偽 | 既定値で続ける（`skipped`）。`.venv` は使える状態のまま残す | `warnings` に共有していない理由 | 共有するには利用者が `link-mode` を変える |
 
 ### 内部のデータと定数
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| `worktree.uv-share` の `seconds` | 設定値 | `contracts/limits/worktree.uv-share.json` | 600 |
+| `worktree.uv-share` の `seconds` | 設定値 | `contracts/limits/worktree.uv-share.json` | 600（`uv cache dir` と `uv sync` に合わせて当てる） |
 | `deps.uv_sync_args` | 設定値 | `.ndf/worktree.json`（利用者） | 無し（何も足さない）。このリポジトリは `["--all-extras"]` |
 | 保存先 `uv-cache` | 設定値 | `contracts/domains/locations.json`（起点 `main`・`.ndf/var/uv-cache`・`class: machine`・`ignored_by: ndf-var`） | — |
-| `TAIL_LINES` | 定数 | `core/uv_share.py` | 20（警告に載せる標準エラーの末尾の行数） |
+| `NO_BUILD` | 定数 | `core/uv_share.py` | `("--no-build", "--no-install-local")`（準備でビルドを起動しない指定） |
 | `PREPARED`・`SKIPPED`・`FAILED` | 定数 | `core/uv_share.py` | `"prepared"`・`"skipped"`・`"failed"`（結果のスキーマの `enum` と同じ語） |
 
 ### 並行と排他
@@ -237,6 +243,7 @@ plugins/ndf/
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
 | 複数のレーンが同時に worktree を作る | uv のキャッシュ（既定か `.ndf/var/uv-cache`） | uv が自分のキャッシュのロックで守る（NDF は取らない） | `uv sync --frozen` は同じ結果になる。中断した `.venv` は次のテストのコマンドが作り直す |
+| 共有の最中に利用者や別の処理が `.venv` を作り直す | `<worktree>/.venv` | `.venv` を `mkdir` で作れなければ（既にあれば）打たない。失敗のときは、装置番号と inode が作ったときと同じで、シンボリックリンクでない `.venv` だけを消す | 置き換えられた `.venv` は残す |
 | 同じ worktree への `share_deps` | `<worktree>/.venv` | 作った直後の 1 回だけ打つ（再開では打たない） | — |
 
 ### ログと記録の出力
@@ -244,7 +251,7 @@ plugins/ndf/
 | 関数 | 出すもの | レベルまたは書き先 | 出さないもの |
 | --- | --- | --- | --- |
 | `Shared.item` | `{"kind": "uv_share", "name": <worktree>, "result": …, "detail": …}` | 結果 JSON の `items` | 環境変数の値 |
-| `Shared.warning` | `skipped`（`uv.lock` が無いときを除く）・`failed` の理由と標準エラーの末尾 | 結果 JSON の `warnings`、結果を持たない呼び手は標準エラー | 同上 |
+| `Shared.warning` | `skipped`（`uv.lock` が無いときを除く）・`failed` の理由（打ったコマンドと終了コード） | 結果 JSON の `warnings`、結果を持たない呼び手は標準エラー | 環境変数の値・uv の標準エラー（認証情報を含む URL を再掲しうる） |
 
 ### 既存の部品の再利用
 
@@ -252,7 +259,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `Shared` | `deps.Prepared`（`ndf worktree deps` の結果） | `domains/worktree/deps.py` を読んだ | 使えない。M8 の型で、M4 から読めない |
 | `share_deps` | `domains/worktree/deps.prepare`（`ndf worktree deps`） | `deps.py` を読んだ。M8 の部品で、`copy_from_main`・`run` の手順を設定で受ける | 使えない。M4 から読めず、キャッシュの選び方を持たない |
-| `share_deps` | uv の `link-mode`・`UV_PROJECT_ENVIRONMENT` | 設計書の STD2・決定 1 | `link-mode` は変えず、`UV_PROJECT_ENVIRONMENT` は外す |
+| `share_deps` | uv の `link-mode`・`UV_PROJECT_ENVIRONMENT` | 設計書の STD2・決定 1 | `link-mode` は変えず、複写で入ったかを `linked` で確かめる。`UV_PROJECT_ENVIRONMENT` は外す |
 | `choose_cache` | `places.prepare` | `core/places.py` を読んだ | 使う |
 | `sync_args` | `disk_space.worktree_setting` | この文書の「空きの確認」 | 使う |
 
@@ -262,10 +269,11 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `share_deps` | `uv.lock` がある → `uv sync --frozen` を worktree の根で打ち `prepared` | 設定の引数が無い → `--frozen` の後に何も足さない・`["--all-extras"]` → その順に足す | `uv.lock` が無い → 打たない・`uv` が無い → `skipped`・0 以外 → `failed` で `.venv` を消す・時間切れ → `failed` |
-| `share_deps` | 環境変数に `UV_PROJECT_ENVIRONMENT` があっても子へ渡さない | — | — |
+| `share_deps` | `uv.lock` がある → `uv sync --frozen --project <worktree> --no-build --no-install-local` を worktree の根で打ち `prepared` | 設定の引数が無い → 固定の指定の後に何も足さない・`["--all-extras", "--group=lint"]` → その順に足す | `uv.lock` が無い → 打たない・`uv` が無い → `skipped`・0 以外 → `failed` で作った `.venv` を消し、標準エラーを結果に載せない・時間切れ → `failed` |
+| `share_deps` | 環境変数に `UV_PROJECT_ENVIRONMENT` があっても子へ渡さない・`UV_PROJECT` があっても `--project` で worktree を指す | 照会に 30 秒かかる → 同期の上限は残りの秒 | 打っている間に `.venv` が置き換わる・シンボリックリンクになる → 失敗でも消さない |
+| `share_deps` | 保存先 `uv-cache` を `migrate=False` で求めて作る | — | 入ったファイルのリンク数が 1 → `skipped` と警告、`.venv` は残す |
 | `choose_cache` | 既定のキャッシュが同じファイルシステム → `UV_CACHE_DIR` を渡さない | 既定が別・NDF の保存先が同じ → `UV_CACHE_DIR` を渡す | どちらも別 → `skipped` と理由・`uv cache dir` が失敗 → NDF の保存先を試す |
-| `sync_args` | 文字列の並びを返す | 空の並び | 文字列の並びでない → `failed` |
+| `sync_args` | 文字列の並びを返す | 空の並び | 文字列の並びでない・`--active`・`--project=…`・`--dry-run`・値を別の要素に分けた `--group lint`・`--index-url=…` → `failed` |
 
 ## worktree の作成
 
