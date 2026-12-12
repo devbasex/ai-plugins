@@ -197,17 +197,9 @@ def test_replace_files_stops_when_the_target_changed_after_the_plan(tmp_path: Pa
 
 def test_make_private_on_windows_is_called_before_the_body(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     seen = []
-    monkeypatch.setattr(acc, "sys", SimpleNamespace(platform="win32"))
+    as_windows(monkeypatch)
     monkeypatch.setattr(acc, "_open_restricted_windows", lambda p: os.open(p, acc.CREATE_FLAGS, 0o600))
     monkeypatch.setattr(acc, "_make_private_windows", lambda p: seen.append(p.stat().st_size))
-    # 記録の保存先（fixture で用意済み）と実体の識別は、Linux の上では Windows の API を呼べないので POSIX の値で代える
-    monkeypatch.setattr(acc, "make_private_dir", lambda p: None)
-    monkeypatch.setattr(acc, "open_private_dir", lambda p: None)  # 記録は書かない
-    monkeypatch.setattr(
-        acc,
-        "entry_identity",
-        lambda fd: {"dev": os.fstat(fd).st_dev, "ino": os.fstat(fd).st_ino, "birth": None, "uid": os.fstat(fd).st_uid},
-    )
     gw.replace_files([(tmp_path / "log.json", "body")], private=True)
     assert seen == [0]
 
@@ -414,41 +406,6 @@ def test_read_beneath_on_windows_refuses_a_link_on_the_way_and_reads_from_the_ch
     assert err.value.errno == errno.ELOOP and seen == opened
 
 
-class FakeKernel32:
-    def __init__(self, handle: int, exit_code: int = 259) -> None:
-        self.handle, self.exit_code, self.closed = handle, exit_code, False
-
-    def OpenProcess(self, access: int, inherit: bool, pid: int) -> int:  # noqa: N802
-        return self.handle
-
-    def GetExitCodeProcess(self, handle: int, ref: object) -> int:  # noqa: N802
-        ref._obj.value = self.exit_code  # type: ignore[attr-defined]
-        return 1
-
-    def CloseHandle(self, handle: int) -> None:  # noqa: N802
-        self.closed = True
-
-
-@pytest.mark.parametrize(
-    ("handle", "error", "code", "state"),
-    [(0, 87, 0, "dead"), (0, 5, 0, "unknown"), (7, 0, 259, "alive"), (7, 0, 0, "dead")],
-)
-def test_pid_state_on_windows_reads_the_exit_code_and_never_uses_os_kill(
-    monkeypatch: pytest.MonkeyPatch, handle: int, error: int, code: int, state: str
-) -> None:
-    monkeypatch.setattr(os, "kill", lambda *a: pytest.fail("os.kill を使わない"))
-    k32 = FakeKernel32(handle, code)
-    assert temps._pid_state_windows(4321, k32, lambda: error) == state
-    assert k32.closed == bool(handle)
-
-
-def test_pid_state_takes_the_windows_route_on_windows(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(temps, "sys", SimpleNamespace(platform="win32"))
-    monkeypatch.setattr(temps, "_pid_state_windows", lambda pid: "dead")
-    monkeypatch.setattr(os, "kill", lambda *a: pytest.fail("os.kill を使わない"))
-    assert temps._pid_state(1) == "dead"
-
-
 def test_pid_state_on_posix_distinguishes_dead_and_alive(monkeypatch: pytest.MonkeyPatch) -> None:
     assert temps._pid_state(os.getpid()) == "alive"
 
@@ -528,6 +485,11 @@ def test_a_failed_cleanup_keeps_the_original_error_and_removes_the_rest(tmp_path
         gw.replace_files([(a, "a1"), (b, "b1"), (c, "c1")])
     assert (err.value.replaced, err.value.failed) == ([a], b)
     assert [p for p in tmp_path.iterdir() if temps.is_temp(p.name)] == stuck
+
+
+def as_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    for module in (acc, temps):
+        monkeypatch.setattr(module, "sys", SimpleNamespace(platform="win32"))
 
 
 def as_macos(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -639,9 +601,10 @@ def test_sweep_temps_reads_the_records_once_for_many_directories(tmp_path: Path,
     for d in dirs:
         d.mkdir()
     tmps = [killed(d / "x.json") for d in dirs]
-    real, calls = acc.PrivateDir.listdir, []
-    monkeypatch.setattr(acc.PrivateDir, "listdir", lambda own: (calls.append(own), real(own))[1])
-    temps.sweep_temps([(os.listdir(d), d) for d in dirs])
+    listings = [(os.listdir(d), d) for d in dirs]
+    real, calls = os.listdir, []
+    monkeypatch.setattr(os, "listdir", lambda where: (calls.append(where), real(where))[1])
+    temps.sweep_temps(listings)
     assert len(calls) == 1 and not any(t.exists() for t in tmps)
 
 
@@ -705,13 +668,15 @@ def test_read_dir_beneath_on_windows_opens_the_parents_once_for_many_files(tmp_p
     seen: list[str] = []
     monkeypatch.setattr(acc, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(acc, "_win_kernel32", lambda: SimpleNamespace(CloseHandle=lambda h: None))
-    monkeypatch.setattr(acc, "_win_open", lambda k, path, desired: seen.append(path) or len(seen))
+    wanted: list[int] = []
+    monkeypatch.setattr(acc, "_win_open", lambda k, path, desired: (wanted.append(desired), seen.append(path), len(seen))[2])
     monkeypatch.setattr(acc, "_win_attrs", lambda k, h: (0x10 if h == 1 else 0, 0))
     monkeypatch.setattr(acc, "_fd_from_handle", lambda h: os.open(seen[h - 1], os.O_RDONLY))
     got: list[bytes] = []
     acc.read_dir_beneath(tmp_path, "d", ["f", "g"], got.append)
     assert got == [b"f", b"g"]
     assert [Path(p).name for p in seen] == ["d", "f", "g"]
+    assert wanted[0] & acc._FILE_LIST_DIRECTORY  # 属性を読むだけのハンドルには、名前の変更を拒む共有の制限が効かない
 
 
 def test_sweep_temps_keeps_reading_the_records_it_checked_even_if_the_directory_is_swapped(
@@ -734,7 +699,7 @@ def test_sweep_temps_keeps_reading_the_records_it_checked_even_if_the_directory_
     forged += json.dumps({"dir": str(tmp_path), "key": list(temps._dir_key(tmp_path)), "name": victim.name, "id": ident}) + "\n"
     real = temps._lock_record
 
-    def swap_then_lock(pinned: acc.PrivateDir, lock: str) -> int | None:
+    def swap_then_lock(pinned: int, lock: str) -> int | None:
         if not (own.parent / "moved").exists():
             own.rename(own.parent / "moved")
             own.mkdir(mode=0o700)
@@ -759,32 +724,43 @@ def test_sweep_temps_keeps_files_of_a_record_written_before_the_birth_time_was_r
     assert tmp.exists() and records()
 
 
-class FakeVolume:
-    """`_win_identity` が呼ぶ kernel32 の関数の代わり。"""
-
-    def __init__(self, fs: str) -> None:
-        self.fs = fs
-
-    def GetVolumeInformationByHandleW(self, handle, name, size, serial, length, flags, fs, fs_size) -> int:  # noqa: N802
-        fs.value = self.fs
-        return 1
-
-    def GetFileInformationByHandle(self, handle, info) -> int:  # noqa: N802
-        info[7], info[11], info[12] = 5, 1, 2
-        return 1
+def test_windows_writes_no_record_and_sweeps_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Windows では同じ実体だと証明できないので、記録を書かず、残ったものも消さない。"""
+    left = killed(tmp_path / "x.json")
+    before = sorted(records())
+    as_windows(monkeypatch)
+    monkeypatch.setattr(acc, "open_private_dir", lambda path: pytest.fail("記録の保存先を使わない"))
+    sweep(tmp_path)
+    gw.replace_files([(tmp_path / "new.json", "body")])
+    assert (tmp_path / "new.json").read_text(encoding="utf-8") == "body"
+    assert left.exists() and sorted(records()) == before
 
 
-@pytest.mark.parametrize(("fs", "ino"), [("NTFS", (1 << 32) | 2), ("FAT32", None), ("exFAT", None)])
-def test_win_identity_gives_no_identity_on_a_file_system_that_reuses_file_ids(fs: str, ino: int | None) -> None:
-    got = acc._win_identity(FakeVolume(fs), 1)
-    assert (got and got["ino"]) == ino
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+def test_make_private_dir_accepts_the_directory_another_write_made_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, platform: str
+) -> None:
+    """まだ無いと判定した後に、並行する書き込みが先に作っても、止まらずにそのディレクトリを使う。"""
+
+    def taken(src: Path, dst: Path) -> None:
+        raise FileExistsError(errno.EEXIST, "既にある", str(dst))
+
+    own = tmp_path / "own"
+    own.mkdir(mode=0o700)
+    monkeypatch.setattr(acc, "sys", SimpleNamespace(platform=platform))
+    monkeypatch.setattr(acc, "set_acl_darwin", lambda dst, src: None)
+    monkeypatch.setattr(acc, "_rename_new_darwin", taken)
+    monkeypatch.setattr(os.path, "lexists", lambda path: False)
+    acc.make_private_dir(own)
+    assert list(tmp_path.iterdir()) == [own]
 
 
-@pytest.mark.parametrize("ident", [None, {"dev": 5, "ino": 7, "gen": None, "uid": None}])
-def test_check_windows_does_not_trust_a_record_without_the_file_system(monkeypatch: pytest.MonkeyPatch, ident) -> None:
-    """作れたと記録できなかったものと、旧い形の記録（`fs` が無い）は、止まらずに `unknown` にして消さない。"""
-    monkeypatch.setattr(acc, "_win_kernel32", lambda: SimpleNamespace(CloseHandle=lambda h: None))
-    monkeypatch.setattr(acc, "_win_open", lambda k, path, desired: 1)
-    monkeypatch.setattr(acc, "_win_attrs", lambda k, h: (0, 0))
-    monkeypatch.setattr(acc, "_win_identity", lambda k, h: {"fs": "NTFS", "dev": 5, "ino": 7, "birth": None, "uid": None})
-    assert acc.check_windows(Path("x"), ident, delete=True) == "unknown"
+def test_sweep_temps_does_not_take_the_lock_of_a_write_that_is_starting(tmp_path: Path) -> None:
+    """書き手がロックのファイルを作って排他を取るまでの間に、片付けが先に取らない。長く残ったロックは消す。"""
+    lock = temps._write_log_dir(prepare=True) / "0123456789abcdef.lock"
+    lock.touch(mode=0o600)
+    sweep(tmp_path)
+    assert records() == [lock]
+    os.utime(lock, (time.time() - 40 * 86400,) * 2)
+    sweep(tmp_path)
+    assert records() == []
