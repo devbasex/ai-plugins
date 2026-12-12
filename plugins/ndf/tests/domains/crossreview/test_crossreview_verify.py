@@ -703,13 +703,43 @@ def test_pr_5690_run_reviews_again_a_pending_round_of_an_old_answer_format(wt: P
     assert sorted(second.calls) == ["codex", "kiro"] and len(second.judged) == 1
     # やり直しは前の回答の出力を上書きしない名前で起動し、前の出力は残る（PR 5690 の r4-5）
     redone = [spec.paths.out for spec in second.launches]
-    assert all(p.stem.endswith(reviewing.REDO_SUFFIX) for p in redone)
-    assert all((p.parent / (p.stem.removesuffix(reviewing.REDO_SUFFIX) + p.suffix)).read_text(encoding="utf-8") for p in redone)
+    assert all(p.stem.endswith(reviewing.REDO_SUFFIX + "1") for p in redone)
+    assert all((p.parent / (p.stem.removesuffix(reviewing.REDO_SUFFIX + "1") + p.suffix)).read_text(encoding="utf-8") for p in redone)
     state = _state(second.state_dir)
     [row] = state["findings"]
     # 重さは今の形式の軸から表で決めた（旧い形式の指摘なら軸の欠けで minor になる）
     assert (row[criteria_decide.DECIDED], row["effect"], row["check"]["lowered"]) == ("major", "wrong", True)
     assert len(state["rounds"]) == 1 and "pending_review" not in state
+
+
+def test_pr_5690_redo_interrupted_again_keeps_its_output_names(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """旧い形式からのやり直しが判定役の待ちで再び中断すれば、判定待ちの記録にやり直しの出力の名前を残す（再開で結果の無い席を
+    旧い形式の出力の名前で起動しない。PR 5690 の r6-3）。判定待ちを保存する前に中断したやり直しをもう一度実行すれば、前の試行と別の名前を
+    使う（r6-4）。"""
+
+    def interrupted(_: dict) -> Optional[dict]:
+        raise KeyboardInterrupt
+
+    first = Fake(tmp_path / "st", {"codex": [[HEAVY]], "kiro": [[]]})
+    first.verdict = interrupted
+    with pytest.raises(KeyboardInterrupt):
+        _run(capsys, monkeypatch, first, wt)
+    path = store.state_pr(first.state_dir, PR).path
+    data = store.read_object(path)
+    del data[store.PENDING_REVIEW]["format"]
+    store.write_object(path, data)
+    old = store.read_object(path)
+    second = Fake(tmp_path / "st", {"codex": [[HEAVY]], "kiro": [[]]})
+    second.verdict = interrupted
+    with pytest.raises(KeyboardInterrupt):
+        _run(capsys, monkeypatch, second, wt)
+    assert store.read_object(path)[store.PENDING_REVIEW]["suffix"] == reviewing.REDO_SUFFIX + "1"
+    # 判定待ちを保存する前に中断した試行をもう一度実行すると（旧い形式の記録のまま）、前の試行の名前を使わない
+    store.write_object(path, old)
+    third = Fake(tmp_path / "st", {"codex": [[HEAVY]], "kiro": [[]]})
+    third.verdict = _broken
+    _run(capsys, monkeypatch, third, wt)
+    assert {spec.paths.out.stem.rsplit("-", 1)[1] for spec in third.launches} == {"redo2"}
 
 
 def test_issue_4363_run_resumed_from_the_judge_still_sees_the_oscillation(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:

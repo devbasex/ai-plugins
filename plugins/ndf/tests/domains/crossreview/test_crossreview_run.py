@@ -159,9 +159,9 @@ class Fake:
 
 
 def seat_of(spec: agents.Launch) -> str:
-    """起動の出力の名前（`round<n>-<席>[-redo][-retry].out`）の席の名前。"""
+    """起動の出力の名前（`round<n>-<席>[-redo<番号>][-retry].out`）の席の名前。"""
     name = spec.paths.out.name.removesuffix(".out")
-    return name.split("-", 1)[1].removesuffix(reviewing.RETRY_SUFFIX).removesuffix(reviewing.REDO_SUFFIX)
+    return re.sub(re.escape(reviewing.REDO_SUFFIX) + r"\d+$", "", name.split("-", 1)[1].removesuffix(reviewing.RETRY_SUFFIX))
 
 
 # 修正担当の結果に載る指摘の id と、その指摘を作ったもの・上限 4 の最後でない通常ラウンドの記録の種類（#4850 の決定 2）

@@ -7,6 +7,7 @@ PR の既存のコメントと差分のファイルを用意し、指示（指�
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from types import MappingProxyType
@@ -32,8 +33,9 @@ from ndf.domains.records import mvv
 
 # 起動し直した相手役の出力の名前の後ろ（`round<n>-<相手役>-retry`）
 RETRY_SUFFIX = "-retry"
-# 回答の形式の違う判定待ちのラウンドをやり直す相手役の出力の名前の後ろ（`round<n>-<相手役>-redo`）。前の回答と実行の記録を
-# 上書きしないため（`agents._start` は同じ名前の出力を切り詰める。PR 5690 の r4-5）
+# 回答の形式の違う判定待ちのラウンドをやり直す相手役の出力の名前の後ろ（`round<n>-<相手役>-redo<試行の番号>`）。前の回答と
+# 実行の記録を上書きしないため（`agents._start` は同じ名前の出力を切り詰める。PR 5690 の r4-5）。番号はやり直しの試行ごとに
+# まだ使われていないものを選び（r6-4）、判定待ちの記録（`pending` の `suffix`）に残して、再開でも同じ名前を使う（r6-3）
 REDO_SUFFIX = "-redo"
 # `--base` からの全差分のファイルの名前の後ろ（`round<n>-full.diff`。前の head からの差分を渡すラウンドで、根拠の確かめと埋めた席が使う）
 FULL_DIFF_SUFFIX = "-full.diff"
@@ -207,7 +209,7 @@ class Reviewed(NamedTuple):
     """1 ラウンドのレビューの結果。`silent` は全員が結果を返さなかったか（席を埋めていない）。`filled` は席を埋めたときだけ
     持つ。`full_seats` はこのラウンドで埋めて結果の無い席で、起動し直すときは全差分を渡す。`resolved` は結果のある席ごとの、
     今のコミットに残っていないと回答した指摘の id（#4850 の決定 9）。`suffix` は起動する席の出力の名前の後ろ（形式の違う判定待ちの
-    やり直しで `REDO_SUFFIX`）。"""
+    やり直しで `redo_suffix` が選んだ名前）。"""
 
     raised: list[dict[str, Any]]
     unread: dict[str, seats.Unread]
@@ -364,6 +366,7 @@ def pending(run: ReviewingRun, record: Mapping[str, Any], prep: Prepared, got: R
         "unread": list(got.unread),
         "full_seats": list(got.full_seats),
         **seats.resolved_record(got.resolved),
+        **({"suffix": got.suffix} if got.suffix else {}),
         "filled": None if filled is None else {"keys": sorted(filled.keys), "others": sorted(filled.others)},
     }
 
@@ -373,7 +376,8 @@ def kept(run: ReviewingRun, round_no: int, prep: Prepared, basis: scope_decide.B
     `basis` に合えば、その相手役の結果と席を返す。合わなければ None。返す結果の `unread` は結果の無い席で、呼び手がその席だけを
     起動する（空なら相手役を起動しない）。振動の判定の履歴（`run.history`）も、保存してあれば戻す（持たない記録も、相手役の結果は使う）。前のバージョンが持たないことのあるキー（`handed`・`unread`・`full_seats`）の欠けた記録は合わないとする（呼び手がそのラウンドをレビューからやり直す）。
     回答の形式（`format`）が `ANSWER_FORMAT` と違う記録は、相手役の結果を使わず、振動の判定の履歴だけを戻して、全席を前の出力を
-    上書きしない名前（`REDO_SUFFIX`）で起動する結果を返す（PR 5690 の r4-2・r4-5）。"""
+    上書きしない名前（`redo_suffix`）で起動する結果を返す（PR 5690 の r4-2・r4-5）。記録に出力の名前の後ろ（`suffix`）が
+    あれば、結果の無い席もその名前で起動する（r6-3）。"""
     held = run.data.get(store.PENDING_REVIEW)
     if not isinstance(held, Mapping) or not {"handed", "unread", "full_seats"} <= held.keys():
         return None
@@ -387,7 +391,7 @@ def kept(run: ReviewingRun, round_no: int, prep: Prepared, basis: scope_decide.B
         run.history[:] = [frozenset(keys) for keys in held["history"]]
     if held.get("format") != ANSWER_FORMAT:
         run.process.append({"run": f"round {round_no}", "result": "回答の形式の違う判定待ちの結果を使わず、全席を起動し直す"})
-        return Reviewed([], {seat: seats.Unread("", "", "") for seat in run.seats}, False, suffix=REDO_SUFFIX)
+        return Reviewed([], {seat: seats.Unread("", "", "") for seat in run.seats}, False, suffix=redo_suffix(run, round_no))
     run.seats[:] = seated
     filled = scope_decide.filled_of(record)
     run.warnings += [seats.filled_warning(f, f"中断した round {round_no}") for f in filled if f not in run.filled]
@@ -401,7 +405,18 @@ def kept(run: ReviewingRun, round_no: int, prep: Prepared, basis: scope_decide.B
     unread = {seat: seats.Unread("", "", "") for seat in held["unread"]}
     started = f"結果の無い席（{'・'.join(unread)}）だけを起動する" if unread else "相手役を起動しない"
     run.process.append({"run": f"round {round_no}", "result": f"判定待ちで残った相手役の結果を使い、{started}"})
-    return Reviewed(list(held["raised"]), unread, False, read, tuple(held["full_seats"]), seats.recorded_resolved(held))
+    suffix = held.get("suffix")
+    kept_suffix = suffix if isinstance(suffix, str) else ""
+    return Reviewed(list(held["raised"]), unread, False, read, tuple(held["full_seats"]), seats.recorded_resolved(held), kept_suffix)
+
+
+def redo_suffix(run: ReviewingRun, round_no: int) -> str:
+    """やり直しの出力の名前の後ろ（`-redo<番号>`）。保存先にそのラウンドのどの席の出力にも使われていない、最小の番号を選ぶ
+    （前の試行の回答と診断の記録を上書きしない。PR 5690 の r6-4）。"""
+    stem = run.round_stem(round_no, "")
+    taken = re.compile(re.escape(stem.name) + "-.*" + re.escape(REDO_SUFFIX) + r"(\d+)(?:[.-]|$)")
+    used = {int(m.group(1)) for f in stem.parent.glob(f"{stem.name}-*") if (m := taken.match(f.name))}
+    return f"{REDO_SUFFIX}{next(n for n in range(1, len(used) + 2) if n not in used)}"
 
 
 def _prompt_diffs(run: ReviewingRun, prep: Prepared) -> tuple[Path, ...]:
