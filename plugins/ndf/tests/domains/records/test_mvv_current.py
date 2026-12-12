@@ -114,7 +114,7 @@ def test_current_snapshots_the_approved_body_of_the_ref_not_of_the_worktree(repo
     assert _snapshots(repo) == sorted([got.path, got.principles_path])
     assert got.path.name == f"v11-{_sha(BODY)[:12]}.md"
     assert got.principles_path.name == f"principles-{got.principles_sha256[:12]}.md"
-    assert got.items[:5] == ("Mission", "Vision", "Value 1", "Value 2", "P1") and "C1" in got.items
+    assert got.items[:5] == ("Mission", "Vision", "Value 1", "Value 2", "P1") and "C3" in got.items
     assert got.blobs == {".ndf/mvv.json": _blob_id(decl.encode("utf-8")), BODY_AT: _blob_id(BODY.encode("utf-8"))}
     assert got.blobs[BODY_AT] == sh(repo, "rev-parse", f"HEAD:{BODY_AT}", strip=True)
 

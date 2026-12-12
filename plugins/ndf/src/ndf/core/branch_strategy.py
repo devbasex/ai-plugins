@@ -247,6 +247,19 @@ def load(root: Path) -> Strategy:
     return _check_files(_read_files(read), Path(root))
 
 
+def phase(root: Path) -> Optional[str]:
+    """リポジトリのフェーズ（`.ndf/project.json` の `phase`）。無ければ None。スキーマの enum の外の値も None。"""
+    path = Path(root) / PROJECT
+    if not path.is_file():
+        return None
+    value = json.loads(path.read_text(encoding="utf-8")).get("phase")
+    return value if value in _schema_phases() else None
+
+
+def _schema_phases() -> list:
+    return _schema()[0]["properties"]["phase"]["enum"]
+
+
 def load_at_ref(root: Path, ref: str, git: Optional[Git] = None) -> Strategy:
     """指定したブランチのセクションを `git show <ref>:.ndf/<file>` で読み、`load` と同じ検査をする。"""
     g = git or Git(cwd=Path(root))

@@ -31,7 +31,7 @@ from ndf.domains.project.secret import has_secret, mask, redact
 ITEM_KEYS = tuple(
     k
     for k, v in contracts.load_json(check.SCHEMA)["properties"].items()
-    if k not in ("$schema", "version", "docs", "issues", "analysis", "workflow", "branch_strategy", "toolchain", "budget")
+    if k not in ("$schema", "version", "phase", "docs", "issues", "analysis", "workflow", "branch_strategy", "toolchain", "budget")
     and not v.get("deprecated")
 )
 SECRET_REASON = "秘密の形"
