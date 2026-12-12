@@ -66,7 +66,7 @@ RAISERS = "raisers"
 RECHECKED = "相手役が今のコミットに残っていないと確かめた"
 # 判定役が手順書の指摘と同じ箇所で見つけた別の被害の経路（回答の `found`）から作った行の担当と、元の id に足す語（#5271）
 BY_JUDGE, FOUND = "verify", "found"
-# `found` で新しく出たか戻った行が、まだ判定役へ渡っていない印（次の `enter` で候補 `fresh` に入れて外す。#5271）
+# `found` で新しく出たか戻った行が、まだ判定役へ渡っていない目印（次の `enter` で候補 `fresh` に入れて外す。#5271）
 FOUND_UNASKED = "found_unasked"
 
 
@@ -418,14 +418,14 @@ class FindingJournal:
         self._settle(entry)
         back, same = set(self.revived[before:]), entry.reports
         asking = dict.fromkeys([*entry.arrived, *self._found_unasked()])
-        self.fresh = [fid for fid in asking if _askable(self.rows[fid], same.get(fid, ()), fid in back, ctx)]
+        self.fresh = [fid for fid in asking if _askable(self.rows[fid], same[fid] if fid in same else (), fid in back, ctx)]
         weak = [fid for fid in same if self._weak(same[fid], ctx)]
         self.warnings = [*_mvv_warnings(round_no, entry.unknown), *_axis_warnings(round_no, weak)]
         self.entered_serious = [fid for fid, seen in entry.reported.items() if _serious(seen)]
         return self.heavy_keys()
 
     def _found_unasked(self) -> list[str]:
-        """前のラウンドの `found` から未解決のまま残り、まだ判定役へ渡していない指摘の id。渡すのは 1 度だけなので印を外す。直さずに
+        """前のラウンドの `found` から未解決のまま残り、まだ判定役へ渡していない指摘の id。渡すのは 1 度だけなので目印を外す。直さずに
         残している指摘は修正担当へ渡らないので、残すのをやめるまで待つ。"""
         rows = {fid: row for fid, row in self.rows.items() if FOUND_UNASKED in row and not row.get(PARKED)}
         for row in rows.values():
@@ -627,7 +627,7 @@ class FindingJournal:
 
     def _enter_found(self, found: Mapping[str, Mapping[str, Any]], ctx: severity_decide.Context) -> None:
         """判定役が指摘（`found` のキーの id）を確かめる中で見つけた別の被害の経路を、相手役の指摘と同じ入れ方で入れる。新しい行の id は
-        `<元の id>.found`。同じラウンドでは判定役へ渡さないので候補 `fresh` には足さず、新しく出たか戻った行に、次のラウンドで渡す印
+        `<元の id>.found`。同じラウンドでは判定役へ渡さないので候補 `fresh` には足さず、新しく出たか戻った行に、次のラウンドで渡す目印
         （`FOUND_UNASKED`）を付ける。"""
         entry = self._entry
         entry.unknown, entry.by_key = [], {f.get("key"): f for f in self.rows.values()}

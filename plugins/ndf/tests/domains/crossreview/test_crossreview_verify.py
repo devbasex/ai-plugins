@@ -524,13 +524,13 @@ def test_issue_5271_ask_masks_the_credentials_the_judge_quoted(tmp_path: Path) -
     """判定役が実装から引用した認証情報は、回答が指摘の行に当たる前に伏せる。"""
     token = "ghp_" + "A" * 24
     found = {"text": f"{token} をログに出す", "impact": f"{token} が読まれる", "attacker": token, "route": f"{token} の保存"}
-    given = _answer(causes=False, found=found, reason=f"{token} は無い", attacker=f"{token} の持ち主", route=f"{token} の送信")
+    given = _answer(causes=False, found=found, reason=f"{token} は無い", attacker=f"{token} のオーナー", route=f"{token} の送信")
     row = _row(rule=severity_decide.PROCEDURE_RULE)
     answers = verify.ask(_AskRun(tmp_path), 1, [row], {"r1-1": [_diff(tmp_path)]}, _launcher([], [given]))
     verdict = answers.verdicts["r1-1"]
     assert token not in repr(verdict)
     assert verdict.causes is False and verdict.found is not None and verdict.found["text"].endswith("をログに出す")
-    assert verdict.attacker.endswith("の持ち主") and verdict.route.endswith("の送信")
+    assert verdict.attacker.endswith("のオーナー") and verdict.route.endswith("の送信")
 
 
 @pytest.mark.parametrize("how", ["failed", "denied", "no-json", "empty"])
