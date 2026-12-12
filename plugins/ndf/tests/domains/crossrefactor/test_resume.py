@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from ndf.core.converge import worktree
 from ndf.domains.crossrefactor import resume_decide
 from ndf.domains.crossrefactor.resume_decide import Facts, Move, Resume
 
@@ -70,6 +71,59 @@ def test_a_key_missing_from_the_record_is_a_difference() -> None:
     assert resume_decide.rerun_mismatches(saved, _identity(), finished=False) == ("budget",)
 
 
+@pytest.mark.parametrize(("recorded", "current"), [("main", "origin/main"), ("origin/main", "main")])
+def test_two_spellings_of_one_base_branch_match(recorded: str, current: str) -> None:
+    saved, now = (_identity(base=worktree.base_branch(b, "origin")) for b in (recorded, current))
+    assert resume_decide.rerun_mismatches(saved, now, finished=True) == ()
+
+
+# 前のバージョンが `VALUES` と同じ引数で保存した並び（`--scope a.py` を渡した起動）
+LEGACY_TAIL = ["--symbols", "a.py:f", "--participants", "codex", "kiro", "--max-fix", "2", "--budget-minutes", "30"]
+LEGACY_TAIL += ["--candidates-sha256", _identity()["candidates"]]
+LEGACY_ARGS = ["origin/main", "a.py", "--required", "test", "lint", "--ci-test", "test", *LEGACY_TAIL]
+
+
+def _migrated(state: dict[str, Any], *, scope_given: bool = True) -> dict[str, Any]:
+    return resume_decide.migrate_state({"branch": "feature/x", **state}, base="main", scope_given=scope_given, head="h")
+
+
+@pytest.mark.parametrize(("scope_given", "scope"), [(True, ("a.py",)), (False, ())])
+def test_a_record_of_the_previous_version_matches_the_same_arguments(scope_given: bool, scope: tuple[str, ...]) -> None:
+    got = _migrated({"args": LEGACY_ARGS, "done": {"head": "h", "args": LEGACY_ARGS}}, scope_given=scope_given)
+    assert got["identity"] == got["done"]["identity"] == _identity(scope=scope)
+    assert "args" not in got and "args" not in got["done"]
+
+
+def test_a_record_of_the_previous_version_still_names_a_changed_argument() -> None:
+    got = _migrated({"args": LEGACY_ARGS})["identity"]
+    assert resume_decide.rerun_mismatches(got, _identity(scope=("b.py",), budget=60), finished=False) == ("scope", "budget")
+
+
+def test_a_record_of_the_previous_local_path_matches_the_same_arguments() -> None:
+    got = _migrated({"args": ["main", "a.py", "--local-test", *LEGACY_TAIL]})["identity"]
+    assert got == _identity(scope=("a.py",), required=(), ci_test=(), local_test=True)
+
+
+@pytest.mark.parametrize(
+    ("state", "start_head", "running"),
+    [
+        pytest.param({}, "h", None, id="項目を始めていない"),
+        pytest.param({"items": [{"status": "adopted", "start": "s1"}, {"status": "open"}]}, "s1", None, id="終えた項目だけ"),
+        pytest.param({"items": [{"status": "adopted", "start": "s1"}, {"status": "open", "start": "s2"}]}, "s1", "s2", id="項目の途中"),
+        pytest.param({"items": [{"status": "adopted", "start": "s1"}], "onto": "o"}, "o", None, id="手元の経路の載せ直しの後"),
+    ],
+)
+def test_migrated_state_resumes_from_where_the_previous_version_stopped(state: dict[str, Any], start_head: str, running: Any) -> None:
+    got = _migrated({"args": LEGACY_ARGS, **state})
+    assert got["start_head"] == start_head and "segments" not in got
+    assert (got["running"]["start"] if "running" in got else None) == running
+
+
+def test_a_state_in_the_current_form_is_not_migrated() -> None:
+    state = {"branch": "feature/x", "identity": _saved(), "start_head": "s", "done": {"identity": _saved()}}
+    assert _migrated(state) == state
+
+
 def test_identity_holds_the_digest_of_candidates_and_drops_values_that_do_not_change_the_result() -> None:
     got = _identity(safety_net_minutes=5, pushed_out="/tmp/sha", derived_scope=["src/a.py"])
     assert got == _identity() and set(got) == set(VALUES)
@@ -107,7 +161,7 @@ def _facts(**changed: Any) -> Facts:
         pytest.param(_facts(dirty=True, reverting=True, start_is_ancestor=True), Resume(Move.STOP), id="人の未コミットの変更"),
         pytest.param(
             _facts(dirty=True, running_start="s1", reverting=True, merging=True, start_is_ancestor=True),
-            Resume(Move.REVERT, "s1"),
+            Resume(Move.REVERT, "s1", save_changes=True),
             id="打ち消しの途中",
         ),
         pytest.param(_facts(merging=True, start_is_ancestor=True), Resume(Move.MERGE), id="マージの途中"),
@@ -120,9 +174,10 @@ def test_decide_workspace_takes_the_first_matching_row(facts: Facts, want: Resum
     assert resume_decide.decide_workspace(facts) == want
 
 
-def test_changes_left_by_an_interrupted_agent_are_restored_instead_of_stopping() -> None:
-    got = resume_decide.decide_workspace(_facts(dirty=True, running_start="s1", start_is_ancestor=True))
-    assert got == Resume(Move.CONTINUE, "s1")
+@pytest.mark.parametrize("dirty", [True, False])
+def test_changes_left_after_an_interrupted_agent_are_saved_before_restoring(dirty: bool) -> None:
+    got = resume_decide.decide_workspace(_facts(dirty=dirty, running_start="s1", start_is_ancestor=True))
+    assert got == Resume(Move.CONTINUE, "s1", save_changes=dirty)
 
 
 def test_an_unfinished_operation_stops_even_while_an_agent_was_running() -> None:
@@ -150,12 +205,6 @@ def test_own_commits_exclude_commits_people_made() -> None:
         {"source": "pr_head", "commit": "p1", "merge": "p1", "by": "ndf"},
     ]
     assert resume_decide.segment_own_commits({"s1", "h1"}, merges, {"h1"}) == {"s1", "m1"}
-
-
-def test_interrupted_commits_are_those_made_while_the_agent_ran() -> None:
-    commits = [("before", 9.0), ("first", 10.0), ("mid", 15.0), ("last", 20.0), ("after", 21.0)]
-    assert resume_decide.interrupted_commits(commits, 10.0, 20.0) == {"first", "mid", "last"}
-    assert resume_decide.interrupted_commits(commits, 10.0, None) == frozenset()
 
 
 def test_ref_name_separates_refs_that_hold_someone_elses_commit() -> None:

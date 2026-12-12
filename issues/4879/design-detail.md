@@ -55,7 +55,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | `s/core/converge/ending.py` | 新設 | 終わり方の語と確かめの行の形 | なし | `ending` | `check_run`（新設） |
 | `s/core/converge/worktree.py` | 変更 | マージ・途中の操作の判定・退避の参照 | `adapters/git` | `Merged` | `merge_in`・`in_progress`・`save_ref`・`refs_under`・`delete_ref`（新設） |
 | `s/domains/crossrefactor/target.py` | 新設 | PR・作業場所・ベース・対象範囲を決め、届いていないコミットを保存する | `worktree`・`workspace`・`resume_decide`・`withdraw`・`final_gate` | `Target` | `select_pull`・`locate`・`scope_of`・`merge_recorded`・`sync_base`・`prepare`・`save_unsent` |
-| `s/domains/crossrefactor/resume_decide.py` | 新設 | 打ち直しの比較・合わせ方・記録の組と参照の分類 | なし | `Facts`・`Move`・`Resume` | `rerun_identity`・`rerun_mismatches`・`done_args`・`decide_workspace`・`add_segment`・`kept_segments`・`segment_own_commits`・`ref_name`・`ref_action` |
+| `s/domains/crossrefactor/resume_decide.py` | 新設 | 打ち直しの比較・合わせ方・記録の組と参照の分類 | なし | `Facts`・`Move`・`Resume` | `rerun_identity`・`rerun_mismatches`・`done_args`・`legacy_identity`・`migrate_state`・`decide_workspace`・`add_segment`・`kept_segments`・`segment_own_commits`・`ref_name`・`ref_action` |
 | `s/domains/crossrefactor/lint_decide.py` | 新設 | 静的解析の失敗の分類と原因の特定 | `testing/scoped` | `LintSuite` | `read_lint_suites`・`classify`・`culprit`・`undo_candidates` |
 | `s/domains/crossrefactor/lint_gate.py` | 新設 | 静的解析を実行し、直すか原因の項目を戻す | `lint_decide`・`culprit_gate`・`allocation`・`testing/slots`・`final_gate`・`final_gate_decide` | `LintDeps`・`Failure` | `check`・`find_culprit`・`enforce`・`settle_undo` |
 | `s/domains/crossrefactor/culprit_decide.py` | 新設 | 手元で再現する確かめの組み立て・残る組・新しい順の次の組 | `testing/scoped`・`lint_decide` | `Probe`・`Blame` | `probe_for`・`live_segments`・`next_newest`・`settle_blame` |
@@ -139,10 +139,10 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `drive` | `drive.py` | 変更 | シグネチャは変えない | `locate` で PR を決めてから排他ロックを取る。`cfg.pr` を決まった番号に置き換える |
-| `_open` | 同上 | 変更 | `(cfg, ports, repo, root, target) -> tuple` | 完了の記録の再利用・引数の比較・`target.prepare` の順に開く |
+| `_open` | 同上 | 変更 | `(cfg, ports, repo, root, target) -> tuple` | 前のバージョンの状態の移行（`migrate_state`）・完了の記録の再利用・引数の比較・`target.prepare` の順に開く。比べる `base` は、記録も今回の値も `worktree.base_branch` でリモート名を除いてから渡す |
 | `_init` | 同上 | 変更 | シグネチャは変えない | `identity`・`start_head`・対象範囲（省かれたら `scope_of`）を記録する |
 | `_plan` | 同上 | 変更 | シグネチャは変えない | `screen_items` を予算の選び方の前に当て、計画のコメントを書く |
-| `_record_phase` | 同上 | 変更 | シグネチャは変えない | コードを書く工程では `running = {phase, start, at}` も書く。`at` は書いた時刻（エポック秒） |
+| `_record_phase` | 同上 | 変更 | シグネチャは変えない | コードを書く工程では `running = {phase, start}` も書く |
 | `_launch_status` | 同上 | 変更 | シグネチャは変えない | 結果を回収したら `running` を消し、`owned_files` を所有の記録に載せる |
 | `_reset` | 同上 | 変更 | シグネチャは変えない | 戻した後、`segments` を `kept_segments` で絞る |
 | `_verify` | 同上 | 変更 | シグネチャは変えない | 採った項目に `record_after`、戻した項目に `rejected` の行と `reverted_as: "culprit"` |
@@ -197,14 +197,13 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `rerun_identity` | `resume_decide.py` | 新設 | `(values: Mapping[str, Any]) -> dict[str, Any]` | 引数の値から、打ち直しで比べる値の辞書を作る。`--candidates` で渡すファイルはパスでなく中身の SHA-256、`scope` は利用者が指定した並びだけ |
+| `rerun_identity` | `resume_decide.py` | 新設 | `(values: Mapping[str, Any]) -> dict[str, Any]` | 引数の値から、打ち直しで比べる値の辞書を作る。`--candidates` で渡すファイルはパスでなく中身の SHA-256、`scope` は利用者が指定した並びだけ。`base` は、呼び手（`_open`・`_init`・`_done`）が `worktree.base_branch` で先頭の `<リモート>/` を除いて渡す。`main` と `origin/main` のどちらで打ち直しても続けられるようにするためである |
 | `rerun_mismatches` | 同上 | 新設 | `(saved: Mapping, current: Mapping, *, finished: bool) -> tuple[str, ...]` | 違うキーの名前を返す。`finished` が偽なら `required`・`ci_test`・`local_test` を比べない |
 | `done_args` | 同上 | 新設 | `(identity: Mapping) -> list[str]` | 完了の記録の再利用（`finished_decide.finished`）へ渡す並び（キー順の `キー=JSON`） |
 | `decide_workspace` | 同上 | 新設 | `(facts: Facts) -> Resume` | 作業場所の合わせ方を、下の表で決める |
 | `add_segment` | 同上 | 新設 | `(segments: Sequence, kind: str, item: Optional[str], start: str, end: str) -> list` | 記録の組を足した並びを返す。`start == end` なら足さない |
 | `kept_segments` | 同上 | 新設 | `(segments: Sequence, reachable: Collection[str]) -> list` | 終点が `reachable` にある組だけを残す |
-| `segment_own_commits` | 同上 | 新設 | `(segment_commits: Collection[str], merges: Sequence[Mapping], human: Collection[str]) -> frozenset[str]` | 記録の組のコミットと NDF が作ったマージのコミットから、人のコミットを除く |
-| `interrupted_commits` | 同上 | 新設 | `(commits: Sequence[tuple[str, float]], started: float, ended: Optional[float]) -> frozenset[str]` | 打ち切られた担当の区間に作られたコミット。コミットの時刻（committer date）が `started` 以上 `ended` 以下のものを返す。`ended` が None なら空 |
+| `segment_own_commits` | 同上 | 新設 | `(segment_commits: Collection[str], merges: Sequence[Mapping], human: Collection[str]) -> frozenset[str]` | 記録の組のコミットと NDF が作ったマージのコミットから、人のコミットを除く。打ち切られた担当のコミットは記録の組に無いので含まない |
 | `ref_name` | 同上 | 新設 | `(pr: int, unreached: Sequence[str], own: Collection[str], stamp: str) -> str` | 参照の名前。PR に届いていないコミット（`unreached`）がすべて `own` なら `own/`、1 つでも違えば `other/` |
 | `ref_action` | 同上 | 新設 | `(name: str, contained: bool, now: float, keep: float) -> str` | `delete` か `keep`。参照のコミットがすべて PR の先頭かリモートの追跡参照に含まれていれば消す。`own/` は名前の時刻から `keep` 秒を過ぎれば消す。`other/` は残す |
 
@@ -224,6 +223,10 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 
 `Resume.restore` は `running` があれば `running.start`、無ければ None で、`STOP` 以外の行で呼び手が先にこのコミットへ戻す。戻す前に、`running.start` より後のコミットは `save_unsent` で参照に残す（不変条件 I3）。
 
+`Resume.save_changes` は、`STOP` 以外の行で追跡ファイルに未コミットの変更があれば真にする。`running` が残っていても、担当が止まった後に人が編集した変更が混ざっていることがあり、見分ける手段が無い。そのため、真のときは未コミットの変更も参照に保存してから戻す。保存できなければ、戻さずに止める。
+
+前のバージョンの状態を今の形へ移す `legacy_identity`・`migrate_state` の仕様とテストは、行数の上限のため [design-detail-2.md](design-detail-2.md) の「前のバージョンの状態の移行」に分けた。
+
 ### 内部のデータと定数
 
 状態ファイルのキーは設計文書の「データ構造」の表が SSOT である。関数の間で渡す形だけを示す。
@@ -239,10 +242,9 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `rerun_identity`・`rerun_mismatches`・`done_args` | 同じ引数は違い 0 件 | 差分から作った範囲は比べない。`--required` は未完了で比べず、完了で比べる | 予算・参加者・候補の中身が違えばキー名が返る |
-| `decide_workspace` | `CONTINUE`。開始のマージの push が断られた後も `CONTINUE` | 表の各行を 1 件ずつ。`running` ありの未コミットは `STOP` にならない | `running` の無い未コミットと `MERGE_HEAD` は `STOP` |
+| `rerun_identity`・`rerun_mismatches`・`done_args` | 同じ引数は違い 0 件 | 差分から作った範囲は比べない。`--required` は未完了で比べず、完了で比べる。`base` が `main` と `origin/main` でも違い 0 件 | 予算・参加者・候補の中身が違えばキー名が返る |
+| `decide_workspace` | `CONTINUE`。開始のマージの push が断られた後も `CONTINUE` | 表の各行を 1 件ずつ。`running` ありの未コミットは `STOP` にならず、`save_changes` が真 | `running` の無い未コミットと `MERGE_HEAD` は `STOP` |
 | `add_segment`・`kept_segments`・`segment_own_commits` | 組が増える | 空の組は足さない | 人のコミットは `own` に入らない |
-| `interrupted_commits` | 区間の中のコミットを返す | 時刻が `started`・`ended` ちょうどは含む | 区間の後のコミットと、`ended` が None のときは含めない |
 | `ref_name`・`ref_action` | `own/` と `other/` | 期限ちょうどは残す | `other/` は期限を過ぎても残す |
 
 ## 作業場所の同期（`core/converge/worktree.py`）
@@ -304,9 +306,8 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
   - 事後条件: 戻り値の参照から、渡した `head` を辿れる。保存できなければ `SyncRefused`
   - 副作用: `git rev-list`、`save_ref`
   - 呼び手: `prepare`（`running.start` へ戻す前と `DISCARD`）と `cli._release_held`。`running.start` へ戻す前は `exclude` に `running.start` を渡し、保存した参照の名前を標準エラーと結果に出す
-  - 打ち切られた担当のコミットの見分け方: 打ち切られた担当のコミットは記録の組に無いので、`interrupted_commits` で分ける
-    - 区間: 始まりは `running.at`（担当を起動する前に書いた時刻）、終わりは担当のログ（`owned_files` のファイル）の最終更新の時刻のうち一番新しいものである。分け方: 区間の中のコミットは担当のものとして `segment_own_commits` に加える。区間の外のコミット（人が停止の後に足したコミット）は加えない。担当のコミットだけなら `own/` になって期限で消え、人のコミットを 1 つでも含めば `other/` になって残る
-    - ログが無く終わりが決まらないとき: すべてを人のものとして `other/` にする。理由: 担当の打ち切りは、プランのステップ（NDF が工程を進める 1 回分の作業）の時間の上限でよく起きる。担当のコミットだけの参照が打ち切りのたびに残り続け、利用者が手で消すことのないようにするためである（MVV の Value 6「使うほど散らからない」）。想定しないこと: 担当が動いている間に人が同じ作業場所でコミットすると、担当のものに数える。NDF が作る作業場所で人が担当と同時にコミットすることは想定しない
+  - 未コミットの変更の保存: `Resume.save_changes` が真なら、`prepare` は `git stash create` で変更を持つコミットを作り（stash の一覧には載らない）、HEAD の代わりに `head` として渡す。このコミットは HEAD を親に持つので、担当のコミットも同じ参照から辿れる。コミットを作れなければ `SyncRefused` にし、`reset --hard` を打たない
+  - `own/` と `other/` の分け方: [design-detail-2.md](design-detail-2.md) の「退避の参照の分け方」に書く。打ち切られた担当のコミットと未コミットの変更は `other/` に入る
 
 ### 異常系の処理
 
@@ -318,6 +319,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | `merge_recorded` | 衝突 | 判断の要る変更 | `Merged.conflicts` | 止める | `base_conflict`。理由に作業場所のパス・衝突したファイル・PR のブランチで解く場合の `git merge --abort` | `merging` と衝突を残す。解いてコミットすれば続く |
 | `sync_base` | push が断られる | 保護・先頭の移動 | 終了コード | 止める | `push_rejected` | マージのコミットは作業場所に残り、打ち直すと送る |
 | `prepare` | 解き終えていない操作・人の未コミットの変更 | 人の作業の途中 | `decide_workspace` が `STOP` | 止める | `precondition`。理由に、作業場所のパスと、する操作 | 何も変えない |
+| `prepare` | 戻す前の変更かコミットを保存できない | 参照の書き込みの失敗 | `git stash create` の終了コード・`save_unsent` の `SyncRefused` | 止める | `precondition`。理由に作業場所のパスと git のエラー | 作業場所を戻さない（不変条件 I3）。原因を直して打ち直す |
 | `prepare` | 状態の `head` が手元に無い | 掃除で消えた | `commit_or_none` | 既定値で続ける（PR の先頭から作り、`DISCARD`） | 標準エラーに 1 行 | 打ち直し不要 |
 
 ### 処理の手順
@@ -343,7 +345,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | `select_pull` | `--pr` 無しで 1 件を選ぶ | `--base` がコミットならマージ先を問わない | マージ済み・マージ先違い・2 件で `precondition` |
 | `locate`・`scope_of` | リモートの最新を基準にする | 手元のベースが古い・ベースをマージした後も、PR が変えたファイルだけ | 差分が空で `precondition` |
 | `merge_recorded`・`sync_base` | 遅れていればマージして push | 遅れていなければ何も作らない | 衝突で担当を起動しない |
-| `prepare` | 打ち直しで項目が残る。衝突を PR のブランチで解いて打ち直すと続く | 状態が無く未送信のコミットがあれば参照に残る。`running.start` より後のコミットも参照に残る | 人の未コミットの変更を戻さない |
+| `prepare` | 打ち直しで項目が残る。衝突を PR のブランチで解いて打ち直すと続く | 状態が無く未送信のコミットがあれば参照に残る。`running.start` より後のコミットと、`running` がある場合の未コミットの変更も参照に残る | 変更を参照へ保存できなければ戻さない。`running` が無ければ、人の未コミットの変更を戻さない |
 
 テストは `plugins/ndf/tests/domains/crossrefactor/test_resume.py` に置く。
 
@@ -405,7 +407,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | `enforce` | 同上 | 新設 | `(deps: LintDeps) -> Optional[tuple[str, ...]]` | 自分の違反が無くなるまで直すか原因の項目を戻す。自分の組をすべて戻しても残る違反の suite の名前を返す（呼び手が push して `pr_local_failed` で渡す）。無ければ None |
 | `settle_undo` | 同上 | 新設 | `(deps: LintDeps) -> None` | `culprit_gate.settle` を呼ぶ。状態の `undo_items` があれば、その項目を「戻した」にし、原因の項目の `rejected` の行を書いて、`undo_items` を消す |
 
-- `check` — 事後条件: 状態の `lint` に suite・コマンド・合否・原因の組が、`baseline.lint` に前からの失敗がある。副作用: 作業場所と読み取り用ディレクトリでの suite の実行（テストのスロットの下）、読み取り用ディレクトリの切り替え、状態の `running` の読み書き。作業場所の `work` で suite を実行する前に、状態へ `running = {phase: "lint-check", start: HEAD, at: 今の時刻}` を書いて保存し、実行の後に HEAD へ戻してから消す。整形を行う suite の実行中に外から打ち切られても、打ち直しの `decide_workspace` が未コミットの変更を NDF のものと分かり、`STOP` にせず `running.start` へ戻すためである（受け入れ条件 5）。`phase` が `lint-check` の `running` で戻した打ち直しは、担当を起動し直さず、`check` からやり直す
+- `check` — 事後条件: 状態の `lint` に suite・コマンド・合否・原因の組が、`baseline.lint` に前からの失敗がある。副作用: 作業場所と読み取り用ディレクトリでの suite の実行（テストのスロットの下）、読み取り用ディレクトリの切り替え、状態の `running` の読み書き。作業場所の `work` で suite を実行する前に、状態へ `running = {phase: "lint-check", start: HEAD}` を書いて保存し、実行の後に HEAD へ戻してから消す。整形を行う suite の実行中に外から打ち切られても、打ち直しの `decide_workspace` が `STOP` にせず、未コミットの変更を参照へ保存してから `running.start` へ戻すためである（受け入れ条件 5）。`phase` が `lint-check` の `running` で戻した打ち直しは、担当を起動し直さず、`check` からやり直す
 - `find_culprit` — 副作用: 読み取り用ディレクトリを点へ切り替えて suite を実行する
 - `enforce` — 事後条件: None なら HEAD に自分の違反が無い（不変条件 I1）。名前を返すときは、残る自分の組が無い。残った修正担当のコミットは、対象範囲の中だけを変え、保護するファイル（テストの定義のファイル）を変えていない。戻したのは原因の組と巻き込んだ組だけである（不変条件 I8）。副作用: `check`、修正担当の起動（`deps.fix`）、範囲の外を変えた直しの `reset --hard`、`culprit_gate.revert_culprit`・`step_newest`、`rejected` の行の追記
 

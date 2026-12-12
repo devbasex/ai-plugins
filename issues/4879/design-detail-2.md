@@ -1,4 +1,4 @@
-# #4879 の詳細設計（続き）: 直す担当 `ci-fix`・`fix` の入力と手順
+# #4879 の詳細設計（続き）: 直す担当 `ci-fix`・`fix` の入力と手順、前のバージョンの状態の移行、退避の参照の分け方
 
 この文書は [issue-4879-design-detail.md](design-detail.md) の続きで、行数の上限のために分けた。語の意味・地図・依存の向きは、そちらの文書にある。`s/` は `plugins/ndf/src/ndf/`、`c/` は `plugins/ndf/contracts/` を表す。
 
@@ -76,3 +76,37 @@
 | `weakened` | 実際の Git のリポジトリで、テストのファイルを消すと `deleted`、`@pytest.mark.skip` を足すと `skipped` に載る | 期待値の値を書き換えただけ・テストでないファイルを消しただけなら当たらない。印を消した行は当たらない。テストのファイルの名前を変えただけ・別のディレクトリへ移しただけなら当たらない。`sys.exit(1)`・`process.exit(1)`・`latest.skip(`・`result.Skip(` を含む行を足しても当たらない | `before` が履歴に無ければ当たったとみなす |
 | `run` | `ci-fix` が弱めた直しで `ok` を書くと、結果は `gate` で `gaps` にファイルがある | 弱めていなければ `ok` のまま | HEAD を読めなければ起動しない |
 | `_missing_record`・`origin_missing` | `failure_origin` の無い `ok` の結果で 1 回再起動し、書けば終わる | `gate`・`stopped` の結果は再起動しない。`preexisting` が偽なら `introduced_by` が空でよい | 形の違う `failure_origin` は無いとみなす |
+
+## 前のバージョンの状態の移行（`resume_decide.migrate_state`）
+
+満たす決定: 決定 1、受け入れ条件 3・5。バージョンを上げた後も、同じ引数の打ち直しで止まった所から続けられるようにする。
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `legacy_identity` | `resume_decide.py` | 新設 | `(args: Sequence[str], *, branch: str, base: str, scope_given: bool) -> dict[str, Any]` | 前のバージョンの引数の並び `args` から、`rerun_identity` と同じ形の辞書を作る |
+| `migrate_state` | `resume_decide.py` | 新設 | `(state: Mapping, *, base: str, scope_given: bool, head: Optional[str]) -> dict[str, Any]` | 前のバージョンの状態を今の形へ移す。今の形の状態は変えない。移し方は下の表のとおり |
+
+`migrate_state` は、`_open` が状態を読んだ直後、引数を比べる前に呼ぶ。前のバージョンの状態は、引数を並び `args` で持ち、`start_head`・`running`・`segments` を持たない。移さずに比べると、同じ引数でも全部のキーが違うと判定され、バージョンを上げた後に続けられなくなるためである。状態か完了の記録に `args` があれば前のバージョンのものとし、次のように移して `args` を消す。
+
+| 移した後のキー | 値 |
+| --- | --- |
+| `identity`（状態と `done`） | `legacy_identity` の値。今回 `--scope` を省いていれば `scope` を空にする。前のバージョンでは、起動の側が差分から作った範囲も `args` に入り、利用者の指定と区別できないためである |
+| `start_head` | 手元の経路の `onto`。無ければ最初に始めた項目の `start`。それも無ければ作業場所の HEAD |
+| `running` | 始めて終えていない項目があれば、`{phase: "migrated", start: その項目の start}`。`phase` は、静的解析の途中（`lint-check`）でないことだけを表す。無ければ書かない |
+| `segments` | 作らない。前のバージョンはこの実行が作ったコミットを記録しておらず、人のコミットを自分のものと取り違えるおそれがあるためである。前のバージョンで適用した項目は、原因の項目を探して戻す対象に入らない |
+
+単体テストの観点は次のとおりである。
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `legacy_identity`・`migrate_state` | 前のバージョンの記録と同じ引数は違い 0 件 | `--scope` を省いた打ち直し・手元の経路・項目の途中・項目を始める前。今の形の状態は変わらない | 違う引数はキー名が返る |
+
+## 退避の参照の分け方（`target.save_unsent`）
+
+`save_unsent` は、参照を `own/` と `other/` のどちらに置くかを次の順で決める。
+
+1. 状態の `segments` の各組の `start..end` にあるコミットを集め、`segment_commits` とする
+2. `segment_own_commits(segment_commits, merges, human)` を呼ぶ。`merges` は状態の `merges`、`human` は状態の `human_commits` である。人のコミットはこの中で除かれるので、戻り値には何も足さない
+3. 戻り値を `ref_name` の `own` に渡す
+
+打ち切られた担当のコミットと未コミットの変更は、記録の組に無いので `other/` に入り、期限では消えない。時刻で担当のものと推定しないのは、担当の停止の直後に人が作ったコミットと区別できず、人のコミットを期限で消すおそれがあるためである（MVV の Value 6「自動で片付けるのは NDF が自分で作ったものだけ」）。代償として、打ち切りのたびに参照が残ることがある。`release` が名前と理由を知らせ、消すかどうかは利用者が決める
