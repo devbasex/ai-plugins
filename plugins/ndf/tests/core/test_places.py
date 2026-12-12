@@ -391,7 +391,7 @@ def test_ignored_by_points_to_an_untracked_parent_that_ignores_itself():
         parent = rows[row["ignored_by"]]
         assert "ignored_by" not in parent and not parent["tracked"], row["id"]
         assert PurePosixPath(row["path"]).is_relative_to(parent["path"]), row["id"]
-    assert [r["id"] for r in rows.values() if r.get("private")] == ["worktree-trash"]
+    assert [r["id"] for r in rows.values() if r.get("private")] == ["worktree-trash", "glossary-writes"]
 
 
 def test_every_file_row_points_to_a_location():
