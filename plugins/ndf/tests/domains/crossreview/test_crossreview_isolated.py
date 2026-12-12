@@ -14,7 +14,7 @@ import pytest
 
 from ndf.adapters import git, git_remote
 from ndf.core.converge import workspace, worktree
-from ndf.domains.crossreview import drive, fixer, push, reviewed_pr, settings, store, threads
+from ndf.domains.crossreview import drive, drive_resume, fixer, push, reviewed_pr, settings, store, threads
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import rounds_decide as rd
 
@@ -498,8 +498,53 @@ def test_only_the_range_recorded_by_ndf_is_resent(tmp_path: Path) -> None:
     assert (unsent(), unsent(fix={"commit": "c1"}), unsent(fix=recorded)) == (None, None, want)
     assert unsent(fix={"pushed": "p1"}, test_fixes=[recorded]) == want
     assert unsent(fix={"pushed": "p1"}, fix_range=recorded) == want
+    pending.write_text('{"pr": ', encoding="utf-8")  # 書きかけの結果の修正は送らない
+    assert unsent(fix_range=recorded) is None
     pending.unlink()  # 結果の無い修正は読み込めないので、範囲だけでは載せ直さない
     assert unsent(fix_range=recorded) is None
+
+
+@pytest.mark.parametrize("pending", [True, False])
+@pytest.mark.parametrize(("reported", "sent"), [("c1", True), (None, True), ("other", False), ("missing", False)])
+def test_a_fix_without_its_reported_commit_is_not_resent(tmp_path: Path, pending: bool, reported: str | None, sent: bool) -> None:
+    """報告されたコミットが範囲の最後の祖先でないか手元に無ければ、結果を読み込む前でも後でも、範囲を載せ直さない。"""
+
+    def is_ancestor(sha: str, of: str) -> bool:
+        if sha == "missing":
+            raise git.GitError("無い")
+        return (sha, of) == ("c1", "c2")
+
+    ref = store.state_pr(tmp_path, PR)
+    cfg = settings.RunConfig(tmp_path, BRANCH, "main", PR, tmp_path, False, ("codex",))
+    ran = {rd.START_COMMIT: "h0", rd.LAST_COMMIT: "c2"}
+    if pending:
+        store.write_object(store.fix_result_path(tmp_path, ref), {"pr": PR, "commit": reported})
+    last = {rd.FIX_RANGE: ran} if pending else {"fix": {**ran, "commit": reported}}
+    store.write_object(ref.path, {"pr": PR, "rounds": [{"round": 1, "head": "h0", **last}]})
+    got = reviewed_pr._resendable(cfg, SimpleNamespace(is_ancestor=is_ancestor))
+    assert got == (push.FixedRange("h0", "c2") if sent else None)
+
+
+@pytest.mark.parametrize("isolated", [True, False])
+def test_a_half_written_result_is_set_aside_on_the_restart(tmp_path: Path, isolated: bool) -> None:
+    """書きかけの修正の結果は退避し、ラウンドを errored にして続ける。次の起動が同じファイルで止まらない。"""
+    ref = store.state_pr(tmp_path, PR)
+    pending = store.fix_result_path(tmp_path, ref)
+    pending.write_text('{"pr": ', encoding="utf-8")
+    record = {"round": 1, "head": "h0", "verdict": drive.CHANGES_REQUIRED, rd.FIX_RANGE: {rd.START_COMMIT: "h0", rd.LAST_COMMIT: "c1"}}
+    saved: list[str] = []
+    run = SimpleNamespace(
+        cfg=SimpleNamespace(state_dir=tmp_path, isolated=isolated, handed=()),
+        ref=ref,
+        data={"rounds": [record]},
+        journal=None,
+        warnings=[],
+        save=lambda: saved.append(record["verdict"]),
+    )
+    drive_resume.ingest_pending(run, worktree.SyncResult("h0", "h0", 0, (), "h0"))
+    assert record == {"round": 1, "head": "h0", "verdict": fin.ERROR}
+    assert saved == [fin.ERROR] and len(run.warnings) == 1
+    assert store.pending_fix_result(tmp_path, ref) is None and len(list(tmp_path.glob("*-mismatch-round1.json"))) == 1
 
 
 def test_an_interrupted_test_fix_is_taken_into_the_test_fixes(tmp_path: Path, monkeypatch) -> None:
@@ -579,11 +624,9 @@ def test_the_confirmed_url_is_used_for_the_push_and_the_replay(
     sh(cwd, "config", "push.followTags", "true")
     _advance(repos, "theirs.txt", "別のバージョン")
     sh(cwd, "remote", "set-url", "origin", str(tmp_path / "elsewhere"))
-    probes: list[str] = []
 
     def reported(self: git.Git, remote: str, ref: str) -> git.Completed:
         """実機の git のバージョンによらず、`--porcelain` の有無を再現する。"""
-        probes.append(ref)
         if not porcelain:
             return git.Completed(git_remote.USAGE_ERROR, "", "error: unknown option `porcelain'")
         return self.fetch(remote, ref)._replace(stdout=f"* {'0' * 40} {_origin(repos)} FETCH_HEAD\n")
@@ -598,6 +641,16 @@ def test_the_confirmed_url_is_used_for_the_push_and_the_replay(
     reread = [c for c in calls if c[0] == "rev-parse" and push.FETCHED_REF in c[-1]]
     assert len(reread) == (0 if porcelain else 1)
     assert all("--recurse-submodules=no" in c for c in calls if c[0] == "push")
-    # 無いと分かったオプションは、取り直しのたびに確かめ直さない
-    assert push._fetch_from(own, str(repos.origin), BRANCH) == _origin(repos)
-    assert len(probes) == (2 if porcelain else 1)
+
+
+def test_a_missing_option_is_probed_once() -> None:
+    """`fetch --porcelain` が無いと分かれば、同じ `Git` では確かめ直さない。"""
+    probes: list[str] = []
+
+    def unknown(remote: str, ref: str) -> git.Completed:
+        probes.append(ref)
+        return git.Completed(git_remote.USAGE_ERROR, "", "error: unknown option `porcelain'")
+
+    g = SimpleNamespace(lacks=set(), fetch_reported=unknown)
+    assert [git_remote.fetch_porcelain(g, "origin", "refs/heads/x") for _ in range(2)] == [None, None]
+    assert probes == ["refs/heads/x"]

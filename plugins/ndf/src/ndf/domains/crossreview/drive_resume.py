@@ -6,13 +6,15 @@ from typing import Any
 
 from ndf.core.converge import worktree
 from ndf.domains.crossreview import fixer, fixgate_decide, store
+from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import rounds_decide as rd
 from ndf.domains.crossreview.settings import DriveStopped
 
 
 def ingest_pending(run: Any, synced: worktree.SyncResult) -> None:
     """前の起動が残した修正の結果ファイルを、修正の記録の無い最後のラウンドへマージする（#2770）。専用の作業場所では、範囲を
-    保存した後に止まったテストの修正の結果もマージする（#4912）。"""
+    保存した後に止まったテストの修正の結果もマージする（#4912）。書きかけで読めない結果は、修正担当の直後の読み込み（`fixer.run_fixer`）と同じく
+    退避し、ラウンドを errored にして、修正担当をもう一度起動できるようにする。"""
     rounds = store.list_of(run.data, store.ROUNDS)
     last = store.last_round(run.data)
     pending = store.pending_fix_result(run.cfg.state_dir, run.ref)
@@ -29,6 +31,13 @@ def ingest_pending(run: Any, synced: worktree.SyncResult) -> None:
                 last["fix"] = fixer.take_fix(run, pending, len(rounds))
         except store.FixResultMismatch as exc:
             raise DriveStopped("invalid", f"前の起動が残した修正の結果を読み込めない: {exc}") from exc
+        except store.StateBroken as exc:
+            last.pop(rd.FIX_RANGE, None)
+            last["verdict"] = fin.ERROR
+            run.warnings.append(f"前の起動が残した round {len(rounds)} の修正の結果を読み込めないので、退避して続ける: {exc}")
+            run.save()
+            fixer.consume(pending, len(rounds), "mismatch-round")
+            return
         if not run.cfg.isolated:
             fixer.check_advanced(run, last)
         run.save()

@@ -372,11 +372,19 @@ def reopen_lost(run: FixRun, synced: worktree.SyncResult, fix: Any) -> None:
     """専用の作業場所で載せ直さなかった、送っていない修正の「直した」を未解決へ戻す（修正は PR に無い。#4912）。"""
     if not run.cfg.isolated or not isinstance(fix, dict) or "pushed" in fix or fix.get(rd.ADVANCED) is False:
         return
-    commit = fix.get("commit")
+    commit = fix.get(rd.LAST_COMMIT) or fix.get("commit")  # 報告は過去の SHA のことがあるので、記録した範囲の最後を先に見る
     if isinstance(commit, str) and commit and run.g.commit_named(commit) and run.g.is_ancestor(commit, synced.remote):
         return  # 送った後、記録する前に止まった
     fix[rd.ADVANCED] = False
     run.journal.reopen(store.list_of(fix, "fixed"))
+
+
+def _set_range(fix: dict[str, Any], start: str, last: str) -> None:
+    """修正の記録の範囲を `start..last` にする。載せ直して範囲が変わったときは、載せ直す前に照らした報告のコミットも
+    `last` にする（次の起動が、変わる前の SHA を範囲の外と読まない）。"""
+    if fix.get(rd.LAST_COMMIT) != last and fix.get("commit"):
+        fix["commit"] = last
+    fix[rd.START_COMMIT], fix[rd.LAST_COMMIT] = start, last
 
 
 def send_fix(
@@ -391,7 +399,7 @@ def send_fix(
     commit = fix.get("commit") if check_commit and isinstance(fix.get("commit"), str) else None
     if run.cfg.isolated and (fix.get(rd.START_COMMIT), fix.get(rd.LAST_COMMIT)) != (reviewed_head, head):
         # 載せ直した修正は、送る前に止まっても次の起動が同じ範囲を読めるように、載せ直した後の範囲を先に残す
-        fix[rd.START_COMMIT], fix[rd.LAST_COMMIT] = reviewed_head, head
+        _set_range(fix, reviewed_head, head)
         run.save()
     to, refused = run.destination() if run.cfg.isolated else (None, "")
     if refused:
@@ -417,7 +425,7 @@ def send_fix(
         fix[rd.WITHHELD] = sent.reason
     elif sent.head is not None:
         # 載せ直した後に送れなければ、載せ直した方
-        fix[rd.START_COMMIT], fix[rd.LAST_COMMIT] = sent.origin_head if sent.rebased else reviewed_head, sent.head
+        _set_range(fix, str(sent.origin_head) if sent.rebased else reviewed_head, sent.head)
     label = "範囲の外のコミット" if sent.reason == push.OUTSIDE_BOUNDARY else "衝突"
     tail = f"（{label}: {', '.join(sent.conflicts)}）" if sent.conflicts else ""
     run.note(round_no, "push", f"送れない（{sent.reason}）", f"round {round_no} の修正を送れなかった: {sent.reason}{tail}")

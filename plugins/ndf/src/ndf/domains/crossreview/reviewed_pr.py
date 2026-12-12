@@ -181,23 +181,46 @@ def _recorded_range(record: Mapping[str, Any]) -> Optional[push.FixedRange]:
     return push.FixedRange(base, sha)
 
 
-def unsent_fix(cfg: RunConfig) -> Optional[push.FixedRange]:
-    """前の起動が送っていない、載せ直して送ってよい修正の範囲（無ければ None）。NDF が修正担当の起動の前後に読んで状態ファイルへ
-    記録した範囲だけを返し、結果ファイルの報告からは決めない（報告されたコミットまでの間に、修正担当以外のコミットが無いと
+def _unsent_report(cfg: RunConfig) -> Optional[tuple[push.FixedRange, Any]]:
+    """前の起動が送っていない修正の範囲と、修正担当が報告したコミット（無ければ None）。範囲は、NDF が修正担当の起動の前後に読んで状態ファイルへ
+    記録したものだけを返し、結果ファイルの報告からは決めない（報告されたコミットまでの間に、修正担当以外のコミットが無いと
     確かめられない）。
 
-    修正担当が終わってから結果を読み込む前に止まっていれば、ラウンドの記録の範囲（`rd.FIX_RANGE`。結果ファイルが残っている
-    ときだけ）を返す。範囲の外のコミットが混ざって送るのをやめた修正（`rd.WITHHELD`）は、載せ直すと次の範囲に入るので
+    修正担当が終わってから結果を読み込む前に止まっていれば、ラウンドの記録の範囲（`rd.FIX_RANGE`。結果ファイルを
+    読めるときだけ）を返す。範囲の外のコミットが混ざって送るのをやめた修正（`rd.WITHHELD`）は、載せ直すと次の範囲に入るので
     返さない。"""
     ref = store.state_pr(cfg.state_dir, cfg.pr)
     last = store.last_round(store.read_state(ref))
-    ran = last.get(rd.FIX_RANGE)
-    if isinstance(ran, dict) and store.pending_fix_result(cfg.state_dir, ref) is not None:
-        return _recorded_range(ran)
-    fix = rd.latest_fix(last)
+    fix, pending = rd.latest_fix(last), store.pending_fix_result(cfg.state_dir, ref)
+    if isinstance(last.get(rd.FIX_RANGE), dict) and pending is not None:
+        try:
+            fix = {**last[rd.FIX_RANGE], "commit": store.read_fix_result(pending, ref).get("commit")}
+        except (store.StateBroken, store.FixResultMismatch):  # noqa: NDF401 ファイル: 読めない結果の修正は送らず、`ingest_pending` が扱う
+            return None
     if not isinstance(fix, dict) or "pushed" in fix or rd.WITHHELD in fix or fix.get(rd.ADVANCED) is False:
         return None
-    return _recorded_range(fix)
+    fixed = _recorded_range(fix)
+    return None if fixed is None else (fixed, fix.get("commit"))
+
+
+def unsent_fix(cfg: RunConfig) -> Optional[push.FixedRange]:
+    """前の起動が送っていない修正の範囲（無ければ None）。"""
+    found = _unsent_report(cfg)
+    return found[0] if found is not None else None
+
+
+def _resendable(cfg: RunConfig, g: git.Git) -> Optional[push.FixedRange]:
+    """載せ直して送ってよい修正の範囲。報告されたコミットが範囲の最後の祖先でなければ、初めの送信（`push.push_fix`）と同じく
+    送らない。載せ直すと SHA が変わって照らせないので、載せ直す前に確かめる。"""
+    found = _unsent_report(cfg)
+    if found is None:
+        return None
+    fixed, commit = found
+    try:
+        known = not (isinstance(commit, str) and commit) or g.is_ancestor(commit, fixed.sha)
+    except git.GitError:  # 報告されたコミットが手元に無ければ、確かめられないので送らない
+        known = False
+    return fixed if known else None
 
 
 def synced_base(cfg: RunConfig, g: git.Git, reader_for: Optional[Callable[[int], threads.Reader]]) -> Based:
@@ -209,7 +232,7 @@ def synced_base(cfg: RunConfig, g: git.Git, reader_for: Optional[Callable[[int],
     専用の作業場所（`cfg.isolated`）は `workspace.sync_clean` で同期し、送れなかった修正の記録があるときだけ前の修正を載せ直す。
     """
     remote = g.remote()
-    fixed = unsent_fix(cfg) if cfg.isolated else None
+    fixed = _resendable(cfg, g) if cfg.isolated else None
 
     def sync(branch: str) -> worktree.SyncResult:
         if cfg.isolated:
