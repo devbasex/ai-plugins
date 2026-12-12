@@ -1325,27 +1325,6 @@
       "source": "plugins/ndf/contracts/workflow/sprint-plan.schema.json"
     },
     {
-      "term": "見守りプロセス",
-      "context": "ndf-parallel",
-      "meaning": "計画ごとに 1 本動き、耐久ワークフローを子として起動して、落ちたら起動し直し、プラグインの新しいバージョンが入ったら新しいバージョンで起動し直すプロセス（ndf lanes keep）",
-      "code": "keep",
-      "source": "docs/specifications/ndf-parallel-unattended-progress.md"
-    },
-    {
-      "term": "回答の返送",
-      "context": "ndf-parallel",
-      "meaning": "オーガナイザーが記録した回答を、耐久ワークフローがレーンへ渡し、レーンが受け取った記録を見てリクエストを閉じること",
-      "code": "deliver",
-      "source": "docs/specifications/ndf-parallel-unattended-progress.md"
-    },
-    {
-      "term": "リリースの提示のリクエスト",
-      "context": "ndf-parallel",
-      "meaning": "耐久ワークフローがまとめたリリースを承認の質問の用意まで組み立てた後に開く、オーガナイザーへ承認の質問を求めるリクエスト（release_ready）",
-      "code": "release_ready",
-      "source": "docs/specifications/ndf-parallel-unattended-progress.md"
-    },
-    {
       "term": "バンドル",
       "context": "ndf-parallel",
       "meaning": "1 本の設計 Pull Request で決める課題の集合",
@@ -8836,6 +8815,7 @@
       "term": "回答の返送",
       "context": "ndf-parallel",
       "meaning": "オーガナイザーが記録した回答を、計画を進める耐久ワークフローがレーンへ渡し、レーンが受け取った記録を見てリクエストを閉じること",
+      "code": "deliver",
       "source": "docs/specifications/ndf-parallel-unattended-progress.md"
     },
     {
