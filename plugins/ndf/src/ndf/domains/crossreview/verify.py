@@ -32,7 +32,7 @@ from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf.adapters import agents, run_log
 from ndf.core.converge import participants
-from ndf.domains.crossreview import criteria_decide, verify_decide
+from ndf.domains.crossreview import criteria_decide, severity_decide, verify_decide
 from ndf.domains.crossreview.fixer import Launcher
 from ndf.domains.crossreview.settings import RunConfig
 from ndf.domains.records import mvv
@@ -243,8 +243,10 @@ def _answers(
         _detail(run, round_no, spec, f"permission_denials: {' / '.join(map(str, denied))}")
         return _unanswered(run, round_no, count, f"permission_denials: {'・'.join(p.name for p in denied)}", warning)
     ids = [str(row["id"]) for row in rows]
-    answers = verify_decide.read(participants.listed_of(answer.text, "verdicts"), ids)
+    procedure = {str(row["id"]) for row in rows if row.get("rule") == severity_decide.PROCEDURE_RULE}
+    protect = {str(row["id"]) for row in rows if row.get(criteria_decide.PROTECT)}
+    answers = verify_decide.read(participants.listed_of(answer.text, "verdicts"), ids, procedure, protect)
     answers = _vet_negative_answers(run, round_no, spec, materials, answer, answers)
-    valid = sum(1 for verdict in answers.verdicts.values() if verdict.holds is not None)
+    valid = sum(1 for verdict in answers.verdicts.values() if verify_decide.confirms(verdict))
     run.note(round_no, "verify", f"判定役へ {count} 件、有効な回答 {valid} 件")
     return answers

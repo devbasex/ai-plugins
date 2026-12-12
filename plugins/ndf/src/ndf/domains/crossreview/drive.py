@@ -16,8 +16,8 @@
    ラウンドを収束に数えず `incomplete_reviewers` で終える（#3941）。起動し直しても結果の無い席が claude 以外だけなら、その席を
    claude の読むだけの起動で埋め、2 者の指摘で判定する。埋めた席は以後のラウンドも座り続ける（`participants.fill_targets`。#3955）
 3. 指摘をキー（`oscillation.finding_key`）で重ねずジャーナルへ入れる。見送り済みの指摘は出し直されても扱わない。このラウンドで
-   新しく出たか戻った critical・major があれば、読むだけの claude（判定役。`verify`）を 1 回起動して起きるかを確かめ、
-   成り立たないと分かった指摘を minor へ下げる（下げない指摘は `verify_decide`。#4363）。実装の PR の 2 ラウンド目以降は、
+   新しく出たか戻った critical・major があれば、読むだけの claude（判定役。`verify`）を 1 回起動して事実を確かめ、
+   確かめた事実を 3 つの軸の値へ当て直して重さの表を引き直す（`journal.apply_checks`。#4363・#5271）。実装の PR の 2 ラウンド目以降は、
    前のラウンドから変えていない行の major などを直さずに残す（線引き。`leftover_decide.proceeds`。比較先の変化で PR の変更に
    ファイルが足されたラウンドと、変えた行を読めないラウンドはしない。#3780）。未解決の指摘は相手役に確かめ直させ、全席の回答で閉じる（#4850）。
    前の head からの差分を読んだラウンドは、新しい指摘の出所を記録する（`drive_origins`）
@@ -96,7 +96,6 @@ from ndf.domains.crossreview.journal import Checked, FindingJournal
 from ndf.domains.crossreview.scope_decide import Filled
 from ndf.domains.crossreview.settings import DriveStopped, RunConfig
 from ndf.domains.records import mvv
-from ndf.domains.records import mvv_decide as md
 
 # 終わったときの要約（`finish_decide` が読む）
 SUMMARY_NAME = "summary.json"
@@ -511,19 +510,6 @@ def _touched(run: _Run, round_no: int, prep: reviewing.Prepared, got: reviewing.
         return None
 
 
-def _wants_tracks(run: _Run, touched: Optional[leftover_decide.Touched]) -> bool:
-    """判定役の回答の指摘の種類で、残すか進むかが変わる指摘があるか。新しい重い指摘のうち、MVV の項目を持ち（下げないので、
-    ほかに渡す指摘が無ければ判定役を起動しない）、今のままでは直さずに残すものである。残すかは `journal.sort` と同じく、
-    出し直しのすべての位置で決める（#3780）。"""
-    if touched is None:
-        return False
-    rows = run.journal.rows
-    return any(
-        rows[fid].get(md.REVIEW_ITEM) and drive_heavy.heavy_severity(rows[fid].get("severity")) and not run.journal.passed(fid, touched)
-        for fid in run.journal.fresh
-    )
-
-
 def _commentable(run: _Run, prep: reviewing.Prepared, got: reviewing.Reviewed) -> leftover_decide.Touched:
     """線引きをしないラウンドで投稿の位置を確かめる行。取得済みの全差分から読み、git は起動しない。全差分が無いか読めなければ
     空（行を確かめられない指摘は、ファイルに付けるコメントになる）。"""
@@ -648,10 +634,11 @@ def _enter_raised(run: _Run, slot: rd.Slot, prep: reviewing.Prepared, got: revie
     carry.detach_revived(run)
     touched = _touched(run, slot.round, prep, got)
     keeping = _keeping(run, slot, prep, got, launch)
-    checked = drive_heavy.confirm_heavy(run, slot.round, prep.diff, keeping, _wants_tracks(run, touched), got.filled)
+    checked = drive_heavy.confirm_heavy(run, slot.round, prep.diff, keeping, run.cfg.severity, got.filled)
+    carry.detach_revived(run)  # 判定役が見つけた指摘で、直した指摘が戻ることがある
     parked = _sort_leftovers(run, touched, checked, prep, got) | _park_merged(run, slot.round, prep.merged)
     # 確認で下げた指摘と直さずに残した指摘は、修正担当へ渡らないので振動の判定のキーに数えない
-    run.history.append(keys - checked.lowered - parked)
+    run.history.append((keys | run.journal.heavy_keys()) - checked.lowered - parked)
     return checked
 
 

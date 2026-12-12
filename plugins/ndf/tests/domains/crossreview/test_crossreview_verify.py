@@ -17,7 +17,7 @@ import pytest
 from ndf.adapters import agents
 from ndf.contracts import writing
 from ndf.core.converge import participants
-from ndf.domains.crossreview import criteria_decide, report_decide, reviewing, scope_decide, store, verify, verify_decide
+from ndf.domains.crossreview import criteria_decide, report_decide, reviewing, scope_decide, severity_decide, store, verify, verify_decide
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.records import mvv
 from ndf.domains.records import mvv_decide as md
@@ -32,62 +32,83 @@ def _row(fid: str = "r1-1", **other) -> dict:
     return {"id": fid, "severity": "major", "text": "保存が止まる", "by": "codex", **other}
 
 
-def _answer(fid: str = "r1-1", holds: object = False, **other) -> dict:
-    base = {"id": fid, "holds": holds, "condition": "", "path": "", "result": "", "reason": "呼ぶ経路が無い", "tracks": []}
-    return {**base, **other}
+def _answer(fid: str = "r1-1", main_flow: object = False, **other) -> dict:
+    return {"id": fid, "main_flow": main_flow, "reason": "呼ぶ経路が無い", "tracks": [], **other}
 
 
-def _verdict(holds=False, tracks=(), unknown=False) -> verify_decide.Verdict:
-    return verify_decide.Verdict("r1-1", holds, reason="呼ぶ経路が無い", tracks=tuple(tracks), unknown=unknown)
-
-
-@pytest.mark.parametrize("use_tracks", [False, True])
-def test_issue_4363_select_passes_ordinary_findings_and_never_ndf(use_tracks: bool) -> None:
-    rows = [_row("a"), _row("c", by=NDF_BY), _row("d", mvv="Value 5"), _row("e", protect=["secret"])]
-    assert [r["id"] for r in verify_decide.select(rows, use_tracks)] == ["a", "d", "e"]
-    assert verify_decide.select(rows[1:2], use_tracks) == []
-
-
-@pytest.mark.parametrize("marks", [{"mvv": "Value 5"}, {"protect": ["secret"]}])
-def test_issue_4363_select_passes_registered_findings_alone_only_for_their_tracks(marks: dict) -> None:
-    """下がらない指摘だけのラウンドは、回答の種類を使う処理があるときだけ判定役へ渡す。"""
-    rows = [_row(**marks)]
-    assert verify_decide.select(rows) == []
-    assert verify_decide.select(rows, use_tracks=True) == rows
+def test_issue_5271_select_passes_every_stopping_finding_but_ndf() -> None:
+    """MVV の項目・保護の種類・手順書の指摘も渡し、ほかに渡す指摘が無くても渡す（#5271 の決定 5）。"""
+    rows = [_row("a"), _row("c", by=NDF_BY), _row("d", mvv="Value 5"), _row("e", protect=["secret"]), _row("f", rule="procedure")]
+    assert [r["id"] for r in verify_decide.select(rows)] == ["a", "d", "e", "f"]
+    assert [verify_decide.select([r]) for r in rows[1:4]] == [[], [rows[2]], [rows[3]]]
 
 
 def test_issue_4363_instruction_lists_the_findings_without_their_author() -> None:
     rows = [
         _row("r2-1", by="kiro-unique", impact="入力が消える", path="src/a.py", line=10),
-        _row("r2-2", severity="critical", text="二つ目", section="a.md#見出し"),
+        _row(
+            "r2-2", severity="critical", text="二つ目", section="a.md#見出し", rule="protect_open", attacker="攻撃者の値", route="道筋の値"
+        ),
         _row("r2-3", text="三つ目"),
     ]
     criteria = ["1. 基準の行"]
     listed = verify_decide.listing(rows)
-    for part in ("r2-1", "r2-2", "r2-3", "保存が止まる", "critical", "入力が消える", "src/a.py", "10", "a.md#見出し"):
+    for part in (
+        "r2-1",
+        "r2-2",
+        "r2-3",
+        "保存が止まる",
+        "protect_open",
+        "攻撃者の値",
+        "道筋の値",
+        "入力が消える",
+        "src/a.py",
+        "10",
+        "a.md#見出し",
+    ):
         assert part in listed
     text = verify_decide.instruction(Path("/in/findings.jsonl"), [Path("/in/round2.diff")], Path("/work/tree"), criteria)
     for part in ("/in/findings.jsonl", "/in/round2.diff", "/work/tree", "1. 基準の行", "verdicts"):
         assert part in text
     assert all(kind in text for kind in criteria_decide.track_kinds())
-    assert "kiro-unique" not in listed + text
+    assert "kiro-unique" not in listed + text and "severity" not in listed
     # 指示はプロセスの引数に載るので、指摘の文を書かない
     assert "保存が止まる" not in text and "入力が消える" not in text
 
 
-def test_issue_4363_read_takes_the_valid_answers() -> None:
-    shown = _answer("a", True, condition="保存", path="a.py:1", result="消える", reason="", tracks=["delivered", "authz"])
+def test_issue_5271_read_takes_the_valid_answers() -> None:
+    shown = _answer("a", True, no_defense=False, defense_at=["a.py:1"], tracks=["delivered", "authz"], attacker=" 故障 ", route=3)
     answers = verify_decide.read([shown, _answer("b")], ["a", "b"])
     assert answers.warnings == ()
     a, b = answers.verdicts["a"], answers.verdicts["b"]
-    assert (a.holds, a.condition, a.path, a.result, a.unknown) == (True, "保存", "a.py:1", "消える", False)
-    assert set(a.tracks) == {"authz", "delivered"}
-    assert (b.holds, b.reason, b.tracks) == (False, "呼ぶ経路が無い", ())
+    assert (a.main_flow, a.no_defense, a.defense_at, a.unknown) == (True, False, ("a.py:1",), False)
+    assert (set(a.tracks), a.attacker, a.route) == ({"authz", "delivered"}, "故障", "")
+    assert (b.main_flow, b.no_defense, b.reason, b.tracks) == (False, None, "呼ぶ経路が無い", ())
+
+
+@pytest.mark.parametrize("unasked", [{"route_holds": False}, {"causes": False}, {"causes": "いいえ"}, {"found": {"text": "別の経路"}}])
+def test_issue_5271_read_drops_the_fields_not_asked_of_the_finding(unasked: dict) -> None:
+    """問わない欄は検証の前に捨て、理由が無くても形が違っても、同じ回答のほかの欄を採る。"""
+    verdict = verify_decide.read([{"id": "a", "main_flow": True, **unasked}], ["a"]).verdicts["a"]
+    assert (verdict.main_flow, verdict.route_holds, verdict.causes, verdict.found) == (True, None, None, None)
+
+
+def test_issue_5271_read_takes_the_fields_asked_of_the_finding() -> None:
+    found = {"text": "別の経路", "effect": "loss"}
+    given = [_answer("a", None, causes=False, found=found), _answer("b", None, route_holds=False)]
+    verdicts = verify_decide.read(given, ["a", "b"], {"a"}, {"b"}).verdicts
+    assert (verdicts["a"].causes, verdicts["a"].found, verdicts["b"].route_holds) == (False, found, False)
+
+
+@pytest.mark.parametrize("found", [{"text": " "}, {"impact": "消える"}, "別の経路", ["別の経路"]])
+def test_issue_5271_read_drops_only_a_broken_found(found: object) -> None:
+    verdict = verify_decide.read([_answer("a", None, causes=False, found=found)], ["a"], {"a"}).verdicts["a"]
+    assert (verdict.causes, verdict.found) == (False, None)
 
 
 def test_issue_4363_read_keeps_the_tracks_of_an_undecided_answer_and_warns() -> None:
     answers = verify_decide.read([_answer("a", None, reason="資料が無い", tracks=["secret"])], ["a"])
-    assert (answers.verdicts["a"].holds, answers.verdicts["a"].tracks) == (None, ("secret",))
+    assert (answers.verdicts["a"].main_flow, answers.verdicts["a"].tracks) == (None, ("secret",))
     assert len(answers.warnings) == 1 and "a" in answers.warnings[0]
 
 
@@ -103,16 +124,18 @@ def test_issue_4363_read_keeps_the_judges_free_text_out_of_the_public_comment() 
 @pytest.mark.parametrize(
     "item",
     [
-        _answer("a", True, condition="c", path="p", result=""),
-        _answer("a", True, condition="c", path=" ", result="r"),
-        _answer("a", True, path="p", result="r"),
+        _answer("a", None, no_defense=False),
+        *[
+            _answer("a", None, no_defense=False, defense_at=at)
+            for at in ([], "a.py:1", [""], ["a.py"], ["a.py:0"], [":3"], ["a.py:x"], ["a.py:1", 2])
+        ],
+        _answer("a", True, no_defense="false"),
         _answer("a", False, reason=" "),
         _answer("a", False, tracks=None),
         _answer("a", False, tracks="delivered"),
-        {"id": "a", "holds": False, "reason": "tracks が無い"},
+        {"id": "a", "main_flow": False, "reason": "tracks が無い"},
         _answer("a", "false"),
         _answer("a", 0),
-        {"id": "a", "reason": "holds が無い"},
         _answer("z"),
     ],
 )
@@ -131,7 +154,7 @@ def test_issue_4363_read_without_an_answer_warns_for_every_finding() -> None:
 @pytest.mark.parametrize("first", [_answer("a"), _answer("a", tracks=None)])
 def test_issue_4363_read_does_not_decide_a_repeated_id_and_keeps_every_track(first: dict) -> None:
     answers = verify_decide.read([first, _answer("a", tracks=["user_data"]), _answer("a", True, tracks=["secret"])], ["a"])
-    assert (answers.verdicts["a"].holds, answers.verdicts["a"].tracks) == (None, ("secret", "user_data"))
+    assert (answers.verdicts["a"].main_flow, answers.verdicts["a"].tracks) == (None, ("secret", "user_data"))
     assert len(answers.warnings) == 1 and "a" in answers.warnings[0]
 
 
@@ -140,32 +163,57 @@ def test_issue_4363_read_marks_tracks_outside_the_table(tracks: object, unknown:
     assert verify_decide.read([_answer("a", tracks=tracks)], ["a"]).verdicts["a"].unknown is unknown
 
 
-@pytest.mark.parametrize("holds", [False, None])
-def test_issue_4363_read_keeps_a_protect_kind_written_as_one_string(holds: object) -> None:
+@pytest.mark.parametrize("main_flow", [False, None])
+def test_issue_4363_read_keeps_a_protect_kind_written_as_one_string(main_flow: object) -> None:
     """#4363: `tracks` が配列でない回答は下げる根拠にせず、書かれた保護の種類は残す。"""
-    verdict = verify_decide.read([_answer("a", holds, tracks="secret")], ["a"]).verdicts["a"]
-    assert (verdict.holds, verdict.tracks) == (None, ("secret",))
+    verdict = verify_decide.read([_answer("a", main_flow, tracks="secret")], ["a"]).verdicts["a"]
+    assert (verdict.main_flow, verdict.tracks) == (None, ("secret",))
 
 
-@pytest.mark.parametrize("tracks", [(), ("delivered",), ("delivered", "approval")])
-def test_issue_4363_lowers_an_ordinary_finding_that_does_not_hold(tracks: tuple) -> None:
-    assert verify_decide.lowers(_row(), _verdict(tracks=tracks)) is True
+def _reaxed(row: dict, **answer) -> severity_decide.Axes:
+    return verify_decide.reaxed(row, verify_decide.Verdict("r1-1", **answer), criteria_decide.protect_kinds())
 
 
 @pytest.mark.parametrize(
-    "row, verdict",
+    "places, count",
+    [(("a.py:10",), 1), (("a.py:10", "b.py:3"), 2), (("a.py:10", "./a.py:10", " a.py:010"), 1), (("a.py:10", "a.py:11"), 2)],
+)
+def test_issue_5271_reaxed_counts_the_distinct_positions_of_the_defenses(places: tuple, count: int) -> None:
+    got = _reaxed(_row(target="code", **axes("major")), no_defense=False, defense_at=places)
+    assert (got.defenses, got.where, got.effect, got.target) == (count, "main", "wrong", "code")
+
+
+@pytest.mark.parametrize(
+    "answer, where",
     [
-        (_row(), _verdict(holds=True)),
-        (_row(), _verdict(holds=None)),
-        (_row(mvv="Value 5"), _verdict()),
-        (_row(protect=["safety"]), _verdict()),
-        (_row(by=NDF_BY), _verdict()),
-        *[(_row(), _verdict(tracks=(kind,))) for kind in ("secret", "authz", "user_data", "irreversible", "safety")],
-        (_row(), _verdict(unknown=True)),
+        ({"main_flow": False}, "rare"),
+        ({"route_holds": False}, "never"),
+        ({"main_flow": False, "route_holds": False}, "never"),
+        ({}, "main"),
     ],
 )
-def test_issue_4363_lowers_nothing_else(row: dict, verdict: verify_decide.Verdict) -> None:
-    assert verify_decide.lowers(row, verdict) is False
+def test_issue_5271_reaxed_moves_where_by_the_denied_fact(answer: dict, where: str) -> None:
+    got = _reaxed(_row(protect=["secret"], **axes("critical")), **answer)
+    assert (got.where, got.defenses, got.protect) == (where, 0, ("secret",))
+
+
+@pytest.mark.parametrize("attacker, route, added", [("故障", "保存", True), ("", "保存", False), ("故障", "", False)])
+def test_issue_5271_reaxed_adds_the_judges_kinds_only_with_their_grounds(attacker: str, route: str, added: bool) -> None:
+    given = {"tracks": ("user_data", "delivered"), "attacker": attacker, "route": route}
+    got = _reaxed(_row(**axes("critical")), **given)
+    assert (got.protect, got.attacker, got.route) == ((("user_data",), "故障", "保存") if added else ((), "", ""))
+    kept = _reaxed(_row(protect=["secret"], attacker="利用者", route="入力", **axes("critical")), **given)
+    assert (kept.protect, kept.attacker, kept.route) == (("secret",), "利用者", "入力")
+
+
+def test_issue_5271_unlowering_drops_every_denied_fact_and_keeps_the_rest() -> None:
+    found = {"text": "別の経路"}
+    denied = verify_decide.Verdict("a", False, False, ("a.py:1",), False, False, "理由", ("secret",), found=found)
+    held = verify_decide.Verdict("b", True, None)
+    answers = verify_decide.unlowering(verify_decide.Answers({"a": denied, "b": held}))
+    got = answers.verdicts["a"]
+    assert set(verify_decide.facts_of(got).values()) == {None} and (got.tracks, got.found) == (("secret",), found)
+    assert answers.verdicts["b"] == held and len(answers.warnings) == 1
 
 
 @pytest.mark.parametrize(
@@ -269,7 +317,7 @@ def test_issue_4363_ask_launches_a_read_only_claude_once_and_returns_the_answers
         return answered(spec)
 
     answers = verify.ask(run, 1, [_row()], {"r1-1": [diff]}, launch)
-    assert answers.verdicts["r1-1"].holds is True and answers.warnings == ()
+    assert answers.verdicts["r1-1"].main_flow is True and answers.warnings == ()
     [spec] = seen
     argv = list(spec.argv)
     assert spec.agent == participants.FIXER and spec.cwd == run.cfg.worktree
@@ -300,7 +348,7 @@ def test_issue_4363_ask_keeps_the_records_of_every_launch_and_replaces_nothing(t
     taken = tmp_path / "round1-verify-taken000.out"
     taken.write_text("前の記録", encoding="utf-8")
     answers = verify.ask(run, 1, [_row()], {"r1-1": [diff]}, answered)
-    assert answers.verdicts["r1-1"].holds is True and answers.record == ""
+    assert answers.verdicts["r1-1"].main_flow is True and answers.record == ""
     assert taken.read_text(encoding="utf-8") == "前の記録"
     assert [note for note in run.notes if "書けない" in note[2]] and str(tmp_path) not in str(run.notes)
 
@@ -332,7 +380,7 @@ def test_issue_4363_ask_does_not_take_a_negative_answer_from_an_unverified_outpu
 
     answers = verify.ask(_AskRun(tmp_path), 1, [_row()], {"r1-1": [_diff(tmp_path)]}, launch)
     verdict = answers.verdicts["r1-1"]
-    assert (verdict.holds, verdict.tracks) == (None, ("secret",))
+    assert (verdict.main_flow, verdict.tracks) == (None, ("secret",))
     assert any("確かめられない" in warning for warning in answers.warnings)
 
 
@@ -347,7 +395,7 @@ def test_issue_4363_ask_does_not_take_a_negative_answer_without_reading_the_mate
         return agents.AgentStatus(spec.agent, agents.AgentState.DONE, 0, "", ())
 
     answers = verify.ask(_AskRun(tmp_path), 1, [_row()], {"r1-1": [_diff(tmp_path)]}, launch)
-    assert answers.verdicts["r1-1"].holds is None
+    assert answers.verdicts["r1-1"].main_flow is None
     assert any(skipped in warning for warning in answers.warnings)
     saved = (tmp_path / f"{answers.record}.out").read_text(encoding="utf-8")
     assert "tool_use" in saved and "読んだ中身" not in saved
@@ -371,7 +419,7 @@ def test_issue_4363_ask_takes_a_negative_answer_only_after_every_line_was_read(t
         return agents.AgentStatus(spec.agent, agents.AgentState.DONE, 0, "", ())
 
     answers = verify.ask(_AskRun(tmp_path), 1, [_row()], {"r1-1": [_diff(tmp_path)]}, launch)
-    assert answers.verdicts["r1-1"].holds is (False if taken else None)
+    assert answers.verdicts["r1-1"].main_flow is (False if taken else None)
 
 
 def test_issue_4363_recordable_output_keeps_only_the_result_and_the_tool_calls() -> None:
@@ -399,7 +447,7 @@ def test_issue_4363_ask_does_not_take_a_negative_answer_when_reading_the_impleme
     rows = [_row("r1-1"), _row("r1-2")]
     answers = verify.ask(run, 1, rows, {"r1-1": [diff], "r1-2": [diff]}, launch)
     first, second = answers.verdicts["r1-1"], answers.verdicts["r1-2"]
-    assert (first.holds, first.tracks, second.holds) == (None, ("secret",), True)
+    assert (first.main_flow, first.tracks, second.main_flow) == (None, ("secret",), True)
     [warning] = answers.warnings
     assert "r1-1" in warning and "r1-2" not in warning and str(tmp_path) not in warning + str(run.notes)
     assert "settings.py" in (tmp_path / f"{answers.record}.detail.log").read_text(encoding="utf-8")
@@ -597,7 +645,7 @@ def test_issue_4363_4_run_hands_the_major_that_holds_to_the_fixer(wt: Path, tmp_
     assert (code, got["status"]) == (0, "ok")
     assert fake.calls.count("claude") == 1 and len(fake.judged) == 1
     [row] = _state(fake.state_dir)["findings"]
-    assert (row["severity"], row["outcome"], row["check"]["holds"], row["check"]["lowered"]) == ("major", fin.FIXED, True, False)
+    assert (row["severity"], row["outcome"], row["check"]["main_flow"], row["check"]["lowered"]) == ("major", fin.FIXED, True, False)
 
 
 def test_issue_4363_run_keeps_the_major_and_warns_when_the_judge_fails(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
@@ -615,19 +663,19 @@ ROUTED = {"attacker": "利用者の操作", "route": "入力から保存まで"}
 
 
 @pytest.mark.parametrize(
-    "found", [{**HEAVY, "protect": ["secret"], **ROUTED}, {**HEAVY, **axes("minor")}], ids=["protected-only", "light-only"]
+    "found, asked", [({**HEAVY, "protect": ["secret"], **ROUTED}, 1), ({**HEAVY, **axes("minor")}, 0)], ids=["protected-only", "light-only"]
 )
-def test_issue_4363_run_does_not_launch_the_judge_without_a_finding_to_ask(
-    wt: Path, tmp_path: Path, capsys, monkeypatch, found: dict
+def test_issue_5271_run_launches_the_judge_once_only_for_a_stopping_finding(
+    wt: Path, tmp_path: Path, capsys, monkeypatch, found: dict, asked: int
 ) -> None:
     fake = Fake(tmp_path / "st", {"codex": [[found], []], "kiro": [[], []]})
     written: list[dict] = []
     write = store.write_object
     monkeypatch.setattr(store, "write_object", lambda path, value: (written.append(dict(value)), write(path, value)))
     code, got = _run(capsys, monkeypatch, fake, wt)
-    assert (code, got["status"]) == (0, "ok") and fake.judged == []
+    assert (code, got["status"]) == (0, "ok") and len(fake.judged) == asked
     # 判定役を起動しないラウンドは、判定待ちのための保存をしない
-    assert not any(store.PENDING_REVIEW in value for value in written)
+    assert any(store.PENDING_REVIEW in value for value in written) is bool(asked)
 
 
 def test_issue_4363_run_gives_the_judge_the_diffs_read_by_the_seats_of_the_asked_findings(
@@ -850,3 +898,19 @@ def test_issue_4363_run_writes_the_full_diff_once_when_it_resumes_a_filled_seat(
     code, got = _run(capsys, monkeypatch, second, wt)
     assert (code, got["status"]) == (0, "ok") and second.calls == ["claude"]
     assert written.count(reviewing.FULL_DIFF_SUFFIX) == 1
+
+
+def test_issue_5271_run_hands_the_path_the_judge_found_to_the_fixer(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """手順書の指摘が成り立たず、判定役が同じ箇所に別の被害の経路を見つければ、元の指摘は下げ、新しい指摘を修正担当へ渡す。"""
+    procedure = {**HEAVY, "path": "skills/a/SKILL.md", "line": 1}
+    other = {"text": "別の手順が利用者の入力を消す", **axes("critical"), "protect": ["user_data"], **ROUTED, "impact": "入力が消える"}
+    fake = Fake(tmp_path / "st", {"codex": [[procedure], []], "kiro": [[], []]})
+    fake.verdict = lambda row: {"id": row["id"], "causes": False, "reason": "指示が無い", "tracks": [], "found": other}
+    code, got = _run(capsys, monkeypatch, fake, wt)
+    assert (code, got["status"]) == (0, "ok")
+    rows = {row["id"]: row for row in _state(fake.state_dir)["findings"]}
+    assert (rows["r1-1"]["severity"], rows["r1-1"]["check"]["rule"]) == ("minor", "procedure_unfounded")
+    assert (rows["r1-1.found"]["severity"], rows["r1-1.found"]["outcome"]) == ("critical", fin.FIXED)
+    [fixer] = [spec for spec in fake.launches if spec.agent == "claude"]
+    assert other["text"] in fixer.argv[-1] and other["impact"] in fixer.argv[-1] and procedure["text"] not in fixer.argv[-1]
+    assert len(fake.judged) == 1

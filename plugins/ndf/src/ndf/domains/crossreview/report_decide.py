@@ -13,7 +13,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf import identity
-from ndf.domains.crossreview import criteria_decide, leftover_decide, scope_decide, store
+from ndf.domains.crossreview import criteria_decide, leftover_decide, scope_decide, severity_decide, store
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import rounds_decide as rd
 from ndf.domains.records import mvv_decide
@@ -318,7 +318,7 @@ def _finding_rows(findings: Sequence[Mapping[str, Any]], repo: Optional[str] = N
         if criteria_decide.is_lowered(f):
             severity = f"{severity}（確認の前は {_cell(criteria_decide.severity_of(f.get(criteria_decide.DECIDED)))}）"
             reason = LOWERED_REASON
-        if rule := f.get("rule"):
+        if rule := severity_decide.rule_of(f):
             severity = f"{severity}（行 {_cell(rule)}）"
         rows.append(
             f"| {_cell(f.get('id'))} | {_cell(f.get('by'))} | {severity} | {_cell(_place(f))} "
