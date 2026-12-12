@@ -133,15 +133,14 @@ def test_issue_4363_lowered_finding_stays_lowered_when_raised_again() -> None:
         {"impact": "既存の設定が消える"},
         {"path": "b.py"},
         {"section": "doc.md#移行"},
-        # 道筋と再現は別の経路を示す証拠（PR 5690 の r1-2）
+        # 道筋は別の経路を示す証拠（PR 5690 の r1-2）
         {"route": "設定の読み込みから保存まで"},
-        {"repro": "別の落ちるテスト"},
     ],
 )
 def test_issue_4363_lowered_finding_raised_with_other_content_is_unlowered_and_not_asked(other: dict, order: int) -> None:
     """下げた指摘は、行の番号だけが違う同じ内容の出し直しでは下げたまま、内容の違う重い出し直しでは元の重要度へ戻し、
     本文と位置は行のまま、判定役へ渡し直さない。"""
-    # 道筋は行が持つときだけ比べるので、行にも持たせる（PR 5690 の r1-2）
+    # 道筋は行と出し直しの両方が書いたときだけ比べるので、行にも持たせる（PR 5690 の r1-2・r2-5）
     route = {"route": "入力から保存まで"}
     journal, row = _lowered(severity="critical", path="a.py", line=1, **route)
     journal.enter(2, [_told(severity="critical", path="a.py", line=9, **route)], ctx=CTX)
@@ -166,6 +165,21 @@ def test_issue_4363_finding_with_a_different_report_is_not_asked(other: dict, or
     journal.enter(1, [_told(**base), _told(**{**base, **other})][::order], ctx=CTX)
     row = journal.rows["r1-1"]
     assert (row["severity"], journal.fresh) == ("major", [])
+
+
+@pytest.mark.parametrize("order", [1, -1])
+@pytest.mark.parametrize("other", [{"route": "入力から保存まで"}, {"repro": "test_save を実行する"}])
+def test_pr_5690_a_report_that_only_adds_a_route_or_rewords_the_repro_is_asked_in_either_order(other: dict, order: int) -> None:
+    """片方の報告だけが道筋を補った同じ内容の報告と、再現の手順を言い換えただけの報告は、報告の順によらず判定役へ渡し、
+    下げた指摘を戻さない（PR 5690 の r2-4・r2-5）。"""
+    base = {"path": "a.py", "line": 1, "repro": "test_save"}
+    journal = drive.FindingJournal()
+    journal.enter(1, [_told(**base), _told(**{**base, **other})][::order], ctx=CTX)
+    assert journal.fresh == ["r1-1"]
+    journal.apply_checks(["r1-1"], _answered())
+    row = journal.rows["r1-1"]
+    journal.enter(2, [_told(**{**base, **other})], ctx=CTX)
+    assert (row["severity"], row["check"]["lowered"]) == ("minor", True)
 
 
 @pytest.mark.parametrize("before", ["major", "critical"])

@@ -95,17 +95,18 @@ def inherit_protect(row: dict[str, Any], kinds: object) -> bool:
 
 
 def other_content(row: Mapping[str, Any], item: Mapping[str, Any], ctx: severity_decide.Context, *, line: bool = False) -> bool:
-    """出し直し `item` が止める重さで、内容（本文・起きることの 1 文・パス・見出し。`line` が真なら行の番号も）か、行 `row` が持つ
-    被害に至る道筋 `route`・再現 `repro` が違うか。行の番号は修正でずれるので、下げた指摘の出し直しでは比べない。道筋と再現は別の経路を
-    示す証拠なので、前の経路への否定を別の経路の報告に残さない（PR 5690 の r1-2）。行に無かった道筋を足しただけの出し直し（保護の
-    種類と一緒に書く道筋など）は別の経路と見ない（#5271 の決定 5）。#4363"""
+    """出し直し `item` が止める重さで、内容（本文・起きることの 1 文・パス・見出し。`line` が真なら行の番号も）か、被害に至る道筋
+    `route` が行 `row` と違うか。行の番号は修正でずれるので、下げた指摘の出し直しでは比べない。道筋は別の経路を示す証拠なので、
+    前の経路への否定を別の経路の報告に残さない（PR 5690 の r1-2）。道筋は任意の欄なので、行と出し直しの両方が書いたときだけ比べる
+    （片方が補っただけでは違うとせず、報告の順で結果を変えない。保護の種類と一緒に足した道筋も同じ。#5271 の決定 5・PR 5690 の
+    r2-5）。再現の手順（`repro`）は経路でなく言い換えで変わるので比べない（PR 5690 の r2-4）。#4363"""
     new = raised_of(item, ctx)
     if not criteria_decide.blocking(new["severity"]):
         return False
     told = {**new, "text": str(item["text"]).strip(), "section": criteria_decide.nonblank_text(item.get("section"))}
     keys = ("text", "impact", "path", "section", *(("line",) if line else ()))
-    shown = [k for k in ("route", "repro") if row.get(k)]
-    return any(told.get(k) != row.get(k) for k in (*keys, *shown))
+    both = ("route",) if row.get("route") and told.get("route") else ()
+    return any(told.get(k) != row.get(k) for k in (*keys, *both))
 
 
 def askable(row: dict[str, Any], reports: Sequence[Mapping[str, Any]], back: bool, ctx: severity_decide.Context) -> bool:
