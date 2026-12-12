@@ -18,7 +18,7 @@ import re
 import shutil
 import sys
 import uuid
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
@@ -121,6 +121,15 @@ def secret_values() -> list[str]:
     return sorted({*found, *_extra_secrets}, key=len, reverse=True)
 
 
+def _occurrences(text: str, value: str) -> list[tuple[int, int]]:
+    """`value` の一致範囲をすべて返す。重なる一致も拾い（次は一致の開始の 1 字後から探す）、和は `union_spans` がまとめる。"""
+    found, at = [], text.find(value)
+    while at >= 0:
+        found.append((at, at + len(value)))
+        at = text.find(value, at + 1)
+    return found
+
+
 def _shape_span(m: re.Match[str], repl: str) -> tuple[int, int]:
     """形の一致のうち伏せる範囲（置き換えが残す前置きの群と、URL の資格情報の後ろの `@` を除く）。"""
     start = m.end(1) if m.re.groups else m.start()
@@ -151,7 +160,7 @@ def secret_spans(text: str, secrets: Optional[list[str]] = None) -> list[tuple[i
     """
     secrets = secret_values() if secrets is None else secrets
     fixed = {m.end("user") for m in FIXED_SSH_USER.finditer(text)}
-    spans = [span for value in secrets for span in secret_lines.find_all(text, value)]
+    spans = [span for value in secrets for span in _occurrences(text, value)]
     for pattern, repl in SECRET_SHAPES:
         spans += [_shape_span(m, repl) for m in pattern.finditer(text) if not (repl.endswith("@") and m.end() in fixed)]
     return union_spans(spans)
@@ -189,11 +198,18 @@ def redact(value: Any, secrets: Optional[list[str]] = None) -> Any:
     return _mask(value if isinstance(value, str) else str(value), secrets)
 
 
-def _hide_key_blocks(text: str) -> str:
-    """秘密鍵のブロックにかかる行を、行ごと伏せる。"""
+def redact_output(text: str) -> str:
+    """コマンド・出力・suite の名前の認証情報を伏せる。秘密鍵のブロックを原文で先に伏せ、全文と行ごとの伏せ字を掛ける。
+
+    トークンの形に当たらない値も、オプション（`--token 値`）・JSON のキー（`"token": "値"`）・環境変数の代入（`GH_TOKEN=値`）の
+    名前が資格情報を表せば値を伏せる（`STRUCTURED_SECRETS`）。
+
+    cross-refactoring の手元の最終ゲートと `ndf route lint` が、ログ・結果・状態のファイルへ書く前に使う。
+    """
+    lines = text.split("\n")
     out: list[str] = []
     inside = False
-    for line in text.split("\n"):
+    for line in lines:
         begin = None if inside else _KEY_BEGIN.search(line)
         if begin is not None:
             inside = not _KEY_END.search(line[begin.end() :])
@@ -205,58 +221,11 @@ def _hide_key_blocks(text: str) -> str:
             out.append(secret_lines.MASK)
             continue
         out.append(line)
-    return "\n".join(out)
-
-
-def _lines_around(text: str, spans: list[tuple[int, int]]) -> Iterator[tuple[int, int, list[tuple[int, int]]]]:
-    """`spans`（重ならず、始まりの順）を 1 続きの文字とみなして分けた行の、始まり・終わり・中の範囲。範囲の中の改行では分けない。"""
-    start = at = 0
-    inner: list[tuple[int, int]] = []
-    for s, e in spans:
-        while (end := text.find("\n", at, s)) >= 0:
-            yield start, end, inner
-            start, at, inner = end + 1, end + 1, []
-        inner.append((s, e))
-        at = e
-    while (end := text.find("\n", at)) >= 0:
-        yield start, end, inner
-        start, at, inner = end + 1, end + 1, []
-    yield start, len(text), inner
-
-
-def _secret_line_spans(text: str, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
-    """`spans` を伏せてもまだ秘密の形（`secret_lines`）が残る行の範囲。"""
-    out: list[tuple[int, int]] = []
-    for start, end, inner in _lines_around(text, spans):
-        line = replace_spans(text[start:end], [(s - start, e - start, MASK) for s, e in inner])
-        if secret_lines.redact(line) != line:
-            out.append((start, end))
-    return out
-
-
-def redact_output(text: str, added: Sequence[str] = (), expired: Optional[Callable[[], bool]] = None) -> str:
-    """コマンド・出力・suite の名前の認証情報を伏せる。秘密鍵のブロックの行を先に伏せ、残りは伏せる範囲をまとめてから 1 回で置き換える。
-
-    トークンの形に当たらない値も、オプション（`--token 値`）・JSON のキー（`"token": "値"`）・環境変数の代入（`GH_TOKEN=値`）の
-    名前が資格情報を表せば値を伏せる（`STRUCTURED_SECRETS`）。
-
-    `added` は、名前や形では秘密と分からない、呼び手が知っている伏せる値（#5304）。エスケープした形でも探す（`secret_lines.value_spans`）。どの範囲も
-    置き換える前の文字列で探す。順に置き換えると、先の置き換えがトークンの一部や代入の名前を消し、後の検出が残りの秘密を見つけられない。
-
-    `expired` が真を返せば、残りの処理をせずに `secret_lines.NotHidden` を送る（伏せ終えていない文字列は返さない）。
-
-    cross-refactoring の手元の最終ゲートと `ndf route lint` が、ログ・結果・状態のファイルへ書く前に使う。
-    """
-    shown = _hide_key_blocks(text)
-    structured = [(m.end(1), m.end()) for pattern in STRUCTURED_SECRETS for m in pattern.finditer(shown)]
-    secret_lines.check_time(expired)
-    known = union_spans([*structured, *secret_spans(shown)])
-    secret_lines.check_time(expired)
-    lines = _secret_line_spans(shown, known)
-    secret_lines.check_time(expired)
-    given = secret_lines.value_spans(shown, added, expired)
-    marked = [*((s, e, False) for s, e in [*known, *given]), *((s, e, True) for s, e in lines)]
-    return replace_spans(shown, [(s, e, secret_lines.MASK if line else MASK) for s, e, line in union_marked_spans(marked)])
+    joined = "\n".join(out)
+    for pattern in STRUCTURED_SECRETS:
+        joined = pattern.sub(lambda m: m.group(1) + MASK, joined)
+    masked = str(redact(joined))
+    return "\n".join(secret_lines.redact(line) for line in masked.split("\n"))
 
 
 def _string_slots(value: Any) -> list[tuple[Any, Any]]:

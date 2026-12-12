@@ -1,4 +1,4 @@
-"""`ndf route lint` の合格の記録の識別子（HMAC）のキー（#5007）と、suite の出力から伏せる追加の環境変数の値（#5304）。
+"""`ndf route lint` の合格の記録の識別子（HMAC）のキー（#5007）。
 
 記録へ書く suite の名前とコマンドは認証情報を含みうるので、キーの無いハッシュではなく HMAC を書く。キーは `--log-dir` の、
 この利用者だけが読み書きできるファイル（`HMAC_KEY_FILE`）にだけ置く。
@@ -9,48 +9,15 @@ from __future__ import annotations
 import hmac
 import os
 import secrets
-from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any, Optional
+from typing import Optional
 
-from ndf.adapters.run_log import redact_output
-from ndf.adapters.secret_lines import NotHidden
 from ndf.core.route import lint_pending
 from ndf.safe_read import open_regular_stat
-from ndf.testing import slots
 
 # 合格の記録の識別子（HMAC）のキーのファイルと、キーのバイト数
 HMAC_KEY_FILE = ".ndf-lint-key"
 HMAC_KEY_BYTES = 32
-
-
-def added_values(env: Optional[Mapping[str, str]]) -> list[str]:
-    """suite へ渡す環境 `env` のうち、既定の一覧に無い変数（`test.env_allow` が足したもの）の値。suite の出力から伏せる。
-
-    足す変数の名前はプロジェクトが決めるので、名前からも値からも秘密か分からない。短い値・`true` のような値・記号だけの行も除かない。
-    診断の行番号などが一緒に伏せられることはあるが、秘密を残さないことを優先する。複数行の値は 1 行だけが出ても伏せる。空白だけの値と
-    行は除く。
-    """
-    if env is None:
-        return []
-    usual = slots.allowed_env(env)
-    values = {value for name, value in env.items() if name not in usual}
-    lines = {line.strip() for value in values for line in value.splitlines()}
-    return sorted(v for v in values | lines if v.strip())
-
-
-def shown_output(found: Any, env: Optional[Mapping[str, str]], expired: Callable[[], bool]) -> str:
-    """suite の結果か時間切れの標準出力と標準エラー。認証情報と、子へ足した環境変数の値を伏せる。
-
-    期限までに伏せ終えられなければ、出力の代わりに理由を返す。
-    """
-    parts = [
-        v.decode("utf-8", "replace") if isinstance(v, bytes) else v if isinstance(v, str) else "" for v in (found.stdout, found.stderr)
-    ]
-    try:
-        return redact_output("".join(parts), added_values(env), expired)
-    except NotHidden as exc:  # 伏せ終えていない出力は保存せず、理由だけをログに残す
-        return f"（出力を保存しない: {exc}）\n"
 
 
 def stamp_digest(secret: bytes, value: str) -> str:

@@ -14,7 +14,6 @@ from typing import Any
 
 import pytest
 
-from ndf.adapters.run_log import redact_output
 from ndf.core.route import lint, lint_group, lint_secret
 from ndf.domains.crossreview import round_lint as rl
 from ndf.domains.crossreview import round_tests
@@ -164,99 +163,6 @@ def test_only_the_approved_names_are_added_to_the_suites_environment(env, monkey
     env.run.runner = runner
     rl.check(env.run, settings(suite("a")), rl.Budget(), True)
     assert seen[0]["SOME_TOOL_SETTING"] == "1" and "SOME_TOOL_TOKEN" not in seen[0]
-
-
-@pytest.mark.parametrize("timed_out", [False, True])
-def test_the_values_of_the_added_variables_are_hidden_in_the_log_and_from_the_fixer(env, monkeypatch, timed_out) -> None:
-    monkeypatch.setenv("SOME_TOOL_SETTING", "plain value-0123")
-    env.run.lint_env_allow = ("SOME_TOOL_SETTING",)
-
-    def runner(command: str, cwd: Path, timeout: float, **_kwargs: Any) -> subprocess.CompletedProcess[str]:
-        out, err = "E1 bad plain value-0123\n", "X_TOKEN=plain value-0123\n"
-        if timed_out:
-            raise subprocess.TimeoutExpired(command, timeout, output=out.encode(), stderr=err.encode())
-        return subprocess.CompletedProcess(command, 1, out, err)
-
-    env.run.runner = runner
-    ran = rl.run_once(env.run, settings(suite("a")), 1000.0).ran
-    log = Path(str(ran[0].log)).read_text(encoding="utf-8")
-    assert "E1 bad" in log and "plain" not in log and "value-0123" not in log
-    assert all("value-0123" not in e.output for e in rl.as_executed(ran, "h"))
-
-
-def _hidden(text: str, **added: str) -> str:
-    return redact_output(text, lint_secret.added_values(added))
-
-
-def test_an_added_value_does_not_keep_the_other_credentials_from_being_found() -> None:
-    token = "ghp_" + "abcd1234" * 4
-    assert _hidden(f"x {token} y", SAMPLE="1234abcd") == "x [REDACTED] y"
-    assert "plain-0123" not in _hidden("BUILD_PASSWORD=plain-0123", SAMPLE="BUILD_PASSWORD")
-    key = "AKIA" + "ABCDEFGH" * 2
-    assert "ABCD" not in _hidden(f"id {key}", SAMPLE="EFGHABCD") and "AKIA" not in _hidden(f"id {key}", SAMPLE="EFGHABCD")
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "pin: 4821",
-        "PIN4821x",
-        '{"n": "a\\n4821"}',
-        "\x1b[38;5;196m4821\x1b[0m",
-        "\x1b[1m48\x1b[0m21",
-        r"\u001b[38;5;196m4821",
-        "番号は4821です",
-    ],
-)
-def test_a_short_added_value_is_hidden_wherever_it_appears(text) -> None:
-    assert "4821" not in _hidden(text, SAMPLE="4821") and "48" not in _hidden(text, SAMPLE="4821")
-
-
-def test_an_added_value_is_hidden_even_when_it_looks_like_a_flag_or_has_only_symbols() -> None:
-    assert _hidden("bad: false", SAMPLE="false") == "bad: [REDACTED]"
-    assert _hidden("E1 !!@@ bad", SAMPLE="alpha\n!!@@\n\nomega") == "E1 [REDACTED] bad"
-
-
-@pytest.mark.parametrize("color", ["\x1b[31m", "\x1b[38;5;196m", r"\u001b[31m", r"\x1b[31m"])
-def test_an_added_value_with_backslashes_is_hidden_when_a_color_splits_it(color) -> None:
-    value = r"C:\new\tool"
-    for at in range(1, len(value)):
-        assert _hidden(f"E1 {value[:at]}{color}{value[at:]} bad", SAMPLE=value) == "E1 [REDACTED] bad"
-    escaped = json.dumps("C:\\new\x1b[31m\\tool")
-    assert json.loads(_hidden(escaped, SAMPLE=value)) == "[REDACTED]"
-
-
-def test_a_long_run_of_backslashes_is_scanned_once_and_the_rest_stays() -> None:
-    run = "\\" * 100_000
-    assert _hidden(f"{run} x \\server", SAMPLE="\\server") == f"{run} x [REDACTED]"
-    assert _hidden(f"a{run}b", SAMPLE="\\\\\\") == "a[REDACTED]b"
-
-
-@pytest.mark.parametrize("late", [False, True])
-def test_the_output_is_not_kept_when_the_deadline_passes_before_it_is_hidden(env, late) -> None:
-    now = [0.0]
-
-    def runner(command: str, cwd: Path, timeout: float, **_kwargs: Any) -> subprocess.CompletedProcess[str]:
-        now[0] = 1000.0 if late else 999.0
-        return subprocess.CompletedProcess(command, 1, "E1 bad\n", "")
-
-    env.run.runner, env.run.clock = runner, lambda: now[0]
-    [ran] = rl.run_once(env.run, settings(suite("a")), 1000.0).ran
-    log = Path(str(ran.log)).read_text(encoding="utf-8")
-    assert ran.exit_code == 1 and ("E1 bad" in log) is not late and ("出力を保存しない" in log) is late
-
-
-@pytest.mark.parametrize("value", ['ab"cd\\ef-0123', "line-one-01\nline-two-02", "合言葉😀/<x>-0123", 'p"1\\', "\\\\\\x"])
-@pytest.mark.parametrize("ascii_only", [True, False])
-def test_an_added_value_is_hidden_in_json_diagnostics(value, ascii_only) -> None:
-    once = json.dumps({"message": value, "line": 12}, ensure_ascii=ascii_only)
-    assert json.loads(_hidden(once, SAMPLE=value)) == {"message": "[REDACTED]", "line": 12}
-    twice = json.dumps({"inner": once}, ensure_ascii=ascii_only)
-    assert json.loads(json.loads(_hidden(twice, SAMPLE=value))["inner"]) == {"message": "[REDACTED]", "line": 12}
-
-
-def test_one_line_of_an_added_value_is_hidden() -> None:
-    assert _hidden("E1 line-two-02 bad", SAMPLE="line-one-01\nline-two-02\n") == "E1 [REDACTED] bad"
 
 
 def test_check_without_suites_is_none(env) -> None:
