@@ -8,6 +8,7 @@
 - フォークの PR と、書き込みの権限の無い作者の PR はコマンドを起動しない（`may_run_locally`）。子のプロセスへ渡す環境変数は
   既定の一覧と `test.env_allow` で絞る（`slots.allowed_env`）
 - 実行の結果のうち、記録（`rounds[].tests`）には成否と終了コードだけを残し、出力は修正担当への入力にだけ渡す
+- テストが通った後に、呼び出しの関数 `LintStep` で静的解析を実行する。違反の直しは、テストの直しと同じ回数の数えを使う（#5304 の決定 9）
 
 `drive` を import しない。必要な値は `TestRun` で受ける。
 """
@@ -21,6 +22,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -60,6 +62,12 @@ UNTRUSTED, UNTRUSTED_NOTE = (
     "untrusted",
     "PR の作者に書き込みの権限が無いか、フォークの PR なので、関連するテストを手元で実行していない。テストは CI に任せる",
 )
+
+
+# `run_round_tests` の記録に、静的解析を実行できなかった回だけ足すキー
+LINT_NOT_RUN = "lint_not_run"
+# 静的解析の呼び出し: HEAD を受け取り、落ちた違反の並び（通れば空）を返す。実行できなければ `LintNotRun`
+LintStep = Callable[[str], Sequence["Executed"]]
 
 
 class _Config(Protocol):
@@ -126,6 +134,52 @@ class NotRun(Exception):
         self.done: tuple[Executed, ...] = ()
         self.record: Optional[dict[str, Any]] = None
         super().__init__(f"{command}: {detail}")
+
+
+class LintNotRun(Exception):
+    """止める suite を最後まで実行できなかった。`cause` は結果 JSON の原因の種類、`ran` は終えた suite の結果。"""
+
+    def __init__(self, cause: str, detail: str, ran: Sequence[Any] = ()):
+        self.cause, self.detail, self.ran = cause, detail, tuple(ran)
+        super().__init__(detail)
+
+
+class LintResume(NamedTuple):
+    """静的解析から続けるラウンドの、共有の数えの使った回数と、記録済みの通ったテストの記録。"""
+
+    attempts: int
+    tests: Mapping[str, Any]
+
+
+class Linting(NamedTuple):
+    """`run_round_tests` の静的解析の指定。`step` はテストが通った後に呼ぶ。`resume` があれば、最初の回はテストを実行せず記録済み
+    の結果を使って静的解析から始める。"""
+
+    step: LintStep
+    resume: Optional[LintResume] = None
+
+
+class _Shared:
+    """`execute` の 1 回の呼び出しの共有の期限: 最初に起動するコマンドが走り始めた時刻から `limit` 秒（#5304）。最初の
+    コマンドは期限に削られず固有の上限まで走り、2 つ目からはスロットの空き待ちと実行の両方を残りの時間に当てる。"""
+
+    def __init__(self, limit: float, clock: Callable[[], float]):
+        self.limit, self.clock = limit, clock
+        self.ends: Optional[float] = None
+        self.tripped = False
+
+    def _start(self, _proc: object) -> None:
+        self.ends = self.clock() + self.limit
+
+    def _over(self) -> bool:
+        self.tripped = self.ends is not None and self.clock() >= self.ends
+        return self.tripped
+
+    def next(self) -> tuple[float, slots.Launch]:
+        """次のコマンドの上限と起動の指定。残りが無ければ上限は 0 以下。"""
+        if self.ends is None:
+            return self.limit, slots.Launch(on_start=self._start)
+        return self.ends - self.clock(), slots.Launch(count_wait=True, interrupted=self._over)
 
 
 # --- 設定と実行条件 ----------------------------------------------------------------------
@@ -270,16 +324,28 @@ def _output_tail(done: subprocess.CompletedProcess[str]) -> str:
     return "\n".join(lines[-OUTPUT_TAIL:])
 
 
-def _run_selected(run: TestRun, item: scoped.ScopedRun, head: str, env: Mapping[str, str], timeout: float) -> Executed:
+def _run_selected(run: TestRun, item: scoped.ScopedRun, head: str, env: Mapping[str, str], shared: _Shared) -> Executed:
     reason = launchable(item.command, env["PATH"] if "PATH" in env else os.defpath, run.cfg.worktree)
     if reason is not None:
         raise NotRun("deps_missing", item.command, reason)
+    first = shared.ends is None
+    timeout, launch = shared.next()
+    late = NotRun("wait_timeout", item.command, f"選んだテストの 1 回の実行の期限（{shared.limit:.0f} 秒）が尽きた")
+    if timeout <= 0:
+        raise late
     try:
-        done = slots.run_command(item.command, run.cfg.worktree, timeout, suites=run.suites, env=env)
+        done = slots.run_command(item.command, run.cfg.worktree, timeout, suites=run.suites, env=env, launch=launch)
     except slots.Stopped as exc:
         raise NotRun(exc.cause, item.command, exc.summary()) from None
-    except subprocess.TimeoutExpired:  # 上限を超えたテストは落ちたとして修正担当へ渡す
+    except subprocess.TimeoutExpired:
+        if not first:  # 共有の残りの時間で打ち切ったコマンドは、落ちたテストにしない
+            raise late from None
+        # 固有の上限を超えたテストは落ちたとして修正担当へ渡す
         return Executed(item.suite, item.command, item.files, head, None, False, False, f"{timeout:.0f} 秒の上限を超えた")
+    except KeyboardInterrupt:
+        if not shared.tripped:
+            raise
+        raise late from None
     except OSError as exc:
         raise NotRun("deps_missing", item.command, f"起動できない（{type(exc).__name__}: {exc}）") from None
     if done.returncode in NOT_LAUNCHED:
@@ -287,20 +353,33 @@ def _run_selected(run: TestRun, item: scoped.ScopedRun, head: str, env: Mapping[
     return Executed(item.suite, item.command, item.files, head, done.returncode, done.returncode == 0, False, _output_tail(done))
 
 
-def execute(run: TestRun, sel: Selection, head: str, digest: str, previous: Sequence[Mapping[str, Any]]) -> list[Executed]:
+def execute(
+    run: TestRun,
+    sel: Selection,
+    head: str,
+    digest: str,
+    previous: Sequence[Mapping[str, Any]],
+    clock: Callable[[], float] = time.monotonic,
+) -> list[Executed]:
     """選んだコマンドを 1 つずつテストのスロットで実行する。同じ HEAD・設定・コマンドで成功した記録が `previous`（`rounds[].tests`
     の並び）にあれば実行せずに再利用する。実行できなければ `NotRun`（止まるまでに終えたコマンドの結果を `done` に持つ）。
-    `head` は作業場所の今の HEAD。"""
+    `head` は作業場所の今の HEAD。
+
+    起動するコマンドの全体に共有の期限（`RUN_POLICY` 秒。`_Shared`）がある。期限で止まるときに落ちたコマンドがあれば、`NotRun`
+    にせずそこまでの結果を返す（返した並びは `sel.runs` より短い）。`NotRun` のままにすると、同じ HEAD の再開のたびに落ちると
+    分かっているコマンドを実行し直し、失敗が修正へ渡らない（#5304）。"""
     env = slots.allowed_env(os.environ, allow=run.env_allow)
-    timeout = limits.seconds(RUN_POLICY)
+    shared = _Shared(limits.seconds(RUN_POLICY), clock)
     out: list[Executed] = []
     for item in sel.runs:
         if _passed_before(previous, head, digest, item.command):
             out.append(Executed(item.suite, item.command, item.files, head, 0, True, True))
             continue
         try:
-            out.append(_run_selected(run, item, head, env, timeout))
+            out.append(_run_selected(run, item, head, env, shared))
         except NotRun as exc:
+            if exc.cause == "wait_timeout" and any(not e.passed for e in out):
+                return out
             exc.done = tuple(out)
             raise
     return out
@@ -374,13 +453,48 @@ def _untrusted(run: TestRun, at: _At, sel: Selection) -> dict[str, Any]:
     return {**_record(at, closed, UNRUNNABLE if sel.files else NONE, [], 0), UNTRUSTED: True}
 
 
+def _unrun_rows(sel: Selection, done: int, head: str) -> list[dict[str, Any]]:
+    """まだ実行していないコマンドの行（次のラウンドへ引き継ぎ、同じ HEAD で実行し直すときは再利用しない）。"""
+    return [Executed(i.suite, i.command, i.files, head, None, False, False).as_json() for i in sel.runs[done:]]
+
+
 def _not_run(exc: NotRun, at: _At, sel: Selection, attempts: int) -> NotRun:
     """`not_run` の記録を付けた `NotRun`。止まる前に終えたコマンドはその結果で残し（同じ HEAD で打ち直したときに成功を
     再利用できる）、止まったコマンドと、まだ実行していないコマンドは未実行で残す。"""
-    rest = sel.runs[len(exc.done) :]
-    rows = [e.as_json() for e in exc.done] + [Executed(i.suite, i.command, i.files, at.head, None, False, False).as_json() for i in rest]
+    rows = [e.as_json() for e in exc.done] + _unrun_rows(sel, len(exc.done), at.head)
     exc.record = {**_record(at, sel, NOT_RUN, rows, attempts), "cause": exc.cause}
     return exc
+
+
+def _tested(
+    run: TestRun, at: _At, keep: Sequence[str], earlier: Sequence[Mapping[str, Any]], attempts: int
+) -> tuple[Selection, dict[str, Any], list[Executed]]:
+    """選んで実行する 1 回分。選んだテスト・記録・落ちたコマンドを返す。実行できなければ `not_run` の記録を付けた `NotRun`。"""
+    sel = select(run.cfg.worktree, run.g, at.start, at.head, keep, run.suites)
+    try:
+        executed = execute(run, sel, at.head, at.digest, earlier)
+    except NotRun as exc:
+        raise _not_run(exc, at, sel, attempts) from None
+    rows = [e.as_json() for e in executed] + _unrun_rows(sel, len(executed), at.head)
+    record = _record(at, sel, tests_status(executed, sel), rows, attempts)
+    return sel, record, [e for e in executed if not e.passed]
+
+
+def _round_once(
+    run: TestRun, at: _At, keep: Sequence[str], earlier: Sequence[Mapping[str, Any]], attempts: int
+) -> tuple[Optional[Selection], dict[str, Any], list[Executed]]:
+    """テストを 1 回選んで実行する。手元で実行しない PR は何も起動しない記録を返す（注意はそこで載せるので、選んだテストは返さない）。"""
+    if run.local_ok:
+        return _tested(run, at, keep, earlier, attempts)
+    return None, _untrusted(run, at, select(run.cfg.worktree, run.g, at.start, at.head, keep, run.suites)), []
+
+
+def _linted(step: LintStep, head: str, record: dict[str, Any], attempts: int) -> tuple[dict[str, Any], list[Executed]]:
+    """静的解析を実行し、記録と違反を返す。実行できなければ記録に `lint_not_run`（原因・使った回数）を足し、違反は空。"""
+    try:
+        return record, list(step(head))
+    except LintNotRun as exc:
+        return {**record, LINT_NOT_RUN: {"cause": exc.cause, "detail": exc.detail, "attempts": attempts, "ran": exc.ran}}, []
 
 
 def run_round_tests(
@@ -389,32 +503,40 @@ def run_round_tests(
     carried: Sequence[str],
     fix: Callable[[Sequence[Executed]], bool],
     previous: Sequence[Mapping[str, Any]] = (),
+    linting: Optional[Linting] = None,
 ) -> dict[str, Any]:
-    """選ぶ → 実行する → 落ちれば `fix` で直させて選び直す、を `cross-review.test-fix-attempts` まで回し、`rounds[].tests` の
-    記録を返す。`fix` が偽を返せば（修正担当が結果を書かない・HEAD を進めない・送れない）その回も数えて `failed` で返す。
-    実行できなければ `not_run` の記録を付けた `NotRun` を送る。`previous` は同じ PR の前のテストの記録（成功の再利用に使う）。
+    """選ぶ → 実行する → 通れば静的解析 → どちらかが落ちれば `fix` で直させて選び直す、を `cross-review.test-fix-attempts`
+    （テストと静的解析で共有）まで回し、`rounds[].tests` の記録を返す。`fix` が偽を返せば（修正担当が結果を書かない・HEAD を
+    進めない・送れない）その回も数えて返す。テストを実行できなければ `not_run` の記録を付けた `NotRun` を送る。静的解析を実行
+    できなければ（`LintNotRun`）通ったテストの記録に `lint_not_run`（原因・使った回数）を足して返す。`previous` は同じ PR の前の
+    テストの記録（成功の再利用に使う）。`linting` が無ければ静的解析を実行しない。
     """
     digest = settings_hash(run.suites, run.env_allow)
     limit = int(limits.value(FIX_ATTEMPTS, "count"))
-    attempts, earlier, keep = 0, list(previous), list(carried)
+    resume = linting.resume if linting is not None else None
+    attempts = resume.attempts if resume is not None else 0
+    earlier, keep = list(previous), list(carried)
     while True:
-        at = _At(start, run.g.rev_parse("HEAD"), digest)
-        sel = select(run.cfg.worktree, run.g, start, at.head, keep, run.suites)
-        if not run.local_ok:
-            return _untrusted(run, at, sel)
-        try:
-            executed = execute(run, sel, at.head, digest, earlier)
-        except NotRun as exc:
-            raise _not_run(exc, at, sel, attempts) from None
-        status = tests_status(executed, sel)
-        record = _record(at, sel, status, [e.as_json() for e in executed], attempts)
-        if status != FAILED or attempts >= limit:
-            _warn(run, sel)
-            return record
-        failed = [e for e in executed if not e.passed]
+        head = run.g.rev_parse("HEAD")
+        sel: Optional[Selection] = None
+        failed: list[Executed] = []
+        if resume is not None:
+            record, resume = dict(resume.tests), None
+        else:
+            sel, record, failed = _round_once(run, _At(start, head, digest), keep, earlier, attempts)
+        broken = failed
+        if linting is not None and record["status"] != FAILED:  # 手元で実行しない PR は、呼び先が起動せずに記録する
+            record, broken = _linted(linting.step, head, record, attempts)
+        record = {**record, "fix_attempts": attempts}
+        if not broken or attempts >= limit:
+            break
         attempts += 1
-        if not fix(failed):
-            _warn(run, sel)
-            return {**record, "fix_attempts": attempts}
-        earlier.append(record)
-        keep = sorted(set(keep) | {f for e in failed for f in e.files})
+        if not fix(broken):
+            record["fix_attempts"] = attempts
+            break
+        if failed:
+            earlier.append(record)
+            keep = sorted(set(keep) | {f for row in record["runs"] if not row["passed"] for f in row["files"]})
+    if sel is not None:  # 静的解析から続けた回は、テストを選んでいないので注意を載せない
+        _warn(run, sel)
+    return record

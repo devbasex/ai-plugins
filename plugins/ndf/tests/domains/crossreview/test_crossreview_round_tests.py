@@ -19,6 +19,7 @@ import pytest
 from git_sandbox import sh
 
 from ndf.adapters import git
+from ndf.contracts import limits
 from ndf.domains.crossreview import drive_tests, round_tests
 from ndf.domains.crossreview.settings import DriveStopped
 from ndf.testing import slots
@@ -94,8 +95,12 @@ class _Launched(list):
 def launched(monkeypatch: pytest.MonkeyPatch) -> _Launched:
     calls = _Launched()
 
-    def fake(command: str, cwd: Path, timeout: float, *, suites: Any = None, env: Any = None) -> subprocess.CompletedProcess[str]:
-        calls.append({"command": command, "cwd": cwd, "timeout": timeout, "suites": suites, "env": env})
+    def fake(
+        command: str, cwd: Path, timeout: float, *, suites: Any = None, env: Any = None, launch: Any = None
+    ) -> subprocess.CompletedProcess[str]:
+        calls.append({"command": command, "cwd": cwd, "timeout": timeout, "suites": suites, "env": env, "launch": launch})
+        if launch is not None and launch.on_start is not None:
+            launch.on_start(None)
         code = calls.codes.pop(0) if calls.codes else 0
         if isinstance(code, BaseException):
             raise code
@@ -678,8 +683,6 @@ def test_run_round_tests_with_a_documents_only_change_is_none(work, launched):
 
 
 def test_fix_attempts_and_run_policy_come_from_the_limits():
-    from ndf.contracts import limits
-
     assert limits.value(round_tests.FIX_ATTEMPTS, "count") == 2
     assert round_tests.RUN_POLICY == "test-run.test"  # cross-refactoring の検証と同じ方針
     assert "ndf.domains.crossreview.round_tests" in limits.policy(round_tests.RUN_POLICY).read_by

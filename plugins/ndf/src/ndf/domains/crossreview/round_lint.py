@@ -27,6 +27,8 @@ from ndf.testing import scoped, slots
 
 PASSED, NONE, FAILED, NOT_RUN = "passed", "none", "failed", "not_run"
 UNTRUSTED = round_tests.UNTRUSTED
+# `round_tests.run_round_tests` が捕まえるので、定義は呼ばれる側に置く（`round_tests` はこのモジュールを import しない）
+LintNotRun = round_tests.LintNotRun
 
 
 class _Config(Protocol):
@@ -67,14 +69,6 @@ class Checked(NamedTuple):
 
     status: str
     ran: tuple[lint.Ran, ...] = ()
-
-
-class LintNotRun(Exception):
-    """止める suite を最後まで実行できなかった。`cause` は結果 JSON の原因の種類、`ran` は終えた suite の結果。"""
-
-    def __init__(self, cause: str, detail: str, ran: Sequence[lint.Ran] = ()):
-        self.cause, self.detail, self.ran = cause, detail, tuple(ran)
-        super().__init__(detail)
 
 
 class Budget:

@@ -41,6 +41,8 @@ CHANGES_REQUIRED = fixgate_decide.CHANGES_REQUIRED
 _ENDED = (fin.CONVERGED, fin.SIGNED_OFF, fin.MAX_ROUNDS, fin.OSCILLATING, fin.TEST_FAILED)
 # ラウンドの記録のテストの修正の並びのキー（#4850 の決定 6）
 TEST_FIXES = "test_fixes"
+# ラウンドの記録の静的解析のキー（#5304 の決定 9）と、違反が残ったことを表す区分
+LINT, LINT_VIOLATED = "lint", "failed"
 # 修正の記録の、修正担当の後に HEAD がラウンドの読んだ head から進んだかを確かめた結果（偽なら報告のコミットを信じない。#5120）
 ADVANCED = "advanced"
 # 前回の結果を返せる判定
@@ -352,6 +354,14 @@ def ending(slot: Slot, pre: PreFix, critical: bool, change: Change, tests: str, 
     if change is Change.RECHECK or not slot.last or critical:
         return None
     return fin.SIGNED_OFF if self_review else fin.ERROR
+
+
+def lint_ending(ended: Optional[str], lint: str) -> Optional[str]:
+    """`ending` の結果に静的解析の `status`（実行していなければ空）を当てる。違反が残れば `lint_failed`。テストの落ちは先に見る
+    （収束・責了の HEAD でテストが通ることを優先する。#5304）。"""
+    if lint == LINT_VIOLATED and ended not in (fin.MAX_ROUNDS, fin.TEST_FAILED):
+        return fin.LINT_FAILED
+    return ended
 
 
 def tests_resume(last: Mapping[str, Any], head: str, same_conditions: bool) -> bool:

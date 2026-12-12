@@ -540,6 +540,8 @@ def test_run_records_the_journal_process_and_summary(wt: Path, tmp_path: Path, c
     # 修正のコミットを残し、前の head からの差分のラウンドは新しい指摘の出所の数を持つ（#4850 の決定 10）
     assert len(rounds[0].pop("fixes")) == 1
     assert rounds[1].pop("origins") == {"fix": 0, "change": 0, "earlier": 0, "unknown": 0}
+    # 静的解析の suite が無いので修正の後は none。ラウンド 2 は同じ HEAD と設定の記録があるので実行しない（#5304）
+    assert rounds[0].pop(rd.LINT)["status"] == "none"
     assert rounds == [
         {"fix": fix, "judge_output": "round1-verify", "round": 1, "scope": "full", "verdict": drive.CHANGES_REQUIRED, **NORMAL},
         {"round": 2, "scope": "since", "verdict": fin.CONVERGED, **NORMAL},

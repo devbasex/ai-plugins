@@ -107,7 +107,9 @@ def _commands(monkeypatch: pytest.MonkeyPatch, fake: Ordered, codes: list[int]) 
     """テストのコマンドの起動を差し替え、`codes` の終了コードを順に返す（尽きたら成功）。起動したコマンドの並びを返す。"""
     ran: list[str] = []
 
-    def run_command(command: str, cwd: Path, timeout: float, *, suites: Any = None, env: Any = None) -> subprocess.CompletedProcess[str]:
+    def run_command(
+        command: str, cwd: Path, timeout: float, *, suites: Any = None, env: Any = None, launch: Any = None
+    ) -> subprocess.CompletedProcess[str]:
         ran.append(command)
         fake.events.append("test")
         code = codes.pop(0) if codes else 0

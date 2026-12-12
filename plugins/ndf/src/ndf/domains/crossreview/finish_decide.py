@@ -56,7 +56,8 @@ WORK_STOPPED = "work_stopped"
 # 一部の相手役が起動し直しても結果を残さなかった（#3941）と、ラウンドテストがテストの修正の回数を使い切っても落ちた
 # （停止理由の表の種類と同じ名前。#4850 の決定 6）
 INCOMPLETE_REVIEWERS, TEST_FAILED = "incomplete_reviewers", "test_failed"
-FINALS = (CONVERGED, SIGNED_OFF, MAX_ROUNDS, OSCILLATING, ERROR, INCOMPLETE_REVIEWERS, TEST_FAILED)
+LINT_FAILED = "lint_failed"
+FINALS = (CONVERGED, SIGNED_OFF, MAX_ROUNDS, OSCILLATING, ERROR, INCOMPLETE_REVIEWERS, TEST_FAILED, LINT_FAILED)
 # 要約の欄（終わり方より先に当てる停止理由の種類と詳細・最後のラウンドテストの記録・責了の記録）。後ろの 2 つはラウンドの記録の欄の名前でもある
 STOP, TESTS, SIGNED = "stop", "tests", "signed_off"
 # ラウンドの記録の、そのラウンドで作ったコミットと、新しい指摘の出所の数のキー。指摘の行の出所のキーと、出所の種類（#4850 の決定 10）
@@ -320,6 +321,13 @@ def _early(review: Review) -> Optional[Verdict]:
     return None
 
 
+# 直しの回数を使い切って落ちたまま残した終わり方の、結果の種類と理由
+_LEFT_BROKEN = {
+    TEST_FAILED: (TEST_FAILED, "テストの修正の回数を使い切っても関連するテストが落ちる。コマンドは items"),
+    LINT_FAILED: ("check_failed", "直しの回数を使い切っても静的解析の違反が残る"),
+}
+
+
 def _finish(review: Review, handed: Sequence[Handed], stop_on_hold: bool) -> Verdict:
     early = _early(review)
     if early is not None:
@@ -333,9 +341,9 @@ def _finish(review: Review, handed: Sequence[Handed], stop_on_hold: bool) -> Ver
     if review.final == INCOMPLETE_REVIEWERS:
         summary = f"{review.rounds} ラウンドで {review.final}（相手役が起動し直しても差分を読めなかった。理由は warnings）。{counts}"
         return Verdict(STOPPED, "work_stopped", summary, tuple(gaps), tuple(decisions), ())
-    if review.final == TEST_FAILED:
-        summary = f"{review.rounds} ラウンドで {review.final}（テストの修正の回数を使い切っても関連するテストが落ちる。コマンドは items）。{counts}"
-        return Verdict(STOPPED, TEST_FAILED, summary, tuple(gaps), tuple(decisions), ())
+    if review.final in _LEFT_BROKEN:
+        kind, why = _LEFT_BROKEN[review.final]
+        return Verdict(STOPPED, kind, f"{review.rounds} ラウンドで {review.final}（{why}）。{counts}", tuple(gaps), tuple(decisions), ())
     left = _mvv_left(gaps, review.findings)
     if left:
         summary = f"{review.rounds} ラウンドで {review.final}。MVV に関わる未解決が残る: {'・'.join(left)}。{counts}・欠け {len(gaps)} 件"
