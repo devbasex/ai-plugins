@@ -1,7 +1,7 @@
 """修正の入力（#5304 の決定 1・2・3・5）: 設計文書の探索と、修正担当・相手役へ渡す指示の行。
 
 行を組む `fixer_lines`・`reviewer_lines` は入力の値だけで決まる純粋な関数で、`brief` と `run` が同じ行を出す（不変条件 I1）。
-ファイルと git を読むのは `find_docs` だけ。
+ファイルと git を読むのは `brief_docs` だけ。
 """
 
 from __future__ import annotations
@@ -97,7 +97,7 @@ def _tracked_blobs(g: git.Git, commit: str, paths: Sequence[str]) -> dict[str, s
     return {p: oid for mode, kind, oid, p in g.tree_entries(commit, *paths) if kind == "blob" and mode in git.REGULAR_MODES}
 
 
-def find_docs(g: git.Git, worktree: Path, base: str, args: BriefArgs, warnings: Optional[list[str]] = None) -> Docs:
+def brief_docs(g: git.Git, worktree: Path, base: str, args: BriefArgs, warnings: Optional[list[str]] = None) -> Docs:
     """`--issue` の番号の文書と `--design-doc` のパスを集め、範囲と承認済みかを確かめる。
 
     実装の PR は、マージ先との merge-base と HEAD で blob が同じ文書だけを承認済みとして渡す（違えば `skipped`）。

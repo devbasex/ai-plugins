@@ -33,7 +33,7 @@ def work(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def _find(root: Path, *, design_pr: bool = False, **named) -> tuple[Docs, list[str]]:
     warnings: list[str] = []
     args = BriefArgs(issues=named.pop("issues", (7,)), design_pr=design_pr, **named)
-    return fix_brief.find_docs(git.Git(root), root, "main", args, warnings), warnings
+    return fix_brief.brief_docs(git.Git(root), root, "main", args, warnings), warnings
 
 
 def test_documents_of_the_issue_are_found_with_their_blobs(work: Path) -> None:
