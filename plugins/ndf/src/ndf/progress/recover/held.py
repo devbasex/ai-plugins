@@ -10,7 +10,7 @@ from __future__ import annotations
 import argparse
 import re
 import shutil
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
@@ -22,7 +22,7 @@ from ndf.core.canonical_digest import question_key
 from ndf.core.ruleset_permission import CHAT
 from ndf.progress import run_failed, store
 from ndf.progress.recover import held_git
-from ndf.progress.run_failed import HOLD, INCLUDE, HeldState
+from ndf.progress.run_failed import HOLD, INCLUDE, KEEP_PRIVATE, HeldState
 from ndf.progress.run_view import RECOVERY_ANSWERED, RECOVERY_APPLIED, RECOVERY_APPLYING, RECOVERY_PUSHED, RECOVERY_REASKED
 
 TOOL = run_failed.TOOL
@@ -41,6 +41,8 @@ class Held:
     values: Mapping[str, Any]
     at: str
     sources: Sources
+    # 照会・取得・push を含む git の操作全体の締め切り（`time.monotonic()` の値。上限の設定 `progress.recover-git`）
+    deadline: Optional[float] = None
 
 
 class Sources(NamedTuple):
@@ -48,8 +50,8 @@ class Sources(NamedTuple):
 
     # `ndf records reading add` の記録のファイル
     reading_log: Path
-    # ステートマシンの ID → 並列開発のレーンで動いていればその計画、レーンの外は None
-    lane_view: Callable[[str], Optional[Any]]
+    # ステートマシンの ID → 並列開発のレーンのスプリントなら、そのレーンのリクエスト（ID → リクエスト）。レーンの外は None
+    lane_requests: Callable[[str], Optional[Mapping[str, Any]]]
     # レーンの質問のリクエストの種類（`body.kind`）
     question_kind: str
 
@@ -97,7 +99,17 @@ def _noted(h: Held, state: HeldState) -> dict[str, Any]:
     """回答を記録しただけ（か出し直しただけ）の結果。次に回答を待つ質問を `metrics.recovery` に載せる。"""
     a = h.args
     rec = run_failed.held_recovery(a.machine_id, a.stage, a.stop, h.values, state)
-    said = "次の質問を metrics.recovery に載せた" if rec["questions"] else "この工程は止まったままにする"
+    if rec["questions"]:
+        said = "次の質問を metrics.recovery に載せた"
+    elif state.answer == KEEP_PRIVATE:
+        left = " ".join(h.values["published"])
+        retry = run_failed.shell(run_failed.cmd("retry", a.machine_id, a.stage, "--reason", "手元のコミットを外した"))
+        said = (
+            f"公開しないコミット（{left}）は手元だけにあり、リモートのスプリントブランチに外すものが無いので、次の質問は無い。"
+            f"利用者が手元の HEAD から外した後に {retry} で工程を再実行する"
+        )
+    else:
+        said = "この工程は止まったままにする"
     metrics = {"machine_id": a.machine_id, "stage": a.stage, "recovery": rec}
     return result.result(TOOL, result.OK, f"工程 {a.stage} の停止 {a.stop}: {said}", metrics=metrics)
 
@@ -111,10 +123,13 @@ def _ask_again(h: Held, ports: Ports, state: HeldState) -> dict[str, Any]:
     if state.operation is not None:
         raise Refused("precondition", "操作が承認済みなので、質問は出し直さない")
     want = run_failed.REASK_QUESTION[a.reask]
-    if state.answer != HOLD:
+    if a.reask == run_failed.EXCLUDE and not h.values["commits"]:
+        raise Refused("precondition", "リモートのスプリントブランチに外すコミットが無いので、履歴の書き換えは質問しない")
+    waiting = run_failed.held_question_number(h.values, state.first, state.answer)
+    if waiting is not None:
         if state.round == 0:
             raise Refused("precondition", "最初の質問が回答を待っているので、出し直さない")
-        if run_failed.held_question_number(state.first, state.answer) == want:
+        if waiting == want:
             return _noted(h, state)
     ports.append(RECOVERY_REASKED, {"stop": a.stop, "round": state.round + 1, "first": want})
     return _noted(h, ports.state())
@@ -125,9 +140,13 @@ def _answer(h: Held, ports: Ports, state: HeldState) -> dict[str, Any]:
     ports.current()
     if a.choice is not None and a.choice == state.answer:
         return _noted(h, state)  # 記録済みの「載せない」「書き換えない」の再実行
-    accepts = run_failed.held_accepts(state.first, state.answer)
+    accepts = run_failed.held_accepts(h.values, state.first, state.answer)
     if a.choice not in accepts:
-        hint = "（回答を変えるには --reask include か --reask exclude で質問を出し直す）" if state.answer == HOLD else ""
+        hint = (
+            "（回答を変えるには --reask include か --reask exclude で質問を出し直す）"
+            if state.answer in (HOLD, KEEP_PRIVATE) and not accepts
+            else ""
+        )
         raise Refused("invalid", f"停止 {a.stop} が今受け付ける選択肢は {'・'.join(accepts) or '無し'} で、{a.choice} は受けない{hint}")
     if a.answer is None or a.by is None or a.via is None:
         raise Refused("invalid", "--answer・--by・--via が必要")
@@ -144,7 +163,7 @@ def _answer(h: Held, ports: Ports, state: HeldState) -> dict[str, Any]:
         "answer_id": a.answer_id,
         "question_key": question_key(questions),
         "round": state.round,
-        "question": run_failed.held_question_number(state.first, state.answer),
+        "question": run_failed.held_question_number(h.values, state.first, state.answer),
     }
     operates = a.choice in run_failed.HELD_OPERATIONS
     if operates or state.round:
@@ -205,14 +224,14 @@ def _check_asked(h: Held, key: str, choice: str, label: str) -> None:
     a = h.args
     if not asked(h.sources.reading_log, h.cwd, key):
         raise Refused("precondition", "この質問を出した記録が無い。metrics.recovery の今の質問を asking.md の手順で出してから打つ")
-    view = h.sources.lane_view(a.machine_id)
-    if view is None:
+    requests = h.sources.lane_requests(a.machine_id)
+    if requests is None:
         if a.via != CHAT:
             raise Refused("invalid", "レーンの外では会話の回答（--via chat）だけを受け付ける")
         return
     if a.via == CHAT or a.answer_id is None:
         raise Refused("invalid", "レーンでは会話の回答を受け付けない。オーガナイザーの回答の --answer-id を付けて --via lane で打つ")
-    request = view.requests[a.answer_id] if a.answer_id in view.requests else None
+    request = requests.get(a.answer_id)
     if request is None or request.answer is None or request.body.get("kind") != h.sources.question_kind:
         raise Refused("precondition", f"リクエスト {a.answer_id} は回答の記録があるレーンの質問でない")
     if question_key(request.body.get("questions")) != key or request.answer.get("result") not in (choice, label):
@@ -223,13 +242,12 @@ def _check_asked(h: Held, key: str, choice: str, label: str) -> None:
 
 
 def _open_isolated(h: Held) -> held_git.Isolated:
-    return held_git.open_isolated(h.cwd, h.folder, str(h.values["remote"]), str(h.values["url"]))
+    return held_git.open_isolated(h.cwd, h.folder, str(h.values["remote"]), str(h.values["url"]), h.deadline)
 
 
-def _check_tips(iso: held_git.Isolated, v: Mapping[str, Any], *, include: bool) -> None:
-    """承認した先頭のままで、操作に使うコミットがそろうか。`exclude` は設計 PR の先頭を確かめない（戻し先は固定）。"""
-    refs = [v["branch_ref"], *([v["design_ref"]] if include else [])]
-    if iso.heads(*refs) != [v["before"], *([v["after"]] if include else [])]:
+def _check_tips(iso: held_git.Isolated, v: Mapping[str, Any], tips: Sequence[Optional[str]], *, include: bool) -> None:
+    """照会した先頭 `tips` が承認した先頭のままで、操作に使うコミットがそろうか。`exclude` は設計 PR の先頭を確かめない（戻し先は固定）。"""
+    if list(tips) != [v["before"], *([v["after"]] if include else [])]:
         raise held_git.HeldGitError("push 先の git ref の先頭が停止の時と違うので、承認は今の状態に使えない", retry=True)
     iso.fetch(v["branch_ref"], v["design_ref"])
     for sha in (v["before"], v["after"], *([v["worktree"]["head"]] if include else [])):
@@ -251,14 +269,16 @@ def _include(h: Held, ports: Ports, state: HeldState, record: Optional[Callable[
         if head is None or not iso.contains(head, merge, v["design_ref"]):
             return {"merge": merge, "reason": REVOKED, "published": list(v["published"])}
         return _advance_local(h, iso, merge)
+    refs = (v["branch_ref"], v["design_ref"])
     merge = str(state.applying["merge"]) if state.applying is not None else ""
+    tips = iso.heads(*refs)
     if state.applying is not None:
         if not iso.has(merge):
             raise held_git.HeldGitError(f"記録したマージのコミット {merge} が隔離したリポジトリに無い", retry=True)
-        if iso.heads(v["branch_ref"], v["design_ref"]) == [merge, merge]:
+        if tips == [merge, merge]:
             ports.append(RECOVERY_PUSHED, {"stop": h.args.stop, "merge": merge})
             return _advance_local(h, iso, merge)
-    _check_tips(iso, v, include=True)
+    _check_tips(iso, v, tips, include=True)
     if record is not None:
         record()
     if state.applying is None:
@@ -271,7 +291,7 @@ def _include(h: Held, ports: Ports, state: HeldState, record: Optional[Callable[
     refused = iso.push(leases, [f"{merge}:{v['branch_ref']}", f"{merge}:{v['design_ref']}"])
     if refused is not None:
         iso.verify()
-        _check_tips(iso, v, include=True)
+        _check_tips(iso, v, iso.heads(*refs), include=True)
         raise held_git.HeldGitError(f"push が拒まれた（原因を除いて同じ recover を再実行する）: {refused}")
     ports.append(RECOVERY_PUSHED, {"stop": h.args.stop, "merge": merge})
     return _advance_local(h, iso, merge)
@@ -300,7 +320,7 @@ def _exclude(h: Held, ports: Ports, state: HeldState, record: Optional[Callable[
         return {"commit": kept}
     if kept is not None:
         raise held_git.HeldGitError(f"退避先 {backup} が push 先にすでにあるので push しない", retry=True)
-    _check_tips(iso, v, include=False)
+    _check_tips(iso, v, [tip], include=False)
     if record is not None:
         record()
     message = f"NDF の退避: {h.args.machine_id} {h.args.stage} 停止 {h.args.stop}"
@@ -310,8 +330,9 @@ def _exclude(h: Held, ports: Ports, state: HeldState, record: Optional[Callable[
     refused = iso.push([(backup, ""), (branch, v["before"])], [f"{commit}:{backup}", f"{v['after']}:{branch}"])
     if refused is not None:
         iso.verify()
-        if iso.heads(backup) != [None]:
+        tip, kept = iso.heads(branch, backup)
+        if kept is not None:
             raise held_git.HeldGitError(f"退避先 {backup} が push 先にすでにあるので push しない", retry=True)
-        _check_tips(iso, v, include=False)
+        _check_tips(iso, v, [tip], include=False)
         raise held_git.HeldGitError(f"push が拒まれた（原因を除いて同じ recover を再実行する）: {refused}")
     return {"commit": commit}

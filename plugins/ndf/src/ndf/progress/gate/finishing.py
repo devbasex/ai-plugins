@@ -16,7 +16,6 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-from ndf.adapters import run_log
 from ndf.adapters.git import Git, GitError
 from ndf.adapters.github import GitHub, GitHubError
 from ndf.contracts import result
@@ -674,28 +673,39 @@ def _cmd_request_status(a: argparse.Namespace, _cwd: Path, st: store.Store) -> d
     return request_status(st, a.machine_id, a.request_id)
 
 
-def _lane_view(st: store.Store, machine_id: str) -> Optional[Any]:
-    """並列開発のレーン（`NDF_RELAY_NAME` が計画のレーンのラッパー）で動いていれば、その計画。レーンの外は None。"""
-    wrapper = run_log.relay_name()
-    if not wrapper:
-        return None
+def _lane_requests(st: store.Store, machine_id: str) -> Optional[Mapping[str, Any]]:
+    """スプリントが並列開発のレーンに属していれば、そのレーンのリクエスト（ID → リクエスト）。レーンの外は None。
+
+    属するかは進捗の記録だけで決める。環境変数（ラッパーの名前）の有無で、レーンのスプリントを会話の回答で進めない。"""
     with store.transaction(st) as conn:
         found = lane.sprint_row(conn, machine_id)
         if found is None:
             return None
         view, _ = lane.read_plan(conn, found[0])
-    return view if plan.lane_of_wrapper(view, wrapper) is not None else None
+    return {key: r for key, r in view.requests.items() if r.lane == found[1]}
 
 
 def _cmd_recover(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any]:
     """延長枠切れで止まった工程への続け方の回答（#5120）。工程を動かす操作は、手で打つ `retry`・`cancel` と同じ関数で行う。"""
     moves = {run_failed.EXTEND: _cmd_retry, run_failed.REOPEN: _cmd_retry, run_failed.CANCEL: command.COMMANDS["cancel"]}
-    sources = held.Sources(records.mvv_record_path("reading-checks"), functools.partial(_lane_view, st), plan.QUESTION_KIND)
+    sources = held.Sources(records.mvv_record_path("reading-checks"), functools.partial(_lane_requests, st), plan.QUESTION_KIND)
     return recover.run_recover(st, a, cwd, moves, sources)
 
 
+def _leaving(handler: command.Command) -> command.Command:
+    """工程の停止を離れる操作の後に、続きに使わなくなった隔離したリポジトリを片付ける（`recover.discard_held`）。"""
+
+    def run_and_discard(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any]:
+        out = handler(a, cwd, st)
+        recover.discard_held(st, a.machine_id)
+        return out
+
+    return run_and_discard
+
+
 COMMANDS: dict[str, command.Command] = {
-    **command._answer_commands((_cmd_retry, _cmd_finish)),
+    **{name: _leaving(handler) for name, handler in command._answer_commands((_cmd_retry, _cmd_finish)).items()},
+    "cancel": _leaving(command.COMMANDS["cancel"]),
     "recover": _cmd_recover,
     "check": _cmd_check,
     "question": _cmd_off_wait,

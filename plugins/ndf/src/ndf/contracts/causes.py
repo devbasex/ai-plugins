@@ -15,6 +15,8 @@ from ndf.contracts import exit_codes, facts, limits
 
 # スプリントブランチにだけあるコミットで止まった停止の原因（worker の結果と `ndf progress recover` が読む。#4987）
 HELD_COMMITS = "held_commits"
+# push が拒まれた・送る前の確かめで送らなかった停止の原因
+PUSH_REJECTED = "push_rejected"
 TABLE = "causes"
 SCHEMA = contracts.schema_path("causes")
 # 結果 JSON の `cause` の形（SSOT は結果のスキーマの $defs）

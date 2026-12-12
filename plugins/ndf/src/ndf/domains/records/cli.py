@@ -54,6 +54,7 @@ from ndf.domains.records import (
     close_decide,
     close_release,
     design_check,
+    design_push,
     glossary,
     gws,
     handoff,
@@ -733,7 +734,7 @@ def _design_check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
             remote = args.remote if args.remote is not None else Git(root).remote()
             # 対象を集める前に読む（後で HEAD が動けば、記録した値が古くなり、次の probe が検査し直す）
             checked = design_check.checked_at(root, args.base, remote)
-            targets = design_check.from_base(root, args.base, remote)
+            targets = design_check.from_base(root, args.base, remote, start=checked["base"])
     except design_check.DesignCheckError as exc:
         targets = []
         out = result.stopped(TOOL, "precondition", str(exc))
@@ -749,8 +750,19 @@ def _design_check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     return out
 
 
+def _design_push(args: argparse.Namespace, root: Path) -> dict[str, Any]:
+    """承認して公開したコミットのうち、設計 PR から消えたものが無いかを確かめてから、同じ SHA を送る（#4987）。"""
+    return design_push.run(Git(root), args.remote, args.refs, args.published)
+
+
 def _add_design(sub: Any) -> None:
-    d = sub.add_parser("design").add_subparsers(dest="action", required=True).add_parser("check")
+    actions = sub.add_parser("design").add_subparsers(dest="action", required=True)
+    s = actions.add_parser("push")
+    s.add_argument("refs", nargs="+", metavar="HEAD:refs/heads/<ブランチ>", help="送る git ref。最後の 1 つが設計 PR のブランチ")
+    s.add_argument(start_point.REMOTE_OPTION, required=True, help="push に使うリモート名")
+    s.add_argument("--published", action="append", required=True, help="利用者が公開を承認して送ったコミットの SHA（1 つずつ繰り返す）")
+    s.set_defaults(handler=_design_push)
+    d = actions.add_parser("check")
     d.add_argument("files", nargs="*", metavar="ファイル", help="全行を検査するファイル（名前を問わない。--base とどちらか一方）")
     d.add_argument("--base", default=None, help="マージ先のブランチ名。分岐点からの差分の設計成果物の、変えた行を検査する")
     d.add_argument(start_point.REMOTE_OPTION, default=None, help=f"起点のリモート名（既定は {start_point.WORKTREE_REMOTE}）")

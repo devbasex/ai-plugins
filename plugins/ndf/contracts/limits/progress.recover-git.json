@@ -1,0 +1,7 @@
+{
+  "summary": "スプリントブランチにだけあるコミットで止まった工程への回答（ndf progress recover）が、push 先への照会・取得・マージ・push を終えるまでの締め切りの秒。届けば止まり、同じ recover の再実行で記録から続く",
+  "seconds": 300,
+  "read_by": [
+    "ndf.progress.recover"
+  ]
+}

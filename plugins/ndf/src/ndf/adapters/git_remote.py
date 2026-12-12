@@ -5,12 +5,17 @@ push の URL は、ブランチの削除（`release_ports`）と設計文書の�
 参照の取得（`fetch_ref`）は `FETCH_HEAD` のファイルを読まない。取得の後に同じリポジトリでほかの取得が `FETCH_HEAD` を書き換えると、
 別の取得先のコミットを取り違えるためである（#3317・PR 5319 の r3-5・r4-3）。PR の HEAD の取得（`pull_pins.fetch_pull`）と、
 書き足しの後の HEAD の確かめと片付け（`release_local.check_after_guide`・`release_ports._Real.pushed_head`）が、同じ取得を使う。
+
+URL の読み取り（`without_credentials` から後ろ。#4987）は git を起動しない。残る認証情報の見分けと除き方、git へ渡す設定の URL が
+push 先に当たるかの判定（git の `urlmatch.c` と同じ突き合わせ）を持つ。
 """
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import NamedTuple, Optional
+from urllib.parse import SplitResult, unquote, urlsplit
 
+from ndf.adapters import run_log
 from ndf.adapters.git import END_OF_OPTIONS, Git, GitError, github_target, mask_urls
 
 # 利用者の `push.followTags`・`push.recurseSubmodules` が、ほかの参照や別のリポジトリへの送信を足さないようにする `git push` の指定
@@ -87,12 +92,20 @@ def fetch_ref(g: Git, remote: str, ref: str) -> str:
     return fetched if fetched is not None else _fetch_by_sha(g, remote, ref)
 
 
-def _fetch_by_sha(g: Git, remote: str, ref: str) -> str:
-    """`fetch --porcelain` の無い Git での `fetch_ref`。`ls-remote` は末尾の一致で当たるので、名前が `ref` と同じ行だけを読む。"""
-    listed = g.attempt("ls-remote", END_OF_OPTIONS, remote, ref)
+def remote_tips(g: Git, remote: str, *refs: str) -> list[Optional[str]]:
+    """リモートの参照 `refs`（`refs/...` の完全な名前）の先頭の SHA を、1 回の照会で順に返す（無い参照は None）。照会できなければ `GitError`。
+
+    `ls-remote` は末尾の一致で当たるので、名前が同じ行だけを読む。"""
+    listed = g.attempt("ls-remote", END_OF_OPTIONS, remote, *refs)
     if listed.returncode != 0:
-        raise GitError(f"{remote} の {ref} を照会できない: {mask_urls(listed.stderr.strip())}")
-    sha = next((s for s, _, name in (line.partition("\t") for line in listed.stdout.splitlines()) if name == ref), None)
+        raise GitError(f"{remote} の {' '.join(refs)} を照会できない: {mask_urls(listed.stderr.strip())}")
+    found = {name: sha for sha, _, name in (line.partition("\t") for line in listed.stdout.splitlines())}
+    return [found.get(ref) for ref in refs]
+
+
+def _fetch_by_sha(g: Git, remote: str, ref: str) -> str:
+    """`fetch --porcelain` の無い Git での `fetch_ref`。"""
+    (sha,) = remote_tips(g, remote, ref)
     if sha is None:
         raise GitError(f"{remote} に {ref} が無い")
     got = g.fetch_commits(remote, [sha])
@@ -102,3 +115,101 @@ def _fetch_by_sha(g: Git, remote: str, ref: str) -> str:
             f"代わりの経路も失敗した。Git を {PORCELAIN_GIT} 以降へ更新して実行し直す: {mask_urls(got.stderr.strip())}"
         )
     return sha
+
+
+_DEFAULT_PORTS = {"http": 80, "https": 443, "ssh": 22, "ftp": 21, "ftps": 990}
+
+
+class _UrlParts(NamedTuple):
+    """URL を分けた値。`port` は、書いてあればその番号、省けば既定の番号（知らないスキームは None）。"""
+
+    split: SplitResult
+    host: str
+    port: Optional[int]
+
+
+def _url_parts(url: str) -> Optional[_UrlParts]:
+    """スキームを持つ URL を分けた値。スキームが無いか、形が壊れていれば None。"""
+    if "://" not in url:
+        return None
+    try:
+        found = urlsplit(url)
+        port = found.port
+    except ValueError:  # noqa: NDF401 利用者の入力: 形の壊れた URL は呼び手が使わない側へ倒す
+        return None
+    host = found.hostname if found.hostname is not None else ""
+    return _UrlParts(found, host, port if port is not None else _DEFAULT_PORTS.get(found.scheme))
+
+
+def _web(found: _UrlParts) -> bool:
+    return found.split.scheme in ("http", "https")
+
+
+def _bare(found: _UrlParts) -> str:
+    """利用者の欄を除いた `<ホスト>[:<ポート>]`（元の書き方のまま）。"""
+    return found.split.netloc.rpartition("@")[2]
+
+
+def without_credentials(url: str) -> str:
+    """URL から認証情報を除いた形。HTTP(S) は利用者の欄・クエリ・フラグメントごと、ほかはパスワードがあるときだけ利用者名を残して除く。"""
+    found = _url_parts(url)
+    if found is None:
+        return url
+    if _web(found):
+        return found.split._replace(netloc=_bare(found), query="", fragment="").geturl()
+    if found.split.password is None:
+        return url
+    return found.split._replace(netloc=f"{found.split.username}@{_bare(found)}").geturl()
+
+
+def carries_credential(url: str) -> bool:
+    """URL がパスワードかトークンを含みうるか（通信すると `git-remote-https` の引数や追跡の出力に出る）。
+
+    HTTP(S) のクエリとフラグメントは、名前から中身を見分けられないので、あれば含むとみなす。形の壊れた URL も同じ。"""
+    if "://" not in url:
+        return False
+    found = _url_parts(url)
+    if found is None:
+        return True
+    parts = found.split
+    if parts.password is not None:
+        return True
+    if not _web(found):
+        return False
+    return bool(parts.query or parts.fragment) or (parts.username is not None and run_log.redact(parts.username) != parts.username)
+
+
+def web_username(url: str) -> Optional[str]:
+    """HTTP(S) の URL の利用者名（無ければ None）。トークンのこともあるので、引数や設定ファイルへ書かない。"""
+    found = _url_parts(url)
+    return unquote(found.split.username) if found is not None and _web(found) and found.split.username else None
+
+
+def is_relative_path(url: str) -> bool:
+    """ローカルの相対パスか（git は打った場所の worktree を基準に解くので、別の場所で打つと別のリポジトリを指しうる）。"""
+    if "://" in url or url.startswith("/"):
+        return False
+    return ":" not in url.partition("/")[0]
+
+
+def _host_matches(want: str, got: str) -> bool:
+    """`*` は、ドットで区切った 1 つの部分に当たる。"""
+    pairs = list(zip(want.split("."), got.split(".")))
+    return want.count(".") == got.count(".") and all(w in ("*", g) for w, g in pairs)
+
+
+def config_subsection(subsection: str, url: str) -> Optional[str]:
+    """`credential.<URL>.*`・`http.<URL>.*` の URL が push 先 `url` に当たれば、利用者名を除いたその URL。当たらなければ None。
+
+    利用者名を除くのは、通信には利用者名の無い URL を使い、利用者名をここで突き合わせるためである。"""
+    want, got = _url_parts(subsection), _url_parts(url)
+    if want is None or got is None:
+        return None
+    if (want.split.scheme, want.port) != (got.split.scheme, got.port) or not _host_matches(want.host, got.host):
+        return None
+    if want.split.username is not None and want.split.username != got.split.username:
+        return None
+    prefix, path = unquote(want.split.path).rstrip("/"), unquote(got.split.path)
+    if path != prefix and not path.startswith(f"{prefix}/"):
+        return None
+    return want.split._replace(netloc=_bare(want)).geturl()

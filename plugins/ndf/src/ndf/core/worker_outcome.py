@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf import cli, contracts
-from ndf.adapters import claude
+from ndf.adapters import claude, git_remote
 from ndf.contracts import internal, result, worker_paths
 from ndf.contracts.causes import HELD_COMMITS
 from ndf.contracts.worker_kinds import PRODUCT_VERSION
@@ -215,11 +215,17 @@ def outcome_of(
 
 
 def _held_of(report: Mapping[str, Any]) -> Optional[dict[str, Any]]:
-    """原因が `held_commits` で、`outputs.held` の形が合う結果ファイルの停止の値（形が違えばほかの停止と同じく incomplete にする）。"""
+    """原因が `held_commits` で、`outputs.held` の形が合う結果ファイルの停止の値（形が違えばほかの停止と同じく incomplete にする）。
+
+    push 先の URL が認証情報か利用者名を残すか、相対パスのときも受けない（記録と質問に載せず、別のリポジトリへ解かせない。#4987）。"""
     cause, held = report.get("cause"), result.outputs_of(report).get("held")
     if not isinstance(cause, dict) or cause.get("kind") != HELD_COMMITS or held is None:
         return None
-    return None if contracts.schema_errors({"held": held}, OUTPUTS_SCHEMA) else held
+    if contracts.schema_errors({"held": held}, OUTPUTS_SCHEMA):
+        return None
+    url = held["url"]
+    usable = not git_remote.carries_credential(url) and not git_remote.is_relative_path(url)
+    return held if usable and git_remote.without_credentials(url) == url else None
 
 
 class Uncleared(Exception):

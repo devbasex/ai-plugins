@@ -15,6 +15,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Optional
 
+from ndf.adapters.git_parse import HEADS, repo_of_url
 from ndf.contracts import causes, result, review_gaps
 from ndf.contracts.causes import HELD_COMMITS as HELD_COMMITS
 from ndf.core import route
@@ -336,11 +337,13 @@ def held_state(rows: Sequence[tuple[str, Mapping[str, Any]]], stop: int) -> Held
     return HeldState(rnd, first, str(latest[-1]["choice"]) if latest else None, operation, **firsts)
 
 
-def held_question_number(first: int, answered: Optional[str]) -> Optional[int]:
-    """今回答を待つ質問の番号（回の最初の質問 `first` と、その回の最後の回答 `answered` から）。待つ質問が無ければ None。"""
+def held_question_number(held: Mapping[str, Any], first: int, answered: Optional[str]) -> Optional[int]:
+    """今回答を待つ質問の番号（回の最初の質問 `first` と、その回の最後の回答 `answered` から）。待つ質問が無ければ None。
+
+    リモートのスプリントブランチにだけあるコミット（`commits`）が無い停止は、外すものが無いので質問 2 を持たない。"""
     if answered is None:
         return first
-    return 2 if answered == KEEP_PRIVATE else None
+    return 2 if answered == KEEP_PRIVATE and held["commits"] else None
 
 
 def _held_text(held: Mapping[str, Any], number: int) -> str:
@@ -351,7 +354,8 @@ def _held_text(held: Mapping[str, Any], number: int) -> str:
                 "このコミットを公開の設計 PR に載せてよいですか。",
                 f"公開先: {held['pr']}",
                 f"push 先: {held['url']}",
-                f"公開されるコミット（スプリントブランチにだけあるもの）: {' '.join(own)}",
+                f"更新する git ref: {held['branch_ref']} {held['design_ref']}",
+                f"公開されるコミット（スプリントブランチにだけあるもの）: {' '.join(own) if own else 'なし'}",
                 f"公開されるコミット（手元だけのもの）: {' '.join(local) if local else 'なし'}",
                 f"中身を確かめるコマンド: git show {' '.join(held['published'])}",
             ]
@@ -374,7 +378,7 @@ def held_questions(held: Mapping[str, Any], stop: int, round: int, first: int, a
 
     `held` は停止の値に公開先（`pr`）と退避先（`backup_ref`）を足したもの。出し直した回の質問は回の番号を含むので、
     前の回の同じ質問と `question_key` が違う。回答の確かめ（`ndf progress recover`）も同じ関数で組み直すので、本文はここだけが持つ。"""
-    number = held_question_number(first, answered)
+    number = held_question_number(held, first, answered)
     if number is None:
         return None
     _, header, options = _HELD_ASK[number]
@@ -383,9 +387,9 @@ def held_questions(held: Mapping[str, Any], stop: int, round: int, first: int, a
     return [single_choice(_held_text(held, number) + again, header, shown)]
 
 
-def held_accepts(first: int, answered: Optional[str]) -> dict[str, str]:
+def held_accepts(held: Mapping[str, Any], first: int, answered: Optional[str]) -> dict[str, str]:
     """今回答を待つ質問で受け付ける選択肢 → その名前。"""
-    number = held_question_number(first, answered)
+    number = held_question_number(held, first, answered)
     return {} if number is None else {choice: label for choice, label, _ in _HELD_ASK[number][2]}
 
 
@@ -405,25 +409,50 @@ def held_recovery(machine_id: str, stage: str, stop: int, held: Mapping[str, Any
     questions = held_questions(held, stop, state.round, state.first, state.answer)
     if questions is None:
         return out
-    number = held_question_number(state.first, state.answer)
+    number = held_question_number(held, state.first, state.answer)
     assert number is not None
     choices = [
         {"choice": choice, "label": label, "command": _recover_cmd(machine_id, stage, stop, choice, ask=_ANSWER_ASK)}
-        for choice, label in held_accepts(state.first, state.answer).items()
+        for choice, label in held_accepts(held, state.first, state.answer).items()
     ]
     return {**out, "questions": questions, "choices": choices, "ask_source": _HELD_ASK[number][0]}
 
 
 def published_of(events: Sequence[Any]) -> tuple[str, ...]:
-    """工程の事象の並びから、利用者が公開を承認したコミットの SHA（すべての停止の和。#4987）。
+    """工程の事象の並びから、利用者が公開を承認し、送り始めたコミットの SHA（すべての停止の和。#4987）。
 
-    push のステップと fix-push は、この中で設計 PR に無いコミット（公開を取り消されたもの）を送らない。"""
+    push のステップと fix-push は、この中で設計 PR に無いコミット（公開を取り消されたもの）を送らない。`recovery_applying`
+    （push の直前の記録）の無い承認は数えない。マージが衝突して一度も送っていないコミットは取り消されえず、利用者が衝突を
+    解いた後の最初の push が送るためである。記録の後に中断した push は、届いたか分からないので数える。"""
     found: dict[str, None] = {}
-    for ev in events:
-        payload = ev.draft.payload
-        if ev.draft.kind == "recovery_answered" and payload and payload.get("choice") == INCLUDE:
+    rows = [(ev.draft.kind, ev.draft.payload) for ev in events if ev.draft.payload]
+    started = {p["stop"] for kind, p in rows if kind == "recovery_applying" and "merge" in p}
+    for kind, payload in rows:
+        if kind == "recovery_answered" and payload.get("choice") == INCLUDE and payload["stop"] in started:
             found.update(dict.fromkeys(payload["published"] if "published" in payload else []))
     return tuple(found)
+
+
+def held_differences(held: Mapping[str, Any], planned: Optional[Mapping[str, Any]], repo: Optional[str]) -> list[str]:
+    """worker が報告した停止の値のうち、プランの差し込み `planned` とステートマシンのリポジトリ `repo`（リモートの URL）に合わない項目。
+
+    質問が示す設計 PR と、`recover` の push 先・git ref を同じものにするためである。プランの値を読めなければ全項目を合わないとする。"""
+    if planned is None:
+        return ["プランの差し込みの値を読めない"]
+    tree = held["worktree"]
+    pairs = {
+        "remote": (held["remote"], planned.get("remote")),
+        "branch_ref": (held["branch_ref"], f"{HEADS}{planned.get('branch')}"),
+        "design_ref": (held["design_ref"], f"{HEADS}{planned.get('design_branch')}"),
+        "worktree.branch": (tree["branch"], planned.get("branch")),
+        "worktree.path": (Path(tree["path"]).resolve(), Path(str(planned.get("worktree"))).resolve()),
+    }
+    wrong = [name for name, (got, want) in pairs.items() if got != want]
+    # GitHub の URL でないリポジトリは名前を比べられない。push 先は `recover` が利用者のリモートの設定と突き合わせる
+    want_repo = repo_of_url(repo) if repo else None
+    if want_repo is not None and repo_of_url(held["url"]) != want_repo:
+        wrong.append("url")
+    return wrong
 
 
 def with_held(draft: Any, report: Mapping[str, Any]) -> Any:
@@ -433,6 +462,13 @@ def with_held(draft: Any, report: Mapping[str, Any]) -> Any:
     if held is None or causes.kind_of(payload["cause"]) != HELD_COMMITS:
         return draft
     return replace(draft, payload={**payload, "outputs": {"held": held}})
+
+
+def without_held(draft: Any, wrong: Sequence[str]) -> Any:
+    """停止の値が工程に合わない失敗の下書きから値を外し、原因を `bad_report` にする（承認を求めない）。`wrong` は合わない項目。"""
+    detail = f"worker が報告した停止の値が、この工程のリポジトリ・設計 PR・スプリントブランチに合わない: {'・'.join(wrong)}"
+    kept = {k: v for k, v in draft.payload.items() if k != "outputs"}
+    return replace(draft, payload={**kept, "cause": causes.cause("bad_report", detail)})
 
 
 def held_of(payload: Mapping[str, Any]) -> Optional[Mapping[str, Any]]:

@@ -33,7 +33,7 @@ USAGE_LIMIT = "usage_limit"
 FIXED_REASONS = {"fix-push": "push_failed", "fix-base": "base_conflict"}
 CHECK_REASONS = ("test_failed", "check_failed", "base_conflict")
 # 修正を確かめる検査がこの理由で止まれば、その修正の効果は 0。ほかの理由は検査できていないので指標を書かない
-FAILED_CHECKS = (*CHECK_REASONS, "push_rejected")
+FAILED_CHECKS = (*CHECK_REASONS, causes.PUSH_REJECTED)
 # 選択の記録の規則の番号（AI が判断している分岐の一覧。docs/specifications/ndf-rebuild-scripted-flow.md の「洗い出しの一覧」）。
 # 止まったプランの再開点（R03）、衝突で止まったときのマージ（R10）、承認の回答の後のルート（R13）
 RULE_STOPPED, RULE_CONFLICT, RULE_ANSWER = "R03", "R10", "R13"

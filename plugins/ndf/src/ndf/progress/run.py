@@ -864,7 +864,7 @@ def _run_step(d: Drive, v: View, s: stages.StageDef, step: stages.StepDef) -> li
         d.warnings.extend(redo.note_merged(d.st, v, rec, d.env.pulls_of_head))
     if res.status == result.OK:
         d.warnings.extend(d.env.lane_published(v, s, step, res.report))
-    return _step_draft(v, s, step, prog, res)
+    return recover.checked_held(d.st, v.machine_id, work_dir, _step_draft(v, s, step, prog, res))
 
 
 def _finish_stage(d: Drive, v: View, s: stages.StageDef) -> None:

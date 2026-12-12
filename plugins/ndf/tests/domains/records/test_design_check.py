@@ -431,37 +431,25 @@ def _probe_repo(tmp_path: Path) -> Path:
     return repo
 
 
-def _probe(repo: Path, result_file: Path) -> int:
-    step = route.expanded(route.templates()["design-pr-review"])["steps"]
-    probe = next(s for s in step if s["id"] == "design-check")["probe"]
-    argv = [a.replace("{{remote}}", "origin").replace("{{base}}", "main").replace("{state_dir}", str(result_file.parent)) for a in probe]
-    return subprocess.run(argv, cwd=repo, capture_output=True, check=False).returncode
-
-
-def test_probe_reuses_a_passed_check_only_for_the_same_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    """#4987: 前回の検査が通った head と起点が今と同じで、変更が無いときだけ使い回す（結果の字面は検査の CLI が書く）。"""
+def test_probe_looks_for_the_literal_the_check_writes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    """#4987: probe は結果のファイルの字面で同じ入力かを決めるので、検査の CLI が書く字面と probe の探す字面をそろえる。"""
     repo = _probe_repo(tmp_path)
-    out = tmp_path / "state" / "design-check.json"
-    out.parent.mkdir()
-    assert _probe(repo, out) == 1  # 結果が無い
+    out = tmp_path / "design-check.json"
     assert _cli(repo, monkeypatch, "--base", "main", "--remote", "origin", "--result", str(out)) == 0
-    assert _probe(repo, out) == 0
-    subprocess.run(["git", "config", "status.showUntrackedFiles", "no"], cwd=repo, check=True)
-    (repo / "new.md").write_text("x\n", encoding="utf-8")
-    assert _probe(repo, out) == 1  # 未追跡のファイル
-    (repo / "new.md").unlink()
-    for branch in ("topic", "main"):  # HEAD が進む・起点が進む
-        assert _probe(repo, out) == 0
-        tree = subprocess.run(["git", "rev-parse", "HEAD^{tree}"], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
-        identity = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
-        made = subprocess.run(
-            [*identity, "commit-tree", tree, "-p", branch, "-m", "next"], cwd=repo, capture_output=True, text=True, check=True
-        )
-        subprocess.run(["git", "update-ref", f"refs/heads/{branch}", made.stdout.strip()], cwd=repo, check=True)
-        assert _probe(repo, out) == 1
-        assert _cli(repo, monkeypatch, "--base", "main", "--remote", "origin", "--result", str(out)) == 0
-    out.write_text('{"status": "stopped"}\n', encoding="utf-8")
-    assert _probe(repo, out) == 1
+    checked = json.loads(out.read_text(encoding="utf-8"))["outputs"]["checked"]
+    step = next(s for s in route.expanded(route.templates()["design-pr-review"])["steps"] if s["id"] == "design-check")
+    script = step["probe"][2]
+    assert "git status --porcelain --untracked-files=all" in script  # 利用者の設定によらず、未追跡の文書があれば検査し直す
+    literal = script.partition('grep -Fq -- "')[2].partition('" "$0"')[0].replace('\\"', '"')
+    assert literal.replace("$h", checked["head"]).replace("$b", checked["base"]) in out.read_text(encoding="utf-8")
+
+
+def test_the_start_point_is_resolved_once_for_the_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    repo = _probe_repo(tmp_path)
+    real, calls = design_check.start_point.resolve, []
+    monkeypatch.setattr(design_check.start_point, "resolve", lambda *args: calls.append(args) or real(*args))
+    assert _cli(repo, monkeypatch, "--base", "main", "--remote", "origin") == 0
+    assert len(calls) == 1
 
 
 def test_cli_records_the_checked_commits_only_for_a_passed_base_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:

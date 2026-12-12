@@ -158,6 +158,45 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "design push",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        },
+        "refs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "送る git ref。最後の 1 つが設計 PR のブランチ",
+          "x-ndf-positional": true
+        },
+        "--remote": {
+          "type": "string",
+          "description": "push に使うリモート名"
+        },
+        "--published": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "利用者が公開を承認して送ったコミットの SHA（1 つずつ繰り返す）"
+        }
+      },
+      "required": [
+        "subcommand",
+        "refs",
+        "--remote",
+        "--published"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "glossary meanings",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },

@@ -131,13 +131,21 @@ def _lines_of(changed: _Changed, part: Optional[_Part], before: Optional[str], a
     return lines
 
 
-def from_base(root: Path, base: str, remote: str, git_of: Callable[[Path], git.Git] = git.Git) -> list[Target]:
-    """起点との分岐点から worktree までに足した・変えた・名前を変えた設計成果物と、ファイルごとに見る行。"""
-    g = git_of(root)
+def _start_of(g: git.Git, base: str, remote: str) -> str:
     try:
-        _, start = start_point.resolve(g, base, remote)
+        return start_point.resolve(g, base, remote)[1]
     except start_point.StartPointError as exc:
         raise DesignCheckError(exc.detail) from None
+
+
+def from_base(
+    root: Path, base: str, remote: str, git_of: Callable[[Path], git.Git] = git.Git, *, start: Optional[str] = None
+) -> list[Target]:
+    """起点との分岐点から worktree までに足した・変えた・名前を変えた設計成果物と、ファイルごとに見る行。
+
+    `start` は `checked_at` が解いた起点の SHA。渡せば解き直さず、記録する起点と検査に使う起点を同じ値にする。"""
+    g = git_of(root)
+    start = start if start is not None else _start_of(g, base, remote)
     try:
         fork = g.merge_base(start, "HEAD")
         changed = _name_status(g.run(*_NAMES_DIFF, fork, "--"))
@@ -169,11 +177,9 @@ def from_base(root: Path, base: str, remote: str, git_of: Callable[[Path], git.G
 def checked_at(root: Path, base: str, remote: str, git_of: Callable[[Path], git.Git] = git.Git) -> dict[str, str]:
     """検査する作業場所の HEAD と起点の SHA。`design-check` の `probe` が、同じ入力で通った結果の使い回しを決める（#4987）。"""
     g = git_of(root)
+    start = _start_of(g, base, remote)
     try:
-        _, start = start_point.resolve(g, base, remote)
         head = g.commit_or_none("HEAD")
-    except start_point.StartPointError as exc:
-        raise DesignCheckError(exc.detail) from None
     except git.GitError as exc:
         raise DesignCheckError(f"HEAD を読めない: {exc}") from None
     if head is None:

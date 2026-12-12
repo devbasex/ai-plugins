@@ -16,6 +16,7 @@ import errno
 import json
 import os
 import secrets
+import shutil
 import stat
 import time
 from collections.abc import Callable, Iterator, Mapping
@@ -60,6 +61,9 @@ REVIEW_SCHEMA = "schemas/ndf-settings/review.schema.json"
 LOCK_NAME = "review-settings.lock"
 # 同じステートマシンへの `recover` を 1 つずつにする、進捗 DB 単位の排他のキー（`store.run_lock`。`{}` はステートマシンの ID）
 RECOVER_LOCK = "{}#recover"
+# held_commits の停止の git の操作全体の締め切り（contracts/limits/）と、停止ごとの隔離したリポジトリを置くディレクトリ（作業の保存先の下）
+HELD_GIT = "progress.recover-git"
+HELD_DIR = "held-git"
 # 設定が無いときに作る中身。cross-review が読むのは version 1 だけで、version 1 は重点 `focus` を必須にするので空の重点を置く
 NEW_SETTINGS: dict[str, Any] = dict(version=1, focus=[])
 READ_VERSION = NEW_SETTINGS["version"]
@@ -416,6 +420,25 @@ def _held_values(v: View, s: stages.StageDef, stop: int, held: Mapping[str, Any]
     return {**held, "pr": review_pr_url(v, s, machine_repo(st, v.machine_id)), "backup_ref": backup}
 
 
+def checked_held(st: store.Store, machine_id: str, work_dir: Path, drafts: list[model.EventDraft]) -> list[model.EventDraft]:
+    """失敗の下書きが持つ停止の値を、保存先 `work_dir` のプランの差し込みとステートマシンのリポジトリに突き合わせる。
+
+    合わない値は記録しない（worker の報告した git ref や URL が工程のものと違えば、示した設計 PR と別の場所への承認になる）。"""
+
+    def checked(draft: model.EventDraft) -> model.EventDraft:
+        held = run_failed.held_of(draft.payload) if draft.payload else None
+        if held is None:
+            return draft
+        try:
+            found = read_values(work_dir)
+        except (OSError, worker_paths.EntryError):  # ファイル: 読めない値とは突き合わせられないので、停止の値を使わない側へ倒す
+            found = None
+        wrong = run_failed.held_differences(held, found["values"] if found is not None else None, machine_repo(st, machine_id))
+        return run_failed.without_held(draft, wrong) if wrong else draft
+
+    return [checked(draft) for draft in drafts]
+
+
 def _held_failure(v: View, s: stages.StageDef, stop: int) -> Optional[model.Event]:
     """停止 `stop` が held_commits の失敗の事象なら、その事象。再実行した後の再送も同じ事象を読む。"""
     found = (e for e in v.row_events(s.name) if e.seq == stop and e.draft.kind == FAILED)
@@ -430,7 +453,7 @@ def _recover_held(st: store.Store, a: argparse.Namespace, cwd: Path, move: Move,
     held = run_failed.held_of(event_payload(ev)) if ev is not None else None
     if ev is None or held is None or sources is None:
         raise _Stop("precondition", f"停止 {a.stop} の held_commits の値か、承認の確かめの読み元が無い")
-    folder = work_root(st.root, v.machine_id) / "held" / f"stop-{a.stop}"
+    folder = work_root(st.root, v.machine_id) / HELD_DIR / _stop_folder(a.stop)
     values = _held_values(v, s, a.stop, held, st)
 
     def moved(answered: Mapping[str, Any]) -> bool:
@@ -450,7 +473,39 @@ def _recover_held(st: store.Store, a: argparse.Namespace, cwd: Path, move: Move,
         moved=moved,
         finish=finish,
     )
-    return held_recover.run(held_recover.Held(st, a, cwd, folder, values, ev.at.isoformat(), sources), ports)
+    deadline = time.monotonic() + limits.seconds(HELD_GIT)
+    return held_recover.run(held_recover.Held(st, a, cwd, folder, values, ev.at.isoformat(), sources, deadline), ports)
+
+
+def discard_held(st: store.Store, machine_id: str) -> None:
+    """続きに使わなくなった停止の隔離したリポジトリを消す（今も工程の停止であるものは残す。#4987）。
+
+    `recover` が動いていれば触れない（`recover` は終えた停止のものを自分で消し、残りは次に工程を動かす操作が消す）。"""
+    held = work_root(st.root, machine_id) / HELD_DIR
+    if not held.is_dir():
+        return
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(_recover_lock(st, machine_id))
+        except model.Refused:  # noqa: NDF401 ファイル: ロックを持って動いている `recover` が使っているので触れない
+            return
+        v = _view_of(st, machine_id)
+        stops = [last_event(v.row_events(name), FAILED) for name, row in v.rows.items() if row.state == "failed"]
+        live = {_stop_folder(ev.seq) for ev in stops if ev is not None}
+        for left in (path for path in held.iterdir() if path.name not in live):
+            _remove_isolated(st, left)
+
+
+def _remove_isolated(st: store.Store, left: Path) -> None:
+    """隔離したリポジトリを消す。消せなくても、工程を動かした操作は確定しているので警告だけ残す。"""
+    try:
+        shutil.rmtree(left)
+    except OSError as exc:
+        st.warnings.append(f"続きに使わない隔離したリポジトリ {left} の削除に失敗した: {exc}")
+
+
+def _stop_folder(stop: int) -> str:
+    return f"stop-{stop}"
 
 
 # --- ndf progress recover ------------------------------------------------------------------
@@ -520,7 +575,7 @@ def _current_failure(v: View, s: stages.StageDef, stop: int) -> model.Event:
 def _checked_answer(v: View, s: stages.StageDef, a: argparse.Namespace, st: store.Store) -> dict[str, Any]:
     """記録の無い停止への回答を確かめ、記録する中身を返す。満たさなければ何も書かずに `_Stop`。
 
-    閲覧範囲を利用者に限れない保存先（`Store.private` が偽）には回答の文を残さない。再送に要るのは選択肢・値・戻し先だけだからである。"""
+    閲覧範囲を利用者に限れない保存先（`Store.private` が偽）には回答の文を残さない。再送に必要なのは選択肢・値・戻し先だけだからである。"""
     ev = _current_failure(v, s, a.stop)
     p = event_payload(ev)
     gaps = run_failed.failed_gaps(p["cause"] if isinstance(p.get("cause"), dict) else {}, p.get("step"), p.get("gaps"))

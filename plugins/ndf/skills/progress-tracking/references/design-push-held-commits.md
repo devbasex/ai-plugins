@@ -6,8 +6,14 @@
 
 ## 質問の仕方
 
-`metrics.recovery` の `questions` を**変えずに**、`development-workflow` の `references/asking.md` のレッドラインの手順で出す
-（`metadata.source` は `ask_source`）。出す前の記録（`ndf records reading add`）が無い回答は `recover` が受けない。
+次の順に進める。1 の記録は、ほかの判断の質問では任意だが、この復旧では必須である。記録が無いと、利用者が承認しても `recover` が
+回答を受けない。会話・並列開発のレーン・人のいない実行のどれでも、質問を出す側が作る。
+
+1. `metrics.recovery` の `questions` を変えずに使い、`development-workflow` の `references/approval-request.md` の
+   [「判断の質問」](../../development-workflow/references/approval-request.md#判断の質問) の手順で読み手役に確認させ、
+   `ndf records reading add --file <JSON>` で記録する
+2. 同じ `questions` を、`development-workflow` の `references/asking.md` のレッドラインの手順で出す。`metadata.source` は `ask_source` にする
+
 コミットの中身は、質問に載る `git show <SHA>` で利用者が手元で確かめる。
 
 | 順 | 区分 | 選択肢 | `recover` がすること |
@@ -16,6 +22,9 @@
 | | | `keep_private`（載せない） | 記録だけ。結果が次の質問を返す |
 | 2. リモートのスプリントブランチの履歴を書き換えてよいか | `ndf-ask:redline:C4` | `exclude`（書き換えてよい） | 対象のコミットを退避先（`backup_ref`）へ残し、スプリントブランチを戻して再実行する |
 | | | `hold`（書き換えない） | 記録だけ。工程は止まったまま |
+
+対象のコミットが手元だけにあり、`held.commits` が空の停止では、質問 2 は無い。リモートのスプリントブランチに外すものが無いためである。
+`keep_private` の結果の `summary` が示すコミットを、利用者が手元の HEAD から外した後に、同じ `summary` の `ndf progress retry` を打つ。
 
 ## 回答を打つ
 
@@ -32,8 +41,9 @@
 ## 並列開発のレーンと人のいない実行
 
 - レーン: 2 つの質問は hook `ask-forward` がオーガナイザーへ写す。回答が届いてから打つ
-- 人のいない実行: 今の質問の区分でセグメントを `判断が必要` で終える。人が「載せない」と回答したら、次のセグメントの
-  conductor が `keep_private` を打ち、返った質問 2 の区分でセグメントを終える。回答の無いまま、どの選択肢も打たない
+- 人のいない実行: 上の 1 の記録を作り、セグメントの報告に `結果: 判断が要る` と、今の質問の区分（`ask_source`）・質問・
+  判断の材料（`metrics.recovery` の `pr` と `held`）を書いて終える。人が「載せない」と回答したら、次のセグメントの conductor が
+  `keep_private` を打つ。質問 2 が返れば、同じように記録を作り、その区分で報告して終える。回答の無いまま、どの選択肢も打たない
 
 ## 断られたとき・中断したとき
 
@@ -43,4 +53,5 @@
 | 原因を除けば続く（手元の無視対象のファイル・別の clone・push の拒否・通信や認証の失敗） | 利用者に原因を伝え、除かれたら**同じ** `recover` を再実行する |
 | マージが衝突した | 利用者が手元で更新前の SHA をマージして衝突を解き、コミットした後に `ndf progress retry` |
 | URL が認証情報を含む | 利用者に credential helper への移し替えを頼み、同じ `recover` を再実行する |
+| push 先との通信が時間の上限（`progress.recover-git`）までに終わらない | 通信できる状態か確かめ、同じ `recover` を再実行する。済んだ操作は記録から飛ばす |
 | 途中で中断した | 同じ `recover` を再実行する。済んだ操作は記録から飛ばす |

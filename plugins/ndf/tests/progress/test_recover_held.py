@@ -7,18 +7,21 @@ from __future__ import annotations
 
 import json
 import subprocess
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from progress_records import load_sibling
 
+from ndf.adapters import git, git_remote
 from ndf.contracts import result, worker_kinds
 from ndf.core import route, worker_outcome
 from ndf.core.canonical_digest import question_key
 from ndf.core.plan import steps
-from ndf.domains.records import reading
+from ndf.domains.records import design_push, reading
 from ndf.progress import plan_runs, recover, run, run_failed
+from ndf.progress.gate import finishing
 from ndf.progress.recover import held as held_recover
 from ndf.progress.recover import held_git
 from ndf.progress.run_view import RECOVERY_ANSWERED, RECOVERY_APPLIED, RECOVERY_PUSHED
@@ -151,6 +154,39 @@ def test_a_worker_result_with_a_broken_held_value_stays_incomplete(world):
     assert said["cause"]["kind"] == "incomplete" and "outputs" not in said
 
 
+@pytest.mark.parametrize("url", ["https://name@host/o/r.git", "https://host/o/r.git?token=x", "../remote.git"])
+def test_a_worker_result_with_an_unusable_destination_is_not_recorded(world, url):
+    report = result.stopped("worker", "held_commits", "x", outputs={"held": {**world.held, "url": url}})
+    said = worker_outcome.outcome_of("fix-push", world.user / "result.json", report, [], {"attempts": 1})
+    assert said["cause"]["kind"] == "incomplete" and "outputs" not in said
+
+
+def _mismatches(world, repo="https://github.com/o/r", **held) -> list[str]:
+    planned = {"remote": "origin", "branch": BRANCH, "design_branch": DESIGN, "worktree": str(world.user)}
+    return run_failed.held_differences({**world.held, "url": "git@github.com:o/r.git", **held}, planned, repo)
+
+
+def test_the_held_values_must_match_the_stage(world):
+    assert _mismatches(world) == []
+    assert _mismatches(world, design_ref="refs/heads/main") == ["design_ref"]
+    assert _mismatches(world, branch_ref=DESIGN_REF, url="https://github.com/o/other") == ["branch_ref", "url"]
+    assert run_failed.held_differences(world.held, None, None)
+
+
+@pytest.mark.parametrize("planned", [DESIGN, "other", None])
+def test_a_mismatched_stop_asks_no_approval(st, world, monkeypatch, planned):
+    draft = run._failed_with(SimpleNamespace(name=STAGE), "design-pr-review", 0, {"kind": "held_commits", "detail": "x"})
+    draft = run_failed.with_held(draft, {"outputs": {"held": world.held}})
+    values = {"remote": "origin", "branch": BRANCH, "design_branch": planned, "worktree": str(world.user)}
+    monkeypatch.setattr(recover, "read_values", lambda _dir: {"values": values} if planned is not None else None)
+    monkeypatch.setattr(recover, "machine_repo", lambda _st, _tid: None)
+    (got,) = recover.checked_held(st, "tid", world.user, [draft])
+    if planned == DESIGN:
+        assert got is draft
+    else:
+        assert got.payload["cause"]["kind"] == "bad_report" and "outputs" not in got.payload
+
+
 def test_a_later_question_differs_from_the_earlier_one(world):
     held = {**world.held, "pr": "u", "backup_ref": "refs/heads/b"}
     keys = [question_key(run_failed.held_questions(held, 3, rnd, 2, None)) for rnd in (0, 1, 2)]
@@ -192,6 +228,17 @@ def test_keep_private_then_hold_then_reask(st, world):
     assert [c["choice"] for c in third["choices"]] == ["include", "keep_private"]
 
 
+def test_local_only_commits_have_no_second_question(st, world):
+    """外すコミットがリモートに無ければ、履歴の書き換えを問わず、手元を整理してから再実行する案内を返す。"""
+    tid, stop = _held_stop(st, world, commits=[], published=[world.local])
+    _show(world, st, tid)
+    got = _recover(world, st, tid, stop, "keep_private")
+    assert got["metrics"]["recovery"]["questions"] == [] and "ndf progress retry" in got["summary"] and world.local in got["summary"]
+    assert _recover(world, st, tid, stop, None, reask="exclude")["status"] == "stopped"
+    again = _recover(world, st, tid, stop, None, reask="include")["metrics"]["recovery"]
+    assert again["ask_source"] == "ndf-ask:redline:P4"
+
+
 def test_reask_is_refused_while_the_first_question_waits(st, world):
     tid, stop = _held_stop(st, world)
     got = _recover(world, st, tid, stop, None, reask="exclude")
@@ -206,7 +253,7 @@ def test_in_a_lane_only_the_matching_request_answer_is_accepted(st, world, answe
     tid, stop = _held_stop(st, world)
     rec = _show(world, st, tid)
     request = SimpleNamespace(body={"kind": "lane_question", "questions": rec["questions"]}, answer={"result": answered})
-    world.lane = SimpleNamespace(requests={"request-1": request})
+    world.lane = {"request-1": request}
     got = _recover(world, st, tid, stop, "include", via=via, answer_id="request-1")
     assert (got["status"] == "ok") is ok, got
     assert bool(_kinds(st, tid, RECOVERY_ANSWERED)) is ok
@@ -261,7 +308,7 @@ def test_include_sends_nothing_outside_the_approved_commits(st, world):
     assert _heads(world) == before
 
 
-def test_include_stops_on_a_conflict_without_pushing(st, world):
+def _conflicted(st, world) -> str:
     (world.user / "held").write_text("別の中身\n", encoding="utf-8")
     _git(world.user, "add", "held")
     _git(world.user, "commit", "-q", "-m", "衝突")
@@ -274,6 +321,30 @@ def test_include_stops_on_a_conflict_without_pushing(st, world):
 
     assert got["status"] == "stopped" and "held" in got["summary"]
     assert _heads(world) == before and _git(world.user, "rev-parse", "HEAD") == head
+    return tid
+
+
+def test_include_stops_on_a_conflict_without_pushing(st, world):
+    """何も送らず、一度も送っていないコミットを取り消されたものとして数えない（衝突を解いた後の push が送る）。"""
+    tid = _conflicted(st, world)
+    assert _kinds(st, tid, RECOVERY_ANSWERED)
+    assert run_failed.published_of(run.read(st, tid).events) == ()
+
+
+def test_the_worktree_is_left_alone_when_the_branch_changes_during_the_fetch(st, world, monkeypatch):
+    tid, stop = _held_stop(st, world)
+    _show(world, st, tid)
+    real = git.Git.fetch
+
+    def switching(self, remote, *refspecs):
+        done = real(self, remote, *refspecs)
+        if self.cwd == world.user:
+            _git(world.user, "switch", "-q", "-c", "other")
+        return done
+
+    monkeypatch.setattr(git.Git, "fetch", switching)
+    assert _recover(world, st, tid, stop, "include")["status"] == "ok"
+    assert _git(world.user, "rev-parse", "other") == _git(world.user, "rev-parse", BRANCH) == world.local
 
 
 def _blocked_by_an_ignored_file(st, world) -> tuple[str, int]:
@@ -373,10 +444,77 @@ def test_the_isolated_repository_keeps_only_the_remote_and_identity(tmp_path, wo
     assert iso.git.run("ls-remote", "--get-url", "ndf-held").strip() == str(world.remote)
 
 
+def test_an_interrupted_creation_is_started_over(tmp_path, world, monkeypatch):
+    real = git.Git.run
+
+    def interrupted(self, *args):
+        if args[:1] == ("config",) and "ndf-held" in args[1]:
+            raise OSError("中断")
+        return real(self, *args)
+
+    monkeypatch.setattr(git.Git, "run", interrupted)
+    with pytest.raises(OSError, match="中断"):
+        held_git.open_isolated(world.user, tmp_path / "iso", "origin", str(world.remote))
+    monkeypatch.setattr(git.Git, "run", real)
+    assert held_git.open_isolated(world.user, tmp_path / "iso", "origin", str(world.remote)).has(world.local)
+
+
+def test_a_merge_left_by_an_interruption_does_not_break_the_next_one(tmp_path, world):
+    iso = held_git.open_isolated(world.user, tmp_path / "iso", "origin", str(world.remote))
+    iso.fetch(REF, DESIGN_REF)
+    iso.git.run("worktree", "add", "-q", "--detach", str(iso.folder / held_git._MERGE_TREE), world.local)
+    merge = iso.merge(world.local, [world.s, world.d])
+    assert iso.git.is_ancestor(world.s, merge) and iso.git.is_ancestor(world.d, merge)
+    assert not (iso.folder / held_git._MERGE_TREE).exists() and not (iso.folder / "worktrees").exists()
+
+
+def test_the_git_operations_stop_at_the_deadline(tmp_path, world):
+    with pytest.raises(git.GitError, match="時間が残っていない"):
+        held_git.open_isolated(world.user, tmp_path / "iso", "origin", str(world.remote), time.monotonic() - 1)
+
+
+def test_the_tips_are_read_by_one_connection(tmp_path, world, monkeypatch):
+    iso = held_git.open_isolated(world.user, tmp_path / "iso", "origin", str(world.remote))
+    real, calls = git.Git.attempt, []
+
+    def counted(self, *args):
+        calls.append(args[0])
+        return real(self, *args)
+
+    monkeypatch.setattr(git.Git, "attempt", counted)
+    assert iso.heads(REF, f"{REF}-none", DESIGN_REF) == [world.s, None, world.d]
+    assert calls == ["ls-remote"]
+
+
+def test_leaving_a_stop_discards_its_isolated_repository(st, world):
+    tid, stop = _held_stop(st, world)
+    held = recover.work_root(st.root, tid) / recover.HELD_DIR
+    for name in (f"stop-{stop}", f"stop-{stop - 1}", f"stop-{stop}.new"):
+        (held / name).mkdir(parents=True)
+    recover.discard_held(st, tid)
+    assert [p.name for p in held.iterdir()] == [f"stop-{stop}"]  # 今の停止のものは残す
+    _append(st, tid, ("retry", "conductor", STAGE, None, "やり直し"))
+    recover.discard_held(st, tid)
+    assert list(held.iterdir()) == []
+
+
+@pytest.mark.parametrize("wrapper", [None, "lane-wrapper"])
+def test_a_lane_sprint_is_found_from_the_records_not_the_environment(st, monkeypatch, wrapper):
+    monkeypatch.delenv("NDF_RELAY_NAME", raising=False)
+    if wrapper is not None:
+        monkeypatch.setenv("NDF_RELAY_NAME", wrapper)
+    mine, other = SimpleNamespace(lane="a"), SimpleNamespace(lane="b")
+    view = SimpleNamespace(requests={"r1": mine, "r2": other})
+    monkeypatch.setattr(finishing.lane, "sprint_row", lambda _conn, tid: ("plan", "a", None) if tid == "in" else None)
+    monkeypatch.setattr(finishing.lane, "read_plan", lambda _conn, _pid: (view, []))
+    assert finishing._lane_requests(st, "in") == {"r1": mine}
+    assert finishing._lane_requests(st, "out") is None
+
+
 @pytest.mark.parametrize(
     "urls",
-    [["https://user:dummy-password@example.invalid/o/r.git"], ["/nowhere/other.git"], ["/a.git", "/b.git"]],
-    ids=["secret", "changed", "two"],
+    [["https://user:dummy-password@example.invalid/o/r.git"], ["/nowhere/other.git"], ["/a.git", "/b.git"], ["../remote.git"]],
+    ids=["secret", "changed", "two", "relative"],
 )
 def test_the_destination_is_refused_before_any_communication(tmp_path, world, urls):
     _git(world.user, "remote", "set-url", "origin", urls[0])
@@ -395,10 +533,11 @@ def test_the_destination_is_refused_before_any_communication(tmp_path, world, ur
         ("https://name@host/o/r.git", "https://host/o/r.git", False),
         ("https://name:pw@host:8443/o/r.git", "https://host:8443/o/r.git", True),
         ("ssh://git:pw@host/o/r.git", "ssh://git@host/o/r.git", True),
+        ("https://host/o/r.git?private_token=abc", "https://host/o/r.git", True),
     ],
 )
 def test_credentials_are_removed_and_detected(url, stripped, secret):
-    assert (held_git.without_credentials(url), held_git.carries_credential(url)) == (stripped, secret)
+    assert (git_remote.without_credentials(url), git_remote.carries_credential(url)) == (stripped, secret)
 
 
 def test_only_the_listed_settings_of_the_destination_are_passed():
@@ -415,19 +554,32 @@ def test_only_the_listed_settings_of_the_destination_are_passed():
     assert [k for k, _ in held_git.passed_config(entries, url)] == [entries[0][0], entries[1][0], entries[3][0]]
 
 
+@pytest.mark.parametrize(
+    ("subsection", "url", "found"),
+    [
+        ("https://host:443", "https://HOST/o/r.git", "https://host:443"),
+        ("https://*.example.com/", "https://git.example.com/o/r.git", "https://*.example.com/"),
+        ("https://*.example.com", "https://a.b.example.com/o/r.git", None),
+        ("https://name@host", "https://name@host/o/r.git", "https://host"),
+        ("https://name@host", "https://host/o/r.git", None),
+        ("https://host:8443", "https://host/o/r.git", None),
+        ("https://host/ot", "https://host/other/r.git", None),
+    ],
+)
+def test_the_url_of_a_setting_is_matched_like_git(subsection, url, found):
+    assert git_remote.config_subsection(subsection, url) == found
+
+
+def test_a_username_in_the_url_is_passed_only_by_the_environment():
+    assert held_git.passed_config([], "https://name@host/o/r.git") == [("credential.username", "name")]
+
+
 # --- 公開を取り消されたコミットを送らない（push のステップ） ----------------------------------------
 
 
-def _push_step(w, published: list[str]) -> subprocess.CompletedProcess:
-    values = {"repo": str(w.user), "worktree": str(w.user), "branch": BRANCH, "remote": "origin"}
-    values = {**values, "push_branches": [BRANCH, DESIGN], "published_commits": published}
-    step = json.loads((Path(route.__file__).parents[4] / "contracts/templates/parts/steps.json").read_text(encoding="utf-8"))
-    argv = step["steps"]["push-design"]["run"]
-    filled = []
-    for arg in argv:
-        name = next((n for n in ("push_branches", "published_commits") if "{{" + n + "}}" in arg), None)
-        filled += [arg.replace("{{" + name + "}}", v) for v in values[name]] if name else [arg.replace("{{remote}}", "origin")]
-    return subprocess.run(filled, cwd=w.user, capture_output=True, text=True, check=False)
+def _push_design(w, published: list[str]) -> dict:
+    """テンプレートの push のステップが、承認して公開したコミットのある工程で打つ `ndf records design push`。"""
+    return design_push.run(git.Git(w.user), "origin", [f"HEAD:{REF}", f"HEAD:{DESIGN_REF}"], published)
 
 
 def test_the_push_step_does_not_send_a_withdrawn_commit_again(world):
@@ -435,18 +587,66 @@ def test_the_push_step_does_not_send_a_withdrawn_commit_again(world):
     _git(world.user, "merge", "-q", "--no-edit", world.s, world.d)
     before = _heads(world)
 
-    refused = _push_step(world, [world.s])
+    refused = _push_design(world, [world.s])
 
-    assert refused.returncode == 1 and world.s in refused.stderr and _heads(world) == before
-    sent = _push_step(world, [world.d])  # 設計 PR にある承認済みのコミットは止めない
-    assert sent.returncode == 0, sent.stderr
-    assert _heads(world)[DESIGN_REF] == _git(world.user, "rev-parse", "HEAD")
+    assert refused["cause"]["kind"] == "push_rejected" and world.s in refused["summary"] and _heads(world) == before
+    sent = _push_design(world, [world.d])  # 設計 PR にある承認済みのコミットは止めない
+    assert sent["status"] == "ok", sent
+    assert _heads(world)[DESIGN_REF] == _heads(world)[REF] == _git(world.user, "rev-parse", "HEAD")
 
 
-def test_the_push_step_without_published_commits_pushes_as_before(world):
-    _git(world.user, "fetch", "-q", "origin")
-    _git(world.user, "merge", "-q", "--no-edit", world.s, world.d)
-    assert _push_step(world, []).returncode == 0
+SENT, TIP, GONE = "a" * 40, "b" * 40, "c" * 40
+
+
+class FakePush:
+    """`design_push` が起動する git の代わり。手元の HEAD は読むたびに変わる（確かめの間に利用者が動かした状態）。"""
+
+    def __init__(self, **answers: git.Completed) -> None:
+        self.heads, self.calls = iter([SENT, GONE]), []
+        fetched = git.Completed(0, f"* {'0' * 40} {TIP} FETCH_HEAD\n", "")
+        self.answers = {"fetch": fetched, "merge-base": git.Completed(0, "", ""), "rev-list": git.Completed(0, f"{SENT}\n", ""), **answers}
+
+    def __call__(self, args: list[str], cwd) -> git.Completed:
+        self.calls.append(args)
+        if args[0] == "rev-parse":
+            return git.Completed(0, f"{next(self.heads)}\n", "")
+        return self.answers[args[0]] if args[0] in self.answers else git.Completed(0, "", "")
+
+    def run(self, tmp_path: Path) -> dict:
+        return design_push.run(git.Git(tmp_path, self), "origin", [f"HEAD:{REF}", f"HEAD:{DESIGN_REF}"], [GONE])
+
+    @property
+    def pushed(self) -> list[list[str]]:
+        return [args for args in self.calls if args[0] == "push"]
+
+
+def test_the_push_step_sends_the_checked_commit_under_the_fetched_tip(tmp_path):
+    """確かめの後に手元の HEAD が動いても確かめた SHA を送り、先頭の照会と祖先の確かめを件数によらず 1 回で済ませる。"""
+    fake = FakePush()
+    assert fake.run(tmp_path)["status"] == "ok"
+    (push,) = fake.pushed
+    assert push[1:3] == ["--atomic", f"--force-with-lease={DESIGN_REF}:{TIP}"]
+    assert push[-2:] == [f"{SENT}:{REF}", f"{SENT}:{DESIGN_REF}"]
+    assert [args[0] for args in fake.calls] == ["rev-parse", "fetch", "merge-base", "rev-list", "push"]
+
+
+@pytest.mark.parametrize(
+    ("answers", "said"),
+    [
+        ({"merge-base": git.Completed(128, "", "fatal: 壊れた")}, "確かめられない"),
+        ({"merge-base": git.Completed(1, "", "")}, "祖先でない"),
+        ({"rev-list": git.Completed(128, "", "fatal: 壊れた")}, "確かめられない"),
+        # 設計 PR のブランチが消えていれば、届くコミットの全部を送ることになる
+        ({"fetch": git.Completed(128, "", "無い"), "rev-list": git.Completed(0, f"{SENT}\n{GONE}\n", "")}, GONE),
+        # ブランチがあるのに取得できない
+        ({"fetch": git.Completed(128, "", "切れた"), "ls-remote": git.Completed(0, f"{TIP}\t{DESIGN_REF}\n", "")}, "確かめられない"),
+    ],
+    ids=["ancestry-error", "diverged", "history-error", "deleted-branch", "fetch-error"],
+)
+def test_the_push_step_sends_nothing_it_cannot_confirm(tmp_path, answers, said):
+    fake = FakePush(**answers)
+    got = fake.run(tmp_path)
+    assert got["cause"]["kind"] == "push_rejected" and said in got["summary"] and fake.pushed == []
 
 
 def test_fix_push_reads_the_published_commits():

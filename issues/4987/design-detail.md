@@ -275,10 +275,13 @@ head と比較元を求める処理は、`from_base` の戻り値を変えずに
 | `recovery_target` | `progress/run_failed.py` | 変更 | 変えない | `design-pr-review` の失敗の原因が `held_commits` の停止も対象にする |
 | `held_questions` | `progress/run_failed.py` | 新設 | `held_questions(held: Mapping[str, Any], stop: int, round: int, first: int, answered: Optional[str]) -> Optional[list[dict[str, Any]]]` | 停止の値・最新の回の番号（`round`。最初の質問の回は 0）・その回の最初の質問の番号（`first`。第 0 回は 1、第 1 回以降は `recovery_reasked` の値）・その回に記録した最後の回答（`answered`）から、今答えを待つ質問の `questions` を組む。第 1 回以降の質問は、最初の質問か後の質問 2 かによらず回の番号を含むので、前の回の同じ質問と `question_key` が違う。その回に `hold`・`include`・`exclude` を記録していれば None。`recovery_of` と `recover` の両方がこれを呼ぶので、質問の本文は 1 か所で決まる |
 | `recovery_of` | `progress/run_failed.py` | 変更 | 変えない | `held_commits` の停止では、イベントの `outputs.held` に停止の番号・公開先・退避先と、`held_questions` の質問・受け付ける選択肢（設計書の「問い方」の表）を足す |
-| `recover` の承認の確かめ | `progress/recover.py` | 変更 | 変えない | `held_questions` の `questions` から `reading` と同じ計算で `question_key` を求め、記録の行にあるかを確かめる。経路は `NDF_RELAY_NAME` と計画から決め、レーンの中では `--answer-id` の回答の記録の選択肢と `question_key` を照合する |
+| `recover` の承認の確かめ | `progress/recover.py` | 変更 | 変えない | `held_questions` の `questions` から `reading` と同じ計算で `question_key` を求め、記録の行にあるかを確かめる。経路は、進捗の記録にあるスプリントとレーンの対応から決め、レーンのスプリントではそのレーンの `--answer-id` の回答の記録の選択肢と `question_key` を照合する |
 | `recover` の操作の前の確かめ | `progress/recover.py` | 変更 | 変えない | 最初に工程の記録を読み、設計書の「公開する push」の再開の表で分ける。`include` で `recovery_applied` があれば、宛先の解決も隔離したリポジトリの確かめもせずに、残った隔離したリポジトリを消して工程を打ち直す。`recovery_pushed` があれば、「操作の前の確かめ」を通らず、宛先を「宛先の固定」の 1・2・7 で固定して設計 PR の git ref が M を含むかだけを照会し、含めば手元の更新（5）から、含まなければ設計書の「公開を取り消されたとき」のとおりにする。どちらの記録も無い初回と再開では、設計書の「宛先の固定」で push の URL を一度だけ解き、利用者の設定を読まない隔離した bare リポジトリの一時的なリモート `ndf-held` に固定し、「操作の前の確かめ」の 1〜5 を、初回も再開も同じ順に行う |
 | `recover` の出し直し | `progress/recover.py` | 変更 | 選択肢 `--reask include` と `--reask exclude` を足す | 設計書の「`hold` の後に答えを変える」の手順 1 の表のとおりにする。第 0 回で質問が答えを待っている間と、`include` か `exclude` を記録した後は断る。最新の回が `hold` で閉じているときは、新しい回の番号と最初の質問の番号を `recovery_reasked` に記録する。第 1 回以降で質問が答えを待っているときだけ、今答えを待っている質問と指定した操作を比べる。対応する質問（`include` は質問 1、`exclude` は質問 2）なら、回の最初の質問が何であっても、記録を足さずにその質問を返す。対応しなければ、新しい回を記録する。操作も回答の記録もしない |
 | `recover` の操作 | `progress/recover.py` | 変更 | 変えない | `include` は一時的な作業場所で 2 つの先頭を 1 回のマージでまとめたマージのコミット M を作り、M が承認した「公開されるコミット」だけを足すことを確かめ、承認した 2 つの SHA を `--force-with-lease` の期待値にして 2 つの git ref へ atomic push する。`exclude` は退避用のコミットと atomic push を打つ。どちらも `ndf-held` へ打ち、済んだら工程を打ち直す。`keep_private`・`hold` は記録だけ |
+| `checked_held` | `progress/recover/__init__.py` | 新設 | `checked_held(st: store.Store, machine_id: str, work_dir: Path, drafts: list[model.EventDraft]) -> list[model.EventDraft]` | 停止を記録する前に、worker が報告したリモート・作業場所・2 つの git ref・push 先を、プランの差し込みとステートマシンのリポジトリに突き合わせる。1 つでも合わなければ値を記録せず、原因を `bad_report` にする。質問が示す設計 PR と、実際に送る git ref を同じものにするためである |
+| `discard_held` | `progress/recover/__init__.py` | 新設 | `discard_held(st: store.Store, machine_id: str) -> None` | 工程を打ち直す・開き直す・中止するなど、停止を離れる操作の後に、今の停止のものでない隔離したリポジトリを消す。`recover` が動いていれば触れない |
+| `design_push.run` | `domains/records/design_push.py` | 新設 | `run(g: git.Git, remote: str, refs: Sequence[str], published: Sequence[str]) -> dict[str, Any]` | 承認して公開したコミットがある工程の push のステップが、`ndf records design push` として打つ。送る SHA を 1 回だけ読み、設計書の「公開を取り消されたとき」の確かめと push の両方に使う |
 
 - `recover`（`held_commits`）
   - 事前条件: 回答は `--answer`・`--by` を持つ。レーンの中では `--answer-id` も持つ。`include`・`exclude` は、承認の確かめを通る
@@ -296,6 +299,8 @@ head と比較元を求める処理は、`from_base` の戻り値を変えずに
 | `recover`（`include`） | 手元の fast-forward が無視対象のファイルとぶつかる | M が追跡するパスと同じ名前の無視対象のファイルが利用者の作業場所にある | `git merge --ff-only --no-overwrite-ignore` の終了コード | ファイルと作業場所を変えずに止める。`recovery_pushed` だけを残し、`recovery_applied` は残さず、隔離したリポジトリも消さない | ぶつかったパス | 利用者がファイルを移した後、同じ `recover` を打つと、隔離したリポジトリの M で 5 からやり直す |
 | `fix-push`（worker） | 設計 PR の先頭のマージが無視対象のファイルとぶつかる | 作業場所に変更があって `recover` が手元の更新を見送った後、同じパスの無視対象のファイルがある | `git merge --no-overwrite-ignore` の終了コード | ファイルを上書きせず、何もコミットせずに作業を失敗として終える | ぶつかったパス | 利用者がファイルを移してから工程を打ち直す |
 | `recover`（`include`・`exclude`） | push が拒まれる | 先頭の変化・退避先の名前の重なり・保護や権限 | `git push` の終了コード | 確かめをやり直し、当たらなければ git の標準エラー（認証情報は伏せる）を示して止める | 理由 | 原因を除いた後、同じ `recover` を打ち直す |
+| `recover`（`include`・`exclude`） | 通信が締め切りまでに終わらない | リモートが応答しない | git の操作全体の締め切り（`contracts/limits/progress.recover-git.json`） | 動いている git を打ち切って止める。記録済みの状態は残る。利用者の作業場所を進める操作には締め切りを掛けない | 理由 | 通信できることを確かめ、同じ `recover` を打ち直す |
+| `design_push.run` | 設計 PR の先頭か履歴を読めない | 通信の失敗・作業場所が壊れている | `git.GitError` | 送らずに `push_rejected` で止める。祖先でない場合と理由の文を分ける | 理由 | 今の push の拒否と同じ |
 
 ### 単体テストの観点
 
