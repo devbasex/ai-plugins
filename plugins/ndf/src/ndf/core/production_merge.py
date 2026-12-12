@@ -99,8 +99,8 @@ def judge(section: object, base: str) -> Verdict:
 def start_branch_of(text: Optional[str], default: str) -> Optional[str]:
     """既定ブランチの設定の本文 `text` から、開発の起点の名前を決める。
 
-    ファイルが無い（None）か `branches.base` が無ければ既定ブランチ `default`。`branches.base` が空でない文字列ならその名前。
-    JSON として読めない・`branch_strategy` か `branches` が object でなければ None（起点を決められない）。
+    ファイルが無い（None）か `branches.base` の欄が無ければ既定ブランチ `default`。`branches.base` が空でない文字列ならその名前。
+    JSON として読めない・`branch_strategy` か `branches` が object でない・`branches.base` が空か文字列でなければ None（起点を決められない）。
     """
     if text is None:
         return default
@@ -116,8 +116,10 @@ def start_branch_of(text: Optional[str], default: str) -> Optional[str]:
     branches = section.get("branches") if isinstance(section, dict) else False
     if branches is False or (branches is not None and not isinstance(branches, dict)):
         return None
-    base = branches.get("base") if isinstance(branches, dict) else None
-    return base if isinstance(base, str) and base else default
+    if branches is None or "base" not in branches:
+        return default
+    base = branches["base"]
+    return base if isinstance(base, str) and base else None
 
 
 def judge_project_text(text: Optional[str], base: str, *, source_repo: str, repo: str) -> Verdict:

@@ -596,3 +596,16 @@ def test_environments_current_prints_the_state_names_and_block_and_warns_when_un
     code, got = _run(capsys, last_result, "environments", "current")
     assert (code, got["outputs"]["environments"]["state"], got["outputs"]["environments"]["names"]) == (0, "unreadable", [])
     assert got["warnings"]
+
+
+def test_environments_current_is_unreadable_when_the_github_client_cannot_be_made(
+    capsys, last_result, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def refuse(*_a: object, **_k: object) -> object:
+        raise records_cli.github_mod.GitHubError("認証が無い")
+
+    monkeypatch.setattr(records_cli, "_root", lambda args: tmp_path)
+    monkeypatch.setattr(records_cli, "_hub", refuse)
+    code, got = _run(capsys, last_result, "environments", "current")
+    assert (code, got["status"], got["outputs"]["environments"]["state"]) == (0, "ok", "unreadable")
+    assert got["warnings"] and got["outputs"]["environments"]["block"]

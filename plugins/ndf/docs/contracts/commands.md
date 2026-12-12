@@ -355,7 +355,7 @@
 | `ndf records close-release` | `--cwd`（string・任意）: 対象のリポジトリの中の位置（既定はカレントディレクトリ）<br>`--pr`（integer・必須）: 記録の PR（リリース記録と対応の記録を持つ PR）の番号<br>`--version`（string・必須）: 閉じるリリースの値（リリース記録の version）。渡した値の記録だけから代表とテストの記録を選ぶ<br>`--release`（integer・任意）: 本番の PR の番号。渡すとその本番の PR の記録だけから選ぶ<br>`--unit`（string・任意）: リリースの単位の名前（単位が 2 つ以上のリリース）。渡すとその単位の記録だけから選ぶ<br>`--stage`（string・必須・値 `デプロイ`・`リリース後テスト`・`振り返り`）: 最終工程（閉じる条件 3 の記録の求め方が決まる）<br>`--require`（boolean・任意）: リリース後テストの記録が無ければ閉じない |
 | `ndf records design check` | `--cwd`（string・任意）: 対象のリポジトリの中の位置（既定はカレントディレクトリ）<br>`files`（array of string・任意・位置）: 全行を検査するファイル（名前を問わない。--base とどちらか一方）<br>`--base`（string・任意）: マージ先のブランチ名。分岐点からの差分の設計成果物の、変えた行を検査する<br>`--remote`（string・任意）: 起点のリモート名（既定は .ndf/worktree.json の remote）<br>`--result`（string・任意）: 標準出力と同じ結果を書くファイル |
 | `ndf records design mock` | `--cwd`（string・任意）: 対象のリポジトリの中の位置（既定はカレントディレクトリ）<br>`--design-gate`（boolean・任意）: 工程の入力（環境変数 NDF_STAGE_INPUT）のレビューした HEAD を読む<br>`--pr`（integer・任意）: PR の番号。PR の今の head を読む（--issue が必要）<br>`--issue`（array of integer・任意）: --pr で確かめる Issue の番号（何度でも） |
-| `ndf records environments check` | `--cwd`（string・任意）: 対象のリポジトリの中の位置（既定はカレントディレクトリ）<br>`--file`（string・任意）: 確かめるファイル（既定は設定のディレクトリの定義のファイル） |
+| `ndf records environments check` | `--cwd`（string・任意）: 対象のリポジトリの中の位置（既定はカレントディレクトリ）<br>`--file`（string・任意）: 検証するファイル。省略すると、対象リポジトリのルートにある `.ndf/environments.json` を検証する |
 | `ndf records environments current` | `--cwd`（string・任意）: 対象のリポジトリの中の位置（既定はカレントディレクトリ） |
 | `ndf records glossary meanings` | `--cwd`（string・任意）: 対象のリポジトリの中の位置（既定はカレントディレクトリ） |
 | `ndf records glossary render` | `--cwd`（string・任意）: 対象のリポジトリの中の位置（既定はカレントディレクトリ）<br>`--check`（boolean・任意）: 書かずに、今と違うファイルを出す |

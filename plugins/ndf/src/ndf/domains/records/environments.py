@@ -20,6 +20,11 @@ def _unread_def(base: str, commit: str, cause: ed.UnreadableCause, problem: str)
     return ed.Definition(ed.UNREADABLE, (), base, commit, (problem,), cause)
 
 
+def unread_github(exc: Exception) -> ed.Definition:
+    """GitHub を読めない（クライアントを作れない・照会が失敗した）ときの定義。"""
+    return _unread_def("", "", ed.UnreadableCause.query_failed, f"GitHub を読めない: {exc}")
+
+
 def _defined_at(base: str, found: release_config.BranchEnv) -> ed.Definition:
     """ブランチ `base` の先頭のコミットの定義。ファイルがあるのに本文を読めなければ `unreadable`。"""
     if found.env_oid is not None and found.env_text is None:
@@ -59,7 +64,7 @@ def current(hub: GitHub) -> ed.Definition:
             return _unread_def("", facts.tip, ed.UnreadableCause.settings_broken, "既定ブランチの設定から起点を決められない")
         return _of_start(facts, base) if base == facts.default else _read_branch(hub, base)
     except GitHubError as exc:
-        return _unread_def("", "", ed.UnreadableCause.query_failed, f"GitHub を読めない: {exc}")
+        return unread_github(exc)
 
 
 def _recheck_selections(before: ed.Definition, commits: Sequence[str], until: Optional[str]) -> dict[str, str]:
@@ -103,5 +108,11 @@ def recheck_definitions(
 
 
 def check_file(path: Path) -> Optional[list[str]]:
-    """手元のファイルの形を確かめる。ファイルが無ければ None、形に合えば空、合わなければその理由。"""
-    return ed.problems_of(path.read_bytes()) if path.is_file() else None
+    """手元のファイルの形を確かめる。ファイルが無ければ None、形に合えば空、合わないか読めなければその理由。"""
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:  # noqa: NDF401 ファイル: 定義を置かないのは正しい状態なので、欠落として None で返す
+        return None
+    except OSError as exc:
+        return [f"ファイルを読めない: {exc.strerror}"]
+    return ed.problems_of(raw)

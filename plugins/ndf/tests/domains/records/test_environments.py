@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 import json
 
+import git_sandbox
 import pytest
 
 from ndf import contracts
@@ -464,6 +465,14 @@ def test_start_of_decides_the_base_from_the_default_branch_settings() -> None:
     assert production_merge.start_branch_of(json.dumps({"branch_strategy": {"branches": "x"}}), "main") is None
 
 
+@pytest.mark.parametrize("base", ["", 3, None, []])
+def test_an_invalid_branches_base_does_not_fall_back_to_the_default_branch(base: object) -> None:
+    text = json.dumps({"branch_strategy": {"branches": {"production": "main", "base": base}}})
+    assert production_merge.start_branch_of(text, "main") is None
+    d = environments.current(FakeHub(cfg=text, branches={"main": ("t1", DEV)}))
+    assert (d.state, d.cause) == (ed.UNREADABLE, ed.UnreadableCause.settings_broken)
+
+
 def test_current_reads_the_default_branch_definition_with_one_query() -> None:
     hub = FakeHub(branches={"main": ("t1", DEV)})
     d = environments.current(hub)
@@ -478,13 +487,18 @@ def test_current_follows_branches_base_and_reads_it_with_a_second_query() -> Non
 
 def test_current_ignores_the_working_tree_branches_base_and_remote_head(tmp_path, monkeypatch) -> None:
     # 条件 7: 手元の作業場所の定義・設定・refs/remotes/<remote>/HEAD を書き換えても、GitHub の値だけで決まる
-    (tmp_path / ".ndf").mkdir()
-    (tmp_path / ".ndf/environments.json").write_text(DEV)
-    (tmp_path / ".ndf/project.json").write_text(project(base="evil"))
-    monkeypatch.chdir(tmp_path)
+    git_sandbox.isolate_git(tmp_path, monkeypatch)
+    root = tmp_path / "r"
+    git_sandbox.sh(tmp_path, "init", "-q", str(root))
+    monkeypatch.chdir(root)
     hub = FakeHub(branches={"main": ("t1", None)})
-    d = environments.current(hub)
-    assert (d.state, d.base) == (ed.ABSENT, "main")
+    before = environments.current(hub)
+    (root / ".ndf").mkdir()
+    (root / ".ndf/environments.json").write_text(DEV)
+    (root / ".ndf/project.json").write_text(project(base="evil"))
+    git_sandbox.sh(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/evil")
+    assert environments.current(hub) == before
+    assert (before.state, before.base) == (ed.ABSENT, "main")
 
 
 @pytest.mark.parametrize(
@@ -543,3 +557,8 @@ def test_check_file_is_none_for_a_missing_file_and_lists_problems_for_a_bad_one(
     good.write_bytes(raw(env()))
     bad.write_bytes(b"{}")
     assert environments.check_file(good) == [] and environments.check_file(bad)
+
+
+def test_check_file_tells_an_unreadable_path_from_a_missing_one(tmp_path) -> None:
+    found = environments.check_file(tmp_path)  # ディレクトリは欠落ではない
+    assert found and "読めない" in found[0]

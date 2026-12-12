@@ -80,7 +80,7 @@ plugins/ndf/
 | `contracts/hooks/guards.json`・`contracts/limits/hook.git-rev-parse.json` | 変更・新設 | guard の説明と、git を起動する時間の上限 | — | — | — |
 | `contracts/templates/{design-merge,params,parts/steps}.json` | 変更 | 単発の `design-merge` の CI の確かめ、`merge` のステップの CI の記録 | — | — | — |
 | `src/ndf/domains/records/environments_decide.py` | 新設 | 定義の状態と有効な環境を決め、文を組み、値を伏せる | `progress.gate.checks`・`contracts` | モジュール | `problems_of`・`definition_of`・`active_names`・`basis_of`・`scope_section`・`block`・`private_values`・`masker`・`mask_private`・`unchanged`（新設） |
-| `src/ndf/domains/records/environments.py` | 新設 | GitHub への照会で起点を決めて定義を読む | `core.release_config`・`environments_decide` | モジュール | `current`・`recheck`・`check_file`・`pending`（新設） |
+| `src/ndf/domains/records/environments.py` | 新設 | GitHub への照会で起点を決めて定義を読む | `core.release_config`・`environments_decide` | モジュール | `current`・`recheck_definitions`・`check_file`・`pending`（新設） |
 | `src/ndf/domains/records/cli.py` | 変更 | `ndf records environments current / check / recheck / pending` | `environments` | モジュール | `_environments_current`・`_environments_check`・`_environments_recheck`・`_environments_pending`（新設） |
 | `src/ndf/domains/records/mvv_material_decide.py` | 変更 | 判定役の指示と材料に当たる範囲を足す | — | モジュール | `SYSTEM`・`prompt`（変更） |
 | `src/ndf/domains/records/mvv_gate.py` | 変更 | 判定の前に定義を読み、回答を残す形へ置き換え、定義を変える PR では省かない | `environments`・`core.release_config`・`progress.gate.checks` | モジュール | `judge_with`・`_judge_pull`・`_judge_inputs`・`_target`・`_bound`・`_recorded`（変更） |
@@ -88,7 +88,7 @@ plugins/ndf/
 | `src/ndf/progress/model.py` | 変更 | 残す形の値の集合と、文に組む関数 | — | モジュール | `EXEMPT_ITEM`・`EXEMPT_OPERATIONS`・`EXEMPT_MATCHED_BY`・`EXEMPT_RESTORE`・`ExemptView`・`exempt_text`・`exempt_lines`（新設） |
 | `src/ndf/progress/gate/checks.py` | 変更 | 当たらない判定の突き合わせと、定義を変える PR の検査 | `progress.model`・`core.release_config` | モジュール | `ExemptEnv`・`ExemptBasis`・`judge_exemptions`・`check_exempted`・`definition_refusal`（新設）、`MvvFacts`・`well_formed`・`may_skip`・`note`（変更） |
 | `src/ndf/progress/gate/{asking,targets,answering}.py`・`src/ndf/progress/approval_decide.py` | 変更 | 承認資料・提示・回答・取り消しに「定義が変わる」と定義の識別子を通す | `core.merge_approval`・`core.release_config` | `Target`・`TargetReader`・モジュール | 下の「承認の証跡」 |
-| `src/ndf/core/production_merge.py` | 変更 | 起点と本番の名前、「PR が変えるか」の純粋な判定 | `ndf.identity` | モジュール | `ENVIRONMENTS_FILE`・`start_of`・`production_of`・`pr_touches`（新設） |
+| `src/ndf/core/production_merge.py` | 変更 | 起点と本番の名前、「PR が変えるか」の純粋な判定 | `ndf.identity` | モジュール | `ENVIRONMENTS_FILE`・`start_branch_of`・`production_of`・`pr_touches`（新設） |
 | `src/ndf/core/release_config.py` | 変更 | 照会に定義の読み取りを載せ、定義を変えるマージかと識別子を決める | `adapters.github`・`production_merge` | モジュール | `StartFacts`・`DefinitionFacts`・`DefinitionId`・`DefinitionMerge`・`start_selections`・`start_facts_of`・`definition_selections`・`definition_merge`・`read_definition_merge`・`group_definition_merge`（新設）、`ConfigPair`・`read_pair`（変更） |
 | `src/ndf/core/merge_approval.py` | 変更 | 証跡の行に「定義が変わる」と識別子を持たせ、数える条件を分ける | — | モジュール | `Need`・`DEFINITION_LINE`・`DEFINITION_ID_LINE`（新設）、`MergeRow`・`render_merge_row`・`_parse_merge_row`・`_live_approvals`・`merge_judgment`・`write_answer_row`・`_not_voided`・`_queued_on_another`（変更） |
 | `src/ndf/core/release_approval.py` | 変更 | 提示に固定する値に「定義が変わる」と識別子を足す | — | モジュール | `Fixed`・`render_request`・`_fixed_of`・`fixed_mismatch`（変更） |
@@ -244,20 +244,20 @@ plugins/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `current` | `environments.py` | 新設 | `(hub: GitHub) -> Definition` | 既定ブランチの設定から起点を決め、起点の定義を読む |
-| `recheck` | `environments.py` | 新設 | `(hub: GitHub, before: Definition, commits: Sequence[str] = (), until: Optional[str] = None) -> tuple[Optional[Definition], dict[str, Definition]]` | cross-review の終わりの確かめと、保留した投稿の公開の前の確かめ。今の起点の定義と、`commits` のコミットの定義を読む。`until`（UTC の時刻）を渡せば、その時刻までの起点の最後のコミットの定義も読み、2 つ目の辞書にキー `until` で置く。読めなければ 1 つ目が None |
+| `recheck_definitions` | `environments.py` | 新設 | `(hub: GitHub, before: Definition, commits: Sequence[str] = (), until: Optional[str] = None) -> tuple[Optional[Definition], dict[str, Definition]]` | cross-review の終わりの確かめと、保留した投稿の公開の前の確かめ。今の起点の定義と、`commits` のコミットの定義を読む。`until`（UTC の時刻）を渡せば、その時刻までの起点の最後のコミットの定義も読み、2 つ目の辞書にキー `until` で置く。読めなければ 1 つ目が None |
 | `check_file` | `environments.py` | 新設 | `(path: Path) -> Optional[list[str]]` | 手元のファイルの形を確かめる。無ければ None |
 | `pending` | `environments.py` | 新設 | `(hub: GitHub, root: Path, environment: str, wait: bool) -> Pending` | 環境を公開する前に、受理した判定のまま動いている処理を集め、`wait` なら終わるまで待つ（下の箇条）。`Pending` は `ci`（GitHub Actions の実行の URL と状態）・`local`（手元の NDF の実行の種類と PR の番号）・`unverifiable`（NDF が確かめられない処理と、その理由）の 3 つの並び |
 | `_environments_current`・`_environments_check` | `records/cli.py` | 新設 | `(args: argparse.Namespace, root: Path) -> dict[str, Any]` | 上の 2 つを打ち、結果 JSON を組む |
 | `_environments_pending` | `records/cli.py` | 新設 | `(args: argparse.Namespace, root: Path) -> dict[str, Any]` | `pending` を打ち、`outputs.pending` に 3 つの並びを置く。いつも `ok` |
-| `_environments_recheck` | `records/cli.py` | 新設 | `(args: argparse.Namespace, root: Path) -> dict[str, Any]` | cross-refactoring の項目の担当が、承認が必要な操作の直前に打つ。`--commit` のコミットの定義と今の起点の定義を `recheck` の 1 回の照会で読み、`unchanged(受理したときの定義, 今の定義, --environment, --target)` を返す |
+| `_environments_recheck` | `records/cli.py` | 新設 | `(args: argparse.Namespace, root: Path) -> dict[str, Any]` | cross-refactoring の項目の担当が、承認が必要な操作の直前に打つ。`--commit` のコミットの定義と今の起点の定義を `recheck_definitions` の 1 回の照会で読み、`unchanged(受理したときの定義, 今の定義, --environment, --target)` を返す |
 
 - `current`
   - 事後条件: 例外を投げない。手順は次のとおり
     1. `hub.aliased(release_config.start_selections())` を 1 回打つ。既定ブランチの名前・先頭のコミット・その `.ndf/project.json` の本文・`.ndf/environments.json` の本文を読む
-    2. `production_merge.start_of` で起点の名前を決める
+    2. `production_merge.start_branch_of` で起点の名前を決める
     3. 起点が既定ブランチと同じなら、1 の定義を `definition_of` に渡す。違えば `release_config.branch_env_selection(起点)` で起点の先頭と定義をもう 1 回読む
   - 副作用: GraphQL の照会 1 回（起点が既定と違えば 2 回）。git は起動しない
-- `recheck`
+- `recheck_definitions`
   - 事後条件: 照会は 1 回で、既定ブランチの名前と `project.json`、`before.base` の先頭と定義、`commits` の各コミットの定義を同じ照会で読む。決め直した起点が `before.base` と同じなら、その定義を使う。違うときだけ、新しい起点の定義を読む照会が 1 回増える（設計書の「cross-review と cross-refactoring」の案 A）
   - `commits` は、前の実行で受け入れた判定の記録が持つコミットで、`before.commit` と違うものだけを渡す。再開した実行でも、受け入れたときの定義と比べるため
   - `until` は、cross-review が投稿を保留したときに起点のコミットを読めなかった（`query_failed`）場合だけ渡す（下の「cross-review」の「保留した投稿の公開」）。起点の `history(until:, first: 1)` を同じ照会に載せるので、照会の回数は増えない
@@ -269,7 +269,7 @@ plugins/ndf/
   - 入力: `--environment <名前>`（公開する環境の名前。出力には載せない）と `--wait`（付ければ、下の待ちまで行う）
   - 集めるもの（初めの 1 回）
     - `ci`: 作業場所の `origin` のリポジトリの GitHub Actions の実行のうち、終わっていないもの。状態ごとに分けて読むと、読む間に状態が移った実行を取りこぼす。そのため、状態で絞らずに作成日時の新しい順で一覧を読み（`created` に、GitHub Actions の 1 回の実行の上限である 35 日前からの範囲を付ける）、終わっていない（`status` が `completed` でない）ものを手元で絞る。ページは総件数（`total_count`）まで読む。読むページの数の上限は設定 `environments.pending.max-pages` で決め、上限に達したときと途中のページを読めなかったときは、一覧が欠けているとして `unverifiable` に「GitHub Actions の実行を全件読めなかった」と載せる。どの実行がその環境に届くかは、ワークフローの中身を読まないと分からず、NDF は読めない。そのため、終わっていない実行はすべて待つ（Value 5 の並べて進めることより、承認を省かないことを先にする）
-    - `local`: この手元で動いている（実行のロックを持つ）cross-refactoring と cross-review の実行のうち、受け入れた当たらない判定が公開する環境を指すもの。判定は環境を番号と受理したときのコミット（`exempted_commit`）で持つので、そのコミットの定義の番号の名前と `--environment` を比べる。コミットの定義は、違うコミットをまとめて 1 回の GraphQL の照会で読む（`recheck` と同じ読み方）。別の環境だけを指す実行は待たない
+    - `local`: この手元で動いている（実行のロックを持つ）cross-refactoring と cross-review の実行のうち、受け入れた当たらない判定が公開する環境を指すもの。判定は環境を番号と受理したときのコミット（`exempted_commit`）で持つので、そのコミットの定義の番号の名前と `--environment` を比べる。コミットの定義は、違うコミットをまとめて 1 回の GraphQL の照会で読む（`recheck_definitions` と同じ読み方）。別の環境だけを指す実行は待たない
     - `unverifiable`: NDF が仕組みで確かめられない処理だけを、理由と一緒に載せる。使っていない経路は載せない
       - GitHub Actions 以外の CI: 起点のブランチに、ほかの CI の設定のファイル（`.circleci/config.yml`・`.gitlab-ci.yml`・`Jenkinsfile`・`azure-pipelines.yml`・`bitbucket-pipelines.yml`・`.buildkite/`）があるときだけ載せる。ファイルの有無は、`local` の定義と同じ照会で読む
       - ほかのマシンで動く NDF の実行: 開いている PR のうち、NDF の記録のコメント（cross-refactoring の計画のコメントと cross-review の記録のコメント）が受け入れた当たらない判定を載せていて、この手元の実行に無いものだけを、PR の URL と一緒に載せる。開いている PR が照会の 1 ページに収まらないときは、「ほかのマシンの実行を全件読めなかった」と載せる
@@ -297,16 +297,16 @@ plugins/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `current` | 照会の失敗 | ネットワーク・認証・上限 | `GitHubError` | `unreadable`（`cause: query_failed`）を返す（有効 0 件、理由は `problems`）。手元の参照で代えない | `ok`・`state: unreadable`・警告。終了コード 0 | 打ち直せる |
-| `current` | 既定ブランチの `project.json` が読めない | 壊れた JSON | `start_of` が None | `unreadable`（`cause: settings_broken`）を返す | 同上 | 設定を直す PR の後に打ち直す |
+| `current` | 既定ブランチの `project.json` が読めない | 壊れた JSON・`branches.base` が空か文字列でない | `start_branch_of` が None | `unreadable`（`cause: settings_broken`）を返す | 同上 | 設定を直す PR の後に打ち直す |
 | `current` | 起点のブランチが無い | 起点をまだ作っていない | 応答の `ref` が null | `unreadable`（`cause: base_missing`）を返す | 同上 | ブランチを作った後に打ち直す |
-| `recheck` | 照会の失敗 | 同上 | `GitHubError` | 1 つ目を None で返す。呼び出し元が受け入れた判定をすべて人へ戻す | — | — |
+| `recheck_definitions` | 照会の失敗 | 同上 | `GitHubError` | 1 つ目を None で返す。呼び出し元が受け入れた判定をすべて人へ戻す | — | — |
 | `check_file` | 形に合わない | 書き誤り | `problems_of` | 理由を返す | `stopped`（種類 `invalid`）、欄と理由。終了コード 1 | ファイルを直して打ち直す |
 
 ### 既存の部品の再利用
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `current`・`recheck` | `GitHub.aliased`、`domains/records/issues_destination.py` の `defaultBranchRef { target { ... on Commit { file(path:) } } }` | `grep -rn "defaultBranchRef" src/ndf` | 使う（同じ形の選択式を `release_config` に置く） |
+| `current`・`recheck_definitions` | `GitHub.aliased`、`domains/records/issues_destination.py` の `defaultBranchRef { target { ... on Commit { file(path:) } } }` | `grep -rn "defaultBranchRef" src/ndf` | 使う（同じ形の選択式を `release_config` に置く） |
 | `current` | `mvv.current`（ベースの MVV の読み取り） | 読んだ | 使えない（git の取得で MVV の承認の記録と突き合わせる読み取り。決定 6 は GitHub の照会で読む） |
 | `check_file` | `environments_decide.problems_of` | 同じ設計 | 使う |
 | `_environments_current`・`_environments_check` | `records/cli.py` の `_glossary_render` などの登録の形 | 読んだ | 同じ形で登録する |
@@ -317,7 +317,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `current` | 既定ブランチの `branches.base` が指すブランチの定義が効く | 起点が既定と同じなら照会は 1 回。起点にファイルが無く `absent` | 作業場所の定義・`branches.base`・手元の `refs/remotes/<remote>/HEAD` を書き換えても結果が変わらない（条件 7）。照会の失敗・壊れた設定・起点のブランチが無い・形に合わない定義で `unreadable` になり、`cause` がそれぞれ `query_failed`・`settings_broken`・`base_missing`・`definition_invalid` になる |
 | `current` | 定義を消したコミットを読むと有効 0 件で、`block` が変わる（条件 6） | 定義に触れないコミットが起点に増えると、`commit` は変わり `block` は変わらない | — |
-| `recheck` | 起点が同じなら照会 1 回で今の定義を返す | 起点が替わったら照会 2 回 | 照会の失敗で None |
+| `recheck_definitions` | 起点が同じなら照会 1 回で今の定義を返す | 起点が替わったら照会 2 回 | 照会の失敗で None |
 | `_environments_check` | 形に合えば `ok` | ファイルが無ければ `ok` | 欄の欠け・知らない欄・名前の重なりで `stopped` |
 | `pending` | 終わっていない GitHub Actions の実行と、公開する環境を指す判定を持つ手元の実行が並ぶ。`--wait` では、追った実行がすべて終わると空で返る | 一覧を読む間に `queued` から `in_progress` へ移った実行も載る。総件数が 100 件を超えると次のページも読む | 別の環境だけを指す手元の実行、判定を持たない手元の実行、終わった実行は載らない。ほかの CI の設定のファイルが無く、判定を載せた開いている PR も無ければ `unverifiable` は空。ページの上限に達した・途中のページを読めない・読み直しが続けて失敗すると `unverifiable` に載る。上限の時間に達すると `timed_out` が真 |
 | `_environments_recheck` | 受理したコミットと今で同じ番号の環境と対象が同じなら `unchanged` が真 | `--commit` が今の定義のコミットと同じでも照会は 1 回 | 同じ番号の対象が差し替わった・`ended` が付いた・照会の失敗で偽。名前と記述が出力に無い |
@@ -429,13 +429,13 @@ plugins/ndf/
 
 満たす決定: 決定 12・13・14・16、受け入れ条件 7・8、I4・I6
 
-分け方の理由: 判定の規則（`pr_touches`・`start_of`・`production_of`）は通信の無い純粋な関数にして `production_merge` に置く。hook が同じ定数を読むため、このモジュールは標準ライブラリだけに依る。照会と応答の読み取りは `release_config` に置き、`read_pair` の 1 回の照会に載せる（決定 14）。
+分け方の理由: 判定の規則（`pr_touches`・`start_branch_of`・`production_of`）は通信の無い純粋な関数にして `production_merge` に置く。hook が同じ定数を読むため、このモジュールは標準ライブラリだけに依る。照会と応答の読み取りは `release_config` に置き、`read_pair` の 1 回の照会に載せる（決定 14）。
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `start_of` | `production_merge.py` | 新設 | `(text: Optional[str], default: str) -> Optional[str]` | 既定ブランチの設定の本文から起点の名前を決める |
+| `start_branch_of` | `production_merge.py` | 新設 | `(text: Optional[str], default: str) -> Optional[str]` | 既定ブランチの設定の本文から起点の名前を決める |
 | `production_of` | `production_merge.py` | 新設 | `(text: Optional[str]) -> Optional[str]` | 同じ本文の `branch_strategy.branches.production`。ファイルか欄が無ければ None |
 | `pr_touches` | `production_merge.py` | 新設 | `(tip: object, head: object, fork: Callable[[], object]) -> bool` | 設計書の「PR が変える」の 3 つの順の判定。`fork` は値が違うときだけ呼ぶ |
 | `StartFacts` | `release_config.py` | 新設 | 型（`default: str`・`tip: str`・`project: Optional[str]`・`env_oid: Optional[str]`・`env_text: Optional[str]`） | 既定ブランチの名前・先頭・設定の本文・定義 |
@@ -453,7 +453,7 @@ plugins/ndf/
 | `read_pair` | `release_config.py` | 変更 | 変えない | `definition_selections` を同じ照会に載せ、`ConfigPair.definition` に入れる |
 
 - `definition_merge`
-  - 事後条件: `changes` は次の 3 つのどれかに当たれば真。起点と本番の名前は、`start` の設定の本文から `start_of`・`production_of` で決める
+  - 事後条件: `changes` は次の 3 つのどれかに当たれば真。起点と本番の名前は、`start` の設定の本文から `start_branch_of`・`production_of` で決める
     1. マージ先が起点のとき、`pr_touches(base_env, head_env, 分岐点の定義の oid)`
     2. マージ先が既定ブランチのとき、`pr_touches` で PR が起点の名前を変えるかを決め、変えるなら変更の前後の起点の定義の oid を比べる。変更の後の起点がこの PR のマージ先（既定ブランチ）なら、その起点の定義の oid には、ブランチの今の先頭でなく試しのマージのコミットの定義の oid を使う。マージの後にはこの PR の変更も起点に入るためである。両方に定義が無ければ同じとみなす
     3. マージ先が本番ブランチで起点と違うとき、次のどちらか
@@ -473,7 +473,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- | --- |
 | `definition_merge` | 分岐点・起点のブランチを読めない | GitHub の失敗・応答の形 | `GitHubError`・`merge_base_commit` が無い | 定義を変えるマージとして扱う | 呼び出し元が承認を求める | 打ち直せる |
 | `definition_merge` | 起点のブランチが無い・変更の後の起点が無い | 起点をまだ作っていない | `ref` が null | 同上（設計書の「定義の内容を読めないとき」） | 同上 | ブランチを作った後に打ち直す |
-| `definition_merge` | 既定ブランチの設定が読めない | 壊れた JSON | `start_of` が None | 同上。起点を決められないので、どのマージ先も起点とみなす | 同上 | 設定を直す |
+| `definition_merge` | 既定ブランチの設定が読めない | 壊れた JSON | `start_branch_of` が None | 同上。起点を決められないので、どのマージ先も起点とみなす | 同上 | 設定を直す |
 | `definition_merge` | 試しのマージのコミットが無い | 衝突している・GitHub がまだ作っていない | `trial_commit` が None | `ident` を None にする。呼び出し元は回答を受けず、マージもしない | 呼び出し元の停止の理由に「定義の識別子を決められない」 | 衝突を直すか、少し待って打ち直す |
 | `read_pair` | 照会の失敗 | — | これまでどおり | これまでどおり | これまでどおり | これまでどおり |
 
@@ -484,7 +484,7 @@ plugins/ndf/
 | `pr_touches` | `tip == head` | 偽（`fork` を呼ばない） |
 | 同上 | `tip != head` かつ `fork() == head` | 偽（head が古いだけ） |
 | 同上 | `tip != head` かつ `fork() != head` | 真 |
-| `start_of` | 設定のファイルが無い、または `branches.base` が無い | 既定ブランチの名前 |
+| `start_branch_of` | 設定のファイルが無い、または `branches.base` が無い | 既定ブランチの名前 |
 | 同上 | `branch_strategy.branches.base` が空でない文字列 | その名前 |
 | 同上 | 設定が JSON でない・`branch_strategy` か `branches` が object でない | None（読めない） |
 | `definition_merge` | マージ先が起点・既定・本番のどれでもない（スプリントブランチなど） | `changes` は偽。`touches` は PR が定義を変えれば真 |
@@ -500,7 +500,7 @@ plugins/ndf/
 | `definition_selections`・`start_selections` | `release_config._selections`・`_blob_selection`・`github_merge.file_in` | 読んだ | 使う（同じ要求に載せ、応答を `FileAt` にする） |
 | `definition_selections` の試しのマージ | `adapters/github_guard.py` の `potentialMergeCommit { oid }` | `grep -rn "potentialMergeCommit" src/ndf` | 選択式の形を使う。ファイルの読み取りは足す |
 | `definition_merge` | `GitHub.compare_tip`・`domains/release/land.py` の compare の読み方 | `grep -rn "merge_base_commit" src/ndf` | `compare_tip` は分岐点を返さないので使えない。`hub.rest` で compare を読む |
-| `start_of`・`production_of` | `production_merge.judge`・`ci_plan._strategy_of` | 読んだ | 使えない（本番チャネルの判定で `branches.base` を読まない。`_strategy_of` は `branch_strategy` の検査を通し、hook から読めない）。同じモジュールに並べる |
+| `start_branch_of`・`production_of` | `production_merge.judge`・`ci_plan._strategy_of` | 読んだ | 使えない（本番チャネルの判定で `branches.base` を読まない。`_strategy_of` は `branch_strategy` の検査を通し、hook から読めない）。同じモジュールに並べる |
 | `pr_touches` | — | `grep -rn "merge_base" src/ndf/core` | 該当なし |
 | `DefinitionMerge`・`DefinitionId` | `ConfigPair`・`production_merge.Verdict` | 読んだ | 使えない（本番チャネルの値）。決定 13 のとおり別の値にする |
 | `group_definition_merge` | `release_config.read_queue_group` | 読んだ | 使う（同じ照会に、グループのコミットの親と定義・起点の選択式を足す） |
@@ -510,7 +510,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `pr_touches` | 判定表のとおり | 両方 None（ファイルが無い）で偽 | — |
-| `start_of`・`production_of` | 欄の名前を返す | ファイルが無い・欄が無いと既定・None | 壊れた JSON で None |
+| `start_branch_of`・`production_of` | 欄の名前を返す | ファイルが無い・欄が無いと既定・None | 壊れた JSON で None |
 | `definition_merge` | 定義を足す・変える・消す PR で真。本番宛てで起点に無い追加・書き換え・削除は真 | head が古いだけで偽。どちらの起点にも定義が無い起点の変更で偽。起点の定義を運ぶ本番宛ての PR は偽。スプリントブランチ宛ては `touches` だけが真 | 分岐点・起点のブランチを読めないと真。値が同じとき照会の要求が増えない |
 | `definition_merge` の `ident` | マージ先と head が定義の別々の箇所を変えると、試しのマージのコミットの oid になる | 起点の指定と定義のファイルを同じ PR で変えると、切り替え先の起点の定義が入る。切り替え先がマージ先そのものなら、試しのマージのコミットの定義が入る。本番宛てでは本番と起点の両方が入る | 試しのマージのコミットが無ければ None |
 | `definition_merge` の起点の切り替え | — | — | 今の起点と既定ブランチが同じ定義を持ち、既定ブランチ宛ての PR が起点を既定ブランチへ切り替えながら定義を広げると、`changes` が真で承認を求める |
@@ -811,7 +811,7 @@ plugins/ndf/
 - それでも読めなければ、状態ファイルに保留の記録（`report_held`）を置き、公開済みの記録（`report_published`）を置かない。これまでも、`report_published` が今の状態と合わない状態ファイルは、同じ PR への次の `ndf cross-review run`（新しいラウンドでも、前回の収束を返す起動でも）が公開し直す（`cli._reusable_record`）。保留した投稿も、この既存の判定で次の起動が未投稿として拾い、下の確かめが通れば投稿して `report_held` を消す。ジャーナルと各ラウンドの記録は手元に残るので、投稿する本文は保留した時点のまま失われない
 - 保留の記録には、保留した時点の伏せる範囲を後から確かめるための値を置く。`cause`、保留した時刻（UTC）、そのとき読めた起点のコミット（照会の失敗や `settings_broken` などで起点を決められなければ空）である
   - 理由: 保留した指摘には、保留した時点の定義の値が引用されている。投稿までの間にその環境が定義から消されたり、定義のファイルが消されたりすると、投稿の時点の定義（`defined` でも `absent` でも）ではその値を伏せられない
-- 保留した投稿を公開する前に、`environments.recheck` を 1 回打ち、今の起点の定義と、保留した時点の定義を読む。保留した時点の定義は、記録した起点のコミットの定義（`commits` に渡す）で、起点のコミットが空なら保留した時刻までの起点の最後のコミットの定義（`until` に渡す）である。伏せる値は、読んだ定義すべての `private` の和にする
+- 保留した投稿を公開する前に、`environments.recheck_definitions` を 1 回打ち、今の起点の定義と、保留した時点の定義を読む。保留した時点の定義は、記録した起点のコミットの定義（`commits` に渡す）で、起点のコミットが空なら保留した時刻までの起点の最後のコミットの定義（`until` に渡す）である。伏せる値は、読んだ定義すべての `private` の和にする
   - どれか 1 つでも `unreadable` か照会の失敗なら、投稿せずに保留を続ける。保留した時点の範囲を確かめられないまま、今の定義だけで伏せて投稿しない
   - 保留した時点の起点の定義そのものが形に合わなかった（`definition_invalid`）ときは、JSON として読めれば `unreleased` の各要素の `private` の文字列を形の検査なしで集める。JSON としても読めなければ、その時点の伏せる範囲を確かめる手段が無いので、投稿せずに保留を続け、利用者に知らせる（下の表）
 - 利用者に知らせるのは、本人の対応が必要な場合だけである。一時的な照会の失敗では、結果 JSON の `warnings` に「投稿を保留した。次の cross-review の起動が自動で投稿する」とだけ書き、操作を求めない。設定や定義の誤り（`settings_broken`・`base_missing`・`definition_invalid`）では、cross-refactoring の節の表の「利用者が直すもの」と同じ文で、何を直せばよいかを書く。直した後は、次の起動が自動で投稿する。`cross-review report` を打てばその場で投稿を試せるが、打つことは投稿の条件ではない
@@ -833,26 +833,26 @@ plugins/ndf/
 | `_made_by_ndf` | `journal.py` | 変更 | 変えない | 当たらない判定の指摘（`EXEMPTION_KEY` を持つ行）を外し、根拠の確かめ直しで閉じない |
 | `comment`・`result_outputs` | `report_decide.py` | 変更 | `result_outputs` に `exempted: Optional[ExemptView] = None` を足す | ジャーナルの行と各ラウンドの記録から、受理した行とそのコミットの組を集めて `ExemptView.of` でまとめる。記録のコメントと要約に `exempt_lines` を載せ、結果 JSON の `outputs.exempted` にまとまりの配列で置く |
 | `_Run` と準備 | `drive.py` | 変更 | `_Run` に `definition: Definition`・`scope: str`・`basis: Optional[ExemptBasis]`・`mask: Optional[Cleaner]` を足す | 実行の始めに `environments.current` を 1 回打ち、読んだ定義から `masker(private_values(definition))` を 1 回だけ作って `mask` に置く。定義が `absent` なら伏せる値が無いので、何も変えない関数を置く。`unreadable` なら伏せる値が分からないので None を置く（上の「定義を読めないときの公開」）。実行の途中では作り直さない。`clean` を `run_log.redact` と `mask` の重ねにする。PR へ書く口を作るときは、この `mask` をそのまま渡す。`mask` が None なら、代わりに `withheld` を真にして渡す（`_github_hub` の `mask` の None は「自分で定義を読む」の意味なので、読めなかったことを別の引数で伝える） |
-| `_github_hub` | `cli.py` | 変更 | 引数 `mask: Optional[Cleaner] = None` と `withheld: bool = False` を足す | PR へ書くすべての本文に `mask` を通す。`clean` は `publisher.guarded` の後に重ね、`threads.GitHubPort` と、残った指摘を起票する `Hub.leftovers` へも同じ関数を渡す。`mask` が None（単独の `cross-review report`）なら、最初に本文を書く前に `environments.current` を 1 回打ち、`masker` で 1 回だけ作った関数をその公開の間ずっと使う。`withheld` が真か、読んだ定義が `unreadable` なら、上の「定義を読めないときの公開」のとおり自由記述を投稿せず、保留の記録を状態ファイルに置く。状態ファイルに保留の記録があれば、`mask` の有無によらず、`current` の代わりに `recheck` を 1 回打ち（照会は 1 回のまま）、上の「保留した投稿の公開」の確かめが通ったときだけ、読んだ定義すべての `private` の和で作った関数で伏せて投稿し、記録を消す |
+| `_github_hub` | `cli.py` | 変更 | 引数 `mask: Optional[Cleaner] = None` と `withheld: bool = False` を足す | PR へ書くすべての本文に `mask` を通す。`clean` は `publisher.guarded` の後に重ね、`threads.GitHubPort` と、残った指摘を起票する `Hub.leftovers` へも同じ関数を渡す。`mask` が None（単独の `cross-review report`）なら、最初に本文を書く前に `environments.current` を 1 回打ち、`masker` で 1 回だけ作った関数をその公開の間ずっと使う。`withheld` が真か、読んだ定義が `unreadable` なら、上の「定義を読めないときの公開」のとおり自由記述を投稿せず、保留の記録を状態ファイルに置く。状態ファイルに保留の記録があれば、`mask` の有無によらず、`current` の代わりに `recheck_definitions` を 1 回打ち（照会は 1 回のまま）、上の「保留した投稿の公開」の確かめが通ったときだけ、読んだ定義すべての `private` の和で作った関数で伏せて投稿し、記録を消す |
 | `Hub.leftovers` | `cli.py` | 変更 | 変えない | 残った指摘を GitHub Issues か Redmine へ起票する前に、件名と本文の材料にする指摘の文を `mask` へ通す。伏せるのは、件名を切り出す前と、本文を組む前である（切り出した後に伏せると、値の途中で切れた部分が残る）。`GitHubIssues.redact` は既知の形の秘密を伏せる処理として、`mask` の後に重ねる |
 | `threads.GitHubPort` | `threads.py` | 変更 | 引数 `mask: Cleaner = _same` を足す | 指摘のスレッド・返信・まとめたレビューの本文を、投稿の前に `mask` へ通す |
-| `_final_recheck` | `drive.py` | 新設 | `(run: _Run) -> None` | 受け入れた当たらない判定が 1 件でもあれば `environments.recheck` を打ち、`unchanged` が偽のものを `revoke_exemptions` へ渡す |
+| `_final_recheck` | `drive.py` | 新設 | `(run: _Run) -> None` | 受け入れた当たらない判定が 1 件でもあれば `environments.recheck_definitions` を打ち、`unchanged` が偽のものを `revoke_exemptions` へ渡す |
 
 - `ingest_exemptions`
   - 事後条件: 新しい行は `by` が NDF、`outcome` が見送り、`defer` が `needs_user`。本文は「当たらない判定が定義に合わない」と、`EXEMPT_ITEM` に合うときだけ番号を書く。`EXEMPTION_KEY` に番号と要素の内容の sha256 の先頭 16 桁を置き、同じ組の行があれば作らない
 - `_final_recheck`
   - 事後条件: 結果を返す前に打つ。照会できなければ、受け入れた判定をすべて人へ戻す。名前と記述は `unchanged` の中で比べるだけで、どこにも書き出さない
-  - 受け入れた判定は、ジャーナルの行と各ラウンドの記録が持つ残す形（番号と `commit`）から集める。`commit` が `run.definition.commit` と違うものは、そのコミットの定義を `recheck` の同じ照会で読んで比べる
+  - 受け入れた判定は、ジャーナルの行と各ラウンドの記録が持つ残す形（番号と `commit`）から集める。`commit` が `run.definition.commit` と違うものは、そのコミットの定義を `recheck_definitions` の同じ照会で読んで比べる
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | 実行の準備 | 定義を読めない | `current` が `unreadable` | `state` | レビューと修正は続ける（`basis` は None、ブロックに「読めない」、`mask` は None）。`query_failed` なら公開の直前に 1 回だけ読み直す。読めなければ PR・Issue・Redmine へ自由記述を書かず、保留の記録を置く（上の「定義を読めないときの公開」と「保留した投稿の公開」） | 当たらない判定はすべて合わない扱い。`query_failed` では結果 JSON の `warnings` に「投稿を保留した。次の cross-review の起動が自動で投稿する」。ほかの原因では、何を直せばよいかを書く | 同じ PR への次の `ndf cross-review run` が、既存の公開済みの判定で保留した投稿を拾い、確かめが通れば自動で投稿する。利用者の操作は、設定や定義を直すときだけ |
-| 保留した投稿の公開 | 保留した時点の伏せる範囲を確かめられない | 照会の失敗・保留した時点か今の定義が読めない・保留した時点の定義が JSON として読めない | `recheck` の None・`unreadable` | 投稿せず、保留を続ける | 一時的な失敗では同じ注意。保留した時点の定義が JSON として読めないときは、その時点の伏せる範囲を確かめられないため投稿できないことを書く | 一時的な失敗は次の起動が自動で続ける |
+| 保留した投稿の公開 | 保留した時点の伏せる範囲を確かめられない | 照会の失敗・保留した時点か今の定義が読めない・保留した時点の定義が JSON として読めない | `recheck_definitions` の None・`unreadable` | 投稿せず、保留を続ける | 一時的な失敗では同じ注意。保留した時点の定義が JSON として読めないときは、その時点の伏せる範囲を確かめられないため投稿できないことを書く | 一時的な失敗は次の起動が自動で続ける |
 | `ingest_exemptions`・`apply_fix` | 定義に合わない | 担当の思い込み・定義が無い | `judge_exemptions` | `needs_user` の見送りにする | 要約と記録のコメントに「定義に合わない」、承認ゲートの保留 | 人が判断する |
 | `_parsed_answer`・`_fix_record` | `exempted` の形が違う | 担当の書き誤り | `judge_exemptions` | 生の値のまま渡し、合わない要素にする | 同上 | 同上 |
-| `_final_recheck` | 照会できない・定義が変わった | GitHub・利用者が `ended` を入れた | `recheck` の None・`unchanged` の偽 | `needs_user` の見送りにする | 同上 | 同上 |
+| `_final_recheck` | 照会できない・定義が変わった | GitHub・利用者が `ended` を入れた | `recheck_definitions` の None・`unchanged` の偽 | `needs_user` の見送りにする | 同上 | 同上 |
 
 ### 既存の部品の再利用
 
@@ -860,7 +860,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `ingest_exemptions`・`revoke_exemptions` | `FindingJournal.ingest_citations`・`_next_id`・`_journal_row` | 読んだ | `_next_id` と `_journal_row` は使う。`ingest_citations` は使えない（見つからなかった指摘を「直した」へ戻すため） |
 | `object_of` | `participants.listed_of` | 読んだ | 使えない（object でない要素を捨て、配列でない値に None を返す） |
-| `_final_recheck` | `environments.recheck`・`environments_decide.unchanged` | 同じ設計 | 使う |
+| `_final_recheck` | `environments.recheck_definitions`・`environments_decide.unchanged` | 同じ設計 | 使う |
 | PR へ書く文の伏せ方 | `_Run.clean`（`report_decide.Cleaner`、既定 `run_log.redact`）、`cli._github_hub` の `clean` と `publisher.guarded` | `grep -n "Cleaner\|guarded" src/ndf/domains/crossreview/*.py` | 使う（どれも `_Run.mask` を後ろに重ねる） |
 
 ### 単体テストの観点
@@ -906,7 +906,7 @@ plugins/ndf/
 | `_recheck_item` | `drive.py` | 新設 | `(run: _Run, item: dict[str, Any]) -> Recheck` | 項目の担当（テストを足す・実装する・検証で直す）を起動する直前と、NDF がその項目のテストを打つ直前に、項目の当たらない判定を今の定義で確かめ直す。`Recheck` は `ok`・`revoked`・`unreachable` の 3 つの値の列挙（下の箇条） |
 | `_items`・`_add_tests`・`_implement`・`_verify` | `drive.py` | 変更 | 変えない | 項目の実行点（担当の起動・足したテストの収集・足したテストの実行・検証）の入口で `_checkpoint` を通す。`revoked` なら起動もテストもせず、その項目の変更を `start` まで戻して `deferred` にする。`unreachable` なら起動もテストもせず、続きの位置を残して実行を止める。再開では `_items` は確かめを打たず、保存した実行点の入口から続ける（下の「`_recheck_item`」） |
 | `_checkpoint` | `drive.py` | 新設 | `(run: _Run, item: dict[str, Any], point: str, carry: Mapping[str, Any]) -> Recheck` | 実行点の入口で `_recheck_item` を 1 回だけ打ち、`unreachable` なら `resume`（`point`・HEAD・`carry`）を項目に保存する |
-| `_recheck_adopted` | `drive.py` | 新設 | `(run: _Run) -> None` | 実行全体でテストを打つ処理（フレーキーなテストの直しのテストの実行・最終ゲートの各周）の直前に、そのたびに、採った項目のうち `exempt_state` が `accepted` のものを 1 回の `recheck` でまとめて確かめる。すべて合えば、確かめで取得した今の定義で `run.snapshot` を `Snapshot.of(今の定義, run.snapshot)` に置き換える（照会は増えない）。最終ゲートの前に `private` の値が足されていれば、その後の担当の回収と出力はその値も伏せる。1 件でも合わなくなればテストを打たず、停止の種類 `needs_human`（既存の `contracts/causes/needs_human.json`）で止める。照会できなければテストを打たず、`github` で止める（打ち直すとこの確かめから続く）。該当する項目が 0 件なら照会しない |
+| `_recheck_adopted` | `drive.py` | 新設 | `(run: _Run) -> None` | 実行全体でテストを打つ処理（フレーキーなテストの直しのテストの実行・最終ゲートの各周）の直前に、そのたびに、採った項目のうち `exempt_state` が `accepted` のものを 1 回の `recheck_definitions` でまとめて確かめる。すべて合えば、確かめで取得した今の定義で `run.snapshot` を `Snapshot.of(今の定義, run.snapshot)` に置き換える（照会は増えない）。最終ゲートの前に `private` の値が足されていれば、その後の担当の回収と出力はその値も伏せる。1 件でも合わなくなればテストを打たず、停止の種類 `needs_human`（既存の `contracts/causes/needs_human.json`）で止める。照会できなければテストを打たず、`github` で止める（打ち直すとこの確かめから続く）。該当する項目が 0 件なら照会しない |
 | `_masker` | `drive.py` | 新設 | `(run: _Run) -> Cleaner` | 出力を組むときの伏せ方。`run_log.redact` と `run.snapshot.mask` の重ね。照会も、伏せ字の関数の作り直しもしない |
 
 - `_ingest` と `launch.run` の約束
@@ -973,10 +973,10 @@ plugins/ndf/
   - 理由: 実行の直前に失効した項目の判定を受理済みとして載せると、PR の読み手は、公開済みになった環境への判定が今も有効だと取り違え、見送った理由も読めない
 - `_recheck_item`
   - 理由: 項目の実行は、テストを足す担当・実装する担当・検証で直す担当が順に動き、時間がかかる。1 回目の起動の前に 1 度だけ確かめると、テストを足している間に利用者が環境を公開済みにしても、後の担当は古い判定のまま動く
-  - 事後条件: `exempted` を持たない項目と、`exempt_state` が `accepted` でない項目は照会せずに `ok`。持つ項目は `environments.recheck` を打つ。`commits` には、項目の `exempted_commit` が `run.snapshot.definition.commit` と違うときにそれを渡す。結果は次の 3 つ
+  - 事後条件: `exempted` を持たない項目と、`exempt_state` が `accepted` でない項目は照会せずに `ok`。持つ項目は `environments.recheck_definitions` を打つ。`commits` には、項目の `exempted_commit` が `run.snapshot.definition.commit` と違うときにそれを渡す。結果は次の 3 つ
     - `ok`: 照会でき、`unchanged` がすべて真。`run.snapshot` を `Snapshot.of(今の定義, run.snapshot)` で丸ごと置き換える。定義・照合の基準・伏せる値が別々の時点の値にならない。すでに起動した担当の `_ingest` は、起動の時点の組を持ったまま回収する
     - `revoked`: 照会でき、`unchanged` に偽がある。`exempt_state` を `revoked` にし、項目を `start` まで戻して `deferred` にする
-    - `unreachable`: 照会できない（`recheck` の 1 つ目が None・受理したときの定義が戻らない・戻った定義が `unreadable`）。失効はまだ確定していないので、項目の変更は戻さない。項目の状態は `open` のまま、続きの位置 `resume` を項目に保存し、実行を停止の種類 `github`（既存の `contracts/causes/github.json`。打ち直しで直る GitHub の失敗）で止める
+    - `unreachable`: 照会できない（`recheck_definitions` の 1 つ目が None・受理したときの定義が戻らない・戻った定義が `unreadable`）。失効はまだ確定していないので、項目の変更は戻さない。項目の状態は `open` のまま、続きの位置 `resume` を項目に保存し、実行を停止の種類 `github`（既存の `contracts/causes/github.json`。打ち直しで直る GitHub の失敗）で止める
   - 確かめる位置（実行点）: 項目の中で担当を起動する所と、NDF がテストのコードを動かす所を、それぞれ 1 つの実行点とする。テストのコードを動かす関数（`collect.collected`・`verify.tests_failing`・`verify.failing`・`verify.at_commit`）の呼び出しは、1 回ごとに 1 つの実行点である。テストの収集もテストのモジュールを読み込んでコードを動かすので、実行とは別の実行点にする。失敗の帰属を決める `_attribute` は、起点のコードでの実行（`verify.at_commit`）と、落ちたテストの打ち直し（`verify.failing`）の 2 回テストを動かすので、それぞれを実行点にする。`_recheck_item` を打つのは、実行点の入口に置く 1 つの関数 `_checkpoint(run, item, point, carry)` だけで、1 つの実行点で 1 回だけ打つ。`revoked` と `unreachable` では、その実行点の処理（起動・収集・実行）をしない
 
 | 実行点（`point`） | 入口の場所 | `resume` に残す値（`carry`） |
@@ -1015,14 +1015,14 @@ plugins/ndf/
     - `environments current` の今の値だけでは、起動の後に同じ番号の対象が別のものに差し替わったかを比べられない。受理したときの定義と比べる参照コマンドを使うのはこのためである
     - 項目の担当が `needs_user` を返した項目は `revoked` と同じく戻して見送る。最終ゲートの直しとフレーキーなテストの直しの担当が `needs_user` を返したら、`needs_human` で止める
     - 判定を持たない項目で、担当が承認の必要な操作を含むテストを書き、NDF がそれを打つ場合は、この PR の前からある問題で、この設計の範囲の外である（ https://github.com/devbasex/ai-plugins/issues/5658 ）
-  - 副作用: `exempted` を持つ `accepted` の項目で、実行点 1 つにつき GraphQL 1 回。確かめの間に起点が替わっていれば 2 回（`recheck` の契約）。項目 1 件の実行点の数は、`add-tests`・`collect`・`run-added`・`implement` の各 1 回、`run-added-start`・`run-added-again` の各 1 回まで（落ちたテストがあるときだけ）、`verify`（`max_fix` + 1 回まで）、`verify-start`・`verify-again`（落ちたテストがある周だけ、各周 1 回まで）、`fix`（`max_fix` 回まで）の合計である。照会できずに止まった実行を再開しても、同じ実行点の照会は入口の 1 回だけである。`_recheck_adopted` は該当する項目があるときに、フレーキーなテストの直しのテストの実行ごとと、最終ゲートの周ごとに 1 回。担当が操作の前に打つ参照コマンドは、承認が必要な操作 1 回につき 1 回。持たない項目と、該当する項目が 0 件の実行では増えない
+  - 副作用: `exempted` を持つ `accepted` の項目で、実行点 1 つにつき GraphQL 1 回。確かめの間に起点が替わっていれば 2 回（`recheck_definitions` の契約）。項目 1 件の実行点の数は、`add-tests`・`collect`・`run-added`・`implement` の各 1 回、`run-added-start`・`run-added-again` の各 1 回まで（落ちたテストがあるときだけ）、`verify`（`max_fix` + 1 回まで）、`verify-start`・`verify-again`（落ちたテストがある周だけ、各周 1 回まで）、`fix`（`max_fix` 回まで）の合計である。照会できずに止まった実行を再開しても、同じ実行点の照会は入口の 1 回だけである。`_recheck_adopted` は該当する項目があるときに、フレーキーなテストの直しのテストの実行ごとと、最終ゲートの周ごとに 1 回。担当が操作の前に打つ参照コマンドは、承認が必要な操作 1 回につき 1 回。持たない項目と、該当する項目が 0 件の実行では増えない
 - 照会の組み方は次の 3 案を比べ、案 C を採った。案 A と B は、時間のかかる担当の作業の途中で環境が公開されても拾えない
 
 | 案 | 照会の回数 | 拾える変化 |
 | --- | --- | --- |
 | A: 再開の始めに、実行の始めの `current` の値を使い、受理したコミットの定義だけを 1 回で読む | 再開 1 回につき、受理したコミットが今と違えば 1 回 | 中断の間の変化だけ |
-| B: 項目の 1 回目の起動の直前に `recheck` を打つ | 該当する項目 1 件につき 1 回（起点が替われば 2 回） | 計画の後・中断の間の変化。同じ項目の後の担当が動く間の変化は拾えない |
-| C: 項目の担当を起動するたびに、その直前に `recheck` を打つ（この設計） | 該当する項目の起動 1 回につき 1 回（起点が替われば 2 回） | B に加えて、同じ項目のテストを足す・実装する・直す担当の間の変化 |
+| B: 項目の 1 回目の起動の直前に `recheck_definitions` を打つ | 該当する項目 1 件につき 1 回（起点が替われば 2 回） | 計画の後・中断の間の変化。同じ項目の後の担当が動く間の変化は拾えない |
+| C: 項目の担当を起動するたびに、その直前に `recheck_definitions` を打つ（この設計） | 該当する項目の起動 1 回につき 1 回（起点が替われば 2 回） | B に加えて、同じ項目のテストを足す・実装する・直す担当の間の変化 |
 
 - 読んだ定義を持ち越さない理由（Value 8「正本の外に写した値は、読む速さや費用を実測した根拠を設計文書に書いてから足される」）
   - 2026-12-11 に、ai-plugins の既定ブランチの設定を読む GraphQL の照会を、過去のコミット 3 件の同じファイルを足した場合と足さない場合で 5 回ずつ測った。足さない場合は 378〜442 ミリ秒（中央値 387）、足した場合は 441〜836 ミリ秒（中央値 483、最も遅い 836 は 1 回目）だった。rate limit の費用はどちらも 1 だった
@@ -1038,8 +1038,8 @@ plugins/ndf/
 | 実行の処理 | 定義に合わない | 担当の思い込み | `judge_exemptions` | その項目を実行せずに `deferred`（`exempt_state: unmatched`） | 計画のコメントに「当たらない判定が定義に合わないため見送った」と番号 | 人が判断する |
 | `plan_items` | 提案との結び付けを確かめられない | 関係する提案が `exempted` を持つのに `from` が欠けている・食い違う。`exempted` を持つ提案と同じファイルで、構文解析できない・同じ名前の候補が複数 | `from` の検査・`resolve_symbol` が None | その項目を実行せずに `deferred`（`exempt_state: unbound`） | 見送りの理由「提案との結び付けを確かめられない」 | 人が判断する |
 | `_recheck_item` | 定義が変わった | 利用者が `ended` を入れた・環境を消した | `unchanged` の偽 | 項目を `start` まで戻して `deferred`（`exempt_state: revoked`） | 計画のコメントと完了の報告に「当たらない判定が今の定義に合わなくなったため見送った」 | 人が判断する |
-| `_recheck_item` | 照会できない | GitHub の一時的な失敗 | `recheck` の結果 | 項目の変更を戻さず `open` のまま残し、`resume`（止まった工程と HEAD）を保存して実行を止める | `stopped`（`github`） | 打ち直すと確かめを打ち直し、成功すれば止まった工程から続く |
-| `_recheck_adopted` | 定義が変わった・照会できない | 項目の後に利用者が環境を公開済みにした・GitHub の一時的な失敗 | `unchanged` の偽・`recheck` の結果 | テストを打たずに止める。最終ゲートの中なら、照会できないときに周の番号・HEAD・使った直しの回数を記録に置く | `stopped`（`needs_human`・`github`） | 定義が変わったなら人が判断する。照会できないなら打ち直すと、止まった周から続く |
+| `_recheck_item` | 照会できない | GitHub の一時的な失敗 | `recheck_definitions` の結果 | 項目の変更を戻さず `open` のまま残し、`resume`（止まった工程と HEAD）を保存して実行を止める | `stopped`（`github`） | 打ち直すと確かめを打ち直し、成功すれば止まった工程から続く |
+| `_recheck_adopted` | 定義が変わった・照会できない | 項目の後に利用者が環境を公開済みにした・GitHub の一時的な失敗 | `unchanged` の偽・`recheck_definitions` の結果 | テストを打たずに止める。最終ゲートの中なら、照会できないときに周の番号・HEAD・使った直しの回数を記録に置く | `stopped`（`needs_human`・`github`） | 定義が変わったなら人が判断する。照会できないなら打ち直すと、止まった周から続く |
 | 項目の担当 | 操作の直前に定義が変わった・判定が無い・照会できない | 起動の後に利用者が環境を公開済みにした・同じ番号の対象を差し替えた | `ndf records environments recheck` の `unchanged` の偽・入力の判定に当たらない | 操作しない。`needs_user` を返す | 項目は `revoked` と同じく見送り | 人が判断する |
 
 ### 単体テストの観点

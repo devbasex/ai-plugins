@@ -199,7 +199,7 @@
         },
         "--file": {
           "type": "string",
-          "description": "確かめるファイル（既定は設定のディレクトリの定義のファイル）"
+          "description": "検証するファイル。省略すると、対象リポジトリのルートにある `.ndf/environments.json` を検証する"
         }
       },
       "required": [

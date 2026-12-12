@@ -129,7 +129,10 @@ def _glossary_render(args: argparse.Namespace, root: Path) -> dict[str, Any]:
 
 
 def _environments_current(args: argparse.Namespace, root: Path) -> dict[str, Any]:
-    d = environments.current(_hub(root))
+    try:
+        d = environments.current(_hub(root))
+    except (GitError, github_mod.GitHubError) as exc:
+        d = environments.unread_github(exc)
     principles = (contracts.contracts_dir() / mvv.PRINCIPLES).read_text(encoding="utf-8")
     out = {
         "state": d.state.value,
@@ -148,7 +151,7 @@ def _environments_check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     path = args.file if args.file is not None else root / production_merge.ENVIRONMENTS_FILE
     problems = environments.check_file(path)
     if problems:
-        return result.stopped(TOOL, "invalid", f"{path} が定義の形に合わない", items=[{"reason": p} for p in problems])
+        return result.stopped(TOOL, "invalid", f"{path} を定義として読めない", items=[{"reason": p} for p in problems])
     return result.result(TOOL, result.OK, "定義のファイルの形に合う" if problems is not None else "定義のファイルは無い")
 
 
@@ -861,7 +864,12 @@ def _parser() -> argparse.ArgumentParser:
     e = sub.add_parser(release_record.ENVIRONMENTS).add_subparsers(dest="action", required=True)
     e.add_parser("current").set_defaults(handler=_environments_current)
     check = e.add_parser("check")
-    check.add_argument("--file", type=Path, default=None, help="確かめるファイル（既定は設定のディレクトリの定義のファイル）")
+    check.add_argument(
+        "--file",
+        type=Path,
+        default=None,
+        help=f"検証するファイル。省略すると、対象リポジトリのルートにある `{production_merge.ENVIRONMENTS_FILE}` を検証する",
+    )
     check.set_defaults(handler=_environments_check)
     _add_spec(sub)
     _add_handoff(sub)
