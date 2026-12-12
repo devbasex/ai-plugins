@@ -33,7 +33,7 @@ _FILE_EXTENSIONS = frozenset(
     "pdf py pyi pyc ipynb js jsx mjs cjs ts tsx vue sh bash zsh bats rs rb cpp hpp java kt swift php sql "
     "zip gz tar tgz patch diff".split()
 )
-# コードだと分かる標準ライブラリとロガーの名前（先頭の語と、続く名前）。実行中の Python に問い合わせると、OS と版で結果が変わるので、
+# コードだと分かる標準ライブラリとロガーの名前（先頭の語と、続く名前）。実行中の Python に問い合わせると、OS とバージョンで結果が変わるので、
 # 表で持つ。表に無い名前はホスト名として数える
 _CODE_MEMBERS = {
     "asyncio": "create_task gather run sleep",
@@ -219,7 +219,7 @@ def _identifiers(lines: Iterable[str]) -> Iterator[_Found]:
         yield from _repos(line)
 
 
-def _keys(found: _Found) -> Iterator[tuple[str, str]]:
+def _comparison_keys(found: _Found) -> Iterator[tuple[str, str]]:
     """比べる（種類、値）。値の全体と、文が直接続いていると分かるときの、文を除いた値。足した行と既知の本文の両方に使う。"""
     yield found.kind, found.key
     if found.before_sentence:
@@ -231,5 +231,5 @@ def new_identifiers(added: Sequence[str], known: Sequence[str]) -> list[str]:
     found = list(_identifiers(added))
     if not found:
         return []
-    have = frozenset(key for text in known for f in _identifiers(text.splitlines()) for key in _keys(f))
-    return list(dict.fromkeys(f.text for f in found if have.isdisjoint(_keys(f))))
+    have = frozenset(key for text in known for f in _identifiers(text.splitlines()) for key in _comparison_keys(f))
+    return list(dict.fromkeys(f.text for f in found if have.isdisjoint(_comparison_keys(f))))
