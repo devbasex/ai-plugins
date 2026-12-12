@@ -15,7 +15,7 @@ import re
 import secrets
 import stat
 import sys
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Literal, NamedTuple, Optional
 
@@ -81,6 +81,7 @@ __all__ = [
     "read_bytes",
     "read_file",
     "remove_file",
+    "remove_if",
     "report_name",
     "report_paths",
     "reset_report",
@@ -418,11 +419,12 @@ def _publish_lock(wd: WorkDir, name: str) -> None:
         _clean_tmp(wd, tmp_fd, tmp, owned, created=created, published=True)
 
 
-def create_file(wd: WorkDir, name: str, data: bytes) -> bool:
+def create_file(wd: WorkDir, name: str, data: bytes, *, owner_only: bool = False) -> bool:
     """`name` が無いときだけ `data` のファイルを作る。作れば真、名前が埋まっていれば何も変えずに偽。
 
     私有の一時ディレクトリに書いてから `os.link` で公開する（既にある名前を上書きしない）。公開の前に親から継いだ拡張 ACL を外し、
     アクセス権は作成のときの umask に従う（コミット済みの内容へ戻すファイルを、ほかの追跡ファイルと同じ権限で作るため。#4735）。
+    `owner_only` なら、所有者だけが読み書きできる権限（0600）で作る。
     """
     _check_name(name)
     tmp, tmp_fd = _make_tmp_dir(wd)
@@ -430,7 +432,9 @@ def create_file(wd: WorkDir, name: str, data: bytes) -> bool:
     created = False
     try:
         owned = _tmp_owned(tmp, tmp_fd)
-        fd = os.open("data", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644, dir_fd=tmp_fd)
+        fd = os.open(
+            "data", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600 if owner_only else 0o644, dir_fd=tmp_fd
+        )
         created = True
         with os.fdopen(fd, "wb") as f:
             _drop_inherited_acl(f.fileno(), name)
@@ -923,3 +927,33 @@ def remove_file(wd: WorkDir, name: str) -> Literal["absent", "removed"]:
         return "absent"
     os.unlink(name, dir_fd=wd.fd)
     return "removed"
+
+
+def remove_if(wd: WorkDir, name: str, ours: Callable[[bytes], bool]) -> Literal["absent", "kept", "removed"]:
+    """中身が `ours` に当たるファイルだけを消す。当たらなければ元の名前に残して `kept`。
+
+    確かめた後に別のファイルへ差し替えられても消さないよう、私有の一時ディレクトリへ移してから同じ中身かを確かめ直し、違えば
+    元の名前へ戻す。元の名前が埋まっていて戻せなければ、一時ディレクトリに残して `RetiredKept` を上げる。
+    """
+    data = read_bytes(wd, name)
+    if data is None:
+        return "absent"
+    if not ours(data):
+        return "kept"
+    tmp, tmp_fd = _make_tmp_dir(wd)
+    owned: Optional[os.stat_result] = None
+    retired: list[tuple[str, str]] = []
+    try:
+        owned = _tmp_owned(tmp, tmp_fd)
+        if _retire(wd, name, tmp_fd, "r0", retired) == "absent":
+            return "absent"
+        if read_bytes(WorkDir(wd.path / tmp, tmp_fd), "r0") != data:
+            return "kept"
+        os.unlink("r0", dir_fd=tmp_fd)
+        retired.clear()
+        return "removed"
+    finally:
+        left, empty = _restore_retired(wd, tmp_fd, retired)
+        _clean_tmp(wd, tmp_fd, tmp, owned if empty else None, created=False, published=True)
+        if left:
+            raise RetiredKept(left)

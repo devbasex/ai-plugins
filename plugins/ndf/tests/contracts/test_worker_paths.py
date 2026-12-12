@@ -881,3 +881,33 @@ def test_create_file_creates_only_when_the_name_is_empty(tmp_path):
         assert worker_paths.create_file(wd, "a.md", b"two") is False
     assert (d / "a.md").read_bytes() == b"one"
     assert sorted(p.name for p in d.iterdir()) == ["a.md"]  # 一時ディレクトリを残さない
+
+
+def test_create_file_for_the_owner_only(tmp_path):
+    with worker_paths.open_workdir(tmp_path) as wd:
+        assert worker_paths.create_file(wd, "a", b"x", owner_only=True) is True
+    assert stat.S_IMODE((tmp_path / "a").stat().st_mode) == 0o600
+
+
+def test_remove_if_removes_only_the_matching_content(tmp_path):
+    (tmp_path / "a").write_bytes(b"ours")
+    (tmp_path / "b").write_bytes(b"theirs")
+    with worker_paths.open_workdir(tmp_path) as wd:
+        got = [worker_paths.remove_if(wd, name, lambda data: data == b"ours") for name in "abc"]
+    assert got == ["removed", "kept", "absent"]
+    assert [p.name for p in tmp_path.iterdir()] == ["b"]
+
+
+def test_remove_if_puts_back_a_file_replaced_after_the_check(tmp_path):
+    """確かめた後に差し替えられたファイルは、消さずに元の名前へ戻す。"""
+    path = tmp_path / "a"
+    path.write_bytes(b"ours")
+
+    def replace_after_check(data):
+        path.unlink()
+        path.write_bytes(b"theirs")
+        return True
+
+    with worker_paths.open_workdir(tmp_path) as wd:
+        assert worker_paths.remove_if(wd, "a", replace_after_check) == "kept"
+    assert path.read_bytes() == b"theirs" and [p.name for p in tmp_path.iterdir()] == ["a"]

@@ -128,16 +128,42 @@ def test_the_reason_of_an_unsafe_place_does_not_hold_its_path(tmp_path: Path, mo
     assert "replaced" in str(got.value) and str(tmp_path) not in str(got.value)
 
 
-def test_files_of_the_user_and_of_other_checks_are_neither_replaced_nor_removed(tmp_path: Path) -> None:
-    """詳細のファイルは確認ごとに別の名前なので、書き込みも後片付けも、利用者のファイルと別の確認の詳細に触れない。"""
-    memo = tmp_path / "outside-paths.json"
-    memo.write_text("利用者のメモ", encoding="utf-8")
+@pytest.mark.parametrize("text", ["利用者のメモ", "[]", json.dumps({**FOUND._asdict(), "check": C2})])
+def test_a_file_of_the_user_under_a_known_name_is_neither_replaced_nor_removed(tmp_path: Path, text: str) -> None:
+    """確認の id は共有されるので、同じ名前でも、その確認の中身でないファイルは置き換えず、消さない。"""
+    paths = [tmp_path / held_fix.outside_name(C1), tmp_path / f"reading-hold-{C1}.json"]
+    for path in paths:
+        path.write_text(text, encoding="utf-8")
+    with pytest.raises(OSError) as got:
+        held_fix.write_outside(tmp_path, FOUND)
+    held_fix.drop_files(tmp_path, C1, record=True, outside=True)
+    assert [p.read_text(encoding="utf-8") for p in paths] == [text, text] and str(tmp_path) not in str(got.value)
+    assert len(list(tmp_path.iterdir())) == 2  # 一時ディレクトリを残さない
+
+
+def test_a_listed_file_that_is_gone_is_skipped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """列挙した後に別の処理が消したファイルは読み飛ばす。ほかの失敗の文は、保存先の絶対パスを持たない。"""
+    held_fix.write_outside(tmp_path, FOUND)
+    real = os.listdir
+    monkeypatch.setattr(os, "listdir", lambda where: [*real(where), held_fix.outside_name(C2)])
+    assert held_fix.outside_ref(tmp_path, 7, "design") == FOUND
+
+    def denied(where: Any) -> list[str]:
+        raise PermissionError(13, "Permission denied", str(tmp_path))
+
+    monkeypatch.setattr(os, "listdir", denied)
+    with pytest.raises(OSError) as got:
+        held_fix.outside_ref(tmp_path, 7, "design")
+    assert "Permission denied" in str(got.value) and str(tmp_path) not in str(got.value)
+
+
+def test_drop_leaves_the_detail_of_another_check(tmp_path: Path) -> None:
     held_fix.write_outside(tmp_path, FOUND)
     later = FOUND._replace(check=C2)
     held_fix.write_outside(tmp_path, later)
-    held_fix.drop_files(tmp_path, C1, record=True, outside=True, bundle=True)
-    assert held_fix.outside_ref(tmp_path, 7, "design") == later and memo.read_text(encoding="utf-8") == "利用者のメモ"
-    assert sorted(p.name for p in tmp_path.iterdir()) == [f"outside-paths-{C2}.json", "outside-paths.json"]
+    held_fix.drop_files(tmp_path, C1, record=True, outside=True)
+    assert held_fix.outside_ref(tmp_path, 7, "design") == later
+    assert [p.name for p in tmp_path.iterdir()] == [f"outside-paths-{C2}.json"]
 
 
 def test_the_reference_is_the_last_detail_of_the_same_pr_and_gate(tmp_path: Path) -> None:
@@ -153,12 +179,11 @@ def test_drop_removes_only_the_named_kinds(tmp_path: Path) -> None:
     held_fix.write_check_record(tmp_path, RECORD)
     held_fix.write_check_record(tmp_path, replace(RECORD, check=C2))
     held_fix.write_outside(tmp_path, FOUND)
-    (tmp_path / f"reading-{C1}.bundle").write_bytes(b"x")
-    held_fix.drop_files(tmp_path, C1, record=False, outside=False, bundle=True)
-    assert not (tmp_path / f"reading-{C1}.bundle").exists() and held_fix.outside_ref(tmp_path, 7, "design") is not None
-    held_fix.drop_files(tmp_path, C1, record=True, outside=True, bundle=True)  # bundle はもう無い
+    held_fix.drop_files(tmp_path, C1, record=True, outside=False)
+    assert held_fix.read_check_record(tmp_path, C1) is None and held_fix.outside_ref(tmp_path, 7, "design") == FOUND
+    held_fix.drop_files(tmp_path, C1, record=True, outside=True)  # 記録はもう無い
     assert [p.name for p in tmp_path.iterdir()] == [f"reading-hold-{C2}.json"]
-    held_fix.drop_files(tmp_path / "missing", C1, record=True, outside=True, bundle=True)
+    held_fix.drop_files(tmp_path / "missing", C1, record=True, outside=True)
     assert not (tmp_path / "missing").exists()
 
 
@@ -266,6 +291,22 @@ def test_a_place_that_git_would_add_stops_before_the_reader(tmp_path: Path) -> N
     got = World(tmp_path, TreeGit(tmp_path, DOCS), FakeHub()).run(worker)
     assert got["cause"]["kind"] == "precondition" and "--state-dir" in got["cause"]["detail"]
     assert worker.calls == 0 and str(tmp_path) not in json.dumps(got, ensure_ascii=False)
+
+
+def test_a_place_that_the_reader_made_addable_gets_no_private_file(tmp_path: Path) -> None:
+    """読み手役が .gitignore を変えて保存先が追跡の対象になったら、範囲の外のパスを書かずに止まる。"""
+    (tmp_path / ".git").mkdir()
+    fake = TreeGit(tmp_path, DOCS)
+    fake.ignored = True
+
+    def edit(state_dir: Path) -> None:
+        _touch_outside(state_dir)
+        fake.ignored = False
+
+    got = World(tmp_path, fake, FakeHub()).run(FakeWorker(edit=edit))
+    assert got["cause"]["kind"] == "precondition" and ".gitignore" in got["cause"]["detail"] and fake.asked == 2
+    assert _records(tmp_path / "state") == [] and held_fix.outside_ref(tmp_path / "state", 7, "design") is None
+    assert not any(hidden in json.dumps(got, ensure_ascii=False) for hidden in (PLAN, STRAY, str(tmp_path)))
 
 
 def test_an_ignored_place_is_asked_only_when_the_reader_starts(tmp_path: Path) -> None:

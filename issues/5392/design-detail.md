@@ -38,6 +38,7 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/domains/docrebuild/gate.py` | 変更 | 承認の前の確認の流れ | `held_fix`・`records/reading` | モジュール `gate` | `hold_fixes`・`_resume_fix`・`_send_row`・`_align_local`（新設）、`drive_gate`・`open_review_again`・`same_tree`・`_outside_fixable`・`push_fixed`・`_push_head`（変更） |
 | `plugins/ndf/src/ndf/domains/records/reading.py` | 変更 | 読み手役の記録の読み書き | 無し | モジュール `reading` | `pending_review`（変更） |
 | `plugins/ndf/contracts/schemas/internal/reading-docs.schema.json` | 変更 | 読み手役の記録の行の形 | 無し | スキーマ | `state_dir` の欄（新設）、`review_pending` の必須に `gate`・`pr`・`state_dir`（変更） |
+| `plugins/ndf/src/ndf/contracts/worker_paths.py` | 変更 | リンクをたどらないファイルの読み書き | 無し | モジュール `worker_paths` | `remove_if`（新設）、`create_file`（引数 `owner_only` を足す） |
 | `plugins/ndf/contracts/domains/ndf-files.json` | 変更 | NDF が書くファイルの表 | 無し | 表 | 確認の記録・詳細のファイル・bundle の行（新設） |
 | `plugins/ndf/src/ndf/progress/stages.py` | 変更 | 工程の定義と読み手役の引数 | 無し | モジュール `stages` | `reading_flags`（変更） |
 | `plugins/ndf/src/ndf/progress/folding.py` | 変更 | 工程の記録の畳み込み | `stages` | モジュール `folding` | `reading_args`（変更） |
@@ -62,40 +63,50 @@ plugins/ndf/
 | `records_for` | `held_fix.py` | 新設 | `records_for(state_dir: Path, pr: int, gate: str) -> list[CheckRecord]` | 保存先の記録のうち、PR の番号とゲートが同じものを書いた順に返す |
 | `Outside` | `held_fix.py` | 新設（型） | `NamedTuple(check: str, gate: str, pr: int, paths: tuple[str, ...])` | 詳細のファイルの中身。書いた確認の id・ゲート・PR の番号と、範囲の外の変更のパスを持つ |
 | `outside_name` | `held_fix.py` | 新設 | `outside_name(check: str) -> str` | 確認の id から、詳細のファイルの保存先からの相対名を返す |
-| `write_outside` | `held_fix.py` | 新設 | `write_outside(state_dir: Path, found: Outside) -> str` | `found` を `outside-paths-<確認の id>.json` に所有者だけが読める形で書き、保存先からの相対名を返す |
+| `write_outside` | `held_fix.py` | 新設 | `write_outside(state_dir: Path, found: Outside) -> str` | `found` を `outside-paths-<確認の id>.json` に所有者だけが読める形で書き、保存先からの相対名を返す。同じ名前のファイルがあれば、置き換えずに `OSError` を上げる |
 | `outside_ref` | `held_fix.py` | 新設 | `outside_ref(state_dir: Path, pr: int, gate: str) -> Optional[Outside]` | 同じ PR・ゲートの詳細のファイルのうち、最後に書いたものの中身を返す。無ければ None。確認の id は確認の記録からではなく詳細のファイルから読むので、確認の記録を書けずに止まった回でも参照を返せる |
-| `drop_files` | `held_fix.py` | 新設 | `drop_files(state_dir: Path, check: str, *, record: bool, outside: bool, bundle: bool) -> None` | 確認の id が `check` のファイルのうち、指定した種類を消す（無ければ何もしない） |
-| `check_state_dir` | `gate.py` | 新設 | `check_state_dir(state_dir: Path, git_of: Callable[[Path], git.Git], check: str) -> None` | 読み手役を起動する直前に、保存先に置くファイルが `git add` の対象にならないことを確かめる。対象になるなら `Precondition` を上げる |
+| `drop_files` | `held_fix.py` | 新設 | `drop_files(state_dir: Path, check: str, *, record: bool, outside: bool) -> None` | 確認の id が `check` の記録と詳細のファイルのうち、指定した種類を消す（無ければ何もしない）。中身がその確認の形でないファイルは消さない |
+| `check_state_dir` | `gate.py` | 新設 | `check_state_dir(state_dir: Path, git_of: Callable[[Path], git.Git], check: str) -> None` | 読み手役を起動する直前と、詳細のファイルを書く直前に、保存先に置くファイルが `git add` の対象にならないことを確かめる。対象になるなら `Precondition` を上げる |
 | `_outside_fixable` | `gate.py` | 変更 | 変えない | 範囲の外の変更があれば、パスを `write_outside` に書き、`gaps` には種類 `outside`・件数・確認の id・相対名の 1 件だけを載せる |
 | `same_tree` | `gate.py` | 変更 | 変えない | 変更が残って止まるとき、`outside_ref` が返すパスのうち今も変更が残っているものの件数と、確認の id・相対名を停止の理由に載せる |
 
-詳細のファイルの名前には、確認の id を入れる。確認ごとに別のファイルになるので、書き込みが利用者のファイルを置き換えることも、後片付けが別の確認の詳細を消すことも無い。固定の名前を共有する案は採らなかった。読んで確かめてから置き換えるか消すまでの間に、ほかの手がファイルを差し替えられるためである。NDF の中の競合はロックで防げるが、ロックを取らない利用者の書き込みは防げない。
+詳細のファイルの名前には、確認の id を入れる。確認ごとに別のファイルになるので、ある確認の処理が別の確認の詳細を置き換えることも、消すことも無い。固定の名前を共有する案は採らなかった。複数の確認が同じファイルを書き換えるので、ロックが必要になるためである。
+
+確認の id は共有される結果にも載るので、利用者が同じ名前のファイルを保存先に置くことがありうる。名前だけでは NDF が書いたファイルだと言えないので、利用者のファイルを次のように守る。
+
+- 書くとき: `worker_paths.create_file` で、同じ名前のファイルが無いときだけ作る
+- 消すとき: 中身がその確認の記録か詳細の形であるときだけ消す。`worker_paths.remove_if`（新設）が、ファイルを一時ディレクトリへ移してから、確かめた中身と同じかを見直す。確かめた後に差し替えられていれば、元の名前へ戻す
+
+bundle は中身から確認の id を読めないので、`drop_files` では消さない。bundle を消すのは、マージ先に届いたと確かめた `_drop_delivered` と、利用者が捨ててよいと答えた `discard_held` だけである。
 
 保存先の検査（`check_state_dir`）は、直接 CLI を使う利用者が worktree の中の保存先を指定したときに、範囲の外のパスを持つファイルが `git add -A` でコミットされるのを防ぐ。保存先かその親のどこかに `.git` があれば worktree の中とみなし、`git check-ignore` で無視されることを確かめる。`git rev-parse` の失敗を「worktree の外」とみなすことはしない。`GIT_CEILING_DIRECTORIES` の指定などで、worktree の中でも失敗するためである。
 
-この検査で増える git の起動は、次のとおりである。確認の記録と詳細のファイルは読み手役を起動した回にしか書かないので、読み手役を起動する直前に検査する案を選んだ。
+検査は 2 か所で行う。読み手役を起動する直前の検査は、使えない保存先のために読み手役の費用を使わないようにする。詳細のファイルを書く直前の検査は、読み手役が `.gitignore` を変えて保存先が追跡の対象になった場合に、範囲の外のパスを書かずに止める。確認の記録と詳細のファイルは読み手役を起動した回にしか書かないので、読み手役を起動しない回は検査しない。
+
+検査の場所の案ごとに、増える git の起動の回数を比べる。回数は保存先が worktree の中にある場合のもので、外にある場合はどの案も 0 回である。
 
 | 案 | 再レビュー待ちの結果を返すだけの回・読み手役を起動しない回 | 読み手役を起動する回 | 選ばなかった理由 |
 | --- | --- | --- | --- |
-| 読み手役を起動する直前に検査する（選んだ案） | 0 回 | 保存先が worktree の中なら 1 回、外なら 0 回 | — |
-| 確認の入口で必ず検査する | 保存先が worktree の中なら 1 回 | 同じ | 記録を書かない回にも費用がかかる |
-| 記録を書く直前に検査する | 0 回 | 範囲の外の変更が見つかった回だけ 1 回 | 読み手役の実行（LLM の token と時間）を使い終えてから止まり、見つけたパスも残せない |
+| 読み手役を起動する直前と、詳細のファイルを書く直前に検査する（選んだ案） | 0 回 | 1 回。範囲の外の変更が見つかった回だけ 2 回 | — |
+| 読み手役を起動する直前にだけ検査する | 0 回 | 1 回 | 読み手役が `.gitignore` を変えた場合に、範囲の外のパスを追跡の対象になる場所へ書く |
+| 確認の入口で必ず検査する | 1 回 | 1 回 | 記録を書かない回にも費用がかかる |
+| 詳細のファイルを書く直前にだけ検査する | 0 回 | 範囲の外の変更が見つかった回だけ 1 回 | 使えない保存先でも、読み手役の実行（LLM の token と時間）を使い終えてから止まる |
 
 - `write_check_record`・`write_outside`
-  - 副作用: 保存先へのファイルの書き込み（一時ファイルへ書いてから名前を置き換える。リンクをたどらない。`gate._put_file` と同じ扱い）
+  - 副作用: 保存先へのファイルの書き込み（一時ファイルへ書いてから公開する。リンクをたどらない）。`write_check_record` は同じ確認の記録を置き換え、`write_outside` は同じ名前のファイルがあれば作らない
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `write_check_record`・`write_outside` | 書けない | 保存先の権限・リンク | `OSError` | 呼び手へ上げる（`drive_gate` の今の捕捉が `precondition` にする） | `precondition` | 作業場所は動いていないので、`retry` で決定 1 の手順 1 からやり直す |
+| `write_check_record`・`write_outside` | 書けない | 保存先の権限・リンク・同じ名前のファイルがある（`write_outside`） | `OSError` | 呼び手へ上げる（`drive_gate` の今の捕捉が `precondition` にする） | `precondition` | 作業場所は動いていないので、`retry` で決定 1 の手順 1 からやり直す |
 | `read_check_record`・`records_for` | 形が違う | 手で書き換えた・古い形 | JSON と欄の確かめ | その記録を無いものとして扱い、結果の `warnings` に確認の id を載せる | `warnings` | その記録は使わずに進む。形の違う記録から、再レビュー待ちの行を補うことはしない（形の正しい記録からは、`_resume_fix` が今までどおり補う） |
 
 ### 既存の部品の再利用
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `write_check_record`・`write_outside` | `gate._put_file`・`worker_paths.write_file` | `grep -n "def _put_file" domains/docrebuild/gate.py`・`grep -n "def write_file" contracts/worker_paths.py` | `_put_file` と同じ書き方（所有者だけ・リンクをたどらない）にする。`held_fix.py` は `gate.py` を import しないので、`worker_paths.write_file` を使う |
+| `write_check_record`・`write_outside` | `gate._put_file`・`worker_paths.write_file`・`worker_paths.create_file` | `grep -n "def _put_file" domains/docrebuild/gate.py`・`grep -n "def write_file\|def create_file" contracts/worker_paths.py` | `_put_file` と同じく、所有者だけが読める形で、リンクをたどらずに書く。`held_fix.py` は `gate.py` を import しないので、記録は `worker_paths.write_file`、詳細のファイルは `worker_paths.create_file`（引数 `owner_only` を足す）で書く |
 | `records_for`・`outside_ref`・`drop_files` | 無し（確認の id ごとのファイルを PR で引く処理は無い） | `grep -rn "reading-hold" plugins/ndf`（0 件） | 新設する |
 
 ### 単体テストの観点
@@ -105,7 +116,7 @@ plugins/ndf/
 | `write_check_record`・`read_check_record` | 書いた記録を読み戻せる | 保留のマーカーのある記録と無い記録 | 形の違うファイルは None と `warnings` |
 | `records_for` | PR とゲートで絞れる | PR の番号の違う記録を返さない | — |
 | `_outside_fixable` | `gaps` が 1 件で、件数・確認の id・相対名を持ち、パスを持たない | 範囲の外の変更が無ければ `gaps` も詳細のファイルも無い | — |
-| `same_tree` | 範囲の外の変更で止まると、停止の理由に確認の id と相対名が載る | 記録が無ければ今の文のまま | — |
+| `same_tree` | 範囲の外の変更で止まると、停止の理由に確認の id と相対名が載る。確認の記録が無くても載る | 詳細のファイルが無ければ今の文のまま | — |
 
 ## 欠けで止まる前の直しの保存
 
