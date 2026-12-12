@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from ndf.adapters import git
-from ndf.domains.crossrefactor import drive, store
+from ndf.domains.crossrefactor import drive, store, target
 
 from ._drive_world import BRANCH, FakeAgents, FakeHub, Watched, World, base_acts, commit_in, fake_ci, make_world, ports, sh
 from .test_drive_local import PROJECT, SuiteRuns, _local
@@ -87,7 +87,7 @@ def _advance(world: World) -> str:
 def test_a_finished_run_with_a_local_base_name_is_reused_with_the_remote_spelling(world, monkeypatch) -> None:
     first = _finish(world, base="main")
     calls = _remote_calls(monkeypatch)
-    monkeypatch.setattr(drive, "_fetch_both", lambda *a: pytest.fail("取得し直した"))
+    monkeypatch.setattr(target, "fetch_both", lambda *a: pytest.fail("取得し直した"))
     again, hub = FakeAgents(base_acts()), FakeHub("clean")
     got = drive.drive(world.config(base="origin/main"), ports(again, hub, ci=fake_ci(Watched(None))))
     assert got.as_json() == first.as_json()
@@ -130,7 +130,7 @@ def test_a_finished_run_with_a_local_base_name_on_a_moved_head_fetches_only_once
     _finish(world, base="main")
     head = _advance(world)
     calls = _remote_calls(monkeypatch)
-    monkeypatch.setattr(drive, "_fetch_both", lambda *a: pytest.fail("取得し直した"))
+    monkeypatch.setattr(target, "fetch_both", lambda *a: pytest.fail("取得し直した"))
     opened = _opened_state(monkeypatch)
     hub = FakeHub("clean")
     seen: dict[str, Any] = {}
