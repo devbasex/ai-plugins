@@ -55,8 +55,8 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | `s/core/converge/ending.py` | 新設 | 終わり方の語と確かめの行の形 | なし | `ending` | `check_run`（新設） |
 | `s/core/converge/worktree.py` | 変更 | マージ・途中の操作の判定・退避の参照 | `adapters/git` | `Merged` | `merge_in`・`in_progress`・`save_ref`・`refs_under`・`delete_ref`（新設） |
 | `s/domains/crossrefactor/target.py` | 新設 | PR・作業場所・ベース・対象範囲を決め、届いていないコミットを保存する | `worktree`・`workspace`・`resume_decide`・`withdraw`・`final_gate` | `Target` | `select_pull`・`locate`・`scope_of`・`merge_recorded`・`sync_base`・`prepare`・`save_unsent` |
-| `s/domains/crossrefactor/resume_decide.py` | 新設 | 打ち直しの比較・合わせ方・記録の組と参照の分類 | なし | `Facts`・`Move`・`Resume` | `identity_of`・`mismatched`・`done_args`・`decide_workspace`・`add_segment`・`kept_segments`・`own_commits`・`ref_name`・`ref_action` |
-| `s/domains/crossrefactor/lint_decide.py` | 新設 | 静的解析の失敗の分類と原因の特定 | `testing/scoped` | `LintSuite` | `lint_suites`・`classify`・`culprit`・`undo_candidates` |
+| `s/domains/crossrefactor/resume_decide.py` | 新設 | 打ち直しの比較・合わせ方・記録の組と参照の分類 | なし | `Facts`・`Move`・`Resume` | `rerun_identity`・`rerun_mismatches`・`done_args`・`decide_workspace`・`add_segment`・`kept_segments`・`segment_own_commits`・`ref_name`・`ref_action` |
+| `s/domains/crossrefactor/lint_decide.py` | 新設 | 静的解析の失敗の分類と原因の特定 | `testing/scoped` | `LintSuite` | `read_lint_suites`・`classify`・`culprit`・`undo_candidates` |
 | `s/domains/crossrefactor/lint_gate.py` | 新設 | 静的解析を実行し、直すか原因の項目を戻す | `lint_decide`・`culprit_gate`・`allocation`・`testing/slots`・`final_gate`・`final_gate_decide` | `LintDeps`・`Failure` | `check`・`find_culprit`・`enforce`・`settle_undo` |
 | `s/domains/crossrefactor/culprit_decide.py` | 新設 | 手元で再現する確かめの組み立て・残る組・新しい順の次の組 | `testing/scoped`・`lint_decide` | `Probe`・`Blame` | `probe_for`・`live_segments`・`next_newest`・`settle_blame` |
 | `s/domains/crossrefactor/culprit_gate.py` | 新設 | 原因の組を二分探索か新しい順で探し、その項目を戻す | `culprit_decide`・`lint_decide`・`withdraw`・`allocation`・`testing/slots`・`contracts/limits` | `UndoDeps` | `bisect`・`revert_culprit`・`step_newest`・`finish_blame` |
@@ -159,7 +159,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 
 - `_history` — 副作用: 履歴の読み取り
 
-`RunConfig.pr` は `Optional[int]`、`scope` は空を許す。これまでの `RunConfig.args()` は `identity_of` に置き換える。`Finish` は `outputs` を持つ。記録の組は、項目の工程と最終ゲート修正・フレーキーの直しの起動の後に `add_segment` で足す。`_items`・`_flaky_fix` は、これまでと同じく起点の HEAD を取る前に `workspace.reset_results(coding=True)` を呼ぶ（#4244）。この設計でもこの順序を残すので、追跡された `.cross_refactoring/` を外すコミットは起点より前に来る（理由は最終ゲートの節の「直しの起点の前に作り直す理由」）。完了の記録の `head` は、実行が最後に確かめた PR の先頭にする。`--pushed-out` には、どちらの経路でも、終わり方に達した場合と PR の落ちで止まった場合に PR の先頭を書く。呼び出し元の作業場所をその SHA へ早送りする処理 `local_gate.follow_pushed` が読み、同じ先頭へそろえるためである。
+`RunConfig.pr` は `Optional[int]`、`scope` は空を許す。これまでの `RunConfig.args()` は `rerun_identity` に置き換える。`Finish` は `outputs` を持つ。記録の組は、項目の工程と最終ゲート修正・フレーキーの直しの起動の後に `add_segment` で足す。`_items`・`_flaky_fix` は、これまでと同じく起点の HEAD を取る前に `workspace.reset_results(coding=True)` を呼ぶ（#4244）。この設計でもこの順序を残すので、追跡された `.cross_refactoring/` を外すコミットは起点より前に来る（理由は最終ゲートの節の「直しの起点の前に作り直す理由」）。完了の記録の `head` は、実行が最後に確かめた PR の先頭にする。`--pushed-out` には、どちらの経路でも、終わり方に達した場合と PR の落ちで止まった場合に PR の先頭を書く。呼び出し元の作業場所をその SHA へ早送りする処理 `local_gate.follow_pushed` が読み、同じ先頭へそろえるためである。
 
 `drive.py` はこれまで 987 行で、行数の上限は 1,000 行である。最終ゲートの周・コメント・報告を `closing.py` へ、取得と PR の決定を `target.py` へ移してから足す。
 
@@ -167,7 +167,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_open` | 比べる引数が前と違う | 打ち直しの指定 | `mismatched` | 止める | `invalid`。違うキーの名前と状態ファイルのパス | 何も変えない |
+| `_open` | 比べる引数が前と違う | 打ち直しの指定 | `rerun_mismatches` | 止める | `invalid`。違うキーの名前と状態ファイルのパス | 何も変えない |
 | `_launch_status` | 起動の途中の打ち切り | 時間の上限・外からの停止 | `running` が残る | 呼び出し元へ返す | 停止理由 | 打ち直しで起点へ戻してやり直す |
 | `_resume_protection` | この実行のコミットが保護するファイルに当たる | 利用者が保護の指定を広げた | `own_changed` | 止める | `precondition`。理由にファイルと、指定を戻すか `release` する案内 | コミットを残す |
 | `_steps` | 開始時のテストが失敗 | 実行の前からの失敗 | `start_failed` | 止める（`hand_off`） | `pr_ci_failed` | `ci-fix` が直して push した後の打ち直しは、状態を続けてチェックを読み直す |
@@ -197,14 +197,13 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `identity_of` | `resume_decide.py` | 新設 | `(values: Mapping[str, Any]) -> dict[str, Any]` | 引数の値から、打ち直しで比べる値の辞書を作る。`--candidates` で渡すファイルはパスでなく中身の SHA-256、`scope` は利用者が指定した並びだけ |
-| `mismatched` | 同上 | 新設 | `(saved: Mapping, current: Mapping, *, finished: bool) -> tuple[str, ...]` | 違うキーの名前を返す。`finished` が偽なら `required`・`ci_test`・`local_test` を比べない |
+| `rerun_identity` | `resume_decide.py` | 新設 | `(values: Mapping[str, Any]) -> dict[str, Any]` | 引数の値から、打ち直しで比べる値の辞書を作る。`--candidates` で渡すファイルはパスでなく中身の SHA-256、`scope` は利用者が指定した並びだけ |
+| `rerun_mismatches` | 同上 | 新設 | `(saved: Mapping, current: Mapping, *, finished: bool) -> tuple[str, ...]` | 違うキーの名前を返す。`finished` が偽なら `required`・`ci_test`・`local_test` を比べない |
 | `done_args` | 同上 | 新設 | `(identity: Mapping) -> list[str]` | 完了の記録の再利用（`finished_decide.finished`）へ渡す並び（キー順の `キー=JSON`） |
 | `decide_workspace` | 同上 | 新設 | `(facts: Facts) -> Resume` | 作業場所の合わせ方を、下の表で決める |
 | `add_segment` | 同上 | 新設 | `(segments: Sequence, kind: str, item: Optional[str], start: str, end: str) -> list` | 記録の組を足した並びを返す。`start == end` なら足さない |
 | `kept_segments` | 同上 | 新設 | `(segments: Sequence, reachable: Collection[str]) -> list` | 終点が `reachable` にある組だけを残す |
-| `own_commits` | 同上 | 新設 | `(segment_commits: Collection[str], merges: Sequence[Mapping], human: Collection[str]) -> frozenset[str]` | 記録の組のコミットと NDF が作ったマージのコミットから、人のコミットを除く |
-| `interrupted_commits` | 同上 | 新設 | `(commits: Sequence[tuple[str, float]], started: float, ended: Optional[float]) -> frozenset[str]` | 打ち切られた担当の区間に作られたコミット。コミットの時刻（committer date）が `started` 以上 `ended` 以下のものを返す。`ended` が None なら空 |
+| `segment_own_commits` | 同上 | 新設 | `(segment_commits: Collection[str], merges: Sequence[Mapping], human: Collection[str]) -> frozenset[str]` | 記録の組のコミットと NDF が作ったマージのコミットから、人のコミットを除く |
 | `ref_name` | 同上 | 新設 | `(pr: int, unreached: Sequence[str], own: Collection[str], stamp: str) -> str` | 参照の名前。PR に届いていないコミット（`unreached`）がすべて `own` なら `own/`、1 つでも違えば `other/` |
 | `ref_action` | 同上 | 新設 | `(name: str, contained: bool, now: float, keep: float) -> str` | `delete` か `keep`。参照のコミットがすべて PR の先頭かリモートの追跡参照に含まれていれば消す。`own/` は名前の時刻から `keep` 秒を過ぎれば消す。`other/` は残す |
 
@@ -239,10 +238,9 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `identity_of`・`mismatched`・`done_args` | 同じ引数は違い 0 件 | 差分から作った範囲は比べない。`--required` は未完了で比べず、完了で比べる | 予算・参加者・候補の中身が違えばキー名が返る |
+| `rerun_identity`・`rerun_mismatches`・`done_args` | 同じ引数は違い 0 件 | 差分から作った範囲は比べない。`--required` は未完了で比べず、完了で比べる | 予算・参加者・候補の中身が違えばキー名が返る |
 | `decide_workspace` | `CONTINUE`。開始のマージの push が断られた後も `CONTINUE` | 表の各行を 1 件ずつ。`running` ありの未コミットは `STOP` にならない | `running` の無い未コミットと `MERGE_HEAD` は `STOP` |
-| `add_segment`・`kept_segments`・`own_commits` | 組が増える | 空の組は足さない | 人のコミットは `own` に入らない |
-| `interrupted_commits` | 区間の中のコミットを返す | 時刻が `started`・`ended` ちょうどは含む | 区間の後のコミットと、`ended` が None のときは含めない |
+| `add_segment`・`kept_segments`・`segment_own_commits` | 組が増える | 空の組は足さない | 人のコミットは `own` に入らない |
 | `ref_name`・`ref_action` | `own/` と `other/` | 期限ちょうどは残す | `other/` は期限を過ぎても残す |
 
 ## 作業場所の同期（`core/converge/worktree.py`）
@@ -304,9 +302,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
   - 事後条件: 戻り値の参照から、渡した `head` を辿れる。保存できなければ `SyncRefused`
   - 副作用: `git rev-list`、`save_ref`
   - 呼び手: `prepare`（`running.start` へ戻す前と `DISCARD`）と `cli._release_held`。`running.start` へ戻す前は `exclude` に `running.start` を渡し、保存した参照の名前を標準エラーと結果に出す
-  - 打ち切られた担当のコミットの見分け方: 打ち切られた担当のコミットは記録の組に無いので、`interrupted_commits` で分ける
-    - 区間: 始まりは `running.at`（担当を起動する前に書いた時刻）、終わりは担当のログ（`owned_files` のファイル）の最終更新の時刻のうち一番新しいものである。分け方: 区間の中のコミットは担当のものとして `own_commits` に加える。区間の外のコミット（人が停止の後に足したコミット）は加えない。担当のコミットだけなら `own/` になって期限で消え、人のコミットを 1 つでも含めば `other/` になって残る
-    - ログが無く終わりが決まらないとき: すべてを人のものとして `other/` にする。理由: 担当の打ち切りは、プランのステップ（NDF が工程を進める 1 回分の作業）の時間の上限でよく起きる。担当のコミットだけの参照が打ち切りのたびに残り続け、利用者が手で消すことのないようにするためである（MVV の Value 6「使うほど散らからない」）。想定しないこと: 担当が動いている間に人が同じ作業場所でコミットすると、担当のものに数える。NDF が作る作業場所で人が担当と同時にコミットすることは想定しない
+  - 打ち切られた担当のコミット: 記録の組に無いので `segment_own_commits` の戻り値に入らず、それを含む参照は `other/` になる。`ref_name` の `own` に渡すのは `segment_own_commits` の戻り値だけである。作られた時刻が担当の動いていた間でも、同じ作業場所で利用者が作ったコミットと見分けられず、担当のものとして扱うと、利用者のコミットを持つ唯一の参照を期限で消しうるためである（MVV の Value 6「自動で片付けるのは NDF が自分で作ったものだけである」）。代わりに、担当のコミットだけの参照も残る。`release` が名前と残した理由を知らせ、利用者が確かめて消す
 
 ### 異常系の処理
 
@@ -396,17 +392,17 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `lint_suites` | `lint_decide.py` | 新設 | `(raws: Any) -> tuple[LintSuite, ...]` | `kind: lint` で `command` を持つ suite を設定の順に読む |
+| `read_lint_suites` | `lint_decide.py` | 新設 | `(raws: Any) -> tuple[LintSuite, ...]` | `kind: lint` で `command` を持つ suite を設定の順に読む |
 | `classify` | 同上 | 新設 | `(side_failed: bool, has_scope: bool) -> str` | HEAD で落ちた suite を `own`・`by_file`・`prior` に分ける |
-| `culprit` | 同上 | 新設 | `(points: Sequence[str], fails: Callable[[str], bool]) -> Optional[str]` | 古い順の点を二分探索し、違反が最初に現れる点を返す |
+| `culprit` | 同上 | 新設 | `(points: Sequence[str], fails: Callable[[str], bool], clears: Callable[[str], bool]) -> Optional[str]` | 古い順の点を二分探索して原因の候補を 1 つ選び、`clears` で今の違反の原因と確かめられたときだけ返す。候補が無いか確かめられなければ None |
 | `undo_candidates` | 同上 | 新設 | `(segments: Sequence, end: str) -> tuple[list, list]` | `end` で終わる組を原因の組とし、2 つの並びを新しい順で返す。1 つ目は原因の項目の組だけ、2 つ目は一番新しい組から原因の組まで。原因の組が項目を持たなければ、1 つ目はその組だけ |
 | `check` | `lint_gate.py` | 新設 | `(deps: LintDeps) -> tuple[Failure, ...]` | すべての suite を全体に実行し、自分の違反を返す |
-| `find_culprit` | 同上 | 新設 | `(deps: LintDeps, failure: Failure) -> Optional[str]` | 原因の組の終点。原因の組が無ければ None |
+| `find_culprit` | 同上 | 新設 | `(deps: LintDeps, failure: Failure) -> Optional[str]` | 今の違反の原因と確かめた組の終点。確かめられた組が無ければ None |
 | `enforce` | 同上 | 新設 | `(deps: LintDeps) -> Optional[tuple[str, ...]]` | 自分の違反が無くなるまで直すか原因の項目を戻す。自分の組をすべて戻しても残る違反の suite の名前を返す（呼び手が push して `pr_local_failed` で渡す）。無ければ None |
 | `settle_undo` | 同上 | 新設 | `(deps: LintDeps) -> None` | `culprit_gate.settle` を呼ぶ。状態の `undo_items` があれば、その項目を「戻した」にし、原因の項目の `rejected` の行を書いて、`undo_items` を消す |
 
 - `check` — 事後条件: 状態の `lint` に suite・コマンド・合否・原因の組が、`baseline.lint` に前からの失敗がある。副作用: 作業場所と読み取り用ディレクトリでの suite の実行（テストのスロットの下）、読み取り用ディレクトリの切り替え、状態の `running` の読み書き。作業場所の `work` で suite を実行する前に、状態へ `running = {phase: "lint-check", start: HEAD, at: 今の時刻}` を書いて保存し、実行の後に HEAD へ戻してから消す。整形を行う suite の実行中に外から打ち切られても、打ち直しの `decide_workspace` が未コミットの変更を NDF のものと分かり、`STOP` にせず `running.start` へ戻すためである（受け入れ条件 5）。`phase` が `lint-check` の `running` で戻した打ち直しは、担当を起動し直さず、`check` からやり直す
-- `find_culprit` — 副作用: 読み取り用ディレクトリを点へ切り替えて suite を実行する
+- `find_culprit` — 副作用: 読み取り用ディレクトリを点へ切り替えて suite を実行する。`culprit` に渡す `clears` は、読み取り用ディレクトリを今の HEAD に合わせ、候補の点で終わる組の項目の組（`undo_candidates` の 1 つ目の並び）を `squash_revert` で新しい順に打ち消し、suite を 1 回実行して、通れば真を返す。点がマージのコミットか、打ち消しが衝突すれば、実行せずに偽を返す。どの場合も、終えたら読み取り用ディレクトリを元へ戻し、状態の `segments` と作業場所の `work` を変えない
 - `enforce` — 事後条件: None なら HEAD に自分の違反が無い（不変条件 I1）。名前を返すときは、残る自分の組が無い。残った修正担当のコミットは、対象範囲の中だけを変え、保護するファイル（テストの定義のファイル）を変えていない。戻したのは原因の組と巻き込んだ組だけである（不変条件 I8）。副作用: `check`、修正担当の起動（`deps.fix`）、範囲の外を変えた直しの `reset --hard`、`culprit_gate.revert_culprit`・`step_newest`、`rejected` の行の追記
 
 「比べる側」は、開始時の先頭とマージした側のコミットを指す。`LintDeps` は作業場所・読み取り用ディレクトリ・状態・`save`・`fix`（落ちた内容と回数を受けて起動する関数）・`max_fix`・suite の並び・対象範囲・保護の指定を持つ。`Failure` は suite の名前と、`by_file` の場合の対象のファイルを持つ。`enforce` は修正担当を起動するたびに、起点の HEAD を取る前に `workspace.reset_results(coding=True)` を呼ぶ（理由は最終ゲートの節の「直しの起点の前に作り直す理由」）。起動の後には、`check_fix` と同じ範囲の検査（`final_gate.changed_by_commit` と `final_gate_decide.verify_final_fix`）を当てる。対象範囲の外か保護するファイルを変えていれば、起動の前のコミットへ戻し、直しの 1 回に数え、戻したファイルを状態の `lint` に記録する。範囲の中の直しは、`kind: lint-fix` の組として `segments` に足す。違反を消すために、対象範囲の外や静的解析の設定を書き換えたコミットを PR へ送らないためである。
@@ -422,7 +418,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | `find_culprit` | 比べる点で実行できない | コミットの欠け | git の失敗 | 呼び出し元へ返す | `precondition` | 打ち直せる |
 | `enforce` | 修正担当が対象範囲の外か保護するファイルを変えた | 担当 | `verify_final_fix` | 既定値で続ける（起点へ戻して 1 回に数える） | 状態の `lint` に戻したファイル | 上限で取り消しへ進む |
 | `enforce` | 修正担当が結果を出さない | 担当の失敗 | `fix` の戻り値 | 既定値で続ける（起点へ戻して 1 回に数える） | 無し | 上限で取り消しへ進む |
-| `enforce` | 原因の組が無い違反が直らない | 実行ごとに結果が変わる・マージとの組み合わせ | `find_culprit` が None | 再試行（新しい順に 1 組ずつ戻して `check` し直す） | 戻した項目の理由に suite の名前 | 違反が消えた時点の最後の組は `suspected`（原因と確かめていない）にし、`rejected` の行は書かない |
+| `enforce` | 原因の組が無い違反が直らない | 実行ごとに結果が変わる・マージとの組み合わせ・候補の項目を戻しても違反が残る・候補の打ち消しが衝突する | `find_culprit` が None | 再試行（新しい順に 1 組ずつ戻して `check` し直す） | 戻した項目の理由に suite の名前 | 違反が消えた時点の最後の組は `suspected`（原因と確かめていない）にし、`rejected` の行は書かない |
 | `enforce` | 自分の組をすべて戻しても残る | この実行の変更によらない（マージとの組み合わせ・記録の外の原因） | `live_segments` が空 | 呼び出し元へ返す（suite の名前） | 呼び手が push して停止 `pr_local_failed` | 呼び手の `hand_off` が `blame` を終える（戻した項目はすべて巻き込み）。worker の種類 `fix` が直して push した後の打ち直しで続く |
 
 ### 処理の手順
@@ -435,15 +431,15 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | 同上 | どれかで落ち、`scope_command` が無い | `prior`（`baseline.lint` に記録） |
 | `enforce` | 違反があり、直しの回数が残る | 修正担当を起動して `check` し直す |
 | 同上 | 修正担当が範囲の外か保護するファイルを変えた | 起動の前へ戻して 1 回に数え、`check` し直す |
-| 同上 | 回数の上限で、原因の組がある | `culprit_gate.revert_culprit`（原因の項目の組を `try_undo`。衝突すれば `undo_candidates` の 2 つ目の並びを `undo`）して `check` し直す |
+| 同上 | 回数の上限で、原因の組がある | `culprit_gate.revert_culprit` で原因の項目の組を戻して `check` し直す。`find_culprit` が衝突しないことを確かめているので、ほかの項目は巻き込まない |
 | 同上 | 回数の上限で、原因の組が無い | `culprit_gate.step_newest` で一番新しい残る組を戻して `check` し直す。違反が消えるまで繰り返し、直しは試さない |
 | 同上 | 違反があり、残る自分の組が無い | 違反の suite の名前を返す |
 
 - 原因を探す点は、組の終点とマージの結果のコミット（`merges[].merge`）である。点は `git rev-list --topo-order --reverse start_head..HEAD` の順に並べる。原因の点がマージのコミットなら、原因の組は無い
 - 戻す前に `undo_items`（`source: lint`）へ戻す項目を保存し、終えたら `settle_undo` を呼ぶ。新しい順の戻しの途中は `blame`（`source: lint`）を持ち、打ち直しは直しを試さずに次の組から続ける。`enforce` は最初にも `settle_undo` を呼ぶ。衝突で停止して打ち直した場合は、`prepare` が打ち消しを終えているので、ここで項目の状態と `rejected` の行が確定する
-- 2 つ目の並びで戻した原因でない項目は、状態を「戻した」、理由を「原因の項目の打ち消しに巻き込まれた」にし、`rejected` の行を書かない
+- `undo_candidates` の 2 つ目の並びを使うのは、保護するファイルを変えた組を戻す場合（`source: protected`）の打ち消しが衝突したときだけである。2 つ目の並びで戻した原因でない項目は、状態を「戻した」、理由を「原因の項目の打ち消しに巻き込まれた」にし、`rejected` の行を書かない
 - 繰り返しの終わる条件: 直しは `max_fix` 回まで。取り消しは 1 回ごとに組が 1 つ以上減り、組が尽きれば名前を返して終わる
-- 計算量の注意: 二分探索の suite の実行は、点の数 N に対して `log2(N)` 回
+- 計算量の注意: 二分探索の suite の実行は、点の数 N に対して約 `log2(N)` 回で、候補の確かめに 1 回を足す
 
 ### 内部のデータと定数
 
@@ -457,10 +453,10 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `lint_suites`・`classify` | lint の suite だけを読む | suite が無ければ空（停止しない） | `command` の無い suite は読まない |
-| `culprit`・`undo_candidates` | 最初に落ちる組を返す | 点が 1 つ。マージの点は None | どの点でも現れなければ None |
+| `read_lint_suites`・`classify` | lint の suite だけを読む | suite が無ければ空（停止しない） | `command` の無い suite は読まない |
+| `culprit`・`undo_candidates` | 戻すと今の違反が消える組を返す | 点が 1 つ。マージの点は None | どの点でも現れなければ None。途中で直った別の違反の点が候補になれば None |
 | `check`・`find_culprit` | `scope_command` の無い suite も全体で実行する | マージで入った違反は `prior`。実行の後に `running` が消える | 前から落ちる suite の新しいファイルの違反は `own`。`phase` が `lint-check` の `running` と未コミットの変更が残る打ち直しは `STOP` にならない |
-| `enforce`・`settle_undo` | 直れば None | 衝突しない取り消しは原因の項目だけ。原因の組が無ければ新しい順に戻り、違反が消えた所で止まり、それより古い項目は残る | 衝突する取り消しは後の項目も戻し、`rejected` は原因だけ。衝突の停止から打ち直すと項目が「戻した」になる。範囲の外を変えた直しは戻る。すべて戻しても残れば suite の名前を返す |
+| `enforce`・`settle_undo` | 直れば None | 衝突しない取り消しは原因の項目だけ。原因の組が無ければ新しい順に戻り、違反が消えた所で止まり、それより古い項目は残る | 原因の候補の取り消しが衝突すれば新しい順に戻り、`rejected` の行は書かれない。衝突の停止から打ち直すと項目が「戻した」になる。範囲の外を変えた直しは戻る。すべて戻しても残れば suite の名前を返す |
 
 テストは `test_lint_gate.py` に置く。
 
@@ -478,8 +474,8 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | `probe_for` | 同上 | 新設 | `(failed_tests: Mapping[str, Sequence[str]], failed_other: Sequence[str], suites: Sequence, workflows: Mapping[str, str]) -> Optional[Probe]` | 手元で再現する確かめを組む。落ちたテストのファイルが当たる suite の `scope_command` に `{paths}` を入れたコマンドと、テスト以外のチェックのワークフローに `ci_jobs` が当たる `kind: lint` の suite のコマンド。どれかが組めなければ None |
 | `next_newest` | 同上 | 新設 | `(segments: Sequence) -> Optional[Mapping]` | 残る自分の組のうち一番新しいもの。無ければ None |
 | `settle_blame` | 同上 | 新設 | `(blame: Mapping, last: Optional[Mapping]) -> dict` | 新しい順の戻しを終えたときの `undo_items`。`culprit` は常に空にする（新しい順の戻しでは原因と確かめていないため）。`last` があれば、その組の項目を `suspected`（落ちが消えた直前に戻した項目）、`blame.tried` のそれより前の組の項目を巻き込みにする。`last` が None（自分の組が尽きても落ちが残った）なら、`blame.tried` のすべての組の項目を巻き込みにする |
-| `bisect` | `culprit_gate.py` | 新設 | `(deps: UndoDeps, probe: Probe) -> Optional[str]` | 残る自分の組の終点とマージの点を古い順に並べ、読み取り用ディレクトリで `probe` を実行して `lint_decide.culprit` で最初に落ちる点を探す。組の終点ならその終点、マージの点かどの点でも落ちなければ None |
-| `revert_culprit` | 同上 | 新設 | `(deps: UndoDeps, end: str, source: str, reason: str) -> None` | `undo_candidates` の 1 つ目の並びを `try_undo`、衝突すれば 2 つ目の並びを `undo`。前に `undo_items` を保存し、後に `settle` |
+| `bisect` | `culprit_gate.py` | 新設 | `(deps: UndoDeps, probe: Probe) -> Optional[str]` | 残る自分の組の終点とマージの点を古い順に並べ、読み取り用ディレクトリで `probe` を実行して `lint_decide.culprit` で原因の組を探す。`clears` は `find_culprit` と同じ手順で、suite の代わりに `probe` を実行する。原因と確かめた組の終点を返し、確かめられなければ（マージの点・どの点でも落ちない・戻しても落ちる・打ち消しの衝突）None |
+| `revert_culprit` | 同上 | 新設 | `(deps: UndoDeps, end: str, source: str, reason: str) -> None` | `undo_candidates` の 1 つ目の並びを `try_undo`、衝突すれば 2 つ目の並びを `undo`（衝突しうるのは、確かめを通らない `source: protected` だけ）。前に `undo_items` を保存し、後に `settle` |
 | `step_newest` | 同上 | 新設 | `(deps: UndoDeps, source: str, failures: Sequence[str]) -> bool` | `blame` が無ければ書き、`next_newest` の組を `undo` して `blame.tried` に足す。戻す組が無いか、CI の経路（`source: ci`）で `blame.tried` が上限の方針 `cross-refactoring.blame-rounds` の `rounds` に達していれば、戻さずに偽 |
 | `finish_blame` | 同上 | 新設 | `(deps: UndoDeps, cleared: bool) -> None` | `blame` を終える。`cleared` が真（落ちが消えた周）なら `settle_blame(blame, 最後に戻した組)`、偽（直す担当へ渡す）なら `settle_blame(blame, None)` の結果を `undo_items` に書いて `settle` し、`blame` を消す。`blame` が無ければ何もしない |
 | `settle` | 同上 | 新設 | `(deps: UndoDeps) -> None` | `undo_items` の項目を「戻した」にし、項目の `reverted_as` に、載っていたキーの名前（`culprit`・`suspected`・`involved`）を書く。`culprit` の項目にだけ `rejected` の行を書き、`undo_items` を消す。`suspected` と巻き込みの項目には書かない |
@@ -533,7 +529,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | --- | --- | --- | --- |
 | `live_segments`・`next_newest` | 残る組だけを返す | 打ち消し済みと `kind: revert` を除く | 組が無ければ None |
 | `probe_for` | テストのファイルと lint の suite のコマンドを組む | `scope_command` の無い suite に当たれば None | ワークフローに当たる suite が無ければ None |
-| `bisect`・`revert_culprit` | 原因の組だけが戻り、ほかの組は残る | 点が 1 つ。最初の点がマージなら None | 衝突すれば原因より新しい組も戻り、`rejected` は原因だけ |
+| `bisect`・`revert_culprit` | 原因の組だけが戻り、ほかの組は残る | 点が 1 つ。最初の点がマージなら None | 候補を戻しても落ちるか打ち消しが衝突すれば `bisect` は None で、状態も作業場所も変わらない。`source: protected` の衝突では、原因より新しい組も戻り、`rejected` は原因だけ |
 | `step_newest`・`finish_blame`・`settle_blame` | 新しい順に 1 組ずつ戻り、落ちが消えた所で止まる。最後に戻した項目は `suspected` で、`rejected` の行は書かれない | 1 組目で消える。CI の経路で `rounds` 周に達すると戻さずに偽 | 打ち切りの後は次の組から続く。戻す組が無ければ偽。自分の組が尽きて `hand_off` へ進むと、戻した項目はすべて巻き込みになって `blame` が消え、`ci-fix` が直した後の打ち直しで落ちが消えても `rejected` の行も `suspected` も書かれない |
 
 テストは `test_culprit.py` に置く。
@@ -980,11 +976,11 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | `merge_in`・`in_progress`・`save_ref`・`refs_under`・`delete_ref` | `sync_fetched`・`release/units.py` のマージ | `git grep` で `merge`・`update-ref`・`REVERT_HEAD` | `sync_fetched` は載せ直しで使えない。`units.py` は別の `domains` で import できない。`Git.attempt`・`conflicted_files`・`untracked_in_the_way`（`adapters/git_untracked.py`）を使う |
 | `select_pull`・`locate`・`scope_of` | `GitHub.open_pulls_of_head`・`pull`・`fetch_base`・`Git.changed_files`・`drive._fetch_both` | `adapters/github.py`・`worktree.py` の定義 | 使う（`_fetch_both` は移す） |
 | `merge_recorded`・`sync_base`・`prepare` | `workspace.prepare`・`sweep_orphans` | `workspace.py` | `workspace.prepare` を呼ぶ。合わせる処理は無い |
-| `identity_of`・`mismatched`・`done_args`・`decide_workspace` | `drive.RunConfig.args`・`_resume_mismatch`・`finished_decide` | `drive.py` | `finished_decide` は使う。ほかは置き換える |
-| `add_segment`・`kept_segments`・`own_commits`・`ref_name`・`ref_action` | `phase_decide`・`worktree.own_commits` | 定義の確認 | `phase_decide` は工程の起点だけ。`worktree.own_commits` はリモートとの差で、記録の組ではない |
+| `rerun_identity`・`rerun_mismatches`・`done_args`・`decide_workspace` | `drive.RunConfig.args`・`_resume_mismatch`・`finished_decide` | `drive.py` | `finished_decide` は使う。ほかは置き換える |
+| `add_segment`・`kept_segments`・`segment_own_commits`・`ref_name`・`ref_action` | `phase_decide`・`worktree.own_commits` | 定義の確認 | `phase_decide` は工程の起点だけ。`worktree.own_commits` はリモートとの差で、記録の組ではない |
 | `save_unsent` | `worktree.release`・`worktree.own_commits` | 定義の確認 | どちらもコミットを参照へ保存しない。`save_ref` と `ref_name` を使う |
 | `squash_revert`・`try_undo`・`undo`・`resume_undo` | `git grep` で `revert`・`commit-tree` | 同左 | 打ち消しの部品は無い |
-| `lint_suites`・`classify`・`culprit`・`undo_candidates`・`check`・`find_culprit`・`enforce`・`settle_undo` | `scoped.suite_of`・`verify.failing`・`at_commit`・`bisect` | `testing/scoped.py`・`verify.py` | `suite_of` は `{paths}` の無い suite を返さず使えない。`slots.run_command`・`fill_paths`・`detach_clean` は使う。`bisect` は並びの検索で、関数の判定には使わない |
+| `read_lint_suites`・`classify`・`culprit`・`undo_candidates`・`check`・`find_culprit`・`enforce`・`settle_undo` | `scoped.suite_of`・`verify.failing`・`at_commit`・`bisect` | `testing/scoped.py`・`verify.py` | `suite_of` は `{paths}` の無い suite を返さず使えない。`slots.run_command`・`fill_paths`・`detach_clean` は使う。`bisect` は並びの検索で、関数の判定には使わない |
 | `check_run` | `crossreview/report_decide._test_runs` | `git grep signed_off` | 行の形を `core` へ移して両方が使う |
 | `prior_failures`・`own_failures`・`decide`・`decide_local` | `ci.Classifier`・`ci.split_failed`・`local_gate._compare` | `adapters/ci.py` | `Classifier` は停止の種類だけを返し、前からの失敗を扱わない。`is_test_check` は使う |
 | `conflicting`・`conclusions`・`gate_once`・`own_changed` | `ensure_mergeable`・`ci.latest`・`GitHub.check_runs`・`protected_changes` | `final_gate.py`・`local_gate.py` | 使う（形を変える） |
