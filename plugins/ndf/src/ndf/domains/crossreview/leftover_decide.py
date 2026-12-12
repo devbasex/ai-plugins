@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import sys
 from collections.abc import Callable, Collection, Mapping, Sequence
 from enum import StrEnum
 from typing import Any, NamedTuple, Optional
@@ -36,12 +37,18 @@ CARRIED_URLS = "issue_carried_urls"
 # 指摘の行番号が、その位置の基準のコミットの PR の差分に載らないことの記録。行番号は起票の場所に使うので行に残し、投稿の位置
 # （`location`）だけをファイルにする
 OFF_DIFF = "off_diff"
+# 表現だけの指摘に当たる重さの表の行の名前（`review-severity.json` の `rules`）
+WORDING_RULE = "wording"
 # 起票の題にする本文の先頭の字数
 TITLE_CHARS = 80
 _ENTRY = ndf_identity.FIXED_WORDS["entrypoint"]
 # 起票の記録のコメントの先頭の目印と、記録の中身を埋める最後の行の前
 RECORD_MARK = f"<!-- {_ENTRY}:cross-review-leftover-record -->"
 _ENTRIES_MARK = f"<!-- {_ENTRY}:cross-review-leftover-entries "
+# 論点の Issue の本文の最後の行（論点は重さの表の `topics` の値）
+_TOPIC_MARK = re.compile(rf"<!-- {_ENTRY}:cross-review-topic (?P<topic>[a-z_]+) -->")
+# 起票の記録の項目の、論点の Issue への追記を始めたことを示す欄と、追記が成功したことを示す欄
+APPENDING, APPENDED = "appending", "appended"
 # 起票の記録の JSON で、識別値でないキー（Redmine で起票した利用者の ID の並び）
 ACCOUNTS_KEY = "ticket_account_ids"
 # 起票の記録に書く識別値（`identity`）と時刻（GitHub の ISO 8601）の形
@@ -70,10 +77,10 @@ def normalized(text: str) -> str:
 
 
 def finding_kinds(row: Mapping[str, Any]) -> frozenset[str]:
-    """指摘の種類（行の `protect` と、判定役の確認の `tracks` の和）。"""
+    """指摘の種類（行の `protect`・行の `tracks`（相手役が書く）・判定役の確認の `tracks` の和）。"""
     check = row.get(criteria_decide.CHECK)
     found: list[str] = []
-    for kinds in (row.get(criteria_decide.PROTECT), check.get("tracks") if isinstance(check, Mapping) else None):
+    for kinds in (row.get(criteria_decide.PROTECT), row.get("tracks"), check.get("tracks") if isinstance(check, Mapping) else None):
         if isinstance(kinds, (list, tuple)):
             found += kinds
     return frozenset(found)
@@ -151,7 +158,8 @@ class Filed(StrEnum):
 
 
 class Listed(NamedTuple):
-    """検索か一覧で読んだ Issue（`is_pull` は Pull Request。`author_id` は作者のアカウント ID で、無ければ 0）。"""
+    """検索か一覧で読んだ Issue（`is_pull` は Pull Request。`author_id` は作者のアカウント ID で、無ければ 0。`open` は開いている
+    Issue か。読めないときは偽で、寄せ先にしない）。"""
 
     url: str
     body: str
@@ -160,6 +168,7 @@ class Listed(NamedTuple):
     created_at: str
     is_pull: bool
     author_id: int = 0
+    open: bool = False
 
 
 def issue_url(value: object, repo: Optional[str] = None) -> Optional[str]:
@@ -174,9 +183,15 @@ def issue_url(value: object, repo: Optional[str] = None) -> Optional[str]:
     return found.group(0)
 
 
+def not_blocking(row: Mapping[str, Any]) -> bool:
+    """指摘の重さが、収束を止めない重さか（分からない重さは止める側に倒す）。"""
+    return not criteria_decide.blocking(criteria_decide.severity_of(row.get("severity")))
+
+
 def files_issue(row: Mapping[str, Any]) -> bool:
-    """重い指摘（critical・major）が起票してよい種類を持つか。"""
-    if not criteria_decide.blocking(criteria_decide.severity_of(row.get("severity"))):
+    """起票してよい種類を持ち、表現だけの指摘（表の行 `wording`）でも閉じた指摘（`closed`）でもないか。重さの条件は
+    `leftover.candidates` が持つ（ここは候補に入った後の行の種類だけを見る）。"""
+    if row.get("rule") == WORDING_RULE or row.get("closed") is True:
         return False
     return bool(finding_kinds(row) & set(criteria_decide.filed_kinds()))
 
@@ -205,14 +220,83 @@ def _fenced(part: str) -> str:
     return part
 
 
+def _sections(text: str, impact: str, place: str) -> list[str]:
+    """1 件の指摘の本文の欄（指摘の本文・起きること・場所。空の欄は足さない）。`text`・`impact`・`place` は全文に伏せ字を当てた後の値。"""
+    parts = [_fenced(text.strip())]
+    return parts + [f"## {head}\n\n{_fenced(value.strip())}" for head, value in (("起きること", impact), ("場所", place)) if value.strip()]
+
+
+def _pull_requests(pr_urls: Sequence[str]) -> str:
+    return "## Pull Request\n\n" + "\n".join(f"- {url}" for url in pr_urls)
+
+
 def issue_parts(text: str, impact: str, place: str, pr_urls: Sequence[str]) -> tuple[str, str]:
     """起票の題と、目印（`issue_mark`）を除く本文。`text`・`impact`・`place` は全文に伏せ字を当てた後の値で、ここでは切り出すだけで伏せない
     （伏せる前に切り出すと、途中で切れた秘密が秘密の形に当たらず公開される）。"""
     title = " ".join(text.split())[:TITLE_CHARS]
-    parts = [_fenced(text.strip())]
-    parts += [f"## {head}\n\n{_fenced(value.strip())}" for head, value in (("起きること", impact), ("場所", place)) if value.strip()]
-    parts.append("## Pull Request\n\n" + "\n".join(f"- {url}" for url in pr_urls))
-    return title, "\n\n".join(parts) + "\n"
+    return title, "\n\n".join([*_sections(text, impact, place), _pull_requests(pr_urls)]) + "\n"
+
+
+# --- 論点の Issue（#5271。後へ回した指摘を論点ごとに開いている Issue 1 件へ寄せる） -------------------
+
+
+def topic_mark(topic: str) -> str:
+    """論点の Issue の本文（Redmine は説明）の最後の行に置く、論点の目印。"""
+    return f"<!-- {_ENTRY}:cross-review-topic {topic} -->"
+
+
+def _issue_number_of(url: str) -> int:
+    """Issue の URL（`.../issues/<n>`）かチケットの参照（`redmine#<n>`）の番号。読めなければ大きな値（最後に回す）。"""
+    tail = re.search(r"(\d+)$", url)
+    return int(tail.group(1)) if tail else sys.maxsize
+
+
+def topic_target(listed: Sequence[Listed], topic: str, owners: Collection[int], belongs: Callable[[Listed], bool]) -> Optional[Listed]:
+    """指摘を寄せる論点の Issue。起票先に属し（`belongs`）・開いていて・作者が起票に使うアカウント（`owners` の ID）で・本文の最後の行が
+    この論点の目印である Issue のうち、番号が最も小さいもの。無ければ None。信用は `trusted` と同じ ID の一致で見る（リポジトリの権限で
+    通すと、別の作者が管理する Issue へ追記する）。"""
+    mark = topic_mark(topic)
+    found = [
+        item
+        for item in listed
+        if not item.is_pull and item.open and trusted(item.author_id, 0, owners) and belongs(item) and _final_line(item.body) == mark
+    ]
+    return min(found, key=lambda item: _issue_number_of(item.url), default=None)
+
+
+def matches_topic_creation(listed: Listed, ident: str, origin_pr: int) -> bool:
+    """論点の Issue の本文が、この指摘を作成に使ったものか。最後の行が論点の目印で、その直前に続く指摘の目印の行の中に `ident` の目印があり、
+    引用とコードブロックの外に元の PR の URL がある。指摘ごとの Issue（最後の行が指摘の目印）には当たらない。"""
+    lines = [line.strip() for line in _split_lines(listed.body)]
+    while lines and not lines[-1]:
+        lines.pop()
+    if listed.is_pull or not lines or _TOPIC_MARK.fullmatch(lines[-1]) is None:
+        return False
+    marks: list[str] = []
+    for line in reversed(lines[:-1]):
+        if not line.startswith(f"<!-- {_ENTRY}:cross-review-leftover "):
+            break
+        marks.append(line)
+    return (
+        issue_mark(ident) in marks
+        and _has_mark(listed.body, ident)
+        and re.search(rf"/pull/{int(origin_pr)}(?!\d)", _prose(listed.body)) is not None
+    )
+
+
+def topic_issue_parts(
+    topic: str, entries: Sequence[tuple[str, str, str]], pr_urls: Sequence[str], idents: Sequence[str]
+) -> tuple[str, str]:
+    """論点の Issue の題と本文。`entries` は指摘ごとの（本文・起きること・場所）で、全文に伏せ字を当てた後の値。本文の末尾は
+    指摘の目印（`issue_mark`）の行の並び、最後の行が論点の目印。"""
+    body = "\n\n---\n\n".join("\n\n".join(_sections(*entry)) for entry in entries)
+    marks = "\n".join([*(issue_mark(ident) for ident in idents), topic_mark(topic)])
+    return f"cross-review の後へ回した指摘: {topic}", f"{body}\n\n{_pull_requests(pr_urls)}\n\n{marks}\n"
+
+
+def append_body(text: str, impact: str, place: str, pr_urls: Sequence[str], ident: str) -> str:
+    """論点の Issue へ足すコメント（Redmine は注記）の本文。最後の行が指摘の目印。"""
+    return f"{issue_parts(text, impact, place, pr_urls)[1]}\n{issue_mark(ident)}\n"
 
 
 def trusted(author_id: int, me: int, account_ids: Collection[int]) -> bool:
@@ -278,10 +362,11 @@ def _issue_number(url: str, issues_url: str) -> Optional[int]:
 
 
 def record_body(entries: Mapping[str, Mapping[str, Any]], issues_url: str, accounts: Sequence[int] = ()) -> str:
-    """起票の記録のコメントの本文（識別値ごとの試みた時刻 `at` と Issue の番号 `number`）。
+    """起票の記録のコメントの本文（識別値ごとの試みた時刻 `at` と Issue の番号 `number`。論点の Issue へ追記した指摘は、論点の Issue の
+    番号 `topic` と、追記を始めたことを示す `appending`・追記が成功したことを示す `appended`）。
 
     伏せ字には通さない。通すと、手元のアカウント名が `number` や番号と同じ数字のときにキーや値が置き換わり、読み戻せない。
-    代わりに、固定の文とキーに、形を確かめた識別値・時刻・番号だけを足して組む（形の違う値は書かない）。URL は番号にする。
+    代わりに、固定の文とキーに、形を確かめた識別値・時刻・番号・真偽値だけを足して組む（形の違う値は書かない）。URL は番号にする。
     `accounts`（Redmine で起票した利用者の ID）があれば、`ACCOUNTS_KEY` の並びで足す。"""
     stored: dict[str, Any] = {}
     for ident, entry in entries.items():
@@ -290,9 +375,11 @@ def record_body(entries: Mapping[str, Mapping[str, Any]], issues_url: str, accou
         stored[ident] = {}
         if "at" in entry and _AT.fullmatch(entry["at"]):
             stored[ident]["at"] = entry["at"]
-        number = _issue_number(entry["url"], issues_url) if "url" in entry else None
-        if number is not None:
-            stored[ident]["number"] = number
+        for key, field in (("number", "url"), ("topic", "topic")):
+            number = _issue_number(entry[field], issues_url) if field in entry else None
+            if number is not None:
+                stored[ident][key] = number
+        stored[ident] |= {mark: True for mark in (APPENDING, APPENDED) if entry.get(mark) is True}
     if accounts:
         stored[ACCOUNTS_KEY] = [int(a) for a in accounts if type(a) is int and a > 0]
     note = "cross-review が起票を試みた指摘の記録（同じ指摘を 2 件起票しないために読む。書き換えない）。"
@@ -303,9 +390,11 @@ def _entry(stored: Mapping[str, Any], issues_url: str) -> dict[str, Any]:
     entry: dict[str, Any] = {}
     if isinstance(stored.get("at"), str):
         entry["at"] = stored["at"]
-    number = stored.get("number")
-    if type(number) is int and number > 0:
-        entry["url"] = f"{issues_url}{number}"
+    for key, field in (("number", "url"), ("topic", "topic")):
+        number = stored.get(key)
+        if type(number) is int and number > 0:
+            entry[field] = f"{issues_url}{number}"
+    entry |= {mark: True for mark in (APPENDING, APPENDED) if stored.get(mark) is True}
     return entry
 
 

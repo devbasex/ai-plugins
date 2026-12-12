@@ -164,7 +164,8 @@ def unrecorded_urls(data: Mapping[str, Any]) -> dict[str, str]:
 
 
 def candidates(data: Mapping[str, Any], *, manual: bool = False) -> list[dict[str, Any]]:
-    """起票の候補の行（直さずに残した未解決の指摘のうち、まだ起票しておらず、起票する種類か引き継いだ起票の URL を持つもの）。
+    """起票の候補の行（未解決で、まだ起票しておらず、止めない重さか直さずに残した（`parked`）指摘のうち、起票する種類を持つもの。
+    直さずに残した指摘は、引き継いだ起票の URL を持つものも含む。起票の種類は `kinds.filed` から広げない。#5271 の 20）。
 
     状態に引き継いだ URL（`CARRIED_URLS`）があれば、どの指摘の Issue かは読むまで分からないので、残した指摘をすべて突き合わせの
     候補にする。起票する種類を持たない行は突き合わせるだけで、起票はしない（`_Filing.sort`）。同じ指摘と URL の組で照らして Issue が
@@ -175,14 +176,15 @@ def candidates(data: Mapping[str, Any], *, manual: bool = False) -> list[dict[st
         row
         for row in store.list_of(data, store.FINDINGS)
         if isinstance(row, dict)
-        and row.get(PARKED)
         and row.get("outcome") == fin.UNRESOLVED
         and not row.get(Filed.URL)
         and isinstance(row.get("text"), str)
         and (
-            leftover_decide.files_issue(row)
-            or row.get(Filed.PRIOR)
-            or (pool and (manual or row.get(Filed.CHECKED) != _checked_value(row["text"], pool)))
+            ((row.get(PARKED) or leftover_decide.not_blocking(row)) and leftover_decide.files_issue(row))
+            or (
+                row.get(PARKED)
+                and (row.get(Filed.PRIOR) or (pool and (manual or row.get(Filed.CHECKED) != _checked_value(row["text"], pool))))
+            )
         )
     ]
 

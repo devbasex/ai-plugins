@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from ndf.adapters import git
-from ndf.domains.crossreview import changes, criteria_decide, drive, journal as journal_mod, leftover_decide, round_scope, threads
+from ndf.domains.crossreview import changes, criteria_decide, drive, journal as journal_mod, leftover, leftover_decide, round_scope, threads
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview.leftover_decide import PARKED, Touched
 
@@ -619,3 +619,160 @@ def test_issue_4850_18_an_unknown_finding_of_a_protect_kind_is_not_parked(marks:
         row |= marks
     assert journal.park_merged(list(journal.rows), lambda row: row["path"].removesuffix(".py")) == ["r2-2"]
     assert [r["id"] for r in journal.handable()] == ["r2-1"]
+
+
+# --- 起票の候補と論点の Issue（#5271 の 20） -----------------------------------------------------
+
+REPO_ISSUES = "https://github.com/o/r/issues/"
+PR_URL = "https://github.com/o/r/pull/7"
+
+
+def _left(**other) -> dict:
+    """直さずに残していない、止めない重さの未解決の指摘（相手役が `tracks` に `delivered` を書いた minor）。"""
+    row = {"id": "r1-1", "text": "公開したバージョンで値を落とす", "severity": "minor", "tracks": ["delivered"], "outcome": fin.UNRESOLVED}
+    return row | other
+
+
+def _ids(rows: list[dict]) -> list[str]:
+    return [r["id"] for r in rows]
+
+
+@pytest.mark.parametrize(
+    ("row", "wanted"),
+    [
+        pytest.param(_left(), True, id="minor-with-a-filed-kind"),
+        pytest.param(_left(severity="nit"), True, id="nit-with-a-filed-kind"),
+        pytest.param(_left(tracks=[], protect=["secret"]), True, id="minor-protect-secret"),
+        pytest.param(_left(tracks=["approval"]), True, id="minor-approval"),
+        pytest.param(_left(tracks=[], protect=["authz"]), False, id="kind-outside-filed"),
+        pytest.param(_left(tracks=[]), False, id="no-kind"),
+        pytest.param(_left(rule="wording"), False, id="wording-only"),
+        pytest.param(_left(closed=True), False, id="closed"),
+        pytest.param(_left(severity="major"), False, id="blocking-and-not-parked"),
+        pytest.param(_left(severity="major", parked=True), True, id="blocking-and-parked"),
+        pytest.param(_left(severity="major", parked=True, tracks=[], protect=["authz"]), False, id="parked-kind-outside-filed"),
+        pytest.param(_left(severity="major", parked=True, closed=True), False, id="parked-closed"),
+        pytest.param(_left(severity=None), False, id="unknown-severity-is-blocking"),
+        pytest.param(_left(outcome=fin.FIXED), False, id="fixed"),
+        pytest.param(_left(**{leftover_decide.Filed.URL: f"{REPO_ISSUES}9"}), False, id="already-filed"),
+    ],
+)
+def test_issue_5271_20_candidates_follow_the_filed_kinds(row: dict, wanted: bool) -> None:
+    assert (leftover.candidates({"findings": [row]}) == [row]) is wanted
+
+
+def test_issue_5271_20_candidates_do_not_widen_the_kinds_by_a_carried_url() -> None:
+    """引き継いだ URL を突き合わせる行は今のまま（直さずに残した行だけ）。種類を持たない止めない行は、URL を引き継いでも候補にしない。"""
+    other = _left(id="r1-2", tracks=[], protect=["authz"])
+    parked = _left(id="r1-3", tracks=[], severity="major", parked=True)
+    data = {"findings": [other, parked], leftover.CARRIED_URLS: [f"{REPO_ISSUES}9"]}
+    assert _ids(leftover.candidates(data)) == ["r1-3"]
+
+
+def test_finding_kinds_joins_the_protect_kinds_and_the_tracks_of_the_row_and_the_judge() -> None:
+    row = {"protect": ["secret"], "tracks": ["delivered"], "check": {"tracks": ["approval"]}}
+    assert leftover_decide.finding_kinds(row) == frozenset({"secret", "delivered", "approval"})
+    assert leftover_decide.finding_kinds({"tracks": "delivered", "check": {"tracks": None}}) == frozenset()
+
+
+def _topic_issue(number: int, topic: str = "recovery", **other) -> leftover_decide.Listed:
+    body = f"本文\n\n{leftover_decide.topic_mark(topic)}\n"
+    listed = leftover_decide.Listed(f"{REPO_ISSUES}{number}", body, "me", "NONE", "t", False, 1, True)
+    return listed._replace(**other)
+
+
+def _belongs(listed: leftover_decide.Listed) -> bool:
+    return listed.url.startswith(REPO_ISSUES)
+
+
+def test_topic_mark_is_a_comment_line_with_the_topic() -> None:
+    mark = leftover_decide.topic_mark("rare_env")
+    assert mark.startswith("<!-- ") and mark.endswith(" -->") and mark.endswith("cross-review-topic rare_env -->")
+
+
+def test_issue_5271_19_topic_target_takes_the_smallest_number_of_the_issues_meeting_the_four_conditions() -> None:
+    found = [_topic_issue(30), _topic_issue(4), _topic_issue(12)]
+    assert leftover_decide.topic_target(found, "recovery", {1}, _belongs) == found[1]
+    # 番号は文字列でなく数で比べる
+    assert leftover_decide.topic_target([_topic_issue(100), _topic_issue(20)], "recovery", {1}, _belongs).url.endswith("/20")
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        pytest.param({"url": "https://github.com/x/y/issues/1"}, id="another-repository"),
+        pytest.param({"url": "redmine#1"}, id="another-project"),
+        pytest.param({"body": f"本文\n\n{leftover_decide.topic_mark('race')}\n"}, id="another-topic"),
+        pytest.param({"open": False}, id="closed"),
+        pytest.param({"author_id": 2, "association": "OWNER"}, id="another-author-even-an-owner"),
+        pytest.param({"author_id": 0}, id="no-author-id"),
+        pytest.param({"body": f"{leftover_decide.topic_mark('recovery')}\n後ろの文\n"}, id="mark-not-last"),
+        pytest.param({"body": f"> {leftover_decide.topic_mark('recovery')}\n"}, id="quoted-mark"),
+        pytest.param({"is_pull": True}, id="pull-request"),
+    ],
+)
+def test_issue_5271_19_topic_target_skips_what_breaks_a_condition(other: dict) -> None:
+    near = _topic_issue(1, **other)
+    assert leftover_decide.topic_target([near], "recovery", {1}, _belongs) is None
+    kept = _topic_issue(9)
+    assert leftover_decide.topic_target([near, kept], "recovery", {1}, _belongs) == kept
+
+
+def test_topic_target_reads_a_redmine_reference_number_and_accepts_the_accounts_of_the_record() -> None:
+    redmine = _topic_issue(3, url="redmine#3", author_id=7)
+    assert leftover_decide.topic_target([redmine, _topic_issue(5, author_id=1)], "recovery", {1, 7}, lambda listed: True) == redmine
+    assert leftover_decide.topic_target([], "recovery", {1}, _belongs) is None
+
+
+def _created(idents: list[str], topic: str = "recovery") -> str:
+    entries = [("値を落とす", "利用者の値が消える", "a.py:5"), ("別の指摘", "", "")]
+    return leftover_decide.topic_issue_parts(topic, entries[: len(idents)], [PR_URL], idents)[1]
+
+
+def test_issue_5271_19_topic_issue_parts_ends_with_the_marks_of_the_findings_then_the_topic_mark() -> None:
+    title, body = leftover_decide.topic_issue_parts(
+        "recovery", [("値を落とす", "利用者の値が消える", "a.py:5"), ("別の指摘", "", "")], [PR_URL], ["0123456789ab", "ba9876543210"]
+    )
+    assert "recovery" in title and title.strip() == title and "\n" not in title
+    lines = body.rstrip().splitlines()
+    assert lines[-3:] == [
+        leftover_decide.issue_mark("0123456789ab"),
+        leftover_decide.issue_mark("ba9876543210"),
+        leftover_decide.topic_mark("recovery"),
+    ]
+    assert "値を落とす" in body and "別の指摘" in body and PR_URL in body and "利用者の値が消える" in body
+    one = _created(["0123456789ab"])
+    assert one.rstrip().splitlines()[-2:] == [leftover_decide.issue_mark("0123456789ab"), leftover_decide.topic_mark("recovery")]
+
+
+def test_issue_5271_19_topic_issue_parts_closes_an_open_code_block_before_the_marks() -> None:
+    _, body = leftover_decide.topic_issue_parts("recovery", [("```\n閉じていないコード", "", "")], [PR_URL], ["0123456789ab"])
+    assert leftover_decide.matches_topic_creation(_topic_issue(1, body=body), "0123456789ab", 7)
+
+
+def test_issue_5271_19_matches_topic_creation_needs_the_topic_mark_last_the_ident_before_it_and_the_pr_url() -> None:
+    body = _created(["0123456789ab", "ba9876543210"])
+    assert leftover_decide.matches_topic_creation(_topic_issue(1, body=body), "0123456789ab", 7)
+    assert leftover_decide.matches_topic_creation(_topic_issue(1, body=body), "ba9876543210", 7)
+    assert not leftover_decide.matches_topic_creation(_topic_issue(1, body=body), "0000000000cc", 7)
+    assert not leftover_decide.matches_topic_creation(_topic_issue(1, body=body), "0123456789ab", 70)
+    assert not leftover_decide.matches_topic_creation(_topic_issue(1, body=body, is_pull=True), "0123456789ab", 7)
+    assert not leftover_decide.matches_topic_creation(_topic_issue(1, body=body + "後ろの文\n"), "0123456789ab", 7)
+    # 指摘の目印が論点のマーカーの直前に続かない（途中にある・引用の中にある）本文は当たらない
+    mark = leftover_decide.issue_mark("0123456789ab")
+    moved = body.replace(f"{mark}\n", "", 1).replace("## Pull Request", f"{mark}\n\n## Pull Request", 1)
+    quoted = "\n".join(f"> {line}" for line in body.splitlines()) + f"\n\n{leftover_decide.topic_mark('recovery')}\n"
+    fenced = f"```\n{mark}\n```\n{leftover_decide.topic_mark('recovery')}\n"
+    for other in (moved, quoted, fenced):
+        assert not leftover_decide.matches_topic_creation(_topic_issue(1, body=other), "0123456789ab", 7)
+    # 指摘ごとの Issue の本文（最後の行が指摘の目印）には当たらない
+    _, single = leftover_decide.issue_parts("値", "", "", [PR_URL])
+    assert not leftover_decide.matches_topic_creation(_topic_issue(1, body=f"{single}\n{mark}\n"), "0123456789ab", 7)
+
+
+def test_issue_5271_19_append_body_ends_with_the_mark_of_the_finding() -> None:
+    body = leftover_decide.append_body("値を落とす", "利用者の値が消える", "a.py:5", [PR_URL], "0123456789ab")
+    assert body.rstrip().splitlines()[-1] == leftover_decide.issue_mark("0123456789ab")
+    assert "値を落とす" in body and PR_URL in body and "a.py:5" in body
+    open_code = leftover_decide.append_body("```\n閉じていないコード", "", "", [PR_URL], "0123456789ab")
+    assert leftover_decide.names_finding(_topic_issue(1, body=open_code), "0123456789ab", "本文")

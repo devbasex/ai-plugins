@@ -152,10 +152,16 @@ class Run:
         pytest.param({"severity": "critical", "protect": ["user_data"]}, True, id="user-data"),
         pytest.param({"severity": "major", "protect": ["authz"]}, False, id="authz-only"),
         pytest.param({"severity": "major", "protect": ["authz"], "check": {"tracks": ["delivered"]}}, True, id="authz-and-delivered"),
-        pytest.param({"severity": "minor", "protect": ["secret"]}, False, id="minor"),
+        pytest.param({"severity": "minor", "protect": ["secret"]}, True, id="minor-with-a-filed-kind"),
+        pytest.param({"severity": "minor", "protect": ["authz"]}, False, id="minor-authz-only"),
+        pytest.param({"severity": "nit", "tracks": ["delivered"]}, True, id="row-tracks"),
+        pytest.param({"severity": "nit", "tracks": ["delivered"], "rule": "wording"}, False, id="wording"),
+        pytest.param({"severity": "nit", "tracks": ["delivered"], "closed": True}, False, id="closed"),
+        pytest.param({"severity": "minor", "protect": ["secret"], "rule": "not_main"}, True, id="another-rule"),
     ],
 )
 def test_issue_3780_2_files_issue(row: dict, filed: bool) -> None:
+    """重さは `candidates` が見る。ここは指摘の種類と、表現だけ・閉じた指摘かだけを見る（#5271 の 20）。"""
     assert leftover_decide.files_issue(row) is filed
 
 
@@ -223,7 +229,13 @@ def test_trusted_authors(author: str, author_id: int, association: str, permissi
 
 
 def test_the_record_reads_back_what_it_writes_and_a_broken_body_is_empty() -> None:
-    entries = {"0123456789ab": {"at": "2026-11-27T00:00:01Z", "url": f"{ISSUES}7"}, "ba9876543210": {}}
+    entries = {
+        "0123456789ab": {"at": "2026-11-27T00:00:01Z", "url": f"{ISSUES}7"},
+        "ba9876543210": {},
+        # 論点の Issue へ追記した指摘（`url` は論点の Issue を作った指摘のものと区別する）
+        "0000000000aa": {"at": "2026-11-27T00:00:02Z", "topic": f"{ISSUES}7", "appending": True},
+        "0000000000bb": {"topic": f"{ISSUES}7", "appended": True},
+    }
     body = leftover_decide.record_body(entries, ISSUES)
     assert leftover_decide.record_entries(body, ISSUES) == entries and "github.com" not in body
     assert leftover_decide.record_entries(leftover_decide.record_body({}, ISSUES), ISSUES) == {}
@@ -232,6 +244,9 @@ def test_the_record_reads_back_what_it_writes_and_a_broken_body_is_empty() -> No
     odd = {"秘密の文": {}, "0123456789ab": {"at": "秘密の文", "url": "https://example.com/秘密の文"}}
     written = leftover_decide.record_body(odd, ISSUES)
     assert "秘密の文" not in written and leftover_decide.record_entries(written, ISSUES) == {"0123456789ab": {}}
+    # 形の違う論点の URL・真偽値でない値は書かない
+    odd_topic = {"0123456789ab": {"topic": "https://example.com/秘密の文", "appending": "秘密の文", "appended": 1}}
+    assert leftover_decide.record_entries(leftover_decide.record_body(odd_topic, ISSUES), ISSUES) == {"0123456789ab": {}}
 
 
 # --- 起票 ----------------------------------------------------------------------------------
