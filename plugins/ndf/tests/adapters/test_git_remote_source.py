@@ -292,7 +292,7 @@ def _tree(mode: str = "100644", kind: str = "blob", object_id: str = BLOB, path:
 
 def test_a_present_blob_needs_two_pinned_reads(monkeypatch: pytest.MonkeyPatch) -> None:
     fake = _Git(monkeypatch, [f"{ROOT} \n{DIR} d\n{BLOB} d/README.md\n".encode()], _tree())
-    assert git_remote.ensure_blob(fake.g, "origin", C, "d/README.md") == "present"
+    assert git_remote.ensure_blob_id(fake.g, "origin", C, "d/README.md") == ("present", BLOB)
     assert fake.verbs() == ["rev-list", "ls-tree"]
     rev_list, env = fake.started[0]
     assert rev_list[-3:] == [f"{C}^{{tree}}", "--", ":(top,literal)d/README.md"]
@@ -303,7 +303,7 @@ def test_a_present_blob_needs_two_pinned_reads(monkeypatch: pytest.MonkeyPatch) 
 def test_a_missing_body_is_fetched_by_its_id_alone(monkeypatch: pytest.MonkeyPatch) -> None:
     lists = [f"{ROOT} \n{DIR} d\n?{BLOB}\n".encode(), f"{ROOT} \n{DIR} d\n{BLOB} d/README.md\n".encode()]
     fake = _Git(monkeypatch, lists, _tree())
-    assert git_remote.ensure_blob(fake.g, "upstream", C, "d/README.md") == "present"
+    assert git_remote.ensure_blob_id(fake.g, "upstream", C, "d/README.md") == ("present", BLOB)
     [fetching] = fake.fetched
     assert fetching[-2:] == ["upstream", BLOB]
     for arg in (*PROBE_ARGS, "--no-tags", "http.followRedirects=false", "fetch.bundleURI="):
@@ -318,7 +318,7 @@ def test_a_failed_fetch_is_unfetched_and_a_fetched_but_absent_body_is_missing(mo
     assert git_remote.ensure_blob(failed.g, "origin", C, "d/README.md") == "unfetched"
     assert failed.verbs() == ["rev-list", "ls-tree", "fetch"]
     empty = _Git(monkeypatch, [first, first], _tree())
-    assert git_remote.ensure_blob(empty.g, "origin", C, "d/README.md") == "missing"
+    assert git_remote.ensure_blob_id(empty.g, "origin", C, "d/README.md") == ("missing", None)
 
 
 def test_a_fetch_is_not_started_for_an_unchecked_source_or_a_git_that_cannot_start(monkeypatch: pytest.MonkeyPatch) -> None:

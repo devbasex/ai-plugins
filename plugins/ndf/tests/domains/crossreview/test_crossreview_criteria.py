@@ -561,6 +561,9 @@ def test_commit_decl_reads_the_commit_and_never_raises(monkeypatch, state, body,
     assert g.read == ([(f"{SNAP}:.ndf/review.json",)] if state == "present" else [])
 
 
+README_BLOB = "e" * 40
+
+
 class _Reader:
     def __init__(self, *bases: str | Exception) -> None:
         self.bases, self.reads = list(bases), 0
@@ -593,6 +596,7 @@ def _readme_run(tmp_path: Path, reader, mvv_branch: str = "main", base_commit: s
         readme_branch=None,
         readme_commit=None,
         readme_decl=None,
+        readme_blob=None,
         readme_offer=None,
         readme_handed=None,
     )
@@ -621,11 +625,11 @@ class _Checks:
             got = self.readme if isinstance(self.readme, str) else self.readme.pop(0)
             if isinstance(got, Exception):
                 raise got
-            return got
+            return got, README_BLOB if got == "present" else None
 
         monkeypatch.setattr(fixer, "_commit_decl", commit_decl)
         monkeypatch.setattr(reviewed_pr, "readme_source_ok", source_ok)
-        monkeypatch.setattr(git_remote, "ensure_blob", ensure)
+        monkeypatch.setattr(git_remote, "ensure_blob_id", ensure)
 
 
 def test_two_rounds_on_the_same_base_check_once_and_read_the_base_each_round(tmp_path, monkeypatch) -> None:
@@ -636,7 +640,7 @@ def test_two_rounds_on_the_same_base_check_once_and_read_the_base_each_round(tmp
     # 取得したコミットがスナップショットと違うので、値はそのコミットの設定から読む
     assert checks.decl_calls == [SNAP, NEXT] and checks.source_calls == ["main"] and reader.reads == 2
     assert checks.blob_calls == [("upstream", NEXT, VERIFIED.readme)]
-    assert run.readme_decl == VERIFIED and run.warnings == []
+    assert (run.readme_decl, run.readme_blob) == (VERIFIED, README_BLOB) and run.warnings == []
 
 
 def test_the_snapshot_declaration_is_reused_when_the_fetched_commit_is_the_snapshot(tmp_path, monkeypatch) -> None:
@@ -729,10 +733,10 @@ def test_the_trigger_fetches_only_after_the_source_is_checked(tmp_path, monkeypa
 
     def ensure(g, remote, commit, path, *, may_fetch=None):
         seen.append(commit)
-        return git_remote.UNVERIFIED if may_fetch is not None and not may_fetch() else "present"
+        return (git_remote.UNVERIFIED, None) if may_fetch is not None and not may_fetch() else ("present", README_BLOB)
 
     monkeypatch.setattr(reviewed_pr, "readme_source_checked", source_checked)
-    monkeypatch.setattr(git_remote, "ensure_blob", ensure)
+    monkeypatch.setattr(git_remote, "ensure_blob_id", ensure)
     run = _readme_run(tmp_path, _Reader("main"))
     assert fixer._trigger_read(run, SNAP, []) is True and run.readme_declared is None
     assert checked == [("upstream", "o/r")] and seen == [SNAP] and len(run.warnings) == 1
@@ -744,13 +748,13 @@ def test_the_source_checked_before_fetching_the_trigger_is_not_queried_again(tmp
     monkeypatch.setattr(reviewed_pr, "readme_source_checked", lambda g, remote, repo: checked.append(repo) or (True, ""))
 
     def ensure(g, remote, commit, path, *, may_fetch=None):
-        return "present" if may_fetch is None or may_fetch() else git_remote.UNVERIFIED
+        return ("present", README_BLOB) if may_fetch is None or may_fetch() else (git_remote.UNVERIFIED, None)
 
     def fetch(g, remote, ref, *, probe=False):
         order.append(ref)
         return SNAP
 
-    monkeypatch.setattr(git_remote, "ensure_blob", ensure)
+    monkeypatch.setattr(git_remote, "ensure_blob_id", ensure)
     monkeypatch.setattr(reviewed_pr.git_remote, "fetch_ref", fetch)
     run = _readme_run(tmp_path, _Reader("main"))
     run.g = _Blobs(json.dumps({"copy_dup": RAW}).encode())
@@ -764,7 +768,7 @@ def test_a_later_round_checks_the_source_again_before_fetching(tmp_path, monkeyp
     monkeypatch.setattr(reviewed_pr, "readme_source_checked", lambda g, remote, repo: checked.append(repo) or (True, ""))
 
     def ensure(g, remote, commit, path, *, may_fetch=None):
-        return "present" if may_fetch is None or may_fetch() else git_remote.UNVERIFIED
+        return ("present", README_BLOB) if may_fetch is None or may_fetch() else (git_remote.UNVERIFIED, None)
 
     def fetch(g, remote, ref, *, probe=False):
         got = fetched.pop(0)
@@ -772,7 +776,7 @@ def test_a_later_round_checks_the_source_again_before_fetching(tmp_path, monkeyp
             raise got
         return got
 
-    monkeypatch.setattr(git_remote, "ensure_blob", ensure)
+    monkeypatch.setattr(git_remote, "ensure_blob_id", ensure)
     monkeypatch.setattr(reviewed_pr.git_remote, "fetch_ref", fetch)
     run = _readme_run(tmp_path, _Reader("main", "main"))
     run.g = _Blobs(json.dumps({"copy_dup": RAW}).encode())
@@ -798,6 +802,7 @@ def test_the_fixer_prompt_carries_the_verified_commit_and_declaration(tmp_path, 
     run = _readme_run(tmp_path, _Reader("main"))
     prompt = fixer._fix_prompt(run, [{"id": "r1-1", "text": "docs/tools/x.py の重複", "path": "docs/tools/x.py"}], (), tmp_path / "f.json")
     assert criteria_decide.fixer_copy_dup(NEXT, VERIFIED) in prompt
+    assert run.readme_offer == criteria_decide.ReadmeOffer(NEXT, VERIFIED, README_BLOB)  # 確かめで得た blob の ID を引き継ぐ
     assert "evil.md" not in prompt and str(tmp_path / VERIFIED.readme) not in prompt and run.cfg.base_commit not in prompt
 
 

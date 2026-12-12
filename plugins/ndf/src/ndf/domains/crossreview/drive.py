@@ -69,6 +69,7 @@ from ndf.domains.crossreview import (
     drive_mvv,
     drive_origins,
     drive_ranges,
+    drive_resume,
     drive_reuse,
     drive_tests,
     experiment,
@@ -187,25 +188,28 @@ class _Run:
     clean: report_decide.Cleaner = run_log.redact
     # HEAD の SHA から `--base` との merge-base の SHA（同じ head で求め直さない。PR 3944 の r3-5）
     merge_bases: dict[str, str] = field(default_factory=dict)
-    # この起動で最後に起動した修正担当の記録と、1 ラウンドの文脈の増分の最大（状態ファイルへは書かない。#4013）
+    # 最後に起動した修正担当の記録と、1 ラウンドの文脈の増分の最大。起動の始めに状態ファイルの `fixer_session` から読み、起動のたびに書く（#5304）
     fixer_last: Optional[resume_decide.Previous] = None
     fixer_growth: int = 0
+    # 前の記録が無いとき、修正担当が新しい会話で始める理由（`resume_decide.FIRST`・`OTHER`・`OTHER_PR`）
+    fixer_first: str = resume_decide.FIRST
     # レビューする PR の GitHub の `<所有者>/<リポジトリ>`（読む口を作れなければ None。MVV の記録のキー）
     target_repo: Optional[str] = None
     documents: bool = False  # PR の全差分に Markdown のファイルがあるか（文書の基準を指示に入れる。#4285）
     distinction: bool = False  # 設計書か要求仕様のコピーを変えるか（偽なら書き分けの小見出しを外す。#4543）
     requirements_copy: bool = False  # 要求仕様のコピーを変えるか（修正担当への指示に扱いを足す。#4543）
     # 修正担当に copy-dup の直し方の README を読ませるかの確かめ（`fixer._readme_commit`。#5233）: PR の今のマージ先を読む口、
-    # きっかけを読んだか・きっかけで読んだ設定、最後に確かめたマージ先の名前・読ませるコミットとその設定
+    # きっかけを読んだか・きっかけで読んだ設定、最後に確かめたマージ先の名前・読ませるコミットとその設定と README の blob の ID
     pr_reader: Optional[threads.Reader] = None
     readme_checked: bool = False
     readme_declared: Optional[criteria_decide.CopyDupDecl] = None
     readme_branch: Optional[str] = None
     readme_commit: Optional[str] = None
     readme_decl: Optional[criteria_decide.CopyDupDecl] = None
+    readme_blob: Optional[str] = None
     # 今の起動で修正担当に渡す README の手順と、最後に起動した会話が受け取った手順（会話を続けるかの判断。PR 5622 の r1-1）
-    readme_offer: Optional[tuple[str, criteria_decide.CopyDupDecl]] = None
-    readme_handed: Optional[tuple[str, criteria_decide.CopyDupDecl]] = None
+    readme_offer: Optional[criteria_decide.ReadmeOffer] = None
+    readme_handed: Optional[criteria_decide.ReadmeOffer] = None
     # 今の席・この実行で座っている埋めた席・この実行の資料のディレクトリ（#3955）
     seats: list[str] = field(default_factory=list)
     filled: list[Filled] = field(default_factory=list)
@@ -350,11 +354,18 @@ def _start(cfg: RunConfig, reader_for: Optional[carry.ReaderFor], clean: report_
         seats=list(cfg.reviewers),
         filled=list(cfg.prefilled),
     )
+    _restore_fixer(run)
     if rebound:
         _save(run)
     _ingest_pending(run)
     _resend(run, synced)
     return run
+
+
+def _restore_fixer(run: _Run) -> None:
+    """前の起動の修正担当の会話を、この起動が実際に数える区分（判定待ちのラウンドなら記録された区分）で読み戻す。
+    起動に区分が渡されていなければ読み戻さない（`fixer.restore_session`）。"""
+    fixer.restore_session(run, _run_pool(run))
 
 
 # --- 記録 -------------------------------------------------------------------------------
@@ -721,16 +732,8 @@ def _judged(run: _Run, slot: rd.Slot, record: dict[str, Any], prep: reviewing.Pr
 
 
 def _tests_resume(run: _Run, plan: rd.RoundPlan) -> Optional[dict[str, Any]]:
-    """今回の区分の最後のラウンドが `not_run` で止まり、HEAD とレビューの条件が同じなら、その記録（テストから続ける。#4850 の決定 6）。
-    別の区分のラウンドが後にあっても続ける。通っても未解決の指摘が残れば、呼び手が修正のラウンドへ続ける。未対応の変更要求（`--findings`）か承認ゲートの変更要求の増加か、前のバージョンの記録の読み直し（`plan.reread`。r9-2）なら続けない。"""
-    pooled = rd.in_pool(store.list_of(run.data, store.ROUNDS), _run_pool(run))
-    record = pooled[-1] if pooled else {}
-    if plan.start is rd.Start.REJECTED or plan.reread or run.journal.pending(run.cfg.handed)[1]:
-        return None
-    head = run.g.rev_parse("HEAD")
-    if not rd.tests_resume(record, head, True):
-        return None
-    return record if scope_decide.same_review(record, _basis_of(run)(head)) else None
+    """止まったラウンドテストの記録（`drive_resume.tests_resume`）。"""
+    return drive_resume.stopped_tests(run, plan, _run_pool(run), _basis_of(run))
 
 
 def _fix_required(

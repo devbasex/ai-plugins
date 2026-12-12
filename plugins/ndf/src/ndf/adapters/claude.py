@@ -641,13 +641,23 @@ class LaunchLog:
     `session_id` を優先し、無ければ `meta` の値にする。`session_seq` は会話の id ごとに 0 から数える。アカウントを
     替えても、同じ id のまま打ち直した子（worker は起動引数で id を指定する）は番号を続け、結果の id が変わった子
     （id を指定しない Skill）だけがその id の 0 から始まる。会話の id がどちらからも分からない行は常に 0 にする。
-    書き込み処理が差し込まれていなければ渡さない。行に質問と回答の本文を入れない。
+    書き込み処理が差し込まれていなければ渡さない。行に質問と回答の本文を入れない。別のプロセスが始めた会話を続けるときは、
+    会話の id ごとの次の番号（`next_seq` の値）を `seqs` で渡す。
     """
 
-    def __init__(self, meta: Mapping[str, Any], after: Optional[Callable[[ClaudeReply], Mapping[str, Any]]] = None) -> None:
+    def __init__(
+        self,
+        meta: Mapping[str, Any],
+        after: Optional[Callable[[ClaudeReply], Mapping[str, Any]]] = None,
+        seqs: Optional[Mapping[str, int]] = None,
+    ) -> None:
         self.meta = dict(meta)
-        self._seqs: dict[str, int] = {}
+        self._seqs: dict[str, int] = {} if seqs is None else dict(seqs)
         self.after = after  # 子が終わった後に決まる欄（#2944 の終わり方 `outcome`）を子の回答から作る処理
+
+    def next_seq(self, session: str) -> int:
+        """会話 `session` の次の行の `session_seq`。"""
+        return self._seqs[session] if session in self._seqs else 0
 
     def report(self, child: ClaudeReply) -> None:
         """起動した子 1 つの行を渡す。起動しなかった子（`launched` が偽）は渡さない。"""
@@ -658,7 +668,7 @@ class LaunchLog:
         if session is None:  # どの会話の続きか分からない行は常に 0 で、ほかの会話の番号を進めない
             seq = 0
         else:
-            seq = self._seqs[session] if session in self._seqs else 0
+            seq = self.next_seq(session)
             self._seqs[session] = seq + 1
         if launch_recorder is not None:
             row = _launch_row(child, self.meta, session, seq)
