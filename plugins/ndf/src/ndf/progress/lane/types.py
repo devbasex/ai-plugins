@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
 from ndf import contracts
 from ndf.contracts import named_cap
+from ndf.progress import issue_args
 from ndf.progress.lane.merge_files import MergeFiles
 
 if TYPE_CHECKING:
@@ -495,23 +496,6 @@ def foreign_repo(view: PlanView, lane: str) -> Optional[str]:
     return f"レーン {lane} は計画と別のリポジトリを定義しているが、保存先を解決できない"
 
 
-def _without_issues(args: Sequence[str]) -> list[str]:
-    """`--issues`（argparse が受ける省略形と `=` の形を含む）とその値を外す。行の Issue を後ろに付けるので、行の追加の引数の
-    指定はいつも上書きされて使われない。"""
-    out: list[str] = []
-    dropping = False
-    for arg in args:
-        if arg.startswith("-"):
-            name, joined, _ = arg.partition("=")
-            found = len(name) > len("--") and "--issues".startswith(name)
-            dropping = found and not joined
-            if found:
-                continue
-        if not dropping:
-            out.append(arg)
-    return out
-
-
 def _without_empty(args: Sequence[str]) -> list[str]:
     """1 つの値を取るオプションの空の値を `--x ''` から同じ意味の `--x=` にする。結果 JSON のコマンドは空の引数を持てない。"""
     out: list[str] = []
@@ -535,7 +519,7 @@ def new_sprint_args(plan: str, lane: str, lane_table: str, row: LaneRow) -> Opti
         return [*head, "--loop", lane, "--parent", lane_table]
     if kind != SPRINT_KIND:
         return None
-    args = _without_issues([str(a) for a in row.args])
+    args = issue_args.without_issues([str(a) for a in row.args])
     mode = [] if "--mode" in args else ["--mode", DEFAULT_MODE]
     return [*head, *_without_empty(args), *mode, "--issues", *(str(i) for i in row.input["issues"]), "--parent", lane_table]
 

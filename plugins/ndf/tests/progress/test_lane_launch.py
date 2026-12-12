@@ -12,7 +12,7 @@ import pytest
 from ndf import identity
 from ndf.adapters import claude
 from ndf.core.actors import TURN_END
-from ndf.progress import run_view
+from ndf.progress import command, run_view
 from ndf.progress.lane import LaneRow, launch, sprint_name
 
 
@@ -65,10 +65,13 @@ def test_the_added_args_of_a_row_cannot_override_the_parent_lane():
     assert new["argv"][-2:] == ["--parent", "lane-id"]
 
 
-@pytest.mark.parametrize("given", [["--issues", ""], ["--iss", "", "7"], ["--issues=7"], ["--issues", "7", "8"]])
+@pytest.mark.parametrize(
+    "given", [["--issues", ""], ["--iss", "", "7"], ["--issues=7"], ["--issues", "7", "8"], ["--issues", "-1", "7"], ["--issues"]]
+)
 def test_the_issues_in_the_added_args_of_a_row_are_replaced_by_the_issues_of_the_row(given):
     new, *_ = launch.start_commands("p6", "a", "lane-id", _row(["--pace", "fast", *given, "--mode", "light"]))
     assert new["argv"][4:] == ["--pace", "fast", "--mode", "light", "--issues", "5", "6", "--parent", "lane-id"]
+    assert command.parser().parse_args(new["argv"][2:]).issues == ["5", "6"]
 
 
 def test_the_start_prompt_sets_the_goal_and_goes_on_past_starting_the_row():
