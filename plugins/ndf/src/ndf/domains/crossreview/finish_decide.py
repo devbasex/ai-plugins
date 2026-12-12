@@ -128,8 +128,8 @@ class Handed(NamedTuple):
 class Review(NamedTuple):
     """収束ループの終わり方・終えたラウンドの数・指摘。`mvv_checked` は、終わり方を決めた head で PR の足した根拠の記述を
     確かめられたか（承認済みの MVV が無ければ真）。`unsent_citations` は、修正を送れずに手元に残ったコミットで見つけた誤りの件数
-    （中身は PR に無いので指摘にしない）。`stop` はラウンドテストを実行できずに止まったときの停止理由（`wait_timeout`・`infra_wait`・
-    `deps_missing`）と詳細で、欠けの判定より先に当てる。`incomplete`（延長ラウンドが残らない）と `work_stopped`（最後のラウンドが
+    （中身は PR に無いので指摘にしない）。`stop` はラウンドテストか静的解析を実行できずに止まったときの停止理由（`wait_timeout`・
+    `infra_wait`・`deps_missing` など）と、止まった検査の名前を含む説明の文で、欠けの判定より先に当てる。`incomplete`（延長ラウンドが残らない）と `work_stopped`（最後のラウンドが
     誤りで終わった）の `stop` は、指摘を数えた後に当てる。`tests` は最後のラウンドテストの記録（`rounds[].tests`。無ければ None。#4850）。
     `signed_off` は責了の記録（`rounds[].signed_off`。責了でなければ None）。`extension` は延長枠切れの停止の `required` と
     `unreviewed_fix`（#5120）。`carried` は、上限で止まった結果を返すときに、止まったラウンドから引き継いだまだ決めていない
@@ -310,12 +310,12 @@ def finish(
 
 
 def _early(review: Review) -> Optional[Verdict]:
-    """指摘を数える前に決まる結果（入力の誤り・ラウンドテストを実行できない停止・1 ラウンドも終えない誤り）。無ければ None。"""
+    """指摘を数える前に決まる結果（入力の誤り・ラウンドテストか静的解析を実行できない停止・1 ラウンドも終えない誤り）。無ければ None。"""
     bad = _bad_input(review)
     if bad is not None:
         return Verdict(STOPPED, "invalid", bad, (), (), ())
     if review.stop is not None and review.stop[0] not in ("incomplete", WORK_STOPPED):
-        return Verdict(STOPPED, review.stop[0], f"ラウンドテストを実行できずに止まった: {review.stop[1]}", (), (), ())
+        return Verdict(STOPPED, review.stop[0], review.stop[1], (), (), ())
     if review.final == ERROR and review.rounds == 0:
         return Verdict(STOPPED, "work_stopped", "収束ループが 1 ラウンドも終えずに誤りで終わった", (), (), ())
     return None

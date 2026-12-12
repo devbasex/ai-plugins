@@ -319,6 +319,18 @@ def test_a_lint_that_cannot_run_ends_the_round_as_errored(driven):
     assert driven.record["lint"]["status"] == "not_run" and driven.record["tests"]["status"] == "passed"
     assert "lint_not_run" not in driven.record["tests"]
     assert driven.run.stop[0] == "check_failed"
+    verdict = fin.finish(fin.Review(fin.ERROR, 1, (), stop=driven.run.stop))
+    assert "静的解析を実行できずに止まった" in verdict.summary and "ラウンドテスト" not in verdict.summary
+
+
+def test_a_lint_result_before_the_fix_is_not_recorded_when_the_tests_fail_after_it(driven):
+    notes: list[tuple[Any, ...]] = []
+    driven.run.note = lambda *args: notes.append(args)
+    driven.lints.statuses.append("failed")
+    driven.launched.codes.extend([0, 1, 1])
+    assert _after(driven) == fin.TEST_FAILED
+    assert driven.lints.calls == 1 and driven.record["tests"]["head"] == _head(driven.run.cfg.worktree)
+    assert "lint" not in driven.record and [n for n in notes if n[1] == "lint"] == []
 
 
 def test_a_failing_test_wins_over_the_lint(driven):

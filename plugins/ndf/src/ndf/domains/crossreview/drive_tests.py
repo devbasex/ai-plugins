@@ -360,7 +360,7 @@ def _round_tests(
         result = round_tests.run_round_tests(run, start, carried, fix, earlier, round_tests.Linting(step, resume))
     except round_tests.NotRun as exc:
         record[fin.TESTS] = exc.record
-        run.stop = (exc.cause, f"{exc.command}: {exc.detail}")
+        run.stop = (exc.cause, f"ラウンドテストを実行できずに止まった: {exc.command}: {exc.detail}")
         run.note(
             round_no, "tests", f"実行できない（{exc.cause}）", f"round {round_no} の関連するテストを実行できない（{exc.cause}）: {exc}"
         )
@@ -388,8 +388,9 @@ def _carried(record: Mapping[str, Any], earlier: Sequence[dict[str, Any]], diges
 
 
 def _lint_ran(run: Any, round_no: int, record: dict[str, Any], attempts: int) -> None:
-    """このラウンドで静的解析を実行していれば、記録（使った回数を含む）を置いて過程に書く（suite が無ければ過程に書かない）。"""
-    if run.lint.last is None:
+    """ラウンドテストの記録と同じ HEAD で静的解析を実行していれば、記録（使った回数を含む）を置いて過程に書く（suite が無ければ過程に
+    書かない）。違反を直した後のテストが落ちたラウンドに残る、直す前の HEAD の結果は載せない。"""
+    if run.lint.last is None or run.lint.last["head"] != record[fin.TESTS]["head"]:
         return
     record[rd.LINT] = {**run.lint.last, "attempts": attempts}
     if run.lint.last["status"] != round_lint.NONE:
@@ -400,7 +401,7 @@ def _lint_stopped(run: Any, round_no: int, record: dict[str, Any], unrun: Mappin
     """静的解析を実行できなかったラウンドに `not_run` の記録（使った回数を含む）と停止理由を置く。"""
     head, cause, detail = str(record[fin.TESTS].get("head")), str(unrun["cause"]), str(unrun["detail"])
     record[rd.LINT] = round_lint.lint_record(round_lint.NOT_RUN, head, run.lint.digest, unrun["ran"], int(unrun["attempts"]))
-    run.stop = (cause, f"静的解析: {detail}")
+    run.stop = (cause, f"静的解析を実行できずに止まった: {detail}")
     run.note(round_no, rd.LINT, f"実行できない（{cause}）", f"round {round_no} の静的解析を実行できない（{cause}）: {detail}")
 
 

@@ -227,7 +227,7 @@ class _Run:
     # マージ先の設定の `test` のセクション（静的解析の設定を同じ読み込みから取り出す）と、静的解析の状態（#5304）
     test_section: Mapping[str, Any] = field(default_factory=dict)
     lint: drive_tests.LintState = field(default_factory=drive_tests.LintState)
-    # ラウンドテストを実行できずに止まったときの停止理由と詳細（#4850 の決定 6）
+    # ラウンドテストか静的解析を実行できずに止まったときの停止理由と、止まった検査の名前を含む説明（#4850 の決定 6・#5304）
     stop: Optional[tuple[str, str]] = None
     # 延長ラウンドが残らない停止の、続けるのに要る値と最後の修正が読まれていないか（欠けに載せる。#5120）
     extension: Optional[dict[str, Any]] = None

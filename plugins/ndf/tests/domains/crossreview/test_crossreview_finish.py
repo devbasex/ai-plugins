@@ -526,7 +526,9 @@ def test_issue_4850_test_failed_stops_with_its_own_cause_and_keeps_the_gaps() ->
 
 def test_issue_4850_a_stop_from_the_round_tests_comes_before_every_other_ending() -> None:
     """テストを実行できずに止まったら、終わり方や欠けによらずその停止理由で止まる。要約を書いて読み戻しても同じ。"""
-    review = fin.Review(fin.ERROR, 1, (), stop=("deps_missing", "pytest: 見つからない"), tests={"status": "not_run"})
+    review = fin.Review(
+        fin.ERROR, 1, (), stop=("deps_missing", "ラウンドテストを実行できずに止まった: pytest: 見つからない"), tests={"status": "not_run"}
+    )
     verdict = fin.finish(fin.as_review(fin.summary_of(review, 7)))
     assert (verdict.status, verdict.kind) == (result.STOPPED, "deps_missing") and "pytest" in verdict.summary
     assert fin.as_review(fin.summary_of(review, 7)).tests == {"status": "not_run"}
