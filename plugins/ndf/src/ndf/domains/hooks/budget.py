@@ -176,8 +176,7 @@ def _pair_errors(guard: dict[str, Any], runtime: str, event: str) -> list[str]:
 def _component_error(guard: str, name: str, row: Optional[dict[str, Any]], found: Budget, runtime: str, event: str) -> str:
     """部品の上限が締め切り − 余白を超えれば破れの文。守れていれば空。
 
-    部品の行が `runtimes` を持てば、そのランタイムの予算とだけ比べる（ほかのランタイムでは部品を使わない。
-    `hook.stop-wait.judge` は Claude Code だけでモデルを呼ぶ）。
+    部品の行が `runtimes` を持てば、そのランタイムの予算とだけ比べる（ほかのランタイムでは部品を使わない）。
     """
     if row is None:
         return f"{guard} の部品の上限 {tables.policy_path(name)} が無い"

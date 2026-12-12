@@ -3,7 +3,7 @@
 会話の記録の末尾の最後の応答の文脈の量（token）が運用上限（`context_thresholds.thresholds` の `limit`。上限の設定の
 `context.limit` と `NDF_CONTEXT_LIMIT`。#3995）以上なら、引継ぎに要る呼び出し（メインディレクトリの引継ぎ文書の Read・Write・Edit、
 `params.pass_tools`、`params.pass_ndf` の `ndf` のコマンドだけのフォアグラウンド Bash）を除いて止める。`pass_ndf` だけの連結は
-`script-chain` の guard も `handoff_bash` で通す。拒否の文は、注入の上限で切られないよう先頭に `--cwd <メインディレクトリ>` での
+拒否の文は、注入の上限で切られないよう先頭に `--cwd <メインディレクトリ>` での
 引継ぎ文書の確かめ方と終え方（中継の下は次のセグメントのブロック、外は ndf-next）を、後に背景の監視の止め方を書き、文脈の量を入れない。拒否は数えず、
 案内へ下げずに止め続ける（表の `deny_key` が `none`。#3995 の決定 6）。
 
@@ -15,7 +15,7 @@ PostToolUse では、文脈の量が判断開始の値（`decide_from`）以上�
 計測のマーカー `under_relay` は判定したときだけ書く（判定しなかった行と中継の外を見分ける。#2789）。
 
 サブエージェント（入力の `agent_id`）と、メインディレクトリに `.ndf` の無い会話は判定せず、会話の記録も読まない（#3995 の 3995:15）。
-メインディレクトリは `strict.main_dir_of` で git のディレクトリのファイルから求め、git のコマンドを起動しない。
+メインディレクトリは `maindir.main_dir_of` で git のディレクトリのファイルから求め、git のコマンドを起動しない。
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ from typing import Optional
 from ndf import identity, values
 from ndf.domains.hooks import strict_shell, tables
 from ndf.domains.hooks.guards.shell import background_call
-from ndf.domains.hooks.strict import _repo_root, main_dir_of
+from ndf.domains.hooks.maindir import _repo_root, main_dir_of
 from ndf.domains.hooks.transcript_tail import context_tokens
 from ndf.domains.hooks.verdict import Verdict, advise, deny, passing
 from ndf.domains.relay.context_thresholds import Thresholds, thresholds
@@ -250,7 +250,7 @@ def _command_ok(cmd, cwd: str, params: dict) -> bool:
 
 
 def params() -> dict:
-    """この guard の `guards.json` の `params`（`script-chain` の guard が引継ぎの連結を見分けるのに使う）。"""
+    """この guard の `guards.json` の `params`。"""
     return next(g for g in tables.guards() if g["name"] == _NAME)["params"]
 
 
@@ -259,7 +259,7 @@ def handoff_bash(ctx, params: dict) -> bool:
 
     Tool の背景起動（`run_in_background`）と、Bash の引用・エスケープの規則で引数の間と確かめられない行の継続（構文木の語の
     切れ目が Bash と違い得る）は止める。
-    判定は `ctx.memo` に置き、同じ Tool の呼び出しの `script-chain` の guard と分け合う。
+    判定は `ctx.memo` に置く。
     """
     if _NAME not in ctx.memo:
         ctx.memo[_NAME] = _handoff_bash(ctx, params)
