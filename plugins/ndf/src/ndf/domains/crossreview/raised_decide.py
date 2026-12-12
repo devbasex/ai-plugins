@@ -129,6 +129,15 @@ def split_paths(reports: Sequence[Mapping[str, Any]], ctx: severity_decide.Conte
     return any(other_path(a, b) for i, a in enumerate(heavy) for b in heavy[i + 1 :])
 
 
+def light_rows(rows: Mapping[str, Mapping[str, Any]]) -> set[str]:
+    """収束を止めない重さの指摘の id。判定役が確かめて下げた指摘は、まだ渡していない指摘でないので除く。"""
+    return {
+        fid
+        for fid, row in rows.items()
+        if not criteria_decide.blocking(criteria_decide.severity_of(row.get("severity"))) and not criteria_decide.is_lowered(row)
+    }
+
+
 def askable(row: dict[str, Any], reports: Sequence[Mapping[str, Any]], back: bool, ctx: severity_decide.Context) -> bool:
     """新しく出たか戻った行 `row` を判定役へ渡す候補にするか。`reports` はこのラウンドのその指摘の出し直し、`back` は戻った行。
 

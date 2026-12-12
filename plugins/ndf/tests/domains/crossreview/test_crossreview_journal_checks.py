@@ -223,6 +223,25 @@ def test_issue_5271_found_left_unresolved_is_asked_once_in_the_next_round(change
     assert journal.fresh == []
 
 
+@pytest.mark.parametrize("severity, asked", [("minor", True), ("critical", False)])
+def test_issue_5271_found_that_makes_a_known_finding_stop_is_asked_once_in_the_next_round(severity: str, asked: bool) -> None:
+    """軽い指摘が `found` とまとまって初めて止める重さになったら、出し直しが無くても、`found` の 1 文と位置で次のラウンドに 1 度だけ渡す。
+    前から止める重さの指摘は、出たラウンドで渡す候補になっているので渡し直さない。"""
+    same = _told("別の手順が利用者のデータを消す", severity, path="b.py", line=3)
+    journal, _ = _judged_procedure([same], _found(path="c.py", line=8))
+    row = journal.rows["r1-2"]
+    assert (row["impact"], row["path"], row["line"]) == (("入力が消える", "c.py", 8) if asked else (IMPACT, "b.py", 3))
+    journal.enter(2, [], ctx=CTX)
+    assert journal.fresh == (["r1-2"] if asked else [])
+    journal.enter(3, [], ctx=CTX)
+    assert journal.fresh == []
+
+
+def test_issue_5271_found_that_stays_light_is_not_asked() -> None:
+    journal, _ = _judged_procedure([_told("別の手順が利用者のデータを消す", "minor")], _found(defenses=2))
+    assert journal_mod.FOUND_UNASKED not in journal.rows["r1-2"]
+
+
 def test_issue_5271_found_raised_again_with_other_content_is_not_asked() -> None:
     journal, _ = _judged_procedure([], _found())
     journal.enter(2, [{**_found(), "impact": "設定が消える", "by": "codex"}], ctx=CTX)

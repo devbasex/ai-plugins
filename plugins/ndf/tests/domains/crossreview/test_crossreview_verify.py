@@ -521,14 +521,25 @@ def test_issue_4363_ask_masks_the_credentials_in_everything_it_gives_the_judge(t
 
 
 def test_issue_5271_ask_masks_the_credentials_the_judge_quoted(tmp_path: Path) -> None:
-    """判定役が実装から引用した認証情報は、回答が指摘の行に当たる前に伏せる。"""
+    """判定役が実装から引用した認証情報は、回答が指摘の行に当たる前に伏せ、保存する記録にも残さない。"""
     token = "ghp_" + "A" * 24
     found = {"text": f"{token} をログに出す", "impact": f"{token} が読まれる", "attacker": token, "route": f"{token} の保存"}
     given = _answer(causes=False, found=found, reason=f"{token} は無い", attacker=f"{token} のオーナー", route=f"{token} の送信")
     row = _row(rule=severity_decide.PROCEDURE_RULE)
-    answers = verify.ask(_AskRun(tmp_path), 1, [row], {"r1-1": [_diff(tmp_path)]}, _launcher([], [given]))
+    launch = _launcher([], [given])
+
+    def quoting(spec: agents.Launch) -> agents.AgentStatus:
+        status = launch(spec)
+        spec.paths.out.with_name("round1-verify.err").write_text(f"{token} を読んだ", encoding="utf-8")
+        return status
+
+    answers = verify.ask(_AskRun(tmp_path), 1, [row], {"r1-1": [_diff(tmp_path)]}, quoting)
     verdict = answers.verdicts["r1-1"]
     assert token not in repr(verdict)
+    # 状態の保存先に残す記録にも残さない。出力は伏せた後も 1 行ずつ JSON として読める
+    saved = {suffix: (tmp_path / f"{answers.record}{suffix}").read_text(encoding="utf-8") for suffix in (".out", ".err")}
+    assert all(token not in text and "[REDACTED]" in text for text in saved.values())
+    assert "をログに出す" in json.loads(saved[".out"].splitlines()[-1])["result"]
     assert verdict.causes is False and verdict.found is not None and verdict.found["text"].endswith("をログに出す")
     assert verdict.attacker.endswith("のオーナー") and verdict.route.endswith("の送信")
 

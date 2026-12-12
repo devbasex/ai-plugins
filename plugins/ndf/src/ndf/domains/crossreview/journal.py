@@ -23,6 +23,7 @@ from ndf.domains.crossreview.raised_decide import (
     askable as _askable,
     body_key as _body_key,
     inherit_protect as _inherit_protect,
+    light_rows as _light_rows,
     located as _located,
     named_any as _named_any,
     place_of as _place,
@@ -66,7 +67,7 @@ RAISERS = "raisers"
 RECHECKED = "相手役が今のコミットに残っていないと確かめた"
 # 判定役が手順書の指摘と同じ箇所で見つけた別の被害の経路（回答の `found`）から作った行の担当と、元の id に足す語（#5271）
 BY_JUDGE, FOUND = "verify", "found"
-# `found` で新しく出たか戻った行が、まだ判定役へ渡っていない目印（次の `enter` で候補 `fresh` に入れて外す。#5271）
+# `found` で新しく出たか、戻ったか、初めて止める重さになった行が、まだ判定役へ渡っていない目印（次の `enter` で候補 `fresh` に入れて外す。#5271）
 FOUND_UNASKED = "found_unasked"
 
 
@@ -156,6 +157,14 @@ def _move(row: dict[str, Any], place: Mapping[str, Any], round_no: int) -> None:
     row |= place
     if round_no != row.get("round"):
         row[PLACED_ROUND] = round_no
+
+
+def _retell(row: dict[str, Any], item: Mapping[str, Any], round_no: int) -> None:
+    """前からある行の、起きることの 1 文と位置を報告 `item` のものに置き換える（判定役が前の報告の 1 文と位置を確かめて下げないように）。"""
+    row.pop("impact", None)
+    if (impact := _text(item.get("impact"))) is not None:
+        row["impact"] = impact.strip()
+    _move(row, _place(item), round_no)
 
 
 def _post_place(places: Sequence[Mapping[str, Any]], touched: leftover_decide.Touched) -> dict[str, Any]:
@@ -627,10 +636,11 @@ class FindingJournal:
 
     def _enter_found(self, found: Mapping[str, Mapping[str, Any]], ctx: severity_decide.Context) -> None:
         """判定役が指摘（`found` のキーの id）を確かめる中で見つけた別の被害の経路を、相手役の指摘と同じ入れ方で入れる。新しい行の id は
-        `<元の id>.found`。同じラウンドでは判定役へ渡さないので候補 `fresh` には足さず、新しく出たか戻った行に、次のラウンドで渡す目印
-        （`FOUND_UNASKED`）を付ける。"""
+        `<元の id>.found`。同じラウンドでは判定役へ渡さないので候補 `fresh` には足さず、新しく出たか戻った行と、まとめて初めて止める重さに
+        なった行に、次のラウンドで渡す目印（`FOUND_UNASKED`）を付ける。前からある行は 1 文と位置も `found` のものにする（`_retell`）。"""
         entry = self._entry
         entry.unknown, entry.by_key = [], {f.get("key"): f for f in self.rows.values()}
+        light = _light_rows(self.rows)
         # 担当は相手役の席でないので、席ごとの効果指標（`RAISERS`）に数えない
         told = {fid: {**item, "by": None} for fid, item in found.items()}
         _unlower(entry.by_key, list(told.values()), ctx)
@@ -640,8 +650,14 @@ class FindingJournal:
             into = self._enter_one(item, entry, ctx, wanted)
             if into == wanted:
                 self.rows[into]["by"] = BY_JUDGE
-            for arrived in entry.arrived[before:]:
-                self.rows[arrived][FOUND_UNASKED] = True
+            unasked = set(entry.arrived[before:])
+            if into in light and _blocking(self.rows[into]):
+                unasked.add(into)
+            light -= unasked
+            for row in map(self.rows.__getitem__, unasked):
+                row[FOUND_UNASKED] = True
+                if into != wanted:
+                    _retell(row, item, entry.round_no)
             if into is not None and self._weak([item], ctx):
                 entered.append(into)
         self._settle(entry)
