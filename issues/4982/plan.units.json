@@ -71,12 +71,14 @@
         "plugins/ndf/src/ndf/domains/relay/hub.py::REPLACE_CHECKED",
         "plugins/ndf/src/ndf/domains/relay/hub.py::RESENT_KINDS",
         "plugins/ndf/src/ndf/domains/relay/hub.py::_guard",
+        "plugins/ndf/src/ndf/domains/relay/hub.py::_checked_kill",
         "plugins/ndf/src/ndf/domains/relay/hub.py::handle",
         "plugins/ndf/src/ndf/domains/relay/hub.py::stop",
         "plugins/ndf/src/ndf/domains/relay/hub.py::spawn",
         "plugins/ndf/src/ndf/domains/relay/hub.py::_replace_ready",
         "plugins/ndf/src/ndf/domains/relay/hub.py::_carries_cap",
         "plugins/ndf/src/ndf/domains/relay/hub.py::is_replace",
+        "plugins/ndf/src/ndf/domains/relay/signals.py::set_launch",
         "plugins/ndf/src/ndf/domains/relay/cli.py::OWN_OPTIONS",
         "plugins/ndf/src/ndf/domains/relay/cli.py::OWN_FLAGS",
         "plugins/ndf/src/ndf/domains/relay/cli.py::_hub",
@@ -87,7 +89,7 @@
         "plugins/ndf/docs/contracts/commands.md",
         "plugins/ndf/tests/domains/relay/test_relay_hub_checked.py"
       ],
-      "lines": 300,
+      "lines": 350,
       "criteria": [],
       "after": []
     },
@@ -124,7 +126,7 @@
         "plugins/ndf/docs/contracts/commands.md",
         "plugins/ndf/tests/domains/relay/test_relay_hub_fence.py"
       ],
-      "lines": 240,
+      "lines": 260,
       "criteria": [],
       "after": [
         "T5"
@@ -462,11 +464,13 @@
       "files": [
         "plugins/ndf/src/ndf/domains/relay/signals_attempts.py::ANSWER_FEATURES",
         "plugins/ndf/src/ndf/domains/relay/signals_attempts.py::write_answer",
+        "plugins/ndf/src/ndf/domains/relay/signals_attempts.py::note_entered",
+        "plugins/ndf/src/ndf/domains/relay/signals_attempts.py::entered_of",
         "plugins/ndf/src/ndf/domains/relay/switch_decide.py::decide",
         "plugins/ndf/src/ndf/domains/relay/wrapper_answer.py",
         "plugins/ndf/tests/domains/relay/test_relay_answer_continue.py"
       ],
-      "lines": 290,
+      "lines": 340,
       "criteria": [],
       "after": [
         "T2"
@@ -487,7 +491,7 @@
         "plugins/ndf/docs/contracts/exit-codes.md",
         "plugins/ndf/tests/domains/relay/test_relay_cli_continue.py"
       ],
-      "lines": 130,
+      "lines": 140,
       "criteria": [],
       "after": [
         "T7",
@@ -526,10 +530,13 @@
         "plugins/ndf/src/ndf/progress/plan/run_leave.py::_settled_try",
         "plugins/ndf/src/ndf/progress/plan/run_leave.py::_in_flight",
         "plugins/ndf/src/ndf/progress/plan/run_leave.py::_received_keys",
+        "plugins/ndf/src/ndf/progress/plan/run_leave.py::_deliver_leave",
         "plugins/ndf/src/ndf/progress/plan/run_leave.py::leave_standby",
+        "plugins/ndf/src/ndf/progress/plan/leave_probe.py::Probe",
+        "plugins/ndf/src/ndf/domains/relay/leave_probe.py",
         "plugins/ndf/tests/progress/test_plan_run_leave_inherited.py"
       ],
-      "lines": 420,
+      "lines": 460,
       "criteria": [],
       "after": [
         "T24"

@@ -44,6 +44,8 @@
 | `src/ndf/domains/relay/observe.py` | 会話を使い回せるか `reusable` | 4 |
 | `src/ndf/domains/relay/hub.py`・`cli.py` | 照合してから止める操作と、`ndf relay answer --continue` | 5・7・23 |
 | `src/ndf/domains/relay/signals_attempts.py`・`switch_decide.py`・`wrapper_answer.py` | 質問の開いていない会話へ 1 行を渡す手 | 22 |
+| `src/ndf/domains/relay/signals.py` | 起動の記録の時刻 | 5 |
+| `src/ndf/domains/relay/leave_probe.py`・`src/ndf/progress/plan/leave_probe.py` | 予約のキーの入力済みの記録の読み口 | 25 |
 | `docs/specifications/` の 4 本・`docs/glossary/glossary.json`・`docs/glossary.md`・`docs/glossary/ndf-parallel.md`（根）、`skills/development-workflow/references/parallel.md`・`parallel-checks.md` | 止める待機レーン・数え方・生死の判定。`parallel.md` の「まとめたリリース」は Task 19 で直す | 19・33 |
 
 モジュールマップに無く、この計画で足すファイルは次のとおりである。足す理由は、各タスクの「補足」にある。
@@ -103,7 +105,7 @@
 ### Task 3: 止めると決めた記録と回復の試行を、契約に足して畳み込む
 
 - **対象ファイル:** `contracts/workflow/progress.json`、`src/ndf/progress/lane/types.py`、`src/ndf/progress/lane/fold.py`、`tests/progress/test_lane_fold_dispatch.py`
-- **変更内容:** 詳細設計書の「事象と畳み込み」の全部。事象 `standby_parked`・`resume_retried`、`standby_left` の `handover`、`standby_returned` の `cause` の値 `replaced`・`busy`、`release_recorded` の書き込み元 `organizer`。キーの無い回答を `@<番号>` で積む形への変更と `LaneRow.progress` も含む。あわせて、後のタスクが使う `standby_tried` の `outcome` の値 `sending`・`refused` と任意の欄 `cause` を契約に足し、`PlanView.standby_tries` に `cause` と事象の時刻を残す
+- **変更内容:** 詳細設計書の「事象と畳み込み」の全部。事象 `standby_parked`・`resume_retried`、`standby_left` の `handover`、`standby_returned` の `cause` の値 `replaced`・`busy`、`release_recorded` の書き込み元 `organizer`。キーの無い回答を `@<番号>` で積む形への変更と `LaneRow.progress` も含む。あわせて、後のタスクが使う `standby_tried` の `outcome` の値 `sending`・`refused` と任意の欄 `cause` を契約に足し、`PlanView.standby_tries` に `cause` を残す
 - **補足:** `standby_tried` の変更は詳細設計書では `_write_tried` の行にある。契約を触る単位を 1 つにして後の単位を並列に流すため、ここへ寄せる
 - **満たす受け入れ条件:** 無し
 - **進め方:** 詳細設計書の観点の失敗するテスト → 契約と畳み込み → 整理
@@ -118,25 +120,25 @@
 
 ### Task 5: 止める直前に、リレーハブがプロセス ID と静かさを照合する
 
-- **対象ファイル:** `src/ndf/contracts/named_cap.py`、`src/ndf/domains/relay/hub.py`（`STOP_CHECKED`・`REPLACE_CHECKED`・`RESENT_KINDS`・`_guard`・`handle`・`stop`・`spawn`・`_replace_ready`・`_carries_cap`・`is_replace`）、`src/ndf/domains/relay/cli.py`（`OWN_OPTIONS`・`OWN_FLAGS`・`_hub`・`_stop_one`・`_parser`・`_spawn_flags_error`）、`contracts/schemas/io/relay.args.schema.json`、`docs/contracts/commands.md`、`tests/domains/relay/test_relay_hub_checked.py`
-- **変更内容:** `ndf relay stop` と置き換えの起動（`spawn --replace`）に `--pid`・`--idle` を足す。指定があれば照合つきの種別 `stop-checked`・`replace-checked` で頼み、違えば `replaced`・`busy` で断る。指定が無ければ今と同じに動く。`ls --activity` の説明に `reusable` を足す
+- **対象ファイル:** `src/ndf/contracts/named_cap.py`、`src/ndf/domains/relay/hub.py`（`STOP_CHECKED`・`REPLACE_CHECKED`・`RESENT_KINDS`・`_guard`・`handle`・`stop`・`spawn`・`_checked_kill`・`_replace_ready`・`_carries_cap`・`is_replace`）、`src/ndf/domains/relay/signals.py`（`set_launch`）、`src/ndf/domains/relay/cli.py`（`OWN_OPTIONS`・`OWN_FLAGS`・`_hub`・`_stop_one`・`_parser`・`_spawn_flags_error`）、`contracts/schemas/io/relay.args.schema.json`、`docs/contracts/commands.md`、`tests/domains/relay/test_relay_hub_checked.py`
+- **変更内容:** `ndf relay stop` と置き換えの起動（`spawn --replace`）に `--pid`・`--idle` を足す。指定があれば照合つきの種別 `stop-checked`・`replace-checked` で頼み、違えば `replaced`・`busy` で断る。指定が無ければ今と同じに動く。照合から tmux の停止までは、ラッパーが子を切り替えるときと同じ排他（`STOP_LOCK`）を持つ。子を切り替えた直後の、まだ応答の無い会話も見分けるため、起動の記録に時刻を足す。`ls --activity` の説明に `reusable` を足す
 - **補足:** 公開の引数が変わるので、引数のスキーマと、`ndf check --write-spec` が作る `commands.md` を足す。`test_relay_cli.py` は 903 行あり、行数の検査の上限 1,000 に近いので、新しいテストファイルに書く
 - **満たす受け入れ条件:** 無し
-- **進め方:** 失敗するテスト（プロセス ID の違い・応答中・背景の作業・状態を読めないときは tmux を打たない。照合の後に同じ名前の再起動が来ても、止めるのは照合したプロセスだけ）→ 実装 → 整理
+- **進め方:** 失敗するテスト（プロセス ID の違い・応答中・背景の作業・状態を読めないときは tmux を打たない。照合の後に同じ名前の再起動が来ても、止めるのは照合したプロセスだけ。照合の後にラッパーが子を切り替えようとしても切り替わらず、先に切り替えていれば `busy` で止めない）→ 実装 → 整理
 
 ### Task 6: 止める手と置き換えの依頼に、照合の指定を付けられるようにする
 
 - **対象ファイル:** `src/ndf/progress/lane/launch.py`（`Guard`・`Seat`・`stop`・`replace`・`read_spawn`）、`tests/progress/test_lane_launch.py`
-- **変更内容:** `Guard(pid, idle)` を足し、`stop`・`replace` が `--pid`・`--idle` を付ける。断り `replaced`・`busy`・`changed` を `refused` として読む。印の欄 `fences` は Task 31 で足す
+- **変更内容:** `Guard(pid, idle)` を足し、`stop`・`replace` が `--pid`・`--idle` を付ける。断り `replaced`・`busy`・`changed` を `refused` として読む。印の欄 `fences` と、ラッパーの名前の欄 `running` は Task 31 で足す
 - **満たす受け入れ条件:** 無し
 - **進め方:** 失敗するテスト（`guard` の有無で引数が変わる・知らない断りは失敗）→ 実装 → 整理
 
 ### Task 7: 止める直前に、リレーハブが書き込みの印と、数えたラッパーが動いているかを照合する
 
 - **対象ファイル:** `src/ndf/domains/relay/hub.py`（`_fenced`・`stop`）、`src/ndf/domains/relay/cli.py`（`OWN_OPTIONS`・`_hub`・`_parser`・`_spawn_flags_error`）、`contracts/schemas/io/relay.args.schema.json`、`docs/contracts/commands.md`、`tests/domains/relay/test_relay_hub_fence.py`
-- **変更内容:** `ndf relay stop` に `--fence <パス>=<値>` と `--running <名前>`（どちらも繰り返せる）を足す。`--running` には、足りない本数を数えたときに動いていたラッパーの名前をすべて付ける。印のロックを待たずに占有で取り、値が同じで、付けた名前がすべて動いているときだけ、占有を持ったまま tmux を止める。ほかは `changed` で断る。総数でなく名前で比べるのは、1 本が終わる間に別の 1 本が増えると、空きができても総数が変わらないためである
+- **変更内容:** `ndf relay stop` に `--fence <パス>=<値>` と `--running <名前>`（どちらも繰り返せる）を足す。`--running` には、足りない本数を数えたときに動いていたラッパーの名前をすべて付ける。印のロックを待たずに占有で取り、値が同じで、付けた名前がすべて動いているときだけ、占有を持ったまま tmux を止める。ほかは `changed` で断る。総数でなく名前で比べるのは、1 本が終わる間に別の 1 本が増えると、空きができても総数が変わらないためである。印のファイルは、作らずに、シンボリックリンクをたどらずに開く
 - **満たす受け入れ条件:** 無し
-- **進め方:** 失敗するテスト（値の違い・書き込みの途中・パスの形の違いでは止めない。数えたラッパーが 1 本終わり、別の 1 本が増えて総数が同じときも止めない。止めている間に始めた書き込みは、停止が返るまで待つ）→ 実装 → 整理
+- **進め方:** 失敗するテスト（値の違い・書き込みの途中・パスの形の違いでは止めない。印でないパスやシンボリックリンクを渡しても、どこにもファイルが増えない。数えたラッパーが 1 本終わり、別の 1 本が増えて総数が同じときも止めない。止めている間に始めた書き込みは、停止が返るまで待つ）→ 実装 → 整理
 
 ### Task 8: 計画を書く前に必ず変わる印の部品を作る
 
@@ -158,7 +160,7 @@
 - **対象ファイル:** `src/ndf/progress/lane/waits.py`（`Recovery`・`park_of`・`plain_question_open`・`recovery_of`・`standby_of`）、`tests/progress/test_lane_waits_park.py`
 - **変更内容:** `park_of`・`plain_question_open`・`recovery_of` を足し、`standby_of` に `running_pid` と、有効な記録の待ちを足す。旧いリリースの待ち（`legacy_releases`・`handover_of`）は Task 21 で足す
 - **満たす受け入れ条件:** 無し
-- **進め方:** 詳細設計書の観点の失敗するテスト → 実装 → 整理。記録が 1 件も無いレーンの結果が今と同じことを Task 1 のテストで確かめる
+- **進め方:** 詳細設計書の観点の失敗するテスト（同じ行で 2 つ目の待機の受領の直後に落ちたときは、2 つ目の受領が回復の起点になる、を含む）→ 実装 → 整理。記録が 1 件も無いレーンの結果が今と同じことを Task 1 のテストで確かめる
 
 ### Task 11: 止めたと確かめたレーンと、回復を打ち切ったレーンを数から外す
 
@@ -173,7 +175,7 @@
 - **対象ファイル:** `src/ndf/progress/lane/machine.py`（`ROOM_PATH`・`ROOM_FENCE`・`_admit_lock`・`admit_lock`・`admitted`・`recounted`・`shortage`・`expected_stops`・`write_room`・`read_rooms`・`consume_room`）、`tests/progress/test_lane_machine_room.py`
 - **変更内容:** 空きの要求のファイルの読み書きと、空きの要求の印、`shortage`・`expected_stops` を足す。`admitted` は、通した起動の分だけ要求を減らし、稼働中の数の空きが要求の和より小さくなれば印を変える
 - **満たす受け入れ条件:** 無し
-- **進め方:** 失敗するテスト（同じ本数の上書きでは印が変わらない・減るか消えると変わる・稼働中の数に空きが無ければ不足は 0 以下・古いファイルと壊れたファイルは飛ばす）→ 実装 → 整理
+- **進め方:** 失敗するテスト（同じ本数の上書きでは印が変わらない・減るか消えると変わる・稼働中の数に空きが無ければ、残りうる数が上限を超えていても不足は 0・停止を打ち切ったレーンは止める見込みに入れない・古いファイルと壊れたファイルは飛ばす）→ 実装 → 整理
 
 ### Task 13: 残りうる数の上限だけで待つ起動の本数を数えて書く
 
@@ -244,15 +246,15 @@
 
 ### Task 22: ラッパーが、質問の開いていない会話へ続きの 1 行を渡す
 
-- **対象ファイル:** `src/ndf/domains/relay/signals_attempts.py`（`ANSWER_FEATURES`・`write_answer`）、`src/ndf/domains/relay/switch_decide.py`（`decide`）、`src/ndf/domains/relay/wrapper_answer.py`、`tests/domains/relay/test_relay_answer_continue.py`
-- **変更内容:** ラッパーの見回りが、質問の無い会話でも続きの要求を実行するようにする。`switch_decide.decide` は今、質問が開いているときだけ `answer` の手を作るので、質問が無く続きの要求の行がある分岐を足し、同じ `answer` の手を返す。`AnswerSteps._answer_line` は今、質問が無い見回りで読んだ要求を消すので、続きの要求は消さずに行を返す。`AnswerSteps` に `continue` の手を足す。入力済みか・質問が開いていないか・子が静かか・キャッシュが生きているかを、子を止める前に排他の中で確かめ、そろえば子を止めて同じ会話を 1 行で続ける。`ANSWER_FEATURES` に `continue` を足す
+- **対象ファイル:** `src/ndf/domains/relay/signals_attempts.py`（`ANSWER_FEATURES`・`write_answer`・`note_entered`・`entered_of`）、`src/ndf/domains/relay/switch_decide.py`（`decide`）、`src/ndf/domains/relay/wrapper_answer.py`、`tests/domains/relay/test_relay_answer_continue.py`
+- **変更内容:** ラッパーの見回りが、質問の無い会話でも続きの要求を実行するようにする。`switch_decide.decide` は今、質問が開いているときだけ `answer` の手を作るので、質問が無く続きの要求の行がある分岐を足し、同じ `answer` の手を返す。`AnswerSteps._answer_line` は今、質問が無い見回りで読んだ要求を消すので、続きの要求は消さずに行を返す。`AnswerSteps` に `continue` の手を足す。入力済みか・質問が開いていないか・子が静かか・キャッシュが生きているかを、子を止める前に排他の中で確かめ、そろえば子を止めて同じ会話を 1 行で続ける。入力済みかは、予約のキーごとに 1 つ置く入力済みの記録で確かめ、試行の正本を列挙しない。要求に載ったラッパーのプロセス ID が自分と違えば入力しない。`ANSWER_FEATURES` に `continue` を足す
 - **満たす受け入れ条件:** 無し
-- **進め方:** 失敗するテスト（質問の無い会話で続きの要求を書き、ラッパーの通常の見回りを通すと 1 行が入る・質問も要求も無い見回りは今と同じ手・同じ予約のキーは 2 回入力しない・応答中、質問が開いている、キャッシュの失効のときは子を止めない）→ 実装 → 整理
+- **進め方:** 失敗するテスト（質問の無い会話で続きの要求を書き、ラッパーの通常の見回りを通すと 1 行が入る・質問も要求も無い見回りは今と同じ手・同じ予約のキーは 2 回入力しない・残った試行が 100 件あっても、入力済みかを確かめるために読むのは 1 ファイル・前のラッパーに宛てた要求は入力しない・応答中、質問が開いている、キャッシュの失効のときは子を止めない）→ 実装 → 整理
 
 ### Task 23: `ndf relay answer --continue` を足す
 
 - **対象ファイル:** `src/ndf/domains/relay/cli.py`（`_parser`・`_answer`・`_answer_outcome`）、`contracts/schemas/io/relay.args.schema.json`、`contracts/causes/busy.json`、`contracts/causes/question_open.json`、`docs/contracts/commands.md`、`docs/contracts/exit-codes.md`、`tests/domains/relay/test_relay_cli_continue.py`
-- **変更内容:** `--continue <予約のキー>`（`--tool-use-id` と排他）と `--attempt <試行 ID>` を足す。対応しないラッパーには要求を書かずに `unsupported` を返す。原因 `busy`・`question_open` を区別して返す
+- **変更内容:** `--continue <予約のキー>`（`--tool-use-id` と排他）と `--attempt <試行 ID>`・`--pid <ラッパーのプロセス ID>` を足す。対応しないラッパーには要求を書かずに `unsupported` を返す。原因 `busy`・`question_open` を区別して返す
 - **補足:** 原因のコントラクト 2 件と生成物は、CLI が返す原因と引数が増えるので足す（モジュールマップに無い）
 - **満たす受け入れ条件:** 無し
 - **進め方:** 失敗するテスト（引数の組み合わせの断り・旧いラッパー・`failed` の詳細ごとの原因）→ 実装 → 整理
@@ -266,10 +268,10 @@
 
 ### Task 25: 中断の後に予約を引き継いだとき、続きの 1 行の結果を照合する
 
-- **対象ファイル:** `src/ndf/progress/plan/run_leave.py`（`_check_inherited`・`_inherited_verdict`・`_settled_try`・`_in_flight`・`_received_keys`・`leave_standby`）、`tests/progress/test_plan_run_leave_inherited.py`
-- **変更内容:** 詳細設計書の「予約を引き継いだときの照合」の表 1・表 2 のとおりに判定する。入力済みを受領に数えず、同じ試行を 2 回数えない。続きの 1 行を入力した後は、会話が動いている間だけ受領を待つ。会話が入力の後に応答を終え、背景の作業も無いのに受領が無ければ、1 行を打ち直さずに、試行を 1 回使って照合つきの続きの起動へ進む。回数が尽きれば予約を戻し、`launch_failed` で知らせる
+- **対象ファイル:** `src/ndf/progress/plan/run_leave.py`（`_check_inherited`・`_inherited_verdict`・`_settled_try`・`_in_flight`・`_received_keys`・`_deliver_leave`・`leave_standby`）、`src/ndf/progress/plan/leave_probe.py`（`Probe`）、`src/ndf/domains/relay/leave_probe.py`、`tests/progress/test_plan_run_leave_inherited.py`
+- **変更内容:** 詳細設計書の「予約を引き継いだときの照合」の表 1・表 2 のとおりに判定する。入力済みを受領に数えず、同じ試行を 2 回数えない。続きの起動へ切り替える前に、最新の試行だけでなく予約のキーで入力済みかを確かめ、旧い試行が入力済みなら起動しない。続きの 1 行を入力した後は、会話が動いている間だけ受領を待つ。会話が入力の後に応答を終え、背景の作業も無いのに受領が無ければ、1 行を打ち直さずに、試行を 1 回使って照合つきの続きの起動へ進む。回数が尽きれば予約を戻し、`launch_failed` で知らせる
 - **満たす受け入れ条件:** 無し
-- **進め方:** 表の行ごとに失敗するテストを 1 つ書き、通す。入力の後に応答を終えた会話では、最後の応答が入力より前なら待ち、後なら続きの起動へ進むことと、回数が尽きると予約が戻って枠が空くことを確かめる。返送と続きの起動の予約の判定が今と同じことも確かめる
+- **進め方:** 表の行ごとに失敗するテストを 1 つ書き、通す。入力の後に応答を終えた会話では、最後の応答が入力より前なら待ち、後なら続きの起動へ進むことと、回数が尽きると予約が戻って枠が空くことを確かめる。旧い試行の入力が通った後に最新の試行を取り下げても、続きの起動が 0 回であることも確かめる。返送と続きの起動の予約の判定が今と同じことも確かめる
 
 ### Task 26: キャッシュが生きている間に解けた待ちを、同じ会話へ返す経路に切り替える
 
@@ -311,12 +313,12 @@
 - **対象ファイル:** `src/ndf/progress/plan/run_park.py`（`park_lane`）、`src/ndf/progress/lane/launch.py`（`Guard`・`stop`）、`tests/progress/test_plan_run_park_lane.py`
 - **変更内容:** 条件を読み直して `standby_parked` を書き、印を読み、もう一度条件を読み直してから、`--pid`・`--idle`・`--fence` を付けて停止を頼む。空きを作る停止では、空きの要求の印と、数えたときに動いていたラッパーの名前（`--running`）も付ける。停止を頼む間はどの排他も持たない。この時点では判断が止める手を出さない
 - **満たす受け入れ条件:** 無し
-- **進め方:** 失敗するテスト（記録の後に中断した再実行が同じラッパーを止める・記録の後に回答、新しい質問、行の進みがあれば止めない・`replaced`・`busy`・`changed` は失敗に数えない・空きを作る停止は 2 計画で合わせて 1 本・数えた後に別のレーンが終わって不足が解消すれば、中止用のラッパーが増えて総数が同じでも止めず、会話を残す）→ 実装 → 整理
+- **進め方:** 失敗するテスト（記録の後に中断した再実行が同じラッパーを止める・記録の後に回答、新しい質問、行の進みがあれば止めない・`replaced`・`busy`・`changed` は失敗に数えない・空きを作る停止は 2 計画で合わせて 1 本・数えたラッパーの名前が `launch.stop` を通ってハブへの要求に載る・数えた後に別のレーンが終わって不足が解消すれば、中止用のラッパーが増えて総数が同じでも止めず、会話を残す）→ 実装 → 整理
 
 ### Task 32: 止める手を出し始める
 
 - **対象ファイル:** `src/ndf/progress/plan/run_acts.py`（`Launch`）、`src/ndf/progress/plan/run_decide.py`（`_launches`・`_candidates`・`_after_launch`・`_fail`）、`src/ndf/progress/plan/run.py`（`NOTICE_REASONS`・`snapshot_of`・`observe`・`launch_lane`・`_indexed_until_done`・`advance`）、`tests/progress/test_plan_run_park_flow.py`
-- **変更内容:** 止める対象をスナップショットに載せ、`Launch(halt=True, park=…)` の手として並べる。待ちがすべて解けたレーンは、止める手より待機を出る手を先にする。観測の後に空きの要求を書き、耐久ワークフローの終わりに空きの要求と計画の印を消す。知らせ `halt_failed` の文を、待機レーンにも読める形にする
+- **変更内容:** 止める対象をスナップショットに載せ、`Launch(halt=True, park=…)` の手として並べる。待ちがすべて解けたレーンには止める手を作らず、待機を出る手だけを作る。別のレーンの止める手があれば、それを先に並べる。観測の後に空きの要求を書き、耐久ワークフローの終わりに空きの要求と計画の印を消す。知らせ `halt_failed` の文を、待機レーンにも読める形にする
 - **満たす受け入れ条件:** 4982:1・4982:3・4982:4・4982:9・4982:10
 - **進め方:** 失敗するテスト（待ちの種類ごとに、キャッシュの失効で止まり停滞を知らせない・PostgreSQL の計画では空きを作るためにも止めない・記録の後、停止の後、予約の後、起動の後のそれぞれで中断しても次の読み直しが続きを打つ・1 つ目の回答の後に 2 つ目の承認ゲートを待つレーンも止まる・表の D-1〜D-4）→ 実装 → 整理
 
@@ -335,8 +337,8 @@
 | 事象と畳み込み | Task 1・3 | 無し | 390 | 1 | 無し | 1 |  |
 | 会話のキャッシュの測定 | Task 2 | 無し | 120 | 1 | 無し | 2 |  |
 | 会話の状態の読み口 | Task 4 | 無し | 170 | 1 | 無し | 3 |  |
-| プロセスと静かさを照合する停止 | Task 5・6 | 無し | 400 | 1 | 無し | 4 |  |
-| 印を照合する停止 | Task 7 | 無し | 240 | 2 | プロセスと静かさを照合する停止（照合つきの停止の種別と _guard に、印の照合を重ねる） | 9 |  |
+| プロセスと静かさを照合する停止 | Task 5・6 | 無し | 450 | 1 | 無し | 4 |  |
+| 印を照合する停止 | Task 7 | 無し | 260 | 2 | プロセスと静かさを照合する停止（照合つきの停止の種別と _guard に、印の照合を重ねる） | 9 |  |
 | 計画の書き込みの印 | Task 8 | 無し | 260 | 1 | 無し | 5 |  |
 | 印つきの書き込みへの切り替え | Task 9 | 無し | 260 | 2 | 計画の書き込みの印（切り替え先の plan_write を使う） | 10 |  |
 | 記録と待ちの判定 | Task 10 | 無し | 350 | 2 | 事象と畳み込み（畳み込んだ記録 parks・resumes と行の進みを読む） | 11 |  |
@@ -349,9 +351,9 @@
 | 結果を書く処理の統合 | Task 18 | 無し | 180 | 1 | 無し | 7 |  |
 | 手で記録するリリースの結果 | Task 19・20 | 無し | 410 | 2 | 事象と畳み込み（閉じた時刻 closed_release_at と、オーガナイザーが書く release_recorded を使う）、結果を書く処理の統合（手の記録が record_results を呼ぶ） | 12 |  |
 | 旧いバージョンのリリースの結果 | Task 21 | 無し | 330 | 5 | 止めたレーンの起動し直し（Leave.handover と、記録を見る _reserve の上に足す）、手で記録するリリースの結果（先に入れると、今の ndf lanes release が閉じたリクエストも旧い結果と読み、ndf lanes answered と合わせて 2 回起動する） | 21 |  |
-| 会話へ続きの 1 行を渡すコマンド | Task 22・23 | 無し | 420 | 3 | 会話のキャッシュの測定（当たらなければこの経路を作らず、決定 10 を見直す）、印を照合する停止（同じ relay/cli.py の引数の定義と、生成する引数のスキーマを触る） | 14 |  |
+| 会話へ続きの 1 行を渡すコマンド | Task 22・23 | 無し | 480 | 3 | 会話のキャッシュの測定（当たらなければこの経路を作らず、決定 10 を見直す）、印を照合する停止（同じ relay/cli.py の引数の定義と、生成する引数のスキーマを触る） | 14 |  |
 | 続きの 1 行を打つ手 | Task 24 | 無し | 370 | 5 | 会話へ続きの 1 行を渡すコマンド（ndf relay answer --continue を打つ）、止めたレーンの起動し直し（返せなかった後の起動に、照合つきの置き換えを使う） | 22 |  |
-| 続きの 1 行の引き継ぎ | Task 25 | 無し | 420 | 6 | 続きの 1 行を打つ手（その手が残した試行の記録を照合する） | 24 |  |
+| 続きの 1 行の引き継ぎ | Task 25 | 無し | 460 | 6 | 続きの 1 行を打つ手（その手が残した試行の記録を照合する） | 24 |  |
 | 同じ会話へ返す経路 | Task 26 | 4982:11 | 330 | 7 | 続きの 1 行の引き継ぎ（中断しても 2 回起動しない照合が入ってから、経路を選び始める）、旧いバージョンのリリースの結果（リリースの結果の経路を替えるので、handover を載せる側を先に入れる）、フェーズの待ちで落ちたレーン（同じ leave_targets で、落ちたレーンの分類を先に入れる） | 26 |  |
 | 再開の指示の判断の移動 | Task 27 | 無し | 280 | 1 | 無し | 8 |  |
 | 受領の直後の回復の手 | Task 28 | 無し | 340 | 4 | 止めたレーンの数え方（回復の状態と、両方の上限を見る起動の許可を使う）、起動し直しの入力の文（recovery_line を起動の入力に使う） | 19 |  |
@@ -364,7 +366,7 @@
 | 単位 |
 | --- |
 
-分け方の理由: どの単位も目安の 400 行の前後（最大 420 行）に収め、単独で読んで確かめられる境で切った。部品を作る単位と、それを観測や判断につなぐ単位を分けたのは、つなぐ側の差分を、動きが変わる所だけに絞って読めるようにするためである。受け入れ条件は、その条件を最後に満たす単位にだけ書いた。同じファイルを触っても、変える関数が重ならない単位は並列に流す。
+分け方の理由: どの単位も目安の 400 行の前後（最大 480 行）に収め、単独で読んで確かめられる境で切った。部品を作る単位と、それを観測や判断につなぐ単位を分けたのは、つなぐ側の差分を、動きが変わる所だけに絞って読めるようにするためである。受け入れ条件は、その条件を最後に満たす単位にだけ書いた。同じファイルを触っても、変える関数が重ならない単位は並列に流す。
 
 ## 並列と直列
 
