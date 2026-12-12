@@ -152,6 +152,17 @@ def test_outcome_row_counts_items_effect_and_the_base_merge() -> None:
     assert row["effect"] == {"measured": 2, "before": {"complexity": 14.0, "length": 40.0}, "after": {"complexity": 7.0, "length": 15.0}}
 
 
+def test_outcome_row_sums_only_metrics_measured_on_both_sides() -> None:
+    state = {
+        "items": [
+            {"status": "adopted", "effect": _effect({"complexity": 8, "length": 40}, {"complexity": 3})},
+            {"status": "adopted", "effect": _effect({"complexity": 5, "length": None}, {"length": 10})},
+        ]
+    }
+    row = allocation_history_decide.outcome_row(state, "11.4.6", "completed", "T")
+    assert row["effect"] == {"measured": 1, "before": {"complexity": 8.0}, "after": {"complexity": 3.0}}
+
+
 def test_outcome_row_without_merges_or_items() -> None:
     row = allocation_history_decide.outcome_row({}, None, "pr_ci_failed", "T")
     assert row["base_merged"] is False and row["items"] == 0 and row["version"] is None

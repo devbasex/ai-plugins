@@ -110,6 +110,16 @@ def _technique(item: Mapping[str, Any]) -> str:
     return got if isinstance(got, str) and got else "unknown"
 
 
+def _adopted_items(state: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """状態の項目のうち採ったもの。実行の行と出口の行は、どちらもここから項目を得る。"""
+    raw = state["items"] if "items" in state else None
+    return (
+        [i for i in raw if isinstance(i, Mapping) and (i["status"] if "status" in i else None) == "adopted"]
+        if isinstance(raw, list)
+        else []
+    )
+
+
 def run_row(state: Mapping[str, Any], at: str) -> dict[str, Any]:
     """1 回の実行の状態から履歴の実行の行を作る。数えるのは採った項目の、コードを書いた工程の秒だけ。"""
     kinds: dict[str, dict[str, float]] = {}
@@ -119,10 +129,7 @@ def run_row(state: Mapping[str, Any], at: str) -> dict[str, Any]:
         bucket["count"] += 1
         bucket[SECONDS] = round(bucket[SECONDS] + _num(seconds), 1)
 
-    raw = state["items"] if "items" in state else None
-    for item in raw if isinstance(raw, list) else []:
-        if not isinstance(item, Mapping) or (item["status"] if "status" in item else None) != "adopted":
-            continue
+    for item in _adopted_items(state):
         spent = _mapping(item, "seconds")
         if "test" in spent:
             add("test", spent["test"])
@@ -166,40 +173,23 @@ def rejected_row(item: Mapping[str, Any], reason: str, pr: int, at: str) -> dict
     }
 
 
-def _adopted_items(state: Mapping[str, Any]) -> list[Mapping[str, Any]]:
-    raw = state["items"] if "items" in state else None
-    return (
-        [i for i in raw if isinstance(i, Mapping) and (i["status"] if "status" in i else None) == "adopted"]
-        if isinstance(raw, list)
-        else []
-    )
-
-
-def _measured(item: Mapping[str, Any]) -> Optional[tuple[Mapping[str, Any], Mapping[str, Any]]]:
-    """項目の効き目の前後。どちらかが測れていなければ None。"""
-    effect = _mapping(item, "effect")
+def _add_effect(into: dict[str, Any], effect: Mapping[str, Any]) -> bool:
+    """同じ測定値に前後とも数がある組だけを、`into` の前後の合計へ足す。足した組があれば True。"""
     before, after = _mapping(effect, "before"), _mapping(effect, "after")
-    return (before, after) if before and after else None
-
-
-def _add_numbers(total: dict[str, float], values: Mapping[str, Any]) -> None:
-    for key, value in values.items():
-        if is_number(value):
-            total[str(key)] = (total[str(key)] if str(key) in total else 0.0) + float(value)
+    paired = [k for k in before if k in after and is_number(before[k]) and is_number(after[k])]
+    for side, values in (("before", before), ("after", after)):
+        for key in paired:
+            into[side][key] = _field(into[side], key) + float(values[key])
+    return bool(paired)
 
 
 def _effect_total(items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """採った項目のうち前後が測れたものの、測定値ごとの前後の合計と、測れた項目の数。"""
-    before: dict[str, float] = {}
-    after: dict[str, float] = {}
-    measured = 0
+    """採った項目の、測定値ごとの前後の合計と、前後の組が 1 つでも測れた項目の数。"""
+    total: dict[str, Any] = {"measured": 0, "before": {}, "after": {}}
     for item in items:
-        pair = _measured(item)
-        if pair is not None:
-            measured += 1
-            _add_numbers(before, pair[0])
-            _add_numbers(after, pair[1])
-    return {"measured": measured, "before": before, "after": after}
+        if _add_effect(total, _mapping(item, "effect")):
+            total["measured"] += 1
+    return total
 
 
 def outcome_row(state: Mapping[str, Any], version: Optional[str], result: str, at: str) -> dict[str, Any]:
@@ -221,12 +211,6 @@ def outcome_row(state: Mapping[str, Any], version: Optional[str], result: str, a
     }
 
 
-def _merge_effect(into: dict[str, Any], effect: Mapping[str, Any]) -> None:
-    into["measured"] += int(_field(effect, "measured"))
-    for side in ("before", "after"):
-        _add_numbers(into[side], _mapping(effect, side))
-
-
 def summarize(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """`outcome` の行を NDF のバージョンごとに集計する（最初に現れた順）。バージョンが読めない行は「不明」にまとめる。"""
     out: dict[str, dict[str, Any]] = {}
@@ -244,5 +228,7 @@ def summarize(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
         entry["results"][result] = (entry["results"][result] if result in entry["results"] else 0) + 1
         entry["base_merged"] += 1 if (row["base_merged"] if "base_merged" in row else False) is True else 0
         entry["items"] += int(_field(row, "items"))
-        _merge_effect(entry["effect"], _mapping(row, "effect"))
+        effect = _mapping(row, "effect")
+        entry["effect"]["measured"] += int(_field(effect, "measured"))
+        _add_effect(entry["effect"], effect)
     return list(out.values())

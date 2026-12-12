@@ -49,11 +49,14 @@ def _declared(root: Path) -> Optional[dict[str, Any]]:
 
 
 def _rows(path: Path) -> list[dict[str, Any]]:
-    """履歴の行（古い順）。ファイルが無ければ空、読めない行は飛ばす（1 行の破損で集計を失わない）。"""
+    """履歴の行（古い順）。ファイルが無ければ空、読めない行は飛ばす（1 行の破損で集計を失わない）。
+
+    行は `append` と同じ LF だけで区切る（`splitlines` は文字列の中の U+2028 などでも切る）。
+    """
     if not path.is_file():
         return []
     out = []
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+    for line in path.read_text(encoding="utf-8", errors="replace").split("\n"):
         try:
             row = json.loads(line)
         except json.JSONDecodeError:  # noqa: S112 ファイル: 読めない行は飛ばし、残りの行で集計する
