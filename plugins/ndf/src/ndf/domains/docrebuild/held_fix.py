@@ -77,6 +77,16 @@ def _state_root() -> Path:
     return Path(os.path.realpath(records.mvv_state_dir()))
 
 
+class _InsideWorktree(OSError):
+    """書き込み先が Git の worktree の中にある。文は絶対パスを持たないので、そのまま停止の理由に載せてよい。"""
+
+
+def _refuse_worktree(wd: worker_paths.WorkDir) -> None:
+    """開いたディレクトリ `wd` が worktree の中なら `_InsideWorktree`。`wd.path` は開いた場所そのもので、リンクを含まない。"""
+    if any((p / ".git").exists() for p in (wd.path, *wd.path.parents)):
+        raise _InsideWorktree("NDF の状態の保存先が Git の worktree の中にある。環境変数 NDF_MVV_STATE_DIR で worktree の外を指定する")
+
+
 @contextlib.contextmanager
 def _pathless() -> Iterator[None]:
     """読み書きの失敗を、絶対パスを載せない `OSError` に変える（停止の理由は共有される）。"""
@@ -85,13 +95,18 @@ def _pathless() -> Iterator[None]:
     except worker_paths.EntryError as exc:  # 例外の文は絶対パスを持つことがあるので、種類だけを載せる
         kind = exc.kind if isinstance(exc, worker_paths.EntryUnsafe) else type(exc).__name__
         raise OSError(f"NDF の状態の保存先にある確認の記録か詳細のファイルを、安全に読み書きできない（{kind}）") from None
+    except _InsideWorktree:
+        raise
     except OSError as exc:
         raise OSError(f"確認の記録か詳細のファイルを読み書きできない: {exc.strerror or type(exc).__name__}") from None
 
 
 @contextlib.contextmanager
 def _open_held_dir(parts: Sequence[str], *, create: bool) -> Iterator[Optional[worker_paths.WorkDir]]:
-    """NDF の状態の保存先の下の `parts` を、ほかの利用者が差し替えられないと確かめて開く。`create` でなく、無ければ None。"""
+    """NDF の状態の保存先の下の `parts` を、ほかの利用者が差し替えられないと確かめて開く。`create` でなく、無ければ None。
+
+    `create`（書くとき）は、開いたディレクトリごとに、その下へ何かを作る前に worktree の外かを確かめる。非公開のパスを持つファイルを、
+    `git add -A` でコミットされうる場所へ書かないため。どのリポジトリの worktree でも断る。"""
     root = _state_root()
     with _pathless(), contextlib.ExitStack() as stack:
         if not create and not root.joinpath(*parts).is_dir():
@@ -99,21 +114,18 @@ def _open_held_dir(parts: Sequence[str], *, create: bool) -> Iterator[Optional[w
             return
         wd = stack.enter_context(worker_paths.open_or_create(root))
         for part in parts:
+            if create:
+                _refuse_worktree(wd)
             wd = stack.enter_context(worker_paths.open_subdir(wd, part, create=create))
-        worker_paths.check_unshared(wd)
+        if create:
+            _refuse_worktree(wd)
+        worker_paths.check_unshared(wd)  # `wd.path` が今も開いたディレクトリを指すことも、ここで確かめる
         yield wd
 
 
 def _write_held(file_id: str, scope: HeldScope, check: str, value: Mapping[str, Any]) -> None:
-    """所有者だけが読めるファイルに書く（同じ名前があれば置き換える）。保存先が worktree の中なら、書かずに `OSError`。
-
-    非公開のパスを持つので、`git add -A` でコミットされうる場所には書かない。どのリポジトリの worktree でも断る。"""
+    """所有者だけが読めるファイルに書く（同じ名前があれば置き換える）。保存先が worktree の中なら、書かずに `OSError`。"""
     name = _held_name(file_id, scope, check)
-    with _pathless():
-        root = _state_root()
-        inside = any((p / ".git").exists() for p in (root, *root.parents))
-    if inside:
-        raise OSError("NDF の状態の保存先が Git の worktree の中にある。環境変数 NDF_MVV_STATE_DIR で worktree の外を指定して実行し直す")
     with _open_held_dir(name.parts[:-1], create=True) as wd:
         if wd is not None:
             worker_paths.write_file(wd, name.name, json.dumps(value, ensure_ascii=False, indent=2) + "\n", owner_only=True)

@@ -136,6 +136,17 @@ def test_nothing_is_written_when_the_state_is_inside_a_worktree(state: Path, tmp
     assert list((tmp_path / "repo" / "state").iterdir()) == []
 
 
+@pytest.mark.parametrize("where", ["reading-held", "reading-held/o__r/design-7", f"reading-held/o__r/design-7/{C1}"])
+def test_nothing_is_written_when_a_directory_below_the_state_is_a_worktree(state: Path, where: str) -> None:
+    """保存先そのものは worktree の外でも、その下の書き込み先が別の worktree の中なら書かない。"""
+    (state / where / ".git").mkdir(parents=True)
+    for write in (lambda: held_fix.write_check_record(REPO, RECORD), lambda: held_fix.write_outside(REPO, FOUND)):
+        with pytest.raises(OSError, match="NDF_MVV_STATE_DIR") as got:
+            write()
+        assert str(state) not in str(got.value)
+    assert not [p for p in state.rglob("*") if p.is_file()]
+
+
 def _open_to_others(state: Path) -> None:
     state.chmod(0o777)
 
@@ -243,6 +254,18 @@ def test_a_retry_stopped_by_outside_changes_points_at_the_detail_file(tmp_path: 
     assert not any(hidden in json.dumps(got, ensure_ascii=False) for hidden in (PLAN, STRAY, str(tmp_path)))
     assert len(got["warnings"]) == 1 and C1 in got["warnings"][0]
     assert cli.adopt(got)[0] == got
+
+
+def test_a_failed_save_tells_that_the_changes_remain(tmp_path: Path, state: Path) -> None:
+    """詳細を保存できずに止まった回は、変更が残っていることと片付けてから打ち直すことを伝える。片付けずに打ち直すと止まる。"""
+    w = _world(tmp_path)
+    (state / "reading-held").write_text("", encoding="utf-8")  # 保存先のディレクトリを作れない
+    got = w.run(FakeWorker(edit=_touch_outside))
+    assert got["cause"]["kind"] == "precondition" and all(part in got["cause"]["detail"] for part in ("2 件", "残っている", "git status"))
+    assert not any(hidden in json.dumps(got, ensure_ascii=False) for hidden in (PLAN, STRAY, str(tmp_path)))
+    (state / "reading-held").unlink()
+    worker = FakeWorker()
+    assert "変更が残っている（2 件）" in w.run(worker)["cause"]["detail"] and worker.calls == 0
 
 
 def test_a_retry_counts_only_the_outside_changes_that_remain(tmp_path: Path) -> None:
