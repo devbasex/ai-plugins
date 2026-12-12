@@ -1325,28 +1325,9 @@
       ]
     },
     {
-      "term": "計画の登録",
-      "context": "ndf-parallel",
-      "meaning": "登録を有効にしたリポジトリで、並列開発計画の記録と引継ぎ文書を、同じリポジトリのブランチでない git ref（refs/ndf/plans/<計画名>）へ送り、ほかの PC とほかの人が読めるようにすること。送るかどうかの承認の条件は 設計 issues/issue-5391-design-behavior.md の「公開する値の扱い（I9）」と「公開の範囲の確認（I3）」に従う。送る値は 設計 issues/issue-5391-design-detail.md の「公開の検査」にかける。この検査は、記録の中身に残った秘密・メールアドレス・絶対パスなどを伏せる。git ref の名前・tree の中のパス・コミットのメッセージは伏せられないので、どれかが検査に通らなければ、登録を何も送らない。登録を外す手順は 設計 issues/issue-5391-design-behavior.md の「実行中に登録を外すとき」に従う",
-      "pending_source": "issues/5391/design.md"
-    },
-    {
-      "term": "計画の書き出し",
-      "context": "ndf-parallel",
-      "meaning": "手元のステートマシンと引継ぎ文書から計画の登録の内容を組み、公開の検査を通して送ること。区切りの事象の後と 10 分ごとに耐久ワークフローが行う。計画の記録は、書き出しの時刻を除いた内容が変わったときだけ送る。内容が同じでも、ロックの更新の時機になればロックだけを送る",
-      "pending_source": "issues/5391/design.md"
-    },
-    {
-      "term": "計画の一時停止",
-      "context": "ndf-parallel",
-      "meaning": "別の PC へ引き継げる状態にして計画を止めること（ndf lanes suspend）。レーンを工程の区切りで止め、作業ブランチの push・最後の計画の書き出し・計画のロックの解放が済んだら完了する。待機中のレーンの一時停止とは別",
-      "pending_source": "issues/5391/design.md"
-    },
-    {
       "term": "計画のロック",
       "context": "ndf-parallel",
-      "meaning": "どの PC が計画を動かしているかを示す、期限のある記録（refs/ndf/locks/<計画名>）。PC の識別値と最後の更新の時刻を持ち、期限は最後の更新から 30 分",
-      "pending_source": "issues/5391/design.md"
+      "meaning": "どの PC が計画を動かしているかを示す、期限のある記録（refs/ndf/locks/<計画名>）。PC の識別値と最後の更新の時刻を持ち、期限は最後の更新から 30 分"
     },
     {
       "term": "計画の作業",
@@ -2060,8 +2041,7 @@
       "term": "実践投入",
       "context": "ndf-loop",
       "meaning": "pace: fast の検証の場所。実装の Pull Request がベースブランチへ入り、承認前の試用（開発版のデプロイ・版上げの PR の head からのインストールなど）で使われること。fast の検査はその後にトリガーで通る",
-      "source": "plugins/ndf/skills/development-workflow/references/pace.md",
-      "pending_source": "issues/3672/design.md"
+      "source": "plugins/ndf/skills/development-workflow/references/pace.md"
     },
     {
       "term": "resume",
@@ -2715,62 +2695,13 @@
       "term": "エピック",
       "context": "ndf-parallel",
       "meaning": "複数のスプリント・レーン・バージョンにまたがる作業のまとまり。並列開発計画 1 つか、続く複数の並列開発計画で進める",
-      "code": "epic",
-      "pending_source": "issues/3600/requirements.md"
-    },
-    {
-      "term": "エピックのアーキテクチャ設計書",
-      "context": "ndf-parallel",
-      "meaning": "エピックの全レーンが設計と実装の前に読む、1 か所に置く文書（Architecture Doc）。用語・データ構造と状態の保存先・入出力のコントラクト・設定ファイルと環境変数などの必須セクションを持つ。Issue ごとの設計文書とは別の文書",
-      "pending_source": "issues/3600/requirements.md"
-    },
-    {
-      "term": "エピックの完了条件",
-      "context": "ndf-parallel",
-      "meaning": "エピックが終わったと判定する、観測できる項目の一覧。定義はアーキテクチャ設計書の表に置き、並列開発計画は番号で指す。status が進捗を出す。Issue ごとの条件は受け入れ条件と呼び分ける",
-      "pending_source": "issues/3600/requirements.md"
-    },
-    {
-      "term": "規模の判定",
-      "context": "ndf-parallel",
-      "meaning": "Issue かプロンプトで渡された作業をスプリント 1 つで進めるか、エピックとして進めるかを決める判定。モード判定の手前で行い、判定結果に規模の行を出す",
-      "pending_source": "issues/3600/design.md"
-    },
-    {
-      "term": "エピックのフロー",
-      "context": "ndf-parallel",
-      "meaning": "規模の判定がエピックと出た作業が進む工程。アーキテクチャ設計書のガイドを読み、ndf epic init から始める。プログラムのエントリポイントとは呼び分ける",
-      "pending_source": "issues/3600/design.md"
-    },
-    {
-      "term": "アーキテクチャ設計書の変更通知",
-      "context": "ndf-parallel",
-      "meaning": "エピックのアーキテクチャ設計書の変更を、触るファイルの重なるレーンへ、計画のワークフロー状態（用語集のステートマシン）のイベントとして渡すもの。レーンが既読フラグを書くまで未読で残る",
-      "pending_source": "issues/3600/design.md"
-    },
-    {
-      "term": "完了条件待ち",
-      "context": "ndf-parallel",
-      "meaning": "`epic` フィールドを持つ並列開発計画で、全レーンの行が終わり、エピックのリクエストのほかにリクエスト（用語集のリクエスト）が無く、完了を止める条件のどれかが残っている状態（完了条件の項目が残る・最後の行の後に判定し直せていない・判定の作業ディレクトリが残る）。計画の状態の値として持たず、行とイベントから導く。導いた結果は `ndf lanes status` の結果 JSON の `metrics.epic_state`（値 `waiting_done`）に出し、Factory はこの値を読む",
-      "pending_source": "issues/3600/design.md"
-    },
-    {
-      "term": "完了条件待ちのリクエスト",
-      "context": "ndf-parallel",
-      "meaning": "完了条件待ちに入ったときに計画の耐久ワークフローが開き、完了条件の項目をすべて満たしたときに同じ耐久ワークフローが閉じるリクエスト（用語集のリクエスト）。残りの完了条件の番号の並びが変わったときは、閉じて新しい並びで開き直す。エピックのリクエストの 1 つで、完了をオーガナイザーへ通知するためのもの。計画の終了判定では回答していないリクエストに数えない",
-      "pending_source": "issues/3600/design.md"
-    },
-    {
-      "term": "エピックのリクエスト",
-      "context": "ndf-parallel",
-      "meaning": "完了を止める原因（完了条件の項目が残る・判定し直せない回が続く・アーキテクチャ設計書に無い番号・判定の作業ディレクトリが残る）をオーガナイザーへ通知するために、計画の耐久ワークフローが開き、原因が解消したときに同じ耐久ワークフローが閉じるリクエスト（用語集のリクエスト）。中身に原因ごとの意味のキー `epic_key` を持ち、同じキーでは開き直さない。完了を止めるのはリクエストではなく原因の条件で、計画の終了判定では回答していないリクエストに数えない",
-      "pending_source": "issues/3600/design.md"
+      "code": "epic"
     },
     {
       "term": "プロジェクト",
       "context": "ndf-workflow",
       "meaning": "主リポジトリ 1 つとサブリポジトリの集まり（Neural Development Factory の定義）。リポジトリが 1 本だけのときもその場合として含む。GitHub Projects・Claude Code の project など他のサービスの名前は、そのサービスの意味のまま使う",
-      "pending_source": "issues/3600/requirements.md"
+      "source": "docs/specifications/ndf-ubiquitous-language.md"
     },
     {
       "term": "スプリント状態ファイル",
@@ -4827,8 +4758,7 @@
     {
       "term": "環境変数のキー",
       "context": "ndf-code-structure",
-      "meaning": "環境変数のコントラクト（plugins/ndf/contracts/domains/env.json）の各項目が持つ `key` の値。コードはこのキーから環境変数名を引き、環境変数名を文字列リテラルで書かない",
-      "pending_source": "issues/4126/design.md"
+      "meaning": "環境変数のコントラクト（plugins/ndf/contracts/domains/env.json）の各項目が持つ `key` の値。コードはこのキーから環境変数名を引き、環境変数名を文字列リテラルで書かない"
     },
     {
       "term": "原因の型",
@@ -5211,15 +5141,13 @@
       "term": "待機中のレーンの一時停止",
       "context": "ndf-parallel",
       "meaning": "#4982 の設計案で、まだ実装していない。今のバージョンでは待機レーンの claude を止めずに残す（「待機レーン」）。設計案では、会話のキャッシュが生きていると確かめられなくなった待機レーン（待ちの種類を問わない。最後の応答から 50 分を過ぎたもの）のラッパーを耐久ワークフローが止め、止まったと一覧で確かめた後に、残りうる claude の数から外すこと。キャッシュが生きている間に待ちが解ければ止めずに同じ会話で続ける。新しいレーンを起動するための同時実行数の空きが足りないときは、キャッシュが生きている待機レーンも必要な本数だけ止める",
-      "source": "docs/specifications/ndf-parallel-machine-plan-limit.md",
-      "pending_source": "issues/4982/design.md"
+      "source": "docs/specifications/ndf-parallel-machine-plan-limit.md"
     },
     {
       "term": "一時停止中のレーンの再開",
       "context": "ndf-parallel",
       "meaning": "#4982 の設計案で、まだ実装していない。今のバージョンでは待機レーンの claude を止めずに残す（「待機レーン」）。設計案では、一時停止した待機レーンを、待機を出る手として稼働中の数と残りうる claude の数の上限の判定を通し、新しい会話で起動し直すこと。上限なら待つ",
-      "source": "docs/specifications/ndf-parallel-machine-plan-limit.md",
-      "pending_source": "issues/4982/design.md"
+      "source": "docs/specifications/ndf-parallel-machine-plan-limit.md"
     },
     {
       "term": "オーガナイザー",
@@ -6307,15 +6235,13 @@
       "term": "作業場所",
       "context": "ndf-cross-refactoring",
       "meaning": "ndf-next の cross-refactoring が Pull Request ごとに作る保存先 <保存先>/rf<PR>。書き込み用の work・担当ごとの読み取り用 read/<ランタイム>・logs・状態ファイルを持つ",
-      "source": "",
-      "pending_source": "issues/3483/requirements.md"
+      "source": "docs/specifications/ndf-implement-stage-review-units.md"
     },
     {
       "term": "状態ファイル",
       "context": "ndf-cross-refactoring",
       "meaning": "ndf-next の cross-refactoring の実行の進みを持つ rf<PR>/state.json。完了の記録が無ければ、同じコマンドを実行し直すと記録のある手順を流し直さずに続ける",
-      "source": "",
-      "pending_source": "issues/3483/requirements.md"
+      "source": "docs/specifications/cross-review-participants-and-seats-10x.md"
     },
     {
       "term": "文書のファイル",
@@ -6974,8 +6900,7 @@
       "term": "ブランチ運用の設定",
       "context": "ndf-branch-strategy",
       "meaning": "旧い設定の 1 つ。スプリントの起点・ベースブランチへ入れる時点・文書の Pull Request のマージ先・本番へのリリース方式を書いた `.ndf/worktree.json` の `branch_flow`。ブランチ戦略の設定（`.ndf/project.json` のセクション `branch_strategy`）へ移し、残っていると読む部品が止まる",
-      "source": "plugins/ndf/skills/development-workflow/references/glossary.md",
-      "pending_source": "issues/3672/design.md"
+      "source": "plugins/ndf/skills/development-workflow/references/glossary.md"
     },
     {
       "term": "スプリントの起点",
@@ -7044,71 +6969,64 @@
       "term": "ステートマシン",
       "context": "ndf-durable",
       "meaning": "工程の並びと、それぞれの状態を持つ表。計画のステートマシン・レーンのステートマシン・スプリントのステートマシンの 3 つの階層がある。今の `sprint.json` を置き換える",
-      "pending_source": "issues/3092/requirements.md",
       "deprecated": [
         "進行表"
       ],
-      "code": "machine_id"
+      "code": "machine_id",
+      "source": "plugins/ndf/skills/development-workflow/references/approval-answer.md"
     },
     {
       "term": "スプリントのステートマシン",
       "context": "ndf-durable",
       "meaning": "スプリント 1 つの工程の行と状態を持つステートマシン。スプリント 1 つにつき 1 つ",
-      "pending_source": "issues/3092/requirements.md"
+      "source": "plugins/ndf/skills/development-workflow/references/approval-answer.md"
     },
     {
       "term": "レーンのステートマシン",
       "context": "ndf-durable",
       "meaning": "レーン 1 つの中のスプリントの順番表を持つステートマシン。レーンの conductor が持つ",
-      "pending_source": "issues/3092/requirements.md"
+      "source": "docs/specifications/ndf-parallel-resume-lost-lanes.md"
     },
     {
       "term": "計画のステートマシン",
       "context": "ndf-durable",
       "meaning": "開発計画 1 つのレーンの配列と、レーンをまたぐ決まりを持つステートマシン。オーガナイザーが持つ",
-      "pending_source": "issues/3092/requirements.md"
+      "source": "docs/specifications/ndf-parallel-machine-plan-limit.md"
     },
     {
       "term": "終了のマーカー",
       "context": "ndf-durable",
       "meaning": "工程の出力が入出力規約に合ったときに、ステートマシンの行へ付ける「終了」の記録",
-      "pending_source": "issues/3092/requirements.md"
-    },
-    {
-      "term": "入出力規約",
-      "context": "ndf-durable",
-      "meaning": "工程とステップが受け取る入力と、終わったときに返す出力の JSON の形",
-      "pending_source": "issues/3092/requirements.md"
+      "source": "plugins/ndf/skills/progress-tracking/SKILL.md"
     },
     {
       "term": "工程の定義",
       "context": "ndf-durable",
       "meaning": "モードの工程の並びと、工程ごとのアクティビティの並び・入出力規約の参照・順序の属性を持つ、Serverless Workflow の書式の JSON 文書",
-      "pending_source": "issues/3092/design.md"
+      "source": "docs/specifications/ndf-progress-check-stage-output.md"
     },
     {
       "term": "組み換え",
       "context": "ndf-durable",
       "meaning": "スプリントのまとめの振り返りの後に、次以降のスプリントの順番表を必要なときだけ変える工程",
-      "pending_source": "issues/3092/requirements.md"
+      "source": "docs/specifications/ndf-rebuild.md"
     },
     {
       "term": "アクティビティ",
       "context": "ndf-durable",
       "meaning": "工程の中の実行 1 つ。DBOS のステップ 1 つで流し、入力の範囲と出力の規約を持つ。プラン 1 本の実行・承認ゲートの回答の待ち・記録の 3 種類がある。プランのステップとは別",
-      "pending_source": "issues/3092/design.md"
+      "source": "docs/specifications/ndf-project-flow-close-and-unversioned-records.md"
     },
     {
       "term": "ステートマシンのワークフロー",
       "context": "ndf-durable",
-      "meaning": "スプリントのステートマシン 1 つを、登録した工程の定義に沿って流す DBOS のワークフロー。実行のたびに ID が替わり、ステートマシンの ID は変わらない",
-      "pending_source": "issues/3092/design.md"
+      "meaning": "スプリントのステートマシン 1 つを、登録した工程の定義に沿って流す DBOS のワークフロー。実行のたびに ID が替わり、ステートマシンの ID は変わらない"
     },
     {
       "term": "進行の事象",
       "context": "ndf-durable",
       "meaning": "ステートマシンへの変更 1 件の記録。誰が・いつ・何を・理由と変更後の状態を持ち、追記だけで残す。行の今の状態は最新の事象から引く",
-      "pending_source": "issues/3092/design.md"
+      "source": "docs/specifications/ndf-rebuild.md"
     },
     {
       "term": "ステートマシンの DB",
@@ -7120,7 +7038,7 @@
       "term": "定義の改訂",
       "context": "ndf-durable",
       "meaning": "スプリントのステートマシンの定義のスナップショットの番号（`rev`）。作成で 1 になり、範囲とモードの変更で 1 ずつ上がる。工程の行は定義の改訂と工程の名前の組で決まる。定義の文書のバージョン（`document.version`）と MVV の改訂とは別",
-      "pending_source": "issues/3092/design.md"
+      "source": "docs/specifications/ndf-stage-reopen-and-approval-hold.md"
     },
     {
       "term": "ユニット",
@@ -7615,22 +7533,9 @@
       "source": "docs/specifications/ndf-rebuild-review-scope.md"
     },
     {
-      "term": "マシンに依らない条件",
-      "context": "ndf-ci-test",
-      "meaning": "同じ入力なら、合否がコードの振る舞いと、条件の文に書いた測る場所だけで決まる受け入れ条件。正しさ・回数と計算量・同じマシンの上で測った基準との相対の 3 つの形。正しさと回数と計算量は、どのマシンで実行しても同じ合否になる。相対は、変更の影響がマシンごとに違うため比もマシンで変わり、スペックが固定された測る場所を同じ文に書いたときだけこの条件に当たる（非機能の条件の書き方）",
-      "pending_source": "issues/3436/requirements.md"
-    },
-    {
       "term": "時間で区切った負荷試験",
       "context": "ndf-ci-test",
-      "meaning": "「N 分流す」のように、流す時間と同時に動かす本数を決めて所要や失敗を測る試験。結果がマシンのスペックで変わるため、受け入れ条件に置かない",
-      "pending_source": "issues/3436/requirements.md"
-    },
-    {
-      "term": "測る場所",
-      "context": "ndf-ci-test",
-      "meaning": "秒数の上限と、同じマシンの上で測る相対の比を測るマシン。CI のランナーのように、スペックが設定で固定され、ほかの処理と CPU を取り合わない場所に限る。共有の開発機は当たらない",
-      "pending_source": "issues/3436/requirements.md"
+      "meaning": "「N 分流す」のように、流す時間と同時に動かす本数を決めて所要や失敗を測る試験。結果がマシンのスペックで変わるため、受け入れ条件に置かない"
     },
     {
       "term": "公開する面",
@@ -7742,8 +7647,7 @@
       "term": "本番の PR",
       "context": "ndf-release",
       "meaning": "本番ブランチ（main）へ入れる Pull Request。リリース方式の行 `trunk` では本番ブランチ宛てのスプリントの PR と版上げの PR を指し、行 `merge_base_branch`・`release_branch` では版上げの PR を指す",
-      "source": "docs/specifications/ndf-release-production-admin-merge.md",
-      "pending_source": "issues/3672/design.md"
+      "source": "docs/specifications/ndf-release-production-admin-merge.md"
     },
     {
       "term": "管理者の迂回",
@@ -7767,13 +7671,13 @@
       "term": "環境ブランチ",
       "context": "ndf-branch-strategy",
       "meaning": "検証や本番の環境へ載せるブランチ（`qa/*`・`staging/*`・`release/*` など）。`/ndf:cherry-pick-pr` の引数で指し、短命ブランチの Pull Request のマージ先になる",
-      "pending_source": "issues/3503/requirements.md"
+      "source": "plugins/ndf/skills/cherry-pick-pr/SKILL.md"
     },
     {
       "term": "短命ブランチ",
       "context": "ndf-branch-strategy",
       "meaning": "環境ブランチの HEAD から切り、選んだコミットだけを cherry-pick して環境ブランチ宛の Pull Request を出すためのブランチ（`<元のブランチ>-for-<環境ブランチのスラッシュ以降>`）。マージした後に消す",
-      "pending_source": "issues/3503/requirements.md"
+      "source": "plugins/ndf/skills/cherry-pick-pr/SKILL.md"
     },
     {
       "term": "振り分け表",
@@ -7821,88 +7725,54 @@
       "term": "承認済みのコミット",
       "context": "ndf-release",
       "meaning": "承認ゲートの承認か、利用者の GitHub でのマージ（キューへ入れる操作を含む）が対象にした本番の PR の head コミット。本番ブランチへ入れてよいのはこの head だけである",
-      "pending_source": "issues/3572/requirements.md",
       "deprecated": [
         "承認した head",
         "承認した先端"
-      ]
-    },
-    {
-      "term": "head の一致の確認",
-      "context": "ndf-release",
-      "meaning": "マージかmerge queue への追加の API に承認済みのコミット を渡し、PR の head が違えば GitHub に断らせることと、マージの前に承認の記録を読み直すこと",
-      "pending_source": "issues/3572/requirements.md",
-      "deprecated": [
-        "先端の照合"
-      ]
+      ],
+      "source": "docs/specifications/ndf-stage-reopen-and-approval-hold.md"
     },
     {
       "term": "承認の経路",
       "context": "ndf-release",
       "meaning": "本番の PR の承認がどこで与えられたか。リリース承認ゲート（`gate`）か、利用者の GitHub でのマージ（`github-merge`）のどちらか",
-      "pending_source": "issues/3572/design.md"
+      "source": "plugins/ndf/skills/document-drafting/references/type-decision.md"
     },
     {
       "term": "変更要求",
       "context": "ndf-release",
       "meaning": "リリース承認ゲートで承認しない回答、または必須のチェックの落ちた本番の PR を出さずに止めること。直しを同じ本番の PR（スプリントの PR）へ入れ、新しい HEAD で承認を取り直す",
-      "pending_source": "issues/3572/design.md"
+      "source": "docs/specifications/ndf-stage-reopen-and-approval-hold.md"
     },
     {
       "term": "修正ステップ",
       "context": "ndf-release",
       "meaning": "CI が落ちたときにコードを直して push するプランのステップ（テンプレートの `ci-fix`・`fix-push`・`fix-base` と、それに続く `push`）",
-      "pending_source": "issues/3572/design.md",
       "deprecated": [
         "直しのステップ"
-      ]
-    },
-    {
-      "term": "fix の worker",
-      "context": "ndf-release",
-      "meaning": "要求での修正ステップの呼び方。CI が落ちたときにコードを直して push するステップ（テンプレートの `ci-fix` とそれに続く `push`）",
-      "pending_source": "issues/3572/requirements.md"
+      ],
+      "source": "docs/specifications/ndf-launch-model-experiment.md"
     },
     {
       "term": "リリースブランチ",
       "context": "ndf-release",
       "meaning": "ndf-next のリリース方式の行 `trunk` では、版上げの PR の head になるブランチ（`release/v<バージョン>`）。main へのマージの後に CD が main の HEAD から作り、版上げの PR のマージで消える。行 `merge_base_branch`・`release_branch` では `ndf-workflow` の同じ語の意味（本番チャネルへ入れる変更を集めるブランチ）",
-      "pending_source": "issues/3572/design.md"
+      "source": "docs/specifications/ndf-branch-flow-review-units.md"
     },
     {
       "term": "版上げのコミット",
       "context": "ndf-release",
       "meaning": "版上げの PR の中で、バージョンの保存先のファイル（と設定の手順が書くファイル）を変え、パッケージごとの変更点の SHA-256 の行を持つコミット。リリースの工程が版上げの PR のマージの前に入れる",
-      "pending_source": "issues/3672/design.md"
-    },
-    {
-      "term": "バージョン種別のラベル",
-      "context": "ndf-release",
-      "meaning": "main 宛ての PR がバージョン種別（MAJOR・MINOR・PATCH）を示すラベル（`release:major` など）。CD がマージの時点に読んでバージョンを上げる",
-      "pending_source": "issues/3572/requirements.md",
-      "deprecated": [
-        "上げ幅のラベル",
-        "上げ幅の宣言"
-      ]
+      "source": "docs/specifications/ndf-parallel-release-bundle-unmerged-sprint-prs.md"
     },
     {
       "term": "検証ブランチ",
       "context": "ndf-release",
       "meaning": "main 宛ての開いた PR を集めて組む使い捨てのブランチ（ai-plugins では `verify/next`）。検証用マーケットプレイスが指し、main へ戻さない",
-      "pending_source": "issues/3572/requirements.md",
       "deprecated": [
         "検証用ブランチ",
         "検証の ref"
-      ]
-    },
-    {
-      "term": "検証用マーケットプレイス",
-      "context": "ndf-release",
-      "meaning": "正式版のマーケットプレイスと違う名前で検証ブランチを指すマーケットプレイス。名前が違うので正式版と両方を登録できる。検証環境の種類の 1 つ",
-      "pending_source": "issues/3572/requirements.md",
-      "deprecated": [
-        "2 つ目のマーケットプレイス"
-      ]
+      ],
+      "source": "plugins/ndf/skills/issue-plan-strategy/SKILL.md"
     },
     {
       "term": "確定の後の承認ゲート",
@@ -8054,46 +7924,45 @@
       "term": "ブランチ戦略",
       "context": "ndf-release",
       "meaning": "リポジトリがどのブランチから作業を切り、どこへマージし、どこから本番へ出すかの決まり。リポジトリごとに `.ndf/project.json` のセクション `branch_strategy`（ブランチ戦略の設定）の `release_strategy` で、リリース方式の表の行を選ぶ",
-      "pending_source": "issues/3672/design.md"
+      "source": "plugins/ndf/skills/worktree/references/ndf-settings.md"
     },
     {
       "term": "リリース方式の表",
       "context": "ndf-release",
       "meaning": "ndf-next がブランチ戦略として選べる行の一覧（`plugins/ndf-next/contracts/domains/branch-flows.json`）。`merge_base_branch`・`release_branch` と、スプリントブランチを main から切って main へマージする `trunk` の行を持つ（行の名前は `.ndf/project.json` のセクション `branch_strategy` の `release_strategy` の値と同じ）",
-      "pending_source": "issues/3672/design.md"
+      "source": "docs/specifications/ndf-design-representative-repos.md"
     },
     {
       "term": "merge queue",
       "context": "ndf-release",
       "meaning": "GitHub のマージキュー。キューへ入れた PR を、main の HEAD と前に並ぶ PR を合わせた一時マージコミット（`gh-readonly-queue/main/...`）で必須のチェックに通し、通ったものだけを順にマージする",
-      "pending_source": "issues/3572/requirements.md"
+      "source": "docs/specifications/ndf-release-production-land-and-trunk-sprint.md"
     },
     {
       "term": "マージの方式",
       "context": "ndf-release",
       "meaning": "本番ブランチへのマージで、同時に承認した PR の組み合わせをどう確かめるか。merge-queue（merge queue を使う）・strict（head が本番ブランチの HEAD を含むときだけマージ）・direct（確かめない）のどれかで、ブランチ戦略の設定の merge.method が決める",
-      "pending_source": "issues/3672/design.md"
+      "source": "docs/specifications/ndf-ci-merge-queue-self-check.md"
     },
     {
       "term": "検証環境",
       "context": "ndf-release",
       "meaning": "マージの前に変更を試す場所。リポジトリごとに設定ファイルで種類を選ぶ。プラグインなら検証用マーケットプレイス、Web なら staging 環境",
-      "pending_source": "issues/3572/requirements.md"
+      "source": "plugins/ndf/skills/release/references/form-service.md"
     },
     {
       "term": "バージョンアップ",
       "context": "ndf-release",
       "meaning": "版上げの PR の中でバージョンを上げること。書き換えるファイルは `.ndf/project.json` のセクション `branch_strategy` の `release.version_store` で決める",
-      "pending_source": "issues/3672/design.md",
       "deprecated": [
         "バージョン上げ"
-      ]
+      ],
+      "source": "plugins/ndf/skills/release/references/release-steps.md"
     },
     {
       "term": "merge queue への追加",
       "context": "ndf-release",
       "meaning": "承認済みのコミット を `expectedHeadOid` に渡して、本番の PR を merge queue へ入れること（GraphQL の `enqueuePullRequest`）。PR の head が違えば GitHub が断る",
-      "pending_source": "issues/3572/design.md",
       "deprecated": [
         "キューへの投入"
       ]
@@ -8126,7 +7995,7 @@
       "term": "バージョンの保存先",
       "context": "ndf-release",
       "meaning": "パッケージのバージョンを持つファイルと、その読み書きのアダプタ（`plugin`・`json` など）。`.ndf/project.json` のセクション `branch_strategy` の `release.version_store` で選ぶ",
-      "pending_source": "issues/3672/design.md"
+      "source": "docs/specifications/ndf-project-flow-close-and-unversioned-records.md"
     },
     {
       "term": "設計承認のリクエスト",
@@ -8586,57 +8455,43 @@
       "term": "ブランチ戦略の設定",
       "context": "ndf-branch-strategy",
       "meaning": "リポジトリのブランチ戦略・リリース・マージの方法論を表す、1 つの設定ファイルの 1 つのセクション。スプリントの起点・PR のマージ先・結合のしかた・リリースの形と版数の保存先・チャネル・承認を取る場所・マージの主体と方式・マージ前に試す場・CD の有無を持つ",
-      "source": "",
-      "pending_source": "issues/3672/requirements.md"
+      "source": "plugins/ndf/skills/pr/SKILL.md"
     },
     {
       "term": "承認前の試用",
       "context": "ndf-branch-strategy",
       "meaning": "リリース承認ゲートの前に、変更を入れて使えるところ。ブランチ戦略の設定の値から、開発版のデプロイ・版上げの PR の head からのインストール・verify の試す場のどれかに決まる。pace: auto / fast を使ってよい条件になる",
-      "source": "",
-      "pending_source": "issues/3672/design.md"
+      "source": "docs/specifications/ndf-release-production-land-and-trunk-sprint.md"
     },
     {
       "term": "旧い設定",
       "context": "ndf-branch-strategy",
       "meaning": "ブランチ戦略の設定へ移す前の、.ndf/worktree.json・.ndf/project.json・.ndf/release.json などに分かれたブランチ戦略・マージ・リリースのキー。移行のコマンドと旧い設定の検査だけが読む",
-      "source": "",
-      "pending_source": "issues/3672/requirements.md"
-    },
-    {
-      "term": "設定の CRUD",
-      "context": "ndf-branch-strategy",
-      "meaning": "ブランチ戦略の設定を作る・読む・更新する・消すの主体と時点。作る・更新する・消すは同じ Skill かスクリプトが行い、人やエージェントが手で書かない",
-      "source": "",
-      "pending_source": "issues/3672/requirements.md"
+      "source": "docs/specifications/ndf-context-thresholds.md"
     },
     {
       "term": "値の根拠",
       "context": "ndf-branch-strategy",
       "meaning": "既存リポジトリでブランチ戦略の設定の値を決めた事例（PR・ブランチ・タグ・Release・ruleset・CI のワークフロー）か文書の箇所。番号・パス・行で指し、設定の作成の結果に残す",
-      "source": "",
-      "pending_source": "issues/3672/requirements.md"
+      "source": "plugins/ndf/skills/refactoring/references/characterization-tests.md"
     },
     {
       "term": "代表のリポジトリの種類の既定",
       "context": "ndf-branch-strategy",
       "meaning": "代表のリポジトリの種類（web-develop・web-trunk・mobile・docs・plugin）ごとのブランチ戦略の設定の値の行。branch-strategy-presets.json に持ち、新規のリポジトリで設定を作るときに書く",
-      "source": "",
-      "pending_source": "issues/3672/design.md"
+      "source": ""
     },
     {
       "term": "承認の対象",
       "context": "ndf-branch-strategy",
       "meaning": "リリース承認ゲートで承認する PR。release_pr（版上げの PR）か production_pr（本番ブランチ宛ての各 PR）で、ブランチ戦略の設定の approval.target が決める",
-      "source": "",
-      "pending_source": "issues/3672/design.md"
+      "source": "docs/specifications/ndf-parallel-release-bundle-unmerged-sprint-prs.md"
     },
     {
       "term": "承認の受け方",
       "context": "ndf-branch-strategy",
       "meaning": "リリースの承認をどこで受けるか。gate（リリース承認ゲート）か review（GitHub のレビューの承認をゲートの回答として読む）で、ブランチ戦略の設定の approval.via が決める",
-      "source": "",
-      "pending_source": "issues/3672/design.md"
+      "source": "plugins/ndf/skills/development-workflow/references/operation-run.md"
     },
     {
       "term": "本番のマージ",
@@ -8780,16 +8635,14 @@
       "deprecated": [
         "マシンのプランの本数"
       ],
-      "source": "docs/specifications/ndf-parallel-machine-plan-limit.md",
-      "pending_source": "issues/5151/design.md"
+      "source": "docs/specifications/ndf-parallel-machine-plan-limit.md"
     },
     {
       "term": "待機レーン",
       "context": "ndf-parallel",
       "meaning": "並列開発計画のスプリントの行を実行中に持ち、フェーズの待ちか、設計承認ゲート・リリース承認ゲートの回答待ちを 1 つ以上持つレーン。待ちごとに、その待ちを覆う待機を出た記録（standby_left）が書かれるまでは、回答や待ちの解消が記録された後も待機レーンとして数える。同じレーンで次の待ちが起きれば、その待ちで再び待機レーンになる。マシン全体の稼働中の数に入れない。claude は止めずに残す",
       "code": "standby",
-      "source": "",
-      "pending_source": "issues/5151/design.md"
+      "source": "docs/specifications/ndf-parallel-machine-plan-limit.md"
     },
     {
       "term": "起動の許可",
@@ -8965,8 +8818,7 @@
       "term": "フェーズ",
       "context": "ndf-parallel",
       "meaning": "並列開発計画が排他と順序を決める区切りで、工程の定義の `metadata.ndf.phase` が表す、触る共有のものが同じ工程のまとまり。設計・実装・リリース・確定仕様化・検証・振り返り・棚卸しの 7 つで、フェーズの表（`contracts/workflow/phases.json`）が規則を持つ。supervisor が通す工程のグループ（ndf-workflow のフェーズ）とは別の語。計画がレーンに流す最小のまとまりで、待機レーンが待機を出て次のフェーズを始めるときに、マシン全体の上限の判定を通る",
-      "source": "docs/specifications/ndf-parallel-plan-phases-and-idle-list.md",
-      "pending_source": "issues/5151/design.md"
+      "source": "docs/specifications/ndf-parallel-plan-phases-and-idle-list.md"
     },
     {
       "term": "フェーズの排他",
@@ -9034,13 +8886,6 @@
       "pending_source": "issues/5629/design.md"
     },
     {
-      "term": "後ろの行の after",
-      "context": "ndf-parallel",
-      "meaning": "レーンの行 1 つ（基準の行）を指して持つ `after`。基準の行より後ろに並ぶ行だけが、実装のフェーズの前（開発ループの行では行を始める前）に待つ。基準の行とそれより前の行は待たない。中ほどの行を `lane add --replace` で移したときに、移した行を基準にして書く",
-      "code": "tail_after",
-      "pending_source": "issues/5101/design.md"
-    },
-    {
       "term": "空いた時間にやることの一覧",
       "context": "ndf-parallel",
       "meaning": "計画のステートマシンが持つ、マシンのスロットが空いたときに耐久ワークフローが新しいレーンとして流す Issue の並び。優先順位の順に並ぶ",
@@ -9103,57 +8948,18 @@
       "source": "plugins/ndf/contracts/data/ndf-common-principles.md"
     },
     {
-      "term": "ベースブランチの遅れの知らせ",
-      "context": "ndf-parallel",
-      "meaning": "並列開発計画の実行中のレーンの Pull Request が、ベースブランチと衝突しているか、閾値以上のコミット数遅れていることを、計画の耐久ワークフローがオーガナイザーへ伝えるリクエスト。解けたら同じ耐久ワークフローが閉じる",
-      "code": "base_behind",
-      "pending_source": "issues/5006/design.md"
-    },
-    {
-      "term": "遅れ（ベースブランチからの）",
-      "context": "ndf-parallel",
-      "meaning": "ベースブランチにあって Pull Request の head に無いコミットの数（GitHub の比較の behindBy）",
-      "pending_source": "issues/5006/design.md"
-    },
-    {
       "term": "実行の終わり方",
       "context": "ndf-cross-refactoring",
       "meaning": "cross-refactoring の実行が工程を終える形。完了・責了・見送りの 3 つで、人にしか直せない理由の停止は含めない",
-      "source": "",
-      "pending_source": "issues/4879/design.md",
+      "source": "docs/specifications/ndf-rebuild-measure.md",
       "code": "ending"
     },
     {
       "term": "責了",
       "context": "ndf-cross-refactoring",
       "meaning": "cross-refactoring の終わり方の 1 つ。テストのチェックの失敗と自分の違反が無く、残る必須のチェックの失敗が、実行の前からのものか開始の後のマージで入ったものだけのとき、改善項目を残して終える",
-      "source": "",
-      "pending_source": "issues/4879/design.md",
+      "source": "docs/specifications/cross-review-bounded-rounds.md",
       "code": "signed_off"
-    },
-    {
-      "term": "実行の見送り",
-      "context": "ndf-cross-refactoring",
-      "meaning": "cross-refactoring の終わり方の 1 つ。直しの上限でも残る失敗の原因として項目を戻した結果、採った改善項目が 1 つも Pull Request に残らずに終える。理由と戻した項目を残す。1 件の提案を採らない「見送った提案」とは別",
-      "source": "",
-      "pending_source": "issues/4879/design.md",
-      "code": "withdrawn"
-    },
-    {
-      "term": "開始時の先頭",
-      "context": "ndf-cross-refactoring",
-      "meaning": "cross-refactoring が担当を起動する前の、ベースブランチをマージした後の Pull Request の先頭のコミット。実行の前から在った失敗は、ここと開始の後にマージした側のコミットで比べる",
-      "source": "",
-      "pending_source": "issues/4879/design.md",
-      "code": "start_head"
-    },
-    {
-      "term": "効き目の基準",
-      "context": "ndf-cross-refactoring",
-      "meaning": "改善項目を採る前に当てる条件。複雑度・行数・重複のどれを減らすかの申告と、対象の関数の測定値で決める",
-      "source": "",
-      "pending_source": "issues/4879/design.md",
-      "code": "effect_floor"
     },
     {
       "term": "依存物の共有",
@@ -9300,43 +9106,37 @@
       "term": "Issue の管理先",
       "context": "ndf-workflow",
       "meaning": "Issue かチケットを読み書きする先。.ndf/project.json の issues.primary が決める",
-      "source": "",
-      "pending_source": "issues/5418/design.md"
+      "source": ""
     },
     {
       "term": "本文の NDF のセクション",
       "context": "ndf-workflow",
       "meaning": "チケットの本文のうち、NDF が進捗記録と確認の表を書く部分。GitHub の Issue では本文の `## 進行` などのセクション、Redmine では本文の中に目印で囲んで置く `<pre>` のまとまり（初めて書くときは末尾に足す）",
-      "source": "",
-      "pending_source": "issues/5418/design.md"
+      "source": "plugins/ndf/skills/development-workflow/references/issue-trackers.md"
     },
     {
       "term": "書き込みの記録",
       "context": "ndf-workflow",
       "meaning": "Redmine への起票と注記ごとに、送ったかと結果を手元に残す記録。応答を受け取れなかった書き込みをやり直すときに使う",
-      "source": "",
-      "pending_source": "issues/5418/design.md"
+      "source": ""
     },
     {
       "term": "チケットのコピー",
       "context": "ndf-workflow",
       "meaning": "前景のコマンドが Redmine から読んで手元に置いた題・本文・状態。API キーを持たないプロセスが読む",
-      "source": "",
-      "pending_source": "issues/5418/design.md"
+      "source": "plugins/ndf/skills/development-workflow/references/issue-trackers.md"
     },
     {
       "term": "前景のコマンド",
       "context": "ndf-workflow",
       "meaning": "利用者がキーを入れて起動した会話で AI がシェルツールで打つか、利用者が端末で打つ `ndf` のコマンド。会話の中のサブエージェントが打つものも含む。`ndf relay run` が起動した会話（最初の会話と、ラッパーのシェル関数を通して `claude` と打って始めた会話を含む）、NDF が起動した AI、レーン、人のいない実行で打つものは含まない",
-      "source": "",
-      "pending_source": "issues/5418/design.md"
+      "source": ""
     },
     {
       "term": "チケット",
       "context": "ndf-workflow",
       "meaning": "課題管理ツールの 1 件。GitHub Issues では Issue、Redmine ではチケットを指す。手順の本文はツールによらずこの語で書く",
-      "source": "",
-      "pending_source": "issues/5418/design.md"
+      "source": "plugins/ndf/skills/development-workflow/references/issue-trackers.md"
     },
     {
       "term": "課題管理ツールごとの事情",
@@ -9348,61 +9148,21 @@
       "term": "作業の全体のブランチ",
       "context": "ndf-workflow",
       "meaning": "1 回のスプリントの作業を集め、承認ゲートを通ってベースブランチへ入るブランチ。今は `sprint/<名前>` で、Issue ごとのブランチ（`feat/issue-<番号>-<名前>`）はここから切る。`redmine` のリポジトリでは `<branch_prefix><番号>-<要約>` も含む",
-      "source": "",
-      "pending_source": "issues/5418/design.md"
-    },
-    {
-      "term": "信頼の境界と失敗の形",
-      "context": "ndf-design",
-      "meaning": "設計書に置くセクション。信頼の境界を扱う変更には、信頼できない入力・実行され得る場所・近くにある権限・塞ぎ方（構造で断つ案を先に書く）の表を置く。外部の入力を扱う変更には、実測の回数と時点・境界の時点での振る舞い・一時的な失敗と続く失敗の区別の表を置く。設計の検査は、当たる種類の表の必須の欄を確かめる",
-      "source": "",
-      "pending_source": "issues/5357/design.md"
-    },
-    {
-      "term": "境界の時点",
-      "context": "ndf-design",
-      "meaning": "外部の入力の値が切り替わる、定期的に必ず来る時点（使用率の窓の切り替わり・トークンの更新・日付の変わり目など）。cross-review の「まず起きない条件」には含めない",
-      "source": "",
-      "pending_source": "issues/5357/design.md"
-    },
-    {
-      "term": "危険を扱う変更",
-      "context": "ndf-design",
-      "meaning": "設計文書の触るファイルが .ndf/design.json の boundary_paths に当たるか、「信頼の境界と失敗の形」のセクションを書いた変更。設計の検査が当たる種類の表と必須の欄を求める",
-      "source": "",
-      "pending_source": "issues/5357/design.md"
-    },
-    {
-      "term": "設計へ戻る",
-      "context": "ndf-cross-review",
-      "meaning": "ユニットの PR で設計に関わる指摘（設計の不足か、保護の種類の付いた指摘）が新しく出たラウンドが 2 つ続き、止める条件に当たったときに、cross-review がレビューを止め、conductor が設計書への追記を設計の PR として通してから実装を再開すること。保護の種類だけによる最初の 2 ラウンドでは止めない",
-      "source": "",
-      "pending_source": "issues/5357/design.md",
-      "code": "design_return"
+      "source": "plugins/ndf/skills/development-workflow/references/issue-trackers.md"
     },
     {
       "term": "子の記録",
       "context": "ndf-durable",
       "meaning": "プランのステップが起動した子のプロセスについて、状態の保存先の steps/<ステップ>.pid.json に書く記録。子が終われば消え、プランの親が落ちると残る。やり直しの前に読み、前の回の子が残っていれば止める",
       "code": "steps/<ステップ>.pid.json",
-      "source": "",
-      "pending_source": "issues/5004/design.md"
+      "source": "docs/specifications/ndf-relay-background-wait.md"
     },
     {
       "term": "起動のマーカー",
       "context": "ndf-durable",
       "meaning": "プランのステップが子の環境へ渡す、起動 1 回ごとの一意な値（NDF_STEP_LAUNCH）。子孫は環境を引き継ぐので、別のセッションへ出た子孫もこの値で見つけて止める",
       "code": "NDF_STEP_LAUNCH",
-      "source": "",
-      "pending_source": "issues/5004/design.md"
-    },
-    {
-      "term": "子の記録の期限",
-      "context": "ndf-durable",
-      "meaning": "別のホストの子の記録を、その親がまだ動いているとみなす長さ。子の記録の最後に動いた時刻（seen）から数え、過ぎた記録は外してステップを打つ。値は contracts/limits/plan.child-lease.json に置く",
-      "code": "plan.child-lease",
-      "source": "",
-      "pending_source": "issues/4806/design.md"
+      "source": "docs/specifications/ndf-stage-reopen-and-approval-hold.md"
     },
     {
       "term": "画面モック",
@@ -9423,15 +9183,7 @@
       "term": "改名",
       "context": "ndf-relay",
       "meaning": "登録済みアカウントの名前を、ログインし直さずに別の名前へ変えること（ndf relay account rename <旧> <新>）。設定ディレクトリと、名前に結び付く記録をまとめて移す",
-      "source": "",
-      "pending_source": "issues/5253/design.md"
-    },
-    {
-      "term": "改名の途中の記録",
-      "context": "ndf-relay",
-      "meaning": "改名が途中で失敗したときに、同じ引数の rename で続きから終えるための記録（旧い名前・新しい名前・登録の世代・登録の指紋・Keychain の識別子など）。改名の途中はアカウントの保存先の .renaming/active/<新しい名前>.json に置き、改名を終えたら .renaming/done/<新しい名前>.json へ移す。完了後の記録は、終えた後の再実行に同じ結果を返すために残す",
-      "source": "",
-      "pending_source": "issues/5253/design.md"
+      "source": "docs/specifications/ndf-next-terms-and-settings-renames.md"
     },
     {
       "term": "何が起きるか",
