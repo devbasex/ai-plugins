@@ -24,6 +24,7 @@ from ndf.adapters import claude
 from ndf.contracts import internal, result, worker_paths
 from ndf.contracts.worker_kinds import PRODUCT_VERSION
 from ndf.contracts.exit_codes import GATE, OK, STOPPED
+from ndf.core import change_request
 
 # 結果 JSON の tool（このモジュールは `ndf worker run` の部品なので、サブコマンド `worker` の名前を使う）
 TOOL = cli.tool_of("ndf.core.worker")
@@ -109,6 +110,25 @@ def require_outputs(report: Any, required: Sequence[str], *, version_number: boo
     if missing:
         return Checked({**report, "gaps": gaps_of(report) + missing}, None, tuple(g["name"] for g in missing))
     return Checked(report, {name: report["outputs"][name] for name in required}, ())
+
+
+def guard_change_request(checked: Checked, guard: change_request.Guard) -> Checked:
+    """確かめた outputs に `change_request` があれば、形の確かめと秘匿を通した値に置き換える（#4431）。
+
+    形の誤りは値を outputs から外し、欠け（`change_request`）を `gaps` に足す（`require_outputs` の欠けと同じ形。`outcome_of` が
+    incomplete にする）。形を通した項目だけを秘匿に通し、照会に失敗した項目は本文を保存せず `withheld` にする。
+    """
+    key = change_request.OUTPUT_KEY
+    if checked.outputs is None or key not in checked.outputs:
+        return checked
+    items, errs = change_request.check_items(checked.outputs[key])
+    if errs:
+        gap = {"kind": "output", "name": key, "reason": f"処理の記録の形が違う: {'; '.join(errs)}"}
+        rest = {k: v for k, v in checked.outputs.items() if k != key}
+        report = {**checked.report, "gaps": gaps_of(checked.report) + [gap]} if isinstance(checked.report, dict) else checked.report
+        return Checked(report, rest or None, (*checked.missing, key))
+    guarded = {"items": change_request.guard_items(items, guard)}
+    return Checked(checked.report, {**checked.outputs, key: guarded}, checked.missing)
 
 
 def outcome_of(

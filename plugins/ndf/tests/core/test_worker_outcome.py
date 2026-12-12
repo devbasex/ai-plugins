@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from ndf import contracts
@@ -146,3 +148,45 @@ def test_a_gate_report_stays_gate_and_names_the_values_that_did_not_pass(tmp_pat
     assert "gaps" not in checked.report and checked.outputs == kept and checked.missing == missing
     got = worker_outcome.checked_outcome("release", tmp_path / "r.json", checked, [], {"attempts": 1})
     assert got["status"] == "gate" and got["metrics"]["missing_outputs"] == list(missing) and result.errors(got) == []
+
+
+def _cr_report(items):
+    return {"status": "ok", "summary": "s", "outputs": {"change_request": {"items": items}}}
+
+
+def _cr_checked(items):
+    # 結果 JSON の outputs の語彙に change_request を足す作業は別の単位。ここでは確かめた後の値を直接組む
+    report = _cr_report(items)
+    return worker_outcome.Checked(report, dict(report["outputs"]), ())
+
+
+def _cr_mask(texts):
+    return [t.replace("ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8", "[伏せた]") for t in texts]
+
+
+def test_guard_change_request_replaces_with_masked_value():
+    token = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+    checked = _cr_checked([{"finding": f"{token} を直す", "outcome": "fixed"}])
+    got = worker_outcome.guard_change_request(checked, _cr_mask)
+    assert got.outputs is not None and token not in str(got.outputs) and got.missing == ()
+
+
+def test_guard_change_request_leaves_a_run_without_it_unchanged():
+    checked = worker_outcome.require_outputs({"status": "ok", "summary": "s", "outputs": OUTPUTS}, list(OUTPUTS))
+    assert worker_outcome.guard_change_request(checked, lambda texts: None) == checked
+
+
+def test_guard_change_request_turns_a_shape_error_into_a_gap():
+    # 理由の無い deferred は、値を工程へ渡さず欠けにする
+    checked = _cr_checked([{"finding": "A", "outcome": "deferred"}])
+    got = worker_outcome.guard_change_request(checked, _cr_mask)
+    assert got.outputs is None and got.missing == ("change_request",)
+    assert any(g["name"] == "change_request" for g in got.report["gaps"])
+    out = worker_outcome.checked_outcome("design", Path("/r.json"), got, [], {"attempts": 1})
+    assert out["status"] == "stopped"
+
+
+def test_guard_change_request_withholds_when_the_lookup_fails():
+    checked = _cr_checked([{"finding": "A", "outcome": "fixed"}])
+    got = worker_outcome.guard_change_request(checked, lambda texts: None)
+    assert got.outputs["change_request"]["items"][0]["withheld"] is True
