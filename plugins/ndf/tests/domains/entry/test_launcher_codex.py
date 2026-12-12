@@ -94,14 +94,22 @@ def test_codex_trust_is_decided_per_directory(ndf_cli, world):
     assert cands(ndf_cli, env, sub, nowhere, codex=no_codex_policy(ndf_cli, nowhere, managed=tmp / "managed.toml")) == []
 
 
-def test_server_managed_cache_is_not_trusted_until_its_shape_is_known(ndf_cli, world):
-    """サーバー管理設定のキャッシュの形は実物で確かめていないので、あれば中身によらず Claude Code の導入を起動しない。"""
+def test_server_managed_cache_is_read_as_the_top_managed_source(ndf_cli, world):
+    """サーバー管理設定のキャッシュは最も上の管理の源として読む。NDF の項目が無ければユーザーの設定で決める（#5757）。"""
     tmp, config, project, nowhere, env = world
     root = claude_world(ndf_cli, tmp, config)
-    (config / "remote-settings.json").write_text(json.dumps({}))
-    assert cands(ndf_cli, env, project, nowhere) == []
-    (config / "remote-settings.json").unlink()
+    cache = {  # 実物のキャッシュの形
+        "enabledPlugins": {"security-guidance@claude-plugins-official": True},
+        "extraKnownMarketplaces": {
+            "claude-plugins-official": {"autoUpdate": True, "source": {"source": "github", "repo": "anthropics/claude-plugins-official"}}
+        },
+        "remoteControlAtStartup": True,
+    }
+    (config / "remote-settings.json").write_text(json.dumps(cache))
     assert cands(ndf_cli, env, project, nowhere) == [root]
+    cache["enabledPlugins"][KEY] = False
+    (config / "remote-settings.json").write_text(json.dumps(cache))
+    assert cands(ndf_cli, env, project, nowhere) == []
 
 
 def test_unreadable_managed_file_is_not_treated_as_absent(ndf_cli, world, monkeypatch):

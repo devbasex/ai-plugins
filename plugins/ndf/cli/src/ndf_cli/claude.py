@@ -89,7 +89,6 @@ class Managed:
 
     sources: list[Mapping[str, Any]]
     raw: list[Mapping[str, Any]]
-    remote: bool = False  # サーバー管理設定のキャッシュがあるか
 
 
 # 正式名と別名。同じファイルに両方あれば、Claude Code と同じく正式名の値を使う
@@ -123,7 +122,7 @@ def managed_sources(remote: Path, mdm: Sequence[Path], managed: Sequence[Path]) 
     """Claude Code の管理の 3 つの源（サーバー管理設定のキャッシュ・MDM の plist・管理の設定のファイル）を上から順に返す。
 
     無い源は空の辞書。ファイルがあるのに読めない・形が違う源が 1 つでもあれば None。
-    キャッシュ `remote` の形は実物で確かめられていないので、あれば `claude_blocker` が起動を止める（読めないときは None）。
+    キャッシュ `remote` は普通の設定ファイルと同じ形の表で、最も上の源として読む（#5757）。
     `Managed.raw` は別名のキーを正式名へ寄せたもの。
     """
     remote_loaded = _read_all([remote], reader.parse_json)
@@ -132,7 +131,7 @@ def managed_sources(remote: Path, mdm: Sequence[Path], managed: Sequence[Path]) 
     if remote_loaded is None or mdm_loaded is None or file_loaded is None:
         return None
     layered = [_overlay(remote_loaded), _overlay(mdm_loaded), _compose(file_loaded)]
-    return Managed(layered, [*remote_loaded, *mdm_loaded, *file_loaded], remote=bool(remote_loaded))
+    return Managed(layered, [*remote_loaded, *mdm_loaded, *file_loaded])
 
 
 def _merges(sources: Sequence[Mapping[str, Any]]) -> bool:
@@ -185,12 +184,9 @@ _DECLARE_KEY = "extraKnownMarketplaces"
 def claude_blocker(managed: Managed) -> str | None:
     """Claude Code のどの導入も候補にしない理由（ランチャーが確かめられない方針）。無ければ None。
 
-    サーバー管理設定のキャッシュの形は実物で確かめていないので、キャッシュがあれば、読んだ値を判定に使わずに止める。
     `forceRemoteSettingsRefresh` は、どの管理の源にあっても効く。`policyHelper` は、`managedSourcesBehavior` によらず、
     Claude Code が選ぶ源（方針の項目を持つ最も上の源）にあるときだけ効く。
     """
-    if managed.remote:
-        return "形を確かめていないサーバー管理設定のキャッシュ"
     if any(source.get("forceRemoteSettingsRefresh") not in (None, False) for source in managed.raw):
         return "管理設定の forceRemoteSettingsRefresh"
     top = _policy_top(managed.sources)
