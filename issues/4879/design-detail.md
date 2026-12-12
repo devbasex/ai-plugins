@@ -63,8 +63,8 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | `s/domains/crossrefactor/ending_decide.py` | 新設 | 落ちた確かめから次の手と終わり方を決める | `core/converge/ending` | `GateFacts`・`LocalFacts`・`Decision`・`Prior` | `prior_failures`・`own_failures`・`decide`・`decide_local` |
 | `s/domains/crossrefactor/closing.py` | 新設 | 静的解析の確かめから終わり方まで・記録の出力 | 上の依存の向き | `Closing` | `start_failed`・`conclude`・`hand_off`・`ending_output`・`post_plan_comment`・`publish` |
 | `s/domains/crossrefactor/withdraw.py` | 新設 | 自分のコミットの組を打ち消す | `worktree`・`final_gate` | `withdraw` | `squash_revert`・`try_undo`・`undo`・`resume_undo` |
-| `s/domains/crossrefactor/effect_decide.py` | 新設 | 効き目の基準と集計 | `contracts/limits` | `effect_decide` | `screen`・`after_of`・`totals` |
-| `s/domains/crossrefactor/effect.py` | 新設 | `lizard` で関数を測る | `effect_decide`・`symbols_decide`・`lizard` | `effect` | `functions`・`measure`・`exists`・`screen_items`・`record_after` |
+| `s/domains/crossrefactor/effect_decide.py` | 新設 | 効き目の基準と集計 | `contracts/limits` | `effect_decide` | `screen`・`after_of`・`effect_totals` |
+| `s/domains/crossrefactor/effect.py` | 新設 | `lizard` で関数を測る | `effect_decide`・`symbols_decide`・`lizard` | `effect` | `functions`・`measure_symbol`・`peer_exists`・`screen_items`・`record_after` |
 | `s/domains/crossrefactor/drive.py` | 変更 | 工程の順序 | 上の依存の向き | `RunConfig`・`Ports`・`Finish`・`_Run` | `drive`・`_open`・`_init`・`_plan`・`_record_phase`・`_launch_status`・`_reset`・`_verify`・`_undo_item`・`_steps`・`_resume_protection`（変更）。`_summary`・`_done`（変更）。`_fetch_both`・`_base_of_pr`・`_final*`・`_record_final`・`_plan_comment`・`_publish`・`_gate_text`（削除か移動） |
 | `s/domains/crossrefactor/cli.py` | 変更 | 引数と結果 | `drive`・`allocation`・`target` | `cli` | `_history`（新設）・`run_config`・`_run`・`_drive_parsers`・`_release_held`（変更） |
 | `s/domains/crossrefactor/final_gate.py` | 変更 | push と必須のチェックの読み取り | `ci`・`worktree`・`workspace` | `CiPort`・`GatePorts`・`Observed` | `send`・`conflicting`・`wait_ci`・`conclusions`・`gate_once`・`check_fix`（新設 / 変更）。`run_gate`・`ensure_mergeable`（削除） |
@@ -737,12 +737,12 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | `effect_floor` | `effect_decide.py` | 新設 | `(project: Mapping) -> dict` | 上限の方針（`c/limits/cross-refactoring.effect-floor.json`）の既定値を、`.ndf/project.json` の `refactor.effect_floor` に書いたキーで上書きした基準 `{complexity, length}` |
 | `screen` | 同上 | 新設 | `(item: Mapping, before: Optional[Mapping], duplicate_ok: bool, rejected: Sequence, require_kind: bool, floor: Mapping) -> Optional[str]` | 見送る理由。残すなら None |
 | `after_of` | 同上 | 新設 | `(target: Optional[Mapping], added: Sequence[Mapping]) -> Optional[dict]` | 対象と足した関数の、複雑度と行数それぞれの最大 |
-| `totals` | 同上 | 新設 | `(items: Sequence) -> dict` | 採った項目の前後の合計と、測れた項目の数 |
+| `effect_totals` | 同上 | 新設 | `(items: Sequence) -> dict` | 採った項目の前後の合計と、測れた項目の数 |
 | `functions` | `effect.py` | 新設 | `(work: Path, path: str) -> Optional[dict[str, dict]]` | ファイルの関数ごとの `{complexity, length}`。対応しない言語は None |
-| `measure` | 同上 | 新設 | `(work: Path, path: str, symbol: str) -> Optional[dict]` | 対象の関数の値。関数でない・見つからなければ None |
-| `exists` | 同上 | 新設 | `(work: Path, ref: Mapping) -> bool` | `duplicate_of` の場所（ファイルと、指定があれば名前）が実在するか |
+| `measure_symbol` | 同上 | 新設 | `(work: Path, path: str, symbol: str) -> Optional[dict]` | 対象の関数の値。関数でない・見つからなければ None |
+| `peer_exists` | 同上 | 新設 | `(work: Path, ref: Mapping) -> bool` | `duplicate_of` の場所（ファイルと、指定があれば名前）が実在するか |
 | `screen_items` | 同上 | 新設 | `(work: Path, items: Sequence, rejected: Sequence, require_kind: bool, floor: Mapping) -> tuple[list, list]` | 項目に `effect.before` を付け、残すものと理由つきの見送りに分ける。`floor` は `drive` が `effect_floor` で読んで渡す |
-| `record_after` | 同上 | 新設 | `(work: Path, item: dict) -> None` | 採った項目に `effect.after` と、変えたファイルの行数の合計を書く |
+| `record_after` | 同上 | 新設 | `(work: Path, item: dict, changes: Sequence[RawChange]) -> None` | 採った項目の `effect.before` を項目の起点の値に置き換え、`effect.after` と、変えたファイルの行数の合計を書く。`changes` は起点から HEAD までの `Git.raw_diff` で、`_verify` が検証で取った差分を渡す（測定のために差分を取り直さない） |
 | `lint_fix` | `prompt_decide.py` | 新設 | `(pr: int, failures: Sequence[str]) -> str` | 静的解析の違反を直す指示文 |
 | `propose` | 同上 | 変更 | `(pr, touched, candidates="", mvv="", rejected=()) -> str` | 前の取り消しの対象・手法・理由を載せ、出し直すなら `answers_rejection` を求める |
 | `plan` | 同上 | 変更 | `(pr, proposals, mvv="", rejected=()) -> str` | `effect_kinds`・`duplicate_of`・`answers_rejection` を結果の形に足す |
@@ -750,16 +750,16 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | `merge_proposals` | `items_decide.py` | 変更 | シグネチャは変えない | `answers_rejection` を落とさずにまとめる |
 | `plan_items` | 同上 | 変更 | シグネチャは変えない | `PLANNED` に `effect_kinds`・`duplicate_of`・`answers_rejection` を足す |
 
-`measure` は、Python では `symbols_decide.python_symbols` の行の範囲にある関数を、ほかの言語では名前の最後の要素（`.` と `::` で区切る）が一致する関数を選ぶ。`lizard` の関数名はクラス名を持たないためである（1.26.1 で確かめた）。行数は `FunctionInfo.length`、複雑度は `cyclomatic_complexity` を使う。
+`measure_symbol` は、Python では `symbols_decide.python_symbols` の行の範囲にある関数を、ほかの言語では名前の最後の要素（`.` と `::` で区切る）が一致する関数を選ぶ。`lizard` の関数名はクラス名を持たないためである（1.26.1 で確かめた）。行数は `FunctionInfo.length`、複雑度は `cyclomatic_complexity` を使う。
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `functions`・`measure` | 読めない・解析の例外・対応しない言語 | ファイル | `get_reader_for` が None・`OSError`・`UnicodeDecodeError` | 既定値で続ける（None＝未測定） | 項目に「未測定」 | 基準を当てない |
-| `exists` | ファイルが無い・対象の外のパス | 申告の誤り | パスの解決 | 既定値で続ける（偽） | 見送りの理由 | — |
+| `functions`・`measure_symbol` | 読めない・解析の例外・対応しない言語 | ファイル | `get_reader_for` が None・`OSError`・`UnicodeDecodeError` | 既定値で続ける（None＝未測定） | 項目に「未測定」 | 基準を当てない |
+| `peer_exists` | ファイルが無い・対象の外のパス | 申告の誤り | パスの解決 | 既定値で続ける（偽） | 見送りの理由 | — |
 | `screen_items` | 申告の形が違う | 担当の結果 | 型の確かめ | 既定値で続ける（申告なしとして扱う） | 見送りの理由 | — |
-| `record_after` | 対象の関数が消えた | 抽出や改名 | `measure` が None | 既定値で続ける（足した関数の最大だけ） | 計画のコメントに「未測定」 | — |
+| `record_after` | 対象の関数が消えた | 抽出や改名 | `measure_symbol` が None | 既定値で続ける（足した関数の最大だけ） | 計画のコメントに「未測定」 | — |
 
 `lizard` が対応しない拡張子も別の言語の解析部で読むため、`get_reader_for` が None のファイルは解析に渡さない。
 
@@ -793,8 +793,8 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | --- | --- | --- | --- |
 | `screen` | 基準に当たる項目は残る | 複雑度 5・行数 20 は残る | 小さい対象・申告なし・取り消し済みは見送る |
 | `effect_floor` | 設定が無ければ既定値 | `length` だけを書けば `complexity` は既定値 | — |
-| `after_of`・`totals`・`record_after` | 抽出した関数を含めた最大 | 対象が消えても値が残る | 未測定は合計に入れない |
-| `functions`・`measure`・`exists`・`screen_items` | クラスのメソッドを測る | 入れ子の関数がある | シェルは None。実在しない `duplicate_of` は偽 |
+| `after_of`・`effect_totals`・`record_after` | 抽出した関数を含めた最大 | 対象が消えても値が残る | 未測定は合計に入れない |
+| `functions`・`measure_symbol`・`peer_exists`・`screen_items` | クラスのメソッドを測る | 入れ子の関数がある | シェルは None。実在しない `duplicate_of` は偽 |
 | `lint_fix`・`propose`・`plan`・`final_fix` | 取り消しの理由が載る | 取り消しが無ければ載せない | — |
 | `merge_proposals`・`plan_items` | 新しい欄が残る | 欄が無くても項目になる | — |
 
@@ -990,7 +990,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | `conflicting`・`conclusions`・`gate_once`・`own_changed` | `ensure_mergeable`・`ci.latest`・`GitHub.check_runs`・`protected_changes` | `final_gate.py`・`local_gate.py` | 使う（形を変える） |
 | `start_failed`・`conclude`・`hand_off`・`ending_output`・`post_plan_comment`・`publish` | `final_gate.run_gate`・`drive._plan_comment`・`_publish`・`ci.Watch.until` | `drive.py` | 移して広げる。待ちは `Watch.until` を使う。これまでの `run_gate` は、直しの起点の HEAD を取る前に `workspace.reset_results(coding=True)` を呼ぶ（#4244）。`run_gate` を消した後も、この呼び出しは `conclude` の最終ゲート修正の周（手順の `fix` の行）へ移して残す |
 | `edit_comment` | `crossreview/cli.py`・`leftover.py` の `PATCH issues/comments` | `git grep PATCH` | `Publisher` に無いので足す。cross-review の呼び出しはこの変更では置き換えない |
-| `screen`・`after_of`・`totals`・`functions`・`measure`・`exists`・`screen_items`・`record_after` | `symbols_decide.python_symbols`・`lizard` | `git grep complexity` は 0 件 | `python_symbols` と `lizard` を使う |
+| `screen`・`after_of`・`effect_totals`・`functions`・`measure_symbol`・`peer_exists`・`screen_items`・`record_after` | `symbols_decide.python_symbols`・`lizard` | `git grep complexity` は 0 件 | `python_symbols` と `lizard` を使う |
 | `lint_fix` | `prompt_decide.fix`・`final_fix` | `prompt_decide.py` | 項目の失敗のキーや CI のテストを前提にした文で、使えない。`COMMIT_RESULT` は使う |
 | `append`・`rows`・`rejected_row`・`outcome_row`・`summarize` | `allocation._rows`・`record_run`・`run_row` | `allocation.py` | 読み書きを共通にする |
 | `owned_files`・`record_owned`・`release_logs`・`sweep_refs` | `gate_logs`・`_sweep_entry`・`_same` | `workspace.py` | 記録の形と同一性の確かめを使う |

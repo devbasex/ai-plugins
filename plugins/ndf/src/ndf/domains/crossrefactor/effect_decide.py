@@ -23,7 +23,7 @@ KINDS = (*MEASURES, DUPLICATION)
 FILES_LINES = "files_lines"
 MEASURED = "measured"
 NO_KIND = "複雑度・行数・重複のどれを減らすかの申告が無い"
-NO_DUPLICATE = "重複を消す相手の場所が無いか実在しない"
+NO_DUPLICATE = "重複を消す相手の場所が無いか、実在を確かめられない"
 
 
 def effect_floor(project: Mapping[str, Any]) -> dict[str, int]:

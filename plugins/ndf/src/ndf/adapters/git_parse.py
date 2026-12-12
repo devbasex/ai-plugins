@@ -58,6 +58,8 @@ _HEAD_MARK = "\x01"
 _DIFF_WARNING = "diff: warning: "
 # `git log` の 1 コミット（コミット・親・（状態・パス・変更前の blob・変更前のモード））
 LogEntry = tuple[str, tuple[str, ...], list[tuple[str, str, str, str]]]
+# 差分の 1 ファイル（状態・パス・前の（モード, blob）・後の（モード, blob））。足したファイルの前と、消したファイルの後の blob は 0 だけの ID
+RawChange = tuple[str, str, tuple[str, str], tuple[str, str]]
 
 # ブランチの参照の接頭辞（`git worktree list --porcelain` の branch の行）
 HEADS = "refs/heads/"
@@ -302,6 +304,16 @@ def parse_status_z(text: str) -> list[str]:
         if entry[0] in "RC" and i < len(fields):
             out.append(fields[i])
             i += 1
+    return out
+
+
+def parse_raw_diff(text: str) -> list[RawChange]:
+    """`git diff --raw -z --no-renames --no-abbrev` の出力を、ファイルごとの（状態・パス・前と後の（モード, blob））にする。"""
+    fields = text.split("\0")
+    out: list[RawChange] = []
+    for meta, path in zip(fields[0::2], fields[1::2]):
+        old_mode, new_mode, old_sha, new_sha, status = meta.lstrip(":").split(" ")
+        out.append((status, path, (old_mode, old_sha), (new_mode, new_sha)))
     return out
 
 

@@ -185,12 +185,20 @@ def test_duplicate_must_be_in_the_workspace(work):
     assert effect.peer_exists(work, {"path": "lib/a.py"})
     assert effect.peer_exists(work, {"path": "lib/a.py", "symbol": "Runner"})
     assert effect.peer_exists(work, {"path": "lib/a.py", "symbol": "scale.twice"})
-    assert effect.peer_exists(work, {"path": "run.sh", "symbol": "foo"})
-    assert not effect.peer_exists(work, {"path": "run.sh", "symbol": "fo"})
+    assert effect.peer_exists(work, {"path": "run.sh"})
     assert not effect.peer_exists(work, {"path": "lib/a.py", "symbol": "gone"})
     assert not effect.peer_exists(work, {"path": "lib/gone.py"})
     assert not effect.peer_exists(work / "lib", {"path": "../run.sh"})
     assert not effect.peer_exists(work / "lib", {"path": str(work / "run.sh")})
+
+
+def test_counterpart_in_other_languages_must_be_declared(work):
+    (work / "a.ts").write_text("// gone\nclass A {\n  foo(x: number) {\n    return called(x)\n  }\n}\n", encoding="utf-8")
+    (work / "run.sh").write_text("foo() {\n  echo 1\n}\n", encoding="utf-8")
+    assert effect.peer_exists(work, {"path": "a.ts", "symbol": "A.foo"})
+    assert not effect.peer_exists(work, {"path": "a.ts", "symbol": "gone"})
+    assert not effect.peer_exists(work, {"path": "a.ts", "symbol": "called"})
+    assert not effect.peer_exists(work, {"path": "run.sh", "symbol": "foo"})
 
 
 @pytest.mark.parametrize("ref", [{}, {"path": ""}, {"path": 1}, {"path": "lib/a.py", "symbol": 1}, {"path": "a\0b"}])
@@ -222,67 +230,104 @@ def test_items_get_the_value_before_the_change(work):
 BEFORE = "def big(n):\n    if n:\n        if n > 1:\n            return 2\n        return 1\n    return 0\n"
 
 
-def record(gitwork, base, after):
-    start = gitwork.make(base)
-    gitwork.commit({k: v for k, v in after.items() if v is not None})
-    for path in (k for k, v in after.items() if v is None):
-        gitwork.git("rm", "-q", path)
-        gitwork.git("commit", "-q", "-m", "remove")
-    one = item(path="lib/b.py", symbol="big", start=start, effect={"kinds": ["complexity"], "before": {"complexity": 3, "length": 6}})
-    effect.record_after(gitwork.work, one)
-    return one["effect"]
+@pytest.fixture
+def record(tmp_path, monkeypatch):
+    """`before` から `after`（None は消したファイル）への変更を測る。起点の中身は Git アダプターの応答を差し替えて渡す。"""
+
+    def run(before, after, **over):
+        texts = {f"old:{path}": text.encode() for path, text in before.items()}
+        monkeypatch.setattr(effect.Git, "blobs", lambda self, *ids: [texts[i] for i in ids])
+        for path, text in {**before, **after}.items():
+            if text is not None:
+                (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+                (tmp_path / path).write_text(text, encoding="utf-8")
+        changes = [
+            ("D" if text is None else "M" if path in before else "A", path, ("100644", f"old:{path}"), ("100644", "new"))
+            for path, text in after.items()
+        ]
+        one = item(**{"path": "lib/b.py", "symbol": "big", "effect": {"kinds": ["length"], "before": None}, **over})
+        effect.record_after(tmp_path, one, changes)
+        return one["effect"]
+
+    return run
 
 
-def test_after_includes_the_extracted_function_but_not_the_added_tests(gitwork):
+SHORT = "def big(n):\n    return 1\n"
+LONG_TEST = "def test_big():\n" + "    assert 1\n" * 50
+
+
+def test_values_come_from_the_start_and_the_head_of_the_item(gitwork):
+    """実際の Git で、改行を含むパス・改名・足したテストを 1 回で確かめる。"""
+    start = gitwork.make({"lib/a\nb.py": "x = 1\n", "lib/b.py": BEFORE})
+    (gitwork.work / "lib/b.py").unlink()
+    gitwork.commit({"lib/a\nb.py": "x = 1\ny = 2\n", "lib/日本.py": BEFORE, "tests/test_b.py": LONG_TEST})
+    one = item(path="lib/b.py", symbol="big", effect={"kinds": ["length"], "before": {"complexity": 9, "length": 90}})
+    effect.record_after(gitwork.work, one, effect.Git(gitwork.work).raw_diff(start, "HEAD"))
+    value = {"complexity": 3, "length": 6}
+    assert one["effect"] == {"kinds": ["length"], "before": value, "after": value, "files_lines": {"before": 7, "after": 8}}
+
+
+def test_after_includes_the_extracted_function_but_not_the_added_tests(record):
     after = (
         "def big(n):\n    return part(n) if n else 0\n\n\ndef part(n):\n    if n > 1:\n        return 2\n    return 1\n\n\n"
         "def untouched():\n    return 1\n"
     )
-    long_test = "def test_big():\n" + "    assert 1\n" * 50
-    got = record(gitwork, {"lib/b.py": BEFORE}, {"lib/b.py": after, "tests/test_b.py": long_test})
-    assert got["kinds"] == ["complexity"]
-    assert got["before"] == {"complexity": 3, "length": 6}
+    got = record({"lib/b.py": BEFORE}, {"lib/b.py": after, "tests/test_b.py": LONG_TEST})
     assert got["after"] == {"complexity": 2, "length": 4}
     assert got["files_lines"] == {"before": 6, "after": 12}
 
 
-def test_renamed_target_is_measured_as_an_added_function(gitwork):
-    moved = {"lib/b.py": None, "lib/日本.py": BEFORE.replace("big", "other")}
-    got = record(gitwork, {"lib/b.py": BEFORE, "lib/keep.py": "x = 1\n"}, moved)
-    assert got["after"] == {"complexity": 3, "length": 6}
-    assert got["files_lines"] == {"before": 6, "after": 6}
+def test_planned_value_is_replaced_by_the_value_at_the_start(record):
+    planned = {"kinds": ["length"], "before": {"complexity": 30, "length": 300}}
+    assert record({"lib/b.py": BEFORE}, {"lib/b.py": SHORT}, effect=planned)["before"] == {"complexity": 3, "length": 6}
+    assert record({"lib/b.py": BEFORE}, {}, effect=planned)["before"] == {"complexity": 3, "length": 6}
 
 
-def test_moved_target_is_measured_but_moved_neighbours_are_not(gitwork):
+def test_moved_target_is_measured_but_moved_neighbours_are_not(record):
     neighbour = "def wide():\n" + "    print(1)\n" * 30
-    got = record(gitwork, {"lib/b.py": BEFORE + neighbour, "lib/keep.py": "x = 1\n"}, {"lib/b.py": None, "lib/c.py": BEFORE + neighbour})
-    assert got["after"] == {"complexity": 3, "length": 6}
+    assert record({"lib/b.py": BEFORE + neighbour}, {"lib/b.py": None, "lib/c.py": BEFORE + neighbour})["after"] == {
+        "complexity": 3,
+        "length": 6,
+    }
 
 
-def test_only_added_tests_leave_the_lines_at_zero(gitwork):
-    got = record(gitwork, {"lib/b.py": BEFORE}, {"tests/test_b.py": "def test_big():\n    assert 1\n"})
-    assert got["after"] == {"complexity": 3, "length": 6}
-    assert got["files_lines"] == {"before": 0, "after": 0}
+def test_new_function_is_counted_while_its_namesake_stays(record):
+    wide = "def wide():\n" + "    print(1)\n" * 30
+    before = {"lib/b.py": BEFORE, "lib/c.py": "def wide():\n    return 1\n"}
+    got = record(before, {"lib/b.py": SHORT + wide, "lib/c.py": before["lib/c.py"] + "x = 1\n"})
+    assert got["after"] == {"complexity": 1, "length": 31}
 
 
-def test_existing_functions_of_changed_files_are_not_counted_as_added(gitwork):
-    files = {"lib/b.py": BEFORE, "lib/c.py": BEFORE.replace("big", "large")}
-    got = record(gitwork, files, {"lib/b.py": "def big(n):\n    return 1\n", "lib/c.py": files["lib/c.py"] + "x = 1\n"})
+def test_one_lost_definition_excuses_only_one_added_function(record):
+    small, wide = "def part():\n    return 1\n", "def part():\n" + "    print(1)\n" * 30
+    got = record({"lib/b.py": BEFORE, "lib/c.py": small}, {"lib/b.py": SHORT + wide, "lib/c.py": None, "lib/d.py": small})
+    assert got["after"] == {"complexity": 1, "length": 31}
+
+
+def test_existing_tests_count_but_tests_added_to_them_do_not(record):
+    old_test = "def test_a():\n    x = 1\n    assert x\n"
+    new_test = "def test_a():\n    assert 1\n\n\n@deco(\n    1,\n)\ndef test_new():\n    assert 1\n"
+    got = record({"lib/b.py": BEFORE, "tests/test_b.py": old_test}, {"lib/b.py": SHORT, "tests/test_b.py": new_test})
+    assert got["files_lines"] == {"before": 9, "after": 6}
+
+
+def test_split_or_renamed_tests_are_not_added_tests(record):
+    tests = {"tests/test_b.py": "def test_a():\n    assert 1\n" + LONG_TEST}
+    split = {"tests/test_b.py": "def test_a():\n    assert 1\n", "tests/test_c.py": LONG_TEST}
+    assert record(tests, split)["files_lines"] == {"before": 53, "after": 53}
+    assert record({"tests/b.test.js": "it(1)\n"}, {"tests/b.test.js": None, "tests/c.test.js": "it(1)\n"})["files_lines"] == {
+        "before": 1,
+        "after": 1,
+    }
+
+
+def test_test_target_is_measured_without_other_added_tests(record):
+    after = {"tests/test_b.py": SHORT, "tests/helpers.py": "def part():\n    return 1\n", "tests/test_new.py": LONG_TEST}
+    got = record({"tests/test_b.py": BEFORE}, after, path="tests/test_b.py")
     assert got["after"] == {"complexity": 1, "length": 2}
+    assert got["files_lines"] == {"before": 6, "after": 4}
 
 
-def test_unmeasured_language_still_records_the_lines(gitwork):
-    start = gitwork.make({"run.sh": "foo() {\n  echo 1\n}\n"})
-    gitwork.commit({"run.sh": "foo() { echo 1; }\n"})
-    one = item(path="run.sh", symbol="foo", start=start, effect={"kinds": ["length"], "before": None})
-    effect.record_after(gitwork.work, one)
-    assert one["effect"] == {"kinds": ["length"], "before": None, "after": None, "files_lines": {"before": 3, "after": 1}}
-
-
-def test_change_to_a_test_file_itself_is_measured(gitwork):
-    start = gitwork.make({"tests/test_b.py": BEFORE})
-    gitwork.commit({"tests/test_b.py": "def big(n):\n    return 1\n"})
-    one = item(path="tests/test_b.py", symbol="big", start=start, effect={"kinds": ["length"], "before": None})
-    effect.record_after(gitwork.work, one)
-    assert one["effect"]["after"] == {"complexity": 1, "length": 2}
-    assert one["effect"]["files_lines"] == {"before": 6, "after": 2}
+def test_unmeasured_language_still_records_the_lines(record):
+    got = record({"run.sh": "foo() {\n  echo 1\n}\n"}, {"run.sh": "foo() { echo 1; }\n"}, path="run.sh", symbol="foo")
+    assert got == {"kinds": ["length"], "before": None, "after": None, "files_lines": {"before": 3, "after": 1}}
