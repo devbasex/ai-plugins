@@ -341,8 +341,8 @@ def test_ignored_files_are_kept_when_the_merge_target_conflicts(world: World, tm
 def test_a_head_that_moved_after_the_check_is_not_merged_over(
     world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, move: str
 ) -> None:
-    # 確かめの後、作業場所を書き換える前の照合までに HEAD が動く（ユニットのコミットが進む・HEAD が祖先へ戻る・同じ SHA の
-    # 別のブランチへ切り替わる）。どの動きでも参照・index・作業ツリーを変えない
+    # 確かめの後、作業場所を書き換える前の確かめ直しまでに HEAD が動く（ユニットのコミットが進む・HEAD が祖先へ戻る・同じ SHA の
+    # 別のブランチへ切り替わる）。どの動きでも参照・index・worktree を変えない
     unit = world.unit_commit({"u.txt": "unit\n"})
     world.advance_base({"b.txt": "base\n"})
     real = git_merge.merge_check
@@ -366,7 +366,7 @@ def test_a_head_that_moved_after_the_check_is_not_merged_over(
         for line in git_sandbox.sh(world.unit, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads").splitlines()
     )
     assert refs == {SPRINT: world.start, **heads}
-    # index と作業ツリー: 今のブランチの HEAD と同じで、マージ先のファイルは入っていない
+    # index と worktree: 今のブランチの HEAD と同じで、マージ先のファイルは入っていない
     assert git_sandbox.sh(world.unit, "status", "--porcelain", "-b", "--untracked-files=no", strip=True) == f"## {branch}"
     assert not (world.unit / "b.txt").exists()
     assert (world.unit / "u.txt").exists() == (move != "reset") and (world.unit / "late.txt").exists() == (move == "commit")
