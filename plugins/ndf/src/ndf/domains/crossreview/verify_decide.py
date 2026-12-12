@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import posixpath
 import re
 from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
@@ -91,7 +92,8 @@ class Answers(NamedTuple):
 
 
 def select(rows: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
-    """呼び手が渡す指摘（このラウンドで新しく出たか戻った止める指摘）のうち、判定役へ渡すもの。NDF が機械で作った指摘だけを除く。"""
+    """呼び手が渡す止める指摘のうち、判定役へ渡すもの。NDF が機械で作った指摘だけを除く。保護の種類も渡すのは、防御が足りる
+    指摘と道筋が成り立たない指摘を下げるためで、増える費用との比較は詳細設計の `verify_decide` の決定にある（#5271）。"""
     return [row for row in rows if row.get("by") != mvv_decide.BY_NDF]
 
 
@@ -142,18 +144,22 @@ def _tracks(value: object) -> tuple[tuple[str, ...], bool]:
     return tuple(k for k in kinds if k in value), any(v not in kinds for v in value)
 
 
-def _position(value: object) -> Optional[tuple[str, int]]:
-    """防御の位置 `<パス>:<行>` を、正規化したパスと行の組にする。形が違えば None。"""
+def _position(value: object, roots: Sequence[str] = ()) -> Optional[tuple[str, int]]:
+    """防御の位置 `<パス>:<行>` を、正規化したパスと行の組にする。作業場所 `roots` の下の絶対パスは、作業場所からの相対パスに
+    する。形が違えば None。"""
     matched = _POSITION.fullmatch(value.strip()) if isinstance(value, str) else None
-    path = "" if matched is None else criteria_decide.plain_path(matched["path"])
-    return (path, int(matched["line"])) if matched is not None and path else None
+    if matched is None or not criteria_decide.plain_path(matched["path"]):
+        return None
+    path = posixpath.normpath(criteria_decide.plain_path(matched["path"]))
+    for root in roots:
+        path = path.removeprefix(f"{posixpath.normpath(root)}/")
+    return path, int(matched["line"])
 
 
-def _defense_at(value: object) -> tuple[str, ...]:
-    """回答の `defense_at`。形の違う要素を含むか配列でなければ空。"""
-    if not isinstance(value, list) or any(_position(v) is None for v in value):
-        return ()
-    return tuple(value)
+def _defense_at(value: object, roots: Sequence[str]) -> tuple[str, ...]:
+    """回答の `defense_at` を `_position` でそろえた位置。形の違う要素を含むか配列でなければ空。"""
+    places = [_position(v, roots) for v in value] if isinstance(value, list) else [None]
+    return () if None in places else tuple(f"{at[0]}:{at[1]}" for at in places if at is not None)
 
 
 def _found_finding(value: object) -> Optional[Mapping[str, Any]]:
@@ -161,7 +167,7 @@ def _found_finding(value: object) -> Optional[Mapping[str, Any]]:
     return value if isinstance(value, dict) and criteria_decide.nonblank_text(value.get("text")) is not None else None
 
 
-def _verdict(fid: str, item: Mapping[str, Any], procedure: bool, protect: bool) -> Optional[Verdict]:
+def _verdict(fid: str, item: Mapping[str, Any], procedure: bool, protect: bool, roots: Sequence[str]) -> Optional[Verdict]:
     """回答の 1 件。手順書の行に当たった指摘（`procedure`）でなければ `causes`・`found` を、保護の種類の指摘（`protect`）でなければ
     `route_holds` を、確かめる前に捨てる。真偽の欄が真偽値でも null でもない、成り立たないとしたのに理由か `tracks` の配列が無い、
     防御があるとしたのに防御の位置が無いか形の違う回答は None（不正）。"""
@@ -172,7 +178,7 @@ def _verdict(fid: str, item: Mapping[str, Any], procedure: bool, protect: bool) 
     reason, attacker, route = (_filled(item.get(k)) for k in ("reason", *severity_decide.GROUNDS))
     if any(fact is False for fact in facts.values()) and not (reason and isinstance(item.get("tracks"), list)):
         return None
-    defense_at = _defense_at(item.get("defense_at"))
+    defense_at = _defense_at(item.get("defense_at"), roots)
     if facts["no_defense"] is False and not defense_at:
         return None
     tracks, unknown = _tracks(item.get("tracks"))
@@ -217,9 +223,11 @@ def read(
     ids: Sequence[str],
     procedure: Collection[str] = frozenset(),
     protect: Collection[str] = frozenset(),
+    roots: Sequence[str] = (),
 ) -> Answers:
     """回答の並び（出力から取り出せなければ None）を、渡した指摘 `ids` ごとの回答にする。読めない分は注意にする。`procedure` は
-    手順書の行に当たった指摘、`protect` は保護の種類の指摘の番号（`_verdict` が、問わない欄を捨てるのに使う）。"""
+    手順書の行に当たった指摘、`protect` は保護の種類の指摘の番号（`_verdict` が、問わない欄を捨てるのに使う）。
+    `roots` は判定役に読ませた作業場所の絶対パスで、防御の位置を相対パスにそろえるのに使う。"""
     if found is None:
         return Answers({}, (f"判定役の回答を読めないので下げない: {'・'.join(ids)}",))
     given: dict[str, list[Mapping[str, Any]]] = {}
@@ -235,7 +243,7 @@ def read(
         if len(items) > 1:
             verdict: Optional[Verdict] = _repeated(fid, items)
         else:
-            verdict = _verdict(fid, items[0], fid in procedure, fid in protect) or _invalid(fid, items[0])
+            verdict = _verdict(fid, items[0], fid in procedure, fid in protect, roots) or _invalid(fid, items[0])
         if verdict is not None:
             verdicts[fid] = verdict
     repeated = [fid for fid, items in given.items() if len(items) > 1]

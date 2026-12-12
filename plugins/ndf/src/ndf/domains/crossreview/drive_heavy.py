@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.domains.crossreview import criteria_decide, reviewing, severity_decide, verify, verify_decide
+from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview.fixer import Launcher
 from ndf.domains.crossreview.journal import Checked
 
@@ -21,12 +22,14 @@ def confirm_heavy(
     ctx: severity_decide.Context,
     filled: Optional[reviewing.FilledRead] = None,
 ) -> Checked:
-    """直前の `enter` で新しく出たか戻った止める指摘を判定役に確かめ、回答をジャーナルへ当てる（#4363）。渡す指摘が
-    無ければ起動しない。`ctx` は、回答を当て直した値で重さの表を引き直す材料（#5271）。
+    """直前の `enter` で新しく出たか戻った止める指摘と、前のラウンドで判定役が見つけて未解決のまま残る止める指摘を判定役に
+    確かめ、回答をジャーナルへ当てる（#4363）。渡す指摘が無ければ起動しない。`ctx` は、回答を当て直した値で重さの表を引き直す材料（#5271）。
 
     判定役の起動は 1 回で、指摘ごとに、それを出した席が読んだ差分を渡す。席を埋めたラウンド（`filled`）の埋めた席の指摘は
     全差分、ほかはラウンドの差分 `diff` である（一方の差分に載る変更が、他方に載るとは限らない）。"""
-    heavy = [row for row in map(run.journal.rows.__getitem__, run.journal.fresh) if heavy_severity(row.get("severity"))]
+    candidates = map(run.journal.rows.__getitem__, run.journal.fresh)
+    # 前のラウンドから残る指摘は、`enter` の後の相手役の確かめ直しで直したになっていることがある
+    heavy = [row for row in candidates if row.get("outcome") == fin.UNRESOLVED and heavy_severity(row.get("severity"))]
     asked = verify_decide.select(heavy)
     if not asked:
         return run.journal.apply_checks((), {}, ctx)

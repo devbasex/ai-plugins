@@ -86,6 +86,21 @@ def test_issue_5271_read_takes_the_valid_answers() -> None:
     assert (b.main_flow, b.no_defense, b.reason, b.tracks) == (False, None, "呼ぶ経路が無い", ())
 
 
+@pytest.mark.parametrize(
+    "places, kept",
+    [
+        (["/w/t/a.py:10", "a.py:10"], ("a.py:10", "a.py:10")),
+        (["b/../a.py:10", "/w/t//a.py:010"], ("a.py:10", "a.py:10")),
+        # 名前の先頭だけが同じ別のディレクトリと、作業場所の外の絶対パスは変えない
+        (["/w/tree/a.py:10", "/x/a.py:10"], ("/w/tree/a.py:10", "/x/a.py:10")),
+    ],
+)
+def test_issue_5271_read_puts_the_defenses_on_the_paths_of_the_worktree(places: list, kept: tuple) -> None:
+    given = [_answer("a", None, no_defense=False, defense_at=places)]
+    verdict = verify_decide.read(given, ["a"], roots=("/w/t",)).verdicts["a"]
+    assert verdict.defense_at == kept and _reaxed(_row(), no_defense=False, defense_at=verdict.defense_at).defenses == len(set(kept))
+
+
 @pytest.mark.parametrize("unasked", [{"route_holds": False}, {"causes": False}, {"causes": "いいえ"}, {"found": {"text": "別の経路"}}])
 def test_issue_5271_read_drops_the_fields_not_asked_of_the_finding(unasked: dict) -> None:
     """問わない欄は検証の前に捨て、理由が無くても形が違っても、同じ回答のほかの欄を採る。"""
@@ -503,6 +518,19 @@ def test_issue_4363_ask_masks_the_credentials_in_everything_it_gives_the_judge(t
     assert token not in given and password not in given
     assert "をログに出す" in given and "の扱い" in given and "+url = None" in read[diff.name] and "# MVV の本文" in read[snap.path.name]
     assert diff.read_text(encoding="utf-8") == removed
+
+
+def test_issue_5271_ask_masks_the_credentials_the_judge_quoted(tmp_path: Path) -> None:
+    """判定役が実装から引用した認証情報は、回答が指摘の行に当たる前に伏せる。"""
+    token = "ghp_" + "A" * 24
+    found = {"text": f"{token} をログに出す", "impact": f"{token} が読まれる", "attacker": token, "route": f"{token} の保存"}
+    given = _answer(causes=False, found=found, reason=f"{token} は無い", attacker=f"{token} の持ち主", route=f"{token} の送信")
+    row = _row(rule=severity_decide.PROCEDURE_RULE)
+    answers = verify.ask(_AskRun(tmp_path), 1, [row], {"r1-1": [_diff(tmp_path)]}, _launcher([], [given]))
+    verdict = answers.verdicts["r1-1"]
+    assert token not in repr(verdict)
+    assert verdict.causes is False and verdict.found is not None and verdict.found["text"].endswith("をログに出す")
+    assert verdict.attacker.endswith("の持ち主") and verdict.route.endswith("の送信")
 
 
 @pytest.mark.parametrize("how", ["failed", "denied", "no-json", "empty"])

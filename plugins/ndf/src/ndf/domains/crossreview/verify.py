@@ -3,7 +3,7 @@
 判定役は、修正担当・相手役とは別の、読むだけの claude の起動である（`participants.traced_launch`）。読める場所は
 レビューする worktree と、この起動の資料のディレクトリ（差分と指摘の一覧のファイル、承認済みの MVV の写し）だけである。
 指摘の文はプロセスの引数に載せず、一覧のファイルで渡す。判定役へ渡す一覧・差分・MVV の写し・指示に埋める基準の行には、
-伏せ字（`run_log.redact`）を掛ける。この伏せ字が消すのは一部の形式だけで、秘密を守る境界ではない（相手役には差分を伏せずに
+伏せ字（`run_log.redact`）を掛け、読んだ回答にも、指摘の行へ当てる前に同じ伏せ字を掛ける。この伏せ字が消すのは一部の形式だけで、秘密を守る境界ではない（相手役には差分を伏せずに
 渡し、相手役・修正担当・判定役は作業場所を直接読める）。資料と出力は、起動の間だけの一時ディレクトリ（`tempfile.TemporaryDirectory`。起動の関数の中で
 閉じる）の別々のディレクトリに置き、相手役が読んだ元の差分は変えず、判定役に読ませない。起動の後で、状態の保存先に
 起動ごとに違う名前の実行者だけが読めるファイルとして新規作成する（排他作成。前からあるファイルは置き換えない）。書けなければ過程に
@@ -245,7 +245,10 @@ def _answers(
     ids = [str(row["id"]) for row in rows]
     procedure = {str(row["id"]) for row in rows if row.get("rule") == severity_decide.PROCEDURE_RULE}
     protect = {str(row["id"]) for row in rows if row.get(criteria_decide.PROTECT)}
-    answers = verify_decide.read(participants.listed_of(answer.text, "verdicts"), ids, procedure, protect)
+    # 判定役は作業場所の実装も読むので、回答が引用した認証情報は、状態へ入る前に伏せる
+    given = run_log.redact(participants.listed_of(answer.text, "verdicts"))
+    roots = tuple(dict.fromkeys(map(str, (run.cfg.worktree, run.cfg.worktree.resolve()))))
+    answers = verify_decide.read(given, ids, procedure, protect, roots)
     answers = _vet_negative_answers(run, round_no, spec, materials, answer, answers)
     valid = sum(1 for verdict in answers.verdicts.values() if verify_decide.confirms(verdict))
     run.note(round_no, "verify", f"判定役へ {count} 件、有効な回答 {valid} 件")

@@ -155,8 +155,9 @@ def test_issue_5271_revived_finding_carried_without_axes_is_redrawn_with_the_new
     row = journal.rows["p-1"]
     assert (row["severity"], row["decided_severity"], row["effect"], journal.fresh) == ("critical", "critical", "wrong", ["p-1"])
     checked = journal.apply_checks(["p-1"], _answered("p-1"), CTX)
-    # `wrong` の保護の種類は稀な場合でも止める
-    assert (row["severity"], row["check"]["rule"]) == ("critical", "protect_open")
+    # `wrong` の保護の種類は稀な場合でも止める。止める重さのままでも、引き継いだ重さでなく引き直した重さにする
+    assert (row["severity"], row["decided_severity"], row["check"]["rule"]) == ("major", "critical", "protect_open")
+    assert row["check"]["lowered"] is False
     assert (checked.returned, checked.fresh) == (frozenset({"p-1"}), frozenset())
 
 
@@ -205,6 +206,27 @@ def test_issue_5271_7_found_revives_a_fixed_finding_and_warns_for_missing_axes()
     checked = journal.apply_checks(["r1-1"], _answered(main_flow=None, causes=False, found=found), CTX)
     assert checked.returned == frozenset({"r0-1"}) and journal.revived == ["r0-1"]
     assert len(journal.warnings) == 1 and "r0-1" in journal.warnings[0]
+
+
+@pytest.mark.parametrize(
+    "change, asked",
+    [({}, True), ({"outcome": fin.FIXED}, False), ({"parked": True}, False)],
+    ids=["unresolved", "fixed", "parked"],
+)
+def test_issue_5271_found_left_unresolved_is_asked_once_in_the_next_round(change: dict, asked: bool) -> None:
+    """前のラウンドの `found` は、相手役が出し直さなくても次のラウンドで判定役へ渡す候補に 1 度だけ入る。"""
+    journal, _ = _judged_procedure([], _found())
+    journal.rows["r1-1.found"] |= change
+    journal.enter(2, [], ctx=CTX)
+    assert journal.fresh == (["r1-1.found"] if asked else [])
+    journal.enter(3, [], ctx=CTX)
+    assert journal.fresh == []
+
+
+def test_issue_5271_found_raised_again_with_other_content_is_not_asked() -> None:
+    journal, _ = _judged_procedure([], _found())
+    journal.enter(2, [{**_found(), "impact": "設定が消える", "by": "codex"}], ctx=CTX)
+    assert journal.fresh == []
 
 
 def test_issue_5271_checked_without_answers_still_counts_the_new_findings() -> None:

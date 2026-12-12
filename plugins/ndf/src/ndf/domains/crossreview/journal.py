@@ -66,6 +66,8 @@ RAISERS = "raisers"
 RECHECKED = "相手役が今のコミットに残っていないと確かめた"
 # 判定役が手順書の指摘と同じ箇所で見つけた別の被害の経路（回答の `found`）から作った行の担当と、元の id に足す語（#5271）
 BY_JUDGE, FOUND = "verify", "found"
+# `found` で新しく出たか戻った行が、まだ判定役へ渡っていない印（次の `enter` で候補 `fresh` に入れて外す。#5271）
+FOUND_UNASKED = "found_unasked"
 
 
 def new_occurrence() -> str:
@@ -359,7 +361,8 @@ class FindingJournal:
         self.rows: dict[str, dict[str, Any]] = {str(f["id"]): f for f in rows if isinstance(f, dict) and "id" in f}
         # 直した・見送ったのに出し直されて未解決へ戻した指摘の id（呼び手が古いスレッドの記録を切り離す。PR 3944 の r6-6）
         self.revived: list[str] = []
-        # 最後の `enter` で新しく出たか戻った指摘のうち、判定役へ渡す候補の id（`_askable`。#4363）
+        # 最後の `enter` で新しく出たか戻った指摘と、前のラウンドの `found` から残る指摘のうち、判定役へ渡す候補の id
+        # （`_askable`。#4363・#5271）
         self.fresh: list[str] = []
         # 最後の `enter` で出た指摘の id、そのうち直した後に戻った指摘の id（`sort` が使う。#3780）
         self.raised_ids: list[str] = []
@@ -401,7 +404,7 @@ class FindingJournal:
         MVV の項目、`mvv` はその識別子。見送り済みは扱わず（MVV が変わっていれば判定し直す）、
         直した指摘が戻れば未解決へ戻す。同じ指摘がより重い重要度で出し直されたら（同じラウンドの中でも）重い方を残す。
         収束の妨げになるかは、ラウンドのすべての指摘を重ねた後の重さで決める。判定役へ渡す候補 `fresh` は、新しく出たか
-        戻った指摘のうち `_askable` が通すものである（#4363）。重さは `ctx` の表（`severity_decide`）が決め、相手役が書いた重要度は
+        戻った指摘と、前のラウンドの `found` から未解決のまま残る指摘のうち、`_askable` が通すものである（#4363・#5271）。重さは `ctx` の表（`severity_decide`）が決め、相手役が書いた重要度は
         読まない。`ctx` が無ければ `ValueError`（呼び忘れを黙って通さない。#5271）。"""
         if ctx is None:
             raise ValueError("enter には重さの表の文脈 ctx が要る")
@@ -414,11 +417,20 @@ class FindingJournal:
             self._enter_one(item, entry, ctx)
         self._settle(entry)
         back, same = set(self.revived[before:]), entry.reports
-        self.fresh = [fid for fid in dict.fromkeys(entry.arrived) if _askable(self.rows[fid], same[fid], fid in back, ctx)]
+        asking = dict.fromkeys([*entry.arrived, *self._found_unasked()])
+        self.fresh = [fid for fid in asking if _askable(self.rows[fid], same.get(fid, ()), fid in back, ctx)]
         weak = [fid for fid in same if self._weak(same[fid], ctx)]
         self.warnings = [*_mvv_warnings(round_no, entry.unknown), *_axis_warnings(round_no, weak)]
         self.entered_serious = [fid for fid, seen in entry.reported.items() if _serious(seen)]
         return self.heavy_keys()
+
+    def _found_unasked(self) -> list[str]:
+        """前のラウンドの `found` から未解決のまま残り、まだ判定役へ渡していない指摘の id。渡すのは 1 度だけなので印を外す。直さずに
+        残している指摘は修正担当へ渡らないので、残すのをやめるまで待つ。"""
+        rows = {fid: row for fid, row in self.rows.items() if FOUND_UNASKED in row and not row.get(PARKED)}
+        for row in rows.values():
+            del row[FOUND_UNASKED]
+        return [fid for fid, row in rows.items() if row.get("outcome") == fin.UNRESOLVED]
 
     def _enter_one(self, item: dict[str, Any], entry: _Entry, ctx: severity_decide.Context, fid: Optional[str] = None) -> Optional[str]:
         """指摘 1 件を、同じ本文のキーの行があればそれに重ねて入れ、入れた行の id を返す（本文が無ければ None）。`fid` は新しい行にするときの id。"""
@@ -595,7 +607,7 @@ class FindingJournal:
         if verdict.causes is False:
             # 成り立たない手順書の指摘。同じ回答の保護の種類は使わない（別の経路は `found` に書かれる）
             check |= {"tracks": [], "rule": severity_decide.UNFOUNDED}
-            severity, added = criteria_decide.heaviest_light(), False
+            severity = criteria_decide.heaviest_light()
         else:
             axes = verify_decide.reaxed(row, verdict, criteria_decide.protect_kinds())
             added = bool(axes.protect) and not row.get(PROTECT)
@@ -609,14 +621,14 @@ class FindingJournal:
             if added:
                 row |= {PROTECT: list(axes.protect), **{key: getattr(axes, key) for key in severity_decide.GROUNDS}}
         check[criteria_decide.LOWERED] = not criteria_decide.blocking(severity)
-        if added or check[criteria_decide.LOWERED]:
-            # 引き継いだ指摘は表で決めた重さ（`decided_severity`）を持たないので、引き直す前の重さを残す
-            row.setdefault(criteria_decide.DECIDED, row.get("severity"))
-            row["severity"] = severity
+        # 引き継いだ指摘は表で決めた重さ（`decided_severity`）を持たないので、引き直す前の重さを残す
+        row.setdefault(criteria_decide.DECIDED, row.get("severity"))
+        row["severity"] = severity
 
     def _enter_found(self, found: Mapping[str, Mapping[str, Any]], ctx: severity_decide.Context) -> None:
         """判定役が指摘（`found` のキーの id）を確かめる中で見つけた別の被害の経路を、相手役の指摘と同じ入れ方で入れる。新しい行の id は
-        `<元の id>.found`。同じラウンドでは判定役へ渡さないので、候補 `fresh` には足さない。"""
+        `<元の id>.found`。同じラウンドでは判定役へ渡さないので候補 `fresh` には足さず、新しく出たか戻った行に、次のラウンドで渡す印
+        （`FOUND_UNASKED`）を付ける。"""
         entry = self._entry
         entry.unknown, entry.by_key = [], {f.get("key"): f for f in self.rows.values()}
         # 担当は相手役の席でないので、席ごとの効果指標（`RAISERS`）に数えない
@@ -624,10 +636,12 @@ class FindingJournal:
         _unlower(entry.by_key, list(told.values()), ctx)
         entered: list[str] = []
         for fid, item in told.items():
-            wanted = self._free_id(f"{fid}.{FOUND}")
+            wanted, before = self._free_id(f"{fid}.{FOUND}"), len(entry.arrived)
             into = self._enter_one(item, entry, ctx, wanted)
             if into == wanted:
                 self.rows[into]["by"] = BY_JUDGE
+            for arrived in entry.arrived[before:]:
+                self.rows[arrived][FOUND_UNASKED] = True
             if into is not None and self._weak([item], ctx):
                 entered.append(into)
         self._settle(entry)
