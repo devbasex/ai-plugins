@@ -106,13 +106,14 @@
         "plugins/ndf/src/ndf/domains/backlog/plan_decide.py",
         "plugins/ndf/src/ndf/domains/backlog/reparent.py",
         "plugins/ndf/src/ndf/domains/backlog/issues_gh.py",
+        "plugins/ndf/src/ndf/domains/backlog/issues_redmine.py",
         "plugins/ndf/src/ndf/domains/backlog/cli.py",
         "plugins/ndf/contracts/domains/ndf-files.json",
         "plugins/ndf/docs/contracts/files.md",
         "plugins/ndf/tests/domains/backlog/test_apply_actions.py",
         "plugins/ndf/tests/domains/backlog/test_issues_cli.py"
       ],
-      "lines": 600,
+      "lines": 560,
       "criteria": [
         "5281:7",
         "5281:11",
