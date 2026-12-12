@@ -60,9 +60,12 @@ _REPO_URL = re.compile(
 _REPO_REF = re.compile(r"(?<![\w./-])(?P<repo>[A-Za-z0-9-]+/[A-Za-z0-9._-]+)#\d+", re.ASCII)
 # リポジトリへの参照の形（URL を先に置き換えてから番号の形を見る）
 _REPO_PATTERNS = (_REPO_URL, _REPO_REF)
-# `Publisher.guarded_each` が調べる 1 語（空白・引用符・括弧・句読点・ASCII でない文字で切る）と、語の中の区切り（`%2F` を含む）
-_WORD = re.compile(r"[^\s\"'`<>()\[\]{}|,;*\u0080-\U0010ffff]+")
+# `Publisher.guarded_each` が調べる 1 語。バッククォートか二重引用符で囲んだ 1 行の全体か、空白と文の句読点で切った語。ファイル名や URL に
+# 使える文字（日本語・`,`・括弧など）では切らず、前後の括弧と句読点だけを語から外す。区切りは `%2F` を含む
+_WORD = re.compile(r"`[^`\n]+`|\"[^\"\n]+\"|[^\s`\"、。，；！？]+")
+_OPENING, _CLOSING = "`\"'([{<*,;（「『【［〈《", "`\"')]}>*,;.:!?）」』】］〉》…"
 _SEPARATOR = re.compile(r"/|\\|%(?:25)*2f", re.IGNORECASE)
+_ASCII_RUN = re.compile(r"[!-~]+")
 # 残してよいかを照会で確かめる表記。ポート・クエリ・`blob` のパスなど、ほかの部分を持つ URL は照会せずに全体を伏せる
 _FULL_NAME = r"(?P<repo>[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+)"
 _REPO_PAGE = re.compile(
@@ -114,8 +117,8 @@ class _Slashed(NamedTuple):
 
     start: int
     end: int
-    repo: Optional[str]
-    url: bool
+    repo: Optional[str] = None
+    url: bool = False
 
 
 class Published(NamedTuple):
@@ -168,19 +171,31 @@ def _overlaps(span: tuple[int, int], spans: Sequence[tuple[int, int]]) -> bool:
     return any(start < span[1] and span[0] < end for start, end in spans)
 
 
-def _slashed(text: str) -> list[_Slashed]:
-    """2 つ以上の部分を `/` などでつないだ語（パス・URL・完全名・語の組）。秘密と重なる語は、確かめる完全名を持たない。"""
-    secrets = run_log.secret_spans(text)
+def _slashed_at(text: str, start: int, end: int) -> _Slashed:
+    """原文の範囲 `start`〜`end` の語が、残してよいかを照会で確かめる表記（`_REPO_PAGE`・`_REPO_NAME`）かを見分ける。
+
+    URL の前後に日本語の文が空白なしで続くときは、URL の所だけを語の範囲にする。`/` で終わる URL の後ろは URL の続きと読む。
+    """
+    word = text[start:end]
+    runs = list(_ASCII_RUN.finditer(word))
+    run = runs[0] if len(runs) == 1 else None
+    if run is not None and (page := _REPO_PAGE.fullmatch(run[0])) and (run.end() == len(word) or not run[0].endswith("/")):
+        return _Slashed(start + run.start(), start + run.end(), page["repo"].lower().removesuffix(".git"), True)
+    name = _REPO_NAME.fullmatch(word)
+    return _Slashed(start, end, name["repo"].lower().removesuffix(".git") if name else None)
+
+
+def _slashed(text: str, secrets: Sequence[tuple[int, int]]) -> list[_Slashed]:
+    """`/` などの区切りを含む語（パス・URL・完全名・語の組）。秘密の範囲 `secrets` と重なる語は、確かめる完全名を持たない。"""
     out: list[_Slashed] = []
     for m in _WORD.finditer(text):
-        word = m[0].rstrip(".:!?")
-        if sum(any(c.isalnum() for c in part) for part in _SEPARATOR.split(word)) < 2:
+        start = m.end() - len(m[0].lstrip(_OPENING + " \t"))
+        end = m.start() + len(m[0].rstrip(_CLOSING + " \t"))
+        pieces = text[start:end].split()
+        if not any(_SEPARATOR.search(piece) and any(c.isalnum() for c in piece) for piece in pieces):
             continue
-        span = (m.start(), m.start() + len(word))
-        page = _REPO_PAGE.fullmatch(word)
-        hit = page or _REPO_NAME.fullmatch(word)
-        clean = hit is not None and not _overlaps(span, secrets) and run_log.redact(hit["repo"]) == hit["repo"]
-        out.append(_Slashed(*span, hit["repo"].lower().removesuffix(".git") if hit and clean else None, page is not None))
+        found = _slashed_at(text, start, end)
+        out.append(_Slashed(start, end) if _overlaps((start, end), secrets) else found)
     return out
 
 
@@ -256,6 +271,21 @@ def _drop_accounts(text: str, accounts: Iterable[str]) -> tuple[str, int]:
     return pattern.subn(ACCOUNT_TEXT, text)
 
 
+def _drop_personal(text: str, accounts: Iterable[str]) -> Scrubbed:
+    """利用者のホーム・メール・手元のアカウント名を伏せる。"""
+    dropped: dict[str, int] = {}
+    steps = (
+        (DropKind.HOME, lambda t: _HOME.subn(HOME_TEXT, t)),
+        (DropKind.EMAIL, _drop_emails),
+        (DropKind.ACCOUNT, lambda t: _drop_accounts(t, accounts)),
+    )
+    for kind, step in steps:
+        text, n = step(text)
+        if n:
+            dropped[kind] = n
+    return Scrubbed(text, dropped)
+
+
 def scrub(
     text: str,
     public: bool,
@@ -271,17 +301,10 @@ def scrub(
     （None なら秘密の環境変数の値、`[]` なら秘密の形だけ。`_hidden_spans`）。
     """
     text, dropped = _drop_hidden(text, set(private_repos) if public else set(), bare, secrets)
-    if public:
-        steps = (
-            (DropKind.HOME, lambda t: _HOME.subn(HOME_TEXT, t)),
-            (DropKind.EMAIL, _drop_emails),
-            (DropKind.ACCOUNT, lambda t: _drop_accounts(t, accounts)),
-        )
-        for kind, step in steps:
-            text, n = step(text)
-            if n:
-                dropped[kind] = n
-    return Scrubbed(text, dropped)
+    if not public:
+        return Scrubbed(text, dropped)
+    personal = _drop_personal(text, accounts)
+    return Scrubbed(personal.text, dropped | personal.dropped)
 
 
 # 伏せ字の規則を当てる範囲を返す関数（本文 → 始まりと終わりの組。`Publisher.guarded` の `steady`）
@@ -468,8 +491,11 @@ class Publisher:
         `guarded` は参照の形に当たる所だけを伏せる。ここでは逆に、区切りを含む語（`_slashed`）をすべて伏せ、公開と確かめた
         リポジトリだけを残す。パスの中のリポジトリ名は、通常のパスと形で区別できないためである。照会するのは、GitHub の URL で本文に
         出るリポジトリと書き先だけで、ほかの語は非公開のパスかもしれないので GitHub へ送らない。照会は全体で 1 回にまとめる。
+        秘密の範囲は本文ごとに原文で 1 回だけ求め、照会してよいかの判断と伏せ字の両方に使う。
         """
-        found = [_slashed(text) for text in texts]
+        values = run_log.secret_values()
+        secrets = [run_log.secret_spans(text, values) for text in texts]
+        found = [_slashed(text, spans) for text, spans in zip(texts, secrets)]
         own = self.hub.repo.lower()
         asked = {w.repo for words in found for w in words if w.repo is not None and (w.url or w.repo == own)}
         failed: set[str] = set()
@@ -479,14 +505,14 @@ class Publisher:
             failed = {r for r in asked if r not in self._seen}
         public = {r for r in asked if self._seen.get(r) == PUBLIC}
         out: list[Optional[str]] = []
-        for text, words in zip(texts, found):
+        for text, hidden, words in zip(texts, secrets, found):
             if any(w.repo in failed for w in words):
                 out.append(None)
                 continue
-            marked = [(start, end, True) for start, end in run_log.secret_spans(text)]
+            marked = [(start, end, True) for start, end in hidden]
             marked += [(w.start, w.end, False) for w in words if w.repo not in public]
             spans = [(start, end, run_log.MASK if secret else PATH_TEXT) for start, end, secret in run_log.union_marked_spans(marked)]
-            out.append(scrub(run_log.replace_spans(text, spans), True, (), self.accounts).text)
+            out.append(_drop_personal(run_log.replace_spans(text, spans), self.accounts).text)
         return out
 
     def guarded(self, *texts: str, assume_public: bool = False, steady: Optional[Steady] = None) -> tuple[list[str], dict[str, int]]:
