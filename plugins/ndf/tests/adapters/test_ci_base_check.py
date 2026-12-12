@@ -274,22 +274,59 @@ def test_an_ignored_file_in_the_place_of_an_added_folder_is_kept(world: World, t
     assert world.head() == before and (world.unit / "cache").read_text(encoding="utf-8") == "mine\n"
 
 
-def test_a_merge_that_went_to_another_branch_is_not_reported_as_merged(
-    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # 確かめた直後に、同じ SHA の別のブランチへ切り替わる。ユニットのブランチは進んでいないので `merged` を真にしない
-    world.unit_commit({"u.txt": "unit\n"})
-    world.advance_base({"b.txt": "base\n"})
-    before, real = world.head(), git_mod.Git.merge_ff
+def _refs(repo: Path) -> dict[str, str]:
+    """ブランチの名前 → SHA。"""
+    rows = git_sandbox.sh(repo, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads").splitlines()
+    return dict(row.split() for row in rows)
 
-    def switched(self: git_mod.Git, ref: str, *options: str) -> Any:
-        git_sandbox.sh(world.unit, "switch", "-q", "-c", "other")
+
+def _other_with_a_file(world: World) -> str:
+    """作業場所に、マージの起点から切ってファイル `o.txt` を足したブランチ `other` を作る（HEAD はユニットのブランチのまま）。"""
+    git_sandbox.sh(world.unit, "switch", "-q", "-c", "other", world.start)
+    sha = world.commit(world.unit, {"o.txt": "other\n"}, "other")
+    git_sandbox.sh(world.unit, "switch", "-q", UNIT)
+    return sha
+
+
+@pytest.mark.parametrize("conflict", [False, True])
+@pytest.mark.parametrize("move", ["same-sha", "other-files", "reset-soft"])
+def test_a_switch_while_the_worktree_is_updated_is_refused_and_leaves_other_branches_alone(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, conflict: bool, move: str
+) -> None:
+    # 押さえた後、作業場所を更新する直前に、同じ SHA の新しいブランチへ・ファイルの違うブランチへ切り替えるか、HEAD を祖先へ戻す。
+    # どれも Git が断り（index と HEAD・ブランチのロック）、ユニットのブランチへのマージだけが進む。`other` の参照・index・worktree は変わらない
+    other = _other_with_a_file(world)
+    unit = world.unit_commit({"a.txt": "unit\n"} if conflict else {"u.txt": "unit\n"})
+    world.advance_base({"b.txt": "base\n", **({"a.txt": "base\n"} if conflict else {})})
+    real, refused = git_mod.Git.merge_ff, []
+    move_args = {
+        "same-sha": ("switch", "-q", "-c", "late"),
+        "other-files": ("switch", "-q", "other"),
+        "reset-soft": ("reset", "-q", "--soft", world.start),
+    }
+
+    def moving(self: git_mod.Git, ref: str, *options: str) -> Any:
+        refused.append(git_mod.Git(world.unit).attempt(*move_args[move]).returncode)
         return real(self, ref, *options)
 
-    monkeypatch.setattr(git_mod.Git, "merge_ff", switched)
+    monkeypatch.setattr(git_mod.Git, "merge_ff", moving)
     code, out = _run(tmp_path)
-    assert (code, out["status"], out["metrics"]["merged"]) == (0, "ok", False)
-    assert git_sandbox.sh(world.unit, "rev-parse", UNIT, strip=True) == before
+    assert refused and refused[0] != 0
+    assert _cause(out) == ("base_conflict" if conflict else "base_merged")
+    # HEAD はユニットのブランチのまま。ユニットのブランチはマージのコミットへ進むか（衝突なし）、確かめた SHA のまま（衝突あり）
+    assert git_sandbox.sh(world.unit, "symbolic-ref", "HEAD", strip=True) == f"refs/heads/{UNIT}"
+    refs = _refs(world.unit)
+    assert refs["other"] == other and refs.get("late", unit) == unit
+    assert (refs[UNIT] == unit) == conflict and world.merging() == conflict
+    # worktree と index: `other` のファイルは入らず、マージ先のファイルが入る
+    assert not (world.unit / "o.txt").exists() and (world.unit / "b.txt").read_text(encoding="utf-8") == "base\n"
+    assert "o.txt" not in git_sandbox.sh(world.unit, "ls-files")
+    # `other` の中身はそのまま（切り替えて確かめる）
+    if conflict:
+        git_sandbox.sh(world.unit, "merge", "--abort")
+    git_sandbox.sh(world.unit, "switch", "-q", "other")
+    assert sorted(git_sandbox.sh(world.unit, "ls-files", strip=True).split()) == ["a.txt", "o.txt"]
+    assert git_sandbox.sh(world.unit, "status", "--porcelain", "--untracked-files=no") == ""
 
 
 def test_an_ignored_file_made_just_before_the_update_is_kept(world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -337,16 +374,66 @@ def test_ignored_files_are_kept_when_the_merge_target_conflicts(world: World, tm
     assert (world.unit / "out.log").read_text(encoding="utf-8") == "mine\n"
 
 
-@pytest.mark.parametrize("move", ["commit", "reset", "switch"])
-def test_a_head_that_moved_after_the_check_is_not_merged_over(
-    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, move: str
+def test_an_ignored_file_made_just_before_the_conflict_is_expanded_is_kept(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # 確かめの後、作業場所を書き換える前の確かめ直しまでに HEAD が動く（ユニットのコミットが進む・HEAD が祖先へ戻る・同じ SHA の
-    # 別のブランチへ切り替わる）。どの動きでも参照・index・worktree を変えない
-    unit = world.unit_commit({"u.txt": "unit\n"})
-    world.advance_base({"b.txt": "base\n"})
+    # 押さえた後、衝突を展開する直前にビルドが無視対象のファイルを作る。展開する Git の 1 回の操作が上書きを断り、何も変えない
+    world.unit_commit({".gitignore": "*.log\n", "a.txt": "unit\n"})
+    world.advance_base({"out.log": "base\n", "a.txt": "base\n"})
+    real = git_mod.Git.merge_ff
+
+    def building(self: git_mod.Git, ref: str, *options: str) -> Any:
+        (world.unit / "out.log").write_text("mine\n", encoding="utf-8")
+        return real(self, ref, *options)
+
+    monkeypatch.setattr(git_mod.Git, "merge_ff", building)
+    before = world.state()
+    code, out = _run(tmp_path)
+    assert (code, out["status"], out["metrics"]["result"]) == (0, "ok", record.UNKNOWN)
+    assert world.state() == before and not world.merging()
+    assert (world.unit / "out.log").read_text(encoding="utf-8") == "mine\n"
+    assert not (world.unit / ".git" / "index.lock").exists()
+
+
+def test_a_failure_after_the_conflict_is_expanded_puts_everything_back(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 衝突を worktree へ展開した後、`MERGE_HEAD` などを書けない。展開と書いたファイルを戻し、参照・index・worktree を変えない
+    world.unit_commit({"a.txt": "unit\n"})
+    world.advance_base({"a.txt": "base\n", "b.txt": "base\n"})
+    real = ci_base_check.git_index.Hold.put
+
+    def failing(self: Any, name: str, text: str) -> None:
+        if name == "MERGE_MSG":
+            raise OSError("書けない")
+        real(self, name, text)
+
+    monkeypatch.setattr(ci_base_check.git_index.Hold, "put", failing)
+    before = world.state()
+    code, out = _run(tmp_path)
+    assert (code, out["status"], out["metrics"]["result"]) == (0, "ok", record.UNKNOWN)
+    assert world.state() == before and not world.merging() and not (world.unit / "b.txt").exists()
+    assert (world.unit / "a.txt").read_text(encoding="utf-8") == "unit\n"
+    assert not (world.unit / ".git" / "MERGE_MODE").exists() and not (world.unit / ".git" / "index.lock").exists()
+
+
+@pytest.mark.parametrize("conflict", [False, True])
+@pytest.mark.parametrize("move", ["commit", "reset", "switch", "other-files"])
+def test_a_head_that_moved_after_the_check_is_not_merged_over(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, move: str, conflict: bool
+) -> None:
+    # 確かめの後、作業場所を押さえる前に HEAD が動く（ユニットのコミットが進む・HEAD が祖先へ戻る・同じ SHA の別のブランチへ
+    # 切り替わる・ファイルの違うブランチへ切り替わる）。どの動きでも、衝突の有無によらず参照・index・worktree を変えない
+    other = _other_with_a_file(world)
+    unit = world.unit_commit({"a.txt": "unit\n"} if conflict else {"u.txt": "unit\n"})
+    world.advance_base({"b.txt": "base\n", **({"a.txt": "base\n"} if conflict else {})})
     real = git_merge.merge_check
-    expected = {"commit": (UNIT, {}), "reset": (UNIT, {UNIT: world.start}), "switch": ("other", {UNIT: unit, "other": unit})}
+    expected = {
+        "commit": (UNIT, {}),
+        "reset": (UNIT, {UNIT: world.start}),
+        "switch": ("late", {UNIT: unit, "late": unit}),
+        "other-files": ("other", {UNIT: unit}),
+    }
     branch, heads = expected[move]
 
     def moving(scratch: git_merge.Scratch, unit_sha: str, base: str) -> git_merge.MergeCheck:
@@ -354,22 +441,23 @@ def test_a_head_that_moved_after_the_check_is_not_merged_over(
         if move == "commit":
             heads[UNIT] = world.unit_commit({"late.txt": "late\n"})
         else:
-            git_sandbox.sh(world.unit, *(("reset", "-q", "--hard", world.start) if move == "reset" else ("switch", "-q", "-c", "other")))
+            args = {
+                "reset": ("reset", "-q", "--hard", world.start),
+                "switch": ("switch", "-q", "-c", "late"),
+                "other-files": ("switch", "-q", "other"),
+            }
+            git_sandbox.sh(world.unit, *args[move])
         return got
 
     monkeypatch.setattr(ci_base_check.git_merge, "merge_check", moving)
     code, out = _run(tmp_path)
     assert (code, out["status"], out["metrics"]["merged"]) == (0, "ok", False)
     # 参照: 動かした後のブランチの SHA のまま（マージのコミットへ進んでいない）
-    refs = dict(
-        line.split()
-        for line in git_sandbox.sh(world.unit, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads").splitlines()
-    )
-    assert refs == {SPRINT: world.start, **heads}
-    # index と worktree: 今のブランチの HEAD と同じで、マージ先のファイルは入っていない
+    assert _refs(world.unit) == {SPRINT: world.start, "other": other, UNIT: unit, **heads}
+    # index と worktree: 今のブランチの HEAD と同じで、マージ先のファイルも衝突も入っていない
     assert git_sandbox.sh(world.unit, "status", "--porcelain", "-b", "--untracked-files=no", strip=True) == f"## {branch}"
-    assert not (world.unit / "b.txt").exists()
-    assert (world.unit / "u.txt").exists() == (move != "reset") and (world.unit / "late.txt").exists() == (move == "commit")
+    assert not (world.unit / "b.txt").exists() and not world.merging()
+    assert (world.unit / "o.txt").exists() == (move == "other-files") and (world.unit / "late.txt").exists() == (move == "commit")
     assert world.record().check.result == record.UNKNOWN  # type: ignore[union-attr]
 
 

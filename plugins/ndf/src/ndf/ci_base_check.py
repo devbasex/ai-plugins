@@ -28,7 +28,6 @@ from ndf import cli
 from ndf.adapters import git as git_mod
 from ndf.adapters import git_index, git_merge, git_remote
 from ndf.adapters.git import MERGE_HEAD, Git, GitError
-from ndf.adapters.git_untracked import untracked_in_the_way
 from ndf.ci_base_record import CLEAN, CONFLICT, UNKNOWN, UP_TO_DATE, CheckField, FailField, Pair
 from ndf.contracts import result
 from ndf.core import places
@@ -38,7 +37,8 @@ TOOL = cli.tool_of("ndf.ci_cli")
 MERGING, DIRTY, CLEAN_TREE = "merging", "dirty", "clean"
 # Git が `--attr-source` を知らない（2.41 より前）ときの記録の理由。`run_check` はこの理由で、作業場所のマージでマージ先を反映する行へ進む
 OLD_GIT = "Git が古く（2.41 より前）、設定を外した確かめができない"
-STARTED, CONFLICTED, REFUSED = "started", "clash", "refused"
+STARTED, CONFLICTED = "started", "clash"
+_IN_THE_WAY = "無視対象か追跡していないファイル・未コミットの変更を上書きするので、作業場所を進めなかった"
 
 
 class Target(NamedTuple):
@@ -88,10 +88,10 @@ def _worktree_state(g: Git) -> str:
     return DIRTY if g.run("status", "--porcelain", "--untracked-files=no").strip() else CLEAN_TREE
 
 
-def _still_as_checked(g: Git, branch: str, head_sha: str) -> bool:
-    """作業場所を書き換える直前に、ブランチ・HEAD・状態が確かめたときのままか。読めなければ偽。"""
+def _clean_as_checked(g: Git) -> bool:
+    """押さえた後の index で、作業場所が確かめたときのまま（マージの途中でなく、追跡するファイルに未コミットの変更が無い）か。"""
     try:
-        return g.head_name() == branch and g.rev_parse("HEAD") == head_sha and _worktree_state(g) == CLEAN_TREE
+        return _worktree_state(g) == CLEAN_TREE
     except GitError:  # noqa: NDF401 外部コマンド: 読めなければ書き換えない（呼び手が UNKNOWN で ok にする）
         return False
 
@@ -134,39 +134,40 @@ def _checked(g: Git, scratch: Callable[[], git_merge.Scratch], target: Target, p
     return Checked(field, tree, _put_check(g, target, field))
 
 
-def _merge_clean(g: Git, tree: str, head_sha: str, base_sha: str, base: str, branch: str) -> bool:
-    """確かめたツリーでマージのコミット（親は確かめた HEAD とマージ先）を作り、ブランチと作業場所を進める。進んだら真。
+def _merge_clean(g: Git, tree: str, head_sha: str, base_sha: str, base: str, branch: str) -> None:
+    """確かめたツリーでマージのコミット（親は確かめた HEAD とマージ先）を作り、ブランチと作業場所を進める。進めなければ `GitError`。
 
-    親を確かめた HEAD に固定するので、HEAD が別のコミットへ進んでいれば進めない。無視対象のファイルは `--no-overwrite-ignore` で守る。
-    進んだかは `branch` の指すコミットで決める（直前に別のブランチへ切り替わっていれば、進んだのは `branch` でない）。
+    ブランチ・index・worktree は `git_index.hold_branch` で押さえて進める。HEAD が確かめたブランチを指し、そのブランチが確かめた HEAD の
+    ままのときだけ進み、無視対象のファイルを上書きするなら Git が断る。
     """
-    try:
-        made = git_index.commit_tree(g, tree, head_sha, base_sha, message=f"Merge branch '{base}' into unit")
-    except GitError:  # noqa: NDF401 外部コマンド: 作れなければ書き換えない（呼び手が UNKNOWN で ok にする）
-        return False
-    return g.merge_ff(made, "--no-overwrite-ignore").returncode == 0 and g.commit_or_none(f"refs/heads/{branch}") == made
+    made = git_index.commit_tree(g, tree, head_sha, base_sha, message=f"Merge branch '{base}' into unit")
+    with git_index.hold_branch(g, branch, head_sha, made, _clean_as_checked, f"base-check: merge {base}") as hold:
+        if not hold.advance(made):
+            raise git_index.Unmoved(_IN_THE_WAY)
 
 
-def _merge_in_worktree(g: Git, base_sha: str) -> tuple[str, tuple[str, ...]]:
-    """作業場所へ `git merge --no-commit --no-ff` を打つ。
+def _merge_in_worktree(g: Git, base_sha: str, head_sha: str, base: str, branch: str) -> tuple[str, tuple[str, ...]]:
+    """作業場所の設定でマージしたツリー（`merge-tree`）を、`git merge --no-commit --no-ff` と同じ形で作業場所へ展開する。
 
-    `git merge` の `--no-overwrite-ignore` は fast-forward にしか効かず、ここでは無視対象のファイルを上書きする。始める前に
-    `untracked_in_the_way` で確かめる。返す値は、`STARTED`（衝突なし。`MERGE_HEAD` が残る）・`CONFLICTED`・`REFUSED`（マージが
-    始まらない。作業場所は変わらない）と、衝突したファイル。
+    worktree と index は衝突のマーカーを入れたツリーへ進め、衝突したファイルは index にステージ 1〜3 を置き、`MERGE_HEAD` を残す。展開は
+    `git_index.hold_branch` で押さえて行い、無視対象のファイルを上書きするなら Git が断る。返す値は、`STARTED`（衝突なし）か
+    `CONFLICTED` と、衝突したファイル。展開できなければ `GitError`（作業場所は変わらない）。
     """
-    if untracked_in_the_way(g, base_sha, since="HEAD"):
-        return REFUSED, ()
-    done = g.attempt("merge", "--no-commit", "--no-ff", "--", base_sha)
-    if g.commit_or_none(MERGE_HEAD) is None:
-        return REFUSED, ()
-    unmerged = _conflicted_paths(g)
-    return (CONFLICTED if done.returncode != 0 or unmerged else STARTED), unmerged
-
-
-def _conflicted_paths(g: Git) -> tuple[str, ...]:
-    """衝突して統合できていないファイル。`ls-files --unmerged -z` の `<モード> <SHA> <ステージ>\t<パス>` を、パスの重複を除いて返す。"""
-    entries = g.run("ls-files", "--unmerged", "-z").split("\0")
-    return tuple(dict.fromkeys(entry.partition("\t")[2] for entry in entries if entry))
+    tree, *rest = g.run_bytes("merge-tree", "--write-tree", "--no-messages", "-z", head_sha, base_sha, codes=(0, 1)).split(b"\0")
+    stages = [entry for entry in rest if entry]
+    unmerged = tuple(dict.fromkeys(os.fsdecode(entry.partition(b"\t")[2]) for entry in stages))
+    message = f"Merge branch '{base}' into unit"
+    made = git_index.commit_tree(g, tree.decode(), head_sha, message=message)
+    with git_index.hold_branch(g, branch, head_sha, None, _clean_as_checked, f"base-check: start merging {base}") as hold:
+        if not hold.advance(made):
+            raise git_index.Unmoved(_IN_THE_WAY)
+        if stages:
+            hold.put_conflicts(stages, len(head_sha))
+        hold.put(MERGE_HEAD, f"{base_sha}\n")
+        hold.put("MERGE_MODE", "no-ff")
+        conflicts = "".join(f"#\t{p}\n" for p in unmerged)
+        hold.put("MERGE_MSG", f"{message}\n" + (f"\n# Conflicts:\n{conflicts}" if conflicts else ""))
+    return (CONFLICTED if unmerged else STARTED), unmerged
 
 
 # --- ユニットのプランの 1 回 ----------------------------------------------------------------------------------------
@@ -343,21 +344,20 @@ def _leave_unknown(run: _Run, pair: Pair, reason: str) -> dict:
 
 
 def _clean_merge(run: _Run, pair: Pair, tree: str) -> dict:
-    if not _still_as_checked(run.g, run.branch, pair.unit):
-        return _leave_unknown(run, pair, "確かめの後に作業場所が変わったので、書き換えなかった")
-    if not _merge_clean(run.g, tree, pair.unit, pair.base, run.base, run.branch):
-        return _leave_unknown(run, pair, "確かめたツリーのマージのコミットで作業場所を進められなかった")
+    try:
+        _merge_clean(run.g, tree, pair.unit, pair.base, run.base, run.branch)
+    except (GitError, OSError) as exc:
+        return _leave_unknown(run, pair, f"確かめたツリーのマージのコミットで作業場所を進められなかった: {exc}")
     run.metrics["merged"] = True
     return run.stopped("base_merged", f"{run.base} をマージのコミットでマージした。push の経路へ戻る")
 
 
 def _worktree_merge(run: _Run, pair: Pair, field: CheckField) -> dict:
     """作業場所の設定でマージを始める行（確かめの結果が衝突・ドライバが関わる・Git が古い）。"""
-    if not _still_as_checked(run.g, run.branch, pair.unit):
-        return _leave_unknown(run, pair, "確かめの後に作業場所が変わったので、書き換えなかった")
-    state, found = _merge_in_worktree(run.g, pair.base)
-    if state == REFUSED:
-        return _leave_unknown(run, pair, "無視対象か追跡していないファイルを上書きするので、マージを始められなかった")
+    try:
+        state, found = _merge_in_worktree(run.g, pair.base, pair.unit, run.base, run.branch)
+    except (GitError, OSError) as exc:
+        return _leave_unknown(run, pair, f"マージを始められなかった: {exc}")
     run.metrics["files"] = list(dict.fromkeys((*field.files, *found)))
     if state == CONFLICTED or field.result == CONFLICT:
         return run.stopped("base_conflict", f"{run.base} との衝突を作業場所へ展開した: {', '.join(run.metrics['files'])}")
