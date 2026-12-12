@@ -1,16 +1,19 @@
 {
-  "summary": "直す担当（作業 ci-fix・fix）の直しがテストを弱めたかを、差分から見分ける形。test_paths はテストのファイルの形で、末尾が / の行はディレクトリの 1 ステップの名前、ほかはファイル名全体を fnmatch の形で照らす（領域の表 domains/test-files.json の役割 test の名前の行も合わせて使うので、その表に無い形もここに置く）。skip_markers は、足した行に re.search で当たれば skip の抑制コメントを足したとみなす正規表現。sys.exit( や latest.skip( のように名前の一部が同じ呼び出しには当てない。言語ごとの一般的な形だけを持ち、リポジトリに固有の名前を置かない",
+  "summary": "直す担当（作業 ci-fix・fix）の直しがテストを弱めたかを、差分から見分ける形。テストのファイルの形は領域の表 domains/test-files.json（役割 test の行）を正とし、test_paths にはその表に無いファイル名の形（fnmatch）だけを置く。collected_paths は、ファイル名によらず保存先と拡張子で実行器がテストとして集めるパスの正規表現（名前を変えたテストが集められなくなったかを見分ける）。skip_markers は、足した行に re.search で当たれば skip の抑制コメントとみなす正規表現。sys.exit( や latest.skip( のように名前の一部が同じ呼び出しには当てない。reason_texts は抑制の行から除く理由の文の正規表現で、残す部分を名前付きグループ keep に持つ（理由の文だけの書き直しを、足した抑制と数えない）。言語ごとの一般的な形だけを持ち、リポジトリに固有の名前を置かない",
   "test_paths": [
-    "tests/",
-    "test_*.py",
-    "*_test.py",
-    "*_test.go",
-    "*.test.*",
-    "*.spec.*",
-    "*Test.java",
-    "*Test.kt",
-    "*Tests.swift",
+    "*.test.mjs",
+    "*.test.cjs",
+    "*.test.mts",
+    "*.test.cts",
+    "*.spec.mjs",
+    "*.spec.cjs",
+    "*.spec.mts",
+    "*.spec.cts",
     "*_test.dart"
+  ],
+  "collected_paths": [
+    "(^|/)__tests__/.+\\.[cm]?[jt]sx?$",
+    "(^|/)tests/[^/]+\\.rs$"
   ],
   "skip_markers": [
     "\\bpytest\\.mark\\.(skipif|skip|xfail)\\b",
@@ -18,9 +21,14 @@
     "\\bunittest\\.(skipIf|skipUnless|skip)\\b",
     "(?<![\\w.])(it|describe|test)\\.skip\\(",
     "(?<![\\w.])xit\\(",
-    "(?<![\\w.])t\\.Skip\\(",
+    "(?<![\\w.])t\\.Skip(f|Now)?\\(",
     "@Disabled\\b",
     "@Ignore\\b",
     "\\bXCTSkip"
+  ],
+  "reason_texts": [
+    "(?P<keep>)\\breason\\s*=\\s*(?:[rRuUbBfF]{0,2}\"(?:[^\"\\\\]|\\\\.)*\"|[rRuUbBfF]{0,2}'(?:[^'\\\\]|\\\\.)*')",
+    "(?P<keep>(?:\\bpytest\\.skip|\\bunittest\\.skip|(?<![\\w.])t\\.Skipf?|@Disabled|@Ignore|\\bXCTSkip)\\(\\s*)(?:[rRuUbBfF]{0,2}\"(?:[^\"\\\\]|\\\\.)*\"|[rRuUbBfF]{0,2}'(?:[^'\\\\]|\\\\.)*')",
+    "(?P<keep>\\bunittest\\.skip(?:If|Unless)\\(.*,\\s*)(?:[rRuUbBfF]{0,2}\"(?:[^\"\\\\]|\\\\.)*\"|[rRuUbBfF]{0,2}'(?:[^'\\\\]|\\\\.)*')(?=\\s*\\)\\s*$)"
   ]
 }

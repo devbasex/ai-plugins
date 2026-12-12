@@ -329,6 +329,26 @@ def test_run_turns_a_fix_that_weakens_a_test_into_a_gate(tmp_path, monkeypatch, 
     assert [i["path"] for i in got["items"] if i["kind"] == "weakened_test"] == ["tests/test_a.py"]
 
 
+def test_run_gates_a_weakened_fix_without_asking_for_the_missing_records(tmp_path, monkeypatch, capsys):
+    # 落ちの出所の記録が無くても、弱めた直しは再起動の前に返す。もう一度起動しても同じ直しを見逃さない
+    work = _fix_repo(tmp_path, monkeypatch)
+    calls = []
+
+    def fake(argv, prompt, timeout, cwd, options=None):
+        calls.append(prompt)
+        if (work / "tests" / "test_a.py").exists():
+            (work / "tests" / "test_a.py").unlink()
+            sh(work, "commit", "-q", "-am", "消した")
+        (work / "out.json").write_text(json.dumps({"status": "ok", "summary": "直した"}), encoding="utf-8")
+        return claude.ClaudeReply(True, None, "終えた", 0.5)
+
+    assert _run_with(work, monkeypatch, fake, kind="fix") != 0
+    assert json.loads(capsys.readouterr().out)["status"] == "gate" and len(calls) == 1
+    args = ["run", "--kind", "fix", "--prompt-file", "prompt.md", "--result-file", "out.json", "--cwd", ".", "--state-dir", "state"]
+    assert worker.main(args) != 0
+    assert json.loads(capsys.readouterr().out)["status"] == "gate" and len(calls) == 2
+
+
 def test_run_keeps_a_fix_that_only_rewrites_the_expected_value(tmp_path, monkeypatch, capsys):
     work = _fix_repo(tmp_path, monkeypatch)
     edit = _fixer(work, lambda p: p.write_text(p.read_text().replace("== 1", "== 2")))
@@ -505,7 +525,7 @@ def test_run_reads_the_result_once_during_and_once_after_the_delegation(tmp_path
     monkeypatch.setattr(worker_paths, "read_file", lambda wd, name, **kw: counted.append(name) or real_read(wd, name, **kw))
     body = {"status": "ok", "summary": "済んだ", "metrics": RECORDS}
     assert _run_with(tmp_path, monkeypatch, _ok_writer(tmp_path, body, []), kind=kind) == 0
-    assert json.loads(capsys.readouterr().out)["status"] == "ok" and counted == ["out.json"] * reads
+    assert json.loads(capsys.readouterr().out)["status"] == "ok" and counted.count("out.json") == reads
 
 
 def test_run_refuses_a_result_path_whose_dotdot_cancels_a_link_without_launching(tmp_path, monkeypatch, capsys):

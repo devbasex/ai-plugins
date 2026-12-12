@@ -30,6 +30,16 @@ def test_the_procedure_quotes_a_state_dir_with_a_space(tmp_path):
     assert f"'{state}/work/before'" in "\n".join(worker_fix.fix_rules("fix", state))
 
 
+@pytest.mark.parametrize("ci_only", [True, False])
+def test_a_project_that_leaves_tests_to_ci_does_not_run_old_commits_locally(tmp_path, ci_only):
+    (tmp_path / ".ndf").mkdir()
+    _write(tmp_path / ".ndf" / "project.json", {"test": {"ci": {"only": ci_only}}})
+    assert worker_fix.tests_left_to_ci("fix", tmp_path) is ci_only and not worker_fix.tests_left_to_ci("impl", tmp_path)
+    text = worker_fix.rules_section("fix", tmp_path, ci_only)
+    assert ("git worktree add" in text, "git bisect run" in text) == (not ci_only, not ci_only)
+    assert "--force" not in text and "{" not in text
+
+
 # --- 読む結果のファイル -----------------------------------------------------------------------
 
 
@@ -62,6 +72,20 @@ def test_state_reads_leaves_out_missing_and_broken_files(tmp_path):
     assert worker_fix.state_reads("ci-fix", tmp_path) == []
 
 
+def test_state_reads_refuses_links_and_files_that_others_can_replace(tmp_path):
+    state = tmp_path / "state"
+    state.mkdir()
+    _write(tmp_path / "outside.json", {"token": "x"})
+    (state / "ci.json").symlink_to(tmp_path / "outside.json")
+    _write(state / "refactor.json", _refactor("pr_ci_failed"))
+    assert worker_fix.state_reads("ci-fix", state) == [state / "refactor.json"]
+    (state / "refactor.json").chmod(0o666)
+    assert worker_fix.state_reads("ci-fix", state) == []
+    (state / "refactor.json").chmod(0o600)
+    state.chmod(0o777)
+    assert worker_fix.state_reads("ci-fix", state) == []
+
+
 def test_kinds_that_do_not_fix_read_no_state_file(tmp_path):
     _write(tmp_path / "ci.json", {})
     assert worker_fix.state_reads("impl", tmp_path) == [] and worker_fix.state_reads("sweep", tmp_path) == []
@@ -77,6 +101,7 @@ BEFORE = {
     "pkg/thing_test.go": "package pkg\n\nfunc TestThing(t *testing.T) {\n\tcheck(t)\n}\n",
     "web/[id].test.ts": "it('works', () => {\n  expect(f()).toBe(1);\n});\n",
     "spec/user_spec.rb": "describe User do\nend\n",
+    "web/__tests__/login.js": "it('logs in', () => {});\n",
     "src/a.py": "def f():\n    return 1\n",
 }
 
@@ -109,7 +134,7 @@ def _head(repo):
     return sh(repo, "rev-parse", "HEAD", strip=True)
 
 
-@pytest.mark.parametrize("rel", ["tests/test_a.py", "pkg/thing_test.go", "web/[id].test.ts", "spec/user_spec.rb"])
+@pytest.mark.parametrize("rel", ["tests/test_a.py", "pkg/thing_test.go", "web/[id].test.ts", "spec/user_spec.rb", "web/__tests__/login.js"])
 def test_a_deleted_test_file_is_found(repo, rel):
     before = _head(repo)
     (repo / rel).unlink()
@@ -128,6 +153,10 @@ def test_a_deleted_test_file_is_found(repo, rel):
         ("web/[id].test.ts", "describe.skip('x', () => {});", "describe.skip("),
         ("web/[id].test.ts", "xit('x', () => {});", "xit("),
         ("pkg/thing_test.go", "\tt.Skip()", "t.Skip("),
+        ("pkg/thing_test.go", '\tt.Skipf("%s", x)', "t.Skipf("),
+        ("pkg/thing_test.go", "\tt.SkipNow()", "t.SkipNow("),
+        ("web/__tests__/login.js", "it.skip('x', () => {});", "it.skip("),
+        ("web/a.spec.mjs", "it.skip('x', () => {});", "it.skip("),
         ("tests/日本語_test.py", "pytest.skip('x')", "pytest.skip("),
         ("app/FooTest.java", "@Disabled", "@Disabled"),
         ("app/FooTest.kt", "@Ignore", "@Ignore"),
@@ -163,6 +192,69 @@ def test_an_ordinary_fix_does_not_hit(repo):
     (repo / "src/a.py").unlink()
     _commit(repo)
     assert not worker_fix.weakened(repo, before)
+
+
+SKIPIF = '@pytest.mark.skipif(sys.platform == "win32", reason="a")'
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "found"),
+    [
+        ("@pytest.mark.skip(reason='a')", '@pytest.mark.skip(reason="b, (c)")', ()),
+        ("@pytest.mark.skip", "@pytest.mark.skip(reason='a')", ()),
+        (SKIPIF, SKIPIF.replace('"a"', '"b"'), ()),
+        (SKIPIF, SKIPIF.replace("win32", "linux"), ("pytest.mark.skipif",)),
+        ("@unittest.skipIf(X, 'a')", "@unittest.skipIf(X, 'b')", ()),
+        ("    pytest.skip('a')", "    pytest.skip('b')", ()),
+        ("    if X:\n        pytest.skip('a')", "    pytest.skip('a')", ("pytest.skip(",)),
+        ("@pytest.mark.skip", "@pytest.mark.skip\n@pytest.mark.xfail", ("pytest.mark.xfail",)),
+    ],
+)
+def test_a_rewritten_reason_of_a_kept_skip_does_not_hit(repo, old, new, found):
+    _put(repo, "tests/test_old.py", f"{old}\ndef test_x(): ...\n")
+    _commit(repo)
+    before = _head(repo)
+    _put(repo, "tests/test_old.py", f"{new}\ndef test_x(): ...\n")
+    _commit(repo)
+    assert tuple(marker for _, marker in worker_fix.weakened(repo, before).skipped) == found
+
+
+def test_a_skip_moved_to_another_test_is_found(repo):
+    before = _head(repo)
+    moved = BEFORE["tests/test_marked.py"].replace("@pytest.mark.skip\n", "") + "\n\n@pytest.mark.skip\ndef test_d():\n    assert f()\n"
+    _put(repo, "tests/test_marked.py", moved)
+    _commit(repo)
+    assert worker_fix.weakened(repo, before).skipped == (("tests/test_marked.py", "pytest.mark.skip"),)
+
+
+@pytest.mark.parametrize(
+    ("rel", "to"),
+    [
+        ("tests/test_a.py", "src/a_checks.py"),
+        ("tests/test_a.py", "tests/a_checks.py"),
+        ("web/__tests__/login.js", "web/login.js"),
+    ],
+)
+def test_a_test_moved_to_a_name_that_is_not_collected_is_found(repo, rel, to):
+    before = _head(repo)
+    (repo / rel).rename(repo / to)
+    _commit(repo)
+    assert worker_fix.weakened(repo, before) == worker_fix.Weakening(moved=((rel, to),))
+
+
+def test_many_changed_files_are_matched_to_their_patches_with_one_read(repo, monkeypatch):
+    # 種類の変更（差分が 2 つに分かれる）と引用される名前が混ざっても、ファイルと差分が入れ替わらない
+    before = _head(repo)
+    (repo / "src/a.py").unlink()
+    (repo / "src/a.py").symlink_to("../tests/test_a.py")
+    (repo / "tests/test_a.py").rename(repo / "tests/test_z.py")
+    _put(repo, 'tests/test_"q".py', "pytest.skip('x')\n")
+    _put(repo, "web/[id].test.ts", BEFORE["web/[id].test.ts"] + "xit('x', () => {});\n")
+    _commit(repo)
+    calls, real = [], worker_fix.git.Git.run_bytes
+    monkeypatch.setattr(worker_fix.git.Git, "run_bytes", lambda self, *a, **kw: calls.append(a[0]) or real(self, *a, **kw))
+    assert worker_fix.weakened(repo, before).skipped == (('tests/test_"q".py', "pytest.skip("), ("web/[id].test.ts", "xit("))
+    assert calls.count("diff") == 2
 
 
 @pytest.mark.parametrize("to", ["tests/test_renamed.py", "other/tests/test_marked.py"])
@@ -215,6 +307,35 @@ def test_the_head_before_the_launch_is_read_only_for_the_fix_kinds(repo, tmp_pat
     with pytest.raises(WorkerError) as err:
         worker_fix.head_before("ci-fix", tmp_path)
     assert err.value.kind == "precondition"
+
+
+# --- 比べる起点 ---------------------------------------------------------------------------------
+
+
+def test_the_base_is_carried_over_until_the_test_is_restored(repo, tmp_path):
+    state, text = tmp_path / "state", BEFORE["tests/test_a.py"]
+    before = worker_fix.review_base("fix", repo, state)
+    assert before == _head(repo)
+    (repo / "tests/test_a.py").unlink()
+    _commit(repo)
+    # 済んでいない結果でも、弱めた直しが残っていれば起点を持ち越す
+    assert worker_fix.hold_weakened(repo, before, state, None) == (None, [])
+    assert worker_fix.review_base("fix", repo, state) == before
+    assert worker_fix.hold_weakened(repo, before, state, {"status": "ok"})[0]["status"] == "gate"
+    _put(repo, "tests/test_a.py", text)
+    _commit(repo)
+    assert worker_fix.hold_weakened(repo, before, state, {"status": "ok"}) == ({"status": "ok"}, [])
+    assert worker_fix.review_base("fix", repo, state) == _head(repo)
+
+
+def test_a_base_of_another_worktree_is_not_used_and_a_broken_one_stops(repo, tmp_path):
+    _write(tmp_path / worker_fix.BASE_FILE, {"cwd": "/elsewhere", "before": "0" * 40})
+    assert worker_fix.review_base("fix", repo, tmp_path) == _head(repo)
+    for body in ("壊れた", [], {"cwd": str(repo), "before": "HEAD"}):
+        _write(tmp_path / worker_fix.BASE_FILE, body)
+        with pytest.raises(WorkerError) as err:
+            worker_fix.review_base("fix", repo, tmp_path)
+        assert err.value.kind == "precondition"
 
 
 # --- 前からの落ちの記録 -----------------------------------------------------------------------

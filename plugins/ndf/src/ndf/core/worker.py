@@ -244,16 +244,19 @@ def writing_section(kind: str) -> str:
         raise WorkerError("precondition", str(exc)) from None
 
 
-def system_prompt(kind: str, state_dir: Path, skills_dir: Path, sources: Sequence[Source] = (), ref_prefix: str = "") -> str:
+def system_prompt(
+    kind: str, state_dir: Path, skills_dir: Path, sources: Sequence[Source] = (), ref_prefix: str = "", ci_only: bool = False
+) -> str:
     """worker へ渡す規則文（規則・手順書・書き手の付いた本文）。
 
-    `ref_prefix` はコミットで Issue を指す参照の接頭辞（`redmine` なら `件名 （redmine#12）` と指示する。#5418）。"""
+    `ref_prefix` はコミットで Issue を指す参照の接頭辞（`redmine` なら `件名 （redmine#12）` と指示する。#5418）。
+    `ci_only` はテストを CI に寄せるプロジェクトか（落ちを直す手順が過去のコミットのテストを手元で打たせない。#4879）。"""
     rules = "\n".join(WORK_RULES).format(
         pr_body_draft=pr_body_draft(state_dir), state_dir=shlex.quote(str(state_dir)), ref_prefix=ref_prefix
     )
     rules += "\n" + copy_dup_rule(skills_dir)
     procedure = "\n".join(KIND_RULES.get(kind, ()))  # noqa: NDF502 利用者の入力: 手順を足さない作業種別は空
-    parts = [rules, procedure, worker_fix.rules_section(kind, state_dir), skills_section(kind, skills_dir), writing_section(kind)]
+    parts = [rules, procedure, worker_fix.rules_section(kind, state_dir, ci_only), skills_section(kind, skills_dir), writing_section(kind)]
     if sources:
         parts.append("## 書き手の付いた本文\n" + "\n\n".join(quote_source(s) for s in sources))
     return "\n\n".join(p for p in parts if p)
@@ -309,6 +312,8 @@ class Handoff:
     mode: Optional[str] = None
     retry: Optional[str] = None
     charge_to: Optional[str] = None
+    # 弱めた直しを比べる起点のコミット（`worker_fix.review_base`。落ちを直さない作業は None。#4879）
+    before: Optional[str] = None
 
 
 @dataclass
@@ -349,11 +354,13 @@ def _missing_record(handoff: Handoff, wd: worker_paths.WorkDir) -> bool:
     """落ちの修正の済んだ（status が ok の）結果ファイルに、要る記録（`worker_fix.records_of`）が無ければ真。
 
     判断が要る（gate）・できなかった（stopped）結果は再起動せずに `outcome_of` へ渡す。再起動すると worker の書いた
-    status と summary が `work_stopped` で捨てられ、起動とトークンが `RESUMES` 回分増えるためである。
+    status と summary が `work_stopped` で捨てられ、起動とトークンが `RESUMES` 回分増えるためである。テストを弱めた直しも、
+    記録を補わせる前に返す（`_cmd_run` が gate に変える。#4879）。
     """
     if not worker_fix.records_of(handoff.kind):
         return False
-    return worker_fix.record_missing(handoff.kind, _read_result(wd, handoff.result_file.name, owned=handoff.owned))
+    report = _read_result(wd, handoff.result_file.name, owned=handoff.owned)
+    return worker_fix.record_missing(handoff.kind, report) and not worker_fix.weakened_items(handoff.cwd, handoff.before)
 
 
 def _reply_failed(reply: claude.ClaudeReply, out: Delivery) -> bool:  # 再起動しても直らない失敗なら理由を `out` へ置いて真
@@ -673,10 +680,12 @@ def _cmd_run(a: argparse.Namespace) -> int:
             owned=a.result_dir_id is not None,
             **worker_choice.choice_inputs(a.kind, a.unit, a.mode),
         )
-        before = worker_fix.head_before(handoff.kind, handoff.cwd)
+        handoff = replace(handoff, before=worker_fix.review_base(handoff.kind, handoff.cwd, handoff.state_dir))
         prefix = worker_closing.ref_prefix_of(handoff.cwd)
-        prompt_text = system_prompt(handoff.kind, handoff.state_dir, root / SKILLS_DIR, handoff.sources, prefix)
+        ci_only = worker_fix.tests_left_to_ci(handoff.kind, handoff.cwd)
+        prompt_text = system_prompt(handoff.kind, handoff.state_dir, root / SKILLS_DIR, handoff.sources, prefix, ci_only)
         done, report = _deliver(handoff, prompt_text, root, wd)
+    report, weak = worker_fix.hold_weakened(handoff.cwd, handoff.before, handoff.state_dir, report)
     metrics: dict[str, Any] = {"attempts": done.attempts, **({"launch": done.launch} if done.launch else {})}
     if worker_fix.is_ci_fix(handoff.kind) and done.cause is None:
         metrics[worker_fix.SEARCH_RECORD] = worker_fix.search_record(report)
@@ -685,7 +694,6 @@ def _cmd_run(a: argparse.Namespace) -> int:
     if done.cause is not None:
         out = result.stopped(TOOL, done.cause, done.detail, items=items, metrics=metrics)
     else:
-        report, weak = worker_fix.hold_weakened(handoff.cwd, before, report)
         items += weak
         optional = optional_outputs(handoff.kind)
         checked = require_outputs(report, a.require_output, version_number=a.require_version_number, optional=optional)
