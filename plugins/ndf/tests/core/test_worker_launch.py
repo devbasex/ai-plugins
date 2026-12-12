@@ -23,6 +23,12 @@ def _no_plugin_list(monkeypatch):
 _CHOICE_FLAGS = {"--model", "--effort", "-m", "--config"}
 
 
+# 落ちを直す作業（fix）は落ちの出所の記録が無い済んだ結果で再起動されるので、記録つきの結果を書く（#4879）
+_FIXED = json.dumps(
+    {"status": "ok", "metrics": {"failure_origin": {"preexisting": False, "checks": [], "introduced_by": [], "fixed_by": []}}}
+)
+
+
 def _has_choice(argv) -> bool:
     """モデルか effort を指定する引数を持つか（claude の `--model`・`--effort`、codex の `-m`・`-c model_reasoning_effort=…`）。"""
     words = list(argv)
@@ -38,7 +44,7 @@ def test_worker_resumes_with_the_same_full_arguments_and_only_the_session_change
         calls.append((list(argv), cwd))
         assert options.verify is None  # 指定の無いリポジトリは照らし直しを置かない
         if len(calls) == 2:
-            h.result_file.write_text('{"status": "ok"}', encoding="utf-8")
+            h.result_file.write_text(_FIXED, encoding="utf-8")
         return claude.ClaudeReply(True, None, "終えた", 0.0)
 
     with worker_paths.open_workdir(tmp_path) as wd:
@@ -150,7 +156,7 @@ def test_each_child_of_a_resumed_worker_writes_one_row_in_order(tmp_path: Path, 
         if len(logs) == 1:
             reply = _ran(claude.ClaudeReply.failed("出力なし", "claude が終了コード 1 で終えた"))
         else:
-            h.result_file.write_text('{"status": "ok"}', encoding="utf-8")
+            h.result_file.write_text(_FIXED, encoding="utf-8")
             reply = _ran(claude.parse_reply('{"result": "{}", "usage": {"output_tokens": 3}, "total_cost_usd": 0.2}'))
         options.log.report(reply)
         return reply

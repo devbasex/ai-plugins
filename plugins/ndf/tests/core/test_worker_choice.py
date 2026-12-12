@@ -90,7 +90,9 @@ class Fake:
         self.effort_env.append(env.get(EFFORT_ENV))
         self.charge_env.append(env.get(CHARGE_ENV))
         if len(self.argv) == self.write_on:
-            self.h.result_file.write_text('{"status": "ok"}', encoding="utf-8")
+            # 落ちを直す作業（fix）は落ちの出所の記録が無いと再起動されるので、記録つきの済んだ結果を書く
+            origin = {"preexisting": False, "checks": [], "introduced_by": [], "fixed_by": []}
+            self.h.result_file.write_text(json.dumps({"status": "ok", "metrics": {"failure_origin": origin}}), encoding="utf-8")
         reply = self.replies.pop(0) if self.replies else claude.ClaudeReply(True, None, "", 0.0, launched=True, model_usage=MODELS)
         if self.clock is not None and reply.seconds is not None:
             self.clock.now += reply.seconds  # 子が動いた秒だけ時計が進む

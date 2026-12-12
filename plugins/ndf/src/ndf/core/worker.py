@@ -11,9 +11,9 @@ worker（`claude -p` の full の起動）へ渡す規則文を組み、作業�
 - 書き手の付いた本文（Issue・PR・コメント）は、write 以上の権限を持つ書き手と確かめた本文だけをそのまま渡し、
   ほかは信用されない入力として囲って渡す。信用の区分の無い本文は信用されない側に倒す（#3364 の 3364-1）
 - 結果ファイルを書かずに応答を終えた worker は、同じ会話を `RESUMES` 回まで再起動する（`delegate`。#1734）
-- CI の修正（`ci-fix`）には、変えた定義を期待値に直書きしたテストを探して一緒に直す手順（`KIND_RULES`）を足し、
-  済んだ（status が ok の）結果ファイルに探した語と見つけたテストのファイル（`search_record`）が無ければ再起動する。
-  判断が要る・できなかった結果と、変えた定義が無く語を空で書いた記録は再起動しない。記録は結果 JSON に載せる（#3188）
+- 落ちの修正（`ci-fix`・`fix`）には手順と保存先の結果のファイルを渡し、済んだ（status が ok の）結果ファイルに探した語（#3188）か
+  落ちの出所の記録が無ければ再起動する。テストを弱めた直しは判断が要る（gate）に変える（`worker_fix`。#4879）。
+  判断が要る・できなかった結果は再起動しない。探した語の記録は結果 JSON に載せる
 - 受け入れ条件の区分の記録と「確かめられなかった条件があれば ok にしない」は、条件を確かめる作業種別（`ACCEPTANCE_KINDS`）
   にだけ手順（`ACCEPTANCE_RULES`）として渡す。リリース後と記録した条件は確かめられなかった条件に数えない（#1682）
 - 起動の設定の作業種別の指定を `launch_settings.prepared` で解き、壊れているか未承認なら起動しない（`precondition`。#1959）
@@ -78,7 +78,7 @@ from ndf import cli, identity
 from ndf.adapters import claude, claude_choice, launch_settings, run_log
 from ndf.contracts import causes, exit_codes, facts, limits, result, worker_kinds, worker_paths, writing
 from ndf.contracts.exit_codes import OK
-from ndf.core import durable_locks, worker_append, worker_choice, worker_closing, worker_write
+from ndf.core import durable_locks, worker_append, worker_choice, worker_closing, worker_fix, worker_write
 from ndf.core.plan import model, runner
 from ndf.core.plan.records import PROGRESS_FILE
 from ndf.core.worker_guard import WorkerError, check_held
@@ -151,28 +151,8 @@ ACCEPTANCE_RULES = (
 )
 # 受け入れ条件を確かめる作業種別（実装と完了判定）
 ACCEPTANCE_KINDS = ("impl", "quality-gates")
-# 期待値の直書きを探した記録のキー（結果ファイルの metrics の下。#3188）
-SEARCH_RECORD = "expectation_search"
-# 作業種別 → 規則文へ足す手順。CI の修正は、変えた定義を期待値に直書きしたテストを探して一緒に直す（#3188）
-KIND_RULES: dict[str, tuple[str, ...]] = {
-    **dict.fromkeys(ACCEPTANCE_KINDS, ACCEPTANCE_RULES),
-    "ci-fix": (
-        "## CI の修正の手順",
-        "- 落ちたテストが期待値に持つ定義（工程の並び・定数・語の一覧など）のうち、この変更で変えたものを、作業の前のコミットとの差分から特定する",
-        "- 変えた定義の値（足した・外した・並べ替えた語や要素）を `git grep -n` でテストの保存先から探し、期待値に直書きしているテストを"
-        "落ちたテストと一緒に直す。CI で落ちていないテストでも、同じ値を直書きしていれば直す",
-        f"- 結果ファイルの metrics.{SEARCH_RECORD} に、探した語（terms。文字列の並び。変えた定義が無ければ空の並び）と"
-        "見つけたテストのファイル（files。無ければ空の並び）を書く",
-    ),
-}
-# 結果ファイルに探した記録（`SEARCH_RECORD`）を要る作業種別
-RECORD_KINDS = frozenset({"ci-fix"})
-# 結果ファイルに探した記録が無いときに再起動する文
-RECORD_PROMPT = (
-    f"結果ファイルの metrics.{SEARCH_RECORD} に、期待値の直書きを探した語（terms）と見つけたテストのファイル（files）が無い。"
-    "探して結果ファイルを書き直してから応答を終える"
-)
-
+# 作業種別 → 規則文へ足す手順（落ちの修正の手順は保存先のパスを含むので `worker_fix.rules_section` が組む）
+KIND_RULES: dict[str, tuple[str, ...]] = dict.fromkeys(ACCEPTANCE_KINDS, ACCEPTANCE_RULES)
 
 # 報告の見出し。`collect` は行全体がこの見出しの最後の行から末尾までを返す（`## 作業の報告の補足` は選ばない）
 REPORT_HEADING = re.compile(r"^## 作業の報告[ \t]*\r?$", re.MULTILINE)
@@ -273,7 +253,7 @@ def system_prompt(kind: str, state_dir: Path, skills_dir: Path, sources: Sequenc
     )
     rules += "\n" + copy_dup_rule(skills_dir)
     procedure = "\n".join(KIND_RULES.get(kind, ()))  # noqa: NDF502 利用者の入力: 手順を足さない作業種別は空
-    parts = [rules, procedure, skills_section(kind, skills_dir), writing_section(kind)]
+    parts = [rules, procedure, worker_fix.rules_section(kind, state_dir), skills_section(kind, skills_dir), writing_section(kind)]
     if sources:
         parts.append("## 書き手の付いた本文\n" + "\n\n".join(quote_source(s) for s in sources))
     return "\n\n".join(p for p in parts if p)
@@ -365,31 +345,15 @@ def _read_result(wd: worker_paths.WorkDir, name: str, *, owned: bool = False) ->
         return None
 
 
-def _strings(value: Any) -> bool:
-    return isinstance(value, list) and all(isinstance(v, str) for v in value)
-
-
-def search_record(report: Any) -> Optional[dict[str, list[str]]]:
-    """解いた結果ファイル `report` の、期待値の直書きを探した記録（探した語 `terms` と見つけたテストのファイル `files`）。
-
-    形が違えば None（探していないとみなす）。変えた定義が無い修正は語を空の並びで書く。"""
-    metrics = report.get("metrics") if isinstance(report, dict) else None
-    record = metrics.get(SEARCH_RECORD) if isinstance(metrics, dict) else None
-    if not isinstance(record, dict) or not all(_strings(record.get(k)) for k in ("terms", "files")):
-        return None
-    return {"terms": record["terms"], "files": record["files"]}
-
-
 def _missing_record(handoff: Handoff, wd: worker_paths.WorkDir) -> bool:
-    """手順に探した記録を持つ作業種別の済んだ（status が ok の）結果ファイルに、その記録が無ければ真。
+    """落ちの修正の済んだ（status が ok の）結果ファイルに、要る記録（`worker_fix.records_of`）が無ければ真。
 
     判断が要る（gate）・できなかった（stopped）結果は再起動せずに `outcome_of` へ渡す。再起動すると worker の書いた
     status と summary が `work_stopped` で捨てられ、起動とトークンが `RESUMES` 回分増えるためである。
     """
-    if handoff.kind not in RECORD_KINDS:
+    if not worker_fix.records_of(handoff.kind):
         return False
-    report = _read_result(wd, handoff.result_file.name, owned=handoff.owned)
-    return isinstance(report, dict) and report.get("status") == OK and search_record(report) is None
+    return worker_fix.record_missing(handoff.kind, _read_result(wd, handoff.result_file.name, owned=handoff.owned))
 
 
 def _reply_failed(reply: claude.ClaudeReply, out: Delivery) -> bool:  # 再起動しても直らない失敗なら理由を `out` へ置いて真
@@ -407,8 +371,9 @@ def _args_for(system: str, root: Optional[Path], cwd: Path, grant: Optional[laun
 
 
 def _stopped_detail(handoff: Handoff, wd: worker_paths.WorkDir) -> str:
-    """再起動しても結果ファイル（か探した記録）が書かれなかったときの説明。"""
-    lacks = f"に探した記録（metrics.{SEARCH_RECORD}）" if _written(wd, handoff.result_file.name) else ""
+    """再起動しても結果ファイル（か要る記録）が書かれなかったときの説明。"""
+    names = "・".join(f"metrics.{name}" for name in worker_fix.records_of(handoff.kind))
+    lacks = f"に要る記録（{names}）" if _written(wd, handoff.result_file.name) else ""
     return f"作業 {handoff.kind} の worker が {RESUMES} 回再起動しても結果ファイル {handoff.result_file} {lacks}を書かなかった"
 
 
@@ -471,7 +436,12 @@ def _resume_until_written(
             return
         argv = base + run.cli_args() + claude.session_args(claude.Session(out.session, resume=True))
         run.next_try(log)
-        prompt, timeout, resumes, bound = (RECORD_PROMPT if written else RESUME_PROMPT), handoff.timeout, resumes + 1, None
+        prompt, timeout, resumes, bound = (
+            (worker_fix.record_prompt(handoff.kind) if written else RESUME_PROMPT),
+            handoff.timeout,
+            resumes + 1,
+            None,
+        )
     out.cause = "work_stopped"
     out.detail = _stopped_detail(handoff, wd)
 
@@ -703,17 +673,20 @@ def _cmd_run(a: argparse.Namespace) -> int:
             owned=a.result_dir_id is not None,
             **worker_choice.choice_inputs(a.kind, a.unit, a.mode),
         )
+        before = worker_fix.head_before(handoff.kind, handoff.cwd)
         prefix = worker_closing.ref_prefix_of(handoff.cwd)
         prompt_text = system_prompt(handoff.kind, handoff.state_dir, root / SKILLS_DIR, handoff.sources, prefix)
         done, report = _deliver(handoff, prompt_text, root, wd)
     metrics: dict[str, Any] = {"attempts": done.attempts, **({"launch": done.launch} if done.launch else {})}
-    if handoff.kind in RECORD_KINDS and done.cause is None:
-        metrics[SEARCH_RECORD] = search_record(report)
-    items = [{"kind": "session", "session": done.session, "result_file": str(handoff.result_file)}]
+    if worker_fix.is_ci_fix(handoff.kind) and done.cause is None:
+        metrics[worker_fix.SEARCH_RECORD] = worker_fix.search_record(report)
+    items: list[dict[str, Any]] = [{"kind": "session", "session": done.session, "result_file": str(handoff.result_file)}]
     log.info("worker の受け渡しを終えた", extra={"kind": handoff.kind, "attempts": done.attempts, "cause": done.cause})
     if done.cause is not None:
         out = result.stopped(TOOL, done.cause, done.detail, items=items, metrics=metrics)
     else:
+        report, weak = worker_fix.hold_weakened(handoff.cwd, before, report)
+        items += weak
         optional = optional_outputs(handoff.kind)
         checked = require_outputs(report, a.require_output, version_number=a.require_version_number, optional=optional)
         out = checked_outcome(handoff.kind, handoff.result_file, checked, items, metrics)
