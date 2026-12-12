@@ -32,7 +32,6 @@ from typing import Any, NamedTuple, Optional
 from ndf.contracts import review_gaps
 from ndf.contracts.exit_codes import OK, STOPPED
 from ndf.core.converge import ending
-from ndf.core.converge import ending
 from ndf.domains.crossreview import criteria_decide, store
 from ndf.domains.records import mvv_decide
 
@@ -60,7 +59,7 @@ WORK_STOPPED = "work_stopped"
 INCOMPLETE_REVIEWERS, TEST_FAILED = "incomplete_reviewers", "test_failed"
 FINALS = (CONVERGED, SIGNED_OFF, MAX_ROUNDS, OSCILLATING, ERROR, INCOMPLETE_REVIEWERS, TEST_FAILED)
 # 要約の欄（終わり方より先に当てる停止理由の種類と詳細・最後のラウンドテストの記録・責了の記録）。後ろの 2 つはラウンドの記録の欄の名前でもある
-STOP, TESTS, SIGNED = "stop", "tests", "signed_off"
+STOP, TESTS, SIGNED = "stop", "tests", ending.SIGNED_OFF
 # ラウンドの記録の、そのラウンドで作ったコミットと、新しい指摘の出所の数のキー。指摘の行の出所のキーと、出所の種類（#4850 の決定 10）
 FIXES, ORIGINS, ORIGIN = "fixes", "origins", "origin"
 ORIGIN_FIX, ORIGIN_CHANGE, ORIGIN_EARLIER, ORIGIN_UNKNOWN = "fix", "change", "earlier", "unknown"

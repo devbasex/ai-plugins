@@ -97,12 +97,24 @@ def test_merge_in_refuses_while_an_operation_is_in_progress(repo: Path) -> None:
         worktree.merge_in(_g(repo), other, "again")
 
 
+def test_merge_in_changes_nothing_when_it_fails_without_conflicts(repo: Path) -> None:
+    other = _branch_from_base(repo, "pr", "pr.txt")
+    mine = _commit(repo, "mine.txt")
+    hook = repo / ".git" / "hooks" / "commit-msg"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    with pytest.raises(worktree.SyncRefused):
+        worktree.merge_in(_g(repo), other, "merge pr")
+    assert worktree.in_progress(_g(repo)) is None
+    assert _sh(repo, "rev-parse", "HEAD") == mine and _sh(repo, "status", "--porcelain") == ""
+
+
 def test_in_progress_is_none_when_nothing_is_running(repo: Path) -> None:
     assert worktree.in_progress(_g(repo)) is None
 
 
 def test_in_progress_names_revert_head(repo: Path) -> None:
-    (repo / "base.txt").write_text("a\n")
     first = _commit(repo, "base.txt", "a\n")
     _commit(repo, "base.txt", "b\n")
     subprocess.run(["git", "revert", "--no-edit", first], cwd=repo, capture_output=True)

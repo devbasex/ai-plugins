@@ -109,7 +109,7 @@ class AnswerSteps:
             sec.ended_at = None
             return None
         # 閉じた質問（mismatch）・取り下げ（withdrawn）・失効（expired）は子を止めない。要求の削除と結果の記録は排他の中で済んでいる
-        if stopped in ("mismatch", "withdrawn", "expired"):
+        if stopped in ("mismatch", signals_attempts.WITHDRAWN, "expired"):
             sec.ended_at = None
             return None
         if stopped == "alive":  # 要求は子を止める前に排他の中で消した。消した後に書かれた次の試行の要求は消さない
@@ -140,7 +140,7 @@ class AnswerSteps:
                 return "held"
             kept = self._request_kept(asked) if asked is not None else "kept"
             if kept != "kept":  # 試行の SSOT を読めない間は、要求を残して子を止めない
-                return "held" if kept == "unknown" else "withdrawn"
+                return "held" if kept == "unknown" else signals_attempts.WITHDRAWN
             try:
                 question = signals.read_question(self.dir)
             except signals.SignalError:  # 読めない質問は ID を確かめられないので、閉じたとして扱う
@@ -167,7 +167,7 @@ class AnswerSteps:
         try:
             # 待機を出る手が、試行の SSOT をすべて読まずに処理中の回答を見つけるよう、状態（`wrapper.json`）にも書く（#5151）
             self._note_taking(tool_use_id, attempt)
-            signals_attempts.write_attempt(self.dir, tool_use_id, attempt, "taken")
+            signals_attempts.write_attempt(self.dir, tool_use_id, attempt, signals_attempts.TAKEN)
         except OSError:  # noqa: NDF401 ファイル: 書けなければ要求を残し、次の見回りで取り直す
             return False
         return True
@@ -179,13 +179,13 @@ class AnswerSteps:
         取り下げの記録がある試行は、要求が残っていても入力しない。取り下げが記録の後に要求を消せずに終わった場合で、残った要求はここで消す。
         """
         if not signals.same_request(signals.read_answer_signal(self.dir), asked["tool_use_id"], asked.get("attempt")):
-            return "withdrawn"
+            return signals_attempts.WITHDRAWN
         drawn = signals_attempts.answer_withdrawn(self.dir, asked["tool_use_id"], asked.get("attempt"))
         if drawn is None:
             return "unknown"
         if drawn:
             signals.drop(self.dir, signals.ANSWER_FILE)
-            return "withdrawn"
+            return signals_attempts.WITHDRAWN
         return "kept"
 
     def _forget_withdrawn(self) -> None:

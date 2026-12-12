@@ -13,6 +13,9 @@ from pathlib import Path
 from ndf.adapters.git import Git, GitError, mask_urls, nul_paths
 from ndf.adapters.git_isolated import scratch_index
 
+# git ref を書き換えるサブコマンド
+UPDATE_REF = "update-ref"
+
 
 def index_entries(git: Git, *pathspecs: str) -> list[tuple[str, str, str, str]]:
     """インデックスの `pathspecs` に当たるエントリの（モード・blob・ステージ・パス）を `git ls-files -s -z` の順に返す。git の起動は 1 回。
@@ -59,6 +62,6 @@ def move_head(git: Git, new: str, old: str, message: str, *, deref: bool = True)
     """HEAD が `old` のときだけ `new` へ進める（比べるのは `update-ref`）。`deref` が偽なら、指すブランチでなく HEAD 自体を書き換える。
 
     進められなければ（HEAD が `old` から動いたときも）`GitError`。"""
-    moved = git.attempt("update-ref", *(() if deref else ("--no-deref",)), "-m", message, "HEAD", new, old)
+    moved = git.attempt(UPDATE_REF, *(() if deref else ("--no-deref",)), "-m", message, "HEAD", new, old)
     if moved.returncode != 0:
         raise GitError(mask_urls(f"HEAD を {old} から {new} へ進められない: {moved.stderr.strip()}"))

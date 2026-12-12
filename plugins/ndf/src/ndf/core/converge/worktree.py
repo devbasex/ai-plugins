@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import NamedTuple, Optional, TypeVar
 
 from ndf import identity
-from ndf.adapters import git
+from ndf.adapters import git, git_index
 from ndf.adapters.git_untracked import tracked_files as tracked_files
 from ndf.adapters.git_untracked import untracked_in_the_way
 
@@ -374,56 +374,59 @@ class Merged(NamedTuple):
     conflicts: tuple[str, ...]
 
 
-# 解き終えていない操作の印（`in_progress` が探す順）
-_OPERATION_HEADS = ("MERGE_HEAD", "REVERT_HEAD", "CHERRY_PICK_HEAD")
+# 解き終えていない操作が残す git ref（`in_progress` が探す順）
+_OPERATION_HEADS = (git.MERGE_HEAD, "REVERT_HEAD", "CHERRY_PICK_HEAD")
 
 
 def in_progress(g: git.Git) -> Optional[str]:
     """`MERGE_HEAD`・`REVERT_HEAD`・`CHERRY_PICK_HEAD` のうち、あるものの名前。無ければ None。"""
-    for name in _OPERATION_HEADS:
-        if g.attempt("rev-parse", "-q", "--verify", name).returncode == 0:
-            return name
-    return None
+    return next((name for name in _OPERATION_HEADS if g.commit_or_none(name) is not None), None)
 
 
 def merge_in(g: git.Git, commit: str, subject: str) -> Merged:
-    """作業場所の HEAD に `commit` を含める（含み済みなら何もしない。早送りできれば早送り）。
+    """作業場所の HEAD に `commit` を含める（含み済みなら何もしない。fast-forward できればマージのコミットを作らない）。
 
     事前条件は、追跡ファイルに未コミットの変更が無く、途中の操作が無いこと（満たさなければ `SyncRefused`）。上書きされる未追跡の
-    ファイルがあれば何も変えずに `SyncRefused`。衝突したら `MERGE_HEAD` を残して衝突したファイルを返す。
+    ファイルがあるか、衝突の無い失敗なら、何も変えずに `SyncRefused`。衝突したら `MERGE_HEAD` を残して衝突したファイルを返す。
     """
     refuse_dirty(g)
     if (pending := in_progress(g)) is not None:
-        raise SyncRefused(f"解き終えていない操作（{pending}）がある。解いてから打ち直す")
+        raise SyncRefused(f"解き終えていない操作（{pending}）がある。解いてから再び実行する")
     before = g.rev_parse("HEAD")
     source = g.rev_parse(commit)
     if g.is_ancestor(source, before):
         return Merged(before, before, source, ())
     clashing = untracked_in_the_way(g, source)
     if clashing:
-        raise SyncRefused(f"未追跡のファイルがマージする側の追跡するパスと重なり、上書きされる。移してから打ち直す: {', '.join(clashing)}")
-    done = g.attempt("merge", "--no-edit", "-m", subject, source)
+        raise SyncRefused(
+            f"未追跡のファイルがマージする側の追跡するパスと重なり、上書きされる。移してから再び実行する: {', '.join(clashing)}"
+        )
+    # `-m` があるので git はエディターを開かない
+    done = g.attempt("merge", "-m", subject, source)
     if done.returncode == 0:
         return Merged(before, g.rev_parse("HEAD"), source, ())
     conflicts = conflicted_files(g)
     if not conflicts:
+        # コミットの hook が断ったなど。マージの途中の状態を残さず、打つ前の作業場所へ戻す
+        if in_progress(g) is not None:
+            g.run("merge", "--abort")
         raise SyncRefused(f"マージできない（衝突のファイルは無い）: {done.stderr.strip()}")
     return Merged(before, before, source, conflicts)
 
 
 def save_ref(g: git.Git, name: str, commit: str) -> None:
-    """無い名前の参照を `commit` に作る（既にあれば上書きせず `SyncRefused`）。"""
-    done = g.attempt("update-ref", name, commit, "")
+    """無い名前の git ref を `commit` に作る（既にあれば上書きせず `SyncRefused`）。"""
+    done = g.attempt(git_index.UPDATE_REF, name, commit, "")
     if done.returncode != 0:
-        raise SyncRefused(f"参照 {name} を作れない: {done.stderr.strip()}")
+        raise SyncRefused(f"git ref {name} を作れない: {done.stderr.strip()}")
 
 
 def refs_under(g: git.Git, prefix: str) -> list[tuple[str, str]]:
-    """`prefix` の下の参照の (名前, SHA)。"""
+    """`prefix` の下の git ref の (名前, SHA)。"""
     rows = g.run("for-each-ref", "--format=%(refname) %(objectname)", prefix).splitlines()
     return [(name, sha) for name, _, sha in (row.partition(" ") for row in rows)]
 
 
 def delete_ref(g: git.Git, name: str, sha: str) -> bool:
-    """指す先が `sha` のままなら参照を消して真。変わっていた・消せなければ偽。"""
-    return g.attempt("update-ref", "-d", name, sha).returncode == 0
+    """指す先が `sha` のままなら git ref を消して真。変わっていた・消せなければ偽。"""
+    return g.attempt(git_index.UPDATE_REF, "-d", name, sha).returncode == 0

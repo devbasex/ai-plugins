@@ -7,11 +7,8 @@ from __future__ import annotations
 
 from typing import Any
 
-# 終わり方の語
-COMPLETED = "completed"
-# 修正担当の自己レビューとテストの成功で終えた（レビュー済みとして扱う）
-SIGNED_OFF = "signed_off"
-WITHDRAWN = "withdrawn"
+# 終わり方の語。`SIGNED_OFF` は直した側の確かめで終え、レビュー済みとして扱う。`WITHDRAWN` は採った項目が 1 つも PR に残らなかった
+COMPLETED, SIGNED_OFF, WITHDRAWN = "completed", "signed_off", "withdrawn"
 
 # 表示の名前
 LABEL = {COMPLETED: "完了", SIGNED_OFF: "責了", WITHDRAWN: "見送り"}
