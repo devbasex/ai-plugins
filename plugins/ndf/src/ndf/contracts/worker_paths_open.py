@@ -383,6 +383,27 @@ def check_unshared(wd: WorkDir, name: Optional[str] = None) -> None:
         raise EntryUnsafe(str(wd.path), "replaced") from None
 
 
+def found_above(wd: WorkDir, name: str) -> bool:
+    """開いたディレクトリ `wd` か、そこから根までのどこかのディレクトリの直下に `name` があるか（リンクはたどらず、あるとみなす）。
+
+    祖先は `check_unshared` と同じく開いた記述子から `..` をカーネルに引かせてたどる。`wd.path` は解き直さないので、開いた後に
+    ディレクトリを移されても、書き込み先の今の祖先を調べる。
+    """
+    cur = os.dup(wd.fd)
+    try:
+        while True:
+            if _lstat(WorkDir(wd.path, cur), name) is not None:
+                return True
+            up = os.open("..", _SEARCH | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=cur)
+            here, above = os.fstat(cur), os.fstat(up)
+            os.close(cur)
+            cur = up
+            if (here.st_dev, here.st_ino) == (above.st_dev, above.st_ino):
+                return False
+    finally:
+        os.close(cur)
+
+
 def check_owned(wd: WorkDir, names: Iterable[str]) -> None:
     """`wd` の直下の `names` のうちあるものが、呼んだ利用者（か root）の持ち物で、ほかの利用者が書き込めず、リンクでないことを確かめる。
 

@@ -82,8 +82,8 @@ class _InsideWorktree(OSError):
 
 
 def _refuse_worktree(wd: worker_paths.WorkDir) -> None:
-    """開いたディレクトリ `wd` が worktree の中なら `_InsideWorktree`。`wd.path` は開いた場所そのもので、リンクを含まない。"""
-    if any((p / ".git").exists() for p in (wd.path, *wd.path.parents)):
+    """開いたディレクトリ `wd` が worktree の中なら `_InsideWorktree`。パスでなく、開いた記述子の今の祖先を調べる。"""
+    if worker_paths.found_above(wd, ".git"):
         raise _InsideWorktree("NDF の状態の保存先が Git の worktree の中にある。環境変数 NDF_MVV_STATE_DIR で worktree の外を指定する")
 
 
@@ -117,9 +117,9 @@ def _open_held_dir(parts: Sequence[str], *, create: bool) -> Iterator[Optional[w
             if create:
                 _refuse_worktree(wd)
             wd = stack.enter_context(worker_paths.open_subdir(wd, part, create=create))
-        if create:
-            _refuse_worktree(wd)
         worker_paths.check_unshared(wd)  # `wd.path` が今も開いたディレクトリを指すことも、ここで確かめる
+        if create:  # 祖先をほかの利用者が差し替えられないと確かめた後に調べる
+            _refuse_worktree(wd)
         yield wd
 
 

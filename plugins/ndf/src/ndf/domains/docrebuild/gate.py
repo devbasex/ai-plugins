@@ -638,7 +638,8 @@ def _outside_fixable(run: Run, plan: Plan, before: Mapping[str, Optional[str]]) 
     """worker が、直してよいファイルの外を変えていれば、その欠け（1 件にまとめる）。起動の前からある変更（`before`）は、中身が同じなら数えない。
 
     パスは作業場所の外の詳細のファイルにだけ書き、設計のゲートでは、`retry` が参照を引けるよう確認の記録も書く（#5392 の決定 2）。
-    書けなければ、変更が作業場所に残っていることを停止の理由に載せる（次の `retry` は `same_tree` で止まる）。"""
+    書けなければ、変更が作業場所に残っていることを停止の理由に載せる。片付けずに `retry` を打つと、設計のゲートは `same_tree` で
+    止まるが、リリースのゲートは止まらず、残った変更を前からある変更として扱う（`before`）ので、停止の理由でそれも伝える。"""
     after = dirty_files(run)
     changed = {p for p in {*before, *after} if p not in before or p not in after or before[p] != after[p]}
     outside = sorted(changed.difference(plan.fixable))
@@ -650,9 +651,11 @@ def _outside_fixable(run: Run, plan: Plan, before: Mapping[str, Optional[str]]) 
         if run.args.gate == DESIGN:
             held_fix.write_check_record(run.repo, _check_record(run, plan, changed))
     except OSError as exc:
+        unseen = "。片付けずに実行し直すと、残った変更は前からある変更として扱われ、確認は止まらずに進む"
         raise Precondition(
             f"直してよいファイルの外の変更が {len(outside)} 件、作業場所に残っている。そのパスか確認の記録を保存できなかった: {exc}。"
             "原因を除き、作業場所に残った変更を `git status` で確かめて片付けてから実行し直す"
+            f"{unseen if run.args.gate == RELEASE else ''}"
         ) from None
     return [{"kind": OUTSIDE, "name": name, "reason": _outside_detail(run.check, name, len(outside))}]
 

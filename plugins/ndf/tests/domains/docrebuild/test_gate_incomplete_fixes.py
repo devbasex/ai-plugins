@@ -147,6 +147,23 @@ def test_nothing_is_written_when_a_directory_below_the_state_is_a_worktree(state
     assert not [p for p in state.rglob("*") if p.is_file()]
 
 
+def test_the_worktree_is_looked_for_above_the_opened_directory_not_its_path(
+    state: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """開いた後に worktree の中へ移された書き込み先は、元のパスに別のディレクトリがあっても断る。"""
+    (tmp_path / "repo" / ".git").mkdir(parents=True)
+    moved = tmp_path / "repo" / "state"
+
+    def move(wd: Any) -> None:
+        state.rename(moved)
+        state.mkdir()
+
+    monkeypatch.setattr(held_fix.worker_paths, "check_unshared", move)
+    with pytest.raises(OSError, match="NDF_MVV_STATE_DIR"):
+        held_fix.write_outside(REPO, FOUND)
+    assert not [p for p in (*state.rglob("*"), *moved.rglob("*")) if p.is_file()]
+
+
 def _open_to_others(state: Path) -> None:
     state.chmod(0o777)
 
@@ -266,6 +283,20 @@ def test_a_failed_save_tells_that_the_changes_remain(tmp_path: Path, state: Path
     (state / "reading-held").unlink()
     worker = FakeWorker()
     assert "変更が残っている（2 件）" in w.run(worker)["cause"]["detail"] and worker.calls == 0
+
+
+def test_a_failed_save_at_the_release_gate_tells_that_a_retry_does_not_stop(tmp_path: Path, state: Path) -> None:
+    """リリースの確認は、片付けずに実行し直すと残った変更で止まらない。詳細を保存できずに止まった回の文で、それを伝える。"""
+    w = _world(tmp_path)
+    material = tmp_path / "material.md"
+    material.write_text(release_material(), encoding="utf-8")
+    (state / "reading-held").write_text("", encoding="utf-8")
+    got = w.run(FakeWorker(edit=_touch_outside), "release", pr=7, material=material)
+    assert got["cause"]["kind"] == "precondition"
+    assert all(part in got["cause"]["detail"] for part in ("2 件", "git status", "止まらずに進む"))
+    worker = FakeWorker()
+    again = w.run(worker, "release", pr=7, material=material)
+    assert worker.calls == 1 and "直してよいファイルの外" not in json.dumps(again, ensure_ascii=False)
 
 
 def test_a_retry_counts_only_the_outside_changes_that_remain(tmp_path: Path) -> None:
