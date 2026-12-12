@@ -478,6 +478,7 @@
         "plugins/ndf/src/ndf/domains/relay/wrapper_answer.py",
         "plugins/ndf/src/ndf/domains/relay/signals_attempts.py::withdraw_answer",
         "plugins/ndf/src/ndf/domains/relay/signals_attempts.py::note_sending",
+        "plugins/ndf/src/ndf/domains/relay/signals_attempts.py::note_passing",
         "plugins/ndf/src/ndf/domains/relay/signals_attempts.py::forget_key",
         "plugins/ndf/src/ndf/domains/relay/signals_attempts.py::key_state",
         "plugins/ndf/src/ndf/domains/relay/signals_attempts.py::processing",
