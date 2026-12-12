@@ -28,22 +28,33 @@ class DocState:
     """設計 PR の文書の、worker の前と後の中身。報告との突き合わせ・変更の検出・直しの保存が、同じ中身と同じ検査の結果を使う。
 
     文書を git に読ませると clean フィルタが動き、Git LFS では中身が別のストアへ写る。そのため、公開前の検査を通すまでは、
-    変換しない中身（`held_fix.read_docs`）だけで比べる。`docs` はパスから固定した head の blob で、`fixable` は直してよい文書である。"""
+    変換しない中身（`held_fix.read_docs`）だけで比べる。`docs` はパスから固定した head の blob で、`fixable` は直してよい文書である。
+    `staged` は、worker の後のインデックスが固定した head と違う文書である（worker の前は `same_tree` が同じと確かめてある）。"""
 
     docs: Mapping[str, str] = field(default_factory=dict)
     fixable: tuple[str, ...] = ()
     dirty: Mapping[str, Optional[str]] = field(default_factory=dict)
-    before: Mapping[str, held_fix.DocContent] = field(default_factory=dict)
-    after: Mapping[str, held_fix.DocContent] = field(default_factory=dict)
+    before: held_fix.DocsRead = held_fix.NO_DOCS
+    after: held_fix.DocsRead = held_fix.NO_DOCS
+    staged: frozenset[str] = frozenset()
     _checked: Optional[tuple[dict[str, str], Optional[held_fix.Hold]]] = None
+
+    def read_after(self, run: Any) -> None:
+        """worker が終えた後の作業場所を読む。worker の前と同じディレクトリでなければ `Precondition`。"""
+        self.after = held_fix.read_docs(run.args.cwd, self.docs, self.before.root)
+        self.staged = held_fix.staged_docs(run.g, run.pr.head_sha, self.docs)
 
     def changed(self) -> list[str]:
         """worker の前と中身（変換しないもの）が違う文書。"""
-        return [path for path in self.docs if self.before[path] != self.after[path]]
+        return [path for path in self.docs if self.before.contents[path] != self.after.contents[path]]
+
+    def changed_beyond_contents(self) -> list[str]:
+        """worker の前と、実行ビットかインデックスの行が違う文書。直してよいのは作業ファイルの中身だけなので、どの文書でも範囲の外に数える。"""
+        return sorted(self.staged | (self.before.executable ^ self.after.executable))
 
     def current(self, path: str) -> bytes:
         """worker が終えた時点の中身。通常ファイルとして読めなければ `Precondition`。"""
-        data = self.after[path]
+        data = self.after.contents[path]
         if isinstance(data, drive.Precondition):
             raise data
         return data
@@ -54,7 +65,7 @@ class DocState:
 
     def head_ids(self, path: str) -> dict[str, str]:
         """worker の前の中身を変換せずに求めた id から、固定した head の blob への読み替え。"""
-        data = self.before[path]
+        data = self.before.contents[path]
         return {mvv.blob_id(data, len(self.docs[path])): self.docs[path]} if isinstance(data, bytes) else {}
 
     def checked(self, run: Any) -> tuple[dict[str, str], Optional[held_fix.Hold]]:
@@ -65,10 +76,17 @@ class DocState:
             self._checked = held_fix.public_check(run.g, run.args.state_dir, raw, run.pr.head_sha, known, run.publish_all)
         return self._checked
 
+    def held_gaps(self, run: Any) -> list[dict[str, str]]:
+        """直した文書のうち、公開前の検査で保留にしたものの欠け。"""
+        hold = self.checked(run)[1]
+        reason = "公開前の検査で止めた（PR へ書く前に伏せる値か、PR に無い識別子がある）"
+        return [] if hold is None else [{"kind": hold.kind, "name": path, "reason": reason} for path in hold.paths]
+
     def matches(self, run: Any, path: str, claimed: str) -> bool:
         """worker が書いたハッシュ `claimed` が、文書 `path` の今の中身のものか。
 
-        変換した中身のハッシュと比べるのは、変換しない中身と合わず、公開前の検査を通ったときだけである。"""
+        変換した中身のハッシュと比べるのは、変換しない中身と合わず、公開前の検査を通ったときだけである。合っても検査を通ったことには
+        ならない（`held_gaps` が確かめる）。"""
         if claimed == self.raw_id(path):
             return True
         if path not in self.changed():
@@ -87,14 +105,25 @@ def status_without(g: Any, docs: Sequence[str]) -> list[str]:
 def _merge_target_tip(run: Any) -> str:
     """PR のマージ先の、リモートの先頭。追跡参照が手元に無ければ（対象のブランチだけを追跡する作業場所）取得する。"""
     ref = f"refs/remotes/{run.remote}/{run.pr.base_ref}"
-    if run.g.commit_or_none(ref) is None:
-        run.g.fetch_branch_or_raise(run.remote, run.pr.base_ref)
+    tip = run.g.commit_or_none(ref)
+    if tip is not None:
+        return tip
+    run.g.fetch_branch_or_raise(run.remote, run.pr.base_ref)
     return run.g.rev_parse(ref)
 
 
 def fix_message(run: Any) -> str:
     """直した文書のコミットの件名。"""
     return f"Docs: 読み手役の指摘で設計 PR の文書を直す（#{run.pr.number}）"
+
+
+def commit_fixes(run: Any, rec: held_fix.CheckRecord, blobs: Mapping[str, str]) -> str:
+    """公開前の検査を通った `blobs`（文書のパスから blob）だけをコミットにし、作業場所をそこへ進める。作業ファイルは読み直さない。"""
+    rec = replace(rec, candidates=tuple(blobs), index=held_fix.committed_lines(run.g, rec.head, tuple(blobs)))
+    with tempfile.TemporaryDirectory(prefix="hold-", dir=run.args.state_dir) as tmp:
+        commit = held_fix.commit_blobs(run.g, Path(tmp), rec.head, blobs, f"{fix_message(run)}\n")
+        held_fix.advance(run.g, Path(tmp), commit, rec, run.repo)
+    return commit
 
 
 def write_review_pending(run: Any, commit: str, docs: Sequence[str]) -> None:
@@ -144,7 +173,7 @@ def hold_fixes(run: Any, seen: DocState, rec: held_fix.CheckRecord, exc: Any, pu
         _log_step(rec.check, 3)
         scope = held_fix.HeldScope(run.repo, rec.gate, rec.pr)
         held_fix.write_bundle(run.g, scratch, scope, rec.check, commit, base_tip)
-        held_fix.advance(run.g, scratch, commit, rec, held_fix.lock_owner_path(run.args.state_dir, rec.check))
+        held_fix.advance(run.g, scratch, commit, rec, run.repo)
     _log_step(rec.check, 4)
     write_review_pending(run, commit, docs)
     _log_step(rec.check, 5)

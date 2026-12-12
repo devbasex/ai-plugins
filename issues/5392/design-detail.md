@@ -39,7 +39,7 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/domains/docrebuild/gate.py` | 変更 | 承認の前の確認の流れ | `held_fix`・`records/reading` | モジュール `gate` | `hold_fixes`・`_resume_fix`・`_send_row`・`_align_local`（新設）、`drive_gate`・`open_review_again`・`same_tree`・`_outside_fixable`・`push_fixed`・`_push_head`（変更） |
 | `plugins/ndf/src/ndf/domains/records/reading.py` | 変更 | 読み手役の記録の読み書き | 無し | モジュール `reading` | `pending_review`（変更） |
 | `plugins/ndf/contracts/schemas/internal/reading-docs.schema.json` | 変更 | 読み手役の記録の行の形 | 無し | スキーマ | `review_pending` の行に `gate`・`pr` を書く。必須にはしない。この 2 つを書く前の NDF が残した行を、更新した後も読めるようにするためである（変更） |
-| `plugins/ndf/contracts/domains/ndf-files.json` | 変更 | NDF が書くファイルの表 | 無し | 表 | 確認の記録・詳細のファイル・bundle の行（新設） |
+| `plugins/ndf/contracts/domains/ndf-files.json` | 変更 | NDF が書くファイルの表 | 無し | 表 | 確認の記録・詳細のファイル・bundle・インデックスのロックの所有の記録の行（新設） |
 | `plugins/ndf/src/ndf/progress/stages.py` | 変更 | 工程の定義と読み手役の引数 | 無し | モジュール `stages` | `reading_flags`（変更） |
 | `plugins/ndf/src/ndf/progress/folding.py` | 変更 | 工程の記録の畳み込み | `stages` | モジュール `folding` | `reading_args`（変更） |
 | `plugins/ndf/src/ndf/domains/worktree/merged.py` | 変更 | マージの後の片付け | `facts`（表） | モジュール `merged` | `_held_bundles`・`_drop_delivered`・`_drop_stale_records`・`discard_held`（新設）、`after_merge`（変更） |
@@ -173,8 +173,11 @@ worktree の中かを確認の入口では見ない。書くものが無い回�
 | `commit_blobs` | `held_fix.py` | 新設 | `commit_blobs(g: git.Git, scratch: Path, head: str, blobs: Mapping[str, str], message: str) -> str` | 一時のインデックスに `head` の tree を読み、候補のパスだけを blob に差し替えてコミットを作る |
 | `write_bundle` | `held_fix.py` | 新設 | `write_bundle(g: git.Git, scratch: Path, path: Path, commit: str, base_tip: str) -> None` | 作業場所のオブジェクトを共有する一時の bare リポジトリ（`scratch` の下）の HEAD を `commit` にし、`git bundle create <path> HEAD --not <base_tip>` で bundle を書く |
 | `advance` | `held_fix.py` | 新設 | `advance(g: git.Git, scratch: Path, commit: str, old_head: str, paths: Sequence[str], old_index: Sequence[str]) -> None` | インデックスのロック（`index_locked`）を取り、その下で、候補のパスのインデックスが `old_index` と同じかの照合、`git update-ref HEAD <commit> <old_head>`、候補のパスのインデックスの更新を順に行う |
-| `index_locked` | `held_fix.py` | 新設（コンテキストマネージャ） | `index_locked(g: git.Git, scratch: Path) -> ContextManager[Path]` | 作業場所のインデックスのロックファイル（`<git-dir>/index.lock`）を排他で作り、インデックスの写しのパスを渡す。正常に抜けたら写しをロックファイルへ書いてインデックスへ置き換え、例外で抜けたらロックファイルを消す |
-| `push_fixed` | `gate.py` | 変更 | 変えない | 再レビュー待ちの行に `gate`・`pr` を足す（成功の経路の行も、新しい `pending_review` で選ばれるようにする） |
+| `index_locked` | `held_fix.py` | 新設（コンテキストマネージャ） | `index_locked(g: git.Git, scratch: Path, scope: HeldScope, check: str) -> ContextManager[Path]` | 作業場所のインデックスのロックファイル（`<git-dir>/index.lock`）を排他で作り、インデックスの写しのパスを渡す。正常に抜けたら写しをロックファイルへ書いてインデックスへ置き換え、例外で抜けたらロックファイルを消す |
+| `push_fixed` | `gate.py` | 変更 | `push_fixed(run: Run, plan: Plan, blobs: Mapping[str, str]) -> str` | 公開前の検査を通った blob（`blobs`）を `commit_fixes` でコミットにし、再レビュー待ちの行に `gate`・`pr` を足して送る（成功の経路の行も、新しい `pending_review` で選ばれるようにする） |
+| `commit_fixes` | `gate_hold.py` | 新設 | `commit_fixes(run: Run, rec: CheckRecord, blobs: Mapping[str, str]) -> str` | 欠けの無い回のコミットを、`hold_fixes` と同じ `commit_blobs` と `advance` で作る。作業ファイルは読み直さない |
+| `read_docs` | `held_fix.py` | 新設 | `read_docs(root: Path, paths: Iterable[str], expected: Optional[tuple[int, int]] = None) -> DocsRead` | 作業場所の文書の、変換前の中身と実行ビットを、worker の前と後に 1 回ずつ読む |
+| `staged_docs` | `held_fix.py` | 新設 | `staged_docs(g: git.Git, head: str, paths: Iterable[str]) -> frozenset[str]` | インデックスが PR の head と違う文書を、作業ファイルを開かずに返す |
 | `_push_head` | `gate.py` | 変更 | `_push_head(run: Run, commit: str = "HEAD") -> None` | `commit` を、宛先のブランチすべてへ送る。宛先の一覧は、別の課題 #4912（設計 PR を `design/<スプリントブランチ名>` から出す変更）の実装で新設する `_push_refs` が返す（PR の head のブランチと、#4912 の決定 7 の条件に当たればスプリントブランチ）。#4912 のその単位は、この課題の単位「欠けの前に直しを残す」より先に必要である（[issue-5392-plan.md](plan.md) の「先に要る単位」） |
 
 `hold_fixes` の手順は、決定 1 の 1〜6 と同じ順である。各手順でどの関数を呼ぶかと、そろう値は次のとおりである。
@@ -194,6 +197,9 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 
 - `public_check`
   - 検査の前に、候補の中身を Git に読ませない。`git hash-object <候補>` も、候補を含む `git status` も clean フィルタを動かすことがあり、Git LFS では中身が別のストアへ写るためである。worker の報告との突き合わせと変更の検出は、`read_docs` が読んだ変換前の中身で行う。worker にも、`git hash-object --no-filters` でハッシュを求めさせる。検査の結果は 1 回の確認で 1 度だけ求め、突き合わせとコミットで使い回す
+  - この設計では、欠けの無い回（成功の経路）も、直した文書を同じ検査に通してからコミットする。worker の報告のハッシュが文書と合うことは、文書に秘密が無いことを示さないためである。保留になれば欠けとして `hold_fixes` へ進み、直しを作業場所にだけ残して `incomplete` で止まる。読ませた記録に書く blob とコミットする blob には、どちらも検査を通った blob を使う
+  - `read_docs` には、作業場所のパスをリンクを解かずに渡す。先に解くと、共有のディレクトリでほかの利用者が差し替えたリンクもたどってしまい、拒めないためである。worker の後に開いたディレクトリが worker の前と違えば（`st_dev` と `st_ino` で見る）、`precondition` で止める
+  - 文書を `git status` の対象から外すので、中身の比較では見えない変化を別に調べる。実行ビットの変化は `read_docs` で、ステージされた変化は `git diff --staged` で見つける。worker が直してよいのは作業ファイルの中身だけなので、どちらの変化も、直してよい文書であっても範囲の外の変更に数える
   - 検査の前に共有のオブジェクトストアへ書かない。リンクされた作業場所（`git worktree`）は、オブジェクトストアを元のリポジトリと共有する。検査で保留にした中身を先に `git hash-object -w` で書くと、利用者が文書から値を消した後も、保留した認証情報などが作業場所の外の共有のストアに残り、そのストアを読める人が取得できるためである
   - この設計では、作業ファイルの中身と、通常の `git add` と同じ変換（clean フィルタ・`core.autocrlf`・属性 `text`・`eol`）を当てた後の blob の中身を検査する。変換の前も検査するのは、clean フィルタには Git LFS のように中身を別のストアへ写してポインタを返すものがあり、一時のオブジェクトストアではその写しを隔離できず、ポインタの検査では中身の値を見つけられないためである。変換の後も検査するのは、コミットするのが変換の後の中身だからである。フィルタが文書から消す値も変換の前の検査で保留になるが、フィルタの写し先は NDF から見えないので、安全な側に倒す。手順は次のとおりである
     1. 候補のファイルを、作業場所の根から 1 要素ずつリンクをたどらずに開き、通常のファイルだけを 1 回読む。リンクなら `precondition` で止める。候補か親のディレクトリが確認の途中でリンクに差し替わっても、作業場所の外のファイルを公開しないためである
@@ -224,14 +230,14 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
   - 候補のパスのインデックスが `old_index` と違えば、ロックファイルを消し、インデックスを上書きせずに `IndexMoved`（違ったパスを持つ）を上げる。照合は HEAD を進める前に行うので、このとき HEAD も動かさない。`advance` の手順 3 で HEAD を進めた後、`advance` の手順 4 の置き換えの前に処理が止まったときは、ロックファイルが残り、インデックスは古いままになる。次の `retry` は、残ったロックファイルが NDF の失効したロックだと判定できれば、利用者に操作を求めずに回収し、`fix_index` が同じ照合をして先へ進む（設計書のテスト設計の「決定 1（中断）」）
 
 - NDF が作ったロックの所有と失効
-  - ロックファイル（`index.lock`）の中身は git の形のインデックスなので、所有者を書き込めない。そのため、所有の記録を確認の `--state-dir` に別のファイル（`index-lock-<確認の id>.json`。名前は `ndf-files` の表に置く）として書く。`--state-dir` には利用者もファイルを置けるので、リンクをたどらずに排他で作る。同じ名前に NDF が作っていないファイルかリンクがあれば、何も変えずに `precondition` で止める。中身は、ホスト名、プロセス ID、プロセスの開始時刻、ロックファイルの `st_dev` と `st_ino` である
-  - 解放するときは、ロックファイルを置き換えるか消した後に、所有の記録を消す
-  - 次の 4 つがすべて当たるときだけ、自分の失効したロックとして回収する（ロックファイルと所有の記録を消す）
-    1. 同じ確認の id の所有の記録があり、NDF を実行した利用者のファイルで、ほかの利用者が書き込めず、リンクでない
+  - ロックファイル（`index.lock`）の中身は git の形のインデックスなので、所有者を書き込めない。そのため、所有の記録を別のファイル（`reading-index-locks/<owner>__<name>/<確認の id>.json`。名前は `ndf-files` の表に置く）として、NDF の状態の保存先に書く。確認の `--state-dir` に置かないのは、利用者もファイルを置けるので、同じ名前のファイルが NDF の記録かを確かめられないためである。保存先の確かめは「保存先の確かめ」の表の 2 行目だけを当てる。非公開の値を持たず、ロックを放すときに消えるので、保存先が worktree の中にあっても書く。中身は、ホスト名、プロセス ID、プロセスの開始時刻、ロックファイルの `st_dev` と `st_ino` である
+  - 解放するときは、所有の記録を消した後に、ロックファイルを置き換えるか消す。記録を書くのはロックを取った実行だけである。そのため、ロックファイルがあるうちに消せば、同じ確認を並行してやり直した実行の記録を消すことは無い
+  - 次の 4 つがすべて当たるときだけ、自分の失効したロックとして回収する（所有の記録、ロックファイルの順に消す）
+    1. 同じ確認の id の所有の記録が NDF の状態の保存先にあり、ほかの利用者が書き込めず、リンクでない
     2. ホスト名が同じである
     3. 記録のプロセスが動いていない（プロセス ID が無いか、同じプロセス ID でも開始時刻が違う）
     4. 今のロックファイルの `st_dev` と `st_ino` が記録と同じである（利用者が消した後に別の git が作ったロックではない）
-  - どれかが外れれば、ほかの git の操作か、所有を確かめられないロックとして `precondition` で止める。ロックファイルを作ってから所有の記録を書くまでの間に止まった回は、記録が無いのでここに入る。この間は 2 つのシステムコールの間だけで、まず起きない
+  - どれかが外れれば、ほかの git の操作か、所有を確かめられないロックとして `precondition` で止める。ロックファイルを作ってから所有の記録を書くまでの間と、所有の記録を消してからロックファイルを放すまでの間に止まった回は、記録が無いのでここに入る。どちらの間もごく短く、まず起きない
 
 ### 異常系の処理
 
@@ -486,7 +492,7 @@ bundle の PR の番号を `spare` に足すのは、今の `after_merge` が、
 | 確認の記録の名前 | 表の行 | `contracts/domains/ndf-files.json` | `reading-held/<owner>__<name>/<ゲート>-<PR の番号>/<確認の id>/record.json` |
 | 詳細のファイルの名前 | 表の行 | `contracts/domains/ndf-files.json` | `reading-held/<owner>__<name>/<ゲート>-<PR の番号>/<確認の id>/outside-paths.json` |
 | bundle の名前 | 表の行 | `contracts/domains/ndf-files.json` | `reading-held/<owner>__<name>/<ゲート>-<PR の番号>/<確認の id>/fixes.bundle` |
-| ロックの所有の記録の名前 | 表の行 | `contracts/domains/ndf-files.json` | `index-lock-<確認の id>.json` |
+| ロックの所有の記録の名前 | 表の行 | `contracts/domains/ndf-files.json` | `reading-index-locks/<owner>__<name>/<確認の id>.json` |
 
 名前を表に置くのは、書く側（`held_fix.py`）と探す側（`merged.py`）が別の層にあり、どちらも同じ名前の形を読むためである（同じ事実を 2 か所の定数に持たない）。
 

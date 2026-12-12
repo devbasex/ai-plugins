@@ -5,6 +5,7 @@ git・GitHub・worker は `test_docrebuild_gate` の偽物を使う。コミッ�
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import socket
@@ -12,6 +13,7 @@ import stat
 import subprocess
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import psutil
@@ -19,7 +21,7 @@ import pytest
 
 from ndf.adapters import git
 from ndf.adapters.publish import scrub
-from ndf.domains.docrebuild import cli, held_fix
+from ndf.domains.docrebuild import cli, gate_hold, held_fix
 from ndf.domains.docrebuild.drive import Precondition
 from ndf.domains.records import reading
 
@@ -34,6 +36,7 @@ from .test_docrebuild_gate import (
     FakeWorker,
     World,
     _failing_once,
+    _fixing,
     release_material,
     state,
 )
@@ -437,8 +440,29 @@ def test_a_document_reached_through_a_link_is_not_read(tmp_path: Path, link: str
     (outside / "docs" / "doc.md").write_text("利用者のファイル\n", encoding="utf-8")
     (root / link).parent.mkdir(parents=True)
     (root / link).symlink_to(outside / link)
-    got = held_fix.read_docs(root, ["docs/doc.md"])["docs/doc.md"]
+    got = held_fix.read_docs(root, ["docs/doc.md"]).contents["docs/doc.md"]
     assert isinstance(got, Precondition) and "symlink" in got.detail and str(tmp_path) not in got.detail
+
+
+def test_a_worktree_named_by_a_link_that_others_can_replace_is_not_opened(tmp_path: Path) -> None:
+    shared, theirs = tmp_path / "shared", tmp_path / "theirs"
+    shared.mkdir()
+    shared.chmod(0o777)
+    theirs.mkdir()
+    (theirs / "doc.md").write_text("別の場所の文書\n", encoding="utf-8")
+    (shared / "work").symlink_to(theirs)
+    with pytest.raises(Precondition, match="symlink"):
+        held_fix.read_docs(shared / "work", ["doc.md"])
+
+
+def test_a_worktree_replaced_while_the_worker_runs_is_not_read(tmp_path: Path) -> None:
+    root = tmp_path / "work"
+    root.mkdir()
+    before = held_fix.read_docs(root, [])
+    root.rename(tmp_path / "moved")
+    root.mkdir()
+    with pytest.raises(Precondition, match="差し替わった"):
+        held_fix.read_docs(root, [], before.root)
 
 
 @pytest.mark.parametrize(
@@ -493,152 +517,6 @@ def test_public_check_writes_nothing_when_the_visibility_cannot_be_read(repo: Pa
         _check(repo, text, guard=guard)
     assert not _stored(repo, text.encode())
     assert list((repo.parent / "scratch").iterdir()) == []
-
-
-@pytest.mark.parametrize(
-    "identifier",
-    [
-        "https://wiki.example.org/a?b=1",
-        "db.internal.example.net",
-        "10.1.2.3",
-        "fd00::1:2",
-        "::1234",
-        "someone@corp.example.jp",
-        "/srv/app/config",
-        "C:\\Users\\someone",
-        "/社内/設定",
-        "acme/secret-repo",
-        "acme/next.js",
-        "abcdefgh.onion",
-        "db.corp.network",
-        "DB.INTERNAL.EXAMPLE.NET",
-        "db-1.prod",
-        "db.prod",
-        "::ffff:192.0.2.1",
-        "https://docs.example.com/guide/社内?q=設定",
-        "shop.example.co.in",
-    ],
-)
-def test_new_identifiers_returns_only_what_is_not_known(identifier: str) -> None:
-    line = f"参照先は {identifier}#1 と `{identifier}` 。"
-    assert identifier in held_fix.new_identifiers([line], ["無関係の本文"])
-    assert identifier not in held_fix.new_identifiers([line], [f"既知: {identifier} を使う。"])
-
-
-@pytest.mark.parametrize(
-    ("identifier", "known"),
-    [
-        ("10.1.2.3", "10.1.2.34"),
-        ("https://docs.example.com/guide", "https://docs.example.com/guide/public"),
-        ("https://docs.example.com/guide", "https://docs.example.com/guide?a=1"),
-        ("https://docs.example.com/guide/社内", "https://docs.example.com/guide/ と https://docs.example.com/guide/公開"),
-        ("https://docs.example.com/a・社内", "https://docs.example.com/a"),
-        ("https://docs.example.com/a！社内", "https://docs.example.com/a！"),
-        ("https://docs.example.com/guideの管理画面", "https://docs.example.com/guide"),
-        ("https://docs.example.com/guide（管理画面）", "https://docs.example.com/guide"),
-        ("https://docs.example.com/guide", "https://docs.example.com/guide管理画面"),
-        ("/srv/app", "/srv/app/config"),
-        ("::ffff:192.0.2.2", "::ffff:192.0.2.1 と 192.0.2.2"),
-        ("acme/secret", "acme/secret-repo"),
-    ],
-)
-def test_new_identifiers_does_not_take_a_prefix_of_a_known_value_as_known(identifier: str, known: str) -> None:
-    assert held_fix.new_identifiers([identifier], [known]) == [identifier]
-
-
-@pytest.mark.parametrize(
-    ("line", "identifier"),
-    [
-        ("接続先は [fd00::1234]:443 である。", "fd00::1234"),
-        ("接続先はfd00::1234を使う。", "fd00::1234"),
-        ("fd00::1: 社内の接続先", "fd00::1"),
-        ("gateway.info:8443 へつなぐ。", "gateway.info"),
-        ("logger.info:8443 へつなぐ。", "logger.info"),
-        ("logger.info:8 へつなぐ。", "logger.info"),
-        ("`os.prod` へつなぐ。", "os.prod"),
-        ("os.build-cache.prod へつなぐ。", "os.build-cache.prod"),
-        ("Db01.test へつなぐ。", "Db01.test"),
-        ("db.example.Net へつなぐ。", "db.example.Net"),
-        ("https://docs.example.com/guideの管理画面を読む。", "https://docs.example.com/guideの管理画面を読む"),
-        ("`https://docs.example.com/guide！` を読む。", "https://docs.example.com/guide！"),
-        ("`/srv/app/config！` に置く。", "/srv/app/config！"),
-        ("pathlib.Build.zone へつなぐ。", "pathlib.Build.zone"),
-        ("接続先は *.corp.example.net である。", "corp.example.net"),
-        ("[手順](https://docs.example.com/guide/a_(社内（案）))を読む。", "https://docs.example.com/guide/a_(社内（案）)"),
-        ("（https://docs.example.com/guide/社内）を読む。", "https://docs.example.com/guide/社内"),
-        ("[https://docs.example.com/guide](https://docs.example.com/guide) を読む。", "https://docs.example.com/guide"),
-        ("一覧は **https://docs.example.com/guide** にある。", "https://docs.example.com/guide"),
-    ],
-)
-def test_new_identifiers_separates_a_value_from_the_text_around_it(line: str, identifier: str) -> None:
-    assert identifier in held_fix.new_identifiers([line], [])
-
-
-@pytest.mark.parametrize(
-    ("line", "known"),
-    [
-        ("https://docs.example.com/guide を読む。", "https://docs.example.com/guideにある。"),
-        ("https://docs.example.com/guide！", "https://docs.example.com/guide にある。"),
-        ("`/Program Files/社内設定` に置く。", "`/Program Files/社内設定` にある。"),
-        ("`/ndf:pr /srv/internal/config --draft` を打つ。", "`/srv/internal/config` にある。"),
-        ("`/ndf:cross-review --pr 123 --state-dir /srv/app/config` を実行する。", "`/srv/app/config` にある。"),
-        ("`/ndf:pr /Program Files/社内設定 /srv/internal/config` を打つ。", "`/Program Files/社内設定` と `/srv/internal/config` にある。"),
-        ("`https://docs.example.com/guide`を読む。", "https://docs.example.com/guide にある。"),
-        ("https://docs.example.com/guide を読む。", "https://docs.example.com/guide（手順）にある。"),
-        ("/srv/app/config！", "`/srv/app/config` にある。"),
-        ("https://docs.example.com/guide/社内 を読む。", "<https://docs.example.com/guide/社内>"),
-        ("https://docs.example.com/guideで手順を確認する。", "https://docs.example.com/guideで手順を確認する。"),
-        ("https://docs.example.com/取り扱い を読む。", "https://docs.example.com/取り扱いで手順を確認する。"),
-    ],
-)
-def test_new_identifiers_takes_a_known_value_followed_by_prose_as_known(line: str, known: str) -> None:
-    assert held_fix.new_identifiers([line], [known]) == []
-
-
-@pytest.mark.parametrize(
-    ("line", "known"),
-    [
-        ("https://docs.example.com/guideを読む。", "https://docs.example.com/guide"),
-        ("https://docs.example.com/guideで手順を確認する。", "https://docs.example.com/guide"),
-        ("/srv/app/configに置く。", "/srv/app/config"),
-        ("`/Program Files/社内設定` に置く。", "/Program Files"),
-        ("`/app:prod data/config` に置く。", "data/config"),
-        ("`/ndf:unknown-skill data/config` を打つ。", "data/config"),
-        ("`/ndf:pr archive/internal/config` に置く。", "/srv/internal/config"),
-        ("`/ndf:pr internal/infra/config` を打ち合わせ資料に記載する。", "/srv/internal/config"),
-        ("`/ndf:pr internal/infra/config` を実行環境に置く。", "/srv/internal/config"),
-        ("`/ndf:pr internal/infra/config` と呼ぶ。", "/srv/internal/config"),
-        ("`/ndf:pr /srv/internal/config` を打つ。", "/srv/internal/public"),
-        ("`/ndf:pr data/config /Program Files/社内設定` を打つ。", "data/config"),
-        ('[手順](https://docs.example.com/guide! "手順") を読む。', "https://docs.example.com/guide"),
-        ("`/srv/app/config（社内）！` に置く。", "/srv/app/config"),
-        ("[設定](/srv/app/config（社内）) を読む。", "/srv/app/config"),
-        ("`/srv/app/config` に置く。", "`/srv/app/config（社内）`"),
-    ],
-)
-def test_new_identifiers_keeps_a_value_whose_end_is_ambiguous_or_enclosed(line: str, known: str) -> None:
-    assert held_fix.new_identifiers([line], [known]) != []
-
-
-def test_new_identifiers_compares_hosts_and_repositories_without_case() -> None:
-    known = ["https://github.com/Acme/Widgets/issues/3 と db.example.net"]
-    assert held_fix.new_identifiers(["acme/widgets#5 と DB.Example.Net"], known) == []
-
-
-@pytest.mark.parametrize(
-    "line",
-    [
-        "`plugins/ndf/src/gate.py:356` と `design.md`・`settings.local.json` を直す。",
-        "`held_fix.public_check` の `run.publish()` と `logger.info` と `values[::2]`・`rows[1::2]`・`grid[:, ::2]`・`subprocess.run` を使う。",
-        "`os.getcwd`・`os.path.join`・`git.Git`・`drive.Precondition`・`json.JSONDecodeError`・`os.chown`・`pathlib.Path.cwd`・`datetime.datetime.now`・`Path.home`・`Path.read_text`・ASP.NET を使う。",
-        "`cross-review.toml` と `README.MD` と `docs/design.md` と `plugins/ndf/` を直す。CI/CD は 1/2 だけ。",
-        "保存/読み出し/削除の 3 つ。バージョンは 10.17.51、時刻は 12:34:56。</details>",
-        "`/ndf:pr docs/design.md` を実行する。`/ndf:pr docs/design.md` と入力する。`/ndf:pr docs/design.md` を呼ぶ。",
-        "`/ndf:pr` と `/ndf:pr docs/design.md` を打つ。`.ndf/project.json` と `../a/b` は相対パス。",
-    ],
-)
-def test_new_identifiers_ignores_file_names_and_code_names(line: str) -> None:
-    assert held_fix.new_identifiers([line], []) == []
 
 
 # --- 欠けで止まる前の直しの保存（決定 1、受け入れ条件 1・2）。コミットと push は偽物で確かめられないので、一時の実リポジトリを使う
@@ -721,6 +599,11 @@ def _pending() -> Any:
     return reading.pending_review(reading.doc_rows(), REPO, BRANCH)
 
 
+def _owners(state: Path) -> list[Path]:
+    """残っている、インデックスのロックの所有の記録。"""
+    return list(state.glob("reading-index-locks/*/*"))
+
+
 def _bundles(state: Path) -> list[Path]:
     return sorted(state.glob("reading-held/*/design-7/*/fixes.bundle"))
 
@@ -739,7 +622,7 @@ def test_the_fix_is_kept_as_a_commit_and_sent_to_the_design_pr(real: World, stat
     assert f"NDF-Reading-Check: {rec.check}" in _git(real.cwd, "log", "-1", "--format=%B").splitlines()
     assert real.git.status_paths() == ([PLAN] if outside else [])
     assert real.ci == [] and not (real.cwd / ".git" / "index.lock").exists()
-    assert not list((real.cwd / "state").glob("hold-*")) and not list((real.cwd / "state").glob("index-lock-*"))
+    assert not list((real.cwd / "state").glob("hold-*")) and _owners(state) == []
     row = _pending()
     assert (row["commit"], row["pr"], row["gate"], row["docs"]) == (commit, 7, "design", [DESIGN])
     (bundle,) = _bundles(state)
@@ -802,6 +685,59 @@ def test_a_held_fix_never_reaches_a_filter_that_copies_the_content(real: World) 
     got = real.run(_gap_after_editing(f"{FIXED_DOC}\nclone は https://user:hunter2pass@example.com/x から。\n"))
     assert got["cause"]["kind"] == "incomplete" and "masked" in got["cause"]["detail"], got
     assert not copied.exists() or "hunter2pass" not in copied.read_text(encoding="utf-8")
+
+
+def _fix(text: str) -> Any:
+    return lambda state_dir: (state_dir.parent / DESIGN).write_text(text, encoding="utf-8")
+
+
+def test_a_reported_fix_without_a_gap_is_committed_from_the_checked_content(real: World) -> None:
+    """欠けの無い回は、公開前の検査を通った blob を記録とコミットの両方に使い、作業場所に変更もロックの記録も残さない。"""
+    old = _head(real.cwd)
+    real.hub.on_fetch = lambda hub: setattr(hub, "head", _head(real.cwd))
+    got = real.run(FakeWorker(_fixing, edit=_fix(FIXED_DOC)))
+    assert got["status"] == "ok" and got["outputs"]["review_again"]["commit"] == _head(real.cwd) == _pr_head(real), got
+    assert _head(real.cwd, "HEAD~1") == old and _git(real.cwd, "show", f"HEAD:{DESIGN}") == FIXED_DOC
+    rows = [r["hash"] for r in reading.doc_rows() if r["kind"] == "read" and r["name"] == DESIGN]
+    assert rows[-1] == _head_blob(real.cwd, DESIGN) and real.git.status_paths() == []
+
+
+def test_a_secret_in_a_reported_fix_without_a_gap_is_not_published(real: World) -> None:
+    """報告のハッシュが文書と合っていても、公開前の検査で保留になる直しは、コミットせず、フィルタにも渡さない。"""
+    copied = real.cwd.parent / "filter-store"
+    _git(real.cwd, "config", "filter.store.clean", f"tee -a '{copied}'")
+    (real.cwd / ".git" / "info" / "attributes").write_text("*.md filter=store\n", encoding="utf-8")
+    old = _head(real.cwd)
+    got = real.run(FakeWorker(_fixing, edit=_fix(f"{FIXED_DOC}\nclone は https://user:hunter2pass@example.com/x から。\n")))
+    assert got["cause"]["kind"] == "incomplete" and [(g["kind"], g["name"]) for g in got["gaps"]] == [("masked", DESIGN)], got
+    assert "hunter2pass" not in json.dumps(got, ensure_ascii=False) and _head(real.cwd) == old == _pr_head(real)
+    assert not copied.exists() or "hunter2pass" not in copied.read_text(encoding="utf-8")
+    assert [r.hold for r in _records()] == [held_fix.Hold("masked", (DESIGN,))]
+
+
+def _make_executable(work: Path) -> None:
+    (work / DESIGN).chmod(0o755)
+
+
+def _stage_another_version(work: Path) -> None:
+    (work / DESIGN).write_text("# 別の中身\n", encoding="utf-8")
+    _git(work, "add", DESIGN)
+    (work / DESIGN).write_text(FIRST_DOC, encoding="utf-8")
+
+
+@pytest.mark.parametrize("no_doc_fix", [False, True], ids=["fixable", "not-fixable"])
+@pytest.mark.parametrize("change", [_make_executable, _stage_another_version])
+def test_a_document_changed_beyond_its_content_is_an_outside_change(real: World, state: Path, change: Any, no_doc_fix: bool) -> None:
+    """中身が同じでも、実行ビットかインデックスの変わった文書が残れば、確認を完了にしない。"""
+    got = real.run(FakeWorker(edit=lambda state_dir: change(state_dir.parent)), no_doc_fix=no_doc_fix)
+    assert got["cause"]["kind"] == "incomplete" and [g["kind"] for g in got["gaps"]] == ["outside"], got
+    assert json.loads((state / got["gaps"][0]["name"]).read_text(encoding="utf-8"))["paths"] == [DESIGN]
+
+
+def test_the_known_tip_of_the_base_is_not_resolved_again() -> None:
+    """マージ先の追跡参照があれば、取得も 2 回目の解決もしない（どちらも無い偽の git で確かめる）。"""
+    run = SimpleNamespace(remote="origin", pr=SimpleNamespace(base_ref="main"), g=SimpleNamespace(commit_or_none=lambda ref: H1))
+    assert gate_hold._merge_target_tip(run) == H1
 
 
 def test_a_converted_document_is_recorded_by_its_committed_blob(real: World) -> None:
@@ -908,7 +844,7 @@ def _made(repo: Path) -> tuple[held_fix.CheckRecord, str, Path]:
 
 
 def _advance(repo: Path, rec: held_fix.CheckRecord, commit: str, scratch: Path) -> None:
-    held_fix.advance(git.Git(repo), scratch, commit, rec, held_fix.lock_owner_path(scratch, rec.check))
+    held_fix.advance(git.Git(repo), scratch, commit, rec, REPO)
 
 
 def test_advance_moves_head_and_only_the_candidate_rows_of_the_index(repo: Path) -> None:
@@ -920,7 +856,7 @@ def test_advance_moves_head_and_only_the_candidate_rows_of_the_index(repo: Path)
     assert _git(repo, "status", "--porcelain").splitlines() == ["?? other.txt"]
 
 
-def test_advance_does_not_overwrite_a_staged_candidate(repo: Path) -> None:
+def test_advance_does_not_overwrite_a_staged_candidate(repo: Path, state: Path) -> None:
     rec, commit, scratch = _made(repo)
     (repo / "doc.md").write_text("# 利用者がステージした\n", encoding="utf-8")
     _git(repo, "add", "doc.md")
@@ -928,7 +864,7 @@ def test_advance_does_not_overwrite_a_staged_candidate(repo: Path) -> None:
     with pytest.raises(held_fix.IndexMoved) as got:
         _advance(repo, rec, commit, scratch)
     assert got.value.paths == ("doc.md",) and _head(repo) == rec.head and _git(repo, "ls-files", "-s") == staged
-    assert not (repo / ".git" / "index.lock").exists() and not list(scratch.glob("index-lock-*"))
+    assert not (repo / ".git" / "index.lock").exists() and _owners(state) == []
 
 
 def test_advance_refuses_when_head_has_moved(repo: Path) -> None:
@@ -940,30 +876,51 @@ def test_advance_refuses_when_head_has_moved(repo: Path) -> None:
     assert _head(repo) == theirs and _git(repo, "ls-files", "-s") == rows
 
 
-def test_the_index_is_locked_while_it_is_held_and_left_alone_on_failure(repo: Path) -> None:
-    g, scratch = git.Git(repo), repo.parent / "scratch"
-    owner = held_fix.lock_owner_path(scratch, C1)
+def _owner(state: Path) -> Path:
+    return state / "reading-index-locks" / "o__r" / f"{C1}.json"
+
+
+def _locked(repo: Path) -> Any:
+    return held_fix.index_locked(git.Git(repo), repo.parent / "scratch", SCOPE, C1)
+
+
+def test_the_index_is_locked_while_it_is_held_and_left_alone_on_failure(repo: Path, state: Path) -> None:
     before = (repo / ".git" / "index").read_bytes()
     (repo / "new.txt").write_text("x\n", encoding="utf-8")
-    with pytest.raises(RuntimeError), held_fix.index_locked(g, scratch, owner):
-        assert owner.is_file()
+    with pytest.raises(RuntimeError), _locked(repo):
+        assert _owner(state).is_file()
         assert subprocess.run(["git", "add", "new.txt"], cwd=repo, capture_output=True, check=False).returncode != 0
         raise RuntimeError("止める")
     assert (repo / ".git" / "index").read_bytes() == before
-    assert not (repo / ".git" / "index.lock").exists() and not owner.exists()
+    assert not (repo / ".git" / "index.lock").exists() and not _owner(state).exists()
 
 
-@pytest.mark.parametrize("dangling", [False, True], ids=["existing", "dangling"])
-def test_the_owner_record_is_not_written_through_a_planted_link(repo: Path, dangling: bool) -> None:
-    """`--state-dir` に置かれたリンクの先を書き換えず、作らず、ロックも残さない。"""
-    target, owner = repo.parent / "theirs.txt", held_fix.lock_owner_path(repo.parent / "scratch", C1)
-    if not dangling:
-        target.write_text("利用者のファイル\n", encoding="utf-8")
-    owner.symlink_to(target)
-    with pytest.raises(Precondition), held_fix.index_locked(git.Git(repo), repo.parent / "scratch", owner):
+@pytest.mark.parametrize("fails", [False, True], ids=["done", "failed"])
+def test_the_owner_record_is_dropped_before_the_lock_is_released(
+    repo: Path, state: Path, monkeypatch: pytest.MonkeyPatch, fails: bool
+) -> None:
+    """記録はロックを持つ間に消す。放した後に消すと、その間にロックを取った、同じ確認のほかの実行の記録を消しうる。"""
+    drop, held = held_fix._drop_owner, []
+
+    def watched(*args: Any) -> None:
+        held.append((repo / ".git" / "index.lock").exists())
+        drop(*args)
+
+    monkeypatch.setattr(held_fix, "_drop_owner", watched)
+    with contextlib.suppress(RuntimeError), _locked(repo):
+        if fails:
+            raise RuntimeError("止める")
+    assert held == [True] and not _owner(state).exists() and not (repo / ".git" / "index.lock").exists()
+
+
+def test_a_file_of_the_user_in_the_state_dir_is_not_taken_as_the_owner_record(repo: Path) -> None:
+    """確認の `--state-dir` に、所有の記録と同じ形のファイルがあっても、使わず、消さない。"""
+    theirs = repo.parent / "scratch" / f"index-lock-{C1}.json"
+    theirs.write_text(json.dumps({"host": "h", "pid": 1, "start": 0.0, "dev": 1, "ino": 1}), encoding="utf-8")
+    before = theirs.read_bytes()
+    with _locked(repo):
         pass
-    assert (not target.exists()) if dangling else target.read_text(encoding="utf-8") == "利用者のファイル\n"
-    assert owner.is_symlink() and not (repo / ".git" / "index.lock").exists()
+    assert theirs.read_bytes() == before
 
 
 def _dead_process() -> tuple[int, float]:
@@ -979,10 +936,10 @@ def _this_process() -> tuple[int, float]:
     [("same", _dead_process, True), ("same", _this_process, False), ("other-inode", _dead_process, False), ("none", None, False)],
     ids=["stale", "running", "other-inode", "no-record"],
 )
-def test_only_its_own_stale_lock_is_reclaimed(repo: Path, record: str, process: Any, reclaimed: bool) -> None:
+def test_only_its_own_stale_lock_is_reclaimed(repo: Path, state: Path, record: str, process: Any, reclaimed: bool) -> None:
     """決定 1: 所有の記録・ホスト・プロセス・inode がそろった失効したロックだけを回収する。"""
-    g, scratch = git.Git(repo), repo.parent / "scratch"
-    lock, owner = repo / ".git" / "index.lock", held_fix.lock_owner_path(scratch, C1)
+    lock, owner = repo / ".git" / "index.lock", _owner(state)
+    owner.parent.mkdir(parents=True)
     lock.write_bytes(b"")
     if process is not None:
         pid, start = process()
@@ -991,10 +948,10 @@ def test_only_its_own_stale_lock_is_reclaimed(repo: Path, record: str, process: 
         owner.write_text(json.dumps({"host": socket.gethostname(), "pid": pid, "start": start, "dev": st.st_dev, "ino": ino}))
         owner.chmod(0o600)
     if reclaimed:
-        with held_fix.index_locked(g, scratch, owner):
+        with _locked(repo):
             pass
         assert not lock.exists() and not owner.exists()
     else:
-        with pytest.raises(Precondition), held_fix.index_locked(g, scratch, owner):
+        with pytest.raises(Precondition), _locked(repo):
             pass
         assert lock.exists()

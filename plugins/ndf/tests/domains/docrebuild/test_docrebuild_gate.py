@@ -110,9 +110,7 @@ class FakeGit:
             return "".join(f"{self.modes.get(p, '100644')} blob {blob(tree[p])}\t{p}\0" for p in paths)
         if args[0] == "status":
             return "".join(f" M {p}\0" for p in self.status_paths() if f":(top,exclude,literal){p}" not in args)
-        if args[0] == "hash-object":
-            return "".join(blob((self.cwd / p).read_bytes().decode()) + "\n" for p in args[args.index("--") + 1 :])
-        if args[0] == "add":
+        if args[:2] == ("diff", "--staged"):
             return ""
         if args[0] == "commit":
             new = hashlib.sha1(self.head.encode()).hexdigest()
