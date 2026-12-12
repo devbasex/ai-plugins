@@ -151,8 +151,8 @@ def test_compare_reports_a_changed_description(change: Change, absent: list[str]
         (["labels", "*", "name"], "labels/*/name"),
     ],
 )
-def test_safe_path_shows_only_names_the_definition_decides(path: list[str | int], expected: str) -> None:
-    assert verify.safe_path(path, verify.definition_target(document(), POINTER)) == expected
+def test_sample_position_shows_only_names_the_definition_decides(path: list[str | int], expected: str) -> None:
+    assert verify.sample_position(path, verify.definition_target(document(), POINTER)) == expected
 
 
 @pytest.mark.parametrize(

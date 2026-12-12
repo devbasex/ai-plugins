@@ -18,6 +18,7 @@
     {"id": "ndf-notes", "root": "main", "path": ".ndf/notes", "tracked": false, "class": "shared"},
     {"id": "ndf-parallel", "root": "main", "path": ".ndf/parallel", "tracked": false, "class": "shared"},
     {"id": "analysis", "root": "repo", "path": ".ndf/analysis", "tracked": false, "class": "scratch"},
+    {"id": "glossary-doc", "root": "repo", "path": ".ndf/glossary-doc", "tracked": false, "class": "scratch"},
     {"id": "ndf-loop", "root": "main", "path": ".ndf/loop", "tracked": false, "class": "machine"},
     {"id": "ndf-closing", "root": "main", "path": ".ndf/closing", "tracked": false, "class": "machine"},
     {"id": "backlog-state", "root": "main", "path": ".ndf/backlog/state", "tracked": false, "env": "NDF_UPKEEP_STATE_DIR", "class": "shared"},

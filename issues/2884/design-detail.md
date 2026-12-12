@@ -76,7 +76,7 @@ plugins/ndf/src/ndf/domains/crossreview/fixer.py … 修正担当の起動指示
 | `path_key` | 同上 | 新設 | `path_key(filename: str) -> str` | 「同じパス」のパスのキー（NFD → `casefold` → NFD）を返す |
 | `name_to_term` | 同上 | 新設 | `name_to_term(filename: str) -> str` | 導いた名前から語を戻す（`%XX` を戻して NFC にする）。読み込みを通った本体の名前にだけ使う |
 | `safe_path` | 同上 | 新設 | `safe_path(root: Path, rel: str) -> Path` | `root` からの相対パスを、リポジトリの外に出ない・シンボリックリンクでない場合だけ返す |
-| `check_separate` | 同上 | 新設 | `check_separate(root: Path, source: str) -> None` | 本体のディレクトリと `.ndf/glossary-doc/` が実パスで重ならないことを確かめる |
+| `check_separate` | 同上 | 新設 | `check_separate(root: Path, source: str) -> None` | 本体のディレクトリと `.ndf/glossary-doc/` が実パスで重ならないことを確かめる。設定はクローンの間で共有するので、Windows で絶対パス・ドライブ指定・代替データストリームになる `source` は、どの OS でも拒む（`safe_path` は実行中の OS の規則だけで見る） |
 | `read` | 同上 | 新設 | `read(root: Path, source: str) -> dict[str, Any]` | 本体を読み、`{contexts, terms}` の辞書（`glossary_decide` の入力と同じ形）で返す |
 | `build_tree` | 同上 | 新設 | `build_tree(g: Mapping[str, Any]) -> dict[str, str]` | 旧い形の辞書から、本体のすべてのファイルを 本体からの相対パス → 本文 で組む |
 | `format_term` | 同上 | 新設 | `format_term(term: Mapping[str, Any]) -> str` | 語ファイルの本文を固定の形（字下げ 2・項目 1 行・順序固定・末尾の改行）で組む |

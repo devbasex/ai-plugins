@@ -326,7 +326,7 @@ def describe(error: ValidationError, target: Target) -> str:
     rule = str(error.validator)
     if rule == "required":
         rule += " " + ", ".join(sorted(k for k in error.validator_value if k not in error.instance))
-    return f"{safe_path(list(error.absolute_path), target)}: {rule}"
+    return f"{sample_position(list(error.absolute_path), target)}: {rule}"
 
 
 def unknown_keys(sample: Any, target: Target, extra: list[str]) -> list[str]:
@@ -345,7 +345,7 @@ def unknown_keys(sample: Any, target: Target, extra: list[str]) -> list[str]:
         left -= unknown
         count = len(unknown.difference(extra))
         if count:
-            out.append(f"{safe_path(at.path, target)}: 定義に無いキー {count} 件")
+            out.append(f"{sample_position(at.path, target)}: 定義に無いキー {count} 件")
     return sorted(out + ([f"既知の、定義に無いキーが消えた: {len(left)} 件"] if left else []))
 
 
@@ -368,7 +368,7 @@ def added_keys(sample: Any, target: Target, absent: list[str]) -> list[str]:
         if at.dynamic:
             continue
         new = {key for key in _names(at.layers.nodes) - set(at.value) if "/".join((*base, key)) not in known}
-        found |= {f"{safe_path(base, target)}: 記述に足されたキー {key}" for key in new}
+        found |= {f"{sample_position(base, target)}: 記述に足されたキー {key}" for key in new}
     return sorted(found | {line for entry in absent for line in _gone(entry, target, applied)})
 
 
@@ -377,7 +377,7 @@ def _base(path: _Place) -> tuple[str, ...]:
     return tuple(ANY if isinstance(part, int) else part for part in path)
 
 
-def safe_path(path: Sequence[str | int], target: Target) -> str:
+def sample_position(path: Sequence[str | int], target: Target) -> str:
     """見本の中の位置を `/` 区切りにする（最上位は `(最上位)`）。定義の `properties` に無い辞書のキーは `*` に伏せる。"""
     labels = []
     nodes = [target.schema]
@@ -405,7 +405,7 @@ def _gone(entry: str, target: Target, applied: dict[tuple[str, ...], list[dict[s
         nodes = [child for node in layers(depth, nodes) for child in _children(node, part)]
     if key in _names(layers(len(parents), nodes)):
         return []
-    return [f"{safe_path(parents, target)}: 記述から消えたキー {key}"]
+    return [f"{sample_position(parents, target)}: 記述から消えたキー {key}"]
 
 
 def _positions(sample: Any, target: Target) -> Iterator[Position]:
