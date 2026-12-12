@@ -24,7 +24,7 @@ def _add_issues(parser: argparse.ArgumentParser, nargs: str) -> None:
     )
 
 
-def without_issues(args: Sequence[str]) -> list[str]:
+def drop_issues_option(args: Sequence[str]) -> list[str]:
     """`progress new` の引数の並びから `--issues` を値ごと外す。値の境界と省略形は、`progress new` と同じ argparse の規則で決まる。
 
     外すだけなので、値の無い `--issues` も誤りにしない（`nargs="*"`）。"""

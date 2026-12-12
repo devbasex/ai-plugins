@@ -519,7 +519,7 @@ def new_sprint_args(plan: str, lane: str, lane_table: str, row: LaneRow) -> Opti
         return [*head, "--loop", lane, "--parent", lane_table]
     if kind != SPRINT_KIND:
         return None
-    args = issue_args.without_issues([str(a) for a in row.args])
+    args = issue_args.drop_issues_option([str(a) for a in row.args])
     mode = [] if "--mode" in args else ["--mode", DEFAULT_MODE]
     return [*head, *_without_empty(args), *mode, "--issues", *(str(i) for i in row.input["issues"]), "--parent", lane_table]
 
