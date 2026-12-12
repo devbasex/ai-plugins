@@ -147,6 +147,10 @@ def safe_path(root: Path, rel: str) -> Path:
     parts = Path(rel).parts
     if ".." in parts:
         raise _path_error(rel, "`..` を含む")
+    # Windows では要素の `C:` がドライブ指定、`a:b` が代替データストリームとして結合で読み替えられる。
+    # 設定はクローンの間で共有するので、どの OS でも `:` を含む要素を拒む
+    if any(":" in part for part in parts):
+        raise _path_error(rel, "`:` を含む要素")
     current = root
     for part in parts:
         current = current / part

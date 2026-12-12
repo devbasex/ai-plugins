@@ -198,7 +198,10 @@ def test_safe_path_returns_an_inner_path(tmp_path: Path) -> None:
     assert gs.safe_path(tmp_path, "main..HEAD") == tmp_path / "main..HEAD"
 
 
-@pytest.mark.parametrize("rel", ["..", "../x", "a/../../x", "a/../b", "/etc/passwd", "C:\\x", "\\\\host\\share"])
+@pytest.mark.parametrize(
+    "rel",
+    ["..", "../x", "a/../../x", "a/../b", "/etc/passwd", "C:\\x", "\\\\host\\share", "docs/C:glossary", "docs/a:stream"],
+)
 def test_safe_path_rejects_paths_that_leave_the_root(tmp_path: Path, rel: str) -> None:
     with pytest.raises(gs.StoreError) as err:
         gs.safe_path(tmp_path, rel)
