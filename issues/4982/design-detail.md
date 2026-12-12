@@ -73,7 +73,7 @@ plugins/ndf/
 | `src/ndf/progress/lane/waits.py` | 変更 | 待機・記録の有効性・回復の状態を判定する | `types`・`rules`・`liveness` | `waits`・`Recovery` | `park_of`・`legacy_releases`・`handover_of`・`plain_question_open`・`recovery_of`（新設）、`standby_of`（変更） |
 | `src/ndf/progress/lane/machine.py` | 変更 | 数えて起動を許可し、空きの要求を読み書きする | `waits`・`liveness` | `PlanLanes`・`Parked`・`Count` | `shortage`・`expected_stops`・`write_room`・`read_rooms`・`consume_room`・`admit_lock`・`room_fence`・`fence_file`（新設）、`lanes_of`・`count`・`held_seats`・`admitted`・`machine_seats`（変更） |
 | `src/ndf/progress/lane/liveness.py` | 変更 | レーンの生死と再開の指示を分類する | `types` | `liveness` | `quiet`（新設）、`judge_lanes`・`classify`・`_idle_for`（変更） |
-| `src/ndf/progress/lane/launch.py` | 変更 | 照合つきの停止と置き換えを中継へ頼む | `contracts.named_cap` | `Guard`・`Seat` | `stop`・`replace`・`read_spawn`（変更） |
+| `src/ndf/progress/lane/launch.py` | 変更 | 照合つきの停止と置き換えをリレーハブへ頼む | `contracts.named_cap` | `Guard`・`Seat` | `stop`・`replace`・`read_spawn`（変更） |
 | `src/ndf/progress/plan/run_park.py` | 新設 | 止める対象を選び、記録してから止める | `lane`・`release_shared` | `run_park` | `targets`・`park_lane`（新設） |
 | `src/ndf/progress/plan/run_room.py` | 新設 | 残りうる数の上限で待つ起動の本数を数えて書く。空きが必要な手を見分ける | `lane` | `run_room` | `waiting_starts`・`short_of_seat`・`publish`（新設） |
 | `src/ndf/progress/plan/run_recover.py` | 新設 | 回復の対象を選び、回復の起動を打つ | `lane`・`deliver`・`run_seat` | `run_recover` | `targets`・`resume_lane`（新設） |
@@ -336,7 +336,7 @@ plugins/ndf/
 | `admit_lock` | 取れる | — | 取れなければ `AdmitBusy` |
 | `shortage` | 12 本・要求 1・上限 12 で 1 | 要求が空なら 0。要求が 3 本でも稼働中の空きが 1 本なら 1 本分だけ数える | 稼働中の数が上限と同じなら、要求があっても 0。稼働中の数 12・残りうる数 13 で、どちらの上限も 12 のときも 0（式だけなら 1 になる）。残りうる数 13 で要求が空のときも 0 |
 | `expected_stops` | 静かな停止中のレーンだけを、記録の古い順に返す | 動いていないレーンは含めない。記録の時刻が同じなら名前の順 | 応答中・背景の作業あり・止める手を打ち切ったレーン（`halted` が真）は含めない。停止に失敗し続けて `halt_failed` を知らせたレーンが 1 本あっても、静かで待ちの残る別のレーンが代わりに選ばれる。停止が `busy` で見送られた間にすべての待ちが解けたレーン、予約のあるレーン、承認ゲートでない質問が開いたレーンも含めない |
-| `write_room` | 書いて読める | 0 は削除。同じ本数・増える本数では空きの要求の印が変わらず、減る本数と削除では変わる | 保存先が書けない。印のロックが取れなければ書き換えない |
+| `write_room` | 書いて読める | 0 は削除。同じ本数・増える本数では空きの要求の印が変わらず、減る本数と削除では変わる | 保存先が書けない。印のロックが取れなければ、空きの要求のファイルも印も書き換えず、次の読み直しで書き直す |
 | `room_fence` | 印のファイルが 1 つも無い状態から最初の空きの要求を書くと、`room.json` と `room.lock` ができる。続けて空きを作る最初の停止を頼むと、ハブの照合が `changed` にならずに止まる | 2 回続けて呼んでも値は変わらない。要求を書いた後に印だけが消えていれば、`park_lane` の読み取りで作り直す | 壊れた値は新しい値で書き直す。ハブが占有を持つ間は None |
 | `fence_file` | `room` と、索引にある SQLite の計画の場所を返す | 索引の `plan_id` が名前の ID と違えば None | 索引に無い計画・PostgreSQL の計画・パスや `..` を書いた名前は None |
 | `read_rooms` | 2 計画の分を返す | 年齢がちょうど上限 | 壊れた JSON は飛ばす |
@@ -362,7 +362,7 @@ plugins/ndf/
 `targets` の項目（`order`）は `{lane, row, sid, progress, covers, pid, marked, room, kind, seen}` である。`pid` は一覧のラッパーのプロセス ID（記録済みなら記録の値）である。`room` は「`reusable` が真」を表す（待ちの種類を問わない）。`kind` は残す価値の種類である。`KIND_ORDER`（`phase` → `release` → `gate`）は先に止める順、つまり残す価値の低い順に並べた定数で、`kind` はレーンの待ちのうちこの順で最も後ろ（残す価値が最も高い）のものである。`kind` は、レーンの解けていない待ちから決める。フェーズの待ち（`Wait.reason` が `phase`）は `phase` である。リリースのリクエスト（`RELEASE_KIND`）は `release`、承認ゲートの質問（`QUESTION_KIND` で `gate_source` がある）は `gate` である。`KIND_ORDER` は `plan/run_park.py` の定数 `("phase", "release", "gate")` で、並べる順はこの定数だけで決める（設計書の決定 4）。`room` の項目は `(KIND_ORDER の位置, moved, ラッパーの名前)` の順に並べる。`seen` は空きを数えるための一覧の抜き出し（名前・動いているか・pid・静かか）で、`room` の項目だけが持つ。一覧を読み直さないために手に載せる（設計書の「処理の回数」）。記録に書く `child` は、`run_leave._reserve` と同じくラッパーの状態（`leave_probe`）から読む。その pid が `order` の `pid` と違えば、記録を書かずに `stale` を返す（`child` は null を許さないので、欄だけを省いて書くことはしない）。
 
 - `park_lane`
-  - 事前条件: `order` は同じ読み直しの `targets` の項目（止める条件 5〜7 はここで確かめ済み。I7）
+  - 事前条件: `order` は同じ読み直しの `targets` の項目。止める条件 5〜7 は、`targets` がこの項目を選んだときに確かめてある。`park_lane` が読み直すのは条件 1〜4 と、空きを作る停止での足りない本数である（「分岐の条件と結果」の `park_lane` の行）
   - 事後条件: 記録が書かれていればラッパーは止まっているか、次の読み直しが同じ記録を見て止め直せる
   - 副作用: 計画への `standby_parked` の追記と、`ndf relay stop <名前> --pid <pid> --idle --fence <印の名前>=<値>` の 1 回の起動。止める手は、この起動の間どの排他も持たない（下の「停止と計画の書き込みの直列化」）
 
@@ -1093,7 +1093,7 @@ plugins/ndf/
 | `_fenced` | `relay/hub.py` | 新設 | `(ctx, fences: Sequence[Mapping], kill: Callable[[], Outcome]) -> Outcome` | 印ごとのロックのファイル（値のファイルの拡張子を `.lock` にしたもの）をすべて占有で、待たずに 1 回だけ取る。取れないか値が違えば `changed` で断り、`kill` を呼ばない。すべて合えば占有を持ったまま `kill` を呼び、呼んだ直後に放す。要求に、数えたときに動いていたラッパーの名前（`running`）があれば、`registry.busy_names` で今動いている名前を読み直し、1 つでも動いていなければ `changed` で断る。`hub.listing` と同じ稼働の判定だが、登録簿と各ラッパーの状態のファイルを読まないので、ハブの排他を持つ時間が短い。要求が持つのは印の名前と値だけで、パスは持たない。開く場所は、ハブが `machine.fence_file` で名前から決める（下の「印の場所の決め方」）。名前の形が違えば `invalid`、場所が決まらなければ `changed` で断る。ハブはファイルを作らない。場所の親（`fence/`）を `O_DIRECTORY` と `O_NOFOLLOW` で開き、ロックのファイルと値のファイルを、その記述子を基準に `O_NOFOLLOW` で、`O_CREAT` を付けずに開く。無い・シンボリックリンク・通常のファイルでないなら `changed` で断る |
 | `spawn` | `relay/hub.py` | 変更 | 変えない | `replace-checked` を置き換えとして扱う |
 | `_replace_ready` | `relay/hub.py` | 変更 | 引数に要求を足す | 照合の指定があり、対象が動いていれば、`_checked_kill` の中で止める |
-| `_carries_cap` | `relay/hub.py` | 変更 | 変えない | 席を指定しない（`seated` が偽の）置き換えなら、`replace` と同じく `replace-checked` にも依頼側の上限を載せる |
+| `_carries_cap` | `relay/hub.py` | 変更 | 変えない | 続きの起動の指定 `--seated`（行を始める起動が上限の判定を済ませたので、本数を判定し直さない）が付いていない置き換えなら、`replace` と同じく `replace-checked` にも依頼側の上限を載せる |
 | `is_replace` | `relay/hub.py` | 新設 | `(kind: object) -> bool` | 種別が `replace` か `replace-checked` か。`handle`・`spawn`・`_carries_cap` が `REPLACE` と直接比べている 3 か所をこの関数に寄せ、照合付きの置き換えだけが置き換えの扱いから漏れないようにする |
 | `_hub` | `relay/cli.py` | 変更 | 変えない | `--pid` か `--idle` があれば照合つきの種別で頼み、`--fence` の名前と値を要求の `fences` に、`--running` の名前を `running` に載せる |
 | `_parser` | `relay/cli.py` | 変更 | 変えない | `stop` と `spawn` に `--pid <整数>`・`--idle` を足し、`stop` には `--fence <印の名前>=<値>` と `--running <名前>`（どちらも繰り返せる）も足す。`OWN_OPTIONS`・`OWN_FLAGS` にも載せる |
@@ -1166,7 +1166,7 @@ plugins/ndf/
 | `stop` | 照合と印が合えば止め、ラッパーの終了を待って返す | 指定が無ければ今と同じ | 断ったら tmux を止めない |
 | `_fenced` | 値が同じなら `kill` を呼び、呼んだ後に占有を放す | 差し替えた tmux の停止の中で、同じ計画の書き込みを待たない形（`plan_write` の `wait=False`）で試すと、`FenceBusy` になり、印もトランザクションも変わらない。`_fenced` が返った後に同じ書き込みを試すと通り、印が変わる（停止の後の書き込みとして扱われる）。待つ形の書き込みは、停止の処理の中で呼ぶとロックの解放を自分で止めて戻らないので、テストで使わない | 値が違う・書き込みが共有を持っている・`running` に挙げた 1 本が終わり、別の名前の 1 本が増えて総数が同じなら `kill` を呼ばない。名前の代わりにパスを渡す・`plan:` の後に `../` で始まるパスを渡す・索引に無い計画を渡すと断られ、指した先のファイルは開かれない。`fence` や印のファイルがシンボリックリンクなら断られ、リンクの先は開かれず、ファイルも増えない |
 | `_replace_ready` | 照合してから止める | 対象が動いていなければ照合しない | — |
-| `_carries_cap` | 席を指定しない `replace-checked` は依頼側の上限を載せる | 席を指定した `replace-checked` は載せない（`replace` と同じ） | 依頼側の上限とハブ側のマシンの設定が違うとき、マシンの設定があればそれを使い、無ければ依頼側の上限で起動を判定する（`replace` と同じ結果） |
+| `_carries_cap` | `--seated` の無い `replace-checked` は依頼側の上限を載せる | `--seated` の付いた `replace-checked` は載せない（`replace` と同じ） | 依頼側の上限とハブ側のマシンの設定が違うとき、マシンの設定があればそれを使い、無ければ依頼側の上限で起動を判定する（`replace` と同じ結果） |
 | `is_replace` | 2 つの種別で真 | `spawn` は偽 | 知らない種別は偽 |
 | `_parser` | 引数を読む | claude の引数との区切りが崩れない | — |
 | `_spawn_flags_error` | — | — | `--replace` の無い `--idle` と、`--pid` の無い `--fence`・`--running` を断る |
