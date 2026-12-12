@@ -125,3 +125,14 @@ def test_マージ先との衝突は_AI_が直してからマージする(repo: 
     assert drive(repo, outside)["status"] == "done"
     assert outside.calls == ["ask", "check", "pr", "merge", "ask", "check", "merge", "close"]
     assert git(tmp_path / "origin.git", "log", "--format=%s", "main").splitlines() == ["別の変更", "始め"]
+
+
+def test_サブコマンドは結果_JSON_で_ok_を返す(repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    from ndf.domains.run import cli as run_cli
+
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(run_cli, "Outside", lambda main, name, tools: Fake(main))
+    monkeypatch.setattr(run_cli.git.Git, "remote_repo", lambda self: "o/r")
+    assert run_cli.main(["7"]) == 0
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert (out["status"], out["items"][0]["pr"]) == ("ok", 70)
