@@ -123,6 +123,10 @@ def is_withheld(f: Mapping[str, Any]) -> bool:
     return (handed or bool(f.get(UNCLASSIFIED))) and f.get("outcome") != fin.FIXED and not _light(f) and not f.get(leftover_decide.PARKED)
 
 
+# パスの直後がファイル名の続き（`doc.md.bak` など）。別の文書の参照を、渡した文書の参照と読まない（PR 5722 の r2-5）
+_NAME_GOES_ON = re.compile(r"[A-Za-z0-9_./-]")
+
+
 def _bare(text: str) -> str:
     return " ".join(text.split()).strip(_REFERENCE_EDGE)
 
@@ -130,7 +134,7 @@ def _bare(text: str) -> str:
 def _cited(decision: str, docs: Sequence[str]) -> list[tuple[str, str]]:
     """設計の決定の参照 `decision` が挙げた、修正担当へ渡した文書 `docs` のパスと見出しの文（見出しの文が無ければ空）。"""
     given = decision.strip(_REFERENCE_EDGE + "\r\n")
-    named = [(path, _bare(given[len(path) :])) for path in docs if given.startswith(path)]
+    named = [(path, _bare(given[len(path) :])) for path in docs if given.startswith(path) and not _NAME_GOES_ON.match(given, len(path))]
     return [(path, wanted) for path, wanted in named if wanted]
 
 
