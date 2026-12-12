@@ -83,9 +83,14 @@ def test_budget_counts_only_the_lint_time(monkeypatch) -> None:
 
 def test_settings_digest_changes_with_the_advisory_set_and_needs_the_private_key() -> None:
     a, key = settings(suite("a")), b"k" * 32
-    assert rl.settings_digest(a, key) != rl.settings_digest(settings(suite("a"), advisory=("a",)), key)
-    assert rl.settings_digest(a, key) == rl.settings_digest(settings(suite("a")), key) != rl.settings_digest(a, b"x" * 32)
-    assert rl.settings_digest(a, None) is None
+    assert rl.settings_digest(a, key, ()) != rl.settings_digest(settings(suite("a"), advisory=("a",)), key, ())
+    assert rl.settings_digest(a, key, ()) == rl.settings_digest(settings(suite("a")), key, ()) != rl.settings_digest(a, b"x" * 32, ())
+    assert rl.settings_digest(a, None, ()) is None
+
+
+def test_settings_digest_changes_with_the_names_added_to_the_environment() -> None:
+    a, key = settings(suite("a")), b"k" * 32
+    assert rl.settings_digest(a, key, ("A", "B")) == rl.settings_digest(a, key, ("B", "A")) != rl.settings_digest(a, key, ("A",))
 
 
 def test_check_never_starts_a_suite_when_local_is_not_ok(env) -> None:
