@@ -237,6 +237,33 @@ def test_issue_5271_found_that_makes_a_known_finding_stop_is_asked_once_in_the_n
     assert journal.fresh == []
 
 
+@pytest.mark.parametrize("known", [True, False], ids=["known-row", "new-row"])
+@pytest.mark.parametrize("route, asked", [("別の画面から保存まで", False), (GROUNDS["route"], True)], ids=["other-route", "same"])
+def test_issue_5271_two_founds_of_different_routes_in_one_row_are_not_asked(known: bool, route: str, asked: bool) -> None:
+    """同じ本文で別の道筋の `found` が 1 つの行にまとまれば、片方への否定で両方を下げないよう判定役へ渡さず、止める重さのまま残す。"""
+    journal = drive.FindingJournal()
+    light = [_told("別の手順が利用者のデータを消す", "minor")] if known else []
+    journal.enter(1, [_told("A", **PROCEDURE), _told("B", **PROCEDURE), *light], ctx=CTX)
+    first, second = (_answered(fid, None, causes=False, found=f) for fid, f in (("r1-1", _found()), ("r1-2", _found(route=route))))
+    journal.apply_checks(["r1-1", "r1-2"], first | second, CTX)
+    into = "r1-3" if known else "r1-1.found"
+    journal.enter(2, [], ctx=CTX)
+    assert journal.rows[into]["severity"] == "critical" and journal.fresh == ([into] if asked else [])
+
+
+def test_issue_5271_known_finding_that_starts_to_stop_counts_as_fresh() -> None:
+    """前のラウンドの軽い指摘が `found` で初めて止める重さになれば、そのラウンドの `Checked.fresh` に `found` の位置で入る。"""
+    journal = drive.FindingJournal()
+    journal.enter(1, [_told("別の手順が利用者のデータを消す", "minor", path="b.py", line=3)], ctx=CTX)
+    journal.enter(2, [_told(**PROCEDURE)], ctx=CTX)
+    answer = _answered("r2-1", None, causes=False, found=_found(path="c.py", line=8))
+    checked = journal.apply_checks(["r2-1"], answer, CTX)
+    assert (checked.fresh, checked.returned) == (frozenset({"r1-1"}), frozenset())
+    assert (journal.rows["r1-1"]["path"], journal.rows["r1-1"]["line"]) == ("c.py", 8)
+    journal.enter(3, [], ctx=CTX)
+    assert journal.apply_checks((), {}, CTX).fresh == frozenset()
+
+
 def test_issue_5271_found_that_stays_light_is_not_asked() -> None:
     journal, _ = _judged_procedure([_told("別の手順が利用者のデータを消す", "minor")], _found(defenses=2))
     assert journal_mod.FOUND_UNASKED not in journal.rows["r1-2"]

@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
-from ndf.adapters.run_log import redact_output
+from ndf.adapters.run_log import redact_output, redact_quoted
 
 PLAIN = "plain-value-0123"
+# 秘密の検査（check-repo-secrets）がテストの作り物を秘密鍵と数えないよう、つなげて作る
+KEY = " ".join(("PRIVATE", "KEY"))
 
 
 @pytest.mark.parametrize(
@@ -73,3 +77,23 @@ def test_a_value_whose_end_cannot_be_found_hides_everything_after_the_option(tex
     """引用符が閉じないか、末尾が単独の `\\` か、展開の途中に空白があり値の終わりを決められないときは、オプションの後ろをすべて伏せる（r5-1・r9-1）。"""
     got = redact_output(text)
     assert PLAIN not in got and "--strict" not in got and "next line" not in got
+
+
+@pytest.mark.parametrize("quoted", [f"a\nDB_PASSWORD={PLAIN}", f'{{"password": "{PLAIN}"}}', f"-----BEGIN {KEY}-----\n{PLAIN}"])
+@pytest.mark.parametrize("depth", [0, 1, 2])
+def test_redact_quoted_hides_credentials_in_json_text_inside_a_string(quoted, depth):
+    """文字列の中に JSON として引用された（エスケープの重なった）資格情報も伏せ、外側の値の形は変えない。"""
+    for _ in range(depth):
+        quoted = json.dumps({"text": quoted})
+    got = redact_quoted({"result": quoted, "n": 1, "ok": True, "none": None, "items": ["a"]})
+    assert PLAIN not in got["result"]
+    assert {**got, "result": ""} == {"result": "", "n": 1, "ok": True, "none": None, "items": ["a"]}
+
+
+def test_redact_quoted_hides_the_value_of_a_credential_key_and_keeps_the_rest():
+    text = json.dumps({"text": 'a\n"b"\\n'})
+    assert redact_quoted({"password": PLAIN, "result": text, "input_tokens": 3}) == {
+        "password": "[REDACTED]",
+        "result": text,
+        "input_tokens": 3,
+    }

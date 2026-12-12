@@ -8,7 +8,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
 from ndf.core.converge import oscillation
-from ndf.domains.crossreview import criteria_decide, severity_decide, store
+from ndf.domains.crossreview import criteria_decide, finish_decide, severity_decide, store
 
 # 指摘に一度でも示された保護の種類の欄（`criteria_decide.protect_kinds`。足した値は外さない。#4363）
 PROTECT = criteria_decide.PROTECT
@@ -94,6 +94,29 @@ def inherit_protect(row: dict[str, Any], kinds: object) -> bool:
     return before != row
 
 
+def take_axes(known: dict[str, Any], new: Mapping[str, Any]) -> None:
+    """行 `known` の軸の値・対象・表の行・表で決めた重さを、報告 `new` のものに置き換える。"""
+    keys = (*severity_decide.ROW_KEYS, "filled")
+    for key in keys:
+        known.pop(key, None)
+    known |= {key: new[key] for key in keys if key in new}
+
+
+def raise_severity(known: dict[str, Any], new: Mapping[str, Any]) -> None:
+    """出し直された指摘 `new` で、既にある行 `known` の重さを重い方へ更新する。表で決めた重さ（`decided_severity`）が重くなれば、軸の値・
+    対象・表の行も出し直しのものに置き換える（軸の値と重さが別の報告から来ないように）。下げた指摘の `severity` は変えない。"""
+    before = criteria_decide.severity_of(known.get(criteria_decide.DECIDED) or known.get("severity"))
+    if (
+        new.get(criteria_decide.DECIDED) != before
+        and criteria_decide.heavier(before, new[criteria_decide.DECIDED]) == new[criteria_decide.DECIDED]
+    ):
+        take_axes(known, new)
+    if not criteria_decide.is_lowered(known):
+        severity = criteria_decide.heavier(criteria_decide.severity_of(known.get("severity")), new["severity"])
+        if severity is not None:
+            known["severity"] = severity
+
+
 def other_content(row: Mapping[str, Any], item: Mapping[str, Any], ctx: severity_decide.Context, *, line: bool = False) -> bool:
     """出し直し `item` が止める重さで、内容（本文・起きることの 1 文・パス・見出し。`line` が真なら行の番号も）か、経路の証拠
     （`other_path`）が行 `row` と違うか。行の番号は修正でずれるので、下げた指摘の出し直しでは比べない。#4363"""
@@ -129,12 +152,14 @@ def split_paths(reports: Sequence[Mapping[str, Any]], ctx: severity_decide.Conte
     return any(other_path(a, b) for i, a in enumerate(heavy) for b in heavy[i + 1 :])
 
 
-def light_rows(rows: Mapping[str, Mapping[str, Any]]) -> set[str]:
-    """収束を止めない重さの指摘の id。判定役が確かめて下げた指摘は、まだ渡していない指摘でないので除く。"""
+def unresolved_light_ids(rows: Mapping[str, Mapping[str, Any]]) -> set[str]:
+    """収束を止めない重さの未解決の指摘の id。判定役が確かめて下げた指摘は、まだ渡していない指摘でないので除く。"""
     return {
         fid
         for fid, row in rows.items()
-        if not criteria_decide.blocking(criteria_decide.severity_of(row.get("severity"))) and not criteria_decide.is_lowered(row)
+        if row.get("outcome") == finish_decide.UNRESOLVED
+        and not criteria_decide.blocking(criteria_decide.severity_of(row.get("severity")))
+        and not criteria_decide.is_lowered(row)
     }
 
 

@@ -544,6 +544,27 @@ def test_issue_5271_ask_masks_the_credentials_the_judge_quoted(tmp_path: Path) -
     assert verdict.attacker.endswith("のオーナー") and verdict.route.endswith("の送信")
 
 
+def test_issue_5271_ask_masks_the_passwords_and_the_keys_the_judge_quoted(tmp_path: Path) -> None:
+    """判定役が引用した設定ファイルのパスワードと秘密鍵のブロックも、回答と、保存する出力・標準エラーに残さない。"""
+    password, body = "plain-value-0123", "MIIEplainbody"
+    name = " ".join(("PRIVATE", "KEY"))
+    key = f"-----BEGIN {name}-----\n{body}\n-----END {name}-----"
+    quoted = f'設定の引用\nDB_PASSWORD={password}\n{{"password": "{password}"}}\n{key}\n引用の後'
+    launch = _launcher([], [_answer(reason=quoted)])
+
+    def quoting(spec: agents.Launch) -> agents.AgentStatus:
+        status = launch(spec)
+        spec.paths.out.with_name("round1-verify.err").write_text(quoted, encoding="utf-8")
+        return status
+
+    answers = verify.ask(_AskRun(tmp_path), 1, [_row()], {"r1-1": [_diff(tmp_path)]}, quoting)
+    reason = answers.verdicts["r1-1"].reason
+    out, err = ((tmp_path / f"{answers.record}{suffix}").read_text(encoding="utf-8") for suffix in (".out", ".err"))
+    assert all(secret not in text for secret in (password, body) for text in (reason, out, err))
+    assert all("設定の引用" in text and "引用の後" in text for text in (reason, err))
+    assert json.loads(out.splitlines()[-1])["type"] == "result"
+
+
 @pytest.mark.parametrize("how", ["failed", "denied", "no-json", "empty"])
 def test_issue_4363_ask_failure_gives_no_answer_and_one_warning(tmp_path: Path, how: str) -> None:
     """起動の失敗・差分の読み取りの拒否・読めない回答・空の回答は、回答なしと注意 1 件にし、起動し直さない。"""

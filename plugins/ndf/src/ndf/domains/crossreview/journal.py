@@ -23,12 +23,14 @@ from ndf.domains.crossreview.raised_decide import (
     askable as _askable,
     body_key as _body_key,
     inherit_protect as _inherit_protect,
-    light_rows as _light_rows,
     located as _located,
     named_any as _named_any,
     place_of as _place,
+    raise_severity as _raise_severity,
     raised_of as _raised,
+    take_axes as _take_axes,
     unlower as _unlower,
+    unresolved_light_ids as _unresolved_light_ids,
 )
 from ndf.domains.crossreview.report_decide import BY_NDF, JUDGED, MARKS, MVV
 from ndf.domains.records import jsonl
@@ -160,10 +162,11 @@ def _move(row: dict[str, Any], place: Mapping[str, Any], round_no: int) -> None:
 
 
 def _retell(row: dict[str, Any], item: Mapping[str, Any], round_no: int) -> None:
-    """前からある行の、起きることの 1 文と位置を報告 `item` のものに置き換える（判定役が前の報告の 1 文と位置を確かめて下げないように）。"""
+    """前からある行の、起きることの 1 文・位置・セクションを報告 `item` のものに置き換える（判定役が前の報告の内容を確かめて下げないように）。"""
     row.pop("impact", None)
     if (impact := _text(item.get("impact"))) is not None:
         row["impact"] = impact.strip()
+    row["section"] = _text(item.get("section"))
     _move(row, _place(item), round_no)
 
 
@@ -267,7 +270,8 @@ def _axis_warnings(round_no: int, ids: Sequence[str]) -> list[str]:
 class Checked(NamedTuple):
     """確認の結果を当てた後に、駆動が使う値。`lowered` は下げた指摘のキー、`unconfirmed` は事実を確かめた回答の無かった指摘の
     id。`record` は判定役の出力の名前で、駆動が足す（起動していなければ空）。`fresh`・`returned` は、このラウンドで新しく出た
-    指摘と戻った指摘のうち、確認の後も止める重さのまま残った行の id（#5271）。"""
+    指摘（判定役の `found` をまとめて初めて止める重さになった前からの指摘を含む）と戻った指摘のうち、確認の後に止める重さの行の
+    id（#5271）。"""
 
     lowered: frozenset[str] = frozenset()
     unconfirmed: frozenset[str] = frozenset()
@@ -293,31 +297,10 @@ class _Entry:
     reported: dict[str, dict[str, Any]] = field(default_factory=dict)
     # `parked` を外した指摘の id と、外した出し直し
     unparked: dict[str, Mapping[str, Any]] = field(default_factory=dict)
+    # 前のラウンドまでの軽い指摘を含む、判定役の `found` をまとめて初めて止める重さになった指摘の id
+    stopped: set[str] = field(default_factory=set)
     # 承認済みでない MVV の項目を示した指摘の id
     unknown: list[str] = field(default_factory=list)
-
-
-def _take_axes(known: dict[str, Any], new: Mapping[str, Any]) -> None:
-    """行 `known` の軸の値・対象・表の行・表で決めた重さを、報告 `new` のものに置き換える。"""
-    keys = (*severity_decide.ROW_KEYS, "filled")
-    for key in keys:
-        known.pop(key, None)
-    known |= {key: new[key] for key in keys if key in new}
-
-
-def _raise_severity(known: dict[str, Any], new: Mapping[str, Any]) -> None:
-    """出し直された指摘 `new` で、既にある行 `known` の重さを重い方へ更新する。表で決めた重さ（`decided_severity`）が重くなれば、軸の値・
-    対象・表の行も出し直しのものに置き換える（軸の値と重さが別の報告から来ないように）。下げた指摘の `severity` は変えない。"""
-    before = criteria_decide.severity_of(known.get(criteria_decide.DECIDED) or known.get("severity"))
-    if (
-        new.get(criteria_decide.DECIDED) != before
-        and criteria_decide.heavier(before, new[criteria_decide.DECIDED]) == new[criteria_decide.DECIDED]
-    ):
-        _take_axes(known, new)
-    if not criteria_decide.is_lowered(known):
-        severity = criteria_decide.heavier(criteria_decide.severity_of(known.get("severity")), new["severity"])
-        if severity is not None:
-            known["severity"] = severity
 
 
 def _serious(row: Mapping[str, Any]) -> bool:
@@ -598,7 +581,7 @@ class FindingJournal:
         for fid, verdict in answered.items():
             self._redraw(self.rows[fid], verdict, ctx)
         self._enter_found({fid: v.found for fid, v in answered.items() if v.found is not None}, ctx)
-        heavy = frozenset(fid for fid in self._arrived if _blocking(self.rows[fid]))
+        heavy = frozenset(fid for fid in self._arrived | self._entry.stopped if _blocking(self.rows[fid]))
         return Checked(
             lowered=frozenset(self.rows[fid]["key"] for fid in asked if criteria_decide.is_lowered(self.rows[fid])),
             unconfirmed=frozenset(fid for fid in asked if fid not in answered or not verify_decide.confirms(answered[fid])),
@@ -637,15 +620,17 @@ class FindingJournal:
     def _enter_found(self, found: Mapping[str, Mapping[str, Any]], ctx: severity_decide.Context) -> None:
         """判定役が指摘（`found` のキーの id）を確かめる中で見つけた別の被害の経路を、相手役の指摘と同じ入れ方で入れる。新しい行の id は
         `<元の id>.found`。同じラウンドでは判定役へ渡さないので候補 `fresh` には足さず、新しく出たか戻った行と、まとめて初めて止める重さに
-        なった行に、次のラウンドで渡す目印（`FOUND_UNASKED`）を付ける。前からある行は 1 文と位置も `found` のものにする（`_retell`）。"""
+        なった行に、次のラウンドで渡す目印（`FOUND_UNASKED`）を付ける。前からある行は 1 文と位置も `found` のものにする（`_retell`）。別の経路の
+        `found` がまとまった行は、片方への否定でもう片方まで下げないよう渡さない（`_askable`）。"""
         entry = self._entry
         entry.unknown, entry.by_key = [], {f.get("key"): f for f in self.rows.values()}
-        light = _light_rows(self.rows)
         # 担当は相手役の席でないので、席ごとの効果指標（`RAISERS`）に数えない
         told = {fid: {**item, "by": None} for fid, item in found.items()}
         _unlower(entry.by_key, list(told.values()), ctx)
         entered: list[str] = []
+        merged: dict[str, list[Mapping[str, Any]]] = {}
         for fid, item in told.items():
+            light = _unresolved_light_ids(self.rows)
             wanted, before = self._free_id(f"{fid}.{FOUND}"), len(entry.arrived)
             into = self._enter_one(item, entry, ctx, wanted)
             if into == wanted:
@@ -653,13 +638,17 @@ class FindingJournal:
             unasked = set(entry.arrived[before:])
             if into in light and _blocking(self.rows[into]):
                 unasked.add(into)
-            light -= unasked
+                entry.stopped.add(into)
             for row in map(self.rows.__getitem__, unasked):
                 row[FOUND_UNASKED] = True
                 if into != wanted:
                     _retell(row, item, entry.round_no)
-            if into is not None and self._weak([item], ctx):
-                entered.append(into)
+            if into is not None:
+                merged.setdefault(into, []).append(item)
+                entered += [into] if self._weak([item], ctx) else []
+        for into, items in merged.items():
+            if len(items) > 1 and not _askable(self.rows[into], items, False, ctx):
+                self.rows[into].pop(FOUND_UNASKED, None)
         self._settle(entry)
         self.warnings = [*_mvv_warnings(entry.round_no, entry.unknown), *_axis_warnings(entry.round_no, entered)]
 

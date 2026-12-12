@@ -3,9 +3,10 @@
 判定役は、修正担当・相手役とは別の、読むだけの claude の起動である（`participants.traced_launch`）。読める場所は
 レビューする worktree と、この起動の資料のディレクトリ（差分と指摘の一覧のファイル、承認済みの MVV の写し）だけである。
 指摘の文はプロセスの引数に載せず、一覧のファイルで渡す。判定役へ渡す一覧・差分・MVV の写し・指示に埋める基準の行には、
-伏せ字（`run_log.redact`）を掛け、読んだ回答にも指摘の行へ当てる前に、起動の記録にも状態の保存先へ書く前に、同じ伏せ字を
-掛ける。この伏せ字が消すのは一部の形式だけで、秘密を守る境界ではない（相手役には差分を伏せずに渡し、相手役・修正担当・判定役は
-作業場所を直接読める）。資料と出力は、起動の間だけの一時ディレクトリ（`tempfile.TemporaryDirectory`。起動の関数の中で閉じる）の
+伏せ字（`run_log.redact`）を掛け、読んだ回答には指摘の行へ当てる前に、起動の記録には状態の保存先へ書く前に、パスワードの代入と秘密鍵の
+ブロックも伏せる `run_log.redact_quoted` を掛ける。どちらの伏せ字も、消すのは一部の形式だけで、秘密を守る境界ではない
+（相手役には差分を伏せずに渡し、相手役・修正担当・判定役は作業場所を直接読める）。資料と出力は、起動の間だけの一時ディレクトリ
+（`tempfile.TemporaryDirectory`。起動の関数の中で閉じる）の
 別々のディレクトリに置き、相手役が読んだ元の差分は変えず、判定役に読ませない。起動の後で、状態の保存先に
 起動ごとに違う名前の実行者だけが読めるファイルとして新規作成する（排他作成。前からあるファイルは置き換えない）。書けなければ過程に
 1 行残す。保存先の記録の片付けと、強制終了などで残った一時ディレクトリの回収は持たない。どの指摘を渡すかと回答の読み方は
@@ -85,9 +86,9 @@ def _recordable(record: Path) -> bytes:
     壊さないよう 1 行ずつ値に掛ける。"""
     data = record.read_bytes()
     if record.suffix != ".out":
-        return str(run_log.redact(data)).encode()
+        return str(run_log.redact_quoted(data)).encode()
     rows = [json.loads(line) for line in participants.recordable_output(data).decode().split("\n") if line]
-    return "".join(f"{json.dumps(run_log.redact(row), ensure_ascii=False, separators=(',', ':'))}\n" for row in rows).encode()
+    return "".join(f"{json.dumps(run_log.redact_quoted(row), ensure_ascii=False, separators=(',', ':'))}\n" for row in rows).encode()
 
 
 def _save_records(run: VerifyRun, round_no: int, written: Path, stem: Path, name: str) -> bool:
@@ -256,7 +257,7 @@ def _answers(
     procedure = {str(row["id"]) for row in rows if row.get("rule") == severity_decide.PROCEDURE_RULE}
     protect = {str(row["id"]) for row in rows if row.get(criteria_decide.PROTECT)}
     # 判定役は作業場所の実装も読むので、回答が引用した認証情報は、状態へ入る前に伏せる
-    given = run_log.redact(participants.listed_of(answer.text, "verdicts"))
+    given = run_log.redact_quoted(participants.listed_of(answer.text, "verdicts"))
     roots = tuple(dict.fromkeys(map(str, (run.cfg.worktree, run.cfg.worktree.resolve()))))
     answers = verify_decide.read(given, ids, procedure, protect, roots)
     answers = _vet_negative_answers(run, round_no, spec, materials, answer, answers)

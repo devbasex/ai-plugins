@@ -56,6 +56,7 @@ SECRET_SHAPES = (
 )
 # 資格情報を表す名前（オプション・JSON のキー・環境変数の代入の名前に含まれれば、その値を伏せる）
 _CRED = r"(?:token|password|passwd|secret|api[-_]?key|access[-_]?key|credentials?)"
+_CRED_NAME = re.compile(r"(?i)" + _CRED)
 # シェルの 1 語の値（#5007 の r5-1）: 二重引用符の中（`\` のエスケープを含む）・単引用符の中・引用符の外のエスケープ（`\ ` など）・
 # 引用符の外の字をつなげたもの。閉じない引用符・末尾の単独の `\`・`$(`・`${`・バッククォートのように値の終わりを
 # 決められなければ、文字列の終わりまでを値にする（r9-1。展開の中の空白で値を打ち切らない）
@@ -226,6 +227,30 @@ def redact_output(text: str) -> str:
         joined = pattern.sub(lambda m: m.group(1) + MASK, joined)
     masked = str(redact(joined))
     return "\n".join(secret_lines.redact(line) for line in masked.split("\n"))
+
+
+# JSON の文字列の中のエスケープ（入れ子の JSON は `\\` が重なる）
+_QUOTED_ESCAPE = re.compile(r"\\+([nrt\"])")
+
+
+def redact_quoted(value: Any) -> Any:
+    """JSON の値の形を保ったまま、中の文字列に `redact_output` と同じ伏せ字を掛ける（Tool の出力・AI の回答の記録に使う）。
+
+    文字列の中に引用された JSON は、エスケープを戻した形でも照らす（戻さないと `\\"password\\": \\"値\\"` や `\\nDB_PASSWORD=値` に
+    当たらない）。当たらなければエスケープを変えずに返す。
+    """
+    if isinstance(value, dict):
+        return {
+            redact_output(str(k)): MASK if isinstance(v, str) and _CRED_NAME.search(str(k)) else redact_quoted(v) for k, v in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [redact_quoted(v) for v in value]
+    text = redact(value)
+    if not isinstance(text, str):
+        return text
+    plain = _QUOTED_ESCAPE.sub(lambda m: '"' if m.group(1) == '"' else "\n", text)
+    masked = redact_output(plain)
+    return text if masked == plain else masked
 
 
 def _string_slots(value: Any) -> list[tuple[Any, Any]]:
