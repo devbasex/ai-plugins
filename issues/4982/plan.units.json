@@ -50,14 +50,18 @@
         "plugins/ndf/src/ndf/domains/relay/observe.py::NO_ACTIVITY",
         "plugins/ndf/src/ndf/domains/relay/observe.py::conductor_activity",
         "plugins/ndf/src/ndf/domains/relay/observe.py::_turn",
+        "plugins/ndf/src/ndf/domains/relay/observe.py::replied_launch",
+        "plugins/ndf/src/ndf/domains/relay/signals.py::write_activity",
+        "plugins/ndf/src/ndf/domains/hooks/guards/relay_mark.py::_write_stop",
         "plugins/ndf/contracts/limits/cache.wake.json",
         "plugins/ndf/contracts/schemas/io/relay.result.schema.json",
         "plugins/ndf/src/ndf/progress/lane/liveness.py::quiet",
         "plugins/ndf/src/ndf/progress/lane/liveness.py::_idle_for",
         "plugins/ndf/tests/domains/relay/test_relay_observe.py",
+        "plugins/ndf/tests/domains/hooks/test_relay_mark.py",
         "plugins/ndf/tests/progress/test_lane_liveness.py"
       ],
-      "lines": 170,
+      "lines": 240,
       "criteria": [],
       "after": []
     },
@@ -78,7 +82,6 @@
         "plugins/ndf/src/ndf/domains/relay/hub.py::_replace_ready",
         "plugins/ndf/src/ndf/domains/relay/hub.py::_carries_cap",
         "plugins/ndf/src/ndf/domains/relay/hub.py::is_replace",
-        "plugins/ndf/src/ndf/domains/relay/signals.py::set_launch",
         "plugins/ndf/src/ndf/domains/relay/cli.py::OWN_OPTIONS",
         "plugins/ndf/src/ndf/domains/relay/cli.py::OWN_FLAGS",
         "plugins/ndf/src/ndf/domains/relay/cli.py::_hub",
@@ -91,7 +94,9 @@
       ],
       "lines": 350,
       "criteria": [],
-      "after": []
+      "after": [
+        "T4"
+      ]
     },
     {
       "id": "T6",
@@ -129,7 +134,8 @@
       "lines": 260,
       "criteria": [],
       "after": [
-        "T5"
+        "T5",
+        "T8"
       ]
     },
     {
@@ -143,9 +149,12 @@
         "plugins/ndf/src/ndf/progress/lane/__init__.py::plan_write",
         "plugins/ndf/src/ndf/progress/lane/__init__.py::fence_of",
         "plugins/ndf/src/ndf/progress/lane/__init__.py::drop_fence",
+        "plugins/ndf/src/ndf/progress/lane/__init__.py::fence_path",
+        "plugins/ndf/src/ndf/progress/lane/machine.py::ROOM_FENCE",
+        "plugins/ndf/src/ndf/progress/lane/machine.py::fence_file",
         "plugins/ndf/tests/progress/test_lane_plan_write.py"
       ],
-      "lines": 260,
+      "lines": 300,
       "criteria": [],
       "after": []
     },
@@ -261,7 +270,7 @@
       "title": "空きの要求を書き、足りない本数を数える",
       "files": [
         "plugins/ndf/src/ndf/progress/lane/machine.py::ROOM_PATH",
-        "plugins/ndf/src/ndf/progress/lane/machine.py::ROOM_FENCE",
+        "plugins/ndf/src/ndf/progress/lane/machine.py::room_fence",
         "plugins/ndf/src/ndf/progress/lane/machine.py::_admit_lock",
         "plugins/ndf/src/ndf/progress/lane/machine.py::admit_lock",
         "plugins/ndf/src/ndf/progress/lane/machine.py::admitted",
@@ -273,7 +282,7 @@
         "plugins/ndf/src/ndf/progress/lane/machine.py::consume_room",
         "plugins/ndf/tests/progress/test_lane_machine_room.py"
       ],
-      "lines": 270,
+      "lines": 290,
       "criteria": [],
       "after": [
         "T8",
@@ -288,7 +297,7 @@
         "plugins/ndf/src/ndf/progress/plan/run_room.py",
         "plugins/ndf/tests/progress/test_plan_run_room.py"
       ],
-      "lines": 130,
+      "lines": 180,
       "criteria": [],
       "after": [
         "T12"
@@ -465,12 +474,19 @@
         "plugins/ndf/src/ndf/domains/relay/signals_attempts.py::ANSWER_FEATURES",
         "plugins/ndf/src/ndf/domains/relay/signals_attempts.py::write_answer",
         "plugins/ndf/src/ndf/domains/relay/signals_attempts.py::note_entered",
-        "plugins/ndf/src/ndf/domains/relay/signals_attempts.py::entered_of",
         "plugins/ndf/src/ndf/domains/relay/switch_decide.py::decide",
         "plugins/ndf/src/ndf/domains/relay/wrapper_answer.py",
-        "plugins/ndf/tests/domains/relay/test_relay_answer_continue.py"
+        "plugins/ndf/src/ndf/domains/relay/signals_attempts.py::withdraw_answer",
+        "plugins/ndf/src/ndf/domains/relay/signals_attempts.py::note_sending",
+        "plugins/ndf/src/ndf/domains/relay/signals_attempts.py::forget_key",
+        "plugins/ndf/src/ndf/domains/relay/signals_attempts.py::key_state",
+        "plugins/ndf/src/ndf/domains/relay/signals_attempts.py::processing",
+        "plugins/ndf/src/ndf/domains/relay/signals_attempts.py::prune_keys",
+        "plugins/ndf/src/ndf/domains/hooks/main.py::_session_start",
+        "plugins/ndf/tests/domains/relay/test_relay_answer_continue.py",
+        "plugins/ndf/tests/domains/relay/test_relay_answer_keys.py"
       ],
-      "lines": 340,
+      "lines": 500,
       "criteria": [],
       "after": [
         "T2"
@@ -484,6 +500,8 @@
         "plugins/ndf/src/ndf/domains/relay/cli.py::_parser",
         "plugins/ndf/src/ndf/domains/relay/cli.py::_answer",
         "plugins/ndf/src/ndf/domains/relay/cli.py::_answer_outcome",
+        "plugins/ndf/src/ndf/domains/relay/cli.py::_answer_args_error",
+        "plugins/ndf/src/ndf/domains/relay/cli.py::_wait_result",
         "plugins/ndf/contracts/schemas/io/relay.args.schema.json",
         "plugins/ndf/contracts/causes/busy.json",
         "plugins/ndf/contracts/causes/question_open.json",
@@ -491,7 +509,7 @@
         "plugins/ndf/docs/contracts/exit-codes.md",
         "plugins/ndf/tests/domains/relay/test_relay_cli_continue.py"
       ],
-      "lines": 140,
+      "lines": 170,
       "criteria": [],
       "after": [
         "T7",
@@ -511,9 +529,12 @@
         "plugins/ndf/src/ndf/progress/plan/run_leave.py::_pending_try",
         "plugins/ndf/src/ndf/progress/plan/run_leave.py::_write_tried",
         "plugins/ndf/src/ndf/progress/plan/run_leave.py::_launch_leave",
+        "plugins/ndf/src/ndf/progress/plan/run_leave.py::_key_held",
+        "plugins/ndf/src/ndf/progress/plan/leave_probe.py::Probe",
+        "plugins/ndf/src/ndf/domains/relay/leave_probe.py",
         "plugins/ndf/tests/progress/test_plan_run_leave_continue.py"
       ],
-      "lines": 370,
+      "lines": 420,
       "criteria": [],
       "after": [
         "T16",
@@ -530,10 +551,7 @@
         "plugins/ndf/src/ndf/progress/plan/run_leave.py::_settled_try",
         "plugins/ndf/src/ndf/progress/plan/run_leave.py::_in_flight",
         "plugins/ndf/src/ndf/progress/plan/run_leave.py::_received_keys",
-        "plugins/ndf/src/ndf/progress/plan/run_leave.py::_deliver_leave",
         "plugins/ndf/src/ndf/progress/plan/run_leave.py::leave_standby",
-        "plugins/ndf/src/ndf/progress/plan/leave_probe.py::Probe",
-        "plugins/ndf/src/ndf/domains/relay/leave_probe.py",
         "plugins/ndf/tests/progress/test_plan_run_leave_inherited.py"
       ],
       "lines": 460,
@@ -678,9 +696,11 @@
         "plugins/ndf/src/ndf/progress/plan/run.py::launch_lane",
         "plugins/ndf/src/ndf/progress/plan/run.py::_indexed_until_done",
         "plugins/ndf/src/ndf/progress/plan/run.py::advance",
+        "plugins/ndf/src/ndf/progress/plan/run_acts.py::Leave",
+        "plugins/ndf/src/ndf/progress/plan/run_acts.py::Recover",
         "plugins/ndf/tests/progress/test_plan_run_park_flow.py"
       ],
-      "lines": 400,
+      "lines": 430,
       "criteria": [
         "4982:1",
         "4982:3",
@@ -749,7 +769,12 @@
         "T5",
         "T6"
       ],
-      "after": []
+      "after": [
+        {
+          "unit": "会話の状態の読み口",
+          "reason": "今の起動が応答を終えたかを、一覧の replied_launch で照合する"
+        }
+      ]
     },
     {
       "name": "印を照合する停止",
@@ -760,6 +785,10 @@
         {
           "unit": "プロセスと静かさを照合する停止",
           "reason": "照合つきの停止の種別と _guard に、印の照合を重ねる"
+        },
+        {
+          "unit": "計画の書き込みの印",
+          "reason": "印の場所を fence_file で決める"
         }
       ]
     },
@@ -923,15 +952,26 @@
       ]
     },
     {
-      "name": "会話へ続きの 1 行を渡すコマンド",
+      "name": "続きの 1 行を入力するラッパーの手",
       "tasks": [
-        "T22",
-        "T23"
+        "T22"
       ],
       "after": [
         {
           "unit": "会話のキャッシュの測定",
           "reason": "当たらなければこの経路を作らず、決定 10 を見直す"
+        }
+      ]
+    },
+    {
+      "name": "会話へ続きの 1 行を渡すコマンド",
+      "tasks": [
+        "T23"
+      ],
+      "after": [
+        {
+          "unit": "続きの 1 行を入力するラッパーの手",
+          "reason": "コマンドが書いた要求を、この手が実行して入力の記録を書く"
         },
         {
           "unit": "印を照合する停止",
