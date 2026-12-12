@@ -1,0 +1,163 @@
+"""用語集の本体（1 語 1 ファイル）の名前とパスの規則（#2884）。
+
+本体の保存の形を知るのはこのモジュールだけである。ここには、語からファイル名を導く規則・「同じ語」と「同じパス」の
+キー・コンテキストの id の規則・リポジトリの外に出ないパスの確かめを置く。どれも副作用の無い関数で、ファイルを
+書かない。外から呼ぶ名前は設計書 `issues/2884/design.md` の「データ構造」の規則と一致させる。
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections.abc import Mapping
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Any, Optional
+from urllib.parse import unquote
+
+from ndf.core import places
+
+# 文書の保存先（コミットしない）。本体のディレクトリとは実パスで重ねない
+DOC_DIR = places.relpath("glossary-doc")
+
+# 語ファイルの名前で `%XX` に置き換える文字（`%` はエンコードの目印なので自分自身も置き換える）
+ESCAPED = '%/\\:*?"<>|'
+# 語ファイルの名前の上限（UTF-8 のバイト数。`.json` を含む）
+MAX_NAME_BYTES = 255
+
+# コンテキストの id の規則: 英小文字・数字・`-` だけで、`-` で始まらず終わらず、続かない
+CONTEXT_ID = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
+MAX_ID_LENGTH = 64
+# Windows の予約デバイス名（id は英小文字だけなので小文字で持つ）
+RESERVED_IDS = frozenset({"con", "prn", "aux", "nul"} | {f"{d}{n}" for d in ("com", "lpt") for n in range(10)})
+# 語ファイルの名前で、先頭の 1 文字を置き換える予約デバイス名（`ntpath.isreserved` と同じ判定。上付きの数字を含む）
+_DEVICE_NAMES = frozenset({"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"} | {f"{d}{n}" for d in ("COM", "LPT") for n in "0123456789¹²³"})
+
+_FORMATS = {"json": True, "json-files": False}
+
+
+class StoreError(ValueError):
+    """本体の読み書きとパスの規則に反した。
+
+    `reason` は停止理由の分類、`items` は利用者へ返す項目（どの項目も自分の `reason` を持つ）。設定全体の誤りは
+    `reason` が `config` で `items` が空。項目ごとの違反は `from_items` で作り、`reason` は項目の理由が 1 種類ならそれ、
+    混ざれば `mixed` になる。
+    """
+
+    def __init__(self, message: str, reason: str = "config", items: Optional[list[dict[str, Any]]] = None) -> None:
+        super().__init__(message)
+        self.reason = reason
+        self.items: list[dict[str, Any]] = items if items is not None else []
+
+    @classmethod
+    def from_items(cls, items: list[dict[str, Any]], message: str = "") -> "StoreError":
+        """項目から例外を作る。`items` は 1 件以上で、どれも `reason` を持つ。"""
+        reasons = {i["reason"] for i in items}
+        reason = next(iter(reasons)) if len(reasons) == 1 else "mixed"
+        return cls(message or f"用語集の本体の規則に反する（{reason}）", reason, items)
+
+
+def is_legacy(config: Mapping[str, Any]) -> bool:
+    """設定の `format` が無いか `json` なら True（旧い単一ファイル）、`json-files` なら False。それ以外は止まる。"""
+    fmt = config["format"] if "format" in config else "json"
+    if not isinstance(fmt, str) or fmt not in _FORMATS:
+        raise StoreError.from_items([{"reason": "legacy_format", "detail": str(fmt)}], f"用語集の設定の format が不明: {fmt!r}")
+    return _FORMATS[fmt]
+
+
+def check_context_id(cid: str) -> None:
+    """コンテキストの id が規則に合わなければ `invalid_context_id` で止まる。"""
+    if not isinstance(cid, str) or not CONTEXT_ID.fullmatch(cid):
+        detail = "英小文字・数字・`-` だけで、`-` で始まらず終わらず、続かない"
+    elif len(cid) > MAX_ID_LENGTH:
+        detail = f"{MAX_ID_LENGTH} 文字以下"
+    elif cid in RESERVED_IDS:
+        detail = "Windows の予約デバイス名"
+    else:
+        return
+    raise StoreError.from_items(
+        [{"context": cid, "reason": "invalid_context_id", "detail": detail}], f"コンテキストの id が規則に反する: {cid!r}"
+    )
+
+
+def term_key(term: str) -> str:
+    """「同じ語」の比べるキー（NFC にして `casefold`）。"""
+    return unicodedata.normalize("NFC", term).casefold()
+
+
+def path_key(filename: str) -> str:
+    """「同じパス」のキー（NFD → `casefold` → NFD）。大文字小文字を区別しない保存先で同じファイルになる名前は同じ値になる。"""
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", filename).casefold())
+
+
+def _escape(ch: str) -> str:
+    return "".join(f"%{b:02X}" for b in ch.encode("utf-8"))
+
+
+def _is_escaped(ch: str) -> bool:
+    return ch in ESCAPED or ord(ch) < 0x20 or unicodedata.category(ch) == "Cf"
+
+
+def term_filename(term: str) -> str:
+    """語から語ファイルの名前（`.json` 付き）を導く。UTF-8 で 255 バイトを超えれば `name_too_long`。"""
+    if not term:
+        raise StoreError.from_items([{"term": term, "reason": "invalid_file", "detail": "term が空"}], "語が空")
+    name = "".join(_escape(c) if _is_escaped(c) else c for c in unicodedata.normalize("NFC", term))
+    if name.startswith("."):
+        name = _escape(name[0]) + name[1:]
+    if name.endswith((".", " ")):
+        name = name[:-1] + _escape(name[-1])
+    if name.partition(".")[0].rstrip(" ").upper() in _DEVICE_NAMES:
+        name = _escape(name[0]) + name[1:]
+    name += ".json"
+    if len(name.encode("utf-8")) > MAX_NAME_BYTES:
+        raise StoreError.from_items(
+            [{"term": term, "reason": "name_too_long", "detail": f"UTF-8 で {MAX_NAME_BYTES} バイトを超える"}],
+            f"語のファイル名が {MAX_NAME_BYTES} バイトを超える: {term!r}",
+        )
+    return name
+
+
+def name_to_term(filename: str) -> str:
+    """導いた名前から語を戻す（`%XX` を戻して NFC にする）。名前が導いたものかは `term_filename` と比べて確かめる。"""
+    if not filename.endswith(".json"):
+        raise StoreError.from_items(
+            [{"path": filename, "reason": "invalid_file", "detail": ".json で終わらない"}],
+            f"語ファイルの名前が .json で終わらない: {filename}",
+        )
+    try:
+        return unicodedata.normalize("NFC", unquote(filename.removesuffix(".json"), errors="strict"))
+    except UnicodeDecodeError as exc:
+        raise StoreError.from_items(
+            [{"path": filename, "reason": "invalid_file", "detail": "`%XX` が UTF-8 として読めない"}],
+            f"語ファイルの名前が読めない: {filename}",
+        ) from exc
+
+
+def _path_error(rel: str, why: str) -> StoreError:
+    return StoreError.from_items([{"path": rel, "reason": "outside_repo"}], f"{why}: {rel}")
+
+
+def safe_path(root: Path, rel: str) -> Path:
+    """`root` からの相対パスを返す。外に出る・絶対パス・`..`・シンボリックリンクなら `outside_repo` で止まる。"""
+    posix, windows = PurePosixPath(rel), PureWindowsPath(rel)
+    if posix.is_absolute() or windows.is_absolute() or windows.drive or windows.root:
+        raise _path_error(rel, "絶対パス")
+    parts = posix.parts
+    if ".." in parts:
+        raise _path_error(rel, "`..` を含む")
+    current = root
+    for part in parts:
+        current = current / part
+        if current.is_symlink():
+            raise _path_error(rel, "シンボリックリンク")
+    if not current.resolve().is_relative_to(root.resolve()):
+        raise _path_error(rel, "実パスがリポジトリの外")
+    return current
+
+
+def check_separate(root: Path, source: str) -> None:
+    """本体のディレクトリと文書の保存先が実パスで重ならないことを確かめる。重なれば `outside_repo` で止まる。"""
+    src = safe_path(root, source).resolve()
+    doc = safe_path(root, DOC_DIR).resolve()
+    if src.is_relative_to(doc) or doc.is_relative_to(src):
+        raise _path_error(source, f"文書の保存先 {DOC_DIR} と重なる")
