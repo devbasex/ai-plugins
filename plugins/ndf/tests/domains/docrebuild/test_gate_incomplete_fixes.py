@@ -112,7 +112,7 @@ def test_files_are_not_written_through_a_link(tmp_path: Path) -> None:
     """置き先がリンクなら先へ書かず、保存先の絶対パスを持たない `OSError` を上げる。"""
     target = tmp_path / "target"
     target.write_text("元の中身", encoding="utf-8")
-    (tmp_path / "outside-paths.json").symlink_to(target)
+    (tmp_path / f"outside-paths-{C1}.json").symlink_to(target)
     with pytest.raises(OSError) as got:
         held_fix.write_outside(tmp_path, FOUND)
     assert target.read_text(encoding="utf-8") == "元の中身" and str(tmp_path) not in str(got.value)
@@ -128,27 +128,25 @@ def test_the_reason_of_an_unsafe_place_does_not_hold_its_path(tmp_path: Path, mo
     assert "replaced" in str(got.value) and str(tmp_path) not in str(got.value)
 
 
-@pytest.mark.parametrize("text", ["利用者のメモ", "[]", '{"paths": ["a"]}', json.dumps({**FOUND._asdict(), "check": "x"})])
-def test_a_detail_file_of_unknown_origin_is_neither_replaced_nor_removed(tmp_path: Path, text: str) -> None:
-    path = tmp_path / "outside-paths.json"
-    path.write_text(text, encoding="utf-8")
-    with pytest.raises(OSError) as got:
-        held_fix.write_outside(tmp_path, FOUND)
-    held_fix.drop_files(tmp_path, C1, record=True, outside=True, bundle=True)
-    assert path.read_text(encoding="utf-8") == text and str(tmp_path) not in str(got.value)
-    assert held_fix.outside_ref(tmp_path, 7, "design") is None
-
-
-def test_the_detail_file_points_at_the_check_that_wrote_it(tmp_path: Path) -> None:
-    """記録の書き込みに失敗した後の確認の詳細は、前の確認の id と結び付けない。別の PR・ゲートからは指さない。"""
-    held_fix.write_check_record(tmp_path, RECORD)
+def test_files_of_the_user_and_of_other_checks_are_neither_replaced_nor_removed(tmp_path: Path) -> None:
+    """詳細のファイルは確認ごとに別の名前なので、書き込みも後片付けも、利用者のファイルと別の確認の詳細に触れない。"""
+    memo = tmp_path / "outside-paths.json"
+    memo.write_text("利用者のメモ", encoding="utf-8")
     held_fix.write_outside(tmp_path, FOUND)
     later = FOUND._replace(check=C2)
     held_fix.write_outside(tmp_path, later)
-    assert held_fix.outside_ref(tmp_path, 7, "design") == later
-    assert held_fix.outside_ref(tmp_path, 8, "design") is None and held_fix.outside_ref(tmp_path, 7, "release") is None
     held_fix.drop_files(tmp_path, C1, record=True, outside=True, bundle=True)
-    assert held_fix.outside_ref(tmp_path, 7, "design") == later
+    assert held_fix.outside_ref(tmp_path, 7, "design") == later and memo.read_text(encoding="utf-8") == "利用者のメモ"
+    assert sorted(p.name for p in tmp_path.iterdir()) == [f"outside-paths-{C2}.json", "outside-paths.json"]
+
+
+def test_the_reference_is_the_last_detail_of_the_same_pr_and_gate(tmp_path: Path) -> None:
+    """確認の記録が無くても、詳細のファイルだけから引く。別の PR・ゲートの詳細と、形の違う詳細は指さない。"""
+    last = FOUND._replace(check=C2)
+    for n, found in enumerate([FOUND, last, FOUND._replace(check=C3, pr=8)]):
+        os.utime(tmp_path / held_fix.write_outside(tmp_path, found), ns=(n, n))
+    (tmp_path / f"outside-paths-{C4}.json").write_text(json.dumps({"check": C4, "paths": [STRAY]}), encoding="utf-8")
+    assert held_fix.outside_ref(tmp_path, 7, "design") == last and held_fix.outside_ref(tmp_path, 7, "release") is None
 
 
 def test_drop_removes_only_the_named_kinds(tmp_path: Path) -> None:
@@ -177,11 +175,15 @@ def test_outside_changes_stay_and_their_paths_are_only_in_the_detail_file(tmp_pa
     (rec,) = _records(tmp_path / "state")
     assert (rec.head, rec.worktree, rec.candidates) == (H1, str(tmp_path), ())
     (gap,) = got["gaps"]
-    assert (gap["kind"], gap["name"]) == ("outside", "outside-paths.json") and "2 件" in gap["reason"] and rec.check in gap["reason"]
-    assert all(part in got["cause"]["detail"] for part in ("2 件", rec.check, "outside-paths.json"))
+    assert (
+        (gap["kind"], gap["name"]) == ("outside", f"outside-paths-{rec.check}.json")
+        and "2 件" in gap["reason"]
+        and rec.check in gap["reason"]
+    )
+    assert all(part in got["cause"]["detail"] for part in ("2 件", rec.check, gap["name"]))
     shared = json.dumps(got, ensure_ascii=False)
     assert not any(hidden in shared for hidden in (PLAN, STRAY, str(tmp_path), "秘密の差分"))
-    detail = (tmp_path / "state" / "outside-paths.json").read_text(encoding="utf-8")
+    detail = (tmp_path / "state" / gap["name"]).read_text(encoding="utf-8")
     assert (
         json.loads(detail) == {"check": rec.check, "gate": "design", "pr": 7, "paths": [PLAN, STRAY]}
         and STRAY in detail
@@ -194,7 +196,7 @@ def test_no_detail_file_without_outside_changes(tmp_path: Path) -> None:
     w = _world(tmp_path)
     got = w.run(FakeWorker(_failing_once(DESIGN, "第 1 の段落。")))
     assert [g["kind"] for g in got["gaps"]] == ["reader"], got
-    assert held_fix.outside_ref(tmp_path / "state", 7, "design") is None and not (tmp_path / "state" / "outside-paths.json").exists()
+    assert held_fix.outside_ref(tmp_path / "state", 7, "design") is None and not list((tmp_path / "state").glob("outside-paths*"))
 
 
 def test_a_retry_stopped_by_outside_changes_points_at_the_detail_file(tmp_path: Path) -> None:
@@ -206,7 +208,7 @@ def test_a_retry_stopped_by_outside_changes_points_at_the_detail_file(tmp_path: 
     worker = FakeWorker()
     got = w.run(worker)
     assert got["cause"]["kind"] == "precondition" and worker.calls == 0
-    assert all(part in got["cause"]["detail"] for part in ("変更が残っている", rec.check, "outside-paths.json", "2 件"))
+    assert all(part in got["cause"]["detail"] for part in ("変更が残っている", f"outside-paths-{rec.check}.json", "2 件"))
     assert not any(hidden in json.dumps(got, ensure_ascii=False) for hidden in (PLAN, STRAY, str(tmp_path)))
     assert len(got["warnings"]) == 1 and C1 in got["warnings"][0]
     assert cli.adopt(got)[0] == got
@@ -221,7 +223,7 @@ def test_a_retry_counts_only_the_outside_changes_that_remain(tmp_path: Path) -> 
     (tmp_path / PLAN).write_text(DOCS[PLAN], encoding="utf-8")
     (tmp_path / DESIGN).write_text("# 人が直した\n", encoding="utf-8")
     got = w.run(FakeWorker())
-    assert "変更が残っている（1 件）" in got["cause"]["detail"] and "outside-paths.json" not in got["cause"]["detail"]
+    assert "変更が残っている（1 件）" in got["cause"]["detail"] and "outside-paths" not in got["cause"]["detail"]
 
 
 def test_a_dirty_tree_without_a_record_stops_as_before(tmp_path: Path) -> None:
@@ -245,31 +247,35 @@ def test_a_release_gate_leaves_no_check_record(tmp_path: Path) -> None:
 
 
 class TreeGit(UntrackedGit):
-    """確認の保存先が worktree の中にある git の偽物。`ignored` は保存先を無視するか。"""
+    """確認の保存先が worktree の中にある git の偽物。`ignored` は保存先を無視するか、`asked` はそれを確かめた回数。"""
 
     ignored = False
-
-    def toplevel(self) -> Path:
-        return self.cwd
+    asked = 0
 
     def attempt(self, *args: str) -> git.Completed:
         if args[0] == "check-ignore":
+            self.asked += 1
             names = args[args.index("--") + 1 :]
             return git.Completed(0, "".join(f"{n}\n" for n in names), "") if self.ignored else git.Completed(1, "", "")
         return super().attempt(*args)
 
 
-@pytest.mark.parametrize("ignored", [False, True], ids=["tracked-place", "ignored-place"])
-def test_a_place_that_git_would_add_stops_before_the_reader(tmp_path: Path, ignored: bool) -> None:
-    fake = TreeGit(tmp_path, DOCS)
-    fake.ignored = ignored
+def test_a_place_that_git_would_add_stops_before_the_reader(tmp_path: Path) -> None:
+    (tmp_path / ".git").mkdir()
     worker = FakeWorker()
-    got = World(tmp_path, fake, FakeHub()).run(worker)
-    if ignored:
-        assert got["status"] == "ok" and worker.calls == 1, got
-    else:
-        assert got["cause"]["kind"] == "precondition" and "--state-dir" in got["cause"]["detail"]
-        assert worker.calls == 0 and not (tmp_path / "state").exists() and str(tmp_path) not in json.dumps(got, ensure_ascii=False)
+    got = World(tmp_path, TreeGit(tmp_path, DOCS), FakeHub()).run(worker)
+    assert got["cause"]["kind"] == "precondition" and "--state-dir" in got["cause"]["detail"]
+    assert worker.calls == 0 and str(tmp_path) not in json.dumps(got, ensure_ascii=False)
+
+
+def test_an_ignored_place_is_asked_only_when_the_reader_starts(tmp_path: Path) -> None:
+    (tmp_path / ".git").mkdir()
+    fake = TreeGit(tmp_path, DOCS)
+    fake.ignored = True
+    w = World(tmp_path, fake, FakeHub())
+    first, again = FakeWorker(), FakeWorker()
+    assert w.run(first)["status"] == "ok" and (first.calls, fake.asked) == (1, 1)
+    assert w.run(again)["status"] == "ok" and (again.calls, fake.asked) == (0, 1)
 
 
 # --- 直してよいファイルの扱いが指示と検査でそろう（受け入れ条件 4） --------------------------------------------------

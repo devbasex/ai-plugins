@@ -233,19 +233,20 @@ def check_state_dir(state_dir: Path, git_of: Callable[[Path], git.Git], check: s
     """保存先に置くファイルが、どの worktree でも `git add` の対象にならないことを確かめる。なるなら `Precondition`。
 
     確認の記録と詳細のファイルは、非公開のパスを持つ。NDF の既定の保存先（`.ndf/var`）は worktree の中にあるが、git が無視するので
-    使える。理由の文は共有されるので、保存先のパスを載せない。"""
+    使える。worktree の中かは、親に `.git` があるかで見る（git の探索は `GIT_CEILING_DIRECTORIES` などで失敗するので、失敗を
+    「外」とみなさない。外なら git を起動しない）。理由の文は共有されるので、保存先のパスを載せない。"""
     real = state_dir.resolve()
-    g = git_of(next(p for p in (real, *real.parents) if p.is_dir()))
-    try:
-        g.toplevel()
-    except git.GitError:  # noqa: NDF401 外部コマンド: worktree の外なら、git add の対象にならない
+    root = next((p for p in (real, *real.parents) if (p / ".git").exists()), None)
+    if root is None:
         return
     names = [str(real / name) for name in held_fix.file_names(check)]
-    ignored = g.attempt("check-ignore", "--", *names)
+    ignored = git_of(root).attempt("check-ignore", "--", *names)
     if ignored.returncode not in (0, 1):
         raise Precondition(f"--state-dir を git が無視するかを確かめられない（git の終了コード {ignored.returncode}）")
     if len(ignored.stdout.splitlines()) != len(names):
-        raise Precondition("--state-dir が worktree の中の、git が無視しない場所を指している。worktree の外を指定して実行し直す")
+        raise Precondition(
+            "--state-dir が worktree の中の、git が無視しない場所を指している。そこに置いた確認の作業用のファイルを消し、worktree の外を指定して実行し直す"
+        )
 
 
 # --- 手順 1: head を固定する ---------------------------------------------------------------------------
@@ -295,7 +296,7 @@ def _outside_note(run: Run, dirty: Collection[str]) -> str:
     run.warnings.extend(f"確認 {check} の記録の形が違うので使わない" for check in held_fix.broken_records(state_dir))
     ref = held_fix.outside_ref(state_dir, run.pr.number, run.args.gate)
     left = set(ref.paths).intersection(dirty) if ref is not None else set()
-    return f"。{_outside_detail(ref.check, held_fix.outside_name(), len(left))}" if ref is not None and left else ""
+    return f"。{_outside_detail(ref.check, held_fix.outside_name(ref.check), len(left))}" if ref is not None and left else ""
 
 
 def _outside_detail(check: str, name: str, count: int) -> str:
@@ -811,11 +812,9 @@ def drive_gate(
     run: Optional[Run] = None
     plan: Optional[Plan] = None
     try:
-        check = drive.new_check_id()
-        check_state_dir(args.state_dir, git_of, check)
         remote = g.remote()
         repo = g.remote_repo(remote)
-        run = Run(args, g, hub_of(repo), ci_watch, check, repo, remote)
+        run = Run(args, g, hub_of(repo), ci_watch, drive.new_check_id(), repo, remote)
         fix_head(run)
         again = open_review_again(run)
         if again is not None:
@@ -830,6 +829,7 @@ def drive_gate(
         log.info("承認の前の確認で読ませるものを決めた", extra={"head": run.pr.head_sha, "targets": len(plan.targets)})
         found: dict[str, Mapping[str, Any]] = {}
         if plan.targets:
+            check_state_dir(args.state_dir, git_of, run.check)  # 記録と詳細のファイルを書くのは、読み手役を起動した回だけ
             before = dirty_files(run)
             out, result_file = drive.run_worker_at(args.state_dir, args.cwd, WORK_KIND, gate_prompt(run, plan, write_facts(run)), runner)
             log.info("読み手役の worker が終えた", extra={"worker_status": out.get("status")})

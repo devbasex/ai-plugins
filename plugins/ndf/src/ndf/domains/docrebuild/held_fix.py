@@ -53,7 +53,7 @@ class Outside(NamedTuple):
     paths: tuple[str, ...]
 
 
-def _held_name(file_id: str, check: str = "") -> str:
+def _held_name(file_id: str, check: str) -> str:
     return PurePosixPath(facts.value("ndf-files", file_id, "path")).name.replace("<id>", check)
 
 
@@ -127,82 +127,76 @@ def _exact_texts(value: Any) -> tuple[str, ...]:
     return tuple(_exact(v, str) for v in _exact(value, list))
 
 
-def _checks(state_dir: Path) -> list[str]:
-    """保存先にある確認の記録の id（書いた順）。id の形でない名前は、ほかの人のファイルかもしれないので数えない（id は共有される）。"""
-    head, tail = _held_name(RECORD, "*").split("*")
-    found = sorted(state_dir.glob(_held_name(RECORD, "*")), key=lambda p: (p.lstat().st_mtime_ns, p.name))
+def _checks(state_dir: Path, file_id: str) -> list[str]:
+    """保存先にある種類 `file_id` のファイルの、確認の id（書いた順）。id の形でない名前は、ほかの人のファイルかもしれないので数えない（id は共有される）。"""
+    head, tail = _held_name(file_id, "*").split("*")
+    found = sorted(state_dir.glob(_held_name(file_id, "*")), key=lambda p: (p.lstat().st_mtime_ns, p.name))
     checks = (p.name.removeprefix(head).removesuffix(tail) for p in found)
     return [check for check in checks if drive.CHECK_ID.fullmatch(check)]
 
 
 def records_for(state_dir: Path, pr: int, gate: str) -> list[CheckRecord]:
     """保存先の記録のうち、PR の番号とゲートが同じものを書いた順に返す。形の違う記録は除く。"""
-    found = (read_check_record(state_dir, check) for check in _checks(state_dir))
+    found = (read_check_record(state_dir, check) for check in _checks(state_dir, RECORD))
     return [r for r in found if r is not None and (r.pr, r.gate) == (pr, gate)]
 
 
 def broken_records(state_dir: Path) -> list[str]:
     """形が違って使わない記録の確認の id。"""
-    return [check for check in _checks(state_dir) if read_check_record(state_dir, check) is None]
+    return [check for check in _checks(state_dir, RECORD) if read_check_record(state_dir, check) is None]
 
 
-def outside_name() -> str:
-    """詳細のファイルの、保存先からの相対名。"""
-    return _held_name(OUTSIDE)
+def outside_name(check: str) -> str:
+    """確認 `check` の詳細のファイルの、保存先からの相対名。"""
+    return _held_name(OUTSIDE, check)
 
 
 def write_outside(state_dir: Path, found: Outside) -> str:
-    """範囲の外のパスを、書いた確認の出所と一緒に詳細のファイルへ書き、保存先からの相対名を返す。
+    """範囲の外のパスを、所有者だけが読める詳細のファイルに書き、保存先からの相対名を返す。
 
-    前の確認が書いたファイルは置き換える。出所を読めないファイルは利用者のものかもしれないので、置き換えずに `OSError` を上げる。"""
-    name = outside_name()
+    名前は確認ごとに発行する id を持つので、利用者のファイルにも、別の確認の詳細のファイルにも当たらない。"""
+    name = outside_name(found.check)
     with _opened(state_dir) as wd:
-        text = worker_paths.read_file(wd, name)
-        replaceable = text is None or _outside_of(text) is not None
-        if replaceable:
-            worker_paths.write_file(wd, name, _json_text(found._asdict()), owner_only=True)
-    if not replaceable:
-        raise OSError(f"確認の保存先にある {name} は確認が書いたファイルでないので、置き換えない。別の保存先を指定して実行し直す")
+        worker_paths.write_file(wd, name, _json_text(found._asdict()), owner_only=True)
     return name
 
 
-def _outside_of(text: str) -> Optional[Outside]:
-    """詳細のファイルの中身。確認が書いた形でなければ None。"""
+def _parse_outside(text: str, check: str) -> Optional[Outside]:
+    """詳細のファイルの中身。形が違うか、別の確認のものなら None。"""
     try:
         raw = json.loads(text)
-        if set(raw) != set(Outside._fields) or not drive.CHECK_ID.fullmatch(raw["check"]):
+        if raw["check"] != check:
             return None
-        return Outside(raw["check"], _exact(raw["gate"], str), _exact(raw["pr"], int), _exact_texts(raw["paths"]))
-    except (ValueError, TypeError):  # noqa: NDF401 ファイル: 形の違うファイルは、確認が書いたものとして扱わない
+        return Outside(check, _exact(raw["gate"], str), _exact(raw["pr"], int), _exact_texts(raw["paths"]))
+    except (ValueError, KeyError, TypeError):  # noqa: NDF401 ファイル: 形の違う詳細のファイルは指さない
         return None
 
 
-def _read_outside(wd: worker_paths.WorkDir) -> Optional[Outside]:
+def _read_outside(wd: worker_paths.WorkDir, check: str) -> Optional[Outside]:
     try:
-        text = worker_paths.read_file(wd, outside_name())
-    except worker_paths.EntryError:  # noqa: NDF401 ファイル: 読めない詳細のファイルは指さず、消さない
+        text = worker_paths.read_file(wd, outside_name(check))
+    except worker_paths.EntryError:  # noqa: NDF401 ファイル: 読めない詳細のファイルは指さない
         return None
-    return None if text is None else _outside_of(text)
+    return None if text is None else _parse_outside(text, check)
 
 
 def outside_ref(state_dir: Path, pr: int, gate: str) -> Optional[Outside]:
-    """同じ PR・ゲートの確認が書いた詳細のファイルの中身。無いか、別の PR・ゲートのものなら None。
+    """同じ PR・ゲートの確認が書いた詳細のファイルのうち、最後に書いたものの中身。無ければ None。
 
     確認の id は詳細のファイル自身から読む（確認の記録を書けずに止まった回でも、書いた確認を指す）。"""
-    if not state_dir.is_dir():
+    checks = _checks(state_dir, OUTSIDE)
+    if not checks:
         return None
     with _opened(state_dir) as wd:
-        found = _read_outside(wd)
-    return found if found is not None and (found.pr, found.gate) == (pr, gate) else None
+        found = (_read_outside(wd, check) for check in reversed(checks))
+        return next((f for f in found if f is not None and (f.pr, f.gate) == (pr, gate)), None)
 
 
 def drop_files(state_dir: Path, check: str, *, record: bool, outside: bool, bundle: bool) -> None:
-    """指定した種類のファイルのうち、確認 `check` が書いたものを消す。無ければ何もしない。"""
+    """確認 `check` のファイルのうち、指定した種類を消す。無ければ何もしない。名前が確認の id を持つので、別の確認のものは消さない。"""
     if not state_dir.is_dir():
         return
     with _opened(state_dir) as wd:
-        held = _read_outside(wd) if outside else None
-        own = held is not None and held.check == check
-        for chosen, name in ((record, _held_name(RECORD, check)), (own, outside_name()), (bundle, _held_name(BUNDLE, check))):
+        for chosen, file_id in ((record, RECORD), (outside, OUTSIDE), (bundle, BUNDLE)):
             if chosen:
-                worker_paths.remove_file(wd, name)
+                worker_paths.remove_file(wd, _held_name(file_id, check))

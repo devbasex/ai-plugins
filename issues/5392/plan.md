@@ -14,7 +14,7 @@
 
 | ファイル | 変える中身 |
 | --- | --- |
-| `plugins/ndf/src/ndf/domains/docrebuild/held_fix.py`（新設） | 確認の記録（`CheckRecord`・`Hold`・`write_record`・`read_record`・`records_for`）、詳細のファイル（`write_outside`・`outside_ref`）、消す処理（`drop`）、公開前の検査（`public_check`・`new_identifiers`）、作業場所を動かさないコミットと bundle（`commit_blobs`・`write_bundle`・`replace_bundle`・`advance`）、取り込み（`fetch_bundle`・`own_fix`・`fix_index`・`merge_detached`） |
+| `plugins/ndf/src/ndf/domains/docrebuild/held_fix.py`（新設） | 確認の記録（`CheckRecord`・`Hold`・`write_check_record`・`read_check_record`・`records_for`）、詳細のファイル（`Outside`・`write_outside`・`outside_ref`）、消す処理（`drop_files`）、公開前の検査（`public_check`・`new_identifiers`）、作業場所を動かさないコミットと bundle（`commit_blobs`・`write_bundle`・`replace_bundle`・`advance`）、取り込み（`fetch_bundle`・`own_fix`・`fix_index`・`merge_detached`） |
 | `plugins/ndf/src/ndf/domains/docrebuild/gate.py` | `hold_fixes`・`_resume_fix`・`_send_row`・`_align_local` を新設する。`drive_gate`・`open_review_again`・`same_tree`・`_outside_fixable`・`push_fixed`・`_push_head` を変える（設計書の決定 1〜4） |
 | `plugins/ndf/src/ndf/domains/records/reading.py` | `pending_review` が、リポジトリ・ブランチ・PR の番号・ゲートで再レビュー待ちの行を選ぶ |
 | `plugins/ndf/contracts/schemas/internal/reading-docs.schema.json` | 再レビュー待ちの行に `state_dir` の欄を足し、`review_pending` の必須に `gate`・`pr`・`state_dir` を足す |
