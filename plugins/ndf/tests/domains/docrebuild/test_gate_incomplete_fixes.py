@@ -392,10 +392,14 @@ def _masking(texts: Any) -> list[str]:
     return [scrub(text, False, secrets=[]).text for text in texts]
 
 
+def _raw(repo: Path, *paths: str) -> dict[str, bytes]:
+    return {path: (repo / path).read_bytes() for path in paths}
+
+
 def _check(repo: Path, text: str, known: tuple[str, ...] = (HEAD_DOC,), guard: Any = _masking, others: tuple[str, ...] = ()) -> Any:
     (repo / "doc.md").write_bytes(text.encode())
     scratch = repo.parent / "scratch"
-    got = held_fix.public_check(git.Git(repo), scratch, ["doc.md", *others], "HEAD", known, guard)
+    got = held_fix.public_check(git.Git(repo), scratch, _raw(repo, "doc.md", *others), "HEAD", known, guard)
     assert list(scratch.iterdir()) == []  # 一時のオブジェクトストアと一時ファイルは残らない
     return got
 
@@ -426,17 +430,15 @@ def test_public_check_holds_without_writing_to_the_shared_store(repo: Path, line
 
 
 @pytest.mark.parametrize("link", ["docs/doc.md", "docs"])
-def test_public_check_refuses_a_document_reached_through_a_link(tmp_path: Path, link: str) -> None:
-    """候補か親のディレクトリがリンクなら、リンク先を読まずに止める。git は作業場所の根を返すだけの偽物。"""
+def test_a_document_reached_through_a_link_is_not_read(tmp_path: Path, link: str) -> None:
+    """候補か親のディレクトリがリンクなら、リンク先を読まずに、読めない理由を返す。"""
     outside, root = tmp_path / "outside", tmp_path / "repo"
     (outside / "docs").mkdir(parents=True)
     (outside / "docs" / "doc.md").write_text("利用者のファイル\n", encoding="utf-8")
     (root / link).parent.mkdir(parents=True)
     (root / link).symlink_to(outside / link)
-    fake = git.Git(root, lambda args, cwd: git.Completed(0, f"{root}\n{root}/.git/objects\n", ""))
-    with pytest.raises(Precondition, match="symlink") as caught:
-        held_fix.public_check(fake, tmp_path / "scratch", ["docs/doc.md"], "HEAD", (), _masking)
-    assert str(tmp_path) not in str(caught.value)
+    got = held_fix.read_docs(root, ["docs/doc.md"])["docs/doc.md"]
+    assert isinstance(got, Precondition) and "symlink" in got.detail and str(tmp_path) not in got.detail
 
 
 @pytest.mark.parametrize(
@@ -685,6 +687,10 @@ def _head(repo: Path, ref: str = "HEAD") -> str:
     return _git(repo, "rev-parse", ref).strip()
 
 
+def _head_blob(repo: Path, path: str) -> str:
+    return _git(repo, "rev-parse", f"HEAD:{path}").strip()
+
+
 def _pr_head(w: World) -> str:
     """PR の head のブランチの、リモートの今の先頭。"""
     return _head(w.cwd.parent / "origin.git", f"refs/heads/{BRANCH}")
@@ -788,6 +794,51 @@ def test_a_fix_that_must_not_be_published_stays_only_in_the_worktree(real: World
     assert rec.hold == held_fix.Hold(kind, (DESIGN,))
 
 
+def test_a_held_fix_never_reaches_a_filter_that_copies_the_content(real: World) -> None:
+    """中身を別のストアへ写すフィルタ（Git LFS など）の対象の文書でも、公開前の検査で保留にした直しは写らない。"""
+    copied = real.cwd.parent / "filter-store"
+    _git(real.cwd, "config", "filter.store.clean", f"tee -a '{copied}'")
+    (real.cwd / ".git" / "info" / "attributes").write_text("*.md filter=store\n", encoding="utf-8")
+    got = real.run(_gap_after_editing(f"{FIXED_DOC}\nclone は https://user:hunter2pass@example.com/x から。\n"))
+    assert got["cause"]["kind"] == "incomplete" and "masked" in got["cause"]["detail"], got
+    assert not copied.exists() or "hunter2pass" not in copied.read_text(encoding="utf-8")
+
+
+def test_a_converted_document_is_recorded_by_its_committed_blob(real: World) -> None:
+    """worker が変換前の中身のハッシュを書いても、記録の行は head の blob になる（次の確認が差分の元に使う）。"""
+    _git(real.cwd, "config", "core.autocrlf", "true")
+    (real.cwd / DESIGN).unlink()
+    _git(real.cwd, "checkout", "--", DESIGN)
+    assert b"\r\n" in (real.cwd / DESIGN).read_bytes()
+    assert real.run(FakeWorker())["status"] == "ok"
+    rows = [r["hash"] for r in reading.doc_rows() if r["kind"] == "read" and r["name"] == DESIGN]
+    assert rows == [_head_blob(real.cwd, DESIGN)]
+
+
+def test_a_version_staged_while_the_worker_runs_is_not_overwritten(real: World) -> None:
+    """worker が動いている間に利用者がステージした中身を、インデックスの基準にしない。"""
+    theirs = f"{FIRST_DOC}\n利用者がステージした行。\n"
+
+    def stage_then_fix(state_dir: Path) -> None:
+        (real.cwd / DESIGN).write_text(theirs, encoding="utf-8")
+        _git(real.cwd, "add", DESIGN)
+        (real.cwd / DESIGN).write_text(FIXED_DOC, encoding="utf-8")
+
+    old = _head(real.cwd)
+    got = real.run(FakeWorker(_failing_once(DESIGN, "第 1 の段落"), edit=stage_then_fix))
+    assert got["cause"]["kind"] == "precondition" and DESIGN in got["cause"]["detail"], got
+    assert _head(real.cwd) == old == _pr_head(real) and _git(real.cwd, "show", f":{DESIGN}") == theirs
+
+
+def test_the_fix_is_kept_without_the_tracking_branch_of_the_base(real: World, state: Path) -> None:
+    """マージ先の追跡参照が無く、手元のマージ先で差分を求めた作業場所でも、マージ先を取得して直しを残す。"""
+    _git(real.cwd, "branch", "-f", "main", "origin/main")
+    _git(real.cwd, "update-ref", "-d", "refs/remotes/origin/main")
+    got = real.run(_gap_after_editing(FIXED_DOC))
+    assert got["cause"]["kind"] == "incomplete" and _pr_head(real) == _head(real.cwd), got
+    assert len(_bundles(state)) == 1 and real.git.status_paths() == []
+
+
 def test_identifiers_of_the_pr_documents_and_the_requirements_are_not_new(real: World) -> None:
     """PR の head の文書と要求仕様書にある識別子を使う直しは、保留にしない（要求仕様書は PR の差分に無くても既知）。"""
     old = _head(real.cwd)
@@ -848,9 +899,9 @@ def _made(repo: Path) -> tuple[held_fix.CheckRecord, str, Path]:
     for key, value in (("user.name", "t"), ("user.email", "t@example.com")):
         _git(repo, "config", key, value)
     g, scratch = git.Git(repo), repo.parent / "scratch"
-    index = held_fix.index_lines(g, ["doc.md"])
+    index = held_fix.committed_lines(g, "HEAD", ["doc.md"])
     (repo / "doc.md").write_text("# 直した\n", encoding="utf-8")
-    blobs, hold = held_fix.public_check(g, scratch, ["doc.md"], "HEAD", [], _masking)
+    blobs, hold = held_fix.public_check(g, scratch, _raw(repo, "doc.md"), "HEAD", [], _masking)
     assert hold is None
     rec = replace(RECORD, head=_head(repo), candidates=("doc.md",), index=index)
     return rec, held_fix.commit_blobs(g, scratch, rec.head, blobs, "直し\n"), scratch
@@ -902,6 +953,19 @@ def test_the_index_is_locked_while_it_is_held_and_left_alone_on_failure(repo: Pa
     assert not (repo / ".git" / "index.lock").exists() and not owner.exists()
 
 
+@pytest.mark.parametrize("dangling", [False, True], ids=["existing", "dangling"])
+def test_the_owner_record_is_not_written_through_a_planted_link(repo: Path, dangling: bool) -> None:
+    """`--state-dir` に置かれたリンクの先を書き換えず、作らず、ロックも残さない。"""
+    target, owner = repo.parent / "theirs.txt", held_fix.lock_owner_path(repo.parent / "scratch", C1)
+    if not dangling:
+        target.write_text("利用者のファイル\n", encoding="utf-8")
+    owner.symlink_to(target)
+    with pytest.raises(Precondition), held_fix.index_locked(git.Git(repo), repo.parent / "scratch", owner):
+        pass
+    assert (not target.exists()) if dangling else target.read_text(encoding="utf-8") == "利用者のファイル\n"
+    assert owner.is_symlink() and not (repo / ".git" / "index.lock").exists()
+
+
 def _dead_process() -> tuple[int, float]:
     return 2**31 - 2, 0.0
 
@@ -925,6 +989,7 @@ def test_only_its_own_stale_lock_is_reclaimed(repo: Path, record: str, process: 
         st = lock.stat()
         ino = st.st_ino + (record == "other-inode")
         owner.write_text(json.dumps({"host": socket.gethostname(), "pid": pid, "start": start, "dev": st.st_dev, "ino": ino}))
+        owner.chmod(0o600)
     if reclaimed:
         with held_fix.index_locked(g, scratch, owner):
             pass

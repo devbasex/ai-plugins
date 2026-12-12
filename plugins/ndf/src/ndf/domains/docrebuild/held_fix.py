@@ -12,7 +12,6 @@
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import json
 import os
 import shutil
@@ -21,7 +20,7 @@ import tempfile
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path, PurePosixPath
-from typing import Any, NamedTuple, Optional
+from typing import Any, NamedTuple, Optional, Union
 
 import psutil
 
@@ -31,6 +30,7 @@ from ndf.contracts import facts, worker_paths
 from ndf.core import issue_docs
 from ndf.domains.docrebuild import drive
 from ndf.domains.docrebuild.identifiers import new_identifiers
+from ndf.domains.records import mvv
 from ndf.progress.gate import records
 
 RECORD, OUTSIDE, BUNDLE = "reading-hold", "reading-outside", "reading-bundle"
@@ -285,6 +285,34 @@ def outside_ref(scope: HeldScope, worktree: str) -> Optional[Outside]:
     return next((f for f in found if f is not None and f.worktree == worktree), None)
 
 
+# 文書の中身か、通常ファイルとして読めなかった理由
+DocContent = Union[bytes, drive.Precondition]
+
+
+@contextlib.contextmanager
+def _opened(directory: Path, label: str) -> Iterator[worker_paths.WorkDir]:
+    """`directory` を、ほかの利用者が差し替えられるリンクをたどらずに開く。開けなければ、絶対パスを持たない `Precondition`。"""
+    with contextlib.ExitStack() as stack:
+        try:
+            wd = stack.enter_context(worker_paths.open_resolved(directory))
+        except (worker_paths.EntryError, OSError) as exc:
+            kind = exc.kind if isinstance(exc, worker_paths.EntryUnsafe) else type(exc).__name__
+            raise drive.Precondition(f"{label}を安全に開けない（{kind}）") from None
+        yield wd
+
+
+def read_docs(root: Path, paths: Iterable[str]) -> dict[str, DocContent]:
+    """作業場所の根 `root` の文書 `paths` の、Git の変換（clean フィルタ・改行）を当てない中身。git は起動しない。"""
+    found: dict[str, DocContent] = {}
+    with _opened(root.resolve(), "作業場所の根") as wd:
+        for path in paths:
+            try:
+                found[path] = _regular_bytes(wd, path)
+            except drive.Precondition as exc:
+                found[path] = exc
+    return found
+
+
 def _regular_bytes(root: worker_paths.WorkDir, path: str) -> bytes:
     """作業場所の根 `root` からの相対パス `path` の中身。途中のディレクトリも末尾もリンクをたどらず、通常のファイルだけを読む。
 
@@ -298,9 +326,9 @@ def _regular_bytes(root: worker_paths.WorkDir, path: str) -> bytes:
             data = worker_paths.read_bytes(wd, name)
     except (worker_paths.EntryError, OSError) as exc:
         kind = exc.kind if isinstance(exc, worker_paths.EntryUnsafe) else type(exc).__name__
-        raise drive.Precondition(f"公開前の検査にかける文書を、作業場所の中の通常のファイルとして読めない: {path}（{kind}）") from None
+        raise drive.Precondition(f"文書を、作業場所の中の通常ファイルとして読めない: {path}（{kind}）") from None
     if data is None:
-        raise drive.Precondition(f"公開前の検査にかける文書が無い: {path}")
+        raise drive.Precondition(f"文書が作業場所に通常ファイルとして無い: {path}")
     return data
 
 
@@ -336,12 +364,6 @@ def _written_files(directory: Path, contents: Iterable[bytes]) -> list[str]:
     return paths
 
 
-def _unconverted_id(data: bytes, like: str) -> str:
-    """変換せずに `data` を blob にしたときの id。`like` と同じ長さのハッシュ（SHA-1 か SHA-256）で求める。"""
-    algorithm = hashlib.sha256 if len(like) == 64 else hashlib.sha1
-    return algorithm(b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
-
-
 def _converted(top: git.Git, shared: Path, tmp: Path, raw: Mapping[str, bytes]) -> dict[str, tuple[str, bytes]]:
     """`git add` の変換で中身が変わる文書の、変換後の（blob の id、中身）。blob は `tmp` の下の一時のオブジェクトストアに作る。
 
@@ -358,7 +380,7 @@ def _converted(top: git.Git, shared: Path, tmp: Path, raw: Mapping[str, bytes]) 
     env = object_store_env(objects, shared.resolve())
     isolated = replace(top, env=env if top.env is None else {**top.env, **env})
     ids = {path: drive.converted_blob(isolated, path, data) for path, data in raw.items()}
-    ids = {path: blob for path, blob in ids.items() if blob != _unconverted_id(raw[path], blob)}
+    ids = {path: blob for path, blob in ids.items() if blob != mvv.blob_id(raw[path], len(blob))}
     if not ids:
         return {}
     made = {path: (blob, data) for (path, blob), data in zip(ids.items(), isolated.blobs(*ids.values()), strict=True) if data is not None}
@@ -370,27 +392,25 @@ def _converted(top: git.Git, shared: Path, tmp: Path, raw: Mapping[str, bytes]) 
 def public_check(
     g: git.Git,
     scratch: Path,
-    candidates: Sequence[str],
+    raw: Mapping[str, bytes],
     head: str,
     known: Sequence[str],
     guard: Callable[[Sequence[str]], list[str]],
 ) -> tuple[dict[str, str], Optional[Hold]]:
-    """候補の今の中身を、公開してよいか検査する。通れば（パスごとの blob、None）、保留なら（空、保留）。
+    """候補の中身 `raw`（`read_docs` で読んだもの）を、公開してよいか検査する。通れば（パスごとの blob、None）、保留なら（空、保留）。
 
-    作業ファイルは 1 回だけ、リンクをたどらずに読み、そのバイト列を先に検査する。clean フィルタには、Git LFS のように中身を別の
+    作業ファイルは読み直さず、渡されたバイト列を先に検査する。clean フィルタには、Git LFS のように中身を別の
     ストアへ写してポインタを返すものがあり、フィルタを起動した後では、写った中身を検査も隔離もできないためである。通ったら、同じ
     バイト列に通常の `git add` と同じ変換（clean フィルタ・改行・属性）を当て（`_converted`）、中身が変わった文書は変換後も検査する。共有のストアへ書くのは通った後だけである（保留した値を、作業場所の外に残さない）。
     """
-    if not candidates:
+    if not raw:
         return {}, None
-    if any("\n" in path for path in candidates):
+    if any("\n" in path for path in raw):
         raise drive.Precondition("改行を含む名前の文書は、公開前の検査にかけられない")
     found = g.run("rev-parse", "--path-format=absolute", "--show-toplevel", "--git-path", "objects")
     root, shared = (Path(line) for line in found.removesuffix("\n").rsplit("\n", 1))
     top = replace(g, cwd=root)
-    with worker_paths.open_resolved(root) as wd:
-        raw = {path: _regular_bytes(wd, path) for path in candidates}
-    before = dict(zip(candidates, top.blobs(*(f"{head}:{path}" for path in candidates)), strict=True))
+    before = dict(zip(raw, top.blobs(*(f"{head}:{path}" for path in raw)), strict=True))
     hold = _held_by_checks({path: _lf(data) for path, data in raw.items()}, before, known, guard)
     if hold is not None:
         return {}, hold
@@ -431,15 +451,15 @@ def _set_entries(g: git.Git, tree: str, blobs: Mapping[str, str]) -> None:
     g.run_bytes("update-index", "-z", "--index-info", stdin=rows.encode("utf-8", git.SURROGATE))
 
 
-def index_lines(g: git.Git, paths: Sequence[str]) -> tuple[str, ...]:
-    """`paths` のインデックスの行（`git ls-files -s`）。`paths` が空なら git を起動しない。"""
+def committed_lines(g: git.Git, commit: str, paths: Sequence[str]) -> tuple[str, ...]:
+    """`paths` に何もステージしていないときの、インデックスの行（`git ls-files -s` の形）。コミット `commit` の tree から組む。"""
     if not paths:
         return ()
-    return tuple(line for line in g.run("ls-files", "-s", "-z", "--", *paths).split("\0") if line)
+    return tuple(f"{mode} {blob} 0\t{path}" for mode, _, blob, path in g.tree_entries(commit, *paths))
 
 
 def _staged_lines(g: git.Git, paths: Sequence[str]) -> set[str]:
-    """`_with_index` の git で読む `index_lines`。"""
+    """`_with_index` の git で読む、`paths` のインデックスの行（`git ls-files -s`）。"""
     out = g.run_bytes("ls-files", "-s", "-z", "--", *paths).decode("utf-8", git.SURROGATE)
     return {line for line in out.split("\0") if line}
 
@@ -489,29 +509,58 @@ def _owner_alive(pid: int, start: float) -> bool:
         return True
 
 
-def _reclaim(lock: Path, owner: Path) -> bool:
-    """`lock` が自分の失効したロックなら消して真。所有の記録・ホスト・プロセス・inode のどれかが外れれば触らない（決定 1）。"""
+def _own_lock_record(wd: worker_paths.WorkDir, name: str) -> Optional[dict[str, Any]]:
+    """NDF が書いた所有の記録。無い・リンク・ほかの利用者が書ける・形が違うなら None。"""
     try:
-        rec = json.loads(owner.read_text(encoding="utf-8"))
+        data = worker_paths.read_bytes(wd, name, owned=True)
+        rec = None if data is None else json.loads(data)
+        return rec if isinstance(rec, dict) and rec.keys() == {"host", "pid", "start", "dev", "ino"} else None
+    except (worker_paths.EntryError, OSError, ValueError):  # noqa: NDF401 ファイル: NDF が書いたと確かめられない記録は使わない
+        return None
+
+
+def _reclaim(lock: Path, wd: worker_paths.WorkDir, name: str) -> bool:
+    """`lock` が自分の失効したロックなら消して真。所有の記録・ホスト・プロセス・inode のどれかが外れれば触らない（決定 1）。"""
+    rec = _own_lock_record(wd, name)
+    if rec is None:
+        return False
+    try:
         st = os.stat(lock, follow_symlinks=False)
         same = rec["host"] == socket.gethostname() and (rec["dev"], rec["ino"]) == (st.st_dev, st.st_ino)
         if not same or _owner_alive(rec["pid"], rec["start"]):
             return False
-    except (OSError, ValueError, KeyError, TypeError):  # noqa: NDF401 ファイル: 所有を確かめられないロックは回収しない
+    except (OSError, ValueError, TypeError):  # noqa: NDF401 ファイル: 所有を確かめられないロックは回収しない
         return False
     lock.unlink(missing_ok=True)
-    owner.unlink()
+    worker_paths.remove_file(wd, name)
     return True
 
 
-def _take_index_lock(lock: Path, owner: Path) -> int:
-    """`lock` を排他で作り、所有の記録を書いて、ロックの記述子を返す。取れなければ `Precondition`。"""
+def _write_owner(wd: worker_paths.WorkDir, name: str, rec: Mapping[str, Any]) -> None:
+    """所有の記録を排他で作る。ロックを取った後に呼ぶので、NDF が書いた同じ名前の記録は前の回の残りとして作り直す。
+
+    ほかのものが同じ名前にあれば、リンクの先も含めて何も変えずに `Precondition`（`--state-dir` には利用者もファイルを置ける）。"""
+    data = (json.dumps(rec) + "\n").encode("utf-8")
+    try:
+        if worker_paths.create_file(wd, name, data):
+            return
+        if _own_lock_record(wd, name) is not None:
+            worker_paths.remove_file(wd, name)
+            if worker_paths.create_file(wd, name, data):
+                return
+    except (worker_paths.EntryError, OSError) as exc:
+        raise drive.Precondition(f"インデックスのロックの所有の記録を書けない（{type(exc).__name__}）") from None
+    raise drive.Precondition(f"確認の `--state-dir` に、NDF が作っていない {name} がある。除いてから `ndf progress retry` を実行する")
+
+
+def _take_index_lock(lock: Path, wd: worker_paths.WorkDir, name: str) -> int:
+    """`lock` を排他で作り、所有の記録 `name` を `wd` に書いて、ロックの記述子を返す。取れなければ `Precondition`。"""
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     try:
         try:
             fd = os.open(lock, flags, 0o666)
         except FileExistsError:
-            if not _reclaim(lock, owner):
+            if not _reclaim(lock, wd, name):
                 raise
             fd = os.open(lock, flags, 0o666)
     except FileExistsError:
@@ -522,7 +571,7 @@ def _take_index_lock(lock: Path, owner: Path) -> int:
     try:
         st, me = os.fstat(fd), psutil.Process()
         rec = {"host": socket.gethostname(), "pid": me.pid, "start": me.create_time(), "dev": st.st_dev, "ino": st.st_ino}
-        owner.write_text(json.dumps(rec) + "\n", encoding="utf-8")
+        _write_owner(wd, name, rec)
     except BaseException:
         os.close(fd)
         lock.unlink()
@@ -535,22 +584,25 @@ def index_locked(g: git.Git, scratch: Path, owner: Path) -> Iterator[Path]:
     """作業場所のインデックスのロックを取り、インデックスの写しのパスを渡す。
 
     正常に抜けたら写しをインデックスへ置き換え（git がインデックスを書くときと同じ手順）、例外で抜けたらインデックスを変えない。
-    ロックを持つ間は `git add` が断られる。写しは `scratch` に置き、git が racy な変更を見分ける時刻を引き継ぐ。"""
+    ロックを持つ間は `git add` が断られる。写しは `scratch` に置き、git が racy な変更を見分ける時刻を引き継ぐ。
+    所有の記録 `owner` は、ディレクトリを 1 回だけ開き、その中の名前としてリンクをたどらずに作り、読み、消す。"""
     index = Path(g.run("rev-parse", "--path-format=absolute", "--git-path", "index").removesuffix("\n"))
     lock = index.with_name(index.name + ".lock")
-    fd, held = _take_index_lock(lock, owner), True
-    try:
-        with os.fdopen(fd, "wb") as out:
-            copy = scratch.resolve() / "index"
-            shutil.copy2(index, copy)
-            yield copy
-            out.write(copy.read_bytes())
-        os.replace(lock, index)
-        held = False
-    finally:
-        if held:
-            lock.unlink(missing_ok=True)
-        owner.unlink(missing_ok=True)
+    with _opened(owner.parent, "確認の `--state-dir` ") as wd:
+        fd, held = _take_index_lock(lock, wd, owner.name), True
+        try:
+            with os.fdopen(fd, "wb") as out:
+                copy = scratch.resolve() / "index"
+                shutil.copy2(index, copy)
+                yield copy
+                out.write(copy.read_bytes())
+            os.replace(lock, index)
+            held = False
+        finally:
+            if held:
+                lock.unlink(missing_ok=True)
+            with contextlib.suppress(FileNotFoundError):  # noqa: NDF402 ファイル: 先に消された記録は消すものが無い
+                os.unlink(owner.name, dir_fd=wd.fd)
 
 
 def advance(g: git.Git, scratch: Path, commit: str, rec: CheckRecord, owner: Path) -> None:

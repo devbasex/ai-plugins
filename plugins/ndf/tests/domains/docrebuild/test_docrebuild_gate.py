@@ -108,6 +108,8 @@ class FakeGit:
         if args[0] == "ls-tree":
             tree, paths = self.trees[args[2]], args[args.index("--") + 1 :]
             return "".join(f"{self.modes.get(p, '100644')} blob {blob(tree[p])}\t{p}\0" for p in paths)
+        if args[0] == "status":
+            return "".join(f" M {p}\0" for p in self.status_paths() if f":(top,exclude,literal){p}" not in args)
         if args[0] == "hash-object":
             return "".join(blob((self.cwd / p).read_bytes().decode()) + "\n" for p in args[args.index("--") + 1 :])
         if args[0] == "add":
@@ -820,10 +822,8 @@ def test_fixed_docs_go_back_to_the_design_review(tmp_path: Path) -> None:
 ], ids=["ci-failed", "repush", "repush-failed", "gone"])  # fmt: skip
 def test_pending_review_rows(tmp_path: Path, in_pr: bool, local: bool, push_code: int, ci: str, expect: str) -> None:
     """再レビュー待ちの行: CI が落ちたままなら返さない。PR に届いていなければ push し直す。手元にも無ければ取り消して読ませる。"""
-    w = world(tmp_path)
-    pending = "9" * 40
-    row = {"kind": "review_pending", "repo": REPO, "check": "c0", "branch": BRANCH, "commit": pending, "docs": [DESIGN]}
-    reading.append_doc({**row, "gate": "design", "pr": 7})
+    w, pending = world(tmp_path), "9" * 40  # 行に gate と pr が無いのは、前の NDF が書いた行も読むため
+    reading.append_doc({"kind": "review_pending", "repo": REPO, "check": "c0", "branch": BRANCH, "commit": pending, "docs": [DESIGN]})
     if in_pr:
         w.hub.head = w.git.head = pending
         w.git.trees[pending] = w.git.trees[H1]

@@ -38,7 +38,7 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/domains/docrebuild/identifiers.py` | 新設 | 文書の行から識別子を抜き出し、既知の本文に無いものを見分ける | `adapters/publish`・`identity` | モジュール `identifiers` | `new_identifiers` |
 | `plugins/ndf/src/ndf/domains/docrebuild/gate.py` | 変更 | 承認の前の確認の流れ | `held_fix`・`records/reading` | モジュール `gate` | `hold_fixes`・`_resume_fix`・`_send_row`・`_align_local`（新設）、`drive_gate`・`open_review_again`・`same_tree`・`_outside_fixable`・`push_fixed`・`_push_head`（変更） |
 | `plugins/ndf/src/ndf/domains/records/reading.py` | 変更 | 読み手役の記録の読み書き | 無し | モジュール `reading` | `pending_review`（変更） |
-| `plugins/ndf/contracts/schemas/internal/reading-docs.schema.json` | 変更 | 読み手役の記録の行の形 | 無し | スキーマ | `review_pending` の必須に `gate`・`pr`（変更） |
+| `plugins/ndf/contracts/schemas/internal/reading-docs.schema.json` | 変更 | 読み手役の記録の行の形 | 無し | スキーマ | `review_pending` の行に `gate`・`pr` を書く。必須にはしない。この 2 つを書く前の NDF が残した行を、更新した後も読めるようにするためである（変更） |
 | `plugins/ndf/contracts/domains/ndf-files.json` | 変更 | NDF が書くファイルの表 | 無し | 表 | 確認の記録・詳細のファイル・bundle の行（新設） |
 | `plugins/ndf/src/ndf/progress/stages.py` | 変更 | 工程の定義と読み手役の引数 | 無し | モジュール `stages` | `reading_flags`（変更） |
 | `plugins/ndf/src/ndf/progress/folding.py` | 変更 | 工程の記録の畳み込み | `stages` | モジュール `folding` | `reading_args`（変更） |
@@ -168,7 +168,7 @@ worktree の中かを確認の入口では見ない。書くものが無い回�
 | --- | --- | --- | --- | --- |
 | `hold_fixes` | `gate.py` | 新設 | `hold_fixes(run: Run, plan: Plan, exc: Incomplete) -> dict[str, Any]` | 決定 1 の手順 1〜6 を順に行い、`incomplete` の結果を返す |
 | `drive_gate` | `gate.py` | 変更 | 変えない | `Incomplete` を捕まえたとき、`run.args.gate` が `design` で `plan` があれば `hold_fixes` の結果を返す。ほかは今のまま |
-| `public_check` | `held_fix.py` | 新設 | `public_check(g: git.Git, scratch: Path, candidates: Sequence[str], head: str, known: Sequence[str], guard: Callable[[Sequence[str]], list[str]]) -> tuple[dict[str, str], Optional[Hold]]` | 候補の中身をリンクをたどらずに読んで 2 つの検査に通し、通常の `git add` と同じ変換で一時のオブジェクトストアに blob を作る。変換で中身が変わった候補は blob も検査する。通ったときだけ、同じ blob を共有のストアへ書いてパスごとの blob を返す。保留なら共有のストアへ書かずに保留を返す |
+| `public_check` | `held_fix.py` | 新設 | `public_check(g: git.Git, scratch: Path, raw: Mapping[str, bytes], head: str, known: Sequence[str], guard: Callable[[Sequence[str]], list[str]]) -> tuple[dict[str, str], Optional[Hold]]` | `read_docs` がリンクをたどらずに読んだ候補の中身（`raw`）を 2 つの検査に通し、通常の `git add` と同じ変換で一時のオブジェクトストアに blob を作る。変換で中身が変わった候補は blob も検査する。通ったときだけ、同じ blob を共有のストアへ書いてパスごとの blob を返す。保留なら共有のストアへ書かずに保留を返す |
 | `new_identifiers` | `identifiers.py` | 新設 | `new_identifiers(added: Sequence[str], known: Sequence[str]) -> list[str]` | 足した行の識別子（URL・ホスト名・IP アドレス・メールアドレス・絶対パス・`owner/name`）のうち、`known` の本文に無いものを返す。`known` からも同じ形で抜き出し、種類と値の全体で比べる |
 | `commit_blobs` | `held_fix.py` | 新設 | `commit_blobs(g: git.Git, scratch: Path, head: str, blobs: Mapping[str, str], message: str) -> str` | 一時のインデックスに `head` の tree を読み、候補のパスだけを blob に差し替えてコミットを作る |
 | `write_bundle` | `held_fix.py` | 新設 | `write_bundle(g: git.Git, scratch: Path, path: Path, commit: str, base_tip: str) -> None` | 作業場所のオブジェクトを共有する一時の bare リポジトリ（`scratch` の下）の HEAD を `commit` にし、`git bundle create <path> HEAD --not <base_tip>` で bundle を書く |
@@ -181,10 +181,10 @@ worktree の中かを確認の入口では見ない。書くものが無い回�
 
 | 手順 | 呼ぶもの | 終わったときにそろう値 |
 | --- | --- | --- |
-| 1 | `write_check_record`（候補は、`plan.docs` のうち `plan.fixable` にもあり、確認の前と中身が違うもの。`complete_check` の `fixed_docs` と同じ条件。`index` には候補のパスの `git ls-files -s` の行を入れる） | 記録 |
+| 1 | `write_check_record`（候補は、`plan.docs` のうち `plan.fixable` にもあり、確認の前と中身が違うもの。`complete_check` の `fixed_docs` と同じ条件。`index` には、PR の今の head の tree から組んだ候補のパスの行を、`git ls-files -s` の形で入れる。worker の起動前に、インデックスが head と同じことを `same_tree` が確かめている。worker の終了後に読むと、worker の実行中に利用者がステージした中身を基準にしてしまう） | 記録 |
 | 2 | `public_check`（`known` は PR の今の head の文書と要求仕様書の本文。`guard` は `run.publish_all`。`scratch` は手順 3 と同じ、確認の `--state-dir` の下の一時ディレクトリ） | 保留なら記録に `Hold` を書き足して手順 3 以降を飛ばす。共有のオブジェクトストアには何も書かない |
 | 3 | `commit_blobs`（`scratch` は確認の `--state-dir` の下の一時ディレクトリ。メッセージは `push_fixed` と同じ題に `NDF-Reading-Check: <確認の id>` の行） | コミット |
-| 4 | `write_bundle`（`base_tip` は PR のマージ先のリモートの先頭）→ `advance`（`old_index` は記録の `index`） | bundle と、進んだ HEAD |
+| 4 | `write_bundle`（`base_tip` は PR のマージ先のリモートの先頭。追跡参照が手元に無ければ取得する）→ `advance`（`old_index` は記録の `index`） | bundle と、進んだ HEAD |
 | 5 | `reading.append_doc` で再レビュー待ちの行（`gate`・`pr` つき） | 行 |
 | 6 | `_push_head(run, commit)`。届いても bundle は消さない（設計書の決定 4） | push の結果 |
 
@@ -193,6 +193,7 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 候補が空なら手順 1 の記録だけを書き、コミットも行も作らない（設計書の「作業場所の変更ごとの扱い」の表の 3 行目と 4 行目）。記録だけを書くのは、範囲の外の変更の詳細の参照（決定 2）を `retry` の後に引くためである。
 
 - `public_check`
+  - 検査の前に、候補の中身を Git に読ませない。`git hash-object <候補>` も、候補を含む `git status` も clean フィルタを動かすことがあり、Git LFS では中身が別のストアへ写るためである。worker の報告との突き合わせと変更の検出は、`read_docs` が読んだ変換前の中身で行う。worker にも、`git hash-object --no-filters` でハッシュを求めさせる。検査の結果は 1 回の確認で 1 度だけ求め、突き合わせとコミットで使い回す
   - 検査の前に共有のオブジェクトストアへ書かない。リンクされた作業場所（`git worktree`）は、オブジェクトストアを元のリポジトリと共有する。検査で保留にした中身を先に `git hash-object -w` で書くと、利用者が文書から値を消した後も、保留した認証情報などが作業場所の外の共有のストアに残り、そのストアを読める人が取得できるためである
   - この設計では、作業ファイルの中身と、通常の `git add` と同じ変換（clean フィルタ・`core.autocrlf`・属性 `text`・`eol`）を当てた後の blob の中身を検査する。変換の前も検査するのは、clean フィルタには Git LFS のように中身を別のストアへ写してポインタを返すものがあり、一時のオブジェクトストアではその写しを隔離できず、ポインタの検査では中身の値を見つけられないためである。変換の後も検査するのは、コミットするのが変換の後の中身だからである。フィルタが文書から消す値も変換の前の検査で保留になるが、フィルタの写し先は NDF から見えないので、安全な側に倒す。手順は次のとおりである
     1. 候補のファイルを、作業場所の根から 1 要素ずつリンクをたどらずに開き、通常のファイルだけを 1 回読む。リンクなら `precondition` で止める。候補か親のディレクトリが確認の途中でリンクに差し替わっても、作業場所の外のファイルを公開しないためである
@@ -223,10 +224,10 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
   - 候補のパスのインデックスが `old_index` と違えば、ロックファイルを消し、インデックスを上書きせずに `IndexMoved`（違ったパスを持つ）を上げる。照合は HEAD を進める前に行うので、このとき HEAD も動かさない。`advance` の手順 3 で HEAD を進めた後、`advance` の手順 4 の置き換えの前に処理が止まったときは、ロックファイルが残り、インデックスは古いままになる。次の `retry` は、残ったロックファイルが NDF の失効したロックだと判定できれば、利用者に操作を求めずに回収し、`fix_index` が同じ照合をして先へ進む（設計書のテスト設計の「決定 1（中断）」）
 
 - NDF が作ったロックの所有と失効
-  - ロックファイル（`index.lock`）の中身は git の形のインデックスなので、所有者を書き込めない。そのため、所有の記録を確認の `--state-dir` に別のファイル（`index-lock-<確認の id>.json`。名前は `ndf-files` の表に置く）として書く。中身は、ホスト名、プロセス ID、プロセスの開始時刻、ロックファイルの `st_dev` と `st_ino` である
+  - ロックファイル（`index.lock`）の中身は git の形のインデックスなので、所有者を書き込めない。そのため、所有の記録を確認の `--state-dir` に別のファイル（`index-lock-<確認の id>.json`。名前は `ndf-files` の表に置く）として書く。`--state-dir` には利用者もファイルを置けるので、リンクをたどらずに排他で作る。同じ名前に NDF が作っていないファイルかリンクがあれば、何も変えずに `precondition` で止める。中身は、ホスト名、プロセス ID、プロセスの開始時刻、ロックファイルの `st_dev` と `st_ino` である
   - 解放するときは、ロックファイルを置き換えるか消した後に、所有の記録を消す
   - 次の 4 つがすべて当たるときだけ、自分の失効したロックとして回収する（ロックファイルと所有の記録を消す）
-    1. 同じ確認の id の所有の記録がある
+    1. 同じ確認の id の所有の記録があり、NDF を実行した利用者のファイルで、ほかの利用者が書き込めず、リンクでない
     2. ホスト名が同じである
     3. 記録のプロセスが動いていない（プロセス ID が無いか、同じプロセス ID でも開始時刻が違う）
     4. 今のロックファイルの `st_dev` と `st_ino` が記録と同じである（利用者が消した後に別の git が作ったロックではない）
