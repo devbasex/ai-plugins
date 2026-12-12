@@ -205,6 +205,23 @@ def test_cli_row_start_stops_on_an_id_that_is_not_the_rows_sprint_and_writes_not
     assert code == 0 and out["metrics"] == {"row": "r1", "sprint_id": own}
 
 
+def test_row_start_shows_no_command_for_a_lane_of_another_repository(opened):
+    other = "https://example.invalid/o/other"
+    pid = _create(opened, _doc({**_decl("a", [[1]]), "repo": other}))
+    with pytest.raises(model.Refused) as got, store.transaction(opened) as conn:
+        lane.start_row(conn, pid, "a", "r1", "sprint:none:nothing")
+    assert got.value.next is None and other in got.value.reason
+
+
+@pytest.mark.parametrize(("args", "shown"), [(["--cwd", ""], "--cwd="), ([""], None)])
+def test_cli_row_start_keeps_the_reason_when_the_row_has_an_empty_arg(no_git, capsys, tmp_path, args, shown):
+    doc = _doc({**_decl("a", []), "rows": [{"kind": "sprint", "issues": [1], "args": args}]})
+    assert run_cli(capsys, "start", write_plan_file(tmp_path / "plan.json", doc))[0] == 0
+    _, out = run_cli(capsys, "row", "start", "p6", "a", "r1", "--sprint", "sprint:none:nothing")
+    assert out["cause"]["kind"] == "refused" and "が無い" in out["summary"]
+    assert (shown in out["next"]["argv"] and "" not in out["next"]["argv"]) if shown else "next" not in out
+
+
 # --- 計画の排他（`lock_plan`） ----------------------------------------------------------------------
 
 

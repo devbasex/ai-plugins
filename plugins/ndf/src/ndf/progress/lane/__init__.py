@@ -107,6 +107,7 @@ from ndf.progress.lane.types import (
     TOUCHES_OVERLAP as TOUCHES_OVERLAP,
     TOUCHES_RETRY as TOUCHES_RETRY,
     Wait as Wait,
+    foreign_repo as foreign_repo,
     new_sprint_args as new_sprint_args,
     row_mode as row_mode,
     sprint_name as sprint_name,
@@ -402,15 +403,19 @@ def _own_refusal(lane: str, key: str, own: OwnSprint, sprint_id: str) -> Optiona
 
 def _missing_own(conn: sa.Connection, view: PlanView, lane: str, row: LaneRow, refusal: str) -> model.Refused:
     """行のスプリントが無いときの断り。作るコマンドを `next` に載せる。同じ ID のスプリントが別の親か親なしで既にあれば、
-    作り直しても ID の重複で断られるので、コマンドの代わりに今の ID と親を示す。"""
-    taken = store.read_machine(conn, model.machine_id("sprint", str(view.lane_repo(lane)), sprint_name(view.name, lane, row.key)))
+    作り直しても ID の重複で断られるので、コマンドの代わりに今の ID と親を示す。レーンが計画と別のリポジトリを定義していれば、
+    作る作業場所を解決できず、計画の側に作ってしまうので、コマンドを示さない（起動の `launch.check_repo` と同じ断り）。"""
+    foreign = foreign_repo(view, lane)
+    if foreign is not None:
+        return model.Refused(f"{refusal}。{foreign}。利用者へ戻す")
+    taken = store.read_machine(conn, model.machine_id("sprint", str(view.repo), sprint_name(view.name, lane, row.key)))
     if taken is not None:
         parent = f"親は `{taken['parent_id']}`" if taken["parent_id"] else "親なし"
         table = view.lanes[lane].machine_id
         detail = f"同じ ID のスプリント `{taken['id']}` が既にあり（{parent}）、レーンの `{table}` を親にして作り直せない。利用者へ戻す"
         return model.Refused(f"{refusal}。{detail}", current_id=taken["id"])
     new = new_sprint_args(view.name, lane, view.lanes[lane].machine_id, row)
-    if new is None:
+    if new is None or "" in new:  # 作れない種類の行か、空の引数が残ってコマンドを示せない行
         return model.Refused(refusal)
     return model.Refused(f"{refusal}。next のコマンドで作り、返った ID を渡す", next=result.command(*new))
 

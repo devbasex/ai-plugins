@@ -61,7 +61,7 @@ from ndf.contracts import named_cap
 from ndf.core.actors import TURN_END
 from ndf.progress import command
 from ndf.progress.lane import CANCELLED, LaneRow, PlanView
-from ndf.progress.lane.types import DIGEST_LENGTH, LOOP_KIND, SPRINT_KIND, new_sprint_args, parts_digest
+from ndf.progress.lane.types import DIGEST_LENGTH, LOOP_KIND, SPRINT_KIND, foreign_repo, new_sprint_args, parts_digest
 
 # レーンの conductor の役（ラッパーの登録簿の role）
 ROLE = command.ACTOR
@@ -171,9 +171,9 @@ class Unsupported(Exception):
 def check_repo(view: PlanView, lane: str) -> None:
     """レーンが計画と別のリポジトリを定義していれば `Unsupported`（保存先を解決する経路がまだ無い）。行を始める起動・続きの起動・
     待機を出る起動が同じこの関数で確かめる（#5151）。"""
-    declared = view.lane_repo(lane)
-    if declared != view.repo:
-        raise Unsupported(f"レーン {lane} はリポジトリ {declared} を定義しているが、保存先を解決できない（計画は {view.repo}）")
+    refusal = foreign_repo(view, lane)
+    if refusal is not None:
+        raise Unsupported(refusal)
 
 
 def start_commands(plan: str, lane: str, lane_table: str, row: LaneRow) -> list[dict[str, Any]]:

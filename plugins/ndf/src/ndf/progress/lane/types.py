@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, NamedTuple, Optional
@@ -486,6 +486,25 @@ def row_mode(row: LaneRow) -> str:
 SPRINT_KIND, LOOP_KIND = "sprint", "loop"
 
 
+def foreign_repo(view: PlanView, lane: str) -> Optional[str]:
+    """レーンが計画と別のリポジトリを定義していれば、その断りの文（保存先と作業場所を解決する経路がまだ無い）。同じなら None。"""
+    declared = view.lane_repo(lane)
+    if declared == view.repo:
+        return None
+    return f"レーン {lane} はリポジトリ {declared} を定義しているが、保存先を解決できない（計画は {view.repo}）"
+
+
+def _without_empty(args: Sequence[str]) -> list[str]:
+    """オプションの空の値を `--x ''` から同じ意味の `--x=` にする。結果 JSON のコマンドは空の引数を持てない。"""
+    out: list[str] = []
+    for arg in args:
+        if not arg and out and out[-1].startswith("--") and "=" not in out[-1]:
+            out[-1] += "="
+        else:
+            out.append(arg)
+    return out
+
+
 def new_sprint_args(plan: str, lane: str, lane_table: str, row: LaneRow) -> Optional[list[str]]:
     """行のスプリントのステートマシンを作る `ndf progress new` の引数（`progress` から）。作れない種類の行なら None。
 
@@ -500,7 +519,7 @@ def new_sprint_args(plan: str, lane: str, lane_table: str, row: LaneRow) -> Opti
         return None
     args = [str(a) for a in row.args]
     mode = [] if "--mode" in args else ["--mode", DEFAULT_MODE]
-    return [*head, *args, *mode, "--issues", *(str(i) for i in row.input["issues"]), "--parent", lane_table]
+    return [*head, *_without_empty(args), *mode, "--issues", *(str(i) for i in row.input["issues"]), "--parent", lane_table]
 
 
 Lanes = Mapping[str, list[LaneRow]]
