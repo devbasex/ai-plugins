@@ -114,38 +114,6 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
-          "const": "guard",
-          "description": "下位の命令（入れ子は空白でつなぐ）"
-        },
-        "--cwd": {
-          "type": "string",
-          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
-        },
-        "paths": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "x-ndf-positional": true
-        },
-        "--base": {
-          "type": "string",
-          "description": "相対パスの起点（既定は --cwd）"
-        },
-        "--unread": {
-          "type": "boolean",
-          "description": "書き込み先を読み切れなかった（構文を解けないコマンド）"
-        }
-      },
-      "required": [
-        "subcommand"
-      ]
-    },
-    {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "subcommand": {
           "const": "init",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },

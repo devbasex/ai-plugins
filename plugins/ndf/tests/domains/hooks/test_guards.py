@@ -1,4 +1,4 @@
-"""guard の本体の判定（sleep・process-wait・script-chain・context-limit・ask-forward・relay-marker・stop-wait の別の場所の待ち）。unattended は test_unattended、stop-wait の判定の選び方は test_stop_wait。"""
+"""guard の本体の判定（sleep・process-wait・context-limit・ask-forward・relay-marker）。unattended は test_unattended。"""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import git_sandbox
 import pytest
 
 from ndf import cli
-from ndf.domains.hooks import budget, context, dispatch, strict, tables
+from ndf.domains.hooks import budget, context, dispatch, maindir, tables
 from ndf.domains.hooks.guards import ask, context_limit, process_wait, sleep
 from ndf.domains.records import cli as records_cli
 from ndf.domains.relay import signals
@@ -188,20 +188,6 @@ def test_sleep_before_ndf_is_denied_even_in_a_background_call(tmp_path):
 
 def test_sleep_seconds():
     assert sleep.seconds(("1", "2s", "1m")) == 63 and sleep.seconds(("0.5",)) == 0.5 and sleep.seconds(("x",)) == float("inf")
-
-
-@pytest.mark.parametrize(
-    ("command", "denied"),
-    [
-        ("ndf plan status && ndf plan wait p1", True),
-        ("until ndf plan done p1; do echo .; done", True),
-        ("ndf plan wait p1", False),
-        ("ls && git status", False),
-        ("/opt/x/bin/ndf ci wait 1 | ndf relay status", True),
-    ],
-)
-def test_script_chain_guard(tmp_path, command, denied):
-    assert (deny_reason(call_entry("claude", "PreToolUse", bash(tmp_path, command))) is not None) is denied
 
 
 def test_context_limit_denies_with_one_next_step_outside_the_relay(tmp_path):
@@ -593,7 +579,7 @@ def test_ndf_args_pass_matches_where_the_cli_writes(tmp_path, monkeypatch, capsy
         roots.clear()
         cli.main(words)
         capsys.readouterr()
-        assert roots == [strict._repo_root(start)]
+        assert roots == [maindir._repo_root(start)]
         updated = [root for root in (main, wt) if (root / ".ndf/handoff/next-history.md").exists()]
         assert updated == [main if want else wt]
 
@@ -611,15 +597,6 @@ def test_context_limit_passes_the_handoff_calls_at_the_operating_limit(tmp_path)
         assert deny_reason(call_entry("claude", "PreToolUse", payload)) is None
     for payload in (bash(tmp_path, "ndf lanes status p1"), bash(tmp_path, check, run_in_background=True)):
         assert deny_reason(call_entry("claude", "PreToolUse", payload)) is not None
-
-
-def test_script_chain_still_stops_other_ndf_chains_below_the_limit(tmp_path):
-    # #3995: 引継ぎのコマンドだけの連結は運用上限の下でも通り、ほかの NDF のコマンドを混ぜた連結は script-chain が止める
-    usage_transcript(tmp_path, 1)
-    (tmp_path / ".ndf" / "handoff").mkdir()
-    check = "ndf records handoff check .ndf/handoff/next.md"
-    assert deny_reason(call_entry("claude", "PreToolUse", bash(tmp_path, f"ndf relay context record --work 1 && {check}"))) is None
-    assert deny_reason(call_entry("claude", "PreToolUse", bash(tmp_path, f"ndf lanes status p1 && {check}"))) is not None
 
 
 def test_context_limit_keeps_denying_different_calls(tmp_path):
@@ -672,8 +649,8 @@ def test_context_limit_reason_fits_the_budget_with_a_long_main_directory(tmp_pat
     assert ("次のセグメントのブロック" if under else "ndf-next") in reason and "wait の行" in reason
 
 
-def test_context_limit_reason_comes_alone_when_script_chain_also_denies(tmp_path):
-    # #3995（r4-1・r6-1）: 運用上限で script-chain も止める連結でも、引継ぎの手順だけを出し、230 字のメインディレクトリで wait の行まで切らない
+def test_context_limit_reason_comes_alone_with_a_long_main_directory(tmp_path):
+    # #3995（r4-1・r6-1）: 引継ぎの手順だけを出し、230 字のメインディレクトリで wait の行まで切らない
     main = tmp_path / ("m" * (230 - len(os.path.realpath(tmp_path / "m")) + 1))
     usage_transcript(main, 900000)
     command = "ndf lanes status p1 && ndf records handoff check .ndf/handoff/next.md"
@@ -849,12 +826,6 @@ def test_relay_mark_pushes_back_while_background_tasks_remain(tmp_path, monkeypa
 
 def test_relay_mark_does_nothing_outside_the_relay(tmp_path):
     assert call_entry("claude", "Stop", stop(tmp_path, FENCE)) is None
-
-
-def test_reporting_another_sessions_approval_wait_is_not_pushed_back(tmp_path):
-    # 別のセッションの承認待ちを報告しただけの応答を変更を要求しない（#2324）
-    assert call_entry("claude", "Stop", stop(tmp_path, "レーン lflow が設計の承認を待っている。こちらの作業は終えた")) is None
-    assert records()[-1]["notes"]["reply"] == "elsewhere_wait"
 
 
 def test_session_start_and_prompt_do_not_inject_when_nothing_is_wrong(tmp_path):

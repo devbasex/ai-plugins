@@ -5,25 +5,16 @@ from __future__ import annotations
 import json
 
 from ndf import identity
-from ndf.domains.hooks import counter as counter_mod
 from ndf.domains.hooks import report_text
 from ndf.domains.hooks.counter import Counter
 
-from ._hooks import call_entry, deny_reason, records, sample, state_dir, stop
+from ._hooks import call_entry, sample, stop
 
 WAIT = "方針は 2 つある。どちらにしますか？"
 
 
 def _prompt(tmp_path):
     return call_entry("claude", "UserPromptSubmit", sample("claude", "UserPromptSubmit", tmp_path))
-
-
-def test_prose_wait_is_pushed_back_at_most_twice_per_user_input(tmp_path):
-    outs = [call_entry("claude", "Stop", stop(tmp_path, WAIT)) for _ in range(5)]
-    assert [o is not None for o in outs] == [True, True, False, False, False]
-    assert [r["verdict"] for r in records() if r["event"] == "Stop"] == ["pushback", "pushback", "limited", "limited", "limited"]
-    _prompt(tmp_path)
-    assert call_entry("claude", "Stop", stop(tmp_path, WAIT)) is not None
 
 
 def test_pushbacks_are_counted_across_reasons(tmp_path, monkeypatch):
@@ -41,41 +32,6 @@ def test_pushbacks_are_counted_across_reasons(tmp_path, monkeypatch):
     # 2 回目は理由が 1 つで、形の説明（見出しの名前はコントラクトの文字列のまま）まで切られずに載る
     assert second is not None and report_text.TEXT_HEAD in second["reason"]
     assert call_entry("claude", "Stop", stop(tmp_path, "形の無い応答")) is None
-
-
-def test_same_range_read_is_denied_twice_then_advised(tmp_path):
-    target = tmp_path / "a.py"
-    target.write_text("x = 1\n", encoding="utf-8")
-    payload = sample("claude", "PreToolUse", tmp_path, tool_name="Read", tool_input={"file_path": str(target)})
-    outs = [call_entry("claude", "PreToolUse", payload) for _ in range(6)]
-    assert outs[:2] == [None, None]
-    assert [deny_reason(o) is not None for o in outs[2:4]] == [True, True]
-    assert all("案内した" in o["hookSpecificOutput"]["additionalContext"] for o in outs[4:])
-    _prompt(tmp_path)
-    assert call_entry("claude", "PreToolUse", payload) is None
-
-
-def test_relay_input_does_not_reset_the_counts(tmp_path):
-    for _ in range(2):
-        call_entry("claude", "Stop", stop(tmp_path, WAIT))
-    session = sample("claude", "Stop", tmp_path)["session_id"]
-    assert counter_mod.mark_relay(session, state_dir())
-    _prompt(tmp_path)  # 中継が送った入力: マーカーを消すだけ
-    assert call_entry("claude", "Stop", stop(tmp_path, WAIT)) is None
-    _prompt(tmp_path)  # 人の入力: 数え直す
-    assert call_entry("claude", "Stop", stop(tmp_path, WAIT)) is not None
-
-
-def test_relay_mark_file_written_by_the_relay_does_not_reset_the_counts(tmp_path):
-    from ndf.domains.relay import markers
-
-    for _ in range(2):
-        call_entry("claude", "Stop", stop(tmp_path, WAIT))
-    session = sample("claude", "Stop", tmp_path)["session_id"]
-    path = markers.mark(state_dir(), session)
-    _prompt(tmp_path)  # 中継が送った入力: 中継のマーカーを消すだけ
-    assert not path.exists()
-    assert call_entry("claude", "Stop", stop(tmp_path, WAIT)) is None
 
 
 def test_counter_reset_and_limits(tmp_path):
