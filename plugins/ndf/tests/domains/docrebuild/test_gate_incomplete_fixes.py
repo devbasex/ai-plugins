@@ -8,13 +8,17 @@ from __future__ import annotations
 import json
 import os
 import stat
+import subprocess
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from ndf.adapters import git
+from ndf.adapters.publish import scrub
 from ndf.domains.docrebuild import cli, held_fix
+from ndf.domains.docrebuild.drive import Precondition
 
 from .test_docrebuild_gate import DESIGN, H1, PLAN, REPO, FakeGit, FakeHub, FakeWorker, World, _failing_once, release_material, state
 
@@ -338,3 +342,143 @@ def test_the_requirements_are_fixable_both_in_the_prompt_and_in_the_gap_check(tm
     assert f"- `{REQUIREMENTS}`" in worker.prompts[0].splitlines()
     assert got["cause"]["kind"] == "incomplete"
     assert [(g["name"], "2 回の確かめ" in g["reason"]) for g in got["gaps"]] == [(REQUIREMENTS, True)], got
+
+
+# ---- 公開前の検査（決定 1 の手順 2）。変換と共有のオブジェクトストアは偽物で確かめられないので、一時の実リポジトリを使う
+
+KNOWN_URL = "https://docs.example.com/guide"
+HEAD_DOC = f"# 設計\n\n手順は {KNOWN_URL} にある。\n"
+
+
+def _git(repo: Path, *args: str) -> str:
+    done = subprocess.run(["git", *args], cwd=repo, capture_output=True, check=True)
+    return done.stdout.decode()
+
+
+@pytest.fixture
+def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """`doc.md` を 1 回コミットしたリポジトリ。利用者の git の設定は読まない。"""
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    path = tmp_path / "repo"
+    path.mkdir()
+    _git(path, "init", "-q")
+    (path / "doc.md").write_bytes(HEAD_DOC.encode())
+    _git(path, "add", "doc.md")
+    _git(path, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "first")
+    return path
+
+
+def _masking(texts: Any) -> list[str]:
+    return [scrub(text, False, secrets=[]).text for text in texts]
+
+
+def _check(repo: Path, text: str, known: tuple[str, ...] = (HEAD_DOC,), guard: Any = _masking) -> Any:
+    (repo / "doc.md").write_bytes(text.encode())
+    scratch = repo.parent / "scratch"
+    got = held_fix.public_check(git.Git(repo), scratch, ["doc.md"], "HEAD", known, guard)
+    assert list(scratch.iterdir()) == []  # 一時のオブジェクトストアと一時ファイルは残らない
+    return got
+
+
+def _stored(repo: Path, content: bytes) -> bool:
+    """`content` の blob が共有のオブジェクトストアにあるか。"""
+    args = ["git", "hash-object", "--no-filters", "--stdin"]
+    blob = subprocess.run(args, cwd=repo, input=content, capture_output=True, check=True).stdout.decode().strip()
+    return subprocess.run(["git", "cat-file", "-e", blob], cwd=repo, capture_output=True, check=False).returncode == 0
+
+
+@pytest.mark.parametrize(
+    ("line", "kind"),
+    [
+        ("接続先は db.internal.example.net である。", "new_identifier"),
+        ("clone は https://user:hunter2pass@example.com/x から。", "masked"),
+    ],
+)
+def test_public_check_holds_without_writing_to_the_shared_store(repo: Path, line: str, kind: str) -> None:
+    text = f"{HEAD_DOC}{line}\n"
+    assert _check(repo, text) == ({}, held_fix.Hold(kind, ("doc.md",)))
+    assert not _stored(repo, text.encode())
+
+
+@pytest.mark.parametrize(
+    ("line", "known"),
+    [
+        (f"詳しくは {KNOWN_URL} を読む。", (HEAD_DOC,)),
+        ("接続先は db.internal.example.net である。", (HEAD_DOC, "- db.internal.example.net へ接続する\n")),
+    ],
+)
+def test_public_check_passes_identifiers_already_public(repo: Path, line: str, known: tuple[str, ...]) -> None:
+    text = f"{HEAD_DOC}{line}\n"
+    blobs, hold = _check(repo, text, known)
+    assert hold is None
+    assert _git(repo, "cat-file", "blob", blobs["doc.md"]) == text
+
+
+@pytest.mark.parametrize("setting", ["autocrlf", "clean"])
+def test_public_check_inspects_the_converted_blob(repo: Path, setting: str) -> None:
+    """決定 1 の手順 2: 通常の `git add` と同じ変換の後の中身を検査し、同じ blob を書く。"""
+    if setting == "autocrlf":
+        _git(repo, "config", "core.autocrlf", "true")
+        written, converted = f"{HEAD_DOC}追記。\n".replace("\n", "\r\n"), f"{HEAD_DOC}追記。\n"
+    else:
+        _git(repo, "config", "filter.upper.clean", "sed s/draft/final/")
+        (repo / ".git" / "info" / "attributes").write_text("doc.md filter=upper\n", encoding="utf-8")
+        written, converted = f"{HEAD_DOC}draft\n", f"{HEAD_DOC}final\n"
+    seen: list[str] = []
+
+    def guard(texts: Any) -> list[str]:
+        seen.extend(texts)
+        return list(texts)
+
+    blobs, hold = _check(repo, written, guard=guard)
+    assert (hold, seen) == (None, [converted])
+    assert _git(repo, "cat-file", "blob", blobs["doc.md"]) == converted
+    assert _git(repo, "ls-files", "-s").split()[1] != blobs["doc.md"]  # インデックスは動かさない
+
+
+def test_public_check_writes_nothing_when_the_visibility_cannot_be_read(repo: Path) -> None:
+    def guard(texts: Any) -> list[str]:
+        raise Precondition("照会できない")
+
+    text = f"{HEAD_DOC}追記。\n"
+    with pytest.raises(Precondition):
+        _check(repo, text, guard=guard)
+    assert not _stored(repo, text.encode())
+    assert list((repo.parent / "scratch").iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "identifier",
+    [
+        "https://wiki.example.org/a?b=1",
+        "db.internal.example.net",
+        "10.1.2.3",
+        "fd00::1:2",
+        "someone@corp.example.jp",
+        "/srv/app/config",
+        "C:\\Users\\someone",
+        "acme/secret-repo",
+    ],
+)
+def test_new_identifiers_returns_only_what_is_not_known(identifier: str) -> None:
+    line = f"参照先は {identifier}#1 と `{identifier}` 。"
+    assert identifier in held_fix.new_identifiers([line], ["無関係の本文"])
+    assert identifier not in held_fix.new_identifiers([line], [f"既知: {identifier} を使う。"])
+
+
+def test_new_identifiers_does_not_take_a_prefix_of_a_known_value_as_known() -> None:
+    assert held_fix.new_identifiers(["10.1.2.3"], ["10.1.2.34"]) == ["10.1.2.3"]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "`plugins/ndf/src/gate.py` と `design.md`・`settings.local.json` を直す。",
+        "`ndf.domains.docrebuild` の `logger.info` と `values[::2]` を使う。",
+        "保存/読み出し/削除の 3 つ。バージョンは 10.17.51、時刻は 12:34:56。</details>",
+        "`/ndf:pr` を打つ。`.ndf/project.json` と `../a/b` は相対パス。",
+    ],
+)
+def test_new_identifiers_ignores_file_names_and_code_names(line: str) -> None:
+    assert held_fix.new_identifiers([line], []) == []

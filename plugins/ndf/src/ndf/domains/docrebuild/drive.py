@@ -96,6 +96,12 @@ def _head_sha(g: git.Git) -> str:
         raise Precondition(f"HEAD を読めない: {exc}") from None
 
 
+def written_blobs(g: git.Git, names: Sequence[str], *options: str) -> list[str]:
+    """`names` の中身を blob にしてオブジェクトストアへ書き、id を同じ順に返す。git の起動は 1 回。"""
+    stdin = "".join(f"{name}\n" for name in names).encode("utf-8", git.SURROGATE)
+    return g.run_bytes("hash-object", "-w", *options, "--stdin-paths", stdin=stdin).decode("ascii").split()
+
+
 def diff_paths(g: git.Git, start: str, head: str) -> list[str]:
     """3 ドット差分（分岐点から `head` まで）の、消していないパス。分岐点が無い・git の失敗は `Precondition`。"""
     done = g.attempt("diff", "--name-only", "-z", "--diff-filter=d", f"{start}...{head}", "--")

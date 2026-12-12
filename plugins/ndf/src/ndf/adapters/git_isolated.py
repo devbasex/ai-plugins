@@ -37,3 +37,8 @@ def isolated_env(root: Path, objects: Path, id_length: int, base: Mapping[str, s
         # 警告と誤りの行を決まった文で読む
         "LC_ALL": "C",
     }
+
+
+def object_store_env(objects: Path, alternates: Path) -> dict[str, str]:
+    """オブジェクトを `objects` へ書き、`alternates` のオブジェクトは読むだけにする git の環境変数。"""
+    return {"GIT_OBJECT_DIRECTORY": str(objects), "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(alternates)}
