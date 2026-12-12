@@ -312,9 +312,7 @@ def _fixer_launch(
         system="cross-review の修正担当", permission=claude.Permission.TOOLS, tools=FIXER_TOOLS, stream=True, session=session
     )
     paths = agents.AgentPaths.at(run.round_stem(round_no, suffix))
-    spec = agents.Launch(
-        run.cfg.fixer, (*claude.claude_args(call), prompt), run.cfg.worktree, paths, limits.seconds(FIX_LIMIT)
-    )
+    spec = agents.Launch(run.cfg.fixer, (*claude.claude_args(call), prompt), run.cfg.worktree, paths, limits.seconds(FIX_LIMIT))
     if held is None or held.chosen.choice is None:
         return spec
     return replace(participants.with_choice(spec, held.chosen.choice), env=held.chosen.conversation_env())

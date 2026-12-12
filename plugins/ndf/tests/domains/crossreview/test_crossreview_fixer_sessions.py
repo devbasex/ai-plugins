@@ -476,8 +476,13 @@ def test_issue_5304_16_previous_of_reads_the_record_only_for_the_same_pool() -> 
 
 @pytest.mark.parametrize(
     "raw",
-    ["x", [], {"pool": POOL}, {"pool": POOL, "session_id": "", "finished": True, "taken": True, "compacted": False},
-     {"pool": POOL, "session_id": "s", "finished": "yes", "taken": True, "compacted": False}],
+    [
+        "x",
+        [],
+        {"pool": POOL},
+        {"pool": POOL, "session_id": "", "finished": True, "taken": True, "compacted": False},
+        {"pool": POOL, "session_id": "s", "finished": "yes", "taken": True, "compacted": False},
+    ],
 )
 def test_issue_5304_16_previous_of_a_broken_record_starts_a_new_conversation(raw: object) -> None:
     assert resume_decide.previous_of(raw, POOL) == resume_decide.Resumed(None, 0, resume_decide.FIRST)
@@ -511,7 +516,9 @@ def test_issue_5304_16_save_session_writes_only_with_saved_sessions_and_a_pool(w
     assert unsaved.data == {}
 
 
-def _converge_then_add(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch, first_pool: tuple[str, ...], second_pool: tuple[str, ...]):
+def _converge_then_add(
+    repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch, first_pool: tuple[str, ...], second_pool: tuple[str, ...]
+):
     """1 回目で修正担当を 1 回起動して収束し、PR へ差分を足して 2 回目の起動で修正担当をもう 1 回起動する。"""
     from ._repos import commit
     from .test_crossreview_run import _push_to_pr
