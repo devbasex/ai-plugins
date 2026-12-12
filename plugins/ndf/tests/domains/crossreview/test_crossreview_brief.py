@@ -11,6 +11,7 @@ from typing import NamedTuple
 
 import pytest
 
+from ndf.contracts import worker_paths
 from ndf.domains.crossreview import cli, cli_brief, criteria_decide, fix_brief, reviewed_pr, settings
 
 from ._repos import BRANCH, Repos, commit, run_cli, sh
@@ -253,6 +254,34 @@ def test_publishing_again_reuses_the_same_content_and_never_replaces_another(tmp
     out.chmod(0o666)  # 中身が同じでも、ほかの利用者が書き換えられるファイルは使わない
     with pytest.raises(ValueError):
         cli_brief._publish(out, "見出し\n1")
+
+
+def test_an_existing_brief_is_compared_before_writing_and_read_only_up_to_its_length(tmp_path: Path, monkeypatch) -> None:
+    out = tmp_path / "brief.md"
+    cli_brief._publish(out, "本文")
+    data = out.read_bytes()
+    create, read, limits = worker_paths.create_file, worker_paths.read_bytes, []
+    monkeypatch.setattr(worker_paths, "create_file", lambda *a, **k: pytest.fail("比べる前に書いた"))
+    monkeypatch.setattr(worker_paths, "read_bytes", lambda *a, **k: limits.append(k["limit"]) or read(*a, **k))
+    cli_brief._publish(out, "本文")
+    assert limits == [len(data) + 1]
+    with pytest.raises(ValueError):
+        cli_brief._publish(out, "長さの違う本文")
+    assert len(limits) == 1  # 長さが違えば読まない
+
+    def beaten(wd, name, data, **named):  # 書く間に、ほかの実行が同じ名前で公開した
+        create(wd, name, first, **named)
+        return create(wd, name, data, **named)
+
+    monkeypatch.setattr(worker_paths, "create_file", beaten)
+    out.unlink()
+    first = data
+    cli_brief._publish(out, "本文")
+    out.unlink()
+    first = b"other"
+    with pytest.raises(ValueError):
+        cli_brief._publish(out, "本文")
+    assert out.read_bytes() == b"other"
 
 
 def test_brief_without_a_matching_document_does_not_ask_for_the_merge_target(work: Work, tmp_path: Path, capsys, monkeypatch) -> None:

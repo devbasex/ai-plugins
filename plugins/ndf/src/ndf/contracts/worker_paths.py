@@ -325,7 +325,7 @@ def read_file(wd: WorkDir, name: str, *, owned: bool = False) -> Optional[str]:
         raise EntryUnreadable(name, str(e)) from None
 
 
-def read_bytes(wd: WorkDir, name: str, *, owned: bool = False, trusted: bool = False) -> Optional[bytes]:
+def read_bytes(wd: WorkDir, name: str, *, owned: bool = False, trusted: bool = False, limit: int = -1) -> Optional[bytes]:
     """名前のファイルを元のバイト列で読む。無ければ None。
 
     開いた記述子を確かめ、同じ記述子から読むので、確かめの後に名前を差し替えられても読むのは確かめた inode である。
@@ -338,6 +338,7 @@ def read_bytes(wd: WorkDir, name: str, *, owned: bool = False, trusted: bool = F
     所属の判定（全件の列挙）は開いた記述子で 1 回だけ行う。開く前に無い名前は、開かずに None を返す。
     `trusted` は先に `check_unshared(wd)` を呼んで使う。確かめた項目と開く項目が同じであることは、その検査（`wd` の中の名前を
     ほかの利用者が作れず、差し替えられない）が支える。
+    `limit` を渡せば、先頭からそのバイト数までしか読まない。
     """
     if trusted:
         before = entry_state(wd, name)
@@ -351,7 +352,7 @@ def read_bytes(wd: WorkDir, name: str, *, owned: bool = False, trusted: bool = F
     try:
         _check_opened(fd, name, owned=owned, trusted=trusted)
         with os.fdopen(fd, "rb", closefd=False) as f:
-            return f.read()
+            return f.read(limit)
     except OSError as e:
         raise EntryUnreadable(name, e.strerror or str(e)) from None
     finally:

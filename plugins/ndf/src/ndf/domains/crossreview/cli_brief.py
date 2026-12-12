@@ -105,6 +105,17 @@ def _approval_base(g: git.Git, wt: Path, args: argparse.Namespace, host: Host) -
         raise ValueError(f"PR #{args.pr} のマージ先を決められない: {exc}") from exc
 
 
+def _same_content(wd: worker_paths.WorkDir, name: str, data: bytes) -> bool | None:
+    """既にある `name` の中身が `data` と同じか。無ければ None。長さが違えば読まず、読む量も `data` の長さで抑える（大きなファイルを
+    渡されてもメモリを使い切らない）。通常のファイルでないか、ほかの利用者が差し替えられれば `EntryError`。"""
+    found = worker_paths.entry_state(wd, name)
+    if found is None:
+        return None
+    worker_paths.check_unshared(wd, name)
+    # 1 バイト多く読み、長さを確かめた後に伸びたファイルを同じとみなさない
+    return found.st_size == len(data) and worker_paths.read_bytes(wd, name, trusted=True, limit=len(data) + 1) == data
+
+
 def _publish(out: Path, body: str) -> None:
     """`body` を所有者だけが読み書きできる（0600）新しいファイル `out` にする。既にあるものは上書きも削除もしない。中身がこれから書く
     内容と同じで、ほかの利用者が書き換えられないファイルなら、それをそのまま使う（結果を受け取れずに同じ引数で実行し直しても、同じ
@@ -112,10 +123,11 @@ def _publish(out: Path, body: str) -> None:
     data = f"{MARK}\n{body}".encode()
     try:
         with worker_paths.open_or_create(out.parent) as wd:
-            if worker_paths.create_file(wd, out.name, data, owner_only=True, unshared=True):
+            same = _same_content(wd, out.name, data)  # 先に比べ、空き容量が無くても書き終えたファイルを使えるようにする
+            if same is None and worker_paths.create_file(wd, out.name, data, owner_only=True, unshared=True):
                 return
-            worker_paths.check_unshared(wd, out.name)
-            same = worker_paths.read_bytes(wd, out.name, trusted=True) == data
+            if same is None:
+                same = _same_content(wd, out.name, data)  # 書く間に、ほかの実行が先に同じ名前で公開した
     except worker_paths.EntryError as exc:
         raise ValueError(f"--out {out} は、通常のファイルでないか、ほかの利用者が差し替えられるので使わない: {exc}") from exc
     if not same:
