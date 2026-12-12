@@ -55,7 +55,11 @@ SHELL_CHARS = frozenset("$`'\"\\~*?[();&|<>")
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 
 PASSED, FAILED, NONE, UNRUNNABLE, NOT_RUN = fin.TEST_PASSED, fin.TEST_FAILURE, fin.TEST_NONE, fin.TEST_UNRUNNABLE, fin.TEST_NOT_RUN
-UNTRUSTED_NOTE = "PR の作者に書き込みの権限が無いか、フォークの PR なので、関連するテストを手元で実行していない。テストは CI に任せる"
+# 信用しない作者の PR を表す語（テストの記録の欄の名前と、静的解析の結果）と、利用者への文
+UNTRUSTED, UNTRUSTED_NOTE = (
+    "untrusted",
+    "PR の作者に書き込みの権限が無いか、フォークの PR なので、関連するテストを手元で実行していない。テストは CI に任せる",
+)
 
 
 class _Config(Protocol):
@@ -101,6 +105,8 @@ class Executed:
     passed: bool
     reused: bool
     output: str = ""
+    # 静的解析の違反か（テストの失敗と見分ける）
+    lint: bool = False
 
     def as_json(self) -> dict[str, Any]:
         return {
@@ -144,11 +150,13 @@ def _test_section(raw: Optional[bytes]) -> Mapping[str, Any]:
 
 class Approved(NamedTuple):
     """マージ先のコミットから採ったラウンドテストの設定（`test.suites`・`test.env_allow`）と、作業場所の `HEAD` の `test.suites`
-    がそれと違うか。`HEAD` の設定が JSON でなく比べられなければ `differs` は None。"""
+    がそれと違うか。`HEAD` の設定が JSON でなく比べられなければ `differs` は None。`test` はマージ先の `test` のセクションの全体で、
+    静的解析の設定（`round_lint.approved_suites`）を Git を起動し直さずに同じ読み込みから取り出すために持つ。"""
 
     suites: Any
     env_allow: tuple[str, ...]
     differs: Optional[bool]
+    test: Mapping[str, Any]
 
 
 def approved_tests(g: git.Git, base: str) -> Approved:
@@ -172,7 +180,7 @@ def approved_tests(g: git.Git, base: str) -> Approved:
     raw = approved.get("env_allow")
     env_allow = tuple(n for n in raw if isinstance(n, str) and n) if isinstance(raw, list) else ()
     differs = None if head is None else approved.get("suites") != head.get("suites")
-    return Approved(approved.get("suites"), env_allow, differs)
+    return Approved(approved.get("suites"), env_allow, differs, approved)
 
 
 def settings_hash(suites: Any, env_allow: Sequence[str] = ()) -> str:
@@ -344,7 +352,7 @@ class _At:
 
 def _record(at: _At, sel: Selection, status: str, runs: Sequence[Mapping[str, Any]], attempts: int) -> dict[str, Any]:
     return {
-        "from": at.start, "head": at.head, "settings": at.digest, "untrusted": False, "status": status, "runs": list(runs),
+        "from": at.start, "head": at.head, "settings": at.digest, UNTRUSTED: False, "status": status, "runs": list(runs),
         "carried": list(sel.carried), "unmapped": sel.unmapped, "unrunnable": list(sel.unrunnable), "fix_attempts": attempts,
     }  # fmt: skip
 
@@ -363,7 +371,7 @@ def _untrusted(run: TestRun, at: _At, sel: Selection) -> dict[str, Any]:
     closed = Selection((), sel.files, sel.files, sel.unmapped, sel.carried, sel.unreadable)
     run.warnings.append(UNTRUSTED_NOTE)
     _warn(run, closed)
-    return {**_record(at, closed, UNRUNNABLE if sel.files else NONE, [], 0), "untrusted": True}
+    return {**_record(at, closed, UNRUNNABLE if sel.files else NONE, [], 0), UNTRUSTED: True}
 
 
 def _not_run(exc: NotRun, at: _At, sel: Selection, attempts: int) -> NotRun:
