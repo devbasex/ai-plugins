@@ -3,27 +3,31 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
+import re
 import secrets
-import stat
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, BinaryIO, NamedTuple, Optional
+from typing import Any, NamedTuple
 
-from ndf.adapters import git, git_remote
-from ndf.contracts import worker_paths
+from ndf import safe_read
+from ndf.adapters import git
+from ndf.contracts import noreplace, worker_paths
 from ndf.core.converge import worktree
-from ndf.domains.crossreview import fix_brief, outputs, repo, reviewed_pr, settings, store, threads
+from ndf.domains.crossreview import fix_brief, repo, reviewed_pr, settings, store, threads
 
 # `brief` が書くファイルの先頭の行
 MARK = "<!-- ndf-cross-review-brief -->"
+# 2 行目（見出しと、書き先と中身のハッシュ。`_with_digest`）
+_SEAL = re.compile(r"(.*) <!-- sha256:[0-9a-f]{64} -->")
 # 範囲のファイルまでにたどるリンクの数の上限（循環で止まらない）
 _LINKS = 40
 
 
 class Host(NamedTuple):
     """`cli` から受け取る口。`main` は実行者のメインディレクトリ（`run` と同じ確かめ）、`readers` は作業場所から PR を読む口を作る。
-    `layout` はメインディレクトリと作業場所から `run` の状態の保存先を決める。"""
+    `layout` はメインディレクトリ・作業場所・対象のリポジトリから `run` の状態の保存先を決める。"""
 
     stopping: Callable[[Callable[[], Any]], Any]  # `cli._or_stop`
     ok: Callable[..., int]
@@ -31,7 +35,7 @@ class Host(NamedTuple):
     every_section: Callable[[str], bool]
     main: Callable[[Path], Path]
     readers: Callable[[Path], Callable[[int], threads.Reader]]
-    layout: Callable[[Path, Path], store.Layout]
+    layout: Callable[[Path, Path, repo.RepoTarget], store.Layout]
 
 
 def _outside_path(path: Path, tree: Path) -> Path:
@@ -87,18 +91,38 @@ def brief_args(args: argparse.Namespace, wt: Path, threat: str, design_pr: bool)
     return fix_brief.BriefArgs(issues, docs, scope, threat, design_pr)
 
 
+def _trust_state(path: Path, tree: Path) -> None:
+    """状態のファイル `path` が、PR の worktree の実体 `tree` の外にあり、ほかの利用者が書いたり差し替えたりできないことを
+    確かめる。違えば `ValueError`。無いファイルは、後からほかの利用者が作れないことだけを確かめる。"""
+    try:
+        with worker_paths.open_resolved(path.parent) as wd:
+            if settings._inside(wd.path, tree):
+                raise ValueError(f"状態の保存先 {wd.path} が、PR が書き換えられる worktree の中にある")
+            worker_paths.check_unshared(wd)
+            worker_paths.check_owned(wd, [path.name])
+    except FileNotFoundError:  # noqa: NDF401 ファイル: 保存先が無ければ読むものも無い
+        return
+    except (OSError, worker_paths.EntryError) as exc:
+        raise ValueError(f"状態 {path} は、ほかの利用者が書き換えられるか、安全に開けないので使わない: {exc}") from exc
+
+
 def _run_docs(
     args: argparse.Namespace, main: Path, wt: Path, host: Host, given: fix_brief.BriefArgs, warnings: list[str]
 ) -> fix_brief.Docs:
-    """最後に終えた `run` が選んだ設計文書を、その状態から読む。対象のリポジトリが違うか、状態が PR の worktree の中にあれば
-    `ValueError`（PR の作成者が選んだ文書を、承認済みとして渡さない）。"""
-    layout = host.layout(main, wt)
-    if settings._inside(Path(os.path.realpath(layout.base)), Path(os.path.realpath(wt))):
-        raise ValueError(f"状態の保存先 {layout.base} が、PR が書き換えられる worktree の中にある")
-    data = store.read_state(store.resolve(layout, args.pr))
-    want, held = repo.resolve_target_repo(args.repo, None, wt).slug, store.repo_of(data)
-    if held is None or held.casefold() != want.casefold():
-        raise ValueError(f"PR #{args.pr} の状態の対象のリポジトリ {held or '（不明）'} が {want} と違う")
+    """最後に担当を起動した `run` が選んだ設計文書を、その状態から読む。対象のリポジトリか PR が違うか、状態を信頼できなければ
+    `ValueError`（承認の権限の無い人が選んだ文書を、承認済みとして渡さない）。"""
+    target, tree = repo.resolve_target_repo(args.repo, None, wt), Path(os.path.realpath(wt))
+    layout = host.layout(main, wt, target)
+    for path in (layout.state_path(args.pr), layout.alias_path(args.pr)):
+        _trust_state(path, tree)
+    ref = store.resolve(layout, args.pr)
+    _trust_state(ref.path, tree)
+    data = store.read_state(ref)
+    held = store.repo_of(data)
+    if held is None or held.casefold() != target.slug.casefold():
+        raise ValueError(f"PR #{args.pr} の状態の対象のリポジトリ {held or '（不明）'} が {target.slug} と違う")
+    if args.pr not in (data.get(store.ORIGIN_KEY), data.get(store.CURRENT_KEY)):
+        raise ValueError(f"状態 {ref.path} は PR #{args.pr} のものでない")
     return fix_brief.docs_of_run(data.get(store.BRIEF_DOCS), given, warnings)
 
 
@@ -114,8 +138,15 @@ def _approval_base(g: git.Git, wt: Path, args: argparse.Namespace, host: Host) -
 
         def fetch(branch: str) -> str:
             reviewed_pr.check_source(read, args.pr, g, remote, branch, "承認済みの文書を判定するマージ先")
-            # 利用者が直前に取得した記録（`FETCH_HEAD`）も追跡参照も変えない取得
-            return git_remote.fetch_ref(g, remote, f"refs/heads/{branch}", probe=True)
+            tip = g.remote_head(remote, branch)
+            if tip is None:
+                raise git.GitError(f"{remote} に {branch} が無い")
+            if git.Git.offline(wt).objects(tip) == [None]:
+                # 手元に無いときだけ取得する。利用者が直前に取得した記録（`FETCH_HEAD`）も追跡参照も変えない
+                got = g.fetch_commits(remote, [tip], probe=True)
+                if got.returncode != 0:
+                    raise git.GitError(f"{remote} の {branch} の取得に失敗した: {git.mask_urls(got.stderr.strip())}")
+            return tip
 
         if args.base is None or args.follow_base:
             return fetch(target())
@@ -124,86 +155,74 @@ def _approval_base(g: git.Git, wt: Path, args: argparse.Namespace, host: Host) -
         raise ValueError(f"PR #{args.pr} のマージ先を決められない: {exc}") from exc
 
 
-def _open_own_brief(wd: worker_paths.WorkDir, name: str, record: Optional[dict[str, Any]], inputs: list[Path]) -> Optional[BinaryIO]:
-    """書き先に既にある、前の `brief` が書いたままのファイルを開く（無ければ None）。リンク・入力と同じ実体・前に書いたものと
-    ファイルか中身が違うものなら `ValueError`（利用者のファイルと、利用者の書き足しを消さない）。"""
-    out = wd.path / name
+def _with_digest(path: Path, body: str) -> str:
+    """`path` へ書く中身。1 行目はマーカー、2 行目は `body` の 1 行目（見出し）に書き先と `body` のハッシュを添えた行。
+
+    ハッシュで、書いたままのファイルかを、隣に記録を置かずに見分ける。書き先も入れるので、別の名前へ移したかコピーした
+    ファイルは一致しない。"""
+    head, _, rest = body.partition("\n")
+    digest = hashlib.sha256(f"{path}\0{body}".encode()).hexdigest()
+    return f"{MARK}\n{head} <!-- sha256:{digest} -->\n{rest}"
+
+
+def _as_written(wd: worker_paths.WorkDir, name: str, path: Path) -> bool:
+    """`name` が、`brief` が `path` へ書いたままの中身の通常のファイルか。書き足しや別のファイルなら偽。"""
+    got = safe_read.read_regular(name, dir_fd=wd.fd)
+    parts = got[0].decode("utf-8", "replace").split("\n", 2) if got is not None else []
+    found = _SEAL.fullmatch(parts[1]) if len(parts) == 3 else None
+    return found is not None and got is not None and got[0] == _with_digest(path, f"{found[1]}\n{parts[2]}").encode()
+
+
+def _has_own_brief(wd: worker_paths.WorkDir, name: str, path: Path, inputs: list[Path]) -> bool:
+    """書き先に、前の `brief` が書いたままのファイルがあるか（何も無ければ偽）。ほかのものがあれば `ValueError`（利用者の
+    ファイルと、利用者の書き足しを消さない）。"""
     try:
-        fd = os.open(name, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=wd.fd)
+        st = os.stat(name, dir_fd=wd.fd, follow_symlinks=False)
     except FileNotFoundError:  # noqa: NDF401 ファイル: 無い書き先は新しく作る
-        return None
-    except OSError as exc:
-        raise ValueError(f"--out {out} はリンクか、読み書きできる通常のファイルでない: {exc.strerror}") from exc
-    f = os.fdopen(fd, "r+b")
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
-            raise ValueError(f"--out {out} は、ほかに名前の無い通常のファイルでない")
-        if any(p.exists() and os.path.samestat(p.stat(), st) for p in inputs):
-            raise ValueError(f"--out {out} は入力のファイルと同じ")
-        # 空のファイルは失う中身が無い（書き込みに失敗した起動が残す）
-        data = f.read()
-        if data and not outputs.is_recorded(record, data, st):
-            raise ValueError(f"--out {out} は brief が書いたままのファイルでないので上書きしない。別のパスを渡す")
-        worker_paths.check_unshared(wd, name)
-    except BaseException:
-        f.close()
-        raise
-    return f
+        return False
+    if any(p.exists() and os.path.samestat(p.stat(), st) for p in inputs):
+        raise ValueError(f"--out {path} は入力のファイルと同じ")
+    if not _as_written(wd, name, path):
+        raise ValueError(f"--out {path} は brief が書いたままのファイルでないので上書きしない。別のパスを渡す")
+    return True
 
 
-def _rewrite_brief(wd: worker_paths.WorkDir, name: str, record: str, f: BinaryIO, text: str) -> None:
-    """確かめて開いたファイルの中身を書き直す。名前を空けないので、共有の場所でもほかの利用者が名前を取れない。"""
-    f.seek(0)
-    f.truncate()
-    try:
-        os.fchmod(f.fileno(), 0o600)
-        worker_paths.write_file(wd, record, outputs.output_record_text(text, os.fstat(f.fileno())), owner_only=True)
-        f.write(text.encode("utf-8"))
-        f.flush()
-    except OSError:
-        os.ftruncate(f.fileno(), 0)
-        raise
-    if not os.path.samestat(os.stat(name, dir_fd=wd.fd, follow_symlinks=False), os.fstat(f.fileno())):
-        raise ValueError(f"--out {wd.path / name} が書いている間に別のファイルに変わった")
+def _replace_own(wd: worker_paths.WorkDir, new: str, name: str, path: Path) -> None:
+    """書き終えた `new` と前の出力 `name` を入れ替える。名前が空かないので、共有の場所でもほかの利用者が名前を取れない。
+    確かめた後に書き足されたか差し替えられていれば、入れ替えを戻して `ValueError`。"""
+    noreplace.swap_names(wd, new, name)
+    if not _as_written(wd, new, path):
+        noreplace.swap_names(wd, new, name)
+        raise ValueError(f"--out {path} が確かめた後に変わったので上書きしない。別のパスを渡す")
 
 
-def _create_brief(wd: worker_paths.WorkDir, name: str, record: str, text: str) -> None:
-    """新しいファイルを書き終えてから、空いている名前で公開する。確かめた後に現れたファイルは上書きせずに `ValueError`。"""
+def _put(wd: worker_paths.WorkDir, name: str, body: str, inputs: list[Path]) -> None:
+    """`wd` の直下の `name` へ、書き終えた一時ファイルを公開する（`_publish` の本体）。"""
+    path = wd.path / name
+    rewrites = _has_own_brief(wd, name, path, inputs)
     new = f".ndf-brief-{secrets.token_hex(8)}"
-    if not worker_paths.create_file(wd, new, text.encode("utf-8"), owner_only=True):
-        raise FileExistsError(f"一時ファイル {new} が既にある")
+    if not worker_paths.create_file(wd, new, _with_digest(path, body).encode("utf-8"), owner_only=True):
+        raise OSError(f"一時ファイル {new} が既にある")
     try:
         # 一時ファイルは公開するファイルと同じ親と所有者を持つので、公開する前に差し替えられるかが分かる
         worker_paths.check_unshared(wd, new)
-        st = os.stat(new, dir_fd=wd.fd, follow_symlinks=False)
-        worker_paths.write_file(wd, record, outputs.output_record_text(text, st), owner_only=True)
-        try:
-            os.link(new, name, src_dir_fd=wd.fd, dst_dir_fd=wd.fd, follow_symlinks=False)
-        except OSError as exc:
-            os.unlink(record, dir_fd=wd.fd)
-            if isinstance(exc, FileExistsError):
-                raise ValueError(f"--out {wd.path / name} に確かめた後でファイルが現れたので上書きしない") from exc
-            raise
+        if rewrites:
+            return _replace_own(wd, new, name, path)
+        os.link(new, name, src_dir_fd=wd.fd, dst_dir_fd=wd.fd, follow_symlinks=False)
+    except FileExistsError as exc:
+        raise ValueError(f"--out {path} に確かめた後でファイルが現れたので上書きしない") from exc
     finally:
-        os.unlink(new, dir_fd=wd.fd)
+        # 入れ替えを戻す間に利用者のファイルが来ていれば消さない
+        if _as_written(wd, new, path):
+            os.unlink(new, dir_fd=wd.fd)
 
 
-def _publish(out: Path, text: str, inputs: list[Path]) -> None:
-    """`text` を所有者だけが読み書きできる（0600）ファイル `out` にし、書いた中身を隣の記録（`outputs.owner_record`）に残す。
+def _publish(out: Path, body: str, inputs: list[Path]) -> None:
+    """`body` を所有者だけが読み書きできる（0600）ファイル `out` にする。書き終えてから公開するので、失敗しても前の出力が残る。
     ほかの利用者が差し替えられる場所か、上書きしてはいけないファイルなら `ValueError`、書けなければ `OSError`。"""
-    record = outputs.owner_record(Path(out.name)).name if out.name else ""
     try:
         with worker_paths.open_or_create(out.parent) as wd:
-            raw = worker_paths.read_bytes(wd, record, owned=True)
-            held = outputs.parse_output_record(raw, str(wd.path / record)) if raw else None
-            f = _open_own_brief(wd, out.name, held, inputs)
-            if f is None:
-                return _create_brief(wd, out.name, record, text)
-            with f:
-                _rewrite_brief(wd, out.name, record, f, text)
-    except outputs.Unowned as exc:
-        raise ValueError(f"--out {out} の隣の {exc} は NDF の記録でないので上書きしない。別のパスを渡す") from exc
+            _put(wd, out.name, body, inputs)
     except worker_paths.EntryError as exc:
         raise ValueError(f"--out {out} の親のディレクトリは、ほかの利用者が中身を差し替えられるか、安全に開けない: {exc}") from exc
 
@@ -226,7 +245,7 @@ def _write(args: argparse.Namespace, wt: Path, host: Host) -> tuple[Path, list[s
     scope = [Path(args.scope_file)] if args.scope_file else []
     paths = [*docs.requirements, *docs.designs, *docs.skipped, *given.design_docs]
     inp = fix_brief.BriefInput(docs, given.scope, given.threat, given.design_pr)
-    lines = [MARK, f"# PR #{args.pr} の修正の入力", *fix_brief.fixer_lines(inp)]
+    lines = [f"# PR #{args.pr} の修正の入力", *fix_brief.fixer_lines(inp)]
     try:
         _publish(out, "\n".join(lines) + "\n", [*scope, *(wt / p for p in paths)])
     except OSError as exc:

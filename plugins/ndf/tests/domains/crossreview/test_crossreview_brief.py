@@ -93,8 +93,12 @@ def test_run_hands_the_inputs_to_both_prompts_and_brief_writes_the_same_lines(
     code, wrote = _brief(capsys, work, out, *_inputs(work), "--purpose", purpose)
     assert (code, wrote["outputs"]["brief"]) == (0, str(out)), wrote
     text = out.read_text(encoding="utf-8")
-    assert text.startswith(f"<!-- ndf-cross-review-brief -->\n# PR #{PR} の修正の入力\n")
+    assert text.startswith(f"<!-- ndf-cross-review-brief -->\n# PR #{PR} の修正の入力 <!-- sha256:")
     assert _body(out) in fixer
+    # 担当を起動せずに前回の結果を返した run は、渡していない文書を記録しない
+    launches = len(fake.launches)
+    _run(capsys, monkeypatch, fake, work.wt, "--issue", "99", "--purpose", purpose)
+    assert len(fake.launches) == launches
     # run の後に HEAD と作業場所が変わっても、run が選んだ文書を使えば同じ入力になる
     commit(work.wt, DESIGN, "# run の後に変えた\n", "run の後の変更")
     before = out.read_text(encoding="utf-8")
@@ -105,6 +109,10 @@ def test_run_hands_the_inputs_to_both_prompts_and_brief_writes_the_same_lines(
     for extra in (["--issue", "8", "--repo", "o/r"], [*_inputs(work), "--repo", "o/other"]):
         code, refused = _brief(capsys, work, out, *extra, *again)
         assert (code, refused["cause"]["kind"]) == (2, "invalid"), refused
+    # ほかの利用者が書ける保存先の状態は使わない
+    fake.state_dir.chmod(0o777)
+    code, refused = _brief(capsys, work, out, *_inputs(work), *again, "--repo", "o/r")
+    assert (code, refused["cause"]["kind"]) == (2, "invalid"), refused
 
 
 def test_run_without_a_matching_document_keeps_the_rest_and_goes_on(work: Work, tmp_path: Path, capsys, monkeypatch) -> None:
@@ -257,16 +265,16 @@ def test_the_brief_is_not_published_where_others_can_replace_it(tmp_path: Path) 
 def test_a_file_that_appears_after_the_check_is_kept(tmp_path: Path, monkeypatch, existing: bool) -> None:
     out = tmp_path / "brief.md"
     if existing:
-        cli_brief._publish(out, "前の本文", [])
-    existing_file = cli_brief._open_own_brief
+        cli_brief._publish(out, "見出し\n前の本文", [])
+    checked = cli_brief._has_own_brief
 
     def then_saved(*args):
-        got = existing_file(*args)
+        got = checked(*args)
         (tmp_path / "theirs").write_text("利用者のファイル", encoding="utf-8")
         (tmp_path / "theirs").replace(out)
         return got
 
-    monkeypatch.setattr(cli_brief, "_open_own_brief", then_saved)
+    monkeypatch.setattr(cli_brief, "_has_own_brief", then_saved)
     with pytest.raises(ValueError):
         cli_brief._publish(out, "本文", [])
     assert out.read_text(encoding="utf-8") == "利用者のファイル"
@@ -275,9 +283,10 @@ def test_a_file_that_appears_after_the_check_is_kept(tmp_path: Path, monkeypatch
 
 def test_only_the_brief_left_as_written_is_rewritten(tmp_path: Path) -> None:
     out = tmp_path / "brief.md"
-    cli_brief._publish(out, f"{cli_brief.MARK}\n1", [])
-    cli_brief._publish(out, f"{cli_brief.MARK}\n2", [])
-    assert out.read_text(encoding="utf-8") == f"{cli_brief.MARK}\n2"
+    cli_brief._publish(out, "見出し\n1", [])
+    cli_brief._publish(out, "見出し\n2", [])
+    assert out.read_text(encoding="utf-8").endswith("\n2")
+    assert [p.name for p in tmp_path.iterdir()] == ["brief.md"]
     copied = tmp_path / "copied.md"
     copied.write_bytes(out.read_bytes())
     with out.open("a", encoding="utf-8") as f:
@@ -285,7 +294,7 @@ def test_only_the_brief_left_as_written_is_rewritten(tmp_path: Path) -> None:
     for mine in (out, copied):
         before = mine.read_bytes()
         with pytest.raises(ValueError):
-            cli_brief._publish(mine, f"{cli_brief.MARK}\n3", [])
+            cli_brief._publish(mine, "見出し\n3", [])
         assert mine.read_bytes() == before
 
 

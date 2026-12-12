@@ -934,7 +934,7 @@ def _with_leftovers(verdict: fin.Verdict, items: list[dict[str, Any]], data: Map
 def cmd_brief(args: argparse.Namespace) -> int:
     wt = _worktree_of(args)
     main, readers = lambda w: _policy(w).main, lambda w: HUB(args.repo, None, w).reader
-    host = cli_brief.Host(_or_stop, _ok, _stop, _every_section, main, readers, lambda m, w: _layout(args, m, w))
+    host = cli_brief.Host(_or_stop, _ok, _stop, _every_section, main, readers, lambda m, w, t: _layout(args, m, w, t))
     return cli_brief.emit_brief(args, wt, host)
 
 

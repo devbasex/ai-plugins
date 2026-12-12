@@ -123,14 +123,15 @@ def _brief_parser(add: Callable[..., argparse.ArgumentParser], tool: str) -> Non
     b.add_argument(
         "--out",
         required=True,
-        help="書き先。ほかの利用者が差し替えられる場所には書かない。NDF が書いたのでない既存のファイルは上書きしない",
+        help="書き先。ほかの利用者が差し替えられる場所には書かない。既存のファイルは、brief が書いたまま変わっていないものだけを書き直す",
     )
     b.add_argument("--base", help="run へ渡したのと同じ値。省くと PR のマージ先")
     b.add_argument("--follow-base", action="store_true", help="run と同じ。--base を使わず PR の今のマージ先を使う")
     b.add_argument(
         "--from-run",
         action="store_true",
-        help="最後に終えた run が選んだ設計文書を、run の状態から読んで使う。HEAD やマージ先が進んだ後でも run と同じ入力になる。"
+        help="HEAD やマージ先が進んでいても、担当（レビューか修正）を最後に起動した run が選んだ設計文書を使う。PR の範囲（--scope-file）と"
+        "脅威の範囲（review.json の threat_scope）には、brief を実行した時点のファイルと設定を使う。"
         "--base は使わず、--issue・--design-doc・--purpose は run と同じ値を渡す",
     )
     b.add_argument("--state-dir", help="--from-run が読む状態。" + _STATE_DIR_HELP)

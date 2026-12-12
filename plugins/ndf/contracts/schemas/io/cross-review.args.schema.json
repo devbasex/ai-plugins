@@ -17,7 +17,7 @@
         },
         "--out": {
           "type": "string",
-          "description": "書き先。ほかの利用者が差し替えられる場所には書かない。NDF が書いたのでない既存のファイルは上書きしない"
+          "description": "書き先。ほかの利用者が差し替えられる場所には書かない。既存のファイルは、brief が書いたまま変わっていないものだけを書き直す"
         },
         "--base": {
           "type": "string",
@@ -29,7 +29,7 @@
         },
         "--from-run": {
           "type": "boolean",
-          "description": "最後に終えた run が選んだ設計文書を、run の状態から読んで使う。HEAD やマージ先が進んだ後でも run と同じ入力になる。--base は使わず、--issue・--design-doc・--purpose は run と同じ値を渡す"
+          "description": "HEAD やマージ先が進んでいても、担当（レビューか修正）を最後に起動した run が選んだ設計文書を使う。PR の範囲（--scope-file）と脅威の範囲（review.json の threat_scope）には、brief を実行した時点のファイルと設定を使う。--base は使わず、--issue・--design-doc・--purpose は run と同じ値を渡す"
         },
         "--state-dir": {
           "type": "string",

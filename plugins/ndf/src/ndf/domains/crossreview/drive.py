@@ -819,18 +819,31 @@ def drive(
         raise DriveStopped("precondition", f"状態の保存先 {cfg.state_dir} を作れない: {exc}") from exc
     run = _start(cfg, reader_for, clean, timer.clock)
     run.ci_for = ci_for
+    launched: list[bool] = []
+
+    def noted(spec: agents.Launch) -> agents.AgentStatus:
+        launched.append(True)
+        return launch(spec)
+
     try:
-        got = _drive_rounds(run, launch, reader_for, timer)
-        # `brief --from-run` が、HEAD やマージ先が進んだ後も同じ設計文書を渡せるよう、選んだ文書を状態に残す（#5304）
-        chosen = fix_brief.docs_record(run.brief.docs, replace(cfg.brief_args, design_pr=cfg.every_section))
-        if run.data.get(store.BRIEF_DOCS) != chosen:
-            run.data[store.BRIEF_DOCS] = chosen
-            _save(run)
-        return got
+        try:
+            return _drive_rounds(run, noted, reader_for, timer)
+        finally:
+            if launched:
+                _note_docs(run)
     finally:
         # 止まったときも資料を消す。消せなくても結果は変えない（次の実行は新しいディレクトリを作る。#3955）
         if run.input_dir is not None:
             shutil.rmtree(run.input_dir, ignore_errors=True)
+
+
+def _note_docs(run: _Run) -> None:
+    """担当へ渡した設計文書を状態に残す。`brief --from-run` が同じ文書を渡せるようにする（#5304）。前回の結果を返しただけの起動は、
+    選んだ文書を誰にも渡していないので呼ばない（前の記録を変えない）。"""
+    chosen = fix_brief.docs_record(run.brief.docs, replace(run.cfg.brief_args, design_pr=run.cfg.every_section))
+    if run.data.get(store.BRIEF_DOCS) != chosen:
+        run.data[store.BRIEF_DOCS] = chosen
+        _save(run)
 
 
 def _note_lost_progress(run: _Run, prior: carry.Prior) -> None:
