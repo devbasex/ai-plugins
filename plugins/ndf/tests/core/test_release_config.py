@@ -347,4 +347,4 @@ def test_5133_the_final_check_of_the_fast_forward_takes_every_error() -> None:
 def test_5133_read_pair_without_extra_commits_keeps_the_request() -> None:
     hub = _Hub(_pull())
     pair = release_config.read_pair(hub, 7, "main", HEAD)  # type: ignore[arg-type]
-    assert pair.versions == () and set(hub.asked[0][2]) == {"head", "pull", "default", "strict"}
+    assert pair.versions == () and set(hub.asked[0][2]) == {"head", "pull", "default", "strict", "base_env", "head_env", "trial", "start"}
