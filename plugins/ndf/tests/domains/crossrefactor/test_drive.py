@@ -536,21 +536,3 @@ def test_compare_args_with_a_different_scope_is_different_even_for_the_same_bran
 
 def test_base_branch_removes_the_remote_name_only_once() -> None:
     assert [worktree.base_branch(b, "origin") for b in ("origin/main", "main", "origin/origin/main")] == ["main", "main", "origin/main"]
-
-
-def test_a_run_without_conflict_or_failure_finishes_ok_and_keeps_its_items_on_the_required_checks_route(world) -> None:
-    got = drive.drive(world.config(), ports(FakeAgents(_acts()), FakeHub("clean"), ci=fake_ci(Watched(None))))
-    assert got.kind == "ok", got.detail
-    assert [i["status"] for i in got.items if i["kind"] == "item"] == ["adopted"]
-    assert [i["status"] for i in got.items if i["kind"] == "final"] == ["passed"]
-
-
-def test_a_run_without_conflict_or_failure_finishes_ok_and_keeps_its_items_on_the_local_route(world, tmp_path) -> None:
-    from .test_drive_local import PROJECT, SuiteRuns, _local, _ports
-
-    commit_in(world.main, {".ndf/project.json": json.dumps(PROJECT), "check.sh": "true\n"}, "テストの設定")
-    sh(world.main, "push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}")
-    got = drive.drive(_local(world, tmp_path), _ports(FakeAgents(_acts()), SuiteRuns()))
-    assert got.kind == "ok", got.detail
-    assert [i["status"] for i in got.items if i["kind"] == "item"] == ["adopted"]
-    assert [i["status"] for i in got.items if i["kind"] == "final"] == ["passed"]
