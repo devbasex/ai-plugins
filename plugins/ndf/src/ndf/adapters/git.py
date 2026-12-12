@@ -520,7 +520,7 @@ class Git:
     env: Optional[Mapping[str, str]] = None
     # `attempt`・`run`・`run_bytes` の起動の締め切り（`time.monotonic()` の値）。あれば `attempt` も `runner` を通さず起動する
     deadline: Optional[float] = None
-    lacks: set[str] = field(default_factory=set, compare=False, repr=False)  # この git に無いと分かったオプション（確かめ直さない）
+    lacks: set[str] = field(default_factory=set, init=False, compare=False, repr=False)  # この git に無いと分かったオプション
 
     @classmethod
     def offline(cls, cwd: Optional[Path]) -> Git:
