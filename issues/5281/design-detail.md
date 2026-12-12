@@ -50,8 +50,8 @@ plugins/ndf/
 | `src/ndf/progress/tickets_stage.py` | 変更 | 工程に初めて入った時刻を読む | `run_view` | モジュール | `first_entered`（新設） |
 | `src/ndf/domains/records/retro_check.py` | 新設 | worker の結果と GitHub の状態を突き合わせる | `tickets_stage`・`store`・`close_decide`・`record_read`・`record_decide` | モジュール | `retro_check`・`add_retro_check`・`load_settings`・`closing_mode`・`read_result`・`classify`・`row_findings`・`retro_finding`・`evidence_finding`・`issue_referenced`・`verdict_findings`・`skipped_findings`・`read_states`・`write_context`（すべて新設） |
 | `src/ndf/domains/records/cli.py` | 変更 | `retro-check` を登録する | `retro_check` | モジュール | `_parser`（変更。登録の 1 行） |
-| `src/ndf/domains/backlog/actions_decide.py` | 変更 | 反映の対象の `changes`・記録のキー・マイルストーンの扱いを決める | `model` | モジュール | `target_changes`・`unattended_gate`・`unattended_move`・`milestone_action`・`reschedule_key`・`history_result`・`empty_plan_error`・`Wrote`（新設）、`journal_key`・`diff`・`after_write`・`Diff`（変更） |
-| `src/ndf/domains/backlog/actions.py` | 変更 | 書き込み・マイルストーンの付与の確かめ・記録・止めた Issue の書き出し | `actions_decide`・`issues_gh`・`issues_redmine` | `Journal`・モジュール | `apply_actions`・`reschedule`・`_one`（変更）、`recheck_recorded`・`confirm_milestones`・`write_conflicts`・`planned_keys`・`Journal.put_verified`・`Journal.put_check`（新設） |
+| `src/ndf/domains/backlog/actions_decide.py` | 変更 | 反映の対象の `changes`・記録のキー・マイルストーンの扱いを決める | `model` | モジュール | `target_changes`・`unattended_gate`・`unattended_move`・`milestone_action`・`reschedule_key`・`history_result`・`empty_plan_error`・`undecided`・`Wrote`・`Held`（新設）、`journal_key`・`diff`・`after_write`・`Diff`（変更） |
+| `src/ndf/domains/backlog/actions.py` | 変更 | 書き込み・マイルストーンの付与の確かめ・記録・止めた Issue の書き出し | `actions_decide`・`issues_gh`・`issues_redmine` | `Journal`・モジュール | `apply_actions`・`reschedule`・`_one`（変更）、`recheck_recorded`・`confirm_milestones`・`write_conflicts`・`write_undecided`・`held_items`・`planned_keys`・`Journal.put_verified`・`Journal.put_check`・`Journal.put_decided`（新設） |
 | `src/ndf/domains/backlog/issues_gh.py` | 変更 | Issue のまとめ読みとマイルストーンの履歴を読む | `adapters/github` | モジュール | `set_milestone`（変更）、`issues_by_numbers`・`milestone_events`（新設） |
 | `src/ndf/domains/backlog/issues_redmine.py` | 変更 | チケットのまとめ読みと対象バージョンの履歴を読む | `adapters/redmine` | モジュール | `issues_by_numbers`・`version_events`（新設） |
 | `src/ndf/domains/backlog/cli.py` | 変更 | `--unattended` を受け、結果を組む | `actions` | モジュール | `cmd_apply`（変更）、`_unattended_outcome`・`_keyless_outcome`（新設） |
@@ -329,12 +329,11 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | 名前 | 意味 |
 | --- | --- |
 | 区分「やらない」 | Issue は成り立つが、抱える費用が直す費用を下回るので、理由と再検討条件を添えて閉じる |
-| 区分「要判断」 | 自動で決められない。反映せずに人へ返す（記録の状態は `returned`） |
+| 区分「要判断」 | 無人の実行では区分を決めきれなかった。反映せず、conductor が区分を決め直す |
 | 扱い「自動」 | 順位の算出（`ndf issues rank`）が、承認なしで移してよいとした前倒し |
 | 扱い「承認」 | 移すのに承認が要る前倒し |
 | 扱い「承認済み」 | `rank --approved` で承認を渡して算出し直した前倒し |
-| 人の判断待ち | 無人の実行で反映しなかった変更（区分「やらない」・承認が要る移動・題と本文の書き換え・起票・付け直し・人の変更と競合したマイルストーンの付与）。結果に番号と理由を載せ、人のいる会話の棚卸しで反映する |
-| 人へ返す | 区分「要判断」の項目。結果に番号を載せ、人が区分を決める |
+| conductor が決める項目 | 無人の実行で反映しなかった変更（区分「やらない」「要判断」・承認が要る移動・題と本文の書き換え・起票・付け直し・付与の競合）。結果の値は `needs_decision`。すべてに決定が付くまで工程は終了にならない（設計書「conductor が決める手順」） |
 
 分け方の理由: 反映の対象の `changes` を作る関数を `target_changes` 1 つにします。書き込み・反映の記録（`journal.json`）の行を引く操作キーの算出・前の実行で反映済みの Issue の読み直し・Redmine の API キーを持たない実行の照合は、すべてこの関数を通します（設計書「無人の実行で反映しない変更」）。そのため `journal_key` のシグネチャを変え、元の `act` ではなく反映の対象の `changes` を受けます。`reschedule` の記録のキーは、`actions` と同じ関数の中で作ると入力の形が違うので、`reschedule_key` を分けます。マイルストーンの付与の判定（`milestone_action`）と、履歴を読んだ結果の判定（`history_result`）は純粋な関数にします。GitHub と Redmine の違いは、 `issues_gh`・`issues_redmine` の読み取りに閉じ込めます。
 
@@ -343,38 +342,41 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `Diff` | `src/ndf/domains/backlog/actions_decide.py` | 変更 | フィールド `milestone: Optional[str] = None` を足す | 書く差分にマイルストーンの付与を持たせる |
-| `target_changes` | 同上 | 新設 | `(act: dict[str, Any], unattended: bool) -> tuple[dict[str, Any], list[str]]` | 反映の対象の `changes` と、無人の実行で人の判断待ちにした理由の項目の名前を返す。無人の実行で `changes` が `title` か `body` を持てば、空の `changes` と、持っていた項目の名前（`title`・`body`）を返す。それ以外は元の `changes` の全体を返す |
-| `unattended_gate` | 同上 | 新設 | `(act: dict[str, Any]) -> Optional[tuple[str, str]]` | 無人の実行で、Issue を読む前に決まる区分（「やらない」は `approved` によらず `needs_approval`、「要判断」は `returned`） |
+| `target_changes` | 同上 | 新設 | `(act: dict[str, Any], unattended: bool) -> tuple[dict[str, Any], list[str]]` | 反映の対象の `changes` と、無人の実行で conductor へ残した理由の項目の名前を返す。無人の実行で `changes` が `title` か `body` を持てば、空の `changes` と、持っていた項目の名前（`title`・`body`）を返す。それ以外は元の `changes` の全体を返す |
+| `unattended_gate` | 同上 | 新設 | `(act: dict[str, Any]) -> Optional[str]` | 無人の実行で、Issue を読む前に conductor へ残すと決まる理由。区分「やらない」（`approved` によらない）と「要判断」は理由の文、ほかは None |
 | `unattended_move` | 同上 | 新設 | `(entry: Mapping[str, Any]) -> bool` | `reschedule` の 1 件を無人の実行で移してよいか。扱いが「自動」の前倒しだけが真 |
 | `journal_key` | 同上 | 変更 | `(repo: str, act: dict[str, Any], changes: Mapping[str, Any]) -> str` | 反映の対象の `changes` と計画の `updated_at`・`digest` からキーを作る |
 | `reschedule_key` | 同上 | 新設 | `(repo: str, entry: Mapping[str, Any], origin: Optional[str]) -> str` | `reschedule` の移す先と移す元からキーを作る |
-| `milestone_action` | 同上 | 新設 | `(now: Optional[str], planned: str) -> str` | 付与（`assign`）・`unchanged`・失敗（`moved`）のどれかを返す |
+| `milestone_action` | 同上 | 新設 | `(now: Optional[str], planned: str, expected: Optional[str] = None) -> str` | 付与（`assign`）・`unchanged`・失敗（`moved`）のどれかを返す。`expected`（`milestone_from`）は、記録に競合の行がある Issue でだけ呼び手が渡し、今の値と同じなら `assign` を返す |
 | `diff` | 同上 | 変更 | 変えない | `changes.milestone` があれば `milestone_action` の結果に従い `Diff.milestone` を埋める |
 | `after_write` | 同上 | 変更 | 変えない | 書いた後の課題にマイルストーンを含める |
 | `history_result` | 同上 | 新設 | `(events: Sequence[MilestoneEvent], read_at: str, wrote: Wrote) -> str` | 履歴の中から NDF 自身の付与を 1 つに特定し、その前後にほかの者の変更があったかを返す（`applied`・`moved_by_other`・`unknown`） |
-| `empty_plan_error` | 同上 | 新設 | `(plan: Mapping[str, Any]) -> Optional[str]` | 計画の項目が 0 件で `no_change_reason` が無いときの理由 |
+| `empty_plan_error` | 同上 | 新設 | `(plan: Mapping[str, Any]) -> Optional[str]` | 計画の項目が 0 件で `no_change_reason` が無いときの理由。`decided` の行も項目に数える |
+| `undecided` | 同上 | 新設 | `(held: Sequence[Held], decided: Mapping[str, Any], recorded: bool) -> list[Held]` | conductor が決める項目のうち、決定の無いものを返す。`recorded` は、記録の `decided` の要約値が今のファイルと同じか。偽なら全件を返す |
 | `_one` | `src/ndf/domains/backlog/actions.py` | 変更 | `(gh, act, journal, issues, notes, unattended: bool) -> tuple[str, str]` | 反映の対象の `changes` で照合して書き、マイルストーンを付与した Issue を確かめ待ちに入れる |
 | `apply_actions` | 同上 | 変更 | `(gh, journal, plan, issues=issues_gh, repo=None, unattended: bool = False) -> dict[str, Any]` | `--unattended` の範囲で反映し、確かめ待ちの付与を `confirm_milestones` へ渡す |
-| `reschedule` | 同上 | 変更 | `(gh, plan, holds, origin, issues=issues_gh, journal: Optional[Journal] = None, repo: Optional[str] = None, unattended: bool = False) -> Rescheduled` | 移動を書いたら記録に残す。`unattended` が真なら、関数の中で `unattended_move` が偽の移動を書かずに人の判断待ちへ回す |
-| `confirm_milestones` | 同上 | 新設 | `(gh, journal: Journal, assigned: Sequence[Assigned], issues: ModuleType) -> Confirmed` | 付与した Issue の履歴をまとめて読み、記録の状態を `applied`・`needs_human`・`awaiting_history` のどれかにする。`assigned` は、今回付与した行と、記録に `awaiting_history` で残った行（`read_at` と `wrote` を記録から復元したもの）を合わせたもの |
-| `recheck_recorded` | 同上 | 新設 | `(gh, journal: Journal, plan: Mapping[str, Any], issues: ModuleType, repo: str) -> list[Conflict]` | 記録に反映済みの Issue をまとめて読み直し、計画と違う Issue を返す。違った操作キーの行には `Journal.put_check` で `changed_since_apply` を書く |
+| `reschedule` | 同上 | 変更 | `(gh, plan, holds, origin, issues=issues_gh, journal: Optional[Journal] = None, repo: Optional[str] = None, unattended: bool = False) -> Rescheduled` | 移動を書いたら記録に残す。`unattended` が真なら、関数の中で `unattended_move` が偽の移動を書かずにconductor が決める項目へ回す |
+| `confirm_milestones` | 同上 | 新設 | `(gh, journal: Journal, assigned: Sequence[Assigned], issues: ModuleType) -> Confirmed` | 付与した Issue の履歴をまとめて読み、記録の状態を `applied`・`milestone_conflict`・`awaiting_history` のどれかにする。`assigned` は、今回付与した行と、記録に `awaiting_history` で残った行（`read_at` と `wrote` を記録から復元したもの）を合わせたもの |
+| `recheck_recorded` | 同上 | 新設 | `(gh, journal: Journal, plan: Mapping[str, Any], decided: Mapping[str, Any], issues: ModuleType, repo: str) -> list[Conflict]` | 記録に反映済みの Issue をまとめて読み直し、計画と違う Issue を返す。同じ Issue の同じ項目を `decided`（conductor の計画）も変えていれば、その値と比べる。違った操作キーの行には `Journal.put_check` で `changed_since_apply` を書く |
 | `Journal.put_check` | 同上 | 新設 | `(self, key: str, state: str, fields: Sequence[str], at: str) -> None` | 操作キーの行に、最新の照合の結果（`applied` か `changed_since_apply`）と項目と時刻を残す。行の反映の要約値は消さない |
 | `planned_keys` | 同上 | 新設 | `(plan: Mapping[str, Any], repo: str, unattended: bool) -> list[tuple[int, str]]` | 今の計画のうち、反映する変更の Issue と操作キーの組。`actions` は `target_changes` と `journal_key`、`reschedule` は `unattended_move` と `reschedule_key` で作る。書き込み・`recheck_recorded`・`_keyless_outcome` が同じ関数を使う |
 | `write_conflicts` | 同上 | 新設 | `(plan_path: Path, conflicts: Sequence[Conflict]) -> None` | 計画と同じディレクトリの `apply-conflicts.json` を上書きし、0 件なら消す |
 | `Journal.put_verified` | 同上 | 新設 | `(self, numbers: Sequence[int], at: str) -> None` | 確かめた範囲と時刻を記録の `verified` に残す |
-| `resolve_conflict` | `src/ndf/domains/backlog/actions.py` | 新設 | `(gh, journal: Journal, plan: Mapping[str, Any], repo: str, number: int, decision: str, value: Optional[str], issues: ModuleType) -> dict[str, Any]` | 元の計画から `planned_keys(plan, repo, unattended=True)` で、競合を見つけた無人の実行と同じ操作キーを作り、その `needs_human` の行に利用者の回答（`resolution`）を足す。管理先を読める（GitHub・Redmine のキーを持つ）ときは今の値が `value` と同じときだけ記録し（`checked: read`）、読めないときは利用者が確かめた値として記録する（`checked: user`）。状態と判断材料は消さない。`ndf issues resolve`（`--keep` か `--fixed` と `--value`）から呼ぶ |
+| `held_items` | `src/ndf/domains/backlog/actions.py` | 新設 | `(plan: Mapping[str, Any], journal: Journal, repo: str) -> list[Held]` | 元の計画と記録から、conductor が決める項目を作る。`unattended_gate`・`target_changes`・`unattended_move` と、記録の `milestone_conflict` の行を読む。`_unattended_outcome` と `_keyless_outcome` が同じ関数を使う |
+| `write_undecided` | 同上 | 新設 | `(plan_path: Path, held: Sequence[Held]) -> Path` | 計画と同じディレクトリの `backlog-undecided.json` を上書きし、0 件なら消す |
+| `Journal.put_decided` | 同上 | 新設 | `(self, digest: str, at: str) -> None` | 反映が済んだ決定のファイルの要約値と時刻を、記録の `decided` に残す |
 | `set_milestone` | `src/ndf/domains/backlog/issues_gh.py` | 変更 | `(gh, n, number) -> dict[str, Any]` | 更新の API の応答（更新後の Issue）を返す |
 | `issues_by_numbers` | 同上 | 新設 | `(gh: GitHub, numbers: Sequence[int]) -> dict[int, dict[str, Any]]` | `gh api graphql` で 100 件ごとに 1 回読み、`_issue` と同じ形で返す |
 | `milestone_events` | 同上 | 新設 | `(gh: GitHub, numbers: Sequence[int]) -> dict[int, list[MilestoneEvent]]` | タイムラインの `MilestonedEvent`・`DemilestonedEvent` を 100 件ごとに 1 回読む |
 | `issues_by_numbers` | `src/ndf/domains/backlog/issues_redmine.py` | 新設 | `(ctx: TicketsContext, numbers: Sequence[int]) -> dict[int, dict[str, Any]]` | チケットの一覧の API に `issue_id` を渡し、100 件ごとに 1 回読む |
 | `version_events` | 同上 | 新設 | `(ctx: TicketsContext, n: int) -> list[MilestoneEvent]` | チケットの変更の履歴から対象バージョンの変更を読む |
-| `cmd_apply` | `src/ndf/domains/backlog/cli.py` | 変更 | 変えない | `--unattended` なら `_unattended_outcome`、Redmine でキーが無ければ `_keyless_outcome` へ進める |
+| `cmd_apply` | `src/ndf/domains/backlog/cli.py` | 変更 | 変えない | `--unattended` なら `_unattended_outcome`、Redmine でキーが無ければ `_keyless_outcome` へ進める。`--unattended` が無く、計画が `decided` を持ち、全件が反映されたら `Journal.put_decided` を呼ぶ。Redmine でキーが無くても、計画の項目が 0 件（`decided` がすべて `declined`）なら管理先を読まずに同じ記録をする |
 | `_unattended_outcome` | 同上 | 新設 | `(repo: str, run_id: str, got: dict[str, Any], plan_path: Path) -> dict[str, Any]` | 無人の実行の結果（設計書の結果の表）を組む |
 | `_keyless_outcome` | 同上 | 新設 | `(repo: str, journal: Journal, plan: Mapping[str, Any], plan_path: Path) -> dict[str, Any]` | Redmine のキーが無い実行の結果を、記録だけから組む。`planned_keys` の操作キーごとに、その行の最新の照合の結果を使う |
 
 シグネチャを詳細設計で決めた関数の理由:
 
-- `journal_key` は `changes` を引数で受けます。中で `target_changes` を呼ぶと、記録のキーが `unattended` の値に依存し、人のいる会話の反映と無人の反映で同じ Issue のキーが分かれるためです。呼び手は、書き込みに使ったのと同じ `changes` を渡します
+- `journal_key` は `changes` を引数で受けます。中で `target_changes` を呼ぶと、記録のキーが `unattended` の値に依存し、conductor の反映と無人の反映で同じ Issue のキーが分かれるためです。呼び手は、書き込みに使ったのと同じ `changes` を渡します
 - `reschedule` の `journal` と `repo` は省略できるようにします。`ndf issues apply` 以外の呼び手（順位の算出のテスト）がそのまま呼べるようにするためです
 - 無人の実行で移してよい移動の判定は `unattended_move` 1 つに置き、`reschedule` は `unattended` を受けて関数の中で絞り込みます。呼び手が絞り込む形にすると、`unattended` を渡し忘れた呼び手から承認待ちの移動が書かれるためです。`cmd_apply` は、`apply_actions` と `reschedule` の両方に同じ `unattended` を渡します。Redmine のキーが無いときの照合も、`planned_keys` を通して同じ `unattended_move` を使います
 - `history_result` は、書いた応答から得た値（`Wrote`）を受けます。NDF 自身の付与を履歴の中で特定するためです
@@ -382,7 +384,7 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 
 - `_one`
   - 事前条件: `act` は `plan_errors` を通っている
-  - 事後条件: `applied` のときは、記録の状態が `applied` で、書いた差分の要約値も記録にある。マイルストーンの付与を含む変更は、API が成功したら `awaiting_history` を、要約値・`read_at`・`wrote`（`Wrote` の 3 つの値）とともに残す。`confirm_milestones` が履歴で確かめた後にだけ `applied` にする。履歴に競合があれば `needs_human` を、理由と、特定できた値と今の値（特定できなかった項目は理由）とともに残し、履歴を読めなければ `awaiting_history` のまま
+  - 事後条件: `applied` のときは、記録の状態が `applied` で、書いた差分の要約値も記録にある。マイルストーンの付与を含む変更は、API が成功したら `awaiting_history` を、要約値・`read_at`・`wrote`（`Wrote` の 3 つの値）とともに残す。`confirm_milestones` が履歴で確かめた後にだけ `applied` にする。履歴に競合があれば `milestone_conflict` を、理由と、特定できた値と今の値（特定できなかった項目は理由）とともに残し、履歴を読めなければ `awaiting_history` のまま
   - 副作用: GitHub か Redmine への書き込み、`journal.json` の更新
 - `confirm_milestones`
   - 副作用: 履歴の読み取り（GitHub は 100 件ごとに 1 回、Redmine はチケットごとに 1 回）、書き手のアカウントの読み取り（GitHub は `hub.viewer()`、Redmine は `/users/current.json`。どちらも 1 回の実行で 1 回）、`journal.json` の更新
@@ -400,8 +402,10 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | `_one` | 書き込みの失敗 | API の誤り・上限 | `ERRORS` | その Issue を `failed` にし、残りを続ける | 最後に `stopped`（`incomplete`）。番号と理由 | 書けた分は `partial` と要約値。打ち直しで残りを書く |
 | `_one` | 計画の後に書き換わった | 人の編集 | `changed_since_plan` | 書かずに `skipped_changed` | `stopped`（`incomplete`）。`apply-conflicts.json` に `changed_since_plan` | worker が計画し直す |
 | `diff` | 別のマイルストーンが付いている | 移動を `changes` で書いた | `milestone_action` が `moved` | その Issue を `failed` | 理由「マイルストーンの移動は `reschedule` で書く」 | 計画を直して打ち直す |
-| `confirm_milestones` | ほかの者のマイルストーンを置き換えた | 読み取りと付与の間の人の変更 | `history_result` が `moved_by_other` | 書き戻さず人の判断待ち | `ok`。人の判断待ちの理由に、書いたアカウント・付けたマイルストーン・書いた時刻（`Wrote` の `actor`・`title`・`upper`）を載せる | `applied` にしない |
-| `confirm_milestones` | NDF 自身の付与を履歴で特定できない | 同じ書き手・同じ値の変更が 2 つ以上ある・書き手を読めない・付与が履歴に無い | `history_result` が `unknown` | 書き戻さず人の判断待ち | `ok`。人の判断待ちの理由に「履歴で自分の付与を特定できない」 | `applied` にしない |
+| `confirm_milestones` | ほかの者のマイルストーンを置き換えた | 読み取りと付与の間の人の変更 | `history_result` が `moved_by_other` | 書き戻さず conductor へ残す | `stopped`（`incomplete`）。`backlog-undecided.json` に、ほかの者の値と時刻・NDF が付けた値（`Wrote` の `actor`・`title`・`upper`）・今の値を載せる | 記録は `milestone_conflict`。conductor が設計書「付与の競合の決め方」で決める |
+| `confirm_milestones` | NDF 自身の付与を履歴で特定できない | 同じ書き手・同じ値の変更が 2 つ以上ある・書き手を読めない・付与が履歴に無い | `history_result` が `unknown` | 同上 | 同上。特定できなかった項目と理由を載せる | 同上（今の値を残す） |
+| `undecided` | 決定の無い項目が残る | conductor がまだ決めていない・理由が空・`applied` なのに計画の項目が無い・ファイルの要約値が記録と違う | `_unattended_outcome`・`_keyless_outcome` の最後 | 止める | `stopped`（`incomplete`）。件数・番号・`backlog-undecided.json` のパス | 自動の範囲の反映は済んでいる。conductor が決めて打ち直す |
+| `diff` | `milestone_from` を使えない | 記録に競合の行が無い・今の値が `milestone_from` と違う | `_one` が記録を引いて `expected` を渡すとき | その Issue を `failed` | `stopped`（`incomplete`）。理由「競合の無い移動は `reschedule` で書く」か「決めた後に値が変わった」 | conductor が決め直す |
 | `_keyless_outcome` | 前の照合で反映の後の書き換わりを見つけたまま | キーを持つ実行が `changed_since_apply` を書き、その後に計画を作り直していない | 操作キーの行の最新の照合の結果 | 止める | `stopped`（`incomplete`）。番号と項目。`apply-conflicts.json` に `changed_since_apply` | worker が計画し直すと操作キーが変わる |
 | `confirm_milestones` | 履歴を読めない | 通信の失敗・上限 | `ERRORS` | 止める | `stopped`（`incomplete`） | 記録の状態は `awaiting_history` のまま。打ち直すと履歴の読み取りから続ける |
 | `recheck_recorded` | 反映の後に書き換わった | 人の編集 | 計画と今の値の比較 | 書き直さずに止める | `stopped`（`incomplete`）。「反映の後に書き換わった」と番号と項目 | `apply-conflicts.json` に `changed_since_apply` |
@@ -412,31 +416,32 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
 | `target_changes` | `unattended` が偽 | 元の `changes` をそのまま返す |
-| `target_changes` | `unattended` が真で、`changes` が `title` か `body` を持つ | 空の `changes` と項目の名前を返す。呼び手はその Issue を書かず、記録にも書かず、人の判断待ちに載せる |
+| `target_changes` | `unattended` が真で、`changes` が `title` か `body` を持つ | 空の `changes` と項目の名前を返す。呼び手はその Issue を書かず、記録にも書かず、conductor が決める項目に載せる |
 | `target_changes` | `unattended` が真で、`changes` が `title` も `body` も持たない | 元の `changes` をそのまま返す |
-| `unattended_gate` | 区分「要判断」 | `returned` |
-| `unattended_gate` | 区分「やらない」 | `needs_approval`（`approved` を読まない） |
+| `unattended_gate` | 区分「要判断」 | 理由「区分を決めきれなかった」と、計画の項目の理由 |
+| `unattended_gate` | 区分「やらない」 | 理由「閉じるかを conductor が決める」（`approved` を読まない） |
 | `reschedule`（`unattended` が真） | `unattended_move` が真（扱いが「自動」の前倒し） | 移す |
-| `reschedule`（`unattended` が真） | `unattended_move` が偽（扱いが「承認」「承認済み」の前倒し、すべての後ろ倒し） | 移さずに人の判断待ち |
+| `reschedule`（`unattended` が真） | `unattended_move` が偽（扱いが「承認」「承認済み」の前倒し、すべての後ろ倒し） | 移さずに conductor が決める項目へ載せる |
 | `history_result` | 読み取りの後の履歴に、書き手が NDF（`Wrote.actor`）で値が `Wrote.title` の付与がちょうど 1 つあり、その前後にほかの書き手の変更が無い | `applied` |
 | `history_result` | 上の付与の前（読み取りの後）か後に、ほかの書き手の変更がある。同じ値を付け直した変更も含む | `moved_by_other` |
 | `history_result` | 上の付与が 0 個か 2 個以上、または書き手を読めない変更がある | `unknown`（`applied` にしない） |
 | `_one` | 操作キーの行が `awaiting_history` | 書かずに `confirm_milestones` へ回す（要約値との比較による `partial` の続きにはしない） |
-| `_one` | 操作キーの行が `needs_human` で `resolution` が無い | 書かず、履歴も読まずに、記録の判断材料（番号・時刻・理由・値）とともに人の判断待ち（付与の競合）に載せる |
-| `_one` | 操作キーの行が `needs_human` で `resolution` がある | 書かず、履歴も読まずに、`resolved_conflicts` に載せる。人の判断待ちには数えない |
-| `resolve_conflict` | `--value` が管理先の今の値と同じ（Redmine のキーが無ければ読まずに `checked: user`） | 元の計画の操作キーの `needs_human` の行に `resolution` を足す |
-| `resolve_conflict` | `--value` が管理先の今の値と違う | 記録せず、今の値を載せて `stopped` |
-| `resolve_conflict` | 操作キーの行が無いか、状態が `needs_human` でない | 記録せず `stopped`（`invalid`） |
-| `_keyless_outcome` | `planned_keys` のすべての操作キーの行があり、最新の照合の結果が `applied` か `needs_human` | `ok`（`at_key_run`）。`needs_human` の行は、キーを持つ実行と同じく `resolution` の有無で人の判断待ちか `resolved_conflicts` に載せる |
+| `_one` | 操作キーの行が `milestone_conflict` | 書かず、履歴も読まない。`held_items` が記録から conductor が決める項目に載せる |
+| `undecided` | `section` と番号（起票は題）の合う `decided` の行があり、`reason` が空でなく、`declined` か、`applied` で計画の側にも項目がある | 決定済みとして外す |
+| `undecided` | 上に当たらない、または `recorded` が偽 | 残す |
+| `_keyless_outcome` | `planned_keys` のすべての操作キーの行があり、最新の照合の結果が `applied` か `milestone_conflict` で、`undecided` が 0 件 | `ok`（`at_key_run`） |
+| `_keyless_outcome` | 同じで、`undecided` が残る | `stopped`（`incomplete`） |
 | `_keyless_outcome` | どれかの操作キーの行が `awaiting_history` | `stopped`（`needs_key`）。履歴の読み取りにキーが要る |
 | `_keyless_outcome` | どれかの操作キーの最新の照合の結果が `changed_since_apply` | `stopped`（`incomplete`）。キーの無い打ち直しでも、既知の食い違いを引き継ぐ |
 | `_keyless_outcome` | 上に当たらず、行の無い操作キーがある | `stopped`（`needs_key`） |
-| `apply_actions`（`unattended`） | `create`・`reparent` | 書かずに人の判断待ち |
+| `apply_actions`（`unattended`） | `create`・`reparent` | 書かずに conductor が決める項目へ載せる |
 | `milestone_action` | 今が無い | `assign` |
 | `milestone_action` | 今が計画と同じ | `unchanged` |
-| `milestone_action` | 今が別の値 | `moved` |
+| `milestone_action` | 今が別の値で、`expected` が今の値と同じ | `assign` |
+| `milestone_action` | 今が別の値で、上に当たらない | `moved` |
 | `_unattended_outcome` | 失敗・計画の後の書き換わり・反映の後の書き換わりのどれかがある | `stopped`（`incomplete`） |
-| `_unattended_outcome` | 上に当たらない | `ok`。人の判断待ち・人へ返すの番号を `items` と要約に載せる |
+| `_unattended_outcome` | 上に当たらず、`undecided` が残る | `stopped`（`incomplete`）。`write_undecided` で残りを書く |
+| `_unattended_outcome` | 上のどれにも当たらない | `ok`。反映した番号と、conductor の決定（番号・決定・理由）を `items` と要約に載せる |
 
 ### 内部のデータと定数
 
@@ -445,10 +450,12 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | `CHANGE_KEYS`・`CHANGE_SHAPES` | 定数 | `actions_decide.py` | 今の値に `milestone`（文字列）を足す |
 | `UNATTENDED_DROPS` | 定数 | 同上 | `("title", "body")` |
 | `MilestoneEvent` | 型（`actor`・`at`・`kind`・`title`・`order`）。`order` は履歴の中の順序（GitHub はタイムラインの並び、Redmine は journal の ID） | 同上 | 無し |
-| 記録の行の状態 | 定数 | `actions.py` | 今の `applied`・`unchanged`・`partial` に、`awaiting_history`（付与を書き、履歴の照合待ち。`read_at`・`wrote` を持つ）・`needs_human`（履歴で競合を確かめた。理由と、特定できた値・今の値・特定できなかった項目を持つ。利用者の回答を記録したら `resolution`（`decision`: `keep` か `fixed`・`value`・`checked`: `read` か `user`・`at`）を足す）・`changed_since_apply` を足す |
+| 記録の行の状態 | 定数 | `actions.py` | 今の `applied`・`unchanged`・`partial` に、`awaiting_history`（付与を書き、履歴の照合待ち。`read_at`・`wrote` を持つ）・`milestone_conflict`（履歴で競合を確かめた。理由と、特定できた値・今の値・特定できなかった項目を持つ）・`changed_since_apply` を足す。記録の最上位に `decided`（決定のファイルの要約値と時刻）を足す |
 | `Wrote` | 型（`actor`・`title`・`upper`）。`actor` は NDF が書いたアカウント（GitHub は `hub.viewer()` のログイン、Redmine は `/users/current.json` の ID）、`upper` は書いた応答の更新時刻（GitHub は応答の `updated_at`。Redmine の更新は応答に本文が無いので空にする。Redmine では、`history_result` が、履歴の事象（`MilestoneEvent`）のうち書き手が `actor` で値が `title` の付与を 1 つに特定し、ほかの者の変更がその前か後かを、事象の `order`（journal の ID）の大小で決める） | 同上 | 無し |
 | `Conflict` | 型（`number`・`reason`・`section`・`journal_key`・`fields`） | `actions.py` | 無し |
 | `CONFLICTS_FILE` | 定数 | 同上 | `"apply-conflicts.json"` |
+| `Held` | 型（`section`・`number`・`title`・`reason`・`before`・`after`・`updated_at`・`digest`）。`section` は `actions`・`reschedule`・`create`・`reparent`・`milestone_conflict`。`updated_at`・`digest` は付与の競合だけが持つ（閉じた Issue は候補の収集で読めないため、反映のステップが `issues_by_numbers` で読む） | `actions_decide.py` | 無し |
+| `DECIDED_FILE`・`UNDECIDED_FILE` | 定数 | `cli.py`・`actions.py` | `"backlog-decided.json"`・`"backlog-undecided.json"` |
 | `PLAN_FILE` | 定数 | `cli.py` | `"backlog-plan.json"` |
 | `metrics.verified` | 結果の値 | `cli.py` が書く | `current`（GitHub とキーを持つ実行）、`at_key_run`（Redmine のキーが無い実行） |
 
@@ -463,7 +470,7 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 
 | 関数 | 出すもの | レベルまたは書き先 | 出さないもの |
 | --- | --- | --- | --- |
-| `_unattended_outcome` | 反映・人の判断待ち・人へ返すの件数と番号、外した項目 | 結果 JSON の `items`・`summary` | Issue の本文 |
+| `_unattended_outcome` | 反映・conductor が決める項目の件数と番号、決定と理由 | 結果 JSON の `items`・`summary` | Issue の本文 |
 | `_keyless_outcome` | 確かめていないことと、最後に確かめた時刻 | 結果 JSON の `summary`・`metrics.verified` | Redmine の API キー |
 | `Journal.put_verified` | 確かめた番号と時刻 | `journal.json` の `verified` | 無し |
 
@@ -473,6 +480,8 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | --- | --- | --- | --- |
 | `target_changes` | `actions_decide.changes_of` | `grep -n "def changes_of"` | 使う（元の `changes` を読む） |
 | `unattended_gate` | `actions_decide.gate` | `grep -n "def gate"` | 使えない。`approved` を承認の証拠に数える。無人の実行の区分だけを新設し、記録の判定は `gate` を呼ぶ |
+| `write_undecided` | `write_conflicts` と同じ `plan_files.write_json` | 同上 | 使う。0 件なら消す処理も `write_conflicts` と共有する |
+| 決定のファイルの読み取り | `cli._read_plan`・`actions_decide.plan_errors` | `grep -n "def _read_plan\|def plan_errors"` | 使う。決定のファイルは計画と同じ形なので、形の確かめに `decided` を足すだけにする |
 | `reschedule_key` | `rank_decide.origin`・`model.stable_digest` | `grep -n "def origin\|def stable_digest"` | 使う |
 | `issues_by_numbers`（GitHub） | `issues_gh._graphql_pages`・`_issue`・`GitHub.repository` | `grep -n "_graphql_pages\|def _issue"` | `_graphql_pages` は使えない（接続のページ送りで、番号を指定して読めない）。番号ごとの別名（alias）を 100 件ずつ並べた問い合わせを `GitHub.repository` で送り、形は `_issue` に合わせる |
 | `milestone_events` | `GitHub.repository` | 同上 | 使う。`issues_by_numbers` と同じ別名の問い合わせに `timelineItems(itemTypes: [MILESTONED_EVENT, DEMILESTONED_EVENT])` を足す |
@@ -488,22 +497,25 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | --- | --- | --- | --- |
 | `target_changes` | 無人の実行で、本文とラベルを変える Issue は空の `changes` になり、ラベルだけの Issue は元の `changes` のまま | 題だけ、または本文だけを持つ Issue も空になる | 無し |
 | `journal_key` | 外した `changes` でキーを作り、打ち直しで本文の差に止まらない | `changes` が同じで `updated_at` が違えば別のキー | 無し |
-| `reschedule_key`・`reschedule` | 移動を記録に書き、人のいる会話の反映を無人の照合が反映済みと読む | 移す元が None | 記録しない形が落ちる |
+| `reschedule_key`・`reschedule` | 移動を記録に書き、conductor の反映を無人の照合が反映済みと読む | 移す元が None | 記録しない形が落ちる |
 | `milestone_action`・`diff` | 無いところへ付与する | 同じ値は `unchanged` | 別の値は失敗 |
-| `confirm_milestones`（打ち直し） | `awaiting_history` の行は、記録の `read_at` と `wrote` で履歴を照合し、付与を書き直さない | `needs_human` の行は履歴を読まない（呼び出しの回数で確かめる）。`resolution` が無ければ打ち直すたびに人の判断待ちに載り、あれば判断待ちに数えずに `resolved_conflicts` に載る | 履歴を読めなければ `awaiting_history` のまま |
-| `history_result`・`confirm_milestones` | ほかの変更が無ければ `applied` | 付与と同じ時刻のほかの書き手の変更は `moved_by_other`。付与の直後に人が同じ値を付け直したら `moved_by_other` | 人の値を置き換えたら人の判断待ち、自分の付与が履歴に 0 個か 2 個なら `unknown`、履歴が読めなければ記録の状態は `awaiting_history` のまま |
+| `confirm_milestones`（打ち直し） | `awaiting_history` の行は、記録の `read_at` と `wrote` で履歴を照合し、付与を書き直さない | `milestone_conflict` の行は履歴を読まず（呼び出しの回数で確かめる）、付与も書き直さない | 履歴を読めなければ `awaiting_history` のまま |
+| `history_result`・`confirm_milestones` | ほかの変更が無ければ `applied` | 付与と同じ時刻のほかの書き手の変更は `moved_by_other`。付与の直後に人が同じ値を付け直したら `moved_by_other` | 人の値を置き換えたら `milestone_conflict`、自分の付与が履歴に 0 個か 2 個なら `unknown`、履歴が読めなければ記録の状態は `awaiting_history` のまま |
 | `reschedule` | `unattended` が真なら「自動」の前倒しだけを書く | `unattended` を省いた呼び出しは今と同じ | 承認待ちの移動を無人の実行で書くと落ちる |
 | `_one` | GitHub の応答で確かめ、読み直さない（呼び出しの回数で確かめる） | 本文を書いた後にラベルが失敗した `partial` の打ち直しは、ラベルだけを書く | 書き込みの失敗・書き換わり |
 | `recheck_recorded` | 記録にある Issue を 100 件ごとにまとめて読む | 101 件で 2 回 | マイルストーンが後から外されていれば止まる |
 | `write_conflicts` | 書き換わりで止めた Issue だけを書く | 0 件ならファイルを消す | 書き込みの失敗だけの実行では消える |
-| `_unattended_outcome` | 承認の印・起票・付け直しを反映せずに人の判断待ちで `ok` | 人の判断待ちだけの計画も `ok` | 理由の無い空の計画は `invalid` |
-| `_keyless_outcome` | 記録に反映済みなら `ok` と `at_key_run`。`needs_human` の行は、キーを持つ実行と同じく `resolution` の有無で人の判断待ちか `resolved_conflicts` に載せて `ok` | 人の判断待ちだけなら `ok` | 残りがあれば `needs_key` と、`--unattended` 付きの案内。キーを持つ実行が `changed_since_apply` を書いた後のキーの無い打ち直しは `incomplete` |
+| `_unattended_outcome` | 自動の範囲を反映した後、承認の印・起票・付け直しを反映せずに `incomplete` で止まり、`backlog-undecided.json` に全件を書く | 決定がそろえば `ok` で、番号・決定・理由が載る。すべて `declined` でも `ok` | 理由の無い空の計画は `invalid` |
+| `undecided` | 5 種類の `section` の決定がそろえば空 | 起票は題で照らす。同じ Issue に `actions` と `reschedule` の 2 項目があれば、決定も 2 行要る | 理由が空・`applied` なのに計画の項目が無い・反映の後にファイルを書き換えた、のどれでも残る |
+| `recheck_recorded`（conductor の決定の後） | 無人の実行が前倒しした Issue の本文を conductor が書き換えても、一致と読む | conductor が同じ項目（ラベル）を変えたら、conductor の値と比べる | conductor の反映の後に人が変えたら止まる |
+| `milestone_action`（`expected`） | 競合の行がある Issue で、今の値が `milestone_from` なら戻す | 戻した後の履歴にほかの者の変更があれば、もう一度 `milestone_conflict` | 競合の行が無い Issue は書かずに失敗 |
+| `_keyless_outcome` | 記録に反映済みで決定がそろえば `ok` と `at_key_run` | すべて `declined` の決定は、キーが無くても記録できて `ok` | 決定が残れば `incomplete`。反映する変更が残れば `needs_key` と、`--unattended` 付きの案内。キーを持つ実行が `changed_since_apply` を書いた後のキーの無い打ち直しは `incomplete` |
 
 ## 手順書
 
 満たす決定: 決定 1、決定 2
 
-分け方の理由: 手順書は関数を持ちません。工程のプランで流すときの担当だけを書き換え、会話で流すときの手順は変えません。
+分け方の理由: 手順書は関数を持ちません。工程のプランで流すときの担当と、プランが残した項目を conductor が決める手順を書きます。
 
 ### 定義の変更
 
@@ -511,7 +523,7 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | --- | --- | --- |
 | `skills/progress-tracking/SKILL.md` | 「閉じるのは worker ではない」 | 工程のプランでは、GitHub Issues で管理するリポジトリの振り返りの worker が「スプリントを閉じる」を行い、`retro-check` が確かめる。Redmine で管理するリポジトリでは、今と同じく工程の外で閉じる（worker は閉じない） |
 | `skills/retrospective/SKILL.md` | 投稿だけを求める | 工程のプランでは `retro-context.json` を読み、投稿・辿る行・クローズの後に `retro-result.json` を書く |
-| `skills/backlog-refinement/SKILL.md` | 無人の経路では提案だけ | 無人の経路では反映の計画を書き、反映は `ndf issues apply --unattended` が行う。計画の作り直しの規則を載せる。人のいる会話で、人の判断待ちの番号を `candidates --add` に渡して今の状態から区分を決め直し、各操作の Issue・変更の前と後・理由を示して確かめ、確かめた操作だけの新しい計画を `--unattended` なしの `apply` で反映する手順を載せる。元の計画は使い回さない。付与の競合は、番号で読み直して履歴から特定できた値と今の値（特定できなかった項目は理由）を示し、利用者が残す値を決め、違えば利用者が管理先で直す手順を載せる（設計書「付与の競合の解消」） |
+| `skills/backlog-refinement/SKILL.md` | 無人の経路では提案だけを書き、番号を「人の判断待ち」に載せて終える | 無人の経路では反映の計画を書き、反映は `ndf issues apply --unattended` が行う。計画の作り直しの規則を載せる。終了コード 10〜19 の行・親 Issue の起票の行・「自動で反映してよい変更と、返す変更」の表にある「人の判断待ち」「返す」を、スプリントの中では conductor が決める形に改める。設計書「だれが何を決めるか」の表・「conductor が決める手順」・「付与の競合の決め方」を手順として載せる |
 | `docs/contracts/commands.md` | 無し | `ndf records retro-check [--result <ファイル>] [--machine <ID>] [--context]` と `ndf issues apply [--plan <ファイル>] --unattended` の引数と結果 |
 
 ### 単体テストの観点
