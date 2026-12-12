@@ -193,7 +193,7 @@ class Isolated:
 
     def backup_commit(self, before: str, message: str, at: str) -> str:
         """木が `before` と同じで親が `before` の退避用のコミット。停止の値だけで決まるので、再実行しても同じ SHA になる。"""
-        who = {"NAME": "NDF", "EMAIL": "ndf@localhost", "DATE": at}
+        who = {"NAME": "NDF", "EMAIL": "noreply@localhost", "DATE": at}
         env = {f"GIT_{role}_{key}": value for role in ("AUTHOR", "COMMITTER") for key, value in who.items()}
         work = _runner_git(self.folder, {**git_isolated.bare_env(self.folder), **env})
         return work.run("commit-tree", f"{before}^{{tree}}", "-p", before, "-m", message).strip()
