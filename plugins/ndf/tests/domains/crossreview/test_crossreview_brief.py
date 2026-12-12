@@ -11,7 +11,7 @@ from typing import NamedTuple
 
 import pytest
 
-from ndf.domains.crossreview import cli, criteria_decide, fix_brief, settings
+from ndf.domains.crossreview import cli, cli_brief, criteria_decide, fix_brief, reviewed_pr, settings
 
 from ._repos import BRANCH, Repos, commit, run_cli, sh
 from .test_crossreview_run import PR, Fake, _run
@@ -95,6 +95,13 @@ def test_run_hands_the_inputs_to_both_prompts_and_brief_writes_the_same_lines(
     text = out.read_text(encoding="utf-8")
     assert text.startswith(f"<!-- ndf-cross-review-brief -->\n# PR #{PR} の修正の入力\n")
     assert _body(out) in fixer
+    # run の後に HEAD と作業場所が変わっても、run が確定した組を渡せば同じ入力になる
+    commits = got["outputs"]["brief_commits"]
+    commit(work.wt, DESIGN, "# run の後に変えた\n", "run の後の変更")
+    before = out.read_text(encoding="utf-8")
+    pins = ("--base-commit", commits["base"], "--head-commit", commits["head"])
+    assert _brief(capsys, work, out, *_inputs(work), "--purpose", purpose, *pins)[0] == 0
+    assert out.read_text(encoding="utf-8") == before
 
 
 def test_run_without_a_matching_document_keeps_the_rest_and_goes_on(work: Work, tmp_path: Path, capsys, monkeypatch) -> None:
@@ -135,10 +142,11 @@ def test_run_refuses_an_unusable_input_before_any_launch(
     assert fake.launches == []
 
 
-def test_the_lint_log_dir_is_replaced_by_the_checked_real_path(work: Work, tmp_path: Path) -> None:
-    (tmp_path / "real").mkdir()
+def test_the_lint_log_dir_is_replaced_by_the_checked_real_path(tmp_path: Path) -> None:
+    for name in ("wt", "real"):
+        (tmp_path / name).mkdir()
     (tmp_path / "link").symlink_to(tmp_path / "real")
-    cfg = settings.RunConfig(work.wt, BRANCH, "main", PR, tmp_path / "st", False, ("codex",), lint_log_dir=str(tmp_path / "link"))
+    cfg = settings.RunConfig(tmp_path / "wt", BRANCH, "main", PR, tmp_path / "st", False, ("codex",), lint_log_dir=str(tmp_path / "link"))
     assert settings.outside_checkout(cfg).lint_log_dir == str((tmp_path / "real").resolve())
 
 
@@ -179,7 +187,7 @@ def test_brief_does_not_overwrite_a_file_it_did_not_write(work: Work, tmp_path: 
         assert before is None or out.read_bytes() == before
     assert not (tmp_path / "target.md").exists()
     code, got = _brief(capsys, work, mine / "brief.md")
-    assert (code, got["cause"]["kind"]) == (3, "precondition"), got
+    assert (code, got["cause"]["kind"]) == (2, "invalid"), got
     ours = tmp_path / "ours.md"
     assert _brief(capsys, work, ours)[0] == 0
     assert _brief(capsys, work, ours, "--scope-file", str(work.scope))[0] == 0 and SCOPE in _body(ours)
@@ -189,3 +197,68 @@ def test_brief_with_a_broken_review_setting_is_invalid(repos: Repos, work: Work,
     (repos.main / ".ndf/review.json").write_text("{", encoding="utf-8")
     code, got = _brief(capsys, work, tmp_path / "brief.md")
     assert (code, got["cause"]["kind"]) == (2, "invalid")
+
+
+def test_brief_judges_by_the_current_merge_target_and_only_from_the_base_repository(
+    repos: Repos, work: Work, tmp_path: Path, capsys, hub, monkeypatch
+) -> None:
+    """手元の追跡参照が古くても今のマージ先で判定し、取得元が PR のベースリポジトリでなければ書かない。"""
+    sh(repos.other, "push", "-q", "origin", f"{work.added}:refs/heads/main")
+    out = tmp_path / "brief.md"
+    assert _brief(capsys, work, out, "--issue", "7")[0] == 0 and ADDED in _body(out)
+    hub.port.base_ref = "sprint"
+    sh(repos.other, "push", "-q", "origin", f"{work.added}~1:refs/heads/sprint")
+    assert _brief(capsys, work, out, "--issue", "7", "--follow-base")[0] == 0 and ADDED not in _body(out)
+    monkeypatch.setattr(reviewed_pr, "fetch_repo", lambda g, remote: "fork/repo")
+    code, got = _brief(capsys, work, tmp_path / "other.md", "--issue", "7")
+    assert (code, got["cause"]["kind"]) == (2, "invalid") and not (tmp_path / "other.md").exists()
+
+
+def test_the_scope_file_is_not_read_through_the_checkout(tmp_path: Path) -> None:
+    wt, secret = tmp_path / "wt", tmp_path / "secret.md"
+    wt.mkdir()
+    secret.write_text("非公開", encoding="utf-8")
+    (wt / "scope.md").write_text("PR の範囲", encoding="utf-8")
+    (wt / "link.md").symlink_to(secret)
+    (tmp_path / "in.md").symlink_to(wt / "scope.md")
+    (tmp_path / "through.md").symlink_to(wt / "link.md")
+    (tmp_path / "ok.md").symlink_to(secret)
+    for bad in (wt / "scope.md", wt / "link.md", tmp_path / "in.md", tmp_path / "through.md"):
+        with pytest.raises(ValueError):
+            cli_brief._read_scope_file(str(bad), wt)
+    assert cli_brief._read_scope_file(str(tmp_path / "ok.md"), wt) == "非公開"
+    secret.chmod(0o666)
+    with pytest.raises(ValueError):
+        cli_brief._read_scope_file(str(secret), wt)
+
+
+def test_the_brief_is_not_published_where_others_can_replace_it(tmp_path: Path) -> None:
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    shared.chmod(0o777)
+    with pytest.raises(ValueError):
+        cli_brief._publish(shared / "brief.md", "本文", [])
+    assert list(shared.iterdir()) == []
+    shared.chmod(0o1777)  # /tmp と同じく、ほかの利用者は自分のものでないファイルを消せない
+    cli_brief._publish(shared / "brief.md", "本文", [])
+    assert (shared / "brief.md").stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_a_file_that_appears_after_the_check_is_kept(tmp_path: Path, monkeypatch, existing: bool) -> None:
+    out = tmp_path / "brief.md"
+    if existing:
+        out.write_text(cli_brief.MARK + "\n", encoding="utf-8")
+    held = cli_brief._held
+
+    def then_saved(*args):
+        got = held(*args)
+        (tmp_path / "theirs").write_text("利用者のファイル", encoding="utf-8")
+        (tmp_path / "theirs").replace(out)
+        return got
+
+    monkeypatch.setattr(cli_brief, "_held", then_saved)
+    with pytest.raises(ValueError):
+        cli_brief._publish(out, "本文", [])
+    assert out.read_text(encoding="utf-8") == "利用者のファイル"
+    assert [p.name for p in tmp_path.iterdir()] == ["brief.md"]

@@ -112,14 +112,27 @@ def _brief_inputs(parser: argparse.ArgumentParser) -> None:
     """修正の入力の引数（`run` と `brief` が同じ形で受ける。#5304）。"""
     parser.add_argument("--issue", type=int, action="append", help="PR に対応する Issue の番号（繰り返し可）。issues/ の設計文書を渡す")
     parser.add_argument("--design-doc", action="append", help="issues/ の外の承認済みの設計の文書の、作業場所からの相対パス（繰り返し可）")
-    parser.add_argument("--scope-file", help="この PR の範囲の文のファイル（UTF-8）")
+    parser.add_argument(
+        "--scope-file", help="この PR の範囲の文のファイル（UTF-8）。worktree の外に置いた、自分だけが書き換えられる通常のファイル"
+    )
 
 
 def _brief_parser(add: Callable[..., argparse.ArgumentParser], tool: str) -> None:
     b = add("brief", help="修正の入力（修正担当への指示と同じ行）をファイルへ書く。worker へ指摘の直しを頼むときに渡す")
     b.add_argument("--pr", type=int, required=True)
-    b.add_argument("--out", required=True, help="書き先。NDF が書いたのでない既存のファイルは上書きしない")
+    b.add_argument(
+        "--out",
+        required=True,
+        help="書き先。ほかの利用者が差し替えられる場所には書かない。NDF が書いたのでない既存のファイルは上書きしない",
+    )
     b.add_argument("--base", help="run へ渡したのと同じ値。省くと PR のマージ先")
+    b.add_argument("--follow-base", action="store_true", help="run と同じ。--base を使わず PR の今のマージ先を使う")
+    b.add_argument(
+        "--base-commit",
+        help="run の結果の outputs.brief_commits.base（完全な SHA）。--head-commit と一緒に渡すと、--base と今の HEAD を使わず、"
+        "run が確定したコミットの組で設計文書を決める",
+    )
+    b.add_argument("--head-commit", help="run の結果の outputs.brief_commits.head（完全な SHA）。--base-commit と一緒に渡す")
     b.add_argument("--repo")
     b.add_argument("--worktree")
     b.add_argument("--purpose", default=tool)

@@ -18,7 +18,7 @@
         [--lint-log-dir D2]
                                                                    # 収束ループを 1 回の起動で回して終わり方から結果。指摘のスレッドと記録を PR へ書く（#3939）
     ndf cross-review report [--state-dir D] --pr N [--repo R]       # 状態ファイルから指摘のスレッドと記録を PR へ書く（#3939）
-    ndf cross-review brief --pr N --out F [--base B] [run の修正の入力の引数]   # 修正担当と同じ入力を書く（#5304）
+    ndf cross-review brief --pr N --out F [--base B | --follow-base | --base-commit C --head-commit C2] [run の修正の入力の引数]   # 修正担当と同じ入力を書く（#5304）
 
 `--state-dir` を省くと、状態の保存先は保存先の表の行 `cross-review-state` の下の `<所有者>/<リポジトリ>/pr-<元の番号>/`
 （`store.layout_for`。#4850）。状態を読み書きするコマンド（`run`・`report`・`state-file`・`fix-gate`・`merge-fix`）は、
@@ -582,7 +582,7 @@ def _run_config(args: argparse.Namespace) -> RunConfig:
         follow_base=args.follow_base,
         gate_rejections=_gate_rejections(args.gate_rejections),
         round_pool=_round_pool(args.round_pool),
-        brief_args=cli_brief.brief_args(args, got.settings.threat_scope, every_section),
+        brief_args=cli_brief.brief_args(args, wt, got.settings.threat_scope, every_section),
         lint_log_dir="" if args.lint_log_dir is None else args.lint_log_dir,
     )
 
@@ -832,6 +832,8 @@ def _run_locked(args: argparse.Namespace, cfg: RunConfig, state_repo: Optional[s
     if args.follow_base:
         reviewed = reviewed_pr.output(got.reviewed_head, got.reviewed_base, got.reviewed_pr)
         _ALWAYS_OUTPUTS.set({**_ALWAYS_OUTPUTS.get({}), "reviewed": reviewed})
+    if got.brief_commits is not None:
+        _ALWAYS_OUTPUTS.set({**_ALWAYS_OUTPUTS.get({}), "brief_commits": got.brief_commits})
     verdict = fin.finish(got.review, cfg.handed, record_failed=got.mvv_record_failed, stop_on_hold=args.stop_on_hold)
     refused = _write_reviewed(args, got)
     if refused is not None:
@@ -933,8 +935,8 @@ def _with_leftovers(verdict: fin.Verdict, items: list[dict[str, Any]], data: Map
 
 def cmd_brief(args: argparse.Namespace) -> int:
     wt = _worktree_of(args)
-    main, target = lambda w: _policy(w).main, lambda w: HUB(args.repo, None, w).reader(args.pr).current_base()
-    return cli_brief.emit_brief(args, wt, cli_brief.Host(_or_stop, _ok, _stop, _every_section, main, target))
+    host = cli_brief.Host(_or_stop, _ok, _stop, _every_section, lambda w: _policy(w).main, lambda w: HUB(args.repo, None, w).reader)
+    return cli_brief.emit_brief(args, wt, host)
 
 
 HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {

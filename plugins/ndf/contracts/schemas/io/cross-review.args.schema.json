@@ -17,11 +17,23 @@
         },
         "--out": {
           "type": "string",
-          "description": "書き先。NDF が書いたのでない既存のファイルは上書きしない"
+          "description": "書き先。ほかの利用者が差し替えられる場所には書かない。NDF が書いたのでない既存のファイルは上書きしない"
         },
         "--base": {
           "type": "string",
           "description": "run へ渡したのと同じ値。省くと PR のマージ先"
+        },
+        "--follow-base": {
+          "type": "boolean",
+          "description": "run と同じ。--base を使わず PR の今のマージ先を使う"
+        },
+        "--base-commit": {
+          "type": "string",
+          "description": "run の結果の outputs.brief_commits.base（完全な SHA）。--head-commit と一緒に渡すと、--base と今の HEAD を使わず、run が確定したコミットの組で設計文書を決める"
+        },
+        "--head-commit": {
+          "type": "string",
+          "description": "run の結果の outputs.brief_commits.head（完全な SHA）。--base-commit と一緒に渡す"
         },
         "--repo": {
           "type": "string"
@@ -49,7 +61,7 @@
         },
         "--scope-file": {
           "type": "string",
-          "description": "この PR の範囲の文のファイル（UTF-8）"
+          "description": "この PR の範囲の文のファイル（UTF-8）。worktree の外に置いた、自分だけが書き換えられる通常のファイル"
         }
       },
       "required": [
@@ -399,7 +411,7 @@
         },
         "--scope-file": {
           "type": "string",
-          "description": "この PR の範囲の文のファイル（UTF-8）"
+          "description": "この PR の範囲の文のファイル（UTF-8）。worktree の外に置いた、自分だけが書き換えられる通常のファイル"
         },
         "--lint-log-dir": {
           "type": "string",

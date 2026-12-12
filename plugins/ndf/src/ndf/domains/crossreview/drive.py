@@ -133,7 +133,8 @@ class Outcome(NamedTuple):
     の、書けなかった行（`key`・`outcome`）と固定の注意（`finish_decide.finish` の `record_failed`。#3959）。`reviewed_pr` は
     `reviewed_head` を head に持つと確かめた、実際に読んだ PR（`<所有者>/<リポジトリ>#<番号>`。確かめられなければ None。#4369）。
     `reviewed_base` は `reviewed_head` を読んだラウンドの比較元のブランチ（`reviewed_head` が None なら None。`--follow-base` の
-    起動の結果の `outputs.reviewed` に載せる。#3702）。"""
+    起動の結果の `outputs.reviewed` に載せる。#3702）。`brief_commits` は修正の入力の設計文書を決めたコミットの組
+    （マージ先の先頭と HEAD。#5304）。"""
 
     review: fin.Review
     summary_path: Path
@@ -145,6 +146,7 @@ class Outcome(NamedTuple):
     mvv_record_failed: Optional[dict[str, Any]] = None
     reviewed_pr: Optional[str] = None
     reviewed_base: Optional[str] = None
+    brief_commits: Optional[dict[str, str]] = None
 
 
 @dataclass
@@ -198,6 +200,8 @@ class _Run:
     target_repo: Optional[str] = None
     # 修正担当と相手役への指示へ入れる修正の入力（設計文書・範囲・脅威。#5304。`_found_brief`）
     brief: fix_brief.BriefInput = field(default_factory=fix_brief.BriefInput)
+    # `brief` の設計文書を決めた HEAD（同期の直後の HEAD。修正のコミットで進まない）
+    brief_head: str = ""
     documents: bool = False  # PR の全差分に Markdown のファイルがあるか（文書の基準を指示に入れる。#4285）
     distinction: bool = False  # 設計書か要求仕様のコピーを変えるか（偽なら書き分けの小見出しを外す。#4543）
     requirements_copy: bool = False  # 要求仕様のコピーを変えるか（修正担当への指示に扱いを足す。#4543）
@@ -358,6 +362,7 @@ def _start(cfg: RunConfig, reader_for: Optional[carry.ReaderFor], clean: report_
         seats=list(cfg.reviewers),
         filled=list(cfg.prefilled),
         brief=brief,
+        brief_head=synced.after,
     )
     _restore_fixer(run)
     if rebound:
@@ -428,7 +433,8 @@ def _summary(
     # PR の今のマージ先を比較元にした起動は、レビューした HEAD がそのマージ先を読んだ PR の head と確かめられたときだけ比較元を
     # 出す（別の PR のマージ先を HEAD と組にして承認へ渡さない。PR 4638 の r1-7）
     base = run.mvv_branch if read is not None and (pr is not None or not run.cfg.follow_base) else None
-    return Outcome(review, path, tuple(run.warnings), tuple(run.process), read, reused, results, failed, pr, base)
+    commits = {"base": run.cfg.target_commit, "head": run.brief_head} if run.cfg.target_commit and run.brief_head else None
+    return Outcome(review, path, tuple(run.warnings), tuple(run.process), read, reused, results, failed, pr, base, commits)
 
 
 def _oversized_docs(run: _Run, docs: dict[str, str]) -> None:
