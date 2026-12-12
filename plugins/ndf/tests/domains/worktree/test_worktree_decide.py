@@ -12,51 +12,7 @@ import strategy_fixture
 
 from ndf.adapters.git import parse_worktree_list
 from ndf.domains.worktree import cleanup_decide as cd
-from ndf.domains.worktree import ndf_settings, guard_decide, repo, session_decide
-
-MAIN = "/r/main"
-LOCATION = guard_decide.Location(MAIN, False, guard_decide.DEFAULT_ALLOW_PATHS, ".worktrees")
-
-
-@pytest.mark.parametrize(
-    ("target", "flagged"),
-    [
-        ("src/a.py", ["src/a.py"]),
-        ("issues/x.md", []),
-        ("docs", []),
-        (".gitignore", []),
-        (".gitignore.bak", [".gitignore.bak"]),
-        (".worktrees/feat/a.py", []),
-        ("/elsewhere/a.py", []),
-        (".", []),
-        # 字面で畳まないと <メイン>/ で始まって見える
-        ("a/../../outside.py", []),
-        ("issues/../src/b.py", ["src/b.py"]),
-    ],
-)
-def test_guard_flags_main_dir_writes_outside_allowed(target: str, flagged: list[str]) -> None:
-    assert guard_decide.flagged([target], MAIN, LOCATION) == flagged
-
-
-def test_guard_skips_inside_worktree_and_dedupes() -> None:
-    inside = guard_decide.Location(MAIN, True, (), ".worktrees")
-    assert guard_decide.flagged(["src/a.py"], MAIN, inside) == []
-    assert guard_decide.flagged(["src/a.py", "./src/a.py"], MAIN, LOCATION) == ["src/a.py"]
-
-
-def test_guard_empty_allow_list_allows_nothing() -> None:
-    strict = guard_decide.Location(MAIN, False, (), ".worktrees")
-    assert guard_decide.flagged(["issues/x.md"], MAIN, strict) == ["issues/x.md"]
-
-
-def test_guard_notice_lists_paths_and_rounds_the_rest() -> None:
-    paths = [f"src/{i}.py" for i in range(guard_decide.MAX_LISTED + 2)]
-    got = guard_decide.notice(paths, ".worktrees")
-    assert got is not None
-    assert "ほか 2 件" in got.context
-    assert guard_decide.notice([], ".worktrees") is None
-    unread = guard_decide.notice(["src/a.py"], ".worktrees", unread=True)
-    assert unread is not None and "src/a.py" not in unread.context
+from ndf.domains.worktree import ndf_settings, repo, session_decide
 
 
 def test_session_deviation() -> None:
@@ -124,7 +80,7 @@ def test_ndf_settings_absent_broken_and_local_overrides(tmp_path: Path) -> None:
     _write(tmp_path, "worktree.local.json", {"version": 1, "follow_branch": True, "remote": "other", "testenv": 3})
     got = ndf_settings.load(tmp_path)
     assert got is not None
-    assert (got.follow_branch, got.allow_paths) == (True, ("x/",))
+    assert got.follow_branch is True
     assert got.local_ignored == ("remote", "testenv")
     _write(tmp_path, "worktree.local.json", "{broken")
     broken = ndf_settings.load(tmp_path)

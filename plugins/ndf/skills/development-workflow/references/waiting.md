@@ -339,8 +339,8 @@ supervisor や `ndf plan queue` のような作業が残っていると、Stop h
 
 ## hook
 
-**Claude Code では、禁じる待ち方を hook が止める**（guard `sleep`・`process-wait`・`script-chain`・`read-repeat`。PreToolUse の
-`Bash` と `Read` で動く）。止めたときは理由の欄に代わりの待ち方が出る。guard を外すのは環境変数 `NDF_HOOK_OFF`
+**Claude Code では、禁じる待ち方を hook が止める**（guard `sleep`・`process-wait`。PreToolUse の
+`Bash` で動く）。止めたときは理由の欄に代わりの待ち方が出る。guard を外すのは環境変数 `NDF_HOOK_OFF`
 （guard の名前をカンマでつなぐ・`all`）だけで、上限の秒は `contracts/limits/` から読む。
 
 | 判定 | 止める条件 | 止め方 | 上限を変える |

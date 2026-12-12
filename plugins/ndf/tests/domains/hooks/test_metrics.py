@@ -23,7 +23,7 @@ def test_every_entry_writes_one_line(tmp_path):
     ]
     first = lines[0]
     assert first["verdict"] == "deny" and first["tool"] == "Bash" and first["total_ms"] >= 0
-    assert {"merge-production", "sleep"} <= {g["name"] for g in first["guards"]}
+    assert {"sleep"} <= {g["name"] for g in first["guards"]}
     assert first["inject_chars"] > 0 and first["pushbacks"] == 0
 
 
