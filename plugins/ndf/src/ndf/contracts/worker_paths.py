@@ -515,8 +515,8 @@ def check_writable(wd: WorkDir, name: str) -> Optional[os.stat_result]:
     return existing
 
 
-def write_file(wd: WorkDir, name: str, text: str, *, private: bool = False, owner_only: bool = False) -> None:
-    """私有の一時ディレクトリに作った新しい inode を `name` へ公開する。既存のファイルを開かず、切り詰めない。
+def write_file(wd: WorkDir, name: str, text: str | bytes, *, private: bool = False, owner_only: bool = False) -> None:
+    """私有の一時ディレクトリに作った新しい inode を `name` へ公開する。既存のファイルを開かず、切り詰めない。`text` がバイト列ならそのまま書く。
 
     `private` なら、公開する前に新しい inode からグループとほかの利用者の書き込み権限を外す（既存のファイルからコピーした
     モードにも当てる）。`read_file(owned=True)` で読み直す値（`values.json`）と起動指示を、umask や前のファイルの
@@ -547,7 +547,7 @@ def write_file(wd: WorkDir, name: str, text: str, *, private: bool = False, owne
 
 @contextlib.contextmanager
 def staged_write(
-    wd: WorkDir, name: str, text: str, *, retire: Iterable[str] = (), private: bool = False, owner_only: bool = False
+    wd: WorkDir, name: str, text: str | bytes, *, retire: Iterable[str] = (), private: bool = False, owner_only: bool = False
 ) -> Iterator[dict[str, str]]:
     """`write_file` の一時ファイルを作ってアクセス権まで設定し、`retire` の名前を退けてから本体を走らせ、本体が終えたら `name` へ公開する。
 
@@ -560,7 +560,7 @@ def staged_write(
     元の例外を原因にした `RetiredKept`（回収先のパスを持つ）を上げる。`private` と `owner_only` は `write_file` と同じ。
     """
     existing = check_writable(wd, name)
-    data = text.encode("utf-8")
+    data = text if isinstance(text, bytes) else text.encode("utf-8")
     tmp, tmp_fd = _make_tmp_dir(wd)
     created = False
     published = False

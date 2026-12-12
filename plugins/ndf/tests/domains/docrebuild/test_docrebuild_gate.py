@@ -822,12 +822,12 @@ def test_pending_review_rows(tmp_path: Path, in_pr: bool, local: bool, push_code
     """再レビュー待ちの行: CI が落ちたままなら返さない。PR に届いていなければ push し直す。手元にも無ければ取り消して読ませる。"""
     w = world(tmp_path)
     pending = "9" * 40
-    reading.append_doc({"kind": "review_pending", "repo": REPO, "check": "c0", "branch": BRANCH, "commit": pending, "docs": [DESIGN]})
+    row = {"kind": "review_pending", "repo": REPO, "check": "c0", "branch": BRANCH, "commit": pending, "docs": [DESIGN]}
+    reading.append_doc({**row, "gate": "design", "pr": 7})
     if in_pr:
         w.hub.head = w.git.head = pending
         w.git.trees[pending] = w.git.trees[H1]
-    if local:
-        w.git.local.add(pending)
+    w.git.local.update([pending] if local else [])
     w.git.push_code, w.ci_status = push_code, ci
     worker = FakeWorker()
     got = w.run(worker)

@@ -1,26 +1,42 @@
-"""`ndf document-rebuild gate` が欠けで止まるときの、作業場所の外に残す記録（#5392 の決定 2、受け入れ条件 4・5）。
+"""`ndf document-rebuild gate` が欠けで止まるときの、直しの保存と作業場所の外に残す記録（#5392 の決定 1・2、受け入れ条件 1・2・4・5）。
 
-git・GitHub・worker は `test_docrebuild_gate` の偽物を使う。
+git・GitHub・worker は `test_docrebuild_gate` の偽物を使う。コミット・bundle・インデックスは偽物で確かめられないので、一時の実リポジトリを使う。
 """
 
 from __future__ import annotations
 
 import json
 import os
+import socket
 import stat
 import subprocess
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+import psutil
 import pytest
 
 from ndf.adapters import git
 from ndf.adapters.publish import scrub
 from ndf.domains.docrebuild import cli, held_fix
 from ndf.domains.docrebuild.drive import Precondition
+from ndf.domains.records import reading
 
-from .test_docrebuild_gate import BRANCH, DESIGN, H1, PLAN, REPO, FakeGit, FakeHub, FakeWorker, World, _failing_once, release_material, state
+from .test_docrebuild_gate import (
+    BRANCH,
+    DESIGN,
+    H1,
+    PLAN,
+    REPO,
+    FakeGit,
+    FakeHub,
+    FakeWorker,
+    World,
+    _failing_once,
+    release_material,
+    state,
+)
 
 __all__ = ["state"]  # 状態の保存先を test ごとに分ける autouse の fixture を、この module でも効かせる
 
@@ -255,7 +271,8 @@ def test_no_detail_file_without_outside_changes(tmp_path: Path) -> None:
     w = _world(tmp_path)
     got = w.run(FakeWorker(_failing_once(DESIGN, "第 1 の段落。")))
     assert [g["kind"] for g in got["gaps"]] == ["reader"], got
-    assert _ref(str(tmp_path)) is None and _records() == []
+    (rec,) = _records()
+    assert _ref(str(tmp_path)) is None and rec.candidates == ()
 
 
 def test_a_retry_stopped_by_outside_changes_points_at_the_detail_file(tmp_path: Path, state: Path) -> None:
@@ -330,6 +347,7 @@ def test_a_release_gate_leaves_no_check_record(tmp_path: Path) -> None:
     got = w.run(FakeWorker(edit=_touch_outside), "release", pr=7, material=material)
     assert got["cause"]["kind"] == "incomplete" and [g["kind"] for g in got["gaps"]] == ["outside"], got
     assert held_fix.records_for(SCOPE._replace(gate="release")) == [] and PLAN not in json.dumps(got, ensure_ascii=False)
+    assert w.git.pushed == [] and w.git.head == H1 and reading.doc_rows() == []
 
 
 # --- 直してよいファイルの扱いが指示と検査でそろう（受け入れ条件 4） --------------------------------------------------
@@ -623,8 +641,9 @@ def test_new_identifiers_ignores_file_names_and_code_names(line: str) -> None:
 
 # --- 欠けで止まる前の直しの保存（決定 1、受け入れ条件 1・2）。コミットと push は偽物で確かめられないので、一時の実リポジトリを使う
 
-FIRST_DOC = "# 設計\n\n第 1 の段落。\n"
-FIXED_DOC = "# 設計\n\n第 1 の段落を読み手役の指摘で直した。\n"
+FIRST_DOC = f"# 設計\n\n第 1 の段落。\n\n手順は {KNOWN_URL} にある。\n"
+FIXED_DOC = f"# 設計\n\n第 1 の段落を読み手役の指摘で直した。\n\n手順は {KNOWN_URL} にある。\n"
+REQUIRED_HOST = "db.internal.example.net"
 
 
 class LocalGit(git.Git):
@@ -650,11 +669,11 @@ def real(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
     for key, value in (("user.name", "t"), ("user.email", "t@example.com")):
         _git(work, "config", key, value)
     (work / ".git" / "info" / "exclude").write_text("state/\n", encoding="utf-8")
-    (work / "README.md").write_text("# 対象\n", encoding="utf-8")
+    (work / "issues").mkdir()
+    (work / REQUIREMENTS).write_text(f"# 要求\n\n接続先は {REQUIRED_HOST} である。\n", encoding="utf-8")
     _commit_all(work, "first")
     _git(work, "push", "-q", "origin", "HEAD:main")
     _git(work, "switch", "-qc", BRANCH)
-    (work / "issues").mkdir()
     (work / DESIGN).write_text(FIRST_DOC, encoding="utf-8")
     (work / PLAN).write_text("# 計画\n", encoding="utf-8")
     _commit_all(work, "design")
@@ -687,3 +706,230 @@ def test_no_uncommitted_fix_is_left_after_a_stop_for_a_gap(real: World) -> None:
     got = real.run(_gap_after_editing(FIXED_DOC))
     assert got["cause"]["kind"] == "incomplete", got
     assert real.git.status_paths() == []
+
+    (rec,) = _records()
+    assert rec.candidates == (DESIGN,)
+
+
+def _pending() -> Any:
+    return reading.pending_review(reading.doc_rows(), REPO, BRANCH)
+
+
+def _bundles(state: Path) -> list[Path]:
+    return sorted(state.glob("reading-held/*/design-7/*/fixes.bundle"))
+
+
+@pytest.mark.parametrize("outside", [False, True], ids=["docs-only", "with-outside"])
+def test_the_fix_is_kept_as_a_commit_and_sent_to_the_design_pr(real: World, state: Path, outside: bool) -> None:
+    """受け入れ条件 2: 直した中身はコミットになって設計 PR へ届き、行と bundle が残る。CI は待たない。範囲の外の変更は送らない。"""
+    old = _head(real.cwd)
+    got = real.run(_gap_after_editing(FIXED_DOC, DESIGN, *([PLAN] if outside else [])))
+    assert got["cause"]["kind"] == "incomplete", got
+    commit = _head(real.cwd)
+    (rec,) = _records()
+    assert _head(real.cwd, "HEAD~1") == old and _pr_head(real) == commit and commit in got["cause"]["detail"]
+    assert _git(real.cwd, "show", f"{commit}:{DESIGN}") == FIXED_DOC
+    assert _git(real.cwd, "diff", "--name-only", old, commit).split() == [DESIGN]
+    assert f"NDF-Reading-Check: {rec.check}" in _git(real.cwd, "log", "-1", "--format=%B").splitlines()
+    assert real.git.status_paths() == ([PLAN] if outside else [])
+    assert real.ci == [] and not (real.cwd / ".git" / "index.lock").exists()
+    assert not list((real.cwd / "state").glob("hold-*")) and not list((real.cwd / "state").glob("index-lock-*"))
+    row = _pending()
+    assert (row["commit"], row["pr"], row["gate"], row["docs"]) == (commit, 7, "design", [DESIGN])
+    (bundle,) = _bundles(state)
+    assert stat.S_IMODE(bundle.stat().st_mode) == 0o600
+    fresh = real.cwd.parent / "fresh"  # マージ先だけを持つ clone でも、bundle から直しを読み出せる
+    _git(real.cwd.parent, "clone", "-q", "--single-branch", "-b", "main", str(real.cwd.parent / "origin.git"), str(fresh))
+    _git(fresh, "fetch", "-q", str(bundle), "HEAD")
+    assert _head(fresh, "FETCH_HEAD") == commit
+    if not outside:
+        real.hub.head = commit
+        worker = FakeWorker()
+        again = real.run(worker)
+        assert again["outputs"]["review_again"]["commit"] == commit and worker.calls == 0, again
+
+
+def _edit_material(state_dir: Path) -> None:
+    path = state_dir / "material.md"
+    path.write_text(path.read_text(encoding="utf-8") + "\n読み手役の指摘で足した行。\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize("edit", [None, _edit_material], ids=["nothing", "material-only"])
+def test_no_commit_is_made_without_a_fixed_document(real: World, state: Path, edit: Any) -> None:
+    """文書の直しが無い欠けは、コミットも行も作らず、やり直しは読み手役へ進む。"""
+    old = _head(real.cwd)
+    got = real.run(FakeWorker(_failing_once(DESIGN, "第 1 の段落"), edit=edit))
+    assert got["cause"]["kind"] == "incomplete", got
+    assert _head(real.cwd) == old == _pr_head(real) and _pending() is None and _bundles(state) == []
+    assert [r.candidates for r in _records()] == [()]
+    worker = FakeWorker()
+    assert real.run(worker)["status"] == "ok" and worker.calls == 1
+
+
+@pytest.mark.parametrize(
+    ("line", "kind", "value"),
+    [
+        ("接続先は db.prod.example.net である。", "new_identifier", "db.prod.example.net"),
+        ("clone は https://user:hunter2pass@example.com/x から。", "masked", "hunter2pass"),
+    ],
+    ids=["new-identifier", "masked"],
+)
+def test_a_fix_that_must_not_be_published_stays_only_in_the_worktree(real: World, state: Path, line: str, kind: str, value: str) -> None:
+    """決定 1 の手順 2: 公開前の検査で保留にした直しは、コミットも push もせず、値を結果に載せない。"""
+    old = _head(real.cwd)
+    text = f"{FIXED_DOC}\n{line}\n"
+    got = real.run(_gap_after_editing(text))
+    assert got["cause"]["kind"] == "incomplete", got
+    assert kind in got["cause"]["detail"] and DESIGN in got["cause"]["detail"]
+    assert value not in json.dumps(got, ensure_ascii=False)
+    assert _head(real.cwd) == old == _pr_head(real) and (real.cwd / DESIGN).read_text(encoding="utf-8") == text
+    assert _pending() is None and _bundles(state) == []
+    (rec,) = _records()
+    assert rec.hold == held_fix.Hold(kind, (DESIGN,))
+
+
+def test_identifiers_of_the_pr_documents_and_the_requirements_are_not_new(real: World) -> None:
+    """PR の head の文書と要求仕様書にある識別子を使う直しは、保留にしない（要求仕様書は PR の差分に無くても既知）。"""
+    old = _head(real.cwd)
+    got = real.run(_gap_after_editing(f"{FIXED_DOC}\n接続先は {REQUIRED_HOST}、手順は {KNOWN_URL} を読む。\n"))
+    assert got["cause"]["kind"] == "incomplete", got
+    assert _head(real.cwd) != old and _pr_head(real) == _head(real.cwd)
+
+
+def test_a_rejected_push_leaves_the_row_and_the_bundle(real: World, state: Path) -> None:
+    hook = real.cwd.parent / "origin.git" / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    hook.chmod(0o755)
+    old = _head(real.cwd)
+    got = real.run(_gap_after_editing(FIXED_DOC))
+    commit = _head(real.cwd)
+    assert got["cause"]["kind"] == "incomplete" and commit != old == _pr_head(real), got
+    assert commit in got["cause"]["detail"] and "送れていない" in got["cause"]["detail"]
+    assert _pending()["commit"] == commit and len(_bundles(state)) == 1 and real.git.status_paths() == []
+
+
+def _fail(*args: Any) -> None:
+    raise git.GitError("ここで止める")
+
+
+def test_a_stop_before_head_moves_leaves_the_fix_in_the_worktree(real: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """決定 1（中断）: bundle を書けなければ HEAD を進めず、直しは未コミットで残る。"""
+    monkeypatch.setattr(held_fix, "write_bundle", _fail)
+    old = _head(real.cwd)
+    got = real.run(_gap_after_editing(FIXED_DOC))
+    assert got["cause"]["kind"] == "precondition", got
+    assert _head(real.cwd) == old == _pr_head(real) and _pending() is None
+    assert _git(real.cwd, "status", "--porcelain").splitlines() == [f" M {DESIGN}"]
+
+
+def test_a_stop_after_head_moves_leaves_the_bundle_and_no_lock(real: World, state: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """決定 1（中断）: HEAD を進めた直後に止まると、候補のインデックスだけが古い。bundle は残り、ロックは残らない。"""
+    move = held_fix.move_head
+
+    def move_then_stop(*args: Any, **kwargs: Any) -> Any:
+        done = move(*args, **kwargs)
+        if "git_dir" not in kwargs:  # 作業場所の HEAD を進めた直後（bundle の一時のリポジトリの HEAD では止めない）
+            _fail()
+        return done
+
+    monkeypatch.setattr(held_fix, "move_head", move_then_stop)
+    got = real.run(_gap_after_editing(FIXED_DOC, DESIGN, PLAN))
+    assert got["cause"]["kind"] == "precondition", got
+    assert len(_bundles(state)) == 1 and _pending() is None and not (real.cwd / ".git" / "index.lock").exists()
+    assert _git(real.cwd, "diff", "--name-only", "HEAD").split() == [PLAN]
+    assert _git(real.cwd, "diff", "--cached", "--name-only").split() == [DESIGN]
+
+
+# ---- HEAD を進める処理とインデックスのロック（決定 1 の手順 4） -----------------------------------------------------
+
+
+def _made(repo: Path) -> tuple[held_fix.CheckRecord, str, Path]:
+    """`repo` の `doc.md` を直した記録と、その直しのコミットと、scratch。"""
+    for key, value in (("user.name", "t"), ("user.email", "t@example.com")):
+        _git(repo, "config", key, value)
+    g, scratch = git.Git(repo), repo.parent / "scratch"
+    index = held_fix.index_lines(g, ["doc.md"])
+    (repo / "doc.md").write_text("# 直した\n", encoding="utf-8")
+    blobs, hold = held_fix.public_check(g, scratch, ["doc.md"], "HEAD", [], _masking)
+    assert hold is None
+    rec = replace(RECORD, head=_head(repo), candidates=("doc.md",), index=index)
+    return rec, held_fix.commit_blobs(g, scratch, rec.head, blobs, "直し\n"), scratch
+
+
+def _advance(repo: Path, rec: held_fix.CheckRecord, commit: str, scratch: Path) -> None:
+    held_fix.advance(git.Git(repo), scratch, commit, rec, held_fix.lock_owner_path(scratch, rec.check))
+
+
+def test_advance_moves_head_and_only_the_candidate_rows_of_the_index(repo: Path) -> None:
+    (repo / "other.txt").write_text("追跡していない\n", encoding="utf-8")
+    rec, commit, scratch = _made(repo)
+    assert _head(repo) == rec.head  # コミットを作るだけでは動かない
+    _advance(repo, rec, commit, scratch)
+    assert _head(repo) == commit and _head(repo, "HEAD~1") == rec.head
+    assert _git(repo, "status", "--porcelain").splitlines() == ["?? other.txt"]
+
+
+def test_advance_does_not_overwrite_a_staged_candidate(repo: Path) -> None:
+    rec, commit, scratch = _made(repo)
+    (repo / "doc.md").write_text("# 利用者がステージした\n", encoding="utf-8")
+    _git(repo, "add", "doc.md")
+    staged = _git(repo, "ls-files", "-s")
+    with pytest.raises(held_fix.IndexMoved) as got:
+        _advance(repo, rec, commit, scratch)
+    assert got.value.paths == ("doc.md",) and _head(repo) == rec.head and _git(repo, "ls-files", "-s") == staged
+    assert not (repo / ".git" / "index.lock").exists() and not list(scratch.glob("index-lock-*"))
+
+
+def test_advance_refuses_when_head_has_moved(repo: Path) -> None:
+    rec, commit, scratch = _made(repo)
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "利用者のコミット")
+    theirs, rows = _head(repo), _git(repo, "ls-files", "-s")
+    with pytest.raises(Precondition):
+        _advance(repo, rec, commit, scratch)
+    assert _head(repo) == theirs and _git(repo, "ls-files", "-s") == rows
+
+
+def test_the_index_is_locked_while_it_is_held_and_left_alone_on_failure(repo: Path) -> None:
+    g, scratch = git.Git(repo), repo.parent / "scratch"
+    owner = held_fix.lock_owner_path(scratch, C1)
+    before = (repo / ".git" / "index").read_bytes()
+    (repo / "new.txt").write_text("x\n", encoding="utf-8")
+    with pytest.raises(RuntimeError), held_fix.index_locked(g, scratch, owner):
+        assert owner.is_file()
+        assert subprocess.run(["git", "add", "new.txt"], cwd=repo, capture_output=True, check=False).returncode != 0
+        raise RuntimeError("止める")
+    assert (repo / ".git" / "index").read_bytes() == before
+    assert not (repo / ".git" / "index.lock").exists() and not owner.exists()
+
+
+def _dead_process() -> tuple[int, float]:
+    return 2**31 - 2, 0.0
+
+
+def _this_process() -> tuple[int, float]:
+    return os.getpid(), psutil.Process().create_time()
+
+
+@pytest.mark.parametrize(
+    ("record", "process", "reclaimed"),
+    [("same", _dead_process, True), ("same", _this_process, False), ("other-inode", _dead_process, False), ("none", None, False)],
+    ids=["stale", "running", "other-inode", "no-record"],
+)
+def test_only_its_own_stale_lock_is_reclaimed(repo: Path, record: str, process: Any, reclaimed: bool) -> None:
+    """決定 1: 所有の記録・ホスト・プロセス・inode がそろった失効したロックだけを回収する。"""
+    g, scratch = git.Git(repo), repo.parent / "scratch"
+    lock, owner = repo / ".git" / "index.lock", held_fix.lock_owner_path(scratch, C1)
+    lock.write_bytes(b"")
+    if process is not None:
+        pid, start = process()
+        st = lock.stat()
+        ino = st.st_ino + (record == "other-inode")
+        owner.write_text(json.dumps({"host": socket.gethostname(), "pid": pid, "start": start, "dev": st.st_dev, "ino": ino}))
+    if reclaimed:
+        with held_fix.index_locked(g, scratch, owner):
+            pass
+        assert not lock.exists() and not owner.exists()
+    else:
+        with pytest.raises(Precondition), held_fix.index_locked(g, scratch, owner):
+            pass
+        assert lock.exists()

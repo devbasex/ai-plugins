@@ -1,9 +1,12 @@
-"""欠けで止まる確認の記録と詳細のファイルを NDF の状態の保存先に置き、直しを公開する前に検査する（#5392 の決定 1 の手順 1・2、決定 2・4）。
+"""欠けで止まる確認の記録と詳細のファイルを NDF の状態の保存先に置き、直しを公開前に検査して作業場所の外に残す（#5392 の決定 1・2・4）。
 
 利用者もファイルを置ける確認の `--state-dir` には置かない。NDF だけが書く場所に置くので、その中のファイルは NDF が作ったものとして
 書き直し、消してよい（承認資料のコピー（`reading-materials`）と同じ）。PR とゲートごとのディレクトリに分け、今の確認に関係するものだけを開く。
 読み書きは、ほかの利用者が差し替えられないと確かめて開いたディレクトリに対して行う。名前の形は表 ndf-files（`reading-hold`・`reading-outside`・
 `reading-bundle`）だけが持つ。例外の文には絶対パスを載せない（停止の理由は工程の記録に残り、共有される）。
+
+直しは、作業場所を動かさずにコミットにし（`commit_blobs`）、bundle を状態の保存先へ書いてから（`write_bundle`）、インデックスのロックの下で
+作業場所を進める（`advance`）。この順なら、どこで止まっても直しは作業ファイルか bundle に残る。
 """
 
 from __future__ import annotations
@@ -12,20 +15,29 @@ import contextlib
 import hashlib
 import json
 import os
+import shutil
+import socket
 import tempfile
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple, Optional
 
+import psutil
+
 from ndf.adapters import git
-from ndf.adapters.git_isolated import object_store_env
+from ndf.adapters.git_isolated import index_env, move_head, object_store_env
 from ndf.contracts import facts, worker_paths
+from ndf.core import issue_docs
 from ndf.domains.docrebuild import drive
 from ndf.domains.docrebuild.identifiers import new_identifiers
 from ndf.progress.gate import records
 
-RECORD, OUTSIDE = "reading-hold", "reading-outside"
+RECORD, OUTSIDE, BUNDLE = "reading-hold", "reading-outside", "reading-bundle"
+# インデックスのロックの所有の記録（確認の `--state-dir` に置く）の表の行と、直しのコミットが確認の id を持つ行の名前
+LOCK_OWNER, CHECK_TRAILER = "reading-index-lock", "NDF-Reading-Check"
+# プロセスの開始時刻を同じとみなす差の秒。起点の時刻の補正で、読むたびにわずかに変わりうる
+_SAME_START = 1.0
 # 公開前の検査で保留にした種類（`Hold.kind`）
 MASKED, NEW_IDENTIFIER = "masked", "new_identifier"
 # CRLF の無い文書の中身も変えうる Git 属性。ほかの属性と設定（`text`・`eol`・`core.autocrlf`）は CRLF を LF にするだけである
@@ -38,6 +50,17 @@ class HeldScope(NamedTuple):
     repo: str
     gate: str
     pr: int
+
+
+class IndexMoved(drive.Precondition):
+    """候補のパスのインデックスが、確認の記録と違う（利用者がステージした内容がある）。`paths` は違ったパス。"""
+
+    def __init__(self, paths: Sequence[str]) -> None:
+        super().__init__(
+            f"確認の後に候補の文書がステージされているので、インデックスを上書きしない: {'、'.join(paths)}。"
+            "ステージした内容を確かめるか退避してから `ndf progress retry` を実行する"
+        )
+        self.paths = tuple(paths)
 
 
 class Hold(NamedTuple):
@@ -132,12 +155,16 @@ def _open_held_dir(parts: Sequence[str], *, create: bool) -> Iterator[Optional[w
         yield wd
 
 
-def _write_held(file_id: str, scope: HeldScope, check: str, value: Mapping[str, Any]) -> None:
+def _write_held(file_id: str, scope: HeldScope, check: str, data: str | bytes) -> None:
     """所有者だけが読めるファイルに書く（同じ名前があれば置き換える）。保存先が worktree の中なら、書かずに `OSError`。"""
     name = _held_name(file_id, scope, check)
     with _open_held_dir(name.parts[:-1], create=True) as wd:
         if wd is not None:
-            worker_paths.write_file(wd, name.name, json.dumps(value, ensure_ascii=False, indent=2) + "\n", owner_only=True)
+            worker_paths.write_file(wd, name.name, data, owner_only=True)
+
+
+def _json_text(value: Mapping[str, Any]) -> str:
+    return json.dumps(value, ensure_ascii=False, indent=2) + "\n"
 
 
 def _held_bytes(file_id: str, scope: HeldScope, check: str) -> Optional[bytes]:
@@ -170,7 +197,7 @@ def _held_checks(file_id: str, scope: HeldScope) -> list[str]:
 def write_check_record(repo: str, rec: CheckRecord) -> None:
     """確認の記録を書く（書き直しは置き換え）。"""
     value = {**asdict(rec), "hold": None if rec.hold is None else rec.hold._asdict()}
-    _write_held(RECORD, HeldScope(repo, rec.gate, rec.pr), rec.check, value)
+    _write_held(RECORD, HeldScope(repo, rec.gate, rec.pr), rec.check, _json_text(value))
 
 
 def read_check_record(scope: HeldScope, check: str) -> Optional[CheckRecord]:
@@ -235,7 +262,7 @@ def outside_name(scope: HeldScope, check: str) -> str:
 def write_outside(repo: str, found: Outside) -> str:
     """範囲の外のパスを詳細のファイルに書き、NDF の状態の保存先からの相対名を返す。"""
     scope = HeldScope(repo, found.gate, found.pr)
-    _write_held(OUTSIDE, scope, found.check, found._asdict())
+    _write_held(OUTSIDE, scope, found.check, _json_text(found._asdict()))
     return outside_name(scope, found.check)
 
 
@@ -379,3 +406,163 @@ def public_check(
         if any(ids[path] != blob for path, (blob, _) in made.items()):
             raise drive.Precondition("検査した中身と同じ blob を書けなかった。もう一度打つ")
         return ids, None
+
+
+def known_texts(g: git.Git, head: str, docs: Mapping[str, str]) -> list[str]:
+    """新しい識別子の検査が既知とする本文。PR の head の文書（`docs` はパス → blob）と、その Issue の要求仕様書。"""
+    numbers = sorted({n for path in docs for n in issue_docs.design_issues(path)})
+    names = [*docs.values(), *(f"{head}:{issue_docs.requirements_path(n)}" for n in numbers)]
+    return [data.decode("utf-8", "replace") for data in g.blobs(*names) if data is not None]
+
+
+# --- 作業場所を動かさないコミットと bundle、作業場所を進める処理（決定 1 の手順 3・4） ---------------------------
+
+
+def _with_index(g: git.Git, index: Path) -> git.Git:
+    """インデックスに `index` を使う git（`run_bytes` の起動に効く）。"""
+    env = index_env(index)
+    return replace(g, env=env if g.env is None else {**g.env, **env})
+
+
+def _set_entries(g: git.Git, tree: str, blobs: Mapping[str, str]) -> None:
+    """`g`（`_with_index`）のインデックスの `blobs` のパスの行を、その blob にする。モードはコミット `tree` のもの。"""
+    modes = {path: mode for mode, _, _, path in g.tree_entries(tree, *blobs)}
+    rows = "".join(f"{modes[path]} {blob}\t{path}\0" for path, blob in blobs.items())
+    g.run_bytes("update-index", "-z", "--index-info", stdin=rows.encode("utf-8", git.SURROGATE))
+
+
+def index_lines(g: git.Git, paths: Sequence[str]) -> tuple[str, ...]:
+    """`paths` のインデックスの行（`git ls-files -s`）。`paths` が空なら git を起動しない。"""
+    if not paths:
+        return ()
+    return tuple(line for line in g.run("ls-files", "-s", "-z", "--", *paths).split("\0") if line)
+
+
+def _staged_lines(g: git.Git, paths: Sequence[str]) -> set[str]:
+    """`_with_index` の git で読む `index_lines`。"""
+    out = g.run_bytes("ls-files", "-s", "-z", "--", *paths).decode("utf-8", git.SURROGATE)
+    return {line for line in out.split("\0") if line}
+
+
+def commit_blobs(g: git.Git, scratch: Path, head: str, blobs: Mapping[str, str], message: str) -> str:
+    """`head` の tree のうち `blobs` のパスだけを差し替えたコミットを作る。一時のインデックスを使い、作業場所は動かさない。"""
+    isolated = _with_index(g, scratch.resolve() / "commit-index")
+    isolated.run_bytes("read-tree", head)
+    _set_entries(isolated, head, blobs)
+    tree = isolated.run_bytes("write-tree").decode("ascii").strip()
+    return isolated.run_bytes("commit-tree", tree, "-p", head, stdin=message.encode("utf-8")).decode("ascii").strip()
+
+
+def write_bundle(g: git.Git, scratch: Path, scope: HeldScope, check: str, commit: str, base_tip: str) -> None:
+    """`commit` の bundle（前提は `base_tip` だけ）を、NDF の状態の保存先へ書く。
+
+    `git bundle create` は参照を 1 つ以上求めるので、作業場所のオブジェクトを読むだけの一時の bare リポジトリを作り、その HEAD を
+    `commit` にする。作業場所の参照は増やさない。"""
+    scratch = scratch.resolve()
+    found = g.run("rev-parse", "--path-format=absolute", "--git-path", "objects", "--git-path", "shallow")
+    shared, shallow = (Path(line) for line in found.removesuffix("\n").rsplit("\n", 1))
+    bare, made = scratch / "bundle.git", scratch / "fixes.bundle"
+    object_format = ["--object-format=sha256"] if len(commit) == 64 else []
+    g.run("-c", "init.defaultRefFormat=files", "init", "-q", "--bare", "--template=", *object_format, str(bare))
+    (bare / "objects" / "info").mkdir(parents=True, exist_ok=True)
+    (bare / "objects" / "info" / "alternates").write_text(f"{shared}\n", encoding="utf-8")
+    if shallow.is_file():
+        shutil.copyfile(shallow, bare / "shallow")
+    if move_head(g, commit, None, "--no-deref", git_dir=bare).returncode != 0:
+        raise drive.Precondition("直しのコミットの bundle を作る一時のリポジトリを用意できない。`ndf progress retry` を実行する")
+    g.run("--git-dir", str(bare), "bundle", "create", "--quiet", str(made), "HEAD", "--not", base_tip)
+    _write_held(BUNDLE, scope, check, made.read_bytes())
+
+
+def lock_owner_path(state_dir: Path, check: str) -> Path:
+    """確認 `check` がインデックスのロックを持つ間の、所有の記録のパス。"""
+    return state_dir / facts.value("ndf-files", LOCK_OWNER, "path").replace("<id>", check)
+
+
+def _owner_alive(pid: int, start: float) -> bool:
+    """開始時刻が `start` のプロセス `pid` が動いているか。確かめられなければ動いているとみなす。"""
+    try:
+        return abs(psutil.Process(pid).create_time() - start) < _SAME_START
+    except psutil.NoSuchProcess:  # noqa: NDF401 外部コマンド: 無いプロセス（ゾンビを含む）はロックを持たない
+        return False
+    except psutil.Error:  # noqa: NDF401 外部コマンド: 確かめられないプロセスのロックは回収しない
+        return True
+
+
+def _reclaim(lock: Path, owner: Path) -> bool:
+    """`lock` が自分の失効したロックなら消して真。所有の記録・ホスト・プロセス・inode のどれかが外れれば触らない（決定 1）。"""
+    try:
+        rec = json.loads(owner.read_text(encoding="utf-8"))
+        st = os.stat(lock, follow_symlinks=False)
+        same = rec["host"] == socket.gethostname() and (rec["dev"], rec["ino"]) == (st.st_dev, st.st_ino)
+        if not same or _owner_alive(rec["pid"], rec["start"]):
+            return False
+    except (OSError, ValueError, KeyError, TypeError):  # noqa: NDF401 ファイル: 所有を確かめられないロックは回収しない
+        return False
+    lock.unlink(missing_ok=True)
+    owner.unlink()
+    return True
+
+
+def _take_index_lock(lock: Path, owner: Path) -> int:
+    """`lock` を排他で作り、所有の記録を書いて、ロックの記述子を返す。取れなければ `Precondition`。"""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    try:
+        try:
+            fd = os.open(lock, flags, 0o666)
+        except FileExistsError:
+            if not _reclaim(lock, owner):
+                raise
+            fd = os.open(lock, flags, 0o666)
+    except FileExistsError:
+        raise drive.Precondition(
+            "作業場所のインデックスがロックされている（git の操作の途中か、所有を確かめられないロック）。"
+            "git の操作を終えてから `ndf progress retry` を実行する"
+        ) from None
+    try:
+        st, me = os.fstat(fd), psutil.Process()
+        rec = {"host": socket.gethostname(), "pid": me.pid, "start": me.create_time(), "dev": st.st_dev, "ino": st.st_ino}
+        owner.write_text(json.dumps(rec) + "\n", encoding="utf-8")
+    except BaseException:
+        os.close(fd)
+        lock.unlink()
+        raise
+    return fd
+
+
+@contextlib.contextmanager
+def index_locked(g: git.Git, scratch: Path, owner: Path) -> Iterator[Path]:
+    """作業場所のインデックスのロックを取り、インデックスの写しのパスを渡す。
+
+    正常に抜けたら写しをインデックスへ置き換え（git がインデックスを書くときと同じ手順）、例外で抜けたらインデックスを変えない。
+    ロックを持つ間は `git add` が断られる。写しは `scratch` に置き、git が racy な変更を見分ける時刻を引き継ぐ。"""
+    index = Path(g.run("rev-parse", "--path-format=absolute", "--git-path", "index").removesuffix("\n"))
+    lock = index.with_name(index.name + ".lock")
+    fd, held = _take_index_lock(lock, owner), True
+    try:
+        with os.fdopen(fd, "wb") as out:
+            copy = scratch.resolve() / "index"
+            shutil.copy2(index, copy)
+            yield copy
+            out.write(copy.read_bytes())
+        os.replace(lock, index)
+        held = False
+    finally:
+        if held:
+            lock.unlink(missing_ok=True)
+        owner.unlink(missing_ok=True)
+
+
+def advance(g: git.Git, scratch: Path, commit: str, rec: CheckRecord, owner: Path) -> None:
+    """HEAD を `rec.head` から `commit` へ進め、候補のインデックスの行だけを `commit` にそろえる。作業ファイルは書き換えない。
+
+    候補のインデックスが `rec.index` と違えば、何も変えずに `IndexMoved`。HEAD が動いていれば git が断る。"""
+    paths = rec.candidates
+    with index_locked(g, scratch, owner) as index:
+        staged = _with_index(g, index)
+        moved = _staged_lines(staged, paths) ^ set(rec.index)
+        if moved:
+            raise IndexMoved(sorted({line.partition("\t")[2] for line in moved}))
+        if move_head(g, commit, rec.head).returncode != 0:
+            raise drive.Precondition("HEAD が確認の後に動いたので、直しのコミットへ進めない。`ndf progress retry` を実行する")
+        _set_entries(staged, commit, {path: blob for _, _, blob, path in g.tree_entries(commit, *paths)})
