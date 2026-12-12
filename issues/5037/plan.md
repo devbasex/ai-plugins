@@ -113,7 +113,7 @@
 
 ### Task 9: 定義の取得と参照コマンド
 - **対象ファイル:** `src/ndf/core/production_merge.py`・`src/ndf/core/release_config.py`・`src/ndf/domains/records/environments.py`・`src/ndf/domains/records/cli.py`・`contracts/domains/entrypoints.json`・`contracts/domains/entrypoint-cases.json`・`contracts/schemas/io/records.args.schema.json`・`contracts/schemas/io/records.result.schema.json`・`docs/contracts/commands.md`・`tests/domains/records/test_environments.py`・`tests/domains/records/test_cli.py`
-- **変更内容:** `ENVIRONMENTS_FILE`・`start_of`、`StartFacts`・`start_selections`・`start_facts_of`・`branch_env_selection`、`environments.py` の `current`・`recheck`・`check_file`、`ndf records environments current / check`、エントリポイントの行と見本
+- **変更内容:** `ENVIRONMENTS_FILE`・`start_branch_of`、`StartFacts`・`start_selections`・`start_facts_of`・`branch_env_selection`、`environments.py` の `current`・`recheck_definitions`・`check_file`、`ndf records environments current / check`、エントリポイントの行と見本
 - **満たす受け入れ条件:** 5037:4・5037:6・5037:7
 - **進め方:** 失敗するテスト（起点が既定と同じなら照会 1 回、作業場所の定義・`branches.base`・手元の `refs/remotes/<remote>/HEAD` を書き換えても結果が変わらない、照会の失敗は `unreadable`、定義に触れないコミットで `block` が変わらない）→ 通す最小の実装 → 整理
 
@@ -191,7 +191,7 @@
 
 ### Task 22: cross-review の終わりに当たらない判定を確かめ直す
 - **対象ファイル:** `src/ndf/domains/crossreview/journal.py`・`src/ndf/domains/crossreview/drive.py`・`tests/domains/crossreview/test_crossreview_recheck.py`
-- **変更内容:** `FindingJournal.revoke_exemptions`、`_final_recheck`（`environments.recheck` と `unchanged` を使う）。テストのファイルは詳細設計書に無い。終わりの確かめの場面だけを置くため新しいファイルにする
+- **変更内容:** `FindingJournal.revoke_exemptions`、`_final_recheck`（`environments.recheck_definitions` と `unchanged` を使う）。テストのファイルは詳細設計書に無い。終わりの確かめの場面だけを置くため新しいファイルにする
 - **満たす受け入れ条件:** 5037:14
 - **進め方:** 失敗するテスト（起点が替わらなければ照会 1 回、起点が替わっても新しい起点で有効で名前と記述が同じなら受け入れたまま、`ended` が付いた・対象が差し替わった・照会できないと `needs_user`）→ 通す最小の実装 → 整理
 

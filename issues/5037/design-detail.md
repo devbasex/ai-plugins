@@ -239,12 +239,14 @@ plugins/ndf/
 
 分け方の理由: 起点の決め方と照会の選択式は、`release_config` の `start_selections`・`start_facts_of` を使う。`ndf ci merge` と同じ読み方にするためである（設計書の「開発の起点の決め方」）。このモジュールは照会を打つことと、結果を `Definition` へ渡すことだけを持つ。
 
+公開する関数の名前: 起点の名前を決める関数は `production_merge.start_branch_of`、定義を読み直す関数は `environments.recheck_definitions` とする。設計の承認の時点の実装計画は、この 2 つを `start_of`・`environments.recheck` と書いていた。ほかのモジュールに同じ名前の関数があり、重複の検査（`copy-dup`）に掛かるため、実装で改めた。後のタスクの担当に渡る作業内容は、承認の時点の実装計画から写すので、前の名前のままのことがある（Task 22 の `environments.recheck` など）。そのときも、この文書の名前で呼ぶ。`plan.units.json` と、そこから作る実装計画の表の `start_of` は、変えると承認した分け方との比較で実装が止まるため、前の名前のまま残す。コマンドの `ndf records environments recheck` は改めていない。
+
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `current` | `environments.py` | 新設 | `(hub: GitHub) -> Definition` | 既定ブランチの設定から起点を決め、起点の定義を読む |
-| `recheck_definitions` | `environments.py` | 新設 | `(hub: GitHub, before: Definition, commits: Sequence[str] = (), until: Optional[str] = None) -> tuple[Optional[Definition], dict[str, Definition]]` | cross-review の終わりの確かめと、保留した投稿の公開の前の確かめ。今の起点の定義と、`commits` のコミットの定義を読む。`until`（UTC の時刻）を渡せば、その時刻までの起点の最後のコミットの定義も読み、2 つ目の辞書にキー `until` で置く。読めなければ 1 つ目が None |
+| `recheck_definitions` | `environments.py` | 新設 | `(hub: GitHub, before: Definition, commits: Sequence[str] = (), until: Optional[str] = None) -> tuple[Optional[Definition], dict[str, Definition]]` | cross-review の終わりの確かめと、伏せる範囲の確かめ（下の「保留した投稿の公開」）。今の起点の定義と、`commits` のコミットの定義を読む。`until`（UTC の時刻）を渡せば、その時刻までの起点の最後のコミットの定義も読み、2 つ目の辞書にキー `until` で置く。読めなければ 1 つ目が None |
 | `check_file` | `environments.py` | 新設 | `(path: Path) -> Optional[list[str]]` | 手元のファイルの形を確かめる。無ければ None |
 | `pending` | `environments.py` | 新設 | `(hub: GitHub, root: Path, environment: str, wait: bool) -> Pending` | 環境を公開する前に、受理した判定のまま動いている処理を集め、`wait` なら終わるまで待つ（下の箇条）。`Pending` は `ci`（GitHub Actions の実行の URL と状態）・`local`（手元の NDF の実行の種類と PR の番号）・`unverifiable`（NDF が確かめられない処理と、その理由）の 3 つの並び |
 | `_environments_current`・`_environments_check` | `records/cli.py` | 新設 | `(args: argparse.Namespace, root: Path) -> dict[str, Any]` | 上の 2 つを打ち、結果 JSON を組む |
@@ -260,7 +262,8 @@ plugins/ndf/
 - `recheck_definitions`
   - 事後条件: 照会は 1 回で、既定ブランチの名前と `project.json`、`before.base` の先頭と定義、`commits` の各コミットの定義を同じ照会で読む。決め直した起点が `before.base` と同じなら、その定義を使う。違うときだけ、新しい起点の定義を読む照会が 1 回増える（設計書の「cross-review と cross-refactoring」の案 A）
   - `commits` は、前の実行で受け入れた判定の記録が持つコミットで、`before.commit` と違うものだけを渡す。再開した実行でも、受け入れたときの定義と比べるため
-  - `until` は、cross-review が投稿を保留したときに起点のコミットを読めなかった（`query_failed`）場合だけ渡す（下の「cross-review」の「保留した投稿の公開」）。起点の `history(until:, first: 1)` を同じ照会に載せるので、照会の回数は増えない
+  - `until` は、cross-review の実行の始めに起点のコミットを読めなかった場合だけ渡す（下の「cross-review」の「保留した投稿の公開」）。起点の `history(until:, first: 1)` を同じ照会に載せるので、この関数の照会の回数は増えない
+  - `until` は `before.base` のブランチの履歴から読む。`before.base` が空だと読めないので、呼び出し元は先に `current` を打ち、起点の名前が入った定義を `before` に渡す
 - `_environments_current`
   - 事後条件: いつも `ok`。`outputs.environments` に `state`・`base`・`commit`・`names`（`active_names` を並べたもの）・`block` を置く。`unreadable` なら `warnings` に理由を置く
   - GitHub への読み口は、作業場所の `origin` のリポジトリで作る（`ndf ci` の `--repo` を省いたときと同じ）
@@ -297,7 +300,7 @@ plugins/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `current` | 照会の失敗 | ネットワーク・認証・上限 | `GitHubError` | `unreadable`（`cause: query_failed`）を返す（有効 0 件、理由は `problems`）。手元の参照で代えない | `ok`・`state: unreadable`・警告。終了コード 0 | 打ち直せる |
-| `current` | 既定ブランチの `project.json` が読めない | 壊れた JSON・`branches.base` が空か文字列でない | `start_branch_of` が None | `unreadable`（`cause: settings_broken`）を返す | 同上 | 設定を直す PR の後に打ち直す |
+| `current` | 既定ブランチの `project.json` が読めない | 壊れた JSON・`branch_strategy` か `branches` が object でない（明示された `null` を含む）・`branches.base` が空か文字列でない | `start_branch_of` が None | `unreadable`（`cause: settings_broken`）を返す | 同上 | 設定を直す PR の後に打ち直す |
 | `current` | 起点のブランチが無い | 起点をまだ作っていない | 応答の `ref` が null | `unreadable`（`cause: base_missing`）を返す | 同上 | ブランチを作った後に打ち直す |
 | `recheck_definitions` | 照会の失敗 | 同上 | `GitHubError` | 1 つ目を None で返す。呼び出し元が受け入れた判定をすべて人へ戻す | — | — |
 | `check_file` | 形に合わない | 書き誤り | `problems_of` | 理由を返す | `stopped`（種類 `invalid`）、欄と理由。終了コード 1 | ファイルを直して打ち直す |
@@ -484,9 +487,9 @@ plugins/ndf/
 | `pr_touches` | `tip == head` | 偽（`fork` を呼ばない） |
 | 同上 | `tip != head` かつ `fork() == head` | 偽（head が古いだけ） |
 | 同上 | `tip != head` かつ `fork() != head` | 真 |
-| `start_branch_of` | 設定のファイルが無い、または `branches.base` が無い | 既定ブランチの名前 |
+| `start_branch_of` | 設定のファイルが無い、または `branch_strategy`・`branches`・`base` のどれかの欄が無い | 既定ブランチの名前 |
 | 同上 | `branch_strategy.branches.base` が空でない文字列 | その名前 |
-| 同上 | 設定が JSON でない・`branch_strategy` か `branches` が object でない | None（読めない） |
+| 同上 | 設定が JSON でない・`branch_strategy` か `branches` が object でない・`base` が空か文字列でない（どの欄も、明示された `null` を含む） | None（読めない） |
 | `definition_merge` | マージ先が起点・既定・本番のどれでもない（スプリントブランチなど） | `changes` は偽。`touches` は PR が定義を変えれば真 |
 | 同上 | 本番宛てで、head の定義が起点の先頭か、起点との分岐点と同じ | `changes` も `touches` も偽 |
 | 同上 | 本番宛てで、head の定義が起点の先頭とも分岐点とも違い、マージ先の定義も変える | `changes` も `touches` も真 |
@@ -807,13 +810,20 @@ plugins/ndf/
 
 保留した投稿の公開: 保留した投稿は、利用者が操作しなくても、定義を読めるようになった後の起動が自動で投稿する（Value 1「ワークフロー上の課題で、利用者に操作を求めない」、Value 3「判断の要らない手順は仕組みが進める」）。
 
-- 一時的な照会の失敗（`cause` が `query_failed`）で実行の始めに読めなかったときは、公開の直前に `environments.current` をもう 1 回だけ打つ。読めれば、その定義で伏せてその場で投稿する。照会が増えるのは、実行の始めに照会が失敗したときだけである
-- それでも読めなければ、状態ファイルに保留の記録（`report_held`）を置き、公開済みの記録（`report_published`）を置かない。これまでも、`report_published` が今の状態と合わない状態ファイルは、同じ PR への次の `ndf cross-review run`（新しいラウンドでも、前回の収束を返す起動でも）が公開し直す（`cli._reusable_record`）。保留した投稿も、この既存の判定で次の起動が未投稿として拾い、下の確かめが通れば投稿して `report_held` を消す。ジャーナルと各ラウンドの記録は手元に残るので、投稿する本文は保留した時点のまま失われない
-- 保留の記録には、保留した時点の伏せる範囲を後から確かめるための値を置く。`cause`、保留した時刻（UTC）、そのとき読めた起点のコミット（照会の失敗や `settings_broken` などで起点を決められなければ空）である
-  - 理由: 保留した指摘には、保留した時点の定義の値が引用されている。投稿までの間にその環境が定義から消されたり、定義のファイルが消されたりすると、投稿の時点の定義（`defined` でも `absent` でも）ではその値を伏せられない
-- 保留した投稿を公開する前に、`environments.recheck_definitions` を 1 回打ち、今の起点の定義と、保留した時点の定義を読む。保留した時点の定義は、記録した起点のコミットの定義（`commits` に渡す）で、起点のコミットが空なら保留した時刻までの起点の最後のコミットの定義（`until` に渡す）である。伏せる値は、読んだ定義すべての `private` の和にする
-  - どれか 1 つでも `unreadable` か照会の失敗なら、投稿せずに保留を続ける。保留した時点の範囲を確かめられないまま、今の定義だけで伏せて投稿しない
-  - 保留した時点の起点の定義そのものが形に合わなかった（`definition_invalid`）ときは、JSON として読めれば `unreleased` の各要素の `private` の文字列を形の検査なしで集める。JSON としても読めなければ、その時点の伏せる範囲を確かめる手段が無いので、投稿せずに保留を続け、利用者に知らせる（下の表）
+- 一時的な照会の失敗（`cause` が `query_failed`）で実行の始めに読めなかったときは、公開の直前に 1 回だけ、下の「伏せる範囲の確かめ」をする。通れば、その場で投稿する。照会が増えるのは、実行の始めに照会が失敗したときだけである
+  - 理由: 今の定義を読めただけでは投稿しない。指摘や返信などの自由記述には、書いた時点の定義の値が引用されている。実行の始めから公開の直前までの間に `private` の値が定義から消されると、今の定義だけではその値を伏せられない
+- 確かめが通らなければ、状態ファイルに保留の記録（`report_held`）を置き、公開済みの記録（`report_published`）を置かない。これまでも、`report_published` が今の状態と合わない状態ファイルは、同じ PR への次の `ndf cross-review run`（新しいラウンドでも、前回の収束を返す起動でも）が公開し直す（`cli._reusable_record`）。保留した投稿も、この既存の判定で次の起動が未投稿として拾い、下の確かめが通れば投稿して `report_held` を消す。ジャーナルと各ラウンドの記録は手元に残るので、投稿する本文は保留した時点のまま失われない
+- 保留の記録には、自由記述を集めた時点の伏せる範囲を後から確かめるための値を置く。`cause`、自由記述を集め始めた時刻（その自由記述を集めた実行の始めに定義を読もうとした時刻。UTC）、そのとき読めた起点のコミット（照会の失敗や `settings_broken` などで起点を決められなければ空）である。時刻は実行の始めに状態ファイルへ書き、同じ起動の中の確かめと、後の起動の確かめの両方で使う
+  - 理由: 保留した指摘には、集めた時点の定義の値が引用されている。投稿までの間にその環境が定義から消されたり、定義のファイルが消されたりすると、投稿の時点の定義（`defined` でも `absent` でも）ではその値を伏せられない
+- 伏せる範囲の確かめ: 同じ起動の中で投稿する前と、後の起動で保留した投稿を公開する前に、同じ手順で、今の起点の定義と、自由記述を集めた時点の定義の両方を読む。伏せる値は、読んだ定義すべての `private` の和にする
+
+| 集めた時点の起点のコミット | 読み方 | 照会の回数 |
+| --- | --- | --- |
+| 読めている | 記録したコミットを `commits` に渡して `environments.recheck_definitions` を打つ | 1 回（起点が替わっていれば 2 回） |
+| 空（実行の始めの照会の失敗など） | `environments.current` で今の起点を読み、その定義を `before` に、集め始めた時刻を `until` に渡して `environments.recheck_definitions` を打つ。時刻までの起点の最後のコミットの定義を、集めた時点の定義とする | 2 回（起点が既定ブランチと違えば 3 回） |
+
+- どれか 1 つでも `unreadable` か照会の失敗なら、投稿せずに保留を続ける。集めた時点の範囲を確かめられないまま、今の定義だけで伏せて投稿しない。同じ起動の中の確かめでも同じである
+- 集めた時点の起点の定義そのものが形に合わなかった（`definition_invalid`）ときは、JSON として読めれば `unreleased` の各要素の `private` の文字列を形の検査なしで集める。JSON としても読めなければ、その時点の伏せる範囲を確かめる手段が無いので、投稿せずに保留を続け、利用者に知らせる（下の表）
 - 利用者に知らせるのは、本人の対応が必要な場合だけである。一時的な照会の失敗では、結果 JSON の `warnings` に「投稿を保留した。次の cross-review の起動が自動で投稿する」とだけ書き、操作を求めない。設定や定義の誤り（`settings_broken`・`base_missing`・`definition_invalid`）では、cross-refactoring の節の表の「利用者が直すもの」と同じ文で、何を直せばよいかを書く。直した後は、次の起動が自動で投稿する。`cross-review report` を打てばその場で投稿を試せるが、打つことは投稿の条件ではない
 
 ### 関数の仕様
@@ -833,7 +843,7 @@ plugins/ndf/
 | `_made_by_ndf` | `journal.py` | 変更 | 変えない | 当たらない判定の指摘（`EXEMPTION_KEY` を持つ行）を外し、根拠の確かめ直しで閉じない |
 | `comment`・`result_outputs` | `report_decide.py` | 変更 | `result_outputs` に `exempted: Optional[ExemptView] = None` を足す | ジャーナルの行と各ラウンドの記録から、受理した行とそのコミットの組を集めて `ExemptView.of` でまとめる。記録のコメントと要約に `exempt_lines` を載せ、結果 JSON の `outputs.exempted` にまとまりの配列で置く |
 | `_Run` と準備 | `drive.py` | 変更 | `_Run` に `definition: Definition`・`scope: str`・`basis: Optional[ExemptBasis]`・`mask: Optional[Cleaner]` を足す | 実行の始めに `environments.current` を 1 回打ち、読んだ定義から `masker(private_values(definition))` を 1 回だけ作って `mask` に置く。定義が `absent` なら伏せる値が無いので、何も変えない関数を置く。`unreadable` なら伏せる値が分からないので None を置く（上の「定義を読めないときの公開」）。実行の途中では作り直さない。`clean` を `run_log.redact` と `mask` の重ねにする。PR へ書く口を作るときは、この `mask` をそのまま渡す。`mask` が None なら、代わりに `withheld` を真にして渡す（`_github_hub` の `mask` の None は「自分で定義を読む」の意味なので、読めなかったことを別の引数で伝える） |
-| `_github_hub` | `cli.py` | 変更 | 引数 `mask: Optional[Cleaner] = None` と `withheld: bool = False` を足す | PR へ書くすべての本文に `mask` を通す。`clean` は `publisher.guarded` の後に重ね、`threads.GitHubPort` と、残った指摘を起票する `Hub.leftovers` へも同じ関数を渡す。`mask` が None（単独の `cross-review report`）なら、最初に本文を書く前に `environments.current` を 1 回打ち、`masker` で 1 回だけ作った関数をその公開の間ずっと使う。`withheld` が真か、読んだ定義が `unreadable` なら、上の「定義を読めないときの公開」のとおり自由記述を投稿せず、保留の記録を状態ファイルに置く。状態ファイルに保留の記録があれば、`mask` の有無によらず、`current` の代わりに `recheck_definitions` を 1 回打ち（照会は 1 回のまま）、上の「保留した投稿の公開」の確かめが通ったときだけ、読んだ定義すべての `private` の和で作った関数で伏せて投稿し、記録を消す |
+| `_github_hub` | `cli.py` | 変更 | 引数 `mask: Optional[Cleaner] = None` と `withheld: bool = False` を足す | PR へ書くすべての本文に `mask` を通す。`clean` は `publisher.guarded` の後に重ね、`threads.GitHubPort` と、残った指摘を起票する `Hub.leftovers` へも同じ関数を渡す。`mask` が None（単独の `cross-review report`）なら、最初に本文を書く前に `environments.current` を 1 回打ち、`masker` で 1 回だけ作った関数をその公開の間ずっと使う。`withheld` が真か、読んだ定義が `unreadable` なら、上の「定義を読めないときの公開」のとおり自由記述を投稿せず、保留の記録を状態ファイルに置く。ただし、実行の始めの失敗が `query_failed` なら、保留の記録を置く前に、上の「伏せる範囲の確かめ」を 1 回だけする。状態ファイルに保留の記録があれば、`mask` の有無によらず、同じ確かめをする。どちらの場合も、確かめが通ったときだけ、読んだ定義すべての `private` の和で作った関数で伏せて投稿し、記録を消す |
 | `Hub.leftovers` | `cli.py` | 変更 | 変えない | 残った指摘を GitHub Issues か Redmine へ起票する前に、件名と本文の材料にする指摘の文を `mask` へ通す。伏せるのは、件名を切り出す前と、本文を組む前である（切り出した後に伏せると、値の途中で切れた部分が残る）。`GitHubIssues.redact` は既知の形の秘密を伏せる処理として、`mask` の後に重ねる |
 | `threads.GitHubPort` | `threads.py` | 変更 | 引数 `mask: Cleaner = _same` を足す | 指摘のスレッド・返信・まとめたレビューの本文を、投稿の前に `mask` へ通す |
 | `_final_recheck` | `drive.py` | 新設 | `(run: _Run) -> None` | 受け入れた当たらない判定が 1 件でもあれば `environments.recheck_definitions` を打ち、`unchanged` が偽のものを `revoke_exemptions` へ渡す |
@@ -848,8 +858,8 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 実行の準備 | 定義を読めない | `current` が `unreadable` | `state` | レビューと修正は続ける（`basis` は None、ブロックに「読めない」、`mask` は None）。`query_failed` なら公開の直前に 1 回だけ読み直す。読めなければ PR・Issue・Redmine へ自由記述を書かず、保留の記録を置く（上の「定義を読めないときの公開」と「保留した投稿の公開」） | 当たらない判定はすべて合わない扱い。`query_failed` では結果 JSON の `warnings` に「投稿を保留した。次の cross-review の起動が自動で投稿する」。ほかの原因では、何を直せばよいかを書く | 同じ PR への次の `ndf cross-review run` が、既存の公開済みの判定で保留した投稿を拾い、確かめが通れば自動で投稿する。利用者の操作は、設定や定義を直すときだけ |
-| 保留した投稿の公開 | 保留した時点の伏せる範囲を確かめられない | 照会の失敗・保留した時点か今の定義が読めない・保留した時点の定義が JSON として読めない | `recheck_definitions` の None・`unreadable` | 投稿せず、保留を続ける | 一時的な失敗では同じ注意。保留した時点の定義が JSON として読めないときは、その時点の伏せる範囲を確かめられないため投稿できないことを書く | 一時的な失敗は次の起動が自動で続ける |
+| 実行の準備 | 定義を読めない | `current` が `unreadable` | `state` | レビューと修正は続ける（`basis` は None、ブロックに「読めない」、`mask` は None）。`query_failed` なら公開の直前に 1 回だけ、今の定義と自由記述を集めた時点の定義を読んで確かめる。どちらかを読めなければ PR・Issue・Redmine へ自由記述を書かず、保留の記録を置く（上の「定義を読めないときの公開」と「保留した投稿の公開」） | 当たらない判定はすべて合わない扱い。`query_failed` では結果 JSON の `warnings` に「投稿を保留した。次の cross-review の起動が自動で投稿する」。ほかの原因では、何を直せばよいかを書く | 同じ PR への次の `ndf cross-review run` が、既存の公開済みの判定で保留した投稿を拾い、確かめが通れば自動で投稿する。利用者の操作は、設定や定義を直すときだけ |
+| 伏せる範囲の確かめ（同じ起動の中の投稿と、保留した投稿の公開） | 自由記述を集めた時点の伏せる範囲を確かめられない | 照会の失敗・集めた時点か今の定義が読めない・集めた時点の定義が JSON として読めない | `recheck_definitions` の None・`unreadable` | 投稿せず、保留する（保留した投稿なら保留を続ける） | 一時的な失敗では同じ注意。集めた時点の定義が JSON として読めないときは、その時点の伏せる範囲を確かめられないため投稿できないことを書く | 一時的な失敗は次の起動が自動で続ける |
 | `ingest_exemptions`・`apply_fix` | 定義に合わない | 担当の思い込み・定義が無い | `judge_exemptions` | `needs_user` の見送りにする | 要約と記録のコメントに「定義に合わない」、承認ゲートの保留 | 人が判断する |
 | `_parsed_answer`・`_fix_record` | `exempted` の形が違う | 担当の書き誤り | `judge_exemptions` | 生の値のまま渡し、合わない要素にする | 同上 | 同上 |
 | `_final_recheck` | 照会できない・定義が変わった | GitHub・利用者が `ended` を入れた | `recheck_definitions` の None・`unchanged` の偽 | `needs_user` の見送りにする | 同上 | 同上 |
@@ -873,7 +883,7 @@ plugins/ndf/
 | `_parsed_answer`・`_fix_record` | 配列の `exempted` を読む | キーが無ければ空 | 文字列の配列と、配列でない値が `needs_user` の指摘と一覧に残る |
 | `_final_recheck` | 起点が替わらなければ照会 1 回 | 起点が替わっても、新しい起点で有効で名前と記述が同じなら受け入れたまま | 環境に `ended` が付いた・同じ番号の対象が差し替わった・照会できないと `needs_user` |
 | `comment` | 当たらない判定が残す形とリンクで載る（条件 14） | 空なら見出しを出さない | `private` の値を引用した指摘はその値だけが置き換わり、ほかの文は残る |
-| `_github_hub`・`threads.GitHubPort`・`Hub.leftovers` | `private` の値を引用した指摘が、インラインの指摘・返信・記録のコメント・残った指摘の Issue と Redmine のチケットの件名と本文のどれにも載らない | 単独の `cross-review report` で再投稿しても載らない。定義の照会は 1 回の公開で 1 回だけ。定義が `absent` なら伏せずに投稿する | 定義を読めない（`unreadable`）ときは、通常の実行でも単独の `cross-review report` でも、インラインの指摘・返信・記録のコメント・起票のどれも投稿せず、PR の既存のコメントとスレッドを変えない。`query_failed` で公開の直前の読み直しが通れば、その回で投稿する。保留した後の次の `run` は、操作なしで保留した投稿を書く。保留した後に環境を定義から消しても、保留した時点の定義の `private` の値は投稿に載らない。保留した時点の定義を読めなければ投稿しない。偽物の口で確かめ、子のプロセスを起動しない |
+| `_github_hub`・`threads.GitHubPort`・`Hub.leftovers` | `private` の値を引用した指摘が、インラインの指摘・返信・記録のコメント・残った指摘の Issue と Redmine のチケットの件名と本文のどれにも載らない | 単独の `cross-review report` で再投稿しても載らない。定義の照会は 1 回の公開で 1 回だけ。定義が `absent` なら伏せずに投稿する | 定義を読めない（`unreadable`）ときは、通常の実行でも単独の `cross-review report` でも、インラインの指摘・返信・記録のコメント・起票のどれも投稿せず、PR の既存のコメントとスレッドを変えない。`query_failed` で公開の直前の確かめが通れば、その回で投稿する。実行の始めの照会の失敗から公開の直前までの間に `private` の値を定義から消しても、その値は同じ回の投稿に載らない。今の定義は読めて、集めた時点の定義を読めなければ、その回では投稿せずに保留する。保留した後の次の `run` は、操作なしで保留した投稿を書く。保留した後に環境を定義から消しても、集めた時点の定義の `private` の値は投稿に載らない。集めた時点の定義を読めなければ投稿しない。偽物の口で確かめ、子のプロセスを起動しない |
 
 ## cross-refactoring（`prompt_decide.py`・`items_decide.py`・`symbols_decide.py`・`report_decide.py`・`launch.py`・`drive.py`・`cli.py`）
 

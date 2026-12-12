@@ -99,8 +99,9 @@ def judge(section: object, base: str) -> Verdict:
 def start_branch_of(text: Optional[str], default: str) -> Optional[str]:
     """既定ブランチの設定の本文 `text` から、開発の起点の名前を決める。
 
-    ファイルが無い（None）か `branches.base` の欄が無ければ既定ブランチ `default`。`branches.base` が空でない文字列ならその名前。
-    JSON として読めない・`branch_strategy` か `branches` が object でない・`branches.base` が空か文字列でなければ None（起点を決められない）。
+    ファイルが無い（None）か、`branch_strategy`・`branches`・`base` のどれかの欄が無ければ既定ブランチ `default`。`base` が空でない
+    文字列ならその名前。JSON として読めない・`branch_strategy` か `branches` が object でない・`base` が空か文字列でなければ None
+    （起点を決められない）。明示された `null` は欄の省略と同じにせず、型の誤りとして None にする。
     """
     if text is None:
         return default
@@ -110,15 +111,16 @@ def start_branch_of(text: Optional[str], default: str) -> Optional[str]:
         return None
     if not isinstance(data, dict):
         return None
-    section = data.get("branch_strategy")
-    if section is None:
+    held = data
+    for key in ("branch_strategy", "branches"):
+        if key not in held:
+            return default
+        held = held[key]
+        if not isinstance(held, dict):
+            return None
+    if "base" not in held:
         return default
-    branches = section.get("branches") if isinstance(section, dict) else False
-    if branches is False or (branches is not None and not isinstance(branches, dict)):
-        return None
-    if branches is None or "base" not in branches:
-        return default
-    base = branches["base"]
+    base = held["base"]
     return base if isinstance(base, str) and base else None
 
 

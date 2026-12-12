@@ -473,6 +473,12 @@ def test_an_invalid_branches_base_does_not_fall_back_to_the_default_branch(base:
     assert (d.state, d.cause) == (ed.UNREADABLE, ed.UnreadableCause.settings_broken)
 
 
+@pytest.mark.parametrize("cfg", [{"branch_strategy": None}, {"branch_strategy": {"branches": None}}], ids=["strategy", "branches"])
+def test_an_explicit_null_section_is_broken_settings_not_an_omitted_one(cfg: dict) -> None:
+    d = environments.current(FakeHub(cfg=json.dumps(cfg), branches={"main": ("t1", DEV)}))
+    assert (d.state, d.cause) == (ed.UNREADABLE, ed.UnreadableCause.settings_broken)
+
+
 def test_current_reads_the_default_branch_definition_with_one_query() -> None:
     hub = FakeHub(branches={"main": ("t1", DEV)})
     d = environments.current(hub)
