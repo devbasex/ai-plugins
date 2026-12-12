@@ -97,7 +97,7 @@ def _selections(number: int, base_ref: str, head_sha: str) -> dict[str, str]:
 def pair_room() -> int:
     """`read_pair` の同じ照会に並べられるバージョンの本文の件数（`branch_file_room`。既存の選択 `_selections` の後ろに並べる）。
     これを超えて並べると、超えた分が PR とマージ先を確かめた後の要求へ回る。"""
-    return branch_file_room(len(_selections(0, "", "")) + len(definition_selections(0, "", "")))
+    return branch_file_room(len(_selections(0, "", "")))
 
 
 def read_pair_of(hub: GitHub, pull: PullRefs, extra: Sequence[str] = (), every_error: bool = False) -> ConfigPair:
@@ -112,9 +112,14 @@ def read_pair(hub: GitHub, number: int, base_ref: str, head_sha: str, extra: Seq
     """PR `number` のマージ先 `base_ref` と HEAD `head_sha` の設定・PR の状態・既定のブランチ・従来の保護の最新化の要否を 1 回で読む。
 
     照会の失敗は `GitHubError`、応答に PR が無ければ `GitHubError`、応答の PR のマージ先か HEAD が引数と違えば `PairMoved`
-    （打ち直さない。呼び出し元が止まり、コマンドを打ち直すと新しい ref と SHA で読む）。"""
+    （打ち直さない。呼び出し元が止まり、コマンドを打ち直すと新しい ref と SHA で読む）。
+
+    `extra` か `every_error` を渡す最終確認では定義を読まず、`definition` は None（`definition_merge` は定義を変えるマージとして扱う）。
+    最終確認は `NOT_FOUND` も失敗にするが、GitHub は定義のファイルが無いだけでも `NOT_FOUND` を返すので、載せると定義を置いていない
+    リポジトリの最終確認が必ず失敗する。"""
     selections = _selections(number, base_ref, head_sha)
-    selections.update(definition_selections(number, base_ref, head_sha))
+    if not extra and not every_error:
+        selections.update(definition_selections(number, base_ref, head_sha))
     aliases = [github_merge.version_alias(i) for i in range(len(extra))]
     for alias, sha in zip(aliases, extra):
         selections[alias] = github_merge.version_selection(sha, production_merge.PROJECT_FILE)
@@ -328,7 +333,9 @@ class _Unread(Exception):
 def _commit_selection(expression: str, fields: str = "") -> str:
     """`expression` が指すコミットの oid と定義の oid（と `fields`）を読む選択式。
 
-    ファイルの Blob を直接選ぶと、コミットを読めないときもファイルが無いときも null になる。コミットを選んで 2 つを分ける。"""
+    ファイルの Blob を直接選ぶと、コミットを読めないときもファイルが無いときも null になる。コミットを選んで 2 つを分ける。
+    コミットを読めてファイルが無いとき、GitHub は `file: null` に `NOT_FOUND` の誤りを添える（2026-12-12 に実測）。これは読めない印でなく、
+    ファイルが無いときのふだんの応答である。ほかの種類の誤りは `GitHub.graphql` が `GitHubError` にする。"""
     env = _file_selection(production_merge.ENVIRONMENTS_FILE, "oid")
     return f"object(expression: {json.dumps(expression)}) {{ ... on Commit {{ oid {env} {fields} }} }}"
 
@@ -482,7 +489,7 @@ def _definition_id(pair: ConfigPair, reader: _Reader, start_name: str) -> Option
         return None
     name = production_merge.start_of(facts.trial_project, reader.start.default) if base == reader.start.default else start_name
     if name is None:
-        return None
+        raise _Unread("試しのマージの設定から起点を決められない")
     if name == base:
         return DefinitionId(base, facts.trial_env)
     return DefinitionId(base, facts.trial_env, name, reader.env(name))
@@ -493,7 +500,8 @@ def definition_merge(hub: GitHub, pair: ConfigPair) -> DefinitionMerge:
 
     値が違うときだけ分岐点と起点の先頭を読む。判定に必要な値を 1 つでも読めなければ、定義を変えるマージとして扱う。
     `ident` は承認の証跡と照らす値なので、定義を変えるか起点を切り替えるときだけ求める（どちらでもない PR で起点の先頭を読む要求を増やさない）。
-    試しのマージのコミットが無いか起点の先頭を読めなければ None で、呼び出し元は回答を受けず、マージもしない。"""
+    試しのマージのコミットが無ければ None で、呼び出し元は回答を受けず、マージもしない。起点の名前か先頭の定義を読めなければ、
+    None に加えて定義を変えるマージとして扱う。"""
     facts = pair.definition
     start = facts.start if facts is not None else None
     name = production_merge.start_of(start.project, start.default) if start is not None else None
@@ -507,7 +515,9 @@ def definition_merge(hub: GitHub, pair: ConfigPair) -> DefinitionMerge:
     try:
         ident = _definition_id(pair, reader, name) if changes or moves else None
     except (GitHubError, _Unread):
-        ident = None
+        ident, changes, touches = None, True, True
+        if _UNREAD_REASON not in reasons:
+            reasons.append(_UNREAD_REASON)
     return DefinitionMerge(changes, touches, tuple(reasons), ident, moves)
 
 

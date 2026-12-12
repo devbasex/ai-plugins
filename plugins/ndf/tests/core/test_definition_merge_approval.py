@@ -254,6 +254,18 @@ def test_unreadable_settings_count_as_changing() -> None:
     assert release_config.definition_merge(_Hub(), pair).changes is True  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize("trial_project", [_project(start="gone"), "{"])
+def test_unreadable_start_of_the_merged_result_counts_as_changing(trial_project: str) -> None:
+    """起点の切り替えの前後の定義が同じでも、マージした結果の起点を読めなければ、定義を変えるマージとして扱う。"""
+    old = _project(start="develop")
+    pair = _pair("main", project=old, head_project=_project(start="release"))
+    pair = pair._replace(definition=pair.definition._replace(trial_project=trial_project))  # type: ignore[union-attr]
+    hub = _Hub(fork_project=old, branches={"develop": None, "release": None})
+    got = release_config.definition_merge(hub, pair)  # type: ignore[arg-type]
+    assert (got.changes, got.touches, got.ident, got.start_moves) == (True, True, None, True)
+    assert got.reasons
+
+
 # --- ident の 3 つの決め方 ---
 
 
@@ -357,6 +369,19 @@ def test_read_pair_loads_the_definition_selections_in_the_same_query() -> None:
     facts = pair.definition
     assert facts is not None and facts.start is not None
     assert (facts.base_env, facts.head_env, facts.trial_commit, facts.trial_env, facts.trial_project) == ("B", "H", TRIAL, "T", "{}")
+
+
+@pytest.mark.parametrize("options", [{"every_error": True}, {"extra": ["c" * 40]}])
+def test_the_final_check_does_not_ask_for_the_definition(options: dict[str, Any]) -> None:
+    """`NOT_FOUND` も失敗にする最終確認には定義の選択を載せない（定義の無いリポジトリで必ず失敗するため）。読んでいない定義は変えるとみなす。"""
+    pull = {"number": 7, "state": "OPEN", "merged": False, "headRefOid": HEAD, "headRefName": "f", "baseRefName": "main", "body": "",
+            "mergeStateStatus": "CLEAN", "author": {"login": "o"}, "authorAssociation": "OWNER", "mergeCommit": None, "title": "t",
+            "isInMergeQueue": False, "isCrossRepository": False, "mergedAt": None, "mergeQueueEntry": None}  # fmt: skip
+    hub = _PairHub({"pull": pull})
+    pair = release_config.read_pair(hub, 7, "main", HEAD, **options)  # type: ignore[arg-type]
+    assert not {"base_env", "head_env", "trial", "start"} & set(hub.asked[0])
+    assert pair.definition is None
+    assert release_config.definition_merge(_Hub(), pair).changes is True  # type: ignore[arg-type]
 
 
 def test_read_definition_merge_reads_the_pair_then_decides() -> None:
