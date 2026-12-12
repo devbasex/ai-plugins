@@ -3,6 +3,7 @@
   "seconds": 3600,
   "factor": 3,
   "read_by": [
-    "ndf.domains.crossrefactor.final_gate"
+    "ndf.domains.crossrefactor.final_gate",
+    "ndf.domains.run.release"
   ]
 }

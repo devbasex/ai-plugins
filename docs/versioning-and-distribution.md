@@ -157,10 +157,10 @@ ref の書き方は `owner/repo@ref` と `git-url#ref` の 2 つで、
 
 ## 正式版を出す
 
-**正式版のたびに、`main` から `release/v<版>` を切って版上げ・版数の記載・トークン消費の記録のコミットを積み、
+**正式版のたびに、`main` から `release/v<版>` を切って版上げと版数の記載のコミットを積み、
 `main` 宛の Pull Request（版上げの PR）を作る。** 変更点（利用者向けの変化と移行の手順）は、含む PR の本文から組んで
 版上げの PR の本文に載せる。 組み立ては `release-cd.yml` の `assemble`（`ndf release-steps assemble`）が行い、
-版数の記載とトークン消費の記録は `.ndf/release.json` の手順が書く。リリース承認はこの PR の HEAD に対して**マージの前に**取る。
+版数の記載は `.ndf/release.json` の手順が書く。リリース承認はこの PR の HEAD に対して**マージの前に**取る。
 `main` へ直接コミットしない。スプリントの Pull Request も `main` から切って `main` へ出す。
 
 **リリース承認ゲートは版上げの PR での 1 回である。** `main` の ruleset はレビューの承認を求めない（承認の数 0）。
@@ -216,10 +216,8 @@ plugins/ndf/bin/ndf release-steps answer --root . --pr <番号> --answer approve
 **版上げの PR のマージが `release` の「本番リリース」である。** そちらには承認が要る。スプリントの Pull Request の
 `main` へのマージは承認なしで進めてよい（`/ndf:release`）。
 
-**正式版のリリースの Pull Request には、版ごとのトークン消費の記録が載る。** `release` の手順 3 で
-`.ndf/release.json` のリリースコマンド（`scripts/token-usage-snapshot.py --released <版>`）が走り、
-`docs/metrics/ndf-token-usage/<集計日>.md` / `.json` を書く。前の行との比が ±30% を超えた版の
-読み取りだけを、[手引き](metrics/ndf-token-usage/README.md) に従って書き足す。
+**版ごとのトークン消費の記録は、リリースの手順から外した。** 手元で集計すると 5 分を超えても終わらず、CD で集計すると
+会話の記録が無いので表が空になるためである。要るときに [手引き](metrics/ndf-token-usage/README.md) のコマンドを打つ。
 
 **正式版のリリースタグと GitHub Release は CD が作る。** タグは利用者が過去の版へ戻るときの目印になる。
 `main` へのマージで `.github/workflows/release-cd.yml` が `ndf release-steps publish --revision <マージのコミット>` を走らせ、
