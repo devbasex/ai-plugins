@@ -233,8 +233,6 @@ def test_run_checks_the_outputs_it_is_told_to_require(tmp_path, monkeypatch, cap
     assert out["cause"]["kind"] == "incomplete" and [g["name"] for g in out["gaps"]] == ["worktree", "branch"]
 
 
-
-
 def _ci_fix(tmp_path):
     return worker.Handoff("ci-fix", "CI を直す", tmp_path / "result.json", tmp_path, tmp_path / "state")
 

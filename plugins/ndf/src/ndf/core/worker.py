@@ -436,7 +436,12 @@ def _resume_until_written(
             return
         argv = base + run.cli_args() + claude.session_args(claude.Session(out.session, resume=True))
         run.next_try(log)
-        prompt, timeout, resumes, bound = (worker_fix.record_prompt(handoff.kind) if written else RESUME_PROMPT), handoff.timeout, resumes + 1, None
+        prompt, timeout, resumes, bound = (
+            (worker_fix.record_prompt(handoff.kind) if written else RESUME_PROMPT),
+            handoff.timeout,
+            resumes + 1,
+            None,
+        )
     out.cause = "work_stopped"
     out.detail = _stopped_detail(handoff, wd)
 

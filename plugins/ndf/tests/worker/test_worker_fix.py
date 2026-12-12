@@ -27,7 +27,7 @@ def test_only_the_fix_kinds_get_the_procedure_of_a_failure_from_before(tmp_path,
 
 def test_the_procedure_quotes_a_state_dir_with_a_space(tmp_path):
     state = tmp_path / "a b"
-    assert f"'{state}/work/origin'" in "\n".join(worker_fix.fix_rules("fix", state))
+    assert f"'{state}/work/before'" in "\n".join(worker_fix.fix_rules("fix", state))
 
 
 # --- 読む結果のファイル -----------------------------------------------------------------------

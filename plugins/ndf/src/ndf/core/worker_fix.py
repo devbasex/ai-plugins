@@ -43,7 +43,7 @@ HANDOFF_CAUSES = ("pr_ci_failed", "pr_local_failed")
 # テストのファイルの形と skip の印の保存先
 WEAKENING_FILE = "worker/test-weakening.json"
 # 前からの落ちかを確かめる読み取り用の作業場所（保存先から）
-ORIGIN_WORKTREE = Path("work") / "origin"
+ORIGIN_WORKTREE = Path("work") / "before"
 # 弱めた直しの項目の種類と、`gate` の要約に名前を載せる件数
 WEAKENED_ITEM = "weakened_test"
 SHOWN = 5
