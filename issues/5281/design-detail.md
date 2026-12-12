@@ -362,6 +362,7 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | `planned_keys` | 同上 | 新設 | `(plan: Mapping[str, Any], repo: str, unattended: bool) -> list[tuple[int, str]]` | 今の計画のうち、反映する変更の Issue と操作キーの組。`actions` は `target_changes` と `journal_key`、`reschedule` は `unattended_move` と `reschedule_key` で作る。書き込み・`recheck_recorded`・`_keyless_outcome` が同じ関数を使う |
 | `write_conflicts` | 同上 | 新設 | `(plan_path: Path, conflicts: Sequence[Conflict]) -> None` | 計画と同じディレクトリの `apply-conflicts.json` を上書きし、0 件なら消す |
 | `Journal.put_verified` | 同上 | 新設 | `(self, numbers: Sequence[int], at: str) -> None` | 確かめた範囲と時刻を記録の `verified` に残す |
+| `resolve_conflict` | `src/ndf/domains/backlog/actions.py` | 新設 | `(gh, journal: Journal, plan: Mapping[str, Any], repo: str, number: int, decision: str, value: Optional[str], issues: ModuleType) -> dict[str, Any]` | 元の計画から `planned_keys(plan, repo, unattended=True)` で、競合を見つけた無人の実行と同じ操作キーを作り、その `needs_human` の行に利用者の回答（`resolution`）を足す。管理先を読める（GitHub・Redmine のキーを持つ）ときは今の値が `value` と同じときだけ記録し（`checked: read`）、読めないときは利用者が確かめた値として記録する（`checked: user`）。状態と判断材料は消さない。`ndf issues resolve`（`--keep` か `--fixed` と `--value`）から呼ぶ |
 | `set_milestone` | `src/ndf/domains/backlog/issues_gh.py` | 変更 | `(gh, n, number) -> dict[str, Any]` | 更新の API の応答（更新後の Issue）を返す |
 | `issues_by_numbers` | 同上 | 新設 | `(gh: GitHub, numbers: Sequence[int]) -> dict[int, dict[str, Any]]` | `gh api graphql` で 100 件ごとに 1 回読み、`_issue` と同じ形で返す |
 | `milestone_events` | 同上 | 新設 | `(gh: GitHub, numbers: Sequence[int]) -> dict[int, list[MilestoneEvent]]` | タイムラインの `MilestonedEvent`・`DemilestonedEvent` を 100 件ごとに 1 回読む |
@@ -421,8 +422,12 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | `history_result` | 上の付与の前（読み取りの後）か後に、ほかの書き手の変更がある。同じ値を付け直した変更も含む | `moved_by_other` |
 | `history_result` | 上の付与が 0 個か 2 個以上、または書き手を読めない変更がある | `unknown`（`applied` にしない） |
 | `_one` | 操作キーの行が `awaiting_history` | 書かずに `confirm_milestones` へ回す（要約値との比較による `partial` の続きにはしない） |
-| `_one` | 操作キーの行が `needs_human` | 書かず、履歴も読まずに、記録の番号・時刻・理由で `reported_conflicts` に載せる。人の判断待ちには数えない |
-| `_keyless_outcome` | `planned_keys` のすべての操作キーの行があり、最新の照合の結果が `applied` か `needs_human` | `ok`（`at_key_run`）。`needs_human` の行は、キーを持つ実行と同じく `reported_conflicts` に載せる |
+| `_one` | 操作キーの行が `needs_human` で `resolution` が無い | 書かず、履歴も読まずに、記録の判断材料（番号・時刻・理由・値）とともに人の判断待ち（付与の競合）に載せる |
+| `_one` | 操作キーの行が `needs_human` で `resolution` がある | 書かず、履歴も読まずに、`resolved_conflicts` に載せる。人の判断待ちには数えない |
+| `resolve_conflict` | `--value` が管理先の今の値と同じ（Redmine のキーが無ければ読まずに `checked: user`） | 元の計画の操作キーの `needs_human` の行に `resolution` を足す |
+| `resolve_conflict` | `--value` が管理先の今の値と違う | 記録せず、今の値を載せて `stopped` |
+| `resolve_conflict` | 操作キーの行が無いか、状態が `needs_human` でない | 記録せず `stopped`（`invalid`） |
+| `_keyless_outcome` | `planned_keys` のすべての操作キーの行があり、最新の照合の結果が `applied` か `needs_human` | `ok`（`at_key_run`）。`needs_human` の行は、キーを持つ実行と同じく `resolution` の有無で人の判断待ちか `resolved_conflicts` に載せる |
 | `_keyless_outcome` | どれかの操作キーの行が `awaiting_history` | `stopped`（`needs_key`）。履歴の読み取りにキーが要る |
 | `_keyless_outcome` | どれかの操作キーの最新の照合の結果が `changed_since_apply` | `stopped`（`incomplete`）。キーの無い打ち直しでも、既知の食い違いを引き継ぐ |
 | `_keyless_outcome` | 上に当たらず、行の無い操作キーがある | `stopped`（`needs_key`） |
@@ -440,7 +445,7 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | `CHANGE_KEYS`・`CHANGE_SHAPES` | 定数 | `actions_decide.py` | 今の値に `milestone`（文字列）を足す |
 | `UNATTENDED_DROPS` | 定数 | 同上 | `("title", "body")` |
 | `MilestoneEvent` | 型（`actor`・`at`・`kind`・`title`・`order`）。`order` は履歴の中の順序（GitHub はタイムラインの並び、Redmine は journal の ID） | 同上 | 無し |
-| 記録の行の状態 | 定数 | `actions.py` | 今の `applied`・`unchanged`・`partial` に、`awaiting_history`（付与を書き、履歴の照合待ち。`read_at`・`wrote` を持つ）・`needs_human`（履歴で競合を確かめた。理由と、特定できた値・今の値・特定できなかった項目を持つ）・`changed_since_apply` を足す |
+| 記録の行の状態 | 定数 | `actions.py` | 今の `applied`・`unchanged`・`partial` に、`awaiting_history`（付与を書き、履歴の照合待ち。`read_at`・`wrote` を持つ）・`needs_human`（履歴で競合を確かめた。理由と、特定できた値・今の値・特定できなかった項目を持つ。利用者の回答を記録したら `resolution`（`decision`: `keep` か `fixed`・`value`・`checked`: `read` か `user`・`at`）を足す）・`changed_since_apply` を足す |
 | `Wrote` | 型（`actor`・`title`・`upper`）。`actor` は NDF が書いたアカウント（GitHub は `hub.viewer()` のログイン、Redmine は `/users/current.json` の ID）、`upper` は書いた応答の更新時刻（GitHub は応答の `updated_at`。Redmine の更新は応答に本文が無いので空にする。Redmine では、`history_result` が、履歴の事象（`MilestoneEvent`）のうち書き手が `actor` で値が `title` の付与を 1 つに特定し、ほかの者の変更がその前か後かを、事象の `order`（journal の ID）の大小で決める） | 同上 | 無し |
 | `Conflict` | 型（`number`・`reason`・`section`・`journal_key`・`fields`） | `actions.py` | 無し |
 | `CONFLICTS_FILE` | 定数 | 同上 | `"apply-conflicts.json"` |
@@ -485,14 +490,14 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | `journal_key` | 外した `changes` でキーを作り、打ち直しで本文の差に止まらない | `changes` が同じで `updated_at` が違えば別のキー | 無し |
 | `reschedule_key`・`reschedule` | 移動を記録に書き、人のいる会話の反映を無人の照合が反映済みと読む | 移す元が None | 記録しない形が落ちる |
 | `milestone_action`・`diff` | 無いところへ付与する | 同じ値は `unchanged` | 別の値は失敗 |
-| `confirm_milestones`（打ち直し） | `awaiting_history` の行は、記録の `read_at` と `wrote` で履歴を照合し、付与を書き直さない | `needs_human` の行は履歴を読まず、人の判断待ちに数えずに `reported_conflicts` に載る（呼び出しの回数で確かめる） | 履歴を読めなければ `awaiting_history` のまま |
+| `confirm_milestones`（打ち直し） | `awaiting_history` の行は、記録の `read_at` と `wrote` で履歴を照合し、付与を書き直さない | `needs_human` の行は履歴を読まない（呼び出しの回数で確かめる）。`resolution` が無ければ打ち直すたびに人の判断待ちに載り、あれば判断待ちに数えずに `resolved_conflicts` に載る | 履歴を読めなければ `awaiting_history` のまま |
 | `history_result`・`confirm_milestones` | ほかの変更が無ければ `applied` | 付与と同じ時刻のほかの書き手の変更は `moved_by_other`。付与の直後に人が同じ値を付け直したら `moved_by_other` | 人の値を置き換えたら人の判断待ち、自分の付与が履歴に 0 個か 2 個なら `unknown`、履歴が読めなければ記録の状態は `awaiting_history` のまま |
 | `reschedule` | `unattended` が真なら「自動」の前倒しだけを書く | `unattended` を省いた呼び出しは今と同じ | 承認待ちの移動を無人の実行で書くと落ちる |
 | `_one` | GitHub の応答で確かめ、読み直さない（呼び出しの回数で確かめる） | 本文を書いた後にラベルが失敗した `partial` の打ち直しは、ラベルだけを書く | 書き込みの失敗・書き換わり |
 | `recheck_recorded` | 記録にある Issue を 100 件ごとにまとめて読む | 101 件で 2 回 | マイルストーンが後から外されていれば止まる |
 | `write_conflicts` | 書き換わりで止めた Issue だけを書く | 0 件ならファイルを消す | 書き込みの失敗だけの実行では消える |
 | `_unattended_outcome` | 承認の印・起票・付け直しを反映せずに人の判断待ちで `ok` | 人の判断待ちだけの計画も `ok` | 理由の無い空の計画は `invalid` |
-| `_keyless_outcome` | 記録に反映済みなら `ok` と `at_key_run`。`needs_human` の行は、キーを持つ実行と同じく `reported_conflicts` に載せて `ok` | 人の判断待ちだけなら `ok` | 残りがあれば `needs_key` と、`--unattended` 付きの案内。キーを持つ実行が `changed_since_apply` を書いた後のキーの無い打ち直しは `incomplete` |
+| `_keyless_outcome` | 記録に反映済みなら `ok` と `at_key_run`。`needs_human` の行は、キーを持つ実行と同じく `resolution` の有無で人の判断待ちか `resolved_conflicts` に載せて `ok` | 人の判断待ちだけなら `ok` | 残りがあれば `needs_key` と、`--unattended` 付きの案内。キーを持つ実行が `changed_since_apply` を書いた後のキーの無い打ち直しは `incomplete` |
 
 ## 手順書
 
