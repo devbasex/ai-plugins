@@ -63,11 +63,21 @@ def _pathless() -> Iterator[None]:
     """保存先の操作の失敗を、絶対パスを載せない `OSError` に変える（停止の理由は共有される）。"""
     try:
         yield
+    except worker_paths.RetiredKept as exc:  # 移したファイルを取り出せるよう、回収先を保存先からの相対名で載せる
+        raise OSError(f"確認の保存先のファイルを元の名前へ戻せなかったので、消さずに残した（{_kept_places(exc)}）") from None
     except worker_paths.EntryError as exc:  # 例外の文は絶対パスを持つことがあるので、種類だけを載せる
         kind = exc.kind if isinstance(exc, worker_paths.EntryUnsafe) else type(exc).__name__
         raise OSError(f"確認の保存先のファイルを安全に読み書きできない（{kind}）") from None
     except OSError as exc:
         raise OSError(f"確認の保存先のファイルを読み書きできない: {exc.strerror or type(exc).__name__}") from None
+
+
+def _kept_places(exc: worker_paths.RetiredKept) -> str:
+    """戻せなかったファイルの元の名前と、保存先からの相対の回収先。"""
+    return "・".join(
+        f"{name} は確認の保存先の {path.parent.name}/{path.name} にある" if path is not None else f"{name} は回収先を確かめられない"
+        for name, path in exc.left
+    )
 
 
 @contextlib.contextmanager

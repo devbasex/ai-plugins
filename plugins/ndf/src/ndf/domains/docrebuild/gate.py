@@ -249,8 +249,9 @@ def check_state_dir(state_dir: Path, git_of: Callable[[Path], git.Git], check: s
         raise Precondition(f"--state-dir を git が無視するかを確かめられない（git の終了コード {ignored.returncode}）")
     if len(ignored.stdout.splitlines()) != len(names):
         raise Precondition(
-            "--state-dir が worktree の中の、git が無視しない場所を指している。確認の間に .gitignore が変わったなら、元に戻して実行し直す。"
-            "そうでなければ、そこに置いた確認の作業用のファイルを消し、worktree の外を指定して実行し直す"
+            "--state-dir が worktree の中の、git が無視しない場所を指している。作業中の変更と保存先のファイルは、元に戻したり"
+            "消したりせずに残す（保存先のファイルは git add しない）。worktree の外の保存先を指定するか、.gitignore の残す編集を"
+            "確かめてから保存先を無視する設定を足して、実行し直す"
         )
 
 

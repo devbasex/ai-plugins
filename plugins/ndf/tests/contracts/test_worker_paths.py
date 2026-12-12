@@ -898,16 +898,31 @@ def test_remove_if_removes_only_the_matching_content(tmp_path):
     assert [p.name for p in tmp_path.iterdir()] == ["b"]
 
 
-def test_remove_if_puts_back_a_file_replaced_after_the_check(tmp_path):
-    """確かめた後に差し替えられたファイルは、消さずに元の名前へ戻す。"""
+@pytest.mark.parametrize("text", [b"theirs", b"ours"])
+def test_remove_if_puts_back_a_file_replaced_after_the_check(tmp_path, text):
+    """確かめた後に差し替えられたファイルは、同じ中身でも、消さずに元の名前へ戻す。"""
     path = tmp_path / "a"
     path.write_bytes(b"ours")
 
     def replace_after_check(data):
         path.unlink()
-        path.write_bytes(b"theirs")
+        path.write_bytes(text)
         return True
 
     with worker_paths.open_workdir(tmp_path) as wd:
         assert worker_paths.remove_if(wd, "a", replace_after_check) == "kept"
-    assert path.read_bytes() == b"theirs" and [p.name for p in tmp_path.iterdir()] == ["a"]
+    assert path.read_bytes() == text and [p.name for p in tmp_path.iterdir()] == ["a"]
+
+
+def test_remove_if_keeps_a_file_saved_in_place_after_the_check(tmp_path):
+    """確かめた後に同じファイルへ同じ中身で上書き保存されたら（更新時刻だけが変わる）、消さずに残す。"""
+    path = tmp_path / "a"
+    path.write_bytes(b"ours")
+
+    def save_after_check(data):
+        os.utime(path, ns=(1, 1))
+        return True
+
+    with worker_paths.open_workdir(tmp_path) as wd:
+        assert worker_paths.remove_if(wd, "a", save_after_check) == "kept"
+    assert path.read_bytes() == b"ours" and [p.name for p in tmp_path.iterdir()] == ["a"]

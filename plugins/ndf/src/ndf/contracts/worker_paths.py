@@ -350,13 +350,19 @@ def read_bytes(wd: WorkDir, name: str, *, owned: bool = False, trusted: bool = F
     if fd is None:
         return None
     try:
+        return _read_opened(fd, name, owned=owned, trusted=trusted)
+    finally:
+        os.close(fd)
+
+
+def _read_opened(fd: int, name: str, *, owned: bool = False, trusted: bool = False) -> bytes:
+    """開いた記述子を確かめ、同じ記述子から読む。記述子は閉じない（`read_bytes` と `remove_if` が共有する）。"""
+    try:
         _check_opened(fd, name, owned=owned, trusted=trusted)
         with os.fdopen(fd, "rb", closefd=False) as f:
             return f.read()
     except OSError as e:
         raise EntryUnreadable(name, e.strerror or str(e)) from None
-    finally:
-        os.close(fd)
 
 
 def _check_opened(fd: int, name: str, *, owned: bool, trusted: bool) -> None:
@@ -932,14 +938,24 @@ def remove_file(wd: WorkDir, name: str) -> Literal["absent", "removed"]:
 def remove_if(wd: WorkDir, name: str, ours: Callable[[bytes], bool]) -> Literal["absent", "kept", "removed"]:
     """中身が `ours` に当たるファイルだけを消す。当たらなければ元の名前に残して `kept`。
 
-    確かめた後に別のファイルへ差し替えられても消さないよう、私有の一時ディレクトリへ移してから同じ中身かを確かめ直し、違えば
-    元の名前へ戻す。元の名前が埋まっていて戻せなければ、一時ディレクトリに残して `RetiredKept` を上げる。
+    確かめた後に別のファイルへ差し替えられても消さないよう、私有の一時ディレクトリへ移してから、確かめたファイルのままかを
+    確かめ直し、違えば元の名前へ戻す。同じ中身で保存し直されたファイルも消さないよう、中身に加えて inode と更新時刻を比べる。
+    読んだ記述子は終わるまで閉じない（開いている間は、差し替えたファイルが同じ inode の番号を再利用しない）。
+    元の名前が埋まっていて戻せなければ、一時ディレクトリに残して `RetiredKept` を上げる。
     """
-    data = read_bytes(wd, name)
-    if data is None:
+    fd = _open_file(wd, name)
+    if fd is None:
         return "absent"
-    if not ours(data):
-        return "kept"
+    try:
+        seen = os.fstat(fd)
+        data = _read_opened(fd, name)
+        return _remove_seen(wd, name, seen, data) if ours(data) else "kept"
+    finally:
+        os.close(fd)
+
+
+def _remove_seen(wd: WorkDir, name: str, seen: os.stat_result, data: bytes) -> Literal["absent", "kept", "removed"]:
+    """`remove_if` が確かめたファイル（`seen` と中身 `data`）のままなら消す。呼ぶ側は、そのファイルの記述子を終わるまで閉じない。"""
     tmp, tmp_fd = _make_tmp_dir(wd)
     owned: Optional[os.stat_result] = None
     retired: list[tuple[str, str]] = []
@@ -947,6 +963,9 @@ def remove_if(wd: WorkDir, name: str, ours: Callable[[bytes], bool]) -> Literal[
         owned = _tmp_owned(tmp, tmp_fd)
         if _retire(wd, name, tmp_fd, "r0", retired) == "absent":
             return "absent"
+        now = os.stat("r0", dir_fd=tmp_fd, follow_symlinks=False)
+        if (now.st_dev, now.st_ino, now.st_mtime_ns) != (seen.st_dev, seen.st_ino, seen.st_mtime_ns):
+            return "kept"
         if read_bytes(WorkDir(wd.path / tmp, tmp_fd), "r0") != data:
             return "kept"
         os.unlink("r0", dir_fd=tmp_fd)

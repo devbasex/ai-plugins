@@ -141,6 +141,25 @@ def test_a_file_of_the_user_under_a_known_name_is_neither_replaced_nor_removed(t
     assert len(list(tmp_path.iterdir())) == 2  # 一時ディレクトリを残さない
 
 
+def test_a_file_that_cannot_be_put_back_is_named_by_its_relative_place(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """移したファイルを元の名前へ戻せないときは、保存先の絶対パスを載せずに、回収先を相対名で知らせる。"""
+    path = tmp_path / held_fix.write_outside(tmp_path, FOUND)
+    real = os.rename
+
+    def replaced_around_the_move(src: str, dst: str, **fds: int) -> None:
+        path.unlink()
+        path.write_text("利用者のメモ", encoding="utf-8")
+        real(src, dst, **fds)
+        path.write_text("後から保存したメモ", encoding="utf-8")
+
+    monkeypatch.setattr(os, "rename", replaced_around_the_move)
+    with pytest.raises(OSError) as got:
+        held_fix.drop_files(tmp_path, C1, record=False, outside=True)
+    (kept,) = tmp_path.glob(".ndf-*/*")
+    assert kept.read_text(encoding="utf-8") == "利用者のメモ" and path.read_text(encoding="utf-8") == "後から保存したメモ"
+    assert str(kept.relative_to(tmp_path)) in str(got.value) and str(tmp_path) not in str(got.value)
+
+
 def test_a_listed_file_that_is_gone_is_skipped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """列挙した後に別の処理が消したファイルは読み飛ばす。ほかの失敗の文は、保存先の絶対パスを持たない。"""
     held_fix.write_outside(tmp_path, FOUND)
