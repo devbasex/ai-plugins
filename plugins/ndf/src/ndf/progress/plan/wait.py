@@ -10,7 +10,7 @@ import time
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Optional
 
 import sqlalchemy as sa
 
@@ -41,17 +41,26 @@ def wait(
     clock: Callable[[], float] = time.monotonic,
     keeper_known: bool = False,
 ) -> Seen:
-    """知らせが出るか上限の秒を過ぎるまで読み直す。読むたびに見守りプロセスの状態を通し、居ないことを知らせていなければ返る。"""
+    """知らせが出るか上限の秒を過ぎるまで読み直す。読むたびに見守りプロセスの状態を通し、居ないことを知らせていなければ返る。
+
+    読まなかった回（`Seen.skipped`）は、番号・止まり・見守りの通知済みのフラグを変えずに待ちを続ける。上限まで 1 回も
+    読めなければ、渡された止まりとフラグのまま返す。"""
     interval = limits.value(POLL, "interval")
     deadline = clock() + seconds
     flag = keeper_known
+    seen: Optional[Seen] = None
     while True:
-        seen = read()
-        warn, after = wait_decide.keeper_step(seen.keeper, flag)
-        seen = replace(seen, keeper_warn=warn, keeper_known=after)
-        if wait_decide.done(seen, known, flag) or clock() >= deadline:
+        got = read()
+        ended = False
+        if not got.skipped:
+            warn, after = wait_decide.keeper_step(got.keeper, flag)
+            seen = replace(got, keeper_warn=warn, keeper_known=after)
+            ended = wait_decide.done(seen, known, flag)
+            flag = after
+        elif seen is None:
+            seen = replace(got, stalls=tuple(known), keeper_known=flag)
+        if ended or clock() >= deadline:
             return seen
-        flag = after
         sleep(interval)
 
 

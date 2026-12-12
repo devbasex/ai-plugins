@@ -6,7 +6,9 @@ SQLite は本物の保存先で、PostgreSQL の試行は DB の応答を差し�
 from __future__ import annotations
 
 import logging
+from contextlib import nullcontext
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
@@ -52,11 +54,26 @@ def clock(monkeypatch):
     return now
 
 
-def test_a_new_store_is_made_at_version_3(root):
+def test_a_new_store_is_made_at_version_2_which_the_previous_version_can_share(root, monkeypatch):
     url = store.default_url(root)
     with store.open_store(url, root):
         pass
-    assert _version(url) == store.SCHEMA_VERSION == 3
+    assert _version(url) == store.IN_PLACE_FROM == 2
+    monkeypatch.setattr(store, "SCHEMA_VERSION", 2)
+    store.open_store(url, root).close()
+
+
+def test_a_schema_written_by_another_process_after_the_check_is_kept(root, monkeypatch):
+    """表の有無を確かめた後にほかのプロセスが表を作っていたら、排他の中で読み直し、その値を書き換えない。"""
+    url = store.default_url(root)
+    with store.open_store(url, root) as st:
+        _set_version(root, url, store.SCHEMA_VERSION)
+        monkeypatch.setattr(store, "_engine_version", lambda engine: None)
+        store.ensure_schema(st, datetime.now(UTC))
+        assert _version(url) == store.SCHEMA_VERSION
+        _set_version(root, url, store.SCHEMA_VERSION + 1)
+        with pytest.raises(durable.StoreFormatNewer):
+            store.ensure_schema(st, datetime.now(UTC))
 
 
 def test_version_2_is_opened_without_rewriting(root):
@@ -76,6 +93,7 @@ def test_the_previous_version_stops_at_a_version_3_store(root, monkeypatch):
     url = store.default_url(root)
     with store.open_store(url, root):
         pass
+    _set_version(root, url, store.SCHEMA_VERSION)
     monkeypatch.setattr(store, "SCHEMA_VERSION", 2)
     with pytest.raises(durable.StoreFormatNewer):
         store.open_store(url, root)
@@ -243,10 +261,15 @@ def pg(monkeypatch, clock):
 PG_URL = "postgresql+psycopg://u@h:5432/d"
 
 
+def _migrate_pg(root, deadline, body, confirm=None):
+    """旧バージョンの停止を確かめたとして、PostgreSQL の移行を呼ぶ。"""
+    return store_migrating.migrating(PG_URL, root, KEY, deadline, body, store_migrating.PgTerms(True, confirm))
+
+
 def test_pg_locks_are_retried_on_one_connection_and_released_between_attempts(pg, root, clock):
     # 表のロックで 2 回失敗して 3 回目で取れる。張った接続は 1 本で、SQL は 2 つずつ 2 回と 3 つの合わせて 7 つ
     conn, engine = pg([(True, False, True), (True, False, True), (True, True, True)])
-    value = store_migrating.migrating(PG_URL, root, KEY, clock["t"] + 30.0, lambda c: "ok")
+    value = _migrate_pg(root, clock["t"] + 30.0, lambda c: "ok")
     assert value == "ok"
     assert engine.connects == 1
     sql = [x for x in conn.log if x.startswith(("SELECT", "LOCK"))]
@@ -259,39 +282,128 @@ def test_pg_locks_are_retried_on_one_connection_and_released_between_attempts(pg
 
 def test_pg_plan_lock_miss_releases_the_table_locks_and_retries(pg, root, clock):
     conn, _ = pg([(True, True, False), (True, True, True)])
-    store_migrating.migrating(PG_URL, root, KEY, clock["t"] + 30.0, lambda c: None)
+    _migrate_pg(root, clock["t"] + 30.0, lambda c: None)
     assert conn.log.count("ROLLBACK") == 1 and conn.log[-1] == "COMMIT"
 
 
 def test_pg_gives_up_with_busy_when_less_than_one_attempt_is_left(pg, root, clock):
     conn, _ = pg([])
     with pytest.raises(store_migrating.MigrationBusy):
-        store_migrating.migrating(PG_URL, root, KEY, clock["t"] + 0.5, lambda c: None)
+        _migrate_pg(root, clock["t"] + 0.5, lambda c: None)
     assert conn.log == []
 
 
 def test_pg_gives_up_at_the_deadline_when_the_schema_key_stays_taken(pg, root, clock):
     conn, _ = pg([(False, True, True)] * 40)
     with pytest.raises(store_migrating.MigrationBusy):
-        store_migrating.migrating(PG_URL, root, KEY, clock["t"] + 3.0, lambda c: None)
+        _migrate_pg(root, clock["t"] + 3.0, lambda c: None)
     assert not any(x.startswith("LOCK") for x in conn.log)
 
 
-def test_a_failed_connection_does_not_show_the_url_or_the_driver_text(pg, root, clock, caplog):
-    url = f"postgresql+psycopg://u:{SECRET}@h:5432/d?password={SECRET}"
+def test_a_failed_connection_does_not_show_the_url_or_the_driver_text(pg, root, clock, caplog, monkeypatch):
+    url = f"postgresql+psycopg://u:{SECRET}@h:5432/d"
     orig = type("AuthFailed", (Exception,), {})(f"password authentication failed {SECRET}")
-    monkey = pg([])
-    del monkey
+    pg([])
 
     def boom(key, work, deadline):
         raise sa.exc.OperationalError("connect", {}, orig)
 
-    store.store_deadline.run = boom
+    monkeypatch.setattr(store_deadline, "run", boom)
     with caplog.at_level(logging.DEBUG), pytest.raises(store.StoreUnreachable) as err:
-        store_migrating.migrating(url, root, KEY, clock["t"] + 30.0, lambda c: None)
+        store_migrating.migrating(url, root, KEY, clock["t"] + 30.0, lambda c: None, store_migrating.PgTerms(old_stopped=True))
     text = str(err.value) + caplog.text
     assert SECRET not in text and "AuthFailed" in str(err.value)
     assert err.value.__cause__ is None and err.value.__context__ is None
+
+
+@pytest.mark.parametrize(
+    "url, stopped, told",
+    [(PG_URL, False, "止まっていることを確かめていない"), (f"{PG_URL}?password={SECRET}", True, "PGPASSWORD")],
+    ids=["old-version-not-confirmed", "password-in-the-query"],
+)
+def test_pg_does_not_migrate_before_the_conditions_are_met(pg, root, clock, url, stopped, told):
+    _, engine = pg([])
+    with pytest.raises(store_migrating.MigrationNotReady, match=told) as err:
+        store_migrating.migrating(url, root, KEY, clock["t"] + 30.0, lambda c: None, store_migrating.PgTerms(old_stopped=stopped))
+    assert engine.connects == 0 and SECRET not in str(err.value)
+
+
+# --- 確定したか分からない試行の後始末 ---
+
+
+@pytest.fixture
+def settling(pg, root, clock, monkeypatch):
+    """コミットの前か途中で終わった試行の後始末を再現する。`alive` は接続が残っているかの読みの並び（最後の値を繰り返す）。"""
+
+    def arrange(alive=(False,), commit_error=None, expired=False, body=lambda c: "moved", confirm=lambda c: "moved"):
+        conn, _ = pg([(True, True, True)])
+        session = store_deadline.Session(None, {"application_name": "m"}, "h", "", 5432, 77)
+        seen = SimpleNamespace(opened=0, stops=[])
+        answers = list(alive)
+        deadline = clock["t"] + 30.0
+
+        def run(key, work, stop):
+            seen.stops.append(stop - deadline)
+            value = work()
+            if expired and key.startswith("migrate:"):
+                clock["t"] = deadline
+                raise store_deadline.Expired("x")
+            return value
+
+        def checking(got):
+            assert got is session
+            seen.opened += 1
+            return nullcontext(SimpleNamespace(connection="sa"))
+
+        if commit_error is not None:
+
+            def commit(trans):
+                trans.is_active = False
+                raise commit_error
+
+            monkeypatch.setattr(_Trans, "commit", commit)
+        monkeypatch.setattr(store_deadline, "run", run)
+        monkeypatch.setattr(store_deadline, "current_session", lambda: session)
+        monkeypatch.setattr(store_deadline, "checking_connection", checking)
+        monkeypatch.setattr(store_deadline, "backend_alive", lambda c, s: answers.pop(0) if len(answers) > 1 else answers[0])
+        return (lambda: _migrate_pg(root, deadline, body, confirm)), seen
+
+    return arrange
+
+
+def _cut():
+    return sa.exc.OperationalError("COMMIT", {}, type("ConnectionLost", (Exception,), {})(SECRET))
+
+
+@pytest.mark.parametrize("how", [{"expired": True}, {"commit_error": _cut()}], ids=["deadline", "connection-cut-in-commit"])
+def test_pg_a_commit_without_an_answer_is_settled_by_reading_the_store(settling, how):
+    go, seen = settling(alive=(True, False), **how)
+    assert go() == "moved"
+    assert seen.opened == 1  # 終わりと確定の有無を 1 本の接続で読む
+    go, _ = settling(confirm=lambda c: None, **how)
+    with pytest.raises(store.StoreBusy, match="何も書いていない"):
+        go()
+    go, _ = settling(alive=(True,), **how)
+    with pytest.raises(store_migrating.MigrationUnknown) as err:
+        go()
+    assert SECRET not in str(err.value) and err.value.__cause__ is None and err.value.__context__ is None
+
+
+def test_pg_settling_ends_at_one_absolute_time_after_the_deadline(settling, clock):
+    go, seen = settling(alive=(True,), expired=True)
+    with pytest.raises(store_migrating.MigrationUnknown):
+        go()
+    assert seen.stops == [0.0, store_migrating.CLEANUP_GRACE]
+    assert clock["t"] < 1030.0 + store_migrating.CLEANUP_GRACE + 0.2
+
+
+def test_the_checking_connection_goes_to_the_same_server_and_keeps_the_given_options(monkeypatch):
+    params = {"application_name": "m", "host": "h1,h2", "options": "-c search_path=ndf", "dbname": "d"}
+    session = store_deadline.Session(None, params, "h2", "10.0.0.2", 5433, 77)
+    monkeypatch.setattr(store_deadline, "_kill_connection", lambda **given: given)
+    got = store_deadline.checking_connection(session)
+    assert (got["host"], got["hostaddr"], got["port"], got["dbname"]) == ("h2", "10.0.0.2", 5433, "d")
+    assert got["options"] == "-c search_path=ndf -c statement_timeout=3000"
 
 
 # --- reading（ndf lanes wait の読み取り） ----------------------------------------------------------
@@ -303,7 +415,7 @@ def test_reading_reads_the_version_on_one_connection_and_releases_the_lock(root)
     with store.open_store(url, root):
         pass
     with store_migrating.reading(url, root) as conn:
-        assert store.read_version(conn) == store.SCHEMA_VERSION
+        assert store.read_version(conn) == store.IN_PLACE_FROM
         # 読み取りの間は共有のロックを持つので、移行の排他は取れない
         with pytest.raises(store_migrating.MigrationBusy):
             store_migrating.migrating(url, root, KEY, store.time.monotonic() - 1, lambda c: None)

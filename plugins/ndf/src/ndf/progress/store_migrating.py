@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import time
+import urllib.parse
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
@@ -31,9 +32,15 @@ class MigrationBusy(durable.StoreStopped):
 
 
 class MigrationUnknown(durable.StoreStopped):
-    """コミットを送った後に締め切りに届き、確定したかを後始末の猶予の中で確かめられなかった。"""
+    """コミットを送った後に締め切りに届いたか通信が切れ、確定したかを後始末の猶予の中で確かめられなかった。"""
 
     kind = "store_unreachable"
+
+
+class MigrationNotReady(durable.StoreStopped):
+    """PostgreSQL の保存先のバージョンを上げる前の条件がそろっていない（接続もしていない）。"""
+
+    kind = "precondition"
 
 
 # --- バージョンの移行（旧バージョンの操作を締め出して表のバージョンを上げる。#5101） ----------------------------------------------
@@ -44,9 +51,13 @@ ATTEMPT_SECONDS = 1.0
 RETRY_SECONDS = 0.05
 # 締め切りに届いた後に、置き去りにした接続の終わりと確定の有無を確かめる猶予（秒）
 CLEANUP_GRACE = 3.0
+# 接続 URL のクエリ引数のうち、秘密を持つもの（旧バージョンは `StoreFormatNewer` の文にクエリ引数をそのまま載せる）
+_SECRET_QUERY = ("password", "sslpassword")
 # 移行が全表をロックする対象
 _TABLES = (store.MACHINES, store.DEFINITIONS, store.EVENTS, store.VERSIONS)
-_NOT_WRITTEN = "ステートマシンの保存先のバージョンの移行と行の移動が締め切りまでに終わらなかったので、取り消した（何も書いていない）"
+_NOT_WRITTEN = (
+    "ステートマシンの保存先のバージョンの移行と行の移動は、締め切りに届いたか DB との通信が切れたため確定しなかった（何も書いていない）"
+)
 _LOCK_ATTEMPT = (
     "SELECT pg_try_advisory_xact_lock(:space, :key), set_config('statement_timeout', :limit, true), "
     "set_config('idle_in_transaction_session_timeout', :idle, true)"
@@ -62,23 +73,51 @@ def _busy_text() -> str:
     return "ステートマシンの保存先のロックを締め切りまでに取得できなかったので、中ほどの行を移せない。保存先を使い続けている NDF のプロセス（旧バージョンを含む）がある"
 
 
+@dataclass(frozen=True)
+class PgTerms:
+    """PostgreSQL の保存先の移行だけが使う、呼び手の約束と確かめ方。SQLite では見ない。"""
+
+    # 同じ保存先を使う旧バージョンの NDF がすべて止まっていると人が確かめたか。呼び手は推測で真を渡さない。バージョンの検査を
+    # 済ませて最初の SQL をまだ打っていない旧バージョンを、表のロックでは締め出せない（SQLite は排他のロックが締め出す）
+    old_stopped: bool = False
+    # コミットの応答を受け取れなかったときに、確定していれば `body` と同じ値を、していなければ None を読む関数
+    confirm: Optional[Callable[[sa.Connection], Any]] = None
+
+
 def migrating(
     url: str,
     root: Path,
     plan_key: int,
     deadline: float,
     body: Callable[[sa.Connection], T],
-    confirm: Optional[Callable[[sa.Connection], Optional[T]]] = None,
+    pg: Optional[PgTerms] = None,
 ) -> T:
     """旧バージョンの操作を締め出したトランザクションの中で `body(conn)` を呼ぶ。バージョンの値はここでは書き換えない（`upgrade_version`）。
 
     `body` が返れば確定してその値を返し、例外なら戻す。締め出せなければ、締め切りまで試し直して `MigrationBusy`。呼び手は
     この保存先を開いたまま呼ばない（SQLite では自分の共有のロックと取り合うため）。PostgreSQL でコミットを送った後に
-    締め切りに届いたときは、`confirm(conn)` が値を返せば確定したとして返す。"""
+    締め切りに届くか通信が切れたときは、`pg.confirm(conn)` が値を返せば確定したとして返す。PostgreSQL で `pg.old_stopped` が
+    真でないか、接続 URL のクエリ引数にパスワードがあれば、接続せずに `MigrationNotReady`。"""
     path = store.sqlite_path(url)
     if path is None:
-        return _migrating_pg(url, plan_key, deadline, body, confirm)
+        terms = pg if pg is not None else PgTerms()
+        _require_ready(url, terms.old_stopped)
+        return _migrating_pg(url, plan_key, deadline, body, terms.confirm)
     return _migrating_sqlite(path, root, deadline, body)
+
+
+def _require_ready(url: str, old_stopped: bool) -> None:
+    """PostgreSQL の保存先のバージョンを上げてよい条件を、接続の前に確かめる。"""
+    if not old_stopped:
+        raise MigrationNotReady(
+            "同じ PostgreSQL の保存先を使う旧バージョンの NDF がすべて止まっていることを確かめていないので、保存先のバージョンを上げない（何も書いていない）"
+        )
+    query = urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query)
+    if any(key in _SECRET_QUERY for key, _ in query):
+        raise MigrationNotReady(
+            "接続 URL のクエリ引数にパスワードがあるので、保存先のバージョンを上げない（何も書いていない）。旧バージョンがこの保存先を開くと"
+            "誤りの文にパスワードが出る。PGPASSWORD・.pgpass か URL のパスワードの欄で渡す"
+        )
 
 
 def _enter_lock(path: Path) -> Any:
@@ -182,15 +221,21 @@ def _migrating_pg(
 
     try:
         return store_deadline.run(f"migrate:{store.shown_target(url)}", work, deadline)
-    except store_deadline.Expired:
-        return _after_deadline(url, attempt, confirm)
+    except store_deadline.Expired as exc:
+        log.debug("移行が締め切りに届いた: %s", exc)  # 後始末は、例外の連鎖に残さないよう except の外で行う
     except sa.exc.DBAPIError as exc:  # OperationalError を含む
         failure = type(exc.orig).__name__
     finally:
         engine.dispose()
-    raise store.StoreUnreachable(
-        f"ステートマシンの保存先へ繋げなかったので、中ほどの行を移せない（{failure}）。DB へ繋がるかと接続の設定を確かめる"
-    )
+    if failure and not attempt.committing:
+        raise store.StoreUnreachable(
+            f"ステートマシンの保存先へ繋げなかったので、中ほどの行を移せない（{failure}）。DB へ繋がるかと接続の設定を確かめる"
+        )
+    if attempt.session is None:
+        raise store.StoreUnreachable(
+            "ステートマシンの保存先への接続が締め切りまでに完了しなかったので、中ほどの行を移せない。DB へ繋がるかを確かめる"
+        )
+    return _settle_commit(url, attempt.session, attempt, min(time.monotonic(), deadline) + CLEANUP_GRACE, confirm)
 
 
 def _try_locks(conn: sa.Connection, plan_key: int, deadline: float) -> bool:
@@ -213,62 +258,49 @@ def _try_locks(conn: sa.Connection, plan_key: int, deadline: float) -> bool:
     return bool(second and second[0])
 
 
-def _backend_gone(session: store_deadline.Session, grace: float) -> bool:
-    """置き去りにした接続のバックエンドが `pg_stat_activity` から消えたかを、猶予の中で確かめる。"""
-    stop = time.monotonic() + grace
+def _read_commit(
+    session: store_deadline.Session, attempt: _Attempt, stop: float, confirm: Optional[Callable[[sa.Connection], Optional[T]]]
+) -> tuple[bool, Optional[T]]:
+    """元のサーバーへの短い接続 1 本で、バックエンドの終わりと確定の有無を読む。（確かめられたか, 確定していた値）。"""
     polling = tenacity.Retrying(
         retry=tenacity.retry_if_result(bool),
         stop=lambda _state: time.monotonic() >= stop,
         wait=tenacity.wait_fixed(0.1),
         retry_error_callback=lambda _state: True,
     )
-    try:
-        return not polling(store_deadline.backend_alive, session)
-    except Exception as exc:  # noqa: BLE001 ネットワーク: 確かめられなければ偽にする
-        log.debug("置き去りにした接続の終わりを確かめられない: %s", type(exc).__name__)
-        return False
+    with store_deadline.checking_connection(session) as conn:
+        if polling(store_deadline.backend_alive, conn, session):
+            return False, None
+        if not attempt.committing:
+            return True, None
+        if confirm is None:
+            return False, None
+        store_deadline.remaining(stop)
+        return True, confirm(conn.connection)
 
 
-def _after_deadline(url: str, attempt: _Attempt, confirm: Optional[Callable[[sa.Connection], Optional[T]]]) -> T:
-    """締め切りに届いた後始末。何も書いていない（`store.StoreBusy`）・確定していた（値）・確かめられない（`MigrationUnknown`）のどれかにする。"""
-    session = attempt.session
-    unknown = MigrationUnknown(
-        "ステートマシンの保存先のバージョンの移行と行の移動が確定したかを確かめられなかった。ndf lanes status で移したレーンがあるかを確かめてから打ち直す"
-        f"（サーバーが排他を放すまで最大で締め切りの後 {limits.seconds(store.TOUCHES):g} 秒ほどかかる）"
-    )
-    if session is None:
-        raise store.StoreUnreachable(
-            "ステートマシンの保存先への接続が締め切りまでに完了しなかったので、中ほどの行を移せない。DB へ繋がるかを確かめる"
-        )
+def _settle_commit(
+    url: str, session: store_deadline.Session, attempt: _Attempt, stop: float, confirm: Optional[Callable[[sa.Connection], Optional[T]]]
+) -> T:
+    """確定したか分からないまま終わった試行の結果を、絶対時刻 `stop` までに決める。
+
+    何も書いていない（`store.StoreBusy`）・確定していた（値）・確かめられない（`MigrationUnknown`）のどれかにする。
+    取り消しとセッションの終了は `store_deadline.run` が担当し、ここでは読むだけにする。接続と照会は途中で止められないので、
+    使い捨てのスレッドで動かして `stop` までしか待たない。"""
+    sure, found = False, None
     try:
-        session.raw.cancel_safe(timeout=1)
-    except Exception as exc:  # noqa: BLE001 ネットワーク: 取り消せなくても終わりの確認へ進む
-        log.debug("置き去りにした接続を取り消せない: %s", type(exc).__name__)
-    if not _backend_gone(session, CLEANUP_GRACE):
-        log.info("表のバージョンの移行が締め切りに届き、終わりを確かめられなかった", extra={"backend": "postgresql"})
-        raise unknown
-    if not attempt.committing:
-        raise store.StoreBusy(_NOT_WRITTEN)
-    if confirm is None:
-        raise unknown
-    try:
-        found = _read_confirmed(url, confirm)
+        sure, found = store_deadline.run(f"settle:{store.shown_target(url)}", lambda: _read_commit(session, attempt, stop, confirm), stop)
     except Exception as exc:  # noqa: BLE001 ネットワーク: 読めなければ確かめられなかったことにする
-        log.debug("確定の有無を読めない: %s", type(exc).__name__)
-        raise unknown from None
+        log.debug("移行の確定の有無を読めない: %s", type(exc).__name__)
+    if not sure:
+        log.info("表のバージョンの移行が確定したかを確かめられなかった", extra={"backend": "postgresql"})
+        raise MigrationUnknown(
+            "ステートマシンの保存先のバージョンの移行と行の移動が確定したかを確かめられなかった。ndf lanes status で移したレーンがあるかを確かめてから打ち直す"
+            f"（サーバーが排他を放すまで最大で締め切りの後 {limits.seconds(store.TOUCHES):g} 秒ほどかかる）"
+        )
     if found is None:
         raise store.StoreBusy(_NOT_WRITTEN)
     return found
-
-
-def _read_confirmed(url: str, confirm: Callable[[sa.Connection], Optional[T]]) -> Optional[T]:
-    """新しい接続で、コミットが確定していたかを `confirm` で読む。"""
-    engine = sa.create_engine(durable.sa_url(url), poolclass=sa.NullPool)
-    try:
-        with engine.connect() as conn:
-            return confirm(conn)
-    finally:
-        engine.dispose()
 
 
 def _check_version(conn: sa.Connection, url: str) -> None:

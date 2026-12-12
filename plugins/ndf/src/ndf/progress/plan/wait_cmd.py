@@ -36,20 +36,15 @@ def cmd_wait(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
             seen = wait.wait(read, a.known_stalls, poll, keeper_known=a.keeper_down_known)
     else:
         # SQLite: 読み取りのたびに開いて閉じ、待機の間は共有のロックを持たない（バージョンの移行が排他を取れるようにする）
-        last: list[wait.Seen] = []
-
-        def read() -> wait.Seen:
+        def read_or_skip() -> wait.Seen:
             try:
                 with store_migrating.reading(where.url, where.root) as conn:
-                    seen = _read_notices(a, where, conn)
+                    return _read_notices(a, where, conn)
             except (durable.StoreInUse, store.StoreBusy):
-                # 移行の排他に当たった回は読まず、最後に読んだ番号のまま待ちを続ける
-                held = last[-1] if last else wait.Seen(state="", ended=False, notices=(), last_seq=a.after, stalls=())
-                return replace(held, notices=(), ended=False)
-            last.append(seen)
-            return seen
+                # 移行の排他に当たった回は読まない
+                return wait.Seen(state="", ended=False, notices=(), last_seq=a.after, stalls=(), skipped=True)
 
-        seen = wait.wait(read, a.known_stalls, poll, keeper_known=a.keeper_down_known)
+        seen = wait.wait(read_or_skip, a.known_stalls, poll, keeper_known=a.keeper_down_known)
     got = wait.report(a.plan, seen, a.known_stalls, seen.keeper_known)
     return result.result(
         TOOL, result.OK, got["summary"], items=got["items"], metrics=got["metrics"], next=got["next"], warnings=got["warnings"]

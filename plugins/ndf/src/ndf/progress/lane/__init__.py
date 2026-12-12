@@ -136,6 +136,12 @@ def _same_format(key: str, recorded: Any, mine: Any) -> bool:
     return bool(recorded == mine)
 
 
+def same_formats(installed: Any) -> bool:
+    """ほかのバージョンの NDF が `ndf lanes status` の `metrics.formats` で返した形の番号を、自分が引き継げる形とみなすか。"""
+    own = current_formats()
+    return isinstance(installed, Mapping) and set(installed) == set(own) and all(_same_format(k, installed[k], own[k]) for k in own)
+
+
 def format_check(view: PlanView, now: Mapping[str, Any], version: Optional[str]) -> list[str]:
     """計画が記録した形の番号と自分のものを比べる。形が違えば `FormatMismatch`、NDF のバージョンだけが違えば警告の文を返す。"""
     diff = [f"{k}: 計画 {view.formats.get(k)}・自分 {now[k]}" for k in FORMAT_KEYS if not _same_format(k, view.formats.get(k), now[k])]

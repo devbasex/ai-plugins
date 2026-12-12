@@ -74,9 +74,11 @@ BROKEN_MARKERS = ("malformed", "not a database")
 # 締め切りのある操作の上限（PostgreSQL の接続のサーバー側の上限の秒。contracts/limits/）
 TOUCHES = "parallel-run.touches"
 T = TypeVar("T")
-# 表のバージョン（ndf_progress_meta の schema_version）。新しく作る保存先のバージョン
+# 表のバージョン（ndf_progress_meta の schema_version）。自分が読み書きできる最も新しいバージョン
 SCHEMA_VERSION = 3
-# バージョンの値だけを書き換えて使う、1 つ前の表のバージョン（列は同じ）。開くときは書き換えず、`migrating` の中の `upgrade_version` だけが書き換える
+# バージョンの値だけを書き換えて使う、1 つ前の表のバージョン（列は同じ）。開くときは書き換えず、`migrating` の中の `upgrade_version` だけが書き換える。
+# 新しく作る保存先もこのバージョンで書く。旧バージョンと同時に空の DB を開いても値が食い違わず、旧バージョンが
+# `StoreFormatNewer` で止まる（接続 URL のクエリ引数の `password` を文に載せる）保存先を、移行の外で作らないためである
 IN_PLACE_FROM = 2
 SCHEMA_VERSION_KEY = "schema_version"
 # PostgreSQL のステートマシンの操作の排他（pg_try_advisory_lock の 2 引数の形）の第 1 引数。値は "NDFP" の 4 バイト。
@@ -319,21 +321,26 @@ def _translated(store: Store, bounded: bool = False) -> Iterator[None]:
     raise StoreUnreachable(f"ステートマシンの DB へ繋げない・使えない（{shown_target(store.url)}）: {kind}")
 
 
+def _version_if_any(conn: sa.Connection) -> Optional[int]:
+    return read_version(conn) if sa.inspect(conn).has_table(VERSIONS.name) else None
+
+
 def _engine_version(engine: sa.Engine) -> Optional[int]:
     with engine.connect() as conn:
-        if not sa.inspect(conn).has_table(VERSIONS.name):
-            return None
-        return conn.execute(sa.select(VERSIONS.c.value).where(VERSIONS.c.key == SCHEMA_VERSION_KEY)).scalar()
+        return _version_if_any(conn)
 
 
-def _write_schema(engine: sa.Engine) -> None:
-    """表の無い DB へ表を作り、表のバージョンを書く。"""
+def _write_schema(engine: sa.Engine) -> int:
+    """表の無い DB へ表を作り、表のバージョンを書いて返す。排他の中で読み直し、先に書かれていれば書き換えずにその値を返す。"""
     with engine.begin() as conn:
         if conn.dialect.name == "postgresql":
             conn.execute(sa.text("SELECT pg_advisory_xact_lock(:space, :key)"), {"space": PG_LOCK_SPACE, "key": PG_SCHEMA_KEY})
+        found = _version_if_any(conn)
+        if found is not None:
+            return found
         META.create_all(conn)
-        conn.execute(sa.delete(VERSIONS).where(VERSIONS.c.key == SCHEMA_VERSION_KEY))
-        conn.execute(sa.insert(VERSIONS).values(key=SCHEMA_VERSION_KEY, value=SCHEMA_VERSION))
+        conn.execute(sa.insert(VERSIONS).values(key=SCHEMA_VERSION_KEY, value=IN_PLACE_FROM))
+        return IN_PLACE_FROM
 
 
 def read_version(conn: sa.Connection) -> Optional[int]:
@@ -355,23 +362,21 @@ def upgrade_version(conn: sa.Connection) -> None:
 
 
 def ensure_schema(store: Store, now: datetime) -> None:
-    """表が無ければ作る。バージョン 2 と 3 は書き換えずに返す。古いバージョンの表は変えずに止まり、新しいバージョンの表にも触れない。"""
+    """表が無ければバージョン 2 で作る。バージョン 2 と 3 は書き換えずに返す。古いバージョンの表は変えずに止まり、新しいバージョンの表にも触れない。"""
     with _translated(store):
         found = _engine_version(store.engine)
+        if found is None:
+            found = _write_schema(store.engine)
         shown = shown_target(store.url)
-        if found is not None and found > SCHEMA_VERSION:
+        if found > SCHEMA_VERSION:
             # 接続 URL のパスワードを結果 JSON・ログへ出さない
             raise durable.StoreFormatNewer(f"ステートマシンの表のバージョン {found} が自分の {SCHEMA_VERSION} より新しい: {shown}")
         if found in (IN_PLACE_FROM, SCHEMA_VERSION):
             return
-        if found is not None:
-            # バージョン 1 の表は列の名前が古い。列を変える移行は持たず、backend によらず表を変えずに作り直す手順を示して止まる。
-            # 既定の保存先の SQLite は保存先の形（STORE_FORMAT）の退避で表ごと移るため、ここへ来るのは NDF_PROGRESS_DB で
-            # 保存先の外を指した SQLite と PostgreSQL である
-            raise durable.StoreBroken(
-                f"ステートマシンの表のバージョン {found} は列の名前が古い。表 ndf_progress_* を消して作り直す: {shown}"
-            )
-        _write_schema(store.engine)
+        # バージョン 1 の表は列の名前が古い。列を変える移行は持たず、backend によらず表を変えずに作り直す手順を示して止まる。
+        # 既定の保存先の SQLite は保存先の形（STORE_FORMAT）の退避で表ごと移るため、ここへ来るのは NDF_PROGRESS_DB で
+        # 保存先の外を指した SQLite と PostgreSQL である
+        raise durable.StoreBroken(f"ステートマシンの表のバージョン {found} は列の名前が古い。表 ndf_progress_* を消して作り直す: {shown}")
 
 
 def _backup_or_warn(store: Store, now: datetime, force: bool) -> None:

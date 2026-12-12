@@ -51,7 +51,7 @@ docs/
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
-| `plugins/ndf/src/ndf/progress/store.py` | 変更 | 新しく作る表の版を 3 にする。版 2 の保存先は開いても書き換えず、後ろの行の after を要る書き込みと同じトランザクションで、旧版の操作を締め出してから版の値だけ書き換える | `durable`・`store_deadline`・SQLAlchemy | モジュール `store` | `SCHEMA_VERSION`（変更）、`ensure_schema`・`open_existing`（変更）、`migrating`・`read_version`・`reading`・`upgrade_version`・`shown_target`・`MigrationNeeded`・`MigrationBusy`・`MigrationUnknown`（新設）、`_translated`（変更） |
+| `plugins/ndf/src/ndf/progress/store.py` | 変更 | 読み書きできる表の版を 3 まで広げる（新しく作る保存先は版 2 のまま）。版 2 の保存先は開いても書き換えず、後ろの行の after を要る書き込みと同じトランザクションで、旧版の操作を締め出してから版の値だけ書き換える | `durable`・`store_deadline`・SQLAlchemy | モジュール `store` | `SCHEMA_VERSION`（変更）、`ensure_schema`・`open_existing`（変更）、`migrating`・`read_version`・`reading`・`upgrade_version`・`shown_target`・`MigrationNeeded`・`MigrationBusy`・`MigrationUnknown`（新設）、`_translated`（変更） |
 | `plugins/ndf/src/ndf/progress/lane/__init__.py` | 変更 | 計画が記録した表の版 2 と 3 のどちらも受ける。違反をキーで比べる。`tail_refs`・`Fresh`・`RuleError`・`plan_findings` を公開する | `store`・`lane/rules.py` | モジュール `lane` | `TABLE_VERSIONS`（新設の定数）、`plan_lock_key`（新設）、`format_check`・`checked_write`・`cancel_row`・`lock_plan`（変更）、`rules` からの取り込みの並び（4 つの名前を足す） |
 | `plugins/ndf/src/ndf/progress/lane/types.py` | 変更 | レーンの設定に後ろの行の after を持たせる | 無し | `LaneSpec`・`ScopeChange` | フィールド `tail_after`（新設） |
 | `plugins/ndf/src/ndf/progress/lane/fold.py` | 変更 | 後ろの行の after を初期値の空と `lane_changed` の置き換えで畳み込む | `lane/types.py` | モジュール `fold` | `_spec`・`_changed_spec`・`_scope_change`（変更） |
@@ -485,7 +485,7 @@ PostgreSQL の締め切りの守り方は次のとおりである。`migrating` 
 - PostgreSQL の `statement_timeout` の置き方は、`SET LOCAL` の値がトランザクションの終わりまで残ることに合わせる（[PostgreSQL の SET LOCAL](https://www.postgresql.org/docs/17/sql-set.html) ）。表のロックの文の前に 1 秒へ置き、ロックを取れたら締め切りの残りへ置き直す。1 秒のまま残すと、走らせ直す `_add_lane` の検査と書き込みで 1 秒を超える SQL が 1 つでもあると移行ごと取り消される。上限を外すと、全表の排他を締め切りの後も持ち続けうる。どちらの置き方も、advisory lock を試す `SELECT` の中で `set_config('statement_timeout', :limit, true)` として打ち、文を増やさない。`set_config` の第 2 引数は `text` なので、`:limit` には `'1000ms'` のように単位を付けた文字列をバインドする。ミリ秒の整数をそのまま渡すと、関数を解決できずに文が失敗する（[PostgreSQL の set_config](https://www.postgresql.org/docs/17/functions-admin.html#FUNCTIONS-ADMIN-SET) ）。`idle_in_transaction_session_timeout` も同じ形で渡す
 - 試行が失敗したら、締め切りの残りがある間、1 秒空けて試し直す。試し直しの間は、ロックを何も持たない。接続は張ったまま保ち、トランザクションだけを開き直す
 - 移行が要らない操作（末尾・先頭の行の `--replace`、`set`、`move`、行の起動、`status` など）は、移行を試さず、版 2 のまま続けられる
-- （未決: PostgreSQL では、旧版の操作が版の検査を通ってから、トランザクションで最初の SQL を打つまでの間は締め出せない。旧版はこの間ロックを持たず、旧版のコードは変えられないためである。この隙間を残して変更履歴で案内するか、PostgreSQL では管理者が同じ保存先を使う旧版の停止を確認した後に `--replace` を実行する形にするかは、利用者の判断を待つ。後者でも、版だけを上げる専用のコマンドは作らず、検査を通った移動と版上げを同じトランザクションで確定する）
+- （未決: PostgreSQL では、旧版の操作が版の検査を通ってから、トランザクションで最初の SQL を打つまでの間は締め出せない。旧版はこの間ロックを持たず、旧版のコードは変えられないためである。この隙間を残して変更履歴で案内するか、PostgreSQL では管理者が同じ保存先を使う旧版の停止を確認した後に `--replace` を実行する形にするかは、利用者の判断を待つ。後者でも、版だけを上げる専用のコマンドは作らず、検査を通った移動と版上げを同じトランザクションで確定する。決まるまで、`migrating` は PostgreSQL で `PgTerms.old_stopped` が真でなければ断る。この値を人からどう受け取るかは、`migrating` を呼ぶ Task 7 で、利用者の判断を受けて決める）
 
 PostgreSQL の試し直しで接続をどう扱うかは、次の 2 つを比べて決めた。数は試行 1 回あたりで、`BEGIN` と `ROLLBACK`・`COMMIT` は数えない。
 
@@ -507,10 +507,10 @@ PostgreSQL の試し直しで接続をどう扱うかは、次の 2 つを比べ
 | サーバーが排他を放す上限（取り消しが届いたとき） | 取り消しが届いた時点 | 走っている文が取り消され、トランザクションが失敗する。接続を閉じるので、サーバーはその接続を終えて排他を放す |
 | サーバーが排他を放す上限（取り消しが届かないとき） | 締め切り ＋ 排他を取った時点の締め切りの残り ＋ 1 秒 | 走っている文は、排他を取った後に置いた `statement_timeout`（その時点の残り）で止まる。その後の待ちは `idle_in_transaction_session_timeout`（1 秒）でサーバーが接続を切る。この上限は締め切りまでに収まると保証できない |
 
-締め切りに届いたら、`migrating` は呼び出し元のスレッドで次の順に後始末をする。既存の `store_deadline` の後始末（別のスレッドに任せて待たない）には任せない。
+締め切りに届くか、コミットを送った後に通信が切れたら、次の順に後始末をする。取り消しとセッションの終了は既存の `store_deadline.run` だけが担当し、`migrating` は結果を読むだけにする。同じセッションへ取り消しを 2 回送らないためである。手順 2〜4 は使い捨てのスレッドで動かし、呼び出し元は 1 つの絶対時刻（締め切り ＋ 猶予。通信が先に切れたときは、その時点 ＋ 猶予）までしか待たない。
 
-1. 置き去りにした接続へ取り消しを送り（`cancel_safe`）、接続を閉じる
-2. 別の短い接続を張り、置き去りにした接続のバックエンド（`backend_pid`）が `pg_stat_activity` から消えたかを、猶予の中で確かめる。消えていれば、そのトランザクションはもう確定も取り消しも終わっている
+1. `store_deadline.run` が、置き去りにした接続へ取り消しを送り（`cancel_safe`）、終わらなければセッションを終わらせる
+2. 元の接続が着いた先のサーバーへ短い接続を 1 本張り（URL のほかのホストは使わない）、置き去りにした接続のバックエンド（`backend_pid`）が `pg_stat_activity` から消えたかを、猶予の中で確かめる。消えていれば、そのトランザクションはもう確定も取り消しも終わっている
 3. コミットを送る前に締め切りに届いていれば、手順 2 で消えたことを確かめた時点で「何も書いていない」と決まる
 4. コミットを送った後に締め切りに届いていれば、手順 2 の接続で、移したレーンが計画にあるかを読む。あれば移行と移動は確定しているので、成功として返す。無ければ「何も書いていない」と返す
 5. 猶予の中で手順 2 か 4 を確かめられなければ、「確定したか確かめられなかった」と返す（`MigrationUnknown`）。この文では「何も書いていない」と言わず、`ndf lanes status <計画>` で移したレーンの有無を確かめてから打ち直すよう案内する。サーバーが排他を放す上限（上の表の 3 行目）も添える
@@ -521,10 +521,10 @@ PostgreSQL の試し直しで接続をどう扱うかは、次の 2 つを比べ
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `SCHEMA_VERSION` | `plugins/ndf/src/ndf/progress/store.py` | 変更（定数） | `SCHEMA_VERSION = 3` | 新しく作る保存先の表の版。旧版（2）は、版 3 の保存先を開くと `StoreFormatNewer` で止まる |
-| `ensure_schema` | 同上 | 変更 | 変えない | 表の版が `IN_PLACE_FROM` か `SCHEMA_VERSION` なら、書き換えずに返す。表が無ければ版 3 で作る。版 1 はこれまでどおり作り直しの手順を示して止まる |
+| `SCHEMA_VERSION` | `plugins/ndf/src/ndf/progress/store.py` | 変更（定数） | `SCHEMA_VERSION = 3` | 自分が読み書きできる最も新しい表の版。旧版（2）は、版 3 の保存先を開くと `StoreFormatNewer` で止まる |
+| `ensure_schema` | 同上 | 変更 | 変えない | 表の版が `IN_PLACE_FROM` か `SCHEMA_VERSION` なら、書き換えずに返す。表が無ければ版 2（`IN_PLACE_FROM`）で作る。版を書く前に、表を作るときの排他の中で版を読み直し、先に書かれていれば書き換えない。版 3 で作ると、旧版と同時に空の DB を開いたときに値が食い違い、旧版の `StoreFormatNewer` の文にクエリ引数の `password` が出る保存先が、移行の条件を確かめずにできるためである。版 1 はこれまでどおり作り直しの手順を示して止まる |
 | `open_existing` | 同上 | 変更 | 変えない | 表の版が `IN_PLACE_FROM` か `SCHEMA_VERSION` なら、書き換えずに開いて返す |
-| `migrating` | 同上 | 新設 | `migrating(url: str, root: Path, plan_id: str, deadline: float, body: Callable[[sa.Connection], T]) -> T` | 上の表の手順で旧版の操作を締め出したトランザクションを開き、締め出したことを接続の `info` に印として置いてから、`body(conn)` を呼ぶ。版の値は書き換えない（書き換えるのは `body` の中の `upgrade_version`）。`body` が例外なく返れば確定してその戻り値を返し、例外なら戻す。締め切りに届いたときは「締め切りに届いた後の扱い」の後始末をする。`plan_id` は、PostgreSQL で排他の後に試す計画のロックのキーに使う。PostgreSQL では、全体を上の「締め切りの守り方」のとおり `store_deadline.run` の中で動かす。締め出せなかった・接続できなかった・締め切りに届いたの区別と出す文は「異常系の処理」の表にある。SQLite の排他のロックはこの関数の中だけで取り、抜けるときに放す。呼び手は、この保存先を開いたまま呼ばない（自分の共有のロックと取り合って取れなくなるため） |
+| `migrating` | 同上 | 新設 | `migrating(url: str, root: Path, plan_key: int, deadline: float, body: Callable[[sa.Connection], T], pg: Optional[PgTerms] = None) -> T` | `PgTerms` は PostgreSQL だけが使う `old_stopped` と `confirm`（手順 4 の読み取り）を持つ。PostgreSQL では、`old_stopped`（同じ保存先を使う旧版がすべて止まっていると人が確かめたこと）が偽か、接続 URL のクエリ引数に `password`・`sslpassword` があれば、接続せずに `MigrationNotReady` で断る。呼び手は推測で真を渡さない。上の表の手順で旧版の操作を締め出したトランザクションを開き、締め出したことを接続の `info` に印として置いてから、`body(conn)` を呼ぶ。版の値は書き換えない（書き換えるのは `body` の中の `upgrade_version`）。`body` が例外なく返れば確定してその戻り値を返し、例外なら戻す。締め切りに届いたときは「締め切りに届いた後の扱い」の後始末をする。`plan_key` は、PostgreSQL で排他の後に試す計画のロックのキーに使う。PostgreSQL では、全体を上の「締め切りの守り方」のとおり `store_deadline.run` の中で動かす。締め出せなかった・接続できなかった・締め切りに届いたの区別と出す文は「異常系の処理」の表にある。SQLite の排他のロックはこの関数の中だけで取り、抜けるときに放す。呼び手は、この保存先を開いたまま呼ばない（自分の共有のロックと取り合って取れなくなるため） |
 | `upgrade_version` | `plugins/ndf/src/ndf/progress/store.py` | 新設 | `upgrade_version(conn: sa.Connection) -> None` | 表の版が `IN_PLACE_FROM` なら `SCHEMA_VERSION` へ書き換える（`value = 2` の行だけを更新する）。接続に `migrating` の印が無ければ `MigrationNeeded` を上げ、旧版を締め出していない接続では版を上げない |
 | `plan_lock_key` | `plugins/ndf/src/ndf/progress/lane/__init__.py` | 新設 | `plan_lock_key(plan_id: str) -> int` | 計画のロックの advisory lock のキーを返す。`lock_plan` と `migrating` の呼び手が同じキーを使うよう、今の `lock_plan` の中の計算を切り出す |
 | `MigrationNeeded` | `plugins/ndf/src/ndf/progress/store.py` | 新設（例外） | `class MigrationNeeded(Exception)` | 検査を通った書き込みが版 3 を要し、保存先が版 2 であることを、呼び手へ知らせる。利用者には見せない |
@@ -569,7 +569,7 @@ PostgreSQL の試し直しで接続をどう扱うかは、次の 2 つを比べ
 
 | 関数 | 条件 | 結果 |
 | --- | --- | --- |
-| `ensure_schema` | 表が無い | `_write_schema` で版 3 の表を作る |
+| `ensure_schema` | 表が無い | `_write_schema` で版 2 の表を作る |
 | `ensure_schema`・`open_existing` | 版 2 か 3 | 書き換えずに開く |
 | `ensure_schema` | 版 1 | `StoreBroken`（作り直しの手順。これまでどおり） |
 | `open_existing` | 表が無い・版 1 | `StoreNotReady`（これまでどおり） |
@@ -590,7 +590,7 @@ PostgreSQL の試し直しで接続をどう扱うかは、次の 2 つを比べ
 | `format_check` | 計画の `table_version` が 2 か 3 | 一致とみなす |
 | `format_check` | 計画の `table_version` がそれ以外 | `FormatMismatch`（これまでどおり） |
 
-この設計でも、`ndf lanes status` と、その中で呼ばれる `_where`・`_cmd_status`・`_ensure_keeper` は、どれも保存先を開くだけで、表の版を書き換えない（これまでも、版 2 の保存先を開いて書き換えることは無かった）。旧版の見守りプロセスが新しい版の `status` を呼んでも、保存先は版 2 のままである。`ndf lanes start --resume` も同じで、事前の確かめ（`_check_start` の `open_existing`）と、再開の書き込み（`open_store`）のどちらでも版 2 のまま進む。利用者が先に別のコマンドで保存先を移行する操作は要らない。
+この設計でも、`ndf lanes status` と、その中で呼ばれる `_where`・`_cmd_status`・`_ensure_keeper` は、どれも保存先を開くだけで、表の版を書き換えない（これまでも、版 2 の保存先を開いて書き換えることは無かった）。旧版の見守りプロセスが新しい版の `status` を呼んでも、保存先は版 2 のままである。`status` の `metrics.formats` の `table_version` には、自分の最新の版ではなく保存先の実際の版を載せる。旧版の見守りプロセスは完全一致で比べるので、版 2 の保存先なら新しい版へ引き継がれる。`ndf lanes start --resume` も同じで、事前の確かめ（`_check_start` の `open_existing`）と、再開の書き込み（`open_store`）のどちらでも版 2 のまま進む。利用者が先に別のコマンドで保存先を移行する操作は要らない。
 
 ### 内部のデータと定数
 
@@ -659,7 +659,7 @@ PostgreSQL の試し直しで接続をどう扱うかは、次の 2 つを比べ
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `ensure_schema`・`open_existing`・`ndf lanes status` | 版 2 の保存先を開いても、`status` を打っても、版は 2 のまま | 表が無い保存先は版 3 で作る | 版 1 はこれまでどおり止まる |
+| `ensure_schema`・`open_existing`・`ndf lanes status` | 版 2 の保存先を開いても、`status` を打っても、版は 2 のまま | 表が無い保存先は版 2 で作る | 版 1 はこれまでどおり止まる |
 | `lane add --replace` と移行 | ほかに開いているプロセスが無い版 2 の保存先で、中ほどの行の `--replace` が移行して成功し、版が 3 になり、表の列と既存の事象は変わらない | 末尾の行と先頭の行の `--replace` は成功し、保存先は版 2 のまま。実行中の行を指して断られた `--replace` と、輪（I21）で断られた `--replace` の後も、保存先は版 2 のまま | 走らせ直しの検査で断られると、移行ごと戻り、版は 2 のまま |
 | 版の検査を通った旧版の締め出し | `SCHEMA_VERSION` を 2 に差し替えて保存先を開いたままにする（旧版が版の検査を通った状態）。その間の中ほどの行の `--replace` は `MigrationBusy` で断られ、事象が増えない。旧版の側の `move` はそのまま通り、待ちは食い違わない。旧版が閉じた後の打ち直しは移行して通る | — | — |
 | `migrating`（PostgreSQL の試行） | DB の応答を差し替え、ロックの文が上限で失敗する場合に、トランザクションを戻して先に取ったロックがすべて放され、試し直しの前にロックを何も持たないこと。ロックの文が通った後、走らせ直しの前に `statement_timeout` が締め切りの残りへ置き直されること。表のロックで 2 回失敗して 3 回目で取れる場合に、張った接続が 1 本で、打った SQL が、表のロックで失敗した試行の 2 つずつを 2 回と、成功した試行の 3 つで、合わせて 7 つであること（「移行の手順」の比べた表） | 締め切りの残りが 1 回の試行の上限より短いとき、それ以上試さずに `MigrationBusy`。接続を張り終えた時点で残りが足りないときも、試さずに `MigrationBusy` | 表のロックとは別に確かめる。(1) 表を作るときのキーの `pg_try_advisory_xact_lock` が締め切りまで偽を返し続けると、表のロックの文を打たずに `MigrationBusy`。(2) 計画のキーが偽なら、表の排他をすぐ放して試し直す |

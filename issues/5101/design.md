@@ -126,7 +126,7 @@ E1・E5 は要求仕様のとおりで、この設計では変えない。
 | 同（`input`・`rows` で行を書いたレーンの、中ほどの未着手の行を指したとき） | I21 で断る | 変えない（断る） |
 | 同（末尾の未着手の行を指したとき） | 成功する。元のレーンの `after` は変えない | 変えない |
 | 同（元の行より前に終わっていない行が無く、後ろに未着手の行があるとき） | 成功する。元のレーンの `after` に移した先の行を足す | 変えない。レーンの種類によらず、元のレーンの `after` に移した先の行を足す（決定 5）。`set --after` で外せる |
-| 保存先の表の版（`ndf_progress_meta` の `schema_version`） | 2。開くたびに自分の版と比べ、保存先のほうが新しければ `StoreFormatNewer` で止まる | 3（新しく作る保存先）。表の版 2 の保存先は、開いても書き換えない。中ほどの行を移す `--replace` が検査をすべて通ったときに、その書き込みと同じトランザクションで、表の列を変えずに版の値だけを 3 へ書き換える。計画の `created` の `table_version` は 2 と 3 のどちらも受ける（「影響と危険」の「版の混ざり」） |
+| 保存先の表の版（`ndf_progress_meta` の `schema_version`） | 2。開くたびに自分の版と比べ、保存先のほうが新しければ `StoreFormatNewer` で止まる | 2（新しく作る保存先）と 3。表の版 2 の保存先は、開いても書き換えない。中ほどの行を移す `--replace` が検査をすべて通ったときに、その書き込みと同じトランザクションで、表の列を変えずに版の値だけを 3 へ書き換える。計画の `created` の `table_version` は 2 と 3 のどちらも受ける（「影響と危険」の「版の混ざり」） |
 | `ndf lanes status` の `items[].lanes`（レーンの要素） | `after` | `after` に加えて `tail_after`（object。基準の行のキー → array of string）。持たないレーンでは載せない |
 | `lane_changed` の事象の中身 | `touches`・`after` | `tail_after` を足せるようにする。キーがあれば、そのレーンの後ろの行の after の全体をその値で置き換える（空の object なら全体を空にする）。キーが無ければ、今の値をそのまま残す。`set --after`・`set --touches` が書く事象はキーを持たないので、保存済みの後ろの行の after は消えない |
 | `ndf lanes row cancel`（後ろの行の after だけが指す未着手の行） | 指す値はレーンの `after` だけなので、該当しない | 中止できる。待っていた行は待ちを満たしたとみなす（「不変条件」の下の「移した作業を取りやめる」） |
@@ -282,7 +282,7 @@ sequenceDiagram
   - 表の版が 3 になった保存先は、更新の前の版から読み取りも書き込みもできない。更新の前の版は、止まった操作の記録を何も書かないので、元の行と待ちは保存されたまま残る。新しい版で開き直せば、止まった所から続く
   - 計画の `created` に記録した `table_version` は、この版より前に作った計画と、版 2 の保存先で作った計画では 2 である。新しい版の `format_check` は、計画の `table_version` が 2 でも 3 でも受ける。この版より前に作った計画も、新しい版で行の状態と待ちを保ったまま再開でき、中ほどの行も移せる。詳しくは詳細設計書の「保存先の表の版」にある
   - 代償: PostgreSQL では、更新の前の版の操作が版の検査を通ってから、トランザクションで最初の SQL を打つまでの間は締め出せない。更新の前の版は、この間にロックを持たず、そのコードは変えられないためである（未決: この隙間の扱いは利用者の判断を待つ）。SQLite で、ほかのプロセスが締め切りの間ずっと保存先を開いていると移行できず、中ほどの行の `--replace` は断られる
-  - 代償: 表の版を上げた保存先は、NDF を前の版へ戻すと開けなくなる（`StoreFormatNewer` で止まり、記録は消えない）。前の版へ戻す場合は、新しい版へ上げ直すまで、その保存先の計画を進められない。見守りプロセス（`keep`）は、自分が起動したときの版の形の番号と、導入済みの新しい版の形の番号を比べる。違うと、耐久ワークフローを新しい版へ移さず、移さないことを知らせるだけである（`keep.py`）。形の番号には表の版（`SCHEMA_VERSION`）が入るので、NDF をこの版へ更新したときも、前の版へ戻したときも、耐久ワークフローは自動では移らない。オーガナイザーが、[parallel.md の「この設計のバージョンへの入れ替え」](../../plugins/ndf/skills/development-workflow/references/parallel.md) の手順（`ndf lanes stop` で止め、プラグインを入れ替え、`ndf lanes start --resume` で始め直す）で、入れ替えた版の耐久ワークフローを起動し直す
+  - 代償: 表の版を上げた保存先は、NDF を前の版へ戻すと開けなくなる（`StoreFormatNewer` で止まり、記録は消えない）。前の版へ戻す場合は、新しい版へ上げ直すまで、その保存先の計画を進められない。見守りプロセス（`keep`）は、自分が起動したときの版の形の番号と、導入済みの新しい版の形の番号を比べる。違うと、耐久ワークフローを新しい版へ移さず、移さないことを知らせるだけである（`keep.py`）。形の番号には保存先の実際の表の版が入るので、版 2 の保存先の計画は、NDF をこの版へ更新すると自動で移る。版 3 へ上げた保存先を前の版へ戻したときは移らない。そのときは、オーガナイザーが、[parallel.md の「この設計のバージョンへの入れ替え」](../../plugins/ndf/skills/development-workflow/references/parallel.md) の手順（`ndf lanes stop` で止め、プラグインを入れ替え、`ndf lanes start --resume` で始め直す）で、入れ替えた版の耐久ワークフローを起動し直す
 - **既存のテスト**: `test_plan_lane_add.py` には、中ほどの行を移して I21 で断られることを確かめる場合（`ids` の `I21`）がある。この入力は、この設計で成功するようになる。輪になる別の入力へ書き換える
 - **壊れうる箇所**: 後ろの行の after を読み落とした関数があると、後ろの作業が移した作業を待たずに実装へ入る。待ちを読む関数と、関数のあるファイルを次の表に挙げる。どれも受け入れ条件 3 と I18・I39 のテストで縛る
 
@@ -297,7 +297,7 @@ sequenceDiagram
 | `_compared_pairs` | `plugins/ndf/src/ndf/progress/plan/touches.py` | 値の変更を順序の変更として数える |
 | `_spec`・`_changed_spec` | `plugins/ndf/src/ndf/progress/lane/fold.py` | 初期値を空にし、キーの有無で残すか置き換えるかを分ける |
 | `format_check` | `plugins/ndf/src/ndf/progress/lane/__init__.py` | 計画の `table_version` が 2 でも 3 でも受ける |
-| `SCHEMA_VERSION`・`ensure_schema`・`migrating` | `plugins/ndf/src/ndf/progress/store.py` | 新しく作る表の版を 3 にし、版 2 の保存先は、後ろの行の after を要る書き込みと同じトランザクションで版の値だけを書き換える |
+| `SCHEMA_VERSION`・`ensure_schema`・`migrating` | `plugins/ndf/src/ndf/progress/store.py` | 読み書きできる表の版を 3 まで広げ（新しく作る保存先は版 2 のまま）、版 2 の保存先は、後ろの行の after を要る書き込みと同じトランザクションで版の値だけを書き換える |
 | `LaneSpec` | `plugins/ndf/src/ndf/progress/lane/types.py` | 後ろの行の after を持つ |
 | `wakeable_lanes`（後ろの行の after を持つ計画では、並びを `_after_depth` から行の深さ `_row_depth` に切り替える） | `plugins/ndf/src/ndf/progress/lane/rules.py` | 起動の並びを、後ろの行の after を持つ計画では行の単位のグラフの深さで決め、空きの絞り込みで後ろの行の after の値も読む |
 | `status` の表示 | `plugins/ndf/src/ndf/progress/plan/status_view.py` | レーンの要素に `tail_after` を出す |

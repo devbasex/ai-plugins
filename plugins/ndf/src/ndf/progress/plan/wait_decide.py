@@ -36,6 +36,8 @@ class Seen:
     # `wait` が読みの後に決めた値: この読みが警告で返る理由か・次の `wait` に通知済みのフラグが効くか
     keeper_warn: bool = False
     keeper_known: bool = False
+    # 保存先の移行に当たって読まなかった回か。真なら `last_seq` のほかの値は読んだ値ではない
+    skipped: bool = False
 
 
 def keeper_step(keeper: str, known: bool) -> tuple[bool, bool]:

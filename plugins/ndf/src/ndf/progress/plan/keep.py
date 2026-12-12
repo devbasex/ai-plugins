@@ -274,7 +274,7 @@ def probe(entry: Path, plan: str, cwd: Path, runner: Optional[Callable[..., Any]
         return None
     if "formats" not in metrics:
         return "missing"
-    return "same" if metrics["formats"] == lane.current_formats() else "different"
+    return "same" if lane.same_formats(metrics["formats"]) else "different"
 
 
 # `run` が起動する子のプロセスの口（テストは `poll`・`terminate`・`kill`・`wait`・`pid` を持つ偽を渡す）
