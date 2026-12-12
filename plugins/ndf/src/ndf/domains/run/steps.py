@@ -100,7 +100,7 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         git.run("commit", "-m", f"{data['commit']}\n\nRefs #{job.number}")
     if git.run("rev-list", "--count", f"{data['remote']}/{data['base']}..HEAD").strip() == "0":
         raise Failed("AI が何も変えなかった")
-    git.run("push", data["remote"], f"HEAD:refs/heads/{data['branch']}")
+    git.run("push", data["remote"], data["branch"])
     if "pr" not in data:
         body = f"{data['summary']}\n\nCloses #{job.number}\n"
         job.save(pr=job.outside.create_pr(data["branch"], data["base"], data["title"], body))
@@ -127,7 +127,7 @@ def _take_base(job: Job, git: Git) -> None:
     if merged.returncode != 0:
         files = git.run("status", "--short")
         raise Failed(f"{base} と衝突した", f"{base} をマージすると衝突した。マーカーが作業場所に残っている\n{files}\n{merged.stdout}")
-    git.run("push", remote, f"HEAD:refs/heads/{job.data['branch']}")
+    git.run("push", remote, job.data["branch"])
 
 
 def wrap_up(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
