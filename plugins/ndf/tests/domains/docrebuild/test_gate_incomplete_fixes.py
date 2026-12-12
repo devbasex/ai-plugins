@@ -129,35 +129,17 @@ def test_the_reason_of_an_unsafe_place_does_not_hold_its_path(tmp_path: Path, mo
 
 
 @pytest.mark.parametrize("text", ["利用者のメモ", "[]", json.dumps({**FOUND._asdict(), "check": C2})])
-def test_a_file_of_the_user_under_a_known_name_is_neither_replaced_nor_removed(tmp_path: Path, text: str) -> None:
-    """確認の id は共有されるので、同じ名前でも、その確認の中身でないファイルは置き換えず、消さない。"""
+def test_a_file_of_the_user_under_a_known_name_is_not_replaced(tmp_path: Path, text: str) -> None:
+    """確認の id は共有されるので、同じ名前でも、その確認の中身でないファイルは、記録も詳細も置き換えない。"""
     paths = [tmp_path / held_fix.outside_name(C1), tmp_path / f"reading-hold-{C1}.json"]
     for path in paths:
         path.write_text(text, encoding="utf-8")
-    with pytest.raises(OSError) as got:
-        held_fix.write_outside(tmp_path, FOUND)
-    held_fix.drop_files(tmp_path, C1, record=True, outside=True)
-    assert [p.read_text(encoding="utf-8") for p in paths] == [text, text] and str(tmp_path) not in str(got.value)
+    for write in (lambda: held_fix.write_outside(tmp_path, FOUND), lambda: held_fix.write_check_record(tmp_path, RECORD)):
+        with pytest.raises(OSError) as got:
+            write()
+        assert str(tmp_path) not in str(got.value)
+    assert [p.read_text(encoding="utf-8") for p in paths] == [text, text]
     assert len(list(tmp_path.iterdir())) == 2  # 一時ディレクトリを残さない
-
-
-def test_a_file_that_cannot_be_put_back_is_named_by_its_relative_place(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """移したファイルを元の名前へ戻せないときは、保存先の絶対パスを載せずに、回収先を相対名で知らせる。"""
-    path = tmp_path / held_fix.write_outside(tmp_path, FOUND)
-    real = os.rename
-
-    def replaced_around_the_move(src: str, dst: str, **fds: int) -> None:
-        path.unlink()
-        path.write_text("利用者のメモ", encoding="utf-8")
-        real(src, dst, **fds)
-        path.write_text("後から保存したメモ", encoding="utf-8")
-
-    monkeypatch.setattr(os, "rename", replaced_around_the_move)
-    with pytest.raises(OSError) as got:
-        held_fix.drop_files(tmp_path, C1, record=False, outside=True)
-    (kept,) = tmp_path.glob(".ndf-*/*")
-    assert kept.read_text(encoding="utf-8") == "利用者のメモ" and path.read_text(encoding="utf-8") == "後から保存したメモ"
-    assert str(kept.relative_to(tmp_path)) in str(got.value) and str(tmp_path) not in str(got.value)
 
 
 def test_a_listed_file_that_is_gone_is_skipped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -176,15 +158,6 @@ def test_a_listed_file_that_is_gone_is_skipped(tmp_path: Path, monkeypatch: pyte
     assert "Permission denied" in str(got.value) and str(tmp_path) not in str(got.value)
 
 
-def test_drop_leaves_the_detail_of_another_check(tmp_path: Path) -> None:
-    held_fix.write_outside(tmp_path, FOUND)
-    later = FOUND._replace(check=C2)
-    held_fix.write_outside(tmp_path, later)
-    held_fix.drop_files(tmp_path, C1, record=True, outside=True)
-    assert held_fix.outside_ref(tmp_path, 7, "design") == later
-    assert [p.name for p in tmp_path.iterdir()] == [f"outside-paths-{C2}.json"]
-
-
 def test_the_reference_is_the_last_detail_of_the_same_pr_and_gate(tmp_path: Path) -> None:
     """確認の記録が無くても、詳細のファイルだけから引く。別の PR・ゲートの詳細と、形の違う詳細は指さない。"""
     last = FOUND._replace(check=C2)
@@ -192,18 +165,6 @@ def test_the_reference_is_the_last_detail_of_the_same_pr_and_gate(tmp_path: Path
         os.utime(tmp_path / held_fix.write_outside(tmp_path, found), ns=(n, n))
     (tmp_path / f"outside-paths-{C4}.json").write_text(json.dumps({"check": C4, "paths": [STRAY]}), encoding="utf-8")
     assert held_fix.outside_ref(tmp_path, 7, "design") == last and held_fix.outside_ref(tmp_path, 7, "release") is None
-
-
-def test_drop_removes_only_the_named_kinds(tmp_path: Path) -> None:
-    held_fix.write_check_record(tmp_path, RECORD)
-    held_fix.write_check_record(tmp_path, replace(RECORD, check=C2))
-    held_fix.write_outside(tmp_path, FOUND)
-    held_fix.drop_files(tmp_path, C1, record=True, outside=False)
-    assert held_fix.read_check_record(tmp_path, C1) is None and held_fix.outside_ref(tmp_path, 7, "design") == FOUND
-    held_fix.drop_files(tmp_path, C1, record=True, outside=True)  # 記録はもう無い
-    assert [p.name for p in tmp_path.iterdir()] == [f"reading-hold-{C2}.json"]
-    held_fix.drop_files(tmp_path / "missing", C1, record=True, outside=True)
-    assert not (tmp_path / "missing").exists()
 
 
 # --- 範囲の外の変更（決定 2） -------------------------------------------------------------------------------------

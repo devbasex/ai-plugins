@@ -34,11 +34,11 @@ plugins/ndf/
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
-| `plugins/ndf/src/ndf/domains/docrebuild/held_fix.py` | 新設 | 欠けで止まる確認の直しを、作業場所の外に残し、取り込み直す | `adapters/git`・`adapters/publish` | モジュール `held_fix`・`CheckRecord`・`Hold`・`Outside` | `write_check_record`・`read_check_record`・`records_for`・`public_check`・`new_identifiers`・`commit_blobs`・`write_bundle`・`replace_bundle`・`fetch_bundle`・`BundleFetch`・`advance`・`fix_index`・`own_fix`・`merge_detached`・`write_outside`・`outside_ref`・`drop_files`（新設） |
+| `plugins/ndf/src/ndf/domains/docrebuild/held_fix.py` | 新設 | 欠けで止まる確認の直しを、作業場所の外に残し、取り込み直す | `adapters/git`・`adapters/publish` | モジュール `held_fix`・`CheckRecord`・`Hold`・`Outside` | `write_check_record`・`read_check_record`・`records_for`・`public_check`・`new_identifiers`・`commit_blobs`・`write_bundle`・`replace_bundle`・`fetch_bundle`・`BundleFetch`・`advance`・`fix_index`・`own_fix`・`merge_detached`・`write_outside`・`outside_ref`・`drop_files`（新設。`drop_files` は Task 7 で足す） |
 | `plugins/ndf/src/ndf/domains/docrebuild/gate.py` | 変更 | 承認の前の確認の流れ | `held_fix`・`records/reading` | モジュール `gate` | `hold_fixes`・`_resume_fix`・`_send_row`・`_align_local`（新設）、`drive_gate`・`open_review_again`・`same_tree`・`_outside_fixable`・`push_fixed`・`_push_head`（変更） |
 | `plugins/ndf/src/ndf/domains/records/reading.py` | 変更 | 読み手役の記録の読み書き | 無し | モジュール `reading` | `pending_review`（変更） |
 | `plugins/ndf/contracts/schemas/internal/reading-docs.schema.json` | 変更 | 読み手役の記録の行の形 | 無し | スキーマ | `state_dir` の欄（新設）、`review_pending` の必須に `gate`・`pr`・`state_dir`（変更） |
-| `plugins/ndf/src/ndf/contracts/worker_paths.py` | 変更 | リンクをたどらないファイルの読み書き | 無し | モジュール `worker_paths` | `remove_if`（新設）、`create_file`（引数 `owner_only` を足す） |
+| `plugins/ndf/src/ndf/contracts/worker_paths.py` | 変更 | リンクをたどらないファイルの読み書き | 無し | モジュール `worker_paths` | `create_file`（引数 `owner_only` を足す） |
 | `plugins/ndf/contracts/domains/ndf-files.json` | 変更 | NDF が書くファイルの表 | 無し | 表 | 確認の記録・詳細のファイル・bundle の行（新設） |
 | `plugins/ndf/src/ndf/progress/stages.py` | 変更 | 工程の定義と読み手役の引数 | 無し | モジュール `stages` | `reading_flags`（変更） |
 | `plugins/ndf/src/ndf/progress/folding.py` | 変更 | 工程の記録の畳み込み | `stages` | モジュール `folding` | `reading_args`（変更） |
@@ -58,14 +58,14 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `CheckRecord` | `held_fix.py` | 新設（型） | `dataclass(check: str, gate: str, pr: int, head: str, worktree: str, fixable: tuple[str, ...], candidates: tuple[str, ...], index: tuple[str, ...] = (), hold: Optional[Hold] = None, withdrawn: bool = False)` | 決定 1 の手順 1 の記録。`worktree` は確認を起動した作業場所の絶対パスで、後片付けが作業場所の有無を見るのに使う。`index` は手順 1 の時点の候補のパスのインデックスの行（`git ls-files -s -- <候補>` の出力の行）。`withdrawn` は設計書の決定 3 の手順 3b の取り下げの印 |
 | `Hold` | `held_fix.py` | 新設（型） | `NamedTuple(kind: str, paths: tuple[str, ...])` | 公開前の検査で保留にした検査の種類（`masked`・`new_identifier`）と文書の相対パス |
-| `write_check_record` | `held_fix.py` | 新設 | `write_check_record(state_dir: Path, rec: CheckRecord) -> None` | `reading-hold-<確認の id>.json` を所有者だけが読める形で書く（書き直しは置き換え） |
+| `write_check_record` | `held_fix.py` | 新設 | `write_check_record(state_dir: Path, rec: CheckRecord) -> None` | `reading-hold-<確認の id>.json` を所有者だけが読める形で書く。同じ名前のファイルが無ければ作り、同じ確認の記録があれば置き換える。それ以外のファイルがあれば、置き換えずに `OSError` を上げる |
 | `read_check_record` | `held_fix.py` | 新設 | `read_check_record(state_dir: Path, check: str) -> Optional[CheckRecord]` | 確認の id の記録を読む。無ければ None |
 | `records_for` | `held_fix.py` | 新設 | `records_for(state_dir: Path, pr: int, gate: str) -> list[CheckRecord]` | 保存先の記録のうち、PR の番号とゲートが同じものを書いた順に返す |
 | `Outside` | `held_fix.py` | 新設（型） | `NamedTuple(check: str, gate: str, pr: int, paths: tuple[str, ...])` | 詳細のファイルの中身。書いた確認の id・ゲート・PR の番号と、範囲の外の変更のパスを持つ |
 | `outside_name` | `held_fix.py` | 新設 | `outside_name(check: str) -> str` | 確認の id から、詳細のファイルの保存先からの相対名を返す |
 | `write_outside` | `held_fix.py` | 新設 | `write_outside(state_dir: Path, found: Outside) -> str` | `found` を `outside-paths-<確認の id>.json` に所有者だけが読める形で書き、保存先からの相対名を返す。同じ名前のファイルがあれば、置き換えずに `OSError` を上げる |
 | `outside_ref` | `held_fix.py` | 新設 | `outside_ref(state_dir: Path, pr: int, gate: str) -> Optional[Outside]` | 同じ PR・ゲートの詳細のファイルのうち、最後に書いたものの中身を返す。無ければ None。確認の id は確認の記録からではなく詳細のファイルから読むので、確認の記録を書けずに止まった回でも参照を返せる |
-| `drop_files` | `held_fix.py` | 新設 | `drop_files(state_dir: Path, check: str, *, record: bool, outside: bool) -> None` | 確認の id が `check` の記録と詳細のファイルのうち、指定した種類を消す（無ければ何もしない）。中身がその確認の形でないファイルは消さない |
+| `drop_files` | `held_fix.py` | 新設 | `drop_files(state_dir: Path, check: str, *, record: bool, outside: bool) -> None` | 確認の id が `check` の記録と詳細のファイルのうち、指定した種類を消す（無ければ何もしない）。保存先が `progress-work` の下でなければ、何も消さない。中身がその確認の形でないファイルも消さない。Task 7 で足す |
 | `check_state_dir` | `gate.py` | 新設 | `check_state_dir(state_dir: Path, git_of: Callable[[Path], git.Git], check: str) -> None` | 読み手役を起動する直前と、詳細のファイルを書く直前に、保存先に置くファイルが `git add` の対象にならないことを確かめる。対象になるなら `Precondition` を上げる |
 | `_outside_fixable` | `gate.py` | 変更 | 変えない | 範囲の外の変更があれば、パスを `write_outside` に書き、`gaps` には種類 `outside`・件数・確認の id・相対名の 1 件だけを載せる |
 | `same_tree` | `gate.py` | 変更 | 変えない | 変更が残って止まるとき、`outside_ref` が返すパスのうち今も変更が残っているものの件数と、確認の id・相対名を停止の理由に載せる |
@@ -74,8 +74,11 @@ plugins/ndf/
 
 確認の id は共有される結果にも載るので、利用者が同じ名前のファイルを保存先に置くことがありうる。名前だけでは NDF が書いたファイルだと言えないので、利用者のファイルを次のように守る。
 
-- 詳細のファイルを書くとき: 同じ名前のファイルが無い場合だけ、`worker_paths.create_file` で作る。この制約は確認の記録には当てない。確認の記録は同じ確認の中で書き直すので、`write_check_record` が置き換えで書く（上の表）
-- 確認の記録と詳細のファイルを消すとき: 中身がその確認の記録か詳細の形であるときだけ消す。`worker_paths.remove_if`（新設）が、ファイルを一時ディレクトリへ移してから、確かめたファイルのままかを、inode・更新時刻・中身で見直す。確かめた後に差し替えられたか保存し直されていれば、中身が同じでも消さずに元の名前へ戻す。元の名前に別のファイルができていて戻せなければ、一時ディレクトリに残し、その場所を保存先からの相対名で `OSError` の文に載せる
+- 初めて書くとき: 確認の記録も詳細のファイルも、同じ名前のファイルが無い場合だけ `worker_paths.create_file` で作る。あれば、置き換えずに `OSError` を上げる
+- 確認の記録を書き直すとき: 保留のマーカーや取り下げの印を足すために、同じ確認が記録を書き直すことがある。`write_check_record` は、今あるファイルを読み、同じ確認の id の記録の形だと確かめた場合だけ置き換える。詳細のファイルは書き直さない
+- 自動で消すとき: 工程が確認に渡す保存先（NDF の状態の保存先の `progress-work` の下に NDF が作るディレクトリ）でだけ消す。この中でも、中身がその確認の記録か詳細の形でないファイルは残す。利用者が CLI の `--state-dir` で直接指定した保存先では、自動では何も消さない。利用者もファイルを書く場所なので、中身を確かめてから消すまでの間に保存されたファイルを、消したり移したりするおそれがあるためである
+
+消す処理（`drop_files`）は、ファイルを消す時点を決める「再レビューの解消と消す時点」の実装（実装計画の Task 7）で、呼び出し側と一緒に足す。それまでは、確認の記録も詳細のファイルも消さない。
 
 bundle は中身から確認の id を読めないので、`drop_files` では消さない。bundle を消すのは、マージ先に届いたと確かめた `_drop_delivered` と、利用者が捨ててよいと答えた `discard_held` だけである。
 
@@ -93,27 +96,27 @@ bundle は中身から確認の id を読めないので、`drop_files` では�
 | 詳細のファイルを書く直前にだけ検査する | 0 回 | 範囲の外の変更が見つかった回だけ 1 回 | 使えない保存先でも、読み手役の実行（LLM の token と時間）を使い終えてから止まる |
 
 - `write_check_record`・`write_outside`
-  - 副作用: 保存先へのファイルの書き込み（一時ファイルへ書いてから公開する。リンクをたどらない）。`write_check_record` は同じ確認の記録を置き換え、`write_outside` は同じ名前のファイルがあれば作らない
+  - 副作用: 保存先へのファイルの書き込み（一時ファイルへ書いてから公開する。リンクをたどらない）。`write_check_record` が置き換えるのは、同じ確認の記録を書き直すときだけである。どちらも、ほかのファイルが同じ名前であれば作らない
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `write_check_record`・`write_outside` | 書けない | 保存先の権限・リンク・同じ名前のファイルがある（`write_outside`） | `OSError` | 呼び手へ上げる（`drive_gate` の今の捕捉が `precondition` にする） | `precondition` | 作業場所は動いていないので、`retry` で決定 1 の手順 1 からやり直す |
+| `write_check_record`・`write_outside` | 書けない | 保存先の権限・リンク・同じ名前のファイルがある（`write_check_record` では、同じ確認の記録を除く） | `OSError` | 呼び手へ上げる（`drive_gate` の今の捕捉が `precondition` にする） | `precondition` | 作業場所は動いていないので、`retry` で決定 1 の手順 1 からやり直す |
 | `read_check_record`・`records_for` | 形が違う | 手で書き換えた・古い形 | JSON と欄の確かめ | その記録を無いものとして扱い、結果の `warnings` に確認の id を載せる | `warnings` | その記録は使わずに進む。形の違う記録から、再レビュー待ちの行を補うことはしない（形の正しい記録からは、`_resume_fix` が今までどおり補う） |
 
 ### 既存の部品の再利用
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `write_check_record`・`write_outside` | `gate._put_file`・`worker_paths.write_file`・`worker_paths.create_file` | `grep -n "def _put_file" domains/docrebuild/gate.py`・`grep -n "def write_file\|def create_file" contracts/worker_paths.py` | `_put_file` と同じく、所有者だけが読める形で、リンクをたどらずに書く。`held_fix.py` は `gate.py` を import しないので、記録は `worker_paths.write_file`、詳細のファイルは `worker_paths.create_file`（引数 `owner_only` を足す）で書く |
+| `write_check_record`・`write_outside` | `gate._put_file`・`worker_paths.write_file`・`worker_paths.create_file` | `grep -n "def _put_file" domains/docrebuild/gate.py`・`grep -n "def write_file\|def create_file" contracts/worker_paths.py` | `_put_file` と同じく、所有者だけが読める形で、リンクをたどらずに書く。`held_fix.py` は `gate.py` を import しないので、初めて書くときは `worker_paths.create_file`（引数 `owner_only` を足す）、記録の書き直しは `worker_paths.write_file` で書く |
 | `records_for`・`outside_ref`・`drop_files` | 無し（確認の id ごとのファイルを PR で引く処理は無い） | `grep -rn "reading-hold" plugins/ndf`（0 件） | 新設する |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `write_check_record`・`read_check_record` | 書いた記録を読み戻せる | 保留のマーカーのある記録と無い記録 | 形の違うファイルは None と `warnings` |
+| `write_check_record`・`read_check_record` | 書いた記録を読み戻せる | 保留のマーカーのある記録と無い記録 | 形の違うファイルは None と `warnings`。同じ名前の、別の中身のファイルは置き換えない |
 | `records_for` | PR とゲートで絞れる | PR の番号の違う記録を返さない | — |
 | `_outside_fixable` | `gaps` が 1 件で、件数・確認の id・相対名を持ち、パスを持たない | 範囲の外の変更が無ければ `gaps` も詳細のファイルも無い | — |
 | `same_tree` | 範囲の外の変更で止まると、停止の理由に確認の id と相対名が載る。確認の記録が無くても載る | 詳細のファイルが無ければ今の文のまま | — |
@@ -362,7 +365,7 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 
 満たす決定: 決定 4
 
-分け方の理由: `--reviewed` に渡す値を、行のコミットから設計のレビューが読んだ head に変える。そのため、読み手役の引数を組む `stages.reading_flags` に、済んだステップの結果を渡す。解消の判定は `open_review_again` の最初に置く。ファイルを消す処理は `held_fix.drop` の 1 か所に置く。どの時点で何を消すかは、`gate.py` の呼び出し側で決める。
+分け方の理由: `--reviewed` に渡す値を、行のコミットから設計のレビューが読んだ head に変える。そのため、読み手役の引数を組む `stages.reading_flags` に、済んだステップの結果を渡す。解消の判定は `open_review_again` の最初に置く。確認の記録と詳細のファイルを消す処理は `held_fix.drop_files` の 1 か所に置く。どの時点で何を消すかは、`gate.py` の呼び出し側で決める。
 
 ### 関数の仕様
 
@@ -434,7 +437,7 @@ bundle の PR の番号を `spare` に足すのは、今の `after_merge` が、
 | --- | --- | --- | --- |
 | `reading_flags` | 行のコミットにマージを重ねた head を設計のレビューが読んだとき、`--reviewed` がその head | 戻した記録が無ければ今と同じく空 | レビューの結果が古い形なら `--reviewed` を渡さず、PR の head が行のコミットと同じでも `review_resolved` が書かれない |
 | `open_review_again` の解消 | `review_resolved` の後、bundle も詳細のファイルも無ければ確認の記録が消える。巻き戻しで `--state-dir` が変わっても、行が持つ保存先の記録を見つける | bundle か詳細のファイルが残っていれば、`review_resolved` の後も確認の記録が残る（push の後の bundle は PR のマージまで残る）。`open_review_again` が `outputs.review_again`（直したバージョンのレビューへ戻す結果）を返した時点では、まだ消えない | `--reviewed` が行のコミットを含まなければ解消しない |
-| `drop_files` の時点 | すべての宛先が行のコミットを含んでも bundle は消えない（止まる時点の push と `retry` の両方）。`review_resolved` の後も bundle があれば確認の記録は残る | 決定 1 の手順 4 と 5 の間で止まった回は記録を消さずに補完へ進む。範囲の外の変更が無く、コミットの前に止まった後に利用者が直しを捨てた回は、次の確認の `_resume_fix` が「どれにも当たらない」に当たった時点で記録が消える | PR の番号の違う 3 種のファイルを消さない |
+| `drop_files` の時点 | すべての宛先が行のコミットを含んでも bundle は消えない（止まる時点の push と `retry` の両方）。`review_resolved` の後も bundle があれば確認の記録は残る | 決定 1 の手順 4 と 5 の間で止まった回は記録を消さずに補完へ進む。範囲の外の変更が無く、コミットの前に止まった後に利用者が直しを捨てた回は、次の確認の `_resume_fix` が「どれにも当たらない」に当たった時点で記録が消える | PR の番号の違う 3 種のファイルを消さない。`progress-work` の下でない保存先では、どのファイルも消さない |
 | `_drop_delivered` | マージ済みで、取得した今のマージ先が含む bundle と記録を消す。`git fetch` は 1 回。明示した PR にも承認資料のコピーにも無い PR の bundle も、`spare` で照会されて消える | 開いている PR の head のブランチが bundle のコミットを含んでいても消さない | 届いていない bundle を消さず、結果に PR の番号と確認の id を載せる。手元のリモート追跡の git ref だけが bundle のコミットを含み、取得したマージ先が含まないときは消さない |
 | `discard_held` | 指定した PR の番号と確認の id の bundle と確認の記録だけが消える | 同じ PR のほかの確認の id の bundle は残る | 指定と一致する記録が無ければ何も消さず、理由を返す |
 | `_drop_stale_records` | 作業場所を消した後、bundle の無い確認の記録と詳細のファイルが消える（公開前の検査で保留した回を含む） | 作業場所が残っている記録は消さない | bundle のある記録は消さない |

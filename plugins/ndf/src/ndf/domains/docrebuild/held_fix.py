@@ -63,21 +63,11 @@ def _pathless() -> Iterator[None]:
     """保存先の操作の失敗を、絶対パスを載せない `OSError` に変える（停止の理由は共有される）。"""
     try:
         yield
-    except worker_paths.RetiredKept as exc:  # 移したファイルを取り出せるよう、回収先を保存先からの相対名で載せる
-        raise OSError(f"確認の保存先のファイルを元の名前へ戻せなかったので、消さずに残した（{_kept_places(exc)}）") from None
     except worker_paths.EntryError as exc:  # 例外の文は絶対パスを持つことがあるので、種類だけを載せる
         kind = exc.kind if isinstance(exc, worker_paths.EntryUnsafe) else type(exc).__name__
         raise OSError(f"確認の保存先のファイルを安全に読み書きできない（{kind}）") from None
     except OSError as exc:
         raise OSError(f"確認の保存先のファイルを読み書きできない: {exc.strerror or type(exc).__name__}") from None
-
-
-def _kept_places(exc: worker_paths.RetiredKept) -> str:
-    """戻せなかったファイルの元の名前と、保存先からの相対の回収先。"""
-    return "・".join(
-        f"{name} は確認の保存先の {path.parent.name}/{path.name} にある" if path is not None else f"{name} は回収先を確かめられない"
-        for name, path in exc.left
-    )
 
 
 @contextlib.contextmanager
@@ -99,10 +89,22 @@ def _opened_if_any(state_dir: Path) -> Iterator[Optional[worker_paths.WorkDir]]:
 
 
 def write_check_record(state_dir: Path, rec: CheckRecord) -> None:
-    """確認の記録を所有者だけが読める形で書く（書き直しは置き換え）。"""
-    hold = None if rec.hold is None else rec.hold._asdict()
+    """確認の記録を所有者だけが読める形で書く。初めて書くときは作るだけにし、置き換えるのは、同じ確認の記録を書き直すときだけ。
+
+    同じ名前の、同じ確認の記録でないファイルがあれば、置き換えずに `OSError`。"""
+    name = _held_name(RECORD, rec.check)
+    text = _json_text({**asdict(rec), "hold": None if rec.hold is None else rec.hold._asdict()})
     with _opened(state_dir) as wd:
-        worker_paths.write_file(wd, _held_name(RECORD, rec.check), _json_text({**asdict(rec), "hold": hold}), owner_only=True)
+        if _read_record(wd, rec.check) is not None:
+            worker_paths.write_file(wd, name, text, owner_only=True)
+            return
+        created = worker_paths.create_file(wd, name, text.encode("utf-8"), owner_only=True)
+    _refuse_taken(created, name)
+
+
+def _refuse_taken(created: bool, name: str) -> None:
+    if not created:
+        raise OSError(f"確認の保存先に同じ名前のファイル {name} があるので、置き換えない")
 
 
 def _json_text(value: Mapping[str, Any]) -> str:
@@ -214,8 +216,7 @@ def write_outside(state_dir: Path, found: Outside) -> str:
     name = outside_name(found.check)
     with _opened(state_dir) as wd:
         created = worker_paths.create_file(wd, name, _json_text(found._asdict()).encode("utf-8"), owner_only=True)
-    if not created:
-        raise OSError(f"確認の保存先に同じ名前のファイル {name} があるので、置き換えない")
+    _refuse_taken(created, name)
     return name
 
 
@@ -247,16 +248,3 @@ def outside_ref(state_dir: Path, pr: int, gate: str) -> Optional[Outside]:
             return None
         found = (_read_outside(wd, check) for check in reversed(_checks(wd, OUTSIDE)))
         return next((f for f in found if f is not None and (f.pr, f.gate) == (pr, gate)), None)
-
-
-def drop_files(state_dir: Path, check: str, *, record: bool, outside: bool) -> None:
-    """確認 `check` の記録と詳細のファイルのうち、指定した種類を消す。無ければ何もしない。
-
-    確認の id は共有されるので、名前だけでは NDF が書いたファイルだと分からない。中身が確認 `check` の形でないファイルは残す。"""
-    with _opened_if_any(state_dir) as wd:
-        if wd is None:
-            return
-        if record:
-            worker_paths.remove_if(wd, _held_name(RECORD, check), lambda data: _parse_record_bytes(data, check) is not None)
-        if outside:
-            worker_paths.remove_if(wd, outside_name(check), lambda data: _outside_of(data, check) is not None)
