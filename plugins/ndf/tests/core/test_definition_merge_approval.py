@@ -32,7 +32,9 @@ class _Hub:
 
     repo = "o/r"
 
-    def __init__(self, fork_env: Optional[str] = None, fork_project: Optional[str] = None, branches: Optional[dict[str, Any]] = None) -> None:
+    def __init__(
+        self, fork_env: Optional[str] = None, fork_project: Optional[str] = None, branches: Optional[dict[str, Any]] = None
+    ) -> None:
         self.fork_env, self.fork_project = fork_env, fork_project
         self.branches = branches or {}
         self.calls: list[tuple[str, str]] = []
@@ -55,13 +57,25 @@ class _Hub:
             else:
                 name = next((b for b in self.branches if f"refs/heads/{b}" in sel), None)
                 found = self.branches.get(name) if name else None
-                out[key] = None if name is None else {"target": {"oid": "t", "file": {"oid": found, "object": {"text": "{}"}} if found else None}}
+                out[key] = (
+                    None if name is None else {"target": {"oid": "t", "file": {"oid": found, "object": {"text": "{}"}} if found else None}}
+                )
         return out
 
 
-def _pair(base: str = "develop", *, base_env: Optional[str] = None, head_env: Optional[str] = None, default: str = "main",
-          project: Optional[str] = None, head_project: Optional[str] = None, default_env: Optional[str] = None,
-          trial_env: Optional[str] = "T", trial_commit: Optional[str] = TRIAL, base_project: Optional[str] = None) -> ConfigPair:
+def _pair(
+    base: str = "develop",
+    *,
+    base_env: Optional[str] = None,
+    head_env: Optional[str] = None,
+    default: str = "main",
+    project: Optional[str] = None,
+    head_project: Optional[str] = None,
+    default_env: Optional[str] = None,
+    trial_env: Optional[str] = "T",
+    trial_commit: Optional[str] = TRIAL,
+    base_project: Optional[str] = None,
+) -> ConfigPair:
     start = StartFacts(default, "9" * 40, project, default_env, "{}" if default_env else None)
     facts = DefinitionFacts(start, base_env, head_env, trial_commit, trial_env, base_project if base_project is not None else project)
     state = PullState(7, base, "feature", HEAD, False, False, None, None)
@@ -85,7 +99,14 @@ def test_pr_touches_follows_the_three_ordered_rules(tip: Any, head: Any, fork: A
 
 @pytest.mark.parametrize(
     ("text", "want"),
-    [(None, None), ("{", None), ("{}", None), (_project(production="release"), "release"), (_project(production=""), None), ('{"branch_strategy": 3}', None)],
+    [
+        (None, None),
+        ("{", None),
+        ("{}", None),
+        (_project(production="release"), "release"),
+        (_project(production=""), None),
+        ('{"branch_strategy": 3}', None),
+    ],
 )
 def test_production_of(text: Optional[str], want: Optional[str]) -> None:
     assert production_merge.production_of(text) == want
@@ -148,7 +169,14 @@ def test_production_pr_with_an_unchanged_production_definition_does_not_change()
 
 def test_production_pr_switching_the_start_to_a_different_definition_changes() -> None:
     project = _project(start="main", production="release")
-    pair = _pair("release", project=project, base_env="E", head_env="E", default_env="START", head_project=_project(start="other", production="release"))
+    pair = _pair(
+        "release",
+        project=project,
+        base_env="E",
+        head_env="E",
+        default_env="START",
+        head_project=_project(start="other", production="release"),
+    )
     hub = _Hub(fork_project=project, branches={"other": "OTHER"})
     got = release_config.definition_merge(hub, pair)  # type: ignore[arg-type]
     assert got.changes is True
@@ -156,7 +184,9 @@ def test_production_pr_switching_the_start_to_a_different_definition_changes() -
 
 def test_start_switch_to_the_default_branch_widening_the_definition_changes() -> None:
     old = _project(start="develop")
-    pair = _pair("main", project=old, base_env="E", head_env="E2", default_env="E", head_project=_project(), base_project=old, trial_env="E2")
+    pair = _pair(
+        "main", project=old, base_env="E", head_env="E2", default_env="E", head_project=_project(), base_project=old, trial_env="E2"
+    )
     hub = _Hub(fork_env="E", fork_project=old, branches={"develop": "E"})
     got = release_config.definition_merge(hub, pair)  # type: ignore[arg-type]
     assert (got.changes, got.touches, got.start_moves) == (True, True, True)
@@ -164,7 +194,9 @@ def test_start_switch_to_the_default_branch_widening_the_definition_changes() ->
 
 def test_start_switch_between_branches_with_the_same_absent_definition_does_not_change() -> None:
     old = _project(start="develop")
-    pair = _pair("main", project=old, base_env=None, head_env=None, default_env=None, head_project=_project(start="release"), base_project=old)
+    pair = _pair(
+        "main", project=old, base_env=None, head_env=None, default_env=None, head_project=_project(start="release"), base_project=old
+    )
     hub = _Hub(fork_project=old, branches={"develop": None, "release": None})
     got = release_config.definition_merge(hub, pair)  # type: ignore[arg-type]
     assert (got.changes, got.start_moves) == (False, True)
@@ -215,7 +247,16 @@ def test_ident_uses_the_trial_merge_definition_when_base_and_head_touch_differen
 
 def test_ident_of_a_start_switch_holds_the_target_start_definition() -> None:
     old = _project(start="develop")
-    pair = _pair("main", project=old, base_env="E", head_env="E", default_env="E", base_project=old, head_project=_project(start="release"), trial_env="E")
+    pair = _pair(
+        "main",
+        project=old,
+        base_env="E",
+        head_env="E",
+        default_env="E",
+        base_project=old,
+        head_project=_project(start="release"),
+        trial_env="E",
+    )
     pair = pair._replace(definition=pair.definition._replace(trial_project=_project(start="release")))  # type: ignore[union-attr]
     hub = _Hub(fork_project=old, branches={"develop": "E", "release": "R"})
     got = release_config.definition_merge(hub, pair)  # type: ignore[arg-type]
@@ -262,13 +303,15 @@ def test_read_pair_loads_the_definition_selections_in_the_same_query() -> None:
     pull = {"number": 7, "state": "OPEN", "merged": False, "headRefOid": HEAD, "headRefName": "f", "baseRefName": "main", "body": "",
             "mergeStateStatus": "CLEAN", "author": {"login": "o"}, "authorAssociation": "OWNER", "mergeCommit": None, "title": "t",
             "isInMergeQueue": False, "isCrossRepository": False, "mergedAt": None, "mergeQueueEntry": None}  # fmt: skip
-    hub = _PairHub({
-        "pull": pull,
-        "base_env": {"oid": "B"},
-        "head_env": {"oid": "H"},
-        "trial": {"potentialMergeCommit": {"oid": TRIAL, "file": {"oid": "T"}, "project": {"oid": "p", "object": {"text": "{}"}}}},
-        "start": {"name": "main", "target": {"oid": "9" * 40, "file": None, "project": None}},
-    })
+    hub = _PairHub(
+        {
+            "pull": pull,
+            "base_env": {"oid": "B"},
+            "head_env": {"oid": "H"},
+            "trial": {"potentialMergeCommit": {"oid": TRIAL, "file": {"oid": "T"}, "project": {"oid": "p", "object": {"text": "{}"}}}},
+            "start": {"name": "main", "target": {"oid": "9" * 40, "file": None, "project": None}},
+        }
+    )
     pair = release_config.read_pair(hub, 7, "main", HEAD)  # type: ignore[arg-type]
     assert set(hub.asked[0]) >= {"base_env", "head_env", "trial", "start"}
     facts = pair.definition
