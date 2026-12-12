@@ -169,6 +169,113 @@ def read_base(hub: GitHub, base_ref: str) -> BaseConfig:
     return BaseConfig(base, base_ref, base.tip)
 
 
+class StartFacts(NamedTuple):
+    """既定ブランチの名前・先頭のコミット・設定の本文・定義（開発の起点を決める材料。1 回の応答から取る。#5037）。
+
+    `project` は設定のファイルが無ければ None。`env_oid` は定義のファイルが無ければ None で、あって本文を読めなければ `env_text` が None。"""
+
+    default: str
+    tip: str
+    project: Optional[str]
+    env_oid: Optional[str]
+    env_text: Optional[str]
+
+
+class BranchEnv(NamedTuple):
+    """ブランチの先頭のコミットと、その定義のファイルの oid・本文（`StartFacts` の `env_*` と同じ意味）。"""
+
+    tip: str
+    env_oid: Optional[str]
+    env_text: Optional[str]
+
+
+def _file_selection(path: str, fields: str) -> str:
+    return f"file(path: {json.dumps(path)}) {{ {fields} }}"
+
+
+_TEXT = "object { ... on Blob { text } }"
+
+
+def _env_fields() -> str:
+    return f"oid {_file_selection(production_merge.ENVIRONMENTS_FILE, f'oid {_TEXT}')}"
+
+
+def start_selections() -> dict[str, str]:
+    """既定ブランチの名前・先頭・`.ndf/project.json` の本文・`.ndf/environments.json` の oid と本文を読む選択式（名前 → 選択）。"""
+    project = f"project: {_file_selection(production_merge.PROJECT_FILE, f'oid {_TEXT}')}"
+    return {"start": f"defaultBranchRef {{ name target {{ ... on Commit {{ {_env_fields()} {project} }} }} }}"}
+
+
+def _blob_of(node: object) -> tuple[Optional[str], Optional[str]]:
+    """`file(path:)` の応答から（oid, 本文）。ファイルが無ければ（None, None）。"""
+    if not isinstance(node, dict) or not isinstance(node.get("oid"), str):
+        return None, None
+    obj = node.get("object")
+    text = obj.get("text") if isinstance(obj, dict) else None
+    return node["oid"], text if isinstance(text, str) else None
+
+
+def _env_commit_of(target: object) -> Optional[tuple[str, Optional[str], Optional[str]]]:
+    if not isinstance(target, dict) or not isinstance(target.get("oid"), str):
+        return None
+    oid, text = _blob_of(target.get("file"))
+    return target["oid"], oid, text
+
+
+def start_facts_of(got: Mapping[str, Any]) -> Optional[StartFacts]:
+    """`start_selections` の応答（名前 → 値）から `StartFacts` を作る。形が違えば None。"""
+    node = got.get("start")
+    target = node.get("target") if isinstance(node, dict) else None
+    commit = _env_commit_of(target)
+    if commit is None or not isinstance(node, dict) or not isinstance(node.get("name"), str):
+        return None
+    project = target.get("project") if isinstance(target, dict) else None
+    project_oid, project_text = _blob_of(project)
+    if project_oid is not None and project_text is None:
+        return None  # 設定のファイルがあるのに本文を読めない（読めないものを無いものとして扱わない）
+    return StartFacts(node["name"], commit[0], project_text, commit[1], commit[2])
+
+
+def branch_env_selection(branch: str) -> str:
+    """ブランチ `branch` の先頭のコミットと、その `.ndf/environments.json` の oid・本文を読む選択式。"""
+    ref = json.dumps(f"refs/heads/{branch}")
+    return f"ref(qualifiedName: {ref}) {{ target {{ ... on Commit {{ {_env_fields()} }} }} }}"
+
+
+def commit_env_selection(sha: str) -> str:
+    """コミット `sha` の `.ndf/environments.json` の oid・本文を読む選択式。"""
+    return f"object(expression: {json.dumps(sha)}) {{ ... on Commit {{ {_env_fields()} }} }}"
+
+
+def until_env_selection(branch: str, until: str) -> str:
+    """ブランチ `branch` の、時刻 `until`（UTC）までの最後のコミットの `.ndf/environments.json` の oid・本文を読む選択式。"""
+    ref = json.dumps(f"refs/heads/{branch}")
+    return (
+        f"ref(qualifiedName: {ref}) {{ target {{ ... on Commit {{ history(until: {json.dumps(until)}, first: 1) "
+        f"{{ nodes {{ {_env_fields()} }} }} }} }} }}"
+    )
+
+
+def branch_env_of(node: object) -> Optional[BranchEnv]:
+    """`branch_env_selection` の応答から `BranchEnv`。ブランチが無ければ None。"""
+    return commit_env_of(node.get("target") if isinstance(node, dict) else None)
+
+
+def commit_env_of(node: object) -> Optional[BranchEnv]:
+    """`commit_env_selection` の応答（コミットの値）から `BranchEnv`。コミットが無ければ None。"""
+    commit = _env_commit_of(node)
+    return BranchEnv(*commit) if commit is not None else None
+
+
+def until_env_of(node: object) -> Optional[BranchEnv]:
+    """`until_env_selection` の応答から `BranchEnv`。時刻までのコミットが無ければ None。"""
+    target = node.get("target") if isinstance(node, dict) else None
+    history = target.get("history") if isinstance(target, dict) else None
+    nodes = history.get("nodes") if isinstance(history, dict) else None
+    commit = _env_commit_of(nodes[0]) if isinstance(nodes, list) and nodes else None
+    return BranchEnv(*commit) if commit is not None else None
+
+
 def release_differs(base: Mapping[str, Any], head: Mapping[str, Any]) -> bool:
     """マージ先と HEAD の `branch_strategy` のセクション（検査済み）で、リリースの設定（`release`）が違うか（キーの順は見ない）。"""
     return json.dumps(base.get("release"), sort_keys=True) != json.dumps(head.get("release"), sort_keys=True)

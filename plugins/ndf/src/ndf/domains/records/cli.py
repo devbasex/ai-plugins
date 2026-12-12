@@ -6,6 +6,8 @@
     ndf records handoff check <文書> [--trim --history <退避先>]
     ndf records usage stop                         # SubagentStop の hook の入力（標準入力）を使用量ログへ 1 行書く
     ndf records usage report --since <日付> --until <日付>   # JST の日付の期間の合計と閉じた課題の数
+    ndf records environments current               # 未公開環境の定義を GitHub の開発の起点から読み、状態と当たる範囲の文を出す
+    ndf records environments check [--file <F>]    # 手元の定義のファイルの形を確かめる（既定は .ndf/environments.json）
     ndf records mvv current --base <ブランチ> [--allow-mismatch]   # ベースブランチの承認済みの MVV を読み、本文をファイルに書く
     ndf records mvv signals --base <ブランチ>       # ベースブランチの MVV のバージョンで改訂の兆候を数える
     ndf records mvv answer [--version <バージョン>]         # 承認ゲートの回答（標準入力の JSON）を覆しの記録へ写す
@@ -54,6 +56,8 @@ from ndf.domains.records import (
     close_decide,
     close_release,
     design_check,
+    environments,
+    environments_decide,
     glossary,
     gws,
     handoff,
@@ -67,7 +71,7 @@ from ndf.domains.records import (
     spec,
     usage,
 )
-from ndf.core import acceptance_port, branch_strategy, durable, issue_body, start_point
+from ndf.core import acceptance_port, branch_strategy, durable, issue_body, production_merge, release_record, start_point
 from ndf.core.plan import runner as plan_runner
 from ndf.progress import command, definition, flow, invoke, model, stage_inputs, store
 from ndf.progress.invoke import INPUT_ENV
@@ -122,6 +126,33 @@ def _glossary_render(args: argparse.Namespace, root: Path) -> dict[str, Any]:
         return result.stopped(TOOL, "check_failed", f"用語集の文書が SSOT と違う: {len(differ)} 件", items=differ)
     verb = "今と違う" if args.check else "書いた"
     return result.result(TOOL, result.OK, f"用語集の文書: {verb}ファイル {len(differ)} 件", differ)
+
+
+def _environments_current(args: argparse.Namespace, root: Path) -> dict[str, Any]:
+    try:
+        d = environments.current(_hub(root))
+    except (GitError, github_mod.GitHubError) as exc:
+        d = environments.unread_github(exc)
+    principles = (contracts.contracts_dir() / mvv.PRINCIPLES).read_text(encoding="utf-8")
+    out = {
+        "state": d.state.value,
+        "base": d.base,
+        "commit": d.commit,
+        "names": sorted(environments_decide.active_names(d)),
+        "block": environments_decide.block(principles, d),
+    }
+    warnings = list(d.problems) if d.state == environments_decide.UNREADABLE else None
+    return result.result(
+        TOOL, result.OK, f"未公開環境の定義: {d.state.value}", warnings=warnings, outputs={release_record.ENVIRONMENTS: out}
+    )
+
+
+def _environments_check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
+    path = args.file if args.file is not None else root / production_merge.ENVIRONMENTS_FILE
+    problems = environments.check_file(path)
+    if problems:
+        return result.stopped(TOOL, "invalid", f"{path} を定義として読めない", items=[{"reason": p} for p in problems])
+    return result.result(TOOL, result.OK, "定義のファイルの形に合う" if problems is not None else "定義のファイルは無い")
 
 
 def _spec(args: argparse.Namespace, root: Path) -> dict[str, Any]:
@@ -830,6 +861,16 @@ def _parser() -> argparse.ArgumentParser:
     render.add_argument("--check", action="store_true", help="書かずに、今と違うファイルを出す")
     render.set_defaults(handler=_glossary_render)
     g.add_parser("meanings").set_defaults(handler=_glossary_meanings)
+    e = sub.add_parser(release_record.ENVIRONMENTS).add_subparsers(dest="action", required=True)
+    e.add_parser("current").set_defaults(handler=_environments_current)
+    check = e.add_parser("check")
+    check.add_argument(
+        "--file",
+        type=Path,
+        default=None,
+        help=f"検証するファイル。省略すると、対象リポジトリのルートにある `{production_merge.ENVIRONMENTS_FILE}` を検証する",
+    )
+    check.set_defaults(handler=_environments_check)
     _add_spec(sub)
     _add_handoff(sub)
     _add_usage(sub)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 import json
 
+import git_sandbox
 import pytest
 
 from ndf import contracts
@@ -400,3 +401,170 @@ def test_target_unchanged_is_false_when_the_stage_changes() -> None:
     before = ed.definition_of(raw(env("a", stage="development")))
     after = ed.definition_of(raw(env("a", stage="prelaunch")))
     assert not ed.target_unchanged(before, after, 0, 0)
+
+
+# --- 定義の取得（GitHub の照会。#5037 の受け入れ条件 4・6・7） ---
+
+from ndf.adapters.github import GitHubError  # noqa: E402
+from ndf.core import production_merge  # noqa: E402
+from ndf.domains.records import environments  # noqa: E402
+
+
+def project(**branches: str) -> str:
+    return json.dumps({"branch_strategy": {"branches": branches}})
+
+
+def blob(text: str | None) -> dict | None:
+    return None if text is None else {"oid": f"oid-{abs(hash(text))}", "object": {"text": text}}
+
+
+def commit(tip: str, env: str | None, **more: object) -> dict:
+    return {"oid": tip, "file": blob(env), **more}
+
+
+class FakeHub:
+    """`GitHub.aliased` の代わり。照会の回数と選択式を記録し、ブランチごとの値を返す。"""
+
+    def __init__(self, default: str = "main", cfg: str | None = None, branches: dict | None = None, fail: bool = False) -> None:
+        self.default, self.cfg, self.branches, self.fail = default, cfg, branches or {}, fail
+        self.calls: list[dict[str, str]] = []
+
+    def aliased(self, selections: dict[str, str]) -> dict:
+        self.calls.append(selections)
+        if self.fail:
+            raise GitHubError("down")
+        out: dict = {}
+        for key in selections:
+            if key == "start":
+                tip, env = self.branches.get(self.default, ("t0", None))
+                out[key] = {"name": self.default, "target": commit(tip, env, project=blob(self.cfg))}
+            elif key == "base":
+                found = self.branches.get(self._ref(selections[key]))
+                out[key] = None if found is None else {"target": commit(*found)}
+            elif key.startswith("c"):
+                out[key] = commit(key, DEV)
+            elif key == "until":
+                out[key] = {"target": {"history": {"nodes": [commit("u0", DEV)]}}}
+        return out
+
+    @staticmethod
+    def _ref(selection: str) -> str:
+        return selection.split("refs/heads/")[1].split('"')[0]
+
+
+DEV = raw(env()).decode()
+
+
+def test_start_of_decides_the_base_from_the_default_branch_settings() -> None:
+    assert production_merge.start_of(project(base="develop"), "main") == "develop"
+    assert production_merge.start_of(None, "main") == "main"
+    assert production_merge.start_of(project(production="main"), "main") == "main"
+    assert production_merge.start_of("{}", "main") == "main"
+    assert production_merge.start_of("{not json", "main") is None
+    assert production_merge.start_of(json.dumps({"branch_strategy": []}), "main") is None
+    assert production_merge.start_of(json.dumps({"branch_strategy": {"branches": "x"}}), "main") is None
+
+
+@pytest.mark.parametrize("base", ["", 3, None, []])
+def test_an_invalid_branches_base_does_not_fall_back_to_the_default_branch(base: object) -> None:
+    text = json.dumps({"branch_strategy": {"branches": {"production": "main", "base": base}}})
+    assert production_merge.start_of(text, "main") is None
+    d = environments.current(FakeHub(cfg=text, branches={"main": ("t1", DEV)}))
+    assert (d.state, d.cause) == (ed.UNREADABLE, ed.UnreadableCause.settings_broken)
+
+
+@pytest.mark.parametrize("cfg", [{"branch_strategy": None}, {"branch_strategy": {"branches": None}}], ids=["strategy", "branches"])
+def test_an_explicit_null_section_is_broken_settings_not_an_omitted_one(cfg: dict) -> None:
+    d = environments.current(FakeHub(cfg=json.dumps(cfg), branches={"main": ("t1", DEV)}))
+    assert (d.state, d.cause) == (ed.UNREADABLE, ed.UnreadableCause.settings_broken)
+
+
+def test_current_reads_the_default_branch_definition_with_one_query() -> None:
+    hub = FakeHub(branches={"main": ("t1", DEV)})
+    d = environments.current(hub)
+    assert (d.state, d.base, d.commit) == (ed.DEFINED, "main", "t1") and len(hub.calls) == 1
+
+
+def test_current_follows_branches_base_and_reads_it_with_a_second_query() -> None:
+    hub = FakeHub(cfg=project(base="develop"), branches={"main": ("t1", None), "develop": ("t2", DEV)})
+    d = environments.current(hub)
+    assert (d.state, d.base, d.commit) == (ed.DEFINED, "develop", "t2") and len(hub.calls) == 2
+
+
+def test_current_ignores_the_working_tree_branches_base_and_remote_head(tmp_path, monkeypatch) -> None:
+    # 条件 7: 手元の作業場所の定義・設定・refs/remotes/<remote>/HEAD を書き換えても、GitHub の値だけで決まる
+    git_sandbox.isolate_git(tmp_path, monkeypatch)
+    root = tmp_path / "r"
+    git_sandbox.sh(tmp_path, "init", "-q", str(root))
+    monkeypatch.chdir(root)
+    hub = FakeHub(branches={"main": ("t1", None)})
+    before = environments.current(hub)
+    (root / ".ndf").mkdir()
+    (root / ".ndf/environments.json").write_text(DEV)
+    (root / ".ndf/project.json").write_text(project(base="evil"))
+    git_sandbox.sh(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/evil")
+    assert environments.current(hub) == before
+    assert (before.state, before.base) == (ed.ABSENT, "main")
+
+
+@pytest.mark.parametrize(
+    ("hub", "cause"),
+    [
+        (FakeHub(fail=True), ed.UnreadableCause.query_failed),
+        (FakeHub(cfg="{broken"), ed.UnreadableCause.settings_broken),
+        (FakeHub(cfg=project(base="gone"), branches={"main": ("t1", None)}), ed.UnreadableCause.base_missing),
+        (FakeHub(branches={"main": ("t1", "{}")}), ed.UnreadableCause.definition_invalid),
+    ],
+    ids=["query-failed", "settings-broken", "base-missing", "definition-invalid"],
+)
+def test_current_is_unreadable_with_its_cause(hub: FakeHub, cause: ed.UnreadableCause) -> None:
+    d = environments.current(hub)
+    assert (d.state, d.cause, d.environments) == (ed.UNREADABLE, cause, ())
+    assert not ed.active_names(d)
+
+
+def test_current_without_the_file_is_absent() -> None:
+    assert environments.current(FakeHub(branches={"main": ("t1", None)})).state == ed.ABSENT
+
+
+def test_removing_the_definition_empties_the_block_and_unrelated_commits_keep_it() -> None:
+    # 条件 6: 定義を消したコミットで有効 0 件になり、定義に触れないコミットでは commit だけが変わる
+    principles = PRINCIPLES
+    with_def = environments.current(FakeHub(branches={"main": ("t1", DEV)}))
+    unrelated = environments.current(FakeHub(branches={"main": ("t2", DEV)}))
+    removed = environments.current(FakeHub(branches={"main": ("t3", None)}))
+    assert with_def.commit != unrelated.commit
+    assert ed.block(principles, with_def) == ed.block(principles, unrelated)
+    assert ed.active_names(removed) == frozenset() and ed.block(principles, removed) != ed.block(principles, with_def)
+
+
+def test_recheck_with_the_same_base_uses_one_query_and_reads_the_listed_commits() -> None:
+    before = ed.definition_of(raw(env()), base="main", commit="t1")
+    hub = FakeHub(branches={"main": ("t9", DEV)})
+    now, past = environments.recheck(hub, before, ["c1"])
+    assert now is not None and now.commit == "t9" and set(past) == {"c1"} and len(hub.calls) == 1
+
+
+def test_recheck_with_a_new_base_reads_it_with_one_more_query() -> None:
+    before = ed.definition_of(raw(env()), base="main", commit="t1")
+    hub = FakeHub(cfg=project(base="develop"), branches={"main": ("t1", DEV), "develop": ("t2", DEV)})
+    now, _ = environments.recheck(hub, before)
+    assert now is not None and now.base == "develop" and len(hub.calls) == 2
+
+
+def test_recheck_returns_none_when_the_query_fails() -> None:
+    before = ed.definition_of(raw(env()), base="main", commit="t1")
+    assert environments.recheck(FakeHub(fail=True), before) == (None, {})
+
+
+def test_check_file_is_none_for_a_missing_file_and_lists_problems_for_a_bad_one(tmp_path) -> None:
+    assert environments.check_file(tmp_path / "none.json") is None
+    good, bad = tmp_path / "good.json", tmp_path / "bad.json"
+    good.write_bytes(raw(env()))
+    bad.write_bytes(b"{}")
+    assert environments.check_file(good) == [] and environments.check_file(bad)
+
+
+def test_check_file_tells_an_unreadable_path_from_a_missing_one(tmp_path) -> None:
+    found = environments.check_file(tmp_path)  # ディレクトリは欠落ではない
+    assert found and "読めない" in found[0]

@@ -552,3 +552,60 @@ def test_5233_6_existing_refusal_tells_a_directory_from_a_link(tmp_path: Path) -
         os.close(dfd)
     assert as_dir is not None and as_link is not None
     assert as_dir != as_link
+
+
+# `ndf records environments current / check`（#5037）
+def test_environments_check_reports_a_bad_file_and_accepts_a_good_or_missing_one(
+    tmp_path: Path, capsys, last_result, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git_sandbox.isolate_git(tmp_path, monkeypatch)
+    root = tmp_path / "r"
+    git_sandbox.sh(tmp_path, "init", "-q", str(root))
+    monkeypatch.chdir(root)
+    code, got = _run(capsys, last_result, "environments", "check")
+    assert (code, got["status"]) == (0, "ok")
+    (root / ".ndf").mkdir()
+    (root / ".ndf/environments.json").write_text("{}")
+    code, got = _run(capsys, last_result, "environments", "check")
+    assert (code != 0, got["status"], got["cause"]["kind"]) == (True, "stopped", "invalid") and got["items"]
+    good = {"version": 1, "unreleased": [{"name": "開発", "stage": "development", "targets": ["DB"], "private": []}]}
+    (root / ".ndf/environments.json").write_text(json.dumps(good))
+    code, got = _run(capsys, last_result, "environments", "check")
+    assert (code, got["status"]) == (0, "ok")
+
+
+def test_environments_current_prints_the_state_names_and_block_and_warns_when_unreadable(
+    capsys, last_result, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from ndf.domains.records import environments, environments_decide
+
+    monkeypatch.setattr(records_cli, "_root", lambda args: tmp_path)
+    monkeypatch.setattr(records_cli, "_hub", lambda root, *a, **k: object())
+    good = environments_decide.definition_of(
+        json.dumps({"version": 1, "unreleased": [{"name": "開発", "stage": "development", "targets": ["DB"], "private": []}]}).encode(),
+        base="main",
+        commit="t1",
+    )
+    monkeypatch.setattr(environments, "current", lambda hub: good)
+    code, got = _run(capsys, last_result, "environments", "current")
+    out = got["outputs"]["environments"]
+    assert (code, out["state"], out["base"], out["commit"], out["names"]) == (0, "defined", "main", "t1", ["開発"])
+    assert "開発" in out["block"] and "warnings" not in got
+    broken = environments_decide.definition_of(b"{")
+    monkeypatch.setattr(environments, "current", lambda hub: broken)
+    code, got = _run(capsys, last_result, "environments", "current")
+    assert (code, got["outputs"]["environments"]["state"], got["outputs"]["environments"]["names"]) == (0, "unreadable", [])
+    assert got["warnings"]
+
+
+def test_environments_current_is_unreadable_when_the_github_client_cannot_be_made(
+    capsys, last_result, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def refuse(*_a: object, **_k: object) -> object:
+        raise records_cli.github_mod.GitHubError("認証が無い")
+
+    monkeypatch.setattr(records_cli, "_root", lambda args: tmp_path)
+    monkeypatch.setattr(records_cli, "_hub", refuse)
+    code, got = _run(capsys, last_result, "environments", "current")
+    assert (code, got["status"], got["outputs"]["environments"]["state"]) == (0, "ok", "unreadable")
+    assert got["warnings"] and got["outputs"]["environments"]["block"]

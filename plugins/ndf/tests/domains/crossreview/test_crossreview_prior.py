@@ -602,7 +602,7 @@ def signed(repos: Repos, tmp_path: Path) -> tuple[git.Git, dict, str]:
 def test_issue_4850_start_of_a_signed_off_round_is_the_signed_off_commit(signed) -> None:
     g, record, head = signed
     basis = scope_decide.Basis(reviewers=("codex",))
-    assert round_scope.start_of(g, record, basis, head) == record["signed_off"]["commit"]
+    assert round_scope.origin_start_of(g, record, basis, head) == record["signed_off"]["commit"]
     assert round_scope.previous_head(g, {"rounds": [record]}, basis, head) == record["signed_off"]["commit"]
 
 
@@ -616,10 +616,10 @@ def test_issue_4850_start_of_a_signed_off_round_is_the_signed_off_commit(signed)
 )
 def test_issue_4850_start_of_other_conditions_is_the_head_the_reviewers_read(signed, basis: scope_decide.Basis) -> None:
     g, record, head = signed
-    assert round_scope.start_of(g, record, basis, head) == record["head"]
+    assert round_scope.origin_start_of(g, record, basis, head) == record["head"]
 
 
 def test_issue_4850_start_of_a_signed_off_commit_gone_from_the_history_is_the_read_head(signed) -> None:
     g, record, head = signed
     record["signed_off"]["commit"] = "0" * 40
-    assert round_scope.start_of(g, record, scope_decide.Basis(), head) == record["head"]
+    assert round_scope.origin_start_of(g, record, scope_decide.Basis(), head) == record["head"]

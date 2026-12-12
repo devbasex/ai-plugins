@@ -83,7 +83,7 @@ worktree・チーム・内部（予告なく変えてよい）・[design-setting
 
 ## `.ndf/environments.json`（environments）
 
-Git で追跡し、NDF はリモートのベースブランチの先頭コミットから読む・チーム・内部（予告なく変えてよい）・[environments.schema.json](../../contracts/schemas/ndf-settings/environments.schema.json)。読む工程: `ndf records environments`（共通原則の C1〜C4 が当たるかを、ベースブランチ（`branch_strategy.branches.base` が指定するブランチ）の定義から決めるとき）
+Git で追跡し、NDF はリモートのベースブランチの先頭コミットから読む・チーム・公開・[environments.schema.json](../../contracts/schemas/ndf-settings/environments.schema.json)。読む工程: `ndf records environments`（共通原則の C1〜C4 が当たるかを、ベースブランチ（`branch_strategy.branches.base` が指定するブランチ）の定義から決めるとき）
 
 共通原則の C1〜C4 の当たる範囲を限る、未公開環境（開発環境と公開前の本番環境）の定義。このファイルは Git で追跡し、NDF はリモートのベースブランチ（リモートの既定ブランチにある `.ndf/project.json` の `branch_strategy.branches.base` が指定するブランチ。指定が無い場合はリモートの既定ブランチ）の先頭コミットから読む。公開リポジトリでは、このファイルのすべての欄に公開できる値だけを記入する。環境名には「開発環境」など、公開できる表示名を使う
 

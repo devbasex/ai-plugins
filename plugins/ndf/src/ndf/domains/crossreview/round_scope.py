@@ -32,7 +32,7 @@ class Since(NamedTuple):
 
 
 def previous_head(g: git.Git, state: Mapping[str, Any], basis: scope_decide.Basis, head: str) -> Optional[str]:
-    """相手役の一部が読めなかったラウンドを除いた最後のラウンドの起点（`start_of`）。今回の `basis` と合わないか、`head` の祖先で
+    """相手役の一部が読めなかったラウンドを除いた最後のラウンドの起点（`origin_start_of`）。今回の `basis` と合わないか、`head` の祖先で
     なければ、それより前のラウンドへは戻らずに None（PR の全差分を読む）。"""
     prev = latest_start(g, state, basis, head)
     return prev if prev is not None and _reachable_from(g, prev, head) else None
@@ -42,10 +42,10 @@ def latest_start(g: git.Git, state: Mapping[str, Any], basis: scope_decide.Basis
     """`previous_head` の、`head` の祖先かを確かめる前の起点。責了でないラウンドには git を起動しないので、全差分に決まるかも
     しれない `review-scope` はこれを使い、祖先かは範囲が決まった後に `descended` が確かめる。"""
     record = scope_decide.read_by_all_record(state, basis)
-    return None if record is None else start_of(g, record, basis, head)
+    return None if record is None else origin_start_of(g, record, basis, head)
 
 
-def start_of(g: git.Git, record: Mapping[str, Any], basis: scope_decide.Basis, head: str) -> str:
+def origin_start_of(g: git.Git, record: Mapping[str, Any], basis: scope_decide.Basis, head: str) -> str:
     """起点に選んだラウンド `record` からの差分の起点のコミット。責了したラウンドで、今回の比較の条件に合い
     （`scope_decide.starts_from_signed_off`）、責了としたコミットが `head` の祖先なら、そのコミット（責了の修正は読み直さない）。
     ほかは相手役が読んだ `head`（#4850 の決定 8）。"""
@@ -87,13 +87,13 @@ def _origin_and_range(
 
 
 def read_since(g: git.Git, state: Mapping[str, Any], basis: scope_decide.Basis, current: changes.Range) -> Optional[Since]:
-    """実装の PR の差分の起点（`read_origin` のラウンドの `start_of`）と、前の head からの差分に出ないので足すファイル。起点が
+    """実装の PR の差分の起点（`read_origin` のラウンドの `origin_start_of`）と、前の head からの差分に出ないので足すファイル。起点が
     無ければ None。"""
     found = _origin_and_range(g, state, basis, current.head)
     if found is None:
         return None
     record, previous = found
-    previous = previous._replace(head=start_of(g, record, basis, current.head))
+    previous = previous._replace(head=origin_start_of(g, record, basis, current.head))
     listed: changes.Listings = {}
     if previous.base == current.base:
         # 比較基点が同じなら新しく PR の変更になるファイルは無いので、差分を読まない

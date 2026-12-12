@@ -63,7 +63,7 @@ HELD = "held"
 STALL_KINDS = (STALLED, ASK_STALLED, ENDED, IDLE_CONDUCTOR)
 # 何もしていないとみなすまでの秒を持つ方針（`contracts/limits/parallel-run.idle.json`）
 IDLE_POLICY = "parallel-run.idle"
-# スプリントのステートマシンの待ち（`sprint_wait` が `ndf progress wait` の結果から決める）
+# スプリントのステートマシンの待ち（`sprint_state_of` が `ndf progress wait` の結果から決める）
 SPRINT_GATE, SPRINT_WORKING, SPRINT_IDLE, SPRINT_UNKNOWN = "gate", "working", "idle", "unknown"
 # ラッパーの状態のうち、止まりと読むもの（`ndf relay ls` の `state`）と、質問の止まりの原因（`stall`）
 WRAPPER_STALLED = "stalled"
@@ -130,7 +130,7 @@ def working_result(out: Mapping[str, Any]) -> bool:
     return out.get("status") == result.STOPPED and causes.kind_of(out.get("cause")) == "wait_timeout"
 
 
-def sprint_wait(out: Optional[Mapping[str, Any]]) -> str:
+def sprint_state_of(out: Optional[Mapping[str, Any]]) -> str:
     """`ndf progress wait <ID> --timeout 0` の結果 JSON から、スプリントの待ちの種類を決める。読めなければ `unknown`。"""
     if not out:
         return SPRINT_UNKNOWN
@@ -167,7 +167,7 @@ def judge(
     activity: Optional[Activity] = None,
     now: Optional[float] = None,
 ) -> Liveness:
-    """1 本のレーンの生死を決める。`row` はレーンの実行中の行（無ければ None）、`sprint` は `sprint_wait` の値、
+    """1 本のレーンの生死を決める。`row` はレーンの実行中の行（無ければ None）、`sprint` は `sprint_state_of` の値、
     `wrapper` はラッパーの一覧の行（一覧に無ければ None）、`listed` は一覧を読めたか、`activity` は conductor の活動
     （読まなければ None）、`now` は判定の時刻（省けば今の時刻）。"""
     if row is None:
@@ -271,7 +271,7 @@ def judge_lanes(lanes: Mapping[str, list[LaneRow]], probes: Probes, now: Optiona
         if row is None or name not in needs or row.sprint_id is None:
             out[name] = judge(row, SPRINT_UNKNOWN, None, False)
             continue
-        sprint = sprint_wait(probes.sprint(row.sprint_id))
+        sprint = sprint_state_of(probes.sprint(row.sprint_id))
         wrapper = table.get(probes.wrapper_name(name)) if table is not None else None
         verdict = judge(row, sprint, wrapper, table is not None)
         out[name] = judge(row, sprint, wrapper, True, probes.activity(name), now) if verdict.kind == ALIVE else verdict

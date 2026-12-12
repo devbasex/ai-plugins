@@ -492,7 +492,7 @@ def _sprint_of(spec: dict[str, Any], sid: str, observed: Mapping[str, Mapping[st
 
 def _observed_state(out: Mapping[str, Any] | None) -> str | None:
     """生死の判定が受けた `ndf progress wait` の結果から、工程の処理が動いているか（`working`）、記録は読めて動いていないか
-    （`idle`。成功か承認ゲートの回答待ち）。ほかの停止と結果なしは分からない（None）。`liveness.sprint_wait` はほかの停止も
+    （`idle`。成功か承認ゲートの回答待ち）。ほかの停止と結果なしは分からない（None）。`liveness.sprint_state_of` はほかの停止も
     `idle` にするので使わない。"""
     if out is None:
         return None

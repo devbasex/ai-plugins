@@ -16,6 +16,8 @@ from ndf import identity
 
 # 判定に読むマージ先の設定のファイル（リポジトリの根からのパス）
 PROJECT_FILE = identity.FIXED_WORDS["ndf_settings_dir"] + "/project.json"
+# 未公開環境の定義のファイル（リポジトリの根からのパス。#5037）
+ENVIRONMENTS_FILE = identity.FIXED_WORDS["ndf_settings_dir"] + "/environments.json"
 # `branch_strategy.release` の届け先の行の並びのキー
 DELIVERIES = "deliveries"
 
@@ -92,6 +94,34 @@ def judge(section: object, base: str) -> Verdict:
     if base != production:
         return Verdict.NOT_PRODUCTION
     return automatic_rows(section)
+
+
+def start_of(text: Optional[str], default: str) -> Optional[str]:
+    """既定ブランチの設定の本文 `text` から、開発の起点の名前を決める。
+
+    ファイルが無い（None）か、`branch_strategy`・`branches`・`base` のどれかの欄が無ければ既定ブランチ `default`。`base` が空でない
+    文字列ならその名前。JSON として読めない・`branch_strategy` か `branches` が object でない・`base` が空か文字列でなければ None
+    （起点を決められない）。明示された `null` は欄の省略と同じにせず、型の誤りとして None にする。
+    """
+    if text is None:
+        return default
+    try:
+        data = json.loads(text)
+    except ValueError:  # noqa: NDF401 ファイル: 読めない設定は起点を決められないとして None で返し、呼ぶ側が止める
+        return None
+    if not isinstance(data, dict):
+        return None
+    held = data
+    for key in ("branch_strategy", "branches"):
+        if key not in held:
+            return default
+        held = held[key]
+        if not isinstance(held, dict):
+            return None
+    if "base" not in held:
+        return default
+    base = held["base"]
+    return base if isinstance(base, str) and base else None
 
 
 def judge_project_text(text: Optional[str], base: str, *, source_repo: str, repo: str) -> Verdict:

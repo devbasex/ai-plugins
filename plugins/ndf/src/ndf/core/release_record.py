@@ -18,6 +18,8 @@ from ndf.values import filled
 RECORD_MARK = f"<!-- {identity.FIXED_WORDS['workflow_namespace']}:release-record -->"
 # 実環境の確認で反映を確かめた届け先の `confirmation` の値（この届け先だけが `evidence` を持つ）
 OBSERVED = "observed"
+# 公開した環境の名前の欄。`ndf records environments` のサブコマンド名と結果の `outputs` のキーにも使う
+ENVIRONMENTS = "environments"
 # 対応の記録の形を持つスキーマ（#4735。型と選び方は `ndf.domains.release.acceptance_record_decide`）と、リリース記録の JSON の対応の記録のキー
 ACCEPTANCE_SCHEMA_FILE = contracts.schema_path("release-verification")
 (ACCEPTANCE_KEY,) = contracts.schema_enum(ACCEPTANCE_SCHEMA_FILE, "/$defs/acceptance_key")
@@ -138,7 +140,7 @@ def _evidence_of(value: Any, confirmation: Mapping[str, str]) -> dict[str, Evide
 
 def _unversioned_of(got: Mapping[str, Any], base: Record) -> Record | None:
     """バージョン番号を持たないリポジトリの記録の項目を `base` に足す。形が違えば None。"""
-    environments, targets, commit = name_list(got.get("environments")), name_list(got.get("targets")), got.get("commit")
+    environments, targets, commit = name_list(got.get(ENVIRONMENTS)), name_list(got.get("targets")), got.get("commit")
     confirmation = got.get("confirmation")
     if environments is None or targets is None or not filled(commit) or not isinstance(confirmation, dict):
         return None
