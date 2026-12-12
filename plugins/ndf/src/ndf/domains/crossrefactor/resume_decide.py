@@ -78,7 +78,7 @@ class Action(StrEnum):
     KEEP = "keep"
 
 
-def identity_of(values: Mapping[str, Any]) -> dict[str, Any]:
+def rerun_identity(values: Mapping[str, Any]) -> dict[str, Any]:
     """再開で比べる値。`values` は引数の値で、`scope` は利用者が指定した並び、`candidates` はファイルの中身を渡す。
 
     状態ファイルから読み直した記録と比べられるよう、並びは JSON と同じ list にする。比べない引数は載せない。
@@ -89,7 +89,7 @@ def identity_of(values: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-def mismatched(saved: Mapping[str, Any], current: Mapping[str, Any], *, finished: bool) -> tuple[str, ...]:
+def rerun_mismatches(saved: Mapping[str, Any], current: Mapping[str, Any], *, finished: bool) -> tuple[str, ...]:
     """記録と今で違うキーの名前。`finished` は完了の記録と比べるか（偽なら最終ゲートの引数を比べない）。"""
     keys = (*USER_KEYS, *GATE_KEYS) if finished else USER_KEYS
     return tuple(k for k in keys if k not in saved or saved[k] != current[k])
@@ -169,7 +169,7 @@ def kept_segments(segments: Sequence[Mapping[str, Any]], reachable: Collection[s
     return [dict(s) for s in segments if s["end"] in reachable]
 
 
-def own_commits(segment_commits: Collection[str], merges: Sequence[Mapping[str, Any]], human: Collection[str]) -> frozenset[str]:
+def segment_own_commits(segment_commits: Collection[str], merges: Sequence[Mapping[str, Any]], human: Collection[str]) -> frozenset[str]:
     """記録の組のコミットと NDF が作ったマージのコミットから、人のコミット（`human`）を除いたもの。
 
     早送りの行は `merge` が相手側のコミットそのものなので数えない。

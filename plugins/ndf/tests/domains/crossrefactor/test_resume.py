@@ -28,7 +28,7 @@ GATE_CHANGES = {"required": ("test",), "ci_test": (), "local_test": True}
 
 
 def _identity(**changed: Any) -> dict[str, Any]:
-    return resume_decide.identity_of({**VALUES, **changed})
+    return resume_decide.rerun_identity({**VALUES, **changed})
 
 
 def _saved(**changed: Any) -> dict[str, Any]:
@@ -38,7 +38,7 @@ def _saved(**changed: Any) -> dict[str, Any]:
 
 @pytest.mark.parametrize("finished", [True, False])
 def test_the_same_arguments_match_the_record_read_back_from_the_state_file(finished: bool) -> None:
-    assert resume_decide.mismatched(_saved(), _identity(), finished=finished) == ()
+    assert resume_decide.rerun_mismatches(_saved(), _identity(), finished=finished) == ()
 
 
 @pytest.mark.parametrize(
@@ -56,18 +56,18 @@ def test_the_same_arguments_match_the_record_read_back_from_the_state_file(finis
 )
 def test_a_changed_argument_is_named_whether_the_run_finished_or_not(key: str, value: Any) -> None:
     for finished in (True, False):
-        assert resume_decide.mismatched(_saved(), _identity(**{key: value}), finished=finished) == (key,)
+        assert resume_decide.rerun_mismatches(_saved(), _identity(**{key: value}), finished=finished) == (key,)
 
 
 def test_gate_arguments_are_compared_only_with_a_finished_run() -> None:
-    assert resume_decide.mismatched(_saved(), _identity(**GATE_CHANGES), finished=False) == ()
-    assert set(resume_decide.mismatched(_saved(), _identity(**GATE_CHANGES), finished=True)) == set(GATE_CHANGES)
+    assert resume_decide.rerun_mismatches(_saved(), _identity(**GATE_CHANGES), finished=False) == ()
+    assert set(resume_decide.rerun_mismatches(_saved(), _identity(**GATE_CHANGES), finished=True)) == set(GATE_CHANGES)
 
 
 def test_a_key_missing_from_the_record_is_a_difference() -> None:
     saved = _saved()
     del saved["budget"]
-    assert resume_decide.mismatched(saved, _identity(), finished=False) == ("budget",)
+    assert resume_decide.rerun_mismatches(saved, _identity(), finished=False) == ("budget",)
 
 
 def test_identity_holds_the_digest_of_candidates_and_drops_values_that_do_not_change_the_result() -> None:
@@ -149,7 +149,7 @@ def test_own_commits_exclude_commits_people_made() -> None:
         # 早送りはマージのコミットを作らないので、`merge` は相手側のコミットそのもの
         {"source": "pr_head", "commit": "p1", "merge": "p1", "by": "ndf"},
     ]
-    assert resume_decide.own_commits({"s1", "h1"}, merges, {"h1"}) == {"s1", "m1"}
+    assert resume_decide.segment_own_commits({"s1", "h1"}, merges, {"h1"}) == {"s1", "m1"}
 
 
 def test_interrupted_commits_are_those_made_while_the_agent_ran() -> None:
