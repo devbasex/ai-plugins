@@ -130,7 +130,7 @@ def _urls(line: str) -> Iterator[_Found]:
         yield _Found("url", text, text, _is_loose(line, m.start()))
 
 
-def _is_code(name: str) -> bool:
+def _is_code_name(name: str) -> bool:
     """ドットでつないだ名前 `name` が、コードの名前だと分かるか。
 
     標準ライブラリに実在する名前（`os.getcwd`）と、大文字と小文字の混ざった語を含む名前（`git.Git`・`json.JSONDecodeError`）を数える。
@@ -154,7 +154,7 @@ def _is_host(name: str, *, called: bool, port: bool) -> bool:
         return True
     if last in _FILE_EXTENSIONS:
         return False
-    return port or not (called or name in _PRODUCT_NAMES or _is_code(name))
+    return port or not (called or name in _PRODUCT_NAMES or _is_code_name(name))
 
 
 def _hosts(line: str) -> Iterator[_Found]:
