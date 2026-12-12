@@ -17,7 +17,7 @@ from ndf import identity
 from ndf.adapters import agents, claude, claude_choice, git, git_remote
 from ndf.contracts import limits, writing
 from ndf.core.converge import participants
-from ndf.domains.crossreview import criteria_decide, experiment, push, resume_decide, reviewed_pr, store, threads
+from ndf.domains.crossreview import criteria_decide, experiment, push, resume_decide, reviewed_pr, scope_decide, store, threads
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import rounds_decide as rd
 from ndf.domains.crossreview.journal import FindingJournal
@@ -93,8 +93,9 @@ class FixRun(Protocol):
     readme_branch: Optional[str]
     readme_commit: Optional[str]
     readme_decl: Optional[criteria_decide.CopyDupDecl]
-    readme_offer: Optional[tuple[str, criteria_decide.CopyDupDecl]]
-    readme_handed: Optional[tuple[str, criteria_decide.CopyDupDecl]]
+    readme_blob: Optional[str]
+    readme_offer: Optional[criteria_decide.ReadmeOffer]
+    readme_handed: Optional[criteria_decide.ReadmeOffer]
 
     def round_stem(self, round_no: int, suffix: str) -> Path: ...
 
@@ -137,10 +138,10 @@ def _fix_prompt(
     lines += criteria_decide.unit_block(criteria_decide.FIXER, run.cfg.unit)
     if run.requirements_copy:
         lines.append(criteria_decide.fixer_requirements_copy())
-    readme = _readme_commit(run)
-    run.readme_offer = (readme, run.readme_decl) if readme is not None and run.readme_decl is not None else None
+    readme, decl, blob = _readme_commit(run), run.readme_decl, run.readme_blob
+    run.readme_offer = None if readme is None or decl is None or blob is None else criteria_decide.ReadmeOffer(readme, decl, blob)
     if run.readme_offer is not None:
-        lines.append(criteria_decide.fixer_copy_dup(*run.readme_offer))
+        lines.append(criteria_decide.fixer_copy_dup(run.readme_offer.commit, run.readme_offer.decl))
     block = criteria_decide.document_block(criteria_decide.FIXER, run.documents)
     lines += block if run.distinction else map(writing.without_distinction, block)
     # テストは run が選んで実行する（修正担当は hook の無い起動なので、指示で伝える。#4030・#4850 の決定 5）
@@ -212,7 +213,7 @@ def _readme_commit(run: FixRun) -> Optional[str]:
     if branch is None:
         return None
     if branch != run.readme_branch:
-        run.readme_branch = run.readme_commit = run.readme_decl = None
+        run.readme_branch = run.readme_commit = run.readme_decl = run.readme_blob = None
     if run.readme_declared is None and branch == run.mvv_branch:
         return None
     if run.readme_branch == branch:
@@ -268,12 +269,12 @@ def _adopted(run: FixRun, commit: str) -> Optional[str]:
     if decl is None:
         return _unadopted(run, why, retry) if why else None
     try:
-        state = git_remote.ensure_blob(run.g, run.remote, commit, decl.readme)
+        state, blob = git_remote.ensure_blob_id(run.g, run.remote, commit, decl.readme)
     except git.GitError:  # 本文が手元に無く、git を起動できない: 手順の追加だけを見送り、次のラウンドでやり直す（r1-4）
-        state = "unfetched"
+        state, blob = "unfetched", None
     if state != "present":
         return _unadopted(run, f"README が{_unready(state)}", state == "unfetched")
-    run.readme_commit, run.readme_decl = commit, decl
+    run.readme_commit, run.readme_decl, run.readme_blob = commit, decl, blob
     return commit
 
 
@@ -304,13 +305,13 @@ def _held(run: FixRun, session: Optional[claude.Session]) -> _Held:
     return _Held(chosen, claude.LaunchLog(meta if session is None else {**meta, "session_id": session.id}), chosen.conversation_env())
 
 
-def _restored(kept: resume_decide.Kept, session_id: str) -> _Held:
+def _held_from_state(kept: resume_decide.Kept, session_id: str) -> _Held:
     """状態ファイルから読み戻した会話の値。モデルと effort を選び直さず、引数にも足さない（#5304 の決定 10）。残した欄は使用量ログの行に
     だけ使い、プランの実行の欄は今の起動の値にする。effort の環境変数は、今の環境の値が会話に効かないよう最初の扱いに固定する。"""
     if kept.choice is None:
         return _Held(claude_choice.ChoiceRun(None), None, {})
     meta = {k: v for k, v in kept.choice.items() if k not in _PER_LAUNCH} | claude.launch_meta("fix", kept.choice.get("repo"))
-    chosen = claude_choice.ChoiceRun(None, request_try=kept.choice["request_try"])
+    chosen = claude_choice.ChoiceRun.without_choice(kept.choice)
     log = claude.LaunchLog(meta, seqs={session_id: kept.next_seq})
     return _Held(chosen, log, {identity.env_name("claude-effort-level"): kept.effort})
 
@@ -472,34 +473,47 @@ def _launch_fixer(run: FixRun, round_no: int, prompt: str, result_path: Path, la
 
 def _same_readme(run: FixRun) -> bool:
     """前の会話に渡した README の手順が無いか、今の起動で渡す手順と同じか。コミットだけが違えば（起動をまたぐ間にマージ先が進んだ）、
-    2 つのコミットの README の本文を比べる。読めなければ同じとしない。"""
+    確かめ済みの blob の ID を比べ、違うときだけ git を 1 回起動して、読ませるセクションの本文を比べる（README のほかのセクションの
+    変更では会話を捨てない。PR 5710 の r2-3・r2-4）。読めないかセクションが無ければ同じとしない。"""
     handed, offer = run.readme_handed, run.readme_offer
     if handed is None or handed == offer:
         return True
-    if offer is None or handed[1] != offer[1]:
+    if offer is None or handed.decl != offer.decl:
         return False
+    if handed.blob == offer.blob:
+        return True
     try:
-        before, now = run.g.pinned().blobs(*(f"{commit}:{decl.readme}" for commit, decl in (handed, offer)))
-    except git.GitError:
+        bodies = run.g.pinned().blobs(handed.blob, offer.blob)
+    except git.GitError:  # noqa: NDF401 外部コマンド: 同じ手順と確かめられないので、呼び手が新しい会話で始めて理由を過程へ残す
         return False
+    before, now = (
+        None if body is None else scope_decide.section_text(body.decode("utf-8", git.SURROGATE), offer.decl.section) for body in bodies
+    )
     return before is not None and before == now
 
 
+def _session_pool(run: FixRun, pool: Optional[str]) -> str:
+    """会話の記録を読み書きする区分。この起動が数える区分 `pool`（判定待ちのラウンドなら記録された区分）で、起動に `--round-pool` が
+    渡されていなければ空（読み書きしない。判定待ちの記録があっても、区分の無い起動は別の工程かを決められない。#5304 の決定 10・I4）。"""
+    return pool if pool and run.cfg.round_pool else ""
+
+
 def restore_session(run: FixRun, pool: str) -> None:
-    """状態ファイルの `fixer_session` を、この起動が数える区分 `pool` と今の PR で読み、続けるかの判断に使う値を `run` へ置く。"""
-    resumed = resume_decide.previous_of(run.data.get(store.FIXER_SESSION), pool, run.ref.current_pr)
+    """状態ファイルの `fixer_session` を、会話の区分（`_session_pool`）と今の PR で読み、続けるかの判断に使う値を `run` へ置く。"""
+    resumed = resume_decide.previous_of(run.data.get(store.FIXER_SESSION), _session_pool(run, pool), run.ref.current_pr)
     run.fixer_last, run.fixer_growth, run.fixer_first = resumed.previous, resumed.growth, resumed.first
     if resumed.previous is None or resumed.kept is None:
         return
-    run.fixer_last = resumed.previous._replace(carry=_restored(resumed.kept, resumed.previous.session_id))
+    run.fixer_last = resumed.previous._replace(carry=_held_from_state(resumed.kept, resumed.previous.session_id))
     if resumed.kept.readme is not None:
-        commit, code, readme, section = resumed.kept.readme
-        run.readme_handed = (commit, criteria_decide.CopyDupDecl(code, readme, section))
+        commit, code, readme, section, blob = resumed.kept.readme
+        run.readme_handed = criteria_decide.ReadmeOffer(commit, criteria_decide.CopyDupDecl(code, readme, section), blob)
 
 
-def _kept(run: FixRun, last: resume_decide.Previous) -> resume_decide.Kept:
+def _kept_with_session(run: FixRun, last: resume_decide.Previous) -> resume_decide.Kept:
     """会話 `last` と一緒に状態ファイルへ残す値。"""
-    readme = None if run.readme_handed is None else (run.readme_handed[0], *run.readme_handed[1])
+    handed = run.readme_handed
+    readme = None if handed is None else (handed.commit, *handed.decl, handed.blob)
     held: Optional[_Held] = last.carry
     if held is None or held.log is None:
         return resume_decide.Kept(readme)
@@ -508,13 +522,12 @@ def _kept(run: FixRun, last: resume_decide.Previous) -> resume_decide.Kept:
 
 
 def _save_session(run: FixRun) -> None:
-    """最後に起動した修正担当の記録を、状態ファイルの `fixer_session` へ写す（保存は呼び手）。会話を保存しない設定と、ラウンドの区分が
-    空の起動は書かない（空の区分どうしを同じ区分とみなして別の工程の会話を続けない。#5304 の I4）。区分は、起動の始めに決めた実際に
-    数える区分（`run.pool`）で、渡された `--round-pool` ではない。"""
-    last = run.fixer_last
-    if last is not None and run.cfg.settings.fixer_sessions and run.pool:
-        kept = _kept(run, last)
-        run.data[store.FIXER_SESSION] = resume_decide.saved_of(last, run.pool, run.fixer_growth, run.ref.current_pr, kept)
+    """最後に起動した修正担当の記録を、状態ファイルの `fixer_session` へ写す（保存は呼び手）。会話を保存しない設定と、会話の区分
+    （`_session_pool`）が空の起動は書かない（空の区分どうしを同じ区分とみなして別の工程の会話を続けない。#5304 の I4）。"""
+    last, pool = run.fixer_last, _session_pool(run, run.pool)
+    if last is not None and run.cfg.settings.fixer_sessions and pool:
+        kept = _kept_with_session(run, last)
+        run.data[store.FIXER_SESSION] = resume_decide.saved_of(last, pool, run.fixer_growth, run.ref.current_pr, kept)
 
 
 def _new_session() -> claude.Session:

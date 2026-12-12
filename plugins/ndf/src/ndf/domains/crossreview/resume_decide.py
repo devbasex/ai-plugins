@@ -58,7 +58,7 @@ def choose(previous: Optional[Previous], growth: int, margin: int, first: str = 
 
 class Kept(NamedTuple):
     """会話と一緒に状態ファイルへ残す値。`readme` は会話に渡した copy-dup の README の手順（コミット・対象のディレクトリ・README の
-    パス・セクション。渡していなければ None）、`choice` は使用量ログの行のための、会話の最初に選んだ値の欄（`ChoiceRun.meta`。選ばなかった
+    パス・セクション・README の blob の ID。渡していなければ None）、`choice` は使用量ログの行のための、会話の最初に選んだ値の欄（`ChoiceRun.meta`。選ばなかった
     会話は None）、`next_seq` は会話の次の行の `session_seq`、`effort` は会話の最初に子へ渡した effort の環境変数の値（外したなら None）。"""
 
     readme: Optional[tuple[str, ...]] = None
@@ -105,11 +105,9 @@ def _kept_of(raw: dict[str, Any]) -> Optional[Kept]:
     """記録のうち、会話と一緒に残した値。形が違えば None（README の手順が同じと確かめられない記録を使わない）。"""
     readme, choice, effort = raw.get("readme"), raw.get("choice"), raw.get("effort")
     seq = _whole_or_none(raw.get("next_seq"))
-    if readme is not None and not (isinstance(readme, list) and len(readme) == 4 and all(isinstance(v, str) for v in readme)):
+    if readme is not None and not (isinstance(readme, list) and len(readme) == 5 and all(isinstance(v, str) for v in readme)):
         return None
-    if choice is not None and not (isinstance(choice, dict) and _whole_or_none(choice.get("request_try")) is not None):
-        return None
-    if seq is None or not (effort is None or isinstance(effort, str)):
+    if seq is None or not (choice is None or isinstance(choice, dict)) or not (effort is None or isinstance(effort, str)):
         return None
     return Kept(None if readme is None else tuple(readme), choice, seq, effort)
 

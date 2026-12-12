@@ -418,11 +418,13 @@ def test_launch_fixer_relaunch_after_missing_conversation_does_not_use_the_previ
     assert run.fixer_last._replace(carry=None) == resume_decide.Previous(fresh_id, True, False, False, 130000, 1000000)
 
 
-_README_A = ("a" * 40, criteria_decide.CopyDupDecl("src/", "src/README.md", "## 規則"))
-_README_B = ("b" * 40, criteria_decide.CopyDupDecl("src/", "src/README.md", "## 規則"))
-
-
-_OLD, _NEW = b"old\n", b"new\n"
+_RULES = criteria_decide.CopyDupDecl("src/", "src/README.md", "## 規則")
+_README_A = criteria_decide.ReadmeOffer("a" * 40, _RULES, "1" * 40)
+_README_A_LATER = _README_A._replace(commit="b" * 40)
+_README_B = criteria_decide.ReadmeOffer("b" * 40, _RULES, "2" * 40)
+_OLD = "# 題\n\n前置き\n\n## 規則\n\n手順\n\n### 小見出し\n\n```\n## 例\nold\n```\n\n## 別\n\n本文\n".encode()
+_OTHER_SECTION = _OLD.replace("前置き".encode(), "変えた前置き".encode()).replace("本文".encode(), "変えた本文".encode())
+_NEW = _OLD.replace(b"old", b"new")
 
 
 @pytest.mark.parametrize(
@@ -431,11 +433,14 @@ _OLD, _NEW = b"old\n", b"new\n"
         (None, None, None, True),
         (None, _README_A, None, True),
         (_README_A, _README_A, None, True),
-        # マージ先が進んだだけで README の本文が同じなら、同じ手順なので続ける（PR 5710 の r1-1）
-        (_README_A, _README_B, [_OLD, _OLD], True),
+        # マージ先が進んだだけで README の blob が同じなら、git を起動せずに同じ手順とみなして続ける（PR 5710 の r1-1・r2-3）
+        (_README_A, _README_A_LATER, None, True),
+        # README が変わっても、読ませるセクションが同じなら続ける（PR 5710 の r2-4）
+        (_README_A, _README_B, [_OLD, _OTHER_SECTION], True),
         # マージ先が変わった・取得元を確かめられなくなった: 前の手順が履歴に残る会話を続けない（PR 5622 の r1-1）
         (_README_A, _README_B, [_OLD, _NEW], False),
         (_README_A, _README_B, [None, None], False),
+        (_README_A, _README_B, [b"x", b"y"], False),  # セクションが無い
         (_README_A, None, None, False),
     ],
 )
@@ -445,12 +450,14 @@ def test_launch_fixer_does_not_resume_a_conversation_given_another_readme(tmp_pa
     worktree.mkdir()
     run = _unit_run(tmp_path, worktree, _taken(100000))
     run.readme_handed, run.readme_offer = handed, offer
-    run.g = SimpleNamespace(pinned=lambda: SimpleNamespace(blobs=lambda *names: bodies))  # type: ignore[assignment]
+    read: list[tuple[str, ...]] = []
+    run.g = SimpleNamespace(pinned=lambda: SimpleNamespace(blobs=lambda *ids: read.append(ids) or bodies))  # type: ignore[assignment]
     launch = _ScriptedLaunch((130000,))
     _, how = fixer._launch_fixer(run, 2, "質問", tmp_path / "st" / "none.json", launch)
     assert _session_of(list(launch.specs[0].argv))[0] == ("--resume" if resumed else "--session-id")
     assert how == ("（会話を続けた）" if resumed else f"（新しい会話: {fixer.README_CHANGED}）")
     assert run.readme_handed == offer
+    assert read == ([] if bodies is None else [(handed.blob, offer.blob)])
 
 
 # --- #5304 の決定 8・10: 修正担当の上限と、会話の記録を状態ファイルへ残して続ける -----------------------------
@@ -505,7 +512,7 @@ def test_issue_5304_16_previous_of_a_broken_record_starts_a_new_conversation(raw
 
 def test_issue_5304_16_saved_of_round_trips_through_previous_of() -> None:
     previous = resume_decide.Previous("s1", True, False, True, None, 9)
-    kept = resume_decide.Kept(("c" * 40, "src/", "src/README.md", "## 規則"), {"request_try": 2}, 2, "high")
+    kept = resume_decide.Kept(("c" * 40, "src/", "src/README.md", "## 規則", "d" * 40), {"request_try": 2}, 2, "high")
     record = resume_decide.saved_of(previous, POOL, 7, PR, kept)
     assert record["pool"] == POOL and record["growth"] == 7
     assert json.loads(json.dumps(record)) == record
@@ -521,13 +528,14 @@ def test_issue_5304_16_choose_uses_the_given_reason_when_there_is_no_record() ->
 
 def test_issue_5304_16_save_session_writes_only_with_saved_sessions_and_a_pool(wt: Path, tmp_path: Path) -> None:
     run = _unit_run(tmp_path, wt, _taken(100000), growth=40)
-    fixer._save_session(run)
-    assert run.data == {}  # 区分が空の起動は書かない
     run.pool = POOL
+    fixer._save_session(run)
+    assert run.data == {}  # 区分を渡されない起動は、判定待ちの区分で数えていても書かない
+    run.cfg = replace(run.cfg, round_pool=POOL)
     fixer._save_session(run)
     assert run.data[store.FIXER_SESSION] == resume_decide.saved_of(_taken(100000), POOL, 40, PR)
     unsaved = _unit_run(tmp_path, wt, _taken(100000))
-    unsaved.pool, unsaved.cfg = POOL, replace(unsaved.cfg, settings=settings.ReviewSettings())
+    unsaved.pool, unsaved.cfg = POOL, replace(unsaved.cfg, round_pool=POOL, settings=settings.ReviewSettings())
     fixer._save_session(unsaved)
     assert unsaved.data == {}
 
@@ -661,13 +669,25 @@ def test_issue_5304_16_a_pending_round_uses_the_conversation_of_its_recorded_poo
     assert run.data[store.FIXER_SESSION]["pool"] == POOL
 
 
+def test_issue_5304_17_a_run_without_a_pool_leaves_the_conversation_of_a_pending_round(wt: Path, tmp_path: Path) -> None:
+    """区分を渡されない起動は、判定待ちのラウンドの区分で数えても、その区分の会話を続けず、記録も書き換えない（I4。PR 5710 の r2-1）。"""
+    run = _unit_run(tmp_path, wt, None)
+    run.data[store.PENDING_REVIEW] = {"record": {"pool": POOL}}
+    kept = run.data[store.FIXER_SESSION] = resume_decide.saved_of(_taken(100000), POOL, 40, PR)
+    drive._restore_fixer(run)
+    assert (run.pool, run.fixer_last, run.fixer_first) == (POOL, None, resume_decide.FIRST)
+    run.fixer_last = _taken(5)
+    fixer._save_session(run)
+    assert run.data[store.FIXER_SESSION] is kept
+
+
 def test_issue_5304_16_the_readme_given_to_the_conversation_is_restored(wt: Path, tmp_path: Path) -> None:
     """起動をまたいでも、会話に渡した README の手順を今の手順と比べられる（PR 5710 の r1-1）。"""
     run = _unit_run(tmp_path, wt, _taken(100000))
-    run.pool, run.readme_handed = POOL, _README_A
+    run.cfg, run.pool, run.readme_handed = replace(run.cfg, round_pool=POOL), POOL, _README_A
     fixer._save_session(run)
     again = _unit_run(tmp_path, wt, None)
-    again.data = json.loads(json.dumps(run.data))
+    again.cfg, again.data = run.cfg, json.loads(json.dumps(run.data))
     fixer.restore_session(again, POOL)
     assert again.readme_handed == _README_A
     _, how = fixer._launch_fixer(again, 2, "質問", tmp_path / "st" / "none.json", _ScriptedLaunch((130000,)))
@@ -677,7 +697,7 @@ def test_issue_5304_16_the_readme_given_to_the_conversation_is_restored(wt: Path
 def test_issue_5304_18_a_conversation_is_kept_per_pr_state_file(wt: Path, tmp_path: Path) -> None:
     """受け入れ条件 18: 会話の記録は PR ごとの状態ファイルにあり、別の PR の起動は同じ会話を使わない。"""
     first = _unit_run(tmp_path, wt, _taken(1))
-    first.pool = POOL
+    first.cfg, first.pool = replace(first.cfg, round_pool=POOL), POOL
     fixer._save_session(first)
     other = store.state_pr(tmp_path / "st", PR + 1)
     assert other.path != first.ref.path

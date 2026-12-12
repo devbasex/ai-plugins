@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import time
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional, Protocol
@@ -103,6 +104,12 @@ class ChoiceRun:
     charge_to: Optional[str] = None
     switched: bool = False
     _seen: bool = False
+
+    @classmethod
+    def without_choice(cls, meta: Mapping[str, Any]) -> ChoiceRun:
+        """別のプロセスが始めた会話を続ける起動。値は指定せず、保存した行の欄 `meta`（`meta()` の値）の番号の続きから数える。"""
+        count = meta.get("request_try")
+        return cls(None, request_try=count if isinstance(count, int) else 1)
 
     @property
     def model(self) -> Optional[str]:

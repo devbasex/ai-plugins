@@ -199,16 +199,17 @@ class _Run:
     distinction: bool = False  # 設計書か要求仕様のコピーを変えるか（偽なら書き分けの小見出しを外す。#4543）
     requirements_copy: bool = False  # 要求仕様のコピーを変えるか（修正担当への指示に扱いを足す。#4543）
     # 修正担当に copy-dup の直し方の README を読ませるかの確かめ（`fixer._readme_commit`。#5233）: PR の今のマージ先を読む口、
-    # きっかけを読んだか・きっかけで読んだ設定、最後に確かめたマージ先の名前・読ませるコミットとその設定
+    # きっかけを読んだか・きっかけで読んだ設定、最後に確かめたマージ先の名前・読ませるコミットとその設定と README の blob の ID
     pr_reader: Optional[threads.Reader] = None
     readme_checked: bool = False
     readme_declared: Optional[criteria_decide.CopyDupDecl] = None
     readme_branch: Optional[str] = None
     readme_commit: Optional[str] = None
     readme_decl: Optional[criteria_decide.CopyDupDecl] = None
+    readme_blob: Optional[str] = None
     # 今の起動で修正担当に渡す README の手順と、最後に起動した会話が受け取った手順（会話を続けるかの判断。PR 5622 の r1-1）
-    readme_offer: Optional[tuple[str, criteria_decide.CopyDupDecl]] = None
-    readme_handed: Optional[tuple[str, criteria_decide.CopyDupDecl]] = None
+    readme_offer: Optional[criteria_decide.ReadmeOffer] = None
+    readme_handed: Optional[criteria_decide.ReadmeOffer] = None
     # 今の席・この実行で座っている埋めた席・この実行の資料のディレクトリ（#3955）
     seats: list[str] = field(default_factory=list)
     filled: list[Filled] = field(default_factory=list)
@@ -362,7 +363,8 @@ def _start(cfg: RunConfig, reader_for: Optional[carry.ReaderFor], clean: report_
 
 
 def _restore_fixer(run: _Run) -> None:
-    """前の起動の修正担当の会話を、この起動が実際に数える区分（判定待ちのラウンドなら記録された区分）で読み戻す。"""
+    """前の起動の修正担当の会話を、この起動が実際に数える区分（判定待ちのラウンドなら記録された区分）で読み戻す。
+    起動に区分が渡されていなければ読み戻さない（`fixer.restore_session`）。"""
     fixer.restore_session(run, _run_pool(run))
 
 

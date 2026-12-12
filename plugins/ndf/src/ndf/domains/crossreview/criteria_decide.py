@@ -66,6 +66,14 @@ class CopyDupDecl(NamedTuple):
     section: str
 
 
+class ReadmeOffer(NamedTuple):
+    """修正担当に読ませる README の手順: 取得元を確かめたコミット・その設定・確かめた README の blob の ID（#5233・PR 5710 の r2-3）。"""
+
+    commit: str
+    decl: CopyDupDecl
+    blob: str
+
+
 # 設定の `limits` のラウンドの数のキー（設計 PR の通常ラウンド・実装 PR の通常ラウンド・予備延長枠の基本の大きさ。#5120）
 ROUND_KEYS = ("design_rounds", "code_rounds", "extension_rounds")
 

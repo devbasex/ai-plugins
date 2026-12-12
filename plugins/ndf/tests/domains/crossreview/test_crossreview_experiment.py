@@ -263,6 +263,7 @@ def test_a_fixer_restored_from_the_state_file_chooses_no_values_and_continues_it
     monkeypatch.setenv("NDF_LAUNCH_MODEL", "opus")
     run, fake = _held(tmp_path, saved=True), Fixer()
     run.ref, run.pool = SimpleNamespace(current_pr=41), "implement.g0.r0"
+    run.cfg.round_pool = run.pool
     _fix(run, 1, fake)
     run.fixer_last = run.fixer_last._replace(taken=True)
     fixer._save_session(run)
