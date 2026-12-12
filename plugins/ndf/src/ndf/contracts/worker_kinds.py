@@ -26,6 +26,8 @@ from ndf.contracts import internal, worker_paths
 KINDS_FILE = "worker/kinds.json"
 # 出したものを指す値の文脈のキー（作業の outputs・まとめたリリースの回答が書く。#4513）
 PRODUCT_VERSION = "product_version"
+# 変更要求の指摘の受け渡しに使う名前。作業の入力（指摘ファイル）・`when_input` のキー・結果の `outputs`（処理の記録）で同じ（#4431）
+CHANGE_REQUEST_KEY = "change_request"
 # 届け先の文脈のキー（作業 release の outputs・オーガナイザーの承認の記録が書く。#4513）
 DELIVERY = "delivery"
 NO_SOURCES: Mapping[str, str] = MappingProxyType({})

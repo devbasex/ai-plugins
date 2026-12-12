@@ -332,11 +332,22 @@ def _arg(value: Any) -> str:
 NO_EXTRA: Mapping[str, Any] = MappingProxyType({})
 
 
+# outputs の値をファイルから標準入力で渡す見本の後に書く 1 行（#4431）。ヒアドキュメントにしないのは、Tool がコマンドの全体を
+# `bash -c` の引数で渡し、本文がプロセスの引数に残るためである
+STDIN_LINE = (
+    "見本を打つ前に、outputs の値（JSON）を {file} へ書く。NDF が用意した空のファイルなので、`Read` で開いてから `Write` の Tool で書く"
+    "（保存先の下を `Write` で書かない規則は、このファイルには当てない）。指摘の引用と理由を、ヒアドキュメントを含むシェルのコマンドと"
+    " `--summary` に書かない。認証情報・個人情報・非公開の名前は、どの Tool の入力にも書き写さず、何の値かだけを書く（会話の記録に残るため）"
+)
+
+
 def _outputs_of(kind: str, result_file: Path, version_number: bool = False, extra: Mapping[str, Any] = NO_EXTRA) -> str:
     """結果ファイルに必ず入れる `outputs` のキーと `ndf contracts emit --outputs` の見本（無ければ「無し」の 1 行）。
 
     作業の定義の `outputs` に `extra`（入力に値があるときだけ足す出力の名前 → 値の見本。`when_input`）を足して組む。
-    見本の値は、`extra` の出力では定義の見本の形、ほかは `<値>` にする。
+    見本の値は、`extra` の出力では定義の見本の形、ほかは `<値>` にする。`extra` の値は変更要求の引用など秘密を含みうるので、
+    `extra` があるときの見本は、ほかの利用者から見えるコマンドの引数に書かず、`_write_prompt` が用意した私有のファイル
+    （`worker_paths.outputs_file`）から標準入力（`--outputs -`）で渡す形にする。
 
     出力に `product_version` を持つ作業には、返す値の形を 1 行で書く。形は `version_number`（`_work_handoff` が決め、
     `work_argv` の `--require-version-number` と同じ値）に従う（#4513）。
@@ -344,9 +355,13 @@ def _outputs_of(kind: str, result_file: Path, version_number: bool = False, extr
     names = [*work_kinds()[kind]["outputs"], *extra]
     if not names:
         return "結果ファイルに必ず入れる outputs: 無し"
-    shown = _arg(json.dumps({**dict.fromkeys(names, "<値>"), **extra}, ensure_ascii=False))
-    sample = f'ndf contracts emit --tool worker --status ok --summary "<1 行>" --outputs {shown} --out {_arg(result_file)}'
+    shown = json.dumps({**dict.fromkeys(names, "<値>"), **extra}, ensure_ascii=False)
+    file = worker_paths.outputs_file(result_file)
+    given, stdin = ("-", f" < {_arg(file)}") if extra else (_arg(shown), "")
+    sample = f'ndf contracts emit --tool worker --status ok --summary "<1 行>" --outputs {given} --out {_arg(result_file)}{stdin}'
     lines = [f"結果ファイルに必ず入れる outputs: {'・'.join(names)}", f"見本: {sample}"]
+    if extra:
+        lines += [f"outputs の値の形: {shown}", STDIN_LINE.format(file=file)]
     if PRODUCT_VERSION in names:
         lines.append(VERSION_NUMBER_LINE if version_number else DISTRIBUTION_ID_LINE)
     return "\n".join(lines)
@@ -423,7 +438,7 @@ def _extra_outputs(notes: Sequence[InputNote]) -> dict[str, Any]:
     return {name: shape for n in notes for name, shape in n.outputs.items()}
 
 
-def _write_prompt(wd: worker_paths.WorkDir, paths: worker_paths.ReportPaths, body: str) -> None:
+def _write_prompt(wd: worker_paths.WorkDir, paths: worker_paths.ReportPaths, body: str, private_outputs: bool = False) -> None:
     """開いた保存先で報告の一式を初期化し、起動指示を `<保存先>/<作業名>.prompt.md` へ書く。
 
     初期化は `ndf worker prepare` と同じ `worker_paths.reset_report`（空の報告を作り、前の完了マーカーと結果ファイルを
@@ -432,7 +447,14 @@ def _write_prompt(wd: worker_paths.WorkDir, paths: worker_paths.ReportPaths, bod
     で止める（`ndf worker run` が結果ファイルのリンクの先を消さない。#3877）。起動指示は初期化と同じ置き換えの中で
     報告より先に書き（`write`）、書けない・公開できないときは前の報告・完了マーカー・結果ファイルを残して止まる
     （拡張 ACL・所有者を保てないなど、書き込み可否の確かめに無い理由でも）。
+    `private_outputs` なら、worker が outputs の値を書く空のファイルを、所有者だけが読める権限で先に用意する（`Write` の Tool は
+    既存のファイルの権限を保つ）。偽なら前の試行のファイルを消す（#4431）。
     """
+    outputs = worker_paths.outputs_file(paths.result).name
+    if private_outputs:
+        worker_paths.write_file(wd, outputs, "", owner_only=True)
+    else:
+        worker_paths.remove_file(wd, outputs)
     worker_paths.reset_report(wd, paths, write=((paths.prompt.name, body),))
 
 
@@ -658,12 +680,12 @@ def _work_handoff(kind: str, state_dir: Path, cwd: Optional[str]) -> WorkHandoff
         claude_choice.precheck_values(cwd=workdir, retry=None if retry == "" else retry)
         notes = input_notes(kind, saved["values"], saved["inputs"])
         body = work_prompt(kind, saved, workdir, paths, version_number=version_number, notes=notes)
+        extra = tuple(_extra_outputs(notes))
         fd = _held_prompt(body)  # 前の報告一式を初期化する前に用意する（用意できなければ何も消さずに止まる）
         try:
-            _write_prompt(wd, paths, body)
+            _write_prompt(wd, paths, body, private_outputs=bool(extra))
             given = saved["inputs"].get("mode")
             mode = given if isinstance(given, str) else None
-            extra = tuple(_extra_outputs(notes))
             return WorkHandoff(
                 kind, wd.path, worker_paths.dir_id(wd), workdir, body, fd, mode=mode, version_number=version_number, extra_outputs=extra
             )

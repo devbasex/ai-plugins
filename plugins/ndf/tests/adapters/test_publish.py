@@ -256,6 +256,70 @@ def test_assume_public_does_not_look_up_a_bare_name_holding_a_secret(monkeypatch
     assert stub.asked == [] and secret not in got and "acme" not in got
 
 
+def test_guarded_each_keeps_only_repositories_confirmed_to_be_public() -> None:
+    # URL で出たリポジトリと書き先だけを 1 回で照会し、公開なら、URL の無い表記も含めて残す
+    stub = StubHub("acme/target", {"acme/target": "PUBLIC", "acme/open": "PUBLIC", "acme/closed": "PRIVATE"})
+    kept = "acme/open と acme/open#3 と acme/target と acme/target#4 と worker.py:71 と A / B と 公開計画.md"
+    url = "https://github.com/acme/open/pull/1#discussion_r12"
+    texts = [kept, f"{url} を見て、 （{url}）、 `{url}` と https://github.com/acme/closed と acme/closed#2。"]
+    got = publish.Publisher(stub, ACCOUNTS).guarded_each(texts)  # type: ignore[arg-type]
+    assert got == [kept, f"{url} を見て、 （{url}）、 `{url}` と {publish.PATH_TEXT} と {publish.PATH_TEXT}。"]
+    assert stub.asked == [["acme/closed", "acme/open", "acme/target"]]
+
+
+@pytest.mark.parametrize(
+    "word",
+    [
+        "acme/private",
+        "target-owner/internal-roadmap.md",
+        "docs/roadmap.md#2026",
+        "src/core/worker.py",
+        "lib/acme/private/a.go",
+        "vendor/github.com/acme/private/a.go",
+        "acme/private/issues",
+        "./acme/private/issues/12",
+        "acme%2Fprivate",
+        "lib\\acme\\private",
+        "https://github.com:443/acme/private",
+        "https://github.com/acme/pri%76ate",
+        "https://github.com/acme/open?next=acme/private",
+        "https://github.com/acme/open/blob/main/acme/private.md",
+        "git@github.com:acme/private.git",
+        "https://git.example.com/acme/private",
+        "docs/未公開計画.md",
+        "社内/計画（案）.md",
+        "https://example.com/?a=1,内部の値;b=(2)&c=3",
+        "https://github.com/acme/open/未公開",
+        "https://github.com/acme/open/issues/12非公開案件",
+        "https://github.com/acme/open/issues/12、非公開案件",
+        "docs/顧客、名簿.md",
+        "https://example.org/?project=顧客、案件名",
+        "./internal-plan.md",
+        "~/internal-plan.md",
+        "/internal-plan.md",
+        "internal-plan/",
+        'docs/案"顧客名".md',
+        'docs/案"顧客 名".md',
+        '顧客"計画 案"/a.md',
+    ],
+)
+def test_guarded_each_hides_every_other_slashed_word_without_asking(word: str) -> None:
+    stub = StubHub("target-owner/target", {})
+    got = publish.Publisher(stub, ACCOUNTS).guarded_each([f"参照 {word}、 `{word}` と ({word})."])  # type: ignore[arg-type]
+    assert got == [f"参照 {publish.PATH_TEXT}、 `{publish.PATH_TEXT}` と ({publish.PATH_TEXT})."]
+    assert stub.asked == []
+
+
+def test_guarded_each_hides_a_quoted_path_holding_spaces_and_reads_secrets_once_per_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[str] = []
+    real = publish.run_log.secret_spans
+    monkeypatch.setattr(publish.run_log, "secret_spans", lambda text, values=None: seen.append(text) or real(text, values))
+    texts = ['`docs/未公開、計画 案.md` と docs/"案 1".md を直す', f"C と {TOKEN}"]
+    got = publish.Publisher(StubHub(PUBLIC_REPO, {}), ACCOUNTS).guarded_each(texts)  # type: ignore[arg-type]
+    assert got == [f"`{publish.PATH_TEXT}` と {publish.PATH_TEXT} を直す", f"C と {publish.run_log.MASK}"]
+    assert seen == texts
+
+
 def test_spellings_of_one_repository_are_looked_up_once() -> None:
     # 大文字・小文字の違う同じリポジトリの参照は、照会の前にまとめて 1 件だけ問う。どの表記も伏せる
     stub = StubHub(PRIVATE_REPO, {})

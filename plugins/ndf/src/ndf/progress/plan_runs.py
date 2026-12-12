@@ -11,7 +11,7 @@ from typing import Any, Optional
 
 from ndf import contracts
 from ndf.contracts import internal, result, worker_paths
-from ndf.contracts.worker_kinds import Recorded
+from ndf.contracts.worker_kinds import CHANGE_REQUEST_KEY, Recorded
 from ndf.core import durable, route
 from ndf.core.plan import files as plan_files
 from ndf.core.plan import runner as plan_runner
@@ -186,9 +186,8 @@ def write_findings(template: str, run: StageRun, wd: worker_paths.WorkDir) -> No
     worker_paths.write_file(wd, FINDINGS_FILE, json.dumps({"items": items}, ensure_ascii=False) + "\n", owner_only=True)
 
 
-# 変更要求の指摘を書く、プランの実行の保存先（`values.json` と同じ場所）のファイルの名前と、それを指す工程の入力の名前（#4431）
+# 変更要求の指摘を書く、プランの実行の保存先（`values.json` と同じ場所）のファイルの名前（#4431）
 CHANGE_REQUEST_FILE = "change-request.md"
-CHANGE_REQUEST_INPUT = "change_request"
 
 
 def change_request_inputs(run: StageRun, work_dir: Path) -> dict[str, str]:
@@ -196,7 +195,7 @@ def change_request_inputs(run: StageRun, work_dir: Path) -> dict[str, str]:
 
     保存先は世代ごとに変わる（`<工程の id>/<ステップの id>-g<世代>`）ので、入力は世代ごとに組めば足りる。
     """
-    return {} if run.notes is None else {CHANGE_REQUEST_INPUT: str(work_dir / CHANGE_REQUEST_FILE)}
+    return {} if run.notes is None else {CHANGE_REQUEST_KEY: str(work_dir / CHANGE_REQUEST_FILE)}
 
 
 def write_change_request(run: StageRun, wd: worker_paths.WorkDir) -> None:

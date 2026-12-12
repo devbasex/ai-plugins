@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
@@ -24,6 +25,9 @@ from ndf.adapters import claude
 from ndf.contracts import internal, result, worker_paths
 from ndf.contracts.worker_kinds import PRODUCT_VERSION
 from ndf.contracts.exit_codes import GATE, OK, STOPPED
+from ndf.core import change_request
+
+log = logging.getLogger(__name__)
 
 # 結果 JSON の tool（このモジュールは `ndf worker run` の部品なので、サブコマンド `worker` の名前を使う）
 TOOL = cli.tool_of("ndf.core.worker")
@@ -54,11 +58,14 @@ def _output_gap(report: Mapping[str, Any], name: str, version_number: bool = Fal
     """必須の名前 `name` の欠け。結果ファイルの `outputs` に無いか、値が形に合わなければ欠け、合えば None。
 
     形は結果 JSON の `$defs/outputs` に加えて、工程の文脈の形（`contracts.internal.CONTEXT`。後の工程が読む形）でも確かめる。
+    `change_request` は有無だけを見る。スキーマの誤りの文は秘匿の前の値を含むので、形は `guard_change_request` が値を出さずに確かめる。
     `version_number` が真なら `product_version` を `$defs/version_number`（バージョン番号の形）でも確かめる（#4513）。
     """
     have = result.outputs_of(report)
     if name not in have:
         return {"kind": "output", "name": name, "reason": "作業の結果ファイルの outputs に無い"}
+    if name == change_request.OUTPUT_KEY:
+        return None
     errs = contracts.schema_errors({name: have[name]}, OUTPUTS_SCHEMA) or contracts.schema_errors({name: have[name]}, internal.CONTEXT)
     if not errs and version_number and name == PRODUCT_VERSION:
         errs = [f"バージョン番号（例 1.2.3）でない: {e}" for e in contracts.schema_errors(have[name], VERSION_NUMBER_SCHEMA)]
@@ -109,6 +116,62 @@ def require_outputs(report: Any, required: Sequence[str], *, version_number: boo
     if missing:
         return Checked({**report, "gaps": gaps_of(report) + missing}, None, tuple(g["name"] for g in missing))
     return Checked(report, {name: report["outputs"][name] for name in required}, ())
+
+
+def guard_change_request(checked: Checked, guard: change_request.Guard) -> Checked:
+    """確かめた outputs に `change_request` があれば、形の確かめと秘匿を通した値に置き換える（#4431）。
+
+    形の誤りは値を outputs から外し、欠け（`change_request`）を `gaps` に足す（`require_outputs` の欠けと同じ形。`outcome_of` が
+    incomplete にする）。形を通した項目だけを秘匿に通し、照会に失敗した項目は本文を保存せず `withheld` にする。
+    """
+    key = change_request.OUTPUT_KEY
+    if checked.outputs is None or key not in checked.outputs:
+        return checked
+    items, errs = change_request.check_items(checked.outputs[key])
+    if errs:
+        gap = {"kind": "output", "name": key, "reason": f"処理の記録の形が違う: {'; '.join(errs)}"}
+        rest = {k: v for k, v in checked.outputs.items() if k != key}
+        report = {**checked.report, "gaps": gaps_of(checked.report) + [gap]} if isinstance(checked.report, dict) else checked.report
+        return Checked(report, None if not rest else rest, (*checked.missing, key))
+    guarded = {"items": change_request.guard_items(items, guard)}
+    return Checked(checked.report, {**checked.outputs, key: guarded}, checked.missing)
+
+
+def drop_outputs_file(wd: worker_paths.WorkDir, result_file: Path) -> None:
+    """worker が outputs の値を書いた一時ファイル（`worker_paths.outputs_file`）を消す。秘匿の前の値を、受け渡しの後に残さない（#4431）。"""
+    name = worker_paths.outputs_file(result_file).name
+    try:
+        worker_paths.remove_file(wd, name)
+    except (worker_paths.EntryError, OSError) as exc:  # ファイル: 消せなくても、終えた作業の結果は返す
+        log.warning("outputs の一時ファイルを消せない", extra={"file": str(wd.path / name), "error": str(exc)})
+
+
+def seal_result(wd: worker_paths.WorkDir, name: str, report: Any, checked: Checked) -> None:
+    """結果ファイル `name` の `change_request` を、`guard_change_request` が伏せた値に書き換える。伏せた値が無ければ欄ごと外す（#4431）。
+
+    結果ファイルは作業の後も保存先に残るので、秘匿の前の引用と理由を残さない。`report` は書き換える前の結果ファイルの中身。
+    """
+    key = change_request.OUTPUT_KEY
+    have = result.outputs_of(report) if isinstance(report, dict) else {}
+    if key not in have:
+        return
+    rest = {k: v for k, v in have.items() if k != key}
+    if checked.outputs is not None and key in checked.outputs:
+        rest[key] = checked.outputs[key]
+    sealed = {k: v for k, v in report.items() if k != "outputs"} | ({"outputs": rest} if rest else {})
+    try:
+        worker_paths.write_file(wd, name, result.dumps_line(sealed) + "\n", owner_only=True)
+    except (worker_paths.EntryError, OSError) as exc:  # ファイル: 書き換えられなくても、終えた作業の結果は返す
+        log.warning("結果ファイルの処理の記録を伏せた値に書き換えられない", extra={"file": str(wd.path / name), "error": str(exc)})
+
+
+def settle_report(
+    wd: worker_paths.WorkDir, name: str, report: Any, required: Sequence[str], guard: change_request.Guard, *, version_number: bool = False
+) -> Checked:
+    """読んだ結果ファイルの outputs を確かめて伏せ（`require_outputs`・`guard_change_request`）、残る結果ファイルも伏せる（`seal_result`）。"""
+    checked = guard_change_request(require_outputs(report, required, version_number=version_number), guard)
+    seal_result(wd, name, report, checked)
+    return checked
 
 
 def outcome_of(
