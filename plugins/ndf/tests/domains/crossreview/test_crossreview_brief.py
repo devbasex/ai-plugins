@@ -7,14 +7,15 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import NamedTuple
 
 import pytest
 
-from ndf.domains.crossreview import cli, cli_brief, criteria_decide, fix_brief, reviewed_pr, settings, store
+from ndf.domains.crossreview import cli, cli_brief, criteria_decide, drive, fix_brief, reviewed_pr, reviewing, settings, store
 
 from ._repos import BRANCH, Repos, commit, run_cli, sh
-from .test_crossreview_run import IMPACT, PR, Fake, _run
+from .test_crossreview_run import PR, Fake, _run
 
 REQ, DESIGN, ADDED = "issues/7/requirements.md", "issues/7/design.md", "issues/7/design-detail.md"
 SPEC = "docs/specifications/done.md"
@@ -118,25 +119,35 @@ def test_run_hands_the_inputs_to_both_prompts_and_brief_writes_the_same_lines(
     assert (code, refused["cause"]["kind"]) == (2, "invalid"), refused
 
 
-def test_resuming_with_only_the_judge_keeps_the_documents_given_to_the_reviewers(work: Work, tmp_path: Path, capsys, monkeypatch) -> None:
-    """判定役は設計文書を受け取らないので、判定役だけの再開では、別の `--issue` を渡しても前の記録を変えない。"""
+def test_the_documents_are_noted_only_when_a_reviewer_is_launched(tmp_path: Path, monkeypatch) -> None:
+    """保存した相手役の結果を使う再開と、起動の前に止まったレビューは、最後に渡した設計文書の記録を変えない。"""
+    cfg = SimpleNamespace(brief_args=fix_brief.BriefArgs(issues=(99,)), every_section=False)
+    data = {store.BRIEF_DOCS: "前の記録"}
+    run = SimpleNamespace(cfg=cfg, data=data, ref=store.state_pr(tmp_path, PR), brief=fix_brief.BriefInput(), unread_reviews=None)
+    prep, launched = SimpleNamespace(head="h"), []
+    read = reviewing.Reviewed([], {}, False)
+    monkeypatch.setattr(drive, "_basis_of", lambda run: lambda head: None)
+    monkeypatch.setattr(reviewing, "remarks", lambda *a: None)
+    monkeypatch.setattr(reviewing, "remarks_file", lambda *a: None)
 
-    def interrupted(row: dict) -> dict:
-        raise KeyboardInterrupt
+    def refused(*args):
+        raise ValueError("起動の設定の不備")
 
-    heavy = {"text": "落ちる", "severity": "critical", "impact": IMPACT, "path": "doc.md", "line": 3}
-    # 本番の run は、PR を読めた時点で対象のリポジトリを状態ファイルへ書く（偽の環境はメモリにだけ置く）
-    state = store.state_pr(tmp_path / "st", PR)
-    store.write_object(state.path, {store.ORIGIN_KEY: PR, store.REPO_KEY: "o/r"})
-    kept = []
-    for script, issue in (({"codex": [[heavy]], "kiro": [[]]}, "7"), ({}, "99")):
-        fake = Fake(tmp_path / "st", script)
-        fake.verdict = interrupted
-        with pytest.raises(KeyboardInterrupt):
-            _run(capsys, monkeypatch, fake, work.wt, "--issue", issue)
-        assert len(fake.calls) == (2 if script else 0) and fake.judged
-        kept.append(store.read_state(state)[store.BRIEF_DOCS])
-    assert kept[0] == kept[1] and kept[0]["asked"][0] == [7]
+    def launching(run, round_no, prep, remarks, launch, held):
+        launch("起動")
+        return read
+
+    monkeypatch.setattr(reviewing, "kept", lambda *a: read)
+    monkeypatch.setattr(reviewing, "review_round", launching)
+    assert drive._round_results(run, 1, prep, launched.append) is read
+    monkeypatch.setattr(reviewing, "kept", lambda *a: None)
+    monkeypatch.setattr(reviewing, "review_round", refused)
+    with pytest.raises(ValueError):
+        drive._round_results(run, 1, prep, launched.append)
+    assert (launched, data[store.BRIEF_DOCS]) == ([], "前の記録")
+    monkeypatch.setattr(reviewing, "review_round", launching)
+    drive._round_results(run, 1, prep, launched.append)
+    assert launched == ["起動"] and data[store.BRIEF_DOCS]["asked"][0] == [99]
 
 
 def test_run_without_a_matching_document_keeps_the_rest_and_goes_on(work: Work, tmp_path: Path, capsys, monkeypatch) -> None:
@@ -283,16 +294,18 @@ def test_the_brief_is_not_published_where_others_can_replace_it(tmp_path: Path) 
     assert (shared / "brief.md").stat().st_mode & 0o777 == 0o600
 
 
-def test_publishing_never_replaces_or_deletes_what_is_already_there(tmp_path: Path) -> None:
-    """前の `brief` と同じ中身のファイルも、利用者が復元したものと見分けられないので、上書きも削除もしない。"""
+def test_publishing_again_reuses_the_same_content_and_never_replaces_another(tmp_path: Path) -> None:
     out = tmp_path / "brief.md"
     cli_brief._publish(out, "見出し\n1")
     before = (out.read_bytes(), out.stat().st_ino)
-    for body in ("見出し\n1", "見出し\n2"):
-        with pytest.raises(ValueError):
-            cli_brief._publish(out, body)
+    cli_brief._publish(out, "見出し\n1")  # 結果を受け取れずに実行し直しても、同じ結果になる
+    with pytest.raises(ValueError):
+        cli_brief._publish(out, "見出し\n2")
     assert (out.read_bytes(), out.stat().st_ino) == before
     assert [p.name for p in tmp_path.iterdir()] == ["brief.md"]
+    out.chmod(0o666)  # 中身が同じでも、ほかの利用者が書き換えられるファイルは使わない
+    with pytest.raises(ValueError):
+        cli_brief._publish(out, "見出し\n1")
 
 
 def test_a_missing_state_is_trusted_only_under_a_directory_others_cannot_write(tmp_path: Path) -> None:

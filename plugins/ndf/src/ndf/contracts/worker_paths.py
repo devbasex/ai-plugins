@@ -425,17 +425,17 @@ def create_file(wd: WorkDir, name: str, data: bytes, *, owner_only: bool = False
     アクセス権は作成のときの umask に従う（コミット済みの内容へ戻すファイルを、ほかの追跡ファイルと同じ権限で作るため。#4735）。
     `owner_only` なら、公開の前に所有者だけが読み書きできる権限（0600）にする（`write_file` の `owner_only` と同じ。要求仕様書の
     写しを、利用者のファイルを上書きせずに作るため。PR 5371 の r12-1）。
-    `unshared` なら、公開した名前をほかの利用者が差し替えられる場所では、公開せずに `EntryUnsafe`（`shared`）で止める。同じ親と
-    所有者を持つ一時ディレクトリで、公開の前に確かめる（公開した後に取り消すと、差し替えられた別のファイルを消しうる）。
+    `unshared` なら、公開した名前をほかの利用者が差し替えられる場所では、公開せずに `EntryUnsafe`（`shared`）で止める。一時
+    ディレクトリを作る前に確かめ、止めるときは何も作らず何も消さない（作ってから片付けると、差し替えられた別のものを消しうる）。
     """
     _check_name(name)
+    if unshared:
+        check_unshared(wd, own=True)
     tmp, tmp_fd = _make_tmp_dir(wd)
     owned: Optional[os.stat_result] = None
     created = False
     try:
         owned = _tmp_owned(tmp, tmp_fd)
-        if unshared:
-            check_unshared(wd, tmp)
         fd = os.open("data", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644, dir_fd=tmp_fd)
         created = True
         with os.fdopen(fd, "wb") as f:

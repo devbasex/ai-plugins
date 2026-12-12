@@ -167,16 +167,20 @@ def _approval_base(g: git.Git, wt: Path, args: argparse.Namespace, host: Host) -
 
 
 def _publish(out: Path, body: str) -> None:
-    """`body` を所有者だけが読み書きできる（0600）新しいファイル `out` にする。既にあるものは、`brief` が前に書いたファイルでも
-    上書きも削除もしない（中身が同じでも、利用者が復元かコピーしたファイルと見分けられない）。ほかの利用者が差し替えられる場所か、
-    既にある名前なら `ValueError`、書けなければ `OSError`。"""
+    """`body` を所有者だけが読み書きできる（0600）新しいファイル `out` にする。既にあるものは上書きも削除もしない。中身がこれから書く
+    内容と同じで、ほかの利用者が書き換えられないファイルなら、それをそのまま使う（結果を受け取れずに同じ引数で実行し直しても、同じ
+    結果になる）。違うものがあるか、ほかの利用者が差し替えられる場所なら `ValueError`、書けなければ `OSError`。"""
+    data = f"{MARK}\n{body}".encode()
     try:
         with worker_paths.open_or_create(out.parent) as wd:
-            made = worker_paths.create_file(wd, out.name, f"{MARK}\n{body}".encode(), owner_only=True, unshared=True)
+            if worker_paths.create_file(wd, out.name, data, owner_only=True, unshared=True):
+                return
+            worker_paths.check_unshared(wd, out.name)
+            same = worker_paths.read_bytes(wd, out.name, trusted=True) == data
     except worker_paths.EntryError as exc:
-        raise ValueError(f"--out {out} の親のディレクトリは、ほかの利用者が中身を差し替えられるか、安全に開けない: {exc}") from exc
-    if not made:
-        raise ValueError(f"--out {out} に既にファイルがあるので書かない。別のパスを渡す")
+        raise ValueError(f"--out {out} は、通常のファイルでないか、ほかの利用者が差し替えられるので使わない: {exc}") from exc
+    if not same:
+        raise ValueError(f"--out {out} に中身の違うファイルが既にあるので書かない。別のパスを渡す")
 
 
 def _write(args: argparse.Namespace, wt: Path, host: Host) -> tuple[Path, list[str]] | int:

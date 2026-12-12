@@ -647,8 +647,7 @@ def _round_results(run: _Run, round_no: int, prep: reviewing.Prepared, launch: L
         run.remarks = [*run.remarks, *run.unread_reviews()]
         run.unread_reviews = None
     remarks = reviewing.remarks_file(run, round_no, reviewing.remarks(run, prep))
-    fixer.keep_brief_docs(run)
-    got = reviewing.review_round(run, round_no, prep, remarks, launch, held)
+    got = reviewing.review_round(run, round_no, prep, remarks, fixer.noting_docs(run, launch), held)
     if got.silent:
         # 誰も差分を読めないまま収束と判定しない（#3893）。状態ファイルはこのラウンドを持たないので、直して打ち直せば続く。
         # precondition の詳細は手元にだけ返るので、標準エラーのログを絶対パスで示す（PR 4461 の r3-1）
