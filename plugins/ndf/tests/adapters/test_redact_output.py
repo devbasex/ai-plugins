@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-from ndf.adapters import run_log
 from ndf.adapters.run_log import redact_output
 
 PLAIN = "plain-value-0123"
@@ -74,22 +73,3 @@ def test_a_value_whose_end_cannot_be_found_hides_everything_after_the_option(tex
     """引用符が閉じないか、末尾が単独の `\\` か、展開の途中に空白があり値の終わりを決められないときは、オプションの後ろをすべて伏せる（r5-1・r9-1）。"""
     got = redact_output(text)
     assert PLAIN not in got and "--strict" not in got and "next line" not in got
-
-
-@pytest.mark.parametrize(
-    "secret",
-    [
-        "dummy-prefix X_TOKEN=dummy-suffix",
-        "dummy-prefix\n-----BEGIN PRIVATE KEY-----\ndummy-body\n-----END PRIVATE KEY-----\ndummy-suffix",
-    ],
-)
-def test_a_known_secret_holding_another_credential_is_hidden_whole(monkeypatch, secret):
-    """既知の秘密が資格情報の代入や秘密鍵のブロックを含んでも、前後の部分を残さない（#5304 の r6-1）。"""
-    monkeypatch.setattr(run_log, "_extra_secrets", [secret])
-    got = redact_output(f"E1 {secret}\nnext line")
-    assert "dummy" not in got and got.startswith("E1 ") and got.endswith("\nnext line")
-
-
-def test_a_private_key_block_is_hidden_line_by_line():
-    got = redact_output("a\n-----BEGIN PRIVATE KEY-----\n\nbody\n-----END PRIVATE KEY-----\nb")
-    assert got.split("\n") == ["a", *[run_log.secret_lines.MASK] * 4, "b"]

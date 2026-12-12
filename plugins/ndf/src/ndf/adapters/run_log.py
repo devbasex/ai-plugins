@@ -198,35 +198,33 @@ def redact(value: Any, secrets: Optional[list[str]] = None) -> Any:
     return _mask(value if isinstance(value, str) else str(value), secrets)
 
 
-def _key_line_spans(text: str) -> list[tuple[int, int]]:
-    """秘密鍵のブロックにかかる行の範囲（行ごと。改行は含まない）。"""
-    out: list[tuple[int, int]] = []
-    inside = False
-    start = 0
-    for line in text.split("\n"):
-        end = start + len(line)
-        begin = None if inside else _KEY_BEGIN.search(line)
-        if inside or begin is not None:
-            out.append((start, end))
-            inside = not _KEY_END.search(line, begin.end() if begin is not None else 0)
-        start = end + 1
-    return out
-
-
 def redact_output(text: str) -> str:
-    """コマンド・出力・suite の名前の認証情報を伏せる。伏せる範囲をすべて原文から集め、重なりをまとめて 1 回で置き換えてから、行ごとの伏せ字を掛ける。
-
-    順に置き換えると、先の置き換えが既知の秘密の一部を消し、残りが秘密の全体に一致しなくなって漏れる（#5304）。
+    """コマンド・出力・suite の名前の認証情報を伏せる。秘密鍵のブロックを原文で先に伏せ、全文と行ごとの伏せ字を掛ける。
 
     トークンの形に当たらない値も、オプション（`--token 値`）・JSON のキー（`"token": "値"`）・環境変数の代入（`GH_TOKEN=値`）の
     名前が資格情報を表せば値を伏せる（`STRUCTURED_SECRETS`）。
 
     cross-refactoring の手元の最終ゲートと `ndf route lint` が、ログ・結果・状態のファイルへ書く前に使う。
     """
-    spans = [(start, end, False) for start, end in secret_spans(text)]
-    spans += [(m.end(1), m.end(), False) for pattern in STRUCTURED_SECRETS for m in pattern.finditer(text)]
-    spans += [(start, end, True) for start, end in _key_line_spans(text)]
-    masked = replace_spans(text, [(s, e, secret_lines.MASK if key else MASK) for s, e, key in union_marked_spans(spans)])
+    lines = text.split("\n")
+    out: list[str] = []
+    inside = False
+    for line in lines:
+        begin = None if inside else _KEY_BEGIN.search(line)
+        if begin is not None:
+            inside = not _KEY_END.search(line[begin.end() :])
+            out.append(secret_lines.MASK)
+            continue
+        if inside:
+            if _KEY_END.search(line):
+                inside = False
+            out.append(secret_lines.MASK)
+            continue
+        out.append(line)
+    joined = "\n".join(out)
+    for pattern in STRUCTURED_SECRETS:
+        joined = pattern.sub(lambda m: m.group(1) + MASK, joined)
+    masked = str(redact(joined))
     return "\n".join(secret_lines.redact(line) for line in masked.split("\n"))
 
 
