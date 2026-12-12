@@ -15,6 +15,7 @@ from ndf.progress.plan import cli as plan_cli
 from plan_decls import REPO, doc, sprint_decl, sprint_doc, work
 from plan_decls import decl as _decl
 from result_json import last_result
+from plan_rows import run_sprint as _run_sprint
 
 
 def _doc(*lanes):
@@ -24,16 +25,6 @@ def _doc(*lanes):
 def _view(st, pid):
     with store.transaction(st) as conn:
         return lane.read_view(conn, pid)
-
-
-def _run_sprint(st, pid, lane_name, key, name, outcome="completed"):
-    with store.transaction(st) as conn:
-        view, _ = lane.read_plan(conn, pid)
-        sid = store.create_machine(conn, ("sprint", REPO, name), view.lanes[lane_name].machine_id, None, [])
-        lane.start_row(conn, pid, lane_name, key, sid)
-        if outcome is not None:
-            lane.end_row(conn, sid, outcome, "workflow")
-    return sid
 
 
 def _write(path: Path, body: dict) -> str:
@@ -141,15 +132,15 @@ def test_replace_moves_the_last_row_and_repoints_the_afters_that_wait_for_it(ope
     # 元の行を指す after は移動先の行へ付け替わり、元のレーン全体を指す after には移動先の行が加わる
     others = (_decl("x", [[9]], touches=("docs/",), after=("la/w3",)), _decl("z", [[8]], touches=("lib/",), after=("la",)))
     pid = _with_sa(opened, *others)
-    _run_sprint(opened, pid, "la", "r1", "s-la1")
-    _run_sprint(opened, pid, "la", "r2", "s-la2")
+    _run_sprint(opened, pid, "la", "r1")
+    _run_sprint(opened, pid, "la", "r2")
     _replaced(opened, tmp_path, pid, ("la", "r3"))
     view, rows = _view(opened, pid)
     assert [r.state for r in rows["la"]] == ["completed", "completed", "cancelled"]
     assert [(r.key, r.work, r.input["issues"]) for r in rows["lb"]] == [("r1", "w3", [3])]
     assert (view.lanes["lb"].after, view.lanes["x"].after, view.lanes["z"].after) == ((), ("lb/r1",), ("la", "lb/r1"))
     assert _wakeable(opened, pid) == [("lb", "r1")]
-    _run_sprint(opened, pid, "lb", "r1", "s-lb1")
+    _run_sprint(opened, pid, "lb", "r1")
     assert _wakeable(opened, pid) == [("x", "r1"), ("z", "r1")]
 
 
@@ -160,10 +151,10 @@ def test_replace_hands_what_the_row_waited_for_to_the_added_lane(opened, tmp_pat
     view, _ = _view(opened, pid)
     assert view.lanes["lb"].after == ("la/r1", "la/r2", "lroot") and view.lanes["la"].after == ("lroot",)
     assert _wakeable(opened, pid) == [("lroot", "r1")]
-    _run_sprint(opened, pid, "lroot", "r1", "s-root")
-    _run_sprint(opened, pid, "la", "r1", "s-la1")
+    _run_sprint(opened, pid, "lroot", "r1")
+    _run_sprint(opened, pid, "la", "r1")
     assert _wakeable(opened, pid) == [("la", "r2")]
-    _run_sprint(opened, pid, "la", "r2", "s-la2")
+    _run_sprint(opened, pid, "la", "r2")
     assert _wakeable(opened, pid) == [("lb", "r1")]
 
 
@@ -175,7 +166,7 @@ def test_replace_makes_the_rows_behind_wait_for_the_moved_work(opened, tmp_path)
     assert view.lanes["la"].after == ("lb/r1",) and view.lanes["lb"].after == ()
     assert [r.state for r in rows["la"]] == ["cancelled", "pending", "pending"]
     assert _wakeable(opened, pid) == [("lb", "r1")]
-    _run_sprint(opened, pid, "lb", "r1", "s-lb1")
+    _run_sprint(opened, pid, "lb", "r1")
     assert _wakeable(opened, pid) == [("la", "r2")]
 
 
@@ -215,7 +206,7 @@ def test_replace_that_breaks_a_rule_writes_nothing(opened, refused, tmp_path, sr
     # 断ったときは、元の行も、元の行を指す別のレーンの after も、元のレーンの after も、リクエストもそのまま残る
     pid = _with_sa(opened, _decl("x", [[9]], touches=("docs/",), after=("la/w3",)), _decl("y", [[7]], touches=("lib/",)))
     if prep is not None:
-        _run_sprint(opened, pid, *prep, "s-prep", outcome=None)
+        _run_sprint(opened, pid, *prep, outcome=None)
     req = _open_request(opened, pid)
     before = _view(opened, pid)
     assert found in refused(opened, lambda conn: _replace(conn, tmp_path, pid, src, body, decl, req, given))

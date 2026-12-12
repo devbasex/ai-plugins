@@ -20,6 +20,7 @@ from ndf.progress.plan.run_decide import Done, Launch, Observe, Policy, Report, 
 from plan_decls import NO_SEAT, REPO
 from plan_decls import decl as _decl
 from plan_decls import doc as _doc
+from plan_rows import start_row_sprint
 
 POLICY = Policy(poll=30.0, attempts=2)
 OK = {"ok": True, "detail": "起動した"}
@@ -67,10 +68,7 @@ def where(opened, progress_url, root, tmp_path):
 
 def _start(opened, spec, lane_name, key="r1"):
     with store.transaction(opened) as conn:
-        view, _ = lane.read_plan(conn, spec["plan_id"])
-        sid = store.create_machine(conn, ("sprint", REPO, f"{lane_name}-{key}"), view.lanes[lane_name].machine_id, None, [])
-        lane.start_row(conn, spec["plan_id"], lane_name, key, sid)
-    return sid
+        return start_row_sprint(conn, spec["plan_id"], lane_name, key)
 
 
 def _instruct(opened, spec):
@@ -361,7 +359,7 @@ def _loop_machine(opened, spec):
         _, doc, drafts = command._loop_new(
             argparse.Namespace(loop="a", mode=None, issues=None, pr_title=None, requirements=None, disable=[], carry=None, parent="x")
         )
-        return store.create_machine(conn, ("sprint", REPO, "a-r1"), view.lanes["a"].machine_id, doc, drafts)
+        return store.create_machine(conn, ("sprint", REPO, lane.sprint_name(view.name, "a", "r1")), view.lanes["a"].machine_id, doc, drafts)
 
 
 def test_4575_sprint_state_reads_the_record_and_the_run_lock(opened, where, monkeypatch):

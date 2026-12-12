@@ -18,7 +18,7 @@ from ndf.progress.lane import waits
 from plan_decls import REPO
 from plan_decls import decl as _decl
 from plan_decls import doc as _doc
-from plan_rows import reserve_phase
+from plan_rows import reserve_phase, start_row_sprint
 from result_json import last_result
 
 ISSUE = 3092
@@ -49,8 +49,8 @@ def env(repo):
     )
 
 
-def _new(capsys, *extra: str) -> str:
-    code = command.main(["new", "s1", "--mode", "light", "--issues", str(ISSUE), *extra])
+def _new(capsys, *extra: str, name: str = "s1") -> str:
+    code = command.main(["new", name, "--mode", "light", "--issues", str(ISSUE), *extra])
     out = last_result(capsys.readouterr().out)
     assert code == 0, out
     return out["metrics"]["machine_id"]
@@ -66,7 +66,7 @@ def _lane_without_after(st, capsys):
     with store.transaction(st) as conn:
         pid = plan.create_plan(conn, REPO, _doc(_decl("a", [[ISSUE]])), True)
         view, _ = lane.read_plan(conn, pid)
-    tid = _new(capsys, "--parent", view.lanes["a"].machine_id)
+    tid = _new(capsys, "--parent", view.lanes["a"].machine_id, name=lane.sprint_name(view.name, "a", "r1"))
     with store.transaction(st) as conn:
         lane.start_row(conn, pid, "a", "r1", tid)
     return tid
@@ -77,10 +77,9 @@ def _lane_with_after_met(st, capsys):
     with store.transaction(st) as conn:
         pid = plan.create_plan(conn, REPO, _doc(_decl("a", [[1]]), _decl("b", [[ISSUE]], after=("a",))), True)
         view, _ = lane.read_plan(conn, pid)
-        first = store.create_machine(conn, ("sprint", REPO, "first"), view.lanes["a"].machine_id, None, [])
-        lane.start_row(conn, pid, "a", "r1", first)
+        first = start_row_sprint(conn, pid, "a", "r1")
         lane.end_row(conn, first, "completed", "workflow")
-    tid = _new(capsys, "--parent", view.lanes["b"].machine_id)
+    tid = _new(capsys, "--parent", view.lanes["b"].machine_id, name=lane.sprint_name(view.name, "b", "r1"))
     with store.transaction(st) as conn:
         lane.start_row(conn, pid, "b", "r1", tid)
     return tid
@@ -163,7 +162,7 @@ def _plan_of(st, *names: str, issues=(ISSUE, 2)):
 
 
 def _row_sprint(st, capsys, pid, machines, name, issue):
-    code = command.main(["new", f"s-{name}", "--mode", "light", "--issues", str(issue), "--parent", machines[name]])
+    code = command.main(["new", lane.sprint_name("p6", name, "r1"), "--mode", "light", "--issues", str(issue), "--parent", machines[name]])
     out = last_result(capsys.readouterr().out)
     assert code == 0, out
     tid = out["metrics"]["machine_id"]
@@ -254,7 +253,9 @@ def _at_spec(st, tid) -> None:
 
 
 def _standard_row(st, capsys, pid, machines, name, issue):
-    code = command.main(["new", f"s-{name}", "--mode", "standard", "--issues", str(issue), "--parent", machines[name]])
+    code = command.main(
+        ["new", lane.sprint_name("p6", name, "r1"), "--mode", "standard", "--issues", str(issue), "--parent", machines[name]]
+    )
     out = last_result(capsys.readouterr().out)
     assert code == 0, out
     tid = out["metrics"]["machine_id"]

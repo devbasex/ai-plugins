@@ -18,7 +18,7 @@ def _two_running(st):
     """同じリポジトリの 2 本のレーン a・b の 1 行目を始めた計画（触る場所と Issue は重ならない）。"""
     with store.transaction(st) as conn:
         pid = plan.create_plan(conn, REPO, _doc(_decl("a", [[1]]), _decl("b", [[2]], touches=("src/b",))), True)
-    return pid, run_sprint(st, pid, "a", "r1", "sa", None), run_sprint(st, pid, "b", "r1", "sb", None)
+    return pid, run_sprint(st, pid, "a", "r1", None), run_sprint(st, pid, "b", "r1", None)
 
 
 def _enter(st, sid, phase, stage="工程", paths=None):

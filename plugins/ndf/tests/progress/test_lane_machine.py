@@ -22,6 +22,7 @@ from ndf.progress.lane import launch, liveness, machine
 from ndf.progress.plan import run_decide
 from ndf.progress.plan.run_decide import Done, Launch, Observe, Policy, RunState, Sleep
 from plan_decls import REPO, decl, doc
+from plan_rows import start_row_sprint
 
 
 def _row(running=True, plan_name="q1", cwd="/other", role=launch.ROLE):
@@ -88,9 +89,7 @@ def other_repo(tmp_path):
     with store.open_store(store.default_url(root), root) as st, store.transaction(st) as conn:
         repo = command.repo_id(path)
         pid = plan.create_plan(conn, repo, {**doc(decl("a", [[1]]), decl("b", [[2]], touches=("src/b",))), "name": "q1"}, True)
-        view, _ = lane.read_plan(conn, pid)
-        sid = store.create_machine(conn, ("sprint", repo, "a-r1"), view.lanes["a"].machine_id, None, [])
-        lane.start_row(conn, pid, "a", "r1", sid)
+        start_row_sprint(conn, pid, "a", "r1", repo)
     yield path, repo, pid
     durable.release_store(root)
 
@@ -263,9 +262,7 @@ def test_4044_lanes_seats_reads_three_indexed_plans_without_a_child_process(othe
     with store.open_store(store.default_url(root), root) as st, store.transaction(st) as conn:
         for name in ("q2", "q3"):
             pids.append(plan.create_plan(conn, repo, {**doc(decl("a", [[1]])), "name": name}, True))
-            view, _ = lane.read_plan(conn, pids[-1])
-            sid = store.create_machine(conn, ("sprint", repo, f"{name}-a-r1"), view.lanes["a"].machine_id, None, [])
-            lane.start_row(conn, pids[-1], "a", "r1", sid)
+            start_row_sprint(conn, pids[-1], "a", "r1", repo)
     for plan_id, name in zip(pids, ("q1", "q2", "q3")):
         machine.index_plan(_v2(plan_id, path, name))
 
@@ -722,9 +719,7 @@ def test_status_with_an_unreadable_list_waits_by_the_own_plan(opened, monkeypatc
     named_cap.write(identity.load().state_dir, 1)
     with store.transaction(opened) as conn:
         pid = plan.create_plan(conn, REPO, doc(decl("a", [[1]]), decl("b", [[2]], touches=("src/b",))), True)
-        view, _ = lane.read_plan(conn, pid)
-        sid = store.create_machine(conn, ("sprint", REPO, "a-r1"), view.lanes["a"].machine_id, None, [])
-        lane.start_row(conn, pid, "a", "r1", sid)
+        start_row_sprint(conn, pid, "a", "r1")
     found = liveness.Probes(wrapper_name=lambda name: f"w-{name}", wrappers=lambda: None, sprint=lambda sid: None)
     with store.transaction(opened) as conn:
         out = plan.status(conn, pid, datetime.now(UTC), found)
@@ -754,11 +749,9 @@ def test_cap_reads_the_machine_setting_before_the_env_of_the_relay_hub(monkeypat
 # --- 待機レーンを数えない変更（#5151）の前から変わらない数え方 -----------------------------------------------
 
 
-def _start_row(conn, pid, lane_name, label):
-    view, rows = lane.read_view(conn, pid)
-    sid = store.create_machine(conn, ("sprint", REPO, label), view.lanes[lane_name].machine_id, None, [])
-    lane.start_row(conn, pid, lane_name, rows[lane_name][0].key, sid)
-    return sid
+def _start_row(conn, pid, lane_name):
+    _view, rows = lane.read_view(conn, pid)
+    return start_row_sprint(conn, pid, lane_name, rows[lane_name][0].key)
 
 
 def _counted(opened, pid, listed=None):
@@ -777,7 +770,7 @@ def test_5151_a_lane_waiting_for_a_question_that_is_not_an_approval_gate_is_coun
     """区分の無い質問と `ndf-ask:` の質問を待つレーンは、承認ゲートではないので今と同じく 1 本と数える（受け入れ条件 8）。"""
     with store.transaction(opened) as conn:
         pid = plan.create_plan(conn, REPO, doc(decl("a", [[1]])), True)
-        _start_row(conn, pid, "a", "a-r1")
+        _start_row(conn, pid, "a")
         body = {"lane": "a", "kind": plan.QUESTION_KIND, "tool_use_id": "t1", "questions": [], "source": source}
         plan.open_request(conn, pid, body, "質問", "workflow")
     assert _counted(opened, pid).total == 1
@@ -787,7 +780,7 @@ def test_5151_a_lane_whose_running_row_waits_for_ci_is_counted(opened):
     """CI や背景の作業を待つ行は実行中のままなので、今と同じく 1 本と数える。待つ前の行の数え方も同じ（受け入れ条件 8）。"""
     with store.transaction(opened) as conn:
         pid = plan.create_plan(conn, REPO, doc(decl("a", [[1]]), decl("b", [[2]], touches=("src/b",))), True)
-        _start_row(conn, pid, "a", "a-r1")
+        _start_row(conn, pid, "a")
     got = _counted(opened, pid)
     assert got.total == 1 and len(got.lanes) == 1
 
@@ -797,7 +790,7 @@ def test_5151_a_loop_lane_waiting_for_a_question_or_the_release_is_counted(opene
     """開発ループの行の質問待ちとリリース待ちは、今と同じく 1 本と数える（受け入れ条件 12）。"""
     with store.transaction(opened) as conn:
         pid = plan.create_plan(conn, REPO, doc(_loop_lane("a")), True)
-        _start_row(conn, pid, "a", "a-r1")
+        _start_row(conn, pid, "a")
         body = (
             {"lane": "a", "kind": plan.QUESTION_KIND, "source": "ndf-gate:1"}
             if kind == "question"

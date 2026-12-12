@@ -33,7 +33,7 @@ def test_plan_does_not_complete_while_the_list_has_an_issue_or_waits_for_its_rel
     with store.transaction(opened) as conn:
         pid = plan.create_plan(conn, REPO, _doc(_decl("a", [[1]])), True)
     seq = _list_idle(opened, pid, [5])
-    _run_sprint(opened, pid, "a", "r1", "s1")
+    _run_sprint(opened, pid, "a", "r1")
     with store.transaction(opened) as conn:
         # 一覧に 5 が残り、作り直しも済んでいない
         assert plan.complete_plan(conn, pid) is False
@@ -51,7 +51,7 @@ def test_plan_does_not_complete_while_the_list_has_an_issue_or_waits_for_its_rel
 def test_plan_without_a_list_completes_as_before_and_an_empty_relist_closes_it(opened):
     with store.transaction(opened) as conn:
         pid = plan.create_plan(conn, REPO, _doc(_decl("a", [[1]])), True)
-    _run_sprint(opened, pid, "a", "r1", "s1")
+    _run_sprint(opened, pid, "a", "r1")
     _list_idle(opened, pid, [], ended_seq=0)
     with store.transaction(opened) as conn:
         assert plan.complete_plan(conn, pid) is False
@@ -64,7 +64,7 @@ def test_a_pin_after_the_refusal_keeps_the_plan_open(opened):
     """断られた X に後から pin を書くと、X の世代が進んだので完了の確かめで外れる（課題の番号だけで飛ばすと閉じて落ちる）。"""
     with store.transaction(opened) as conn:
         pid = plan.create_plan(conn, REPO, _doc(_decl("a", [[1]])), True)
-    _run_sprint(opened, pid, "a", "r1", "s1")
+    _run_sprint(opened, pid, "a", "r1")
     seq = _list_idle(opened, pid, [5], ended_seq=_ended_seq(opened, pid))
     with store.transaction(opened) as conn:
         idle.adjust(conn, pid, 5, "pin", "急ぐ", "organizer")
@@ -75,7 +75,7 @@ def test_a_relist_notice_closed_without_relisting_lets_the_plan_complete(opened)
     with store.transaction(opened) as conn:
         pid = plan.create_plan(conn, REPO, _doc(_decl("a", [[1]])), True)
     _list_idle(opened, pid, [])
-    _run_sprint(opened, pid, "a", "r1", "s1")
+    _run_sprint(opened, pid, "a", "r1")
     ended = _ended_seq(opened, pid)
     with store.transaction(opened) as conn:
         body = {"lane": "", "kind": "relist_pending", "relist": f"relist:{ended}", "detail": "x"}

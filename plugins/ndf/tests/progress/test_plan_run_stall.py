@@ -20,6 +20,7 @@ from proc_fakes import fake_mac
 from plan_decls import decl as _decl
 from plan_decls import doc as _doc
 from ndf.progress.plan.run_decide import LANE_STALLED, RunState, Stall
+from plan_rows import start_row_sprint
 
 ALIVE = {"name": "w-a", "running": True, "state": "running", "reason": None}
 GONE = {"name": "w-b", "running": False, "state": "stopped", "reason": None}
@@ -94,8 +95,7 @@ def test_lanes_status_shows_an_idle_conductor_through_the_run_probes(opened, mon
     with store.transaction(opened) as conn:
         pid = plan.create_plan(conn, REPO, _doc(_decl("a", [[1]])), True)
         view, _ = lane.read_plan(conn, pid)
-        sid = store.create_machine(conn, ("sprint", REPO, "a-r1"), view.lanes["a"].machine_id, None, [])
-        lane.start_row(conn, pid, "a", "r1", sid)
+        start_row_sprint(conn, pid, "a", "r1")
     name = launch.wrapper_name(REPO, view.name, "a")
     monkeypatch.setattr(launch, "wrappers", lambda run=None, activity=False: {name: {**_row(moved=0.0), "name": name}})
     monkeypatch.setattr(launch, "sprint_wait", lambda sprint_id, run=None: IDLE_WAIT)

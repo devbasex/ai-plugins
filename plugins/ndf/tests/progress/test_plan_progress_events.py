@@ -8,14 +8,13 @@ from ndf.checks import spec_model
 from ndf.progress import lane, model, plan, store
 from plan_decls import REPO, doc
 from plan_decls import decl as _decl
+from plan_rows import start_row_sprint
 
 
 def _sprint_of_a(conn):
     """レーン a と b の計画を作り、a の r1 を実行中にする。（計画の ID, スプリントの ID）。"""
     pid = plan.create_plan(conn, REPO, doc(_decl("a", [[1]]), _decl("b", [[3]], touches=("src/b",))), True)
-    view, _ = lane.read_plan(conn, pid)
-    sid = store.create_machine(conn, ("sprint", REPO, "a-r1"), view.lanes["a"].machine_id, None, [])
-    lane.start_row(conn, pid, "a", "r1", sid)
+    sid = start_row_sprint(conn, pid, "a", "r1")
     return pid, sid
 
 

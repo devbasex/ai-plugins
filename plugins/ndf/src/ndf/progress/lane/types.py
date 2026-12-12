@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
 from ndf import contracts
 from ndf.contracts import named_cap
 from ndf.progress.lane.merge_files import MergeFiles
+
+if TYPE_CHECKING:
+    from ndf.progress.lane.machine_rows import MachineRow
 
 # 計画のステートマシンの中の、計画そのものの行のキー（規則・形の番号を持つ）。レーン名の形に当たらない語にする
 PLAN_ROW = "@plan"
@@ -440,6 +445,30 @@ class RowSeed:
     input: dict[str, Any]
     work: Optional[str] = None
     touches: Optional[tuple[str, ...]] = None
+
+
+# `parts_digest` の桁数
+DIGEST_LENGTH = 12
+
+
+def parts_digest(*parts: str) -> str:
+    """区切りが曖昧にならないよう、値の並びを JSON にしてから要約する。"""
+    return hashlib.sha256(json.dumps(list(parts)).encode()).hexdigest()[:DIGEST_LENGTH]
+
+
+def sprint_name(plan: str, lane: str, row: str) -> str:
+    """行のスプリント名。読める部分（`<計画>-<レーン>-<行>`）に計画・レーン・行の要約を付け、区切りが曖昧な組でも重ならない。"""
+    return f"{plan}-{lane}-{row}-{parts_digest(plan, lane, row)}"
+
+
+class OwnSprint(NamedTuple):
+    """行のスプリント（その行のために決まった名前と親で作ったスプリント）の判定の結果。
+
+    `found` は 1 つに決まったときのステートマシン、`candidates` は同じ親と名前が 2 つ以上あるときの全部。"""
+
+    name: str
+    found: Optional[MachineRow]
+    candidates: tuple[MachineRow, ...]
 
 
 def row_mode(row: LaneRow) -> str:

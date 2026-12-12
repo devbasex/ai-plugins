@@ -59,8 +59,8 @@ def env(repo, monkeypatch):
     return SimpleNamespace(env=e, hub=hub)
 
 
-def _new(capsys, *extra: str) -> str:
-    code = command.main(["new", "s1", "--mode", "standard", "--issues", str(ISSUE), *extra])
+def _new(capsys, *extra: str, name: str = "s1") -> str:
+    code = command.main(["new", name, "--mode", "standard", "--issues", str(ISSUE), *extra])
     out = last_result(capsys.readouterr().out)
     assert code == 0, out
     return out["metrics"]["machine_id"]
@@ -70,7 +70,7 @@ def _lane_sprint(st, capsys) -> tuple[str, str]:
     with store.transaction(st) as conn:
         pid = plan.create_plan(conn, REPO, doc(decl("a", [[ISSUE], [2]])), True)
         view, _ = lane.read_plan(conn, pid)
-    tid = _new(capsys, "--parent", view.lanes["a"].machine_id)
+    tid = _new(capsys, "--parent", view.lanes["a"].machine_id, name=lane.sprint_name(view.name, "a", "r1"))
     with store.transaction(st) as conn:
         lane.start_row(conn, pid, "a", "r1", tid)
     return pid, tid

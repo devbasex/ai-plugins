@@ -32,6 +32,9 @@ from ndf.progress.lane.fold import apply_merge_files as apply_merge_files
 from ndf.progress.lane.fold import fold_lane as fold_lane
 from ndf.progress.lane.fold import fold_plan as fold_plan
 from ndf.progress.lane.fold import input_seq as input_seq
+from ndf.progress.lane.machine_rows import MachineRow as MachineRow
+from ndf.progress.lane.machine_rows import machines_by_id as machines_by_id
+from ndf.progress.lane.machine_rows import machines_by_name as machines_by_name
 from ndf.progress.lane import rules as rules
 from ndf.progress.lane.rules import (
     DESIGN_STAGE as DESIGN_STAGE,
@@ -89,6 +92,7 @@ from ndf.progress.lane.types import (
     Lanes as Lanes,
     LaneRow as LaneRow,
     LaneSpec as LaneSpec,
+    OwnSprint as OwnSprint,
     PlanView as PlanView,
     Request as Request,
     RowSeed as RowSeed,
@@ -103,6 +107,7 @@ from ndf.progress.lane.types import (
     TOUCHES_RETRY as TOUCHES_RETRY,
     Wait as Wait,
     row_mode as row_mode,
+    sprint_name as sprint_name,
 )
 
 # 行のキーの接頭辞（r1・r2…）
@@ -234,11 +239,18 @@ def lock_plan(conn: sa.Connection, plan_id: str) -> None:
     レーンをまたぐ決まり（I13・I19 など）は全レーンを読んで確かめるが、書くのは 1 つのレーンのステートマシンだけである。
     PostgreSQL では別のレーンへの同時の書き込みが互いの未確定の変更を見ずに検査を通るため、計画のキーの
     `pg_advisory_xact_lock` で待ち合わせる。SQLite は書き込みのトランザクションが 1 つに限られるので何もしない。
+    取った計画は接続の記録（`store.PLAN_LOCKS_KEY`。接続を返すときに `store.borrow` が消す）に覚え、同じトランザクションの
+    2 回目からは SQL を送らない。セーブポイントの中で初めて取った排他は、戻すと外れるので覚えない。
     """
     if conn.dialect.name != "postgresql":
         return
+    taken = conn.info.setdefault(store.PLAN_LOCKS_KEY, set())
+    if plan_id in taken:
+        return
     key = int.from_bytes(hashlib.sha256(f"{PLAN_LOCK_PREFIX}{plan_id}".encode()).digest()[:4], "big", signed=True)
     conn.execute(sa.text("SELECT pg_advisory_xact_lock(:space, :key)"), {"space": store.PG_LOCK_SPACE, "key": key})
+    if not conn.in_nested_transaction():
+        taken.add(plan_id)
 
 
 def checked_write(conn: sa.Connection, plan_id: str, lane: str, drafts: list[model.EventDraft]) -> list[int]:
@@ -356,12 +368,44 @@ def carry_issues(conn: sa.Connection, plan_id: str, lane: str, from_row: str, is
     return add_row(conn, plan_id, lane, inp, RowChange("conductor", reason, index))
 
 
+def own_sprints(conn: sa.Connection, view: PlanView, refs: Sequence[tuple[str, str]]) -> dict[tuple[str, str], OwnSprint]:
+    """（レーン, 行のキー）の並びの行のスプリント（レーンを親に持ち `sprint_name` の名前を持つもの）を 1 回の SQL で探す。"""
+    pairs = {}
+    for lane, key in refs:
+        _require_lane(view, lane)
+        pairs[(lane, key)] = (view.lanes[lane].machine_id, sprint_name(view.name, lane, key))
+    found = machines_by_name(conn, list(pairs.values()))
+    out = {}
+    for ref, (parent, name) in pairs.items():
+        machines = found[(parent, name)] if (parent, name) in found else []
+        one = machines[0] if len(machines) == 1 else None
+        out[ref] = OwnSprint(name, one, () if one else tuple(machines))
+    return out
+
+
+def _own_refusal(lane: str, key: str, own: OwnSprint, sprint_id: str) -> Optional[str]:
+    """`sprint_id` が行 `<レーン>/<行>` のスプリントで終わっていなければ None、そうでなければ断る文。"""
+    row = f"行 {lane}/{key}"
+    if own.candidates:
+        ids = ", ".join(f"`{m.id}`" for m in own.candidates)
+        return f"{row} の行のスプリント `{own.name}` を 1 つに決められない（候補: {ids}）。利用者へ戻す"
+    if own.found is None:
+        return f"{row} の行のスプリント `{own.name}` が無い。`ndf progress new {own.name}` で作り、返った ID を渡す"
+    if own.found.id != sprint_id:
+        return f"`{sprint_id}` は {row} のスプリントでない。渡すべき ID: `{own.found.id}`"
+    if model.is_terminal(own.found.state):
+        return f"{row} のスプリント `{sprint_id}` は{model.label(own.found.state)}で、行を始められない"
+    return None
+
+
 def start_row(conn: sa.Connection, plan_id: str, lane: str, key: str, sprint_id: str) -> list[str]:
     """スプリントの開始: 行へスプリントのステートマシンの ID を書き、実行中にする（書くのはレーンの conductor）。
 
+    ID は、行のスプリント（`own_sprints`）を指し終わっていないものだけを受け、ほかは `Refused`（#4685）。
     計画が記録した形の番号と自分のものを比べ、違えば `FormatMismatch`。NDF のバージョンだけが違えば止めずに、
     行の事象（`row_started` の `ndf_version_mismatch`）に残し、警告の文を返す（P3-1）。
     """
+    lock_plan(conn, plan_id)
     view, rows = _lane_rows(conn, plan_id, lane)
     if view.state != RUNNING:
         raise model.Refused(f"計画 {view.name} は{model.label(view.state)}で、スプリントを始められない")
@@ -372,6 +416,9 @@ def start_row(conn: sa.Connection, plan_id: str, lane: str, key: str, sprint_id:
         raise model.Refused(f"行 {lane}/{key} の after がまだ満たされていない: {', '.join(nxt['waiting_after'])}")
     version = ndf_version()
     warnings = format_check(view, current_formats(), version)
+    refusal = _own_refusal(lane, key, own_sprints(conn, view, [(lane, key)])[(lane, key)], sprint_id)
+    if refusal:
+        raise model.Refused(refusal)
     # gated: フェーズの待ちを持つバージョンで始めた行（I13 のグラフが設計中の行と読む。決定 14）
     payload: dict[str, Any] = {"sprint_id": sprint_id, "gated": True}
     if warnings:

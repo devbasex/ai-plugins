@@ -29,6 +29,7 @@ from plan_cli_calls import run_cli as _cli
 from plan_cli_calls import sprint_of_lane as _sprint_of_lane
 from plan_cli_calls import write_plan_file as _plan_file
 from result_json import last_result
+from plan_rows import run_sprint as _run_sprint
 
 
 def _doc(*lanes, **extra):
@@ -43,16 +44,6 @@ def _two(st):
 def _view(st, pid):
     with store.transaction(st) as conn:
         return lane.read_view(conn, pid)
-
-
-def _run_sprint(st, pid, lane_name, key, name, outcome="completed"):
-    with store.transaction(st) as conn:
-        view, _ = lane.read_plan(conn, pid)
-        sid = store.create_machine(conn, ("sprint", REPO, name), view.lanes[lane_name].machine_id, None, [])
-        lane.start_row(conn, pid, lane_name, key, sid)
-        if outcome is not None:
-            lane.end_row(conn, sid, outcome, "workflow")
-    return sid
 
 
 # --- レーンをまたぐ変更（オーガナイザー） --------------------------------------------------------------
@@ -205,7 +196,7 @@ def test_row_moved_to_another_lane(opened):
 
 def test_stop_cancels_pending_rows_and_hands_running_sprints_to_their_conductors(opened, refused):
     pid = _two(opened)
-    sid = _run_sprint(opened, pid, "a", "r1", "s-a1", outcome=None)
+    sid = _run_sprint(opened, pid, "a", "r1", outcome=None)
     with store.transaction(opened) as conn:
         running = plan.stop_plan(conn, pid, "計画を放棄する")
     view, rows = _view(opened, pid)
@@ -222,7 +213,7 @@ def test_stop_cancels_pending_rows_and_hands_running_sprints_to_their_conductors
 def test_pause_keeps_the_rows_and_start_resumes_the_same_plan_from_where_it_stopped(opened, refused):
     """区切りで止めた計画は行を中止にせず、次の行を始めない。同じ名前の計画を始め直すと止めた所から続く。"""
     pid = _two(opened)
-    sid = _run_sprint(opened, pid, "a", "r1", "s-a1", outcome=None)
+    sid = _run_sprint(opened, pid, "a", "r1", outcome=None)
     with store.transaction(opened) as conn:
         assert plan.pause_plan(conn, pid, "区切りで止める") == [sid]
     view, rows = _view(opened, pid)
@@ -254,8 +245,8 @@ def test_plan_completes_only_when_every_row_ended_and_no_request_is_open(opened)
     with store.transaction(opened) as conn:
         assert plan.complete_plan(conn, pid) is False
         req = plan.open_request(conn, pid, {"lane": "a"}, "順番を変えたい", "organizer")
-    for lane_name, key, name in (("a", "r1", "s1"), ("a", "r2", "s2"), ("b", "r1", "s3")):
-        _run_sprint(opened, pid, lane_name, key, name)
+    for lane_name, key in (("a", "r1"), ("a", "r2"), ("b", "r1")):
+        _run_sprint(opened, pid, lane_name, key)
     with store.transaction(opened) as conn:
         assert plan.complete_plan(conn, pid) is False
         plan.close_request(conn, pid, req, "採らない")
@@ -330,7 +321,7 @@ def test_a_batched_release_keeps_a_distribution_id_that_is_not_a_version_number(
 
 def test_status_is_built_from_the_two_tables(opened):
     pid = _two(opened)
-    _run_sprint(opened, pid, "a", "r1", "s1")
+    _run_sprint(opened, pid, "a", "r1")
     with store.transaction(opened) as conn:
         out = plan.status(conn, pid, datetime.now(UTC))
     assert out["status"] == "ok" and out["metrics"]["state"] == "running"
@@ -509,7 +500,7 @@ def test_the_two_plans_make_lanes_whose_rows_are_the_works_in_order(opened, tmp_
     assert view.lanes["lfac"].touches == ("plugins/ndf/skills/cross-review/", "docs/") and rows["lfac"][1].touches == ("docs/",)
     assert after_refs.works_by_lane(view, rows) == {"lfac": {"review-scope": "r1", "issue-3010": "r2"}}
     # 先のレーンが終われば、作業の最初の行が実装のフェーズへ入れる（スプリントの行は after を見ずに始まる。#4050 の決定 2）
-    _run_sprint(opened, pid, "lroot", "r1", "s-root")
+    _run_sprint(opened, pid, "lroot", "r1")
     view, rows = _view(opened, pid)
     free = [(n, k) for n, k in lane.wakeable_lanes(view, rows) if not lane.implementation_wait(view, rows, n, k)]
     assert free == [("lfac", "r1")]
@@ -925,7 +916,7 @@ def _ok_row(out: dict) -> tuple[str, dict]:
 
 def test_cli_row_start_resumed_end_by_sprint(repo, capsys, tmp_path):
     _cli(capsys, "start", _plan_file(tmp_path / "plan.json", _doc(_decl("a", [[1], [2]]))))
-    sid = _sprint_of_lane(repo, "a", "s1")
+    sid = _sprint_of_lane(repo, "a", "r1")
     code, out = _cli(capsys, "row", "start", "p6", "a", "r2", "--sprint", sid)
     assert code == causes.exit_code("refused")
     assert out["cause"] == {"kind": "refused", "detail": "行 a/r2 はレーンの次に始める行でない（次の行: r1）"}
@@ -940,7 +931,7 @@ def test_cli_row_start_resumed_end_by_sprint(repo, capsys, tmp_path):
     next_row = {"lane": "a", "row": "r2", "input": {"kind": "sprint", "issues": [2]}, "waiting_after": []}
     assert code == 0 and _ok_row(out) == (f"スプリント {sid} の行を完了にした", {"next_row": next_row})
     # #4558 の条件 5: 最後の行を終えると ok と次の行 null を返す（「次の行が無い」を「行が無い」と取り違えない）
-    last = _sprint_of_lane(repo, "a", "s2")
+    last = _sprint_of_lane(repo, "a", "r2")
     _cli(capsys, "row", "start", "p6", "a", "r2", "--sprint", last)
     code, out = _cli(capsys, "row", "end", last, "--outcome", "completed")
     assert code == 0 and _ok_row(out) == (f"スプリント {last} の行を完了にした", {"next_row": None})
@@ -994,7 +985,7 @@ def test_lane_question_copies_the_source_but_not_the_reading_into_the_request(op
 def test_cli_status_leaves_out_finished_lanes_and_counts_them(repo, capsys, tmp_path):
     # 終わったレーンは items に載せず、数だけ metrics.finished_lanes に残す
     _cli(capsys, "start", _plan_file(tmp_path / "plan.json", _doc(_decl("a", [[1]]), _decl("b", [[2]], touches=("docs/",)))))
-    _cli(capsys, "row", "start", "p6", "a", "r1", "--sprint", (sid := _sprint_of_lane(repo, "a", "s1")))
+    _cli(capsys, "row", "start", "p6", "a", "r1", "--sprint", (sid := _sprint_of_lane(repo, "a", "r1")))
     _cli(capsys, "row", "end", sid, "--outcome", "completed")
     out = _cli(capsys, "status", "p6")[1]
     assert [i["lane"] for i in out["items"]] == ["b"] and out["metrics"]["finished_lanes"] == 1

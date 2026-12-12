@@ -17,6 +17,8 @@ from ndf.progress.plan import run as plan_run
 from plan_decls import REPO, doc
 from plan_decls import decl as _decl
 from result_json import last_result
+from plan_rows import row_sprint
+from plan_rows import run_sprint as _run_sprint
 
 
 def _doc(*lanes, **extra):
@@ -31,16 +33,6 @@ def _two(st):
 def _view(st, pid):
     with store.transaction(st) as conn:
         return lane.read_view(conn, pid)
-
-
-def _run_sprint(st, pid, lane_name, key, name, outcome="completed"):
-    with store.transaction(st) as conn:
-        view, _ = lane.read_plan(conn, pid)
-        sid = store.create_machine(conn, ("sprint", REPO, name), view.lanes[lane_name].machine_id, None, [])
-        lane.start_row(conn, pid, lane_name, key, sid)
-        if outcome is not None:
-            lane.end_row(conn, sid, outcome, "workflow")
-    return sid
 
 
 def _cli(capsys, *argv: str) -> tuple[int, dict]:
@@ -82,8 +74,7 @@ def _three_running(capsys, tmp_path) -> str:
     assert _cli(capsys, "start", path)[0] == 0
     for name in ("a", "b", "c"):
         with _no_git_conn(tmp_path) as conn:
-            view, _ = lane.read_plan(conn, plan.plan_id(NO_GIT_REPO, "p6"))
-            sid = store.create_machine(conn, ("sprint", NO_GIT_REPO, f"s-{name}"), view.lanes[name].machine_id, None, [])
+            sid = row_sprint(conn, plan.plan_id(NO_GIT_REPO, "p6"), name, "r1", NO_GIT_REPO)
         assert _cli(capsys, "row", "start", "p6", name, "r1", "--sprint", sid)[0] == 0
     return path
 
@@ -157,8 +148,8 @@ def test_start_plan_returns_the_prior_state_and_writes_only_the_resumed_event_fo
         assert plan.start_plan(conn, pid) == "paused"
     view, _ = _view(opened, pid)
     assert view.state == "running"
-    for lane_name, key, name in (("a", "r1", "s1"), ("a", "r2", "s2"), ("b", "r1", "s3")):
-        _run_sprint(opened, pid, lane_name, key, name)
+    for lane_name, key in (("a", "r1"), ("a", "r2"), ("b", "r1")):
+        _run_sprint(opened, pid, lane_name, key)
     with store.transaction(opened) as conn:
         assert plan.complete_plan(conn, pid) is True
     assert "完了" in refused(opened, lambda conn: plan.start_plan(conn, pid))

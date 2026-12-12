@@ -9,7 +9,7 @@ from ndf.progress import definition, lane, plan, store
 from plan_decls import REPO
 from plan_decls import decl as _decl
 from plan_decls import doc as _doc
-from plan_rows import reserve_phase
+from plan_rows import reserve_phase, start_row_sprint
 
 _BASE = lane.BaseRef("origin", "main", "origin/main")
 
@@ -19,13 +19,10 @@ def _waiting_pair(st):
     decls = [_decl("a", [[1]], touches=("src/a",)), _decl("b", [[2]], touches=("src/a",), after=("a",))]
     with store.transaction(st) as conn:
         pid = plan.create_plan(conn, REPO, _doc(*decls), True)
-        view, _ = lane.read_plan(conn, pid)
     sids = {}
     for name in ("a", "b"):
         with store.transaction(st) as conn:
-            sids[name] = store.create_machine(conn, ("sprint", REPO, f"s{name}"), view.lanes[name].machine_id, None, [])
-        with store.transaction(st) as conn:
-            lane.start_row(conn, pid, name, "r1", sids[name])
+            sids[name] = start_row_sprint(conn, pid, name, "r1")
     return pid, sids["a"], sids["b"]
 
 

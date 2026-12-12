@@ -8,12 +8,27 @@ from ndf.progress import lane, model, plan, store
 from plan_decls import REPO
 
 
-def run_sprint(st: Any, pid: str, lane_name: str, key: str, name: str, outcome: Optional[str] = "completed") -> str:
-    """レーン `lane_name` の行 `key` でスプリント `name` を始め、`outcome` があれば終える。スプリントの ID を返す。"""
+def row_sprint(conn: Any, pid: str, lane_name: str, key: str, repo: str = REPO) -> str:
+    """行 `<レーン>/<行>` のスプリント（正規の名前とレーンの親を持つステートマシン）を作り、ID を返す。あれば作らずに返す。"""
+    view, _ = lane.read_plan(conn, pid)
+    name = lane.sprint_name(view.name, lane_name, key)
+    sid = model.machine_id("sprint", repo, name)
+    if store.read_machine(conn, sid) is None:
+        store.create_machine(conn, ("sprint", repo, name), view.lanes[lane_name].machine_id, None, [])
+    return sid
+
+
+def start_row_sprint(conn: Any, pid: str, lane_name: str, key: str, repo: str = REPO) -> str:
+    """行のスプリントを作り（`row_sprint`）、行を実行中にする。スプリントの ID を返す。"""
+    sid = row_sprint(conn, pid, lane_name, key, repo)
+    lane.start_row(conn, pid, lane_name, key, sid)
+    return sid
+
+
+def run_sprint(st: Any, pid: str, lane_name: str, key: str, outcome: Optional[str] = "completed") -> str:
+    """レーン `lane_name` の行 `key` を始め、`outcome` があれば終える。行のスプリントの ID を返す。"""
     with store.transaction(st) as conn:
-        view, _ = lane.read_plan(conn, pid)
-        sid = store.create_machine(conn, ("sprint", REPO, name), view.lanes[lane_name].machine_id, None, [])
-        lane.start_row(conn, pid, lane_name, key, sid)
+        sid = start_row_sprint(conn, pid, lane_name, key)
         if outcome is not None:
             lane.end_row(conn, sid, outcome, "workflow")
     return sid

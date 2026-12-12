@@ -49,8 +49,8 @@ def env(repo):
 def new_table(capsys):
     """standard のステートマシンを作って ID を返す。`extra` は `ndf progress new` へ足す引数。"""
 
-    def make(*extra: str) -> str:
-        code = command.main(["new", "s1", "--mode", "standard", "--issues", str(ISSUE), *extra])
+    def make(*extra: str, name: str = "s1") -> str:
+        code = command.main(["new", name, "--mode", "standard", "--issues", str(ISSUE), *extra])
         out = last_result(capsys.readouterr().out)
         assert code == 0, out
         return out["metrics"]["machine_id"]
@@ -91,7 +91,7 @@ def lane_sprint(st, new_table):
         with store.transaction(st) as conn:
             pid = plan.create_plan(conn, REPO, _doc(_decl("a", [[3092], [2]])), True)
             view, _ = lane.read_plan(conn, pid)
-        tid = new_table("--parent", view.lanes["a"].machine_id, *extra)
+        tid = new_table("--parent", view.lanes["a"].machine_id, *extra, name=lane.sprint_name(view.name, "a", "r1"))
         with store.transaction(st) as conn:
             lane.start_row(conn, pid, "a", "r1", tid)
         return pid, tid

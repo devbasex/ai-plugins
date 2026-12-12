@@ -16,6 +16,7 @@ from ndf.progress.plan.run_decide import Done, Launch, Observe, Policy, Release,
 from plan_decls import REPO
 from plan_decls import decl as _decl
 from plan_decls import doc as _doc
+from plan_rows import start_row_sprint
 
 POLICY = Policy(poll=30.0, attempts=2)
 
@@ -115,10 +116,7 @@ def _create(st, doc):
 
 
 def _start(conn, pid, lane_name, key):
-    view, _ = lane.read_plan(conn, pid)
-    sid = store.create_machine(conn, ("sprint", REPO, f"{lane_name}-{key}"), view.lanes[lane_name].machine_id, None, [])
-    lane.start_row(conn, pid, lane_name, key, sid)
-    return sid
+    return start_row_sprint(conn, pid, lane_name, key)
 
 
 def _loop_decl(name):

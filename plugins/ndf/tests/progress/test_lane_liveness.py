@@ -12,12 +12,13 @@ from datetime import UTC, datetime
 import pytest
 
 from ndf.contracts import result
-from ndf.progress import lane, plan, store
+from ndf.progress import plan, store
 from ndf.progress.lane import launch, liveness
 from ndf.progress.lane.types import LaneRow
 from plan_decls import REPO
 from plan_decls import decl as _decl
 from plan_decls import doc as _doc
+from plan_rows import start_row_sprint
 
 RUNNING_ROW = LaneRow("r1", {"kind": "sprint", "issues": [1]}, "running", sprint_id="s1")
 ALIVE = {"name": "w", "running": True, "state": "running", "reason": "セグメント 1 を始めた"}
@@ -224,11 +225,9 @@ def test_sprint_wait_asks_progress_wait_without_waiting():
 def test_status_shows_liveness_and_warns_only_about_stalls(opened):
     with store.transaction(opened) as conn:
         pid = plan.create_plan(conn, REPO, _doc(_decl("a", [[1]]), _decl("b", [[2]], touches=("src/b",))), True)
-        view, _ = lane.read_plan(conn, pid)
         sids = {}
         for name in ("a", "b"):
-            sids[name] = store.create_machine(conn, ("sprint", REPO, f"{name}-r1"), view.lanes[name].machine_id, None, [])
-            lane.start_row(conn, pid, name, "r1", sids[name])
+            sids[name] = start_row_sprint(conn, pid, name, "r1")
     # a は承認ゲートの回答を待ち（正常）、b は conductor が落ちた
     probes = _Probes({}, {sids["a"]: _gate(), sids["b"]: _idle()})
     with store.transaction(opened) as conn:

@@ -18,6 +18,7 @@ from ndf.progress.plan.run_decide import Complete, Done, Launch, Observe, Policy
 from plan_decls import NO_SEAT, REPO
 from plan_decls import decl as _decl
 from plan_decls import doc as _doc
+from plan_rows import start_row_sprint
 
 POLICY = Policy(poll=30.0, attempts=2)
 
@@ -568,10 +569,7 @@ def _snapshot(st, pid):
 
 
 def _start(conn, pid, lane_name, key):
-    view, _ = lane.read_plan(conn, pid)
-    sid = store.create_machine(conn, ("sprint", REPO, f"{lane_name}-{key}"), view.lanes[lane_name].machine_id, None, [])
-    lane.start_row(conn, pid, lane_name, key, sid)
-    return sid
+    return start_row_sprint(conn, pid, lane_name, key)
 
 
 def test_snapshot_reads_both_tables_and_follows_after(opened, monkeypatch):
@@ -697,7 +695,9 @@ def test_a_loop_row_ends_through_its_table_and_is_cancelled_with_the_loop_halted
         _, doc, drafts = command._loop_new(
             argparse.Namespace(loop="lr", mode=None, issues=None, pr_title=None, requirements=None, disable=[], carry=None, parent="x")
         )
-        sid = store.create_machine(conn, ("sprint", REPO, "lr-r1"), view.lanes["lr"].machine_id, doc, drafts)
+        sid = store.create_machine(
+            conn, ("sprint", REPO, lane.sprint_name(view.name, "lr", "r1")), view.lanes["lr"].machine_id, doc, drafts
+        )
         lane.start_row(conn, pid, "lr", "r1", sid)
         cancel = run.first_input(conn, pid, Launch("lr", "r1", cancel=sid))
         goal = run.first_input(conn, pid, Launch("lr", "r1", goal=sid))
