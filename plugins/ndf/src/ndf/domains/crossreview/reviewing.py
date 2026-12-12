@@ -32,6 +32,9 @@ from ndf.domains.records import mvv
 
 # 起動し直した相手役の出力の名前の後ろ（`round<n>-<相手役>-retry`）
 RETRY_SUFFIX = "-retry"
+# 回答の形式の違う判定待ちのラウンドをやり直す相手役の出力の名前の後ろ（`round<n>-<相手役>-redo`）。前の回答と実行の記録を
+# 上書きしないため（`agents._start` は同じ名前の出力を切り詰める。PR 5690 の r4-5）
+REDO_SUFFIX = "-redo"
 # `--base` からの全差分のファイルの名前の後ろ（`round<n>-full.diff`。前の head からの差分を渡すラウンドで、根拠の確かめと埋めた席が使う）
 FULL_DIFF_SUFFIX = "-full.diff"
 # 相手役へ渡す既存のコメントのファイルの名前の後ろ（`round<n>.remarks.txt`）
@@ -49,9 +52,10 @@ FINDINGS_SHAPE = (
 # `FINDINGS_SHAPE` の回答の形式の名前。判定待ちの記録に残し、形式の違う記録（前のバージョンの記録は持たない）は使わずに、
 # そのラウンドをレビューからやり直す。重さの軸を持たない旧い形式の指摘を表へ通すと、軸の欠けで軽い指摘になるため（PR 5690 の
 # r1-1・r3）。形を変えたら名前も変える
-# 旧い形式の記録の指摘・席の回答・振動の判定の履歴を引き継いで、一部の席だけを起動し直す仕組みは足さない。後方互換は普及の段階まで
-# 求めない方針で、旧い形式の記録は版上げの前に判定役の待ちで中断したラウンドにしか無い。やり直したラウンドは同じ head を全席で
-# 読むので、まだ残る指摘はそこで出し直される。引き継ぐ仕組みは PR 5690 の r1〜r4 で足すたびに新しい指摘を生んだ（conductor の決定）
+# 旧い形式の記録の指摘・席の回答を引き継いで、一部の席だけを起動し直す仕組みは足さない。後方互換は普及の段階まで求めない方針で
+# （Value 4）、旧い形式の記録は版上げの前に判定役の待ちで中断したラウンドにしか無い。やり直したラウンドは同じ head を全席で
+# 読むので、まだ残る指摘はそこで出し直される。引き継ぐ仕組みは PR 5690 の r1〜r4 で足すたびに新しい指摘を生んだ（conductor の決定）。
+# 形式に依存しない振動の判定の履歴だけは戻し、前の回答の出力は別の名前（`REDO_SUFFIX`）で起動して残す（r4-2・r4-5）
 ANSWER_FORMAT = "axes-5271"
 # 確かめ直しの指摘があるときに足す指示（#4850 の決定 9）
 RECHECK_HEAD = "まだ未解決の次の指摘が、今のコミットに残っているかを worktree のファイルで確かめる:"
@@ -202,7 +206,8 @@ class FilledRead(NamedTuple):
 class Reviewed(NamedTuple):
     """1 ラウンドのレビューの結果。`silent` は全員が結果を返さなかったか（席を埋めていない）。`filled` は席を埋めたときだけ
     持つ。`full_seats` はこのラウンドで埋めて結果の無い席で、起動し直すときは全差分を渡す。`resolved` は結果のある席ごとの、
-    今のコミットに残っていないと回答した指摘の id（#4850 の決定 9）。"""
+    今のコミットに残っていないと回答した指摘の id（#4850 の決定 9）。`suffix` は起動する席の出力の名前の後ろ（形式の違う判定待ちの
+    やり直しで `REDO_SUFFIX`）。"""
 
     raised: list[dict[str, Any]]
     unread: dict[str, seats.Unread]
@@ -210,6 +215,7 @@ class Reviewed(NamedTuple):
     filled: Optional[FilledRead] = None
     full_seats: tuple[str, ...] = ()
     resolved: Mapping[str, frozenset[str]] = MappingProxyType({})
+    suffix: str = ""
 
 
 def _raised_keys(raised: Sequence[Mapping[str, Any]]) -> frozenset[str]:
@@ -247,9 +253,9 @@ def review_round(
         full, full_prompt, full_required = _full_request(run, round_no, prep, remarks, full)
         prompts.update(dict.fromkeys(before.full_seats, full_prompt))
         required = tuple(dict.fromkeys((*required, *full_required)))
-    more, unread, answered = seats.launch_reviewers(run, round_no, prompts, required, launch)
+    more, unread, answered = seats.launch_reviewers(run, round_no, prompts, required, launch, before.suffix)
     resolved = {**before.resolved, **answered}
-    again_found, unread, answered = _retry_silent(run, round_no, unread, prompt, required, launch)
+    again_found, unread, answered = _retry_silent(run, round_no, unread, (prompt, required), launch, before.suffix)
     more += again_found
     resolved |= answered
     # 全差分を読んだ席の指摘と、ラウンドの差分を読んだ席の指摘を分ける（判定役へ渡す差分が違う）
@@ -261,30 +267,32 @@ def review_round(
     if targets:
         request = _full_request(run, round_no, prep, remarks, full)
         full = request[0]
-        found, left, answered, filled_now = _fill_seats(run, round_no, {t: unread[t] for t in targets}, request, launch)
+        found, left, answered, filled_now = _fill_seats(run, round_no, {t: unread[t] for t in targets}, request, launch, before.suffix)
         resolved |= answered
         raised += found
         from_full += found
         unread = left
     read = _filled_read(before, full, from_full, from_round)
     full_seats = tuple(s for s in (*before.full_seats, *filled_now) if s in unread)
-    return Reviewed(raised, unread, len(unread) == len(run.seats), read, full_seats, resolved)
+    return Reviewed(raised, unread, len(unread) == len(run.seats), read, full_seats, resolved, before.suffix)
 
 
 def _retry_silent(
     run: ReviewingRun,
     round_no: int,
     unread: dict[str, seats.Unread],
-    prompt: str,
-    required: tuple[Path, ...],
+    request: tuple[str, tuple[Path, ...]],
     launch: Launcher,
+    suffix: str = "",
 ) -> tuple[list[dict[str, Any]], dict[str, seats.Unread], dict[str, frozenset[str]]]:
     """結果の無い claude 以外の席だけを 1 度だけ起動し直す（#3941）。起動し直しで増えた指摘・まだ結果の無い席（席の順）・
-    起動し直した席ごとの `resolved` を返す。対象の席が無ければ起動せず、`unread` をそのまま返す。"""
+    起動し直した席ごとの `resolved` を返す。`request` はリクエストと読ませる差分、`suffix` は出力の名前の後ろ（`RETRY_SUFFIX` の
+    前に付ける）。対象の席が無ければ起動せず、`unread` をそのまま返す。"""
+    prompt, required = request
     retry = [s for s in unread if participants.runtime_of(s) != participants.FIXER]
     if not retry:
         return [], unread, {}
-    found, again, answered = seats.launch_reviewers(run, round_no, dict.fromkeys(retry, prompt), required, launch, RETRY_SUFFIX)
+    found, again, answered = seats.launch_reviewers(run, round_no, dict.fromkeys(retry, prompt), required, launch, suffix + RETRY_SUFFIX)
     merged = {**again, **{s: unread[s] for s in unread if s not in retry}}
     return found, {s: merged[s] for s in run.seats if s in merged}, answered
 
@@ -322,6 +330,7 @@ def _fill_seats(
     targets: Mapping[str, seats.Unread],
     request: tuple[Path, str, tuple[Path, ...]],
     launch: Launcher,
+    suffix: str = "",
 ) -> tuple[list[dict[str, Any]], dict[str, seats.Unread], dict[str, frozenset[str]], tuple[str, ...]]:
     """結果の無い席を claude の読むだけの起動で 1 回ずつ、全差分のリクエスト `request`（`_full_request`）で埋める。
     指摘・結果の無い席・席ごとの `resolved`・埋めた席を返す。"""
@@ -329,7 +338,7 @@ def _fill_seats(
     prompts: dict[str, str] = {}
     for absent, why in targets.items():
         prompts[seats.fill_seat(run, absent, why.cause, f"round {round_no}")] = prompt
-    return *seats.launch_reviewers(run, round_no, prompts, required, launch), tuple(prompts)
+    return *seats.launch_reviewers(run, round_no, prompts, required, launch, suffix), tuple(prompts)
 
 
 def _handed(run: ReviewingRun) -> list[list[str]]:
@@ -362,12 +371,11 @@ def pending(run: ReviewingRun, record: Mapping[str, Any], prep: Prepared, got: R
 def kept(run: ReviewingRun, round_no: int, prep: Prepared, basis: scope_decide.Basis) -> Optional[Reviewed]:
     """判定待ちで残ったラウンドが、今回のラウンドと同じ番号・head・範囲・詳細レビューを求めるセクション・足すべき内容で、
     `basis` に合えば、その相手役の結果と席を返す。合わなければ None。返す結果の `unread` は結果の無い席で、呼び手がその席だけを
-    起動する（空なら相手役を起動しない）。振動の判定の履歴（`run.history`）も、保存してあれば戻す（持たない記録も、相手役の結果は使う）。前のバージョンが持たないことのあるキー（`handed`・`unread`・`full_seats`）の欠けた記録と、回答の形式（`format`）が
-    `ANSWER_FORMAT` と違う記録は合わないとする（呼び手がそのラウンドをレビューからやり直す）。"""
+    起動する（空なら相手役を起動しない）。振動の判定の履歴（`run.history`）も、保存してあれば戻す（持たない記録も、相手役の結果は使う）。前のバージョンが持たないことのあるキー（`handed`・`unread`・`full_seats`）の欠けた記録は合わないとする（呼び手がそのラウンドをレビューからやり直す）。
+    回答の形式（`format`）が `ANSWER_FORMAT` と違う記録は、相手役の結果を使わず、振動の判定の履歴だけを戻して、全席を前の出力を
+    上書きしない名前（`REDO_SUFFIX`）で起動する結果を返す（PR 5690 の r4-2・r4-5）。"""
     held = run.data.get(store.PENDING_REVIEW)
     if not isinstance(held, Mapping) or not {"handed", "unread", "full_seats"} <= held.keys():
-        return None
-    if held.get("format") != ANSWER_FORMAT:
         return None
     record = held["record"]
     seated = store.list_of(record, scope_decide.REVIEWERS)
@@ -375,9 +383,12 @@ def kept(run: ReviewingRun, round_no: int, prep: Prepared, basis: scope_decide.B
     now = (round_no, prep.head, prep.scope.kind, prep.scope.base, list(prep.scope.unreviewed), _handed(run))
     if then != now or len(seated) != len(run.seats) or not scope_decide.same_review(record, basis):
         return None
-    run.seats[:] = seated
     if "history" in held:
         run.history[:] = [frozenset(keys) for keys in held["history"]]
+    if held.get("format") != ANSWER_FORMAT:
+        run.process.append({"run": f"round {round_no}", "result": "回答の形式の違う判定待ちの結果を使わず、全席を起動し直す"})
+        return Reviewed([], {seat: seats.Unread("", "", "") for seat in run.seats}, False, suffix=REDO_SUFFIX)
+    run.seats[:] = seated
     filled = scope_decide.filled_of(record)
     run.warnings += [seats.filled_warning(f, f"中断した round {round_no}") for f in filled if f not in run.filled]
     run.filled[:] = filled

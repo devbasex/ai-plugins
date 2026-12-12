@@ -701,6 +701,10 @@ def test_pr_5690_run_reviews_again_a_pending_round_of_an_old_answer_format(wt: P
     code, got = _run(capsys, monkeypatch, second, wt)
     assert (code, got["status"]) == (0, "ok")
     assert sorted(second.calls) == ["codex", "kiro"] and len(second.judged) == 1
+    # やり直しは前の回答の出力を上書きしない名前で起動し、前の出力は残る（PR 5690 の r4-5）
+    redone = [spec.paths.out for spec in second.launches]
+    assert all(p.stem.endswith(reviewing.REDO_SUFFIX) for p in redone)
+    assert all((p.parent / (p.stem.removesuffix(reviewing.REDO_SUFFIX) + p.suffix)).read_text(encoding="utf-8") for p in redone)
     state = _state(second.state_dir)
     [row] = state["findings"]
     # 重さは今の形式の軸から表で決めた（旧い形式の指摘なら軸の欠けで minor になる）
@@ -726,6 +730,32 @@ def test_issue_4363_run_resumed_from_the_judge_still_sees_the_oscillation(wt: Pa
     second = Fake(tmp_path / "st", {})
     _run(capsys, monkeypatch, second, wt)
     assert second.calls == []
+    assert _state(second.state_dir)["rounds"][-1]["verdict"] == fin.OSCILLATING
+
+
+def test_pr_5690_run_resumed_from_an_old_answer_format_still_sees_the_oscillation(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """回答の形式の違う判定待ちの記録でも、同じラウンドなら振動の判定の履歴は戻し、やり直したレビューが戻った指摘を出せば振動で
+    止める（PR 5690 の r4-2）。"""
+    other = {**HEAVY, "text": "読み込みが止まる"}
+    asked: list[str] = []
+
+    def interrupted_on_the_return(row: dict) -> Optional[dict]:
+        if row["text"] == HEAVY["text"] and asked.count(HEAVY["text"]):
+            raise KeyboardInterrupt
+        asked.append(row["text"])
+        return holding(row)
+
+    first = Fake(tmp_path / "st", {"codex": [[HEAVY], [other], [HEAVY]], "kiro": [[], [], []]})
+    first.verdict = interrupted_on_the_return
+    with pytest.raises(KeyboardInterrupt):
+        _run(capsys, monkeypatch, first, wt)
+    path = store.state_pr(first.state_dir, PR).path
+    data = store.read_object(path)
+    del data[store.PENDING_REVIEW]["format"]
+    store.write_object(path, data)
+    second = Fake(tmp_path / "st", {"codex": [[HEAVY]], "kiro": [[]]})
+    _run(capsys, monkeypatch, second, wt)
+    assert sorted(second.calls) == ["codex", "kiro"]
     assert _state(second.state_dir)["rounds"][-1]["verdict"] == fin.OSCILLATING
 
 
