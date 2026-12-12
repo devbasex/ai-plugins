@@ -198,8 +198,11 @@ def test_pr_5690_reports_on_two_routes_are_not_asked_in_any_order(order: tuple) 
         # 道筋を書かない報告どうしでは、再現の手順が経路を見分ける材料になる（PR 5690 の r3-7）
         ({"repro": "一括のマージで保存する"}, True),
         ({"repro": "test_save"}, False),
-        # 片方だけが道筋を書けば、再現の手順を比べない
-        ({"repro": "一括のマージで保存する", "route": "入力から保存まで"}, False),
+        # 同じテスト名を書いた再現の手順は、文の言い換えでも同じエントリポイント（PR 5690 の r4-7）
+        ({"repro": "test_save を実行する"}, False),
+        # 片方だけが道筋を補っても、再現の手順の示すエントリポイントが違えば別の経路（PR 5690 の r4-6・r5-7）
+        ({"repro": "一括のマージで保存する", "route": "入力から保存まで"}, True),
+        ({"repro": "test_save を実行する", "route": "入力から保存まで"}, False),
     ],
 )
 def test_pr_5690_a_lowered_finding_without_routes_is_unlowered_by_another_repro(again: dict, unlowered: bool) -> None:

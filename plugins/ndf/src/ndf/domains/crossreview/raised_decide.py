@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
@@ -107,17 +108,30 @@ def other_content(row: Mapping[str, Any], item: Mapping[str, Any], ctx: severity
 
 def other_path(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
     """2 つの報告（か行）が別の経路を示すか。前の経路への否定を別の経路の報告に残さないために比べる（PR 5690 の r1-2）。
-    両方が被害に至る道筋（`route`）を書いていれば道筋を、両方が道筋を書かず再現の手順（`repro`）を書いていれば再現の手順を比べる
-    （道筋を省ける指摘では、再現するエントリポイントと条件が経路を見分ける唯一の材料になる。r3-7）。片方だけが書いた欄は比べない（片方が
-    補っただけでは違うとせず、保護の種類と一緒に足した道筋でも下げた扱いを解かない。#5271 の決定 5・r2-5）。言い換えと別の条件は
-    機械では見分けられないので、両方が書いて違えば別の経路とし、取りこぼさない側に倒す（r2-4 の言い換えも別の経路になる）。"""
+    両方が被害に至る道筋（`route`）を書いていれば道筋を比べ、そうでなく両方が再現の手順（`repro`）を書いていれば再現の手順を比べる
+    （片方だけが道筋を補っても、再現の手順が示すエントリポイントと条件が経路を見分ける材料になる。r3-7・r5-7）。片方だけが書いた欄は比べない
+    （片方が補っただけでは違うとせず、保護の種類と一緒に足した道筋でも下げた扱いを解かない。#5271 の決定 5・r2-5）。道筋の言い換えと
+    別の条件は機械では見分けられないので、両方が書いて違えば別の経路とし、取りこぼさない側に倒す（r2-4 の言い換えも別の経路になる）。
+    再現の手順は `same_repro` で比べる。"""
     route_a, route_b = a.get("route"), b.get("route")
     if route_a and route_b:
         return route_a != route_b
-    if route_a or route_b:
-        return False
     repro_a, repro_b = a.get("repro"), b.get("repro")
-    return bool(repro_a and repro_b and repro_a != repro_b)
+    return bool(repro_a and repro_b and not same_repro(str(repro_a), str(repro_b)))
+
+
+# 再現の手順に書かれた識別子（テスト名・コマンド・関数・ファイルのパス）。エントリポイントと条件を名指す材料として比べる（PR 5690 の r4-7）
+_IDENTIFIER = re.compile(r"[A-Za-z_][\w./:-]*", re.ASCII)
+
+
+def same_repro(a: str, b: str) -> bool:
+    """2 つの再現の手順が同じエントリポイントと条件を示すか。両方が識別子を書いていれば識別子の集まりを比べ（`test_save` と
+    `test_save を実行する` は同じ。r4-7）、そうでなければ空白を除いた本文を比べる（通常の保存と一括のマージのように文だけで
+    書いたエントリポイントの違いは別にする。r4-6）。"""
+    names_a, names_b = set(_IDENTIFIER.findall(a)), set(_IDENTIFIER.findall(b))
+    if names_a and names_b:
+        return names_a == names_b
+    return "".join(a.split()) == "".join(b.split())
 
 
 def split_paths(reports: Sequence[Mapping[str, Any]], ctx: severity_decide.Context) -> bool:
