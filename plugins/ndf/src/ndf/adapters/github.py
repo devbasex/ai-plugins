@@ -524,11 +524,19 @@ class GitHub:
         body = self.rest("GET", f"/repos/{self.repo}/git/commits/{quote(sha, safe='')}")
         return [text_of(p["sha"]) for p in body["parents"]]
 
+    def _compare_path(self, base: str, head: str) -> str:
+        return f"/repos/{self.repo}/compare/{quote(base, safe='')}...{quote(head, safe='')}"
+
+    def _compared(self, base: str, head: str) -> dict[str, Any]:
+        """`base` と `head` の比較の応答。GET 1 回で、一覧は 1 件に絞る。形が違えば空の辞書。"""
+        body = self.rest("GET", self._compare_path(base, head), params={"per_page": 1})
+        return body if isinstance(body, dict) else {}
+
     def compare_commits(self, base: str, head: str) -> list[dict]:
         """`head` から辿れて `base` から辿れないコミットを REST の形のまま、`total_commits` に届くまで読む。
 
         `pulls/<番号>/commits` と違い 250 件で切れない。`github.list-pages` ページを超えたら途中で切らずに止まる。"""
-        path = f"/repos/{self.repo}/compare/{quote(base, safe='')}...{quote(head, safe='')}"
+        path = self._compare_path(base, head)
         return self._counted_pages(path, _Counted("commits", "total_commits", "github.list-pages", f"{base}...{head} のコミットが"))
 
     def compare_contains(self, base: str, head: str) -> bool:
@@ -537,20 +545,17 @@ class GitHub:
 
     def merge_base(self, base: str, head: str) -> str:
         """`base` と `head` の分岐点（merge base）のコミットの SHA。GET 1 回で、一覧は 1 件に絞る。応答に無ければ空文字（#5037）。"""
-        path = f"/repos/{self.repo}/compare/{quote(base, safe='')}...{quote(head, safe='')}"
-        body = self.rest("GET", path, params={"per_page": 1})
-        fork = body.get("merge_base_commit") if isinstance(body, dict) else None
+        fork = self._compared(base, head).get("merge_base_commit")
         return text_of(fork.get("sha")) if isinstance(fork, dict) else ""
 
     def compare_tip(self, base: str, head: str) -> tuple[bool, str]:
         """`compare_contains` と同じ GET 1 回で、`head` が `base` の HEAD を含むかと、比べた `base` の HEAD の SHA を返す（#4795）。
 
         早送りは、ここで比べた HEAD から本番のブランチが動いていないときだけ進める（本番の HEAD を別の要求で読まない）。"""
-        path = f"/repos/{self.repo}/compare/{quote(base, safe='')}...{quote(head, safe='')}"
-        body = self.rest("GET", path, params={"per_page": 1})
-        tip = body.get("base_commit") if isinstance(body, dict) else None
+        body = self._compared(base, head)
+        tip = body.get("base_commit")
         sha = text_of(tip.get("sha")) if isinstance(tip, dict) else ""
-        return isinstance(body, dict) and body.get("status") in ("ahead", "identical"), sha
+        return body.get("status") in ("ahead", "identical"), sha
 
     def _counted_pages(self, path: str, spec: _Counted, query: Optional[dict] = None) -> list[dict]:
         """件数のキーを持つ REST の一覧を、行が件数に届くか空のページが来るまで読む。`spec.cap` ページを超えたら途中で切らずに止まる。

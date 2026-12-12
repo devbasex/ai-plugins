@@ -46,7 +46,7 @@ class ConfigPair(NamedTuple):
     protected: bool = False
     # 同じ照会に並べて読んだバージョンの本文（`read_pair` の `extra` の順。読めないバージョンは None。#5133）
     versions: tuple[Optional[str], ...] = ()
-    # 同じ照会で読んだ、定義を変えるマージかの判定に要る値（`definition_selections`。#5037）
+    # 同じ照会で読んだ、定義を変えるマージかの判定に要る値（`definition_selections`。読めなければ None。#5037）
     definition: Optional[DefinitionFacts] = None
 
 
@@ -281,9 +281,10 @@ def until_env_of(node: object) -> Optional[BranchEnv]:
 
 
 class DefinitionFacts(NamedTuple):
-    """1 回の照会で取った、定義を変えるマージかの判定と識別子に要る値（#5037）。`*_env` は `.ndf/environments.json` の blob の oid（ファイルが無ければ None）。
+    """1 回の照会で取った、定義を変えるマージかの判定と識別子に要る値（#5037）。`*_env` は `.ndf/environments.json` の blob の oid（ファイルが無ければ None。
+    読めないときは None にせず、`definition_facts_of` がこの値の組を作らない）。
 
-    `start` は既定ブランチの値で、読めなければ None（試しのマージのコミットの設定を読めないときも None。起点を決められない）。
+    `start` は既定ブランチの値で、読めなければ None（起点を決められない）。
     `trial_commit` は GitHub が PR ごとに作る試しのマージのコミットの oid で、衝突していれば None。"""
 
     start: Optional[StartFacts]
@@ -311,7 +312,7 @@ class DefinitionId(NamedTuple):
 
 class DefinitionMerge(NamedTuple):
     """PR のマージが定義を変えるかの判定。`changes` は承認の証跡を必須にする条件、`touches` は承認ゲートを省かせない条件
-    （`changes` が真なら `touches` も真）。`ident` は試しのマージのコミットが無ければ None。`start_moves` は PR が起点を別のブランチへ切り替えるか。"""
+    （`changes` が真なら `touches` も真）。`ident` は `changes` か `start_moves` が真のときだけ求め、求められなければ None。`start_moves` は PR が起点を別のブランチへ切り替えるか。"""
 
     changes: bool
     touches: bool
@@ -320,8 +321,34 @@ class DefinitionMerge(NamedTuple):
     start_moves: bool
 
 
-def _blob_oid(expression: str) -> str:
-    return f"object(expression: {json.dumps(expression)}) {{ ... on Blob {{ oid }} }}"
+class _Unread(Exception):
+    """判定に要る値を読めなかった（`definition_merge` が定義を変えるマージとして扱う）。"""
+
+
+def _commit_selection(expression: str, fields: str = "") -> str:
+    """`expression` が指すコミットの oid と定義の oid（と `fields`）を読む選択式。
+
+    ファイルの Blob を直接選ぶと、コミットを読めないときもファイルが無いときも null になる。コミットを選んで 2 つを分ける。"""
+    env = _file_selection(production_merge.ENVIRONMENTS_FILE, "oid")
+    return f"object(expression: {json.dumps(expression)}) {{ ... on Commit {{ oid {env} {fields} }} }}"
+
+
+def _env_oid_of(commit: object) -> Optional[str]:
+    """コミットの応答 `commit` の定義の oid。ファイルが無ければ None、コミットかファイルの値を読めなければ `_Unread`。"""
+    if not isinstance(commit, dict) or _node_oid(commit) is None or "file" not in commit:
+        raise _Unread("定義のコミットを読めない")
+    oid = _node_oid(commit["file"])
+    if oid is None and commit["file"] is not None:
+        raise _Unread("定義のファイルを読めない")
+    return oid
+
+
+def _project_text_of(commit: Mapping[str, Any]) -> Optional[str]:
+    """コミットの応答 `commit` の設定の本文。ファイルが無ければ None、あるのに本文を読めなければ `_Unread`。"""
+    oid, text = _blob_of(commit.get("project"))
+    if oid is not None and text is None:
+        raise _Unread("設定の本文を読めない")
+    return text
 
 
 def definition_selections(number: int, base_ref: str, head_sha: str) -> dict[str, str]:
@@ -332,8 +359,8 @@ def definition_selections(number: int, base_ref: str, head_sha: str) -> dict[str
         f"project: {_file_selection(project, f'oid {_TEXT}')} }} }}"
     )
     return {
-        "base_env": _blob_oid(f"refs/heads/{base_ref}:{env}"),
-        "head_env": _blob_oid(f"{head_sha}:{env}"),
+        "base_env": _commit_selection(f"refs/heads/{base_ref}"),
+        "head_env": _commit_selection(head_sha),
         "trial": trial,
         **start_selections(),
     }
@@ -343,23 +370,21 @@ def _node_oid(node: object) -> Optional[str]:
     return node["oid"] if isinstance(node, dict) and isinstance(node.get("oid"), str) else None
 
 
-def definition_facts_of(got: Mapping[str, Any]) -> DefinitionFacts:
-    """`definition_selections` の応答（名前 → 値）から `DefinitionFacts` を作る。形が違う値は None（読めない）として持つ。"""
-    start = start_facts_of(got)
+def definition_facts_of(got: Mapping[str, Any]) -> Optional[DefinitionFacts]:
+    """`definition_selections` の応答（名前 → 値）から `DefinitionFacts` を作る。
+
+    マージ先・head のコミットか、試しのマージのコミットの中身を読めなければ None（読めないものを無いものとして扱わない）。"""
     trial_node = got.get("trial")
     merged = trial_node.get("potentialMergeCommit") if isinstance(trial_node, dict) else None
     commit = _node_oid(merged)
     env_oid, project = None, None
-    if commit is not None and isinstance(merged, dict):
-        env_oid = _node_oid(merged.get("file"))
-        project_oid, project = _blob_of(merged.get("project"))
-        if project_oid is not None and project is None:
-            start = None  # 試しのマージの設定のファイルがあるのに本文を読めない（読めないものを無いものとして扱わない）
-    return DefinitionFacts(start, _node_oid(got.get("base_env")), _node_oid(got.get("head_env")), commit, env_oid, project)
-
-
-class _Unread(Exception):
-    """判定に要る値を読めなかった（`definition_merge` が定義を変えるマージとして扱う）。"""
+    try:
+        base_env, head_env = _env_oid_of(got.get("base_env")), _env_oid_of(got.get("head_env"))
+        if commit is not None and isinstance(merged, dict):
+            env_oid, project = _env_oid_of(merged), _project_text_of(merged)
+    except _Unread:
+        return None
+    return DefinitionFacts(start_facts_of(got), base_env, head_env, commit, env_oid, project)
 
 
 class _Fork(NamedTuple):
@@ -370,9 +395,10 @@ class _Fork(NamedTuple):
 class _Reader:
     """判定に必要な値を、必要なときだけ読む（同じ値は 1 回しか読まない）。読めなければ `_Unread`。"""
 
-    def __init__(self, hub: GitHub, facts: DefinitionFacts, start: StartFacts, head_sha: str) -> None:
-        self.hub, self.facts, self.start, self.head_sha = hub, facts, start, head_sha
-        self._envs: dict[str, Optional[str]] = {start.default: start.env_oid}
+    def __init__(self, hub: GitHub, facts: DefinitionFacts, start: StartFacts, pull: PullState) -> None:
+        self.hub, self.facts, self.start, self.head_sha = hub, facts, start, pull.head_sha
+        # 初めの照会で読んだマージ先と既定ブランチの定義は読み直さない
+        self._envs: dict[str, Optional[str]] = {pull.base_ref: facts.base_env, start.default: start.env_oid}
         self._forks: dict[str, _Fork] = {}
 
     def env(self, branch: str) -> Optional[str]:
@@ -392,15 +418,10 @@ class _Reader:
             sha = self.hub.merge_base(branch, self.head_sha)
             if not sha:
                 raise _Unread(f"{branch} と head の分岐点を読めない")
-            env = f"oid {_file_selection(production_merge.ENVIRONMENTS_FILE, 'oid')} "
             project = f"project: {_file_selection(production_merge.PROJECT_FILE, f'oid {_TEXT}')}"
-            found = self.hub.aliased({"fork": f"object(expression: {json.dumps(sha)}) {{ ... on Commit {{ {env}{project} }} }}"})["fork"]
-            if _node_oid(found) is None:
-                raise _Unread(f"分岐点 {sha} を読めない")
-            project_oid, text = _blob_of(found.get("project"))
-            if project_oid is not None and text is None:
-                raise _Unread("分岐点の設定の本文を読めない")
-            self._forks[branch] = _Fork(_node_oid(found.get("file")), text)
+            found = self.hub.aliased({"fork": _commit_selection(sha, project)})["fork"]
+            env = _env_oid_of(found)  # コミットを読めなければ、設定を見る前に `_Unread`
+            self._forks[branch] = _Fork(env, _project_text_of(found))
         return self._forks[branch]
 
     def name_at_fork(self, branch: str) -> str:
@@ -471,19 +492,20 @@ def definition_merge(hub: GitHub, pair: ConfigPair) -> DefinitionMerge:
     """PR のマージが定義を変えるか（`changes`・`touches`）と、承認を結び付ける定義の識別子を決める。
 
     値が違うときだけ分岐点と起点の先頭を読む。判定に必要な値を 1 つでも読めなければ、定義を変えるマージとして扱う。
-    試しのマージのコミットが無ければ `ident` は None。"""
+    `ident` は承認の証跡と照らす値なので、定義を変えるか起点を切り替えるときだけ求める（どちらでもない PR で起点の先頭を読む要求を増やさない）。
+    試しのマージのコミットが無いか起点の先頭を読めなければ None で、呼び出し元は回答を受けず、マージもしない。"""
     facts = pair.definition
     start = facts.start if facts is not None else None
     name = production_merge.start_of(start.project, start.default) if start is not None else None
     if facts is None or start is None or name is None:
         return DefinitionMerge(True, True, (_UNREAD_REASON,), None, False)
-    reader = _Reader(hub, facts, start, pair.pull.head_sha)
+    reader = _Reader(hub, facts, start, pair.pull)
     try:
         changes, touches, reasons, moves = _judge_definition(pair, reader, name)
     except (GitHubError, _Unread):
         changes, touches, reasons, moves = True, True, [_UNREAD_REASON], False
     try:
-        ident = _definition_id(pair, reader, name)
+        ident = _definition_id(pair, reader, name) if changes or moves else None
     except (GitHubError, _Unread):
         ident = None
     return DefinitionMerge(changes, touches, tuple(reasons), ident, moves)

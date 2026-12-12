@@ -48,9 +48,7 @@ class _Hub:
         out: dict[str, Any] = {}
         for key, sel in selections.items():
             if key == "fork":
-                node: dict[str, Any] = {"oid": FORK}
-                if self.fork_env is not None:
-                    node["file"] = {"oid": self.fork_env}
+                node: dict[str, Any] = {"oid": FORK, "file": None if self.fork_env is None else {"oid": self.fork_env}}
                 if self.fork_project is not None:
                     node["project"] = {"oid": "p", "object": {"text": self.fork_project}}
                 out[key] = node
@@ -120,7 +118,27 @@ def test_equal_values_make_no_request_and_do_not_touch() -> None:
     got = release_config.definition_merge(hub, _pair("main", base_env="E", head_env="E", trial_env="E"))  # type: ignore[arg-type]
     assert (got.changes, got.touches) == (False, False)
     assert hub.calls == []
-    assert got.ident == DefinitionId("main", "E")
+
+
+@pytest.mark.parametrize("base", ["main", "develop", "sprint/x"])
+def test_equal_values_make_no_request_when_the_start_is_not_the_default_branch(base: str) -> None:
+    """起点が既定ブランチとも、マージ先とも違っても、定義を変えない PR では起点の先頭を読まない。"""
+    hub = _Hub()
+    pair = _pair(base, project=_project(start="develop"), base_env="E", head_env="E", default_env="E")
+    got = release_config.definition_merge(hub, pair)  # type: ignore[arg-type]
+    assert (got.changes, got.touches, got.ident) == (False, False, None)
+    assert hub.calls == []
+
+
+def test_production_pr_switching_the_start_to_the_target_reuses_the_loaded_definition() -> None:
+    """本番宛ての PR で、起点の切り替え先がマージ先自身なら、初めの照会で読んだマージ先の定義を使う。"""
+    old = _project(start="develop", production="release")
+    new = _project(start="release", production="release")
+    pair = _pair("release", project=old, base_env="E", head_env="E", default_env="E", head_project=new)
+    hub = _Hub(fork_project=old, branches={"develop": "START"})
+    got = release_config.definition_merge(hub, pair)  # type: ignore[arg-type]
+    assert got.changes is True and got.ident == DefinitionId("release", "T", "develop", "START")
+    assert [c[0] for c in hub.calls] == ["GET", "aliased", "aliased"]  # 分岐点の 2 回と、今の起点の 1 回
 
 
 def test_adding_a_definition_on_the_start_branch_changes() -> None:
@@ -164,7 +182,6 @@ def test_production_pr_with_an_unchanged_production_definition_does_not_change()
     pair = _pair("release", project=project, base_env="E", head_env="E", default_env="START")
     got = release_config.definition_merge(_Hub(), pair)  # type: ignore[arg-type]
     assert (got.changes, got.touches) == (False, False)
-    assert got.ident == DefinitionId("release", "T", "main", "START")
 
 
 def test_production_pr_switching_the_start_to_a_different_definition_changes() -> None:
@@ -200,6 +217,7 @@ def test_start_switch_between_branches_with_the_same_absent_definition_does_not_
     hub = _Hub(fork_project=old, branches={"develop": None, "release": None})
     got = release_config.definition_merge(hub, pair)  # type: ignore[arg-type]
     assert (got.changes, got.start_moves) == (False, True)
+    assert [c[0] for c in hub.calls] == ["GET", "aliased", "aliased", "aliased"]  # 識別子のための要求は足さない
 
 
 def test_trunk_looks_at_both_rules() -> None:
@@ -240,7 +258,7 @@ def test_unreadable_settings_count_as_changing() -> None:
 
 
 def test_ident_uses_the_trial_merge_definition_when_base_and_head_touch_different_places() -> None:
-    got = release_config.definition_merge(_Hub(fork_env="O"), _pair("main", base_env="B", head_env="O", trial_env="MERGED"))  # type: ignore[arg-type]
+    got = release_config.definition_merge(_Hub(fork_env="O"), _pair("main", base_env="B", head_env="H", trial_env="MERGED"))  # type: ignore[arg-type]
     assert got.ident == DefinitionId("main", "MERGED")
     assert got.ident is not None and got.ident.render() == "main@MERGED"
 
@@ -274,15 +292,15 @@ def test_ident_is_the_trial_definition_when_the_start_switches_to_the_target_its
 
 def test_ident_on_production_holds_production_and_start() -> None:
     project = _project(start="main", production="release")
-    pair = _pair("release", project=project, base_env="E", head_env="E", default_env="START")
-    got = release_config.definition_merge(_Hub(), pair)  # type: ignore[arg-type]
+    pair = _pair("release", project=project, base_env="OLD", head_env="NEW", default_env="START")
+    got = release_config.definition_merge(_Hub(fork_env="OLD"), pair)  # type: ignore[arg-type]
     assert got.ident == DefinitionId("release", "T", "main", "START")
     assert got.ident is not None and got.ident.render() == "release@T / main@START"
 
 
 def test_ident_is_none_without_a_trial_merge_commit() -> None:
-    got = release_config.definition_merge(_Hub(), _pair("main", base_env="E", head_env="E", trial_commit=None))  # type: ignore[arg-type]
-    assert got.ident is None and got.changes is False
+    got = release_config.definition_merge(_Hub(), _pair("main", base_env=None, head_env="E", trial_commit=None))  # type: ignore[arg-type]
+    assert got.ident is None and got.changes is True
 
 
 # --- 照会 ---
@@ -299,6 +317,28 @@ class _PairHub:
         return FileAt("o/r", "{}", "c1", "t"), {k: self.answers.get(k) for k in selections}, []
 
 
+def _commit(env: Optional[str]) -> dict[str, Any]:
+    return {"oid": "c" * 40, "file": None if env is None else {"oid": env}}
+
+
+_START = {"name": "main", "target": {"oid": "9" * 40, "file": None, "project": None}}
+
+
+def test_a_commit_without_the_definition_is_not_unread() -> None:
+    facts = release_config.definition_facts_of({"base_env": _commit(None), "head_env": _commit(None), "trial": None, "start": _START})
+    assert facts is not None and (facts.base_env, facts.head_env) == (None, None)
+
+
+@pytest.mark.parametrize("unread", ["base_env", "head_env"])
+@pytest.mark.parametrize("node", [None, {"oid": "c" * 40}, {"oid": "c" * 40, "file": {}}])
+def test_an_unread_definition_requires_approval(unread: str, node: Any) -> None:
+    """コミットかファイルの値を読めないときは、定義が無いとみなさず、承認の必要なマージとして扱う。"""
+    answers = {"base_env": _commit(None), "head_env": _commit(None), "trial": None, "start": _START, unread: node}
+    pair = _pair("main")._replace(definition=release_config.definition_facts_of(answers))
+    got = release_config.definition_merge(_Hub(), pair)  # type: ignore[arg-type]
+    assert (got.changes, got.touches) == (True, True)
+
+
 def test_read_pair_loads_the_definition_selections_in_the_same_query() -> None:
     pull = {"number": 7, "state": "OPEN", "merged": False, "headRefOid": HEAD, "headRefName": "f", "baseRefName": "main", "body": "",
             "mergeStateStatus": "CLEAN", "author": {"login": "o"}, "authorAssociation": "OWNER", "mergeCommit": None, "title": "t",
@@ -306,8 +346,8 @@ def test_read_pair_loads_the_definition_selections_in_the_same_query() -> None:
     hub = _PairHub(
         {
             "pull": pull,
-            "base_env": {"oid": "B"},
-            "head_env": {"oid": "H"},
+            "base_env": _commit("B"),
+            "head_env": _commit("H"),
             "trial": {"potentialMergeCommit": {"oid": TRIAL, "file": {"oid": "T"}, "project": {"oid": "p", "object": {"text": "{}"}}}},
             "start": {"name": "main", "target": {"oid": "9" * 40, "file": None, "project": None}},
         }
