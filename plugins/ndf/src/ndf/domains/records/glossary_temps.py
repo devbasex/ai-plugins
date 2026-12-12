@@ -1,7 +1,7 @@
 """用語集の書き込みの一時ファイルを作り、強制終了で残ったものを片付ける（#2884）。
 
 名前の形や pid だけでは、NDF が作ったファイルだと証明できない。そこで、一時ファイルを作る前後に、入れるディレクトリの実体と、
-名前と、作った実体を見分ける値（ボリューム・番号・世代・所有者）を、記録 `<id>.jsonl` に書く。記録は、利用者ごとの状態の
+名前と、作った実体を見分ける値（ボリューム・番号・作成時刻・所有者）を、記録 `<id>.jsonl` に書く。記録は、利用者ごとの状態の
 保存先（表 `locations` の行 `glossary-writes`）の下の、作る時から作成者だけが書けるディレクトリ `own/` に置く。片付けるのは、
 `own/` が作成者だけのものだと確かめられ、記録と実体が一致するものだけである。
 
@@ -77,43 +77,64 @@ def _write_log_dir(prepare: bool) -> Path:
     return own
 
 
+def _open_record(own_fd: int, path: Path) -> IO[str]:
+    """確かめた `own/` の記述子の中に、作成者だけが読み書きできる新しい記録を作る。Windows は `own/` の DACL を引き継ぐ。"""
+    if os.name == "nt":
+        return open(path, "x", encoding="ascii")  # noqa: SIM115
+    try:
+        fd = os.open(path.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=own_fd)
+    finally:
+        os.close(own_fd)
+    return os.fdopen(fd, "w", encoding="ascii")
+
+
 def _dir_key(path: Path) -> tuple[int, int]:
     info = os.stat(path)
     return info.st_dev, info.st_ino
 
 
 class WriteLog:
-    """1 回の書き込みが作る一時ファイルの記録。`with` の間だけ `create` で作れる。終わりに残りが無ければ記録を消す。"""
+    """1 回の書き込みが作る一時ファイルの記録。`with` の間だけ `create` で作れる。終わりに残りが無ければ記録を消す。
+
+    記録は、作成者だけが書けると確かめたディレクトリ `own/` の記述子の中に作る。確かめられなければ記録を書かない
+    （ほかの利用者が書き換えられる記録を、片付けの根拠にしないため）。
+    """
 
     def __enter__(self) -> "WriteLog":
-        base = _write_log_dir(prepare=True)
-        self._path = base / f"{secrets.token_hex(8)}.jsonl"
+        own = _write_log_dir(prepare=True)
+        self._path = own / f"{secrets.token_hex(8)}.jsonl"
         self._lock = FileLock(self._path.with_suffix(".lock"), fallback_to_soft=False)
         self._made: Made = {}
+        self._file: Optional[IO[str]] = None
         self._lock.acquire()
         try:
-            self._file: IO[str] = open(self._path, "x", encoding="ascii")  # noqa: SIM115
-            self._write({"pid": os.getpid(), "scope": _pid_scope(), "start": _process_start(os.getpid())})
+            own_fd = access.open_private_dir(own)
+            if own_fd is not None:
+                self._file = _open_record(own_fd, self._path)
+                self._write({"pid": os.getpid(), "scope": _pid_scope(), "start": _process_start(os.getpid())})
         except BaseException:
             self._lock.release()
             raise
         return self
 
     def __exit__(self, kind: Optional[type[BaseException]], exc: Optional[BaseException], tb: Optional[TracebackType]) -> None:
-        self._file.close()
-        finished = not _any_left(self._made, old=False)
-        if finished:
+        if self._file is not None:
+            self._file.close()
+        finished = self._file is None or not _any_left(self._made, old=False)
+        if finished and self._file is not None:
             remove_temps([self._path])
         self._lock.release()
         if finished:
             remove_temps([self._path.with_suffix(".lock")])
 
     def _write(self, line: dict[str, Any]) -> None:
+        if self._file is None:
+            return
         self._file.write(json.dumps(line) + "\n")
         self._file.flush()
 
     def _note(self, key: tuple[int, int], path: Path, ident: Optional[dict[str, Any]]) -> None:
-        """作る前は `ident` を `None` で、作った後は実体を見分ける値で記録する。作った直後に止まっても、所有者と空の中身で見分けられる。"""
+        """作る前は `ident` を `None` で、作った後は実体を見分ける値で記録する。`None` のままのものは、作れたと証明できないので消さない。"""
         self._made[(key, path.name)] = (os.path.abspath(path.parent), ident)
         self._write({"dir": os.path.abspath(path.parent), "key": list(key), "name": path.name, "id": ident})
 
@@ -196,8 +217,8 @@ def sweep_temps(listings: Iterable[tuple[Iterable[str], Path]]) -> None:
     """強制終了で残った NDF の一時ファイルを消す。`listings` は、呼び元が読んだ（名前の一覧、ディレクトリ）の並び。
 
     1 回の書き込みで 1 度だけ呼び、記録の一覧を 1 度だけ読む。書き手がもういない記録に載り、入れるディレクトリの実体と
-    一時ファイルの実体の両方が記録と一致するものだけを、確かめた実体に対して消す。記録に無いもの・違う実体に替わったもの、
-    記録の置き場が作成者だけのものだと確かめられないときは、何も消さない。
+    一時ファイルの実体の両方が記録と一致するものだけを消す（`_remove`）。記録に無いもの・違う実体に替わったもの・作れたと
+    証明できないもの、記録の置き場が作成者だけのものだと確かめられないときは、何も消さない。
     """
     wanted: dict[tuple[int, int], tuple[Path, set[str]]] = {}
     for names, directory in listings:
@@ -278,34 +299,32 @@ def _read_record(record: Path) -> tuple[dict[str, Any], Made]:
 
 
 def _any_left(made: Made, old: bool) -> bool:
-    """記録した一時ファイルが 1 つでも残っているか。ディレクトリが見えないものは、`old` でなければ残っているとみなす。
+    """記録を残す必要のある一時ファイルが 1 つでもあるか。
 
-    macOS の入れるディレクトリの中のものは、入れるディレクトリと一緒に判定する。
+    記録した実体が残っていれば残す。確かめられないもの（作れたと証明できない・読めない・ほかの利用者が名前を変えられる
+    場所にある）と、ディレクトリが見えないものは、記録が `old` になるまで残す。macOS の入れるディレクトリの中のものは、
+    入れるディレクトリと一緒に判定する。
     """
     holders = {(ident["dev"], ident["ino"]) for _, ident in made.values() if ident}
     for (key, name), (where, ident) in made.items():
         if key in holders:
             continue
-        left = _left(Path(where), key, name, ident)
-        if left or (left is None and not old):
+        state = _state(Path(where), key, name, ident)
+        if state == "ours" or (state != "gone" and not old):
             return True
     return False
 
 
-def _left(where: Path, key: tuple[int, int], name: str, ident: Optional[dict[str, Any]]) -> Optional[bool]:
-    """`where` の `name` が記録した実体のままか。`where` が記録したディレクトリでなければ `None`。"""
+def _state(where: Path, key: tuple[int, int], name: str, ident: Optional[dict[str, Any]]) -> Optional[str]:
+    """`where` の `name` が `gone`・`ours`（記録した実体で、消せる）・`unknown` のどれか。`where` が記録したディレクトリでなければ `None`。"""
     if os.name == "nt":
-        if not _same_dir(where, key):
-            return None
-        return access.check_windows(where / name, _same_windows(ident), delete=False)
+        return access.check_windows(where / name, ident, delete=False) if _same_dir(where, key) else None
     dfd = _open_dir(where, key)
     if dfd is None:
         return None
     try:
-        fd = _open_proven(dfd, name, ident)
-        if fd is not None:
-            os.close(fd)
-        return fd is not None
+        state, _ = _probe(dfd, name, ident)
+        return "unknown" if state == "ours" and access.others_can_rename(dfd) else state
     finally:
         os.close(dfd)
 
@@ -315,10 +334,6 @@ def _same_dir(path: Path, key: tuple[int, int]) -> bool:
         return _dir_key(path) == key
     except OSError:  # noqa: NDF401 ファイル: 見えないディレクトリは記録したものと違う
         return False
-
-
-def _same_windows(ident: Optional[dict[str, Any]]) -> Any:
-    return lambda serial, file_id: ident is not None and (serial, file_id) == (ident["dev"], ident["ino"])
 
 
 def _open_dir(path: Path, key: tuple[int, int]) -> Optional[int]:
@@ -334,68 +349,81 @@ def _open_dir(path: Path, key: tuple[int, int]) -> Optional[int]:
     return fd
 
 
-def _open_proven(dfd: int, name: str, ident: Optional[dict[str, Any]]) -> Optional[int]:
-    """`dfd` の中の `name` を、リンクをたどらずに開く。記録した実体だと確かめられれば記述子を返し、そうでなければ `None`。
+def _probe(dfd: int, name: str, ident: Optional[dict[str, Any]]) -> tuple[str, Optional[dict[str, Any]]]:
+    """POSIX: `dfd` の中の `name` を開かずに調べ、`gone`・`ours`・`unknown` と、調べた値を返す。
 
-    実体を見分ける値が無いもの（番号を書く前に止まったもの）は、作成者が自分で、まだ空のファイルかディレクトリだけを認める。
+    `ours` は、ボリューム・番号・作成時刻・所有者が記録と一致する通常ファイルかディレクトリである。作れたと記録できなかった
+    もの（`ident` が `None`）と、作成時刻を持たないファイルシステムのものは、番号の再利用と見分けられないので `unknown`。
     """
     try:
-        before = os.stat(name, dir_fd=dfd, follow_symlinks=False)
-    except OSError:  # noqa: NDF401 ファイル: 無い・見えないものは消さない
-        return None
-    is_dir = stat.S_ISDIR(before.st_mode)
-    if not (is_dir or stat.S_ISREG(before.st_mode)) or before.st_uid != os.getuid():
-        return None  # 開く前に、装置ファイルやほかの利用者のものを除く
-    if ident is not None and (before.st_dev, before.st_ino) != (ident["dev"], ident["ino"]):
-        return None
-    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY | (os.O_DIRECTORY if is_dir else 0)
-    try:
-        fd = os.open(name, flags, dir_fd=dfd)
-    except OSError:  # noqa: NDF401 ファイル: 開けないものは確かめられないので消さない
-        return None
-    info, now = os.fstat(fd), access.entry_identity(fd)
+        now = access.identity_at(dfd, name)
+    except OSError:  # noqa: NDF401 ファイル: 調べられないものは確かめられない
+        return "unknown", None
+    if now is None:
+        return "gone", None
     if ident is None:
-        proven = now["uid"] == os.getuid() and (stat.S_ISDIR(info.st_mode) or (stat.S_ISREG(info.st_mode) and info.st_size == 0))
-    else:
-        proven = all(now[k] == ident[k] for k in ("dev", "ino", "gen", "uid"))
-    if proven and stat.S_IFMT(info.st_mode) == stat.S_IFMT(before.st_mode):
-        return fd
-    os.close(fd)
-    return None
+        return "unknown", now
+    mode = now["mode"]
+    if (
+        (now["dev"], now["ino"]) != (ident["dev"], ident["ino"])
+        or now["uid"] != os.getuid()
+        or not (stat.S_ISREG(mode) or stat.S_ISDIR(mode))
+    ):
+        return "gone", now
+    if ident.get("birth") is None or now["birth"] is None:
+        return "unknown", now
+    return ("ours" if (now["birth"], now["uid"]) == (ident["birth"], ident["uid"]) else "gone"), now
 
 
 def _remove(directory: Path, key: tuple[int, int], name: str, ident: Optional[dict[str, Any]], made: Made) -> None:
-    """`directory` が記録したディレクトリの実体なら、その中の `name` を、記録した実体だと確かめてから消す。"""
+    """`directory` が記録したディレクトリの実体なら、その中の `name` を、記録した実体だと確かめてから消す。
+
+    POSIX の削除は名前で行うので、確かめた後に名前を差し替えられない場所（ほかの利用者が名前を変えられないディレクトリ）
+    でだけ消す。Windows は、確かめたハンドルのまま消す。
+    """
     if os.name == "nt":  # Windows では macOS の入れるディレクトリを使わない
         if _same_dir(directory, key):
-            access.check_windows(directory / name, _same_windows(ident), delete=True)
+            access.check_windows(directory / name, ident, delete=True)
         return
     dfd = _open_dir(directory, key)
-    if dfd is not None:
-        try:
+    if dfd is None:
+        return
+    try:
+        if not access.others_can_rename(dfd):
             _remove_at(dfd, name, ident, made)
-        finally:
-            os.close(dfd)
+    finally:
+        os.close(dfd)
 
 
 def _remove_at(dfd: int, name: str, ident: Optional[dict[str, Any]], made: Made) -> None:
-    fd = _open_proven(dfd, name, ident)
-    if fd is None:
+    """名前を差し替えられないと確かめた `dfd` の中の `name` を、記録した実体なら消す。"""
+    state, now = _probe(dfd, name, ident)
+    if state != "ours" or now is None or ident is None:
         return
-    try:
-        info = os.fstat(fd)
-        if stat.S_ISDIR(info.st_mode):
-            # macOS の入れるディレクトリ: 中の、記録した実体だけを消してからディレクトリを消す
-            for (key, child), (_, child_id) in made.items():
-                if key == (info.st_dev, info.st_ino):
-                    _remove_at(fd, child, child_id, {})
-    finally:
-        os.close(fd)
-    with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 消せないものは記録に残り、次の書き込みで消す
-        if stat.S_ISDIR(info.st_mode):
+    if stat.S_ISDIR(now["mode"]):
+        _empty_holder(dfd, name, (ident["dev"], ident["ino"]), made)
+    with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 消せないもの（空でないディレクトリを含む）は記録に残し、次の書き込みで消す
+        if stat.S_ISDIR(now["mode"]):
             os.rmdir(name, dir_fd=dfd)
         else:
             os.unlink(name, dir_fd=dfd)
+
+
+def _empty_holder(dfd: int, name: str, key: tuple[int, int], made: Made) -> None:
+    """macOS の入れるディレクトリの中の、記録した実体だけを消す。中で名前を変えられるのは作成者だけなので、名前で消してよい。"""
+    try:
+        hfd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dfd)
+    except OSError:  # noqa: NDF401 ファイル: 開けないディレクトリの中は消さない
+        return
+    try:
+        st = os.fstat(hfd)
+        if (st.st_dev, st.st_ino) != key or access.others_can_rename(hfd):
+            return
+        for (where, child), (_, child_id) in made.items():
+            if where == key:
+                _remove_at(hfd, child, child_id, {})
+    finally:
+        os.close(hfd)
 
 
 def _writer_may_live(head: dict[str, Any]) -> bool:

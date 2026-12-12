@@ -21,7 +21,7 @@ from urllib.parse import unquote
 
 from ndf.core import places
 from ndf.domains.records import jsonfile
-from ndf.domains.records.glossary_access import read_beneath
+from ndf.domains.records.glossary_access import read_dir_beneath
 from ndf.domains.records.glossary_temps import is_temp, sweep_temps
 from ndf.domains.records.glossary_write import replace_files
 
@@ -549,29 +549,37 @@ def tree_digest(root: Path, source: str) -> str:
     ほかの名前のファイルは、リンクでも数えず止まらない。構成するファイルとその親がリンクなら `outside_repo` で止まる。
     """
     items: list[dict[str, Any]] = []
-    files: list[str] = []
+    # 本体からの相対のディレクトリ → その中のファイルの名前。親のディレクトリは、同じディレクトリのファイルの間で 1 度だけ開く
+    groups: dict[str, list[str]] = {}
     try:
         if safe_path(root, f"{source}/{README}").is_file():
-            files.append(README)
+            groups[""] = [README]
     except StoreError as exc:
         items.extend(exc.items)
     terms = _scan_entries(root, f"{source}/{TERMS_DIR}", items, _is_context_id)
     for rel in [CONTEXTS_DIR, *(f"{TERMS_DIR}/{entry.name}" for _, entry in terms if entry.is_dir())]:
         found = _scan_entries(root, f"{source}/{rel}", items, _is_json_name)
-        files += [f"{rel}/{entry.name}" for _, entry in found if entry.is_file()]
+        names = [entry.name for _, entry in found if entry.is_file()]
+        if names:
+            groups[rel] = names
     if items:
         raise StoreError.from_items(items)
+    bodies: dict[str, bytes] = {}
+    for rel_dir, names in groups.items():
+        for name, body in zip(names, _read_members(root, source, rel_dir, names)):
+            bodies[f"{rel_dir}/{name}" if rel_dir else name] = body
     h = hashlib.sha256()
-    for rel in sorted(files):
-        h.update(rel.encode("utf-8") + b"\0" + _read_member(root, f"{source}/{rel}") + b"\0")
+    for rel in sorted(bodies):
+        h.update(rel.encode("utf-8") + b"\0" + bodies[rel] + b"\0")
     return h.hexdigest()
 
 
-def _read_member(root: Path, rel: str) -> bytes:
+def _read_members(root: Path, source: str, rel_dir: str, names: list[str]) -> list[bytes]:
     """列挙した後でリンクに差し替わっていても、たどらずに `outside_repo` で止まる。"""
+    where = f"{source}/{rel_dir}" if rel_dir else source
     try:
-        return read_beneath(root, rel)
+        return read_dir_beneath(root, where, names)
     except OSError as exc:
         if exc.errno in (errno.ELOOP, errno.ENOTDIR):
-            raise _path_error(rel, "列挙した後でリンクに替わった") from exc
+            raise _path_error(where, "列挙した後でリンクに替わった") from exc
         raise

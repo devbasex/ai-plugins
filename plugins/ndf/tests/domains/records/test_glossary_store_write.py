@@ -202,8 +202,11 @@ def test_make_private_on_windows_is_called_before_the_body(tmp_path: Path, monke
     monkeypatch.setattr(acc, "_make_private_windows", lambda p: seen.append(p.stat().st_size))
     # 記録の置き場（fixture で用意済み）と実体の識別は、Linux の上では Windows の API を呼べないので POSIX の値で代える
     monkeypatch.setattr(acc, "make_private_dir", lambda p: None)
+    monkeypatch.setattr(acc, "open_private_dir", lambda p: None)  # 記録は書かない
     monkeypatch.setattr(
-        acc, "entry_identity", lambda fd: {"dev": os.fstat(fd).st_dev, "ino": os.fstat(fd).st_ino, "gen": None, "uid": os.fstat(fd).st_uid}
+        acc,
+        "entry_identity",
+        lambda fd: {"dev": os.fstat(fd).st_dev, "ino": os.fstat(fd).st_ino, "birth": None, "uid": os.fstat(fd).st_uid},
     )
     gw.replace_files([(tmp_path / "log.json", "body")], private=True)
     assert seen == [0]
@@ -293,16 +296,19 @@ def test_sweep_temps_keeps_files_that_no_record_proves(tmp_path: Path, monkeypat
     assert users.exists() and replaced.read_text(encoding="utf-8") == "mine" and linked.is_symlink()
 
 
-@pytest.mark.parametrize(("body", "left"), [("", False), ("mine", True)])
-def test_sweep_temps_takes_only_an_empty_file_when_the_kill_came_before_the_number_was_recorded(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str, left: bool
-) -> None:
+@pytest.mark.parametrize("body", ["", "mine"])
+def test_sweep_temps_keeps_a_file_and_its_record_when_the_kill_came_before_the_creation_was_recorded(tmp_path: Path, body: str) -> None:
+    """作れたと記録できなかったものは、空でも消さない。記録は期限まで残す。"""
     tmp = killed(tmp_path / "a.json", b"")
     record = next(p for p in records() if p.suffix == ".jsonl")
     record.write_text("".join(record.read_text().splitlines(keepends=True)[:-1]), encoding="ascii")
     tmp.write_text(body, encoding="utf-8")
     sweep(tmp_path)
-    assert tmp.exists() is left
+    assert tmp.exists() and len(records()) == 2
+    for path in records():
+        os.utime(path, (time.time() - 40 * 86400,) * 2)
+    sweep(tmp_path)
+    assert tmp.exists() and records() == []
 
 
 def test_sweep_temps_drops_a_record_whose_directory_is_gone_only_after_a_while(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -351,7 +357,7 @@ def test_sweep_temps_removes_the_macos_directory_left_at_any_step(tmp_path: Path
         raise KeyboardInterrupt
 
     # 作った時（macOS の扱い）と片付ける時（Linux の扱い）で、世代の値の取り方をそろえる
-    monkeypatch.setattr(acc, "_generation", lambda fd, info: None)
+    monkeypatch.setattr(acc, "_birth", lambda *a: 1)
     with monkeypatch.context() as m:
         as_macos(m)
         m.setattr(acc, "set_acl_darwin", stop if step == "empty" else lambda dst, src: None)
@@ -398,7 +404,7 @@ def test_read_beneath_on_windows_refuses_a_link_on_the_way_and_reads_from_the_ch
     monkeypatch.setattr(acc, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(acc, "_win_kernel32", lambda: k32)
     monkeypatch.setattr(acc, "_win_open", lambda k, path, desired: seen.append(Path(path).name) or len(seen))
-    monkeypatch.setattr(acc, "_win_info", lambda k, h: (0x10 if seen[h - 1] == "d" else 0, 1, h, tags.get(seen[h - 1], 0)))
+    monkeypatch.setattr(acc, "_win_info", lambda k, h: acc.WinInfo(0x10 if seen[h - 1] == "d" else 0, 1, h, 0, tags.get(seen[h - 1], 0)))
     monkeypatch.setattr(acc, "_fd_from_handle", lambda h: os.open(tmp_path / "d" / "f", os.O_RDONLY))
     if opened is None:
         assert acc.read_beneath(tmp_path, "d/f") == b"x" and seen == ["d", "f"]
@@ -527,6 +533,7 @@ def test_a_failed_cleanup_keeps_the_original_error_and_removes_the_rest(tmp_path
 def as_macos(monkeypatch: pytest.MonkeyPatch) -> None:
     for module in (acc, temps):
         monkeypatch.setattr(module, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(acc, "_has_acl_darwin", lambda fd: False)  # Linux には acl_get_fd_np が無い
     monkeypatch.setattr(temps, "_process_start", lambda pid: None)  # Linux では macOS の sysctl を呼べない
 
 
@@ -591,10 +598,16 @@ def test_sweep_temps_removes_only_in_the_directory_the_record_names(tmp_path: Pa
     assert moved.exists()
 
 
-def test_sweep_temps_keeps_a_file_of_another_generation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """番号が再利用された別の実体（世代が違う）は消さない。"""
+@pytest.mark.parametrize("birth", [7, None])
+def test_sweep_temps_keeps_a_file_born_at_another_time_or_without_a_birth_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, birth: int | None
+) -> None:
+    """番号が再利用された別の実体（作成時刻が違う）と、作成時刻を持たないファイルシステムのものは消さない。"""
+    if birth is None:
+        monkeypatch.setattr(acc, "_birth", lambda *a: None)
     tmp = killed(tmp_path / "x.json")
-    monkeypatch.setattr(acc, "_generation", lambda fd, info: "another")
+    if birth is not None:
+        monkeypatch.setattr(acc, "_birth", lambda *a: birth)
     sweep(tmp_path)
     assert tmp.exists()
 
@@ -653,3 +666,48 @@ def test_macos_keeps_a_file_that_another_user_put_in_the_directory_before_the_ac
         os.close(fd)
         tmp.unlink()
     assert tmp.name == names[2] and put[0].read_text(encoding="utf-8") == "theirs"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX のモードビット")
+@pytest.mark.parametrize(("mode", "left"), [(0o777, True), (0o1777, False), (0o755, False)])
+def test_sweep_temps_removes_only_where_others_cannot_rename_the_name(tmp_path: Path, mode: int, left: bool) -> None:
+    """ほかの利用者が名前を差し替えられるディレクトリでは、確かめた後に名前を替えられるので消さない（sticky なら消す）。"""
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    tmp = killed(shared / "x.json")
+    shared.chmod(mode)
+    sweep(shared)
+    assert tmp.exists() is left
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX のモードビット")
+def test_sweep_temps_removes_a_temporary_file_it_cannot_read(tmp_path: Path) -> None:
+    """既存のファイルに合わせて読む権限の無いモードになった一時ファイルも、開かずに確かめて消す。"""
+    tmp = killed(tmp_path / "x.json")
+    tmp.chmod(0o200)
+    sweep(tmp_path)
+    assert not tmp.exists() and records() == []
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX のモードビット")
+def test_write_log_writes_no_record_where_others_could_write(tmp_path: Path) -> None:
+    own = temps._write_log_dir(prepare=True)
+    own.chmod(0o770)
+    with temps.WriteLog() as log:
+        assert log._file is None
+    assert [p for p in own.iterdir() if p.suffix == ".jsonl"] == []
+    own.chmod(0o700)
+
+
+def test_read_dir_beneath_on_windows_opens_the_parents_once_for_many_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "d").mkdir()
+    for name in ("f", "g"):
+        (tmp_path / "d" / name).write_bytes(name.encode())
+    seen: list[str] = []
+    monkeypatch.setattr(acc, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(acc, "_win_kernel32", lambda: SimpleNamespace(CloseHandle=lambda h: None))
+    monkeypatch.setattr(acc, "_win_open", lambda k, path, desired: seen.append(path) or len(seen))
+    monkeypatch.setattr(acc, "_win_info", lambda k, h: acc.WinInfo(0x10 if h == 1 else 0, 1, h, 0, 0))
+    monkeypatch.setattr(acc, "_fd_from_handle", lambda h: os.open(seen[h - 1], os.O_RDONLY))
+    assert acc.read_dir_beneath(tmp_path, "d", ["f", "g"]) == [b"f", b"g"]
+    assert [Path(p).name for p in seen] == ["d", "f", "g"]

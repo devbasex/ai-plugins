@@ -645,15 +645,15 @@ def test_tree_digest_ignores_links_that_are_not_part_of_the_glossary(tmp_path: P
 @pytest.mark.parametrize("rel", ["terms/c/a.json", "terms/c"])
 def test_tree_digest_stops_when_a_path_becomes_a_link_after_the_listing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rel: str) -> None:
     base = make_store(tmp_path, {"c": "C"}, [("c", "a.json", body("a"))])
-    real = gs.read_beneath
+    real = gs.read_dir_beneath
 
-    def swap(root: Path, path: str) -> bytes:
+    def swap(root: Path, rel_dir: str, names: list[str]) -> list[bytes]:
         if not (base / rel).is_symlink():
             (base / rel).rename(tmp_path / "moved")
             (base / rel).symlink_to(tmp_path / "moved")
-        return real(root, path)
+        return real(root, rel_dir, names)
 
-    monkeypatch.setattr(gs, "read_beneath", swap)
+    monkeypatch.setattr(gs, "read_dir_beneath", swap)
     with pytest.raises(gs.StoreError) as err:
         gs.tree_digest(tmp_path, SRC)
     assert err.value.reason == "outside_repo"
