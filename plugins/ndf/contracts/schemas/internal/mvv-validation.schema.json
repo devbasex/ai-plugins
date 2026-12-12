@@ -30,7 +30,10 @@
     "outcome": {"type": "string", "enum": ["fixed", "unresolved", "deferred", "redline"], "description": "指摘の終わり方。redline は旧版が必ず人の承認が要る操作に当たる指摘に書いた値で、今は書かず、読んでも保留にも判定にも使わない（withheld の行も同じ）（記録に残る行を読めない行にしないために受ける）"},
     "reason": {"type": "string", "description": "見送りの理由（伏せた後の値）"},
     "text": {"type": "string", "description": "見送った足すべき内容（変更要求など）の本文（伏せた後の値）"},
-    "defer": {"type": "string", "enum": ["needs_user", "filed", "not_applicable"], "description": "見送りの区分（deferred の行だけ）。needs_user は利用者の判断が要る、filed は範囲外として起票した、not_applicable は基準に当たらない・意図どおり。区分の無い見送りは承認ゲートの保留になる"},
+    "defer": {"type": "string", "enum": ["needs_user", "filed", "not_applicable", "design_gap"], "description": "見送りの区分（deferred の行だけ）。needs_user は利用者の判断が要る、filed は範囲外として起票した、not_applicable は基準に当たらない・意図どおり、design_gap は承認済みの設計が足りないので設計どおりでは直せない。区分の無い見送りは承認ゲートの保留になる"},
+    "origin": {"type": "string", "enum": ["design_gap"], "description": "人に問う見送りの出所。design_gap は設計の不足から来た見送り（deferred の行だけ）"},
+    "hold_uid": {"type": "string", "minLength": 1, "description": "設計の不足から来た保留 1 件を見分ける値（origin を持つ行だけ）"},
+    "protect": {"type": "array", "items": {"type": "string"}, "description": "指摘に示された保護の種類（origin を持つ行だけ）"},
     "withheld": {"const": true, "description": "伏せる所を確かめられず、自由記述を書かなかった"},
     "mvv_version": {"type": ["integer", "null"], "description": "指摘を判定した MVV の設定のバージョン"},
     "sha256": {"type": ["string", "null"], "description": "指摘を判定した MVV の本文の sha256"}

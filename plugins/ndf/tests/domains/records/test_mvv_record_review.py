@@ -363,6 +363,14 @@ def test_changed_result_is_recorded_once_without_another_sign(root: Path, change
     assert (len(_reviews()) - 1, len(_signals()) - 1) == added
 
 
+def test_a_hold_from_a_design_gap_is_recorded_after_a_plain_hold_of_the_same_finding(root: Path) -> None:
+    """結果 JSON で返した `hold_uid` の行が、同じ HEAD・同じ理由の通常の保留や別の保留に隠れない（#5304）。最初の 1 回は見送りの兆候も足す。"""
+    plain = _deferred(defer="needs_user")
+    gap = {**plain, md.REVIEW_DEFER_ORIGIN: md.DEFER_DESIGN_GAP, md.HOLD_UID: "u1", "protect": ["authz"]}
+    assert [_record(root, r) for r in (plain, gap, gap, {**gap, md.HOLD_UID: "u2"})] == [2, 1, 0, 1]
+    assert [r.get("hold_uid") for r in _reviews()] == [None, "u1", "u2"]
+
+
 def test_finding_deferred_again_after_a_fix_is_recorded(root: Path) -> None:
     """同じ head で「見送った・直した・見送った」と戻れば 3 件になる（最後の記録と比べる）。"""
     for row in (_deferred(), {**VALUE, "outcome": "fixed", "reason": None}, _deferred()):

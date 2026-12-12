@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from ndf.contracts import facts, writing
-from ndf.domains.crossreview import cli, cli_args, criteria_decide, fixer, report_decide, reviewing, scope_decide, store, threads
+from ndf.domains.crossreview import cli, cli_args, criteria_decide, fix_brief, fixer, report_decide, reviewing, scope_decide, store, threads
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.records.mvv import Snapshot
 from ndf.domains.records.mvv_decide import State
@@ -191,10 +191,13 @@ def _assert_only_table_criteria(fake: Recording, focus: tuple[str, ...], tmp_pat
     if focus:
         want["3"] = f"{table['focus_label']}: {' / '.join(focus)}"
     # 基準のほかの行の数（見出し・前置き・書かないものなど）。前と後ろの行は起動ごとに違う
-    for agent, build, others in (("codex", criteria_decide.reviewer_block, 6), ("claude", criteria_decide.fixer_block, 4)):
+    for agent, build, others, after in (
+        ("codex", criteria_decide.reviewer_block, 6, "## 指摘の範囲"),
+        ("claude", criteria_decide.fixer_block, 4, "## 直してよい範囲"),
+    ):
         lines = next(p for a, _, p in fake.prompts if a == agent).splitlines()
-        # `wt` は doc.md を変えるので、表の基準の後ろに文書の基準（#4285）が続く
-        block = lines[lines.index("## 指摘の基準") : lines.index("## 文書の指摘の基準")]
+        # 表の基準の後ろに、範囲の文（#5304）と、`wt` は doc.md を変えるので文書の基準（#4285）が続く
+        block = lines[lines.index("## 指摘の基準") : lines.index(after)]
         assert block == build(focus) and len(block) == len(want) + others
         assert dict(x.split(". ", 1) for x in block if x[:1].isdigit()) == want
         assert not any("mvv" in x.lower() for x in (*block, lines[-1].replace(str(tmp_path), "")))
@@ -236,7 +239,11 @@ def _between_findings_and_result(lines: list[str]) -> list[str]:
 
 def _fixer_lines() -> list[str]:
     """文書を変えた PR の修正担当への基準の行（`wt` は doc.md を変える）。"""
-    block = criteria_decide.fixer_block(()) + criteria_decide.document_block(criteria_decide.FIXER, True)
+    block = (
+        criteria_decide.fixer_block(())
+        + fix_brief.fixer_lines(fix_brief.BriefInput())
+        + criteria_decide.document_block(criteria_decide.FIXER, True)
+    )
     # `doc.md` は設計書でも要求仕様のコピーでもないので、書き分けの小見出しを外した基準が渡る（#4543）
     return writing.without_distinction("\n".join(block)).splitlines()
 
@@ -368,6 +375,7 @@ def test_the_unit_file_reaches_the_reviewer_and_the_fixer_prompts(tmp_path: Path
         documents=False,
         distinction=False,
         requirements_copy=False,
+        brief=fix_brief.BriefInput(),
     )
     prep = SimpleNamespace(scope=scope_decide.Scope(scope_decide.FULL, None, ()), diff=tmp_path / "round1.diff", previous=None)
     prompts = {
@@ -416,6 +424,7 @@ def test_issue_4850_a_tests_only_fixer_gets_the_failures_and_no_findings(tmp_pat
         documents=False,
         distinction=False,
         requirements_copy=False,
+        brief=fix_brief.BriefInput(),
     )
     extra = fixer.FixInput((("pytest tests/test_a.py", "E assert 1 == 2"),), tests_only=True)
     lines = fixer._fix_prompt(run, [], (), tmp_path / "fix.json", extra).splitlines()
@@ -561,6 +570,9 @@ def test_commit_decl_reads_the_commit_and_never_raises(monkeypatch, state, body,
     assert g.read == ([(f"{SNAP}:.ndf/review.json",)] if state == "present" else [])
 
 
+README_BLOB = "e" * 40
+
+
 class _Reader:
     def __init__(self, *bases: str | Exception) -> None:
         self.bases, self.reads = list(bases), 0
@@ -583,6 +595,7 @@ def _readme_run(tmp_path: Path, reader, mvv_branch: str = "main", base_commit: s
         documents=False,
         distinction=False,
         requirements_copy=False,
+        brief=fix_brief.BriefInput(),
         warnings=[],
         remote="upstream",
         mvv_branch=mvv_branch,
@@ -593,6 +606,7 @@ def _readme_run(tmp_path: Path, reader, mvv_branch: str = "main", base_commit: s
         readme_branch=None,
         readme_commit=None,
         readme_decl=None,
+        readme_blob=None,
         readme_offer=None,
         readme_handed=None,
     )
@@ -621,11 +635,11 @@ class _Checks:
             got = self.readme if isinstance(self.readme, str) else self.readme.pop(0)
             if isinstance(got, Exception):
                 raise got
-            return got
+            return got, README_BLOB if got == "present" else None
 
         monkeypatch.setattr(fixer, "_commit_decl", commit_decl)
         monkeypatch.setattr(reviewed_pr, "readme_source_ok", source_ok)
-        monkeypatch.setattr(git_remote, "ensure_blob", ensure)
+        monkeypatch.setattr(git_remote, "ensure_blob_id", ensure)
 
 
 def test_two_rounds_on_the_same_base_check_once_and_read_the_base_each_round(tmp_path, monkeypatch) -> None:
@@ -636,7 +650,7 @@ def test_two_rounds_on_the_same_base_check_once_and_read_the_base_each_round(tmp
     # 取得したコミットがスナップショットと違うので、値はそのコミットの設定から読む
     assert checks.decl_calls == [SNAP, NEXT] and checks.source_calls == ["main"] and reader.reads == 2
     assert checks.blob_calls == [("upstream", NEXT, VERIFIED.readme)]
-    assert run.readme_decl == VERIFIED and run.warnings == []
+    assert (run.readme_decl, run.readme_blob) == (VERIFIED, README_BLOB) and run.warnings == []
 
 
 def test_the_snapshot_declaration_is_reused_when_the_fetched_commit_is_the_snapshot(tmp_path, monkeypatch) -> None:
@@ -729,10 +743,10 @@ def test_the_trigger_fetches_only_after_the_source_is_checked(tmp_path, monkeypa
 
     def ensure(g, remote, commit, path, *, may_fetch=None):
         seen.append(commit)
-        return git_remote.UNVERIFIED if may_fetch is not None and not may_fetch() else "present"
+        return (git_remote.UNVERIFIED, None) if may_fetch is not None and not may_fetch() else ("present", README_BLOB)
 
     monkeypatch.setattr(reviewed_pr, "readme_source_checked", source_checked)
-    monkeypatch.setattr(git_remote, "ensure_blob", ensure)
+    monkeypatch.setattr(git_remote, "ensure_blob_id", ensure)
     run = _readme_run(tmp_path, _Reader("main"))
     assert fixer._trigger_read(run, SNAP, []) is True and run.readme_declared is None
     assert checked == [("upstream", "o/r")] and seen == [SNAP] and len(run.warnings) == 1
@@ -744,13 +758,13 @@ def test_the_source_checked_before_fetching_the_trigger_is_not_queried_again(tmp
     monkeypatch.setattr(reviewed_pr, "readme_source_checked", lambda g, remote, repo: checked.append(repo) or (True, ""))
 
     def ensure(g, remote, commit, path, *, may_fetch=None):
-        return "present" if may_fetch is None or may_fetch() else git_remote.UNVERIFIED
+        return ("present", README_BLOB) if may_fetch is None or may_fetch() else (git_remote.UNVERIFIED, None)
 
     def fetch(g, remote, ref, *, probe=False):
         order.append(ref)
         return SNAP
 
-    monkeypatch.setattr(git_remote, "ensure_blob", ensure)
+    monkeypatch.setattr(git_remote, "ensure_blob_id", ensure)
     monkeypatch.setattr(reviewed_pr.git_remote, "fetch_ref", fetch)
     run = _readme_run(tmp_path, _Reader("main"))
     run.g = _Blobs(json.dumps({"copy_dup": RAW}).encode())
@@ -764,7 +778,7 @@ def test_a_later_round_checks_the_source_again_before_fetching(tmp_path, monkeyp
     monkeypatch.setattr(reviewed_pr, "readme_source_checked", lambda g, remote, repo: checked.append(repo) or (True, ""))
 
     def ensure(g, remote, commit, path, *, may_fetch=None):
-        return "present" if may_fetch is None or may_fetch() else git_remote.UNVERIFIED
+        return ("present", README_BLOB) if may_fetch is None or may_fetch() else (git_remote.UNVERIFIED, None)
 
     def fetch(g, remote, ref, *, probe=False):
         got = fetched.pop(0)
@@ -772,7 +786,7 @@ def test_a_later_round_checks_the_source_again_before_fetching(tmp_path, monkeyp
             raise got
         return got
 
-    monkeypatch.setattr(git_remote, "ensure_blob", ensure)
+    monkeypatch.setattr(git_remote, "ensure_blob_id", ensure)
     monkeypatch.setattr(reviewed_pr.git_remote, "fetch_ref", fetch)
     run = _readme_run(tmp_path, _Reader("main", "main"))
     run.g = _Blobs(json.dumps({"copy_dup": RAW}).encode())
@@ -798,6 +812,7 @@ def test_the_fixer_prompt_carries_the_verified_commit_and_declaration(tmp_path, 
     run = _readme_run(tmp_path, _Reader("main"))
     prompt = fixer._fix_prompt(run, [{"id": "r1-1", "text": "docs/tools/x.py の重複", "path": "docs/tools/x.py"}], (), tmp_path / "f.json")
     assert criteria_decide.fixer_copy_dup(NEXT, VERIFIED) in prompt
+    assert run.readme_offer == criteria_decide.ReadmeOffer(NEXT, VERIFIED, README_BLOB)  # 確かめで得た blob の ID を引き継ぐ
     assert "evil.md" not in prompt and str(tmp_path / VERIFIED.readme) not in prompt and run.cfg.base_commit not in prompt
 
 
@@ -872,8 +887,12 @@ def test_current_base_reads_the_pr_each_time() -> None:
 
 
 def test_issue_5304_scope_sentences_come_from_the_table() -> None:
-    code, design = criteria_decide.fixer_scope(False), criteria_decide.fixer_scope(True)
-    assert code != design
+    with_design, pr_only, design = (criteria_decide.fixer_scope(*a) for a in ((False, True), (False, False), (True,)))
+    assert len({with_design, pr_only, design}) == 3
+    assert "承認済みの設計" in with_design and "承認済みの設計" not in pr_only
+    # 承認済みの文書を渡せなくても、直してはいけない範囲は残す（受け入れ条件 5）
+    banned = ("仕組み", "CLI の引数", "状態ファイル", "案内の経路", "要求仕様書と設計書を書き換える", "PR の範囲の外のファイル")
+    assert all(word in text for text in (with_design, pr_only) for word in banned)
     assert "design_gap" in design  # 設計の PR は design_gap を選ばない旨を書く
     assert "設計書と要求仕様書を直してよい" in design.replace("レビューの対象の", "")
     assert all(kind in criteria_decide.reviewer_scope(False) for kind in criteria_decide.protect_kinds())
@@ -882,8 +901,9 @@ def test_issue_5304_scope_sentences_come_from_the_table() -> None:
     assert "承認済みの設計の外" not in criteria_decide.reviewer_scope(False)
     howto = criteria_decide.design_gap_howto()
     assert "design_gap" in howto and "needs_user" in howto
-    # 返し方は design_gap_howto の 1 か所に置き、直してよい範囲の文は見出しで参照する（例外の区分と食い違わせない）
-    assert "design_gap" not in code and howto.splitlines()[0].removeprefix("## ") in code
+    # 区分 design_gap の返し方は design_gap_howto の 1 か所に置き、承認済みの設計を渡したときの範囲の文は見出しで参照する
+    heading = howto.splitlines()[0].removeprefix("## ")
+    assert "design_gap" not in with_design + pr_only and heading in with_design
 
 
 def test_issue_5304_threat_scope_is_the_stripped_string_or_empty() -> None:

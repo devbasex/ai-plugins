@@ -69,9 +69,11 @@ from ndf.domains.crossreview import (
     drive_mvv,
     drive_origins,
     drive_ranges,
+    drive_resume,
     drive_reuse,
     drive_tests,
     experiment,
+    fix_brief,
     fixer,
     fixgate_decide,
     leftover_decide,
@@ -131,7 +133,7 @@ class Outcome(NamedTuple):
     の、書けなかった行（`key`・`outcome`）と固定の注意（`finish_decide.finish` の `record_failed`。#3959）。`reviewed_pr` は
     `reviewed_head` を head に持つと確かめた、実際に読んだ PR（`<所有者>/<リポジトリ>#<番号>`。確かめられなければ None。#4369）。
     `reviewed_base` は `reviewed_head` を読んだラウンドの比較元のブランチ（`reviewed_head` が None なら None。`--follow-base` の
-    起動の結果の `outputs.reviewed` に載せる。#3702）。"""
+    起動の結果の `outputs.reviewed` に載せる。#3702）。`local` は PR へ本文を書かない指摘の一覧（#5304）。"""
 
     review: fin.Review
     summary_path: Path
@@ -143,6 +145,7 @@ class Outcome(NamedTuple):
     mvv_record_failed: Optional[dict[str, Any]] = None
     reviewed_pr: Optional[str] = None
     reviewed_base: Optional[str] = None
+    local: report_decide.LocalFindings = report_decide.LocalFindings()
 
 
 @dataclass
@@ -187,25 +190,30 @@ class _Run:
     clean: report_decide.Cleaner = run_log.redact
     # HEAD の SHA から `--base` との merge-base の SHA（同じ head で求め直さない。PR 3944 の r3-5）
     merge_bases: dict[str, str] = field(default_factory=dict)
-    # この起動で最後に起動した修正担当の記録と、1 ラウンドの文脈の増分の最大（状態ファイルへは書かない。#4013）
+    # 最後に起動した修正担当の記録と、1 ラウンドの文脈の増分の最大。起動の始めに状態ファイルの `fixer_session` から読み、起動のたびに書く（#5304）
     fixer_last: Optional[resume_decide.Previous] = None
     fixer_growth: int = 0
+    # 前の記録が無いとき、修正担当が新しい会話で始める理由（`resume_decide.FIRST`・`OTHER`・`OTHER_PR`）
+    fixer_first: str = resume_decide.FIRST
     # レビューする PR の GitHub の `<所有者>/<リポジトリ>`（読む口を作れなければ None。MVV の記録のキー）
     target_repo: Optional[str] = None
+    # 修正担当と相手役への指示へ入れる修正の入力（設計文書・範囲・脅威。#5304）。`run` の引数から作る経路は別のユニットで、それまでは設計の PR かだけを入れる
+    brief: fix_brief.BriefInput = field(default_factory=fix_brief.BriefInput)
     documents: bool = False  # PR の全差分に Markdown のファイルがあるか（文書の基準を指示に入れる。#4285）
     distinction: bool = False  # 設計書か要求仕様のコピーを変えるか（偽なら書き分けの小見出しを外す。#4543）
     requirements_copy: bool = False  # 要求仕様のコピーを変えるか（修正担当への指示に扱いを足す。#4543）
     # 修正担当に copy-dup の直し方の README を読ませるかの確かめ（`fixer._readme_commit`。#5233）: PR の今のマージ先を読む口、
-    # きっかけを読んだか・きっかけで読んだ設定、最後に確かめたマージ先の名前・読ませるコミットとその設定
+    # きっかけを読んだか・きっかけで読んだ設定、最後に確かめたマージ先の名前・読ませるコミットとその設定と README の blob の ID
     pr_reader: Optional[threads.Reader] = None
     readme_checked: bool = False
     readme_declared: Optional[criteria_decide.CopyDupDecl] = None
     readme_branch: Optional[str] = None
     readme_commit: Optional[str] = None
     readme_decl: Optional[criteria_decide.CopyDupDecl] = None
+    readme_blob: Optional[str] = None
     # 今の起動で修正担当に渡す README の手順と、最後に起動した会話が受け取った手順（会話を続けるかの判断。PR 5622 の r1-1）
-    readme_offer: Optional[tuple[str, criteria_decide.CopyDupDecl]] = None
-    readme_handed: Optional[tuple[str, criteria_decide.CopyDupDecl]] = None
+    readme_offer: Optional[criteria_decide.ReadmeOffer] = None
+    readme_handed: Optional[criteria_decide.ReadmeOffer] = None
     # 今の席・この実行で座っている埋めた席・この実行の資料のディレクトリ（#3955）
     seats: list[str] = field(default_factory=list)
     filled: list[Filled] = field(default_factory=list)
@@ -349,12 +357,20 @@ def _start(cfg: RunConfig, reader_for: Optional[carry.ReaderFor], clean: report_
         clean=clean,
         seats=list(cfg.reviewers),
         filled=list(cfg.prefilled),
+        brief=fix_brief.BriefInput(design_pr=cfg.every_section),
     )
+    _restore_fixer(run)
     if rebound:
         _save(run)
     _ingest_pending(run)
     _resend(run, synced)
     return run
+
+
+def _restore_fixer(run: _Run) -> None:
+    """前の起動の修正担当の会話を、この起動が実際に数える区分（判定待ちのラウンドなら記録された区分）で読み戻す。
+    起動に区分が渡されていなければ読み戻さない（`fixer.restore_session`）。"""
+    fixer.restore_session(run, _run_pool(run))
 
 
 # --- 記録 -------------------------------------------------------------------------------
@@ -399,7 +415,11 @@ def _summary(
     # PR の今のマージ先を比較元にした起動は、レビューした HEAD がそのマージ先を読んだ PR の head と確かめられたときだけ比較元を
     # 出す（別の PR のマージ先を HEAD と組にして承認へ渡さない。PR 4638 の r1-7）
     base = run.mvv_branch if read is not None and (pr is not None or not run.cfg.follow_base) else None
-    return Outcome(review, path, tuple(run.warnings), tuple(run.process), read, reused, results, failed, pr, base)
+    rows = list(run.journal.rows.values())
+    undecided = run.journal.pending((*run.cfg.handed, *carried))[1]
+    at = (store.repo_of(run.data), run.ref.origin_pr, run.ref.current_pr, run.sent)
+    local_only = report_decide.local_findings(rows, *at, undecided)
+    return Outcome(review, path, tuple(run.warnings), tuple(run.process), read, reused, results, failed, pr, base, local_only)
 
 
 def _oversized_docs(run: _Run, docs: dict[str, str]) -> None:
@@ -721,16 +741,8 @@ def _judged(run: _Run, slot: rd.Slot, record: dict[str, Any], prep: reviewing.Pr
 
 
 def _tests_resume(run: _Run, plan: rd.RoundPlan) -> Optional[dict[str, Any]]:
-    """今回の区分の最後のラウンドが `not_run` で止まり、HEAD とレビューの条件が同じなら、その記録（テストから続ける。#4850 の決定 6）。
-    別の区分のラウンドが後にあっても続ける。通っても未解決の指摘が残れば、呼び手が修正のラウンドへ続ける。未対応の変更要求（`--findings`）か承認ゲートの変更要求の増加か、前のバージョンの記録の読み直し（`plan.reread`。r9-2）なら続けない。"""
-    pooled = rd.in_pool(store.list_of(run.data, store.ROUNDS), _run_pool(run))
-    record = pooled[-1] if pooled else {}
-    if plan.start is rd.Start.REJECTED or plan.reread or run.journal.pending(run.cfg.handed)[1]:
-        return None
-    head = run.g.rev_parse("HEAD")
-    if not rd.tests_resume(record, head, True):
-        return None
-    return record if scope_decide.same_review(record, _basis_of(run)(head)) else None
+    """止まったラウンドテストの記録（`drive_resume.tests_resume`）。"""
+    return drive_resume.stopped_tests(run, plan, _run_pool(run), _basis_of(run))
 
 
 def _fix_required(

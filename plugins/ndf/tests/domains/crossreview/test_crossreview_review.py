@@ -11,7 +11,18 @@ import pytest
 
 from ndf.adapters.github import Viewer
 from ndf.domains.crossreview import finish_decide as fin
-from ndf.domains.crossreview import drive, journal, prior_decide, report_decide, reviewing, store, threads
+from ndf.domains.crossreview import (
+    criteria_decide,
+    drive,
+    fix_brief,
+    fixer,
+    journal,
+    prior_decide,
+    report_decide,
+    reviewing,
+    store,
+    threads,
+)
 
 from ._judge import holding
 from .conftest import FakePort
@@ -165,6 +176,7 @@ def test_revived_finding_is_written_again_not_bound_to_the_old_thread() -> None:
     old = threads.opening(rows.rows["r1-1"])
     rows.rows["r1-1"]["outcome"] = fin.FIXED
     rows.enter(2, [{"text": "A が止まる", "severity": "major", "impact": IMPACT, "path": "a.py", "line": 5, "by": "codex"}])
+    rows.apply_fix([{"id": "r1-1", "outcome": fin.FIXED}], (), 2)  # 分類を受けるまでスレッドを開かない（#5304）
     port = FakePort()
     port.left = [prior_decide.Thread(77, old, True, "a.py", 3, True)]
     data = {"rounds": [{"round": 1, "head": HEAD1}, {"round": 2, "head": HEAD2}], "findings": list(rows.rows.values())}
@@ -490,3 +502,57 @@ def test_the_recheck_line_hides_credentials_quoted_in_a_finding() -> None:
     line = reviewing._recheck_line(row)
     assert line.startswith("- r1-1（") and "がコミットされている" in line
     assert "ghp_" not in line and "Zq7x" not in line
+
+
+# ---- #5304 の決定 2・5: 修正の入力が相手役と修正担当の指示へ入る
+
+
+def _prompts(tmp_path: Path, brief: fix_brief.BriefInput) -> tuple[str, str]:
+    """`run.brief` だけを変えて、相手役と修正担当の指示を組む（git は起動しない）。"""
+    from types import SimpleNamespace
+
+    from ndf.domains.crossreview import scope_decide, settings
+
+    cfg = settings.RunConfig(tmp_path, "b", "origin/main", 7, tmp_path, False, ("codex",))
+    run = SimpleNamespace(
+        cfg=cfg,
+        ref=SimpleNamespace(current_pr=7, origin_pr=7),
+        journal=SimpleNamespace(skipped_texts=lambda identity: [], recheck_rows=lambda: []),
+        snapshot=None,
+        mvv=None,
+        documents=False,
+        distinction=False,
+        requirements_copy=False,
+        brief=brief,
+        readme_decl=None,
+    )
+    prep = SimpleNamespace(scope=scope_decide.Scope(scope_decide.FULL, None, ()), diff=tmp_path / "round1.diff", previous=None)
+    run.readme_offer = None
+    review = reviewing.review_prompt(run, 1, prep)
+    return review, fixer._fix_prompt(run, [], (), tmp_path / "fix.json")
+
+
+def test_issue_5304_review_and_fix_prompts_carry_the_same_brief(tmp_path: Path) -> None:
+    docs = fix_brief.Docs(
+        ("issues/7/requirements.md",), ("issues/7/design.md",), {"issues/7/requirements.md": "a" * 40, "issues/7/design.md": "b" * 40}
+    )
+    review, fix = _prompts(tmp_path, fix_brief.BriefInput(docs=docs, scope="A だけ", threat="外部の攻撃者は範囲外"))
+    for prompt in (review, fix):
+        assert "## この PR の範囲" in prompt and "A だけ" in prompt and "## 脅威の範囲" in prompt and "外部の攻撃者は範囲外" in prompt
+        assert "b" * 40 in prompt and "issues/7/design.md" in prompt
+    assert criteria_decide.reviewer_scope(True) in review and criteria_decide.fixer_scope(False, True) in fix
+    assert criteria_decide.fixer_scope(False, True) not in review and criteria_decide.reviewer_scope(True) not in fix
+
+
+def test_issue_5304_empty_brief_still_builds_prompts_with_the_scope_sentences_only(tmp_path: Path) -> None:
+    review, fix = _prompts(tmp_path, fix_brief.BriefInput())
+    assert criteria_decide.reviewer_scope(False) in review and criteria_decide.fixer_scope(False) in fix
+    for prompt in (review, fix):
+        assert "## この PR の範囲" not in prompt and "## 脅威の範囲" not in prompt and "## 承認済みの設計" not in prompt
+
+
+def test_issue_5304_design_pr_review_has_no_design_documents_to_stand_on(tmp_path: Path) -> None:
+    docs = fix_brief.Docs((), ("issues/7/design.md",), {"issues/7/design.md": "b" * 40})
+    review, fix = _prompts(tmp_path, fix_brief.BriefInput(docs=docs, design_pr=True))
+    assert criteria_decide.reviewer_scope(False) in review and "## 承認済みの設計" not in review
+    assert criteria_decide.fixer_scope(True) in fix and "git show" not in fix

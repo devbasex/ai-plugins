@@ -8,20 +8,33 @@ from __future__ import annotations
 import json
 import os
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, NamedTuple, Optional, Protocol
 
-from ndf.adapters import agents, claude, claude_choice, git, git_remote
+from ndf import identity
+from ndf.adapters import agents, claude, claude_choice, git, git_remote, markdown
 from ndf.contracts import limits, writing
 from ndf.core.converge import participants
-from ndf.domains.crossreview import criteria_decide, experiment, push, resume_decide, reviewed_pr, store, threads
+from ndf.domains.crossreview import (
+    criteria_decide,
+    experiment,
+    fix_brief,
+    push,
+    report_decide,
+    resume_decide,
+    reviewed_pr,
+    store,
+    threads,
+)
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import rounds_decide as rd
 from ndf.domains.crossreview.journal import FindingJournal
 from ndf.domains.crossreview.settings import RunConfig, settings_path
 from ndf.domains.records import mvv as mvv_records
+from ndf.domains.records import mvv_decide
+from ndf.values import str_of
 
 # 修正担当に許す Tool
 FIXER_TOOLS = "Read,Edit,Write,Bash,Grep,Glob"
@@ -40,8 +53,16 @@ SELF_REVIEW = "self_review"
 REBASED = "rebased"
 # 修正担当が会話を続けるときの文脈の窓の手前の余白（#4013）
 RESUME_MARGIN = "cross-review.fixer.resume-margin"
+# 修正担当の監視の上限（修正の工程の上限。cross-refactoring の修正と同じ値。相手役のレビューの上限では直しかけで打ち切られる。#5304 の決定 8）
+FIX_LIMIT = "monitor.phase.fix"
+# 使用量ログの行の欄のうち、会話でなく起動ごとに決まるもの（`claude.launch_meta` が環境変数から入れる）
+_PER_LAUNCH = ("run_id", "step", "attempt")
 # README を読ませないときの注意の前置き
 _NO_README = "修正担当に copy-dup の直し方の README を渡さない"
+
+# 修正担当の設計の不足の見送りを、そのまま認めなかったときの扱い（`FindingJournal.replaced`。#5304 の決定 6）
+ASKED_GAP = "設計の不足の見送りを、保護の対象か必ず人の承認が要る操作に当たるので人に問う見送りにした"
+REFUSED_GAP = "設計の PR では設計の不足の見送りを認めず、未解決のまま残した"
 
 # 担当の起動（テストは偽物に差し替える）
 Launcher = Callable[[agents.Launch], agents.AgentStatus]
@@ -74,9 +95,12 @@ class FixRun(Protocol):
     sent: str
     fixer_last: Optional[resume_decide.Previous]
     fixer_growth: int
+    fixer_first: str
+    pool: Optional[str]
     documents: bool
     distinction: bool
     requirements_copy: bool
+    brief: fix_brief.BriefInput
     remote: str
     mvv_branch: Optional[str]
     target_repo: Optional[str]
@@ -86,8 +110,9 @@ class FixRun(Protocol):
     readme_branch: Optional[str]
     readme_commit: Optional[str]
     readme_decl: Optional[criteria_decide.CopyDupDecl]
-    readme_offer: Optional[tuple[str, criteria_decide.CopyDupDecl]]
-    readme_handed: Optional[tuple[str, criteria_decide.CopyDupDecl]]
+    readme_blob: Optional[str]
+    readme_offer: Optional[criteria_decide.ReadmeOffer]
+    readme_handed: Optional[criteria_decide.ReadmeOffer]
 
     def round_stem(self, round_no: int, suffix: str) -> Path: ...
 
@@ -99,6 +124,18 @@ def _where(f: dict[str, Any]) -> str:
     place = f"{f['path']}:{f['line']}" if f.get("path") and f.get("line") else f.get("path") or f.get("section")
     parts = [p for p in (criteria_decide.severity_of(f.get("severity")), place) if p]
     return f"（{'・'.join(parts)}）" if parts else ""
+
+
+def _defer_shape(design_gap: bool) -> str:
+    """結果の形の、見送りの区分と設計の不足の根拠の欄。設計の不足は、選べるとき（`fix_brief.offers_design_gap`）だけ載せる。"""
+    kinds = [d for d in mvv_decide.DEFERS if design_gap or d != mvv_decide.DEFER_DESIGN_GAP]
+    shape = f'"defer": "<deferred のときだけ {"|".join(kinds)}>"'
+    if not design_gap:
+        return shape
+    return (
+        f'{shape}, "{report_decide.DESIGN_DECISION}": "<設計の不足のときだけ、当たる設計の決定>"'
+        f', "{report_decide.DESIGN_MISSING}": "<設計の不足のときだけ、その決定のどこが足りないか>"'
+    )
 
 
 def _fix_prompt(
@@ -116,24 +153,28 @@ def _fix_prompt(
         lines.append("足すべき内容への結果には、直した場合も見送った場合も、上の「足すべき内容」の後ろの本文をそのまま text に書く。")
     # 責了のラウンドは、コミットの無い修正でも `self_review` が要る（無ければ責了にならない）ので、形にもキーを載せる
     review_key = f', "{SELF_REVIEW}": "<読んで確かめたこと>"' if extra.self_review else ""
+    gap = fix_brief.offers_design_gap(run.brief)
     shape = (
         '{"pr": '
         + str(run.ref.origin_pr)
         + ', "commit": "<最後のコミット>", "findings": [{"id": "<上の id>", "outcome": "fixed|deferred", "reason": "<見送った理由>", '
-        + '"defer": "<deferred のときだけ needs_user|filed|not_applicable>"'
+        + _defer_shape(gap)
         + (', "text": "<足すべき内容のときだけ、その本文>"' if handed else "")
         + "}]"
         + review_key
         + "}"
     )
-    lines += criteria_decide.fixer_block(run.cfg.settings.focus, run.snapshot)
+    lines += criteria_decide.fixer_block(run.cfg.settings.focus, run.snapshot, gap)
     lines += criteria_decide.unit_block(criteria_decide.FIXER, run.cfg.unit)
-    if run.requirements_copy:
+    lines += fix_brief.fixer_lines(run.brief)
+    # 要求仕様書を直接直す扱いは、直してよい設計の PR にだけ渡す（実装の PR には書き換えを禁じる範囲の文が入る。#5304 の決定 5）
+    if run.requirements_copy and run.brief.design_pr:
         lines.append(criteria_decide.fixer_requirements_copy())
     readme = _readme_commit(run)
-    run.readme_offer = (readme, run.readme_decl) if readme is not None and run.readme_decl is not None else None
-    if run.readme_offer is not None:
-        lines.append(criteria_decide.fixer_copy_dup(*run.readme_offer))
+    run.readme_offer = None
+    if readme is not None and run.readme_decl is not None and run.readme_blob is not None:
+        run.readme_offer = criteria_decide.ReadmeOffer(readme, run.readme_decl, run.readme_blob)
+        lines.append(criteria_decide.fixer_copy_dup(readme, run.readme_decl))
     block = criteria_decide.document_block(criteria_decide.FIXER, run.documents)
     lines += block if run.distinction else map(writing.without_distinction, block)
     # テストは run が選んで実行する（修正担当は hook の無い起動なので、指示で伝える。#4030・#4850 の決定 5）
@@ -205,7 +246,7 @@ def _readme_commit(run: FixRun) -> Optional[str]:
     if branch is None:
         return None
     if branch != run.readme_branch:
-        run.readme_branch = run.readme_commit = run.readme_decl = None
+        run.readme_branch = run.readme_commit = run.readme_decl = run.readme_blob = None
     if run.readme_declared is None and branch == run.mvv_branch:
         return None
     if run.readme_branch == branch:
@@ -261,12 +302,12 @@ def _adopted(run: FixRun, commit: str) -> Optional[str]:
     if decl is None:
         return _unadopted(run, why, retry) if why else None
     try:
-        state = git_remote.ensure_blob(run.g, run.remote, commit, decl.readme)
+        state, blob = git_remote.ensure_blob_id(run.g, run.remote, commit, decl.readme)
     except git.GitError:  # 本文が手元に無く、git を起動できない: 手順の追加だけを見送り、次のラウンドでやり直す（r1-4）
-        state = "unfetched"
+        state, blob = "unfetched", None
     if state != "present":
         return _unadopted(run, f"README が{_unready(state)}", state == "unfetched")
-    run.readme_commit, run.readme_decl = commit, decl
+    run.readme_commit, run.readme_decl, run.readme_blob = commit, decl, blob
     return commit
 
 
@@ -278,10 +319,12 @@ def _unadopted(run: FixRun, why: str, retry: bool) -> None:
 
 
 class _Held(NamedTuple):
-    """修正担当の 1 つの会話で変えないもの: 最初に選んだ値と、使用量ログの行の書き手（`session_seq` を数える。#2944）。"""
+    """修正担当の 1 つの会話で変えないもの: 最初に選んだ値と、使用量ログの行の書き手（`session_seq` を数える。値を選ばなかった会話は
+    行を書かないので None。#2944）と、子の環境の変更（effort の変数を最初の起動の扱いに固定する）。"""
 
     chosen: claude_choice.ChoiceRun
-    log: claude.LaunchLog
+    log: Optional[claude.LaunchLog]
+    env: Mapping[str, Optional[str]]
 
 
 def _held(run: FixRun, session: Optional[claude.Session]) -> _Held:
@@ -289,13 +332,27 @@ def _held(run: FixRun, session: Optional[claude.Session]) -> _Held:
     charged = experiment.charge_to()
     picked = claude_choice.pick_values("seat", "fix", cwd=run.cfg.worktree, runtime=run.cfg.fixer, charge_to=charged)
     chosen = claude_choice.ChoiceRun(picked, charge_to=charged)
+    if picked is None:
+        return _Held(chosen, None, {})
     meta = experiment.meta_of("fix", chosen)
-    return _Held(chosen, claude.LaunchLog(meta if session is None else {**meta, "session_id": session.id}))
+    return _Held(chosen, claude.LaunchLog(meta if session is None else {**meta, "session_id": session.id}), chosen.conversation_env())
+
+
+def _held_from_state(kept: resume_decide.Kept, session_id: str) -> _Held:
+    """状態ファイルから読み戻した会話の値。モデルと effort を選び直さず、引数にも足さない（#5304 の決定 10）。残した欄は使用量ログの行に
+    だけ使い、プランの実行の欄は今の起動の値にする。effort の環境変数は、今の環境の値が会話に効かないよう最初の扱いに固定する。"""
+    if kept.choice is None:
+        return _Held(claude_choice.ChoiceRun(None), None, {})
+    meta = {k: v for k, v in kept.choice.items() if k not in _PER_LAUNCH} | claude.launch_meta("fix", kept.choice.get("repo"))
+    chosen = claude_choice.ChoiceRun.without_choice(kept.choice)
+    log = claude.LaunchLog(meta, seqs={session_id: kept.next_seq})
+    return _Held(chosen, log, {identity.env_name("claude-effort-level"): kept.effort})
 
 
 def _resumed(held: _Held) -> _Held:
     """続ける会話は値を選び直さず、リクエストの中の番号だけを進める。"""
-    held.chosen.next_try(held.log)
+    if held.log is not None:
+        held.chosen.next_try(held.log)
     return held
 
 
@@ -309,30 +366,43 @@ def _fixer_launch(
         system="cross-review の修正担当", permission=claude.Permission.TOOLS, tools=FIXER_TOOLS, stream=True, session=session
     )
     paths = agents.AgentPaths.at(run.round_stem(round_no, suffix))
-    spec = agents.Launch(
-        run.cfg.fixer, (*claude.claude_args(call), prompt), run.cfg.worktree, paths, limits.seconds(participants.REVIEW_TIMEOUT)
-    )
-    if held is None or held.chosen.choice is None:
+    spec = agents.Launch(run.cfg.fixer, (*claude.claude_args(call), prompt), run.cfg.worktree, paths, limits.seconds(FIX_LIMIT))
+    if held is None or held.log is None:
         return spec
-    return replace(participants.with_choice(spec, held.chosen.choice), env=held.chosen.conversation_env())
+    return replace(participants.with_choice(spec, held.chosen.choice), env=held.env)
 
 
 def _run_fixer_child(spec: agents.Launch, held: _Held, launch: Launcher) -> agents.AgentStatus:
-    """修正担当を起動し、値を選んだ起動なら使用量ログの行を書く（出力は逐次なので、結果の行を回答として読む）。"""
+    """修正担当を起動し、値を選んだ会話なら使用量ログの行を書く（出力は逐次なので、結果の行を回答として読む）。"""
     status = launch(spec)
-    if held.chosen.choice is not None:
+    if held.log is not None:
         experiment.claude_row(held.log, json.dumps(claude.result_line(agents.tail(spec.paths.out))), status)
     return status
 
 
+class FixedAt(NamedTuple):
+    """修正担当を起動したときの条件。`mvv` は MVV の識別子（前の起動が残した結果では、どの MVV での結果か決められないので None）、
+    `design_pr` は設計の PR か（設計の不足の見送りを認めない。#5304 の決定 6）、`design_docs` は承認済みの設計として渡した文書のパス
+    （空なら設計の不足の見送りを認めない。駆動の外の `merge_fix` は渡した文書が分からないので空）。"""
+
+    mvv: Optional[str] = None
+    design_pr: bool = False
+    design_docs: tuple[str, ...] = ()
+
+
 def _fix_record(
-    journal: FindingJournal, ref: store.StateRef, path: Path, handed: Sequence[fin.Handed], round_no: int, mvv: Optional[str] = None
+    journal: FindingJournal,
+    ref: store.StateRef,
+    path: Path,
+    handed: Sequence[fin.Handed],
+    round_no: int,
+    at: FixedAt = FixedAt(),
 ) -> dict[str, Any]:
     """修正の結果ファイルを読んでジャーナルへ読み込み、ラウンドの修正の記録（commit・reported・fixed と、空でなければ修正担当の
-    自己レビュー `self_review`。#4850 の決定 3）を返す。`mvv` は
-    修正担当を起動したときの MVV の識別子（前の起動が残した結果では、どの MVV での結果か決められないので None）。番号が合わなければ `store.FixResultMismatch`。"""
+    自己レビュー `self_review`。#4850 の決定 3）を返す。番号が合わなければ `store.FixResultMismatch`。"""
     found = store.read_fix_result(path, ref)
-    reported = journal.apply_fix(store.list_of(found, store.FINDINGS), handed, round_no, mvv=mvv)
+    items = store.list_of(found, store.FINDINGS)
+    reported = journal.apply_fix(items, handed, round_no, mvv=at.mvv, design_pr=at.design_pr, design_docs=at.design_docs)
     fixed = [str(f.get("id")) for f in reported if f["outcome"] == fin.FIXED]
     review = found.get(SELF_REVIEW)
     kept = {SELF_REVIEW: review.strip()} if isinstance(review, str) and review.strip() else {}
@@ -344,7 +414,37 @@ def take_fix(
 ) -> dict[str, Any]:
     """修正の結果をジャーナルへ読み込む。結果ファイルは呼び手が状態ファイルへ書いてから `consume` で移す。`handed` はその修正担当へ
     渡した足すべき内容（None なら今回の `--findings`。前の起動が残した結果は `rd.fixer_handed` で選ぶ）。"""
-    return _fix_record(run.journal, run.ref, path, run.cfg.handed if handed is None else handed, round_no, mvv)
+    design_pr = run.brief.design_pr
+    at = FixedAt(mvv, design_pr, tuple(p for p, _ in fix_brief.approved_designs(run.brief)))
+    fix = _fix_record(run.journal, run.ref, path, run.cfg.handed if handed is None else handed, round_no, at)
+    if replaced := run.journal.replaced:
+        # 注意は PR のコメントにも載るので、指摘の番号だけを書く
+        how = REFUSED_GAP if design_pr else ASKED_GAP
+        run.note(round_no, run.cfg.fixer, how, f"round {round_no} の指摘 {'・'.join(replaced)}: {how}")
+    _mark_public_decisions(run)
+    return fix
+
+
+def _mark_public_decisions(run: FixRun) -> None:
+    """設計の不足の行に、PR へ書いてよい設計の決定の参照を残す。修正担当へ渡した文書（`run.brief`）の、公開済みの HEAD にある本文の
+    見出しだけと照らす（作業場所のファイルの見出しは、まだ公開していないことがある）。照らす行があるときだけ git を 1 回起動する。
+    一致しなかった行にも None を残し、後の結果の読み込みで照らし直さない。"""
+    new = [r for r in run.journal.rows.values() if report_decide.is_design_gap(r) and report_decide.DESIGN_PUBLIC not in r]
+    blobs = dict(run.brief.docs.blobs)
+    if not new or not blobs:
+        return
+    try:
+        bodies = run.g.pinned().blobs(*blobs.values())
+    except git.GitError:  # noqa: NDF401 外部コマンド: 参照を公開してよいと確かめられないので、参照の無い固定の文だけを書く
+        return
+    headings = {
+        path: [h.title for h in markdown.atx_headings(body.decode("utf-8", "replace"))]
+        for path, body in zip(blobs, bodies, strict=True)
+        if body is not None
+    }
+    for row in new:
+        decision = str_of(row, report_decide.DESIGN_DECISION)
+        row[report_decide.DESIGN_PUBLIC] = report_decide.public_decision(decision, tuple(blobs), headings)
 
 
 def consume(path: Path, round_no: int, label: str = "round") -> None:
@@ -392,6 +492,7 @@ def run_fixer(
         open_, handed = (), ()
     prompt = _fix_prompt(run, open_, handed, result_path, extra)
     status, how = _launch_fixer(run, round_no, prompt, result_path, launch)
+    _save_session(run)
     if not result_path.is_file():
         warning = f"round {round_no} の修正担当が結果を書かなかった（{status.state}: {status.shown}）"
         run.note(round_no, run.cfg.fixer, f"結果無し（{status.state}）{how}", warning)
@@ -406,6 +507,7 @@ def run_fixer(
         return None
     if run.fixer_last is not None:
         run.fixer_last = run.fixer_last._replace(taken=True)
+        _save_session(run)
     run.note(round_no, run.cfg.fixer, f"指摘 {fix['reported']} 件を扱った{how}")
     return fix
 
@@ -421,8 +523,8 @@ def _launch_fixer(run: FixRun, round_no: int, prompt: str, result_path: Path, la
     if not run.cfg.settings.fixer_sessions:
         held = _held(run, None)
         return _run_fixer_child(_fixer_launch(run, round_no, prompt, None, held=held), held, launch), _how(UNSAVED)
-    choice = resume_decide.choose(run.fixer_last, run.fixer_growth, int(limits.value(RESUME_MARGIN, "count")))
-    if choice.resume and run.readme_handed is not None and run.readme_handed != run.readme_offer:
+    choice = resume_decide.choose(run.fixer_last, run.fixer_growth, int(limits.value(RESUME_MARGIN, "count")), run.fixer_first)
+    if choice.resume and not _same_readme(run):
         # 前の会話に渡した README の手順（マージ先の付け替え前のものを含む）を、続けた会話の履歴から使わせない（r1-1）
         choice = resume_decide.Choice(False, README_CHANGED)
     last = run.fixer_last if choice.resume else None
@@ -443,9 +545,68 @@ def _launch_fixer(run: FixRun, round_no: int, prompt: str, result_path: Path, la
     _keep_fixer(run, session, status, spec.paths.out, carried)
     # 続けた会話は前の手順が無いか今と同じときだけなので、最後の会話が受け取った手順は今の起動の手順になる
     run.readme_handed = run.readme_offer
-    if held.chosen.choice is not None:
-        run.fixer_last = run.fixer_last._replace(carry=held)
+    run.fixer_last = run.fixer_last._replace(carry=held)
     return status, _how(reason)
+
+
+def _same_readme(run: FixRun) -> bool:
+    """前の会話に渡した README の手順が無いか、今の起動で渡す手順と同じか。コミットだけが違えば（起動をまたぐ間にマージ先が進んだ）、
+    確かめ済みの blob の ID を比べ、違うときだけ git と awk を 1 回ずつ起動して、修正担当に打たせるコマンドと同じ規則の出力を比べる
+    （README のほかのセクションの変更では会話を捨てない。PR 5710 の r2-3・r2-4・r3-1）。読めないか出力が空なら同じとしない。"""
+    handed, offer = run.readme_handed, run.readme_offer
+    if handed is None or handed == offer:
+        return True
+    if offer is None or handed.decl != offer.decl:
+        return False
+    if handed.blob == offer.blob:
+        return True
+    try:
+        bodies = run.g.pinned().blobs(handed.blob, offer.blob)
+    except git.GitError:  # noqa: NDF401 外部コマンド: 同じ手順と確かめられないので、呼び手が新しい会話で始めて理由を過程へ残す
+        return False
+    read = [body for body in bodies if body is not None]
+    if len(read) < len(bodies):
+        return False
+    steps = markdown.awk_sections(read, offer.decl.section, criteria_decide.copy_dup_extract_each())
+    return steps is not None and bool(steps[0]) and all(text == steps[0] for text in steps)
+
+
+def _session_pool(run: FixRun, pool: Optional[str]) -> str:
+    """会話の記録を読み書きする区分。この起動が数える区分 `pool`（判定待ちのラウンドなら記録された区分）で、起動に `--round-pool` が
+    渡されていなければ空（読み書きしない。判定待ちの記録があっても、区分の無い起動は別の工程かを決められない。#5304 の決定 10・I4）。"""
+    return pool if pool and run.cfg.round_pool else ""
+
+
+def restore_session(run: FixRun, pool: str) -> None:
+    """状態ファイルの `fixer_session` を、会話の区分（`_session_pool`）と今の PR で読み、続けるかの判断に使う値を `run` へ置く。"""
+    resumed = resume_decide.previous_of(run.data.get(store.FIXER_SESSION), _session_pool(run, pool), run.ref.current_pr)
+    run.fixer_last, run.fixer_growth, run.fixer_first = resumed.previous, resumed.growth, resumed.first
+    if resumed.previous is None or resumed.kept is None:
+        return
+    run.fixer_last = resumed.previous._replace(carry=_held_from_state(resumed.kept, resumed.previous.session_id))
+    if resumed.kept.readme is not None:
+        commit, code, readme, section, blob = resumed.kept.readme
+        run.readme_handed = criteria_decide.ReadmeOffer(commit, criteria_decide.CopyDupDecl(code, readme, section), blob)
+
+
+def _kept_with_session(run: FixRun, last: resume_decide.Previous) -> resume_decide.Kept:
+    """会話 `last` と一緒に状態ファイルへ残す値。"""
+    handed = run.readme_handed
+    readme = None if handed is None else (handed.commit, *handed.decl, handed.blob)
+    held: Optional[_Held] = last.carry
+    if held is None or held.log is None:
+        return resume_decide.Kept(readme)
+    effort = held.env[identity.env_name("claude-effort-level")]
+    return resume_decide.Kept(readme, dict(held.log.meta), held.log.next_seq(last.session_id), effort)
+
+
+def _save_session(run: FixRun) -> None:
+    """最後に起動した修正担当の記録を、状態ファイルの `fixer_session` へ写す（保存は呼び手）。会話を保存しない設定と、会話の区分
+    （`_session_pool`）が空の起動は書かない（空の区分どうしを同じ区分とみなして別の工程の会話を続けない。#5304 の I4）。"""
+    last, pool = run.fixer_last, _session_pool(run, run.pool)
+    if last is not None and run.cfg.settings.fixer_sessions and pool:
+        kept = _kept_with_session(run, last)
+        run.data[store.FIXER_SESSION] = resume_decide.saved_of(last, pool, run.fixer_growth, run.ref.current_pr, kept)
 
 
 def _new_session() -> claude.Session:

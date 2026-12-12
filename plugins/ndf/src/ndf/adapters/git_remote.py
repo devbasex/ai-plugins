@@ -242,8 +242,15 @@ def _listed(pinned: Git, commit: str, path: str) -> Optional[tuple[dict[str, str
 
 
 def ensure_blob(g: Git, remote: str, commit: str, path: str, *, may_fetch: Optional[Callable[[], bool]] = None) -> Blob:
+    """`ensure_blob_id` の、種類と本文の有無だけを返す形。"""
+    return ensure_blob_id(g, remote, commit, path, may_fetch=may_fetch)[0]
+
+
+def ensure_blob_id(
+    g: Git, remote: str, commit: str, path: str, *, may_fetch: Optional[Callable[[], bool]] = None
+) -> tuple[Blob, Optional[str]]:
     """`commit` のツリーの `path`（リポジトリの根からのパス）の種類と本文の有無を確かめ、本文だけが手元に無ければ `remote` から
-    その blob だけを取得する（#5233 の詳細設計の `ensure_blob`）。
+    その blob だけを取得する（#5233 の詳細設計の `ensure_blob`）。`present` なら、確かめた blob の ID も返す（ほかは None）。
 
     確かめは遅延取得も置換参照も使わない `pinned` で打ち、手元に無いオブジェクトを読まない。パスの上のツリーが欠けていれば
     `treeless`（ツリーは取得しない）、パスが無ければ `absent`、通常のファイルでなければ `irregular`、取得のコマンドが失敗すれば
@@ -254,31 +261,32 @@ def ensure_blob(g: Git, remote: str, commit: str, path: str, *, may_fetch: Optio
     pinned = g.pinned()
     listed = _listed(pinned, commit, path)
     if listed is None:
-        return "treeless"
+        return "treeless", None
     found, missing = listed
     parts = path.split("/")
     if any("/".join(parts[:n]) not in found for n in range(len(parts))):
-        return "treeless" if missing else "absent"
+        return ("treeless" if missing else "absent"), None
     try:
         entries = pinned.tree_entries(commit, path)
-    except GitError:  # noqa: NDF401 外部コマンド: そろっているはずのツリーを読めなければ本文をそろえられない
-        return "missing"
+    except GitError:  # 外部コマンド: そろっているはずのツリーを読めなければ本文をそろえられない
+        return "missing", None
     if not entries:
-        return "absent"
+        return "absent", None
     mode, kind, blob, _ = entries[0]
     if kind != "blob" or mode not in REGULAR_MODES:
-        return "irregular"
+        return "irregular", None
     if found.get(path) == blob:
-        return "present"
+        return "present", blob
     if blob not in missing:
-        return "missing"
+        return "missing", None
     if may_fetch is not None and not may_fetch():
-        return UNVERIFIED
-    return _fetch_blob(g, remote, commit, path, blob)
+        return UNVERIFIED, None
+    state = _fetch_blob(g, remote, commit, path, blob)
+    return state, blob if state == "present" else None
 
 
 def _fetch_blob(g: Git, remote: str, commit: str, path: str, blob: str) -> Blob:
-    """手元に無い本文 `blob` だけを `remote` から取得し、もう一度確かめる（`ensure_blob` の後半）。取得のコマンドが失敗するか
+    """手元に無い本文 `blob` だけを `remote` から取得し、もう一度確かめる（`ensure_blob_id` の後半）。取得のコマンドが失敗するか
     git を起動できなければ `unfetched`、取得しても本文が無ければ `missing`。"""
     try:
         fetched = g.fetch_commits(remote, [blob], probe=True)
