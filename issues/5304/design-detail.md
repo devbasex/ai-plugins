@@ -50,7 +50,7 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
 | `domains/crossreview/fix_brief.py` | 新設 | 修正の入力の行を組み、設計文書を探す | `criteria_decide`・`core/issue_docs`・`adapters/git` | `fix_brief` | `Docs`・`BriefArgs`・`BriefInput`・`BriefInvalid`・`find_docs`・`scope_lines`・`threat_lines`・`fixer_lines`・`reviewer_lines`・`inputs_hash` |
-| `domains/crossreview/round_lint.py` | 新設 | 設定の静的解析を実行し、結果を判定して記録する | `round_tests`・`core/route/lint`・`testing/scoped` | `round_lint` | `Approved`・`Budget`・`LintNotRun`・`approved`・`settings_digest`・`check`・`run_once`・`judge`・`as_executed`・`record_of`・`write_pass` |
+| `domains/crossreview/round_lint.py` | 新設 | 設定の静的解析を実行し、結果を判定して記録する | `round_tests`・`core/route/lint`・`testing/scoped` | `round_lint` | `Approved`・`Budget`・`LintNotRun`・`approved_suites`・`settings_digest`・`check`・`run_once`・`judge`・`as_executed`・`lint_record`・`write_pass` |
 | `core/route/lint.py` | 変更 | suite の実行・中断時の回収・実行ディレクトリの割り当ての排他を、`_lint` と `round_lint` の両方から呼べる関数にする | — | `lint` | `run_tracked`（新設。`_lint` の 879 行目と 898〜904 行目を移す）・`_lint` |
 | `domains/crossreview/fixer.py` | 変更 | 指示に修正の入力を入れ、上限を修正の工程の値にし、会話の記録を書く | `fix_brief`・`resume_decide` | `fixer` | `_fix_prompt`・`_fixer_launch`・`_launch_fixer`・`_defer_shape`（新設）・`_remember`（新設）・`run_fixer` |
 | `domains/crossreview/reviewing.py` | 変更 | 相手役の指示へ PR の範囲と脅威の範囲を入れる | `fix_brief` | `reviewing` | `review_prompt` |
@@ -58,7 +58,7 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | `domains/crossreview/settings.py` | 変更 | `threat_scope` を信頼できる置き方のときだけ読む | `criteria_decide` | `settings` | `read_settings`・`ReviewSettings`・`RunConfig` の欄 |
 | `domains/crossreview/cli_args.py` | 変更 | `run` へ引数を足し、`brief`・`hold` の引数を定義する | — | `cli_args` | `_run_parser`・`_brief_parser`（新設）・`_hold_parser`（新設） |
 | `domains/crossreview/cli.py` | 変更 | `brief`・`hold` を実行し、`run` の設定へ修正の入力を詰める | `fix_brief`・`journal` | `cli` | `_brief_input`・`cmd_brief`・`cmd_hold`（すべて新設）・`_run_config` |
-| `domains/crossreview/round_tests.py` | 変更 | テストの共有ループに静的解析の呼び出しを足し、選んだテストの 1 回の実行に共有の期限を設ける | — | `round_tests` | `run_round_tests`・`execute`・`Executed`・`approved_test`（新設） |
+| `domains/crossreview/round_tests.py` | 変更 | テストの共有ループに静的解析の呼び出しを足し、選んだテストの 1 回の実行に共有の期限を設ける | — | `round_tests` | `run_round_tests`・`execute`・`Executed`・`Approved`（新設） |
 | `domains/crossreview/drive_tests.py` | 変更 | 静的解析をテストと同じラウンドで実行して直させる | `round_lint` | `drive_tests` | `lint_settings`・`ensure_lint`・`lint_recorded`（すべて新設）・`_round_tests`・`_fix_tests`・`after_tests` |
 | `domains/crossreview/drive.py` | 変更 | 起動時に会話の記録を読み、同期の後に設計文書を探し、前回の結果と静的解析の再開を判定する | `drive_tests`・`drive_resume` | `drive` | `_start`・`_reusable`・`_round_ranges`・`_prepare_round`・`_drive_rounds` |
 | `domains/crossreview/drive_resume.py` | 新設 | 再開と前回の結果の再利用の経路を `drive.py` から移し、静的解析の再開を足す | `drive_tests`・`rounds_decide`・`scope_decide` | `drive_resume` | `tests_resume`（`drive._tests_resume` を移す）・`lint_resume`・`reuse`（再利用が選ばれた後の静的解析の確かめ） |
@@ -366,25 +366,25 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `Approved` | `round_lint.py` | 新設 | `class Approved(NamedTuple): suites: tuple[scoped.LintSuite, ...]; bounds: lint.LintBounds` | マージ先から読んだ静的解析の設定 |
-| `Budget` | `round_lint.py` | 新設 | `class Budget: used: float = 0.0` と `left() -> float`・`spend(seconds: float) -> None` | 1 ラウンドの静的解析に使った時間の合計。残りは `lint.step_budget()` から合計を引いた値。修正担当と関連テストの時間は数えない |
+| `Budget` | `round_lint.py` | 新設 | `class Budget: used: float = 0.0` と `left() -> float`・`spend(seconds: float) -> None` | 1 ラウンドの静的解析（`check` の全体。合格の鍵の準備と結果の保存を含む）に使った時間の合計。残りは `lint.step_budget()` から合計を引いた値。修正担当と関連テストの時間は数えない |
 | `LintNotRun` | `round_lint.py` | 新設 | `class LintNotRun(Exception)`（`cause`・`detail`・`ran` を持つ） | 止める suite を最後まで実行できなかった |
-| `approved` | `round_lint.py` | 新設 | `approved(g: git.Git, base: str) -> Approved` | マージ先のコミットの設定を読む |
-| `settings_digest` | `round_lint.py` | 新設 | `settings_digest(a: Approved) -> str` | suite の名前とコマンドの組と上限、止めない suite の集合（`test.lint_advisory_suites`）の sha256 |
+| `approved_suites` | `round_lint.py` | 新設 | `approved_suites(test: Mapping[str, Any]) -> Approved` | `round_tests.approved_tests` が読んだマージ先の `test` のセクションから、静的解析の設定を取り出す（純粋。Git を起動しない） |
+| `settings_digest` | `round_lint.py` | 新設 | `settings_digest(a: Approved, secret: Optional[bytes]) -> Optional[str]` | suite の名前とコマンドの組と上限、止めない suite の集合（`test.lint_advisory_suites`）の HMAC。`secret` は合格の記録と同じキー（`lint.stamp_secret`）。コマンドは認証情報を含みうるので、記録を読める人が候補と照らし合わせられるキーの無いハッシュにしない。キーが無ければ None で、前の記録と同じ設定とは見なさない |
 | `check` | `round_lint.py` | 新設 | `check(run: LintRun, a: Approved, budget: Budget, local_ok: bool) -> Checked` | 静的解析の唯一の入口。`local_ok` が偽なら suite を起動せず `untrusted` を返す。真なら、実行の前に作業場所の木（`lint.tree_state`）を読んで合格の鍵を決め、`run_once` を呼んで `judge` する |
-| `run_once` | `round_lint.py` | 新設 | `run_once(run: LintRun, a: Approved, budget: Budget) -> list[lint.Ran]` | `lint.run_tracked` を 1 回呼ぶ（`check` からだけ呼ぶ） |
+| `run_once` | `round_lint.py` | 新設 | `run_once(run: LintRun, a: Approved, deadline: float) -> lint.Tracked` | `lint.run_tracked` を 1 回呼ぶ（`check` からだけ呼ぶ） |
 | `judge` | `round_lint.py` | 新設 | `judge(ran: Sequence[lint.Ran], a: Approved) -> Judged` | 結果を `passed`・`failed`・`not_run` に分ける（純粋） |
 | `as_executed` | `round_lint.py` | 新設 | `as_executed(ran: Sequence[lint.Ran], head: str) -> list[round_tests.Executed]` | 落ちた suite を、出力の末尾つきでテストの失敗と同じ形にする |
-| `record_of` | `round_lint.py` | 新設 | `record_of(status: str, head: str, digest: str, ran: Sequence[lint.Ran], attempts: int) -> dict[str, Any]` | `rounds[].lint` の記録（純粋） |
-| `write_pass` | `round_lint.py` | 新設 | `write_pass(run: LintRun, key: lint.Key, ran: Sequence[lint.Ran], run_dir: Path) -> None` | すべて通った回に、push の前の静的解析と同じ形の suite の結果（`lint.json`）と合格の記録を書く |
+| `lint_record` | `round_lint.py` | 新設 | `lint_record(status: str, head: str, digest: Optional[str], ran: Sequence[lint.Ran], attempts: int) -> dict[str, Any]` | `rounds[].lint` の記録（純粋）。`digest` は `settings_digest` の値で、None なら `settings` に null を書く |
+| `write_pass` | `round_lint.py` | 新設 | `write_pass(run: LintRun, key: lint.Key, ran: Sequence[lint.Ran], run_dir: Path, deadline: float) -> None` | すべて通った回に、push の前の静的解析と同じ形の suite の結果（`lint.json`）と合格の記録を書く |
 | `run_tracked` | `core/route/lint.py` | 新設 | `run_tracked(log_dir: Path, cwd: Path, suites, declared, runner, clock, env, timeout: float, deadline: float, advisory) -> Tracked` | 同じ作業場所の前の回から残った suite を止め、実行ディレクトリを短い排他の中で割り当て、その回の追跡つきの runner の中で `run_lint_suites` を呼ぶ。`_lint` も同じ関数を呼ぶ |
 | `run_round_tests` | `round_tests.py` | 変更 | `run_round_tests(run, start, carried, fix, previous=(), lint: Optional[LintStep] = None, resume: Optional[LintResume] = None) -> dict[str, Any]` | テストが通った後に `lint` を呼び、落ちていれば共有の数えで `fix` へ渡す。`LintNotRun` を捕まえ、通ったテストの記録と一緒に返す。`resume` があれば、テストを飛ばして静的解析から始める |
 | `LintResume` | `round_tests.py` | 新設 | `class LintResume(NamedTuple): attempts: int; tests: Mapping[str, Any]` | 再開するラウンドの共有の数えと、記録済みの通ったテストの記録 |
 | `Executed` | `round_tests.py` | 変更 | 欄 `lint: bool = False` を足す | 静的解析の違反を見分ける |
-| `approved_test` | `round_tests.py` | 新設 | `approved_test(g: git.Git, base: str) -> Mapping[str, Any]` | マージ先の `test` セクション（`_base_test(g, base)[0]` を返す薄い関数） |
-| `lint_settings` | `drive_tests.py` | 新設 | `lint_settings(run: Any) -> str` | 静的解析の設定をマージ先から 1 回だけ読み、指紋を返す（`test_settings` と同じ形） |
+| `Approved.test` | `round_tests.py` | 新設 | 欄 `test: Mapping[str, Any]` | `approved_tests` が 1 回の Git の起動で読んだ、マージ先の `test` のセクション。静的解析の設定も同じ読み込みから取り出す |
+| `lint_settings` | `drive_tests.py` | 新設 | `lint_settings(run: Any) -> Optional[str]` | 静的解析の設定をマージ先から 1 回だけ読み、指紋（`settings_digest` の値。None もある）を返す（`test_settings` と同じ形） |
 | `lint_step` | `drive_tests.py` | 新設 | `lint_step(run) -> LintStep` | `round_lint.check` を、`round_tests.may_run_locally` の今の値と 1 ラウンドの `Budget` で包んだ呼び出しを作る。下の 3 つの経路はすべてこれを使う |
 | `ensure_lint` | `drive_tests.py` | 新設 | `ensure_lint(run, round_no, record, start, launch) -> Optional[str]` | 記録の無い HEAD で収束・責了する前に静的解析を 1 回実行する |
-| `lint_recorded` | `drive_tests.py` | 新設 | `lint_recorded(rounds: Sequence[Mapping[str, Any]], head: str, digest: str, local_ok: bool) -> bool` | 今の HEAD と設定の記録が、合格として前のラウンドに残っているか（純粋）。`untrusted` は `local_ok` が偽のときだけ合格に数える |
+| `lint_recorded` | `drive_tests.py` | 新設 | `lint_recorded(rounds: Sequence[Mapping[str, Any]], head: str, digest: Optional[str], local_ok: bool) -> bool` | 今の HEAD と設定の記録が、合格として前のラウンドに残っているか（純粋）。`digest` が None なら、記録の `settings` も null であっても偽を返す。`untrusted` は `local_ok` が偽のときだけ合格に数える |
 | `_round_tests` | `drive_tests.py` | 変更 | シグネチャは同じ | `lint` の呼び出しを渡し、`record["lint"]` を置き、`not_run` を `errored` にする |
 | `_fix_tests` | `drive_tests.py` | 変更 | シグネチャは同じ | 失敗にテストと違反が混ざるとき、`FixInput` へ分けて渡す |
 | `after_tests` | `drive_tests.py` | 変更 | シグネチャは同じ | 静的解析が `failed` なら `lint_failed` で終える |
@@ -398,12 +398,13 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 - `judge`: 止める suite の結果で次のように決める。止めない suite の落ちは数えない。
   - 事後条件: `failed` は `skipped` でも時間切れでもなく落ちた止める suite。`not_run` は、止める suite の時間切れ・`unretried`・`skipped_by` が `not_found`・結果が返らなかったもののどれか。`failed` と `not_run` の両方があれば `not_run`。
 - `run_once`
-  - 副作用: `lint.run_tracked` を通して suite のコマンドを作業場所で起動する。出力は `run_dir` の下のログに書かれ、`Ran.log` が指す。環境変数は `slots.allowed_env` で絞る。呼び出しの期限は「今の時刻 ＋ `budget.left()`」で、返った後に経過した秒を `budget.spend` で足す。
+  - 副作用: `lint.run_tracked` を通して suite のコマンドを作業場所で起動する。出力は `run_dir` の下のログに書かれ、`Ran.log` が指す。環境変数は `slots.allowed_env` で絞り、足してよい変数の名前は `ndf route lint` と同じ `lint.default_branch_env_allow`（リモートの既定ブランチの `test.env_allow`）から読む。この値は `lint_settings` が 1 回の起動で 1 回だけ読み、`LintRun` の欄 `lint_env_allow` に入れる。関連テストが使う `env_allow` はマージ先の設定で、読む場所が違うので欄を分ける。親の環境をすべて渡す形にはしない。実行者の認証情報が、人の承認を経ずに PR のコードへ渡るためである。NDF が起動する子へ親の環境をそのまま渡す方針を静的解析に当てるかは、`ndf route lint` と合わせて別の Issue（ https://github.com/devbasex/ai-plugins/issues/5591 ）で決める。期限 `deadline` は `check` が始めた時刻 ＋ `budget.left()` で、`check` は終わるときに、合格の鍵の準備と結果の保存を含む経過した秒を `budget.spend` で足す。Git の照会（`tree_state`）と排他ロックの取得にも期限までの残り時間を渡す。木を読めないか合格の記録を時間内に保存できなければ、記録を残さずに判定だけを返す（後段の `lint-reviewed` が実行し直す）。起動の前のロックを時間内に取れなければ `LintNotRun` を送る。残りが 0 なら、`check` は鍵の準備より前に `LintNotRun` を送る（止めない suite だけの設定でも合格にしない）。
 - `run_tracked`（`core/route/lint.py`）: `_lint` の 879 行目（`stop_leftover`）と 898〜904 行目（`next_run_dir`・`stop_on_sigterm`・`_with_tracking`・`Session`・`run_lint_suites`）を移した関数である。排他と追跡は次のように分ける。
-  - 排他: `log_dir` の下のロックファイルに排他ロック（`fcntl.flock`）を取るのは、`next_run_dir` で実行ディレクトリを割り当てる間と、合格の記録（`write_stamp`・`promote_stamp`・`drop_stamp`）を更新する間だけである。suite の実行中は持たない
-  - 追跡と回収: 子プロセスの追跡の記録は、その回の実行ディレクトリの下に、持ち主（作業場所のパスと、`run_tracked` を呼んだ親のプロセスの pid と起動時刻）と一緒に書く。`stop_leftover` は、持ち主の作業場所が今と同じで、かつ親のプロセスが既に終わっている（pid が無いか、同じ pid でも起動時刻が違う）回の子だけを止める。子のプロセスの同一性の確かめは、今の `stop_leftover` のものをそのまま使う。親がまだ動いている回は、同じ作業場所でも止めない。その場合は起動せずに `LintNotRun`（「同じ作業場所で静的解析が動いている」）にする。別の作業場所の検査は止めず、並べて動かす
-  - 前の回から残った suite が止められなければ（`stop_leftover` が理由を返せば）、起動せずにその理由を返し、`round_lint` は `LintNotRun` にする
-- 合格の記録の置き方: これまでの `write_stamp` は `log_dir` に 1 つの合格の記録（`passed.json`）を置き換えで書き、`drop_stamp` はそれを消していた。別の PR が同じ `log_dir` を使うと、後から書いた PR の記録が先の PR の合格を消し、先の PR の後段の `lint-reviewed` が suite 一式をもう 1 回実行する。この設計では、合格の記録を鍵（木の id と設定）ごとのファイル（`passed/<鍵の sha256>.json`）にする。`write_stamp`・`promote_stamp` は自分の鍵のファイルだけを書き、`drop_stamp` は自分の鍵のファイルだけを消し、`passed_before` は今の鍵のファイルだけを読む。古いファイルは、今の実行ディレクトリの間引き（`prune_runs` と同じ保持数）で消す
+  - 排他: `log_dir` の下のロックファイルに排他ロック（`fcntl.flock`）を取るのは、次の 3 つの間だけである。(1) 同じ作業場所の回の確かめ（`find_leftover`）から `next_run_dir` の割り当てと登録まで、(2) 間引き、(3) 合格の記録の更新（`promote_stamp`・`drop_stamp`）。残った suite を止めて終わりを待つ間（`stop_groups`）と、suite の実行中は持たない。止めるのは登録の後なので、同じ作業場所の 2 つ目の回は登録を見つけて始まらず、別の作業場所の回は待たされない。確かめと登録を 1 つの排他の中で行うのは、並んで起動した 2 つの回が互いを見つけられずに両方始まるのを防ぐためである。登録（`.ndf-lint-active`）は、スロットの待ちと suite の間も含めて、suite がすべて終わるまで残す
+  - 追跡と回収: 子プロセスの追跡の記録は、その回の実行ディレクトリの下に、持ち主（作業場所のパスと、`run_tracked` を呼んだ親のプロセスの pid と起動時刻）と一緒に書く。`stop_leftover` は、持ち主の作業場所が今と同じで、かつ親のプロセスが既に終わっている（pid が無いか、同じ pid でも起動時刻が違う）回の子だけを止める。子のプロセスの同一性の確かめは、今の `stop_leftover` のものをそのまま使う。親がまだ動いている回は、同じ作業場所でも止めない。その場合は起動せずに `LintNotRun`（「同じ作業場所で静的解析が動いている」）にする。別の作業場所の検査は止めず、並べて動かす。読むのは NDF が作った回のディレクトリ（印のある、リンクでないもの）の記録だけで、作業場所・親のプロセスの終わりを確かめられない記録と、旧版が `log_dir` の直下に残した `running.json` は、止めずに残して理由を返す（旧版の記録は、組がもう無いと確かめられれば消す）。追跡の記録の組が残りうる回は間引かない
+  - 残った suite を止めるのは、作業場所を登録できた 1 つの起動だけにする。suite を打たずに回収だけをする経路（`_lint` の始めの `stop_leftover`）も、止める組があれば同じ登録をしてから止める。停止の待ちには期限までの残り時間を渡し、猶予をその時間までに縮める
+  - 前の回から残った suite が止まったと確かめられなければ、起動せずにその理由を返し、`round_lint` は `LintNotRun` にする。当たるのは、`find_leftover` が理由を返したとき、止める直前の確かめで前の回の組と確かめられなくなったとき、残り時間が無いとき、シグナルを送った後も組が残るときである。このとき追跡の記録は残し、次の起動がもう一度確かめる
+- 合格の記録の置き方: これまでの `write_stamp` は `log_dir` に 1 つの合格の記録（`passed.json`）を置き換えで書き、`drop_stamp` はそれを消していた。別の PR が同じ `log_dir` を使うと、後から書いた PR の記録が先の PR の合格を消し、先の PR の後段の `lint-reviewed` が suite 一式をもう 1 回実行する。この設計では、合格の記録を鍵（木の id と設定）ごとのファイル（`passed/<鍵の sha256>.json`）にする。`write_stamp`・`promote_stamp` は自分の鍵のファイルだけを書き、`drop_stamp` は自分の鍵のファイルだけを消し、`passed_before` は今の鍵のファイルだけを読む。古いファイルは、今の実行ディレクトリの間引き（`prune_runs` と同じ保持数）で消す。消すのは、ファイル名が中身の鍵から作る名前と一致するものだけである。`passed` がリンクなら、読みも書きも間引きもしない。鍵には子へ渡してよい追加の変数の名前（`lint.env_policy`）も入れる。ラウンドと `ndf route lint` は同じ既定ブランチの設定から名前を読むので、その間に設定が変わらなければ合格を共有する
 - `write_pass`: `key` は、`check` が実行の前に `lint.tree_state` で読んだ木から `lint.current_key`・`lint.stamp_secret` で作った鍵である。次の順に書く。(1) 実行の後にもう一度 `lint.tree_state` を読み、実行の前と同じ木で未コミットの変更が無いことを確かめる。違えば合格の記録を書かずに終える（検査の途中でチェックアウトが変わった）。(2) `ran` から `lint.verdict` と `as_lint` で結果を組み、`run_dir/lint.json`（`lint.RESULT_COPY`）に、`_lint` と同じ形（`items[].position` と `passed` を含む）で書く。(3) 実行の前の鍵で、`lint.write_stamp` と `lint.promote_stamp` で合格の記録を確定する。(2) を先に書くのは、`lint.passed_before` が合格の記録の指す `lint.json` の `items` を照らし合わせ、無ければ合格と認めないためである。鍵を実行の前に決めるのは、`_lint` と同じく、検査した木だけに合格を記録するためである。`--lint-log-dir` が空なら何もしない。
 
 詳細設計で決めたこと:
@@ -411,10 +412,10 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 - 静的解析の出力の保存先は、`--lint-log-dir` があればそこ（`settings.outside_checkout` が確かめた実体のパス）、無ければ状態ファイルの隣の `lint/` とする。修正担当へ渡す出力の末尾は `Ran.log` のファイルから読むので、保存先が要る。
 - 出力の末尾の長さは、テストの失敗を渡す `round_tests._output_tail` と同じ上限にする（修正担当への入力が、テストと違反で同じ大きさになる）。
 - 1 ラウンドの静的解析の時間は、静的解析に使った時間だけを `lint.step_budget()` から差し引く（`Budget.used`）。間の修正担当と関連テストの時間は数えない。絶対時刻の期限にすると、修正担当が 3600 秒まで使った後に `step_budget`（既定 3570 秒）が残らず、違反を直しても次の静的解析を 1 本も起動できないためである。外側の時間（レビューのステップの上限）は、このラウンドの最大を含めて決める（「工程のプランの起動」の `review_step_seconds`）。
-- 実行ディレクトリの割り当てと合格の記録の更新だけを、`log_dir` の排他ロックの中で行う。`next_run_dir` は最大の番号を読んでから `mkdir` するので、同じ `log_dir` を使う 2 つの起動が同じ番号を選ぶと、片方が作成のエラーで止まるためである。suite の実行中までロックを持つと、別の作業場所の独立した検査が直列になり、後から来た PR に先の検査の残り時間（既定の上限で最大 3,570 秒）が加わるので、持たない。
+- `log_dir` の排他ロックの中で行うのは、上の `run_tracked` の「排他」に書いた 3 つ（同じ作業場所の回の確かめから登録まで・間引き・合格の記録の更新）だけである。確かめをロックの外に出すと、同時に起動した 2 つの静的解析が同じ作業場所に登録できる。`next_run_dir` も最大の番号を読んでから `mkdir` するので、ロックが無いと、同じ `log_dir` を使う 2 つの起動が同じ番号を選び、片方が作成のエラーで止まる。suite の実行中までロックを持つと、別の作業場所の独立した検査が直列になり、後から来た PR に先の検査の残り時間（既定の上限で最大 3,570 秒）が加わるので、持たない。
 - 中断の後の回収は `_lint` と同じ部品を使い、追跡を回ごと・作業場所ごとに分ける。`run_tracked` が起動の前に `stop_leftover` で、同じ作業場所で親が終わった前の回の子を止め、`stop_on_sigterm` と追跡つきの runner で今の回の子を記録する。レビューを中断して打ち直したとき、前回の suite が作業場所で動き続けて新しい検査と重ならない。別の作業場所の検査は止めない。
 - `LintNotRun` は `round_tests.NotRun` を継ぐ形にしない。`run_round_tests` は `NotRun` を「テストの `not_run` の記録」にするので、継ぐと静的解析の失敗がテストの記録に入る。
-- `lint_recorded` の照合は、`settings_digest`（止めない suite の集合を含む）と HEAD で行う。同じ HEAD のまま止めない suite を止める側に移すと指紋が変わり、前の `passed` を使わずに実行し直す。`untrusted` は、今回も `local_ok` が偽のときだけ引き継ぐ。
+- `lint_recorded` の照合は、`settings_digest`（止めない suite の集合を含む）と HEAD で行う。同じ HEAD のまま止めない suite を止める側に移すと指紋が変わり、前の `passed` を使わずに実行し直す。`untrusted` は、今回も `local_ok` が偽のときだけ引き継ぐ。`settings_digest` が None（HMAC のキーを用意できない）なら、記録の `settings` も null でも一致とせず、静的解析を実行し直す。
 
 ### 異常系の処理
 
@@ -423,7 +424,7 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | `run_once` | 起動できない・時間切れで打ち直せない・期限が残らない | コマンド無し・遅い suite | `judge` の `not_run` | `LintNotRun` を送り、ラウンドは `errored`（`stop` は `check_failed`）で止まる | `stopped`（`cause.kind` は `check_failed`）。違反の有無が分からないので `lint_failed` とは分ける | 同じ HEAD で打ち直すと同じラウンドの静的解析から続ける（`lint_resume`） |
 | `judge` | 違反が残り、直させる回数を使い切った | 修正担当が直せない | `run_round_tests` の回数の判定 | `record["lint"].status` を `failed` にし、`after_tests` が `lint_failed` で終える | `stopped`（`check_failed`）・`outputs.lint` に落ちた suite | 利用者が違反を直すか、suite を `test.lint_ci_only_suites` へ入れて打ち直す |
 | `write_pass` | 合格の記録を書けない | 権限・NDF 以外のファイル | `lint.write_stamp` が `None` | 書かずに続ける（次の `lint-reviewed` が suite を打ち直すだけで結果は変わらない） | 出力なし | 再実行できる |
-| `approved` | マージ先の設定を読めない | git の失敗 | `round_tests._base_test` | 今のテストと同じく `DriveStopped("precondition")` | `precondition` | 再実行できる |
+| `approved_tests` | マージ先の設定を読めない | git の失敗 | `round_tests.approved_tests` | 今のテストと同じく `DriveStopped("precondition")` | `precondition` | 再実行できる |
 | `run_round_tests` | `fix` が偽を返す | 修正担当が結果を書かない・HEAD が進まない | 既存の分岐 | 今のとおり。違反の直しでも同じ扱いで、その回を数えて終える | 今と同じ | 今と同じ |
 
 詳細設計で決めたこと: 時間切れで打ち直せない suite は `not_run` にする（`failed` にしない）。修正担当に「時間切れの suite の違反」を直させても、直ったか分からないためである。決定 9 の `not_run` の値の表と同じ扱いである。
@@ -457,7 +458,7 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
-| 別の PR の cross-review の静的解析、同じ工程の `lint-reviewed` | 作業場所（PR ごとに別）・合格の記録の場所 `--lint-log-dir` | 作業場所は PR ごとに別。記録の場所は、`lint.run_tracked` が実行ディレクトリの割り当ての間と、合格の記録の更新の間だけ `log_dir` の排他ロックを取る（`_lint` も同じ関数を通る）。suite の実行は並べて動く | 後から来た起動は短いロックを待ってから次の番号を選び、先の検査の終わりを待たない。合格の記録は鍵ごとのファイルなので、別の PR の記録の更新で自分の合格が消えない。同じ HEAD と設定で打ち直すと、合格の記録があれば `lint-reviewed` は省く。`not_run` で止まったラウンドは `lint_resume` で静的解析から続く |
+| 別の PR の cross-review の静的解析、同じ工程の `lint-reviewed` | 作業場所（PR ごとに別）・合格の記録の場所 `--lint-log-dir` | 作業場所は PR ごとに別。記録の場所は、`lint.run_tracked` が実行ディレクトリの割り当て（同じ作業場所の回の確かめと登録を含む）の間と、間引きと合格の記録の更新の間だけ `log_dir` の排他ロックを取る（`_lint` も同じ関数を通る）。suite の実行は並べて動く | 後から来た起動は短いロックを待ってから次の番号を選び、先の検査の終わりを待たない。合格の記録は鍵ごとのファイルなので、別の PR の記録の更新で自分の合格が消えない。同じ HEAD と設定で打ち直すと、合格の記録があれば `lint-reviewed` は省く。`not_run` で止まったラウンドは `lint_resume` で静的解析から続く |
 | 中断した前の回の suite | 作業場所・回ごとの追跡の記録 | `run_tracked` が起動の前に、持ち主が同じ作業場所の追跡の記録だけを `stop_leftover` で止める | 止められなければ起動せず `not_run` で止まる。別の作業場所の検査は止めない |
 | 同じ PR の cross-review の 2 重起動 | PR の状態ファイル | 既存の状態ファイルのロック | 後から起動した側が待つか止まる（既存の挙動） |
 
@@ -465,7 +466,7 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 
 | 関数 | 出すもの | レベルまたは書き先 | 出さないもの |
 | --- | --- | --- | --- |
-| `record_of` | `rounds[].lint`（`status`・`head`・`settings`・`suites`・`attempts`） | 状態ファイルと結果 JSON の `outputs.lint` | suite の出力（`Ran.log` のファイルに残り、記録には入れない） |
+| `lint_record` | `rounds[].lint`（`status`・`head`・`settings`・`suites`・`attempts`） | 状態ファイルと結果 JSON の `outputs.lint` | suite の出力（`Ran.log` のファイルに残り、記録には入れない） |
 | `as_executed` | 落ちた suite の名前と出力の末尾 | 修正担当への入力だけ | 認証情報（`lint.shown`・`redact_output` を通した出力だけを使う） |
 | `_round_tests` | 過程の行（`lint` の結果） | 過程（`run.note`） | — |
 
@@ -473,11 +474,11 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `approved`・`approved_test` | `round_tests._base_test`・`approved_suites`・`scoped.lint_suites`・`lint.LintBounds.of` | `grep -n "def _base_test\|def approved_\|def lint_suites\|def of" domains/crossreview/round_tests.py testing/scoped.py core/route/lint.py` | 使う。`_base_test` をそのまま呼ぶ薄い公開関数を足し、`LintBounds.of` に `{"test": …}` を渡す |
+| `approved_suites` | `round_tests._base_test`・`approved_suites`・`scoped.lint_suites`・`lint.LintBounds.of` | `grep -n "def _base_test\|def approved_\|def lint_suites\|def of" domains/crossreview/round_tests.py testing/scoped.py core/route/lint.py` | 使う。`approved_tests` が読んだ `test` のセクションを渡して Git の起動を増やさず、`LintBounds.of` に `{"test": …}` を渡す |
 | `run_once`・`run_tracked` | `lint.run_lint_suites`・`lint.Session`・`lint.next_run_dir`・`lint.stop_leftover`・`lint.stop_on_sigterm`・`lint._with_tracking`・`slots.allowed_env` | `sed -n 443,470p core/route/lint.py`・`sed -n 715,760p core/route/lint.py`・`sed -n 874,915p core/route/lint.py` | 使う。`_lint`（ステップの本体）は引数の解釈と結果 JSON の出力まで持つので、回収と実行の部分（879 行目と 898〜904 行目）を `run_tracked` へ移し、`_lint` と `run_once` の両方から呼ぶ。同じ手順を 2 か所に書かない |
 | `judge` | `lint.verdict` | `sed -n 511,555p core/route/lint.py` | 使えない。`verdict` は結果 JSON（`stopped`・`deps_missing`）を組む。ここは 3 つの区分の判定だけでよい。分け方の規則（止める suite だけを見る・`unretried` は未実行）は同じ |
 | `write_pass` | `lint.write_stamp`・`promote_stamp`・`current_key`・`stamp_secret`・`tree_state` | `grep -n "^def write_stamp\|^def promote_stamp\|^def current_key\|^def stamp_secret\|^def tree_state" core/route/lint.py` | 使う（決定 9。鍵を別に作らない） |
-| `settings_digest` | `round_tests.settings_hash`・`means.suites_digest` | `sed -n 171,180p domains/crossreview/round_tests.py` | 使えない。入力が違う（テストの suite の記述と、静的解析の名前とコマンドの組と上限）。sha256 の書き方だけ合わせる |
+| `settings_digest` | `round_tests.settings_hash`・`means.suites_digest` | `sed -n 171,180p domains/crossreview/round_tests.py` | 使えない。入力が違う（テストの suite の記述と、静的解析の名前とコマンドの組と上限）。ハッシュの作り方も違う。コマンドは認証情報を含みうるので、`lint.stamp_digest` の HMAC を使う |
 | `as_executed` | `round_tests._output_tail` | `sed -n 252,256p domains/crossreview/round_tests.py` | 上限の値を共有する（定数を読む）。入力が `CompletedProcess` でなくログのファイルなので、関数は別 |
 
 ### 単体テストの観点
@@ -507,7 +508,7 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | --- | --- | --- | --- | --- |
 | `ending` | `rounds_decide.py` | 変更 | `ending(slot, pre, critical, change, tests, self_review, lint: str = "") -> Optional[str]` | `lint` が `failed` なら `lint_failed` で終える |
 | `lint_resume` | `rounds_decide.py` | 新設 | `lint_resume(last: Mapping[str, Any], now: ResumeKeys) -> bool` | 静的解析の `not_run` で止まったラウンドから続けるか |
-| `ResumeKeys` | `rounds_decide.py` | 新設 | `class ResumeKeys(NamedTuple): head: str; same_review: bool; inputs: Mapping[str, str]; lint_settings: str; test_settings: str` | 再開の条件に照らす今の値 |
+| `ResumeKeys` | `rounds_decide.py` | 新設 | `class ResumeKeys(NamedTuple): head: str; same_review: bool; inputs: Mapping[str, str]; lint_settings: Optional[str]; test_settings: str` | 再開の条件に照らす今の値 |
 | `reusable_record` | `scope_decide.py` | 変更 | `reusable_record(record, basis, head, digest, inputs: Optional[Mapping[str, str]] = None) -> bool` | 記録の `inputs` が今の入力と同じときだけ真にする |
 | `same_inputs` | `scope_decide.py` | 新設 | `same_inputs(record: Mapping[str, Any], inputs: Mapping[str, str]) -> bool` | 記録の `inputs` があり、今の値と等しいか（純粋）。`reusable_record`・`_round_ranges`・`_prepare_round`・`reviewing.kept`・`tests_resume`・`lint_resume` が使う |
 | `_reusable` | `drive.py` | 変更 | シグネチャは同じ（真偽値を返す純粋な判定のまま） | 入力の照合を加える。静的解析は実行しない |
@@ -522,7 +523,7 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | `FINALS`・`_finish` | `finish_decide.py` | 変更 | `FINALS` へ `LINT_FAILED` を足す | `lint_failed` を `stopped`（`cause.kind` は `check_failed`）で返す |
 
 - `lint_resume`（`rounds_decide`）: 次のすべてが成り立つときだけ真。
-  - 最後のラウンドの `lint.status` が `not_run` で、`lint.head` が `now.head`、`lint.settings` が `now.lint_settings`
+  - 最後のラウンドの `lint.status` が `not_run` で、`lint.head` が `now.head`、`lint.settings` が `now.lint_settings`（None なら一致としない）
   - 最後のラウンドの `tests.status` が `TESTS_SETTLED` で、`tests.head` が `now.head`、`tests.settings` が `now.test_settings`
   - `now.same_review` が真（今の `tests_resume` が使う `same_review` と同じ、相手役・基点・重点・単位の指示・MVV の照合）
   - `scope_decide.same_inputs(最後のラウンド, now.inputs)` が真

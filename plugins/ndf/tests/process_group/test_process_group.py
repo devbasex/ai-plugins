@@ -67,3 +67,13 @@ def test_a_second_interrupt_while_stopping_still_kills_and_reaps(monkeypatch):
     with pytest.raises(KeyboardInterrupt):
         process_group.stop_group(Proc())
     assert sent == [(424242, signal.SIGTERM), (424242, signal.SIGKILL)] and len(waited) == 1
+
+
+def test_the_grace_of_a_detached_group_is_cut_to_the_time_left(monkeypatch):
+    """残り時間が無ければ、猶予を待たずに SIGKILL まで送る。"""
+    sent: list[int] = []
+    monkeypatch.setattr(process_group, "group_alive", lambda _pgid: True)
+    monkeypatch.setattr(process_group, "signal_group", lambda _pgid, sig: sent.append(sig))
+    monkeypatch.setattr(process_group.time, "sleep", lambda _s: pytest.fail("待たない"))
+    process_group.stop_detached_group(424242, within=0.0)
+    assert sent == [signal.SIGTERM, signal.SIGKILL]

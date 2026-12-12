@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import signal
+import socket
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,8 +17,14 @@ from typing import Any, Optional
 import pytest
 
 from ndf.core import route
-from ndf.core.route import lint, lint_pending, lint_secret, repeat
+from ndf.core.route import lint, lint_group, lint_pending, lint_secret, repeat
 from ndf.testing import scoped
+
+
+def stamp(work: SimpleNamespace) -> Path:
+    """合格の記録のファイル（キーごとに 1 つ。無ければ存在しないパス）。"""
+    found = sorted((work.logs / lint.STAMP_DIR).glob("*.json"))
+    return found[0] if found else work.logs / lint.STAMP_DIR / "none.json"
 
 
 class Clock:
@@ -266,7 +273,7 @@ def test_secrets_are_hidden_in_the_log_the_result_and_the_stamp(work, capsys, la
     written = [
         (work.logs / "001" / "01-a.log").read_text(),
         (work.logs / "001" / "lint.json").read_text(),
-        (work.logs / "passed.json").read_text(),
+        stamp(work).read_text(),
         Path(work.args.result).read_text(),
         json.dumps(found),
     ]
@@ -295,8 +302,9 @@ def test_the_same_content_is_not_run_again(work, capsys, last_result):
     code, found = run(work, second, capsys, last_result, probe)
     assert code == 0 and second.calls == []
     assert found["metrics"]["reused"] is True and found["metrics"]["runs"] == 0 and found["items"] == []
-    stamp = json.loads((work.logs / "passed.json").read_text())
-    assert set(stamp) == {"tree", "timeout", "suites", "run_dir"}
+    body = json.loads(stamp(work).read_text())
+    assert set(body) == {"tree", "timeout", "suites", "env", "run_dir"}
+    assert body["env"] == lint.env_policy(())  # 渡してよい追加の変数が無い設定
 
 
 def test_a_different_tree_command_or_limit_runs_again(work, capsys, last_result):
@@ -320,7 +328,7 @@ def test_uncommitted_changes_never_reuse_and_never_stamp(work, capsys, last_resu
     run(work, Script(Clock(), {}), capsys, last_result, lambda _c: None)
     again = Script(Clock(), {})
     run(work, again, capsys, last_result, lambda _c: None)
-    assert again.commands == ["run-a"] and not (work.logs / "passed.json").exists()
+    assert again.commands == ["run-a"] and not stamp(work).exists()
 
 
 def test_pass_reusable_matches_the_stamp_with_the_current_settings_and_tree(work, tmp_path, capsys, last_result):
@@ -335,12 +343,17 @@ def test_pass_reusable_matches_the_stamp_with_the_current_settings_and_tree(work
     assert not lint.pass_reusable(empty, work.root, probe=lambda _c: "t1") and not empty.exists()
 
 
-def test_a_failed_run_removes_the_stamp(work, capsys, last_result):
+def test_a_failed_run_keeps_the_stamp_of_another_key(work, capsys, last_result):
+    """合格の記録はキーごとのファイルで、別の木の落ちた回は先の合格を消さない（別の PR の記録で消えない）。"""
     configure(work, [suite("a")])
     run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
-    assert (work.logs / "passed.json").exists()
+    kept = stamp(work)
+    assert kept.exists()
     run(work, Script(Clock(), {"run-a": [1]}), capsys, last_result, lambda _c: "t2")
-    assert not (work.logs / "passed.json").exists()
+    assert kept.exists()
+    again = Script(Clock(), {})
+    run(work, again, capsys, last_result, lambda _c: "t1")
+    assert again.calls == []
 
 
 def test_a_suite_moved_back_to_blocking_is_not_reused_when_it_failed_or_was_never_run(work, monkeypatch, capsys, last_result):
@@ -389,8 +402,8 @@ def test_a_reused_pass_lists_an_advisory_suite_that_timed_out(work, capsys, last
 
 def test_an_unreadable_stamp_runs_the_suites(work, capsys, last_result):
     configure(work, [suite("a")])
-    work.logs.mkdir()
-    (work.logs / "passed.json").write_text("not json")
+    run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
+    stamp(work).write_text("not json")
     script = Script(Clock(), {})
     run(work, script, capsys, last_result, lambda _c: "t1")
     assert script.commands == ["run-a"]
@@ -457,7 +470,7 @@ def test_a_stamp_that_cannot_be_written_keeps_the_cause_log(work, monkeypatch, c
     beside = lint_pending.temp_for
 
     def full(path: Path) -> lint_pending.Pending:
-        if path.name == "passed.json":
+        if path.parent.name == lint.STAMP_DIR:
             raise OSError(28, "No space left on device", str(path))
         return beside(path)
 
@@ -480,7 +493,7 @@ def test_a_result_that_cannot_be_saved_removes_the_stamp_and_keeps_the_cause_log
     monkeypatch.setattr(lint, "_save_result", save)
     code, found = run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
     assert code != 0 and found["cause"]["kind"] == "precondition"
-    assert not (work.logs / "passed.json").exists() and Path(work.args.causes_log).exists()
+    assert not stamp(work).exists() and Path(work.args.causes_log).exists()
     assert json.loads(Path(work.args.result).read_text())["status"] == "stopped"
 
 
@@ -490,13 +503,13 @@ def test_the_pass_is_visible_only_after_the_cause_log_is_cleared(work, monkeypat
     cleared = lint.clear_causes
 
     def clear(path: Path, data: Optional[bytes]) -> None:
-        seen.append(Path(work.args.result).exists() or (work.logs / "passed.json").exists())
+        seen.append(Path(work.args.result).exists() or stamp(work).exists())
         cleared(path, data)
 
     monkeypatch.setattr(lint, "clear_causes", clear)
     code, found = run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
     assert code == 0 and seen == [False]
-    assert json.loads(Path(work.args.result).read_text())["status"] == "ok" and (work.logs / "passed.json").exists()
+    assert json.loads(Path(work.args.result).read_text())["status"] == "ok" and stamp(work).exists()
 
 
 def test_a_run_stopped_while_publishing_is_never_reused(work, monkeypatch, capsys, last_result):
@@ -509,7 +522,7 @@ def test_a_run_stopped_while_publishing_is_never_reused(work, monkeypatch, capsy
     monkeypatch.setattr(lint, "clear_causes", stopped)
     with pytest.raises(SystemExit):
         run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
-    assert not Path(work.args.result).exists() and not (work.logs / "passed.json").exists()
+    assert not Path(work.args.result).exists() and not stamp(work).exists()
     monkeypatch.setattr(lint, "clear_causes", original)
     again = Script(Clock(), {})
     run(work, again, capsys, last_result, lambda _c: "t1")
@@ -523,7 +536,7 @@ def test_a_pass_whose_cause_log_cannot_be_removed_keeps_old_runs_and_leaves_no_s
     Path(work.args.causes_log).mkdir()  # ファイルでないので消せない
     code, found = run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t2")
     assert code != 0 and found["cause"]["kind"] == "precondition"
-    assert (work.logs / "001").exists() and not (work.logs / "passed.json").exists()
+    assert (work.logs / "001").exists() and not stamp(work).exists()
 
 
 def test_the_subcommand_is_wired_with_three_required_options(work, capsys, last_result):
@@ -647,7 +660,7 @@ def test_sigterm_while_waiting_for_a_slot_exits_after_the_runner_returns(work, c
 
 
 def probe_of(alive: bool = True, here: Optional[dict[str, str]] = HERE, start: Optional[str] = OWNER["start"]) -> lint.GroupProbe:
-    return lint.GroupProbe(alive=lambda _p: alive, machine=lambda: here, start=lambda _p: start)
+    return lint.GroupProbe(alive=lambda _p: alive, machine=lambda: here, start=lambda _p: start, parent=lambda _o: False)
 
 
 @pytest.mark.parametrize(
@@ -676,22 +689,25 @@ def test_leftover_action(owner, probe, action):
 
 def test_a_leftover_group_is_stopped_when_confirmed_and_kept_when_it_cannot_be(tmp_path):
     stopped: list[int] = []
-    running = tmp_path / "running.json"
-    running.write_text(json.dumps({"pgid": 4242, "group_owner": OWNER}))
-    assert lint.stop_leftover(tmp_path, stop=stopped.append, probe=probe_of()) is None
+    made(tmp_path / "001")
+    running = tmp_path / "001" / "running.json"
+    parent = {"cwd": str(tmp_path.resolve()), "pid": 1, "start": "x"}
+    ours = json.dumps({"pgid": 4242, "group_owner": OWNER, "owner": parent})
+    running.write_text(ours)
+    assert lint.stop_leftover(tmp_path, cwd=tmp_path, stop=stopped.append, probe=probe_of()) is None
     assert stopped == [4242] and not running.exists()
-    assert lint.stop_leftover(tmp_path, stop=stopped.append, probe=probe_of()) is None  # 無ければ何もしない
-    running.write_text(json.dumps({"pgid": 4242, "group_owner": OWNER}))
-    assert lint.stop_leftover(tmp_path, stop=stopped.append, probe=probe_of(alive=False)) is None
+    assert lint.stop_leftover(tmp_path, cwd=tmp_path, stop=stopped.append, probe=probe_of()) is None  # 無ければ何もしない
+    running.write_text(ours)
+    assert lint.stop_leftover(tmp_path, cwd=tmp_path, stop=stopped.append, probe=probe_of(alive=False)) is None
     assert stopped == [4242] and not running.exists()
-    running.write_text(json.dumps({"pgid": 4242}))
-    note = lint.stop_leftover(tmp_path, stop=stopped.append, probe=probe_of())
+    running.write_text(json.dumps({"pgid": 4242, "owner": parent}))
+    note = lint.stop_leftover(tmp_path, cwd=tmp_path, stop=stopped.append, probe=probe_of())
     assert note is not None and "4242" in note and stopped == [4242] and running.exists()
 
 
 def test_an_unconfirmed_leftover_stops_the_command_without_running_suites(work, monkeypatch, capsys, last_result):
     configure(work, [suite("a")])
-    monkeypatch.setattr(lint, "stop_leftover", lambda _log_dir: "確かめられない")
+    monkeypatch.setattr(lint, "stop_leftover", lambda _log_dir, **_k: "確かめられない")
     script = Script(Clock(), {})
     code, found = run(work, script, capsys, last_result)
     assert code != 0 and found["cause"]["kind"] == "precondition" and script.calls == []
@@ -700,7 +716,7 @@ def test_an_unconfirmed_leftover_stops_the_command_without_running_suites(work, 
 def test_a_leftover_suite_is_checked_even_when_no_lint_suite_is_left(work, monkeypatch, capsys, last_result):
     configure(work, [suite("a")], lint_ci_only_suites=["a"])
     seen: list[Path] = []
-    monkeypatch.setattr(lint, "stop_leftover", lambda log_dir: seen.append(log_dir))
+    monkeypatch.setattr(lint, "stop_leftover", lambda log_dir, **_k: seen.append(log_dir))
     code, found = run(work, Script(Clock(), {}), capsys, last_result)
     assert code == 0 and found["summary"] == "静的解析の suite が無い" and seen == [work.logs]
 
@@ -712,12 +728,12 @@ def test_the_runner_receives_on_start_and_the_running_file_is_removed_after_each
     def runner(command: str, cwd: Path, timeout: float, **kwargs: Any) -> Any:
         seen.append(kwargs["launch"])
         kwargs["launch"].on_start(SimpleNamespace(pid=999999, args=command))
-        assert (work.logs / "running.json").exists()
+        assert (work.logs / "001" / "running.json").exists()
         return subprocess.CompletedProcess(command, 0, "", "")
 
     code = lint.cmd_lint(work.args, runner=runner, clock=Clock(), probe=lambda _c: None)
     assert code == 0 and callable(seen[0].on_start) and seen[0].count_wait is True
-    assert not (work.logs / "running.json").exists()
+    assert not (work.logs / "001" / "running.json").exists()
 
 
 def test_lint_suites_left_to_ci_are_never_run(work, capsys, last_result):
@@ -824,7 +840,7 @@ def test_a_secret_in_a_suite_name_never_reaches_the_files_or_the_result(work, ca
     texts = [json.dumps(found), Path(work.args.result).read_text(), (work.logs / "001" / "lint.json").read_text()]
     assert all(token not in n for n in names) and all(token not in t for t in texts)
     code, found = run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
-    assert code == 0 and token not in (work.logs / "passed.json").read_text()
+    assert code == 0 and token not in stamp(work).read_text()
     code, found = run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
     assert found["metrics"]["reused"] is True and token not in json.dumps(found)
 
@@ -879,7 +895,7 @@ def test_leader_start_tells_a_gone_process_from_one_it_cannot_read(tmp_path, mon
     (proc / "sys/kernel/random").mkdir(parents=True)
     (proc / "sys/kernel/random/boot_id").write_text("b0e1\n")
     (proc / "self").mkdir()
-    monkeypatch.setattr(lint, "_PROC", proc)
+    monkeypatch.setattr(lint_group, "_PROC", proc)
     assert lint.leader_start(4242) is None  # 無い
     (proc / "4242").mkdir()
     (proc / "4242" / "stat").write_text("4242 (x) S " + " ".join(["0"] * 18) + " 777 0\n")
@@ -896,17 +912,17 @@ def test_linux_without_a_boot_id_cannot_be_identified(tmp_path, monkeypatch):
     proc = tmp_path / "proc"
     (proc / "self" / "ns").mkdir(parents=True)
     (proc / "self" / "ns" / "pid").symlink_to("pid:[4026531836]")
-    monkeypatch.setattr(lint, "_PROC", proc)
+    monkeypatch.setattr(lint_group, "_PROC", proc)
     assert lint.machine_identity() is None
     (proc / "sys/kernel/random").mkdir(parents=True)
     (proc / "sys/kernel/random/boot_id").write_text("b0e1\n")
-    assert lint.machine_identity() == {"host": lint.socket.gethostname(), "boot": "b0e1", "pid_ns": "pid:[4026531836]", "clock": "ticks"}
+    assert lint.machine_identity() == {"host": socket.gethostname(), "boot": "b0e1", "pid_ns": "pid:[4026531836]", "clock": "ticks"}
 
 
 def test_a_failed_publish_removes_only_the_files_this_run_made(work, monkeypatch, capsys, last_result):
     configure(work, [suite("a")])
     run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
-    stamp = (work.logs / "passed.json").read_text()
+    before = stamp(work).read_text()
     lookalike = work.logs / "passed.json.pending"
     lookalike.write_text("利用者のファイル\n")
     saved = lint._save_result
@@ -918,9 +934,9 @@ def test_a_failed_publish_removes_only_the_files_this_run_made(work, monkeypatch
     run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t2")
     monkeypatch.setattr(lint, "_save_result", saved)
     assert lookalike.read_text() == "利用者のファイル\n"
-    assert (work.logs / "passed.json").read_text() == stamp  # 書き込む前に失敗した。前の記録は残る
+    assert stamp(work).read_text() == before  # 書き込む前に失敗した。前の記録は残る
     assert sorted(p.name for p in work.logs.iterdir() if p.is_file()) == sorted(
-        [lint_secret.HMAC_KEY_FILE, "passed.json", "passed.json.pending"]
+        [lint_secret.HMAC_KEY_FILE, lint.LOCK_FILE, "passed.json.pending"]
     )
 
 
@@ -974,9 +990,9 @@ def test_a_staging_directory_others_can_write_is_neither_used_nor_cleaned(tmp_pa
 
 def test_a_stamp_file_that_is_not_ndf_s_is_never_replaced_or_removed(work, capsys, last_result):
     configure(work, [suite("a")])
-    work.logs.mkdir()
-    (work.logs / "passed.json").write_text("利用者のファイル\n")
+    run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
+    stamp(work).write_text("利用者のファイル\n")
     code, _ = run(work, Script(Clock(), {"run-a": [1]}), capsys, last_result, lambda _c: "t1")
-    assert code != 0 and (work.logs / "passed.json").read_text() == "利用者のファイル\n"
+    assert code != 0 and stamp(work).read_text() == "利用者のファイル\n"
     code, _ = run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
-    assert code == 0 and (work.logs / "passed.json").read_text() == "利用者のファイル\n"
+    assert code == 0 and stamp(work).read_text() == "利用者のファイル\n"
