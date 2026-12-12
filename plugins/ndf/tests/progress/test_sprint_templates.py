@@ -593,11 +593,18 @@ def test_issue_4987_3_approval_stale_tells_why_the_target_is_missing(planned, ou
     assert got.cause["kind"] == "approval_stale" and got.cause["detail"].endswith(f": {shown}")
 
 
-@pytest.mark.parametrize("first", [{"reviewed": REVIEWED, "reviewed_reason": None}, {"reviewed": None, "reviewed_reason": "最初の理由"}])
-def test_issue_4987_3_the_reason_of_the_second_review_stops_the_stage(planned, tmp_path, monkeypatch, first):
+@pytest.mark.parametrize(
+    ("first", "second", "shown"),
+    [
+        ({"reviewed": REVIEWED, "reviewed_reason": None}, {"reviewed": None, "reviewed_reason": "再レビューの理由"}, "再レビューの理由"),
+        ({"reviewed": None, "reviewed_reason": "最初の理由"}, {"reviewed": None}, NO_REASON),
+        ({"reviewed": REVIEWED, "reviewed_reason": None}, None, NO_REASON),
+    ],
+    ids=["reason", "no-reason", "no-outputs"],
+)
+def test_issue_4987_3_the_reason_of_the_second_review_stops_the_stage(planned, tmp_path, monkeypatch, first, second, shown):
     # #4987 の条件 3: 設計の検査の直しの後の再レビューが対象を返せなければ、最初のレビューの値で補わず、再レビューの理由で止まる
     sprint_fixture.with_design_pr_base(monkeypatch, "sprint/x")
-    second = {"reviewed": None, "reviewed_reason": "再レビューの理由"}
     failed = result.stopped("records", "check_failed", "番号の無い行がある")
     checked = result.result("records", "ok", "検査を通った", warnings=["検査の警告"])
     said = {
@@ -620,5 +627,5 @@ def test_issue_4987_3_the_reason_of_the_second_review_stops_the_stage(planned, t
 
     assert ran.index("review") < ran.index("design-check-fix") < ran.index("review-fixed"), got.report
     assert (got.status, got.cause["kind"]) == ("stopped", "approval_stale")
-    assert got.cause["detail"].endswith(": 再レビューの理由")
+    assert got.cause["detail"].endswith(f": {shown}")
     assert not got.outputs

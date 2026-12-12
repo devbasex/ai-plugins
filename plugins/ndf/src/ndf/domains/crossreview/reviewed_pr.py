@@ -264,6 +264,8 @@ def why_unreviewed(run: Run, read: Optional[str], pr: Optional[str], base: Optio
     if held is None:
         return f"PR の head が、レビューするブランチの取得した先頭 {run.synced_head[:9]} と違うか、PR を読めなかった"
     number = held.ident.partition("#")[2]
+    if pr is None and read in run.pushed:  # `confirmed` が、送った修正の送り先を確かめられなかった
+        return f"レビューした head {read[:9]} はこの起動が送ったコミットだが、push の送り先が PR #{number} の head のリポジトリだと確かめられなかった"
     if pr is None:
         return f"レビューした head {read[:9]} が、PR #{number} の head {held.head[:9]} でも、この起動が送ったコミットでもない"
     if base is None:

@@ -8,7 +8,6 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -205,26 +204,6 @@ def test_pr_4638_r1_7_follow_base_checks_the_pr_head(wt: Path, tmp_path: Path, c
     fake = Fake(tmp_path / "st", {"codex": [[]], "kiro": [[]]})
     code, got = _run(capsys, monkeypatch, fake, wt, "--follow-base")
     assert (got["cause"]["kind"], fake.calls, got["outputs"]) == ("precondition", [], STOPPED_OUTPUTS)
-
-
-READ, PR_HEAD, SYNCED = "a" * 40, "b" * 40, "c" * 40
-
-
-@pytest.mark.parametrize(
-    ("read", "held", "pr", "base", "reason"),
-    [
-        (None, True, None, None, "今回の起動で、相手役の全員が読んだラウンドが無い"),
-        (READ, False, None, None, "PR の head が、レビューするブランチの取得した先頭 ccccccccc と違うか、PR を読めなかった"),
-        (READ, True, None, None, "レビューした head aaaaaaaaa が、PR #9 の head bbbbbbbbb でも、この起動が送ったコミットでもない"),
-        (READ, True, "o/r#9", None, "PR #9 の比較元のブランチを決められなかった"),
-        (READ, True, "o/r#9", "main", None),
-    ],
-    ids=["no-round", "no-pr", "other-head", "no-base", "decided"],
-)
-def test_issue_4987_3_why_unreviewed_names_the_missing_part(read, held, pr, base, reason) -> None:
-    """#4987 の条件 3: 決まらなかった値ごとに固定の文を返し、PR の番号と SHA だけを差し込む（リポジトリ名もブランチ名も載せない）。"""
-    run = SimpleNamespace(read_pr=threads.ReadPr("o/r#9", BRANCH, PR_HEAD, "o/r") if held else None, synced_head=SYNCED)
-    assert reviewed_pr.why_unreviewed(run, read, pr, base) == reason
 
 
 def test_issue_4987_3_undecided_target_returns_the_reason_with_the_result(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:

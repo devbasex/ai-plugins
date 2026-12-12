@@ -381,6 +381,33 @@ def test_the_reviewed_pr_needs_the_reviewed_head_to_be_in_the_pull_request(
     assert reviewed_pr.confirmed(run, head) is None
 
 
+@pytest.mark.parametrize(
+    ("read", "held", "pr", "base", "reason"),
+    [
+        (None, True, None, None, "今回の起動で、相手役の全員が読んだラウンドが無い"),
+        ("h1", False, None, None, "PR の head が、レビューするブランチの取得した先頭 ccccccccc と違うか、PR を読めなかった"),
+        ("local", True, None, None, "レビューした head local が、PR #9 の head h0 でも、この起動が送ったコミットでもない"),
+        (
+            "h1",
+            True,
+            None,
+            None,
+            "レビューした head h1 はこの起動が送ったコミットだが、push の送り先が PR #9 の head のリポジトリだと確かめられなかった",
+        ),
+        ("h1", True, "o/r#9", None, "PR #9 の比較元のブランチを決められなかった"),
+        ("h1", True, "o/r#9", "main", None),
+    ],
+    ids=["no-round", "no-pr", "other-head", "other-destination", "no-base", "decided"],
+)
+def test_issue_4987_3_why_unreviewed_names_the_missing_part(read, held, pr, base, reason) -> None:
+    """#4987 の条件 3: 決まらなかった値ごとに固定の文を返し、PR の番号と SHA だけを差し込む（リポジトリ名もブランチ名も載せない）。"""
+    run = _reading_run([], {"h1"})
+    run.synced_head = "c" * 40
+    if not held:
+        run.read_pr = None
+    assert reviewed_pr.why_unreviewed(run, read, pr, base) == reason
+
+
 @pytest.mark.parametrize(("read", "seen"), [("before", True), ("resent", True), ("elsewhere", False)])
 def test_the_pull_request_read_before_a_resend_is_still_the_reviewed_one(read: str, seen: bool) -> None:
     """同期の前に読んだ head も、送り直した後に読んだ head も、同じ PR として扱う。"""
