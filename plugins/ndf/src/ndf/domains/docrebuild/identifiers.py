@@ -182,7 +182,7 @@ def _sentence_start(text: str, following: str) -> Optional[int]:
 
     最初の助詞を切れ目とする。後ろにも切れ目になりうる助詞があれば（`…/guideにあるを読む`）、前の助詞は値の一部かもしれない。間に
     「開いて」のようなつなぐ形があれば、2 つの動作を述べる 1 つの文（`…/guideを開いてから設定を確認する`）なので、前の助詞に決まる。"""
-    if not text.endswith(_SENTENCE_ENDS.get(following, ())):
+    if following not in _SENTENCE_ENDS or not text.endswith(_SENTENCE_ENDS[following]):
         return None
     last = max((m.end() for m in _SEPARATOR.finditer(text)), default=0)
     first = _PARTICLE.search(text, last)
@@ -214,7 +214,7 @@ def _urls(line: str) -> Iterator[_Found]:
         yield _located("url", line[start:end], line[end : end + 1], enclosed=_is_enclosed(line, start, end))
 
 
-def _paths(line: str) -> Iterator[_Found]:
+def _absolute_paths(line: str) -> Iterator[_Found]:
     """絶対パス。記号で囲まれたものは、空白や括弧も含めて囲みの終わりまでを値とする。リンク先は空白か閉じ括弧までとする。"""
     enclosed = set()
     for m in _ENCLOSED_PATH.finditer(line):
@@ -291,7 +291,7 @@ def _identifiers(lines: Iterable[str]) -> Iterator[_Found]:
         yield from (_Found("ip", m[0], m[0]) for m in _IPV4.finditer(line))
         yield from _ipv6(line)
         yield from (_Found("email", m[0].lower(), m[0]) for m in _EMAIL.finditer(line))
-        yield from _paths(line)
+        yield from _absolute_paths(line)
         yield from _repos(line)
 
 
