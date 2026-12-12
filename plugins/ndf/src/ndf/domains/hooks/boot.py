@@ -3,11 +3,8 @@
 登録の command は、環境の python が無ければシステムの `python3` で `hooks/boot.py` を起動し、`hooks/boot.py` が
 `run_boot(sys.argv)` を呼ぶ。引数は `entry` と同じ位置（`argv[1]` がランタイム、`argv[2]` が事象）にある。
 
-行うのは次の 2 つだけで、ほかは出力なし・終了コード 0 で通す。
-
-- `strict` の guard の判定（止める回答ならコントラクト表の形で出す）
-- SessionStart のとき、根の目印を書き、環境の用意を切り離して起動する（待たない）。前の用意が失敗していれば
-  1 行の案内を出す
+行うのは SessionStart のときの、根の目印を書き、環境の用意を切り離して起動すること（待たない）だけで、ほかは出力なし・
+終了コード 0 で通す。前の用意が失敗していれば 1 行の案内を出す。
 
 バージョンがシステムの `python3` の下限（配る構成の設定 `contracts/data/toolchain.json` の `python.hook_floor`）より古ければ
 何もせずに 0。hook の経路は `ndf.contracts` を import しないため、表は `tables` が標準ライブラリで読む。
@@ -15,7 +12,6 @@
 
 from __future__ import annotations
 
-import os
 import sys
 import time
 from typing import List, Optional, TextIO, Tuple
@@ -44,25 +40,14 @@ def run_boot(argv: List[str], stdin: Optional[TextIO] = None, stdout: Optional[T
             record["error"] = "input_shape" if payload is None else "unknown_event"
             return 0
         record["tool"] = payload.get("tool_name")
-        out.write(_boot(runtime, event, payload, record))
+        if event == "SessionStart":
+            out.write(_session_start(runtime, event))
     except Exception as exc:  # noqa: BLE001 利用者の入力: 環境が無いエントリポイントのどの失敗も通す（IH4）
         record["error"] = type(exc).__name__
     finally:
         record["total_ms"] = round((time.monotonic() - started) * 1000, 3)
         _write_metrics(record)
     return 0
-
-
-def _boot(runtime: str, event: str, payload: dict, record: dict) -> str:
-    from ndf.domains.hooks import strict
-
-    verdict, ms = strict.judge(payload, tables.off_names(os.environ.get("NDF_HOOK_OFF")))
-    if verdict is not None:
-        record.update(verdict="deny", guards=[{"name": strict.GUARD_NAME, "ms": ms, "kind": "deny", "error": ""}])
-        return tables.output_for(runtime, event, "deny", verdict.reason)
-    if event != "SessionStart":
-        return ""
-    return _session_start(runtime, event)
 
 
 def _session_start(runtime: str, event: str) -> str:

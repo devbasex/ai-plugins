@@ -23,7 +23,7 @@ from ndf.core.plan import queue_run
 from ndf.domains.backlog import depth
 from ndf.domains.backlog import state as backlog_state
 from ndf.domains.crossrefactor import workspace
-from ndf.domains.hooks import strict
+from ndf.domains.hooks import maindir
 from ndf.domains.project import check
 from ndf.domains.records import mvv
 from ndf.domains.worktree import allocations, mainlock
@@ -443,7 +443,7 @@ def _layouts(tmp_path: Path) -> list[tuple[Path, Path]]:
 
 def test_callers_find_the_same_main_directory_in_every_layout(tmp_path):
     for cwd, main in _layouts(tmp_path):
-        assert strict.main_dir_of(cwd) == main, cwd
+        assert maindir.main_dir_of(cwd) == main, cwd
         assert mvv.repo_key(cwd) == str(main), cwd
         assert queue_run.stable_dir(cwd) == main, cwd
         assert location.work_root(git.Git(cwd), "rf1") == main / ".ndf" / "var" / "work" / "rf1", cwd
@@ -462,21 +462,19 @@ def test_callers_read_the_remote_name_of_the_main_directory_in_every_layout(tmp_
         git_sandbox.sh(main, "config", f"remote.{name}.url", f"https://github.com/o/{name}.git")
         places.forget()
         assert git.Git(cwd).remote() == name, cwd
-        assert strict.slug_of_url(strict._remote_url(cwd)) == f"o/{name}", cwd
 
 
 @pytest.mark.parametrize("name", ["plain", "with space", "a # b ; c", 'quote"d', "back\\slash"])
 def test_the_hook_reads_core_worktree_as_git_writes_it(tmp_path, name):
     main = _repo(tmp_path / name, f"--separate-git-dir={tmp_path / 'separate.git'}")
     git_sandbox.sh(main, "config", "core.worktree", str(main))
-    assert strict.main_dir_of(_linked(main, tmp_path / "linked")) == main
+    assert maindir.main_dir_of(_linked(main, tmp_path / "linked")) == main
 
 
 def test_callers_do_not_guess_when_the_main_directory_cannot_be_found(tmp_path):
     separate = _repo(tmp_path / "separate", f"--separate-git-dir={tmp_path / 'separate.git'}")
     linked = _linked(separate, tmp_path / "linked")
-    assert strict.main_dir_of(linked) is None
-    assert strict._remote_url(linked) is None
+    assert maindir.main_dir_of(linked) is None
     with pytest.raises(git.GitError):
         git.Git(linked).remote()
     with pytest.raises(git.GitError):

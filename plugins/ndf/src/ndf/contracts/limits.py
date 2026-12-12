@@ -55,10 +55,6 @@ class Policy(NamedTuple):
     lock: Optional[float] = None
     gate: Optional[float] = None
     first: Optional[float] = None
-    # 本文の待ちの判定（`hook.stop-wait.judge`。#4000）だけが持つ値
-    max_chars: Optional[int] = None
-    rest_seconds: Optional[float] = None
-    lock_seconds: Optional[float] = None
     # ndf relay answer が入力の結果を待つ秒（`relay.lanes-ask`。#4304）
     answer_seconds: Optional[float] = None
     # レーンの質問を載せられなかったときの打ち直しの最初の秒と頭打ちの秒（`relay.lanes-ask`。#4304）
@@ -67,11 +63,6 @@ class Policy(NamedTuple):
     # レーンの質問の拒否が上限を越えたとみなす、同じ理由の回数と区分の無い質問の通算（`relay.lanes-ask`。#4304）
     denials: Optional[int] = None
     denials_total: Optional[int] = None
-    rounds: Optional[int] = None
-    model: Optional[str] = None
-    runtimes: Optional[list[str]] = None
-    auth_markers: Optional[list[str]] = None
-    endpoint: Optional[dict[str, Any]] = None
     # 公開の記述の取得（`samples.fetch`。#3687）だけが持つ値
     retries: Optional[int] = None
     max_bytes: Optional[int] = None

@@ -5,7 +5,6 @@
     ndf worktree list                               # 保存先 .worktrees/ の下の worktree の一覧
     ndf worktree cleanup [--dry-run]                # マージ済みのブランチの worktree を片付ける
     ndf worktree session                            # メインディレクトリの逸脱を伝え、設定で有効ならブランチを追従する
-    ndf worktree guard [--base <dir>] [--unread] <パス>...   # 書き込み先がメインディレクトリかの案内
     ndf worktree merged <PR番号>... [--snapshot <JSON>]   # マージの後のクリーンアップ（worktree・ブランチ・マージ）
     ndf worktree remove --machine <ID> --redo <redo_recorded の payload.redo>   # 開き直した設計の作り直し用の作業場所を外す
     ndf worktree trash --ref <コミット> [--yes --only <退避先>...]   # 本番に出た退避先を挙げる（承認した名前だけ消す）
@@ -38,7 +37,6 @@ from ndf.domains.worktree import (
     ndf_settings,
     deps,
     follow,
-    guard_decide,
     localenv,
     merged,
     outcomes,
@@ -47,7 +45,6 @@ from ndf.domains.worktree import (
     setup,
     testenv,
     trash,
-    write_target,
 )
 from ndf.progress import command, model, stages, store
 
@@ -57,7 +54,6 @@ COMMANDS = {
     "list": "保存先の下の worktree の一覧",
     "cleanup": "マージ済みのブランチの worktree を片付ける",
     "session": "メインディレクトリの逸脱（未コミットの変更）を伝える文を出す",
-    "guard": "書き込み先がメインディレクトリかを判断し、案内の文を出す",
     "merged": "マージ済みの PR のブランチの worktree とブランチを外し、メインディレクトリをマージする",
     cleanup_decide.REMOVE: "開き直した設計の作り直し用の作業場所とブランチを外す（対象はステートマシンの記録から引く）",
     "trash": "本番に出たブランチの退避先を挙げる。承認した名前だけを消す",
@@ -88,10 +84,6 @@ def _parser() -> argparse.ArgumentParser:
     k = sub.add_parser("cleanup", help=COMMANDS["cleanup"])
     k.add_argument(cli.DRY_RUN, action="store_true", help="判断だけを出し、何も消さない")
     sub.add_parser("session", help=COMMANDS["session"])
-    g = sub.add_parser("guard", help=COMMANDS["guard"])
-    g.add_argument("paths", nargs="*")
-    g.add_argument("--base", type=Path, default=None, help="相対パスの起点（既定は --cwd）")
-    g.add_argument("--unread", action="store_true", help="書き込み先を読み切れなかった（構文を解けないコマンド）")
     m = sub.add_parser("merged", help=COMMANDS["merged"])
     m.add_argument("prs", nargs="+", type=int, metavar="PR番号")
     m.add_argument(
@@ -167,20 +159,6 @@ def _session(args: argparse.Namespace, where: repo.Location) -> dict[str, Any]:
     items = [{"context": x} for x in (text, moved) if x is not None]
     summary = "メインディレクトリに未コミットの変更がある" if text is not None else "伝えることは無い"
     return result.result(TOOL, result.OK, summary, items, {"dirty": len(dirty), "followed": moved is not None})
-
-
-def _guard(args: argparse.Namespace, where: repo.Location) -> dict[str, Any]:
-    decl = ndf_settings.load(where.main_dir)
-    if decl is None:
-        return result.result(TOOL, result.OK, "設定が無いリポジトリでは案内しない")
-    wdir = places.relpath("worktrees")  # 案内では保存先を作らない
-    location = guard_decide.Location(str(where.main_dir), where.in_worktree, decl.allow_paths, wdir)
-    base = os.path.realpath(args.base if args.base is not None else args.cwd)
-    paths = guard_decide.flagged(write_target.resolve(args.paths, base), base, location)
-    got = guard_decide.notice(paths, wdir, unread=args.unread and not where.in_worktree)
-    if got is None:
-        return result.result(TOOL, result.OK, "案内は要らない")
-    return result.result(TOOL, result.OK, got.summary, [{"path": p} for p in paths] + [{"context": got.context}])
 
 
 def _merged(args: argparse.Namespace, where: repo.Location) -> dict[str, Any]:
@@ -289,7 +267,6 @@ HANDLERS: dict[str, Callable[[argparse.Namespace, repo.Location], dict[str, Any]
     "list": _list,
     "cleanup": _cleanup,
     "session": _session,
-    "guard": _guard,
     "merged": _merged,
     cleanup_decide.REMOVE: _remove,
     "trash": _trash,
