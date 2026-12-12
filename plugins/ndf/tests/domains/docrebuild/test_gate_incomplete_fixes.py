@@ -813,7 +813,7 @@ def test_a_hook_sees_the_checked_tree_and_the_ignored_tools_but_not_the_other_ch
 
 
 def test_a_held_fix_left_behind_a_commit_of_the_user_is_not_shown_to_git(real: World) -> None:
-    """保留した中身を作業ファイルに残したまま、利用者がステージした版をコミットしても、次の確認はその中身をフィルタに渡さない。
+    """保留した中身を作業ファイルに残したまま、利用者がステージした中身をコミットしても、次の確認はその中身をフィルタに渡さない。
 
     作業ファイルをコミットの中身に戻せば、変更は残っていない。"""
     copied = real.cwd.parent / "filter-store"
@@ -821,7 +821,7 @@ def test_a_held_fix_left_behind_a_commit_of_the_user_is_not_shown_to_git(real: W
     held = f"{FIXED_DOC}\nclone は https://user:hunter2pass@example.com/x から。\n"
     real.run(FakeWorker(_fixing, edit=_fix(held)))
     (real.cwd / DESIGN).write_text(FIXED_DOC, encoding="utf-8")
-    _commit_all(real.cwd, "利用者が直した版")
+    _commit_all(real.cwd, "利用者が直した")
     (real.cwd / DESIGN).write_text(held, encoding="utf-8")
     (real.cwd / ".git" / "info" / "attributes").write_text("*.md filter=store\n", encoding="utf-8")
     real.hub.head = _head(real.cwd)

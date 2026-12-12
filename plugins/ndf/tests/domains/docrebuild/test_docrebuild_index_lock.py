@@ -36,7 +36,7 @@ def _made(repo: Path) -> tuple[held_fix.CheckRecord, str, Path]:
     blobs, hold = held_fix.public_check(places, scratch, _raw(repo, "doc.md"), {"doc.md": HEAD_DOC.encode()}, [], _masking)
     assert hold is None
     rec = replace(RECORD, head=_head(repo), candidates=("doc.md",), index=index)
-    return rec, held_fix.commit_blobs(places, scratch, rec, blobs, "直し\n", [], _masking), scratch
+    return rec, held_fix.commit_blobs(places, scratch, rec, blobs, "直し\n", held_fix.PublicRules([], _masking)), scratch
 
 
 def _advance(repo: Path, rec: held_fix.CheckRecord, commit: str, scratch: Path) -> None:

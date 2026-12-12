@@ -50,6 +50,11 @@ def index_env(index: Path) -> dict[str, str]:
     return {"GIT_INDEX_FILE": str(index)}
 
 
+def worktree_env(git_dir: Path, work: Path) -> dict[str, str]:
+    """リポジトリ `git_dir` を、`work` を worktree にして使う git の環境変数。"""
+    return {"GIT_DIR": str(git_dir), "GIT_WORK_TREE": str(work)}
+
+
 def move_head(g: Any, new: str, old: str | None, *options: str, git_dir: Path | None = None) -> Any:
     """`ndf.adapters.git.Git` の `g` の HEAD を `new` へ進め、結果（`git.Completed`）はそのまま返す。ブランチの上ならブランチが進む。
 

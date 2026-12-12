@@ -600,19 +600,25 @@ def _staged_lines(g: git.Git, paths: Sequence[str]) -> set[str]:
     return {line for line in out.split("\0") if line}
 
 
+class PublicRules(NamedTuple):
+    """`public_check` と同じ 2 つの検査に使う値。新しい識別子の検査が既知とする本文と、伏せる値を伏せた本文を返す関数。"""
+
+    known: Sequence[str]
+    guard: Callable[[Sequence[str]], list[str]]
+
+
 def commit_blobs(
     places: Places,
     scratch: Path,
     rec: CheckRecord,
     blobs: Mapping[str, str],
     message: str,
-    known: Sequence[str],
-    guard: Callable[[Sequence[str]], list[str]],
+    rules: PublicRules,
 ) -> str:
     """`rec.head` の tree のうち `blobs` のパスだけを差し替えたコミットを作る。一時のインデックスを使い、作業場所は動かさない。
 
     プロジェクトの `pre-commit` と `commit-msg` のフックを、`git commit` と同じく通す（`run_commit_hooks`）。拒まれたらコミットを作らずに
-    `Precondition`。フックが書き換えたメッセージは、`known` と `guard` の公開前の検査（`public_check` と同じ）に通してから使う。"""
+    `Precondition`。フックが書き換えたメッセージは、`rules` の公開前の検査に通してから使う。"""
     scratch, top = scratch.resolve(), replace(places.g, cwd=places.top)
     isolated = _with_index(top, scratch / "commit-index")
     isolated.run_bytes("read-tree", rec.head)
@@ -620,24 +626,22 @@ def commit_blobs(
     tree = isolated.run_bytes("write-tree").decode("ascii").strip()
     passed = commit_hooks.run_commit_hooks(top, places.git_dir, places.hooks, scratch, tree, message)
     if passed != message:
-        _check_message(top, rec.check, message, passed, known, guard)
+        _check_message(top, rec.check, message, passed, rules)
     return isolated.run_bytes("commit-tree", tree, "-p", rec.head, stdin=passed.encode("utf-8")).decode("ascii").strip()
 
 
-def _check_message(
-    g: git.Git, check: str, before: str, after: str, known: Sequence[str], guard: Callable[[Sequence[str]], list[str]]
-) -> None:
+def _check_message(g: git.Git, check: str, before: str, after: str, rules: PublicRules) -> None:
     """フックが `before` から書き換えたメッセージ `after` を使ってよいか。公開できない値があるか、確認 `check` の行が変わっていれば `Precondition`。
 
     コミットの作者とコミッターの名前とメールアドレスは、コミットの欄として公開されるので、新しい識別子に数えない（`Signed-off-by` の行）。"""
-    left = "コミットも push もしていない。直しは作業場所に残してある。フックを直してから `ndf progress retry` を実行する"
+    left = f"{commit_hooks.LEFT}。フックを直してから `ndf progress retry` を実行する"
     rows = [line for line in after.splitlines() if line.startswith(f"{CHECK_TRAILER}:")]
     if rows != [f"{CHECK_TRAILER}: {check}"]:
         raise drive.Precondition(
             f"プロジェクトの commit-msg フックが、中断した確認の続きに使うメッセージの行 {CHECK_TRAILER} を変えた。{left}"
         )
     idents = [g.run("var", name) for name in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT")]
-    hold = _held_by_checks({"message": after.encode("utf-8")}, {"message": before.encode("utf-8")}, [*known, *idents], guard)
+    hold = _held_by_checks({"message": after.encode("utf-8")}, {"message": before.encode("utf-8")}, [*rules.known, *idents], rules.guard)
     if hold is not None:
         raise drive.Precondition(
             f"プロジェクトの commit-msg フックがコミットメッセージに足した文に、公開前の検査（{hold.kind}）で止める値がある。{left}"

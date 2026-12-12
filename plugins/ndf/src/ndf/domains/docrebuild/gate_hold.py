@@ -174,7 +174,7 @@ def only_committed(run: Any, seen: DocState, rec: held_fix.CheckRecord, blobs: M
 def _commit(run: Any, seen: DocState, scratch: Path, rec: held_fix.CheckRecord, blobs: Mapping[str, str]) -> str:
     """`blobs` のコミットを作る。確認の id の行は、確認の記録と合わせて、中断の後に NDF の直しだと見分けるのに使う（決定 3）。"""
     message = f"{fix_message(run)}\n\n{held_fix.CHECK_TRAILER}: {rec.check}\n"
-    return held_fix.commit_blobs(seen.places(run), scratch, rec, blobs, message, seen.known, run.publish_all)
+    return held_fix.commit_blobs(seen.places(run), scratch, rec, blobs, message, held_fix.PublicRules(seen.known, run.publish_all))
 
 
 def commit_fixes(run: Any, seen: DocState, rec: held_fix.CheckRecord, blobs: Mapping[str, str]) -> str:

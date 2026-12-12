@@ -28,6 +28,12 @@ def untracked_paths(g: Git, *paths: str, directories: bool = False, ignored: boo
     return nul_paths(g.run("ls-files", "--others", *flags, "-z", "--", *paths))
 
 
+def ignored_names(g: Git) -> list[bytes]:
+    """無視するファイルの名前（`g` の位置からの相対）。すべて無視するディレクトリは中を並べず 1 件（末尾が `/`）で返す。"""
+    out = g.run_bytes("ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
+    return [name for name in out.split(b"\0") if name]
+
+
 def untracked_entries(g: Git) -> list[str]:
     """追跡していないパス（無視したものを含む。ディレクトリは 1 件にまとめ、末尾の `/` を外す）。"""
     return [p.rstrip("/") for p in untracked_paths(g, directories=True)]
