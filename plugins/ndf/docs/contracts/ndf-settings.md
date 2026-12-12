@@ -294,6 +294,7 @@ worktree・チーム・公開・[review.schema.json](../../contracts/schemas/ndf
 | `not_written` | not_written | — | — | 任意 | version 3 で全プロファイルに足す、書かないものの並び |
 | `profile` | profile | — | — | 任意 | version 2 のプロファイル（指摘の基準・書かないもの・見送りの種類・返信・観点の区分）。version 3 では書かず profiles に移す |
 | `profiles` | array of profile_entry | — | — | 任意 | version 3 のプロファイルの候補。PR の変更ファイルのパスが paths に当たる先頭の 1 つを選ぶ。name は重ならず、paths を持たない候補は高々 1 つで末尾に置く |
+| `threat_scope` | string | — | — | 任意 | version 1 だけで書ける。プロジェクトがレビューで防ぐと決めた脅威の範囲の 1 段落（#5304）。今の ndf cross-review run は、この値を読み込んで文字列かを確かめるだけで、レビュー担当と修正担当への指示にはまだ入れない。指示への反映は #5304 の後続の変更で追加する。メインディレクトリの .ndf か review.json がシンボリックリンクのとき、またはたどった先の実体がレビューする worktree の中にあるときは、PR の作者が値を書き換えられるので、値も形も見ない |
 | `version` | integer | — | `1`・`2`・`3` | 必須 | 設定の形のバージョン。読み手は知らないバージョンを読まない |
 
 例: `{"version": 1, "focus": ["処理の回数と所要時間"]}`

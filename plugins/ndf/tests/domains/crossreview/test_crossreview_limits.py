@@ -496,3 +496,32 @@ def test_issue_4850_8_a_finding_fix_without_a_self_review_is_not_signed_off_by_a
     record = _state(fake.state_dir)["rounds"][-1]
     assert (record["verdict"], len(record[drive.TEST_FIXES])) == (fin.ERROR, 1)
     assert "self_review" not in record["fix"] and record[drive.TEST_FIXES][0]["self_review"] and "signed_off" not in record
+
+
+def _threat(root: Path, body: object = None) -> None:
+    _declare(root, {"version": 1, "focus": [], "threat_scope": "うっかりの利用者だけ", **(body or {})})
+
+
+def test_issue_5304_4_threat_scope_is_read_from_a_regular_file_outside_the_worktree(tmp_path: Path) -> None:
+    _threat(tmp_path / "main")
+    got = settings.read_settings(tmp_path / "main", tmp_path / "wt")
+    assert (got.threat_scope, got.threat_ignored) == ("うっかりの利用者だけ", False)
+    assert settings.read_settings(tmp_path / "none", tmp_path / "wt").threat_scope == ""
+
+
+def test_issue_5304_4_a_linked_setting_gives_no_threat_scope_and_is_not_validated(tmp_path: Path) -> None:
+    real = tmp_path / "real"
+    _threat(real, {"threat_scope": 5})  # 形が違っても止めない
+    (tmp_path / "main").mkdir()
+    (tmp_path / "main" / ".ndf").symlink_to(real / ".ndf")
+    got = settings.read_settings(tmp_path / "main", tmp_path / "wt")
+    assert (got.threat_scope, got.threat_ignored) == ("", True)
+
+
+def test_issue_5304_4_a_setting_inside_the_worktree_gives_no_threat_scope(tmp_path: Path) -> None:
+    wt = tmp_path / "wt"
+    _threat(wt)
+    (tmp_path / "main").mkdir()
+    (tmp_path / "main" / ".ndf").symlink_to(wt / ".ndf")
+    got = settings.read_settings(tmp_path / "main", wt)
+    assert (got.threat_scope, got.threat_ignored) == ("", True)
