@@ -28,9 +28,9 @@ from pathlib import Path
 from typing import NamedTuple, Optional, TypeVar
 
 from ndf import identity
-from ndf.adapters import git, git_index
+from ndf.adapters import git, git_index, git_merge
 from ndf.adapters.git_untracked import tracked_files as tracked_files
-from ndf.adapters.git_untracked import untracked_in_the_way
+from ndf.adapters.git_untracked import untracked_in_the_way, untracked_under_merge
 
 T = TypeVar("T")
 
@@ -376,49 +376,80 @@ class Merged(NamedTuple):
 
 # 解き終えていない操作が残す git ref（`in_progress` が探す順）
 _OPERATION_HEADS = (git.MERGE_HEAD, "REVERT_HEAD", "CHERRY_PICK_HEAD")
+# 解き終えていない操作が worktree の管理情報に残すディレクトリ。`edit`・`break` で止まった rebase と、複数のコミットの途中の
+# cherry-pick・revert は、上の git ref が無いことがある
+_OPERATION_DIRS = ("rebase-merge", "rebase-apply", "sequencer")
+# 利用者の Git の設定（`merge.ff`・`merge.log`・`pull.twohead`）によらず、同じ履歴から同じ結果にする `git merge` の引数
+_MERGE_OPTIONS = ("--ff", "--no-squash", "--no-log", "--strategy=ort")
 
 
 def in_progress(g: git.Git) -> Optional[str]:
-    """`MERGE_HEAD`・`REVERT_HEAD`・`CHERRY_PICK_HEAD` のうち、あるものの名前。無ければ None。"""
-    return next((name for name in _OPERATION_HEADS if g.commit_or_none(name) is not None), None)
+    """作業場所に残る途中の操作の、git ref（`MERGE_HEAD` など）か管理情報のディレクトリ（`rebase-merge` など）の名前。無ければ None。
+
+    git ref は 1 回の起動でまとめて調べ、ディレクトリは `.git` から求めた管理情報を直接見る。
+    """
+    missing = g.missing_objects(_OPERATION_HEADS)
+    if (head := next((name for name in _OPERATION_HEADS if name not in missing), None)) is not None:
+        return head
+    work = g.workdir()
+    dotgit = work / ".git"
+    gitdir = dotgit if dotgit.is_dir() else _gitdir_of(work, dotgit)
+    if gitdir is None:
+        raise WorktreeUnregistered(work, None)
+    return next((name for name in _OPERATION_DIRS if (gitdir / name).is_dir()), None)
+
+
+def _head_including(g: git.Git, source: str) -> Optional[str]:
+    """HEAD が `source` を含めば HEAD の SHA、含まなければ None（`source` は完全な SHA）。"""
+    after, *parents = g.run("rev-parse", "HEAD", "HEAD^@").split()
+    return after if source in (after, *parents) or g.is_ancestor(source, after) else None
 
 
 def merge_in(g: git.Git, commit: str, subject: str) -> Merged:
     """作業場所の HEAD に `commit` を含める（含み済みなら何もしない。fast-forward できればマージのコミットを作らない）。
 
-    事前条件は、追跡ファイルに未コミットの変更が無く、途中の操作が無いこと（満たさなければ `SyncRefused`）。上書きされる未追跡の
-    ファイルがあるか、衝突の無い失敗なら、何も変えずに `SyncRefused`。衝突したら `MERGE_HEAD` を残して衝突したファイルを返す。
+    事前条件は、追跡ファイルに未コミットの変更が無く、途中の操作が無いこと（満たさなければ `SyncRefused`）。マージした結果で
+    上書きされる未追跡のファイルがあるか、衝突の無い失敗なら、何も変えずに `SyncRefused`。衝突したら `MERGE_HEAD` を残して衝突した
+    ファイルを返す。衝突を git がすべて解いてステージした（`rerere.autoupdate`）ときは、コミットして続ける。
     """
     refuse_dirty(g)
     if (pending := in_progress(g)) is not None:
         raise SyncRefused(f"解き終えていない操作（{pending}）がある。解いてから再び実行する")
-    before = g.rev_parse("HEAD")
-    source = g.rev_parse(commit)
+    before, source = g.commits_of("HEAD", commit)
     if g.is_ancestor(source, before):
         return Merged(before, before, source, ())
-    clashing = untracked_in_the_way(g, source)
+    clashing = untracked_under_merge(g, source)
     if clashing:
         raise SyncRefused(
-            f"未追跡のファイルがマージする側の追跡するパスと重なり、上書きされる。移してから再び実行する: {', '.join(clashing)}"
+            f"未追跡のファイルがマージした結果の書き込むパスと重なり、上書きされる。移してから再び実行する: {', '.join(clashing)}"
         )
-    # `-m` があるので git はエディターを開かない
-    done = g.attempt("merge", "-m", subject, source)
-    if done.returncode == 0:
-        return Merged(before, g.rev_parse("HEAD"), source, ())
-    conflicts = conflicted_files(g)
-    if not conflicts:
-        # コミットの hook が断ったなど。マージの途中の状態を残さず、打つ前の作業場所へ戻す
-        if in_progress(g) is not None:
-            g.run("merge", "--abort")
-        raise SyncRefused(f"マージできない（衝突のファイルは無い）: {done.stderr.strip()}")
-    return Merged(before, before, source, conflicts)
+    # ブランチの `mergeOptions`（`--no-commit`・`--edit`・`-X` など）は引数で打ち消せないものがあるので、この起動だけ空にする。
+    # 空なら `git merge` は既定でコミットし、`-m` があるのでエディターを開かない
+    branch = g.run("rev-parse", "--symbolic-full-name", "HEAD").strip().removeprefix(git.HEADS)
+    done = g.attempt("-c", f"branch.{branch}.mergeOptions=", "merge", *_MERGE_OPTIONS, "-m", subject, source)
+    if done.returncode != 0:
+        conflicts = conflicted_files(g)
+        if conflicts:
+            return Merged(before, before, source, conflicts)
+        # 衝突したのに統合できていないファイルが無ければ、`rerere.autoupdate` が解き終えている。衝突しないマージなら hook などの失敗である
+        if g.commit_or_none(git.MERGE_HEAD) is not None and git_merge.merged_tree(g, "HEAD", source)[1]:
+            done = g.attempt("commit", "-q", "-m", subject)
+    if done.returncode == 0 and (after := _head_including(g, source)) is not None:
+        return Merged(before, after, source, ())
+    # マージの途中の状態を残さず、打つ前の作業場所へ戻す。hook の出力は秘密を含みうるので載せない
+    why = "マージを始められない"
+    if g.commit_or_none(git.MERGE_HEAD) is not None:
+        g.run("merge", "--abort")
+        why = "マージのコミットを作れない。hook の拒否か、作者・署名の設定の誤り"
+    raise SyncRefused(f"{source} をマージできない（衝突のファイルは無い。{why}。git の終了コード {done.returncode}）")
 
 
 def save_ref(g: git.Git, name: str, commit: str) -> None:
-    """無い名前の git ref を `commit` に作る（既にあれば上書きせず `SyncRefused`）。"""
-    done = g.attempt(git_index.UPDATE_REF, name, commit, "")
+    """無い名前の git ref を `commit` に作る（既にあれば上書きせず `SyncRefused`）。シンボリック参照はたどらない。"""
+    done = g.attempt(git_index.UPDATE_REF, "--no-deref", name, commit, "")
     if done.returncode != 0:
-        raise SyncRefused(f"git ref {name} を作れない: {done.stderr.strip()}")
+        # hook（reference-transaction）の出力は秘密を含みうるので載せない
+        raise SyncRefused(f"git ref {name} を作れない（同じ名前があるか、書き込めない。git の終了コード {done.returncode}）")
 
 
 def refs_under(g: git.Git, prefix: str) -> list[tuple[str, str]]:
@@ -428,5 +459,10 @@ def refs_under(g: git.Git, prefix: str) -> list[tuple[str, str]]:
 
 
 def delete_ref(g: git.Git, name: str, sha: str) -> bool:
-    """指す先が `sha` のままなら git ref を消して真。変わっていた・消せなければ偽。"""
-    return g.attempt(git_index.UPDATE_REF, "-d", name, sha).returncode == 0
+    """指す先が `sha` のままなら git ref を消して真。変わっていた・消せなければ偽。シンボリック参照はたどらず、指す先のブランチを消さない。
+
+    git は空文字と全ゼロの `sha` を「比べない」と読むので、完全な SHA でなければ git を起動せずに偽を返す。
+    """
+    if not git.FULL_SHA.fullmatch(sha) or not sha.strip("0"):
+        return False
+    return g.attempt(git_index.UPDATE_REF, "--no-deref", "-d", name, sha).returncode == 0
