@@ -155,20 +155,20 @@ def test_python_functions_carry_their_class_and_outer_function(work):
 
 
 def test_measure_finds_the_method_of_the_named_class(work):
-    assert effect.measure(work, "lib/a.py", "Other.start") == {"complexity": 1, "length": 2}
-    assert effect.measure(work, "lib/a.py", "stop") == {"complexity": 1, "length": 2}
+    assert effect.measure_symbol(work, "lib/a.py", "Other.start") == {"complexity": 1, "length": 2}
+    assert effect.measure_symbol(work, "lib/a.py", "stop") == {"complexity": 1, "length": 2}
 
 
 def test_class_and_unknown_names_are_unmeasured(work):
-    assert effect.measure(work, "lib/a.py", "Runner") is None
-    assert effect.measure(work, "lib/a.py", "Nowhere.start") is None
+    assert effect.measure_symbol(work, "lib/a.py", "Runner") is None
+    assert effect.measure_symbol(work, "lib/a.py", "Nowhere.start") is None
 
 
 def test_other_languages_are_matched_by_the_last_part_of_the_name(work):
     (work / "a.cpp").write_text("int A::foo(int x) {\n  if (x) return 1;\n  return 2;\n}\n", encoding="utf-8")
     (work / "a.ts").write_text("class A {\n  foo(x: number) {\n    return x ? 1 : 2\n  }\n}\n", encoding="utf-8")
-    assert effect.measure(work, "a.cpp", "A::foo") == {"complexity": 2, "length": 4}
-    assert effect.measure(work, "a.ts", "A.foo") == {"complexity": 2, "length": 3}
+    assert effect.measure_symbol(work, "a.cpp", "A::foo") == {"complexity": 2, "length": 4}
+    assert effect.measure_symbol(work, "a.ts", "A.foo") == {"complexity": 2, "length": 3}
 
 
 def test_unreadable_files_are_unmeasured(work):
@@ -177,7 +177,7 @@ def test_unreadable_files_are_unmeasured(work):
     (work / "latin.py").write_bytes(b"def a():\n    return '\xe9'\n")
     for path in ("run.sh", "broken.py", "latin.py", "missing.py", "lib"):
         assert effect.functions(work, path) is None
-        assert effect.measure(work, path, "foo") is None
+        assert effect.measure_symbol(work, path, "foo") is None
 
 
 def test_duplicate_must_be_in_the_workspace(work):

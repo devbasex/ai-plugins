@@ -21,6 +21,7 @@ MEASURES = ("complexity", "length")
 DUPLICATION = "duplication"
 KINDS = (*MEASURES, DUPLICATION)
 FILES_LINES = "files_lines"
+MEASURED = "measured"
 NO_KIND = "複雑度・行数・重複のどれを減らすかの申告が無い"
 NO_DUPLICATE = "重複を消す相手の場所が無いか実在しない"
 
@@ -93,4 +94,4 @@ def effect_totals(items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     def total(side: str) -> dict[str, int]:
         return {**{key: sum(e[side][key] for e in measured) for key in MEASURES}, FILES_LINES: sum(row[side] for row in lines)}
 
-    return {"measured": len(measured), "before": total("before"), "after": total("after")}
+    return {MEASURED: len(measured), "before": total("before"), "after": total("after")}

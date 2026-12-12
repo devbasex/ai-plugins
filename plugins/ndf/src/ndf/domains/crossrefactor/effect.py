@@ -105,7 +105,7 @@ def _matching_names(path: str, symbol: str, names: Sequence[str]) -> list[str]:
     return [n for n in names if _leaf(n) == _leaf(symbol)]
 
 
-def measure(work: Path, path: str, symbol: str) -> Optional[Values]:
+def measure_symbol(work: Path, path: str, symbol: str) -> Optional[Values]:
     """対象の関数の値。関数でない・見つからない・測れなければ None。"""
     found = functions(work, path)
     if found is None:
@@ -144,7 +144,7 @@ def screen_items(
     kept: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
     for item in items:
-        before = measure(work, item["path"], item["symbol"])
+        before = measure_symbol(work, item["path"], item["symbol"])
         ref = item.get("duplicate_of")
         why = effect_decide.screen(item, before, isinstance(ref, Mapping) and peer_exists(work, ref), rejected, require_kind, floor)
         if why is None:
@@ -182,6 +182,6 @@ def record_after(work: Path, item: dict[str, Any]) -> None:
     blobs = git.blobs(*(f"{start}:{path}" for path in changed)) if changed else []
     old = {path: _blank_if_missing(_utf8_or_none(blob)) for path, blob in zip(changed, blobs, strict=True)}
     new = {path: _blank_if_missing(_source_of(work, path)) for path in changed}
-    after = effect_decide.after_of(measure(work, target, item["symbol"]), _added(old, new, target, item["symbol"]))
+    after = effect_decide.after_of(measure_symbol(work, target, item["symbol"]), _added(old, new, target, item["symbol"]))
     lines = {side: sum(len(text.splitlines()) for text in texts.values()) for side, texts in (("before", old), ("after", new))}
     item["effect"] = {**item["effect"], "after": after, effect_decide.FILES_LINES: lines}
