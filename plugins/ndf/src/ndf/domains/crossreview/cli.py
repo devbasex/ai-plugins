@@ -18,7 +18,7 @@
         [--lint-log-dir D2]
                                                                    # 収束ループを 1 回の起動で回して終わり方から結果。指摘のスレッドと記録を PR へ書く（#3939）
     ndf cross-review report [--state-dir D] --pr N [--repo R]       # 状態ファイルから指摘のスレッドと記録を PR へ書く（#3939）
-    ndf cross-review brief --pr N --out F [--base B | --follow-base | --from-run [--state-dir D]] [run の修正の入力の引数]   # 修正担当と同じ入力を書く（#5304）
+    ndf cross-review brief --pr N --out F [--base B | --follow-base] [run の修正の入力の引数]   # 修正担当と同じ入力を書く（#5304）
 
 `--state-dir` を省くと、状態の保存先は保存先の表の行 `cross-review-state` の下の `<所有者>/<リポジトリ>/pr-<元の番号>/`
 （`store.layout_for`。#4850）。状態を読み書きするコマンド（`run`・`report`・`state-file`・`fix-gate`・`merge-fix`）は、
@@ -939,7 +939,7 @@ def _with_leftovers(verdict: fin.Verdict, items: list[dict[str, Any]], data: Map
 def cmd_brief(args: argparse.Namespace) -> int:
     wt = _worktree_of(args)
     main, readers = lambda w: _policy(w).main, lambda w: HUB(args.repo, None, w).reader
-    host = cli_brief.Host(_or_stop, _ok, _stop, _every_section, main, readers, lambda m, w, t: _layout(args, m, w, t))
+    host = cli_brief.Host(_or_stop, _ok, _stop, _every_section, main, readers)
     return cli_brief.emit_brief(args, wt, host)
 
 

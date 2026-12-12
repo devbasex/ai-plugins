@@ -27,14 +27,6 @@
           "type": "boolean",
           "description": "run と同じ。--base を使わず PR の今のマージ先を使う"
         },
-        "--from-run": {
-          "type": "boolean",
-          "description": "HEAD やマージ先が進んでいても、担当（レビューか修正）を最後に起動した run が選んだ設計文書を使う。PR の範囲（--scope-file）と脅威の範囲（review.json の threat_scope）には、brief を実行した時点のファイルと設定を使う。--base は使わず、--issue・--design-doc・--purpose は run と同じ値を渡す"
-        },
-        "--state-dir": {
-          "type": "string",
-          "description": "--from-run が読む状態。状態の保存先。省くと保存先の表の行 cross-review-state（メインディレクトリの下）の <所有者>/<リポジトリ>/pr-<元の番号>/ に置き、対象のリポジトリは --repo か作業場所の origin から決める"
-        },
         "--repo": {
           "type": "string"
         },

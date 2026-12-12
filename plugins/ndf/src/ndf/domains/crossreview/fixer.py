@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import os
-import threading
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
@@ -427,23 +426,6 @@ def take_fix(
     return fix
 
 
-def noting_docs(run: FixRun, launch: Launcher) -> Launcher:
-    """設計文書を渡す担当（相手役と修正担当）の起動。プロセスを起動する直前に、渡す設計文書を状態に残す。`brief --from-run` が、
-    run の途中でも中断した後でも同じ文書を渡せるようにする（#5304）。設定の不備などで誰も起動しなければ、前の記録を変えない。
-    判定役は設計文書を受け取らないので、その起動には使わない。"""
-    lock = threading.Lock()  # 相手役は並べて起動する
-
-    def noted(spec: agents.Launch) -> agents.AgentStatus:
-        with lock:
-            chosen = fix_brief.docs_record(run.brief.docs, replace(run.cfg.brief_args, design_pr=run.cfg.every_section))
-            if run.data.get(store.BRIEF_DOCS) != chosen:
-                store.note_docs(run.ref, chosen)
-                run.data[store.BRIEF_DOCS] = chosen  # 後の保存が前の記録へ戻さない
-        return launch(spec)
-
-    return noted
-
-
 def _note_designs(run: FixRun) -> None:
     """修正担当へ渡す承認済みの設計を、起動の前にラウンドの記録へ書いて保存する。結果を書いた後に中断しても、再開と `merge-fix` が、
     結果を読み込む起動の引数でなく、渡した設計で結果を照らせるようにする（PR 5722 の r2-6）。"""
@@ -521,7 +503,7 @@ def run_fixer(
         open_, handed = (), ()
     prompt = _fix_prompt(run, open_, handed, result_path, extra)
     _note_designs(run)
-    status, how = _launch_fixer(run, round_no, prompt, result_path, noting_docs(run, launch))
+    status, how = _launch_fixer(run, round_no, prompt, result_path, launch)
     _save_session(run)
     if not result_path.is_file():
         warning = f"round {round_no} の修正担当が結果を書かなかった（{status.state}: {status.shown}）"

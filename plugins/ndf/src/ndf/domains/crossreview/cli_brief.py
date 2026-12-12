@@ -3,16 +3,15 @@
 from __future__ import annotations
 
 import argparse
-import json
 import os
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, NamedTuple, Optional
+from typing import Any, NamedTuple
 
 from ndf.adapters import git, git_remote
 from ndf.contracts import worker_paths
 from ndf.core.converge import worktree
-from ndf.domains.crossreview import fix_brief, repo, reviewed_pr, settings, store, threads
+from ndf.domains.crossreview import fix_brief, reviewed_pr, settings, threads
 
 # `brief` が書くファイルの先頭の行
 MARK = "<!-- ndf-cross-review-brief -->"
@@ -21,8 +20,7 @@ _LINKS = 40
 
 
 class Host(NamedTuple):
-    """`cli` から受け取る口。`main` は実行者のメインディレクトリ（`run` と同じ確かめ）、`readers` は作業場所から PR を読む口を作る。
-    `layout` はメインディレクトリ・作業場所・対象のリポジトリから `run` の状態の保存先を決める。"""
+    """`cli` から受け取る口。`main` は実行者のメインディレクトリ（`run` と同じ確かめ）、`readers` は作業場所から PR を読む口を作る。"""
 
     stopping: Callable[[Callable[[], Any]], Any]  # `cli._or_stop`
     ok: Callable[..., int]
@@ -30,7 +28,6 @@ class Host(NamedTuple):
     every_section: Callable[[str], bool]
     main: Callable[[Path], Path]
     readers: Callable[[Path], Callable[[int], threads.Reader]]
-    layout: Callable[[Path, Path, repo.RepoTarget], store.Layout]
 
 
 def _outside_path(path: Path, tree: Path) -> Path:
@@ -86,64 +83,6 @@ def brief_args(args: argparse.Namespace, wt: Path, threat: str, design_pr: bool)
     return fix_brief.BriefArgs(issues, docs, scope, threat, design_pr)
 
 
-def _trusted_bytes(path: Path, tree: Path) -> Optional[bytes]:
-    """状態のファイル `path` の中身。PR の worktree の実体 `tree` の外にあり、ほかの利用者が書いたり差し替えたりできないと確かめた
-    ディレクトリの記述子から読む。違えば `ValueError`。無ければ None（ほかの利用者が後から作れないことも確かめる）。"""
-    try:
-        with worker_paths.open_resolved(path.parent) as wd:
-            if settings._inside(wd.path, tree):
-                raise ValueError(f"状態の保存先 {wd.path} が、PR が書き換えられる worktree の中にある")
-            worker_paths.check_unshared(wd)
-            return worker_paths.read_bytes(wd, path.name, trusted=True)
-    except FileNotFoundError:
-        # 親が無い。信頼できる祖先の下でまだ作られていないと確かめられなければ、ほかの利用者が作れるので `ValueError` になる
-        _trusted_bytes(path.parent, tree)
-        return None
-    except (OSError, worker_paths.EntryError) as exc:
-        raise ValueError(f"状態 {path} は、ほかの利用者が書き換えられるか、安全に開けないので使わない: {exc}") from exc
-
-
-def _trusted_object(path: Path, tree: Path) -> Optional[dict[str, Any]]:
-    """`_trusted_bytes` で読んだ JSON の辞書。無ければ None、辞書として読めなければ `ValueError`。"""
-    raw = _trusted_bytes(path, tree)
-    if raw is None:
-        return None
-    try:
-        found = json.loads(raw.decode("utf-8"))
-    except ValueError as exc:  # `JSONDecodeError` と `UnicodeDecodeError` は `ValueError`
-        raise ValueError(f"状態 {path} を読めない: {exc}") from exc
-    if not isinstance(found, dict):
-        raise ValueError(f"状態 {path} が JSON の辞書でない")
-    return found
-
-
-def _state_by_descriptor(layout: store.Layout, pr: int, tree: Path) -> dict[str, Any]:
-    """PR の状態。無ければ番号の対応のファイルから元の番号の状態を読む。設計文書の記録を持たない 11.0.54 までの状態は探さない。"""
-    data = _trusted_object(layout.state_path(pr), tree)
-    if data is None:
-        alias = _trusted_object(layout.alias_path(pr), tree)
-        origin = alias.get(store.ORIGIN_KEY) if alias is not None else None
-        data = _trusted_object(layout.state_path(origin), tree) if type(origin) is int else None
-    if data is None:
-        raise ValueError(f"PR #{pr} の run の状態が {layout.pr_dir(pr)} に無い。run を始めてから打つ")
-    return data
-
-
-def _run_docs(
-    args: argparse.Namespace, main: Path, wt: Path, host: Host, given: fix_brief.BriefArgs, warnings: list[str]
-) -> fix_brief.Docs:
-    """最後に担当を起動した `run` が選んだ設計文書を、その状態から読む。対象のリポジトリか PR が違うか、状態を信頼できなければ
-    `ValueError`（承認の権限の無い人が選んだ文書を、承認済みとして渡さない）。"""
-    target, tree = repo.resolve_target_repo(args.repo, None, wt), Path(os.path.realpath(wt))
-    data = _state_by_descriptor(host.layout(main, wt, target), args.pr, tree)
-    held = store.repo_of(data)
-    if held is None or held.casefold() != target.slug.casefold():
-        raise ValueError(f"PR #{args.pr} の状態の対象のリポジトリ {held or '（不明）'} が {target.slug} と違う")
-    if args.pr not in (data.get(store.ORIGIN_KEY), data.get(store.CURRENT_KEY)):
-        raise ValueError(f"読んだ状態は PR #{args.pr} のものでない")
-    return fix_brief.docs_of_run(data.get(store.BRIEF_DOCS), given, warnings)
-
-
 def _approval_base(g: git.Git, wt: Path, args: argparse.Namespace, host: Host) -> str:
     """承認済みかを比べるマージ先の先頭のコミット。`run` と同じく、取得元が PR のベースリポジトリと一致すると確かめてから
     取得する（フォークの同名のブランチや、古い追跡参照で判定しない）。`--base` の読み方も `run` と同じで、コミットなら PR の
@@ -191,10 +130,7 @@ def _write(args: argparse.Namespace, wt: Path, host: Host) -> tuple[Path, list[s
     g = git.Git(wt)
     warnings = [settings.THREAT_IGNORED] if read.threat_ignored else []
     try:
-        if args.from_run:
-            docs = _run_docs(args, main, wt, host, given, warnings)
-        else:
-            docs = fix_brief.brief_docs(g, wt, lambda: _approval_base(g, wt, args, host), given, warnings)
+        docs = fix_brief.brief_docs(g, wt, lambda: _approval_base(g, wt, args, host), given, warnings)
     except git.GitError as exc:
         raise ValueError(f"マージ先との比較に失敗した（マージ先の指定を確かめる）: {exc}") from exc
     out = Path(args.out).absolute()

@@ -13,7 +13,7 @@ import stat
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, NamedTuple, Optional
+from typing import NamedTuple, Optional
 
 from ndf.adapters import git
 from ndf.core import issue_docs
@@ -154,23 +154,6 @@ def brief_docs(g: git.Git, worktree: Path, base: str | Callable[[], str], args: 
         {p: tracked[p] for p in given},
         tuple(skipped),
     )
-
-
-def docs_record(docs: Docs, args: BriefArgs) -> dict[str, Any]:
-    """`run` が状態に残す、選んだ設計文書と、選ぶのに使った引数。"""
-    chosen = [list(docs.requirements), list(docs.designs), dict(docs.blobs), list(docs.skipped)]
-    return {"asked": [list(args.issues), list(args.design_docs), args.design_pr], "docs": chosen}
-
-
-def docs_of_run(record: Any, args: BriefArgs, warnings: list[str]) -> Docs:
-    """`docs_record` が残した設計文書。記録が無いか、選ぶのに使った引数が違えば `BriefInvalid`。"""
-    if not isinstance(record, dict):
-        raise BriefInvalid("run が選んだ設計文書の記録が状態に無い。run を終えてから打つ")
-    if record["asked"] != [list(args.issues), list(args.design_docs), args.design_pr]:
-        raise BriefInvalid("--issue・--design-doc・--purpose が run に渡した値と違う")
-    requirements, designs, blobs, skipped = record["docs"]
-    warnings += [f"{DOC_CHANGED_BY_PR}: {p}" for p in skipped]
-    return Docs(tuple(requirements), tuple(designs), blobs, tuple(skipped))
 
 
 def _section(title: str, body: str) -> list[str]:

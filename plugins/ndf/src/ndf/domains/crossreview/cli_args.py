@@ -127,14 +127,6 @@ def _brief_parser(add: Callable[..., argparse.ArgumentParser], tool: str) -> Non
     )
     b.add_argument("--base", help="run へ渡したのと同じ値。省くと PR のマージ先")
     b.add_argument("--follow-base", action="store_true", help="run と同じ。--base を使わず PR の今のマージ先を使う")
-    b.add_argument(
-        "--from-run",
-        action="store_true",
-        help="HEAD やマージ先が進んでいても、担当（レビューか修正）を最後に起動した run が選んだ設計文書を使う。PR の範囲（--scope-file）と"
-        "脅威の範囲（review.json の threat_scope）には、brief を実行した時点のファイルと設定を使う。"
-        "--base は使わず、--issue・--design-doc・--purpose は run と同じ値を渡す",
-    )
-    b.add_argument("--state-dir", help="--from-run が読む状態。" + _STATE_DIR_HELP)
     b.add_argument("--repo")
     b.add_argument("--worktree")
     b.add_argument("--purpose", default=tool)

@@ -7,12 +7,11 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from types import SimpleNamespace
 from typing import NamedTuple
 
 import pytest
 
-from ndf.domains.crossreview import cli, cli_brief, criteria_decide, drive, fix_brief, reviewed_pr, reviewing, settings, store
+from ndf.domains.crossreview import cli, cli_brief, criteria_decide, fix_brief, reviewed_pr, settings
 
 from ._repos import BRANCH, Repos, commit, run_cli, sh
 from .test_crossreview_run import PR, Fake, _run
@@ -79,9 +78,6 @@ def test_run_hands_the_inputs_to_both_prompts_and_brief_writes_the_same_lines(
     if purpose == "design":
         monkeypatch.setattr(cli, "_every_section", lambda p: p == "design")
     fake = _finding_once(tmp_path)
-    # 担当が動いている間に run が中断しても `--from-run` が読めるよう、渡した文書は起動の時点で状態にある
-    state, decide = store.state_pr(fake.state_dir, PR), fake.decide
-    fake.decide = lambda fid: decide(fid) if store.BRIEF_DOCS in store.read_state(state) else None
     code, got = _run(capsys, monkeypatch, fake, work.wt, *_inputs(work), "--purpose", purpose)
     assert (code, got["status"]) == (0, "ok"), got
     fixer, reviewer = fake.fix_argv[-1], _reviewer_prompt(fake)
@@ -99,55 +95,6 @@ def test_run_hands_the_inputs_to_both_prompts_and_brief_writes_the_same_lines(
     text = out.read_text(encoding="utf-8")
     assert text.startswith(f"<!-- ndf-cross-review-brief -->\n# PR #{PR} の修正の入力\n")
     assert _body(out) in fixer
-    # 担当を起動せずに前回の結果を返した run は、渡していない文書を記録しない
-    launches = len(fake.launches)
-    _run(capsys, monkeypatch, fake, work.wt, "--issue", "99", "--purpose", purpose)
-    assert len(fake.launches) == launches
-    # run の後に HEAD と作業場所が変わっても、run が選んだ文書を使えば同じ入力になる
-    commit(work.wt, DESIGN, "# run の後に変えた\n", "run の後の変更")
-    again = ("--from-run", "--state-dir", str(fake.state_dir), "--purpose", purpose)
-    later = tmp_path / "later.md"
-    code, wrote = _brief(capsys, work, later, *_inputs(work), *again, "--repo", "o/r")
-    assert code == 0 and later.read_text(encoding="utf-8") == text, wrote
-    # 選ぶのに使った引数か対象のリポジトリが run と違えば、その記録を使わない
-    for extra in (["--issue", "8", "--repo", "o/r"], [*_inputs(work), "--repo", "o/other"]):
-        code, refused = _brief(capsys, work, tmp_path / "refused.md", *extra, *again)
-        assert (code, refused["cause"]["kind"]) == (2, "invalid"), refused
-    # ほかの利用者が書ける保存先の状態は使わない
-    fake.state_dir.chmod(0o777)
-    code, refused = _brief(capsys, work, tmp_path / "refused.md", *_inputs(work), *again, "--repo", "o/r")
-    assert (code, refused["cause"]["kind"]) == (2, "invalid"), refused
-
-
-def test_the_documents_are_noted_only_when_a_reviewer_is_launched(tmp_path: Path, monkeypatch) -> None:
-    """保存した相手役の結果を使う再開と、起動の前に止まったレビューは、最後に渡した設計文書の記録を変えない。"""
-    cfg = SimpleNamespace(brief_args=fix_brief.BriefArgs(issues=(99,)), every_section=False)
-    data = {store.BRIEF_DOCS: "前の記録"}
-    run = SimpleNamespace(cfg=cfg, data=data, ref=store.state_pr(tmp_path, PR), brief=fix_brief.BriefInput(), unread_reviews=None)
-    prep, launched = SimpleNamespace(head="h"), []
-    read = reviewing.Reviewed([], {}, False)
-    monkeypatch.setattr(drive, "_basis_of", lambda run: lambda head: None)
-    monkeypatch.setattr(reviewing, "remarks", lambda *a: None)
-    monkeypatch.setattr(reviewing, "remarks_file", lambda *a: None)
-
-    def refused(*args):
-        raise ValueError("起動の設定の不備")
-
-    def launching(run, round_no, prep, remarks, launch, held):
-        launch("起動")
-        return read
-
-    monkeypatch.setattr(reviewing, "kept", lambda *a: read)
-    monkeypatch.setattr(reviewing, "review_round", launching)
-    assert drive._round_results(run, 1, prep, launched.append) is read
-    monkeypatch.setattr(reviewing, "kept", lambda *a: None)
-    monkeypatch.setattr(reviewing, "review_round", refused)
-    with pytest.raises(ValueError):
-        drive._round_results(run, 1, prep, launched.append)
-    assert (launched, data[store.BRIEF_DOCS]) == ([], "前の記録")
-    monkeypatch.setattr(reviewing, "review_round", launching)
-    drive._round_results(run, 1, prep, launched.append)
-    assert launched == ["起動"] and data[store.BRIEF_DOCS]["asked"][0] == [99]
 
 
 def test_run_without_a_matching_document_keeps_the_rest_and_goes_on(work: Work, tmp_path: Path, capsys, monkeypatch) -> None:
@@ -306,29 +253,6 @@ def test_publishing_again_reuses_the_same_content_and_never_replaces_another(tmp
     out.chmod(0o666)  # 中身が同じでも、ほかの利用者が書き換えられるファイルは使わない
     with pytest.raises(ValueError):
         cli_brief._publish(out, "見出し\n1")
-
-
-def test_a_missing_state_is_trusted_only_under_a_directory_others_cannot_write(tmp_path: Path) -> None:
-    """状態ファイルを置くディレクトリがまだ無いときも、ほかの利用者が作れる場所なら読まずに止まる。"""
-    tree, held = tmp_path / "wt", tmp_path / "held"
-    for path in (tree, held):
-        path.mkdir()
-    assert cli_brief._trusted_bytes(held / "a/b/state.json", tree) is None
-    held.chmod(0o1777)
-    with pytest.raises(ValueError):
-        cli_brief._trusted_bytes(held / "a/b/state.json", tree)
-    with pytest.raises(ValueError):
-        cli_brief._trusted_bytes(tree / "a/state.json", tree)
-
-
-def test_the_state_of_a_renumbered_pr_is_read_through_its_alias(tmp_path: Path) -> None:
-    layout, tree = store.Layout(tmp_path / "base", False), tmp_path / "wt"
-    tree.mkdir()
-    with pytest.raises(ValueError):
-        cli_brief._state_by_descriptor(layout, 9, tree)
-    store.write_object(layout.state_path(7), {store.ORIGIN_KEY: 7, store.CURRENT_KEY: 9})
-    store.write_object(layout.alias_path(9), {store.ORIGIN_KEY: 7})
-    assert cli_brief._state_by_descriptor(layout, 9, tree) == {store.ORIGIN_KEY: 7, store.CURRENT_KEY: 9}
 
 
 def test_brief_without_a_matching_document_does_not_ask_for_the_merge_target(work: Work, tmp_path: Path, capsys, monkeypatch) -> None:
