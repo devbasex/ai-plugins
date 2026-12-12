@@ -21,6 +21,11 @@ def _no_plugin_list(monkeypatch):
     monkeypatch.setattr(claude, "list_plugins", lambda **_: [])
 
 
+SEARCHED = {"terms": ["詳細設計"], "files": ["tests/test_stage_check.py"]}
+ORIGIN = {"preexisting": True, "checks": ["pytest"], "introduced_by": ["abc1234"], "fixed_by": ["def5678"]}
+RECORDS = {worker_fix.SEARCH_RECORD: SEARCHED, worker_fix.ORIGIN_RECORD: ORIGIN}
+
+
 class FakeClaude:
     """呼ばれた引数をバックアップ、`write_on` 回目の呼び出しで結果ファイルを書く。"""
 
@@ -35,7 +40,7 @@ class FakeClaude:
         if self.failure is not None:
             return claude.ClaudeReply.failed("", "上限", 0.1, self.failure)
         if len(self.calls) == self.write_on:
-            self.result_file.write_text('{"status": "ok"}', encoding="utf-8")
+            self.result_file.write_text(json.dumps({"status": "ok", "metrics": RECORDS}), encoding="utf-8")
         return claude.ClaudeReply(True, None, "終えた", 0.5)
 
 
@@ -116,7 +121,7 @@ def test_run_resolves_relative_paths_from_the_launcher(tmp_path, monkeypatch, ca
 
     def fake_delegate(handoff, system, root=None, wd=None):
         seen["handoff"] = handoff
-        handoff.result_file.write_text('{"status": "ok", "summary": "済んだ"}', encoding="utf-8")
+        handoff.result_file.write_text(json.dumps({"status": "ok", "summary": "済んだ", "metrics": RECORDS}), encoding="utf-8")
         return worker.Delivery(attempts=1, session="s")
 
     monkeypatch.setattr(worker, "delegate", fake_delegate)
@@ -217,7 +222,7 @@ def test_run_checks_the_outputs_it_is_told_to_require(tmp_path, monkeypatch, cap
     (tmp_path / "prompt.md").write_text("作る", encoding="utf-8")
 
     def fake_delegate(handoff, system, root=None, wd=None):
-        handoff.result_file.write_text('{"status": "ok", "summary": "済んだ"}', encoding="utf-8")
+        handoff.result_file.write_text(json.dumps({"status": "ok", "summary": "済んだ", "metrics": RECORDS}), encoding="utf-8")
         return worker.Delivery(attempts=1, session="s")
 
     monkeypatch.setattr(worker, "delegate", fake_delegate)
@@ -228,9 +233,6 @@ def test_run_checks_the_outputs_it_is_told_to_require(tmp_path, monkeypatch, cap
     assert out["cause"]["kind"] == "incomplete" and [g["name"] for g in out["gaps"]] == ["worktree", "branch"]
 
 
-SEARCHED = {"terms": ["詳細設計"], "files": ["tests/test_stage_check.py"]}
-ORIGIN = {"preexisting": True, "checks": ["pytest"], "introduced_by": ["abc1234"], "fixed_by": ["def5678"]}
-RECORDS = {worker_fix.SEARCH_RECORD: SEARCHED, worker_fix.ORIGIN_RECORD: ORIGIN}
 
 
 def _ci_fix(tmp_path):
@@ -363,7 +365,7 @@ def test_ci_fix_run_carries_the_search_record_into_its_result(tmp_path, monkeypa
 
     def fake_delegate(handoff, system, root=None, wd=None):
         seen["system"] = system
-        body = {"status": "ok", "metrics": {worker_fix.SEARCH_RECORD: SEARCHED}}
+        body = {"status": "ok", "metrics": RECORDS}
         handoff.result_file.write_text(json.dumps(body), encoding="utf-8")
         return worker.Delivery(attempts=1, session="s")
 
@@ -393,7 +395,7 @@ def test_run_puts_the_notice_into_the_warnings_of_its_result(tmp_path, monkeypat
     monkeypatch.chdir(tmp_path)
 
     def fake_delegate(handoff, system, root=None, wd=None):
-        handoff.result_file.write_text('{"status": "ok", "summary": "済んだ"}', encoding="utf-8")
+        handoff.result_file.write_text(json.dumps({"status": "ok", "summary": "済んだ", "metrics": RECORDS}), encoding="utf-8")
         return worker.Delivery(attempts=1, session="s", notice=claude.LIST_UNREADABLE)
 
     monkeypatch.setattr(worker, "delegate", fake_delegate)
@@ -428,7 +430,7 @@ def _ok_writer(work, body, calls):
 def _outside(tmp_path):
     """作業ディレクトリ `w` と、その外の JSON（要約と探した記録を持つ）。"""
     outside = tmp_path / "outside.json"
-    outside.write_text(json.dumps({"status": "ok", "summary": "外の要約", "metrics": {worker_fix.SEARCH_RECORD: SEARCHED}}), encoding="utf-8")
+    outside.write_text(json.dumps({"status": "ok", "summary": "外の要約", "metrics": RECORDS}), encoding="utf-8")
     work = tmp_path / "w"
     work.mkdir()
     return work, outside
@@ -493,7 +495,7 @@ def test_run_reads_the_result_once_during_and_once_after_the_delegation(tmp_path
     counted = []
     real_read = worker_paths.read_file
     monkeypatch.setattr(worker_paths, "read_file", lambda wd, name, **kw: counted.append(name) or real_read(wd, name, **kw))
-    body = {"status": "ok", "summary": "済んだ", "metrics": {worker_fix.SEARCH_RECORD: SEARCHED}}
+    body = {"status": "ok", "summary": "済んだ", "metrics": RECORDS}
     assert _run_with(tmp_path, monkeypatch, _ok_writer(tmp_path, body, []), kind=kind) == 0
     assert json.loads(capsys.readouterr().out)["status"] == "ok" and counted == ["out.json"] * reads
 
@@ -524,7 +526,7 @@ def test_the_launch_passes_the_opened_result_dir_only_while_it_runs(tmp_path, mo
 
     def fake(argv, prompt, timeout, cwd, options=None):
         seen.append(os.environ.get(identity.WORKER_RESULT_DIR_ENV))
-        h.result_file.write_text('{"status": "ok"}', encoding="utf-8")
+        h.result_file.write_text(json.dumps({"status": "ok", "metrics": RECORDS}), encoding="utf-8")
         return claude.ClaudeReply(True, None, "終えた", 0.5)
 
     _delegate(h, call=fake)
