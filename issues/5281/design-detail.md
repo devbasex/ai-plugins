@@ -327,7 +327,7 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | 項目 | 変える前 | 変えた後 |
 | --- | --- | --- |
 | `work` | `調査` | `修正`（計画のファイルを書くため） |
-| `summary` | 整理を提案する | 手順書のとおり区分を決め、作業の保存先の `backlog-plan.json` に反映の計画を書く。反映はしない。計画のファイルがすでにあれば、前の反映が形の誤りで受け付けなかった計画なので、誤りだけを直す。変える Issue が 0 件なら `no_change_reason` を書く |
+| `summary` | 整理を提案する | 手順書のとおり区分を決め、作業の保存先の `backlog-plan.json` に反映の計画を書く。既存の Issue の題と本文の書き換えが要れば、新しい文面を書かず、区分「要判断」の項目にして理由に直す所を書く。秘密の値に気づいたら、値を書かず、区分「要判断」の理由に書かれている場所だけを書く。反映はしない。計画のファイルがすでにあれば、前の反映が形の誤りで受け付けなかった計画なので、誤りだけを直す。変える Issue が 0 件なら `no_change_reason` を書く |
 
 今の実装では、`work` の値は、worker への指示の先頭に作業の種類として載るだけで、書き込みを縛りません。載せるのは `progress/gate/entry.py` の `work_prompt` で、`spec["work"]` をそのまま載せます。計画のファイルを書く作業なので、指示の先頭が実際の作業と合うように `修正` にします。
 
@@ -346,7 +346,7 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | 名前 | 意味 |
 | --- | --- |
 | 区分「やらない」 | Issue は成り立つが、抱える費用が直す費用を下回るので、理由と再検討条件を添えて閉じる |
-| 区分「要判断」 | 無人の実行では区分を決めきれなかった。反映せず、conductor が区分を決め直す |
+| 区分「要判断」 | 無人の実行では決めきれなかったか、題・本文の書き換えや秘密のために conductor の判断が要る。反映せず、conductor が理由を読んで決める |
 | 扱い「自動」 | 順位の算出（`ndf issues rank`）が、承認なしで移してよいとした前倒し |
 | 扱い「承認」 | 移すのに承認が要る前倒し |
 | 扱い「承認済み」 | `rank --approved` で承認を渡して算出し直した前倒し |
@@ -444,7 +444,7 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | `target_changes` | `unattended` が偽 | 元の `changes` をそのまま返す |
 | `target_changes` | `unattended` が真で、`changes` が `title` か `body` を持つ | 空の `changes` と項目の名前を返す。呼び手はその Issue を書かず、記録にも書かず、conductor が決める項目に載せる |
 | `target_changes` | `unattended` が真で、`changes` が `title` も `body` も持たない | 元の `changes` をそのまま返す |
-| `unattended_gate` | 区分「要判断」 | 理由「区分を決めきれなかった」と、計画の項目の理由 |
+| `unattended_gate` | 区分「要判断」 | 理由「conductor の判断が要る」と、計画の項目の `reason` |
 | `unattended_gate` | 区分「やらない」 | 理由「閉じるかを conductor が決める」（`approved` を読まない） |
 | `reschedule`（`unattended` が真） | `unattended_move` が真（扱いが「自動」の前倒し） | 移す |
 | `reschedule`（`unattended` が真） | `unattended_move` が偽（扱いが「承認」「承認済み」の前倒し、すべての後ろ倒し） | 移さずに conductor が決める項目へ載せる |
@@ -553,7 +553,7 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | --- | --- | --- |
 | `skills/progress-tracking/SKILL.md` | 「閉じるのは worker ではない」 | 工程のプランでは、GitHub Issues で管理するリポジトリの振り返りの worker が「スプリントを閉じる」を行い、`retro-check` が確かめる。Redmine で管理するリポジトリでは、今と同じく工程の外で閉じる（worker は閉じない） |
 | `skills/retrospective/SKILL.md` | 投稿だけを求める | 工程のプランでは `retro-context.json` を読み、投稿・辿る行・クローズの後に `retro-result.json` を書く |
-| `skills/backlog-refinement/SKILL.md` | 無人の経路では提案だけを書き、番号を「人の判断待ち」に載せて終える | 設計書「秘密が書かれた Issue の扱い」の、worker と conductor の行を載せる。Redmine の API キーは利用者が会話の外で設定し、値を会話で求めないことを載せる。無人の経路では反映の計画を書き、反映は `ndf issues apply --unattended` が行う。conductor が計画を作り直す規則を載せる。終了コード 10〜19 の行・親 Issue の起票の行・「自動で反映してよい変更と、返す変更」の表にある「人の判断待ち」「返す」を、スプリントの中では conductor が決める形に改める。設計書「だれが何を決めるか」の表・「conductor が決める手順」・「利用者に問う条件」・「付与の競合の決め方」を手順として載せる |
+| `skills/backlog-refinement/SKILL.md` | 無人の経路では提案だけを書き、番号を「人の判断待ち」に載せて終える | 設計書「秘密が書かれた Issue の扱い」を載せる（worker は題と本文の文面を計画に書かないこと、利用者に問うかの条件、質問に載せること、conductor が行う操作、回答ごとの決定、計画の作り直しで秘密に気づいたときの扱い）。Redmine の API キーは利用者が会話の外で設定し、値を会話で求めないことを載せる。無人の経路では反映の計画を書き、反映は `ndf issues apply --unattended` が行う。conductor が計画を作り直す規則を載せる。終了コード 10〜19 の行・親 Issue の起票の行・「自動で反映してよい変更と、返す変更」の表にある「人の判断待ち」「返す」を、スプリントの中では conductor が決める形に改める。設計書「だれが何を決めるか」の表・「conductor が決める手順」・「利用者に問う条件」・「付与の競合の決め方」を手順として載せる |
 | `skills/development-workflow/references/approval-answer.md` | 棚卸しの止まりの行が無く、`routes` から選ぶ | `ndf progress wait` の結果の表に、工程「棚卸し」の失敗で `gaps` に `needs_decision` か `plan_conflict` があれば、`retry` を先に打たず `backlog-refinement` の「conductor が決める手順」へ進む行を足す |
 | `docs/contracts/commands.md` | 無し | `ndf records retro-check [--result <ファイル>] [--machine <ID>] [--context]` と `ndf issues apply [--plan <ファイル>] --unattended` の引数と結果 |
 
