@@ -224,6 +224,6 @@ PR #5251（設計）のレビューは、共通原則と MVV の Value に当た
 
 ## 関連リンク
 
-- Issue: [#5250](https://github.com/devbasex/ai-plugins/issues/5250)（この決定）、[#5214](https://github.com/devbasex/ai-plugins/issues/5214)（`ndf` コマンドの入口を 1 つにする。止まる側の 1 行を引数の無い形に変えた）
-- Pull Request: [#5247](https://github.com/devbasex/ai-plugins/pull/5247)（#5214 のスプリント。不足を挙げたレビュー）、[#5251](https://github.com/devbasex/ai-plugins/pull/5251)（この設計）
+- Issue: [#5250](https://github.com/devbasex/ai-plugins/issues/5250)（この決定）、[#5282](https://github.com/devbasex/ai-plugins/issues/5282)（#5250 の決定と理由をこの文書へ移し、新しい会話の貼り付けの案内を、表示の有無によらずアカウントと API の接続先を確かめてから貼る形に直した）、[#5214](https://github.com/devbasex/ai-plugins/issues/5214)（`ndf` コマンドの入口を 1 つにする。止まる側の 1 行を引数の無い形に変えた）
+- Pull Request: [#5247](https://github.com/devbasex/ai-plugins/pull/5247)（#5214 のスプリント。不足を挙げたレビュー）、[#5251](https://github.com/devbasex/ai-plugins/pull/5251)（この設計）、[#5661](https://github.com/devbasex/ai-plugins/pull/5661)（#5282 の確定仕様化と貼り付けの案内の直し）
 - [ndf-relay-plugin-update.md](ndf-relay-plugin-update.md)（大きな版上げで止まる規則 I6・I7）・[ndf-cli-launcher-and-self-install.md](ndf-cli-launcher-and-self-install.md)（`relay.root` の向け直しをやめた経緯）・[ndf-relay-segment-restart.md](ndf-relay-segment-restart.md)・[ndf-relay-multi-session-supervisor.md](ndf-relay-multi-session-supervisor.md)
