@@ -338,7 +338,9 @@ plugins/ndf/
 | `run_check` | merge-tree の失敗（組を得た後） | git の一時の失敗 | `GitError` | その組で記録の結果を `UNKNOWN` にして `ok` で進む。次の回は同じ組でも照合し直す（`_checked` の表） | `warnings` に理由。`ok` | 再実行できる |
 | `run_check` | Git が 2.41 より前 | `--attr-source` が無い | `AttrSourceUnsupported` | 記録は `UNKNOWN`（理由: Git が古く設定を外した照合ができない）。作業場所が `"clean"` でマージ先が HEAD に入っていなければ、ドライバが関わるときと同じ作業場所のマージ（`_merge_in_worktree`）で取り込む。これまでの `base-sync` と同じ取り込みになり、最初の push の前の取り込みは失われない | 分岐の表の「ドライバが関わる」行と同じ。`warnings` に理由 | 再実行できる |
 | `run_check` | 照合の後にブランチ・HEAD・作業場所が変わった | 利用者のコミット・切り替え | `_still_as_checked` が偽 | 作業場所を書き換えず、`UNKNOWN`（理由: 照合の後に作業場所が変わった）で `ok` | `warnings`。`ok` | 次の回が新しい HEAD で照合し直す |
-| `run_check` | `commit-tree`・`merge --ff-only` の失敗 | オブジェクトが無い・確かめの直後に HEAD が動いた・無視対象のファイルを上書きする | `_merge_clean` が偽 | `UNKNOWN` に直して `ok` で進む。作業場所は書き換わらない（親を照合した HEAD に固定したので、HEAD が動けば `--ff-only` が進めない。`--no-overwrite-ignore` で無視対象のファイルも残る） | `warnings`。`ok` | 再実行できる |
+| `run_check` | 反映の前の失敗: `commit-tree` の失敗か、`merge --ff-only` が拒む | オブジェクトが無い・照合の後に HEAD がマージのコミットの祖先でないコミットへ動いた（利用者のコミットなど）・無視対象のファイルを上書きする | `_merge_clean` が偽 | `UNKNOWN` に直して `ok` で進む。作業場所は書き換わらない。`--ff-only` は、今の HEAD がマージのコミットの祖先でなければ拒否する。`--no-overwrite-ignore` を付けているので、無視対象のファイルを上書きするときも拒否する。`--ff-only` はブランチ名と旧 SHA の一致を確かめない。ブランチ名と旧 SHA は、直前の `_still_as_checked` が別の Git の起動で確かめるだけである | `warnings`。`ok` | 再実行できる |
+| `run_check` | 反映が始まった後に分かる失敗: `merge --ff-only` は成功したが、ユニットのブランチがマージのコミットを指さない | `_still_as_checked` と `git merge` の間に、照合した SHA と同じコミットを指す別のブランチへ切り替わった（決定 5 の「扱わない競合」） | `_merge_clean` が、`refs/heads/<branch>` を読んで偽 | 切り替え先のブランチ・index・作業ツリーはマージのコミットへ進んだまま戻さない。`metrics.merged` を偽にし、`UNKNOWN` に直して `ok` で進む | `warnings`。`ok` | 切り替え先のブランチは、`git merge` が残した `ORIG_HEAD` へ利用者が戻せる。ユニットのブランチは次の回で照合し直す |
+| `run_check` | 失敗として検出できない競合: 照合の後に HEAD が祖先へ戻った | `_still_as_checked` と `git merge` の間の `git reset` | 検出しない（祖先からは fast-forward できるので `--ff-only` が通る） | ユニットのブランチはマージのコミットへ進み、`base_merged` を返す。戻した操作の結果は、マージのコミットの親（照合した HEAD）で上書きされる（決定 5 の「扱わない競合」） | 原因 `base_merged` | 利用者が reflog から戻した先を選び直せる |
 | `run_check` | 記録を書けない | ロック・容量 | `filelock.Timeout`・`OSError` | 理由を `warnings` に足して進む | `warnings`。確かめの結果で決まる結果 | 再実行できる |
 | `_merge_in_worktree` | マージが始まらない | 追跡していないファイルや無視対象のファイルの上書きなど | `refused` | 作業場所を変えず、記録を `UNKNOWN` にして `ok`（`metrics.merged` は偽）。無視対象のファイルの中身は元のまま残る | `warnings`。`ok` | 再実行できる |
 | `_merge_in_worktree` | `git commit --no-edit` がフックで拒まれる | `pre-commit` の失敗 | `run_check`（ドライバが関わる経路） | `MERGE_HEAD` と index を残し、コミットが拒まれたことを示す決まった文を結果に書き、修正担当へ渡す（決定 5 の表）。フックが標準エラーに出した文字列は、トークンなどを含みうるので結果に載せない | 原因 `base_conflict`、`metrics.merged` は偽 | 修正担当が終えるまで、次の確かめのステップは原因 `precondition` で止まる |
@@ -355,7 +357,7 @@ plugins/ndf/
 | `sync_base` | マージの後にサブモジュールを切り替えられない | 無視対象か追跡していないファイルの上書き・サブモジュールの未コミットの変更・取得の失敗 | `git -C <パス> checkout -q --no-overwrite-ignore --detach <SHA>` の終了コードが 0 でない | そのサブモジュールの作業ツリーを変えない。マージのコミットは残す（`git pull` もマージの後の更新の失敗ではマージを戻さない） | 原因 `precondition`、理由「サブモジュール <パス> を <SHA> へ切り替えられない（<Git の理由>）。ファイルを移すか変更をコミットしてから、同じステップを再実行する」 | 同じステップを再実行できる。再実行では `git merge` は何も変えず、切り替えを同じ保護でやり直す |
 | `open_head_rows` | ページ数の上限 | PR が多すぎる | `GitHub.pages` の `GitHubError` | 例外を上げ、`sweep_after_merge` が段階 A として受ける | `warnings` | 再実行できる |
 
-理由: 確かめの失敗でマージの結果を変えない（決定 6）。失敗を段階で分けるのは、確かめの欄に載る組を、実際に照合したか照合を試みた組だけにするためである。ユニット自身の確かめのステップも同じ考え方で、組を得る前の失敗は失敗の欄へ、組を得た後の失敗は確かめの欄の `UNKNOWN` へ書く。「`--ff-only` が進められなければ `UNKNOWN` に直して `ok`」は、HEAD がステップの間に動いたときに間違ったマージを残さないためである。
+理由: 確かめの失敗でマージの結果を変えない（決定 6）。失敗を段階で分けるのは、確かめの欄に載る組を、実際に照合したか照合を試みた組だけにするためである。ユニット自身の確かめのステップも同じ考え方で、組を得る前の失敗は失敗の欄へ、組を得た後の失敗は確かめの欄の `UNKNOWN` へ書く。「`--ff-only` が進められなければ `UNKNOWN` に直して `ok`」は、照合の後に HEAD が先へ進んだときに、古いツリーのマージを残さないためである。
 
 ### 分岐の条件と結果
 
