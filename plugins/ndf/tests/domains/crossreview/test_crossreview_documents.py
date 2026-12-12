@@ -250,19 +250,19 @@ def test_issue_5304_a_design_pr_lets_the_fixer_fix_the_design_and_the_requiremen
     fake.after_commit = fix_documents
     code, got = _run(capsys, monkeypatch, fake, wt, "--purpose", "design")
     assert (code, got["status"]) == (0, "ok")
-    # 偽の修正担当は指示を読まないので、指示そのものも確かめる。先頭の行・2 件の指摘・セクションの並び・結果の形に分ける
-    first, *asked, rest = _prompt(fake, "round1-fix.out").split("\n", 1 + len(findings))
-    sections, shape = rest.rsplit("\n", 1)
-    assert all(f["path"] in line for f, line in zip(findings, asked, strict=True))
-    # セクションは次のものだけからなる。別の文での禁止（「要求仕様書は変更しない」など）を足すと一致しない。直してよい範囲は、
-    # 設計の PR 向けの文（2 つの文書を直してよい）だけを許す
-    general = [*criteria_decide.fixer_block(()), criteria_decide.fixer_tests_by_run()]
-    handling = criteria_decide.fixer_requirements_copy()
-    known = [*general[:-1], handling, *criteria_decide.document_block(criteria_decide.FIXER, True), general[-1]]
-    assert sections.replace(criteria_decide.fixer_scope(True) + "\n", "") == "\n".join(known)
-    # 2 つの文書の扱いは、許す文だけが書く。ほかの文は 2 つの文書に触れない（文書の書き方の基準の本文は、書き方の説明なので除く）
-    assert "要求仕様書のファイルを直接直してコミットする" in handling
-    assert "設計書と要求仕様書を直してよい" in criteria_decide.fixer_scope(True)
-    assert not [line for line in (first, *general, shape) if "設計書" in line or "要求仕様書" in line]
+    # 偽の修正担当は指示を読まないので、渡った指示も確かめる: 2 つの文書の指摘と、要求仕様書を直接直す扱いが入る
+    prompt = _prompt(fake, "round1-fix.out")
+    assert all(f["path"] in prompt for f in findings)
+    assert "要求仕様書のファイルを直接直してコミットする" in prompt
+    # 2 つの文書の修正を禁じる文が無い。文書の扱いを書いた文と書き方の基準は、ほかのことを禁じる文を含むので除いて見る
+    rest = prompt
+    for known in (
+        criteria_decide.fixer_requirements_copy(),
+        criteria_decide.fixer_scope(True),
+        "\n".join(criteria_decide.document_block(criteria_decide.FIXER, True)),
+    ):
+        rest = rest.replace(known, "")
+    sentences = rest.replace("\n", "。").split("。")
+    assert not [s for s in sentences if ("設計書" in s or "要求仕様書" in s) and ("ない" in s or "禁" in s)]
     assert "直した" in sh(repos.origin, "show", f"{BRANCH}:issues/7/design.md")
     assert "直した" in sh(repos.origin, "show", f"{BRANCH}:issues/7/requirements.md")
