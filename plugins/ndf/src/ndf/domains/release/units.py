@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import NamedTuple, Optional
 
 from ndf.adapters import git as git_mod
+from ndf.adapters.git_isolated import move_head
 from ndf.domains.release import included_decide
 
 # 承認資料のために組む一時の作業場所の名前の頭
@@ -51,7 +52,7 @@ def _record_contained(repo_git: git_mod.Git, sha: str, subject: str) -> None:
     first-parent の件名から数えるので、入力の順によらず、マージすると決めた PR がすべて載る（#5119）。"""
     head = repo_git.rev_parse("HEAD")
     made = repo_git.run("commit-tree", "-p", head, "-p", sha, "-m", subject, f"{head}^{{tree}}").strip()
-    moved = repo_git.attempt("update-ref", "--no-deref", "HEAD", made, head)
+    moved = move_head(repo_git, made, head, "--no-deref")
     if moved.returncode != 0:
         raise UnitsError(f"{subject} のコミットへ HEAD を進められない: {moved.stderr.strip()[-TAIL:]}")
 

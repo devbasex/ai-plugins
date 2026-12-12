@@ -79,12 +79,14 @@ class FakeGit:
             return "b" * 40
         return ref if ref in self.local else None
 
+    def tree_entries(self, commit: str, *paths: str) -> list[tuple[str, str, str, str]]:
+        return [(self.modes.get(p, "100644"), "blob", blob(t), p) for p, t in self.trees[commit].items() if p in paths]
+
     def is_ancestor(self, a: str, b: str) -> bool:
         return a == (self.head if b == "HEAD" else b) or (b == "HEAD" and a in self.local)
 
     def status_paths(self) -> list[str]:
-        tree = self.trees[self.head]
-        return sorted(p for p in tree if (self.cwd / p).read_bytes().decode() != tree[p])
+        return sorted(p for p, t in self.trees[self.head].items() if (self.cwd / p).read_bytes().decode() != t)
 
     def fetch(self, remote: str, *refspecs: str) -> git.Completed:
         return git.Completed(0, "", "")
@@ -108,9 +110,9 @@ class FakeGit:
         if args[0] == "ls-tree":
             tree, paths = self.trees[args[2]], args[args.index("--") + 1 :]
             return "".join(f"{self.modes.get(p, '100644')} blob {blob(tree[p])}\t{p}\0" for p in paths)
-        if args[0] == "hash-object":
-            return "".join(blob((self.cwd / p).read_bytes().decode()) + "\n" for p in args[args.index("--") + 1 :])
-        if args[0] == "add":
+        if args[0] == "status":
+            return "".join(f" M {p}\0" for p in self.status_paths() if f":(top,exclude,literal){p}" not in args)
+        if args[:2] == ("diff", "--staged"):
             return ""
         if args[0] == "commit":
             new = hashlib.sha1(self.head.encode()).hexdigest()
@@ -820,14 +822,12 @@ def test_fixed_docs_go_back_to_the_design_review(tmp_path: Path) -> None:
 ], ids=["ci-failed", "repush", "repush-failed", "gone"])  # fmt: skip
 def test_pending_review_rows(tmp_path: Path, in_pr: bool, local: bool, push_code: int, ci: str, expect: str) -> None:
     """再レビュー待ちの行: CI が落ちたままなら返さない。PR に届いていなければ push し直す。手元にも無ければ取り消して読ませる。"""
-    w = world(tmp_path)
-    pending = "9" * 40
+    w, pending = world(tmp_path), "9" * 40  # 行に gate と pr が無いのは、前の NDF が書いた行も読むため
     reading.append_doc({"kind": "review_pending", "repo": REPO, "check": "c0", "branch": BRANCH, "commit": pending, "docs": [DESIGN]})
     if in_pr:
         w.hub.head = w.git.head = pending
         w.git.trees[pending] = w.git.trees[H1]
-    if local:
-        w.git.local.add(pending)
+    w.git.local.update([pending] if local else [])
     w.git.push_code, w.ci_status = push_code, ci
     worker = FakeWorker()
     got = w.run(worker)

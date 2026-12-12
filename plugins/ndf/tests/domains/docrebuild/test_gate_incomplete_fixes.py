@@ -1,6 +1,6 @@
-"""`ndf document-rebuild gate` が欠けで止まるときの、作業場所の外に残す記録（#5392 の決定 2、受け入れ条件 4・5）。
+"""`ndf document-rebuild gate` が欠けで止まるときの、直しの保存と作業場所の外に残す記録（#5392 の決定 1・2、受け入れ条件 1・2・4・5）。
 
-git・GitHub・worker は `test_docrebuild_gate` の偽物を使う。
+git・GitHub・worker は `test_docrebuild_gate` の偽物を使う。コミット・bundle・インデックスは偽物で確かめられないので、一時の実リポジトリを使う。
 """
 
 from __future__ import annotations
@@ -11,16 +11,32 @@ import stat
 import subprocess
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from ndf.adapters import git
 from ndf.adapters.publish import scrub
-from ndf.domains.docrebuild import cli, held_fix
+from ndf.domains.docrebuild import cli, gate_hold, held_fix
 from ndf.domains.docrebuild.drive import Precondition
+from ndf.domains.records import reading
 
-from .test_docrebuild_gate import DESIGN, H1, PLAN, REPO, FakeGit, FakeHub, FakeWorker, World, _failing_once, release_material, state
+from .test_docrebuild_gate import (
+    BRANCH,
+    DESIGN,
+    H1,
+    PLAN,
+    REPO,
+    FakeGit,
+    FakeHub,
+    FakeWorker,
+    World,
+    _failing_once,
+    _fixing,
+    release_material,
+    state,
+)
 
 __all__ = ["state"]  # 状態の保存先を test ごとに分ける autouse の fixture を、この module でも効かせる
 
@@ -255,7 +271,8 @@ def test_no_detail_file_without_outside_changes(tmp_path: Path) -> None:
     w = _world(tmp_path)
     got = w.run(FakeWorker(_failing_once(DESIGN, "第 1 の段落。")))
     assert [g["kind"] for g in got["gaps"]] == ["reader"], got
-    assert _ref(str(tmp_path)) is None and _records() == []
+    (rec,) = _records()
+    assert _ref(str(tmp_path)) is None and rec.candidates == ()
 
 
 def test_a_retry_stopped_by_outside_changes_points_at_the_detail_file(tmp_path: Path, state: Path) -> None:
@@ -330,6 +347,7 @@ def test_a_release_gate_leaves_no_check_record(tmp_path: Path) -> None:
     got = w.run(FakeWorker(edit=_touch_outside), "release", pr=7, material=material)
     assert got["cause"]["kind"] == "incomplete" and [g["kind"] for g in got["gaps"]] == ["outside"], got
     assert held_fix.records_for(SCOPE._replace(gate="release")) == [] and PLAN not in json.dumps(got, ensure_ascii=False)
+    assert w.git.pushed == [] and w.git.head == H1 and reading.doc_rows() == []
 
 
 # --- 直してよいファイルの扱いが指示と検査でそろう（受け入れ条件 4） --------------------------------------------------
@@ -374,10 +392,15 @@ def _masking(texts: Any) -> list[str]:
     return [scrub(text, False, secrets=[]).text for text in texts]
 
 
+def _raw(repo: Path, *paths: str) -> dict[str, bytes]:
+    return {path: (repo / path).read_bytes() for path in paths}
+
+
 def _check(repo: Path, text: str, known: tuple[str, ...] = (HEAD_DOC,), guard: Any = _masking, others: tuple[str, ...] = ()) -> Any:
     (repo / "doc.md").write_bytes(text.encode())
     scratch = repo.parent / "scratch"
-    got = held_fix.public_check(git.Git(repo), scratch, ["doc.md", *others], "HEAD", known, guard)
+    before = {path: HEAD_DOC.encode() if path == "doc.md" else None for path in ("doc.md", *others)}
+    got = held_fix.public_check(held_fix.find_places(git.Git(repo)), scratch, _raw(repo, "doc.md", *others), before, known, guard)
     assert list(scratch.iterdir()) == []  # 一時のオブジェクトストアと一時ファイルは残らない
     return got
 
@@ -408,17 +431,36 @@ def test_public_check_holds_without_writing_to_the_shared_store(repo: Path, line
 
 
 @pytest.mark.parametrize("link", ["docs/doc.md", "docs"])
-def test_public_check_refuses_a_document_reached_through_a_link(tmp_path: Path, link: str) -> None:
-    """候補か親のディレクトリがリンクなら、リンク先を読まずに止める。git は作業場所の根を返すだけの偽物。"""
+def test_a_document_reached_through_a_link_is_not_read(tmp_path: Path, link: str) -> None:
+    """候補か親のディレクトリがリンクなら、リンク先を読まずに、読めない理由を返す。"""
     outside, root = tmp_path / "outside", tmp_path / "repo"
     (outside / "docs").mkdir(parents=True)
     (outside / "docs" / "doc.md").write_text("利用者のファイル\n", encoding="utf-8")
     (root / link).parent.mkdir(parents=True)
     (root / link).symlink_to(outside / link)
-    fake = git.Git(root, lambda args, cwd: git.Completed(0, f"{root}\n{root}/.git/objects\n", ""))
-    with pytest.raises(Precondition, match="symlink") as caught:
-        held_fix.public_check(fake, tmp_path / "scratch", ["docs/doc.md"], "HEAD", (), _masking)
-    assert str(tmp_path) not in str(caught.value)
+    got = held_fix.read_docs(root, ["docs/doc.md"]).contents["docs/doc.md"]
+    assert isinstance(got, Precondition) and "symlink" in got.detail and str(tmp_path) not in got.detail
+
+
+def test_a_worktree_named_by_a_link_that_others_can_replace_is_not_opened(tmp_path: Path) -> None:
+    shared, theirs = tmp_path / "shared", tmp_path / "theirs"
+    shared.mkdir()
+    shared.chmod(0o777)
+    theirs.mkdir()
+    (theirs / "doc.md").write_text("別の場所の文書\n", encoding="utf-8")
+    (shared / "work").symlink_to(theirs)
+    with pytest.raises(Precondition, match="symlink"):
+        held_fix.read_docs(shared / "work", ["doc.md"])
+
+
+def test_a_worktree_replaced_while_the_worker_runs_is_not_read(tmp_path: Path) -> None:
+    root = tmp_path / "work"
+    root.mkdir()
+    before = held_fix.read_docs(root, [])
+    root.rename(tmp_path / "moved")
+    root.mkdir()
+    with pytest.raises(Precondition, match="差し替わった"):
+        held_fix.read_docs(root, [], before.root)
 
 
 @pytest.mark.parametrize(
@@ -475,147 +517,364 @@ def test_public_check_writes_nothing_when_the_visibility_cannot_be_read(repo: Pa
     assert list((repo.parent / "scratch").iterdir()) == []
 
 
-@pytest.mark.parametrize(
-    "identifier",
-    [
-        "https://wiki.example.org/a?b=1",
-        "db.internal.example.net",
-        "10.1.2.3",
-        "fd00::1:2",
-        "::1234",
-        "someone@corp.example.jp",
-        "/srv/app/config",
-        "C:\\Users\\someone",
-        "/社内/設定",
-        "acme/secret-repo",
-        "acme/next.js",
-        "abcdefgh.onion",
-        "db.corp.network",
-        "DB.INTERNAL.EXAMPLE.NET",
-        "db-1.prod",
-        "db.prod",
-        "::ffff:192.0.2.1",
-        "https://docs.example.com/guide/社内?q=設定",
-        "shop.example.co.in",
-    ],
-)
-def test_new_identifiers_returns_only_what_is_not_known(identifier: str) -> None:
-    line = f"参照先は {identifier}#1 と `{identifier}` 。"
-    assert identifier in held_fix.new_identifiers([line], ["無関係の本文"])
-    assert identifier not in held_fix.new_identifiers([line], [f"既知: {identifier} を使う。"])
+# --- 欠けで止まる前の直しの保存（決定 1、受け入れ条件 1・2）。コミットと push は偽物で確かめられないので、一時の実リポジトリを使う
+
+FIRST_DOC = f"# 設計\n\n第 1 の段落。\n\n手順は {KNOWN_URL} にある。\n"
+FIXED_DOC = f"# 設計\n\n第 1 の段落を読み手役の指摘で直した。\n\n手順は {KNOWN_URL} にある。\n"
+REQUIRED_HOST = "db.internal.example.net"
+
+
+class LocalGit(git.Git):
+    """手元の bare をリモートに持つ実リポジトリの git。GitHub の owner/name だけを決める。"""
+
+    def remote_repo(self, remote: Any = None) -> str:
+        return REPO
+
+
+def _commit_all(repo: Path, message: str) -> None:
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", message)
+
+
+@pytest.fixture
+def real(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
+    """設計 PR のブランチ `BRANCH` をチェックアウトした実リポジトリと、その bare のリモート。"""
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    origin, work = tmp_path / "origin.git", tmp_path / "work"
+    _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    _git(tmp_path, "clone", "-q", str(origin), str(work))
+    for key, value in (("user.name", "t"), ("user.email", "t@example.com")):
+        _git(work, "config", key, value)
+    (work / ".git" / "info" / "exclude").write_text("state/\n", encoding="utf-8")
+    (work / "issues").mkdir()
+    (work / REQUIREMENTS).write_text(f"# 要求\n\n接続先は {REQUIRED_HOST} である。\n", encoding="utf-8")
+    _commit_all(work, "first")
+    _git(work, "push", "-q", "origin", "HEAD:main")
+    _git(work, "switch", "-qc", BRANCH)
+    (work / DESIGN).write_text(FIRST_DOC, encoding="utf-8")
+    (work / PLAN).write_text("# 計画\n", encoding="utf-8")
+    _commit_all(work, "design")
+    _git(work, "push", "-q", "-u", "origin", BRANCH)
+    return World(work, LocalGit(work), FakeHub(head=_head(work)))  # type: ignore[arg-type]
+
+
+def _head(repo: Path, ref: str = "HEAD") -> str:
+    return _git(repo, "rev-parse", ref).strip()
+
+
+def _head_blob(repo: Path, path: str) -> str:
+    return _git(repo, "rev-parse", f"HEAD:{path}").strip()
+
+
+def _pr_head(w: World) -> str:
+    """PR の head のブランチの、リモートの今の先頭。"""
+    return _head(w.cwd.parent / "origin.git", f"refs/heads/{BRANCH}")
+
+
+def _gap_after_editing(text: str, path: str = DESIGN, *also: str) -> FakeWorker:
+    """`path` を `text` に直し（`also` のファイルも変え）、`path` の 2 回目の確かめを書かずに終える worker。"""
+
+    def edit(state_dir: Path) -> None:
+        (state_dir.parent / path).write_text(text, encoding="utf-8")
+        for other in also:
+            (state_dir.parent / other).write_text("範囲の外の変更\n", encoding="utf-8")
+
+    return FakeWorker(_failing_once(path, "第 1 の段落"), edit=edit)
+
+
+def test_no_uncommitted_fix_is_left_after_a_stop_for_a_gap(real: World) -> None:
+    """受け入れ条件 1: worker が直した文書は、欠けで止まった後の作業場所に未コミットで残らない。"""
+    got = real.run(_gap_after_editing(FIXED_DOC))
+    assert got["cause"]["kind"] == "incomplete", got
+    assert real.git.status_paths() == []
+
+    (rec,) = _records()
+    assert rec.candidates == (DESIGN,)
+
+
+def _pending() -> Any:
+    return reading.pending_review(reading.doc_rows(), REPO, BRANCH)
+
+
+def _owners(state: Path) -> list[Path]:
+    """残っている、インデックスのロックの所有の記録。ロックを取る処理の排他のファイル（`taking.lock`）は残すものなので数えない。"""
+    return list(state.glob("reading-index-locks/*/*.json"))
+
+
+def _bundles(state: Path) -> list[Path]:
+    return sorted(state.glob("reading-held/*/design-7/*/fixes.bundle"))
+
+
+@pytest.mark.parametrize("outside", [False, True], ids=["docs-only", "with-outside"])
+def test_the_fix_is_kept_as_a_commit_and_sent_to_the_design_pr(real: World, state: Path, outside: bool) -> None:
+    """受け入れ条件 2: 直した中身はコミットになって設計 PR へ届き、行と bundle が残る。CI は待たない。範囲の外の変更は送らない。"""
+    old = _head(real.cwd)
+    got = real.run(_gap_after_editing(FIXED_DOC, DESIGN, *([PLAN] if outside else [])))
+    assert got["cause"]["kind"] == "incomplete", got
+    commit = _head(real.cwd)
+    (rec,) = _records()
+    assert _head(real.cwd, "HEAD~1") == old and _pr_head(real) == commit and commit in got["cause"]["detail"]
+    assert _git(real.cwd, "show", f"{commit}:{DESIGN}") == FIXED_DOC
+    assert _git(real.cwd, "diff", "--name-only", old, commit).split() == [DESIGN]
+    assert f"NDF-Reading-Check: {rec.check}" in _git(real.cwd, "log", "-1", "--format=%B").splitlines()
+    assert real.git.status_paths() == ([PLAN] if outside else [])
+    assert real.ci == [] and not (real.cwd / ".git" / "index.lock").exists()
+    assert not list((real.cwd / "state").glob("hold-*")) and _owners(state) == []
+    row = _pending()
+    assert (row["commit"], row["pr"], row["gate"], row["docs"]) == (commit, 7, "design", [DESIGN])
+    (bundle,) = _bundles(state)
+    assert stat.S_IMODE(bundle.stat().st_mode) == 0o600
+    fresh = real.cwd.parent / "fresh"  # マージ先だけを持つ clone でも、bundle から直しを読み出せる
+    _git(real.cwd.parent, "clone", "-q", "--single-branch", "-b", "main", str(real.cwd.parent / "origin.git"), str(fresh))
+    _git(fresh, "fetch", "-q", str(bundle), "HEAD")
+    assert _head(fresh, "FETCH_HEAD") == commit
+    if not outside:
+        real.hub.head = commit
+        worker = FakeWorker()
+        again = real.run(worker)
+        assert again["outputs"]["review_again"]["commit"] == commit and worker.calls == 0, again
+
+
+def _edit_material(state_dir: Path) -> None:
+    path = state_dir / "material.md"
+    path.write_text(path.read_text(encoding="utf-8") + "\n読み手役の指摘で足した行。\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize("edit", [None, _edit_material], ids=["nothing", "material-only"])
+def test_no_commit_is_made_without_a_fixed_document(real: World, state: Path, edit: Any) -> None:
+    """文書の直しが無い欠けは、コミットも行も作らず、やり直しは読み手役へ進む。"""
+    old = _head(real.cwd)
+    got = real.run(FakeWorker(_failing_once(DESIGN, "第 1 の段落"), edit=edit))
+    assert got["cause"]["kind"] == "incomplete", got
+    assert _head(real.cwd) == old == _pr_head(real) and _pending() is None and _bundles(state) == []
+    assert [r.candidates for r in _records()] == [()]
+    worker = FakeWorker()
+    assert real.run(worker)["status"] == "ok" and worker.calls == 1
 
 
 @pytest.mark.parametrize(
-    ("identifier", "known"),
+    ("line", "kind", "value"),
     [
-        ("10.1.2.3", "10.1.2.34"),
-        ("https://docs.example.com/guide", "https://docs.example.com/guide/public"),
-        ("https://docs.example.com/guide", "https://docs.example.com/guide?a=1"),
-        ("https://docs.example.com/guide/社内", "https://docs.example.com/guide/ と https://docs.example.com/guide/公開"),
-        ("https://docs.example.com/a・社内", "https://docs.example.com/a"),
-        ("https://docs.example.com/a！社内", "https://docs.example.com/a！"),
-        ("https://docs.example.com/guideの管理画面", "https://docs.example.com/guide"),
-        ("https://docs.example.com/guide（管理画面）", "https://docs.example.com/guide"),
-        ("https://docs.example.com/guide", "https://docs.example.com/guide管理画面"),
-        ("/srv/app", "/srv/app/config"),
-        ("::ffff:192.0.2.2", "::ffff:192.0.2.1 と 192.0.2.2"),
-        ("acme/secret", "acme/secret-repo"),
+        ("接続先は db.prod.example.net である。", "new_identifier", "db.prod.example.net"),
+        ("clone は https://user:hunter2pass@example.com/x から。", "masked", "hunter2pass"),
     ],
+    ids=["new-identifier", "masked"],
 )
-def test_new_identifiers_does_not_take_a_prefix_of_a_known_value_as_known(identifier: str, known: str) -> None:
-    assert held_fix.new_identifiers([identifier], [known]) == [identifier]
+def test_a_fix_that_must_not_be_published_stays_only_in_the_worktree(real: World, state: Path, line: str, kind: str, value: str) -> None:
+    """決定 1 の手順 2: 公開前の検査で保留にした直しは、コミットも push もせず、値を結果に載せない。"""
+    old = _head(real.cwd)
+    text = f"{FIXED_DOC}\n{line}\n"
+    got = real.run(_gap_after_editing(text))
+    assert got["cause"]["kind"] == "incomplete", got
+    assert kind in got["cause"]["detail"] and DESIGN in got["cause"]["detail"]
+    assert value not in json.dumps(got, ensure_ascii=False)
+    assert _head(real.cwd) == old == _pr_head(real) and (real.cwd / DESIGN).read_text(encoding="utf-8") == text
+    assert _pending() is None and _bundles(state) == []
+    (rec,) = _records()
+    assert rec.hold == held_fix.Hold(kind, (DESIGN,))
+
+
+def test_a_held_fix_never_reaches_a_filter_that_copies_the_content(real: World) -> None:
+    """中身を別のストアへ写すフィルタ（Git LFS など）の対象の文書でも、公開前の検査で保留にした直しは写らない。"""
+    copied = real.cwd.parent / "filter-store"
+    _git(real.cwd, "config", "filter.store.clean", f"tee -a '{copied}'")
+    (real.cwd / ".git" / "info" / "attributes").write_text("*.md filter=store\n", encoding="utf-8")
+    got = real.run(_gap_after_editing(f"{FIXED_DOC}\nclone は https://user:hunter2pass@example.com/x から。\n"))
+    assert got["cause"]["kind"] == "incomplete" and "masked" in got["cause"]["detail"], got
+    assert not copied.exists() or "hunter2pass" not in copied.read_text(encoding="utf-8")
+
+
+def _fix(text: str) -> Any:
+    return lambda state_dir: (state_dir.parent / DESIGN).write_text(text, encoding="utf-8")
+
+
+def test_a_reported_fix_without_a_gap_is_committed_from_the_checked_content(real: World) -> None:
+    """欠けの無い回は、公開前の検査を通った blob を記録とコミットの両方に使い、作業場所に変更もロックの記録も残さない。"""
+    old = _head(real.cwd)
+    real.hub.on_fetch = lambda hub: setattr(hub, "head", _head(real.cwd))
+    got = real.run(FakeWorker(_fixing, edit=_fix(FIXED_DOC)))
+    assert got["status"] == "ok" and got["outputs"]["review_again"]["commit"] == _head(real.cwd) == _pr_head(real), got
+    assert _head(real.cwd, "HEAD~1") == old and _git(real.cwd, "show", f"HEAD:{DESIGN}") == FIXED_DOC
+    rows = [r["hash"] for r in reading.doc_rows() if r["kind"] == "read" and r["name"] == DESIGN]
+    assert rows[-1] == _head_blob(real.cwd, DESIGN) and real.git.status_paths() == []
+
+
+def test_a_secret_in_a_reported_fix_without_a_gap_is_not_published(real: World) -> None:
+    """報告のハッシュが文書と合っていても、公開前の検査で保留になる直しは、コミットせず、フィルタにも渡さない。"""
+    copied = real.cwd.parent / "filter-store"
+    _git(real.cwd, "config", "filter.store.clean", f"tee -a '{copied}'")
+    (real.cwd / ".git" / "info" / "attributes").write_text("*.md filter=store\n", encoding="utf-8")
+    old = _head(real.cwd)
+    got = real.run(FakeWorker(_fixing, edit=_fix(f"{FIXED_DOC}\nclone は https://user:hunter2pass@example.com/x から。\n")))
+    assert got["cause"]["kind"] == "incomplete" and [(g["kind"], g["name"]) for g in got["gaps"]] == [("masked", DESIGN)], got
+    assert "hunter2pass" not in json.dumps(got, ensure_ascii=False) and _head(real.cwd) == old == _pr_head(real)
+    assert not copied.exists() or "hunter2pass" not in copied.read_text(encoding="utf-8")
+    assert [r.hold for r in _records()] == [held_fix.Hold("masked", (DESIGN,))]
+
+
+@pytest.mark.parametrize("status", ["ok", "stopped"])
+def test_a_retry_does_not_show_an_unchecked_fix_to_git(real: World, status: str) -> None:
+    """保留にした直しと、worker が途中で止まった回の直しは、やり直しの作業場所の確かめでもフィルタに渡さない。変更が残ることは伝える。"""
+    copied = real.cwd.parent / "filter-store"
+    _git(real.cwd, "config", "filter.store.clean", f"tee -a '{copied}'")
+    (real.cwd / ".git" / "info" / "attributes").write_text("*.md filter=store\n", encoding="utf-8")
+    real.run(FakeWorker(_fixing, edit=_fix(f"{FIXED_DOC}\nclone は https://user:hunter2pass@example.com/x から。\n"), status=status))
+    worker = FakeWorker()
+    got = real.run(worker)
+    assert "変更が残っている（1 件）" in got["cause"]["detail"] and worker.calls == 0, got
+    assert not copied.exists() or "hunter2pass" not in copied.read_text(encoding="utf-8")
+    assert [r.withdrawn for r in _records()] == [status != "ok"]
+    (real.cwd / DESIGN).write_text(FIRST_DOC, encoding="utf-8")
+    assert real.run(FakeWorker())["status"] == "ok"  # 元の中身に戻せば、変更は残っていない
+
+
+def _hook(work: Path, name: str, script: str) -> None:
+    path = work / ".git" / "hooks" / name
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(f"#!/bin/sh\n{script}\n", encoding="utf-8")
+    path.chmod(0o755)
 
 
 @pytest.mark.parametrize(
-    ("line", "identifier"),
+    ("name", "script"),
     [
-        ("接続先は [fd00::1234]:443 である。", "fd00::1234"),
-        ("接続先はfd00::1234を使う。", "fd00::1234"),
-        ("fd00::1: 社内の接続先", "fd00::1"),
-        ("gateway.info:8443 へつなぐ。", "gateway.info"),
-        ("logger.info:8443 へつなぐ。", "logger.info"),
-        ("logger.info:8 へつなぐ。", "logger.info"),
-        ("`os.prod` へつなぐ。", "os.prod"),
-        ("os.build-cache.prod へつなぐ。", "os.build-cache.prod"),
-        ("Db01.test へつなぐ。", "Db01.test"),
-        ("db.example.Net へつなぐ。", "db.example.Net"),
-        ("https://docs.example.com/guideの管理画面を読む。", "https://docs.example.com/guideの管理画面を読む"),
-        ("`https://docs.example.com/guide！` を読む。", "https://docs.example.com/guide！"),
-        ("`/srv/app/config！` に置く。", "/srv/app/config！"),
-        ("pathlib.Build.zone へつなぐ。", "pathlib.Build.zone"),
-        ("接続先は *.corp.example.net である。", "corp.example.net"),
-        ("[手順](https://docs.example.com/guide/a_(社内（案）))を読む。", "https://docs.example.com/guide/a_(社内（案）)"),
-        ("（https://docs.example.com/guide/社内）を読む。", "https://docs.example.com/guide/社内"),
-        ("[https://docs.example.com/guide](https://docs.example.com/guide) を読む。", "https://docs.example.com/guide"),
-        ("一覧は **https://docs.example.com/guide** にある。", "https://docs.example.com/guide"),
+        ("pre-commit", "! git diff --cached | grep -q 読み手役の指摘で直した"),
+        ("commit-msg", '! grep -q NDF-Reading-Check "$1"'),
+        ("pre-commit", f"echo x > extra.md && git add extra.md && git rm -q --cached {PLAN}"),
     ],
+    ids=["content", "message", "rewrites-index"],
 )
-def test_new_identifiers_separates_a_value_from_the_text_around_it(line: str, identifier: str) -> None:
-    assert identifier in held_fix.new_identifiers([line], [])
+def test_a_fix_refused_by_a_commit_hook_is_not_sent(real: World, name: str, script: str) -> None:
+    """プロジェクトのフックが拒んだ直しと、フックが中身を書き換えた直しは、コミットも push もせず、作業場所に残す。"""
+    old = _head(real.cwd)
+    _hook(real.cwd, name, script)
+    got = real.run(FakeWorker(_fixing, edit=_fix(FIXED_DOC)))
+    assert got["cause"]["kind"] == "precondition" and name in got["cause"]["detail"], got
+    assert _head(real.cwd) == old == _pr_head(real) and (real.cwd / DESIGN).read_text(encoding="utf-8") == FIXED_DOC
 
 
-@pytest.mark.parametrize(
-    ("line", "known"),
-    [
-        ("https://docs.example.com/guide を読む。", "https://docs.example.com/guideにある。"),
-        ("https://docs.example.com/guide！", "https://docs.example.com/guide にある。"),
-        ("`/Program Files/社内設定` に置く。", "`/Program Files/社内設定` にある。"),
-        ("`/ndf:pr /srv/internal/config --draft` を打つ。", "`/srv/internal/config` にある。"),
-        ("`/ndf:cross-review --pr 123 --state-dir /srv/app/config` を実行する。", "`/srv/app/config` にある。"),
-        ("`/ndf:pr /Program Files/社内設定 /srv/internal/config` を打つ。", "`/Program Files/社内設定` と `/srv/internal/config` にある。"),
-        ("`https://docs.example.com/guide`を読む。", "https://docs.example.com/guide にある。"),
-        ("https://docs.example.com/guide を読む。", "https://docs.example.com/guide（手順）にある。"),
-        ("/srv/app/config！", "`/srv/app/config` にある。"),
-        ("https://docs.example.com/guide/社内 を読む。", "<https://docs.example.com/guide/社内>"),
-        ("https://docs.example.com/guideで手順を確認する。", "https://docs.example.com/guideで手順を確認する。"),
-        ("https://docs.example.com/取り扱い を読む。", "https://docs.example.com/取り扱いで手順を確認する。"),
-    ],
-)
-def test_new_identifiers_takes_a_known_value_followed_by_prose_as_known(line: str, known: str) -> None:
-    assert held_fix.new_identifiers([line], [known]) == []
+def test_a_fix_without_a_gap_is_made_from_the_tree_already_read(real: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """候補のモードと blob は、始めに読んだ tree の結果を使い回し、コミットのために読み直さない。"""
+    monkeypatch.setattr(git.Git, "tree_entries", _fail)
+    real.hub.on_fetch = lambda hub: setattr(hub, "head", _head(real.cwd))
+    assert real.run(FakeWorker(_fixing, edit=_fix(FIXED_DOC)))["status"] == "ok"
 
 
-@pytest.mark.parametrize(
-    ("line", "known"),
-    [
-        ("https://docs.example.com/guideを読む。", "https://docs.example.com/guide"),
-        ("https://docs.example.com/guideで手順を確認する。", "https://docs.example.com/guide"),
-        ("/srv/app/configに置く。", "/srv/app/config"),
-        ("`/Program Files/社内設定` に置く。", "/Program Files"),
-        ("`/app:prod data/config` に置く。", "data/config"),
-        ("`/ndf:unknown-skill data/config` を打つ。", "data/config"),
-        ("`/ndf:pr archive/internal/config` に置く。", "/srv/internal/config"),
-        ("`/ndf:pr internal/infra/config` を打ち合わせ資料に記載する。", "/srv/internal/config"),
-        ("`/ndf:pr internal/infra/config` を実行環境に置く。", "/srv/internal/config"),
-        ("`/ndf:pr internal/infra/config` と呼ぶ。", "/srv/internal/config"),
-        ("`/ndf:pr /srv/internal/config` を打つ。", "/srv/internal/public"),
-        ("`/ndf:pr data/config /Program Files/社内設定` を打つ。", "data/config"),
-        ('[手順](https://docs.example.com/guide! "手順") を読む。', "https://docs.example.com/guide"),
-        ("`/srv/app/config（社内）！` に置く。", "/srv/app/config"),
-        ("[設定](/srv/app/config（社内）) を読む。", "/srv/app/config"),
-        ("`/srv/app/config` に置く。", "`/srv/app/config（社内）`"),
-    ],
-)
-def test_new_identifiers_keeps_a_value_whose_end_is_ambiguous_or_enclosed(line: str, known: str) -> None:
-    assert held_fix.new_identifiers([line], [known]) != []
+def _make_executable(work: Path) -> None:
+    (work / DESIGN).chmod(0o755)
 
 
-def test_new_identifiers_compares_hosts_and_repositories_without_case() -> None:
-    known = ["https://github.com/Acme/Widgets/issues/3 と db.example.net"]
-    assert held_fix.new_identifiers(["acme/widgets#5 と DB.Example.Net"], known) == []
+def _stage_another_version(work: Path) -> None:
+    (work / DESIGN).write_text("# 別の中身\n", encoding="utf-8")
+    _git(work, "add", DESIGN)
+    (work / DESIGN).write_text(FIRST_DOC, encoding="utf-8")
 
 
-@pytest.mark.parametrize(
-    "line",
-    [
-        "`plugins/ndf/src/gate.py:356` と `design.md`・`settings.local.json` を直す。",
-        "`held_fix.public_check` の `run.publish()` と `logger.info` と `values[::2]`・`rows[1::2]`・`grid[:, ::2]`・`subprocess.run` を使う。",
-        "`os.getcwd`・`os.path.join`・`git.Git`・`drive.Precondition`・`json.JSONDecodeError`・`os.chown`・`pathlib.Path.cwd`・`datetime.datetime.now`・`Path.home`・`Path.read_text`・ASP.NET を使う。",
-        "`cross-review.toml` と `README.MD` と `docs/design.md` と `plugins/ndf/` を直す。CI/CD は 1/2 だけ。",
-        "保存/読み出し/削除の 3 つ。バージョンは 10.17.51、時刻は 12:34:56。</details>",
-        "`/ndf:pr docs/design.md` を実行する。`/ndf:pr docs/design.md` と入力する。`/ndf:pr docs/design.md` を呼ぶ。",
-        "`/ndf:pr` と `/ndf:pr docs/design.md` を打つ。`.ndf/project.json` と `../a/b` は相対パス。",
-    ],
-)
-def test_new_identifiers_ignores_file_names_and_code_names(line: str) -> None:
-    assert held_fix.new_identifiers([line], []) == []
+@pytest.mark.parametrize("no_doc_fix", [False, True], ids=["fixable", "not-fixable"])
+@pytest.mark.parametrize("change", [_make_executable, _stage_another_version])
+def test_a_document_changed_beyond_its_content_is_an_outside_change(real: World, state: Path, change: Any, no_doc_fix: bool) -> None:
+    """中身が同じでも、実行ビットかインデックスの変わった文書が残れば、確認を完了にしない。"""
+    got = real.run(FakeWorker(edit=lambda state_dir: change(state_dir.parent)), no_doc_fix=no_doc_fix)
+    assert got["cause"]["kind"] == "incomplete" and [g["kind"] for g in got["gaps"]] == ["outside"], got
+    assert json.loads((state / got["gaps"][0]["name"]).read_text(encoding="utf-8"))["paths"] == [DESIGN]
+
+
+def test_the_known_tip_of_the_base_is_not_resolved_again() -> None:
+    """マージ先の追跡参照があれば、取得も 2 回目の解決もしない（どちらも無い偽の git で確かめる）。"""
+    run = SimpleNamespace(remote="origin", pr=SimpleNamespace(base_ref="main"), g=SimpleNamespace(commit_or_none=lambda ref: H1))
+    assert gate_hold._merge_target_tip(run) == H1
+
+
+def test_a_converted_document_is_recorded_by_its_committed_blob(real: World) -> None:
+    """worker が変換前の中身のハッシュを書いても、記録の行は head の blob になる（次の確認が差分の元に使う）。"""
+    _git(real.cwd, "config", "core.autocrlf", "true")
+    (real.cwd / DESIGN).unlink()
+    _git(real.cwd, "checkout", "--", DESIGN)
+    assert b"\r\n" in (real.cwd / DESIGN).read_bytes()
+    assert real.run(FakeWorker())["status"] == "ok"
+    rows = [r["hash"] for r in reading.doc_rows() if r["kind"] == "read" and r["name"] == DESIGN]
+    assert rows == [_head_blob(real.cwd, DESIGN)]
+
+
+def test_a_version_staged_while_the_worker_runs_is_not_overwritten(real: World) -> None:
+    """worker が動いている間に利用者がステージした中身を、インデックスの基準にしない。"""
+    theirs = f"{FIRST_DOC}\n利用者がステージした行。\n"
+
+    def stage_then_fix(state_dir: Path) -> None:
+        (real.cwd / DESIGN).write_text(theirs, encoding="utf-8")
+        _git(real.cwd, "add", DESIGN)
+        (real.cwd / DESIGN).write_text(FIXED_DOC, encoding="utf-8")
+
+    old = _head(real.cwd)
+    got = real.run(FakeWorker(_failing_once(DESIGN, "第 1 の段落"), edit=stage_then_fix))
+    assert got["cause"]["kind"] == "precondition" and DESIGN in got["cause"]["detail"], got
+    assert _head(real.cwd) == old == _pr_head(real) and _git(real.cwd, "show", f":{DESIGN}") == theirs
+
+
+def test_the_fix_is_kept_without_the_tracking_branch_of_the_base(real: World, state: Path) -> None:
+    """マージ先の追跡参照が無く、手元のマージ先で差分を求めた作業場所でも、マージ先を取得して直しを残す。"""
+    _git(real.cwd, "branch", "-f", "main", "origin/main")
+    _git(real.cwd, "update-ref", "-d", "refs/remotes/origin/main")
+    got = real.run(_gap_after_editing(FIXED_DOC))
+    assert got["cause"]["kind"] == "incomplete" and _pr_head(real) == _head(real.cwd), got
+    assert len(_bundles(state)) == 1 and real.git.status_paths() == []
+
+
+def test_identifiers_of_the_pr_documents_and_the_requirements_are_not_new(real: World) -> None:
+    """PR の head の文書と要求仕様書にある識別子を使う直しは、保留にしない（要求仕様書は PR の差分に無くても既知）。"""
+    old = _head(real.cwd)
+    got = real.run(_gap_after_editing(f"{FIXED_DOC}\n接続先は {REQUIRED_HOST}、手順は {KNOWN_URL} を読む。\n"))
+    assert got["cause"]["kind"] == "incomplete", got
+    assert _head(real.cwd) != old and _pr_head(real) == _head(real.cwd)
+
+
+def test_a_rejected_push_leaves_the_row_and_the_bundle(real: World, state: Path) -> None:
+    hook = real.cwd.parent / "origin.git" / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    hook.chmod(0o755)
+    old = _head(real.cwd)
+    got = real.run(_gap_after_editing(FIXED_DOC))
+    commit = _head(real.cwd)
+    assert got["cause"]["kind"] == "incomplete" and commit != old == _pr_head(real), got
+    assert commit in got["cause"]["detail"] and "送れていない" in got["cause"]["detail"]
+    assert _pending()["commit"] == commit and len(_bundles(state)) == 1 and real.git.status_paths() == []
+
+
+def _fail(*args: Any) -> None:
+    raise git.GitError("ここで止める")
+
+
+def test_a_stop_before_head_moves_leaves_the_fix_in_the_worktree(real: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """決定 1（中断）: bundle を書けなければ HEAD を進めず、直しは未コミットで残る。"""
+    monkeypatch.setattr(held_fix, "write_bundle", _fail)
+    old = _head(real.cwd)
+    got = real.run(_gap_after_editing(FIXED_DOC))
+    assert got["cause"]["kind"] == "precondition", got
+    assert _head(real.cwd) == old == _pr_head(real) and _pending() is None
+    assert _git(real.cwd, "status", "--porcelain").splitlines() == [f" M {DESIGN}"]
+
+
+@pytest.mark.parametrize("gap", [True, False], ids=["gap", "no-gap"])
+def test_a_stop_after_head_moves_leaves_what_a_retry_needs(real: World, state: Path, monkeypatch: pytest.MonkeyPatch, gap: bool) -> None:
+    """決定 1（中断）: HEAD を進めた直後に止まると、候補のインデックスだけが古い。ロックは残らない。
+
+    欠けの無い回も、NDF の直しだと見分けるための記録とコミットの行を残す。bundle は欠けで止まる回だけが作る。"""
+    old = _head(real.cwd)
+    move = held_fix.move_head
+
+    def move_then_stop(*args: Any, **kwargs: Any) -> Any:
+        done = move(*args, **kwargs)
+        if "git_dir" not in kwargs:  # 作業場所の HEAD を進めた直後（bundle の一時のリポジトリの HEAD では止めない）
+            _fail()
+        return done
+
+    monkeypatch.setattr(held_fix, "move_head", move_then_stop)
+    got = real.run(_gap_after_editing(FIXED_DOC, DESIGN, PLAN) if gap else FakeWorker(_fixing, edit=_fix(FIXED_DOC)))
+    assert got["cause"]["kind"] == "precondition", got
+    assert len(_bundles(state)) == int(gap) and _pending() is None and not (real.cwd / ".git" / "index.lock").exists()
+    (rec,) = _records()
+    assert (rec.head, rec.candidates, len(rec.index), rec.withdrawn) == (old, (DESIGN,), 1, False)
+    assert f"NDF-Reading-Check: {rec.check}" in _git(real.cwd, "log", "-1", "--format=%B").splitlines()
+    assert _git(real.cwd, "diff", "--name-only", "HEAD").split() == ([PLAN] if gap else [])
+    assert _git(real.cwd, "diff", "--cached", "--name-only").split() == [DESIGN]

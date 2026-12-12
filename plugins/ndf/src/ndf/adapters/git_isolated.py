@@ -1,10 +1,11 @@
-"""利用者とリポジトリの設定・属性を読まない git の作業場所を作る（`ndf.adapters.git` の行数の上限のため分けた）。"""
+"""利用者とリポジトリの設定・属性を読まない git の作業場所と、HEAD を旧値つきで進める操作（`ndf.adapters.git` の行数の上限のため分けた）。"""
 
 from __future__ import annotations
 
 import os
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 
 def isolated_env(root: Path, objects: Path, id_length: int, base: Mapping[str, str]) -> dict[str, str]:
@@ -42,3 +43,16 @@ def isolated_env(root: Path, objects: Path, id_length: int, base: Mapping[str, s
 def object_store_env(objects: Path, alternates: Path) -> dict[str, str]:
     """オブジェクトを `objects` へ書き、`alternates` のオブジェクトは読むだけにする git の環境変数。"""
     return {"GIT_OBJECT_DIRECTORY": str(objects), "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(alternates)}
+
+
+def index_env(index: Path) -> dict[str, str]:
+    """インデックスに `index` を使う git の環境変数。"""
+    return {"GIT_INDEX_FILE": str(index)}
+
+
+def move_head(g: Any, new: str, old: str | None, *options: str, git_dir: Path | None = None) -> Any:
+    """`ndf.adapters.git.Git` の `g` の HEAD を `new` へ進め、結果（`git.Completed`）はそのまま返す。ブランチの上ならブランチが進む。
+
+    `old` があれば、今の値が `old` のときだけ進める。`git_dir` があれば、そのリポジトリの HEAD を進める。"""
+    where = [] if git_dir is None else ["--git-dir", str(git_dir)]
+    return g.attempt(*where, "update-ref", *options, "HEAD", new, *([] if old is None else [old]))

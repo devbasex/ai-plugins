@@ -24,7 +24,7 @@ from ndf.adapters.github import GitHub, GitHubError
 from ndf.adapters.publish import Publisher, Steady, SteadySecret, redacted_pattern
 from ndf.contracts import result
 from ndf.core import branch_strategy, issue_docs
-from ndf.domains.docrebuild import drive, held_fix
+from ndf.domains.docrebuild import drive, gate_hold, held_fix
 from ndf.domains.docrebuild import gate_decide as gd
 from ndf.domains.docrebuild.drive import Precondition, Stop
 from ndf.domains.records import mvv, pull_view, reading
@@ -114,6 +114,8 @@ class Plan:
     expected: str
     start: str
     docs: dict[str, str]
+    # 文書の、固定した head のモード
+    modes: dict[str, str] = field(default_factory=dict)
     targets: list[Read] = field(default_factory=list)
     fixable: list[str] = field(default_factory=list)
     title_file: Optional[Path] = None
@@ -123,6 +125,8 @@ class Plan:
     # 読み手役に見せず目印に置き換えた変更点のブロック（`--gate release`。#4882）と、material.md を戻し終えたか
     kept_notes: tuple[str, ...] = ()
     masked: bool = False
+    # 文書の、worker の前と後の中身（`drive_gate` が worker の前後に読む）
+    seen: gate_hold.DocState = field(default_factory=gate_hold.DocState)
     # 文書を直してよいファイルに入れるか（`--no-doc-fix` か `--reviewed` があれば偽。#5262）
     doc_fix: bool = True
 
@@ -268,7 +272,8 @@ def same_tree(run: Run) -> None:
     if run.args.gate != DESIGN:
         return
     try:
-        here, dirty = run.g.rev_parse("HEAD"), run.g.status_paths()
+        here = run.g.rev_parse("HEAD")
+        dirty = gate_hold.uncommitted_paths(run, here)
     except git.GitError as exc:
         raise Precondition(f"作業場所を読めない: {exc}") from None
     if here != run.pr.head_sha or dirty:
@@ -402,8 +407,8 @@ def gate_doc(path: str) -> bool:
     return issue_docs.requirements_issue(path) is not None or GATE_DESIGNS.match(path) is not None
 
 
-def gate_docs(run: Run) -> dict[str, str]:
-    """設計 PR の文書と、固定した head の blob の SHA。head か作業場所で通常ファイルでない文書があれば `Precondition`。"""
+def gate_docs(run: Run) -> dict[str, tuple[str, str]]:
+    """設計 PR の文書と、固定した head のモードと blob の SHA。head か作業場所で通常ファイルでない文書があれば `Precondition`。"""
     _, changed = drive.start_and_changes(run.g, run.pr.base_ref, run.remote)
     paths = sorted(p for p in changed if gate_doc(p))
     if not paths:  # パスを渡さない ls-tree は根の全件を返す
@@ -417,7 +422,7 @@ def gate_docs(run: Run) -> dict[str, str]:
         if path not in entries or entries[path][0] not in git.REGULAR_MODES:
             raise Precondition(f"文書 {path} が PR の head で通常ファイルでないので読ませない")
         doc_file(run, path)
-    return {path: entries[path][2] for path in paths}
+    return {path: (entries[path][0], entries[path][2]) for path in paths}
 
 
 def doc_file(run: Run, path: str) -> Path:
@@ -441,7 +446,7 @@ def plan_reads(run: Run, rows: Sequence[Mapping[str, Any]], facts: Optional[form
     start = run.publishable(start)
     shown, kept = reading.mask_notes(start) if run.notes_masked else (start, ())
     material = _put_file(run.state(MATERIAL_FILE), shown)
-    docs = gate_docs(run) if args.gate == DESIGN else {}
+    entries = gate_docs(run) if args.gate == DESIGN else {}
     # `--reviewed` は設計のレビューへ 1 回戻した後にだけ渡るので、文書を直させない（戻すのは 1 回まで。#5262）
     doc_fix = not args.no_doc_fix and args.reviewed is None
     plan = Plan(
@@ -450,7 +455,8 @@ def plan_reads(run: Run, rows: Sequence[Mapping[str, Any]], facts: Optional[form
         material,
         expected,
         start,
-        docs,
+        {path: blob for path, (_, blob) in entries.items()},
+        modes={path: mode for path, (mode, _) in entries.items()},
         kept_notes=kept,
         masked=run.notes_masked,
         doc_fix=doc_fix,
@@ -556,23 +562,15 @@ def gate_prompt(run: Run, plan: Plan, facts: Path) -> str:
 # --- 手順 4〜5: worker に読ませ、直したものを確かめる ----------------------------------------------------------
 
 
-def current_hash(run: Run, plan: Plan, name: str) -> str:
-    """対象の今の中身のハッシュ（文書は作業場所の blob、承認資料はファイル全体の SHA-256、質問の文は質問のキー）。"""
-    if name == reading.QUESTION:
-        return plan.key
-    if name == reading.MATERIAL:
-        return reading.sha256(_file_text(plan.material))
-    doc_file(run, name)
-    try:
-        return run.g.run("hash-object", "--", name).strip()
-    except git.GitError as exc:
-        raise Precondition(f"{name} の blob を読めない: {exc}") from None
+def current_hash(plan: Plan, name: str) -> str:
+    """文書のほかの対象の、今の中身のハッシュ（承認資料はファイル全体の SHA-256、質問の文は質問のキー）。"""
+    return plan.key if name == reading.QUESTION else reading.sha256(_file_text(plan.material))
 
 
-def dirty_files(run: Run) -> dict[str, Optional[str]]:
-    """作業場所の未コミットの変更のパスと、その中身の SHA-256（ファイルとして読めないパスは None）。"""
+def dirty_files(run: Run, plan: Plan) -> dict[str, Optional[str]]:
+    """作業場所の未コミットの変更のパスと、その中身の SHA-256（ファイルとして読めないパスは None）。設計 PR の文書は `plan.seen` が比べるので除く。"""
     try:
-        paths = run.g.status_paths()
+        paths = gate_hold.status_without(run.g, list(plan.docs))
     except git.GitError as exc:
         raise Precondition(f"作業場所の変更を読めない: {exc}") from None
     return {p: _digest(run.args.cwd / p) for p in paths}
@@ -585,17 +583,17 @@ def _digest(path: Path) -> Optional[str]:
         return None
 
 
-def verify_worker(run: Run, plan: Plan, report: Mapping[str, Any], before: Mapping[str, Optional[str]]) -> dict[str, Mapping[str, Any]]:
+def verify_worker(run: Run, plan: Plan, report: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
     """設計書の手順 5 の確かめ。対象の名前から記録を返す。`not_run` は `Precondition`、欠けは `Incomplete`。"""
     metrics = report["metrics"] if isinstance(report.get("metrics"), Mapping) else {}
     raw = metrics["readers"] if isinstance(metrics.get("readers"), list) else []
     found = {r["name"]: r for r in raw if isinstance(r, Mapping) and isinstance(r.get("name"), str)}
-    found.update({t.name: _as_whole(run, plan, t, found[t.name]) for t in plan.targets if t.partial and t.name in found})
+    found.update({t.name: _as_whole(plan, t, found[t.name]) for t in plan.targets if t.name in plan.docs and t.name in found})
     not_run = [t.name for t in plan.targets if t.name in found and found[t.name].get("verdict") == gd.NOT_RUN]
     if not_run:
         raise Precondition(drive.not_run_detail("対象", not_run))
-    gaps = [g for g in (_target_gap(run, plan, t, found) for t in plan.targets) if g is not None]
-    gaps.extend(_outside_fixable(run, plan, before))
+    outside = _outside_fixable(run, plan)  # 公開前の検査（`_target_gap`）で止まっても、範囲の外の変更の記録を残す
+    gaps = [g for g in (_target_gap(run, plan, t, found) for t in plan.targets) if g is not None] + outside
     # ハッシュは目印の形で照らし終えた。ここから先は変更点のブロックを戻した形で確かめる
     if _unmask_material(run, plan) is None:
         gaps.append({"kind": reading.MATERIAL, "name": reading.MATERIAL, "reason": "変更点の目印を変えた"})
@@ -608,6 +606,8 @@ def verify_worker(run: Run, plan: Plan, report: Mapping[str, Any], before: Mappi
         gaps.append({"kind": reading.MATERIAL, "name": reading.MATERIAL, "reason": "PR の本文から写した行を変えた（変更要求は 1 回まで）"})
     if plan.title_file is None and run.state(TITLE_FILE).exists():
         gaps.append({"kind": "title", "name": TITLE_FILE, "reason": "題の案を書いてよいと決めていない"})
+    # 欠けがあれば `hold_fixes` が検査する。無くても、検査を通らない直しを公開しない
+    gaps = gaps or plan.seen.held_gaps(run)
     if gaps:
         raise Incomplete(gaps)
     return {t.name: found[t.name] for t in plan.targets}
@@ -636,29 +636,36 @@ def _leave_unmasked(run: Optional[Run], plan: Optional[Plan]) -> None:
         log.warning("承認資料の変更点のブロックを戻せなかった", extra={"error": type(exc).__name__})
 
 
-def _as_whole(run: Run, plan: Plan, t: Read, rec: Mapping[str, Any]) -> Mapping[str, Any]:
-    """抜き出しを読ませた文書の記録の、確かめのハッシュを文書の全体の blob に読み替える（#4599）。
+def _as_whole(plan: Plan, t: Read, rec: Mapping[str, Any]) -> Mapping[str, Any]:
+    """文書の記録の、確かめのハッシュを文書の全体のものに読み替える（#4599）。
 
-    worker は読ませたファイル（抜き出し）のハッシュを書くことがある。作った時点の抜き出しのハッシュは抜き出しの元の head の blob に、
-    文書の今の中身から作り直した抜き出しのハッシュは今の blob に読み替える。どちらでもない値は読み替えず、変わったかの判定に任せる。
+    worker は、読ませたファイルの、Git の変換を当てないハッシュを書く。直す前の文書の全体のハッシュは、元の head の blob に読み替える。
+    抜き出しなら、作った時点の抜き出しのハッシュは元の head の blob に、文書の今の中身から作り直した抜き出しのハッシュは今の全体の
+    ものに読み替える。どれでもない値は読み替えず、変わったかの判定に任せる。
     抜き出しのファイルは読み直さない（worker が書き換えても、読ませていない中身で読み替えない）。文書はバイト列から読む（改行を変えない）。
-    記録の行は文書の全体の blob で書く（次の確認が差分の元に使う）。"""
-    checks = rec["checks"] if isinstance(rec.get("checks"), list) else None
-    if t.old is None or t.part_blob is None or checks is None:
+    今の中身の変換しないハッシュは、確かめが済んだ後に blob へ読み替える（`_as_blobs`。次の確認が差分の元に使う）。"""
+    whole = plan.seen.head_ids(t.name)
+    if t.old is not None and t.part_blob is not None:
+        now = plan.seen.current(t.name).decode("utf-8", "replace")
+        now_id = plan.seen.raw_id(t.name) if t.name in plan.seen.changed() else plan.docs[t.name]
+        whole |= {t.part_blob: plan.docs[t.name], mvv.blob_id(gd.changed_part(t.old, now).encode("utf-8"), len(now_id)): now_id}
+    return _with_hashes(rec, whole)
+
+
+def _with_hashes(rec: Mapping[str, Any], names: Mapping[str, str]) -> Mapping[str, Any]:
+    """記録の確かめのハッシュのうち、`names` にあるものを読み替えた記録。"""
+    if not isinstance(rec.get("checks"), list):
         return rec
-    try:
-        now = doc_file(run, t.name).read_bytes().decode("utf-8", "replace")
-    except OSError as exc:
-        raise Precondition(f"{t.name} を読めない: {exc.strerror or exc}") from None
-    whole = {
-        t.part_blob: plan.docs[t.name],
-        mvv.blob_id(gd.changed_part(t.old, now).encode("utf-8"), len(plan.docs[t.name])): current_hash(run, plan, t.name),
-    }
     renamed = [
-        {**c, "hash": whole[c["hash"]]} if isinstance(c, Mapping) and isinstance(c.get("hash"), str) and c["hash"] in whole else c
-        for c in checks
+        {**c, "hash": names[c["hash"]]} if isinstance(c, Mapping) and isinstance(c.get("hash"), str) and c["hash"] in names else c
+        for c in rec["checks"]
     ]
     return {**rec, "checks": renamed}
+
+
+def _as_blobs(plan: Plan, found: Mapping[str, Mapping[str, Any]], hashes: Mapping[str, str]) -> dict[str, Mapping[str, Any]]:
+    """文書の記録のうち、今の中身の変換しないハッシュを、今の blob `hashes` に読み替える。"""
+    return {n: _with_hashes(rec, {plan.seen.raw_id(n): hashes[n]}) if n in plan.docs else rec for n, rec in found.items()}
 
 
 def _target_gap(run: Run, plan: Plan, t: Read, found: Mapping[str, Mapping[str, Any]]) -> Optional[dict[str, str]]:
@@ -667,27 +674,34 @@ def _target_gap(run: Run, plan: Plan, t: Read, found: Mapping[str, Mapping[str, 
     # 質問の文も同じ（#4621）。読ませるファイルは直してよいファイルに入らず、題の案は質問の文を変えず変更要求の材料になる
     fixed_never = (t.name in plan.docs and t.name not in plan.fixable) or (t.name == reading.QUESTION and str(t.file) not in plan.fixable)
     why = "記録が無い" if rec is None else gd.record_gap(rec, one_fail_ends=fixed_never)
-    if why is None and rec is not None and rec["checks"][-1]["hash"] != current_hash(run, plan, t.name):
+    if why is None and rec is not None and not _read_last(run, plan, t.name, rec["checks"][-1]["hash"]):
         why = "最後に読ませた後に中身が変わった"
     return None if why is None else {"kind": "reader", "name": t.name, "reason": why}
 
 
-def _outside_fixable(run: Run, plan: Plan, before: Mapping[str, Optional[str]]) -> list[dict[str, str]]:
-    """worker が、直してよいファイルの外を変えていれば、その欠け（1 件にまとめる）。起動の前からある変更（`before`）は、中身が同じなら数えない。
+def _read_last(run: Run, plan: Plan, name: str, claimed: str) -> bool:
+    """worker が最後の確かめに書いたハッシュ `claimed` が、対象の今の中身のものか。"""
+    return plan.seen.matches(run, name, claimed) if name in plan.docs else claimed == current_hash(plan, name)
+
+
+def _outside_fixable(run: Run, plan: Plan) -> list[dict[str, str]]:
+    """worker が、直してよいファイルの外を変えていれば、その欠け（1 件にまとめる）。起動の前からある変更（`plan.seen.dirty`）は、中身が同じなら数えない。
+    設計 PR の文書は、実行ビットかインデックスの変化も数える（`DocState.changed_beyond_contents`）。
 
     パスは作業場所の外の詳細のファイルにだけ書き、設計のゲートでは、`retry` が参照を引けるよう確認の記録も書く（#5392 の決定 2）。
     書けなければ、変更が作業場所に残っていることを停止の理由に載せる。片付けずに `retry` を打つと、設計のゲートは `same_tree` で
-    止まるが、リリースのゲートは止まらず、残った変更を前からある変更として扱う（`before`）ので、停止の理由でそれも伝える。"""
-    after = dirty_files(run)
+    止まるが、リリースのゲートは止まらず、残った変更を前からある変更として扱うので、停止の理由でそれも伝える。"""
+    before, after = plan.seen.dirty, dirty_files(run, plan)
     changed = {p for p in {*before, *after} if p not in before or p not in after or before[p] != after[p]}
-    outside = sorted(changed.difference(plan.fixable))
+    changed.update(plan.seen.changed())
+    outside = sorted(changed.difference(plan.fixable).union(plan.seen.changed_beyond_contents()))
     if not outside:
         return []
     found = held_fix.Outside(run.check, run.args.gate, run.pr.number, str(run.args.cwd), tuple(outside))
     try:
         name = held_fix.write_outside(run.repo, found)
         if run.args.gate == DESIGN:
-            held_fix.write_check_record(run.repo, _check_record(run, plan, changed))
+            held_fix.write_check_record(run.repo, _check_record(run, plan))
     except OSError as exc:
         unseen = "。片付けずに実行し直すと、残った変更は前からある変更として扱われ、確認は止まらずに進む"
         raise Precondition(
@@ -698,26 +712,27 @@ def _outside_fixable(run: Run, plan: Plan, before: Mapping[str, Optional[str]]) 
     return [{"kind": OUTSIDE, "name": name, "reason": _outside_detail(run.check, name, len(outside))}]
 
 
-def _check_record(run: Run, plan: Plan, changed: Collection[str]) -> held_fix.CheckRecord:
+def _check_record(run: Run, plan: Plan) -> held_fix.CheckRecord:
     """確認の記録。候補は、設計 PR の文書のうち直してよいファイルで、確認の前と中身が違うもの。"""
-    candidates = tuple(p for p in plan.docs if p in plan.fixable and p in changed)
-    pr = run.pr
-    return held_fix.CheckRecord(run.check, run.args.gate, pr.number, pr.head_sha, str(run.args.cwd), tuple(plan.fixable), candidates)
+    seen = plan.seen
+    candidates = tuple(p for p in seen.changed() if p in plan.fixable)
+    pr, lines, originals = run.pr, seen.index_lines(candidates), seen.originals(candidates)
+    where = str(run.args.cwd)
+    return held_fix.CheckRecord(
+        run.check, run.args.gate, pr.number, pr.head_sha, where, tuple(plan.fixable), candidates, lines, originals=originals
+    )
 
 
 # --- 手順 6〜8 --------------------------------------------------------------------------------------------
 
 
-def push_fixed(run: Run, docs: Sequence[str]) -> str:
-    """再レビュー待ちの行を書いてから、直した文書をコミットして push し、CI を待つ。push したコミットを返す。"""
+def push_fixed(run: Run, plan: Plan, rec: held_fix.CheckRecord, blobs: Mapping[str, str]) -> str:
+    """直した文書（パスから、公開前の検査を通った blob）をコミットし、再レビュー待ちの行を書いてから push し、CI を待つ。コミットを返す。"""
     try:
-        run.g.run("add", "--", *docs)
-        run.g.run("commit", "-m", f"Docs: 読み手役の指摘で設計 PR の文書を直す（#{run.pr.number}）", "--", *docs)
-        commit = run.g.rev_parse("HEAD")
+        commit = gate_hold.commit_fixes(run, plan.seen, rec, blobs)
     except git.GitError as exc:
         raise Precondition(f"直した文書をコミットできない: {exc}") from None
-    row = {"kind": "review_pending", "repo": run.repo, "check": run.check, "branch": run.pr.head_ref, "commit": commit, "docs": list(docs)}
-    reading.append_doc(row)
+    gate_hold.write_review_pending(run, commit, tuple(blobs))
     _push_head(run, commit)
     _wait_ci(run)
     return commit
@@ -855,28 +870,40 @@ def drive_gate(
             _leave_unmasked(run, plan)
             return result.stopped(TOOL, "precondition", f"{stale}。release-steps materials で資料を作り直してから打ち直す")
         log.info("承認の前の確認で読ませるものを決めた", extra={"head": run.pr.head_sha, "targets": len(plan.targets)})
-        found: dict[str, Mapping[str, Any]] = {}
         if plan.targets:
-            before = dirty_files(run)
+            fixable = tuple(p for p in plan.docs if p in plan.fixable)
+            plan.seen = gate_hold.DocState(plan.docs, plan.modes, fixable, dirty_files(run, plan), held_fix.read_docs(args.cwd, plan.docs))
             out, result_file = drive.run_worker_at(args.state_dir, args.cwd, WORK_KIND, gate_prompt(run, plan, write_facts(run)), runner)
             log.info("読み手役の worker が終えた", extra={"worker_status": out.get("status")})
+            plan.seen.read_after(run)
+            gate_hold.keep_record(run, _check_record(run, plan), finished=out.get("status") == result.OK)
             stopped, report = drive.worker_report(out, result_file)
             if stopped is not None:
                 _leave_unmasked(run, plan)
                 return stopped
-            found = verify_worker(run, plan, report, before)
-        else:
-            _unmask_material(run, plan)  # 読み手役が触っていないので必ず戻せる
-        return complete_check(run, plan, found)
+            return _check_report(run, plan, report)
+        _unmask_material(run, plan)  # 読み手役が触っていないので必ず戻せる
+        return complete_check(run, plan, {})
     except Incomplete as exc:
         _leave_unmasked(run, plan)
-        return result.stopped(TOOL, exc.kind, exc.detail, gaps=exc.gaps)
+        return gate_hold.gap_result(exc)
     except Stop as exc:
         _leave_unmasked(run, plan)
         return result.stopped(TOOL, exc.kind, exc.detail, warnings=run.warnings if run is not None else None)
     except (git.GitError, reading.ReadingInvalid, OSError) as exc:
         _leave_unmasked(run, plan)
         return result.stopped(TOOL, "precondition", f"記録か作業場所を読み書きできない: {exc}")
+
+
+def _check_report(run: Run, plan: Plan, report: Mapping[str, Any]) -> dict[str, Any]:
+    """worker の報告を確かめて手順 9 まで進める。設計のゲートで欠けがあれば、直してよい文書の直しを残してから止める（#5392）。"""
+    try:
+        found = verify_worker(run, plan, report)
+    except Incomplete as exc:
+        if run.args.gate != DESIGN:
+            raise
+        return gate_hold.hold_fixes(run, plan.seen, _check_record(run, plan), exc, _push_head)
+    return complete_check(run, plan, found)
 
 
 def complete_check(run: Run, plan: Plan, found: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
@@ -888,7 +915,8 @@ def complete_check(run: Run, plan: Plan, found: Mapping[str, Mapping[str, Any]])
     masked = run.notes_masked
     shown = reading.mask_notes(draft)[0] if masked else draft
     raised = {name: gd.quotes_of(rec["checks"][-1]) for name, rec in found.items() if rec["verdict"] == gd.FAIL}
-    hashes = {reading.QUESTION: plan.key, reading.MATERIAL: reading.sha256(shown), **_doc_hashes(run, plan)}
+    hashes = {reading.QUESTION: plan.key, reading.MATERIAL: reading.sha256(shown), **plan.docs, **plan.seen.checked(run)[0]}
+    found = _as_blobs(plan, found, hashes)
     contents = {reading.QUESTION: gd.question_text(plan.questions), reading.MATERIAL: shown}
     contents.update({path: _file_text(doc_file(run, path)) for path in plan.docs})
     parts = {t.name: _file_text(t.file) if t.partial else None for t in plan.targets}
@@ -901,9 +929,10 @@ def complete_check(run: Run, plan: Plan, found: Mapping[str, Mapping[str, Any]])
     remained = [r for r in rows if r["verdict"] == reading.REMAINED]
     section = reading.remained_section(remained)
     final = Final(draft + section, section, rows, masked)
-    fixed_docs = [p for p in plan.docs if p in plan.fixable and hashes[p] != plan.docs[p]]
+    fixed_docs = {p: hashes[p] for p in plan.docs if hashes[p] != plan.docs[p]}
+    rec = gate_hold.only_committed(run, _check_record(run, plan), fixed_docs)
     targets = _send_back_targets(run, plan, draft)
-    head = push_fixed(run, fixed_docs) if fixed_docs else run.pr.head_sha
+    head = push_fixed(run, plan, rec, fixed_docs) if fixed_docs else run.pr.head_sha
     # 読ませず、push も投稿もしないなら初回の取得を使う（最新の状態は提示の直前の突き合わせが確かめる）
     posting = run.body_route and not reading.comment_has(run.pr.comments, reading.sha256(final.text))
     now = run.pr if not (plan.targets or fixed_docs or posting) else refetch_check(run, head)
@@ -913,7 +942,7 @@ def complete_check(run: Run, plan: Plan, found: Mapping[str, Mapping[str, Any]])
         post_material(run, now, final.text)
     check = write_records(run, plan, final, head, bool(fixed_docs))
     if fixed_docs:
-        return _review_again(run.check, head, fixed_docs)
+        return _review_again(run.check, head, list(fixed_docs))
     _put_file(plan.material, final.text)
     material = {"path": str(plan.material), "sha256": final.sha256, "file_sha256": final.file_sha256}
     outputs = {"questions": str(run.state(QUESTIONS_FILE)), "head": head, reading.MATERIAL: material, "check": check}
@@ -945,8 +974,3 @@ def _send_back_targets(run: Run, plan: Plan, draft: str) -> list[str]:
     if gd.body_edited(run.publishable(gd.strip_marks(run.pr.body, plan.expected)), draft):
         out.append(BODY)
     return out
-
-
-def _doc_hashes(run: Run, plan: Plan) -> dict[str, str]:
-    """文書の今の blob（直してよい文書は作業場所の中身、ほかは固定した head の blob）。"""
-    return {path: current_hash(run, plan, path) if path in plan.fixable else blob for path, blob in plan.docs.items()}

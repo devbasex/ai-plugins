@@ -72,6 +72,8 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `reading-checks` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `reading-checks.jsonl` | record | — | 読み手役が確認した記録（#4285） | kept | 内部（予告なく変えてよい） |
 | `reading-docs` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `reading-docs.jsonl` | record | — | 読み手役に読ませたものの記録（#4446） | kept | 内部（予告なく変えてよい） |
 | `reading-hold` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `reading-held/<repo>/<gate>-<n>/<id>/record.json` | record | — | 承認の前の確認の記録（ndf document-rebuild gate。#5392）。`<id>` は、確認を起動するたびに発行する ID。所有者だけが読める | cleanup | 内部（予告なく変えてよい） |
+| `reading-index-lock` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `reading-index-locks/<repo>/<id>.json` | exchange | — | 承認の前の確認が作業場所のインデックスのロックを持つ間の所有の記録（#5392）。所有者だけが読める。`<id>` は、確認を起動するたびに発行する ID | run | 内部（予告なく変えてよい） |
+| `reading-index-lock-guard` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `reading-index-locks/<repo>/taking.lock` | exchange | — | 承認の前の確認が、インデックスのロックを取る処理（失効したロックの回収を含む）の排他に使うロック（#5392。リポジトリごとに 1 つ） | kept | 内部（予告なく変えてよい） |
 | `reading-materials` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `reading-materials/<repo>/<gate>-<n>.md` | record | — | 読み手役に読ませた承認資料のコピー（#4446。PR ごとに最後の 1 つ） | cleanup | 内部（予告なく変えてよい） |
 | `reading-outside` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `reading-held/<repo>/<gate>-<n>/<id>/outside-paths.json` | record | — | 承認の前の確認で見つけた、直してよいファイルの外の変更のパス（#5392。共有される結果には件数とこの名前だけを載せる。所有者だけが読める）。`<id>` は、確認を起動するたびに発行する ID | cleanup | 内部（予告なく変えてよい） |
 | `relay-auth-held` | `relay-accounts` state:relay/accounts | `held.json` | measured | — | 中継のラッパー（M3b） | replaced | 内部（予告なく変えてよい） |
