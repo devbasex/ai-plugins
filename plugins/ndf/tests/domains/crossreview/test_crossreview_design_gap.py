@@ -98,8 +98,16 @@ def test_a_design_gap_without_its_basis_is_a_deferral_without_a_reason_and_stays
 
 @pytest.mark.parametrize(
     ("docs", "decision"),
-    [((), DECISION), (DOCS, "顧客甲のための決定"), (DOCS, "other.md: セクション A"), (DOCS, "doc.md"), (DOCS, "doc.md.bak: セクション A")],
-    ids=["no-design", "free-text", "another-document", "no-heading", "longer-name"],
+    [
+        ((), DECISION),
+        (DOCS, "顧客甲のための決定"),
+        (DOCS, "other.md: セクション A"),
+        (DOCS, "doc.md"),
+        (DOCS, "doc.md.bak: セクション A"),
+        (DOCS, "doc.md補足: セクション A"),
+        (DOCS, "doc.md 補足.md: セクション A"),
+    ],
+    ids=["no-design", "free-text", "another-document", "no-heading", "longer-name", "japanese-name", "spaced-name"],
 )
 def test_a_design_gap_that_names_no_given_design_is_not_settled(docs: tuple[str, ...], decision: str) -> None:
     """承認済みの設計を渡していない起動と、渡した文書の決定を挙げない応答は、理由の無い見送りの欠けにして収束させない。"""

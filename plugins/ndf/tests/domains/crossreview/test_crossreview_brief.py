@@ -11,7 +11,7 @@ from typing import NamedTuple
 
 import pytest
 
-from ndf.domains.crossreview import cli, cli_brief, criteria_decide, fix_brief, reviewed_pr, settings
+from ndf.domains.crossreview import cli, cli_brief, criteria_decide, fix_brief, reviewed_pr, settings, store
 
 from ._repos import BRANCH, Repos, commit, run_cli, sh
 from .test_crossreview_run import PR, Fake, _run
@@ -78,6 +78,9 @@ def test_run_hands_the_inputs_to_both_prompts_and_brief_writes_the_same_lines(
     if purpose == "design":
         monkeypatch.setattr(cli, "_every_section", lambda p: p == "design")
     fake = _finding_once(tmp_path)
+    # 担当が動いている間に run が中断しても `--from-run` が読めるよう、渡した文書は起動の時点で状態にある
+    state, decide = store.state_pr(fake.state_dir, PR), fake.decide
+    fake.decide = lambda fid: decide(fid) if store.BRIEF_DOCS in store.read_state(state) else None
     code, got = _run(capsys, monkeypatch, fake, work.wt, *_inputs(work), "--purpose", purpose)
     assert (code, got["status"]) == (0, "ok"), got
     fixer, reviewer = fake.fix_argv[-1], _reviewer_prompt(fake)
@@ -93,7 +96,7 @@ def test_run_hands_the_inputs_to_both_prompts_and_brief_writes_the_same_lines(
     code, wrote = _brief(capsys, work, out, *_inputs(work), "--purpose", purpose)
     assert (code, wrote["outputs"]["brief"]) == (0, str(out)), wrote
     text = out.read_text(encoding="utf-8")
-    assert text.startswith(f"<!-- ndf-cross-review-brief -->\n# PR #{PR} の修正の入力 <!-- sha256:")
+    assert text.startswith(f"<!-- ndf-cross-review-brief -->\n# PR #{PR} の修正の入力\n")
     assert _body(out) in fixer
     # 担当を起動せずに前回の結果を返した run は、渡していない文書を記録しない
     launches = len(fake.launches)
@@ -101,17 +104,17 @@ def test_run_hands_the_inputs_to_both_prompts_and_brief_writes_the_same_lines(
     assert len(fake.launches) == launches
     # run の後に HEAD と作業場所が変わっても、run が選んだ文書を使えば同じ入力になる
     commit(work.wt, DESIGN, "# run の後に変えた\n", "run の後の変更")
-    before = out.read_text(encoding="utf-8")
     again = ("--from-run", "--state-dir", str(fake.state_dir), "--purpose", purpose)
-    code, wrote = _brief(capsys, work, out, *_inputs(work), *again, "--repo", "o/r")
-    assert code == 0 and out.read_text(encoding="utf-8") == before, wrote
+    later = tmp_path / "later.md"
+    code, wrote = _brief(capsys, work, later, *_inputs(work), *again, "--repo", "o/r")
+    assert code == 0 and later.read_text(encoding="utf-8") == text, wrote
     # 選ぶのに使った引数か対象のリポジトリが run と違えば、その記録を使わない
     for extra in (["--issue", "8", "--repo", "o/r"], [*_inputs(work), "--repo", "o/other"]):
-        code, refused = _brief(capsys, work, out, *extra, *again)
+        code, refused = _brief(capsys, work, tmp_path / "refused.md", *extra, *again)
         assert (code, refused["cause"]["kind"]) == (2, "invalid"), refused
     # ほかの利用者が書ける保存先の状態は使わない
     fake.state_dir.chmod(0o777)
-    code, refused = _brief(capsys, work, out, *_inputs(work), *again, "--repo", "o/r")
+    code, refused = _brief(capsys, work, tmp_path / "refused.md", *_inputs(work), *again, "--repo", "o/r")
     assert (code, refused["cause"]["kind"]) == (2, "invalid"), refused
 
 
@@ -187,7 +190,7 @@ def test_brief_without_base_takes_the_merge_target_of_the_pr(repos: Repos, work:
     assert (code, got["cause"]["kind"]) == (2, "invalid") and not (tmp_path / "other.md").exists()
 
 
-def test_brief_does_not_overwrite_a_file_it_did_not_write(work: Work, tmp_path: Path, capsys) -> None:
+def test_brief_does_not_overwrite_an_existing_name(work: Work, tmp_path: Path, capsys) -> None:
     mine = tmp_path / "mine.md"
     mine.write_text("利用者のファイル\n", encoding="utf-8")
     (tmp_path / "link.md").symlink_to(tmp_path / "target.md")
@@ -199,9 +202,6 @@ def test_brief_does_not_overwrite_a_file_it_did_not_write(work: Work, tmp_path: 
     assert not (tmp_path / "target.md").exists()
     code, got = _brief(capsys, work, mine / "brief.md")
     assert (code, got["cause"]["kind"]) == (2, "invalid"), got
-    ours = tmp_path / "ours.md"
-    assert _brief(capsys, work, ours)[0] == 0
-    assert _brief(capsys, work, ours, "--scope-file", str(work.scope))[0] == 0 and SCOPE in _body(ours)
 
 
 def test_brief_with_a_broken_review_setting_is_invalid(repos: Repos, work: Work, tmp_path: Path, capsys) -> None:
@@ -219,6 +219,7 @@ def test_brief_judges_by_the_current_merge_target_and_only_from_the_base_reposit
     assert _brief(capsys, work, out, "--issue", "7")[0] == 0 and ADDED in _body(out)
     hub.port.base_ref = "sprint"
     sh(repos.other, "push", "-q", "origin", f"{work.added}~1:refs/heads/sprint")
+    out = tmp_path / "followed.md"
     assert _brief(capsys, work, out, "--issue", "7", "--follow-base")[0] == 0 and ADDED not in _body(out)
     monkeypatch.setattr(reviewed_pr, "fetch_repo", lambda g, remote: "fork/repo")
     code, got = _brief(capsys, work, tmp_path / "other.md", "--issue", "7")
@@ -254,48 +255,46 @@ def test_the_brief_is_not_published_where_others_can_replace_it(tmp_path: Path) 
     shared.mkdir()
     shared.chmod(0o777)
     with pytest.raises(ValueError):
-        cli_brief._publish(shared / "brief.md", "本文", [])
+        cli_brief._publish(shared / "brief.md", "本文")
     assert list(shared.iterdir()) == []
     shared.chmod(0o1777)  # /tmp と同じく、ほかの利用者は自分のものでないファイルを消せない
-    cli_brief._publish(shared / "brief.md", "本文", [])
+    cli_brief._publish(shared / "brief.md", "本文")
     assert (shared / "brief.md").stat().st_mode & 0o777 == 0o600
 
 
-@pytest.mark.parametrize("existing", [False, True])
-def test_a_file_that_appears_after_the_check_is_kept(tmp_path: Path, monkeypatch, existing: bool) -> None:
+def test_publishing_never_replaces_or_deletes_what_is_already_there(tmp_path: Path) -> None:
+    """前の `brief` と同じ中身のファイルも、利用者が復元したものと見分けられないので、上書きも削除もしない。"""
     out = tmp_path / "brief.md"
-    if existing:
-        cli_brief._publish(out, "見出し\n前の本文", [])
-    checked = cli_brief._has_own_brief
-
-    def then_saved(*args):
-        got = checked(*args)
-        (tmp_path / "theirs").write_text("利用者のファイル", encoding="utf-8")
-        (tmp_path / "theirs").replace(out)
-        return got
-
-    monkeypatch.setattr(cli_brief, "_has_own_brief", then_saved)
-    with pytest.raises(ValueError):
-        cli_brief._publish(out, "本文", [])
-    assert out.read_text(encoding="utf-8") == "利用者のファイル"
-    assert not list(tmp_path.glob(".ndf-brief-*"))
-
-
-def test_only_the_brief_left_as_written_is_rewritten(tmp_path: Path) -> None:
-    out = tmp_path / "brief.md"
-    cli_brief._publish(out, "見出し\n1", [])
-    cli_brief._publish(out, "見出し\n2", [])
-    assert out.read_text(encoding="utf-8").endswith("\n2")
-    assert [p.name for p in tmp_path.iterdir()] == ["brief.md"]
-    copied = tmp_path / "copied.md"
-    copied.write_bytes(out.read_bytes())
-    with out.open("a", encoding="utf-8") as f:
-        f.write("\n利用者の書き足し")
-    for mine in (out, copied):
-        before = mine.read_bytes()
+    cli_brief._publish(out, "見出し\n1")
+    before = (out.read_bytes(), out.stat().st_ino)
+    for body in ("見出し\n1", "見出し\n2"):
         with pytest.raises(ValueError):
-            cli_brief._publish(mine, "見出し\n3", [])
-        assert mine.read_bytes() == before
+            cli_brief._publish(out, body)
+    assert (out.read_bytes(), out.stat().st_ino) == before
+    assert [p.name for p in tmp_path.iterdir()] == ["brief.md"]
+
+
+def test_a_missing_state_is_trusted_only_under_a_directory_others_cannot_write(tmp_path: Path) -> None:
+    """状態ファイルを置くディレクトリがまだ無いときも、ほかの利用者が作れる場所なら読まずに止まる。"""
+    tree, held = tmp_path / "wt", tmp_path / "held"
+    for path in (tree, held):
+        path.mkdir()
+    assert cli_brief._trusted_bytes(held / "a/b/state.json", tree) is None
+    held.chmod(0o1777)
+    with pytest.raises(ValueError):
+        cli_brief._trusted_bytes(held / "a/b/state.json", tree)
+    with pytest.raises(ValueError):
+        cli_brief._trusted_bytes(tree / "a/state.json", tree)
+
+
+def test_the_state_of_a_renumbered_pr_is_read_through_its_alias(tmp_path: Path) -> None:
+    layout, tree = store.Layout(tmp_path / "base", False), tmp_path / "wt"
+    tree.mkdir()
+    with pytest.raises(ValueError):
+        cli_brief._state_by_descriptor(layout, 9, tree)
+    store.write_object(layout.state_path(7), {store.ORIGIN_KEY: 7, store.CURRENT_KEY: 9})
+    store.write_object(layout.alias_path(9), {store.ORIGIN_KEY: 7})
+    assert cli_brief._state_by_descriptor(layout, 9, tree) == {store.ORIGIN_KEY: 7, store.CURRENT_KEY: 9}
 
 
 def test_brief_without_a_matching_document_does_not_ask_for_the_merge_target(work: Work, tmp_path: Path, capsys, monkeypatch) -> None:

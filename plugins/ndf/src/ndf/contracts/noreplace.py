@@ -19,7 +19,6 @@ from typing import Optional
 from ndf.contracts import worker_paths
 
 _CALLS = {"linux": ("renameat2", 1), "darwin": ("renameatx_np", 0x4)}  # RENAME_NOREPLACE・RENAME_EXCL
-_EXCHANGE = 2  # Linux の RENAME_EXCHANGE と macOS の RENAME_SWAP（同じ値）
 _UNSUPPORTED = (errno.ENOSYS, errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP)
 
 
@@ -42,12 +41,12 @@ def _rename_call() -> Optional[Callable[..., int]]:
     return call
 
 
-def renameat(src_fd: int, name: str, dst_fd: int, new: str, flag: Optional[int] = None) -> int:
-    """上書きしない名前の変更（`flag` を渡せばその種類）を 1 回打ち、成功なら 0、失敗なら errno を返す。関数を持たない環境は `ENOSYS`。"""
+def renameat(src_fd: int, name: str, dst_fd: int, new: str) -> int:
+    """上書きしない名前の変更を 1 回打ち、成功なら 0、失敗なら errno を返す。関数を持たない環境は `ENOSYS`。"""
     call = _rename_call()
     if call is None:
         return errno.ENOSYS
-    if call(src_fd, os.fsencode(name), dst_fd, os.fsencode(new), _CALLS[sys.platform][1] if flag is None else flag) == 0:
+    if call(src_fd, os.fsencode(name), dst_fd, os.fsencode(new), _CALLS[sys.platform][1]) == 0:
         return 0
     return ctypes.get_errno()
 
@@ -65,17 +64,6 @@ def rename_noreplace(src: worker_paths.WorkDir, name: str, dst: worker_paths.Wor
     if code in _UNSUPPORTED:
         raise NoReplaceUnsupported(code, os.strerror(code), name if named is None else named)
     raise OSError(code, os.strerror(code), name if named is None else named)
-
-
-def swap_names(wd: worker_paths.WorkDir, name: str, other: str) -> None:
-    """`wd` の直下の 2 つの名前の中身を原子的に入れ替える。どちらの名前も空かず、どちらの中身も失わない。
-
-    使えない環境は `NoReplaceUnsupported`、ほかの失敗はその `OSError`。どの失敗でも入れ替わっていない。"""
-    code = renameat(wd.fd, name, wd.fd, other, _EXCHANGE)
-    if code in _UNSUPPORTED:
-        raise NoReplaceUnsupported(code, "このファイルシステムでは名前を入れ替えられないので、新しいパスへ書く", other)
-    if code:
-        raise OSError(code, os.strerror(code), other)
 
 
 def probe_file_rename(wd: worker_paths.WorkDir, prefix: str) -> bool:

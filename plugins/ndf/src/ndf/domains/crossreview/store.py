@@ -605,7 +605,7 @@ BRIEF_DOCS = "brief_docs"
 
 def note_docs(ref: StateRef, chosen: dict[str, Any]) -> None:
     """状態ファイルの中身へ `BRIEF_DOCS` だけを足す。呼び手が持つラウンドの途中の値を書くと、中断した起動の判定待ちのラウンドを
-    消すので、ファイルを読み直して足す。無ければ作らない（相手役が誰も読めなかった最初のラウンドは状態に残さない）。"""
+    消すので、ファイルを読み直して足す。無ければ作らない（呼び手が次に状態を保存するときに書く）。"""
     if not ref.path.is_file():
         return
     data = read_state(ref)

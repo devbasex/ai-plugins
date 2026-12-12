@@ -123,7 +123,7 @@ def _brief_parser(add: Callable[..., argparse.ArgumentParser], tool: str) -> Non
     b.add_argument(
         "--out",
         required=True,
-        help="書き先。ほかの利用者が差し替えられる場所には書かない。既存のファイルは、brief が書いたまま変わっていないものだけを書き直す",
+        help="書き先。ほかの利用者が差し替えられる場所には書かない。既にあるファイルには、brief が前に書いたものでも書かない（もう一度実行するときは別のパスを渡す）",
     )
     b.add_argument("--base", help="run へ渡したのと同じ値。省くと PR のマージ先")
     b.add_argument("--follow-base", action="store_true", help="run と同じ。--base を使わず PR の今のマージ先を使う")

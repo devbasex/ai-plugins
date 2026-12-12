@@ -123,8 +123,9 @@ def is_withheld(f: Mapping[str, Any]) -> bool:
     return (handed or bool(f.get(UNCLASSIFIED))) and f.get("outcome") != fin.FIXED and not _light(f) and not f.get(leftover_decide.PARKED)
 
 
-# パスの直後がファイル名の続き（`doc.md.bak` など）。別の文書の参照を、渡した文書の参照と読まない（PR 5722 の r2-5）
-_NAME_GOES_ON = re.compile(r"[A-Za-z0-9_./-]")
+# パスと見出しの区切り（指示の `<パス>: <見出し>` のコロンか、見出しの `#`。パスを囲む記号と空白は前に置ける）。区切りの無い参照は
+# 別の文書の名前（`doc.md.bak`・`doc.md補足`・`doc.md 補足.md`）のことがあるので、渡した文書の参照と読まない（PR 5722 の r2-5・PR 5723 の r4-6）
+_AFTER_PATH = re.compile(r"[`」]?\s*[:：#]")
 
 
 def _bare(text: str) -> str:
@@ -134,7 +135,7 @@ def _bare(text: str) -> str:
 def _cited(decision: str, docs: Sequence[str]) -> list[tuple[str, str]]:
     """設計の決定の参照 `decision` が挙げた、修正担当へ渡した文書 `docs` のパスと見出しの文（見出しの文が無ければ空）。"""
     given = decision.strip(_REFERENCE_EDGE + "\r\n")
-    named = [(path, _bare(given[len(path) :])) for path in docs if given.startswith(path) and not _NAME_GOES_ON.match(given, len(path))]
+    named = [(path, _bare(given[len(path) :])) for path in docs if given.startswith(path) and _AFTER_PATH.match(given, len(path))]
     return [(path, wanted) for path, wanted in named if wanted]
 
 
