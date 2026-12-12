@@ -901,7 +901,7 @@ def test_plan_without_a_template_stops_as_precondition(tmp_path, monkeypatch):
     assert not (tmp_path / "w").exists()
 
 
-def test_plan_is_run_with_the_package_on_the_import_path_and_the_notes(tmp_path, monkeypatch):
+def test_plan_is_run_with_the_package_on_the_import_path_and_the_notes_file(tmp_path, monkeypatch):
     _plan_template(monkeypatch)
     seen = {}
 
@@ -916,7 +916,9 @@ def test_plan_is_run_with_the_package_on_the_import_path_and_the_notes(tmp_path,
     # #4029: src は子の argv（sys.path）で渡し、PYTHONPATH には入れない（プランのステップへ渡らない）
     assert seen["argv"][: len(child_command.ndf_command())] == child_command.ndf_command()
     assert seen["env"].get("PYTHONPATH") == os.environ.get("PYTHONPATH")
-    assert seen["env"][plan_runs.NOTES_ENV] == "直す所"
+    # 指摘は環境変数でなく、保存先の指摘ファイルで渡す（#4431 の決定 2）
+    assert "NDF_STAGE_NOTES" not in seen["env"]
+    assert (tmp_path / "w" / plan_runs.CHANGE_REQUEST_FILE).read_text(encoding="utf-8") == "直す所"
     assert (tmp_path / "w").is_dir()
 
 
