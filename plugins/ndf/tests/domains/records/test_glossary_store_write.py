@@ -2,15 +2,27 @@
 
 from __future__ import annotations
 
+import errno
+import json
 import os
 import stat
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from ndf.domains.records import glossary_store as gs
+from ndf.domains.records import glossary_access as acc
+from ndf.domains.records import glossary_temps as temps
+from ndf.domains.records import glossary_write as gw
+
+
+@pytest.fixture(autouse=True)
+def _state_outside_the_work_tree(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    """一時ファイルの記録を `tmp_path` の外に置き、`os` を差し替える前に保存先を用意する。"""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path_factory.mktemp("state")))
+    temps._write_log_dir(prepare=True)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX のモードビット")
@@ -21,13 +33,13 @@ def test_replace_files_keeps_the_mode_of_an_existing_file_and_follows_umask_for_
     new = tmp_path / "new.json"
     previous = os.umask(0o027)
     try:
-        gs.replace_files([(old, "a"), (new, "b")])
+        gw.replace_files([(old, "a"), (new, "b")])
     finally:
         os.umask(previous)
     assert stat_mode(old) == 0o640
     assert stat_mode(new) == 0o640  # 0o666 & ~0o027
     assert old.read_text(encoding="utf-8") == "a"
-    assert [p.name for p in tmp_path.iterdir() if gs.is_temp(p.name)] == []
+    assert [p.name for p in tmp_path.iterdir() if temps.is_temp(p.name)] == []
 
 
 def stat_mode(path: Path) -> int:
@@ -39,7 +51,7 @@ def test_replace_files_private_writes_only_for_the_owner(tmp_path: Path) -> None
     target = tmp_path / "log.json"
     target.write_text("x", encoding="utf-8")
     target.chmod(0o644)
-    gs.replace_files([(target, "a")], private=True)
+    gw.replace_files([(target, "a")], private=True)
     assert stat_mode(target) == 0o600
 
 
@@ -49,7 +61,7 @@ def test_replace_files_keeps_the_group_of_an_existing_file(tmp_path: Path) -> No
     target.write_text("x", encoding="utf-8")
     other = next(g for g in os.getgroups() if g != os.stat(target).st_gid)
     os.chown(target, -1, other)
-    gs.replace_files([(target, "a")])
+    gw.replace_files([(target, "a")])
     assert os.stat(target).st_gid == other
 
 
@@ -61,14 +73,14 @@ def test_replace_files_copies_access_before_the_body_is_written(tmp_path: Path, 
     def fake(src: Path, dst: Path) -> None:
         seen.append((src, dst.stat().st_size))
 
-    monkeypatch.setattr(gs, "_copy_access", fake)
-    gs.replace_files([(target, "body")])
+    monkeypatch.setattr(acc, "copy_access", fake)
+    gw.replace_files([(target, "body")])
     assert seen == [(target, 0)]
 
 
 def test_replace_files_does_not_copy_access_for_a_new_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(gs, "_copy_access", lambda s, d: pytest.fail("呼ばない"))
-    gs.replace_files([(tmp_path / "new.json", "a")])
+    monkeypatch.setattr(acc, "copy_access", lambda s, d: pytest.fail("呼ばない"))
+    gw.replace_files([(tmp_path / "new.json", "a")])
 
 
 @pytest.mark.skipif(sys.platform in ("win32", "darwin"), reason="Linux の ACL")
@@ -88,10 +100,10 @@ def test_copy_access_linux_copies_the_acl_bytes_or_removes_the_inherited_one(tmp
     monkeypatch.setattr(os, "setxattr", lambda p, n, v: acls.__setitem__(str(p), v), raising=False)
     monkeypatch.setattr(os, "removexattr", lambda p, n: (removed.append(str(p)), acls.pop(str(p)))[0], raising=False)
     acls[str(src)] = b"ACL-BYTES"
-    gs._copy_access(src, dst)
+    acc.copy_access(src, dst)
     assert acls[str(dst)] == b"ACL-BYTES" and not removed
     del acls[str(src)]  # 元に ACL が無く、一時ファイルには引き継いだ ACL がある
-    gs._copy_access(src, dst)
+    acc.copy_access(src, dst)
     assert removed == [str(dst)] and str(dst) not in acls
 
 
@@ -105,7 +117,7 @@ def test_copy_access_linux_stops_when_the_acl_cannot_be_matched(tmp_path: Path, 
     )
     monkeypatch.setattr(os, "setxattr", lambda p, n, v: None, raising=False)  # 写したつもりで写っていない
     with pytest.raises(OSError):
-        gs._copy_access(src, dst)
+        acc.copy_access(src, dst)
 
 
 def two_files(tmp_path: Path) -> tuple[Path, Path]:
@@ -116,7 +128,7 @@ def two_files(tmp_path: Path) -> tuple[Path, Path]:
 
 
 def no_temps(tmp_path: Path) -> bool:
-    return not [p for p in tmp_path.iterdir() if gs.is_temp(p.name)]
+    return not [p for p in tmp_path.iterdir() if temps.is_temp(p.name)]
 
 
 @pytest.mark.parametrize("failing", ["copy_access", "chown"])
@@ -132,10 +144,10 @@ def test_replace_files_changes_nothing_when_the_access_cannot_be_matched(
             raise OSError(1, "cannot")
 
     if failing == "copy_access":
-        monkeypatch.setattr(gs, "_copy_access", fail_second)
+        monkeypatch.setattr(acc, "copy_access", fail_second)
     else:
         monkeypatch.setattr(os, "chown", fail_second, raising=False)
-        monkeypatch.setattr(gs, "_copy_access", lambda s, d: None)
+        monkeypatch.setattr(acc, "copy_access", lambda s, d: None)
         real_stat = os.stat
         monkeypatch.setattr(
             os,
@@ -147,7 +159,7 @@ def test_replace_files_changes_nothing_when_the_access_cannot_be_matched(
             ),
         )
     with pytest.raises(OSError):
-        gs.replace_files([(a, "a1"), (b, "b1")])
+        gw.replace_files([(a, "a1"), (b, "b1")])
     assert (a.read_text(encoding="utf-8"), b.read_text(encoding="utf-8")) == ("a0", "b0")
     assert no_temps(tmp_path)
 
@@ -156,8 +168,8 @@ def test_replace_files_reports_the_failed_rename_and_keeps_the_renamed_ones(tmp_
     a, b = two_files(tmp_path)
     real = os.replace
     monkeypatch.setattr(os, "replace", lambda s, d: real(s, d) if Path(d) == a else (_ for _ in ()).throw(PermissionError("busy")))
-    with pytest.raises(gs.ReplaceError) as err:
-        gs.replace_files([(a, "a1"), (b, "b1")])
+    with pytest.raises(gw.ReplaceError) as err:
+        gw.replace_files([(a, "a1"), (b, "b1")])
     assert (err.value.replaced, err.value.failed) == ([a], b)
     assert (a.read_text(encoding="utf-8"), b.read_text(encoding="utf-8")) == ("a1", "b0")
     assert no_temps(tmp_path)
@@ -176,8 +188,8 @@ def test_replace_files_stops_when_the_target_changed_after_the_plan(tmp_path: Pa
             b.write_text("edited", encoding="utf-8")
 
     monkeypatch.setattr(os, "replace", replace)
-    with pytest.raises(gs.ReplaceError) as err:
-        gs.replace_files([(a, "a1"), (b, "b1")], expected={a: digest("a0"), b: digest("b0")})
+    with pytest.raises(gw.ReplaceError) as err:
+        gw.replace_files([(a, "a1"), (b, "b1")], expected={a: digest("a0"), b: digest("b0")})
     assert err.value.changed and err.value.failed == b and err.value.replaced == [a]
     assert b.read_text(encoding="utf-8") == "edited"
     assert no_temps(tmp_path)
@@ -185,10 +197,10 @@ def test_replace_files_stops_when_the_target_changed_after_the_plan(tmp_path: Pa
 
 def test_make_private_on_windows_is_called_before_the_body(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     seen = []
-    monkeypatch.setattr(sys, "platform", "win32")
-    monkeypatch.setattr(gs, "_open_restricted_windows", lambda p: os.open(p, gs._CREATE_FLAGS, 0o600))
-    monkeypatch.setattr(gs, "_make_private_windows", lambda p: seen.append(p.stat().st_size))
-    gs.replace_files([(tmp_path / "log.json", "body")], private=True)
+    monkeypatch.setattr(acc, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(acc, "_open_restricted_windows", lambda p: os.open(p, acc.CREATE_FLAGS, 0o600))
+    monkeypatch.setattr(acc, "_make_private_windows", lambda p: seen.append(p.stat().st_size))
+    gw.replace_files([(tmp_path / "log.json", "body")], private=True)
     assert seen == [0]
 
 
@@ -196,60 +208,181 @@ def test_make_private_stops_when_it_cannot_be_done(tmp_path: Path, monkeypatch: 
     def fail(path: Path) -> None:
         raise OSError(5, "denied")
 
-    monkeypatch.setattr(gs, "_make_private", fail)
+    monkeypatch.setattr(acc, "make_private", fail)
     with pytest.raises(OSError):
-        gs.replace_files([(tmp_path / "log.json", "body")], private=True)
+        gw.replace_files([(tmp_path / "log.json", "body")], private=True)
     assert list(tmp_path.iterdir()) == []
 
 
 def test_is_temp_matches_only_the_name_replace_files_makes() -> None:
-    assert gs.is_temp(gs.temp_name())
-    assert gs.is_temp(".tmp-1234567-0123abcd-0123456789abcdef.tmp")
-    for name in ("a.tmp", ".tmp-1-0123abcd.tmp", ".tmp-1-XYZ-0123456789abcdef.tmp", "x.json"):
-        assert not gs.is_temp(name)
+    assert temps.is_temp(temps.temp_name())
+    for name in ("a.tmp", ".tmp-1-0123abcd.tmp", f".tmp-1-{'X' * 32}.tmp", "x.json"):
+        assert not temps.is_temp(name)
 
 
-def name_of(pid: int, monkeypatch: pytest.MonkeyPatch) -> str:
-    with monkeypatch.context() as m:
-        m.setattr(os, "getpid", lambda: pid)
-        return gs.temp_name()
+def records() -> list[Path]:
+    """残っている記録とロックのファイル。"""
+    base = temps._write_log_dir(prepare=True)
+    return [base / name for name in os.listdir(base) if name != ".gitignore"]
 
 
-def test_sweep_temps_removes_only_the_files_of_dead_processes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    states = {111: "dead", 222: "alive", 333: "unknown", os.getpid(): "dead"}
-    monkeypatch.setattr(gs, "_pid_scope", lambda: "here")
-    monkeypatch.setattr(gs, "_pid_state", lambda pid: states[pid])
-    dead, *kept = [name_of(pid, monkeypatch) for pid in states]
-    kept += ["keep.json", ".tmp-111-zz.tmp"]
-    for n in [dead, *kept]:
-        (tmp_path / n).write_text("", encoding="utf-8")
-    gs.sweep_temps([dead, *kept], tmp_path)
-    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(kept)
+def killed(dest: Path, body: bytes = b"half", scope: str = "gone") -> Path:
+    """`dest` の一時ファイルを書いている途中で強制終了した状態を作り、残った一時ファイルを返す。"""
+    log = temps.WriteLog().__enter__()
+    fd, tmp = log.create(dest, False)
+    os.write(fd, body)
+    os.close(fd)
+    log._file.close()
+    log._lock.release()  # プロセスが終わると OS が放す
+    _, *rest = log._path.read_text(encoding="ascii").splitlines(keepends=True)
+    log._path.write_text(json.dumps({"pid": 111, "scope": scope}) + "\n" + "".join(rest), encoding="ascii")
+    return tmp
 
 
-@pytest.mark.parametrize("scopes", [("other-container", "here"), (None, None), (None, "here"), ("here", None)])
-def test_sweep_temps_keeps_files_made_in_another_or_unknown_pid_scope(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scopes: tuple[str | None, str | None]
+def sweep(directory: Path) -> None:
+    temps.sweep_temps(os.listdir(directory), directory)
+
+
+def test_a_finished_write_leaves_no_record(tmp_path: Path) -> None:
+    gw.replace_files([(tmp_path / "a.json", "a")])
+    assert records() == []
+
+
+def test_sweep_temps_removes_what_a_killed_write_left_after_a_restart(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(temps, "_pid_state", lambda pid: pytest.fail("別の範囲の pid は調べない"))
+    killed(tmp_path / "a.json", scope="前の起動か別のコンテナ")
+    sweep(tmp_path)
+    assert list(tmp_path.glob(".tmp-*")) == [] and records() == []
+
+
+def test_sweep_temps_keeps_the_files_of_a_writer_that_holds_the_lock(tmp_path: Path) -> None:
+    with temps.WriteLog() as log:
+        fd, tmp = log.create(tmp_path / "a.json", False)
+        os.close(fd)
+        sweep(tmp_path)
+        assert tmp.exists()
+        tmp.unlink()
+    assert records() == []
+
+
+@pytest.mark.parametrize(("state", "left"), [("dead", False), ("alive", True), ("unknown", True)])
+def test_sweep_temps_also_checks_the_pid_in_the_same_scope(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: str, left: bool) -> None:
+    tmp = killed(tmp_path / "a.json", scope="here")
+    monkeypatch.setattr(temps, "_pid_scope", lambda: "here")
+    monkeypatch.setattr(temps, "_pid_state", lambda pid: state)
+    sweep(tmp_path)
+    assert tmp.exists() is left and bool(records()) is left
+
+
+def test_sweep_temps_keeps_files_that_no_record_proves(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    users = tmp_path / temps.temp_name()
+    users.write_text("mine", encoding="utf-8")
+    replaced = killed(tmp_path / "a.json")
+    other = tmp_path / "other"
+    other.write_text("mine", encoding="utf-8")
+    os.replace(other, replaced)  # 同じ名前だが、NDF が作った実体ではない
+    linked = killed(tmp_path / "b.json")
+    linked.unlink()
+    linked.symlink_to(users)
+    sweep(tmp_path)
+    assert users.exists() and replaced.read_text(encoding="utf-8") == "mine" and linked.is_symlink()
+
+
+@pytest.mark.parametrize(("body", "left"), [("", False), ("mine", True)])
+def test_sweep_temps_takes_only_an_empty_file_when_the_kill_came_before_the_number_was_recorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str, left: bool
 ) -> None:
-    monkeypatch.setattr(gs, "_pid_state", lambda pid: "dead")
-    monkeypatch.setattr(gs, "_pid_scope", lambda: scopes[0])
-    name = name_of(111, monkeypatch)
-    monkeypatch.setattr(gs, "_pid_scope", lambda: scopes[1])
-    (tmp_path / name).write_text("", encoding="utf-8")
-    gs.sweep_temps([name], tmp_path)
-    assert (tmp_path / name).exists()
+    tmp = killed(tmp_path / "a.json", b"")
+    record = next(p for p in records() if p.suffix == ".jsonl")
+    record.write_text("".join(record.read_text().splitlines(keepends=True)[:-1]), encoding="ascii")
+    tmp.write_text(body, encoding="utf-8")
+    sweep(tmp_path)
+    assert tmp.exists() is left
 
 
-def test_sweep_temps_keeps_a_users_file_of_the_same_shape_and_anything_but_a_regular_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(gs, "_pid_state", lambda pid: "dead")
-    monkeypatch.setattr(gs, "_pid_scope", lambda: "here")
-    users, link = ".tmp-111-0123abcd-0123456789abcdef.tmp", name_of(111, monkeypatch)
+def test_sweep_temps_drops_a_record_whose_directory_is_gone_only_after_a_while(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    gone = tmp_path / "worktree"
+    gone.mkdir()
+    killed(gone / "a.json").unlink()
+    gone.rmdir()
+    sweep(tmp_path)
+    assert len(records()) == 2
+    for path in records():
+        os.utime(path, (time.time() - 40 * 86400,) * 2)
+    sweep(tmp_path)
+    assert records() == []
+
+
+def test_create_keeps_an_existing_file_of_the_same_name_and_takes_another(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    names = [temps.temp_name() for _ in range(2)]
+    (tmp_path / names[0]).write_text("", encoding="utf-8")
+    queue = iter(names)
+    monkeypatch.setattr(temps, "temp_name", lambda: next(queue))
+    with temps.WriteLog() as log:
+        fd, tmp = log.create(tmp_path / "a.json", False)
+        os.close(fd)
+        assert tmp.name == names[1] and (tmp_path / names[0]) not in log._made
+        tmp.unlink()
+
+
+def test_macos_does_not_overwrite_a_file_at_the_temporary_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    as_macos(monkeypatch)
+    monkeypatch.setattr(acc, "set_acl_darwin", lambda dst, src: None)
+    users, *_ = names = [temps.temp_name() for _ in range(4)]  # 一時ファイル・入れるディレクトリの順に使う
     (tmp_path / users).write_text("mine", encoding="utf-8")
-    (tmp_path / link).symlink_to(tmp_path / users)
-    gs.sweep_temps([users, link], tmp_path)
-    assert (tmp_path / users).exists() and (tmp_path / link).is_symlink()
+    queue = iter(names)
+    monkeypatch.setattr(temps, "temp_name", lambda: next(queue))
+    with temps.WriteLog() as log:
+        fd, tmp = log.create(tmp_path / "a.json", True)
+        os.close(fd)
+        assert tmp.name == names[2] and (tmp_path / users).read_text(encoding="utf-8") == "mine"
+        tmp.unlink()
+    assert [p.name for p in tmp_path.iterdir()] == [users]
+
+
+@pytest.mark.parametrize("step", ["empty", "inside", "linked"])
+def test_sweep_temps_removes_the_macos_directory_left_at_any_step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str) -> None:
+    def stop(*args: object) -> None:
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as m:
+        as_macos(m)
+        m.setattr(acc, "set_acl_darwin", stop if step == "empty" else lambda dst, src: None)
+        if step == "inside":
+            m.setattr(os, "link", stop)
+        # 強制終了では、後始末が 1 つも動かない
+        m.setattr(temps, "remove_temps", lambda paths: None)
+        m.setattr(temps, "_remove_dir", lambda path: None)
+        m.setattr(temps, "_pid_scope", lambda: "gone")
+        log = temps.WriteLog().__enter__()
+        if step == "linked":
+            os.close(log.create(tmp_path / "a.json", True)[0])
+        else:
+            with pytest.raises(KeyboardInterrupt):
+                log.create(tmp_path / "a.json", True)
+    log._file.close()
+    log._lock.release()
+    assert any(p.is_dir() for p in tmp_path.iterdir())
+    sweep(tmp_path)
+    assert list(tmp_path.iterdir()) == [] and records() == []
+
+
+def test_read_beneath_reads_a_file_but_no_link_on_the_way(tmp_path: Path) -> None:
+    (tmp_path / "d").mkdir()
+    (tmp_path / "d" / "f").write_bytes(b"x")
+    (tmp_path / "ld").symlink_to(tmp_path / "d")
+    (tmp_path / "d" / "lf").symlink_to(tmp_path / "d" / "f")
+    assert acc.read_beneath(tmp_path, "d/f") == b"x"
+    for rel in ("ld/f", "d/lf"):
+        with pytest.raises(OSError) as err:
+            acc.read_beneath(tmp_path, rel)
+        assert err.value.errno in (errno.ELOOP, errno.ENOTDIR)
+
+
+def test_same_windows_path_ignores_the_prefix_and_case_only() -> None:
+    assert acc._same_windows_path(r"\\?\C:\Repo\terms\a.json", r"c:\repo\terms\A.json")
+    assert acc._same_windows_path(r"\\?\UNC\host\share\a", r"\\host\share\a")
+    assert not acc._same_windows_path(r"\\?\C:\other\a.json", r"C:\repo\a.json")
 
 
 class FakeKernel32:
@@ -276,25 +409,25 @@ def test_pid_state_on_windows_reads_the_exit_code_and_never_uses_os_kill(
 ) -> None:
     monkeypatch.setattr(os, "kill", lambda *a: pytest.fail("os.kill を使わない"))
     k32 = FakeKernel32(handle, code)
-    assert gs._pid_state_windows(4321, k32, lambda: error) == state
+    assert temps._pid_state_windows(4321, k32, lambda: error) == state
     assert k32.closed == bool(handle)
 
 
 def test_pid_state_takes_the_windows_route_on_windows(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sys, "platform", "win32")
-    monkeypatch.setattr(gs, "_pid_state_windows", lambda pid: "dead")
+    monkeypatch.setattr(temps, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(temps, "_pid_state_windows", lambda pid: "dead")
     monkeypatch.setattr(os, "kill", lambda *a: pytest.fail("os.kill を使わない"))
-    assert gs._pid_state(1) == "dead"
+    assert temps._pid_state(1) == "dead"
 
 
 def test_pid_state_on_posix_distinguishes_dead_and_alive(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert gs._pid_state(os.getpid()) == "alive"
+    assert temps._pid_state(os.getpid()) == "alive"
 
     def kill(pid: int, sig: int) -> None:
         raise {1: ProcessLookupError, 2: PermissionError}[pid]()
 
     monkeypatch.setattr(os, "kill", kill)
-    assert (gs._pid_state(1), gs._pid_state(2)) == ("dead", "alive")
+    assert (temps._pid_state(1), temps._pid_state(2)) == ("dead", "alive")
 
 
 @pytest.mark.parametrize("private", [False, True])
@@ -303,24 +436,24 @@ def test_replace_files_does_not_replace_a_link(tmp_path: Path, private: bool) ->
     link = tmp_path / "link.json"
     link.symlink_to(a)
     with pytest.raises(OSError):
-        gs.replace_files([(link, "new")], private=private)
+        gw.replace_files([(link, "new")], private=private)
     assert link.is_symlink() and a.read_text(encoding="utf-8") == "a0" and no_temps(tmp_path)
 
 
 def test_replace_files_does_not_follow_a_link_when_checking_the_expected_body(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     a, b = two_files(tmp_path)
-    digest = gs._file_digest(a)
-    real = gs._stage_file
+    digest = gw._file_digest(a)
+    real = gw._stage_file
 
-    def stage(dest, text, private):
-        tmp = real(dest, text, private)
+    def stage(log, dest, text, private):
+        tmp = real(log, dest, text, private)
         b.unlink()
         b.symlink_to(a)  # 一時ファイルを作った後でリンクに替わり、リンク先の本文は前提と同じ
         return tmp
 
-    monkeypatch.setattr(gs, "_stage_file", stage)
-    with pytest.raises(gs.ReplaceError) as err:
-        gs.replace_files([(b, "b1")], expected={b: digest})
+    monkeypatch.setattr(gw, "_stage_file", stage)
+    with pytest.raises(gw.ReplaceError) as err:
+        gw.replace_files([(b, "b1")], expected={b: digest})
     assert err.value.changed and b.is_symlink()
 
 
@@ -335,10 +468,10 @@ def test_replace_files_confirms_the_set_id_bit_after_the_body(tmp_path: Path, mo
     real = os.chmod
     monkeypatch.setattr(os, "chmod", lambda p, m: real(p, m if sticks else m & 0o777))
     if sticks:
-        gs.replace_files([(target, "new")])
+        gw.replace_files([(target, "new")])
     else:
         with pytest.raises(OSError):
-            gs.replace_files([(target, "new")])
+            gw.replace_files([(target, "new")])
     assert stat_mode(target) == 0o2755
     assert target.read_text(encoding="utf-8") == ("new" if sticks else "x") and no_temps(tmp_path)
 
@@ -362,22 +495,27 @@ def test_a_failed_cleanup_keeps_the_original_error_and_removes_the_rest(tmp_path
 
     monkeypatch.setattr(os, "replace", replace)
     monkeypatch.setattr(Path, "unlink", unlink)
-    with pytest.raises(gs.ReplaceError) as err:
-        gs.replace_files([(a, "a1"), (b, "b1"), (c, "c1")])
+    with pytest.raises(gw.ReplaceError) as err:
+        gw.replace_files([(a, "a1"), (b, "b1"), (c, "c1")])
     assert (err.value.replaced, err.value.failed) == ([a], b)
-    assert [p for p in tmp_path.iterdir() if gs.is_temp(p.name)] == stuck
+    assert [p for p in tmp_path.iterdir() if temps.is_temp(p.name)] == stuck
+
+
+def as_macos(monkeypatch: pytest.MonkeyPatch) -> None:
+    for module in (acc, temps):
+        monkeypatch.setattr(module, "sys", SimpleNamespace(platform="darwin"))
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX のモードビット")
 def test_restricted_files_on_macos_are_born_in_a_directory_without_an_acl(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sys, "platform", "darwin")
+    as_macos(monkeypatch)
     cleared = []
 
     def set_acl(dst: Path, src: Path | None) -> None:
         cleared.append((stat.S_ISDIR(os.stat(dst).st_mode), stat_mode(dst), src, list(dst.iterdir()) if dst.is_dir() else None))
 
-    monkeypatch.setattr(gs, "_set_acl_darwin", set_acl)
-    gs.replace_files([(tmp_path / "log.json", "body")], private=True)
+    monkeypatch.setattr(acc, "set_acl_darwin", set_acl)
+    gw.replace_files([(tmp_path / "log.json", "body")], private=True)
     assert cleared[0] == (True, 0o700, None, [])  # ファイルを作る前に、入れるディレクトリの ACL を外す
     assert [p.name for p in tmp_path.iterdir()] == ["log.json"]
 
@@ -389,11 +527,11 @@ def test_owner_only_dacl_stops_when_it_cannot_be_taken_out(ok: int, present: int
         return ok
 
     with pytest.raises(OSError):
-        gs._descriptor_dacl(SimpleNamespace(GetSecurityDescriptorDacl=get), None)
+        acc._descriptor_dacl(SimpleNamespace(GetSecurityDescriptorDacl=get), None)
 
 
 def test_comparable_sddl_keeps_what_decides_the_access() -> None:
-    same = gs._comparable_sddl
+    same = acc._comparable_sddl
     assert same("O:BAG:DUD:AI(A;ID;FA;;;SY)") == same("O:BAG:DUD:(A;ID;FA;;;SY)")
     assert same("O:BAG:DUD:PARAI(A;;FA;;;SY)") == "O:BAG:DUD:P(A;;FA;;;SY)"
     assert same("O:BAG:DUD:AI(A;ID;FA;;;SY)") != same("O:BAG:DUD:AI(A;ID;FA;;;SY)(A;ID;FR;;;WD)")
@@ -408,10 +546,10 @@ def test_copy_access_windows_reads_back_and_stops_on_a_difference(tmp_path: Path
     libs = {"advapi32": adv, "kernel32": SimpleNamespace(LocalFree=freed.append)}
     monkeypatch.setattr(ctypes, "WinDLL", lambda name, use_last_error: libs[name], raising=False)
     answers = iter(["same", after])
-    monkeypatch.setattr(gs, "_access_sddl", lambda *a: next(answers))
+    monkeypatch.setattr(acc, "_access_sddl", lambda *a: next(answers))
     if after == "same":
-        gs._copy_access_windows(tmp_path / "src", tmp_path / "dst")
+        acc._copy_access_windows(tmp_path / "src", tmp_path / "dst")
     else:
         with pytest.raises(OSError):
-            gs._copy_access_windows(tmp_path / "src", tmp_path / "dst")
+            acc._copy_access_windows(tmp_path / "src", tmp_path / "dst")
     assert len(freed) == 2

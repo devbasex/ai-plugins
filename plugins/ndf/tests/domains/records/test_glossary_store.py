@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 import unicodedata
 from pathlib import Path
 from types import SimpleNamespace
@@ -399,7 +398,7 @@ def test_read_collects_every_stop_condition_into_one_error(tmp_path: Path) -> No
 
 def test_read_skips_temporary_files(tmp_path: Path) -> None:
     base = make_store(tmp_path, {"c": "C"}, [("c", "a.json", body("a"))])
-    (base / "terms" / "c" / ".tmp-1-abcdef01-0123456789abcdef.tmp").write_text("{", encoding="utf-8")
+    (base / "terms" / "c" / f".tmp-1-{'a' * 32}.tmp").write_text("{", encoding="utf-8")
     assert len(gs.read(tmp_path, SRC)["terms"]) == 1
 
 
@@ -497,7 +496,7 @@ def test_write_terms_reads_each_directory_once(tmp_path: Path, monkeypatch: pyte
     real = os.scandir
     monkeypatch.setattr(os, "scandir", lambda p: (calls.append(p), real(p))[1])
     gs.write_terms(tmp_path, SRC, [term("a"), term("b"), term("c")])
-    assert len(calls) == 1
+    assert len([p for p in calls if Path(p).is_relative_to(tmp_path / SRC)]) == 1
 
 
 def test_write_terms_leaves_nothing_when_a_later_file_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -563,7 +562,7 @@ def test_read_reports_a_linked_readme_together_with_the_other_items(tmp_path: Pa
 
 @pytest.mark.parametrize(("tag", "link"), [(0xA0000003, True), (0x9000001A, False), (0, False)])
 def test_is_link_finds_a_windows_junction_but_not_a_cloud_file(monkeypatch: pytest.MonkeyPatch, tag: int, link: bool) -> None:
-    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(gs, "sys", SimpleNamespace(platform="win32"))
     entry = SimpleNamespace(is_symlink=lambda: False, stat=lambda follow_symlinks: SimpleNamespace(st_reparse_tag=tag))
     assert gs._is_link(entry) is link
 
@@ -625,3 +624,59 @@ def test_write_terms_does_not_choose_between_nfc_and_nfd_names(tmp_path: Path, m
     with pytest.raises(gs.StoreError) as err:
         gs.write_terms(tmp_path, SRC, [term("がぎ", "直した")])
     assert err.value.items == [{"context": "c", "term": "がぎ", "reason": "duplicate"}]
+
+
+def test_safe_path_rejects_a_junction_inside_the_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "terms" / "c").mkdir(parents=True)
+    monkeypatch.setattr(gs, "_is_link", lambda path: path.name == "c")
+    with pytest.raises(gs.StoreError) as err:
+        gs.safe_path(tmp_path, "terms/c/a.json")
+    assert err.value.reason == "outside_repo"
+
+
+def test_tree_digest_ignores_links_that_are_not_part_of_the_glossary(tmp_path: Path) -> None:
+    base = make_store(tmp_path, {"c": "C"}, [("c", "a.json", body("a"))])
+    before = gs.tree_digest(tmp_path, SRC)
+    for rel in ("contexts/note.md", "terms/Notes.md", "terms/c/note.md"):
+        (base / rel).symlink_to(tmp_path / "anywhere")
+    assert gs.tree_digest(tmp_path, SRC) == before
+
+
+@pytest.mark.parametrize("rel", ["terms/c/a.json", "terms/c"])
+def test_tree_digest_stops_when_a_path_becomes_a_link_after_the_listing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rel: str) -> None:
+    base = make_store(tmp_path, {"c": "C"}, [("c", "a.json", body("a"))])
+    real = gs.read_beneath
+
+    def swap(root: Path, path: str) -> bytes:
+        if not (base / rel).is_symlink():
+            (base / rel).rename(tmp_path / "moved")
+            (base / rel).symlink_to(tmp_path / "moved")
+        return real(root, path)
+
+    monkeypatch.setattr(gs, "read_beneath", swap)
+    with pytest.raises(gs.StoreError) as err:
+        gs.tree_digest(tmp_path, SRC)
+    assert err.value.reason == "outside_repo"
+
+
+def test_scan_keeps_the_other_entries_when_one_cannot_be_examined(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    make_store(tmp_path, {"a": "A", "b": "B", "c": "C"})
+    real = gs._is_link
+
+    def is_link(entry) -> bool:
+        if entry.name == "b.json":
+            raise PermissionError(13, "denied")
+        return real(entry)
+
+    monkeypatch.setattr(gs, "_is_link", is_link)
+    items: list[dict] = []
+    assert [name for name, _ in gs._scan_entries(tmp_path, f"{SRC}/contexts", items)] == ["a.json", "c.json"]
+    assert [i["path"] for i in items] == [f"{SRC}/contexts/b.json"]
+
+
+def test_is_link_is_false_for_a_windows_entry_that_has_vanished(monkeypatch: pytest.MonkeyPatch) -> None:
+    def gone(follow_symlinks: bool) -> None:
+        raise FileNotFoundError
+
+    monkeypatch.setattr(gs, "sys", SimpleNamespace(platform="win32"))
+    assert gs._is_link(SimpleNamespace(is_symlink=lambda: False, stat=gone)) is False
