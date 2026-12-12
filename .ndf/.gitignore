@@ -11,3 +11,6 @@ sprints/
 sprint-*/
 closing/
 run/
+
+# 主ディレクトリの片付けで退避したファイル。コミットしない
+archive/
