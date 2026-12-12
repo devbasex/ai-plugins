@@ -26,7 +26,6 @@
 from __future__ import annotations
 
 import argparse
-import fcntl
 import hashlib
 import json
 import os
@@ -39,6 +38,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Optional
 
+from filelock import FileLock
 
 from ndf import cli, identity, process_group
 from ndf.adapters.git import Git, GitError
@@ -182,8 +182,7 @@ def _run_dirs(log_dir: Path) -> list[tuple[int, Path]]:
 def lock_dir(log_dir: Path) -> Iterator[None]:
     """`log_dir` の排他ロック。実行ディレクトリの割り当てと合格の記録の更新の短い間だけ取る（suite の実行中は取らない）。"""
     log_dir.mkdir(parents=True, exist_ok=True)
-    with open(log_dir / LOCK_FILE, "a", encoding="utf-8") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
+    with FileLock(log_dir / LOCK_FILE, fallback_to_soft=False, preserve_lock_file=True):
         yield
 
 
@@ -679,7 +678,7 @@ def _stop_leftover_in(run_dir: Path, cwd: Optional[Path], stop: Optional[Callabl
         if owner.get("cwd") != str(cwd.resolve()):
             return None  # 別の作業場所の検査
         if probe.parent(owner):
-            return f"同じ作業場所で静的解析が動いている（{path}。親のプロセス {owner.get('pid')}）ので、止めず起動しない。終わるのを待って打ち直す"
+            return f"同じ作業場所で静的解析が動いている（{path}。親のプロセス {owner.get('pid')}）ので、止めず起動しない。終わるのを待ってもう一度実行する"
     action = leftover_action(pgid, found.get("group_owner"), probe)
     if action == "unknown":
         return (

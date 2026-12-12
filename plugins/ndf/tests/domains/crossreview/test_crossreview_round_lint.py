@@ -145,8 +145,8 @@ def test_duplicate_suite_names_are_not_run(env) -> None:
     assert env.run.runner.commands == []
 
 
-def test_record_of_has_no_output() -> None:
-    rows = rl.record_of(rl.FAILED, "h", "d", [lint.Ran("a", "run-a", 1, 1)], 2)
+def test_lint_record_has_no_output() -> None:
+    rows = rl.lint_record(rl.FAILED, "h", "d", [lint.Ran("a", "run-a", 1, 1)], 2)
     assert rows == {
         "status": "failed", "head": "h", "settings": "d", "attempts": 2,
         "suites": [{"suite": "a", "position": 1, "passed": False, "advisory": False, "code": 1}],
@@ -166,7 +166,7 @@ def test_approved_reads_the_lint_suites_from_the_base_commit() -> None:
             assert names == ("base:.ndf/project.json",)
             return [json.dumps(project).encode()]
 
-    got = rl.approved(G(), "base")  # type: ignore[arg-type]
+    got = rl.approved_suites(G(), "base")  # type: ignore[arg-type]
     assert [s.name for s in got.suites] == ["l"] and got.bounds.advisory == frozenset({"l"})
     assert round_tests.approved_test(G(), "base")["lint_advisory_suites"] == ["l"]  # type: ignore[arg-type]
 

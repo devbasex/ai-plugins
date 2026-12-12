@@ -24,7 +24,8 @@ from ndf.core.route import lint
 from ndf.domains.crossreview import round_tests
 from ndf.testing import scoped, slots
 
-PASSED, NONE, UNTRUSTED, FAILED, NOT_RUN = "passed", "none", "untrusted", "failed", "not_run"
+PASSED, NONE, FAILED, NOT_RUN = "passed", "none", "failed", "not_run"
+UNTRUSTED = round_tests.UNTRUSTED
 
 
 class _Config(Protocol):
@@ -85,7 +86,7 @@ class Budget:
         self.used += max(0.0, seconds)
 
 
-def approved(g: git.Git, base: str) -> Approved:
+def approved_suites(g: git.Git, base: str) -> Approved:
     """マージ先のコミットの設定を読む。読めなければ `DriveStopped("precondition")`。"""
     test = round_tests.approved_test(g, base)
     raw = test.get("suites")
@@ -134,7 +135,7 @@ def as_executed(ran: Sequence[lint.Ran], head: str) -> list[round_tests.Executed
     ]
 
 
-def record_of(status: str, head: str, digest: str, ran: Sequence[lint.Ran], attempts: int) -> dict[str, Any]:
+def lint_record(status: str, head: str, digest: str, ran: Sequence[lint.Ran], attempts: int) -> dict[str, Any]:
     """`rounds[].lint` の記録（純粋）。suite の出力は入れない。"""
     suites = [
         {"suite": lint.shown(r.suite), "position": r.position, "passed": r.passed, "advisory": r.advisory, "code": r.exit_code} for r in ran
@@ -168,7 +169,7 @@ def write_pass(run: LintRun, key: lint.Key, ran: Sequence[lint.Ran], run_dir: Pa
     try:
         (run_dir / lint.RESULT_COPY).write_text(json.dumps(found, ensure_ascii=False) + "\n", encoding="utf-8")
         pending = lint.write_stamp(run.log_dir, key, run_dir, ok=found.get("status") == "ok")
-    except OSError:  # noqa: NDF401 ファイル: 記録が無くても、後段が suite を打ち直すだけで結果は変わらない
+    except OSError:  # noqa: NDF401 ファイル: 記録が無くても、後段が suite をもう一度実行するだけで結果は変わらない
         return
     if pending is not None:
         lint.promote_stamp(pending)
