@@ -15,9 +15,11 @@ from ndf.adapters.github_pulls import PUBLIC
 from ndf.domains.crossreview import cli, drive, drive_mvv, store
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview.prior_decide import Remark
+from ndf.domains.records import environments_decide as ed
 from ndf.domains.records import jsonl, mvv
 
 from ._repos import Repos, sh
+from .conftest import masked
 from .test_crossreview_citations import RIGHT, WRONG, Fixer, _base, _git_fails, _push_pr
 from .test_crossreview_mvv import REDLINE_BODY, _push_base
 from .test_crossreview_run import IMPACT, PR, _state
@@ -157,6 +159,15 @@ def test_issue_4090_7_unreachable_github_hides_the_free_text_and_the_records_are
         review.run(Visibility(error))
         assert (review.calls, len(_reviews()), len(_records("mvv-signals"))) == ([], count, 2)
     assert not any("withheld" in r for r in _reviews()[3:])
+
+
+def test_an_unreadable_definition_is_named_as_the_reason_for_the_withheld_texts(review: Review) -> None:
+    """#5037: 未公開環境の定義を読めず自由記述を伏せた起動は、原因を定義として知らせる（公開範囲の照会の失敗とは書かない）。"""
+    review.hub.masked = lambda: masked(ed.Definition(ed.UNREADABLE, (), cause=ed.UnreadableCause.query_failed))
+    got = review.run(Visibility())
+    assert [d["reason"] for d in got["outputs"]["mvv"]["disputed"]] == [publish.WITHHELD] * 2
+    told = [w for w in got["warnings"] if w.startswith("MVV の")]
+    assert len(told) == 2 and all("未公開環境の定義を読めない" in w and "公開範囲" not in w for w in told)
 
 
 TOKEN = "ghp_" + "Zx9" * 12

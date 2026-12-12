@@ -12,7 +12,7 @@ from typing import Any, NamedTuple, Optional, Protocol
 from ndf import identity
 from ndf.adapters import publish
 from ndf.contracts import internal
-from ndf.domains.crossreview import changes, criteria_decide, fix_check, report_decide, store
+from ndf.domains.crossreview import changes, criteria_decide, fix_check, masking, report_decide, store
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview.journal import FindingJournal
 from ndf.domains.records import jsonl, mvv
@@ -163,12 +163,15 @@ def _mvv_results(run: MvvRun) -> tuple[Optional[dict[str, Any]], Optional[dict[s
         return None, None
     rows, seen = list(run.journal.rows.values()), publish.Once(run.clean)
     out = report_decide.mvv_outputs(rows, snap, run.sent, seen)
+    why = ""
     if seen.failure is not None:
-        run.warnings.append(f"MVV の結果の自由記述を伏せた（参照先の公開範囲を照会できない）: {seen.failure}")
+        unread = isinstance(seen.error, masking.DefinitionUnread)
+        why = "未公開環境の定義を読めない" if unread else f"参照先の公開範囲を照会できない: {seen.failure}"
+        run.warnings.append(f"MVV の結果の自由記述を伏せた（{why}）")
     got = _record_mvv(run, snap, rows, seen if seen.failure is None else None)
-    if got.cause is None and seen.failure is not None:
+    if got.cause is None and why:
         later = "次の起動で書き直す。それまで設計承認ゲートは省かない"
-        run.warnings.append(f"MVV の記録（mvv-validation.jsonl）の自由記述を伏せて書いた（{later}）: {seen.failure}")
+        run.warnings.append(f"MVV の記録（mvv-validation.jsonl）の自由記述を伏せて書いた（{later}）: {why}")
     if not got.missing:
         return out, None
     return out, {"rows": [{"key": r["key"], "outcome": r["outcome"]} for r in got.missing], "cause": RECORDS_UNWRITTEN}
