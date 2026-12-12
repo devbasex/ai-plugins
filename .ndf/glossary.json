@@ -15,7 +15,10 @@
     ],
     "source_paths": [
       "docs/specifications/*.md",
-      "plugins/*/skills/**/*.md"
+      "plugins/*/skills/**/*.md",
+      "docs/*/requirements.md",
+      "docs/*/design.md",
+      "docs/*/detail/*.md"
     ],
     "banned": {
       "words": [
