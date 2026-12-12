@@ -55,10 +55,16 @@ def commit_tree(git: Git, tree: str, *parents: str, message: str) -> str:
     return git.run_bytes("commit-tree", *(w for p in parents for w in ("-p", p)), "-m", message, tree).decode().strip()
 
 
-def move_head(git: Git, new: str, old: str, message: str, *, deref: bool = True) -> None:
-    """HEAD が `old` のときだけ `new` へ進める（比べるのは `update-ref`）。`deref` が偽なら、指すブランチでなく HEAD 自体を書き換える。
+def move_head(git: Git, new: str, old: str, message: str, *, deref: bool = True, ref: str = "HEAD") -> None:
+    """`ref`（既定は HEAD）が `old` のときだけ `new` へ進める（比べるのは `update-ref`）。`deref` が偽なら、指すブランチでなく HEAD 自体を書き換える。
 
-    進められなければ（HEAD が `old` から動いたときも）`GitError`。"""
-    moved = git.attempt("update-ref", *(() if deref else ("--no-deref",)), "-m", message, "HEAD", new, old)
+    `ref` にブランチの名前（`refs/heads/<ブランチ>`）を渡すと、HEAD が今どのブランチを指していても、そのブランチだけを進める。
+    進められなければ（`ref` が `old` から動いたときも）`GitError`。"""
+    moved = git.attempt("update-ref", *(() if deref else ("--no-deref",)), "-m", message, ref, new, old)
     if moved.returncode != 0:
-        raise GitError(mask_urls(f"HEAD を {old} から {new} へ進められない: {moved.stderr.strip()}"))
+        raise GitError(mask_urls(f"{ref} を {old} から {new} へ進められない: {moved.stderr.strip()}"))
+
+
+def refresh_index(git: Git) -> None:
+    """インデックスのファイルの情報を作業場所に合わせて更新する（`update-index -q --refresh`）。失敗しても何もしない。"""
+    git.attempt("update-index", "-q", "--refresh")

@@ -278,7 +278,7 @@ def test_an_ignored_file_in_the_place_of_an_added_folder_is_kept(world: World, t
 def test_a_working_copy_that_moved_just_before_the_update_is_not_merged_into(
     world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, move: tuple[str, ...]
 ) -> None:
-    # 照合の後に、同じ SHA の別のブランチへ切り替わるか、HEAD が祖先へ戻る（どちらも `--ff-only` なら通る）
+    # 確かめた後に、同じ SHA の別のブランチへ切り替わるか、HEAD が祖先へ戻る（どちらも `--ff-only` なら通る）
     world.unit_commit({"u.txt": "unit\n"})
     world.advance_base({"b.txt": "base\n"})
     real = ci_base_check._still_as_checked

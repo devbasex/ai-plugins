@@ -92,7 +92,7 @@ def stopped(
 def add_warnings(out: dict[str, Any], *more: str) -> None:
     """組んだ結果の `warnings` に `more` を足す（ほかの項目は変えない）。"""
     if more:
-        out["warnings"] = [*out.get("warnings", []), *more]
+        out["warnings"] = [*out["warnings"], *more] if "warnings" in out else list(more)
 
 
 def deps_missing(tool: str, detail: str, **extra: Any) -> dict[str, Any]:

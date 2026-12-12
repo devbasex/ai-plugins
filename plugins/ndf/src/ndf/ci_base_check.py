@@ -26,7 +26,7 @@ from filelock import Timeout
 from ndf import ci_base_record as record
 from ndf import cli
 from ndf.adapters import git as git_mod
-from ndf.adapters import git_merge, git_remote
+from ndf.adapters import git_index, git_merge, git_remote
 from ndf.adapters.git import MERGE_HEAD, Git, GitError
 from ndf.adapters.git_parse import nul_paths
 from ndf.ci_base_record import CLEAN, CONFLICT, UNKNOWN, UP_TO_DATE, CheckField, FailField, Pair
@@ -145,24 +145,29 @@ def _merge_clean(g: Git, tree: str, head_sha: str, base_sha: str, base: str, bra
     ref = f"refs/heads/{branch}"
     message = f"Merge branch '{base}' into unit"
     try:
-        if _overwrites(g, head_sha, tree):
+        if _adds_over_files(g, head_sha, tree):
             return False
         made = g.run("commit-tree", tree, "-p", head_sha, "-p", base_sha, "-m", message).strip()
     except GitError:  # noqa: NDF401 外部コマンド: 作れなければ書き換えない
         return False
-    if not _on_branch(g, ref) or g.attempt("update-ref", "-m", message, ref, made, head_sha).returncode != 0:
+    if not _on_branch(g, ref):
         return False
-    g.attempt("update-index", "-q", "--refresh")
+    try:
+        git_index.move_head(g, made, head_sha, message, ref=ref)
+    except GitError:  # noqa: NDF401 外部コマンド: ブランチが確かめた HEAD から動いていたので進めない
+        return False
+    git_index.refresh_index(g)
     if _on_branch(g, ref) and g.attempt("read-tree", "-m", "-u", head_sha, made).returncode == 0:
         return True
-    g.attempt("update-ref", "-m", "ndf ci base-check: 作業場所を進められなかったので戻す", ref, head_sha, made)
+    with contextlib.suppress(GitError):  # noqa: NDF402 外部コマンド: 戻せなければ呼び手へ偽を返すだけで、ほかは変えない
+        git_index.move_head(g, head_sha, made, "ndf ci base-check: 作業場所を進められなかったので戻す", ref=ref)
     return False
 
 
-def _overwrites(g: Git, head_sha: str, tree: str) -> bool:
+def _adds_over_files(g: Git, head_sha: str, tree: str) -> bool:
     """`head_sha` から `tree` へ進めると追加されるパスに、作業場所のファイルがあるか。パスの途中のフォルダの位置にあるファイルも数える。"""
     top = g.toplevel()
-    added = nul_paths(g.run("diff-tree", "-r", "-z", "--name-only", "--no-renames", "--diff-filter=A", head_sha, tree))
+    added = nul_paths(g.run("diff", "--name-only", "-z", "--no-renames", "--diff-filter=A", head_sha, tree))
     for path in (top / name for name in added):
         if os.path.lexists(path):
             return True
