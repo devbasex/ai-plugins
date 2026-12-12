@@ -15,7 +15,7 @@ import pytest
 
 from ndf import ci_base_check, ci_base_record as record, ci_cli
 from ndf.adapters import git as git_mod
-from ndf.adapters import git_merge
+from ndf.adapters import git_index, git_merge
 
 SPRINT = "sprint/x"
 UNIT = "sprint/x-u1-aaaaaaaa"
@@ -278,7 +278,7 @@ def test_an_ignored_file_in_the_place_of_an_added_folder_is_kept(world: World, t
 def test_a_working_copy_that_moved_just_before_the_update_is_not_merged_into(
     world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, move: tuple[str, ...]
 ) -> None:
-    # 確かめた後に、同じ SHA の別のブランチへ切り替わるか、HEAD が祖先へ戻る（どちらも `--ff-only` なら通る）
+    # 確かめた後に、同じ SHA の別のブランチへ切り替わるか、HEAD が祖先へ戻る
     world.unit_commit({"u.txt": "unit\n"})
     world.advance_base({"b.txt": "base\n"})
     real = ci_base_check._still_as_checked
@@ -294,6 +294,70 @@ def test_a_working_copy_that_moved_just_before_the_update_is_not_merged_into(
     assert not (world.unit / "b.txt").exists()
     assert git_sandbox.sh(world.unit, "rev-list", "--merges", "--all") == ""
     assert git_sandbox.sh(world.unit, "status", "--porcelain") == ""
+
+
+def test_the_branch_cannot_be_switched_while_the_working_copy_is_updated(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # ブランチを確かめてから反映を終えるまでロックを持つ。途中で同じ SHA の別のブランチへ切り替えようとしても断られる
+    world.unit_commit({"u.txt": "unit\n"})
+    world.advance_base({"b.txt": "base\n"})
+    real, codes = git_index._advance_files, []
+
+    def switching(detached: git_mod.Git, commit: str) -> None:
+        codes.append(git_mod.Git(world.unit).attempt("switch", "-q", "-c", "other").returncode)
+        real(detached, commit)
+
+    monkeypatch.setattr(git_index, "_advance_files", switching)
+    code, out = _run(tmp_path)
+    assert (code, _cause(out), len(codes)) == (3, "base_merged", 1) and codes[0] != 0
+    assert git_sandbox.sh(world.unit, "symbolic-ref", "--short", "HEAD", strip=True) == UNIT
+    assert git_sandbox.sh(world.unit, "status", "--porcelain") == ""
+
+
+def test_an_ignored_file_made_just_before_the_update_is_kept(world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 確かめた後にビルドが無視対象のファイルを作る。作業場所を更新する Git 自身が上書きを断る
+    world.unit_commit({".gitignore": "*.log\n"})
+    world.advance_base({"out.log": "base\n", "b.txt": "base\n"})
+    before, real = world.head(), git_index._advance_files
+
+    def building(detached: git_mod.Git, commit: str) -> None:
+        (world.unit / "out.log").write_text("mine\n", encoding="utf-8")
+        real(detached, commit)
+
+    monkeypatch.setattr(git_index, "_advance_files", building)
+    code, out = _run(tmp_path)
+    assert (code, out["status"], out["metrics"]["merged"]) == (0, "ok", False)
+    assert world.head() == before and (world.unit / "out.log").read_text(encoding="utf-8") == "mine\n"
+    assert not (world.unit / "b.txt").exists() and git_sandbox.sh(world.unit, "status", "--porcelain") == ""
+
+
+@pytest.mark.parametrize("conflict", [False, True])
+def test_a_tracked_file_the_merge_target_replaces_with_a_folder_is_merged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, conflict: bool
+) -> None:
+    git_sandbox.isolate_git(tmp_path, monkeypatch)
+    made = World(tmp_path, {"config": "old\n", "a.txt": "a\n"})
+    monkeypatch.chdir(made.unit)
+    made.unit_commit({"a.txt": "unit\n"} if conflict else {"u.txt": "unit\n"})
+    (made.other / "config").unlink()
+    (made.other / "config").mkdir()
+    made.advance_base({"config/default.toml": "new\n", **({"a.txt": "base\n"} if conflict else {})})
+    _, out = _run(tmp_path)
+    assert _cause(out) == ("base_conflict" if conflict else "base_merged")
+    assert (made.unit / "config" / "default.toml").read_text(encoding="utf-8") == "new\n"
+
+
+def test_ignored_files_are_kept_when_the_merge_target_conflicts(world: World, tmp_path: Path) -> None:
+    # `git merge --no-overwrite-ignore` は fast-forward でないマージでは無視対象を上書きするので、始める前に断る
+    world.unit_commit({".gitignore": "*.log\n", "a.txt": "unit\n"})
+    (world.unit / "out.log").write_text("mine\n", encoding="utf-8")
+    world.advance_base({"out.log": "base\n", "a.txt": "base\n"})
+    before = world.state()
+    code, out = _run(tmp_path)
+    assert (code, out["status"], out["metrics"]["result"]) == (0, "ok", record.UNKNOWN)
+    assert world.state() == before and not world.merging()
+    assert (world.unit / "out.log").read_text(encoding="utf-8") == "mine\n"
 
 
 def test_a_head_that_moved_after_the_check_is_not_merged_over(world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -352,13 +416,14 @@ def test_a_clean_merge_of_the_working_copy_is_committed_and_a_rejecting_hook_goe
     world.unit_commit({"u.txt": "unit\n"})
     world.advance_base({"b.txt": "base\n"})
     hook = world.unit / ".git" / "hooks" / "pre-commit"
-    hook.write_text("#!/bin/sh\necho 'push https://me:s3cret@example.com/r を拒んだ' >&2\nexit 1\n", encoding="utf-8")
+    hook.write_text("#!/bin/sh\necho 'https://me:s3cret@example.com/r Authorization: Bearer t0ken' >&2\nexit 1\n", encoding="utf-8")
     hook.chmod(0o755)
     code, out = _run(tmp_path)
     assert (code, _cause(out), out["metrics"]["merged"]) == (4, "base_conflict", False)
     assert world.merging()
-    # フックの診断は残し、URL の認証情報は載せない
-    assert "を拒んだ" in out["summary"] and "s3cret" not in json.dumps(out)
+    # フックが出した文字列は、URL の中でも外でも結果に載せない
+    assert "マージのコミットを作れなかった" in out["summary"]
+    assert "s3cret" not in json.dumps(out) and "t0ken" not in json.dumps(out)
     hook.unlink()
     git_sandbox.sh(world.unit, "merge", "--abort")
     code, out = _run(tmp_path)
@@ -414,6 +479,33 @@ def test_a_failed_write_after_the_conflict_keeps_the_cause_and_the_files(
     assert (code, _cause(shown), shown["metrics"]["files"]) == (4, "base_conflict", ["a.txt"])
     assert any("No space left" in w for w in shown["warnings"])
     assert list(tmp_path.glob(".o.json.*")) == []
+
+
+def test_a_failed_write_whose_temporary_file_cannot_be_removed_keeps_the_cause_and_the_files(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # 処理中に出力先のフォルダの権限が変わり、置き換えも一時ファイルの削除も断られる
+    world.unit_commit({"a.txt": "unit\n"})
+    world.advance_base({"a.txt": "base\n"})
+    out_file = tmp_path / "o.json"
+    replace, unlink = ci_base_check.os.replace, Path.unlink
+
+    def denied_replace(src: Any, dst: Any) -> None:
+        if Path(dst) == out_file:
+            raise PermissionError(13, "Permission denied")
+        replace(src, dst)
+
+    def denied_unlink(self: Path, missing_ok: bool = False) -> None:
+        if self.name.startswith(".o.json."):
+            raise PermissionError(13, "Permission denied")
+        unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(ci_base_check.os, "replace", denied_replace)
+    monkeypatch.setattr(Path, "unlink", denied_unlink)
+    code = ci_cli.main(["base-check", "--repo", REPO, "--branch", UNIT, "--base", SPRINT, "--out", str(out_file)])
+    shown = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert (code, _cause(shown), shown["metrics"]["files"]) == (4, "base_conflict", ["a.txt"])
+    assert any("書けなかった" in w for w in shown["warnings"]) and any("消せなかった" in w for w in shown["warnings"])
 
 
 def test_the_record_is_kept_for_the_repository_of_the_remote_that_is_fetched(

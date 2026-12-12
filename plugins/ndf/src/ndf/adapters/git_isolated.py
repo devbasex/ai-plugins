@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import shutil
 from collections.abc import Mapping
 from pathlib import Path
 from typing import TypeVar
@@ -43,6 +44,29 @@ def isolated_env(root: Path, objects: Path, id_length: int, base: Mapping[str, s
         "GIT_ATTR_NOSYSTEM": "1",
         # 警告と誤りの行を決まった文で読む
         "LC_ALL": "C",
+    }
+
+
+def detached_env(root: Path, git_dir: Path, common: Path, top: Path, head: str) -> dict[str, str]:
+    """利用者のインデックスと作業場所 `top` を使い、HEAD だけを `root` に別に持って git を動かす環境変数を返す。
+
+    `root` の HEAD はコミット `head` を直接指し、元の HEAD とブランチには触れない。設定は元のリポジトリのものを読み、worktree ごとの
+    設定と、取り出すパスの絞り込み（sparse checkout）は `git_dir` から写す。ref を reftable で持つリポジトリでは HEAD をファイルで
+    決められないので、空の保存先だけを作る（`head` は呼ぶ側が `update-ref` で書く）。
+    """
+    (root / "info").mkdir()
+    for name in ("config.worktree", "info/sparse-checkout"):
+        if (git_dir / name).is_file():
+            shutil.copyfile(git_dir / name, root / name)
+    (root / "HEAD").write_text(f"{head}\n", encoding="utf-8")
+    if (git_dir / "reftable").is_dir():
+        (root / "reftable").mkdir()
+        (root / "HEAD").write_text("ref: refs/heads/.invalid\n", encoding="utf-8")
+    return {
+        "GIT_DIR": str(root),
+        "GIT_COMMON_DIR": str(common),
+        "GIT_WORK_TREE": str(top),
+        "GIT_INDEX_FILE": str(git_dir / "index"),
     }
 
 

@@ -28,7 +28,7 @@ from ndf import cli
 from ndf.adapters import git as git_mod
 from ndf.adapters import git_index, git_merge, git_remote
 from ndf.adapters.git import MERGE_HEAD, Git, GitError
-from ndf.adapters.git_parse import nul_paths
+from ndf.adapters.git_untracked import untracked_in_the_way
 from ndf.ci_base_record import CLEAN, CONFLICT, UNKNOWN, UP_TO_DATE, CheckField, FailField, Pair
 from ndf.contracts import result
 from ndf.core import places
@@ -137,59 +137,28 @@ def _checked(g: Git, scratch: Callable[[], git_merge.Scratch], target: Target, p
 def _merge_clean(g: Git, tree: str, head_sha: str, base_sha: str, base: str, branch: str) -> bool:
     """確かめたツリーでマージのコミット（親は確かめた HEAD とマージ先）を作り、ブランチと作業場所を進める。進んだら真。
 
-    ブランチは `update-ref` で、確かめた HEAD（`head_sha`）を指しているときだけ進める。作業場所が別のブランチへ切り替わって
-    いれば進めない（同じ SHA を指す別のブランチや、祖先へ戻った HEAD へマージのコミットを足さない）。作業場所は `read-tree -m -u` で
-    確かめた HEAD のツリーから進め、進められなければブランチを戻して偽を返す。`read-tree` は無視対象のファイルを黙って上書きするので、
-    追加するパスに手元のファイルがあれば、何も変えずに偽を返す。
+    作業場所が別のブランチへ切り替わったとき、HEAD が確かめた SHA から動いたとき、無視対象を含む手元のファイルを上書きするときは、
+    書き換えずに偽を返す（`git_index.advance_worktree`）。
     """
-    ref = f"refs/heads/{branch}"
     message = f"Merge branch '{base}' into unit"
     try:
-        if _adds_over_files(g, head_sha, tree):
-            return False
-        made = g.run("commit-tree", tree, "-p", head_sha, "-p", base_sha, "-m", message).strip()
-    except GitError:  # noqa: NDF401 外部コマンド: 作れなければ書き換えない
+        made = git_index.commit_tree(g, tree, head_sha, base_sha, message=message)
+        git_index.advance_worktree(g, f"refs/heads/{branch}", made, head_sha, message)
+    except GitError:  # noqa: NDF401 外部コマンド: 進められなければ書き換えない（呼び手が UNKNOWN で ok にする）
         return False
-    if not _on_branch(g, ref):
-        return False
-    try:
-        git_index.move_head(g, made, head_sha, message, ref=ref)
-    except GitError:  # noqa: NDF401 外部コマンド: ブランチが確かめた HEAD から動いていたので進めない
-        return False
-    git_index.refresh_index(g)
-    if _on_branch(g, ref) and g.attempt("read-tree", "-m", "-u", head_sha, made).returncode == 0:
-        return True
-    with contextlib.suppress(GitError):  # noqa: NDF402 外部コマンド: 戻せなければ呼び手へ偽を返すだけで、ほかは変えない
-        git_index.move_head(g, head_sha, made, "ndf ci base-check: 作業場所を進められなかったので戻す", ref=ref)
-    return False
-
-
-def _adds_over_files(g: Git, head_sha: str, tree: str) -> bool:
-    """`head_sha` から `tree` へ進めると追加されるパスに、作業場所のファイルがあるか。パスの途中のフォルダの位置にあるファイルも数える。"""
-    top = g.toplevel()
-    added = nul_paths(g.run("diff", "--name-only", "-z", "--no-renames", "--diff-filter=A", head_sha, tree))
-    for path in (top / name for name in added):
-        if os.path.lexists(path):
-            return True
-        folder = next((p for p in path.parents if os.path.lexists(p)), top)
-        if folder.is_symlink() or not folder.is_dir():
-            return True
-    return False
-
-
-def _on_branch(g: Git, ref: str) -> bool:
-    """作業場所の HEAD が `ref`（`refs/heads/<ブランチ>`）を指しているか。"""
-    done = g.attempt("symbolic-ref", "-q", "HEAD")
-    return done.returncode == 0 and done.stdout.strip() == ref
+    return True
 
 
 def _merge_in_worktree(g: Git, base_sha: str) -> tuple[str, tuple[str, ...]]:
-    """作業場所へ `git merge --no-commit --no-ff --no-overwrite-ignore` を打つ。
+    """作業場所へ `git merge --no-commit --no-ff` を打つ。
 
-    返す値は、`STARTED`（衝突なし。`MERGE_HEAD` が残る）・`CONFLICTED`・`REFUSED`（マージが始まらない。作業場所は変わらない）と、
-    衝突したファイル。
+    `git merge` の `--no-overwrite-ignore` は fast-forward にしか効かず、ここでは無視対象のファイルを上書きする。始める前に
+    `untracked_in_the_way` で確かめる。返す値は、`STARTED`（衝突なし。`MERGE_HEAD` が残る）・`CONFLICTED`・`REFUSED`（マージが
+    始まらない。作業場所は変わらない）と、衝突したファイル。
     """
-    done = g.attempt("merge", "--no-commit", "--no-ff", "--no-overwrite-ignore", "--", base_sha)
+    if untracked_in_the_way(g, base_sha, since="HEAD"):
+        return REFUSED, ()
+    done = g.attempt("merge", "--no-commit", "--no-ff", "--", base_sha)
     if g.commit_or_none(MERGE_HEAD) is None:
         return REFUSED, ()
     unmerged = _conflicted_paths(g)
@@ -260,20 +229,25 @@ class _OutFile:
         os.replace(tmp, self.path)
         self.tmp = None
 
-    def discard(self) -> None:
-        """置き換えなかった一時ファイルを消す（この呼び出しで作ったファイルだけ）。"""
-        if self.fd is not None:
-            os.close(self.fd)
-            self.fd = None
-        if self.tmp is not None:
-            self.tmp.unlink(missing_ok=True)
-            self.tmp = None
+    def discard(self) -> tuple[str, ...]:
+        """置き換えなかった一時ファイルを消す（この呼び出しで作ったファイルだけ）。消せなければ例外にせず理由を返す。"""
+        fd, tmp = self.fd, self.tmp
+        self.fd = self.tmp = None
+        try:
+            if fd is not None:
+                os.close(fd)
+            if tmp is not None:
+                tmp.unlink(missing_ok=True)
+        except OSError as exc:
+            return (f"一時ファイル {tmp} を消せなかった: {exc.strerror or exc}",)
+        return ()
 
 
 def run_check(args: Namespace) -> dict:
     """ユニットのプランの 1 回の確かめ。結果 JSON を返す（`--out` があれば同じものをファイルへ書く）。
 
-    作業場所を書き換えた後に `--out` を書けなくても、結果の原因と metrics は変えずに返し、書けなかった理由を `warnings` に足す。
+    作業場所を書き換えた後に `--out` を書けなくても、一時ファイルを消せなくても、結果の原因と metrics は変えずに返し、理由を
+    `warnings` に足す。
     """
     g = git_mod.Git()
     if not args.out:
@@ -288,9 +262,10 @@ def run_check(args: Namespace) -> dict:
             slot.put(out)
         except OSError as exc:
             result.add_warnings(out, f"結果を {args.out} に書けなかった: {exc.strerror or exc}")
-        return out
     finally:
-        slot.discard()
+        left = slot.discard()
+    result.add_warnings(out, *left)
+    return out
 
 
 def _check(g: Git, args: Namespace) -> dict:
@@ -390,7 +365,8 @@ def _worktree_merge(run: _Run, pair: Pair, field: CheckField) -> dict:
         return run.stopped("base_conflict", f"{run.base} との衝突を作業場所へ展開した: {', '.join(run.metrics['files'])}")
     done = run.g.attempt("commit", "-m", f"Merge branch '{run.base}' into unit")
     if done.returncode != 0:
-        return run.stopped("base_conflict", f"マージのコミットを作れなかった: {git_mod.mask_urls(done.stderr.strip())}")
+        # 標準エラーにはフックが出した任意の文字列（トークンなど）が入るので、結果に載せない
+        return run.stopped("base_conflict", "マージのコミットを作れなかった。作業場所で `git commit` を打つと、フックなどの理由を読める")
     run.metrics["merged"] = True
     return run.stopped("base_merged", f"{run.base} を作業場所のマージでマージした。push の経路へ戻る")
 

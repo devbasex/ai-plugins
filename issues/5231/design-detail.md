@@ -238,8 +238,9 @@ plugins/ndf/
 | `_still_as_checked` | `ci_base_check.py` | 新設 | `(g: Git, branch: str, head_sha: str) -> bool` | 作業場所を書き換える直前に、今のブランチが `branch`、HEAD が照合した `head_sha`、`_worktree_state` が `"clean"` であることを確かめる |
 | `_checked` | `ci_base_check.py` | 新設 | `(g: Git, scratch: Callable[[], Scratch], path: Path, branch: str, pair: Pair, need_tree: bool, create: bool) -> Checked` | 記録の結果を再利用するか照合し直すかを決める唯一の関数。照合したら `put_check` に `create` を渡して書く。記録を新しく作るのはユニットのプランの確かめのステップ（`run_check` が `create=True` で呼ぶ）だけで、一巡（`sweep_after_merge`）は `create=False` で呼び、既にある記録だけを更新する。`scratch` は一時の置き場を必要になったときに作る関数 |
 | `_driver_involved` | `ci_base_check.py` | 新設 | `(g: Git, base_sha: str, unit: str) -> bool` | 両側が変えたファイルに、作業場所の独自のドライバ（`merge.<名前>.driver`）か `merge.default` の `text` 以外が使われるかを、決定 5 の 1〜3 で判定する |
-| `_merge_clean` | `ci_base_check.py` | 新設 | `(g: Git, tree: str, head_sha: str, base_sha: str) -> bool` | `commit-tree <tree> -p <head_sha> -p <base_sha>` でマージのコミットを作り、`git merge --ff-only --no-overwrite-ignore` で進める。進んだら真 |
-| `_merge_in_worktree` | `ci_base_check.py` | 新設 | `(g: Git, base_sha: str) -> tuple[str, tuple[str, ...]]` | `git merge --no-commit --no-ff --no-overwrite-ignore` を打ち、`"started"`（衝突なし）・`"conflict"`・`"refused"`（マージが始まらない）と、`git diff --name-only --diff-filter=U -z` の衝突したファイルを返す |
+| `_merge_clean` | `ci_base_check.py` | 新設 | `(g: Git, tree: str, head_sha: str, base_sha: str, base: str, branch: str) -> bool` | `commit-tree <tree> -p <head_sha> -p <base_sha>` でマージのコミットを作り、`git_index.advance_worktree` で進める。進んだら真 |
+| `advance_worktree` | `adapters/git_index.py` | 新設 | `(git: Git, ref: str, new: str, old: str, message: str) -> None` | 作業場所が `ref` の `old` にいるときだけ、ブランチ・index・作業場所を `new` へ進める。`update-ref --stdin` のトランザクションで HEAD とブランチのロックを持ったまま、HEAD だけを別に持つ一時の git ディレクトリ（`git_isolated.detached_env`）から `git switch --no-overwrite-ignore --detach` を打ち、終わったら確定する。進められなければ `GitError`。手順と理由は設計書の決定 5 の 2 |
+| `_merge_in_worktree` | `ci_base_check.py` | 新設 | `(g: Git, base_sha: str) -> tuple[str, tuple[str, ...]]` | マージ先が変えたパスに追跡していないファイル（無視対象を含む。`git_untracked.untracked_in_the_way`）があれば、マージを始めずに `"refused"` を返す。無ければ `git merge --no-commit --no-ff` を打ち、`"started"`（衝突なし）・`"conflict"`・`"refused"`（マージが始まらない）と、`git diff --name-only --diff-filter=U -z` の衝突したファイルを返す |
 | `_outside_of` | `ci_base_check.py` | 新設 | `(g: Git, base_sha: str, touches: Sequence[str]) -> tuple[str, ...]` | `Git.changed_files(base_sha, "HEAD")` のうち、触る範囲の外のファイルを返す。`touches` が空なら空 |
 | `_fetch_units` | `ci_base_check.py` | 新設 | `(g: Git, remote: str, base: str, branches: Sequence[str]) -> tuple[Optional[str], dict[str, str]]` | マージ先と対象の head を 1 回の `git fetch` で取り、マージ先の SHA と、ブランチごとの取得した SHA を返す |
 | `_unit_rows` | `ci_base_check.py` | 新設 | `(hub: GitHub, base: str) -> list[HeadRow]` | `open_head_rows(base)` のうち、同じリポジトリの head で、ブランチ名が `<base>-u` で始まるものを返す |
@@ -338,10 +339,10 @@ plugins/ndf/
 | `run_check` | merge-tree の失敗（組を得た後） | git の一時の失敗 | `GitError` | その組で記録の結果を `UNKNOWN` にして `ok` で進む。次の回は同じ組でも照合し直す（`_checked` の表） | `warnings` に理由。`ok` | 再実行できる |
 | `run_check` | Git が 2.41 より前 | `--attr-source` が無い | `AttrSourceUnsupported` | 記録は `UNKNOWN`（理由: Git が古く設定を外した照合ができない）。作業場所が `"clean"` でマージ先が HEAD に入っていなければ、ドライバが関わるときと同じ作業場所のマージ（`_merge_in_worktree`）で取り込む。これまでの `base-sync` と同じ取り込みになり、最初の push の前の取り込みは失われない | 分岐の表の「ドライバが関わる」行と同じ。`warnings` に理由 | 再実行できる |
 | `run_check` | 照合の後にブランチ・HEAD・作業場所が変わった | 利用者のコミット・切り替え | `_still_as_checked` が偽 | 作業場所を書き換えず、`UNKNOWN`（理由: 照合の後に作業場所が変わった）で `ok` | `warnings`。`ok` | 次の回が新しい HEAD で照合し直す |
-| `run_check` | `commit-tree`・`merge --ff-only` の失敗 | オブジェクトが無い・確かめの直後に HEAD が動いた・無視対象のファイルを上書きする | `_merge_clean` が偽 | `UNKNOWN` に直して `ok` で進む。作業場所は書き換わらない（親を照合した HEAD に固定したので、HEAD が動けば `--ff-only` が進めない。`--no-overwrite-ignore` で無視対象のファイルも残る） | `warnings`。`ok` | 再実行できる |
+| `run_check` | `commit-tree`・`advance_worktree` の失敗 | オブジェクトが無い・確かめの直後に HEAD かブランチが変わった・無視対象のファイルを上書きする | `_merge_clean` が偽 | `UNKNOWN` に直して `ok` で進む。作業場所は書き換わらない（HEAD かブランチが変わっていれば、トランザクションを取り消す。無視対象のファイルの上書きは `git switch --no-overwrite-ignore` が断る） | `warnings`。`ok` | 再実行できる |
 | `run_check` | 記録を書けない | ロック・容量 | `filelock.Timeout`・`OSError` | 理由を `warnings` に足して進む | `warnings`。確かめの結果で決まる結果 | 再実行できる |
-| `_merge_in_worktree` | マージが始まらない | 追跡していないファイルや無視対象のファイルの上書き（`--no-overwrite-ignore`）など | `refused` | 作業場所を変えず、記録を `UNKNOWN` にして `ok`（`metrics.merged` は偽）。無視対象のファイルの中身は元のまま残る | `warnings`。`ok` | 再実行できる |
-| `_merge_in_worktree` | `git commit --no-edit` がフックで拒まれる | `pre-commit` の失敗 | `run_check`（ドライバが関わる経路） | `MERGE_HEAD` と index を残し、拒まれた理由を記録に書き、修正担当へ渡す（決定 5 の表） | 原因 `base_conflict`、`metrics.merged` は偽 | 修正担当が終えるまで、次の確かめのステップは原因 `precondition` で止まる |
+| `_merge_in_worktree` | マージが始まらない | 追跡していないファイルや無視対象のファイルの上書きなど | `refused` | 作業場所を変えず、記録を `UNKNOWN` にして `ok`（`metrics.merged` は偽）。無視対象のファイルの中身は元のまま残る | `warnings`。`ok` | 再実行できる |
+| `_merge_in_worktree` | `git commit --no-edit` がフックで拒まれる | `pre-commit` の失敗 | `run_check`（ドライバが関わる経路） | `MERGE_HEAD` と index を残し、コミットが拒まれたことを示す決まった文を結果に書き、修正担当へ渡す（決定 5 の表）。フックが標準エラーに出した文字列は、トークンなどを含みうるので結果に載せない | 原因 `base_conflict`、`metrics.merged` は偽 | 修正担当が終えるまで、次の確かめのステップは原因 `precondition` で止まる |
 | `sweep_after_merge` | clone の外・別のリポジトリ | `--repo` が clone と違う | `record_branches` の `PlaceError`、`g.remote_repo()` と `hub.repo` の比較 | 確かめず、`items` に「確かめられない」（理由: 対象のリポジトリの clone が無い）を 1 件、`warnings` に足す。記録は書かない | `ndf ci merge` の `status` は変えない | 再実行は不要（ユニットのプランの確かめが同じ衝突を拾う） |
 | `sweep_after_merge` | 段階 A: 対象の一覧を得る前の失敗（記録の置き場・GitHub の一覧） | 通信・上限 | `PlaceError`・`GitHubError` | PR もブランチも分からないので、`items` に PR 番号の無い「確かめられない」を 1 件と、`warnings` に 1 行を足す。ブランチの記録は書かない | `status` は変えない | 再実行できる |
 | `sweep_after_merge` | 段階 B: PR は分かったが SHA の組を得られない（`git fetch`・SHA の読み取りの失敗、取得した head が一覧の SHA と違う） | 通信・取得の間の push | `GitError`・`_fetch_units` の比較 | 対象の PR ごとに `items` へ「確かめられない」と理由を足し、`warnings` に 1 行を足す。ブランチの記録には、確かめの欄でなく失敗の欄（`put_failure`、`create=False`）に理由を書く。古い追跡参照の SHA を今回の組として書かない | `warnings` | 再実行できる。ユニットの次の確かめのステップが組を取り直す |
@@ -389,7 +390,7 @@ plugins/ndf/
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
 | 別のユニットのプランの確かめのステップ・一巡 | 元のリポジトリのオブジェクトの置き場 | 排他しない。merge-tree が書くのは内容で決まる ID のオブジェクトで、同じ内容なら同じ ID になるため | 同じ組で何度打っても同じツリー。中断しても到達できないオブジェクトが残るだけ |
-| 同じユニットの worker と確かめのステップ | ユニットの作業場所 | プランのステップの切れ目でだけ書き換える（決定 3）。未コミットの変更があれば書き換えない（I4） | 打ち直しても同じ判定になる |
+| 同じユニットの worker と確かめのステップ | ユニットの作業場所 | プランのステップの切れ目でだけ書き換える（決定 3）。未コミットの変更があれば書き換えない（I4）。衝突なしのマージを反映する間は、HEAD とユニットのブランチのロックを持つ | 打ち直しても同じ判定になる |
 
 ### ログと記録の出力
 
@@ -404,7 +405,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `add_base_check` | `ci_queue_check.add_queue_check` | 読んだ | 同じ登録の形を使う |
 | `run_check`・`_worktree_state` | `Git.attempt`・`Git.rev_parse` | 読んだ | 使う（`MERGE_HEAD` は `rev-parse -q --verify MERGE_HEAD` の終了コード 1 で無いと読む） |
-| `_merge_clean` | `Git.merge_ff` | 読んだ | `--no-overwrite-ignore` を渡せるなら使い、渡せなければ `Git.attempt` で打つ（`commit-tree` は新しく呼ぶ） |
+| `_merge_clean` | `Git.merge_ff` | 読んだ | 使わない。HEAD のロックを自分で取るので、ブランチの切り替えを防ぐロックと一緒に使えない。`commit-tree` は `git_index.commit_tree` を使い、反映は `git_index.advance_worktree` を新設する |
 | `run_check` の `--require-pushed` | `Git.remote_head` | 読んだ。完全な ref 名で `git ls-remote` を 1 回打ち、名前が同じ行だけを読む。照会できなければ `GitError` | 使う |
 | `sync_base` | `git_remote.fetch_ref` | 読んだ。`--porcelain` の出力から、その呼び出しが取得した SHA を返す。2.41 未満の Git では `ls-remote` で読んだ SHA を取得する | 使う（共有の `FETCH_HEAD` を読まない） |
 | `conflict_verdict`・`run_conflict_check` | `final_gate_decide.before_ci_wait`・`Pull.merge_state` | `grep -rn 'mergeStateStatus\|merge_state' src/ndf` | `before_ci_wait` は `mergeable` も見るので使えない。PR の読み取りは `Pull.merge_state` を使う |
