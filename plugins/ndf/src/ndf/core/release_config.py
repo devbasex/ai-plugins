@@ -382,7 +382,7 @@ def definition_facts_of(got: Mapping[str, Any]) -> Optional[DefinitionFacts]:
         base_env, head_env = _env_oid_of(got.get("base_env")), _env_oid_of(got.get("head_env"))
         if commit is not None and isinstance(merged, dict):
             env_oid, project = _env_oid_of(merged), _project_text_of(merged)
-    except _Unread:
+    except _Unread:  # noqa: NDF401 ネットワーク: 応答を読めなければ None で返し、呼び出し元は定義を変えるマージとして扱う
         return None
     return DefinitionFacts(start_facts_of(got), base_env, head_env, commit, env_oid, project)
 
