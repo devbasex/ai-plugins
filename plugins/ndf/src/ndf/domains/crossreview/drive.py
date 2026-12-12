@@ -433,8 +433,7 @@ def _summary(
     # PR の今のマージ先を比較元にした起動は、レビューした HEAD がそのマージ先を読んだ PR の head と確かめられたときだけ比較元を
     # 出す（別の PR のマージ先を HEAD と組にして承認へ渡さない。PR 4638 の r1-7）
     base = run.mvv_branch if read is not None and (pr is not None or not run.cfg.follow_base) else None
-    commits = {"base": run.cfg.target_commit, "head": run.brief_head} if run.cfg.target_commit and run.brief_head else None
-    return Outcome(review, path, tuple(run.warnings), tuple(run.process), read, reused, results, failed, pr, base, commits)
+    return Outcome(review, path, tuple(run.warnings), tuple(run.process), read, reused, results, failed, pr, base)
 
 
 def _oversized_docs(run: _Run, docs: dict[str, str]) -> None:
@@ -826,7 +825,9 @@ def drive(
     run = _start(cfg, reader_for, clean, timer.clock)
     run.ci_for = ci_for
     try:
-        return _drive_rounds(run, launch, reader_for, timer)
+        got = _drive_rounds(run, launch, reader_for, timer)
+        # 修正の入力を決めた組は起動の始めに決まり、終わり方によらない
+        return got._replace(brief_commits={"base": str(run.cfg.target_commit), "head": run.brief_head})
     finally:
         # 止まったときも資料を消す。消せなくても結果は変えない（次の実行は新しいディレクトリを作る。#3955）
         if run.input_dir is not None:
