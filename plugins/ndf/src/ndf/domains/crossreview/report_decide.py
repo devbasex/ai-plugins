@@ -117,8 +117,10 @@ def is_design_gap(f: Mapping[str, Any]) -> bool:
 
 def is_withheld(f: Mapping[str, Any]) -> bool:
     """修正担当の分類を受け取るまで本文を PR へ書かない行か。修正担当へ渡さない指摘（軽い・直さずに残した）と、直した指摘は
-    設計の不足にならないので当たらない。"""
-    return bool(f.get(UNCLASSIFIED)) and f.get("outcome") != fin.FIXED and not _light(f) and not f.get(leftover_decide.PARKED)
+    設計の不足にならないので当たらない。未解決の足すべき内容は、修正担当が分類し直すので欄によらず当たる（欄を持たない前の
+    バージョンの状態ファイルから記録を書き直しても、本文を公開しない）。"""
+    handed = f.get("by") == mvv_decide.BY_HANDED and f.get("outcome") == fin.UNRESOLVED
+    return (handed or bool(f.get(UNCLASSIFIED))) and f.get("outcome") != fin.FIXED and not _light(f) and not f.get(leftover_decide.PARKED)
 
 
 def _bare(text: str) -> str:

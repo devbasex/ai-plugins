@@ -405,6 +405,19 @@ def test_a_handed_item_left_undecided_keeps_its_text_only_in_the_local_result(wt
     assert BODY not in json.dumps(kept, ensure_ascii=False) + _published(hub)
 
 
+def test_report_of_an_older_state_keeps_the_text_of_a_reopened_handed_item_private(tmp_path: Path, capsys, hub) -> None:
+    """分類を待つ欄を持たない前のバージョンの状態から記録を書き直しても、未解決の足すべき内容の本文を、表にも末尾の一覧にも書かない。"""
+    row = {"id": "R1", "text": BODY, "round": 1, "outcome": fin.UNRESOLVED, "reason": None, "by": md.BY_HANDED, "section": None}
+    rounds = [{"round": 1, "verdict": fin.ERROR, "head": "a" * 40}]
+    ref = store.state_pr(tmp_path / "st", PR)
+    store.write_object(ref.path, {"pr": PR, "target_repo": "o/r", "rounds": rounds, "findings": [row]})
+    assert run_cli(capsys, "report", "--state-dir", str(tmp_path / "st"), "--pr", str(PR))[0] == 0
+    body = hub.comments[-1][2]
+    assert "| R1 |" in body and report_decide.UNCLASSIFIED_TEXT in body
+    assert report_decide.OPEN_MARK in body and report_decide.open_items(body) == []
+    assert BODY not in _published(hub)
+
+
 def test_every_result_of_run_carries_the_lists(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
     """レビューを始められない結果も空の配列を載せ、前の回の値を残さない。"""
     _, got = run_cli(capsys, "run", "--pr", "1", "--state-dir", str(tmp_path / "st"), "--base", "origin/main", "--worktree", "lost")

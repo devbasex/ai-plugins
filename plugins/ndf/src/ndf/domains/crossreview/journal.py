@@ -942,15 +942,11 @@ class FindingJournal:
         return row
 
     def reopen(self, fids: Sequence[str]) -> None:
-        """直したとした指摘を未解決へ戻す（修正が PR に届かなかった）。足すべき内容は呼び手だけが本文を持ち、修正担当が分類し直すので、
-        分類を待つ行にも戻して本文を公開しない。相手役の指摘は、別の保存先へ引き継ぐために本文を記録のコメントに残す（#4090）。"""
+        """直したとした指摘を未解決へ戻す（修正が PR に届かなかった）。戻した足すべき内容の本文は公開しない（`report_decide.is_withheld`）。
+        相手役の指摘は、別の保存先へ引き継ぐために本文を記録のコメントに残す（#4090）。"""
         for fid in fids:
-            row = self.rows.get(fid)
-            if row is None:
-                continue
-            row |= {"outcome": fin.UNRESOLVED, "reason": None}
-            if row.get("by") == BY_HANDED:
-                row[UNCLASSIFIED] = True
+            if fid in self.rows:
+                self.rows[fid] |= {"outcome": fin.UNRESOLVED, "reason": None}
 
     def restore_fixed(self, fids: Sequence[str]) -> None:
         """送れずに未解決へ戻した指摘を、送り直せた後に直したへ戻す（未解決のままの行だけ）。"""
@@ -958,7 +954,6 @@ class FindingJournal:
             row = self.rows.get(fid)
             if row is not None and row.get("outcome") == fin.UNRESOLVED:
                 row |= {"outcome": fin.FIXED, "reason": None}
-                row.pop(UNCLASSIFIED, None)
 
     def findings(self) -> tuple[fin.Finding, ...]:
         """要約に載せる指摘（終わり方を知っている行）。"""
