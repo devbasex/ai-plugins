@@ -712,10 +712,8 @@ def test_pr_5690_run_reviews_again_a_pending_round_of_an_old_answer_format(wt: P
     assert len(state["rounds"]) == 1 and "pending_review" not in state
 
 
-def test_pr_5690_redo_interrupted_again_keeps_its_output_names(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
-    """旧い形式からのやり直しが判定役の待ちで再び中断すれば、判定待ちの記録にやり直しの出力の名前を残す（再開で結果の無い席を
-    旧い形式の出力の名前で起動しない。PR 5690 の r6-3）。判定待ちを保存する前に中断したやり直しをもう一度実行すれば、前の試行と別の名前を
-    使う（r6-4）。"""
+def test_pr_5690_redo_interrupted_again_uses_other_output_names(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """判定待ちを保存する前に中断したやり直しをもう一度実行すれば、前の試行と別の名前を使う（PR 5690 の r6-4）。"""
 
     def interrupted(_: dict) -> Optional[dict]:
         raise KeyboardInterrupt
@@ -733,13 +731,34 @@ def test_pr_5690_redo_interrupted_again_keeps_its_output_names(wt: Path, tmp_pat
     second.verdict = interrupted
     with pytest.raises(KeyboardInterrupt):
         _run(capsys, monkeypatch, second, wt)
-    assert store.read_object(path)[store.PENDING_REVIEW]["suffix"] == reviewing.REDO_SUFFIX + "1"
     # 判定待ちを保存する前に中断した試行をもう一度実行すると（旧い形式の記録のまま）、前の試行の名前を使わない
     store.write_object(path, old)
     third = Fake(tmp_path / "st", {"codex": [[HEAVY]], "kiro": [[]]})
     third.verdict = _broken
     _run(capsys, monkeypatch, third, wt)
     assert {spec.paths.out.stem.rsplit("-", 1)[1] for spec in third.launches} == {"redo2"}
+
+
+def test_pr_5690_resume_keeps_the_former_output_of_a_seat_without_a_result(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """今の形式の判定待ちに結果の無い席が残った状態から再開しても、その席の前の出力を上書きしない名前で起動し、回答済みの席は
+    起動しない。再開が再び判定役の待ちで中断しても、次の再開はまた別の名前を使う（PR 5690 の r6-3・r7-5）。"""
+
+    def interrupted(_: dict) -> Optional[dict]:
+        raise KeyboardInterrupt
+
+    names: list[set[str]] = []
+    for nth in range(3):
+        fake = Fake(tmp_path / "st", {"codex": [[HEAVY]], "kiro": [[]]})
+        fake.verdict = interrupted
+        with pytest.raises(KeyboardInterrupt):
+            _run(capsys, monkeypatch, fake, wt)
+        assert sorted(fake.calls) == (["codex", "kiro"] if nth == 0 else ["kiro"])
+        names.append({spec.paths.out.stem for spec in fake.launches if spec.agent == "kiro"})
+        path = store.state_pr(fake.state_dir, PR).path
+        data = store.read_object(path)
+        data[store.PENDING_REVIEW]["unread"] = ["kiro"]
+        store.write_object(path, data)
+    assert names == [{"round1-kiro"}, {"round1-kiro-redo1"}, {"round1-kiro-redo2"}]
 
 
 def test_issue_4363_run_resumed_from_the_judge_still_sees_the_oscillation(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:

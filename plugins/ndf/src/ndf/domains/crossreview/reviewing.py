@@ -33,9 +33,9 @@ from ndf.domains.records import mvv
 
 # 起動し直した相手役の出力の名前の後ろ（`round<n>-<相手役>-retry`）
 RETRY_SUFFIX = "-retry"
-# 回答の形式の違う判定待ちのラウンドをやり直す相手役の出力の名前の後ろ（`round<n>-<相手役>-redo<試行の番号>`）。前の回答と
-# 実行の記録を上書きしないため（`agents._start` は同じ名前の出力を切り詰める。PR 5690 の r4-5）。番号はやり直しの試行ごとに
-# まだ使われていないものを選び（r6-4）、判定待ちの記録（`pending` の `suffix`）に残して、再開でも同じ名前を使う（r6-3）
+# 判定待ちのラウンドを再開して席を起動し直す相手役の出力の名前の後ろ（`round<n>-<相手役>-redo<試行の番号>`）。前の回答と実行の記録を
+# 上書きしないため（`agents._start` は同じ名前の出力を切り詰める。PR 5690 の r4-5）。番号は起動し直すたびに、まだ使われていないものを
+# 選ぶ（r6-3・r6-4・r7-5）
 REDO_SUFFIX = "-redo"
 # `--base` からの全差分のファイルの名前の後ろ（`round<n>-full.diff`。前の head からの差分を渡すラウンドで、根拠の確かめと埋めた席が使う）
 FULL_DIFF_SUFFIX = "-full.diff"
@@ -366,7 +366,6 @@ def pending(run: ReviewingRun, record: Mapping[str, Any], prep: Prepared, got: R
         "unread": list(got.unread),
         "full_seats": list(got.full_seats),
         **seats.resolved_record(got.resolved),
-        **({"suffix": got.suffix} if got.suffix else {}),
         "filled": None if filled is None else {"keys": sorted(filled.keys), "others": sorted(filled.others)},
     }
 
@@ -376,8 +375,8 @@ def kept(run: ReviewingRun, round_no: int, prep: Prepared, basis: scope_decide.B
     `basis` に合えば、その相手役の結果と席を返す。合わなければ None。返す結果の `unread` は結果の無い席で、呼び手がその席だけを
     起動する（空なら相手役を起動しない）。振動の判定の履歴（`run.history`）も、保存してあれば戻す（持たない記録も、相手役の結果は使う）。前のバージョンが持たないことのあるキー（`handed`・`unread`・`full_seats`）の欠けた記録は合わないとする（呼び手がそのラウンドをレビューからやり直す）。
     回答の形式（`format`）が `ANSWER_FORMAT` と違う記録は、相手役の結果を使わず、振動の判定の履歴だけを戻して、全席を前の出力を
-    上書きしない名前（`redo_suffix`）で起動する結果を返す（PR 5690 の r4-2・r4-5）。記録に出力の名前の後ろ（`suffix`）が
-    あれば、結果の無い席もその名前で起動する（r6-3）。"""
+    上書きしない名前（`redo_suffix`）で起動する結果を返す（PR 5690 の r4-2・r4-5）。結果の無い席だけを
+    起動するときも、同じ名前の付け方で前の出力を残す（r6-3・r7-5）。"""
     held = run.data.get(store.PENDING_REVIEW)
     if not isinstance(held, Mapping) or not {"handed", "unread", "full_seats"} <= held.keys():
         return None
@@ -405,9 +404,8 @@ def kept(run: ReviewingRun, round_no: int, prep: Prepared, basis: scope_decide.B
     unread = {seat: seats.Unread("", "", "") for seat in held["unread"]}
     started = f"結果の無い席（{'・'.join(unread)}）だけを起動する" if unread else "相手役を起動しない"
     run.process.append({"run": f"round {round_no}", "result": f"判定待ちで残った相手役の結果を使い、{started}"})
-    suffix = held.get("suffix")
-    kept_suffix = suffix if isinstance(suffix, str) else ""
-    return Reviewed(list(held["raised"]), unread, False, read, tuple(held["full_seats"]), seats.recorded_resolved(held), kept_suffix)
+    suffix = redo_suffix(run, round_no) if unread else ""
+    return Reviewed(list(held["raised"]), unread, False, read, tuple(held["full_seats"]), seats.recorded_resolved(held), suffix)
 
 
 def redo_suffix(run: ReviewingRun, round_no: int) -> str:

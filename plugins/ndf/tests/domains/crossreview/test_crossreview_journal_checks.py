@@ -198,13 +198,11 @@ def test_pr_5690_reports_on_two_routes_are_not_asked_in_any_order(order: tuple) 
         # 道筋を書かない報告どうしでは、再現の手順が経路を見分ける材料になる（PR 5690 の r3-7）
         ({"repro": "一括のマージで保存する"}, True),
         ({"repro": "test_save"}, False),
-        # 同じテスト名を書いた再現の手順は、文の言い換えでも同じエントリポイント（PR 5690 の r4-7）
-        ({"repro": "test_save を実行する"}, False),
-        # 説明の語は条件にしない（PR 5690 の r6-2）
-        ({"repro": "Run test_save"}, False),
+        # 言い換えは条件の違いと字面で見分けられないので、別の再現として止める側に倒す（PR 5690 の r4-7・r6-2・r7-3）
+        ({"repro": "test_save を実行する"}, True),
         # 片方だけが道筋を補っても、再現の手順の示すエントリポイントが違えば別の経路（PR 5690 の r4-6・r5-7）
         ({"repro": "一括のマージで保存する", "route": "入力から保存まで"}, True),
-        ({"repro": "test_save を実行する", "route": "入力から保存まで"}, False),
+        ({"repro": "test_save", "route": "入力から保存まで"}, False),
     ],
 )
 def test_pr_5690_a_lowered_finding_without_routes_is_unlowered_by_another_repro(again: dict, unlowered: bool) -> None:
@@ -219,6 +217,11 @@ def test_pr_5690_a_lowered_finding_without_routes_is_unlowered_by_another_repro(
         # コマンドの数字の引数も条件として比べる（PR 5690 の r6-1）
         ("app save --limit 1", "app save --limit 2", True),
         ("app save --limit 1", "app  save --limit 1", False),
+        # 同じテストでも、実行の条件とパラメータが違えば別の再現（PR 5690 の r7-1）
+        ("NDF_LIMIT=small pytest tests/test_save.py::test_save", "NDF_LIMIT=large pytest tests/test_save.py::test_save", True),
+        ("pytest tests/test_save.py::test_save[a,b]", "pytest tests/test_save.py::test_save[a,c]", True),
+        # 引数の中の空白と引数の境界は残す（PR 5690 の r7-2）
+        ('app save --name "a b"', 'app save --name "ab"', True),
     ],
 )
 def test_pr_5690_a_lowered_finding_is_unlowered_by_another_argument_of_the_repro(before: str, again: str, unlowered: bool) -> None:

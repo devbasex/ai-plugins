@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
@@ -120,19 +119,12 @@ def other_path(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
     return bool(repro_a and repro_b and not same_repro(str(repro_a), str(repro_b)))
 
 
-# 再現の手順に書かれたテストの名前（pytest のノード ID か、`test_` で始まるか `_test` で終わる名前）。テストは入力と条件を
-# 固定するので、同じテストを名指す手順は説明の語によらず同じ再現とする（PR 5690 の r4-7・r6-2）
-_TEST_NAME = re.compile(r"[\w./-]*::[\w.\[\]-]+|\btest_\w+|\b\w+_test\b", re.ASCII)
-
-
 def same_repro(a: str, b: str) -> bool:
-    """2 つの再現の手順が同じエントリポイントと条件を示すか。両方がテストの名前を書いていればテストの名前の集まりを比べる
-    （`test_save`・`Run test_save`・`test_save を実行する` は同じ。r4-7・r6-2）。そうでなければ空白を除いた本文を比べ、
-    コマンドの引数（`--limit 1` と `--limit 2`）や文で書いた条件（通常の保存と一括のマージ）の違いを別の経路にする（r4-6・r6-1）。"""
-    tests_a, tests_b = set(_TEST_NAME.findall(a)), set(_TEST_NAME.findall(b))
-    if tests_a and tests_b:
-        return tests_a == tests_b
-    return "".join(a.split()) == "".join(b.split())
+    """2 つの再現の手順が、空白の並びを除いて同じ本文か。引数・環境変数・文で書いた条件のどれが違っても別の再現になる（PR 5690 の
+    r4-6・r6-1・r7-1・r7-2）。説明の語を足しただけの言い換えも別の再現になる（r4-7・r6-2・r7-3・r7-4）。語の意味を字面から推測すると、
+    条件の違いを落として成り立つ指摘を下げたままにするので、推測せずに止める側へ倒す。比べるのは本文・起きることの 1 文・位置が
+    すべて同じ報告だけなので、言い換えで止まる回数は少ない。"""
+    return a.split() == b.split()
 
 
 def split_paths(reports: Sequence[Mapping[str, Any]], ctx: severity_decide.Context) -> bool:
