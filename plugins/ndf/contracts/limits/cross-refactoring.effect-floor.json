@@ -1,0 +1,8 @@
+{
+  "summary": "効き目の基準の既定値。改善の項目の対象の関数が、循環的複雑度も行数もこの値に届かなければ、予算に入っても見送る。プロジェクトの設定の refactor.effect_floor が先に効く（#4879 の決定 12）",
+  "complexity": 5,
+  "length": 20,
+  "read_by": [
+    "ndf.domains.crossrefactor.effect_decide"
+  ]
+}

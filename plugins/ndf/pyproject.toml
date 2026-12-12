@@ -17,6 +17,7 @@ dependencies = [
     "httpcore==1.0.9",  # 使用率の API の往復全体の期限を、httpcore の転送の層（network_backend）で縛る（#3864 の決定 4）
     "httpx==0.28.1",
     "jsonschema==4.26.0",
+    "lizard==1.26.1",  # 関数の複雑度と行数を多言語で測る（cross-refactoring の効き目。#4879 の決定 11）
     "markdown-it-py==4.3.0",
     "mdit-py-plugins==0.7.0",
     "packaging==26.3",  # requires-python を PEP 440 の条件として読み、許す Python を比べる（規則 toolchain）
