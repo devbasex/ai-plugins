@@ -1,6 +1,10 @@
 """欠けで止まる確認の記録と詳細のファイルを、作業場所の外（確認の `--state-dir`）に置く（#5392 の決定 1 の手順 1・決定 2・決定 4）。
 
-ファイルの名前の形は表 ndf-files（`reading-hold`・`reading-outside`・`reading-bundle`）だけが持つ。`gate.py` の型は import せず、保存先と
+確認ごとに、保存先の下へ専用のディレクトリを 1 つ作り、その確認のファイルを全部そこに置く。保存先には利用者もファイルを置けるので、
+NDF が作ったものかは、パスの位置でなく、ディレクトリの中の管理ファイル（`reading-owner`。確認の id と、作ったディレクトリの inode）で
+見分ける。書くのは無い名前へだけで、あるファイルを置き換えない。
+
+名前の形は表 ndf-files（`reading-owner`・`reading-hold`・`reading-outside`・`reading-bundle`）だけが持つ。`gate.py` の型は import せず、保存先と
 値だけを受ける。例外の文には保存先の絶対パスを載せない（停止の理由は工程の記録に残り、共有される）。
 """
 
@@ -9,6 +13,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 from collections.abc import Iterator, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath
@@ -17,7 +22,7 @@ from typing import Any, NamedTuple, Optional
 from ndf.contracts import facts, worker_paths
 from ndf.domains.docrebuild import drive
 
-RECORD, OUTSIDE, BUNDLE = "reading-hold", "reading-outside", "reading-bundle"
+OWNER, RECORD, OUTSIDE, BUNDLE = "reading-owner", "reading-hold", "reading-outside", "reading-bundle"
 
 
 class Hold(NamedTuple):
@@ -54,8 +59,25 @@ class Outside(NamedTuple):
     paths: tuple[str, ...]
 
 
-def _held_name(file_id: str, check: str) -> str:
-    return PurePosixPath(facts.value("ndf-files", file_id, "path")).name.replace("<id>", check)
+class HeldNameTaken(OSError):
+    """同じ名前の、この確認が作ったのでないファイルかディレクトリがある。文は保存先からの相対名だけを持つ。"""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(f"確認の保存先に同じ名前の {name} があるので、置き換えない")
+
+
+def _table_path(file_id: str) -> PurePosixPath:
+    return PurePosixPath(facts.value("ndf-files", file_id, "path"))
+
+
+def _check_dir_name(check: str) -> str:
+    """確認 `check` の専用のディレクトリの、保存先からの相対名。"""
+    return _table_path(OWNER).parent.name.replace("<id>", check)
+
+
+def _check_file_name(file_id: str, number: object = 1) -> str:
+    """専用のディレクトリの中の名前。確認の記録だけが番号 `number` を持つ。"""
+    return _table_path(file_id).name.replace("<n>", str(number))
 
 
 @contextlib.contextmanager
@@ -63,6 +85,8 @@ def _pathless() -> Iterator[None]:
     """保存先の操作の失敗を、絶対パスを載せない `OSError` に変える（停止の理由は共有される）。"""
     try:
         yield
+    except HeldNameTaken:
+        raise
     except worker_paths.EntryError as exc:  # 例外の文は絶対パスを持つことがあるので、種類だけを載せる
         kind = exc.kind if isinstance(exc, worker_paths.EntryUnsafe) else type(exc).__name__
         raise OSError(f"確認の保存先のファイルを安全に読み書きできない（{kind}）") from None
@@ -88,23 +112,49 @@ def _opened_if_any(state_dir: Path) -> Iterator[Optional[worker_paths.WorkDir]]:
             yield wd
 
 
-def write_check_record(state_dir: Path, rec: CheckRecord) -> None:
-    """確認の記録を所有者だけが読める形で書く。初めて書くときは作るだけにし、置き換えるのは、同じ確認の記録を書き直すときだけ。
-
-    同じ名前の、同じ確認の記録でないファイルがあれば、置き換えずに `OSError`。"""
-    name = _held_name(RECORD, rec.check)
-    text = _json_text({**asdict(rec), "hold": None if rec.hold is None else rec.hold._asdict()})
+@contextlib.contextmanager
+def _open_check_dir(state_dir: Path, check: str) -> Iterator[worker_paths.WorkDir]:
+    """確認 `check` の専用のディレクトリを書くために開く。無ければ作り、あって NDF が作ったものでなければ `HeldNameTaken`。"""
+    name = _check_dir_name(check)
     with _opened(state_dir) as wd:
-        if _read_record(wd, rec.check) is not None:
-            worker_paths.write_file(wd, name, text, owner_only=True)
-            return
-        created = worker_paths.create_file(wd, name, text.encode("utf-8"), owner_only=True)
-    _refuse_taken(created, name)
+        try:
+            os.mkdir(name, 0o700, dir_fd=wd.fd)
+            made = True
+        except FileExistsError:
+            made = False
+        with worker_paths.open_subdir(wd, name) as own:
+            if made and not _listed_names(own):
+                _create_check_file(own, _check_file_name(OWNER), {"check": check, "ino": os.fstat(own.fd).st_ino})
+            elif not _owns_check_dir(own, check):
+                raise HeldNameTaken(name)
+            yield own
 
 
-def _refuse_taken(created: bool, name: str) -> None:
-    if not created:
-        raise OSError(f"確認の保存先に同じ名前のファイル {name} があるので、置き換えない")
+def _owns_check_dir(own: worker_paths.WorkDir, check: str) -> bool:
+    """開いたディレクトリが、NDF が確認 `check` のために作ったものか。
+
+    利用者がコピーしたディレクトリは inode が違う。デバイス番号（`st_dev`）は比べない（コンテナやマシンの再起動で変わることがある）。"""
+    data = worker_paths.read_bytes(own, _check_file_name(OWNER))
+    if data is None:
+        return False
+    try:
+        return bool(json.loads(data) == {"check": check, "ino": os.fstat(own.fd).st_ino})
+    except ValueError:  # noqa: NDF401 ファイル: 形の違う管理ファイルは NDF が書いたものでない
+        return False
+
+
+def _create_check_file(own: worker_paths.WorkDir, name: str, value: Mapping[str, Any]) -> None:
+    """専用のディレクトリに、所有者だけが読めるファイルを作る。同じ名前があれば、置き換えずに `HeldNameTaken`。"""
+    if not worker_paths.create_file(own, name, _json_text(value).encode("utf-8"), owner_only=True):
+        raise HeldNameTaken(f"{own.path.name}/{name}")
+
+
+def write_check_record(state_dir: Path, rec: CheckRecord) -> None:
+    """確認の記録を、次の番号の新しいファイルに書く。書き直すときも前の番号を残し、読む側が最後の番号を使う。"""
+    with _open_check_dir(state_dir, rec.check) as own:
+        last = max(_record_numbers(own), default=0)
+        hold = None if rec.hold is None else rec.hold._asdict()
+        _create_check_file(own, _check_file_name(RECORD, last + 1), {**asdict(rec), "hold": hold})
 
 
 def _json_text(value: Mapping[str, Any]) -> str:
@@ -112,8 +162,8 @@ def _json_text(value: Mapping[str, Any]) -> str:
 
 
 def file_names(check: str) -> tuple[str, ...]:
-    """確認 `check` が保存先に置くファイルの名前。"""
-    return tuple(_held_name(file_id, check) for file_id in (RECORD, OUTSIDE, BUNDLE))
+    """確認 `check` が保存先に置くファイルの、保存先からの相対名。"""
+    return tuple(f"{_check_dir_name(check)}/{_check_file_name(file_id)}" for file_id in (OWNER, RECORD, OUTSIDE, BUNDLE))
 
 
 def read_check_record(state_dir: Path, check: str) -> Optional[CheckRecord]:
@@ -123,11 +173,32 @@ def read_check_record(state_dir: Path, check: str) -> Optional[CheckRecord]:
 
 
 def _read_record(wd: worker_paths.WorkDir, check: str) -> Optional[CheckRecord]:
-    try:
-        data = worker_paths.read_bytes(wd, _held_name(RECORD, check))
-    except worker_paths.EntryError:  # noqa: NDF401 ファイル: 読めない記録は無いものとして扱う
-        return None
+    data = _read_check_file(wd, check, RECORD)
     return None if data is None else _parse_record_bytes(data, check)
+
+
+def _read_check_file(wd: worker_paths.WorkDir, check: str, file_id: str) -> Optional[bytes]:
+    """確認 `check` の種類 `file_id` のファイルの中身。記録は最後の番号のもの。無いか、安全に読めなければ None。"""
+    try:
+        with worker_paths.open_existing_subdir(wd, _check_dir_name(check)) as own:
+            name = _current_check_file(own, file_id)
+            return None if name is None else worker_paths.read_bytes(own, name)
+    except (FileNotFoundError, worker_paths.EntryError):  # noqa: NDF401 ファイル: 読めないファイルは無いものとして扱う
+        return None
+
+
+def _current_check_file(own: worker_paths.WorkDir, file_id: str) -> Optional[str]:
+    """専用のディレクトリの中で読むファイルの名前。記録が 1 つも無ければ None。"""
+    if file_id != RECORD:
+        return _check_file_name(file_id)
+    last = max(_record_numbers(own), default=0)
+    return _check_file_name(RECORD, last) if last else None
+
+
+def _record_numbers(own: worker_paths.WorkDir) -> list[int]:
+    head, tail = _check_file_name(RECORD, "*").split("*")
+    form = re.compile(f"{re.escape(head)}([1-9][0-9]*){re.escape(tail)}")
+    return [int(m[1]) for m in map(form.fullmatch, _listed_names(own)) if m is not None]
 
 
 def _parse_record_bytes(data: bytes, check: str) -> Optional[CheckRecord]:
@@ -167,7 +238,7 @@ def _exact_texts(value: Any) -> tuple[str, ...]:
     return tuple(_exact(v, str) for v in _exact(value, list))
 
 
-def _names(wd: worker_paths.WorkDir) -> list[str]:
+def _listed_names(wd: worker_paths.WorkDir) -> list[str]:
     """保存先の中の名前。`wd.fd` は列挙に使えない記述子（`O_PATH`）のことがあるので、同じディレクトリを読み取り用に開き直す。"""
     fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=wd.fd)
     try:
@@ -177,18 +248,29 @@ def _names(wd: worker_paths.WorkDir) -> list[str]:
 
 
 def _checks(wd: worker_paths.WorkDir, file_id: str) -> list[str]:
-    """保存先にある種類 `file_id` のファイルの、確認の id（書いた順）。id の形でない名前は、ほかの人のファイルかもしれないので数えない（id は共有される）。
+    """保存先にある種類 `file_id` のファイルの、確認の id（書いた順）。id の形でない名前は、ほかの人のものかもしれないので数えない（id は共有される）。
 
-    名前を列挙した後に消えたファイルは数えない。"""
-    head, tail = _held_name(file_id, "*").split("*")
+    名前を列挙した後に消えたものと、安全に開けないものは数えない。"""
+    head, tail = _check_dir_name("*").split("*")
     found: list[tuple[int, str]] = []
-    for name in _names(wd):
+    for name in _listed_names(wd):
         check = name.removeprefix(head).removesuffix(tail)
-        if name != _held_name(file_id, check) or not drive.CHECK_ID.fullmatch(check):
+        if name != _check_dir_name(check) or not drive.CHECK_ID.fullmatch(check):
             continue
-        with contextlib.suppress(FileNotFoundError):  # noqa: NDF402 ファイル: 列挙した後に別の処理が消した
-            found.append((os.stat(name, dir_fd=wd.fd, follow_symlinks=False).st_mtime_ns, check))
+        written = _check_file_mtime(wd, name, file_id)
+        if written is not None:
+            found.append((written, check))
     return [check for _, check in sorted(found)]
+
+
+def _check_file_mtime(wd: worker_paths.WorkDir, name: str, file_id: str) -> Optional[int]:
+    """専用のディレクトリ `name` の、種類 `file_id` のファイルの更新時刻。無いか、安全に開けなければ None。"""
+    try:
+        with worker_paths.open_existing_subdir(wd, name) as own:
+            current = _current_check_file(own, file_id)
+            return None if current is None else os.stat(current, dir_fd=own.fd, follow_symlinks=False).st_mtime_ns
+    except (FileNotFoundError, worker_paths.EntryError):  # noqa: NDF401 ファイル: 列挙した後に消えたものは数えない
+        return None
 
 
 def _all_check_records(state_dir: Path) -> list[tuple[str, Optional[CheckRecord]]]:
@@ -208,16 +290,14 @@ def broken_records(state_dir: Path) -> list[str]:
 
 def outside_name(check: str) -> str:
     """確認 `check` の詳細のファイルの、保存先からの相対名。"""
-    return _held_name(OUTSIDE, check)
+    return f"{_check_dir_name(check)}/{_check_file_name(OUTSIDE)}"
 
 
 def write_outside(state_dir: Path, found: Outside) -> str:
-    """範囲の外のパスを、所有者だけが読める詳細のファイルに書き、保存先からの相対名を返す。同じ名前のファイルがあれば、置き換えずに `OSError`。"""
-    name = outside_name(found.check)
-    with _opened(state_dir) as wd:
-        created = worker_paths.create_file(wd, name, _json_text(found._asdict()).encode("utf-8"), owner_only=True)
-    _refuse_taken(created, name)
-    return name
+    """範囲の外のパスを、所有者だけが読める詳細のファイルに書き、保存先からの相対名を返す。同じ名前のファイルがあれば `HeldNameTaken`。"""
+    with _open_check_dir(state_dir, found.check) as own:
+        _create_check_file(own, _check_file_name(OUTSIDE), found._asdict())
+    return outside_name(found.check)
 
 
 def _outside_of(data: bytes, check: str) -> Optional[Outside]:
@@ -232,10 +312,7 @@ def _outside_of(data: bytes, check: str) -> Optional[Outside]:
 
 
 def _read_outside(wd: worker_paths.WorkDir, check: str) -> Optional[Outside]:
-    try:
-        data = worker_paths.read_bytes(wd, outside_name(check))
-    except worker_paths.EntryError:  # noqa: NDF401 ファイル: 読めない詳細のファイルは指さない
-        return None
+    data = _read_check_file(wd, check, OUTSIDE)
     return None if data is None else _outside_of(data, check)
 
 

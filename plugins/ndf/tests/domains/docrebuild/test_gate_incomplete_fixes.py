@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import stat
 from dataclasses import replace
 from pathlib import Path
@@ -49,6 +50,10 @@ def _touch_outside(state_dir: Path) -> None:
     (state_dir.parent / STRAY).write_text("秘密の差分\n", encoding="utf-8")
 
 
+def _held(state_dir: Path, check: str, name: str = "record-1.json") -> Path:
+    return state_dir / f"reading-check-{check}" / name
+
+
 def _records(state_dir: Path) -> list[held_fix.CheckRecord]:
     return held_fix.records_for(state_dir, 7, "design")
 
@@ -60,10 +65,10 @@ def _records(state_dir: Path) -> list[held_fix.CheckRecord]:
 def test_a_check_record_comes_back_as_written_and_only_the_owner_can_read_it(tmp_path: Path, hold: Any) -> None:
     rec = replace(RECORD, hold=hold, withdrawn=hold is not None)
     held_fix.write_check_record(tmp_path, RECORD)
-    held_fix.write_check_record(tmp_path, rec)  # 書き直しは置き換え
+    held_fix.write_check_record(tmp_path, rec)  # 書き直しは次の番号のファイルを足す
     assert held_fix.read_check_record(tmp_path, C1) == rec and held_fix.read_check_record(tmp_path, C2) is None
-    assert [p.name for p in tmp_path.iterdir()] == [f"reading-hold-{C1}.json"]
-    assert stat.S_IMODE((tmp_path / f"reading-hold-{C1}.json").stat().st_mode) == 0o600
+    files = {p.name: stat.S_IMODE(p.stat().st_mode) for p in _held(tmp_path, C1).parent.iterdir()}
+    assert files == dict.fromkeys(["owner.json", "record-1.json", "record-2.json"], 0o600)
 
 
 def test_records_are_chosen_by_pr_and_gate_in_the_order_written(tmp_path: Path) -> None:
@@ -76,7 +81,7 @@ def test_records_are_chosen_by_pr_and_gate_in_the_order_written(tmp_path: Path) 
         ]
     ):
         held_fix.write_check_record(tmp_path, rec)
-        os.utime(tmp_path / f"reading-hold-{rec.check}.json", ns=(n, n))
+        os.utime(_held(tmp_path, rec.check), ns=(n, n))
     assert [r.check for r in _records(tmp_path)] == [C2, C1]
     assert _records(tmp_path / "missing") == []
 
@@ -96,7 +101,7 @@ def test_records_are_chosen_by_pr_and_gate_in_the_order_written(tmp_path: Path) 
 )
 def test_a_record_of_a_wrong_shape_is_treated_as_absent_and_named(tmp_path: Path, change: Any) -> None:
     held_fix.write_check_record(tmp_path, RECORD)
-    path = tmp_path / f"reading-hold-{C1}.json"
+    path = _held(tmp_path, C1)
     path.write_text(change(json.loads(path.read_text(encoding="utf-8"))), encoding="utf-8")
     assert held_fix.read_check_record(tmp_path, C1) is None and _records(tmp_path) == []
     assert held_fix.broken_records(tmp_path) == [C1]
@@ -104,18 +109,20 @@ def test_a_record_of_a_wrong_shape_is_treated_as_absent_and_named(tmp_path: Path
 
 def test_a_file_whose_name_holds_no_check_id_is_not_named(tmp_path: Path) -> None:
     """確認の id の形でない名前のファイルは記録として扱わず、名前を返さない（返した id は共有される）。"""
-    (tmp_path / "reading-hold-社外秘の案件.json").write_text("{", encoding="utf-8")
+    path = _held(tmp_path, "社外秘の案件")
+    path.parent.mkdir()
+    path.write_text("{", encoding="utf-8")
     assert held_fix.broken_records(tmp_path) == [] and _records(tmp_path) == []
 
 
 def test_files_are_not_written_through_a_link(tmp_path: Path) -> None:
     """置き先がリンクなら先へ書かず、保存先の絶対パスを持たない `OSError` を上げる。"""
     target = tmp_path / "target"
-    target.write_text("元の中身", encoding="utf-8")
-    (tmp_path / f"outside-paths-{C1}.json").symlink_to(target)
+    target.mkdir()
+    _held(tmp_path, C1).parent.symlink_to(target)
     with pytest.raises(OSError) as got:
         held_fix.write_outside(tmp_path, FOUND)
-    assert target.read_text(encoding="utf-8") == "元の中身" and str(tmp_path) not in str(got.value)
+    assert list(target.iterdir()) == [] and str(tmp_path) not in str(got.value)
 
 
 def test_the_reason_of_an_unsafe_place_does_not_hold_its_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -128,25 +135,54 @@ def test_the_reason_of_an_unsafe_place_does_not_hold_its_path(tmp_path: Path, mo
     assert "replaced" in str(got.value) and str(tmp_path) not in str(got.value)
 
 
-@pytest.mark.parametrize("text", ["利用者のメモ", "[]", json.dumps({**FOUND._asdict(), "check": C2})])
-def test_a_file_of_the_user_under_a_known_name_is_not_replaced(tmp_path: Path, text: str) -> None:
-    """確認の id は共有されるので、同じ名前でも、その確認の中身でないファイルは、記録も詳細も置き換えない。"""
-    paths = [tmp_path / held_fix.outside_name(C1), tmp_path / f"reading-hold-{C1}.json"]
-    for path in paths:
-        path.write_text(text, encoding="utf-8")
-    for write in (lambda: held_fix.write_outside(tmp_path, FOUND), lambda: held_fix.write_check_record(tmp_path, RECORD)):
-        with pytest.raises(OSError) as got:
+def _copied(tmp_path: Path) -> None:
+    """同じ id の確認のディレクトリを、別の保存先からコピーしたもの（管理ファイルの inode が違う）。"""
+    held_fix.write_check_record(tmp_path / "other", replace(RECORD, pr=8))
+    held_fix.write_outside(tmp_path / "other", FOUND._replace(pr=8))
+    shutil.copytree(_held(tmp_path / "other", C1).parent, _held(tmp_path / "state", C1).parent)
+
+
+def _noted(tmp_path: Path) -> None:
+    """利用者が作った、同じ名前のディレクトリ。"""
+    path = _held(tmp_path / "state", C1)
+    path.parent.mkdir(parents=True)
+    path.write_text("利用者のメモ", encoding="utf-8")
+
+
+@pytest.mark.parametrize("put", [_copied, _noted])
+def test_nothing_is_written_into_a_directory_that_ndf_did_not_make(tmp_path: Path, put: Any) -> None:
+    """同じ名前のディレクトリが NDF の作ったものでなければ、中身の形が合っていても、何も足さず、何も置き換えない。"""
+    put(tmp_path)
+    state_dir = tmp_path / "state"
+    before = {p.name: p.read_bytes() for p in _held(state_dir, C1).parent.iterdir()}
+    for write in (lambda: held_fix.write_outside(state_dir, FOUND), lambda: held_fix.write_check_record(state_dir, RECORD)):
+        with pytest.raises(held_fix.HeldNameTaken) as got:
             write()
         assert str(tmp_path) not in str(got.value)
-    assert [p.read_text(encoding="utf-8") for p in paths] == [text, text]
-    assert len(list(tmp_path.iterdir())) == 2  # 一時ディレクトリを残さない
+    assert {p.name: p.read_bytes() for p in _held(state_dir, C1).parent.iterdir()} == before
+
+
+def test_a_file_saved_under_the_next_name_is_not_replaced(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """次の番号を決めた後に、同じ名前のファイルが保存されたら、置き換えずに止まる。"""
+    held_fix.write_check_record(tmp_path, RECORD)
+    path = _held(tmp_path, C1, "record-2.json")
+    real = worker_paths.create_file
+
+    def saved_first(*args: Any, **kwargs: Any) -> bool:
+        path.write_text("利用者のメモ", encoding="utf-8")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(worker_paths, "create_file", saved_first)
+    with pytest.raises(held_fix.HeldNameTaken):
+        held_fix.write_check_record(tmp_path, RECORD)
+    assert path.read_text(encoding="utf-8") == "利用者のメモ"
 
 
 def test_a_listed_file_that_is_gone_is_skipped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """列挙した後に別の処理が消したファイルは読み飛ばす。ほかの失敗の文は、保存先の絶対パスを持たない。"""
     held_fix.write_outside(tmp_path, FOUND)
     real = os.listdir
-    monkeypatch.setattr(os, "listdir", lambda where: [*real(where), held_fix.outside_name(C2)])
+    monkeypatch.setattr(os, "listdir", lambda where: [*real(where), _held(tmp_path, C2).parent.name])
     assert held_fix.outside_ref(tmp_path, 7, "design") == FOUND
 
     def denied(where: Any) -> list[str]:
@@ -163,7 +199,8 @@ def test_the_reference_is_the_last_detail_of_the_same_pr_and_gate(tmp_path: Path
     last = FOUND._replace(check=C2)
     for n, found in enumerate([FOUND, last, FOUND._replace(check=C3, pr=8)]):
         os.utime(tmp_path / held_fix.write_outside(tmp_path, found), ns=(n, n))
-    (tmp_path / f"outside-paths-{C4}.json").write_text(json.dumps({"check": C4, "paths": [STRAY]}), encoding="utf-8")
+    held_fix.write_outside(tmp_path, FOUND._replace(check=C4))
+    _held(tmp_path, C4, "outside-paths.json").write_text(json.dumps({"check": C4, "paths": [STRAY]}), encoding="utf-8")
     assert held_fix.outside_ref(tmp_path, 7, "design") == last and held_fix.outside_ref(tmp_path, 7, "release") is None
 
 
@@ -181,7 +218,7 @@ def test_outside_changes_stay_and_their_paths_are_only_in_the_detail_file(tmp_pa
     assert (rec.head, rec.worktree, rec.candidates) == (H1, str(tmp_path), ())
     (gap,) = got["gaps"]
     assert (
-        (gap["kind"], gap["name"]) == ("outside", f"outside-paths-{rec.check}.json")
+        (gap["kind"], gap["name"]) == ("outside", f"reading-check-{rec.check}/outside-paths.json")
         and "2 件" in gap["reason"]
         and rec.check in gap["reason"]
     )
@@ -201,7 +238,7 @@ def test_no_detail_file_without_outside_changes(tmp_path: Path) -> None:
     w = _world(tmp_path)
     got = w.run(FakeWorker(_failing_once(DESIGN, "第 1 の段落。")))
     assert [g["kind"] for g in got["gaps"]] == ["reader"], got
-    assert held_fix.outside_ref(tmp_path / "state", 7, "design") is None and not list((tmp_path / "state").glob("outside-paths*"))
+    assert held_fix.outside_ref(tmp_path / "state", 7, "design") is None and not list((tmp_path / "state").glob("reading-check-*"))
 
 
 def test_a_retry_stopped_by_outside_changes_points_at_the_detail_file(tmp_path: Path) -> None:
@@ -209,11 +246,12 @@ def test_a_retry_stopped_by_outside_changes_points_at_the_detail_file(tmp_path: 
     w = _world(tmp_path)
     w.run(FakeWorker(edit=_touch_outside))
     (rec,) = _records(tmp_path / "state")
-    (tmp_path / "state" / f"reading-hold-{C1}.json").write_text("{", encoding="utf-8")
+    held_fix.write_check_record(tmp_path / "state", RECORD)
+    _held(tmp_path / "state", C1).write_text("{", encoding="utf-8")
     worker = FakeWorker()
     got = w.run(worker)
     assert got["cause"]["kind"] == "precondition" and worker.calls == 0
-    assert all(part in got["cause"]["detail"] for part in ("変更が残っている", f"outside-paths-{rec.check}.json", "2 件"))
+    assert all(part in got["cause"]["detail"] for part in ("変更が残っている", f"reading-check-{rec.check}/outside-paths.json", "2 件"))
     assert not any(hidden in json.dumps(got, ensure_ascii=False) for hidden in (PLAN, STRAY, str(tmp_path)))
     assert len(got["warnings"]) == 1 and C1 in got["warnings"][0]
     assert cli.adopt(got)[0] == got
