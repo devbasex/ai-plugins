@@ -64,7 +64,7 @@ def _find(points: list[str], first: Optional[str]) -> tuple[Optional[str], list[
         asked.append(point)
         return first is not None and points.index(point) >= points.index(first)
 
-    return lint_decide.culprit(points, fails), asked
+    return lint_decide.culprit(points, fails, lambda point: point == first), asked
 
 
 @pytest.mark.parametrize("size", [1, 2, 7, 8])
@@ -75,6 +75,27 @@ def test_culprit_finds_the_first_failing_point(size):
         assert got == first
         # 実行は点の数を 2 進数で書いた桁数までで、同じ点を 2 度確かめない
         assert len(asked) == len(set(asked)) <= size.bit_length()
+
+
+@pytest.mark.parametrize(
+    "history, cause, expected",
+    [
+        # 各点に残る違反。a の違反を b が直して別の違反を足し、c が直し、d がまた足した: 今の違反の原因は d
+        (["v1", "v2", "", "v3"], "d", "d"),
+        # a の違反を b が直すと同時に別の違反を足した: 最初に落ちる a は今の違反の原因でない
+        (["v1", "v2", "v2"], "b", None),
+        # b の違反は d で直り、e が別の違反を足した: 二分探索が b を選んでも原因にしない
+        (["", "v1", "v1", "", "v2"], "e", None),
+        # 途中で落ちても今は通る
+        (["v1", "v1", "", ""], None, None),
+        # 違反が 2 つ残り、どの 1 つを戻しても通らない
+        (["v1", "v1 v2"], None, None),
+    ],
+)
+def test_culprit_returns_only_the_confirmed_cause(history, cause, expected):
+    points = list("abcde")[: len(history)]
+    left = dict(zip(points, history))
+    assert lint_decide.culprit(points, lambda p: bool(left[p]), lambda p: p == cause) == expected
 
 
 def test_culprit_without_points_asks_nothing():

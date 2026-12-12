@@ -115,6 +115,12 @@ def files_of(test_ids: Iterable[str]) -> list[str]:
     return list(dict.fromkeys(f for f in found if f))
 
 
+def scope_of_suite(raw: Mapping[str, Any]) -> tuple[str, ...]:
+    """設定の suite 1 件の `paths`（ファイルかディレクトリの並び）。並びでないか省いていれば `.`（作業場所の全体）。"""
+    paths = raw.get("paths")
+    return tuple(str(p) for p in paths) if isinstance(paths, list) else (".",)
+
+
 def suite_of(raw: Any) -> Suite | None:
     """設定の suite 1 件を読む。`scope_command` に `{paths}` を持たない suite と、dict でない要素は None。"""
     if not isinstance(raw, dict):
@@ -122,11 +128,9 @@ def suite_of(raw: Any) -> Suite | None:
     template = raw.get(SCOPE_KEY)
     if not isinstance(template, str) or PATHS_SLOT not in template:
         return None
-    paths = raw.get("paths")
-    scope = tuple(str(p) for p in paths) if isinstance(paths, list) else (".",)
     runner = raw.get("runner")
     collects = related.collected_names(runner) if isinstance(runner, str) else ()
-    return Suite(str(raw["name"]), template, scope, weight.is_test_suite(raw), collects)
+    return Suite(str(raw["name"]), template, scope_of_suite(raw), weight.is_test_suite(raw), collects)
 
 
 def scoped_runs(suites: Any, files: Sequence[str]) -> tuple[list[ScopedRun], list[str]]:

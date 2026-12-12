@@ -38,9 +38,8 @@ def read_lint_suites(raws: Any) -> tuple[LintSuite, ...]:
     for raw in raws if isinstance(raws, list) else []:
         for base in scoped.lint_suites({"suites": [raw]}):
             by_file = scoped.suite_of(raw)
-            paths = raw.get("paths")
-            scope = tuple(str(p) for p in paths) if isinstance(paths, list) else (".",)
-            found.append(LintSuite(base.name, base.command, by_file.template if by_file else None, scope))
+            template = by_file.template if by_file else None
+            found.append(LintSuite(base.name, base.command, template, scoped.scope_of_suite(raw)))
     return tuple(found)
 
 
@@ -52,10 +51,12 @@ def classify(side_failed: bool, has_scope: bool) -> str:
     return BY_FILE if has_scope else PRIOR
 
 
-def culprit(points: Sequence[str], fails: Callable[[str], bool]) -> Optional[str]:
-    """古い順の点を二分探索し、違反が最初に現れる点を返す。どの点でも現れなければ None。
+def culprit(points: Sequence[str], fails: Callable[[str], bool], clears: Callable[[str], bool]) -> Optional[str]:
+    """古い順の点を二分探索して原因の候補を 1 つ選び、今の違反の原因と確かめられたときだけ返す。
 
-    返す点は、`fails` で落ちると確かめた点に限る。点がマージのコミットかは呼び手が見分ける。
+    `fails` は、その点で検査が落ちるか。`clears` は、その点で終わる組の項目だけを今の HEAD から戻すと検査が通るか。
+    途中の点の合否だけでは、すでに直った別の違反と今の違反を見分けられないので、候補を `clears` で 1 回確かめる。
+    候補が無いか `clears` が偽なら None（原因は決まらない）。
     """
     low, high = 0, len(points)
     while low < high:
@@ -64,7 +65,7 @@ def culprit(points: Sequence[str], fails: Callable[[str], bool]) -> Optional[str
             high = middle
         else:
             low = middle + 1
-    return points[low] if low < len(points) else None
+    return points[low] if low < len(points) and clears(points[low]) else None
 
 
 def undo_candidates(segments: Sequence[Segment], end: str) -> tuple[list[Segment], list[Segment]]:
