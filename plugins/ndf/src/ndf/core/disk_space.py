@@ -22,8 +22,8 @@ from ndf.core import durable_locks, places
 
 GIB = 2**30
 SETTINGS_SCHEMA = "schemas/ndf-settings/worktree.schema.json"
-# 設定のキーごとの値のスキーマ（`worktree_setting` の `schema_def` の候補）
-SETTING_DEFS = {"disk": f"{SETTINGS_SCHEMA}#/$defs/disk"}
+# 設定のキーの値を確かめるスキーマの `$defs`（`worktree_setting` が `/<schema_def>` を足す）
+SETTING_DEFS = f"{SETTINGS_SCHEMA}#/$defs"
 # 下限の既定の割合・最小・最大を持つ上限の設定
 FLOOR_POLICY = "worktree.disk-floor"
 # ディレクトリの装置番号を読む（テストが差し替える）
@@ -76,10 +76,11 @@ def worktree_setting(cwd: Path, keys: Sequence[str], schema_def: str) -> Optiona
             return None
         node = node[key]
         if key == schema_def:
-            errors = contracts.broken_rules(node, SETTING_DEFS[schema_def])
+            rule = f"{SETTING_DEFS}/{schema_def}"
+            errors = contracts.broken_rules(node, rule)
             if errors:
                 where = ".".join(keys[: i + 1])
-                raise FloorInvalid(f"設定 {path} の {where} の値が {SETTING_DEFS[schema_def]} の規則に合わない: {'; '.join(errors)}")
+                raise FloorInvalid(f"設定 {path} の {where} の値が {rule} の規則に合わない: {'; '.join(errors)}")
     return node
 
 
@@ -123,7 +124,7 @@ def floor_gib(total_bytes: int, configured: Optional[float]) -> float:
     return max(limits.value(FLOOR_POLICY, "min_gib"), min(share, limits.value(FLOOR_POLICY, "max_gib")))
 
 
-def _device(path: Path) -> tuple[Path, int]:
+def device(path: Path) -> tuple[Path, int]:
     """在る最も近い親（自分を含む）と、その装置番号。根まで無ければ `FileNotFoundError`。"""
     current = path
     while True:
@@ -149,7 +150,7 @@ def check(dirs: Sequence[Optional[Path]], cwd: Path) -> Checked:
         if given is None:
             continue
         try:
-            existing, dev = _device(given)
+            existing, dev = device(given)
         except OSError as exc:
             unreadable.append((given, exc.strerror or str(exc)))
             continue

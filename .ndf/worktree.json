@@ -1,5 +1,8 @@
 {
   "version": 1,
+  "deps": {
+    "uv_sync_args": ["--all-extras"]
+  },
   "guard": {
     "allow_paths": [
       "issues/",
