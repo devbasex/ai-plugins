@@ -294,11 +294,15 @@ def open_review_again(run: Run) -> Optional[dict[str, Any]]:
     if run.args.reviewed == commit:
         reading.append_doc({"kind": "review_resolved", **row})
         return None
-    if not _contains(run.g, commit, run.pr.head_sha):
-        if not _contains(run.g, commit, "HEAD"):
-            reading.append_doc({"kind": "review_cancelled", **row})
-            return None
-        _push_head(run)
+    in_pr = _contains(run.g, commit, run.pr.head_sha)
+    if not in_pr and not _contains(run.g, commit, "HEAD"):
+        reading.append_doc({"kind": "review_cancelled", **row})
+        return None
+    # 片方のブランチだけが手で進められていても、記録したコミットが無いブランチへ送る（先へ進んだブランチへは送り直さない）
+    head, *others = _push_refs(run)
+    missing = ([] if in_pr else [head]) + [b for b in others if not _on_remote(run, commit, b)]
+    if missing:
+        _push_head(run, commit, missing)
     _wait_ci(run)
     return _review_again(pending["check"], commit, list(pending["docs"]))
 
@@ -309,6 +313,15 @@ def _contains(g: git.Git, commit: str, ref: str) -> bool:
         return g.commit_or_none(commit) is not None and g.is_ancestor(commit, ref)
     except git.GitError as exc:
         raise Precondition(f"コミット {commit} を確かめられない: {exc}") from None
+
+
+def _on_remote(run: Run, commit: str, branch: str) -> bool:
+    """リモートのブランチ `branch` の今の head が `commit` を含むか。取得できなければ `Precondition`。"""
+    try:
+        run.g.fetch_branch_or_raise(run.remote, branch)
+    except git.GitError as exc:
+        raise Precondition(f"直した文書が届いたかを確かめられない: {exc}") from None
+    return _contains(run.g, commit, f"refs/remotes/{run.remote}/{branch}")
 
 
 def _push_refs(run: Run) -> list[str]:
@@ -325,8 +338,9 @@ def _push_refs(run: Run) -> list[str]:
     return [head, branch]
 
 
-def _push_head(run: Run) -> None:
-    specs = ["HEAD:" + git.HEADS + branch for branch in _push_refs(run)]
+def _push_head(run: Run, commit: str = "HEAD", branches: Optional[Sequence[str]] = None) -> None:
+    """`commit` を `branches`（省けば `_push_refs`）へ送る。記録したコミットがあれば渡し、その後に積まれたコミットを送らない。"""
+    specs = [f"{commit}:{git.HEADS}{branch}" for branch in (_push_refs(run) if branches is None else branches)]
     # 2 つへ送るときは、片方だけが進まないようまとめて成否を決める
     done = run.g.attempt("push", *(["--atomic", "--"] if len(specs) > 1 else []), run.remote, *specs)
     if done.returncode != 0:
@@ -696,7 +710,7 @@ def push_fixed(run: Run, docs: Sequence[str]) -> str:
         raise Precondition(f"直した文書をコミットできない: {exc}") from None
     row = {"kind": "review_pending", "repo": run.repo, "check": run.check, "branch": run.pr.head_ref, "commit": commit, "docs": list(docs)}
     reading.append_doc(row)
-    _push_head(run)
+    _push_head(run, commit)
     _wait_ci(run)
     return commit
 

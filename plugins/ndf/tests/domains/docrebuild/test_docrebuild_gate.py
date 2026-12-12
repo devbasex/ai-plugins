@@ -96,7 +96,7 @@ class FakeGit:
         if args[0] == "diff":
             return git.Completed(0, "".join(f"{p}\0" for p in self.trees[self.head]), "")
         if args[0] == "push":
-            self.pushed.append(self.head)
+            self.pushed.append(args[-1].partition(":")[0])
             return git.Completed(self.push_code, "", "rejected\n" if self.push_code else "")
         raise AssertionError(f"想定していない git: {args}")
 
@@ -834,7 +834,7 @@ def test_pending_review_rows(tmp_path: Path, in_pr: bool, local: bool, push_code
     if expect == "cancelled":
         assert got["status"] == "ok" and worker.calls == 1 and reading.doc_rows()[1]["kind"] == "review_cancelled"
     elif expect == "review_again":
-        assert got["outputs"]["review_again"]["commit"] == pending and w.git.pushed and worker.calls == 0
+        assert got["outputs"]["review_again"]["commit"] == pending and w.git.pushed == [pending] and worker.calls == 0
     else:
         assert got["cause"]["kind"] == expect and worker.calls == 0
         assert reading.pending_review(reading.doc_rows(), REPO, BRANCH) is not None
