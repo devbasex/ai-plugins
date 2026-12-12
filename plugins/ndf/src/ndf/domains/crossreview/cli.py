@@ -473,9 +473,13 @@ def _emit_verdict(verdict: fin.Verdict, mvv: Optional[dict[str, Any]] = None, re
 def cmd_finish(args: argparse.Namespace) -> int:
     try:
         review = _review(args.summary)
-        verdict = fin.finish(review, _handed(args.findings))
+        handed = _handed(args.findings)
+        verdict = fin.finish(review, handed)
     except ValueError as exc:
         return _stop("invalid", str(exc))
+    # 欠けに書かなかった本文は、`run` と同じく手元の結果の欄にだけ載せる（#5304）
+    withheld = [{"id": i, "severity": severity, "text": text} for i, severity, text in fin.unpublished(review, handed)]
+    _ALWAYS_OUTPUTS.set({**_ALWAYS_OUTPUTS.get({}), "withheld": run_log.redact(withheld)})
     return _emit_verdict(verdict, review=review)
 
 

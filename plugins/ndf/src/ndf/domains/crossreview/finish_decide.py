@@ -219,13 +219,33 @@ def _settled(found: Finding) -> bool:
     return found.outcome == FIXED or (found.outcome == SKIPPED and bool(found.reason))
 
 
+def _handed_to_settle(review: Review, handed: Sequence[Handed]) -> tuple[Handed, ...]:
+    """判定で扱う足すべき内容。引き継いだものは、id と本文の組が同じものだけを重なりとして除く。"""
+    given = set(handed)
+    return (*handed, *(h for h in review.carried if h not in given))
+
+
+def _decided_row(h: Handed, by_id: Mapping[str, Finding]) -> Optional[Finding]:
+    """足すべき内容 `h` への決定を持つ指摘。同じ位置の別の本文への決定は当てない。"""
+    found = by_id.get(h.id)
+    return found if found is not None and found.text == h.text else None
+
+
+def unpublished(review: Review, handed: Sequence[Handed]) -> list[tuple[str, Optional[str], str]]:
+    """欠けに本文を書かなかった指摘と足すべき内容の（id, 重要度, 本文）。修正担当の分類を待つ指摘（区分の無いまま公開用の文を持つ）と、
+    扱わなかった足すべき内容が当たる。要約から判定し直す `finish` が、手元の結果に本文を載せるのに使う。"""
+    by_id = {f.id: f for f in review.findings}
+    rows: list[tuple[str, Optional[str], str]] = [(f.id, f.severity, f.text) for f in review.findings if f.shown and f.defer is None]
+    return rows + [(h.id, None, h.text) for h in dict.fromkeys(_handed_to_settle(review, handed)) if _decided_row(h, by_id) is None]
+
+
 def _handed(handed: Sequence[Handed], findings: Sequence[Finding]) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
     """足すべき内容ごとの判断と、扱わなかった件の欠け。未解決の件の欠けは `_finding_gaps` が持つ。"""
     by_id = {f.id: f for f in findings}
     decisions, gaps = [], []
     for h in handed:
-        found = by_id.get(h.id)
-        if found is None or found.text != h.text:  # 同じ位置の別の本文への決定を当てない
+        found = _decided_row(h, by_id)
+        if found is None:
             gaps.append(_gap(GAP_UNHANDLED, h.id, UNHANDLED_TEXT))
         elif _settled(found):
             decisions.append(_handed_decision(h, found))
@@ -296,8 +316,7 @@ def _finish(review: Review, handed: Sequence[Handed], stop_on_hold: bool) -> Ver
     early = _early(review)
     if early is not None:
         return early
-    given = set(handed)  # 引き継いだ足すべき内容は、id と本文の組が同じものだけを重なりとして除く
-    decisions, gaps = _handed((*handed, *(h for h in review.carried if h not in given)), review.findings)
+    decisions, gaps = _handed(_handed_to_settle(review, handed), review.findings)
     gaps = _finding_gaps(review.findings, mvv_checked=review.mvv_checked, unsent_citations=review.unsent_citations) + gaps
     counts = _counts(review.findings)
     if review.stop is not None and review.stop[0] == "incomplete":  # 予備延長枠を使い切った（ラウンドを足さずに人へ戻す。#4850 の決定 4）
