@@ -220,6 +220,7 @@ def test_issue_4543_the_distinction_goes_only_with_design_documents(tmp_path: Pa
     g = SimpleNamespace(rev_parse=lambda *_: "head", merge_base=lambda *_: "base")
     cfg = settings.RunConfig(tmp_path, BRANCH, "origin/main", PR, tmp_path, False, ("codex",))
     run = drive._Run(cfg, g, store.state_pr(tmp_path, PR), {}, FindingJournal(), [], [], [])  # type: ignore[arg-type]
+    run.brief = fix_brief.BriefInput(design_pr=True)
     prep = drive._prepare_round(run, 1)
     review = reviewing.review_prompt(run, 1, prep)
     fix = fixer._fix_prompt(run, [{**MAJOR, "id": "r1-1", "path": path}], (), tmp_path / "result.json")
@@ -227,13 +228,16 @@ def test_issue_4543_the_distinction_goes_only_with_design_documents(tmp_path: Pa
     for prompt in (review, fix):
         assert (full in prompt) is distinction
         assert (_stripped() in prompt) is not distinction
-    # 要求仕様のコピーを変える PR だけが、修正担当へコピーへの指摘の扱いを、基準の全文より前に渡す（決定 7）
+    # 要求仕様のコピーを変える設計の PR だけが、修正担当へコピーへの指摘の扱いを、基準の全文より前に渡す（決定 7）
     handling = criteria_decide.fixer_requirements_copy()
     copy = path.endswith("/requirements.md")
     assert handling not in review
     assert (handling in fix) is copy
     if copy:
         assert fix.index(handling) < fix.index(full)
+        # 実装の PR は要求仕様書の書き換えを禁じるので、直接直す扱いを渡さない（#5304 の決定 5）
+        run.brief = fix_brief.BriefInput()
+        assert handling not in fixer._fix_prompt(run, [], (), tmp_path / "result.json")
 
 
 def test_issue_5304_a_design_pr_lets_the_fixer_fix_the_design_and_the_requirements(

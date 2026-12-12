@@ -130,7 +130,8 @@ def _fix_prompt(
     lines += criteria_decide.fixer_block(run.cfg.settings.focus, run.snapshot)
     lines += criteria_decide.unit_block(criteria_decide.FIXER, run.cfg.unit)
     lines += fix_brief.fixer_lines(run.brief)
-    if run.requirements_copy:
+    # 要求仕様書を直接直す扱いは、直してよい設計の PR にだけ渡す（実装の PR には書き換えを禁じる範囲の文が入る。#5304 の決定 5）
+    if run.requirements_copy and run.brief.design_pr:
         lines.append(criteria_decide.fixer_requirements_copy())
     readme = _readme_commit(run)
     run.readme_offer = (readme, run.readme_decl) if readme is not None and run.readme_decl is not None else None

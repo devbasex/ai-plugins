@@ -885,6 +885,9 @@ def test_issue_5304_scope_sentences_come_from_the_table() -> None:
     with_design, pr_only, design = (criteria_decide.fixer_scope(*a) for a in ((False, True), (False, False), (True,)))
     assert len({with_design, pr_only, design}) == 3
     assert "承認済みの設計" in with_design and "承認済みの設計" not in pr_only
+    # 承認済みの文書を渡せなくても、直してはいけない範囲は残す（受け入れ条件 5）
+    banned = ("仕組み", "CLI の引数", "状態ファイル", "案内の経路", "要求仕様書と設計書を書き換える", "PR の範囲の外のファイル")
+    assert all(word in text for text in (with_design, pr_only) for word in banned)
     assert "design_gap" in design  # 設計の PR は design_gap を選ばない旨を書く
     assert "設計書と要求仕様書を直してよい" in design.replace("レビューの対象の", "")
     assert all(kind in criteria_decide.reviewer_scope(False) for kind in criteria_decide.protect_kinds())
