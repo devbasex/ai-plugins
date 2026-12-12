@@ -12,7 +12,7 @@ import pytest
 from ndf import identity
 from ndf.adapters import claude
 from ndf.core.actors import TURN_END
-from ndf.progress import run_view
+from ndf.progress import command, run_view
 from ndf.progress.lane import LaneRow, launch, sprint_name
 
 
@@ -63,6 +63,12 @@ def test_the_added_args_of_a_row_cannot_override_the_parent_lane():
     # argparse は同じオプションの後ろの値を使う
     new, *_ = launch.start_commands("p6", "a", "lane-id", _row(["--parent", "other"]))
     assert new["argv"][-2:] == ["--parent", "lane-id"]
+
+
+@pytest.mark.parametrize("option", ["--issues", "--iss"])
+def test_an_empty_first_value_of_issues_still_parses_to_the_issues_of_the_row(option):
+    new, *_ = launch.start_commands("p6", "a", "lane-id", _row([option, "", "5"]))
+    assert command.parser().parse_args(new["argv"][2:]).issues == ["5", "6"]
 
 
 def test_the_start_prompt_sets_the_goal_and_goes_on_past_starting_the_row():

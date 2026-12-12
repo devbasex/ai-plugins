@@ -487,18 +487,21 @@ SPRINT_KIND, LOOP_KIND = "sprint", "loop"
 
 
 def foreign_repo(view: PlanView, lane: str) -> Optional[str]:
-    """レーンが計画と別のリポジトリを定義していれば、その断りの文（保存先と作業場所を解決する経路がまだ無い）。同じなら None。"""
-    declared = view.lane_repo(lane)
-    if declared == view.repo:
+    """レーンが計画と別のリポジトリを定義していれば、その断りの文（保存先と作業場所を解決する経路がまだ無い）。同じなら None。
+
+    定義の `repo` は認証情報を含む URL のことがあるので、文にはレーン名だけを載せる。"""
+    if view.lane_repo(lane) == view.repo:
         return None
-    return f"レーン {lane} はリポジトリ {declared} を定義しているが、保存先を解決できない（計画は {view.repo}）"
+    return f"レーン {lane} は計画と別のリポジトリを定義しているが、保存先を解決できない"
 
 
 def _without_empty(args: Sequence[str]) -> list[str]:
-    """オプションの空の値を `--x ''` から同じ意味の `--x=` にする。結果 JSON のコマンドは空の引数を持てない。"""
+    """1 つの値を取るオプションの空の値を `--x ''` から同じ意味の `--x=` にする。結果 JSON のコマンドは空の引数を持てない。
+
+    複数の値を取る `--issues`（argparse が受ける省略形を含む）は、結合すると続く値が余って引数の誤りになるので変えない。"""
     out: list[str] = []
     for arg in args:
-        if not arg and out and out[-1].startswith("--") and "=" not in out[-1]:
+        if not arg and out and out[-1].startswith("--") and "=" not in out[-1] and not "--issues".startswith(out[-1]):
             out[-1] += "="
         else:
             out.append(arg)

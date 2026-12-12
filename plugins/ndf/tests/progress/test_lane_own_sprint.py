@@ -206,14 +206,14 @@ def test_cli_row_start_stops_on_an_id_that_is_not_the_rows_sprint_and_writes_not
 
 
 def test_row_start_shows_no_command_for_a_lane_of_another_repository(opened):
-    other = "https://example.invalid/o/other"
-    pid = _create(opened, _doc({**_decl("a", [[1]]), "repo": other}))
+    pid = _create(opened, _doc({**_decl("a", [[1]]), "repo": "https://user:dummy-token@example.invalid/o/other"}))
     with pytest.raises(model.Refused) as got, store.transaction(opened) as conn:
         lane.start_row(conn, pid, "a", "r1", "sprint:none:nothing")
-    assert got.value.next is None and other in got.value.reason
+    assert got.value.next is None and "レーン a は計画と別のリポジトリ" in got.value.reason
+    assert "dummy-token" not in got.value.reason and "user" not in got.value.reason  # 認証情報付きの URL を結果へ出さない
 
 
-@pytest.mark.parametrize(("args", "shown"), [(["--cwd", ""], "--cwd="), ([""], None)])
+@pytest.mark.parametrize(("args", "shown"), [(["--cwd", ""], "--cwd="), ([""], None), (["--issues", "", "5"], None)])
 def test_cli_row_start_keeps_the_reason_when_the_row_has_an_empty_arg(no_git, capsys, tmp_path, args, shown):
     doc = _doc({**_decl("a", []), "rows": [{"kind": "sprint", "issues": [1], "args": args}]})
     assert run_cli(capsys, "start", write_plan_file(tmp_path / "plan.json", doc))[0] == 0

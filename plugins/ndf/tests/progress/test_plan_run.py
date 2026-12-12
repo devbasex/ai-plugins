@@ -713,7 +713,7 @@ def test_a_loop_row_ends_through_its_table_and_is_cancelled_with_the_loop_halted
 def test_first_input_refuses_a_lane_of_another_repository(opened):
     """別のリポジトリを定義したレーンを、計画のリポジトリで起動しない。"""
     pid = _create(opened, _doc({**_decl("a", [[1]]), "repo": "https://example.invalid/o/other"}))
-    with store.transaction(opened) as conn, pytest.raises(launch.Unsupported, match="other"):
+    with store.transaction(opened) as conn, pytest.raises(launch.Unsupported, match="レーン a は計画と別のリポジトリ"):
         run.first_input(conn, pid, Launch("a", "r1"))
 
 
