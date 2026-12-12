@@ -20,7 +20,7 @@ from ndf.adapters.publish import scrub
 from ndf.domains.docrebuild import cli, held_fix
 from ndf.domains.docrebuild.drive import Precondition
 
-from .test_docrebuild_gate import DESIGN, H1, PLAN, REPO, FakeGit, FakeHub, FakeWorker, World, _failing_once, release_material, state
+from .test_docrebuild_gate import BRANCH, DESIGN, H1, PLAN, REPO, FakeGit, FakeHub, FakeWorker, World, _failing_once, release_material, state
 
 __all__ = ["state"]  # 状態の保存先を test ごとに分ける autouse の fixture を、この module でも効かせる
 
@@ -619,3 +619,71 @@ def test_new_identifiers_compares_hosts_and_repositories_without_case() -> None:
 )
 def test_new_identifiers_ignores_file_names_and_code_names(line: str) -> None:
     assert held_fix.new_identifiers([line], []) == []
+
+
+# --- 欠けで止まる前の直しの保存（決定 1、受け入れ条件 1・2）。コミットと push は偽物で確かめられないので、一時の実リポジトリを使う
+
+FIRST_DOC = "# 設計\n\n第 1 の段落。\n"
+FIXED_DOC = "# 設計\n\n第 1 の段落を読み手役の指摘で直した。\n"
+
+
+class LocalGit(git.Git):
+    """手元の bare をリモートに持つ実リポジトリの git。GitHub の owner/name だけを決める。"""
+
+    def remote_repo(self, remote: Any = None) -> str:
+        return REPO
+
+
+def _commit_all(repo: Path, message: str) -> None:
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", message)
+
+
+@pytest.fixture
+def real(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
+    """設計 PR のブランチ `BRANCH` をチェックアウトした実リポジトリと、その bare のリモート。"""
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    origin, work = tmp_path / "origin.git", tmp_path / "work"
+    _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    _git(tmp_path, "clone", "-q", str(origin), str(work))
+    for key, value in (("user.name", "t"), ("user.email", "t@example.com")):
+        _git(work, "config", key, value)
+    (work / ".git" / "info" / "exclude").write_text("state/\n", encoding="utf-8")
+    (work / "README.md").write_text("# 対象\n", encoding="utf-8")
+    _commit_all(work, "first")
+    _git(work, "push", "-q", "origin", "HEAD:main")
+    _git(work, "switch", "-qc", BRANCH)
+    (work / "issues").mkdir()
+    (work / DESIGN).write_text(FIRST_DOC, encoding="utf-8")
+    (work / PLAN).write_text("# 計画\n", encoding="utf-8")
+    _commit_all(work, "design")
+    _git(work, "push", "-q", "-u", "origin", BRANCH)
+    return World(work, LocalGit(work), FakeHub(head=_head(work)))  # type: ignore[arg-type]
+
+
+def _head(repo: Path, ref: str = "HEAD") -> str:
+    return _git(repo, "rev-parse", ref).strip()
+
+
+def _pr_head(w: World) -> str:
+    """PR の head のブランチの、リモートの今の先頭。"""
+    return _head(w.cwd.parent / "origin.git", f"refs/heads/{BRANCH}")
+
+
+def _gap_after_editing(text: str, path: str = DESIGN, *also: str) -> FakeWorker:
+    """`path` を `text` に直し（`also` のファイルも変え）、`path` の 2 回目の確かめを書かずに終える worker。"""
+
+    def edit(state_dir: Path) -> None:
+        (state_dir.parent / path).write_text(text, encoding="utf-8")
+        for other in also:
+            (state_dir.parent / other).write_text("範囲の外の変更\n", encoding="utf-8")
+
+    return FakeWorker(_failing_once(path, "第 1 の段落"), edit=edit)
+
+
+def test_no_uncommitted_fix_is_left_after_a_stop_for_a_gap(real: World) -> None:
+    """受け入れ条件 1: worker が直した文書は、欠けで止まった後の作業場所に未コミットで残らない。"""
+    got = real.run(_gap_after_editing(FIXED_DOC))
+    assert got["cause"]["kind"] == "incomplete", got
+    assert real.git.status_paths() == []
