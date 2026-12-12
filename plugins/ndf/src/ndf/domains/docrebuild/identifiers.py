@@ -208,7 +208,7 @@ def _located(kind: str, text: str, following: str, *, enclosed: bool) -> _Found:
 
 @functools.cache
 def _skill_call() -> re.Pattern[str]:
-    """自分の Skill を呼ぶコマンドの先頭（`/<前置き><Skill の名前> `）。前置きは動いている間に変わらないので、`plugin.json` を読むのは 1 回だけにする。"""
+    """自分の Skill を呼ぶコマンドの先頭（`/<前置き><Skill の名前> `）。前置きは動いている間に変わらないので、自分の定義を読むのは 1 回だけにする。"""
     return re.compile(rf"/{re.escape(identity.load().prefix)}(?P<skill>[a-z0-9-]+)\s+")
 
 
