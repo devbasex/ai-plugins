@@ -357,7 +357,8 @@ def _git(repo: Path, *args: str) -> str:
 
 @pytest.fixture
 def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """`doc.md` を 1 回コミットしたリポジトリ。利用者の git の設定は読まない。"""
+    """`doc.md` を 1 回コミットしたリポジトリと、その隣の空の `scratch`。利用者の git の設定は読まない。"""
+    (tmp_path / "scratch").mkdir()
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     path = tmp_path / "repo"
