@@ -33,12 +33,18 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
+from ndf.adapters import git
 from ndf.contracts import limits
 from ndf.core import places
+from ndf.core.converge import workspace
 from ndf.domains.crossreview import repo
 
 STATE_NAME = "cross-review-pr{pr}-state.json"
 FIX_RESULT_NAME = "fix-pr{pr}-result.json"
+# PR の保存先の下の、レビューの専用の作業場所（`isolated`。#4912）
+WORK_NAME = "work-pr{pr}"
+# 専用の作業場所に残ったもの（載せ直さない修正など）を日時ごとに保存するディレクトリ
+LEFTOVER_NAME = "leftover-pr{pr}"
 # 配置の根からの、PR の保存先・番号の対応のファイル・ロックのファイルの相対パス
 PR_DIR = "pr-{pr}"
 ALIAS_NAME = "aliases/pr-{pr}.json"
@@ -497,8 +503,21 @@ def _try_lock(path: Path) -> Optional[int]:
     return fd
 
 
+def _release_work(work: Path) -> None:
+    """専用の作業場所の登録を外す。NDF の lock でなければ `OSError`。登録が無ければ、保存先ごと消すのに任せる。"""
+    if not work.is_dir():
+        return
+    try:
+        done = workspace.release_workspace(git.Git(places.main_dir(work)), work)
+    except (git.GitError, places.PlaceError):  # noqa: NDF401 外部コマンド: 登録の消えた作業場所は、ディレクトリだけを消す
+        return
+    if not done.removed:
+        raise OSError(f"専用の作業場所 {work} を外せない: {done.reason}")
+
+
 def _delete_pr(layout: Layout, origin: int) -> None:
-    """保存先 → 番号の対応 → ロックのファイルの順に消す（途中で止まれば次の起動で再び候補になる）。"""
+    """専用の作業場所の登録 → 保存先 → 番号の対応 → ロックのファイルの順に消す（途中で止まれば次の起動で再び候補になる）。"""
+    _release_work(work_path(layout.pr_dir(origin), origin))
     shutil.rmtree(layout.pr_dir(origin))
     for alias in layout.base.glob(ALIAS_NAME.format(pr="*")):
         try:
@@ -600,6 +619,16 @@ def repo_of(data: Mapping[str, Any]) -> Optional[str]:
     """状態が持つ対象のリポジトリ。無いか、空でない文字列でなければ None（未確認）。"""
     value = data.get(REPO_KEY)
     return value if isinstance(value, str) and value else None
+
+
+def work_path(state_dir: Path, origin_pr: int) -> Path:
+    """専用の作業場所のパス（元の番号の名前）。"""
+    return state_dir / WORK_NAME.format(pr=origin_pr)
+
+
+def leftover_path(state_dir: Path, origin_pr: int) -> Path:
+    """専用の作業場所に残ったものの保存先（元の番号の名前）。"""
+    return state_dir / LEFTOVER_NAME.format(pr=origin_pr)
 
 
 def fix_result_path(state_dir: Path, ref: StateRef) -> Path:

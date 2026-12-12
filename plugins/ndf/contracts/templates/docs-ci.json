@@ -2,7 +2,7 @@
   "template": "docs-ci",
   "purpose": "docs_ci",
   "summary": "設計 PR の CI の待ち: レビューした PR の、レビューした HEAD の必須のチェックを待つ。待ちの開始時と必須のチェックが通った時点に、PR の HEAD とマージ先をレビューの結果と照らし、違えば approval_stale。対象が同じで PR がマージ先と衝突していれば、レビューしたマージ先をマージし（解けなければ worker が解く）、push し直す。push した HEAD がレビューした HEAD と違えば、CI のステップへ戻らずに approval_stale で止まり、レビューと CI をやり直す。同じなら CI のステップへ戻る。CI の落ちは直さずに止まる",
-  "params": ["repo", "worktree", "branch", "remote", "base", "worker", "reviewed_repo", "reviewed_pr", "reviewed_head", "required", "tests", "ci_budget"],
+  "params": ["repo", "worktree", "branch", "push_branches", "remote", "base", "worker", "reviewed_repo", "reviewed_pr", "reviewed_head", "required", "tests", "ci_budget"],
   "plan": {
     "name": "docs-ci-{{reviewed_pr}}",
     "repo": "{{repo}}",
@@ -16,7 +16,7 @@
       },
       {"use": "base-sync"},
       {"use": "fix-base"},
-      {"use": "push", "on_fail": "fix-push", "next": "head-check"},
+      {"use": "push-design", "on_fail": "fix-push", "next": "head-check"},
       {"use": "fix-push"},
       {
         "id": "head-check",

@@ -51,7 +51,7 @@ from ndf.contracts.worker_kinds import (
     write_released,
     write_values,
 )
-from ndf.core import durable, places, production_merge, route
+from ndf.core import branch_strategy, durable, places, production_merge, route
 from ndf.core.route import launch_scripts, lint_steps
 from ndf.core.plan import cli as plan_cli
 from ndf.core.plan import files as plan_files
@@ -100,6 +100,8 @@ ATTEMPT_SET = "progress_attempt"
 # 実装のプランの名前（`impl-<ブランチ>`）の頭と、PR の番号を保存するステップ（`plan_start`）
 IMPL_PLAN_PREFIX = "impl-"
 PR_STEP = "pr"
+# 承認した文書をスプリントブランチへ反映するステップ（`split_design_modes`）
+SYNC_STEP = "design-sync"
 
 
 # 外部のコマンドを打つ関数（argv・作業ディレクトリ・環境変数 → 終了した子プロセス）。テストが差し替える
@@ -239,6 +241,8 @@ FILL_SOURCES = {
     "worker": FROM_DEFAULT,
     "gate": FROM_STAGE,
     "branch": FROM_WORKTREE,
+    "pr_branch": FROM_WORKTREE,
+    route.PUSH_BRANCHES: FROM_WORKTREE,
 }
 # `.ndf/project.json` の設定のうち、差し込みの値を持つキーの道（test_command は `test.suites` のテストの suite の command を設定の順に ` && ` でつなぐ）
 PROJECT_KEYS = {
@@ -397,6 +401,7 @@ def _fill_from_sources(
     names = route.needed(t, local_tests=local_tests, given=values)
     wanted = {n: FILL_SOURCES[n] for n in names if n not in values and n in FILL_SOURCES}
     values = {**values, **_fill_from_project(project, wanted), **_fill_branch(run, wanted), **_fill_gate(wanted)}
+    values = {**values, **_fill_pr_branch(t, run, wanted, values.get("branch"))}
     return names, {**values, **_fill_refs(t, values, run)}, wanted
 
 
@@ -444,7 +449,8 @@ def _fill_review(
         return {}
     _, _, gathered = unreviewed_range(run.inputs, cwd)
     if by_default and isinstance(branch, str):
-        return {"review": launch_scripts.review_launch(t.name, branch, gathered)}
+        head = route.pr_head(t, values, branch)
+        return {"review": launch_scripts.review_launch(t.name, head, gathered, review_branch=head if head != branch else None)}
     return {"review": [*review, "--base", gathered]}
 
 
@@ -480,6 +486,28 @@ def _fill_branch(run: StageRun, wanted: Mapping[str, str]) -> dict[str, route.Va
     """ブランチの出所の差し込みの値（決まらなければ含めない）。"""
     branch = _branch_of(run) if "branch" in wanted else None
     return {"branch": branch} if branch is not None else {}
+
+
+@contracts.cached_reader
+def split_design_modes() -> frozenset[str]:
+    """承認した文書をスプリントブランチへ反映するモード（工程「ドキュメントレビュー」のステップ `SYNC_STEP` を持つ）。このモードの
+    設計 PR は、マージで消える head をスプリントブランチと分ける（#4912 の決定 3）。"""
+    steps = [step for doc in definition._stage_docs().values() for step in doc["do"]]
+    return frozenset(m for step in steps if SYNC_STEP in step for m in definition._ndf_meta(step[SYNC_STEP])["modes"])
+
+
+def _fill_pr_branch(t: route.Template, run: StageRun, wanted: Mapping[str, str], branch: Optional[route.Value]) -> dict[str, route.Value]:
+    """PR の head のブランチと push が送るブランチ（`branch` が決まらなければ含めない。#4912）。
+
+    `split_design_modes` の設計 PR（送るブランチの並びを持つテンプレート）だけを別のブランチから出し、push は 2 つのブランチへ
+    送る。モードだけで分けると、実装のプランが自分のブランチを push しながら `design/` の PR を探す。2 つが同じなら 1 要素にする。
+    """
+    if not isinstance(branch, str):
+        return {}
+    split = route.PUSH_BRANCHES in t.params and run.inputs.get("mode") in split_design_modes()
+    head = branch_strategy.design_pr_branch(branch) if split else branch
+    found: dict[str, route.Value] = {"pr_branch": head, route.PUSH_BRANCHES: list(dict.fromkeys([branch, head]))}
+    return {name: value for name, value in found.items() if name in wanted}
 
 
 def _fill_production_gate(t: route.Template, run: StageRun) -> dict[str, route.Value]:

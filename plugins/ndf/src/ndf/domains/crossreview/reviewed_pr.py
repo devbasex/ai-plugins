@@ -9,7 +9,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf.adapters import git
-from ndf.core.converge import worktree
+from ndf.core.converge import workspace, worktree
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import store, threads
 from ndf.domains.crossreview.settings import DriveStopped, RunConfig
@@ -150,16 +150,28 @@ class Based(NamedTuple):
     remote: str
 
 
+def _unsent_fix(cfg: RunConfig) -> bool:
+    """前の起動に、送っていない修正の記録か、読み込んでいない修正の結果ファイルがあるか。"""
+    ref = store.state_pr(cfg.state_dir, cfg.pr)
+    fix = store.last_round(store.read_state(ref)).get("fix")
+    return (isinstance(fix, dict) and "pushed" not in fix) or store.pending_fix_result(cfg.state_dir, ref) is not None
+
+
 def synced_base(cfg: RunConfig, g: git.Git, reader_for: Optional[Callable[[int], threads.Reader]]) -> Based:
     """PR のブランチと MVV を読むブランチを 1 回で取得して同期する（ブランチの決め方は `worktree.fetch_base`）。
 
     `--base` がブランチなら、その先頭のコミットが MVV を読む先で、差分の比較元でもある。コミットなら、比較元はそのコミットの
     まま、MVV は PR のマージ先から読む（スプリントブランチへ単位の PR を集めた後のレビューは、集めた時点のコミットを渡す）。
     `follow_base` なら `--base` を使わず PR の今のマージ先を取得し、MVV を読む先と比較元にする（#3702）。
+    専用の作業場所（`cfg.isolated`）は `workspace.sync_clean` で同期し、送れなかった修正の記録があるときだけ前の修正を載せ直す。
     """
     remote = g.remote()
+    resumable = cfg.isolated and _unsent_fix(cfg)
 
     def sync(branch: str) -> worktree.SyncResult:
+        if cfg.isolated:
+            keep = store.leftover_path(cfg.state_dir, cfg.pr)
+            return workspace.sync_clean(g, cfg.branch, remote, keep, base_branch=branch, resumable=resumable)
         return worktree.sync_worktree(g, cfg.branch, remote, base_branch=branch)
 
     if cfg.follow_base:

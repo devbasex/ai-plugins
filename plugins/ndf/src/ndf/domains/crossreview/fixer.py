@@ -15,7 +15,7 @@ from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf.adapters import agents, claude, claude_choice, git
 from ndf.contracts import limits, writing
-from ndf.core.converge import participants
+from ndf.core.converge import participants, worktree
 from ndf.domains.crossreview import criteria_decide, experiment, push, resume_decide, store
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import rounds_decide as rd
@@ -317,16 +317,30 @@ def check_advanced(run: FixRun, record: dict[str, Any]) -> None:
         run.journal.reopen(store.list_of(fix, "fixed"))
 
 
+def reopen_lost(run: FixRun, synced: worktree.SyncResult, fix: Any) -> None:
+    """専用の作業場所で載せ直さなかった、送っていない修正の「直した」を未解決へ戻す（修正は PR に無い。#4912）。"""
+    if not run.cfg.isolated or not isinstance(fix, dict) or "pushed" in fix or fix.get(rd.ADVANCED) is False:
+        return
+    commit = fix.get("commit")
+    if isinstance(commit, str) and commit and run.g.commit_named(commit) and run.g.is_ancestor(commit, synced.remote):
+        return  # 送った後、記録する前に止まった
+    fix[rd.ADVANCED] = False
+    run.journal.reopen(store.list_of(fix, "fixed"))
+
+
 def send_fix(
     run: FixRun, round_no: int, reviewed_head: str, fix: dict[str, Any], check_commit: bool = True, head: Optional[str] = None
 ) -> bool:
     """修正のコミットを送る。コミットが無ければ送らない。拒まれて origin の先頭へ載せ直して送ったら、`fix[REBASED]` を真にして
     注意に載せる（下に入った origin のコミットは誰も読んでいない）。送れなければ、このラウンドで直したとした指摘を未解決へ戻し
     （PR に届いていない）、注意に載せて False。`head` は呼び手が修正担当の後に読んだ HEAD（渡せば Git を起動し直さない）。"""
-    if (head if head is not None else run.g.rev_parse("HEAD")) == reviewed_head:
+    head = head if head is not None else run.g.rev_parse("HEAD")
+    if head == reviewed_head:
         return True
     commit = fix.get("commit") if check_commit and isinstance(fix.get("commit"), str) else None
-    sent = push.push_fix(run.g, run.cfg.branch, commit)
+    # 専用の作業場所からは、この修正の範囲のコミットだけを送る（#4912）
+    fixed = push.FixedRange(reviewed_head, head) if run.cfg.isolated else None
+    sent = push.push_fix(run.g, run.cfg.branch, commit, fixed=fixed)
     if sent.ok:
         fix["pushed"] = sent.head
         run.sent = str(sent.head)
@@ -338,6 +352,7 @@ def send_fix(
             run.note(round_no, "push", "origin の先頭へ載せ直して送った", warning)
         return True
     run.journal.reopen(store.list_of(fix, "fixed"))
-    tail = f"（衝突: {', '.join(sent.conflicts)}）" if sent.conflicts else ""
+    label = "範囲の外のコミット" if sent.reason == push.OUTSIDE_BOUNDARY else "衝突"
+    tail = f"（{label}: {', '.join(sent.conflicts)}）" if sent.conflicts else ""
     run.note(round_no, "push", f"送れない（{sent.reason}）", f"round {round_no} の修正を送れなかった: {sent.reason}{tail}")
     return False

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import Optional
 
 from ndf import identity
 
@@ -89,17 +90,23 @@ def in_state_dir(path: str, state_dir: str) -> str:
     return path.replace("{state_dir}", state_dir)
 
 
-def review_launch(template_name: str, branch: str, base: str) -> list[str]:
+# レビューするブランチ（PR の head）を作業場所のブランチと別に渡す `ndf cross-review run` の引数
+REVIEW_BRANCH_FLAG = "--branch"
+
+
+def review_launch(template_name: str, branch: str, base: str, *, review_branch: Optional[str] = None) -> list[str]:
     """設定が無いときの `{{review}}` の値。PR の番号は打つ時点に読んで `--pr` に足す。
 
     実装のテンプレートは `pr` のステップが保存した番号（`REVIEW_WITH_SAVED_PR`）、ほかはブランチの PR（`REVIEW_WITH_PR`）。
-    design-pr-review は `branch` に PR の番号を受ける（`REVIEW_WITH_PR_URL`）。
+    design-pr-review は `branch` に PR の番号を受ける（`REVIEW_WITH_PR_URL`）。`review_branch` は、PR の head のブランチが作業場所の
+    ブランチと違うとき（分けた設計 PR。#4912）だけ渡す。渡さないと、レビューは作業場所のブランチの PR と照らして読めない。
     """
     if template_name == "impl":
         script, arg0 = REVIEW_WITH_SAVED_PR, PR_NUMBER_FILE
     else:
         script, arg0 = REVIEW_WITH_PR_URL if template_name == "design-pr-review" else REVIEW_WITH_PR, branch
-    return ["sh", "-c", script, arg0, *review_command(template_name, base)]
+    flags = [] if review_branch is None else [REVIEW_BRANCH_FLAG, review_branch]
+    return ["sh", "-c", script, arg0, *review_command(template_name, base), *flags]
 
 
 def review_command(template_name: str, base: str) -> list[str]:

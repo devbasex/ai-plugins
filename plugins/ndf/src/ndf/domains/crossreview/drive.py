@@ -270,6 +270,7 @@ def _resend(run: _Run, synced: worktree.SyncResult) -> None:
     """前の起動が送れなかった修正のコミット（載せ直した自分のコミット）があれば送る。送れなければ記録して止める。"""
     fix = store.last_round(run.data).get("fix")
     if synced.replayed == 0 or not isinstance(fix, dict) or "pushed" in fix:
+        fixer.reopen_lost(run, synced, fix)
         return
     round_no = len(store.list_of(run.data, store.ROUNDS))
     remote = run.g.rev_parse(f"refs/remotes/{run.g.remote()}/{run.cfg.branch}")

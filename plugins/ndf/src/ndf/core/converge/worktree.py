@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import re
 import socket
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import NamedTuple, Optional, TypeVar
@@ -337,6 +337,11 @@ def sync_worktree(g: git.Git, head_branch: str, remote: Optional[str] = None, ba
     return sync_fetched(g, tip, base)
 
 
+def replay(g: git.Git, commits: Sequence[str]) -> git.Completed:
+    """コミットを今の HEAD の上へ載せ直した結果（失敗でも例外にせず、途中のまま返す）。"""
+    return g.runner(["cherry-pick", *commits], g.cwd)
+
+
 def sync_fetched(g: git.Git, tip: str, base: str = "") -> SyncResult:
     """取得済みの先頭 `tip` へ合わせ、送っていない自分のコミットを載せ直す。取得はしない（#4566。`sync_worktree` の後半）。
 
@@ -348,7 +353,7 @@ def sync_fetched(g: git.Git, tip: str, base: str = "") -> SyncResult:
     g.run("reset", "--hard", tip)
     if not own:
         return SyncResult(before, tip, 0, (), tip, base)
-    picked = g.runner(["cherry-pick", *own], g.cwd)
+    picked = replay(g, own)
     if picked.returncode == 0:
         return SyncResult(before, g.rev_parse("HEAD"), len(own), (), tip, base)
     conflicts = conflicted_files(g)

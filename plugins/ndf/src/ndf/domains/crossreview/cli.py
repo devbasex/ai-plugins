@@ -51,6 +51,7 @@ from ndf.domains.crossreview import (
     drive,
     fixer,
     fixgate_decide,
+    isolated,
     leftover,
     leftover_decide,
     local_scope,
@@ -747,7 +748,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     `--follow-base`（#3702）の起動は、`--base` でなく PR の今のマージ先を取得して比較元にし、マージ先が前のラウンドと違えば
     新しいマージ先との全差分を読ませる。マージ先を読めなければ、相手役を起動せずに `precondition` で止まる。`--reviewed-pr-out`
     と同じく読んだ PR を確かめる（PR 4638 の r1-7）。すべての結果の `outputs.reviewed` に `{repo, pr, head, base}` を載せ、
-    決まらなければ null を載せる。すべての結果の `outputs.signed_off`（責了でなければ null）と `outputs.tests`（テストの記録が
+    決まらなければ null を載せる。`--branch` がチェックアウト中のブランチと違えば、PR の head から作った専用の作業場所で回し、
+    終えるときに `--worktree` を PR の head へそろえる（`isolated`。そろえられなければ `precondition`。#4912）。すべての結果の `outputs.signed_off`（責了でなければ null）と `outputs.tests`（テストの記録が
     無ければ null）も載せる（#4850）。
     """
     refused = _begin_run(args)
@@ -768,6 +770,8 @@ def _run_locked(args: argparse.Namespace, cfg: RunConfig, state_repo: Optional[s
             "precondition",
             f"--repo の {args.repo} と状態ファイルの対象 {state_repo} が違う。別のリポジトリのレビューは別の --state-dir を指定する",
         )
+    space = isolated.prepare(cfg)
+    cfg = cfg if space is None else space.cfg
     made: list[Hub] = []
 
     def hub_once() -> Hub:
@@ -779,9 +783,11 @@ def _run_locked(args: argparse.Namespace, cfg: RunConfig, state_repo: Optional[s
     got = _drive_or_stop(cfg, hub_once)
     if isinstance(got, int):
         return got
+    head = got.reviewed_head
     if args.follow_base:
         reviewed = reviewed_pr.output(got.reviewed_head, got.reviewed_base, got.reviewed_pr)
         _ALWAYS_OUTPUTS.set({**_ALWAYS_OUTPUTS.get({}), "reviewed": reviewed})
+        head = reviewed["head"] if reviewed is not None else None
     verdict = fin.finish(got.review, cfg.handed, record_failed=got.mvv_record_failed, stop_on_hold=args.stop_on_hold)
     refused = _write_reviewed(args, got)
     if refused is not None:
@@ -789,6 +795,12 @@ def _run_locked(args: argparse.Namespace, cfg: RunConfig, state_repo: Optional[s
     items, warnings = _report(session.held, cfg, got, hub_once, args.repo, args.state_dir)
     verdict = _with_leftovers(verdict, items, store.read_state(store.state_pr(cfg.state_dir, cfg.pr)))
     metrics = {"rounds": got.review.rounds, "findings": len(got.review.findings)}
+    unaligned = isolated.settle(space, head, verdict.status == fin.OK) if space is not None else None
+    if unaligned is not None:
+        if verdict.status == fin.OK or verdict.kind == "incomplete":
+            # 次のステップは利用者の作業場所で続くので、古いバージョンのまま進ませない（#4912）
+            return _stop("precondition", unaligned, items=items, metrics=metrics, warnings=warnings, process=list(got.process))
+        warnings.append(unaligned)
     return _emit_verdict(verdict, got.mvv, got.review, items=items, metrics=metrics, warnings=warnings, process=list(got.process))
 
 
@@ -937,6 +949,8 @@ def main(argv: list[str]) -> int:
         return HANDLERS[args.command](args)
     except store.StateBroken as exc:
         return _stop("invalid", str(exc))
+    except DriveStopped as exc:
+        return _stop(exc.kind, str(exc))
     except (store.StateUnavailable, LayoutUnresolved) as exc:
         # 状態のロックが取れない・状態を開けない・保存先を決められない（何も書かずに止まる。打ち直せば続きから。#4850）
         return _stop("precondition", str(exc))
