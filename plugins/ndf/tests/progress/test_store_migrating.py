@@ -229,7 +229,11 @@ def pg(monkeypatch, clock):
         monkeypatch.setattr(store.store_deadline, "bounded_engine", lambda *a, **k: engine)
         monkeypatch.setattr(store.store_deadline, "run", lambda key, work, deadline: work())
         monkeypatch.setattr(store.store_deadline, "current_session", lambda: None)
-        monkeypatch.setattr(store.store_deadline, "remaining", lambda d: d - clock["t"] if d > clock["t"] else (_ for _ in ()).throw(store_deadline.Expired("x")))
+        monkeypatch.setattr(
+            store.store_deadline,
+            "remaining",
+            lambda d: d - clock["t"] if d > clock["t"] else (_ for _ in ()).throw(store_deadline.Expired("x")),
+        )
         return conn, engine
 
     return arrange

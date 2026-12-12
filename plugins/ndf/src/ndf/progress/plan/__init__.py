@@ -352,7 +352,11 @@ def create_plan(
     works = {d["name"]: _work_keys(seeds[d["name"]]) for d in doc["lanes"] if "sprint_plan" in d}
     resolved = {d["name"]: resolve_after(_after_of(d), works) for d in doc["lanes"]}
     _refuse_if([e for _, errs in resolved.values() for e in errs])
-    drafts = [model.EventDraft("created", "organizer", lane.PLAN_ROW, payload=plan_payload(doc, store.read_version(conn) or store.SCHEMA_VERSION, source))]
+    drafts = [
+        model.EventDraft(
+            "created", "organizer", lane.PLAN_ROW, payload=plan_payload(doc, store.read_version(conn) or store.SCHEMA_VERSION, source)
+        )
+    ]
     for d in doc["lanes"]:
         drafts.append(_lane_added(repo, name, d, resolved[d["name"]][0], given, seeds[d["name"]])[1])
     drafts += [model.EventDraft("plan_started", "organizer")] if start else []

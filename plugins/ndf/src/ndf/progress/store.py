@@ -411,7 +411,14 @@ def _busy_text() -> str:
     return "ステートマシンの保存先のロックを締め切りまでに取得できなかったので、中ほどの行を移せない。保存先を使い続けている NDF のプロセス（旧版を含む）がある"
 
 
-def migrating(url: str, root: Path, plan_id: str, deadline: float, body: Callable[[sa.Connection], T], confirm: Optional[Callable[[sa.Connection], Optional[T]]] = None) -> T:
+def migrating(
+    url: str,
+    root: Path,
+    plan_id: str,
+    deadline: float,
+    body: Callable[[sa.Connection], T],
+    confirm: Optional[Callable[[sa.Connection], Optional[T]]] = None,
+) -> T:
     """旧版の操作を締め出したトランザクションの中で `body(conn)` を呼ぶ。版の値はここでは書き換えない（`upgrade_version`）。
 
     `body` が返れば確定してその値を返し、例外なら戻す。締め出せなければ、締め切りまで試し直して `MigrationBusy`。呼び手は
@@ -473,7 +480,9 @@ def _ms(seconds: float) -> str:
     return f"{max(1, int(seconds * 1000))}ms"
 
 
-def _migrating_pg(url: str, plan_id: str, deadline: float, body: Callable[[sa.Connection], T], confirm: Optional[Callable[[sa.Connection], Optional[T]]]) -> T:
+def _migrating_pg(
+    url: str, plan_id: str, deadline: float, body: Callable[[sa.Connection], T], confirm: Optional[Callable[[sa.Connection], Optional[T]]]
+) -> T:
     attempt = _Attempt()
     engine = store_deadline.bounded_engine(durable.sa_url(url), limits.seconds(TOUCHES))
     key = _plan_key(plan_id)
@@ -518,13 +527,17 @@ def _migrating_pg(url: str, plan_id: str, deadline: float, body: Callable[[sa.Co
     finally:
         engine.dispose()
     assert failure is not None
-    raise StoreUnreachable(f"ステートマシンの保存先へ繋げなかったので、中ほどの行を移せない（{failure[0]}）。DB へ繋がるかと接続の設定を確かめる")
+    raise StoreUnreachable(
+        f"ステートマシンの保存先へ繋げなかったので、中ほどの行を移せない（{failure[0]}）。DB へ繋がるかと接続の設定を確かめる"
+    )
 
 
 def _try_locks(conn: sa.Connection, plan_key: int, deadline: float) -> bool:
     """表を作るときのキー → 全表のロック → 計画のキーの順に、待たずに取る。取れなければ偽（トランザクションは呼び手が戻す）。"""
     space = {"space": PG_LOCK_SPACE}
-    first = conn.execute(sa.text(_LOCK_ATTEMPT), {**space, "key": PG_SCHEMA_KEY, "limit": _ms(ATTEMPT_SECONDS), "idle": _ms(ATTEMPT_SECONDS)}).first()
+    first = conn.execute(
+        sa.text(_LOCK_ATTEMPT), {**space, "key": PG_SCHEMA_KEY, "limit": _ms(ATTEMPT_SECONDS), "idle": _ms(ATTEMPT_SECONDS)}
+    ).first()
     if not first or not first[0]:
         return False
     try:
@@ -564,7 +577,9 @@ def _after_deadline(url: str, attempt: _Attempt, confirm: Optional[Callable[[sa.
         f"（サーバーが排他を放すまで最大で締め切りの後 {limits.seconds(TOUCHES):g} 秒ほどかかる）"
     )
     if session is None:
-        raise StoreUnreachable("ステートマシンの保存先への接続が締め切りまでに完了しなかったので、中ほどの行を移せない。DB へ繋がるかを確かめる")
+        raise StoreUnreachable(
+            "ステートマシンの保存先への接続が締め切りまでに完了しなかったので、中ほどの行を移せない。DB へ繋がるかを確かめる"
+        )
     try:
         session.raw.cancel_safe(timeout=1)
     except Exception as exc:  # noqa: BLE001 ネットワーク: 取り消せなくても終わりの確認へ進む

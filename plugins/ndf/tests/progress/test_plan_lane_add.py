@@ -212,7 +212,18 @@ _TWO_WORKS = sprint_doc("sb", work("w3", [3], ("src/c/",)), work("w4", [4], ("sr
         # rows で行を書いたレーン rw の中ほどの行は、前と後ろの両方に終わっていない行があり、I21 で断る
         (("rw", "r2"), _moved("w12", (12,), ("rows/",)), None, True, None, "I21"),
     ],
-    ids=["running", "completed", "no-row", "other-issues", "two-works", "other-repo", "not-a-sprint-plan-lane", "I13", "I21", "I21-rows-lane"],
+    ids=[
+        "running",
+        "completed",
+        "no-row",
+        "other-issues",
+        "two-works",
+        "other-repo",
+        "not-a-sprint-plan-lane",
+        "I13",
+        "I21",
+        "I21-rows-lane",
+    ],
 )
 def test_replace_that_breaks_a_rule_writes_nothing(opened, refused, tmp_path, src, body, decl, given, prep, found):
     # 断ったときは、元の行も、元の行を指す別のレーンの after も、元のレーンの after も、リクエストもそのまま残る
