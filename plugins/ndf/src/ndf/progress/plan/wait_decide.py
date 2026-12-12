@@ -31,7 +31,7 @@ class Seen:
     notices: tuple[dict[str, Any], ...]
     last_seq: int
     stalls: tuple[str, ...]
-    # 見守りプロセスの状態（`up`・`restarted`・`down`）。`down` は起動し直せない計画で居ないとき
+    # 見守りプロセスの状態（`up`・`restarted`・`down`・`busy`）。`down` は起動し直せない計画で居ないとき、`busy` は確かめられなかったとき
     keeper: str = "up"
     # `wait` が読みの後に決めた値: この読みが警告で返る理由か・次の `wait` に通知済みのフラグが効くか
     keeper_warn: bool = False
@@ -42,7 +42,10 @@ def keeper_step(keeper: str, known: bool) -> tuple[bool, bool]:
     """見守りプロセスの状態と通知済みのフラグから、（警告で返るか, 次もフラグが効くか）を返す。
 
     居る（`up`・`restarted`）ならフラグは効かなくなる。居ない（`down`）ときは、フラグが無ければ警告で返り、次からフラグが効く。
+    確かめられなかった（`busy`）ときは、警告で返らずフラグもそのまま保ち、次の読みで確かめ直す（#5550）。
     """
+    if keeper == "busy":
+        return False, known
     if keeper != "down":
         return False, False
     return not known, True

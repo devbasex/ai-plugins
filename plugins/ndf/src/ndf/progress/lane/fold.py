@@ -10,6 +10,7 @@ from dataclasses import replace
 from typing import Any, Optional
 
 from ndf.progress import definition, model, stages
+from ndf.values import str_of
 from ndf.progress.lane.merge_files import MergeFiles, build_merge_files
 from ndf.progress.lane.types import (
     DISPATCH_ASSEMBLE,
@@ -299,12 +300,6 @@ def _child_of(child: Any) -> Optional[tuple[int, Optional[int]]]:
     return child["pid"], grand if isinstance(grand, int) else None
 
 
-def _mark_text(body: dict, key: str) -> str:
-    """`body` の文字列の値。無い・文字列でないときは空の文字列。"""
-    value = body.get(key)
-    return value if isinstance(value, str) else ""
-
-
 # 待機の覆いの事象（#5151）。`fold_plan` が畳み込みの間だけ持つ辞書へ直に書く（事象ごとに `standby_marks` を写さない）
 _STANDBY_KINDS = frozenset({"standby_left", "standby_returned"})
 
@@ -319,7 +314,7 @@ def _fold_standby(marks: dict[tuple[str, str, str], StandbyMark], ev: model.Even
     kind = d.kind.removeprefix("standby_")
     if kind != MARK_LEFT and body.get("cause") in ("partial", "spent", "vanished"):
         kind = f"{kind}-{body['cause']}"
-    mark = StandbyMark(kind, _mark_text(body, "act"), _mark_text(body, "row"), ev.seq, ev.at, covers, _child_of(body.get("child")))
+    mark = StandbyMark(kind, str_of(body, "act"), str_of(body, "row"), ev.seq, ev.at, covers, _child_of(body.get("child")))
     for w in covers:
         marks[(lane, w.reason, w.key)] = mark
 
@@ -330,7 +325,7 @@ def _fold_tried(tries: dict[tuple[str, str], tuple[int, str, Optional[str]]], ev
     body = d.payload if isinstance(d.payload, dict) else {}
     lane = str(body["lane"]) if "lane" in body else d.row_key
     attempt = body.get("attempt")
-    tries[(lane, _mark_text(body, "act"))] = (ev.seq, _mark_text(body, "outcome"), attempt if isinstance(attempt, str) else None)
+    tries[(lane, str_of(body, "act"))] = (ev.seq, str_of(body, "outcome"), attempt if isinstance(attempt, str) else None)
 
 
 _PLAN_FOLDS: dict[str, Callable[[PlanView, model.Event], PlanView]] = {

@@ -48,6 +48,8 @@
 | CI の失敗の改修 | — | CI の結果の監視が見つけたテストの失敗を直し、同じ PR へ push すること | — | — | `docs/specifications/ndf-ci-only-tests.md` |
 | テストのチェック | — | 合否に使う PR のチェックの名前の集まり。`test.ci.check` があればその 1 つ、無ければ `ci.required_checks`、どちらも無ければ head のすべてのチェック | — | — | `docs/specifications/ndf-ci-only-tests.md` |
 | 衝突の状態 | `mergeable` | Pull Request をベースブランチへマージできるかを GitHub が計算した値（`mergeable`。MERGEABLE・CONFLICTING・UNKNOWN）。CONFLICTING の Pull Request では GitHub が pull_request のワークフローを起動しない | — | — | `docs/specifications/ndf-whole-test-ci-wait-conflict-stop.md` |
+| 字面の衝突 | — | `git merge` で、両側がファイルの同じ箇所を変えて自動で合わせられないこと。字面は合わさるがテストが落ちる振る舞いの衝突と区別する | — | — | — |
+| マージで作り直すファイル | `merge_files` | 字面の衝突をしたら、設定のコマンドで作り直して解くファイル。`.ndf/project.json` の `workflow.merge_files` に、パスのパターンとコマンドの組で書く | — | — | — |
 | CI の待ち | — | CI に任せる戦略の全体テストで、test-run.py が Pull Request のチェックの結論が出るまで照会を繰り返すこと。上限は ci_wait_timeout | — | — | `docs/specifications/ndf-whole-test-ci-wait-conflict-stop.md` |
 | CI | — | Pull Request ごとに自動で走る検査（GitHub Actions のワークフロー） | 継続的統合 | — | `docs/specifications/ndf-glossary-deprecated-meaning.md` |
 | マシンに依らない条件 | — | 同じ入力なら、合否がコードの振る舞いと、条件の文に書いた測る場所だけで決まる受け入れ条件。正しさ・回数と計算量・同じマシンの上で測った基準との相対の 3 つの形。正しさと回数と計算量は、どのマシンで実行しても同じ合否になる。相対は、変更の影響がマシンごとに違うため比もマシンで変わり、スペックが固定された測る場所を同じ文に書いたときだけこの条件に当たる（非機能の条件の書き方） | — | — | — |

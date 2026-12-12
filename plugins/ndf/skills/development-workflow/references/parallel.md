@@ -44,7 +44,7 @@
 | `request_opened`・`release_stuck` | まとめたリリースの組み立てが止まった。下の「まとめたリリース」の 2 |
 | `request_opened`・`release_leftover` | 却下の後か承認の質問の取り下げの後の片付けで、版上げのブランチが片付けの条件に当たらず残った。下の「まとめたリリース」の 3 |
 | `request_opened`・`delivery_failed` | 回答のレーンへの返送が上限まで失敗した。`detail` と `ndf lanes status p1` で原因（ラッパーが居ない・画面へ渡せない）を確かめて直し、`ndf lanes request close p1 <リクエスト> --reason <理由>` で閉じる。閉じると耐久ワークフローがもう一度返送する。直せなければ利用者へ伝える |
-| `request_opened`・`run_down` | 見守りプロセスが、耐久ワークフローの起動し直しをやめた（上限を超えて落ちた）。計画のサブコマンドは見守りプロセスを起動しない。`detail` と `run.log` で原因を読み、利用者に `ndf lanes start --resume p1` を打つよう伝える。見守りプロセスが動き出せば閉じる |
+| `request_opened`・`run_down` | 見守りプロセスが、耐久ワークフローの起動し直しをやめたか、導入済みの新しいバージョンへ移らなかった。計画のサブコマンドは見守りプロセスを起動しない。[parallel-keeper.md](parallel-keeper.md) の「見守りプロセスが起動し直しをやめたとき」。この知らせは、見守りプロセスの警告の通常の再開より先に扱う |
 | `request_opened`・`launch_failed` | 耐久ワークフローがレーンを起動できなかった（実行し直しの回数が尽きた・開発ループ以外の起動できない行・計画と別のリポジトリのレーン）。`detail` を読んで原因を直し、`ndf lanes request close p1 <リクエスト> --reason <理由>` で閉じる。閉じると、実行し直せば起動できる失敗のレーンを耐久ワークフローが起動し直す |
 | `request_opened`・`lane_stalled` | 実行中の行のレーンが止まった（生死の判定が `stalled`・`ended`）。中身に最後に動いた時刻と起動の試みの回数が載る。`ndf lanes status p1` とレーンの画面（下の「レーンの画面を見るとき」）で確かめて利用者へ伝える。レーンが動き出せば耐久ワークフローが閉じる |
 | `request_opened`・`halt_failed` | 最後の行が終わったレーンのラッパーを止められなかった。`ndf relay stop <ラッパー>` で止めてから、リクエストを閉じる。閉じるまで計画は完了しない |
@@ -55,14 +55,9 @@
 | `plan_completed`、または `metrics.state` が終わり | レーンごとの結果を要約し、`[ndf-parallel] finished p1` の行を出して終える |
 | `metrics.new_stalls` がある（`items` があっても） | 回答が載った後に、レーンの conductor がスプリントを続けないまま猶予を過ぎた行である。`ndf lanes status p1` の行の `awaiting_next` を読み、利用者へ伝える |
 
-**見守りプロセスの警告。** `ndf lanes wait` は、見守りプロセスが居らず起動し直せない計画（`run_down` で起動し直しをやめた計画と、`start` の環境に認証の秘密の変数があった計画）では、
-知らせが無くても結果の `warnings` に「見守りプロセスが居ない」を載せて返り、`next` に `--keeper-down-known` を付ける。受けたら次の順に進める。
-
-1. 利用者に、自分の環境で `ndf lanes start --resume p1` を打つよう伝える（秘密の変数は計画に残せないので、オーガナイザーは起動できない）
-2. 結果の `next`（`--keeper-down-known` を含む）をそのままバックグラウンドで実行し直す。フラグがあれば同じ警告では返らず、知らせを待つ。
-   見守りプロセスが動くのを確かめるとフラグは効かなくなり、`next` からも外れる
-
-起動し直せる計画では、`status`・`wait`・`answer`・`row`・`question` のどれかが見守りプロセスを起動し直すので、警告は出ない。
+**見守りプロセスの警告。** `ndf lanes wait` は、見守りプロセスが居らず起動し直せない計画では、知らせが無くても結果の `warnings` に
+「見守りプロセスが居ない」を載せて返り、`next` に `--keeper-down-known` を付ける。受けたら [parallel-keeper.md](parallel-keeper.md) の
+「見守りプロセスの警告」に従う。起動し直せる計画では、`status`・`wait`・`answer`・`row`・`question` のどれかが見守りプロセスを起動し直すので、警告は出ない。
 
 レーンの様子は `ndf lanes status p1` で読む。レーンごとに状態・`after`・`touches`・行（キー・状態・入力・スプリントのステートマシンの ID・
 今いるフェーズ `phase`）を返す。フェーズの待ちの行は `held`（待ったフェーズ `phase`・フェーズごとの待つ先 `waiting`・工程 `stage`・

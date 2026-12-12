@@ -23,6 +23,7 @@ from ndf.contracts import limits
 from ndf.core import places
 from ndf.domains.release import record_decide
 from ndf.domains.release.delivery_confirm import DeliveriesAt
+from ndf.safe_read import read_regular
 
 # 共通の前処理の保存先のロックを待つ上限
 SHARE_LOCK = "release-record.share-lock"
@@ -94,19 +95,13 @@ def _read_regular(path: Path) -> Optional[str]:
     """`path` が通常のファイルならその中身、そうでなければ None。
 
     リンクをたどらず、FIFO などで読み取りが止まらないように開いてから、通常のファイルかを確かめて読む。"""
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except OSError:  # noqa: NDF401 ファイル: 無い・リンク・開けないファイルは None で返し、NDF が書いたものとして扱わない
+    got = read_regular(path)
+    if got is None:
         return None
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return None
-        with os.fdopen(fd, "rb", closefd=False) as raw:
-            return raw.read().decode("utf-8")
-    except (OSError, ValueError):  # noqa: NDF401 ファイル: 読めないファイルは None で返し、NDF が書いたものとして扱わない
+        return got[0].decode("utf-8")
+    except ValueError:  # noqa: NDF401 ファイル: UTF-8 でない中身は None で返し、NDF が書いたものとして扱わない
         return None
-    finally:
-        os.close(fd)
 
 
 def _kind_of(text: str) -> Optional[Mapping[str, Any]]:

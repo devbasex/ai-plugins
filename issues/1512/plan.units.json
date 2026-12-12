@@ -1,0 +1,390 @@
+{
+  "version": 1,
+  "issues": [
+    1512
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "今の worktree の重ねと無視の行を退行テストで縛り、2 つの部品を公開の形へ移す",
+      "files": [
+        "plugins/ndf/src/ndf/core/settings_overlay.py::merge",
+        "plugins/ndf/src/ndf/domains/worktree/ndf_settings.py::_merge",
+        "plugins/ndf/src/ndf/domains/worktree/ndf_settings.py::load",
+        "plugins/ndf/src/ndf/domains/worktree/ndf_settings.py::_local_overrides",
+        "plugins/ndf/src/ndf/core/places.py::_add_ignore_line",
+        "plugins/ndf/src/ndf/core/places.py::add_ignore_line",
+        "plugins/ndf/src/ndf/domains/worktree/create.py::create",
+        "plugins/ndf/src/ndf/domains/worktree/cli.py::_parser",
+        "plugins/ndf/src/ndf/domains/worktree/cli.py::_create",
+        "plugins/ndf/src/ndf/domains/worktree/guard_decide.py::CONTEXT",
+        "plugins/ndf/src/ndf/domains/worktree/session_decide.py::DIRTY",
+        "plugins/ndf/src/ndf/progress/units_invoke.py::_created",
+        "plugins/ndf/src/ndf/progress/redo.py::ensure_workspace",
+        "plugins/ndf/tests/domains/settings/test_settings_overlay.py",
+        "plugins/ndf/tests/domains/worktree/test_worktree_cli.py",
+        "plugins/ndf/tests/progress/test_units_invoke.py",
+        "plugins/ndf/tests/progress/test_redo.py"
+      ],
+      "lines": 220,
+      "criteria": [
+        "1512:10",
+        "1512:11"
+      ],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "保存先の表に作る・見直す・やめる時点と範囲の列を足し、検査と規約の文書の生成を広げる",
+      "files": [
+        "plugins/ndf/contracts/domains/ndf-files.json",
+        "plugins/ndf/contracts/schemas/ndf-settings/document.schema.json",
+        "plugins/ndf/contracts/schemas/ndf-settings/document-local.schema.json",
+        "plugins/ndf/src/ndf/checks/spec_model.py::NdfSettingsSpec",
+        "plugins/ndf/src/ndf/checks/spec_model.py::ndf_settings",
+        "plugins/ndf/src/ndf/checks/spec_model.py::scope_of",
+        "plugins/ndf/src/ndf/checks/spec_docs.py::lifecycle_errors",
+        "plugins/ndf/src/ndf/checks/spec_docs.py::decl_findings",
+        "plugins/ndf/src/ndf/checks/spec_docs.py::STEP0_VALUES",
+        "plugins/ndf/src/ndf/checks/spec_render.py::page_ndf_settings",
+        "plugins/ndf/src/ndf/checks/spec_render.py::_ndf_settings",
+        "plugins/ndf/src/ndf/checks/spec_render.py::_lifecycle_table",
+        "plugins/ndf/src/ndf/checks/spec_render.py::SCOPE_WORDS",
+        "plugins/ndf/docs/contracts/ndf-settings.md",
+        "plugins/ndf/docs/contracts/files.md",
+        "plugins/ndf/tests/checks/test_spec_docs.py"
+      ],
+      "lines": 700,
+      "criteria": [
+        "1512:2",
+        "1512:4",
+        "1512:5",
+        "1512:9"
+      ],
+      "after": []
+    },
+    {
+      "id": "T3",
+      "title": "閉じたマイルストーンの実績から容量の案と根拠を出す",
+      "files": [
+        "plugins/ndf/src/ndf/domains/backlog/capacity_decide.py",
+        "plugins/ndf/src/ndf/domains/backlog/issues_gh.py::closed_milestones",
+        "plugins/ndf/tests/domains/backlog/test_capacity.py"
+      ],
+      "lines": 300,
+      "criteria": [
+        "1512:3"
+      ],
+      "after": []
+    },
+    {
+      "id": "T4",
+      "title": "設定の質問への人の回答を、計画の ID と選んだ項目と一緒に記録する",
+      "files": [
+        "plugins/ndf/src/ndf/adapters/launch_records.py::answer_session",
+        "plugins/ndf/src/ndf/adapters/launch_records.py::chosen_labels",
+        "plugins/ndf/src/ndf/adapters/launch_records.py::lock_at_path",
+        "plugins/ndf/src/ndf/adapters/launch_records.py::file_lock",
+        "plugins/ndf/src/ndf/domains/hooks/guards/launch_answer.py",
+        "plugins/ndf/src/ndf/domains/settings/launch_config_cli.py::_answer_session",
+        "plugins/ndf/contracts/hooks/guards.json",
+        "plugins/ndf/tests/domains/hooks/test_launch_answer.py"
+      ],
+      "lines": 300,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T5",
+      "title": "解析の書き出しを、計画の指紋が合うときだけ書く",
+      "files": [
+        "plugins/ndf/src/ndf/domains/project/write.py::plan_digest",
+        "plugins/ndf/src/ndf/domains/project/cli.py::_write",
+        "plugins/ndf/src/ndf/domains/project/cli.py::_parser",
+        "plugins/ndf/src/ndf/domains/project/cli.py::_report_write",
+        "plugins/ndf/src/ndf/domains/project/cli.py::_commit",
+        "plugins/ndf/src/ndf/domains/project/cli.py::commit",
+        "plugins/ndf/contracts/schemas/io/project.result.schema.json",
+        "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/tests/domains/project/test_project_cli.py"
+      ],
+      "lines": 200,
+      "criteria": [
+        "1512:10"
+      ],
+      "after": []
+    },
+    {
+      "id": "T6",
+      "title": "計画の項目・質問・個人設定の保護の状態・終了コードを判定する",
+      "files": [
+        "plugins/ndf/src/ndf/domains/settings/prepare_decide.py::personal_rels",
+        "plugins/ndf/src/ndf/domains/settings/prepare_decide.py::classify",
+        "plugins/ndf/src/ndf/domains/settings/prepare_decide.py::overall",
+        "plugins/ndf/src/ndf/domains/settings/prepare_decide.py::build_items",
+        "plugins/ndf/src/ndf/domains/settings/prepare_decide.py::build_question",
+        "plugins/ndf/src/ndf/domains/settings/prepare_decide.py::prepare_exit",
+        "plugins/ndf/src/ndf/domains/settings/prepare_decide.py::refused_before",
+        "plugins/ndf/src/ndf/domains/settings/prepare_decide.py::approved",
+        "plugins/ndf/src/ndf/domains/settings/prepare_decide.py::settle",
+        "plugins/ndf/src/ndf/domains/settings/prepare_decide.py::Item",
+        "plugins/ndf/src/ndf/domains/settings/prepare_decide.py::Write",
+        "plugins/ndf/tests/domains/settings/test_settings_prepare.py"
+      ],
+      "lines": 450,
+      "criteria": [
+        "1512:7",
+        "1512:8"
+      ],
+      "after": [
+        "T2"
+      ]
+    },
+    {
+      "id": "T7",
+      "title": "共有設定に個人設定を重ねた実効設定を ndf settings show で返す",
+      "files": [
+        "plugins/ndf/src/ndf/core/settings_overlay.py::overlay_destinations",
+        "plugins/ndf/src/ndf/core/settings_overlay.py::auth_problems",
+        "plugins/ndf/src/ndf/domains/settings/cli.py::show",
+        "plugins/ndf/src/ndf/domains/settings/cli.py::_parser",
+        "plugins/ndf/src/ndf/domains/settings/cli.py::main",
+        "plugins/ndf/contracts/schemas/io/settings.args.schema.json",
+        "plugins/ndf/contracts/schemas/io/settings.result.schema.json",
+        "plugins/ndf/contracts/domains/entrypoints.json",
+        "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/tests/domains/settings/test_settings_overlay.py"
+      ],
+      "lines": 400,
+      "criteria": [
+        "1512:5",
+        "1512:6"
+      ],
+      "after": [
+        "T1",
+        "T2",
+        "T5"
+      ]
+    },
+    {
+      "id": "T8",
+      "title": "手順 0 の計画と承認の質問を ndf settings prepare で作る",
+      "files": [
+        "plugins/ndf/src/ndf/domains/settings/prepare.py",
+        "plugins/ndf/src/ndf/domains/settings/cli.py::_parser",
+        "plugins/ndf/src/ndf/domains/settings/cli.py::main",
+        "plugins/ndf/contracts/schemas/io/settings.args.schema.json",
+        "plugins/ndf/contracts/schemas/io/settings.result.schema.json",
+        "plugins/ndf/contracts/domains/entrypoints.json",
+        "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/tests/domains/settings/test_settings_prepare.py"
+      ],
+      "lines": 750,
+      "criteria": [
+        "1512:1",
+        "1512:3",
+        "1512:7",
+        "1512:8"
+      ],
+      "after": [
+        "T3",
+        "T4",
+        "T5",
+        "T6",
+        "T7"
+      ]
+    },
+    {
+      "id": "T9",
+      "title": "承認された項目だけを書き、記録を残す ndf settings apply を作る",
+      "files": [
+        "plugins/ndf/src/ndf/domains/settings/apply.py",
+        "plugins/ndf/src/ndf/domains/settings/prepare_decide.py::apply_exit",
+        "plugins/ndf/src/ndf/domains/settings/cli.py::_parser",
+        "plugins/ndf/src/ndf/domains/settings/cli.py::main",
+        "plugins/ndf/contracts/schemas/io/settings.args.schema.json",
+        "plugins/ndf/contracts/schemas/io/settings.result.schema.json",
+        "plugins/ndf/contracts/domains/entrypoints.json",
+        "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/tests/domains/settings/test_settings_apply.py"
+      ],
+      "lines": 850,
+      "criteria": [
+        "1512:3",
+        "1512:7",
+        "1512:8",
+        "1512:10"
+      ],
+      "after": [
+        "T1",
+        "T5",
+        "T8"
+      ]
+    },
+    {
+      "id": "T10",
+      "title": "手順 0・提出先・棚卸し・振り返りの手順書を新しいコマンドへ替え、用語集を直す",
+      "files": [
+        "plugins/ndf/skills/development-workflow/SKILL.md",
+        "plugins/ndf/skills/development-workflow/references/project-analysis.md",
+        "plugins/ndf/skills/development-workflow/references/document-destinations.md",
+        "plugins/ndf/skills/document-systems/SKILL.md",
+        "plugins/ndf/skills/worktree/SKILL.md",
+        "plugins/ndf/skills/issue-plan-strategy/SKILL.md",
+        "plugins/ndf/skills/pr/SKILL.md",
+        "plugins/ndf/skills/development-workflow/references/issue-trackers.md",
+        "plugins/ndf/skills/backlog-refinement/SKILL.md",
+        "plugins/ndf/skills/retrospective/SKILL.md",
+        "docs/glossary/glossary.json",
+        "docs/glossary.md",
+        "docs/glossary/ndf-project-settings.md",
+        "docs/glossary/ndf-worktree.md"
+      ],
+      "lines": 300,
+      "criteria": [
+        "1512:1",
+        "1512:3",
+        "1512:7",
+        "1512:8",
+        "1512:9"
+      ],
+      "after": [
+        "T7",
+        "T9"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "併合の共通化",
+      "tasks": [
+        "T1"
+      ],
+      "after": []
+    },
+    {
+      "name": "表と検査",
+      "tasks": [
+        "T2"
+      ],
+      "after": []
+    },
+    {
+      "name": "容量の案",
+      "tasks": [
+        "T3"
+      ],
+      "after": []
+    },
+    {
+      "name": "回答の記録",
+      "tasks": [
+        "T4"
+      ],
+      "after": []
+    },
+    {
+      "name": "解析の書き出しの指紋",
+      "tasks": [
+        "T5"
+      ],
+      "after": []
+    },
+    {
+      "name": "計画の判定",
+      "tasks": [
+        "T6"
+      ],
+      "after": [
+        {
+          "unit": "表と検査",
+          "reason": "personal_rels が保存先の表の行 document-local を個人設定として数え、build_items が行 settings-plan の定義に沿って項目を作る"
+        }
+      ]
+    },
+    {
+      "name": "実効設定の表示",
+      "tasks": [
+        "T7"
+      ],
+      "after": [
+        {
+          "unit": "併合の共通化",
+          "reason": "show が worktree の設定を settings_overlay.merge で重ね、同じテストのファイル test_settings_overlay.py に足す"
+        },
+        {
+          "unit": "表と検査",
+          "reason": "overlay_destinations と auth_problems が document-local.schema.json の pattern を読み、show が表の行 document・document-local を引く"
+        },
+        {
+          "unit": "解析の書き出しの指紋",
+          "reason": "同じ生成物 commands.md を作り直す。解析の書き出しの指紋が ndf project write の引数を先に変えておく"
+        }
+      ]
+    },
+    {
+      "name": "計画の作成",
+      "tasks": [
+        "T8"
+      ],
+      "after": [
+        {
+          "unit": "計画の判定",
+          "reason": "prepare が prepare_decide の判定の関数を呼び、同じテストのファイル test_settings_prepare.py に足す"
+        },
+        {
+          "unit": "容量の案",
+          "reason": "prepare が backlog.json の案に capacity_draft と closed_milestones を使う"
+        },
+        {
+          "unit": "回答の記録",
+          "reason": "prepare が answer_session で質問を出せる会話かを決め、hook が読むリクエストの行を書く"
+        },
+        {
+          "unit": "解析の書き出しの指紋",
+          "reason": "prepare が project の項目の指紋に write.plan_digest を使う"
+        },
+        {
+          "unit": "実効設定の表示",
+          "reason": "同じ関数 settings/cli.py の _parser・main と、同じ入出力のスキーマ・entrypoints.json・commands.md を書き換える"
+        }
+      ]
+    },
+    {
+      "name": "計画の適用",
+      "tasks": [
+        "T9"
+      ],
+      "after": [
+        {
+          "unit": "計画の作成",
+          "reason": "apply が prepare の load_plan・plan_lock・probe_protection を呼び、同じ関数 settings/cli.py の _parser・main と同じスキーマを書き換える"
+        },
+        {
+          "unit": "併合の共通化",
+          "reason": "apply の append-line が places.add_ignore_line を呼ぶ"
+        },
+        {
+          "unit": "解析の書き出しの指紋",
+          "reason": "apply の project の項目が project.cli.commit と write.plan_digest を使う"
+        }
+      ]
+    },
+    {
+      "name": "手順書",
+      "tasks": [
+        "T10"
+      ],
+      "after": [
+        {
+          "unit": "計画の適用",
+          "reason": "手順 0 の手順書が ndf settings prepare と apply を呼ぶ形に書き換わる"
+        },
+        {
+          "unit": "実効設定の表示",
+          "reason": "提出先の手順書が ndf settings show で document.json を読む形に書き換わる"
+        }
+      ]
+    }
+  ]
+}

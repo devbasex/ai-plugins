@@ -90,6 +90,13 @@ def test_cycle_in_needs_stops(plugin):
         child_deps.closure("A", children)
 
 
+def test_cycle_among_children_no_check_reads_stops_the_check(plugin):
+    """モジュールを持たず表の書き手でもない子どうしの輪でも、検査を止める。"""
+    children = {**BASE, "E": row(needs=["F"], order=4), "F": row(needs=["E"], order=5)}
+    with pytest.raises(CheckError, match="輪がある: E → F → E"):
+        findings(plugin, children)
+
+
 @pytest.mark.parametrize(
     "children",
     [

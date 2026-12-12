@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Optional
 
@@ -83,6 +83,8 @@ class EventRule:
     scope: str
     from_: Optional[tuple[str, ...]]
     state: Optional[str | tuple[str, ...]]
+    # 書き手 → その書き手が開ける・閉じられるリクエストの種類（body の kind）。無い書き手は限らない
+    request_kinds: Mapping[str, frozenset[str]] = field(default_factory=dict)
     # 中身の形（progress.json の payloads の名前）。None なら中身の形を確かめない
     payload: Optional[str] = None
 
@@ -99,6 +101,13 @@ def _listed(value: Optional[str | list[str]]) -> list[str]:
     return [value] if isinstance(value, str) else list(value)
 
 
+def _request_kinds(ev: dict[str, Any]) -> dict[str, frozenset[str]]:
+    """事象の決まりの `request_kinds`（書き手 → 開ける・閉じられるリクエストの種類）。書いていなければ限らない。"""
+    if "request_kinds" not in ev:
+        return {}
+    return {a: frozenset(k) for a, k in ev["request_kinds"].items()}
+
+
 def _event_errors(raw: dict[str, Any], names: set[str]) -> list[str]:
     errs = []
     for ev in raw["events"]:
@@ -106,6 +115,7 @@ def _event_errors(raw: dict[str, Any], names: set[str]) -> list[str]:
         errs += [f"{where}: 知らない書き手 {a}" for a in ev["actors"] if a not in raw["actors"]]
         errs += [f"{where}: 知らない状態 {s}" for s in _listed(ev.get("from")) if s != NEW and s not in names]
         errs += [f"{where}: 知らない状態 {s}" for s in _listed(ev.get("state")) if s not in names]
+        errs += [f"{where}: 種類を限る書き手 {a} が書き手に無い" for a in _request_kinds(ev) if a not in ev["actors"]]
         if "payload" in ev and ev["payload"] not in raw["payloads"]:
             errs.append(f"{where}: 知らない中身の形 {ev['payload']}")
     dup = contracts.duplicates(f"{ev['level']}/{ev['kind']}" for ev in raw["events"])
@@ -178,6 +188,7 @@ def rules() -> dict[tuple[str, str], EventRule]:
             ev["scope"],
             tuple(ev["from"]) if "from" in ev else None,
             tuple(state) if isinstance(state, list) else state,
+            _request_kinds(ev),
             ev.get("payload"),
         )
     return out
@@ -502,6 +513,47 @@ def check_event(level: str, rows: Mapping[str, RowState], whole: Optional[str], 
         now = "まだ無い" if current == NEW else label(current)
         allowed = "・".join("まだ無い" if s == NEW else label(s) for s in rule.from_)
         raise Refused(f"行 {draft.row_key} は{now}で、事象 {draft.kind} を書けない（書けるのは {allowed} の行）")
+
+
+def _body_kind(payload: Any) -> Any:
+    """リクエストを開いた事象の payload の `body` の `kind`。形が違えば None。"""
+    body = payload.get("body") if isinstance(payload, dict) else None
+    return body.get("kind") if isinstance(body, dict) else None
+
+
+def request_events(level: str) -> tuple[frozenset[str], frozenset[str]]:
+    """階層 `level` の、種類を限る決まり（`request_kinds`）を持つリクエストの事象の種類と、そのうちリクエストを作る事象
+    （`from` が `new` だけ）の種類。キャッシュしない。組む時間は追記 1 回あたり約 3 マイクロ秒で、その追記の SQLite の
+    コミット（約 4 ミリ秒）の 0.1% に満たないため、SSOT の決まりの外に写しを持つ理由が無い。"""
+    found = [r for r in rules().values() if r.level == level and r.request_kinds]
+    return frozenset(r.kind for r in found), frozenset(r.kind for r in found if r.from_ == (NEW,))
+
+
+def check_request_kind(level: str, events: Iterable[Event], draft: EventDraft) -> None:
+    """種類を限られた書き手（`request_kinds`）が、限られた種類のリクエストだけを開き、開いているものだけを閉じるかを確かめる。
+
+    リクエストを作る事象（`from` が `new` だけ）は下書きの `body` の `kind` を見る。閉じる事象は、対象を開いた事象の `kind` と、
+    まだ閉じていないかを見る。外れれば `Refused`。
+    """
+    rule = rules()[(level, draft.kind)]
+    allowed = rule.request_kinds.get(draft.actor)
+    if allowed is None:
+        return
+    names = ", ".join(sorted(allowed))
+    # 計画ではレーン名も行のキーに使うので、同じキーのリクエストの事象（種類を限る決まりを持つ開閉の事象）だけを見る
+    requests, opening = request_events(level)
+    same = [ev.draft for ev in events if ev.draft.row_key == draft.row_key and ev.draft.kind in requests]
+    if draft.kind in opening:
+        # リクエストの事象は行の状態を持たず `from: new` の確かめを通るので、同じキーの事象があれば既にあるとして断る
+        kind = _body_kind(draft.payload)
+        if same or kind not in allowed:
+            raise Refused(f"{draft.actor} が開けるのは新しいキーの {names} のリクエストだけで、{draft.row_key}（{kind}）は開けない")
+        return
+    # 同じキーの事象の先頭がリクエストを開いた事象で、下書きと同じ種類（閉じる事象）があれば既に閉じている
+    first = same[0] if same else None
+    opened = first is not None and first.kind in opening and _body_kind(first.payload) in allowed
+    if not opened or any(d.kind == draft.kind for d in same):
+        raise Refused(f"{draft.actor} が閉じられるのは開いている {names} のリクエストだけで、{draft.row_key} は閉じられない")
 
 
 def apply(level: str, rows: Mapping[str, RowState], draft: EventDraft, seq: int) -> dict[str, RowState]:

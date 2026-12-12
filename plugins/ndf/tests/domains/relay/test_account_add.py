@@ -299,6 +299,39 @@ def test_5238_the_organisation_is_filled_before_the_duplicate_check(tmp_path, lo
     assert not _code_after_login(tmp_path, "main", login, org="org-1").needs_code
 
 
+class _ReadSpy:
+    """`os.fdopen` の返すファイルを包み、本文を読んだかを記録する。"""
+
+    def __init__(self, f, reads: list) -> None:
+        self._f, self._reads = f, reads
+
+    def __enter__(self) -> "_ReadSpy":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self._f.close()
+
+    def fileno(self) -> int:
+        return self._f.fileno()
+
+    def read(self, *args) -> bytes:
+        self._reads.append(args)
+        return self._f.read(*args)
+
+
+@pytest.mark.parametrize("hardlink", [False, True])
+def test_5233_login_org_refuses_a_hardlinked_setting_before_reading_it(tmp_path, monkeypatch, hardlink):
+    """別のパスと実体を共有する設定ファイルは、リンク数で断り、本文を読まない（リンク数 1 なら読んで組織を返す）。"""
+    _config(tmp_path, "main@example.com", "org-1")
+    if hardlink:
+        os.link(tmp_path / account_registry.CONFIG_FILE, tmp_path / "other.json")
+    reads: list = []
+    real = os.fdopen
+    monkeypatch.setattr(os, "fdopen", lambda *a, **k: _ReadSpy(real(*a, **k), reads))
+    org = account_relogin.login_org(tmp_path, "main@example.com")
+    assert (org, len(reads)) == (("", 0) if hardlink else ("org-1", 1))
+
+
 NEW_OAUTH = {"accessToken": "fake-new-access-5238", "refreshToken": "fake-new-refresh-5238", "expiresAt": 4_102_444_800_000}
 
 

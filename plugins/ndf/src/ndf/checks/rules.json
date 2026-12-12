@@ -74,6 +74,7 @@
       {"words": ["DAYS"], "keys": ["count"]}
     ],
     "limit_constants": [
+      {"name": "ndf.adapters.git_remote._SSH_SECONDS", "kind": "implementation", "reason": "取得元の通信の確かめ（#5233）で打つ ssh -G の時間の上限。ssh -G は設定を読むだけで接続しないので、止まったときの安全網で、待ちや運用の方針ではない"},
       {"name": "ndf.adapters.launch_records.WRITE_ATTEMPTS", "kind": "implementation", "reason": "起動の承認の記録へ 1 行を書ききれなかったときに、同じ行を 1 回の write で書き直す回数（#1959）。書ききれないのは空きが無いときなどで、待ちや運用の方針ではなく、hook の import の表の都合で上限の設定を読まない"},
       {"name": "ndf.adapters.launch_settings.OWNER_ATTEMPTS", "kind": "implementation", "reason": "MCP の定義のコピーの管理ファイルの錠を、作った直後に別の起動の掃除と取り合って取り損ねたときに、別の <id> で取り直す回数（初回を含む）。待ちの上限ではなく取り合いの回避で、#1959 の詳細設計で 3 回に固定した値。運用で変えない"},
       {"name": "ndf.adapters.llm.ATTEMPTS", "kind": "implementation", "reason": "判断の呼び出しの、初回を含む試行回数の上限（回答の形が合わないときの打ち直しは 1 回まで）。形の確かめの設計（docs/specifications/ndf-rebuild-scripted-flow.md の決定 60）で 2 回に固定した値で、運用で変えない"},
@@ -225,6 +226,7 @@
       {"at": "ndf.adapters.agents.stall_seconds", "expr": "f\"monitor.stall.{agent}\"", "template": "monitor.stall.{}", "vocabulary": "domains/runtimes.json#/rows/*/id", "reason": "担当の CLI ごとの無進捗の許容を、担当の名前から引く"},
       {"at": "ndf.contracts.causes._policy_errors", "expr": "row.retry", "template": "{}", "vocabulary": "causes#/*/retry", "reason": "停止理由の表の行が指す再試行の方針を引く"},
       {"at": "ndf.contracts.causes.policy_of", "expr": "row(kind).retry", "template": "{}", "vocabulary": "causes#/*/retry", "reason": "停止理由の表の行が指す再試行の方針を引く"},
+      {"at": "ndf.core.durable._retry_values", "expr": "causes.row(kind).retry", "template": "{}", "vocabulary": "causes#/store_busy/retry", "reason": "耐久ステップのリトライの値を、リトライする止まりの種類の再試行の方針から引く。retrying_step を付ける種類は store_busy だけ（#5550 の決定 3）"},
       {"at": "ndf.domains.crossrefactor.launch.phase_limit", "expr": "f\"monitor.phase.{phase}\"", "template": "monitor.phase.{}", "vocabulary": "domains/loop-phases.json#/rows/*/id", "reason": "工程の監視の上限を、工程の名前から引く"},
       {"at": "ndf.domains.hooks.budget._budget_policy", "expr": "f\"hook.budget.{spec['budget']}\"", "template": "hook.budget.{}", "vocabulary": "hooks/runtimes.json#/runtimes/*/events/*/budget", "reason": "事象の予算を、ランタイムのコントラクト表の予算のキーから引く"},
       {"at": "ndf.domains.hooks.budget.rewake_budget", "expr": "f\"hook.budget.{spec['async_rewake']['budget']}\"", "template": "hook.budget.{}", "vocabulary": "hooks/runtimes.json#/runtimes/claude/events/Stop/async_rewake/budget", "reason": "バックグラウンドの登録の予算を、ランタイムのコントラクト表の async_rewake の予算のキーから引く"},
@@ -235,7 +237,9 @@
     "min_files": 4,
     "min_chars": 8,
     "max_chars": 80,
-    "allow_names": ["check", "main", "pick", "open_issues", "closed_since", "issue", "issue_state", "create_issue", "parent_of", "set_parent", "close_with_comment", "versions"]
+    "min_body_nodes": 20,
+    "kept": [],
+    "allow_names": ["check", "main", "pick", "open_issues", "closed_since", "issue", "issue_state", "create_issue", "parent_of", "set_parent", "close_with_comment", "versions", "failure_of"]
   },
   "internal_names": {
     "writers": {"write_record": 0, "append": null, "append_locked": null}

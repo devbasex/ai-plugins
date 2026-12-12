@@ -1,0 +1,7 @@
+{
+  "meaning": "耐久ワークフローの記録がコードの例外で終わっている",
+  "std_type": "runtime",
+  "exit": "failed",
+  "route": "human",
+  "retry": null
+}

@@ -877,3 +877,9 @@ def test_cmd_record_reports_a_comment_left(monkeypatch, tmp_path: Path) -> None:
     got = release_cli.cmd_record(_cli_args(root=str(tmp_path), pr=PROD, production="main", version=VALUE, environment=[WEB], target=[WEB]))
     assert got["cause"]["kind"] == "unknown" and got["items"] == [{"kind": "comment", "url": "https://example.invalid/11"}]
     assert result.errors(got) == []
+
+
+def test_5233_6_a_share_that_is_not_utf8_is_read_as_none(tmp_path: Path) -> None:
+    path = tmp_path / f"{PROD}.json"
+    path.write_bytes(b"\xff\xfe")
+    assert record_share._read_regular(path) is None

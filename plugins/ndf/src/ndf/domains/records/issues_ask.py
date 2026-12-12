@@ -29,6 +29,7 @@ from ndf.domains.records.issues_decide import Answer
 from ndf.domains.records.issues_files import content_sha256, file_bytes, relative_inside
 from ndf.domains.records.issues_scan import TOOL, ScanError
 from ndf.progress import model, stages, store
+from ndf.safe_read import read_prefix
 
 OPERATIONS = ("migrate", "settings", "cleanup")
 CLEANUP, SETTINGS = "cleanup", "settings"
@@ -649,11 +650,7 @@ def refusal_secret(main: Path) -> bytes:
     try:
         if not os.path.lexists(path):
             places.publish_new(path, secrets.token_bytes(_SECRET_BYTES))
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-        try:
-            data = os.read(fd, _SECRET_BYTES + 1)
-        finally:
-            os.close(fd)
+        data = read_prefix(path, _SECRET_BYTES + 1)
     except OSError as exc:
         raise AskError("precondition", f"拒否のキーの秘密の値 {path} を読めない: {exc}") from None
     if len(data) != _SECRET_BYTES:

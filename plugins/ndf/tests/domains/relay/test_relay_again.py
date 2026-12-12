@@ -6,14 +6,16 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
+import sys
 
 import pytest
 from ndf import identity
 from ndf.contracts import causes
 from ndf.adapters.claude import CLAUDE
-from ndf.domains.relay import again, claude_args, cli, registry, session_env, signals, switch_decide, wrapper
+from ndf.domains.relay import again, claude_args, cli, registry, session_env, signals, switch_decide, wrapper, wrapper_again
 
 U1 = "0b5c1e2a-3d4f-4a5b-8c6d-7e8f90a1b2c3"
 U2 = "11111111-2222-4333-8444-555555555555"
@@ -89,9 +91,12 @@ class Exec(Exception):
     """`os.execvp` の代わり（戻らない exec を例外で抜ける）。"""
 
 
-def _launch(monkeypatch, argv, env=None):
-    """偽のラッパーと偽の exec で `ndf relay run` を打つ。(終了コード, 設定, 最初の入力, 直接起動の引数) を返す。"""
-    got: dict = {}
+def _launch(monkeypatch, argv, env=None, got=None):
+    """偽のラッパーと偽の exec で `ndf relay run` を打つ。(終了コード, 設定, 最初の入力, 直接起動の引数) を返す。
+
+    `got` を渡すと、記録（ラッパーが最初の子を起動する時点までに標準エラーへ出た文 `said` など）をそこへ書く。
+    """
+    got = {} if got is None else got
     real_parse = claude_args.parse
     monkeypatch.setattr(claude_args, "parse", lambda args, environ, tty: real_parse(args, environ, True))
 
@@ -102,6 +107,7 @@ def _launch(monkeypatch, argv, env=None):
 
         def run(self, prompt):
             got["prompt"] = prompt
+            got["said"] = getattr(sys.stderr, "getvalue", lambda: None)()
             return wrapper.Ended("", "")
 
     def execvp(file, args):
@@ -118,6 +124,15 @@ def _launch(monkeypatch, argv, env=None):
     except Exec:
         code = None
     return code, got.get("settings"), got.get("prompt"), got.get("exec"), got.get("environ")
+
+
+def _said_before_launch(monkeypatch, argv, env):
+    """標準エラーを差し替えて `_launch` を打ち、ラッパーが最初の子を起動する時点までに出た文を返す。"""
+    monkeypatch.setattr(sys, "stderr", io.StringIO())
+    got: dict = {}
+    code, _, _, _, _ = _launch(monkeypatch, argv, env, got)
+    assert code == 0
+    return got["said"]
 
 
 def _wrappers() -> list[str]:
@@ -210,6 +225,29 @@ def test_direct_launch_gets_the_rebuilt_arguments_without_any_prompt(monkeypatch
     # 決定 3: NDF_RELAY=0 を足すと作り直した引数で claude を直接起動し、状態ディレクトリを作らない。固定の文も最初の入力も送らない
     code, s, _, ran, _ = _launch(monkeypatch, RUN_WITH_PROMPT, {NAME: again.format("resume", U1, handover), "NDF_RELAY": "0"})
     assert s is None and ran == [CLAUDE, "--resume", U1, *CARRIED] and _wrappers() == []
+
+
+@pytest.mark.parametrize("argv", [RUN_WITH_PROMPT, CLAUDE_RESUME], ids=["prompt-option", "claude"])
+def test_new_shows_the_paste_check_before_the_first_launch(monkeypatch, argv):
+    # #5282 の受け入れ条件 9: 止まったラッパーのバージョンによらず、new で起動したラッパーが最初の子の前に貼る前の確かめを出す
+    said = _said_before_launch(monkeypatch, argv, {NAME: again.format("new")})
+    assert wrapper_again.NEW_PASTE_LINE in said and wrapper_again.MAJOR_AGAIN_PASTE in said
+
+
+@pytest.mark.parametrize(
+    ("argv", "env"),
+    [
+        (RUN_WITH_PROMPT, {NAME: again.format("start")}),
+        (RUN_WITH_PROMPT, {NAME: again.format("resume", U1)}),
+        (RUN_WITH_PROMPT, {NAME: again.format("first:", U1, "work-a")}),
+        (CLAUDE_RESUME, {NAME: again.format("first")}),
+        (RUN_WITH_PROMPT, {}),
+    ],
+    ids=["start", "resume", "first-id-handover", "first", "no-value"],
+)
+def test_only_new_shows_the_paste_check(monkeypatch, argv, env):
+    # 既存の会話を開く値と、値の無い起動では出さない（ndf-next のブロックを貼る場面ではない）
+    assert wrapper_again.MAJOR_AGAIN_PASTE not in _said_before_launch(monkeypatch, argv, env)
 
 
 def test_without_the_value_the_name_and_the_prompt_are_used_as_before(monkeypatch):

@@ -7,10 +7,9 @@
     {
       "id": "T1",
       "issue": 4982,
-      "title": "今の数え方と続きの操作の起動を固定する退行テスト",
+      "title": "変えない振る舞いを縛る退行テスト",
       "files": [
-        "plugins/ndf/tests/progress/test_lane_machine.py",
-        "plugins/ndf/tests/progress/test_plan_run.py"
+        "plugins/ndf/tests/progress/test_plan_run_standby_kept.py"
       ],
       "lines": 100,
       "criteria": [],
@@ -19,85 +18,82 @@
     {
       "id": "T2",
       "issue": 4982,
-      "title": "同時実行数に数えるかの状態と規則",
+      "title": "測定: 子を止めてから寿命の内に続けた会話が、キャッシュに当たるかを確かめる",
+      "files": [
+        "issues/4982/measure-resume.py"
+      ],
+      "lines": 120,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T3",
+      "issue": 4982,
+      "title": "止めると決めた記録と回復の試行を、契約に足して畳み込む",
       "files": [
         "plugins/ndf/contracts/workflow/progress.json",
         "plugins/ndf/src/ndf/progress/lane/types.py",
         "plugins/ndf/src/ndf/progress/lane/fold.py",
-        "plugins/ndf/src/ndf/progress/lane/machine.py",
-        "plugins/ndf/tests/progress/test_lane.py",
-        "plugins/ndf/tests/progress/test_lane_machine.py"
+        "plugins/ndf/tests/progress/test_lane_fold_dispatch.py"
       ],
-      "lines": 280,
-      "criteria": [
-        "4982:8"
-      ],
+      "lines": 290,
+      "criteria": [],
       "after": [
         "T1"
       ]
     },
     {
-      "id": "T3",
-      "issue": 4982,
-      "title": "一時停止する理由を決め、照合して遷移を書き、一時停止の処理中・一時停止中のスプリントは実装に入らない",
-      "files": [
-        "plugins/ndf/src/ndf/progress/lane/types.py",
-        "plugins/ndf/src/ndf/progress/lane/rules.py",
-        "plugins/ndf/src/ndf/progress/lane/__init__.py",
-        "plugins/ndf/src/ndf/progress/plan/__init__.py",
-        "plugins/ndf/src/ndf/progress/run_view.py",
-        "plugins/ndf/tests/progress/test_lane.py",
-        "plugins/ndf/tests/progress/test_lane_begin_locked.py",
-        "plugins/ndf/tests/progress/test_run_hold.py"
-      ],
-      "lines": 400,
-      "criteria": [
-        "4982:4"
-      ],
-      "after": [
-        "T2"
-      ]
-    },
-    {
       "id": "T4",
       "issue": 4982,
-      "title": "数え方の状態で生死と再開の指示を分類し、状態を表示する",
+      "title": "会話を使い回せるかを一覧に載せ、静かさの判定を 1 か所にする",
       "files": [
-        "plugins/ndf/src/ndf/progress/lane/liveness.py",
-        "plugins/ndf/src/ndf/progress/plan/run.py",
-        "plugins/ndf/src/ndf/progress/plan/__init__.py",
-        "plugins/ndf/docs/contracts/commands.md",
-        "plugins/ndf/tests/progress/test_lane_liveness.py",
-        "plugins/ndf/tests/progress/test_plan.py"
+        "plugins/ndf/src/ndf/domains/relay/observe.py::NO_ACTIVITY",
+        "plugins/ndf/src/ndf/domains/relay/observe.py::conductor_activity",
+        "plugins/ndf/src/ndf/domains/relay/observe.py::_turn",
+        "plugins/ndf/src/ndf/domains/relay/observe.py::replied_launch",
+        "plugins/ndf/src/ndf/domains/relay/signals.py::write_activity",
+        "plugins/ndf/src/ndf/domains/hooks/guards/relay_mark.py::_write_stop",
+        "plugins/ndf/contracts/limits/cache.wake.json",
+        "plugins/ndf/contracts/schemas/io/relay.result.schema.json",
+        "plugins/ndf/src/ndf/progress/lane/liveness.py::quiet",
+        "plugins/ndf/src/ndf/progress/lane/liveness.py::_idle_for",
+        "plugins/ndf/tests/domains/relay/test_relay_observe.py",
+        "plugins/ndf/tests/domains/hooks/test_relay_mark.py",
+        "plugins/ndf/tests/progress/test_lane_liveness.py"
       ],
-      "lines": 250,
+      "lines": 240,
       "criteria": [],
-      "after": [
-        "T3"
-      ]
+      "after": []
     },
     {
       "id": "T5",
       "issue": 4982,
-      "title": "承認の回答とリクエストに質問の id を載せる",
+      "title": "止める直前に、リレーハブがプロセス ID と静かさを照合する",
       "files": [
-        "plugins/ndf/src/ndf/domains/relay/signals.py",
-        "plugins/ndf/src/ndf/progress/plan/cli.py",
-        "plugins/ndf/src/ndf/progress/plan/__init__.py",
-        "plugins/ndf/src/ndf/progress/lane/__init__.py",
-        "plugins/ndf/src/ndf/progress/gate/release.py",
-        "plugins/ndf/src/ndf/progress/lane/launch.py",
-        "plugins/ndf/contracts/limits/relay.lanes-ask-gate.json",
+        "plugins/ndf/src/ndf/contracts/named_cap.py",
+        "plugins/ndf/src/ndf/domains/relay/hub.py::STOP_CHECKED",
+        "plugins/ndf/src/ndf/domains/relay/hub.py::REPLACE_CHECKED",
+        "plugins/ndf/src/ndf/domains/relay/hub.py::RESENT_KINDS",
+        "plugins/ndf/src/ndf/domains/relay/hub.py::_guard",
+        "plugins/ndf/src/ndf/domains/relay/hub.py::_checked_kill",
+        "plugins/ndf/src/ndf/domains/relay/hub.py::handle",
+        "plugins/ndf/src/ndf/domains/relay/hub.py::stop",
+        "plugins/ndf/src/ndf/domains/relay/hub.py::spawn",
+        "plugins/ndf/src/ndf/domains/relay/hub.py::_replace_ready",
+        "plugins/ndf/src/ndf/domains/relay/hub.py::_carries_cap",
+        "plugins/ndf/src/ndf/domains/relay/hub.py::is_replace",
+        "plugins/ndf/src/ndf/domains/relay/cli.py::OWN_OPTIONS",
+        "plugins/ndf/src/ndf/domains/relay/cli.py::OWN_FLAGS",
+        "plugins/ndf/src/ndf/domains/relay/cli.py::_hub",
+        "plugins/ndf/src/ndf/domains/relay/cli.py::_stop_one",
+        "plugins/ndf/src/ndf/domains/relay/cli.py::_parser",
+        "plugins/ndf/src/ndf/domains/relay/cli.py::_spawn_flags_error",
+        "plugins/ndf/contracts/schemas/io/relay.args.schema.json",
         "plugins/ndf/docs/contracts/commands.md",
-        "plugins/ndf/tests/domains/relay/test_relay_wrapper_question.py",
-        "plugins/ndf/tests/progress/test_plan.py",
-        "plugins/ndf/tests/progress/test_manual_gate.py"
+        "plugins/ndf/tests/domains/relay/test_relay_hub_checked.py"
       ],
-      "lines": 300,
-      "criteria": [
-        "4982:9",
-        "4982:4"
-      ],
+      "lines": 350,
+      "criteria": [],
       "after": [
         "T4"
       ]
@@ -105,179 +101,1053 @@
     {
       "id": "T6",
       "issue": 4982,
-      "title": "一時停止中のスプリントを、上限の判定を通して再開する",
+      "title": "止める手と置き換えの依頼に、照合の指定を付けられるようにする",
       "files": [
-        "plugins/ndf/src/ndf/progress/plan/run.py",
-        "plugins/ndf/src/ndf/progress/plan/run_decide.py",
-        "plugins/ndf/tests/progress/test_plan_run_seat.py"
+        "plugins/ndf/src/ndf/progress/lane/launch.py::Guard",
+        "plugins/ndf/src/ndf/progress/lane/launch.py::Seat",
+        "plugins/ndf/src/ndf/progress/lane/launch.py::stop",
+        "plugins/ndf/src/ndf/progress/lane/launch.py::replace",
+        "plugins/ndf/src/ndf/progress/lane/launch.py::read_spawn",
+        "plugins/ndf/tests/progress/test_lane_launch.py"
       ],
-      "lines": 500,
-      "criteria": [
-        "4982:2",
-        "4982:3",
-        "4982:5",
-        "4982:6"
-      ],
+      "lines": 100,
+      "criteria": [],
       "after": [
-        "T4"
+        "T5"
       ]
     },
     {
       "id": "T7",
       "issue": 4982,
-      "title": "起動の中断で残った再開の処理中のスプリントを、確かめの操作で決める",
+      "title": "止める直前に、リレーハブが書き込みの印と、数えたラッパーが動いているかを照合する",
       "files": [
-        "plugins/ndf/src/ndf/progress/plan/run.py",
-        "plugins/ndf/src/ndf/progress/plan/run_decide.py",
-        "plugins/ndf/tests/progress/test_plan_run_seat.py",
-        "plugins/ndf/tests/progress/test_plan_run_recovery.py"
+        "plugins/ndf/src/ndf/domains/relay/hub.py::_fenced",
+        "plugins/ndf/src/ndf/domains/relay/hub.py::stop",
+        "plugins/ndf/src/ndf/domains/relay/cli.py::OWN_OPTIONS",
+        "plugins/ndf/src/ndf/domains/relay/cli.py::_hub",
+        "plugins/ndf/src/ndf/domains/relay/cli.py::_parser",
+        "plugins/ndf/src/ndf/domains/relay/cli.py::_spawn_flags_error",
+        "plugins/ndf/contracts/schemas/io/relay.args.schema.json",
+        "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/tests/domains/relay/test_relay_hub_fence.py"
       ],
-      "lines": 250,
-      "criteria": [
-        "4982:3"
-      ],
+      "lines": 260,
+      "criteria": [],
       "after": [
-        "T6"
+        "T5",
+        "T8"
       ]
     },
     {
       "id": "T8",
       "issue": 4982,
-      "title": "待機中のスプリントのラッパーを止めて同時実行数から外す",
+      "title": "計画を書く前に必ず変わる印の部品を作る",
       "files": [
-        "plugins/ndf/src/ndf/progress/plan/run.py",
-        "plugins/ndf/src/ndf/progress/plan/run_decide.py",
-        "plugins/ndf/src/ndf/progress/plan/wait.py",
-        "plugins/ndf/tests/progress/test_plan_run_seat.py",
-        "plugins/ndf/tests/progress/test_plan_run.py",
-        "plugins/ndf/tests/progress/test_plan_wait.py"
+        "plugins/ndf/src/ndf/progress/lane/__init__.py::Fence",
+        "plugins/ndf/src/ndf/progress/lane/__init__.py::FenceBusy",
+        "plugins/ndf/src/ndf/progress/lane/__init__.py::FENCE_DIR",
+        "plugins/ndf/src/ndf/progress/lane/__init__.py::plan_write",
+        "plugins/ndf/src/ndf/progress/lane/__init__.py::fence_of",
+        "plugins/ndf/src/ndf/progress/lane/__init__.py::drop_fence",
+        "plugins/ndf/src/ndf/progress/lane/__init__.py::fence_path",
+        "plugins/ndf/src/ndf/progress/lane/machine.py::ROOM_FENCE",
+        "plugins/ndf/src/ndf/progress/lane/machine.py::fence_file",
+        "plugins/ndf/tests/progress/test_lane_plan_write.py"
       ],
-      "lines": 500,
-      "criteria": [
-        "4982:10",
-        "4982:1",
-        "4982:2",
-        "4982:3"
-      ],
-      "after": [
-        "T5",
-        "T7"
-      ]
+      "lines": 300,
+      "criteria": [],
+      "after": []
     },
     {
       "id": "T9",
       "issue": 4982,
-      "title": "手順書と確定仕様を数え方の状態に合わせる",
+      "title": "計画の排他を取る書き込みを、すべて印つきで開く",
       "files": [
+        "plugins/ndf/src/ndf/progress/plan/release_shared.py::plan_write_conn",
+        "plugins/ndf/src/ndf/progress/plan/run.py::report",
+        "plugins/ndf/src/ndf/progress/plan/run.py::withdraw",
+        "plugins/ndf/src/ndf/progress/plan/run.py::release_touches",
+        "plugins/ndf/src/ndf/progress/plan/run.py::order_overlap",
+        "plugins/ndf/src/ndf/progress/plan/run.py::lift_order",
+        "plugins/ndf/src/ndf/progress/plan/run.py::deliver",
+        "plugins/ndf/src/ndf/progress/plan/run.py::_delivered",
+        "plugins/ndf/src/ndf/progress/plan/run.py::record_delivery",
+        "plugins/ndf/src/ndf/progress/plan/run.py::complete",
+        "plugins/ndf/src/ndf/progress/plan/run.py::assign_idle",
+        "plugins/ndf/src/ndf/progress/plan/run_leave.py::_deliver_leave",
+        "plugins/ndf/src/ndf/progress/plan/run_leave.py::_launch_leave",
+        "plugins/ndf/src/ndf/progress/plan/run_leave.py::_pending_try",
+        "plugins/ndf/src/ndf/progress/plan/run_leave.py::_record_received",
+        "plugins/ndf/src/ndf/progress/plan/run_leave.py::leave_standby",
+        "plugins/ndf/src/ndf/progress/plan/run_leave.py::_reserving",
+        "plugins/ndf/src/ndf/progress/plan/run_leave.py::_give_back",
+        "plugins/ndf/src/ndf/progress/plan/release_settle.py::_settling",
+        "plugins/ndf/src/ndf/progress/plan/release_assemble.py::_open_in",
+        "plugins/ndf/src/ndf/progress/plan/release_assemble.py::_write_started",
+        "plugins/ndf/src/ndf/progress/plan/release_assemble.py::_write_dispatched",
+        "plugins/ndf/src/ndf/progress/plan/release_assemble.py::_reassemble",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_record_request_answer",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_idle_set",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_dispatch",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_instruct",
+        "plugins/ndf/src/ndf/progress/plan/idle.py::_record",
+        "plugins/ndf/src/ndf/progress/plan/keep.py::_open_run_down",
+        "plugins/ndf/src/ndf/progress/plan/keep.py::_replace_run_down",
+        "plugins/ndf/src/ndf/progress/plan/touches.py::compare_overlaps",
+        "plugins/ndf/src/ndf/progress/plan/touches.py::_compare_body",
+        "plugins/ndf/src/ndf/progress/gate/release.py::_open_request",
+        "plugins/ndf/src/ndf/progress/gate/release.py::_reissue",
+        "plugins/ndf/src/ndf/progress/gate/answering.py::_answer_locked",
+        "plugins/ndf/src/ndf/progress/gate/answering.py::_post_then_commit",
+        "plugins/ndf/src/ndf/progress/gate/finishing.py::_append_reopen",
+        "plugins/ndf/src/ndf/progress/gate/rechecking.py::_send_back",
+        "plugins/ndf/src/ndf/progress/gate/rechecking.py::_reopen_unbound",
+        "plugins/ndf/src/ndf/progress/run.py::append",
+        "plugins/ndf/src/ndf/progress/run.py::_complete",
+        "plugins/ndf/src/ndf/progress/run_view.py::_border_hold",
+        "plugins/ndf/src/ndf/progress/run_view.py::choose_phase",
+        "plugins/ndf/src/ndf/progress/run_view.py::note_drift_review",
+        "plugins/ndf/tests/progress/conftest.py",
+        "plugins/ndf/tests/progress/test_plan_write_sites.py"
+      ],
+      "lines": 260,
+      "criteria": [],
+      "after": [
+        "T8"
+      ]
+    },
+    {
+      "id": "T10",
+      "issue": 4982,
+      "title": "記録が有効か・待ちが残るか・回復の途中かを判定する",
+      "files": [
+        "plugins/ndf/src/ndf/progress/lane/waits.py::Recovery",
+        "plugins/ndf/src/ndf/progress/lane/waits.py::park_of",
+        "plugins/ndf/src/ndf/progress/lane/waits.py::plain_question_open",
+        "plugins/ndf/src/ndf/progress/lane/waits.py::recovery_of",
+        "plugins/ndf/src/ndf/progress/lane/waits.py::standby_of",
+        "plugins/ndf/tests/progress/test_lane_waits_park.py"
+      ],
+      "lines": 350,
+      "criteria": [],
+      "after": [
+        "T3"
+      ]
+    },
+    {
+      "id": "T11",
+      "issue": 4982,
+      "title": "止めたと確かめたレーンと、回復を打ち切ったレーンを数から外す",
+      "files": [
+        "plugins/ndf/src/ndf/progress/lane/machine.py::Parked",
+        "plugins/ndf/src/ndf/progress/lane/machine.py::PlanLanes",
+        "plugins/ndf/src/ndf/progress/lane/machine.py::Count",
+        "plugins/ndf/src/ndf/progress/lane/machine.py::lanes_of",
+        "plugins/ndf/src/ndf/progress/lane/machine.py::stopped_seats",
+        "plugins/ndf/src/ndf/progress/lane/machine.py::count",
+        "plugins/ndf/src/ndf/progress/lane/machine.py::held_seats",
+        "plugins/ndf/src/ndf/progress/lane/machine.py::machine_seats",
+        "plugins/ndf/src/ndf/progress/lane/machine.py::machine_count",
+        "plugins/ndf/src/ndf/progress/lane/machine.py::admitted",
+        "plugins/ndf/src/ndf/progress/lane/machine.py::recounted",
+        "plugins/ndf/contracts/limits/parallel-run.launch.json",
+        "plugins/ndf/src/ndf/progress/plan/status_view.py::machine_waits",
+        "plugins/ndf/src/ndf/progress/plan/idle.py::free_of",
+        "plugins/ndf/contracts/schemas/io/lanes.result.schema.json",
+        "plugins/ndf/tests/progress/test_lane_machine_parked.py",
+        "plugins/ndf/tests/progress/test_lane_machine.py",
+        "plugins/ndf/tests/progress/test_plan_run_deliver.py"
+      ],
+      "lines": 380,
+      "criteria": [],
+      "after": [
+        "T10"
+      ]
+    },
+    {
+      "id": "T12",
+      "issue": 4982,
+      "title": "空きの要求を書き、足りない本数を数える",
+      "files": [
+        "plugins/ndf/src/ndf/progress/lane/machine.py::ROOM_PATH",
+        "plugins/ndf/src/ndf/progress/lane/machine.py::room_fence",
+        "plugins/ndf/src/ndf/progress/lane/machine.py::_admit_lock",
+        "plugins/ndf/src/ndf/progress/lane/machine.py::admit_lock",
+        "plugins/ndf/src/ndf/progress/lane/machine.py::admitted",
+        "plugins/ndf/src/ndf/progress/lane/machine.py::recounted",
+        "plugins/ndf/src/ndf/progress/lane/machine.py::shortage",
+        "plugins/ndf/src/ndf/progress/lane/machine.py::expected_stops",
+        "plugins/ndf/src/ndf/progress/lane/machine.py::write_room",
+        "plugins/ndf/src/ndf/progress/lane/machine.py::read_rooms",
+        "plugins/ndf/src/ndf/progress/lane/machine.py::consume_room",
+        "plugins/ndf/tests/progress/test_lane_machine_room.py"
+      ],
+      "lines": 290,
+      "criteria": [],
+      "after": [
+        "T8",
+        "T11"
+      ]
+    },
+    {
+      "id": "T13",
+      "issue": 4982,
+      "title": "残りうる数の上限だけで待つ起動の本数を数えて書く",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/run_room.py",
+        "plugins/ndf/tests/progress/test_plan_run_room.py"
+      ],
+      "lines": 180,
+      "criteria": [],
+      "after": [
+        "T12"
+      ]
+    },
+    {
+      "id": "T14",
+      "issue": 4982,
+      "title": "止めたレーンを停滞として知らせず、状態を表示する",
+      "files": [
+        "plugins/ndf/src/ndf/progress/lane/liveness.py::Materials",
+        "plugins/ndf/src/ndf/progress/lane/liveness.py::judge_lanes",
+        "plugins/ndf/src/ndf/progress/lane/liveness.py::classify",
+        "plugins/ndf/src/ndf/progress/plan/run.py::_judge",
+        "plugins/ndf/src/ndf/progress/plan/run.py::_recovering",
+        "plugins/ndf/src/ndf/progress/plan/run.py::snapshot_of",
+        "plugins/ndf/src/ndf/progress/plan/status_view.py::_lane_items",
+        "plugins/ndf/src/ndf/progress/plan/status_view.py::status_of",
+        "plugins/ndf/contracts/schemas/io/lanes.result.schema.json",
+        "plugins/ndf/tests/progress/test_plan_held_status.py"
+      ],
+      "lines": 230,
+      "criteria": [],
+      "after": [
+        "T11"
+      ]
+    },
+    {
+      "id": "T15",
+      "issue": 4982,
+      "title": "起動し直しと回復で会話へ渡す文を組む",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/deliver.py::_resume_line",
+        "plugins/ndf/src/ndf/progress/plan/deliver.py::leave_line",
+        "plugins/ndf/src/ndf/progress/plan/deliver.py::recovery_line",
+        "plugins/ndf/tests/progress/test_plan_deliver.py"
+      ],
+      "lines": 180,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T16",
+      "issue": 4982,
+      "title": "止めたレーンを、上限の判定を通して新しい会話で起動し直す",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/run_standby.py::leave_targets",
+        "plugins/ndf/src/ndf/progress/plan/run_standby.py::_standby_item",
+        "plugins/ndf/src/ndf/progress/plan/run_standby.py::covered_requests",
+        "plugins/ndf/src/ndf/progress/plan/run_acts.py::Leave",
+        "plugins/ndf/src/ndf/progress/plan/run_leave.py::_leave_of",
+        "plugins/ndf/src/ndf/progress/plan/run_leave.py::_act_body",
+        "plugins/ndf/src/ndf/progress/plan/run_leave.py::_reserve",
+        "plugins/ndf/src/ndf/progress/plan/run_leave.py::_launch_leave",
+        "plugins/ndf/src/ndf/progress/plan/run_leave.py::leave_standby",
+        "plugins/ndf/src/ndf/progress/plan/run_leave.py::_return_reservation",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py::_leave_acts",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py::_launches",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py::_after_leave",
+        "plugins/ndf/src/ndf/progress/plan/run.py::LANES_REVISION",
+        "plugins/ndf/tests/progress/test_plan_run_relaunch.py",
+        "plugins/ndf/tests/progress/test_plan_run_revision.py"
+      ],
+      "lines": 380,
+      "criteria": [
+        "4982:2",
+        "4982:5",
+        "4982:6",
+        "4982:8"
+      ],
+      "after": [
+        "T6",
+        "T9",
+        "T11",
+        "T15"
+      ]
+    },
+    {
+      "id": "T17",
+      "issue": 4982,
+      "title": "ほかの作業の終わりだけを待つ落ちたレーンを、待ちが解けるまで起こさない",
+      "files": [
+        "plugins/ndf/src/ndf/progress/lane/machine.py::PlanLanes",
+        "plugins/ndf/src/ndf/progress/lane/machine.py::lanes_of",
+        "plugins/ndf/src/ndf/progress/lane/machine.py::stopped_seats",
+        "plugins/ndf/src/ndf/progress/lane/machine.py::count",
+        "plugins/ndf/src/ndf/progress/plan/run_standby.py::leave_targets",
+        "plugins/ndf/src/ndf/progress/plan/run.py::snapshot_of",
+        "plugins/ndf/tests/progress/test_plan_run_dormant.py"
+      ],
+      "lines": 230,
+      "criteria": [],
+      "after": [
+        "T14",
+        "T16"
+      ]
+    },
+    {
+      "id": "T18",
+      "issue": 4982,
+      "title": "リリースの結果を書く処理を 1 つにまとめる",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/release_shared.py::record_results",
+        "plugins/ndf/src/ndf/progress/plan/release_shared.py::return_requests",
+        "plugins/ndf/src/ndf/progress/plan/release_settle.py::_record",
+        "plugins/ndf/tests/progress/test_plan_release_settle.py"
+      ],
+      "lines": 180,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T19",
+      "issue": 4982,
+      "title": "ndf lanes release だけでリリースの結果を記録する",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/__init__.py::record_release",
+        "plugins/ndf/src/ndf/progress/plan/release_answer.py::conflicts",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_release",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_answered",
         "plugins/ndf/skills/development-workflow/references/parallel.md",
-        "plugins/ndf/skills/development-workflow/references/parallel-checks.md",
+        "plugins/ndf/tests/progress/test_plan_release_record.py",
+        "plugins/ndf/tests/progress/test_plan.py",
+        "plugins/ndf/tests/progress/test_run_hold.py"
+      ],
+      "lines": 280,
+      "criteria": [],
+      "after": [
+        "T3",
+        "T18"
+      ]
+    },
+    {
+      "id": "T20",
+      "issue": 4982,
+      "title": "承認ゲートの側の記録を、新しい形にそろえる",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/release_shared.py::close_rejected",
+        "plugins/ndf/src/ndf/progress/gate/release.py::take_reply",
+        "plugins/ndf/src/ndf/progress/gate/answering.py::_reject_release",
+        "plugins/ndf/tests/progress/gate/test_gate_release.py"
+      ],
+      "lines": 130,
+      "criteria": [],
+      "after": [
+        "T19"
+      ]
+    },
+    {
+      "id": "T21",
+      "issue": 4982,
+      "title": "旧いバージョンで記録したリリースの結果を、1 回だけレーンへ届ける",
+      "files": [
+        "plugins/ndf/src/ndf/progress/lane/waits.py::legacy_releases",
+        "plugins/ndf/src/ndf/progress/lane/waits.py::handover_of",
+        "plugins/ndf/src/ndf/progress/lane/waits.py::standby_of",
+        "plugins/ndf/src/ndf/progress/plan/run_standby.py::_standby_item",
+        "plugins/ndf/src/ndf/progress/plan/run_leave.py::_reserve",
+        "plugins/ndf/src/ndf/progress/plan/run_leave.py::_launch_input",
+        "plugins/ndf/tests/progress/test_plan_run_legacy_release.py"
+      ],
+      "lines": 330,
+      "criteria": [],
+      "after": [
+        "T16",
+        "T20"
+      ]
+    },
+    {
+      "id": "T22",
+      "issue": 4982,
+      "title": "ラッパーが、質問の開いていない会話へ続きの 1 行を渡す",
+      "files": [
+        "plugins/ndf/src/ndf/domains/relay/signals_attempts.py::ANSWER_FEATURES",
+        "plugins/ndf/src/ndf/domains/relay/signals_attempts.py::write_answer",
+        "plugins/ndf/src/ndf/domains/relay/signals_attempts.py::note_entered",
+        "plugins/ndf/src/ndf/domains/relay/switch_decide.py::decide",
+        "plugins/ndf/src/ndf/domains/relay/wrapper_answer.py",
+        "plugins/ndf/src/ndf/domains/relay/signals_attempts.py::withdraw_answer",
+        "plugins/ndf/src/ndf/domains/relay/signals_attempts.py::note_sending",
+        "plugins/ndf/src/ndf/domains/relay/signals_attempts.py::note_passing",
+        "plugins/ndf/src/ndf/domains/relay/signals_attempts.py::forget_key",
+        "plugins/ndf/src/ndf/domains/relay/signals_attempts.py::key_state",
+        "plugins/ndf/src/ndf/domains/relay/signals_attempts.py::processing",
+        "plugins/ndf/src/ndf/domains/relay/signals_attempts.py::prune_keys",
+        "plugins/ndf/src/ndf/domains/hooks/main.py::_session_start",
+        "plugins/ndf/tests/domains/relay/test_relay_answer_continue.py",
+        "plugins/ndf/tests/domains/relay/test_relay_answer_keys.py"
+      ],
+      "lines": 500,
+      "criteria": [],
+      "after": [
+        "T2"
+      ]
+    },
+    {
+      "id": "T23",
+      "issue": 4982,
+      "title": "ndf relay answer --continue を足す",
+      "files": [
+        "plugins/ndf/src/ndf/domains/relay/cli.py::_parser",
+        "plugins/ndf/src/ndf/domains/relay/cli.py::_answer",
+        "plugins/ndf/src/ndf/domains/relay/cli.py::_answer_outcome",
+        "plugins/ndf/src/ndf/domains/relay/cli.py::_answer_args_error",
+        "plugins/ndf/src/ndf/domains/relay/cli.py::_wait_result",
+        "plugins/ndf/contracts/schemas/io/relay.args.schema.json",
+        "plugins/ndf/contracts/causes/busy.json",
+        "plugins/ndf/contracts/causes/question_open.json",
+        "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/docs/contracts/exit-codes.md",
+        "plugins/ndf/tests/domains/relay/test_relay_cli_continue.py"
+      ],
+      "lines": 170,
+      "criteria": [],
+      "after": [
+        "T7",
+        "T22"
+      ]
+    },
+    {
+      "id": "T24",
+      "issue": 4982,
+      "title": "待機を出る手から、続きの 1 行を打つ",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/deliver.py::continue_line",
+        "plugins/ndf/src/ndf/progress/plan/deliver.py::to_wrapper",
+        "plugins/ndf/src/ndf/progress/plan/deliver.py::withdraw_attempt",
+        "plugins/ndf/src/ndf/progress/plan/run_acts.py::Leave",
+        "plugins/ndf/src/ndf/progress/plan/run_leave.py::_deliver_leave",
+        "plugins/ndf/src/ndf/progress/plan/run_leave.py::_pending_try",
+        "plugins/ndf/src/ndf/progress/plan/run_leave.py::_write_tried",
+        "plugins/ndf/src/ndf/progress/plan/run_leave.py::_launch_leave",
+        "plugins/ndf/src/ndf/progress/plan/run_leave.py::_key_held",
+        "plugins/ndf/src/ndf/progress/plan/leave_probe.py::Probe",
+        "plugins/ndf/src/ndf/domains/relay/leave_probe.py",
+        "plugins/ndf/tests/progress/test_plan_run_leave_continue.py"
+      ],
+      "lines": 420,
+      "criteria": [],
+      "after": [
+        "T16",
+        "T23"
+      ]
+    },
+    {
+      "id": "T25",
+      "issue": 4982,
+      "title": "中断の後に予約を引き継いだとき、続きの 1 行の結果を照合する",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/run_leave.py::_check_inherited",
+        "plugins/ndf/src/ndf/progress/plan/run_leave.py::_inherited_verdict",
+        "plugins/ndf/src/ndf/progress/plan/run_leave.py::_settled_try",
+        "plugins/ndf/src/ndf/progress/plan/run_leave.py::_in_flight",
+        "plugins/ndf/src/ndf/progress/plan/run_leave.py::_received_keys",
+        "plugins/ndf/src/ndf/progress/plan/run_leave.py::leave_standby",
+        "plugins/ndf/tests/progress/test_plan_run_leave_inherited.py"
+      ],
+      "lines": 460,
+      "criteria": [],
+      "after": [
+        "T24"
+      ]
+    },
+    {
+      "id": "T26",
+      "issue": 4982,
+      "title": "キャッシュが生きている間に解けた待ちを、同じ会話へ返す経路に切り替える",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/run_standby.py::leave_targets",
+        "plugins/ndf/src/ndf/progress/plan/run_standby.py::_returnable",
+        "plugins/ndf/src/ndf/progress/plan/run_leave.py::_launch_leave",
+        "plugins/ndf/tests/progress/test_plan_run_leave_route.py",
+        "issues/4982/measure-resume.py"
+      ],
+      "lines": 330,
+      "criteria": [
+        "4982:11"
+      ],
+      "after": [
+        "T17",
+        "T21",
+        "T25"
+      ]
+    },
+    {
+      "id": "T27",
+      "issue": 4982,
+      "title": "再開の指示の判断を recovery_decide.py へ移す",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/recovery_decide.py",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py::Recovered",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py::with_recovery",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py::_lane_order",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py::_instruction",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py::_open_works",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py::_recoveries",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py::_forget",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py::_settle"
+      ],
+      "lines": 280,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T28",
+      "issue": 4982,
+      "title": "受領の直後に落ちたレーンを、回数を限って起こす手を作る",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/run_recover.py",
+        "plugins/ndf/tests/progress/test_plan_run_recover.py"
+      ],
+      "lines": 340,
+      "criteria": [],
+      "after": [
+        "T11",
+        "T15"
+      ]
+    },
+    {
+      "id": "T29",
+      "issue": 4982,
+      "title": "回復と打ち切りを、観測・判断・知らせにつなぐ",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/run_acts.py::Recover",
+        "plugins/ndf/src/ndf/progress/plan/run_acts.py::Act",
+        "plugins/ndf/src/ndf/progress/plan/run_snapshot.py::Snapshot",
+        "plugins/ndf/src/ndf/progress/plan/run_snapshot.py::with_stopped",
+        "plugins/ndf/src/ndf/progress/plan/recovery_decide.py::_recoveries",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py::_candidates",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py::_after_launch",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py::_notice_stalls",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py::_withdrawable",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py::_lost_stalls",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py::decide",
+        "plugins/ndf/src/ndf/progress/plan/run.py::snapshot_of",
+        "plugins/ndf/src/ndf/progress/plan/run.py::_perform",
+        "plugins/ndf/tests/progress/test_plan_run_recovery.py"
+      ],
+      "lines": 390,
+      "criteria": [],
+      "after": [
+        "T17",
+        "T20",
+        "T27",
+        "T28"
+      ]
+    },
+    {
+      "id": "T30",
+      "issue": 4982,
+      "title": "止める対象と順番を選ぶ",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/run_park.py::KIND_ORDER",
+        "plugins/ndf/src/ndf/progress/plan/run_park.py::targets",
+        "plugins/ndf/tests/progress/test_plan_run_park.py"
+      ],
+      "lines": 280,
+      "criteria": [],
+      "after": [
+        "T4",
+        "T10"
+      ]
+    },
+    {
+      "id": "T31",
+      "issue": 4982,
+      "title": "記録を書いてから、照合してラッパーを止める",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/run_park.py::park_lane",
+        "plugins/ndf/src/ndf/progress/lane/launch.py::Guard",
+        "plugins/ndf/src/ndf/progress/lane/launch.py::stop",
+        "plugins/ndf/tests/progress/test_plan_run_park_lane.py"
+      ],
+      "lines": 390,
+      "criteria": [],
+      "after": [
+        "T6",
+        "T7",
+        "T9",
+        "T12",
+        "T30"
+      ]
+    },
+    {
+      "id": "T32",
+      "issue": 4982,
+      "title": "止める手を出し始める",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/run_acts.py::Launch",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py::_launches",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py::_candidates",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py::_after_launch",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py::_fail",
+        "plugins/ndf/src/ndf/progress/plan/run.py::NOTICE_REASONS",
+        "plugins/ndf/src/ndf/progress/plan/run.py::snapshot_of",
+        "plugins/ndf/src/ndf/progress/plan/run.py::observe",
+        "plugins/ndf/src/ndf/progress/plan/run.py::launch_lane",
+        "plugins/ndf/src/ndf/progress/plan/run.py::_indexed_until_done",
+        "plugins/ndf/src/ndf/progress/plan/run.py::advance",
+        "plugins/ndf/src/ndf/progress/plan/run_acts.py::Leave",
+        "plugins/ndf/src/ndf/progress/plan/run_acts.py::Recover",
+        "plugins/ndf/tests/progress/test_plan_run_park_flow.py"
+      ],
+      "lines": 430,
+      "criteria": [
+        "4982:1",
+        "4982:3",
+        "4982:4",
+        "4982:9",
+        "4982:10"
+      ],
+      "after": [
+        "T13",
+        "T26",
+        "T29",
+        "T31"
+      ]
+    },
+    {
+      "id": "T33",
+      "issue": 4982,
+      "title": "確定仕様・手順書・用語集を、実装と同じ規則で書き直す",
+      "files": [
         "docs/specifications/ndf-parallel-machine-plan-limit.md",
         "docs/specifications/ndf-parallel-plan-phases-and-idle-list.md",
-        "docs/specifications/ndf-parallel-resume-lost-lanes.md"
+        "docs/specifications/ndf-parallel-resume-lost-lanes.md",
+        "docs/specifications/ndf-reading-check-before-approval-gate.md",
+        "plugins/ndf/skills/development-workflow/references/parallel.md",
+        "plugins/ndf/skills/development-workflow/references/parallel-checks.md",
+        "docs/glossary/glossary.json",
+        "docs/glossary.md",
+        "docs/glossary/ndf-parallel.md"
       ],
-      "lines": 200,
+      "lines": 320,
       "criteria": [
         "4982:7"
       ],
       "after": [
-        "T8"
+        "T26",
+        "T32"
       ]
     }
   ],
   "units": [
     {
-      "name": "数え方の状態",
+      "name": "事象と畳み込み",
       "tasks": [
         "T1",
+        "T3"
+      ],
+      "after": []
+    },
+    {
+      "name": "会話のキャッシュの測定",
+      "tasks": [
         "T2"
       ],
       "after": []
     },
     {
-      "name": "一時停止する理由と状態遷移",
-      "tasks": [
-        "T3"
-      ],
-      "after": [
-        {
-          "unit": "数え方の状態",
-          "reason": "seat_wait・move_seat が LaneRow.seat と SEAT_MOVES を読む"
-        }
-      ]
-    },
-    {
-      "name": "生死と指示の分類",
+      "name": "会話の状態の読み口",
       "tasks": [
         "T4"
       ],
-      "after": [
-        {
-          "unit": "一時停止する理由と状態遷移",
-          "reason": "同じ plan/__init__.py を触り、この単位が lane/types.py へ移した定数を前提に変更する"
-        }
-      ]
+      "after": []
     },
     {
-      "name": "質問の id の記録",
+      "name": "プロセスと静かさを照合する停止",
       "tasks": [
-        "T5"
-      ],
-      "after": [
-        {
-          "unit": "生死と指示の分類",
-          "reason": "_read_gate が gate_question を呼び、同じ plan/__init__.py・commands.md を触る"
-        }
-      ]
-    },
-    {
-      "name": "一時停止中のレーンの再開",
-      "tasks": [
+        "T5",
         "T6"
       ],
       "after": [
         {
-          "unit": "生死と指示の分類",
-          "reason": "起動の操作が move_seat と再開の処理中の生死の判定を使い、同じ run.py を触る"
+          "unit": "会話の状態の読み口",
+          "reason": "今の起動が応答を終えたかを、一覧の replied_launch で照合する"
         }
       ]
     },
     {
-      "name": "再開の結果の確認",
+      "name": "印を照合する停止",
       "tasks": [
         "T7"
       ],
       "after": [
         {
-          "unit": "一時停止中のレーンの再開",
-          "reason": "確かめの操作が再開の _confirm_seat とスナップショットの並びを使う"
+          "unit": "プロセスと静かさを照合する停止",
+          "reason": "照合つきの停止の種別と _guard に、印の照合を重ねる"
+        },
+        {
+          "unit": "計画の書き込みの印",
+          "reason": "印の場所を fence_file で決める"
         }
       ]
     },
     {
-      "name": "待機中のレーンの一時停止",
+      "name": "計画の書き込みの印",
       "tasks": [
         "T8"
       ],
-      "after": [
-        {
-          "unit": "再開の結果の確認",
-          "reason": "ラッパーを止めて一時停止したスプリントを再開する経路と確かめの操作が先に無いと、一時停止の処理中・一時停止中のスプリントが残る"
-        },
-        {
-          "unit": "質問の id の記録",
-          "reason": "承認ゲートで一時停止する条件が、リクエストと回答の質問の id を読む"
-        }
-      ]
+      "after": []
     },
     {
-      "name": "手順書と確定仕様",
+      "name": "印つきの書き込みへの切り替え",
       "tasks": [
         "T9"
       ],
       "after": [
         {
-          "unit": "待機中のレーンの一時停止",
-          "reason": "文書が実装した状態・数え方・生死の判定を書く"
+          "unit": "計画の書き込みの印",
+          "reason": "切り替え先の plan_write を使う"
+        }
+      ]
+    },
+    {
+      "name": "記録と待ちの判定",
+      "tasks": [
+        "T10"
+      ],
+      "after": [
+        {
+          "unit": "事象と畳み込み",
+          "reason": "畳み込んだ記録 parks・resumes と行の進みを読む"
+        }
+      ]
+    },
+    {
+      "name": "止めたレーンの数え方",
+      "tasks": [
+        "T11"
+      ],
+      "after": [
+        {
+          "unit": "記録と待ちの判定",
+          "reason": "park_of・recovery_of・standby_of の結果で数える"
+        }
+      ]
+    },
+    {
+      "name": "空きの要求",
+      "tasks": [
+        "T12",
+        "T13"
+      ],
+      "after": [
+        {
+          "unit": "止めたレーンの数え方",
+          "reason": "不足を、新しい残りうる数と stopped_seats から数える"
+        },
+        {
+          "unit": "計画の書き込みの印",
+          "reason": "空きの要求の印を、計画の印と同じロックと書き方の部品で作る"
+        }
+      ]
+    },
+    {
+      "name": "生死の判定と表示",
+      "tasks": [
+        "T14"
+      ],
+      "after": [
+        {
+          "unit": "止めたレーンの数え方",
+          "reason": "止まったかを stopped_seats で決めて表示する"
+        }
+      ]
+    },
+    {
+      "name": "起動し直しの入力の文",
+      "tasks": [
+        "T15"
+      ],
+      "after": []
+    },
+    {
+      "name": "止めたレーンの起動し直し",
+      "tasks": [
+        "T16"
+      ],
+      "after": [
+        {
+          "unit": "止めたレーンの数え方",
+          "reason": "起動の許可が、止めたレーンを引いた残りうる数で判定する"
+        },
+        {
+          "unit": "プロセスと静かさを照合する停止",
+          "reason": "止めている途中の置き換えに Guard を付ける"
+        },
+        {
+          "unit": "印つきの書き込みへの切り替え",
+          "reason": "run_leave.py の同じ関数の、保存先の開き方を先に替える"
+        },
+        {
+          "unit": "起動し直しの入力の文",
+          "reason": "取り下げられた質問の欄を持つ入力を使う"
+        }
+      ]
+    },
+    {
+      "name": "フェーズの待ちで落ちたレーン",
+      "tasks": [
+        "T17"
+      ],
+      "after": [
+        {
+          "unit": "止めたレーンの起動し直し",
+          "reason": "待ちが解けた後の起動を、stopped が真の起動し直しで打つ"
+        },
+        {
+          "unit": "生死の判定と表示",
+          "reason": "同じ snapshot_of で、記録が有効なレーンを先に分けておく"
+        }
+      ]
+    },
+    {
+      "name": "結果を書く処理の統合",
+      "tasks": [
+        "T18"
+      ],
+      "after": []
+    },
+    {
+      "name": "手で記録するリリースの結果",
+      "tasks": [
+        "T19",
+        "T20"
+      ],
+      "after": [
+        {
+          "unit": "事象と畳み込み",
+          "reason": "閉じた時刻 closed_release_at と、オーガナイザーが書く release_recorded を使う"
+        },
+        {
+          "unit": "結果を書く処理の統合",
+          "reason": "手の記録が record_results を呼ぶ"
+        }
+      ]
+    },
+    {
+      "name": "旧いバージョンのリリースの結果",
+      "tasks": [
+        "T21"
+      ],
+      "after": [
+        {
+          "unit": "止めたレーンの起動し直し",
+          "reason": "Leave.handover と、記録を見る _reserve の上に足す"
+        },
+        {
+          "unit": "手で記録するリリースの結果",
+          "reason": "先に入れると、今の ndf lanes release が閉じたリクエストも旧い結果と読み、ndf lanes answered と合わせて 2 回起動する"
+        }
+      ]
+    },
+    {
+      "name": "続きの 1 行を入力するラッパーの手",
+      "tasks": [
+        "T22"
+      ],
+      "after": [
+        {
+          "unit": "会話のキャッシュの測定",
+          "reason": "当たらなければこの経路を作らず、決定 10 を見直す"
+        }
+      ]
+    },
+    {
+      "name": "会話へ続きの 1 行を渡すコマンド",
+      "tasks": [
+        "T23"
+      ],
+      "after": [
+        {
+          "unit": "続きの 1 行を入力するラッパーの手",
+          "reason": "コマンドが書いた要求を、この手が実行して入力の記録を書く"
+        },
+        {
+          "unit": "印を照合する停止",
+          "reason": "同じ relay/cli.py の引数の定義と、生成する引数のスキーマを触る"
+        }
+      ]
+    },
+    {
+      "name": "続きの 1 行を打つ手",
+      "tasks": [
+        "T24"
+      ],
+      "after": [
+        {
+          "unit": "会話へ続きの 1 行を渡すコマンド",
+          "reason": "ndf relay answer --continue を打つ"
+        },
+        {
+          "unit": "止めたレーンの起動し直し",
+          "reason": "返せなかった後の起動に、照合つきの置き換えを使う"
+        }
+      ]
+    },
+    {
+      "name": "続きの 1 行の引き継ぎ",
+      "tasks": [
+        "T25"
+      ],
+      "after": [
+        {
+          "unit": "続きの 1 行を打つ手",
+          "reason": "その手が残した試行の記録を照合する"
+        }
+      ]
+    },
+    {
+      "name": "同じ会話へ返す経路",
+      "tasks": [
+        "T26"
+      ],
+      "after": [
+        {
+          "unit": "続きの 1 行の引き継ぎ",
+          "reason": "中断しても 2 回起動しない照合が入ってから、経路を選び始める"
+        },
+        {
+          "unit": "旧いバージョンのリリースの結果",
+          "reason": "リリースの結果の経路を替えるので、handover を載せる側を先に入れる"
+        },
+        {
+          "unit": "フェーズの待ちで落ちたレーン",
+          "reason": "同じ leave_targets で、落ちたレーンの分類を先に入れる"
+        }
+      ]
+    },
+    {
+      "name": "再開の指示の判断の移動",
+      "tasks": [
+        "T27"
+      ],
+      "after": []
+    },
+    {
+      "name": "受領の直後の回復の手",
+      "tasks": [
+        "T28"
+      ],
+      "after": [
+        {
+          "unit": "止めたレーンの数え方",
+          "reason": "回復の状態と、両方の上限を見る起動の許可を使う"
+        },
+        {
+          "unit": "起動し直しの入力の文",
+          "reason": "recovery_line を起動の入力に使う"
+        }
+      ]
+    },
+    {
+      "name": "回復と打ち切りの配線",
+      "tasks": [
+        "T29"
+      ],
+      "after": [
+        {
+          "unit": "受領の直後の回復の手",
+          "reason": "判断が出す Recover を resume_lane で打つ"
+        },
+        {
+          "unit": "再開の指示の判断の移動",
+          "reason": "移した先の _recoveries に足す。移さないと run_decide.py が行数の上限を超える"
+        },
+        {
+          "unit": "手で記録するリリースの結果",
+          "reason": "回答を反映済みかを、新しい冪等のキーで決める"
+        },
+        {
+          "unit": "フェーズの待ちで落ちたレーン",
+          "reason": "次の待ちに入ってから落ちたレーンを回復の対象にしない分類を使う"
+        }
+      ]
+    },
+    {
+      "name": "止める対象の選び方",
+      "tasks": [
+        "T30"
+      ],
+      "after": [
+        {
+          "unit": "会話の状態の読み口",
+          "reason": "reusable と quiet で選ぶ"
+        },
+        {
+          "unit": "記録と待ちの判定",
+          "reason": "待機かと、承認ゲートでない質問があるかを読む"
+        }
+      ]
+    },
+    {
+      "name": "記録して止める手",
+      "tasks": [
+        "T31"
+      ],
+      "after": [
+        {
+          "unit": "止める対象の選び方",
+          "reason": "選んだ項目 order を受け取る"
+        },
+        {
+          "unit": "印を照合する停止",
+          "reason": "--fence・--running を付けて頼む"
+        },
+        {
+          "unit": "印つきの書き込みへの切り替え",
+          "reason": "全部の書き込みが印を変えないと、読み直しの後の回答を見落として止める"
+        },
+        {
+          "unit": "空きの要求",
+          "reason": "足りない本数と、止める見込みの並びで決める"
+        }
+      ]
+    },
+    {
+      "name": "止める手の配線",
+      "tasks": [
+        "T32"
+      ],
+      "after": [
+        {
+          "unit": "記録して止める手",
+          "reason": "判断が出した手を park_lane で打つ"
+        },
+        {
+          "unit": "回復と打ち切りの配線",
+          "reason": "止めたレーンを起こし、落ちても回復する経路が先に無いと、止めたまま残る"
+        },
+        {
+          "unit": "同じ会話へ返す経路",
+          "reason": "止めると決めた記録のあるレーンは新しい会話で起動し直すので、停止を見送ってキャッシュが残ったレーンを同じ会話へ返す例外が先に無いと、使い回せる会話を読み直す"
+        }
+      ]
+    },
+    {
+      "name": "確定仕様と手順書",
+      "tasks": [
+        "T33"
+      ],
+      "after": [
+        {
+          "unit": "止める手の配線",
+          "reason": "実装した止め方と数え方を書く"
+        },
+        {
+          "unit": "同じ会話へ返す経路",
+          "reason": "実装した再開の経路を書く"
         }
       ]
     }

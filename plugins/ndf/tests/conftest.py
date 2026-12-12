@@ -16,6 +16,7 @@ PostgreSQL を入れてある（サービスは止まっている）。手元に
 
 from __future__ import annotations
 
+import functools
 import os
 import sys
 import tempfile
@@ -30,6 +31,22 @@ import result_json
 # githubkit は httpx2 があるとそちらで送るため、`httpx` の偽の応答を返すテストが落ちる（#4702）。httpx2 は根の開発用の
 # 依存（`--all-extras`）で入り、NDF の依存には無いので、NDF と CI の環境にそろえる。githubkit を読み込む前に置く。
 os.environ.setdefault("GITHUBKIT_HTTPX2_DISABLE_FLAG", "1")
+
+from ndf.core import durable
+
+
+def _instant_retry(read: Callable[[str], dict[str, float]]) -> Callable[[str], dict[str, float]]:
+    """耐久ステップのリトライの間隔を 0 秒にする（回数と倍率はコントラクトのまま）。DBOS のデコレータは当てた時点の値を持ち続けるので、
+    テストのモジュールを読む前（DBOS をロードする前の装飾も後の装飾も当たる前）に差し替え、本物の時間を待たない。"""
+
+    @functools.wraps(read)
+    def instant(kind: str) -> dict[str, float]:
+        return {**read(kind), "interval": 0}
+
+    return instant
+
+
+durable._retry_values = _instant_retry(durable._retry_values)
 
 from ndf import cli
 from ndf.checks import spec_model

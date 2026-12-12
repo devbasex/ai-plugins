@@ -68,6 +68,7 @@ from ndf.domains.relay import (
     stop_signal,
     switch_decide,
     wrapper,
+    wrapper_again,
     wrapper_ask,
 )
 from ndf.domains.relay import account_registry, cli_account, cli_cache, cli_context, procinfo
@@ -577,6 +578,8 @@ def _run(args: argparse.Namespace) -> int:
         signals.require_keys()
     except identity.EnvNameError as exc:
         return result.emit(result.stopped(TOOL, "config_broken", str(exc)))
+    if got is not None and got.kind == "new":  # 止まった側のバージョンによらず、貼る前の確かめをこのバージョンの文で出す（#5282）
+        print(wrapper_again.NEW_PASTE_LINE, file=sys.stderr)
     # 打ち直しではラッパーの名前を使わず、まだ使われていない状態ディレクトリを使う（停止済みの別の起動を上書きしない。#5250）
     named = None if got is not None else args.name or os.environ.get("NDF_RELAY_NAME")
     name = named or _default_name(identity.load().state_dir)

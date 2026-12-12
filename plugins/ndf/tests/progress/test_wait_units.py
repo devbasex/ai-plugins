@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 from result_json import last_result
 
-from ndf.contracts import result
+from ndf.contracts import limits, result
 from ndf.core import durable
 from ndf.core.plan import steps as plan_steps
 from ndf.progress import command, run, store, units_wait
@@ -674,3 +674,79 @@ def test_a_step_whose_child_on_this_host_ended_is_not_running(repo, st, capsys, 
     assert units_wait.round_now(path) == units_wait.IDLE
     monkeypatch.setattr(plan_steps.process_group, "group_alive", lambda pid: pid == 4242)
     assert units_wait.round_now(path) == units_wait.RoundNow("running", "ci", 0.0)
+
+
+# --- 待ちの上限の秒の中の混雑の吸収（#5550 の条件 5） -------------------------------------------------
+
+
+def _busy() -> store.StoreBusy:
+    return store.StoreBusy("ステートマシンの DB の書き込みが 30 秒を超えて待った: database is locked")
+
+
+def _busy_on(monkeypatch, nth: int) -> list[int]:
+    """`store.read` の `nth` 回目（1 始まり）だけ混雑させる。呼ばれた回数を返すリストに積む。"""
+    real, calls = store.read, []
+
+    def flaky(st, body, deadline=None):
+        calls.append(len(calls) + 1)
+        if len(calls) == nth:
+            raise _busy()
+        return real(st, body, deadline)
+
+    monkeypatch.setattr(store, "read", flaky)
+    return calls
+
+
+def test_progress_wait_goes_on_after_a_busy_read_before_the_loop(repo, st, capsys, monkeypatch):
+    """既定の `after` を求める読みが 1 回混雑しても、次の読みで待ちを続け、通常の結果を返す。"""
+    tid = _new(capsys)
+    calls = _busy_on(monkeypatch, 1)
+    slept: list[float] = []
+    out = run.wait(st, tid, 60, sleep=slept.append)
+    assert out["status"] != "stopped" or out["cause"]["kind"] != "store_busy", out
+    assert len(calls) >= 3 and slept == [limits.value(run.WAIT_POLL, "interval")]
+
+
+def test_progress_wait_goes_on_after_a_busy_read_after_the_loop(repo, st, capsys, monkeypatch):
+    tid = _new(capsys)
+    expected = run.wait(st, tid, units_wait.WaitFor(60, after=0.0), sleep=lambda _s: None)
+    _busy_on(monkeypatch, 1)
+    slept: list[float] = []
+    out = run.wait(st, tid, units_wait.WaitFor(60, after=0.0), sleep=slept.append)
+    assert out == expected and len(slept) == 1
+
+
+def test_progress_wait_goes_on_after_a_busy_phase_read(repo, st, capsys, monkeypatch):
+    tid = _new(capsys)
+    peeks = iter([_busy(), None])
+    called: list[int] = []
+
+    def peek(*_a):
+        called.append(1)
+        got = next(peeks)
+        if isinstance(got, Exception):
+            raise got
+        return got
+
+    monkeypatch.setattr(run.run_view, "peek_phase", peek)
+    slept: list[float] = []
+    out = run.wait(st, tid, units_wait.WaitFor(60, after=0.0), sleep=slept.append)
+    assert out["status"] != "stopped" or out["cause"]["kind"] != "store_busy", out
+    assert len(called) == 2 and len(slept) == 1
+
+
+def test_progress_wait_reads_the_phase_once_when_there_is_no_hold(repo, st, capsys, monkeypatch):
+    """フェーズの境ではない・待ちが無い（`None`）は読めた結果で、読み直さない。"""
+    tid = _new(capsys)
+    called: list[int] = []
+    monkeypatch.setattr(run.run_view, "peek_phase", lambda *_a: called.append(1))
+    slept: list[float] = []
+    run.wait(st, tid, units_wait.WaitFor(60, after=0.0), sleep=slept.append)
+    assert called == [1] and slept == []
+
+
+def test_progress_wait_with_timeout_zero_does_not_absorb_a_busy_read(repo, st, capsys, monkeypatch):
+    tid = _new(capsys)
+    _busy_on(monkeypatch, 1)
+    with pytest.raises(store.StoreBusy):
+        run.wait(st, tid, 0, sleep=lambda _s: pytest.fail("吸収して眠った"))

@@ -231,7 +231,7 @@ def test_adding_an_issue_that_another_lane_has_is_refused(opened, refused):
         ("plan", "release_assembly_started", "keeper"),
         ("plan", "release_dispatched", "organizer"),
         ("plan", "lane_changed", "keeper"),
-        ("plan", "request_closed", "keeper"),
+        ("plan", "request_answered", "keeper"),
         ("lane", "row_answered", "keeper"),
     ],
 )

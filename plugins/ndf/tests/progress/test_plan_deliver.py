@@ -325,6 +325,16 @@ def test_record_and_close_on_a_stopped_plan_write_nothing(opened):
         assert len(_events(conn, pid, "answer_delivered")) == before
 
 
+@pytest.mark.parametrize(
+    ("row", "delivered", "resumed", "expected"),
+    [("r1", False, True, True), ("r1", True, False, False), ("", True, False, True), ("", False, True, False)],
+    ids=["row-resumed", "row-only-delivered", "no-row-delivered", "no-row-not-delivered"],
+)
+def test_5550_received_reads_resumed_for_a_row_and_delivered_without_one(row, delivered, resumed, expected):
+    """受け取りの記録は、作業があれば `resumed`、無ければ渡した記録 `delivered` で見る（`close_delivered` と `run.deliver` が共用）。"""
+    assert deliver.acknowledged(deliver.Delivery("request-1", "a", row, delivered, resumed, False)) is expected
+
+
 # --- 再開の受領（#5151 の決定 4）: row resumed の --act・--answered と、受領でだけ閉じる ---------------------------
 
 

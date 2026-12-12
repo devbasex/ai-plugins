@@ -1,0 +1,211 @@
+{
+  "version": 1,
+  "issues": [5271],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "重さの表と、1 件の重さを決める関数を作る",
+      "files": [
+        "plugins/ndf/contracts/data/review-severity.json",
+        "plugins/ndf/src/ndf/domains/crossreview/severity_decide.py",
+        "plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py::plain_path",
+        "plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py::nonblank_text",
+        "plugins/ndf/src/ndf/domains/crossreview/leftover_decide.py::plain_path",
+        "plugins/ndf/src/ndf/domains/crossreview/raised_decide.py::nonblank_text",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py",
+        "plugins/ndf/src/ndf/domains/crossreview/changes.py",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_severity.py"
+      ],
+      "lines": 380,
+      "criteria": ["5271:2", "5271:3", "5271:4", "5271:5", "5271:9", "5271:10", "5271:11", "5271:14", "5271:15", "5271:16"],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "相手役の指摘を表に通して行にし、MVV の固定をやめる",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossreview/raised_decide.py",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py",
+        "plugins/ndf/src/ndf/domains/crossreview/report_decide.py",
+        "plugins/ndf/src/ndf/domains/crossreview/prior_decide.py",
+        "plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py",
+        "plugins/ndf/src/ndf/domains/crossreview/reviewing.py",
+        "plugins/ndf/src/ndf/domains/crossreview/cli.py::_run_config",
+        "plugins/ndf/src/ndf/domains/crossreview/cli.py::_or_stop",
+        "plugins/ndf/src/ndf/domains/crossreview/settings.py::RunConfig",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_enter_raised",
+        "plugins/ndf/contracts/data/review-criteria.json",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_journal.py",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_mvv.py",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_criteria.py",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_review.py"
+      ],
+      "lines": 720,
+      "criteria": ["5271:1", "5271:6", "5271:8", "5271:25", "5271:26"],
+      "after": ["T1"]
+    },
+    {
+      "id": "T3",
+      "title": "判定役の回答を 3 つの軸の値へ当て直し、表を引き直す",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossreview/verify_decide.py",
+        "plugins/ndf/src/ndf/domains/crossreview/verify.py",
+        "plugins/ndf/src/ndf/domains/crossreview/drive_heavy.py",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py::Checked",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_enter_raised",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_wants_tracks",
+        "plugins/ndf/contracts/data/review-criteria.json",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_verify.py",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_journal_checks.py"
+      ],
+      "lines": 420,
+      "criteria": ["5271:7"],
+      "after": ["T2"]
+    },
+    {
+      "id": "T4",
+      "title": "2 ラウンド目以降の確かめと、脅威の範囲・手順書のパスを指示へ入れる",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py",
+        "plugins/ndf/src/ndf/domains/crossreview/reviewing.py::review_prompt",
+        "plugins/ndf/src/ndf/domains/crossreview/fixer.py::_fix_prompt",
+        "plugins/ndf/src/ndf/domains/crossreview/settings.py::ReviewSettings",
+        "plugins/ndf/src/ndf/domains/crossreview/settings.py::read_settings",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_start",
+        "plugins/ndf/contracts/data/review-criteria.json",
+        "plugins/ndf/contracts/schemas/ndf-settings/review.schema.json",
+        ".ndf/review.json",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_review.py",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_criteria.py"
+      ],
+      "lines": 380,
+      "criteria": ["5271:11", "5271:12", "5271:13", "5271:17", "5271:18"],
+      "after": ["T3"]
+    },
+    {
+      "id": "T5",
+      "title": "上限の指定が無いとき、PR の大きさからラウンドの上限を決める",
+      "files": [
+        "plugins/ndf/src/ndf/adapters/git.py::Numstat",
+        "plugins/ndf/src/ndf/adapters/git.py::parse_numstat_z",
+        "plugins/ndf/src/ndf/adapters/git.py::Git.numstat",
+        "plugins/ndf/src/ndf/domains/crossreview/changes.py::Changed",
+        "plugins/ndf/src/ndf/domains/crossreview/changes.py::changed",
+        "plugins/ndf/src/ndf/domains/crossreview/settings.py::_with_defaults",
+        "plugins/ndf/src/ndf/domains/crossreview/settings.py::default_max_rounds",
+        "plugins/ndf/src/ndf/domains/crossreview/settings.py::sized_max_rounds",
+        "plugins/ndf/src/ndf/domains/crossreview/settings.py::RunConfig",
+        "plugins/ndf/src/ndf/domains/crossreview/cli.py::_normal_rounds",
+        "plugins/ndf/src/ndf/domains/crossreview/cli.py::_run_config",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_Run",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_drive_rounds",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_rounds_from",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_prepare_round",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_size_rounds",
+        "plugins/ndf/src/ndf/contracts/limits.py::Policy",
+        "plugins/ndf/contracts/schemas/limits.schema.json",
+        "plugins/ndf/contracts/limits/cross-review.max-rounds.json",
+        "plugins/ndf/contracts/limits/cross-review.max-rounds.design.json",
+        "plugins/ndf/contracts/schemas/ndf-settings/review.schema.json",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_max_rounds.py"
+      ],
+      "lines": 460,
+      "criteria": ["5271:21", "5271:22", "5271:24"],
+      "after": ["T4", "T6"]
+    },
+    {
+      "id": "T6",
+      "title": "直しが生んだ止める指摘が減らないとき、終わり方 stalled で止める",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossreview/fixer.py::send_fix",
+        "plugins/ndf/src/ndf/domains/crossreview/fixer.py::_record_fixes",
+        "plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py",
+        "plugins/ndf/src/ndf/domains/crossreview/finish_decide.py",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_prepare_round",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_round",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_judged",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_fix_lines",
+        "plugins/ndf/src/ndf/domains/crossreview/drive_ranges.py::round_diffs",
+        "plugins/ndf/src/ndf/domains/crossreview/reviewing.py::Prepared",
+        "plugins/ndf/src/ndf/domains/crossreview/reviewing.py::write_merged",
+        "plugins/ndf/src/ndf/domains/crossreview/reviewing.py::write_diff",
+        "plugins/ndf/src/ndf/domains/crossreview/changes.py::added_rows",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_rounds.py",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_finish.py"
+      ],
+      "lines": 420,
+      "criteria": ["5271:23"],
+      "after": ["T3"]
+    },
+    {
+      "id": "T7",
+      "title": "起票の候補の種類を広げずに、論点の Issue の本文と寄せ先の選び方を作る",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossreview/leftover_decide.py",
+        "plugins/ndf/src/ndf/domains/crossreview/leftover.py::candidates",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_leftover.py"
+      ],
+      "lines": 300,
+      "criteria": ["5271:20"],
+      "after": ["T2"]
+    },
+    {
+      "id": "T8",
+      "title": "後へ回した指摘を論点ごとの Issue に寄せる",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossreview/leftover.py",
+        "plugins/ndf/src/ndf/domains/crossreview/cli_report.py",
+        "plugins/ndf/contracts/limits/cross-review.topic-index-grace.json",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_leftover_issues.py"
+      ],
+      "lines": 620,
+      "criteria": ["5271:19"],
+      "after": ["T7"]
+    },
+    {
+      "id": "T9",
+      "title": "手順書と用語集を新しい決まりに合わせる",
+      "files": [
+        "plugins/ndf/skills/cross-review/docs/01-state-and-review.md",
+        "plugins/ndf/skills/cross-review/docs/02-fix-and-rotation.md",
+        "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md",
+        "docs/glossary/glossary.json",
+        "docs/glossary/ndf-cross-review.md"
+      ],
+      "lines": 300,
+      "criteria": [],
+      "after": ["T5", "T6", "T8"]
+    }
+  ],
+  "units": [
+    {"name": "重さの表", "tasks": ["T1"], "after": []},
+    {"name": "取り込み", "tasks": ["T2"], "after": [
+      {"unit": "重さの表", "reason": "相手役の指摘の重さを severity_decide の表で決める"}
+    ]},
+    {"name": "判定役", "tasks": ["T3"], "after": [
+      {"unit": "取り込み", "reason": "行に保存した対象の種類と軸の値で表を引き直し、journal.py と review-criteria.json を同じく書き換える"}
+    ]},
+    {"name": "指示", "tasks": ["T4"], "after": [
+      {"unit": "判定役", "reason": "review-criteria.json の指示の文を判定役の単位の後に書き換える"}
+    ]},
+    {"name": "上限", "tasks": ["T5"], "after": [
+      {"unit": "指示", "reason": "review.schema.json と settings.py の読み取りを指示の単位が先に変える"},
+      {"unit": "減らない停止", "reason": "減らない停止の単位が drive.py の _prepare_round を round_diffs の since_merged を Prepared へ渡す形に変え、その後に first_changed を使う処理を足す"}
+    ]},
+    {"name": "減らない停止", "tasks": ["T6"], "after": [
+      {"unit": "判定役", "reason": "判定役の確認の後に残った新規・再発の指摘を、判定役の単位が作る Checked の fresh・returned から受け取って数える"}
+    ]},
+    {"name": "起票の候補", "tasks": ["T7"], "after": [
+      {"unit": "取り込み", "reason": "行の rule・tracks・topic を起票の候補と論点の判定に使う"}
+    ]},
+    {"name": "論点の Issue", "tasks": ["T8"], "after": [
+      {"unit": "起票の候補", "reason": "topic_target・topic_issue_parts・append_body を使い、leftover.py の candidates を同じく触る"}
+    ]},
+    {"name": "手順書と用語集", "tasks": ["T9"], "after": [
+      {"unit": "上限", "reason": "上限の決め方を手順書に書く"},
+      {"unit": "減らない停止", "reason": "終わり方 stalled を手順書に書く"},
+      {"unit": "論点の Issue", "reason": "論点の Issue への寄せ方を手順書に書く"}
+    ]}
+  ]
+}

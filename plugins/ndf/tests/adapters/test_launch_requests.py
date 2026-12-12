@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
+import stat
 from pathlib import Path
 
 import pytest
@@ -743,3 +745,21 @@ def test_the_sweep_reads_the_approvals_only_when_a_candidate_has_a_request(tmp_p
     la.new_candidate("/r", target)
     la.cleanup_targets("/r")
     assert la.state_file(la.APPROVALS) not in reads
+
+
+def test_5233_6_a_file_changed_while_being_read_fails_with_eagain(tmp_path, monkeypatch):
+    """読んでいる間に変わったファイルは読めない。返す状態は呼ばれた順番でなく、記述子の読み取り位置が進んだかで変える。"""
+    path = tmp_path / "launch.json"
+    path.write_bytes(OLD)
+    real = os.fstat
+
+    def changed_after_read(fd):
+        st = real(fd)
+        if stat.S_ISREG(st.st_mode) and os.lseek(fd, 0, os.SEEK_CUR) > 0:
+            return os.stat_result(tuple(st), {"st_mtime_ns": st.st_mtime_ns + 1})
+        return st
+
+    monkeypatch.setattr(os, "fstat", changed_after_read)
+    with pytest.raises(OSError) as raised:
+        lc._read_opened_regular(path)
+    assert raised.value.errno == errno.EAGAIN

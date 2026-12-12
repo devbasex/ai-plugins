@@ -345,6 +345,75 @@ def test_read_only_reads_committed_rows_while_a_writer_holds_the_db(root):
         conn.rollback()
 
 
+def test_read_returns_committed_rows_while_another_connection_holds_begin_immediate(root):
+    """`read` は書き込みの排他を取らない。別の接続が `BEGIN IMMEDIATE` を持ったままでも、確定した行を読む（#5550 の条件 1〜3）。"""
+    url = _ready(root)
+    with store.open_store(url, root, T0) as writer, writer.engine.connect() as conn:
+        conn.execute(sa.insert(store.MACHINES).values(id="x", level="sprint", repo="r", name="b", created_at=T0))
+        with store.open_store(url, root, T0) as reader:
+            names = store.read(reader, lambda c: [r.name for r in c.execute(sa.select(store.MACHINES.c.name))])
+            assert names == ["a"]
+        conn.rollback()
+
+
+def test_read_version_does_not_take_the_write_lock(root):
+    """表のバージョンを読む `_read_version` は `BEGIN IMMEDIATE` を打たず、別の接続が書き込みの排他を持っていても読める。"""
+    url = _ready(root)
+    with store.open_store(url, root, T0) as writer, writer.engine.connect() as conn:
+        conn.execute(sa.insert(store.MACHINES).values(id="x", level="sprint", repo="r", name="b", created_at=T0))
+        engine = store._sqlite_engine(writer.path)
+        statements: list[str] = []
+        sa.event.listen(engine, "before_cursor_execute", lambda _c, _cur, stmt, *_a: statements.append(stmt))
+        assert store._read_version(engine) == store.SCHEMA_VERSION
+        assert "BEGIN IMMEDIATE" not in statements
+        engine.dispose()
+        conn.rollback()
+
+
+def test_read_goes_through_transaction_for_postgresql(root, monkeypatch):
+    """PostgreSQL の `Store`（`path` が None）では、`read` は `read_within` ではなく `transaction` を通る。"""
+    url = _ready(root)
+    with store.open_store(url, root, T0) as st:
+        st.path = None
+        calls: list[str] = []
+        real = store.transaction
+
+        def spy(s):
+            calls.append("transaction")
+            return real(s)
+
+        monkeypatch.setattr(store, "transaction", spy)
+        monkeypatch.setattr(store, "read_within", lambda *a, **k: calls.append("read_within"))
+        assert store.read(st, lambda c: c.execute(sa.text("SELECT 1")).scalar()) == 1
+        assert calls == ["transaction"]
+
+
+def test_read_keeps_a_connection_failure_as_store_unreachable_for_postgresql(root, monkeypatch):
+    """PostgreSQL の接続の時間切れは `store_unreachable` のままで、`store_busy` にならない。"""
+    url = _ready(root)
+    with store.open_store(url, root, T0) as st:
+        st.path = None
+
+        class ConnectionTimeout(Exception):
+            pass
+
+        def refuse(*_a, **_k):
+            raise sa.exc.OperationalError("connect", {}, ConnectionTimeout("timeout expired"))
+
+        monkeypatch.setattr(st.engine, "begin", refuse)
+        with pytest.raises(store.StoreUnreachable):
+            store.read(st, lambda c: None)
+
+
+def test_read_on_open_store_sets_the_remaining_deadline_as_busy_timeout(root, monkeypatch):
+    """`open_store` で開いた `Store` も、`read` に渡した締め切りの残りを接続の `busy_timeout` にする（既定の 30 秒を待たない）。"""
+    url = _ready(root)
+    with store.open_store(url, root, T0) as st:
+        monkeypatch.setattr(store.store_deadline, "time", SimpleNamespace(monotonic=lambda: 100.0))
+        got = store.read(st, lambda c: c.exec_driver_sql("PRAGMA busy_timeout").scalar(), deadline=107.5)
+    assert got == 7_500
+
+
 def test_read_only_connection_waits_until_the_deadline(root, monkeypatch):
     """読み取り専用の接続は busy の待ちに締め切りまでの残りを渡し、締め切りが無ければ `busy_timeout` を渡す。
 

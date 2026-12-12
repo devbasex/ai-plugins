@@ -28,6 +28,7 @@ from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import leftover_decide, report_decide, settings, store, threads
 from ndf.domains.crossreview.leftover_decide import CARRIED_URLS, PARKED, Filed, Listed
 from ndf.domains.tickets import TicketsContext, read, write
+from ndf.values import str_of
 
 log = logging.getLogger(__name__)
 
@@ -196,16 +197,11 @@ def defer(data: dict[str, Any], rows: Iterable[dict[str, Any]], reason: Optional
         row.pop(Filed.ERROR, None)
 
 
-def _str_of(row: Mapping[str, Any], key: str) -> str:
-    value = row.get(key)
-    return value if isinstance(value, str) else ""
-
-
 def _place(row: Mapping[str, Any]) -> str:
     """指摘の場所（`<パス>:<行>`。パスが無ければ `section`）。"""
-    path, line = _str_of(row, "path"), row.get("line")
+    path, line = str_of(row, "path"), row.get("line")
     if not path:
-        return _str_of(row, "section")
+        return str_of(row, "section")
     return f"{path}:{line}" if type(line) is int else path
 
 
@@ -322,7 +318,7 @@ class _Filing:
         raw = [self.port.pr_url(pr) for pr in prs]
         for ident in idents:
             row = self.rows[ident][0]
-            raw += [_str_of(row, "text"), _str_of(row, "impact"), _place(row)]
+            raw += [str_of(row, "text"), str_of(row, "impact"), _place(row)]
         safe = self.port.redact(*raw)
         self.urls = safe[: len(prs)]
         rest = safe[len(prs) :]

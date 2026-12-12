@@ -20,6 +20,7 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import event as sa_event
 
 from ndf import identity
 from ndf.contracts import named_cap
@@ -147,6 +148,24 @@ def detached(monkeypatch):
     monkeypatch.setattr(keep, "ensure", lambda where, plan, view, environ: ("idle", None))
     monkeypatch.setattr(keep, "detach", lambda name, cwd, env: calls.append((name, cwd)) or 4242)
     return calls
+
+
+@pytest.fixture
+def no_lock_wait(monkeypatch):
+    """書き込みの排他を待つ SQLite の接続の待ちを 0 にする（`busy_timeout=0`）。読むだけの経路が `BEGIN IMMEDIATE` に戻る回帰を、
+    既定の `busy_timeout` まで待たずに `store_busy` で落とす。"""
+    real = store._sqlite_engine
+
+    def engine(path, until=None):
+        made = real(path, until)
+
+        @sa_event.listens_for(made, "connect")
+        def _no_wait(dbapi_conn, _record):
+            dbapi_conn.execute("PRAGMA busy_timeout=0")
+
+        return made
+
+    monkeypatch.setattr(store, "_sqlite_engine", engine)
 
 
 @pytest.fixture
@@ -315,3 +334,12 @@ def fake_launch_lane(monkeypatch, tmp_path):
         return SimpleNamespace(launch_with=launch_with, seen=seen, entry=entry)
 
     return arrange
+
+
+@pytest.fixture
+def dbos_session(tmp_path):
+    """耐久ワークフローを流す DBOS のセグメント（リトライの間隔はテストの設定で 0 秒）。"""
+    root = tmp_path / "dbos"
+    with durable.session(root, "test-5550-busy"):
+        yield
+    durable.release_store(root)

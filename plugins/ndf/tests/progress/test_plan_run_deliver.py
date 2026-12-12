@@ -11,10 +11,11 @@ from types import SimpleNamespace
 import pytest
 
 from ndf import identity
+from ndf.core import durable
 from ndf.core.actors import TURN_END
 from ndf.progress import lane, model, plan, store
 from ndf.progress.lane import launch
-from ndf.progress.plan import leave_probe, run, run_decide, run_leave
+from ndf.progress.plan import leave_probe, run, run_decide, run_leave, run_standby
 from ndf.progress.plan.run_decide import Deliver, Done, Launch, Observe, Policy, Report, RunState, Sleep
 from plan_decls import REPO
 from plan_decls import decl as _decl
@@ -214,7 +215,7 @@ def delivering(opened, progress_url, root, tmp_path, monkeypatch, plugin_entry):
     def step(request, row, close=False):
         return run.deliver.__wrapped__(spec, request, "a", row, close)
 
-    return SimpleNamespace(pid=pid, seen=seen, step=step, plan_name=view.name, entry=entry)
+    return SimpleNamespace(pid=pid, seen=seen, step=step, plan_name=view.name, entry=entry, spec=spec)
 
 
 def _request(st, pid, key):
@@ -344,6 +345,67 @@ def test_4304_policy_reads_the_delivery_limits_and_the_spec_carries_them(monkeyp
     spec = run.spec_of(where, "plan:x", "p", pol)
     assert (spec["deliver_attempts"], spec["deliver_grace"]) == (3, 600.0)
     assert run.spec_of(where, "plan:x", "p", Policy(poll=1.0, attempts=1))["deliver_grace"] is None
+
+
+# --- 耐久ステップの StoreBusy のリトライ（#5550 の受け入れ条件 6・I6） ------------------------------------------
+
+
+def _busy() -> store.StoreBusy:
+    return store.StoreBusy("書き込みが 30 秒を超えて待った: database is locked")
+
+
+@durable.workflow
+def _deliver_flow(spec: dict, request: str, row: str) -> dict:
+    return run._perform(spec, Deliver(request, "a", row)).value
+
+
+def test_5550_a_busy_write_after_delivering_is_not_resent_and_record_delivery_writes_it_once(opened, delivering, dbos_session, monkeypatch):
+    """送った後の書き込みの `StoreBusy` は `unrecorded` として返り、送る関数は 1 回だけで起動し直さない。`record_delivery` の書き込みの
+    `StoreBusy` はステップのリトライで繰り返し、記録は 1 件だけ書く（I6）。"""
+    with store.transaction(opened) as conn:
+        _sid, key = _answered_question(conn, delivering.pid)
+    row = _request(opened, delivering.pid, key)[1].key
+    real = run.delivery.record_delivered
+    calls = []
+
+    def busy_twice(conn, plan_id, request, via):
+        calls.append(via)
+        if len(calls) <= 2:
+            raise _busy()
+        return real(conn, plan_id, request, via)
+
+    monkeypatch.setattr(run.delivery, "record_delivered", busy_twice)
+    got = durable.start(_deliver_flow, "wf-5550-deliver", delivering.spec, key, row)
+    assert durable.status("wf-5550-deliver") == "SUCCESS"
+    assert got["ok"] is True and got["via"] == "screen" and got["unrecorded"] is True
+    # 1 回目は `deliver` の中で受け止め、2 回目は `record_delivery` のリトライで流し直して 3 回目で書けた
+    assert calls == ["screen"] * 3
+    assert len(delivering.seen["answer"]) == 1 and delivering.seen["replace"] == []
+    assert _request(opened, delivering.pid, key)[0].delivered == "screen"
+    with store.transaction(opened) as conn:
+        events = [e for e in store.read_events(conn, delivering.pid) if e.draft.kind == "answer_delivered"]
+    assert len(events) == 1
+
+
+def test_5550_deliver_does_not_send_when_the_lane_already_received_the_answer(opened, delivering):
+    """送る前の読みで、対象のリクエストがレーンの受け取りの記録を持てば送らない。"""
+    with store.transaction(opened) as conn:
+        sid, key = _answered_question(conn, delivering.pid)
+        lane.record_resumed(conn, sid, "conductor")
+    row = _request(opened, delivering.pid, key)[1].key
+    got = delivering.step(key, row)
+    assert got["stale"] is True and delivering.seen["answer"] == [] and delivering.seen["replace"] == []
+
+
+def test_5550_deliver_does_not_send_a_request_that_is_no_longer_a_delivery_target(opened, delivering):
+    """`pending` に対象が無い（回答も結果も無い）リクエストは、送らずに `stale` を返す。"""
+    with store.transaction(opened) as conn:
+        _start(conn, delivering.pid, "a", "r1")
+        key = _question(conn, delivering.pid)
+    row = _request(opened, delivering.pid, key)[1].key
+    got = delivering.step(key, row)
+    assert got == {"ok": False, "stale": True, "detail": f"リクエスト {key} は返送の対象でなくなった"}
+    assert delivering.seen["answer"] == [] and delivering.seen["replace"] == []
 
 
 # --- 待機を出る手 leave_standby（#5151 の受け入れ条件 5・9・10） -------------------------------------------------------
@@ -786,7 +848,7 @@ def _vanished_targets(opened, pid):
     found = SimpleNamespace(wrappers=lambda: {}, wrapper_name=lambda name: f"w-{name}")
     with store.transaction(opened) as conn:
         view, rows = lane.read_view(conn, pid)
-    return run._leave_targets(view, rows, found)[0]
+    return run_standby.leave_targets(view, rows, found)[0]
 
 
 def _leave_of(item, **extra):

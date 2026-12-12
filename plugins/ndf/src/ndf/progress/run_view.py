@@ -586,12 +586,13 @@ def choose_phase(
     return PhaseChoice(ended=got.ended) if got.ended is not None else PhaseChoice(held=got.record)
 
 
-def peek_phase(st: store.Store, v: View, s: Optional[stages.StageDef], env: Any) -> Optional[PhaseChoice]:
-    """次に始める工程 `s` がフェーズの境なら、書かずに今の待ち（`row_held` の中身）か確認待ちを読む。無い・`env` が無ければ None。"""
+def peek_phase(st: store.Store, v: View, s: Optional[stages.StageDef], env: Any, deadline: Optional[float] = None) -> Optional[PhaseChoice]:
+    """次に始める工程 `s` がフェーズの境なら、書かずに今の待ち（`row_held` の中身）か確認待ちを読む。無い・`env` が無ければ None。
+
+    `deadline` は読みの期限（`store.read`。省けば今から `progress.busy-timeout`）。"""
     if s is None or env is None or not at_phase_border(v, s):
         return None
-    with store.transaction(st) as conn:
-        got = env.peek(conn, v.machine_id)
+    got = store.read(st, lambda conn: env.peek(conn, v.machine_id), deadline)
     if got is None:
         return None
     if got.review:

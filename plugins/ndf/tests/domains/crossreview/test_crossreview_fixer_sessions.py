@@ -412,3 +412,31 @@ def test_launch_fixer_relaunch_after_missing_conversation_does_not_use_the_previ
     assert run.fixer_growth == 130000
     fresh_id = _session_of(list(launch.specs[1].argv))[1]
     assert run.fixer_last == resume_decide.Previous(fresh_id, True, False, False, 130000, 1000000)
+
+
+_README_A = ("a" * 40, criteria_decide.CopyDupDecl("src/", "src/README.md", "## 規則"))
+_README_B = ("b" * 40, criteria_decide.CopyDupDecl("src/", "src/README.md", "## 規則"))
+
+
+@pytest.mark.parametrize(
+    ("handed", "offer", "resumed"),
+    [
+        (None, None, True),
+        (None, _README_A, True),
+        (_README_A, _README_A, True),
+        # マージ先が変わった・取得元を確かめられなくなった: 前の手順が履歴に残る会話を続けない（PR 5622 の r1-1）
+        (_README_A, _README_B, False),
+        (_README_A, None, False),
+    ],
+)
+def test_launch_fixer_does_not_resume_a_conversation_given_another_readme(tmp_path: Path, handed, offer, resumed) -> None:
+    # 修正担当の起動は差し替え、Git も使わないので、作業場所は Git のリポジトリでない一時のディレクトリでよい（PR 5622 の r2-4）
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    run = _unit_run(tmp_path, worktree, _taken(100000))
+    run.readme_handed, run.readme_offer = handed, offer
+    launch = _ScriptedLaunch((130000,))
+    _, how = fixer._launch_fixer(run, 2, "質問", tmp_path / "st" / "none.json", launch)
+    assert _session_of(list(launch.specs[0].argv))[0] == ("--resume" if resumed else "--session-id")
+    assert how == ("（会話を続けた）" if resumed else f"（新しい会話: {fixer.README_CHANGED}）")
+    assert run.readme_handed == offer

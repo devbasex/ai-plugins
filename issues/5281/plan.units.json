@@ -1,0 +1,251 @@
+{
+  "version": 1,
+  "issues": [
+    5281
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "振り返りの結果が無ければ止まる確かめのコマンドを置く",
+      "files": [
+        "plugins/ndf/src/ndf/domains/records/retro_check.py",
+        "plugins/ndf/src/ndf/domains/records/cli.py::_parser",
+        "plugins/ndf/src/ndf/progress/run.py::_run_step",
+        "plugins/ndf/src/ndf/progress/run.py::WORK_DIR_ENV",
+        "plugins/ndf/src/ndf/progress/tickets_stage.py::first_entered",
+        "plugins/ndf/tests/domains/records/test_retro_check.py"
+      ],
+      "lines": 320,
+      "criteria": [
+        "5281:5"
+      ],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "結果の行と GitHub の状態を突き合わせる",
+      "files": [
+        "plugins/ndf/src/ndf/domains/records/retro_check.py",
+        "plugins/ndf/tests/domains/records/test_retro_check.py"
+      ],
+      "lines": 420,
+      "criteria": [
+        "5281:1",
+        "5281:2",
+        "5281:3",
+        "5281:4",
+        "5281:6"
+      ],
+      "after": [
+        "T1"
+      ]
+    },
+    {
+      "id": "T3",
+      "title": "振り返りのプランに確かめのステップをつなぐ",
+      "files": [
+        "plugins/ndf/contracts/templates/retrospective.json",
+        "plugins/ndf/contracts/worker/kinds.json",
+        "plugins/ndf/src/ndf/domains/records/retro_check.py::write_context",
+        "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/skills/retrospective/SKILL.md",
+        "plugins/ndf/skills/progress-tracking/SKILL.md",
+        "plugins/ndf/tests/domains/records/test_retro_check.py"
+      ],
+      "lines": 180,
+      "criteria": [
+        "5281:1",
+        "5281:10"
+      ],
+      "after": [
+        "T2"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "無人の反映の対象と記録のキーを決める",
+      "files": [
+        "plugins/ndf/src/ndf/domains/backlog/actions_decide.py",
+        "plugins/ndf/src/ndf/domains/backlog/actions.py",
+        "plugins/ndf/src/ndf/domains/backlog/cli.py",
+        "plugins/ndf/tests/domains/backlog/test_apply_actions.py",
+        "plugins/ndf/tests/domains/backlog/test_issues_cli.py"
+      ],
+      "lines": 380,
+      "criteria": [
+        "5281:7",
+        "5281:8",
+        "5281:9"
+      ],
+      "after": []
+    },
+    {
+      "id": "T5",
+      "title": "マイルストーンを付け、付けた後に確かめる",
+      "files": [
+        "plugins/ndf/src/ndf/domains/backlog/actions_decide.py",
+        "plugins/ndf/src/ndf/domains/backlog/actions.py",
+        "plugins/ndf/src/ndf/domains/backlog/issues_gh.py",
+        "plugins/ndf/tests/domains/backlog/test_apply_actions.py"
+      ],
+      "lines": 440,
+      "criteria": [
+        "5281:7",
+        "5281:8"
+      ],
+      "after": [
+        "T4"
+      ]
+    },
+    {
+      "id": "T6",
+      "title": "conductor の決定がそろうまで棚卸しを終わらせない",
+      "files": [
+        "plugins/ndf/src/ndf/domains/backlog/actions_decide.py",
+        "plugins/ndf/src/ndf/domains/backlog/actions.py",
+        "plugins/ndf/src/ndf/domains/backlog/plan_decide.py",
+        "plugins/ndf/src/ndf/domains/backlog/reparent.py",
+        "plugins/ndf/src/ndf/domains/backlog/issues_gh.py",
+        "plugins/ndf/src/ndf/domains/backlog/issues_redmine.py",
+        "plugins/ndf/src/ndf/domains/backlog/cli.py",
+        "plugins/ndf/contracts/domains/ndf-files.json",
+        "plugins/ndf/docs/contracts/files.md",
+        "plugins/ndf/tests/domains/backlog/test_apply_actions.py",
+        "plugins/ndf/tests/domains/backlog/test_issues_cli.py"
+      ],
+      "lines": 610,
+      "criteria": [
+        "5281:7",
+        "5281:11",
+        "5281:12"
+      ],
+      "after": [
+        "T5"
+      ]
+    },
+    {
+      "id": "T7",
+      "title": "Redmine の棚卸しを照合する",
+      "files": [
+        "plugins/ndf/src/ndf/domains/backlog/issues_redmine.py",
+        "plugins/ndf/src/ndf/domains/backlog/cli.py::_keyless_outcome",
+        "plugins/ndf/src/ndf/domains/backlog/cli.py::cmd_apply",
+        "plugins/ndf/contracts/causes/needs_key.json",
+        "plugins/ndf/docs/contracts/exit-codes.md",
+        "plugins/ndf/tests/domains/backlog/test_issues_cli.py"
+      ],
+      "lines": 220,
+      "criteria": [
+        "5281:7",
+        "5281:9"
+      ],
+      "after": [
+        "T6"
+      ]
+    },
+    {
+      "id": "T8",
+      "title": "棚卸しのプランに反映のステップをつなぐ",
+      "files": [
+        "plugins/ndf/contracts/templates/backlog-refinement.json",
+        "plugins/ndf/contracts/worker/kinds.json",
+        "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/skills/backlog-refinement/SKILL.md",
+        "plugins/ndf/skills/development-workflow/references/approval-answer.md",
+        "plugins/ndf/tests/domains/backlog/test_issues_cli.py",
+        "plugins/ndf/tests/progress/test_backlog_handoff.py"
+      ],
+      "lines": 260,
+      "criteria": [
+        "5281:7",
+        "5281:9",
+        "5281:11",
+        "5281:12"
+      ],
+      "after": [
+        "T7"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "振り返りの確かめのコマンド",
+      "tasks": [
+        "T1"
+      ],
+      "after": []
+    },
+    {
+      "name": "振り返りの突き合わせ",
+      "tasks": [
+        "T2"
+      ],
+      "after": [
+        {
+          "unit": "振り返りの確かめのコマンド",
+          "reason": "突き合わせの関数を、確かめのコマンドの retro_check と型 Settings・Retro に足す"
+        }
+      ]
+    },
+    {
+      "name": "振り返りのプランへの接続",
+      "tasks": [
+        "T3"
+      ],
+      "after": [
+        {
+          "unit": "振り返りの突き合わせ",
+          "reason": "テンプレートが呼ぶ retro-check が、GitHub の状態を突き合わせてから工程を終了にする必要がある"
+        }
+      ]
+    },
+    {
+      "name": "無人の反映の対象",
+      "tasks": [
+        "T4"
+      ],
+      "after": []
+    },
+    {
+      "name": "マイルストーンの付与",
+      "tasks": [
+        "T5"
+      ],
+      "after": [
+        {
+          "unit": "無人の反映の対象",
+          "reason": "付与の記録のキーを、無人の反映の対象の changes から作る journal_key で作る"
+        }
+      ]
+    },
+    {
+      "name": "conductor の決定の照合",
+      "tasks": [
+        "T6"
+      ],
+      "after": [
+        {
+          "unit": "マイルストーンの付与",
+          "reason": "付与の競合の記録 milestone_conflict を、conductor が決める項目に含める"
+        }
+      ]
+    },
+    {
+      "name": "Redmine の照合と棚卸しのプランへの接続",
+      "tasks": [
+        "T7",
+        "T8"
+      ],
+      "after": [
+        {
+          "unit": "conductor の決定の照合",
+          "reason": "Redmine のキーが無い実行も、決定の無い項目を同じ関数 held_items・undecided で照らす"
+        },
+        {
+          "unit": "振り返りのプランへの接続",
+          "reason": "同じ contracts/worker/kinds.json と docs/contracts/commands.md を書き足す"
+        }
+      ]
+    }
+  ]
+}

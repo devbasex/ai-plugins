@@ -30,6 +30,7 @@ from ndf.adapters import claude_usage, keychain
 from ndf.contracts import limits
 from ndf.domains.relay import account_registry as reg
 from ndf.domains.relay import signals
+from ndf.safe_read import StatError, open_regular_stat
 from ndf.values import EXPIRES_AT, SHA256_HEX, filled
 
 NOT_LOCAL = "not_account_local"
@@ -401,6 +402,11 @@ def pin_dir(local: Fixed) -> Union[int, str]:
     return d
 
 
+def same_entity(st: os.stat_result, want: Optional[tuple[int, int]]) -> bool:
+    """リンク数 1 で `want`（記録した `(st_dev, st_ino)`）と同じ実体か。種類は確かめない（呼び手が確かめる）。"""
+    return st.st_nlink == 1 and (st.st_dev, st.st_ino) == want
+
+
 def _open_fixed(
     d: int, name: str, want: Optional[tuple[int, int]], denied: Optional[str] = None
 ) -> Union[tuple[int, os.stat_result], str, None]:
@@ -408,13 +414,14 @@ def _open_fixed(
 
     `denied` を渡すと、読む権限が無くて開けない（拡張 ACL の拒否など）ときは None の代わりにその値を返す。"""
     try:
-        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=d)
+        fd, st = open_regular_stat(name, dir_fd=d)
+    except StatError:  # 開いた記述子の状態を取れない失敗は、実体の違いでなく呼び手へ返す（従来どおり）
+        raise
     except PermissionError:  # 読む権限の無いファイルは、求められた呼び手だけが実体の違いと分ける
         return denied
-    except OSError:  # noqa: NDF401 ファイル: 無い・symlink・開けないファイルは確かめた実体でない（呼び手が理由にする）
+    except OSError:  # noqa: NDF401 ファイル: 無い・symlink・通常でない・開けないファイルは確かめた実体でない（呼び手が理由にする）
         return None
-    st = os.fstat(fd)
-    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or (st.st_dev, st.st_ino) != want:
+    if not same_entity(st, want):
         os.close(fd)
         return None
     return fd, st
@@ -832,7 +839,7 @@ def _cred_in_place(d: int, local: Fixed) -> bool:
         return want is None
     except OSError:  # noqa: NDF401 ファイル: 調べられない認証ファイルは変わったとみなす（今は当てない）
         return False
-    return want is not None and stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and (st.st_dev, st.st_ino) == want
+    return want is not None and stat.S_ISREG(st.st_mode) and same_entity(st, want)
 
 
 def _unread_verdict(d: int, local: Fixed, why: str) -> str:

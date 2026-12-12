@@ -28,11 +28,12 @@ from ndf import identity
 from ndf.adapters.git_isolated import git_with_env, isolated_env
 
 # 出力と URL の読み取りは `git_parse` が持つ（行数の上限のため分けた）。呼ぶ側はこのモジュールから同じ名前で引く
-from ndf.adapters.git_parse import _COMMIT_MARK, SURROGATE
+from ndf.adapters.git_parse import _COMMIT_MARK, PROBE_CONFIG, PROBE_FETCH, SURROGATE
 from ndf.adapters.git_parse import FULL_SHA as FULL_SHA
 from ndf.adapters.git_parse import HEADS as HEADS
 from ndf.adapters.git_parse import GitError as GitError
 from ndf.adapters.git_parse import GitHubTarget as GitHubTarget
+from ndf.adapters.git_parse import RemoteSource as RemoteSource
 from ndf.adapters.git_parse import LogEntry as LogEntry
 from ndf.adapters.git_parse import WorktreeEntry as WorktreeEntry
 from ndf.adapters.git_parse import decode_output as decode_output
@@ -47,9 +48,8 @@ from ndf.adapters.git_parse import parse_tree as parse_tree
 from ndf.adapters.git_parse import parse_worktree_list as parse_worktree_list
 from ndf.adapters.git_parse import repo_of_url as repo_of_url
 from ndf.adapters.git_parse import sha_matches as sha_matches
+from ndf.adapters.git_parse import source_of_url as source_of_url
 
-# git が URL の先頭を置き換える設定のキー（git はキーのセクション名と変数名を小文字で出す）
-_REWRITE_KEYS = r"^url\..*\.(insteadof|pushinsteadof)$"
 # `git cat-file --batch` がオブジェクトごとに置く見出しの行（無い名前の行は `<名前> missing`）
 _BATCH_HEAD = re.compile(rb"^[0-9a-f]{40,64} (\S+) ([0-9]+)$")
 # コミットの完全な SHA（SHA-1 の 40 桁か SHA-256 の 64 桁）
@@ -634,10 +634,13 @@ class Git:
         lines = raw.decode("utf-8", SURROGATE).split("\n")
         return frozenset(spec for spec, line in zip(specs, lines) if line == f"{spec} missing")
 
-    def fetch_commits(self, remote: str, shas: Sequence[str]) -> Completed:
-        """`shas`（完全な SHA）を refspec に渡した 1 回の `git fetch`。ブランチの名前と `refs/pull/` を使わない。結果はそのまま返す。"""
+    def fetch_commits(self, remote: str, shas: Sequence[str], *, probe: bool = False) -> Completed:
+        """`shas`（完全な SHA）を refspec に渡した 1 回の `git fetch`。ブランチの名前と `refs/pull/` を使わない。結果はそのまま返す。
+        `probe` なら確かめのための取得（`PROBE_CONFIG`・`PROBE_FETCH`。作業場所の参照と設定を変えない。#5233）にする。"""
         if not shas or not all(_OBJECT_ID.fullmatch(sha) for sha in shas):
             raise ValueError(f"完全な SHA でない: {list(shas)!r}")
+        if probe:
+            return self.attempt(*PROBE_CONFIG, "fetch", "-q", "--no-tags", *PROBE_FETCH, "--", remote, *shas)
         return self.fetch(remote, *shas)
 
     def blobs(self, *names: str) -> list[Optional[bytes]]:
@@ -895,13 +898,14 @@ class Git:
                 found[name] = url
         return found
 
-    def remote_repo(self, remote: Optional[str] = None) -> str:
-        """リモートの `<所有者>/<リポジトリ>`。`remote` を省けばこの作業場所のリモート名。GitHub の URL でなければ `GitError`。
+    def remote_source(self, remote: Optional[str] = None) -> RemoteSource:
+        """リモートの取得元の形（`source_of_url`。URL は持たない）。`remote` を省けばこの作業場所のリモート名。読めなければ `GitError`。"""
+        return source_of_url(self.remote_url(remote))
 
-        URL は認証情報を含み得るので、例外の文に入れない。
-        """
+    def remote_repo(self, remote: Optional[str] = None) -> str:
+        """リモートの `<所有者>/<リポジトリ>`（`remote_source` の `repo`）。GitHub の URL でなければ `GitError`（文に URL を入れない）。"""
         remote = remote if remote is not None else self.remote()
-        repo = repo_of_url(self.remote_url(remote))
+        repo = self.remote_source(remote).repo
         if repo is None:
             raise GitError(f"リモート {remote} の URL は GitHub のリポジトリでない")
         return repo
@@ -919,21 +923,6 @@ class Git:
         """
         out = self.run_bytes("remote", "get-url", "--push", "--all", "--", remote)
         return [decode_output(line) for line in out.split(b"\n")[:-1]]
-
-    def rewrites_again(self, url: str) -> bool:
-        """`url` を `git fetch`・`git push` の引数に渡すと、git が別の値に読み替えうるか。
-
-        `insteadOf`・`pushInsteadOf` の置き換え元が URL の先頭に一致するか、URL と同じ名前のリモートがあれば真。
-        """
-        args = ("config", "--null", "--get-regexp", _REWRITE_KEYS)
-        done = self.attempt(*args)
-        if done.returncode not in (0, 1):  # 1 は一致する設定が無い
-            raise _failed(args, done.returncode, done.stderr)
-        for entry in done.stdout.split("\0"):
-            _, has_value, prefix = entry.partition("\n")
-            if has_value and url.startswith(prefix):
-                return True
-        return url in self.run("remote").splitlines()
 
     def remote_default_branch(self, remote: Optional[str] = None) -> Optional[str]:
         """リモートの既定ブランチ（取得済みの `refs/remotes/<remote>/HEAD` の指す先から `<remote>/` を外した名前）。
