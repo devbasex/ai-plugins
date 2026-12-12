@@ -22,8 +22,10 @@ class _Found(NamedTuple):
     kind: str
     key: str
     text: str
-    # 値に文が直接続いていると分かるときの、文を除いた値（`key` と同じ形）
-    before_sentence: str = ""
+    # 値に文が直接続いていると分かるときの、文を除いた値の候補（`key` と同じ形）
+    before_sentence: tuple[str, ...] = ()
+    # そのうち、全角の括弧の補足も除いた値。`…/guide（社内）` という URL と区別できないので、既知の本文の側だけで使う
+    before_note: tuple[str, ...] = ()
 
 
 # ファイル名とみなす末尾の語。`md`・`py`・`sh`・`rs` は国別のトップレベルドメインでもあるが、文書に多いファイル名として読む。
@@ -33,36 +35,69 @@ _FILE_EXTENSIONS = frozenset(
     "pdf py pyi pyc ipynb js jsx mjs cjs ts tsx vue sh bash zsh bats rs rb cpp hpp java kt swift php sql "
     "zip gz tar tgz patch diff".split()
 )
-# コードだと分かる標準ライブラリとロガーの名前（先頭の語と、続く名前）。実行中の Python に問い合わせると、OS とバージョンで結果が変わるので、
-# 表で持つ。表に無い名前はホスト名として数える
+# コードだと分かる標準ライブラリ・組み込み型・ロガーの名前（先頭の語と、続く名前）。実行中の Python に問い合わせると、OS とバージョンで
+# 結果が変わるので、よく使うものを表で持つ。表に無い名前はホスト名として数える
 _CODE_MEMBERS = {
-    "asyncio": "create_task gather run sleep",
-    "contextlib": "contextmanager suppress",
-    "dataclasses": "dataclass field replace",
-    "datetime": "datetime timedelta timezone",
+    "Path": "cwd exists glob home iterdir mkdir open parent parents parts rename resolve stat stem suffix touch unlink",
+    "argparse": "",
+    "ast": "dump parse walk",
+    "asyncio": "gather run sleep",
+    "base64": "b64decode b64encode",
+    "collections": "abc defaultdict deque namedtuple",
+    "concurrent": "futures",
+    "contextlib": "closing contextmanager suppress",
+    "copy": "copy deepcopy",
+    "csv": "reader writer",
+    "dataclasses": "asdict astuple dataclass field fields replace",
+    "datetime": "datetime datetime.fromisoformat datetime.now datetime.strptime datetime.utcnow timedelta timezone timezone.utc",
+    "dict": "fromkeys get items keys pop setdefault update values",
+    "enum": "auto",
+    "fnmatch": "fnmatch",
     "functools": "cache partial reduce wraps",
+    "glob": "glob iglob",
     "hashlib": "md5 sha1 sha256",
-    "importlib": "metadata resources util",
-    "itertools": "chain groupby islice product",
+    "importlib": "metadata reload resources util",
+    "inspect": "getsource signature",
+    "ipaddress": "",
+    "itertools": "chain count groupby islice product",
     "json": "dump dumps load loads",
+    "list": "append extend insert pop sort",
     "logger": "critical debug error exception info warning",
     "logging": "critical debug error exception info warning",
-    "os": "chdir chmod chown close environ fsync getcwd getenv getpid kill listdir lstat makedirs mkdir open path path.abspath path.basename "
-    "path.dirname path.exists path.isdir path.isfile path.join path.realpath pipe popen read remove rename replace rmdir scandir stat "
-    "symlink unlink walk write",
+    "math": "ceil floor inf isclose sqrt",
+    "operator": "attrgetter itemgetter",
+    "os": "chdir chmod chown close environ environ.get fsync getcwd getenv getpid kill listdir lstat makedirs mkdir open path path.abspath "
+    "path.basename path.dirname path.exists path.isdir path.isfile path.join path.realpath pipe popen read remove rename replace rmdir "
+    "scandir stat symlink unlink walk write",
+    "pathlib": "",
+    "pickle": "dump dumps load loads",
+    "random": "choice randint sample shuffle",
     "re": "compile escape findall finditer fullmatch match search split sub",
+    "set": "add discard update",
+    "shlex": "join quote split",
     "shutil": "copy copyfile copytree move rmtree which",
     "signal": "alarm signal",
+    "socket": "create gethostname socket",
+    "str": "encode endswith format join lower removeprefix removesuffix replace split splitlines startswith strip upper",
     "subprocess": "call run",
-    "sys": "argv executable exit modules path platform stderr stdin stdout version",
-    "tempfile": "mkdtemp mkstemp",
+    "sys": "argv executable exit modules path platform stderr stdin stdout stdout.write version",
+    "tempfile": "gettempdir mkdtemp mkstemp",
+    "textwrap": "dedent indent",
     "threading": "local",
     "time": "monotonic sleep strftime time",
-    "urllib": "parse request",
+    "traceback": "",
+    "typing": "cast",
+    "unittest": "mock mock.patch",
+    "urllib": "parse parse.quote parse.urlparse parse.urlsplit request request.urlopen",
+    "uuid": "uuid4",
+    "zipfile": "",
 }
 _CODE_NAMES = frozenset(f"{root}.{member}" for root, members in _CODE_MEMBERS.items() for member in members.split())
 # モジュールとクラスの名前（`git.Git`・`json.JSONDecodeError`）。モジュールは小文字の英字だけ、クラスは大文字で始まり小文字を含む
-_CLASS_NAME = re.compile(r"(?:[a-z]+\.)+[A-Z][A-Za-z0-9]*[a-z][A-Za-z0-9]*")
+_CLASS = r"[A-Z][A-Za-z0-9]*[a-z][A-Za-z0-9]*"
+_CLASS_NAME = re.compile(r"(?:[a-z]+\.)+" + _CLASS)
+# クラスのメソッドか属性（`pathlib.Path.cwd`）。先頭が上の表にあるモジュールのものだけをコードとみなす
+_CLASS_MEMBER = re.compile(r"(?P<module>[a-z]+)\.(?:[a-z]+\.)*" + _CLASS + r"\.[a-z]+")
 # クラスの名前の形でも（`db.example.Net`）ホスト名とみなす末尾の語
 _NETWORK_SUFFIXES = frozenset(
     "com net org edu gov io dev app ai cloud jp network onion local internal intranet lan corp prod production staging stg svc".split()
@@ -72,20 +107,23 @@ _PRODUCT_NAMES = frozenset(("ASP.NET", "ADO.NET", "VB.NET"))
 # 国別の末尾の前に置く語（`example.co.in`・`example.com.py`）
 _SECOND_LEVEL = frozenset("com co net org gov edu ac go or ne".split())
 
-# 値の末尾から除く、文の終わりの句読点と強調の `*`。値の途中にあるもの（`…/a！社内`）は値の一部とみなす
+# 囲まれていない値の末尾から除く、文の終わりの句読点と強調の `*`。値の途中にあるもの（`…/a！社内`）は値の一部とみなす
 _TRAILING_MARKS = ".,;:!?*！？：；・…"
 _URL_START = re.compile(r"(?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]*://")
 # URL を囲む記号と、その終わり。囲まれた URL は、日本語や全角の括弧も終わりの記号まで値に含める
-_URL_CLOSERS = {"<": ">", "`": "`", '"': '"', "'": "'"}
+_CLOSERS = {"<": ">", "`": "`", '"': '"', "'": "'"}
 _LINK_OPENER = "]("
 # 囲まれていない URL を終わらせる記号。`・`・`：`・全角の開き括弧などは日本語のパスの一部になりうるので、終わりとみなさない
 _PROSE_STOPS = frozenset('<>`"|、。，．')
 _BRACKETS = {")": "(", "]": "[", "}": "{"}
 _WIDE_BRACKETS = {"）": "（", "」": "「", "』": "『", "】": "【", "〉": "〈", "》": "《", "］": "［", "｝": "｛"}
-# 値に直接続く文だと分かる形。助詞から始まり、用言の終わりのかなで終わり、直後に「。」がある（`…/guideを読む。`）。助詞だけでは、
-# 日本語のパス（`…/guideの管理画面`）と区別できない
-_SENTENCE = re.compile(r"(?:を|に|で)[一-龠々ァ-ヶー]{0,8}[ぁ-ん]{0,8}[うくぐすつぬぶむるたい]")
-_SENTENCE_END = "。"
+# 値に直接続く文だと分かる形。助詞から始まり、直後が「。」なら用言の終わりのかな（`…/guideを読む。`）、「、」なら接続の形
+# （`…/guideを開いて、`）で終わる。助詞だけでは、日本語のパス（`…/guideの管理画面`）と区別できない。前に付く `note` は全角の括弧の補足
+_SENTENCE = r"(?P<note>（[^（）]*）)?(?P<particle>を|に|で)[^/?#=&%\\]*"
+_SENTENCES = {
+    "。": re.compile(_SENTENCE + r"[うくぐすつぬぶむるたい]"),
+    "、": re.compile(_SENTENCE + r"(?:て|で|ば|と|から|ので)"),
+}
 _DOTTED = re.compile(
     r"(?<![A-Za-z0-9_-])(?<![A-Za-z0-9_]\.)(?P<name>(?:[A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z][A-Za-z0-9-]+)(?![A-Za-z0-9_-])(?!\.[A-Za-z0-9])"
     r"(?:(?P<call>\(\))|(?P<port>:[0-9]{1,5}(?![0-9])))?"
@@ -117,7 +155,7 @@ _SLASHED_WORDS = frozenset(("and/or", "n/a", "i/o", "a/b", "ci/cd", "tcp/ip"))
 
 def _url_end(line: str, start: int, body: int) -> int:
     """`start` から始まる URL の終わり。`body` は `://` の後ろ。囲む記号か、開いていない括弧か、文の側の記号の手前までとする。"""
-    closer = _URL_CLOSERS.get(line[start - 1 : start])
+    closer = _CLOSERS.get(line[start - 1 : start])
     in_link = line[:start].endswith(_LINK_OPENER)
     stops = frozenset(closer) if closer else frozenset() if in_link else _PROSE_STOPS
     brackets = {} if closer else _BRACKETS if in_link else {**_BRACKETS, **_WIDE_BRACKETS}
@@ -134,30 +172,40 @@ def _url_end(line: str, start: int, body: int) -> int:
     return len(line)
 
 
-def _before_sentence(line: str, start: int, end: int) -> str:
-    """`line[start:end]` の値の末尾に文が直接続いているなら、文を除いた値。続いているか確かめられなければ空。
+def _is_enclosed(line: str, start: int, end: int) -> bool:
+    """`line[start:end]` が、記号で囲まれているか、リンクの URL か。全体が値なので、末尾の記号も値に含める。"""
+    if line[:start].endswith(_LINK_OPENER):
+        return line[end : end + 1] == ")"
+    return start > 0 and line[end : end + 1] != "" and _CLOSERS.get(line[start - 1]) == line[end]
 
-    記号で囲まれた値とリンクの URL は、全体が値なので空を返す。"""
-    if line[start - 1 : start] in _URL_CLOSERS or line[:start].endswith(_LINK_OPENER) or line[end : end + 1] != _SENTENCE_END:
-        return ""
+
+def _located(kind: str, line: str, start: int, end: int) -> _Found:
+    """`line[start:end]` の URL か絶対パス。囲まれていなければ、末尾の句読点を除き、直接続く文を除いた値の候補も求める。"""
     text = line[start:end]
-    found = next((m for m in _SENTENCE.finditer(text) if m.end() == len(text)), None)
-    return text[: found.start()].rstrip(_TRAILING_MARKS) if found else ""
+    if _is_enclosed(line, start, end):
+        return _Found(kind, text, text)
+    plain = text.rstrip(_TRAILING_MARKS)
+    pattern = _SENTENCES.get(line[end : end + 1])
+    tails = [m for at in range(len(text)) if (m := pattern.fullmatch(text, at))] if pattern else []
+    notes = tuple(text[: m.start()].rstrip(_TRAILING_MARKS) for m in tails if m["note"])
+    sentences = tuple(text[: m.start()].rstrip(_TRAILING_MARKS) for m in tails if not m["note"])
+    return _Found(kind, plain, plain, sentences, notes)
 
 
 def _urls(line: str) -> Iterator[_Found]:
     """URL。日本語を含むパスとクエリも値に含める。"""
     for m in _URL_START.finditer(line):
-        end = _url_end(line, m.start(), m.end())
-        text = line[m.start() : end].rstrip(_TRAILING_MARKS)
-        yield _Found("url", text, text, _before_sentence(line, m.start(), end))
+        yield _located("url", line, m.start(), _url_end(line, m.start(), m.end()))
 
 
 def _is_code_name(name: str) -> bool:
     """ドットでつないだ名前 `name` が、コードの名前だと分かるか。大文字と小文字が混ざるだけの名前（`Db01.test`）は数えない。"""
     if name in _CODE_NAMES:
         return True
-    return _CLASS_NAME.fullmatch(name) is not None and name.lower().rpartition(".")[2] not in _NETWORK_SUFFIXES
+    if name.lower().rpartition(".")[2] in _NETWORK_SUFFIXES:
+        return False
+    member = _CLASS_MEMBER.fullmatch(name)
+    return _CLASS_NAME.fullmatch(name) is not None or (member is not None and member["module"] in _CODE_MEMBERS)
 
 
 def _is_host(name: str, *, called: bool, port: bool) -> bool:
@@ -214,16 +262,14 @@ def _identifiers(lines: Iterable[str]) -> Iterator[_Found]:
         yield from _ipv6(line)
         yield from (_Found("email", m[0].lower(), m[0]) for m in _EMAIL.finditer(line))
         for m in (m for pattern in _PATHS for m in pattern.finditer(line)):
-            path = m[0].rstrip(_TRAILING_MARKS)
-            yield _Found("path", path, path, _before_sentence(line, m.start(), m.end()))
+            yield _located("path", line, m.start(), m.end())
         yield from _repos(line)
 
 
-def _comparison_keys(found: _Found) -> Iterator[tuple[str, str]]:
-    """比べる（種類、値）。値の全体と、文が直接続いていると分かるときの、文を除いた値。足した行と既知の本文の両方に使う。"""
-    yield found.kind, found.key
-    if found.before_sentence:
-        yield found.kind, found.before_sentence
+def _comparison_keys(found: _Found, *, known: bool) -> Iterator[tuple[str, str]]:
+    """比べる（種類、値）。値の全体と、直接続く文を除いた値。`known`（既知の本文の値）なら、括弧の補足も除いた値を足す。"""
+    values = (found.key, *found.before_sentence, *(found.before_note if known else ()))
+    yield from ((found.kind, value) for value in values)
 
 
 def new_identifiers(added: Sequence[str], known: Sequence[str]) -> list[str]:
@@ -231,5 +277,5 @@ def new_identifiers(added: Sequence[str], known: Sequence[str]) -> list[str]:
     found = list(_identifiers(added))
     if not found:
         return []
-    have = frozenset(key for text in known for f in _identifiers(text.splitlines()) for key in _comparison_keys(f))
-    return list(dict.fromkeys(f.text for f in found if have.isdisjoint(_comparison_keys(f))))
+    have = frozenset(key for text in known for f in _identifiers(text.splitlines()) for key in _comparison_keys(f, known=True))
+    return list(dict.fromkeys(f.text for f in found if have.isdisjoint(_comparison_keys(f, known=False))))
