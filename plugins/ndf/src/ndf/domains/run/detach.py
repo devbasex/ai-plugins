@@ -91,19 +91,34 @@ def _tmux(environ: Mapping[str, str], name: str) -> Tmux:
     return Tmux(environ, limits.seconds(LIMIT), socket=name)
 
 
+def server(environ: Mapping[str, str], name: str) -> Tmux:
+    """サーバー `name`（`-L`）の tmux。"""
+    return _tmux(environ, name)
+
+
+def server_prefix(main: Path) -> str:
+    """このリポジトリのサーバーの名前の前置き `ndf-run-<リポジトリ>-`。tmux の名前に使えない字は `-` にする。"""
+    return f"{PREFIX}{re.sub(r'[^A-Za-z0-9_-]', '-', main.name)}-"
+
+
 def _unused_server(main: Path, environ: Mapping[str, str]) -> str:
-    """まだサーバーの無い `ndf-run-<リポジトリ>-<連番>`。tmux の名前に使えない字は `-` にする。"""
-    repo = re.sub(r"[^A-Za-z0-9_-]", "-", main.name)
+    """まだサーバーの無い `ndf-run-<リポジトリ>-<連番>`。"""
+    head = server_prefix(main)
     n = 1
-    while _tmux(environ, f"{PREFIX}{repo}-{n}").has(f"{PREFIX}{repo}-{n}"):
+    while _tmux(environ, f"{head}{n}").has(f"{head}{n}"):
         n += 1
-    return f"{PREFIX}{repo}-{n}"
+    return f"{head}{n}"
 
 
 def sessions(folder: Path, environ: Mapping[str, str]) -> list[Session]:
     """記録の保存先 `folder` に残した、サーバーが動いているセッション。"""
     found = [Session(path.stem, _issues(path)) for path in sorted((folder / FOLDER).glob(f"{PREFIX}*.json"))]
     return [s for s in found if s.issues and _tmux(environ, s.name).has(s.name)]
+
+
+def listed_issues(folder: Path, name: str) -> list[int]:
+    """記録の保存先 `folder` に残したセッション `name` の Issue の番号。記録が無ければ空。"""
+    return _issues(folder / FOLDER / f"{name}.json")
 
 
 def _issues(path: Path) -> list[int]:
