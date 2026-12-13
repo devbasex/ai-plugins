@@ -21,7 +21,8 @@
         "lead_seconds_median": {"type": ["number", "null"], "description": "--report: マージまで通った Issue の、着手からマージまでの秒の中央値"},
         "usd_median": {"type": ["number", "null"], "description": "--report: マージまで通った Issue の費用（USD）の中央値"},
         "rework": {"type": "integer", "description": "--report: マージまで通った Issue のうち、PR の本文に原因の PR（Caused-by: #<番号>）を書いたものの数"},
-        "rework_rate": {"type": ["number", "null"], "description": "--report: 手戻り率。rework を merged で割った値。マージまで通った Issue が無ければ null"}
+        "rework_rate": {"type": ["number", "null"], "description": "--report: 手戻り率。rework を merged で割った値。マージまで通った Issue が無ければ null"},
+        "status_version": {"type": "integer", "description": "--status: 進み具合の形のバージョン。項目を消すか意味を変えるときに上げ、足すだけなら上げない"}
       }
     },
     "items": {
@@ -33,14 +34,14 @@
         "properties": {
           "kind": {"const": "issue"},
           "name": {"type": "string", "description": "Issue の番号（#<番号>）"},
-          "result": {"type": "string", "enum": ["done", "partial", "stopped", "running", "waiting"], "description": "最後まで進んだか、マージしたが満たしていない受け入れ条件が残り Issue を開いたまま残したか（partial）、途中で止まったか、承認の工程で回答を待っているか（waiting）。--report では、進めている途中で終わった記録の running もある"},
+          "result": {"type": "string", "enum": ["done", "partial", "stopped", "running", "waiting", "lost"], "description": "最後まで進んだか、マージしたが満たしていない受け入れ条件が残り Issue を開いたまま残したか（partial）、途中で止まったか、承認の工程で回答を待っているか（waiting）。--report では、進めている途中で終わった記録の running もある。--status では進めている途中の running と、進めていたプロセスが落ちて進んでいない lost もある"},
           "pr": {"type": ["integer", "null"], "description": "PR の番号。まだ無ければ null"},
           "usd": {"type": "number", "description": "AI の費用（USD）"},
           "mode": {"type": ["string", "null"], "description": "通したモード（工程の定義の名前）。モードを決める前なら null"},
           "docs": {"type": ["string", "null"], "description": "直した文書の一覧か、直さなかった・飛ばした理由。工程 docs の前なら null"},
           "unmet": {"type": "array", "items": {"type": "string"}, "description": "result が partial のとき: AI が満たせなかったと返した受け入れ条件"},
-          "step": {"type": "string", "description": "止まった工程"},
-          "reason": {"type": "string", "description": "停止理由"},
+          "step": {"type": ["string", "null"], "description": "止まった工程（--status では今の工程。モードを決めた直後なら null）"},
+          "reason": {"type": ["string", "null"], "description": "停止理由（--status では止まっていなければ null）"},
           "worktree": {"type": ["string", "null"], "description": "止まった作業場所"},
           "approval": {
             "type": "object",
@@ -54,6 +55,8 @@
               "design_review": {"type": "object", "description": "設計の承認: strict はレビューの回数 rounds と最後の回の指摘 findings（形は workflow/run/review.schema.json の findings の 1 件）、レビューを省くモードは省いた理由 skipped"}
             }
           },
+          "started_at": {"type": ["string", "null"], "description": "--status: 最初の工程を始めた時刻（UTC の ISO 8601）。まだ始めていなければ null"},
+          "updated_at": {"type": "string", "description": "--status: 記録が最後に変わった時刻（UTC の ISO 8601）"},
           "lead_seconds": {"type": ["integer", "null"], "description": "--report: 最初の工程の始まりからマージの工程が通るまでの秒。通っていなければ null"},
           "steps": {"type": "object", "additionalProperties": {"type": "integer"}, "description": "--report: 工程（直す工程も）の id ごとの秒の合計"},
           "repairs": {"type": "integer", "description": "--report: AI が失敗を直した回数（前の起動の分を含む）"},
