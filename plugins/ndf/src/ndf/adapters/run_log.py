@@ -9,7 +9,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import logging
@@ -24,6 +23,8 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Mapping, MutableMapping, Optional
+
+from filelock import lock_descriptor
 
 from ndf import identity
 from ndf.adapters import secret_lines
@@ -245,7 +246,7 @@ def _string_slots(value: Any) -> list[tuple[Any, Any]]:
 def _append_line(path: Path, data: bytes) -> None:
     """排他の中で、書きかけの行を閉じてから 1 行を書き切る（並行する子と同じファイルへ書く）。"""
     with open(path, "a+b") as fh:
-        fcntl.flock(fh, fcntl.LOCK_EX)
+        lock_descriptor(fh.fileno())
         fh.seek(0, os.SEEK_END)
         if fh.tell():
             fh.seek(-1, os.SEEK_END)

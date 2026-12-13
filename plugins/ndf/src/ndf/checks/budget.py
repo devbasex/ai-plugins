@@ -49,7 +49,7 @@ DEP_NAME = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 
 @dataclass(frozen=True)
 class ReplaceableRule:
-    """置き換えの規則 1 件。`find` は構文木で見つける形、`exempt` は数えない保存先（プラグインの根からの相対）。"""
+    """置き換えの規則 1 件。`find` は構文木で見つける形、`exempt` は数えない保存先（プラグインの根からの相対。理由は規則のファイルが持つ）。"""
 
     key: str
     find: dict[str, Any]
@@ -233,13 +233,18 @@ def _joins(find: dict[str, Any]) -> Callable[[Any], bool]:
     return hit
 
 
+def _swallows(node: ast.AST) -> bool:
+    """例外を受けて続ける `try`（最後の文が `raise` でない `except` を持つ）か。すべて出し直す `try` は後始末だけで、再試行しない。"""
+    return isinstance(node, ast.Try) and any(h.body and not isinstance(h.body[-1], ast.Raise) for h in node.handlers)
+
+
 def _loops(find: dict[str, Any]) -> Callable[[Any], bool]:
-    """本体に `try` と、名前の最後が `callee` の呼び出しを持つ繰り返し（自作の打ち直し）。"""
+    """本体に、例外を受けて続ける `try` と、名前の最後が `callee` の呼び出しを持つ繰り返し（自作の再試行）。"""
 
     def hit(n: ast.For | ast.While) -> bool:
         inner = [x for stmt in n.body for x in ast.walk(stmt)]
         waits = any(isinstance(x, ast.Call) and _dotted(x.func).rsplit(".", 1)[-1] == find["callee"] for x in inner)
-        return waits and any(isinstance(x, ast.Try) for x in inner)
+        return waits and any(_swallows(x) for x in inner)
 
     return hit
 
@@ -263,7 +268,7 @@ def replaceable_rules() -> list[ReplaceableRule]:
     unknown = [k for k, item in table.items() if item["find"]["kind"] not in FINDERS]
     if unknown:
         raise CheckError(f"置き換えの規則の find が知らない種類: {', '.join(unknown)}")
-    return [ReplaceableRule(k, v["find"], v["replace_with"], frozenset(v["exempt"])) for k, v in table.items()]
+    return [ReplaceableRule(k, v["find"], v["replace_with"], frozenset(v["exempt"].keys())) for k, v in table.items()]
 
 
 def replaceable_hits(scope: Scope) -> list[Finding]:

@@ -8,9 +8,10 @@
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import os
 from collections.abc import Iterator
+
+from filelock import lock_descriptor
 
 from ndf import identity
 from ndf.contracts import worker_paths
@@ -54,8 +55,5 @@ def _held(paths: worker_paths.ReportPaths) -> Iterator[None]:
 
 
 def _try_lock(fd: int) -> bool:
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:  # noqa: NDF401 ファイル: 別の追記が持っていれば取れなかったと返す
-        return False
-    return True
+    """待たずに排他を取る。別の追記が持っていれば偽。"""
+    return lock_descriptor(fd, blocking=False)

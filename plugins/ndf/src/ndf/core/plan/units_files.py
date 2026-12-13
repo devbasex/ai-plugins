@@ -18,6 +18,7 @@ from typing import Any, NamedTuple, Optional
 from ndf import contracts
 from ndf.adapters.git import END_OF_OPTIONS, Git
 from ndf.contracts import limits
+from ndf.core import mdtable
 from ndf.core.production_merge import PROJECT_FILE
 from ndf.core.plan import inputs_decide, issue_paths, queue_decide, review_units_decide
 from ndf.core.plan import units_decide as ud
@@ -682,8 +683,7 @@ def _newlines(text: str) -> str:
 
 
 def _markdown_table(head: Sequence[str], rows: Sequence[Sequence[str]]) -> list[str]:
-    lines = [head, ["---"] * len(head), *rows]
-    return [inputs_decide.pipe_row([inputs_decide.cell(c) for c in row]) for row in lines]
+    return mdtable.table([inputs_decide.cell(c) for c in head], [[inputs_decide.cell(c) for c in row] for row in rows])
 
 
 _ISSUE_INDEX: list[Any] = [(), {}]

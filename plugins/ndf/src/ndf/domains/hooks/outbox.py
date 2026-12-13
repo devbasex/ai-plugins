@@ -14,7 +14,6 @@ hook のエントリポイントは通信しない。通知は 1 件を 1 ファ
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import os
@@ -24,6 +23,8 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any, Mapping, Optional
+
+from filelock import lock_descriptor, unlock_descriptor
 
 from ndf.domains.hooks import tables
 
@@ -71,16 +72,14 @@ def try_lock(box: Path) -> Optional[int]:
     """送り手の錠を待たずに取る。取れたら fd、持たれていれば None。"""
     _private_dir(box)
     fd = os.open(lock_path(box), os.O_RDWR | os.O_CREAT, 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+    if not lock_descriptor(fd, blocking=False):
         os.close(fd)
         return None
     return fd
 
 
 def release(fd: int) -> None:
-    fcntl.flock(fd, fcntl.LOCK_UN)
+    unlock_descriptor(fd)
     os.close(fd)
 
 

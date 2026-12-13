@@ -18,6 +18,7 @@ from typing import Any, NamedTuple
 from ndf import contracts, identity
 from ndf.checks.model import CheckError
 from ndf.checks.spec_args import Arg, ArgTree
+from ndf.core import mdtable
 from ndf.checks.spec_model import (
     CALLER_FIRST,
     CONTRACTS,
@@ -73,9 +74,7 @@ def md_table(header: list[str], rows: list[list[str]]) -> str:
     def cell(text: str) -> str:
         return text.replace("|", "\\|").replace("\n", " ") if text else NONE
 
-    lines = ["| " + " | ".join(header) + " |", "| " + " | ".join("---" for _ in header) + " |"]
-    lines += ["| " + " | ".join(cell(c) for c in row) + " |" for row in rows]
-    return "\n".join(lines) + "\n"
+    return "\n".join(mdtable.table(header, [[cell(c) for c in row] for row in rows])) + "\n"
 
 
 def dumps(obj: Any) -> str:

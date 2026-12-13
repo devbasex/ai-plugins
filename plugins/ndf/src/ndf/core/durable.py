@@ -634,25 +634,16 @@ def prepare_store(root: Path, now: datetime | None = None) -> StoreReady:
     now = now or datetime.now(UTC)
     if root in _held_stores:
         return StoreReady(root)
-    retired_to: Path | None = None
-    pending_count = 0
-    busy: tuple[Path, ...] = (locks.store_lock_path(root),)
-    attempt = 0
-    while True:
-        if _hold_if_current(root):
-            return StoreReady(root, retired_to, pending_count)
-        if attempt >= limits.value(PREPARE, "attempts"):
-            raise StoreInUse(f"保存先の形の番号をそろえられない（ほかのプロセスが使っている）: {root}", busy)
-        attempt += 1
-        try:
-            moved = _align_store(root, now)
-        except StoreInUse as exc:
-            busy = exc.paths
-            time.sleep(0.05 * attempt)
-            continue
-        if moved is not None:
-            retired_to = moved
-            pending_count = _report_retired(root, moved)
+    seen = StoreReady(root)
+
+    def align() -> None:
+        nonlocal seen
+        moved = _align_store(root, now)
+        seen = seen if moved is None else StoreReady(root, moved, _report_retired(root, moved))
+
+    message = f"保存先の形の番号をそろえられない（ほかのプロセスが使っている）: {root}"
+    attempts = int(limits.value(PREPARE, "attempts"))
+    return locks.retry_in_use(lambda: seen if _hold_if_current(root) else None, align, attempts, message, (locks.store_lock_path(root),))
 
 
 def hold_existing_store(root: Path, keep: bool = True, wait: bool = True) -> bool | IO[str]:

@@ -21,7 +21,6 @@ PR を巻き直す（閉じて新しい番号で出し直す）と、状態フ�
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import json
 import os
 import re
@@ -32,6 +31,8 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
+
+from filelock import lock_descriptor, unlock_descriptor
 
 from ndf.contracts import limits
 from ndf.core import places
@@ -336,17 +337,13 @@ def _owner(path: Path) -> str:
 
 def _flock_until(fd: int, path: Path, pr: int, deadline: float, clock: Callable[[], float], sleep: Callable[[float], None]) -> None:
     """開いたロックのファイルの排他を、取れるか上限の時刻まで取り直す。上限を過ぎたらファイルを閉じて `LockTimeout`。"""
-    while True:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return
-        except BlockingIOError:
-            if clock() >= deadline:
-                os.close(fd)
-                raise LockTimeout(
-                    f"PR #{pr} の状態のロック {path} を待つ上限を過ぎた（オーナー: {_owner(path)}）。"
-                    "オーナーの処理が終わってから同じコマンドを打ち直す"
-                ) from None
+    while not lock_descriptor(fd, blocking=False):
+        if clock() >= deadline:
+            os.close(fd)
+            raise LockTimeout(
+                f"PR #{pr} の状態のロック {path} を待つ上限を過ぎた（オーナー: {_owner(path)}）。"
+                "オーナーの処理が終わってから同じコマンドを打ち直す"
+            )
         sleep(LOCK_POLL)
 
 
@@ -368,7 +365,7 @@ def _take_lock(path: Path, pr: int, deadline: float, clock: Callable[[], float],
 
 
 def _release(fd: int) -> None:
-    fcntl.flock(fd, fcntl.LOCK_UN)
+    unlock_descriptor(fd)
     os.close(fd)
 
 
@@ -490,9 +487,7 @@ def _try_lock(path: Path) -> Optional[int]:
         return None
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+    if not lock_descriptor(fd, blocking=False):
         os.close(fd)
         return None
     return fd

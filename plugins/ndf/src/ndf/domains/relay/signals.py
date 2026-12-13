@@ -31,7 +31,6 @@ hook の経路へ入れない）。
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import re
@@ -41,6 +40,8 @@ from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, NamedTuple, Optional, Union
+
+from filelock import lock_descriptor, unlock_descriptor
 
 from ndf import identity
 
@@ -207,16 +208,16 @@ def now_iso() -> str:
 
 
 def lock(fd: int, wait: float) -> bool:
-    """`flock` の排他を `wait` 秒まで取りにいく。取れたら真。"""
+    """`fd` の排他（filelock の記述子のロック）を `wait` 秒まで取りにいく。取れたら真。
+
+    filelock の記述子のロックは待つ上限を持たないので、待たずに取る試しを上限の時刻まで繰り返す。
+    """
     deadline = time.monotonic() + wait
-    while True:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return True
-        except BlockingIOError:
-            if time.monotonic() >= deadline:
-                return False
-            time.sleep(0.01)
+    while not lock_descriptor(fd, blocking=False):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.01)
+    return True
 
 
 @contextmanager
@@ -229,7 +230,7 @@ def held(path: Path, wait: float) -> Iterator[bool]:
         yield got
     finally:
         if got:
-            fcntl.flock(fd, fcntl.LOCK_UN)
+            unlock_descriptor(fd)
         os.close(fd)
 
 
