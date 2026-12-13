@@ -115,9 +115,31 @@ def test_満たしていない受け入れ条件があれば_マージしても_
     assert "Closes" not in outside.bodies[0] and "- 見直しの表を Issue に残す" in outside.bodies[0]
 
 
-def _with_phase(main: Path, phase: str) -> None:
+def _with_phase(main: Path, phase: str, branch: str = "main") -> None:
+    """フェーズをメインディレクトリでコミットし、宛て先のブランチ `branch` へ push する（`ndf run` は宛て先の設定を読む）。"""
     path = main / ".ndf/project.json"
     path.write_text(json.dumps({**json.loads(path.read_text()), "phase": phase}))
+    git(main, "commit", "-qam", f"フェーズ {phase}")
+    git(main, "push", "-q", "origin", f"HEAD:refs/heads/{branch}")
+
+
+def test_宛て先のブランチにだけ_initial_があればメインディレクトリが古くても_prototype_を通る(repo: Path, tmp_path: Path) -> None:
+    other = tmp_path / "other"
+    git(tmp_path, "clone", "-q", str(tmp_path / "origin.git"), str(other))
+    _with_phase(other, "initial")  # メインディレクトリは取得せず、宛て先より古いまま
+    assert "phase" not in json.loads((repo / ".ndf/project.json").read_text())
+    outside = Fake(repo)
+    data = run_with_mode(repo, outside)
+    assert (data["status"], data["mode"], data["mode_reason"]) == ("done", "prototype", "フェーズが初期開発")
+    assert "mode" not in outside.calls
+
+
+def test_メインディレクトリにだけ_initial_があっても宛て先の設定に従い_AI_がモードを選ぶ(repo: Path) -> None:
+    path = repo / ".ndf/project.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "phase": "initial"}))  # コミットせず、宛て先には無い
+    outside = Fake(repo)
+    data = run_with_mode(repo, outside)
+    assert (outside.calls[0], data["mode_reason"]) == ("mode", "選んだ理由")
 
 
 def run_with_mode(main: Path, outside: Fake, number: int = 7) -> dict:

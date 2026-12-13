@@ -94,12 +94,12 @@ def test_初期開発とフェーズの無いリポジトリでは止まらな�
 
 
 def test_本番でない開発のブランチへのマージでは止まらない(repo: Path) -> None:
+    outside = _light(repo, "production")
     project = json.loads((repo / ".ndf/project.json").read_text())
     project["branch_strategy"] = section("web-develop")  # branches.base が develop、本番は main
     (repo / ".ndf/project.json").write_text(json.dumps(project))
     git(repo, "commit", "-qam", "develop の始め")
     git(repo, "push", "-q", "origin", "HEAD:refs/heads/develop")
-    outside = _light(repo, "production")
     data = run_with_mode(repo, outside)
     assert (data["status"], data["base"]) == ("done", "develop")
     assert "approval" not in data

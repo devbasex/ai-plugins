@@ -8,12 +8,10 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from ndf.adapters import github
 from ndf.adapters.github_pulls import pull_url
-from ndf.core import branch_strategy
 from ndf.domains.run.reviews import review_line
 
 # 承認を置かないフェーズ（初期開発）。フェーズの無いリポジトリでも置かない
@@ -23,9 +21,8 @@ NO_RISK = "未検証の危険: 残したレビューの指摘・満たしてい�
 NO_DEPLOY = "検証環境で確かめた結果は無い（理由は risks）"
 
 
-def guarded(main: Path) -> bool:
-    """フェーズが運用中（初期開発でない設定済みのフェーズ）なら真。"""
-    phase = branch_strategy.repo_phase(main)
+def guarded(phase: Optional[str]) -> bool:
+    """フェーズ `phase` が運用中（初期開発でない設定済みのフェーズ）なら真。"""
     return phase is not None and phase != INITIAL
 
 

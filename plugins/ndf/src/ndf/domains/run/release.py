@@ -200,7 +200,7 @@ def _remove_place(run: _Run, path: Path) -> None:
 
 def _hold_for_approval(run: _Run, repo: Path, pull: github.Pull, approve: bool) -> None:
     """運用中のフェーズで、開発のブランチから本番ブランチへ入る版上げの PR は、承認した先頭でなければ `ApprovalWaiting` で止まる。"""
-    if run.source == run.target or not gate.guarded(repo):
+    if run.source == run.target or not gate.guarded(branch_strategy.repo_phase(repo)):
         return
     folder = places.prepare("ndf-run", run.git.workdir())
     path = folder / APPROVAL_FILE
