@@ -310,6 +310,28 @@
             "base": {
               "type": "string",
               "minLength": 1
+            },
+            "verify": {
+              "type": "array",
+              "description": "検証ブランチ（#5784）。ndf run はモードの工程の定義の verify の工程で、作業ブランチのコミットを cherry-pick した PR をそれぞれへ出してマージし、deploy の workflow がそのマージのコミットで通るまで待つ。deploy が無ければデプロイを待たない",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "branch"
+                ],
+                "properties": {
+                  "branch": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "deploy": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "検証環境へデプロイする GitHub Actions の workflow のファイル名。検証ブランチへの push で起動する"
+                  }
+                }
+              }
             }
           }
         },
