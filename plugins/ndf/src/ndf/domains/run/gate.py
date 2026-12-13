@@ -3,6 +3,8 @@
 運用中のフェーズ（`early`・`production`）だけで、本番ブランチへのマージの前に人の承認を取る。初期開発（`initial`）では置かない。
 材料は、含む PR・検証環境での確かめの結果（検証ブランチのデプロイの URL）・未検証の危険で、無い材料は「無し」でなく名前で書く。
 人が一度で判断でき、空の欄を「問題なし」と読まないようにするためである（11 系の `ndf-release-approval-materials.md` を継承）。
+承認の工程（`approve_merge`）は承認した先頭を記録の `merge_approved_head` に残し、マージの工程はその先頭でだけマージする。
+先頭が進んでいれば `hold_to_approved` が `Unapproved` を上げて承認へ戻す。
 """
 
 from __future__ import annotations
@@ -11,7 +13,10 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
 from ndf.adapters import github
+from ndf.adapters.git import Git
 from ndf.adapters.github_pulls import pull_url
+from ndf.domains.run import destination
+from ndf.domains.run.flow import Job, Rejected, Unapproved, Waiting
 from ndf.domains.run.reviews import review_line
 
 # 承認を置かないフェーズ（初期開発）。フェーズの無いリポジトリでも置かない
@@ -110,3 +115,34 @@ def release_material(
         "deploys_checked": _named(deploys, NO_DEPLOY),
         "risks": _named(risks, NO_RISK),
     }
+
+
+def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
+    """運用中のフェーズで本番ブランチへマージする前に、承認を待つ。承認した先頭（記録の `merge_approved_head`）がそのままなら、もう一度は求めない。
+
+    回答の後に作業ブランチの先頭が、止まったときに見せた先頭（記録の `approval.head`）から進んでいれば、承認にせず、もう一度承認を求める。"""
+    if not guarded(destination.base_phase(job)) or job.data["base"] != destination.production(job):
+        return
+    head = Git(job.tree).rev_parse("HEAD")
+    if job.data.get("merge_approved_head") == head:
+        return
+    targets = destination.verify_targets(job)
+    given = job.data.get("answer")
+    if given is None or given["step"] != step["id"]:
+        raise Waiting(merge_material(job.data, job.outside.repo, step["what"], head, targets))
+    job.save(answer=None)
+    if not given["approved"]:
+        raise Rejected(given["reason"] or "理由なし")
+    shown = job.data["approval"]["head"]
+    if shown != head:
+        job.save(reask=f"承認した {shown[:12]} の後に作業ブランチへコミットが足された（今の先頭は {head[:12]}）")
+        raise Waiting(merge_material(job.data, job.outside.repo, step["what"], head, targets))
+    job.save(merge_approved_head=head, reask=None)
+
+
+def hold_to_approved(job: Job, head: str) -> None:
+    """承認した先頭と違う先頭はマージしない。承認を消して `Unapproved` で承認の工程へ戻る。"""
+    approved = job.data.get("merge_approved_head")
+    if approved is not None and approved != head:
+        job.save(merge_approved_head=None, reask=f"承認した {approved[:12]} の後に作業ブランチの先頭が {head[:12]} に進んだ")
+        raise Unapproved(job.data["reask"])

@@ -4,8 +4,7 @@
 作業場所を作る前に、設定の `workflow.commit_tools` の道具が PATH にあるかと、ディスクの空きを確かめて足りなければ空きを作り（`room.ensure_room`）、作った後は `.venv` を uv のキャッシュと共有する（`uv_share`）。
 作業場所で打つコマンド（依存の用意・検査）と AI には、リポジトリごとに違う `COMPOSE_PROJECT_NAME` を渡す（`compose`。#5862）。
 承認の工程（`approve`）は、記録に回答が無ければ、何を承認するかと読む材料（設計の要約と差分、PR があればその URL、設計のレビューの結果か省いた理由）を持って止まる。
-本番へのマージの承認（`approve_merge`。運用中のフェーズで本番ブランチへマージするときだけ）は、承認した先頭を記録の `merge_approved_head` に残し、
-マージ（`merge`）はその先頭でだけマージする。先頭が進んでいれば `Unapproved` で承認へ戻る（#5851）。
+本番へのマージの承認（`approve_merge`）と、承認した先頭でだけマージする確かめは `gate` が持つ（#5851）。
 """
 
 from __future__ import annotations
@@ -21,7 +20,8 @@ from ndf.adapters.github_pulls import pull_url
 from ndf.core import json_pointer, places, uv_share
 from ndf.domains.run import compose, destination, gate, order, reviews, room
 from ndf.domains.run.docs import design_chapters, docs
-from ndf.domains.run.flow import Action, Job, Rejected, Unapproved, Waiting, definition_file
+from ndf.domains.run.flow import Action, Job, Rejected, Waiting, definition_file
+from ndf.domains.run.gate import approve_merge
 from ndf.domains.run.outside import Answer, Behind, Conflict, Failed
 from ndf.domains.worktree import deps
 from ndf.testing import means
@@ -44,12 +44,6 @@ def check_commands(project: Mapping[str, Any]) -> list[str]:
     """手元で流す検査。静的解析は必ず流し、テストの全体は、任せられる CI が無いときだけ流す（`means.decide`）。"""
     lint = [s["command"] for s in json_pointer.value_of(project, SUITES, []) if s.get("kind") == "lint"]
     return [*lint, *(command for _, command in means.decide(project).suites)]
-
-
-def _declared_commit(job: Job) -> Optional[str]:
-    """PR をマージする方式。宛て先のブランチのブランチ戦略の設定の `merge.commit`、設定が無ければ None（基底のブランチで許された方式から選ぶ）。"""
-    strategy = destination.base_strategy(job)
-    return strategy.merge_commit if strategy is not None else None
 
 
 def choose_mode(job: Job, step: Mapping[str, Any]) -> str:
@@ -171,49 +165,6 @@ def _approval_material(job: Job) -> dict[str, Any]:
     return {"summary": data.get("design"), "diff": git.run("diff", "HEAD")}
 
 
-def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """運用中のフェーズで本番ブランチへマージする前に、承認を待つ。承認した先頭（記録の `merge_approved_head`）がそのままなら、もう一度は求めない。
-
-    回答の後に作業ブランチの先頭が、止まったときに見せた先頭（記録の `approval.head`）から進んでいれば、承認にせず、もう一度承認を求める。"""
-    if not gate.guarded(destination.base_phase(job)) or job.data["base"] != _production_of(job):
-        return
-    head = Git(job.tree).rev_parse("HEAD")
-    if job.data.get("merge_approved_head") == head:
-        return
-    targets = _verify_targets(job)
-    given = job.data.get("answer")
-    if given is None or given["step"] != step["id"]:
-        raise Waiting(gate.merge_material(job.data, job.outside.repo, step["what"], head, targets))
-    job.save(answer=None)
-    if not given["approved"]:
-        raise Rejected(given["reason"] or "理由なし")
-    shown = job.data["approval"]["head"]
-    if shown != head:
-        job.save(reask=f"承認した {shown[:12]} の後に作業ブランチへコミットが足された（今の先頭は {head[:12]}）")
-        raise Waiting(gate.merge_material(job.data, job.outside.repo, step["what"], head, targets))
-    job.save(merge_approved_head=head, reask=None)
-
-
-def _production_of(job: Job) -> str:
-    """本番ブランチ。ブランチ戦略の設定が無ければ、開発のブランチ（リモートの既定ブランチ）がそのまま本番へ届く。"""
-    found = destination.base_strategy(job)
-    return str(job.data["base"]) if found is None else found.production
-
-
-def _verify_targets(job: Job) -> list[str]:
-    """設定の検証ブランチの名前。ブランチ戦略の設定が無ければ空。"""
-    found = destination.base_strategy(job)
-    return [] if found is None else [t["branch"] for t in found.verify_branches]
-
-
-def _hold_to_approved(job: Job, head: str) -> None:
-    """承認した先頭と違う先頭はマージしない。承認を消して `Unapproved` で承認の工程へ戻る。"""
-    approved = job.data.get("merge_approved_head")
-    if approved is not None and approved != head:
-        job.save(merge_approved_head=None, reask=f"承認した {approved[:12]} の後に作業ブランチの先頭が {head[:12]} に進んだ")
-        raise Unapproved(job.data["reask"])
-
-
 def check(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     tree = job.tree
     git = Git(tree)
@@ -333,9 +284,9 @@ def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         order.wait_turn(job, files, step["seconds"], step["interval"])
         try:
             head = Git(tree).run("rev-parse", "HEAD").strip()
-            _hold_to_approved(job, head)  # 承認した先頭を expect_head にしてマージする
+            gate.hold_to_approved(job, head)  # 承認した先頭を expect_head にしてマージする
             checks = means.decide(_config_in(tree)).required
-            job.outside.merge(job.data["pr"], head, checks, step["seconds"], step["interval"], _declared_commit(job))
+            job.outside.merge(job.data["pr"], head, checks, step["seconds"], step["interval"], destination.merge_commit(job))
             break
         except Behind as behind:
             job.say(f"{behind} → マージ先を作業場所へマージする")
