@@ -29,6 +29,7 @@ class Fake(Outside):
         self.failing = 0
         self.merge_errors: list[Exception] = []
         self.bases: list[str] = []
+        self.heads: list[str] = []
 
     def ask(self, prompt: str, worktree: Path, seconds: float) -> Answer:
         self.calls.append("ask")
@@ -53,8 +54,9 @@ class Fake(Outside):
         assert f"Closes #{branch.removeprefix('run/')}" in body
         return 70
 
-    def merge(self, pr: int, checks: object, seconds: float, interval: float) -> None:
+    def merge(self, pr: int, head: str, checks: object, seconds: float, interval: float) -> None:
         self.calls.append("merge")
+        self.heads.append(head)
         if self.merge_errors:
             raise self.merge_errors.pop(0)
 
@@ -221,6 +223,49 @@ def _merged_tree(main: Path, branch: str) -> tuple[Path, Pull]:
     return tree, Pull(1, "closed", True, head, branch, "main", "", "clean", "u", "MEMBER", closed_at="2026-12-01T00:00:00Z")
 
 
+def test_下書きを_AI_に渡して一式へ写させ_同じ_PR_で消す(repo: Path) -> None:
+    detail = repo / "docs/app/detail"
+    detail.mkdir(parents=True)
+    (detail / "one.md").write_text('---\ncovers: ["src/**"]\n---\n# one\n')
+    for path in ("issues/7/requirements.md", "issues/7-8/design.md", "issues/70/design.md"):
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text("使用量ログを残す\n")
+    (repo / ".ndf/glossary.json").write_text(json.dumps({"source": "glossary.json", "document": "docs/words.md"}))
+    terms = [{"context": "c", "term": "使用量ログ", "meaning": "m", "pending_source": "issues/7/requirements.md"}]
+    (repo / "glossary.json").write_text(json.dumps({"contexts": [{"id": "c", "name": "c"}], "terms": terms}, ensure_ascii=False))
+    git(repo, "add", "-A")
+    git(repo, "commit", "-m", "下書き")
+    git(repo, "push")
+    outside = Fake(repo)
+
+    def ask(prompt: str, worktree: Path, seconds: float) -> Answer:
+        if outside.prompts:  # 文書の工程: 下書きの決まったことを一式へ写す
+            (worktree / "docs/app/detail/one.md").write_text("# one\n使用量ログを残す\n")
+        return Fake.ask(outside, prompt, worktree, seconds)
+
+    folder = repo / ".ndf/run"
+    folder.mkdir(exist_ok=True)
+    job = flow.Job.open(7, folder, repo, outside)
+    shown: dict[str, str] = {}
+
+    def create_pr(branch: str, base: str, title: str, body: str) -> int:  # PR を出す時点のコミットの中身を残す
+        worktree = Path(job.data["worktree"])
+        shown["tracked"] = git(worktree, "ls-tree", "-r", "--name-only", "HEAD")
+        shown["glossary"] = git(worktree, "show", "HEAD:glossary.json")
+        return 70
+
+    outside.ask, outside.create_pr = ask, create_pr  # type: ignore[method-assign]
+    flow.drive(job, flow.load("prototype"), steps.ACTIONS)
+    assert job.data["status"] == "done", job.data.get("reason")
+    assert "- issues/7/requirements.md\n- issues/7-8/design.md\n" in outside.prompts[1]
+    assert "issues/70" not in outside.prompts[1]
+    tracked = shown["tracked"].splitlines()
+    assert "docs/app/detail/one.md" in tracked and "docs/words.md" in tracked
+    assert [p for p in tracked if p.startswith("issues/")] == ["issues/70/design.md"]  # 別の Issue の下書きは残す
+    glossary = json.loads(shown["glossary"])
+    assert glossary["terms"][0]["source"] == "docs/app/detail/one.md" and "pending_source" not in glossary["terms"][0]
+
+
 def test_サブコマンドは始めに片付けてから進め_結果_JSON_で_ok_を返す(
     repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -274,3 +319,24 @@ def test_マージまで通っていない_Issue_は時間を出さない(repo: 
     row = report.row(drive(repo, outside), "merge")
     assert (row["lead_seconds"], row["result"]) == (None, "stopped")
     assert report.release_note([row], [70]) == ""
+
+
+def test_push_の直後に古い_HEAD_が返っても_push_した_HEAD_でマージする(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from ndf.domains.run import outside as outside_mod
+
+    reads = iter(["old", "old", "new"])
+    merged: list[str] = []
+    hub = SimpleNamespace(
+        pull=lambda pr: SimpleNamespace(merged=False, head_sha=next(reads, "new")),
+        in_merge_queue=lambda pr: False,
+        merge=lambda pr, expect_head: merged.append(expect_head) or SimpleNamespace(merged=True, behind=False, kind="merged", detail=""),
+    )
+    out = Outside(Path("."), "o/r", "Read")
+    monkeypatch.setattr(out, "_hub", lambda: hub)
+    monkeypatch.setattr(out, "_await_checks", lambda *a: None)
+    monkeypatch.setattr(out, "_await_queue", lambda *a: None)
+    monkeypatch.setattr(outside_mod.time, "sleep", lambda s: None)
+    out.merge(70, "new", [], 60, 1)
+    assert merged == ["new"]  # 古い HEAD を前提にマージしない
