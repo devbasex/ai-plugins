@@ -50,7 +50,12 @@ class NotWaiting(ValueError):
 
 
 def load(name: str) -> dict[str, Any]:
-    return contracts.load_json(f"workflow/run/{name}.json")
+    return contracts.load_json(definition_file(f"{name}.json"))
+
+
+def definition_file(name: str) -> str:
+    """工程の定義と同じフォルダのファイル `name`（定義・指示・回答の形）。"""
+    return f"workflow/run/{name}"
 
 
 @dataclass
@@ -76,6 +81,22 @@ class Job:
 
     def say(self, text: str) -> None:
         print(f"#{self.number} {text}", file=sys.stderr, flush=True)
+
+    @property
+    def tree(self) -> Path:
+        """作業場所（`prepare` の工程が記録に残す）。"""
+        return Path(self.data["worktree"])
+
+    def charge(self, usd: float, **values: Any) -> None:
+        """AI の費用 `usd` を記録の `usd` へ足し、ほかの値と一緒に残す。"""
+        self.save(usd=round(self.data["usd"] + usd, 4), **values)
+
+    def prompt(self, step: Mapping[str, Any], **values: Any) -> str:
+        """工程の指示（`step` の `prompt`）へ、Issue の番号・題・本文と `values` を差し込む。"""
+        issue = self.outside.issue(self.number)
+        return contracts.load_text(definition_file(step["prompt"])).format(
+            number=self.number, title=issue["title"], body=issue["body"], **values
+        )
 
 
 def answer(job: Job, approved: bool, reason: Optional[str] = None) -> None:
