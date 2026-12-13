@@ -32,15 +32,18 @@ class Fake(Outside):
         self.summary = "要約"
         self.unmet: tuple[str, ...] = ()
         self.findings: list[list[dict]] = []  # レビューの回ごとの指摘。尽きたら指摘なし
+        self.envs: list[Optional[dict]] = []  # AI と検査へ渡した環境
 
-    def ask(self, prompt: str, worktree: Path, seconds: float) -> Answer:
+    def ask(self, prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
         self.calls.append("ask")
+        self.envs.append(env)
         self.prompts.append(prompt)
         (worktree / "a.txt").write_text(f"{len(self.prompts)}\n")
         return Answer(self.summary, "題", 0.5, self.unmet)
 
-    def command(self, command: str, worktree: Path, seconds: float) -> Optional[str]:
+    def command(self, command: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Optional[str]:
         self.calls.append("check")
+        self.envs.append(env)
         self.failing -= 1
         return "だめな所" if self.failing >= 0 else None
 
@@ -92,6 +95,28 @@ def test_最後まで通る(repo: Path) -> None:
     assert data["docs"] == "文書の一式が無い"
     assert "本文 {そのまま}" in outside.prompts[0]
     assert not Path(data["worktree"]).exists()
+
+
+def test_作業場所の依存の用意と_AI_と検査へ_リポジトリごとの_compose_のプロジェクト名を渡す(repo: Path, tmp_path: Path) -> None:
+    seen = tmp_path / "seen"
+    (repo / ".ndf/worktree.json").write_text(json.dumps({"version": 1, "deps": {"run": [f'echo "$COMPOSE_PROJECT_NAME" > {seen}']}}))
+    git(repo, "add", "-A")
+    git(repo, "commit", "-m", "deps")
+    git(repo, "push")
+    outside = Fake(repo)
+    assert drive(repo, outside, number=84)["status"] == "done"
+    assert seen.read_text() == "r-run-84\n"  # 依存の用意
+    assert outside.envs == [{"COMPOSE_PROJECT_NAME": "r-run-84"}] * 2  # AI と検査
+
+
+def test_作業場所の_compose_のプロジェクト名は_リポジトリが決めていればそれを使う(repo: Path) -> None:
+    (repo / "compose.yaml").write_text("name: mine\nservices: {}\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-m", "compose")
+    git(repo, "push")
+    outside = Fake(repo)
+    drive(repo, outside)
+    assert outside.envs == [{}, {}]
 
 
 def test_満たしていない受け入れ条件があれば_マージしても_Issue_を閉じず_items_に残りを出す(
@@ -442,12 +467,12 @@ def test_マージ先との衝突は_AI_が直してからマージする(repo: 
     other = tmp_path / "other"
     git(tmp_path, "clone", str(tmp_path / "origin.git"), str(other))
 
-    def moved(*args: object) -> Answer:
+    def moved(*args: object, **kwargs: object) -> Answer:
         if not outside.prompts:  # 実装の間に、マージ先の同じ行が変わる
             (other / "a.txt").write_text("other\n")
             git(other, "commit", "-am", "別の変更")
             git(other, "push")
-        return Fake.ask(outside, *args)  # type: ignore[arg-type]
+        return Fake.ask(outside, *args, **kwargs)  # type: ignore[arg-type]
 
     outside.ask = moved  # type: ignore[method-assign]
     outside.merge_errors = [Behind("衝突")]
@@ -500,7 +525,7 @@ def test_変えたファイルから書き直す章を決めて_AI_に渡す(rep
     git(repo, "push")
     outside, bodies = Fake(repo), []
 
-    def ask(prompt: str, worktree: Path, seconds: float) -> Answer:
+    def ask(prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
         (worktree / "src/deep").mkdir(parents=True, exist_ok=True)
         (worktree / "src/deep/x.py").write_text("1\n")
         (worktree / "src/both.py").write_text("1\n")
@@ -560,7 +585,7 @@ def test_下書きを_AI_に渡して一式へ写させ_同じ_PR_で消す(repo
     git(repo, "push")
     outside = Fake(repo)
 
-    def ask(prompt: str, worktree: Path, seconds: float) -> Answer:
+    def ask(prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
         if outside.prompts:  # 文書の工程: 下書きの決まったことを一式へ写す
             (worktree / "docs/app/detail/one.md").write_text("# one\n使用量ログを残す\n")
         return Fake.ask(outside, prompt, worktree, seconds)
