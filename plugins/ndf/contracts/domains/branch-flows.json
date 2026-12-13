@@ -1,5 +1,5 @@
 {
-  "summary": "ブランチ戦略の設定（.ndf/project.json の branch_strategy。メインディレクトリから読む）のリリース方式。行は release_strategy の値（列 release_strategy）ごとで、設定の sprint の start・doc_prs・integrate はその行が許す値だけを取る。値の無い設定は default の行を使う。表に合わない設定は既定へ倒さずに止める。reviews は PR の種類（review_kinds）ごとのレビューの単位で、release は release_units が真の行だけが書ける",
+  "summary": "ブランチ戦略の設定（.ndf/project.json の branch_strategy。メインディレクトリから読む）のリリース方式。行は release_strategy の値（列 release_strategy）ごとで、設定の sprint の start・doc_prs・integrate はその行が許す値だけを取る。値の無い設定は default の行を使う。表に合わない設定は既定へ倒さずに止める",
   "owner": "D2（contracts/domains）",
   "columns": {
     "release_strategy": {"type": "string", "summary": "設定の release_strategy の値（本番へのリリース方式）。merge_base_branch はベースブランチを丸ごと本番へマージし、release_branch は本番チャネルから切ったリリースブランチで選んだスプリントブランチを出し、trunk はベースブランチと本番ブランチが同じでスプリントブランチを本番ブランチへ入れる"},
@@ -9,12 +9,11 @@
     "default": {"type": "boolean", "summary": "release_strategy の無い設定が使う行（1 行だけが真）。値は各列の先頭"},
     "keeps_sprint": {"type": "boolean", "summary": "スプリントブランチを本番チャネルに含まれるまで残す"},
     "release_from": {"type": "string", "summary": "リリースブランチを切る元。base はベースブランチ、production は本番チャネル"},
-    "release_units": {"type": "boolean", "summary": "リリースの単位（スプリントブランチ）を選んで集める。真の行だけが reviews の release を書け、pace の fast と並列開発計画のまとめたリリースを組めない"},
-    "review_kinds": {"type": "array", "summary": "reviews に書ける PR の種類"}
+    "release_units": {"type": "boolean", "summary": "リリースの単位（スプリントブランチ）を選んで集める。真の行は pace の fast と並列開発計画のまとめたリリースを組めない"}
   },
   "rows": [
-    {"id": "merge-base-branch", "release_strategy": "merge_base_branch", "start": ["base"], "doc_prs": ["base"], "integrate": ["check"], "default": true, "keeps_sprint": false, "release_from": "base", "release_units": false, "review_kinds": ["impl", "sprint", "design", "spec"]},
-    {"id": "release-branch", "release_strategy": "release_branch", "start": ["production"], "doc_prs": ["sprint"], "integrate": ["check"], "default": false, "keeps_sprint": true, "release_from": "production", "release_units": true, "review_kinds": ["impl", "sprint", "release", "design", "spec"]},
-    {"id": "trunk", "release_strategy": "trunk", "start": ["production"], "doc_prs": ["sprint"], "integrate": ["check", "release"], "default": false, "keeps_sprint": false, "release_from": "production", "release_units": false, "review_kinds": ["impl", "sprint", "design", "spec"]}
+    {"id": "merge-base-branch", "release_strategy": "merge_base_branch", "start": ["base"], "doc_prs": ["base"], "integrate": ["check"], "default": true, "keeps_sprint": false, "release_from": "base", "release_units": false},
+    {"id": "release-branch", "release_strategy": "release_branch", "start": ["production"], "doc_prs": ["sprint"], "integrate": ["check"], "default": false, "keeps_sprint": true, "release_from": "production", "release_units": true},
+    {"id": "trunk", "release_strategy": "trunk", "start": ["production"], "doc_prs": ["sprint"], "integrate": ["check", "release"], "default": false, "keeps_sprint": false, "release_from": "production", "release_units": false}
   ]
 }

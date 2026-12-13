@@ -25,6 +25,8 @@ covers:
   - "plugins/ndf/src/ndf/values.py"
   - "plugins/ndf/skills/ndf-policies/**"
   - "plugins/ndf/tests/domains/settings/**"
+  - "plugins/ndf/tests/domains/project/**"
+  - "plugins/ndf/tests/domains/test_branch_flows.py"
   - "plugins/ndf/tests/contracts/**"
   - "plugins/ndf/tests/core/test_places.py"
   - ".ndf/project.json"
@@ -111,5 +113,6 @@ flowchart LR
 - **停止理由は文でなく種類で返す。** 呼ぶ側が文を読んで判断すると、文の言い換えで動きが変わる
 - **表を 1 項目 1 ファイルに分ける。** 並行の変更が同じファイルで衝突しない
 - **設定の移行は、示す実行と書く実行に分ける。** 利用者が見ていない差分を書かない
+- **読み手の無い欄を設定に置かない。** 書いても振る舞いが変わらない欄は、効くと誤解させる。スキーマから外して書けば止め、改名表の消す行で `ndf settings migrate` が取り除く
 - **古い設定の形を読み続けない。** 使う人が限られる間は、移す方が単純である（[要求定義書のやらないこと](../requirements.md#やらないこと)）
 - **規約の文書は定義から作る。** 手で書いた一覧は、引数を足すたびにずれる

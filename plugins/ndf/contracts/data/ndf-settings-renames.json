@@ -67,14 +67,6 @@
       }
     },
     {
-      "id": "worktree-flow-reviews",
-      "file": "worktree",
-      "old": "/branch_flow/reviews",
-      "new_file": "project",
-      "new": "/branch_strategy/reviews",
-      "issue": 3672
-    },
-    {
       "id": "worktree-flow",
       "file": "worktree",
       "old": "/branch_flow",
@@ -221,6 +213,13 @@
       "old": "/branch_strategy/release/changelog_heading",
       "new": null,
       "issue": 4882
+    },
+    {
+      "id": "project-branch-strategy-reviews",
+      "file": "project",
+      "old": "/branch_strategy/reviews",
+      "new": null,
+      "issue": 3881
     },
     {
       "id": "review-limits-rounds",
