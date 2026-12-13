@@ -124,7 +124,8 @@ def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     tree = _tree_of(job)
     while True:
         try:
-            job.outside.merge(job.data["pr"], means.decide(_config_in(tree)).required, step["seconds"], step["interval"])
+            head = Git(tree).run("rev-parse", "HEAD").strip()
+            job.outside.merge(job.data["pr"], head, means.decide(_config_in(tree)).required, step["seconds"], step["interval"])
             return
         except Behind as behind:
             job.say(f"{behind} → マージ先を作業場所へマージする")

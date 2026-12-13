@@ -28,6 +28,7 @@ class Fake(Outside):
         self.failing = 0
         self.merge_errors: list[Exception] = []
         self.bases: list[str] = []
+        self.heads: list[str] = []
 
     def ask(self, prompt: str, worktree: Path, seconds: float) -> Answer:
         self.calls.append("ask")
@@ -52,8 +53,9 @@ class Fake(Outside):
         assert f"Closes #{branch.removeprefix('run/')}" in body
         return 70
 
-    def merge(self, pr: int, checks: object, seconds: float, interval: float) -> None:
+    def merge(self, pr: int, head: str, checks: object, seconds: float, interval: float) -> None:
         self.calls.append("merge")
+        self.heads.append(head)
         if self.merge_errors:
             raise self.merge_errors.pop(0)
 
@@ -239,3 +241,24 @@ def test_マージまで通っていない_Issue_は時間を出さない(repo: 
     row = report.row(drive(repo, outside), "merge")
     assert (row["lead_seconds"], row["result"]) == (None, "stopped")
     assert report.release_note([row], [70]) == ""
+
+
+def test_push_の直後に古い_HEAD_が返っても_push_した_HEAD_でマージする(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from ndf.domains.run import outside as outside_mod
+
+    reads = iter(["old", "old", "new"])
+    merged: list[str] = []
+    hub = SimpleNamespace(
+        pull=lambda pr: SimpleNamespace(merged=False, head_sha=next(reads, "new")),
+        in_merge_queue=lambda pr: False,
+        merge=lambda pr, expect_head: merged.append(expect_head) or SimpleNamespace(merged=True, behind=False, kind="merged", detail=""),
+    )
+    out = Outside(Path("."), "o/r", "Read")
+    monkeypatch.setattr(out, "_hub", lambda: hub)
+    monkeypatch.setattr(out, "_await_checks", lambda *a: None)
+    monkeypatch.setattr(out, "_await_queue", lambda *a: None)
+    monkeypatch.setattr(outside_mod.time, "sleep", lambda s: None)
+    out.merge(70, "new", [], 60, 1)
+    assert merged == ["new"]  # 古い HEAD を前提にマージしない

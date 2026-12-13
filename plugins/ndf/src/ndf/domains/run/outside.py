@@ -92,10 +92,19 @@ class Outside:
         found = hub.open_pulls_of_head(branch, 1)
         return found[0].number if found else hub.create_pull(branch, base, title, body)
 
-    def merge(self, pr: int, checks: Sequence[str], seconds: float, interval: float) -> None:
-        """必須のチェックを待ってマージし、merge queue ならマージされるまで待つ。先にマージ先を作業場所へマージする必要があれば `Behind`。"""
+    def merge(self, pr: int, head: str, checks: Sequence[str], seconds: float, interval: float) -> None:
+        """必須のチェックを待ってマージし、merge queue ならマージされるまで待つ。先にマージ先を作業場所へマージする必要があれば `Behind`。
+
+        `head` は作業場所から push した HEAD。push の直後は GitHub が古い HEAD を返すことがあり、その HEAD の CI を待って
+        マージすると断られるので、PR の HEAD が `head` になるまで読み直す。
+        """
         hub = self._hub()
-        pull = hub.pull(pr)
+        pull, deadline = hub.pull(pr), time.monotonic() + seconds
+        while not pull.merged and pull.head_sha != head:
+            if time.monotonic() >= deadline:
+                raise Failed(f"#{pr} は {head} を push したが、PR はまだ {pull.head_sha} を指している")
+            time.sleep(interval)
+            pull = hub.pull(pr)
         if pull.merged:
             return
         if not hub.in_merge_queue(pr):
