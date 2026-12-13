@@ -474,6 +474,8 @@ CD の形のバージョンは `main 1a2b3c4 → main 5d6e7f8` のようにリ�
   確認の値を付けて反映する）と、アプリと IaC が別のリポジトリにある変更の順序
 - [references/completion-check.md](references/completion-check.md) — 公開操作が済んだことの
   確かめ方のうち、形で変わらないもの。ログの扱い・待ちの上限・照会の間隔
+- [references/db-migration.md](references/db-migration.md) — DB の移行を流す場所・拡張してから縮める順序・
+  失敗したときの止め方と戻し方・破壊的な移行を人の承認へ回す設定
 - [references/release-steps.md](references/release-steps.md) — リポジトリが設定するリリースコマンドの
   書き方・リリース種別の値・終了コード
 - `/ndf:merged` — この工程の前に行うマージ後のクリーンアップ
