@@ -59,3 +59,30 @@ def test_起動した_ndf_run_が動いている間は前の回の止まりの�
         proc.kill()
         proc.wait()
     assert world.run_states("/repo", [4]) == {4: ("stopped", "前の回")}
+
+
+def test_材料は_Issue_ごとの最後の_ndf_run_の結果と_partial_の残りの条件と_進行を持つ(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hub = Hub()
+    body = "やること\n\n## 進行\n\n実機で確かめた\n\n## 別\n"
+    issue = {"number": 5, "title": "t", "labels": [], "body": body, "html_url": "https://github.com/o/r/issues/5"}
+    hub.pages = lambda path, params: [issue, {**issue, "number": 6, "body": "x", "html_url": "https://github.com/o/r/issues/6"}]  # type: ignore[attr-defined]
+    world = world_mod.World(1)
+    monkeypatch.setattr(world, "_hub", lambda main: hub)
+    monkeypatch.setattr(world, "_run_folder", lambda main: tmp_path)
+    rows = [
+        {"name": "#5", "result": "partial", "reason": None, "pr": 70, "unmet": ["実機で確かめる"]},
+        {"name": "#6", "result": "partial", "reason": None, "pr": 71, "unmet": ["a", "b"]},
+    ]
+    monkeypatch.setattr(
+        world_mod.report, "progress_rows", lambda folder, numbers=(): [r for r in rows if not numbers or int(r["name"][1:]) in numbers]
+    )
+    got = world.materials("/repo", {"last": None}, {"reasons": [], "metrics": None}, [])
+    assert got["issues"][0]["run"] == {"result": "partial", "pr": 70, "unmet": ["実機で確かめる"]}
+    assert got["issues"][0]["progress"] == "実機で確かめた"
+    assert got["verifying"] == [
+        {"issue": 5, "reason": "実機で確かめる", "progress": "実機で確かめた"},
+        {"issue": 6, "reason": "a / b", "progress": None},
+    ]
+    assert world.run_states("/repo", [6]) == {6: ("partial", "a / b")}

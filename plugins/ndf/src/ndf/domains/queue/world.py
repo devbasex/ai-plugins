@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from collections.abc import Mapping, Sequence
@@ -24,8 +25,9 @@ from ndf.core import places
 from ndf.domains.queue import trigger
 from ndf.domains.queue.plan import FINISHED
 from ndf.domains.release import ndf_settings
-from ndf.domains.run import children, debt, halt, report
+from ndf.domains.run import children, debt, flow, halt, report
 from ndf.domains.run.outside import Failed, Outside
+from ndf.progress import records
 
 PROMPT = "workflow/queue/judge.md"
 SCHEMA = "workflow/queue/judge.schema.json"
@@ -34,6 +36,8 @@ LIMIT = "queue.judge"
 BODY = 300
 # バージョンを出す `ndf run --release` を起動したときの、このプロセスの起動の表のキー
 RELEASE = 0
+# 残りの確かめが済んだことを人か AI が書く、Issue の本文の見出し `## 進行` の中身（#5906）
+_PROGRESS = re.compile(rf"^{re.escape(records.ISSUE_SECTION)}[ \t]*\n(.*?)(?=^## |\Z)", re.MULTILINE | re.DOTALL)
 
 
 def _search_time(at: str) -> str:
@@ -43,6 +47,17 @@ def _search_time(at: str) -> str:
 def _head(body: Optional[str]) -> Optional[str]:
     """本文の先頭（材料に載せる分）。本文が無ければ None。"""
     return body[:BODY] if body else None
+
+
+def progress_of(body: Optional[str]) -> Optional[str]:
+    """本文の `## 進行` の中身（次の `## ` の見出しまで）。見出しが無ければ None。"""
+    found = _PROGRESS.search(body) if body is not None else None
+    return None if found is None else found[1].strip()
+
+
+def unmet_text(row: Mapping[str, Any]) -> str:
+    """`partial` の記録に残った、満たしていない受け入れ条件を 1 つの文にする。"""
+    return " / ".join(row["unmet"])
 
 
 class World:
@@ -105,6 +120,8 @@ class World:
             proc = self._procs.get((main, number))
             if proc is not None and proc.poll() is None:
                 out[number] = ("running", None)
+            elif number in rows and rows[number]["result"] == flow.PARTIAL:
+                out[number] = (flow.PARTIAL, unmet_text(rows[number]))
             elif number in rows:
                 out[number] = (rows[number]["result"], rows[number]["reason"])
             else:
@@ -122,12 +139,29 @@ class World:
                     print(f"#{number} の子を止められない: {exc}", file=sys.stderr, flush=True)
 
     def materials(self, main: str, entry: Mapping[str, Any], looked: Mapping[str, Any], wishes: Sequence[Any]) -> dict[str, Any]:
+        """判断の材料。Issue ごとに最後の `ndf run` の結果（`partial` なら満たしていない受け入れ条件）と本文の `## 進行` を添え、
+        `partial` で終わった開いている Issue を `verifying`（確かめ待ち。`## 進行` があれば確かめが済んだ）に並べる（#5906）。"""
         hub = self._hub(main)
-        issues = [
-            {"number": i["number"], "title": i["title"], "labels": [label["name"] for label in i["labels"]], "body": _head(i["body"])}
-            for i in hub.pages(f"/repos/{hub.repo}/issues", {"state": "open", "per_page": 100})
-            if i["html_url"].rsplit("/", 2)[-2] == "issues"  # 一覧は PR も返す
-        ]
+        rows = {int(r["name"][1:]): r for r in report.progress_rows(self._run_folder(main))}
+        issues: list[dict[str, Any]] = []
+        verifying: list[dict[str, Any]] = []
+        for i in hub.pages(f"/repos/{hub.repo}/issues", {"state": "open", "per_page": 100}):
+            if i["html_url"].rsplit("/", 2)[-2] != "issues":  # 一覧は PR も返す
+                continue
+            labels = [label["name"] for label in i["labels"]]
+            item = {
+                "number": i["number"],
+                "title": i["title"],
+                "labels": labels,
+                "body": _head(i["body"]),
+                "progress": progress_of(i["body"]),
+            }
+            row = rows.get(i["number"])
+            if row is not None:
+                item["run"] = {"result": row["result"], "pr": row["pr"], **({"unmet": row["unmet"]} if "unmet" in row else {})}
+                if row["result"] == flow.PARTIAL:
+                    verifying.append({"issue": i["number"], "reason": unmet_text(row), "progress": item["progress"]})
+            issues.append(item)
         merged: list[dict[str, Any]] = []
         if entry["last"] is not None:
             _git, base, _tip = self._base(main)
@@ -139,10 +173,11 @@ class World:
             "reasons": looked["reasons"],
             "metrics": looked["metrics"],
             "wishes": [w["text"] for w in wishes],
-            "plan": {k: entry.get(k) for k in ("queue", "running", "stuck", "asks", "release_ask")},
+            "plan": {k: entry.get(k) for k in ("queue", "running", "stuck", "asks", "release_ask", "verifying")},
             "issues": issues,
             "merged_pulls": merged,
             "runs": runs,
+            "verifying": verifying,
         }
 
     def judge(self, main: str, materials: Mapping[str, Any]) -> tuple[dict[str, Any], float]:

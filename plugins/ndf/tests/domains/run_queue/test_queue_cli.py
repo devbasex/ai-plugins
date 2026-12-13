@@ -88,3 +88,16 @@ def test_minor_の版上げの質問が状態に出て_ask_で回答するとそ
     with capsys.disabled():
         plan.turn(folder, world)
     assert [c for c in world.calls if c[0] in ("launch", "release")] == [("release", "minor"), ("launch", 2)]
+
+
+def test_状態に確かめ待ちの_Issue_と残りの条件が出る(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    folder = places.prepare("ndf-queue", repo)
+    world = Fake([answer(queue=[1]), answer(close=[{"issue": 1, "why": "done", "evidence": "実装がある"}])], concurrency=1)
+    with capsys.disabled():
+        plan.turn(folder, world, [str(repo)])
+        world.states[1] = ("partial", "実機で確かめる")
+        plan.turn(folder, world)
+    record.stop_dbos()
+    assert queue_cli.main(["--status"]) == 0
+    items = _last(capsys)["items"]
+    assert [(i["name"], i["result"], i["reason"]) for i in items] == [("#1", "verifying", "実機で確かめる")]
