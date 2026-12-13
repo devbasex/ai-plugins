@@ -221,6 +221,11 @@ def is_ndf(entry: Mapping[str, Any]) -> bool:
     )
 
 
+def install_root(entry: Mapping[str, Any]) -> Path:
+    """有効な NDF の導入の行（`is_ndf`）の導入先（プラグインの根）。"""
+    return Path(entry["installPath"])
+
+
 def marketplace_of(plugin_id: str) -> str:
     """登録の ID（`<名前>@<マーケットプレイス>`）のマーケットプレイス名（最初の `@` の後ろ）。"""
     return plugin_id.split("@", 1)[1]

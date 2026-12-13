@@ -51,8 +51,15 @@ def test_loop_gives_up_after_limit(tmp_path: Path) -> None:
 
 def test_relaunch_code_does_not_count_toward_limit(tmp_path: Path) -> None:
     limit = int(detach.limits.value(detach.LIMIT, "count"))
-    exe = _fake(tmp_path, f'if [ "$n" -le {limit + 2} ]; then exit {exit_codes.code_of("relaunch")}; fi\nexit 0')
+    handed = f'printf %s "$0" > "{tmp_path}/mark.json{detach.NEXT}"; '  # 新しいバージョンの bin/ndf として自分を渡す
+    exe = _fake(tmp_path, f'if [ "$n" -le {limit + 2} ]; then {handed}exit {exit_codes.code_of("relaunch")}; fi\nexit 0')
     assert len(_loop(tmp_path, exe)) == limit + 3
+
+
+def test_relaunch_code_without_new_entry_counts_as_abnormal(tmp_path: Path) -> None:
+    limit = int(detach.limits.value(detach.LIMIT, "count"))
+    exe = _fake(tmp_path, f"exit {exit_codes.code_of('relaunch')}")
+    assert len(_loop(tmp_path, exe)) == limit + 1
 
 
 def test_launch_without_tmux_stops_with_install_guide(tmp_path: Path) -> None:
@@ -117,7 +124,8 @@ def test_detached_loop_in_tmux_restarts_killed_run(tmp_path: Path, monkeypatch: 
     assert again.session is None and "ndf-run-repo-1" in again.detail  # 同じ Issue は 2 つ目のセッションで進めない
     os.kill(int((tmp_path / "pids").read_text().split()[0]), signal.SIGKILL)
     _wait(lambda: not (folder / detach.FOLDER / "ndf-run-repo-1.json").exists())
-    assert (tmp_path / "args").read_text().splitlines() == ["run 5855 --detached"] * 2
+    mark = folder / detach.FOLDER / "ndf-run-repo-1.json"
+    assert (tmp_path / "args").read_text().splitlines() == [f"run 5855 --detached {mark}"] * 2
     _wait(lambda: detach.sessions(folder, os.environ) == [] and not detach._tmux(os.environ, got.session.name).has(got.session.name))
 
 
@@ -143,6 +151,6 @@ def test_cli_detached_stops_before_any_issue_without_login(
     monkeypatch.chdir(repo)
     monkeypatch.setattr(run_cli.detach, "login_problem", lambda environ: "ログインしていない")
     monkeypatch.setattr(run_cli, "_sweep", lambda main: pytest.fail("ログインが無ければ始めない"))
-    assert run_cli.main(["7", "--detached"]) == exit_codes.code_of("precondition")
+    assert run_cli.main(["7", "--detached", str(repo / "mark.json")]) == exit_codes.code_of("precondition")
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert "ログインしていない" in out["summary"]

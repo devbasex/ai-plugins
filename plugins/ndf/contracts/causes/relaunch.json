@@ -1,0 +1,7 @@
+{
+  "meaning": "NDF の導入に動いているコードより新しいバージョンがあるので、新しい工程を始めずに終えた。metrics.relaunch の bin/ndf で同じ引数で実行すると、新しいバージョンで続きから進む（ndf run --detach の繰り返しは自分で起動し直す）",
+  "std_type": "runtime",
+  "exit": "relaunch",
+  "route": "conductor",
+  "retry": null
+}
