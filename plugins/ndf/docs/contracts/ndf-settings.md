@@ -30,7 +30,7 @@ worktree・チーム・公開・[ask.schema.json](../../contracts/schemas/ndf-se
 
 worktree・チーム・公開・[backlog.schema.json](../../contracts/schemas/ndf-settings/backlog.schema.json)。読む工程: `ndf issues`（棚卸しの順位を付けるときと、深さの秒の上限を決めるとき）
 
-棚卸しの順位の設定（容量・ラベルの下限・尺度・実害の目安ほか）と品質のクォータ、深さごとの頻度・閾値・上限
+棚卸しの順位の設定（容量・ラベルの下限・尺度・実害の目安ほか）と品質のクォータ、深さごとの秒の上限と起動の条件
 
 | キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
 | --- | --- | --- | --- | --- | --- |
@@ -52,19 +52,6 @@ worktree・チーム・公開・[backlog.schema.json](../../contracts/schemas/nd
 例: `{"quality": {"label": "quality", "ratio": 0.2, "min": 1}}`
 例: `{"capacity": 1, "label_floor": {"bug": 13}}`
 例: `{"harm_guide": {"全体": [13, 20], "機能": [5, 8], "表示": [2, 3], "なし": [1, 1]}}`
-
-## `.ndf/code-metrics.json`（code-metrics）
-
-worktree・チーム・公開・[code-metrics.schema.json](../../contracts/schemas/ndf-settings/code-metrics.schema.json)。読む工程: `ndf refactor`（リファクタリングでコードを測るとき）
-
-リファクタリングが言語ごとに使う測りの Tool。null はその言語を測らない
-
-| キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
-| --- | --- | --- | --- | --- | --- |
-| `tools` | object | — | — | 必須 | 言語 → 測りの Tool の名前。言語は python・javascript・typescript・php・go・ruby・java・kotlin・swift・rust・c・cpp・csharp・lua・shell、Tool は lizard・ruff-complexipy（python だけ）・null（測らない）。形が違えば読み手は設定の全体を使わず既定で測る |
-| `version` | integer | — | `1` | 必須 | 設定の形のバージョン。読み手は知らないバージョンを読まない |
-
-例: `{"version": 1, "tools": {"python": "ruff-complexipy", "go": null}}`
 
 ## `.ndf/design.json`（design-settings）
 
@@ -90,11 +77,9 @@ worktree・チーム・公開・[estimate.schema.json](../../contracts/schemas/n
 | キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
 | --- | --- | --- | --- | --- | --- |
 | `allocation_minutes` | object | — | — | 任意 | cross-refactoring の配分の 1 件あたりの分を種類ごとに上書きする。省いた種類は初期値（skills/cross-refactoring/data/allocation-defaults.json）を使う。初期値に無い種類は止める。まだ読まない（M4 で読む。配分を決める処理は M4 #3298 で入る） |
-| `min_samples`（非推奨。読み手は読まない） | integer | — | — | 任意 | 読み手は読まない。書いてある設定を断らないために残す（#2505） |
 | `records_dir` | string | — | — | 任意 | 実績の記録の保存先（リポジトリの根から。絶対パスも可） |
 | `scale` | array of integer | — | — | 任意 | Size の取りうる値（小さい順に並べ替えて使う）。省くか空なら 1・2・3・5・8・13・20 |
 | `size_unit_seconds` | number | — | — | 任意 | Size 1 の基準の秒。省くと、実績のある課題のうち所要時間の短い 4 分の 1 の中央値（4 課題以上のとき） |
-| `window`（非推奨。読み手は読まない） | integer | — | — | 任意 | 読み手は読まない。書いてある設定を断らないために残す（#2505） |
 
 例: `{"size_unit_seconds": 60, "scale": [1, 2, 3]}`
 
@@ -203,24 +188,18 @@ Markdown の設定。セクションの並び:
 
 ## `.ndf/pace.json`（pace）
 
-worktree・チーム・公開・[pace.schema.json](../../contracts/schemas/ndf-settings/pace.schema.json)。読む工程: `ndf answer`（承認ゲートでレッドラインのパスを照らすとき）・`ndf loop`（開発ループの選定と予算を決めるとき）
+worktree・チーム・公開・[pace.schema.json](../../contracts/schemas/ndf-settings/pace.schema.json)。読む工程: `ndf answer`（承認ゲートでレッドラインのパスを照らすとき）・`ndf loop check-trigger`（検査のトリガーの行数の閾値を読むとき）
 
-進め方（fast・auto）の許可と、共通の層の範囲・レッドラインのパス・閾値・開発ループの設定
+承認ゲートで照らすレッドラインのパスと、検査のトリガーの行数の閾値
 
 | キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
 | --- | --- | --- | --- | --- | --- |
 | `$schema` | string | — | — | 任意 | 編集のときの補完に使うスキーマの位置。読み手は参照しない |
-| `areas` | array of object | — | — | 任意 | 共通の層の範囲の並び |
-| `auto` | object | — | — | 任意 | 進め方の許可 |
 | `boundary_paths` | array of string | — | — | 任意 | レッドラインのパス（触れる変更は人の承認が要る）の glob |
-| `business_hours` | object | — | — | 任意 | 業務時間（日をまたがない）。不正なら警告して設定なしとして扱う |
-| `fast` | object | — | — | 任意 | 進め方の許可 |
-| `loop` | object | — | — | 任意 | 開発ループの設定 |
-| `parallel` | object | — | — | 任意 | 並列開発計画の設定 |
-| `triggers` | object | — | — | 任意 | 進め方を切り替える閾値 |
+| `triggers` | object | — | — | 任意 | 検査のトリガーの閾値 |
 | `version` | integer | — | `1` | 必須 | 設定の形のバージョン。読み手は知らないバージョンを読まない |
 
-例: `{"version": 1, "fast": {"enabled": true, "modes": ["light"]}, "boundary_paths": [".github/workflows/**"], "loop": {"enabled": true, "budget": {"laps": 10}}}`
+例: `{"version": 1, "boundary_paths": [".github/workflows/**"], "triggers": {"lines": 3000}}`
 
 ## `.ndf/project.json`（project）
 
@@ -245,22 +224,6 @@ worktree（抑制コメントのキーはメインディレクトリ）・チー
 | `workflow` | object | — | — | 任意 | 工程の有効・無効の設定（stages）と、プランのテンプレートの起動（launch）と、レビューの単位の行数の目安と上限（review_units）と、課題を閉じる条件の要否（close）と、重なってもマージで解くファイルの一覧（merge_files） |
 
 例: `{"version": 1, "test": {"suites": [{"name": "pytest", "runner": "pytest", "command": "uv run pytest -q"}]}}`
-
-## `.ndf/projects.json`（projects）
-
-worktree・チーム・公開・[projects.schema.json](../../contracts/schemas/ndf-settings/projects.schema.json)。読む工程: `工程: 起票と進行`（課題をボードへ載せ、状態を動かすとき）
-
-課題を載せる GitHub Projects のボードと、項目の名前
-
-| キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
-| --- | --- | --- | --- | --- | --- |
-| `$schema` | string | — | — | 任意 | 編集のときの補完に使うスキーマの位置。読み手は参照しない |
-| `fields` | object | — | — | 任意 | キー（status など）→ ボードの項目の名前 |
-| `number` | integer | — | — | 必須 | ボードの番号 |
-| `owner` | string | — | — | 必須 | ボードのオーナー（組織か利用者の名前） |
-| `version` | integer | — | `1` | 必須 | 設定の形のバージョン。読み手は知らないバージョンを読まない |
-
-例: `{"version": 1, "owner": "example-org", "number": 1, "fields": {"status": "Status"}}`
 
 ## `.ndf/release.json`（release）
 
@@ -313,26 +276,6 @@ worktree・チーム・公開・[review.schema.json](../../contracts/schemas/ndf
 | `allowed`（メインディレクトリから読む） | array of string | — | `"claude"`・`"codex"`・`"agy"`・`"kiro"` | 必須 | 起動してよいランタイム（1 つ以上、重複なし） |
 
 例: `{"allowed": ["claude", "codex"]}`
-
-## `.ndf/supervise.json`（supervise）
-
-worktree・チーム・公開・[supervise.schema.json](../../contracts/schemas/ndf-settings/supervise.schema.json)。読む工程: `工程: プランの実行`（実装の後に同期とチェック・整形を打つとき）
-
-プランの実行で打つ同期とチェック・整形のコマンドと、リリースの形。テストのコマンドは project.json の test だけが持つ
-
-| キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
-| --- | --- | --- | --- | --- | --- |
-| `$schema` | string | — | — | 任意 | 編集のときの補完に使うスキーマの位置。読み手は参照しない |
-| `format` | array of object | — | — | 任意 | 整形のコマンドの並び。チェックの前に打つ |
-| `impl_stall_seconds` | integer か null | — | — | 任意 | 実装の無進捗の許容時間（秒）。引数が先に効く。null は書かないのと同じ |
-| `impl_timeout` | integer か null | — | — | 任意 | 実装の上限（秒）。引数が先に効く。null は書かないのと同じ |
-| `queue` | object | — | — | 任意 | プランを流す待ち行列の資源のクォータと共有の一覧。無ければ既定（graphql のスロット 2 本・共有の一覧は無し） |
-| `refactor_budget_minutes` | integer か null | — | — | 任意 | リファクタリングの想定最大時間（分）。引数が先に効く。null は書かないのと同じ |
-| `sync_checks` | array of object | — | — | 任意 | 同期とチェックのコマンドの並び。書いた順に打ち、落ちたら止める |
-| `test`（非推奨。読み手は読まない） | object | — | — | 任意 | 読み手は読まない（今のバージョンの読み手が読む値。テストのコマンドは project.json の test が持つ） |
-| `version` | integer | — | `1` | 必須 | 設定の形のバージョン。読み手は知らないバージョンを読まない |
-
-例: `{"version": 1, "sync_checks": [{"name": "lint", "command": "bash scripts/check-lint.sh"}], "format": [{"name": "lint-fix", "command": "bash scripts/check-lint.sh --fix"}]}`
 
 ## `.ndf/worktree.json`（worktree）
 

@@ -138,9 +138,7 @@
         "pace",
         "parallel",
         "project",
-        "projects",
         "release",
-        "supervise",
         "worktree",
         "worktree-local"
       ],
@@ -450,7 +448,6 @@
       "id": "refactoring",
       "args": [],
       "ndf_settings": [
-        "code-metrics"
       ],
       "env": [],
       "result": "none",
@@ -463,7 +460,6 @@
         "instructions",
         "project",
         "release",
-        "supervise",
         "worktree"
       ],
       "env": [],

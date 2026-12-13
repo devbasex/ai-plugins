@@ -89,8 +89,7 @@ NDF が開発版チャネルを持つリポジトリで使う版の形として�
 ## ランタイムごとの取得と導入
 
 **導入先のランタイムは Claude Code と Codex の 2 つである。** Kiro CLI と agy へは配らず（#2231。最後に配ったのは
-`10.27.4`）、cross-review / cross-refactoring の相手役として CLI を起動するだけである。前の版で入れた手元の扱いは
-[plugins/ndf/README.md の「agy・Kiro CLI へのデプロイの終了」](../plugins/ndf/README.md#agykiro-cli-へのデプロイの終了)にある。
+`10.27.4`）、cross-review / cross-refactoring の相手役として CLI を起動するだけである。
 
 **取得元の登録と、プラグインの導入は別の操作である。** 登録は取得元の一覧を書き換えるだけで、
 導入済みの実体には触れない。実体は版ごとのディレクトリ（`plugins/cache/<取得元>/<名前>/<版>/`）

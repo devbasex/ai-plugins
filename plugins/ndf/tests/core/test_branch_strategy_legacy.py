@@ -39,7 +39,7 @@ def test_load_moves_reads_a_given_table(other_contracts):
     rows = [
         {"id": "a", "file": "worktree", "old": "/x", "new_file": "project", "new": "/branch_strategy/branches/base"},
         {"id": "b", "file": "worktree", "old": "/y", "new_file": "worktree", "new": "/z"},
-        {"id": "c", "file": "supervise", "old": "/release", "new_file": None, "new": None},
+        {"id": "c", "file": "release", "old": "/branch_strategy", "new_file": None, "new": None},
     ]
     (other_contracts / "t.json").write_text(json.dumps({"rows": rows}), encoding="utf-8")
     assert [m.id for m in legacy.load_moves("t.json")] == ["a", "c"]
@@ -49,11 +49,10 @@ def test_find_legacy_reports_the_child_once():
     files = {
         "worktree": {"base_branch": "develop", "branch_flow": {"promotion": "whole", "start": "base"}},
         "project": {"production_merge": {"admin": True}, "delivery": []},
-        "supervise": {"release": {"form": "package-plugin", "dev_workflow": "d.yml"}},
     }
     found = {(f.file, f.pointer) for f in legacy.find_legacy(files, legacy.load_moves())}
     assert {("worktree.json", "/branch_flow/promotion"), ("worktree.json", "/base_branch"), ("project.json", "/delivery")} <= found
-    assert ("worktree.json", "/branch_flow") not in found and ("supervise.json", "/release") not in found
+    assert ("worktree.json", "/branch_flow") not in found
     assert legacy.find_legacy({"project": {"branch_strategy": {}}}, legacy.load_moves()) == []
 
 

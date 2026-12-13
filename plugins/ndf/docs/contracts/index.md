@@ -10,11 +10,11 @@ NDF を外から呼ぶ面（設定・サブコマンド・環境変数・受け�
 
 | ページ | 件数 |
 | --- | --- |
-| [設定（.ndf/）](ndf-settings.md) | 公開 17・内部 3 |
+| [設定（.ndf/）](ndf-settings.md) | 公開 14・内部 3 |
 | [サブコマンドの引数と結果](commands.md) | 公開 1・内部 36 |
 | [終了コードと停止理由](exit-codes.md) | 終了コード 11・停止理由 51 |
 | [環境変数](env.md) | 公開 10・内部 157 |
-| [受け渡しのファイル](files.md) | 公開 16・内部 89 |
+| [受け渡しのファイル](files.md) | 公開 11・内部 86 |
 | [hook の入出力](hooks.md) | 公開 8・内部 9 |
 | [Skill と起動スクリプト](skills.md) | 公開 1・内部 49 |
 
@@ -23,7 +23,7 @@ NDF を外から呼ぶ面（設定・サブコマンド・環境変数・受け�
 | 行 | 保存先 | 公開する設定 |
 | --- | --- | --- |
 | `spec-io` | `contracts/schemas/io` | — |
-| `spec-ndf_settings` | `contracts/schemas/ndf-settings` | `project`・`supervise`・`release`・`worktree`・`glossary`・`instructions`・`mvv`・`mvv-body`・`pace`・`review`・`backlog`・`runtime-policy`・`ask`・`estimate`・`issue-items`・`projects`・`code-metrics` |
+| `spec-ndf_settings` | `contracts/schemas/ndf-settings` | `project`・`release`・`worktree`・`glossary`・`instructions`・`mvv`・`mvv-body`・`pace`・`review`・`backlog`・`runtime-policy`・`ask`・`estimate`・`issue-items` |
 | `spec-pages` | `docs/contracts` | — |
 
 ## 呼び手と合わせる前の行
