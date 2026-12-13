@@ -130,6 +130,21 @@
         "production": {"type": ["boolean", "null"]},
         "manual_reason": {"type": ["string", "null"]},
         "publishes_release": {"type": ["boolean", "null"]},
+        "type": {"enum": ["web", "worker", "daemon", "batch", "migration", "iac", null], "description": "配る対象の種類（#5465）"},
+        "app": {"type": ["string", "null"], "description": "配る対象が属するアプリ"},
+        "environment": {"type": ["string", "null"], "description": "配る環境の名前（branch_strategy.deploy_environments[].name）"},
+        "repo": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name"],
+              "properties": {"name": {"type": "string", "minLength": 1}, "path": {"type": "string", "minLength": 1}}
+            },
+            {"type": "null"}
+          ],
+          "description": "定義（IaC など）が別のリポジトリにあるときの参照"
+        },
         "result": {
           "anyOf": [
             {

@@ -15,6 +15,8 @@
 4. `ndf project write` が `.ndf/project.json` を作る。書いた差分と、項目ごとの出所（測った / 判断した / 不明 / 手の値を保った）が出る
 5. 手順 0 の出力が `設定: あり。解析: 作成した（.ndf/project.json。不明 無し）` になる
 6. ブランチ戦略の設定（セクション `branch_strategy`）は `ndf project branch-strategy measure` で測り、質問に回答して書く（下の「ブランチ戦略の設定」）
+7. measure の結果の `release_candidates` は環境（`deploy_environments`）と配る対象（`release.deliveries`。種類 `type` は web・worker・daemon・batch・migration・iac）の候補である。
+   検証環境（role `verify`）へのマージは承認に数えない。採る候補はブランチ戦略の設定へ書く
 
 ## 手順 0 での扱い
 

@@ -587,6 +587,13 @@
             ]
           }
         },
+        "deploy_environments": {
+          "type": "array",
+          "description": "環境（開発・検証・本番。#5465）。1 件は名前・役割・ブランチかチャネル・承認の要否・確かめる URL。release.deliveries[].environment が name で結ぶ。無ければ環境を使わず従来どおり判定する。承認の要否は approval が無ければ役割で決め、本番（production）だけ承認が必要（検証環境へのマージは承認に数えない）",
+          "items": {
+            "$ref": "#/$defs/BranchStrategyEnvironment"
+          }
+        },
         "approval": {
           "type": "object",
           "additionalProperties": false,
@@ -1498,6 +1505,80 @@
           ],
           "default": null,
           "description": "実環境の確認（record --observed）で読む URL と項目。CD の結果が未確定のとき、値が push の after と一致すればリリース記録を書ける（#4580）"
+        },
+        "type": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "web",
+                "worker",
+                "daemon",
+                "batch",
+                "migration",
+                "iac"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "配る対象の種類（#5465）。web（Web）・worker（キューワーカー）・daemon（常駐の受信プロセス）・batch（定期バッチ）・migration（DB の移行）・iac（インフラの定義）。1 つのアプリの対象ごとに行を分けて書く。無ければ種類を問わない"
+        },
+        "app": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "配る対象が属するアプリの名前（#5465）。同じアプリの Web・ワーカー・定期バッチ・移行を同じ名前で束ねる"
+        },
+        "environment": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "この行が配る環境（branch_strategy.deploy_environments[].name。#5465）。書けば同じ名前の環境が必要"
+        },
+        "repo": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+                  "description": "GitHub のリポジトリ（owner/name）"
+                },
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "そのリポジトリの中の定義の保存先のパス"
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "配る対象の定義（IaC など）が別のリポジトリにあるときの参照（#5465）。無ければこのリポジトリ"
         }
       },
       "required": [
@@ -2450,6 +2531,64 @@
       ],
       "title": "UsageScope",
       "type": "object"
+    },
+    "BranchStrategyEnvironment": {
+      "title": "BranchStrategyEnvironment",
+      "description": "環境の 1 件（#5465）。branch か channel のどちらか 1 つでマージ先を決める",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "role"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "branch"
+          ]
+        },
+        {
+          "required": [
+            "channel"
+          ]
+        }
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "description": "環境の名前（release.deliveries[].environment が参照する）"
+        },
+        "role": {
+          "enum": [
+            "development",
+            "verify",
+            "production"
+          ],
+          "description": "開発・検証・本番のどれか"
+        },
+        "branch": {
+          "type": "string",
+          "minLength": 1,
+          "description": "この環境へ反映するマージ先のブランチ"
+        },
+        "channel": {
+          "enum": [
+            "production",
+            "base"
+          ],
+          "description": "マージ先を本番ブランチかベースブランチ（branches の値）で指す"
+        },
+        "approval": {
+          "type": "boolean",
+          "description": "この環境へのマージを承認に数えるか（承認が必要か）。無ければ role が production のときだけ真"
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^https?://",
+          "description": "反映の後に確かめる URL"
+        }
+      }
     }
   }
 }
