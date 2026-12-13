@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import socket
 import statistics
@@ -80,6 +81,12 @@ def _alive(data: Mapping[str, Any]) -> bool:
     if data.get("host") != socket.gethostname():
         return True
     return account_registry.proc_start(data["pid"]) == data.get("pid_start")
+
+
+def busy_elsewhere(data: Mapping[str, Any]) -> bool:
+    """記録が進行中で、進めているのがこのプロセスでない動いているプロセスか（同じ Issue を 2 つのプロセスで進めない。#5855）。"""
+    mine = data.get("pid") == os.getpid() and data.get("host") == socket.gethostname()
+    return data.get("status") == flow.RUNNING and not mine and _alive(data)
 
 
 def status_row(data: Mapping[str, Any]) -> dict[str, Any]:

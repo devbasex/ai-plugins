@@ -3,6 +3,7 @@
     ndf run <Issue の番号>... [--concurrency <数>] [--release <patch|minor|major>] [--approve | --reject <理由>]
     ndf run --report [<Issue の番号>...]
     ndf run --status [<Issue の番号>...]
+    ndf run <Issue の番号>... --detach   # 会話と分離した tmux のセッションの中で動かし、すぐに戻る（#5855）
 
 始めに Issue ごとにモードを決め、その工程の定義で進める（初期開発のフェーズなら prototype、ほかは AI が hotfix・light・standard・strict から選ぶ）。
 途中で止まっても落ちても、同じコマンドをもう一度実行すれば続きから進む（記録は耐久ワークフロー。`record`）。
@@ -14,12 +15,16 @@ AI が満たせなかった受け入れ条件を返すと、PR はマージし�
 始めに毎回、マージ・クローズの後に残ったブランチ・worktree・退避先を片付ける（`ndf worktree sweep` と同じ。残して知らせるものは `warnings`）。
 `--report` は何も進めず、書き込みの排他を取らずに記録から Issue ごとの着手からマージまでの時間・工程ごとの時間・費用・直した回数と、手戻り率（マージした PR のうち原因の PR を書いたものの割合）を集計して出す（端末なら表）。
 `--status` は何も進めず、AI も呼ばず、書き込みの排他も取らずに、記録から Issue ごとの進み具合（状態・今の工程・停止理由・PR・費用・時刻）を出す。流している途中に別のプロセスから打てる（#5864）。
+`--detach` で動かしている Issue には、tmux のサーバー・セッションの名前と、つなぐコマンドを `tmux` に添える。
+`--detach` は、打つごとに専用の tmux のサーバーを起動し、その中のシェルの繰り返しで同じ引数の `ndf run` を動かして、すぐに戻る（`detach`）。
+別のプロセスが進めている Issue（記録が進行中で、進めていたプロセスが動いている）は進めず、止まりとして返す。
 """
 
 from __future__ import annotations
 
 import argparse
 import importlib
+import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -29,7 +34,7 @@ from ndf import cli
 from ndf.adapters import git, github
 from ndf.contracts import result
 from ndf.core import places
-from ndf.domains.run import flow, record, report, steps
+from ndf.domains.run import detach, flow, record, report, steps
 from ndf.domains.run.outside import Outside
 from ndf.domains.worktree import sweep
 
@@ -60,6 +65,8 @@ def _parser() -> argparse.ArgumentParser:
         "--status", action="store_true",
         help="何も進めず、記録から Issue ごとの進み具合を出す。流している途中に別のプロセスから打てる。Issue を省けば全件",
     )  # fmt: skip
+    p.add_argument("--detach", action="store_true", help="会話と分離した tmux のセッションの中で動かし、すぐに戻る。tmux が必要")
+    p.add_argument("--detached", action="store_true", help=argparse.SUPPRESS)  # --detach の tmux の中の繰り返しが打つ
     return p
 
 
@@ -76,9 +83,12 @@ def _run_all(
             raise flow.NotWaiting(f"承認を待っていない Issue がある: {', '.join(f'#{j.number}' for j in waiting)}")
         for job in jobs:
             flow.answer(job, *answer)
+    busy = {j.number for j in jobs if report.busy_elsewhere(j.data)}
+    for job in (j for j in jobs if j.number in busy):  # 同じ Issue を 2 つのプロセスで進めない
+        job.data = {**job.data, "status": flow.STOPPED, "reason": f"別のプロセス（pid {job.data['pid']}）が進めている"}
     pool = ThreadPoolExecutor(max_workers=concurrency or workflow["concurrency"])
     try:
-        futures = [pool.submit(flow.run, job, steps.choose_mode, steps.ACTIONS) for job in jobs]
+        futures = [pool.submit(flow.run, job, steps.choose_mode, steps.ACTIONS) for job in jobs if job.number not in busy]
         for future in futures:
             future.result()
     finally:
@@ -130,10 +140,36 @@ def _report(numbers: list[int], main: Path) -> int:
 
 
 def _progress(numbers: list[int], main: Path) -> int:
-    items = report.progress_rows(places.resolve("ndf-run", main), numbers)
+    folder = places.resolve("ndf-run", main)
+    items = report.progress_rows(folder, numbers)
+    attached = {n: s for s in detach.sessions(folder, os.environ) for n in s.issues}
+    for item in items:
+        if int(item["name"][1:]) in attached:  # --detach で動かしている。人が tmux につないで画面を見る・入力に回答する
+            item["tmux"] = attached[int(item["name"][1:])].fields()
     metrics = {"status_version": report.STATUS_VERSION, "issues": len(items)}
     summary = f"{len(items)} 件の Issue の進み具合を出した"
     return result.emit(result.result(TOOL, result.OK, summary, items=items, metrics=metrics), columns=report.STATUS_COLUMNS)
+
+
+def _detach(argv: list[str], numbers: list[int], main: Path) -> int:
+    """会話と分離した専用の tmux のサーバーの中の繰り返しで `ndf run <argv>`（`--detach` を除く）を動かし、すぐに戻る。"""
+    missing = detach.tmux_missing(os.environ)
+    if missing is not None:
+        return result.emit(result.deps_missing(TOOL, missing))
+    rest = [a for a in argv if a != "--detach"]
+    got = detach.start_detached(rest, numbers, main, places.prepare("ndf-run", main), os.environ)
+    if got.session is None:
+        return result.emit(result.stopped(TOOL, "precondition", got.detail))
+    items = [{"kind": "session", "name": got.session.name, "result": "started", **got.session.fields()}]
+    return result.emit(result.result(TOOL, result.OK, got.detail, items=items, metrics={"issues": len(numbers)}))
+
+
+def _login_stop() -> Optional[int]:
+    """tmux の中の claude がログインしていなければ、どの Issue も始めずに止まる。していれば None。"""
+    problem = detach.login_problem(os.environ)
+    if problem is None:
+        return None
+    return result.emit(result.stopped(TOOL, "precondition", f"どの Issue も始めずに止まった: {problem}"))
 
 
 def main(argv: list[str]) -> int:
@@ -143,17 +179,27 @@ def main(argv: list[str]) -> int:
         record.stop_dbos()  # 記録の DB を閉じる（走っている実行が記録を終えるのを待つ）
 
 
-def _main_body(argv: list[str]) -> int:
-    parser = _parser()
-    args = parser.parse_args(argv)
-    if args.status or args.report:
-        return (_progress if args.status else _report)(args.issues, places.main_dir(Path.cwd()))
+def _answer_of(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Optional[tuple[bool, Optional[str]]]:
+    """引数の組み合わせを確かめ、承認の回答（承認か・却下の理由）を返す。回答が無ければ None。"""
     if not args.issues and args.release is None:
         parser.error("Issue の番号か --release を渡す")
     answer = (True, None) if args.approve else (False, args.reject) if args.reject is not None else None
     if answer is not None and not args.issues and not (args.approve and args.release is not None):
         parser.error("--reject には Issue の番号を、--approve には Issue の番号か --release を渡す")
+    return answer
+
+
+def _main_body(argv: list[str]) -> int:
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if args.status or args.report:
+        return (_progress if args.status else _report)(args.issues, places.main_dir(Path.cwd()))
+    answer = _answer_of(parser, args)
     main_dir = places.main_dir(Path.cwd())
+    # 分離して動かす（--detach）か、その tmux の中でログインを確かめる（--detached）
+    early = _detach(argv, args.issues, main_dir) if args.detach else _login_stop() if args.detached else None
+    if early is not None:
+        return early
     notes = _sweep(main_dir)
     try:
         jobs = _run_all(args.issues, args.concurrency, main_dir, answer) if args.issues else []

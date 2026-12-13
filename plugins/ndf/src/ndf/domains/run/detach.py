@@ -1,0 +1,158 @@
+"""`ndf run --detach`: 会話のプロセスと分離した tmux のセッションの中で、シェルの繰り返しで `ndf run` を動かす（#5855）。
+
+- 打つごとに専用の tmux のサーバー（`-L ndf-run-<リポジトリ>-<連番>`）を新しく起動し、同じ名前のセッションを切り離して作って、すぐに戻る。
+  利用者の既にあるサーバーにも中継の `ndf-lanes` にも相乗りしない。起動した時点の環境（`CLAUDE_CONFIG_DIR` を含む）がそのまま入る
+- セッションの中は、シェルの繰り返しで `ndf run <引数>... --detached` を打つ。異常（終了コードの表の `failed`・表に無い値。シグナルで
+  落ちたときを含む）で終われば同じ引数で起動し直し（記録は DBOS にあるので続きから進む）、ほかの表の値（結果 JSON を出して終えた）なら
+  抜けてセッションとサーバーを閉じる。起動し直しの回数は `run.detach` の `count` まで。
+  表の `relaunch` で終われば回数に数えずに起動し直す（バージョンの更新の口。#5856）
+- `--detached` の `ndf run` は、Issue を始める前に `claude auth status` で、ログインと設定のディレクトリが使うつもりのものかを確かめる
+- 起動したセッションは、記録の保存先の `detached-runs/<名前>.json` に Issue の番号と一緒に残し、`ndf run --status` がつなぐコマンドを添える。
+  繰り返しを抜けたら消す。サーバーが無ければ（kill された）読まない
+- tmux は必須。無ければ起動せず、理由と入れ方を返す
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any, Mapping, NamedTuple, Optional, Sequence
+
+from ndf import identity
+from ndf.adapters import claude
+from ndf.contracts import exit_codes, facts, limits
+from ndf.domains.relay import session_env
+from ndf.domains.relay.tmux import Tmux
+
+LIMIT = "run.detach"
+PREFIX = "ndf-run-"
+FOLDER = "detached-runs"
+INSTALL = (
+    "--detach は、会話が止まっても ndf run を動かし続けるために、会話と別のプロセスの tmux のサーバーの中で動かす。"
+    "tmux を入れてからもう一度打つ（macOS: brew install tmux、Debian・Ubuntu: sudo apt-get install tmux）。"
+    "常駐サービスなどが自分で見張るなら、--detach を付けずに ndf run を打つ"
+)
+# tmux のセッションの中で回す繰り返し。$1 は抜けたら消すファイル、残りは打つコマンド
+LOOP = """f=$1; shift
+n=0
+while :; do
+  "$@"; rc=$?
+  case " {final} " in *" $rc "*) break ;; esac
+  if [ "$rc" -eq {relaunch} ]; then echo "ndf run がバージョンの更新で終わった。起動し直す" >&2; continue; fi
+  n=$((n+1))
+  if [ "$n" -gt {limit} ]; then echo "ndf run が終了コード $rc で終わった。{limit} 回起動し直しても終わらないので止める" >&2; break; fi
+  echo "ndf run が終了コード $rc で終わった。同じ引数で起動し直す（$n/{limit} 回目）" >&2
+done
+rm -f "$f"
+"""
+
+
+class Session(NamedTuple):
+    """起動したセッション。サーバー（`-L` のソケット）とセッションは同じ名前。"""
+
+    name: str
+    issues: list[int]
+
+    @property
+    def attach(self) -> str:
+        return f"tmux -L {self.name} attach -t ={self.name}"
+
+    def fields(self) -> dict[str, Any]:
+        return {"server": self.name, "session": self.name, "attach": self.attach}
+
+
+def loop_script() -> str:
+    """繰り返しの台本。抜けるのは、表の値のうち異常（`failed`）とバージョンの更新（`relaunch`）を除いたもの。"""
+    again = {exit_codes.code_of("failed"), exit_codes.code_of("relaunch")}
+    final = " ".join(str(r["code"]) for r in facts.rows(exit_codes.TABLE) if r["code"] not in again)
+    count = int(limits.value(LIMIT, "count"))
+    return LOOP.format(final=final, relaunch=exit_codes.code_of("relaunch"), limit=count)
+
+
+def _tmux(environ: Mapping[str, str], name: str) -> Tmux:
+    return Tmux(environ, limits.seconds(LIMIT), socket=name)
+
+
+def _unused_server(main: Path, environ: Mapping[str, str]) -> str:
+    """まだサーバーの無い `ndf-run-<リポジトリ>-<連番>`。tmux の名前に使えない字は `-` にする。"""
+    repo = re.sub(r"[^A-Za-z0-9_-]", "-", main.name)
+    n = 1
+    while _tmux(environ, f"{PREFIX}{repo}-{n}").has(f"{PREFIX}{repo}-{n}"):
+        n += 1
+    return f"{PREFIX}{repo}-{n}"
+
+
+def sessions(folder: Path, environ: Mapping[str, str]) -> list[Session]:
+    """記録の保存先 `folder` に残した、サーバーが動いているセッション。"""
+    found = [Session(path.stem, _issues(path)) for path in sorted((folder / FOLDER).glob(f"{PREFIX}*.json"))]
+    return [s for s in found if s.issues and _tmux(environ, s.name).has(s.name)]
+
+
+def _issues(path: Path) -> list[int]:
+    """残したセッションの Issue の番号。書きかけ・消えかけで読めなければ空。"""
+    try:
+        got = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    issues = got.get("issues") if isinstance(got, dict) else None
+    return issues if isinstance(issues, list) else []
+
+
+class Launched(NamedTuple):
+    """起動の結果。`session` が None なら起動せずに止まった（前提が無い）。"""
+
+    detail: str
+    session: Optional[Session] = None
+
+
+def tmux_missing(environ: Mapping[str, str]) -> Optional[str]:
+    """tmux が無ければ、理由と入れ方の文。あれば None。"""
+    exe = _tmux(environ, "").exe
+    return None if shutil.which(exe) is not None else f"tmux が見つからない（{exe}）。{INSTALL}"
+
+
+def start_detached(argv: Sequence[str], issues: Sequence[int], main: Path, folder: Path, environ: Mapping[str, str]) -> Launched:
+    """`argv`（`--detach` を除いた `ndf run` の引数）を、新しく起動した専用の tmux のサーバーの中の繰り返しで動かす。"""
+    busy = [s for s in sessions(folder, environ) if set(s.issues) & set(issues)]
+    if busy:
+        names = ", ".join(f"{s.name}（{s.attach}）" for s in busy)
+        return Launched(f"同じ Issue を進めているセッションがある: {names}")
+    name = _unused_server(main, environ)
+    mark = folder / FOLDER / f"{name}.json"
+    mark.parent.mkdir(parents=True, exist_ok=True)
+    mark.write_text(json.dumps({"issues": list(issues)}), encoding="utf-8")
+    ndf = identity.entrypoint(identity.load().root)
+    command = ["sh", "-c", loop_script(), name, str(mark), str(ndf), "run", *argv, "--detached"]
+    started = _tmux(environ, name).start(name, main, command, session_env.tool_env(environ))
+    if not started.ok:
+        mark.unlink(missing_ok=True)
+        return Launched(f"tmux のセッションを作れない: {started.detail}")
+    session = Session(name, list(issues))
+    return Launched(f"tmux のセッション {name} で ndf run を動かし始めた。進み具合は ndf run --status、画面は {session.attach}", session)
+
+
+def login_problem(environ: Mapping[str, str], runner: Any = subprocess.run) -> Optional[str]:
+    """`claude auth status` で、ログインしていて、設定のディレクトリが使うつもりのもの（`CLAUDE_CONFIG_DIR`、無ければ `~/.claude`）か。
+    そうなら None、違えば停止理由と案内の文。"""
+    want = identity.claude_config_root(environ)
+    hint = (
+        f"見ている設定のディレクトリは {want}（CLAUDE_CONFIG_DIR）。tmux のサーバーは起動した時点の環境を持つので、"
+        f"ログイン済みの会話から --detach をもう一度実行するか、そのディレクトリで claude auth login する"
+    )
+    try:
+        done = runner(
+            [claude.CLAUDE, "auth", "status", "--json"], env=dict(environ), stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, timeout=limits.seconds(LIMIT), check=False,
+        )  # fmt: skip
+        got = json.loads(done.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:  # 確かめられなければ始めずに止まる
+        return f"claude auth status を読めない: {exc}。{hint}"
+    if not isinstance(got, dict) or not got.get("loggedIn"):
+        return f"tmux の中の claude がログインしていない。{hint}"
+    seen = got.get("configDirectory")
+    if not isinstance(seen, str) or Path(seen).expanduser().resolve() != want.expanduser().resolve():
+        return f"tmux の中の claude が別の設定のディレクトリ（{seen}）を見ている。{hint}"
+    return None

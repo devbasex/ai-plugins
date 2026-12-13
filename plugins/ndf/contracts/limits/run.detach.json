@@ -1,0 +1,8 @@
+{
+  "summary": "ndf run --detach の tmux とログインの確かめを待つ上限の秒と、tmux の中の繰り返しが異常で終わった ndf run を起動し直す回数の上限（#5855）",
+  "seconds": 30,
+  "count": 5,
+  "read_by": [
+    "ndf.domains.run.detach"
+  ]
+}

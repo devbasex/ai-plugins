@@ -18,6 +18,7 @@
     {"id": "gate", "code": 10, "last": 19, "status": "gate", "label": "承認ゲート"},
     {"id": "pause", "code": 20, "last": 29, "status": "gate", "label": "判断待ち"},
     {"id": "deps_missing", "code": 69, "status": "stopped", "label": "依存の欠け"},
-    {"id": "infra_wait", "code": 75, "status": "stopped", "label": "一時的な失敗・基盤待ち"}
+    {"id": "infra_wait", "code": 75, "status": "stopped", "label": "一時的な失敗・基盤待ち"},
+    {"id": "relaunch", "code": 76, "status": "stopped", "label": "バージョンを探し直して起動し直す（ndf run --detach の繰り返しが読む）"}
   ]
 }
