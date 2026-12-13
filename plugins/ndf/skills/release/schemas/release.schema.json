@@ -89,6 +89,47 @@
       "type": "boolean",
       "default": false,
       "description": "リリース対象に関わらない変化だけのバージョンの単位もバージョンを上げるか"
+    },
+    "debt": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "ndf run --release の最後に、前のバージョンのタグから今のバージョンまでの負債を測る範囲と量（#5800）。どれかの量を超えたらリファクタリングの Issue を 1 件起票する。量の既定は仮の値で、何回か回してから決め直す。書かないキーは default",
+      "properties": {
+        "paths": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1},
+          "default": ["."],
+          "description": "測るコードの git の pathspec（根からの相対）"
+        },
+        "exclude": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1},
+          "default": ["**/tests/**", "**/test_*", "**/*_test.*", "**/*.md", "docs/**"],
+          "description": "paths から外す形（git の glob の pathspec）。テストと文書を外す"
+        },
+        "max_net_lines": {
+          "type": "integer",
+          "default": 300,
+          "description": "コードの行数の増減（追加 − 削除）の上限"
+        },
+        "max_touches": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 3,
+          "description": "1 つのファイルを触ってよいマージした PR の数の上限"
+        },
+        "max_new_duplicates": {
+          "type": "integer",
+          "default": 10,
+          "description": "重複の塊（同じ block_lines 行が 2 か所以上に現れる）の、前のバージョンからの増えの上限"
+        },
+        "block_lines": {
+          "type": "integer",
+          "minimum": 2,
+          "default": 6,
+          "description": "重複の塊の行数（空行を除く）"
+        }
+      }
     }
   },
   "x-ndf-location": "worktree",

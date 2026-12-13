@@ -141,10 +141,10 @@ $ ndf --output-format=json run 104 --release major
 #104 CI を待ってマージする
 #104 Issue を閉じて片付ける
 #104 終わった: PR #213 をマージした
-{"tool": "run", "status": "ok", "summary": "1 件の Issue をマージした", "items": [{"kind": "issue", "name": "#104", "result": "done", "pr": 213, "usd": 0.7021, "docs": "docs/app/detail/login.md, docs/app/design.md"}], "metrics": {"done": 1, "stopped": 0, "usd": 0.7021, "release": {"version": "2.0.0", "pr": "https://github.com/example/app/pull/214", "release": "https://github.com/example/app/releases/tag/v2.0.0"}}}
+{"tool": "run", "status": "ok", "summary": "1 件の Issue をマージした", "items": [{"kind": "issue", "name": "#104", "result": "done", "pr": 213, "usd": 0.7021, "docs": "docs/app/detail/login.md, docs/app/design.md"}], "metrics": {"done": 1, "stopped": 0, "usd": 0.7021, "release": {"version": "2.0.0", "pr": "https://github.com/example/app/pull/214", "release": "https://github.com/example/app/releases/tag/v2.0.0", "debt": {"net_lines": 412, "duplicates": 37, "hot": [["src/app/login.py", 4]], "exceeded": ["コードの行数が +412 行（上限 300 行）", "1 個のファイルを 3 本より多い PR が触った"], "issue": "https://github.com/example/app/issues/215"}}}}
 ```
 
-`metrics.release` が、出したバージョン・バージョンを上げた PR・GitHub Release の URL を持つ。端末の表では URL が途中で切れるので、URL を使うときは JSON で受ける。
+`metrics.release` が、出したバージョン・バージョンを上げた PR・GitHub Release の URL を持つ。`debt` は前のバージョンから測った負債で、上限を超えたので `exceeded` に理由が並び、リファクタリングの Issue（`issue`）を起票した。超えなければ `exceeded` は空で、`issue` は空文字である。端末の表では URL が途中で切れるので、URL を使うときは JSON で受ける。
 
 Issue の番号を省くと、リリースだけを行う。
 
