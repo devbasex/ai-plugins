@@ -66,3 +66,21 @@ def base_strategy(job: Job) -> Optional[branch_strategy.Strategy]:
     if branch_strategy.SECTION not in project(job):
         return None
     return branch_strategy.load_at_ref(job.main, ref(job))
+
+
+def production(job: Job) -> str:
+    """本番ブランチ。ブランチ戦略の設定が無ければ、開発のブランチ（リモートの既定ブランチ）がそのまま本番へ届く。"""
+    found = base_strategy(job)
+    return str(job.data["base"]) if found is None else found.production
+
+
+def verify_targets(job: Job) -> list[str]:
+    """設定の検証ブランチの名前。ブランチ戦略の設定が無ければ空。"""
+    found = base_strategy(job)
+    return [] if found is None else [t["branch"] for t in found.verify_branches]
+
+
+def merge_commit(job: Job) -> Optional[str]:
+    """PR をマージする方式。宛て先のブランチのブランチ戦略の設定の `merge.commit`、設定が無ければ None（基底のブランチで許された方式から選ぶ）。"""
+    found = base_strategy(job)
+    return found.merge_commit if found is not None else None
