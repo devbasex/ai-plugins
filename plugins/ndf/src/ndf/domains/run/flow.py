@@ -125,6 +125,7 @@ def read(path: Path, number: int) -> dict[str, Any]:
         "conflicts": 0,
         "reviews": 0,
         "review_fixes": 0,
+        "review_findings": [],
         "approvals": [],
     }
     return {**fresh, **json.loads(path.read_text(encoding="utf-8"))} if path.is_file() else fresh

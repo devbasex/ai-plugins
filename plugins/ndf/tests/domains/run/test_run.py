@@ -168,7 +168,7 @@ def test_立ち上げのフェーズは_AI_が選んだモードの工程を通�
     assert outside.calls == ["mode", "ask", "check", "review", "pr", "merge", "close"]
     assert issue["body"] in outside.prompts[0] and rule in outside.prompts[1]
     assert f"Mode: {mode}（選んだ理由）" in outside.bodies[0]
-    assert "Review: 1 回（指摘を直した 0 回）。残した指摘は無い" in outside.bodies[0]
+    assert "Review: 1 回（指摘を直した 0 回）。指摘は無い" in outside.bodies[0]
     assert data["usd"] == 0.875
     again = Fake(repo)
     run_with_mode(repo, again)
@@ -278,7 +278,69 @@ def test_standard_はレビューの指摘を直して検査から進め直し_P
     assert "引数の形が変わる" in outside.prompts[4] and "気になる" not in outside.prompts[4]  # 直すのは must の重要度だけ
     assert "指針 3" not in outside.prompts[3] and "読みやすさ" in outside.prompts[3]
     assert (data["reviews"], data["review_fixes"], data["repairs"]) == (2, 1, 1)
-    assert "Review: 2 回（指摘を直した 1 回）。残した指摘:\n- [minor] a.txt（external_exposure）気になる" in outside.bodies[0]
+    shown = (
+        "指摘:\n- [major] a.txt:1（public_contract）引数の形が変わる（1 回目）\n- [minor] a.txt（external_exposure）気になる（1 回目）\n"
+    )
+    assert f"Review: 2 回（指摘を直した 1 回）。{shown}- [minor] a.txt（external_exposure）気になる（2 回目）" in outside.bodies[0]
+
+
+def test_2_回目のレビューには_1_回目の指摘と直した差分を渡す(repo: Path) -> None:
+    _with_phase(repo, "early")
+    outside = Fake(repo)
+    outside.issue_text = {"title": "機能を足す", "body": "一覧に絞り込みを足す"}
+    outside.findings = [[MAJOR, MINOR], []]
+    run_past_design(repo, outside)
+    first, second = outside.prompts[3], outside.prompts[5]  # mode・設計・実装・レビュー・直し・レビュー
+    assert "無し（1 回目のレビュー）" in first and "+3" in first
+    assert "1 回目の指摘:\n- [major] a.txt:1（public_contract）引数の形が変わる\n- [minor]" in second
+    assert "-3\n+5" in second  # 直しの AI が a.txt を 3 から 5 へ変えた差分
+
+
+def test_レビューの_AI_が作業場所を変えたら変更を捨てて止まる(repo: Path) -> None:
+    _with_phase(repo, "early")
+    outside = Fake(repo)
+    outside.issue_text = {"title": "文言を直す", "body": "画面の文言だけを変える"}
+
+    def scribble(prompt: str, cwd: Path, step: object, schema: str) -> Review:
+        outside.calls.append("review")
+        (cwd / "a.txt").write_text("書き換えた\n")
+        (cwd / "new.txt").write_text("足した\n")
+        return Review([], 0.125)
+
+    outside.review = scribble  # type: ignore[method-assign]
+    data = run_with_mode(repo, outside)
+    tree = Path(data["worktree"])
+    assert (data["status"], data["step"]) == ("stopped", "review") and "変更を捨てて止まった" in data["reason"]
+    assert (tree / "a.txt").read_text() == "2\n" and not (tree / "new.txt").exists()
+    assert "pr" not in outside.calls
+
+
+def test_レビューの_AI_は読むだけの_Tool_で作業場所へ閉じ込めて起動する(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from ndf.adapters import claude
+
+    seen: list[list[str]] = []
+
+    def fake_call(args: list[str], prompt: str, seconds: float, cwd: Path, options: object) -> object:
+        seen.append(args)
+        return type("Reply", (), {"ok": True, "answer": {"findings": []}, "cost": 0.1, "raw": "", "error": None})()
+
+    monkeypatch.setattr(claude, "call_claude", fake_call)
+    Outside(tmp_path, "o/r", "Read,Edit,Write,Bash").review("p", tmp_path, {"seconds": 1}, "workflow/run/review.schema.json")
+    args = seen[0]
+    assert args[args.index("--tools") + 1] == "Read,Grep,Glob" and args[args.index("--allowed-tools") + 1] == "Read,Grep,Glob"
+    assert "--restricted" in args and "acceptEdits" not in args and args[args.index("--add-dir") + 1] == str(tmp_path)
+
+
+def test_秘密に見える値を含む指摘は_PR_の本文で伏せ字になる(repo: Path) -> None:
+    _with_phase(repo, "initial")
+    outside = Fake(repo)
+    token = "ghp_" + "a1B2c3D4e5F6g7H8i9J0"
+    outside.findings = [[{**MINOR, "body": f"ログに {token} が出る"}]]
+    folder = repo / ".ndf/run"
+    folder.mkdir()
+    job = flow.Job.open(7, folder, repo, outside)
+    flow.drive(job, flow.load("light"), steps.ACTIONS)
+    assert token not in outside.bodies[0] and "指摘:\n（伏せた）\n" in outside.bodies[0]
 
 
 def test_上限まで指摘が残れば初期開発の外では止まり_再実行で_PR_に残して進む(repo: Path) -> None:
@@ -354,7 +416,7 @@ def test_初期開発のフェーズでは上限まで残った指摘を_PR_に�
     flow.drive(job, flow.load("light"), steps.ACTIONS)  # light はレビューを 1 回だけ行う
     assert job.data["status"] == "done"
     assert outside.calls == ["ask", "check", "review", "pr", "merge", "close"]
-    assert "Review: 1 回（指摘を直した 0 回）。残した指摘:\n- [major]" in outside.bodies[0]
+    assert "Review: 1 回（指摘を直した 0 回）。指摘:\n- [major]" in outside.bodies[0]
 
 
 def test_検査の失敗は_AI_が直し_上限で止まる(repo: Path) -> None:

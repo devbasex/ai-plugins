@@ -14,11 +14,11 @@
         "additionalProperties": false,
         "required": ["severity", "aspect", "path", "line", "body"],
         "properties": {
-          "severity": {"type": "string", "enum": ["critical", "major", "minor"], "description": "重要度。critical は検証用の環境の外で取り返しがつかない、major は直さないと害が出る、minor は直さなくても害が無い"},
+          "severity": {"type": "string", "enum": ["critical", "major", "minor"], "description": "重要度。何が起きるか（害の大きさ）・どこで起きるか（検証用の環境の外か、普段の使い方か稀な場合だけか）・既にある防御（ほかの検査・承認・権限で既に止まるか）の 3 つの軸で決める。critical は検証用の環境の外で取り返しがつかない、major は直さないと普段の使い方で害が出る、minor は直さなくても害が無いか、稀な場合だけか、既にある防御で止まる"},
           "aspect": {"type": "string", "enum": ["secrets_permissions_approval", "external_exposure", "data_migration_storage", "public_contract", "internal_control", "existing_code"], "description": "観点（開発指針の指針 3 の 5 つと、設計のレビューだけが使う既存のコードとの食い違い existing_code）"},
           "path": {"type": "string", "description": "場所のファイル（リポジトリの根からのパス）"},
           "line": {"type": ["integer", "null"], "description": "場所の行。ファイル全体なら null"},
-          "body": {"type": "string", "description": "中身。何が起きるかと、どう直すか"}
+          "body": {"type": "string", "description": "中身。何が起きるか・どこで起きるか・既にある防御と、どう直すか"}
         }
       }
     }

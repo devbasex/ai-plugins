@@ -103,7 +103,8 @@ def body(measured: Measured, reasons: Sequence[str], span: str) -> str:
             "## 変更が集中したファイル",
             *hot,
             "",
-            f"振る舞いを変えずに構造だけを直す。測る範囲と量は `{places.file_relpath('release')}` の `debt` で変えられる。",
+            "振る舞いを変えずに構造だけを直す。構造を変える前に、触る所の今の振る舞いをそのまま確かめる現状固定テストを先に足す。",
+            f"測る範囲と量は `{places.file_relpath('release')}` の `debt` で変えられる。",
         ]
     )
 
