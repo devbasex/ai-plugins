@@ -60,6 +60,7 @@
 | `precondition` | 前提が無い（設定・認証・対象のファイル） | configuration | 3（precondition） | human | — | — |
 | `push_rejected` | push 前の検査（pre-push の hook）が push を断った | validation | 1（failed） | step | — | — |
 | `refused` | 不変条件で操作を断った | validation | 1（failed） | human | — | — |
+| `relaunch` | NDF の導入に動いているコードより新しいバージョンがあるので、新しい工程を始めずに終えた。metrics.relaunch の bin/ndf で同じ引数で実行すると、新しいバージョンで続きから進む（ndf run --detach の繰り返しは自分で起動し直す） | runtime | 76（relaunch） | conductor | — | — |
 | `restore_unsupported` | PostgreSQL の URL でステートマシンの DB の戻しを求めた。バックアップと戻しは DB の運用で行う | configuration | 3（precondition） | human | — | — |
 | `samples_mismatch` | 見本が本物の公開の記述と食い違う（相手の API の形が変わったか、見本が古い） | validation | 1（failed） | step | — | — |
 | `spin` | 中継のラッパーが再起動ループの検出（起動から間もないセグメントの続き）に当たり、次のセグメントを起動せずに止まった | runtime | 1（failed） | human | — | — |

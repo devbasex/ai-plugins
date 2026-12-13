@@ -50,7 +50,7 @@
           "description": "会話と分離した tmux のセッションの中で動かし、すぐに戻る。tmux が必要"
         },
         "--detached": {
-          "type": "boolean"
+          "type": "string"
         }
       }
     }

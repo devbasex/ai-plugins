@@ -2,10 +2,11 @@
 
 - 打つごとに専用の tmux のサーバー（`-L ndf-run-<リポジトリ>-<連番>`）を新しく起動し、同じ名前のセッションを切り離して作って、すぐに戻る。
   利用者の既にあるサーバーにも中継の `ndf-lanes` にも相乗りしない。起動した時点の環境（`CLAUDE_CONFIG_DIR` を含む）がそのまま入る
-- セッションの中は、シェルの繰り返しで `ndf run <引数>... --detached` を打つ。異常（終了コードの表の `failed`・表に無い値。シグナルで
+- セッションの中は、シェルの繰り返しで `ndf run <引数>... --detached <マーカー>` を打つ。異常（終了コードの表の `failed`・表に無い値。シグナルで
   落ちたときを含む）で終われば同じ引数で起動し直し（記録は DBOS にあるので続きから進む）、ほかの表の値（結果 JSON を出して終えた）なら
   抜けてセッションとサーバーを閉じる。起動し直しの回数は `run.detach` の `count` まで。
-  表の `relaunch` で終われば回数に数えずに起動し直す（バージョンの更新の口。#5856）
+  表の `relaunch` で終われば、`ndf run` が導入の記録から探してマーカーの隣（`<マーカー>.next`）へ書いた新しいバージョンの `bin/ndf` で、
+  回数に数えずに同じ引数で起動し直す（#5856）。新しい `bin/ndf` が書かれていなければ異常として数える
 - `--detached` の `ndf run` は、Issue を始める前に `claude auth status` で、ログインと設定のディレクトリが使うつもりのものかを確かめる
 - 起動したセッションは、記録の保存先の `detached-runs/<名前>.json` に Issue の番号と一緒に残し、`ndf run --status` がつなぐコマンドを添える。
   繰り返しを抜けたら消す。サーバーが無ければ（kill された）読まない
@@ -35,18 +36,23 @@ INSTALL = (
     "tmux を入れてからもう一度打つ（macOS: brew install tmux、Debian・Ubuntu: sudo apt-get install tmux）。"
     "常駐サービスなどが自分で見張るなら、--detach を付けずに ndf run を打つ"
 )
-# tmux のセッションの中で回す繰り返し。$1 は抜けたら消すファイル、残りは打つコマンド
-LOOP = """f=$1; shift
+# 新しいバージョンの `bin/ndf` を書くファイルの、マーカーのパスへ足す後ろ
+NEXT = ".next"
+# tmux のセッションの中で回す繰り返し。$1 は抜けたら消すマーカーのファイル、$2 は打つ ndf、残りはその引数
+LOOP = """f=$1; ndf=$2; shift 2
 n=0
 while :; do
-  "$@"; rc=$?
+  rm -f "$f{next}"
+  "$ndf" "$@"; rc=$?
   case " {final} " in *" $rc "*) break ;; esac
-  if [ "$rc" -eq {relaunch} ]; then echo "ndf run がバージョンの更新で終わった。起動し直す" >&2; continue; fi
+  if [ "$rc" -eq {relaunch} ] && [ -s "$f{next}" ]; then
+    ndf=$(cat "$f{next}"); echo "ndf run が新しいバージョンのために終わった。$ndf で起動し直す" >&2; continue
+  fi
   n=$((n+1))
   if [ "$n" -gt {limit} ]; then echo "ndf run が終了コード $rc で終わった。{limit} 回起動し直しても終わらないので止める" >&2; break; fi
   echo "ndf run が終了コード $rc で終わった。同じ引数で起動し直す（$n/{limit} 回目）" >&2
 done
-rm -f "$f"
+rm -f "$f" "$f{next}"
 """
 
 
@@ -69,7 +75,12 @@ def loop_script() -> str:
     again = {exit_codes.code_of("failed"), exit_codes.code_of("relaunch")}
     final = " ".join(str(r["code"]) for r in facts.rows(exit_codes.TABLE) if r["code"] not in again)
     count = int(limits.value(LIMIT, "count"))
-    return LOOP.format(final=final, relaunch=exit_codes.code_of("relaunch"), limit=count)
+    return LOOP.format(final=final, relaunch=exit_codes.code_of("relaunch"), limit=count, next=NEXT)
+
+
+def hand_over_entry(mark: Path, entry: str) -> None:
+    """繰り返しが次に打つ新しいバージョンの `bin/ndf` を、マーカー `mark` の隣へ書く。"""
+    Path(f"{mark}{NEXT}").write_text(entry, encoding="utf-8")
 
 
 def _tmux(environ: Mapping[str, str], name: str) -> Tmux:
@@ -125,7 +136,7 @@ def start_detached(argv: Sequence[str], issues: Sequence[int], main: Path, folde
     mark.parent.mkdir(parents=True, exist_ok=True)
     mark.write_text(json.dumps({"issues": list(issues)}), encoding="utf-8")
     ndf = identity.entrypoint(identity.load().root)
-    command = ["sh", "-c", loop_script(), name, str(mark), str(ndf), "run", *argv, "--detached"]
+    command = ["sh", "-c", loop_script(), name, str(mark), str(ndf), "run", *argv, "--detached", str(mark)]
     started = _tmux(environ, name).start(name, main, command, session_env.tool_env(environ))
     if not started.ok:
         mark.unlink(missing_ok=True)

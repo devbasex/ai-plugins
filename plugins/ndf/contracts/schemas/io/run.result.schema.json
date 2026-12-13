@@ -16,6 +16,12 @@
         "stopped": {"type": "integer", "description": "途中で止まった Issue の数"},
         "usd": {"type": "number", "description": "AI の費用の合計（USD。前の起動の分を含む）"},
         "release": {"type": "object", "description": "--release の結果（ndf.domains.run.release の戻り値）"},
+        "relaunch": {
+          "type": "object",
+          "description": "NDF の導入に新しいバージョンがあり、新しい工程を始めずに終えたとき（cause.kind が relaunch）: 動いていたバージョン from・今有効な導入のバージョン to・その bin/ndf の entrypoint",
+          "required": ["from", "to", "entrypoint"],
+          "properties": {"from": {"type": "string"}, "to": {"type": "string"}, "entrypoint": {"type": "string"}}
+        },
         "issues": {"type": "integer", "description": "--report: 集計した Issue の数"},
         "merged": {"type": "integer", "description": "--report: マージまで通った Issue の数"},
         "lead_seconds_median": {"type": ["number", "null"], "description": "--report: マージまで通った Issue の、着手からマージまでの秒の中央値"},

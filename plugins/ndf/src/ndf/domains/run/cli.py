@@ -18,6 +18,9 @@ AI が満たせなかった受け入れ条件を返すと、PR はマージし�
 `--detach` で動かしている Issue には、tmux のサーバー・セッションの名前と、つなぐコマンドを `tmux` に添える。
 `--detach` は、打つごとに専用の tmux のサーバーを起動し、その中のシェルの繰り返しで同じ引数の `ndf run` を動かして、すぐに戻る（`detach`）。
 別のプロセスが進めている Issue（記録が進行中で、進めていたプロセスが動いている）は進めず、止まりとして返す。
+工程の境目で NDF の導入に新しいバージョンがあれば、新しい工程を始めずに止まり、終了コードの表の `relaunch` で終わる（#5856）。
+結果は `stopped`（`cause.kind` が `relaunch`）で、バージョンと新しい `bin/ndf` を `metrics.relaunch` に返す。`--detach` の繰り返しは
+その `bin/ndf` で同じ引数で起動し直し、外から直接打った `ndf run` では、起動し直すかを呼んだ側が決める。
 """
 
 from __future__ import annotations
@@ -66,7 +69,8 @@ def _parser() -> argparse.ArgumentParser:
         help="何も進めず、記録から Issue ごとの進み具合を出す。流している途中に別のプロセスから打てる。Issue を省けば全件",
     )  # fmt: skip
     p.add_argument("--detach", action="store_true", help="会話と分離した tmux のセッションの中で動かし、すぐに戻る。tmux が必要")
-    p.add_argument("--detached", action="store_true", help=argparse.SUPPRESS)  # --detach の tmux の中の繰り返しが打つ
+    # --detach の tmux の中の繰り返しが、繰り返しのマーカーのファイルを添えて打つ
+    p.add_argument("--detached", metavar="マーカー", help=argparse.SUPPRESS)
     return p
 
 
@@ -164,6 +168,24 @@ def _detach(argv: list[str], numbers: list[int], main: Path) -> int:
     return result.emit(result.result(TOOL, result.OK, got.detail, items=items, metrics={"issues": len(numbers)}))
 
 
+def _relaunch_stop(
+    jobs: list[flow.Job], items: list[dict[str, Any]], metrics: dict[str, Any], notes: list[str], mark: Optional[str]
+) -> Optional[int]:
+    """NDF の新しいバージョンのために止まった Issue があれば、終了コードの表の `relaunch` で終える。無ければ None。
+
+    `--detached` のマーカー `mark` があれば、繰り返しが次に打つ新しいバージョンの `bin/ndf` をその隣へ書く（#5856）。"""
+    moved = next((j.data["relaunch"] for j in jobs if j.data["status"] == flow.STOPPED and j.data.get("relaunch")), None)
+    if moved is None:
+        return None
+    if mark is not None:
+        detach.hand_over_entry(Path(mark), moved["entrypoint"])
+    detail = (
+        f"NDF の新しいバージョン {moved['to']} がある（動いているのは {moved['from']}）。"
+        f"{moved['entrypoint']} で同じ引数で実行すると、新しいバージョンで続きから進む"
+    )
+    return result.emit(result.stopped(TOOL, "relaunch", detail, items=items, metrics={**metrics, "relaunch": moved}, warnings=notes))
+
+
 def _login_stop() -> Optional[int]:
     """tmux の中の claude がログインしていなければ、どの Issue も始めずに止まる。していれば None。"""
     problem = detach.login_problem(os.environ)
@@ -208,6 +230,9 @@ def _main_body(argv: list[str]) -> int:
     items = [_item(j) for j in jobs]
     left = [i for i in items if i["result"] not in (flow.DONE, flow.PARTIAL)]
     metrics: dict[str, Any] = {"done": len(items) - len(left), "stopped": len(left), "usd": round(sum(i["usd"] for i in items), 4)}
+    relaunched = _relaunch_stop(jobs, items, metrics, notes, args.detached)
+    if relaunched is not None:
+        return relaunched
     if left:
         gaps = [{"kind": i["step"], "name": i["name"], "reason": i["reason"]} for i in left]
         detail = f"{len(items)} 件のうち {len(left)} 件が止まった。理由を直して（承認待ちなら、{flow.ANSWER_HINT}）同じコマンドをもう一度実行すると続きから進む"

@@ -11,6 +11,10 @@
 承認の工程は、回答が無ければ `Waiting` を上げ、記録を `waiting` にして止まる（何を承認するかと読む材料は記録の `approval`）。
 回答（`answer`）は記録の `approvals` に残し、承認なら次の工程へ、却下なら工程の `reject` の工程へ理由（記録の `feedback`）を持って戻る。
 工程が `Unapproved`（承認した先頭とマージする先頭が違う）を上げたら、工程の `approve` の承認の工程へ戻り、もう一度承認を求める（#5851）。
+工程を始める前ごとに、今有効な NDF の導入のバージョンを読み（`upgrade`）、新しければ新しい工程を始めずに止まり、記録の `relaunch` と
+`upgrades` に残す（#5856）。呼んだ側（`cli`）は終了コードの表の `relaunch` で終わり、`--detach` の繰り返しが新しいバージョンで起動し直す。
+この確かめは DBOS の patch（`PATCH`）の後ろに置き、確かめを入れる前の形で記録した実行の回復では行わない。
+記録の形を読めない（工程の定義に無い工程・読めないモード・値の型の違い）なら、続けずに理由を記録して止まる。
 """
 
 from __future__ import annotations
@@ -24,9 +28,9 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from ndf import contracts
-from ndf.core import durable_locks
+from ndf.core import durable_calls, durable_locks
 from ndf.domains.relay import account_registry
-from ndf.domains.run import record
+from ndf.domains.run import record, upgrade
 from ndf.domains.run.outside import Conflict, Failed, Outside
 
 # 止まった結果の文で承認の打ち方を示すときに添える。会話の AI がうっかり承認を書かないため（#5851）
@@ -34,6 +38,10 @@ ANSWER_HINT = "利用者が回答した後にだけ --approve（却下なら --r
 # 記録の状態と結果の items の result。PARTIAL は結果だけで使い、マージしたが満たしていない受け入れ条件が残り Issue を開いたまま残したもの
 DONE, STOPPED, RUNNING, WAITING, PARTIAL = "done", "stopped", "running", "waiting", "partial"
 Action = Callable[["Job", Mapping[str, Any], Optional[str]], None]
+# 工程の境目でバージョンを確かめる処理の DBOS の patch の名前（#5856）
+PATCH = "run-relaunch"
+# 記録の値の型（読めない形の記録を見分ける）
+_TYPES: dict[str, type | tuple[type, ...]] = {"usd": (int, float), "times": list, "repairs": int, "conflicts": int, "approvals": list}
 
 
 class Waiting(Exception):
@@ -64,6 +72,31 @@ class Unapproved(Exception):
 
 class NotWaiting(ValueError):
     """承認を待っていない Issue へ回答を渡した。"""
+
+
+class Relaunch(Exception):
+    """今有効な NDF の導入が動いているコードより新しい。新しい工程を始めずに止まり、新しいバージョンで起動し直す。"""
+
+    def __init__(self, newer: upgrade.Newer):
+        super().__init__(
+            f"NDF の新しいバージョン {newer.after} がある（動いているのは {newer.before}）。新しいバージョンで起動し直して続ける"
+        )
+        self.newer = newer
+
+
+class Unreadable(Exception):
+    """記録の形を読めない。続けずに止まる。"""
+
+
+def record_problem(data: Mapping[str, Any], workflow: Mapping[str, Any]) -> Optional[str]:
+    """記録 `data` を工程の定義 `workflow` で続けられないなら、その理由。続けられれば None。"""
+    wrong = [k for k, kind in _TYPES.items() if not isinstance(data.get(k), kind) or isinstance(data.get(k), bool)]
+    if wrong:
+        return f"値の型が違う: {', '.join(wrong)}"
+    step = data.get("step")
+    if step is not None and step not in {s["id"] for s in workflow["steps"]}:
+        return f"工程 {step} がモード {data.get('mode')} の工程の定義に無い"
+    return None
 
 
 def load(name: str) -> dict[str, Any]:
@@ -137,6 +170,7 @@ def first_record(number: int) -> dict[str, Any]:
         "review_fixes": 0,
         "review_findings": [],
         "approvals": [],
+        "upgrades": [],
     }
 
 
@@ -188,7 +222,12 @@ def _run(job: Job, choose: Callable[[Job, Mapping[str, Any]], str], actions: Map
             _record_stop(job, exc)
             return
         job.save(mode=mode, step=None)
-    _drive_from(job, load(job.data["mode"]), actions)
+    try:
+        workflow = load(job.data["mode"])
+    except Exception as exc:  # noqa: BLE001 ファイル: 記録のモードの定義がこのバージョンに無い・読めない
+        _record_stop(job, Unreadable(f"モード {job.data['mode']} の工程の定義を読めない（{type(exc).__name__}）"))
+        return
+    _drive_from(job, workflow, actions)
 
 
 def drive(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) -> None:
@@ -201,7 +240,14 @@ def _drive_from(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Act
         job.say("は終わっている")
         return
     try:
+        problem = record_problem(job.data, workflow)
+        if problem is not None:
+            raise Unreadable(problem)
         _walk(job, workflow, actions)
+    except Relaunch as up:
+        moved = {"from": up.newer.before, "to": up.newer.after, "step": job.data["step"], "at": now()}
+        job.save(status=STOPPED, reason=str(up), relaunch=up.newer.fields(), upgrades=[*job.data["upgrades"], moved])
+        job.say(f"止まった（{job.data['step']}）: {up}")
     except Waiting as waiting:
         job.save(status=WAITING, reason=str(waiting), approval=waiting.approval)
         job.say(f"止まった（{job.data['step']}）: {waiting}。{ANSWER_HINT}と、同じコマンドで続きから進む")
@@ -210,17 +256,31 @@ def _drive_from(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Act
 
 
 def _record_stop(job: Job, exc: Exception) -> None:
-    reason = exc.reason if isinstance(exc, Failed) else f"{type(exc).__name__}: {exc}"
+    if isinstance(exc, Unreadable):
+        reason = (
+            f"記録の形を読めないので続けない（NDF {upgrade.OWN_VERSION}）: {exc}。記録を書いたバージョンの NDF で続けるか、記録を確かめる"
+        )
+    else:
+        reason = exc.reason if isinstance(exc, Failed) else f"{type(exc).__name__}: {exc}"
     job.save(status=STOPPED, reason=reason)
-    job.say(f"止まった（{job.data['step']}）: {reason}")
+    job.say(f"止まった（{job.data.get('step')}）: {reason}")  # 読めない記録は工程を持たないことがある
+
+
+def _check_version(job: Job, watch: bool) -> None:
+    """`watch` なら、今有効な NDF の導入が動いているコードより新しいかを読み、新しければ `Relaunch` を上げる。"""
+    found = upgrade.installed_newer(job.main) if watch else None
+    if found is not None:
+        raise Relaunch(found)
 
 
 def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) -> None:
     steps = {s["id"]: s for s in workflow["steps"]}
     order = list(steps)
-    job.save(status=RUNNING, reason=None, step=job.data.get("step") or order[0])
+    job.save(status=RUNNING, reason=None, relaunch=None, step=job.data.get("step") or order[0])
     used = {"repair": 0, "conflict": 0}  # 直した回数と、衝突を解いた回数
+    watch = durable_calls.patched(PATCH)  # 確かめを入れる前の形で記録した実行の回復では偽
     while True:
+        _check_version(job, watch)
         step = steps[job.data["step"]]
         job.say(step["label"])
         try:
