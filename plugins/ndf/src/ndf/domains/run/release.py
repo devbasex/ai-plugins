@@ -38,12 +38,17 @@ class ReleaseError(Exception):
 
 @dataclass(frozen=True)
 class _Run:
-    """1 回のリリースで使うもの。`tip` は本番ブランチの先頭、`unit` はバージョンを上げるユニット。"""
+    """1 回のリリースで使うもの。`tip` は版上げの PR の元になるブランチの先頭、`source` はその元になるブランチ、`target` は PR の宛て先、`unit` はバージョンを上げるユニット。
+
+    元と宛て先はリリース方式（`release_strategy`）が決める（`branch_strategy.route_of`。`merge_base_branch` は base → production、
+    ほかは production → production）。"""
 
     git: git.Git
     hub: github.GitHub
     remote: str
     tip: str
+    source: str
+    target: str
     strategy: branch_strategy.Strategy
     unit: version_store.Unit
 
@@ -56,7 +61,7 @@ class _Run:
 
 
 def release(level: str, repo: Path) -> dict:
-    """本番ブランチの先頭から `level`（patch・minor・major）の幅でバージョンを出し、バージョン・PR の URL・Release の URL を返す。"""
+    """版上げの PR の元になるブランチの先頭から `level`（patch・minor・major）の幅でバージョンを出し、バージョン・PR の URL・Release の URL を返す。"""
     run = _start_run(repo)
     store = run.store(run.git.workdir())
     current = store.read(run.git, run.tip, run.unit) or version_store.INITIAL
@@ -77,18 +82,21 @@ def release(level: str, repo: Path) -> dict:
 
 
 def _start_run(repo: Path) -> _Run:
-    """本番ブランチとタグを取得し、その先頭の設定からバージョンを上げるユニット（`release.plugin`。無ければ先頭のユニット）を決める。"""
+    """版上げの PR の元と宛て先のブランチとタグを取得し、元の先頭の設定からバージョンを上げるユニット（`release.plugin`。無ければ先頭のユニット）を決める。"""
     main_dir, remote = git.Git(repo).main_and_remote()
     repo_git = git.Git(main_dir)
-    production = branch_strategy.load(repo).production
-    gather.fetch(repo_git, remote, production)
+    route = branch_strategy.route_of(branch_strategy.load(repo))
+    if not route.release_pr or route.source is None:
+        raise ReleaseError("この設定（approval.target が production_pr）は版上げの PR を作らない。スプリントの PR が本番の PR を兼ねる")
+    for name in dict.fromkeys((route.source, route.target)):
+        gather.fetch(repo_git, remote, name)
     gather.fetch_tags(repo_git, remote)
-    tip = repo_git.rev_parse(f"{remote}/{production}")
+    tip = repo_git.rev_parse(f"{remote}/{route.source}")
     strategy = branch_strategy.load_at_commit(repo_git, tip)
     hub = github.GitHub(repo_git.remote_repo(remote), github.client())
     units = version_store.load(main_dir, strategy, hub.repo).units_at(repo_git, tip)
     unit = next((u for u in units if u.name == strategy.release_plugin), units[0])
-    return _Run(repo_git, hub, remote, tip, strategy, unit)
+    return _Run(repo_git, hub, remote, tip, route.source, route.target, strategy, unit)
 
 
 def _released_row(run: _Run, version: str, pull: Optional[github.Pull], released: str) -> dict:
@@ -116,9 +124,14 @@ def _release_url(run: _Run, version: str) -> Optional[str]:
 
 
 def _pulls_since(run: _Run, store: version_store.VersionStore) -> list[int]:
-    """前のバージョンのタグから後に本番ブランチへ入った PR の番号。"""
-    published = gather.RemoteTags(run.git, run.remote)
-    since = gather.prev_releases(run.git, store, run.formats, [run.unit], run.tip, published)[run.unit.name]
+    """元になるブランチに入り、まだ出していない PR の番号。
+
+    元が宛て先と同じ（`trunk` など）なら前のバージョンのタグから後、違えば（`merge_base_branch`）宛て先の先頭から後（`since_decide`）。"""
+    if run.source != run.target:
+        since = run.git.rev_parse(f"{run.remote}/{run.target}")
+    else:
+        published = gather.RemoteTags(run.git, run.remote)
+        since = gather.prev_releases(run.git, store, run.formats, [run.unit], run.tip, published)[run.unit.name]
     return gather.included(run.git, since, run.tip, run.strategy.production, run.formats)
 
 
@@ -143,7 +156,7 @@ def _open_bump_pull(run: _Run, version: str, numbers: list[int]) -> github.Pull:
         _remove_place(run, path)
         run.git.attempt("branch", "-D", branch)
     body = f"{title}\n\n" + "\n\n".join(n.block for n in notes)
-    asked = {"title": title, "head": branch, "base": run.strategy.production, "body": body}
+    asked = {"title": title, "head": branch, "base": run.target, "body": body}
     return run.hub.pull(int(run.hub.rest("POST", f"/repos/{run.hub.repo}/pulls", asked)["number"]))
 
 

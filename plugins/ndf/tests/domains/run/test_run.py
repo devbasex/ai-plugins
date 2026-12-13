@@ -10,6 +10,7 @@ from typing import Optional
 import pytest
 from ndf.domains.run import flow, steps
 from ndf.domains.run.outside import Answer, Behind, Failed, Outside
+from strategy_fixture import section
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -26,6 +27,7 @@ class Fake(Outside):
         self.prompts: list[str] = []
         self.failing = 0
         self.merge_errors: list[Exception] = []
+        self.bases: list[str] = []
 
     def ask(self, prompt: str, worktree: Path, seconds: float) -> Answer:
         self.calls.append("ask")
@@ -46,6 +48,7 @@ class Fake(Outside):
 
     def create_pr(self, branch: str, base: str, title: str, body: str) -> int:
         self.calls.append("pr")
+        self.bases.append(base)
         assert "Closes #7" in body
         return 70
 
@@ -126,6 +129,19 @@ def test_マージ先との衝突は_AI_が直してからマージする(repo: 
     assert drive(repo, outside)["status"] == "done"
     assert outside.calls == ["ask", "check", "pr", "merge", "ask", "check", "merge", "close"]
     assert git(tmp_path / "origin.git", "log", "--format=%s", "main").splitlines() == ["別の変更", "始め"]
+
+
+def test_設定の_base_から作業ブランチを作り_そこへ_PR_を出す(repo: Path, tmp_path: Path) -> None:
+    project = json.loads((repo / ".ndf/project.json").read_text())
+    project["branch_strategy"] = section("web-develop")  # branches.base が develop
+    (repo / ".ndf/project.json").write_text(json.dumps(project))
+    git(repo, "commit", "-qam", "develop の始め")
+    git(repo, "push", "-q", "origin", "HEAD:refs/heads/develop")
+    outside = Fake(repo)
+    outside.merge_errors = [Failed("止める")]
+    data = drive(repo, outside)
+    assert (data["base"], outside.bases) == ("develop", ["develop"])
+    assert git(tmp_path / "origin.git", "log", "--format=%s", "run/7").splitlines()[1:] == ["develop の始め", "始め"]
 
 
 def test_変えたファイルから書き直す章を決めて_AI_に渡す(repo: Path) -> None:
