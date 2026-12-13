@@ -716,6 +716,8 @@ class LaunchOptions:
     - `env`: 子の環境へ重ねる値（`ndf run` の作業場所の `COMPOSE_PROJECT_NAME` など。#5862）。None なら重ねない
     - `chosen`: 呼び手が登録簿から選んだ起動先（`NDF_CLAUDE_ACCOUNT` など）を `env` で重ねたか。真なら中継のマーカーが無くても
       中継の確かめ（`begin`・`retry`）を当てる（`ndf run` が起動ごとに選び直す。#5857）
+    - `started`: 子を起動した直後に、その pid（`new_group` が真なら組の番号と同じ）を渡す先。呼び手が子の組を記録し、
+      自分が落ちた後に残った組を止められるようにする（`ndf run`。#5882）。省けば渡さない
     """
 
     slot_wait: Optional[float] = None
@@ -729,6 +731,7 @@ class LaunchOptions:
     left: Optional[Callable[[], float]] = None
     env: Optional[Mapping[str, Optional[str]]] = None
     chosen: bool = False
+    started: Callable[[int], None] = lambda pid: None
 
 
 Left = Optional[Callable[[], float]]  # 起動の期限の残りの秒を返す関数（`LaunchOptions.left`）
@@ -820,7 +823,7 @@ def _launch_once(run: AccountRun, prompt: str, timeout: float, cwd: Optional[Pat
             if run.gate is None:
                 launched = True
                 return _timed(_run_claude(run.argv, prompt, timeout, cwd, run.env, options), at, started)
-            proc = _gated(run, cwd, options.left)
+            proc = _gated(run, cwd, options.left, options.started)
             if isinstance(proc, ClaudeReply):
                 return proc
             launched = True
@@ -853,8 +856,12 @@ def _workdir(cwd: Optional[Path]) -> Path:  # 子の作業ディレクトリ。`
     return cwd if cwd is not None else Path.cwd()
 
 
-def _gated(run: AccountRun, cwd: Optional[Path], left: Left = None) -> "subprocess.Popen | ClaudeReply":
+def _gated(
+    run: AccountRun, cwd: Optional[Path], left: Left = None, started: Callable[[int], None] = DEFAULT_LAUNCH.started
+) -> "subprocess.Popen | ClaudeReply":
     """関所で起動し、`attach` に通ったら開けて claude になったかを確かめる。なれなければ組を止めて `Failure.LAUNCH`。
+
+    関所の子は常に新しいセッションで起動する。起動した直後に `started` へ pid（＝組の番号）を渡す。
 
     子を作った後の失敗（`attach` の例外・関所の口の `OSError`）も組を止めて回収してから返す（届けは呼び出し元が回収の後に消す）。
     """
@@ -873,6 +880,7 @@ def _gated(run: AccountRun, cwd: Optional[Path], left: Left = None) -> "subproce
         finally:
             os.close(r)
             os.close(sw)
+        started(proc.pid)
         why = claude_gate.open_gate(run, proc, w, sr, left)
     except OSError as exc:
         if proc is None:
@@ -914,6 +922,7 @@ def _run_claude(
         proc = _popen(argv, cwd, env, new_group=options.new_group)
     except OSError as exc:
         return _launch_failed(exc)
+    options.started(proc.pid)
     return _talk(proc, prompt, claude_precheck.time_left(options.left, timeout))  # 起動の後に残りを測り直す
 
 

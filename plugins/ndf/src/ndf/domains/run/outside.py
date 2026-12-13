@@ -18,7 +18,7 @@ from ndf.adapters import ci, claude, github, github_merge
 from ndf.adapters.run_log import child_process_env
 from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.project import measure_ci
-from ndf.domains.run import account
+from ndf.domains.run import account, children
 from ndf.domains.worktree import container
 
 ANSWER_SCHEMA = "workflow/run/answer.schema.json"
@@ -119,9 +119,10 @@ class Outside:
         env: dict[str, Optional[str]] = dict(launch.env) if launch.env is not None else {}
         if picked is not None:
             env.update(picked.env)
-        # 同じプロセスの組で起動し、ndf run を Ctrl+C で止めたら AI も止まるようにする
-        options = claude.LaunchOptions(new_group=False, env=env, chosen=picked is not None)
-        reply = claude.call_claude(argv, prompt, seconds, cwd, options)
+        # 新しい組で起動して組を Issue ごとに記録し、ndf run が止まる・落ちた後に残った AI を止められるようにする（#5882）
+        with children.launches() as started:
+            options = claude.LaunchOptions(env=env, chosen=picked is not None, started=started)
+            reply = claude.call_claude(argv, prompt, seconds, cwd, options)
         used = reply.account if picked else None
         if used is not None:
             self.current = used
@@ -135,19 +136,21 @@ class Outside:
 
     def command(self, command: str, worktree: Path, seconds: float, env: Optional[Mapping[str, str]] = None) -> Optional[str]:
         """検査のコマンドを流す。`env` は今の環境へ重ねる値。通れば None、落ちれば出力の末尾。"""
-        proc = subprocess.Popen(
-            command, shell=True, cwd=worktree, text=True, errors="replace", start_new_session=True,
-            env={**os.environ, **env} if env else None,
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        )  # fmt: skip
-        try:
-            out, _ = proc.communicate(timeout=seconds)
-        except subprocess.TimeoutExpired:
-            process_group.stop_group(proc)
-            return f"{seconds:g} 秒で終わらない"
-        except BaseException:
-            process_group.stop_group(proc)
-            raise
+        with children.launches() as started:
+            proc = subprocess.Popen(
+                command, shell=True, cwd=worktree, text=True, errors="replace", start_new_session=True,
+                env={**os.environ, **env} if env else None,
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            )  # fmt: skip
+            started(proc.pid)
+            try:
+                out, _ = proc.communicate(timeout=seconds)
+            except subprocess.TimeoutExpired:
+                process_group.stop_group(proc)
+                return f"{seconds:g} 秒で終わらない"
+            except BaseException:
+                process_group.stop_group(proc)
+                raise
         return None if proc.returncode == 0 else f"終了コード {proc.returncode}\n{out[-TAIL:]}"
 
     def drop_compose(self, worktree: Path) -> list[str]:

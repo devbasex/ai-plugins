@@ -31,7 +31,7 @@ from typing import Any, Callable, Optional
 from ndf import contracts
 from ndf.core import durable_calls, durable_locks
 from ndf.domains.relay import account_registry
-from ndf.domains.run import record, upgrade
+from ndf.domains.run import children, record, upgrade
 from ndf.domains.run.outside import Conflict, Failed, Outside
 
 # 止まった結果の文で承認の打ち方を示すときに添える。会話の AI がうっかり承認を書かないため（#5851）
@@ -194,7 +194,8 @@ def _step(job: Job, name: str, call: Callable[[], Any]) -> Any:
 
     def guarded() -> Any:
         try:
-            return call()
+            with children.owned_by_issue(job.folder, job.number):  # 工程が起動した子を、この Issue の子として記録する（#5882）
+                return call()
         except (Failed, Waiting, Rejected, Unapproved, durable_locks.StoreBusy):  # 混雑は耐久ステップがリトライする
             raise
         except Exception as exc:  # どの失敗でも、記録に残せる形にして流れへ返す
