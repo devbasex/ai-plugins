@@ -17,7 +17,7 @@
 | 開始時の記録 | — | スプリントの目録（`sprint.json`）の `ブランチ運用` に、スプリントを始めたときに書いたブランチ運用の設定の値。スプリントの後の工程はこれを読み、設定を読み直さない | — | — | `docs/specifications/ndf-branch-flow-declaration.md` |
 | 文書の Pull Request のマージ先 | — | 設計 PR と確定仕様化の PR のマージ先。ベースブランチかスプリントブランチで、ブランチ運用の設定が決める | — | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
 | リリースするスプリント | — | 選んで集めるリリース方式で、リリースが選ぶ 1 つのブランチ。本番チャネルに含まれていないコミットを持つスプリントブランチ | リリースの単位 | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
-| ユニット | — | 1 本の PR にまとめ、1 回のコードレビューを掛ける変更のまとまり。実装計画の欄が決め、実装のプラン 1 本・ユニットの PR 1 本になる。スプリント実行計画はスプリントごとに作業を並べ、ユニットはスプリントの中の実装計画が決める（旧い意味の PR の種類ごとのレビューの組は #3881 が扱う） | レビューの単位、単位 | — | `docs/specifications/ndf-review-units-and-refactoring-timing.md` |
+| ユニット | — | 1 本の PR にまとめ、1 回のコードレビューを掛ける変更のまとまり。実装計画の欄が決め、実装のプラン 1 本・ユニットの PR 1 本になる。スプリント実行計画はスプリントごとに作業を並べ、ユニットはスプリントの中の実装計画が決める（旧い意味の、ブランチ戦略の設定の `reviews` が書いた PR の種類ごとのレビューの組は、読み手が無いため #3881 で設定ごと消した） | レビューの単位、単位 | — | `docs/specifications/ndf-review-units-and-refactoring-timing.md` |
 | ユニットの PR | — | ユニット 1 つを載せ、スプリントブランチへ出す PR。実装のプランがこの PR に cross-review を収束まで掛ける | 単位の PR | — | `docs/specifications/ndf-review-units-and-refactoring-timing.md` |
 | ユニットのファイル | — | 実装計画と組の JSON ファイル。タスクとユニットの SSOT で、実装計画のユニットの表はここから作る | 単位のファイル | — | `docs/specifications/ndf-review-units-file-and-design-gate.md` |
 | 実行順 | — | ユニットの依存の深さを表す番号。先に必要なユニットの実行順の最大に 1 を足した値である。ユニットは、先に必要なユニットをすべてマージしたら始める | — | — | `docs/specifications/ndf-review-units-file-and-design-gate.md` |
@@ -26,9 +26,7 @@
 | 集めた時点 | `gathered` | すべてのユニットの PR をスプリントブランチへマージした時点のスプリントブランチのコミット。工程「実装」の出力 `gathered` に書き、工程「コードレビュー」の起点になる | — | — | `docs/specifications/ndf-review-units-and-refactoring-timing.md` |
 | PR の種類 | — | NDF のプランが出す PR の分け方。実装 PR・スプリントの PR・リリースブランチの PR・設計 PR・確定仕様化の PR の 5 つ | — | — | `plugins/ndf/skills/worktree/references/declaration.md` |
 | スプリントの PR | — | スプリントブランチからベースブランチへ出す、検査のプランの PR | — | — | `docs/specifications/ndf-branch-flow-review-units.md` |
-| 対象の差分 | — | レビューに渡す差分の取り方。PR の差分全体・未検査の差分・衝突の解消の差分・掛けないの 4 つ | — | — | `plugins/ndf/skills/worktree/references/declaration.md` |
 | 未検査の差分 | — | 前回の検査の後に入った差分。最後の検査の範囲（#3126）と同じ取り方 | — | — | `docs/specifications/ndf-branch-flow-review-units.md` |
-| 掛けるレビュー | — | ユニットのうち、PR に掛ける検査の組。cross-review・cross-refactoring・振る舞いの確認の 3 つから選ぶ | — | — | `plugins/ndf/skills/worktree/references/declaration.md` |
 | リリース方式 | `release_strategy` | スプリントの変更を本番チャネルへ入れる方法。ブランチ戦略の設定の `branch_strategy.release_strategy`。`merge_base_branch` はベースブランチを丸ごと、`release_branch` は選んだスプリントブランチだけをリリースブランチへ集めて入れ、`trunk` はスプリントブランチを本番ブランチへ直接入れる | 取り込み方 | — | `docs/specifications/ndf-next-terms-and-settings-renames.md` |
 | 環境ブランチ | — | 検証や本番の環境へ載せるブランチ（`qa/*`・`staging/*`・`release/*` など）。`/ndf:cherry-pick-pr` の引数で指し、短命ブランチの Pull Request のマージ先になる | — | — | `plugins/ndf/skills/cherry-pick-pr/SKILL.md` |
 | 短命ブランチ | — | 環境ブランチの HEAD から切り、選んだコミットだけを cherry-pick して環境ブランチ宛の Pull Request を出すためのブランチ（`<元のブランチ>-for-<環境ブランチのスラッシュ以降>`）。マージした後に消す | — | — | `plugins/ndf/skills/cherry-pick-pr/SKILL.md` |

@@ -40,6 +40,7 @@ def test_rename_table_matches_the_schemas():
         "mvv-validation-checked-at",
         "release-changelog",
         "project-changelog-heading",
+        "project-branch-strategy-reviews",
         "review-limits-rounds",
         "instructions-released-changelog",
     ]
@@ -185,3 +186,17 @@ def test_issue_4882_the_two_kinds_of_removal_rows_are_told_apart():
     assert settings_renames.removes(moved) and not settings_renames.drops_in_place(moved)
     assert settings_renames.drops_in_place(dropped) and not settings_renames.removes(dropped)
     assert settings_renames.renames_in_place(dropped) and not settings_renames.renames_in_place(moved)
+
+
+def test_issue_3881_reviews_fail_the_schema_and_migrate_removes_them(tmp_path: Path):
+    """読み手の無い `branch_strategy.reviews` は書けば止まり、ndf settings migrate が消す。"""
+    pointer = "/branch_strategy/reviews"
+    data = {"version": 1, "branch_strategy": section("plugin")}
+    data["branch_strategy"]["reviews"] = {"impl": {"checks": [], "diff": "none"}}
+    assert _errors("project", data)
+    got, patch = renames.migrate("project", data)
+    assert [(op["op"], op["path"]) for op in patch] == [("test", pointer), ("remove", pointer)]
+    assert got == {"version": 1, "branch_strategy": section("plugin")}
+    assert _errors("project", got) == []
+    text = renames.legacy_detail("project", data, tmp_path)
+    assert text is not None and f"{pointer} は消す" in text
