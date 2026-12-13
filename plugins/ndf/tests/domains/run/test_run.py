@@ -162,6 +162,49 @@ def test_変えたファイルから書き直す章を決めて_AI_に渡す(rep
     assert "- src/both.py: docs/app/detail/one.md, docs/app/detail/two.md" in prompt  # 重なり
 
 
+def test_下書きを_AI_に渡して一式へ写させ_同じ_PR_で消す(repo: Path) -> None:
+    detail = repo / "docs/app/detail"
+    detail.mkdir(parents=True)
+    (detail / "one.md").write_text('---\ncovers: ["src/**"]\n---\n# one\n')
+    for path in ("issues/7/requirements.md", "issues/7-8/design.md", "issues/70/design.md"):
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text("使用量ログを残す\n")
+    (repo / ".ndf/glossary.json").write_text(json.dumps({"source": "glossary.json", "document": "docs/words.md"}))
+    terms = [{"context": "c", "term": "使用量ログ", "meaning": "m", "pending_source": "issues/7/requirements.md"}]
+    (repo / "glossary.json").write_text(json.dumps({"contexts": [{"id": "c", "name": "c"}], "terms": terms}, ensure_ascii=False))
+    git(repo, "add", "-A")
+    git(repo, "commit", "-m", "下書き")
+    git(repo, "push")
+    outside = Fake(repo)
+
+    def ask(prompt: str, worktree: Path, seconds: float) -> Answer:
+        if outside.prompts:  # 文書の工程: 下書きの決まったことを一式へ写す
+            (worktree / "docs/app/detail/one.md").write_text("# one\n使用量ログを残す\n")
+        return Fake.ask(outside, prompt, worktree, seconds)
+
+    folder = repo / ".ndf/run"
+    folder.mkdir(exist_ok=True)
+    job = flow.Job.open(7, folder, repo, outside)
+    shown: dict[str, str] = {}
+
+    def create_pr(branch: str, base: str, title: str, body: str) -> int:  # PR を出す時点のコミットの中身を残す
+        worktree = Path(job.data["worktree"])
+        shown["tracked"] = git(worktree, "ls-tree", "-r", "--name-only", "HEAD")
+        shown["glossary"] = git(worktree, "show", "HEAD:glossary.json")
+        return 70
+
+    outside.ask, outside.create_pr = ask, create_pr  # type: ignore[method-assign]
+    flow.drive(job, flow.load("prototype"), steps.ACTIONS)
+    assert job.data["status"] == "done", job.data.get("reason")
+    assert "- issues/7/requirements.md\n- issues/7-8/design.md\n" in outside.prompts[1]
+    assert "issues/70" not in outside.prompts[1]
+    tracked = shown["tracked"].splitlines()
+    assert "docs/app/detail/one.md" in tracked and "docs/words.md" in tracked
+    assert [p for p in tracked if p.startswith("issues/")] == ["issues/70/design.md"]  # 別の Issue の下書きは残す
+    glossary = json.loads(shown["glossary"])
+    assert glossary["terms"][0]["source"] == "docs/app/detail/one.md" and "pending_source" not in glossary["terms"][0]
+
+
 def test_サブコマンドは結果_JSON_で_ok_を返す(repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     from ndf.domains.run import cli as run_cli
 
