@@ -59,6 +59,10 @@
     {
       "name": "drop-test-data.sh",
       "reason": "worktree の共用のストアの drop_command の例（利用者のリポジトリのテストデータを消すスクリプト）"
+    },
+    {
+      "name": "post-deploy-check.sh",
+      "reason": "release-verification のデプロイ後の確認の雛形（利用者のリポジトリへ写して auto.verify から呼ぶスクリプト）"
     }
   ]
 }
