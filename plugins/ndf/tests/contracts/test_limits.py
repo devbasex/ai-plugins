@@ -110,11 +110,15 @@ _SCHEMA_VALUE_KEYS = (
     "lock",
     "gate",
     "first",
+    "max_chars",
+    "rest_seconds",
+    "lock_seconds",
     "answer_seconds",
     "retry_seconds",
     "retry_max_seconds",
     "denials",
     "denials_total",
+    "rounds",
     "retries",
     "max_bytes",
     "default",
@@ -126,9 +130,9 @@ _SCHEMA_VALUE_KEYS = (
     "skew",
     "peer_wait",
 )
-# 数でない値（`samples.fetch` の peers と `cache.*` の ratios・versions）。
+# 数でない値（`hook.stop-wait.judge` の model・runtimes・auth_markers・rest_failures・endpoint と `samples.fetch` の peers と `cache.*` の ratios・versions）。
 # `limits.value` では引かない
-_SCHEMA_OTHER_KEYS = ("peers", "ratios", "versions")
+_SCHEMA_OTHER_KEYS = ("model", "runtimes", "auth_markers", "rest_failures", "endpoint", "peers", "ratios", "versions")
 
 
 def test_value_keys_match_policy_fields_and_schema():
@@ -137,6 +141,16 @@ def test_value_keys_match_policy_fields_and_schema():
     assert set(declared) - {"summary", "read_by"} == set(_SCHEMA_VALUE_KEYS) | set(_SCHEMA_OTHER_KEYS)
     assert set(limits.Policy._fields) - {"name", "summary", "read_by"} == set(_SCHEMA_VALUE_KEYS) | set(_SCHEMA_OTHER_KEYS)
     assert set(limits.VALUE_KEYS) == set(_SCHEMA_VALUE_KEYS)
+
+
+def test_the_stop_wait_judge_row_is_read_from_the_shipped_settings():
+    """プラグインの `contracts/limits/` に判定の方針があり、hook の表（`tables.policy_value`）が差し替えなしで読める（#4000）。"""
+    from ndf.domains.hooks import reply_judge
+
+    assert reply_judge.judge_setting("model") == "haiku"
+    assert reply_judge.judge_setting("max_chars") == 1600
+    assert reply_judge.judge_setting("seconds") <= limits.value("hook.budget.stop", "deadline") - limits.value("hook.budget.stop", "margin")
+    assert limits.policy("hook.stop-wait.judge").endpoint["entrypoints"] == ["cli", "sdk-cli"]
 
 
 @pytest.mark.parametrize("key", _SCHEMA_VALUE_KEYS)
