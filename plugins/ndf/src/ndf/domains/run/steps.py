@@ -42,6 +42,12 @@ def check_commands(project: Mapping[str, Any]) -> list[str]:
     return [*lint, *(command for _, command in means.decide(project).suites)]
 
 
+def _declared_commit(job: Job) -> Optional[str]:
+    """PR をマージする方式。宛て先のブランチのブランチ戦略の設定の `merge.commit`、設定が無ければ None（基底のブランチで許された方式から選ぶ）。"""
+    strategy = destination.base_strategy(job)
+    return strategy.merge_commit if strategy is not None else None
+
+
 def choose_mode(job: Job, step: Mapping[str, Any]) -> str:
     """工程の定義の名前。初期開発のフェーズなら `step` の `initial`、ほかは Issue と変える見込みのファイルから AI が選ぶ。"""
     if destination.base_phase(job) == "initial":
@@ -235,12 +241,11 @@ def verify(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """ブランチ戦略の設定の検証ブランチ（`branches.verify`）ごとに、作業ブランチのコミットを cherry-pick した PR を出してマージし、デプロイを待つ。
 
     進みは記録の `verify`（検証ブランチ → `pr`・`merged`・`deploy`）に残し、もう一度実行すると終わった所を飛ばす。設定が無ければ何もしない。"""
-    found = destination.base_strategy(job)
-    if found is None:
+    strategy = destination.base_strategy(job)
+    if strategy is None:
         return
-    targets = found.verify_branches
     done: dict[str, dict[str, Any]] = job.data.setdefault("verify", {})
-    for target in targets:
+    for target in strategy.verify_branches:
         name = target["branch"]
         row = done.setdefault(name, {})
         if "pr" not in row:
@@ -250,7 +255,8 @@ def verify(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
             job.say(f"{name} へ PR #{row['pr']} を出した")
         if not row.get("merged"):
             try:
-                job.outside.merge(row["pr"], row["head"], job.outside.required_checks(name), step["seconds"], step["interval"])
+                checks = job.outside.required_checks(name)
+                job.outside.merge(row["pr"], row["head"], checks, step["seconds"], step["interval"], strategy.merge_commit)
             except Behind as behind:
                 raise Failed(f"{name} への PR #{row['pr']} が検証ブランチと衝突しているか遅れている（{behind}）") from behind
             row["merged"] = True
@@ -310,7 +316,8 @@ def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         try:
             head = Git(tree).run("rev-parse", "HEAD").strip()
             _hold_to_approved(job, head)  # 承認した先頭を expect_head にしてマージする
-            job.outside.merge(job.data["pr"], head, means.decide(_config_in(tree)).required, step["seconds"], step["interval"])
+            checks = means.decide(_config_in(tree)).required
+            job.outside.merge(job.data["pr"], head, checks, step["seconds"], step["interval"], _declared_commit(job))
             break
         except Behind as behind:
             job.say(f"{behind} → マージ先を作業場所へマージする")
@@ -342,11 +349,16 @@ def _take_base(job: Job, git: Git) -> None:
 
 
 def wrap_up(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """Issue を閉じて片付ける。満たせなかった受け入れ条件があれば、Issue は閉じずに残す（結果は `partial`）。"""
+    """Issue を閉じて片付ける。満たせなかった受け入れ条件があれば、Issue は閉じずに残す（結果は `partial`）。
+
+    作業場所を消す前に、検査がそこで立てた compose の環境（コンテナ・ネットワーク・ボリューム・イメージ）を消す（#5859）。
+    途中で止まった Issue の環境は、再開に使うので消さない。"""
     if job.data.get("unmet"):
         job.say(f"満たしていない受け入れ条件が {len(job.data['unmet'])} 件あるので Issue を閉じない")
     else:
         job.outside.close_issue(job.number)
+    for said in job.outside.drop_compose(job.tree):
+        job.say(said)
     git, branch = Git(job.main), job.data["branch"]
     with _SHARED:
         git.attempt("worktree", "remove", "--force", job.data["worktree"])

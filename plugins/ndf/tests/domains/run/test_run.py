@@ -27,11 +27,13 @@ class Fake(Outside):
         self.merge_errors: list[Exception] = []
         self.bases: list[str] = []
         self.heads: list[str] = []
+        self.methods: list[Optional[str]] = []
         self.bodies: list[str] = []
         self.issue_text = {"title": "直す", "body": "本文 {そのまま}"}
         self.summary = "要約"
         self.unmet: tuple[str, ...] = ()
         self.findings: list[list[dict]] = []  # レビューの回ごとの指摘。尽きたら指摘なし
+        self.dropped: list[tuple[Path, bool]] = []  # compose の環境を消した作業場所と、そのとき作業場所が残っていたか
 
     def ask(self, prompt: str, worktree: Path, seconds: float) -> Answer:
         self.calls.append("ask")
@@ -61,6 +63,10 @@ class Fake(Outside):
     def close_issue(self, number: int) -> None:
         self.calls.append("close")
 
+    def drop_compose(self, worktree: Path) -> list[str]:
+        self.dropped.append((worktree, worktree.exists()))
+        return []
+
     def create_pr(self, branch: str, base: str, title: str, body: str) -> int:
         self.calls.append("pr")
         self.bases.append(base)
@@ -69,9 +75,10 @@ class Fake(Outside):
         assert (f"Refs #{number}" if self.unmet else f"Closes #{number}") in body
         return 70
 
-    def merge(self, pr: int, head: str, checks: object, seconds: float, interval: float) -> None:
+    def merge(self, pr: int, head: str, checks: object, seconds: float, interval: float, method: Optional[str] = None) -> None:
         self.calls.append("merge")
         self.heads.append(head)
+        self.methods.append(method)
         if self.merge_errors:
             raise self.merge_errors.pop(0)
 
@@ -92,6 +99,7 @@ def test_最後まで通る(repo: Path) -> None:
     assert data["docs"] == "文書の一式が無い"
     assert "本文 {そのまま}" in outside.prompts[0]
     assert not Path(data["worktree"]).exists()
+    assert outside.dropped == [(Path(data["worktree"]), True)]  # 作業場所を消す前に compose の環境を消す
 
 
 def test_満たしていない受け入れ条件があれば_マージしても_Issue_を閉じず_items_に残りを出す(
@@ -448,6 +456,7 @@ def test_検査の失敗は_AI_が直し_上限で止まる(repo: Path) -> None:
     assert (data["status"], data["step"]) == ("stopped", "check")
     assert outside.calls == ["ask", "check"] * 4
     assert "だめな所" in outside.prompts[1]
+    assert outside.dropped == []  # 途中で止まった Issue の環境は再開に使うので残す
 
 
 def test_もう一度実行すると続きから進む(repo: Path) -> None:
@@ -509,6 +518,25 @@ def test_設定の_base_から作業ブランチを作り_そこへ_PR_を出す
     data = drive(repo, outside)
     assert (data["base"], outside.bases) == ("develop", ["develop"])
     assert git(tmp_path / "origin.git", "log", "--format=%s", "run/7").splitlines()[1:] == ["develop の始め", "始め"]
+
+
+@pytest.mark.parametrize("commit", ["merge", "squash", "rebase"])
+def test_設定の_merge_commit_の方式でマージする(repo: Path, commit: str) -> None:
+    project = json.loads((repo / ".ndf/project.json").read_text())
+    project["branch_strategy"] = section("web-develop")
+    project["branch_strategy"]["merge"]["commit"] = commit
+    (repo / ".ndf/project.json").write_text(json.dumps(project))
+    git(repo, "commit", "-qam", "develop の始め")
+    git(repo, "push", "-q", "origin", "HEAD:refs/heads/develop")
+    outside = Fake(repo)
+    assert drive(repo, outside)["status"] == "done"
+    assert outside.methods == [commit]
+
+
+def test_ブランチ戦略の設定が無ければ方式を渡さず既定の順で選ばせる(repo: Path) -> None:
+    outside = Fake(repo)
+    assert drive(repo, outside)["status"] == "done"
+    assert outside.methods == [None]
 
 
 def test_変えたファイルから書き直す章を決めて_AI_に渡す(repo: Path) -> None:
@@ -732,15 +760,17 @@ def test_push_の直後に古い_HEAD_が返っても_push_した_HEAD_でマー
     hub = SimpleNamespace(
         pull=lambda pr: SimpleNamespace(merged=False, head_sha=next(reads, "new")),
         in_merge_queue=lambda pr: False,
-        merge=lambda pr, expect_head: merged.append(expect_head) or SimpleNamespace(merged=True, behind=False, kind="merged", detail=""),
+        merge=lambda pr, expect_head, method: (
+            merged.append((expect_head, method)) or SimpleNamespace(merged=True, behind=False, kind="merged", detail="")
+        ),
     )
     out = Outside(Path("."), "o/r", "Read")
     monkeypatch.setattr(out, "_hub", lambda: hub)
     monkeypatch.setattr(out, "_await_checks", lambda *a: None)
     monkeypatch.setattr(out, "_await_queue", lambda *a: None)
     monkeypatch.setattr(outside_mod.time, "sleep", lambda s: None)
-    out.merge(70, "new", [], 60, 1)
-    assert merged == ["new"]  # 古い HEAD を前提にマージしない
+    out.merge(70, "new", [], 60, 1, "merge")
+    assert merged == [("new", "merge")]  # 古い HEAD を前提にマージせず、渡した方式で送る
 
 
 def _low_disk(monkeypatch: pytest.MonkeyPatch, free: int, after_prune: int) -> list[str]:
@@ -813,11 +843,11 @@ class VerifyFake(Fake):
         assert "Refs #7" in body and "Closes" not in body  # 検証ブランチのマージで Issue を閉じない
         return 80
 
-    def merge(self, pr: int, head: str, checks: object, seconds: float, interval: float) -> None:
+    def merge(self, pr: int, head: str, checks: object, seconds: float, interval: float, method: Optional[str] = None) -> None:
         if pr == 80:
             self.calls.append("merge qa")
             return
-        super().merge(pr, head, checks, seconds, interval)
+        super().merge(pr, head, checks, seconds, interval, method)
 
     def required_checks(self, branch: str) -> list[str]:
         return ["qa-ci"]
