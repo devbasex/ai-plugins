@@ -154,8 +154,12 @@ def tmux_missing(environ: Mapping[str, str]) -> Optional[str]:
     return None if shutil.which(exe) is not None else f"tmux が見つからない（{exe}）。{INSTALL}"
 
 
-def start_detached(argv: Sequence[str], issues: Sequence[int], main: Path, folder: Path, environ: Mapping[str, str]) -> Launched:
-    """`argv`（`--detach` を除いた `ndf run` の引数）を、新しく起動した専用の tmux のサーバーの中の繰り返しで動かす。"""
+def start_detached(
+    argv: Sequence[str], issues: Sequence[int], main: Path, folder: Path, environ: Mapping[str, str], sub: str = "run"
+) -> Launched:
+    """`argv`（`--detach` を除いた `ndf <sub>` の引数）を、新しく起動した専用の tmux のサーバーの中の繰り返しで動かす。
+
+    `sub` は打つサブコマンド（`ndf queue --detach` は `queue`。#5880）。"""
     busy = [s for s in sessions(folder, environ) if set(s.issues) & set(issues)]
     if busy:
         names = ", ".join(f"{s.name}（{s.attach}）" for s in busy)
@@ -165,13 +169,15 @@ def start_detached(argv: Sequence[str], issues: Sequence[int], main: Path, folde
     mark.parent.mkdir(parents=True, exist_ok=True)
     mark.write_text(json.dumps({"issues": list(issues)}), encoding="utf-8")
     ndf = identity.entrypoint(identity.load().root)
-    command = ["sh", "-c", loop_script(), name, str(mark), str(ndf), "run", *argv, "--detached", str(mark)]
+    command = ["sh", "-c", loop_script(), name, str(mark), str(ndf), sub, *argv, "--detached", str(mark)]
     started = _tmux(environ, name).start(name, main, command, session_env.tool_env(environ))
     if not started.ok:
         mark.unlink(missing_ok=True)
         return Launched(f"tmux のセッションを作れない: {started.detail}")
     session = Session(name, list(issues))
-    return Launched(f"tmux のセッション {name} で ndf run を動かし始めた。進み具合は ndf run --status、画面は {session.attach}", session)
+    return Launched(
+        f"tmux のセッション {name} で ndf {sub} を動かし始めた。進み具合は ndf {sub} --status、画面は {session.attach}", session
+    )
 
 
 def login_problem(environ: Mapping[str, str], runner: Any = subprocess.run) -> Optional[str]:

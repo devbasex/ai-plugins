@@ -103,6 +103,12 @@ class Outside:
         answer, usd, used = self._call(prompt, cwd, step["seconds"], schema, _Launch(READ_TOOLS, (cwd,)))
         return Review(answer["findings"], usd, used)
 
+    def decide(self, prompt: str, cwd: Path, seconds: float, schema: str) -> tuple[dict[str, Any], float, Optional[str]]:
+        """読むだけの Tool で作業場所 `cwd` へ閉じ込めた AI に、回答の形 `schema` の判断を返させる（`ndf queue`。#5880）。
+
+        回答・費用・起動したアカウントを返す。"""
+        return self._call(prompt, cwd, seconds, schema, _Launch(READ_TOOLS, (cwd,)))
+
     def _call(
         self, prompt: str, cwd: Path, seconds: float, schema_name: str, launch: "_Launch"
     ) -> tuple[dict[str, Any], float, Optional[str]]:

@@ -69,6 +69,7 @@ COMMANDS: dict[str, str] = {
     "plan": "ndf.core.plan.cli",
     "progress": "ndf.progress.gate.progress_cli",
     "project": "ndf.domains.project.cli",
+    "queue": "ndf.domains.queue.cli",
     "records": "ndf.domains.records.cli",
     "refactor": "ndf.domains.crossrefactor.cli",
     "relay": "ndf.domains.relay.cli",

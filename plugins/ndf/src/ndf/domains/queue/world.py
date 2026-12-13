@@ -1,0 +1,175 @@
+"""`ndf queue` の外の口（`plan.World` の本物）: git・GitHub・AI・`ndf run` の起動（#5880）。
+
+- Issue・PR の状態は写しを持たず、そのつど GitHub から読む。`ndf run` の状態は各リポジトリの `ndf run` の記録（`.ndf/run`）から読む
+- AI は読むだけの Tool でメインディレクトリへ閉じ込めて呼ぶ（`Outside.decide`）。指示は `workflow/queue/judge.md`
+- 閉じる・追記するときは、根拠の値を本文の末尾へ足してから行う
+- `ndf run` は Issue ごとに新しいセッションの子プロセスで起動し、終わるのを待たない（このプロセスが落ちても `ndf run` は続く）
+- 中断の間は、流している Issue に `ndf run --stop` と同じ止める求め（`halt`）を書き、時間の上限を過ぎたら子の組を止める
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from collections.abc import Mapping, Sequence
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Optional
+
+from ndf import child_command, contracts
+from ndf.adapters import git, github
+from ndf.contracts import limits
+from ndf.core import places
+from ndf.domains.queue import trigger
+from ndf.domains.queue.plan import FINISHED
+from ndf.domains.release import ndf_settings
+from ndf.domains.run import children, debt, halt, report
+from ndf.domains.run.outside import Failed, Outside
+
+PROMPT = "workflow/queue/judge.md"
+SCHEMA = "workflow/queue/judge.schema.json"
+LIMIT = "queue.judge"
+# 材料に載せる本文の文字数（1 件ごと）。全文は AI が読める
+BODY = 300
+# バージョンを出す `ndf run --release` を起動したときの、このプロセスの起動の表のキー
+RELEASE = 0
+
+
+def _search_time(at: str) -> str:
+    return datetime.fromisoformat(at).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _head(body: Optional[str]) -> Optional[str]:
+    """本文の先頭（材料に載せる分）。本文が無ければ None。"""
+    return body[:BODY] if body else None
+
+
+class World:
+    """`concurrency` はマシン全体で同時に流す `ndf run` の数、`account` は AI を起動するアカウントの明示の名前。"""
+
+    def __init__(self, concurrency: int, account: Optional[str] = None):
+        self.concurrency, self.account = concurrency, account
+        self._procs: dict[tuple[str, int], subprocess.Popen[bytes]] = {}
+
+    def _git(self, main: str) -> git.Git:
+        return git.Git(Path(main))
+
+    def _hub(self, main: str) -> github.GitHub:
+        return github.GitHub(self._git(main).remote_repo(), github.client())
+
+    def limits(self, main: str) -> Mapping[str, Any]:
+        return ndf_settings.load(Path(main)).queue
+
+    def _base(self, main: str) -> tuple[git.Git, str, str]:
+        """デフォルトブランチを取得し、git・名前・先頭のコミットを返す。"""
+        repo_git = self._git(main)
+        remote = repo_git.remote()
+        base = repo_git.remote_default_branch(remote)
+        if base is None:
+            raise Failed(f"{remote} の既定ブランチが分からない")
+        repo_git.fetch_branch_or_raise(remote, base)
+        return repo_git, base, repo_git.run("rev-parse", f"{remote}/{base}").strip()
+
+    def _merged(self, main: str, base: str, at: str) -> list[dict[str, Any]]:
+        """`at` より後にデフォルトブランチ `base` へマージした PR（GitHub の検索の先頭の 100 件。起点の値はそれより小さい）。"""
+        hub = self._hub(main)
+        query = f"repo:{hub.repo} is:pr is:merged base:{base} merged:>{_search_time(at)}"
+        return list(hub.rest("GET", "/search/issues", params={"q": query, "per_page": 100})["items"])
+
+    def measure(self, main: str, last: Optional[Mapping[str, Any]]) -> trigger.Measured:
+        repo_git, base, head = self._base(main)
+        if last is None:
+            return trigger.Measured(head, 0, 0)
+        lines = trigger.changed_lines(repo_git, last["commit"], head, ndf_settings.load(Path(main)).debt)
+        return trigger.Measured(head, lines, len(self._merged(main, base, last["at"])))
+
+    def _run_folder(self, main: str) -> Path:
+        return places.resolve("ndf-run", Path(main))
+
+    def run_states(self, main: str, numbers: Sequence[int]) -> dict[int, tuple[Optional[str], Optional[str]]]:
+        """Issue ごとの `ndf run` の状態の語と理由。このプロセスが起動した `ndf run` が動いていれば、記録に関わらず流している。"""
+        rows = {int(r["name"][1:]): r for r in report.progress_rows(self._run_folder(main), numbers)} if numbers else {}
+        out: dict[int, tuple[Optional[str], Optional[str]]] = {}
+        for number in numbers:
+            proc = self._procs.get((main, number))
+            if proc is not None and proc.poll() is None:
+                out[number] = ("running", None)
+            elif number in rows:
+                out[number] = (rows[number]["result"], rows[number]["reason"])
+            else:
+                out[number] = ("stopped", "ndf run が記録を残さずに終わった")
+        return out
+
+    def hold(self, main: str, numbers: Sequence[int], overdue: bool) -> None:
+        folder = self._run_folder(main)
+        for number in numbers:
+            halt.request(folder, number)
+            if overdue:  # 急ぐとき: 今の工程を捨てて止める。記録は最後に済んだ工程まで残る
+                try:
+                    children.stop_recorded(folder, number)
+                except children.Refused as exc:  # 別のホストの子は止められない。工程の境目で止まる
+                    print(f"#{number} の子を止められない: {exc}", file=sys.stderr, flush=True)
+
+    def materials(self, main: str, entry: Mapping[str, Any], looked: Mapping[str, Any], wishes: Sequence[Any]) -> dict[str, Any]:
+        hub = self._hub(main)
+        issues = [
+            {"number": i["number"], "title": i["title"], "labels": [label["name"] for label in i["labels"]], "body": _head(i["body"])}
+            for i in hub.pages(f"/repos/{hub.repo}/issues", {"state": "open", "per_page": 100})
+            if i["html_url"].rsplit("/", 2)[-2] == "issues"  # 一覧は PR も返す
+        ]
+        merged: list[dict[str, Any]] = []
+        if entry["last"] is not None:
+            _git, base, _tip = self._base(main)
+            found = self._merged(main, base, entry["last"]["at"])
+            merged = [{"number": p["number"], "title": p["title"], "body": _head(p["body"])} for p in found]
+        runs = [r for r in report.progress_rows(self._run_folder(main)) if r["result"] not in FINISHED]
+        return {
+            "repo": hub.repo,
+            "reasons": looked["reasons"],
+            "metrics": looked["metrics"],
+            "wishes": [w["text"] for w in wishes],
+            "plan": {k: entry[k] for k in ("queue", "running", "stuck", "asks")},
+            "issues": issues,
+            "merged_pulls": merged,
+            "runs": runs,
+        }
+
+    def judge(self, main: str, materials: Mapping[str, Any]) -> tuple[dict[str, Any], float]:
+        prompt = contracts.load_text(PROMPT).format(materials=json.dumps(materials, ensure_ascii=False, indent=1))
+        outside = Outside(Path(main), self._git(main).remote_repo(), "", self.account)
+        answer, usd, _account = outside.decide(prompt, Path(main), limits.seconds(LIMIT), SCHEMA)
+        return answer, usd
+
+    def _add_to_body(self, main: str, number: int, section: str) -> None:
+        hub = self._hub(main)
+        body = hub.issue_body(number).body
+        hub.rest("PATCH", f"/repos/{hub.repo}/issues/{int(number)}", {"body": f"{body}\n\n{section}"})
+
+    def close(self, main: str, number: int, why: str, evidence: str) -> None:
+        self._add_to_body(main, number, f"## ndf queue が閉じた理由（{why}）\n\n{evidence}")
+        self._hub(main).close_issue(number)
+
+    def umbrella(self, main: str, title: str, body: str) -> int:
+        after = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(timespec="seconds")
+        return int(debt.file_issue(self._hub(main), title, body, after).rsplit("/", 1)[1])  # 同じ題を 2 度起票しない
+
+    def append(self, main: str, number: int, text: str) -> None:
+        self._add_to_body(main, number, f"## ndf queue の追記\n\n{text}")
+
+    def _start(self, main: str, key: int, *args: str) -> None:
+        # AI のアカウントは ndf run が起動するたびに登録簿から選ぶ（#5857）
+        self._procs[(main, key)] = subprocess.Popen(
+            child_command.ndf_command("run", *args), cwd=main, start_new_session=True,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )  # fmt: skip
+
+    def launch(self, main: str, number: int) -> None:
+        self._start(main, number, str(number))
+
+    def release(self, main: str, level: str) -> None:
+        self._start(main, RELEASE, "--release", level)
+
+    def releasing(self, main: str) -> bool:
+        proc = self._procs.get((main, RELEASE))
+        return proc is not None and proc.poll() is None

@@ -10,6 +10,7 @@
 | `undistributed` | リリース対象に関わらないファイルの形（バージョンの単位の根からの gitignore の形）。テストのファイルの表から作る既定（`changes_decide.default_undistributed`）へ足す | 無し（既定だけ） |
 | `bump_undistributed` | リリース対象に関わらない変化だけのプラグインもバージョンを上げるか（#2217） | 偽 |
 | `debt` | `ndf run --release` の最後に負債を測る範囲と量（#5800。`domains.run.debt`）。`exclude` は既定へ足す（#5822） | スキーマの `default` |
+| `queue` | `ndf queue` が判断を回す起点の値（#5880。`domains.queue.trigger`） | スキーマの `default` |
 
 トークン消費の記録のような、リポジトリ固有のリリースの作業は設定の手順に書く（NDF は中身を知らない）。
 版数の保存先と版上げで書き換える追加のファイルは、ブランチ戦略の設定（`.ndf/project.json` の `branch_strategy` の
@@ -45,6 +46,8 @@ STAGES = tuple(_STEP_SCHEMA["stage"]["enum"])
 DEFAULT_TIMEOUT = _STEP_SCHEMA["timeout_seconds"]["default"]
 # 負債を測る範囲と量の既定（#5800）
 DEBT_DEFAULTS = {k: v["default"] for k, v in _SCHEMA["debt"]["properties"].items()}
+# 判断を回す起点の既定（#5880）
+QUEUE_DEFAULTS = {k: v["default"] for k, v in _SCHEMA["queue"]["properties"].items()}
 # 手順のコマンドで出すバージョンに置き換える語
 VERSION_PLACEHOLDER = "{version}"
 
@@ -73,6 +76,7 @@ class NdfSettings:
     undistributed: tuple[str, ...] = ()
     bump_undistributed: bool = False
     debt: dict = field(default_factory=lambda: dict(DEBT_DEFAULTS))
+    queue: dict = field(default_factory=lambda: dict(QUEUE_DEFAULTS))
     raw: dict = field(default_factory=dict, compare=False, repr=False)
 
     def for_stage(self, stage: str) -> list[Step]:
@@ -134,8 +138,18 @@ def _parse(raw: dict, root: Path) -> NdfSettings:
     if not isinstance(debt, dict) or set(debt) - set(DEBT_DEFAULTS):
         raise NdfSettingsError(f"debt は {', '.join(DEBT_DEFAULTS)} を持つオブジェクト")
     exclude = [*DEBT_DEFAULTS["exclude"], *_strings(debt, "exclude", ())]  # 既定（テストと文書）へ足す。上書きで外さない（#5822）
+    queue = _value(raw, "queue", {})
+    if not isinstance(queue, dict) or set(queue) - set(QUEUE_DEFAULTS):
+        raise NdfSettingsError(f"queue は {', '.join(QUEUE_DEFAULTS)} を持つオブジェクト")
+    if any(isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0 for v in queue.values()):
+        raise NdfSettingsError("queue の値は正の数")
     return NdfSettings(
-        tuple(_step(s) for s in steps), _strings(raw, "undistributed", ()), flag, {**DEBT_DEFAULTS, **debt, "exclude": exclude}, raw
+        tuple(_step(s) for s in steps),
+        _strings(raw, "undistributed", ()),
+        flag,
+        {**DEBT_DEFAULTS, **debt, "exclude": exclude},
+        {**QUEUE_DEFAULTS, **queue},
+        raw,
     )
 
 

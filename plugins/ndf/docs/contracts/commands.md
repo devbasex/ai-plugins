@@ -342,6 +342,16 @@
 
 結果の `metrics`: `dry_run`（boolean）・`elapsed_seconds`（number）・`files`（array of string）・`inputs`（integer）・`measured`（integer）・`out`（string）・`question`（integer）・`unknown`（integer）・`unknown_items`（array of string）・`written`（integer）。`items` の要素: `analyzed`（—）・`declared`（—）・`kept_previous`（boolean）・`key`（string）・`kind`（string）・`name`（string）・`origin`（string）・`pattern`（string）・`reason`（string）・`result`（string）・`source`（string）・`text`（string）
 
+## `ndf queue`
+
+内部（予告なく変えてよい）。[引数のスキーマ](../../contracts/schemas/io/queue.args.schema.json)・[結果のスキーマ](../../contracts/schemas/io/queue.result.schema.json)
+
+| 呼び方 | 引数 |
+| --- | --- |
+| `ndf queue` | `--concurrency`（integer・任意）: マシン全体で同時に流す ndf run の数。省けば ndf run の工程の定義の concurrency<br>`--account`（string・任意）: 判断の AI を起動する中継の登録済みアカウント。省けば起動ごとに登録簿から選ぶ<br>`--detach`（boolean・任意）: 会話と分離した tmux のセッションの中で動かし、すぐに戻る<br>`--detached`（string・任意）<br>`--status`（boolean・任意）: 何も進めず、計画の状態を出す<br>`--ask`（string・任意）: 人の要望を送る。次の判断で反映する<br>`--pause`（boolean・任意）: 中断する。流している ndf run は工程の境目で止まる<br>`--resume`（boolean・任意）: 中断した所から続ける<br>`--within`（number・任意）: --pause の時間の上限。過ぎたら今の工程を捨てて止める |
+
+結果の `metrics`: `cycle`（integer）・`judgments`（array）・`runner`（object か null）・`sent_to`（string）・`state`（string）・`status_version`（integer）・`stopping`（integer）・`usd`（number）・`wishes`（array）。`items` の要素: `attach`（string）・`kind`（—）・`name`（string）・`reason`（string か null）・`repo`（string）・`result`（string）・`server`（string）・`session`（string）
+
 ## `ndf records`
 
 内部（予告なく変えてよい）。[引数のスキーマ](../../contracts/schemas/io/records.args.schema.json)・[結果のスキーマ](../../contracts/schemas/io/records.result.schema.json)

@@ -1,0 +1,186 @@
+"""`ndf queue` の本体（`plan`）: 起点に当たったときだけ判断し、判断を実行して待ち行列の先頭から `ndf run` を流し、
+落ちても済んだ判断と起動を繰り返さずに続く（#5880）。外の口（`World`）は偽物に差し替える。"""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Optional
+
+import pytest
+from ndf.domains.queue import plan, trigger
+from ndf.domains.run import record
+
+MAIN = "/repo/a"
+LIMITS = {"changed_lines": 1000, "merged_pulls": 10, "elapsed_hours": 24}
+
+
+@pytest.fixture(autouse=True)
+def _close() -> Any:
+    yield
+    record.stop_dbos()
+
+
+@pytest.fixture(autouse=True)
+def _quick_rest(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = plan.limits.value
+    monkeypatch.setattr(plan.limits, "value", lambda name, key: 0.05 if name == plan.LIMIT else real(name, key))
+
+
+def answer(**over: Any) -> dict[str, Any]:
+    return {"close": [], "merge": [], "append": [], "queue": [], "ask": [], "release": None, "evidence": "値", **over}
+
+
+class Fake:
+    """偽の外の口。`answers` を順に AI の回答として返し、起動した `ndf run` の状態は `states` が持つ。"""
+
+    def __init__(self, answers: list[dict[str, Any]], concurrency: int = 2, lines: int = 0):
+        self.answers, self.concurrency, self.lines = list(answers), concurrency, lines
+        self.calls: list[tuple[Any, ...]] = []
+        self.states: dict[int, tuple[Optional[str], Optional[str]]] = {}
+
+    def limits(self, main: str) -> dict[str, Any]:
+        return LIMITS
+
+    def measure(self, main: str, last: Any) -> trigger.Measured:
+        return trigger.Measured("c1", self.lines, 0)
+
+    def run_states(self, main: str, numbers: Any) -> dict[int, Any]:
+        return {n: self.states.get(n, ("running", None)) for n in numbers}
+
+    def hold(self, main: str, numbers: Any, overdue: bool) -> None:
+        self.calls.append(("hold", tuple(numbers), overdue))
+
+    def materials(self, main: str, entry: Any, looked: Any, wishes: Any) -> dict[str, Any]:
+        return {"reasons": looked["reasons"], "requests": [w["text"] for w in wishes]}
+
+    def judge(self, main: str, materials: Any) -> tuple[dict[str, Any], float]:
+        self.calls.append(("judge", tuple(materials["reasons"])))
+        return self.answers.pop(0), 0.5
+
+    def close(self, main: str, number: int, why: str, evidence: str) -> None:
+        self.calls.append(("close", number, why, evidence))
+
+    def umbrella(self, main: str, title: str, body: str) -> int:
+        self.calls.append(("umbrella", title))
+        return 900
+
+    def append(self, main: str, number: int, text: str) -> None:
+        self.calls.append(("append", number))
+
+    def launch(self, main: str, number: int) -> None:
+        self.calls.append(("launch", number))
+
+    def release(self, main: str, level: str) -> None:
+        self.calls.append(("release", level))
+
+    def releasing(self, main: str) -> bool:
+        return False
+
+
+def test_済んだ_Issue_を根拠つきで閉じ_まとめて_待ち行列の先頭からスロットの数だけ流し_スロットが空くと次を流す(tmp_path: Path) -> None:
+    world = Fake([answer(close=[{"issue": 5, "why": "done", "evidence": "PR 70 が Closes #5"}], queue=[1, 2, 3, 4], merge=[
+        {"issues": [3, 4], "title": "まとめ", "body": "同じ原因", "evidence": "a.py が重なる"}
+    ])])  # fmt: skip
+    state = plan.turn(tmp_path, world, [MAIN])
+    entry = state["repos"][MAIN]
+    assert world.calls == [
+        ("judge", ("初めての判断",)),
+        ("close", 5, "done", "PR 70 が Closes #5"),
+        ("umbrella", "まとめ"),
+        ("launch", 1),
+        ("launch", 2),
+    ]
+    assert (entry["running"], entry["queue"]) == ([1, 2], [900])  # まとめた 3・4 はまとめ用の Issue に置き換わる
+    assert state["judgments"][-1]["answer"]["close"][0]["evidence"] == "PR 70 が Closes #5"  # 判断と根拠の値が記録に残る
+    world.calls.clear()
+    world.states[1] = ("done", None)  # 1 が終わってスロットが空いた
+    state = plan.turn(tmp_path, world)
+    assert world.calls == [("launch", 900)]  # 起点に当たらないので判断せず、空いたスロットに次を流す
+    assert state["repos"][MAIN]["running"] == [2, 900]
+    assert plan.last_cycle(tmp_path).data["repos"][MAIN]["running"] == [2, 900]  # 状態は DBOS の記録から読める
+
+
+def test_起点に当たったときだけ判断が回る(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    world = Fake([answer(), answer()])
+    plan.turn(tmp_path, world, [MAIN])
+    world.calls.clear()
+    rounds = iter([0, 0, 0, 1200])  # 3 回は起点の下で休み、4 回目に変更の量が 1,000 行を超える
+    monkeypatch.setattr(world, "measure", lambda main, last: trigger.Measured("c2", next(rounds), 0))
+    state = plan.turn(tmp_path, world)
+    assert world.calls == [("judge", ("変更の量 1200 行（起点 1000 行）",))]
+    assert state["repos"][MAIN]["last"]["commit"] == "c2"
+
+
+def test_起点の値_変更の量_マージの数_経過の時間_出来事のどれかを超えたら回す() -> None:
+    at = datetime(2026, 12, 13, tzinfo=timezone.utc)
+    last = {"commit": "c0", "at": at.isoformat()}
+    quiet = trigger.Measured("c1", 999, 9)
+    assert trigger.judge_reasons(quiet, last, at + timedelta(hours=23), LIMITS) == []
+    assert trigger.judge_reasons(quiet, None, at, LIMITS) == ["初めての判断"]
+    assert trigger.judge_reasons(trigger.Measured("c1", 1000, 0), last, at, LIMITS) == ["変更の量 1000 行（起点 1000 行）"]
+    assert trigger.judge_reasons(trigger.Measured("c1", 0, 10), last, at, LIMITS) == ["マージした PR 10 本（起点 10 本）"]
+    assert trigger.judge_reasons(quiet, last, at + timedelta(hours=24), LIMITS) == ["経過 24.0 時間（起点 24 時間）"]
+    assert trigger.judge_reasons(quiet, last, at, LIMITS, ["#3 が止まった"]) == ["出来事: #3 が止まった"]
+
+
+def test_止まった_Issue_と人の要望は値を待たずに次の判断で反映され_流している_Issue_は止めない(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1, 2, 3]), answer(queue=[3, 2, 1], append=[{"issue": 2, "text": "直した"}])], concurrency=1)
+    plan.turn(tmp_path, world, [MAIN])
+    world.calls.clear()
+    world.states[1] = ("stopped", "検査が落ちた")
+    state = plan.turn(tmp_path, world)
+    assert world.calls[0] == ("judge", ("出来事: #1 が止まった（stopped: 検査が落ちた）",))
+    assert state["repos"][MAIN]["stuck"] == []  # 実行し直すと決めた 1 は待ち行列へ戻る
+    assert state["repos"][MAIN]["queue"] == [2, 1]
+    assert state["repos"][MAIN]["running"] == [3]
+
+
+def test_中断の間は判断も起動もせず_流している_ndf_run_に止まる求めを伝え_再開で人が止めた_Issue_の続きを起動する(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1, 2, 3])], concurrency=2)
+    plan.turn(tmp_path, world, [MAIN])
+    world.calls.clear()
+    (tmp_path / plan.PAUSE).write_text(json.dumps({"at": 0, "until": None}))
+    world.states[1] = ("stopped_by_user", "止めた")
+    world.states[2] = ("done", None)
+    rounds = iter(range(100))
+    real = world.run_states
+
+    def states(main: str, numbers: Any) -> Any:
+        if next(rounds) == 3:
+            (tmp_path / plan.PAUSE).unlink()  # 再開の指示
+        return real(main, numbers)
+
+    world.run_states = states  # type: ignore[method-assign]
+    state = plan.turn(tmp_path, world)
+    assert ("hold", (1,), False) in world.calls  # 中断の間は工程の境目で止まる求めを書く
+    assert not any(c[0] == "judge" for c in world.calls)
+    assert [c for c in world.calls if c[0] == "launch"] == [("launch", 1), ("launch", 3)]  # 再開で 1 の続きを起動し、空いたスロットに 3
+    assert state["repos"][MAIN]["running"] == [1, 3]
+
+
+def _crash_in_launch(folder: Path) -> None:
+    class Killed(Fake):
+        def launch(self, main: str, number: int) -> None:
+            super().launch(main, number)
+            if number == 2:
+                os.kill(os.getpid(), signal.SIGKILL)  # 2 件目の起動の途中でプロセスが落ちる
+
+    plan.turn(folder, Killed([answer(close=[{"issue": 9, "why": "wont_do", "evidence": "要望"}], queue=[1, 2])]), [MAIN])
+
+
+def test_プロセスが落ちても_同じコマンドで済んだ判断と起動を繰り返さずに続く(tmp_path: Path) -> None:
+    import multiprocessing
+
+    child = multiprocessing.get_context("fork").Process(target=_crash_in_launch, args=(tmp_path,))
+    child.start()
+    child.join(60)
+    assert child.exitcode == -signal.SIGKILL
+    again = Fake([])
+    state = plan.turn(tmp_path, again)
+    assert again.calls == [("launch", 2)]  # 判断・閉じる・1 件目の起動は繰り返さない
+    assert state["repos"][MAIN]["running"] == [1, 2]
+    assert plan.last_cycle(tmp_path).workflow_id == f"{plan.PREFIX}1"  # 落ちた周を同じ ID で流し直した

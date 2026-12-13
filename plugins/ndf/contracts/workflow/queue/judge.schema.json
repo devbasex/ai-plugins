@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/queue/judge.schema.json",
+  "title": "ndf queue が判断を求める AI の回答",
+  "description": "1 つのリポジトリの状況を材料に、Issue のやる・やらない・まとめる・順番・バージョンを出すかを決めた回答（#5880）。作る・消すは ndf queue のスクリプトが行う",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["close", "merge", "append", "queue", "ask", "release", "evidence"],
+  "properties": {
+    "close": {
+      "type": "array",
+      "description": "閉じる Issue。根拠の値（指す PR・変わったファイル）を evidence に書く。ndf queue が本文に残してから閉じる",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["issue", "why", "evidence"],
+        "properties": {
+          "issue": {"type": "integer"},
+          "why": {"type": "string", "enum": ["done", "fixed_elsewhere", "wont_do"], "description": "済んでいる・ほかで直った・やらない"},
+          "evidence": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "merge": {
+      "type": "array",
+      "description": "まとめて流す Issue の組。ndf queue がまとめ用の Issue を起票し、待ち行列の中の組をそれに置き換える",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["issues", "title", "body", "evidence"],
+        "properties": {
+          "issues": {"type": "array", "items": {"type": "integer"}, "minItems": 2},
+          "title": {"type": "string", "minLength": 1},
+          "body": {"type": "string", "minLength": 1},
+          "evidence": {"type": "string", "minLength": 1, "description": "重なるファイル・同じ根本原因"}
+        }
+      }
+    },
+    "append": {
+      "type": "array",
+      "description": "本文に追記する Issue（止まった Issue の本文を直して実行し直すときの補足など）",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["issue", "text"],
+        "properties": {"issue": {"type": "integer"}, "text": {"type": "string", "minLength": 1}}
+      }
+    },
+    "queue": {
+      "type": "array",
+      "items": {"type": "integer"},
+      "description": "新しい待ち行列。先頭から ndf run で流す。流している Issue・閉じる Issue・人に問う Issue は入れない。止まった Issue を実行し直すならここへ入れる"
+    },
+    "ask": {
+      "type": "array",
+      "description": "人に問う Issue。AI が持たない情報が必要なときと、フェーズとモードの決まりで承認が必要なときだけ。回答を受けるまでその Issue だけを待たせる",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["issue", "question", "why"],
+        "properties": {
+          "issue": {"type": "integer"},
+          "question": {"type": "string", "minLength": 1},
+          "why": {"type": "string", "enum": ["information", "approval"]}
+        }
+      }
+    },
+    "release": {"type": ["string", "null"], "enum": ["patch", "minor", "major", null], "description": "バージョンを出すならその幅。出さなければ null"},
+    "evidence": {"type": "string", "minLength": 1, "description": "順番・バージョンを出すかを決めた根拠の値"}
+  }
+}
