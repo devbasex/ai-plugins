@@ -1,8 +1,10 @@
 """サブコマンド `ndf run`: Issue の番号を渡すと、実装からマージ・Issue のクローズまでを進める。
 
     ndf run <Issue の番号>... [--lanes <数>] [--release <patch|minor|major>]
+    ndf run --report [<Issue の番号>...]
 
 途中で止まっても、同じコマンドをもう一度実行すれば続きから進む。途中の進みは標準エラーに 1 行ずつ、結果は最後に結果 JSON で出す。
+`--report` は何も進めず、記録から Issue ごとの着手からマージまでの時間・工程ごとの時間・費用・直した回数を集計して出す（端末なら表）。
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ from ndf import cli
 from ndf.adapters import git
 from ndf.contracts import result
 from ndf.core import places
-from ndf.domains.run import flow, steps
+from ndf.domains.run import flow, report, steps
 from ndf.domains.run.outside import Outside
 
 TOOL = cli.tool_of(__name__)
@@ -35,6 +37,7 @@ def _parser() -> argparse.ArgumentParser:
         choices=["patch", "minor", "major"],
         help="すべての Issue が終わったら、この幅でバージョンを上げて出す。Issue を省けばリリースだけを行う",
     )
+    p.add_argument("--report", action="store_true", help="何も進めず、記録から Issue ごとの時間と費用を集計して出す。Issue を省けば全件")
     return p
 
 
@@ -62,15 +65,25 @@ def _item(job: flow.Job) -> dict[str, Any]:
 
 def _release(level: str, main: Path, jobs: list[flow.Job]) -> dict[str, Any]:
     """バージョンを上げて出す。出した後は記録に残し、同じ Issue でもう一度実行しても 2 度出さない。"""
-    out = importlib.import_module("ndf.domains.run.release").release(level, main)
+    rows = report.rows(places.prepare("ndf-run", main))
+    out = importlib.import_module("ndf.domains.run.release").release(level, main, rows)
     for job in jobs:
         job.save(released=True)
     return out
 
 
+def _report(numbers: list[int], main: Path) -> int:
+    items = report.rows(places.prepare("ndf-run", main), numbers)
+    metrics = {**report.medians(items), "issues": len(items), "usd": round(sum(i["usd"] for i in items), 4)}
+    summary = f"{len(items)} 件の Issue の時間と費用を集計した"
+    return result.emit(result.result(TOOL, result.OK, summary, items=items, metrics=metrics), columns=report.COLUMNS)
+
+
 def main(argv: list[str]) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
+    if args.report:
+        return _report(args.issues, places.main_dir(Path.cwd()))
     if not args.issues and args.release is None:
         parser.error("Issue の番号か --release を渡す")
     main_dir = places.main_dir(Path.cwd())
