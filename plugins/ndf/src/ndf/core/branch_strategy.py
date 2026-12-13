@@ -80,6 +80,12 @@ class Strategy:
         return self.section["branches"]["base"]
 
     @property
+    def verify_branches(self) -> list[dict]:
+        """検証ブランチ（`branches.verify`。無ければ空。書き換えない）。1 件は `branch` と、あれば `deploy` の workflow。"""
+        branches = self.section["branches"]
+        return branches["verify"] if "verify" in branches else []
+
+    @property
     def merge_actor(self) -> str:
         return self.section["merge"]["actor"]
 

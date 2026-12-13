@@ -9,7 +9,7 @@
 | `steps` | リリースの段階で流すコマンド（`name`・`stage`・`command`・`writes`・`timeout_seconds`）。`command` の `{version}` は出すバージョンに置き換える。段階 `report` は標準出力を版上げの PR の本文に載せる | 無し |
 | `undistributed` | リリース対象に関わらないファイルの形（バージョンの単位の根からの gitignore の形）。テストのファイルの表から作る既定（`changes_decide.default_undistributed`）へ足す | 無し（既定だけ） |
 | `bump_undistributed` | リリース対象に関わらない変化だけのプラグインもバージョンを上げるか（#2217） | 偽 |
-| `debt` | `ndf run --release` の最後に負債を測る範囲と量（#5800。`domains.run.debt`） | スキーマの `default` |
+| `debt` | `ndf run --release` の最後に負債を測る範囲と量（#5800。`domains.run.debt`）。`exclude` は既定へ足す（#5822） | スキーマの `default` |
 
 トークン消費の記録のような、リポジトリ固有のリリースの作業は設定の手順に書く（NDF は中身を知らない）。
 版数の保存先と版上げで書き換える追加のファイルは、ブランチ戦略の設定（`.ndf/project.json` の `branch_strategy` の
@@ -133,7 +133,10 @@ def _parse(raw: dict, root: Path) -> NdfSettings:
     debt = _value(raw, "debt", {})
     if not isinstance(debt, dict) or set(debt) - set(DEBT_DEFAULTS):
         raise NdfSettingsError(f"debt は {', '.join(DEBT_DEFAULTS)} を持つオブジェクト")
-    return NdfSettings(tuple(_step(s) for s in steps), _strings(raw, "undistributed", ()), flag, {**DEBT_DEFAULTS, **debt}, raw)
+    exclude = [*DEBT_DEFAULTS["exclude"], *_strings(debt, "exclude", ())]  # 既定（テストと文書）へ足す。上書きで外さない（#5822）
+    return NdfSettings(
+        tuple(_step(s) for s in steps), _strings(raw, "undistributed", ()), flag, {**DEBT_DEFAULTS, **debt, "exclude": exclude}, raw
+    )
 
 
 def load(root: Path) -> NdfSettings:

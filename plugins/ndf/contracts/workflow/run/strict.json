@@ -1,5 +1,5 @@
 {
-  "summary": "ndf run の工程の定義（厳格の strict。秘密・権限・承認の経路、外部への公開、データの移行と保存の形、公開したコントラクトのどれかを変える）。項目の意味は prototype.json の summary と同じ。rules はモードで変わる書き方の決まりで、design と build の指示へ差し込む。approve は人の承認を待って止まる工程で、what は何を承認するか、reject は却下されたときに理由を持って戻る工程",
+  "summary": "ndf run の工程の定義（厳格の strict。秘密・権限・承認の経路、外部への公開、データの移行と保存の形、公開したコントラクトのどれかを変える）。項目の意味は prototype.json の summary と同じ。rules はモードで変わる書き方の決まりで、design と build の指示へ差し込む。approve は人の承認を待って止まる工程で、what は何を承認するか、reject は却下されたときに理由を持って戻る工程。verify はブランチ戦略の設定の検証ブランチ（branches.verify）へ cherry-pick の PR を出してマージし、デプロイを待つ工程で、本番へのマージの前に置く（設定が無ければ何もしない）",
   "lanes": 5,
   "tools": "Read,Edit,Write,Bash,Grep,Glob",
   "repairs": 3,
@@ -14,6 +14,7 @@
     {"id": "check", "label": "検査を流す", "run": "check", "seconds": 1200, "repair": "fix"},
     {"id": "review", "label": "AI が差分をレビューする", "run": "review", "prompt": "review.md", "schema": "review.schema.json", "tools": "Read,Grep,Glob,Bash", "seconds": 1800, "rounds": 2, "must": ["critical", "major"], "repair": "fix"},
     {"id": "pr", "label": "PR を出す", "run": "pr"},
+    {"id": "verify", "label": "検証ブランチへ出してデプロイを待つ", "run": "verify", "seconds": 5400, "interval": 30},
     {"id": "merge", "label": "CI を待ってマージする", "run": "merge", "seconds": 5400, "interval": 30, "repair": "fix", "conflict": "resolve"},
     {"id": "close", "label": "Issue を閉じて片付ける", "run": "wrap_up"}
   ],
