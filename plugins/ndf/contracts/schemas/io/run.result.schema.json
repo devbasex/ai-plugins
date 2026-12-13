@@ -44,14 +44,14 @@
           "worktree": {"type": ["string", "null"], "description": "止まった作業場所"},
           "approval": {
             "type": "object",
-            "description": "result が waiting のとき: 何を承認するか（what）と読む材料。PR があれば pr（URL）、無ければ設計の要約 summary と作業場所の差分 diff（strict は設計のレビューの指摘 findings も）。ndf run <番号> --approve か --reject <理由> で回答する",
+            "description": "result が waiting のとき: 何を承認するか（what）と読む材料。PR があれば pr（URL）、無ければ設計の要約 summary と作業場所の差分 diff。設計の承認では設計のレビューの結果 design_review も。ndf run <番号> --approve か --reject <理由> で回答する",
             "required": ["what"],
             "properties": {
               "what": {"type": "string", "description": "何を承認するか（工程の定義の what）"},
               "pr": {"type": "string", "description": "読む PR の URL"},
               "summary": {"type": ["string", "null"], "description": "AI が書いた設計の要約"},
               "diff": {"type": "string", "description": "作業場所の差分（git diff）"},
-              "findings": {"type": "array", "items": {"type": "object"}, "description": "strict: 設計のレビューの指摘（形は workflow/run/review.schema.json の findings の 1 件）"}
+              "design_review": {"type": "object", "description": "設計の承認: strict はレビューの回数 rounds と最後の回の指摘 findings（形は workflow/run/review.schema.json の findings の 1 件）、レビューを省くモードは省いた理由 skipped"}
             }
           },
           "lead_seconds": {"type": ["integer", "null"], "description": "--report: 最初の工程の始まりからマージの工程が通るまでの秒。通っていなければ null"},

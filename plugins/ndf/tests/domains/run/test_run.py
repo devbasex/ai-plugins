@@ -32,7 +32,6 @@ class Fake(Outside):
         self.summary = "要約"
         self.unmet: tuple[str, ...] = ()
         self.findings: list[list[dict]] = []  # レビューの回ごとの指摘。尽きたら指摘なし
-        self.mode: Optional[str] = None  # AI が選ぶモード。None なら題から選ぶ
 
     def ask(self, prompt: str, worktree: Path, seconds: float) -> Answer:
         self.calls.append("ask")
@@ -52,8 +51,7 @@ class Fake(Outside):
         """AI の代わりに、文言だけの Issue は light、ほかは standard を選ぶ。"""
         self.calls.append("mode")
         self.prompts.append(prompt)
-        mode = self.mode or ("light" if "文言" in self.issue_text["title"] else "standard")
-        return Mode(mode, ["a.txt"], "選んだ理由", 0.25)
+        return Mode("light" if "文言" in self.issue_text["title"] else "standard", ["a.txt"], "選んだ理由", 0.25)
 
     def review(self, prompt: str, cwd: Path, step: object, schema: str) -> Review:
         self.calls.append("review")
@@ -214,24 +212,26 @@ def test_strict_は書き直す章を渡して一式を先に直し_設計のレ
     git(repo, "push")
     _with_phase(repo, "early")
     outside = Fake(repo)
-    outside.mode = "strict"
+    _strict(outside)
     finding = {"severity": "major", "aspect": "public_contract", "path": "docs/app/detail/a.md", "line": None, "body": "戻し方が無い"}
     outside.findings = [[finding]]
     data = run_with_mode(repo, outside)
     assert (data["status"], data["mode"], data["step"]) == ("waiting", "strict", "approve_design")
-    assert outside.calls == ["mode", "ask", "review", "ask"]  # 設計 → レビュー 1 回 → 指摘を直す。直した後は読み直さない
-    assert "- docs/app/detail/a.md\n- docs/app/requirements.md\n" in outside.prompts[1] and "other.md" not in outside.prompts[1]
-    assert "下書き" in outside.prompts[1] and "要求定義書・設計書・詳細設計書" in outside.prompts[1]
-    assert "戻し方が無い" in outside.prompts[3]
-    assert data["approval"]["findings"] == [finding] and "+4" in data["approval"]["diff"]  # 差分は直した設計
+    assert outside.calls == ["ask", "review", "ask"]  # 設計 → レビュー 1 回 → 指摘を直す。直した後は読み直さない
+    assert "- docs/app/detail/a.md\n- docs/app/requirements.md\n" in outside.prompts[0] and "other.md" not in outside.prompts[0]
+    assert "下書き" in outside.prompts[0] and "要求定義書・設計書・詳細設計書" in outside.prompts[0]
+    assert "戻し方が無い" in outside.prompts[2]
+    assert (
+        data["approval"]["design_review"] == {"rounds": 1, "findings": [finding]} and "+3" in data["approval"]["diff"]
+    )  # 差分は直した設計
     flow.answer(flow.Job.open(7, repo / ".ndf/run", repo, outside), False, "危険が足りない")
     data = run_with_mode(repo, outside)
-    assert (data["step"], outside.calls[4:]) == ("approve_design", ["ask"])  # 却下で設計へ戻ってもレビューし直さない
+    assert (data["step"], outside.calls[3:]) == ("approve_design", ["ask"])  # 却下で設計へ戻ってもレビューし直さない
     flow.answer(flow.Job.open(7, repo / ".ndf/run", repo, outside), True)
     data = run_with_mode(repo, outside)
     assert (data["status"], data["pr"]) == ("done", 70)
-    assert outside.calls[5:] == ["ask", "ask", "check", "review", "pr", "merge", "close"]  # 承認の後に実装が始まる
-    assert "承認された設計に沿って" in outside.prompts[5]
+    assert outside.calls[4:] == ["ask", "ask", "check", "review", "pr", "merge", "close"]  # 承認の後に実装が始まる
+    assert "承認された設計に沿って" in outside.prompts[4]
 
 
 def test_承認を待っていない_Issue_へ回答を渡せない(repo: Path) -> None:
@@ -283,6 +283,54 @@ def test_上限まで指摘が残れば初期開発の外では止まり_再実�
     assert run_with_mode(repo, again)["status"] == "done"
     assert again.calls == ["pr", "merge", "close"]
     assert "- [major] a.txt:1（public_contract）引数の形が変わる" in again.bodies[0]
+
+
+def _strict(outside: Fake) -> None:
+    outside.pick_mode = lambda *args: Mode("strict", ["a.txt"], "公開したコントラクトを変える", 0.25)  # type: ignore[method-assign]
+
+
+CRITICAL = {"severity": "critical", "aspect": "secrets_permissions_approval", "path": "docs/design.md", "line": 3, "body": "秘密が漏れる"}
+CODE = {"severity": "critical", "aspect": "existing_code", "path": "docs/design.md", "line": 4, "body": "今の関数と違う"}
+
+
+def test_standard_は設計のレビューをせず_省いた理由を承認の材料に残す(repo: Path) -> None:
+    _with_phase(repo, "early")
+    outside = Fake(repo)
+    outside.issue_text = {"title": "機能を足す", "body": "一覧に絞り込みを足す"}
+    data = run_with_mode(repo, outside)
+    assert "review" not in outside.calls
+    note = data["approval"]["design_review"]
+    assert "設計のレビューをせずに承認へ進んだ" in note["skipped"] and "モード standard: 選んだ理由" in note["skipped"]
+    assert "異常系や競合の細部は書かず" in outside.prompts[1]
+
+
+def test_strict_は設計を_1_回だけレビューし_直した後はやり直さない(repo: Path) -> None:
+    _with_phase(repo, "early")
+    outside = Fake(repo)
+    _strict(outside)
+    outside.findings = [[MAJOR, MINOR]]
+    data = run_with_mode(repo, outside)
+    assert (data["status"], data["step"]) == ("waiting", "approve_design")
+    assert outside.calls == ["ask", "review", "ask"]  # 設計 → レビュー → 指摘を直す。やり直さない
+    assert "既存のコードとの食い違い" in outside.prompts[1] and "異常系の網羅" in outside.prompts[1]
+    assert "引数の形が変わる" in outside.prompts[2] and "気になる" not in outside.prompts[2]
+    assert data["approval"]["design_review"] == {"rounds": 1, "findings": [MAJOR, MINOR]}
+    flow.answer(flow.Job.open(7, repo / ".ndf/run", repo, outside), False, "戻し方が無い")
+    data = run_with_mode(repo, outside)
+    assert outside.calls[3:] == ["ask"] and data["step"] == "approve_design"  # 却下の後も設計のレビューはやり直さない
+
+
+@pytest.mark.parametrize(("first", "rounds"), [([CRITICAL], 2), ([CODE], 1)])
+def test_strict_は_4_つの観点の重大な指摘のときだけ直した後に_1_回確かめる(repo: Path, first: list, rounds: int) -> None:
+    _with_phase(repo, "early")
+    outside = Fake(repo)
+    _strict(outside)
+    outside.findings = [first, [MAJOR]]
+    data = run_with_mode(repo, outside)
+    assert (data["status"], data["step"], data["design_review"]["rounds"]) == ("waiting", "approve_design", rounds)
+    assert outside.calls.count("review") == rounds and outside.calls.count("ask") == 2  # 確かめで残った指摘は直さず承認へ
+    if rounds == 2:
+        assert data["approval"]["design_review"]["findings"] == [MAJOR]
 
 
 def test_初期開発のフェーズでは上限まで残った指摘を_PR_に残して進む(repo: Path) -> None:

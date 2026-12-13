@@ -2,7 +2,7 @@
 
 作業場所と Git の操作はここが行い、AI・GitHub・検査のコマンドは `job.outside` を呼ぶ。
 作業場所を作る前にディスクの空きを確かめて足りなければ空きを作り（`room.ensure_room`）、作った後は `.venv` を uv のキャッシュと共有する（`uv_share`）。
-承認の工程（`approve`）は、記録に回答が無ければ、何を承認するかと読む材料（設計の要約と差分、PR があればその URL）を持って止まる。
+承認の工程（`approve`）は、記録に回答が無ければ、何を承認するかと読む材料（設計の要約と差分、PR があればその URL、設計のレビューの結果か省いた理由）を持って止まる。
 """
 
 from __future__ import annotations
@@ -107,12 +107,18 @@ def _ask(job: Job, step: Mapping[str, Any], failure: Optional[str], **extra: str
         title=issue["title"],
         body=issue["body"],
         failure=failure,
-        rules=step.get("rules"),  # build と design の工程だけが持ち、直す工程の指示は使わない
+        rules=step.get("rules"),  # build と design の工程（設計を直す工程も）だけが持ち、直す工程の指示は使わない
         **extra,
     )
     answer = job.outside.ask(prompt, tree, step["seconds"])
     job.save(usd=round(job.data["usd"] + answer.usd, 4))
     return answer
+
+
+def _feedback(job: Job, failure: Optional[str]) -> str:
+    """設計の指示へ渡す、却下の理由と設計のレビューの指摘（設計を直す工程の失敗の記録）。"""
+    rejected = f"前の設計は却下された。理由: {job.data['feedback']}" if job.data.get("feedback") else None
+    return "\n\n".join(text for text in (rejected, failure) if text)
 
 
 def ai(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
@@ -126,47 +132,67 @@ def design(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """コードの前に文書の一式の書き直す章を AI に直させ、要約を承認の材料に残す。PR の題と本文には使わない（実装の回答から作る）。
 
     書き直す章は、モードを決めたときの変える見込みのファイル（記録の `mode_files`）から決める。却下の理由と、設計のレビューの指摘（`failure`）を渡す。"""
-    notes = [f"前の設計は却下された。理由: {job.data['feedback']}"] if job.data.get("feedback") else []
-    if failure:
-        notes.append(failure)
     chapters = design_chapters(_tree_of(job), job.data["mode_files"])
-    answer = _ask(job, step, failure, chapters=chapters, feedback="\n\n".join(notes))
+    answer = _ask(job, step, failure, chapters=chapters, feedback=_feedback(job, failure))
     job.save(design=answer.summary, feedback=None)
 
 
 def design_review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """設計の文書の差分を AI に 1 回だけ読ませ、`must` の重要度の指摘があれば設計を直させる。指摘は承認の材料に残す。
+    """設計を AI に 1 回だけレビューさせ、`must` の重要度の指摘を設計の直し（工程の `repair`）へ渡す。
 
-    読んだら記録の `design_reviewed` を立て、直した後や却下で設計に戻った後も読み直さない（開発指針の指針 4）。"""
-    if job.data.get("design_reviewed"):
+    直した後はレビューをやり直さない。例外は `recheck` の重要度と観点の指摘が出たときで、直した後に 1 回だけ確かめる。
+    結果は記録の `design_review`（回数・最後の回の指摘）に残し、承認の材料に載せる。終えたら直した後や却下の後に戻っても読み直さない。
+    """
+    if "design_review" not in job.data:
+        job.save(design_review={"rounds": 0, "findings": [], "done": False})
+    record = job.data["design_review"]
+    if record["done"]:
         return
-    found = _review_diff(job, step)
+    tree, issue = _tree_of(job), job.outside.issue(job.number)
+    Git(tree).run("add", "-A")  # 新しい文書も差分に載せる
+    prompt = contracts.load_text(f"workflow/run/{step['prompt']}").format(
+        worktree=tree, number=job.number, title=issue["title"], body=issue["body"]
+    )
+    found = job.outside.review(prompt, tree, step, f"workflow/run/{step['schema']}")
     must = [f for f in found.findings if f["severity"] in step["must"]]
-    job.save(design_reviewed=True, design_findings=found.findings)
-    if must:
+    recheck = step["recheck"]
+    again = record["rounds"] == 0 and any(f["severity"] in recheck["severity"] and f["aspect"] in recheck["aspect"] for f in must)
+    record = {**record, "rounds": record["rounds"] + 1, "findings": found.findings, "done": not again}
+    job.save(usd=round(job.data["usd"] + found.usd, 4), design_review=record)
+    if must and record["rounds"] == 1:
         text = "\n".join(_review_line(f) for f in must)
-        raise Failed(f"設計のレビューで直すべき指摘が {len(must)} 件ある", f"設計のレビューの指摘（直してから承認へ進む）:\n{text}")
+        raise Failed(f"設計のレビューで直すべき指摘が {len(must)} 件ある", f"設計のレビューの指摘（直して、設計の文書へ反映する）:\n{text}")
 
 
 def approve(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """回答が無ければ、何を承認するか（工程の `what`）と読む材料を持って止まる。却下なら理由を持って `Rejected`。"""
     given = job.data.get("answer")
     if given is None or given["step"] != step["id"]:
-        raise Waiting({"what": step["what"], **_approval_material(job)})
+        raise Waiting({"what": step["what"], **_approval_material(job), **_design_review_note(job, step)})
     job.save(answer=None)
     if not given["approved"]:
         raise Rejected(given["reason"] or "理由なし")
 
 
+def _design_review_note(job: Job, step: Mapping[str, Any]) -> dict[str, Any]:
+    """設計のレビューの結果。レビューした設計はその記録、省いた設計は省いた理由（工程の `no_design_review` とモードを選んだ理由）。"""
+    if "design_review" in job.data:
+        record = job.data["design_review"]
+        return {"design_review": {"rounds": record["rounds"], "findings": record["findings"]}}
+    if "no_design_review" in step:
+        reason = f"{step['no_design_review']}（モード {job.data.get('mode')}: {job.data.get('mode_reason')}）"
+        return {"design_review": {"skipped": reason}}
+    return {}
+
+
 def _approval_material(job: Job) -> dict[str, Any]:
-    """承認で読む材料。PR があればその URL、無ければ設計の要約と作業場所の差分（設計のレビューを掛けたならその指摘も）。"""
+    """承認で読む材料。PR があればその URL、無ければ設計の要約と作業場所の差分。"""
     data = job.data
     if "pr" in data:
         return {"pr": pull_url(job.outside.repo, data["pr"])}
     git = Git(_tree_of(job))
     git.run("add", "-A")  # 新しいファイルも差分に載せる
-    found = {"findings": data["design_findings"]} if "design_findings" in data else {}
-    return {"summary": data.get("design"), "diff": git.run("diff", "HEAD"), **found}
+    return {"summary": data.get("design"), "diff": git.run("diff", "HEAD")}
 
 
 def check(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:

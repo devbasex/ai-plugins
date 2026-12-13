@@ -151,10 +151,12 @@ $ ndf --output-format=json run 106
 ```json
 {"kind": "issue", "name": "#106", "result": "waiting", "pr": null, "usd": 0.3120, "mode": "standard",
  "step": "approve_design", "reason": "設計の承認を待っている", "worktree": "/home/dev/app/.worktrees/run/106",
- "approval": {"what": "設計", "summary": "CSV の書き出しを非同期にする。危険: …", "diff": "diff --git a/docs/app/design.md …"}}
+ "approval": {"what": "設計", "summary": "CSV の書き出しを非同期にする。危険: …", "diff": "diff --git a/docs/app/design.md …",
+  "design_review": {"skipped": "…設計のレビューをせずに承認へ進んだ（モード standard: 機能の追加に当たる）"}}}
 ```
 
-- `approval` は、何を承認するか（`what`）と読む材料である。PR が無いうちは、AI が書いた設計の要約（`summary`）と作業場所の差分（`diff`）を持つ。`strict` では、承認の前に AI が設計をレビューした指摘（`findings`）も持つ。PR があれば、その URL（`pr`）を持つ
+- `approval` は、何を承認するか（`what`）と読む材料である。PR が無いうちは、AI が書いた設計の要約（`summary`）と作業場所の差分（`diff`）を持つ。PR があれば、その URL（`pr`）を持つ
+- 設計の承認では `design_review` も持つ。`strict` は設計のレビューの回数と残った指摘（`rounds`・`findings`）、`standard` はレビューを省いた理由（`skipped`）である
 - 回答しないまま同じコマンドを打っても、同じ所で止まる
 
 承認するなら `--approve` を添えて打つ。コードを書く工程から続く。
