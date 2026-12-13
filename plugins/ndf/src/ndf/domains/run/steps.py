@@ -13,7 +13,7 @@ from typing import Any, Optional
 
 from ndf import contracts
 from ndf.adapters.git import MERGE_HEAD, Git
-from ndf.core import json_pointer, places
+from ndf.core import branch_strategy, json_pointer, places
 from ndf.domains.run.docs import docs
 from ndf.domains.run.flow import Action, Job
 from ndf.domains.run.outside import Behind, Failed
@@ -42,14 +42,25 @@ def check_commands(project: Mapping[str, Any]) -> list[str]:
     return [*lint, *(command for _, command in means.decide(project).suites)]
 
 
+def _base_of(job: Job, git: Git, remote: str) -> str:
+    """作業ブランチの分岐元・PR の宛て先・マージの前に作業ブランチへマージするブランチ。ブランチ戦略の設定の `branches.base`、設定が無ければリモートの既定ブランチ。"""
+    if branch_strategy.SECTION in _config_in(job.main):
+        try:
+            return branch_strategy.load(job.main).base
+        except branch_strategy.StrategyError as exc:
+            raise Failed(f"{branch_strategy.SECTION} の設定が壊れている: {exc}") from exc
+    base = git.remote_default_branch(remote)
+    if base is None:
+        raise Failed(f"{remote} の既定ブランチが分からない")
+    return base
+
+
 def prepare(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     git, branch = Git(job.main), f"run/{job.number}"
     remote = git.remote()
     tree = places.resolve("worktrees", job.main) / branch
     with _SHARED:
-        base = git.remote_default_branch(remote)
-        if base is None:
-            raise Failed(f"{remote} の既定ブランチが分からない")
+        base = _base_of(job, git, remote)
         git.fetch_branch_or_raise(remote, base)
         if not tree.exists():
             git.run("worktree", "add", "--no-track", "-B", branch, str(tree), f"{remote}/{base}")
