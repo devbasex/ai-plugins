@@ -1,4 +1,4 @@
-"""状態を持つ Redmine の偽物（`httpx.BaseTransport`）。実際のサーバーへは接続せず、要求を記録する（受け入れ条件 25）。
+"""状態を持つ Redmine の偽物（`httpx.BaseTransport`。呼ぶと redmine-cli の偽物として働く）。実際のサーバーへは接続せず、要求を記録する（受け入れ条件 25）。
 
 `TracingTransport` と同じく、応答の前に `http11.send_request_headers.complete` の trace を呼ぶので、`on_send` が呼ばれる。
 `rules` に `(条件, 動作)` を足すと、最初に条件へ合った 1 件の要求だけ動作が応答を決める（`apply_then_timeout` は書き込みを反映して無応答にする）。
@@ -14,6 +14,7 @@ from urllib.parse import parse_qs
 
 import httpcore
 import httpx
+import redmine_cli_fake
 
 STAMP = "2026-12-09T00:00:00Z"
 _IDS = ("tracker_id", "priority_id", "assigned_to_id", "category_id")
@@ -78,6 +79,10 @@ class FakeRedmine(httpx.BaseTransport):
         self._journal(issue, user, "", [detail])
 
     # --- 要求の処理 ---
+
+    def __call__(self, argv: list[str], stdin: Optional[bytes], seconds: float) -> tuple[int, bytes, bytes]:
+        """redmine-cli の偽物として呼ばれる（`Client(runner=fake)`）。"""
+        return redmine_cli_fake.run_via(self, argv, stdin, seconds)
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         found = next((i for i, (match, _) in enumerate(self.rules) if match(request)), None)

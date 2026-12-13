@@ -21,7 +21,7 @@ CFG: dict[str, Any] = {
         },
     }
 }
-ENV = {"REDMINE_URL": "https://redmine.example.com/redmine"}
+ENV = {"REDMINE_SERVER": "https://redmine.example.com/redmine"}
 
 
 def _main(tmp_path: Path, doc: Any) -> Path:
@@ -61,7 +61,7 @@ def test_kind_of_of_an_unreadable_file_is_undeclared(tmp_path: Path) -> None:
 
 def test_redmine_config_keeps_the_public_url_and_the_endpoint_apart(tmp_path: Path) -> None:
     cfg = tracker.redmine_config(
-        _main(tmp_path, _with(url="https://redmine.example.com/redmine/")), {"REDMINE_URL": "https://key.example.net"}
+        _main(tmp_path, _with(url="https://redmine.example.com/redmine/")), {"REDMINE_SERVER": "https://key.example.net"}
     )
     assert (cfg.url, cfg.url_public, cfg.endpoint) == ("https://redmine.example.com/redmine", True, "https://key.example.net")
     assert (cfg.project, cfg.statuses, cfg.branch_prefix) == ("ndf", {"done": 5, "rejected": 6, "reopen": 2}, "feature/")
@@ -71,11 +71,15 @@ def test_redmine_config_reads_a_setting_without_url(tmp_path: Path) -> None:
     doc = _with()
     del doc["issues"]["redmine"]["url"]
     cfg = tracker.redmine_config(_main(tmp_path, doc), ENV)
-    assert (cfg.url, cfg.url_public, cfg.endpoint) == (None, False, ENV["REDMINE_URL"])
+    assert (cfg.url, cfg.url_public, cfg.endpoint) == (None, False, ENV["REDMINE_SERVER"])
 
 
 def test_redmine_config_does_not_stop_without_the_endpoint(tmp_path: Path) -> None:
-    assert tracker.redmine_config(_main(tmp_path, CFG), {}).endpoint is None
+    """`REDMINE_SERVER` が無ければ設定の `url` を接続先の識別に使い、どちらも無ければ None（接続先は redmine-cli が決める。#5574）。"""
+    assert tracker.redmine_config(_main(tmp_path, CFG), {}).endpoint == CFG["issues"]["redmine"]["url"]
+    doc = _with()
+    del doc["issues"]["redmine"]["url"]
+    assert tracker.redmine_config(_main(tmp_path, doc), {}).endpoint is None
 
 
 @pytest.mark.parametrize(
@@ -106,9 +110,9 @@ def test_redmine_config_names_the_broken_field(tmp_path: Path, patch: dict[str, 
     assert field in str(err.value)
 
 
-def test_redmine_config_rejects_an_endpoint_that_is_not_https(tmp_path: Path) -> None:
-    with pytest.raises(tracker.ConfigError, match="REDMINE_URL"):
-        tracker.redmine_config(_main(tmp_path, CFG), {"REDMINE_URL": "http://x.example.com"})
+def test_redmine_config_takes_redmine_server_as_the_cli_reads_it(tmp_path: Path) -> None:
+    """`REDMINE_SERVER` は redmine-cli が読む値なので、NDF は形を縛らず末尾の `/` だけを除いて識別に使う。"""
+    assert tracker.redmine_config(_main(tmp_path, CFG), {"REDMINE_SERVER": "http://x.example.com/"}).endpoint == "http://x.example.com"
 
 
 def test_redmine_config_without_the_section_names_it(tmp_path: Path) -> None:

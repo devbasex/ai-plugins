@@ -171,8 +171,7 @@ def test_without_a_key_nothing_is_closed_and_no_gh_command_is_shown(run, world, 
     without_key(monkeypatch)
     monkeypatch.setenv("NDF_RELAY_DIR", str(world.main))  # ndf relay run の会話（受け入れ条件 16）
     got = run()
-    assert got["cause"]["kind"] == "precondition" and "REDMINE_API_KEY" in got["summary"] and "gh issue" not in json.dumps(got)
-    assert "command claude" in got["summary"]
+    assert got["cause"]["kind"] == "precondition" and "redmine-cli" in got["summary"] and "gh issue" not in json.dumps(got)
     assert world.fake.requests == [] and run.state["hub"].count("comments") == 1
 
 

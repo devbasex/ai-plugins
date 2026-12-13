@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import subprocess
 from collections.abc import Callable
-from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -29,10 +28,9 @@ from ndf.core import acceptance_port, durable, issue_body, refs
 from ndf.core.plan import cli as plan_cli
 from ndf.core.plan.cli import CriteriaStopped
 from ndf.core.requirements_decide import parse_doc
-from ndf.domains import tickets
 from ndf.domains.loop import acceptance
 from ndf.domains.records import issues_entry
-from ndf.domains.tickets import context_of, progress_port, read
+from ndf.domains.tickets import progress_port, read
 from ndf.progress import command, invoke, issue_values, records, run, stages, store, tickets_port, tickets_stage, units_criteria, units_wait
 from ndf.progress.plan import idle, report
 from ndf.progress.gate import entry, finishing
@@ -73,7 +71,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     subprocess.run(["git", "-C", str(main), "remote", "add", "origin", "https://github.com/o/r.git"], check=True)
     w = joined(tmp_path, monkeypatch)
     w.fake.add(TICKET, subject=SECRET, description="報告の本文")
-    monkeypatch.setenv("REDMINE_URL", URL)
+    monkeypatch.setenv("REDMINE_SERVER", URL)
     monkeypatch.chdir(main)
     monkeypatch.setitem(tickets_port._held, "impl", progress_port.ProgressTickets())
     yield w
@@ -351,7 +349,7 @@ def test_without_a_key_the_url_stays_and_the_next_session_writes_the_note(world,
         without_key(m)
         m.setenv("NDF_RELAY_DIR", str(world.main))  # ndf relay run の会話（受け入れ条件 16）
         (why,) = tickets_stage.unwritten(v, world.main)
-        assert "REDMINE_API_KEY" in why and "command claude" in why and _notes(world) == []
+        assert "redmine-cli" in why and _notes(world) == []
     assert tickets_stage.unwritten(v, world.main) == [] and len(_notes(world)) == 1
 
 
@@ -438,24 +436,6 @@ def test_without_the_parts_redmine_stops_and_github_keeps_working(world, st, env
     (world.main / ".ndf" / "project.json").write_text("{}", encoding="utf-8")
     assert tickets_port.copies("plan", {"issues": [TICKET]}, world.main, None) is None
     tickets_stage.require_tickets(world.main)
-
-
-def test_a_proxy_in_the_settings_of_an_outside_worktree_stops_before_a_connection(world, tmp_path, monkeypatch) -> None:
-    outside = tmp_path / "elsewhere" / "wt"
-    (outside / ".claude").mkdir(parents=True)
-    (outside / ".git").write_text("gitdir: x\n", encoding="utf-8")
-    (outside / ".claude" / "settings.json").write_text('{"env": {"HTTPS_PROXY": "x"}}', encoding="utf-8")
-    monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
-    monkeypatch.chdir(outside)
-    read.reset_cache()
-    # 口は `cwd` を渡さないので、打ったプロセスの作業ディレクトリの設定が検査に入る
-    monkeypatch.setattr(
-        tickets, "context_of", lambda main: replace(context_of(main, env=world.env(), state=tmp_path / "s"), transport=world.fake)
-    )
-    world.fake.requests.clear()
-    got = tickets_port.copies("plan", {"issues": [TICKET]}, world.main, None)
-    assert got is not None and got["cause"]["kind"] == "invalid" and "HTTPS_PROXY" in got["cause"]["detail"]
-    assert world.fake.requests == []
 
 
 # --- 受け入れ条件の数と記録 ---

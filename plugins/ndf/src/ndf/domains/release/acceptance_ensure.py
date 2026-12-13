@@ -23,12 +23,12 @@ from ndf.domains.release import acceptance_record, record, record_decide, record
 from ndf.domains.release.acceptance_record import IssueSource
 from ndf.domains.release.acceptance_record_decide import AcceptanceError, AcceptanceMap, Deferred, acceptance_command
 
-DEFERRED_NOTE = "対応の記録は、次にキーを持つ会話で読むときに足す"
+DEFERRED_NOTE = "対応の記録は、次に redmine-cli を使える会話で読むときに足す"
 
 
 def defers_acceptance(root: Path) -> bool:
-    """対応の記録を後回しにするか（管理先が Redmine で、このプロセスがキーを持たない）。"""
-    return tracker.redmine_main(root) is not None and redmine.held_key() is None
+    """対応の記録を後回しにするか（管理先が Redmine で、このプロセスが redmine-cli を使えない）。"""
+    return tracker.redmine_main(root) is not None and not redmine.available()
 
 
 def issue_source_of(root: Path, hub: GitHub) -> IssueSource:

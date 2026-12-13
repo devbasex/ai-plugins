@@ -1630,7 +1630,7 @@
     },
     "IssuesRedmine": {
       "additionalProperties": false,
-      "description": "primary が redmine のときの Redmine の設定。API キーは環境変数 REDMINE_API_KEY、キーの送り先は環境変数 REDMINE_URL に置く（#5418）",
+      "description": "primary が redmine のときの Redmine の設定。チケットの読み書きは redmine-cli（redmine コマンド）に任せ、資格情報は redmine auth login か環境変数 REDMINE_SERVER・REDMINE_API_KEY で CLI に渡す（#5574）",
       "properties": {
         "url": {
           "description": "GitHub に書く参照の URL（任意。公開してよいときだけ書く）。https:// で始まる",

@@ -7,6 +7,7 @@ covers:
   - "plugins/ndf/skills/out-of-scope/**"
   - "plugins/ndf/skills/retrospective/**"
   - "plugins/ndf/tests/domains/records/**"
+  - "plugins/ndf/tests/domains/backlog/conftest.py"
 ---
 
 # Issue の棚卸しと作業の記録

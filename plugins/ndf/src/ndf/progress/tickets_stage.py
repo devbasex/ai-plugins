@@ -67,7 +67,7 @@ def synced(
         return records.sync_records(v, cwd, make)
     mark = _mark_carried(root, v.machine_id)
     items, errors = records.sync_records(v, cwd, make)
-    if not errors and redmine.held_key() is not None:
+    if not errors and redmine.available():
         mark.unlink(missing_ok=True)
     return items, errors
 
@@ -80,7 +80,7 @@ def write_back(v: View, root: Path, cwd: Path, make: Callable[[Path], records.Re
     main = tracker.redmine_main(cwd)
     if main is None:
         return []
-    if redmine.held_key() is None:
+    if not redmine.available():
         _mark_carried(root, v.machine_id)
         return []
     carried = (store.work_root(root, v.machine_id) / CARRIED_FILE).exists()
@@ -91,7 +91,7 @@ def write_back(v: View, root: Path, cwd: Path, make: Callable[[Path], records.Re
 def retro_written(v: View, root: Path, cwd: Path) -> list[str]:
     """今の手の中で終えた工程「振り返り」の注記を書く。書けなかった理由を返す（API キーを持たないプロセスは何も書かない）。"""
     main = tracker.redmine_main(cwd)
-    return [] if main is None or redmine.held_key() is None else _write_new_retro(main, v, root)
+    return [] if main is None or not redmine.available() else _write_new_retro(main, v, root)
 
 
 def _write_new_retro(main: Path, v: View, root: Path) -> list[str]:
@@ -114,8 +114,8 @@ def unwritten(v: View, cwd: Path) -> list[str]:
     main = tracker.redmine_main(cwd)
     if main is None:
         return []
-    if redmine.held_key() is None:
-        return [f"チケットの記録を書けない: {redmine.no_key_reason()}"]
+    if not redmine.available():
+        return [f"チケットの記録を書けない: {redmine.no_cli_reason()}"]
     return _write_retro(main, v.context())
 
 

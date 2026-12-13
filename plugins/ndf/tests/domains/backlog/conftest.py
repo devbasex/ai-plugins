@@ -233,13 +233,13 @@ def git_in():
 def redmine_world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Redmine が管理先のプロジェクト（偽の Redmine と文脈つき）。`world.ctx` が棚卸しの Redmine の読み書きに渡す文脈。"""
     import fake_redmine
-    from tickets_world import KEY, World, project
+    from tickets_world import World, project
 
     from ndf.adapters import redmine, run_log
     from ndf.core import places
     from ndf.domains.tickets import read
 
-    monkeypatch.setattr(redmine, "_held", KEY)
+    monkeypatch.setattr(redmine, "available", lambda: True)
     monkeypatch.setattr(run_log, "_extra_secrets", [])
     read.reset_cache()
     locks = tmp_path / "locks"

@@ -36,7 +36,8 @@ class RefError(ValueError):
 
 @dataclass(frozen=True)
 class RedmineConfig:
-    """`issues.redmine` と環境変数 `REDMINE_URL`。`url` は GitHub に書く参照の URL（任意）、`endpoint` はキーの送り先。"""
+    """`issues.redmine` と環境変数 `REDMINE_SERVER`。`url` は GitHub に書く参照の URL（任意）、`endpoint` は接続先の識別に使う URL
+    （`REDMINE_SERVER`、無ければ `url`）。実際の接続先と資格情報は redmine-cli が決める（#5574）。"""
 
     url: Optional[str]
     url_public: bool
@@ -86,13 +87,13 @@ def _ndf_prefixes() -> tuple[str, ...]:
 
 
 def redmine_config(main: Path, env: Mapping[str, str]) -> RedmineConfig:
-    """`issues.redmine` を読んで確かめる。誤りは `ConfigError`。`REDMINE_URL` が無くてもここでは止めない。"""
+    """`issues.redmine` を読んで確かめる。誤りは `ConfigError`。`REDMINE_SERVER` が無くてもここでは止めない。"""
     raw = _issues_section(_project_doc(main)).get("redmine")
     if not isinstance(raw, Mapping):
         raise ConfigError("issues.redmine が無い")
     url = _https(raw["url"], "issues.redmine.url") if "url" in raw else None
-    given = env.get("REDMINE_URL")
-    endpoint = _https(given, "REDMINE_URL") if given else None
+    given = env.get("REDMINE_SERVER")
+    endpoint = given.rstrip("/") if given else url
     project = raw.get("project")
     if not isinstance(project, str) or not project:
         raise ConfigError("issues.redmine.project は文字列で書く")
@@ -132,7 +133,7 @@ def _url_origin(url: str) -> Optional[str]:
 def _ticket_base(cfg: RedmineConfig) -> str:
     base = cfg.url or cfg.endpoint
     if base is None:
-        raise RefError("接続先の URL が無い（issues.redmine.url か環境変数 REDMINE_URL）")
+        raise RefError("接続先の URL が無い（issues.redmine.url か環境変数 REDMINE_SERVER）")
     return base
 
 

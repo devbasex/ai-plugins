@@ -100,21 +100,18 @@ def test_show_returns_human_text_sections_times_parent_and_notes(world: World, n
 def test_show_without_key_reads_the_copy_and_stops_without_one(world: World, ndf: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     world.fake.add(5, "題")
     ndf("show", 5)
-    monkeypatch.setattr(redmine, "_held", None)
+    monkeypatch.setattr(redmine, "available", lambda: False)
     sent = len(world.fake.requests)
     assert ndf("show", 5)["metrics"]["subject"] == "題"
     out = ndf("show", 6)
     assert out["code"] == 2 and "ndf tickets show 6" in out["cause"]["detail"] and len(world.fake.requests) == sent
 
 
-def test_without_key_under_relay_the_command_says_how_to_start_a_keyed_conversation(
-    world: World, ndf: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`ndf relay run` の会話でキーが無ければ、コマンドの停止理由に `command claude` での始め方が出る（受け入れ条件 16）。"""
-    monkeypatch.setattr(redmine, "_held", None)
-    monkeypatch.setenv("NDF_RELAY_DIR", str(world.ctx.main))
+def test_without_the_cli_the_command_says_how_to_get_it(world: World, ndf: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """redmine-cli が無ければ、コピーの無いチケットの停止理由に CLI を使える会話で打つことが出る（#5574）。"""
+    monkeypatch.setattr(redmine, "available", lambda: False)
     out = ndf("show", 6)
-    assert out["code"] == 2 and "command claude" in out["cause"]["detail"] and world.fake.requests == []
+    assert out["code"] == 2 and "redmine-cli" in out["cause"]["detail"] and world.fake.requests == []
 
 
 def test_edit_keeps_the_block_in_place(world: World, ndf: Any) -> None:

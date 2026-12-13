@@ -1,4 +1,7 @@
-"""Redmine の API キーは `ndf` が起動の直後に取り出して持ち、子のプロセスへ渡さない（#5418 の受け入れ条件 16・22）。"""
+"""NDF は Redmine の API キーを扱わず、子のプロセスへ親の環境をそのまま渡す（#5574・#5591）。
+
+ラッパーの会話・レーン・人のいない実行でも、redmine-cli が親と同じ資格情報を読めることを縛る。
+"""
 
 from __future__ import annotations
 
@@ -8,51 +11,38 @@ import sys
 
 import pytest
 
-from ndf.adapters import redmine, run_log
+from ndf.adapters import redmine
 from ndf.domains.relay import hub, session_env
 
 KEY = "ZQXJ-redmine-key-7f3a91c2d8e0"
+SERVER = "https://redmine.example.test"
+CREDENTIALS = {"REDMINE_API_KEY": KEY, "REDMINE_SERVER": SERVER}
 
 
-@pytest.fixture(autouse=True)
-def _reset(monkeypatch):
-    monkeypatch.setattr(redmine, "_held", None)
-    monkeypatch.setattr(run_log, "_extra_secrets", [])
-
-
-def test_entrypoint_takes_the_key_out_of_the_environment_and_masks_it(monkeypatch, capsys, tmp_path):
-    monkeypatch.setenv(redmine.KEY_ENV, KEY)
+def test_entrypoint_leaves_the_credentials_in_the_environment(monkeypatch, capsys):
+    for name, value in CREDENTIALS.items():
+        monkeypatch.setenv(name, value)
     monkeypatch.setattr(sys, "argv", ["ndf", "--version"])
     with pytest.raises(SystemExit):
         runpy.run_module("ndf", run_name="__main__")
-    assert redmine.KEY_ENV not in os.environ
-    assert redmine.held_key() == KEY
-    assert KEY in run_log.secret_values()
+    assert os.environ["REDMINE_API_KEY"] == KEY
     assert KEY not in capsys.readouterr().out
-    # 利用者のシェルにキーがあっても、`ndf relay run` が起動する会話の環境にキーは無い
-    assert redmine.KEY_ENV not in session_env.child_env(os.environ, tmp_path)
 
 
-def test_child_env_drops_the_key_even_when_the_parent_has_it(tmp_path):
-    assert redmine.KEY_ENV not in session_env.child_env({redmine.KEY_ENV: KEY, "PATH": "/usr/bin"}, tmp_path)
+def test_child_env_passes_the_credentials_through(tmp_path):
+    env = session_env.child_env({**CREDENTIALS, "PATH": "/usr/bin"}, tmp_path)
+    assert {k: env.get(k) for k in CREDENTIALS} == CREDENTIALS
 
 
-def test_spawn_env_blanks_the_key(tmp_path):
-    env = hub.spawn_env({redmine.KEY_ENV: KEY}, tmp_path, "w1", {})
-    assert env[redmine.KEY_ENV] == ""
-    assert KEY not in env.values()
+def test_spawn_env_passes_the_credentials_through(tmp_path):
+    env = hub.spawn_env({**CREDENTIALS, "PATH": "/usr/bin"}, tmp_path, "w1", {})
+    assert {k: env.get(k) for k in CREDENTIALS} == CREDENTIALS
 
 
-def test_no_key_reason_points_to_command_claude_inside_a_relay_conversation(monkeypatch):
-    monkeypatch.setenv("NDF_RELAY_DIR", "/tmp/relay")
+def test_without_the_cli_the_client_stops_with_an_install_hint(monkeypatch):
+    monkeypatch.setattr(redmine.shutil, "which", lambda name: None)
     with pytest.raises(redmine.RedmineError) as err:
-        redmine.Client("https://redmine.example.test").ticket(1)
-    assert err.value.kind == redmine.Kind.no_key
-    assert "command claude" in str(err.value)
-
-
-def test_no_key_reason_without_relay_has_no_relay_hint(monkeypatch):
-    monkeypatch.delenv("NDF_RELAY_DIR", raising=False)
-    with pytest.raises(redmine.RedmineError) as err:
-        redmine.Client("https://redmine.example.test").ticket(1)
-    assert "command claude" not in str(err.value)
+        redmine.Client().ticket(1)
+    assert err.value.kind == redmine.Kind.no_cli
+    assert redmine.CLI_HOME in str(err.value) and "redmine auth login" in str(err.value)
+    assert not redmine.available()

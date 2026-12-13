@@ -114,9 +114,9 @@ def with_purge(
     （`cleanup --purge --machine <ID> --with-retries --report-file`。対象は `purge_ended` と同じ）をもう 1 つ背景で起動する。後の子は一覧の保存先のロックを自分で待って取るので、
     前の子が終わってから、完了・中止の事象を書いた後の一覧を扱う。今の呼び出しはどちらの子も待たない。結果は次の `next`・`work` の
     `warnings` に載る。終わったスプリントの一覧の続きも、次の `next`・`work` のエントリポイントが背景で続ける（決定 5）。
-    管理先が Redmine でキーを持たないプロセスでは打たず、キーを持つ会話で打つコマンドを `warnings` と `next` に載せる。"""
+    管理先が Redmine で redmine-cli を使えないプロセスでは打たず、CLI を使える会話で打つコマンドを `warnings` と `next` に載せる。"""
     main = _main_of(cwd)
-    if main is not None and tracker.kind_of(main) == tracker.REDMINE and not redmine.held_key():
+    if main is not None and tracker.kind_of(main) == tracker.REDMINE and not redmine.available():
         return _left_for_key(out, st, main, machine_id, warnings)
     if launched:
         _launch_after_end(st, cwd, machine_id, warnings)
@@ -140,8 +140,8 @@ def _left_for_key(out: dict[str, Any], st: store.Store, main: Path, machine_id: 
         why = f"（片付けの一覧を読めない: {exc}）"
     command = _cleanup_command(main, model.MACHINE_FLAG, machine_id, issues_cmd.WITH_RETRIES)
     warnings.append(
-        f"スプリント {machine_id} の完全な削除は、チケットの開閉を読むキーが無いので打っていない{why}。"
-        f"環境変数 {redmine.KEY_ENV} を入れた会話で次のコマンドを打つ{redmine.keyed_start_hint()}: {text_view.command_line(command)}"
+        f"スプリント {machine_id} の完全な削除は、チケットの開閉を読めないので打っていない{why}。"
+        f"{redmine.no_cli_reason()}。そのうえで次のコマンドを打つ: {text_view.command_line(command)}"
     )
     out["next"] = command
     return out
@@ -211,7 +211,7 @@ def drive_entry(st: store.Store, cwd: Path, warnings: list[str]) -> bool:
         if _TAKEN is not None:
             _TAKEN.append(path)
     tickets = tracker.kind_of(main) == tracker.REDMINE
-    if not issues_ask.has_lists(main) or (tickets and not redmine.held_key()):
+    if not issues_ask.has_lists(main) or (tickets and not redmine.available()):
         return False
     try:
         due = issues_cmd.due_lists(st, main)

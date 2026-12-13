@@ -755,11 +755,8 @@ _NOT_CREATED = frozenset(
         Kind.rejected,
         Kind.auth,
         Kind.forbidden,
-        Kind.no_key,
+        Kind.no_cli,
         Kind.blocked,
-        Kind.no_endpoint,
-        Kind.endpoint_mismatch,
-        Kind.endpoint_from_project,
     }
 )
 _REJECTED = 422

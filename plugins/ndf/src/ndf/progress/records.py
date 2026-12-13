@@ -202,8 +202,8 @@ _UNWRITTEN = (GitError, GitHubError, Timeout, issue_body.LockError, places.Place
 
 
 def writable(cwd: Path) -> bool:
-    """このプロセスが Issue の本文へ書けるか。管理先が Redmine なら、API キーを持つプロセス（前景のコマンド）だけが書ける。"""
-    return tracker.redmine_main(cwd) is None or redmine.held_key() is not None
+    """このプロセスが Issue の本文へ書けるか。管理先が Redmine なら、redmine-cli を使えるプロセスだけが書ける。"""
+    return tracker.redmine_main(cwd) is None or redmine.available()
 
 
 def sync_records(v: View, cwd: Path, make: Callable[[Path], RecordsOf]) -> tuple[list[dict[str, Any]], list[SyncFailure]]:

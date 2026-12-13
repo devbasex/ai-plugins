@@ -105,7 +105,7 @@ def test_check_without_a_key_says_redmine_and_how_to_give_the_key(repo, world, m
     without_key(monkeypatch)
     _write(repo, "issues/7/requirements.md")
     got = _check([repo])
-    assert got["status"] == "stopped" and "Redmine から読めなかった" in got["summary"] and "REDMINE_API_KEY" in got["summary"]
+    assert got["status"] == "stopped" and "Redmine から読めなかった" in got["summary"] and "redmine-cli" in got["summary"]
     assert "GitHub から" not in got["summary"] and [r["path"] for r in _rows(got, "unreadable")] == ["issues/7"]
     assert world.fake.requests == []
 
@@ -213,8 +213,7 @@ def test_a_process_without_a_key_leaves_the_command(box, monkeypatch) -> None:
     assert issues_entry.drive_entry(box.st, box.root, warnings) is False and warnings == []
     out = issues_entry.with_purge({"status": "ok"}, box.st, box.root, box.sprint, warnings)
     assert out["next"]["argv"][-4:] == ["--purge", "--machine", box.sprint, "--with-retries"]
-    assert len(warnings) == 1 and _with_retries(box) in warnings[0] and "REDMINE_API_KEY" in warnings[0]
-    assert "command claude" in warnings[0]
+    assert len(warnings) == 1 and _with_retries(box) in warnings[0] and "redmine-cli" in warnings[0]
     assert box.quarantined(list_id).is_file() and box.world.fake.requests == [] and box.hub.calls == 0
 
 

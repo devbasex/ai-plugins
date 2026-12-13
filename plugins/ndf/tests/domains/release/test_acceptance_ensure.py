@@ -241,7 +241,7 @@ def test_reading_the_records_without_a_key_stops_with_the_command(world, monkeyp
     without_key(monkeypatch)
     monkeypatch.setenv("NDF_RELAY_DIR", str(world.main))  # ndf relay run の会話（受け入れ条件 16）
     out = _run(monkeypatch, capsys, world, hub, "records", "--pr", "11", "--version", VERSION)
-    assert out["cause"]["kind"] == "precondition" and "REDMINE_API_KEY" in out["summary"] and "command claude" in out["summary"]
+    assert out["cause"]["kind"] == "precondition" and "redmine-cli" in out["summary"]
     assert out["next"]["argv"][1:3] == ["release-steps", "record-acceptance"] and MERGE in out["next"]["argv"]
     assert len(hub.comments(11)) == 1 and world.fake.requests == []
 
@@ -251,7 +251,7 @@ def test_record_acceptance_without_a_key_stops_before_writing(world, monkeypatch
     hub = _hub()
     argv = ["record-acceptance", "--pr", "11", "--version", VERSION, "--commit", MERGE, "--included", "11"]
     out = _run(monkeypatch, capsys, world, hub, *argv)
-    assert out["cause"]["kind"] == "precondition" and "REDMINE_API_KEY" in out["summary"] and hub.comments_of == {}
+    assert out["cause"]["kind"] == "precondition" and "redmine-cli" in out["summary"] and hub.comments_of == {}
 
 
 def test_a_github_repository_reads_no_settings_and_adds_nothing(tmp_path: Path) -> None:
