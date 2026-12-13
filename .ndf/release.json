@@ -16,5 +16,8 @@
       "writes": [],
       "timeout_seconds": 600
     }
-  ]
+  ],
+  "debt": {
+    "paths": ["plugins/ndf/src"]
+  }
 }

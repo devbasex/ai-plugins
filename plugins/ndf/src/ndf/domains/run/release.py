@@ -8,6 +8,8 @@
 2. 次のバージョンの PR が開いている → CI の待ちから
 3. 今のバージョンの Release の後に入った PR が無い → 何も作らず、今のバージョンの結果を返す
 4. ほか → 作業場所を作り、バージョンを書くところから
+
+出した後に、前のバージョンから今のバージョンまでの負債を測り、決めた量を超えたらリファクタリングの Issue を 1 件起票する（`debt`。#5800）。
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ from ndf.core import branch_strategy
 from ndf.domains.project import measure_ci
 from ndf.domains.release import assemble, forms_decide, gather, included_decide, names_decide, ndf_settings, notes_decide, record_decide
 from ndf.domains.release import version_decide, version_store
-from ndf.domains.run import report
+from ndf.domains.run import debt, report
 from ndf.domains.worktree import repo as worktrees
 
 T = TypeVar("T")
@@ -81,7 +83,8 @@ def release(level: str, repo: Path, runs: Sequence[Mapping[str, Any]] = ()) -> d
     if not pull.merged:
         _await_ci(run, pull)
         pull = _land_pull(run, pull)
-    return _released_row(run, version, pull, _await_release(run, version, pull))
+    released = _await_release(run, version, pull)
+    return {**_released_row(run, version, pull, released), "debt": _check_debt(run, version, pull)}
 
 
 def _start_run(repo: Path) -> _Run:
@@ -219,6 +222,28 @@ def _await_release(run: _Run, version: str, pull: github.Pull) -> str:
         return found
 
     return _wait_until_made(made, limits.seconds("release-record.cd-wait"), f"{run.unit.name} v{version} の GitHub Release")
+
+
+def _check_debt(run: _Run, version: str, pull: github.Pull) -> dict[str, Any]:
+    """前のバージョンから `version`（版上げの PR のマージ）までの負債を測り、超えたらリファクタリングの Issue を起票する。
+
+    バージョンは出し済みなので、測れなくても止めずに理由を返す。"""
+    try:
+        gather.fetch(run.git, run.remote, run.target)
+        until, published = pull.merge_sha, gather.RemoteTags(run.git, run.remote)
+        store = run.store(run.git.workdir())
+        since = gather.prev_releases(run.git, store, run.formats, [run.unit], f"{until}^1", published)[run.unit.name]
+        settings = ndf_settings.load_at(run.git, until).debt
+        measured = debt.measure_span(run.git, since, until, settings, run.strategy.production, run.formats)
+        reasons = debt.exceeded(measured, settings)
+        out = {"net_lines": measured.net, "duplicates": measured.duplicates, "hot": measured.hot[:5], "exceeded": reasons, "issue": ""}
+        if reasons:
+            title = debt.TITLE.format(unit=run.unit.name, version=version)
+            text = debt.body(measured, reasons, f"{run.unit.name} の前のバージョン（{since[:12]}）から v{version}（{until[:12]}）")
+            out["issue"] = debt.file_issue(run.hub, title, text, run.git.run("show", "-s", "--format=%cI", until).strip())
+        return out
+    except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、出したバージョンの結果は返す
+        return {"error": f"{type(exc).__name__}: {exc}"}
 
 
 def _wait_until_made(read: Callable[[], Optional[T]], seconds: float, what: str) -> T:
