@@ -75,6 +75,9 @@
 | 表計算 | [form-spreadsheet.md](form-spreadsheet.md) |
 | ページ | [form-page.md](form-page.md) |
 
+**IaC（AWS CDK・Terraform など）の変更は、形に依らず [iac-deploy.md](iac-deploy.md) も読む。** 差分を承認資料に載せ、
+アプリとの順序を決めてから反映する。
+
 **エージェントプラグインをサービスや手順・設定へ分類しない。** 利用者が取得の操作をして
 受け取るため、パッケージ・プラグインにあたる。git の ref で取得するバージョンが
 決まる点が他と違い、その扱いは `form-package-plugin.md` の末尾にある。

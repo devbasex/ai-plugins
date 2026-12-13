@@ -244,3 +244,26 @@ def test_observe_treats_unreadable_answers_as_unconfirmed() -> None:
     reach = _reach(handler=lambda r: httpx.Response(500))
     assert delivery_confirm.live_value(reach, CD, 5) == (record_decide.MISSING, OBSERVE["url"])
     assert delivery_confirm.live_value(reach, _row(WEB), 5)[0] is record_decide.MISSING
+
+
+def test_iac_delivery_is_one_of_the_targets_and_is_confirmed_by_its_check_command() -> None:
+    """IaC の反映を配る対象の 1 行として書くと、IaC を変えたリリースだけ対象になり、差分が無くなるまで check を読む（#5467）。"""
+    iac = {
+        "target": "AWS（CDK スタック）",
+        "kind": "manual",
+        "versioned": False,
+        "trigger": "scripts/iac.sh deploy --confirm <確認の値>",
+        "manual_reason": "インフラの変更は人が差分を確かめてから反映する",
+        "paths": ["infra/**"],
+        "result": {"command": "scripts/iac.sh check {revision}", "env": ["AWS_PROFILE"]},
+    }
+    rows = [_row(WEB, paths=["web/**"]), iac]
+    got = delivery_confirm.deliveries_at(_git(_project(rows)), AFTER)
+    assert got.kind == delivery_confirm.FOUND
+    infra = frozenset({"infra/lib/queue.ts"})
+    assert record_decide.targets_of(got.deliveries, infra, infra) == (iac["target"],)
+    web = frozenset({"web/app.ts"})
+    assert record_decide.targets_of(got.deliveries, web, web) == (WEB,)
+    run, clock = FakeRun(75, 0), Clock()
+    confirmed = delivery_confirm.confirm_delivery(_reach(run=run, clock=clock), got.named(iac["target"]), AFTER, False, True, True)
+    assert (confirmed.state, confirmed.kind) == ("ok", "cd") and run.calls[0][0] == f"scripts/iac.sh check {AFTER}"
