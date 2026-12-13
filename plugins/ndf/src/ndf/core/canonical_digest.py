@@ -1,7 +1,7 @@
 """正規化した JSON の SHA-256 を取る下位の部品。
 
-キーを昇順に並べ、区切りの空白を無くした JSON のハッシュ。`core.branch_strategy`（計画・スナップショットのハッシュ）と
-`core.ruleset_permission`（変更の識別子・提示のハッシュ）が同じ規則で使う。桁数が違う呼び手は `chars` で切り出す。
+キーを昇順に並べ、区切りの空白を無くした JSON のハッシュ。`core.branch_strategy`（計画・スナップショットのハッシュ）が使う。
+桁数が違う呼び手は `chars` で切り出す。
 """
 
 from __future__ import annotations

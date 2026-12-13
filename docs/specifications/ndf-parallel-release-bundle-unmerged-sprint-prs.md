@@ -26,7 +26,7 @@
 | CD の workflow | `.github/workflows/release-cd.yml`・`.github/workflows/ndf-release-reusable.yml`・テンプレート `plugins/ndf/skills/release/assets/workflows/ndf-release.yml` | 入力 `prs`（`<番号>@<40 桁の SHA>` を空白で並べた文字列）を `release-steps assemble --prs` へ渡す。入力 `dispatch` を受け、`step` が `merge` の実行の名前を `ndf merge pr=<番号> approval=<ID か空> dispatch=<ID>` にする |
 | 組み立て | `domains/release/assemble.py`・`pull_pins.py`・`units.py`・`assembled_pulls.py`・`assemble_notice.py`、引数は `cli_args.py` | `--prs` の PR を照会して確かめ、本番ブランチの先頭へ GitHub のマージコミットと同じ件名で順に入れてから計画する。版上げの PR かまとめの PR を作り、作った PR の番号・ブランチ・HEAD を実行の注記（`ndf-assembled`）に残す |
 | ブランチ名と含む PR の数え方 | `core/branch_strategy.py`（`bundle_branch`・`bundle_numbers`・`bundle_unsupported`）・`names_decide.py`・`included_decide.py`・`gather.py` | まとめの PR のブランチ名を組み、読み分ける。本番ブランチの first-parent で版上げの PR かまとめの PR のマージに当たったら、中のスプリントの PR を数える |
-| マージと版数の確かめ | `cli.py` の `cmd_merge`・`land.py` の `Lander`・`route_decide.py`・`tagging.py`（`versions_changed`・`bundle_drift`）・`queue_guard.py`・`ci_queue_check.py` | まとめの PR として扱うかを設定で決め、版数を変えていないことを公開と同じ読み方で確かめる。まとめの PR ではリリース記録を書かない |
+| マージと版数の確かめ | `cli.py` の `cmd_merge`・`land.py` の `Lander`・`route_decide.py`・`tagging.py`（`versions_changed`・`bundle_drift`） | まとめの PR として扱うかを設定で決め、版数を変えていないことを公開と同じ読み方で確かめる。まとめの PR ではリリース記録を書かない |
 | まとめの PR のバージョンの読み | `domains/release/bundle_landed.py`（`release-steps records --landed`） | 入ったコミットの設定と保存先で、代表の単位のバージョンを読む |
 | 耐久ワークフローの組み立て | `progress/plan/release_assemble.py` | まとめたリクエストの PR を照会して分け（`bundle_of`）、起動の条件を確かめて（`_blocker`）CD を起動する。PR を作らずに終わった実行の後は照会し直して組み直す |
 | 耐久ワークフローの承認の後 | `progress/plan/release_settle.py` | 質問の間とマージの前の HEAD の照合、マージの起動と実行し直し、本番へ入ったかの判定、リクエストごとの結果の記録 |
@@ -57,7 +57,7 @@
 - `branch_strategy.merge.commit` が `merge`
 - バージョン番号を持つ
 
-まとめの PR を作って入れるのは、さらに `merge.method` が `merge-queue` で、本番ブランチのマージキューのグループの方式が `ALLGREEN`、キューのマージ方式が `merge.commit` と同じ設定だけである（`route_decide.bundle_pull_unsupported`・`assembled_pulls.require_queue_takes_bundle`）。まとめの PR が版数を変えないことを、本番へそのまま進むコミットとその第 1 親で確かめられるのは、キューの検査だけだからである。
+まとめの PR を作って入れる対象は、さらに `merge.method` が `merge-queue` の設定だった。まとめの PR が版数を変えないことを、本番へそのまま進むコミットとその第 1 親で確かめられるのは、組織のルールセットに置くキューの検査（`ndf ci queue-check`）だけだったからである。その検査は利用者がいないので #5664 で取り除き、**まとめの PR は merge queue で扱わない**と固定した（`route_decide.BUNDLE_QUEUE_REFUSAL`）。組み立て（`assembled_pulls.require_queue_takes_bundle`）はまとめの PR を作らずに止まり、`Lander._gate` は入れない。devbasex には組織のルールセットが無く、それまでも確かめは常に「入れない」と判定していたので、実際の振る舞いは変わらない。`ndf run` のリリースはまとめの PR を使わない。まとめの PR の機能そのものは 11 系の仕組みとして後で消す。
 
 含まない:
 
@@ -175,9 +175,8 @@ PR の作業場所へ移す差分は、手順が加えた変更のうち、`writ
 | --- | --- |
 | 組み立て | 取り込む前の本番ブランチの先頭と、取り込んだ後の HEAD |
 | 承認資料 | 本番ブランチの先頭と、それとまとめの PR の HEAD をメモリの上でマージしたツリー |
-| キューの検査（`ndf ci queue-check`） | GitHub が作ったグループのコミット（`merge_group.head_sha`）とその第 1 親 |
 
-キューの検査は、確かめを実際に本番へ入るコミットへ結び付けられる唯一の時点である。グループの方式が `ALLGREEN` でないのに自分か先に並ぶ項目がまとめの PR なら失敗にする（`grouping_refusal`）。組み立てと `Lander._gate` は、まとめの PR について、キューの検査が必須チェックとして実行され、固定したワークフローが配ったテンプレートと同一で、そのタグのソースがまとめの PR の版数を確かめることも確かめる（`queue_guard.bundle_check_problem`）。
+キューの検査（`ndf ci queue-check`）でグループのコミットとその第 1 親を比べる時点は、#5664 で取り除いた（まとめの PR は merge queue へ入れない）。
 
 ### 承認の後
 
@@ -334,7 +333,7 @@ PR の作業場所へ移す差分は、手順が加えた変更のうち、`writ
 | CD の workflow が入力 `prs` か `dispatch` を持たない | 起動しない。`release_stuck` の理由に `release-workflow.md` の移行の手順を書く |
 | 組み立ての前から版上げの PR かまとめの PR が開いている | 起動しない。`release_stuck` |
 | スプリントの PR どうしが衝突する | 組み立てが PR を作らずに止まる（衝突の出力の末尾を要約に載せる）。レーンが解いて出し直す |
-| まとめの PR が版数を変える | 組み立て・承認資料・キューの検査のどれかで拒む。理由は「まとめの PR が版数を変えている（<単位>: <版数>）。版数の変更はスプリントの PR から外し、組み立て直す」 |
+| まとめの PR が版数を変える | 組み立てか承認資料で拒む。理由は「まとめの PR が版数を変えている（<単位>: <版数>）。版数の変更はスプリントの PR から外し、組み立て直す」 |
 | `--prs` の値の形が違う | argparse の誤りで終わる（正規表現 `^[1-9][0-9]*@[0-9a-f]{40}$`） |
 | 照会の一時的な失敗 | 何も書かずに呼び出し元へ返し、次の観測で打ち直す |
 | 承認の後のマージの止まり | 「承認の後」の表の `stuck` の条件だけで `release_stuck` を開く。人が閉じると起動の回数が 0 に戻り、マージを起動し直す。取り消し・`unlinked` の止まりは `--resume-run` を付けて閉じたときだけ起動し直す |
@@ -344,7 +343,6 @@ PR の作業場所へ移す差分は、手順が加えた変更のうち、`writ
 
 - 承認は承認の対象の PR の HEAD に結び付く。承認の後に HEAD が動けば入れない（`approval_stale`）。まとめたスプリントの PR の HEAD も I6 で照らし、承認した HEAD と違うものは出さない
 - 承認前の PR を入れる一時の作業場所では、Git フック（`core.hooksPath`）・外部のファイル監視（`core.fsmonitor`）・外部のフィルターとマージの駆動を起動させない。作業場所の作成・ファイルの取り出し・サブモジュールの展開・取り込んだ後の操作のすべてに当てる（「組み立て」）。設定の手順は PR を入れた作業場所では流さず、固定した本番ブランチのコミットを取り出した別の作業場所で流す。作業場所の Git の操作は、呼び手の `GIT_DIR`・`GIT_WORK_TREE`・`GIT_INDEX_FILE`・`GIT_COMMON_DIR`・`GIT_OBJECT_DIRECTORY` を引き継がない
-- キューの検査がグループのコミットを取得するときは、`GH_TOKEN` を Basic 認証のヘッダーへ変換して取得の 1 回だけに環境変数で渡す。トレースはヘッダーを伏せ（`GIT_TRACE_REDACT`）、伏せ字の効かない Trace2 は止め、失敗の文からも変換の前後の値を除く
 - 止まりの中身に実行のログの文とジョブ・ステップの名前を載せない（「承認の後」）
 
 ## 運用
@@ -369,7 +367,7 @@ PR の作業場所へ移す差分は、手順が加えた変更のうち、`writ
 - 質問の間の観測 1 回で、まとめた PR だけを読む照会を `ceil(N / 上限)` 回だけ呼ぶ
 - 記録の前の判定: `prs` の PR を PR の状態だけで判定しない。squash でマージ済みの PR を組み立ての前の入りとして `released` にする。反映のコミットの後に入った HEAD と、承認待ちの間に別途マージされた PR を `released` にしない
 - 対象外の設定・`prs` か `dispatch` の入力の無い workflow では、起動せずに `release_stuck` を開く
-- まとめの PR が版数のファイルを変えると、組み立て・承認資料・キューの検査で拒む（`pubspec`、代表以外のプラグインの版数を変えた場合を含む）
+- まとめの PR が版数のファイルを変えると、組み立てか承認資料で拒む（`pubspec`、代表以外のプラグインの版数を変えた場合を含む）
 - 書き足しの後の片付けは、目印・作成の記録・push 済みの確かめのどれかが合わなければ作業場所とブランチを残す
 
 ## 関連リンク
@@ -379,5 +377,5 @@ PR の作業場所へ移す差分は、手順が加えた変更のうち、`writ
 - まとめたリリースの全体: [ndf-parallel-unattended-progress.md](ndf-parallel-unattended-progress.md)
 - 範囲の PR と承認資料の含む PR: [ndf-release-approval-included-prs.md](ndf-release-approval-included-prs.md)
 - リリース承認と CD: [ndf-release-approval-from-settings.md](ndf-release-approval-from-settings.md)・[ndf-release-via-cd.md](ndf-release-via-cd.md)
-- マージキューの検査: [ndf-ci-merge-queue-self-check.md](ndf-ci-merge-queue-self-check.md)
+- merge queue で NDF だけで照らす経路と、キューの検査を取り除いた経緯: [ndf-ci-merge-queue-self-check.md](ndf-ci-merge-queue-self-check.md)
 - 手順: `plugins/ndf/skills/development-workflow/references/parallel.md`・`plugins/ndf/skills/release/references/release-workflow.md`

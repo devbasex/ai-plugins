@@ -394,7 +394,7 @@ def test_5133_a_target_moved_after_the_history_is_checked_against_the_current_se
 
 
 def test_5133_a_moved_stop_keeps_a_queue_entry_only_with_a_valid_approval(monkeypatch) -> None:
-    """マージ先が進んだ停止では、キューの項目に結び付いた承認を、最終確認で読んだ設定のバージョンと項目の追加時刻で照らす（キューの検査と同じ確かめ方）。"""
+    """マージ先が進んだ停止では、キューの項目に結び付いた承認を、最終確認で読んだ設定のバージョンと項目の追加時刻で照らす。"""
     hub = _hub(monkeypatch)
     rejudge = _outside_rejudge(hub)
     rejudge.before_verify()
@@ -404,7 +404,7 @@ def test_5133_a_moved_stop_keeps_a_queue_entry_only_with_a_valid_approval(monkey
         asked.append((oid, entry_at))
         return entry_at == "e1"
 
-    monkeypatch.setattr(merge_rejudge.ci_queue_check, "entry_approved", approved)
+    monkeypatch.setattr(merge_rejudge.ci_queue_expiry, "entry_approved", approved)
     stop = rejudge(github.FileAt(merge_hub.REPO, AUTO, "c1", "t2"))
     assert stop is not None and stop.keep_queue is not None
     assert stop.keep_queue("e0") is False and stop.keep_queue("e1") is True

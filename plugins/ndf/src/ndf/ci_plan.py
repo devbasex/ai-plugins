@@ -25,7 +25,7 @@ from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf import ci_plain_settle, ci_queue, ci_queue_expiry, ci_queue_merged
 from ndf.adapters import github as github_mod
-from ndf.adapters import github_guard, github_merge, github_queue, github_rules
+from ndf.adapters import github_guard, github_merge, github_rules
 from ndf.adapters.ci import MOVED, NO_CHECKS, NO_CHECKS_KEY, Classifier, NoChecks, Reading, Watch, no_checks_limit, stop_when_unlisted
 from ndf.adapters.github import GitHub, MergeOutcome, Pull
 from ndf.adapters.github_rules import MethodFacts, method_facts_of
@@ -135,14 +135,12 @@ def expire_queued(
     return expire_now(args, hub, pull, why)
 
 
-def releaser(args: argparse.Namespace, hub: GitHub, pull: Pull, route: str, kept: list[Expiry]) -> Optional[Callable[[Optional[str]], Any]]:
-    """送る直前の確かめで止まったときに PR がキューにあれば呼ぶ関数（`MergeExpect.release`）。NDF だけで照らす経路だけが返す。
+def releaser(args: argparse.Namespace, hub: GitHub, pull: Pull, kept: list[Expiry]) -> Callable[[Optional[str]], Any]:
+    """送る直前の確かめで止まったときに PR がキューにあれば呼ぶ関数（`MergeExpect.release`）。
 
     関数は停止を決めた照会で読んだ項目の追加時刻を受け、その項目だけを、承認と追加時刻を確かめて外す（`expire_now`。PR の ID だけで外さない。
     別の実行が別の有効な承認で入れた項目や、読み直すまでに入れ直された項目を外さない）。追加時刻が分からなければ外さずに `failed`。
-    外した結果を `kept` の末尾へ足す（呼び手が止め方を決める）。キューの検査の経路は None（これまでどおり PR の ID で外す）。"""
-    if route != merge_method.SELF:
-        return None
+    外した結果を `kept` の末尾へ足す（呼び手が止め方を決める）。"""
 
     def release(entry_at: Optional[str]) -> Expiry:
         found = (
@@ -286,8 +284,6 @@ class Plan(NamedTuple):
     commit: str = ""
     # 真なら提示に結び付いたマージを merge queue で入れ、キューを出るまで待つ（`ci_queue.merge_bound`。#4795）
     queue: bool = False
-    # キューの承認と設定を照らす経路（`merge_method.CHECKED`・`SELF`。#5099）
-    route: str = merge_method.CHECKED
     # 真なら承認に結び付いた通常のマージ（`plain_merge`。#4990）。`commit` は送る方式、`method` は設定の `merge.method`、
     # `base_tip` は `strict` で最新を含むと確かめたマージ先の先頭
     bound: bool = False
@@ -374,9 +370,7 @@ def _fast_forward_plan(args: argparse.Namespace, pull: Pull, commit: str, tip: s
 def _queue_plan(
     args: argparse.Namespace, hub: GitHub, pull: Pull, pair: release_config.ConfigPair, commit: str
 ) -> tuple[Plan, Optional[dict]]:
-    """`--approved-config` を受けた `merge-queue` のマージ: 規則の一覧を 1 回読み、進め方を確かめて、承認と設定を照らす経路を選ぶ。
-
-    キューの検査が照らせる構成（`merge_method.CHECKED`）でなければ、キューへ入れずに止めず、NDF だけで照らす経路（`SELF`）で入れる（#5099）。
+    """`--approved-config` を受けた `merge-queue` のマージ: 規則の一覧を 1 回読み、進め方を確かめる。承認と設定は NDF だけで照らす（#5099）。
 
     `--presentation` か `--approval` が無い呼び出しは、呼び出し元の `method_check` が規則を読む前に止める（#5099）。"""
     try:
@@ -384,12 +378,10 @@ def _queue_plan(
     except github_mod.GitHubError:  # 読めない規則ではキューへ入れずに止める
         return Plan(), _refused(pull, _rules_unreadable(pull))
     facts = method_facts_of(rules, pair.strict_protected, pair.protected)
-    flow = merge_method.queue_workflow(rules)
-    text = github_queue.rule_workflow_text(hub, flow.repository_id, flow.path, flow.sha) if flow is not None else None
     why = merge_method.rule_refusal(merge_method.QUEUE, commit, facts, None) or _queue_method_mismatch(args, pull, facts)
     if why is not None:
         return Plan(), _refused(pull, why)
-    return Plan(queue=True, route=merge_method.queue_route(rules, github_queue.actions_app_id(hub), text)), None
+    return Plan(queue=True), None
 
 
 def _queue_method_mismatch(args: argparse.Namespace, pull: Pull, facts: MethodFacts) -> Optional[str]:
@@ -448,8 +440,8 @@ def reconcile_merged(args: argparse.Namespace, hub: GitHub, pull: Pull) -> Optio
     """マージ済みの PR（中断の後に `ndf ci merge --pr` を打ち直した）を、投入時の追加の記録か通常のマージの記録で突き合わせた結果。
 
     `--presentation`・`--approval`・`--approved-config` を受け、同じ書き手の追加の記録のうち経路が `self` のものがあるときは、キューの経路で
-    返す。無ければ通常のマージの記録を探し（`_plain_reconciled`。#4990）、どちらでもなければ None（呼び手がこれまでの `ok` を返す。キューの
-    検査が照らせる構成で入れた・NDF が入れていない PR は突き合わせない）。キューの経路の突き合わせは、
+    返す。無ければ通常のマージの記録を探し（`_plain_reconciled`。#4990）、どちらでもなければ None（呼び手がこれまでの `ok` を返す。
+    NDF が入れていない PR は突き合わせない）。キューの経路の突き合わせは、
     現在の設定でなく記録した方式と承認時の設定を使うので、マージの後に `merge.method` が変わってもチェックが導入されても結果は同じになる。
     経路を決めたコメントの一覧とマージのコミット（`pull.merge_sha`）を突き合わせへ渡し、読み直さない。マージの時刻を読めなくても設定は
     照らし、時刻が要る承認の判定だけ `unknown` になり得る。記録を読めなければ、突き合わせできなかったことを載せた `ok` を返す。"""
@@ -461,7 +453,7 @@ def reconcile_merged(args: argparse.Namespace, hub: GitHub, pull: Pull) -> Optio
         viewer = hub.viewer()
         if viewer.account_id <= 0:  # 書き手を照らせないと記録を 1 件も数えず、記録が無い場合と区別できない
             return _unreconciled(pull)
-        w = ci_queue.Waiting(hub, pull, bound, viewer, 0.0, _never_sent, _never_finished, route=merge_method.SELF, expire=expire_entry)
+        w = ci_queue.Waiting(hub, pull, bound, viewer, 0.0, _never_sent, _never_finished, expire=expire_entry)
         seen, records = ci_queue.queue_records(w)
     except github_mod.GitHubError:  # 実行アカウントか記録を読めなければ経路を決められない。突き合わせできなかったことを載せて返す
         return _unreconciled(pull)
@@ -544,7 +536,7 @@ def strict_fast_forward(
     return merge_method.fast_forward(hub, plan.branch, tip, pull, plan.commit, land.fast_forward_message(pull, tip))
 
 
-def queue_merge(args: argparse.Namespace, hub: GitHub, got: Any, rejudge: merge_rejudge.Rejudge, expect_head: str, route: str) -> dict:
+def queue_merge(args: argparse.Namespace, hub: GitHub, got: Any, rejudge: merge_rejudge.Rejudge, expect_head: str) -> dict:
     """提示に結び付いたマージを merge queue で入れ、キューを出るまで待つ（`ci_queue.merge_bound`。#4795）。`got` は `ndf ci merge` が
     読んだ PR・承認の対象・設定の組（`ci_cli._Reading`）で、送る直前の確かめの期待値（`expect`）と成功の結果（`merged`）を組む。"""
     pull, pair = got.pull, got.pair
@@ -552,7 +544,7 @@ def queue_merge(args: argparse.Namespace, hub: GitHub, got: Any, rejudge: merge_
 
     kept: list[Expiry] = []  # 送る直前の停止で外した結果（外せない・外す前にマージ済みなら、止め方を変える）
     unread: list[str] = []  # 送る直前の確かめの照会の失敗（承認と設定の有効性を確かめられなかった。失効は見つけていない）
-    release = releaser(args, hub, pull, route, kept)
+    release = releaser(args, hub, pull, kept)
 
     def send(before: Any) -> MergeOutcome:
         expect = got.expect(rejudge, True, before, queue_only=True, release=release)
@@ -578,7 +570,7 @@ def queue_merge(args: argparse.Namespace, hub: GitHub, got: Any, rejudge: merge_
         return got.merged(args, outcome, rejudge)
 
     bound, seconds, argv = rejudge.held.bound, ci_queue.wait_seconds(args), [ci_queue.TOOL, *args.argv]
-    waiting = ci_queue.Waiting(hub, pull, bound, hub.viewer(), seconds, send, finish, argv, route=route, expire=expire_entry)
+    waiting = ci_queue.Waiting(hub, pull, bound, hub.viewer(), seconds, send, finish, argv, expire=expire_entry)
     return ci_queue.merge_bound(waiting, pair)
 
 

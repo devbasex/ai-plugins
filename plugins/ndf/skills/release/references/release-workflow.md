@@ -167,7 +167,7 @@ Workflow permissions で **Allow GitHub Actions to create and approve pull reque
 
 このセクションは、`merge.method` が `direct` か `strict` で、承認した本番ブランチ宛ての PR を会話のセッションの
 `ndf ci merge --approved-config` がマージする設定（`outputs.merger` が `ndf_ci_merge`）に当たる。`merge-queue` は
-下の「merge queue の検査を置く」を読む。
+下の「merge queue でのマージ」を読む。
 
 **`release-steps answer` が返した `ndf ci merge` を、引数を変えずに実行する。** 本番ブランチにブランチ保護かルールセットがあっても、
 NDF が通常のマージの要求を送る。GitHub の画面での手のマージ、保護の解除、管理者の迂回は使わない。保護もルールセットも無い
@@ -236,28 +236,16 @@ NDF は送る直前に、承認した条件と本番ブランチの保護（必�
 そのときに実行し直すと、その時点の情報で判定し直す（NDF の送信の記録も無い PR は、突き合わせずに `ok` を返す）。記録のコメントを
 消すと実行し直した結果が変わりうるが、削除は検知できない。
 
-## merge queue の検査を置く
+## merge queue でのマージ
 
 このセクションは、`merge.method` が `merge-queue` で、承認した PR を会話のセッションの `ndf ci merge --approved-config` が
 キューへ入れる設定のリポジトリに当たる。CD の workflow がマージする設定と、人がマージする設定（`merge.actor: human`）は対象外である。
 
-**検査の構成が無くても、承認した PR は NDF のコマンドだけで出せる。** 構成を整える作業を先に済ませる必要はない。構成を持てない
-リポジトリがあるためである（`workflows` の規則は組織のルールセットに置く規則で、組織のルールセットを持てないリポジトリには足せない）。
-`release-steps answer` が返した `ndf ci merge` を打つと、NDF が次の 3 つの条件を読んで経路を選ぶ。
-
-| # | 条件 |
-| --- | --- |
-| 1 | merge queue のグループの方式が `ALLGREEN` |
-| 2 | 必須のチェック `ndf-release-config` の発行元が GitHub Actions |
-| 3 | ルールセットの `workflows` の規則（マージ前にワークフローの成功を必須にする）が、検査のテンプレートのコピーをコミットの SHA で固定する |
-
-| 条件 | 経路 | 承認と設定のバージョンを照らすもの |
-| --- | --- | --- |
-| すべてそろう | キューの検査を使う | キューの中の `ndf-release-config` がマージの直前に照らす。`ndf ci merge` も PR がキューを出るまで読み直す |
-| 1 つでも欠ける | NDF だけで照らす（結果の `outputs.queue_check` が `self`） | `ndf ci merge` が、キューへ入れる前・入れた後・待つ間に照らす |
+**承認した PR は、NDF のコマンドだけで出せる。** `release-steps answer` が返した `ndf ci merge` を打つと、NDF がキューへ入れる前・
+入れた後・待つ間に承認と設定のバージョンを照らす（結果の `outputs.queue_check` は `self`）。キューの中に置く検査は使わない。
 
 この設定で `--approved-config` を受けた `ndf ci merge` が `refused` で止まるのは、`--presentation` と `--approval` がそろわないとき、
-マージ先の規則か設定を読めないとき、merge queue が無いときなどである。条件が欠けても、それを理由には止まらない。
+マージ先の規則か設定を読めないとき、merge queue が無いときなどである。
 
 ### NDF だけで照らす経路の結果
 
@@ -284,137 +272,6 @@ NDF は送る直前に、承認した条件と本番ブランチの保護（必�
 | `config_drift` | マージ直前の設定が承認時と違う（`drift`）か、確かめられない（`unknown`） |
 | `approval_revoked` | マージより前に承認が取り消されていた（`true`）か、確かめられない（`unknown`） |
 | `entry_unbound` | マージされた項目に承認の結び付けが無い |
-
-### 構成を整える（`ndf ci queue-setup`）
-
-整えると、キューの中の検査がマージの直前にも照らすようになる。引数の無い読み取りは何も書かないので、まずこれを打つ
-（`--repo`・`--base` を省くと、今のリポジトリと、設定の本番ブランチを読む）。
-
-```bash
-ndf ci queue-setup
-```
-
-| 読み取りの結果 | すること |
-| --- | --- |
-| `outputs.changes` に変更がある | 下の「許可を取って適用する」 |
-| 変更が 0 件で、`outputs.missing` に `state` が `pending` の項目がある | 項目の `fix` の準備をして読み直す |
-| 変更が 0 件で、`blocked` の項目に、変更 B のための `--org` で読み直す案内（`code` が `2・3`）があり、組織のルールセットを使える | この後に示す、`--org` で組織を指定する読み取りのコマンドで読み直す。初回の引数なしの読み取りは `--org` を付けていないので、組織のルールセットを使えるリポジトリでもこの項目が出る |
-| 上のどれにも当たらない（`blocked` の項目だけがあるか、`missing` が空） | 何もしない。利用者に許可を求めない。構成が欠けていれば NDF だけで照らす経路で出す |
-
-| 変更 | 書き換えるルールセット | 内容 |
-| --- | --- | --- |
-| A | リポジトリのルールセット | merge queue のグループの方式を `ALLGREEN` にする（条件 1） |
-| B | 組織のルールセット | `workflows` の規則と、必須のチェック `ndf-release-config` を足す（条件 2・3） |
-
-`queue-setup` はルールセットと merge queue を作らない。**A を先に、B を後に適用する。** `ALLGREEN` でないキューに B の必須の
-チェックを足すと、先の項目の検査が成功していなくても、まとめてマージされ得るためである。許可は A と B で別に取る。
-
-B は、本番ブランチに当たる組織のルールセットがあるときに、次の引数を付けて読む。
-
-```bash
-ndf ci queue-setup --org <組織名> --workflow-repo <固定先の所有者>/<固定先のリポジトリ> \
-  --workflow-path .github/workflows/ndf-release-queue-check.yml
-```
-
-#### B の準備
-
-組織のルールセットが固定するコピーは、対象のリポジトリではなく、組織の別のリポジトリ（固定先）に置く。対象のリポジトリの
-`.github/workflows/` にも同じコピーがあると、同じ名前のチェックが 2 か所から出て、マージが止まり得るためである。
-次の順に準備する。欠けている条件と直し方は、読み取りの `outputs.missing` にも出る。
-
-**準備の中の次の操作はレッドラインに当たるので、行う前に人の承認を得る。** `AskUserQuestion` の `metadata.source` に
-次の区分を付けて質問し、承認の回答を得てから行う（区分の決まりは `development-workflow` の `references/asking.md`）。
-後段の変更 B の許可はルールセットを書き換える許可なので、この操作には使えない。
-
-| 操作 | 当たる共通原則 | 区分 | 質問で示すもの |
-| --- | --- | --- | --- |
-| 固定先へコピーを置く PR を出す（手順 1） | C5（他のリポジトリへ公開する） | `ndf-ask:redline:C5` | 固定先のリポジトリとその公開範囲、公開するファイル（`.github/workflows/ndf-release-queue-check.yml`）と置き換えたタグ |
-
-1. **人の承認（上の表の C5）を得てから、固定先へコピーを置く PR を出して、`ndf ci merge` で入れる。** テンプレート
-   [ndf-release-queue-check.yml](../assets/workflows/ndf-release-queue-check.yml) の `NDF_TAG` を、コメントの行も含めてすべて
-   NDF のリリースタグ（`ndf--v<バージョン>`。`queue-setup` を打つ NDF と同じバージョン）に置き換える。ほかは変えない
-   （テンプレートとの違いがあると B を適用できない）。
-   固定先の作業場所で次を打つ
-
-   ```bash
-   mkdir -p .github/workflows
-   sed 's/NDF_TAG/ndf--v<バージョン>/g' <NDF のプラグインのディレクトリ>/skills/release/assets/workflows/ndf-release-queue-check.yml \
-     > .github/workflows/ndf-release-queue-check.yml
-   ```
-
-   ```bash
-   ndf ci merge --pr <番号> --repo <固定先の所有者>/<固定先のリポジトリ>
-   ```
-
-   固定先は、ファイル名を `ndf-release-queue-check.yml` のままにし、組織のルールセットが当たらないリポジトリにする。
-   固定先の公開範囲は、組織のルールセットが当たるすべてのリポジトリが実行できるものを選ぶ。公開でない固定先は、対象と同じ組織に
-   置き、Actions のアクセス設定を組織内の共有にする
-
-   | 対象のリポジトリの公開範囲 | 使える固定先 |
-   | --- | --- |
-   | 公開（`public`） | 公開の固定先だけ |
-   | 社内（`internal`） | 公開の固定先か、組織内で共有した社内の固定先 |
-   | 非公開（`private`） | 公開の固定先か、組織内で共有した社内または非公開の固定先 |
-2. **組織のルールセットが当たるリポジトリに残るコピーを、消す PR を `ndf ci merge` で入れる。** そのコピーが出す
-   `ndf-release-config` を必須にしているルールセットがあると、消す PR は必須のチェックが出ずに進めない。`queue-setup` はこの必須の
-   設定を外さないので、PR を出す前に利用者が外す（変更前の設定はバックアップする）
-3. **承認済みで開いている PR を、先に `ndf ci merge` で出す。** 組織のルールセットのワークフローは、適用の時点で開いている PR では
-   起動しないためである
-4. 読み直して、変更 B が出ることを確かめる
-
-ワークフローのジョブと必須のチェックの差を CI で見張るリポジトリは、`ndf-release-config` をリポジトリの外が出すチェックとして
-扱う設定にする。
-
-B の適用の後は、適用より前から開いている PR にチェックが出ていない。承認を求める前に、その PR の HEAD を更新する
-（ベースブランチをマージするか、空のコミットを足す）。
-
-#### 許可を取って適用する
-
-ルールセットは認可の設定なので、利用者が会話で許可した変更だけを適用する。各コマンドの結果の `next` が、対象の引数を付けた
-次のコマンドを返す。許可は PR か Issue のコメントに残すので、`--on` にその番号を渡す。
-
-1. 提示のコメントを書く
-
-   ```bash
-   ndf ci queue-setup --permit --present --change <変更の識別子> --on <PR か Issue の番号> \
-     --repo <所有者>/<リポジトリ> --base <本番ブランチ> --ruleset <ルールセットの ID>
-   ```
-
-   変更 B では、組織と固定先も指定する。`--ruleset` には組織のルールセットの ID を渡す
-
-   ```bash
-   ndf ci queue-setup --permit --present --change <変更の識別子> --on <PR か Issue の番号> \
-     --repo <所有者>/<リポジトリ> --base <本番ブランチ> --org <組織名> --ruleset <組織のルールセットの ID> \
-     --workflow-repo <固定先の所有者>/<固定先のリポジトリ> --workflow-path .github/workflows/ndf-release-queue-check.yml
-   ```
-
-2. 利用者に、提示の URL（`outputs.presentation.url`）と、変更が当たるリポジトリとブランチの一覧
-   （`outputs.presentation.reach.branches`）を示し、次の承認の文だけを返してもらう。リポジトリのルールセットの対象は
-   `repo <所有者>/<リポジトリ> <ID>`、組織のルールセットの対象は `org <組織名> <ID>` と書く（名前は小文字）
-
-   ```text
-   <アカウント> は提示 <提示のハッシュ> の変更 <変更の識別子>（対象 repo <所有者>/<リポジトリ> <ルールセットの ID>）を許可する
-   ```
-
-3. 利用者の回答を記録する。回答が無いのに打たない
-
-   ```bash
-   ndf ci queue-setup --permit --answer --on <提示の URL> --change <変更の識別子> --presentation <提示のハッシュ> \
-     --by <アカウント> --quote '<利用者が返した文>' --answered-at <回答の日時（時差付きの ISO 8601）> \
-     --repo <所有者>/<リポジトリ> --base <本番ブランチ> --ruleset <ルールセットの ID>
-   ```
-
-4. 適用する（3 の `next`）
-
-   ```bash
-   ndf ci queue-setup --apply --on <提示の URL> --change <変更の識別子> \
-     --repo <所有者>/<リポジトリ> --base <本番ブランチ> --ruleset <ルールセットの ID>
-   ```
-
-変更 B は、手順 1 の 2 つ目の例で提示する。手順 3・4 は、手順 1・3 の結果の `next` が変更 B の対象の引数を付けて返すので、それを打つ。承認者と、許可のコメントを書くアカウントは、
-A ならリポジトリの管理者、B なら組織のオーナーに限る。トークンの権限が足りなければ、`--apply` はルールセットを変えずに要る権限を
-示して止まる。変更前のルールセットの JSON は、手元の `.ndf/var/queue-setup/` に残る（コメントには載せない）。止まったら結果の文に
-従う。`transient` は同じ `--apply` を打ち直せる。
 
 ## 会話のセッションとの分け方
 

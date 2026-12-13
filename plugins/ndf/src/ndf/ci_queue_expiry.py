@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import NamedTuple, Optional
 
 from ndf.adapters import github_merge
@@ -25,6 +25,26 @@ def valid_now(
     """項目に結び付いた承認 `entry` が今の有効な承認か（今の HEAD への最新の提示への有効な最新の回答で、4 行が今と同じ）。"""
     now = merge_approval.BoundNow(entry.presentation, entry.approval, pull.head_sha, pull.base_ref, oid, MERGER)
     return merge_approval.bound_void(seen, viewer, hub.trusts, now) is None
+
+
+def _entry_by_any(
+    seen: Sequence[Authored], entry_at: Optional[str], trusts: Callable[[Authored], bool]
+) -> Optional[merge_approval.QueueEntry]:
+    """信用する書き手（`trusts`。write 以上の権限）の結び付けのうち、追加時刻 `entry_at` を持つ最も新しいもの。
+
+    追加時刻は PR の公開情報なので、権限の無い人が同じ時刻の偽の記録を書けば本物より優先されてしまう。書き手をここで絞る。"""
+    writers = {c.author_id for c in seen if merge_approval.ENTRY_MARK in c.body and c.author_id > 0 and trusts(c)}
+    found = [e for w in writers if (e := merge_approval.entry_binding(merge_approval.queue_records_of(seen, w), entry_at))]
+    return max(found, key=lambda e: e.comment_id) if found else None
+
+
+def entry_approved(hub: GitHub, seen: Sequence[Authored], pull: Pull, oid: Optional[str], entry_at: Optional[str]) -> bool:
+    """追加時刻 `entry_at` のキューの項目に結び付いた承認が、今の HEAD・マージ先・設定のバージョン `oid` で有効か（#5133）。
+
+    結び付けを書いた信用するアカウント（`_entry_by_any`）を特定し、そのアカウントの提示と回答で照らす（`ndf ci merge` を打ち直した
+    アカウントの証跡だけには絞らない）。結び付けが記録した設定のバージョンも `oid` と比べる。結び付けが無ければ偽。"""
+    entry = _entry_by_any(seen, entry_at, hub.trusts)
+    return entry is not None and entry.config == oid and valid_now(hub, seen, Viewer("", entry.author_id), pull, oid, entry)
 
 
 class Held(NamedTuple):

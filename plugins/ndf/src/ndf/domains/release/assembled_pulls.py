@@ -10,14 +10,14 @@ from __future__ import annotations
 
 from ndf.adapters import git as git_mod
 from ndf.adapters import git_merge
-from ndf.adapters import github_pulls, github_rules
-from ndf.adapters.github import PER_PAGE, GitHub, GitHubError, text_of
+from ndf.adapters import github_pulls
+from ndf.adapters.github import PER_PAGE, GitHub, text_of
 import json
 from typing import NamedTuple, Optional
 
-from ndf.core import branch_strategy, merge_method, production_merge, release_config
+from ndf.core import branch_strategy, production_merge, release_config
 from ndf.core.branch_strategy import Strategy
-from ndf.domains.release import names_decide, queue_guard, route_decide, tagging
+from ndf.domains.release import names_decide, route_decide, tagging
 from ndf.domains.release import plugins as plugins_mod
 from ndf.domains.release import version_store as store_mod
 from ndf.domains.release.workspace import AssembleError
@@ -115,39 +115,7 @@ def require_bundle_kept(repo_git: git_mod.Git, repo_name: str, tip_ref: str, unt
     require_kept(repo_git, repo_name, tip, tree, what, "版数の変更を外すか、組み立て直す")
 
 
-def require_queue_takes_bundle(hub: GitHub, production: str, strategy: Strategy) -> None:
-    """まとめの PR を本番ブランチの merge queue へ入れられること（入れられなければ `AssembleError`）。PR を作って利用者へ示す前に
-    確かめる。投入（`Lander._gate`）が拒む構成のまま PR を作ると、承認の手間が無駄になるためである。
-
-    - グループの方式が `ALLGREEN` でない（キューが無い・読めない場合を含む）と、`Lander` が拒む
-    - キューのマージ方式が設定（`strategy` の `merge.commit`）と違うと、`Lander` が拒む。照らす規則は投入と同じ
-      `route_decide.queue_commit_mismatch` である（PR 5197 の r6-7）
-    - キューの検査がまとめの PR の版数を確かめる構成でないと、`Lander` が拒む（`queue_guard.bundle_check_problem`。PR 5319 の r1-1）
-
-    規則は、ブランチに当たる規則の一覧（`hub.branch_rules`）だけから読み、ruleset ごとの取得・ブランチの取得・従来の保護の詳細の取得は
-    打たない（ほかに読むのは、キューの検査の固定した定義と NDF のタグだけ）。キューの方式とマージ方式は一覧の `merge_queue` の規則に載っており、迂回の可否と従来の保護はここでは使わない。従来の保護の
-    詳細は管理の権限が必要なので、読めない実行者でも組み立てを止めない（PR 5197 の r6-8）。"""
-    try:
-        listed = hub.branch_rules(production)
-        rules = github_rules.rule_facts_of(listed, ())
-    except GitHubError as exc:
-        raise AssembleError(
-            f"本番ブランチ {production} の規則を読めず、まとめの PR を merge queue へ入れられるか確かめられない: {exc}"
-        ) from None
-    if rules.queue_grouping != merge_method.ALLGREEN:
-        shown = rules.queue_grouping or "merge queue が無いか方式を読めない"
-        raise AssembleError(
-            f"まとめの PR を作らない: 本番ブランチ {production} の merge queue のグループの方式が {merge_method.ALLGREEN} でない（{shown}）。"
-            f"このままでは承認の後にキューへ入れられない。{merge_method.ALLGREEN} にしてから組み立て直す"
-        )
-    differs = route_decide.queue_commit_mismatch(strategy, rules.queue_merge_method)
-    if differs is not None:
-        raise AssembleError(
-            f"まとめの PR を作らない: 本番ブランチ {production} の merge queue のマージ方式 {differs} が、設定の merge.commit "
-            f"（{strategy.merge_commit}）と違う。このままでは承認の後にキューへ入れられない。どちらかを合わせてから組み立て直す"
-        )
-    unchecked = queue_guard.bundle_check_problem(hub, listed)
-    if unchecked is not None:
-        raise AssembleError(
-            f"まとめの PR を作らない: 本番ブランチ {production} の{unchecked}。このままでは先に並ぶ PR と合わせて版数が変わっても本番へ入る"
-        )
+def require_queue_takes_bundle() -> None:
+    """まとめの PR を本番ブランチの merge queue へ入れられないので、PR を作って利用者へ示す前に `AssembleError` で止まる。
+    投入（`Lander._gate`）が拒むまま PR を作ると、承認の手間が無駄になるためである（理由は `route_decide.BUNDLE_QUEUE_REFUSAL`）。"""
+    raise AssembleError(f"まとめの PR を作らない: {route_decide.BUNDLE_QUEUE_REFUSAL}。スプリントの PR を先にマージしてからまとめる")

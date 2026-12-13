@@ -8,7 +8,6 @@ PR・マージ先のブランチごとの設定（`.ndf/project.json` の本文�
 
 from __future__ import annotations
 
-import base64
 import json
 import re
 from dataclasses import dataclass, field
@@ -29,8 +28,6 @@ EPOCH = datetime(2026, 11, 29, tzinfo=timezone.utc).timestamp()
 QUEUED_AT = "2026-12-02T00:00:00Z"
 # キューがマージしたコミットと、PR を適用する前のマージ先のコミット（既定は squash の形: 親が 1 つ）
 MERGE_SHA, BEFORE_SHA = "c" * 40, "d" * 40
-# キューの検査の定義を置く別のリポジトリ（`workflows` の規則の `repository_id`）
-FLOWS_REPO_ID, FLOWS_REPO = 99, "o/flows"
 
 
 def iso(at: float) -> str:
@@ -116,8 +113,7 @@ class MergeHub:
     on_sleep: Optional[Callable[["MergeHub"], None]] = None
     # GitHub Actions の稼働状況（`actions_status`）を読むたびに先頭から返す値（空なら operational）
     statuses: list[Optional[str]] = field(default_factory=list)
-    # キューの検査の定義（規則の SHA → 本文）と API の URL
-    workflow_files: dict[str, str] = field(default_factory=dict)
+    # API の URL
     api: Any = field(default_factory=lambda: SimpleNamespace(config=SimpleNamespace(base_url="https://api.github.com/")))
     # 本文にこの文字列を含む投稿の前に打つ関数（並ぶ 2 つのコマンドの順を作る）
     before_post: Optional[Callable[["MergeHub", str], None]] = None
@@ -314,13 +310,6 @@ class MergeHub:
             )  # fmt: skip
             self.comments_of.setdefault(number, []).append(made)
             return {"html_url": f"https://example.invalid/{number}", "id": self.made}
-        if path == f"/repositories/{FLOWS_REPO_ID}":
-            return {"full_name": FLOWS_REPO}
-        if path.startswith(f"/repos/{FLOWS_REPO}/contents/"):
-            text = self.workflow_files.get(str((params or {}).get("ref")))
-            if text is None:
-                raise GitHubError("定義が無い（偽の 404）", status=404)
-            return {"content": base64.b64encode(text.encode("utf-8")).decode("ascii")}
         pulled = re.fullmatch(rf"/repos/{self.repo}/pulls/(\d+)(/files)?", path)
         if pulled is not None and int(pulled.group(1)) in self.changes:
             return self._pull_files(int(pulled.group(1)), bool(pulled.group(2)))

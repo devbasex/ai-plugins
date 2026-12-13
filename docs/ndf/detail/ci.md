@@ -5,13 +5,11 @@ covers:
   - "plugins/ndf/src/ndf/testing/**"
   - "plugins/ndf/src/ndf/adapters/ci.py"
   - "plugins/ndf/src/ndf/core/merge_*.py"
-  - "plugins/ndf/src/ndf/core/ruleset_permission.py"
   - "plugins/ndf/skills/pr/**"
   - "plugins/ndf/skills/pr-tests/**"
   - "plugins/ndf/skills/quality-gates/**"
-  - "plugins/ndf/tests/adapters/test_ci.py"
-  - "plugins/ndf/tests/adapters/test_ci_cli.py"
-  - "plugins/ndf/tests/adapters/test_ci_cli_watch_required.py"
+  - "plugins/ndf/tests/adapters/test_ci*.py"
+  - "plugins/ndf/tests/support/merge_hub.py"
   - "scripts/pytest_shard.py"
   - "scripts/pytest-shard-seconds.json"
 ---
@@ -27,12 +25,11 @@ covers:
 | 何で確かめるか | `testing/means.py`・`testing/declared.py`・`testing/scoped.py`・`testing/related.py` | 設定の `test.suites` と必須のチェックから、手元で流すもの・CI に任せるものを決める。触ったファイルのテストだけを流すコマンドを組む |
 | CI を読む | `adapters/ci.py`・`testing/ci_logs.py`・`testing/junit.py` | PR の HEAD のチェックを読み、落ちたものを種類に分ける。落ちたテストをジョブのログと JUnit の XML から読む |
 | マージ | `ci_cli.py`・`ci_plan.py`・`ci_plain_settle.py`・`core/merge_method.py` | `ndf ci watch`・`ndf ci merge`。マージの方式を GitHub の規則と照らして送る |
-| 承認に結び付いたマージ | `ci_queue*.py`・`ci_presented.py`・`core/merge_approval.py` | 11 系の承認の証跡を確かめてから merge queue へ入れ、待つ間に設定が変われば外す |
-| merge queue の構成 | `ci_setup*.py`・`core/ruleset_permission.py` | `ndf ci queue-setup`。ルールセットの変更を示し、利用者の許可の後に書き込む |
+| 承認に結び付いたマージ | `ci_queue*.py`・`ci_presented.py`・`core/merge_approval.py` | 11 系の承認の証跡を確かめてから merge queue へ入れ、待つ間に承認か設定が有効でなくなれば外す |
 | 同時に動かす数 | `slot_pool.py`・`testing/slots.py`・`testing/machine.py`・`testing/weight.py`・`testing/limits.py`・`testing/command.py`・`testing/records.py` | 重い処理（テストと AI の起動）をスロットに収める。`ndf test-slot` |
 | テストの部品 | `testing/isolation.py`・`testing/waits.py`・`testing/behavior.py`・`testing/testenv.py`・`testing/cmd_match.py` | NDF 自身のテストが本物の状態の保存先へ書かないこと、時間を待たないことを確かめる部品 |
 
-`ndf run` が使うのは、上の「何で確かめるか」「CI を読む」と、GitHub の読み書きの部品だけである。承認に結び付いたマージと merge queue の構成は 11 系の工程のためにあり、置き換えたら消す。
+`ndf run` が使うのは、上の「何で確かめるか」「CI を読む」と、GitHub の読み書きの部品だけである。承認に結び付いたマージは 11 系の工程のためにあり、置き換えたら消す。
 
 ## 何で確かめるか
 
@@ -79,6 +76,8 @@ ai-plugins 自身の CI は、テストをファイル単位で分割ジョブ�
 ## マージ
 
 マージは必須のチェックと merge queue に従い、管理者の迂回を使わない。理由は [設計書](../design.md#必須のチェックと-merge-queue-に従う) にある。`core/merge_method.py` は設定の `merge.method`（`direct`・`strict`・`merge-queue`）を GitHub の規則と照らし、規則が受けない方式なら要求を送る前に止める。
+
+承認に結び付いたマージを merge queue で送るときは、承認と設定のバージョンを NDF だけで照らす（結果の `outputs.queue_check` は `self`）。入れる前に先に並ぶ PR が設定を変えうるかを確かめて待ち、入れた後も待つ間に承認を読み直し、有効でなくなれば自分の項目だけを外す。マージされた後も、入った設定と承認を突き合わせる。キューの側に検査のワークフローを置いて照らす形は持たない。その検査を必須にするには組織のルールセット（GitHub の Enterprise プラン）が必要で、使える利用者がいないためである。
 
 `ndf run` のマージの流れ（遅れたらマージ先をマージする、merge queue から外れたら直させる）は [自動開発](run.md#直す流れ) にある。
 

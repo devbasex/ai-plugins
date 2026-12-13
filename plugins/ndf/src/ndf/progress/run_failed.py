@@ -18,7 +18,6 @@ from typing import Any, Optional
 
 from ndf.contracts import causes, result, review_gaps
 from ndf.core import route
-from ndf.core.ruleset_permission import CHAT
 from ndf.core.plan import runner as plan_runner
 from ndf.progress import carry, definition, model, stages
 from ndf.progress.run_view import ACTOR, FAILED
@@ -106,8 +105,8 @@ UNRATED = "unrated"
 # 選択肢（`ndf progress recover --choice`）
 EXTEND, REOPEN, CANCEL = "extend", "reopen", "cancel"
 CHOICES = (EXTEND, REOPEN, CANCEL)
-# 回答を受けた経路（会話・並列開発のレーンの質問のリクエスト・問わずに AI が選んだ）。会話の値は承認の経路の `CHAT` と同じ
-VIAS = (CHAT, "lane", "ai")
+# 回答を受けた経路（会話・並列開発のレーンの質問のリクエスト・問わずに AI が選んだ）
+VIAS = ("chat", "lane", "ai")
 # 回答で埋める値（選択肢のコマンドの `ask`）
 _ANSWER_ASK = ("answer", "by", "via", "answer-id")
 # 元の clone のレビューの設定（表 ndf-files の行 review）を指す語

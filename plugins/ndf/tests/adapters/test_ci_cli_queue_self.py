@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import copy
 from typing import Any, Optional
 
 import pytest
@@ -16,12 +15,12 @@ from ndf.adapters import github_merge
 from ndf.adapters.github import GitHubError, MergeOutcome
 from ndf.adapters.github_merge import MergeExpect
 from ndf.contracts import result
-from ndf.core import merge_approval, merge_method, production_merge, release_config
+from ndf.core import merge_approval, production_merge, release_config
 from ndf.domains.release import route_decide
 
 import merge_hub
 
-from .test_ci_cli_target import QUEUE_RULES, _bind_entry, _bound, _bound_hub, _marks, _merge_cmd, _section, _template, trail_publisher
+from .test_ci_cli_target import _bind_entry, _bound, _bound_hub, _marks, _merge_cmd, _section, trail_publisher
 from .test_ci_cli_target import _run as _run_cli
 
 CONFIG = production_merge.PROJECT_FILE
@@ -42,9 +41,7 @@ def _waiting(
     def finish(outcome: MergeOutcome) -> dict:
         return result.stopped(ci_queue.TOOL, "refused", outcome.detail)
 
-    return ci_queue.Waiting(
-        hub, pull, now, hub.viewer(), budget, send, finish, [ci_queue.TOOL, *argv], route=merge_method.SELF, expire=ci_plan.expire_entry
-    )
+    return ci_queue.Waiting(hub, pull, now, hub.viewer(), budget, send, finish, [ci_queue.TOOL, *argv], expire=ci_plan.expire_entry)
 
 
 def _run(hub: merge_hub.MergeHub, w: ci_queue.Waiting) -> dict:
@@ -65,42 +62,11 @@ def _blocks(hub: merge_hub.MergeHub, number: int = OTHER_PR, paths: Optional[lis
     hub.changes[number] = paths if paths is not None else [CONFIG]
 
 
-def _rules_without(change: Any) -> list[dict]:
-    rules = copy.deepcopy(QUEUE_RULES)
-    change(rules)
-    return rules
-
-
-# 構成の 3 つの条件を 1 つずつ欠いた規則と、すべて欠いた規則
-MISSING = [
-    ("grouping", lambda r: r[0]["parameters"].update(grouping_strategy="HEADGREEN")),
-    ("check", lambda r: r[1]["parameters"].update(required_status_checks=[])),
-    ("pinned", lambda r: r.pop(2)),
-    ("all", lambda r: r.clear()),
-]
-
-
-@pytest.mark.parametrize(("name", "change"), MISSING, ids=[m[0] for m in MISSING])
-def test_5099_a_missing_condition_enqueues_on_the_self_route(monkeypatch, name, change) -> None:
-    """3 つの条件を 1 つずつ欠いた場合と、すべて欠いた場合に、キューへ追加の要求を送ってマージされ、`outputs.queue_check` が `self` になる。"""
-    hub, bound, _ = _setup(monkeypatch)
-    hub.rules_of = {"main": _rules_without(change)}
-    assert merge_method.queue_checkable(hub.rules_of["main"], 15368, _template())  # 照らせない構成の場面だけを試す
-    hub.on_sleep = lambda h: h.land_queue(7) if h.pulls_of[7].queued else None
-    found = _run(hub, _waiting(hub, bound))
-    assert found["status"] == "ok" and found["outputs"]["queue_check"] == "self"
-    assert hub.enqueued == [7] and hub.merged == [7]
-
-
 def test_5099_the_enqueue_record_names_the_kind_the_route_and_the_method(monkeypatch) -> None:
     """追加の記録は、種類（初回）・経路（`self`）・投入時のキューの方式を、追加の要求の前に書く。結び付けも 1 件書く。"""
     hub, bound, _ = _setup(monkeypatch)
-    # merge queue の規則を残し、検査の条件だけを欠かせる。方式は SQUASH にして、記録に実際の方式が入ることを確かめる
-    hub.rules_of = {
-        "main": _rules_without(
-            lambda r: (r[1]["parameters"].update(required_status_checks=[]), r[0]["parameters"].update(merge_method="SQUASH"))
-        )
-    }
+    # キューの方式は SQUASH にして、記録に実際の方式が入ることを確かめる
+    hub.rules_of = {"main": [{"type": "merge_queue", "parameters": {"merge_method": "SQUASH", "grouping_strategy": "ALLGREEN"}}]}
     hub.on_sleep = lambda h: h.land_queue(7) if h.pulls_of[7].queued else None
     assert _run(hub, _waiting(hub, bound))["kind"] == "ok"
     (record,) = _marks(hub, merge_approval.ENQUEUE_MARK)
@@ -631,9 +597,7 @@ def test_5099_a_stop_just_before_the_self_enqueue_leaves_an_entry_bound_to_anoth
     trail_publisher(hub).comment(7, merge_approval.render_entry(int(new[-1]), int(new[3]), "c1", hub.entries[7]))
     args = argparse.Namespace(approval=int(new[-1]) - 1, queued_at=None)
     kept: list[ci_queue.Expiry] = []
-    assert ci_plan.releaser(args, hub, hub.pulls_of[7], merge_method.CHECKED, kept) is None
-    release = ci_plan.releaser(args, hub, hub.pulls_of[7], merge_method.SELF, kept)
-    assert release is not None
+    release = ci_plan.releaser(args, hub, hub.pulls_of[7], kept)
     assert release(hub.entries[7]).dequeue == "superseded" and hub.pulls_of[7].queued and hub.dequeued == []
     assert [k.dequeue for k in kept] == ["superseded"]
 
@@ -647,8 +611,7 @@ def test_5099_a_stop_just_before_the_self_enqueue_leaves_an_entry_queued_again_a
     bound = _bound(hub, section)
     _bind_entry(hub, bound)
     args = argparse.Namespace(approval=int(bound[5]), queued_at=None)
-    release = ci_plan.releaser(args, hub, hub.pulls_of[7], merge_method.SELF, [])
-    assert release is not None
+    release = ci_plan.releaser(args, hub, hub.pulls_of[7], [])
     assert release("2026-01-01T00:00:00Z").dequeue == github_merge.ENTRY_CHANGED and hub.dequeued == []
     assert release(None).dequeue == github_merge.DEQUEUE_FAILED and hub.dequeued == []  # 追加時刻が分からなければ外さない
 

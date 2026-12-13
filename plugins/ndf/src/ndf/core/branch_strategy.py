@@ -355,7 +355,7 @@ def snapshot_diff(snap: dict, now: Strategy) -> list[str]:
 
 
 # まとめたリリース（未マージのスプリントの PR を本番ブランチへ入れて組む。#5119）の、設定と名前から決める判断。
-# 組み立ての耐久ワークフロー（`progress`）と `domains.release`（組み立て・投入・キューの検査）が同じ規則を読むので、ここに置く。
+# 組み立ての耐久ワークフロー（`progress`）と `domains.release`（組み立て・投入）が同じ規則を読むので、ここに置く。
 # まとめの PR（上げるユニットの無いまとめたリリースの承認の対象。#5119）のブランチ名。番号は小さい順に `-` でつなぐ（設定では変えない）
 BUNDLE_BRANCH = "release/bundle-{numbers}"
 _BUNDLE = re.compile(r"release/bundle-(?P<numbers>[1-9][0-9]*(?:-[1-9][0-9]*)*)")

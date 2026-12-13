@@ -1,8 +1,7 @@
 """ブランチの merge queue に入っている PR を GitHub の GraphQL で読む（版上げの衝突の確かめが使う）。
 
 読む項目とページの上限はここが持ち、呼び手は PR の番号と head の SHA の組を受ける。ページを読む処理は `github_queue.entry_nodes`
-が持ち、1 ページの件数と `entries` と `pageInfo` の解釈は、キューの検査（`release_config.read_queue_group`）と共有する
-`github_queue` の `entries_selection`・`read_page` を使う（PR 5197 の r5-9）。
+が持ち、1 ページの件数と `entries` と `pageInfo` の解釈は `github_queue` の `entries_selection`・`read_page` を使う（PR 5197 の r5-9）。
 """
 
 from __future__ import annotations

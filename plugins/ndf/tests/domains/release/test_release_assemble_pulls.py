@@ -13,7 +13,7 @@ import pytest
 from ndf.adapters import git as git_mod
 from ndf.contracts import result
 from ndf.core.branch_strategy import Strategy
-from ndf.domains.release import assemble, assembled_pulls, cli_args, materials_decide, names_decide, pull_pins, queue_guard, tagging
+from ndf.domains.release import assemble, assembled_pulls, cli_args, materials_decide, names_decide, pull_pins, tagging
 from ndf.domains.release import version_store as store_mod
 from ndf.domains.release import workspace as workspace_mod
 from ndf.domains.release import cli as release_cli
@@ -24,10 +24,14 @@ from ._fakes import pull as fake_pull
 TRUNK_PLUGIN = section("plugin")
 
 
+# まとめの PR を merge queue へ入れない確かめ（#5664 で常に止まる形に固定した）。本物は下の拒否のテストで使う
+_REFUSE_BUNDLE = assembled_pulls.require_queue_takes_bundle
+
+
 @pytest.fixture(autouse=True)
-def _queue_checks_bundles(monkeypatch: pytest.MonkeyPatch) -> None:
-    """キューの検査がまとめの PR を確かめる構成とする（確かめそのものは `test_release_queue_guard` が見る）。"""
-    monkeypatch.setattr(queue_guard, "bundle_check_problem", lambda hub, rules: None)
+def _queue_takes_bundles(monkeypatch: pytest.MonkeyPatch) -> None:
+    """まとめの PR を作る流れ（11 系の仕組みとして後で消すまで残す）を確かめるため、merge queue へ入れない確かめを外す。"""
+    monkeypatch.setattr(assembled_pulls, "require_queue_takes_bundle", lambda: None)
 
 
 def _trunk_target(*pins: assemble.PullPin) -> assemble.Target:
@@ -221,30 +225,17 @@ def _remote_subjects(work: Path, branch: str) -> list[str]:
     return git_sandbox.sh(work, "log", "--first-parent", "--format=%s", f"origin/main..origin/{branch}").strip().split("\n")
 
 
-@pytest.mark.parametrize("rules", [[_queue_rule("HEADGREEN")], []])
-def test_pr_5197_a_bundle_pull_is_not_made_where_the_queue_cannot_take_it(tmp_path: Path, rules: list[dict]) -> None:
-    """上げるユニットが無いとき、本番ブランチの merge queue のグループの方式が `ALLGREEN` でなければ（キューが無い場合を含む）、承認の後に
-    キューへ入れられないので、まとめの PR を作らずに理由を添えて止まる（利用者へ示さない）。"""
+def test_5664_a_bundle_pull_is_not_made_because_the_queue_does_not_take_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """上げるユニットが無いとき、まとめの PR は merge queue で扱わないので（#5664）、まとめの PR を作らずに理由を添えて止まる
+    （利用者へ示さない。本番ブランチの規則は読まない）。"""
+    monkeypatch.setattr(assembled_pulls, "require_queue_takes_bundle", _REFUSE_BUNDLE)
     work, heads = _trunk_origin(tmp_path, {12: {"issues/a.md": "a\n"}})
     hub = _trunk_hub(tmp_path, heads)
-    hub.responses[("GET", "/repos/o/r/rules/branches/main")] = rules
-    with pytest.raises(assemble.AssembleError, match="ALLGREEN"):
+    with pytest.raises(assemble.AssembleError, match="merge queue へ入れない"):
         assemble.assemble(work, hub, _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
     assert [r for r in hub.requests if r[0] == "POST"] == []
+    assert ("GET", "/repos/o/r/rules/branches/main") not in [r[:2] for r in hub.requests]
     assert "release/bundle-12" not in git_sandbox.sh(work, "ls-remote", "origin")
-
-
-def test_pr_5197_a_bundle_pull_is_not_made_where_the_queue_merges_differently(tmp_path: Path) -> None:
-    """r6-7・r6-8: キューのマージ方式が設定の `merge.commit`（`merge`）と違えば、投入（`Lander._gate`）と同じ規則で拒むので、まとめの PR
-    を作らずに止まる。確かめに読むのは規則の一覧だけで、ruleset ごとの取得・従来の保護の取得を含む `rule_facts` は使わない（管理の
-    権限が無く `rule_facts` を読めない実行者でも、規則の一覧から判定する）。"""
-    work, heads = _trunk_origin(tmp_path, {12: {"issues/a.md": "a\n"}})
-    hub = _trunk_hub(tmp_path, heads)
-    hub.rules_unreadable = True
-    hub.responses[("GET", "/repos/o/r/rules/branches/main")] = [_queue_rule("ALLGREEN", "SQUASH")]
-    with pytest.raises(assemble.AssembleError, match="squash"):
-        assemble.assemble(work, hub, _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
-    assert [r for r in hub.requests if r[0] == "POST"] == []
 
 
 def test_issue_5119_pulls_without_a_version_change_make_a_bundle_pull(tmp_path: Path) -> None:
