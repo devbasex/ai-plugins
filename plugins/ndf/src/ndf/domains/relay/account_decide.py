@@ -34,6 +34,7 @@ class Usage(NamedTuple):
     """アカウント 1 つの使用率（使用率の API の取得の記録）。`percent` は窓の最大、`five`・`seven` は窓ごと（窓が無ければ None）。
 
     `percent` が None の行は、使用率は分からないが上限のもの（`limited` が真）だけである。
+    `seven_resets_at`・`five_resets_at` は `seven`・`five` の値を出した窓のリセットの時刻（Unix 秒。窓が無いか過ぎていれば None）。
     """
 
     name: str
@@ -42,6 +43,7 @@ class Usage(NamedTuple):
     seven: Optional[float]
     seven_resets_at: Optional[float]
     limited: bool
+    five_resets_at: Optional[float] = None
 
 
 class Guards(NamedTuple):

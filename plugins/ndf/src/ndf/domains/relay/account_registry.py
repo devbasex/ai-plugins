@@ -28,7 +28,7 @@ from filelock import FileLock, Timeout
 
 from ndf import identity
 from ndf.adapters import training, training_cache
-from ndf.contracts import facts, limits
+from ndf.contracts import facts, internal, limits
 from ndf.contracts.provider_flag import AUTH_KEEPER, checked_rows, declared_pairs, metered_checked, provider_on
 from ndf.domains.relay import signals
 
@@ -77,6 +77,8 @@ API_KEY_WITH = (str(facts.row("env", "ANTHROPIC_API_KEY")["id"]), *facts.ids("en
 # 保存した従量の接続の設定は持てない（`session_env.METERED_FIXED` と同じ規則）
 _WRAPPER_CHILD = ("set", "drop", "account-set")
 WINDOWS = ("five_hour", "seven_day")
+# API キーの月の額のキー（登録簿と一覧の行）
+MONTHLY_USD = "monthly_usd"
 USES = ("off", "always", "near-limit")
 _USES_ON = ("always", "near-limit")
 WEEKLY_AT_DEFAULT = 85.0
@@ -880,11 +882,17 @@ def _oauth_rows(store: Path, pinned: Optional[str], usages: UsagesOf) -> tuple[l
                 "percent": u.percent if u else None,
                 "five_hour": u.five if u else None,
                 "seven_day": u.seven if u else None,
+                "five_hour_resets_at": _stamp(u.five_resets_at if u else None),  # 窓のリセットの時刻（ISO 8601、UTC。#5878）
+                "seven_day_resets_at": _stamp(u.seven_resets_at if u else None),
                 "capacity_declared": capacity_view(acc.declared),
                 "state": _state(acc, f, u),
             }
         )
     return rows, warnings
+
+
+def _stamp(seconds: Optional[float]) -> Optional[str]:
+    return None if seconds is None else internal.stamp(seconds)
 
 
 def _api_key_rows(store: Path) -> tuple[list[dict[str, Any]], list[str]]:
@@ -899,13 +907,13 @@ def _api_key_rows(store: Path) -> tuple[list[dict[str, Any]], list[str]]:
     for k in sorted(book["keys"]):
         row = book["keys"][k]
         if isinstance(row, dict):
-            usd = positive(row.get("monthly_usd")) or DEFAULT_MONTHLY_USD  # 未設定・0 は既定の額で使える
+            usd = positive(row.get(MONTHLY_USD)) or DEFAULT_MONTHLY_USD  # 未設定・0 は既定の額で使える
             rows.append(
                 {
                     "name": k,
                     "kind": "api_key",
                     "account": row.get("account"),
-                    "monthly_usd": usd,
+                    MONTHLY_USD: usd,
                     "state": "使える",
                 }
             )
@@ -967,31 +975,3 @@ def discard(path: Path) -> None:
     """登録の途中の保存先を消す（無ければ何もしない）。"""
     if path.exists():
         shutil.rmtree(path)
-
-
-# ---------------------------------------------------------------- 端末で読む一覧の表（#4003）
-
-
-def _percent_cell(key: str) -> Any:
-    """窓ごとの使用率の列（`five_hour`・`seven_day`）。無ければ None（`-`）。"""
-    return lambda row: f"{row[key]:g}%" if row.get(key) is not None else None
-
-
-def _monthly_cell(row: dict[str, Any]) -> Optional[str]:
-    """API キーの月の額の列。無ければ None（`-`）。"""
-    return f"{row['monthly_usd']:g} ドル" if row.get("monthly_usd") is not None else None
-
-
-# 端末で読む一覧（`list_rows` の行）の表の列（`result.emit` の columns。名前の前の `*` は指定のアカウント。識別は email・従量の接続先・API キーの組織の順に引く）。
-# 取得時刻と取れなかった理由も載せる（「再登録が要る」の行は状態の列に理由が入らないため。#5215）
-LIST_COLUMNS = (
-    ("名前", lambda r: ("* " if r.get("pinned") else "  ") + str(r["name"])),
-    ("種類", "kind"),
-    ("識別", lambda r: r.get("email") or r.get("provider") or r.get("account") or r.get("source")),
-    ("5h", _percent_cell("five_hour")),
-    ("7d", _percent_cell("seven_day")),
-    ("月の額", _monthly_cell),
-    ("状態", "state"),
-    ("取得時刻", FETCHED_AT),
-    ("取れなかった理由", "error"),
-)

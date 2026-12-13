@@ -38,7 +38,7 @@ def test_i6_each_account_reads_its_own_record(tmp_path):
     _record(tmp_path, "work1", "g1", {"five_hour": {"percent": 15.0, "resets_at": LATER}})
     _record(tmp_path, "work2", "g2", {"five_hour": {"percent": 20.0, "resets_at": LATER}})
     got = accounts.usages(tmp_path, NOW, {"work1": "g1", "work2": "g2"})
-    assert got == [Usage("work1", 15.0, 15.0, None, None, False), Usage("work2", 20.0, 20.0, None, None, False)]
+    assert got == [Usage("work1", 15.0, 15.0, None, None, False, LATER), Usage("work2", 20.0, 20.0, None, None, False, LATER)]
     assert accounts.windows_of(tmp_path, "work1", "g1") == {"five_hour": (15.0, LATER)}
 
 
@@ -57,7 +57,7 @@ def test_3864_3_reset_windows_read_as_zero_and_full_windows_are_limited(tmp_path
     # 窓ごとの値: 過ぎた窓は 0% で 7 日のリセットは分からない。7 日はモデル別のスロットのうち過ぎていないものの最大と比べる
     assert got == [
         Usage("work1", 0.0, 0.0, 0.0, None, False),
-        Usage("work2", 100.0, 20.0, 100.0, LATER, True),
+        Usage("work2", 100.0, 20.0, 100.0, LATER, True, LATER),
         Usage("work5", 70.0, None, 70.0, LATER, False),
     ]
 
@@ -69,7 +69,7 @@ def test_the_last_fetch_decides_without_merging(tmp_path):
 
     accounts.write_fetch(path, claude_usage.Usage(fetched_at=NOW, five_hour=(55.0, LATER)), NOW)
     accounts.write_fetch(path, claude_usage.Usage(fetched_at=NOW + 60, five_hour=(100.0, LATER - 0.6)), NOW + 60)
-    assert accounts.usages(tmp_path, NOW + 60, {"team": "g1"}) == [Usage("team", 100.0, 100.0, None, None, True)]
+    assert accounts.usages(tmp_path, NOW + 60, {"team": "g1"}) == [Usage("team", 100.0, 100.0, None, None, True, LATER - 0.6)]
 
 
 def test_spend_limit_reached_is_limited(tmp_path):
@@ -79,9 +79,9 @@ def test_spend_limit_reached_is_limited(tmp_path):
     _record(tmp_path, "work3", "g3", {"five_hour": {"percent": 30.0, "resets_at": LATER}}, spend_limit_reached=False)
     rows, spent = accounts.usage_rows(tmp_path, NOW, gens)
     assert rows == [
-        Usage("work1", 30.0, 30.0, None, None, True),
+        Usage("work1", 30.0, 30.0, None, None, True, LATER),
         Usage("work2", None, None, None, None, True),
-        Usage("work3", 30.0, 30.0, None, None, False),
+        Usage("work3", 30.0, 30.0, None, None, False, LATER),
     ]
     assert spent == frozenset({"work1", "work2"})
     # 世代の違う記録の上限の到達は読まない

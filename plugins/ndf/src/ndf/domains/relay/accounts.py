@@ -210,21 +210,23 @@ def resets_at(store: Path, name: str, generation: str, now: float) -> Optional[f
 
 
 def _windowed(name: str, w: Windows, now: float, spent: bool) -> account_decide.Usage:
-    """窓ごとの値の行。過ぎた窓は 0% で、7 日の窓が過ぎていればそのリセットの時刻は分からない（None）。
+    """窓ごとの値の行。過ぎた窓は 0% で、そのリセットの時刻は分からない（None）。
 
-    7 日の使用率は `seven_day` と、モデル別のスロットのうち過ぎていないものの最大の、大きいほう。
+    7 日の使用率は `seven_day` と、モデル別のスロットのうち過ぎていないものの最大の、大きいほう。7 日のリセットの時刻は
+    その最大を出した過ぎていない窓のもの（並べば遅いほう）。
     """
 
     def live(k: str) -> Optional[float]:
         return None if k not in w else (w[k][0] if w[k][1] > now else 0.0)
 
-    scoped = [p for k, (p, r) in w.items() if k.startswith(f"{SCOPED}/") and r > now]
-    weekly = [v for v in (live("seven_day"), *scoped) if v is not None]
+    weekly_live = [(p, r) for k, (p, r) in w.items() if (k == "seven_day" or k.startswith(f"{SCOPED}/")) and r > now]
+    weekly = [p for p, _ in weekly_live] + ([0.0] if "seven_day" in w and w["seven_day"][1] <= now else [])
     seven = max(weekly) if weekly else None
-    resets = w["seven_day"][1] if "seven_day" in w and w["seven_day"][1] > now else None
+    resets = max(weekly_live)[1] if weekly_live else None
+    five_resets = w["five_hour"][1] if "five_hour" in w and w["five_hour"][1] > now else None
     percent = max(p if r > now else 0.0 for p, r in w.values())
     full = any(p >= FULL for p, r in w.values() if r > now)
-    return account_decide.Usage(name, percent, live("five_hour"), seven, resets, full or spent)
+    return account_decide.Usage(name, percent, live("five_hour"), seven, resets, full or spent, five_resets)
 
 
 # ---------------------------------------------------------------- 外した間（世代ごとの項目）

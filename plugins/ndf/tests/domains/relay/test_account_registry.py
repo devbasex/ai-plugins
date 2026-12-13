@@ -593,6 +593,19 @@ def test_list_rows_hide_secrets_and_mark_broken(tmp_path):
     assert by["key1"]["monthly_usd"] == 100.0 and "sk-secret" not in json.dumps(rows)
 
 
+def test_list_rows_add_the_window_resets_in_utc(tmp_path):
+    """JSON の行に窓ごとのリセットの時刻（ISO 8601、UTC）を足し、既存の項目はそのまま（#5878）。"""
+    _account(tmp_path, "work1")
+    _account(tmp_path, "work2")
+    usage = [account_decide.Usage("work1", 40.0, 40.0, 20.0, 1_800_000_000.0, False, 1_700_000_000.0)]
+    rows, _ = reg.list_rows(tmp_path, {}, None, lambda _: (usage, {}))
+    by = {r["name"]: r for r in rows}
+    assert by["work1"]["five_hour_resets_at"] == "2023-11-14T22:13:20.000000+00:00"
+    assert by["work1"]["seven_day_resets_at"] == "2027-01-15T08:00:00.000000+00:00"
+    assert by["work1"]["five_hour"] == 40.0 and by["work1"]["seven_day"] == 20.0
+    assert by["work2"]["five_hour_resets_at"] is None and by["work2"]["seven_day_resets_at"] is None
+
+
 def test_cli_capacity_and_remove(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("NDF_ACCOUNTS_DIR", str(tmp_path))
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))  # claude が無い: logout は通らないが登録は外す
@@ -686,6 +699,8 @@ def test_list_rows_states_saved_metered_and_key_rows(tmp_path):
             "percent": 5.0,
             "five_hour": 5.0,
             "seven_day": None,
+            "five_hour_resets_at": None,
+            "seven_day_resets_at": None,
             "capacity_declared": {"five_hour": 10.0, "seven_day": None},
             "state": reg.RELOGIN_STATE,
         },
@@ -698,6 +713,8 @@ def test_list_rows_states_saved_metered_and_key_rows(tmp_path):
             "percent": None,
             "five_hour": None,
             "seven_day": None,
+            "five_hour_resets_at": None,
+            "seven_day_resets_at": None,
             "capacity_declared": {"five_hour": None, "seven_day": None},
             "state": "残量不明",
         },
@@ -710,6 +727,8 @@ def test_list_rows_states_saved_metered_and_key_rows(tmp_path):
             "percent": 100.0,
             "five_hour": 100.0,
             "seven_day": None,
+            "five_hour_resets_at": None,
+            "seven_day_resets_at": None,
             "capacity_declared": {"five_hour": None, "seven_day": None},
             "state": "上限",
         },

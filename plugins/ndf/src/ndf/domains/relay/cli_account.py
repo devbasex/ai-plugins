@@ -26,6 +26,7 @@ from ndf.domains.relay import (
     account_files,
     account_fresh,
     account_login,
+    account_table,
     account_metered,
     account_registry,
     accounts,
@@ -401,9 +402,8 @@ def _acc_list(store: Path, a: argparse.Namespace) -> int:
     warnings += [launch_target.RELOGIN_LINE.format(name=r["name"]) for r in rows if r.get("state") == account_registry.RELOGIN_STATE]
     metrics = {"accounts": sum(r["kind"] == "oauth" for r in rows), "keys": sum(r["kind"] == "api_key" for r in rows)}
     summary = f"登録: アカウント {metrics['accounts']} 件・API キー {metrics['keys']} 件" if rows else "登録済みのアカウントは無い"
-    return result.emit(
-        result.result(TOOL, result.OK, summary, items=rows, metrics=metrics, warnings=warnings), columns=account_registry.LIST_COLUMNS
-    )
+    obj = result.result(TOOL, result.OK, summary, items=rows, metrics=metrics, warnings=warnings)
+    return result.emit(obj, text=account_table.list_text(obj))
 
 
 def _acc_capacity(store: Path, a: argparse.Namespace) -> int:
