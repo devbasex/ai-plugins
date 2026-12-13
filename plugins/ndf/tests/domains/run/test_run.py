@@ -32,12 +32,13 @@ class Fake(Outside):
         self.heads: list[str] = []
         self.bodies: list[str] = []
         self.issue_text = {"title": "直す", "body": "本文 {そのまま}"}
+        self.summary = "要約"
 
     def ask(self, prompt: str, worktree: Path, seconds: float) -> Answer:
         self.calls.append("ask")
         self.prompts.append(prompt)
         (worktree / "a.txt").write_text(f"{len(self.prompts)}\n")
-        return Answer("要約", "題", 0.5)
+        return Answer(self.summary, "題", 0.5)
 
     def command(self, command: str, worktree: Path, seconds: float) -> Optional[str]:
         self.calls.append("check")
@@ -367,7 +368,9 @@ def test_工程の時刻を残し_2_件の時間と費用を集計して出す(
     assert [t["step"] for t in data["times"]] == ["prepare", "build", "docs", "check", "fix", "check", "pr", "merge", "close"]
     assert [t["ok"] for t in data["times"] if t["step"] == "check"] == [False, True]
     assert data["repairs"] == 1
-    drive(repo, Fake(repo), 8)
+    second = Fake(repo)
+    second.summary = "不具合を直した\n\nCaused-by: #7\n"
+    drive(repo, second, 8)
     monkeypatch.chdir(repo)
     assert run_cli.main(["--report"]) == 0
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
@@ -376,6 +379,15 @@ def test_工程の時刻を残し_2_件の時間と費用を集計して出す(
     assert (items["#7"]["usd"], items["#7"]["repairs"], items["#8"]["usd"]) == (1.0, 1, 0.5)
     assert all(isinstance(i["lead_seconds"], int) and "merge" in i["steps"] for i in items.values())
     assert (out["metrics"]["merged"], out["metrics"]["usd_median"]) == (2, 0.75)
+    assert (items["#7"]["causes"], items["#8"]["causes"]) == ([], [7])
+    assert (out["metrics"]["rework"], out["metrics"]["rework_rate"]) == (1, 0.5)
+
+
+def test_原因の_PR_は行の先頭の_Caused_by_だけを読む() -> None:
+    from ndf.domains.run import report
+
+    assert report.causes("直した\nCaused-by: #12\nCaused-by: #34 \n本文の中の Caused-by: #56") == [12, 34]
+    assert report.causes("") == []
 
 
 def test_マージまで通っていない_Issue_は時間を出さない(repo: Path) -> None:
