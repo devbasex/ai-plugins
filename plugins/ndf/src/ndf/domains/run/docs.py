@@ -15,7 +15,7 @@ from ndf import contracts
 from ndf.adapters.git import MERGE_HEAD, Git
 from ndf.core import issue_docs
 from ndf.domains.manifests import front_matter
-from ndf.domains.records import files, spec
+from ndf.domains.records import spec
 from ndf.domains.records import spec_decide as sd
 from ndf.domains.run.flow import Job
 from ndf.domains.run.outside import Failed
@@ -76,14 +76,13 @@ def _draft_files(tree: Path, dirs: Iterable[Path]) -> list[str]:
 def _remove_drafts(git: Git, tree: Path, dirs: Sequence[Path], removed: Sequence[str], written: Sequence[str]) -> None:
     """下書き（`removed` は AI に頼む前の下書きのファイル）を指す用語集の出所を、書き直した文書へ付け替えてから、
     下書きのディレクトリを消す。付け替え先を決められなければ止める。"""
-    if files.path(tree, "glossary").is_file():
-        texts = {p: (tree / p).read_text(encoding="utf-8") for p in written if p.endswith(".md") and (tree / p).is_file()}
-        try:
-            spec.relink_glossary(tree, set(removed), texts, {})
-        except sd.SourceError as exc:
-            raise Failed(f"下書きの語の出所を付け替えられない: {exc}") from exc
+    texts = {p: (tree / p).read_text(encoding="utf-8") for p in written if p.endswith(".md") and (tree / p).is_file()}
+    try:
+        spec.relink_glossary(tree, set(removed), texts, {})
+    except sd.SourceError as exc:
+        raise Failed(f"下書きの語の出所を付け替えられない: {exc}") from exc
+    git.run("rm", "-r", "-q", "--ignore-unmatch", "--", *(str(d.relative_to(tree)) for d in dirs))
     for d in dirs:
-        git.run("rm", "-r", "-q", "--ignore-unmatch", "--", str(d.relative_to(tree)))
         if d.exists():  # 追跡していないファイルも下書きとして消す
             shutil.rmtree(d)
 

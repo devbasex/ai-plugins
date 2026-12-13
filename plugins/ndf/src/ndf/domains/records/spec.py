@@ -65,8 +65,7 @@ def finalize(root: Path, specs: Sequence[str], removed: Sequence[str], overrides
         raise SpecError("消す設計が無い: " + "、".join(missing))
     with contextlib.ExitStack() as stack:
         dirs = _open_dirs(stack, root, removed)
-        # 用語集の設定が無いプロジェクトは、用語集の処理だけを省く（plan-to-spec と同じ）
-        touched = relink_glossary(root, set(removed), texts, overrides) if files.path(root, "glossary").is_file() else []
+        touched = relink_glossary(root, set(removed), texts, overrides)
         for p in removed:
             parts = Path(p).parts
             # 確かめた親の記述子に対する相対で消す（確かめた後にパスを解き直さない）
@@ -117,7 +116,12 @@ def _remove_empty_dirs(dirs: Mapping[tuple[str, ...], worker_paths.WorkDir], rem
 
 
 def relink_glossary(root: Path, removed: set[str], texts: Mapping[str, str], overrides: Mapping[str, str]) -> list[str]:
-    """用語集の SSOT を付け替えて文書を作り直し、書いたパス（SSOT と文書）を返す。`ndf run` の工程「文書」も下書きを消すときに使う。"""
+    """用語集の SSOT を付け替えて文書を作り直し、書いたパス（SSOT と文書）を返す。`ndf run` の工程「文書」も下書きを消すときに使う。
+
+    用語集の設定が無いプロジェクトは、用語集の処理だけを省いて空を返す（plan-to-spec と同じ）。
+    """
+    if not files.path(root, "glossary").is_file():
+        return []
     lay = glossary.layout(root)
     g = glossary.load(root, lay)
     plan = sd.plan_glossary(g, removed, texts, overrides)
