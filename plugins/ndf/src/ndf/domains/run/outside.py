@@ -1,4 +1,4 @@
-"""`ndf run` が呼ぶ外の口: AI（`claude -p`）・GitHub・検査のコマンド。テストは `Outside` を差し替える。"""
+"""`ndf run` が呼ぶ外の口: AI（`claude -p`）・GitHub・検査のコマンド・検査で立った compose の環境の片付け。テストは `Outside` を差し替える。"""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from ndf import contracts, process_group
 from ndf.adapters import ci, claude, github, github_merge
 from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.project import measure_ci
+from ndf.domains.worktree import container
 
 ANSWER_SCHEMA = "workflow/run/answer.schema.json"
 SYSTEM = "あなたは、渡された作業場所の中だけでコードを書く開発者です。頼まれたことだけを行い、決められた JSON で返します。"
@@ -120,6 +121,10 @@ class Outside:
             raise
         return None if proc.returncode == 0 else f"終了コード {proc.returncode}\n{out[-TAIL:]}"
 
+    def drop_compose(self, worktree: Path) -> list[str]:
+        """検査が作業場所で立てた compose の環境を消し、知らせる文を返す（`container.Shell.drop_compose`）。"""
+        return container.Shell.from_env().drop_compose(worktree)
+
     def pull_reader(self) -> github.GitHub:
         """片付け（`ndf worktree sweep`）が head のブランチごとの PR を読む口。"""
         return self._hub()
@@ -141,8 +146,10 @@ class Outside:
         found = hub.open_pulls_of_head(branch, 1)
         return found[0].number if found else hub.create_pull(branch, base, title, body)
 
-    def merge(self, pr: int, head: str, checks: Sequence[str], seconds: float, interval: float) -> None:
+    def merge(self, pr: int, head: str, checks: Sequence[str], seconds: float, interval: float, method: Optional[str] = None) -> None:
         """必須のチェックを待ってマージし、merge queue ならマージされるまで待つ。先にマージ先を作業場所へマージする必要があれば `Behind`。
+
+        `method` は設定の `merge.commit`（merge・squash・rebase）。None なら基底のブランチで許された方式から選ぶ。
 
         `head` は作業場所から push した HEAD。push の直後は GitHub が古い HEAD を返すことがあり、その HEAD の CI を待って
         マージすると断られるので、PR の HEAD が `head` になるまで読み直す。
@@ -158,7 +165,7 @@ class Outside:
             return
         if not hub.in_merge_queue(pr):
             self._await_checks(hub, pull, checks, seconds)
-            outcome = hub.merge(pr, expect_head=pull.head_sha)
+            outcome = hub.merge(pr, expect_head=pull.head_sha, method=method)
             if outcome.behind or outcome.kind == "base_conflict":
                 raise Behind(outcome.detail)
             if not outcome.merged and outcome.kind != github_merge.MERGE_QUEUE_PENDING:
