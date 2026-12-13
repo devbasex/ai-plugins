@@ -112,7 +112,7 @@ def _create(args: argparse.Namespace, where: repo.Location) -> dict[str, Any]:
         branch = create.resolve_branch(where.main_dir, args.branch, args.ticket, args.summary)
         got = create.create(where.main_dir, branch, args.start, state_dir=args.state_dir, require_fetch=args.require_fetch)
     except create.CreateError as exc:
-        return result.stopped(TOOL, exc.kind, str(exc))
+        return result.stopped(TOOL, exc.kind, str(exc), items=exc.items)
     outputs = {"worktree": str(got.path), "branch": got.branch}
     item: dict[str, Any] = {
         "path": str(got.path),
@@ -123,8 +123,9 @@ def _create(args: argparse.Namespace, where: repo.Location) -> dict[str, Any]:
     }
     if got.snapshot is not None:
         item["snapshot"] = got.snapshot
+    found = [item, *got.disks, *([got.shared] if got.shared is not None else [])]
     return result.result(
-        TOOL, result.OK, f"worktree を用意した: {got.path}（起点 {got.base}）", [item], outputs=outputs, warnings=got.warnings
+        TOOL, result.OK, f"worktree を用意した: {got.path}（起点 {got.base}）", found, outputs=outputs, warnings=got.warnings
     )
 
 

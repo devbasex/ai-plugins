@@ -41,7 +41,7 @@
 | `format_newer` | 保存先・ステートマシンの表・耐久の記録の形のバージョンが自分より新しい。何も書いていない。新しい NDF で打ち直す | configuration | 2（unreadable） | human | — | — |
 | `github` | GitHub の API の誤り（読めない・書けない。404 とレート制限を含む）で、版上げの PR の組み立てなどが何も書かずに止まった。誤りが収まってから打ち直す | communication | 1（failed） | conductor | — | — |
 | `incomplete` | 手順は終わったが欠けが残る（結果は gaps を持つ） | runtime | 6（incomplete） | conductor | — | — |
-| `infra_wait` | 基盤の待ち（Runner が付かない・GitHub の API の上限・GitHub が PR をマージできるかの計算を終えない・作業マシンのメモリが足りずテストを止めた） | communication | 75（infra_wait） | retry | cause.infra-wait | step |
+| `infra_wait` | 基盤の待ち（Runner が付かない・GitHub の API の上限・GitHub が PR をマージできるかの計算を終えない・作業マシンのメモリが足りずテストを止めた・ディスクの空きが下限を下回り worktree を作らなかった） | communication | 75（infra_wait） | retry | cause.infra-wait | step |
 | `input_missing` | 工程の入力のキーがスプリントの文脈に無く、工程を始めなかった | configuration | 3（precondition） | conductor | — | — |
 | `interrupted` | 期限・シグナル・遅れの見張りで打ち切った | timeout | 1（failed） | conductor | — | — |
 | `invalid` | 読めない・呼び出しの誤り・結果の形の誤り | validation | 2（unreadable） | conductor | — | — |

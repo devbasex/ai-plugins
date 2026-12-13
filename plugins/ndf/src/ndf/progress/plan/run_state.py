@@ -95,6 +95,8 @@ class RunState:
     standby_waited: bool = False
     # 待機を出る手のキーごとに、最後に失敗に数えた試行の `standby_tried` の番号（#5151）。同じ試行を 2 回数えないために使う
     unreceived: tuple[tuple[str, int], ...] = ()
+    # この読み直しでディスクの空きのために待たせた行を始める起動のキー（#5008）。読み直しで空に戻す
+    disk_waits: tuple[str, ...] = ()
 
     def count(self, key: str) -> int:
         return next((n for k, n in self.attempts if k == key), 0)
