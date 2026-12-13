@@ -24,6 +24,10 @@ class Failed(Exception):
         self.reason, self.log = reason, log
 
 
+class Conflict(Failed):
+    """マージ先を作業場所へマージすると衝突した。`log` はマーカーの残るファイルの一覧。"""
+
+
 class Answer(NamedTuple):
     summary: str
     title: str
