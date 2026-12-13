@@ -67,7 +67,7 @@ def test_decision4_fetch_record_lives_in_the_store(tmp_path):
     assert rec["windows"]["seven_day_scoped"] == {"opus": {"percent": 95.0, "resets_at": WEEK}}
     assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
     # モデル別の週の窓 95 を使用率に読む
-    assert accounts.usages(store, NOW, {"work2": "g2"}) == [Usage("work2", 95.0, 40.0, 95.0, WEEK, False)]
+    assert accounts.usages(store, NOW, {"work2": "g2"}) == [Usage("work2", 95.0, 40.0, 95.0, WEEK, False, LATER)]
     # 旧い世代の取得の記録は読まない
     assert accounts.usages(store, NOW, {"work2": "g3"}) == []
 
@@ -80,11 +80,11 @@ def test_decision4_write_fetch_replaces_the_windows_without_merging(tmp_path):
     accounts.write_fetch(path, _got(scoped=[("b", 100.0, thursday)]), NOW + 60)
     rec = _fetch_record(path)
     assert rec["windows"] == {"seven_day_scoped": {"b": {"percent": 100.0, "resets_at": thursday}}} and rec["fetched_at"] == NOW + 60
-    assert accounts.usages(tmp_path, NOW, {"work1": "g1"}) == [Usage("work1", 100.0, None, 100.0, None, True)]
+    assert accounts.usages(tmp_path, NOW, {"work1": "g1"}) == [Usage("work1", 100.0, None, 100.0, thursday, True)]
     # resets_at が早まった・使用率が下がった応答もそのまま採る。崩れたモデル別の窓（None）は載せない
     accounts.write_fetch(path, _got(five_hour=(3.0, LATER - 0.6), scoped=None), NOW + 120)
     assert _fetch_record(path)["windows"] == {"five_hour": {"percent": 3.0, "resets_at": LATER - 0.6}}
-    assert accounts.usages(tmp_path, NOW + 120, {"work1": "g1"}) == [Usage("work1", 3.0, 3.0, None, None, False)]
+    assert accounts.usages(tmp_path, NOW + 120, {"work1": "g1"}) == [Usage("work1", 3.0, 3.0, None, None, False, LATER - 0.6)]
 
 
 def test_decision4_spend_limit_follows_the_last_response(tmp_path):
@@ -95,7 +95,7 @@ def test_decision4_spend_limit_follows_the_last_response(tmp_path):
     assert accounts.usages(store, NOW, {"work2": "g2"}) == [Usage("work2", None, None, None, None, True)]
     # 最後の応答がすべてを決める。応答に無い（None）なら前の真を残さない
     accounts.write_fetch(path, _got(five_hour=(10.0, LATER)), NOW)
-    assert accounts.usages(store, NOW, {"work2": "g2"}) == [Usage("work2", 10.0, 10.0, None, None, False)]
+    assert accounts.usages(store, NOW, {"work2": "g2"}) == [Usage("work2", 10.0, 10.0, None, None, False, LATER)]
 
 
 def test_decision4_usages_reads_the_fetch_record_once_per_account(tmp_path, monkeypatch):
@@ -116,7 +116,7 @@ def test_decision4_usages_reads_the_fetch_record_once_per_account(tmp_path, monk
 
     monkeypatch.setattr(accounts, "_read_json", replaced_after_first_read)
     # 同じ 1 回の内容から窓と上限の到達を取る（差し替え前の 10% と差し替え後の上限なしを組み合わせない）
-    assert accounts.usages(store, NOW, {"work2": "g2"}) == [Usage("work2", 10.0, 10.0, None, None, True)] and len(reads) == 1
+    assert accounts.usages(store, NOW, {"work2": "g2"}) == [Usage("work2", 10.0, 10.0, None, None, True, LATER)] and len(reads) == 1
 
 
 def test_decision4_write_fetch_keeps_the_attempt_time_and_clears_the_error(tmp_path):
@@ -220,7 +220,7 @@ def test_decision4_fetch_usage_takes_an_idle_account_into_the_store_record(world
     assert rec["windows"]["five_hour"] == {"percent": 40.0, "resets_at": LATER}
     assert not world["state"].exists()  # 状態の保存先には書かない
     # 記録を読み（モデル別の週の 95 と上限の到達）、300 秒の中で API を呼ばない
-    assert accounts.usages(world["store"], NOW, {"work2": "g2"}) == [Usage("work2", 95.0, 40.0, 95.0, WEEK, True)]
+    assert accounts.usages(world["store"], NOW, {"work2": "g2"}) == [Usage("work2", 95.0, 40.0, 95.0, WEEK, True, LATER)]
     clock.t = NOW + 10
     assert _fetch(world, api, clock) is None
     assert len(api.gets) == 1

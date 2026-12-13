@@ -47,7 +47,12 @@ printf '%s\n' '<認可コード>' | ndf relay account add work2 --code -
 
 `account list` の項目は登録 1 件ずつである。アカウントの項目は `email`・`org_name`・`pinned`（指定したアカウントなら真）・
 `percent`・`five_hour`・`seven_day`（打った時点で使用率の API から取った値。取れなければ null）・`fetched_at`（値を取った時刻。
-取れなければ null）・`error`（取れなかった理由の符号。取れれば null）・`capacity_declared`・`state` を持つ。
+取れなければ null）・`error`（取れなかった理由の符号。取れれば null）・`five_hour_resets_at`・`seven_day_resets_at`（窓のリセットの時刻。
+ISO 8601、UTC。窓が無い・過ぎた・取れなければ null）・`capacity_declared`・`state` を持つ。
+端末の表は 80 桁に収まるよう、名前・5h・7d・月の額・状態・次のリセット・取得時刻だけを出す。時刻は利用者の時間帯の `YYYY-MM-DD HH:MM`、
+次のリセットは上限の行なら上限に当たった窓のもの、ほかは早く来る窓のものである。取れなかった理由は表の下に `名前: 理由` で出し、
+メールアドレスと種類は JSON にだけ載せる。標準出力が端末でないと JSON で出るので、Claude Code の入力欄の `!` で打つときは
+`ndf --output-format=text relay account list` と打つ（`!` と AI の Bash の Tool は同じ環境で動き、見分けられない）。
 `state` は `使える`・`上限`・`残量不明`・`使用率を取れなかった（<符号>）`・`再登録が要る`・`broken`（`account.json` を読めない。
 `warnings` に 1 行）のどれかである。`使用率を取れなかった` は一時的な失敗（429・タイムアウト・一時的な認証の失敗など）で、
 打ち直せば取れることがある。`再登録が要る` は登録に再ログインが要ると記録されたアカウントで、待っても直らず、`warnings` に直し方の 1 行が出る。同じ名前で `account add` し直す。
