@@ -21,7 +21,7 @@ import fnmatch
 import json
 import re
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -69,6 +69,7 @@ class Check(NamedTuple):
     state: str
     conclusion: str
     job: int
+    suite: Optional[int] = None  # 属する check suite（Actions のワークフローの実行）の id。無い一覧は None
 
     @property
     def failed(self) -> bool:
@@ -94,7 +95,14 @@ def check_of(run: dict) -> Check:
     """
     status, conclusion, completed = text_of(run["status"]).lower(), text_of(run["conclusion"]).lower(), text_of(run["completed_at"])
     state = _state_of(status, conclusion, completed)
-    return Check(text_of(run["name"]), state, conclusion if state == State.DONE else "", int(run["id"]))
+    return Check(text_of(run["name"]), state, conclusion if state == State.DONE else "", int(run["id"]), _suite_of(run))
+
+
+def _suite_of(run: Mapping[str, Any]) -> Optional[int]:
+    """check run の属する check suite の id（`check_suite.id`）。無ければ None。"""
+    suite = run.get("check_suite")
+    got = suite.get("id") if isinstance(suite, Mapping) else None
+    return int(got) if isinstance(got, int) else None
 
 
 def ended_with(run: Mapping[str, Any]) -> Optional[str]:
@@ -213,24 +221,66 @@ def _match_required(checks: list[Check], wanted: set[str]) -> tuple[list[Check],
     return mine, present
 
 
-def read(runs: Iterable[dict], required: Iterable[str], tests: Iterable[str]) -> Reading:
+def _shard_only(checks: list[Check], key: str) -> list[Check]:
+    """必須のキー `key` に分割ジョブ（`<名前> (k/n)`）だけが当たるとき、その分割ジョブ。名前どおりのチェックがあれば空。
+
+    分割ジョブの後に集計のジョブ（名前が `key` そのもの）を置くワークフローでは、集計のジョブのチェックは分割ジョブが
+    終わるまで作られない。分割ジョブだけが当たる間は、集計のジョブがまだ現れていないだけかもしれない（#4403）。"""
+    if _SHARD.search(key):
+        return []
+    hits = [c for c in checks if _fulfils(c.name, key)]
+    return [] if any(not _SHARD.search(_short_name(c.name)) for c in hits) else hits
+
+
+def suites_to_ask(runs: Iterable[dict], required: Iterable[str]) -> set[int]:
+    """終わったかを読む必要のある check suite の id。分割ジョブだけが当たる必須のキーの、すべて終わった分割ジョブの suite。"""
+    checks = latest(runs)
+    asked: set[int] = set()
+    for key in {required_key(r) for r in required}:
+        shards = _shard_only(checks, key)
+        if shards and all(c.state != State.QUEUED and c.state != State.RUNNING for c in shards):
+            asked |= {c.suite for c in shards if c.suite is not None}
+    return asked
+
+
+def _awaits_aggregate(shards: list[Check], open_suites: Optional[Collection[int]], settled: bool) -> bool:
+    """分割ジョブ `shards` だけが当たる必須のキーが、まだ集計のジョブを待つか（`shards` が空なら待たない）。
+
+    分割ジョブの属するワークフローの実行（check suite）がすべて終わっていれば、集計のジョブはもう現れない。suite を
+    読めない（`open_suites` が None・id が無い）ときは、一覧のチェックがすべて終わるまで待つ（`settled`）。"""
+    if not shards:
+        return False
+    if open_suites is None or any(c.suite is None for c in shards):
+        return not settled
+    return any(c.suite in open_suites for c in shards)
+
+
+def read(runs: Iterable[dict], required: Iterable[str], tests: Iterable[str], open_suites: Optional[Collection[int]] = None) -> Reading:
     """必須のチェック（分割ジョブを含む）の今の状態を読む。
 
     一覧にまだ現れない必須のチェックは、ほかのチェックが終わるまでは push の直後として待ち（`pending`）、
     一覧のチェックがすべて終わった後も現れなければ `missing` にする（#2317）。
+
+    分割ジョブだけが当たる必須のキーは、分割ジョブの属するワークフローの実行が終わるまで現れていないと数える
+    （集計のジョブがまだ作られていないだけのことがある。#4403）。`open_suites` は終わっていない check suite の id
+    （`suites_to_ask` の suite を読んだ結果）。None なら一覧のチェックがすべて終わったかで代える。
     """
     checks, test_names = latest(runs), bare_names(tests)
     wanted = {required_key(r) for r in required}
     mine, present = _match_required(checks, wanted)
+    settled = bool(checks) and all(c.state in (State.DONE, State.STALE) for c in checks)
+    # 分割ジョブだけが当たり、属するワークフローの実行が終わっていないキーは、集計のジョブを待つ（実行中として数える）
+    awaited = sorted(k for k in present if _awaits_aggregate(_shard_only(checks, k), open_suites, settled))
+    present.difference_update(awaited)
     failed_tests, failed_other = _partition((c for c in mine if c.failed), lambda c: c.name, test_names)
     return Reading(
         failed_tests=failed_tests,
         failed_other=failed_other,
-        running=[c.name for c in mine if c.state == State.RUNNING],
+        running=[c.name for c in mine if c.state == State.RUNNING] + awaited,
         queued=[c.name for c in mine if c.state == State.QUEUED],
         stale=[c.name for c in mine if c.state == State.STALE],
         missing=sorted(wanted - present),
-        settled=bool(checks) and all(c.state in (State.DONE, State.STALE) for c in checks),
+        settled=settled,
         listed=bool(checks),
     )
 
@@ -713,9 +763,17 @@ class Watch:
         return min(interval, self._remaining_at(now))
 
 
+def read_commit(github: GitHub, sha: str, required: Iterable[str], tests: Iterable[str]) -> Reading:
+    """コミット `sha` の必須のチェックを 1 回読む。分割ジョブだけが当たる必須のキーがあれば、その suite が終わったかも読む。"""
+    runs, names = github.check_runs(sha), list(required)
+    asked = suites_to_ask(runs, names)
+    open_suites = {i for i in asked if github.check_suite_status(i) != "completed"} if asked else None
+    return read(runs, names, tests, open_suites)
+
+
 def watch_head(github: GitHub, sha: str, required: list[str], tests: list[str]) -> Callable[[], Reading]:
     """コミット `sha` の必須のチェックを読む関数（`Watch.reader` に渡す）。読めなければ `GitHubError`。"""
-    return lambda: read(github.check_runs(sha), required, tests)
+    return lambda: read_commit(github, sha, required, tests)
 
 
 def job_notes(hub: GitHub, run_id: int, conclusion: str) -> list[str]:

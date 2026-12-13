@@ -213,6 +213,11 @@ def test_check_runs_reads_pages_until_total() -> None:
     assert [r.url.params["page"] for r in server.seen] == ["1", "2"]
 
 
+def test_check_suite_status_reads_the_suite() -> None:
+    server = Server({("GET", f"/repos/{REPO}/check-suites/5"): [httpx.Response(200, json={"id": 5, "status": "in_progress"})]})
+    assert _hub(server).check_suite_status(5) == "in_progress"
+
+
 def test_check_runs_refuses_more_pages_than_the_limit() -> None:
     full = httpx.Response(200, json={"total_count": 100000, "check_runs": [{"id": 1}] * 100})
     server = Server({("GET", f"/repos/{REPO}/commits/{HEAD}/check-runs"): [full]})

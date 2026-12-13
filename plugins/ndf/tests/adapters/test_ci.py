@@ -114,6 +114,50 @@ def test_named_shards_are_required_one_by_one() -> None:
     assert both.verdict == "passed"
 
 
+def _shards(suite: int = 5) -> list[dict]:
+    # 6 件の分割ジョブがすべて通った（集計のジョブ `pytest` はまだ一覧に無い）。どれもワークフローの実行 `suite` に属する
+    return [run(f"pytest ({k}/6)", rid=k + 1, check_suite={"id": suite}) for k in range(6)]
+
+
+def test_shards_alone_wait_while_their_workflow_run_is_open() -> None:
+    # #4403: 分割ジョブが通っても、ワークフローの実行が終わるまでは集計のジョブ `pytest` が現れるのを待つ
+    assert ci.read(_shards(), ["pytest"], ["pytest"], open_suites={5}).verdict == "pending"
+    # 実行が終わっても `pytest` が無ければ、分割ジョブだけを必須のチェックの代わりに数える使い方として通す
+    assert ci.read(_shards(), ["pytest"], ["pytest"], open_suites=set()).verdict == "passed"
+    # 集計のジョブが現れたら、その結論で読む
+    aggregated = [*_shards(), run("pytest", conclusion="failure", rid=9, check_suite={"id": 5})]
+    assert ci.read(aggregated, ["pytest"], ["pytest"], open_suites={5}).verdict == "test_failed"
+
+
+def test_shards_alone_without_suites_wait_until_the_list_settles() -> None:
+    # suite を読めないときは、一覧のチェックがすべて終わるまで待つ（従来の分割ジョブだけの使い方は保つ）
+    early = [*_shards(), run("pytest (NDF の ok の出力)", status="in_progress", rid=8)]
+    assert ci.read(early, ["pytest"], ["pytest"]).verdict == "pending"
+    assert ci.read(_shards(), ["pytest"], ["pytest"]).verdict == "passed"
+
+
+class _SuiteHub:
+    def __init__(self, runs: list[dict], states: dict[int, str]) -> None:
+        self.runs, self.states, self.asked = runs, states, []
+
+    def check_runs(self, sha: str) -> list[dict]:
+        return self.runs
+
+    def check_suite_status(self, suite_id: int) -> str:
+        self.asked.append(suite_id)
+        return self.states[suite_id]
+
+
+def test_read_commit_asks_the_suite_of_shards_only_when_needed() -> None:
+    hub = _SuiteHub(_shards(), {5: "in_progress"})
+    assert ci.read_commit(hub, "sha", ["pytest"], ["pytest"]).verdict == "pending"
+    hub.states[5] = "completed"
+    assert ci.read_commit(hub, "sha", ["pytest"], ["pytest"]).verdict == "passed"
+    named = _SuiteHub([*_shards(), run("pytest", rid=9, check_suite={"id": 5})], {})
+    assert ci.read_commit(named, "sha", ["pytest"], ["pytest"]).verdict == "passed"
+    assert (hub.asked, named.asked) == ([5, 5], [])
+
+
 def test_empty_list_is_pending() -> None:
     assert ci.read([], ["pytest"], ["pytest"]).verdict == "pending"
 

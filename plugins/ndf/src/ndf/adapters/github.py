@@ -706,6 +706,11 @@ class GitHub:
         path = f"/repos/{self.repo}/commits/{sha}/check-runs"
         return self._counted_pages(path, _Counted("check_runs", "total_count", "github.check-runs", f"{sha} のチェックが"))
 
+    def check_suite_status(self, suite_id: int) -> str:
+        """check suite `suite_id` の状態（`completed`・`in_progress`・`queued` など。小文字）。Actions ではワークフローの実行の状態（#4403）。"""
+        body = self.rest("GET", f"/repos/{self.repo}/check-suites/{int(suite_id)}")
+        return text_of(body.get("status") if isinstance(body, dict) else "").lower()
+
     def statuses(self, sha: str) -> list[dict]:
         """コミットの commit status の全件（`GET /commits/<sha>/statuses`。書き手の `creator` を持つ。#3506）。"""
         return [s for s in self.pages(f"/repos/{self.repo}/commits/{sha}/statuses") if isinstance(s, dict)]

@@ -23,6 +23,7 @@ covers:
   - "plugins/ndf/skills/chrome-cdp/**"
   - "plugins/ndf/tests/adapters/test_markdown.py"
   - "plugins/ndf/tests/adapters/test_notify*.py"
+  - "plugins/ndf/tests/adapters/test_github.py"
 ---
 
 # 外部サービスとの接続 詳細設計書
