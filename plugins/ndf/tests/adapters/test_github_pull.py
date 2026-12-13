@@ -41,6 +41,7 @@ _GRAPHQL = {
     "isInMergeQueue": True,
     "isCrossRepository": True,
     "createdAt": "2026-01-02T03:04:05Z",
+    "closedAt": "2026-01-03T03:04:05Z",
 }
 _EXPECTED = {
     "number": 7,
@@ -59,6 +60,7 @@ _EXPECTED = {
     "cross_repository": False,
     "mergeable": True,
     "created_at": "2026-01-02T03:04:05Z",
+    "closed_at": "",
 }
 # 文字列でない値（null）は空文字になる
 _EMPTIED = {
@@ -71,6 +73,7 @@ _EMPTIED = {
     "association": "",
     "title": "",
     "created_at": "",
+    "closed_at": "",
 }
 
 
@@ -99,7 +102,13 @@ def test_from_rest_empties_null_values_and_allows_missing_optional_keys() -> Non
 
 
 def test_from_graphql_fills_every_field() -> None:
-    assert github.Pull.from_graphql(_GRAPHQL)._asdict() == {**_EXPECTED, "queued": True, "cross_repository": True}
+    expected = {
+        **_EXPECTED,
+        "queued": True,
+        "cross_repository": True,
+        "closed_at": "2026-01-03T03:04:05Z",
+    }  # 閉じた時刻は GraphQL だけが読む
+    assert github.Pull.from_graphql(_GRAPHQL)._asdict() == expected
 
 
 @pytest.mark.parametrize(("value", "expected"), [("CONFLICTING", False), ("UNKNOWN", None), (None, None)])

@@ -1,0 +1,148 @@
+"""片付けのスクリプト（`ndf worktree sweep`。`ndf run` の始めに毎回呼ぶ）: マージ・クローズの後に残ったものを消す（#5766）。
+
+人も AI も消す時期を選ばずに済むよう、マージの後のクリーンアップ（`merged`）と退避先の回収（`trash`）を 1 つにまとめる。
+
+1. ローカルブランチの head の PR を GitHub から 1 回のクエリで読み、消すかを決める（`sweep_decide.verdict`）。
+   メインディレクトリが checkout しているブランチ・リモートの既定ブランチ・今の位置の worktree のブランチは見ない。
+   ブランチ戦略の設定が読めれば、ベースブランチ・本番ブランチと、本番に含まれる前のスプリントブランチも残す（`merged.keep_reason`）
+2. どこにも push していないコミット（リモートのどの参照にも PR の head にも含まれないもの）があれば、消さずに結果で知らせる
+3. ブランチを checkout した worktree を外す（`merged.remove_worktree`。未コミットの変更があれば残して知らせる・locked は残す・
+   追跡していないファイルは退避先へ移し、作り直せる生成物は捨てる）。外せたらブランチを消す（push 済みを確かめたので `-D`。
+   結果の `restore` が戻し方）
+4. マージせずに閉じた PR のブランチは、リモートのブランチも消す（GitHub の Restore branch で戻せる。リモートの HEAD が PR の head と
+   違えば戻せないので残す）
+5. 退避元のブランチがリリースに入った退避先を消す（`trash.sweep`。リリースは本番ブランチから届く最新のタグ、タグが無ければ本番ブランチ）
+"""
+
+from __future__ import annotations
+
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Iterable, Optional, Protocol
+
+from ndf.adapters.git import Git, GitError
+from ndf.adapters.github import Pull
+from ndf.core.branch_strategy import Strategy
+from ndf.domains.worktree import mainlock, merged, ndf_settings, outcomes, sweep_decide, trash
+
+# 結果の items の kind
+BRANCH, REMOTE, TRASH = "branch", "remote_branch", "trash"
+
+
+class PullReader(Protocol):
+    """head のブランチごとの PR を読むもの（`adapters.github.GitHub` が満たす。テストは差し替える）。"""
+
+    def pulls_by_head(self, branches: Iterable[str]) -> dict[str, list[Pull]]: ...
+
+
+def _strategy_or_none(main_dir: Path) -> Optional[Strategy]:
+    """ブランチ戦略の設定。無い・読めないリポジトリでも片付けは進める（守るのは既定ブランチだけになる）。"""
+    try:
+        return ndf_settings.strategy(main_dir)
+    except ndf_settings.NdfSettingsError:  # noqa: NDF401 ファイル: 設定の無いリポジトリでも、PR の状態だけで片付ける
+        return None
+
+
+def _protected(main: Git, main_dir: Path, cwd: Path, remote: str) -> set[str]:
+    """見ないブランチ: メインディレクトリと今の位置の worktree が checkout しているもの、リモートの既定ブランチ。"""
+    here = Path(os.path.realpath(cwd))
+    names = {
+        w.branch
+        for w in main.worktrees()
+        if os.path.realpath(w.path) == os.path.realpath(main_dir) or here.is_relative_to(os.path.realpath(w.path))
+    }
+    default = main.remote_default_branch(remote)
+    return {n for n in (*names, default) if n}
+
+
+def _unpushed(main: Git, branch: str, pulls: list[Pull]) -> int:
+    """リモートのどの参照にも PR の head にも含まれないコミットの数。"""
+    heads = [p.head_sha for p in pulls if p.head_sha and main.commit_or_none(p.head_sha) is not None]
+    out = main.run("rev-list", "--count", f"refs/heads/{branch}", "--not", "--remotes", *heads)
+    return int(out.strip() or "0")
+
+
+def _delete_pushed(main: Git, branch: str, rec: merged.Record) -> bool:
+    sha = main.rev_parse(f"refs/heads/{branch}")
+    done = main.attempt("branch", "-D", branch)
+    if done.returncode != 0:
+        rec.add(BRANCH, branch, outcomes.KEPT, f"git branch -D が断った: {done.stderr.strip()}")
+        return False
+    rec.add(BRANCH, branch, outcomes.DELETED, sha=sha, restore=f"git branch {branch} {sha}")
+    return True
+
+
+def _drop_remote(main: Git, remote: str, branch: str, pull: Pull, rec: merged.Record) -> None:
+    """閉じた PR のリモートのブランチを消す。HEAD が PR の head と同じときだけ（Restore branch で戻せる）。"""
+    try:
+        head = main.remote_head(remote, branch)
+    except GitError as exc:
+        rec.add(REMOTE, branch, outcomes.KEPT, str(exc))
+        return
+    if head is None:
+        return
+    if head != pull.head_sha:
+        rec.add(REMOTE, branch, outcomes.KEPT, f"HEAD {head[:12]} が PR #{pull.number} の head と違い、Restore branch で戻せない")
+        return
+    done = main.attempt("push", remote, "--delete", branch)
+    if done.returncode != 0:
+        rec.add(REMOTE, branch, outcomes.KEPT, f"git push --delete が断った: {done.stderr.strip()}")
+        return
+    rec.add(REMOTE, branch, outcomes.DELETED, restore=f"PR #{pull.number} の Restore branch")
+
+
+def _remove_branch(main: Git, branch: str, pulls: list[Pull], verdict: str, remote: str, rec: merged.Record) -> None:
+    left = _unpushed(main, branch, pulls)
+    if left:
+        rec.add(BRANCH, branch, outcomes.KEPT, f"どこにも push していないコミットが {left} 件ある")
+        return
+    merge = next((p.merge_sha for p in pulls if p.merged and p.merge_sha), "")
+    trees = [w for w in main.worktrees() if w.branch == branch]
+    removed = [merged.remove_worktree(main, w, rec, merge) for w in trees]
+    if not all(removed):
+        rec.add(BRANCH, branch, outcomes.KEPT, "worktree を外せなかったため残す")
+        return
+    if _delete_pushed(main, branch, rec) and verdict == sweep_decide.CLOSED:
+        _drop_remote(main, remote, branch, pulls[0], rec)
+
+
+def _release_ref(main: Git, strategy: Optional[Strategy], remote: str) -> Optional[str]:
+    """リリースに入ったかを確かめる先。本番ブランチから届く最新のタグ、無ければ本番ブランチ。本番ブランチが無ければ None。"""
+    production = strategy.production if strategy is not None else main.remote_default_branch(remote)
+    ref = f"refs/remotes/{remote}/{production}"
+    if not production or not main.has_ref(ref):
+        return None
+    tag = main.attempt("describe", "--tags", "--abbrev=0", ref)
+    return tag.stdout.strip() if tag.returncode == 0 and tag.stdout.strip() else ref
+
+
+def sweep(main_dir: Path, hub: PullReader, cwd: Optional[Path] = None, now: Optional[datetime] = None) -> merged.Record:
+    """片付けを行い、記録を返す。`items` の `kept` は、消さずに知らせるもの。"""
+    main = Git(main_dir)
+    when = now if now is not None else datetime.now(timezone.utc)
+    remote, strategy, rec = main.remote(), _strategy_or_none(main_dir), merged.Record()
+    with mainlock.held(main):
+        main.run("worktree", "prune")  # 保存先の消えた worktree を先に片付ける（外す対象に数えない）
+        skip = _protected(main, main_dir, cwd if cwd is not None else main_dir, remote)
+        names = [b for b in main.run("for-each-ref", "--format=%(refname:short)", "refs/heads").split() if b not in skip]
+        found = hub.pulls_by_head(names) if names else {}
+        for branch in names:
+            pulls = [p for p in found[branch] if not p.cross_repository]
+            verdict = sweep_decide.verdict([sweep_decide.PullState(p.state, p.merged, p.closed_at) for p in pulls], when)
+            if verdict not in sweep_decide.REMOVES:
+                continue
+            keep = merged.keep_reason(main, main_dir, branch, strategy, remote) if strategy is not None else None
+            if keep is not None:
+                rec.add(BRANCH, branch, outcomes.KEPT, keep)
+                continue
+            _remove_branch(main, branch, pulls, verdict, remote, rec)
+        ref = _release_ref(main, strategy, remote)
+        for name in trash.sweep(main, ref) if ref is not None else []:
+            rec.add(TRASH, name, outcomes.REMOVED, f"退避元のブランチが {ref} に入った")
+    return rec
+
+
+def kept_notes(rec: merged.Record) -> list[str]:
+    """消さずに残したもの（未コミットの変更・push していないコミットなど）を知らせる文。"""
+    return [f"{i['kind']} {i['name']} を残した: {i['reason']}" for i in rec.items if i["result"] == outcomes.KEPT]

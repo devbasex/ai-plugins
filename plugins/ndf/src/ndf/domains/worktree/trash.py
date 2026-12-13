@@ -2,8 +2,8 @@
 
 退避先は `<git の共通ディレクトリ>/ndf/worktree-trash/<ブランチ>-<時刻>/` で、隣のジャーナル `<退避先>.json` に元のブランチと
 HEAD のコミット（PR のマージコミットが分かればそれも）を書く（退避先の中に置くと、利用者の同じ名前のファイルを上書きする）。作り直せる生成物の決め方と、
-1 件でも移せなければ止める決まりは `docs/specifications/ndf-cleanup-and-bundle-closing.md` の退避のセクションにある。退避先を消すのは、HEAD か PR のマージコミットが本番に出たコミットに含まれ、人が名前を見て承認したものだけである
-（`sweep`。消すと戻せない利用者のファイル。C3・C4）。
+1 件でも移せなければ止める決まりは `docs/specifications/ndf-cleanup-and-bundle-closing.md` の退避のセクションにある。退避先を消すのは、HEAD か PR のマージコミットが本番に出たコミットに含まれるものだけである
+（`sweep`）。片付けのスクリプト（`sweep.sweep`。`ndf run` の始めに毎回呼ぶ）は、リリースに入った退避先をすべて消す（#5766）。
 """
 
 from __future__ import annotations
@@ -218,13 +218,13 @@ def _released(main: Git, meta: dict, ref: str) -> bool:
     return False
 
 
-def sweep(main: Git, ref: str, approved: Iterable[str]) -> list[str]:
-    """承認した名前のうち、回収の候補の退避先だけを消し、消した名前を返す。"""
-    allowed = set(approved)
+def sweep(main: Git, ref: str, approved: Optional[Iterable[str]] = None) -> list[str]:
+    """回収の候補の退避先を消し、消した名前を返す。`approved` を渡せば、その名前の候補だけを消す。"""
+    allowed = None if approved is None else set(approved)
     root = trash_root(main)
     done = []
     for c in candidates(main, ref):
-        if c.released and c.name in allowed:
+        if c.released and (allowed is None or c.name in allowed):
             shutil.rmtree(root / c.name)
             record_of(root / c.name).unlink(missing_ok=True)
             done.append(c.name)

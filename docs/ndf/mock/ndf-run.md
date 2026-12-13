@@ -19,6 +19,7 @@ JSON にしたいときは `ndf --output-format=json run 101` のように、サ
 
 ```console
 $ ndf run 101 102
+片付け: 4 件（消さずに知らせるものは結果の warnings）
 #101 作業場所を作る
 #102 作業場所を作る
 #101 AI がコードを書く
@@ -47,7 +48,11 @@ issue  #101  done    210  0.9412  docs/app/detail/login.md
 issue  #102  done    211  0.893   文書だけの変更
 
 計数: done=2, stopped=0, usd=1.8342
+警告: branch fix/typo を残した: どこにも push していないコミットが 2 件ある
 ```
+
+- 最初の行は、始めに毎回行う片付けである。マージした PR と、マージせずに閉じて 14 日たった PR のブランチ・作業場所、リリースに入った退避先を消す（[作業場所の片付け](../detail/worktree.md#片付けのスクリプトndf-worktree-sweep)）。片付けが失敗しても Issue は進み、失敗は警告に載る
+- `警告` は、消さずに残したものである。コミットして push するか捨てるかは利用者が決める。残したものが無ければ出ない
 
 - `#101` は検査に 1 度落ち、AI が直した後に検査からやり直している。直すのは 1 つの Issue につき 3 回までである
 - `docs` は、工程 `docs` で直した文書か、直さなかった理由である。`#102` は文書だけを変えたので、書き直す文書が無い
@@ -59,6 +64,7 @@ issue  #102  done    211  0.893   文書だけの変更
 
 ```console
 $ ndf run 101 103
+片付け: 0 件（消さずに知らせるものは結果の warnings）
 #101 作業場所を作る
 #103 作業場所を作る
 #101 AI がコードを書く
@@ -92,6 +98,7 @@ issue  #103  stopped  -    2.6107  -                         check  3 回直し�
 
 ```console
 $ ndf run 101 103
+片付け: 0 件（消さずに知らせるものは結果の warnings）
 #101 は終わっている
 #103 検査を流す
 #103 AI が文書の一式を実物に合わせる
@@ -120,6 +127,7 @@ issue  #103  done    212  3.1875  docs/app/detail/export.md
 
 ```console
 $ ndf --output-format=json run 104 --release major
+片付け: 0 件（消さずに知らせるものは結果の warnings）
 #104 作業場所を作る
 #104 AI がコードを書く
 #104 検査を流す
@@ -138,6 +146,7 @@ Issue の番号を省くと、リリースだけを行う。
 
 ```console
 $ ndf --output-format=json run --release patch
+片付け: 0 件（消さずに知らせるものは結果の warnings）
 {"tool": "run", "status": "ok", "summary": "リリースした", "items": [], "metrics": {"done": 0, "stopped": 0, "usd": 0, "release": {"version": "2.0.0", "pr": "https://github.com/example/app/pull/214", "release": "https://github.com/example/app/releases/tag/v2.0.0"}}}
 ```
 

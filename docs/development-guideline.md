@@ -191,6 +191,8 @@ NDF の一式の入り口は [docs/ndf/README.md](ndf/README.md) である。
 
 **例外は、取り返しのつかない削除だけである。** 未コミットの変更と、どこにも push していないコミットは、スクリプトが消さずに知らせる（MVV の「直前に人へ聞くこと」）。
 
+**片付けのスクリプトは `ndf worktree sweep` である。** `ndf run` が始めに毎回呼び、消さずに残したものを結果の `warnings` で知らせる。`ndf run` を使わずにマージしたときは、人か AI が同じコマンドを打つ（`/ndf:merged` はこれを呼ぶだけ）。
+
 ### ブランチ
 
 | 作る人 | 名前 | 作るスクリプト | 消すスクリプトと時点 |
@@ -244,7 +246,7 @@ NDF の一式の入り口は [docs/ndf/README.md](ndf/README.md) である。
 | `ndf run` のブランチと worktree を、マージの後に消す | `ndf run` の工程「後片付け」・GitHub の `delete_branch_on_merge` | 動いている |
 | 文書の一式を変更と同じ PR で書き直す | `ndf run` の工程「文書」 | 動いている |
 | 用語集の文書を作る | `ndf records glossary render` | 動いている |
-| マージせずに終わったブランチ・手作業の worktree・退避先を片付ける | 片付けのスクリプト（`ndf run` の始めに毎回呼ぶ） | [#5766](https://github.com/devbasex/ai-plugins/issues/5766) で作る。それまでは `/ndf:merged` |
+| マージせずに終わったブランチ・手作業の worktree・退避先を片付ける | 片付けのスクリプト `ndf worktree sweep`（`ndf run` の始めに毎回呼ぶ） | 動いている |
 | E2E のときだけ `report.md` を作り、古い結果を消す | playwright-kit | [#5765](https://github.com/devbasex/ai-plugins/issues/5765) で直す |
 | Issue の下書きを一式へ写して消す | `ndf run` の工程「文書」 | [#5763](https://github.com/devbasex/ai-plugins/issues/5763) で直す。それまでは `/ndf:plan-to-spec` |
 

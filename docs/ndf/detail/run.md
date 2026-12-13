@@ -2,6 +2,7 @@
 covers:
   - "plugins/ndf/src/ndf/domains/run/**"
   - "plugins/ndf/contracts/workflow/run/**"
+  - "plugins/ndf/tests/domains/run/**"
 ---
 
 # Issue からマージ・リリースまでの自動開発
@@ -48,6 +49,8 @@ flowchart LR
 | pr | コミットして push し、PR が無ければ作る。本文の末尾に `Closes #<番号>` を付ける |
 | merge | 必須のチェックを待ってマージする。merge queue ならマージされるまで待つ（[CI とマージ](ci.md)） |
 | close | Issue を閉じ、作業場所・ローカルのブランチ・リモートのブランチを消す |
+
+Issue の工程の前に、毎回 `ndf worktree sweep` で、前の実行や手作業で残ったブランチ・作業場所・退避先を片付ける（[作業場所の片付け](worktree.md#片付けのスクリプトndf-worktree-sweep)）。止まった実行の作業場所や閉じた PR のブランチは、どの Issue の工程にも属さず、片付ける時期を人が選ぶと溜まり続けるためである。片付けが失敗しても Issue は進める。消さずに残したものと片付けの失敗は、結果の `warnings` に載る。
 
 検査のコマンドは作業場所の `.ndf/project.json` の `test.suites` から作る。静的解析は必ず流し、テストの全体は任せられる CI が無いときだけ手元で流す。
 

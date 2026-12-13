@@ -3,22 +3,25 @@
     ndf run <Issue の番号>... [--lanes <数>] [--release <patch|minor|major>]
 
 途中で止まっても、同じコマンドをもう一度実行すれば続きから進む。途中の進みは標準エラーに 1 行ずつ、結果は最後に結果 JSON で出す。
+始めに毎回、マージ・クローズの後に残ったブランチ・worktree・退避先を片付ける（`ndf worktree sweep` と同じ。残して知らせるものは `warnings`）。
 """
 
 from __future__ import annotations
 
 import argparse
 import importlib
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Optional
 
 from ndf import cli
-from ndf.adapters import git
+from ndf.adapters import git, github
 from ndf.contracts import result
 from ndf.core import places
 from ndf.domains.run import flow, steps
 from ndf.domains.run.outside import Outside
+from ndf.domains.worktree import sweep
 
 TOOL = cli.tool_of(__name__)
 WORKFLOW = "prototype"
@@ -52,6 +55,17 @@ def _run_all(numbers: list[int], lanes: Optional[int], main: Path) -> list[flow.
     return jobs
 
 
+def _sweep(main: Path) -> list[str]:
+    """マージ・クローズの後に残ったものを片付け、消さずに残したものを知らせる文を返す。片付けに失敗しても Issue は進める。"""
+    try:
+        rec = sweep.sweep(main, github.GitHub(git.Git(main).remote_repo(), github.client()), Path.cwd())
+    except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、Issue の作業は止めずに知らせる
+        print(f"片付けに失敗した: {exc}", file=sys.stderr, flush=True)
+        return [f"片付けに失敗した: {exc}"]
+    print(f"片付け: {len(rec.items)} 件（消さずに知らせるものは結果の warnings）", file=sys.stderr, flush=True)
+    return sweep.kept_notes(rec)
+
+
 def _item(job: flow.Job) -> dict[str, Any]:
     data = job.data
     done = data["status"] == flow.DONE
@@ -74,6 +88,7 @@ def main(argv: list[str]) -> int:
     if not args.issues and args.release is None:
         parser.error("Issue の番号か --release を渡す")
     main_dir = places.main_dir(Path.cwd())
+    notes = _sweep(main_dir)
     jobs = _run_all(args.issues, args.lanes, main_dir) if args.issues else []
     items = [_item(j) for j in jobs]
     left = [i for i in items if i["result"] != flow.DONE]
@@ -81,12 +96,12 @@ def main(argv: list[str]) -> int:
     if left:
         gaps = [{"kind": i["step"], "name": i["name"], "reason": i["reason"]} for i in left]
         detail = f"{len(items)} 件のうち {len(left)} 件が止まった。理由を直して同じコマンドをもう一度実行すると続きから進む"
-        return result.emit(result.stopped(TOOL, "incomplete", detail, items=items, metrics=metrics, gaps=gaps))
+        return result.emit(result.stopped(TOOL, "incomplete", detail, items=items, metrics=metrics, gaps=gaps, warnings=notes))
     summary = f"{len(items)} 件の Issue をマージした" if items else "リリースした"
     if args.release is not None and (not jobs or not all(j.data.get("released") for j in jobs)):
         try:
             metrics["release"] = _release(args.release, main_dir, jobs)
         except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、マージした Issue の結果を添えて止まる
             detail = f"{summary}が、リリースに失敗した: {exc}" if items else f"リリースに失敗した: {exc}"
-            return result.emit(result.stopped(TOOL, "unknown", detail, items=items, metrics=metrics))
-    return result.emit(result.result(TOOL, result.OK, summary, items=items, metrics=metrics))
+            return result.emit(result.stopped(TOOL, "unknown", detail, items=items, metrics=metrics, warnings=notes))
+    return result.emit(result.result(TOOL, result.OK, summary, items=items, metrics=metrics, warnings=notes))
