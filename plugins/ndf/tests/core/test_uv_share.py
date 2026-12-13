@@ -55,6 +55,7 @@ class Runner:
 def test_share_runs_frozen_sync_with_the_same_filesystem_cache(tree, tmp_path, monkeypatch):
     """既定のキャッシュが同じファイルシステムなら、`UV_CACHE_DIR` を渡さずに worktree の根で `uv sync --frozen` を打つ。"""
     monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", "/elsewhere")
+    monkeypatch.delenv("UV_CACHE_DIR", raising=False)  # CI のランナー（setup-uv）が設定している
     run = Runner(str(tmp_path / "cache"))
     got = uv_share.sync_venv(tree, run)
     cmd, kw = run.sync_call
