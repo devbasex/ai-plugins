@@ -49,6 +49,10 @@
           "type": "boolean",
           "description": "何も進めず、記録から Issue ごとの進み具合を出す。流している途中に別のプロセスから打てる。Issue を省けば全件"
         },
+        "--stop": {
+          "type": "boolean",
+          "description": "別のプロセスが流している Issue の AI・検査・起動し直しを止める。同じ番号でもう一度実行すると止まった工程から続く"
+        },
         "--detach": {
           "type": "boolean",
           "description": "会話と分離した tmux のセッションの中で動かし、すぐに戻る。tmux が必要"

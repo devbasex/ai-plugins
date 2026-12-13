@@ -4,6 +4,7 @@
     ndf run --report [<Issue の番号>...]
     ndf run --status [<Issue の番号>...]
     ndf run <Issue の番号>... --detach   # 会話と分離した tmux のセッションの中で動かし、すぐに戻る（#5855）
+    ndf run --stop <Issue の番号>...      # 流している Issue を止める（#5874）
 
 AI は起動するたびに中継のアカウントの登録簿から起動先を選び直し、利用上限に当たれば替え先で実行し直す（`--account` で明示の名前を先に置く。#5857）。
 始めに Issue ごとにモードを決め、その工程の定義で進める（初期開発のフェーズなら prototype、ほかは AI が hotfix・light・standard・strict から選ぶ）。
@@ -22,6 +23,9 @@ AI が満たせなかった受け入れ条件を返すと、PR はマージし�
 工程の境目で NDF の導入に新しいバージョンがあれば、新しい工程を始めずに止まり、終了コードの表の `relaunch` で終わる（#5856）。
 結果は `stopped`（`cause.kind` が `relaunch`）で、バージョンと新しい `bin/ndf` を `metrics.relaunch` に返す。`--detach` の繰り返しは
 その `bin/ndf` で同じ引数で起動し直し、外から直接打った `ndf run` では、起動し直すかを呼んだ側が決める。
+`--stop` は、別のプロセスが流している Issue に止める求めを書いてその子の組を止め、流している側が止まりを記録するのを待って返す（`halt`）。
+止めた Issue の記録は `stopped_by_user` で、同じプロセスのほかの Issue は続く。`--detach` のセッションからは番号を外し、Issue が残らなければ閉じる。
+動いていない番号には何もせず、items の `result` の `not_running` で知らせる。同じ番号でもう一度実行すると、止まった工程から続く。
 """
 
 from __future__ import annotations
@@ -29,6 +33,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import os
+import socket
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -38,7 +43,7 @@ from ndf import cli
 from ndf.adapters import git, github
 from ndf.contracts import result
 from ndf.core import places
-from ndf.domains.run import children, detach, flow, record, report, steps
+from ndf.domains.run import children, detach, flow, halt, record, report, steps
 from ndf.domains.run.outside import Outside
 from ndf.domains.worktree import sweep
 
@@ -70,6 +75,10 @@ def _parser() -> argparse.ArgumentParser:
         "--status", action="store_true",
         help="何も進めず、記録から Issue ごとの進み具合を出す。流している途中に別のプロセスから打てる。Issue を省けば全件",
     )  # fmt: skip
+    p.add_argument(
+        "--stop", action="store_true",
+        help="別のプロセスが流している Issue の AI・検査・起動し直しを止める。同じ番号でもう一度実行すると止まった工程から続く",
+    )  # fmt: skip
     p.add_argument("--detach", action="store_true", help="会話と分離した tmux のセッションの中で動かし、すぐに戻る。tmux が必要")
     # --detach の tmux の中の繰り返しが、繰り返しのマーカーのファイルを添えて打つ
     p.add_argument("--detached", metavar="マーカー", help=argparse.SUPPRESS)
@@ -99,6 +108,8 @@ def _run_all(
     for job in (j for j in jobs if j.number in busy):  # 同じ Issue を 2 つのプロセスで進めない
         job.data = {**job.data, "status": flow.STOPPED, "reason": f"別のプロセス（pid {job.data['pid']}）が進めている"}
     busy |= _stop_previous_children([j for j in jobs if j.number not in busy], folder)
+    for job in (j for j in jobs if j.number not in busy):  # もう一度実行した Issue は、前の --stop の求めを残さない
+        halt.withdraw_request(folder, job.number)
     pool = ThreadPoolExecutor(max_workers=concurrency or workflow["concurrency"])
     with children.handling_signals():  # SIGTERM・SIGHUP を受けたら、起動した子を止めてから終わる
         _advance_all(pool, jobs, busy)
@@ -188,6 +199,60 @@ def _progress(numbers: list[int], main: Path) -> int:
     return result.emit(result.result(TOOL, result.OK, summary, items=items, metrics=metrics), columns=report.STATUS_COLUMNS)
 
 
+def _stop_issues(numbers: list[int], main: Path) -> int:
+    """別のプロセスが流している Issue を止める。動いていない番号には何もせず、結果の items で知らせる。"""
+    folder = places.resolve("ndf-run", main)
+    found = {d["issue"]: d for d in report.issue_records(folder, numbers)}
+    items: list[dict[str, Any]] = []
+    asked: list[int] = []
+    emptied: set[str] = set()
+    for number in dict.fromkeys(numbers):
+        data = found.get(number)
+        left = detach.drop_issue(folder, os.environ, number)  # 起動し直しで進め直さない
+        emptied |= {s.name for s in left if not s.issues}
+        if data is None or not report.busy_elsewhere(data):
+            items.append(halt.stop_item(number, halt.NOT_RUNNING, f"動いていない（状態: {halt.state_of(data)}）ので何もしていない"))
+        elif data.get("host") != socket.gethostname():
+            items.append(halt.stop_item(number, halt.REFUSED, f"別のホスト {data.get('host')} で動いていて、ここからは止められない"))
+        else:
+            halt.request(folder, number)
+            asked.append(number)
+    until = halt.wait_end()
+    for number in asked:
+        items.append(_await_halt(folder, number, until))
+    notes = [
+        f"tmux のセッション {name} を閉じられなかった"
+        for name in sorted(emptied)
+        if not detach.close_emptied(folder, os.environ, name, until)
+    ]
+    done = sum(1 for i in items if i["result"] == halt.USER_STOP)
+    summary = f"{len(items)} 件のうち {done} 件を止めた"
+    metrics = {"issues": len(items), halt.USER_STOP: done}
+    if any(i["result"] == halt.REFUSED for i in items):
+        return result.emit(result.stopped(TOOL, "precondition", summary, items=items, metrics=metrics, warnings=notes))
+    return result.emit(result.result(TOOL, result.OK, summary, items=items, metrics=metrics, warnings=notes))
+
+
+def _await_halt(folder: Path, number: int, until: float) -> dict[str, Any]:
+    """Issue `number` の子の組を止めながら、流している側が止まりを記録するのを `until` まで待ち、結果の items の 1 件を返す。"""
+    pids: list[int] = []
+
+    def settled() -> bool:
+        pids.extend(children.stop_recorded(folder, number))  # 求めを読む前に起動された子も止める
+        [data] = report.issue_records(folder, [number])
+        return not report.busy_elsewhere(data)
+
+    if not halt.wait_until(settled, until):
+        return halt.stop_item(
+            number, halt.REQUESTED, "止める求めを書いたが、待ちの上限までに止まりを確かめられない。次の工程の境目で止まる", pids
+        )
+    [data] = report.issue_records(folder, [number])
+    if data.get("status") == halt.USER_STOP:
+        return halt.stop_item(number, halt.USER_STOP, halt.REASON, pids)
+    halt.withdraw_request(folder, number)
+    return halt.stop_item(number, halt.NOT_RUNNING, f"止める前に終わった（状態: {halt.state_of(data)}）", pids)
+
+
 def _detach(argv: list[str], numbers: list[int], main: Path) -> int:
     """会話と分離した専用の tmux のサーバーの中の繰り返しで `ndf run <argv>`（`--detach` を除く）を動かし、すぐに戻る。"""
     missing = detach.tmux_missing(os.environ)
@@ -219,6 +284,15 @@ def _relaunch_stop(
     return result.emit(result.stopped(TOOL, "relaunch", detail, items=items, metrics={**metrics, "relaunch": moved}, warnings=notes))
 
 
+def _inside_detached(args: argparse.Namespace) -> Optional[int]:
+    """`--detach` の繰り返しが起動した回: `--stop` でマーカーから外した Issue を進めず、ログインを確かめる。進めてよければ None。"""
+    listed = detach.still_listed(Path(args.detached), args.issues)
+    if args.issues and not listed:
+        return result.emit(result.stopped(TOOL, "incomplete", "--stop で止めた Issue だけが残り、進める Issue が無い"))
+    args.issues = listed
+    return _login_stop()
+
+
 def _login_stop() -> Optional[int]:
     """tmux の中の claude がログインしていなければ、どの Issue も始めずに止まる。していれば None。"""
     problem = detach.login_problem(os.environ)
@@ -244,15 +318,27 @@ def _answer_of(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Opt
     return answer
 
 
+def _aside(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Optional[int]:
+    """Issue を進めない口（`--status`・`--report`・`--stop`）なら行って終了コードを返す。どれでもなければ None。"""
+    if args.status or args.report:
+        return (_progress if args.status else _report)(args.issues, places.main_dir(Path.cwd()))
+    if not args.stop:
+        return None
+    if not args.issues:
+        parser.error("--stop には止める Issue の番号を渡す")
+    return _stop_issues(args.issues, places.main_dir(Path.cwd()))
+
+
 def _main_body(argv: list[str]) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
-    if args.status or args.report:
-        return (_progress if args.status else _report)(args.issues, places.main_dir(Path.cwd()))
+    aside = _aside(parser, args)
+    if aside is not None:
+        return aside
     answer = _answer_of(parser, args)
     main_dir = places.main_dir(Path.cwd())
-    # 分離して動かす（--detach）か、その tmux の中でログインを確かめる（--detached）
-    early = _detach(argv, args.issues, main_dir) if args.detach else _login_stop() if args.detached else None
+    # 分離して動かす（--detach）か、その tmux の中で止めた Issue を外してログインを確かめる（--detached）
+    early = _detach(argv, args.issues, main_dir) if args.detach else _inside_detached(args) if args.detached else None
     if early is not None:
         return early
     notes = _sweep(main_dir)

@@ -16,6 +16,7 @@ AI を起動したアカウントは工程と一緒に記録の `accounts` へ�
 `upgrades` に残す（#5856）。呼んだ側（`cli`）は終了コードの表の `relaunch` で終わり、`--detach` の繰り返しが新しいバージョンで起動し直す。
 この確かめは DBOS の patch（`PATCH`）の後ろに置き、確かめを入れる前の形で記録した実行の回復では行わない。
 記録の形を読めない（工程の定義に無い工程・読めないモード・値の型の違い）なら、続けずに理由を記録して止まる。
+工程の境目・直す工程の前・工程が失敗したときに、外から止める求め（`ndf run --stop`。`halt`）を読み、あれば記録を `stopped_by_user` にして止まる（#5874）。
 """
 
 from __future__ import annotations
@@ -31,13 +32,15 @@ from typing import Any, Callable, Optional
 from ndf import contracts
 from ndf.core import durable_calls, durable_locks
 from ndf.domains.relay import account_registry
-from ndf.domains.run import children, record, upgrade
+from ndf.domains.run import children, halt, record, upgrade
 from ndf.domains.run.outside import Conflict, Failed, Outside
 
 # 止まった結果の文で承認の打ち方を示すときに添える。会話の AI がうっかり承認を書かないため（#5851）
 ANSWER_HINT = "利用者が回答した後にだけ --approve（却下なら --reject <理由>）を添える"
 # 記録の状態と結果の items の result。PARTIAL は結果だけで使い、マージしたが満たしていない受け入れ条件が残り Issue を開いたまま残したもの
 DONE, STOPPED, RUNNING, WAITING, PARTIAL = "done", "stopped", "running", "waiting", "partial"
+# 人が `ndf run --stop` で止めた（失敗・異常終了の `stopped`・`lost` と見分ける。#5874）
+USER_STOP = halt.USER_STOP
 Action = Callable[["Job", Mapping[str, Any], Optional[str]], None]
 # 工程の境目でバージョンを確かめる処理の DBOS の patch の名前（#5856）
 PATCH = "run-relaunch"
@@ -87,6 +90,10 @@ class Relaunch(Exception):
 
 class Unreadable(Exception):
     """記録の形を読めない。続けずに止まる。"""
+
+
+class Halted(Exception):
+    """外から `ndf run --stop` で止める求めがある。新しい工程を始めずに止まる。"""
 
 
 def record_problem(data: Mapping[str, Any], workflow: Mapping[str, Any]) -> Optional[str]:
@@ -228,6 +235,9 @@ def _run(job: Job, choose: Callable[[Job, Mapping[str, Any]], str], actions: Map
             _record_stop(job, exc)
             return
         job.save(mode=mode, step=None)
+        if halt.requested(job.folder, job.number):  # もう一度実行すると、決めたモードの最初の工程から進む
+            _record_stop(job, Halted())
+            return
     try:
         workflow = load(job.data["mode"])
     except Exception as exc:  # noqa: BLE001 ファイル: 記録のモードの定義がこのバージョンに無い・読めない
@@ -262,6 +272,11 @@ def _drive_from(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Act
 
 
 def _record_stop(job: Job, exc: Exception) -> None:
+    if isinstance(exc, Halted) or halt.requested(job.folder, job.number):  # 止める求めで子が止まって工程が失敗したのも、人が止めたとする
+        job.save(status=USER_STOP, reason=halt.REASON)
+        halt.withdraw_request(job.folder, job.number)
+        job.say(f"止まった（{job.data.get('step')}）: {halt.REASON}")
+        return
     if isinstance(exc, Unreadable):
         reason = (
             f"記録の形を読めないので続けない（NDF {upgrade.OWN_VERSION}）: {exc}。記録を書いたバージョンの NDF で続けるか、記録を確かめる"
@@ -270,6 +285,12 @@ def _record_stop(job: Job, exc: Exception) -> None:
         reason = exc.reason if isinstance(exc, Failed) else f"{type(exc).__name__}: {exc}"
     job.save(status=STOPPED, reason=reason)
     job.say(f"止まった（{job.data.get('step')}）: {reason}")  # 読めない記録は工程を持たないことがある
+
+
+def _check_halt(job: Job) -> None:
+    """外から止める求め（`ndf run --stop`）があれば `Halted` を上げる。"""
+    if halt.requested(job.folder, job.number):
+        raise Halted()
 
 
 def _check_version(job: Job, watch: bool) -> None:
@@ -286,6 +307,7 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
     used = {"repair": 0, "conflict": 0}  # 直した回数と、衝突を解いた回数
     watch = durable_calls.patched(PATCH)  # 確かめを入れる前の形で記録した実行の回復では偽
     while True:
+        _check_halt(job)
         _check_version(job, watch)
         step = steps[job.data["step"]]
         job.say(step["label"])
@@ -305,6 +327,7 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
             continue
         except Failed as failed:
             kind = "conflict" if isinstance(failed, Conflict) and "conflict" in step else "repair"
+            _check_halt(job)  # 止める求めで子が止まった失敗を直しに回さない
             if failed.log is None or kind not in step:
                 raise
             limit = workflow["conflicts" if kind == "conflict" else "repairs"]
