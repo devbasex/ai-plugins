@@ -2,6 +2,7 @@
 covers:
   - "plugins/ndf/src/ndf/domains/run/**"
   - "plugins/ndf/contracts/workflow/run/**"
+  - "plugins/ndf/tests/domains/run/**"
 ---
 
 # Issue からマージ・リリースまでの自動開発
@@ -81,7 +82,7 @@ flowchart LR
 1. 今のバージョンの版上げの PR がマージ済みで、GitHub Release がまだ無い → CD を待つ
 2. 次のバージョンの PR が開いている → CI を待つ
 3. 今のバージョンの後に入った PR が無い → 何も作らず今のバージョンを返す
-4. ほか → 一時の作業場所でバージョンを書き、変更点を本文とコミットに載せた PR を作る
+4. ほか → 一時の作業場所でバージョンを書き、変更点を本文とコミットに載せた PR を作る。設定の段階 `report` の手順の出力も本文に載せる（[設定の手順](release.md#設定の手順ndfreleasejson)）
 
 その後、必須のチェックを待ってマージし、CD がタグと GitHub Release を作るまで待つ。CD の実行が失敗していれば待たずに止まる。バージョンの保存先、変更点の組み方、CD の側の仕事は [バージョンのリリース](release.md) にある。
 

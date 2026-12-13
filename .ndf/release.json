@@ -8,6 +8,13 @@
       "command": ["python3", "scripts/sync-version-mentions.py", "--root", "."],
       "writes": ["README.md", "docs/versioning-and-distribution.md", "plugins/ndf/README.md", ".claude-plugin/marketplace.json", "plugins/playwright-kit/plugin.json", "plugins/ndf/.claude-plugin/plugin.json", "plugins/ndf/.codex-plugin/plugin.json", "plugins/playwright-kit/.claude-plugin/plugin.json"],
       "timeout_seconds": 300
+    },
+    {
+      "name": "ベンチマークのリポジトリと照らす",
+      "stage": "report",
+      "command": ["python3", "scripts/check-benchmark-repos.py", "--root", "."],
+      "writes": [],
+      "timeout_seconds": 600
     }
   ]
 }

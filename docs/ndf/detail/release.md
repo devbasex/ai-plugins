@@ -8,6 +8,9 @@ covers:
   - "plugins/ndf/skills/deploy/**"
   - "plugins/ndf/skills/cherry-pick-pr/**"
   - "plugins/ndf/tests/domains/release/**"
+  - "scripts/benchmark-repos.json"
+  - "scripts/check-benchmark-repos.py"
+  - "scripts/tests/test_check_benchmark_repos.py"
 ---
 
 # バージョンのリリース
@@ -64,6 +67,19 @@ sequenceDiagram
 ### 変更点
 
 変更点は、含む PR の本文から組む。バージョンを上げる PR の本文と、バージョンを上げるコミットの行 `Ndf-Notes`（変更点の SHA-256）の両方に同じブロックから書く。CD は本文のブロックを GitHub Release の本文にし、コミットの値と違えば公開しない。PR の本文が後から書き換えられても、照らせば気づける。理由は [設計書](../design.md#変更点は-pull-request-の本文から作る) にある。
+
+### 設定の手順（`.ndf/release.json`）
+
+リポジトリごとに要る作業は、`.ndf/release.json` の `steps` に段階を付けて書く。段階は `production`（本番の組み立て）・`dev`（開発版の組み立て）・`verify`（リリース後のテスト）・`report`（版上げの PR に載せる報告）の 4 つである。どれも認証の値を消した環境で流す。
+
+`report` は `ndf run --release` が、バージョンを書いて送った後の一時の作業場所で流し、標準出力を版上げの PR の本文の変更点の後に載せる。ほかの段階と違い、失敗してもリリースを止めず、失敗したことを本文に載せる。報告は人が読んで判断する材料であり、リリースの可否を決めるものではないからである。送った後に流すので、手順が書いたファイルはコミットに入らない。
+
+ai-plugins は `report` に、ベンチマークのリポジトリ（[開発指針](../../development-guideline.md#ndf-を使うリポジトリベンチマーク)）との照合を置いている。`scripts/check-benchmark-repos.py` が、一覧（`scripts/benchmark-repos.json`）の各リポジトリの既定ブランチから `.ndf/`・`.claude/`・`CLAUDE.md`・`AGENTS.md` だけを浅く取り、次を新しい NDF と照らして表にする。
+
+- `.ndf/` の直下の JSON が、NDF の保存先の表にある設定で、そのスキーマに通るか
+- 文書が指す `ndf:<名前>`・`plugins/ndf/skills/<名前>`・`ndf <サブコマンド>` が NDF にあるか
+
+食い違いと読めなかったリポジトリは載せるだけで、終了コードは 0 にする。機能を消す変更がベンチマークを壊していないかを、リリースのたびに人が見られるようにするためで、止める判断は人に残す。
 
 ### 公開（CD）
 
