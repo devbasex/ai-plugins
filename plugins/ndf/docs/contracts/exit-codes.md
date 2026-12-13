@@ -19,6 +19,7 @@
 | `pause` | 20〜29 | gate | 判断待ち |
 | `deps_missing` | 69 | stopped | 依存の欠け |
 | `infra_wait` | 75 | stopped | 一時的な失敗・基盤待ち |
+| `relaunch` | 76 | stopped | バージョンを探し直して起動し直す（ndf run --detach の繰り返しが読む） |
 
 ## 停止理由
 

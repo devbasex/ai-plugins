@@ -30,17 +30,20 @@ class Done(NamedTuple):
 
 
 class Tmux:
-    """`runner` は `subprocess.run` と同じ形の関数（テストで差し替える）。"""
+    """`runner` は `subprocess.run` と同じ形の関数（テストで差し替える）。`socket` は `-L` のソケットの名前（`ndf run --detach` は打つごとに別の名前）。"""
 
-    def __init__(self, environ: Mapping[str, str], timeout: float, runner: Any = subprocess.run):
+    def __init__(self, environ: Mapping[str, str], timeout: float, runner: Any = subprocess.run, socket: str = SOCKET):
         self.exe = environ.get("NDF_RELAY_TMUX") or "tmux"
         self.timeout = timeout
         self.runner = runner
+        self.socket = socket
 
     def _run(self, args: Sequence[str], env: Optional[Mapping[str, str]] = None) -> Done:
         extra = {"env": dict(env)} if env is not None else {}
         try:
-            done = self.runner([self.exe, "-L", SOCKET, *args], capture_output=True, text=True, timeout=self.timeout, check=False, **extra)
+            done = self.runner(
+                [self.exe, "-L", self.socket, *args], capture_output=True, text=True, timeout=self.timeout, check=False, **extra
+            )
         except (OSError, subprocess.TimeoutExpired) as exc:
             return Done(False, f"tmux を打てない: {exc}")
         detail = (done.stderr or done.stdout).strip()[-300:]

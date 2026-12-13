@@ -44,6 +44,13 @@
         "--status": {
           "type": "boolean",
           "description": "何も進めず、記録から Issue ごとの進み具合を出す。流している途中に別のプロセスから打てる。Issue を省けば全件"
+        },
+        "--detach": {
+          "type": "boolean",
+          "description": "会話と分離した tmux のセッションの中で動かし、すぐに戻る。tmux が必要"
+        },
+        "--detached": {
+          "type": "boolean"
         }
       }
     }
