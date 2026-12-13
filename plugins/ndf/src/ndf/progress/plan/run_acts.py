@@ -200,6 +200,8 @@ RELEASE_READY = "release_ready"
 # 最後の行の終わりの後の一覧の作り直しが済んでいないことの知らせ（中身は launch_failed と同じ形で、知らせのキーは `relist:<番号>`）
 RELIST_PENDING = "relist_pending"
 RELIST_PREFIX = "relist:"
+# ディスクの空きが下限を下回り、行を始める起動を待たせていることの知らせ（リクエストの中身の kind と知らせのキーの両方。#5008）
+DISK_LOW = "disk_low"
 
 
 @dataclass(frozen=True)
@@ -300,8 +302,15 @@ class Settle:
 
 
 @dataclass(frozen=True)
+class CloseDisk:
+    """開いている `disk_low` のリクエストを、空きの待ちが無くなったので閉じる手（#5008）。"""
+
+
+@dataclass(frozen=True)
 class Touches:
     """レーンの触る場所の観測を 1 周打つ手（#4295）。"""
 
 
-Act = Union[Observe, Launch, Leave, Complete, Assign, Report, Withdraw, Deliver, Release, Order, Lift, Assemble, Settle, Touches, Sleep]
+Act = Union[
+    Observe, Launch, Leave, Complete, Assign, Report, Withdraw, CloseDisk, Deliver, Release, Order, Lift, Assemble, Settle, Touches, Sleep
+]

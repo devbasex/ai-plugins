@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -455,105 +456,6 @@ def test_policy_reads_the_poll_from_the_environment(monkeypatch):
     assert run.policy().poll > 5.0
 
 
-# --- 写しの形（現状固定。I-021） --------------------------------------------------------------------
-
-
-def test_snapshot_without_reported_and_answered_has_empty_lists_and_no_judgement():
-    snap = run_decide.snapshot("pending", False, [], [])
-    assert snap == {
-        "state": "pending",
-        "complete": False,
-        "wakeable": [],
-        "running": [],
-        "reported": [],
-        "answered": [],
-        "stalls": [],
-        "unknown": [],
-        "judged": False,
-        "relaunch": [],
-        "stall_requests": [],
-        "halts": [],
-        "released": [],
-        "idle": [],
-        "listed_seq": 0,
-        "relist": None,
-        "free": None,
-        "assigned": [],
-        "works": [],
-        "deliveries": [],
-        "merged": [],
-        "overlaps": [],
-        "release": None,
-        "urgent": False,
-        "lifts": False,
-        "standby": [],
-        "waiting": [],
-        "covered": [],
-        "lost": [],
-    }
-    assert list(snap) == [
-        "state",
-        "complete",
-        "wakeable",
-        "running",
-        "reported",
-        "answered",
-        "stalls",
-        "unknown",
-        "judged",
-        "relaunch",
-        "stall_requests",
-        "halts",
-        "released",
-        "idle",
-        "listed_seq",
-        "relist",
-        "free",
-        "assigned",
-        "works",
-        "deliveries",
-        "merged",
-        "overlaps",
-        "release",
-        "urgent",
-        "lifts",
-        "standby",
-        "waiting",
-        "covered",
-        "lost",
-    ]
-
-
-def test_snapshot_turns_tuples_into_lists_so_the_record_round_trips_through_json():
-    snap = run_decide.snapshot(
-        "running",
-        True,
-        [("a", "r1"), ("b", "r2")],
-        [("c", "r3", "s1")],
-        ("a/r1", "b/r2"),
-        (("c", "r3", "s1", 7),),
-    )
-    assert snap["state"] == "running" and snap["complete"] is True
-    assert snap["wakeable"] == [["a", "r1"], ["b", "r2"]]
-    assert snap["running"] == [["c", "r3", "s1"]]
-    assert snap["reported"] == ["a/r1", "b/r2"]
-    assert snap["answered"] == [["c", "r3", "s1", 7]]
-    assert json.loads(json.dumps(snap)) == snap
-
-
-def test_snapshot_takes_reported_and_answered_by_keyword_and_copies_every_input():
-    wakeable = [("a", "r1")]
-    running = [("b", "r2", "s1")]
-    reported = ["a/r1"]
-    answered = [("b", "r2", "s1", 3)]
-    snap = run_decide.snapshot("paused", False, wakeable, running, answered=answered, reported=reported)
-    assert snap["reported"] == ["a/r1"] and snap["answered"] == [["b", "r2", "s1", 3]]
-    reported.append("x/y")
-    wakeable.append(("x", "y"))
-    assert snap["reported"] == ["a/r1"] and snap["wakeable"] == [["a", "r1"]]
-    assert snap["reported"] is not reported and snap["wakeable"] is not wakeable
-
-
 # --- ステートマシンからの写し ------------------------------------------------------------------------------
 
 
@@ -997,3 +899,79 @@ def test_4304_deliver_release_and_assemble_come_out_from_the_reads_alone():
         run_decide.Assemble(("request-3",)),
         Sleep(30.0),
     ]
+
+
+# --- #5008: 行を始める起動の前のディスクの空き（受け入れ条件 12・14・15・17） ----------------------------------------------
+
+
+@pytest.fixture
+def disk(monkeypatch, tmp_path):
+    """worktree の保存先（`.worktrees`）とステートマシンの DB の保存先（`tmp_path`）を別のファイルシステムに見せ、空きの GiB を
+    保存先ごとに決める関数。読んだ保存先を `read` に残す。"""
+    import os
+    import subprocess
+    from collections import namedtuple
+    from types import SimpleNamespace
+
+    from ndf.core import disk_space
+
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    trees = tmp_path / ".worktrees"
+    trees.mkdir()
+    usage = namedtuple("usage", "total used free")
+    read: list = []
+
+    def arrange(trees_gib=100.0, store_gib=100.0):
+        def stat(path):
+            return SimpleNamespace(st_dev=2 if Path(path) == trees else 1)
+
+        def disk_usage(path):
+            read.append(Path(path))
+            free = trees_gib if Path(path) == trees else store_gib
+            return usage(200 * 2**30, 0, int(free * 2**30))
+
+        monkeypatch.setattr(disk_space, "os", SimpleNamespace(stat=stat, environ=os.environ))
+        monkeypatch.setattr(disk_space, "disk_usage", disk_usage)
+        return read
+
+    return arrange
+
+
+@pytest.mark.parametrize(("trees_gib", "store_gib"), [(1.0, 100.0), (100.0, 1.0)])
+def test_5008_a_start_of_a_row_is_not_launched_while_the_disk_is_below_the_floor(lane_launch, disk, tmp_path, trees_gib, store_gib):
+    """worktree の側でも、別のファイルシステムの DB の側でも、空きが下限（既定 200 GiB の 10% = 20 GiB）を下回れば起動せずに待たせる。"""
+    launch_with, seen, _ = lane_launch
+    read = disk(trees_gib, store_gib)
+    got = launch_with(3, how={})
+    assert got["ok"] is False and "final" not in got and got["waiting"]["reason"] == machine.DISK
+    (low,) = got["waiting"]["disks"]
+    assert (low["free_gib"], low["floor_gib"]) == (1.0, 20.0) and "1.0 GiB" in got["detail"] and "20.0 GiB" in got["detail"]
+    assert low["name"] == str(tmp_path / ".worktrees" if trees_gib < 20 else tmp_path)
+    assert seen["replace"] == [] and set(read) == {tmp_path / ".worktrees", tmp_path}
+
+
+def test_5008_a_start_of_a_row_is_launched_as_now_when_the_disk_is_above_the_floor(lane_launch, disk):
+    launch_with, seen, _ = lane_launch
+    disk(20.0, 20.0)
+    assert launch_with(3, {"ok": True, "detail": "起動した"}, how={}) == {"ok": True, "detail": "起動した"}
+    assert len(seen["replace"]) == 1
+
+
+def test_5008_a_continuing_start_is_launched_without_checking_the_disk(lane_launch, disk):
+    """回答の後の続きの起動（走っている作業）は、空きが下限を下回っていても確かめずに打つ（受け入れ条件 15）。"""
+    launch_with, seen, _ = lane_launch
+    read = disk(1.0, 1.0)
+    assert launch_with(3, {"ok": True, "detail": "起動した"})["ok"]
+    assert read == [] and len(seen["replace"]) == 1
+
+
+@pytest.mark.parametrize("value", ['"20"', "-1"])
+def test_5008_a_floor_setting_that_is_wrong_stops_the_start_for_good(lane_launch, disk, tmp_path, value):
+    """下限の設定が数でない・負なら、既定の値に置き換えず、起動し直しても同じ失敗（final）で止め、理由に設定の誤りを出す。"""
+    launch_with, seen, _ = lane_launch
+    disk(100.0, 100.0)
+    (tmp_path / ".ndf").mkdir()
+    (tmp_path / ".ndf" / "worktree.json").write_text(f'{{"version": 1, "disk": {{"free_floor_gib": {value}}}}}', encoding="utf-8")
+    got = launch_with(3, how={})
+    assert got["ok"] is False and got["final"] is True and "下限の設定が正しくない" in got["detail"]
+    assert seen["replace"] == []

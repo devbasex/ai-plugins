@@ -1,0 +1,9 @@
+{
+  "summary": "ディスクの空きの下限の既定（#5008）。ファイルシステムの大きさに ratio を掛けた値を min_gib 以上・max_gib 以下に収める。.ndf/worktree.json の disk.free_floor_gib があればそちらを使う",
+  "ratio": 0.1,
+  "min_gib": 5,
+  "max_gib": 20,
+  "read_by": [
+    "ndf.core.disk_space"
+  ]
+}

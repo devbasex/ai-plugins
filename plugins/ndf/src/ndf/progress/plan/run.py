@@ -48,6 +48,8 @@
 - PR のマージの記録があるスプリントの作業は、触る場所を計画の検査の I13 の比較から外す（`touches_released`。#4304 の I6）。
   数えるのは、工程「Pull Request」のステップ `pr-merge` かデプロイのステップ `release` の結果の `metrics.merge` が
   `merged`・`already` の記録で、直近の工程の開き直しより後のものだけである。外した後に開き直された作業は比較へ戻す（`touches_restored`）
+- 行を始める起動は、ディスクの空きが下限を下回っていれば起動せずに待たせ、`disk_low` のリクエストで知らせる。空きが戻って起動を
+  打ち終えたら閉じる（`run_disk`。#5008）。続きの起動と止める手は確かめない
 - 起動の最初に `NDF_LANES_RUN` を置き、耐久ワークフローが起動する子のプロセスへ書き手のマーカーを受け継がせる（決定 23）
 """
 
@@ -79,6 +81,7 @@ from ndf.progress.plan import (
     release_shared,
     run_assemble,
     run_decide,
+    run_disk,
     run_order,
     run_resume,
     run_seat,
@@ -90,6 +93,7 @@ from ndf.progress.plan.run_merged import _live, last_moved, merged_rows
 from ndf.progress.plan.run_decide import (
     Assemble,
     Assign,
+    CloseDisk,
     Complete,
     Deliver,
     Done,
@@ -121,6 +125,7 @@ POLL_ENV = "NDF_PARALLEL_POLL"
 LAUNCH_FAILED, LANE_STALLED, HALT_FAILED = run_decide.LAUNCH_FAILED, run_decide.LANE_STALLED, run_decide.HALT_FAILED
 DELIVERY_FAILED = run_decide.DELIVERY_FAILED
 RELIST_PENDING = run_decide.RELIST_PENDING
+DISK_LOW = run_decide.DISK_LOW
 # リクエストの中身で、知らせのキーを持つ項目（知らせの kind → 項目）と、リクエストの理由。返送できない知らせのキーは
 # 返送の対象のリクエストのキーで、返送の対象の選び方（`deliver.pending`）が同じ項目を読む
 NOTICE_FIELDS = {
@@ -129,6 +134,7 @@ NOTICE_FIELDS = {
     HALT_FAILED: "halt",
     DELIVERY_FAILED: delivery.DELIVERY_FIELD,
     RELIST_PENDING: "relist",
+    DISK_LOW: "disk",
 }
 NOTICE_REASONS = {
     LAUNCH_FAILED: "レーン {} を起動できない",
@@ -136,6 +142,7 @@ NOTICE_REASONS = {
     HALT_FAILED: "終わったレーン {} のラッパーを止められない",
     DELIVERY_FAILED: "レーン {} へ回答を返送できない",
     RELIST_PENDING: "最後の行の後の一覧の作り直しが済んでいない",
+    DISK_LOW: "ディスクの空きが下限を下回り、レーンの起動を待たせている",
 }
 REPORT_ACTOR = model.WORKFLOW_ACTOR
 # 切り離した `ndf lanes run` の出力を足していく、計画の記録の保存先の中のファイル
@@ -573,7 +580,7 @@ def launch_lane(spec: dict[str, Any], lane_name: str, row: str, how: dict[str, A
             return skipped
     where = machine.indexed_place(spec)
     if not act.continues:
-        return machine.admitted(own, wrapper, lambda: launch.wrappers(), go, where, starts=True)
+        return _after_disk(spec, lane_name, lambda: machine.admitted(own, wrapper, lambda: launch.wrappers(), go, where, starts=True))
     # 動いているレーンの続き（中止・回答の後の next・/goal の入れ直し）は、行を始めた起動の席を使い、上限で待たせない
     if act.resume is None:
         chosen = launch.installed_entry(Path(spec["cwd"]))
@@ -584,6 +591,15 @@ def launch_lane(spec: dict[str, Any], lane_name: str, row: str, how: dict[str, A
         except launch.Unsupported as exc:
             return {"ok": False, "final": True, "detail": str(exc)}
     return run_seat.continue_launch(functools.partial(go, chosen=chosen), own, wrapper, lambda: where, act.recovery)
+
+
+def _after_disk(spec: dict[str, Any], lane_name: str, start: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    """行を始める起動の前にディスクの空きを確かめ（`run_disk.disk_wait`）、待たせるか止めるならその結果、よければ `start` の結果を
+    返す。空きを読めなかったことは `run.log` に残す（#5008）。"""
+    waited, logs = run_disk.disk_wait(spec, lane_name)
+    for line in logs:
+        _append_run_log(spec, line, "ディスクの空きを読めないこと")
+    return start() if waited is None else waited
 
 
 def _recovery_reason(act: Launch) -> str:
@@ -598,14 +614,19 @@ def _recovery_reason(act: Launch) -> str:
 def _log_recovery(spec: dict[str, Any], lane_name: str, name: str, row: str, work: str, reason: str) -> None:
     """起動し直したレーンを、計画の記録の保存先の `run.log` へ 1 行残す（#4575 の非機能の運用・保守性）。書けなければ標準エラーに
     警告して続ける（起動は済んでいる）。"""
-    line = f"ndf lanes: レーン {lane_name} を起動し直した（ラッパー {name}・作業 {row}・続ける作業 {work}・理由 {reason}）\n"
+    line = f"ndf lanes: レーン {lane_name} を起動し直した（ラッパー {name}・作業 {row}・続ける作業 {work}・理由 {reason}）"
+    _append_run_log(spec, line, "起動し直し")
+
+
+def _append_run_log(spec: dict[str, Any], line: str, what: str) -> None:
+    """計画の記録の保存先の `run.log` へ 1 行足す。書けなければ標準エラーに警告して続ける。"""
     try:
         where = record_dir(Path(spec["cwd"]), spec["plan"])
         where.mkdir(parents=True, exist_ok=True)
         with (where / RUN_LOG).open("a", encoding="utf-8") as log:
-            log.write(line)
+            log.write(line + "\n")
     except (OSError, places.PlaceError) as exc:
-        print(f"ndf lanes: 起動し直しを {RUN_LOG} に残せない: {exc}", file=sys.stderr)
+        print(f"ndf lanes: {what}を {RUN_LOG} に残せない: {exc}", file=sys.stderr)
 
 
 def write_report(conn: Any, plan_id: str, notice: Report) -> str | None:
@@ -646,6 +667,13 @@ def withdraw(spec: dict[str, Any], request: str, lane_name: str) -> bool | None:
     """止まりの知らせを閉じる耐久ステップ（`withdraw_report`）。"""
     with _conn(spec) as conn:
         return withdraw_report(conn, spec["plan_id"], request, lane_name)
+
+
+@_busy_step
+def close_disk_low(spec: dict[str, Any]) -> bool | None:
+    """開いている `disk_low` を閉じる耐久ステップ（`run_disk.write_close_disk`。#5008）。"""
+    with _conn(spec) as conn:
+        return run_disk.write_close_disk(conn, spec["plan_id"], REPORT_ACTOR)
 
 
 def write_release(conn: Any, plan_id: str, act: Release) -> bool | None:
@@ -845,6 +873,7 @@ def _deliver_recorded(spec: dict[str, Any], act: Deliver) -> dict[str, Any]:
 # リクエストと触る場所を扱う手（手の型 → 耐久ステップを打つ関数）
 _REQUEST_STEPS: dict[type, Callable[[dict[str, Any], Any], Any]] = {
     Withdraw: lambda spec, act: withdraw(spec, act.request, act.lane),
+    CloseDisk: lambda spec, act: close_disk_low(spec),
     Deliver: _deliver_recorded,
     Release: lambda spec, act: release_touches(spec, act.lane, act.row, act.sprint_id, act.restore),
     Order: lambda spec, act: order_overlap(spec, act.request),
