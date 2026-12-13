@@ -23,7 +23,7 @@ PR マージ後の後始末を行う。**消すのはスクリプト（`ndf work
 
 ## 片付けの決まり
 
-何を・いつ消すかは `ndf worktree sweep` が決める（決まりの正本は `docs/development-guideline.md` の「置き場所・名前・片付けの決まり」）。
+何を・いつ消すかは `ndf worktree sweep` が決める（決まりの SSOT は `docs/development-guideline.md` の片付けの決まりのセクション）。
 
 | 対象 | 消す時点 |
 | --- | --- |
