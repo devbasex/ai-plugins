@@ -11,6 +11,7 @@ covers:
   - "plugins/ndf/skills/quality-gates/**"
   - "plugins/ndf/tests/adapters/test_ci.py"
   - "plugins/ndf/tests/adapters/test_ci_cli.py"
+  - "plugins/ndf/tests/adapters/test_ci_cli_watch_required.py"
 ---
 
 # テスト・CI・マージ
