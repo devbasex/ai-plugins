@@ -84,7 +84,7 @@ def test_minor_の版上げの質問が状態に出て_ask_で回答するとそ
     entry = done[0]["repos"][str(repo)]
     assert (entry["release"], entry["release_ask"]) == ("minor", None)  # 回答を受けて質問を外し、流している 1 が終わるのを待つ
     world.calls.clear()
-    world.states[1] = ("done", None)
+    world.states[1] = ("done", None, None)
     with capsys.disabled():
         plan.turn(folder, world)
     assert [c for c in world.calls if c[0] in ("launch", "release")] == [("release", "minor"), ("launch", 2)]

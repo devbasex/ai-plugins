@@ -82,6 +82,7 @@ def _show_state(folder: Path) -> int:
         rows += [("stuck", s["issue"], s["reason"]) for s in entry["stuck"]] + [
             ("asking", a["issue"], a["question"]) for a in entry["asks"]
         ]
+        rows += [("repeated", r["cause"], f"同じ失敗（{r['kind']}）: {' '.join(f'#{n}' for n in r['issues'])}") for r in entry["repeated"]]
         items += [{"kind": "issue", "name": f"#{n}", "repo": main, "result": kind, "reason": why} for kind, n, why in rows]
         if (ask := entry.get("release_ask")) is not None:
             scope = {k: ask[k] for k in ("since", "lines", "pulls")}

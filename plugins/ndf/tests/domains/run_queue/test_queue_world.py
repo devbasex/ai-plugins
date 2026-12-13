@@ -49,13 +49,15 @@ def test_起動した_ndf_run_が動いている間は前の回の止まりの�
     world = world_mod.World(1)
     monkeypatch.setattr(world, "_run_folder", lambda main: tmp_path)
     monkeypatch.setattr(
-        world_mod.report, "progress_rows", lambda folder, numbers: [{"name": "#4", "result": "stopped", "reason": "前の回"}]
+        world_mod.report,
+        "progress_rows",
+        lambda folder, numbers: [{"name": "#4", "result": "stopped", "step": "check", "reason": "前の回"}],
     )
     proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
     world._procs[("/repo", 4)] = proc
     try:
-        assert world.run_states("/repo", [4]) == {4: ("running", None)}
+        assert world.run_states("/repo", [4]) == {4: ("running", None, None)}
     finally:
         proc.kill()
         proc.wait()
-    assert world.run_states("/repo", [4]) == {4: ("stopped", "前の回")}
+    assert world.run_states("/repo", [4]) == {4: ("stopped", "check", "前の回")}

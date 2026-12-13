@@ -32,7 +32,7 @@
           "kind": {"enum": ["issue", "release", "session"]},
           "name": {"type": "string", "description": "Issue の番号（#<番号>）・バージョン種別（minor・major）・セッションの名前"},
           "repo": {"type": "string", "description": "リポジトリのメインディレクトリ"},
-          "result": {"type": "string", "enum": ["running", "queued", "stuck", "asking", "started"], "description": "流している・待ち行列にある・止まって判断を待つ・人に問うている・tmux で動かし始めた"},
+          "result": {"type": "string", "enum": ["running", "queued", "stuck", "asking", "repeated", "started"], "description": "流している・待ち行列にある・止まって判断を待つ・人に問うている・同じ失敗が続いて流すのをやめた（name は原因の Issue）・tmux で動かし始めた"},
           "reason": {"type": ["string", "null"], "description": "停止理由か、人に問うている内容"},
           "since": {"type": ["string", "null"], "description": "release: 前のバージョン（タグ。無ければ最初のコミット）。測れなければ null"},
           "lines": {"type": ["integer", "null"], "description": "release: 前のバージョンからの変更の量（行）。測れなければ null"},
