@@ -111,7 +111,7 @@ class PendingRecord(NamedTuple):
 def _pending_file(ctx: tickets.TicketsContext, issue: int) -> Path:
     path = tickets_read.pending_path(ctx, issue)
     if path is None:
-        raise tracker.ConfigError("環境変数 REDMINE_URL が無い（手元の確認の記録の保存先を決められない）")
+        raise tracker.ConfigError("環境変数 REDMINE_SERVER も issues.redmine.url も無い（手元の確認の記録の保存先を決められない）")
     return path
 
 
@@ -162,10 +162,10 @@ def flush_pending(main: Path, issue: int) -> issue_body.Rewritten:
 
 
 def ticket_bodies(main: Path, issues: Sequence[int]) -> dict[int, Optional[str]]:
-    """チケットごとの本文に、手元の記録を重ねた文。キーがあれば、先に手元の記録を本文へ書く。Redmine に無いチケットは None。
+    """チケットごとの本文に、手元の記録を重ねた文。redmine-cli を使えれば、先に手元の記録を本文へ書く。Redmine に無いチケットは None。
 
     `ndf/__main__.py` が `acceptance_port` に差し込み、リリースの対応の記録を作る処理も同じ読み方をする。"""
-    if redmine.held_key() is not None:
+    if redmine.available():
         for n in issues:
             flush_pending(main, n)
     got = issue_body.body_store(main, tickets.ticket_io).read_many(issues)
@@ -296,9 +296,9 @@ def _record(a: argparse.Namespace) -> dict[str, Any]:
         raise acc.AcceptanceError(f"条件 {lost} の記録が表から読み戻せない（手段に `—` だけを渡していないか）")
     key = (a.run, doc.path)
     main = tracker.redmine_main(a.cwd)
-    if main is not None and redmine.held_key() is None:
+    if main is not None and not redmine.available():
         save_pending(main, a.issue, PendingRecord(a.run, doc.path, tuple(doc.criteria), pre, tuple(a.post_release)))
-        summary = f"#{a.issue}: 手元に記録した（実行 {a.run} / {doc.path}。{len(rows)} 件。キーを持つ会話が次に本文へ書く）"
+        summary = f"#{a.issue}: 手元に記録した（実行 {a.run} / {doc.path}。{len(rows)} 件。redmine-cli を使える会話が次に本文へ書く）"
         return result.result(TOOL, result.OK, summary, _items({n: c for n, c in want.items() if c is not None}))
     if main is not None:
         flush_pending(main, a.issue)

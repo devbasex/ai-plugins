@@ -1,13 +1,11 @@
-"""チケットの読み取りとコピー・接続の前の検査（`domains/tickets/read.py`・`__init__.py`。#5418 の Task 4）。
+"""チケットの読み取りとコピー（`domains/tickets/read.py`・`__init__.py`。#5418 の Task 4・#5574）。
 
-受け入れ条件 3（キーの無いプロセスは接続しない・送り先の検査）・11（コピー）・22（キーを子へ渡さない前提の読み取り）を縛る。
+受け入れ条件 3（redmine-cli の無いプロセスは接続しない）・11（コピー）を縛る。
 """
 
 from __future__ import annotations
 
-import os
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import httpx
 import pytest
@@ -17,38 +15,21 @@ from ndf.adapters.redmine import Kind, RedmineError
 from ndf.core.tracker import CopyUnavailable
 from ndf.domains.tickets import context_of, read
 
-from tickets_world import KEY, URL, World, project
-
-FORBIDDEN = ["REDMINE_URL", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "ALL_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR"]
+from tickets_world import World, project
 
 
-def _claude(directory: Path, name: str, file: str = "settings.json") -> Path:
-    path = directory / ".claude" / file
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text('{"env": {"%s": "x"}}' % name, encoding="utf-8")
-    return path
-
-
-def _codex(directory: Path, name: str) -> Path:
-    path = directory / ".codex" / "config.toml"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text('[shell_environment_policy]\nset = { %s = "x" }\n' % name, encoding="utf-8")
-    return path
-
-
-def _stops(world: World, kind: Kind = Kind.endpoint_from_project) -> RedmineError:
+def _stops(world: World, kind: Kind) -> RedmineError:
     read.reset_cache()
     with pytest.raises(RedmineError) as caught:
         read.client_of(world.ctx)
     assert caught.value.kind == kind
     assert world.fake.requests == []
-    assert KEY not in str(caught.value)
     return caught.value
 
 
-def test_no_key_connects_zero_times(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(redmine, "_held", None)
-    assert _stops(world, Kind.no_key)
+def test_no_cli_connects_zero_times(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(redmine, "available", lambda: False)
+    assert redmine.CLI_HOME in str(_stops(world, Kind.no_cli))
     with pytest.raises(RedmineError):
         read.ticket_list(world.ctx, {})
     with pytest.raises(CopyUnavailable):
@@ -56,146 +37,22 @@ def test_no_key_connects_zero_times(world: World, monkeypatch: pytest.MonkeyPatc
     assert world.fake.requests == []
 
 
-def test_key_goes_to_redmine_url_only(world: World) -> None:
+def test_ticket_is_read_through_the_cli(world: World) -> None:
     world.fake.add(5, "題")
     assert read.ticket(world.ctx, 5).subject == "題"
     assert {str(r[1]) for r in world.fake.requests} == {"/issues/5.json"}
 
 
-def test_missing_or_different_redmine_url_connects_zero_times(world: World) -> None:
-    world.ctx = world.context(REDMINE_URL="")
-    _stops(world, Kind.no_endpoint)
+def test_project_settings_and_a_different_url_do_not_stop_the_cli(world: World) -> None:
+    """接続先と資格情報は redmine-cli が決めるので、NDF は設定の `url` と違っても、プロジェクトの設定が接続を変える変数を持っていても止めない（#5574）。"""
+    settings = world.main / ".claude" / "settings.json"
+    settings.parent.mkdir(parents=True)
+    settings.write_text('{"env": {"HTTPS_PROXY": "x"}}', encoding="utf-8")
     project(world.main, url="https://other.example.test")
     world.ctx = world.context()
-    _stops(world, Kind.endpoint_mismatch)
-
-
-def test_trailing_slash_and_default_port_are_the_same_endpoint(world: World) -> None:
-    project(world.main, url=URL + ":443/")
-    world.ctx = world.context()
     assert read.client_of(world.ctx)
-
-
-@pytest.mark.parametrize("name", FORBIDDEN)
-def test_project_claude_settings_env_stops(world: World, name: str) -> None:
-    path = _claude(world.main, name)
-    assert _stops(world).args[0].count(str(path)) == 1
-
-
-@pytest.mark.parametrize("name", ["REDMINE_URL", "HTTPS_PROXY", "SSL_CERT_DIR"])
-def test_project_codex_config_stops(world: World, name: str) -> None:
-    _codex(world.main, name)
-    _stops(world)
-
-
-def test_local_settings_and_subdirectory_are_scanned(world: World) -> None:
-    _claude(world.main / "pkg" / "deep", "HTTPS_PROXY", "settings.local.json")
-    _stops(world)
-
-
-def test_other_worktree_outside_main_is_scanned_without_project_dir_env(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
-    outside = world.root / "elsewhere" / "wt"
-    (outside).mkdir(parents=True)
-    (outside / ".git").write_text("gitdir: x\n", encoding="utf-8")
-    admin = world.main / ".git" / "worktrees" / "wt"
-    admin.mkdir(parents=True)
-    (admin / "gitdir").write_text(f"{outside}/.git\n", encoding="utf-8")
-    _claude(outside, "HTTP_PROXY")
-    world.ctx = world.context()
-    assert outside in world.ctx.scan_roots
-    _stops(world)
-
-
-def test_relative_gitdir_is_resolved_from_the_admin_dir(world: World) -> None:
-    outside = world.root / "rel" / "wt"
-    outside.mkdir(parents=True)
-    admin = world.main / ".git" / "worktrees" / "wt"
-    admin.mkdir(parents=True)
-    (admin / "gitdir").write_text(os.path.relpath(outside / ".git", admin) + "\n", encoding="utf-8")
-    assert outside in world.context().scan_roots
-
-
-def test_separate_git_dir_main_still_lists_outside_worktrees(world: World) -> None:
-    sep = world.root / "sep"
-    sep.mkdir()
-    (sep / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
-    (world.main / ".git").rmdir()
-    (world.main / ".git").write_text(f"gitdir: {sep}\n", encoding="utf-8")
-    outside = world.root / "elsewhere2" / "wt"
-    outside.mkdir(parents=True)
-    (sep / "worktrees" / "wt").mkdir(parents=True)
-    (sep / "worktrees" / "wt" / "gitdir").write_text(f"{outside}/.git\n", encoding="utf-8")
-    assert outside in world.context().scan_roots
-
-
-def test_submodule_reads_outer_dirs_above_cwd_only(world: World) -> None:
-    outer = world.root / "outer"
-    sub = outer / "libs" / "sub"
-    (sub).mkdir(parents=True)
-    (sub / ".git").write_text("gitdir: ../../.git/modules/sub\n", encoding="utf-8")
-    (outer / ".git").mkdir()
-    (outer / "other").mkdir()
-    _claude(outer / "other", "HTTPS_PROXY")  # 作業ディレクトリの上に無いサブディレクトリは読まない
-    project(sub)
-    ctx = context_of(sub, cwd=sub, env=world.env(), state=world.root / "s", transport=world.fake)
-    assert outer not in ctx.scan_roots and outer in ctx.upward_dirs
-    world.ctx = ctx
-    assert read.client_of(ctx)
-    read.reset_cache()
-    _codex(outer, "SSL_CERT_FILE")
-    _stops(world)
-
-
-def test_symlinked_settings_are_followed_and_broken_ones_skipped(world: World) -> None:
-    target = world.root / "real.json"
-    target.write_text('{"env": {"https_proxy": "x"}}', encoding="utf-8")
-    (world.main / ".claude").mkdir()
-    (world.main / ".claude" / "settings.json").symlink_to(target)
-    _stops(world)
-    (world.main / ".claude" / "settings.json").unlink()
-    (world.main / ".claude" / "settings.json").symlink_to(world.root / "missing.json")
-    read.reset_cache()
+    world.ctx = world.context(REDMINE_SERVER="")
     assert read.client_of(world.ctx)
-
-
-def test_symlinked_claude_and_codex_directories_are_followed(world: World) -> None:
-    real = world.root / "realclaude"
-    _claude(real.parent, "HTTP_PROXY")
-    (real.parent / ".claude").rename(real)
-    (world.main / ".claude").symlink_to(real)
-    _stops(world)
-    (world.main / ".claude").unlink()
-    realcodex = world.root / "realcodex"
-    _codex(realcodex.parent, "SSL_CERT_FILE")
-    (realcodex.parent / ".codex").rename(realcodex)
-    (world.main / ".codex").symlink_to(realcodex)
-    _stops(world)
-
-
-def test_skip_dirs_symlinked_dirs_and_broken_files_are_not_read(world: World) -> None:
-    _claude(world.main / "node_modules" / "pkg", "HTTPS_PROXY")
-    _claude(world.main / ".git" / "x", "HTTPS_PROXY")
-    elsewhere = world.root / "linked"
-    _claude(elsewhere, "HTTPS_PROXY")
-    (world.main / "ln").symlink_to(elsewhere)
-    (world.main / "bad" / ".claude").mkdir(parents=True)
-    (world.main / "bad" / ".claude" / "settings.json").write_text("{not json", encoding="utf-8")
-    (world.main / "bad" / ".codex").mkdir()
-    (world.main / "bad" / ".codex" / "config.toml").write_text("= broken", encoding="utf-8")
-    assert read.client_of(world.ctx)
-
-
-def test_users_own_settings_are_not_read_even_when_their_parent_is_above(world: World) -> None:
-    home = world.root / "home"
-    proj = home / "proj"
-    (proj / ".git").mkdir(parents=True)
-    project(proj)
-    _claude(home, "HTTPS_PROXY")
-    _codex(home, "SSL_CERT_FILE")
-    ctx = context_of(proj, cwd=proj, env=world.env(), state=world.root / "s", transport=world.fake)
-    assert home in ctx.upward_dirs
-    assert read.client_of(ctx)
 
 
 def test_context_does_not_start_git(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -205,16 +62,14 @@ def test_context_does_not_start_git(world: World, monkeypatch: pytest.MonkeyPatc
         raise AssertionError("git を起動した")
 
     monkeypatch.setattr(subprocess, "Popen", refuse)
-    assert world.context().scan_roots == (world.main,)
+    assert world.context().main == world.main
 
 
 def test_copy_is_per_endpoint(world: World) -> None:
     world.fake.add(5, "題")
     read.ticket(world.ctx, 5)
     assert read.read_copy(world.ctx, 5).subject == "題"
-    other = context_of(
-        world.main, cwd=world.main, env=world.env(REDMINE_URL="https://other.example.test"), state=world.ctx.state, transport=world.fake
-    )
+    other = context_of(world.main, env=world.env(REDMINE_SERVER="https://other.example.test"), state=world.ctx.state, runner=world.fake)
     with pytest.raises(CopyUnavailable):
         read.read_copy(other, 5)
 
@@ -222,7 +77,7 @@ def test_copy_is_per_endpoint(world: World) -> None:
 def test_without_key_reads_the_copy_and_missing_copy_is_reported(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     world.fake.add(5, "題")
     read.ticket(world.ctx, 5)
-    monkeypatch.setattr(redmine, "_held", None)
+    monkeypatch.setattr(redmine, "available", lambda: False)
     before = len(world.fake.requests)
     assert read.ticket(world.ctx, 5).subject == "題"
     with pytest.raises(CopyUnavailable):
@@ -250,7 +105,7 @@ def test_copy_files_are_private_and_outside_the_repo(world: World) -> None:
 
 
 def test_state_inside_a_git_worktree_creates_nothing(world: World) -> None:
-    ctx = context_of(world.main, cwd=world.main, env=world.env(), state=world.main / "state", transport=world.fake)
+    ctx = context_of(world.main, env=world.env(), state=world.main / "state", runner=world.fake)
     world.fake.add(5)
     with pytest.raises(Exception, match="worktreeの中"):
         read.ticket(ctx, 5)
@@ -306,9 +161,9 @@ def test_closed_states_queries_in_chunks_of_100_and_keeps_the_chunks_it_could_re
 
 
 def test_closed_states_without_key_marks_everything_unread(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(redmine, "_held", None)
+    monkeypatch.setattr(redmine, "available", lambda: False)
     got = read.closed_states(world.ctx, [1, 2])
-    assert got.unread == {1, 2} and "REDMINE_API_KEY" in (got.reason or "") and world.fake.requests == []
+    assert got.unread == {1, 2} and "redmine-cli" in (got.reason or "") and world.fake.requests == []
 
 
 def test_with_closed_decides_from_the_status_list_once_per_process(world: World) -> None:

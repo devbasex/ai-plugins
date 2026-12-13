@@ -198,20 +198,20 @@ def test_every_stop_keeps_a_draft(world: World, action: Any, op: str) -> None:
 def test_missing_key_and_url_keep_a_draft(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     from ndf.adapters import redmine
 
-    monkeypatch.setattr(redmine, "_held", None)
+    monkeypatch.setattr(redmine, "available", lambda: False)
     for call in (lambda: write.create(world.ctx, CREATE, ORIGIN), lambda: write.note(world.ctx, 5, "retro", "文", ORIGIN)):
         with pytest.raises(WriteError) as caught:
             call()
-        assert caught.value.kind == "no_key"
+        assert caught.value.kind == "no_cli"
     assert len(_drafts(world)) == 2 and world.fake.requests == []
     monkeypatch.undo()
 
 
-def test_missing_redmine_url_keeps_a_draft(world: World) -> None:
-    world.ctx = world.context(REDMINE_URL="")
-    with pytest.raises(WriteError) as caught:
-        write.create(world.ctx, CREATE, ORIGIN)
-    assert caught.value.kind == "no_endpoint" and len(list((world.ctx.state / "drafts").glob("*.json"))) == 1
+def test_missing_redmine_server_still_writes_through_the_cli(world: World) -> None:
+    """接続先は redmine-cli が決める（`redmine auth login` の保存）ので、`REDMINE_SERVER` が無くても書ける（#5574）。"""
+    world.ctx = world.context(REDMINE_SERVER="")
+    done = write.create(world.ctx, CREATE, ORIGIN)
+    assert done.number == 101 and _posts(world) == 1
 
 
 def test_unconfirmed_after_number_is_received_never_posts_again(world: World) -> None:

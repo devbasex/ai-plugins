@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import fake_redmine
-from tickets_world import KEY, project
+from tickets_world import project
 
 from ndf.adapters import redmine
 from ndf.domains.crossreview import cli_report, store
@@ -19,16 +19,15 @@ def test_issue_5418_8_report_files_to_redmine_once_and_writes_only_the_reference
     repos: Repos, tmp_path: Path, capsys, monkeypatch, hub
 ) -> None:
     github = _filing(monkeypatch, hub, repos, "redmine")
-    monkeypatch.setattr(redmine, "_held", KEY)
+    monkeypatch.setattr(redmine, "available", lambda: True)
     read.reset_cache()
     project(repos.main)
     fake = fake_redmine.FakeRedmine()
     ctx = context_of(
         repos.main,
-        cwd=repos.main,
-        env={"REDMINE_URL": "https://redmine.example.test", "HOME": str(tmp_path)},
+        env={"REDMINE_SERVER": "https://redmine.example.test", "HOME": str(tmp_path)},
         state=tmp_path / "t" / "o" / "r",
-        transport=fake,
+        runner=fake,
     )
     monkeypatch.setattr(cli_report.tickets, "context_of", lambda main: ctx)
     state_dir = tmp_path / "st"
@@ -46,8 +45,7 @@ def test_issue_5418_8_report_does_not_publish_the_values_of_a_broken_redmine_set
     repos: Repos, tmp_path: Path, capsys, monkeypatch, hub, caplog
 ) -> None:
     _filing(monkeypatch, hub, repos, "redmine")
-    project(repos.main)
-    monkeypatch.setenv("REDMINE_URL", "http://user:pass@redmine.internal.test")
+    project(repos.main, url="http://user:pass@redmine.internal.test")
     state_dir = tmp_path / "st"
     path = state_dir / store.STATE_NAME.format(pr=7)
     store.write_object(path, _left_state())
@@ -57,4 +55,4 @@ def test_issue_5418_8_report_does_not_publish_the_values_of_a_broken_redmine_set
     for written in (comment, path.read_text(encoding="utf-8")):
         assert "redmine.internal" not in written and "user:pass" not in written
     # 詳しい理由は手元のログにだけ出す
-    assert "REDMINE_URL" in caplog.text
+    assert "issues.redmine.url" in caplog.text

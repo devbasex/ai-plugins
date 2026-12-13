@@ -28,9 +28,9 @@ Pull Request・レビュー・マージ・リリースは、どちらの課題�
 | 項目 | GitHub Issues | Redmine |
 | --- | --- | --- |
 | 設定 | `issues.primary` が `github` か未設定 | `issues.primary` が `redmine`。`issues.redmine` に下の例の項目を書く |
-| 認証 | `gh` のログイン | 環境変数 `REDMINE_API_KEY`（API キー）と `REDMINE_URL`（接続先の URL） |
-| チケットを読み書きするコマンド | `gh issue` | `ndf tickets`。書き込みは送った後に読み直して確かめる。書き込みごとの承認は求めない |
-| 工程を進められる会話 | 制限なし | API キーを入れたシェルから `command claude` で起動した会話と、その中のサブエージェント |
+| 認証 | `gh` のログイン | [redmine-cli](https://github.com/aarondpn/redmine-cli) のログイン（`redmine auth login`）か、環境変数 `REDMINE_SERVER`（接続先の URL）と `REDMINE_API_KEY`（API キー） |
+| チケットを読み書きするコマンド | `gh issue` | `ndf tickets`。中で `redmine` を呼ぶ。書き込みは送った後に読み直して確かめる。書き込みごとの承認は求めない |
+| 工程を進められる会話 | 制限なし | 制限なし（`redmine` を使える利用者の会話・レーン・人のいない実行） |
 
 Redmine の設定の例（メインディレクトリの `.ndf/project.json`）:
 
@@ -41,34 +41,28 @@ Redmine の設定の例（メインディレクトリの `.ndf/project.json`）:
   "branch_prefix": "feature/"}}}
 ```
 
-- `url` は、接続先を公開してよいリポジトリでだけ書く。GitHub に書く参照へチケットの URL を足すのに使い、API キーの送り先には使わない
+- `url` は、接続先を公開してよいリポジトリでだけ書く。GitHub に書く参照へチケットの URL を足すのに使う
 - `project` は起票と一覧の対象のプロジェクトの識別子、`statuses` は完了・やらない・開き直しに使う状態の ID である
 - `branch_prefix` はセクション 10 のブランチの名前に使う
 - `include_subprojects`（任意・既定 `false`）を `true` にすると、`ndf tickets search`・`ndf tickets list`・棚卸し・起票の探索が
   子プロジェクトのチケットも含める。チケットを子プロジェクトに分けて管理するなら `true` にする。`false` のままだと、子プロジェクトのチケットは
   検索しても 0 件になり、重複を見落とす
 
-**Redmine では、API キーと接続先を自分のシェルに入れ、ラッパーを通さずに会話を始める。**
+**NDF は Redmine の API キーを扱わない。** チケットの読み書きは redmine-cli（`redmine`）に任せ、接続先と資格情報は CLI の管理に従う
+（#5574）。`gh` が資格情報を持つのと同じ形である。
 
 ```bash
-export REDMINE_URL=https://redmine.example.test
-read -rs REDMINE_API_KEY && export REDMINE_API_KEY   # 画面と履歴に値を残さない
-command claude
+redmine auth login          # 資格情報を CLI に保存する。または環境変数 REDMINE_SERVER・REDMINE_API_KEY を入れる
 ```
 
-- `REDMINE_URL` は、設定に `url` を書いたリポジトリでも必要である。API キーはこの URL にだけ送る。設定の `url` と違えば送らずに止まる
-- **`REDMINE_URL` を、プロジェクトの Claude Code の設定（`.claude/settings.json`・`.claude/settings.local.json` の `env`）と Codex の設定
-  （`.codex/config.toml` の `[shell_environment_policy]` の `set`）に置かない。** 置くと `ndf` は接続せずに止まる。リポジトリのファイルで
-  API キーの送り先が変わるのを防ぐためである。プロキシ（`HTTPS_PROXY` など）と TLS の CA（`SSL_CERT_FILE` など）の環境変数も同じである。
-  どれも自分のシェルか、利用者の設定（`~/.claude/settings.json`・`~/.codex/config.toml`）に置く
-
-**次のプロセスは API キーを持たない。** NDF は、起動する子のプロセスに API キーを渡さないためである。
-
-| プロセス | Redmine での扱い |
-| --- | --- |
-| `ndf relay run` が起動した会話。`ndf self install` が置くラッパーで `claude` と打って始めた会話を含む | 工程を通せない。API キーを入れたシェルで `command claude` から起動し直す |
-| 並列開発計画のレーン・Factory の人のいない実行 | 工程を通せない |
-| NDF が起動した AI（worker など） | `ndf tickets show <番号>` で、呼び出し元が置いたチケットのコピーを読む。書き込みが必要なら、書き先・題・本文の案を結果で呼び出し元へ返す。呼び出し元がセクション 4 の手順で書く |
+- NDF は起動する子のプロセス（ラッパーの会話・並列開発計画のレーン・Factory の人のいない実行）へ親の環境をそのまま渡す。CLI を使える
+  利用者の会話から始めれば、どのプロセスでも工程を進められる
+- `redmine` が無いと、チケットの読み書きが要る所で導入の案内を出して止まる
+- API キーをリポジトリのファイルや、リポジトリの設定（`.claude/settings.json` など）に置かない。`ndf` はキーを読まないので、ログ・結果の
+  JSON・計画の記録にも出ない
+- 環境変数 `REDMINE_SERVER` は、チケットのコピーと書き込みの記録を接続先ごとに分ける識別にも使う。無ければ設定の `url` を使う
+- NDF が起動した AI（worker など）は `ndf tickets show <番号>` でチケットのコピーを読む。書き込みが必要なら、書き先・題・本文の案を
+  結果で呼び出し元へ返し、呼び出し元がセクション 4 の手順で書く
 
 ## 2 チケットを指す書き方
 

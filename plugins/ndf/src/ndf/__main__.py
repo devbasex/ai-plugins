@@ -1,10 +1,9 @@
-import os
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Optional
 
-from ndf.adapters import claude, claude_choice, model_chooser, redmine
+from ndf.adapters import claude, claude_choice, model_chooser
 from ndf.cli import main
 from ndf.core import acceptance_port
 from ndf.domains.records import issues_entry, usage
@@ -32,7 +31,4 @@ command.set_issue_docs(issues_entry)
 tickets_port.set_tickets(progress_port.ProgressTickets())
 # チケットの本文を手元の確認の記録と合わせて読む処理も、release は loop を読めないので同じ所で差し込む（#5418）
 acceptance_port.set_reader(_ticket_bodies)
-# Redmine の API キーは起動の直後（引数を読む前）に環境から読んで持ち、記録で伏せる。子のプロセスへはそのまま受け継がせる（#5591）。
-# 子の表の X0（cli.py）は AD3 の adapters を読めないので、全層より上のこの所で呼ぶ
-redmine.take_key(os.environ)
 sys.exit(main())

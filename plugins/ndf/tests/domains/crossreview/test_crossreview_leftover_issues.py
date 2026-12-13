@@ -8,7 +8,7 @@ from typing import Any
 
 import fake_redmine
 import pytest
-from tickets_world import KEY, URL, World, project
+from tickets_world import URL, World, project
 
 from ndf.adapters import publish, redmine
 from ndf.adapters.github import GitHub, GitHubError, Viewer
@@ -607,7 +607,7 @@ def test_primary_of(tmp_path: Path, decl: Any, primary: str | None, noted: bool)
 
 @pytest.fixture
 def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
-    monkeypatch.setattr(redmine, "_held", KEY)
+    monkeypatch.setattr(redmine, "available", lambda: True)
     read.reset_cache()
     main = tmp_path / "main"
     (main / ".git").mkdir(parents=True)

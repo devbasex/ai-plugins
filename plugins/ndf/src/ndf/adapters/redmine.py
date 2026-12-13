@@ -1,67 +1,71 @@
-"""Redmine の REST API のアダプター（#5418）。
+"""Redmine の REST API のアダプター（#5418）。読み書きは redmine-cli（`redmine api`）を子のプロセスとして呼んで行う（#5574）。
 
 腐敗防止層として、Redmine の応答の形（`issue.subject`・`journals`）はこのモジュールの中だけで扱い、NDF の語のキーを持つ `dict` へ
-変換して返す（`core/` を読まない層の向きを保つため、`core/tracker.Ticket` ではなく `dict`）。設定は読まず、URL・キーは引数で受ける。
+変換して返す（`core/` を読まない層の向きを保つため、`core/tracker.Ticket` ではなく `dict`）。設定は読まない。
 
 - `Client` は読み取り（`ticket`・`tickets`・`search`・`versions`・`project_id`・`current_user`・`statuses`）と書き込み
-  （`create`・`update`）を行い、失敗を原因の分かる `RedmineError` にする。API キーは見出し `X-Redmine-API-Key` にだけ載せ、
-  転送は追わない（3xx は `redirect` で止め、転送先へキーを送らない）
-- 書き込みは `SendHooks` を受け、ヘッダーを書き終えたか（`RedmineError.sent`）で、結果の分からない送信を見分ける
-- `take_key`・`held_key` は API キーを環境から読んで持ち、記録では伏せる。環境からは外さず、子のプロセスへそのまま受け継がせる（#5591）
+  （`create`・`update`）を行い、失敗を原因の分かる `RedmineError` にする
+- NDF は API キーを扱わない。接続先と資格情報は redmine-cli の管理（`redmine auth login`、または環境変数 `REDMINE_SERVER`・
+  `REDMINE_API_KEY`）に従う。子のプロセスへは親の環境をそのまま渡す
+- 書き込みは `SendHooks` を受け、`on_start` は CLI を起動する前の最後の判定、`on_send` は起動した直後の記録として呼ぶ。起動した後の
+  時間切れと、応答を得ずに終わった書き込みは送ったかどうかが分からないので `RedmineError.sent` を真にする（読み取りの `connect` は偽）
 
-応答は本文の文字列に生の制御文字を含みうるので、`strict_json=False` で読む。
+応答は本文の文字列に生の制御文字を含みうるので、`json.loads(strict=False)` で読む。
 """
 
 from __future__ import annotations
 
+import json
 import re
-from collections.abc import Iterator, Mapping
+import shutil
+import subprocess
+from collections.abc import Callable, Iterator, Mapping
 from enum import StrEnum, auto
 from typing import Any, NamedTuple, Optional
 
-import httpx
+from ndf.adapters import http
+from ndf.contracts import limits
 
-from ndf.adapters import http, run_log
-from ndf.contracts import facts, limits
-
-KEY_ENV = str(facts.row("env", "REDMINE_API_KEY")["id"])
-KEY_HEADER = "X-Redmine-API-Key"
+# redmine-cli の導入の案内
+CLI_HOME = "https://github.com/aarondpn/redmine-cli"
 # Redmine の 1 ページの件数の上限
 PAGE = 100
 LIMIT_POLICY = "redmine.request"
 # Redmine のプロジェクトの識別子の形（パスの 1 要素として安全に使える）
 _IDENTIFIER = re.compile(r"[A-Za-z0-9_-]+")
 
-# 環境から読んで持つキー
-_held: Optional[str] = None
+# CLI の 1 回の実行: `(引数の並び, 標準入力, 上限の秒) -> (終了コード, 標準出力, 標準エラー)`。テストは偽物を渡す
+Runner = Callable[[list[str], Optional[bytes], float], tuple[int, bytes, bytes]]
 
 
-def take_key(environ: Mapping[str, str]) -> None:
-    """`REDMINE_API_KEY` を環境から読んでこのプロセスの変数に持ち、記録で伏せる値に足す。空文字は持たない。
-
-    環境からは外さない。NDF は秘密の受け渡しに関与せず、親の環境をそのまま子へ受け継がせる（#5591）。
-    """
-    global _held
-    key = environ.get(KEY_ENV)
-    if key:
-        _held = key
-        run_log.add_secret(key)
+def _executable() -> Optional[str]:
+    """PATH の redmine-cli の実行ファイル（`redmine`）。無ければ None。"""
+    return shutil.which("redmine")
 
 
-def held_key() -> Optional[str]:
-    """持っているキー。無ければ `None`。"""
-    return _held
+def available() -> bool:
+    """redmine-cli を PATH から見つけられるか。"""
+    return _executable() is not None
 
 
-def no_key_reason() -> str:
-    """キーが無いときの停止理由（キーを持つ会話の始め方を添える）。"""
-    return f"API キーが無い（環境変数 {KEY_ENV} を入れた会話で打つ）"
+def no_cli_reason() -> str:
+    """redmine-cli が無いときの停止理由（導入と資格情報の案内を添える）。"""
+    return (
+        f"redmine-cli（redmine コマンド）が無い。{CLI_HOME} から導入し、`redmine auth login` か環境変数 "
+        "REDMINE_SERVER・REDMINE_API_KEY で資格情報を渡す"
+    )
+
+
+def _subprocess_runner(argv: list[str], stdin: Optional[bytes], seconds: float) -> tuple[int, bytes, bytes]:
+    """CLI を起動して終わりを待つ。上限の秒を超えたら `subprocess.TimeoutExpired`。"""
+    done = subprocess.run(argv, input=stdin, capture_output=True, timeout=seconds, check=False)
+    return done.returncode, done.stdout, done.stderr
 
 
 class Kind(StrEnum):
     """`RedmineError.kind` の種類。呼び出し側は綴りを写さずこの名前で比べる。"""
 
-    no_key = auto()
+    no_cli = auto()
     blocked = auto()
     bad_project = auto()
     connect = auto()
@@ -77,9 +81,6 @@ class Kind(StrEnum):
     no_id = auto()
     too_many = auto()
     too_large = auto()
-    no_endpoint = auto()
-    endpoint_mismatch = auto()
-    endpoint_from_project = auto()
     unknown_status = auto()
 
 
@@ -90,10 +91,11 @@ PASSING_KINDS = frozenset({Kind.connect, Kind.timeout, Kind.server})
 class RedmineError(Exception):
     """Redmine の読み書きの失敗。`kind` が原因の種類、`str(e)` が原因の分かる日本語の理由。
 
-    `kind`: `no_key`・`blocked`（送る前の判定が止めた）・`bad_project`・`connect`（ヘッダーを書く前に失敗）・`timeout`（書いた後に応答が無い）・
-    `redirect`・`auth`（401）・`forbidden`（403）・`not_found`（404）・`rejected`（422）・`server`（5xx）・`http`（ほかの非 2xx）・
-    `bad_body`・`no_id`・`too_many`・`no_endpoint`・`endpoint_mismatch`・`endpoint_from_project`（接続の前に `read.client_of` が止めた）・`unknown_status`（状態の一覧に無い ID）・`too_large`（応答の本文が上限のバイト数を超えた。もう一度実行しても同じ）。`status` は HTTP の状態（無ければ `None`）、`errors` は 422 で Redmine が返した理由の文、
-    `sent` はヘッダーを書き終えたか（書き込みの結果が分からないかの判断に使う）。
+    `kind`: `no_cli`（redmine-cli が無い）・`blocked`（送る前の判定が止めた）・`bad_project`・`connect`（CLI が応答を得ずに失敗した）・
+    `timeout`（上限の秒までに CLI が終わらない）・`redirect`・`auth`（401）・`forbidden`（403）・`not_found`（404）・`rejected`（422）・
+    `server`（5xx）・`http`（ほかの非 2xx）・`bad_body`・`no_id`・`too_many`・`unknown_status`（状態の一覧に無い ID）・`too_large`（応答の本文が
+    上限のバイト数を超えた。もう一度実行しても同じ）。`status` は HTTP の状態（無ければ `None`）、`errors` は 422 で Redmine が返した理由の文、
+    `sent` は送ったかもしれないか（書き込みの結果が分からないかの判断に使う）。
     """
 
     def __init__(self, kind: Kind, reason: str, status: Optional[int] = None, errors: tuple[str, ...] = (), sent: bool = False) -> None:
@@ -228,66 +230,55 @@ class _Request(NamedTuple):
 
 
 class Client:
-    """Redmine の REST API の読み書き。`url` は接続先（末尾の `/` は除く）、`key` を渡さなければ `held_key()` を使う。
+    """Redmine の REST API の読み書き（`redmine api` を呼ぶ）。`runner` はテストが渡す偽物で、省けば `redmine` を起動する。"""
 
-    `transport` はテストが渡す httpx の転送。実際のサーバーへは接続しない。
-    """
+    def __init__(self, runner: Optional[Runner] = None) -> None:
+        self._runner = runner
 
-    def __init__(self, url: str, key: Optional[str] = None, transport: Optional[httpx.BaseTransport] = None) -> None:
-        self._base = url.rstrip("/")
-        self._key = key
-        self._transport = transport
+    def _launch(self, req: _Request) -> tuple[Runner, list[str], Optional[bytes]]:
+        """CLI の起動の手・引数・標準入力。CLI が無ければ `RedmineError(Kind.no_cli)`。"""
+        exe = "redmine" if self._runner is not None else _executable()
+        if exe is None:
+            raise RedmineError(Kind.no_cli, no_cli_reason())
+        argv = [exe, "api", req.path, "-X", req.method, "-i", "-o", "json"]
+        if req.params is not None:
+            argv += [part for key, value in req.params.items() for part in ("-f", f"{key}={value}")]
+        stdin = None
+        if req.body is not None:
+            argv += ["--input", "-"]
+            stdin = json.dumps(req.body, ensure_ascii=False).encode("utf-8")
+        return self._runner or _subprocess_runner, argv, stdin
 
     def _call(self, req: _Request, hooks: http.SendHooks = http.SendHooks()) -> tuple[int, dict[str, Any] | None, bool]:
-        """1 回の要求を送り、`(状態, 本文, ヘッダーを書き終えたか)` を返す。`req.ok` の状態以外は `RedmineError`。"""
-        key = self._key if self._key is not None else held_key()
-        if not key:
-            raise RedmineError(Kind.no_key, no_key_reason())
-        url = self._base + req.path
-        if req.params:
-            url = str(httpx.URL(url, params=dict(req.params)))
-        veto: list[str] = []
-        marks: list[bool] = []
-
-        def on_start() -> Optional[str]:
-            why = hooks.on_start() if hooks.on_start is not None else None
-            if why is not None:
-                veto.append(why)
-            return why
-
-        def on_send() -> None:
-            marks.append(True)
-            if hooks.on_send is not None:
-                hooks.on_send()
-
-        connect, total = limits.value(LIMIT_POLICY, "timeout"), limits.seconds(LIMIT_POLICY)
+        """1 回の要求を送り、`(状態, 本文, 送ったかもしれないか)` を返す。`req.ok` の状態以外は `RedmineError`。"""
+        runner, argv, stdin = self._launch(req)
+        why = hooks.on_start() if hooks.on_start is not None else None
+        if why is not None:
+            raise RedmineError(Kind.blocked, f"送る前の判定が止めた: {why}")
+        if hooks.on_send is not None:
+            hooks.on_send()
+        total = limits.seconds(LIMIT_POLICY)
+        try:
+            code, out, err = runner(argv, stdin, total)
+        except subprocess.TimeoutExpired:
+            raise RedmineError(Kind.timeout, f"{req.what}: redmine が {total:g} 秒以内に終わらなかった", sent=True) from None
+        except OSError as exc:
+            raise RedmineError(Kind.connect, f"{req.what}: redmine を起動できなかった: {exc}") from None
         cap = int(limits.value(LIMIT_POLICY, "max_bytes"))
-        options = http.RequestOptions(
-            body=req.body,
-            transport=self._transport,
-            hooks=http.SendHooks(on_start, on_send),
-            send_timeout=total,
-            strict_json=False,
-            max_bytes=cap,
-        )
-        status, data = http.request_json(req.method, url, {KEY_HEADER: key, "Accept": "application/json"}, connect, options)
-        sent = bool(marks)
-        if status == -1:
-            raise RedmineError(Kind.blocked, f"送る前の判定が止めた: {veto[0] if veto else ''}")
-        if status == http.BODY_TOO_LARGE:
+        if len(out) > cap:
             # 長い注記の履歴（include=journals）や本文の長い 100 件のページで起きうる。もう一度実行しても同じなので時間切れと分ける
             raise RedmineError(
                 Kind.too_large,
                 f"{req.what}: 応答の本文が上限の {cap:,} バイトを超えた（もう一度実行しても同じ。上限は {LIMIT_POLICY} の max_bytes）",
-                sent=sent,
+                sent=True,
             )
-        if status == 0 and sent:
-            raise RedmineError(Kind.timeout, f"{req.what}: 送ったが {total:g} 秒以内に応答を読めなかった", sent=True)
-        if status == 0:
-            raise RedmineError(Kind.connect, f"{req.what}: {self._base} へ接続できなかった（接続の上限 {connect:g} 秒）")
+        reply = _envelope(out)
+        if reply is None:
+            raise _cli_error(req.what, code, err, req.method != "GET")
+        status, data = reply
         if status in req.ok:
-            return status, data, sent
-        raise _status_error(status, req.what, data, sent)
+            return status, data, True
+        raise _status_error(status, req.what, data, True)
 
     def _read(self, path: str, what: str, params: Optional[Mapping[str, str]] = None) -> dict[str, Any]:
         status, data, sent = self._call(_Request("GET", path, what, params))
@@ -403,14 +394,43 @@ def _node(data: Mapping[str, Any], key: str, what: str) -> Mapping[str, Any]:
     return node
 
 
+def _envelope(out: bytes) -> Optional[tuple[int, dict[str, Any] | None]]:
+    """`redmine api -i -o json` の出力 `{status_code, body}` を `(状態, 本文のオブジェクト)` にする。形が違えば `None`。"""
+    try:
+        doc = json.loads(out.decode("utf-8", errors="replace"), strict=False)
+    except ValueError:  # noqa: NDF401 外部コマンド: 出力が JSON でなければ応答を得られなかったとして扱う
+        return None
+    if not isinstance(doc, Mapping) or not isinstance(doc.get("status_code"), int):
+        return None
+    body = doc.get("body")
+    return int(doc["status_code"]), body if isinstance(body, dict) else None
+
+
+def _cli_error(what: str, code: int, err: bytes, write: bool) -> RedmineError:
+    """応答を得ずに終わった CLI の失敗。標準エラーの最後の行の `{"error": {code, message}}` を読む。
+
+    書き込み（`write`）は送ったかどうかを CLI の出力から見分けられないので、時間切れと同じく結果の分からない失敗にする。"""
+    lines = err.decode("utf-8", errors="replace").strip().splitlines()
+    detail: Any = None
+    try:
+        detail = json.loads(lines[-1]).get("error") if lines else None
+    except (ValueError, AttributeError):  # 封筒でない標準エラーは文のまま理由に出す
+        detail = None
+    kind_code = detail.get("code") if isinstance(detail, Mapping) else None
+    message = str(detail.get("message")) if isinstance(detail, Mapping) else (lines[-1] if lines else f"終了コード {code}")
+    if kind_code == "timeout" or (write and kind_code != "auth_failed"):
+        return RedmineError(Kind.timeout, f"{what}: 送ったが応答を読めなかった（{message}）", sent=True)
+    if kind_code == "auth_failed":
+        return RedmineError(Kind.auth, f"{what}: 認証に失敗した（{message}）。`redmine auth status` で資格情報を確かめる", sent=True)
+    return RedmineError(Kind.connect, f"{what}: redmine が応答を得られなかった（{message}）")
+
+
 def _status_error(status: int, what: str, data: Optional[Mapping[str, Any]], sent: bool) -> RedmineError:
     """成功でない HTTP の状態を、原因の分かる `RedmineError` にする。"""
     if 300 <= status < 400:
-        return RedmineError(
-            "redirect", f"{what}: 転送された（HTTP {status}）。転送は追わず、キーも送らない。REDMINE_URL を確かめる", status, sent=sent
-        )
+        return RedmineError(Kind.redirect, f"{what}: 転送された（HTTP {status}）。接続先の URL を確かめる", status, sent=sent)
     if status == 401:
-        return RedmineError(Kind.auth, f"{what}: 認証に失敗した（HTTP 401）。{KEY_ENV} を確かめる", status, sent=sent)
+        return RedmineError(Kind.auth, f"{what}: 認証に失敗した（HTTP 401）。`redmine auth status` で資格情報を確かめる", status, sent=sent)
     if status == 403:
         return RedmineError(Kind.forbidden, f"{what}: 権限が無い（HTTP 403）", status, sent=sent)
     if status == 404:

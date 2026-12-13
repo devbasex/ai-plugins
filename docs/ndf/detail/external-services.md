@@ -28,6 +28,8 @@ covers:
   - "plugins/ndf/tests/adapters/test_redmine*.py"
   - "plugins/ndf/tests/core/test_tracker*.py"
   - "plugins/ndf/tests/domains/tickets/**"
+  - "plugins/ndf/tests/support/fake_redmine.py"
+  - "plugins/ndf/tests/support/redmine_cli_fake.py"
   - "plugins/ndf/tests/support/tickets_world.py"
 ---
 
@@ -39,7 +41,7 @@ NDF が Git・GitHub・Redmine・Google Workspace・Slack とどうつながる�
 
 **ほかの機能は、外のコマンドとサービスをこの機能の部品を通してだけ使う。** `ndf run` もリリースも、git の出力の形や GitHub の API の形を知らない。外の形が変わったときに直す所を、ここに閉じ込める。
 
-認証は利用者のものをそのまま使う。GitHub は環境変数 `GH_TOKEN`・`GITHUB_TOKEN` か `gh auth token`、Redmine は `REDMINE_API_KEY`、Google Workspace は gws の認証、Slack は `SLACK_BOT_TOKEN` である。NDF は認証の値を保存しない。
+認証は利用者のものをそのまま使う。GitHub は環境変数 `GH_TOKEN`・`GITHUB_TOKEN` か `gh auth token`、Redmine は redmine-cli（`redmine`）の資格情報（`redmine auth login` か、環境変数 `REDMINE_SERVER`・`REDMINE_API_KEY`）、Google Workspace は gws の認証、Slack は `SLACK_BOT_TOKEN` である。NDF は認証の値を保存しない。Redmine の API キーは読みもしない。
 
 ## モジュールの構成
 
@@ -50,7 +52,7 @@ NDF が Git・GitHub・Redmine・Google Workspace・Slack とどうつながる�
 | 書き込みの順番 | `adapters/write_gate.py` | 同じマシンの GitHub への書き込みに順番を取らせる |
 | 本文の公開 | `adapters/publish.py`・`secret_lines.py` | Issue・PR・コメントへ書く本文から、秘密と私的な情報を落とす |
 | HTTP と通知 | `adapters/http.py`・`notify.py` | HTTP は httpx だけが行う。Slack への送信と送信待ちの送り出し |
-| Redmine | `adapters/redmine.py`・`core/tracker.py`・`domains/tickets/` | 管理先の判定、Redmine の REST、`ndf tickets` の読み書き |
+| Redmine | `adapters/redmine.py`・`core/tracker.py`・`domains/tickets/` | 管理先の判定、redmine-cli（`redmine api`）を子のプロセスで呼ぶ REST の読み書き、`ndf tickets` とチケットのコピー |
 | Issue の本文 | `core/issue_body.py` | 本文のうち NDF のセクションだけを、番号ごとのロックの中で差し替える |
 | Google Workspace | `domains/gws/`・`skills/google-workspace/` | gws の有無とログインの状態の確かめ、Slides のサムネイルの保存 |
 | macOS の Keychain | `adapters/keychain.py` | Claude Code と同じ項目を `security` で読み書きする |
@@ -91,16 +93,20 @@ sequenceDiagram
 
 `.ndf/project.json` の `issues.primary` が `redmine` のリポジトリだけ、Issue の代わりにチケットを読み書きする。分けるのは `core/tracker.kind_of` の 1 か所である。書き込みは送った後に読み直して確かめ、起票と注記は識別子と書き込みの記録で 2 度送らない。
 
+1. 要求ごとに redmine-cli の `redmine api` を子のプロセスで起動する。接続先と資格情報は CLI が決め、子へは親の環境をそのまま渡す
+2. `redmine` が PATH にあれば Redmine を読んでチケットのコピーを置き、無いプロセスはコピーだけを読む。コピーと書き込みの記録は、`REDMINE_SERVER`（無ければ設定の `issues.redmine.url`）で接続先ごとに分ける
+3. CLI の無いプロセスで生まれた書き込み（リリース後テストの確認の記録、リリースの対応の記録、振り返りの注記）は手元に残し、CLI を使える会話が次にその記録を読むときに書く
+
 読む範囲は、設定の `project` に子プロジェクトを含めるかを `issues.redmine.include_subprojects`（既定 `false`）で決める。検索・一覧・棚卸し・起票の済みの探索は、同じ値を `domains/tickets/read.py` の 1 か所から得る。含めないときは一覧へ `subproject_id=!*` を足し、含めるときは一覧に何も足さず、検索へ `scope=subprojects` を足す。
 
 ### 秘密の受け渡し
 
-例: 利用者が `REDMINE_API_KEY` を入れたシェルから `claude` や `ndf relay run` を始めると、ラッパーの会話も、並列開発計画のレーンも、その中で打つ `ndf tickets` も同じキーを持つ。キーが無い会話では、Redmine の操作は送らずに止まり、「環境変数を入れた会話で打つ」と案内する。
+例: 利用者が `redmine auth login` を済ませるか `REDMINE_API_KEY` を入れたシェルから `claude` や `ndf relay run` を始めると、ラッパーの会話も、並列開発計画のレーンも、その中で打つ `ndf tickets` も、redmine-cli が同じ資格情報を読む。`redmine` が無い会話では、Redmine の操作は送らずに止まり、導入の場所と資格情報の渡し方を案内する。
 
 1. **NDF はマシンの秘密に関与しない。** 置き場所と読み方は `gh`・`gws`・`aws`・Claude Code など、それぞれの CLI の管理方法に従う。NDF は秘密を保存せず、秘密ごとの届け方を持たない
 2. **子へは親の環境をそのまま受け継がせる。** ラッパーの会話・レーン・耐久ワークフロー・見守りプロセス・人のいない実行・NDF が作業を任せた AI（`NDF_AI_CHILD`）のどれも同じである。表に行の無い変数も、`secret: true` の変数も届く。同じ利用者の権限で動くプロセスからは守らない
 3. **止めるのは、受け継ぐと子が壊れると自明なものだけ。** 環境変数の表（`contracts/domains/env.json`）の列 `child` が `drop` の行（VS Code の git 認証・親の Claude Code の印・NDF の依存の環境）と、アカウントを切り替える子の Claude の認証の変数（`account-drop`・`account-only-drop`）である。理由は「渡すと子が動かない」か「利用者が選んだのと違うアカウント・課金先で子が動く」のどちらかで、秘密かどうかでは外さない
-4. **守るのは書き出しだけ。** 実行ログ・結果の JSON・計画の記録・Issue と PR の本文へは秘密を書かない（`run_log` の伏せ字と `Publisher`）。伏せるのは、名前が秘密の形の変数と表で `secret: true` の変数の 8 文字以上の値と、値の形で分かる秘密（URL の資格情報・トークン・秘密鍵など）である。どれにも当たらない値は、子が出力すればログに残る。NDF は値を見て秘密かを見分けられず、全部を伏せるとログで原因を追えなくなるためである。Redmine のキーは起動の直後（`__main__.py`）に読んで伏せる値へ足し、環境からは外さない
+4. **守るのは書き出しだけ。** 実行ログ・結果の JSON・計画の記録・Issue と PR の本文へは秘密を書かない（`run_log` の伏せ字と `Publisher`）。伏せるのは、名前が秘密の形の変数と表で `secret: true` の変数の 8 文字以上の値と、値の形で分かる秘密（URL の資格情報・トークン・秘密鍵など）である。どれにも当たらない値は、子が出力すればログに残る。NDF は値を見て秘密かを見分けられず、全部を伏せるとログで原因を追えなくなるためである。Redmine のキーは NDF が読まず、redmine-cli が自分で読む。環境変数 `REDMINE_API_KEY` は名前が秘密の形なので伏せる
 5. **見守りプロセスの起動し直しで、環境変数にしか無い秘密は保存しない。** 計画を始めた環境が Claude の API キーなどの認証を使っていれば、起動し直しは止める（`keep.counted_secrets`）。呼び出し元の環境では認証と課金先が変わりうるためで、秘密を守るためではない
 6. **新しい秘密を足すときは、コードに秘密ごとの分岐を書かない。** 受け継ぎは 2 の規則に従う。表に `secret: true` の行を足すのは、ログで伏せたいときだけである
 
@@ -108,7 +114,8 @@ sequenceDiagram
 | --- | --- | --- | --- |
 | GitHub（`gh`）・Claude のサブスクリプション・AWS のプロファイル・GCP | ファイル | 2 で受け継ぐ。各 CLI が自分で読む。アカウントを切り替える子の Claude は 3 で替える | 届く |
 | Claude の API キー・AWS のアクセスキー・LLM ゲートウェイの認証 | 環境変数だけ | 2 で受け継ぐ。アカウントを切り替える子は 3 で外す | 5 で起動し直しを止める |
-| Redmine の API キー・Slack のトークン・`GH_TOKEN` | 環境変数だけ | 2 で受け継ぐ | 呼び出し元の環境にあれば届く。課金先を変えないので 5 に当たらない |
+| Redmine の API キー | redmine-cli の管理（`redmine auth login` の保存か環境変数） | 2 で受け継ぐ。redmine-cli が自分で読む | 保存なら届く。環境変数なら呼び出し元の環境にあれば届く。課金先を変えないので 5 に当たらない |
+| Slack のトークン・`GH_TOKEN` | 環境変数だけ | 2 で受け継ぐ | 呼び出し元の環境にあれば届く。課金先を変えないので 5 に当たらない |
 
 例外は 2 つある。テストと静的解析のコマンドへは、PR の変更で中身が変わりうるので、許可した変数だけを渡す。リリースの設定の手順へは、GitHub の認証と git の設定の上書きだけを消し、ほかの資格情報は親の環境のまま渡す（[リリース](release.md#設定の手順ndfreleasejson)）。
 
@@ -121,7 +128,8 @@ sequenceDiagram
 | 送った結果が分からない | マージ・キュー・チケットの書き込みは、今の状態を読み直してから送り直す |
 | 書き込みの記録を読めない | 書き込みを止めず、プロセスの中だけで間隔を空け、標準エラーに 1 行を出す |
 | 書き先の公開範囲を読めない | 公開の書き先と同じに落とす |
-| Redmine の送り先が設定と違う | API キーを送らずに止まる。転送（3xx）も追わない |
+| `redmine` が無い | 読み取りはコピーへ倒す。書き込みが必要な所は、導入の場所と資格情報の渡し方を添えて止まる |
+| Redmine の書き込みで、CLI が応答を得ずに終わった・時間切れ | 送ったか分からない失敗として返し、呼ぶ側が読み直してから送り直す |
 | gws が無い | `ndf gws check` が `gate` で返す。AI は利用者に問わずに `--install` を付けて打ち直して入れ、取得元・入る先・戻し方を報告に添える。導入は戻せる操作で、人へ聞く操作（戻せないもの）に当たらないためである |
 | gws が未認証 | `ndf gws check` が `gate` で返し、`gws auth login` を利用者に頼む。ログインは人にしかできない |
 | Slack に送れない | 送信待ちのファイルを残し、次の送り出しで送り直す |
@@ -133,6 +141,7 @@ sequenceDiagram
 - **秘密は CLI に任せ、子へは親の環境をそのまま渡す。** 秘密ごとに届け方を決めると、レーンに届かない秘密が生まれ、届けるたびにキーを置くファイルや接続先の記録などの仕組みが積み重なる。同じ利用者のプロセスから守る手段を NDF は持たないので、守るのは書き出しに絞る
 - **本文は送る前に必ず落とす。** AI が書いた PR の本文に、手元のパスや秘密が混ざりうる。書き先ごとに別の処理を持つと漏れるので、入り口を 1 つにした
 - **Redmine の応答の形は `adapters/redmine.py` の中だけで扱う。** NDF の語のキーの dict に直して返し、ほかの部品は Redmine を知らない
+- **Redmine の読み書きは redmine-cli に任せ、NDF は API キーを扱わない。** `gh` に任せる GitHub と同じ形である。NDF がキーを持つと、子へ渡さない・送り先を確かめるといった防御を自前で保つことになり、キーを持てない中継の会話・レーン・人のいない実行で工程が止まる。CLI に任せればどのプロセスからでも進められ、キーがログや結果に出ることもない
 - **子プロジェクトを含めるかは設定で選び、既定は含めない。** 親で起票したチケットだけを扱うリポジトリでは、子プロジェクトのチケットが混ざると棚卸しと重複の確かめを誤る。一方、チケットを子プロジェクトに分けて管理するリポジトリでは、含めないと検索が 0 件になり重複を見落とす。どちらの運用もあるので設定にし、読む所ごとに範囲がずれないよう条件を 1 か所で作る
 - **Google Workspace と Slack は API を自前で広く持たない。** 公式の gws と Slack の Web API の 1 回の呼び出しに任せ、保守の費用を抑える（[要求定義書のやらないこと](../requirements.md#やらないこと)）
 - **コンテナとブラウザへの接続は Skill の手順にする。** 環境ごとの違いが大きく、コードで持つより AI が読んで切り分ける方が速い

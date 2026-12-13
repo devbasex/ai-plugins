@@ -1,7 +1,7 @@
-"""Redmine のアダプター（`adapters/redmine.py`）と `http.request_json` の `strict_json` のテスト（#5418 の Task 3）。
+"""Redmine のアダプター（`adapters/redmine.py`）と `http.request_json` の `strict_json` のテスト（#5418 の Task 3・#5574）。
 
 受け入れ条件 1（制御文字を含む本文を読める）・3（状態ごとの停止理由）・25（接続はテストで差し替え、実際のサーバーへ出ない）を縛る。
-転送は `TracingTransport`（`on_send` を呼ぶ trace を出す）で、実際の Redmine には接続しない。
+redmine-cli は `redmine_cli_fake.runner`（引数を httpx の要求に直して `TracingTransport` へ渡す）で差し替え、CLI も Redmine も起動しない。
 """
 
 from __future__ import annotations
@@ -11,19 +11,19 @@ from typing import Any
 
 import httpx
 import pytest
+import redmine_cli_fake
 
-from ndf.adapters import http, redmine, run_log
+from ndf.adapters import http, redmine
 
 from ._http_helpers import TracingTransport
 
 URL = "https://redmine.example.test"
-KEY = "fake-redmine-key-0123456789"
 NO_HOOKS = http.SendHooks()
 
 
-def _client(handler, key: str | None = KEY) -> tuple[redmine.Client, TracingTransport]:
+def _client(handler) -> tuple[redmine.Client, TracingTransport]:
     transport = TracingTransport(handler)
-    return redmine.Client(URL, key=key, transport=transport), transport
+    return redmine.Client(runner=redmine_cli_fake.runner(transport)), transport
 
 
 def _json(status: int, body: Any, **kw: Any) -> httpx.Response:
@@ -47,12 +47,6 @@ def _raw_issue(**over: Any) -> dict[str, Any]:
     return issue
 
 
-@pytest.fixture(autouse=True)
-def _reset_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(redmine, "_held", None)
-    monkeypatch.setattr(run_log, "_extra_secrets", [])
-
-
 # --- request_json の strict_json ---
 
 
@@ -73,21 +67,53 @@ def test_request_json_rejects_control_chars_by_default() -> None:
     assert (status, data) == (200, None)
 
 
-# --- take_key / held_key ---
+# --- redmine-cli の起動 ---
 
 
-def test_take_key_keeps_the_environment_and_masks() -> None:
-    env = {"REDMINE_API_KEY": KEY, "OTHER": "x"}
-    redmine.take_key(env)
-    assert env == {"REDMINE_API_KEY": KEY, "OTHER": "x"}
-    assert redmine.held_key() == KEY
-    assert KEY in run_log.secret_values()
+def test_default_runner_calls_redmine_api_with_method_params_and_body(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[list[str], bytes | None]] = []
+
+    def fake_run(argv, input, capture_output, timeout, check):  # noqa: A002 subprocess.run の引数の名前
+        calls.append((argv, input))
+        out = {"status_code": 204, "status": "204 No Content", "headers": {}, "body": None}
+        return redmine.subprocess.CompletedProcess(argv, 0, json.dumps(out).encode(), b"")
+
+    monkeypatch.setattr(redmine.shutil, "which", lambda name: "/usr/local/bin/redmine")
+    monkeypatch.setattr(redmine.subprocess, "run", fake_run)
+    redmine.Client().update(5, {"notes": "注記"}, NO_HOOKS)
+    argv, stdin = calls[0]
+    assert argv[:8] == ["/usr/local/bin/redmine", "api", "/issues/5.json", "-X", "PUT", "-i", "-o", "json"]
+    assert argv[-2:] == ["--input", "-"]
+    assert json.loads(stdin) == {"issue": {"notes": "注記"}}
+    assert not any("KEY" in a.upper() for a in argv)  # API キーは引数に載せない（CLI が自分で読む）
 
 
-@pytest.mark.parametrize("env", [{}, {"REDMINE_API_KEY": ""}])
-def test_take_key_ignores_absent_or_empty(env: dict[str, str]) -> None:
-    redmine.take_key(env)
-    assert redmine.held_key() is None
+def test_cli_time_limit_is_timeout_with_sent(monkeypatch: pytest.MonkeyPatch) -> None:
+    def slow(argv, stdin, seconds):
+        raise redmine.subprocess.TimeoutExpired(argv, seconds)
+
+    with pytest.raises(redmine.RedmineError) as info:
+        redmine.Client(runner=slow).ticket(5)
+    assert info.value.kind == "timeout" and info.value.sent is True
+    assert "秒" in str(info.value)
+
+
+def test_cli_auth_failure_without_response_is_auth() -> None:
+    def denied(argv, stdin, seconds):
+        return 1, b"", b'warning\n{"error":{"message":"Authentication failed.","code":"auth_failed"}}\n'
+
+    with pytest.raises(redmine.RedmineError) as info:
+        redmine.Client(runner=denied).ticket(5)
+    assert info.value.kind == "auth"
+    assert "redmine auth status" in str(info.value)
+
+
+def test_without_cli_nothing_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(redmine.shutil, "which", lambda name: None)
+    monkeypatch.setattr(redmine.subprocess, "run", lambda *a, **k: pytest.fail("起動した"))
+    with pytest.raises(redmine.RedmineError) as info:
+        redmine.Client().create({"subject": "s"}, NO_HOOKS)
+    assert info.value.kind == "no_cli" and info.value.sent is False
 
 
 # --- Client.ticket ---
@@ -118,7 +144,6 @@ def test_ticket_converts_subject_description_and_notes() -> None:
     request = transport.seen[0]
     assert request.method == "GET" and request.url.path == "/issues/5.json"
     assert request.url.params["include"] == "journals"
-    assert request.headers["X-Redmine-API-Key"] == KEY
 
 
 def test_ticket_without_journals_omits_include() -> None:
@@ -165,10 +190,9 @@ def test_ticket_failure_messages_name_the_cause() -> None:
             client.ticket(42)
         return str(info.value)
 
-    assert "401" in fail(401) and "REDMINE_API_KEY" in fail(401)
+    assert "401" in fail(401) and "redmine auth status" in fail(401)
     assert "403" in fail(403) and "#42" in fail(403)
     assert "404" in fail(404) and "#42" in fail(404)
-    assert KEY not in fail(401)
 
 
 def test_ticket_unreadable_body_is_bad_body() -> None:
@@ -182,8 +206,7 @@ def test_ticket_no_response_is_connect_when_nothing_was_sent() -> None:
     def refuse(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("down")
 
-    transport = httpx.MockTransport(refuse)  # trace を出さない = ヘッダーを書き終えていない
-    client = redmine.Client(URL, key=KEY, transport=transport)
+    client, _ = _client(refuse)
     with pytest.raises(redmine.RedmineError) as info:
         client.ticket(5)
     assert info.value.kind == "connect"
@@ -199,7 +222,6 @@ def test_ticket_no_response_after_send_is_timeout() -> None:
         client.ticket(5)
     assert info.value.kind == "timeout"
     assert info.value.sent is True
-    assert "秒" in str(info.value)
 
 
 def test_request_json_body_over_max_bytes_is_distinct_from_timeout() -> None:
@@ -216,21 +238,6 @@ def test_ticket_body_over_limit_is_too_large_not_timeout(monkeypatch: pytest.Mon
         client.ticket(5)
     assert info.value.kind == "too_large"
     assert info.value.sent is True
-
-
-def test_no_key_does_not_send() -> None:
-    client, transport = _client(lambda request: _json(200, {"issue": _raw_issue()}), key=None)
-    with pytest.raises(redmine.RedmineError) as info:
-        client.ticket(5)
-    assert info.value.kind == "no_key"
-    assert transport.seen == []
-
-
-def test_key_falls_back_to_held_key() -> None:
-    redmine.take_key({"REDMINE_API_KEY": KEY})
-    client, transport = _client(lambda request: _json(200, {"issue": _raw_issue()}), key=None)
-    client.ticket(5)
-    assert transport.seen[0].headers["X-Redmine-API-Key"] == KEY
 
 
 # --- to_ticket ---
@@ -426,8 +433,6 @@ def test_create_sends_issue_wrapper_and_returns_number() -> None:
     request = transport.seen[0]
     assert request.method == "POST" and request.url.path == "/issues.json"
     assert marks == ["sent"]
-    assert request.headers["X-Redmine-API-Key"] == KEY
-    assert KEY.encode() not in sent[0]
 
 
 def test_update_sends_put_and_accepts_204() -> None:
@@ -492,14 +497,7 @@ def test_write_on_start_veto_does_not_send() -> None:
     assert info.value.sent is False
 
 
-def test_write_without_key_does_not_send() -> None:
-    client, transport = _client(lambda request: httpx.Response(204), key=None)
-    with pytest.raises(redmine.RedmineError) as info:
-        client.create({"subject": "s"}, NO_HOOKS)
-    assert info.value.kind == "no_key" and transport.seen == []
-
-
-def test_redirect_is_not_followed_and_key_not_forwarded() -> None:
+def test_redirect_is_reported() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.host == "redmine.example.test":
             return httpx.Response(302, headers={"Location": "https://other.example.test/issues/5.json"})

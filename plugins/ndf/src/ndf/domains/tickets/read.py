@@ -1,8 +1,7 @@
 """Redmine のチケットの読み取りとコピー（#5418）。
 
-キーを持つかどうかで Redmine かコピーかを選ぶ唯一の場所（`client_of`）。キーを持たないプロセスは Redmine へ接続せず、コピーだけを読む
-（不変条件 I1）。キーの送り先は環境変数 `REDMINE_URL` で、設定の `url` と違うか、プロジェクトの設定が接続を変える変数を定義していれば、
-送らずに止まる（決定 5）。
+redmine-cli（`redmine`）を使えるかどうかで Redmine かコピーかを選ぶ。CLI の無いプロセスは Redmine へ接続せず、コピーだけを読む
+（不変条件 I1）。NDF は API キーを扱わず、接続先と資格情報は CLI の管理に従う（#5574）。
 
 コピーは `tickets/<所有者>/<リポジトリ>/copies/<接続先>/<番号>.json`。一時ファイルからの置き換えで書くので、同時に読んでも壊れない。
 """
@@ -11,7 +10,6 @@ from __future__ import annotations
 
 import json
 import os
-import tomllib
 import uuid
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
@@ -21,26 +19,10 @@ from typing import Any, NamedTuple, Optional
 from ndf.adapters import launch_records, redmine
 from ndf.adapters.redmine import Client, Kind, RedmineError, SearchResult
 from ndf.contracts import limits
-from ndf.core import places, tracker
+from ndf.core import places
 from ndf.core.tracker import CopyUnavailable, Ticket
 from ndf.domains.tickets.context import TicketsContext
 
-# 接続を変える変数（大文字と小文字を区別せずに照らす）
-PROJECT_FORBIDDEN_ENV = frozenset({"REDMINE_URL", "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR"})
-# 設定の検査でたどらないディレクトリ（依存と生成物の保存先。利用者が会話を始める場所ではない）
-_dependency_dirs = (
-    "node_modules",
-    ".venv",
-    "venv",
-    "__pycache__",
-    ".tox",
-    ".nox",
-    ".mypy_cache",
-    ".pytest_cache",
-    ".ruff_cache",
-    "site-packages",
-)
-SCAN_SKIP_DIRS = frozenset((".git", *_dependency_dirs))
 # 100 件ずつ読む（Redmine の 1 ページの上限）
 _CHUNK = 100
 
@@ -68,101 +50,11 @@ class ClosedStates(NamedTuple):
     reason: Optional[str]
 
 
-# --- プロジェクトの設定の検査 ---
-
-
-def _names_json(path: Path) -> list[str]:
-    try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):  # 読めない・JSON でないファイルは Claude Code も使わないので飛ばす
-        return []
-    env = doc.get("env") if isinstance(doc, dict) else None
-    return [k for k in env if isinstance(k, str)] if isinstance(env, dict) else []
-
-
-def _names_toml(path: Path) -> list[str]:
-    try:
-        doc = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):  # 読めない・TOML でないファイルは Codex も使わないので飛ばす
-        return []
-    policy = doc.get("shell_environment_policy")
-    given = policy.get("set") if isinstance(policy, dict) else None
-    return [k for k in given if isinstance(k, str)] if isinstance(given, dict) else []
-
-
-def _config_hits(directory: Path, user_dirs: Collection[Path]) -> Iterator[tuple[Path, str]]:
-    """`directory` の `.claude`・`.codex` の設定が定義する、接続を変える変数（ファイルの場所と変数の名前）。
-
-    `.claude`・`.codex` とその中の設定ファイルがシンボリックリンクなら解決先を読む。利用者の設定の保存先は読まない。
-    """
-    claude = (".claude", tuple(f"settings{part}.json" for part in ("", ".local")), _names_json)
-    codex = (".codex", ("config.toml",), _names_toml)
-    for sub, names, reader in (claude, codex):
-        shown = directory / sub
-        if Path(os.path.realpath(shown)) in user_dirs:
-            continue
-        files = [(shown / name, Path(os.path.realpath(shown)) / name) for name in names]
-        yield from ((path, var) for path, real in files for var in reader(real) if var.upper() in PROJECT_FORBIDDEN_ENV)
-
-
-def _scan_entries(here: Path) -> list[os.DirEntry[str]]:
-    try:
-        return sorted(os.scandir(here), key=lambda e: e.name, reverse=True)
-    except OSError:  # 読めないディレクトリは飛ばす
-        return []
-
-
-def _is_real_dir(entry: os.DirEntry[str]) -> bool:
-    try:
-        return entry.is_dir(follow_symlinks=False)
-    except OSError:  # noqa: NDF401 ファイル: 状態を読めない項目は飛ばす
-        return False
-
-
-def _walk_dirs(root: Path) -> Iterator[Path]:
-    """`root` の下のディレクトリ（`root` を含む）。シンボリックリンクのディレクトリと `SCAN_SKIP_DIRS`・`.claude`・`.codex` の中はたどらない。"""
-    stack = [root]
-    while stack:
-        here = stack.pop()
-        yield here
-        stack.extend(Path(e.path) for e in _scan_entries(here) if e.name not in SCAN_SKIP_DIRS | {".claude", ".codex"} and _is_real_dir(e))
-
-
-def project_defines(ctx: TicketsContext) -> Optional[tuple[Path, str]]:
-    """検査の範囲のどこかが、接続を変える変数を定義していれば `(ファイルの場所, 変数の名前)`。1 プロセスに 1 回だけたどる。"""
-
-    def scan() -> Optional[tuple[Path, str]]:
-        user = frozenset(ctx.user_dirs)
-        every = (d for root in ctx.scan_roots for d in _walk_dirs(root))
-        return next((hit for d in (*every, *ctx.upward_dirs) for hit in _config_hits(d, user)), None)
-
-    return _process_once(("scan", ctx.scan_roots, ctx.upward_dirs, ctx.user_dirs), scan)
-
-
 def client_of(ctx: TicketsContext) -> Client:
-    """キーと `REDMINE_URL` から `Client` を作る。作れないときは `RedmineError`（接続しない）。
-
-    順に、キーが無い（`no_key`）・`REDMINE_URL` が無い（`no_endpoint`）・設定の `url` と違う（`endpoint_mismatch`）・プロジェクトの設定が
-    接続を変える変数を定義している（`endpoint_from_project`）。理由にキーの値は出さない。
-    """
-    if not redmine.held_key():
-        raise RedmineError(Kind.no_key, redmine.no_key_reason())
-    endpoint = ctx.cfg.endpoint
-    if endpoint is None:
-        raise RedmineError(Kind.no_endpoint, "環境変数 REDMINE_URL が無い（キーの送り先を決められない）")
-    if ctx.cfg.url is not None and tracker.endpoint_key(ctx.cfg.url) != tracker.endpoint_key(endpoint):
-        raise RedmineError(
-            Kind.endpoint_mismatch, f"環境変数 REDMINE_URL（{endpoint}）が設定の issues.redmine.url（{ctx.cfg.url}）と違う。キーは送らない"
-        )
-    hit = project_defines(ctx)
-    if hit is not None:
-        path, name = hit
-        raise RedmineError(
-            Kind.endpoint_from_project,
-            f"{path} が接続を変える変数 {name} を定義している。キーは送らない"
-            "（この変数は利用者のシェルか ~/.claude/settings.json・~/.codex/config.toml に置く）",
-        )
-    return Client(endpoint, transport=ctx.transport)
+    """redmine-cli を呼ぶ `Client` を作る。CLI が無ければ `RedmineError(Kind.no_cli)`（接続しない）。"""
+    if not redmine.available():
+        raise RedmineError(Kind.no_cli, redmine.no_cli_reason())
+    return Client(runner=ctx.runner)
 
 
 # --- プロジェクト・利用者・状態の一覧 ---
@@ -266,7 +158,7 @@ def read_copy(ctx: TicketsContext, number: int) -> Ticket:
     """今の接続先のコピー。無ければ `CopyUnavailable`。"""
     found = _load_copy_doc(ctx, number)
     if found is None:
-        raise CopyUnavailable(f"チケット #{number} のコピーが無い（キーを持つ会話で `ndf tickets show {number}` を打つ）")
+        raise CopyUnavailable(f"チケット #{number} のコピーが無い（redmine-cli を使える会話で `ndf tickets show {number}` を打つ）")
     return found[0]
 
 
@@ -285,7 +177,7 @@ def prune_copies(ctx: TicketsContext, numbers: Collection[int]) -> None:
 
 def ticket(ctx: TicketsContext, number: int) -> Ticket:
     """キーがあれば Redmine を読んでコピーを置き換え、無ければコピーを返す。401・403・404 ではコピーを消して `RedmineError`。"""
-    if not redmine.held_key():
+    if not redmine.available():
         return read_copy(ctx, number)
     client = client_of(ctx)
     try:

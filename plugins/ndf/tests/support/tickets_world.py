@@ -17,7 +17,6 @@ from ndf.domains.loop import acceptance
 from ndf.domains.tickets import TicketsContext, context_of, read
 
 URL = "https://redmine.example.test"
-KEY = "fake-redmine-key-0123456789"
 PROJECT = {
     "issues": {
         "primary": "redmine",
@@ -34,10 +33,10 @@ class World:
     ctx: TicketsContext
 
     def env(self, **over: str) -> dict[str, str]:
-        return {"REDMINE_URL": URL, "HOME": str(self.root / "home"), **over}
+        return {"REDMINE_SERVER": URL, "HOME": str(self.root / "home"), **over}
 
-    def context(self, cwd: Path | None = None, **env: str) -> TicketsContext:
-        return context_of(self.main, cwd=cwd or self.main, env=self.env(**env), state=self.root / "state" / "o" / "r", transport=self.fake)
+    def context(self, **env: str) -> TicketsContext:
+        return context_of(self.main, env=self.env(**env), state=self.root / "state" / "o" / "r", runner=self.fake)
 
 
 def project(main: Path, **url: Any) -> None:
@@ -48,10 +47,10 @@ def project(main: Path, **url: Any) -> None:
 
 
 def joined(root: Path, monkeypatch: pytest.MonkeyPatch, **sections: Any) -> World:
-    """キーを持つプロセスとして、偽の Redmine につないだ文脈を作る。`tickets.context_of(main)` も同じ文脈を返す。
+    """redmine-cli を使えるプロセスとして、偽の Redmine につないだ文脈を作る。`tickets.context_of(main)` も同じ文脈を返す。
 
     `sections` は `.ndf/project.json` に足すセクション（`branch_strategy` など）。"""
-    monkeypatch.setattr(redmine, "_held", KEY)
+    monkeypatch.setattr(redmine, "available", lambda: True)
     monkeypatch.setattr(run_log, "_extra_secrets", [])
     monkeypatch.setitem(acceptance_port._held, "reader", acceptance.ticket_bodies)
     monkeypatch.setattr(acceptance_port, "_overwrites", [])
@@ -69,5 +68,5 @@ def joined(root: Path, monkeypatch: pytest.MonkeyPatch, **sections: Any) -> Worl
 
 
 def without_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    """キーを持たないプロセスにする。"""
-    monkeypatch.setattr(redmine, "_held", None)
+    """redmine-cli を使えないプロセスにする。"""
+    monkeypatch.setattr(redmine, "available", lambda: False)

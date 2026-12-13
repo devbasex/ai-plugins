@@ -484,7 +484,7 @@ def _progress(content: str) -> Any:
 @pytest.fixture
 def tracker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Tracker:
     """`ticket_io` が作る文脈だけを偽の Redmine へ向ける。ロックは一時ディレクトリに置く（git を起動しない）。"""
-    monkeypatch.setattr(redmine, "_held", tickets_world.KEY)
+    monkeypatch.setattr(redmine, "available", lambda: True)
     monkeypatch.setattr(run_log, "_extra_secrets", [])
     tickets_read.reset_cache()
     main = tmp_path / "main"
@@ -647,11 +647,11 @@ def test_a_process_without_the_key_reads_the_copy_and_never_writes(tracker: Trac
     tracker.fake.add(5, description=HUMAN)
     tracker.record(5, "- [ ] 要求")
     text, sent = tracker.bodies.read(5), len(tracker.fake.requests)
-    monkeypatch.setattr(redmine, "_held", None)
+    monkeypatch.setattr(redmine, "available", lambda: False)
     assert tracker.bodies.read(5) == text
     with pytest.raises(CopyUnavailable):
         tracker.bodies.read_many([6])
-    with pytest.raises(WriteError, match="API キーが無い"):
+    with pytest.raises(WriteError, match="redmine-cli"):
         tracker.record(5, "- [x] 要求")
     assert len(tracker.fake.requests) == sent
 
