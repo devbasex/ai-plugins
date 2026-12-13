@@ -24,7 +24,8 @@ from typing import Any, Callable, Iterator, Optional
 from ndf import contracts
 from ndf.domains.run.outside import Conflict, Failed, Outside
 
-DONE, STOPPED, RUNNING, WAITING = "done", "stopped", "running", "waiting"
+# 記録の状態と結果の items の result。PARTIAL は結果だけで使い、マージしたが満たしていない受け入れ条件が残り Issue を開いたまま残したもの
+DONE, STOPPED, RUNNING, WAITING, PARTIAL = "done", "stopped", "running", "waiting", "partial"
 Action = Callable[["Job", Mapping[str, Any], Optional[str]], None]
 
 

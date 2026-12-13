@@ -119,7 +119,7 @@ def ai(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     answer = _ask(job, step, failure)
     job.save(commit=answer.title)
     if "title" not in job.data:
-        job.save(title=answer.title, summary=answer.summary)
+        job.save(title=answer.title, summary=answer.summary, unmet=list(answer.unmet))
 
 
 def design(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
@@ -221,9 +221,18 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     if "pr" not in data:
         note = f"Docs: {data['docs']}\n\n" if data.get("docs_asked") else ""
         mode = f"Mode: {data['mode']}（{data['mode_reason']}）\n\n" if "mode" in data else ""
-        body = f"{data['summary']}\n\n{mode}{_review_note(data)}{note}Closes #{job.number}\n"
+        body = f"{data['summary']}\n\n{mode}{_review_note(data)}{note}{_close_line(job)}\n"
         job.save(pr=job.outside.create_pr(data["branch"], data["base"], data["title"], body))
         job.say(f"PR #{data['pr']} を出した")
+
+
+def _close_line(job: Job) -> str:
+    """PR の本文の Issue への参照。満たせなかった受け入れ条件があれば、マージで閉じないように `Refs` にして残りを並べる。"""
+    unmet = job.data.get("unmet")
+    if not unmet:
+        return f"Closes #{job.number}"
+    lines = "\n".join(f"- {u}" for u in unmet)
+    return f"満たしていない受け入れ条件（Issue は開いたまま残す）:\n{lines}\n\nRefs #{job.number}"
 
 
 def verify(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
@@ -335,7 +344,11 @@ def _take_base(job: Job, git: Git) -> None:
 
 
 def wrap_up(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    job.outside.close_issue(job.number)
+    """Issue を閉じて片付ける。満たせなかった受け入れ条件があれば、Issue は閉じずに残す（結果は `partial`）。"""
+    if job.data.get("unmet"):
+        job.say(f"満たしていない受け入れ条件が {len(job.data['unmet'])} 件あるので Issue を閉じない")
+    else:
+        job.outside.close_issue(job.number)
     git, branch = Git(job.main), job.data["branch"]
     with _SHARED:
         git.attempt("worktree", "remove", "--force", job.data["worktree"])

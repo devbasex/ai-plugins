@@ -30,13 +30,14 @@ class Fake(Outside):
         self.bodies: list[str] = []
         self.issue_text = {"title": "直す", "body": "本文 {そのまま}"}
         self.summary = "要約"
+        self.unmet: tuple[str, ...] = ()
         self.findings: list[list[dict]] = []  # レビューの回ごとの指摘。尽きたら指摘なし
 
     def ask(self, prompt: str, worktree: Path, seconds: float) -> Answer:
         self.calls.append("ask")
         self.prompts.append(prompt)
         (worktree / "a.txt").write_text(f"{len(self.prompts)}\n")
-        return Answer(self.summary, "題", 0.5)
+        return Answer(self.summary, "題", 0.5, self.unmet)
 
     def command(self, command: str, worktree: Path, seconds: float) -> Optional[str]:
         self.calls.append("check")
@@ -64,7 +65,8 @@ class Fake(Outside):
         self.calls.append("pr")
         self.bases.append(base)
         self.bodies.append(body)
-        assert f"Closes #{branch.removeprefix('run/')}" in body
+        number = branch.removeprefix("run/")
+        assert (f"Refs #{number}" if self.unmet else f"Closes #{number}") in body
         return 70
 
     def merge(self, pr: int, head: str, checks: object, seconds: float, interval: float) -> None:
@@ -90,6 +92,27 @@ def test_最後まで通る(repo: Path) -> None:
     assert data["docs"] == "文書の一式が無い"
     assert "本文 {そのまま}" in outside.prompts[0]
     assert not Path(data["worktree"]).exists()
+
+
+def test_満たしていない受け入れ条件があれば_マージしても_Issue_を閉じず_items_に残りを出す(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from ndf.domains.run import cli as run_cli
+
+    outside = Fake(repo)
+    outside.unmet = ("見直しの表を Issue に残す",)
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(run_cli, "Outside", lambda main, name, tools: outside)
+    monkeypatch.setattr(run_cli.git.Git, "remote_repo", lambda self: "o/r")
+    monkeypatch.setattr(run_cli.github, "client", lambda: None)
+    monkeypatch.setattr(run_cli.github, "GitHub", lambda *_: Hub({}))
+    _with_phase(repo, "initial")
+    assert run_cli.main(["7"]) == 0
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    item = out["items"][0]
+    assert (out["status"], item["result"], item["unmet"], out["metrics"]["partial"]) == ("ok", "partial", ["見直しの表を Issue に残す"], 1)
+    assert "merge" in outside.calls and "close" not in outside.calls
+    assert "Closes" not in outside.bodies[0] and "- 見直しの表を Issue に残す" in outside.bodies[0]
 
 
 def _with_phase(main: Path, phase: str) -> None:
