@@ -143,7 +143,7 @@ def test_a_missing_store_is_not_created_and_stops(tmp_path, monkeypatch):
     assert not root.exists()
 
 
-def test_a_legacy_store_is_neither_retired_nor_changed(tmp_path, monkeypatch):
+def test_a_store_relocate_is_neither_retired_nor_changed(tmp_path, monkeypatch):
     # 旧い形の保存先（format.json が無い）は退避せず、中身も変えずに止まる
     root = _store_at(monkeypatch, tmp_path)
     root.mkdir(parents=True)

@@ -420,7 +420,7 @@ def _sweep_one(root: Path, keep: float, now: float) -> int:
     return removed
 
 
-def _legacy_roots(legacy: Optional[Path], repo_id: str) -> list[Path]:
+def _old_roots(legacy: Optional[Path], repo_id: str) -> list[Path]:
     """前のバージョンの場所（保存先の直下）の `rf<PR>/` のうち、状態の `repo` が自分のもの。"""
     if legacy is None or not legacy.is_dir():
         return []
@@ -448,7 +448,7 @@ def sweep_gate_logs(parents: Sequence[Path], legacy: Optional[Path], repo_id: st
     """
     roots = [p for d in parents if d.is_dir() for p in sorted(d.glob("rf*")) if p.is_dir()]
     total = 0
-    for root in dict.fromkeys([*roots, *_legacy_roots(legacy, repo_id)]):
+    for root in dict.fromkeys([*roots, *_old_roots(legacy, repo_id)]):
         total += _sweep_one(root, keep, now) if root == own else _sweep_other(root, keep, now)
     return total
 

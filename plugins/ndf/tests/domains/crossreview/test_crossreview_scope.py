@@ -57,7 +57,7 @@ def test_issue_3780_1_a_round_before_the_pr_was_remade_is_not_an_origin() -> Non
     [({scope_decide.PR: "o/r#7"}, False), ({scope_decide.PR: "o/r#9"}, True), ({}, False)],
     ids=["before", "after", "unknown"],
 )
-def test_issue_3780_1_a_legacy_round_of_a_remade_pr_is_judged_by_the_pr_it_read(recorded: dict, used: bool) -> None:
+def test_issue_3780_1_a_old_round_of_a_remade_pr_is_judged_by_the_pr_it_read(recorded: dict, used: bool) -> None:
     record = {"round": 1, "head": "h1", **recorded}
     state = {"pr": 7, "current_pr": 9, "rounds": [record]}
     now = scope_decide.Basis(number=scope_decide.current_number(state), rewound=scope_decide.is_rewound(state))

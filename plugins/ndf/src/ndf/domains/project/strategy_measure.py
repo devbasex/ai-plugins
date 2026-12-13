@@ -11,7 +11,6 @@
 （`path → (値, 読めない理由)`。404 は理由 `missing`）で読み、テストは差し替える。
 リリース方式 `release_branch` は事例（PR のマージ先）から `merge_base_branch` と見分けられないため、本番と別のブランチへ入る事例は
 リリース方式を質問し、測って決める値は `trunk` だけになる。
-10 系の `project_lib/branch_strategy_measure.py`・`branch_strategy_conflicts.py` と同じ責務を 11.0 の保存先で持つ。
 """
 
 from __future__ import annotations

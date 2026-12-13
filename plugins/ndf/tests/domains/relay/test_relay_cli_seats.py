@@ -57,7 +57,7 @@ def test_seats_read_gives_no_names_and_a_note_when_it_cannot_read(tmp_path, runn
 
 
 @pytest.mark.parametrize("legacy", [{}, {"legacy": -1}, {"legacy": "1"}, {"legacy": True}, {"legacy": 1.5}])
-def test_seats_read_gives_no_legacy_count_when_it_is_not_a_count(tmp_path, legacy):
+def test_seats_read_gives_no_old_count_when_it_is_not_a_count(tmp_path, legacy):
     out = json.dumps({"status": "ok", "items": [{"name": "w-a"}], "metrics": {"unreadable": [], **legacy}})
     assert seats.read(5, [], runner=lambda *a, **k: _Done(out)) == seats.Seats(("w-a",), "", None)
 

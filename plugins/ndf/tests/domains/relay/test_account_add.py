@@ -550,7 +550,7 @@ def test_5238_a_registration_needing_relogin_whose_files_are_not_local_is_refuse
     assert "実体でない" in str(got.value) and login.envs == []
 
 
-def test_5238_an_old_registration_with_a_legacy_config_is_checked_against_it(tmp_path, login):
+def test_5238_an_old_registration_with_a_old_config_is_checked_against_it(tmp_path, login):
     """メールアドレスの無い旧い登録は、旧形式の `.config.json` の本人と比べ、違えば置き換えない。"""
     d = _registered(tmp_path, "main", ENDED, email="")
     (d / account_registry.LEGACY_CONFIG_FILE).write_text(

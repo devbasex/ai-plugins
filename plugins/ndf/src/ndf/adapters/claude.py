@@ -4,9 +4,8 @@
 判断の呼び出しは Tool を使わせず、Tool を許す起動も許可のモードは acceptEdits までで、許可を飛ばす
 フラグ（`--dangerously-skip-permissions`・`bypassPermissions`）を使わない。
 
-Skill を回す `full` の起動は、入っている旧い NDF を `--settings` の `enabledPlugins` で外し、`--plugin-dir` で
-このプラグインを読む（`plugin_args`）。外す登録は登録名を決め打たず、`claude plugin list --json` の導入済みの一覧から
-決める（#3617）。起動のスクリプトはサブコマンド `launch-args` で同じ値を読む。利用者の設定ファイルは書き換えない。
+Skill を回す `full` の起動は、`--plugin-dir` でこのプラグインを読む（`plugin_args`）。起動のスクリプトはサブコマンド
+`launch-args` で同じ値を読む。利用者の設定ファイルは書き換えない。
 
 起動の前に、学習に使わない設定のスナップショット（`training.refusal`）を読み、重い起動のスロット（`launch_slot.held`）を取る（#3391・#3368。前置きは `launch_slot.gate` が持つ）。
 
@@ -38,8 +37,6 @@ from ndf.values import CLAUDE_COST_KEY
 CLAUDE = facts.value("runtimes", "claude", "executable")
 # 導入済みのプラグインの一覧を読む時間の上限の方針（contracts/limits/）
 PLUGIN_LIST = "claude-plugins.list"
-# 一覧を読めなかったときの知らせ（導入先のパスを含む CLI の出力は載せない）
-LIST_UNREADABLE = "導入済みのプラグインの一覧を読めず、旧い NDF を外さずに起動する"
 # full の起動で許す Tool
 FULL_TOOLS = "Read,Edit,Write,Bash,Grep,Glob,Skill,Agent,Monitor,SendMessage,ToolSearch,WebFetch,WebSearch"
 # full の起動で読み込む組み込みの Tool。許す 13 個に、工程の中で使う 3 個を足す（#1959 の決定 5）。起動の設定の `load` を後ろに足す
@@ -149,13 +146,6 @@ class ClaudeCall:
             raise ValueError(f"grant は権限 {Permission.FULL} のときだけ渡す（権限 {self.permission}）")
 
 
-class PluginArgs(NamedTuple):
-    """`claude` の引数と、導入済みの一覧を読めなかったときの知らせ（読めれば `None`）。"""
-
-    args: list[str]
-    notice: Optional[str]
-
-
 class Ran(NamedTuple):
     """`claude plugin` を 1 回打った結果。起動できない・時間切れは `code` が None で、`error` が理由を持つ。"""
 
@@ -219,19 +209,6 @@ def _parse_listed(stdout: str) -> Optional[list[dict[str, Any]]]:
     return listed
 
 
-def disabled_plugins(listed: Sequence[Mapping[str, Any]], own: Optional[str]) -> dict[str, bool]:
-    """外す登録（`{<id>: False}`）。有効で、`@` の前が旧い NDF の名前で、自分の名前と違う登録だけ（I10）。"""
-    out: dict[str, bool] = {}
-    for entry in listed:
-        plugin_id = entry.get("id")
-        if not isinstance(plugin_id, str) or entry.get("enabled") is not True:
-            continue
-        name = plugin_id.split("@", 1)[0]
-        if name == identity.FINAL_NAME and name != own:
-            out[plugin_id] = False
-    return out
-
-
 def is_ndf(entry: Mapping[str, Any]) -> bool:
     """有効な `ndf@<マーケットプレイス>` の導入の行か（`scope` と `installPath` が文字列）。"""
     plugin_id = entry.get("id")
@@ -273,27 +250,9 @@ def same_cache_rows(
     return hits
 
 
-def plugin_args(
-    root: Path, listed: Optional[Callable[[], Optional[list[dict[str, Any]]]]] = None, cwd: Optional[Path] = None
-) -> PluginArgs:
-    """入っている旧い NDF を外し、`root` のプラグインを読む `claude` の引数。
-
-    外す登録は導入済みの一覧（`listed`。省けば起動先の `cwd` での `list_plugins`）から決め、`root` のプラグインの名前（`identity.name_of`）と同じ名前の
-    登録は外さない（入れ替えの後に自分を外さない）。一覧を読めなければ外さずに起動し、`notice` に理由を入れる（I10a）。
-    外す登録が無ければ `--settings` を付けない。自分の名前が旧い NDF の名前（`identity.FINAL_NAME`）と同じなら
-    外す登録は必ず無いため、一覧を読まない（`claude plugin list --json` の起動を省く）。
-    """
-    load = ["--plugin-dir", str(root)]
-    own = identity.name_of(root)
-    if own == identity.FINAL_NAME:
-        return PluginArgs(load, None)
-    found = listed() if listed is not None else list_plugins(cwd=cwd)
-    if found is None:
-        return PluginArgs(load, LIST_UNREADABLE)
-    disabled = disabled_plugins(found, own)
-    if not disabled:
-        return PluginArgs(load, None)
-    return PluginArgs(["--settings", json.dumps({"enabledPlugins": disabled}, separators=(",", ":")), *load], None)
+def plugin_args(root: Path) -> list[str]:
+    """`root` のプラグインを読む `claude` の引数。"""
+    return ["--plugin-dir", str(root)]
 
 
 def session_args(session: Optional[Session]) -> list[str]:
@@ -355,22 +314,16 @@ def _print_head(stream: bool) -> list[str]:
     return list(PRINT_STREAM if stream else PRINT_JSON)
 
 
-def _full_args(call: ClaudeCall, root: Path, cwd: Optional[Path]) -> PluginArgs:
-    plugins = plugin_args(root, cwd=cwd)
+def _full_args(call: ClaudeCall, root: Path) -> list[str]:
     args = [*_print_head(call.stream), *permission_args(Permission.FULL, grant=call.grant)]
-    args += plugins.args + ["--append-system-prompt", call.system]
-    return PluginArgs(args + session_args(call.session), plugins.notice)
+    args += plugin_args(root) + ["--append-system-prompt", call.system]
+    return args + session_args(call.session)
 
 
-def claude_launch(call: ClaudeCall, root: Optional[Path] = None, base: Sequence[str] = (CLAUDE,), cwd: Optional[Path] = None) -> PluginArgs:
-    """起動の引数と、full の起動で導入済みの一覧を読めなかった知らせ（I10a。読めたか full でなければ `None`）。
-
-    `root` は full で読むプラグインの根（省けば自分の根）。`base` は起動のコマンド。`cwd` は起動する場所で、
-    full の起動の導入済みの一覧をそこで読む（省けばこのプロセスの場所）。知らせは呼び手が結果の warnings へ載せる。
-    """
-    notice: Optional[str] = None
+def claude_args(call: ClaudeCall, root: Optional[Path] = None, base: Sequence[str] = (CLAUDE,)) -> list[str]:
+    """起動の引数。`root` は full で読むプラグインの根（省けば自分の根）。`base` は起動のコマンド。"""
     if call.permission is Permission.FULL:
-        args, notice = _full_args(call, root if root is not None else identity.load().root, cwd)
+        args = _full_args(call, root if root is not None else identity.load().root)
     else:
         args = minimal_args(call.system, call.stream, call.session) + permission_args(call.permission, call.tools, call.readable)
     if call.json_schema is not None:
@@ -381,12 +334,7 @@ def claude_launch(call: ClaudeCall, root: Optional[Path] = None, base: Sequence[
         args += ["--model", call.model]
     if call.effort:
         args += ["--effort", call.effort]
-    return PluginArgs([*base, *args], notice)
-
-
-def claude_args(call: ClaudeCall, root: Optional[Path] = None, base: Sequence[str] = (CLAUDE,), cwd: Optional[Path] = None) -> list[str]:
-    """起動の引数だけ（`claude_launch` の `args`）。知らせを結果に残す full の起動は `claude_launch` を使う。"""
-    return claude_launch(call, root, base, cwd).args
+    return [*base, *args]
 
 
 def launch_form(argv: Sequence[str]) -> Optional[str]:

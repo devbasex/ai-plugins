@@ -87,7 +87,7 @@ def registered_person(store: Path, old: reg.Account, shared_file: Path) -> Union
     local = account_dir.check_local(store, Path(os.path.abspath(reg.account_dir(store, old.name))), shared_file)
     if isinstance(local, str):
         return NOT_LOCAL
-    who = account_dir.config_person(local, legacy_ok=True) if local.ids.get("config") is not None else None
+    who = account_dir.config_person(local, old_ok=True) if local.ids.get("config") is not None else None
     if who == "identity_mismatch":
         who = None  # 読めた設定ファイルが `oauthAccount` を持たない
     if isinstance(who, str):

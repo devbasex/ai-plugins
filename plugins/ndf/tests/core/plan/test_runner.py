@@ -531,7 +531,7 @@ def test_step_env_names_the_plan_run_the_step_and_its_nth_run():
 # --- 前のバージョンの保存先で始めた実行（#4244） -----------------------------------------------------
 
 
-def _moved(repo: Path) -> places.legacy_store.Pair:
+def _moved(repo: Path) -> places.store_relocate.Pair:
     """旧位置に記録を 1 つ置き、移し替えを済ませる。読み替えの組を返す。"""
     state = repo / ".git" / "ndf" / "state"
     state.mkdir(parents=True, exist_ok=True)
@@ -562,7 +562,7 @@ def test_prepare_of_a_state_dir_used_before_the_move_keeps_the_digest_and_the_ow
     work_dir = new / "progress-work" / "x"
     rel = H.write_plan(in_repo, "p", [H.py_step("s", f"print({str(work_dir / 'in')!r})")])
     plan = model.load(in_repo / rel)
-    raw_before = places.legacy_store.original(plan.raw, pair)
+    raw_before = places.store_relocate.original(plan.raw, pair)
     old_state = f"{old}/progress-work/x"
     sets = {"file": f"{old_state}/f"}
     digest = assemble_decide.run_digest(dataclasses.replace(plan, raw=raw_before).digest(), sets)

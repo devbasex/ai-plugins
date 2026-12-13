@@ -113,15 +113,6 @@ def test_check_and_create_read_the_branch_strategy(
     assert code == 0 and out["items"][0]["snapshot"]["written"] and (state / "branch-strategy.json").is_file()
 
 
-def test_create_with_legacy_keys_is_stopped(main_repo: Path, capsys: pytest.CaptureFixture[str], last_result: Callable) -> None:
-    """旧いキーを置いたリポジトリでは worktree を用意せず、旧いキーの位置と移行のコマンドを出す（#3672 のテスト設計の 22）。"""
-    (main_repo / ".ndf" / "worktree.json").write_text(json.dumps({"version": 1, "base_branch": "develop"}), encoding="utf-8")
-    code, out = _run(capsys, last_result, "--cwd", str(main_repo), "create", "sprint/s1")
-    assert code != 0 and out["cause"]["kind"] == "precondition"
-    assert "`.ndf/worktree.json` の `/base_branch`" in out["summary"] and "ndf project branch-strategy migrate" in out["summary"]
-    assert not (main_repo / ".worktrees" / "sprint" / "s1").exists()
-
-
 def test_trash_requires_approved_names(main_repo: Path, capsys: pytest.CaptureFixture[str], last_result: Callable) -> None:
     code, out = _run(capsys, last_result, "--cwd", str(main_repo), "trash", "--ref", "develop", "--yes")
     assert code != 0 and out["cause"]["kind"] == "invalid"

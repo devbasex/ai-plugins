@@ -10,8 +10,8 @@ covers:
   - "plugins/ndf/skills/pr-tests/**"
   - "plugins/ndf/skills/quality-gates/**"
   - "plugins/ndf/tests/adapters/test_ci.py"
-  - "plugins/ndf/tests/adapters/test_ci_cli.py"
-  - "plugins/ndf/tests/adapters/test_ci_cli_watch_required.py"
+  - "plugins/ndf/tests/adapters/test_ci_cli*.py"
+  - "plugins/ndf/tests/testing/**"
   - "scripts/pytest_shard.py"
   - "scripts/pytest-shard-seconds.json"
 ---

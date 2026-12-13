@@ -85,25 +85,6 @@ def test_create_without_strategy_stops_without_falling_back(make_repo: Callable)
     assert not (main / ".worktrees" / "feat" / "c").exists()
 
 
-@pytest.mark.parametrize(
-    ("name", "doc", "where"),
-    [
-        ("worktree.json", {"version": 1, "base_branch": "develop"}, "`.ndf/worktree.json` の `/base_branch`"),
-        ("worktree.json", {"version": 1, "branch_flow": {"start": "base"}}, "`.ndf/worktree.json` の `/branch_flow/start`"),
-        ("release.json", {"version_files": ["package.json"]}, "`.ndf/release.json` の `/version_files`"),
-    ],
-)
-def test_create_stops_on_legacy_keys(make_repo: Callable, name: str, doc: dict, where: str) -> None:
-    """旧いキーを置いたリポジトリでは作らずに止まり、旧いキーの位置と移行のコマンドを出す（#3672 のテスト設計の 22）。"""
-    main = make_repo({"version": 1})
-    (main / ".ndf" / name).write_text(json.dumps(doc), encoding="utf-8")
-    with pytest.raises(create.CreateError) as err:
-        create.create(main, "sprint/s")
-    assert err.value.kind == "precondition"
-    assert where in str(err.value) and "ndf project branch-strategy migrate" in str(err.value)
-    assert not (main / ".worktrees" / "sprint" / "s").exists()
-
-
 def test_create_writes_start_snapshot_once(main_repo: Path, tmp_path: Path) -> None:
     """スプリントの開始時にセクションの全体をスナップショットに取り、2 回目はスナップショットを書き換えずに今の設定との違うキーを返す（決定 9・I13）。"""
     state = tmp_path / "state"

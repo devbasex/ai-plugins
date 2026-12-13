@@ -87,7 +87,7 @@ def test_the_shared_base_holds_the_root_from_a_linked_worktree_too(tmp_path, mon
     assert workspace.root_of(git.Git(tmp_path / "wt"), 7) == got
 
 
-def test_an_owned_legacy_root_is_kept_and_an_unknown_one_is_not_used(tmp_path, monkeypatch):
+def test_an_owned_old_root_is_kept_and_an_unknown_one_is_not_used(tmp_path, monkeypatch):
     a = _repo(tmp_path, "a", monkeypatch)
     shared = tmp_path / "shared"
     monkeypatch.setenv("NDF_WORKTREE_BASE", str(shared))

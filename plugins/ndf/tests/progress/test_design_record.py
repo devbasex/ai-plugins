@@ -284,7 +284,7 @@ def _approved_before_migration(root) -> dict:
     return record
 
 
-def test_mismatches_maps_the_legacy_files_of_the_approval_to_the_migrated_paths(work):
+def test_mismatches_maps_the_old_files_of_the_approval_to_the_migrated_paths(work):
     record = _approved_before_migration(work)
 
     compared = dr.mismatches(record, uf.Tree(work, "HEAD"), CONTEXT)

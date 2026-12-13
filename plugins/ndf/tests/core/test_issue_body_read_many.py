@@ -107,7 +107,7 @@ def hub(monkeypatch: pytest.MonkeyPatch) -> dict[str, Hub]:
     return held
 
 
-def test_legacy_units_count_the_criteria_of_each_body_and_count_unreadable_bodies_as_zero(monkeypatch, hub):
+def test_old_units_count_the_criteria_of_each_body_and_count_unreadable_bodies_as_zero(monkeypatch, hub):
     hub["hub"] = Hub({3: {"body": "## 受け入れ条件\n\n- [ ] 1. 読める\n- [ ] 2. 書ける\n"}, 4: {}, 5: {"body": None}})
     seen: dict[str, Any] = {}
 
@@ -124,7 +124,7 @@ def test_legacy_units_count_the_criteria_of_each_body_and_count_unreadable_bodie
     assert hub["hub"].calls == [("nodes", ([3, 4, 5], "issueOrPullRequest", github.BODY_FIELDS))]
 
 
-def test_legacy_units_count_a_number_the_batch_does_not_return_as_zero(monkeypatch, hub):
+def test_old_units_count_a_number_the_batch_does_not_return_as_zero(monkeypatch, hub):
     # `GitHub.nodes` は求めた番号を必ず載せるので起きないが、載らない番号も読めない本文と同じく 0 件に数える
     hub["hub"] = Hub({3: {"body": ""}})
     seen: dict[str, Any] = {}
@@ -207,7 +207,7 @@ def test_all_recorded_treats_an_unreadable_body_as_empty_and_lists_its_criteria(
     assert "#4:1" in raised.value.detail and "#3:" not in raised.value.detail and "#5:" not in raised.value.detail
 
 
-def test_all_recorded_reads_nothing_in_legacy_refactor(hub, docs):
+def test_all_recorded_reads_nothing_in_old_refactor(hub, docs):
     hub["hub"] = Hub({})
 
     _all_recorded(_ctx([3], mode="legacy-refactor"))

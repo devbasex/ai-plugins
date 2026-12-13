@@ -106,7 +106,7 @@ def _entry_paths(entry: os.DirEntry[str], top: str, tree: _Tree) -> None:
             _walk(Path(entry.path), path, tree)
         else:
             tree.others.add(path)
-    elif issue_docs.legacy_parts(path) is not None:
+    elif issue_docs.old_parts(path) is not None:
         if entry.is_file(follow_symlinks=False):
             tree.files.append(path)
         elif entry.is_symlink():
@@ -180,17 +180,17 @@ def scan(root: Path, *, digests: bool = False, head: Optional[str] = None) -> Sc
             in_head=p in in_head,
             in_index=p in indexed,
             in_worktree=True,
-            sha256=_digest(root / p) if digests and issue_docs.legacy_parts(p) is not None else None,
+            sha256=_digest(root / p) if digests and issue_docs.old_parts(p) is not None else None,
             glossary_terms=tuple(terms[p]),
         )
         for p in paths
     ]
     # `HEAD` にだけある旧い形のファイル（worktreeから消した・ステージした削除）。移行は `HEAD` のコミットで名前を変える
-    gone = sorted(p for p in in_head if p not in terms and issue_docs.legacy_parts(p) is not None)
+    gone = sorted(p for p in in_head if p not in terms and issue_docs.old_parts(p) is not None)
     seen += [FileSeen(path=p, in_head=True, in_index=p in indexed, in_worktree=False) for p in gone]
     # `HEAD` に無く、インデックスにだけある旧い形のファイル（`git add` の後に worktree から消したステージした追加）。
     # `HEAD` を読まない走査（`check`）では、`HEAD` にあるかを決められないので拾わない
-    staged_only = sorted(p for p in indexed if head and p not in terms and p not in in_head and issue_docs.legacy_parts(p) is not None)
+    staged_only = sorted(p for p in indexed if head and p not in terms and p not in in_head and issue_docs.old_parts(p) is not None)
     seen += [FileSeen(path=p, in_head=False, in_index=True, in_worktree=False) for p in staged_only]
     links = frozenset(tree.links) | {p for mode, _, p, _ in (*index_rows, *head_rows) if mode == _LINK_MODE}
     unmerged = frozenset(p for _, stage, p, _ in index_rows if stage != "0")

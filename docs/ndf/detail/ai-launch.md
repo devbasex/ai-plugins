@@ -16,6 +16,11 @@ covers:
   - "plugins/ndf/src/ndf/adapters/transcript.py"
   - "plugins/ndf/skills/external-ai/**"
   - "plugins/ndf/skills/launch-config/**"
+  - "plugins/ndf/tests/adapters/test_claude*.py"
+  - "plugins/ndf/tests/adapters/test_cli_*.py"
+  - "plugins/ndf/tests/adapters/test_launch_*.py"
+  - "plugins/ndf/tests/core/test_worker*.py"
+  - "plugins/ndf/tests/worker/**"
 ---
 
 # AI の起動
@@ -46,7 +51,7 @@ NDF のプログラムから AI（主に `claude -p`）を起動し、決まっ�
 | --- | --- | --- |
 | `judge` | 判断の呼び出し | Tool を使わせない |
 | `tools` | `ndf run` のコードと文書の作成 | 渡した Tool だけを読み込んで許し、編集を受ける |
-| `full` | Skill を回す worker | 利用者の設定・プラグイン・hook を読み、決めた Tool を許す |
+| `full` | Skill を回す worker | 利用者の設定・プラグイン・hook を読み、`--plugin-dir` でこのプラグインを読んで、決めた Tool を許す |
 
 `judge` と `tools` は最小の構成で起動する。設定の読み込み（`--setting-sources ""`）・MCP・スラッシュコマンドを外し、システムプロンプトを差し替える。利用者ごとの設定と Skill で結果が変わらず、読み込みの費用もかからない。どの権限でも、許可を飛ばすフラグ（`--dangerously-skip-permissions`・`bypassPermissions`）は使わない。
 

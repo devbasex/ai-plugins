@@ -96,8 +96,8 @@ def test_prepare_store_gives_up_after_the_attempts_with_the_last_busy_paths(monk
 
 
 def test_prepare_store_does_not_retry_other_stops(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    sleeps = _prepare_with(monkeypatch, [False], [durable.StoreLegacyRunning("old", ())])
-    with pytest.raises(durable.StoreLegacyRunning):
+    sleeps = _prepare_with(monkeypatch, [False], [durable.StoreRetireBusy("old", ())])
+    with pytest.raises(durable.StoreRetireBusy):
         durable.prepare_store(tmp_path)
     assert sleeps == []
 

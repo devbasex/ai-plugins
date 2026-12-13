@@ -41,7 +41,7 @@ FIXER = next(r["id"] for r in facts.rows(RUNTIMES) if agents.executable(r["id"])
 REVIEW_TIMEOUT = "monitor.phase.review"
 # 読むだけの claude に許す Tool
 READ_TOOLS = "Read,Grep,Glob"
-# cross-review の 1 ラウンドの席の数（10 系の #1598 の利用者の決定。#3955）
+# cross-review の 1 ラウンドの席の数（#1598 の利用者の決定。#3955）
 SEAT_COUNT = 2
 
 

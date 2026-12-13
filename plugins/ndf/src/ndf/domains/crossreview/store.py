@@ -267,7 +267,7 @@ def plan_work_dirs(layout: Layout) -> Optional[Path]:
     return found if found.is_dir() else None
 
 
-def legacy_candidates(layout: Layout, paths: Iterable[Path], notes: Optional[list[str]] = None) -> list[Candidate]:
+def old_candidates(layout: Layout, paths: Iterable[Path], notes: Optional[list[str]] = None) -> list[Candidate]:
     """読めて、対象のリポジトリが配置と同じ候補。読めないファイルは注意に載せて外す。"""
     found = []
     for path in sorted(paths):
@@ -291,15 +291,15 @@ def _file_matches(path: Path, needle: re.Pattern[bytes]) -> bool:
         return False
 
 
-def _legacy_origin(layout: Layout, pr: int) -> int:
+def _old_origin(layout: Layout, pr: int) -> int:
     """11.0.54 までの状態ファイルから引いた元の番号。当たらなければ渡された番号。名前の当たらないときだけ、今の番号が
     渡された番号のファイル（巻き直した PR）を中身の文字列で絞ってから読む。"""
     root = plan_work_dirs(layout)
-    if root is None or legacy_candidates(layout, root.rglob(STATE_NAME.format(pr=pr))):
+    if root is None or old_candidates(layout, root.rglob(STATE_NAME.format(pr=pr))):
         return pr
     needle = re.compile(rb'"%s"\s*:\s*%d\b' % (CURRENT_KEY.encode(), pr))
     rewound = [path for path in root.rglob(STATE_NAME.format(pr="*")) if _file_matches(path, needle)]
-    found = [c for c in legacy_candidates(layout, rewound) if c.data.get(CURRENT_KEY) == pr and c.ref.origin_pr]
+    found = [c for c in old_candidates(layout, rewound) if c.data.get(CURRENT_KEY) == pr and c.ref.origin_pr]
     return max(found, key=lambda c: c.mtime).ref.origin_pr if found else pr
 
 
@@ -316,7 +316,7 @@ def resolve(layout: Layout, pr: int, notes: Optional[list[str]] = None) -> State
         target = layout.state_path(origin)
         if target.is_file():
             return StateRef(origin, pr, target)
-    origin = _legacy_origin(layout, pr)
+    origin = _old_origin(layout, pr)
     return StateRef(origin, pr, layout.state_path(origin))
 
 

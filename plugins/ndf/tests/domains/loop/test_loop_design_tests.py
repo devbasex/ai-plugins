@@ -116,7 +116,7 @@ def test_a_design_over_several_issues_is_read_for_each_issue(design_tests, repo:
     assert design_tests("--issue", "78")["cause"]["kind"] == "not_applicable"
 
 
-def test_a_design_still_in_the_legacy_form_at_head_is_read_too(design_tests):
+def test_a_design_still_in_the_old_form_at_head_is_read_too(design_tests):
     # 移行の前の作業場所でも、HEAD の旧い形の設計書（fixture の `issues/issue-6-design.md`）を読む（`--issue` は HEAD を読む）
     got = design_tests("--issue", "6")
     assert got["status"] == "stopped" and got["cause"]["kind"] == "check_failed"

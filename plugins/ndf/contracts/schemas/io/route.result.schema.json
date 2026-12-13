@@ -208,28 +208,10 @@
           "capped": {
             "type": "boolean",
             "description": "ステップ全体の残りに合わせて上限を縮めたか（lint_run）"
-          },
-          "retired_from": {
-            "type": "string",
-            "description": "退避した旧い状態の保存先（テストのスロットが止まったとき）"
-          },
-          "retired_to": {
-            "type": "string",
-            "description": "退避した先（テストのスロットが止まったとき）"
           }
         },
-        "anyOf": [
-          {
-            "required": [
-              "kind"
-            ]
-          },
-          {
-            "required": [
-              "retired_from",
-              "retired_to"
-            ]
-          }
+        "required": [
+          "kind"
         ]
       }
     }

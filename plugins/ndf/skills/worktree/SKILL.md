@@ -227,7 +227,7 @@ ndf records issues check --root "$main_dir" --root "$wt"             # 閉じた
 
 | `category`（`cause.kind`） | 作業場所の用意 | すること |
 | --- | --- | --- |
-| `legacy_layout`・`legacy_reference`（`migrate` の後も残ったもの。`check_failed`） | 続ける | 人の承認を待つものは [旧い形の文書の移行](../restart/SKILL.md#旧い形の文書の移行)で聞く。移せないものは知らせるだけにする |
+| `old_layout`・`old_reference`（`migrate` の後も残ったもの。`check_failed`） | 続ける | 人の承認を待つものは [旧い形の文書の移行](../restart/SKILL.md#旧い形の文書の移行)で聞く。移せないものは知らせるだけにする |
 | `stale_docs`（名前の番号の Issue がすべて閉じた。`check_failed`） | 続ける | [閉じた Issue の文書の片付け](references/issue-docs.md)の確かめをして片付ける |
 | `unreadable`（`github`） | 続ける | だれも片付けない。読めなかった番号を報告する。文書が残っていないとは読まない |
 

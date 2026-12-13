@@ -501,7 +501,7 @@ def test_a_migration_is_not_a_deletion_even_when_the_new_form_was_there_before()
     assert _pick(touches, parents, blobs, heads=("m",)) == {}
 
 
-def test_deleting_the_legacy_form_without_a_new_form_is_a_deletion() -> None:
+def test_deleting_the_old_form_without_a_new_form_is_a_deletion() -> None:
     touches = [history.Touch("d", SINGLE, "D", "v1")]
     blobs = _Objects({"v1": b"V1", f"p:{SINGLE}": b"V1"})
     assert _pick(touches, {"d": ("p",)}, blobs, heads=("d",)) == {7: history.Deleted(SINGLE, "p", b"V1")}

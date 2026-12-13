@@ -20,11 +20,11 @@ from requirements_move import no_atomic_rename as _no_atomic_rename
 # --- 旧い形のパスで記録した後に移行する（#5300 の決定 3「履歴を読む経路」） ------------------------------------------
 
 
-def test_a_move_recorded_with_the_legacy_path_is_found_by_the_migrated_path(repo, tmp_path, capsys, last_result):
+def test_a_move_recorded_with_the_old_path_is_found_by_the_migrated_path(repo, tmp_path, capsys, last_result):
     # 旧い形のパスで記録した後に `migrate` を打つと問い合わせのパスは新しい形になるが、どちらも対応付けて照らすので見つかる
     tid, wt = _machine(repo, tmp_path, capsys, last_result)
     assert _move(capsys, last_result, tid, wt)[0] == 0
-    asked = issue_docs.current_path(issue_docs.legacy_doc_path([ISSUE], "requirements.md"))
+    asked = issue_docs.current_path(issue_docs.old_doc_path([ISSUE], "requirements.md"))
     root = command.store_root_of(Path.cwd())
     with store.open_store(store.default_url(root), root) as st:
         last, moved_to = requirements_stage._last_step(st, tid, asked, hashlib.sha256(BODY).hexdigest())
@@ -34,9 +34,9 @@ def test_a_move_recorded_with_the_legacy_path_is_found_by_the_migrated_path(repo
     assert code == 0 and again["items"][0]["moved"] is False
 
 
-def test_the_first_move_of_a_legacy_recorded_path_uses_the_migrated_path(repo, tmp_path, capsys, last_result):
+def test_the_first_move_of_a_old_recorded_path_uses_the_migrated_path(repo, tmp_path, capsys, last_result):
     tid, wt = _machine(repo, tmp_path, capsys, last_result)
-    legacy = issue_docs.legacy_doc_path([ISSUE], "requirements.md")
+    legacy = issue_docs.old_doc_path([ISSUE], "requirements.md")
     entry = {"path": legacy, "sha256": hashlib.sha256(BODY).hexdigest()}
     root = command.store_root_of(Path.cwd())
     with store.open_store(store.default_url(root), root) as st:
@@ -45,7 +45,7 @@ def test_the_first_move_of_a_legacy_recorded_path_uses_the_migrated_path(repo, t
     assert not (repo / MOVED).exists() and not (wt / legacy).exists()
 
 
-LEGACY = issue_docs.legacy_doc_path([ISSUE], "requirements.md")
+LEGACY = issue_docs.old_doc_path([ISSUE], "requirements.md")
 SHA = hashlib.sha256(BODY).hexdigest()
 TID = "m-legacy"
 
@@ -60,7 +60,7 @@ def _old_stash(main: Path, body: bytes = BODY) -> Path:
 
 def _adopt(main: Path) -> None:
     new_stash = requirements_stage._stash_name(TID, MOVED)
-    requirements_stage_legacy.adopt_legacy_stash(main, LEGACY, SHA, requirements_stage._stash_name(TID, LEGACY), new_stash)
+    requirements_stage_legacy.adopt_old_stash(main, LEGACY, SHA, requirements_stage._stash_name(TID, LEGACY), new_stash)
 
 
 def _adopted(main: Path) -> Path:

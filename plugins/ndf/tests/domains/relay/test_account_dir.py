@@ -154,7 +154,7 @@ def test_planned_links_point_to_the_shared_items_for_a_first_account(tmp_path):
 # ---------------------------------------------------------------- 設定ファイルの解決
 
 
-def test_config_file_prefers_the_legacy_name(tmp_path, iso):
+def test_config_file_prefers_the_old_name(tmp_path, iso):
     d = tmp_path / "conf"
     d.mkdir()
     assert ad.config_file(d, True) == d / ".claude.json"
@@ -235,7 +235,7 @@ def _legacy(acc):
         (_login_ended, "no_refresh"),
         (_config_broken, "account_unreadable"),
         (_other_person, "identity_mismatch"),
-        (_legacy, "legacy_config"),
+        (_legacy, "old_config"),
     ],
 )
 def test_3604_8_check_account_names_each_reason(tmp_path, iso, breaks, reason):
@@ -249,7 +249,7 @@ def test_3604_8_check_account_names_each_reason(tmp_path, iso, breaks, reason):
 
 
 def test_3604_9_relogin_reasons_are_the_three():
-    assert set(ad.RELOGIN_REASONS) == {"no_refresh", "identity_mismatch", "legacy_config"}
+    assert set(ad.RELOGIN_REASONS) == {"no_refresh", "identity_mismatch", "old_config"}
     for reason in ("no_credentials", "account_unreadable", "not_account_local", "auth_overridden", "auth_unresolved"):
         assert reason not in ad.RELOGIN_REASONS and reason in ad.REASONS
 

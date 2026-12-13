@@ -57,7 +57,7 @@
     "T2": {"issue": 3411, "packages": [], "needs": ["S1a", "S1b", "S1c", "S1e"], "order": 9, "lane": "lrebuild", "closed": false},
     "X4": {"issue": 3617, "packages": [], "needs": [], "order": 9, "lane": "lgeneric", "closed": false},
     "G1": {"issue": 3618, "packages": [], "needs": ["S1a", "X3"], "order": 9, "lane": "lguard", "closed": false},
-    "B1": {"issue": 3681, "packages": ["ndf.adapters.merge_queue", "ndf.core.branch_strategy", "ndf.core.branch_strategy_legacy", "ndf.core.json_pointer"], "needs": ["D1", "AD1"], "order": 4, "lane": "lnext-bs", "closed": false},
+    "B1": {"issue": 3681, "packages": ["ndf.adapters.merge_queue", "ndf.core.branch_strategy", "ndf.core.json_pointer"], "needs": ["D1", "AD1"], "order": 4, "lane": "lnext-bs", "closed": false},
     "PM1": {"issue": 4409, "packages": ["ndf.core.actors", "ndf.core.approval_words", "ndf.core.merge_approval", "ndf.core.merge_method", "ndf.core.production_delivery", "ndf.core.production_merge", "ndf.core.release_approval", "ndf.core.release_config", "ndf.core.release_record", "ndf.core.ruleset_permission"], "needs": ["X0", "AD1"], "order": 4, "lane": "l4409", "closed": true},
     "B2": {"issue": 3615, "packages": [], "needs": ["B1", "M2"], "order": 9, "lane": "lrel-form2", "closed": false},
     "S2": {"issue": 3304, "packages": [], "needs": ["T2", "S1d", "X4", "G1", "B2"], "order": 10, "lane": "lrebuild", "closed": false},
@@ -65,7 +65,7 @@
     "AD4": {"issue": 3616, "packages": [], "needs": ["AD1", "C3", "T1"], "order": 6, "lane": "lci-junit", "closed": false},
     "LC1": {"issue": 1959, "packages": ["ndf.adapters.launch_approval", "ndf.adapters.launch_candidates", "ndf.adapters.launch_records", "ndf.adapters.launch_settings", "ndf.domains.settings.launch_config_cli"], "needs": ["X0", "D1", "AD1", "PL1"], "order": 4, "lane": "lmodel", "closed": false},
     "MC1": {"issue": 2944, "packages": ["ndf.adapters.experiment_rows", "ndf.adapters.model_choice", "ndf.adapters.model_chooser", "ndf.domains.settings.delegate_run_cli"], "needs": ["X0", "D1", "AD1", "LC1", "PL1"], "order": 5, "lane": "lmodel", "closed": false},
-    "LS1": {"issue": 4244, "packages": ["ndf.core.legacy_store"], "needs": ["X0", "C1"], "order": 2, "lane": "l3500", "closed": false},
+    "LS1": {"issue": 4244, "packages": ["ndf.core.store_relocate"], "needs": ["X0", "C1"], "order": 2, "lane": "l3500", "closed": false},
     "PL1": {"issue": 4243, "packages": ["ndf.core.places", "ndf.core.disk_space", "ndf.core.uv_share", "ndf.domains.places", "ndf.place_paths"], "needs": ["X0", "D1", "AD1", "LS1"], "order": 3, "lane": "l3500", "closed": false},
     "EN1": {"issue": 5214, "packages": ["ndf.domains.entry"], "needs": ["X0", "D1", "M3b", "S1e"], "order": 9, "lane": "l5214", "closed": false},
     "RN1": {"issue": 5741, "packages": ["ndf.domains.run"], "needs": ["X0", "D1", "AD1", "B1", "M2", "M8", "S1e"], "order": 9, "lane": "l5741", "closed": false}

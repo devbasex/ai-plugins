@@ -1,6 +1,6 @@
 """ブランチ戦略の設定を組み、検査を通した中身だけを書く・消す（#3672 の決定 4・5・I2。#3681）。
 
-セクション `branch_strategy` を作る・更新する・移す・消すのは、解析の `ndf project branch-strategy` の動詞だけで、
+セクション `branch_strategy` を作る・更新する・消すのは、解析の `ndf project branch-strategy` の動詞だけで、
 書き込みはどれもこのモジュールの `commit_plan` を通る。
 
 - `init_values`: 代表のリポジトリの種類の既定の行（`contracts/data/branch-strategy-presets.json`）に測った名前を入れる
@@ -24,7 +24,6 @@ from filelock import FileLock, Timeout
 from ndf import contracts
 from ndf.contracts import limits
 from ndf.core import branch_strategy as bs
-from ndf.core import branch_strategy_legacy as legacy
 from ndf.core import json_pointer, places
 from ndf.domains.project.items import obj, seq
 from ndf.domains.records import jsonfile
@@ -33,9 +32,8 @@ from ndf.domains.relay import signals
 PRESETS = "data/branch-strategy-presets.json"
 LOCK_NAME = "branch-strategy.lock"
 LOCK_LIMIT = "branch-strategy.write-lock"
-# 書く順（I1 の途中の状態を作らない順）。セクションを先に書き、旧い 3 ファイルのキーを後に消す。
-# legacy.FILES は project を先頭に書いてあり、その並びをそのまま使う
-WRITE_ORDER = tuple(legacy.FILES.values())
+# 書くファイル（`.ndf/` の下の名前）
+WRITE_ORDER = (bs.PROJECT_FILE,)
 
 
 # 変える中身が無い計画のハッシュ

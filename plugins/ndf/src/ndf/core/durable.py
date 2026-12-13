@@ -65,7 +65,7 @@ from ndf.adapters import run_log
 from ndf.contracts import causes, limits
 from ndf.core import durable_locks as locks
 from ndf.core import durable_retry as retry_parts
-from ndf.core import legacy_store, places
+from ndf.core import store_relocate, places
 from ndf.core import durable_sweep as sweeping
 from ndf.core.durable_retry import Failure as Failure
 from ndf.core.durable_runs import (
@@ -84,7 +84,7 @@ from ndf.core.durable_locks import (
     StoreConfigBroken as StoreConfigBroken,
     StoreFormatNewer,
     StoreInUse,
-    StoreLegacyRunning as StoreLegacyRunning,
+    StoreRetireBusy as StoreRetireBusy,
     StoreRetireTargetExists as StoreRetireTargetExists,
     StoreStopped as StoreStopped,
     maint_lock as maint_lock,
@@ -117,7 +117,7 @@ from ndf.core.durable_sweep import (
     touch_mark as touch_mark,
 )
 
-# 保存先の先頭の形の番号のファイル名と退避の規則は、状態の保存先（identity）と同じものを使う
+# 保存先の先頭の形の番号のファイル名は、状態の保存先（identity）と同じものを使う
 from ndf import identity
 from ndf.identity import FORMAT_FILE
 
@@ -146,8 +146,8 @@ SHUTDOWN_POLL_SECONDS = 0.05
 POLL = "durable.poll"
 
 PROGRESS_LOCK = "progress.sqlite.lock"
-# 旧い保存先を退避する前に取る錠（キーのロックとステートマシンの DB のロック）。保存先からの glob の形
-STORE_LEGACY_LOCKS = (f"{DBOS_DIR}/*{LOCK_SUFFIX}", PROGRESS_LOCK)
+# 形の古い保存先を退避する前に取る錠（キーのロックとステートマシンの DB のロック）。保存先からの glob の形
+STORE_RETIRE_LOCKS = (f"{DBOS_DIR}/*{LOCK_SUFFIX}", PROGRESS_LOCK)
 WAITING = ("PENDING", "ENQUEUED", "DELAYED")
 # 保存先の退避で番号を読み直す回数の上限の方針（contracts/limits/）
 PREPARE = "durable.prepare"
@@ -221,13 +221,13 @@ _REDACTORS: tuple[tuple[type, Callable[[Any, list[str]], Any]], ...] = (
 
 
 # 耐久の記録の読み出しで使う、旧位置のパスの読み替えの組（`session` の間だけ持つ。#4244）
-_relocation: legacy_store.Pair | None = None
+_relocation: store_relocate.Pair | None = None
 
 
-def _relocation_of(root: Path) -> legacy_store.Pair | None:
+def _relocation_of(root: Path) -> store_relocate.Pair | None:
     """保存先 `root` のリポジトリの読み替えの組。git の外の保存先には前のバージョンの記録が無いので None。"""
     try:
-        return places.legacy_pair(root)
+        return places.old_pair(root)
     except places.PlaceError:  # noqa: NDF401 外部コマンド: git の外の保存先は読み替える旧位置を持たない
         return None
 
@@ -249,7 +249,7 @@ def _serializer_class(base: type) -> type:
         def deserialize(self, serialized_data: str) -> Any:
             """読んだ値の中の旧位置のパスを新しい位置にする（前のバージョンの途中の実行を回復するため）。"""
             value = super().deserialize(serialized_data)
-            return value if _relocation is None else legacy_store.relocate(value, _relocation)
+            return value if _relocation is None else store_relocate.relocate(value, _relocation)
 
         def name(self) -> str:
             return SERIALIZER_NAME
@@ -562,36 +562,34 @@ def _record_dbos(root: Path) -> None:
         _write_format(root)
 
 
+def retired_name(root: Path, found: int, now: datetime) -> Path:
+    """退避先のパス `<元の名前>.v<形の番号>-<YYYYMMDD>`（日付は UTC）。番号の無い保存先は 0。退避先の有無を見ない。"""
+    return root.with_name(f"{root.name}.v{found}-{now.astimezone(UTC):%Y%m%d}")
+
+
 def _retire_store(root: Path, found: int, now: datetime) -> Path:
-    """旧い保存先を、identity と同じ規則（`identity.retired_name`）の名前へ変えて退避し、新しい `format.json` を書く（I11）。
+    """形の古い保存先を `retired_name` の名前へ変えて退避し、新しい `format.json` を書く（I11）。
 
     キーのロックとステートマシンの DB のロックを待たずにすべて取り、名前の変更と `format.json` の書き込みが終わるまで
-    持ち続ける（I3b）。1 つでも取れなければ `StoreLegacyRunning`、退避先が既にあれば `StoreRetireTargetExists` で、
-    どちらも何も変えていない。旧い NDF の退避しない保存先（`identity.OLD_STATE_LOCATIONS`。`NDF_ACCOUNTS_DIR`・
-    `NDF_LOCK_DIR` が指す先を含む）を中に持てば、名前を変える前に `StoreConfigBroken` で止まる。
-    退避した後に `format.json` を書けなければ、退避した元と先を持つ `StoreConfigBroken`。
-    番号の無い保存先（`found` が 0）は旧い NDF の形のバージョンで名付ける。
+    持ち続ける（I3b）。1 つでも取れなければ `StoreRetireBusy`、退避先が既にあれば `StoreRetireTargetExists` で、
+    どちらも何も変えていない。退避した後に `format.json` を書けなければ、退避した元と先を持つ `StoreConfigBroken`。
     """
-    try:
-        identity.refuse_holding_kept(identity.load(), [root])
-        with identity.hold_legacy_locks(root, STORE_LEGACY_LOCKS) as busy:
-            if busy:
-                log.warning("旧い保存先をほかのプロセスが使っているため退避しない: %s", ", ".join(map(str, busy)))
-                raise StoreLegacyRunning(f"旧い保存先をほかのプロセスが使っている: {', '.join(map(str, busy))}", tuple(busy))
-            target = identity.retired_name(root, None if found == 0 else found, now)
-            if identity.taken_targets([identity.Retired(root, target)]):
-                log.warning("退避先が既にあるため、旧い保存先を退避しない: %s", target)
-                raise StoreRetireTargetExists(f"退避先が既にあるため、旧い保存先を退避しない（確かめてから打ち直す）: {target}", (target,))
-            root.rename(target)
-            try:
-                _write_format(root)
-            except OSError as exc:
-                log.warning("旧い保存先を退避したが %s を書けなかった: %s -> %s", FORMAT_FILE, root, target)
-                raise StoreConfigBroken(
-                    f"旧い保存先を {target} へ退避したが、{root} に新しい {FORMAT_FILE} を書けなかった（{exc}）", (root, target)
-                ) from exc
-    except identity.IdentityError as exc:
-        raise StoreConfigBroken(str(exc), exc.paths) from exc
+    with locks.hold_free(root, STORE_RETIRE_LOCKS) as busy:
+        if busy:
+            log.warning("形の古い保存先をほかのプロセスが使っているため退避しない: %s", ", ".join(map(str, busy)))
+            raise StoreRetireBusy(f"形の古い保存先をほかのプロセスが使っている: {', '.join(map(str, busy))}", tuple(busy))
+        target = retired_name(root, found, now)
+        if os.path.lexists(target):
+            log.warning("退避先が既にあるため、形の古い保存先を退避しない: %s", target)
+            raise StoreRetireTargetExists(f"退避先が既にあるため、形の古い保存先を退避しない（確かめてから打ち直す）: {target}", (target,))
+        root.rename(target)
+        try:
+            _write_format(root)
+        except OSError as exc:
+            log.warning("形の古い保存先を退避したが %s を書けなかった: %s -> %s", FORMAT_FILE, root, target)
+            raise StoreConfigBroken(
+                f"形の古い保存先を {target} へ退避したが、{root} に新しい {FORMAT_FILE} を書けなかった（{exc}）", (root, target)
+            ) from exc
     return target
 
 
@@ -631,7 +629,7 @@ def prepare_store(root: Path, now: datetime | None = None) -> StoreReady:
 
     番号が無い・古い保存先は、共有を放して排他を待たずに取り、排他の下で番号を読み直してから退避する。
     共有で取り直して番号をもう一度確かめ、違えばやり直す（docs/specifications/ndf-rebuild.md の決定 85・I10・I11）。
-    旧い NDF の実行が旧い錠を持つ（`StoreLegacyRunning`）・退避先が既にある（`StoreRetireTargetExists`）ときはやり直さずに止まる。
+    保存先を使うプロセスが錠を持つ（`StoreRetireBusy`）・退避先が既にある（`StoreRetireTargetExists`）ときはやり直さずに止まる。
     """
     now = now or datetime.now(UTC)
     if root in _held_stores:

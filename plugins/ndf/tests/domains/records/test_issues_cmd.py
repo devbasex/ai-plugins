@@ -109,13 +109,13 @@ def test_check_stops_with_github_and_never_says_ok_when_the_whole_query_fails(ro
     assert [r["category"] for r in got["items"]] == ["unreadable"]
 
 
-def test_check_reports_legacy_files_and_closed_documents_together(root: Path) -> None:
+def test_check_reports_old_files_and_closed_documents_together(root: Path) -> None:
     _write(root, "issues/issue-5-design.md")
     _write(root, "issues/notes.md")
     _write(root, "issues/7/design.md")
     got = _check([root], {root: FakeHub("o/r", {7: "CLOSED"})})
     assert got["cause"]["kind"] == "check_failed"
-    assert [r["path"] for r in _rows(got, "legacy_layout")] == ["issues/issue-5-design.md"]
+    assert [r["path"] for r in _rows(got, "old_layout")] == ["issues/issue-5-design.md"]
     assert [r["path"] for r in _rows(got, "stale_docs")] == ["issues/7"]
 
 
@@ -148,7 +148,7 @@ def test_check_reads_each_repository_with_its_own_states(tmp_path: Path, monkeyp
     assert [(r["root"], r["path"]) for r in _rows(got, "stale_docs")] == [(str(a), "issues/7")]
 
 
-def test_check_reports_legacy_glossary_references_and_globs(root: Path) -> None:
+def test_check_reports_old_glossary_references_and_globs(root: Path) -> None:
     _write(root, "issues/issue-5-design.md")
     _write(
         root,
@@ -158,7 +158,7 @@ def test_check_reports_legacy_glossary_references_and_globs(root: Path) -> None:
     terms = [{"context": "c", "term": "語", "meaning": "m", "pending_source": "issues/issue-5-design.md"}]
     _write(root, "g.json", json.dumps({"contexts": [{"id": "c", "name": "c"}], "terms": terms}))
     got = _check([root], {root: FakeHub("o/r", {})})
-    refs = _rows(got, "legacy_reference")
+    refs = _rows(got, "old_reference")
     assert [(r["path"], r.get("term")) for r in refs] == [("issues/issue-5-design.md", "語"), ("issues/*-design.md", None)]
 
 
@@ -222,7 +222,7 @@ def test_check_without_issue_directories_does_not_ask_for_credentials(root: Path
     _write(root, "issues/issue-5-design.md")
     got = issues_cmd.check([root], _must_not_be_called)
     assert (got["status"], got["cause"]["kind"]) == ("stopped", "check_failed")
-    assert [r["category"] for r in got["items"]] == ["legacy_layout"]
+    assert [r["category"] for r in got["items"]] == ["old_layout"]
 
 
 @pytest.mark.parametrize("source", ["../outside/g.json", "link/g.json"])

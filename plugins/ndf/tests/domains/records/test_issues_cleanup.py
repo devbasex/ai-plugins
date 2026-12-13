@@ -156,7 +156,7 @@ def test_cleanup_leaves_a_document_that_belongs_to_an_open_issue(sandbox: Sandbo
     assert _rows(got) == [("skipped", rel, "issue_open")] and (sandbox.root / rel).is_file()
 
 
-def test_cleanup_reads_github_once_for_all_rows_including_legacy_requirements(sandbox: Sandbox) -> None:  # noqa: F811
+def test_cleanup_reads_github_once_for_all_rows_including_old_requirements(sandbox: Sandbox) -> None:  # noqa: F811
     paths = [sandbox.memo(), sandbox.memo("issues/8/memo.md"), sandbox.memo("issues/issue-4883-requirements.md")]
     list_id = sandbox.approved(*paths)
     sandbox.hub.states[4883] = "OPEN"

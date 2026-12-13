@@ -52,7 +52,7 @@ def _new_shape() -> re.Pattern[str]:
 
 
 @cache
-def legacy_shape() -> re.Pattern[str]:
+def old_shape() -> re.Pattern[str]:
     """旧い形 `issues/issue-<番号の並び>-<残りの名前>`（第 1 グループが番号の並び、第 2 グループが残りの名前）。"""
     return re.compile(f"{re.escape(folder())}/{re.escape(PREFIX)}({NUMBER_SEQUENCE})-({NAME})")
 
@@ -77,7 +77,7 @@ def doc_path(numbers: Iterable[int], kind: str) -> str:
     return f"{folder()}/{dir_name(numbers)}/{kind}"
 
 
-def legacy_doc_path(numbers: Iterable[int], kind: str) -> str:
+def old_doc_path(numbers: Iterable[int], kind: str) -> str:
     """旧い形のパス `issues/issue-<番号の並び>-<kind>`。`migrated_path` の逆で、履歴の旧い形の候補を作るために使う。"""
     _check_kind(kind)
     return f"{folder()}/{PREFIX}{dir_name(numbers)}-{kind}"
@@ -86,7 +86,7 @@ def legacy_doc_path(numbers: Iterable[int], kind: str) -> str:
 def requirements_pair(number: int) -> tuple[str, str]:
     """番号の要求仕様書の（新しい形のパス, 旧い形のパス）。履歴を読む処理は両方を候補にして `chosen_path` で選ぶ。"""
     kind = KINDS[REQUIREMENTS_SUFFIX]
-    return doc_path([number], kind), legacy_doc_path([number], kind)
+    return doc_path([number], kind), old_doc_path([number], kind)
 
 
 def issue_dir_numbers(name: str) -> frozenset[int]:
@@ -104,13 +104,13 @@ def holding_numbers(path: str) -> frozenset[int]:
     parts = path.split("/")
     if len(parts) >= 3 and parts[0] == folder() and issue_dir_numbers(parts[1]):
         return issue_dir_numbers(parts[1])
-    legacy = legacy_parts(path)
+    legacy = old_parts(path)
     return legacy[0] if legacy is not None else frozenset()
 
 
-def legacy_parts(path: str) -> Optional[tuple[frozenset[int], str]]:
+def old_parts(path: str) -> Optional[tuple[frozenset[int], str]]:
     """旧い形のパスなら番号の集合と残りの名前、違えば None。"""
-    m = legacy_shape().fullmatch(path)
+    m = old_shape().fullmatch(path)
     return (name_numbers(ISSUE_DIR, m.group(1)), m.group(2)) if m else None
 
 
@@ -120,7 +120,7 @@ def migrated_path(path: str) -> Optional[str]:
     対応するパスが決まらないもの（番号が 2 つ以上の要求仕様書。要求仕様書は番号が 1 つのディレクトリにだけ置く）と、
     旧い形でないパスは None。
     """
-    parts = legacy_parts(path)
+    parts = old_parts(path)
     if parts is None:
         return None
     numbers, rest = parts

@@ -10,7 +10,6 @@ import contextlib
 import json
 import os
 from collections.abc import Callable, Sequence
-from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
@@ -50,7 +49,6 @@ class _PreparedSkill(NamedTuple):
     limit: float
     deadline: float
     base: list[str]
-    notice: Optional[str]
 
 
 def call_skill(run: StageRun, cwd: Path, call_claude: SkillCaller) -> StageResult:
@@ -59,7 +57,7 @@ def call_skill(run: StageRun, cwd: Path, call_claude: SkillCaller) -> StageResul
 
     モデルと effort は `NDF_UNIT_ID` を単位に差し込まれた処理で選び（差し込みが無ければ選ばない）、モデルを理由に拒まれたら
     残りの期限で基準の組で 1 回だけ起動し直す。期限は最初の起動の前から単調時計で持ち、切り替えの記録の前と後に残りを測る。
-    起動の引数（導入済みのプラグインの確かめを含む）は 1 回だけ組み、起動し直すときは値の引数だけを替える。起動した子が終わるたびに
+    起動の引数は 1 回だけ組み、起動し直すときは値の引数だけを替える。起動した子が終わるたびに
     使用量ログへ値と終わり方（`outcome`）の 1 行を渡す（工程の名前は Skill の名前。会話を再開しないので番号は会話ごとに 0 から。
     書けなくても結果を変えない。#1959 の決定 6）。回答の検証は行と工程の結果で 1 回を使い回す（`_Checked`）。"""
     checked = _Checked()
@@ -69,21 +67,21 @@ def call_skill(run: StageRun, cwd: Path, call_claude: SkillCaller) -> StageResul
             grant = held.enter_context(launch_settings.prepared(run.name, cwd))
         except internal.InternalError as exc:
             return StageResult(result.stopped(run.kind, exc.kind, f"Skill {run.name} を起動しない: {exc}"), {})
-        prepared = _prepare_skill(cwd, picked, grant)
+        prepared = _prepare_skill(picked, grant)
         try:
             reply = _launch_skill(run, cwd, call_claude, prepared, checked)
         except _SkillNotRelaunched as exc:  # 切り替えの前に承認の対象が変わったか、承認が取り消された
             return StageResult(result.stopped(run.kind, exc.cause.kind, f"Skill {run.name} を基準の組で起動し直さない: {exc.cause}"), {})
-    return _skill_result(run, reply, checked, prepared.notice)
+    return _skill_result(run, reply, checked)
 
 
-def _prepare_skill(cwd: Path, picked: claude_choice.ChoiceRun, grant: launch_settings.Grant) -> _PreparedSkill:
+def _prepare_skill(picked: claude_choice.ChoiceRun, grant: launch_settings.Grant) -> _PreparedSkill:
     """起動の期限と引数を組む。"""
     limit = limits.seconds(SKILL_LIMIT)
     deadline = claude_choice.deadline_after(limit)
     schema = contracts.load_json(contracts.schema_path("result"))
-    base, notice = claude.claude_launch(claude.ClaudeCall(SKILL_SYSTEM, claude.Permission.FULL, json_schema=schema, grant=grant), cwd=cwd)
-    return _PreparedSkill(picked, grant, limit, deadline, base, notice)
+    base = claude.claude_args(claude.ClaudeCall(SKILL_SYSTEM, claude.Permission.FULL, json_schema=schema, grant=grant))
+    return _PreparedSkill(picked, grant, limit, deadline, base)
 
 
 class _SkillNotRelaunched(Exception):
@@ -120,15 +118,15 @@ def _launch_skill(run: StageRun, cwd: Path, call_claude: SkillCaller, prepared: 
     return launch(left, partial(claude_choice.left_until, prepared.deadline))
 
 
-def _skill_result(run: StageRun, reply: claude.ClaudeReply, checked: _Checked, notice: Optional[str]) -> StageResult:
-    """最後の回答から工程の結果を組み、起動の引数の注意を警告の末尾へ足す。"""
+def _skill_result(run: StageRun, reply: claude.ClaudeReply, checked: _Checked) -> StageResult:
+    """最後の回答から工程の結果を組む。"""
     if not reply.ok:
         kind = _skill_cause(reply.failure)
         got = StageResult(result.stopped(run.kind, kind, f"Skill {run.name} を回せない: {reply.error}"), {})
     else:
         report = checked.report(reply)
         got = finished(run, report) if report is not None else bad_report(run, "回答が結果 JSON の形に合わない")
-    return got if notice is None else replace(got, warnings=(*got.warnings, notice))
+    return got
 
 
 def _skill_choice(run: StageRun, cwd: Path) -> Any:

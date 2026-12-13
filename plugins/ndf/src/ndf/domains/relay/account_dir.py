@@ -11,8 +11,6 @@
 同期の本体は `account_sync`、資格情報（Linux は認証ファイル、macOS は Keychain の項目）と保留の更新の読み書きは `account_files`、
 使用の届けは `account_lease`、実効値の解決と認証の上書きの判定は `account_effective` にある（行数の上限のため分けた）。
 ここから同じ名前で引ける。
-
-10 系の `scripts/lib/claude_account_dir.py` の symlink の作りを移し、確かめと認証の上書きを足した。
 """
 
 from __future__ import annotations
@@ -76,7 +74,7 @@ LOCAL_NAMES = (
 )
 
 NOT_LOCAL = account_files.NOT_LOCAL
-RELOGIN_REASONS = ("no_refresh", "identity_mismatch", "legacy_config")
+RELOGIN_REASONS = ("no_refresh", "identity_mismatch", "old_config")
 # 理由の符号 → 画面の 1 行の文（値を含まない）
 REASONS = {
     "no_credentials": "認証ファイルが無いか読めない。ndf relay account add {name} で登録し直す",
@@ -84,7 +82,7 @@ REASONS = {
     account_files.KEYCHAIN_UNAVAILABLE: "Keychain を読めない（ロック・拒否・応答なし）。Keychain のロックを解除し、アクセスを許可すると次の起動で使う",
     "account_unreadable": "アカウントの .claude.json が無いか壊れている。ndf relay account add {name} で登録し直す",
     "identity_mismatch": "アカウントの .claude.json の本人が登録と違う。ndf relay account add {name} で登録し直す",
-    "legacy_config": "旧形式の .config.json が残っている。ndf relay account add {name} で登録し直す",
+    "old_config": "旧形式の .config.json が残っている。ndf relay account add {name} で登録し直す",
     NOT_LOCAL: "設定ディレクトリか認証・設定のファイルがアカウントの外を指すか、ほかの名前と同じ実体。独立したファイルに戻す",
     "auth_overridden": "設定か環境に、登録先の OAuth より上に来る認証か既定でない接続先がある。その項目を外す",
     "auth_unresolved": "認証の上書きを確かめる設定が読めないか、値が解けない。その設定を直す",
@@ -348,12 +346,12 @@ def _read_fixed(local: Local, key: str, path: Path) -> Any:
             return ...
 
 
-def config_person(local: Local, legacy_ok: bool = False) -> Union[reg.Identity, str]:
-    """設定ファイルの `oauthAccount` の本人（メールアドレス・組織の ID・組織名）。旧形式なら `legacy_config`（`legacy_ok` なら旧形式の
+def config_person(local: Local, old_ok: bool = False) -> Union[reg.Identity, str]:
+    """設定ファイルの `oauthAccount` の本人（メールアドレス・組織の ID・組織名）。旧形式なら `old_config`（`old_ok` なら旧形式の
     `.config.json` からも読む）、JSON の object でなければ `account_unreadable`、`oauthAccount` かメールアドレスが無ければ
     `identity_mismatch`、実体が外れれば `not_account_local`。"""
-    if local.config.name != reg.CONFIG_FILE and not legacy_ok:
-        return "legacy_config"
+    if local.config.name != reg.CONFIG_FILE and not old_ok:
+        return "old_config"
     try:
         data = _read_fixed(local, "config", local.config)
     except _Outside:
@@ -789,7 +787,7 @@ def _settle_locked(w: _Where, generation: str) -> Optional[str]:
 def settle(store: Path, name: str, environ: Mapping[str, str], generation: str, lease: Optional[str]) -> Optional[str]:
     """子の終わりの書き戻し。排他の中で世代と実体と本人を確かめ直してから同期し、どの場合も最後に使用の届けを消す。
 
-    書き戻せなければ理由の符号（`reregistered`・`not_account_local`・`legacy_config`・`identity_mismatch`・
+    書き戻せなければ理由の符号（`reregistered`・`not_account_local`・`old_config`・`identity_mismatch`・
     `account_unreadable` と `sync_config` の符号・`lock_timeout`）。"""
     w = _where(store, name, environ)
     try:

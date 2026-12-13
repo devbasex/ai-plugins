@@ -43,9 +43,9 @@ _SLUG = re.compile(r"([^/:]+)/([^/]+?)(?:\.git)?/?$")
 
 
 def context_dir(environ: Mapping[str, str]) -> Path:
-    """旧い保存先（`NDF_CONTEXT_DIR` → `<旧い状態の根>/context`）。"""
+    """保存先（`NDF_CONTEXT_DIR` → `<状態の保存先>/context`）。"""
     explicit = environ.get("NDF_CONTEXT_DIR")
-    return Path(explicit) if explicit else identity.legacy_state_root(environ) / "context"
+    return Path(explicit) if explicit else identity.state_dir_in(environ) / "context"
 
 
 def toplevel(cwd: Optional[Path]) -> Optional[Path]:

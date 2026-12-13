@@ -68,13 +68,13 @@ def test_4575_a_wrapper_that_records_its_version_late_does_not_block_spawn(ctx, 
 
 
 def test_4575_a_wrapper_that_never_records_its_version_is_refused_at_the_deadline(ctx, hold_lock):
-    """記録されないままなら、上限の秒まで読み直してから旧い NDF として断る（時計は偽物）。"""
+    """記録されないままなら、上限の秒まで読み直してからバージョン不明として断る（時計は偽物）。"""
     fd = bare(hold_lock, ctx, "t2")
     try:
         got = hub.submit(ctx, {"kind": "spawn", "name": "t1"})
     finally:
         os.close(fd)
-    assert got.cause == "precondition" and "t2（旧い NDF）" in got.summary and ctx.tmux.started == []
+    assert got.cause == "precondition" and "t2（バージョン不明）" in got.summary and ctx.tmux.started == []
     assert ctx.monotonic.now >= limits.seconds(registry.VERSION_WAIT)
 
 
@@ -104,39 +104,6 @@ def test_4575_a_recorded_wrapper_of_another_major_is_refused_without_waiting(ctx
     finally:
         os.close(fd)
     assert got.cause == "precondition" and "t2（10.9.0）" in got.summary and ctx.monotonic.now == 0
-
-
-def test_4575_an_old_ndf_lock_is_refused_without_waiting(ctx, hold_lock, tmp_path):
-    """旧い NDF 10.x のロックは、バージョンが未記録のラッパーが同時にいても待たずに断る。"""
-    old = hold_lock(tmp_path / "old" / "relay" / "20261113T1" / registry.LOCK_FILE)
-    fd = bare(hold_lock, ctx, "t3")
-    try:
-        got = hub.submit(ctx, {"kind": "spawn", "name": "t1"})
-    finally:
-        os.close(fd)
-        os.close(old)
-    assert got.cause == "precondition" and "旧い NDF" in got.summary and ctx.monotonic.now == 0
-    # 断ることが決まっているので、記録の途中の同じ保存先のラッパーは停止の対象として案内しない
-    assert "t3" not in got.summary
-
-
-def test_4575_an_old_ndf_lock_that_appears_while_waiting_is_refused(ctx, hold_lock, tmp_path):
-    """今のバージョンの記録を待つ間に動き出した 10.x のラッパーも、旧い保存先を読み直して判定に入れる。"""
-    fd = bare(hold_lock, ctx, "t2")
-    held = []
-
-    def sleep(seconds):
-        registry.write_state(registry.wrapper_dir(ctx.state_dir, "t2"), {"version": VERSION, "state": "running"})
-        held.append(hold_lock(tmp_path / "old" / "relay" / "20261113T1" / registry.LOCK_FILE))
-
-    ctx.sleep = sleep
-    try:
-        got = hub.submit(ctx, {"kind": "spawn", "name": "t1"})
-    finally:
-        os.close(fd)
-        for h in held:
-            os.close(h)
-    assert got.cause == "precondition" and "20261113T1（旧い NDF）" in got.summary and ctx.tmux.started == []
 
 
 def test_4575_a_wrapper_still_checking_the_versions_is_not_reported_as_started(ctx):
@@ -183,23 +150,11 @@ def test_4575_a_restart_of_an_unrecorded_target_does_not_pass_the_cap_twice(ctx)
     assert got.cause == "refused" and got.items[0]["refusal"] == named_cap.REFUSAL and len(ctx.tmux.started) == 3
 
 
-def test_4575_the_replaced_target_is_neither_waited_for_nor_refused(ctx, hold_lock, tmp_path):
-    """置き換え対象は、今のバージョンの一覧でも旧版の一覧でも待つ対象と断りの対象に入れない。同じ名前の旧版のラッパーだけが動く
-    環境では置き換えを通し、対象以外の旧版が動けば待たずに断る。"""
+def test_4575_the_replaced_target_is_neither_waited_for_nor_refused(ctx):
+    """置き換え対象は、バージョンが未記録でも待つ対象と断りの対象に入れない。"""
     spawned(ctx, "t1")
     (registry.wrapper_dir(ctx.state_dir, "t1") / registry.STATE_FILE).unlink()
     assert hub.submit(ctx, replace_request("t1")).ok and ctx.monotonic.now == 0
-    same = hold_lock(tmp_path / "old" / "relay" / "t1" / registry.LOCK_FILE)
-    try:
-        assert hub.submit(ctx, replace_request("t1")).ok
-    finally:
-        os.close(same)
-    other = hold_lock(tmp_path / "old" / "relay" / "x" / registry.LOCK_FILE)
-    try:
-        got = hub.submit(ctx, replace_request("t1"))
-    finally:
-        os.close(other)
-    assert got.cause == "precondition" and ctx.monotonic.now == 0
 
 
 def test_4575_a_restart_stops_an_unrecorded_running_target_before_launching(ctx):

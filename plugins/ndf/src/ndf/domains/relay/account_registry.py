@@ -1,7 +1,6 @@
 """アカウントの登録の保存先の読み書き（`ndf relay account` の list・capacity・remove と、登録・従量の接続の基盤。#3569）。
 
-保存先は旧いプラグインと同じ（`NDF_ACCOUNTS_DIR` → `<共有の設定ディレクトリ>/ndf/accounts`）で、形も同じに読み書きする。
-旧い NDF の中継の複製の `account` と新しい `ndf relay account` が同じ登録を使い、同じ排他（`<保存先>/.locks/<名前>.lock`）で互いに待つ。
+保存先は `NDF_ACCOUNTS_DIR` → `<共有の設定ディレクトリ>/ndf/accounts` で、書き手どうしは同じ排他（`<保存先>/.locks/<名前>.lock`）で互いに待つ。
 
 - `<名前>/account.json`（0600）: `name`・`email`・`registered_at`・`needs_relogin`・`limit`・任意の `org_id`・`org_name`・`capacity`
 - `metered.json`（0600）: 保存した従量の接続の設定（`version`・`provider`・`env`・`details`・`verified_at`）
@@ -154,10 +153,10 @@ def shared_config_dir(environ: Mapping[str, str]) -> Path:
 
 
 def store_dir(environ: Mapping[str, str]) -> Path:
-    """旧い保存先。`NDF_ACCOUNTS_DIR` → `<共有の設定ディレクトリ>/ndf/accounts`。
+    """保存先。`NDF_ACCOUNTS_DIR` → `<共有の設定ディレクトリ>/ndf/accounts`。
 
-    `ndf` は旧い NDF のプラグイン名（入れ替えの後の名前 `identity.FINAL_NAME` と同じ。docs/specifications/ndf-rebuild.md の決定 73）で、今の
-    プラグイン名（`plugin.json` の `name`）から求めない。旧い NDF の中継の複製の `account` と登録・API キー・排他を共有するためである。
+    `ndf` は入れ替えの後の名前 `identity.FINAL_NAME`（docs/specifications/ndf-rebuild.md の決定 73）で、今のプラグイン名
+    （`plugin.json` の `name`）から求めない。開発の名前で動かしても、同じ共有の設定ディレクトリの登録・API キー・排他を使うためである。
     """
     forced = environ.get("NDF_ACCOUNTS_DIR")
     if forced:
@@ -265,9 +264,7 @@ def locked(store: Path, name: str, wait: Optional[float] = None) -> Iterator[Non
     try:
         lock.acquire(timeout=timeout)
     except Timeout:
-        raise AccountLockTimeout(
-            f"{d / name}.lock の排他を {timeout:g} 秒で取れない（旧い NDF の中継か別のセッションが書いている）"
-        ) from None
+        raise AccountLockTimeout(f"{d / name}.lock の排他を {timeout:g} 秒で取れない（別のセッションが書いている）") from None
     try:
         yield
     finally:
@@ -369,13 +366,13 @@ def ensure_free(store: Path, name: str) -> None:
 def generation(store: Path, name: str) -> str:
     """アカウントの登録の世代（`account.json` の `generation`）。登録が無ければ空文字、壊れていれば `AccountError`。
 
-    世代を持たない旧い登録には `legacy_generation` を返す（登録簿ごとに違う値）。
+    世代を持たない旧い登録には `derived_generation` を返す（登録簿ごとに違う値）。
     """
     path = account_dir(store, name) / ACCOUNT_FILE
     return _generation_of(_read(path), path)
 
 
-def legacy_generation(store: Path, name: str) -> str:
+def derived_generation(store: Path, name: str) -> str:
     """世代を書く前の旧い登録の世代。登録簿の実際のパスと名前から決まり、状態の保存先を共有する別の登録簿の同じ名前と重ならない。"""
     where = f"{os.path.realpath(store)}\0{name}".encode()
     return "legacy-" + hashlib.sha256(where).hexdigest()[:32]
@@ -387,7 +384,7 @@ def _generation_of(a: Optional[dict[str, Any]], path: Path) -> str:
         return ""
     got = a.get("generation")
     if got is None:  # 世代を書く前の旧い登録。登録簿ごとに区別できる値を割り当てる
-        return legacy_generation(path.parent.parent, path.parent.name)
+        return derived_generation(path.parent.parent, path.parent.name)
     if not isinstance(got, str) or not GEN_RE.fullmatch(got):
         raise AccountError(f"{path} の generation の形が違う")
     return got

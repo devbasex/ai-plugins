@@ -7,8 +7,8 @@
 - 起動（spawn・restart）が「起動した」を返すのは、ラッパーのプロセスが生きていて、保存先の一覧に載ったときだけ
   （#2563）
 - ラッパーの保存先（プラグインのバージョンの保存先）が無ければ、何も出さずに失敗せず、理由と打ち直しの手を返す（#2583）
-- バージョンの違うラッパー（旧い NDF 10.x のものを含む）が動いていれば、起動も再起動も断る。旧いラッパーと新しい hook を
-  混ぜない（#3341 の 3341-2）
+- メジャーバージョンの違うラッパー（バージョンの分からないものを含む）が動いていれば、起動も再起動も断る。旧いラッパーと
+  新しい hook を混ぜない（#3341 の 3341-2）
 """
 
 from __future__ import annotations
@@ -79,7 +79,7 @@ class Started:
 
 
 class Running(NamedTuple):
-    """動いているラッパー 1 本。`version` は登録したバージョン（旧い NDF のラッパーは None）。"""
+    """動いているラッパー 1 本。`version` は登録したバージョン（記録が無ければ None）。"""
 
     name: str
     version: Optional[str]
@@ -91,12 +91,12 @@ def _major(version: Optional[str]) -> Optional[str]:
 
 
 def mixed(own_version: str, running: list[Running]) -> Decision:
-    """旧い NDF かメジャーバージョンの違うラッパーが動いていれば断る（I6）。"""
+    """バージョンの分からないラッパーかメジャーバージョンの違うラッパーが動いていれば断る（I6）。"""
     own = _major(own_version)
     other = [r for r in running if r.version is None or _major(r.version) != own]
     if not other:
         return Decision(GO, "動いているラッパーはすべて同じバージョン")
-    names = "・".join(f"{r.name}（{r.version or '旧い NDF'}）" for r in other)
+    names = "・".join(f"{r.name}（{r.version or 'バージョン不明'}）" for r in other)
     return Decision(
         REFUSE,
         f"バージョンの違うラッパーが動いている: {names}。旧いバージョンのラッパーを止めて（/exit）から、このバージョンで起動し直す",

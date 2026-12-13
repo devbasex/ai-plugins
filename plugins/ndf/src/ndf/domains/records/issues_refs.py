@@ -533,7 +533,7 @@ def settings_sha(git: Git, head: str, settings_rel: str) -> Optional[str]:
     return content_sha256(got) if got is not None else None
 
 
-def legacy_globs_in(git: Git, head: str, settings_rel: str) -> bool:
+def old_globs_in(git: Git, head: str, settings_rel: str) -> bool:
     """`head` のバージョンの設定の対象パスに、移行が新しい形へ置き換える旧い形の glob があるか。設定が無ければ偽。"""
     got = _settings_at(git, head, settings_rel)
     return got is not None and renewed(got) is not None

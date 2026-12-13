@@ -93,7 +93,7 @@ def migrate(legacy: Path, var_dir: Path) -> tuple[str, ...]:
     """
     if not pending(legacy):
         return ()
-    with _as_legacy_error(legacy):
+    with _as_old_error(legacy):
         with locks.exclusive_lock(locks.store_lock_path(legacy / STATE)):
             _sweep(legacy, var_dir)
             done = tuple(name for name in TARGETS if _migrate_target(legacy, var_dir, name))
@@ -103,7 +103,7 @@ def migrate(legacy: Path, var_dir: Path) -> tuple[str, ...]:
 
 
 @contextmanager
-def _as_legacy_error(source: Path) -> Iterator[None]:
+def _as_old_error(source: Path) -> Iterator[None]:
     """排他・ファイル・SQLite の失敗を、関わったパスを持つ `LegacyError` にする。"""
     try:
         yield
@@ -139,7 +139,7 @@ def _sweep(legacy: Path, var_dir: Path) -> None:
 def _migrate_target(legacy: Path, var_dir: Path, name: str) -> bool:
     """対象 1 つを移す。移し元が無ければ偽。"""
     source = legacy / name
-    with _as_legacy_error(source):
+    with _as_old_error(source):
         if name != STATE:
             return _move_detached(legacy, var_dir, name)
         # `state/` の書き手は旧 `state.lock` を共有で持つので、排他の下では切り離さずに移せる

@@ -1,4 +1,4 @@
-"""前のバージョンの記録（`<git の共通ディレクトリ>/ndf/`）の移し替えと読み替え（`ndf.core.legacy_store`。#4244）。"""
+"""前のバージョンの記録（`<git の共通ディレクトリ>/ndf/`）の移し替えと読み替え（`ndf.core.store_relocate`。#4244）。"""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from ndf.core import durable, legacy_store
+from ndf.core import durable, store_relocate
 from ndf.core import durable_locks as locks
 from ndf.progress import model, store
 
@@ -35,13 +35,13 @@ def dirs(tmp_path):
 
 
 @durable.workflow
-def _legacy_move_waiting() -> None:
+def _old_move_waiting() -> None:
     """移し替えの前に待ちのまま残る耐久ワークフロー（遅らせてキューへ入れるので、テストの間は流れない）。"""
 
 
 def _leave_a_pending_run(state: Path) -> None:
     with durable.session(state, "sprint-4244"):
-        durable.enqueue(durable.queue("legacy-move"), _legacy_move_waiting, "wf-sprint-4244", delay_seconds=3600)
+        durable.enqueue(durable.queue("legacy-move"), _old_move_waiting, "wf-sprint-4244", delay_seconds=3600)
     durable.release_store(state)
 
 
@@ -103,13 +103,13 @@ def test_a_running_sprint_reads_the_same_after_the_move_and_can_go_on(dirs):
     _leave_a_pending_run(state)
     before = _read_machine(state), _pending_runs(state)
     assert before[1]  # 途中の耐久ワークフローがある
-    assert legacy_store.pending(legacy)
+    assert store_relocate.pending(legacy)
 
-    assert legacy_store.migrate(legacy, var_dir) == ("state",)
+    assert store_relocate.migrate(legacy, var_dir) == ("state",)
 
     new = var_dir / "state"
     assert (_read_machine(new), _pending_runs(new)) == before
-    assert legacy_store.moved(legacy) and not legacy_store.pending(legacy)
+    assert store_relocate.moved(legacy) and not store_relocate.pending(legacy)
     marker = json.loads((state / "format.json").read_text())
     assert marker == {"format": 100, "moved_to": str(new.resolve())}
     assert os.listdir(state) == ["format.json"]
@@ -152,7 +152,7 @@ def test_all_four_targets_move_with_the_same_contents_and_report_one_line(dirs, 
     os.chmod(trash, 0o755)
     _write(legacy / "release-record" / "12.json", "{}")
 
-    assert legacy_store.migrate(legacy, var_dir) == legacy_store.TARGETS
+    assert store_relocate.migrate(legacy, var_dir) == store_relocate.TARGETS
 
     for rel, text in odd.items():
         assert (var_dir / "state" / rel).read_text(encoding="utf-8") == text
@@ -182,7 +182,7 @@ def test_a_database_left_with_a_wal_moves_with_its_rows(dirs):
         writer.execute("INSERT INTO t VALUES ('in-wal')")
     try:
         assert Path(f"{path}-wal").stat().st_size > 0
-        legacy_store.migrate(legacy, var_dir)
+        store_relocate.migrate(legacy, var_dir)
     finally:
         writer.close()
     assert _rows(var_dir / "state" / "progress.sqlite") == ["a", "b", "in-wal"]
@@ -191,7 +191,7 @@ def test_a_database_left_with_a_wal_moves_with_its_rows(dirs):
 def test_a_state_without_the_progress_database_moves(dirs):
     legacy, var_dir = dirs
     _write(legacy / "state" / "progress-work" / "log", "l")
-    assert legacy_store.migrate(legacy, var_dir) == ("state",)
+    assert store_relocate.migrate(legacy, var_dir) == ("state",)
     assert (var_dir / "state" / "progress-work" / "log").read_text() == "l"
 
 
@@ -203,8 +203,8 @@ def test_nothing_to_move_creates_and_locks_nothing(dirs, make):
     if make == "marker":
         _write(legacy / "state" / "format.json", '{"format": 100, "moved_to": "/x"}')
     before = sorted(p.name for p in legacy.rglob("*"))
-    assert not legacy_store.pending(legacy)
-    assert legacy_store.migrate(legacy, var_dir) == ()
+    assert not store_relocate.pending(legacy)
+    assert store_relocate.migrate(legacy, var_dir) == ()
     assert sorted(p.name for p in legacy.rglob("*")) == before
     assert os.listdir(var_dir) == [".gitignore"]
 
@@ -212,9 +212,9 @@ def test_nothing_to_move_creates_and_locks_nothing(dirs, make):
 @pytest.mark.parametrize("body, expected", [('{"format": 100, "moved_to": "/x"}', True), ('{"format": 2}', False), ("{壊れた", False)])
 def test_moved_reads_the_marker(dirs, body, expected):
     legacy, _ = dirs
-    assert not legacy_store.moved(legacy)
+    assert not store_relocate.moved(legacy)
     _write(legacy / "state" / "format.json", body)
-    assert legacy_store.moved(legacy) is expected
+    assert store_relocate.moved(legacy) is expected
 
 
 # --- 中断と再開 -----------------------------------------------------------------------------
@@ -237,17 +237,17 @@ def test_stopping_before_the_final_name_keeps_the_source_and_a_rerun_finishes(di
         if point == "copy":
             patch.setattr(shutil, "copytree", lambda src, dst, **_k: (Path(dst).mkdir(), _stop()))
         elif point == "verify":
-            patch.setattr(legacy_store, "_difference", _stop)
+            patch.setattr(store_relocate, "_difference", _stop)
         else:
             _stop_on_rename(patch, lambda src, _dst: src.name == "state.migrating")
         with pytest.raises(Stopped):
-            legacy_store.migrate(legacy, var_dir)
+            store_relocate.migrate(legacy, var_dir)
     assert _rows(state / "progress.sqlite") == ["a", "b"]
     assert not (var_dir / "state").exists() and (var_dir / "state.migrating").exists()
 
-    assert legacy_store.migrate(legacy, var_dir) == ("state",)
+    assert store_relocate.migrate(legacy, var_dir) == ("state",)
     assert _rows(var_dir / "state" / "progress.sqlite") == ["a", "b"]
-    assert not (var_dir / "state.migrating").exists() and legacy_store.moved(legacy)
+    assert not (var_dir / "state.migrating").exists() and store_relocate.moved(legacy)
 
 
 def test_stopping_after_the_final_rename_resumes_by_removing_the_source(dirs, monkeypatch):
@@ -256,11 +256,11 @@ def test_stopping_after_the_final_rename_resumes_by_removing_the_source(dirs, mo
     with monkeypatch.context() as patch:
         _stop_on_rename(patch, lambda src, _dst: src == state)
         with pytest.raises(Stopped):
-            legacy_store.migrate(legacy, var_dir)
+            store_relocate.migrate(legacy, var_dir)
     assert state.exists() and (var_dir / "state").exists()
 
-    assert legacy_store.migrate(legacy, var_dir) == ("state",)
-    assert os.listdir(state) == ["format.json"] and legacy_store.moved(legacy)
+    assert store_relocate.migrate(legacy, var_dir) == ("state",)
+    assert os.listdir(state) == ["format.json"] and store_relocate.moved(legacy)
 
 
 @pytest.mark.parametrize("point", ["before-marker", "mid-delete"])
@@ -276,24 +276,24 @@ def test_stopping_while_removing_the_source_is_finished_by_a_rerun(dirs, monkeyp
 
     with monkeypatch.context() as patch:
         if point == "before-marker":
-            patch.setattr(legacy_store, "_write_marker", _stop)
+            patch.setattr(store_relocate, "_write_marker", _stop)
         else:
             patch.setattr(shutil, "rmtree", partial)
         with pytest.raises(Stopped):
-            legacy_store.migrate(legacy, var_dir)
-    assert removing.exists() and legacy_store.pending(legacy)
+            store_relocate.migrate(legacy, var_dir)
+    assert removing.exists() and store_relocate.pending(legacy)
 
     # state の削除を続け、残りの対象も移る
-    assert legacy_store.migrate(legacy, var_dir) == ("worktree-registry.json",)
-    assert not removing.exists() and legacy_store.moved(legacy)
+    assert store_relocate.migrate(legacy, var_dir) == ("worktree-registry.json",)
+    assert not removing.exists() and store_relocate.moved(legacy)
     assert _rows(var_dir / "state" / "progress.sqlite") == ["a", "b"]
 
 
 def test_a_leftover_removing_alone_is_swept(dirs):
     legacy, var_dir = dirs
     _write(legacy / "release-record.removing" / "1.json", "{}")
-    assert legacy_store.pending(legacy)
-    assert legacy_store.migrate(legacy, var_dir) == ()
+    assert store_relocate.pending(legacy)
+    assert store_relocate.migrate(legacy, var_dir) == ()
     assert not (legacy / "release-record.removing").exists()
 
 
@@ -301,13 +301,13 @@ def test_a_leftover_removing_alone_is_swept(dirs):
 
 
 def _tamper_copy(monkeypatch, change):
-    real = legacy_store._copy
+    real = store_relocate._copy
 
     def copy(src, dst, name):
         real(src, dst, name)
         change(Path(dst))
 
-    monkeypatch.setattr(legacy_store, "_copy", copy)
+    monkeypatch.setattr(store_relocate, "_copy", copy)
 
 
 def _sql(path: Path, statement: str) -> None:
@@ -331,10 +331,10 @@ def test_a_copy_that_differs_is_discarded_and_the_source_stays(dirs, monkeypatch
     legacy, var_dir = dirs
     state = _old_state(legacy)
     _tamper_copy(monkeypatch, change)
-    with pytest.raises(legacy_store.LegacyError) as err:
-        legacy_store.migrate(legacy, var_dir)
+    with pytest.raises(store_relocate.LegacyError) as err:
+        store_relocate.migrate(legacy, var_dir)
     assert named in str(err.value)
-    assert _rows(state / "progress.sqlite") == ["a", "b"] and not legacy_store.moved(legacy)
+    assert _rows(state / "progress.sqlite") == ["a", "b"] and not store_relocate.moved(legacy)
     assert os.listdir(var_dir) == [".gitignore"]
 
 
@@ -351,8 +351,8 @@ def test_a_failed_copy_is_discarded_and_the_source_stays(dirs, monkeypatch, fail
             raise OSError("空きが無い")
 
         monkeypatch.setattr(shutil, "copytree", full)
-    with pytest.raises(legacy_store.LegacyError) as err:
-        legacy_store.migrate(legacy, var_dir)
+    with pytest.raises(store_relocate.LegacyError) as err:
+        store_relocate.migrate(legacy, var_dir)
     assert state in err.value.paths
     assert (state / "progress.sqlite").exists() and os.listdir(var_dir) == [".gitignore"]
 
@@ -367,8 +367,8 @@ def test_both_sides_with_different_contents_stop_and_keep_both(dirs, differs):
         (new / "progress-work" / "x" / "values.json").write_text('{"n": 2}')
     else:
         _sql(new / "progress.sqlite", "UPDATE t SET v = 'z' WHERE v = 'a'")
-    with pytest.raises(legacy_store.LegacyError) as err:
-        legacy_store.migrate(legacy, var_dir)
+    with pytest.raises(store_relocate.LegacyError) as err:
+        store_relocate.migrate(legacy, var_dir)
     assert err.value.paths == (state, new)
     assert _rows(state / "progress.sqlite") == ["a", "b"] and new.exists()
 
@@ -383,7 +383,7 @@ def test_what_an_old_session_writes_during_the_move_is_not_deleted(dirs, monkeyp
     written = legacy / name if single else legacy / name / "late" / ".env"
     _write(legacy / name if single else legacy / name / "b" / "f", "before")
     # 比べを通った直後に、前のバージョンが旧位置へ書く
-    real = legacy_store._difference
+    real = store_relocate._difference
 
     def difference(source, copied, target):
         found = real(source, copied, target)
@@ -391,12 +391,12 @@ def test_what_an_old_session_writes_during_the_move_is_not_deleted(dirs, monkeyp
         return found
 
     with monkeypatch.context() as patch:
-        patch.setattr(legacy_store, "_difference", difference)
-        assert legacy_store.migrate(legacy, var_dir) == (name,)
+        patch.setattr(store_relocate, "_difference", difference)
+        assert store_relocate.migrate(legacy, var_dir) == (name,)
 
     assert written.read_text() == "late"
-    with pytest.raises(legacy_store.LegacyError):
-        legacy_store.migrate(legacy, var_dir)
+    with pytest.raises(store_relocate.LegacyError):
+        store_relocate.migrate(legacy, var_dir)
     assert written.read_text() == "late"
 
 
@@ -404,12 +404,12 @@ def test_stopping_with_a_detached_source_is_finished_by_a_rerun(dirs, monkeypatc
     legacy, var_dir = dirs
     _write(legacy / "worktree-trash" / "b" / ".env", "e")
     with monkeypatch.context() as patch:
-        patch.setattr(legacy_store, "_difference", _stop)
+        patch.setattr(store_relocate, "_difference", _stop)
         with pytest.raises(Stopped):
-            legacy_store.migrate(legacy, var_dir)
-    assert (legacy / "worktree-trash.moving" / "b" / ".env").exists() and legacy_store.pending(legacy)
+            store_relocate.migrate(legacy, var_dir)
+    assert (legacy / "worktree-trash.moving" / "b" / ".env").exists() and store_relocate.pending(legacy)
 
-    assert legacy_store.migrate(legacy, var_dir) == ("worktree-trash",)
+    assert store_relocate.migrate(legacy, var_dir) == ("worktree-trash",)
     assert (var_dir / "worktree-trash" / "b" / ".env").read_text() == "e"
     assert os.listdir(legacy) == ["state.lock"]
 
@@ -418,8 +418,8 @@ def test_a_failed_move_puts_the_detached_source_back(dirs, monkeypatch):
     legacy, var_dir = dirs
     _write(legacy / "release-record" / "1.json", "{}")
     _tamper_copy(monkeypatch, lambda dst: (dst / "1.json").unlink())
-    with pytest.raises(legacy_store.LegacyError) as err:
-        legacy_store.migrate(legacy, var_dir)
+    with pytest.raises(store_relocate.LegacyError) as err:
+        store_relocate.migrate(legacy, var_dir)
     assert err.value.paths == (legacy / "release-record",)
     assert (legacy / "release-record" / "1.json").read_text() == "{}"
     assert not (legacy / "release-record.moving").exists()
@@ -430,8 +430,8 @@ def test_the_registry_lock_held_by_an_old_session_stops_the_move(dirs, clock):
     _write(legacy / "worktree-registry.json", "{}")
     with open(legacy / "worktree-registry.json.lock", "a") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
-        with pytest.raises(legacy_store.LegacyError):
-            legacy_store.migrate(legacy, var_dir)
+        with pytest.raises(store_relocate.LegacyError):
+            store_relocate.migrate(legacy, var_dir)
     assert (legacy / "worktree-registry.json").read_text() == "{}"
     assert os.listdir(var_dir) == [".gitignore"]
 
@@ -453,8 +453,8 @@ def old_session(dirs):
 def test_a_lock_held_past_the_limit_stops_without_touching_anything(dirs, old_session, clock):
     legacy, var_dir = dirs
     started = clock.now
-    with pytest.raises(legacy_store.LegacyError) as err:
-        legacy_store.migrate(legacy, var_dir)
+    with pytest.raises(store_relocate.LegacyError) as err:
+        store_relocate.migrate(legacy, var_dir)
     assert clock.now - started >= locks.lock_wait_seconds()
     assert err.value.paths == (legacy / "state.lock",) and "オーナー" in str(err.value)
     assert (var_dir / "state.migrating" / "half").exists()
@@ -464,7 +464,7 @@ def test_a_lock_held_past_the_limit_stops_without_touching_anything(dirs, old_se
 def test_a_lock_released_while_waiting_lets_the_move_go_on(dirs, old_session, clock):
     legacy, var_dir = dirs
     clock.on_sleep = lambda: fcntl.flock(old_session, fcntl.LOCK_UN)
-    assert legacy_store.migrate(legacy, var_dir) == ("state",)
+    assert store_relocate.migrate(legacy, var_dir) == ("state",)
     assert clock.sleeps and not (var_dir / "state.migrating").exists()
 
 
@@ -478,13 +478,13 @@ def test_the_move_holds_the_lock_while_it_copies(dirs, monkeypatch):
             taken.append(locks.try_flock(other, fcntl.LOCK_SH))
 
     _tamper_copy(monkeypatch, probe)
-    legacy_store.migrate(legacy, var_dir)
+    store_relocate.migrate(legacy, var_dir)
     assert taken == [False]
 
 
 # --- 読み替え -------------------------------------------------------------------------------
 
-PAIR = legacy_store.Pair(old="/r/.git/ndf/state", new="/r/.ndf/var/state")
+PAIR = store_relocate.Pair(old="/r/.git/ndf/state", new="/r/.ndf/var/state")
 Call = namedtuple("Call", "path count")
 
 
@@ -496,7 +496,7 @@ def test_relocate_replaces_the_old_path_in_nested_values_and_original_restores_i
         "pair": ("/r/.git/ndf/state/x", 3, None),
         "call": Call("/r/.git/ndf/state\n次", 1),
     }
-    got = legacy_store.relocate(value, PAIR)
+    got = store_relocate.relocate(value, PAIR)
     assert got == {
         "url": "sqlite:////r/.ndf/var/state/progress.sqlite",
         "root": "/r/.ndf/var/state",
@@ -505,17 +505,17 @@ def test_relocate_replaces_the_old_path_in_nested_values_and_original_restores_i
         "call": Call("/r/.ndf/var/state\n次", 1),
     }
     assert type(got["call"]) is Call and value["root"] == PAIR.old
-    assert legacy_store.original(got, PAIR) == value
+    assert store_relocate.original(got, PAIR) == value
 
 
 @pytest.mark.parametrize("suffix", [".lock", ".v10-x", "-old", "_2", "2"])
 def test_relocate_leaves_names_that_only_start_with_the_path(suffix):
-    for fn, text in ((legacy_store.relocate, PAIR.old + suffix), (legacy_store.original, PAIR.new + suffix)):
+    for fn, text in ((store_relocate.relocate, PAIR.old + suffix), (store_relocate.original, PAIR.new + suffix)):
         value = {"a": [text, (text,)], "n": 1}
         assert fn(value, PAIR) is value
 
 
 @pytest.mark.parametrize("value", [3, None, 1.5, True, "", []])
 def test_relocate_returns_other_values_as_they_are(value):
-    assert legacy_store.relocate(value, PAIR) is value
-    assert legacy_store.original(value, PAIR) is value
+    assert store_relocate.relocate(value, PAIR) is value
+    assert store_relocate.original(value, PAIR) is value

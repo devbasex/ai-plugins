@@ -116,7 +116,7 @@ def migrate_legacy(held: store.Held, layout: store.Layout, pr: int, max_rounds: 
     root = store.plan_work_dirs(layout)
     if root is None or layout.main is None or ref.path.exists():
         return Migrated(None, None, 0, ())
-    named = store.legacy_candidates(layout, root.rglob(store.STATE_NAME.format(pr=origin)), notes)
+    named = store.old_candidates(layout, root.rglob(store.STATE_NAME.format(pr=origin)), notes)
     found = [c for c in named if c.data.get(store.ORIGIN_KEY) == origin]
     if not found:
         return Migrated(None, None, 0, tuple(notes))

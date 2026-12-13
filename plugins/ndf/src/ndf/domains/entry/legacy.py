@@ -2,7 +2,7 @@
 
 対象・マーカー・読む呼ぶ先（`with`）・各バージョンが置いた中身の型は表 `entry-legacy` が持つ。消すのは、リンクでない通常のファイルで、
 マーカーがあって中身が配った形と同じものだけで、違うものは利用者が編集したものとして残す。マーカーを持たない行（プラグインの根と
-バージョンを 1 行で書いたもの）は、旧い NDF が書いたと裏づける記録が無く、利用者が向け直したものと区別できないので、消さずに `kept` で並べる。
+バージョンを 1 行で書いたもの）は、前のバージョンの NDF が書いたと裏づける記録が無く、利用者が向け直したものと区別できないので、消さずに `kept` で並べる。
 ファイルの名前は表から読み、ここに書かない（規則 legacy-entry が表の外の古い名前を落とす）。
 ファイルの中身は、リンクをたどらずに開いた通常のファイルだけを判定のために読み、結果と例外には入れない。消す直前に、判定した実体が
 同じパスにまだあるかを確かめる。
@@ -22,7 +22,7 @@ from typing import Any, Callable, Mapping, NamedTuple
 from ndf import identity
 from ndf.values import DQUOTE_ESCAPABLE
 from ndf.contracts import facts
-from ndf.domains.relay import account_registry, registry
+from ndf.domains.relay import account_registry
 from ndf.safe_read import read_regular
 
 TABLE = "entry-legacy"
@@ -47,8 +47,8 @@ OPERATORS = frozenset(";&|()<>")
 # 引用の外でエスケープか引用を始める文字
 QUOTING = frozenset("\\'\"")
 NO_RECORD = (
-    "旧い NDF が書いたと裏づける記録が無く、利用者が向け直したものと区別できないので消さない。"
-    "隣に旧い {copy} が無くても、同じ設定ディレクトリを使うほかのコンテナの旧い NDF が使っていないことを確かめてから削除する"
+    "前のバージョンの NDF が書いたと裏づける記録が無く、利用者が向け直したものと区別できないので消さない。"
+    "隣に旧い {copy} が無くても、同じ設定ディレクトリを使うほかのコンテナの前のバージョンの NDF が使っていないことを確かめてから削除する"
 )
 # 残した上流（同じディレクトリの中継の複製か、このファイルを指すリンク）が使うときの理由の後ろに添える
 STILL_USED = "隣に旧い {copy} が残るので、{records} と {copy} の両方を残す。手でも削除しない"
@@ -373,7 +373,7 @@ def _read_receipt(tool_dir: Path) -> tuple[_Read, tuple[int, int]] | None:
     return None if read is None else (read, (st.st_dev, st.st_ino))
 
 
-def _legacy_removable(path: Path, row: dict[str, Any], known: Known) -> tuple[bool, str, tuple[int, ...] | None]:
+def _old_removable(path: Path, row: dict[str, Any], known: Known) -> tuple[bool, str, tuple[int, ...] | None]:
     """マーカーと配った形の確かめ。`(消してよいか, 理由, 判定した実体の識別情報)`。リンクと通常でないファイルは開かずに残す。"""
     read = _read_nofollow(path)
     if read is None:
@@ -514,7 +514,6 @@ class _Sweep:
         self.linked: list[tuple[dict[str, Any], Path | None, Path]] = []
         # 置き直されたと知らせた上流のパス（`kept` の行を 1 回だけ出す）
         self.restored: set[Path] = set()
-        self._running: bool | None = None
 
     def uv_link(self, path: Path) -> bool:
         """`is_uv_link` と同じ判定を、導入記録を片付けの中で 1 回だけ読む形で行う。保存先の `ndf-cli` を指すリンクでなければ記録を読まない。
@@ -529,12 +528,6 @@ class _Sweep:
             self._entries, self._entries_read = uv_entrypoints(self.tool_dir), True
         return is_uv_link(path, self.tool_dir, self._entries)
 
-    def running(self) -> bool:
-        """10.x のラッパーが動いているか。消すと決めかけた 10.x の行があるときだけ、1 回だけ調べる。"""
-        if self._running is None:
-            self._running = bool(registry.legacy_running(self.environ))
-        return self._running
-
     def add(self, path: Path, action: str, reason: str) -> None:
         self.out.append(Leftover(path, action, reason))
 
@@ -548,7 +541,7 @@ class _Sweep:
 
         ファイルは移さない（名前を付け替えると、中断したときに利用者のファイルが別の名前で残りうる）。OS には「この実体なら消す」
         操作が無いので、`lstat` で確かめてから `unlink` するまでのごく短い間に置き換えられた場合と、判定より前から開かれていた
-        ファイルへの保存は防げない。ほかのハードリンクがあるファイルは判定の時点で残す側へ回す（`_legacy_removable`）。"""
+        ファイルへの保存は防げない。ほかのハードリンクがあるファイルは判定の時点で残す側へ回す（`_old_removable`）。"""
         if self.mode == "apply":
             try:
                 if ident is None or _inode_state(os.lstat(path)) != ident:
@@ -565,10 +558,7 @@ class _Sweep:
     def judge(self, path: Path, row: dict[str, Any]) -> tuple[bool, str, tuple[int, ...] | None]:
         if not _regular(path):
             return False, NOT_REGULAR, None
-        ok, reason, ident = _legacy_removable(path, row, self.known)
-        if ok and row["era"] == 10 and self.running():
-            return False, "10.x のラッパーが動いているので残す", None
-        return ok, reason, ident
+        return _old_removable(path, row, self.known)
 
     def places(self, row: dict[str, Any]) -> list[tuple[Path | None, Path]]:
         if row["where"] == "config":
@@ -596,7 +586,7 @@ class _Sweep:
 
     def record_reason(self, directory: Path | None, rid: str) -> str:
         """プラグインの根・バージョンを書いた行（マーカーを持たない行）を残す理由。隣に旧い中継の複製が残るか（消していないか）で、手で消して
-        よい条件を変える。バージョンの行は旧い NDF の SessionStart も読むので、複製の本文を調べても使われ方は分からない。"""
+        よい条件を変える。バージョンの行は前のバージョンの NDF の SessionStart も読むので、複製の本文を調べても使われ方は分からない。"""
         held = self.held.get((directory, rid))
         relay = _in_config(self.rows[_copy_row()], directory) if directory is not None else None
         left = relay is not None and _exists(relay) and relay not in self.removed

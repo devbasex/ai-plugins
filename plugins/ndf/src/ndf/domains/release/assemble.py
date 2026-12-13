@@ -46,7 +46,7 @@ from typing import NamedTuple, Optional, Union
 from ndf.adapters import git as git_mod
 from ndf.adapters.github import FileAt, GitHub, GitHubError
 from ndf.adapters.publish import Publisher
-from ndf.core import branch_strategy, branch_strategy_legacy, release_config
+from ndf.core import branch_strategy, release_config
 from ndf.core.branch_strategy import Strategy
 from ndf.core.merge_approval import TrailError
 from ndf.domains.release import (
@@ -498,9 +498,8 @@ def _head_section(repo_git: git_mod.Git, commit: str) -> Mapping:
 
 
 def _touches_setting(paths: Sequence[str]) -> bool:
-    """変わったパスに、設定のファイル（`.ndf/` の `project.json` ほか旧い設定のファイル）が入るか。"""
-    names = {f"{branch_strategy.DECL_DIR}/{name}" for name in branch_strategy_legacy.FILES.values()}
-    return any(p in names for p in paths)
+    """変わったパスに、設定のファイル（`.ndf/project.json`）が入るか。"""
+    return branch_strategy.PROJECT in paths
 
 
 def _reach(section: Mapping, target: Target) -> tuple[forms_decide.ApprovalFacts, tuple[forms_decide.Delivery, ...]]:

@@ -769,7 +769,7 @@ def test_5099_an_entry_that_cannot_be_read_again_is_not_dequeued_on_either_route
     assert hub.dequeued == [] and hub.pulls_of[7].queued
 
 
-def test_5099_the_legacy_route_without_an_entry_time_does_not_send_a_dequeue() -> None:
+def test_5099_the_old_route_without_an_entry_time_does_not_send_a_dequeue() -> None:
     """結び付けの無い項目を外してよい旧来の経路でも、追加時刻が分からなければ外す要求を送らない（項目を特定せずに外さない）。"""
     hub = merge_hub.MergeHub(pulls_of={7: merge_hub.pull(queued=True)})
     got = ci_queue.release_hold(hub, hub.pulls_of[7], 0, ci_queue.Held(unbound_ok=True), "承認の証跡が無い")

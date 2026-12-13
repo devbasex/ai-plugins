@@ -44,7 +44,7 @@ def test_worker_resumes_with_the_same_full_arguments_and_only_the_session_change
     with worker_paths.open_workdir(tmp_path) as wd:
         done = worker.delegate(h, "規則", root=tmp_path, wd=wd, call=fake, session="s-1")
 
-    full = claude.claude_args(claude.ClaudeCall("規則", claude.Permission.FULL), tmp_path, cwd=tmp_path)
+    full = claude.claude_args(claude.ClaudeCall("規則", claude.Permission.FULL), tmp_path)
     assert done.cause is None and [cwd for _, cwd in calls] == [tmp_path, tmp_path]
     assert calls[0][0] == [*full, "--session-id", "s-1"]
     assert calls[1][0] == [*full, "--resume", "s-1"]

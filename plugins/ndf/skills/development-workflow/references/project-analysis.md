@@ -271,11 +271,6 @@ ndf project branch-strategy measure > "$TMP/strategy.json"
 # 質問に回答して差分とハッシュを見る → ハッシュを渡して書く
 ndf project branch-strategy write --result "$TMP/strategy.json" --answers "$TMP/strategy-answers.json"
 ndf project branch-strategy write --result "$TMP/strategy.json" --answers "$TMP/strategy-answers.json" --digest <ハッシュ>
-# 旧い 3 か所（worktree.json・project.json・release.json）のキーを移す。差分を見てからハッシュを渡す
-ndf project branch-strategy migrate
-ndf project branch-strategy migrate --digest <ハッシュ>
-# 移行が質問を返したら、回答（候補の 1 つ）を渡して打ち直す（ハッシュを渡すときも同じ回答を渡す）
-ndf project branch-strategy migrate --answers "$TMP/migrate-answers.json" --digest <ハッシュ>
 # NDF を外すとき
 ndf project branch-strategy remove --digest <ハッシュ>
 ```

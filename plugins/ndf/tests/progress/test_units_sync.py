@@ -89,7 +89,7 @@ def test_a_branch_that_already_has_the_approved_head_needs_no_pull_request(world
     assert world.read == [] and (_sh(world.work, "rev-parse", "HEAD"), _remote(world)) == world.before
 
 
-def test_a_branch_with_the_approved_head_only_in_the_legacy_form_still_gets_the_new_paths(world):
+def test_a_branch_with_the_approved_head_only_in_the_old_form_still_gets_the_new_paths(world):
     # 承認した HEAD が届いていても、送り先の HEAD の実際のツリーに新しいパスが無ければ「反映するものは無い」と返さない（#5300）
     _sh(world.work, "merge", "-q", "--ff-only", "design")
     _sh(world.work, "push", "-q", str(world.bare), f"HEAD:refs/heads/{SPRINT}")
@@ -371,7 +371,7 @@ def test_a_sync_stopped_after_moving_the_branch_is_finished_by_the_next_run(worl
     assert _sh(world.work, "status", "--porcelain", "--", *DEST.values()) == ""
 
 
-def test_a_sync_stopped_after_moving_the_branch_also_settles_the_removed_legacy_path(world, monkeypatch):
+def test_a_sync_stopped_after_moving_the_branch_also_settles_the_removed_old_path(world, monkeypatch):
     # 手元に旧い形の文書があり、反映のコミットがそれを消す。ブランチを進めた直後に止まり、新しいパスの中身が既にそろっていても、
     # 次の実行は消した旧いパスの索引と worktree もそろえる
     _commit(world.work, {PLAN: DOCS[PLAN]}, "旧い形の実装計画")
@@ -387,7 +387,7 @@ def test_a_sync_stopped_after_moving_the_branch_also_settles_the_removed_legacy_
     assert _sh(world.work, "status", "--porcelain", "--", PLAN, *DEST.values()) == ""
 
 
-def test_an_edit_to_the_removed_legacy_path_after_a_stop_is_moved_out_and_the_sync_goes_on(world, monkeypatch):
+def test_an_edit_to_the_removed_old_path_after_a_stop_is_moved_out_and_the_sync_goes_on(world, monkeypatch):
     # 中断の後に旧いパスが編集されたら消さずに止まり、案内どおり worktree の外へ移せば、編集を失わずに同期を続けられる
     _commit(world.work, {PLAN: DOCS[PLAN]}, "旧い形の実装計画")
     _sh(world.work, "push", "-q", str(world.bare), f"HEAD:refs/heads/{SPRINT}")
@@ -412,7 +412,7 @@ def test_an_edit_to_the_removed_legacy_path_after_a_stop_is_moved_out_and_the_sy
 
 
 @pytest.mark.parametrize("old", ["手元の旧い形\n", DOCS[PLAN]])
-def test_a_local_legacy_path_next_to_the_new_path_is_a_conflict_whatever_it_holds(world, old):
+def test_a_local_old_path_next_to_the_new_path_is_a_conflict_whatever_it_holds(world, old):
     # 三者の比べは新しいパスだけを見るので、旧いパスの中身が承認と同じでも、どちらを移動元とするかを決められず衝突にする（承認なしに消さない）
     _commit(world.work, {PLAN: old, NEW_PLAN: DOCS[PLAN]}, "両方の形")
     _snapshot(world)
@@ -467,7 +467,7 @@ def test_keeping_the_approved_body_by_the_guided_commands_lets_the_sync_go_on(wo
     _delivered(world)
 
 
-def test_a_directory_put_at_the_removed_legacy_path_is_left_without_a_move_command(world, monkeypatch):
+def test_a_directory_put_at_the_removed_old_path_is_left_without_a_move_command(world, monkeypatch):
     # 中断の後に旧いパスがディレクトリに置き換わったら、下のファイルを移すコマンドを示さずに止まる
     _commit(world.work, {PLAN: DOCS[PLAN]}, "旧い形の実装計画")
     _sh(world.work, "push", "-q", str(world.bare), f"HEAD:refs/heads/{SPRINT}")
@@ -793,7 +793,7 @@ def test_an_approved_head_missing_locally_is_fetched_from_the_push_url(world, tm
     assert _sh(world.bare, "show", f"refs/heads/{SPRINT}:{NEW_PLAN}") == "# 直した実装計画"
 
 
-def test_a_supplementary_document_of_the_legacy_form_is_not_synced(world, tmp_path):
+def test_a_supplementary_document_of_the_old_form_is_not_synced(world, tmp_path):
     # `issue-3-telemetry.md` のような補足の資料は、新旧のどちらの形でも同期しない
     _approve_more(world, tmp_path, {"issues/issue-3-telemetry.md": "# 補足\n", "issues/3/telemetry.md": "# 補足\n"})
 
@@ -815,7 +815,7 @@ def test_documents_approved_in_the_new_form_are_synced_as_they_are(world, tmp_pa
     assert _sh(world.work, "ls-tree", "-r", "--name-only", "HEAD", "--", "issues/").split() == sorted(DEST.values())
 
 
-def test_a_document_approved_in_the_legacy_form_keeps_the_executable_bit_at_the_new_path(world, tmp_path):
+def test_a_document_approved_in_the_old_form_keeps_the_executable_bit_at_the_new_path(world, tmp_path):
     # 読み元の blob とモードをそのまま反映先のパスへ置く（worktreeへ書き直さない）
     other = tmp_path / "other"
     _sh(tmp_path, "clone", "-q", "-b", "design", str(world.bare), str(other))

@@ -606,7 +606,7 @@ def test_read_pair_gives_the_old_and_new_state_paths_after_the_move(tmp_path):
     linked = _linked(main, tmp_path / "linked")
     pair = places.read_pair(linked)
     assert (pair.old, pair.new) == (str(main / ".git" / "ndf" / "state"), str(main / ".ndf" / "var" / "state"))
-    assert places.legacy_pair(main) == pair
+    assert places.old_pair(main) == pair
 
 
 def test_read_pair_is_none_outside_git(tmp_path):
@@ -614,7 +614,7 @@ def test_read_pair_is_none_outside_git(tmp_path):
     outside.mkdir()
     assert places.read_pair(outside) is None
     with pytest.raises(places.PlaceError):
-        places.legacy_pair(outside)
+        places.old_pair(outside)
 
 
 def test_a_stopped_move_is_a_precondition_with_both_paths(tmp_path):
@@ -688,7 +688,7 @@ def test_a_sprint_a_worktree_and_a_work_place_create_nothing_under_git(tmp_path,
     [
         lambda cwd: places.resolve("state-root", cwd),
         lambda cwd: places.resolve("ndf-var", cwd),
-        lambda cwd: places.legacy_pair(cwd),
+        lambda cwd: places.old_pair(cwd),
     ],
     ids=["state-row", "migration", "legacy-pair"],
 )

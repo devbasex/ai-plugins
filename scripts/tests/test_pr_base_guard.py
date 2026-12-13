@@ -20,7 +20,6 @@ ROOT = Path(__file__).resolve().parents[2]
 GUARD = ROOT / "scripts" / "check-pr-base.sh"
 PRESETS = ROOT / "plugins" / "ndf" / "tests" / "fixtures" / "branch_strategy"
 # 旧いキーを移す行の表（新しいプラグインのコントラクト。宛先の宣言を読む `ndf project branch-strategy` が引く）
-MOVES = ROOT / "plugins" / "ndf" / "contracts" / "data" / "ndf-settings-renames.json"
 
 
 def preset(kind: str) -> dict:
@@ -90,27 +89,6 @@ def test_broken_section_fails(origin_repo: Path) -> None:
     got = guard(origin_repo, "develop")
     assert got.returncode == 1
     assert "スキーマ" in got.stdout
-
-
-def legacy_worktree_key() -> str:
-    """移す行の表から、`.ndf/worktree.json` の最上位にある旧いキーの名前を 1 つ引く（キーの名前を写さない）。"""
-    rows = json.loads(MOVES.read_text(encoding="utf-8"))["rows"]
-    return next(
-        r["old"][1:]
-        for r in rows
-        if r.get("file") == "worktree"
-        and r["old"].count("/") == 1
-        and (r.get("new") is None or (r.get("new_file") == "project" and r["new"].split("/")[1] == "branch_strategy"))
-    )
-
-
-def test_legacy_keys_on_the_target_fail(origin_repo: Path) -> None:
-    """旧いキーが宛先に残れば、キーの位置と移行のコマンドを示して落とす。"""
-    publish(origin_repo, preset("web-develop"), {"worktree.json": {"version": 1, legacy_worktree_key(): "develop"}})
-    push_branch(origin_repo, "develop")
-    got = guard(origin_repo, "develop")
-    assert got.returncode == 1
-    assert "worktree.json" in got.stdout and "migrate" in got.stdout
 
 
 # --- trunk ----------------------------------------------------------------------------

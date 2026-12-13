@@ -24,12 +24,12 @@ WARN_COLOR='\033[0;31m'
 NOTE_COLOR='\033[0;33m'
 
 # 窓の大きさは statusline の入力にだけあるので、状態ディレクトリへ書いて hook に渡す（#2262）。
-# 保存先の順は lib/context_decisions.py の context_state_dir と同じ
+# 保存先の順は ndf.domains.relay.context_records の context_dir と同じ
 session_id=$(echo "$input" | jq -r '.session_id // empty' 2>/dev/null)
 [ -n "$session_id" ] || { [ -n "$transcript" ] && session_id=$(basename "$transcript" .jsonl); }
 case "$session_id" in *[!A-Za-z0-9_-]*) session_id="" ;; esac
-# コンテナの状態の根。順は lib/state_home.py の container_home と同じ（#2766）
-ctx_sessions="${NDF_CONTEXT_DIR:-${NDF_STATE_HOME:-${XDG_STATE_HOME:-$HOME/.local/state}/ndf}/context}"
+# 状態の保存先。順は ndf.identity の state_dir_in と同じ
+ctx_sessions="${NDF_CONTEXT_DIR:-${NDF_STATE_HOME:-${XDG_STATE_HOME:-$HOME/.local/state}}/ndf/context}"
 ctx_sessions="$ctx_sessions/sessions"
 if [ -n "$session_id" ]; then
   model_id=$(echo "$input" | jq -r '.model.id // empty' 2>/dev/null)

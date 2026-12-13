@@ -413,7 +413,6 @@ BRANCH_STRATEGY_CODE = (
     "plugins/ndf/src/ndf/domains/release/route_decide.py",
     "plugins/ndf/src/ndf/domains/release/land.py",
     "plugins/ndf/src/ndf/domains/project/strategy_measure.py",
-    "plugins/ndf/src/ndf/domains/project/strategy_migrate.py",
     "plugins/ndf/src/ndf/domains/project/strategy_write.py",
     "plugins/ndf/src/ndf/domains/project/strategy_cli.py",
 )

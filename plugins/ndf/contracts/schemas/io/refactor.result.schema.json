@@ -300,14 +300,6 @@
               "type": "string"
             },
             "description": "範囲（scope）"
-          },
-          "retired_from": {
-            "type": "string",
-            "description": "退避した旧い状態の保存先（状態の保存先の用意で退避したときだけ）"
-          },
-          "retired_to": {
-            "type": "string",
-            "description": "退避した先"
           }
         }
       }

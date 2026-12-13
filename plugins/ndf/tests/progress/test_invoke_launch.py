@@ -122,9 +122,9 @@ def test_a_broken_effort_stops_the_skill_without_launching(tmp_path: Path, unit_
 
 
 def test_the_switch_builds_the_launch_args_once_and_checks_the_answer_once(tmp_path: Path, unit_rows, monkeypatch) -> None:
-    built, checked = [], []  # 起動の引数の組み立て（導入済みのプラグインの確かめを含む）を数える。名前が ndf の根は一覧を読まない
-    build = claude.claude_launch
-    monkeypatch.setattr(claude, "claude_launch", lambda *a, **k: built.append(1) or build(*a, **k))
+    built, checked = [], []  # 起動の引数の組み立てを数える
+    build = claude.claude_args
+    monkeypatch.setattr(claude, "claude_args", lambda *a, **k: built.append(1) or build(*a, **k))
     real = result.received
     monkeypatch.setattr(result, "received", lambda obj: checked.append(1) or real(obj))
     refused = claude.parse_reply(json.dumps(REFUSED))._replace(launched=True)

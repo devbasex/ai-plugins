@@ -701,7 +701,7 @@ def test_cli_check_of_named_files_counts_from_the_requirements_docs(hub, work, c
 
 
 @pytest.mark.parametrize("given", ["argument", "stage_input"])
-def test_cli_check_counts_the_issue_body_in_legacy_refactor(hub, work, capsys, monkeypatch, given):
+def test_cli_check_counts_the_issue_body_in_old_refactor(hub, work, capsys, monkeypatch, given):
     _requirements(work, 7, 3)
     _units(work, "7", tasks=[_task("T1", criteria=["7:3"])])
     if given == "argument":
@@ -945,7 +945,7 @@ def _plan_unit(plan: str) -> review_units_decide.Unit:
     return review_units_decide.Unit("A", 7, plan, (1, 2), (), False)
 
 
-def test_task_texts_reads_a_legacy_plan_of_the_approval_under_the_migrated_path(tmp_path):
+def test_task_texts_reads_a_old_plan_of_the_approval_under_the_migrated_path(tmp_path):
     """移行の前に承認したコミットでも、移した後のパスのユニットから Task の本文を読む（#5484）。"""
     root = H.make_repo(tmp_path / "repo")
     _put(root, "issue-7-plan.md", _PLAN_WITH_TASKS)

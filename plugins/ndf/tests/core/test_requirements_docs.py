@@ -355,7 +355,7 @@ def test_parse_doc_stops_on_bytes_that_are_not_utf8() -> None:
 
 
 @pytest.mark.parametrize(("mode", "want"), [("standard", True), ("light", True), ("", True), ("legacy-refactor", False)])
-def test_needs_requirements_is_false_only_for_legacy_refactor(mode: str, want: bool) -> None:
+def test_needs_requirements_is_false_only_for_old_refactor(mode: str, want: bool) -> None:
     assert rd.needs_requirements(mode) is want
 
 
@@ -871,7 +871,7 @@ def _at(repo: Path, *paths: tuple[str, str]) -> str:
     return at
 
 
-def test_ref_reads_a_commit_that_has_only_the_legacy_form(repo: Path) -> None:
+def test_ref_reads_a_commit_that_has_only_the_old_form(repo: Path) -> None:
     _put(repo, LEGACY)
     at = _commit(repo, "legacy")
     got = _lookup(repo, ref=at)
@@ -890,13 +890,13 @@ def test_ref_and_the_base_tree_and_the_release_read_the_same_new_form_when_both_
     assert LEGACY in by_ref.warnings[0] and by_base.warnings == by_ref.warnings
 
 
-def test_release_reads_a_commit_that_has_only_the_legacy_form(repo: Path) -> None:
+def test_release_reads_a_commit_that_has_only_the_old_form(repo: Path) -> None:
     at = _at(repo, (LEGACY, "旧"))
     got = history.release_docs(Git(repo), "origin", {"commit": at, "runs": []}, frozenset({7}), "o/r", None)
     assert [(d.path, d.commit) for d in got] == [(LEGACY, at)]
 
 
-def test_the_base_tree_reads_the_new_form_that_replaced_the_legacy_one(repo: Path) -> None:
+def test_the_base_tree_reads_the_new_form_that_replaced_the_old_one(repo: Path) -> None:
     at = _at(repo, (NEW, "新"))
     got = _lookup(repo)
     assert (got.docs[7].path, got.docs[7].source, got.docs[7].commit) == (NEW, "tree", at)

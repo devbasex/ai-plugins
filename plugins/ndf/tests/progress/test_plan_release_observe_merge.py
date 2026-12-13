@@ -172,7 +172,7 @@ def test_i004_a_resumed_dispatch_does_not_read_the_dequeue():
     assert "dequeued_after" not in ports.names()
 
 
-def test_i004_a_legacy_dispatch_is_unlinked_and_stopped_without_reading_runs_or_the_dequeue():
+def test_i004_a_old_dispatch_is_unlinked_and_stopped_without_reading_runs_or_the_dequeue():
     ports = _Ports(overdue=True, queued_pull=_open())
     got = rs._observe_merge(_ready(_legacy()), ports)
     assert got.linked == rs.Linked(rs.UNLINKED, None, False, rs.UNKNOWN_RUN)
@@ -182,7 +182,7 @@ def test_i004_a_legacy_dispatch_is_unlinked_and_stopped_without_reading_runs_or_
     assert "cancel_cause" not in ports.names()
 
 
-def test_i004_a_resumed_legacy_dispatch_does_not_read_runs_before_overdue():
+def test_i004_a_resumed_old_dispatch_does_not_read_runs_before_overdue():
     ports = _Ports(overdue=False, queued_pull=_open())
     got = rs._observe_merge(_ready(_legacy(**{RESUMED_RUN: rs.UNKNOWN_RUN})), ports)
     assert got.linked == rs.Linked(rs.RUNNING, None, False)
@@ -191,7 +191,7 @@ def test_i004_a_resumed_legacy_dispatch_does_not_read_runs_before_overdue():
 
 
 @pytest.mark.parametrize("status, state", [("in_progress", rs.RUNNING), (shared.RUN_COMPLETED, rs.UNSENT)])
-def test_i004_a_resumed_legacy_dispatch_reads_runs_after_overdue(status, state):
+def test_i004_a_resumed_old_dispatch_reads_runs_after_overdue(status, state):
     ports = _Ports(overdue=True, cd_runs=[_run(101, None, status=status, title="build")], queued_pull=_open(), dequeued_after=False)
     got = rs._observe_merge(_ready(_legacy(**{RESUMED_RUN: rs.UNKNOWN_RUN})), ports)
     assert got.linked == rs.Linked(state, None, False)
@@ -199,7 +199,7 @@ def test_i004_a_resumed_legacy_dispatch_reads_runs_after_overdue(status, state):
     assert ("cd_runs", 100) in ports.calls
 
 
-def test_i004_a_legacy_dispatch_whose_pull_closed_without_landing_is_unreachable_and_not_cancelled():
+def test_i004_a_old_dispatch_whose_pull_closed_without_landing_is_unreachable_and_not_cancelled():
     closed = {"state": shared.PR_CLOSED, "head": "h1", "queued": False}
     ports = _Ports(overdue=True, queued_pull=closed, squash_landed=False)
     got = rs._observe_merge(_ready(_legacy()), ports)

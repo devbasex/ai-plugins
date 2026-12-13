@@ -455,8 +455,8 @@ def test_omitted_base_is_the_sprint_pr_target_of_the_strategy(tmp_path, kind):
     assert route.derived(t, {**given, "base": "release"}, repo)["base"] == "release"
 
 
-def test_omitted_base_stops_without_the_strategy_or_with_legacy_keys(tmp_path):
-    """設定が無ければ origin の既定ブランチへ倒さずに止まり、旧いキーがあれば位置と移行のコマンドを出す。"""
+def test_omitted_base_stops_without_the_strategy(tmp_path):
+    """設定が無ければ origin の既定ブランチへ倒さずに止まる。"""
     repo = tmp_path / "repo"
     repo.mkdir()
     git(repo, "init", "-q", "-b", "main")
@@ -466,10 +466,6 @@ def test_omitted_base_stops_without_the_strategy_or_with_legacy_keys(tmp_path):
     t = route.choose("immediate_fix")
     given = {"repo": str(repo), "worktree": str(repo), "branch": "fix/x"}
     with pytest.raises(route.RouteError, match="ndf project branch-strategy init"):
-        route.derived(t, given, repo)
-    strategy_fixture.write(repo, "web-develop")
-    (repo / ".ndf" / "worktree.json").write_text(json.dumps({"version": 1, "base_branch": "develop"}), encoding="utf-8")
-    with pytest.raises(route.RouteError, match="`/base_branch` は旧い.*ndf project branch-strategy migrate"):
         route.derived(t, given, repo)
 
 

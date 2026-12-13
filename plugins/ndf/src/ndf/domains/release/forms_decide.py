@@ -188,7 +188,7 @@ _LEGACY_TITLE = "# リリースの承認資料（production）"
 _REACH_HEADING = "## 届き方"
 
 
-def legacy_reach_lines(material: str) -> Optional[tuple[str, ...]]:
+def old_reach_lines(material: str) -> Optional[tuple[str, ...]]:
     """NDF 11.0.52 までの承認資料 `material` の「## 届き方」のセクションの行（見出しの次から空行の前まで）。
 
     資料の題が本番チャネルの資料でない・セクションが無ければ None（古い資料は本番チャネルの資料だけを引き継ぐ）。"""
@@ -200,7 +200,7 @@ def legacy_reach_lines(material: str) -> Optional[tuple[str, ...]]:
     return tuple(rest[:end])
 
 
-def legacy_reach_matches(lines: Sequence[str], f: ApprovalFacts) -> bool:
+def old_reach_matches(lines: Sequence[str], f: ApprovalFacts) -> bool:
     """古い資料の届き方のセクションの行 `lines` が、今の事実 `f` と同じ操作と届け先を示すか（設計の「古い形の承認を引き継ぐ条件」の 1〜3）。
 
     形の固定の文の行は古い文面の表の行と 1 字も違わずに一致しなければならない（読めない文の操作は分からない）。タグを作ると

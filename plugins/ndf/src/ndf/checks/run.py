@@ -31,7 +31,7 @@ from ndf.checks import (
     facts,
     internal_names,
     invariants,
-    legacy_entry,
+    old_entry,
     limits_readers,
     lint,
     places,
@@ -64,14 +64,14 @@ CONTRACT_RULES: dict[str, Rule] = {contracts_split.RULE: contracts_split.check}
 # 検査が集めたプラグインのファイルを読み、`--only` に名前が無ければ当てない規則: 規則の名前 → 規則
 SELECTED_RULES: dict[str, Rule] = {
     experimental.RULE: experimental.check,
-    legacy_entry.RULE: legacy_entry.check,
+    old_entry.RULE: old_entry.check,
     limits_readers.RULE: limits_readers.check,
     internal_names.RULE: internal_names.check,
     places.RULE: places.check,
 }
 # `SELECTED_RULES` のうち、集めたファイルの構文木を使わず、範囲の中の本文だけを読む規則。これだけを `--only` で選んだときは、
 # 範囲の外の本文の読み取りと構文解析（`unparsable`）をしない
-RAW_RULES = frozenset({legacy_entry.RULE})
+RAW_RULES = frozenset({old_entry.RULE})
 # 規則の一部だけを当てる名前。全体の規則が同じ違反を出すので、`--only` に名前があるときだけ当てる
 PARTIAL_RULES: dict[str, Rule] = {budget.JOBS_RULE: budget.check_jobs}
 # 全体の検査では `spec_docs.check` が同じ名前の違反を出し、単独では要る入力（項目の表・対応表・`children.json`）だけを読む規則

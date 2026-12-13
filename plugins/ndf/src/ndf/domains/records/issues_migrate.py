@@ -415,16 +415,16 @@ def _finish_rollback(root: Path, git: Git, record: MigrateRecord) -> list[dict[s
     return [{"path": m.source, "target": m.target, "reason": issues_migrate_moves.NOREPLACE_UNSUPPORTED} for m in record.moves]
 
 
-def _legacy_numbers(path: str) -> list[int]:
-    parts = issue_docs.legacy_parts(path)
+def _old_numbers(path: str) -> list[int]:
+    parts = issue_docs.old_parts(path)
     return sorted(parts[0]) if parts else []
 
 
 def _migrate_report(root: Path, moved: Sequence[Move], left: Sequence[dict[str, Any]], *, dry_run: bool = False) -> dict[str, Any]:
     items = [
-        {"category": "moved", "path": m.source, "target": m.target, "numbers": _legacy_numbers(m.source), "root": str(root)} for m in moved
+        {"category": "moved", "path": m.source, "target": m.target, "numbers": _old_numbers(m.source), "root": str(root)} for m in moved
     ] + [
-        {"category": "left", "numbers": _legacy_numbers(row["path"]), "root": str(root), **{k: v for k, v in row.items() if v is not None}}
+        {"category": "left", "numbers": _old_numbers(row["path"]), "root": str(root), **{k: v for k, v in row.items() if v is not None}}
         for row in left
     ]
     verb = "移す" if dry_run else "移した"

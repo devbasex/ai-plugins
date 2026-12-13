@@ -489,8 +489,8 @@ def _relaunched(run: StageRun, t: route.Template, held: Mapping[str, Any], work_
     利用者が書いた起動なので触らない。ブランチと区分は引き継ぎ、差分の起点とマージ先は今の規則で決め直す。
     """
     values: dict[str, route.Value] = dict(held["values"])
-    review = launch_scripts.legacy_review(t.name, values.get("review"), plan_runs.POOL_FLAG)
-    refactor = launch_scripts.legacy_refactor(values.get("refactor"))
+    review = launch_scripts.old_review(t.name, values.get("review"), plan_runs.POOL_FLAG)
+    refactor = launch_scripts.old_refactor(values.get("refactor"))
     location = work_location(run, cwd)
     rebuilt: dict[str, route.Value] = {}
     if review is not None and not launch_configured(location, "review"):

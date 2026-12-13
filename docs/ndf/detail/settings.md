@@ -18,7 +18,7 @@ covers:
   - "plugins/ndf/src/ndf/core/branch_strategy*.py"
   - "plugins/ndf/src/ndf/core/canonical_digest.py"
   - "plugins/ndf/src/ndf/core/json_pointer.py"
-  - "plugins/ndf/src/ndf/core/legacy_store.py"
+  - "plugins/ndf/src/ndf/core/store_relocate.py"
   - "plugins/ndf/src/ndf/core/mdtable.py"
   - "plugins/ndf/src/ndf/core/places.py"
   - "plugins/ndf/src/ndf/place_paths.py"
@@ -35,8 +35,14 @@ covers:
   - "plugins/ndf/tests/core/test_descriptor_locks.py"
   - "plugins/ndf/tests/core/test_retry_loops.py"
   - "plugins/ndf/tests/core/test_branch_strategy*.py"
+  - "plugins/ndf/tests/core/test_store_relocate.py"
   - "plugins/ndf/tests/domains/project/**"
   - "plugins/ndf/tests/fixtures/branch_strategy/**"
+  - "scripts/check-legacy-branch-decl.py"
+  - "scripts/legacy-branch-decl.json"
+  - "scripts/check-pr-base.sh"
+  - "scripts/tests/test_check_legacy_branch_decl.py"
+  - "scripts/tests/test_pr_base_guard.py"
   - ".ndf/project.json"
   - ".ndf/pace.json"
 ---
@@ -59,17 +65,17 @@ covers:
 | 上限の値 | `contracts/limits/` | 1 つの方針を 1 ファイルで持つ。秒・回数・間隔・量 |
 | 停止理由 | `contracts/causes/` | 1 つの種類を 1 ファイルで持つ。既定の次の手と、終了コードの区分を指す |
 | 事実の表 | `contracts/facts/`・`contracts/domains/` | 終了コードの区分、保存先、ランタイム、公開する面など、2 か所以上が読む表 |
-| 文書の定義 | `contracts/data/` | 共通原則、改名表、ブランチ戦略の既定、ツールの版など |
+| 文書の定義 | `contracts/data/` | 共通原則、消した項目の表、ブランチ戦略の既定、ツールの版など |
 | 形 | `contracts/schemas/` | 結果 JSON、`.ndf/` の設定ごとのスキーマ、サブコマンドごとの引数と結果 |
 | 見本 | `contracts/live-samples/`・`contracts/replaceable/` | 相手の API の実際の応答の見本と、ライブラリで置き換えられる自作の形 |
 | 版 | `contracts/version.json` | 保存されるデータが写す定義の版。表ごとには持たない |
 | 読み手 | `src/ndf/contracts/` | 表を 1 プロセスに 1 回だけ読み、結果 JSON を組んで形を確かめて出す |
 | 保存先 | `core/places.py`・`place_paths.py`・`domains/places/` | 保存先の表の名前からパスを求めて用意する |
 | ブランチ戦略とフェーズ | `core/branch_strategy*.py` | `.ndf/project.json` の `branch_strategy` と `phase` を読む |
-| 設定を作る・移す | `domains/project/`・`domains/settings/` | `ndf project` がリポジトリを測って設定を書き、`ndf settings migrate` が古いキーを移す |
+| 設定を作る・直す | `domains/project/`・`domains/settings/` | `ndf project` がリポジトリを測って設定を書き、`ndf settings migrate` が消した項目を外す |
 | 検査 | `src/ndf/checks/` | `ndf check`。兆候、層の向き、値の重複、禁止語、規約の生成物 |
 | 見本の照合 | `domains/samples/` | テストの見本が、相手の公開した記述と合うかを確かめる |
-| 小さな部品 | `safe_read.py`・`values.py`・`canonical_digest.py`・`json_pointer.py`・`legacy_store.py` | リンクをたどらない読み取り、値の形、正規化した JSON のハッシュ、前の版の記録の移し替え |
+| 小さな部品 | `safe_read.py`・`values.py`・`canonical_digest.py`・`json_pointer.py`・`store_relocate.py` | リンクをたどらない読み取り、値の形、正規化した JSON のハッシュ、`<git の共通ディレクトリ>/<名前>/` に置いた記録の `.ndf/var/` への移し替え |
 | 表の組み立て | `core/mdtable.py` | 製品が書く Markdown の表。tabulate を呼ぶのはここだけで、列の幅をそろえない |
 | 方針の知識 | `skills/ndf-policies/` | ブランチの運用の原則。AI が判断に迷ったときに読む |
 
@@ -93,10 +99,10 @@ flowchart LR
 
 1. 保存先の表（`contracts/domains/ndf-files.json`）が、設定ファイルの名前とスキーマを結ぶ
 2. 読む部品はスキーマで確かめ、合わなければ既定値へ倒さずに止まる
-3. 改名表（`contracts/data/ndf-settings-renames.json`）にある古いキーが残れば、場所と `ndf settings migrate` を示して止まる
+3. 消した項目の表（`contracts/data/ndf-settings-renames.json`）にある項目が残れば、場所と `ndf settings migrate` を示して止まる。ブランチ戦略は `.ndf/project.json` の `branch_strategy` だけから読み、ほかのファイルに残ったキーは探さない
 4. `ndf settings migrate` は、差分とハッシュを示す実行と、そのハッシュを渡して書く実行に分ける
 
-ブランチ戦略の古いキーが残りうるのは `.ndf/worktree.json`・`.ndf/project.json`・`.ndf/release.json` の 3 か所で、`ndf project branch-strategy migrate` が改名表のとおりに `branch_strategy` へ移す。テストのコマンドは `.ndf/project.json` の `test` だけが持つ。`.ndf/pace.json` が持つのは、承認ゲートで照らすレッドラインのパス（`boundary_paths`）と、検査のトリガーの行数の閾値（`triggers.lines`）だけである。
+ブランチ戦略の古いキーが残りうるのは `.ndf/worktree.json`・`.ndf/project.json`・`.ndf/release.json` の 3 か所だったが、読む側は `.ndf/project.json` の `branch_strategy` だけを読み、残ったキーを移すコマンドは持たない。テストのコマンドは `.ndf/project.json` の `test` だけが持つ。`.ndf/pace.json` が持つのは、承認ゲートで照らすレッドラインのパス（`boundary_paths`）と、検査のトリガーの行数の閾値（`triggers.lines`）だけである。
 
 ### フェーズ
 
@@ -116,7 +122,7 @@ flowchart LR
 | 起きたこと | 扱い |
 | --- | --- |
 | 設定が無い・スキーマに合わない | 既定値へ倒さず `stopped` で止まり、ファイルと位置を示す |
-| 古いキーが残る | 止まり、移すコマンドを示す。古い形を読み続けない |
+| 消した項目が残る | 止まり、外すコマンドを示す。消した項目を読み飛ばさない |
 | 表の値がスキーマに合わない | 読み手が初めて読む時点で止まる |
 | 定義を変えたのに版を上げていない | `ndf contracts check` が落とす。指紋の行を足すまで通らない |
 | 保存先を求められない | 推測のパスを返さず止まる |
@@ -129,7 +135,7 @@ flowchart LR
 - **表を 1 項目 1 ファイルに分ける。** 並行の変更が同じファイルで衝突しない
 - **設定の移行は、示す実行と書く実行に分ける。** 利用者が見ていない差分を書かない
 - **読み手の無い設定・キー・定義は持たない。** 書いても効かない設定は、利用者に効くと思わせ、保存先とスキーマと規約の文書を保つ手間だけが残る。読む工程が無くなったら、設定ファイル・スキーマ・上限の値・受け渡しのファイルを保存先の表ごと消す。値を読まないキーを「書いてある設定を断らないため」に残すこともしない。消したキーはスキーマから外して書けば止め、改名表の消す行で `ndf settings migrate` が取り除く
-- **古い設定の形を読み続けない。** 使う人が限られる間は、移す方が単純である（[要求定義書のやらないこと](../requirements.md#やらないこと)）
+- **古い設定の形を読み続けず、前のメジャーバージョンの設定を移すコマンドも持たない。** 理由は [要求定義書のやらないこと](../requirements.md#やらないこと) にある
 - **規約の文書は定義から作る。** 手で書いた一覧は、引数を足すたびにずれる
 - **排他・再試行・表は自作せずライブラリで書く。** 自作は待ちの秒や上限の扱いが箇所ごとにずれる。排他は記述子のロック（filelock の `lock_descriptor`）に移しても同じ `flock` を取るので、古い版の NDF と同じファイルで締め出し合える
 - **置き換えの例外には理由を添える。** 理由の無い例外は、縛りが解けた後も残り続ける

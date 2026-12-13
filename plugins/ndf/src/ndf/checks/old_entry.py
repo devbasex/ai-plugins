@@ -67,7 +67,7 @@ def _plain(path: Path, repo: Path) -> bool:
     return not path.is_symlink() and path.is_file() and (repo.resolve() / rel).resolve() == repo.resolve() / rel
 
 
-def _legacy_lines(pattern: re.Pattern, body: str | bytes) -> list[int]:
+def _old_lines(pattern: re.Pattern, body: str | bytes) -> list[int]:
     """本文（文字列かバイト列）で `pattern` が現れる行番号（1 始まり・重複なし・昇順）。"""
     newline = "\n" if isinstance(body, str) else b"\n"
     return sorted({body.count(newline, 0, m.start()) + 1 for m in pattern.finditer(body)})
@@ -110,13 +110,13 @@ def check(scope: Scope, rules: dict[str, Any]) -> list[Finding]:
         held.add(src.path)
         if _targeted(scope, src.path, src.rel, paths, allowed):
             try:
-                lines = _legacy_lines(text_pat, src.text)
+                lines = _old_lines(text_pat, src.text)
             except UnicodeDecodeError:  # 構文の確かめ（`unparsable`）を通らずに来たときは、読めない本文をバイト列で探す
-                lines = _legacy_lines(byte_pat, src.path.read_bytes())
+                lines = _old_lines(byte_pat, src.path.read_bytes())
             found += [Finding(RULE, src.rel, n, summary) for n in lines]
     rest = [p for p in scope.walked if p not in held] + _outside(scope, paths)
     for path in rest:
         rel = scope.rel(path)
         if _targeted(scope, path, rel, paths, allowed):
-            found += [Finding(RULE, rel, n, summary) for n in _legacy_lines(byte_pat, path.read_bytes())]
+            found += [Finding(RULE, rel, n, summary) for n in _old_lines(byte_pat, path.read_bytes())]
     return sorted(found, key=lambda f: (f.path, f.line))

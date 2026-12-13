@@ -161,7 +161,7 @@ def test_show_out_refuses_the_issue_folder_of_the_new_form(repo: Path, tmp_path:
     assert "未コミットの直し" in edited.read_text(encoding="utf-8")
 
 
-def test_show_puts_the_left_legacy_form_in_the_warnings(repo: Path, capsys, last_result) -> None:
+def test_show_puts_the_left_old_form_in_the_warnings(repo: Path, capsys, last_result) -> None:
     legacy = "issues/issue-7-requirements.md"
     (repo / legacy).write_text(_doc(), encoding="utf-8")  # 旧い形も並んで残っている
     at = _new_form(repo, 7)
@@ -354,7 +354,7 @@ def test_pr_body_uses_gh_repo_without_asking_gh(repo: Path, pr: dict, monkeypatc
 
 
 @pytest.mark.parametrize("flags", [("legacy-refactor", True), ("standard", False)])
-def test_pr_body_reads_nothing_for_legacy_refactor_or_no_issue(repo: Path, pr: dict, capsys, last_result, flags) -> None:
+def test_pr_body_reads_nothing_for_old_refactor_or_no_issue(repo: Path, pr: dict, capsys, last_result, flags) -> None:
     mode, with_issue = flags
     argv = ["records", "--cwd", str(repo), "requirements", "pr-body", *(["--issue=7"] if with_issue else [])]
     code = cli.main([*argv, f"--mode={mode}", "--branch=feat/x", "--remote=origin", f"--out={pr['out']}"])

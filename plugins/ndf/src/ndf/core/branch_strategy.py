@@ -1,16 +1,14 @@
 """ブランチ戦略の設定を読む部品（#3672・#3681）。
 
 設定は `.ndf/project.json` のセクション `branch_strategy` の 1 か所にあり、解析の `ndf project branch-strategy` だけが
-作る・更新する・移す・消す。工程の部品（worktree の用意・スプリント・リリース・マージ）はこの部品だけを読む。
+作る・更新する・消す。工程の部品（worktree の用意・スプリント・リリース・マージ）はこの部品だけを読む。
 
-- 旧い 4 か所にキーが残れば止まり、キーの位置と移行のコマンドを理由に出す（I4。`branch_strategy_legacy`）
 - `.ndf/project.json` に無くした項目が残れば止まり、位置と `ndf settings migrate` を理由に出す（#4882。`contracts.settings_renames`）
 - セクションが無い・スキーマ（`$defs/BranchStrategy`）に落ちるときは止まる。既定値へ倒さない（I3）
 - 組み合わせの規則 R2〜R10 はスキーマの `allOf` が持つ。値の等しさを比べる R1 だけは JSON Schema で書けないので
   `validate` が同じ番号で確かめる
 
-スキーマの SSOT は 11.0 のコントラクト（`contracts/schemas/ndf-settings/project.schema.json`）で、10 系の
-`scripts/lib/branch_strategy.py` は同じ責務を 10 系の保存先で持つ。
+スキーマの SSOT はコントラクト（`contracts/schemas/ndf-settings/project.schema.json`）である。
 """
 
 from __future__ import annotations
@@ -25,17 +23,21 @@ from typing import Any, NamedTuple, Optional
 
 from jsonschema import Draft202012Validator
 
-from ndf import contracts
+from ndf import contracts, identity
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import settings_renames
-from ndf.core import branch_strategy_legacy as legacy
 from ndf.core.canonical_digest import canonical_json as canonical_json
 from ndf.core.canonical_digest import sha256_of
 from ndf.core import json_pointer
 
-SECTION = legacy.SECTION
-DECL_DIR = legacy.DECL_DIR
+SECTION = identity.BRANCH_STRATEGY_SECTION
+# 利用先のリポジトリの設定の保存先（`.ndf`）
+DECL_DIR = identity.FIXED_WORDS["ndf_settings_dir"]
 PROJECT = f"{DECL_DIR}/project.json"
+# 設定の保存先の下のファイルの名前（コミットの中身を読む口が引く）
+PROJECT_FILE = PROJECT.rpartition("/")[2]
+# 作成・測定のサブコマンド（停止理由の文に載せる）
+COMMAND = "ndf project branch-strategy"
 SCHEMA = contracts.schema_path("ndf-settings/project")
 DEF = "BranchStrategy"
 PR_KINDS = ("sprint", "doc", "release")
@@ -46,7 +48,7 @@ RELEASE_BRANCH_DEFAULT = "release/v{version}"
 VERSION_SLOT, PLUGIN_SLOT = "{version}", "{plugin}"
 # 停止理由の区分（`contracts/facts/exit-codes.json` の id）
 PRECONDITION, UNREADABLE, VIOLATION = "precondition", "unreadable", "failed"
-# 早送りのマージのコミットの trailer（書く側は release の land、読む側は project の測定。10 系の `release_lib/land_read.py` と同じ名前）
+# 早送りのマージのコミットの trailer（書く側は release の land、読む側は project の測定）
 TRAILER_PR, TRAILER_HEAD, TRAILER_TIP = "NDF-Landed-PR", "NDF-Approved-Head", "NDF-Tip"
 
 
@@ -194,16 +196,13 @@ def validate(section: Any) -> list[dict]:
 
 
 def _read_files(read: Callable[[str], Optional[str]]) -> dict[str, dict]:
-    files = {}
-    for fid, name in legacy.FILES.items():
-        text = read(name)
-        if text is None:
-            continue
-        try:
-            files[fid] = json.loads(text)
-        except ValueError as exc:
-            raise StrategyError(f"`{DECL_DIR}/{name}` を JSON として読めない（{exc}）", UNREADABLE) from None
-    return files
+    text = read(PROJECT_FILE)
+    if text is None:
+        return {}
+    try:
+        return {"project": json.loads(text)}
+    except ValueError as exc:
+        raise StrategyError(f"`{PROJECT}` を JSON として読めない（{exc}）", UNREADABLE) from None
 
 
 def _check_files(files: dict[str, dict], root: Path, committed: bool = False) -> Strategy:
@@ -211,20 +210,17 @@ def _check_files(files: dict[str, dict], root: Path, committed: bool = False) ->
 
     `committed` はコミット済みの設定（マージ先のブランチなど）を読むとき真にする。その場で消す項目（読み手が無い）だけは
     止めずに除いて読む。項目を消す変更の Pull Request の検査が、まだ項目を持つマージ先の設定を読めずに落ちないため（#3881）。
-    作業場所の設定は従来どおり止め、`ndf settings migrate` へ案内する。移す・改める旧いキーはどちらでも止める。"""
-    found = legacy.find_legacy(files, legacy.load_moves())
-    if found:
-        raise StrategyError(legacy.legacy_reason(found, "11"))
+    作業場所の設定は従来どおり止め、`ndf settings migrate` へ案内する。"""
     project = files.get("project")
     if not isinstance(project, dict) or SECTION not in project:
-        command = legacy.COMMAND["11"]
+        command = COMMAND
         raise StrategyError(
             f"`{PROJECT}` にセクション `{SECTION}` がありません。`{command} init --kind <種類>`"
             f"（既存のリポジトリは `{command} measure`）で作ってください"
         )
     if committed:
         project = settings_renames.without_dropped("project", project)
-    removed = settings_renames.legacy_detail("project", project, root)
+    removed = settings_renames.old_keys_detail("project", project, root)
     if removed:  # スキーマの検証の前に見る（何を打てばよいかを理由にする）
         raise StrategyError(removed)
     failed = validate(project[SECTION])
@@ -240,7 +236,7 @@ def of_project(project: Mapping[str, Any]) -> Strategy:
 
 
 def load(root: Path) -> Strategy:
-    """メインディレクトリのセクションを読み、旧いキーとスキーマで検査して型にする（I1・I3・I4）。"""
+    """メインディレクトリのセクションを読み、無くした項目とスキーマで検査して型にする（I1・I3）。"""
     ndf = Path(root) / DECL_DIR
 
     def read(name: str) -> Optional[str]:
@@ -285,13 +281,13 @@ def load_at_ref(root: Path, ref: str, git: Optional[Git] = None) -> Strategy:
 def load_at_commit(git: Git, commit: str) -> Strategy:
     """コミット `commit` の `.ndf/` の設定を git を 1 回だけ起動して読み（`cat-file --batch`）、`load` と同じ検査をする。
 
-    `load_at_ref` と同じく旧いキー・トップレベルの形・スキーマを検査する。ref の有無は確かめないので、解決済みのコミットに使う。"""
+    `load_at_ref` と同じく無くした項目・トップレベルの形・スキーマを検査する。ref の有無は確かめないので、解決済みのコミットに使う。"""
     return load_at_commits(git, commit)[0]
 
 
 def config_paths(commit: str) -> list[str]:
-    """コミット（かツリー）`commit` の `.ndf/` の設定のファイルを `cat-file --batch` で読む名前（`legacy.FILES` の順）。"""
-    return [f"{commit}:{DECL_DIR}/{name}" for name in legacy.FILES.values()]
+    """コミット（かツリー）`commit` の `.ndf/` の設定のファイルを `cat-file --batch` で読む名前。"""
+    return [f"{commit}:{PROJECT}"]
 
 
 def load_at_commits(git: Git, *commits: str) -> list[Strategy]:
@@ -300,13 +296,13 @@ def load_at_commits(git: Git, *commits: str) -> list[Strategy]:
         got = git.blobs(*(path for commit in commits for path in config_paths(commit)))
     except GitError as exc:
         raise StrategyError(f"`{', '.join(commits)}` の設定を読めない（{exc}）", UNREADABLE) from None
-    width = len(legacy.FILES)
+    width = len(config_paths(""))
     return [load_from_blobs(got[i * width : (i + 1) * width], commit, git.cwd) for i, commit in enumerate(commits)]
 
 
 def load_from_blobs(blobs: list[Optional[bytes]], commit: str, cwd: Optional[Path]) -> Strategy:
     """`config_paths(commit)` の順に読んだ blob（無ければ None）から設定を作り、`load` と同じ検査をする。git を起動しない。"""
-    found = dict(zip(legacy.FILES.values(), blobs))
+    found = dict(zip((PROJECT_FILE,), blobs))
 
     def read(name: str) -> Optional[str]:
         blob = found[name]

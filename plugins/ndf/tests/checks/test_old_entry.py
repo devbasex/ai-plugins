@@ -11,12 +11,12 @@ from pathlib import Path
 
 import pytest
 
-from ndf.checks import legacy_entry, model, run
+from ndf.checks import old_entry, model, run
 from ndf.checks.model import CheckError, Scope, load_rules
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[2]
 REPO_ROOT = PLUGIN_ROOT.parents[1]
-TABLE = f"contracts/{legacy_entry.table_file()}"
+TABLE = f"contracts/{old_entry.table_file()}"
 
 
 def _check_table() -> dict:
@@ -51,8 +51,8 @@ class Repo:
 
     def run(self, only: list[str] | None = None) -> list:
         scope = Scope(self.repo, self.root, "ndf")
-        found = run.select(scope, load_rules(), only or [legacy_entry.RULE])
-        return [(f.path, f.line) for f in found if f.rule == legacy_entry.RULE]
+        found = run.select(scope, load_rules(), only or [old_entry.RULE])
+        return [(f.path, f.line) for f in found if f.rule == old_entry.RULE]
 
 
 @pytest.fixture
@@ -149,7 +149,7 @@ def test_unreadable_table_stops_the_check(repo):
     (repo.root / TABLE).write_text("{", encoding="utf-8")
     scope = Scope(repo.repo, repo.root, "ndf")
     with pytest.raises(CheckError):
-        legacy_entry.check(scope, load_rules())
+        old_entry.check(scope, load_rules())
 
 
 def test_plugin_without_the_table_has_no_finding(repo):
@@ -164,7 +164,7 @@ def test_table_without_check_stops_the_check(repo):
     (repo.root / TABLE).write_text(json.dumps(data), encoding="utf-8")
     scope = Scope(repo.repo, repo.root, "ndf")
     with pytest.raises(CheckError):
-        legacy_entry.check(scope, load_rules())
+        old_entry.check(scope, load_rules())
 
 
 def test_collect_uses_the_given_walk(repo, monkeypatch):
@@ -181,7 +181,7 @@ def test_collect_uses_the_given_walk(repo, monkeypatch):
     assert [s.path for s in given] == [s.path for s in plain]
 
 
-@pytest.mark.parametrize(("only", "calls"), [([legacy_entry.RULE], 1), (["toolchain"], 0), (["review-items"], 0)])
+@pytest.mark.parametrize(("only", "calls"), [([old_entry.RULE], 1), (["toolchain"], 0), (["review-items"], 0)])
 def test_select_walks_the_plugin_at_most_once(repo, monkeypatch, only, calls):
     counted = []
     real = run.walk
@@ -245,7 +245,7 @@ def test_table_link_inside_the_plugin_stops_the_check(repo):
         repo.run()
 
 
-def test_only_legacy_entry_counts_the_files_it_read(repo):
+def test_only_old_entry_counts_the_files_it_read(repo):
     repo.write(repo.plugin("src/ndf/a.py"), '"""doc"""\n')
     repo.write(repo.plugin("tests/test_a.py"), '"""doc"""\n')
     repo.write(repo.plugin("skills/x/.npmrc"), "a=1\n")
@@ -253,7 +253,7 @@ def test_only_legacy_entry_counts_the_files_it_read(repo):
     repo.write(".claude/skills/s/SKILL.md", "s\n")
     repo.write("docs/a.md", "d\n")
     scope = Scope(repo.repo, repo.root, "ndf")
-    only = [legacy_entry.RULE]
+    only = [old_entry.RULE]
     assert run.select(scope, load_rules(), only) == []
     # 範囲の中の src/ndf/a.py・skills/x/.npmrc・README.md・.claude/skills/s/SKILL.md（表は除く箇所なので読まない）
     assert run.files_counted(scope, only) == 4
