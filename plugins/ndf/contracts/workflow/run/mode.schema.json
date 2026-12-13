@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/run/mode.schema.json",
+  "title": "ndf run がモードを決める AI の回答",
+  "description": "初期開発でないリポジトリで、ndf run の始めに AI が選ぶモード。mode の値は同じフォルダの工程の定義（<mode>.json）の名前",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["mode", "files", "reason"],
+  "properties": {
+    "mode": {"type": "string", "enum": ["hotfix", "light", "standard", "strict"], "description": "選んだモード"},
+    "files": {"type": "array", "items": {"type": "string"}, "description": "変える見込みのファイル（リポジトリの根からのパス）"},
+    "reason": {"type": "string", "description": "選んだ理由の 1 文。選び方のどの項目に当たったか"}
+  }
+}
