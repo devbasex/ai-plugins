@@ -138,6 +138,19 @@ def test_version_is_written_and_released(made: SimpleNamespace) -> None:
     assert not (made.work / ".worktrees/run/release-v2.0.0").exists()
 
 
+def test_release_body_carries_medians_of_included_issues(made: SimpleNamespace) -> None:
+    runs = [
+        {"pr": 5, "lead_seconds": 600, "usd": 1.0},
+        {"pr": 5, "lead_seconds": 1800, "usd": 3.0},
+        {"pr": 99, "lead_seconds": 60000, "usd": 50.0},  # このリリースに入っていない
+    ]
+    run_release.release("patch", made.work, runs)
+    body = made.hub.created[0]["body"]
+    assert "2 件の Issue: 着手からマージまでの中央値 20.0 分、費用の中央値 $2.0" in body
+    recorded = run_release.notes_decide.notes_of_message(git_sandbox.sh(made.origin, "log", "-1", "--format=%B", "release/v1.2.4"))
+    assert run_release.notes_decide.mismatched(body, recorded) == []
+
+
 def test_open_pull_request_is_merged_without_a_new_one(made: SimpleNamespace) -> None:
     made.hub.add_pr("1.2.4", merged=False)
     assert run_release.release("patch", made.work)["release"].endswith("v1.2.4")

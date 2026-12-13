@@ -49,7 +49,7 @@ class Fake(Outside):
     def create_pr(self, branch: str, base: str, title: str, body: str) -> int:
         self.calls.append("pr")
         self.bases.append(base)
-        assert "Closes #7" in body
+        assert f"Closes #{branch.removeprefix('run/')}" in body
         return 70
 
     def merge(self, pr: int, checks: object, seconds: float, interval: float) -> None:
@@ -76,10 +76,10 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return main
 
 
-def drive(main: Path, outside: Fake) -> dict:
+def drive(main: Path, outside: Fake, number: int = 7) -> dict:
     folder = main / ".ndf/run"
     folder.mkdir(exist_ok=True)
-    job = flow.Job.open(7, folder, main, outside)
+    job = flow.Job.open(number, folder, main, outside)
     flow.drive(job, flow.load("prototype"), steps.ACTIONS)
     return job.data
 
@@ -187,3 +187,35 @@ def test_サブコマンドは結果_JSON_で_ok_を返す(repo: Path, monkeypat
     assert run_cli.main(["7"]) == 0
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert (out["status"], out["items"][0]["pr"]) == ("ok", 70)
+
+
+def test_工程の時刻を残し_2_件の時間と費用を集計して出す(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from ndf.domains.run import cli as run_cli
+
+    first = Fake(repo)
+    first.failing = 1  # 1 回直す
+    data = drive(repo, first, 7)
+    assert [t["step"] for t in data["times"]] == ["prepare", "build", "check", "fix", "check", "docs", "pr", "merge", "close"]
+    assert [t["ok"] for t in data["times"] if t["step"] == "check"] == [False, True]
+    assert data["repairs"] == 1
+    drive(repo, Fake(repo), 8)
+    monkeypatch.chdir(repo)
+    assert run_cli.main(["--report"]) == 0
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    items = {i["name"]: i for i in out["items"]}
+    assert set(items) == {"#7", "#8"}
+    assert (items["#7"]["usd"], items["#7"]["repairs"], items["#8"]["usd"]) == (1.0, 1, 0.5)
+    assert all(isinstance(i["lead_seconds"], int) and "merge" in i["steps"] for i in items.values())
+    assert (out["metrics"]["merged"], out["metrics"]["usd_median"]) == (2, 0.75)
+
+
+def test_マージまで通っていない_Issue_は時間を出さない(repo: Path) -> None:
+    from ndf.domains.run import report
+
+    outside = Fake(repo)
+    outside.merge_errors = [Failed("CI が終わらない")]
+    row = report.row(drive(repo, outside), "merge")
+    assert (row["lead_seconds"], row["result"]) == (None, "stopped")
+    assert report.release_note([row], [70]) == ""
