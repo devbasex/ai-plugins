@@ -22,7 +22,6 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `backlog-rejected` | `backlog-state` main:.ndf/backlog/state（NDF_UPKEEP_STATE_DIR で差し替え） | `<repo>/rejected.json` | record | — | 棚卸し（M6） | kept | 内部（予告なく変えてよい） |
 | `checkout-id` | `ndf-var` main:.ndf/var | `checkout-id` | record | — | 最初に必要とした処理（スプリントの作成。チェックアウトごとの無作為な識別。#5300 の決定 5） | kept | 内部（予告なく変えてよい） |
 | `close-release-state` | `ndf-closing` main:.ndf/closing | `pr<pr>-<key>.json` | record | — | スプリントを閉じる工程（records close-release。<pr> は記録の PR、<key> は値と単位の SHA-256 の先頭 12 桁） | run | 内部（予告なく変えてよい） |
-| `code-metrics` | `ndf` repo:.ndf | `code-metrics.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `design` | `issues` repo:issues | `<n>/design.md` | document | 追跡 | 設計の工程 | archived | 内部（予告なく変えてよい） |
 | `design-detail` | `issues` repo:issues | `<n>/design-detail.md` | document | 追跡 | 詳細設計の工程 | archived | 内部（予告なく変えてよい） |
 | `design-mock` | `issues` repo:issues | `<n>/mock/<名前>` | document | 追跡 | 設計の工程 | archived | 内部（予告なく変えてよい） |
@@ -60,14 +59,9 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `mvv-validation` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `mvv-validation.jsonl` | record | — | MVV 判定（M7） | kept | 内部（予告なく変えてよい） |
 | `notes` | `ndf-notes` main:.ndf/notes | `<sprint>/` | record | — | スプリントの工程（承認資料・PR 本文の下書き・cross-review の出力） | cleanup | 内部（予告なく変えてよい） |
 | `organizer-answer` | `organizer` env:.（NDF_ORGANIZER_DIR で差し替え） | `answers/<id>.json` | exchange | — | 外のオーガナイザー（サービス） | kept | 公開 |
-| `organizer-batch` | `organizer` env:.（NDF_ORGANIZER_DIR で差し替え） | `batch.json` | exchange | — | 外のオーガナイザー（サービス） | kept | 公開 |
 | `organizer-lane` | `organizer` env:.（NDF_ORGANIZER_DIR で差し替え） | `lanes/<レーン>.json` | exchange | — | 計画とレーンのステートマシン（P3） | replaced | 公開 |
 | `organizer-notice` | `organizer` env:.（NDF_ORGANIZER_DIR で差し替え） | `notices/<id>.json` | exchange | — | 計画とレーンのステートマシン（P3）と中継のラッパー | kept | 公開 |
-| `organizer-presented` | `organizer` env:.（NDF_ORGANIZER_DIR で差し替え） | `presented/<n>-<k>.json` | exchange | — | リリース（M2） | kept | 公開 |
-| `organizer-progress` | `organizer` env:.（NDF_ORGANIZER_DIR で差し替え） | `progress/<n>.json` | exchange | — | リリース（M2） | kept | 公開 |
-| `organizer-range` | `organizer` env:.（NDF_ORGANIZER_DIR で差し替え） | `ranges/<n>.json` | exchange | — | 外のオーガナイザー（サービス） | kept | 公開 |
 | `organizer-request` | `organizer` env:.（NDF_ORGANIZER_DIR で差し替え） | `requests/<id>.json` | exchange | — | 計画とレーンのステートマシン（P3） | kept | 公開 |
-| `organizer-result` | `organizer` env:.（NDF_ORGANIZER_DIR で差し替え） | `results/<n>.json` | exchange | — | リリース（M2） | kept | 公開 |
 | `pace` | `ndf` repo:.ndf | `pace.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `parallel` | `ndf-parallel` main:.ndf/parallel | `<id>/` | record | — | 計画のステートマシン（P3） | cleanup | 内部（予告なく変えてよい） |
 | `parallel-keep-lock` | `ndf-parallel` main:.ndf/parallel | `<id>/keep.lock` | exchange | — | 見守りプロセス（ndf lanes keep。計画ごとの排他と pid。#4304） | cleanup | 内部（予告なく変えてよい） |
@@ -75,7 +69,6 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `plan-progress` | `ndf-tmp` repo:.ndf/tmp | `<sprint>/<n>-<plan>-state/progress.jsonl` | record | — | プランの実行（ndf plan） | cleanup | 公開 |
 | `project` | `ndf` repo:.ndf | `project.json` | ndf_settings | 追跡 | 人と解析（M7） | kept | 内部（予告なく変えてよい） |
 | `project-analysis` | `analysis` repo:.ndf/analysis | `project.json` | record | — | 解析（M7） | replaced | 内部（予告なく変えてよい） |
-| `projects` | `ndf` repo:.ndf | `projects.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `reading-checks` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `reading-checks.jsonl` | record | — | 読み手役が確認した記録（#4285） | kept | 内部（予告なく変えてよい） |
 | `reading-docs` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `reading-docs.jsonl` | record | — | 読み手役に読ませたものの記録（#4446） | kept | 内部（予告なく変えてよい） |
 | `reading-materials` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `reading-materials/<repo>/<gate>-<n>.md` | record | — | 読み手役に読ませた承認資料のコピー（#4446。PR ごとに最後の 1 つ） | cleanup | 内部（予告なく変えてよい） |
@@ -106,7 +99,6 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `run-record` | `ndf-run` main:.ndf/run | `<issue>.json` | record | — | ndf run（RN1） | kept | 内部（予告なく変えてよい） |
 | `runtime-policy` | `ndf` repo:.ndf | `runtimes.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `scratch` | `ndf-tmp` repo:.ndf/tmp | `<id>/` | record | — | 各サブコマンド | run | 内部（予告なく変えてよい） |
-| `supervise` | `ndf` repo:.ndf | `supervise.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `tickets-root` | `state-root` state:. | `tickets/` | record | — | チケットの読み書き（#5418。<所有者>/<リポジトリ>/ の下に、書き込みの記録 writes.jsonl・下書き drafts/・チケットのコピー copies/<接続先>/・受け入れ条件の確認の記録 acceptance/<接続先>/ を置く。所有者だけが読める） | kept | 内部（予告なく変えてよい） |
 | `usage-log-file` | `usage-log` state:usage（NDF_USAGE_DIR で差し替え） | `usage.jsonl` | record | — | 使用量の使用量ログ（M7） | kept | 内部（予告なく変えてよい） |
 | `worker-append-lock` | `state-root` state:. | `worker-append.lock` | exchange | — | worker の報告の追記（C5） | kept | 内部（予告なく変えてよい） |
@@ -127,12 +119,7 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `launch-questions` | — | — |
 | `loop-record` | service | — |
 | `organizer-answer` | — | `result`・`bundle` |
-| `organizer-batch` | — | `step`・`lanes` |
 | `organizer-lane` | service | `lane`・`sprint_state`・`touches`・`after_proposed`・`at`・`ndf_version` |
 | `organizer-notice` | service | `kind`・`id`・`lane`・`with`・`files`・`detail`・`at`・`ndf_version` |
-| `organizer-presented` | service | `k`・`auto` |
-| `organizer-progress` | service | `stages` |
-| `organizer-range` | — | `sha`・`version`・`prs`・`lanes` |
 | `organizer-request` | service | `kind`・`id`・`lane`・`prs`・`issues`・`sprint_state`・`at`・`ndf_version` |
-| `organizer-result` | service | `result` |
 | `plan-progress` | service | `step`・`attention` |

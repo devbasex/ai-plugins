@@ -27,7 +27,11 @@ covers:
   - "plugins/ndf/tests/domains/settings/**"
   - "plugins/ndf/tests/contracts/**"
   - "plugins/ndf/tests/core/test_places.py"
+  - "plugins/ndf/tests/core/test_branch_strategy*.py"
+  - "plugins/ndf/tests/domains/project/**"
+  - "plugins/ndf/tests/fixtures/branch_strategy/**"
   - ".ndf/project.json"
+  - ".ndf/pace.json"
 ---
 
 # 設定と規約 詳細設計書
@@ -84,6 +88,8 @@ flowchart LR
 3. 改名表（`contracts/data/ndf-settings-renames.json`）にある古いキーが残れば、場所と `ndf settings migrate` を示して止まる
 4. `ndf settings migrate` は、差分とハッシュを示す実行と、そのハッシュを渡して書く実行に分ける
 
+ブランチ戦略の古いキーが残りうるのは `.ndf/worktree.json`・`.ndf/project.json`・`.ndf/release.json` の 3 か所で、`ndf project branch-strategy migrate` が改名表のとおりに `branch_strategy` へ移す。テストのコマンドは `.ndf/project.json` の `test` だけが持つ。`.ndf/pace.json` が持つのは、承認ゲートで照らすレッドラインのパス（`boundary_paths`）と、検査のトリガーの行数の閾値（`triggers.lines`）だけである。
+
 ### フェーズ
 
 `.ndf/project.json` の `phase` は `initial`（初期開発）・`early`（立ち上げ）・`production`（運用中）のどれかで、`branch_strategy.repo_phase` が読む。無いか知らない値なら未設定として扱う。フェーズごとの態度は [開発指針](../../development-guideline.md) にある。人へ聞く操作を、検証用の環境の外に残る戻せない操作だけに絞る原則は、`contracts/data/ndf-common-principles.md` にある。
@@ -111,5 +117,6 @@ flowchart LR
 - **停止理由は文でなく種類で返す。** 呼ぶ側が文を読んで判断すると、文の言い換えで動きが変わる
 - **表を 1 項目 1 ファイルに分ける。** 並行の変更が同じファイルで衝突しない
 - **設定の移行は、示す実行と書く実行に分ける。** 利用者が見ていない差分を書かない
+- **読み手の無い設定・キー・定義は持たない。** 書いても効かない設定は、利用者に効くと思わせ、保存先とスキーマと規約の文書を保つ手間だけが残る。読む工程が無くなったら、設定ファイル・スキーマ・上限の値・受け渡しのファイルを保存先の表ごと消す。値を読まないキーを「書いてある設定を断らないため」に残すこともしない
 - **古い設定の形を読み続けない。** 使う人が限られる間は、移す方が単純である（[要求定義書のやらないこと](../requirements.md#やらないこと)）
 - **規約の文書は定義から作る。** 手で書いた一覧は、引数を足すたびにずれる

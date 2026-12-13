@@ -28,16 +28,6 @@
         "type": "number",
         "exclusiveMinimum": 0
       }
-    },
-    "window": {
-      "type": "integer",
-      "description": "読み手は読まない。書いてある設定を断らないために残す（#2505）",
-      "deprecated": true
-    },
-    "min_samples": {
-      "type": "integer",
-      "description": "読み手は読まない。書いてある設定を断らないために残す（#2505）",
-      "deprecated": true
     }
   },
   "x-ndf-location": "worktree",
