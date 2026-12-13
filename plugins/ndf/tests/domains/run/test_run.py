@@ -135,7 +135,7 @@ def test_満たしていない受け入れ条件があれば_マージしても_
     outside = Fake(repo)
     outside.unmet = ("見直しの表を Issue に残す",)
     monkeypatch.chdir(repo)
-    monkeypatch.setattr(run_cli, "Outside", lambda main, name, tools: outside)
+    monkeypatch.setattr(run_cli, "Outside", lambda main, name, tools, account=None: outside)
     monkeypatch.setattr(run_cli.git.Git, "remote_repo", lambda self: "o/r")
     monkeypatch.setattr(run_cli.github, "client", lambda: None)
     monkeypatch.setattr(run_cli.github, "GitHub", lambda *_: Hub({}))
@@ -674,7 +674,7 @@ def test_サブコマンドは始めに片付けてから進め_結果_JSON_で_
     (dirty / "feat-d.txt").write_text("直しかけ\n")
     git(repo, "fetch", "-q", "origin")
     monkeypatch.chdir(repo)
-    monkeypatch.setattr(run_cli, "Outside", lambda main, name, tools: Fake(main))
+    monkeypatch.setattr(run_cli, "Outside", lambda main, name, tools, account=None: Fake(main))
     monkeypatch.setattr(run_cli.git.Git, "remote_repo", lambda self: "o/r")
     monkeypatch.setattr(run_cli.github, "client", lambda: None)
     monkeypatch.setattr(run_cli.github, "GitHub", lambda *_: Hub({"feat/a": [done_pull], "feat/d": [dirty_pull]}))
@@ -698,7 +698,7 @@ def test_concurrency_の数だけ_Issue_を同時に進め_lanes_は断る(repo:
         run_cli._parser().parse_args(["7", "--lanes", "2"])
     met = threading.Barrier(2, timeout=10)  # 2 件が同時に動いていなければ待ちが切れて失敗する
     reached: list[int] = []
-    monkeypatch.setattr(run_cli, "Outside", lambda main, name, tools: Fake(main))
+    monkeypatch.setattr(run_cli, "Outside", lambda main, name, tools, account=None: Fake(main))
     monkeypatch.setattr(run_cli.git.Git, "remote_repo", lambda self: "o/r")
     monkeypatch.setattr(run_cli.flow, "run", lambda job, *_: (met.wait(), reached.append(job.number)))
     run_cli._run_all(args.issues, args.concurrency, repo)
@@ -712,7 +712,7 @@ def test_サブコマンドは承認で止まって材料を返し_approve_で�
 
     _with_phase(repo, "early")
     monkeypatch.chdir(repo)
-    monkeypatch.setattr(run_cli, "Outside", lambda main, name, tools: Fake(main))
+    monkeypatch.setattr(run_cli, "Outside", lambda main, name, tools, account=None: Fake(main))
     monkeypatch.setattr(run_cli.git.Git, "remote_repo", lambda self: "o/r")
     monkeypatch.setattr(run_cli.github, "client", lambda: None)
     monkeypatch.setattr(run_cli.github, "GitHub", lambda *_: Hub({}))

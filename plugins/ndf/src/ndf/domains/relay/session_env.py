@@ -36,6 +36,8 @@ NDF_SRC = Path(__file__).resolve().parents[3]
 # ラッパーが確定し、従量の接続の設定が持ってはいけない変数（表の child が set・drop・account-set の変数）。
 # 名前が `NDF_` で始まる変数も同じ扱い（`account_registry.check_decl` と同じ規則）
 METERED_FIXED = frozenset(n for c in ("set", "drop", "account-set") for n in facts.ids("env", child=c))
+# 登録済みアカウントの子で起動先を決める変数（`child_env` の `set` と `account_env` が入れ・外す行。`ndf run` が起動ごとに重ねる。#5857）
+ACCOUNT_TARGET = tuple(n for c in ("set", "account-set", "account-drop", "account-only-drop") for n in facts.ids("env", child=c))
 # API キーの子が親から受け継ぐ接続先とヘッダー（起動の前の確かめが許す接続先と比べ、当たればそのキーを候補から外す）
 KEY_KEPT = (str(facts.row("env", "ANTHROPIC_BASE_URL")["id"]), *facts.ids("env", keeper="header"))
 # 資格情報の保存先の上書き（登録済みアカウントの子で外し、従量の接続と API キーの子で戻す。#5138 の決定 7）

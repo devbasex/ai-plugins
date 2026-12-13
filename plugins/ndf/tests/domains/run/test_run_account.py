@@ -1,0 +1,164 @@
+"""`ndf run` の AI の起動ごとのアカウント（#5857）: 起動ごとに登録簿から選び直す・上限で替え先で実行し直す・替え先が無ければ戻る時刻で止まる。
+
+偽の claude は呼ばれたアカウントと設定のディレクトリを記録するスクリプトで、実の claude・アカウントを使わない。値はすべて偽の値。
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import sys
+from pathlib import Path
+
+import pytest
+from ndf.adapters import claude, launch_slot
+from ndf.contracts import facts
+from ndf.domains.relay import account_choice, plan_claude
+from ndf.domains.relay import account_registry as reg
+from ndf.domains.run import flow
+from ndf.domains.run.outside import Failed, Outside
+from relay_children import put_usage, register
+
+# 偽の claude: 呼ばれたアカウントと設定のディレクトリを `FAKE_OUT` へ足し、`FAKE_LIMITED` のアカウントでは上限で終える
+FAKE = """#!{python}
+import json, os, pathlib, sys
+if sys.argv[1:] == ["--version"]:
+    print("2.1.330 (Claude Code)")
+    sys.exit(0)
+sys.stdin.read()
+out = pathlib.Path(os.environ["FAKE_OUT"])
+calls = json.loads(out.read_text()) if out.exists() else []
+account = os.environ.get("NDF_CLAUDE_ACCOUNT")
+calls.append({{"account": account, "config": os.environ.get("CLAUDE_CONFIG_DIR")}})
+out.write_text(json.dumps(calls))
+if account in os.environ.get("FAKE_LIMITED", "").split(","):
+    print(json.dumps({{"is_error": True, "api_error_status": 429, "result": "You've hit your limit"}}))
+else:
+    print(json.dumps({{"result": json.dumps({{"findings": []}}), "total_cost_usd": 0.1}}))
+"""
+SCHEMA = "workflow/run/review.schema.json"
+
+
+@pytest.fixture
+def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """偽の claude を PATH の先頭に置き、起動の口（学習の設定・スロット・CLI のバージョン）を通す。呼ばれた記録のパスを返す。"""
+
+    @contextlib.contextmanager
+    def gate(agent, *, cwd=None, env=None, wait=None, ensure=True):
+        yield {}
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    exe = bin_dir / "claude"
+    exe.write_text(FAKE.format(python=sys.executable))
+    exe.chmod(0o755)
+    monkeypatch.setattr(claude, "relay_checks", plan_claude)  # エントリポイントが差し込む中継の確かめ
+    monkeypatch.setattr(launch_slot, "gate", gate)
+    monkeypatch.setattr(account_choice, "claude_version", lambda env, cwd, exe_of=None: "2.1.330")
+    for name in (*facts.ids("env", child="account-drop"), "NDF_ACCOUNTS_DIR", "NDF_CLAUDE_ACCOUNT", "NDF_RELAY_DIR", "NDF_RELAY_PIN"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{__import__('os').environ['PATH']}")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    monkeypatch.setenv("FAKE_OUT", str(tmp_path / "calls.json"))
+    (tmp_path / "work").mkdir()
+    return tmp_path / "calls.json"
+
+
+def _calls(out: Path) -> list[dict]:
+    return json.loads(out.read_text()) if out.exists() else []
+
+
+def _review(tmp_path: Path, outside: Outside):
+    return outside.review("p", tmp_path / "work", {"seconds": 30}, SCHEMA)
+
+
+def test_中継の外では登録簿から選ばず_起動したときの環境で起動する(tmp_path: Path, fake: Path) -> None:
+    got = _review(tmp_path, Outside(tmp_path, "o/r", "Read"))
+
+    assert got.account is None and [c["account"] for c in _calls(fake)] == [None]
+    assert _calls(fake)[0]["config"] == str(tmp_path / "claude")
+
+
+def test_途中で中継がアカウントを切り替えると_次の起動から新しいアカウントを使う(tmp_path: Path, fake: Path) -> None:
+    register(tmp_path, "work1", "work2")
+    put_usage(tmp_path, "work1", 10)
+    put_usage(tmp_path, "work2", 50)
+    outside = Outside(tmp_path, "o/r", "Read")
+
+    first = _review(tmp_path, outside)
+    put_usage(tmp_path, "work1", 100)  # 中継が work1 を上限として外し、work2 へ替えた
+    second = _review(tmp_path, outside)
+
+    assert (first.account, second.account) == ("work1", "work2")
+    store = reg.store_dir({"CLAUDE_CONFIG_DIR": str(tmp_path / "claude")})
+    assert [c["config"] for c in _calls(fake)] == [str((store / "work1").absolute()), str((store / "work2").absolute())]
+
+
+def test_前に使ったアカウントが閾値の内側なら替えない(tmp_path: Path, fake: Path) -> None:
+    register(tmp_path, "work1", "work2")
+    put_usage(tmp_path, "work1", 10)
+    put_usage(tmp_path, "work2", 50)
+    outside = Outside(tmp_path, "o/r", "Read")
+
+    _review(tmp_path, outside)
+    put_usage(tmp_path, "work2", 0)  # work2 に余裕が増えても、work1 で続けられれば替えない
+
+    assert _review(tmp_path, outside).account == "work1"
+
+
+def test_明示の名前のアカウントで起動する(tmp_path: Path, fake: Path) -> None:
+    register(tmp_path, "work1", "work2")
+
+    assert _review(tmp_path, Outside(tmp_path, "o/r", "Read", account="work2")).account == "work2"
+
+
+def test_明示の名前で起動できなければ_見ている設定のディレクトリを添えて止まる(tmp_path: Path, fake: Path) -> None:
+    store = register(tmp_path, "work1")
+
+    with pytest.raises(Failed) as stop:
+        _review(tmp_path, Outside(tmp_path, "o/r", "Read", account="nobody"))
+
+    assert str((store / "nobody").absolute()) in stop.value.reason and _calls(fake) == []
+
+
+def test_利用上限の失敗で_替え先で実行し直して進む(tmp_path: Path, fake: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    register(tmp_path, "work1", "work2")
+    put_usage(tmp_path, "work1", 10)
+    put_usage(tmp_path, "work2", 50)
+    monkeypatch.setenv("FAKE_LIMITED", "work1")
+    outside = Outside(tmp_path, "o/r", "Read")
+
+    got = _review(tmp_path, outside)
+
+    assert got.account == "work2" and [c["account"] for c in _calls(fake)] == ["work1", "work2"]
+    assert outside.current == "work2"
+
+
+def test_替え先が無ければ_上限が戻る時刻を添えて止まる(tmp_path: Path, fake: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    register(tmp_path, "work1")
+    put_usage(tmp_path, "work1", 10)
+    monkeypatch.setenv("FAKE_LIMITED", "work1")
+
+    with pytest.raises(Failed) as stop:
+        _review(tmp_path, Outside(tmp_path, "o/r", "Read"))
+
+    assert "work1 が利用上限に当たり" in stop.value.reason and "上限が戻るのは" in stop.value.reason
+
+
+def test_使ったアカウントを工程と一緒に記録に残す(tmp_path: Path) -> None:
+    job = flow.Job(1, tmp_path, tmp_path, Outside(tmp_path, "o/r", "Read"), {**flow.first_record(1), "step": "implement"})
+
+    job.charge(0.5, "work2")
+    job.charge(0.25)
+
+    assert job.data["accounts"] == [{"step": "implement", "account": "work2"}] and job.data["usd"] == 0.75
+
+
+def test_どのアカウントも上限なら起動せず_最も早く戻る時刻を添えて止まる(tmp_path: Path, fake: Path) -> None:
+    register(tmp_path, "work1")
+    put_usage(tmp_path, "work1", 100)  # 1 時間後に解ける 5 時間の窓が上限
+
+    with pytest.raises(Failed) as stop:
+        _review(tmp_path, Outside(tmp_path, "o/r", "Read"))
+
+    assert "work1 が利用上限に当たり" in stop.value.reason and "分からない" not in stop.value.reason and _calls(fake) == []

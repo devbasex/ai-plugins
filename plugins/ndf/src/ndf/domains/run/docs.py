@@ -144,4 +144,4 @@ def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         _remove_drafts(git, tree, drafts, draft_files, written)
         git.run("add", "-A")
         written += [f"{d.relative_to(tree)}/ を消した" for d in drafts]
-    job.charge(answer.usd, docs=", ".join(written) or answer.title, docs_asked=True)
+    job.charge(answer.usd, answer.account, docs=", ".join(written) or answer.title, docs_asked=True)

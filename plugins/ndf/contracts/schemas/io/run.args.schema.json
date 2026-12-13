@@ -20,6 +20,10 @@
           "type": "integer",
           "description": "同時に進める Issue の数。省けば工程の定義の concurrency"
         },
+        "--account": {
+          "type": "string",
+          "description": "AI を起動する中継の登録済みアカウント。省けば起動ごとに登録簿から選ぶ"
+        },
         "--release": {
           "type": "string",
           "enum": [
