@@ -1,5 +1,6 @@
-"""工程の定義を読んで、1 つの Issue を最後まで進める。
+"""モードを決めて工程の定義を読み、1 つの Issue を最後まで進める。
 
+始めにモードを決める工程（`mode`）でモードを記録の `mode` に残し、その名前の定義を読む。決めたモードは再実行でも決め直さない。
 工程の並び・直す工程・回数（直す失敗と衝突で別々）はデータ（`contracts/workflow/run/<名前>.json`）が持ち、ここは読んで進めるだけにする。
 次に行う工程は記録（`.ndf/run/<番号>.json` の `step`）に残すので、もう一度実行すると終わった工程を飛ばして続きから進む。
 工程（直す工程も）を行うたびに、始まりと終わりの時刻（UTC の ISO 8601）・通ったかを記録の `times` へ足し、直した回数を `repairs` へ数える（`ndf run --report` が集計する）。
@@ -77,6 +78,24 @@ def _clocked(job: Job, step: str) -> Iterator[None]:
         job.save()
 
 
+def run(job: Job, choose: Callable[[Job, Mapping[str, Any]], str], actions: Mapping[str, Action]) -> None:
+    """モードが記録に無ければ `choose` で決めて残し、そのモードの定義で最後まで進める。止まったら理由を記録して返る。"""
+    if job.data.get("status") == DONE:
+        job.say("は終わっている")
+        return
+    if "mode" not in job.data:
+        step = load("mode")
+        job.save(status=RUNNING, reason=None, step=step["id"])
+        try:
+            with _clocked(job, step["id"]):
+                mode = choose(job, step)
+        except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、止まるのはこの Issue だけにする
+            _record_stop(job, exc)
+            return
+        job.save(mode=mode, step=None)
+    drive(job, load(job.data["mode"]), actions)
+
+
 def drive(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) -> None:
     """記録の工程から最後まで進める。止まったら理由を記録して返る（例外を上げない）。"""
     if job.data.get("status") == DONE:
@@ -85,9 +104,13 @@ def drive(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
     try:
         _walk(job, workflow, actions)
     except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、止まるのはこの Issue だけにする
-        reason = exc.reason if isinstance(exc, Failed) else f"{type(exc).__name__}: {exc}"
-        job.save(status=STOPPED, reason=reason)
-        job.say(f"止まった（{job.data['step']}）: {reason}")
+        _record_stop(job, exc)
+
+
+def _record_stop(job: Job, exc: Exception) -> None:
+    reason = exc.reason if isinstance(exc, Failed) else f"{type(exc).__name__}: {exc}"
+    job.save(status=STOPPED, reason=reason)
+    job.say(f"止まった（{job.data['step']}）: {reason}")
 
 
 def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) -> None:

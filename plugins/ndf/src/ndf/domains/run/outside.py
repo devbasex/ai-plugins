@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, NamedTuple, Optional, Sequence
 
@@ -34,6 +35,13 @@ class Answer(NamedTuple):
     usd: float
 
 
+class Mode(NamedTuple):
+    mode: str
+    files: list[str]
+    reason: str
+    usd: float
+
+
 class Behind(Exception):
     """PR がマージ先と衝突しているか、マージ先より遅れている。"""
 
@@ -46,18 +54,27 @@ class Outside:
 
     def ask(self, prompt: str, worktree: Path, seconds: float) -> Answer:
         """AI を 1 回呼ぶ。進められないと返したら `Failed`。"""
-        schema = dict(contracts.load_schema(ANSWER_SCHEMA))
-        call = claude.ClaudeCall(system=SYSTEM, permission=claude.Permission.TOOLS, tools=self.tools, json_schema=schema)
+        answer, usd = self._call(prompt, worktree, seconds, ANSWER_SCHEMA, self.tools)
+        if answer["blocked"]:
+            raise Failed(f"AI が進められないと返した: {answer['blocked']}")
+        return Answer(answer["summary"], answer["pr_title"], usd)
+
+    def pick_mode(self, prompt: str, cwd: Path, step: Mapping[str, Any], schema: str) -> Mode:
+        """モードを決める工程の定義 `step` の Tool と時間の上限、回答の形 `schema` で、AI にモードを 1 つ選ばせる。"""
+        answer, usd = self._call(prompt, cwd, step["seconds"], schema, step["tools"])
+        return Mode(answer["mode"], answer["files"], answer["reason"], usd)
+
+    def _call(self, prompt: str, cwd: Path, seconds: float, schema_name: str, tools: str) -> tuple[dict[str, Any], float]:
+        schema = dict(contracts.load_schema(schema_name))
+        call = claude.ClaudeCall(system=SYSTEM, permission=claude.Permission.TOOLS, tools=tools, json_schema=schema)
         # 同じプロセスの組で起動し、ndf run を Ctrl+C で止めたら AI も止まるようにする
         options = claude.LaunchOptions(new_group=False)
-        reply = claude.call_claude(claude.claude_args(call), prompt, seconds, worktree, options)
+        reply = claude.call_claude(claude.claude_args(call), prompt, seconds, cwd, options)
         if not reply.ok:
             raise Failed(f"AI の呼び出しに失敗した: {reply.error}")
-        if contracts.schema_errors(reply.answer, ANSWER_SCHEMA):
+        if contracts.schema_errors(reply.answer, schema_name):
             raise Failed(f"AI の回答が決まった形でない: {reply.raw[-500:]}")
-        if reply.answer["blocked"]:
-            raise Failed(f"AI が進められないと返した: {reply.answer['blocked']}")
-        return Answer(reply.answer["summary"], reply.answer["pr_title"], reply.cost)
+        return reply.answer, reply.cost
 
     def command(self, command: str, worktree: Path, seconds: float) -> Optional[str]:
         """検査のコマンドを流す。通れば None、落ちれば出力の末尾。"""
@@ -74,6 +91,10 @@ class Outside:
             process_group.stop_group(proc)
             raise
         return None if proc.returncode == 0 else f"終了コード {proc.returncode}\n{out[-TAIL:]}"
+
+    def pull_reader(self) -> github.GitHub:
+        """片付け（`ndf worktree sweep`）が head のブランチごとの PR を読む口。"""
+        return self._hub()
 
     def _hub(self) -> github.GitHub:
         return github.GitHub(self.repo, github.client())

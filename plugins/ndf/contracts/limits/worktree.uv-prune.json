@@ -1,0 +1,7 @@
+{
+  "summary": "ndf run の作業場所づくりでディスクの空きが下限を下回ったときに打つ uv cache prune の時間の上限の秒（#5799）。越えたら次の手順へ進み、空きを確かめ直す",
+  "seconds": 600,
+  "read_by": [
+    "ndf.domains.run.room"
+  ]
+}

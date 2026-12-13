@@ -2,10 +2,12 @@
 
 着手からマージまでの時間は、最初の工程の始まりから、工程の定義の `lead_until` の工程（マージ）が通った時まで。まだ通っていなければ None。
 工程ごとの時間は、同じ工程（直す工程も）を行った時間の合計。時間はすべて秒。
+手戻り率は、マージした Issue のうち、PR の本文（記録の `summary`）に原因の PR を `Caused-by: #<番号>` の行で書いたものの割合（#5801）。書かれていなければ数えないだけで止めない。
 """
 
 from __future__ import annotations
 
+import re
 import statistics
 from collections import Counter
 from collections.abc import Mapping, Sequence
@@ -14,6 +16,15 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.domains.run import flow
+
+
+# 不具合の直しの PR の本文で、原因になった PR を示す 1 行（`build.md` が書かせる）
+CAUSE = re.compile(r"^Caused-by: #(\d+)\s*$", re.MULTILINE)
+
+
+def causes(summary: str) -> list[int]:
+    """PR の本文から、原因として書かれた PR の番号を出てきた順に返す。"""
+    return [int(n) for n in CAUSE.findall(summary)]
 
 
 def _seconds(start: str, end: str) -> int:
@@ -37,6 +48,7 @@ def row(data: Mapping[str, Any], until: str) -> dict[str, Any]:
         "steps": dict(steps),
         "usd": data["usd"],
         "repairs": data["repairs"],
+        "causes": causes(data["summary"]) if "summary" in data else [],  # AI が書く前に止まった記録には本文が無い
     }
 
 
@@ -48,14 +60,17 @@ def rows(folder: Path, until: str, numbers: Sequence[int] = ()) -> list[dict[str
 
 
 def medians(items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """マージまで終わった Issue の、着手からマージまでの時間と費用の中央値。"""
+    """マージまで終わった Issue の、着手からマージまでの時間と費用の中央値と、手戻り率（ほかの PR を原因として書いた割合）。"""
     done = [i for i in items if i["lead_seconds"] is not None]
     if not done:
-        return {"merged": 0, "lead_seconds_median": None, "usd_median": None}
+        return {"merged": 0, "lead_seconds_median": None, "usd_median": None, "rework": 0, "rework_rate": None}
+    rework = sum(1 for i in done if i.get("causes"))
     return {
         "merged": len(done),
         "lead_seconds_median": statistics.median(i["lead_seconds"] for i in done),
         "usd_median": round(statistics.median(i["usd"] for i in done), 4),
+        "rework": rework,
+        "rework_rate": round(rework / len(done), 4),
     }
 
 
@@ -81,5 +96,6 @@ COLUMNS = (
     ("着手からマージ", lambda r: minutes(r["lead_seconds"])),
     ("費用（USD）", "usd"),
     ("直した回数", "repairs"),
+    ("原因の PR", lambda r: " ".join(f"#{n}" for n in r["causes"]) or "-"),
     ("工程ごと（分）", lambda r: " ".join(f"{k}={v / 60:.1f}" for k, v in r["steps"].items())),
 )

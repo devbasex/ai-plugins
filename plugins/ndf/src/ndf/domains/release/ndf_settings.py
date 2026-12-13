@@ -9,6 +9,7 @@
 | `steps` | リリースの段階で流すコマンド（`name`・`stage`・`command`・`writes`・`timeout_seconds`）。`command` の `{version}` は出すバージョンに置き換える。段階 `report` は標準出力を版上げの PR の本文に載せる | 無し |
 | `undistributed` | リリース対象に関わらないファイルの形（バージョンの単位の根からの gitignore の形）。テストのファイルの表から作る既定（`changes_decide.default_undistributed`）へ足す | 無し（既定だけ） |
 | `bump_undistributed` | リリース対象に関わらない変化だけのプラグインもバージョンを上げるか（#2217） | 偽 |
+| `debt` | `ndf run --release` の最後に負債を測る範囲と量（#5800。`domains.run.debt`） | スキーマの `default` |
 
 トークン消費の記録のような、リポジトリ固有のリリースの作業は設定の手順に書く（NDF は中身を知らない）。
 版数の保存先と版上げで書き換える追加のファイルは、ブランチ戦略の設定（`.ndf/project.json` の `branch_strategy` の
@@ -42,6 +43,8 @@ _STEP_SCHEMA = _SCHEMA["steps"]["items"]["properties"]
 STAGES = tuple(_STEP_SCHEMA["stage"]["enum"])
 # 手順の時間の既定（秒）
 DEFAULT_TIMEOUT = _STEP_SCHEMA["timeout_seconds"]["default"]
+# 負債を測る範囲と量の既定（#5800）
+DEBT_DEFAULTS = {k: v["default"] for k, v in _SCHEMA["debt"]["properties"].items()}
 # 手順のコマンドで出すバージョンに置き換える語
 VERSION_PLACEHOLDER = "{version}"
 
@@ -69,6 +72,7 @@ class NdfSettings:
     # 既定（テストのファイルの表）へ足す形。既定はここに写さない（#3615 の決定 5）
     undistributed: tuple[str, ...] = ()
     bump_undistributed: bool = False
+    debt: dict = field(default_factory=lambda: dict(DEBT_DEFAULTS))
     raw: dict = field(default_factory=dict, compare=False, repr=False)
 
     def for_stage(self, stage: str) -> list[Step]:
@@ -126,12 +130,10 @@ def _parse(raw: dict, root: Path) -> NdfSettings:
     flag = _value(raw, "bump_undistributed", False)
     if not isinstance(flag, bool):
         raise NdfSettingsError("bump_undistributed は真偽")
-    return NdfSettings(
-        tuple(_step(s) for s in steps),
-        _strings(raw, "undistributed", ()),
-        flag,
-        raw,
-    )
+    debt = _value(raw, "debt", {})
+    if not isinstance(debt, dict) or set(debt) - set(DEBT_DEFAULTS):
+        raise NdfSettingsError(f"debt は {', '.join(DEBT_DEFAULTS)} を持つオブジェクト")
+    return NdfSettings(tuple(_step(s) for s in steps), _strings(raw, "undistributed", ()), flag, {**DEBT_DEFAULTS, **debt}, raw)
 
 
 def load(root: Path) -> NdfSettings:

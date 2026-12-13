@@ -110,7 +110,7 @@ ndf route render implement --set branch=<単位のブランチ> --set base=<ス�
 | 条件 | 見分け方 | conductor の動き |
 | --- | --- | --- |
 | プランのテンプレートが無い | 表の「supervisor で回すとき」の列の工程、表に無いモードの組み方（`operation` の実行、`documentation` の素材の収集など）、リリースの形（ブランチ戦略の設定の `release.form`）のテンプレートが無い | その工程だけを supervisor で回し、残りはプランで流す |
-| テンプレートに要る設定が無い | `ndf progress new` が設定の不足（ブランチ戦略の設定（`.ndf/project.json` の `branch_strategy`）、テストの設定（`.ndf/project.json` の `test`、無ければ `.ndf/supervise.json` の `test.command`））で止まる | 設定を足せるなら足して打ち直す。足せなければそのフェーズを supervisor で回す |
+| テンプレートに要る設定が無い | `ndf progress new` が設定の不足（ブランチ戦略の設定（`.ndf/project.json` の `branch_strategy`）、テストの設定（`.ndf/project.json` の `test`））で止まる | 設定を足せるなら足して打ち直す。足せなければそのフェーズを supervisor で回す |
 
 **`ndf plan --help` の説明を読んでプランを外さない。** `new sprint` は設計承認ゲートの前の設計から
 書き出す（`--design` を渡したとき）。

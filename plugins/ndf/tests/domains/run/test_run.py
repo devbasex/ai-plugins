@@ -10,7 +10,7 @@ from typing import Iterable, Optional
 import pytest
 from ndf.adapters.github import Pull
 from ndf.domains.run import flow, steps
-from ndf.domains.run.outside import Answer, Behind, Conflict, Failed, Outside
+from ndf.domains.run.outside import Answer, Behind, Conflict, Failed, Mode, Outside
 from strategy_fixture import section
 
 
@@ -30,12 +30,15 @@ class Fake(Outside):
         self.merge_errors: list[Exception] = []
         self.bases: list[str] = []
         self.heads: list[str] = []
+        self.bodies: list[str] = []
+        self.issue_text = {"title": "直す", "body": "本文 {そのまま}"}
+        self.summary = "要約"
 
     def ask(self, prompt: str, worktree: Path, seconds: float) -> Answer:
         self.calls.append("ask")
         self.prompts.append(prompt)
         (worktree / "a.txt").write_text(f"{len(self.prompts)}\n")
-        return Answer("要約", "題", 0.5)
+        return Answer(self.summary, "題", 0.5)
 
     def command(self, command: str, worktree: Path, seconds: float) -> Optional[str]:
         self.calls.append("check")
@@ -43,7 +46,13 @@ class Fake(Outside):
         return "だめな所" if self.failing >= 0 else None
 
     def issue(self, number: int) -> dict:
-        return {"title": "直す", "body": "本文 {そのまま}"}
+        return self.issue_text
+
+    def pick_mode(self, prompt: str, cwd: Path, step: object, schema: str) -> Mode:
+        """AI の代わりに、文言だけの Issue は light、ほかは standard を選ぶ。"""
+        self.calls.append("mode")
+        self.prompts.append(prompt)
+        return Mode("light" if "文言" in self.issue_text["title"] else "standard", ["a.txt"], "選んだ理由", 0.25)
 
     def close_issue(self, number: int) -> None:
         self.calls.append("close")
@@ -51,6 +60,7 @@ class Fake(Outside):
     def create_pr(self, branch: str, base: str, title: str, body: str) -> int:
         self.calls.append("pr")
         self.bases.append(base)
+        self.bodies.append(body)
         assert f"Closes #{branch.removeprefix('run/')}" in body
         return 70
 
@@ -95,6 +105,64 @@ def test_最後まで通る(repo: Path) -> None:
     assert data["docs"] == "文書の一式が無い"
     assert "本文 {そのまま}" in outside.prompts[0]
     assert not Path(data["worktree"]).exists()
+
+
+def _with_phase(main: Path, phase: str) -> None:
+    path = main / ".ndf/project.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "phase": phase}))
+
+
+def run_with_mode(main: Path, outside: Fake, number: int = 7) -> dict:
+    folder = main / ".ndf/run"
+    folder.mkdir(exist_ok=True)
+    job = flow.Job.open(number, folder, main, outside)
+    flow.run(job, steps.choose_mode, steps.ACTIONS)
+    return job.data
+
+
+def test_初期開発のフェーズは_AI_に聞かず_prototype_を通る(repo: Path) -> None:
+    _with_phase(repo, "initial")
+    outside = Fake(repo)
+    data = run_with_mode(repo, outside)
+    assert (data["status"], data["mode"]) == ("done", "prototype")
+    assert outside.calls[0] == "ask" and "テストは後からでもよい" in outside.prompts[0]
+    assert data["times"][0]["step"] == "mode"
+    assert "Mode: prototype（フェーズが初期開発）" in outside.bodies[0]
+
+
+@pytest.mark.parametrize(
+    ("issue", "mode", "rule"),
+    [
+        ({"title": "文言を直す", "body": "画面の文言だけを変える"}, "light", "振る舞いもプログラムの構造も変えない"),
+        ({"title": "機能を足す", "body": "一覧に絞り込みを足す"}, "standard", "設計書の該当する所へ決めたことと危険を書き"),
+    ],
+)
+def test_立ち上げのフェーズは_AI_が選んだモードの工程を通り_記録と_PR_に残す(repo: Path, issue: dict, mode: str, rule: str) -> None:
+    _with_phase(repo, "early")
+    outside = Fake(repo)
+    outside.issue_text = issue
+    data = run_with_mode(repo, outside)
+    assert (data["status"], data["mode"], data["mode_files"]) == ("done", mode, ["a.txt"])
+    assert outside.calls == ["mode", "ask", "check", "pr", "merge", "close"]
+    assert issue["body"] in outside.prompts[0] and rule in outside.prompts[1]
+    assert f"Mode: {mode}（選んだ理由）" in outside.bodies[0]
+    assert data["usd"] == 0.75
+    again = Fake(repo)
+    run_with_mode(repo, again)
+    assert again.calls == []  # 終わった Issue はモードも決め直さない
+
+
+def test_モードを決められなければ_mode_の工程で止まり_再実行で決め直す(repo: Path) -> None:
+    _with_phase(repo, "early")
+    outside = Fake(repo)
+
+    def broken(*args: object) -> Mode:
+        raise Failed("AI の呼び出しに失敗した")
+
+    outside.pick_mode = broken  # type: ignore[method-assign]
+    data = run_with_mode(repo, outside)
+    assert (data["status"], data["step"], "mode" in data) == ("stopped", "mode", False)
+    assert run_with_mode(repo, Fake(repo))["mode"] == "standard"
 
 
 def test_検査の失敗は_AI_が直し_上限で止まる(repo: Path) -> None:
@@ -300,7 +368,9 @@ def test_工程の時刻を残し_2_件の時間と費用を集計して出す(
     assert [t["step"] for t in data["times"]] == ["prepare", "build", "docs", "check", "fix", "check", "pr", "merge", "close"]
     assert [t["ok"] for t in data["times"] if t["step"] == "check"] == [False, True]
     assert data["repairs"] == 1
-    drive(repo, Fake(repo), 8)
+    second = Fake(repo)
+    second.summary = "不具合を直した\n\nCaused-by: #7\n"
+    drive(repo, second, 8)
     monkeypatch.chdir(repo)
     assert run_cli.main(["--report"]) == 0
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
@@ -309,6 +379,15 @@ def test_工程の時刻を残し_2_件の時間と費用を集計して出す(
     assert (items["#7"]["usd"], items["#7"]["repairs"], items["#8"]["usd"]) == (1.0, 1, 0.5)
     assert all(isinstance(i["lead_seconds"], int) and "merge" in i["steps"] for i in items.values())
     assert (out["metrics"]["merged"], out["metrics"]["usd_median"]) == (2, 0.75)
+    assert (items["#7"]["causes"], items["#8"]["causes"]) == ([], [7])
+    assert (out["metrics"]["rework"], out["metrics"]["rework_rate"]) == (1, 0.5)
+
+
+def test_原因の_PR_は行の先頭の_Caused_by_だけを読む() -> None:
+    from ndf.domains.run import report
+
+    assert report.causes("直した\nCaused-by: #12\nCaused-by: #34 \n本文の中の Caused-by: #56") == [12, 34]
+    assert report.causes("") == []
 
 
 def test_マージまで通っていない_Issue_は時間を出さない(repo: Path) -> None:
@@ -340,3 +419,56 @@ def test_push_の直後に古い_HEAD_が返っても_push_した_HEAD_でマー
     monkeypatch.setattr(outside_mod.time, "sleep", lambda s: None)
     out.merge(70, "new", [], 60, 1)
     assert merged == ["new"]  # 古い HEAD を前提にマージしない
+
+
+def _low_disk(monkeypatch: pytest.MonkeyPatch, free: int, after_prune: int) -> list[str]:
+    """空きを `free` GiB、`uv cache prune` を打った後は `after_prune` GiB とし、打った記録を返す。下限は 10 GiB。"""
+    from collections import namedtuple
+
+    from ndf.core import disk_space
+    from ndf.domains.run import room
+
+    usage, pruned = namedtuple("usage", "total used free"), []
+
+    def disk_usage(path: Path) -> object:
+        return usage(1000 * 2**30, 0, (after_prune if pruned else free) * 2**30)
+
+    def run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        pruned.append(" ".join(args))
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    real = room.prune_uv_cache
+    monkeypatch.setattr(disk_space, "disk_usage", disk_usage)
+    monkeypatch.setattr(disk_space, "configured_floor", lambda cwd: 10.0)
+    monkeypatch.setattr(room, "which", lambda name: "/usr/bin/uv")
+    monkeypatch.setattr(room, "prune_uv_cache", lambda main: real(main, run))
+    return pruned
+
+
+def test_空きが下限を下回れば片付けてから_uv_のキャッシュを縮め_戻れば作業場所を作る(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    done, done_pull = _merged_tree(repo, "feat/a")
+    git(repo, "fetch", "-q", "origin")
+    outside = Fake(repo)
+    outside.pull_reader = lambda: Hub({"feat/a": [done_pull]})  # type: ignore[method-assign]
+    pruned = _low_disk(monkeypatch, 5, 50)
+    data = drive(repo, outside)
+    assert data["status"] == "done", data.get("reason")
+    assert not done.exists()  # マージ済みの作業場所は片付けで消えた
+    assert pruned and all(p == "uv cache prune" for p in pruned)
+    assert "disk" not in data
+
+
+def test_空きを作っても足りなければ理由を記録と結果に出して止め_作業場所は作らない(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    outside = Fake(repo)
+    outside.pull_reader = lambda: Hub({})  # type: ignore[method-assign]
+    _low_disk(monkeypatch, 3, 4)
+    data = drive(repo, outside)
+    assert (data["status"], data["step"]) == ("stopped", "prepare")
+    assert "下限 10.0 GiB を下回った" in data["reason"] and "空けた量: 1.0 GiB" in data["reason"]
+    assert data["disk"]["freed_gib"] == 1.0 and data["disk"]["items"][0]["result"] == "low"
+    assert len(data["disk"]["tried"]) == 2 and outside.calls == []
+    assert not (repo / ".worktrees/run/7").exists()
+    from ndf.domains.run import cli as run_cli
+
+    item = run_cli._item(flow.Job.open(7, repo / ".ndf/run", repo, outside))
+    assert item["disk"]["freed_gib"] == 1.0

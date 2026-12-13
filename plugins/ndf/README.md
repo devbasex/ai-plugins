@@ -12,9 +12,7 @@ Codex の 2 つです。Kiro CLI と agy へは配らず、cross-review / cross-
 | Claude Code | 50 個 | `.claude-plugin/plugin.json` |
 | Codex | 46 個 | `.codex-plugin/plugin.json` |
 
-**11.0.0 で中身を作り直しました。** 10 系の `scripts/` の下のスクリプトは無くなり、Skill と hook が呼ぶ処理は
-すべて 1 つのエントリポイント `bin/ndf` のサブコマンドになりました（下の「ndf コマンド」）。10 系の README は
-[ndf--v10.27.77 のタグ](https://github.com/devbasex/ai-plugins/blob/ndf--v10.27.77/plugins/ndf/README.md)にあります。
+Skill と hook が呼ぶ処理は、すべて 1 つのエントリポイント `bin/ndf` のサブコマンドです（下の「ndf コマンド」）。
 
 ## レイアウト
 
@@ -43,8 +41,7 @@ plugins/ndf/
 
 **入れる前に、[NDF を運用するのに必要なツール](docs/prerequisites.md) をマシンに用意します。**
 
-**取得元は既定ブランチ（`main`）です。** 正式版は `main` から切った版上げの Pull Request のマージで出ます。開発版のチャネル（`#develop`）は 10.27.75 の後でやめました。入れていた利用者が `main` へ戻す手順は
-[docs/versioning-and-distribution.md の「開発版から正式版へ戻す」](../../docs/versioning-and-distribution.md#開発版から正式版へ戻す)にあります。
+**取得元は既定ブランチ（`main`）です。** 正式版は `main` から切った版上げの Pull Request のマージで出ます。
 
 ### Claude Code
 
@@ -60,22 +57,9 @@ codex plugin marketplace add https://github.com/devbasex/ai-plugins
 codex plugin add ndf@ai-plugins
 ```
 
-### agy・Kiro CLI へのデプロイの終了
-
-agy と Kiro CLI へは配りません。最後に配ったのは v10.27.4 です。cross-review と cross-refactoring は、
-ホスト（Claude Code・Codex）から相手役として CLI プロセスで起動します。
-
-前のバージョンで入れた手元は、こちらからは消しません。残すか消すかを選べます。
-
-| ランタイム | 残すとき | 消すとき |
-| --- | --- | --- |
-| agy | 導入の写し（`~/.gemini/config/plugins/ndf/`）だけで動き続ける。新しいバージョンは届かない | 写しが残るうちに `bash ~/.gemini/config/plugins/ndf/install-hooks.sh --uninstall` で `~/.gemini/config/hooks.json` の項目を外し、`agy plugin uninstall ndf` を打つ |
-| Kiro CLI | `.kiro/agents/ndf.json` の hook は clone の `plugins/ndf/scripts/` を呼ぶ。11.0.0 でその保存先は無くなったため、clone を `ndf--v10.27.4` のタグへ戻して使う | 前の installer は `.kiro/agents/ndf.json` に利用者が足した `mcpServers`・hook・その他のキーを引き継いでいたため、消す前に `cp .kiro/agents/ndf.json ndf.json.bak` で退避し、残したい項目を使い続けるエージェント（`.kiro/agents/` の別のファイル）へ写す。`ndf` を既定のエージェントにしたなら `kiro-cli agent set-default kiro_default` で戻し、`.kiro/agents/ndf.json`・`.kiro/steering/ndf-policies.md`・`.kiro/prompts/` の NDF の 5 本（`--with-codex` で入れたなら `codex.md` も）・`.kiro/skills/` の NDF への symlink（mcp-* を入れたなら `.kiro/mcp_runtime/` と `.kiro/agents/default.json` の該当の項目も）を消す |
-
 ## 更新情報
 
 バージョンごとの変更と移行の手順は [GitHub Releases の一覧](https://github.com/devbasex/ai-plugins/releases) の `ndf v<バージョン>` にあります。
-10 系から 11.0.0 へ上げるときは、[ndf v11.0.0](https://github.com/devbasex/ai-plugins/releases/tag/ndf--v11.0.0) の移行の手順（動いている計画とラッパーを止めてから更新する）に従ってください。
 
 ## Playwright テストについて
 
@@ -117,9 +101,6 @@ Codex では `"${CODEX_HOME:-$HOME/.codex}"/plugins/cache/*/ndf/` の下の、�
 | `hooks` | hook の計測（`stats`）・予算の検査（`check-budget`）・登録の生成（`render`） |
 | `contracts` | 設定と入出力の表の検査（`check`）・結果 JSON の出力（`emit`） |
 | `settings` | 利用先の設定を新しいキーへ書き換える（`migrate`） |
-
-10 系の機能のうち、11.0.0 で `bin/ndf` にエントリポイントが無いもの（用語集の検査・指示書の検査・待ち通知の一部・会話の保存期間の
-保持など 8 機能）は 11.x で移します（#3791「入れ替えで未作成だった 8 機能を 11 のエントリポイントへ移す」）。
 
 ## Hooks
 
@@ -203,7 +184,7 @@ NDF が claude・codex を起動するとき、確かめた記録が無いか期
 
 ## Slack 通知
 
-利用者の回答か承認が無いと進まない時点でだけ、Slack へ知らせます。11.0.0 では、選択式の質問（`AskUserQuestion`）と、
+利用者の回答か承認が無いと進まない時点でだけ、Slack へ知らせます。選択式の質問（`AskUserQuestion`）と、
 応答が本文で回答を待って終わったとき（`Stop`）に、hook が知らせを送信待ちへ書き、送り手が切り離して Slack へ送ります。
 送れなかった知らせは残り、次の起動で送り直します。
 
@@ -220,8 +201,7 @@ SLACK_USER_MENTION=<@U0123456789>
 | `SLACK_BOT_TOKEN` / `SLACK_CHANNEL_ID` | 必須。無ければ何も送りません |
 | `SLACK_USER_MENTION` | 任意。メンション付きで送ります |
 
-機密値は `.env` などで管理し、リポジトリへコミットしないでください。10 系の待ち通知のうち、ツールの権限確認・Codex の
-通知の切り替え・Redmine の URL などは 11.x で移します（#3791）。
+機密値は `.env` などで管理し、リポジトリへコミットしないでください。
 
 ## 外部 AI 委譲
 

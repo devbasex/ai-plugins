@@ -1,6 +1,7 @@
 """`ndf run` の工程の実装。定義（`contracts/workflow/run/`）の `run` の名前で `ACTIONS` から選ばれる。
 
 作業場所と Git の操作はここが行い、AI・GitHub・検査のコマンドは `job.outside` を呼ぶ。
+作業場所を作る前にディスクの空きを確かめて足りなければ空きを作り（`room.ensure_room`）、作った後は `.venv` を uv のキャッシュと共有する（`uv_share`）。
 """
 
 from __future__ import annotations
@@ -13,7 +14,8 @@ from typing import Any, Optional
 
 from ndf import contracts
 from ndf.adapters.git import MERGE_HEAD, Git
-from ndf.core import branch_strategy, json_pointer, places
+from ndf.core import branch_strategy, json_pointer, places, uv_share
+from ndf.domains.run import room
 from ndf.domains.run.docs import docs
 from ndf.domains.run.flow import Action, Job
 from ndf.domains.run.outside import Behind, Conflict, Failed
@@ -55,6 +57,19 @@ def _base_of(job: Job, git: Git, remote: str) -> str:
     return base
 
 
+def choose_mode(job: Job, step: Mapping[str, Any]) -> str:
+    """工程の定義の名前。初期開発のフェーズなら `step` の `initial`、ほかは Issue と変える見込みのファイルから AI が選ぶ。"""
+    if branch_strategy.repo_phase(job.main) == "initial":
+        job.save(mode_reason="フェーズが初期開発")
+        return step["initial"]
+    issue = job.outside.issue(job.number)
+    prompt = contracts.load_text(f"workflow/run/{step['prompt']}").format(number=job.number, title=issue["title"], body=issue["body"])
+    picked = job.outside.pick_mode(prompt, job.main, step, f"workflow/run/{step['schema']}")
+    job.save(usd=round(job.data["usd"] + picked.usd, 4), mode_reason=picked.reason, mode_files=picked.files)
+    job.say(f"モード {picked.mode}: {picked.reason}")
+    return picked.mode
+
+
 def prepare(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     git, branch = Git(job.main), f"run/{job.number}"
     remote = git.remote()
@@ -62,9 +77,16 @@ def prepare(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     with _SHARED:
         base = _base_of(job, git, remote)
         git.fetch_branch_or_raise(remote, base)
-        if not tree.exists():
+        created = not tree.exists()
+        if created:
+            for note in room.ensure_room(job, [tree.parent, job.path.parent]):
+                job.say(note)
             git.run("worktree", "add", "--no-track", "-B", branch, str(tree), f"{remote}/{base}")
     job.save(remote=remote, branch=branch, base=base, worktree=str(tree))
+    if created:
+        shared = uv_share.sync_venv(tree)
+        if shared.warning() is not None:
+            job.say(str(shared.warning()))
     done = deps.prepare(tree, if_unprepared=True)
     if done.failed:
         raise Failed(f"依存の用意に失敗した（{done.failed}）: {' / '.join(done.tail)}")
@@ -82,6 +104,7 @@ def ai(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         title=issue["title"],
         body=issue["body"],
         failure=failure,
+        rules=step.get("rules"),  # build の工程だけが持ち、直す工程の指示は使わない
     )
     answer = job.outside.ask(prompt, tree, step["seconds"])
     job.save(usd=round(job.data["usd"] + answer.usd, 4), commit=answer.title)
@@ -115,7 +138,8 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     git.run("push", data["remote"], data["branch"])
     if "pr" not in data:
         note = f"Docs: {data['docs']}\n\n" if data.get("docs_asked") else ""
-        body = f"{data['summary']}\n\n{note}Closes #{job.number}\n"
+        mode = f"Mode: {data['mode']}（{data['mode_reason']}）\n\n" if "mode" in data else ""
+        body = f"{data['summary']}\n\n{mode}{note}Closes #{job.number}\n"
         job.save(pr=job.outside.create_pr(data["branch"], data["base"], data["title"], body))
         job.say(f"PR #{data['pr']} を出した")
 
