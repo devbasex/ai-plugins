@@ -328,20 +328,7 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
             job.save(step=step["approve"])
             continue
         except Failed as failed:
-            kind = "conflict" if isinstance(failed, Conflict) and "conflict" in step else "repair"
-            _check_halt(job)  # 止める求めで子が止まった失敗を直しに回さない
-            if failed.log is None or kind not in step:
-                raise
-            limit = workflow["conflicts" if kind == "conflict" else "repairs"]
-            if used[kind] >= limit:
-                raise Failed(f"{used[kind]} 回直しても通らない: {failed.reason}") from failed
-            used[kind] += 1
-            job.save(**{f"{kind}s": job.data[f"{kind}s"] + 1})  # 直した回数（repairs）と解いた衝突の回数（conflicts）
-            repair = workflow["repair"][step[kind]]
-            job.say(f"{failed.reason} → {repair['label']}（{used[kind]}/{limit} 回目）")
-            log = failed.log
-            _step(job, step[kind], lambda: actions[repair["run"]](job, repair, log))
-            job.save(step=repair["then"])
+            _repair(job, workflow, actions, step, failed, used)
             continue
         at = order.index(step["id"]) + 1
         if at == len(order):
@@ -349,3 +336,25 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
             job.say(f"終わった: PR #{job.data['pr']} をマージした")
             return
         job.save(step=order[at])
+
+
+def _repair(
+    job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action], step: Mapping[str, Any], failed: Failed, used: dict[str, int]
+) -> None:
+    """失敗した工程 `step` を直す工程で直し、記録の工程を直した後の工程にする。直せない・上限なら失敗を上げる。
+
+    `used` は直した回数と衝突を解いた回数で、ここで数える。"""
+    kind = "conflict" if isinstance(failed, Conflict) and "conflict" in step else "repair"
+    _check_halt(job)  # 止める求めで子が止まった失敗を直しに回さない
+    if failed.log is None or kind not in step:
+        raise failed
+    limit = workflow["conflicts" if kind == "conflict" else "repairs"]
+    if used[kind] >= limit:
+        raise Failed(f"{used[kind]} 回直しても通らない: {failed.reason}") from failed
+    used[kind] += 1
+    job.save(**{f"{kind}s": job.data[f"{kind}s"] + 1})  # 直した回数（repairs）と解いた衝突の回数（conflicts）
+    repair = workflow["repair"][step[kind]]
+    job.say(f"{failed.reason} → {repair['label']}（{used[kind]}/{limit} 回目）")
+    log = failed.log
+    _step(job, step[kind], lambda: actions[repair["run"]](job, repair, log))
+    job.save(step=repair["then"])

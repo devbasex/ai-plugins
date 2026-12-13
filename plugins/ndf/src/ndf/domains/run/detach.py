@@ -8,6 +8,7 @@
   表の `relaunch` で終われば、`ndf run` が導入の記録から探してマーカーの隣（`<マーカー>.next`）へ書いた新しいバージョンの `bin/ndf` で、
   回数に数えずに同じ引数で起動し直す（#5856）。新しい `bin/ndf` が書かれていなければ異常として数える
 - `--detached` の `ndf run` は、Issue を始める前に `claude auth status` で、ログインと設定のディレクトリが使うつもりのものかを確かめる。
+  アカウントの登録簿があれば、AI の起動で使うつもりのアカウント（`--account` か登録簿から選んだもの）の環境で確かめる（#5903）。
   違えば、見ている設定のディレクトリを添えた止まりの記録を Issue ごとに書く
 - 起動したセッションは、記録の保存先の `detached-runs/<名前>.json` に Issue の番号と一緒に残し、`ndf run --status` がつなぐコマンドを添える。
   繰り返しを抜けたら消す。サーバーが無ければ（kill された）読まない
@@ -31,7 +32,8 @@ from ndf.contracts import exit_codes, facts, limits
 from ndf.core.plan.files import write_json
 from ndf.domains.relay import session_env
 from ndf.domains.relay.tmux import Tmux
-from ndf.domains.run import halt, stops
+from ndf.domains.relay import account_registry as reg
+from ndf.domains.run import account, halt, stops
 
 LIMIT = "run.detach"
 PREFIX = "ndf-run-"
@@ -206,6 +208,27 @@ def start_detached(
     return Launched(
         f"tmux のセッション {name} で ndf {sub} を動かし始めた。進み具合は ndf {sub} --status、画面は {session.attach}", session
     )
+
+
+NO_ACCOUNT = "アカウントの登録簿に起動できるアカウントが無く、起動したときの環境でも確かめられない"
+
+
+def account_login_problem(environ: Mapping[str, str], cwd: Path, wanted: Optional[str], runner: Any = subprocess.run) -> Optional[str]:
+    """AI の起動で使うつもりのアカウントでログインしているか（#5903）。そうなら None、違えば停止理由と案内の文。
+
+    登録簿があれば、`wanted`（`--account`）か登録簿から選んだアカウントの環境（`account.pick_account` の値を重ねたもの）で確かめる。
+    登録簿が無い・起動できるアカウントが無ければ、AI の起動と同じく起動したときの環境 `environ` で確かめる。"""
+    picked = account.pick_account(environ, cwd, [], wanted, None)
+    if isinstance(picked, str):
+        return picked
+    if picked is None:
+        problem = login_problem(environ, runner)
+        return f"{NO_ACCOUNT}。{problem}" if problem is not None and reg.names(reg.store_dir(environ)) else problem
+    env = {**environ, **{k: v for k, v in picked.env.items() if v is not None}}
+    for gone in (k for k, v in picked.env.items() if v is None):
+        env.pop(gone, None)
+    problem = login_problem(env, runner)
+    return None if problem is None else f"アカウント {picked.name} で確かめた: {problem}"
 
 
 def login_problem(environ: Mapping[str, str], runner: Any = subprocess.run) -> Optional[str]:
