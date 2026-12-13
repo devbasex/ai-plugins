@@ -1667,6 +1667,11 @@
           "description": "作業の全体のブランチの接頭辞（例: feature/）。英小文字・数字・ハイフン・/ で書き、/ で終える。NDF の接頭辞（sprint/・feat/・design/・release/）と重ならない",
           "pattern": "^[a-z0-9-]+(/[a-z0-9-]+)*/$",
           "type": "string"
+        },
+        "include_subprojects": {
+          "default": false,
+          "description": "子プロジェクトのチケットを検索・一覧・棚卸し・起票の探索に含めるか。既定は false（設定のプロジェクトだけ）",
+          "type": "boolean"
         }
       },
       "required": [
