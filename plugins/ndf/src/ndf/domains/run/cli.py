@@ -5,7 +5,7 @@
 
 途中で止まっても、同じコマンドをもう一度実行すれば続きから進む。途中の進みは標準エラーに 1 行ずつ、結果は最後に結果 JSON で出す。
 始めに毎回、マージ・クローズの後に残ったブランチ・worktree・退避先を片付ける（`ndf worktree sweep` と同じ。残して知らせるものは `warnings`）。
-`--report` は何も進めず、記録から Issue ごとの着手からマージまでの時間・工程ごとの時間・費用・直した回数を集計して出す（端末なら表）。
+`--report` は何も進めず、記録から Issue ごとの着手からマージまでの時間・工程ごとの時間・費用・直した回数と、手戻り率（マージした PR のうち原因の PR を書いたものの割合）を集計して出す（端末なら表）。
 """
 
 from __future__ import annotations
@@ -92,7 +92,7 @@ def _release(level: str, main: Path, jobs: list[flow.Job]) -> dict[str, Any]:
 def _report(numbers: list[int], main: Path) -> int:
     items = report.rows(places.prepare("ndf-run", main), flow.load(WORKFLOW)["lead_until"], numbers)
     metrics = {**report.medians(items), "issues": len(items), "usd": round(sum(i["usd"] for i in items), 4)}
-    summary = f"{len(items)} 件の Issue の時間と費用を集計した"
+    summary = f"{len(items)} 件の Issue の時間と費用と手戻り率を集計した"
     return result.emit(result.result(TOOL, result.OK, summary, items=items, metrics=metrics), columns=report.COLUMNS)
 
 
