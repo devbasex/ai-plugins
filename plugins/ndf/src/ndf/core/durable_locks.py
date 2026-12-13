@@ -25,7 +25,9 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
-from typing import IO, TYPE_CHECKING, Any
+from typing import IO, TYPE_CHECKING, Any, TypeVar
+
+import tenacity
 
 from ndf.contracts import limits, result
 
@@ -98,6 +100,40 @@ class StoreInUse(StoreStopped):
     """排他が要る操作で、ほかのプロセスがロックを持っていた。何も変えていない。"""
 
     kind = "store_in_use"
+
+
+T = TypeVar("T")
+
+
+def retry_in_use(hold: Callable[[], T | None], align: Callable[[], None], attempts: int, message: str, busy: tuple[Path, ...]) -> T:
+    """`hold` が値を返すまで、`align` でそろえ直す。`align` をほかが使っていれば（`StoreInUse`）n 回目の後に 0.05×n 秒待ち、
+    そろえ終えた後は待たずに `hold` で確かめ直す。`align` を `attempts` 回打っても持てなければ、最後にほかが使っていた
+    パス（無ければ `busy`）を添えた `StoreInUse(message)`。ほかの失敗はそのまま出す。
+    """
+    tried = 0
+
+    def step() -> T | None:
+        nonlocal tried, busy
+        got = hold()
+        if got is not None:
+            return got
+        if tried >= attempts:
+            raise StoreInUse(message, busy)
+        tried += 1
+        try:
+            align()
+        except StoreInUse as exc:
+            busy = exc.paths
+            raise
+        return None
+
+    return tenacity.Retrying(
+        retry=tenacity.retry_if_exception_type(StoreInUse) | tenacity.retry_if_result(lambda got: got is None),
+        stop=tenacity.stop_after_attempt(attempts + 1),
+        wait=lambda state: 0.05 * state.attempt_number if state.outcome and state.outcome.failed else 0,
+        sleep=lambda seconds: time.sleep(seconds) if seconds else None,
+        reraise=True,
+    )(step)
 
 
 class StoreLegacyRunning(StoreStopped):

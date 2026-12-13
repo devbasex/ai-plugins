@@ -119,7 +119,7 @@ ai-plugins がテストの量を見る仕組み（テスト 1 件ごとの秒を
 | `tests` | テストのファイル（`contracts/domains/test-files.json` の見分け）の、最上位とクラスの中の `test_` で始まる関数の定義 |
 | `ci_jobs` | `toolchain.workflows` に当たるファイルの `jobs` のキー（matrix の展開は数えない） |
 | `unused_deps` | `pyproject.toml` の直接の実行時の依存のうち、隣の `uv.lock` にあり、同じディレクトリの `src/` に import が無く、`dep_exempt` にも無いもの |
-| `replaceable` | 置き換えの規則（`contracts/replaceable/`。1 規則 1 ファイル）に当たる製品のコードの箇所。規則の `exempt` のファイルは数えない |
+| `replaceable` | 置き換えの規則（`contracts/replaceable/`。1 規則 1 ファイル）に当たる製品のコードの箇所。規則の `exempt`（保存先 → 置き換えられない理由）のファイルは数えない。例外をすべて出し直す `try` だけの繰り返しは再試行に数えない |
 
 置き換えの規則は 3 つで、`fcntl.flock` の直接の呼び出し（`filelock`）、テーブルの列の `" | "` の join（`tabulate`）、sleep を持つ繰り返しの
 打ち直し（`tenacity`）である。件数は違反の有無にかかわらず結果 JSON の `metrics.budget` に出る。`--only budget-ci-jobs` は CI のジョブの数だけを比べ、

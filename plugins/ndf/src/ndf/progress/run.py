@@ -30,6 +30,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Optional
 
+import tenacity
+
 from ndf.contracts import causes, facts, limits, result
 from ndf.contracts.worker_kinds import Recorded
 from ndf.core import durable, merge_approval, places
@@ -872,14 +874,19 @@ def _finish_stage(d: Drive, v: View, s: stages.StageDef) -> None:
 def _work_lock(stack: ExitStack, st: store.Store, machine_id: str, sleep: Callable[[float], None]) -> bool:
     """作業の排他を取る。起動した `next` が放すまで待ち、待ちの上限までに取れなければ偽（ほかの作業が流している）。"""
     interval = limits.value(LOCK_POLL, "interval")
-    for _ in range(max(1, int(limits.value(WAIT_POLL, "interval") / interval))):
-        try:
-            stack.enter_context(store.run_lock(st, machine_id))
-        except model.Refused:
-            sleep(interval)
-        else:
-            return True
-    return False
+
+    def take() -> bool:
+        stack.enter_context(store.run_lock(st, machine_id))
+        return True
+
+    retrying = tenacity.Retrying(
+        retry=tenacity.retry_if_exception_type(model.Refused),
+        stop=tenacity.stop_after_attempt(max(1, int(limits.value(WAIT_POLL, "interval") / interval))),
+        wait=tenacity.wait_fixed(interval),
+        sleep=sleep,
+        retry_error_callback=lambda state: False,
+    )
+    return retrying(take)
 
 
 def work(st: store.Store, machine_id: str, cwd: Path, env: Env) -> dict[str, Any]:

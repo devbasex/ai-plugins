@@ -25,7 +25,7 @@ from typing import Any, Iterator, Optional, Protocol, Union
 
 from ndf.contracts import limits
 from ndf.domains.relay import account_files as af
-from ndf.domains.relay import account_registry as reg
+from ndf.domains.relay import account_registry as reg, dir_lock
 from ndf.safe_read import StatError, open_regular, open_regular_stat
 
 SHARED_KEYS = ("projects", "mcpServers")
@@ -92,16 +92,8 @@ def _claude_lock(path: Path) -> Iterator[None]:
     """claude 本体と同じ `<固定したパス>.lock` のディレクトリの排他。取れなければ `TimeoutError`。"""
     lock = Path(f"{path}.lock")
     deadline = time.monotonic() + limits.seconds("claude-account-dir.lock")
-    while True:
-        try:
-            os.mkdir(lock)
-            break
-        except FileExistsError:
-            if _stale(lock):
-                continue
-            if time.monotonic() >= deadline:
-                raise TimeoutError(lock.name) from None
-            time.sleep(0.05)
+    if not dir_lock.wait(lambda: os.mkdir(lock), deadline, 0.05, time.monotonic, time.sleep, lambda: _stale(lock)):
+        raise TimeoutError(lock.name)
     try:
         yield
     finally:
