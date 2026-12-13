@@ -439,11 +439,11 @@ def _note_block(text: str, kind: str, ident: str) -> str:
 
 
 def _search_created(ctx: TicketsContext, client: Client, row: WriteRow) -> Optional[WriteResult]:
-    """設定のプロジェクトの、同じ作成者・前日以降の起票を新しい順に読み、本文に識別子の行があるものを探す。"""
+    """設定のプロジェクト（`include_subprojects` なら子プロジェクトも）の、同じ作成者・前日以降の起票を新しい順に読み、本文に識別子の行があるものを探す。"""
     since = (datetime.fromisoformat(row.at) - timedelta(days=1)).date().isoformat()
     params = {
         "project_id": str(read.project_id(ctx)),
-        "subproject_id": "!*",
+        **read.subproject_params(ctx),
         "status_id": "*",
         "author_id": str(row.user),
         "created_on": f">={since}",
