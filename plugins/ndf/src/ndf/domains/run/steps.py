@@ -18,7 +18,7 @@ from typing import Any, Optional
 from ndf.adapters.git import MERGE_HEAD, Git
 from ndf.adapters.github_pulls import pull_url
 from ndf.core import json_pointer, places, uv_share
-from ndf.domains.run import compose, destination, gate, order, reviews, room
+from ndf.domains.run import compose, destination, gate, order, reviews, room, terms
 from ndf.domains.run.docs import design_chapters, docs
 from ndf.domains.run.flow import Action, Job, Rejected, Waiting, definition_file
 from ndf.domains.run.gate import approve_merge
@@ -105,9 +105,11 @@ def _ask(job: Job, step: Mapping[str, Any], failure: Optional[str], **extra: str
         checks="\n".join(f"- {c}" for c in commands) or "- 決められたものは無い",
         failure=failure,
         rules=step.get("rules"),  # build と design の工程（設計を直す工程も）だけが持ち、直す工程の指示は使わない
+        glossary=terms.guide(tree),
         **extra,
     )
-    answer = job.outside.ask(prompt, tree, step["seconds"], env=_compose_env(job))
+    with terms.render_after(tree):
+        answer = job.outside.ask(prompt, tree, step["seconds"], env=_compose_env(job))
     job.charge(answer.usd, answer.account)
     return answer
 

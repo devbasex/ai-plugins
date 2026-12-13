@@ -20,6 +20,7 @@ from ndf.domains.manifests import front_matter
 from ndf.domains.records import spec
 from ndf.domains.records import spec_decide as sd
 from ndf.domains.release.record_decide import glob_matches
+from ndf.domains.run import terms
 from ndf.domains.run.flow import Job, definition_file
 from ndf.domains.run.outside import Failed
 
@@ -136,8 +137,10 @@ def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         unowned=_bullets(found.unowned),
         doubled=_bullets(f"{path}: {', '.join(names)}" for path, names in found.doubled.items()),
         drafts=_bullets(draft_files),
+        glossary=terms.guide(tree),
     )
-    answer = job.outside.ask(prompt, tree, step["seconds"])
+    with terms.render_after(tree):
+        answer = job.outside.ask(prompt, tree, step["seconds"])
     git.run("add", "-A")
     written = _changed(git, since, [str(t.relative_to(tree)) for t in targets])
     if drafts:
