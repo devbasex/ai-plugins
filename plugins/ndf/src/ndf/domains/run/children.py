@@ -8,6 +8,7 @@
   （手本は `core/plan/steps.py` の `ensure_previous_stopped`）
 - SIGTERM・SIGHUP を受けたら、このプロセスが起動して動いている組だけを止めてから、同じシグナルで終わる（`handling_signals`）。
   Ctrl+C（KeyboardInterrupt）は呼び手が `stop_live` を打つ。SIGKILL は次の起動の `stop_recorded` が拾う
+- 外から止める求め（`ndf run --stop`。`halt`）のある Issue の子は、起動した直後にその場で止める（#5874）
 
 止めるのは、このプロセスが起動した組と、渡された Issue の記録の組だけで、同じマシンで別に流している `ndf run` の子は止めない。
 """
@@ -28,6 +29,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf import process_group
 from ndf.core.plan.files import write_json
+from ndf.domains.run import halt
 
 FOLDER = "children"
 SUFFIX = ".child.json"
@@ -70,14 +72,14 @@ def owned_by_issue(folder: Path, number: int) -> Iterator[None]:
 def launches() -> Iterator[Callable[[int], None]]:
     """起動した子の pid を渡す口を返し、抜けるときにその子の記録を消す（子は抜ける前に終わって回収されている）。
 
-    止めている途中（シグナルを受けた後）に起動した子は、記録せずにその場で止める。"""
+    止めている途中（シグナルを受けた後）に起動した子と、止める求めのある Issue の子は、記録せずにその場で止める。"""
     seen: list[int] = []
 
     def started(pid: int) -> None:
-        if _closing.is_set():
+        owner = _owner.get()
+        if _closing.is_set() or (owner is not None and halt.requested(owner.folder, owner.number)):
             process_group.signal_group(pid, signal.SIGKILL)
             return
-        owner = _owner.get()
         path = issue_folder(owner.folder, owner.number) / f"{pid}{SUFFIX}" if owner is not None else None
         if path is not None:
             write_json(path, {"pid": pid, "host": socket.gethostname(), "started": time.time()})

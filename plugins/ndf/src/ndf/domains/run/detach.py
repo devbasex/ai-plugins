@@ -11,6 +11,8 @@
 - 起動したセッションは、記録の保存先の `detached-runs/<名前>.json` に Issue の番号と一緒に残し、`ndf run --status` がつなぐコマンドを添える。
   繰り返しを抜けたら消す。サーバーが無ければ（kill された）読まない
 - tmux は必須。無ければ起動せず、理由と入れ方を返す
+- `ndf run --stop` で止めた Issue はマーカーから外す（`drop_issue`）。繰り返しが起動し直す `ndf run` は、マーカーに残る番号だけを進める（`still_listed`）。
+  外して空になったセッションは、中の `ndf run` が止まりを記録して抜けるのを待ってから閉じる（`close_emptied`。#5874）
 """
 
 from __future__ import annotations
@@ -25,8 +27,10 @@ from typing import Any, Mapping, NamedTuple, Optional, Sequence
 from ndf import identity
 from ndf.adapters import claude
 from ndf.contracts import exit_codes, facts, limits
+from ndf.core.plan.files import write_json
 from ndf.domains.relay import session_env
 from ndf.domains.relay.tmux import Tmux
+from ndf.domains.run import halt
 
 LIMIT = "run.detach"
 PREFIX = "ndf-run-"
@@ -110,6 +114,31 @@ def _issues(path: Path) -> list[int]:
         return []
     issues = got.get("issues") if isinstance(got, dict) else None
     return issues if isinstance(issues, list) else []
+
+
+def drop_issue(folder: Path, environ: Mapping[str, str], number: int) -> list[Session]:
+    """動いているセッションのマーカーから Issue `number` を外し、外した後のセッションを返す（Issue が残らなければ `issues` が空）。"""
+    out = []
+    for found in sessions(folder, environ):
+        if number in found.issues:
+            rest = [n for n in found.issues if n != number]
+            write_json(folder / FOLDER / f"{found.name}.json", {"issues": rest})
+            out.append(Session(found.name, rest))
+    return out
+
+
+def still_listed(mark: Path, numbers: Sequence[int]) -> list[int]:
+    """繰り返しのマーカー `mark` に残る Issue の番号（`--stop` で外したものを除く）。マーカーが無ければ `numbers` のまま。"""
+    return [n for n in numbers if n in _issues(mark)] if mark.is_file() else list(numbers)
+
+
+def close_emptied(folder: Path, environ: Mapping[str, str], name: str, until: float) -> bool:
+    """Issue の残らないセッション `name` が自分で抜けるのを `until`（`time.monotonic` の時刻）まで待ち、残っていれば閉じる。閉じたか。"""
+    tmux = _tmux(environ, name)
+    gone = halt.wait_until(lambda: not tmux.has(name), until) or tmux.kill(name).ok or not tmux.has(name)
+    if gone:
+        (folder / FOLDER / f"{name}.json").unlink(missing_ok=True)
+    return gone
 
 
 class Launched(NamedTuple):

@@ -1,0 +1,8 @@
+{
+  "summary": "ndf run --stop が、流している ndf run が止まりを記録するのを待つ上限の秒と、記録を読み直す間隔の秒（#5874）",
+  "seconds": 60,
+  "interval": 0.5,
+  "read_by": [
+    "ndf.domains.run.halt"
+  ]
+}

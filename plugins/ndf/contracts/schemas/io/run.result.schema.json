@@ -22,7 +22,8 @@
           "required": ["from", "to", "entrypoint"],
           "properties": {"from": {"type": "string"}, "to": {"type": "string"}, "entrypoint": {"type": "string"}}
         },
-        "issues": {"type": "integer", "description": "--report: 集計した Issue の数"},
+        "issues": {"type": "integer", "description": "--report: 集計した Issue の数。--status・--stop: 出した Issue の数"},
+        "stopped_by_user": {"type": "integer", "description": "--stop: 止めた Issue の数"},
         "merged": {"type": "integer", "description": "--report: マージまで通った Issue の数"},
         "lead_seconds_median": {"type": ["number", "null"], "description": "--report: マージまで通った Issue の、着手からマージまでの秒の中央値"},
         "usd_median": {"type": ["number", "null"], "description": "--report: マージまで通った Issue の費用（USD）の中央値"},
@@ -40,7 +41,7 @@
         "properties": {
           "kind": {"const": "issue"},
           "name": {"type": "string", "description": "Issue の番号（#<番号>）"},
-          "result": {"type": "string", "enum": ["done", "partial", "stopped", "running", "waiting", "lost"], "description": "最後まで進んだか、マージしたが満たしていない受け入れ条件が残り Issue を開いたまま残したか（partial）、途中で止まったか、承認の工程で回答を待っているか（waiting）。--report では、進めている途中で終わった記録の running もある。--status では進めている途中の running と、進めていたプロセスが落ちて進んでいない lost もある"},
+          "result": {"type": "string", "enum": ["done", "partial", "stopped", "running", "waiting", "lost", "stopped_by_user", "requested", "not_running", "refused"], "description": "最後まで進んだか、マージしたが満たしていない受け入れ条件が残り Issue を開いたまま残したか（partial）、途中で止まったか、承認の工程で回答を待っているか（waiting）、人が --stop で止めたか（stopped_by_user。失敗の stopped・異常終了の lost と別）。--report では、進めている途中で終わった記録の running もある。--status では進めている途中の running と、進めていたプロセスが落ちて進んでいない lost もある。--stop では、止めた stopped_by_user・止める求めを書いたが待ちの上限までに止まりを確かめられない requested・動いていないので何もしていない not_running・別のホストで動いていて止められない refused"},
           "pr": {"type": ["integer", "null"], "description": "PR の番号。まだ無ければ null"},
           "usd": {"type": "number", "description": "AI の費用（USD）"},
           "mode": {"type": ["string", "null"], "description": "通したモード（工程の定義の名前）。モードを決める前なら null"},
@@ -66,6 +67,7 @@
           "lead_seconds": {"type": ["integer", "null"], "description": "--report: 最初の工程の始まりからマージの工程が通るまでの秒。通っていなければ null"},
           "steps": {"type": "object", "additionalProperties": {"type": "integer"}, "description": "--report: 工程（直す工程も）の id ごとの秒の合計"},
           "repairs": {"type": "integer", "description": "--report: AI が失敗を直した回数（前の起動の分を含む）"},
+          "children": {"type": "array", "items": {"type": "integer"}, "description": "--stop: 止めた子（AI と検査のコマンド）のプロセスの組の番号"},
           "causes": {"type": "array", "items": {"type": "integer"}, "description": "--report: PR の本文に原因として書いた PR の番号（Caused-by: #<番号> の行）"}
         }
       }

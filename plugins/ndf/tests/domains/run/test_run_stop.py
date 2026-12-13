@@ -1,0 +1,143 @@
+"""#5874: `ndf run --stop <番号>` で流している Issue を止める。ほかの Issue は続き、もう一度実行すると止まった工程から続く。"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import threading
+import time
+from pathlib import Path
+from typing import Optional
+
+import pytest
+from ndf import process_group
+from ndf.domains.run import children, detach, flow, halt
+from ndf.domains.run import cli as run_cli
+from ndf.domains.run.outside import Outside
+
+from .test_run import Fake, _with_phase
+
+
+def _wait_for(check, seconds: float = 30.0) -> None:
+    deadline = time.monotonic() + seconds
+    while not check():
+        assert time.monotonic() < deadline, "待ち切れない"
+        time.sleep(0.05)
+
+
+class Slow(Fake):
+    """#7 の検査は本物の子（sleep）を起動して止められるまで待ち、#8 の検査は `release` まで待ってから通る。"""
+
+    def __init__(self, main: Path, release: threading.Event):
+        super().__init__(main)
+        self.release = release
+
+    def command(self, command: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Optional[str]:
+        if worktree.name == "7":
+            return Outside.command(self, "sleep 60", worktree, 120, env)
+        assert self.release.wait(60)
+        return super().command(command, worktree, seconds, env)
+
+
+def _results(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
+    """出した結果 JSON を順に溜める。DBOS は最初に起動したときの標準エラーへログを書くので、テストごとに閉じる capsys を使わない。"""
+    seen: list[dict] = []
+    emit = run_cli.result.emit
+    monkeypatch.setattr(run_cli.result, "emit", lambda obj, **kw: (seen.append(obj), emit(obj, **kw))[1])
+    return seen
+
+
+def test_2_件のうち_1_件を止めると子が残らず_もう_1_件は最後まで進み_もう一度実行すると止まった工程から続く(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _with_phase(repo, "initial")
+    monkeypatch.chdir(repo)
+    release = threading.Event()
+    monkeypatch.setattr(run_cli, "Outside", lambda main, name, tools, account=None: Slow(main, release))
+    monkeypatch.setattr(run_cli.git.Git, "remote_repo", lambda self: "o/r")
+    folder, results = repo / ".ndf/run", _results(monkeypatch)
+    got: dict[str, list[flow.Job]] = {}
+    runner = threading.Thread(target=lambda: got.setdefault("jobs", run_cli._run_all([7, 8], 2, repo)))
+    runner.start()
+    try:
+        _wait_for(lambda: any(children.issue_folder(folder, 7).glob(f"*{children.SUFFIX}")))
+        [record] = children.issue_folder(folder, 7).glob(f"*{children.SUFFIX}")
+        child = json.loads(record.read_text())["pid"]
+        # 本番では --stop は別のプロセスから打つ。テストは同じプロセスなので、動いている記録を別のプロセスのものとみなす
+        with monkeypatch.context() as patched:
+            patched.setattr(run_cli.report, "busy_elsewhere", lambda data: data.get("status") == flow.RUNNING)
+            assert run_cli._stop_issues([7], repo) == 0  # main は抜けるときに記録の DB を閉じるので、流している途中は中を呼ぶ
+        out = results[-1]
+        [item] = out["items"]
+        assert (out["status"], item["result"], item["children"]) == ("ok", halt.USER_STOP, [child])
+        assert not process_group.group_alive(child)
+        assert run_cli._progress([], repo) == 0  # 人が止めたことが種類の値で分かる
+        status = {i["name"]: i for i in results[-1]["items"]}
+        assert (status["#7"]["result"], status["#7"]["step"], status["#8"]["result"]) == (halt.USER_STOP, "check", flow.RUNNING)
+    finally:
+        release.set()
+        runner.join(timeout=60)
+    jobs = {j.number: j.data for j in got["jobs"]}
+    assert (jobs[7]["status"], jobs[8]["status"]) == (halt.USER_STOP, flow.DONE)
+    assert not halt.requested(folder, 7)
+    monkeypatch.setattr(run_cli, "Outside", lambda main, name, tools, account=None: Fake(main))
+    [again] = run_cli._run_all([7], None, repo)
+    assert again.data["status"] == flow.DONE
+    steps = [t["step"] for t in again.data["times"]]
+    assert steps.count("prepare") == 1 and steps.count("build") == 1  # 済んだ工程はやり直さず、止まった check から続く
+    assert steps[-4:] == ["check", "pr", "merge", "close"]
+
+
+def test_動いていない番号を渡しても何もせず_not_running_で知らせる(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder, results = repo / ".ndf/run", _results(monkeypatch)
+    folder.mkdir(parents=True)
+    done = flow.Job.open(7, folder, repo, Fake(repo))
+    done.data.update(status=flow.DONE, step=None)
+    flow.keep(done)
+    monkeypatch.chdir(repo)
+    assert run_cli.main(["--stop", "7", "99"]) == 0
+    out = results[-1]
+    assert [(i["name"], i["result"]) for i in out["items"]] == [("#7", halt.NOT_RUNNING), ("#99", halt.NOT_RUNNING)]
+    assert out["metrics"]["stopped_by_user"] == 0
+    assert not (folder / halt.FOLDER).exists()
+    assert run_cli.main(["--status", "7"]) == 0
+    assert results[-1]["items"][0]["result"] == flow.DONE  # 記録を変えない
+    with pytest.raises(SystemExit):
+        run_cli.main(["--stop"])
+
+
+def test_止める求めのある_Issue_の子は起動した直後に止める(tmp_path: Path) -> None:
+    folder = tmp_path / "run"
+    halt.request(folder, 7)
+    with children.owned_by_issue(folder, 7):
+        out = Outside(tmp_path, "o/r", "Read").command("sleep 60", tmp_path, 30)
+    assert out is not None and list(children.issue_folder(folder, 7).glob(f"*{children.SUFFIX}")) == []
+
+
+def test_繰り返しが起動し直す回はマーカーから外した_Issue_を進めない(tmp_path: Path) -> None:
+    mark = tmp_path / "mark.json"
+    assert detach.still_listed(mark, [7, 8]) == [7, 8]  # マーカーが無ければそのまま
+    mark.write_text(json.dumps({"issues": [8]}))
+    assert detach.still_listed(mark, [7, 8]) == [8]
+
+
+@pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux が無い")
+def test_stop_closes_emptied_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TMUX_TMPDIR", str(tmp_path))
+    monkeypatch.delenv("TMUX", raising=False)
+    exe = tmp_path / "fake-ndf"
+    exe.write_text("#!/bin/sh\nsleep 60\n")
+    exe.chmod(0o755)
+    monkeypatch.setattr(detach.identity, "entrypoint", lambda _root: exe)
+    main, folder = tmp_path / "repo", tmp_path / "rec"
+    main.mkdir()
+    got = detach.start_detached(["7", "8"], [7, 8], main, folder, dict(os.environ))
+    assert got.session is not None
+    name = got.session.name
+    [left] = detach.drop_issue(folder, os.environ, 7)
+    assert left.issues == [8] and [s.issues for s in detach.sessions(folder, os.environ)] == [[8]]
+    [left] = detach.drop_issue(folder, os.environ, 8)
+    assert left.issues == []
+    assert detach.close_emptied(folder, os.environ, name, time.monotonic())  # 待ちの上限を過ぎていれば、残ったセッションを閉じる
+    assert not detach._tmux(os.environ, name).has(name) and not (folder / detach.FOLDER / f"{name}.json").exists()
