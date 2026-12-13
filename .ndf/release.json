@@ -18,6 +18,7 @@
     }
   ],
   "debt": {
-    "paths": ["plugins/ndf/src"]
+    "paths": ["plugins/ndf/src"],
+    "exclude": ["**/*.json"]
   }
 }
