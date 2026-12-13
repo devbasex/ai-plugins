@@ -1,7 +1,7 @@
 """`ndf run` の工程の実装。定義（`contracts/workflow/run/`）の `run` の名前で `ACTIONS` から選ばれる。
 
 作業場所と Git の操作はここが行い、AI・GitHub・検査のコマンドは `job.outside` を呼ぶ。
-作業場所を作る前にディスクの空きを確かめて足りなければ空きを作り（`room.ensure_room`）、作った後は `.venv` を uv のキャッシュと共有する（`uv_share`）。
+作業場所を作る前に、設定の `workflow.commit_tools` の道具が PATH にあるかと、ディスクの空きを確かめて足りなければ空きを作り（`room.ensure_room`）、作った後は `.venv` を uv のキャッシュと共有する（`uv_share`）。
 作業場所で打つコマンド（依存の用意・検査）と AI には、リポジトリごとに違う `COMPOSE_PROJECT_NAME` を渡す（`compose`。#5862）。
 承認の工程（`approve`）は、記録に回答が無ければ、何を承認するかと読む材料（設計の要約と差分、PR があればその URL、設計のレビューの結果か省いた理由）を持って止まる。
 本番へのマージの承認（`approve_merge`。運用中のフェーズで本番ブランチへマージするときだけ）は、承認した先頭を記録の `merge_approved_head` に残し、
@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Optional
@@ -28,6 +29,8 @@ from ndf.testing.scoped import SCOPE_KEY
 
 # 検査とテストの設定の位置
 SUITES = "/test/suites"
+# commit の hook に要る道具の設定の位置
+COMMIT_TOOLS = "/workflow/commit_tools"
 # 同じリポジトリの取得と worktree の増減は 1 つずつ行う（宛て先を決める取得と同じロック）
 _SHARED = destination.SHARED
 
@@ -60,7 +63,16 @@ def choose_mode(job: Job, step: Mapping[str, Any]) -> str:
     return picked.mode
 
 
+def missing_commit_tools(project: Mapping[str, Any]) -> list[str]:
+    """設定の `workflow.commit_tools` のうち PATH に無いコマンド。"""
+    return [name for name in json_pointer.value_of(project, COMMIT_TOOLS, []) if shutil.which(name) is None]
+
+
 def prepare(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
+    """作業場所を作り依存を用意する。commit の hook に要る道具が足りなければ、何も作らずに止まる（#5812）。"""
+    missing = missing_commit_tools(_config_in(job.main))
+    if missing:
+        raise Failed(f"commit の hook に要る道具が PATH に無い: {', '.join(missing)}。入れてからもう一度実行する")
     git, branch = Git(job.main), f"run/{job.number}"
     tree = places.resolve("worktrees", job.main) / branch
     destination.ref(job)

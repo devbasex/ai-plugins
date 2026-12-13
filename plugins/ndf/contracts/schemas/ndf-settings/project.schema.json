@@ -122,8 +122,17 @@
     },
     "workflow": {
       "type": "object",
-      "description": "工程の有効・無効の設定（stages）と、プランのテンプレートの起動（launch）と、レビューの単位の行数の目安と上限（review_units）と、課題を閉じる条件の要否（close）と、重なってもマージで解くファイルの一覧（merge_files）",
+      "description": "工程の有効・無効の設定（stages）と、プランのテンプレートの起動（launch）と、レビューの単位の行数の目安と上限（review_units）と、課題を閉じる条件の要否（close）と、重なってもマージで解くファイルの一覧（merge_files）と、commit の hook に要る道具（commit_tools）",
       "properties": {
+        "commit_tools": {
+          "type": "array",
+          "description": "commit の hook（core.hooksPath）が使うコマンドの名前。ndf run が工程 prepare で PATH にあるかを確かめ、足りなければ AI を呼ぶ前に止まる（#5812）",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
         "stages": {
           "type": "object",
           "description": "工程の名前 → 有効か・無効にする理由",
