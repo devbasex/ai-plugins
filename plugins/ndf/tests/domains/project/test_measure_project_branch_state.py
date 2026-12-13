@@ -93,3 +93,26 @@ def test_declared_branches_are_added_to_the_present_names(repo, monkeypatch):
     got, seen = _measure(repo, monkeypatch)
     assert seen == [("o/r", "main")]
     assert got["branch_state"] == {"head": "main", "present": ["develop", "main", "release", "trunk"]}
+
+
+def test_the_result_has_environment_and_delivery_candidates(repo, monkeypatch):
+    _git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    (repo / ".github" / "workflows").mkdir(parents=True)
+    (repo / ".github" / "workflows" / "deploy-worker.yml").write_text("on: push\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "wf")
+    got, _ = _measure(repo, monkeypatch)
+    assert got["release_candidates"] == {
+        "deploy_environments": [
+            {"name": "production", "role": "production", "branch": "main"},
+            {"name": "develop", "role": "verify", "branch": "develop"},
+        ],
+        "deliveries": [
+            {
+                "target": "deploy-worker",
+                "type": "worker",
+                "trigger": "workflow deploy-worker.yml",
+                "evidence": ".github/workflows/deploy-worker.yml",
+            }
+        ],
+    }

@@ -5,8 +5,8 @@
 
 - `.ndf/project.json` に無くした項目が残れば止まり、位置と `ndf settings migrate` を理由に出す（#4882。`contracts.settings_renames`）
 - セクションが無い・スキーマ（`$defs/BranchStrategy`）に落ちるときは止まる。既定値へ倒さない（I3）
-- 組み合わせの規則 R2〜R10 はスキーマの `allOf` が持つ。値の等しさを比べる R1 だけは JSON Schema で書けないので
-  `validate` が同じ番号で確かめる
+- 組み合わせの規則 R2〜R10 はスキーマの `allOf` が持つ。値の等しさを比べる R1 と、環境の名前の参照を比べる R11（#5465）は
+  JSON Schema で書けないので `validate` が同じ番号で確かめる
 
 スキーマの SSOT はコントラクト（`contracts/schemas/ndf-settings/project.schema.json`）である。
 """
@@ -48,6 +48,10 @@ RELEASE_BRANCH_DEFAULT = "release/v{version}"
 VERSION_SLOT, PLUGIN_SLOT = "{version}", "{plugin}"
 # 停止理由の区分（`contracts/facts/exit-codes.json` の id）
 PRECONDITION, UNREADABLE, VIOLATION = "precondition", "unreadable", "failed"
+# 環境の役割（`deploy_environments[].role`）のうち、承認の要否（`approval`）を省いたときに承認が必要なもの（#5465）
+APPROVED_ROLES = ("production",)
+# 環境の定義を持つキー（#5465）
+ENVIRONMENTS = "deploy_environments"
 # 早送りのマージのコミットの trailer（書く側は release の land、読む側は project の測定）
 TRAILER_PR, TRAILER_HEAD, TRAILER_TIP = "NDF-Landed-PR", "NDF-Approved-Head", "NDF-Tip"
 
@@ -84,6 +88,33 @@ class Strategy:
         """検証ブランチ（`branches.verify`。無ければ空。書き換えない）。1 件は `branch` と、あれば `deploy` の workflow。"""
         branches = self.section["branches"]
         return branches["verify"] if "verify" in branches else []
+
+    @property
+    def environments(self) -> list[dict]:
+        """環境（`deploy_environments`。無ければ空。書き換えない。#5465）。"""
+        return self.section[ENVIRONMENTS] if ENVIRONMENTS in self.section else []
+
+    def environment_of(self, branch: str) -> Optional[tuple[int, dict]]:
+        """ブランチ `branch` へのマージが反映する環境の位置と 1 件。`channel` は `branches` の値へ置き換えて比べる。無ければ None。"""
+        names = {"production": self.production, "base": self.base}
+        for i, env in enumerate(self.environments):
+            target = env["branch"] if "branch" in env else names[env["channel"]]
+            if target == branch:
+                return i, env
+        return None
+
+    def merge_approval(self, branch: str) -> Optional[tuple[bool, str]]:
+        """ブランチ `branch` へのマージを承認に数えるか（承認が必要か）と、その根拠の設定の位置（JSON Pointer）。
+
+        環境の `approval` があればその値、無ければ役割が本番（`APPROVED_ROLES`）のときだけ真（検証環境へのマージは承認に数えない）。
+        `branch` に当たる環境が無ければ None（環境を定義しないリポジトリは呼び手の従来の判定のまま。#5465）。"""
+        found = self.environment_of(branch)
+        if found is None:
+            return None
+        i, env = found
+        if "approval" in env:
+            return env["approval"], f"/{ENVIRONMENTS}/{i}/approval"
+        return env["role"] in APPROVED_ROLES, f"/{ENVIRONMENTS}/{i}/role"
 
     @property
     def merge_actor(self) -> str:
@@ -186,6 +217,22 @@ def _r1_failed(section: Any) -> bool:
     return (section["release_strategy"] == "trunk") != same
 
 
+def _r11_failed(section: Any) -> list[str]:
+    """R11: 環境の名前は重複せず、`release.deliveries[].environment` は定義した環境の名前を指す。落ちたキーの位置を返す。"""
+    if not isinstance(section, dict):
+        return []
+    envs = section[ENVIRONMENTS] if isinstance(section.get(ENVIRONMENTS), list) else []
+    names = [e.get("name") for e in envs if isinstance(e, dict)]
+    failed = [f"/{ENVIRONMENTS}/{i}/name" for i, n in enumerate(names) if n in names[:i]]
+    release = section["release"] if isinstance(section.get("release"), dict) else {}
+    rows = release["deliveries"] if isinstance(release.get("deliveries"), list) else []
+    for i, row in enumerate(rows):
+        ref = row.get("environment") if isinstance(row, dict) else None
+        if ref is not None and ref not in names:
+            failed.append(f"/release/deliveries/{i}/environment")
+    return failed
+
+
 def validate(section: Any) -> list[dict]:
     """セクションをスキーマで検査し、落ちた規則とキーの位置（`{"rule", "pointer"}`）を返す。空なら通った。"""
     root, validator = _schema()
@@ -198,6 +245,7 @@ def validate(section: Any) -> list[dict]:
             failed.append({"rule": key[0], "pointer": key[1]})
     if _r1_failed(section):
         failed.append({"rule": "R1", "pointer": "/branches"})
+    failed += [{"rule": "R11", "pointer": p} for p in _r11_failed(section)]
     return sorted(failed, key=lambda f: (f["rule"], f["pointer"]))
 
 
