@@ -331,7 +331,7 @@ def test_sessionstarttime_affects_report_header(tmp_path: Path):
             outcome=outcome,
             when=when,
             duration=1.0,
-            user_properties=[],
+            user_properties=[("pwk_target", True)],
             longrepr=None,
         )
 
@@ -399,3 +399,35 @@ def test_sessionstarttime_affects_report_header(tmp_path: Path):
     )
     # _sessionstarttime あり の結果 (2026-01-01) とは明確に異なる
     assert captured_started2[0] != expected
+
+
+# ---------------------------------------------------------------------------
+# (e) playwright_kit を使わない session では reports/ を作らない (#5765)
+# ---------------------------------------------------------------------------
+
+
+def test_unit_only_session_creates_no_reports(pytester):
+    pytester.makepyfile(
+        test_unit="""
+        def test_add():
+            assert 1 + 1 == 2
+        """
+    )
+    result = pytester.runpytest_subprocess()
+    result.assert_outcomes(passed=1)
+    assert not (pytester.path / "reports").exists()
+
+
+def test_pwk_marker_session_creates_report(pytester):
+    pytester.makepyfile(
+        test_marked="""
+        import pytest
+
+        @pytest.mark.phase(1)
+        def test_marked():
+            assert True
+        """
+    )
+    result = pytester.runpytest_subprocess()
+    result.assert_outcomes(passed=1)
+    assert list((pytester.path / "reports").glob("*/report.md"))

@@ -16,6 +16,8 @@ markers:
 from __future__ import annotations
 
 import datetime as _dt
+import re
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -155,6 +157,59 @@ def pytest_configure(config: pytest.Config) -> None:
 # Reports / hooks
 # ---------------------------------------------------------------------------
 
+# playwright_kit を使った test の report に付ける印。印の無い session では reports/ を作らない (#5765)。
+_PWK_TARGET_PROP = "pwk_target"
+# ブラウザを使う fixture (pytest-playwright)。``pwk_`` で始まる fixture も対象。
+_PWK_BROWSER_FIXTURES = frozenset({"page", "context"})
+_PWK_MARKER_NAMES = frozenset(name for name, _ in _PWK_MARKERS)
+# 実行の ID (``_resolve_out_dir`` の strftime と同じ形)
+_RUN_ID_RE = re.compile(r"^\d{8}-\d{6}$")
+_RUN_ID_FORMAT = "%Y%m%d-%H%M%S"
+_REPORT_RETENTION = _dt.timedelta(days=7)
+
+
+def _uses_pwk(item) -> bool:
+    """test が playwright_kit の fixture (ページ・証跡) か marker を使っているか。
+
+    autouse の ``_pwk_*`` fixture はすべての test に付くため判定に入れない。
+    """
+    names = getattr(item, "fixturenames", None) or ()
+    if any(n in _PWK_BROWSER_FIXTURES or n.startswith("pwk_") for n in names):
+        return True
+    return any(m.name in _PWK_MARKER_NAMES for m in item.iter_markers())
+
+
+def _session_uses_pwk(terminalreporter) -> bool:
+    for reps in terminalreporter.stats.values():
+        for rep in reps:
+            if dict(getattr(rep, "user_properties", None) or []).get(_PWK_TARGET_PROP):
+                return True
+    return False
+
+
+def _prune_old_runs(out_dir: Path, now: _dt.datetime) -> list[Path]:
+    """``out_dir`` と同じ親にある 7 日より古い実行のディレクトリを消す。
+
+    対象は名前が実行の ID の形で ``report.md`` を持つディレクトリだけ。
+    """
+    parent = out_dir.parent
+    removed: list[Path] = []
+    if not parent.is_dir():
+        return removed
+    for child in parent.iterdir():
+        if child == out_dir or not child.is_dir() or not _RUN_ID_RE.match(child.name):
+            continue
+        if not (child / "report.md").is_file():
+            continue
+        try:
+            started = _dt.datetime.strptime(child.name, _RUN_ID_FORMAT)
+        except ValueError:
+            continue
+        if now - started > _REPORT_RETENTION:
+            shutil.rmtree(child, ignore_errors=True)
+            removed.append(child)
+    return removed
+
 
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(item, call):
@@ -177,6 +232,9 @@ def pytest_runtest_makereport(item, call):
     """
     outcome = yield
     rep = outcome.get_result()
+
+    if _uses_pwk(item):
+        rep.user_properties.append((_PWK_TARGET_PROP, True))
 
     ev = getattr(item, "_pwk_evidence", None)
 
@@ -329,6 +387,10 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
     # session 中で 1 件も test を回していない (collect-only など) は先に entries で判断。
     # xfailed / xpassed のみの session でも report を生成するため、
     # early return は _collect_entries() の結果で判断する (新規 Minor 対応)。
+    # playwright_kit の fixture / marker を使った test が無い session (単体テストだけ等) は
+    # reports/ を作らない (#5765)。
+    if not _session_uses_pwk(terminalreporter):
+        return
     entries = _collect_entries(terminalreporter)
     if not entries:
         return
@@ -343,6 +405,7 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
 
     out_dir = _resolve_out_dir(config)
     out_dir.mkdir(parents=True, exist_ok=True)
+    _prune_old_runs(out_dir, _dt.datetime.now())
 
     # Amazon Q Critical-4: xdist 並列実行時の session 開始時刻計算が不正確な問題を修正。
     # terminalreporter._sessionstarttime (pytest 内部 float) を優先利用し、
