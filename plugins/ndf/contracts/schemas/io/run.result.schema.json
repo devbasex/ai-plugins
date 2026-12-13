@@ -33,6 +33,7 @@
           "result": {"type": "string", "enum": ["done", "stopped", "running"], "description": "最後まで進んだか、途中で止まったか。--report では、進めている途中で終わった記録の running もある"},
           "pr": {"type": ["integer", "null"], "description": "PR の番号。まだ無ければ null"},
           "usd": {"type": "number", "description": "AI の費用（USD）"},
+          "mode": {"type": ["string", "null"], "description": "通したモード（工程の定義の名前）。モードを決める前なら null"},
           "docs": {"type": ["string", "null"], "description": "直した文書の一覧か、直さなかった・飛ばした理由。工程 docs の前なら null"},
           "step": {"type": "string", "description": "止まった工程"},
           "reason": {"type": "string", "description": "停止理由"},

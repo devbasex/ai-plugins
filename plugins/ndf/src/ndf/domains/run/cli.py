@@ -3,6 +3,7 @@
     ndf run <Issue の番号>... [--lanes <数>] [--release <patch|minor|major>]
     ndf run --report [<Issue の番号>...]
 
+始めに Issue ごとにモードを決め、その工程の定義で進める（初期開発のフェーズなら prototype、ほかは AI が hotfix・light・standard・strict から選ぶ）。
 途中で止まっても、同じコマンドをもう一度実行すれば続きから進む。途中の進みは標準エラーに 1 行ずつ、結果は最後に結果 JSON で出す。
 始めに毎回、マージ・クローズの後に残ったブランチ・worktree・退避先を片付ける（`ndf worktree sweep` と同じ。残して知らせるものは `warnings`）。
 `--report` は何も進めず、記録から Issue ごとの着手からマージまでの時間・工程ごとの時間・費用・直した回数を集計して出す（端末なら表）。
@@ -26,6 +27,7 @@ from ndf.domains.run.outside import Outside
 from ndf.domains.worktree import sweep
 
 TOOL = cli.tool_of(__name__)
+# 同時に進める数・AI に許す Tool・集計の最終工程を読む定義（どのモードの定義も同じ値を持つ）
 WORKFLOW = "prototype"
 
 
@@ -50,7 +52,7 @@ def _run_all(numbers: list[int], lanes: Optional[int], main: Path) -> list[flow.
     jobs = [flow.Job.open(n, folder, main, outside) for n in dict.fromkeys(numbers)]
     pool = ThreadPoolExecutor(max_workers=lanes or workflow["lanes"])
     try:
-        futures = [pool.submit(flow.drive, job, workflow, steps.ACTIONS) for job in jobs]
+        futures = [pool.submit(flow.run, job, steps.choose_mode, steps.ACTIONS) for job in jobs]
         for future in futures:
             future.result()
     finally:
@@ -73,7 +75,7 @@ def _item(job: flow.Job) -> dict[str, Any]:
     data = job.data
     done = data["status"] == flow.DONE
     row = {"kind": "issue", "name": f"#{job.number}", "result": data["status"], "pr": data.get("pr"), "usd": data["usd"]}
-    row["docs"] = data.get("docs")
+    row["docs"], row["mode"] = data.get("docs"), data.get("mode")
     return row if done else {**row, "step": data["step"], "reason": data["reason"], "worktree": data.get("worktree")}
 
 
