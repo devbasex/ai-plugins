@@ -17,6 +17,9 @@ from playwright_kit.pytest_plugin import (
 )
 
 
+_PWK = ("pwk_target", True)
+
+
 def _make_rep(
     nodeid: str = "tests/test_x.py::test_y",
     outcome: str = "passed",
@@ -252,13 +255,14 @@ def test_terminal_summary_generates_report_md(tmp_path: Path):
     """pytest_terminal_summary が report.md を out_dir に生成すること。"""
     tr = _make_terminalreporter(
         {
-            "passed": [_make_rep(nodeid="t::ok", outcome="passed", duration=1.0)],
+            "passed": [_make_rep(nodeid="t::ok", outcome="passed", duration=1.0, user_properties=[_PWK])],
             "failed": [
                 _make_rep(
                     nodeid="t::fail",
                     outcome="failed",
                     duration=0.5,
                     longrepr="AssertionError: expected True got False",
+                    user_properties=[_PWK],
                 )
             ],
         }
@@ -289,3 +293,44 @@ def test_terminal_summary_skips_when_no_tests(tmp_path: Path):
     pytest_terminal_summary(tr, exitstatus=0, config=config)
 
     assert not (tmp_path / "report.md").exists()
+
+
+def test_terminal_summary_skips_without_pwk_tests(tmp_path: Path):
+    """playwright_kit を使った test が無い session では reports/ を作らない (#5765)。"""
+    out_dir = tmp_path / "reports" / "20261213-120000"
+    tr = _make_terminalreporter({"passed": [_make_rep(nodeid="t::unit")]})
+    config = MagicMock()
+    config.getoption.return_value = str(out_dir)
+    config._pwk_config = None
+
+    pytest_terminal_summary(tr, exitstatus=0, config=config)
+
+    assert not (tmp_path / "reports").exists()
+
+
+def test_terminal_summary_prunes_runs_older_than_7_days(tmp_path: Path):
+    """結果を作るとき、7 日より古い実行のディレクトリを消す (#5765)。"""
+    reports = tmp_path / "reports"
+    now = _dt.datetime.now()
+    old = reports / (now - _dt.timedelta(days=8)).strftime("%Y%m%d-%H%M%S")
+    recent = reports / (now - _dt.timedelta(days=6)).strftime("%Y%m%d-%H%M%S")
+    old_without_report = reports / (now - _dt.timedelta(days=9)).strftime("%Y%m%d-%H%M%S")
+    other = reports / "keep-me"
+    for d in (old, recent, other):
+        d.mkdir(parents=True)
+        (d / "report.md").write_text("x", encoding="utf-8")
+    old_without_report.mkdir()
+
+    out_dir = reports / now.strftime("%Y%m%d-%H%M%S")
+    tr = _make_terminalreporter({"passed": [_make_rep(nodeid="t::e2e", user_properties=[_PWK])]})
+    config = MagicMock()
+    config.getoption.return_value = str(out_dir)
+    config._pwk_config = None
+
+    pytest_terminal_summary(tr, exitstatus=0, config=config)
+
+    assert (out_dir / "report.md").exists()
+    assert not old.exists()
+    assert recent.exists()
+    assert other.exists()
+    assert old_without_report.exists()
