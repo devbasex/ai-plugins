@@ -525,7 +525,7 @@ def test_passes_expands_a_quoted_tilde_like_the_cli(handoff_repos, monkeypatch):
 
 
 def test_handoff_bash_judges_once_per_tool_call(tmp_path, monkeypatch):
-    # #3995: 運用上限で通す連結は context-limit と script-chain の両方が見るが、判定は同じ呼び出しの中で 1 回だけ
+    # #3995: 運用上限で通す連結の判定は、同じ呼び出しの中で 1 回だけ
     usage_transcript(tmp_path, 600_000)
     (tmp_path / ".ndf" / "handoff").mkdir()
     calls = []

@@ -352,3 +352,56 @@ def test_push_の直後に古い_HEAD_が返っても_push_した_HEAD_でマー
     monkeypatch.setattr(outside_mod.time, "sleep", lambda s: None)
     out.merge(70, "new", [], 60, 1)
     assert merged == ["new"]  # 古い HEAD を前提にマージしない
+
+
+def _low_disk(monkeypatch: pytest.MonkeyPatch, free: int, after_prune: int) -> list[str]:
+    """空きを `free` GiB、`uv cache prune` を打った後は `after_prune` GiB とし、打った記録を返す。下限は 10 GiB。"""
+    from collections import namedtuple
+
+    from ndf.core import disk_space
+    from ndf.domains.run import room
+
+    usage, pruned = namedtuple("usage", "total used free"), []
+
+    def disk_usage(path: Path) -> object:
+        return usage(1000 * 2**30, 0, (after_prune if pruned else free) * 2**30)
+
+    def run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        pruned.append(" ".join(args))
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    real = room.prune_uv_cache
+    monkeypatch.setattr(disk_space, "disk_usage", disk_usage)
+    monkeypatch.setattr(disk_space, "configured_floor", lambda cwd: 10.0)
+    monkeypatch.setattr(room, "which", lambda name: "/usr/bin/uv")
+    monkeypatch.setattr(room, "prune_uv_cache", lambda main: real(main, run))
+    return pruned
+
+
+def test_空きが下限を下回れば片付けてから_uv_のキャッシュを縮め_戻れば作業場所を作る(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    done, done_pull = _merged_tree(repo, "feat/a")
+    git(repo, "fetch", "-q", "origin")
+    outside = Fake(repo)
+    outside.pull_reader = lambda: Hub({"feat/a": [done_pull]})  # type: ignore[method-assign]
+    pruned = _low_disk(monkeypatch, 5, 50)
+    data = drive(repo, outside)
+    assert data["status"] == "done", data.get("reason")
+    assert not done.exists()  # マージ済みの作業場所は片付けで消えた
+    assert pruned and all(p == "uv cache prune" for p in pruned)
+    assert "disk" not in data
+
+
+def test_空きを作っても足りなければ理由を記録と結果に出して止め_作業場所は作らない(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    outside = Fake(repo)
+    outside.pull_reader = lambda: Hub({})  # type: ignore[method-assign]
+    _low_disk(monkeypatch, 3, 4)
+    data = drive(repo, outside)
+    assert (data["status"], data["step"]) == ("stopped", "prepare")
+    assert "下限 10.0 GiB を下回った" in data["reason"] and "空けた量: 1.0 GiB" in data["reason"]
+    assert data["disk"]["freed_gib"] == 1.0 and data["disk"]["items"][0]["result"] == "low"
+    assert len(data["disk"]["tried"]) == 2 and outside.calls == []
+    assert not (repo / ".worktrees/run/7").exists()
+    from ndf.domains.run import cli as run_cli
+
+    item = run_cli._item(flow.Job.open(7, repo / ".ndf/run", repo, outside))
+    assert item["disk"]["freed_gib"] == 1.0

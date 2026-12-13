@@ -1,4 +1,4 @@
-"""claude の CLI の引数からオプションを読む（`claude_args` と hook の `reply_judge` が共に使う）。
+"""claude の CLI の引数からオプションを読む（`claude_args` が使う）。
 
 オプションが値を取るかの表（`contracts/data/claude-cli.json` の `flags`・`variadic`・`value`）は呼び手が読んで渡す。
 このモジュールは標準ライブラリだけを読む（hook の閉包に `ndf.contracts` を入れない）。表に無いオプションは、次の語が

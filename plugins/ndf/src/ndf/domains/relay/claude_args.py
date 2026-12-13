@@ -6,7 +6,7 @@
   `--session-id`・`--resume <ID>`・`-n`/`--name`）に分ける。会話ごとの引数を次のセッションへ持ち越さない
 
 オプションが値を取るかの表は `contracts/data/claude-cli.json` が持ち、オプションの読み方は `claude_options`
-（hook の `reply_judge` と共に使う）が持つ。
+が持つ。
 """
 
 from __future__ import annotations
