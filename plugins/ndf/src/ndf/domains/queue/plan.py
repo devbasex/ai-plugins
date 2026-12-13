@@ -46,6 +46,8 @@ FINISHED = frozenset({flow.DONE, flow.PARTIAL})
 STUCK = frozenset({flow.STOPPED, flow.WAITING, halt.USER_STOP})
 # 止まった `ndf run` の続きを起動する種類（ほかは新しく流す `start` と、バージョンの幅の `ndf run --release`）
 AGAIN, START = "again", "start"
+# 判断の AI が選べば自動で出すバージョン種別。ほかの種別は人に問う（#5904）
+AUTO_LEVEL = "patch"
 # 計画の `judgments` に残す直近の判断の数（すべての判断はステップの出力に残る）
 KEPT = 20
 
@@ -79,6 +81,8 @@ class World(Protocol):
 
     def releasing(self, main: str) -> bool: ...
 
+    def release_scope(self, main: str) -> dict[str, Any]: ...
+
 
 class Cycle(NamedTuple):
     workflow_id: str
@@ -96,7 +100,7 @@ def initial() -> dict[str, Any]:
 
 def new_entry() -> dict[str, Any]:
     """リポジトリ 1 つの計画。`last` は前に判断した時点、`queue` は待ち行列、`running` は流している Issue。"""
-    return {"last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None}
+    return {"last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, "release_ask": None}
 
 
 # --- 中断の求め ----------------------------------------------------------------------------
@@ -319,6 +323,7 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
     state = copy.deepcopy(state)
     entry = state["repos"][main]
     entry["last"] = {"commit": seen["metrics"]["commit"], "at": record.now()}
+    wishes = state["wishes"]
     state["wishes"] = [w for w in state["wishes"] if w["repo"] != main]
     judgment: dict[str, Any] = {
         "at": record.now(),
@@ -344,9 +349,34 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
                 errors.append(f"#{item['issue']} の本文に追記できない: {exc}")
         entry["queue"], entry["asks"] = queue, answer["ask"]
         entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in set(queue) | closed]
-        entry["release"] = answer["release"] or entry["release"]
+        _settle_release(world, main, entry, answer, answered=any(w["repo"] == main for w in wishes), errors=errors)
     state["judgments"] = [*state["judgments"], judgment][-KEPT:]
     return state
+
+
+def _settle_release(world: World, main: str, entry: dict[str, Any], answer: Mapping[str, Any], answered: bool, errors: list[str]) -> None:
+    """バージョンを出す判断を計画へ写す。PATCH は出す。MINOR・MAJOR は質問（`release_ask`）にし、人の回答を受けたらそのバージョン種別で出す。
+
+    人の回答は `--ask` の要望で届き、判断の AI が `release_answered` で示す。要望が無い判断の `release_answered` は回答とみなさない。"""
+    entry.setdefault("release_ask", None)
+    level = answer["release"]
+    if entry["release_ask"] is not None and answered and answer.get("release_answered"):
+        entry["release_ask"], entry["release"] = None, level  # 「まだ出さない」は null
+        return
+    if level is None or level == AUTO_LEVEL:
+        entry["release"] = level or entry["release"]
+        return
+    try:
+        scope = world.release_scope(main)
+    except Exception as exc:  # noqa: BLE001 外部コマンド: 量が測れなくても質問は出す
+        errors.append(f"前のバージョンからの変更の量を測れない: {exc}")
+        scope = {"since": None, "lines": None, "pulls": []}
+    pulls = "".join(f" #{p['number']}" for p in scope["pulls"])
+    question = (
+        f"{level} でバージョンを出すか（前のバージョン {scope['since']} から {scope['lines']} 行・PR {len(scope['pulls'])} 本{pulls}）。"
+        f"ndf queue --ask で回答する（例「{level} で出す」「PATCH で出す」「まだ出さない」）"
+    )
+    entry["release_ask"] = {"level": level, "question": question, "evidence": answer["evidence"], **scope}
 
 
 @durable.step

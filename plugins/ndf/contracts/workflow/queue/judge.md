@@ -8,11 +8,12 @@
 4. 順番: 優先順位と意味の依存（ある Issue の結果を前提にする Issue を後ろへ）。直近の停止理由と衝突も見る
 5. 止まった Issue（`runs` の stuck）: 止まった工程と理由から、実行し直す（queue へ入れる）・本文を直して実行し直す（append と queue）・人に問う（ask）を選ぶ
 6. バージョンを出す: 前のバージョンからの変更の量とマージした PR の数（`measured`）
+   minor・major は ndf queue が人に質問し（`plan` の `release_ask`）、回答するまで出さない。`wishes` にその質問への回答（例「12.3.0 で出す」「PATCH で出す」「まだ出さない」）があれば、回答のバージョン種別を release に、`release_answered` を true にする（まだ出さないなら release は null）
 7. 人の要望（`wishes`）は必ず反映する（例「#123 を先に」「この Issue はやらない」）
 
 人に問うのは、AI が持たない情報（業務の優先度・お金・外部との約束など）が必要なときと、フェーズとモードの決まりで承認が必要なときだけにする。材料から決められることは自分で決める。流している Issue（`running`）は止めない・queue に入れない。
 
-返すもの: close・merge・append・queue・ask・release・evidence。根拠の値と文は、Issue と同じ言語で書く。
+返すもの: close・merge・append・queue・ask・release・release_answered・evidence。根拠の値と文は、Issue と同じ言語で書く。
 
 # 材料
 

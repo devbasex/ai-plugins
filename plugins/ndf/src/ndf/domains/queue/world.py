@@ -84,6 +84,16 @@ class World:
         lines = trigger.changed_lines(repo_git, last["commit"], head, ndf_settings.load(Path(main)).debt)
         return trigger.Measured(head, lines, len(self._merged(main, base, last["at"])))
 
+    def release_scope(self, main: str) -> dict[str, Any]:
+        """前のバージョン（デフォルトブランチから届く最も新しいタグ。無ければ最初のコミット）からの変更の量と、入る PR。"""
+        repo_git, base, head = self._base(main)
+        tagged = repo_git.attempt("describe", "--tags", "--abbrev=0", head)
+        since = tagged.stdout.strip() if tagged.returncode == 0 else repo_git.run("rev-list", "--max-parents=0", head).split()[-1]
+        at = repo_git.run("log", "-1", "--format=%cI", since).strip()
+        lines = trigger.changed_lines(repo_git, since, head, ndf_settings.load(Path(main)).debt)
+        pulls = [{"number": p["number"], "title": p["title"]} for p in self._merged(main, base, at)]
+        return {"since": since, "lines": lines, "pulls": pulls}
+
     def _run_folder(self, main: str) -> Path:
         return places.resolve("ndf-run", Path(main))
 
@@ -129,7 +139,7 @@ class World:
             "reasons": looked["reasons"],
             "metrics": looked["metrics"],
             "wishes": [w["text"] for w in wishes],
-            "plan": {k: entry[k] for k in ("queue", "running", "stuck", "asks")},
+            "plan": {k: entry.get(k) for k in ("queue", "running", "stuck", "asks", "release_ask")},
             "issues": issues,
             "merged_pulls": merged,
             "runs": runs,

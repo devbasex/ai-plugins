@@ -31,7 +31,17 @@ def _quick_rest(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def answer(**over: Any) -> dict[str, Any]:
-    return {"close": [], "merge": [], "append": [], "queue": [], "ask": [], "release": None, "evidence": "値", **over}
+    return {
+        "close": [],
+        "merge": [],
+        "append": [],
+        "queue": [],
+        "ask": [],
+        "release": None,
+        "release_answered": False,
+        "evidence": "値",
+        **over,
+    }
 
 
 class Fake:
@@ -79,6 +89,9 @@ class Fake:
 
     def releasing(self, main: str) -> bool:
         return False
+
+    def release_scope(self, main: str) -> dict[str, Any]:
+        return {"since": "v12.2.0", "lines": 1500, "pulls": [{"number": 70, "title": "直した"}]}
 
 
 def test_済んだ_Issue_を根拠つきで閉じ_まとめて_待ち行列の先頭からスロットの数だけ流し_スロットが空くと次を流す(tmp_path: Path) -> None:
@@ -160,6 +173,35 @@ def test_中断の間は判断も起動もせず_流している_ndf_run_に止�
     assert not any(c[0] == "judge" for c in world.calls)
     assert [c for c in world.calls if c[0] == "launch"] == [("launch", 1), ("launch", 3)]  # 再開で 1 の続きを起動し、空いたスロットに 3
     assert state["repos"][MAIN]["running"] == [1, 3]
+
+
+def test_判断が_patch_なら流している_Issue_が無くなった後に_patch_で版上げを起動する(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1, 2]), answer(release="patch"), answer()], concurrency=2)
+    plan.turn(tmp_path, world, [MAIN])
+    world.states[1] = ("stopped", "検査が落ちた")
+    state = plan.turn(tmp_path, world)  # 2 を流している間に patch と判断した
+    assert not any(c[0] == "release" for c in world.calls)
+    assert (state["repos"][MAIN]["release"], state["repos"][MAIN]["release_ask"]) == ("patch", None)  # patch は問わない
+    world.calls.clear()
+    world.states[2] = ("done", None)
+    state = plan.turn(tmp_path, world)
+    assert world.calls == [("judge", ("出来事: 待ち行列が空いた",)), ("release", "patch")]
+    assert state["repos"][MAIN]["release"] is None
+
+
+@pytest.mark.parametrize("level", ["minor", "major"])
+def test_判断が_minor_major_なら版上げを起動せず質問にし_ほかの_Issue_は流し続ける(tmp_path: Path, level: str) -> None:
+    world = Fake([answer(queue=[1, 2], release=level), answer()], concurrency=1)
+    state = plan.turn(tmp_path, world, [MAIN])
+    ask = state["repos"][MAIN]["release_ask"]
+    assert (ask["level"], ask["since"], ask["lines"], ask["pulls"]) == (level, "v12.2.0", 1500, [{"number": 70, "title": "直した"}])
+    assert "#70" in ask["question"]  # 質問にバージョン種別・前のバージョンからの量・入る PR を添える
+    world.states[1] = ("done", None)
+    plan.turn(tmp_path, world)
+    world.states[2] = ("done", None)
+    state = plan.turn(tmp_path, world)
+    assert [c for c in world.calls if c[0] in ("launch", "release")] == [("launch", 1), ("launch", 2)]
+    assert state["repos"][MAIN]["release_ask"]["level"] == level  # 回答するまで質問は残る
 
 
 def _crash_in_launch(folder: Path) -> None:

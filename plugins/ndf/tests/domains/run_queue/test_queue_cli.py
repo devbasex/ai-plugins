@@ -57,3 +57,34 @@ def test_要望は休んでいる計画へ届いて次の判断で反映され_�
     assert state["metrics"]["state"] == "paused"  # 流している ndf run が無いので、すぐに中断済み
     assert [(i["name"], i["result"]) for i in state["items"]] == [("#3", "queued"), ("#1", "queued")]
     assert state["metrics"]["judgments"][-1]["reasons"] == ["出来事: 人の要望: #3 を先に"]  # 判断と根拠が記録から読める
+
+
+def test_minor_の版上げの質問が状態に出て_ask_で回答するとそのバージョン種別で版上げを起動する(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = places.prepare("ndf-queue", repo)
+    answers = [answer(queue=[1, 2], release="minor"), answer(queue=[2], release="minor", release_answered=True), answer()]
+    world = Fake(answers, concurrency=1)
+    with capsys.disabled():
+        plan.turn(folder, world, [str(repo)])
+    record.stop_dbos()
+    assert queue_cli.main(["--status"]) == 0
+    state = _last(capsys)
+    asking = [i for i in state["items"] if i["result"] == "asking"]
+    assert [(i["kind"], i["name"], i["lines"], i["pulls"]) for i in asking] == [
+        ("release", "minor", 1500, [{"number": 70, "title": "直した"}])
+    ]
+    assert [(i["name"], i["result"]) for i in state["items"] if i["kind"] == "issue"] == [("#1", "running"), ("#2", "queued")]
+    done: list[dict[str, Any]] = []
+    resting = threading.Thread(target=lambda: done.append(plan.turn(folder, world)))
+    resting.start()  # 1 を流していて 2 を流すスロットが無いので、要望が来るまで休む
+    monkeypatch.setattr(queue_cli.record, "stop_dbos", lambda: None)
+    assert queue_cli.main(["--ask", "12.3.0 で出す"]) == 0
+    resting.join(60)
+    entry = done[0]["repos"][str(repo)]
+    assert (entry["release"], entry["release_ask"]) == ("minor", None)  # 回答を受けて質問を外し、流している 1 が終わるのを待つ
+    world.calls.clear()
+    world.states[1] = ("done", None)
+    with capsys.disabled():
+        plan.turn(folder, world)
+    assert [c for c in world.calls if c[0] in ("launch", "release")] == [("release", "minor"), ("launch", 2)]

@@ -5,7 +5,7 @@
   "description": "1 つのリポジトリの状況を材料に、Issue のやる・やらない・まとめる・順番・バージョンを出すかを決めた回答（#5880）。作る・消すは ndf queue のスクリプトが行う",
   "type": "object",
   "additionalProperties": false,
-  "required": ["close", "merge", "append", "queue", "ask", "release", "evidence"],
+  "required": ["close", "merge", "append", "queue", "ask", "release", "release_answered", "evidence"],
   "properties": {
     "close": {
       "type": "array",
@@ -65,7 +65,8 @@
         }
       }
     },
-    "release": {"type": ["string", "null"], "enum": ["patch", "minor", "major", null], "description": "バージョンを出すならその幅。出さなければ null"},
+    "release": {"type": ["string", "null"], "enum": ["patch", "minor", "major", null], "description": "バージョンを出すならそのバージョン種別。出さなければ null。patch は ndf queue がそのまま出し、minor・major は人に問う（plan の release_ask）"},
+    "release_answered": {"type": "boolean", "description": "plan の release_ask（バージョンを出すかの質問）への人の回答が wishes にあれば true。release はその回答のバージョン種別（まだ出さないなら null）。回答が無ければ false"},
     "evidence": {"type": "string", "minLength": 1, "description": "順番・バージョンを出すかを決めた根拠の値"}
   }
 }

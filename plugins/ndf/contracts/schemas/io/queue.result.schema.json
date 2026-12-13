@@ -24,16 +24,19 @@
     },
     "items": {
       "type": "array",
-      "description": "--status: 計画にある Issue。tmux で動かし始めたとき（--detach）はそのセッション",
+      "description": "--status: 計画にある Issue と、人に問うているバージョンを出す判断（release）。tmux で動かし始めたとき（--detach）はそのセッション",
       "items": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "kind": {"enum": ["issue", "session"]},
-          "name": {"type": "string", "description": "Issue の番号（#<番号>）かセッションの名前"},
+          "kind": {"enum": ["issue", "release", "session"]},
+          "name": {"type": "string", "description": "Issue の番号（#<番号>）・バージョン種別（minor・major）・セッションの名前"},
           "repo": {"type": "string", "description": "リポジトリのメインディレクトリ"},
           "result": {"type": "string", "enum": ["running", "queued", "stuck", "asking", "started"], "description": "流している・待ち行列にある・止まって判断を待つ・人に問うている・tmux で動かし始めた"},
           "reason": {"type": ["string", "null"], "description": "停止理由か、人に問うている内容"},
+          "since": {"type": ["string", "null"], "description": "release: 前のバージョン（タグ。無ければ最初のコミット）。測れなければ null"},
+          "lines": {"type": ["integer", "null"], "description": "release: 前のバージョンからの変更の量（行）。測れなければ null"},
+          "pulls": {"type": "array", "description": "release: 前のバージョンから入る PR（number・title）"},
           "server": {"type": "string"},
           "session": {"type": "string"},
           "attach": {"type": "string", "description": "セッションにつなぐコマンド"}
