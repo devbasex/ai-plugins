@@ -1,0 +1,188 @@
+"""`ndf run` の記録: Issue ごとの流れを耐久ワークフロー（DBOS）で流し、記録はその中に残す（#5858）。
+
+記録の DB は `.ndf/run/dbos.sqlite`（WAL）。Issue ごとの実行の ID は `run-issue-<番号>-<回>`。
+
+- 工程は耐久ステップ（`act`）で行い、出力は工程の後の記録（PR の番号・費用・承認の回答・工程の時刻・直した回数）と失敗。
+  回復では済んだ工程を流さず、出力から記録を戻す
+- 記録を変えるたびに、実行のイベント `data` へ今の記録を書く。読み出し（`--report`・状態・マージの順番）はこれを読む
+- 同じコマンドを打つと、途中で落ちた（`PENDING`）実行は同じ ID と記録した入力で流し直す（DBOS が済んだステップを飛ばす）。
+  止まり・承認待ちで終えた実行の後は、最後の記録を入力に次の回を始める。`ERROR` で終えた実行は失敗したステップから fork で流し直す
+- DBOS の実行者はプロセスごとに分け、起動のときに別のプロセスの途中の実行を拾わない（拾うのは同じコマンドを打ったとき）
+- 記録の DB の混雑（`StoreBusy`）だけは、耐久ステップの中でリトライする
+- 読むだけの操作は DBOS を起動せず、書き込みの排他も取らない（WAL の読み手は書き手を待たない）
+"""
+
+from __future__ import annotations
+
+import copy
+import os
+import re
+import sqlite3
+import threading
+import uuid
+from collections.abc import Callable, Iterable
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, NamedTuple, Optional, Protocol
+
+from ndf.core import durable, durable_calls, durable_locks
+
+FILE = "dbos.sqlite"
+EVENT = "data"
+# DBOS のアプリの名前を決める実行のキーと、実行の ID の頭
+RUN_KEY = "run-issues"
+PREFIX = "run-issue-"
+_ID = re.compile(rf"^{PREFIX}(\d+)-(\d+)$")
+
+
+class Job(Protocol):
+    """記録を持つ作業（`flow.Job`）。`save` は記録を変えてイベントへ書く。"""
+
+    number: int
+    folder: Path
+    data: dict[str, Any]
+
+    def save(self, **values: Any) -> None: ...
+
+
+Body = Callable[[Any], None]
+# 流れている実行の ID → 作業と流す本体（耐久ワークフローの中で引く。入力に載せられない外の操作を持つため）
+_bodies: dict[str, tuple[Job, Optional[Body]]] = {}
+_opened: Optional[Path] = None
+_lock = threading.Lock()
+
+
+class Last(NamedTuple):
+    """Issue の最後の実行。`turn` は何回目の実行か、`data` はそのイベントの記録（無ければ None）。"""
+
+    workflow_id: str
+    status: str
+    turn: int
+    data: Optional[dict[str, Any]]
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def database_url(folder: Path) -> str:
+    return durable_locks.sqlite_url(folder / FILE)
+
+
+def _launch_for(folder: Path) -> None:
+    """このプロセスで DBOS を `folder` の記録の DB で起動する（起動済みなら何もしない。別の DB なら閉じて起動し直す）。"""
+    global _opened
+    with _lock:
+        if _opened == folder:
+            return
+        stop_dbos()
+        folder.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(folder / FILE)) as conn:
+            conn.execute("PRAGMA journal_mode=WAL")  # 読み手が書き手を待たない
+        executor = f"{durable.run_name(RUN_KEY)}-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+        durable.launch(database_url(folder), RUN_KEY, executor=executor)
+        _opened = folder
+
+
+def stop_dbos() -> None:
+    """起動した DBOS を閉じる（走っている実行が記録を終えるのを待つ）。起動していなければ何もしない。"""
+    global _opened
+    if _opened is not None:
+        _opened = None
+        durable.shutdown()
+
+
+def _issue_and_turn(workflow_id: str) -> Optional[tuple[int, int]]:
+    """実行の ID の Issue の番号と回。形が違えば None。"""
+    found = _ID.match(workflow_id)
+    return (int(found[1]), int(found[2])) if found else None
+
+
+def _latest_runs(folder: Path, numbers: Optional[Iterable[int]] = None) -> dict[int, Last]:
+    """Issue ごとの最後の実行。`numbers` を渡せばその Issue だけ。記録の DB が無ければ空。書き込みの排他を取らない。"""
+    prefixes = [PREFIX] if numbers is None else [f"{PREFIX}{n}-" for n in numbers]
+    if not prefixes or not (folder / FILE).is_file():
+        return {}
+    with durable.records_reader(database_url(folder)) as client:
+        latest: dict[int, tuple[int, Any]] = {}
+        for row in client.list_workflows(workflow_id_prefix=prefixes, load_input=False, load_output=False):
+            got = _issue_and_turn(row.workflow_id)
+            if got is not None and (got[0] not in latest or got[1] > latest[got[0]][0]):
+                latest[got[0]] = (got[1], row)
+        return {
+            number: Last(row.workflow_id, row.status, turn, client.get_event(row.workflow_id, EVENT, timeout_seconds=0))
+            for number, (turn, row) in latest.items()
+        }
+
+
+def read(folder: Path, number: int) -> Optional[dict[str, Any]]:
+    """Issue の今の記録。実行が無ければ None。"""
+    got = _latest_runs(folder, [number]).get(number)
+    return got.data if got is not None else None
+
+
+def read_all(folder: Path) -> dict[int, dict[str, Any]]:
+    """記録のある Issue の今の記録（番号 → 記録）。"""
+    return {n: got.data for n, got in sorted(_latest_runs(folder).items()) if got.data}
+
+
+def write_event(data: dict[str, Any]) -> None:
+    """耐久ワークフローの中なら、今の記録を実行のイベントへ書く。外（実行を始める前の回答など）では何もしない。"""
+    if durable.current_id() is not None:
+        durable_calls.set_event(EVENT, data)
+
+
+def run_turn(job: Job, body: Optional[Body]) -> None:
+    """`job` の続きを耐久ワークフローで流し、終えた記録を `job.data` に戻す。`body` が None なら今の記録を残すだけ。
+
+    途中で落ちた実行は同じ ID と記録した入力で流し直し、`ERROR` で終えた実行は失敗したステップから fork で流し直す。
+    ほかは最後の記録（`job.data`）を入力に次の回を始める。実行が例外で終われば、記録を止まりにして返る（例外を上げない）。"""
+    _launch_for(job.folder)
+    last = _latest_runs(job.folder, [job.number]).get(job.number)
+    workflow_id = f"{PREFIX}{job.number}-{1 if last is None else last.turn + 1}"
+    target = last.workflow_id if last is not None and last.status in durable.WAITING else workflow_id
+    _bodies[target] = (job, body)
+    try:
+        if target != workflow_id:
+            job.data = durable_calls.resume_unfinished(target)
+        elif last is not None and last.status == "ERROR" and (failed := durable.failure(last.workflow_id)) is not None:
+            job.data = durable.fork(last.workflow_id, failed.function_id or 1, workflow_id)
+        else:
+            job.data = durable.start(issue_workflow, workflow_id, job.number, job.data)
+    except Exception as exc:  # noqa: BLE001 ファイル: 記録の DB と DBOS のどの失敗でも、止まるのはこの Issue だけにする。次の実行が fork で流し直す
+        job.data.update(status="stopped", reason=f"記録の実行が失敗した: {type(exc).__name__}: {exc}")
+    finally:
+        _bodies.pop(target, None)
+
+
+@durable.workflow
+def issue_workflow(number: int, data: dict[str, Any]) -> dict[str, Any]:
+    """1 つの Issue の 1 回の実行。入力は前の回の最後の記録、出力はこの回の最後の記録。"""
+    job, body = _bodies[str(durable.current_id())]
+    job.data = copy.deepcopy(data)
+    job.save()
+    if body is not None:
+        body(job)
+    return job.data
+
+
+@durable.retrying_step(durable_locks.StoreBusy.kind)
+def act(job: Job, name: str, call: Callable[[], Any]) -> dict[str, Any]:
+    """工程 `name` を行う耐久ステップ。始まりと終わりの時刻・通ったかを記録の `times` へ足す。
+
+    出力は工程の後の記録（`data`）・工程の値（`value`）・失敗（`error`）。混雑（`StoreBusy`）だけは外へ出してリトライさせる。"""
+    entry: dict[str, Any] = {"step": name, "start": now(), "end": None, "ok": False}
+    job.data["times"].append(entry)
+    job.save()
+    value, error = None, None
+    try:
+        value = call()
+        entry["ok"] = True
+    except durable_locks.StoreBusy:
+        raise
+    except Exception as exc:  # noqa: BLE001 外部コマンド: 工程の失敗は記録に残し、流れ（flow）が出力から読み戻して扱う
+        error = exc
+    entry["end"] = now()
+    job.save()
+    return {"data": job.data, "value": value, "error": error}

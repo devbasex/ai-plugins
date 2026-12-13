@@ -133,7 +133,7 @@ LOG_LEVEL = "WARNING"
 FORMAT = 1
 # 耐久ワークフローの関数（`@durable.workflow` を付けた src の関数）のソースの sha256。
 # 関数を変えたら、FORMAT を上げるか、呼び出しの順が変わらないと判断してこの値だけを書き直す
-FORMAT_SOURCE_HASH = "ee0151f8946843782431f1332cebaf946d97d8e3b6e3ac4d6ea2be170232bc3f"
+FORMAT_SOURCE_HASH = "da59f599a6da1e1df88cac0e5431f59fa70ac1506a82bf09e0d395cc8ec53209"
 # チェックアウトの保存先の `format.json` の番号（docs/specifications/ndf-rebuild.md の決定 85）
 STORE_FORMAT = 2
 # キーの名前の接頭辞。名前の形を決めるだけで、URL の片付けの絞り込みには使わない（絞るのは実行の一覧）
@@ -777,8 +777,8 @@ def _backup_before_migration(path: Path, now: datetime) -> Path | None:
 
 
 @contextmanager
-def _client(database_url: str) -> Iterator[DBOSClient]:
-    """DBOS を起動せずに記録を扱うクライアントを作り、抜けるときに破棄する。
+def records_reader(database_url: str) -> Iterator[DBOSClient]:
+    """DBOS を起動せずに記録を扱うクライアントを作り、抜けるときに破棄する。読むだけなら書き込みのロックを取らない（#5858）。
 
     接続が切れたら待たずに例外にする（DBOS の既定は戻るまで待ち続け、片付けが `maint.lock` とキーのロックを持ったまま止まる）。
     """
@@ -797,7 +797,7 @@ def _records(
 
     DBOS の絞り込みはオーナーの無い（`application_name` が NULL の）行も返すため、`names` を渡したときは除く。
     """
-    with _client(database_url) as client:
+    with records_reader(database_url) as client:
         found = client.list_workflows(application_name=names, status=statuses, workflow_ids=ids, load_input=False, load_output=False)
     return [
         RunRecord(
@@ -823,7 +823,7 @@ def workflows(database_url: str, run_key: str | None = None, ids: list[str] | No
 
 def _delete_workflows(database_url: str, ids: list[str]) -> None:
     """集めた ID をすべて並べて消す。`delete_children` には頼らない（I8）。"""
-    with _client(database_url) as client:
+    with records_reader(database_url) as client:
         client.delete_workflows(ids, delete_children=False)
 
 
@@ -877,7 +877,7 @@ def pending(root_or_url: Path | str) -> list[RunRecord]:
 # --- 起動と停止 -------------------------------------------------------------------------
 
 
-def launch(database_url: str, run_key: str, revision: int = 0) -> None:
+def launch(database_url: str, run_key: str, revision: int = 0, executor: str | None = None) -> None:
     """DBOS を実行のキーの名前と形の番号のバージョンで起動し、
     同じキーの途中の耐久ワークフローを回復する（docs/specifications/ndf-rebuild.md の決定 81・84）。
 
@@ -887,6 +887,7 @@ def launch(database_url: str, run_key: str, revision: int = 0) -> None:
     URL のときは先に実行の一覧 `ndf_runs` へキーを書き、書けなければ起動しない。DBOS の接続に keepalive を付ける（B11）。
     記録へ書く値は `_RedactingSerializer` が秘密を伏せてから書く（B8）。
     耐久ワークフローと耐久ステップの関数は、呼ぶ前に定義しておく（回復が名前で引くため）。
+    `executor` は DBOS の実行者の名前（起動のときの回復は同じ実行者の実行だけを拾う）。
     """
     _load()
     now = datetime.now(UTC)
@@ -895,7 +896,7 @@ def launch(database_url: str, run_key: str, revision: int = 0) -> None:
     config: DBOSConfig = {
         "name": name,
         "system_database_url": database_url,
-        "executor_id": name,
+        "executor_id": executor or name,
         "application_version": app_version(run_key, revision),
         "log_level": LOG_LEVEL,
         "serializer": _serializer(),
@@ -985,5 +986,5 @@ def cancel_before_launch(database_url: str, workflow_id: str) -> None:
 
     `launch` の前に呼ぶ。起動した後に取り消しても、回復で流れ始めた耐久ステップは止まらない。
     """
-    with _client(database_url) as client:
+    with records_reader(database_url) as client:
         client.cancel_workflow(workflow_id, cancel_children=True)

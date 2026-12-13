@@ -103,6 +103,18 @@ class StoreInUse(StoreStopped):
     kind = "store_in_use"
 
 
+class StoreBusy(StoreStopped):
+    """記録の DB（SQLite）の書き込みの待ちが busy_timeout を超えた。耐久ステップはこの種類だけをリトライする（#5550・#5858）。"""
+
+    kind = "store_busy"
+
+
+def is_busy(exc: BaseException) -> bool:
+    """SQLite の取り合い（`database is locked`・`database is busy`）で落ちた例外か。"""
+    text = str(exc).lower()
+    return "database is locked" in text or "database is busy" in text
+
+
 T = TypeVar("T")
 
 

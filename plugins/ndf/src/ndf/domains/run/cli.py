@@ -5,15 +5,15 @@
     ndf run --status [<Issue の番号>...]
 
 始めに Issue ごとにモードを決め、その工程の定義で進める（初期開発のフェーズなら prototype、ほかは AI が hotfix・light・standard・strict から選ぶ）。
-途中で止まっても、同じコマンドをもう一度実行すれば続きから進む。
+途中で止まっても落ちても、同じコマンドをもう一度実行すれば続きから進む（記録は耐久ワークフロー。`record`）。
 AI が満たせなかった受け入れ条件を返すと、PR はマージしても Issue は閉じず、結果の `items` は `partial` で残りを `unmet` に出す（#5834）。
 承認の工程（standard・strict の設計の承認と、運用中のフェーズの本番へのマージの承認）では止まり、結果の `items` の `approval` に
 何を承認するかと読む材料を返す。利用者が回答した後にだけ `--approve`（却下なら `--reject <理由>`）を添えて実行し直すと、回答を記録に残して続きから進む。
 運用中のフェーズで `merge_base_branch` の版上げの PR は、マージの前に承認で止まり、材料を結果の `metrics.release.approval` に返す。
 利用者が承認した後にだけ、Issue の番号を省いた `--release <幅> --approve` で続きから進む（#5851）。途中の進みは標準エラーに 1 行ずつ、結果は最後に結果 JSON で出す。
 始めに毎回、マージ・クローズの後に残ったブランチ・worktree・退避先を片付ける（`ndf worktree sweep` と同じ。残して知らせるものは `warnings`）。
-`--report` は何も進めず、記録から Issue ごとの着手からマージまでの時間・工程ごとの時間・費用・直した回数と、手戻り率（マージした PR のうち原因の PR を書いたものの割合）を集計して出す（端末なら表）。
-`--status` は何も進めず、AI も呼ばずに、記録から Issue ごとの進み具合（状態・今の工程・停止理由・PR・費用・時刻）を出す。流している途中に別のプロセスから打てる（#5864）。
+`--report` は何も進めず、書き込みの排他を取らずに記録から Issue ごとの着手からマージまでの時間・工程ごとの時間・費用・直した回数と、手戻り率（マージした PR のうち原因の PR を書いたものの割合）を集計して出す（端末なら表）。
+`--status` は何も進めず、AI も呼ばず、書き込みの排他も取らずに、記録から Issue ごとの進み具合（状態・今の工程・停止理由・PR・費用・時刻）を出す。流している途中に別のプロセスから打てる（#5864）。
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ from ndf import cli
 from ndf.adapters import git, github
 from ndf.contracts import result
 from ndf.core import places
-from ndf.domains.run import flow, report, steps
+from ndf.domains.run import flow, record, report, steps
 from ndf.domains.run.outside import Outside
 from ndf.domains.worktree import sweep
 
@@ -118,6 +118,7 @@ def _release(level: str, main: Path, jobs: list[flow.Job], approve: bool = False
     out = importlib.import_module("ndf.domains.run.release").release(level, main, rows, approve)
     for job in jobs:
         job.save(released=True)
+        flow.keep(job)
     return out
 
 
@@ -136,6 +137,13 @@ def _progress(numbers: list[int], main: Path) -> int:
 
 
 def main(argv: list[str]) -> int:
+    try:
+        return _main_body(argv)
+    finally:
+        record.stop_dbos()  # 記録の DB を閉じる（走っている実行が記録を終えるのを待つ）
+
+
+def _main_body(argv: list[str]) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
     if args.status or args.report:
