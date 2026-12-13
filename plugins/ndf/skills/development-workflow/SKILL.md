@@ -18,10 +18,10 @@ description: "Classify a change into 5 workflow modes and route it to the requir
 **`.ndf/project.json` の `phase` が `initial` のリポジトリでは、この Skill は「Issue の番号を決めて `ndf run` を打ち、結果を報告する」だけで終わる。ここで読み終えてよい（以降のセクションは初期開発でないリポジトリの流れ）。** モード判定・承認ゲート・フェーズごとのプランは使わない。工程はスクリプトが最後まで進める。
 
 ```bash
-ndf run 5741 5742 --lanes 5 --release patch   # Issue ごとに 作業場所 → コード → 検査 → PR → CI とマージ → 片付け
+ndf run 5741 5742 --concurrency 5 --release patch   # Issue ごとに 作業場所 → コード → 検査 → PR → CI とマージ → 片付け
 ```
 
-- 形は `ndf run <Issue の番号>... [--lanes 5] [--release patch|minor|major]`。止まったら同じコマンドを実行すると続きから進む。結果は JSON と読める文で、Issue ごとのマージした PR か、止まった工程と理由が返る。Issue 無しの `ndf run --release <幅>` はバージョンを上げて出すだけを行う
+- 形は `ndf run <Issue の番号>... [--concurrency 5] [--release patch|minor|major]`。止まったら同じコマンドを実行すると続きから進む。結果は JSON と読める文で、Issue ごとのマージした PR か、止まった工程と理由が返る。Issue 無しの `ndf run --release <幅>` はバージョンを上げて出すだけを行う
 - リクエストが Issue になっていなければ、要点だけの短い Issue を起票してから打つ
 - 長く動くので Bash の `run_in_background` で打ち、完了の通知を待つ。待つ間に別の作業を進めてよい
 - 止まった Issue があれば、理由を利用者に伝え、直せるものは直してもう一度実行する

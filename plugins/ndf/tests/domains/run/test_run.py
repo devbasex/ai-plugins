@@ -435,6 +435,24 @@ def test_サブコマンドは始めに片付けてから進め_結果_JSON_で_
     assert dirty.exists() and any(str(dirty) in w and "未コミットの変更" in w for w in out["warnings"])
 
 
+def test_concurrency_の数だけ_Issue_を同時に進め_lanes_は断る(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+
+    from ndf.domains.run import cli as run_cli
+
+    args = run_cli._parser().parse_args(["7", "8", "--concurrency", "2"])
+    assert (args.issues, args.concurrency) == ([7, 8], 2)
+    with pytest.raises(SystemExit):
+        run_cli._parser().parse_args(["7", "--lanes", "2"])
+    met = threading.Barrier(2, timeout=10)  # 2 件が同時に動いていなければ待ちが切れて失敗する
+    reached: list[int] = []
+    monkeypatch.setattr(run_cli, "Outside", lambda main, name, tools: Fake(main))
+    monkeypatch.setattr(run_cli.git.Git, "remote_repo", lambda self: "o/r")
+    monkeypatch.setattr(run_cli.flow, "run", lambda job, *_: (met.wait(), reached.append(job.number)))
+    run_cli._run_all(args.issues, args.concurrency, repo)
+    assert sorted(reached) == [7, 8]
+
+
 def test_サブコマンドは承認で止まって材料を返し_approve_で続きから進む(
     repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -3,7 +3,7 @@
 `ndf run` に Issue の番号を渡したときに、利用者の端末に何が出るかを示す。Issue の番号・PR の番号・費用・パスは例である。中の動きは [自動開発の詳細設計書](../detail/run.md) にある。
 
 ```text
-ndf run <Issue の番号>... [--lanes <数>] [--release <patch|minor|major>] [--approve | --reject <理由>]
+ndf run <Issue の番号>... [--concurrency <数>] [--release <patch|minor|major>] [--approve | --reject <理由>]
 ndf run --report [<Issue の番号>...]
 ```
 
