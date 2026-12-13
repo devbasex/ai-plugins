@@ -34,6 +34,7 @@ class Hub:
         self.conclusion = "success"
         self.runs: list[dict] = []
         self.cd = True
+        self.issues: list[dict] = []
 
     def add_pr(self, version: str, merged: bool) -> github.Pull:
         pr = github.Pull(len(self.prs) + 9, "open", merged, "a" * 40, f"release/v{version}", "main", "", "clean", "t", "OWNER", "b" * 40)
@@ -41,6 +42,9 @@ class Hub:
         return pr
 
     def rest(self, method: str, path: str, payload: dict | None = None) -> dict:
+        if method == "POST" and path.endswith("/issues"):
+            self.issues.append({**(payload or {}), "html_url": f"https://example.invalid/issues/{len(self.issues) + 1}"})
+            return self.issues[-1]
         if method == "POST":
             self.created.append(payload or {})
             return {"number": self.add_pr(payload["head"].removeprefix("release/v"), merged=False).number}
@@ -48,6 +52,9 @@ class Hub:
         if tag not in self.released:
             raise github.GitHubError("Not Found", 404)
         return {"html_url": f"https://example.invalid/{tag}"}
+
+    def pages(self, _path: str, _query: dict) -> list[dict]:
+        return self.issues
 
     def pulls_by_head(self, branches: list[str]) -> dict[str, list[github.Pull]]:
         return {b: [p for p in self.prs if p.head_ref == b] for b in branches}
@@ -79,7 +86,9 @@ class Hub:
     def merge(self, number: int, expect_head: str) -> MergeOutcome:
         self.merges.append(number)
         pr = self.pull(number)
-        self.prs[self.prs.index(pr)] = pr._replace(merged=True)
+        # マージキューの代わりに、版上げの PR は送り先の main の先頭へ入ったことにする
+        merged = git_sandbox.sh(self.origin, "rev-parse", "main").strip()
+        self.prs[self.prs.index(pr)] = pr._replace(merged=True, merge_sha=merged)
         if self.cd:
             self.released.add(f"sample--v{pr.head_ref.removeprefix('release/v')}")
         return MergeOutcome(False, MERGE_QUEUE_PENDING, "", expect_head)
@@ -128,7 +137,9 @@ def made(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
 
 def test_version_is_written_and_released(made: SimpleNamespace) -> None:
     got = run_release.release("major", made.work)
-    assert got == {"version": "2.0.0", "pr": "https://github.com/o/r/pull/9", "release": "https://example.invalid/sample--v2.0.0"}
+    want = {"version": "2.0.0", "pr": "https://github.com/o/r/pull/9", "release": "https://example.invalid/sample--v2.0.0"}
+    assert {k: got[k] for k in want} == want
+    assert got["debt"]["exceeded"] == [] and made.hub.issues == []  # 量を超えなければ起票しない
     assert json.loads(git_sandbox.sh(made.origin, "show", f"release/v2.0.0:{PLUGIN}"))["version"] == "2.0.0"
     body = made.hub.created[0]["body"]
     assert "速くなる（#5）" in body
@@ -214,3 +225,26 @@ def test_merge_base_branch_bumps_on_base_and_targets_production(made: SimpleName
     assert "（#6）" in asked["body"] and "（#5）" not in asked["body"]  # main に入った #5 は出し済み
     develop = git_sandbox.sh(made.origin, "rev-parse", "develop").strip()
     assert git_sandbox.sh(made.origin, "rev-parse", "release/v1.2.4^").strip() == develop
+
+
+def test_debt_over_the_limit_files_one_refactoring_issue(made: SimpleNamespace) -> None:
+    """前のバージョンから増えたコードが量を超えたら、測った値と集中したファイルを載せた Issue を 1 件だけ起票する（#5800）。"""
+    _write(made.work, ".ndf/release.json", {"version": 1, "debt": {"paths": ["src"], "max_net_lines": 10, "block_lines": 3}})
+    code = "".join(f"value_{i} = {i}\n" for i in range(4))
+    (made.work / "src").mkdir()
+    (made.work / "src/a.py").write_text(code * 2 + "".join(f"x{i} = 1\n" for i in range(10)), encoding="utf-8")
+    (made.work / "src/tests").mkdir()
+    (made.work / "src/tests/test_a.py").write_text("t = 1\n" * 50, encoding="utf-8")  # テストは数えない
+    git_sandbox.sh(made.work, "add", "-A")
+    git_sandbox.sh(made.work, "commit", "-q", "-m", "Merge pull request #6 from o/more")
+    git_sandbox.sh(made.work, "push", "-q", "origin", "main")
+    got = run_release.release("patch", made.work)["debt"]
+    assert got["net_lines"] == 18 and got["duplicates"] > 0
+    assert got["hot"] == [("src/a.py", 1)]
+    (issue,) = made.hub.issues
+    assert got["issue"] == issue["html_url"]
+    assert issue["title"] == "リファクタリング: sample v1.2.4 までに溜まった量と集中を返す"
+    assert "+18" in issue["body"] and "`src/a.py`: 1 本の PR" in issue["body"] and "v1.2.4" in issue["body"]
+    # 同じバージョンで 2 件は作らない
+    assert run_release.debt.file_issue(made.hub, issue["title"], "", "") == issue["html_url"]
+    assert len(made.hub.issues) == 1
