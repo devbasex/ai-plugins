@@ -4,7 +4,22 @@
   "title": "上限の設定の方針 1 つ",
   "description": "contracts/limits/<方針の名前>.json の形（説明と値）。ファイル名（拡張子 .json を除く）が方針の名前で、名前の形は $defs の name。同じキーの重なりは読み手（ndf.contracts.limits）が断る",
   "$defs": {
-    "name": {"type": "string", "pattern": "^[a-z][a-z0-9-]*(\\.[a-z0-9][a-z0-9-]*)+$"}
+    "name": {"type": "string", "pattern": "^[a-z][a-z0-9-]*(\\.[a-z0-9][a-z0-9-]*)+$"},
+    "endpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entrypoints", "ancestors", "cli_exe", "script_hosts", "flags", "keys", "env_names"],
+      "description": "送信先が同じかの確かめの値（hook.stop-wait.judge）。contains は、欠けると違う送信先を見落とす値（足してよいが外せない）",
+      "properties": {
+        "entrypoints": {"type": "array", "items": {"type": "string"}},
+        "ancestors": {"type": "integer", "minimum": 1},
+        "cli_exe": {"type": "array", "items": {"type": "string", "pattern": "^[^?\\[\\]]*/claude/versions/[^/?\\[\\]]+$"}, "description": "Claude Code の実行ファイルのパターン。導入先のディレクトリ /claude/versions/ を字のとおりに持つものだけ"},
+        "script_hosts": {"type": "array", "items": {"type": "string", "minLength": 1}, "allOf": [{"contains": {"const": "node*"}}]},
+        "flags": {"type": "array", "items": {"type": "string", "minLength": 1}, "allOf": [{"contains": {"const": "--settings"}}, {"contains": {"const": "--setting-sources"}}]},
+        "keys": {"type": "array", "items": {"type": "string", "minLength": 1}, "allOf": [{"contains": {"const": "awsAuthRefresh"}}, {"contains": {"const": "awsCredentialExport"}}, {"contains": {"const": "gcpAuthRefresh"}}]},
+        "env_names": {"type": "array", "items": {"type": "string", "minLength": 1}, "allOf": [{"contains": {"const": "ANTHROPIC_"}}, {"contains": {"const": "CLAUDE_CODE_USE_"}}, {"contains": {"const": "CLAUDE_CODE_SKIP_"}}, {"contains": {"const": "CLAUDE_CONFIG_DIR"}}, {"contains": {"const": "CLAUDE_CODE_OAUTH_TOKEN"}}, {"contains": {"const": "CLAUDE_CODE_OAUTH_SCOPES"}}, {"contains": {"const": "AWS_"}}, {"contains": {"const": "GOOGLE_"}}, {"contains": {"const": "CLOUD_ML_"}}, {"contains": {"const": "VERTEX_"}}, {"contains": {"const": "HTTPS_PROXY"}}, {"contains": {"const": "HTTP_PROXY"}}, {"contains": {"const": "ALL_PROXY"}}, {"contains": {"const": "NO_PROXY"}}, {"contains": {"const": "https_proxy"}}, {"contains": {"const": "http_proxy"}}, {"contains": {"const": "all_proxy"}}, {"contains": {"const": "no_proxy"}}, {"contains": {"const": "NODE_EXTRA_CA_CERTS"}}]}
+      }
+    }
   },
   "type": "object",
   "additionalProperties": false,
@@ -41,6 +56,11 @@
     "lock": {"type": "number", "minimum": 0, "description": "ロックを待つ上限の秒"},
     "gate": {"type": "number", "minimum": 0, "description": "関所の hook の timeout の秒"},
     "first": {"type": "number", "minimum": 0, "description": "最初の払い出しを待つ上限の秒"},
+    "model": {"type": "string", "minLength": 1, "description": "判定に使うモデルの名前（hook.stop-wait.judge）"},
+    "runtimes": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "description": "判定する（モデルを呼ぶ）ランタイム。seconds を締め切り − 余白と比べるのもこのランタイムの予算だけ（hook.stop-wait.judge）"},
+    "max_chars": {"type": "integer", "minimum": 1, "description": "判定へ渡す本文の上限の字数（hook.stop-wait.judge）"},
+    "rest_seconds": {"type": "number", "minimum": 0, "description": "起動が失敗した後に休む秒（hook.stop-wait.judge）"},
+    "lock_seconds": {"type": "number", "minimum": 0, "description": "休みのマーカーのロックを待つ上限の秒（hook.stop-wait.judge）"},
     "answer_seconds": {"type": "number", "minimum": 0, "description": "ndf relay answer が、ラッパーが回答の 1 行を会話へ入力した結果を待つ上限の秒（relay.lanes-ask）"},
     "retry_seconds": {"type": "number", "exclusiveMinimum": 0, "description": "レーンの質問を計画のリクエストへ載せられなかったときの、最初の打ち直しまでの秒。失敗のたびに 2 倍にする（relay.lanes-ask）"},
     "retry_max_seconds": {"type": "number", "exclusiveMinimum": 0, "description": "レーンの質問の打ち直しの間隔の頭打ちの秒（relay.lanes-ask）"},
@@ -59,6 +79,10 @@
     "pages": {"type": "integer", "minimum": 1, "description": "観測の 1 周で読むリポジトリごとの PR の一覧のページ数の上限（parallel-run.touches）"},
     "skew": {"type": "number", "minimum": 0, "description": "手元の時計と相手の時計のずれの幅の秒（parallel-run.touches）"},
     "peer_wait": {"type": "number", "minimum": 0, "description": "ほかの保存先の DB を 1 回開いて読むのに待つ秒（parallel-run.touches）"},
+    "rounds": {"type": "integer", "minimum": 1, "description": "判定の例を打つ周の数（hook.stop-wait.judge）"},
+    "rest_failures": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "休みのマーカーを書く判定の失敗の種類（hook.stop-wait.judge）"},
+    "auth_markers": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "認証の失敗と読む本文の文字列（hook.stop-wait.judge）"},
+    "endpoint": {"$ref": "#/$defs/endpoint"},
     "ratios": {
       "type": "object",
       "minProperties": 1,

@@ -1,6 +1,6 @@
 {
   "env": {
-    "NDF_HOOK_OFF": "stop-wait,script-chain,read-repeat,full-test,merge-production,main-dir-write"
+    "NDF_HOOK_OFF": "script-chain,read-repeat,full-test,merge-production,main-dir-write"
   },
   "enabledPlugins": {}
 }

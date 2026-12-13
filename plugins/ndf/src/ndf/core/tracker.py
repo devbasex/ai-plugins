@@ -45,6 +45,7 @@ class RedmineConfig:
     project: str
     statuses: Mapping[str, int]
     branch_prefix: str
+    include_subprojects: bool = False
 
 
 def _project_doc(main: Path) -> Any:
@@ -112,7 +113,10 @@ def redmine_config(main: Path, env: Mapping[str, str]) -> RedmineConfig:
     for own in _ndf_prefixes():
         if prefix.startswith(own) or own.startswith(prefix):
             raise ConfigError(f"issues.redmine.branch_prefix {prefix!r} は NDF の接頭辞 {own!r} と重なる")
-    return RedmineConfig(url, url is not None, endpoint, project, statuses, prefix)
+    include = raw["include_subprojects"] if "include_subprojects" in raw else False
+    if not isinstance(include, bool):
+        raise ConfigError(f"issues.redmine.include_subprojects は true か false で書く: {include!r}")
+    return RedmineConfig(url, url is not None, endpoint, project, statuses, prefix, include)
 
 
 def endpoint_of(url: str) -> str:

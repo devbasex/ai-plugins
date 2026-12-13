@@ -10,6 +10,7 @@ from typing import Any, NamedTuple, Optional, Sequence
 
 from ndf import contracts, process_group
 from ndf.adapters import ci, claude, github, github_merge
+from ndf.domains.project import measure_ci
 
 ANSWER_SCHEMA = "workflow/run/answer.schema.json"
 SYSTEM = "あなたは、渡された作業場所の中だけでコードを書く開発者です。頼まれたことだけを行い、決められた JSON で返します。"
@@ -33,12 +34,18 @@ class Answer(NamedTuple):
     summary: str
     title: str
     usd: float
+    unmet: tuple[str, ...] = ()  # 満たせなかった受け入れ条件。空でなければ Issue を閉じない
 
 
 class Mode(NamedTuple):
     mode: str
     files: list[str]
     reason: str
+    usd: float
+
+
+class Review(NamedTuple):
+    findings: list[dict[str, Any]]
     usd: float
 
 
@@ -57,12 +64,17 @@ class Outside:
         answer, usd = self._call(prompt, worktree, seconds, ANSWER_SCHEMA, self.tools)
         if answer["blocked"]:
             raise Failed(f"AI が進められないと返した: {answer['blocked']}")
-        return Answer(answer["summary"], answer["pr_title"], usd)
+        return Answer(answer["summary"], answer["pr_title"], usd, tuple(answer["unmet"]))
 
     def pick_mode(self, prompt: str, cwd: Path, step: Mapping[str, Any], schema: str) -> Mode:
         """モードを決める工程の定義 `step` の Tool と時間の上限、回答の形 `schema` で、AI にモードを 1 つ選ばせる。"""
         answer, usd = self._call(prompt, cwd, step["seconds"], schema, step["tools"])
         return Mode(answer["mode"], answer["files"], answer["reason"], usd)
+
+    def review(self, prompt: str, cwd: Path, step: Mapping[str, Any], schema: str) -> Review:
+        """レビューの工程の定義 `step` の Tool と時間の上限、回答の形 `schema` で、AI に差分の指摘を返させる。"""
+        answer, usd = self._call(prompt, cwd, step["seconds"], schema, step["tools"])
+        return Review(answer["findings"], usd)
 
     def _call(self, prompt: str, cwd: Path, seconds: float, schema_name: str, tools: str) -> tuple[dict[str, Any], float]:
         schema = dict(contracts.load_schema(schema_name))
@@ -136,6 +148,26 @@ class Outside:
             if not outcome.merged and outcome.kind != github_merge.MERGE_QUEUE_PENDING:
                 raise Failed(f"#{pr} をマージできない: {outcome.detail}")
         self._await_queue(hub, pr, seconds, interval)
+
+    def required_checks(self, branch: str) -> list[str]:
+        """ブランチ `branch` の保護の規則が求める必須のチェックの名前。"""
+        return measure_ci.required_contexts(self._hub().branch_rules(branch))
+
+    def await_deploy(self, workflow: str, branch: str, pr: int, seconds: float, interval: float) -> str:
+        """PR `pr` を `branch` へマージしたコミットの push で起動した workflow `workflow` が終わるまで待ち、通った実行の URL を返す。
+
+        落ちた・時間の上限までに終わらなければ `Failed`（同じコマンドを実行し直すと、待ちから続ける）。"""
+        hub = self._hub()
+        commit, deadline = hub.pull(pr).merge_sha, time.monotonic() + seconds
+        while True:
+            runs = hub.workflow_runs(workflow, branch, commit)
+            if runs and runs[0]["status"] == "completed":
+                if runs[0]["conclusion"] in ci.PASSING:
+                    return str(runs[0]["html_url"])
+                raise Failed(f"{branch} のデプロイ（{workflow}）が通らない（{runs[0]['conclusion']}）: {runs[0]['html_url']}")
+            if time.monotonic() >= deadline:
+                raise Failed(f"{branch} のデプロイ（{workflow}）が {seconds:g} 秒のうちに終わらない")
+            time.sleep(interval)
 
     def _await_checks(self, hub: github.GitHub, pull: github.Pull, checks: Sequence[str], seconds: float) -> None:
         def on_round(reading: ci.Reading, elapsed: float) -> None:

@@ -79,11 +79,11 @@ sequenceDiagram
 
 ### 設定の手順（`.ndf/release.json`）
 
-リポジトリごとに必要な作業は、`.ndf/release.json` の `steps` に段階を付けて書く。段階は `production`（本番の組み立て）・`dev`（開発版の組み立て）・`verify`（リリース後のテスト）・`report`（版上げの PR に載せる報告）の 4 つである。どれも認証の値を消した環境で流す。
+リポジトリごとに必要な作業は、`.ndf/release.json` の `steps` に段階を付けて書く。段階は `production`（本番の組み立て）・`dev`（開発版の組み立て）・`verify`（リリース後のテスト）・`report`（版上げの PR に載せる報告）の 4 つである。どれも GitHub の認証の値と git の設定の上書き（`GIT_CONFIG_*`）を消した環境で流す。リリースの書き込みのトークンを、承認の前の手順に渡さないためである。ほかの資格情報（Redmine のキーなど）は、[子へ親の環境を受け継がせる規則](external-services.md#秘密の受け渡し)のとおり、そのまま渡る。
 
 `report` は `ndf run --release` が、バージョンを書いて送った後の一時の作業場所で流し、標準出力を版上げの PR の本文の変更点の後に載せる。ほかの段階と違い、失敗してもリリースを止めず、失敗したことを本文に載せる。報告は人が読んで判断する材料であり、リリースの可否を決めるものではないからである。送った後に流すので、手順が書いたファイルはコミットに入らない。
 
-同じファイルの `debt` は、`ndf run --release` が出した後に負債を測る範囲と上限である。測り方と起票は [自動開発](run.md#負債を測る) にある。ai-plugins は `plugins/ndf/src` だけを測る。
+同じファイルの `debt` は、`ndf run --release` が出した後に負債を測る範囲と上限である。測り方と起票は [自動開発](run.md#負債を測る) にある。ai-plugins は `plugins/ndf/src` だけを測り、検査の上限を並べた `ratchet.json` のような `.json` のデータを `exclude` で外す。コードではないデータの増減を負債と数えないためである。
 
 ai-plugins は `report` に、ベンチマークのリポジトリ（[開発指針](../../development-guideline.md#ndf-を使うリポジトリベンチマーク)）との照合を置いている。`scripts/check-benchmark-repos.py` が、一覧（`scripts/benchmark-repos.json`）の各リポジトリの既定ブランチから `.ndf/`・`.claude/`・`CLAUDE.md`・`AGENTS.md` だけを浅く取り、次を新しい NDF と照らして表にする。
 

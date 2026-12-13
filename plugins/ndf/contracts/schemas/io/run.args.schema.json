@@ -16,9 +16,9 @@
           "description": "Issue の番号",
           "x-ndf-positional": true
         },
-        "--lanes": {
+        "--concurrency": {
           "type": "integer",
-          "description": "同時に進める Issue の数。省けば工程の定義の lanes"
+          "description": "同時に進める Issue の数。省けば工程の定義の concurrency"
         },
         "--release": {
           "type": "string",
@@ -28,6 +28,14 @@
             "major"
           ],
           "description": "すべての Issue が終わったら、この幅でバージョンを上げて出す。Issue を省けばリリースだけを行う"
+        },
+        "--approve": {
+          "type": "boolean",
+          "description": "承認を待つ Issue を承認して続きから進む"
+        },
+        "--reject": {
+          "type": "string",
+          "description": "承認を待つ Issue を却下し、理由を渡して設計からやり直す"
         },
         "--report": {
           "type": "boolean",

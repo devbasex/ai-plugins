@@ -102,7 +102,7 @@ flowchart LR
 3. 消した項目の表（`contracts/data/ndf-settings-renames.json`）にある項目が残れば、場所と `ndf settings migrate` を示して止まる。ブランチ戦略は `.ndf/project.json` の `branch_strategy` だけから読み、ほかのファイルに残ったキーは探さない
 4. `ndf settings migrate` は、差分とハッシュを示す実行と、そのハッシュを渡して書く実行に分ける
 
-ブランチ戦略の古いキーが残りうるのは `.ndf/worktree.json`・`.ndf/project.json`・`.ndf/release.json` の 3 か所だったが、読む側は `.ndf/project.json` の `branch_strategy` だけを読み、残ったキーを移すコマンドは持たない。テストのコマンドは `.ndf/project.json` の `test` だけが持つ。`.ndf/pace.json` が持つのは、承認ゲートで照らすレッドラインのパス（`boundary_paths`）と、検査のトリガーの行数の閾値（`triggers.lines`）だけである。
+ブランチ戦略の古いキーが残りうるのは `.ndf/worktree.json`・`.ndf/project.json`・`.ndf/release.json` の 3 か所だったが、読む側は `.ndf/project.json` の `branch_strategy` だけを読み、残ったキーを移すコマンドは持たない。ブランチ戦略の `branches` は、本番（`production`）・開発（`base`）に加えて、本番の前に確かめる検証ブランチの一覧（`verify`。ブランチと、あればデプロイの workflow）を持てる。使い方は [自動開発](run.md#工程) にある。テストのコマンドは `.ndf/project.json` の `test` だけが持つ。`.ndf/pace.json` が持つのは、承認ゲートで照らすレッドラインのパス（`boundary_paths`）と、検査のトリガーの行数の閾値（`triggers.lines`）だけである。
 
 ### フェーズ
 

@@ -113,10 +113,11 @@
 | --- | --- |
 | `ndf hooks capture` | `runtime`（string・必須・位置）<br>`version`（string・必須・位置）<br>`event`（string・必須・位置） |
 | `ndf hooks check-budget` | 引数を受けない |
+| `ndf hooks judge-cases` | `--cases`（string・任意）: 判定の例の組のパス（省けばコントラクトの組）<br>`--rounds`（integer・任意）: 1 つの例を打つ周の数（省けば上限の設定の値） |
 | `ndf hooks render` | `--check`（boolean・任意）: 書かずに、作り直した結果と違えば stopped |
 | `ndf hooks stats` | `--days`（number・任意・既定 `14.0`） |
 
-結果の `metrics`: `days`（number）。`items` の要素: `events`（object）・`guards`（object）・`path`（string）
+結果の `metrics`: `calls`（integer）・`cases`（integer）・`days`（number）・`max_seconds`（number）・`min_seconds`（number）・`missed`（integer）。`items` の要素: `events`（object）・`expect`（string）・`got`（array of string）・`guards`（object）・`id`（string）・`path`（string）
 
 ## `ndf issues`
 
@@ -488,9 +489,9 @@
 
 | 呼び方 | 引数 |
 | --- | --- |
-| `ndf run` | `issues`（array of integer・任意・位置）: Issue の番号<br>`--lanes`（integer・任意）: 同時に進める Issue の数。省けば工程の定義の lanes<br>`--release`（string・任意・値 `patch`・`minor`・`major`）: すべての Issue が終わったら、この幅でバージョンを上げて出す。Issue を省けばリリースだけを行う<br>`--report`（boolean・任意）: 何も進めず、記録から Issue ごとの時間と費用を集計して出す。Issue を省けば全件 |
+| `ndf run` | `issues`（array of integer・任意・位置）: Issue の番号<br>`--concurrency`（integer・任意）: 同時に進める Issue の数。省けば工程の定義の concurrency<br>`--release`（string・任意・値 `patch`・`minor`・`major`）: すべての Issue が終わったら、この幅でバージョンを上げて出す。Issue を省けばリリースだけを行う<br>`--approve`（boolean・任意）: 承認を待つ Issue を承認して続きから進む<br>`--reject`（string・任意）: 承認を待つ Issue を却下し、理由を渡して設計からやり直す<br>`--report`（boolean・任意）: 何も進めず、記録から Issue ごとの時間と費用を集計して出す。Issue を省けば全件 |
 
-結果の `metrics`: `done`（integer）・`issues`（integer）・`lead_seconds_median`（number か null）・`merged`（integer）・`release`（object）・`rework`（integer）・`rework_rate`（number か null）・`stopped`（integer）・`usd`（number）・`usd_median`（number か null）。`items` の要素: `causes`（array of integer）・`docs`（string か null）・`kind`（const "issue"）・`lead_seconds`（integer か null）・`mode`（string か null）・`name`（string）・`pr`（integer か null）・`reason`（string）・`repairs`（integer）・`result`（string）・`step`（string）・`steps`（object）・`usd`（number）・`worktree`（string か null）
+結果の `metrics`: `done`（integer）・`issues`（integer）・`lead_seconds_median`（number か null）・`merged`（integer）・`partial`（integer）・`release`（object）・`rework`（integer）・`rework_rate`（number か null）・`stopped`（integer）・`usd`（number）・`usd_median`（number か null）。`items` の要素: `approval`（object）・`causes`（array of integer）・`docs`（string か null）・`kind`（const "issue"）・`lead_seconds`（integer か null）・`mode`（string か null）・`name`（string）・`pr`（integer か null）・`reason`（string）・`repairs`（integer）・`result`（string）・`step`（string）・`steps`（object）・`unmet`（array of string）・`usd`（number）・`worktree`（string か null）
 
 ## `ndf samples`
 

@@ -219,13 +219,19 @@ def ensure_copies(ctx: TicketsContext, numbers: Collection[int], since: datetime
 
 
 def ticket_list(ctx: TicketsContext, params: Mapping[str, str], max_pages: Optional[int] = None) -> list[Ticket]:
-    """一覧を全ページ読む（キーが必須。コピーは置き換えない）。`project_id` があれば、サブプロジェクトのチケットは含めない。"""
+    """一覧を全ページ読む（キーが必須。コピーは置き換えない）。`project_id` があれば、設定の `include_subprojects` が偽のとき
+    サブプロジェクトのチケットは含めない。"""
     sent = dict(params)
     if "project_id" in sent:
-        sent["subproject_id"] = "!*"
+        sent.update(subproject_params(ctx))
     client = client_of(ctx)
     now = _read_clock().isoformat()
     return [Ticket.of(with_closed(ctx, raw), now) for raw in client.tickets(sent, max_pages)]
+
+
+def subproject_params(ctx: TicketsContext) -> dict[str, str]:
+    """一覧の条件に足す、サブプロジェクトの扱い。含めない設定なら `subproject_id=!*`、含める設定なら何も足さない。"""
+    return {} if ctx.cfg.include_subprojects else {"subproject_id": "!*"}
 
 
 def number_queries(numbers: Sequence[int]) -> Iterator[dict[str, str]]:
@@ -235,8 +241,9 @@ def number_queries(numbers: Sequence[int]) -> Iterator[dict[str, str]]:
 
 
 def search_all(ctx: TicketsContext, words: str) -> SearchResult:
-    """設定のプロジェクトの開いた・閉じたチケットを検索する（キーが必須）。"""
-    return client_of(ctx).search(ctx.cfg.project, words, int(limits.value("redmine.request", "pages")))
+    """設定のプロジェクトの開いた・閉じたチケットを検索する（キーが必須）。`include_subprojects` が真なら子プロジェクトも含める。"""
+    pages = int(limits.value("redmine.request", "pages"))
+    return client_of(ctx).search(ctx.cfg.project, words, pages, ctx.cfg.include_subprojects)
 
 
 def version_list(ctx: TicketsContext) -> list[Version]:

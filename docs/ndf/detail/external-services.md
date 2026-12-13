@@ -25,8 +25,8 @@ covers:
   - "plugins/ndf/tests/adapters/test_markdown.py"
   - "plugins/ndf/tests/adapters/test_notify*.py"
   - "plugins/ndf/tests/adapters/test_github*.py"
-  - "plugins/ndf/tests/adapters/test_redmine.py"
-  - "plugins/ndf/tests/core/test_tracker.py"
+  - "plugins/ndf/tests/adapters/test_redmine*.py"
+  - "plugins/ndf/tests/core/test_tracker*.py"
   - "plugins/ndf/tests/domains/tickets/**"
   - "plugins/ndf/tests/support/fake_redmine.py"
   - "plugins/ndf/tests/support/redmine_cli_fake.py"
@@ -97,6 +97,28 @@ sequenceDiagram
 2. `redmine` が PATH にあれば Redmine を読んでチケットのコピーを置き、無いプロセスはコピーだけを読む。コピーと書き込みの記録は、`REDMINE_SERVER`（無ければ設定の `issues.redmine.url`）で接続先ごとに分ける
 3. CLI の無いプロセスで生まれた書き込み（リリース後テストの確認の記録、リリースの対応の記録、振り返りの注記）は手元に残し、CLI を使える会話が次にその記録を読むときに書く
 
+読む範囲は、設定の `project` に子プロジェクトを含めるかを `issues.redmine.include_subprojects`（既定 `false`）で決める。検索・一覧・棚卸し・起票の済みの探索は、同じ値を `domains/tickets/read.py` の 1 か所から得る。含めないときは一覧へ `subproject_id=!*` を足し、含めるときは一覧に何も足さず、検索へ `scope=subprojects` を足す。
+
+### 秘密の受け渡し
+
+例: 利用者が `redmine auth login` を済ませるか `REDMINE_API_KEY` を入れたシェルから `claude` や `ndf relay run` を始めると、ラッパーの会話も、並列開発計画のレーンも、その中で打つ `ndf tickets` も、redmine-cli が同じ資格情報を読む。`redmine` が無い会話では、Redmine の操作は送らずに止まり、導入の場所と資格情報の渡し方を案内する。
+
+1. **NDF はマシンの秘密に関与しない。** 置き場所と読み方は `gh`・`gws`・`aws`・Claude Code など、それぞれの CLI の管理方法に従う。NDF は秘密を保存せず、秘密ごとの届け方を持たない
+2. **子へは親の環境をそのまま受け継がせる。** ラッパーの会話・レーン・耐久ワークフロー・見守りプロセス・人のいない実行・NDF が作業を任せた AI（`NDF_AI_CHILD`）のどれも同じである。表に行の無い変数も、`secret: true` の変数も届く。同じ利用者の権限で動くプロセスからは守らない
+3. **止めるのは、受け継ぐと子が壊れると自明なものだけ。** 環境変数の表（`contracts/domains/env.json`）の列 `child` が `drop` の行（VS Code の git 認証・親の Claude Code の印・NDF の依存の環境）と、アカウントを切り替える子の Claude の認証の変数（`account-drop`・`account-only-drop`）である。理由は「渡すと子が動かない」か「利用者が選んだのと違うアカウント・課金先で子が動く」のどちらかで、秘密かどうかでは外さない
+4. **守るのは書き出しだけ。** 実行ログ・結果の JSON・計画の記録・Issue と PR の本文へは秘密を書かない（`run_log` の伏せ字と `Publisher`）。伏せるのは、名前が秘密の形の変数と表で `secret: true` の変数の 8 文字以上の値と、値の形で分かる秘密（URL の資格情報・トークン・秘密鍵など）である。どれにも当たらない値は、子が出力すればログに残る。NDF は値を見て秘密かを見分けられず、全部を伏せるとログで原因を追えなくなるためである。Redmine のキーは NDF が読まず、redmine-cli が自分で読む。環境変数 `REDMINE_API_KEY` は名前が秘密の形なので伏せる
+5. **見守りプロセスの起動し直しで、環境変数にしか無い秘密は保存しない。** 計画を始めた環境が Claude の API キーなどの認証を使っていれば、起動し直しは止める（`keep.counted_secrets`）。呼び出し元の環境では認証と課金先が変わりうるためで、秘密を守るためではない
+6. **新しい秘密を足すときは、コードに秘密ごとの分岐を書かない。** 受け継ぎは 2 の規則に従う。表に `secret: true` の行を足すのは、ログで伏せたいときだけである
+
+| 秘密 | ありか | 子への届き方 | 見守りプロセスの起動し直しの後 |
+| --- | --- | --- | --- |
+| GitHub（`gh`）・Claude のサブスクリプション・AWS のプロファイル・GCP | ファイル | 2 で受け継ぐ。各 CLI が自分で読む。アカウントを切り替える子の Claude は 3 で替える | 届く |
+| Claude の API キー・AWS のアクセスキー・LLM ゲートウェイの認証 | 環境変数だけ | 2 で受け継ぐ。アカウントを切り替える子は 3 で外す | 5 で起動し直しを止める |
+| Redmine の API キー | redmine-cli の管理（`redmine auth login` の保存か環境変数） | 2 で受け継ぐ。redmine-cli が自分で読む | 保存なら届く。環境変数なら呼び出し元の環境にあれば届く。課金先を変えないので 5 に当たらない |
+| Slack のトークン・`GH_TOKEN` | 環境変数だけ | 2 で受け継ぐ | 呼び出し元の環境にあれば届く。課金先を変えないので 5 に当たらない |
+
+例外は 2 つある。テストと静的解析のコマンドへは、PR の変更で中身が変わりうるので、許可した変数だけを渡す。リリースの設定の手順へは、GitHub の認証と git の設定の上書きだけを消し、ほかの資格情報は親の環境のまま渡す（[リリース](release.md#設定の手順ndfreleasejson)）。
+
 ## 異常系の扱い
 
 | 起きたこと | 扱い |
@@ -116,8 +138,10 @@ sequenceDiagram
 
 - **GitHub は gh の子プロセスでなく githubkit で呼ぶ。** 応答の形、上限、再試行を 1 か所で扱える。認証の値だけは `gh auth token` から借りる
 - **書き込みの間隔はマシン全体で数える。** `ndf run` が 5 件を同時に進めると、プロセスごとの間隔では GitHub の書き込みの上限に当たるためである
+- **秘密は CLI に任せ、子へは親の環境をそのまま渡す。** 秘密ごとに届け方を決めると、レーンに届かない秘密が生まれ、届けるたびにキーを置くファイルや接続先の記録などの仕組みが積み重なる。同じ利用者のプロセスから守る手段を NDF は持たないので、守るのは書き出しに絞る
 - **本文は送る前に必ず落とす。** AI が書いた PR の本文に、手元のパスや秘密が混ざりうる。書き先ごとに別の処理を持つと漏れるので、入り口を 1 つにした
 - **Redmine の応答の形は `adapters/redmine.py` の中だけで扱う。** NDF の語のキーの dict に直して返し、ほかの部品は Redmine を知らない
 - **Redmine の読み書きは redmine-cli に任せ、NDF は API キーを扱わない。** `gh` に任せる GitHub と同じ形である。NDF がキーを持つと、子へ渡さない・送り先を確かめるといった防御を自前で保つことになり、キーを持てない中継の会話・レーン・人のいない実行で工程が止まる。CLI に任せればどのプロセスからでも進められ、キーがログや結果に出ることもない
+- **子プロジェクトを含めるかは設定で選び、既定は含めない。** 親で起票したチケットだけを扱うリポジトリでは、子プロジェクトのチケットが混ざると棚卸しと重複の確かめを誤る。一方、チケットを子プロジェクトに分けて管理するリポジトリでは、含めないと検索が 0 件になり重複を見落とす。どちらの運用もあるので設定にし、読む所ごとに範囲がずれないよう条件を 1 か所で作る
 - **Google Workspace と Slack は API を自前で広く持たない。** 公式の gws と Slack の Web API の 1 回の呼び出しに任せ、保守の費用を抑える（[要求定義書のやらないこと](../requirements.md#やらないこと)）
 - **コンテナとブラウザへの接続は Skill の手順にする。** 環境ごとの違いが大きく、コードで持つより AI が読んで切り分ける方が速い

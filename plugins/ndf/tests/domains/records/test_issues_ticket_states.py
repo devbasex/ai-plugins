@@ -207,7 +207,6 @@ def test_a_reopened_ticket_is_held(box) -> None:
 def test_a_process_without_a_key_leaves_the_command(box, monkeypatch) -> None:
     list_id = _quarantined(box)
     without_key(monkeypatch)
-    monkeypatch.setenv("NDF_RELAY_DIR", str(box.root))  # ndf relay run の会話（受け入れ条件 16）
     box.end()
     warnings: list[str] = []
     assert issues_entry.drive_entry(box.st, box.root, warnings) is False and warnings == []

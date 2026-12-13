@@ -11,7 +11,8 @@
       "description": "ndf run の計測値",
       "additionalProperties": false,
       "properties": {
-        "done": {"type": "integer", "description": "最後まで進んだ Issue の数"},
+        "done": {"type": "integer", "description": "最後まで進んだ Issue の数（partial を含む）"},
+        "partial": {"type": "integer", "description": "マージしたが満たしていない受け入れ条件が残り、Issue を開いたまま残した数"},
         "stopped": {"type": "integer", "description": "途中で止まった Issue の数"},
         "usd": {"type": "number", "description": "AI の費用の合計（USD。前の起動の分を含む）"},
         "release": {"type": "object", "description": "--release の結果（ndf.domains.run.release の戻り値）"},
@@ -32,14 +33,26 @@
         "properties": {
           "kind": {"const": "issue"},
           "name": {"type": "string", "description": "Issue の番号（#<番号>）"},
-          "result": {"type": "string", "enum": ["done", "stopped", "running"], "description": "最後まで進んだか、途中で止まったか。--report では、進めている途中で終わった記録の running もある"},
+          "result": {"type": "string", "enum": ["done", "partial", "stopped", "running", "waiting"], "description": "最後まで進んだか、マージしたが満たしていない受け入れ条件が残り Issue を開いたまま残したか（partial）、途中で止まったか、承認の工程で回答を待っているか（waiting）。--report では、進めている途中で終わった記録の running もある"},
           "pr": {"type": ["integer", "null"], "description": "PR の番号。まだ無ければ null"},
           "usd": {"type": "number", "description": "AI の費用（USD）"},
           "mode": {"type": ["string", "null"], "description": "通したモード（工程の定義の名前）。モードを決める前なら null"},
           "docs": {"type": ["string", "null"], "description": "直した文書の一覧か、直さなかった・飛ばした理由。工程 docs の前なら null"},
+          "unmet": {"type": "array", "items": {"type": "string"}, "description": "result が partial のとき: AI が満たせなかったと返した受け入れ条件"},
           "step": {"type": "string", "description": "止まった工程"},
           "reason": {"type": "string", "description": "停止理由"},
           "worktree": {"type": ["string", "null"], "description": "止まった作業場所"},
+          "approval": {
+            "type": "object",
+            "description": "result が waiting のとき: 何を承認するか（what）と読む材料。PR があれば pr（URL）、無ければ設計の要約 summary と作業場所の差分 diff。ndf run <番号> --approve か --reject <理由> で回答する",
+            "required": ["what"],
+            "properties": {
+              "what": {"type": "string", "description": "何を承認するか（工程の定義の what）"},
+              "pr": {"type": "string", "description": "読む PR の URL"},
+              "summary": {"type": ["string", "null"], "description": "AI が書いた設計の要約"},
+              "diff": {"type": "string", "description": "作業場所の差分（git diff）"}
+            }
+          },
           "lead_seconds": {"type": ["integer", "null"], "description": "--report: 最初の工程の始まりからマージの工程が通るまでの秒。通っていなければ null"},
           "steps": {"type": "object", "additionalProperties": {"type": "integer"}, "description": "--report: 工程（直す工程も）の id ごとの秒の合計"},
           "repairs": {"type": "integer", "description": "--report: AI が失敗を直した回数（前の起動の分を含む）"},

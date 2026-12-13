@@ -3,7 +3,7 @@
 `ndf run` に Issue の番号を渡したときに、利用者の端末に何が出るかを示す。Issue の番号・PR の番号・費用・パスは例である。中の動きは [自動開発の詳細設計書](../detail/run.md) にある。
 
 ```text
-ndf run <Issue の番号>... [--lanes <数>] [--release <patch|minor|major>]
+ndf run <Issue の番号>... [--concurrency <数>] [--release <patch|minor|major>] [--approve | --reject <理由>]
 ndf run --report [<Issue の番号>...]
 ```
 
@@ -21,21 +21,26 @@ JSON にしたいときは `ndf --output-format=json run 101` のように、サ
 ```console
 $ ndf run 101 102
 片付け: 4 件（消さずに知らせるものは結果の warnings）
-#101 モード standard: 機能の追加に当たる
+#101 モード light: 振る舞いを変えない局所の変更に当たる
 #102 モード light: docs/ の文書だけの変更に当たる
 #101 作業場所を作る
 #102 作業場所を作る
 #101 AI がコードを書く
 #102 AI がコードを書く
-#102 検査を流す
 #102 AI が文書の一式を実物に合わせる
+#102 検査を流す
+#101 AI が文書の一式を実物に合わせる
 #101 検査を流す
 #101 検査が 1 件落ちた → AI が失敗を直す（1/3 回目）
+#102 AI が差分をレビューする
 #102 PR を出す
 #102 PR #211 を出した
 #102 CI を待ってマージする
 #101 検査を流す
-#101 AI が文書の一式を実物に合わせる
+#101 AI が差分をレビューする
+#101 レビューで直すべき指摘が 1 件ある → AI が失敗を直す（2/3 回目）
+#101 検査を流す
+#101 AI が差分をレビューする
 #101 PR を出す
 #101 PR #210 を出した
 #101 CI を待ってマージする
@@ -58,8 +63,10 @@ issue  #102  done    211  0.893   文書だけの変更
 - `警告` は、消さずに残したものである。コミットして push するか捨てるかは利用者が決める。残したものが無ければ出ない
 
 - `モード` の行は、始めに AI が選んだモードと理由である。運用中のリポジトリで出る。初期開発のリポジトリは選ばずに `prototype` で進めるので、この行は出ない。選んだモードは JSON の `items` の `mode` と PR の本文の `Mode:` にも載る
-- `#101` は検査に 1 度落ち、AI が直した後に検査からやり直している。直すのは 1 つの Issue につき 3 回までである
+- `#101` は検査に 1 度落ち、AI が直した後に検査からやり直している。レビューで直すべき指摘が出たときも、同じく直して検査からやり直す。直すのは 1 つの Issue につき 3 回までである
+- `AI が差分をレビューする` は `light`・`standard`・`strict` で出る。`light` は 1 回、`standard`・`strict` は 2 回までレビューする。レビューの回数・直した回数・残した指摘は PR の本文の `Review:` に載る
 - `docs` は、工程 `docs` で直した文書か、直さなかった理由である。`#102` は文書だけを変えたので、書き直す文書が無い
+- AI が受け入れ条件の一部を満たせなかった Issue は、マージしても閉じず、`result` が `partial` になる。満たしていない条件は JSON の `items` の `unmet` と PR の本文に載り、要約の行に `（うち 1 件は満たしていない受け入れ条件が残り、Issue を開いたまま残した。残りは items の unmet）` が付く。計数の `done` は `partial` を含み、別に `partial=1` が出る
 - `usd` は AI の費用（USD）である
 
 ## 2. 途中で止まり、同じコマンドで続きから進む
@@ -125,7 +132,58 @@ issue  #103  done    212  3.1875  docs/app/detail/export.md
 - `#103` は、止まった工程 `check` から始まる。作業場所を作り直さず、AI にコードを書かせ直さない
 - 直す回数の上限は、実行し直すたびに 0 から数える。費用と、`--report` で出す直した回数は前の実行の分を含む
 
-## 3. `--release major` でバージョンを出す
+## 3. 設計の承認で止まり、回答して続きから進む
+
+`standard`・`strict` のモードでは、AI が設計の文書を先に直した後、人の承認を待って止まる。
+
+```console
+$ ndf --output-format=json run 106
+片付け: 0 件（消さずに知らせるものは結果の warnings）
+#106 モード standard: 機能の追加に当たる
+#106 作業場所を作る
+#106 AI が設計の文書を先に直す
+#106 設計の承認を待つ
+#106 止まった（approve_design）: 設計の承認を待っている。--approve か --reject <理由> で続きから進む
+```
+
+結果の `status` は `stopped`、`cause.kind` は `incomplete` で、終了コードは 6 である。止まった Issue の `items` の要素は次の形になる（JSON を読みやすく折り返した）。
+
+```json
+{"kind": "issue", "name": "#106", "result": "waiting", "pr": null, "usd": 0.3120, "mode": "standard",
+ "step": "approve_design", "reason": "設計の承認を待っている", "worktree": "/home/dev/app/.worktrees/run/106",
+ "approval": {"what": "設計", "summary": "CSV の書き出しを非同期にする。危険: …", "diff": "diff --git a/docs/app/design.md …"}}
+```
+
+- `approval` は、何を承認するか（`what`）と読む材料である。PR が無いうちは、AI が書いた設計の要約（`summary`）と作業場所の差分（`diff`）を持つ。PR があれば、その URL（`pr`）を持つ
+- 回答しないまま同じコマンドを打っても、同じ所で止まる
+
+承認するなら `--approve` を添えて打つ。コードを書く工程から続く。
+
+```console
+$ ndf run 106 --approve
+片付け: 0 件（消さずに知らせるものは結果の warnings）
+#106 設計を承認した
+#106 設計の承認を待つ
+#106 AI がコードを書く
+  （以降は 1. と同じ）
+```
+
+却下するなら `--reject <理由>` を添える。AI は理由を受け取って設計を直し、もう一度承認を待って止まる。
+
+```console
+$ ndf run 106 --reject "書き出しの上限件数を決めていない"
+片付け: 0 件（消さずに知らせるものは結果の warnings）
+#106 設計を却下した
+#106 設計の承認を待つ
+#106 却下された: 書き出しの上限件数を決めていない → AI が設計の文書を先に直す
+#106 AI が設計の文書を先に直す
+#106 設計の承認を待つ
+#106 止まった（approve_design）: 設計の承認を待っている。--approve か --reject <理由> で続きから進む
+```
+
+承認を待っていない Issue を 1 つでも渡すと、どの Issue にも回答を書かず、引数の誤りで終わる。
+
+## 4. `--release major` でバージョンを出す
 
 すべての Issue がマージされた後に、バージョンを上げる PR を作り、CI を待ってマージし、CD がタグと GitHub Release を作るまで待つ。バージョンを上げる工程は標準エラーに行を出さない。
 
@@ -158,7 +216,7 @@ $ ndf --output-format=json run --release patch
 
 リリースの途中で止まったとき（CI が通らない、CD が失敗したなど）は、`status` が `stopped`、`cause.kind` が `unknown` になり、終了コードは 1 である。原因を直して同じコマンドを打つと、GitHub の状態から続きの位置を決める。開いている PR があれば CI の待ちから、マージ済みなら CD の待ちから進み、同じバージョンを 2 度作らない。同じ Issue の番号で実行し直しても、出したバージョンを出し直さない。
 
-## 4. `--report` で時間と費用を集計する
+## 5. `--report` で時間と費用を集計する
 
 工程を進めず、記録だけを読んで Issue ごとの時間と費用を出す。番号を省くと記録のある全件である。
 
@@ -168,11 +226,11 @@ $ ndf run --report
 
 Issue  結果     PR   着手からマージ  費用（USD）  直した回数  原因の PR  工程ごと（分）
 -----  -------  ---  --------------  -----------  ----------  ---------  ---------------------------------------------------------------------------
-#101   done     210  42.5 分         0.9412       1           -          prepare=0.4 build=12.1 check=3.2 fix=6.8 docs=4.0 pr=0.3 merge=15.2 close=0.2
-#103   done     212  1530.2 分       3.1875       3           #198       prepare=0.4 build=10.9 check=8.5 fix=22.3 docs=3.8 pr=0.3 merge=12.6 close=0.2
-#105   running  215  -               0.7021       0           -          prepare=0.3 build=9.4 check=2.1 docs=3.5 pr=0.3
+#101   done     210  48.6 分         0.9412       2           -          prepare=0.4 build=12.1 docs=4.0 check=4.8 fix=9.9 review=3.0 pr=0.3 merge=15.2 close=0.2
+#103   done     212  1530.2 分       3.1875       3           #198       prepare=0.4 build=10.9 docs=3.8 check=8.5 fix=22.3 review=1.8 pr=0.3 merge=12.6 close=0.2
+#105   running  215  -               0.7021       0           -          prepare=0.3 build=9.4 docs=3.5 check=2.1 review=1.6 pr=0.3
 
-計数: issues=3, merged=2, lead_seconds_median=47181.0, usd_median=2.0644, rework=1, rework_rate=0.5, usd=4.8308
+計数: issues=3, merged=2, lead_seconds_median=47364.0, usd_median=2.0644, rework=1, rework_rate=0.5, usd=4.8308
 ```
 
 - 着手からマージまでは、最初の工程の始まりから `merge` が通った時までである。人が止めて置いた時間も含むので、`#103` は長い
@@ -187,5 +245,5 @@ Issue  結果     PR   着手からマージ  費用（USD）  直した回数  
 | 終わり方 | `status` | `cause.kind` | 終了コード |
 | --- | --- | --- | --- |
 | すべての Issue が終わり、リリースも済んだ | `ok` | - | 0 |
-| 止まった Issue がある | `stopped` | `incomplete` | 6 |
+| 止まった Issue か、承認を待つ Issue がある | `stopped` | `incomplete` | 6 |
 | リリースに失敗した | `stopped` | `unknown` | 1 |

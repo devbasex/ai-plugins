@@ -364,6 +364,15 @@ def test_search_reads_open_and_closed_without_open_issues_param() -> None:
         assert request.url.params["issues"] == "1" and request.url.params["q"] == "重複 語"
 
 
+def test_search_adds_subprojects_scope_only_when_asked() -> None:
+    seen: list[httpx.Request] = []
+    client, _ = _client(_search_handler(1, seen))
+    client.search("proj-a", "w", max_pages=1)
+    client.search("proj-a", "w", max_pages=1, subprojects=True)
+    assert "scope" not in seen[0].url.params
+    assert seen[1].url.params["scope"] == "subprojects"
+
+
 def test_search_incomplete_when_pages_exceeded() -> None:
     seen: list[httpx.Request] = []
     client, _ = _client(_search_handler(250, seen))

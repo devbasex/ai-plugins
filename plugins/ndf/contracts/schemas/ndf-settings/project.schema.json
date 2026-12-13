@@ -310,6 +310,28 @@
             "base": {
               "type": "string",
               "minLength": 1
+            },
+            "verify": {
+              "type": "array",
+              "description": "検証ブランチ（#5784）。ndf run はモードの工程の定義の verify の工程で、作業ブランチのコミットを cherry-pick した PR をそれぞれへ出してマージし、deploy の workflow がそのマージのコミットで通るまで待つ。deploy が無ければデプロイを待たない",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "branch"
+                ],
+                "properties": {
+                  "branch": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "deploy": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "検証環境へデプロイする GitHub Actions の workflow のファイル名。検証ブランチへの push で起動する"
+                  }
+                }
+              }
             }
           }
         },
@@ -1667,6 +1689,11 @@
           "description": "作業の全体のブランチの接頭辞（例: feature/）。英小文字・数字・ハイフン・/ で書き、/ で終える。NDF の接頭辞（sprint/・feat/・design/・release/）と重ならない",
           "pattern": "^[a-z0-9-]+(/[a-z0-9-]+)*/$",
           "type": "string"
+        },
+        "include_subprojects": {
+          "default": false,
+          "description": "子プロジェクトのチケットを検索・一覧・棚卸し・起票の探索に含めるか。既定は false（設定のプロジェクトだけ）",
+          "type": "boolean"
         }
       },
       "required": [

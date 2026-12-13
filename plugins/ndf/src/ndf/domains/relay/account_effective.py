@@ -174,8 +174,8 @@ def _env_of(layer: Optional[_Layer]) -> dict[str, str]:
 def _helper_of(layers: Sequence[Optional[_Layer]]) -> tuple[Optional[str], Optional[str]]:
     """`layers`（優先の高い順）のうち `apiKeyHelper` を定義する最上位の値と出所。空文字は無いものとする。"""
     for layer in layers:
-        if layer is not None and "apiKeyHelper" in layer.data:
-            v = layer.data["apiKeyHelper"]
+        if layer is not None and key_helper.HELPER_KEY in layer.data:
+            v = layer.data[key_helper.HELPER_KEY]
             return (v, layer.label) if isinstance(v, str) and v else (None, None)
     return None, None
 
@@ -304,7 +304,7 @@ def _judge(r: Resolved) -> tuple[Optional[str], list[str]]:
         if on is not False:
             items.append(tag(k))
     if r.helper:
-        items.append(f"apiKeyHelper（{r.helper_origin}）")
+        items.append(f"{key_helper.HELPER_KEY}（{r.helper_origin}）")
     base = r.env.get("ANTHROPIC_BASE_URL")
     if base and base.rstrip("/") != DEFAULT_API_URL:
         items.append(tag("ANTHROPIC_BASE_URL"))

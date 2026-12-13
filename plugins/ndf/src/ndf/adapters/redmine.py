@@ -319,13 +319,13 @@ class Client:
         if not finished:
             raise RedmineError(Kind.too_many, f"チケットの一覧が {max_pages} ページを超えた")
 
-    def search(self, project: str, words: str, max_pages: int) -> SearchResult:
-        """プロジェクトの開いた・閉じたチケットを `words` で検索する。`open_issues` は付けない（付けると開いたチケットだけになる）。"""
+    def search(self, project: str, words: str, max_pages: int, subprojects: bool = False) -> SearchResult:
+        """プロジェクトの開いた・閉じたチケットを `words` で検索する。`open_issues` は付けない（付けると開いたチケットだけになる）。
+        `subprojects` が真なら `scope=subprojects` を付けて子プロジェクトも含める。"""
         found: list[dict[str, Any]] = []
         complete = False
-        for items, last in self._pages(
-            f"/projects/{_identifier(project)}/search.json", "チケットの検索", {"q": words, "issues": "1"}, "results", max_pages
-        ):
+        params = {"q": words, "issues": "1", **({"scope": "subprojects"} if subprojects else {})}
+        for items, last in self._pages(f"/projects/{_identifier(project)}/search.json", "チケットの検索", params, "results", max_pages):
             found.extend(
                 {
                     "number": int(i["id"]),

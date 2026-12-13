@@ -343,8 +343,10 @@ def gate(rec: Record, source: str) -> None:
 
 # ---------------------------------------------------------------- 確かめた設定への固定（別冊の「確かめた設定への固定」）
 
+# キーを出すコマンドの設定のキー
+HELPER_KEY = "apiKeyHelper"
 # 比べる範囲の設定ファイルの項目（`env` の外。関所の有効性の判定に使う項目と helper）
-GATED_ITEMS = ("apiKeyHelper", "disableAllHooks", "allowManagedHooksOnly")
+GATED_ITEMS = (HELPER_KEY, "disableAllHooks", "allowManagedHooksOnly")
 
 
 def gate_view(data: Mapping[str, Any]) -> dict[str, Any]:

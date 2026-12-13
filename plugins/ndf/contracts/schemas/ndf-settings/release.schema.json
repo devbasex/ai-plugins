@@ -105,7 +105,7 @@
           "type": "array",
           "items": {"type": "string", "minLength": 1},
           "default": ["**/tests/**", "**/test_*", "**/*_test.*", "**/*.md", "docs/**"],
-          "description": "paths から外す形（git の glob の pathspec）。テストと文書を外す"
+          "description": "paths から外す形（git の glob の pathspec）。既定（テストと文書）へ足す。上書きで既定は外れない"
         },
         "max_net_lines": {
           "type": "integer",

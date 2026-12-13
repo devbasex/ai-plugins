@@ -10,13 +10,10 @@ from typing import Iterable, Optional
 import pytest
 from ndf.adapters.github import Pull
 from ndf.domains.run import flow, steps
-from ndf.domains.run.outside import Answer, Behind, Conflict, Failed, Mode, Outside
+from ndf.domains.run.outside import Answer, Behind, Conflict, Failed, Mode, Outside, Review
 from strategy_fixture import section
 
-
-def git(cwd: Path, *args: str) -> str:
-    who = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
-    return subprocess.run(["git", *who, *args], cwd=cwd, check=True, capture_output=True, text=True).stdout
+from .conftest import git
 
 
 class Fake(Outside):
@@ -33,12 +30,14 @@ class Fake(Outside):
         self.bodies: list[str] = []
         self.issue_text = {"title": "直す", "body": "本文 {そのまま}"}
         self.summary = "要約"
+        self.unmet: tuple[str, ...] = ()
+        self.findings: list[list[dict]] = []  # レビューの回ごとの指摘。尽きたら指摘なし
 
     def ask(self, prompt: str, worktree: Path, seconds: float) -> Answer:
         self.calls.append("ask")
         self.prompts.append(prompt)
         (worktree / "a.txt").write_text(f"{len(self.prompts)}\n")
-        return Answer(self.summary, "題", 0.5)
+        return Answer(self.summary, "題", 0.5, self.unmet)
 
     def command(self, command: str, worktree: Path, seconds: float) -> Optional[str]:
         self.calls.append("check")
@@ -54,6 +53,11 @@ class Fake(Outside):
         self.prompts.append(prompt)
         return Mode("light" if "文言" in self.issue_text["title"] else "standard", ["a.txt"], "選んだ理由", 0.25)
 
+    def review(self, prompt: str, cwd: Path, step: object, schema: str) -> Review:
+        self.calls.append("review")
+        self.prompts.append(prompt)
+        return Review(self.findings.pop(0) if self.findings else [], 0.125)
+
     def close_issue(self, number: int) -> None:
         self.calls.append("close")
 
@@ -61,7 +65,8 @@ class Fake(Outside):
         self.calls.append("pr")
         self.bases.append(base)
         self.bodies.append(body)
-        assert f"Closes #{branch.removeprefix('run/')}" in body
+        number = branch.removeprefix("run/")
+        assert (f"Refs #{number}" if self.unmet else f"Closes #{number}") in body
         return 70
 
     def merge(self, pr: int, head: str, checks: object, seconds: float, interval: float) -> None:
@@ -69,24 +74,6 @@ class Fake(Outside):
         self.heads.append(head)
         if self.merge_errors:
             raise self.merge_errors.pop(0)
-
-
-@pytest.fixture
-def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    for key in ("GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"):
-        monkeypatch.setenv(key, "t")
-    for key in ("GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"):
-        monkeypatch.setenv(key, "t@example.com")
-    seed, main = tmp_path / "seed", tmp_path / "main"
-    (seed / ".ndf").mkdir(parents=True)
-    (seed / ".ndf/project.json").write_text(json.dumps({"test": {"suites": [{"name": "l", "kind": "lint", "command": "lint"}]}}))
-    (seed / "a.txt").write_text("0\n")
-    git(seed, "init", "-b", "main")
-    git(seed, "add", "-A")
-    git(seed, "commit", "-m", "始め")
-    git(tmp_path, "clone", "--bare", str(seed), "origin.git")
-    git(tmp_path, "clone", str(tmp_path / "origin.git"), str(main))
-    return main
 
 
 def drive(main: Path, outside: Fake, number: int = 7) -> dict:
@@ -107,6 +94,27 @@ def test_最後まで通る(repo: Path) -> None:
     assert not Path(data["worktree"]).exists()
 
 
+def test_満たしていない受け入れ条件があれば_マージしても_Issue_を閉じず_items_に残りを出す(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from ndf.domains.run import cli as run_cli
+
+    outside = Fake(repo)
+    outside.unmet = ("見直しの表を Issue に残す",)
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(run_cli, "Outside", lambda main, name, tools: outside)
+    monkeypatch.setattr(run_cli.git.Git, "remote_repo", lambda self: "o/r")
+    monkeypatch.setattr(run_cli.github, "client", lambda: None)
+    monkeypatch.setattr(run_cli.github, "GitHub", lambda *_: Hub({}))
+    _with_phase(repo, "initial")
+    assert run_cli.main(["7"]) == 0
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    item = out["items"][0]
+    assert (out["status"], item["result"], item["unmet"], out["metrics"]["partial"]) == ("ok", "partial", ["見直しの表を Issue に残す"], 1)
+    assert "merge" in outside.calls and "close" not in outside.calls
+    assert "Closes" not in outside.bodies[0] and "- 見直しの表を Issue に残す" in outside.bodies[0]
+
+
 def _with_phase(main: Path, phase: str) -> None:
     path = main / ".ndf/project.json"
     path.write_text(json.dumps({**json.loads(path.read_text()), "phase": phase}))
@@ -118,6 +126,14 @@ def run_with_mode(main: Path, outside: Fake, number: int = 7) -> dict:
     job = flow.Job.open(number, folder, main, outside)
     flow.run(job, steps.choose_mode, steps.ACTIONS)
     return job.data
+
+
+def run_past_design(main: Path, outside: Fake, number: int = 7) -> dict:
+    """設計の承認で止まった所を承認して、最後まで進める。"""
+    data = run_with_mode(main, outside, number)
+    assert (data["status"], data["step"]) == ("waiting", "approve_design")
+    flow.answer(flow.Job.open(number, main / ".ndf/run", main, outside), True)
+    return run_with_mode(main, outside, number)
 
 
 def test_初期開発のフェーズは_AI_に聞かず_prototype_を通る(repo: Path) -> None:
@@ -134,7 +150,6 @@ def test_初期開発のフェーズは_AI_に聞かず_prototype_を通る(repo
     ("issue", "mode", "rule"),
     [
         ({"title": "文言を直す", "body": "画面の文言だけを変える"}, "light", "振る舞いもプログラムの構造も変えない"),
-        ({"title": "機能を足す", "body": "一覧に絞り込みを足す"}, "standard", "設計書の該当する所へ決めたことと危険を書き"),
     ],
 )
 def test_立ち上げのフェーズは_AI_が選んだモードの工程を通り_記録と_PR_に残す(repo: Path, issue: dict, mode: str, rule: str) -> None:
@@ -143,13 +158,53 @@ def test_立ち上げのフェーズは_AI_が選んだモードの工程を通�
     outside.issue_text = issue
     data = run_with_mode(repo, outside)
     assert (data["status"], data["mode"], data["mode_files"]) == ("done", mode, ["a.txt"])
-    assert outside.calls == ["mode", "ask", "check", "pr", "merge", "close"]
+    assert outside.calls == ["mode", "ask", "check", "review", "pr", "merge", "close"]
     assert issue["body"] in outside.prompts[0] and rule in outside.prompts[1]
     assert f"Mode: {mode}（選んだ理由）" in outside.bodies[0]
-    assert data["usd"] == 0.75
+    assert "Review: 1 回（指摘を直した 0 回）。残した指摘は無い" in outside.bodies[0]
+    assert data["usd"] == 0.875
     again = Fake(repo)
     run_with_mode(repo, again)
     assert again.calls == []  # 終わった Issue はモードも決め直さない
+
+
+def test_standard_は設計の承認で止まり_承認すると実装からマージまで進む(repo: Path) -> None:
+    _with_phase(repo, "early")
+    outside = Fake(repo)
+    outside.issue_text = {"title": "機能を足す", "body": "一覧に絞り込みを足す"}
+    data = run_with_mode(repo, outside)
+    assert (data["status"], data["mode"], data["step"]) == ("waiting", "standard", "approve_design")
+    assert outside.calls == ["mode", "ask"] and "設計書の該当する所へ、決めたことと危険を書く" in outside.prompts[1]
+    assert data["approval"]["what"] == "設計" and data["approval"]["summary"] == "要約"
+    assert "+1" in data["approval"]["diff"]  # 読む材料は作業場所の差分
+    again = Fake(repo)
+    run_with_mode(repo, again)
+    assert again.calls == []  # 回答が無ければ同じ所で止まり続ける
+    job = flow.Job.open(7, repo / ".ndf/run", repo, again)
+    flow.answer(job, True)
+    data = run_with_mode(repo, again)
+    assert (data["status"], data["pr"]) == ("done", 70)
+    assert again.calls == ["ask", "check", "review", "pr", "merge", "close"]
+    assert "承認された設計に沿って" in again.prompts[0]
+    assert [(a["step"], a["approved"]) for a in data["approvals"]] == [("approve_design", True)]
+
+
+def test_却下すると理由を渡して設計からやり直し_もう一度承認で止まる(repo: Path) -> None:
+    _with_phase(repo, "early")
+    run_with_mode(repo, Fake(repo))
+    outside = Fake(repo)
+    job = flow.Job.open(7, repo / ".ndf/run", repo, outside)
+    flow.answer(job, False, "危険が書かれていない")
+    data = run_with_mode(repo, outside)
+    assert (data["status"], data["step"]) == ("waiting", "approve_design")
+    assert outside.calls == ["ask"] and "前の設計は却下された。理由: 危険が書かれていない" in outside.prompts[0]
+    assert data["approvals"][0]["reason"] == "危険が書かれていない" and data["feedback"] is None
+
+
+def test_承認を待っていない_Issue_へ回答を渡せない(repo: Path) -> None:
+    job = flow.Job.open(7, repo / ".ndf", repo, Fake(repo))
+    with pytest.raises(flow.NotWaiting):
+        flow.answer(job, True)
 
 
 def test_モードを決められなければ_mode_の工程で止まり_再実行で決め直す(repo: Path) -> None:
@@ -163,6 +218,51 @@ def test_モードを決められなければ_mode_の工程で止まり_再実�
     data = run_with_mode(repo, outside)
     assert (data["status"], data["step"], "mode" in data) == ("stopped", "mode", False)
     assert run_with_mode(repo, Fake(repo))["mode"] == "standard"
+
+
+MAJOR = {"severity": "major", "aspect": "public_contract", "path": "a.txt", "line": 1, "body": "引数の形が変わる"}
+MINOR = {"severity": "minor", "aspect": "external_exposure", "path": "a.txt", "line": None, "body": "気になる"}
+
+
+def test_standard_はレビューの指摘を直して検査から進め直し_PR_に結果と直した回数を残す(repo: Path) -> None:
+    _with_phase(repo, "early")
+    outside = Fake(repo)
+    outside.issue_text = {"title": "機能を足す", "body": "一覧に絞り込みを足す"}
+    outside.findings = [[MAJOR, MINOR], [MINOR]]
+    data = run_past_design(repo, outside)
+    assert (data["status"], data["mode"]) == ("done", "standard")
+    assert outside.calls == ["mode", "ask", "ask", "check", "review", "ask", "check", "review", "pr", "merge", "close"]
+    assert "引数の形が変わる" in outside.prompts[4] and "気になる" not in outside.prompts[4]  # 直すのは must の重要度だけ
+    assert "指針 3" not in outside.prompts[3] and "読みやすさ" in outside.prompts[3]
+    assert (data["reviews"], data["review_fixes"], data["repairs"]) == (2, 1, 1)
+    assert "Review: 2 回（指摘を直した 1 回）。残した指摘:\n- [minor] a.txt（external_exposure）気になる" in outside.bodies[0]
+
+
+def test_上限まで指摘が残れば初期開発の外では止まり_再実行で_PR_に残して進む(repo: Path) -> None:
+    _with_phase(repo, "early")
+    outside = Fake(repo)
+    outside.issue_text = {"title": "機能を足す", "body": "本文"}
+    outside.findings = [[MAJOR], [MAJOR]]
+    data = run_past_design(repo, outside)
+    assert (data["status"], data["step"], data["reviews"]) == ("stopped", "review", 2)
+    assert "2 回レビューしても直すべき指摘が 1 件残った" in data["reason"] and "引数の形が変わる" in data["reason"]
+    again = Fake(repo)
+    assert run_with_mode(repo, again)["status"] == "done"
+    assert again.calls == ["pr", "merge", "close"]
+    assert "- [major] a.txt:1（public_contract）引数の形が変わる" in again.bodies[0]
+
+
+def test_初期開発のフェーズでは上限まで残った指摘を_PR_に残して進む(repo: Path) -> None:
+    _with_phase(repo, "initial")
+    outside = Fake(repo)
+    outside.findings = [[MAJOR]]
+    folder = repo / ".ndf/run"
+    folder.mkdir()
+    job = flow.Job.open(7, folder, repo, outside)
+    flow.drive(job, flow.load("light"), steps.ACTIONS)  # light はレビューを 1 回だけ行う
+    assert job.data["status"] == "done"
+    assert outside.calls == ["ask", "check", "review", "pr", "merge", "close"]
+    assert "Review: 1 回（指摘を直した 0 回）。残した指摘:\n- [major]" in outside.bodies[0]
 
 
 def test_検査の失敗は_AI_が直し_上限で止まる(repo: Path) -> None:
@@ -349,12 +449,53 @@ def test_サブコマンドは始めに片付けてから進め_結果_JSON_で_
     monkeypatch.setattr(run_cli.git.Git, "remote_repo", lambda self: "o/r")
     monkeypatch.setattr(run_cli.github, "client", lambda: None)
     monkeypatch.setattr(run_cli.github, "GitHub", lambda *_: Hub({"feat/a": [done_pull], "feat/d": [dirty_pull]}))
+    _with_phase(repo, "initial")
     assert run_cli.main(["7"]) == 0
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert (out["status"], out["items"][0]["pr"]) == ("ok", 70)
     assert not done.exists() and "feat/a" not in git(repo, "branch", "--list", "feat/*")
     assert list((repo / ".ndf/var/worktree-trash").glob("*/notes.txt"))  # 追跡していないファイルは退避先にある
     assert dirty.exists() and any(str(dirty) in w and "未コミットの変更" in w for w in out["warnings"])
+
+
+def test_concurrency_の数だけ_Issue_を同時に進め_lanes_は断る(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+
+    from ndf.domains.run import cli as run_cli
+
+    args = run_cli._parser().parse_args(["7", "8", "--concurrency", "2"])
+    assert (args.issues, args.concurrency) == ([7, 8], 2)
+    with pytest.raises(SystemExit):
+        run_cli._parser().parse_args(["7", "--lanes", "2"])
+    met = threading.Barrier(2, timeout=10)  # 2 件が同時に動いていなければ待ちが切れて失敗する
+    reached: list[int] = []
+    monkeypatch.setattr(run_cli, "Outside", lambda main, name, tools: Fake(main))
+    monkeypatch.setattr(run_cli.git.Git, "remote_repo", lambda self: "o/r")
+    monkeypatch.setattr(run_cli.flow, "run", lambda job, *_: (met.wait(), reached.append(job.number)))
+    run_cli._run_all(args.issues, args.concurrency, repo)
+    assert sorted(reached) == [7, 8]
+
+
+def test_サブコマンドは承認で止まって材料を返し_approve_で続きから進む(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from ndf.domains.run import cli as run_cli
+
+    _with_phase(repo, "early")
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(run_cli, "Outside", lambda main, name, tools: Fake(main))
+    monkeypatch.setattr(run_cli.git.Git, "remote_repo", lambda self: "o/r")
+    monkeypatch.setattr(run_cli.github, "client", lambda: None)
+    monkeypatch.setattr(run_cli.github, "GitHub", lambda *_: Hub({}))
+    assert run_cli.main(["7"]) != 0
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    item = out["items"][0]
+    assert (out["status"], item["result"], item["step"], item["approval"]["what"]) == ("stopped", "waiting", "approve_design", "設計")
+    assert run_cli.main(["7", "--approve"]) == 0
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert (out["status"], out["items"][0]["pr"]) == ("ok", 70)
+    with pytest.raises(SystemExit):
+        run_cli.main(["7", "--reject", "遅い"])  # 終わった Issue は承認を待っていない
 
 
 def test_工程の時刻を残し_2_件の時間と費用を集計して出す(
@@ -472,3 +613,130 @@ def test_空きを作っても足りなければ理由を記録と結果に出�
 
     item = run_cli._item(flow.Job.open(7, repo / ".ndf/run", repo, outside))
     assert item["disk"]["freed_gib"] == 1.0
+
+
+class VerifyFake(Fake):
+    """検証ブランチの PR とデプロイの待ちも差し替える。`deploy_errors` はデプロイの待ちで上げる例外。"""
+
+    def __init__(self, main: Path, origin: Path):
+        super().__init__(main)
+        self.origin = origin
+        self.picked: dict[str, list[str]] = {}
+        self.deploy_errors: list[Exception] = []
+
+    def create_pr(self, branch: str, base: str, title: str, body: str) -> int:
+        if base == "main":
+            return super().create_pr(branch, base, title, body)
+        self.calls.append(f"pr {base}")
+        self.picked[base] = git(self.origin, "log", "--format=%s%n%b", f"{base}..{branch}").split()
+        assert "Refs #7" in body and "Closes" not in body  # 検証ブランチのマージで Issue を閉じない
+        return 80
+
+    def merge(self, pr: int, head: str, checks: object, seconds: float, interval: float) -> None:
+        if pr == 80:
+            self.calls.append("merge qa")
+            return
+        super().merge(pr, head, checks, seconds, interval)
+
+    def required_checks(self, branch: str) -> list[str]:
+        return ["qa-ci"]
+
+    def await_deploy(self, workflow: str, branch: str, pr: int, seconds: float, interval: float) -> str:
+        self.calls.append(f"deploy {workflow}")
+        if self.deploy_errors:
+            raise self.deploy_errors.pop(0)
+        return "https://github.com/o/r/actions/runs/1"
+
+
+def _with_verify(main: Path, origin: Path) -> None:
+    """carmo-system-console と同じ形: main へ出し、検証ブランチ qa/epsilon へも出してデプロイを待つ。"""
+    project = json.loads((main / ".ndf/project.json").read_text())
+    strategy = section("web-trunk")
+    strategy["branches"]["verify"] = [{"branch": "qa/epsilon", "deploy": "deploy-qa.yml"}]
+    project["branch_strategy"] = strategy
+    (main / ".ndf/project.json").write_text(json.dumps(project))
+    git(main, "commit", "-qam", "検証ブランチの設定")
+    git(main, "push", "-q", "origin", "HEAD:refs/heads/main", "HEAD:refs/heads/qa/epsilon")
+
+
+def drive_standard(main: Path, outside: Fake) -> dict:
+    folder = main / ".ndf/run"
+    folder.mkdir(exist_ok=True)
+    job = flow.Job.open(7, folder, main, outside)
+    flow.drive(job, flow.load("standard"), steps.ACTIONS)
+    if (job.data["status"], job.data["step"]) == ("waiting", "approve_design"):
+        flow.answer(job, True)  # 設計の承認は検証ブランチの工程より前にある
+        job = flow.Job.open(7, folder, main, outside)
+        flow.drive(job, flow.load("standard"), steps.ACTIONS)
+    return job.data
+
+
+def test_standard_は検証ブランチへ_cherry_pick_の_PR_を出しデプロイを待ってから_main_へマージする(repo: Path, tmp_path: Path) -> None:
+    origin = tmp_path / "origin.git"
+    _with_verify(repo, origin)
+    outside = VerifyFake(repo, origin)
+    data = drive_standard(repo, outside)
+    assert data["status"] == "done", data.get("reason")
+    assert outside.calls == ["ask", "ask", "check", "review", "pr", "pr qa/epsilon", "merge qa", "deploy deploy-qa.yml", "merge", "close"]
+    assert outside.picked["qa/epsilon"] == ["題", "Refs", "#7"]  # 作業ブランチのコミットだけを移す（main の設定のコミットは移さない）
+    assert data["verify"]["qa/epsilon"] == {
+        "branch": "run/7-for-qa-epsilon", "head": data["verify"]["qa/epsilon"]["head"], "pr": 80, "merged": True,
+        "deploy": "https://github.com/o/r/actions/runs/1",
+    }  # fmt: skip
+    assert outside.bases == ["main"]
+    assert not git(origin, "branch", "--list", "run/7-for-qa-epsilon")  # 短命ブランチはマージの後に消す
+    assert not (repo / ".worktrees/run/7-for-qa-epsilon").exists()
+
+
+def test_デプロイが落ちたら理由を残して止まり_再実行でデプロイの待ちから続ける(repo: Path, tmp_path: Path) -> None:
+    origin = tmp_path / "origin.git"
+    _with_verify(repo, origin)
+    outside = VerifyFake(repo, origin)
+    outside.deploy_errors = [Failed("qa/epsilon のデプロイ（deploy-qa.yml）が通らない（failure）: https://x")]
+    data = drive_standard(repo, outside)
+    assert (data["status"], data["step"]) == ("stopped", "verify")
+    assert "通らない（failure）" in data["reason"]
+    assert "merge" not in outside.calls  # 本番へはマージしない
+    again = VerifyFake(repo, origin)
+    assert drive_standard(repo, again)["status"] == "done"
+    assert again.calls == ["deploy deploy-qa.yml", "merge", "close"]
+
+
+def test_検証ブランチへの_cherry_pick_が衝突したら止まる(repo: Path, tmp_path: Path) -> None:
+    origin = tmp_path / "origin.git"
+    _with_verify(repo, origin)
+    other = tmp_path / "other"
+    git(tmp_path, "clone", "-q", "-b", "qa/epsilon", str(origin), str(other))
+    (other / "a.txt").write_text("qa だけの変更\n")
+    git(other, "commit", "-qam", "qa だけ")
+    git(other, "push", "-q")
+    outside = VerifyFake(repo, origin)
+    data = drive_standard(repo, outside)
+    assert (data["status"], data["step"]) == ("stopped", "verify")
+    assert "qa/epsilon の上へ作業ブランチのコミットを移すと衝突した" in data["reason"]
+    assert not (repo / ".worktrees/run/7-for-qa-epsilon").exists()
+
+
+def test_デプロイの待ちはマージのコミットの実行が終わるまで読み直し_落ちたら理由を返す(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from ndf.domains.run import outside as outside_mod
+
+    asked: list[tuple[str, str, str]] = []
+
+    def hub_of(*reads: list[dict]) -> SimpleNamespace:
+        rows = iter(reads)
+        return SimpleNamespace(
+            pull=lambda pr: SimpleNamespace(merge_sha="m1"),
+            workflow_runs=lambda w, b, c: asked.append((w, b, c)) or next(rows),
+        )
+
+    out = Outside(Path("."), "o/r", "Read")
+    monkeypatch.setattr(outside_mod.time, "sleep", lambda s: None)
+    done = {"status": "completed", "conclusion": "success", "html_url": "https://ok"}
+    monkeypatch.setattr(out, "_hub", lambda: hub_of([], [{**done, "status": "in_progress"}], [done]))
+    assert out.await_deploy("deploy-qa.yml", "qa/epsilon", 80, 60, 1) == "https://ok"
+    assert asked == [("deploy-qa.yml", "qa/epsilon", "m1")] * 3
+    monkeypatch.setattr(out, "_hub", lambda: hub_of([{**done, "conclusion": "failure", "html_url": "https://ng"}]))
+    with pytest.raises(Failed, match="通らない（failure）: https://ng"):
+        out.await_deploy("deploy-qa.yml", "qa/epsilon", 80, 60, 1)
