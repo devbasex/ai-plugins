@@ -12,7 +12,6 @@ from __future__ import annotations
 import os
 import time
 from collections.abc import Sequence
-from pathlib import Path
 from typing import Any
 
 import psutil
@@ -27,7 +26,7 @@ HOLD_AFTER = 2
 
 def pr_files(job: Job) -> list[str]:
     """作業場所の HEAD がマージ先から変えたファイル。"""
-    return Git(Path(job.data["worktree"])).changed_files(f"{job.data['remote']}/{job.data['base']}", "HEAD")
+    return Git(job.tree).changed_files(f"{job.data['remote']}/{job.data['base']}", "HEAD")
 
 
 def claim_turn(job: Job, files: Sequence[str]) -> None:

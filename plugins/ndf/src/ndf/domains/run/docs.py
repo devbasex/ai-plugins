@@ -20,7 +20,7 @@ from ndf.domains.manifests import front_matter
 from ndf.domains.records import spec
 from ndf.domains.records import spec_decide as sd
 from ndf.domains.release.record_decide import glob_matches
-from ndf.domains.run.flow import Job
+from ndf.domains.run.flow import Job, definition_file
 from ndf.domains.run.outside import Failed
 
 ROOT = "docs"
@@ -108,7 +108,7 @@ def design_chapters(tree: Path, files: Sequence[str]) -> str:
 
 def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """結果は記録の `docs` に 1 行で残す（直した文書の一覧・直さなかった理由・飛ばした理由）。"""
-    tree = Path(job.data["worktree"])
+    tree = job.tree
     git = Git(tree)
     chapters = sorted(tree.glob(f"{ROOT}/*/detail/*.md"))
     if not chapters:
@@ -127,7 +127,7 @@ def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     # 受け持ちの無いファイルと下書きは、どの対象のものか分からないので、すべての対象を渡す
     every = found.unowned or drafts
     targets = sorted({c.parents[1] for c in chapters if every or str(c.relative_to(tree)) in found.owned})
-    prompt = contracts.load_text(f"workflow/run/{step['prompt']}").format(
+    prompt = contracts.load_text(definition_file(step["prompt"])).format(
         worktree=tree,
         since=since,
         number=job.number,
@@ -144,4 +144,4 @@ def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         _remove_drafts(git, tree, drafts, draft_files, written)
         git.run("add", "-A")
         written += [f"{d.relative_to(tree)}/ を消した" for d in drafts]
-    job.save(usd=round(job.data["usd"] + answer.usd, 4), docs=", ".join(written) or answer.title, docs_asked=True)
+    job.charge(answer.usd, docs=", ".join(written) or answer.title, docs_asked=True)

@@ -13,14 +13,13 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf import contracts
 from ndf.adapters.git import MERGE_HEAD, Git
 from ndf.adapters.github_pulls import pull_url
 from ndf.core import branch_strategy, json_pointer, places, uv_share
-from ndf.domains.run import order, room
+from ndf.domains.run import order, reviews, room
 from ndf.domains.run.docs import design_chapters, docs
-from ndf.domains.run.flow import Action, Job, Rejected, Waiting
-from ndf.domains.run.outside import Answer, Behind, Conflict, Failed, Review
+from ndf.domains.run.flow import Action, Job, Rejected, Waiting, definition_file
+from ndf.domains.run.outside import Answer, Behind, Conflict, Failed
 from ndf.domains.worktree import deps
 from ndf.testing import means
 from ndf.testing.scoped import SCOPE_KEY
@@ -29,10 +28,6 @@ from ndf.testing.scoped import SCOPE_KEY
 SUITES = "/test/suites"
 # 同じリポジトリの取得と worktree の増減は、同時に打つと Git のロックで落ちるので 1 つずつ行う
 _SHARED = threading.Lock()
-
-
-def _tree_of(job: Job) -> Path:
-    return Path(job.data["worktree"])
 
 
 def _config_in(tree: Path) -> dict[str, Any]:
@@ -64,10 +59,8 @@ def choose_mode(job: Job, step: Mapping[str, Any]) -> str:
     if branch_strategy.repo_phase(job.main) == "initial":
         job.save(mode_reason="フェーズが初期開発")
         return step["initial"]
-    issue = job.outside.issue(job.number)
-    prompt = contracts.load_text(f"workflow/run/{step['prompt']}").format(number=job.number, title=issue["title"], body=issue["body"])
-    picked = job.outside.pick_mode(prompt, job.main, step, f"workflow/run/{step['schema']}")
-    job.save(usd=round(job.data["usd"] + picked.usd, 4), mode_reason=picked.reason, mode_files=picked.files)
+    picked = job.outside.pick_mode(job.prompt(step), job.main, step, definition_file(step["schema"]))
+    job.charge(picked.usd, mode_reason=picked.reason, mode_files=picked.files)
     job.say(f"モード {picked.mode}: {picked.reason}")
     return picked.mode
 
@@ -96,22 +89,20 @@ def prepare(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
 
 def _ask(job: Job, step: Mapping[str, Any], failure: Optional[str], **extra: str) -> Answer:
     """工程の指示を AI に渡して回答を得て、費用を足す。`extra` は工程の指示だけが使う値。"""
-    issue, tree = job.outside.issue(job.number), _tree_of(job)
+    tree = job.tree
     project = _config_in(tree)
     scoped = [s[SCOPE_KEY] for s in json_pointer.value_of(project, SUITES, []) if s.get("kind") != "lint" and SCOPE_KEY in s]
     commands = [*check_commands(project), *(f"{c}（{{paths}} は触った所のテスト）" for c in scoped)]
-    prompt = contracts.load_text(f"workflow/run/{step['prompt']}").format(
+    prompt = job.prompt(
+        step,
         worktree=tree,
         checks="\n".join(f"- {c}" for c in commands) or "- 決められたものは無い",
-        number=job.number,
-        title=issue["title"],
-        body=issue["body"],
         failure=failure,
         rules=step.get("rules"),  # build と design の工程（設計を直す工程も）だけが持ち、直す工程の指示は使わない
         **extra,
     )
     answer = job.outside.ask(prompt, tree, step["seconds"])
-    job.save(usd=round(job.data["usd"] + answer.usd, 4))
+    job.charge(answer.usd)
     return answer
 
 
@@ -132,36 +123,9 @@ def design(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """コードの前に文書の一式の書き直す章を AI に直させ、要約を承認の材料に残す。PR の題と本文には使わない（実装の回答から作る）。
 
     書き直す章は、モードを決めたときの変える見込みのファイル（記録の `mode_files`）から決める。却下の理由と、設計のレビューの指摘（`failure`）を渡す。"""
-    chapters = design_chapters(_tree_of(job), job.data["mode_files"])
+    chapters = design_chapters(job.tree, job.data["mode_files"])
     answer = _ask(job, step, failure, chapters=chapters, feedback=_feedback(job, failure))
     job.save(design=answer.summary, feedback=None)
-
-
-def design_review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """設計を AI に 1 回だけレビューさせ、`must` の重要度の指摘を設計の直し（工程の `repair`）へ渡す。
-
-    直した後はレビューをやり直さない。例外は `recheck` の重要度と観点の指摘が出たときで、直した後に 1 回だけ確かめる。
-    結果は記録の `design_review`（回数・最後の回の指摘）に残し、承認の材料に載せる。終えたら直した後や却下の後に戻っても読み直さない。
-    """
-    if "design_review" not in job.data:
-        job.save(design_review={"rounds": 0, "findings": [], "done": False})
-    record = job.data["design_review"]
-    if record["done"]:
-        return
-    tree, issue = _tree_of(job), job.outside.issue(job.number)
-    Git(tree).run("add", "-A")  # 新しい文書も差分に載せる
-    prompt = contracts.load_text(f"workflow/run/{step['prompt']}").format(
-        worktree=tree, number=job.number, title=issue["title"], body=issue["body"]
-    )
-    found = job.outside.review(prompt, tree, step, f"workflow/run/{step['schema']}")
-    must = [f for f in found.findings if f["severity"] in step["must"]]
-    recheck = step["recheck"]
-    again = record["rounds"] == 0 and any(f["severity"] in recheck["severity"] and f["aspect"] in recheck["aspect"] for f in must)
-    record = {**record, "rounds": record["rounds"] + 1, "findings": found.findings, "done": not again}
-    job.save(usd=round(job.data["usd"] + found.usd, 4), design_review=record)
-    if must and record["rounds"] == 1:
-        text = "\n".join(_review_line(f) for f in must)
-        raise Failed(f"設計のレビューで直すべき指摘が {len(must)} 件ある", f"設計のレビューの指摘（直して、設計の文書へ反映する）:\n{text}")
 
 
 def approve(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
@@ -190,13 +154,13 @@ def _approval_material(job: Job) -> dict[str, Any]:
     data = job.data
     if "pr" in data:
         return {"pr": pull_url(job.outside.repo, data["pr"])}
-    git = Git(_tree_of(job))
+    git = Git(job.tree)
     git.run("add", "-A")  # 新しいファイルも差分に載せる
     return {"summary": data.get("design"), "diff": git.run("diff", "HEAD")}
 
 
 def check(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    tree = _tree_of(job)
+    tree = job.tree
     git = Git(tree)
     marks = [line for line in git.attempt("diff", "--check", "HEAD").stdout.splitlines() if line.endswith("leftover conflict marker")]
     if marks:
@@ -211,61 +175,8 @@ def check(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         raise Failed(f"検査が {len(logs)} 件落ちた", "\n\n".join(logs))
 
 
-def _review_line(f: Mapping[str, Any]) -> str:
-    place = f["path"] if f["line"] is None else f"{f['path']}:{f['line']}"
-    return f"- [{f['severity']}] {place}（{f['aspect']}）{f['body']}"
-
-
-def _review_diff(job: Job, step: Mapping[str, Any]) -> Review:
-    """マージ先との分岐点からの作業場所の差分を、工程の指示で AI に読ませて指摘を得て、費用を足す。"""
-    tree, issue = _tree_of(job), job.outside.issue(job.number)
-    git = Git(tree)
-    git.run("add", "-A")
-    since = git.merge_base(f"{job.data['remote']}/{job.data['base']}", "HEAD")
-    prompt = contracts.load_text(f"workflow/run/{step['prompt']}").format(
-        worktree=tree, since=since, number=job.number, title=issue["title"], body=issue["body"]
-    )
-    found = job.outside.review(prompt, tree, step, f"workflow/run/{step['schema']}")
-    job.save(usd=round(job.data["usd"] + found.usd, 4))
-    return found
-
-
-def review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """AI に差分を読ませ、`must` の重要度の指摘を直させる。`rounds` 回目にも残れば、初期開発なら PR に残して進み、ほかは止まる。
-
-    レビューを終えたら（指摘が無い・上限に当たった）記録の `review_done` を立て、直した後や CI の直しから戻っても読み直さない。
-    止まった後に再実行すると、指摘を PR に残して進む。
-    """
-    if job.data.get("review_done"):
-        return
-    found = _review_diff(job, step)
-    rounds = job.data["reviews"] + 1
-    must = [f for f in found.findings if f["severity"] in step["must"]]
-    job.save(reviews=rounds, review_findings=found.findings)
-    text = "\n".join(_review_line(f) for f in must)
-    if must and rounds < step["rounds"]:
-        job.save(review_fixes=job.data["review_fixes"] + 1)
-        raise Failed(f"レビューで直すべき指摘が {len(must)} 件ある", f"レビューの指摘（直した後の検査から進め直す）:\n{text}")
-    job.save(review_done=True)
-    if not must:
-        return
-    if branch_strategy.repo_phase(job.main) == "initial":
-        job.say(f"{rounds} 回レビューしても直すべき指摘が {len(must)} 件残った → PR に残して進む")
-        return
-    raise Failed(f"{rounds} 回レビューしても直すべき指摘が {len(must)} 件残った。直すか、もう一度実行して PR に残して進める:\n{text}")
-
-
-def _review_note(data: Mapping[str, Any]) -> str:
-    if not data["reviews"]:
-        return ""
-    head = f"Review: {data['reviews']} 回（指摘を直した {data['review_fixes']} 回）"
-    left = data["review_findings"]
-    lines = "\n".join(_review_line(f) for f in left)
-    return f"{head}。残した指摘:\n{lines}\n\n" if left else f"{head}。残した指摘は無い\n\n"
-
-
 def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    git, data = Git(_tree_of(job)), job.data
+    git, data = Git(job.tree), job.data
     git.run("add", "-A")
     if git.run("status", "--porcelain") or git.has_ref(MERGE_HEAD):
         git.run("commit", "-m", f"{data['commit']}\n\nRefs #{job.number}")
@@ -275,7 +186,7 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     if "pr" not in data:
         note = f"Docs: {data['docs']}\n\n" if data.get("docs_asked") else ""
         mode = f"Mode: {data['mode']}（{data['mode_reason']}）\n\n" if "mode" in data else ""
-        body = f"{data['summary']}\n\n{mode}{_review_note(data)}{note}{_close_line(job)}\n"
+        body = f"{data['summary']}\n\n{mode}{reviews.review_note(data)}{note}{_close_line(job)}\n"
         job.save(pr=job.outside.create_pr(data["branch"], data["base"], data["title"], body))
         job.say(f"PR #{data['pr']} を出した")
 
@@ -328,7 +239,7 @@ def _pick_onto(job: Job, target: str) -> dict[str, str]:
     衝突したら取り消して止まる。"""
     data = job.data
     remote, short = data["remote"], f"{data['branch']}-for-{target.replace('/', '-')}"
-    head = Git(_tree_of(job)).rev_parse("HEAD")
+    head = Git(job.tree).rev_parse("HEAD")
     place, git = places.resolve("worktrees", job.main) / short, Git(job.main)
     with _SHARED:
         git.fetch_branch_or_raise(remote, target)
@@ -358,7 +269,7 @@ def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """CI を待ってマージする。マージの前に、変えたファイルの重なる押さえ（`order`）があれば待つ。
 
     衝突を `order.HOLD_AFTER` 回解いた PR は、マージされるまで順番を押さえる（解く間も押さえ続ける）。"""
-    tree = _tree_of(job)
+    tree = job.tree
     while True:
         files = order.pr_files(job)
         if job.data["conflicts"] >= order.HOLD_AFTER:
@@ -411,5 +322,5 @@ def wrap_up(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
 
 
 ACTIONS: dict[str, Action] = {
-    f.__name__: f for f in (prepare, design, design_review, approve, ai, check, review, docs, pr, verify, merge, wrap_up)
+    f.__name__: f for f in (prepare, design, reviews.design_review, approve, ai, check, reviews.review, docs, pr, verify, merge, wrap_up)
 }

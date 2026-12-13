@@ -1,0 +1,81 @@
+"""`ndf run` のレビューの工程: 設計のレビュー（`design_review`）と差分のレビュー（`review`）。`steps.ACTIONS` から選ばれる。
+
+どちらも AI の指摘のうち工程の `must` の重要度のものを直す工程へ渡し、結果を記録に残して、直した後や戻った後に読み直さない。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any, Optional
+
+from ndf.adapters.git import Git
+from ndf.core import branch_strategy
+from ndf.domains.run.flow import Job, definition_file
+from ndf.domains.run.outside import Failed
+
+
+def review_line(f: Mapping[str, Any]) -> str:
+    place = f["path"] if f["line"] is None else f"{f['path']}:{f['line']}"
+    return f"- [{f['severity']}] {place}（{f['aspect']}）{f['body']}"
+
+
+def design_review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
+    """設計を AI に 1 回だけレビューさせ、`must` の重要度の指摘を設計の直し（工程の `repair`）へ渡す。
+
+    直した後はレビューをやり直さない。例外は `recheck` の重要度と観点の指摘が出たときで、直した後に 1 回だけ確かめる。
+    結果は記録の `design_review`（回数・最後の回の指摘）に残し、承認の材料に載せる。終えたら直した後や却下の後に戻っても読み直さない。
+    """
+    if "design_review" not in job.data:
+        job.save(design_review={"rounds": 0, "findings": [], "done": False})
+    record = job.data["design_review"]
+    if record["done"]:
+        return
+    prompt = job.prompt(step, worktree=job.tree)
+    Git(job.tree).run("add", "-A")  # 新しい文書も差分に載せる
+    found = job.outside.review(prompt, job.tree, step, definition_file(step["schema"]))
+    must = [f for f in found.findings if f["severity"] in step["must"]]
+    recheck = step["recheck"]
+    again = record["rounds"] == 0 and any(f["severity"] in recheck["severity"] and f["aspect"] in recheck["aspect"] for f in must)
+    record = {**record, "rounds": record["rounds"] + 1, "findings": found.findings, "done": not again}
+    job.charge(found.usd, design_review=record)
+    if must and record["rounds"] == 1:
+        text = "\n".join(review_line(f) for f in must)
+        raise Failed(f"設計のレビューで直すべき指摘が {len(must)} 件ある", f"設計のレビューの指摘（直して、設計の文書へ反映する）:\n{text}")
+
+
+def review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
+    """AI に差分を読ませ、`must` の重要度の指摘を直させる。`rounds` 回目にも残れば、初期開発なら PR に残して進み、ほかは止まる。
+
+    レビューを終えたら（指摘が無い・上限に当たった）記録の `review_done` を立て、直した後や CI の直しから戻っても読み直さない。
+    止まった後に再実行すると、指摘を PR に残して進む。
+    """
+    if job.data.get("review_done"):
+        return
+    git = Git(job.tree)
+    git.run("add", "-A")
+    since = git.merge_base(f"{job.data['remote']}/{job.data['base']}", "HEAD")
+    found = job.outside.review(job.prompt(step, worktree=job.tree, since=since), job.tree, step, definition_file(step["schema"]))
+    rounds = job.data["reviews"] + 1
+    must = [f for f in found.findings if f["severity"] in step["must"]]
+    job.charge(found.usd, reviews=rounds, review_findings=found.findings)
+    text = "\n".join(review_line(f) for f in must)
+    if must and rounds < step["rounds"]:
+        job.save(review_fixes=job.data["review_fixes"] + 1)
+        raise Failed(f"レビューで直すべき指摘が {len(must)} 件ある", f"レビューの指摘（直した後の検査から進め直す）:\n{text}")
+    job.save(review_done=True)
+    if not must:
+        return
+    if branch_strategy.repo_phase(job.main) == "initial":
+        job.say(f"{rounds} 回レビューしても直すべき指摘が {len(must)} 件残った → PR に残して進む")
+        return
+    raise Failed(f"{rounds} 回レビューしても直すべき指摘が {len(must)} 件残った。直すか、もう一度実行して PR に残して進める:\n{text}")
+
+
+def review_note(data: Mapping[str, Any]) -> str:
+    """PR の本文に載せる、差分のレビューの回数と残した指摘。レビューしていなければ空。"""
+    if not data["reviews"]:
+        return ""
+    head = f"Review: {data['reviews']} 回（指摘を直した {data['review_fixes']} 回）"
+    left = data["review_findings"]
+    lines = "\n".join(review_line(f) for f in left)
+    return f"{head}。残した指摘:\n{lines}\n\n" if left else f"{head}。残した指摘は無い\n\n"
