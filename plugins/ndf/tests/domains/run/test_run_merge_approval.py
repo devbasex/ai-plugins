@@ -13,7 +13,8 @@ from ndf.domains.run import flow, steps
 from ndf.domains.run.outside import Behind
 
 from .conftest import git
-from .test_run import Fake, VerifyFake, _with_phase, _with_verify, approved_at, drive_standard, run_with_mode
+from .test_run import Fake, _with_phase, approved_at, run_with_mode
+from .test_run_verify import VerifyFake, _with_verify, drive_standard
 
 LIGHT = {"title": "文言を直す", "body": "画面の文言だけを変える"}
 

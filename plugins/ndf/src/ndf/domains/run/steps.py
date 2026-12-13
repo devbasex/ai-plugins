@@ -2,6 +2,7 @@
 
 作業場所と Git の操作はここが行い、AI・GitHub・検査のコマンドは `job.outside` を呼ぶ。
 作業場所を作る前にディスクの空きを確かめて足りなければ空きを作り（`room.ensure_room`）、作った後は `.venv` を uv のキャッシュと共有する（`uv_share`）。
+作業場所で打つコマンド（依存の用意・検査）と AI には、リポジトリごとに違う `COMPOSE_PROJECT_NAME` を渡す（`compose`。#5862）。
 承認の工程（`approve`）は、記録に回答が無ければ、何を承認するかと読む材料（設計の要約と差分、PR があればその URL、設計のレビューの結果か省いた理由）を持って止まる。
 本番へのマージの承認（`approve_merge`。運用中のフェーズで本番ブランチへマージするときだけ）は、承認した先頭を記録の `merge_approved_head` に残し、
 マージ（`merge`）はその先頭でだけマージする。先頭が進んでいれば `Unapproved` で承認へ戻る（#5851）。
@@ -17,7 +18,7 @@ from typing import Any, Optional
 from ndf.adapters.git import MERGE_HEAD, Git
 from ndf.adapters.github_pulls import pull_url
 from ndf.core import json_pointer, places, uv_share
-from ndf.domains.run import destination, gate, order, reviews, room
+from ndf.domains.run import compose, destination, gate, order, reviews, room
 from ndf.domains.run.docs import design_chapters, docs
 from ndf.domains.run.flow import Action, Job, Rejected, Unapproved, Waiting, definition_file
 from ndf.domains.run.outside import Answer, Behind, Conflict, Failed
@@ -76,9 +77,14 @@ def prepare(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         shared = uv_share.sync_venv(tree)
         if shared.warning() is not None:
             job.say(str(shared.warning()))
-    done = deps.prepare(tree, if_unprepared=True)
+    done = deps.prepare(tree, if_unprepared=True, env=_compose_env(job))
     if done.failed:
         raise Failed(f"依存の用意に失敗した（{done.failed}）: {' / '.join(done.tail)}")
+
+
+def _compose_env(job: Job) -> dict[str, str]:
+    """作業場所で打つコマンドと AI へ重ねる環境（`compose.env`）。"""
+    return compose.env(job.tree, job.outside.repo, job.number)
 
 
 def _ask(job: Job, step: Mapping[str, Any], failure: Optional[str], **extra: str) -> Answer:
@@ -95,7 +101,7 @@ def _ask(job: Job, step: Mapping[str, Any], failure: Optional[str], **extra: str
         rules=step.get("rules"),  # build と design の工程（設計を直す工程も）だけが持ち、直す工程の指示は使わない
         **extra,
     )
-    answer = job.outside.ask(prompt, tree, step["seconds"])
+    answer = job.outside.ask(prompt, tree, step["seconds"], env=_compose_env(job))
     job.charge(answer.usd)
     return answer
 
@@ -205,7 +211,7 @@ def check(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     git.run("add", "-A")  # 新しいファイルも検査の対象にする
     logs = []
     for command in check_commands(_config_in(tree)):
-        out = job.outside.command(command, tree, step["seconds"])
+        out = job.outside.command(command, tree, step["seconds"], env=_compose_env(job))
         if out is not None:
             logs.append(f"## {command}\n{out}")
     if logs:

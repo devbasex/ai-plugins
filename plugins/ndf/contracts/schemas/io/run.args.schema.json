@@ -40,6 +40,10 @@
         "--report": {
           "type": "boolean",
           "description": "何も進めず、記録から Issue ごとの時間と費用を集計して出す。Issue を省けば全件"
+        },
+        "--status": {
+          "type": "boolean",
+          "description": "何も進めず、記録から Issue ごとの進み具合を出す。流している途中に別のプロセスから打てる。Issue を省けば全件"
         }
       }
     }

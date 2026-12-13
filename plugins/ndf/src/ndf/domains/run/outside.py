@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import time
 from collections.abc import Mapping
@@ -51,6 +52,14 @@ class Review(NamedTuple):
     usd: float
 
 
+class _Launch(NamedTuple):
+    """AI の起動の選び方。`tools` は許す Tool、`readable` は閉じ込める作業場所、`env` は AI の環境へ重ねる値。"""
+
+    tools: str
+    readable: tuple[Path, ...] = ()
+    env: Optional[Mapping[str, str]] = None
+
+
 class Behind(Exception):
     """PR がマージ先と衝突しているか、マージ先より遅れている。"""
 
@@ -61,16 +70,16 @@ class Outside:
     def __init__(self, main: Path, repo: str, tools: str):
         self.main, self.repo, self.tools = main, repo, tools
 
-    def ask(self, prompt: str, worktree: Path, seconds: float) -> Answer:
-        """AI を 1 回呼ぶ。進められないと返したら `Failed`。"""
-        answer, usd = self._call(prompt, worktree, seconds, ANSWER_SCHEMA, self.tools)
+    def ask(self, prompt: str, worktree: Path, seconds: float, env: Optional[Mapping[str, str]] = None) -> Answer:
+        """AI を 1 回呼ぶ。`env` は AI の環境へ重ねる値。進められないと返したら `Failed`。"""
+        answer, usd = self._call(prompt, worktree, seconds, ANSWER_SCHEMA, _Launch(self.tools, env=env))
         if answer["blocked"]:
             raise Failed(f"AI が進められないと返した: {answer['blocked']}")
         return Answer(answer["summary"], answer["pr_title"], usd, tuple(answer["unmet"]))
 
     def pick_mode(self, prompt: str, cwd: Path, step: Mapping[str, Any], schema: str) -> Mode:
         """モードを決める工程の定義 `step` の Tool と時間の上限、回答の形 `schema` で、AI にモードを 1 つ選ばせる。"""
-        answer, usd = self._call(prompt, cwd, step["seconds"], schema, step["tools"])
+        answer, usd = self._call(prompt, cwd, step["seconds"], schema, _Launch(step["tools"]))
         return Mode(answer["mode"], answer["files"], answer["reason"], usd)
 
     def review(self, prompt: str, cwd: Path, step: Mapping[str, Any], schema: str) -> Review:
@@ -78,16 +87,16 @@ class Outside:
 
         Tool は読むだけのもの（`READ_TOOLS`）に限り、作業場所 `cwd` へ閉じ込めて許していない操作を断る（cross-review の相手役と同じ起動）。
         差分は指示に載せて渡すので、Bash は許さない。"""
-        answer, usd = self._call(prompt, cwd, step["seconds"], schema, READ_TOOLS, (cwd,))
+        answer, usd = self._call(prompt, cwd, step["seconds"], schema, _Launch(READ_TOOLS, (cwd,)))
         return Review(answer["findings"], usd)
 
-    def _call(
-        self, prompt: str, cwd: Path, seconds: float, schema_name: str, tools: str, readable: tuple[Path, ...] = ()
-    ) -> tuple[dict[str, Any], float]:
+    def _call(self, prompt: str, cwd: Path, seconds: float, schema_name: str, launch: "_Launch") -> tuple[dict[str, Any], float]:
         schema = dict(contracts.load_schema(schema_name))
-        call = claude.ClaudeCall(system=SYSTEM, permission=claude.Permission.TOOLS, tools=tools, json_schema=schema, readable=readable)
+        call = claude.ClaudeCall(
+            system=SYSTEM, permission=claude.Permission.TOOLS, tools=launch.tools, json_schema=schema, readable=launch.readable
+        )
         # 同じプロセスの組で起動し、ndf run を Ctrl+C で止めたら AI も止まるようにする
-        options = claude.LaunchOptions(new_group=False)
+        options = claude.LaunchOptions(new_group=False, env=launch.env)
         reply = claude.call_claude(claude.claude_args(call), prompt, seconds, cwd, options)
         if not reply.ok:
             raise Failed(f"AI の呼び出しに失敗した: {reply.error}")
@@ -95,10 +104,11 @@ class Outside:
             raise Failed(f"AI の回答が決まった形でない: {reply.raw[-500:]}")
         return reply.answer, reply.cost
 
-    def command(self, command: str, worktree: Path, seconds: float) -> Optional[str]:
-        """検査のコマンドを流す。通れば None、落ちれば出力の末尾。"""
+    def command(self, command: str, worktree: Path, seconds: float, env: Optional[Mapping[str, str]] = None) -> Optional[str]:
+        """検査のコマンドを流す。`env` は今の環境へ重ねる値。通れば None、落ちれば出力の末尾。"""
         proc = subprocess.Popen(
             command, shell=True, cwd=worktree, text=True, errors="replace", start_new_session=True,
+            env={**os.environ, **env} if env else None,
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         )  # fmt: skip
         try:

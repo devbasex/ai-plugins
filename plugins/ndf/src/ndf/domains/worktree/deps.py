@@ -23,11 +23,12 @@ import hashlib
 import os
 import shutil
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
-from ndf.adapters.git import Git
+from ndf.adapters.git import Completed, Git
 from ndf.core import places
 from ndf.domains.worktree import container, ndf_settings, repo
 
@@ -258,6 +259,10 @@ def copy_step(main_dir: Path, top: Path, rel: str, kind: str, redo: bool) -> Opt
     return None
 
 
+# `run` のコマンドを打つ関数（コマンド・作業ディレクトリ）。`prepare` が環境を重ねて作る
+Sh = Callable[[str, Path], Completed]
+
+
 def _rewritten(top: Path, rels: list[str], since: float) -> list[str]:
     """ハードリンクで複製し、用意の中で書き換えられたファイル（先頭の `TAIL_LINES` 件）。"""
     found: list[str] = []
@@ -268,13 +273,13 @@ def _rewritten(top: Path, rels: list[str], since: float) -> list[str]:
     return found[:TAIL_LINES]
 
 
-def _run_step(shell: container.Shell, top: Path, command: str, out: Prepared) -> bool:
-    done = shell.sh(command, top)
+def _run_step(sh: Sh, top: Path, command: str, out: Prepared) -> bool:
+    done = sh(command, top)
     out.log += (done.stdout + done.stderr).splitlines()
     return done.returncode == 0
 
 
-def _do_steps(main_dir: Path, top: Path, steps: dict[str, list[str]], redo: bool, out: Prepared, shell: container.Shell) -> None:
+def _do_steps(main_dir: Path, top: Path, steps: dict[str, list[str]], redo: bool, out: Prepared, sh: Sh) -> None:
     for kind in COPY_STEPS:
         for i, rel in enumerate(steps[kind]):
             why = copy_step(main_dir, top, rel, kind, redo)
@@ -282,7 +287,7 @@ def _do_steps(main_dir: Path, top: Path, steps: dict[str, list[str]], redo: bool
                 out.failed, out.log = f"{kind}[{i}] {rel}", [*out.log, why]
                 return
     for i, command in enumerate(steps[RUN_STEP]):
-        if not _run_step(shell, top, command, out):
+        if not _run_step(sh, top, command, out):
             out.failed = f"{RUN_STEP}[{i}] {command}"
             return
 
@@ -303,8 +308,12 @@ def _verify(wt: Git, top: Path, steps: dict[str, list[str]], before: str, since:
         ]
 
 
-def prepare(worktree: Path, if_unprepared: bool = False, shell: Optional[container.Shell] = None) -> Prepared:
+def prepare(
+    worktree: Path, if_unprepared: bool = False, shell: Optional[container.Shell] = None, env: Optional[Mapping[str, str]] = None
+) -> Prepared:
     """依存を用意する。設定・`deps` セクションが無ければ何もしない。形が違えば `DepsError`、git の失敗は `GitError`。
+
+    `env` は `run` のコマンドの環境へ重ねる値（`ndf run` の作業場所の `COMPOSE_PROJECT_NAME`。#5862）。
 
     `worktree` が worktree の下のディレクトリでも、worktree の根へ複製する。
     """
@@ -323,7 +332,8 @@ def prepare(worktree: Path, if_unprepared: bool = False, shell: Optional[contain
     redo = if_unprepared and (previous is not None or _has_old_mark(wt))
     marker.unlink(missing_ok=True)
     before, since = wt.run("status", "--porcelain"), time.time()
-    _do_steps(main_dir, worktree, steps, redo, out, shell if shell is not None else container.Shell())
+    shell = shell if shell is not None else container.Shell()
+    _do_steps(main_dir, worktree, steps, redo, out, lambda command, top: shell.sh(command, top, env))
     if not out.failed:
         _verify(wt, worktree, steps, before, since, out)
     if not out.failed:  # `run` がフォルダを消すかリンクに替えうるので、書く直前に用意し直す
