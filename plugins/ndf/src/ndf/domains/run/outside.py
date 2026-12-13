@@ -34,6 +34,7 @@ class Answer(NamedTuple):
     summary: str
     title: str
     usd: float
+    unmet: tuple[str, ...] = ()  # 満たせなかった受け入れ条件。空でなければ Issue を閉じない
 
 
 class Mode(NamedTuple):
@@ -63,7 +64,7 @@ class Outside:
         answer, usd = self._call(prompt, worktree, seconds, ANSWER_SCHEMA, self.tools)
         if answer["blocked"]:
             raise Failed(f"AI が進められないと返した: {answer['blocked']}")
-        return Answer(answer["summary"], answer["pr_title"], usd)
+        return Answer(answer["summary"], answer["pr_title"], usd, tuple(answer["unmet"]))
 
     def pick_mode(self, prompt: str, cwd: Path, step: Mapping[str, Any], schema: str) -> Mode:
         """モードを決める工程の定義 `step` の Tool と時間の上限、回答の形 `schema` で、AI にモードを 1 つ選ばせる。"""

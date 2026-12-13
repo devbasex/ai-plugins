@@ -5,6 +5,7 @@
 
 始めに Issue ごとにモードを決め、その工程の定義で進める（初期開発のフェーズなら prototype、ほかは AI が hotfix・light・standard・strict から選ぶ）。
 途中で止まっても、同じコマンドをもう一度実行すれば続きから進む。
+AI が満たせなかった受け入れ条件を返すと、PR はマージしても Issue は閉じず、結果の `items` は `partial` で残りを `unmet` に出す（#5834）。
 承認の工程（standard・strict の設計の承認）では止まり、結果の `items` の `approval` に何を承認するかと読む材料を返す。
 `--approve`（却下なら `--reject <理由>`）を添えて実行し直すと、回答を記録に残して続きから進む。途中の進みは標準エラーに 1 行ずつ、結果は最後に結果 JSON で出す。
 始めに毎回、マージ・クローズの後に残ったブランチ・worktree・退避先を片付ける（`ndf worktree sweep` と同じ。残して知らせるものは `warnings`）。
@@ -90,6 +91,8 @@ def _item(job: flow.Job) -> dict[str, Any]:
     done = data["status"] == flow.DONE
     row = {"kind": "issue", "name": f"#{job.number}", "result": data["status"], "pr": data.get("pr"), "usd": data["usd"]}
     row["docs"], row["mode"] = data.get("docs"), data.get("mode")
+    if done and data.get("unmet"):
+        return {**row, "result": flow.PARTIAL, "unmet": data["unmet"]}
     if done:
         return row
     stopped = {**row, "step": data["step"], "reason": data["reason"], "worktree": data.get("worktree")}
@@ -131,13 +134,17 @@ def main(argv: list[str]) -> int:
     except flow.NotWaiting as exc:
         parser.error(str(exc))
     items = [_item(j) for j in jobs]
-    left = [i for i in items if i["result"] != flow.DONE]
+    left = [i for i in items if i["result"] not in (flow.DONE, flow.PARTIAL)]
     metrics: dict[str, Any] = {"done": len(items) - len(left), "stopped": len(left), "usd": round(sum(i["usd"] for i in items), 4)}
     if left:
         gaps = [{"kind": i["step"], "name": i["name"], "reason": i["reason"]} for i in left]
         detail = f"{len(items)} 件のうち {len(left)} 件が止まった。理由を直して（承認待ちなら --approve か --reject <理由> を添えて）同じコマンドをもう一度実行すると続きから進む"
         return result.emit(result.stopped(TOOL, "incomplete", detail, items=items, metrics=metrics, gaps=gaps, warnings=notes))
+    partial = sum(1 for i in items if i["result"] == flow.PARTIAL)
+    metrics["partial"] = partial
     summary = f"{len(items)} 件の Issue をマージした" if items else "リリースした"
+    if partial:
+        summary += f"（うち {partial} 件は満たしていない受け入れ条件が残り、Issue を開いたまま残した。残りは items の unmet）"
     if args.release is not None and (not jobs or not all(j.data.get("released") for j in jobs)):
         try:
             metrics["release"] = _release(args.release, main_dir, jobs)

@@ -8,7 +8,7 @@
 検査のコマンド:
 {checks}
 
-返すもの: summary は直した中身、pr_title は直した中身の 1 行で、どちらも Issue と同じ言語で書く。直せないときだけ blocked に理由を書き、ほかは null にする。
+返すもの: summary は直した中身、pr_title は直した中身の 1 行で、どちらも Issue と同じ言語で書く。直せないときだけ blocked に理由を書き、ほかは null にする。unmet は空にする。
 
 # 失敗の記録
 

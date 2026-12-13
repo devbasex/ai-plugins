@@ -5,10 +5,11 @@
   "description": "ndf run の AI の工程（コードを書く・失敗を直す）が返す JSON",
   "type": "object",
   "additionalProperties": false,
-  "required": ["summary", "pr_title", "blocked"],
+  "required": ["summary", "pr_title", "blocked", "unmet"],
   "properties": {
     "summary": {"type": "string", "description": "変えた理由・変わること・確かめたこと。PR の本文になる"},
     "pr_title": {"type": "string", "description": "PR の題（1 行）"},
-    "blocked": {"type": ["string", "null"], "description": "進められない理由。進められたら null"}
+    "blocked": {"type": ["string", "null"], "description": "進められない理由。進められたら null"},
+    "unmet": {"type": "array", "items": {"type": "string"}, "description": "この作業で満たせなかった受け入れ条件（Issue の操作が必要なものなど）。すべて満たしたら空。空でなければ PR はマージしても Issue は閉じない"}
   }
 }
