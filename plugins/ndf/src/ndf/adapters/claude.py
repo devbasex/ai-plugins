@@ -706,6 +706,7 @@ class LaunchOptions:
       どの確かめで止まった起動でも打たない
     - `log`: 起動した子が終わるたびに使用量ログの行を渡す先（`LaunchLog`。#1959 の決定 6）。None なら渡さない
     - `left`: 起動の期限の残りの秒を返す。スロット待ちと子の期限を残りに収め、残りが無ければ起動せず `Failure.TIMEOUT`（#2944）
+    - `env`: 子の環境へ重ねる値（`ndf run` の作業場所の `COMPOSE_PROJECT_NAME` など。#5862）。None なら重ねない
     """
 
     slot_wait: Optional[float] = None
@@ -717,6 +718,7 @@ class LaunchOptions:
     ready: Optional[Callable[[], None]] = None
     log: Optional[LaunchLog] = None
     left: Optional[Callable[[], float]] = None
+    env: Optional[Mapping[str, str]] = None
 
 
 Left = Optional[Callable[[], float]]  # 起動の期限の残りの秒を返す関数（`LaunchOptions.left`）
@@ -745,7 +747,7 @@ def call_claude(
 
     `options`（`LaunchOptions`）は前置きの選び方で、スロットを待つ上限・プロセスの組・下限の確かめの有無を決める。
     """
-    env = child_process_env()
+    env = child_process_env(options.env)
     base = AccountRun(env, list(argv))
     if relay_checks is None or not _inherited(env):
         return _prefaced(base, prompt, timeout, cwd, options)

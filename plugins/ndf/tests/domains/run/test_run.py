@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 from typing import Iterable, Optional
 
@@ -26,21 +27,25 @@ class Fake(Outside):
         self.merge_errors: list[Exception] = []
         self.bases: list[str] = []
         self.heads: list[str] = []
+        self.methods: list[Optional[str]] = []
         self.bodies: list[str] = []
         self.issue_text = {"title": "直す", "body": "本文 {そのまま}"}
         self.summary = "要約"
         self.unmet: tuple[str, ...] = ()
         self.findings: list[list[dict]] = []  # レビューの回ごとの指摘。尽きたら指摘なし
+        self.envs: list[Optional[dict]] = []  # AI と検査へ渡した環境
         self.dropped: list[tuple[Path, bool]] = []  # compose の環境を消した作業場所と、そのとき作業場所が残っていたか
 
-    def ask(self, prompt: str, worktree: Path, seconds: float) -> Answer:
+    def ask(self, prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
         self.calls.append("ask")
+        self.envs.append(env)
         self.prompts.append(prompt)
         (worktree / "a.txt").write_text(f"{len(self.prompts)}\n")
         return Answer(self.summary, "題", 0.5, self.unmet)
 
-    def command(self, command: str, worktree: Path, seconds: float) -> Optional[str]:
+    def command(self, command: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Optional[str]:
         self.calls.append("check")
+        self.envs.append(env)
         self.failing -= 1
         return "だめな所" if self.failing >= 0 else None
 
@@ -73,9 +78,10 @@ class Fake(Outside):
         assert (f"Refs #{number}" if self.unmet else f"Closes #{number}") in body
         return 70
 
-    def merge(self, pr: int, head: str, checks: object, seconds: float, interval: float) -> None:
+    def merge(self, pr: int, head: str, checks: object, seconds: float, interval: float, method: Optional[str] = None) -> None:
         self.calls.append("merge")
         self.heads.append(head)
+        self.methods.append(method)
         if self.merge_errors:
             raise self.merge_errors.pop(0)
 
@@ -99,6 +105,28 @@ def test_最後まで通る(repo: Path) -> None:
     assert outside.dropped == [(Path(data["worktree"]), True)]  # 作業場所を消す前に compose の環境を消す
 
 
+def test_作業場所の依存の用意と_AI_と検査へ_リポジトリごとの_compose_のプロジェクト名を渡す(repo: Path, tmp_path: Path) -> None:
+    seen = tmp_path / "seen"
+    (repo / ".ndf/worktree.json").write_text(json.dumps({"version": 1, "deps": {"run": [f'echo "$COMPOSE_PROJECT_NAME" > {seen}']}}))
+    git(repo, "add", "-A")
+    git(repo, "commit", "-m", "deps")
+    git(repo, "push")
+    outside = Fake(repo)
+    assert drive(repo, outside, number=84)["status"] == "done"
+    assert seen.read_text() == "r-run-84\n"  # 依存の用意
+    assert outside.envs == [{"COMPOSE_PROJECT_NAME": "r-run-84"}] * 2  # AI と検査
+
+
+def test_作業場所の_compose_のプロジェクト名は_リポジトリが決めていればそれを使う(repo: Path) -> None:
+    (repo / "compose.yaml").write_text("name: mine\nservices: {}\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-m", "compose")
+    git(repo, "push")
+    outside = Fake(repo)
+    drive(repo, outside)
+    assert outside.envs == [{}, {}]
+
+
 def test_満たしていない受け入れ条件があれば_マージしても_Issue_を閉じず_items_に残りを出す(
     repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -120,9 +148,31 @@ def test_満たしていない受け入れ条件があれば_マージしても_
     assert "Closes" not in outside.bodies[0] and "- 見直しの表を Issue に残す" in outside.bodies[0]
 
 
-def _with_phase(main: Path, phase: str) -> None:
+def _with_phase(main: Path, phase: str, branch: str = "main") -> None:
+    """フェーズをメインディレクトリでコミットし、宛て先のブランチ `branch` へ push する（`ndf run` は宛て先の設定を読む）。"""
     path = main / ".ndf/project.json"
     path.write_text(json.dumps({**json.loads(path.read_text()), "phase": phase}))
+    git(main, "commit", "-qam", f"フェーズ {phase}")
+    git(main, "push", "-q", "origin", f"HEAD:refs/heads/{branch}")
+
+
+def test_宛て先のブランチにだけ_initial_があればメインディレクトリが古くても_prototype_を通る(repo: Path, tmp_path: Path) -> None:
+    other = tmp_path / "other"
+    git(tmp_path, "clone", "-q", str(tmp_path / "origin.git"), str(other))
+    _with_phase(other, "initial")  # メインディレクトリは取得せず、宛て先より古いまま
+    assert "phase" not in json.loads((repo / ".ndf/project.json").read_text())
+    outside = Fake(repo)
+    data = run_with_mode(repo, outside)
+    assert (data["status"], data["mode"], data["mode_reason"]) == ("done", "prototype", "フェーズが初期開発")
+    assert "mode" not in outside.calls
+
+
+def test_メインディレクトリにだけ_initial_があっても宛て先の設定に従い_AI_がモードを選ぶ(repo: Path) -> None:
+    path = repo / ".ndf/project.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "phase": "initial"}))  # コミットせず、宛て先には無い
+    outside = Fake(repo)
+    data = run_with_mode(repo, outside)
+    assert (outside.calls[0], data["mode_reason"]) == ("mode", "選んだ理由")
 
 
 def run_with_mode(main: Path, outside: Fake, number: int = 7) -> dict:
@@ -448,12 +498,12 @@ def test_マージ先との衝突は_AI_が直してからマージする(repo: 
     other = tmp_path / "other"
     git(tmp_path, "clone", str(tmp_path / "origin.git"), str(other))
 
-    def moved(*args: object) -> Answer:
+    def moved(*args: object, **kwargs: object) -> Answer:
         if not outside.prompts:  # 実装の間に、マージ先の同じ行が変わる
             (other / "a.txt").write_text("other\n")
             git(other, "commit", "-am", "別の変更")
             git(other, "push")
-        return Fake.ask(outside, *args)  # type: ignore[arg-type]
+        return Fake.ask(outside, *args, **kwargs)  # type: ignore[arg-type]
 
     outside.ask = moved  # type: ignore[method-assign]
     outside.merge_errors = [Behind("衝突")]
@@ -495,6 +545,25 @@ def test_設定の_base_から作業ブランチを作り_そこへ_PR_を出す
     assert git(tmp_path / "origin.git", "log", "--format=%s", "run/7").splitlines()[1:] == ["develop の始め", "始め"]
 
 
+@pytest.mark.parametrize("commit", ["merge", "squash", "rebase"])
+def test_設定の_merge_commit_の方式でマージする(repo: Path, commit: str) -> None:
+    project = json.loads((repo / ".ndf/project.json").read_text())
+    project["branch_strategy"] = section("web-develop")
+    project["branch_strategy"]["merge"]["commit"] = commit
+    (repo / ".ndf/project.json").write_text(json.dumps(project))
+    git(repo, "commit", "-qam", "develop の始め")
+    git(repo, "push", "-q", "origin", "HEAD:refs/heads/develop")
+    outside = Fake(repo)
+    assert drive(repo, outside)["status"] == "done"
+    assert outside.methods == [commit]
+
+
+def test_ブランチ戦略の設定が無ければ方式を渡さず既定の順で選ばせる(repo: Path) -> None:
+    outside = Fake(repo)
+    assert drive(repo, outside)["status"] == "done"
+    assert outside.methods == [None]
+
+
 def test_変えたファイルから書き直す章を決めて_AI_に渡す(repo: Path) -> None:
     detail = repo / "docs/app/detail"
     detail.mkdir(parents=True)
@@ -506,7 +575,7 @@ def test_変えたファイルから書き直す章を決めて_AI_に渡す(rep
     git(repo, "push")
     outside, bodies = Fake(repo), []
 
-    def ask(prompt: str, worktree: Path, seconds: float) -> Answer:
+    def ask(prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
         (worktree / "src/deep").mkdir(parents=True, exist_ok=True)
         (worktree / "src/deep/x.py").write_text("1\n")
         (worktree / "src/both.py").write_text("1\n")
@@ -566,7 +635,7 @@ def test_下書きを_AI_に渡して一式へ写させ_同じ_PR_で消す(repo
     git(repo, "push")
     outside = Fake(repo)
 
-    def ask(prompt: str, worktree: Path, seconds: float) -> Answer:
+    def ask(prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
         if outside.prompts:  # 文書の工程: 下書きの決まったことを一式へ写す
             (worktree / "docs/app/detail/one.md").write_text("# one\n使用量ログを残す\n")
         return Fake.ask(outside, prompt, worktree, seconds)
@@ -689,6 +758,64 @@ def test_工程の時刻を残し_2_件の時間と費用を集計して出す(
     assert (out["metrics"]["rework"], out["metrics"]["rework_rate"]) == (1, 0.5)
 
 
+def test_status_は記録から進み具合を出し_落ちたプロセスの記録を見分ける(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import os
+    import socket
+
+    from ndf.domains.run import cli as run_cli
+
+    (repo / ".ndf/run").mkdir()
+    job = flow.Job.open(7, repo / ".ndf/run", repo, Fake(repo))
+    job.data.update(mode="prototype", mode_reason="フェーズが初期開発")  # モードを決める工程を飛ばす
+    flow.run(job, steps.choose_mode, steps.ACTIONS)
+    assert (job.data["status"], job.data["pid"], job.data["host"]) == ("done", os.getpid(), socket.gethostname())
+    start = job.data["pid_start"]
+    stopped = Fake(repo)
+    stopped.merge_errors = [Failed("CI が終わらない")]
+    drive(repo, stopped, 8)
+    dead = subprocess.Popen(["true"])
+    dead.wait()
+    for number, pid in ((9, os.getpid()), (10, dead.pid)):  # 流している途中と、プロセスが落ちて進んでいない記録
+        record = {
+            **flow.read(repo / ".ndf/run/x", number),
+            "status": "running",
+            "step": "build",
+            "pid": pid,
+            "pid_start": start,
+            "host": socket.gethostname(),
+        }
+        record["times"] = [{"step": "prepare", "start": "2026-12-13T00:00:00+00:00", "end": None, "ok": False}]
+        (repo / f".ndf/run/{number}.json").write_text(json.dumps(record))
+    waiting = {**flow.read(repo / ".ndf/run/x", 11), "status": "waiting", "step": "approve_design", "approval": {"what": "設計"}}
+    (repo / ".ndf/run/11.json").write_text(json.dumps(waiting))
+    monkeypatch.chdir(repo)
+    assert run_cli.main(["--status"]) == 0
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    items = {int(i["name"][1:]): i for i in out["items"]}
+    assert {n: i["result"] for n, i in items.items()} == {7: "done", 8: "stopped", 9: "running", 10: "lost", 11: "waiting"}
+    assert (items[11]["approval"]["what"], items[11]["started_at"]) == ("設計", None)
+    assert (items[7]["pr"], items[7]["usd"], items[8]["step"], items[8]["reason"]) == (70, 0.5, "merge", "CI が終わらない")
+    assert (items[9]["step"], items[9]["started_at"]) == ("build", "2026-12-13T00:00:00+00:00")
+    assert all(i["updated_at"] for i in items.values())
+    assert (out["metrics"]["status_version"], out["metrics"]["issues"]) == (1, 5)
+    assert run_cli.main(["--status", "8"]) == 0
+    assert [i["name"] for i in json.loads(capsys.readouterr().out.strip().splitlines()[-1])["items"]] == ["#8"]
+
+
+def test_status_は記録が無ければ空の一覧で_0_を返す(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from ndf.domains.run import cli as run_cli
+
+    monkeypatch.chdir(repo)
+    assert run_cli.main(["--status"]) == 0
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert (out["status"], out["items"], out["metrics"]["issues"]) == ("ok", [], 0)
+    assert not (repo / ".ndf/run").exists()  # 読むだけで、保存先のフォルダを作らない
+
+
 def test_原因の_PR_は行の先頭の_Caused_by_だけを読む() -> None:
     from ndf.domains.run import report
 
@@ -716,140 +843,14 @@ def test_push_の直後に古い_HEAD_が返っても_push_した_HEAD_でマー
     hub = SimpleNamespace(
         pull=lambda pr: SimpleNamespace(merged=False, head_sha=next(reads, "new")),
         in_merge_queue=lambda pr: False,
-        merge=lambda pr, expect_head: merged.append(expect_head) or SimpleNamespace(merged=True, behind=False, kind="merged", detail=""),
+        merge=lambda pr, expect_head, method: (
+            merged.append((expect_head, method)) or SimpleNamespace(merged=True, behind=False, kind="merged", detail="")
+        ),
     )
     out = Outside(Path("."), "o/r", "Read")
     monkeypatch.setattr(out, "_hub", lambda: hub)
     monkeypatch.setattr(out, "_await_checks", lambda *a: None)
     monkeypatch.setattr(out, "_await_queue", lambda *a: None)
     monkeypatch.setattr(outside_mod.time, "sleep", lambda s: None)
-    out.merge(70, "new", [], 60, 1)
-    assert merged == ["new"]  # 古い HEAD を前提にマージしない
-
-
-class VerifyFake(Fake):
-    """検証ブランチの PR とデプロイの待ちも差し替える。`deploy_errors` はデプロイの待ちで上げる例外。"""
-
-    def __init__(self, main: Path, origin: Path):
-        super().__init__(main)
-        self.origin = origin
-        self.picked: dict[str, list[str]] = {}
-        self.deploy_errors: list[Exception] = []
-
-    def create_pr(self, branch: str, base: str, title: str, body: str) -> int:
-        if base == "main":
-            return super().create_pr(branch, base, title, body)
-        self.calls.append(f"pr {base}")
-        self.picked[base] = git(self.origin, "log", "--format=%s%n%b", f"{base}..{branch}").split()
-        assert "Refs #7" in body and "Closes" not in body  # 検証ブランチのマージで Issue を閉じない
-        return 80
-
-    def merge(self, pr: int, head: str, checks: object, seconds: float, interval: float) -> None:
-        if pr == 80:
-            self.calls.append("merge qa")
-            return
-        super().merge(pr, head, checks, seconds, interval)
-
-    def required_checks(self, branch: str) -> list[str]:
-        return ["qa-ci"]
-
-    def await_deploy(self, workflow: str, branch: str, pr: int, seconds: float, interval: float) -> str:
-        self.calls.append(f"deploy {workflow}")
-        if self.deploy_errors:
-            raise self.deploy_errors.pop(0)
-        return "https://github.com/o/r/actions/runs/1"
-
-
-def _with_verify(main: Path, origin: Path) -> None:
-    """carmo-system-console と同じ形: main へ出し、検証ブランチ qa/epsilon へも出してデプロイを待つ。"""
-    project = json.loads((main / ".ndf/project.json").read_text())
-    strategy = section("web-trunk")
-    strategy["branches"]["verify"] = [{"branch": "qa/epsilon", "deploy": "deploy-qa.yml"}]
-    project["branch_strategy"] = strategy
-    (main / ".ndf/project.json").write_text(json.dumps(project))
-    git(main, "commit", "-qam", "検証ブランチの設定")
-    git(main, "push", "-q", "origin", "HEAD:refs/heads/main", "HEAD:refs/heads/qa/epsilon")
-
-
-def drive_standard(main: Path, outside: Fake) -> dict:
-    folder = main / ".ndf/run"
-    folder.mkdir(exist_ok=True)
-    job = flow.Job.open(7, folder, main, outside)
-    job.data.setdefault("mode_files", [])  # モードを決める工程が残す値
-    flow.drive(job, flow.load("standard"), steps.ACTIONS)
-    if (job.data["status"], job.data["step"]) == ("waiting", "approve_design"):
-        flow.answer(job, True)  # 設計の承認は検証ブランチの工程より前にある
-        job = flow.Job.open(7, folder, main, outside)
-        flow.drive(job, flow.load("standard"), steps.ACTIONS)
-    return job.data
-
-
-def test_standard_は検証ブランチへ_cherry_pick_の_PR_を出しデプロイを待ってから_main_へマージする(repo: Path, tmp_path: Path) -> None:
-    origin = tmp_path / "origin.git"
-    _with_verify(repo, origin)
-    outside = VerifyFake(repo, origin)
-    data = drive_standard(repo, outside)
-    assert data["status"] == "done", data.get("reason")
-    assert outside.calls == ["ask", "ask", "check", "review", "pr", "pr qa/epsilon", "merge qa", "deploy deploy-qa.yml", "merge", "close"]
-    assert outside.picked["qa/epsilon"] == ["題", "Refs", "#7"]  # 作業ブランチのコミットだけを移す（main の設定のコミットは移さない）
-    assert data["verify"]["qa/epsilon"] == {
-        "branch": "run/7-for-qa-epsilon", "head": data["verify"]["qa/epsilon"]["head"], "pr": 80, "merged": True,
-        "deploy": "https://github.com/o/r/actions/runs/1",
-    }  # fmt: skip
-    assert outside.bases == ["main"]
-    assert not git(origin, "branch", "--list", "run/7-for-qa-epsilon")  # 短命ブランチはマージの後に消す
-    assert not (repo / ".worktrees/run/7-for-qa-epsilon").exists()
-
-
-def test_デプロイが落ちたら理由を残して止まり_再実行でデプロイの待ちから続ける(repo: Path, tmp_path: Path) -> None:
-    origin = tmp_path / "origin.git"
-    _with_verify(repo, origin)
-    outside = VerifyFake(repo, origin)
-    outside.deploy_errors = [Failed("qa/epsilon のデプロイ（deploy-qa.yml）が通らない（failure）: https://x")]
-    data = drive_standard(repo, outside)
-    assert (data["status"], data["step"]) == ("stopped", "verify")
-    assert "通らない（failure）" in data["reason"]
-    assert "merge" not in outside.calls  # 本番へはマージしない
-    again = VerifyFake(repo, origin)
-    assert drive_standard(repo, again)["status"] == "done"
-    assert again.calls == ["deploy deploy-qa.yml", "merge", "close"]
-
-
-def test_検証ブランチへの_cherry_pick_が衝突したら止まる(repo: Path, tmp_path: Path) -> None:
-    origin = tmp_path / "origin.git"
-    _with_verify(repo, origin)
-    other = tmp_path / "other"
-    git(tmp_path, "clone", "-q", "-b", "qa/epsilon", str(origin), str(other))
-    (other / "a.txt").write_text("qa だけの変更\n")
-    git(other, "commit", "-qam", "qa だけ")
-    git(other, "push", "-q")
-    outside = VerifyFake(repo, origin)
-    data = drive_standard(repo, outside)
-    assert (data["status"], data["step"]) == ("stopped", "verify")
-    assert "qa/epsilon の上へ作業ブランチのコミットを移すと衝突した" in data["reason"]
-    assert not (repo / ".worktrees/run/7-for-qa-epsilon").exists()
-
-
-def test_デプロイの待ちはマージのコミットの実行が終わるまで読み直し_落ちたら理由を返す(monkeypatch: pytest.MonkeyPatch) -> None:
-    from types import SimpleNamespace
-
-    from ndf.domains.run import outside as outside_mod
-
-    asked: list[tuple[str, str, str]] = []
-
-    def hub_of(*reads: list[dict]) -> SimpleNamespace:
-        rows = iter(reads)
-        return SimpleNamespace(
-            pull=lambda pr: SimpleNamespace(merge_sha="m1"),
-            workflow_runs=lambda w, b, c: asked.append((w, b, c)) or next(rows),
-        )
-
-    out = Outside(Path("."), "o/r", "Read")
-    monkeypatch.setattr(outside_mod.time, "sleep", lambda s: None)
-    done = {"status": "completed", "conclusion": "success", "html_url": "https://ok"}
-    monkeypatch.setattr(out, "_hub", lambda: hub_of([], [{**done, "status": "in_progress"}], [done]))
-    assert out.await_deploy("deploy-qa.yml", "qa/epsilon", 80, 60, 1) == "https://ok"
-    assert asked == [("deploy-qa.yml", "qa/epsilon", "m1")] * 3
-    monkeypatch.setattr(out, "_hub", lambda: hub_of([{**done, "conclusion": "failure", "html_url": "https://ng"}]))
-    with pytest.raises(Failed, match="通らない（failure）: https://ng"):
-        out.await_deploy("deploy-qa.yml", "qa/epsilon", 80, 60, 1)
+    out.merge(70, "new", [], 60, 1, "merge")
+    assert merged == [("new", "merge")]  # 古い HEAD を前提にマージせず、渡した方式で送る

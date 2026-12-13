@@ -308,7 +308,12 @@ def repo_phase(root: Path) -> Optional[str]:
     path = Path(root) / PROJECT
     if not path.is_file():
         return None
-    value = json.loads(path.read_text(encoding="utf-8")).get("phase")
+    return project_phase(json.loads(path.read_text(encoding="utf-8")))
+
+
+def project_phase(project: Mapping[str, Any]) -> Optional[str]:
+    """読み込み済みの `.ndf/project.json` の中身の `phase`。無ければ None。スキーマの enum の外の値も None。"""
+    value = project.get("phase")
     return value if value in _schema_phases() else None
 
 

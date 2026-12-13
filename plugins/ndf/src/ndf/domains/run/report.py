@@ -3,18 +3,21 @@
 着手からマージまでの時間は、最初の工程の始まりから、工程の定義の `lead_until` の工程（マージ）が通った時まで。まだ通っていなければ None。
 工程ごとの時間は、同じ工程（直す工程も）を行った時間の合計。時間はすべて秒。
 手戻り率は、マージした Issue のうち、PR の本文（記録の `summary`）に原因の PR を `Caused-by: #<番号>` の行で書いたものの割合（#5801）。書かれていなければ数えないだけで止めない。
+進み具合（`ndf run --status`。#5864）は、流している途中に別のプロセスから記録を読むだけで返す。形のバージョンは `STATUS_VERSION`。
 """
 
 from __future__ import annotations
 
 import re
+import socket
 import statistics
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
+from ndf.domains.relay import account_registry
 from ndf.domains.run import flow
 
 
@@ -62,6 +65,67 @@ def issue_records(folder: Path, numbers: Sequence[int] = ()) -> list[dict[str, A
 def rows(folder: Path, until: str, numbers: Sequence[int] = ()) -> list[dict[str, Any]]:
     """`folder` の記録を Issue の番号の順に集計する。`numbers` を渡せばその Issue だけ。"""
     return [row(data, until) for data in issue_records(folder, numbers)]
+
+
+# 進み具合の形のバージョン。項目を消すか意味を変えるときに上げ、足すだけなら上げない（nd-factory が読む公開の形）
+STATUS_VERSION = 1
+# 記録は進行中のままで、進めていたプロセスが無い（落ちた・Ctrl+C）
+LOST = "lost"
+
+
+def _alive(data: Mapping[str, Any]) -> bool:
+    """記録を進めていたプロセスが動いているか。開始時刻も同じかで、pid の使い回しと区別する。
+    別のマシンの記録は確かめられないので動いているとみなす。番号の無い記録は前のバージョンのもので、落ちたとみなす。"""
+    if "pid" not in data:
+        return False
+    if data.get("host") != socket.gethostname():
+        return True
+    return account_registry.proc_start(data["pid"]) == data.get("pid_start")
+
+
+def status_row(data: Mapping[str, Any], path: Path) -> dict[str, Any]:
+    """1 つの Issue の進み具合。状態の語は `ndf run` の結果の items の `result` と同じで、落ちたプロセスの記録は `lost`。
+    最後に変わった時刻は記録のファイルを書いた時刻（記録は変わるたびに書き直す）。"""
+    state = data.get("status")
+    if state == flow.RUNNING and not _alive(data):
+        state = LOST
+    if state == flow.DONE and data.get("unmet"):
+        state = flow.PARTIAL
+    out = {
+        "kind": "issue",
+        "name": f"#{data['issue']}",
+        "result": state,
+        "mode": data.get("mode"),
+        "step": data.get("step"),
+        "reason": data.get("reason"),
+        "pr": data.get("pr"),
+        "usd": data["usd"],
+        "started_at": data["times"][0]["start"] if data["times"] else None,
+        "updated_at": datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat(timespec="seconds"),
+    }
+    if state == flow.WAITING:
+        out["approval"] = data["approval"]
+    if state == flow.PARTIAL:
+        out["unmet"] = data["unmet"]
+    return out
+
+
+def progress_rows(folder: Path, numbers: Sequence[int] = ()) -> list[dict[str, Any]]:
+    """`folder` の記録の進み具合を Issue の番号の順に読む。`numbers` を渡せばその Issue だけ。フォルダが無ければ空。"""
+    found = sorted((int(p.stem), p) for p in folder.glob("*.json") if p.stem.isdigit()) if folder.is_dir() else []
+    wanted = set(numbers)
+    return [status_row(flow.read(p, n), p) for n, p in found if not wanted or n in wanted]
+
+
+STATUS_COLUMNS = (
+    ("Issue", "name"),
+    ("状態", "result"),
+    ("工程", "step"),
+    ("理由", "reason"),
+    ("PR", "pr"),
+    ("費用（USD）", "usd"),
+    ("最後に変わった時刻", "updated_at"),
+)
 
 
 def medians(items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
