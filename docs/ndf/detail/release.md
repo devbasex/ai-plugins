@@ -14,6 +14,8 @@ covers:
   - "scripts/benchmark-repos.json"
   - "scripts/check-benchmark-repos.py"
   - "scripts/tests/test_check_benchmark_repos.py"
+  - "scripts/token-usage-snapshot.py"
+  - "scripts/tests/test_token_usage_snapshot.py"
 ---
 
 # バージョンのリリース
@@ -86,6 +88,8 @@ sequenceDiagram
 同じファイルの `debt` は、`ndf run --release` が出した後に負債を測る範囲と上限である。測り方と起票は [自動開発](run.md#負債を測る) にある。ai-plugins は `plugins/ndf/src` だけを測り、検査の上限を並べた `ratchet.json` のような `.json` のデータを `exclude` で外す。コードではないデータの増減を負債と数えないためである。
 
 ai-plugins は `report` に、ベンチマークのリポジトリ（[開発指針](../../development-guideline.md#ndf-を使うリポジトリベンチマーク)）との照合を置いている。`scripts/check-benchmark-repos.py` が、一覧（`scripts/benchmark-repos.json`）の各リポジトリの NDF の設定と文書を浅く取り、設定がスキーマに通るかと、文書が指す Skill・サブコマンドが NDF にあるかを表にする。食い違いと読めなかったリポジトリは載せるだけで、終了コードは 0 にする。機能を消す変更がベンチマークを壊していないかを、リリースのたびに人が見られるようにするためで、止める判断は人に残す。
+
+ai-plugins は正式版を出すときに、版ごとのトークン消費と所要時間の記録を `scripts/token-usage-snapshot.py` で残す。記録は `docs/metrics/ndf-token-usage/records.jsonl` へ 1 行足し（同じ版で走らせ直せば同じ行を書き直す）、最新の記録の表を `latest.md` へ書き直す。手元の会話の記録は 90 日で消えるので、版の差を後から比べられるようにコミットしておく。リリースごとにファイルを 1 組ずつ足すと、件数が増え続けてリンク検査の時間を押し上げるため、追記型の 1 本にまとめ、何回出してもファイル数が変わらない形にしている。次の記録の表は前の記録の最後の版から始めるので、読むのは前の 1 行だけで足りる。エージェントが `latest.md` に書き足した読み取りは、次に書き直す前にその記録の行へ移し、消さない。`records.jsonl` は `.ndf/project.json` の `docs.files` に入れ、記録だけの変更を文書だけの変更として扱わせる。記録の形と読み取りの手引きは `docs/metrics/ndf-token-usage/README.md` にある。
 
 ### 公開（CD）
 

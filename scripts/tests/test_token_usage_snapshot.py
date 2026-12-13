@@ -81,11 +81,26 @@ def record(out: Path, name: str, released: str, until: str | None, versions: lis
     meta = {"by": ["version"], "released": released, "sessions": 0}
     if until is not None:
         meta["until"] = until
+    put(out, name, {"per_pr": [{"version": v} for v in versions], "per_role": [], "external": [], "meta": meta})
+
+
+def put(out: Path, name: str, data: dict) -> None:
     out.mkdir(parents=True, exist_ok=True)
-    (out / f"{name}.json").write_text(
-        json.dumps({"per_pr": [{"version": v} for v in versions], "per_role": [], "external": [], "meta": meta}), encoding="utf-8"
-    )
-    (out / f"{name}.md").write_text("# 前の記録\n", encoding="utf-8")
+    with (out / "records.jsonl").open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"name": name, "record": data, "reading": []}, ensure_ascii=False) + "\n")
+
+
+def record_lines(out: Path) -> list[dict]:
+    return [json.loads(x) for x in (out / "records.jsonl").read_text(encoding="utf-8").splitlines()]
+
+
+def rec(out: Path, name: str) -> dict:
+    [line] = [x for x in record_lines(out) if x["name"] == name]
+    return line["record"]
+
+
+def latest(out: Path) -> str:
+    return (out / "latest.md").read_text(encoding="utf-8")
 
 
 @pytest.fixture(scope="module")
@@ -188,13 +203,16 @@ def section(md: str, head: str) -> str:
 # --- AC6: 2 つのファイルと名前 ---------------------------------------------------
 
 
-def test_writes_md_and_json_named_by_until_date(tmp_path, tag_repo):
+def test_appends_one_line_named_by_until_date_without_new_files(tmp_path, tag_repo):
     env = build(tmp_path, tag_repo)
+    before = len(record_lines(env["out"]))
     ok(env, "--released", "10.3.0")
-    data = json.loads((env["out"] / "2026-09-10.json").read_text(encoding="utf-8"))
-    assert (env["out"] / "2026-09-10.md").exists()
+    assert sorted(f.name for f in env["out"].iterdir()) == ["latest.md", "records.jsonl"]
+    assert len(record_lines(env["out"])) == before + 1
+    data = rec(env["out"], "2026-09-10")
+    assert latest(env["out"]).startswith("<!-- record: 2026-09-10 -->\n")
     assert data["meta"]["released"] == "10.3.0"
-    assert data["meta"]["previous"] == "2026-09-05.json"
+    assert data["meta"]["previous"] == "2026-09-05"
     assert data["meta"]["until"] == UNTIL
     assert data["meta"]["by"] == ["version", "mode", "model", "cc", "reviewers"]
     assert set(data) == {"per_pr", "per_role", "external", "meta"}
@@ -207,20 +225,20 @@ def test_ledger_rows_join_the_record(tmp_path, tag_repo):
     lost = row | {"at": _ts(300)}  # どの会話の範囲にも入らない行
     _jsonl(env["usage"] / "x.jsonl", [row, lost])
     ok(env, "--released", "10.3.0")
-    data = json.loads((env["out"] / "2026-09-10.json").read_text(encoding="utf-8"))
+    data = rec(env["out"], "2026-09-10")
     assert {(x["layer"], x["role"]) for x in data["per_role"] if x["agent_type"] == "claude -p"} == {("worker", "work")}
     # 寄せ先の無い行は token-usage.py の JSON と同じく meta の unlinked_ledger に入り、.md の要約にも出る
     assert data["meta"]["unlinked_ledger"] == 1
     assert "帳簿の寄せ先が無い" not in data["meta"]["skipped"]
-    assert "寄せ先の無い帳簿の行: 1 件" in (env["out"] / "2026-09-10.md").read_text(encoding="utf-8")
+    assert "寄せ先の無い帳簿の行: 1 件" in latest(env["out"])
 
 
 def test_other_version_on_same_date_gets_suffix(tmp_path, tag_repo):
     env = build(tmp_path, tag_repo)
     record(env["out"], "2026-09-10", "10.2.5", "2026-09-10T01:00:00Z", ["10.1.0", "10.2.0"])
     ok(env, "--released", "10.3.0")
-    assert json.loads((env["out"] / "2026-09-10.json").read_text())["meta"]["released"] == "10.2.5"
-    assert json.loads((env["out"] / "2026-09-10-2.json").read_text())["meta"]["released"] == "10.3.0"
+    assert rec(env["out"], "2026-09-10")["meta"]["released"] == "10.2.5"
+    assert rec(env["out"], "2026-09-10-2")["meta"]["released"] == "10.3.0"
 
 
 def test_without_previous_and_min_version_is_two(tmp_path, tag_repo):
@@ -229,7 +247,7 @@ def test_without_previous_and_min_version_is_two(tmp_path, tag_repo):
         f.unlink()
     assert run(env, "--released", "10.3.0").returncode == 2
     ok(env, "--released", "10.3.0", "--min-version", "10.2.0")
-    data = json.loads((env["out"] / "2026-09-10.json").read_text())
+    data = rec(env["out"], "2026-09-10")
     assert data["meta"]["previous"] is None
     assert {r["version"] for r in data["per_pr"]} == {"10.2.0", "10.3.0"}
 
@@ -240,9 +258,9 @@ def test_empty_previous_record_passes_its_floor_on(tmp_path, tag_repo):
     for f in env["out"].iterdir():
         f.unlink()
     meta = {"until": "2026-09-01T00:00:00Z", "released": "10.2.0", "min_version": "10.2.0"}
-    (env["out"] / "2026-09-01.json").write_text(json.dumps({"per_pr": [], "meta": meta}))
+    put(env["out"], "2026-09-01", {"per_pr": [], "meta": meta})
     ok(env, "--released", "10.3.0")
-    data = json.loads((env["out"] / "2026-09-10.json").read_text())
+    data = rec(env["out"], "2026-09-10")
     assert data["meta"]["min_version"] == "10.2.0"
     assert {r["version"] for r in data["per_pr"]} == {"10.2.0", "10.3.0"}
 
@@ -253,9 +271,9 @@ def test_empty_previous_record_passes_its_floor_on(tmp_path, tag_repo):
 def test_table_starts_at_last_version_of_previous_record(tmp_path, tag_repo):
     env = build(tmp_path, tag_repo)
     ok(env, "--released", "10.3.0")
-    data = json.loads((env["out"] / "2026-09-10.json").read_text())
+    data = rec(env["out"], "2026-09-10")
     assert [r["version"] for r in data["per_pr"]] == ["10.1.0", "10.2.0", "10.3.0"]
-    table = section((env["out"] / "2026-09-10.md").read_text(), "版ごとの差")
+    table = section(latest(env["out"]), "版ごとの差")
     rows = [line for line in table.splitlines() if line.startswith("| 10.")]
     assert [r.split(" | ")[0] for r in rows] == ["| 10.1.0", "| 10.2.0", "| 10.3.0"]
     assert " - |" in rows[0] and "+100%" in rows[1] and "+25%" in rows[2]
@@ -264,7 +282,7 @@ def test_table_starts_at_last_version_of_previous_record(tmp_path, tag_repo):
 def test_md_has_layer_table_and_rebuild_command(tmp_path, tag_repo):
     env = build(tmp_path, tag_repo)
     ok(env, "--released", "10.3.0")
-    md = (env["out"] / "2026-09-10.md").read_text()
+    md = latest(env["out"])
     assert "| 10.2.0 | conductor | 1 |" in section(md, "版と層ごとの呼び出しとキャッシュ")
     assert f"--until {UNTIL}" in section(md, "作り方")
     assert "--min-version 10.1.0" in section(md, "作り方")
@@ -275,7 +293,7 @@ def test_notes_list_each_mechanical_case(tmp_path, tag_repo):
     session(env["claude"], "aaaaaaaa-0000-0000-0000-000000000005", "10.2.0", 40, 4, 5)
     session(env["claude"], "aaaaaaaa-0000-0000-0000-000000000006", "10.2.0", 60, 4, 6)
     ok(env, "--released", "10.3.0")
-    lines = section((env["out"] / "2026-09-10.md").read_text(), "比べるときの注意").splitlines()
+    lines = section(latest(env["out"]), "比べるときの注意").splitlines()
     few = next(line for line in lines if "2 件以下" in line)
     assert "10.1.0" in few and "10.3.0" in few and "10.2.0" not in few
     missing = next(line for line in lines if "表に出ない版" in line)
@@ -325,22 +343,23 @@ def test_no_large_difference_prints_none(tmp_path, tag_repo):
 def test_rerun_with_same_until_rewrites_same_name_identically(tmp_path, tag_repo):
     env = build(tmp_path, tag_repo)
     ok(env, "--released", "10.3.0")
-    first = (env["out"] / "2026-09-10.json").read_text()
+    first = (env["out"] / "records.jsonl").read_text()
     names = sorted(f.name for f in env["out"].iterdir())
     ok(env, "--released", "10.3.0")
-    assert (env["out"] / "2026-09-10.json").read_text() == first
+    assert (env["out"] / "records.jsonl").read_text() == first
     assert sorted(f.name for f in env["out"].iterdir()) == names
-    assert json.loads(first)["meta"]["previous"] == "2026-09-05.json"
+    assert rec(env["out"], "2026-09-10")["meta"]["previous"] == "2026-09-05"
 
 
 def test_rerun_with_other_until_same_version_uses_same_name(tmp_path, tag_repo):
     env = build(tmp_path, tag_repo)
     ok(env, "--released", "10.3.0")
     ok(env, "--released", "10.3.0", until="2026-09-10T13:00:00Z")
-    assert not (env["out"] / "2026-09-10-2.json").exists()
-    data = json.loads((env["out"] / "2026-09-10.json").read_text())
+    assert [x["name"] for x in record_lines(env["out"])].count("2026-09-10") == 1
+    assert "2026-09-10-2" not in [x["name"] for x in record_lines(env["out"])]
+    data = rec(env["out"], "2026-09-10")
     assert data["meta"]["until"] == "2026-09-10T13:00:00Z"
-    assert data["meta"]["previous"] == "2026-09-05.json"
+    assert data["meta"]["previous"] == "2026-09-05"
 
 
 # --- AC10: 秘匿 ------------------------------------------------------------------
@@ -349,7 +368,7 @@ def test_rerun_with_other_until_same_version_uses_same_name(tmp_path, tag_repo):
 def test_outputs_carry_no_body_path_repository_or_session_id(tmp_path, tag_repo):
     env = build(tmp_path, tag_repo)
     p = ok(env, "--released", "10.3.0")
-    for text in ((env["out"] / "2026-09-10.json").read_text(), (env["out"] / "2026-09-10.md").read_text(), p.stdout):
+    for text in ((env["out"] / "records.jsonl").read_text(), latest(env["out"]), p.stdout):
         for secret in ("secret-repo", "acme", "aaaaaaaa-0000", "/work/", "/tmp/ndf-worktrees", "Base directory", str(tmp_path)):
             assert secret not in text, secret
 
@@ -387,3 +406,40 @@ def test_no_comparable_version_says_the_difference_was_not_computed():
     assert mod._reading_lines([], one)[0].endswith("（PR を作った会話のある版: 1 件）。")
     two = [({"version": "1.0.0"}, 1.0, None), ({"version": "1.0.1"}, 1.1, 0.1)]
     assert mod._reading_lines([], two)[0].startswith("差の大きい版は無い")
+
+
+# --- #2976: 1 本の記録 -----------------------------------------------------------
+
+
+def test_reading_written_into_latest_md_moves_to_its_line(tmp_path, tag_repo):
+    """`latest.md` へ書き足した読み取りは、次の記録で書き直される前に、その記録の行の `reading` へ移る。"""
+    env = build(tmp_path, tag_repo)
+    ok(env, "--released", "10.3.0")
+    md = latest(env["out"])
+    head, tail = md.split("## 読み取り\n", 1)
+    (env["out"] / "latest.md").write_text(
+        head + "## 読み取り\n\n- **10.2.0（+100%）**: 書き足した読み取り\n\n## 集計の出力" + tail.split("## 集計の出力", 1)[1]
+    )
+    ok(env, "--released", "10.4.0", until="2026-09-11T12:00:00Z")
+    assert rec(env["out"], "2026-09-11")["meta"]["previous"] == "2026-09-10"
+    [line] = [x for x in record_lines(env["out"]) if x["name"] == "2026-09-10"]
+    assert line["reading"] == ["- **10.2.0（+100%）**: 書き足した読み取り"]
+    assert latest(env["out"]).startswith("<!-- record: 2026-09-11 -->\n")
+
+
+def test_same_until_tie_breaks_like_the_old_file_names():
+    """打ち切りが同じ記録どうしは、1 組ずつのファイルの頃と同じく `<名前>.json` の並びで最後のものを取る。"""
+    snap = load_snapshot()
+    meta = {"until": "2026-09-24T00:00:00Z"}
+    records = [("2026-09-24", {"meta": meta | {"released": "1.0.0"}}), ("2026-09-24-2", {"meta": meta | {"released": "1.0.1"}})]
+    # 旧: sorted で "2026-09-24-2.json" < "2026-09-24.json" のため 2026-09-24 を取っていた
+    assert snap.previous_record(records, "2.0.0", snap.tu.parse_ts("2026-09-25T00:00:00Z"))[0] == "2026-09-24"
+
+
+def test_migrated_records_are_readable_per_version():
+    """移し替えた過去の記録から、版ごとの値を読める。"""
+    snap = load_snapshot()
+    records = snap.read_records(Path(__file__).resolve().parents[2] / "docs/metrics/ndf-token-usage")
+    assert len(records) >= 227
+    versions = {r["version"] for _, data in records for r in data["per_pr"]}
+    assert "10.27.75" in versions

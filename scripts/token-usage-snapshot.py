@@ -2,15 +2,17 @@
 """正式版を出すときに、版ごとのトークン消費と所要時間の記録を書き出す（#893）。
 
 `.ndf/release.json` の配布のコマンドとして `release` の手順 3 から呼ばれる。集計は `token-usage.py` の
-`collect()` を読み込んで 1 回だけ行い、記録の `.md` / `.json` を `docs/metrics/ndf-token-usage/` へ書く。
+`collect()` を読み込んで 1 回だけ行い、`docs/metrics/ndf-token-usage/` の `records.jsonl` へ記録を 1 行
+足し（同じ版なら書き直し）、`latest.md` を最新の記録の表で書き直す。リリースごとにファイルは増えない（#2976）。
 
     python3 scripts/token-usage-snapshot.py --released 10.17.9 [--until 2026-09-30T09:00:00Z]
                                             [--min-version 10.17.7] [--out <dir>]
 
-- 表の最初の行は、前の記録（`--out` の `.json` のうち、`meta.released` が配る版と違い、`meta.until` が
+- 表の最初の行は、前の記録（`records.jsonl` の行のうち、`meta.released` が配る版と違い、`meta.until` が
   この打ち切りより前で最も新しいもの）の最後の版。`meta.until` の無い記録は最も古いとみなす
-- ファイル名は打ち切りの UTC の日付。同じ版の記録があればそこへ書き直し、別の版の記録が同じ名前を
+- 記録の名前は打ち切りの UTC の日付。同じ版の記録があればその行を書き直し、別の版の記録が同じ名前を
   持っていれば `-2`・`-3` と進める
+- `latest.md` を書き直す前に、そこへ書き足された読み取りを、その記録の行の `reading` へ移す
 - 前の行との比が ±30% を超えた版を標準出力に挙げる。その版の読み取りだけをエージェントが書き足す
   （手引きは `docs/metrics/ndf-token-usage/README.md`）
 
@@ -33,6 +35,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
+RECORDS = "records.jsonl"  # 1 行 1 記録: {"name", "record", "reading"}
+LATEST = "latest.md"  # 最新の記録の表。先頭の印で記録の名前を持つ
+MARK = "<!-- record: {} -->"
 THRESHOLD = 0.30  # 前の行との比がこれを超えた版だけ読み取りを求める（決定 2）
 FEW_SESSIONS = 2  # PR を作った会話がこの件数以下の版は、作業の中身の違いが版の違いより大きい
 LIVE_WINDOW = 1800  # 打ち切りのこの秒数前以降にも行がある会話は、進行中を含みうる（未確認 U1）
@@ -64,15 +69,25 @@ def safe_key(v: str):
 
 
 def read_records(out: Path) -> list[tuple[str, dict]]:
-    records = []
-    for path in sorted(out.glob("*.json")):
+    """`records.jsonl` の行を (名前, 記録) で返す。読めない行は飛ばす。"""
+    return [(line["name"], line["record"]) for line in read_lines(out)]
+
+
+def read_lines(out: Path) -> list[dict]:
+    try:
+        text = (out / RECORDS).read_text(encoding="utf-8")
+    except OSError:
+        return []
+    lines = []
+    for raw in text.splitlines():
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            line = json.loads(raw)
+        except ValueError:
             continue
-        if isinstance(data, dict) and isinstance(data.get("meta"), dict):
-            records.append((path.name, data))
-    return records
+        if isinstance(line, dict) and isinstance(line.get("name"), str) and isinstance(line.get("record"), dict):
+            if isinstance(line["record"].get("meta"), dict):
+                lines.append(line)
+    return lines
 
 
 def previous_record(records: list[tuple[str, dict]], released: str, until: float) -> tuple[str, dict] | None:
@@ -87,7 +102,8 @@ def previous_record(records: list[tuple[str, dict]], released: str, until: float
             cands.append((t, name, data))
     if not cands:
         return None
-    _, name, data = max(cands, key=lambda c: (c[0], c[1]))
+    # 同じ打ち切りの記録どうしは、1 組ずつのファイルだった頃の `<名前>.json` の並びで決める
+    _, name, data = max(cands, key=lambda c: (c[0], c[1] + ".json"))
     return name, data
 
 
@@ -97,18 +113,13 @@ def last_version(data: dict) -> str | None:
     return max(keyed)[1] if keyed else None
 
 
-def target_name(out: Path, date: str, released: str) -> str:
+def target_name(records: list[tuple[str, dict]], date: str, released: str) -> str:
+    by_name = {name: data for name, data in records}
     n = 1
     while True:
         name = date if n == 1 else f"{date}-{n}"
-        js, md = out / f"{name}.json", out / f"{name}.md"
-        if not js.exists() and not md.exists():
+        if name not in by_name or by_name[name]["meta"].get("released") == released:
             return name
-        try:
-            if json.loads(js.read_text(encoding="utf-8"))["meta"]["released"] == released:
-                return name
-        except (OSError, ValueError, KeyError, TypeError):
-            pass
         n += 1
 
 
@@ -230,11 +241,12 @@ def _reading_lines(large: list[str], diffs: list) -> list[str]:
     return [f"差の大きい版は無い（すべて ±{THRESHOLD:.0%} の内）。読み取りは要らない。"]
 
 
-def render(snap: Snapshot) -> str:
+def render(snap: Snapshot, name: str, reading: list[str]) -> str:
     released, until_s, date, floor, previous = snap.released, snap.until_s, snap.date, snap.floor, snap.previous
-    diffs, large, by_version = snap.diffs, snap.large, snap.by_version
+    diffs, by_version = snap.diffs, snap.by_version
     cmd = f"python3 scripts/token-usage-snapshot.py --released {released} --until {until_s} --min-version {floor}"
     out = [
+        MARK.format(name),
         f"# ndf の版ごとのトークン消費と所要時間（{date} 集計・{released} のリリース）",
         "",
         f"**{released} を正式版として出したときの記録である。** 打ち切りの時刻は `{until_s}`。"
@@ -244,7 +256,7 @@ def render(snap: Snapshot) -> str:
         "",
         "## 作り方",
         "",
-        "同じ打ち切りの時刻で走らせ直すと、記録が残っている間は同じ `.json` ができる。ただし kiro の記録は"
+        "同じ打ち切りの時刻で走らせ直すと、記録が残っている間は `records.jsonl` に同じ行ができる。ただし kiro の記録は"
         "ターンに時刻を持たないため、打ち切りをまたいで進行中だった席は credit が変わりうる。",
         "",
         "```bash",
@@ -277,7 +289,7 @@ def render(snap: Snapshot) -> str:
         ["ndf の版", "層", "起動", "P", "k", "書き込み 5 分", "書き込み 1 時間", "書き直し", "うち 5 分超", "1 起動あたりの書き直し"],
         layer_rows(by_version["per_role"]),
     )
-    out += ["", "## 読み取り", "", *_reading_lines(large, diffs)]
+    out += ["", "## 読み取り", "", *reading]
     body = tu.render_md(by_version, ["version"])
     body = "\n".join("#" + line if line.startswith("## ") else line for line in body.splitlines())
     out += ["", "## 集計の出力", "", body]
@@ -297,15 +309,14 @@ def parse_until(value: str | None) -> tuple[str, float]:
     return value, t
 
 
-def resolve_floor(out: Path, released: str, until: float, min_version: str | None) -> tuple[tuple[str, dict] | None, str | None]:
-    records = read_records(out) if out.is_dir() else []
+def resolve_floor(records: list[tuple[str, dict]], released: str, until: float, min_version: str | None):
     prev = previous_record(records, released, until)
     # 前の記録の行が空（会話の記録の無い CI で書いた記録など）なら、その記録の表の始まりを引き継ぐ
     inherited = (last_version(prev[1]) or prev[1]["meta"].get("min_version")) if prev else None
     return prev, min_version or inherited
 
 
-def build(args, floor: str, prev, until_s: str, until: float, date: str) -> tuple[dict, str, list[str]]:
+def build(args, floor: str, prev, until_s: str, until: float, date: str, name: str) -> tuple[dict, str, list[str], list[str]]:
     sessions, unlinked, skipped = tu.collect(
         args.claude_root, args.codex_root, args.kiro_root, until=until, min_version=floor, usage_root=args.usage_root
     )
@@ -325,30 +336,60 @@ def build(args, floor: str, prev, until_s: str, until: float, date: str) -> tupl
     by_version = tu.aggregate(sessions, ["version"]) | {"meta": meta | {"by": ["version"]}}
     diffs = diff_rows(by_version["per_pr"])
     large = [f"{r['version']}（{ratio:+.0%}）" for r, _, ratio in diffs if ratio is not None and abs(ratio) > THRESHOLD]
-    md = render(
-        Snapshot(
-            args.released,
-            until_s,
-            until,
-            date,
-            floor,
-            prev[0].removesuffix(".json") + ".md" if prev else None,
-            diffs,
-            large,
-            by_version,
-            sessions,
-            {r.version for r in tu.release_map.load_releases(args.repo)},
-        )
+    reading = _reading_lines(large, diffs)
+    snap = Snapshot(
+        args.released,
+        until_s,
+        until,
+        date,
+        floor,
+        prev[0] if prev else None,
+        diffs,
+        large,
+        by_version,
+        sessions,
+        {r.version for r in tu.release_map.load_releases(args.repo)},
     )
-    return full, md, large
+    return full, render(snap, name, reading), large, reading
 
 
-def write_record(out: Path, date: str, released: str, full: dict, md: str) -> str:
+def latest_reading(md: str) -> tuple[str | None, list[str]]:
+    """`latest.md` の印の名前と、「読み取り」の節の行（前後の空行を除く）。"""
+    lines = md.splitlines()
+    head = lines[0] if lines else ""
+    pre, post = MARK.split("{}")
+    name = head[len(pre) : -len(post)] if head.startswith(pre) and head.endswith(post) else None
+    try:
+        start = lines.index("## 読み取り") + 1
+    except ValueError:
+        return name, []
+    end = next((i for i in range(start, len(lines)) if lines[i].startswith("## ")), len(lines))
+    body = lines[start:end]
+    while body and not body[0].strip():
+        body.pop(0)
+    while body and not body[-1].strip():
+        body.pop()
+    return name, body
+
+
+def write_record(out: Path, name: str, full: dict, md: str, reading: list[str]) -> None:
     out.mkdir(parents=True, exist_ok=True)
-    name = target_name(out, date, released)
-    (out / f"{name}.json").write_text(json.dumps(full, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    (out / f"{name}.md").write_text(md, encoding="utf-8")
-    return name
+    lines = read_lines(out)
+    latest = out / LATEST
+    if latest.exists():  # 書き足された読み取りを、書き直す前に記録の行へ移す
+        kept, body = latest_reading(latest.read_text(encoding="utf-8"))
+        for line in lines:
+            if line["name"] == kept and body:
+                line["reading"] = body
+    new = {"name": name, "record": full, "reading": reading}
+    idx = next((i for i, line in enumerate(lines) if line["name"] == name), None)
+    if idx is None:
+        lines.append(new)
+    else:
+        lines[idx] = new
+    text = "".join(json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n" for line in lines)
+    (out / RECORDS).write_text(text, encoding="utf-8")
+    latest.write_text(md, encoding="utf-8")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -378,16 +419,18 @@ def main(argv: list[str] | None = None) -> int:
     date = datetime.fromtimestamp(until, timezone.utc).strftime("%Y-%m-%d")
 
     try:
-        prev, floor = resolve_floor(args.out, args.released, until, args.min_version)
+        records = read_records(args.out)
+        prev, floor = resolve_floor(records, args.released, until, args.min_version)
         if not floor:
             print("前の記録が無い。--min-version で表の最初の版を渡す", file=sys.stderr)
             return 2
-        full, md, large = build(args, floor, prev, until_s, until, date)
-        name = write_record(args.out, date, args.released, full, md)
+        name = target_name(records, date, args.released)
+        full, md, large, reading = build(args, floor, prev, until_s, until, date, name)
+        write_record(args.out, name, full, md, reading)
     except OSError as e:
         print(f"記録を読めない・書けない: {e.strerror or e}", file=sys.stderr)
         return 1
-    print(f"書き出した: {name}.md / {name}.json（表は {floor} から）")
+    print(f"書き出した: {RECORDS} の {name} と {LATEST}（表は {floor} から）")
     print(f"差の大きい版: {', '.join(large) or '無し'}")
     return 0
 

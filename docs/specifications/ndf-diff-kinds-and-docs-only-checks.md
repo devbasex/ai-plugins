@@ -119,7 +119,7 @@ worktree の一時コピーで 1 回だけ起動し（1 回の費用の上限 1 
 ```json
 {
   "docs": {
-    "files": ["**/*.md", "docs/metrics/ndf-token-usage/*.json"],
+    "files": ["**/*.md", "docs/metrics/ndf-token-usage/records.jsonl"],
     "behavior": ["plugins/*/skills/**/*.md", "plugins/*/agents/*.md"],
     "tested": [
       {"paths": ["docs/glossary.md", "docs/glossary/**"], "tests": ["plugins/ndf/scripts/tests/test_glossary.py"]}
@@ -138,7 +138,7 @@ worktree の一時コピーで 1 回だけ起動し（1 回の費用の上限 1 
 同じに扱う。知らない項目・型の違い・空の並びは「読めない」として扱い、全体をコードの差分とみなす。型は
 `plugins/ndf/scripts/project_lib/model.py` と `development-workflow` の `schemas/project.schema.json` が定める。
 
-このリポジトリの宣言は `files` に `docs/glossary/glossary.json` と `docs/metrics/ndf-token-usage/*.json` を足し、
+このリポジトリの宣言は `files` に `docs/glossary/glossary.json` と `docs/metrics/ndf-token-usage/records.jsonl` を足し、
 `tested` にテストが読む文書とそのテストの対応を持つ。
 
 ## 外部連携
