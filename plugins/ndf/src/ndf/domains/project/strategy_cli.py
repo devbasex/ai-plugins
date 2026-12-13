@@ -110,7 +110,7 @@ def _write(args: argparse.Namespace, root: Path, presets: dict[str, Any]) -> int
 
 
 def _migrate(args: argparse.Namespace, root: Path, presets: dict[str, Any]) -> int:
-    """旧い 4 か所の設定をセクションへ移す。`--answers` は質問への回答（セクションの pointer → 値）で、移した値を上書きする。"""
+    """旧い 3 か所の設定をセクションへ移す。`--answers` は質問への回答（セクションの pointer → 値）で、移した値を上書きする。"""
     answers = jsonfile.read_object(Path(args.answers)) if args.answers else {}
     plan, questions = strategy_migrate.plan_migration(root, legacy.load_moves(), answers)
     if questions:

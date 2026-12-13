@@ -28,8 +28,13 @@ covers:
   - "plugins/ndf/tests/domains/project/**"
   - "plugins/ndf/tests/domains/test_branch_flows.py"
   - "plugins/ndf/tests/contracts/**"
+  - "plugins/ndf/tests/checks/**"
   - "plugins/ndf/tests/core/test_places.py"
+  - "plugins/ndf/tests/core/test_branch_strategy*.py"
+  - "plugins/ndf/tests/domains/project/**"
+  - "plugins/ndf/tests/fixtures/branch_strategy/**"
   - ".ndf/project.json"
+  - ".ndf/pace.json"
 ---
 
 # 設定と規約 詳細設計書
@@ -86,6 +91,8 @@ flowchart LR
 3. 改名表（`contracts/data/ndf-settings-renames.json`）にある古いキーが残れば、場所と `ndf settings migrate` を示して止まる
 4. `ndf settings migrate` は、差分とハッシュを示す実行と、そのハッシュを渡して書く実行に分ける
 
+ブランチ戦略の古いキーが残りうるのは `.ndf/worktree.json`・`.ndf/project.json`・`.ndf/release.json` の 3 か所で、`ndf project branch-strategy migrate` が改名表のとおりに `branch_strategy` へ移す。テストのコマンドは `.ndf/project.json` の `test` だけが持つ。`.ndf/pace.json` が持つのは、承認ゲートで照らすレッドラインのパス（`boundary_paths`）と、検査のトリガーの行数の閾値（`triggers.lines`）だけである。
+
 ### フェーズ
 
 `.ndf/project.json` の `phase` は `initial`（初期開発）・`early`（立ち上げ）・`production`（運用中）のどれかで、`branch_strategy.repo_phase` が読む。無いか知らない値なら未設定として扱う。フェーズごとの態度は [開発指針](../../development-guideline.md) にある。人へ聞く操作を、検証用の環境の外に残る戻せない操作だけに絞る原則は、`contracts/data/ndf-common-principles.md` にある。
@@ -93,6 +100,8 @@ flowchart LR
 ### 検査
 
 `ndf check` は `plugins/ndf/` を見る。Python の構文木を 1 ファイルに 1 回だけ作り、すべての規則が同じ木を読む。規則のしきい値は `checks/rules.json` にある。0 件にできない規則（コピーで生まれた重複）だけはラチェットで基準と比べ、増えたら落とす。`docs/` は見ない。
+
+禁止語の規則は、用語集の設定の禁止語と、用語集の項目が持つ廃止した語（単独でマッチする廃止した語を含む）を当てる。廃止した語の指摘には替える語を添える。同じ廃止した語を複数の項目が持つときは、その項目の語を用語集の並びで全部挙げ、意味に合わせて選ばせる。
 
 このリポジトリでは、`.ndf/project.json` の検査の組に `ndf-check`（静的解析）を置き、`plugins/ndf/bin/ndf check` で流す。`ndf run` の検査と手元の確かめが、CI と同じ規則で変更を落とすためである。エントリポイントは自分の隣の `src` を起動するので、worktree で打てば導入済みの版でなくその worktree のコードを検査する（[導入と起動](install.md#決めたことと理由)）。
 
@@ -113,6 +122,7 @@ flowchart LR
 - **停止理由は文でなく種類で返す。** 呼ぶ側が文を読んで判断すると、文の言い換えで動きが変わる
 - **表を 1 項目 1 ファイルに分ける。** 並行の変更が同じファイルで衝突しない
 - **設定の移行は、示す実行と書く実行に分ける。** 利用者が見ていない差分を書かない
-- **読み手の無い欄を設定に置かない。** 書いても振る舞いが変わらない欄は、効くと誤解させる。スキーマから外して書けば止め、改名表の消す行で `ndf settings migrate` が取り除く
+- **読み手の無い設定・キー・定義は持たない。** 書いても効かない設定は、利用者に効くと思わせ、保存先とスキーマと規約の文書を保つ手間だけが残る。読む工程が無くなったら、設定ファイル・スキーマ・上限の値・受け渡しのファイルを保存先の表ごと消す。値を読まないキーを「書いてある設定を断らないため」に残すこともしない。消したキーはスキーマから外して書けば止め、改名表の消す行で `ndf settings migrate` が取り除く
 - **古い設定の形を読み続けない。** 使う人が限られる間は、移す方が単純である（[要求定義書のやらないこと](../requirements.md#やらないこと)）
 - **規約の文書は定義から作る。** 手で書いた一覧は、引数を足すたびにずれる
+- **複数の項目が持つ廃止した語は、替える語を 1 つに決めない。** 同じ語が文脈で別の意味を持つことがあり、先に出る項目の語だけを示すと、意味の違う語へ書き換えさせてしまう

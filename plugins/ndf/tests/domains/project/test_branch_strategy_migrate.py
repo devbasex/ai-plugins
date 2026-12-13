@@ -39,11 +39,9 @@ def test_migrate_moves_old_keys(tmp_path):
     s = bs.load(root).section
     assert s["release_strategy"] == "merge_base_branch" and s["branches"] == {"production": "main", "base": "develop"}
     assert s["merge"]["admin"] is True and s["merge"]["method"] == "direct"
-    assert s["release"]["cd"] == {"workflow": "release-cd.yml"} and s["release"]["tag"] == "{plugin}--v{version}"
-    assert {"name": "dev", "ref": "develop", "workflow": "release-dev.yml"} in s["channels"]
+    assert s["release"]["cd"] == {"workflow": "release-cd.yml"}
     wt = json.loads((root / ".ndf" / "worktree.json").read_text(encoding="utf-8"))
     assert wt == {"version": 1, "guard": {"allow_paths": [".ndf/"]}}
-    assert json.loads((root / ".ndf" / "supervise.json").read_text(encoding="utf-8")) == {"version": 1, "test": {"command": "x"}}
     plan2, _ = strategy_migrate.plan_migration(root, legacy.load_moves())
     assert plan2.diff == []
 
@@ -115,7 +113,7 @@ def test_cli_migrate_then_digest(tmp_path, capsys):
 
 
 def test_project_analysis_reads_no_old_keys_outside_the_migration():
-    """`domains/project/` で旧い 4 か所のキーを名指すのは移行（`strategy_migrate.py`）だけ。キーの名前は移す行の表から引き、
+    """`domains/project/` で旧い 3 か所のキーを名指すのは移行（`strategy_migrate.py`）だけ。キーの名前は移す行の表から引き、
     セクションと同じ名前のキー（`release` など）は外す。"""
     section_keys = set(contracts.load_json(bs.SCHEMA)["$defs"]["BranchStrategy"]["properties"])
     names = {json_pointer.tokens(m.old)[0] for m in legacy.load_moves()} - section_keys - {bs.SECTION}

@@ -1,4 +1,4 @@
-"""旧い 4 か所の設定をセクション `branch_strategy` へ移す計画を作る（#3672 の決定 10・E6。#3681）。
+"""旧い 3 か所の設定をセクション `branch_strategy` へ移す計画を作る（#3672 の決定 10・E6。#3681）。
 
 移す行の表（`contracts/data/ndf-settings-renames.json`）のとおりに値を移し、旧いキーを消す差分を作る。旧いキーの名前は
 コードに書かず、表だけを読む。旧いキーを読むのは、このモジュールと旧い設定の検査（`core/branch_strategy_legacy.py`）
@@ -229,7 +229,7 @@ def _build_section(
 
 
 def plan_migration(root: Path, moves: list[legacy.Move], answers: Optional[dict] = None) -> tuple[bw.WritePlan, list[dict]]:
-    """旧い 4 か所の値をセクションへ移し、旧いキーを消す計画と、表に無い値への質問を返す。
+    """旧い 3 か所の値をセクションへ移し、旧いキーを消す計画と、表に無い値への質問を返す。
 
     `answers` は質問への回答（セクションの pointer → 値。`migrate --answers`）。移した値を上書きし、回答した pointer は問わない。"""
     answers = obj(answers)

@@ -121,7 +121,6 @@ def test_load_stops_without_section(make_repo):
         ({"worktree.json": {"version": 1, "branch_flow": {"promotion": "whole"}}}, "`.ndf/worktree.json` の `/branch_flow/promotion`"),
         ({"worktree.json": {"version": 1, "base_branch": "develop"}}, "`.ndf/worktree.json` の `/base_branch`"),
         ({"project.json": {"version": 1, "production_merge": {"admin": True}}}, "`.ndf/project.json` の `/production_merge/admin`"),
-        ({"supervise.json": {"version": 1, "release": {"dev_workflow": "d.yml"}}}, "`.ndf/supervise.json` の `/release/dev_workflow`"),
         ({"release.json": {"version": 1, "version_files": ["a"]}}, "`.ndf/release.json` の `/version_files`"),
     ],
 )

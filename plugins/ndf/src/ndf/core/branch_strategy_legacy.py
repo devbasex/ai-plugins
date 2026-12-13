@@ -1,7 +1,7 @@
 """旧い設定の検査（#3672 の決定 10・I4・I8）。
 
-ブランチ戦略・マージ・リリースの旧いキー（`.ndf/worktree.json`・`.ndf/project.json`・`.ndf/supervise.json`・
-`.ndf/release.json` の 4 か所）の位置を、移す行の表（`contracts/data/ndf-settings-renames.json`）から探す。旧いキーの
+ブランチ戦略・マージ・リリースの旧いキー（`.ndf/worktree.json`・`.ndf/project.json`・
+`.ndf/release.json` の 3 か所）の位置を、移す行の表（`contracts/data/ndf-settings-renames.json`）から探す。旧いキーの
 名前をコードに書かず、表だけを読む。旧いキーを新しいキーの別名として読む形は持たない（後方互換は要らない）。
 
 表の SSOT は 11.0 のこのプラグインのコントラクトで、10 系の `scripts/data/ndf-settings-renames.json` はコピー
@@ -53,7 +53,7 @@ class Found:
 
 
 def load_moves(path: Optional[str] = None) -> list[Move]:
-    """表のうち、セクション `branch_strategy` へ移す行と、旧い 4 か所の `remove` の行だけを返す。
+    """表のうち、セクション `branch_strategy` へ移す行と、旧い 3 か所の `remove` の行だけを返す。
 
     `path` はコントラクトの保存先（`contracts/`）からの相対パス。省けば移す行の表。"""
     rel = path or MOVES
