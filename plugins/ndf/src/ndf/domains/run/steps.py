@@ -128,6 +128,52 @@ def check(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         raise Failed(f"検査が {len(logs)} 件落ちた", "\n\n".join(logs))
 
 
+def _review_line(f: Mapping[str, Any]) -> str:
+    place = f["path"] if f["line"] is None else f"{f['path']}:{f['line']}"
+    return f"- [{f['severity']}] {place}（{f['aspect']}）{f['body']}"
+
+
+def review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
+    """AI に差分を読ませ、`must` の重要度の指摘を直させる。`rounds` 回目にも残れば、初期開発なら PR に残して進み、ほかは止まる。
+
+    レビューを終えたら（指摘が無い・上限に当たった）記録の `review_done` を立て、直した後や CI の直しから戻っても読み直さない。
+    止まった後に再実行すると、指摘を PR に残して進む。
+    """
+    if job.data.get("review_done"):
+        return
+    tree, issue = _tree_of(job), job.outside.issue(job.number)
+    git = Git(tree)
+    git.run("add", "-A")
+    since = git.merge_base(f"{job.data['remote']}/{job.data['base']}", "HEAD")
+    prompt = contracts.load_text(f"workflow/run/{step['prompt']}").format(
+        worktree=tree, since=since, number=job.number, title=issue["title"], body=issue["body"]
+    )
+    found = job.outside.review(prompt, tree, step, f"workflow/run/{step['schema']}")
+    rounds = job.data["reviews"] + 1
+    must = [f for f in found.findings if f["severity"] in step["must"]]
+    job.save(usd=round(job.data["usd"] + found.usd, 4), reviews=rounds, review_findings=found.findings)
+    text = "\n".join(_review_line(f) for f in must)
+    if must and rounds < step["rounds"]:
+        job.save(review_fixes=job.data["review_fixes"] + 1)
+        raise Failed(f"レビューで直すべき指摘が {len(must)} 件ある", f"レビューの指摘（直した後の検査から進め直す）:\n{text}")
+    job.save(review_done=True)
+    if not must:
+        return
+    if branch_strategy.repo_phase(job.main) == "initial":
+        job.say(f"{rounds} 回レビューしても直すべき指摘が {len(must)} 件残った → PR に残して進む")
+        return
+    raise Failed(f"{rounds} 回レビューしても直すべき指摘が {len(must)} 件残った。直すか、もう一度実行して PR に残して進める:\n{text}")
+
+
+def _review_note(data: Mapping[str, Any]) -> str:
+    if not data["reviews"]:
+        return ""
+    head = f"Review: {data['reviews']} 回（指摘を直した {data['review_fixes']} 回）"
+    left = data["review_findings"]
+    lines = "\n".join(_review_line(f) for f in left)
+    return f"{head}。残した指摘:\n{lines}\n\n" if left else f"{head}。残した指摘は無い\n\n"
+
+
 def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     git, data = Git(_tree_of(job)), job.data
     git.run("add", "-A")
@@ -139,7 +185,7 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     if "pr" not in data:
         note = f"Docs: {data['docs']}\n\n" if data.get("docs_asked") else ""
         mode = f"Mode: {data['mode']}（{data['mode_reason']}）\n\n" if "mode" in data else ""
-        body = f"{data['summary']}\n\n{mode}{note}Closes #{job.number}\n"
+        body = f"{data['summary']}\n\n{mode}{_review_note(data)}{note}Closes #{job.number}\n"
         job.save(pr=job.outside.create_pr(data["branch"], data["base"], data["title"], body))
         job.say(f"PR #{data['pr']} を出した")
 
@@ -177,4 +223,4 @@ def wrap_up(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         git.attempt("push", job.data["remote"], "--delete", branch)  # GitHub がマージの後に消していれば失敗する
 
 
-ACTIONS: dict[str, Action] = {f.__name__: f for f in (prepare, ai, check, docs, pr, merge, wrap_up)}
+ACTIONS: dict[str, Action] = {f.__name__: f for f in (prepare, ai, check, review, docs, pr, merge, wrap_up)}
