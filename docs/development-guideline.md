@@ -185,6 +185,69 @@ NDF の一式の入り口は [docs/ndf/README.md](ndf/README.md) である。
 2. `docs/specifications/` と `issues/` の古い文書は、まとめて書き直さない。古い仕組みを消すときに、残す決定だけを一式へ移して一緒に消す
 3. 新しい仕様書を `docs/specifications/` に足さない
 
+## 置き場所・名前・片付けの決まり
+
+**作る・消すは、ワークフローのスクリプトが決まった時点で行う。** 人と AI は、名前も、消す時期も選ばない。手順書や Skill に消す手順を書かず、消すのはスクリプトだけにする（MVV の Value 3・6。指針 10）。スクリプトがまだ無いものは、下の「スクリプトの状態」の Issue で作る。
+
+**例外は、取り返しのつかない削除だけである。** 未コミットの変更と、どこにも push していないコミットは、スクリプトが消さずに知らせる（MVV の「直前に人へ聞くこと」）。
+
+### ブランチ
+
+| 作る人 | 名前 | 作るスクリプト | 消すスクリプトと時点 |
+| --- | --- | --- | --- |
+| `ndf run` | `run/<Issue の番号>` | `ndf run` の工程「用意」 | マージの後: GitHub がリモートを消し（リポジトリの設定 `delete_branch_on_merge`）、工程「後片付け」がローカルを消す。マージせずに終わったら、片付けのスクリプト |
+| `ndf run --release` | `release/v<バージョン>` | `ndf run` のリリース | マージの後: GitHub。作れなかったときは `ndf run` のリリースが消す |
+| 人・AI の手作業 | `<種類>/<Issue の番号>-<英小文字とハイフン>`。Issue が無ければ `<種類>/<英小文字とハイフン>`。種類は `feat`・`fix`・`docs`・`chore` | `ndf worktree create` | マージの後: GitHub がリモートを、片付けのスクリプトがローカルを消す |
+
+- **PR を閉じた（マージしなかった）ブランチは、閉じて 14 日たったら片付けのスクリプトがローカルもリモートも消す。** リモートは GitHub の Restore branch で戻せる
+- `sprint/`・`design/`・`impl/` などの名前は 11 系の工程のもので、新しく作らない。11 系の工程と一緒になくなる
+
+### worktree
+
+- **置き場は `.worktrees/<ブランチ名>` だけにする。** ブランチ名から場所が 1 つに決まる。ほかの場所に作らない。11 系の cross-review・cross-refactoring が使う `.ndf/var/work/` は、その仕組みと一緒に消す
+- **作る**: `ndf run` の工程「用意」か、`ndf worktree create`
+- **消す**: マージした `ndf run` の worktree は、工程「後片付け」が消す。ほかは片付けのスクリプトが、ブランチと同じ時点（PR のマージ、閉じて 14 日）で消す
+- 消すときは、追跡していないファイルを退避先（`.ndf/var/worktree-trash/`）へ移し、作り直せる生成物（`.venv`・`node_modules`・キャッシュ）を捨てる。退避先は、退避元のブランチがリリースに入ったら片付けのスクリプトが消す
+
+### テストの結果（`report.md`）
+
+- **作る**: playwright-kit の pytest のプラグインが、ブラウザのテスト（E2E）を実行したセッションの終わりにだけ作る。単体テストだけのセッションでは作らない（読む人がいない）
+- **置き場と名前**: テストを実行したディレクトリの `reports/<YYYYMMDD-HHMMSS>/report.md`。`--pwk-out-dir` で変えられる。Git で追跡しない
+- **読む**: E2E の結果を確かめる人と AI。PR の証跡にするときは、中身を PR の本文かコメントに写す
+- **直す**: 直さない。1 回の実行で 1 つ作る
+- **消す**: playwright-kit が、新しい結果を作るときに、7 日より古い結果を消す
+
+### `issues/`
+
+- **置くのは `issues/<番号>/` と `issues/README.md` だけにする。** 複数の Issue に共通の文書は `issues/<番号1>-<番号2>/`（昇順）に置く。ファイルの名前は `requirements.md`・`design.md`・`design-detail.md`・`plan.md` から選ぶ
+- **作る**: 下書きが役に立つときだけ、人か AI が作る。無くてよい。`ndf run` は作らない。Issue の本文は報告で、下書きで上書きしない
+- **読む・直す**: その Issue の作業の中で直す。`ndf run` の工程「文書」が、材料として読む
+- **消す**: Issue を終える PR の中で、`ndf run` の工程「文書」が、決まったことを文書の一式へ写して消す。閉じた Issue のディレクトリが残ったら、週 1 回の検査（`issues-stale.yml`）が知らせる
+- 番号を持たない文書、旧い形（`issue-<番号>-<内容>.md`）、実行計画（`execution-plan-*.md`）は置かない。今ある番号を持たない文書（`mvv-*.md`・`ndf-common-principles.md`）は、MVV の正本（`.ndf/mvv.md`）へ統合済みか、使われなくなったものなので消す
+
+### `docs/`
+
+| 種類 | 場所 | 作る・直す | 消す |
+| --- | --- | --- | --- |
+| 文書の一式 | `docs/<対象>/`（今は `docs/ndf/`） | `ndf run` の工程「文書」が、コードの変更と同じ PR で書き直す | 機能を消す PR で、同じ工程が章を消す |
+| 指針と手引き | `docs/development-guideline.md`・`docs/versioning-and-distribution.md`・`docs/plugin-development-guide.md`・`docs/project-overview.md` | 決まりを変える PR で直す | 一式か別の指針へ移したら消す |
+| 生成物 | `docs/glossary.md`・`docs/glossary/`（用語集）・`docs/metrics/` | 生成のスクリプトだけが書く。手で直さない | 元のデータと一緒に |
+| 日付の記録 | `docs/presentations/`・`docs/articles/`・`docs/ndf-12-survey/`・`docs/claude-code-skills-survey/`・`docs/claude-code-skills-official-reference/`・`docs/development-history/`・`docs/archive/` | 書いた日の内容のまま直さない | 消さない |
+| 消していく文書 | `docs/specifications/`・`docs/ndf-parallel-model.md`・`docs/ndf-plugin-reference.md`・`docs/ndf-swap-doc-destinations.md` | 足さない・直さない | 書いてある仕組みを消す PR で、工程「文書」が一緒に消す |
+
+- 新しい文書は、上の種類のどれかに置く。どの種類にも当たらない文書は作らず、一式の章にする
+
+### スクリプトの状態
+
+| 決まり | スクリプト | 状態 |
+| --- | --- | --- |
+| `ndf run` のブランチと worktree を、マージの後に消す | `ndf run` の工程「後片付け」・GitHub の `delete_branch_on_merge` | 動いている |
+| 文書の一式を変更と同じ PR で書き直す | `ndf run` の工程「文書」 | 動いている |
+| 用語集の文書を作る | `ndf records glossary render` | 動いている |
+| マージせずに終わったブランチ・手作業の worktree・退避先を片付ける | 片付けのスクリプト（`ndf run` の始めに毎回呼ぶ） | [#5766](https://github.com/devbasex/ai-plugins/issues/5766) で作る。それまでは `/ndf:merged` |
+| E2E のときだけ `report.md` を作り、古い結果を消す | playwright-kit | [#5765](https://github.com/devbasex/ai-plugins/issues/5765) で直す |
+| Issue の下書きを一式へ写して消す | `ndf run` の工程「文書」 | [#5763](https://github.com/devbasex/ai-plugins/issues/5763) で直す。それまでは `/ndf:plan-to-spec` |
+
 ## モード
 
 これから作る形である（#5739。即時修正は #4517）。フェーズの宣言と、初期開発で承認を省くことも、NDF にはまだ無い。NDF に入るまでは、下の「移行の間の扱い」に従う。
