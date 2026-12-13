@@ -229,12 +229,18 @@ def test_merge_base_branch_bumps_on_base_and_targets_production(made: SimpleName
 
 def test_debt_over_the_limit_files_one_refactoring_issue(made: SimpleNamespace) -> None:
     """前のバージョンから増えたコードが量を超えたら、測った値と集中したファイルを載せた Issue を 1 件だけ起票する（#5800）。"""
-    _write(made.work, ".ndf/release.json", {"version": 1, "debt": {"paths": ["src"], "max_net_lines": 10, "block_lines": 3}})
+    _write(
+        made.work,
+        ".ndf/release.json",
+        {"version": 1, "debt": {"paths": ["src"], "exclude": ["**/*.json"], "max_net_lines": 10, "block_lines": 3}},
+    )
     code = "".join(f"value_{i} = {i}\n" for i in range(4))
     (made.work / "src").mkdir()
     (made.work / "src/a.py").write_text(code * 2 + "".join(f"x{i} = 1\n" for i in range(10)), encoding="utf-8")
     (made.work / "src/tests").mkdir()
     (made.work / "src/tests/test_a.py").write_text("t = 1\n" * 50, encoding="utf-8")  # テストは数えない
+    # 足した exclude の .json も数えない。足しても既定のテストは外れない（#5822）
+    (made.work / "src/limits.json").write_text("{}\n" * 50, encoding="utf-8")
     git_sandbox.sh(made.work, "add", "-A")
     git_sandbox.sh(made.work, "commit", "-q", "-m", "Merge pull request #6 from o/more")
     git_sandbox.sh(made.work, "push", "-q", "origin", "main")
