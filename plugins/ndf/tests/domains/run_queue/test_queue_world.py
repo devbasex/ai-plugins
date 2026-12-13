@@ -5,10 +5,12 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 import pytest
+from ndf.domains.queue import plan
 from ndf.domains.queue import world as world_mod
 
 
@@ -59,3 +61,33 @@ def test_起動した_ndf_run_が動いている間は前の回の止まりの�
         proc.kill()
         proc.wait()
     assert world.run_states("/repo", [4]) == {4: ("stopped", "前の回")}
+
+
+def test_動いている_ndf_run_の記録が決まった時間変わらなければ止まりとして返し_止めるのは_ndf_run_stop_の口(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    limit = world_mod.limits.seconds(world_mod.STALL)
+    old = (datetime.now(timezone.utc) - timedelta(seconds=limit + 60)).isoformat(timespec="seconds")
+    new = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    rows = [
+        {"name": "#4", "result": "running", "step": "build", "reason": None, "updated_at": old},
+        {"name": "#5", "result": "running", "step": "check", "reason": None, "updated_at": new},
+        {"name": "#6", "result": "waiting", "step": "approve", "reason": "承認待ち", "updated_at": old},
+    ]
+    world = world_mod.World(1)
+    monkeypatch.setattr(world, "_run_folder", lambda main: tmp_path)
+    monkeypatch.setattr(world_mod.report, "progress_rows", lambda folder, numbers: rows)
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    world._procs[("/repo", 4)] = proc  # このプロセスが起動した ndf run が動いていても、記録が進まなければ止まり
+    try:
+        got = world.run_states("/repo", [4, 5, 6])
+    finally:
+        proc.kill()
+        proc.wait()
+    assert got[4][0] == plan.STALLED and "工程 build" in str(got[4][1])
+    assert got[5] == ("running", None)
+    assert got[6] == ("waiting", "承認待ち")  # 承認待ちは進まなくても止まりにしない
+    stopped: list[Any] = []
+    monkeypatch.setattr(world_mod.stop, "stop_issues", lambda folder, numbers, environ: (stopped.append((folder, numbers)) or [], []))
+    world.stop("/repo", [4])
+    assert stopped == [(tmp_path, [4])]
