@@ -146,10 +146,3 @@ def test_the_mcp_copies_live_through_the_relaunch_and_are_removed_after(tmp_path
         assert invoke.invoke(_skill_run(), tmp_path, tmp_path, call_claude=fake).status == "ok"
     assert [there for _, there in seen] == [True] * (1 if raises else 2)
     assert len({copy for copy, _ in seen}) == 1 and not seen[0][0].exists()
-
-
-def test_the_notice_follows_the_warnings_of_the_result(tmp_path, monkeypatch):
-    unreadable = claude.PluginArgs(["--plugin-dir", "p"], claude.LIST_UNREADABLE)
-    monkeypatch.setattr(claude, "plugin_args", lambda root, cwd=None: unreadable)
-    got = invoke.invoke(_skill_run(), tmp_path, tmp_path, call_claude=lambda *a, **k: _done(pr=3, branch="b"))
-    assert len(got.warnings) == 2 and "branch" in got.warnings[0] and got.warnings[1] == claude.LIST_UNREADABLE

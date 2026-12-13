@@ -70,7 +70,7 @@ from ndf.domains.crossreview.settings import (
     DriveStopped,
     ReviewSettings,
     RunConfig,
-    legacy_max_rounds,
+    old_max_rounds,
     outside_checkout,
     read_settings,
 )
@@ -358,7 +358,7 @@ def _open_session(layout: store.Layout, pr: int, command: str, max_rounds: int) 
 
 def _state_session(args: argparse.Namespace, command: str) -> ContextManager[Session]:
     """`report`・`merge-fix`・`fix-gate`・`state-file` の始めにロックを取って状態を開く。"""
-    return _open_session(_layout(args), args.pr, command, legacy_max_rounds(False))
+    return _open_session(_layout(args), args.pr, command, old_max_rounds(False))
 
 
 def _state_args(args: argparse.Namespace) -> list[str]:
@@ -655,7 +655,7 @@ def _ready(args: argparse.Namespace, stack: contextlib.ExitStack) -> tuple[RunCo
         return _stop(exc.kind, str(exc))
     layout = layout._replace(base=checked.state_dir)
     # 移行には設定も新規のレビューの既定も含まない旧い上限を渡す（--max-rounds はこれまでどおり。#5120）
-    legacy = legacy_max_rounds(cfg.every_section) if args.max_rounds is None else args.max_rounds
+    legacy = old_max_rounds(cfg.every_section) if args.max_rounds is None else args.max_rounds
     session = stack.enter_context(_open_session(layout, args.pr, "run", legacy))
     _sweep(layout, cfg.worktree)
     ref = session.opened.ref

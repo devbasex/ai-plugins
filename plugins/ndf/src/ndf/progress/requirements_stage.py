@@ -691,7 +691,7 @@ def move_one(st: store.Store, machine_id: str, target: MoveTarget, entry: Mappin
         where = PurePosixPath(issue_docs.current_path(path))
         stash_name = f"{STASH_PREFIX}{run_mark(machine_id)}-{where.name}"
         if where != PurePosixPath(path):
-            requirements_stage_legacy.adopt_legacy_stash(target.main_dir, path, sha256, _stash_name(machine_id, path), stash_name)
+            requirements_stage_legacy.adopt_old_stash(target.main_dir, path, sha256, _stash_name(machine_id, path), stash_name)
         with worker_paths.open_workdir(target.main_dir / where.parent) as main:
             worker_paths.check_unshared(main)  # 記録のときと同じく、ほかの利用者が差し替えられる名前を退避しない
             place_at = functools.partial(_Place, st, machine_id, path, sha256, target, main)

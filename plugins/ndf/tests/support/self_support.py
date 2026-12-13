@@ -66,7 +66,7 @@ def files_under(path: Path) -> set[str]:
     return {str(p.relative_to(path)) for p in path.rglob("*")} if path.exists() else set()
 
 
-def legacy_relay_copy(config: Path, root: Path, version: str) -> dict[Path, bytes]:
+def old_relay_copy(config: Path, root: Path, version: str) -> dict[Path, bytes]:
     """以前の NDF の `ndf relay install` が置いた複製 `relay.py` と `relay.root`・`relay.version` を置き、置いたファイルごとの中身を返す。
 
     `version` を今のプラグインより古くすると、削除前の SessionStart の `follow` と `restore_entries`、

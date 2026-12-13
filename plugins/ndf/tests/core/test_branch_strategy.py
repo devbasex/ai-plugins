@@ -115,26 +115,6 @@ def test_load_stops_without_section(make_repo):
     assert "ndf project branch-strategy init" in e.value.reason and e.value.exit_id == bs.PRECONDITION
 
 
-@pytest.mark.parametrize(
-    "files,where",
-    [
-        ({"worktree.json": {"version": 1, "branch_flow": {"promotion": "whole"}}}, "`.ndf/worktree.json` の `/branch_flow/promotion`"),
-        ({"worktree.json": {"version": 1, "base_branch": "develop"}}, "`.ndf/worktree.json` の `/base_branch`"),
-        ({"project.json": {"version": 1, "production_merge": {"admin": True}}}, "`.ndf/project.json` の `/production_merge/admin`"),
-        ({"supervise.json": {"version": 1, "release": {"dev_workflow": "d.yml"}}}, "`.ndf/supervise.json` の `/release/dev_workflow`"),
-        ({"release.json": {"version": 1, "version_files": ["a"]}}, "`.ndf/release.json` の `/version_files`"),
-    ],
-)
-def test_load_stops_on_legacy_key(make_repo, files, where):
-    ndf = {"project.json": {"version": 1, "branch_strategy": section("plugin")}}
-    for name, doc in files.items():
-        ndf[name] = {**ndf.get(name, {}), **doc}
-    root = make_repo(ndf)
-    with pytest.raises(bs.StrategyError) as e:
-        bs.load(root)
-    assert e.value.reason.startswith(where) and e.value.reason.endswith("`ndf project branch-strategy migrate` で移してください")
-
-
 def test_load_stops_on_schema_and_broken_json(make_repo):
     bad = section("docs")
     bad["merge"]["method"] = "direct"
@@ -170,12 +150,10 @@ def test_pr_4854_load_at_commit_reads_the_commit_not_the_working_files(make_repo
     [
         ({"project.json": None}, "セクション `branch_strategy` がありません"),
         ({"project.json": 3}, "セクション `branch_strategy` がありません"),
-        ({"worktree.json": {"version": 1, "base_branch": "develop"}}, "`.ndf/worktree.json` の `/base_branch`"),
-        ({"release.json": {"version": 1, "version_files": ["a"]}}, "`.ndf/release.json` の `/version_files`"),
     ],
 )
-def test_pr_4854_load_at_commit_checks_shape_and_legacy_keys_of_the_commit(make_repo, files, where):
-    """PR 4854 の r1-4・r1-5: トップレベルが JSON オブジェクトでない設定と、コミットが持ち込んだ旧いキーで止まる。"""
+def test_pr_4854_load_at_commit_checks_shape_of_the_commit(make_repo, files, where):
+    """PR 4854 の r1-4: トップレベルが JSON オブジェクトでない設定で止まる。"""
     ndf = {"project.json": {"version": 1, "branch_strategy": section("plugin")}, **files}
     root = make_repo(ndf)
     with pytest.raises(bs.StrategyError) as e:

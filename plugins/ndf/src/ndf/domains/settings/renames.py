@@ -1,8 +1,5 @@
 """利用者の設定（`.ndf/`）のキーの改名（#3613）と削除（#4882）。改名表 `contracts/data/ndf-settings-renames.json` を読む。
 
-改名表のうち、同じファイルの中でキーの名前と値を改める行と、その場で消す行だけを扱う。ブランチ戦略のセクションへ移す行と
-移した後に消す行は `ndf project branch-strategy migrate` の受け持ちである。
-
 行の読み取り・旧いキーの検出・停止理由の文は、下の層からも使うので `ndf.contracts.settings_renames` が持ち、ここは
 同じ名前で渡して、中身を書き換える変換（`migrate`）を足す。この関数群は設定ファイルを読み書きせず、終了コードを持たない。
 移行のコマンド（`ndf settings migrate`）・設定を読む側の止める検査・規約の規則 spec-decl が同じ関数を通して改名表を読む。
@@ -16,19 +13,19 @@ from typing import Any
 
 from ndf.contracts.settings_renames import (
     EVERY,
-    LegacyKey,
+    OldKey,
     Rename,
     container_of,
     expanded_positions,
-    legacy_detail,
-    legacy_keys,
     load,
+    old_keys,
+    old_keys_detail,
     pointer_of,
     relpath,
     tokens,
 )
 
-__all__ = ["EVERY", "LegacyKey", "Rename", "legacy_detail", "legacy_keys", "load", "migrate", "relpath", "tokens"]
+__all__ = ["EVERY", "OldKey", "Rename", "load", "migrate", "old_keys", "old_keys_detail", "relpath", "tokens"]
 
 
 def _rename_in_place(obj: dict[str, Any], old: str, new: str) -> None:

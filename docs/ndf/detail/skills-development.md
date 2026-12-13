@@ -11,6 +11,9 @@ covers:
   - "plugins/ndf/skills/logging-guidelines/**"
   - "plugins/ndf/skills/qa-security-scan/**"
   - "plugins/ndf/skills/ml-model-structure/**"
+  - "scripts/check-skill-repo-assumptions.py"
+  - "scripts/repo-assumptions-allow/**"
+  - "scripts/tests/test_check_skill_repo_assumptions.py"
 ---
 
 # 開発の手順と知識 詳細設計書

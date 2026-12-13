@@ -150,7 +150,7 @@ LEGACY = {"path": "issues/issue-3692-requirements.md", "sha256": SHA}
 MOVED = {"path": "issues/3692/requirements.md", "sha256": SHA}
 
 
-def test_a_legacy_requirements_path_created_with_the_context_is_read_in_the_current_form():
+def test_a_old_requirements_path_created_with_the_context_is_read_in_the_current_form():
     initial = internal.write_record("context", INITIAL)
     stored = {**initial, "requirements_docs": [LEGACY, MOVED | {"path": "issues/12/requirements.md"}]}
 
@@ -160,7 +160,7 @@ def test_a_legacy_requirements_path_created_with_the_context_is_read_in_the_curr
     assert stored["requirements_docs"][0] == LEGACY
 
 
-def test_a_legacy_requirements_path_in_the_outputs_is_read_in_the_current_form():
+def test_a_old_requirements_path_in_the_outputs_is_read_in_the_current_form():
     outputs = {"requirements_docs": [LEGACY]}
 
     got = stages.compose_context(internal.write_record("context", INITIAL), [outputs])

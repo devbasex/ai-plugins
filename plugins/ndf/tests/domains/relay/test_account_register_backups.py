@@ -131,7 +131,7 @@ def _staging(tmp_path: Path) -> Path:
     return staging
 
 
-def test_replace_on_relogin_creates_backups_with_0700_for_a_legacy_config(tmp_path):
+def test_replace_on_relogin_creates_backups_with_0700_for_a_old_config(tmp_path):
     store = tmp_path / "store"
     final = _final(store)
     (final / reg.LEGACY_CONFIG_FILE).write_text("legacy")
@@ -145,7 +145,7 @@ def test_replace_on_relogin_creates_backups_with_0700_for_a_legacy_config(tmp_pa
     assert not staging.exists()
 
 
-def test_replace_on_relogin_moves_a_symlinked_legacy_config(tmp_path):
+def test_replace_on_relogin_moves_a_symlinked_old_config(tmp_path):
     store = tmp_path / "store"
     final = _final(store)
     (final / reg.LEGACY_CONFIG_FILE).symlink_to(tmp_path / "missing")
@@ -155,7 +155,7 @@ def test_replace_on_relogin_moves_a_symlinked_legacy_config(tmp_path):
     assert not (final / reg.LEGACY_CONFIG_FILE).is_symlink()
 
 
-def test_replace_on_relogin_leaves_backups_absent_without_a_legacy_config(tmp_path):
+def test_replace_on_relogin_leaves_backups_absent_without_a_old_config(tmp_path):
     store = tmp_path / "store"
     final = _final(store)
     account_register._replace_on_relogin(_staging(tmp_path), final, 7.0)

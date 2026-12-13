@@ -26,8 +26,7 @@ FLOWS = "branch-flows"
 def keeps_sprint() -> frozenset[str]:
     """本番ブランチに含まれるまでスプリントブランチを残すリリース方式（`release_strategy` の値）。
 
-    リリース方式の表の `keeps_sprint` が真の行の `release_strategy` を集める（10 系の `lib/strategy_rows.py` の
-    `keeps_sprint_branch` が真の行と同じ）。1 プロセスに 1 回だけ読む。
+    リリース方式の表の `keeps_sprint` が真の行の `release_strategy` を集める。1 プロセスに 1 回だけ読む。
     """
     return frozenset(r["release_strategy"] for r in facts.rows(FLOWS, keeps_sprint=True))
 

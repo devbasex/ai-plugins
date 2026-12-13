@@ -29,7 +29,7 @@ class _LegacyNames:
     name: str
 
 
-def adopt_legacy_stash(main_dir: Path, path: str, sha256: str, legacy_stash: str, stash_name: str) -> None:
+def adopt_old_stash(main_dir: Path, path: str, sha256: str, old_stash: str, stash_name: str) -> None:
     """旧い形のパス `path` を移す途中で移行の前のバージョンが `issues/` の直下に残した退避ファイルを、新しい形の退避先へ移す（PR 5371 の r1-3）。
 
     バージョンを上げる前に退避を終えて止まった移送を、上げた後も退避ファイルから続けるため。旧い退避先が無ければ何もしない。
@@ -39,17 +39,17 @@ def adopt_legacy_stash(main_dir: Path, path: str, sha256: str, legacy_stash: str
     移すときは 1 回の名前の変更で移すので、途中で止まってももう一度実行すれば続く（`_adopt_from`）。"""
     legacy = PurePosixPath(path)
     with worker_paths.open_workdir(main_dir / legacy.parent) as old_main:
-        if stashing.inode_of(old_main, legacy_stash) is None:
+        if stashing.inode_of(old_main, old_stash) is None:
             return
         worker_paths.check_unshared(old_main)
-        with stashing.stash_dir(old_main, legacy_stash) as old:
+        with stashing.stash_dir(old_main, old_stash) as old:
             _adopt_from(main_dir, path, sha256, stash_name, old_main, old)
         with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 空でない旧い退避先（残したファイル）は消さない
-            os.rmdir(legacy_stash, dir_fd=old_main.fd)
+            os.rmdir(old_stash, dir_fd=old_main.fd)
 
 
 def _adopt_from(main_dir: Path, path: str, sha256: str, stash_name: str, old_main: worker_paths.WorkDir, old: worker_paths.WorkDir) -> None:
-    """開いた旧い退避先 `old` の退避ファイルを確かめ、新しい形の退避先へ移す（`adopt_legacy_stash`）。
+    """開いた旧い退避先 `old` の退避ファイルを確かめ、新しい形の退避先へ移す（`adopt_old_stash`）。
 
     まず旧い退避先の中で上書きしない名前の変更を試す（PR 5371 の r9-1）。途中の状態の片付けは
     今の形の移送（`_continue_move`）と同じ処理を同じ順で使う（r3-3）。`.unlinking` は `settle_unlinking` で照らして片付ける。

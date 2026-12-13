@@ -341,7 +341,6 @@ class Delivery:
     cause: Optional[str] = None
     detail: str = ""
     replies: list[str] = field(default_factory=list)
-    notice: Optional[str] = None
     launch: dict[str, Any] = field(default_factory=dict)  # 結果の metrics.launch（#2944）
 
 
@@ -400,10 +399,9 @@ def _reply_failed(reply: claude.ClaudeReply, out: Delivery) -> bool:  # 再起�
     return True
 
 
-def _args_for(system: str, root: Optional[Path], cwd: Path, grant: Optional[launch_settings.Grant] = None) -> claude.PluginArgs:
-    """worker の起動の引数（会話の指定を除く）。`grant` は起動の設定の指定。導入済みの一覧は worker の `cwd` で読む。
-    一覧の読み取りは 1 回の委譲で 1 回だけにするため `delegate` の頭で組み、会話の引数（`--session-id`・`--resume`）だけを足す。"""
-    return claude.claude_launch(claude.ClaudeCall(system, claude.Permission.FULL, grant=grant), root, cwd=cwd)
+def _args_for(system: str, root: Optional[Path], grant: Optional[launch_settings.Grant] = None) -> list[str]:
+    """worker の起動の引数（会話の指定を除く）。`grant` は起動の設定の指定。`delegate` の頭で 1 回組み、会話の引数（`--session-id`・`--resume`）だけを足す。"""
+    return claude.claude_args(claude.ClaudeCall(system, claude.Permission.FULL, grant=grant), root)
 
 
 def _stopped_detail(handoff: Handoff, wd: worker_paths.WorkDir) -> str:
@@ -431,7 +429,7 @@ def delegate(
     out = Delivery(session=session or str(uuid.uuid4()))
     run = worker_choice.choose_values(handoff)  # 誤りは起動せずに止まる
     with launch_settings.prepared(handoff.kind, handoff.cwd) as grant:  # 起動できない指定なら、前の結果ファイルを消す前に止まる
-        base, out.notice = _args_for(system, root, handoff.cwd, grant)
+        base = _args_for(system, root, grant)
         try:
             _resume_until_written(handoff, out, base, call, FreshResult(wd, handoff.result_file.name, grant.verifier), run)
         except Uncleared as exc:
@@ -717,8 +715,6 @@ def _cmd_run(a: argparse.Namespace) -> int:
         optional = optional_outputs(handoff.kind)
         checked = require_outputs(report, a.require_output, version_number=a.require_version_number, optional=optional)
         out = checked_outcome(handoff.kind, handoff.result_file, checked, items, metrics)
-    if done.notice is not None:
-        out.setdefault("warnings", []).append(done.notice)
     return result.emit(out)
 
 

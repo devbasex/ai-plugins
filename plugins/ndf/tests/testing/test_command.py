@@ -4,11 +4,9 @@ import contextlib
 import json
 import signal
 from contextlib import contextmanager
-from pathlib import Path
 
 import pytest
 
-from ndf import identity
 from ndf.contracts import causes, result
 from ndf.testing import command, records, slots
 
@@ -31,42 +29,6 @@ def _result(out: str, code: int) -> dict:
     obj = json.loads(out)
     assert result.errors(obj, code) == []
     return obj
-
-
-def test_report_lists_the_old_state_locations_it_retired(monkeypatch, tmp_path, capsys):
-    # スロットの保存先のために状態の保存先を用意して旧い保存先を退避したら、元と先を items に載せる（エントリポイントを通らずに呼んだとき）
-    state_home = tmp_path / "xdg-state"
-    old = state_home / identity.load().name
-    old.mkdir(parents=True)
-    (old / "journal.jsonl").write_text("old")
-    for name, value in {slots.SLOTS_DIR_ENV: "", "XDG_STATE_HOME": str(state_home), "CLAUDE_CONFIG_DIR": str(tmp_path / "config")}.items():
-        monkeypatch.setenv(name, value)
-
-    assert command.main(["report", "--since", "1d"]) == 0
-
-    items = _result(capsys.readouterr().out, 0)["items"]
-    assert [item["retired_from"] for item in items] == [str(old)]
-    assert (Path(items[0]["retired_to"]) / "journal.jsonl").read_text() == "old"
-
-
-def test_report_lists_the_locations_retired_before_preparing_failed(monkeypatch, capsys):
-    # 退避の途中で失敗して止まるときも、先に退避した元と先を items に載せる
-    retired = (identity.Retired(Path("/s/p"), Path("/s/p.v10-20261114")),)
-
-    def fail(environ=None):
-        raise identity.IdentityError("read-only", retired)
-
-    monkeypatch.setattr(slots, "slots_location", fail)
-    code = command._report("1d")
-    got = _result(capsys.readouterr().out, code)
-    assert got["items"] == [{"retired_from": "/s/p", "retired_to": "/s/p.v10-20261114"}]
-
-
-def test_stopped_run_lists_the_old_state_locations_it_retired(capsys):
-    retired = [{"retired_from": "/s/p", "retired_to": "/s/p.v10-20261114"}]
-    code = command._stopped_from(slots.Stopped(records.GAVE_UP, 1.0, None, retired))
-    got = _result(capsys.readouterr().out, code)
-    assert got["items"] == retired
 
 
 # --- 現状固定テスト（_run の経路: メモリで止める・中断） ---
@@ -95,19 +57,13 @@ def test_memory_stop_exits_apart_from_a_failed_test(project, monkeypatch, capsys
     assert "next" not in got
 
 
-def test_interrupted_run_writes_the_old_state_locations_it_retired(monkeypatch, tmp_path, capsys):
-    # 中断で終わる run でも、退避した旧い保存先の元と先を標準エラーへ残す
-    retired = [{"retired_from": "/s/p", "retired_to": "/s/p.v10-20261114"}]
-
+def test_interrupted_run_exits_with_the_signal_code(monkeypatch, tmp_path):
     @contextlib.contextmanager
     def interrupted_gate(*_args, **_kwargs):
-        raise slots.Interrupted(retired)
+        raise KeyboardInterrupt
         yield  # pragma: no cover
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(slots, "gate", interrupted_gate)
 
-    code = command._run("true", None)
-
-    assert code == 128 + signal.SIGINT
-    assert capsys.readouterr().err.splitlines()[-1] == command.RETIRED_LINE.format(**retired[0])
+    assert command._run("true", None) == 128 + signal.SIGINT

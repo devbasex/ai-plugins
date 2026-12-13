@@ -5,8 +5,7 @@
 読めなかった項目の名前（`missing`）を返す。トークンの更新は Claude Code 本体と同じエンドポイント・同じ要求の形で送る。
 通信は `http.request_json` で行い、転送を追わない。上限の秒は呼ぶ側が `contracts/limits/` から渡す。
 
-10 系の出所はコミット `976513356^` の `claude_usage.py`（`USAGE_SCOPE` は同じコミットの
-`claude_accounts.py`）。テストは `transport` に `httpx.MockTransport` を渡す。
+テストは `transport` に `httpx.MockTransport` を渡す。
 """
 
 from __future__ import annotations

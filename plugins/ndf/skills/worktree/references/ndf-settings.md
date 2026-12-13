@@ -412,16 +412,10 @@ ndf worktree localenv verify "$WT"; echo $?
 `version` を上げるのは、既存の項目の意味を変えるときに限る。項目の追加では上げない。
 読み取り側は知らない項目を無視する。
 
-## 改名した旧いキーを書き換える
+## 消した項目を設定から外す
 
-11.0 で改名したキーの旧い名前が残る設定を読むと、NDF は旧いキーと新しいキーを示して止まる。既定の値へは倒さない。
-旧いキーと新しいキー・値の対応は改名表（`contracts/data/ndf-settings-renames.json`）の 1 つが持ち、キーの種類ごとに
-書き換えるコマンドが分かれる。
-
-- `.ndf/worktree.json` にあったブランチ戦略のキー（旧い名前は改名表にある）は、`.ndf/project.json` の
-  `branch_strategy` へ移した。移すのは `ndf project branch-strategy migrate` で、手順は上の「ブランチ名とブランチ戦略」にある
-- `.ndf/mvv.json` の各バージョンの確かめの記録（旧い `vet` → `validation`、その中の `verdict` → `result`・
-  `at` → `checked_at`）は、次の `ndf settings migrate` が書き換える
+消した項目（改名表 `contracts/data/ndf-settings-renames.json` の行）が残る設定を読むと、NDF は項目の位置を示して止まる。
+既定の値へは倒さない。外すのは `ndf settings migrate` である。
 
 書き換えは 2 回の実行に分ける。1 回目は差分を示すだけで、ファイルを書かない。
 

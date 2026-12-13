@@ -269,7 +269,7 @@ def outside_span(scope: Scope, hub: GitHub, kind: SpanKind, lookup: BumpLookup, 
 
 
 def introduced(repo_git: git_mod.Git, store: store_mod.VersionStore, unit: store_mod.Unit, production_ref: str) -> Optional[str]:
-    """本番ブランチの first-parent の履歴で、今のバージョンが保存先に入ったコミット（10 系の `untagged_since`）。保存先がファイルを
+    """本番ブランチの first-parent の履歴で、今のバージョンが保存先に入ったコミット（タグの無いリリースの起点）。保存先がファイルを
     持たない・今のバージョンが無い・履歴が読めない（浅い取得）なら None。
 
     たどるのはその単位のバージョンを読むパス（`version_paths`）を変えた first-parent のコミットだけである。側枝の版上げの

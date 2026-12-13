@@ -339,7 +339,7 @@ def test_uninstall_keeps_everything_of_uv_when_install_path_is_users(devbase, ca
     assert f"{link} は NDF が置いたものではない。別の場所へ動かす" in out["summary"]
 
 
-def test_uninstall_drops_blocker_that_legacy_sweep_removed(devbase, monkeypatch, capsys):
+def test_uninstall_drops_blocker_that_old_sweep_removed(devbase, monkeypatch, capsys):
     rc, uv = devbase
     entry_cli.main(["install"])
     link = rc / ".ndf" / "bin" / "ndf"
@@ -401,7 +401,7 @@ def test_uninstall_failure_of_uv_that_removed_everything_does_not_claim_leftover
     assert "残っていないことを確かめた" in out["summary"] and "kept のものが残った" not in out["summary"]
 
 
-def test_uninstall_leaves_legacy_script_at_install_path_to_legacy_sweep(devbase, monkeypatch, capsys):
+def test_uninstall_leaves_old_script_at_install_path_to_old_sweep(devbase, monkeypatch, capsys):
     rc, uv = devbase
     entry_cli.main(["install"])
     link = rc / ".ndf" / "bin" / "ndf"
@@ -662,10 +662,6 @@ def test_self_is_registered_and_dispatched(devbase, capsys):
 
 import types
 
-from ndf.contracts import causes
-
-RETIRED_HEAD = identity.RETIRED_LINE.split("{", 1)[0]
-
 
 def _first_start(monkeypatch) -> None:
     """エントリポイントで状態の保存先を用意してから呼ばれる、何もしないサブコマンド `first-start` を足す（最初の起動の代わり）。"""
@@ -675,12 +671,8 @@ def _first_start(monkeypatch) -> None:
     monkeypatch.setitem(cli.COMMANDS, "first-start", "fake_first_start")
 
 
-def _retired_dirs(state: Path) -> list[Path]:
-    return [p for p in state.parent.iterdir() if p.name.startswith(state.name + identity.RETIRED_SUFFIX)] if state.parent.exists() else []
-
-
-def test_first_start_after_install_retires_nothing(plain, monkeypatch, capsys):
-    # 受け入れ条件 1: 状態の保存先が無い環境で入れた後の最初の起動も、同じ日の撤去・入れ直し・起動も、何も退避しない
+def test_first_start_after_install_leaves_only_the_format_file(plain, monkeypatch):
+    # 状態の保存先が無い環境で入れた後の最初の起動も、同じ日の撤去・入れ直し・起動も、状態の保存先に形のファイルだけを置く
     home, _ = plain
     state = home / ".local" / "state" / "ndf"
     _first_start(monkeypatch)
@@ -688,71 +680,13 @@ def test_first_start_after_install_retires_nothing(plain, monkeypatch, capsys):
     assert not state.exists()  # 導入は状態の保存先に触れない
     for step in (["first-start"], ["self", "uninstall"], ["self", "install"], ["first-start"]):
         assert cli.main(step) == 0, step
-    assert RETIRED_HEAD not in capsys.readouterr().err
-    assert _retired_dirs(state) == [] and sorted(p.name for p in state.iterdir()) == [identity.FORMAT_FILE]
+    assert sorted(p.name for p in state.iterdir()) == [identity.FORMAT_FILE]
 
 
 def test_uninstall_does_not_create_the_state_dir(plain):
     home, _ = plain
     assert cli.main(["self", "uninstall"]) == 0
     assert not (home / ".local" / "state" / "ndf").exists()
-
-
-def test_first_start_after_install_still_retires_v10_state(plain, monkeypatch, capsys):
-    # 受け入れ条件 2: 10.x の状態がある環境では、今までどおり最初の起動が退避し、中身は退避先に残る
-    home, _ = plain
-    state = put(home / ".local" / "state" / "ndf" / "journal.jsonl", "old").parent
-    _first_start(monkeypatch)
-    assert cli.main(["self", "install"]) == 0
-    assert cli.main(["first-start"]) == 0
-    [moved] = _retired_dirs(state)
-    assert (moved / "journal.jsonl").read_text() == "old"
-
-
-def test_record_survives_retiring_v10_state(plain, box, monkeypatch, capsys):
-    # 受け入れ条件 3: 最初の起動が 10.x の状態を退避しても、導入の記録が残り、ZDOTDIR を外した撤去が起動ファイルを見つける
-    home, _ = plain
-    put(home / ".local" / "state" / "ndf" / "journal.jsonl", "old")
-    zshrc = put(box / "zdot" / ".zshrc", "export A=1\n")
-    monkeypatch.setenv("SHELL", "/bin/zsh")
-    monkeypatch.setenv("ZDOTDIR", str(zshrc.parent))
-    _first_start(monkeypatch)
-    sh = home / ".config" / "ndf" / "ndf.sh"
-    assert cli.main(["self", "install"]) == 0
-    assert zshrc.read_text() == f"export A=1\n{places.rc_line(sh)}\n"
-    assert cli.main(["first-start"]) == 0
-    monkeypatch.delenv("ZDOTDIR")
-    capsys.readouterr()
-    assert cli.main(["self", "status"]) == 0
-    items = {i["path"]: i for i in last_result(capsys)["out"]["items"]}
-    assert items[str(sh)]["action"] == "present"
-    assert cli.main(["self", "uninstall"]) == 0
-    assert zshrc.read_text() == "export A=1\n"
-
-
-@pytest.mark.parametrize("dry", [[], ["--dry-run"]])
-@pytest.mark.parametrize("case", ["xdg-state", "ndf-state", "link"])
-def test_install_stops_when_config_dir_overlaps_state_dir(plain, box, monkeypatch, capsys, case, dry):
-    # 受け入れ条件 5: 設定のディレクトリが状態の保存先と重なれば、何も作らずに止まる
-    home, uv = plain
-    shared = box / "shared"
-    shared.mkdir()
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(shared))
-    watched = shared / "ndf"
-    if case == "xdg-state":
-        monkeypatch.setenv("XDG_STATE_HOME", str(shared))
-    elif case == "ndf-state":
-        monkeypatch.setenv("NDF_STATE_HOME", str(shared))
-    else:
-        watched = home / ".local" / "state" / "ndf"
-        watched.mkdir(parents=True)
-        (shared / "ndf").symlink_to(watched)
-    before = files_under(box)
-    assert entry_cli.main(["install", *dry]) == causes.exit_code("precondition")
-    out = last_result(capsys)["out"]
-    assert out["cause"]["kind"] == "precondition" and "XDG_CONFIG_HOME" in out["summary"]
-    assert not any((watched / name).exists() for name in ("self.lock", "self.json", "ndf.sh"))
-    assert files_under(box) == before and uv.named("tool install") == []
 
 
 def test_install_with_separate_config_and_state_dirs_goes_through(plain, box, monkeypatch):

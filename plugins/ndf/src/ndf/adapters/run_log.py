@@ -407,7 +407,7 @@ def runs_dir() -> Path:
     状態の保存先は `identity.prepare_state_dir` を通して用意する。形のバージョンのファイルの無いまま記録を書くと、
     次の用意が旧い保存先と判定して、書いている途中の記録とスロットのロックごと退避するため（#3394）。
     """
-    return identity.prepare_state_dir(identity.load()).path / RUNS_DIR
+    return identity.prepare_state_dir(identity.load()) / RUNS_DIR
 
 
 def _prune(repo_dir: Path, today: date) -> None:
@@ -580,9 +580,9 @@ COST_JOURNAL_NAME = "print-costs.jsonl"
 
 
 def cost_journal_path(environ: Mapping[str, str]) -> Path:
-    """費用のジャーナルのパス。statusline の `ctx_sessions` の 1 つ上（`NDF_CONTEXT_DIR` → 旧い状態の根の `context`）。"""
+    """費用のジャーナルのパス。statusline の `ctx_sessions` の 1 つ上（`NDF_CONTEXT_DIR` → 状態の保存先の `context`）。"""
     explicit = environ.get("NDF_CONTEXT_DIR")
-    base = Path(explicit) if explicit else identity.legacy_state_root(environ) / "context"
+    base = Path(explicit) if explicit else identity.state_dir_in(environ) / "context"
     return base / COST_JOURNAL_NAME
 
 

@@ -1,11 +1,10 @@
-"""サブコマンド `ndf project`: プロジェクトの設定（`.ndf/project.json`）の判定・測定・書き出し・ブランチ戦略・スキーマ（#3569。旧い
-`project-decl.py` の移し先）。
+"""サブコマンド `ndf project`: プロジェクトの設定（`.ndf/project.json`）の判定・測定・書き出し・ブランチ戦略・スキーマ（#3569）。
 
     ndf project check   [--force] [--root <ディレクトリ>]                              # 設定が新しいか
     ndf project measure --out <ファイル> [--budget <秒>] [--root <ディレクトリ>]          # リポジトリと CI を測る
     ndf project write   --measure <ファイル> [--answers <ファイル>] [--dry-run] [--root <ディレクトリ>]  # 設定を書き出す
-    ndf project branch-strategy <init|measure|write|migrate|remove> [--kind <種類>] [--answers <ファイル>] [--result <ファイル>]
-                        [--digest <ハッシュ>] [--dry-run] [--root <ディレクトリ>]          # ブランチ戦略の設定を作る・測る・書く・移す・消す
+    ndf project branch-strategy <init|measure|write|remove> [--kind <種類>] [--answers <ファイル>] [--result <ファイル>]
+                        [--digest <ハッシュ>] [--dry-run] [--root <ディレクトリ>]          # ブランチ戦略の設定を作る・測る・書く・消す
     ndf project schema  [--out <ファイル>]                                                # 設定の JSON Schema を出す
 
 `check` の終了コード: 0 = 新しい / 3 = 無い・古い（`--force` なら新しくても 3。種類 `not_applicable`）/ 2 = 壊れている
@@ -14,9 +13,9 @@
 `write` は 0 = 書けた・書くものが無い / 1 = 書けない / 2 = 既存の設定が壊れている。
 結果は 1 行の結果 JSON（形は contracts/schemas/io/project.result.schema.json）。その前に人が読む行を出す。
 
-`branch-strategy` だけはセクション `branch_strategy` の作成の結果（形は contracts/schemas/io/branch-strategy.result.schema.json。
-10 系の `project-decl.py branch-strategy` と同じ形）を 1 行の JSON で出す。終了コードは ok 0・ask 3・stopped 1・読めない 2。
-書く動詞（init・write・migrate・remove）は `--digest` を渡すと示した差分のハッシュが合うときだけ書き、渡さなければ差分と
+`branch-strategy` だけはセクション `branch_strategy` の作成の結果（形は contracts/schemas/io/branch-strategy.result.schema.json）
+を 1 行の JSON で出す。終了コードは ok 0・ask 3・stopped 1・読めない 2。
+書く動詞（init・write・remove）は `--digest` を渡すと示した差分のハッシュが合うときだけ書き、渡さなければ差分と
 ハッシュを示すだけにする（init は `--dry-run` が無ければ書く）。
 """
 
@@ -300,7 +299,7 @@ def _parser() -> argparse.ArgumentParser:
     w.add_argument("--root", default=".", help="リポジトリの作業場所")
     w.set_defaults(handler=_write)
     b = sub.add_parser("branch-strategy", help="ブランチ戦略の設定（branch_strategy）を作る・測る・書く・移す・消す")
-    b.add_argument("verb", choices=tuple(strategy_cli.verbs()), help="init・measure・write・migrate・remove")
+    b.add_argument("verb", choices=tuple(strategy_cli.verbs()), help="init・measure・write・remove")
     b.add_argument("--kind", choices=bw.kinds(), help="代表のリポジトリの種類（init は必須。measure・write は候補の先頭にする）")
     b.add_argument("--answers", help="質問への回答（セクションの JSON Pointer → 値）")
     b.add_argument("--result", help="write の基盤にする measure の結果（省けば今のセクション、無ければ測り直す）")

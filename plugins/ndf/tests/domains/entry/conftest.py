@@ -9,7 +9,6 @@ from launcher_support import LAUNCHER
 from self_support import FakeUv
 
 from ndf.domains.entry import cli as entry_cli
-from ndf.domains.relay import registry
 
 UNDER_TEST = "ndf_cli_under_test"
 
@@ -55,7 +54,6 @@ def box(tmp_path, monkeypatch):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
     monkeypatch.setenv("NDF_UV_BIN", "/nonexistent/uv")
     monkeypatch.setattr(entry_cli, "own_root_ok", lambda root, environ, cwd: True)
-    monkeypatch.setattr(registry, "legacy_running", lambda environ: [])
     return tmp_path
 
 

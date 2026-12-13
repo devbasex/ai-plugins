@@ -45,7 +45,7 @@ def test_4044_seats_returns_the_sorted_names_and_the_counts(seated):
     assert out["metrics"] == {"unreadable": ["/x:p"], "legacy": 1} and list(seen[0]) == ["c"]
 
 
-def test_4044_seats_with_no_names_and_no_index_still_puts_legacy_zero(seated):
+def test_4044_seats_with_no_names_and_no_index_still_puts_old_zero(seated):
     seated()
     out = plan_cli._cmd_seats()
     assert out["status"] == "ok" and out["items"] == [] and out["metrics"] == {"unreadable": [], "legacy": 0}

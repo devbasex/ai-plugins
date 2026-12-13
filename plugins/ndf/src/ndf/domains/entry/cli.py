@@ -37,11 +37,6 @@ from ndf.domains.entry.place import Owner, Place, Receipt
 from ndf.domains.relay import signals
 
 LAUNCHER_REL = Path("cli/src/ndf_cli")
-# `ndf self` のファイルを置くディレクトリが、最初の起動が 10.x の旧い状態として退避しうる保存先と重なるとき（#5256）
-OVERLAPS_STATE = (
-    "ndf self のファイルを置く設定のディレクトリが、NDF の状態の保存先と重なる。"
-    "XDG_CONFIG_HOME と、XDG_STATE_HOME か NDF_STATE_HOME に別のディレクトリを指定してから打ち直す"
-)
 # この本体と同じプラグインのランチャーの、ダイジェストの計算（標準ライブラリだけを読むモジュール）
 DIGEST_MODULE = Path(__file__).resolve().parents[4] / LAUNCHER_REL / "digest.py"
 
@@ -311,8 +306,6 @@ class _Work:
     def run(self) -> int:
         if uv_bin(self.environ) is None:
             raise _self_missing(f"uv が無い。入れ方: {UV_URL}")
-        if places.overlaps_state(self.place, identity.old_state_locations(identity.load())):
-            raise _self_stop("precondition", OVERLAPS_STATE)
         if self.args.dry_run:
             return self.body()
         parent = self.place.lock.parent
@@ -386,8 +379,8 @@ class _Work:
         """uv が `ndf-cli` のリンクで置き換える 11.x の `~/.local/bin/ndf`。"""
         old = Path(self.environ["XDG_BIN_HOME"]) if self.environ.get("XDG_BIN_HOME") else Path.home() / ".local" / "bin"
         target = self.place.bin_dir / EXE
-        legacy_owned = any(path == target and owner.kind == "legacy" for path, owner in snap.owners)
-        same = legacy_owned and os.path.realpath(old / EXE) == os.path.realpath(target)
+        old_owned = any(path == target and owner.kind == "legacy" for path, owner in snap.owners)
+        same = old_owned and os.path.realpath(old / EXE) == os.path.realpath(target)
         return frozenset({old / EXE}) if same else frozenset()
 
     def install(self) -> int:
@@ -408,7 +401,7 @@ class _Work:
         rc = places.write_rc(self.place, claude, on_path, True, self.acl, shown)
         self.fish_warning(rc, claude, on_path)
         swept = legacy.sweep(self.environ, "apply", replaced, self.place.tool_dir)
-        self.legacy_warning(swept)
+        self.old_warning(swept)
         return self.emit([*rc, *swept], f"{self.place.bin_dir / EXE} に ndf を入れた", claude)
 
     def uv_install(self, snap: Snapshot) -> None:
@@ -449,7 +442,7 @@ class _Work:
             f"{self.place.bin_dir / EXE} を絶対パスで打つ。claude 関数は使えないので ndf relay run で起動する"
         )
 
-    def legacy_warning(self, swept: list[Leftover]) -> None:
+    def old_warning(self, swept: list[Leftover]) -> None:
         copy = legacy.copy_name()
         if any(item.action == "removed" and item.path.name == copy for item in swept):
             self.warnings.append(
@@ -500,7 +493,7 @@ class _Work:
         remained = any(item.action == "kept" and item.reason == UV_FAILED_LEFT for item in items)
         rc = [_keep_shell(item) for item in rc] if remained else places.remove_rc(self.place, True, self.acl)
         swept = legacy.sweep(self.environ, "apply", tool_dir=self.place.tool_dir)
-        self.legacy_warning(swept)
+        self.old_warning(swept)
         # uv の撤去を妨げたパスを片付けの後に確かめ直す。片付けで消えたものは予告の kept を外し、残ったものだけを案内する
         blockers = [(path, o.kind) for path, o in snap.owners if o.kind in UV_KEEP] if kept_env else []
         left = [(path, kind) for path, kind in blockers if os.path.lexists(path)]

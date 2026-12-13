@@ -51,7 +51,7 @@ def world(template, tmp_path, monkeypatch):
 LINKED = "# 実装計画\n\n[設計](issue-3-design.md)・[README](../README.md)\n"
 
 
-def test_a_legacy_document_is_synced_with_its_relative_links_rewritten_as_migrate_does(world, tmp_path):
+def test_a_old_document_is_synced_with_its_relative_links_rewritten_as_migrate_does(world, tmp_path):
     _approve_more(world, tmp_path, {PLAN: LINKED})
 
     out = _sync(world)
@@ -136,7 +136,7 @@ def test_outgoing_errors_allow_the_unsent_tail_of_the_migration_then_one_documen
     assert units_sync.outgoing_errors(git, tip, doc, ["issues/3/plan.md"])  # 移行の記録が無ければ今までどおり 1 件だけ
 
 
-def test_outgoing_errors_allow_only_the_removal_of_the_legacy_path(tmp_path):
+def test_outgoing_errors_allow_only_the_removal_of_the_old_path(tmp_path):
     work = tmp_path / "w"
     _sh(tmp_path, "init", "-q", "-b", "main", str(work))
     tip = _commit(work, {PLAN: "x\n"}, "tip")

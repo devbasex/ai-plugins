@@ -476,21 +476,18 @@ def test_account_pin_round_trip_and_broken_pin_stops(tmp_path):
     assert accounts.clear(tmp_path) is True and accounts.clear(tmp_path) is False
 
 
-def test_running_wrappers_and_old_ndf_wrappers_are_told_apart(tmp_path, hold_lock):
+def test_running_wrappers_are_the_ones_holding_their_lock(tmp_path, hold_lock):
     state = tmp_path / "state"
-    env = {"NDF_STATE_HOME": str(tmp_path / "old")}
     d = registry.wrapper_dir(state, "t1")
     registry.write_state(d, {"version": "11.0.0-dev.4"})
     registry.wrapper_dir(state, "t2").mkdir(parents=True)
-    held = [hold_lock(d / registry.LOCK_FILE), hold_lock(tmp_path / "old" / "relay" / "20261113T1" / registry.LOCK_FILE)]
+    fd = hold_lock(d / registry.LOCK_FILE)
     try:
-        got = registry.all_running(state, env)
+        got = registry.running(state)
     finally:
-        for fd in held:
-            os.close(fd)
-    assert [(r.name, r.version) for r in got] == [("t1", "11.0.0-dev.4"), ("20261113T1", None)]
-    assert registry.all_running(state, env) == []
-    assert registry.legacy_root({"XDG_STATE_HOME": "/x"}) == Path("/x/ndf/relay")
+        os.close(fd)
+    assert [(r.name, r.version) for r in got] == [("t1", "11.0.0-dev.4")]
+    assert registry.running(state) == []
     with pytest.raises(registry.RegistryError):
         registry.wrapper_dir(state, "../x")
 

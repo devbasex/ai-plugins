@@ -387,7 +387,7 @@ def cmd_approval_check(args: argparse.Namespace) -> dict:
     hub = _hub(args)
     pull = hub.pull(args.pr)
     # 判定はマージ先の設定で行う（手元の設定を読まない。#4795 の I2）。扱わない PR は証跡を読まず commit status も付けない
-    # （10 系の approval-check と同じ。規則は `present` の主体の決定と共有する）。本番宛てでなければ設定も読まない
+    # （規則は `present` の主体の決定と共有する）。本番宛てでなければ設定も読まない
     if pull.base_ref != args.production:
         return result.stopped(TOOL, "not_applicable", f"#{args.pr} は本番ブランチ {args.production} 宛てでない（{pull.base_ref}）")
     config = land.config_of(hub, pull)

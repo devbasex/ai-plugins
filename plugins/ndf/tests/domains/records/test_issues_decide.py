@@ -79,14 +79,14 @@ def test_stale_items_treats_a_number_without_a_state_as_unread() -> None:
     assert [r["category"] for r in got] == ["unreadable"]
 
 
-def test_legacy_items_lists_old_form_files_references_and_globs() -> None:
+def test_old_items_lists_old_form_files_references_and_globs() -> None:
     files = [_file("issues/issue-7-design.md"), _file("issues/notes.md"), _file("issues/7/design.md")]
     refs = [GlossaryRef("語", "issues/issue-7-design.md"), GlossaryRef("新語", "issues/7/design.md")]
-    got = decide.legacy_items(files, refs, "/w", globs=("issues/*-design.md", "issues/*/design.md", "issues/mvv-*.md"))
+    got = decide.old_items(files, refs, "/w", globs=("issues/*-design.md", "issues/*/design.md", "issues/mvv-*.md"))
     assert [(r["category"], r["path"]) for r in got] == [
-        ("legacy_layout", "issues/issue-7-design.md"),
-        ("legacy_reference", "issues/issue-7-design.md"),
-        ("legacy_reference", "issues/*-design.md"),
+        ("old_layout", "issues/issue-7-design.md"),
+        ("old_reference", "issues/issue-7-design.md"),
+        ("old_reference", "issues/*-design.md"),
     ]
     assert got[1]["term"] == "語"
     assert all(r["root"] == "/w" for r in got)
@@ -103,21 +103,21 @@ def test_legacy_items_lists_old_form_files_references_and_globs() -> None:
         "issues/issue-1-[! -~ぁ-ん].md",
     ],
 )
-def test_legacy_items_reports_a_glob_narrowed_by_number_or_with_any_document_name(glob: str) -> None:
-    got = decide.legacy_items([], [], None, globs=(glob, "issues/**/*.md"))
+def test_old_items_reports_a_glob_narrowed_by_number_or_with_any_document_name(glob: str) -> None:
+    got = decide.old_items([], [], None, globs=(glob, "issues/**/*.md"))
     assert [r["path"] for r in got] == [glob]
 
 
-def test_legacy_items_reports_every_current_setting_in_the_migration_table() -> None:
+def test_old_items_reports_every_current_setting_in_the_migration_table() -> None:
     old = ("issues/*-requirements.md", "issues/*-design.md", "issues/*-design-decisions.md", "issues/*-design-detail.md")
     new = ("issues/*/requirements.md", "issues/*/design.md", "issues/*/design-decisions.md", "issues/*/design-detail.md")
-    got = decide.legacy_items([], [], None, globs=(*old, *new))
+    got = decide.old_items([], [], None, globs=(*old, *new))
     assert [r["path"] for r in got] == list(old)
 
 
 @pytest.mark.parametrize("glob", ["issues/issue-[!0-9]*-design.md", "issues/*[0-9][0-9]*design.md"])
-def test_legacy_items_does_not_report_a_glob_that_cannot_match_only_old_form_files(glob: str) -> None:
-    assert decide.legacy_items([], [], None, globs=(glob,)) == []
+def test_old_items_does_not_report_a_glob_that_cannot_match_only_old_form_files(glob: str) -> None:
+    assert decide.old_items([], [], None, globs=(glob,)) == []
 
 
 def test_verdict_follows_the_table_from_the_top() -> None:
@@ -136,7 +136,7 @@ def _plan(files: list[FileSeen], in_main: bool = False, unmovable: dict[str, str
     return decide.migration_plan(files, in_main=in_main, unmovable=unmovable or {})
 
 
-def test_migration_plan_moves_tracked_legacy_files_that_are_in_head() -> None:
+def test_migration_plan_moves_tracked_old_files_that_are_in_head() -> None:
     plan = _plan([_seen("issues/issue-5-design.md"), _seen("issues/issue-4061-4062-plan.md"), _seen("issues/README.md")])
     assert [(m.source, m.target) for m in plan.ready] == [
         ("issues/issue-5-design.md", "issues/5/design.md"),
@@ -510,7 +510,7 @@ def test_new_globs_make_a_new_form_requirements_document_visible_to_the_glossary
     docs = ["issues/5300/requirements.md", "issues/5300/design.md", "issues/4061-4062/design-detail.md"]
     assert not any(fnmatch.fnmatch(d, g) for d in docs for g in old)
     assert all(any(fnmatch.fnmatch(d, g) for g in decide.new_globs(old)) for d in docs)
-    assert decide.legacy_items((), (), None, decide.new_globs(old)) == []
+    assert decide.old_items((), (), None, decide.new_globs(old)) == []
 
 
 _MOVED = decide.MovedFile("issues/issue-5-design.md", "issues/5/design.md", "a" * 64)

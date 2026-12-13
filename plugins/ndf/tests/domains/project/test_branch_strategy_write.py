@@ -16,8 +16,7 @@ from strategy_fixture import FIX, KINDS, section
 
 from ndf import contracts
 from ndf.core import branch_strategy as bs
-from ndf.core import branch_strategy_legacy as legacy
-from ndf.domains.project import strategy_measure, strategy_migrate
+from ndf.domains.project import strategy_measure
 from ndf.domains.project import strategy_write as bw
 
 from ._branch_strategy import fake_api, history_repo, make_repo, run_cli
@@ -160,17 +159,6 @@ def test_cli_write_answers_keeps_the_declared_section(tmp_path, capsys):
     code, out = run_cli(capsys, root, "write", "--answers", str(answers))
     assert code == 0 and out["status"] == "ok"
     assert out["values"]["merge"] == {**declared["merge"], "commit": "squash"}
-
-
-def test_migrate_remove_row_only_clears_the_key_the_check_found(tmp_path):
-    root = make_repo(
-        tmp_path, {"project.json": {"version": 1, "branch_strategy": section("docs")}, "worktree.json": {"version": 1, "branch_flow": {}}}
-    )
-    with pytest.raises(bs.StrategyError):
-        bs.load(root)  # 旧いキーの検査がそのキーを返す
-    plan, _ = strategy_migrate.plan_migration(root, legacy.load_moves())
-    bw.commit_plan(root, plan, plan.digest)
-    assert bs.load(root).section == section("docs")
 
 
 # --- ai-plugins の値（受け入れ条件 15） --------------------------------------------------------

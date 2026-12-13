@@ -8,6 +8,7 @@ covers:
   - "plugins/ndf/skills/pr-review/**"
   - "plugins/ndf/skills/fix/**"
   - "plugins/ndf/tests/domains/crossreview/**"
+  - "plugins/ndf/tests/domains/crossrefactor/**"
 ---
 
 # 複数の AI によるレビューとリファクタリング（置き換えて消す）

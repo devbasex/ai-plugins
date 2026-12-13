@@ -618,7 +618,7 @@ class GitHub:
 
     def rule_facts(self, branch: str, listed: Optional[Sequence[dict]] = None) -> Optional[RuleFacts]:
         """本番ブランチの ruleset と従来のブランチ保護から、有無・承認の数・merge queue の有無・最新のマージの要否・
-        迂回の可否を読む（10 系の `release_case.read_rule_facts` と同じ値。#3672 の I10）。
+        迂回の可否を読む（#3672 の I10）。
 
         GitHub は両方を重ねて効かせるため両方を読んで重ねる（保護のある本番ブランチを「保護なし」の経路へ入れない）。
         規則も保護も無ければ `present` が偽。権限・ネットワークで読めなければ None（呼び手が止める）。`listed` は呼び手が

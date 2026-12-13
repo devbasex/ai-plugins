@@ -219,7 +219,7 @@ def test_a_design_pr_in_the_new_form_gives_the_scope(tmp_path):
     assert [(s["path"], s["role"]) for s in got.sources] == [("issues/7-8/design.md", "design"), ("issues/7-8/design-detail.md", "detail")]
 
 
-def test_a_design_pr_in_the_legacy_form_gives_the_same_scope_as_the_new_form(tmp_path):
+def test_a_design_pr_in_the_old_form_gives_the_same_scope_as_the_new_form(tmp_path):
     legacy = _tree_of(
         tmp_path / "a",
         {

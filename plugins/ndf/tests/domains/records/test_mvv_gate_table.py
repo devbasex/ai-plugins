@@ -78,7 +78,7 @@ def test_a_numbered_table_row_keeps_the_gate_even_when_the_verdict_skips(repo: P
 
 
 @pytest.mark.parametrize("legacy", ["issues/issue-7-design.md", "issues/issue-7-design-detail.md"])
-def test_a_legacy_design_document_is_read_by_its_own_path(repo: Path, legacy: str) -> None:
+def test_a_old_design_document_is_read_by_its_own_path(repo: Path, legacy: str) -> None:
     """旧い形で開いた設計 PR も、元のパスで本文を読み、表に番号を持つ行があれば省かない。本文が無ければ省かない。"""
     out, hub = _gate_with(repo, _design_case({legacy: TABLE_C4}, (legacy, "modified")))
     ((selection,),) = [list(s.values()) for s in hub.selections]

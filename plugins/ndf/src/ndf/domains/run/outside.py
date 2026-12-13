@@ -50,7 +50,7 @@ class Outside:
         call = claude.ClaudeCall(system=SYSTEM, permission=claude.Permission.TOOLS, tools=self.tools, json_schema=schema)
         # 同じプロセスの組で起動し、ndf run を Ctrl+C で止めたら AI も止まるようにする
         options = claude.LaunchOptions(new_group=False)
-        reply = claude.call_claude(claude.claude_args(call, cwd=worktree), prompt, seconds, worktree, options)
+        reply = claude.call_claude(claude.claude_args(call), prompt, seconds, worktree, options)
         if not reply.ok:
             raise Failed(f"AI の呼び出しに失敗した: {reply.error}")
         if contracts.schema_errors(reply.answer, ANSWER_SCHEMA):

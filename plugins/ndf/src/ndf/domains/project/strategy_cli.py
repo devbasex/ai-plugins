@@ -1,8 +1,8 @@
-"""サブコマンド `ndf project branch-strategy` の動詞（init・measure・write・migrate・remove）。
+"""サブコマンド `ndf project branch-strategy` の動詞（init・measure・write・remove）。
 
-セクション `branch_strategy` の作成の結果（形は contracts/schemas/io/branch-strategy.result.schema.json。
-10 系の `project-decl.py branch-strategy` と同じ形）を 1 行の JSON で出す。終了コードは ok 0・ask 3・stopped 1・読めない 2。
-書く動詞（init・write・migrate・remove）は `--digest` を渡すと示した差分のハッシュが合うときだけ書き、渡さなければ差分と
+セクション `branch_strategy` の作成の結果（形は contracts/schemas/io/branch-strategy.result.schema.json）を 1 行の JSON で出す。
+終了コードは ok 0・ask 3・stopped 1・読めない 2。
+書く動詞（init・write・remove）は `--digest` を渡すと示した差分のハッシュが合うときだけ書き、渡さなければ差分と
 ハッシュを示すだけにする（init は `--dry-run` が無ければ書く）。引数の組み立ては `cli.py` の `_parser` が持つ。
 """
 
@@ -18,8 +18,7 @@ from typing import Any, Callable, Optional
 from ndf import contracts
 from ndf.contracts import exit_codes, limits
 from ndf.core import branch_strategy as bs
-from ndf.core import branch_strategy_legacy as legacy
-from ndf.domains.project import check, strategy_measure, strategy_migrate, strategy_rules
+from ndf.domains.project import check, strategy_measure, strategy_rules
 from ndf.domains.project import strategy_write as bw
 from ndf.domains.project.items import obj, seq
 from ndf.domains.records import jsonfile
@@ -62,7 +61,7 @@ def _init(args: argparse.Namespace, root: Path, presets: dict[str, Any]) -> int:
     state, seen = strategy_measure.classify_repo(root, api, presets)
     base: dict[str, Any] = {"kind": args.kind, "evidence": seen}
     if state != "new":
-        reason = f"既存のリポジトリです。`{legacy.COMMAND['11']} measure` で測ってください"
+        reason = f"既存のリポジトリです。`{bs.COMMAND} measure` で測ってください"
         return _emit({**base, "status": "stopped", "failed": [{"rule": "existing", "pointer": "", "reason": reason}]})
     if not args.kind:
         question = {"pointer": "/kind", "why": "no_kind", "candidates": list(bw.kinds()), "evidence": []}
@@ -109,15 +108,6 @@ def _write(args: argparse.Namespace, root: Path, presets: dict[str, Any]) -> int
     return _commit(root, bw.plan_write(root, res["values"]), args.digest, base)
 
 
-def _migrate(args: argparse.Namespace, root: Path, presets: dict[str, Any]) -> int:
-    """旧い 4 か所の設定をセクションへ移す。`--answers` は質問への回答（セクションの pointer → 値）で、移した値を上書きする。"""
-    answers = jsonfile.read_object(Path(args.answers)) if args.answers else {}
-    plan, questions = strategy_migrate.plan_migration(root, legacy.load_moves(), answers)
-    if questions:
-        return _emit({"status": "ask", "questions": questions})
-    return _commit(root, plan, args.digest, {})
-
-
 def _remove(args: argparse.Namespace, root: Path, presets: dict[str, Any]) -> int:
     """セクションを消す。"""
     return _commit(root, bw.plan_remove(root), args.digest, {})
@@ -128,11 +118,11 @@ Verb = Callable[[argparse.Namespace, Path, dict[str, Any]], int]
 
 def verbs() -> dict[str, Verb]:
     """動詞 → 本体。動詞の選択肢は argparse（choices）が閉じる。"""
-    return {"init": _init, "measure": _measure, "write": _write, "migrate": _migrate, "remove": _remove}
+    return {"init": _init, "measure": _measure, "write": _write, "remove": _remove}
 
 
 def handle(args: argparse.Namespace) -> int:
-    """動詞（`init`・`measure`・`write`・`migrate`・`remove`）を受けて組み、作成の結果を 1 行の JSON で出す。"""
+    """動詞（`init`・`measure`・`write`・`remove`）を受けて組み、作成の結果を 1 行の JSON で出す。"""
     try:
         top = check.repo_dirs(Path(args.root).resolve()).top
         return verbs()[args.verb](args, top.cwd, bw.load_presets())

@@ -27,6 +27,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import IO, TYPE_CHECKING, Any
 
+from ndf import identity
 from ndf.contracts import limits, result
 
 log = logging.getLogger(__name__)
@@ -100,15 +101,15 @@ class StoreInUse(StoreStopped):
     kind = "store_in_use"
 
 
-class StoreLegacyRunning(StoreStopped):
-    """旧い保存先を退避する前に、旧い NDF の実行が持つ錠を取れなかった。何も変えていない。待ち直さない。"""
+class StoreRetireBusy(StoreStopped):
+    """形の古い保存先を退避する前に、それを使うプロセスの錠を取れなかった。何も変えていない。待ち直さない。"""
 
     kind = "store_in_use"
-    reason = "legacy_running"
+    reason = "retire_busy"
 
 
 class StoreRetireTargetExists(StoreStopped):
-    """旧い保存先の退避先が既にある。何も変えていない。人が 2 つの保存先を確かめる。"""
+    """形の古い保存先の退避先が既にある。何も変えていない。人が 2 つの保存先を確かめる。"""
 
     kind = "precondition"
     reason = "retire_target_exists"
@@ -278,6 +279,43 @@ def lock_owner(path: Path) -> str:
     if not isinstance(found, dict):
         return "記録が無い"
     return f"ホスト {found.get('host')}・pid {found.get('pid')}・時刻 {found.get('at')}"
+
+
+def _open_lock(path: Path) -> int | None:
+    """錠のファイルを作らずに読み書きで開く。消えていれば None、開けなければ `StoreConfigBroken`。"""
+    try:
+        return os.open(path, os.O_RDWR)
+    except FileNotFoundError:  # noqa: NDF401 ファイル: 確かめる間に消えた錠は持つ者が居ない
+        return None
+    except OSError as exc:
+        raise StoreConfigBroken(f"錠のファイルを開けない: {path}: {exc}", (path,)) from exc
+
+
+@contextmanager
+def hold_free(place: Path, patterns: tuple[str, ...]) -> Iterator[list[Path]]:
+    """`place` の下の `patterns` に当たる錠を待たずに排他で取りにいき、取れなかった錠のパスを渡す（名前順）。
+
+    すべて取れたら空の一覧を渡し、`with` を抜けるまで錠を持ち続ける。1 つでも取れなければ、取れた錠をすぐ放してから
+    渡す。錠のファイルを作らず、切り詰めない。確かめる間に消えた錠は飛ばす。開けなければ `StoreConfigBroken`。
+    """
+    paths = sorted({path for pattern in patterns for path in place.glob(pattern) if path.is_file()})
+    held: list[int] = []
+    busy: list[Path] = []
+    try:
+        for path in paths:
+            fd = _open_lock(path)
+            if fd is None:
+                continue
+            held.append(fd)
+            if not identity.try_exclusive(fd):
+                busy.append(path)
+        if busy:
+            while held:
+                os.close(held.pop())
+        yield busy
+    finally:
+        while held:
+            os.close(held.pop())
 
 
 def store_lock_path(root: Path) -> Path:

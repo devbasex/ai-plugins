@@ -101,7 +101,7 @@ def _break(store, how):
         (acc / reg.CRED_FILE).unlink()
     elif how == "identity_mismatch":
         (acc / reg.CONFIG_FILE).write_text(json.dumps({"oauthAccount": {"emailAddress": "other@example.com"}}))
-    elif how == "legacy_config":
+    elif how == "old_config":
         (acc / account_dir.LEGACY_CONFIG_FILE).write_text("{}")
     else:  # not_account_local: 認証ファイルがアカウントの外を指す
         outside = store.parent / "outside.json"
@@ -121,7 +121,7 @@ def _break_after_initial(monkeypatch, store, how):
     monkeypatch.setattr(wrapper.Wrapper, "_initial", initial)
 
 
-@pytest.mark.parametrize("how", ["no_credentials", "identity_mismatch", "legacy_config", account_dir.NOT_LOCAL])
+@pytest.mark.parametrize("how", ["no_credentials", "identity_mismatch", "old_config", account_dir.NOT_LOCAL])
 def test_3604_8_each_reason_skips_the_name_with_one_line_and_starts_the_next(tmp_path, monkeypatch, how):
     # 受け入れ条件 #3604 の 8: 理由ごとに子を起動せず、画面に 1 行と log.jsonl に 1 行が出て、次の候補（指定の work2）で起動する。
     # 外した名前へは prepare を打たない
@@ -133,7 +133,7 @@ def test_3604_8_each_reason_skips_the_name_with_one_line_and_starts_the_next(tmp
     environ = {**make_settings(tmp_path).environ, "NDF_CLAUDE_ACCOUNT": "work1"}
     ended, spawn, w, shown = _run(tmp_path, [FakeChild([], 0)], lambda state: accounts.use(state, "work2"), environ=environ)
     # 旧い形の設定ファイルは起動の前の確かめ（ready）が見ないので、用意（prepare）が落として飛ばす
-    assert _envs(spawn) == ["work2"] and prepared == (["work1", "work2"] if how == "legacy_config" else ["work2"])
+    assert _envs(spawn) == ["work2"] and prepared == (["work1", "work2"] if how == "old_config" else ["work2"])
     line = launch_target.SKIP_LINE.format(name="work1", why=account_dir.REASONS[how].format(name="work1"))
     assert shown.count(line) == 1
     assert [r["reason"] for r in rows_of(w, "account_dir") if r["account"] == "work1"] == [how]

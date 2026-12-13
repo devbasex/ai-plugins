@@ -77,12 +77,10 @@ ReadMemory = Callable[[], "int | None"]
 class Stopped(Exception):
     """待ちを諦めたか、メモリで止めた。落ちたテストとして数えない（終了コードは `command` が停止理由の表の種類から引く。I9）。"""
 
-    def __init__(self, reason: str, waited_seconds: float, available_mib: int | None, retired: Sequence[Mapping[str, str]] = ()):
+    def __init__(self, reason: str, waited_seconds: float, available_mib: int | None):
         self.reason = reason
         self.waited_seconds = waited_seconds
         self.available_mib = available_mib
-        # スロットの保存先を用意したときに退避した旧い状態の保存先（結果 JSON の `items` の形）
-        self.retired = [dict(item) for item in retired]
         super().__init__(self.summary())
 
     @property
@@ -95,18 +93,6 @@ class Stopped(Exception):
         if self.reason == GAVE_UP:
             return f"テストのスロットを {self.waited_seconds:.0f} 秒待って諦めた（使えるメモリ: {memory}）"
         return f"使えるメモリが下限を割ったのでテストを止めた（{memory}、待った秒: {self.waited_seconds:.0f}）"
-
-
-class Interrupted(KeyboardInterrupt):
-    """スロットの保存先を用意したときに旧い状態の保存先を退避した後で、シグナルで中断された（待ちの間・子の実行中）。
-
-    `KeyboardInterrupt` として扱える。退避した保存先（結果 JSON の `items` の形）を `retired` に持ち、中断で
-    終わるときも呼び出し元が復旧先を引ける。
-    """
-
-    def __init__(self, retired: Sequence[Mapping[str, str]]):
-        self.retired = [dict(item) for item in retired]
-        super().__init__()
 
 
 # プロセスの中の待ちの使用量ログ（monotonic の始まりと終わり）。待ちをテストの時間に数えないために引く（I4）
@@ -125,18 +111,15 @@ def waited_since(started: float) -> float:
         return sum(max(0.0, end - max(start, started)) for start, end in _spans if end > started)
 
 
-def slots_location(environ: Mapping[str, str] | None = None) -> tuple[Path, list[dict[str, str]]]:
-    """スロットの保存先と、そのために状態の保存先を用意したときに退避した旧い保存先（結果 JSON の `items` の形）。
+def slots_location(environ: Mapping[str, str] | None = None) -> Path:
+    """スロットの保存先。`NDF_TEST_SLOTS_DIR` があればそこで、状態の保存先に触れない。無ければ状態の保存先の下。
 
-    `NDF_TEST_SLOTS_DIR` があればそこで、状態の保存先に触れない（退避は空）。無ければ状態の保存先の下。
-    エントリポイント（`ndf.cli`）もサブコマンドの前に同じ用意をするが、ここでも用意する。`slots.gate` はエントリポイントを通らずにも呼べ、
-    用意の済んだ保存先（`format.json` がある）では 2 度目の用意は何も退避しない。
+    エントリポイント（`ndf.cli`）もサブコマンドの前に同じ用意をするが、`slots.gate` はエントリポイントを通らずにも呼べるので、ここでも用意する。
     """
     env = os.environ if environ is None else environ
     if env.get(SLOTS_DIR_ENV):
-        return Path(env[SLOTS_DIR_ENV]), []
-    ready = identity.prepare_state_dir(identity.load())
-    return ready.path / SLOTS_DIR_NAME, ready.items()
+        return Path(env[SLOTS_DIR_ENV])
+    return identity.prepare_state_dir(identity.load()) / SLOTS_DIR_NAME
 
 
 @dataclass
@@ -214,8 +197,6 @@ class Held:
     memory_stopped: bool = False
     available_mib: int | None = None
     started_at: float = 0.0
-    # スロットの保存先を用意したときに退避した旧い状態の保存先（結果 JSON の `items` の形）
-    retired: list[dict[str, str]] = field(default_factory=list)
     _monitor: _MemoryMonitor | None = None
 
     @property
@@ -291,7 +272,6 @@ def gate(
 
     `options.kind` を渡すと判定を飛ばしてその種類でスロットを取る（None なら設定から判定する）。
     `options.interrupted` が真を返したら、スロット・メモリの待ちを抜けて `KeyboardInterrupt` を送る（記録は interrupted）。
-    旧い状態の保存先を退避した後の中断（待ちの間・子の実行中）は、退避を持つ `Interrupted` にして送る。
     誤った設定は `limits.SlotConfigError`、待ちの諦めとメモリの停止は `Stopped` を送る。
     """
     options = GateOptions() if options is None else options
@@ -316,20 +296,12 @@ def _heavy_kind(command: str | Sequence[str], cwd: Path, options: GateOptions) -
     return weight.classify(command, suites)
 
 
-def _hold_prepared(
-    prepared: tuple[Path, list[dict[str, str]]] | Held, cwd: Path, limits: limits_mod.Limits, options: GateOptions, kind: str
-) -> Iterator[Held]:
-    """用意した保存先でスロットを取って保つ。保存先を使えなければスロットを取らない形を渡す。退避の後の中断は `Interrupted` にする。"""
-    retired = prepared.retired if isinstance(prepared, Held) else prepared[1]
-    try:
-        if isinstance(prepared, Held):
-            yield prepared
-            return
-        yield from _held(SlotContext(prepared[0], cwd, limits, options), kind, retired)
-    except KeyboardInterrupt as exc:
-        if retired:
-            raise Interrupted(retired) from exc
-        raise
+def _hold_prepared(prepared: Path | Held, cwd: Path, limits: limits_mod.Limits, options: GateOptions, kind: str) -> Iterator[Held]:
+    """用意した保存先でスロットを取って保つ。保存先を使えなければスロットを取らない形を渡す。"""
+    if isinstance(prepared, Held):
+        yield prepared
+        return
+    yield from _held(SlotContext(prepared, cwd, limits, options), kind)
 
 
 def _skip_gate(env: Mapping[str, str]) -> bool:
@@ -337,27 +309,16 @@ def _skip_gate(env: Mapping[str, str]) -> bool:
     return bool(env.get(HELD_ENV) or env.get(CI_ENV))
 
 
-def _prepare_directory(options: GateOptions, env: Mapping[str, str]) -> tuple[Path, list[dict[str, str]]] | Held:
-    """スロットの保存先と、用意したときに退避した旧い状態の保存先を返す。
-
-    使えなければ、理由を `note` に書いたスロットを取らない形の `Held` を返す（I8）。退避の後に使えなくなっても、
-    退避した保存先はその `Held` の `retired` に残す（復旧先を呼び出し元が引ける）。
-    """
-    retired: list[dict[str, str]] = []
+def _prepare_directory(options: GateOptions, env: Mapping[str, str]) -> Path | Held:
+    """スロットの保存先を返す。使えなければ、理由を `note` に書いたスロットを取らない形の `Held` を返す（I8）。"""
     try:
-        if options.directory is None:
-            directory, retired = slots_location(env)
-        else:
-            directory = options.directory
+        directory = slots_location(env) if options.directory is None else options.directory
         directory.mkdir(parents=True, exist_ok=True)
     except (OSError, identity.IdentityError) as exc:
-        if isinstance(exc, identity.IdentityError):
-            # 退避の途中か後で失敗しても、それまでに退避した保存先を残す
-            retired = exc.items()
         # 保存先を使えなくてもテストは走らせ、結果を変えない（I8）
         log.warning("スロットの保存先を使えないのでスロットを取らずに走らせる", extra={"error": str(exc)})
-        return Held(note=f"スロットの保存先を使えないのでスロットを取らずに走らせた: {exc}", retired=retired)
-    return directory, retired
+        return Held(note=f"スロットの保存先を使えないのでスロットを取らずに走らせた: {exc}")
+    return directory
 
 
 def _record(directory: Path, cwd: Path, kind: str, held: Held, result: str) -> None:
@@ -464,8 +425,8 @@ def _take_slot(ctx: SlotContext, held: Held) -> slot_pool.Taken | None:
         return None
 
 
-def _held(ctx: SlotContext, kind: str, retired: list[dict[str, str]]) -> Iterator[Held]:
-    held = Held(retired=retired)
+def _held(ctx: SlotContext, kind: str) -> Iterator[Held]:
+    held = Held()
     monitor = _MemoryMonitor(
         ctx.directory, ctx.limits.memory_floor_mib, ctx.options.poll, ctx.options.read_memory, on_stop=held._stopped_by_memory
     )
@@ -482,7 +443,7 @@ def _held(ctx: SlotContext, kind: str, retired: list[dict[str, str]]) -> Iterato
     finally:
         result = _settle(ctx, held, kind, taken, result)
     if result == MEMORY_STOPPED:
-        raise Stopped(MEMORY_STOPPED, held.waited_seconds, held.available_mib, held.retired)
+        raise Stopped(MEMORY_STOPPED, held.waited_seconds, held.available_mib)
 
 
 def _acquire_or_stop(ctx: SlotContext, held: Held, kind: str) -> slot_pool.Taken | None:
@@ -498,7 +459,7 @@ def _acquire_or_stop(ctx: SlotContext, held: Held, kind: str) -> slot_pool.Taken
         raise
     if taken is None and not held.note:
         _record(ctx.directory, ctx.cwd, kind, held, GAVE_UP)
-        raise Stopped(GAVE_UP, held.waited_seconds, held.available_mib, held.retired)
+        raise Stopped(GAVE_UP, held.waited_seconds, held.available_mib)
     return taken
 
 

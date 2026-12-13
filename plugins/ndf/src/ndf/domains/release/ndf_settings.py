@@ -117,7 +117,7 @@ def _step(raw: object) -> Step:
 def _parse(raw: dict, root: Path) -> NdfSettings:
     if raw.get("version") != READABLE_VERSION:
         raise NdfSettingsError(f"設定の version が {READABLE_VERSION} でない: {raw.get('version')!r}")
-    removed = renames.legacy_detail("release", raw, root)
+    removed = renames.old_keys_detail("release", raw, root)
     if removed:
         raise NdfSettingsError(removed)
     steps = _value(raw, "steps", [])

@@ -19,12 +19,12 @@ BRANCH = "sprint/s1"
 POOL = [plan_runs.POOL_FLAG, "code-review.g0.r0"]
 
 
-def _legacy_review(base: str = "develop", template: str = "cross-review") -> list[str]:
+def _old_review(base: str = "develop", template: str = "cross-review") -> list[str]:
     """前のバージョンの `review_launch` が組んだ並び。"""
     return ["sh", "-c", launch_scripts.LEGACY_REVIEW_WITH_PR, BRANCH, *launch_scripts.review_command(template, base)]
 
 
-def _legacy_refactor(base: str = "main") -> list[str]:
+def _old_refactor(base: str = "main") -> list[str]:
     """前のバージョンの `refactor_launch` が組んだ並び（差分の起点と `--base` は同じ値）。"""
     run = ["ndf", "refactor", "run", "--branch", BRANCH, "--base", base, "--required", "test"]
     return ["bash", "-c", launch_scripts.LEGACY_REFACTOR_WITH_PR, BRANCH, base, *run]
@@ -47,8 +47,8 @@ def _prepared_value(run, work: Path, repo: Path, name: str) -> list[str]:
     return invoke._prepared(run, work, repo).values[name]
 
 
-def test_a_saved_legacy_review_is_rebuilt_into_the_default_launch(tmp_path, monkeypatch, capsys):
-    run, work, repo = _stopped(tmp_path, monkeypatch, "cross-review", "review", _legacy_review("main"))
+def test_a_saved_old_review_is_rebuilt_into_the_default_launch(tmp_path, monkeypatch, capsys):
+    run, work, repo = _stopped(tmp_path, monkeypatch, "cross-review", "review", _old_review("main"))
     want = launch_scripts.review_launch("cross-review", BRANCH, "develop", "develop")
     assert _prepared_value(run, work, repo, "review") == want
     held = read_values(work)
@@ -59,8 +59,8 @@ def test_a_saved_legacy_review_is_rebuilt_into_the_default_launch(tmp_path, monk
     assert "前のバージョンが組んだ既定の起動（review）" in capsys.readouterr().err
 
 
-def test_a_saved_legacy_refactor_is_rebuilt_with_the_base_of_today(tmp_path, monkeypatch, capsys):
-    run, work, repo = _stopped(tmp_path, monkeypatch, "cross-refactoring", "refactor", _legacy_refactor("main"))
+def test_a_saved_old_refactor_is_rebuilt_with_the_base_of_today(tmp_path, monkeypatch, capsys):
+    run, work, repo = _stopped(tmp_path, monkeypatch, "cross-refactoring", "refactor", _old_refactor("main"))
     got = _prepared_value(run, work, repo, "refactor")
     # 追跡ブランチの無い作業場所の起点は手元の develop。保存した --base main は引き継がない
     assert got == launch_scripts.refactor_launch(BRANCH, "refs/heads/develop", "develop", "develop", ["--required", "test"])
@@ -70,14 +70,14 @@ def test_a_saved_legacy_refactor_is_rebuilt_with_the_base_of_today(tmp_path, mon
 
 
 def test_the_rebuilt_review_keeps_the_round_pool(tmp_path, monkeypatch):
-    run, work, repo = _stopped(tmp_path, monkeypatch, "cross-review", "review", [*_legacy_review(), *POOL])
+    run, work, repo = _stopped(tmp_path, monkeypatch, "cross-review", "review", [*_old_review(), *POOL])
     want = [*launch_scripts.review_launch("cross-review", BRANCH, "develop", "develop"), *POOL]
     assert _prepared_value(run, work, repo, "review") == want
 
 
 @pytest.mark.parametrize(
     ("template", "name", "launch"),
-    [("cross-review", "review", _legacy_review()), ("cross-refactoring", "refactor", _legacy_refactor())],
+    [("cross-review", "review", _old_review()), ("cross-refactoring", "refactor", _old_refactor())],
 )
 def test_a_launch_written_in_the_settings_is_not_rebuilt(tmp_path, monkeypatch, capsys, template, name, launch):
     # 利用者が前の既定の起動と同じコマンドを設定に書いた場合は、そのまま使う
@@ -91,7 +91,7 @@ def test_a_launch_written_in_the_settings_is_not_rebuilt(tmp_path, monkeypatch, 
 
 
 @pytest.mark.parametrize("launch", [["my-review", "--pr", "5"], launch_scripts.review_launch("cross-review", BRANCH, "x", "y")])
-def test_a_launch_that_is_not_the_legacy_default_is_kept(tmp_path, monkeypatch, launch):
+def test_a_launch_that_is_not_the_old_default_is_kept(tmp_path, monkeypatch, launch):
     run, work, repo = _stopped(tmp_path, monkeypatch, "cross-review", "review", launch)
     before = (work / "values.json").read_text(encoding="utf-8")
     assert _prepared_value(run, work, repo, "review") == launch
@@ -99,7 +99,7 @@ def test_a_launch_that_is_not_the_legacy_default_is_kept(tmp_path, monkeypatch, 
 
 
 def test_unreadable_settings_leave_the_saved_values_and_are_not_the_default(tmp_path, monkeypatch):
-    run, work, repo = _stopped(tmp_path, monkeypatch, "cross-review", "review", _legacy_review())
+    run, work, repo = _stopped(tmp_path, monkeypatch, "cross-review", "review", _old_review())
     (repo / ".ndf" / "project.json").write_text(json.dumps({"workflow": {"launch": {"review": 1}}}), encoding="utf-8")
     before = (work / "values.json").read_text(encoding="utf-8")
     with pytest.raises(invoke.route.RouteError):
@@ -109,36 +109,36 @@ def test_unreadable_settings_leave_the_saved_values_and_are_not_the_default(tmp_
 
 
 @pytest.mark.parametrize("template", ["cross-review", "check", "design", "document-review"])
-def test_legacy_review_returns_the_branch_and_the_pool(template):
-    launch = _legacy_review(template=template)
-    assert launch_scripts.legacy_review(template, launch, plan_runs.POOL_FLAG) == (BRANCH, None)
-    assert launch_scripts.legacy_review(template, [*launch, *POOL], plan_runs.POOL_FLAG) == (BRANCH, POOL[1])
+def test_old_review_returns_the_branch_and_the_pool(template):
+    launch = _old_review(template=template)
+    assert launch_scripts.old_review(template, launch, plan_runs.POOL_FLAG) == (BRANCH, None)
+    assert launch_scripts.old_review(template, [*launch, *POOL], plan_runs.POOL_FLAG) == (BRANCH, POOL[1])
 
 
 @pytest.mark.parametrize(
     ("template", "value"),
     [
-        ("cross-review", [*_legacy_review(), "--base", "x"]),
-        ("cross-review", [*_legacy_review(), plan_runs.POOL_FLAG]),
-        ("cross-review", _legacy_review(template="design")),
+        ("cross-review", [*_old_review(), "--base", "x"]),
+        ("cross-review", [*_old_review(), plan_runs.POOL_FLAG]),
+        ("cross-review", _old_review(template="design")),
         ("cross-review", launch_scripts.review_launch("cross-review", BRANCH, "develop", "develop")),
         ("cross-review", ["my-review", "--pr", "5"]),
         ("cross-review", "sh -c"),
         ("cross-review", None),
         ("cross-review", [1]),
-        ("impl", _legacy_review(template="impl")),
-        ("design-pr-review", _legacy_review(template="design-pr-review")),
+        ("impl", _old_review(template="impl")),
+        ("design-pr-review", _old_review(template="design-pr-review")),
     ],
 )
-def test_legacy_review_matches_only_the_legacy_default(template, value):
-    assert launch_scripts.legacy_review(template, value, plan_runs.POOL_FLAG) is None
+def test_old_review_matches_only_the_old_default(template, value):
+    assert launch_scripts.old_review(template, value, plan_runs.POOL_FLAG) is None
 
 
-def test_legacy_refactor_returns_the_branch():
-    assert launch_scripts.legacy_refactor(_legacy_refactor()) == BRANCH
-    assert launch_scripts.legacy_refactor([*_legacy_refactor(), "--candidates", "/c.md"]) == BRANCH
-    local = _legacy_refactor()
-    assert launch_scripts.legacy_refactor([*local[:-2], "--local-test"]) == BRANCH
+def test_old_refactor_returns_the_branch():
+    assert launch_scripts.old_refactor(_old_refactor()) == BRANCH
+    assert launch_scripts.old_refactor([*_old_refactor(), "--candidates", "/c.md"]) == BRANCH
+    local = _old_refactor()
+    assert launch_scripts.old_refactor([*local[:-2], "--local-test"]) == BRANCH
 
 
 def _with(value: list[str], index: int, word: str) -> list[str]:
@@ -148,14 +148,14 @@ def _with(value: list[str], index: int, word: str) -> list[str]:
 @pytest.mark.parametrize(
     "value",
     [
-        _with(_legacy_refactor(), 3, "sprint/other"),
-        _with(_legacy_refactor(), 4, "other"),
-        _legacy_refactor()[:-2],
-        [*_legacy_refactor()[:-2], "--scope", "a"],
+        _with(_old_refactor(), 3, "sprint/other"),
+        _with(_old_refactor(), 4, "other"),
+        _old_refactor()[:-2],
+        [*_old_refactor()[:-2], "--scope", "a"],
         launch_scripts.refactor_launch(BRANCH, "refs/heads/develop", "develop", "develop", ["--local-test"]),
         ["ndf-refactor"],
         None,
     ],
 )
-def test_legacy_refactor_matches_only_the_legacy_default(value):
-    assert launch_scripts.legacy_refactor(value) is None
+def test_old_refactor_matches_only_the_old_default(value):
+    assert launch_scripts.old_refactor(value) is None

@@ -368,7 +368,7 @@ def test_pr_tables_read_the_requirements_once_for_the_issues(cwd: Path, monkeypa
     assert [numbers for numbers, _ in calls] == [[1, 2]]
 
 
-def test_pr_tables_of_legacy_refactor_read_nothing(cwd: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_pr_tables_of_old_refactor_read_nothing(cwd: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(requirements_docs, "lookup", lambda *a, **k: pytest.fail("要求仕様書を読んだ"))
     monkeypatch.setattr(records, "_place", lambda cwd: pytest.fail("読む場所を求めた"))
     assert PR_TABLES(_view([1], pr=3, mode="legacy-refactor"), cwd) == []

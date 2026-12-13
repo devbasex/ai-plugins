@@ -327,10 +327,10 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
             # 前の実行が残したシグナルファイルは、混在の判定で待つ前に消す。待つ間に届いた停止は、最初の子を起動する前に処理する
             stop_signal.drop_stop(self.dir)
             self._forget_withdrawn()  # 前の実行が取り下げたのに消せずに残った要求を片付ける。試行の SSOT は残す（#5151）
-            # ほかのラッパーを確かめる前に自分のバージョンを書き、同時に起動したラッパーに旧い NDF と読ませない。判定を通るまでは
+            # ほかのラッパーを確かめる前に自分のバージョンを書き、同時に起動したラッパーにバージョン不明と読ませない。判定を通るまでは
             # `starting` と書き、ハブに起動したと返させない（#4575 の決定 7）
             self._write_state(registry.STARTING, STARTING_REASON)
-            _, mix = registry.checked_mix(self.s.state_dir, self.s.environ, self.s.version, self.s.name, self.clock, time.sleep)
+            _, mix = registry.checked_mix(self.s.state_dir, self.s.version, self.s.name, self.clock, time.sleep)
             if not mix.ok:
                 self._write_state("stopped", mix.reason)
                 return Ended("precondition", mix.reason)

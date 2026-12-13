@@ -31,6 +31,13 @@ covers:
   - "plugins/ndf/skills/restart/**"
   - "plugins/ndf/tests/progress/**"
   - "plugins/ndf/tests/domains/relay/**"
+  - "plugins/ndf/tests/domains/loop/**"
+  - "plugins/ndf/tests/core/plan/**"
+  - "plugins/ndf/tests/route/**"
+  - "plugins/ndf/tests/core/test_design_results.py"
+  - "plugins/ndf/tests/core/test_durable*.py"
+  - "plugins/ndf/tests/core/test_issue_docs.py"
+  - "plugins/ndf/tests/core/test_requirements_*.py"
 ---
 
 # 会話で進める開発の工程（置き換えて消す）

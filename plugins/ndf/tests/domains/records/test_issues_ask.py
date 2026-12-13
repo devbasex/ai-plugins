@@ -463,7 +463,7 @@ def test_resent_approval_after_a_refusal_keeps_the_refusal_latest(root: Path, st
     assert issues_decide.latest_approval(answers, got["metrics"]["list"], got["metrics"]["sha256"]) is None
 
 
-def test_propose_migrate_lists_the_untracked_legacy_files_without_asking_github(root: Path, st: store.Store, sprint: str) -> None:
+def test_propose_migrate_lists_the_untracked_old_files_without_asking_github(root: Path, st: store.Store, sprint: str) -> None:
     _memo(root, "issues/issue-7-design.md", "設計\n")
     hub = FakeHub()
     got = issues_ask.propose_list(st, root, issues_ask.Proposal("migrate", machine=sprint), hub=lambda _repo: hub)  # type: ignore[arg-type,return-value]

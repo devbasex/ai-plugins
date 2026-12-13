@@ -62,7 +62,7 @@ from ndf.values import EXPIRES_AT
 TOOL = cli.tool_of(__name__)
 CLAUDE_URL = "https://api.anthropic.com/api/oauth/account/settings"
 CODEX_URL = "https://chatgpt.com/backend-api/settings/user"
-# codex の学習の設定を 1 キーずつ書き込む口（10 系の #1597 の決定 14 と 2026-11-20 の確かめの形）
+# codex の学習の設定を 1 キーずつ書き込む口（#1597 の決定 14 と 2026-11-20 の確かめの形）
 CODEX_PATCH_URL = "https://chatgpt.com/backend-api/settings/account_user_setting"
 CODEX_KEYS = ("training_allowed", "codex_training_allowed", "codex_training_allowed_v2")
 # Python の既定の User-Agent では 403 が返る（2026-10-02 の実測。#1597）
@@ -406,7 +406,7 @@ def ensure(
     """起動してよければ None、断るなら理由。バックアップが確かめ直せば直りうる（`verdict` の `stale`。無い・期限切れ・
     取り消し済み・認証の文脈が違う）なら、その場で確かめて記録してから判定する（#3907）。
 
-    10 系から上げた利用者はバックアップが無い状態から始まるため、起動の口で `ndf training check` の分を済ませる。
+    バックアップがまだ無い利用者も起動できるよう、起動の口で `ndf training check` の分を済ませる。
     確かめて学習に使わない設定なら起動を続け、学習に使う設定か確かめられなければ今までどおり断る。`read` はテストで差し替える。
     """
     env = os.environ if env is None else env

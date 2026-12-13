@@ -1,8 +1,8 @@
 """cross-refactoring の配分の表を読む口と、履歴へ実行の行を書く口（#3643。判断は `allocation_decide`・`allocation_history_decide`）。
 
 - 初期値は Skill の `data/allocation-defaults.json`、設定は表 ndf-files の estimate（`allocation_minutes`）
-- 履歴は `<記録の根>/<owner>--<repo>/cross-refactoring-allocation.jsonl`（今の plugins/ndf が書く所と同じ）。記録の根は
-  `NDF_METRICS_DIR` → `<旧い NDF の状態の根>/metrics`。
+- 履歴は `<記録の根>/<owner>--<repo>/cross-refactoring-allocation.jsonl`。記録の根は
+  `NDF_METRICS_DIR` → `<状態の保存先>/metrics`。
   読めない行は飛ばし、ファイルが無い・リモートが GitHub でないときは初期値（と設定）で表を作る
 """
 
@@ -21,14 +21,14 @@ from ndf.domains.crossrefactor import allocation_decide, allocation_history_deci
 
 DEFAULTS_PATH = identity.ROOT / "skills" / "cross-refactoring" / "data" / "allocation-defaults.json"
 HISTORY_NAME = "cross-refactoring-allocation.jsonl"
-METRICS_ENV = "NDF_METRICS_DIR"  # 記録の根を差し替える（今の plugins/ndf の run_metrics.metrics_dir と同じ）
+METRICS_ENV = "NDF_METRICS_DIR"  # 記録の根を差し替える
 
 
 def history_path(repo: str, environ: Optional[Mapping[str, str]] = None) -> Path:
     """リポジトリ（`<owner>/<repo>`）の履歴のパス。`/` は `--` へ替える。"""
     env = os.environ if environ is None else environ
     explicit = env.get(METRICS_ENV)
-    base = Path(explicit) if explicit else identity.legacy_state_root(env) / "metrics"
+    base = Path(explicit) if explicit else identity.state_dir_in(env) / "metrics"
     return base / repo.replace("/", "--") / HISTORY_NAME
 
 

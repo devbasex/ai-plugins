@@ -2,10 +2,8 @@ from __future__ import annotations
 
 import argparse
 import json
-import logging
 import sys
 import types
-from pathlib import Path
 
 import pytest
 
@@ -41,37 +39,19 @@ def state_home(tmp_path_factory, monkeypatch):
 
 
 def test_writer_through_the_entry_leaves_a_prepared_state_dir(state_home, last_result, capsys):
-    # #3432 のレビュー: 状態の保存先へ書くサブコマンドをエントリポイントから打った後も、保存先は用意済み（format.json がある）で、
-    # 続けて用意しても新しい記録を旧い保存先と見なして退避しない
+    # #3432 のレビュー: 状態の保存先へ書くサブコマンドをエントリポイントから打った後も、保存先は用意済み（format.json がある）
     assert cli.main(["relay", "account", "use", "work"]) == 0
     assert last_result(capsys.readouterr().out)["status"] == "ok"
 
     assert (state_home / identity.FORMAT_FILE).exists()
-    assert identity.prepare_state_dir(identity.load()).retired == ()
+    assert identity.prepare_state_dir(identity.load()) == state_home
     assert accounts.pinned(state_home) == "work"
 
 
-def test_entry_writes_the_retired_locations_to_stderr(state_home, monkeypatch, capsys):
-    # 旧い保存先を退避したら、元と先を標準エラーへ 1 行ずつ書き、サブコマンドはそのまま呼ぶ
-    state_home.mkdir(parents=True)
-    (state_home / "journal.jsonl").write_text("old")
-    calls = []
-    _fake_subcommand(monkeypatch, lambda argv: calls.append(argv) or 0)
-
-    assert cli.main(["fake"]) == 0
-
-    assert calls == [[]]
-    [moved] = [p for p in state_home.parent.iterdir() if p.name.startswith(state_home.name + identity.RETIRED_SUFFIX)]
-    assert (moved / "journal.jsonl").read_text() == "old"
-    line = identity.RETIRED_LINE.format(retired_from=state_home, retired_to=moved)
-    assert line in capsys.readouterr().err.splitlines()
-
-
 def test_entry_stops_without_calling_the_subcommand_when_preparing_fails(state_home, monkeypatch, capsys, last_result):
-    # 用意できなければ（ほかのプラグインの根から呼ばれ、旧い保存先を退避してよいと確かめられない）サブコマンドを呼ばずに止まる
-    state_home.mkdir(parents=True)
-    (state_home / "journal.jsonl").write_text("old")
-    monkeypatch.setenv("NDF_CALLER_PLUGIN_ROOT", str(state_home.parent / "other-plugin"))
+    # 用意できなければ（保存先の場所にファイルがある）サブコマンドを呼ばずに止まる
+    state_home.parent.mkdir(parents=True, exist_ok=True)
+    state_home.write_text("not a dir")
     calls = []
     _fake_subcommand(monkeypatch, lambda argv: calls.append(argv) or 0)
 
@@ -80,42 +60,22 @@ def test_entry_stops_without_calling_the_subcommand_when_preparing_fails(state_h
     assert calls == []
     report = last_result(capsys.readouterr().out)
     assert (report["tool"], report["status"], report["cause"]["kind"]) == (cli.TOOL, "stopped", "config_broken")
-    assert (state_home / "journal.jsonl").read_text() == "old"
+    assert state_home.read_text() == "not a dir"
 
 
-def test_entry_keeps_the_locations_retired_before_preparing_failed(monkeypatch, capsys, last_result):
-    # 退避の途中か後で失敗しても、それまでに退避した元と先を標準エラーと items に残す
-    retired = (identity.Retired(Path("/s/p"), Path("/s/p.v10-20261114")),)
-
+@pytest.mark.parametrize("kind", ["store_in_use", "precondition"])
+def test_entry_stops_with_the_kind_the_preparation_raised(monkeypatch, capsys, last_result, kind):
+    # 用意が止まったときは例外の停止理由を結果へ写す
     def fail(ident):
-        raise identity.IdentityError("read-only", retired)
-
-    monkeypatch.setattr(identity, "prepare_state_dir", fail)
-    _fake_subcommand(monkeypatch, lambda argv: pytest.fail("サブコマンドを呼んだ"))
-
-    assert cli.main(["fake"]) == causes.exit_code("config_broken")
-
-    out = capsys.readouterr()
-    assert last_result(out.out)["items"] == [{"retired_from": "/s/p", "retired_to": "/s/p.v10-20261114"}]
-    assert identity.RETIRED_LINE.format(retired_from="/s/p", retired_to="/s/p.v10-20261114") in out.err.splitlines()
-
-
-@pytest.mark.parametrize(("kind", "reason"), [("store_in_use", "legacy_running"), ("precondition", "retire_target_exists")])
-def test_entry_stops_with_the_kind_and_reason_the_preparation_raised(monkeypatch, capsys, last_result, kind, reason):
-    # 旧いラッパーが動いている・退避先がある、で止まったときは例外の停止理由とパスを結果へ写す
-    def fail(ident):
-        raise identity.IdentityError("止まった", kind=kind, reason=reason, paths=(Path("/s/p/relay/w/relay.lock"),))
+        raise identity.IdentityError("止まった", kind=kind)
 
     monkeypatch.setattr(identity, "prepare_state_dir", fail)
     _fake_subcommand(monkeypatch, lambda argv: pytest.fail("サブコマンドを呼んだ"))
 
     assert cli.main(["fake"]) == causes.exit_code(kind)
 
-    out = capsys.readouterr()
-    report = last_result(out.out)
+    report = last_result(capsys.readouterr().out)
     assert (report["status"], report["cause"]["kind"]) == ("stopped", kind)
-    assert report["items"] == [{"reason": reason, "path": "/s/p/relay/w/relay.lock"}]
-    assert "退避した" not in out.err
 
 
 def test_usage_and_unknown_subcommand_do_not_touch_the_state_dir(state_home, capsys):
@@ -237,60 +197,3 @@ def test_every_subcommand_reports_its_table_name_as_tool():
 def test_tool_of_rejects_a_module_outside_the_table():
     with pytest.raises(LookupError):
         cli.tool_of("ndf.no_such_command")
-
-
-# --- 退避の 1 行は 1 回だけ（#5256 の受け入れ条件 4）
-
-
-def _v10_state(state_home: Path) -> None:
-    """10.x の状態（`format.json` の無い保存先に `journal.jsonl`）を置く。"""
-    state_home.mkdir(parents=True, exist_ok=True)
-    (state_home / "journal.jsonl").write_text("old")
-
-
-def _retired_lines(err: str, state_home: Path) -> list[str]:
-    moved = [p for p in state_home.parent.iterdir() if p.name.startswith(state_home.name + identity.RETIRED_SUFFIX)]
-    assert len(moved) == 1
-    line = identity.RETIRED_LINE.format(retired_from=state_home, retired_to=moved[0])
-    return [row for row in err.splitlines() if row == line]
-
-
-def _production_logging(monkeypatch) -> None:
-    """本番と同じく、根のロガーに受け手を置かない（警告は `logging.lastResort` が標準エラーへ書く）。
-
-    pytest はテストの呼び出しを始めるときに根のロガーへ自身の受け手を足すので、fixture でなくテストの本体で呼ぶ。
-    """
-    monkeypatch.setattr(logging.root, "handlers", [])
-
-
-def test_entry_writes_one_retired_line_per_location(state_home, monkeypatch, capsys):
-    _v10_state(state_home)
-    _production_logging(monkeypatch)
-    _fake_subcommand(monkeypatch, lambda argv: 0)
-
-    assert cli.main(["fake"]) == 0
-
-    assert len(_retired_lines(capsys.readouterr().err, state_home)) == 1
-
-
-def test_test_slot_writes_one_retired_line_per_location(state_home, monkeypatch, tmp_path, capsys):
-    # test-slot の本体を直接呼ぶ（エントリポイントから呼ぶと、エントリポイントの用意が先に退避し、test-slot の 1 行を確かめられない）
-    from ndf.testing import command, slots
-
-    _v10_state(state_home)
-    project = tmp_path / "project"
-    (project / ".ndf").mkdir(parents=True)
-    suites = [{"name": "fake", "runner": "fakerun", "command": "fakerun ."}]
-    (project / ".ndf" / "project.json").write_text(json.dumps({"test": {"suites": suites}}))
-    (project / ".ndf" / "resources.json").write_text(
-        json.dumps({"test_slots": {"max_runs": 1, "memory_floor_mib": 1, "wait_limit_seconds": 120}})
-    )
-    monkeypatch.chdir(project)
-    for name in (slots.HELD_ENV, slots.CI_ENV, slots.SLOTS_DIR_ENV):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(command, "_run_child", lambda *args: 0)
-    _production_logging(monkeypatch)
-
-    assert command.main(["run", "--", "fakerun ."]) == 0
-
-    assert len(_retired_lines(capsys.readouterr().err, state_home)) == 1

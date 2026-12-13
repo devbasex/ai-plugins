@@ -21,7 +21,7 @@ def manifest_paths(strategy: Strategy, show: Callable[[str], Optional[str]]) -> 
     """版数の保存先が `plugin` のとき、版数を持つプラグインの定義の候補。
 
     保存先は `plugins.load` と同じく、`show` で読んだマーケットプレイスの登録の `source` から求める（`./tools/kit` などの
-    配置も読む）。登録を読めない・名前の行が無いときは、10 系の `land_read.manifest_paths` と同じ `plugins/<名前>` と根の候補。"""
+    配置も読む）。登録を読めない・名前の行が無いときは、よく使う配置の `plugins/<名前>` と根の候補。"""
     name = strategy.release_plugin
     manifest = CLAUDE_MANIFEST.as_posix()
     if not name:
@@ -55,7 +55,7 @@ def version_rows(strategy: Strategy, show: Callable[[str], Optional[str]]) -> li
 
 
 def read_version(rows: list[tuple[str, str]], show: Callable[[str], Optional[str]]) -> Optional[str]:
-    """候補 `rows`（`version_rows`）のうち `show` で読める最初のファイルの版数（10 系の `land_read.store_version` と同じ）。
+    """候補 `rows`（`version_rows`）のうち `show` で読める最初のファイルの版数。
     候補が無い（保存先が `none`）・読めないときは None。"""
     for path, pointer in rows:
         text = show(path)

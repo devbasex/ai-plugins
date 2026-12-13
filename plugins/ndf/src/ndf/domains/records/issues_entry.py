@@ -275,7 +275,7 @@ def _workplace(context: Mapping[str, Any], cwd: Path) -> Optional[Path]:
 
 def _sprint_doc(path: str, numbers: frozenset[int]) -> bool:
     """スプリントの工程が読む文書か（スプリントの Issue の番号を名前に持ち、移した後の名前が文書の種類の表にある）。"""
-    parts = issue_docs.legacy_parts(path)
+    parts = issue_docs.old_parts(path)
     if parts is None or not parts[0] & numbers:
         return False
     target = issue_docs.migrated_path(path)

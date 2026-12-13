@@ -30,7 +30,7 @@ from relay_children import (
     rows_of,
     run_wrapper,
 )
-from self_support import legacy_relay_copy
+from self_support import old_relay_copy
 
 
 def test_next_block_starts_a_new_session_with_the_block_and_a_relay_mark(tmp_path):
@@ -95,19 +95,6 @@ def test_a_world_readable_relay_dir_from_an_old_version_is_made_0700_before_the_
     os.chmod(d, 0o755)
     ended, _, w = run_wrapper(tmp_path, [FakeChild([], 0)])
     assert w.dir == d and (d.stat().st_mode & 0o777) == 0o700
-
-
-def test_old_ndf_wrapper_running_stops_the_new_wrapper(tmp_path):
-    # 旧いバージョンのラッパーが動いていれば、新しいバージョンのラッパーは動かずに止まる（3341-2）
-    old = tmp_path / "old" / "relay" / "20261113T1"
-    old.mkdir(parents=True)
-    fd = os.open(old / registry.LOCK_FILE, os.O_RDWR | os.O_CREAT)
-    fcntl.flock(fd, fcntl.LOCK_EX)
-    try:
-        ended, spawn, _ = run_wrapper(tmp_path, [])
-    finally:
-        os.close(fd)
-    assert ended.cause == "precondition" and "旧い NDF" in ended.reason and spawn.calls == []
 
 
 def test_i15_a_child_that_keeps_crashing_ends_on_the_spin_with_its_exit_code(tmp_path):
@@ -602,7 +589,7 @@ def test_i7_another_major_stops_before_the_next_child_even_when_the_update_faile
     target = Target("12.0.0", tmp_path / "cache" / "12.0.0")
     # 以前の NDF の複製と、起動先より古い relay.version を置く（削除前の install.follow が relay.root を書き換える条件）
     config = tmp_path / "config"
-    before = legacy_relay_copy(config, tmp_path / "cache" / VERSION, "11.0.0")
+    before = old_relay_copy(config, tmp_path / "cache" / VERSION, "11.0.0")
     environ = {**make_settings(tmp_path).environ, "CLAUDE_CONFIG_DIR": str(config), "HOME": str(tmp_path / "home")}
     hands = Hands(updated=[Updated("failed", None, None, "NDF を更新できない: 終了コード 0・JSON の行が無い", target)])
     ended, spawn, w, out = _run_hands(tmp_path, hands, [FakeChild([], 0)], environ=environ)

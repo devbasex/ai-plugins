@@ -130,12 +130,6 @@ def test_read_snapshot_checks_the_section(tmp_path: Path) -> None:
         ndf_settings.read_snapshot(path)
 
 
-def test_after_merge_stops_on_legacy_keys(make_repo: Callable) -> None:
-    main = make_repo({"version": 1, "production_branch": "main"})
-    with pytest.raises(ndf_settings.NdfSettingsError, match="ndf project branch-strategy migrate"):
-        merged.after_merge(main, [1], FakeHub({}))
-
-
 def test_follow_detaches_main_dir_to_single_worktree(make_repo: Callable, run_git: Callable) -> None:
     main = make_repo({"version": 1, "follow_branch": True})
     wt = create.create(main, "feat/f").path
