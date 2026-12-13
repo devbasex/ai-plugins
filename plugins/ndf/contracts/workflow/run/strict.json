@@ -1,5 +1,5 @@
 {
-  "summary": "ndf run の工程の定義（厳格の strict。秘密・権限・承認の経路、外部への公開、データの移行と保存の形、公開したコントラクトのどれかを変える）。項目の意味は prototype.json の summary と同じ。rules はモードで変わる書き方の決まりで、build の指示へ差し込む",
+  "summary": "ndf run の工程の定義（厳格の strict。秘密・権限・承認の経路、外部への公開、データの移行と保存の形、公開したコントラクトのどれかを変える）。項目の意味は prototype.json の summary と同じ。rules はモードで変わる書き方の決まりで、design と build の指示へ差し込む。approve は人の承認を待って止まる工程で、what は何を承認するか、reject は却下されたときに理由を持って戻る工程",
   "lanes": 5,
   "tools": "Read,Edit,Write,Bash,Grep,Glob",
   "repairs": 3,
@@ -7,7 +7,9 @@
   "lead_until": "merge",
   "steps": [
     {"id": "prepare", "label": "作業場所を作る", "run": "prepare"},
-    {"id": "build", "label": "AI がコードを書く", "run": "ai", "prompt": "build.md", "seconds": 5400, "rules": "コードの前に、要求定義書・設計書・詳細設計書の該当する所を直し、受け入れ条件と戻し方を確かめるテストを先に書く"},
+    {"id": "design", "label": "AI が設計の文書を先に直す", "run": "design", "prompt": "design.md", "seconds": 1800, "rules": "要求定義書・設計書・詳細設計書の該当する所を直し、決めたこと・危険・戻し方を書く"},
+    {"id": "approve_design", "label": "設計の承認を待つ", "run": "approve", "what": "設計", "reject": "design"},
+    {"id": "build", "label": "AI がコードを書く", "run": "ai", "prompt": "build.md", "seconds": 5400, "rules": "承認された設計に沿って、受け入れ条件と戻し方を確かめるテストを先に書く"},
     {"id": "docs", "label": "AI が文書の一式を実物に合わせる", "run": "docs", "prompt": "docs.md", "seconds": 1800},
     {"id": "check", "label": "検査を流す", "run": "check", "seconds": 1200, "repair": "fix"},
     {"id": "pr", "label": "PR を出す", "run": "pr"},

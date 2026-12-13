@@ -2,6 +2,7 @@
 
 作業場所と Git の操作はここが行い、AI・GitHub・検査のコマンドは `job.outside` を呼ぶ。
 作業場所を作る前にディスクの空きを確かめて足りなければ空きを作り（`room.ensure_room`）、作った後は `.venv` を uv のキャッシュと共有する（`uv_share`）。
+承認の工程（`approve`）は、記録に回答が無ければ、何を承認するかと読む材料（設計の要約と差分、PR があればその URL）を持って止まる。
 """
 
 from __future__ import annotations
@@ -14,11 +15,12 @@ from typing import Any, Optional
 
 from ndf import contracts
 from ndf.adapters.git import MERGE_HEAD, Git
+from ndf.adapters.github_pulls import pull_url
 from ndf.core import branch_strategy, json_pointer, places, uv_share
 from ndf.domains.run import room
 from ndf.domains.run.docs import docs
-from ndf.domains.run.flow import Action, Job
-from ndf.domains.run.outside import Behind, Conflict, Failed
+from ndf.domains.run.flow import Action, Job, Rejected, Waiting
+from ndf.domains.run.outside import Answer, Behind, Conflict, Failed
 from ndf.domains.worktree import deps
 from ndf.testing import means
 from ndf.testing.scoped import SCOPE_KEY
@@ -92,7 +94,8 @@ def prepare(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         raise Failed(f"依存の用意に失敗した（{done.failed}）: {' / '.join(done.tail)}")
 
 
-def ai(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
+def _ask(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> Answer:
+    """工程の指示を AI に渡して回答を得て、費用を足す。"""
     issue, tree = job.outside.issue(job.number), _tree_of(job)
     project = _config_in(tree)
     scoped = [s[SCOPE_KEY] for s in json_pointer.value_of(project, SUITES, []) if s.get("kind") != "lint" and SCOPE_KEY in s]
@@ -104,12 +107,45 @@ def ai(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         title=issue["title"],
         body=issue["body"],
         failure=failure,
-        rules=step.get("rules"),  # build の工程だけが持ち、直す工程の指示は使わない
+        rules=step.get("rules"),  # build と design の工程だけが持ち、直す工程の指示は使わない
+        feedback=f"前の設計は却下された。理由: {job.data['feedback']}" if job.data.get("feedback") else "",
     )
     answer = job.outside.ask(prompt, tree, step["seconds"])
-    job.save(usd=round(job.data["usd"] + answer.usd, 4), commit=answer.title)
+    job.save(usd=round(job.data["usd"] + answer.usd, 4))
+    return answer
+
+
+def ai(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
+    answer = _ask(job, step, failure)
+    job.save(commit=answer.title)
     if "title" not in job.data:
         job.save(title=answer.title, summary=answer.summary)
+
+
+def design(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
+    """コードの前に設計書を AI に直させ、要約を承認の材料に残す。PR の題と本文には使わない（実装の回答から作る）。"""
+    answer = _ask(job, step, failure)
+    job.save(design=answer.summary, feedback=None)
+
+
+def approve(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
+    """回答が無ければ、何を承認するか（工程の `what`）と読む材料を持って止まる。却下なら理由を持って `Rejected`。"""
+    given = job.data.get("answer")
+    if given is None or given["step"] != step["id"]:
+        raise Waiting({"what": step["what"], **_approval_material(job)})
+    job.save(answer=None)
+    if not given["approved"]:
+        raise Rejected(given["reason"] or "理由なし")
+
+
+def _approval_material(job: Job) -> dict[str, Any]:
+    """承認で読む材料。PR があればその URL、無ければ設計の要約と作業場所の差分。"""
+    data = job.data
+    if "pr" in data:
+        return {"pr": pull_url(job.outside.repo, data["pr"])}
+    git = Git(_tree_of(job))
+    git.run("add", "-A")  # 新しいファイルも差分に載せる
+    return {"summary": data.get("design"), "diff": git.run("diff", "HEAD")}
 
 
 def check(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
@@ -177,4 +213,4 @@ def wrap_up(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         git.attempt("push", job.data["remote"], "--delete", branch)  # GitHub がマージの後に消していれば失敗する
 
 
-ACTIONS: dict[str, Action] = {f.__name__: f for f in (prepare, ai, check, docs, pr, merge, wrap_up)}
+ACTIONS: dict[str, Action] = {f.__name__: f for f in (prepare, design, approve, ai, check, docs, pr, merge, wrap_up)}
