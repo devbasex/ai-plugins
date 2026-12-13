@@ -12,5 +12,10 @@
       ".ndf/",
       ".gitignore"
     ]
+  },
+  "deps": {
+    "uv_sync_args": [
+      "--all-extras"
+    ]
   }
 }

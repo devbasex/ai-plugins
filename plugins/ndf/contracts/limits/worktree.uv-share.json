@@ -1,0 +1,7 @@
+{
+  "summary": "worktree を作った後に同じファイルシステムの uv のキャッシュで打つ uv sync --frozen の時間の上限の秒（#5008）。越えたら警告にして worktree の作成は成功で返す",
+  "seconds": 600,
+  "read_by": [
+    "ndf.core.uv_share"
+  ]
+}

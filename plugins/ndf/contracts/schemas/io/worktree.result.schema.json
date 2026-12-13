@@ -237,7 +237,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "項目の種類（merged の worktree・branch・main_dir・pr、testenv の testenv）"
+            "description": "項目の種類（merged の worktree・branch・main_dir・pr、testenv の testenv、create の disk（確かめた空き）・uv_share（依存物の共有））"
           },
           "name": {
             "type": "string",
@@ -245,7 +245,7 @@
           },
           "result": {
             "type": "string",
-            "description": "操作の結果（merged・testenv reap・reclaim）"
+            "description": "操作の結果（merged・testenv reap・reclaim・create の disk（low・ok）・uv_share（prepared・skipped・failed））"
           },
           "sha": {
             "type": "string",
@@ -320,6 +320,14 @@
           "value": {
             "type": "string",
             "description": "コンテナへ渡す値（testenv compose-env）"
+          },
+          "free_gib": {
+            "type": "number",
+            "description": "ファイルシステムの空きの GiB（create の disk）"
+          },
+          "floor_gib": {
+            "type": "number",
+            "description": "空きの下限の GiB（create の disk）"
           }
         }
       }

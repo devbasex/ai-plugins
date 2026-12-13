@@ -171,6 +171,18 @@ def _namespaces_made(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _disk_has_room(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ディスクの空きの確認（#5008）は、空きが十分にあるとみなす（結果がテストを流すマシンの空きで変わらない）。
+    空きの振る舞いを見るテストは `disk_space.disk_usage` を差し替え直す。"""
+    from collections import namedtuple
+
+    from ndf.core import disk_space
+
+    usage = namedtuple("usage", "total used free")
+    monkeypatch.setattr(disk_space, "disk_usage", lambda path: usage(1000 * 2**30, 0, 1000 * 2**30))
+
+
+@pytest.fixture(autouse=True)
 def _no_launch_chooser(monkeypatch: pytest.MonkeyPatch) -> None:
     """起動の値を選ぶ処理を差し込まない（エントリポイントを打ったテストの差し込みを後のテストへ残さない。#2944）。"""
     from ndf.adapters import claude_choice
