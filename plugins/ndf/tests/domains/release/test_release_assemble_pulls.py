@@ -679,6 +679,27 @@ def test_pr_5177_settings_and_steps_come_from_production_not_from_the_pulls(tmp_
     git_sandbox.sh(work, "merge-base", "--is-ancestor", heads[12], built.facts.head)
 
 
+def test_issue_5386_step_edit_to_a_version_file_is_not_dropped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#5386 の再現: 手順が組み立ての書くファイル（plugin.json）の description を書き換えれば、`writes` に無くても
+    その変更は版上げのコミットに入る（v11.3.5 では差分から黙って落ち、版数の検査で CI が落ちた）。"""
+    work, heads = _trunk_origin(tmp_path, {12: {"pa/x.py": "x\n"}})
+    trusted = _release_json(steps=[{"name": "trusted", "stage": "production", "command": ["unused"], "writes": ["notes.md"]}])
+    commit_files(work, {_RELEASE_JSON: trusted, "notes.md": "1\n"}, "本番の手順")
+    git_sandbox.sh(work, "push", "-q", "origin", "HEAD:main")
+
+    def run_step(root: Path, _step: assemble.decl_mod.Step, version: str) -> None:
+        path = root / "pa/.claude-plugin/plugin.json"
+        plugin = json.loads(path.read_text(encoding="utf-8"))
+        path.write_text(json.dumps({**plugin, "description": f"v{version}"}), encoding="utf-8")
+        (root / "notes.md").write_text(f"v{version}\n", encoding="utf-8")
+
+    monkeypatch.setattr(assemble.decl_mod, "run_step", run_step)
+    built = assemble.assemble(work, _trunk_hub(tmp_path, heads), _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
+    plugin = json.loads(git_sandbox.sh(work, "show", f"{built.facts.head}:pa/.claude-plugin/plugin.json"))
+    assert (plugin["version"], plugin["description"]) == ("1.0.1", "v1.0.1")
+    assert git_sandbox.sh(work, "show", f"{built.facts.head}:notes.md") == "v1.0.1\n"
+
+
 def test_pr_5177_step_output_that_conflicts_with_a_pull_stops(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """本番の手順が書いた行を、入れた PR も変えていれば合わせられないので、送らず PR も作らずに止まる。"""
     work, heads = _trunk_origin(tmp_path, {})
