@@ -357,11 +357,16 @@ def _take_base(job: Job, git: Git) -> None:
 
 
 def wrap_up(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """Issue を閉じて片付ける。満たせなかった受け入れ条件があれば、Issue は閉じずに残す（結果は `partial`）。"""
+    """Issue を閉じて片付ける。満たせなかった受け入れ条件があれば、Issue は閉じずに残す（結果は `partial`）。
+
+    作業場所を消す前に、検査がそこで立てた compose の環境（コンテナ・ネットワーク・ボリューム・イメージ）を消す（#5859）。
+    途中で止まった Issue の環境は、再開に使うので消さない。"""
     if job.data.get("unmet"):
         job.say(f"満たしていない受け入れ条件が {len(job.data['unmet'])} 件あるので Issue を閉じない")
     else:
         job.outside.close_issue(job.number)
+    for said in job.outside.drop_compose(job.tree):
+        job.say(said)
     git, branch = Git(job.main), job.data["branch"]
     with _SHARED:
         git.attempt("worktree", "remove", "--force", job.data["worktree"])

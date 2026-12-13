@@ -23,6 +23,7 @@ DOCKER = "docker"
 # compose のプロジェクトのラベル
 PROJECT_LABEL = "com.docker.compose.project"
 SERVICE_LABEL = "com.docker.compose.service"
+WORKDIR_LABEL = "com.docker.compose.project.working_dir"
 _PROJECT_UNSAFE = re.compile(r"[^a-z0-9_-]")
 
 Runner = Callable[[list[str], Optional[Path], Optional[Mapping[str, str]]], Completed]
@@ -92,3 +93,49 @@ class Shell:
         """プロジェクトで動いているサービスの名前（1 回の `docker ps`）。読めなければ空。"""
         done = self.docker_run("ps", "--filter", f"label={PROJECT_LABEL}={project}", "--format", f'{{{{.Label "{SERVICE_LABEL}"}}}}')
         return [n for n in done.stdout.split() if n] if done.returncode == 0 else []
+
+    def _ids(self, *args: str) -> list[str]:
+        done = self.docker_run(*args)
+        return sorted({n for n in done.stdout.split() if n}) if done.returncode == 0 else []
+
+    def drop_compose(self, tree: Path) -> list[str]:
+        """`tree`（とその下）を作業ディレクトリに持つ compose のプロジェクトを、コンテナ・ネットワーク・ボリューム・
+        そのプロジェクトで作ったイメージ（compose の既定の名前 `<プロジェクト>-*` か、プロジェクトのラベルを持つもの）まで消す。
+
+        `docker compose run --rm` は起動したサービスしか消さず、`depends_on` で立ったコンテナとネットワーク・ボリューム・
+        イメージが残る（#5859）。compose の定義を読まずにラベルで探すので、作業場所の設定が壊れていても消せる。
+        同じプロジェクト名のコンテナがほかの作業ディレクトリにもあれば、ほかの人の環境なので消さない。
+        返すのは知らせる文（消したプロジェクト・残したプロジェクト）。実行系が無ければ空。"""
+        if not self.has_docker():
+            return []
+        fmt = f'{{{{.Label "{PROJECT_LABEL}"}}}}\t{{{{.Label "{WORKDIR_LABEL}"}}}}'
+        listed = self.docker_run("ps", "-a", "--filter", f"label={PROJECT_LABEL}", "--format", fmt)
+        if listed.returncode != 0:
+            return [f"compose の環境を調べられない（docker ps が失敗した）: {listed.stderr.strip()[-500:]}"]
+        roots = {tree.absolute(), tree.resolve()}
+        mine: set[str] = set()
+        foreign: set[str] = set()
+        for line in listed.stdout.splitlines():
+            project, _, workdir = line.partition("\t")
+            if not project.strip():
+                continue
+            inside = bool(workdir.strip()) and any(r == Path(workdir.strip()) or r in Path(workdir.strip()).parents for r in roots)
+            (mine if inside else foreign).add(project.strip())
+        said = [f"compose の環境 {p} はほかの作業ディレクトリのコンテナも持つので残した" for p in sorted(mine & foreign)]
+        for project in sorted(mine - foreign):
+            label = f"label={PROJECT_LABEL}={project}"
+            images = sorted(
+                {*self._ids("images", "-q", "--filter", f"reference={project}-*"), *self._ids("images", "-q", "--filter", label)}
+            )
+            failed = [
+                kind
+                for kind, ids, remove in (
+                    ("コンテナ", self._ids("ps", "-aq", "--filter", label), ("rm", "-f")),
+                    ("ネットワーク", self._ids("network", "ls", "-q", "--filter", label), ("network", "rm")),
+                    ("ボリューム", self._ids("volume", "ls", "-q", "--filter", label), ("volume", "rm", "-f")),
+                    ("イメージ", images, ("rmi", "-f")),
+                )
+                if ids and self.docker_run(*remove, *ids).returncode != 0
+            ]
+            said.append(f"compose の環境 {project} を消した" + (f"（{'・'.join(failed)}の削除に失敗した）" if failed else ""))
+        return said

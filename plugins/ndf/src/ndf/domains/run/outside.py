@@ -1,4 +1,4 @@
-"""`ndf run` が呼ぶ外の口: AI（`claude -p`）・GitHub・検査のコマンド。テストは `Outside` を差し替える。"""
+"""`ndf run` が呼ぶ外の口: AI（`claude -p`）・GitHub・検査のコマンド・検査で立った compose の環境の片付け。テストは `Outside` を差し替える。"""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from ndf import contracts, process_group
 from ndf.adapters import ci, claude, github, github_merge
 from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.project import measure_ci
+from ndf.domains.worktree import container
 
 ANSWER_SCHEMA = "workflow/run/answer.schema.json"
 SYSTEM = "あなたは、渡された作業場所の中だけでコードを書く開発者です。頼まれたことだけを行い、決められた JSON で返します。"
@@ -109,6 +110,10 @@ class Outside:
             process_group.stop_group(proc)
             raise
         return None if proc.returncode == 0 else f"終了コード {proc.returncode}\n{out[-TAIL:]}"
+
+    def drop_compose(self, worktree: Path) -> list[str]:
+        """検査が作業場所で立てた compose の環境を消し、知らせる文を返す（`container.Shell.drop_compose`）。"""
+        return container.Shell.from_env().drop_compose(worktree)
 
     def pull_reader(self) -> github.GitHub:
         """片付け（`ndf worktree sweep`）が head のブランチごとの PR を読む口。"""
