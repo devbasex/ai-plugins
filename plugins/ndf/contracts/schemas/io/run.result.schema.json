@@ -64,6 +64,22 @@
           },
           "started_at": {"type": ["string", "null"], "description": "--status: 最初の工程を始めた時刻（UTC の ISO 8601）。まだ始めていなければ null"},
           "updated_at": {"type": "string", "description": "--status: 記録が最後に変わった時刻（UTC の ISO 8601）"},
+          "stop": {
+            "type": "object",
+            "description": "--status: 止まりの記録（ndf.domains.run.stops）。理由を文とは別に種類 kind で持つ。Issue の記録が無い（--detach で始める前に止まった）Issue もこれだけで stopped の行になる。同じ番号で始め直すと消える",
+            "required": ["issue", "kind", "detail", "at"],
+            "properties": {
+              "issue": {"type": "integer"},
+              "kind": {"enum": ["login_missing", "usage_limit", "input_wait", "relaunch_limit"], "description": "ログインが無い・見ている設定のディレクトリが違う（login_missing）・利用上限で替え先が無い（usage_limit）・工程が端末の入力を待っている（input_wait）・--detach の繰り返しが起動し直しの上限で諦めた（relaunch_limit）"},
+              "detail": {"type": "string", "description": "人が読む理由の文。見分けには kind を使う"},
+              "at": {"type": "string", "description": "書いた時刻（UTC の ISO 8601）"},
+              "config_dir": {"type": "string", "description": "login_missing: 見ている設定のディレクトリ"},
+              "resets_at": {"type": ["string", "null"], "description": "usage_limit: 上限が戻る時刻（ISO 8601）。分からなければ null"},
+              "attach": {"type": "string", "description": "input_wait: 端末につなぐコマンド"},
+              "limit": {"type": "integer", "description": "relaunch_limit: 起動し直しの回数の上限"},
+              "exit_code": {"type": "integer", "description": "relaunch_limit: 最後に ndf run が終わった終了コード"}
+            }
+          },
           "lead_seconds": {"type": ["integer", "null"], "description": "--report: 最初の工程の始まりからマージの工程が通るまでの秒。通っていなければ null"},
           "steps": {"type": "object", "additionalProperties": {"type": "integer"}, "description": "--report: 工程（直す工程も）の id ごとの秒の合計"},
           "repairs": {"type": "integer", "description": "--report: AI が失敗を直した回数（前の起動の分を含む）"},

@@ -7,7 +7,8 @@
   抜けてセッションとサーバーを閉じる。起動し直しの回数は `run.detach` の `count` まで。
   表の `relaunch` で終われば、`ndf run` が導入の記録から探してマーカーの隣（`<マーカー>.next`）へ書いた新しいバージョンの `bin/ndf` で、
   回数に数えずに同じ引数で起動し直す（#5856）。新しい `bin/ndf` が書かれていなければ異常として数える
-- `--detached` の `ndf run` は、Issue を始める前に `claude auth status` で、ログインと設定のディレクトリが使うつもりのものかを確かめる
+- `--detached` の `ndf run` は、Issue を始める前に `claude auth status` で、ログインと設定のディレクトリが使うつもりのものかを確かめる。
+  違えば、見ている設定のディレクトリを添えた止まりの記録を Issue ごとに書く
 - 起動したセッションは、記録の保存先の `detached-runs/<名前>.json` に Issue の番号と一緒に残し、`ndf run --status` がつなぐコマンドを添える。
   繰り返しを抜けたら消す。サーバーが無ければ（kill された）読まない
 - tmux は必須。無ければ起動せず、理由と入れ方を返す
@@ -30,7 +31,7 @@ from ndf.contracts import exit_codes, facts, limits
 from ndf.core.plan.files import write_json
 from ndf.domains.relay import session_env
 from ndf.domains.relay.tmux import Tmux
-from ndf.domains.run import halt
+from ndf.domains.run import halt, stops
 
 LIMIT = "run.detach"
 PREFIX = "ndf-run-"
@@ -42,7 +43,8 @@ INSTALL = (
 )
 # 新しいバージョンの `bin/ndf` を書くファイルの、マーカーのパスへ足す後ろ
 NEXT = ".next"
-# tmux のセッションの中で回す繰り返し。$1 は抜けたら消すマーカーのファイル、$2 は打つ ndf、残りはその引数
+# tmux のセッションの中で回す繰り返し。$1 は抜けたら消すマーカーのファイル、$2 は打つ ndf、残りはその引数。
+# 起動し直しの上限で諦めたら、マーカーに残る Issue ごとに止まりの記録（`stops`）を記録の保存先（マーカーの 1 つ上）の `stops/` へ書く
 LOOP = """f=$1; ndf=$2; shift 2
 n=0
 while :; do
@@ -53,7 +55,15 @@ while :; do
     ndf=$(cat "$f{next}"); echo "ndf run が新しいバージョンのために終わった。$ndf で起動し直す" >&2; continue
   fi
   n=$((n+1))
-  if [ "$n" -gt {limit} ]; then echo "ndf run が終了コード $rc で終わった。{limit} 回起動し直しても終わらないので止める" >&2; break; fi
+  if [ "$n" -gt {limit} ]; then
+    why="ndf run が終了コード $rc で終わった。{limit} 回起動し直しても終わらないので止める"; echo "$why" >&2
+    s="${{f%/*}}/../{stops}"; at=$(date -u +%Y-%m-%dT%H:%M:%S+00:00)
+    for i in $(tr -c '0-9' ' ' < "$f"); do
+      mkdir -p "$s" && printf '{{"issue": %s, "kind": "{kind}", "limit": {limit}, "exit_code": %s, "detail": "%s", "at": "%s"}}\n' \
+        "$i" "$rc" "$why" "$at" > "$s/$i.json"
+    done
+    break
+  fi
   echo "ndf run が終了コード $rc で終わった。同じ引数で起動し直す（$n/{limit} 回目）" >&2
 done
 rm -f "$f" "$f{next}"
@@ -79,7 +89,9 @@ def loop_script() -> str:
     again = {exit_codes.code_of("failed"), exit_codes.code_of("relaunch")}
     final = " ".join(str(r["code"]) for r in facts.rows(exit_codes.TABLE) if r["code"] not in again)
     count = int(limits.value(LIMIT, "count"))
-    return LOOP.format(final=final, relaunch=exit_codes.code_of("relaunch"), limit=count, next=NEXT)
+    return LOOP.format(
+        final=final, relaunch=exit_codes.code_of("relaunch"), limit=count, next=NEXT, stops=stops.FOLDER, kind=stops.RELAUNCH_LIMIT
+    )
 
 
 def hand_over_entry(mark: Path, entry: str) -> None:
@@ -179,6 +191,7 @@ def start_detached(
     if busy:
         names = ", ".join(f"{s.name}（{s.attach}）" for s in busy)
         return Launched(f"同じ Issue を進めているセッションがある: {names}")
+    stops.unset(folder, issues)  # 前の回の止まりの記録を、新しく起動した回の理由と取り違えない
     name = _unused_server(main, environ)
     mark = folder / FOLDER / f"{name}.json"
     mark.parent.mkdir(parents=True, exist_ok=True)
