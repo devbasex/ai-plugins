@@ -15,7 +15,7 @@ from ndf.contracts import facts
 
 FLOWS = "branch-flows"
 CHOICES = ("start", "doc_prs", "integrate")
-KEYS = {"release_strategy", *CHOICES, "reviews"}
+KEYS = {"release_strategy", *CHOICES}
 
 
 class FlowError(ValueError):
@@ -43,14 +43,11 @@ def _row_for(decl: dict[str, Any], default: dict[str, Any]) -> dict[str, Any]:
 
 
 def _picked(decl: dict[str, Any], row: dict[str, Any]) -> dict[str, Any]:
-    """行に対して選んだ値（無ければ行の各列の先頭）。行が許さない値・書けないレビューの単位なら止める。"""
+    """行に対して選んだ値（無ければ行の各列の先頭）。行が許さない値なら止める。"""
     picked = {c: decl.get(c, row[c][0]) for c in CHOICES}
     bad = [c for c in CHOICES if picked[c] not in row[c]]
     if bad:
         raise FlowError(f"{row['release_strategy']} が許さない値: {bad}")
-    kinds = set(decl.get("reviews", {})) - set(row["review_kinds"])
-    if kinds:
-        raise FlowError(f"{row['release_strategy']} で書けないレビューの単位: {sorted(kinds)}")
     return picked
 
 
@@ -64,7 +61,6 @@ def test_selected_flow_of_another_repository():
         "release_strategy": "release_branch",
         "start": "production",
         "doc_prs": "sprint",
-        "reviews": {"release": {"checks": ["cross-review"]}},
     }
     assert flow_of(decl) == {"row": "release-branch", "start": "production", "doc_prs": "sprint", "integrate": "check"}
     assert facts.value(FLOWS, "release-branch", "keeps_sprint") is True
@@ -83,9 +79,8 @@ def test_trunk_flow_takes_both_integrate_points(integrate):
     "decl",
     [
         {"release_strategy": "release_branch", "start": "base"},
-        {"release_strategy": "merge_base_branch", "reviews": {"release": {}}},
+        {"release_strategy": "merge_base_branch", "reviews": {"impl": {}}},
         {"release_strategy": "merge_base_branch", "integrate": "release"},
-        {"release_strategy": "trunk", "reviews": {"release": {}}},
         {"release_strategy": "whole"},
         {"release_strategy": "merge_base_branch", "squash": True},
     ],
@@ -93,8 +88,3 @@ def test_trunk_flow_takes_both_integrate_points(integrate):
 def test_ndf_settings_outside_the_table_stop(decl):
     with pytest.raises(FlowError):
         flow_of(decl)
-
-
-def test_release_reviews_only_where_units_are_selected():
-    for r in facts.rows(FLOWS):
-        assert ("release" in r["review_kinds"]) is r["release_units"], r["id"]

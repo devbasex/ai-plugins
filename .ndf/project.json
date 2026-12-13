@@ -476,20 +476,7 @@
       "commit": "merge",
       "admin": false
     },
-    "verify": null,
-    "reviews": {
-      "impl": {
-        "checks": [],
-        "diff": "none"
-      },
-      "sprint": {
-        "checks": [
-          "cross-refactoring",
-          "cross-review"
-        ],
-        "diff": "unchecked"
-      }
-    }
+    "verify": null
   },
   "analysis": {
     "written": {

@@ -7043,7 +7043,7 @@
     {
       "term": "ユニット",
       "context": "ndf-branch-strategy",
-      "meaning": "1 本の PR にまとめ、1 回のコードレビューを掛ける変更のまとまり。実装計画の欄が決め、実装のプラン 1 本・ユニットの PR 1 本になる。スプリント実行計画はスプリントごとに作業を並べ、ユニットはスプリントの中の実装計画が決める（旧い意味の PR の種類ごとのレビューの組は #3881 が扱う）",
+      "meaning": "1 本の PR にまとめ、1 回のコードレビューを掛ける変更のまとまり。実装計画の欄が決め、実装のプラン 1 本・ユニットの PR 1 本になる。スプリント実行計画はスプリントごとに作業を並べ、ユニットはスプリントの中の実装計画が決める（旧い意味の、ブランチ戦略の設定の `reviews` が書いた PR の種類ごとのレビューの組は、読み手が無いため #3881 で設定ごと消した）",
       "source": "docs/specifications/ndf-review-units-and-refactoring-timing.md",
       "deprecated": [
         "レビューの単位",
@@ -7112,12 +7112,6 @@
       "source": "docs/specifications/ndf-branch-flow-review-units.md"
     },
     {
-      "term": "対象の差分",
-      "context": "ndf-branch-strategy",
-      "meaning": "レビューに渡す差分の取り方。PR の差分全体・未検査の差分・衝突の解消の差分・掛けないの 4 つ",
-      "source": "plugins/ndf/skills/worktree/references/declaration.md"
-    },
-    {
       "term": "未検査の差分",
       "context": "ndf-branch-strategy",
       "meaning": "前回の検査の後に入った差分。最後の検査の範囲（#3126）と同じ取り方",
@@ -7134,12 +7128,6 @@
       "context": "ndf-release",
       "meaning": "衝突の解消の差分だけを PR の差分として見せるため、開発版のデプロイのプランが一時に作る PR。レビューで入った直しをリリースブランチへ移してから閉じる",
       "source": "plugins/ndf/skills/release/references/release-steps.md"
-    },
-    {
-      "term": "掛けるレビュー",
-      "context": "ndf-branch-strategy",
-      "meaning": "ユニットのうち、PR に掛ける検査の組。cross-review・cross-refactoring・振る舞いの確認の 3 つから選ぶ",
-      "source": "plugins/ndf/skills/worktree/references/declaration.md"
     },
     {
       "term": "リリースの PR",
