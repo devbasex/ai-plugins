@@ -5,6 +5,10 @@
   "files": {},
   "examples": [
     {
+      "name": "iac.sh",
+      "reason": "release の iac-deploy の例（利用者のリポジトリの IaC の差分・反映のスクリプト）"
+    },
+    {
       "name": "export_model_to_s3.py",
       "reason": "ml-model-structure の例（利用者のリポジトリのモデルの書き出し）"
     },
