@@ -10,6 +10,7 @@ from typing import Optional
 import pytest
 from ndf.domains.run import flow, steps
 from ndf.domains.run.outside import Answer, Behind, Failed, Outside
+from strategy_fixture import section
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -26,6 +27,7 @@ class Fake(Outside):
         self.prompts: list[str] = []
         self.failing = 0
         self.merge_errors: list[Exception] = []
+        self.bases: list[str] = []
 
     def ask(self, prompt: str, worktree: Path, seconds: float) -> Answer:
         self.calls.append("ask")
@@ -46,7 +48,8 @@ class Fake(Outside):
 
     def create_pr(self, branch: str, base: str, title: str, body: str) -> int:
         self.calls.append("pr")
-        assert "Closes #7" in body
+        self.bases.append(base)
+        assert f"Closes #{branch.removeprefix('run/')}" in body
         return 70
 
     def merge(self, pr: int, checks: object, seconds: float, interval: float) -> None:
@@ -73,10 +76,10 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return main
 
 
-def drive(main: Path, outside: Fake) -> dict:
+def drive(main: Path, outside: Fake, number: int = 7) -> dict:
     folder = main / ".ndf/run"
     folder.mkdir(exist_ok=True)
-    job = flow.Job.open(7, folder, main, outside)
+    job = flow.Job.open(number, folder, main, outside)
     flow.drive(job, flow.load("prototype"), steps.ACTIONS)
     return job.data
 
@@ -126,6 +129,19 @@ def test_マージ先との衝突は_AI_が直してからマージする(repo: 
     assert drive(repo, outside)["status"] == "done"
     assert outside.calls == ["ask", "check", "pr", "merge", "ask", "check", "merge", "close"]
     assert git(tmp_path / "origin.git", "log", "--format=%s", "main").splitlines() == ["別の変更", "始め"]
+
+
+def test_設定の_base_から作業ブランチを作り_そこへ_PR_を出す(repo: Path, tmp_path: Path) -> None:
+    project = json.loads((repo / ".ndf/project.json").read_text())
+    project["branch_strategy"] = section("web-develop")  # branches.base が develop
+    (repo / ".ndf/project.json").write_text(json.dumps(project))
+    git(repo, "commit", "-qam", "develop の始め")
+    git(repo, "push", "-q", "origin", "HEAD:refs/heads/develop")
+    outside = Fake(repo)
+    outside.merge_errors = [Failed("止める")]
+    data = drive(repo, outside)
+    assert (data["base"], outside.bases) == ("develop", ["develop"])
+    assert git(tmp_path / "origin.git", "log", "--format=%s", "run/7").splitlines()[1:] == ["develop の始め", "始め"]
 
 
 def test_変えたファイルから書き直す章を決めて_AI_に渡す(repo: Path) -> None:
@@ -214,3 +230,35 @@ def test_サブコマンドは結果_JSON_で_ok_を返す(repo: Path, monkeypat
     assert run_cli.main(["7"]) == 0
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert (out["status"], out["items"][0]["pr"]) == ("ok", 70)
+
+
+def test_工程の時刻を残し_2_件の時間と費用を集計して出す(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from ndf.domains.run import cli as run_cli
+
+    first = Fake(repo)
+    first.failing = 1  # 1 回直す
+    data = drive(repo, first, 7)
+    assert [t["step"] for t in data["times"]] == ["prepare", "build", "check", "fix", "check", "docs", "pr", "merge", "close"]
+    assert [t["ok"] for t in data["times"] if t["step"] == "check"] == [False, True]
+    assert data["repairs"] == 1
+    drive(repo, Fake(repo), 8)
+    monkeypatch.chdir(repo)
+    assert run_cli.main(["--report"]) == 0
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    items = {i["name"]: i for i in out["items"]}
+    assert set(items) == {"#7", "#8"}
+    assert (items["#7"]["usd"], items["#7"]["repairs"], items["#8"]["usd"]) == (1.0, 1, 0.5)
+    assert all(isinstance(i["lead_seconds"], int) and "merge" in i["steps"] for i in items.values())
+    assert (out["metrics"]["merged"], out["metrics"]["usd_median"]) == (2, 0.75)
+
+
+def test_マージまで通っていない_Issue_は時間を出さない(repo: Path) -> None:
+    from ndf.domains.run import report
+
+    outside = Fake(repo)
+    outside.merge_errors = [Failed("CI が終わらない")]
+    row = report.row(drive(repo, outside), "merge")
+    assert (row["lead_seconds"], row["result"]) == (None, "stopped")
+    assert report.release_note([row], [70]) == ""
