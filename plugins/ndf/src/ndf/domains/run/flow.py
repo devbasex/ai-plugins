@@ -4,6 +4,7 @@
 工程の並び・直す工程・回数（直す失敗と衝突で別々）はデータ（`contracts/workflow/run/<名前>.json`）が持ち、ここは読んで進めるだけにする。
 次に行う工程は記録（`.ndf/run/<番号>.json` の `step`）に残すので、もう一度実行すると終わった工程を飛ばして続きから進む。
 工程（直す工程も）を行うたびに、始まりと終わりの時刻（UTC の ISO 8601）・通ったかを記録の `times` へ足し、直した回数を `repairs` へ数える（`ndf run --report` が集計する）。
+解いた衝突の回数は `conflicts` へ数え、マージの順番（`order`）が読む。
 承認の工程は、回答が無ければ `Waiting` を上げ、記録を `waiting` にして止まる（何を承認するかと読む材料は記録の `approval`）。
 回答（`answer`）は記録の `approvals` に残し、承認なら次の工程へ、却下なら工程の `reject` の工程へ理由（記録の `feedback`）を持って戻る。
 """
@@ -86,8 +87,17 @@ def answer(job: Job, approved: bool, reason: Optional[str] = None) -> None:
 
 
 def read(path: Path, number: int) -> dict[str, Any]:
-    """記録のファイルを読む。無ければ新しい記録。時刻・直した回数・レビューの回数・承認の回答を持たない前の記録には、空の値を足す。"""
-    fresh: dict[str, Any] = {"issue": number, "usd": 0.0, "times": [], "repairs": 0, "reviews": 0, "review_fixes": 0, "approvals": []}
+    """記録のファイルを読む。無ければ新しい記録。時刻・直した回数・解いた衝突の回数・レビューの回数・承認の回答を持たない前の記録には、空の値を足す。"""
+    fresh: dict[str, Any] = {
+        "issue": number,
+        "usd": 0.0,
+        "times": [],
+        "repairs": 0,
+        "conflicts": 0,
+        "reviews": 0,
+        "review_fixes": 0,
+        "approvals": [],
+    }
     return {**fresh, **json.loads(path.read_text(encoding="utf-8"))} if path.is_file() else fresh
 
 
@@ -172,8 +182,7 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
             if used[kind] >= limit:
                 raise Failed(f"{used[kind]} 回直しても通らない: {failed.reason}") from failed
             used[kind] += 1
-            if kind == "repair":
-                job.save(repairs=job.data["repairs"] + 1)
+            job.save(**{f"{kind}s": job.data[f"{kind}s"] + 1})  # 直した回数（repairs）と解いた衝突の回数（conflicts）
             repair = workflow["repair"][step[kind]]
             job.say(f"{failed.reason} → {repair['label']}（{used[kind]}/{limit} 回目）")
             with _clocked(job, step[kind]):
