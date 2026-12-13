@@ -86,8 +86,8 @@ def answer(job: Job, approved: bool, reason: Optional[str] = None) -> None:
 
 
 def read(path: Path, number: int) -> dict[str, Any]:
-    """記録のファイルを読む。無ければ新しい記録。時刻・直した回数・承認の回答を持たない前の記録には、空の値を足す。"""
-    fresh: dict[str, Any] = {"issue": number, "usd": 0.0, "times": [], "repairs": 0, "approvals": []}
+    """記録のファイルを読む。無ければ新しい記録。時刻・直した回数・レビューの回数・承認の回答を持たない前の記録には、空の値を足す。"""
+    fresh: dict[str, Any] = {"issue": number, "usd": 0.0, "times": [], "repairs": 0, "reviews": 0, "review_fixes": 0, "approvals": []}
     return {**fresh, **json.loads(path.read_text(encoding="utf-8"))} if path.is_file() else fresh
 
 
