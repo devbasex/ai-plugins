@@ -3,8 +3,8 @@
 リポジトリに固有のリリースの手順は、リポジトリの設定 `.ndf/release.json` が
 「リリースコマンド」として持つ。`release` は手順 3 で、設定に書かれたコマンドを 1 行のコマンド（リリース対象の
 `plugins/ndf/scripts/release-steps.py`）で走らせるだけである。このリポジトリはコマンドを 1 つ設定に書き、
-正式版を出すたびに版ごとのトークン消費と所要時間の記録（`docs/metrics/ndf-token-usage/<集計日>.md` /
-`.json`）をリリースの Pull Request へ載せる。この文書は、コマンドの実行と記録の書き出しの契約と、決めたことの
+正式版を出すたびに版ごとのトークン消費と所要時間の記録（`docs/metrics/ndf-token-usage/records.jsonl` の
+1 行と `latest.md`）をリリースの Pull Request へ載せる。この文書は、コマンドの実行と記録の書き出しの契約と、決めたことの
 理由を残す。
 
 **呼び方・設定の書き方・終了コードの扱いは `release` の `references/release-steps.md` が正である。**
@@ -33,11 +33,11 @@ python3 "$SCRIPTS/release-steps.py" run --root . --stage production --version 10
 python3 scripts/token-usage-snapshot.py --released 10.17.9
 ```
 
-コマンドは `docs/metrics/ndf-token-usage/2026-09-30.md` / `.json`（打ち切りの UTC の日付が 2026-09-30 の場合）を
-書く。表の先頭の行は前の記録（`2026-09-24.json`）の最後の版の 10.17.7 で、そこから 10.17.8・
+コマンドは `docs/metrics/ndf-token-usage/records.jsonl` へ名前 `2026-09-30`（打ち切りの UTC の日付が 2026-09-30 の
+場合）の行を足し、`latest.md` をその表で書き直す。表の先頭の行は前の記録（`2026-09-24`）の最後の版の 10.17.7 で、そこから 10.17.8・
 10.17.9-dev.1 までの行が続き、各行に前の行との比が付く。前の行との比が ±30% を超えた版があればコマンドは
 それを挙げ、`release-steps.py` は `guide: docs/metrics/ndf-token-usage/README.md` を出す。エージェントは
-その手引きに従って挙がった版の読み取りだけを書き足し、できたファイルをリリースの Pull Request に入れる。
+その手引きに従って挙がった版の読み取りだけを `latest.md` へ書き足し、変わった 2 ファイルをリリースの Pull Request に入れる。
 
 ## 概要
 
@@ -63,7 +63,7 @@ python3 scripts/token-usage-snapshot.py --released 10.17.9
 | 設定の定義 | `plugins/ndf/skills/release/schemas/release.schema.json` | 設定の JSON Schema |
 | コマンドの実行 | `plugins/ndf/scripts/release-steps.py` | 設定を読み、リリース種別に合うコマンドを順に実行する。書いてよい場所の外が変わったら失敗にする |
 | このリポジトリの設定 | `.ndf/release.json` | コマンドは 1 つ（トークン消費の記録） |
-| 記録の書き出し | `scripts/token-usage-snapshot.py` | `token-usage.py` を読み込み、記録の `.md` / `.json` を書き出す。差の大きい版を挙げる |
+| 記録の書き出し | `scripts/token-usage-snapshot.py` | `token-usage.py` を読み込み、`records.jsonl` へ 1 行足して `latest.md` を書き直す。差の大きい版を挙げる |
 | 集計の本体 | `scripts/token-usage.py` | 記録の読み込みと外部 CLI の寄せ方を `collect(...)` として関数で提供する |
 | 記録の手引き | `docs/metrics/ndf-token-usage/README.md` | 記録の読み方と、エージェントが書く読み取りの手引き |
 
@@ -78,7 +78,7 @@ graph LR
         DECL[".ndf/release.json"]
         SNAP["token-usage-snapshot.py"]
         TU["token-usage.py"]
-        OUT["docs/metrics/ndf-token-usage/<br/>集計日.md / .json"]
+        OUT["docs/metrics/ndf-token-usage/<br/>records.jsonl / latest.md"]
         GUIDE["docs/metrics/.../README.md"]
     end
     SK -->|1 行で呼ぶ| RS
@@ -104,7 +104,7 @@ GitHub へ出すのは `release` の既存の手順（リリースの Pull Reque
 | リリース種別 | リリースの種類。`production`（本番リリース: 正式版を公開する・本番へ反映する）/ `verification`（開発版のデプロイ: 開発版を公開する・検証環境へ反映する） |
 | 書いてよい場所 | コマンドの `writes` が挙げるパスの前置き。コマンドがその外を変えたら失敗にする |
 | 手引き | コマンドの `guide` が指す文書。コマンドが 0 で終わった後、エージェントが判断する部分の書き方を持つ |
-| 記録 | `docs/metrics/ndf-token-usage/<集計日>.md` と同名の `.json` の 1 組 |
+| 記録 | `docs/metrics/ndf-token-usage/records.jsonl` の 1 行（`name`・`record`・`reading`）。最新の記録の表は `latest.md` |
 | 打ち切りの時刻 | 集計に入れる記録の上限の時刻（`--until`）。集計日はこの UTC の日付 |
 | 前の記録 | 今回の記録の起点になる、既にある記録（決め方は「前の記録と表の最初の行」） |
 | 差の大きい版 | 「版ごとの差」の表で、前の行との比が ±30% を超えた版 |
@@ -142,8 +142,12 @@ GitHub へ出すのは `release` の既存の手順（リリースの Pull Reque
 - **集計の本体は読み込みで呼び、サブプロセスで 2 回走らせない。** 記録の読み込みは 1 回で約 35 秒かかる。
   版ごとと全軸の 2 つの集計は、1 回読み込んだ値から作る
 - **同じ日に別の版の記録があるときは `-2` を付けて別に作り、同じ版の記録は書き直す。** 別の版の記録を
-  上書きすると、コミット済みの記録を worktree で消すことになる。同じ版で走らせ直したときはファイルを
+  上書きすると、コミット済みの記録を worktree で消すことになる。同じ版で走らせ直したときは行を
   増やさない
+- **記録は 1 本の追記型の `records.jsonl` と表 1 枚の `latest.md` に置き、リリースごとにファイルを足さない。**
+  1 組ずつ足す形では 2026-12-11 までに 450 件を超え、リンク検査の時間を押し上げた（#2976）。スナップショットが
+  読むのは前の記録 1 件だけで、過去の表は `record` から作り直せる。エージェントの読み取りだけは作り直せないため、
+  `latest.md` を書き直す前にその記録の行の `reading` へ移す
 - **コマンドに書いてよい場所を設定に書かせ、外を変えたら失敗にする。** コマンドは任意のコマンドで、リリースの Pull Request に
   何が混ざるかを本文から読めない。設定に書かせれば、差分にコマンドの分として何が入りうるかが設定から決まる
 
@@ -155,8 +159,9 @@ GitHub へ出すのは `release` の既存の手順（リリースの Pull Reque
 - コマンドはシェルを通さず、`--root` を作業ディレクトリにして実行する。`--root` と別のディレクトリから
   呼んでも同じである
 - コマンドが書いてよい場所の外を変えたら、実行は 1 で終わる。0 以外の終了コードを 0 へ畳まない
-- 記録の `.md` / `.json` に会話の本文・ファイルのパス・リポジトリ名・会話の ID が現れない
+- `records.jsonl` / `latest.md` に会話の本文・ファイルのパス・リポジトリ名・会話の ID が現れない
 - 別の版の記録を上書きしない
+- 記録を書いても `--out` のファイルは `records.jsonl` と `latest.md` の 2 つから増えない
 
 ### `release-steps.py` の入出力
 
@@ -220,7 +225,7 @@ token-usage-snapshot.py --released <版> [--until <ISO 8601>] [--min-version <�
 
 | 引数 | 既定 | 意味 |
 | --- | --- | --- |
-| `--released` | 必須 | 配る版。見出しと `.json` の `meta.released` に入る。版として読めなければ引数の誤り（2） |
+| `--released` | 必須 | 配る版。見出しと `record.meta.released` に入る。版として読めなければ引数の誤り（2） |
 | `--until` | 実行した時刻（UTC・分で切り捨て） | 打ち切りの時刻。時間帯つきでなければ引数の誤り（2）。集計日はこの UTC の日付 |
 | `--min-version` | 前の記録の最後の版 | 表の最初の行 |
 | `--out` | `docs/metrics/ndf-token-usage` | 書き出す先 |
@@ -229,7 +234,7 @@ token-usage-snapshot.py --released <版> [--until <ISO 8601>] [--min-version <�
 
 | 終了コード | 意味 |
 | --- | --- |
-| 0 | 書き出した。`書き出した: <名前>.md / <名前>.json（表は <版> から）` と `差の大きい版: <版（比）の並び、無ければ 無し>` を標準出力に出す |
+| 0 | 書き出した。`書き出した: records.jsonl の <名前> と latest.md（表は <版> から）` と `差の大きい版: <版（比）の並び、無ければ 無し>` を標準出力に出す |
 | 1 | 記録を読めない・書けない |
 | 2 | 前の記録が無く、`--min-version` も無い。または引数の誤り |
 
@@ -240,34 +245,39 @@ token-usage-snapshot.py --released <版> [--until <ISO 8601>] [--min-version <�
 
 ### 前の記録と表の最初の行
 
-**前の記録は、`--out` の `.json` のうち、`meta.released` が配る版と違い、`meta.until` がこの打ち切りの
+**前の記録は、`--out` の `records.jsonl` の行のうち、`meta.released` が配る版と違い、`meta.until` がこの打ち切りの
 時刻より前のもので最も新しいものである。** `meta.until` が無い記録（2026-09-23）は、どの打ち切りよりも
 前とみなす。同じ版で走らせ直しても（コマンドの失敗後の再試行など）、自分が前に書いた記録を前の記録に取らない。
-JSON として読めないファイルと `meta` を持たないファイルは候補から外す。
+JSON として読めない行と `record.meta` を持たない行は候補から外す。打ち切りの時刻が同じ記録どうしは
+`<名前>.json` の文字列の並びで最後のものを取る（1 組ずつのファイルだった頃の並びと同じ結果にするため）。
 
 表の最初の行は `--min-version`、無ければ前の記録の `per_pr` の版を `token-usage.py` の `version_key` で
 並べた末尾（表の行の並びと同じ。開発版は同じ番号の正式版より前に来る）である。
 
-### 書き出すファイルの名前
+### 記録の名前
 
-名前は `<集計日>` から始め、`<集計日>-2`・`-3` と順に見て、最初に当てはまる名前へ書く。
+名前は `<集計日>` から始め、`<集計日>-2`・`-3` と順に見て、最初に当てはまる名前の行へ書く。
 
-- `.json` も `.md` も無い名前
-- `.json` の `meta.released` が配る版と同じ名前（打ち切りの時刻が違っても書き直す）
+- `records.jsonl` に無い名前（行を末尾へ足す）
+- `record.meta.released` が配る版と同じ名前（打ち切りの時刻が違っても、その行を書き直す）
 
-別の版の記録が持つ名前と、`.json` が読めない名前は飛ばす。
+別の版の記録が持つ名前は飛ばす。
 
 ### 記録の形
 
-`.json` の形は `token-usage.py --by version,mode,model,cc,reviewers --format json` と同じである。`meta` に
-だけ `released`（配った版）と `previous`（前の記録の `.json` のファイル名。前の記録が無く `--min-version`
+`records.jsonl` の 1 行は `{"name": <名前>, "record": <集計>, "reading": [<読み取りの行>]}` で、区切りの空白を
+持たない 1 行の JSON である。`record` の形は `token-usage.py --by version,mode,model,cc,reviewers --format json`
+と同じである。`meta` にだけ `released`（配った版）と `previous`（前の記録の名前。前の記録が無く `--min-version`
 で走らせたときは `null`）を足す。`meta.min_version` は表の最初の行の版、`meta.until` は打ち切りの時刻である。
 
-`.md` の節は次の順に並ぶ。
+`reading` は書いた時点では下の「読み取り」の節の行で、次の記録を書く前に `latest.md` のその節の行で
+置き換える。どの記録の表かは `latest.md` の 1 行目 `<!-- record: <名前> -->` で決める。
+
+`latest.md` は 1 行目の印に続き、節が次の順に並ぶ。
 
 | 節 | 中身 | 書き手 |
 | --- | --- | --- |
-| 見出しと前書き | 配る版・打ち切りの時刻・表の最初の行と前の記録（`.md` の名前）・生の記録を残していないこと | スクリプト |
+| 見出しと前書き | 配る版・打ち切りの時刻・表の最初の行と前の記録の名前・生の記録を残していないこと | スクリプト |
 | 作り方 | 同じ値を作り直すコマンド（`--until` と `--min-version` つき）と、`token-usage.py` の同じ集計のコマンド | スクリプト |
 | 比べるときの注意 | 次の 3 種を、当てはまる版が無ければ「無し」として必ず出す | スクリプト |
 | 版ごとの差（PR 1 本あたり） | PR のある版だけの行。会話・PR・換算の合計（conductor・supervisor・worker の換算の和）・前の版との差（1 つ上の行との比。先頭は `-`）・層ごとの換算・入力・所要・codex 入力 | スクリプト |
@@ -354,7 +364,7 @@ sequenceDiagram
 
 ## 運用
 
-**同じ打ち切りの時刻で走らせ直すと、記録が残っている間は同じ名前へ同じ `.json` ができる。** 例外は
+**同じ打ち切りの時刻で走らせ直すと、記録が残っている間は同じ名前へ同じ行ができる。** 例外は
 kiro の席である。kiro の記録はターンに時刻を持たず、記録ごとの作成の時刻で打ち切るため、打ち切りを
 またいで進行中だった席は作り直すと credit が変わりうる。ターンごとの境界を記録に残す方式は持たない。
 
@@ -377,11 +387,12 @@ kiro の席である。kiro の記録はターンに時刻を持たず、記録�
 | コマンドの失敗・時間切れで 1。`writes` の外への作成・削除で 1。`[]` はどの変更も外。前置きが兄弟の名前に一致しない。コマンドの前から変更済みの外のパスをコマンドがさらに書き換えたときも HEAD へ戻したときも 1、コマンドが触らない前からの変更は数えない | 同上 |
 | 壊れた JSON・未対応の `version`・必須の項目の欠落・`timeout_seconds: 0` などで 3 と項目名 | 同上 |
 | このリポジトリの設定が本番リリースでコマンドを 1 つ持つ | 同上。実物では `release-steps.py check --root .` が 0、`run --root . --stage production --version 10.17.9 --dry-run` がコマンドを 1 つ挙げる |
-| 合成の記録から打ち切りの日付の名前で 2 ファイルができる。別の版の同名があれば `-2`。前の記録も `--min-version` も無ければ 2 | `scripts/tests/test_token_usage_snapshot.py` |
+| 合成の記録から打ち切りの日付の名前で `records.jsonl` に 1 行足し、ファイルは `records.jsonl` と `latest.md` の 2 つから増えない。別の版の同名があれば `-2`。前の記録も `--min-version` も無ければ 2 | `scripts/tests/test_token_usage_snapshot.py` |
 | 表が前の記録の最後の版から始まる。層ごとの表と作り直すコマンドがある。注意の 3 種がそれぞれの条件で出る | 同上 |
 | ±30% を超えた版だけが一覧に出る。無ければ「無し」 | 同上 |
-| 同じ `--until` で 2 回作った `.json` が一致し、同じ名前へ書く。前の記録に 1 回目の出力を取らない。`--until` を変えて同じ版で走らせ直しても同じ名前へ書く | 同上 |
-| `.json` / `.md` に合成の記録の本文・パス・リポジトリ名・会話の ID が現れない | 同上 |
+| 同じ `--until` で 2 回作った `records.jsonl` が一致し、同じ名前へ書く。前の記録に 1 回目の出力を取らない。`--until` を変えて同じ版で走らせ直しても同じ名前へ書く | 同上 |
+| `latest.md` へ書き足した読み取りが次の記録の前にその行の `reading` へ移る。打ち切りが同じ記録どうしの前の記録の選び方が 1 組ずつのファイルの頃と同じ。移した過去の記録から版ごとの値を読める | 同上 |
+| `records.jsonl` / `latest.md` に合成の記録の本文・パス・リポジトリ名・会話の ID が現れない | 同上 |
 
 ## 関連リンク
 

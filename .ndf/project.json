@@ -236,7 +236,7 @@
     "files": [
       "**/*.md",
       "docs/glossary/glossary.json",
-      "docs/metrics/ndf-token-usage/*.json"
+      "docs/metrics/ndf-token-usage/records.jsonl"
     ],
     "behavior": [
       "**/skills/**/*.md",
