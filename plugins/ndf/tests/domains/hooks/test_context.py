@@ -97,7 +97,7 @@ def test_inner_scripts_inherit_the_outer_background_and_loop_position():
 
 
 def test_inner_commands_do_not_change_the_outer_commands_and_loops():
-    # script-chain と full-test が見る列は外側の単純コマンドだけのまま（#3851 の条件 9）
+    # 解析の結果の列は外側の単純コマンドだけのまま（#3851 の条件 9）
     script = context.parse_shell("bash -c 'ndf ci watch --pr 1; while :; do ndf plan; done'")
     assert [c.argv for c in script.commands] == [("bash", "-c", "ndf ci watch --pr 1; while :; do ndf plan; done")]
     assert script.loops is False

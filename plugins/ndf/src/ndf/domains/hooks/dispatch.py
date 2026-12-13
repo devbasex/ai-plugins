@@ -77,7 +77,7 @@ class GuardServices:
     # 締め切りの絶対時刻（`time.monotonic()` の基準。余白を引いていない。SIGALRM と同じ起点）
     deadline: float
     params: dict = field(default_factory=dict)
-    # 表の前の guard が変更要求か拒否を既に返したか（`run` が guard ごとに入れる）。stop-wait はモデルの判定を省く
+    # 表の前の guard が変更要求か拒否を既に返したか（`run` が guard ごとに入れる）。ask-forward は止めた質問を書かない
     decided: bool = False
     # 表の前の guard が返した案内の文をつないだ字数（`run` が guard ごとに入れる）。案内を注入の上限に収める guard が使う
     advised: int = 0
