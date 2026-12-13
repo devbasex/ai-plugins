@@ -104,6 +104,8 @@ flowchart LR
 
 ブランチ戦略の `branches` は、本番（`production`）・開発（`base`）に加えて、本番の前に確かめる検証ブランチの一覧（`verify`。ブランチと、あればデプロイの workflow）を持てる。使い方は [自動開発](run.md#工程) にある。テストのコマンドは `.ndf/project.json` の `test` だけが持つ。`.ndf/pace.json` が持つのは、承認ゲートで照らすレッドラインのパス（`boundary_paths`）と、検査のトリガーの行数の閾値（`triggers.lines`）だけである。
 
+`.ndf/project.json` の `workflow.commit_tools` は、リポジトリの commit の hook（`core.hooksPath`）が使うコマンドの名前を挙げる。hook の中身はリポジトリごとに違い NDF からは読み取れないので、必要なコマンドはリポジトリ側が宣言する。使い方は [自動開発](run.md#異常系) にある。
+
 ### 環境と配る対象
 
 ブランチ戦略は、開発・検証・本番の環境の一覧（`branch_strategy.deploy_environments`）を持てる。1 件は名前・役割（`development`・`verify`・`production`）・マージ先（`branch` か、`branches` の値を指す `channel` のどちらか 1 つ）・承認の要否（`approval`）・反映の後に確かめる URL である。

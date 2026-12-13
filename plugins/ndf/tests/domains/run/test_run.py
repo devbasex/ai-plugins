@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 from typing import Iterable, Optional
@@ -779,6 +780,25 @@ def test_空きを作っても足りなければ理由を記録と結果に出�
 
     item = run_cli._item(flow.Job.open(7, repo / ".ndf/run", repo, outside))
     assert item["disk"]["freed_gib"] == 1.0
+
+
+def test_commit_の_hook_に要る道具が無ければ_AI_を呼ぶ前に止め_入れてもう一度実行すれば通る(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = json.loads((repo / ".ndf/project.json").read_text())
+    config["workflow"] = {"commit_tools": ["git", "ndf-test-leak-scan"]}
+    (repo / ".ndf/project.json").write_text(json.dumps(config))
+    outside = Fake(repo)
+    data = drive(repo, outside)
+    assert (data["status"], data["step"]) == ("stopped", "prepare")
+    assert "ndf-test-leak-scan" in data["reason"] and "git," not in data["reason"]
+    assert outside.calls == [] and not (repo / ".worktrees/run/7").exists()
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / "ndf-test-leak-scan").write_text("#!/bin/sh\n")
+    (tools / "ndf-test-leak-scan").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tools}:{os.environ['PATH']}")
+    assert drive(repo, outside)["status"] == "done"
 
 
 class VerifyFake(Fake):
