@@ -314,7 +314,7 @@
           "items": {
             "type": "string"
           },
-          "description": "待つ必須のチェック（PR の HEAD の設定から渡す）"
+          "description": "待つ必須のチェック（1 つの --required に 1 つの名前。カンマでつながない）。省けば作業場所の設定の ci.required_checks"
         },
         "--test": {
           "type": "array",
@@ -354,7 +354,6 @@
       "required": [
         "subcommand",
         "--pr",
-        "--required",
         "--budget"
       ],
       "dependentRequired": {

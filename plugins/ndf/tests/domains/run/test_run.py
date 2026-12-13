@@ -9,7 +9,7 @@ from typing import Optional
 
 import pytest
 from ndf.domains.run import flow, steps
-from ndf.domains.run.outside import Answer, Behind, Failed, Outside
+from ndf.domains.run.outside import Answer, Behind, Conflict, Failed, Outside
 from strategy_fixture import section
 
 
@@ -131,6 +131,26 @@ def test_マージ先との衝突は_AI_が直してからマージする(repo: 
     assert git(tmp_path / "origin.git", "log", "--format=%s", "main").splitlines() == ["別の変更", "始め"]
 
 
+def test_衝突は直す回数と別に数え_文書の_AI_をやり直さない(repo: Path) -> None:
+    outside, failures = Fake(repo), [Conflict("衝突", "a.txt")] * 4 + [Failed("CI", "ログ")] * 3
+    workflow = flow.load("prototype")
+    actions = dict(steps.ACTIONS)
+
+    def merge(job: flow.Job, step: object, failure: object) -> None:
+        outside.calls.append("merge")
+        if failures:
+            raise failures.pop(0)
+
+    actions["merge"] = merge
+    folder = repo / ".ndf/run"
+    folder.mkdir()
+    job = flow.Job.open(7, folder, repo, outside)
+    flow.drive(job, workflow, actions)
+    assert job.data["status"] == "done"  # 衝突 4 回と CI 3 回は、どちらも上限（5 回・3 回）の内
+    assert (job.data["repairs"], [t["step"] for t in job.data["times"]].count("resolve")) == (3, 4)
+    assert "docs" not in [t["step"] for t in job.data["times"]][3:]  # 直した後は check から進め、文書をやり直さない
+
+
 def test_設定の_base_から作業ブランチを作り_そこへ_PR_を出す(repo: Path, tmp_path: Path) -> None:
     project = json.loads((repo / ".ndf/project.json").read_text())
     project["branch_strategy"] = section("web-develop")  # branches.base が develop
@@ -197,7 +217,7 @@ def test_工程の時刻を残し_2_件の時間と費用を集計して出す(
     first = Fake(repo)
     first.failing = 1  # 1 回直す
     data = drive(repo, first, 7)
-    assert [t["step"] for t in data["times"]] == ["prepare", "build", "check", "fix", "check", "docs", "pr", "merge", "close"]
+    assert [t["step"] for t in data["times"]] == ["prepare", "build", "docs", "check", "fix", "check", "pr", "merge", "close"]
     assert [t["ok"] for t in data["times"] if t["step"] == "check"] == [False, True]
     assert data["repairs"] == 1
     drive(repo, Fake(repo), 8)
