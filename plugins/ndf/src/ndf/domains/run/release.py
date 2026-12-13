@@ -13,11 +13,11 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from http import HTTPStatus
 from pathlib import Path
-from typing import Optional, TypeVar
+from typing import Any, Optional, TypeVar
 
 from ndf.adapters import ci, git, github, github_merge
 from ndf.adapters.github_pulls import pull_url
@@ -27,6 +27,7 @@ from ndf.core import branch_strategy
 from ndf.domains.project import measure_ci
 from ndf.domains.release import assemble, forms_decide, gather, included_decide, names_decide, ndf_settings, notes_decide, record_decide
 from ndf.domains.release import version_decide, version_store
+from ndf.domains.run import report
 from ndf.domains.worktree import repo as worktrees
 
 T = TypeVar("T")
@@ -60,8 +61,10 @@ class _Run:
         return version_store.load(root, self.strategy, self.hub.repo)
 
 
-def release(level: str, repo: Path) -> dict:
-    """版上げの PR の元になるブランチの先頭から `level`（patch・minor・major）の幅でバージョンを出し、バージョン・PR の URL・Release の URL を返す。"""
+def release(level: str, repo: Path, runs: Sequence[Mapping[str, Any]] = ()) -> dict:
+    """版上げの PR の元になるブランチの先頭から `level`（patch・minor・major）の幅でバージョンを出し、バージョン・PR の URL・Release の URL を返す。
+
+    `runs` は `ndf run` の記録の集計（`report.rows`）。入った Issue の時間と費用の中央値を PR の本文に載せる。"""
     run = _start_run(repo)
     store = run.store(run.git.workdir())
     current = store.read(run.git, run.tip, run.unit) or version_store.INITIAL
@@ -74,7 +77,7 @@ def release(level: str, repo: Path) -> dict:
             numbers = _pulls_since(run, store)
             if not numbers and released is not None:
                 return _released_row(run, current, _pull(run, current), released)
-            pull = _open_bump_pull(run, version, numbers)
+            pull = _open_bump_pull(run, version, numbers, report.release_note(runs, numbers))
     if not pull.merged:
         _await_ci(run, pull)
         pull = _land_pull(run, pull)
@@ -135,7 +138,7 @@ def _pulls_since(run: _Run, store: version_store.VersionStore) -> list[int]:
     return gather.included(run.git, since, run.tip, run.strategy.production, run.formats)
 
 
-def _open_bump_pull(run: _Run, version: str, numbers: list[int]) -> github.Pull:
+def _open_bump_pull(run: _Run, version: str, numbers: list[int], measured: str) -> github.Pull:
     """作業場所でバージョンを書いてブランチを送り、変更点を本文に載せた PR を作る。
 
     CD は本文の変更点を GitHub Release の本文にし、コミットの `Ndf-Notes` の値と違えば止まるので、同じブロックから両方を書く。"""
@@ -155,7 +158,7 @@ def _open_bump_pull(run: _Run, version: str, numbers: list[int]) -> github.Pull:
     finally:
         _remove_place(run, path)
         run.git.attempt("branch", "-D", branch)
-    body = f"{title}\n\n" + "\n\n".join(n.block for n in notes)
+    body = f"{title}\n\n" + "\n\n".join([*(n.block for n in notes), *([measured] if measured else [])])
     asked = {"title": title, "head": branch, "base": run.target, "body": body}
     return run.hub.pull(int(run.hub.rest("POST", f"/repos/{run.hub.repo}/pulls", asked)["number"]))
 
