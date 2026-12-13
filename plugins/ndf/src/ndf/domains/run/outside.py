@@ -10,6 +10,7 @@ from typing import Any, NamedTuple, Optional, Sequence
 
 from ndf import contracts, process_group
 from ndf.adapters import ci, claude, github, github_merge
+from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.project import measure_ci
 
 ANSWER_SCHEMA = "workflow/run/answer.schema.json"
@@ -72,13 +73,18 @@ class Outside:
         return Mode(answer["mode"], answer["files"], answer["reason"], usd)
 
     def review(self, prompt: str, cwd: Path, step: Mapping[str, Any], schema: str) -> Review:
-        """レビューの工程の定義 `step` の Tool と時間の上限、回答の形 `schema` で、AI に差分の指摘を返させる。"""
-        answer, usd = self._call(prompt, cwd, step["seconds"], schema, step["tools"])
+        """レビューの工程の定義 `step` の時間の上限と回答の形 `schema` で、AI に差分の指摘を返させる。
+
+        Tool は読むだけのもの（`READ_TOOLS`）に限り、作業場所 `cwd` へ閉じ込めて許していない操作を断る（cross-review の相手役と同じ起動）。
+        差分は指示に載せて渡すので、Bash は許さない。"""
+        answer, usd = self._call(prompt, cwd, step["seconds"], schema, READ_TOOLS, (cwd,))
         return Review(answer["findings"], usd)
 
-    def _call(self, prompt: str, cwd: Path, seconds: float, schema_name: str, tools: str) -> tuple[dict[str, Any], float]:
+    def _call(
+        self, prompt: str, cwd: Path, seconds: float, schema_name: str, tools: str, readable: tuple[Path, ...] = ()
+    ) -> tuple[dict[str, Any], float]:
         schema = dict(contracts.load_schema(schema_name))
-        call = claude.ClaudeCall(system=SYSTEM, permission=claude.Permission.TOOLS, tools=tools, json_schema=schema)
+        call = claude.ClaudeCall(system=SYSTEM, permission=claude.Permission.TOOLS, tools=tools, json_schema=schema, readable=readable)
         # 同じプロセスの組で起動し、ndf run を Ctrl+C で止めたら AI も止まるようにする
         options = claude.LaunchOptions(new_group=False)
         reply = claude.call_claude(claude.claude_args(call), prompt, seconds, cwd, options)
