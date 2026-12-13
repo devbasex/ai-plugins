@@ -16,7 +16,7 @@ from ndf.adapters.git import MERGE_HEAD, Git
 from ndf.core import branch_strategy, json_pointer, places
 from ndf.domains.run.docs import docs
 from ndf.domains.run.flow import Action, Job
-from ndf.domains.run.outside import Behind, Failed
+from ndf.domains.run.outside import Behind, Conflict, Failed
 from ndf.domains.worktree import deps
 from ndf.testing import means
 from ndf.testing.scoped import SCOPE_KEY
@@ -132,14 +132,14 @@ def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
 
 
 def _take_base(job: Job, git: Git) -> None:
-    """マージ先を作業場所へマージして push する。衝突したら、マーカーを残したまま `Failed`。"""
+    """マージ先を作業場所へマージして push する。衝突したら、マーカーを残したまま `Conflict`。"""
     remote, base = job.data["remote"], job.data["base"]
     with _SHARED:
         git.fetch_branch_or_raise(remote, base)
     merged = git.attempt("merge", "-m", f"{base} をマージする", f"{remote}/{base}")
     if merged.returncode != 0:
         files = git.run("status", "--short")
-        raise Failed(f"{base} と衝突した", f"{base} をマージすると衝突した。マーカーが作業場所に残っている\n{files}\n{merged.stdout}")
+        raise Conflict(f"{base} と衝突した", f"{base} をマージすると衝突した。マーカーが作業場所に残っている\n{files}\n{merged.stdout}")
     git.run("push", remote, job.data["branch"])
 
 
