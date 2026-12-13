@@ -60,7 +60,7 @@ DATABASE_ID = "databaseId"  # GraphQL の節点の数値の ID の項目（ア�
 
 PULL_FIELDS = (  # PR を読むときの GraphQL の選択（`Pull.from_graphql` が読む項目）
     "number state merged headRefOid headRefName baseRefName body mergeStateStatus author { login } authorAssociation mergeCommit { oid }"
-    " title isInMergeQueue isCrossRepository mergeable createdAt"
+    " title isInMergeQueue isCrossRepository mergeable createdAt closedAt"
 )
 
 
@@ -250,6 +250,7 @@ class Pull(NamedTuple):
     cross_repository: bool = False  # head のブランチがフォークにあるか
     mergeable: Optional[bool] = None  # 衝突の有無。真は衝突なし、偽は衝突あり、None は GitHub が計算中
     created_at: str = ""  # PR を開いた時刻（REST の `created_at`・GraphQL の `createdAt`）。設定のバージョンの起点（#5133）。無ければ空
+    closed_at: str = ""  # PR を閉じた時刻（GraphQL の `closedAt`）。閉じた PR のブランチを片付ける時点（#5766。GraphQL で読んだときだけ分かる）。開いていれば空
 
     @property
     def authored(self) -> Authored:
@@ -277,7 +278,7 @@ class Pull(NamedTuple):
             author=_login(raw["author"]), association=text_of(raw["authorAssociation"]).upper(), queued=raw.get("isInMergeQueue") is True,
             merge_sha=_oid_of(raw.get("mergeCommit")),
             cross_repository=bool(raw.get("isCrossRepository")), mergeable=_GRAPHQL_MERGEABLE.get(text_of(raw.get("mergeable"))),
-            created_at=text_of(raw.get(CREATED_AT)),
+            created_at=text_of(raw.get(CREATED_AT)), closed_at=text_of(raw.get("closedAt")),
         )  # fmt: skip
 
 

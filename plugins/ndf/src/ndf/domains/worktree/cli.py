@@ -8,6 +8,7 @@
     ndf worktree merged <PR番号>... [--snapshot <JSON>]   # マージの後のクリーンアップ（worktree・ブランチ・マージ）
     ndf worktree remove --machine <ID> --redo <redo_recorded の payload.redo>   # 開き直した設計の作り直し用の作業場所を外す
     ndf worktree trash --ref <コミット> [--yes --only <退避先>...]   # 本番に出た退避先を挙げる（承認した名前だけ消す）
+    ndf worktree sweep                              # マージ・クローズの後に残ったブランチ・worktree・退避先を片付ける（ndf run の始めに毎回呼ぶ）
     ndf worktree init [--force] | check             # 設定を作る・設定の状態を出す
     ndf worktree deps|localenv|testenv ...          # worktree の環境（cli_env）
 
@@ -43,6 +44,7 @@ from ndf.domains.worktree import (
     repo,
     session_decide,
     setup,
+    sweep,
     testenv,
     trash,
 )
@@ -57,6 +59,7 @@ COMMANDS = {
     "merged": "マージ済みの PR のブランチの worktree とブランチを外し、メインディレクトリをマージする",
     cleanup_decide.REMOVE: "開き直した設計の作り直し用の作業場所とブランチを外す（対象はステートマシンの記録から引く）",
     "trash": "本番に出たブランチの退避先を挙げる。承認した名前だけを消す",
+    "sweep": "マージした PR と、閉じて 14 日たった PR のブランチ・worktree と、リリースに入った退避先を片付ける",
     "init": f"設定（{identity.FIXED_WORDS['ndf_settings_dir']}/worktree.json）を作る",
     "check": "設定の状態とベースブランチ・本番ブランチを出す",
 }
@@ -100,6 +103,7 @@ def _parser() -> argparse.ArgumentParser:
     t.add_argument("--ref", required=True, help="本番に出たコミット（タグ・本番チャネル）")
     t.add_argument("--yes", action="store_true", help="--only の退避先を消す。人が候補を見て承認したときだけ付ける")
     t.add_argument("--only", nargs="+", default=[], metavar="退避先")
+    sub.add_parser("sweep", help=COMMANDS["sweep"])
     i = sub.add_parser("init", help=COMMANDS["init"])
     i.add_argument("--force", action="store_true", help="既にある設定を書き直す")
     sub.add_parser("check", help=COMMANDS["check"])
@@ -233,6 +237,24 @@ def _trash(args: argparse.Namespace, where: repo.Location) -> dict[str, Any]:
                          items, {"removed": len(done), "candidates": len(ready)}, next=nxt)  # fmt: skip
 
 
+def _sweep(args: argparse.Namespace, where: repo.Location) -> dict[str, Any]:
+    try:
+        rec = sweep.sweep(where.main_dir, _hub(Git(where.main_dir)), args.cwd)
+    except Timeout as exc:
+        return result.stopped(TOOL, "transient", f"ほかの処理が排他を持っていて取れないので片付けない（あとでもう一度実行する）: {exc}")
+    counted = (
+        ("worktree", outcomes.REMOVED),
+        ("branch", outcomes.DELETED),
+        (sweep.REMOTE, outcomes.DELETED),
+        (sweep.TRASH, outcomes.REMOVED),
+    )
+    metrics = {f"{kind}:{word}": rec.count(kind, word) for kind, word in counted}
+    warnings = sweep.kept_notes(rec)  # 消さずに残したもの（未コミットの変更・push していないコミットなど）を知らせる
+    summary = (f"worktree {metrics['worktree:removed']} 件・ブランチ {metrics['branch:deleted']} 件・リモートのブランチ "
+               f"{metrics[sweep.REMOTE + ':deleted']} 件・退避先 {metrics[sweep.TRASH + ':removed']} 件を消した（残して知らせる {len(warnings)} 件）")  # fmt: skip
+    return result.result(TOOL, result.OK, summary, rec.items, {**metrics, "kept": len(warnings)}, warnings=warnings)
+
+
 def _init(args: argparse.Namespace, where: repo.Location) -> dict[str, Any]:
     try:
         got = setup.init(where.main_dir, args.force)
@@ -271,6 +293,7 @@ HANDLERS: dict[str, Callable[[argparse.Namespace, repo.Location], dict[str, Any]
     "merged": _merged,
     cleanup_decide.REMOVE: _remove,
     "trash": _trash,
+    "sweep": _sweep,
     "init": _init,
     "check": _check,
     deps.SECTION: _env(cli_env.run_deps),

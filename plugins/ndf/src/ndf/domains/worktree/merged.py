@@ -71,7 +71,7 @@ class Record:
         return sum(1 for i in self.items if i["kind"] == kind and i["result"] == result)
 
 
-def _remove_worktree(main: Git, item: repo.Worktree, rec: Record, merge: str = "") -> bool:
+def remove_worktree(main: Git, item: repo.Worktree, rec: Record, merge: str = "") -> bool:
     """worktree を外す。外せたかを返す。`merge` は PR のマージコミット（退避のジャーナルへ書く）。"""
     if item.path.is_dir():
         dirty = repo.dirty_paths(Git(item.path))
@@ -133,7 +133,7 @@ def _clean_branch(main: Git, main_dir: Path, branch: str, rec: Record, merge: st
             rec.add("worktree", str(item.path), outcomes.KEPT, "メインディレクトリがこのブランチを checkout している")
             free = False
             continue
-        free = _remove_worktree(main, item, rec, merge) and free
+        free = remove_worktree(main, item, rec, merge) and free
     if free:
         _delete_branch(main, branch, rec)
 
@@ -144,7 +144,7 @@ def remove_one(main: Git, branch: str, path: Path, rec: Record, delete_from: Git
     よいことを先に確かめる。"""
     real = os.path.realpath(path)
     item = next((i for i in main.worktrees() if os.path.realpath(i.path) == real and i.branch == branch), None)
-    if item is None or _remove_worktree(main, item, rec):
+    if item is None or remove_worktree(main, item, rec):
         _delete_branch(delete_from, branch, rec)
 
 
@@ -220,7 +220,7 @@ def remove_redo(main: Git, read: Callable[[], RedoRead], wait: bool = True) -> t
     return rec, redo
 
 
-def _keep_reason(main: Git, main_dir: Path, branch: str, strategy: Strategy, remote: str) -> Optional[str]:
+def keep_reason(main: Git, main_dir: Path, branch: str, strategy: Strategy, remote: str) -> Optional[str]:
     """ブランチを残す理由（消してよければ `None`）。"""
     keep = merged_decide.long_lived_keep(branch, strategy.base, strategy.production)
     if keep is None:
@@ -310,7 +310,7 @@ def after_merge(main_dir: Path, numbers: list[int], hub: PullsReader, snapshot: 
             rec.add("pr", str(n), outcomes.KEPT, "PR が見つからない" if pull is None else "PR がマージされていない")
             continue
         with mainlock.held(main):
-            _one(main, main_dir, pull, _keep_reason(main, main_dir, pull.head_ref, strategy, remote), rec)
+            _one(main, main_dir, pull, keep_reason(main, main_dir, pull.head_ref, strategy, remote), rec)
     main.run("worktree", "prune")
     # worktree の消えた割り当てのテスト環境を回収する（排他の外で行う。並列のレーンのクリーンアップを待たせない）
     t = testenv.target(main_dir)

@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
-from typing import Optional
+from typing import Iterable, Optional
 
 import pytest
+from ndf.adapters.github import Pull
 from ndf.domains.run import flow, steps
 from ndf.domains.run.outside import Answer, Behind, Conflict, Failed, Outside
 from strategy_fixture import section
@@ -200,6 +201,28 @@ def test_変えたファイルから書き直す章を決めて_AI_に渡す(rep
     assert "- src/both.py: docs/app/detail/one.md, docs/app/detail/two.md" in prompt  # 重なり
 
 
+class Hub:
+    """片付けが読む PR（head のブランチ → PR）。"""
+
+    def __init__(self, pulls: dict[str, list[Pull]]):
+        self.pulls = pulls
+
+    def pulls_by_head(self, branches: Iterable[str]) -> dict[str, list[Pull]]:
+        return {b: self.pulls[b] if b in self.pulls else [] for b in branches}
+
+
+def _merged_tree(main: Path, branch: str) -> tuple[Path, Pull]:
+    """push 済みのコミットを持つ worktree と、それをマージした PR。"""
+    tree = main / ".worktrees" / branch
+    git(main, "worktree", "add", "-q", "-b", branch, str(tree))
+    (tree / f"{branch.replace('/', '-')}.txt").write_text("x\n")
+    git(tree, "add", "-A")
+    git(tree, "commit", "-m", branch)
+    git(tree, "push", "-q", "origin", branch)
+    head = git(tree, "rev-parse", "HEAD").strip()
+    return tree, Pull(1, "closed", True, head, branch, "main", "", "clean", "u", "MEMBER", closed_at="2026-12-01T00:00:00Z")
+
+
 def test_下書きを_AI_に渡して一式へ写させ_同じ_PR_で消す(repo: Path) -> None:
     detail = repo / "docs/app/detail"
     detail.mkdir(parents=True)
@@ -243,15 +266,27 @@ def test_下書きを_AI_に渡して一式へ写させ_同じ_PR_で消す(repo
     assert glossary["terms"][0]["source"] == "docs/app/detail/one.md" and "pending_source" not in glossary["terms"][0]
 
 
-def test_サブコマンドは結果_JSON_で_ok_を返す(repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+def test_サブコマンドは始めに片付けてから進め_結果_JSON_で_ok_を返す(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     from ndf.domains.run import cli as run_cli
 
+    done, done_pull = _merged_tree(repo, "feat/a")
+    (done / "notes.txt").write_text("退避する\n")
+    dirty, dirty_pull = _merged_tree(repo, "feat/d")
+    (dirty / "feat-d.txt").write_text("直しかけ\n")
+    git(repo, "fetch", "-q", "origin")
     monkeypatch.chdir(repo)
     monkeypatch.setattr(run_cli, "Outside", lambda main, name, tools: Fake(main))
     monkeypatch.setattr(run_cli.git.Git, "remote_repo", lambda self: "o/r")
+    monkeypatch.setattr(run_cli.github, "client", lambda: None)
+    monkeypatch.setattr(run_cli.github, "GitHub", lambda *_: Hub({"feat/a": [done_pull], "feat/d": [dirty_pull]}))
     assert run_cli.main(["7"]) == 0
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert (out["status"], out["items"][0]["pr"]) == ("ok", 70)
+    assert not done.exists() and "feat/a" not in git(repo, "branch", "--list", "feat/*")
+    assert list((repo / ".ndf/var/worktree-trash").glob("*/notes.txt"))  # 追跡していないファイルは退避先にある
+    assert dirty.exists() and any(str(dirty) in w and "未コミットの変更" in w for w in out["warnings"])
 
 
 def test_工程の時刻を残し_2_件の時間と費用を集計して出す(
