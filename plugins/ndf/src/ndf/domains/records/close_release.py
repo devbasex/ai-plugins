@@ -425,9 +425,7 @@ def _sequence(run: _Run, view: Mapping[str, Any], m: AcceptanceMap, root: Path) 
 def _closing_context(main: Path) -> tickets.TicketsContext:
     """チケットを閉じる文脈。キーが無ければ、対応の記録があっても閉じられないので `CopyUnavailable`。"""
     if not redmine.held_key():
-        raise tracker.CopyUnavailable(
-            f"チケットを閉じるには API キーが必要（環境変数 {redmine.KEY_ENV} を入れて起動した会話で打つ{redmine.keyed_start_hint()}）"
-        )
+        raise tracker.CopyUnavailable(f"チケットを閉じるには API キーが必要（環境変数 {redmine.KEY_ENV} を入れて起動した会話で打つ）")
     return tickets.context_of(main)
 
 

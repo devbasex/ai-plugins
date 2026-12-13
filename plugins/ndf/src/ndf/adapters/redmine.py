@@ -7,16 +7,15 @@
   （`create`・`update`）を行い、失敗を原因の分かる `RedmineError` にする。API キーは見出し `X-Redmine-API-Key` にだけ載せ、
   転送は追わない（3xx は `redirect` で止め、転送先へキーを送らない）
 - 書き込みは `SendHooks` を受け、ヘッダーを書き終えたか（`RedmineError.sent`）で、結果の分からない送信を見分ける
-- `take_key`・`held_key` は API キーを環境から取り出してこのプロセスだけが持つ（子のプロセスへ渡さず、記録では伏せる）
+- `take_key`・`held_key` は API キーを環境から読んで持ち、記録では伏せる。環境からは外さず、子のプロセスへそのまま受け継がせる（#5591）
 
 応答は本文の文字列に生の制御文字を含みうるので、`strict_json=False` で読む。
 """
 
 from __future__ import annotations
 
-import os
 import re
-from collections.abc import Iterator, Mapping, MutableMapping
+from collections.abc import Iterator, Mapping
 from enum import StrEnum, auto
 from typing import Any, NamedTuple, Optional
 
@@ -33,14 +32,17 @@ LIMIT_POLICY = "redmine.request"
 # Redmine のプロジェクトの識別子の形（パスの 1 要素として安全に使える）
 _IDENTIFIER = re.compile(r"[A-Za-z0-9_-]+")
 
-# 環境から取り出して持つキー
+# 環境から読んで持つキー
 _held: Optional[str] = None
 
 
-def take_key(environ: MutableMapping[str, str]) -> None:
-    """`REDMINE_API_KEY` を環境から取り除いてこのプロセスの変数に持ち、記録で伏せる値に足す。空文字は持たない。"""
+def take_key(environ: Mapping[str, str]) -> None:
+    """`REDMINE_API_KEY` を環境から読んでこのプロセスの変数に持ち、記録で伏せる値に足す。空文字は持たない。
+
+    環境からは外さない。NDF は秘密の受け渡しに関与せず、親の環境をそのまま子へ受け継がせる（#5591）。
+    """
     global _held
-    key = environ.pop(KEY_ENV, "")
+    key = environ.get(KEY_ENV)
     if key:
         _held = key
         run_log.add_secret(key)
@@ -51,16 +53,9 @@ def held_key() -> Optional[str]:
     return _held
 
 
-def keyed_start_hint() -> str:
-    """`ndf relay run` の会話なら、キーを持つ会話の始め方（先頭は「。」）。ほかは空（#5418 の受け入れ条件 16）。"""
-    if not os.environ.get("NDF_RELAY_DIR"):
-        return ""
-    return "。ndf relay run が起動した会話にはキーを渡さない。キーを入れたシェルから command claude で起動した会話で打つ"
-
-
 def no_key_reason() -> str:
     """キーが無いときの停止理由（キーを持つ会話の始め方を添える）。"""
-    return f"API キーが無い（環境変数 {KEY_ENV} を入れた会話で打つ{keyed_start_hint()}）"
+    return f"API キーが無い（環境変数 {KEY_ENV} を入れた会話で打つ）"
 
 
 class Kind(StrEnum):

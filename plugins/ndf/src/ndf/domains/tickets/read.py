@@ -266,8 +266,7 @@ def read_copy(ctx: TicketsContext, number: int) -> Ticket:
     """今の接続先のコピー。無ければ `CopyUnavailable`。"""
     found = _load_copy_doc(ctx, number)
     if found is None:
-        hint = redmine.keyed_start_hint()
-        raise CopyUnavailable(f"チケット #{number} のコピーが無い（キーを持つ会話で `ndf tickets show {number}` を打つ{hint}）")
+        raise CopyUnavailable(f"チケット #{number} のコピーが無い（キーを持つ会話で `ndf tickets show {number}` を打つ）")
     return found[0]
 
 

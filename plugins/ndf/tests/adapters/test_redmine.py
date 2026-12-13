@@ -76,10 +76,10 @@ def test_request_json_rejects_control_chars_by_default() -> None:
 # --- take_key / held_key ---
 
 
-def test_take_key_removes_from_environment_and_masks() -> None:
+def test_take_key_keeps_the_environment_and_masks() -> None:
     env = {"REDMINE_API_KEY": KEY, "OTHER": "x"}
     redmine.take_key(env)
-    assert env == {"OTHER": "x"}
+    assert env == {"REDMINE_API_KEY": KEY, "OTHER": "x"}
     assert redmine.held_key() == KEY
     assert KEY in run_log.secret_values()
 
@@ -88,7 +88,6 @@ def test_take_key_removes_from_environment_and_masks() -> None:
 def test_take_key_ignores_absent_or_empty(env: dict[str, str]) -> None:
     redmine.take_key(env)
     assert redmine.held_key() is None
-    assert "REDMINE_API_KEY" not in env
 
 
 # --- Client.ticket ---
