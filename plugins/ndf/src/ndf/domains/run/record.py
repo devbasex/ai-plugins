@@ -74,7 +74,7 @@ def database_url(folder: Path) -> str:
     return durable_locks.sqlite_url(folder / FILE)
 
 
-def _launch_for(folder: Path) -> None:
+def launch_for(folder: Path) -> None:
     """このプロセスで DBOS を `folder` の記録の DB で起動する（起動済みなら何もしない。別の DB なら閉じて起動し直す）。"""
     global _opened
     with _lock:
@@ -165,7 +165,7 @@ def run_turn(job: Job, body: Optional[Body]) -> None:
 
     途中で落ちた実行は同じ ID と記録した入力で流し直し、`ERROR` で終えた実行は失敗したステップから fork で流し直す。
     ほかは最後の記録（`job.data`）を入力に次の回を始める。実行が例外で終われば、記録を止まりにして返る（例外を上げない）。"""
-    _launch_for(job.folder)
+    launch_for(job.folder)
     last = _latest_runs(job.folder, [job.number]).get(job.number)
     workflow_id = f"{PREFIX}{job.number}-{1 if last is None else last.turn + 1}"
     target = last.workflow_id if last is not None and last.status in durable.WAITING else workflow_id

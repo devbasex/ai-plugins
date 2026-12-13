@@ -38,6 +38,7 @@
     {"id": "issues-old", "root": "repo", "path": "issues/old", "tracked": true},
     {"id": "state-root", "root": "state", "path": ".", "tracked": false},
     {"id": "google-workspace", "root": "state", "path": "gws", "tracked": false},
+    {"id": "ndf-queue", "root": "state", "path": "queue", "tracked": false},
     {"id": "relay-hub", "root": "state", "path": "relay/hub", "tracked": false},
     {"id": "mvv-state", "root": "state", "path": ".", "tracked": false, "env": "NDF_MVV_STATE_DIR"},
     {"id": "usage-log", "root": "state", "path": "usage", "tracked": false, "env": "NDF_USAGE_DIR"},

@@ -130,6 +130,31 @@
           "description": "重複の塊の行数（空行を除く）"
         }
       }
+    },
+    "queue": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "ndf queue が判断を回す起点（#5880）。前に判断した時点のデフォルトブランチのコミットから、どれかを超えたら回す。人の要望・Issue の止まり・待ち行列が空いたときは値を待たずに回す。既定は仮の値で、実績を見て決め直す。書かないキーは default",
+      "properties": {
+        "changed_lines": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1000,
+          "description": "変更の量（git diff --numstat の追加と削除の和。範囲は debt の paths・exclude）"
+        },
+        "merged_pulls": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 10,
+          "description": "デフォルトブランチへマージした PR の数"
+        },
+        "elapsed_hours": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "default": 24,
+          "description": "経過の時間（変更が少なくても止まった Issue を拾う）"
+        }
+      }
     }
   },
   "x-ndf-location": "worktree",

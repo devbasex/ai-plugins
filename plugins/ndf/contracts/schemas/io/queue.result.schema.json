@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "queue.result.schema.json",
+  "title": "ndf queue の結果 JSON",
+  "description": "ndf queue が標準出力の最後の 1 行に出す結果 JSON。共通の欄は結果のコントラクト（result.schema.json）が持ち、ここは metrics と items の形だけを足す",
+  "allOf": [{"$ref": "../result.schema.json"}],
+  "properties": {
+    "tool": {"const": "queue"},
+    "metrics": {
+      "type": "object",
+      "description": "ndf queue の計測値",
+      "additionalProperties": false,
+      "properties": {
+        "status_version": {"type": "integer", "description": "--status: 状態の形のバージョン。項目を消すか意味を変えるときに上げ、足すだけなら上げない"},
+        "state": {"type": "string", "enum": ["running", "pausing", "paused"], "description": "--status: 回している・中断を求めて流している ndf run が止まるのを待っている・中断済み"},
+        "stopping": {"type": "integer", "description": "--status: 中断を求めた後、まだ止まっていない ndf run の数"},
+        "cycle": {"type": "integer", "description": "--status: 最後の周の回"},
+        "runner": {"type": ["object", "null"], "description": "--status: 計画を回しているプロセス（pid・pid_start・host）。無ければ null"},
+        "usd": {"type": "number", "description": "--status: 判断の AI の費用の合計（USD）"},
+        "wishes": {"type": "array", "description": "--status: 次の判断で反映する人の要望"},
+        "judgments": {"type": "array", "description": "--status: 直近の判断（理由・測った値・回答・実行の失敗）。すべての判断は DBOS のステップの出力に残る"},
+        "sent_to": {"type": "string", "description": "--ask: 要望を送った周の実行の ID"}
+      }
+    },
+    "items": {
+      "type": "array",
+      "description": "--status: 計画にある Issue。tmux で動かし始めたとき（--detach）はそのセッション",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {"enum": ["issue", "session"]},
+          "name": {"type": "string", "description": "Issue の番号（#<番号>）かセッションの名前"},
+          "repo": {"type": "string", "description": "リポジトリのメインディレクトリ"},
+          "result": {"type": "string", "enum": ["running", "queued", "stuck", "asking", "started"], "description": "流している・待ち行列にある・止まって判断を待つ・人に問うている・tmux で動かし始めた"},
+          "reason": {"type": ["string", "null"], "description": "停止理由か、人に問うている内容"},
+          "server": {"type": "string"},
+          "session": {"type": "string"},
+          "attach": {"type": "string", "description": "セッションにつなぐコマンド"}
+        }
+      }
+    }
+  }
+}

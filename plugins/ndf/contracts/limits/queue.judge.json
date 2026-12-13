@@ -1,0 +1,7 @@
+{
+  "summary": "ndf queue が状況を集めて AI に判断させる 1 回の呼び出しの上限の秒（#5880）",
+  "seconds": 1800,
+  "read_by": [
+    "ndf.domains.queue.world"
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schemas/io/queue.args.schema.json",
+  "title": "ndf queue の引数",
+  "description": "ndf queue が受ける引数。キーは引数の名前（オプションは -- の名前、位置引数は名前）。規約の生成が作り、手で直さない",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "--concurrency": {
+          "type": "integer",
+          "description": "マシン全体で同時に流す ndf run の数。省けば ndf run の工程の定義の concurrency"
+        },
+        "--account": {
+          "type": "string",
+          "description": "判断の AI を起動する中継の登録済みアカウント。省けば起動ごとに登録簿から選ぶ"
+        },
+        "--detach": {
+          "type": "boolean",
+          "description": "会話と分離した tmux のセッションの中で動かし、すぐに戻る"
+        },
+        "--detached": {
+          "type": "string"
+        },
+        "--status": {
+          "type": "boolean",
+          "description": "何も進めず、計画の状態を出す"
+        },
+        "--ask": {
+          "type": "string",
+          "description": "人の要望を送る。次の判断で反映する"
+        },
+        "--pause": {
+          "type": "boolean",
+          "description": "中断する。流している ndf run は工程の境目で止まる"
+        },
+        "--resume": {
+          "type": "boolean",
+          "description": "中断した所から続ける"
+        },
+        "--within": {
+          "type": "number",
+          "description": "--pause の時間の上限。過ぎたら今の工程を捨てて止める"
+        }
+      }
+    }
+  ]
+}

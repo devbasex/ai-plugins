@@ -1,0 +1,175 @@
+"""サブコマンド `ndf queue`: マシンに 1 本の終わらない並行開発計画を保ち、状況を測って判断し、`ndf run` を流し続ける（#5880）。
+
+    ndf queue [--concurrency <数>] [--account <名前>] [--detach]   # 打った所のリポジトリを計画に加え、計画を回し続ける
+    ndf queue --status                                            # 計画の状態を結果 JSON で出す（何も進めない）
+    ndf queue --ask "<要望>"                                       # 人の要望を送る（例「#123 を先に」「#45 はやらない」）
+    ndf queue --pause [--within <秒>]                              # 中断する。流している ndf run は工程の境目で止まる
+    ndf queue --resume [--detach]                                 # 中断した所から続ける（マシンの再起動の後も同じ）
+
+計画の SSOT は耐久ワークフロー（DBOS）の記録で、状態の保存先の `queue/` に 1 つ置く（マシンごとに 1 本。`plan`）。
+計画を回すプロセスはマシンに 1 つで、番号を `runner.json` に残す。別のプロセスが回していれば始めずに止まる。
+起点（`.ndf/release.json` の `queue`。`trigger`）に当たったときだけ AI に判断させ、Issue を閉じる・まとめる・追記する・
+待ち行列を並べ替える・バージョンを出すをスクリプトが行い、スロットが空くたびに待ち行列の先頭から `ndf run` を流す。
+`--detach` は `ndf run --detach` と同じく、専用の tmux のサーバーの中で動かしてすぐに戻る。
+要望・中断・再開は回っている周へ DBOS のメッセージで届け、休んでいる計画を進める。
+`--pause` の間は新しい判断と新しい `ndf run` を始めず、流している `ndf run` には工程の境目で止まる求めを書く。
+`--within` の秒を過ぎたら、今の工程を捨てて止める（再開でその工程からやり直す）。状態の `metrics.state` は
+`running`・`pausing`（止まるのを待つ Issue の数は `metrics.stopping`）・`paused` のどれか。
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib
+import json
+import os
+import socket
+import time
+from pathlib import Path
+from typing import Any, Optional
+
+from ndf import cli
+from ndf.contracts import result
+from ndf.core import places
+from ndf.core.plan.files import write_json
+from ndf.domains.queue import plan
+from ndf.domains.relay import account_registry
+from ndf.domains.run import detach, flow, record, report
+
+TOOL = cli.tool_of(__name__)
+RUNNER = "runner.json"
+# 状態の形のバージョン。項目を消すか意味を変えるときに上げ、足すだけなら上げない
+STATE_FORMAT = 1
+
+
+def _parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog=f"ndf {TOOL}", description="マシンに 1 本の並行開発計画を保ち、判断して ndf run を流し続ける")
+    p.add_argument("--concurrency", type=int, help="マシン全体で同時に流す ndf run の数。省けば ndf run の工程の定義の concurrency")
+    p.add_argument("--account", metavar="名前", help="判断の AI を起動する中継の登録済みアカウント。省けば起動ごとに登録簿から選ぶ")
+    p.add_argument("--detach", action="store_true", help="会話と分離した tmux のセッションの中で動かし、すぐに戻る")
+    p.add_argument("--detached", metavar="マーカー", help=argparse.SUPPRESS)
+    one = p.add_mutually_exclusive_group()
+    one.add_argument("--status", action="store_true", help="何も進めず、計画の状態を出す")
+    one.add_argument("--ask", metavar="要望", help="人の要望を送る。次の判断で反映する")
+    one.add_argument("--pause", action="store_true", help="中断する。流している ndf run は工程の境目で止まる")
+    one.add_argument("--resume", action="store_true", help="中断した所から続ける")
+    p.add_argument("--within", type=float, metavar="秒", help="--pause の時間の上限。過ぎたら今の工程を捨てて止める")
+    return p
+
+
+def _live_runner(folder: Path) -> Optional[dict[str, Any]]:
+    """計画を回している、このプロセスでない動いているプロセスの記録。無ければ None。"""
+    try:
+        got = json.loads((folder / RUNNER).read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # noqa: NDF401 ファイル: 無い・書きかけの記録は、回しているプロセスが無いとみなす
+        return None
+    if not isinstance(got, dict) or got.get("pid") == os.getpid():
+        return None
+    if got.get("host") != socket.gethostname():
+        return got
+    return got if account_registry.proc_start(got["pid"]) == got.get("pid_start") else None
+
+
+def _show_state(folder: Path) -> int:
+    found = plan.last_cycle(folder)
+    state = found.data if found is not None and found.data else plan.initial()
+    items: list[dict[str, Any]] = []
+    stopping = 0
+    for main, entry in state["repos"].items():
+        records = {d["issue"]: d for d in report.issue_records(places.resolve("ndf-run", Path(main)), entry["running"])}
+        stopping += sum(1 for n in entry["running"] if n in records and report.busy_elsewhere(records[n]))
+        rows = [("running", n, None) for n in entry["running"]] + [("queued", n, None) for n in entry["queue"]]
+        rows += [("stuck", s["issue"], s["reason"]) for s in entry["stuck"]] + [
+            ("asking", a["issue"], a["question"]) for a in entry["asks"]
+        ]
+        items += [{"kind": "issue", "name": f"#{n}", "repo": main, "result": kind, "reason": why} for kind, n, why in rows]
+    pause = plan.paused(folder)
+    phase = "running" if pause is None else "pausing" if stopping else "paused"
+    metrics = {
+        "status_version": STATE_FORMAT,
+        "state": phase,
+        "stopping": stopping if pause is not None else 0,
+        "cycle": state["cycle"],
+        "runner": _live_runner(folder),
+        "usd": state["usd"],
+        "wishes": state["wishes"],
+        "judgments": state["judgments"],
+    }
+    summary = f"計画の状態は {phase}。{len(items)} 件の Issue が計画にある"
+    return result.emit(result.result(TOOL, result.OK, summary, items=items, metrics=metrics))
+
+
+def _send_wish(folder: Path, main: Path, text: str) -> int:
+    sent = plan.send_message(folder, {"kind": "request", "repo": str(main), "text": text, "at": record.now()})
+    if sent is None:
+        return result.emit(result.stopped(TOOL, "precondition", "回っている計画が無い。ndf queue で計画を回してから送る"))
+    return result.emit(result.result(TOOL, result.OK, f"要望を {sent} へ送った。次の判断で反映する", metrics={"sent_to": sent}))
+
+
+def _request_pause(folder: Path, within: Optional[float]) -> int:
+    write_json(folder / plan.PAUSE, {"at": time.time(), "until": None if within is None else time.time() + within})
+    sent = plan.send_message(folder, {"kind": "pause"}, tries=1)
+    note = "" if sent is not None else "（回っている計画が無いので、次に回したときから効く）"
+    return result.emit(result.result(TOOL, result.OK, f"中断を求めた{note}。止まりは ndf queue --status の metrics.state で読める"))
+
+
+def _serve(args: argparse.Namespace, folder: Path, main: Path) -> int:
+    """計画を回し続ける。別のプロセスが回していれば、再開なら伝えるだけ、ほかは始めずに止まる。"""
+    other = _live_runner(folder)
+    if other is not None:
+        if args.resume:
+            plan.send_message(folder, {"kind": "resume"}, tries=1)
+            return result.emit(result.result(TOOL, result.OK, f"再開した（計画は pid {other['pid']} が回している）"))
+        return result.emit(
+            result.stopped(TOOL, "precondition", f"別のプロセス（pid {other['pid']}・{other.get('host')}）が計画を回している")
+        )
+    pid = os.getpid()
+    write_json(folder / RUNNER, {"pid": pid, "pid_start": account_registry.proc_start(pid), "host": socket.gethostname()})
+    # 外の口（GitHub・AI の依存）は、状態を読むだけの口では読まない
+    world = importlib.import_module("ndf.domains.queue.world").World(
+        args.concurrency or flow.load("prototype")["concurrency"], args.account
+    )
+    try:
+        while True:
+            plan.turn(folder, world, [str(main)])
+    finally:
+        (folder / RUNNER).unlink(missing_ok=True)
+
+
+def _start_in_tmux(args: argparse.Namespace, argv: list[str], folder: Path, main: Path) -> int:
+    missing = detach.tmux_missing(os.environ)
+    if missing is not None:
+        return result.emit(result.deps_missing(TOOL, missing))
+    if _live_runner(folder) is not None:
+        return _serve(args, folder, main)  # 回っている計画へ再開を伝えるか、止まりを返す
+    rest = [a for a in argv if a not in ("--detach", "--resume")]
+    got = detach.start_detached(rest, [], main, folder, os.environ, sub=TOOL)
+    if got.session is None:
+        return result.emit(result.stopped(TOOL, "precondition", got.detail))
+    items = [{"kind": "session", "name": got.session.name, "result": "started", **got.session.fields()}]
+    return result.emit(result.result(TOOL, result.OK, got.detail, items=items))
+
+
+def main(argv: list[str]) -> int:
+    try:
+        return _dispatch(argv)
+    finally:
+        record.stop_dbos()
+
+
+def _dispatch(argv: list[str]) -> int:
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if args.within is not None and not args.pause:
+        parser.error("--within は --pause と一緒に渡す")
+    main_dir = places.main_dir(Path.cwd())
+    folder = places.prepare("ndf-queue", main_dir)
+    if args.status:
+        return _show_state(folder)
+    if args.ask is not None:
+        return _send_wish(folder, main_dir, args.ask)
+    if args.pause:
+        return _request_pause(folder, args.within)
+    if args.resume:
+        (folder / plan.PAUSE).unlink(missing_ok=True)
+    return _start_in_tmux(args, argv, folder, main_dir) if args.detach else _serve(args, folder, main_dir)

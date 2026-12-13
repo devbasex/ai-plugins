@@ -17,7 +17,7 @@
   "rows": [
     {"id": "project", "location": "ndf", "path": "project.json", "kind": "ndf_settings", "tracked": true, "writer": "人と解析（M7）", "ends": "kept", "keys": ["phase", "test", "ci", "issues", "materials", "docs", "analysis", "workflow", "branch_strategy", "toolchain", "budget"], "main_keys": ["branch_strategy"]},
     {"id": "project-analysis", "location": "analysis", "path": "project.json", "kind": "record", "tracked": false, "writer": "解析（M7）", "ends": "replaced", "keys": ["analyzer", "inputs", "branches", "written_digest", "pending"]},
-    {"id": "release", "location": "ndf", "path": "release.json", "kind": "ndf_settings", "tracked": true, "writer": "人", "ends": "kept", "keys": ["steps", "undistributed", "bump_undistributed", "debt"]},
+    {"id": "release", "location": "ndf", "path": "release.json", "kind": "ndf_settings", "tracked": true, "writer": "人", "ends": "kept", "keys": ["steps", "undistributed", "bump_undistributed", "debt", "queue"]},
     {"id": "worktree", "location": "ndf", "path": "worktree.json", "kind": "ndf_settings", "tracked": true, "writer": "人", "ends": "kept", "keys": ["remote", "guard", "follow_branch", "disk", "deps", "localenv", "testenv"], "main_keys": ["remote", "guard", "follow_branch", "disk", "deps", "localenv", "testenv"]},
     {"id": "worktree-local", "location": "ndf-main", "path": "worktree.local.json", "kind": "ndf_settings", "tracked": false, "writer": "人（各自の機械の値。worktree.json のキーを上書きする）", "ends": "kept", "keys": ["follow_branch", "localenv", "testenv"]},
     {"id": "glossary", "location": "ndf", "path": "glossary.json", "kind": "ndf_settings", "tracked": true, "writer": "人", "ends": "kept", "keys": ["format", "source", "document", "document_dir", "max_lines", "check"]},
@@ -75,6 +75,9 @@
     {"id": "relay-hub-log", "location": "relay-hub", "path": "hub-log.jsonl", "kind": "record", "tracked": false, "writer": "中継のリレーハブ（M3）", "ends": "cleanup"},
     {"id": "plan-progress", "location": "ndf-tmp", "path": "<sprint>/<n>-<plan>-state/progress.jsonl", "kind": "record", "tracked": false, "writer": "プランの実行（ndf plan）", "ends": "cleanup", "reader": "service", "fields": ["step", "attention"]},
     {"id": "run-record", "location": "ndf-run", "path": "dbos.sqlite", "kind": "record", "tracked": false, "writer": "ndf run（RN1。Issue ごとの耐久ワークフローの記録。#5858）", "ends": "kept"},
+    {"id": "queue-record", "location": "ndf-queue", "path": "dbos.sqlite", "kind": "record", "tracked": false, "writer": "ndf queue（RN2。マシンに 1 本の並行開発計画の判断と起動の耐久ワークフローの記録。#5880）", "ends": "kept"},
+    {"id": "queue-runner", "location": "ndf-queue", "path": "runner.json", "kind": "exchange", "tracked": false, "writer": "ndf queue（RN2。計画を回しているプロセスの番号・開始時刻・ホスト名。#5880）", "ends": "run"},
+    {"id": "queue-pause", "location": "ndf-queue", "path": "pause.json", "kind": "exchange", "tracked": false, "writer": "ndf queue --pause（RN2。中断の指示と時間の上限。--resume が消す。#5880）", "ends": "run"},
     {"id": "loop-record", "location": "ndf-loop", "path": "<loop>/loop.json", "kind": "record", "tracked": false, "writer": "開発ループとスプリント（M1）", "ends": "cleanup", "reader": "service"},
     {"id": "close-release-state", "location": "ndf-closing", "path": "pr<pr>-<key>.json", "kind": "record", "tracked": false, "writer": "スプリントを閉じる工程（records close-release。<pr> は記録の PR、<key> は値と単位の SHA-256 の先頭 12 桁）", "ends": "run"},
     {"id": "ask-journal", "location": "mvv-state", "path": "ask.jsonl", "kind": "record", "tracked": false, "writer": "人への質問の守り（M3a）", "ends": "kept", "reader": "service"},
