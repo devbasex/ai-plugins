@@ -1,0 +1,68 @@
+"""`ndf run` の PR の宛て先（`<remote>/<base>`）と、そこにコミットされた `.ndf/project.json` の設定（#5853）。
+
+フェーズとブランチ戦略は、メインディレクトリの worktree でなく、取得した宛て先のブランチの設定から読む。
+メインディレクトリが宛て先と違うブランチを開いていても、宛て先へマージした設定を効かせるためである。
+宛て先（`base`）を決める最初の 1 回だけは、メインディレクトリの設定（無ければリモートの既定ブランチ）から読み、記録の `remote`・`base` に残す。
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+from typing import Any, Optional
+
+from ndf.adapters.git import Git
+from ndf.core import branch_strategy, places
+from ndf.domains.run.flow import Job
+from ndf.domains.run.outside import Failed
+
+# 同じリポジトリの取得と worktree の増減は、同時に打つと Git のロックで落ちるので 1 つずつ行う
+SHARED = threading.Lock()
+
+
+def _main_config(job: Job) -> dict[str, Any]:
+    path = places.file_path("project", job.main)
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+
+def _base_of(job: Job, git: Git, remote: str) -> str:
+    """作業ブランチの分岐元・PR の宛て先・マージの前に作業ブランチへマージするブランチ。メインディレクトリのブランチ戦略の設定の `branches.base`、設定が無ければリモートの既定ブランチ。"""
+    if branch_strategy.SECTION in _main_config(job):
+        try:
+            return branch_strategy.load(job.main).base
+        except branch_strategy.StrategyError as exc:
+            raise Failed(f"{branch_strategy.SECTION} の設定が壊れている: {exc}") from exc
+    base = git.remote_default_branch(remote)
+    if base is None:
+        raise Failed(f"{remote} の既定ブランチが分からない")
+    return base
+
+
+def ref(job: Job) -> str:
+    """宛て先の ref（`<remote>/<base>`）。記録に `base` が無ければ決めて取得し、記録の `remote`・`base` に残す。"""
+    if "base" not in job.data:
+        git = Git(job.main)
+        remote = git.remote()
+        with SHARED:
+            base = _base_of(job, git, remote)
+            git.fetch_branch_or_raise(remote, base)
+        job.save(remote=remote, base=base)
+    return f"{job.data['remote']}/{job.data['base']}"
+
+
+def project(job: Job) -> dict[str, Any]:
+    """宛て先のブランチの `.ndf/project.json` の中身。無ければ空。"""
+    done = Git(job.main).attempt("show", f"{ref(job)}:{branch_strategy.PROJECT}")
+    return json.loads(done.stdout) if done.returncode == 0 else {}
+
+
+def base_phase(job: Job) -> Optional[str]:
+    """宛て先のブランチの設定のフェーズ（`phase`）。無ければ None。"""
+    return branch_strategy.project_phase(project(job))
+
+
+def base_strategy(job: Job) -> Optional[branch_strategy.Strategy]:
+    """宛て先のブランチのブランチ戦略の設定。セクションが無ければ None。"""
+    if branch_strategy.SECTION not in project(job):
+        return None
+    return branch_strategy.load_at_ref(job.main, ref(job))

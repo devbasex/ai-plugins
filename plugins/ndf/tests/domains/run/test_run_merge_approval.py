@@ -13,7 +13,8 @@ from ndf.domains.run import flow, steps
 from ndf.domains.run.outside import Behind
 
 from .conftest import git
-from .test_run import Fake, VerifyFake, _with_phase, _with_verify, approved_at, drive_standard, run_with_mode
+from .test_run import Fake, _with_phase, approved_at, run_with_mode
+from .test_run_verify import VerifyFake, _with_verify, drive_standard
 
 LIGHT = {"title": "文言を直す", "body": "画面の文言だけを変える"}
 
@@ -94,12 +95,12 @@ def test_初期開発とフェーズの無いリポジトリでは止まらな�
 
 
 def test_本番でない開発のブランチへのマージでは止まらない(repo: Path) -> None:
+    outside = _light(repo, "production")
     project = json.loads((repo / ".ndf/project.json").read_text())
     project["branch_strategy"] = section("web-develop")  # branches.base が develop、本番は main
     (repo / ".ndf/project.json").write_text(json.dumps(project))
     git(repo, "commit", "-qam", "develop の始め")
     git(repo, "push", "-q", "origin", "HEAD:refs/heads/develop")
-    outside = _light(repo, "production")
     data = run_with_mode(repo, outside)
     assert (data["status"], data["base"]) == ("done", "develop")
     assert "approval" not in data

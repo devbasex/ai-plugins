@@ -11,15 +11,14 @@
 from __future__ import annotations
 
 import json
-import threading
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Optional
 
 from ndf.adapters.git import MERGE_HEAD, Git
 from ndf.adapters.github_pulls import pull_url
-from ndf.core import branch_strategy, json_pointer, places, uv_share
-from ndf.domains.run import compose, gate, order, reviews, room
+from ndf.core import json_pointer, places, uv_share
+from ndf.domains.run import compose, destination, gate, order, reviews, room
 from ndf.domains.run.docs import design_chapters, docs
 from ndf.domains.run.flow import Action, Job, Rejected, Unapproved, Waiting, definition_file
 from ndf.domains.run.outside import Answer, Behind, Conflict, Failed
@@ -29,8 +28,8 @@ from ndf.testing.scoped import SCOPE_KEY
 
 # 検査とテストの設定の位置
 SUITES = "/test/suites"
-# 同じリポジトリの取得と worktree の増減は、同時に打つと Git のロックで落ちるので 1 つずつ行う
-_SHARED = threading.Lock()
+# 同じリポジトリの取得と worktree の増減は 1 つずつ行う（宛て先を決める取得と同じロック）
+_SHARED = destination.SHARED
 
 
 def _config_in(tree: Path) -> dict[str, Any]:
@@ -44,36 +43,15 @@ def check_commands(project: Mapping[str, Any]) -> list[str]:
     return [*lint, *(command for _, command in means.decide(project).suites)]
 
 
-def _declared_strategy(job: Job) -> Optional[branch_strategy.Strategy]:
-    """メインディレクトリのブランチ戦略の設定。セクションが無ければ None、壊れていれば `Failed`。"""
-    if branch_strategy.SECTION not in _config_in(job.main):
-        return None
-    try:
-        return branch_strategy.load(job.main)
-    except branch_strategy.StrategyError as exc:
-        raise Failed(f"{branch_strategy.SECTION} の設定が壊れている: {exc}") from exc
-
-
 def _declared_commit(job: Job) -> Optional[str]:
-    """PR をマージする方式。ブランチ戦略の設定の `merge.commit`、設定が無ければ None（基底のブランチで許された方式から選ぶ）。"""
-    strategy = _declared_strategy(job)
+    """PR をマージする方式。宛て先のブランチのブランチ戦略の設定の `merge.commit`、設定が無ければ None（基底のブランチで許された方式から選ぶ）。"""
+    strategy = destination.base_strategy(job)
     return strategy.merge_commit if strategy is not None else None
-
-
-def _base_of(job: Job, git: Git, remote: str) -> str:
-    """作業ブランチの分岐元・PR の宛て先・マージの前に作業ブランチへマージするブランチ。ブランチ戦略の設定の `branches.base`、設定が無ければリモートの既定ブランチ。"""
-    strategy = _declared_strategy(job)
-    if strategy is not None:
-        return strategy.base
-    base = git.remote_default_branch(remote)
-    if base is None:
-        raise Failed(f"{remote} の既定ブランチが分からない")
-    return base
 
 
 def choose_mode(job: Job, step: Mapping[str, Any]) -> str:
     """工程の定義の名前。初期開発のフェーズなら `step` の `initial`、ほかは Issue と変える見込みのファイルから AI が選ぶ。"""
-    if branch_strategy.repo_phase(job.main) == "initial":
+    if destination.base_phase(job) == "initial":
         job.save(mode_reason="フェーズが初期開発")
         return step["initial"]
     picked = job.outside.pick_mode(job.prompt(step), job.main, step, definition_file(step["schema"]))
@@ -84,17 +62,17 @@ def choose_mode(job: Job, step: Mapping[str, Any]) -> str:
 
 def prepare(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     git, branch = Git(job.main), f"run/{job.number}"
-    remote = git.remote()
     tree = places.resolve("worktrees", job.main) / branch
+    destination.ref(job)
+    remote, base = job.data["remote"], job.data["base"]
     with _SHARED:
-        base = _base_of(job, git, remote)
         git.fetch_branch_or_raise(remote, base)
         created = not tree.exists()
         if created:
             for note in room.ensure_room(job, [tree.parent, job.path.parent]):
                 job.say(note)
             git.run("worktree", "add", "--no-track", "-B", branch, str(tree), f"{remote}/{base}")
-    job.save(remote=remote, branch=branch, base=base, worktree=str(tree))
+    job.save(branch=branch, worktree=str(tree))
     if created:
         shared = uv_share.sync_venv(tree)
         if shared.warning() is not None:
@@ -185,7 +163,7 @@ def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
     """運用中のフェーズで本番ブランチへマージする前に、承認を待つ。承認した先頭（記録の `merge_approved_head`）がそのままなら、もう一度は求めない。
 
     回答の後に作業ブランチの先頭が、止まったときに見せた先頭（記録の `approval.head`）から進んでいれば、承認にせず、もう一度承認を求める。"""
-    if not gate.guarded(job.main) or job.data["base"] != _production_of(job):
+    if not gate.guarded(destination.base_phase(job)) or job.data["base"] != _production_of(job):
         return
     head = Git(job.tree).rev_parse("HEAD")
     if job.data.get("merge_approved_head") == head:
@@ -206,16 +184,14 @@ def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
 
 def _production_of(job: Job) -> str:
     """本番ブランチ。ブランチ戦略の設定が無ければ、開発のブランチ（リモートの既定ブランチ）がそのまま本番へ届く。"""
-    if branch_strategy.SECTION not in _config_in(job.main):
-        return str(job.data["base"])
-    return branch_strategy.load(job.main).production
+    found = destination.base_strategy(job)
+    return str(job.data["base"]) if found is None else found.production
 
 
 def _verify_targets(job: Job) -> list[str]:
     """設定の検証ブランチの名前。ブランチ戦略の設定が無ければ空。"""
-    if branch_strategy.SECTION not in _config_in(job.main):
-        return []
-    return [t["branch"] for t in branch_strategy.load(job.main).verify_branches]
+    found = destination.base_strategy(job)
+    return [] if found is None else [t["branch"] for t in found.verify_branches]
 
 
 def _hold_to_approved(job: Job, head: str) -> None:
@@ -271,9 +247,9 @@ def verify(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """ブランチ戦略の設定の検証ブランチ（`branches.verify`）ごとに、作業ブランチのコミットを cherry-pick した PR を出してマージし、デプロイを待つ。
 
     進みは記録の `verify`（検証ブランチ → `pr`・`merged`・`deploy`）に残し、もう一度実行すると終わった所を飛ばす。設定が無ければ何もしない。"""
-    if branch_strategy.SECTION not in _config_in(job.main):
+    strategy = destination.base_strategy(job)
+    if strategy is None:
         return
-    strategy = branch_strategy.load(job.main)
     done: dict[str, dict[str, Any]] = job.data.setdefault("verify", {})
     for target in strategy.verify_branches:
         name = target["branch"]

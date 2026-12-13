@@ -11,7 +11,7 @@ from typing import Any, Optional
 
 from ndf.adapters.git import Git
 from ndf.adapters.secret_lines import redact
-from ndf.core import branch_strategy
+from ndf.domains.run import destination
 from ndf.domains.run.flow import Job, definition_file
 from ndf.domains.run.outside import Failed, Review
 
@@ -89,7 +89,7 @@ def review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     job.save(review_done=True)
     if not must:
         return
-    if branch_strategy.repo_phase(job.main) == "initial":
+    if destination.base_phase(job) == "initial":
         job.say(f"{rounds} 回レビューしても直すべき指摘が {len(must)} 件残った → PR に残して進む")
         return
     raise Failed(f"{rounds} 回レビューしても直すべき指摘が {len(must)} 件残った。直すか、もう一度実行して PR に残して進める:\n{text}")
