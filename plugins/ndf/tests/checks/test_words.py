@@ -69,9 +69,20 @@ def test_standalone_words_hit_only_outside_kanji(plugin, rules):
     assert "単独の出現" in found[0].detail
 
 
-def test_first_term_wins_for_a_word_listed_twice():
-    glossary = {"terms": [{"term": "A", "deprecated": ["旧"]}, {"term": "B", "deprecated": ["旧"]}]}
-    assert words._words_from({"check": {}}, glossary) == {"旧": "廃止した語。「A」と書く"}
+def test_issue_3787_a_word_listed_by_several_terms_names_every_term():
+    glossary = {
+        "terms": [
+            {"term": "甲", "deprecated": ["旧い語"]},
+            {"term": "乙", "deprecated": ["旧い語"], "deprecated_standalone": ["旧る"]},
+            {"term": "丙", "deprecated": ["旧い語"], "deprecated_standalone": ["旧る"]},
+            {"term": "新", "deprecated": ["旧"]},
+        ]
+    }
+    assert words._words_from({"check": {}}, glossary) == {
+        "旧い語": "廃止した語。意味に合わせて「甲」「乙」「丙」のどれかで書く",
+        "旧": "廃止した語。「新」と書く",
+    }
+    assert words._standalone_from(glossary) == {"旧る": "廃止した語（単独の出現）。意味に合わせて「乙」「丙」のどれかで書く"}
 
 
 def test_standalone_condition_applies_before_the_script_rules():
