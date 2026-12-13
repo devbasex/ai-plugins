@@ -6,7 +6,7 @@
 
 | キー | 意味 | 既定 |
 | --- | --- | --- |
-| `steps` | リリースの段階で流すコマンド（`name`・`stage`・`command`・`writes`・`timeout_seconds`）。`command` の `{version}` は出すバージョンに置き換える | 無し |
+| `steps` | リリースの段階で流すコマンド（`name`・`stage`・`command`・`writes`・`timeout_seconds`）。`command` の `{version}` は出すバージョンに置き換える。段階 `report` は標準出力を版上げの PR の本文に載せる | 無し |
 | `undistributed` | リリース対象に関わらないファイルの形（バージョンの単位の根からの gitignore の形）。テストのファイルの表から作る既定（`changes_decide.default_undistributed`）へ足す | 無し（既定だけ） |
 | `bump_undistributed` | リリース対象に関わらない変化だけのプラグインもバージョンを上げるか（#2217） | 偽 |
 
@@ -73,6 +73,10 @@ class NdfSettings:
 
     def for_stage(self, stage: str) -> list[Step]:
         return [s for s in self.steps if s.stage == stage]
+
+    def reports(self) -> list[Step]:
+        """標準出力を版上げの PR の本文に載せる手順（段階 `report`。#5782）。"""
+        return self.for_stage("report")
 
 
 def path_of(root: Path) -> Path:
@@ -168,12 +172,28 @@ def step_env(environ: Mapping[str, str]) -> dict[str, str]:
     return {k: v for k, v in environ.items() if k not in github_mod.TOKEN_ENV and not k.startswith(_GIT_CONFIG_ENV)}
 
 
-def run_step(root: Path, step: Step, version: str) -> None:
-    """設定の手順を 1 つ流す（認証の値を消した環境で）。失敗は `StepFailed`（標準エラーの末尾を添える）。"""
+def _launch(root: Path, step: Step, version: str) -> subprocess.CompletedProcess[str]:
+    """設定の手順を 1 つ流す（認証の値を消した環境で）。起動できない・時間切れは `StepFailed`。"""
     argv = [part.replace(VERSION_PLACEHOLDER, version) for part in step.command]
     try:
-        done = subprocess.run(argv, cwd=root, capture_output=True, text=True, timeout=step.timeout, check=False, env=step_env(os.environ))
+        return subprocess.run(argv, cwd=root, capture_output=True, text=True, timeout=step.timeout, check=False, env=step_env(os.environ))
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise StepFailed(f"手順 {step.name} を流せない: {exc}") from None
+
+
+def run_step(root: Path, step: Step, version: str) -> None:
+    """設定の手順を 1 つ流す。失敗は `StepFailed`（標準エラーの末尾を添える）。"""
+    done = _launch(root, step, version)
     if done.returncode != 0:
         raise StepFailed(f"手順 {step.name} が終了コード {done.returncode} で失敗: {done.stderr.strip()[-500:]}")
+
+
+def report_text(root: Path, step: Step, version: str) -> str:
+    """段階 `report` の手順を流し、標準出力を返す。失敗しても止めず、失敗したことを書いた文を返す（#5782）。"""
+    try:
+        done = _launch(root, step, version)
+    except StepFailed as exc:
+        return str(exc)
+    if done.returncode != 0:
+        return f"手順 {step.name} が終了コード {done.returncode} で失敗した: {done.stderr.strip()[-500:]}"
+    return done.stdout.strip()

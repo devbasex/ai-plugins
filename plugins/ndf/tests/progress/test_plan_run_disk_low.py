@@ -63,7 +63,7 @@ def test_a_launch_waiting_for_disk_is_not_a_failure_and_opens_one_disk_low_repor
 
 
 def test_the_report_is_closed_once_the_launch_after_the_wait_starts():
-    """空きが戻り、待たせた起動を打ち直して起動できたら、人が手で直さなくても `disk_low` を閉じる（受け入れ条件 13）。"""
+    """空きが戻り、待たせた起動をもう一度実行して起動できたら、人が手で直さなくても `disk_low` を閉じる（受け入れ条件 13）。"""
     reported = [run_decide.DISK_LOW]
     act, state = _step(RunState(), Done(Observe(), _snap(wakeable=[("a", "r1")], reported=reported)))
     assert act == Launch("a", "r1")

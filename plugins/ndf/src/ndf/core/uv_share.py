@@ -25,11 +25,11 @@ from ndf.contracts import limits
 from ndf.core import disk_space, places
 
 PREPARED, SKIPPED, FAILED = "prepared", "skipped", "failed"
-TAIL_LINES = 20
+# 失敗の理由に載せる uv sync の標準エラーの末尾の行数
+ERROR_TAIL = 20
 SHARE_LIMITS = "worktree.uv-share"
-CACHE_PLACE = "uv-cache"
 
-Run = Callable[..., "subprocess.CompletedProcess[str]"]
+Run = Callable[..., subprocess.CompletedProcess[str]]
 
 
 @dataclass(frozen=True)
@@ -73,7 +73,7 @@ def choose_cache(worktree: Path, run: Run) -> tuple[Optional[Path], bool, str]:
     if default is not None and _dev(default) == want:
         return default, False, ""
     try:
-        own = places.prepare(CACHE_PLACE, worktree)
+        own = places.prepare("uv-cache", worktree)
     except (places.PlaceError, OSError) as exc:
         return None, False, f"NDF の uv のキャッシュを用意できない: {exc}"
     if _dev(own) == want:
@@ -81,11 +81,7 @@ def choose_cache(worktree: Path, run: Run) -> tuple[Optional[Path], bool, str]:
     return None, False, f"uv のキャッシュ（{default}・{own}）が worktree と別のファイルシステムにあり、リンクできない"
 
 
-def _tail(text: str) -> str:
-    return "\n".join(text.strip().splitlines()[-TAIL_LINES:])
-
-
-def share(worktree: Path, run: Run = subprocess.run) -> Shared:
+def sync_venv(worktree: Path, run: Run = subprocess.run) -> Shared:
     """worktree の根で `uv sync --frozen <設定の引数>` を、同じファイルシステムのキャッシュで打つ。"""
     if not (worktree / "uv.lock").is_file():
         return Shared(worktree, SKIPPED, "uv.lock が無い", quiet=True)
@@ -111,12 +107,17 @@ def share(worktree: Path, run: Run = subprocess.run) -> Shared:
             check=False,
             timeout=limits.seconds(SHARE_LIMITS),
         )
-        failed = None if done.returncode == 0 else f"uv sync が {done.returncode} で終わった: {_tail(done.stderr)}"
+        failed = None if done.returncode == 0 else f"uv sync が {done.returncode} で終わった: {_error_tail(done.stderr)}"
     except subprocess.TimeoutExpired:
-        failed = f"uv sync が {limits.seconds(SHARE_LIMITS):g} 秒で終わらない"
+        failed = f"uv sync が上限の {limits.seconds(SHARE_LIMITS):g} 秒を過ぎても終わらない"
     except OSError as exc:
         failed = f"uv sync を起動できない: {exc}"
     if failed is not None:
         shutil.rmtree(worktree / ".venv", ignore_errors=True)
         return Shared(worktree, FAILED, failed, cache)
     return Shared(worktree, PREPARED, f"uv のキャッシュ {cache} から .venv を作った", cache)
+
+
+def _error_tail(text: str) -> str:
+    """標準エラーの末尾の `ERROR_TAIL` 行。"""
+    return "\n".join(text.strip().splitlines()[-ERROR_TAIL:])

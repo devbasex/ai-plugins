@@ -37,6 +37,7 @@ from typing import Any, Optional
 from ndf.adapters.git import Git, mask_urls, tracking_refspec
 from ndf.core import disk_space, places, tracker, uv_share
 from ndf.domains.worktree import ndf_settings, repo, setup
+from ndf.progress import store
 
 
 class CreateError(Exception):
@@ -201,7 +202,7 @@ def create(
     else:
         g.run("worktree", "add", "-q", "--no-track", "-b", branch, str(target), ref)
         start_ref, new_branch = ref, True
-    shared = uv_share.share(target)
+    shared = uv_share.sync_venv(target)
     warnings += [w for w in (shared.warning(),) if w is not None]
     return Created(target, branch, base, start_ref, new_branch, warnings, snap, tuple(disks), shared.item())
 
@@ -210,12 +211,13 @@ def _check_disk(main_dir: Path, target: Path) -> tuple[list[dict[str, Any]], lis
     """worktree の保存先とステートマシンの DB の保存先の空きを確かめ、`items` と警告を返す。下回れば `CreateError`（infra_wait）、
     下限の設定が正しくなければ `CreateError`（invalid）。"""
     try:
-        checked = disk_space.check([target.parent, disk_space.store_dir(main_dir)], main_dir)
+        checked = db = disk_space.db_dir(store.default_url(places.resolve(places.STATE, main_dir)))
+        checked = disk_space.check([target.parent, db], main_dir)
     except disk_space.FloorInvalid as exc:
         raise CreateError("invalid", f"ディスクの空きの下限の設定が正しくないので worktree を作らない: {exc}") from exc
     except places.PlaceError as exc:
         raise CreateError(exc.kind, str(exc)) from exc
-    found = disk_space.items(checked)
+    found = disk_space.disk_items(checked)
     if checked.low:
-        raise CreateError("infra_wait", disk_space.summary(checked.low, f"worktree {target} を作らない"), found)
+        raise CreateError("infra_wait", disk_space.stop_reason(checked.low, f"worktree {target} を作らない"), found)
     return found, disk_space.unreadable_lines(checked)

@@ -475,11 +475,17 @@ def _after_observe(state: RunState, policy: Policy) -> loop.Next[Act, RunState]:
     notices = _reportable(state, snap)
     if notices:
         return loop.Next.step(notices[0], state)
+    # `disk_low` を閉じる手（#5008）・返送・触る場所・既定の順序・順序を外す・まとめたリリースの手（#4304・#5298）を、起動の前に
+    # この順で 1 件ずつ出す
     close = run_disk_decide.disk_clear(state, found)
-    if close is not None:
-        return loop.Next.step(close, state)
-    # 返送・触る場所・既定の順序・順序を外す・まとめたリリースの手（#4304・#5298）を、起動の前にこの順で 1 件ずつ出す
-    pending = [*_deliveries(state, snap, policy), *_touch_moves(snap), *_orders(state, snap), *_lifts(state, snap), *_release_act(snap)]
+    pending = [
+        *([] if close is None else [close]),
+        *_deliveries(state, snap, policy),
+        *_touch_moves(snap),
+        *_orders(state, snap),
+        *_lifts(state, snap),
+        *_release_act(snap),
+    ]
     if pending:
         return loop.Next.step(pending[0], state)
     if found:

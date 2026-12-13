@@ -28,6 +28,10 @@
             "major"
           ],
           "description": "すべての Issue が終わったら、この幅でバージョンを上げて出す。Issue を省けばリリースだけを行う"
+        },
+        "--report": {
+          "type": "boolean",
+          "description": "何も進めず、記録から Issue ごとの時間と費用を集計して出す。Issue を省けば全件"
         }
       }
     }

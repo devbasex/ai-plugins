@@ -1,7 +1,7 @@
 """計画を進める耐久ワークフローの、ディスクの空きの確認と `disk_low` のリクエストの閉じ（#5008）。
 
 行を始めるレーンの起動の前に、worktree の保存先とステートマシンの DB の保存先の空きを確かめる。下回れば起動せずに待たせ
-（`machine.disk_waiting`。判断が `disk_low` で知らせる）、下限の設定が正しくなければ打ち直しても同じ失敗（`final`）にする。
+（`machine.disk_waiting`。判断が `disk_low` で知らせる）、下限の設定が正しくなければ起動し直しても同じ失敗（`final`）にする。
 読めなければ `run.log` に残して起動する。続きの起動と止める手は確かめない（走っている作業を止めない）。
 """
 
@@ -24,7 +24,7 @@ def disk_wait(spec: dict[str, Any], lane_name: str) -> tuple[Optional[dict[str, 
     """行を始める起動の前に空きを確かめる。待たせるか止めるならその結果、起動してよければ None と、`run.log` に残す行の並び。"""
     cwd = Path(spec["cwd"])
     try:
-        dirs = [places.resolve("worktrees", cwd), disk_space.store_dir(cwd, {disk_space.DB_ENV: spec["url"]})]
+        dirs = [places.resolve("worktrees", cwd), disk_space.db_dir(spec["url"])]
         checked = disk_space.check(dirs, cwd)
     except disk_space.FloorInvalid as exc:
         return {
@@ -36,7 +36,7 @@ def disk_wait(spec: dict[str, Any], lane_name: str) -> tuple[Optional[dict[str, 
         return None, [f"ndf lanes: ディスクの空きを確かめる場所を求められない（{exc}）。確かめずにレーン {lane_name} を起動する"]
     logs = [f"ndf lanes: {line}（レーン {lane_name}）" for line in disk_space.unreadable_lines(checked)]
     if checked.low:
-        return machine.disk_waiting(checked.low, disk_space.summary(checked.low, f"レーン {lane_name} の起動を待つ")), logs
+        return machine.disk_waiting(checked.low, disk_space.stop_reason(checked.low, f"レーン {lane_name} の起動を待つ")), logs
     return None, logs
 
 

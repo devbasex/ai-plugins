@@ -21,7 +21,7 @@ def disk_notice(state: RunState, act: Launch, value: dict[str, Any]) -> RunState
     state = replace(state, disk_waits=(*state.disk_waits, act.key))
     if DISK_LOW in _snap(state).reported or DISK_LOW in state.reported or any(u.key == DISK_LOW for u in state.unreported):
         return state
-    facts = (("disks", list(value["waiting"].get("disks") or [])),)
+    facts = (("disks", list(value["waiting"]["disks"])),)
     return replace(state, unreported=(*state.unreported, Report("", DISK_LOW, str(value.get("detail")), DISK_LOW, facts)))
 
 

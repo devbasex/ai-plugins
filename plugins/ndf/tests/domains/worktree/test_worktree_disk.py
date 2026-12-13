@@ -62,7 +62,7 @@ def test_create_stops_on_an_invalid_floor(main_repo: Path) -> None:
 def test_create_warns_but_succeeds_when_sharing_fails(main_repo: Path, monkeypatch) -> None:
     """依存物の共有の失敗は警告にして作成を成功で返す。"""
     failed = uv_share.Shared(Path("x"), uv_share.FAILED, "uv sync が 1 で終わった")
-    monkeypatch.setattr(uv_share, "share", lambda target: failed)
+    monkeypatch.setattr(uv_share, "sync_venv", lambda target: failed)
     got = create.create(main_repo, "feat/share")
     assert got.path.is_dir() and got.shared == failed.item() and got.warnings == [failed.warning()]
 

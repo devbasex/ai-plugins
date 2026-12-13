@@ -12,7 +12,7 @@ worktree の作成と行を始めるレーンの起動の前に、worktree の�
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from shutil import disk_usage
@@ -24,10 +24,9 @@ from ndf.core import places
 from ndf.core.durable_locks import sqlite_path
 
 GIB = 2**30
-SETTINGS_SCHEMA = "schemas/ndf-settings/worktree.schema.json"
+# 設定の値を確かめるスキーマの定義の並び（後ろへ定義の名前を足す）
+SETTINGS_DEFS = "schemas/ndf-settings/worktree.schema.json#/$defs/"
 FLOOR_LIMITS = "worktree.disk-floor"
-# ステートマシンの DB の URL を差し替える環境変数（`progress.store.default_url` と同じ）と、既定の DB のファイルを置く保存先
-DB_ENV = "NDF_PROGRESS_DB"
 
 
 class FloorInvalid(Exception):
@@ -76,7 +75,7 @@ def worktree_setting(cwd: Path, keys: Sequence[str], schema_def: str) -> Optiona
         if key not in value:
             return None
         value = value[key]
-    errs = contracts.schema_errors(value, f"{SETTINGS_SCHEMA}#/$defs/{schema_def}")
+    errs = contracts.schema_errors(value, f"{SETTINGS_DEFS}{schema_def}")
     if errs:
         raise FloorInvalid(f"{path} の {'.'.join(keys)} が正しくない: {'; '.join(errs)}")
     return value
@@ -129,22 +128,18 @@ def check(dirs: Sequence[Optional[Path]], cwd: Path) -> Checked:
     return Checked(tuple(readings), tuple(unreadable))
 
 
-def store_dir(cwd: Path, environ: Optional[Mapping[str, str]] = None) -> Optional[Path]:
-    """ステートマシンの DB のファイルを置くディレクトリ。ローカルの SQLite でなければ None。"""
-    env = os.environ if environ is None else environ
-    given = env.get(DB_ENV)
-    if not given:
-        return places.resolve(places.STATE, cwd)
-    found = sqlite_path(given)
+def db_dir(url: str) -> Optional[Path]:
+    """ステートマシンの DB の URL `url` のファイルを置くディレクトリ。ローカルの SQLite でなければ None。"""
+    found = sqlite_path(url)
     return None if found is None else found.parent
 
 
-def summary(low: Sequence[Reading], what: str) -> str:
+def stop_reason(low: Sequence[Reading], what: str) -> str:
     """止めた理由の文（下回ったファイルシステムごとに 1 文。GiB の小数 1 桁）。"""
     return " ".join(f"{r.path} の空き {r.free_gib:.1f} GiB が下限 {r.floor_gib:.1f} GiB を下回ったので、{what}。" for r in low)
 
 
-def items(checked: Checked) -> list[dict[str, Any]]:
+def disk_items(checked: Checked) -> list[dict[str, Any]]:
     """結果の `items` の `kind: disk` の並び。"""
     return [
         {

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,6 +16,8 @@ from ndf.adapters.github_merge import MERGE_QUEUE_PENDING, MergeOutcome
 from ndf.domains.run import release as run_release
 
 PLUGIN = "plugins/sample/.claude-plugin/plugin.json"
+# 手順のプロセスの終わりを待つ subprocess も time.sleep を使うので、手順を流すテストは本物へ戻す
+REAL_SLEEP = time.sleep
 
 
 class Hub:
@@ -135,6 +138,19 @@ def test_version_is_written_and_released(made: SimpleNamespace) -> None:
     assert not (made.work / ".worktrees/run/release-v2.0.0").exists()
 
 
+def test_release_body_carries_medians_of_included_issues(made: SimpleNamespace) -> None:
+    runs = [
+        {"pr": 5, "lead_seconds": 600, "usd": 1.0},
+        {"pr": 5, "lead_seconds": 1800, "usd": 3.0},
+        {"pr": 99, "lead_seconds": 60000, "usd": 50.0},  # このリリースに入っていない
+    ]
+    run_release.release("patch", made.work, runs)
+    body = made.hub.created[0]["body"]
+    assert "2 件の Issue: 着手からマージまでの中央値 20.0 分、費用の中央値 $2.0" in body
+    recorded = run_release.notes_decide.notes_of_message(git_sandbox.sh(made.origin, "log", "-1", "--format=%B", "release/v1.2.4"))
+    assert run_release.notes_decide.mismatched(body, recorded) == []
+
+
 def test_open_pull_request_is_merged_without_a_new_one(made: SimpleNamespace) -> None:
     made.hub.add_pr("1.2.4", merged=False)
     assert run_release.release("patch", made.work)["release"].endswith("v1.2.4")
@@ -162,6 +178,27 @@ def test_failed_check_stops_before_the_merge(made: SimpleNamespace) -> None:
     with pytest.raises(run_release.ReleaseError, match="test"):
         run_release.release("patch", made.work)
     assert made.hub.merges == []
+
+
+def test_report_steps_go_into_the_body_without_stopping(made: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    """段階 report の手順の標準出力は本文へ載り、書いたファイルはコミットに入らず、失敗してもリリースは進む（#5782）。"""
+    monkeypatch.setattr(run_release.time, "sleep", REAL_SLEEP)
+    printed = ["python3", "-c", "open('left.txt', 'w').write('x'); print('ベンチマークの食い違い: carul の AGENTS.md')"]
+    steps = [
+        {"name": "ベンチマーク", "stage": "report", "command": printed},
+        {"name": "落ちる", "stage": "report", "command": ["python3", "-c", "raise SystemExit(3)"]},
+    ]
+    _write(made.work, ".ndf/release.json", {"version": 1, "steps": steps})
+    git_sandbox.sh(made.work, "add", "-A")
+    git_sandbox.sh(made.work, "commit", "-q", "-m", "リリースの設定")
+    git_sandbox.sh(made.work, "push", "-q", "origin", "main")
+    run_release.release("patch", made.work)
+    body = made.hub.created[0]["body"]
+    assert "ベンチマークの食い違い: carul の AGENTS.md" in body
+    assert "手順 落ちる が終了コード 3 で失敗した" in body
+    assert "left.txt" not in git_sandbox.sh(made.origin, "ls-tree", "--name-only", "release/v1.2.4")
+    recorded = run_release.notes_decide.notes_of_message(git_sandbox.sh(made.origin, "log", "-1", "--format=%B", "release/v1.2.4"))
+    assert recorded and run_release.notes_decide.mismatched(body, recorded) == []
 
 
 def test_merge_base_branch_bumps_on_base_and_targets_production(made: SimpleNamespace) -> None:

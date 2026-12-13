@@ -21,7 +21,6 @@ Usage = namedtuple("Usage", "total used free")
 @pytest.fixture(autouse=True)
 def _isolated(tmp_path, monkeypatch):
     git_sandbox.isolate_git(tmp_path, monkeypatch)
-    monkeypatch.delenv(disk_space.DB_ENV, raising=False)
     places.forget()
     yield
     places.forget()
@@ -156,16 +155,15 @@ def test_check_missing_dir_reads_the_nearest_parent_and_unreadable(repo, monkeyp
     assert disk_space.unreadable_lines(got)[0].startswith("ディスクの空きを読めない")
 
 
-def test_store_dir(repo):
-    assert disk_space.store_dir(repo, {}) == places.resolve(places.STATE, repo)
-    assert disk_space.store_dir(repo, {disk_space.DB_ENV: "sqlite:////x/y/db.sqlite"}) == Path("/x/y")
-    assert disk_space.store_dir(repo, {disk_space.DB_ENV: "postgresql://h/db"}) is None
+def test_db_dir():
+    assert disk_space.db_dir("sqlite:////x/y/db.sqlite") == Path("/x/y")
+    assert disk_space.db_dir("postgresql://h/db") is None
 
 
 def test_summary_and_items_use_one_decimal_gib():
     reading = disk_space.Reading(Path("/work"), 4.24, 5.0)
-    assert disk_space.summary([reading], "作らない") == "/work の空き 4.2 GiB が下限 5.0 GiB を下回ったので、作らない。"
-    got = disk_space.items(disk_space.Checked((reading,)))
+    assert disk_space.stop_reason([reading], "作らない") == "/work の空き 4.2 GiB が下限 5.0 GiB を下回ったので、作らない。"
+    got = disk_space.disk_items(disk_space.Checked((reading,)))
     assert got == [{"kind": "disk", "name": "/work", "free_gib": 4.2, "floor_gib": 5.0, "result": "low"}]
 
 

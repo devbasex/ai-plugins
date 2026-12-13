@@ -46,6 +46,13 @@ def test_latest_prefers_rerun_and_unstarted_rerun() -> None:
     assert ci.latest([old, rerun, queued])[0].state == "queued"
 
 
+def test_latest_later_skipped_does_not_hide_failure() -> None:
+    failed = run("pytest", conclusion="failure", rid=1)
+    skipped = run("pytest", conclusion="skipped", rid=2, started_at="2026-11-12T14:00:00Z", completed_at="2026-11-12T14:00:05Z")
+    assert ci.latest([failed, skipped])[0].conclusion == "failure"
+    assert ci.latest([skipped])[0].conclusion == "skipped"
+
+
 @pytest.mark.parametrize(
     ("name", "is_test"),
     [("pytest", True), ("pytest (0/2)", True), ("Python tests / pytest (1/2)", True), ("pytest-lint", False), ("lint", False)],

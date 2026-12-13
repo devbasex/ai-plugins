@@ -580,12 +580,7 @@ def launch_lane(spec: dict[str, Any], lane_name: str, row: str, how: dict[str, A
             return skipped
     where = machine.indexed_place(spec)
     if not act.continues:
-        waited, logs = run_disk.disk_wait(spec, lane_name)
-        for line in logs:
-            _append_run_log(spec, line, "ディスクの空きを読めないこと")
-        if waited is not None:
-            return waited
-        return machine.admitted(own, wrapper, lambda: launch.wrappers(), go, where, starts=True)
+        return _after_disk(spec, lane_name, lambda: machine.admitted(own, wrapper, lambda: launch.wrappers(), go, where, starts=True))
     # 動いているレーンの続き（中止・回答の後の next・/goal の入れ直し）は、行を始めた起動の席を使い、上限で待たせない
     if act.resume is None:
         chosen = launch.installed_entry(Path(spec["cwd"]))
@@ -596,6 +591,15 @@ def launch_lane(spec: dict[str, Any], lane_name: str, row: str, how: dict[str, A
         except launch.Unsupported as exc:
             return {"ok": False, "final": True, "detail": str(exc)}
     return run_seat.continue_launch(functools.partial(go, chosen=chosen), own, wrapper, lambda: where, act.recovery)
+
+
+def _after_disk(spec: dict[str, Any], lane_name: str, start: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    """行を始める起動の前にディスクの空きを確かめ（`run_disk.disk_wait`）、待たせるか止めるならその結果、よければ `start` の結果を
+    返す。空きを読めなかったことは `run.log` に残す（#5008）。"""
+    waited, logs = run_disk.disk_wait(spec, lane_name)
+    for line in logs:
+        _append_run_log(spec, line, "ディスクの空きを読めないこと")
+    return start() if waited is None else waited
 
 
 def _recovery_reason(act: Launch) -> str:

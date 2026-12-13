@@ -56,7 +56,7 @@ def test_share_runs_frozen_sync_with_the_same_filesystem_cache(tree, tmp_path, m
     """既定のキャッシュが同じファイルシステムなら、`UV_CACHE_DIR` を渡さずに worktree の根で `uv sync --frozen` を打つ。"""
     monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", "/elsewhere")
     run = Runner(str(tmp_path / "cache"))
-    got = uv_share.share(tree, run)
+    got = uv_share.sync_venv(tree, run)
     cmd, kw = run.sync_call
     assert got.result == uv_share.PREPARED and got.warning() is None
     assert cmd == ["uv", "sync", "--frozen"] and kw["cwd"] == str(tree)
@@ -68,7 +68,7 @@ def test_share_adds_configured_args(tree, tmp_path):
     (tree / ".ndf").mkdir()
     (tree / ".ndf" / "worktree.json").write_text(json.dumps({"version": 1, "deps": {"uv_sync_args": ["--all-extras"]}}), encoding="utf-8")
     run = Runner(str(tmp_path / "cache"))
-    uv_share.share(tree, run)
+    uv_share.sync_venv(tree, run)
     assert run.sync_call[0] == ["uv", "sync", "--frozen", "--all-extras"]
 
 
@@ -76,7 +76,7 @@ def test_share_with_wrong_args_fails_without_sync(tree, tmp_path):
     (tree / ".ndf").mkdir()
     (tree / ".ndf" / "worktree.json").write_text(json.dumps({"version": 1, "deps": {"uv_sync_args": "--all-extras"}}), encoding="utf-8")
     run = Runner(str(tmp_path / "cache"))
-    got = uv_share.share(tree, run)
+    got = uv_share.sync_venv(tree, run)
     assert got.result == uv_share.FAILED and run.calls == []
 
 
@@ -84,32 +84,32 @@ def test_share_passes_ndf_cache_when_default_is_on_another_filesystem(tree, monk
     real = uv_share._dev
     monkeypatch.setattr(uv_share, "_dev", lambda p: 999 if str(p).startswith("/other") else real(p))
     run = Runner("/other/cache")
-    got = uv_share.share(tree, run)
+    got = uv_share.sync_venv(tree, run)
     assert got.result == uv_share.PREPARED
-    assert run.sync_call[1]["env"]["UV_CACHE_DIR"] == str(places.resolve(uv_share.CACHE_PLACE, tree))
+    assert run.sync_call[1]["env"]["UV_CACHE_DIR"] == str(places.resolve("uv-cache", tree))
 
 
 def test_share_skips_when_no_cache_shares_the_filesystem(tree, monkeypatch):
     real = uv_share._dev
     monkeypatch.setattr(uv_share, "_dev", lambda p: 1 if Path(p) == tree else real(p) + 1)
     run = Runner("/other/cache")
-    got = uv_share.share(tree, run)
+    got = uv_share.sync_venv(tree, run)
     assert got.result == uv_share.SKIPPED and "別のファイルシステム" in (got.warning() or "")
     assert all(c[0][:2] != ["uv", "sync"] for c in run.calls)
 
 
 def test_share_without_lock_or_uv(tree, tmp_path, monkeypatch):
     (tree / "uv.lock").unlink()
-    got = uv_share.share(tree, Runner(str(tmp_path)))
+    got = uv_share.sync_venv(tree, Runner(str(tmp_path)))
     assert got.result == uv_share.SKIPPED and got.warning() is None
     (tree / "uv.lock").write_text("", encoding="utf-8")
     monkeypatch.setattr(uv_share.shutil, "which", lambda name: None)
-    got = uv_share.share(tree, Runner(str(tmp_path)))
+    got = uv_share.sync_venv(tree, Runner(str(tmp_path)))
     assert got.result == uv_share.SKIPPED and got.warning()
 
 
 @pytest.mark.parametrize("runner", [dict(sync=2), dict(timeout=True)])
 def test_share_failure_removes_partial_venv(tree, tmp_path, runner):
-    got = uv_share.share(tree, Runner(str(tmp_path / "cache"), **runner))
+    got = uv_share.sync_venv(tree, Runner(str(tmp_path / "cache"), **runner))
     assert got.result == uv_share.FAILED and got.warning()
     assert not (tree / ".venv").exists()

@@ -27,6 +27,7 @@ covers:
   - "plugins/ndf/tests/domains/settings/**"
   - "plugins/ndf/tests/contracts/**"
   - "plugins/ndf/tests/core/test_places.py"
+  - ".ndf/project.json"
 ---
 
 # 設定と規約 詳細設計書
@@ -90,6 +91,8 @@ flowchart LR
 ### 検査
 
 `ndf check` は `plugins/ndf/` を見る。Python の構文木を 1 ファイルに 1 回だけ作り、すべての規則が同じ木を読む。規則のしきい値は `checks/rules.json` にある。0 件にできない規則（コピーで生まれた重複）だけはラチェットで基準と比べ、増えたら落とす。`docs/` は見ない。
+
+このリポジトリでは、`.ndf/project.json` の検査の組に `ndf-check`（静的解析）を置き、`plugins/ndf/bin/ndf check` で流す。`ndf run` の検査と手元の確かめが、CI と同じ規則で変更を落とすためである。エントリポイントは自分の隣の `src` を起動するので、worktree で打てば導入済みの版でなくその worktree のコードを検査する（[導入と起動](install.md#決めたことと理由)）。
 
 ## 異常系の扱い
 
