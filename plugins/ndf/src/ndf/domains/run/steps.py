@@ -43,13 +43,27 @@ def check_commands(project: Mapping[str, Any]) -> list[str]:
     return [*lint, *(command for _, command in means.decide(project).suites)]
 
 
+def _declared_strategy(job: Job) -> Optional[branch_strategy.Strategy]:
+    """メインディレクトリのブランチ戦略の設定。セクションが無ければ None、壊れていれば `Failed`。"""
+    if branch_strategy.SECTION not in _config_in(job.main):
+        return None
+    try:
+        return branch_strategy.load(job.main)
+    except branch_strategy.StrategyError as exc:
+        raise Failed(f"{branch_strategy.SECTION} の設定が壊れている: {exc}") from exc
+
+
+def _declared_commit(job: Job) -> Optional[str]:
+    """PR をマージする方式。ブランチ戦略の設定の `merge.commit`、設定が無ければ None（基底のブランチで許された方式から選ぶ）。"""
+    strategy = _declared_strategy(job)
+    return strategy.merge_commit if strategy is not None else None
+
+
 def _base_of(job: Job, git: Git, remote: str) -> str:
     """作業ブランチの分岐元・PR の宛て先・マージの前に作業ブランチへマージするブランチ。ブランチ戦略の設定の `branches.base`、設定が無ければリモートの既定ブランチ。"""
-    if branch_strategy.SECTION in _config_in(job.main):
-        try:
-            return branch_strategy.load(job.main).base
-        except branch_strategy.StrategyError as exc:
-            raise Failed(f"{branch_strategy.SECTION} の設定が壊れている: {exc}") from exc
+    strategy = _declared_strategy(job)
+    if strategy is not None:
+        return strategy.base
     base = git.remote_default_branch(remote)
     if base is None:
         raise Failed(f"{remote} の既定ブランチが分からない")
@@ -253,9 +267,9 @@ def verify(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     進みは記録の `verify`（検証ブランチ → `pr`・`merged`・`deploy`）に残し、もう一度実行すると終わった所を飛ばす。設定が無ければ何もしない。"""
     if branch_strategy.SECTION not in _config_in(job.main):
         return
-    targets = branch_strategy.load(job.main).verify_branches
+    strategy = branch_strategy.load(job.main)
     done: dict[str, dict[str, Any]] = job.data.setdefault("verify", {})
-    for target in targets:
+    for target in strategy.verify_branches:
         name = target["branch"]
         row = done.setdefault(name, {})
         if "pr" not in row:
@@ -265,7 +279,8 @@ def verify(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
             job.say(f"{name} へ PR #{row['pr']} を出した")
         if not row.get("merged"):
             try:
-                job.outside.merge(row["pr"], row["head"], job.outside.required_checks(name), step["seconds"], step["interval"])
+                checks = job.outside.required_checks(name)
+                job.outside.merge(row["pr"], row["head"], checks, step["seconds"], step["interval"], strategy.merge_commit)
             except Behind as behind:
                 raise Failed(f"{name} への PR #{row['pr']} が検証ブランチと衝突しているか遅れている（{behind}）") from behind
             row["merged"] = True
@@ -325,7 +340,8 @@ def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         try:
             head = Git(tree).run("rev-parse", "HEAD").strip()
             _hold_to_approved(job, head)  # 承認した先頭を expect_head にしてマージする
-            job.outside.merge(job.data["pr"], head, means.decide(_config_in(tree)).required, step["seconds"], step["interval"])
+            checks = means.decide(_config_in(tree)).required
+            job.outside.merge(job.data["pr"], head, checks, step["seconds"], step["interval"], _declared_commit(job))
             break
         except Behind as behind:
             job.say(f"{behind} → マージ先を作業場所へマージする")

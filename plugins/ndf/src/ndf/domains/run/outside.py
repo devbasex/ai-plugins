@@ -131,8 +131,10 @@ class Outside:
         found = hub.open_pulls_of_head(branch, 1)
         return found[0].number if found else hub.create_pull(branch, base, title, body)
 
-    def merge(self, pr: int, head: str, checks: Sequence[str], seconds: float, interval: float) -> None:
+    def merge(self, pr: int, head: str, checks: Sequence[str], seconds: float, interval: float, method: Optional[str] = None) -> None:
         """必須のチェックを待ってマージし、merge queue ならマージされるまで待つ。先にマージ先を作業場所へマージする必要があれば `Behind`。
+
+        `method` は設定の `merge.commit`（merge・squash・rebase）。None なら基底のブランチで許された方式から選ぶ。
 
         `head` は作業場所から push した HEAD。push の直後は GitHub が古い HEAD を返すことがあり、その HEAD の CI を待って
         マージすると断られるので、PR の HEAD が `head` になるまで読み直す。
@@ -148,7 +150,7 @@ class Outside:
             return
         if not hub.in_merge_queue(pr):
             self._await_checks(hub, pull, checks, seconds)
-            outcome = hub.merge(pr, expect_head=pull.head_sha)
+            outcome = hub.merge(pr, expect_head=pull.head_sha, method=method)
             if outcome.behind or outcome.kind == "base_conflict":
                 raise Behind(outcome.detail)
             if not outcome.merged and outcome.kind != github_merge.MERGE_QUEUE_PENDING:

@@ -71,7 +71,7 @@ def test_衝突を_2_回解いた_PR_はマージまで押さえ_重なる_Issue
     folder = repo / ".ndf/run"
     seen: list[list[int]] = []
 
-    def merge(pr: int, head: str, checks: object, seconds: float, interval: float) -> None:
+    def merge(pr: int, head: str, checks: object, seconds: float, interval: float, method: object = None) -> None:
         held = json.loads((folder / "7.json").read_text())["hold"]
         assert held["files"] == ["a.txt"] and held["pid"] == os.getpid()  # 実際に変えたファイルで押さえている
         seen.append(order.ahead(flow.Job.open(8, folder, repo, outside), ["a.txt", "b.txt"]))
