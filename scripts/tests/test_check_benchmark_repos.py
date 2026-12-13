@@ -45,7 +45,7 @@ def test_settings_are_read_with_the_new_schema(tmp_path: Path) -> None:
             ".ndf/release.json": json.dumps({"version": 1, "steps": []}),
             ".ndf/worktree.json": json.dumps({"version": 1, "base_branch": "develop"}),
             ".ndf/old.json": "{}",
-            ".ndf/mvv.md": "本文",
+            ".ndf/notes.md": "本文",
         },
     )
     found = chk.check(top, KNOWN)
