@@ -1,0 +1,10 @@
+{
+  "summary": "NDF を変えるたびに、開発に支障が出ないかを確かめるベンチマークのリポジトリ（docs/development-guideline.md の「NDF を使うリポジトリ」。#5782）。scripts/check-benchmark-repos.py が各リポジトリの既定ブランチを読み、新しい NDF と照らす",
+  "repos": [
+    {"repo": "devbasex/nd-factory", "phase": "初期開発"},
+    {"repo": "volareinc/carul", "phase": "初期開発"},
+    {"repo": "volareinc/carte", "phase": "初期開発"},
+    {"repo": "volareinc/carmo-system-console", "phase": "運用中"},
+    {"repo": "volareinc/carmo-cdk", "phase": "運用中"}
+  ]
+}
