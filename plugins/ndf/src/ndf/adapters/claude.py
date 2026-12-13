@@ -424,6 +424,7 @@ class ClaudeReply(NamedTuple):
     `session_cost_usd` は会話の累計である（2026-11-27 に Claude Code 2.1.332 で同じ会話を 2 回再開して測った）。
     `launched` は子プロセスを起動できたか（スロット・下限・照らし直しで止まった起動と、起動に失敗した起動は偽）、
     `launched_at`・`seconds` は起動した時刻（UTC）とかかった秒。`denials` は結果の `permission_denials` の要素（辞書だけ）。
+    `account` は中継の確かめを当てた起動の起動先の名前（替え先で実行し直したら替え先。確かめを当てない起動は None。#5857）。
     """
 
     ok: bool
@@ -440,6 +441,7 @@ class ClaudeReply(NamedTuple):
     launched_at: Optional[str] = None
     seconds: Optional[float] = None
     denials: tuple[dict[str, Any], ...] = ()
+    account: Optional[str] = None
 
     @classmethod
     def failed(cls, raw: str, error: str, cost: float = 0.0, failure: Optional[Failure] = None) -> "ClaudeReply":
@@ -712,6 +714,8 @@ class LaunchOptions:
     - `log`: 起動した子が終わるたびに使用量ログの行を渡す先（`LaunchLog`。#1959 の決定 6）。None なら渡さない
     - `left`: 起動の期限の残りの秒を返す。スロット待ちと子の期限を残りに収め、残りが無ければ起動せず `Failure.TIMEOUT`（#2944）
     - `env`: 子の環境へ重ねる値（`ndf run` の作業場所の `COMPOSE_PROJECT_NAME` など。#5862）。None なら重ねない
+    - `chosen`: 呼び手が登録簿から選んだ起動先（`NDF_CLAUDE_ACCOUNT` など）を `env` で重ねたか。真なら中継のマーカーが無くても
+      中継の確かめ（`begin`・`retry`）を当てる（`ndf run` が起動ごとに選び直す。#5857）
     """
 
     slot_wait: Optional[float] = None
@@ -723,7 +727,8 @@ class LaunchOptions:
     ready: Optional[Callable[[], None]] = None
     log: Optional[LaunchLog] = None
     left: Optional[Callable[[], float]] = None
-    env: Optional[Mapping[str, str]] = None
+    env: Optional[Mapping[str, Optional[str]]] = None
+    chosen: bool = False
 
 
 Left = Optional[Callable[[], float]]  # 起動の期限の残りの秒を返す関数（`LaunchOptions.left`）
@@ -754,7 +759,7 @@ def call_claude(
     """
     env = child_process_env(options.env)
     base = AccountRun(env, list(argv))
-    if relay_checks is None or not _inherited(env):
+    if relay_checks is None or not (_inherited(env) or (options.chosen and env.get("NDF_CLAUDE_ACCOUNT"))):
         return _prefaced(base, prompt, timeout, cwd, options)
     return _accounted(relay_checks, base, prompt, timeout, cwd, options)
 
@@ -777,11 +782,13 @@ def _accounted(
     got = checks.begin(base.argv, base.env, where, keys)
     if isinstance(got, AccountRefused):
         return ClaudeReply.failed("", got.detail, failure=got.failure)
-    reply = _prefaced(got, prompt, timeout, cwd, options)
+    reply = _prefaced(got, prompt, timeout, cwd, options)._replace(account=got.env.get("NDF_CLAUDE_ACCOUNT"))
     if reply.failure is not Failure.USAGE_LIMIT or not options.switch_account:
         return reply
     again = checks.retry(base.argv, base.env, where, keys)
-    return reply if again is None else _prefaced(again, prompt, timeout, cwd, options)
+    if again is None:
+        return reply
+    return _prefaced(again, prompt, timeout, cwd, options)._replace(account=again.env.get("NDF_CLAUDE_ACCOUNT"))
 
 
 def _prefaced(run: AccountRun, prompt: str, timeout: float, cwd: Optional[Path], options: LaunchOptions) -> ClaudeReply:

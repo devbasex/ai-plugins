@@ -203,6 +203,12 @@ def usage_row(name: str, fetched: Mapping[str, Any], now: float) -> Optional[acc
     return account_decide.Usage(name, None, None, None, None, True) if stop else None
 
 
+def resets_at(store: Path, name: str, generation: str, now: float) -> Optional[float]:
+    """上限に当たった窓（過ぎていない窓で使用率が上限以上）がすべてリセットされる時刻（Unix 秒）。上限の窓が記録に無ければ None。"""
+    full = [r for p, r in _flat(_read_json(fetch_path(store, name, generation)).get("windows")).values() if r > now and p >= FULL]
+    return max(full) if full else None
+
+
 def _windowed(name: str, w: Windows, now: float, spent: bool) -> account_decide.Usage:
     """窓ごとの値の行。過ぎた窓は 0% で、7 日の窓が過ぎていればそのリセットの時刻は分からない（None）。
 

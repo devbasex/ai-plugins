@@ -58,7 +58,7 @@ def choose_mode(job: Job, step: Mapping[str, Any]) -> str:
         job.save(mode_reason="フェーズが初期開発")
         return step["initial"]
     picked = job.outside.pick_mode(job.prompt(step), job.main, step, definition_file(step["schema"]))
-    job.charge(picked.usd, mode_reason=picked.reason, mode_files=picked.files)
+    job.charge(picked.usd, picked.account, mode_reason=picked.reason, mode_files=picked.files)
     job.say(f"モード {picked.mode}: {picked.reason}")
     return picked.mode
 
@@ -114,7 +114,7 @@ def _ask(job: Job, step: Mapping[str, Any], failure: Optional[str], **extra: str
         **extra,
     )
     answer = job.outside.ask(prompt, tree, step["seconds"], env=_compose_env(job))
-    job.charge(answer.usd)
+    job.charge(answer.usd, answer.account)
     return answer
 
 

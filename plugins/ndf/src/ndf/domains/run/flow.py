@@ -4,6 +4,7 @@
 工程の並び・直す工程・回数（直す失敗と衝突で別々）はデータ（`contracts/workflow/run/<名前>.json`）が持ち、ここは読んで進めるだけにする。
 流れは耐久ワークフロー、工程（直す工程も）は耐久ステップで、記録は DBOS に残す（`record`。#5858）。
 次に行う工程は記録の `step` に残すので、もう一度実行すると、落ちた実行は済んだ工程を飛ばし、止まった実行は止まった工程から進む。
+AI を起動したアカウントは工程と一緒に記録の `accounts` へ足す（#5857）。
 工程を行うたびに、始まりと終わりの時刻（UTC の ISO 8601）・通ったかを記録の `times` へ足し、直した回数を `repairs` へ数える（`ndf run --report` が集計する）。
 記録を変えるたびに時刻を `updated_at` に残す（`ndf run --status` の最後に変わった時刻）。
 進めるプロセスの番号・開始時刻・ホスト名を記録の `pid`・`pid_start`・`host` に残し、`ndf run --status` が落ちたプロセスの記録を見分ける。
@@ -136,9 +137,12 @@ class Job:
         """作業場所（`prepare` の工程が記録に残す）。"""
         return Path(self.data["worktree"])
 
-    def charge(self, usd: float, **values: Any) -> None:
-        """AI の費用 `usd` を記録の `usd` へ足し、ほかの値と一緒に残す。"""
-        self.save(usd=round(self.data["usd"] + usd, 4), **values)
+    def charge(self, usd: float, account: Optional[str] = None, **values: Any) -> None:
+        """AI の費用 `usd` を記録の `usd` へ足し、ほかの値と一緒に残す。
+
+        `account` は AI を起動したアカウントで、あれば工程と一緒に記録の `accounts` へ足す（費用の集計と照らす。#5857）。"""
+        used = [*self.data["accounts"], {"step": self.data.get("step"), "account": account}] if account else None
+        self.save(usd=round(self.data["usd"] + usd, 4), **values, **({"accounts": used} if used else {}))
 
     def prompt(self, step: Mapping[str, Any], **values: Any) -> str:
         """工程の指示（`step` の `prompt`）へ、Issue の番号・題・本文と `values` を差し込む。"""
@@ -171,6 +175,7 @@ def first_record(number: int) -> dict[str, Any]:
         "review_findings": [],
         "approvals": [],
         "upgrades": [],
+        "accounts": [],
     }
 
 

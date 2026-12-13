@@ -1,10 +1,11 @@
 """サブコマンド `ndf run`: Issue の番号を渡すと、実装からマージ・Issue のクローズまでを進める。
 
-    ndf run <Issue の番号>... [--concurrency <数>] [--release <patch|minor|major>] [--approve | --reject <理由>]
+    ndf run <Issue の番号>... [--concurrency <数>] [--account <名前>] [--release <patch|minor|major>] [--approve | --reject <理由>]
     ndf run --report [<Issue の番号>...]
     ndf run --status [<Issue の番号>...]
     ndf run <Issue の番号>... --detach   # 会話と分離した tmux のセッションの中で動かし、すぐに戻る（#5855）
 
+AI は起動するたびに中継のアカウントの登録簿から起動先を選び直し、利用上限に当たれば替え先で実行し直す（`--account` で明示の名前を先に置く。#5857）。
 始めに Issue ごとにモードを決め、その工程の定義で進める（初期開発のフェーズなら prototype、ほかは AI が hotfix・light・standard・strict から選ぶ）。
 途中で止まっても落ちても、同じコマンドをもう一度実行すれば続きから進む（記録は耐久ワークフロー。`record`）。
 AI が満たせなかった受け入れ条件を返すと、PR はマージしても Issue は閉じず、結果の `items` は `partial` で残りを `unmet` に出す（#5834）。
@@ -52,6 +53,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     p.add_argument("issues", type=int, nargs="*", help="Issue の番号")
     p.add_argument("--concurrency", type=int, help="同時に進める Issue の数。省けば工程の定義の concurrency")
+    p.add_argument("--account", metavar="名前", help="AI を起動する中継の登録済みアカウント。省けば起動ごとに登録簿から選ぶ")
     p.add_argument(
         "--release",
         choices=["patch", "minor", "major"],
@@ -75,11 +77,17 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _run_all(
-    numbers: list[int], concurrency: Optional[int], main: Path, answer: Optional[tuple[bool, Optional[str]]] = None
+    numbers: list[int],
+    concurrency: Optional[int],
+    main: Path,
+    answer: Optional[tuple[bool, Optional[str]]] = None,
+    account: Optional[str] = None,
 ) -> list[flow.Job]:
-    """Issue を進める。`answer`（承認か・却下の理由）を渡せば、先にどの Issue にも回答を記録する（待っていなければ `flow.NotWaiting`）。"""
+    """Issue を進める。`answer`（承認か・却下の理由）を渡せば、先にどの Issue にも回答を記録する（待っていなければ `flow.NotWaiting`）。
+
+    `account` は AI を起動するアカウントの明示の名前（`--account`）。"""
     workflow, folder = flow.load(WORKFLOW), places.prepare("ndf-run", main)
-    outside = Outside(main, git.Git(main).remote_repo(), workflow["tools"])
+    outside = Outside(main, git.Git(main).remote_repo(), workflow["tools"], account)
     jobs = [flow.Job.open(n, folder, main, outside) for n in dict.fromkeys(numbers)]
     if answer is not None:
         waiting = [j for j in jobs if j.data.get("status") != flow.WAITING]
@@ -224,7 +232,7 @@ def _main_body(argv: list[str]) -> int:
         return early
     notes = _sweep(main_dir)
     try:
-        jobs = _run_all(args.issues, args.concurrency, main_dir, answer) if args.issues else []
+        jobs = _run_all(args.issues, args.concurrency, main_dir, answer, args.account) if args.issues else []
     except flow.NotWaiting as exc:
         parser.error(str(exc))
     items = [_item(j) for j in jobs]

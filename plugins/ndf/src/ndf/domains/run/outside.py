@@ -1,4 +1,8 @@
-"""`ndf run` が呼ぶ外の口: AI（`claude -p`）・GitHub・検査のコマンド・検査で立った compose の環境の片付け。テストは `Outside` を差し替える。"""
+"""`ndf run` が呼ぶ外の口: AI（`claude -p`）・GitHub・検査のコマンド・検査で立った compose の環境の片付け。テストは `Outside` を差し替える。
+
+AI は起動するたびに中継のアカウントの登録簿から起動先を選び直し（`account`）、利用上限に当たれば替え先で 1 回だけ実行し直す（#5857）。
+替え先が無ければ、上限が戻る時刻を添えた `Failed` で止まる。使ったアカウントは回答の `account` で返し、工程ごとに記録へ残す。
+"""
 
 from __future__ import annotations
 
@@ -11,8 +15,10 @@ from typing import Any, NamedTuple, Optional, Sequence
 
 from ndf import contracts, process_group
 from ndf.adapters import ci, claude, github, github_merge
+from ndf.adapters.run_log import child_process_env
 from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.project import measure_ci
+from ndf.domains.run import account
 from ndf.domains.worktree import container
 
 ANSWER_SCHEMA = "workflow/run/answer.schema.json"
@@ -38,6 +44,7 @@ class Answer(NamedTuple):
     title: str
     usd: float
     unmet: tuple[str, ...] = ()  # 満たせなかった受け入れ条件。空でなければ Issue を閉じない
+    account: Optional[str] = None  # 起動したアカウント（登録簿から選ばなければ None）
 
 
 class Mode(NamedTuple):
@@ -45,11 +52,13 @@ class Mode(NamedTuple):
     files: list[str]
     reason: str
     usd: float
+    account: Optional[str] = None
 
 
 class Review(NamedTuple):
     findings: list[dict[str, Any]]
     usd: float
+    account: Optional[str] = None
 
 
 class _Launch(NamedTuple):
@@ -65,44 +74,64 @@ class Behind(Exception):
 
 
 class Outside:
-    """`main` はメインディレクトリ、`repo` は `<所有者>/<リポジトリ>`、`tools` は AI に許す Tool。"""
+    """`main` はメインディレクトリ、`repo` は `<所有者>/<リポジトリ>`、`tools` は AI に許す Tool。
 
-    def __init__(self, main: Path, repo: str, tools: str):
-        self.main, self.repo, self.tools = main, repo, tools
+    `account` は AI を起動するアカウントの明示の名前（`ndf run --account`）。省けば登録簿から選ぶ。`current` は前に使ったアカウント
+    （初めは起動したときの環境の `NDF_CLAUDE_ACCOUNT`）で、閾値の内側なら替えない。"""
+
+    def __init__(self, main: Path, repo: str, tools: str, account: Optional[str] = None):
+        self.main, self.repo, self.tools, self.account = main, repo, tools, account
+        self.current: Optional[str] = os.environ.get("NDF_CLAUDE_ACCOUNT")
 
     def ask(self, prompt: str, worktree: Path, seconds: float, env: Optional[Mapping[str, str]] = None) -> Answer:
         """AI を 1 回呼ぶ。`env` は AI の環境へ重ねる値。進められないと返したら `Failed`。"""
-        answer, usd = self._call(prompt, worktree, seconds, ANSWER_SCHEMA, _Launch(self.tools, env=env))
+        answer, usd, used = self._call(prompt, worktree, seconds, ANSWER_SCHEMA, _Launch(self.tools, env=env))
         if answer["blocked"]:
             raise Failed(f"AI が進められないと返した: {answer['blocked']}")
-        return Answer(answer["summary"], answer["pr_title"], usd, tuple(answer["unmet"]))
+        return Answer(answer["summary"], answer["pr_title"], usd, tuple(answer["unmet"]), used)
 
     def pick_mode(self, prompt: str, cwd: Path, step: Mapping[str, Any], schema: str) -> Mode:
         """モードを決める工程の定義 `step` の Tool と時間の上限、回答の形 `schema` で、AI にモードを 1 つ選ばせる。"""
-        answer, usd = self._call(prompt, cwd, step["seconds"], schema, _Launch(step["tools"]))
-        return Mode(answer["mode"], answer["files"], answer["reason"], usd)
+        answer, usd, used = self._call(prompt, cwd, step["seconds"], schema, _Launch(step["tools"]))
+        return Mode(answer["mode"], answer["files"], answer["reason"], usd, used)
 
     def review(self, prompt: str, cwd: Path, step: Mapping[str, Any], schema: str) -> Review:
         """レビューの工程の定義 `step` の時間の上限と回答の形 `schema` で、AI に差分の指摘を返させる。
 
         Tool は読むだけのもの（`READ_TOOLS`）に限り、作業場所 `cwd` へ閉じ込めて許していない操作を断る（cross-review の相手役と同じ起動）。
         差分は指示に載せて渡すので、Bash は許さない。"""
-        answer, usd = self._call(prompt, cwd, step["seconds"], schema, _Launch(READ_TOOLS, (cwd,)))
-        return Review(answer["findings"], usd)
+        answer, usd, used = self._call(prompt, cwd, step["seconds"], schema, _Launch(READ_TOOLS, (cwd,)))
+        return Review(answer["findings"], usd, used)
 
-    def _call(self, prompt: str, cwd: Path, seconds: float, schema_name: str, launch: "_Launch") -> tuple[dict[str, Any], float]:
+    def _call(
+        self, prompt: str, cwd: Path, seconds: float, schema_name: str, launch: "_Launch"
+    ) -> tuple[dict[str, Any], float, Optional[str]]:
+        """AI を 1 回呼び、回答・費用・起動したアカウント（登録簿から選ばなければ None）を返す。"""
         schema = dict(contracts.load_schema(schema_name))
         call = claude.ClaudeCall(
             system=SYSTEM, permission=claude.Permission.TOOLS, tools=launch.tools, json_schema=schema, readable=launch.readable
         )
+        argv = claude.claude_args(call)
+        environ = child_process_env(launch.env)
+        picked = account.pick_account(environ, cwd, argv, self.account, self.current)
+        if isinstance(picked, str):
+            raise Failed(picked)
+        env: dict[str, Optional[str]] = dict(launch.env) if launch.env is not None else {}
+        if picked is not None:
+            env.update(picked.env)
         # 同じプロセスの組で起動し、ndf run を Ctrl+C で止めたら AI も止まるようにする
-        options = claude.LaunchOptions(new_group=False, env=launch.env)
-        reply = claude.call_claude(claude.claude_args(call), prompt, seconds, cwd, options)
+        options = claude.LaunchOptions(new_group=False, env=env, chosen=picked is not None)
+        reply = claude.call_claude(argv, prompt, seconds, cwd, options)
+        used = reply.account if picked else None
+        if used is not None:
+            self.current = used
+        if picked and reply.failure is claude.Failure.USAGE_LIMIT:
+            raise Failed(account.limited_line(environ, used or picked.name))
         if not reply.ok:
             raise Failed(f"AI の呼び出しに失敗した: {reply.error}")
         if contracts.schema_errors(reply.answer, schema_name):
             raise Failed(f"AI の回答が決まった形でない: {reply.raw[-500:]}")
-        return reply.answer, reply.cost
+        return reply.answer, reply.cost, used
 
     def command(self, command: str, worktree: Path, seconds: float, env: Optional[Mapping[str, str]] = None) -> Optional[str]:
         """検査のコマンドを流す。`env` は今の環境へ重ねる値。通れば None、落ちれば出力の末尾。"""

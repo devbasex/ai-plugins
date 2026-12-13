@@ -32,7 +32,7 @@ def _review_untouched(job: Job, step: Mapping[str, Any], prompt: str) -> tuple[R
     found = job.outside.review(prompt, job.tree, step, definition_file(step["schema"]))
     git.run("add", "-A")
     if git.run("write-tree").strip() != tree:
-        job.charge(found.usd)
+        job.charge(found.usd, found.account)
         git.run("read-tree", "-u", "--reset", tree)
         raise Failed("レビューの AI が作業場所を変えたので、変更を捨てて止まった")
     return found, tree
@@ -56,7 +56,7 @@ def design_review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
     recheck = step["recheck"]
     again = record["rounds"] == 0 and any(f["severity"] in recheck["severity"] and f["aspect"] in recheck["aspect"] for f in must)
     record = {**record, "rounds": record["rounds"] + 1, "findings": found.findings, "done": not again}
-    job.charge(found.usd, design_review=record)
+    job.charge(found.usd, found.account, design_review=record)
     if must and record["rounds"] == 1:
         text = "\n".join(review_line(f) for f in must)
         raise Failed(f"設計のレビューで直すべき指摘が {len(must)} 件ある", f"設計のレビューの指摘（直して、設計の文書へ反映する）:\n{text}")
@@ -81,7 +81,7 @@ def review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     found, tree = _review_untouched(job, step, prompt)
     must = [f for f in found.findings if f["severity"] in step["must"]]
     kept = [*past, *({**f, "round": rounds} for f in found.findings)]
-    job.charge(found.usd, reviews=rounds, review_findings=kept, review_tree=tree)
+    job.charge(found.usd, found.account, reviews=rounds, review_findings=kept, review_tree=tree)
     text = "\n".join(review_line(f) for f in must)
     if must and rounds < step["rounds"]:
         job.save(review_fixes=job.data["review_fixes"] + 1)
