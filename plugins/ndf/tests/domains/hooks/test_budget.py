@@ -42,6 +42,26 @@ def test_runtime_specific_budget_is_read_first():
     assert budget.budget_for("codex", "SessionEnd").timeout <= tables.runtimes()["codex"]["events"]["SessionEnd"]["timeout_max"]
 
 
+def test_stop_budget_adds_the_judge_seconds_only_for_the_runtimes_that_judge():
+    """Codex の Stop はモデルを呼ばないので、判定の秒を足した Claude Code の予算でなく元の予算を読む（#4000）。"""
+    judge = tables.policy("hook.stop-wait.judge")
+    assert judge["runtimes"] == ["claude"]
+    assert budget.budget_for("codex", "Stop").policy == "hook.budget.stop.codex"
+    assert budget.budget_for("claude", "Stop").policy == "hook.budget.stop"
+    assert budget.budget_for("codex", "Stop").usable < judge["seconds"] <= budget.budget_for("claude", "Stop").usable
+
+
+def test_component_limit_is_compared_only_with_the_budgets_of_its_runtimes(monkeypatch):
+    widened = compared_policies()
+    widened["hook.stop-wait.judge"]["runtimes"] = ["claude", "codex"]
+    monkeypatch.setattr(tables, "policy", widened.get)
+    errors = budget.check_budget(budget.budget_registrations())
+    seconds, usable = widened["hook.stop-wait.judge"]["seconds"], budget.budget_for("codex", "Stop").usable
+    assert [e for e in errors if "hook.stop-wait.judge" in e] == [
+        f"stop-wait の部品の上限 hook.stop-wait.judge（{seconds} 秒）が codex の Stop の締め切り − 余白（{usable} 秒）を超える"
+    ]
+
+
 def test_component_limit_longer_than_the_deadline_is_a_violation(monkeypatch):
     broken = compared_policies()
     broken["hook.ask-forward"]["seconds"] = 8
@@ -62,6 +82,7 @@ def test_guard_limit_errors_report_missing_budgets_and_components_and_overruns(m
         "ask-answered の部品の上限 contracts/limits/hook.ask-forward.json が無い",
         "ask-closed の部品の上限 contracts/limits/hook.ask-forward.json が無い",
         "ask-forward の部品の上限 contracts/limits/hook.ask-forward.json が無い",
+        # codex の Stop は hook.budget.stop.codex を読む（stop-wait のモデルの判定の秒を足さない。#4000）
         "claude の Stop の予算が contracts/limits/hook.budget.stop.json に無い",
         # relay-busy の開始の記録は PreToolUse の排他を待つ。SessionStart も同じ行の事象である（#4049）
         "relay-busy の部品の上限 hook.counter-lock（99 秒）が claude の PreToolUse の締め切り − 余白（0.5 秒）を超える",

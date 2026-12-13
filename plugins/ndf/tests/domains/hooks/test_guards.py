@@ -1,4 +1,4 @@
-"""guard の本体の判定（sleep・process-wait・context-limit・ask-forward・relay-marker）。unattended は test_unattended。"""
+"""guard の本体の判定（sleep・process-wait・context-limit・ask-forward・relay-marker・stop-wait の別の場所の待ち）。unattended は test_unattended、stop-wait の判定の選び方は test_stop_wait。"""
 
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ def test_sleep_guard(tmp_path, command, denied):
     assert (deny_reason(call_entry("claude", "PreToolUse", bash(tmp_path, command))) is not None) is denied
 
 
-# 課題 #3851 の再現手順 1 のコマンド（本体に前景の sleep を持つプロセス名の待ち）
+# Issue #3851 の再現手順 1 のコマンド（本体に前景の sleep を持つプロセス名の待ち）
 _REPRO = 'until ! pgrep -f "ndf ci watch --pr 1" >/dev/null; do sleep 20; done'
 _PROCESS_WAIT = 'until ! pgrep -f "ndf ci watch --pr 1" >/dev/null; do :; done'
 
@@ -826,6 +826,12 @@ def test_relay_mark_pushes_back_while_background_tasks_remain(tmp_path, monkeypa
 
 def test_relay_mark_does_nothing_outside_the_relay(tmp_path):
     assert call_entry("claude", "Stop", stop(tmp_path, FENCE)) is None
+
+
+def test_reporting_another_sessions_approval_wait_is_not_pushed_back(tmp_path):
+    # 別のセッションの承認待ちを報告しただけの応答を変更を要求しない（#2324）
+    assert call_entry("claude", "Stop", stop(tmp_path, "レーン lflow が設計の承認を待っている。こちらの作業は終えた")) is None
+    assert records()[-1]["notes"]["reply"] == "elsewhere_wait"
 
 
 def test_session_start_and_prompt_do_not_inject_when_nothing_is_wrong(tmp_path):

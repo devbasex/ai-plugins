@@ -11,7 +11,7 @@ from jsonschema import Draft202012Validator
 from ndf.domains.hooks import boot, cli, context, tables
 from ndf.domains.hooks.verdict import KINDS
 
-from ._hooks import SAMPLES, call_entry, read_sample, records, sample_paths
+from ._hooks import SAMPLES, call_entry, read_sample, records, sample_paths, stop
 
 
 def _shape_schema(template):
@@ -56,6 +56,14 @@ def test_every_sample_is_read_and_answered_in_the_contract_shape(path, tmp_path)
     if out is not None:
         kinds = [k for k, t in spec["outputs"].items() if not list(Draft202012Validator(_shape_schema(t)).iter_errors(out))]
         assert kinds, f"出力がコントラクト表の形に合わない: {out}"
+
+
+@pytest.mark.parametrize("runtime", ["claude", "codex"])
+def test_stop_pushback_has_the_runtime_shape(runtime, tmp_path):
+    out = call_entry(runtime, "Stop", stop(tmp_path, "どちらにしますか？", runtime=runtime))
+    assert out == {"decision": "block", "reason": out["reason"]}
+    # Codex の Stop の出力は hookSpecificOutput を許さない（HK6）
+    assert "hookSpecificOutput" not in out
 
 
 def test_missing_read_keys_pass_as_input_shape(tmp_path):
