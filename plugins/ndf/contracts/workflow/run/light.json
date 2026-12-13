@@ -10,7 +10,7 @@
     {"id": "build", "label": "AI がコードを書く", "run": "ai", "prompt": "build.md", "seconds": 5400, "rules": "振る舞いもプログラムの構造も変えない。関連する既存のテストを流して確かめる"},
     {"id": "docs", "label": "AI が文書の一式を実物に合わせる", "run": "docs", "prompt": "docs.md", "seconds": 1800},
     {"id": "check", "label": "検査を流す", "run": "check", "seconds": 1200, "repair": "fix"},
-    {"id": "review", "label": "AI が差分をレビューする", "run": "review", "prompt": "review.md", "schema": "review.schema.json", "tools": "Read,Grep,Glob,Bash", "seconds": 1800, "rounds": 1, "must": ["critical", "major"], "repair": "fix"},
+    {"id": "review", "label": "AI が差分をレビューする", "run": "review", "prompt": "review.md", "schema": "review.schema.json", "seconds": 1800, "rounds": 1, "must": ["critical", "major"], "repair": "fix"},
     {"id": "pr", "label": "PR を出す", "run": "pr"},
     {"id": "merge", "label": "CI を待ってマージする", "run": "merge", "seconds": 5400, "interval": 30, "repair": "fix", "conflict": "resolve"},
     {"id": "close", "label": "Issue を閉じて片付ける", "run": "wrap_up"}
