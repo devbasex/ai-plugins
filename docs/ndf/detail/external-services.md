@@ -25,6 +25,10 @@ covers:
   - "plugins/ndf/tests/adapters/test_markdown.py"
   - "plugins/ndf/tests/adapters/test_notify*.py"
   - "plugins/ndf/tests/adapters/test_github*.py"
+  - "plugins/ndf/tests/adapters/test_redmine*.py"
+  - "plugins/ndf/tests/core/test_tracker*.py"
+  - "plugins/ndf/tests/domains/tickets/**"
+  - "plugins/ndf/tests/support/tickets_world.py"
 ---
 
 # 外部サービスとの接続 詳細設計書
@@ -87,6 +91,8 @@ sequenceDiagram
 
 `.ndf/project.json` の `issues.primary` が `redmine` のリポジトリだけ、Issue の代わりにチケットを読み書きする。分けるのは `core/tracker.kind_of` の 1 か所である。書き込みは送った後に読み直して確かめ、起票と注記は識別子と書き込みの記録で 2 度送らない。
 
+読む範囲は、設定の `project` に子プロジェクトを含めるかを `issues.redmine.include_subprojects`（既定 `false`）で決める。検索・一覧・棚卸し・起票の済みの探索は、同じ値を `domains/tickets/read.py` の 1 か所から得る。含めないときは一覧へ `subproject_id=!*` を足し、含めるときは一覧に何も足さず、検索へ `scope=subprojects` を足す。
+
 ## 異常系の扱い
 
 | 起きたこと | 扱い |
@@ -107,5 +113,6 @@ sequenceDiagram
 - **書き込みの間隔はマシン全体で数える。** `ndf run` が 5 件を同時に進めると、プロセスごとの間隔では GitHub の書き込みの上限に当たるためである
 - **本文は送る前に必ず落とす。** AI が書いた PR の本文に、手元のパスや秘密が混ざりうる。書き先ごとに別の処理を持つと漏れるので、入り口を 1 つにした
 - **Redmine の応答の形は `adapters/redmine.py` の中だけで扱う。** NDF の語のキーの dict に直して返し、ほかの部品は Redmine を知らない
+- **子プロジェクトを含めるかは設定で選び、既定は含めない。** 親で起票したチケットだけを扱うリポジトリでは、子プロジェクトのチケットが混ざると棚卸しと重複の確かめを誤る。一方、チケットを子プロジェクトに分けて管理するリポジトリでは、含めないと検索が 0 件になり重複を見落とす。どちらの運用もあるので設定にし、読む所ごとに範囲がずれないよう条件を 1 か所で作る
 - **Google Workspace と Slack は API を自前で広く持たない。** 公式の gws と Slack の Web API の 1 回の呼び出しに任せ、保守の費用を抑える（[要求定義書のやらないこと](../requirements.md#やらないこと)）
 - **コンテナとブラウザへの接続は Skill の手順にする。** 環境ごとの違いが大きく、コードで持つより AI が読んで切り分ける方が速い

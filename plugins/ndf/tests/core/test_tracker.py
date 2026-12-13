@@ -74,6 +74,13 @@ def test_redmine_config_reads_a_setting_without_url(tmp_path: Path) -> None:
     assert (cfg.url, cfg.url_public, cfg.endpoint) == (None, False, ENV["REDMINE_URL"])
 
 
+def test_redmine_config_includes_subprojects_only_when_set(tmp_path: Path) -> None:
+    assert tracker.redmine_config(_main(tmp_path, CFG), ENV).include_subprojects is False
+    assert tracker.redmine_config(_main(tmp_path, _with(include_subprojects=True)), ENV).include_subprojects is True
+    with pytest.raises(tracker.ConfigError, match="issues.redmine.include_subprojects"):
+        tracker.redmine_config(_main(tmp_path, _with(include_subprojects="yes")), ENV)
+
+
 def test_redmine_config_does_not_stop_without_the_endpoint(tmp_path: Path) -> None:
     assert tracker.redmine_config(_main(tmp_path, CFG), {}).endpoint is None
 

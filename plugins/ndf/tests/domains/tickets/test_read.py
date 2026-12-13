@@ -357,6 +357,24 @@ def test_unknown_status_id_is_unread_in_closed_states_and_an_error_elsewhere(wor
     assert caught.value.kind == Kind.unknown_status
 
 
+def test_include_subprojects_drops_the_exclusion_and_widens_search(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    world.fake.add(1)
+    project(world.main, include_subprojects=True)
+    ctx = world.context()
+    read.ticket_list(ctx, {"project_id": "9"})
+    assert "subproject_id" not in world.fake.requests[-1][2]
+    seen: list[tuple[str, bool]] = []
+
+    class _Client:
+        def search(self, project: str, words: str, max_pages: int, subprojects: bool = False) -> None:
+            seen.append((project, subprojects))
+
+    monkeypatch.setattr(read, "client_of", lambda given: _Client())
+    read.search_all(ctx, "w")
+    read.search_all(world.ctx, "w")
+    assert seen == [("sample", True), ("sample", False)]
+
+
 def test_ticket_list_always_excludes_subprojects(world: World) -> None:
     world.fake.add(1)
     read.ticket_list(world.ctx, {"project_id": "9"})
