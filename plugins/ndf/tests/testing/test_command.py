@@ -31,6 +31,17 @@ def _result(out: str, code: int) -> dict:
     return obj
 
 
+def test_report_reads_no_records_as_zero_runs(monkeypatch, tmp_path, capsys):
+    # 記録が無いスロットの保存先は 0 件として読み、ok の結果 JSON を出す
+    monkeypatch.setenv(slots.SLOTS_DIR_ENV, str(tmp_path / "slots"))
+
+    assert command.main(["report", "--since", "1d"]) == 0
+
+    got = _result(capsys.readouterr().out, 0)
+    assert got["status"] == result.OK
+    assert got["metrics"]["waited_runs"] == got["metrics"]["memory_stopped"] == got["metrics"]["gave_up"] == 0
+
+
 # --- 現状固定テスト（_run の経路: メモリで止める・中断） ---
 
 
