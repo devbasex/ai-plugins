@@ -52,11 +52,16 @@ def row(data: Mapping[str, Any], until: str) -> dict[str, Any]:
     }
 
 
-def rows(folder: Path, until: str, numbers: Sequence[int] = ()) -> list[dict[str, Any]]:
-    """`folder` の記録を Issue の番号の順に集計する。`numbers` を渡せばその Issue だけ。"""
+def issue_records(folder: Path, numbers: Sequence[int] = ()) -> list[dict[str, Any]]:
+    """`folder` の記録を Issue の番号の順に読む。`numbers` を渡せばその Issue だけ。"""
     found = sorted((int(p.stem), p) for p in folder.glob("*.json") if p.stem.isdigit())
     wanted = set(numbers)
-    return [row(flow.read(p, n), until) for n, p in found if not wanted or n in wanted]
+    return [flow.read(p, n) for n, p in found if not wanted or n in wanted]
+
+
+def rows(folder: Path, until: str, numbers: Sequence[int] = ()) -> list[dict[str, Any]]:
+    """`folder` の記録を Issue の番号の順に集計する。`numbers` を渡せばその Issue だけ。"""
+    return [row(data, until) for data in issue_records(folder, numbers)]
 
 
 def medians(items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:

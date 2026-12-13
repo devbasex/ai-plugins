@@ -212,13 +212,18 @@ def test_report_steps_go_into_the_body_without_stopping(made: SimpleNamespace, m
     assert recorded and run_release.notes_decide.mismatched(body, recorded) == []
 
 
-def test_merge_base_branch_bumps_on_base_and_targets_production(made: SimpleNamespace) -> None:
+def _merge_base_branch(made: SimpleNamespace, phase: str | None = None) -> None:
+    """develop から main へ版上げの PR を出す設定にし、develop へ #6 を入れる。"""
     project = json.loads((made.work / ".ndf/project.json").read_text())
     branches = {"release_strategy": "merge_base_branch", "branches": {"base": "develop", "production": "main"}}
     project["branch_strategy"] |= branches | {"sprint": {"start": "base", "integrate": "check", "doc_prs": "base"}}
-    _write(made.work, ".ndf/project.json", project)
+    _write(made.work, ".ndf/project.json", project | ({"phase": phase} if phase else {}))
     git_sandbox.sh(made.work, "commit", "-qam", "Merge pull request #6 from o/faster")
     git_sandbox.sh(made.work, "push", "-q", "origin", "HEAD:refs/heads/develop")
+
+
+def test_merge_base_branch_bumps_on_base_and_targets_production(made: SimpleNamespace) -> None:
+    _merge_base_branch(made)
     assert run_release.release("patch", made.work)["version"] == "1.2.4"
     asked = made.hub.created[0]
     assert asked["base"] == "main"
@@ -254,3 +259,34 @@ def test_debt_over_the_limit_files_one_refactoring_issue(made: SimpleNamespace) 
     # 同じバージョンで 2 件は作らない
     assert run_release.debt.file_issue(made.hub, issue["title"], "", "") == issue["html_url"]
     assert len(made.hub.issues) == 1
+
+
+def test_production_phase_waits_for_approval_before_merging_into_production(made: SimpleNamespace) -> None:
+    """運用中のフェーズの merge_base_branch は、版上げの PR を本番へマージする前に承認で止まる（#5851）。"""
+    _merge_base_branch(made, "production")
+    with pytest.raises(run_release.ApprovalWaiting) as waiting:
+        run_release.release("patch", made.work)
+    approval = waiting.value.approval
+    assert made.hub.merges == []
+    assert (approval["pr"], approval["pulls"], approval["head"]) == (
+        "https://github.com/o/r/pull/9",
+        ["https://github.com/o/r/pull/6"],
+        "a" * 40,
+    )
+    assert approval["into"] == "承認すると main へマージし、本番へ反映され得る"
+    assert approval["risks"] == ["#6: ndf run の記録が無いので、検証環境で確かめたかが分からない"]  # 無い材料は名前で書く
+    with pytest.raises(run_release.ApprovalWaiting):
+        run_release.release("patch", made.work)  # 回答が無ければ止まり続ける
+    assert run_release.release("patch", made.work, approve=True)["version"] == "1.2.4"
+    assert made.hub.merges == [9]
+
+
+def test_head_moved_after_asking_is_not_approved(made: SimpleNamespace) -> None:
+    _merge_base_branch(made, "early")
+    with pytest.raises(run_release.ApprovalWaiting):
+        run_release.release("patch", made.work)
+    made.hub.prs[-1] = made.hub.prs[-1]._replace(head_sha="c" * 40)  # 承認を求めた後に PR の先頭が進む
+    with pytest.raises(run_release.ApprovalWaiting) as again:
+        run_release.release("patch", made.work, approve=True)
+    assert "先頭が cccccccccccc に変わった" in again.value.approval["reask"]
+    assert made.hub.merges == []

@@ -10,10 +10,15 @@
 4. ほか → 作業場所を作り、バージョンを書くところから
 
 出した後に、前のバージョンから今のバージョンまでの負債を測り、決めた量を超えたらリファクタリングの Issue を 1 件起票する（`debt`。#5800）。
+
+運用中のフェーズで、版上げの PR が開発のブランチから本番ブランチへ入る設定（`merge_base_branch`）では、CI の後・マージの前に
+人の承認を待つ（`ApprovalWaiting`。#5851）。承認を求めた PR と先頭を記録（`release-approval.json`）に残し、`approve` が渡されても
+先頭が変わっていれば承認にせず、もう一度承認を求める。マージは承認した先頭を `expect_head` にして送る。
 """
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -25,18 +30,28 @@ from ndf.adapters import ci, git, github, github_merge
 from ndf.adapters.github_pulls import pull_url
 from ndf.adapters.publish import Publisher
 from ndf.contracts import limits
-from ndf.core import branch_strategy
+from ndf.core import branch_strategy, places
 from ndf.domains.project import measure_ci
 from ndf.domains.release import assemble, forms_decide, gather, included_decide, names_decide, ndf_settings, notes_decide, record_decide
 from ndf.domains.release import version_decide, version_store
-from ndf.domains.run import debt, report
+from ndf.domains.run import debt, gate, report
 from ndf.domains.worktree import repo as worktrees
 
 T = TypeVar("T")
+# 版上げの PR の承認の記録（`ndf run` の記録の保存先に置く）
+APPROVAL_FILE = "release-approval.json"
 
 
 class ReleaseError(Exception):
     """バージョンを出せなかった。原因を直して同じコマンドを実行し直すと、続きから進む。"""
+
+
+class ApprovalWaiting(ReleaseError):
+    """版上げの PR の本番へのマージの承認を待つ。`approval` は何を承認するかと読む材料。"""
+
+    def __init__(self, approval: dict[str, Any]):
+        super().__init__(f"{approval['what']}の承認を待っている: {approval['pr']}")
+        self.approval = approval
 
 
 @dataclass(frozen=True)
@@ -63,10 +78,11 @@ class _Run:
         return version_store.load(root, self.strategy, self.hub.repo)
 
 
-def release(level: str, repo: Path, runs: Sequence[Mapping[str, Any]] = ()) -> dict:
+def release(level: str, repo: Path, runs: Sequence[Mapping[str, Any]] = (), approve: bool = False) -> dict:
     """版上げの PR の元になるブランチの先頭から `level`（patch・minor・major）の幅でバージョンを出し、バージョン・PR の URL・Release の URL を返す。
 
-    `runs` は `ndf run` の記録の集計（`report.rows`）。入った Issue の時間と費用の中央値を PR の本文に載せる。"""
+    `runs` は `ndf run` の記録の集計（`report.rows`）。入った Issue の時間と費用の中央値を PR の本文に載せる。
+    `approve` は利用者の承認の回答。承認を待つ設定で、待っていた PR と先頭が今と同じときだけ承認として記録する。"""
     run = _start_run(repo)
     store = run.store(run.git.workdir())
     current = store.read(run.git, run.tip, run.unit) or version_store.INITIAL
@@ -82,6 +98,7 @@ def release(level: str, repo: Path, runs: Sequence[Mapping[str, Any]] = ()) -> d
             pull = _open_bump_pull(run, version, numbers, report.release_note(runs, numbers))
     if not pull.merged:
         _await_ci(run, pull)
+        _hold_for_approval(run, repo, pull, approve)
         pull = _land_pull(run, pull)
     released = _await_release(run, version, pull)
     return {**_released_row(run, version, pull, released), "debt": _check_debt(run, version, pull)}
@@ -179,6 +196,26 @@ def _remove_place(run: _Run, path: Path) -> None:
     """バージョンアップの作業場所を外す（前の実行が途中で落ちて残したものも）。"""
     if path.exists():
         run.git.run("worktree", "remove", "--force", str(path))
+
+
+def _hold_for_approval(run: _Run, repo: Path, pull: github.Pull, approve: bool) -> None:
+    """運用中のフェーズで、開発のブランチから本番ブランチへ入る版上げの PR は、承認した先頭でなければ `ApprovalWaiting` で止まる。"""
+    if run.source == run.target or not gate.guarded(repo):
+        return
+    folder = places.prepare("ndf-run", run.git.workdir())
+    path = folder / APPROVAL_FILE
+    held = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    same = (held.get("pr"), held.get("head")) == (pull.number, pull.head_sha)
+    if same and (held.get("approved") or approve):
+        path.write_text(json.dumps({**held, "approved": True}) + "\n", encoding="utf-8")
+        return
+    numbers = _pulls_since(run, run.store(run.git.workdir()))
+    records = report.issue_records(folder)
+    material = gate.release_material("本番へのリリース", pull, run.hub.repo, numbers, records)
+    if held.get("pr") == pull.number and not same:
+        material["reask"] = f"承認を求めた {str(held['head'])[:12]} の後に版上げの PR の先頭が {pull.head_sha[:12]} に変わった"
+    path.write_text(json.dumps({"pr": pull.number, "head": pull.head_sha, "approved": False}) + "\n", encoding="utf-8")
+    raise ApprovalWaiting(material)
 
 
 def _await_ci(run: _Run, pull: github.Pull) -> None:

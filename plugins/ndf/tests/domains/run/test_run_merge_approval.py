@@ -1,0 +1,145 @@
+"""`ndf run` の本番へのマージの承認（#5851）: 運用中のフェーズでだけ止まり、承認した先頭でだけマージする。"""
+
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+from pathlib import Path
+
+import pytest
+from strategy_fixture import section
+
+from ndf.domains.run import flow, steps
+from ndf.domains.run.outside import Behind
+
+from .conftest import git
+from .test_run import Fake, VerifyFake, _with_phase, _with_verify, approved_at, drive_standard, run_with_mode
+
+LIGHT = {"title": "文言を直す", "body": "画面の文言だけを変える"}
+
+
+def _light(main: Path, phase: str) -> Fake:
+    _with_phase(main, phase)
+    outside = Fake(main)
+    outside.issue_text = LIGHT
+    return outside
+
+
+def _head(data: dict) -> str:
+    return git(Path(data["worktree"]), "rev-parse", "HEAD").strip()
+
+
+def test_運用中は本番へのマージの前に承認で止まり_承認の後にだけ承認した先頭でマージする(repo: Path) -> None:
+    outside = _light(repo, "production")
+    data = run_with_mode(repo, outside)
+    assert (data["status"], data["step"]) == ("waiting", "approve_merge")
+    assert "merge" not in outside.calls
+    approval = data["approval"]
+    assert (approval["what"], approval["pulls"], approval["head"]) == ("本番へのマージ", ["https://github.com/o/r/pull/70"], _head(data))
+    assert approval["into"] == "承認すると main へマージし、本番へ反映され得る"
+    # 無い材料は「無し」でなく名前で書く
+    assert any("検証ブランチ（branches.verify）の設定が無い" in r for r in approval["risks"])
+    again = Fake(repo)
+    assert run_with_mode(repo, again)["step"] == "approve_merge" and again.calls == []  # 回答が無ければ止まり続ける
+    data = approved_at(repo, again, "approve_merge")
+    assert (data["status"], again.calls, again.heads) == ("done", ["merge", "close"], [approval["head"]])
+    assert data["merge_approved_head"] == approval["head"]
+
+
+def test_承認の後に作業ブランチへコミットが足されるとマージせずに止まり_もう一度承認を求める(repo: Path) -> None:
+    outside = _light(repo, "early")
+    data = run_with_mode(repo, outside)
+    shown = data["approval"]["head"]
+    tree = Path(data["worktree"])
+    flow.answer(flow.Job.open(7, repo / ".ndf/run", repo, outside), True)
+    (tree / "b.txt").write_text("承認の外\n")
+    git(tree, "add", "-A")
+    git(tree, "commit", "-m", "承認の外のコミット")
+    data = run_with_mode(repo, outside)
+    assert (data["status"], data["step"]) == ("waiting", "approve_merge")
+    assert "merge" not in outside.calls
+    assert data["approval"]["head"] != shown and "承認した" in data["approval"]["reask"]
+    data = approved_at(repo, outside, "approve_merge")  # 新しい先頭を承認すれば、その先頭でマージする
+    assert (data["status"], outside.heads) == ("done", [data["merge_approved_head"]])
+
+
+def test_マージ先をマージして先頭が進めば_マージせずに承認へ戻る(repo: Path, tmp_path: Path) -> None:
+    outside = _light(repo, "early")
+    outside.merge_errors = [Behind("遅れている")]
+    run_with_mode(repo, outside)
+    other = tmp_path / "other"  # 承認を待つ間に、マージ先が進む
+    git(tmp_path, "clone", str(tmp_path / "origin.git"), str(other))
+    (other / "c.txt").write_text("別の変更\n")
+    git(other, "add", "-A")
+    git(other, "commit", "-m", "別の変更")
+    git(other, "push")
+    data = approved_at(repo, outside, "approve_merge")
+    assert (data["status"], data["step"]) == ("waiting", "approve_merge")
+    assert outside.calls.count("merge") == 1 and "作業ブランチの先頭が" in data["approval"]["reask"]
+    data = approved_at(repo, outside, "approve_merge")
+    assert (data["status"], outside.heads[-1]) == ("done", data["merge_approved_head"])
+
+
+@pytest.mark.parametrize("phase", ["initial", None])
+def test_初期開発とフェーズの無いリポジトリでは止まらない(repo: Path, phase: str | None) -> None:
+    if phase is not None:
+        _with_phase(repo, phase)
+    outside = Fake(repo)
+    folder = repo / ".ndf/run"
+    folder.mkdir()
+    job = flow.Job.open(7, folder, repo, outside)
+    flow.drive(job, flow.load("light"), steps.ACTIONS)
+    assert job.data["status"] == "done" and "approval" not in job.data
+    assert outside.calls[-2:] == ["merge", "close"]
+
+
+def test_本番でない開発のブランチへのマージでは止まらない(repo: Path) -> None:
+    project = json.loads((repo / ".ndf/project.json").read_text())
+    project["branch_strategy"] = section("web-develop")  # branches.base が develop、本番は main
+    (repo / ".ndf/project.json").write_text(json.dumps(project))
+    git(repo, "commit", "-qam", "develop の始め")
+    git(repo, "push", "-q", "origin", "HEAD:refs/heads/develop")
+    outside = _light(repo, "production")
+    data = run_with_mode(repo, outside)
+    assert (data["status"], data["base"]) == ("done", "develop")
+    assert "approval" not in data
+
+
+def test_検証ブランチのデプロイの後に止まり_デプロイの_URL_を材料に載せる(repo: Path, tmp_path: Path) -> None:
+    origin = tmp_path / "origin.git"
+    _with_verify(repo, origin)
+    _with_phase(repo, "early")
+    outside = VerifyFake(repo, origin)
+    data = drive_standard(repo, outside)
+    assert (data["status"], data["step"]) == ("waiting", "approve_merge")
+    assert outside.calls[-1] == "deploy deploy-qa.yml" and "merge" not in outside.calls
+    assert data["approval"]["deploys_checked"] == [
+        "qa/epsilon: デプロイが通った https://github.com/o/r/actions/runs/1（PR https://github.com/o/r/pull/80）"
+    ]
+
+
+def test_版上げの_PR_の承認を待つと材料を返し_Issue_を省いた_release_と_approve_で進む(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from ndf.domains.run import cli as run_cli
+    from ndf.domains.run import release as run_release
+
+    asked: list[bool] = []
+
+    def release(level: str, main: Path, rows: object, approve: bool) -> dict:
+        asked.append(approve)
+        if not approve:
+            raise run_release.ApprovalWaiting({"what": "本番へのリリース", "pr": "https://github.com/o/r/pull/9"})
+        return {"version": "1.2.4"}
+
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(run_cli, "_sweep", lambda main: [])
+    monkeypatch.setattr(run_cli.importlib, "import_module", lambda name: SimpleNamespace(release=release))
+    assert run_cli.main(["--release", "patch"]) != 0
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert out["metrics"]["release"]["approval"]["pr"] == "https://github.com/o/r/pull/9"
+    assert "利用者が承認した後にだけ --release patch --approve" in out["cause"]["detail"]
+    assert run_cli.main(["--release", "patch", "--approve"]) == 0
+    assert asked == [False, True]
+    with pytest.raises(SystemExit):
+        run_cli.main(["--reject", "遅い"])  # 却下には Issue の番号が必要

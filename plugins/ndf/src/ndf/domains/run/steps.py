@@ -3,6 +3,8 @@
 作業場所と Git の操作はここが行い、AI・GitHub・検査のコマンドは `job.outside` を呼ぶ。
 作業場所を作る前にディスクの空きを確かめて足りなければ空きを作り（`room.ensure_room`）、作った後は `.venv` を uv のキャッシュと共有する（`uv_share`）。
 承認の工程（`approve`）は、記録に回答が無ければ、何を承認するかと読む材料（設計の要約と差分、PR があればその URL、設計のレビューの結果か省いた理由）を持って止まる。
+本番へのマージの承認（`approve_merge`。運用中のフェーズで本番ブランチへマージするときだけ）は、承認した先頭を記録の `merge_approved_head` に残し、
+マージ（`merge`）はその先頭でだけマージする。先頭が進んでいれば `Unapproved` で承認へ戻る（#5851）。
 """
 
 from __future__ import annotations
@@ -16,9 +18,9 @@ from typing import Any, Optional
 from ndf.adapters.git import MERGE_HEAD, Git
 from ndf.adapters.github_pulls import pull_url
 from ndf.core import branch_strategy, json_pointer, places, uv_share
-from ndf.domains.run import order, reviews, room
+from ndf.domains.run import gate, order, reviews, room
 from ndf.domains.run.docs import design_chapters, docs
-from ndf.domains.run.flow import Action, Job, Rejected, Waiting, definition_file
+from ndf.domains.run.flow import Action, Job, Rejected, Unapproved, Waiting, definition_file
 from ndf.domains.run.outside import Answer, Behind, Conflict, Failed
 from ndf.domains.worktree import deps
 from ndf.testing import means
@@ -159,6 +161,51 @@ def _approval_material(job: Job) -> dict[str, Any]:
     return {"summary": data.get("design"), "diff": git.run("diff", "HEAD")}
 
 
+def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
+    """運用中のフェーズで本番ブランチへマージする前に、承認を待つ。承認した先頭（記録の `merge_approved_head`）がそのままなら、もう一度は求めない。
+
+    回答の後に作業ブランチの先頭が、止まったときに見せた先頭（記録の `approval.head`）から進んでいれば、承認にせず、もう一度承認を求める。"""
+    if not gate.guarded(job.main) or job.data["base"] != _production_of(job):
+        return
+    head = Git(job.tree).rev_parse("HEAD")
+    if job.data.get("merge_approved_head") == head:
+        return
+    targets = _verify_targets(job)
+    given = job.data.get("answer")
+    if given is None or given["step"] != step["id"]:
+        raise Waiting(gate.merge_material(job.data, job.outside.repo, step["what"], head, targets))
+    job.save(answer=None)
+    if not given["approved"]:
+        raise Rejected(given["reason"] or "理由なし")
+    shown = job.data["approval"]["head"]
+    if shown != head:
+        job.save(reask=f"承認した {shown[:12]} の後に作業ブランチへコミットが足された（今の先頭は {head[:12]}）")
+        raise Waiting(gate.merge_material(job.data, job.outside.repo, step["what"], head, targets))
+    job.save(merge_approved_head=head, reask=None)
+
+
+def _production_of(job: Job) -> str:
+    """本番ブランチ。ブランチ戦略の設定が無ければ、開発のブランチ（リモートの既定ブランチ）がそのまま本番へ届く。"""
+    if branch_strategy.SECTION not in _config_in(job.main):
+        return str(job.data["base"])
+    return branch_strategy.load(job.main).production
+
+
+def _verify_targets(job: Job) -> list[str]:
+    """設定の検証ブランチの名前。ブランチ戦略の設定が無ければ空。"""
+    if branch_strategy.SECTION not in _config_in(job.main):
+        return []
+    return [t["branch"] for t in branch_strategy.load(job.main).verify_branches]
+
+
+def _hold_to_approved(job: Job, head: str) -> None:
+    """承認した先頭と違う先頭はマージしない。承認を消して `Unapproved` で承認の工程へ戻る。"""
+    approved = job.data.get("merge_approved_head")
+    if approved is not None and approved != head:
+        job.save(merge_approved_head=None, reask=f"承認した {approved[:12]} の後に作業ブランチの先頭が {head[:12]} に進んだ")
+        raise Unapproved(job.data["reask"])
+
+
 def check(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     tree = job.tree
     git = Git(tree)
@@ -277,6 +324,7 @@ def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         order.wait_turn(job, files, step["seconds"], step["interval"])
         try:
             head = Git(tree).run("rev-parse", "HEAD").strip()
+            _hold_to_approved(job, head)  # 承認した先頭を expect_head にしてマージする
             job.outside.merge(job.data["pr"], head, means.decide(_config_in(tree)).required, step["seconds"], step["interval"])
             break
         except Behind as behind:
@@ -322,5 +370,6 @@ def wrap_up(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
 
 
 ACTIONS: dict[str, Action] = {
-    f.__name__: f for f in (prepare, design, reviews.design_review, approve, ai, check, reviews.review, docs, pr, verify, merge, wrap_up)
+    f.__name__: f
+    for f in (prepare, design, reviews.design_review, approve, approve_merge, ai, check, reviews.review, docs, pr, verify, merge, wrap_up)
 }

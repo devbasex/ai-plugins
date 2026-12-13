@@ -1,5 +1,5 @@
 {
-  "summary": "ndf run の工程の定義（軽微の light。振る舞いもプログラムの構造も変えない局所の変更）。項目の意味は prototype.json の summary と同じ。rules はモードで変わる書き方の決まりで、build の指示へ差し込む",
+  "summary": "ndf run の工程の定義（軽微の light。振る舞いもプログラムの構造も変えない局所の変更）。項目の意味は prototype.json の summary と同じ。rules はモードで変わる書き方の決まりで、build の指示へ差し込む。approve_merge は運用中のフェーズ（early・production）で本番ブランチへマージする前に人の承認を待つ工程で、検証ブランチの工程の後に置く。merge の approve は、承認した先頭とマージする先頭が違うときに戻り、もう一度承認を求める工程",
   "concurrency": 5,
   "tools": "Read,Edit,Write,Bash,Grep,Glob",
   "repairs": 3,
@@ -12,7 +12,8 @@
     {"id": "check", "label": "検査を流す", "run": "check", "seconds": 1200, "repair": "fix"},
     {"id": "review", "label": "AI が差分をレビューする", "run": "review", "prompt": "review.md", "schema": "review.schema.json", "seconds": 1800, "rounds": 1, "must": ["critical", "major"], "repair": "fix"},
     {"id": "pr", "label": "PR を出す", "run": "pr"},
-    {"id": "merge", "label": "CI を待ってマージする", "run": "merge", "seconds": 5400, "interval": 30, "repair": "fix", "conflict": "resolve"},
+    {"id": "approve_merge", "label": "本番へのマージの承認を待つ", "run": "approve_merge", "what": "本番へのマージ"},
+    {"id": "merge", "label": "CI を待ってマージする", "run": "merge", "seconds": 5400, "interval": 30, "repair": "fix", "conflict": "resolve", "approve": "approve_merge"},
     {"id": "close", "label": "Issue を閉じて片付ける", "run": "wrap_up"}
   ],
   "repair": {

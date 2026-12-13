@@ -128,12 +128,18 @@ def run_with_mode(main: Path, outside: Fake, number: int = 7) -> dict:
     return job.data
 
 
-def run_past_design(main: Path, outside: Fake, number: int = 7) -> dict:
-    """設計の承認で止まった所を承認して、最後まで進める。"""
-    data = run_with_mode(main, outside, number)
-    assert (data["status"], data["step"]) == ("waiting", "approve_design")
-    flow.answer(flow.Job.open(number, main / ".ndf/run", main, outside), True)
+def approved_at(main: Path, outside: Fake, step: str, number: int = 7) -> dict:
+    """承認の工程 `step` で止まった所を承認して、続きから進める。"""
+    job = flow.Job.open(number, main / ".ndf/run", main, outside)
+    assert (job.data["status"], job.data["step"]) == ("waiting", step), job.data.get("reason")
+    flow.answer(job, True)
     return run_with_mode(main, outside, number)
+
+
+def run_past_design(main: Path, outside: Fake, number: int = 7) -> dict:
+    """設計の承認で止まった所を承認して、本番へのマージの承認まで進める。"""
+    run_with_mode(main, outside, number)
+    return approved_at(main, outside, "approve_design", number)
 
 
 def test_初期開発のフェーズは_AI_に聞かず_prototype_を通る(repo: Path) -> None:
@@ -156,7 +162,8 @@ def test_立ち上げのフェーズは_AI_が選んだモードの工程を通�
     _with_phase(repo, "early")
     outside = Fake(repo)
     outside.issue_text = issue
-    data = run_with_mode(repo, outside)
+    run_with_mode(repo, outside)
+    data = approved_at(repo, outside, "approve_merge")
     assert (data["status"], data["mode"], data["mode_files"]) == ("done", mode, ["a.txt"])
     assert outside.calls == ["mode", "ask", "check", "review", "pr", "merge", "close"]
     assert issue["body"] in outside.prompts[0] and rule in outside.prompts[1]
@@ -182,11 +189,12 @@ def test_standard_は設計の承認で止まり_承認すると実装からマ�
     assert again.calls == []  # 回答が無ければ同じ所で止まり続ける
     job = flow.Job.open(7, repo / ".ndf/run", repo, again)
     flow.answer(job, True)
-    data = run_with_mode(repo, again)
+    run_with_mode(repo, again)
+    data = approved_at(repo, again, "approve_merge")
     assert (data["status"], data["pr"]) == ("done", 70)
     assert again.calls == ["ask", "check", "review", "pr", "merge", "close"]
     assert "承認された設計に沿って" in again.prompts[0]
-    assert [(a["step"], a["approved"]) for a in data["approvals"]] == [("approve_design", True)]
+    assert [(a["step"], a["approved"]) for a in data["approvals"]] == [("approve_design", True), ("approve_merge", True)]
 
 
 def test_却下すると理由を渡して設計からやり直し_もう一度承認で止まる(repo: Path) -> None:
@@ -227,8 +235,9 @@ def test_strict_は書き直す章を渡して一式を先に直し_設計のレ
     flow.answer(flow.Job.open(7, repo / ".ndf/run", repo, outside), False, "危険が足りない")
     data = run_with_mode(repo, outside)
     assert (data["step"], outside.calls[3:]) == ("approve_design", ["ask"])  # 却下で設計へ戻ってもレビューし直さない
-    flow.answer(flow.Job.open(7, repo / ".ndf/run", repo, outside), True)
-    data = run_with_mode(repo, outside)
+    run_past = approved_at(repo, outside, "approve_design")
+    assert run_past["step"] == "approve_merge"
+    data = approved_at(repo, outside, "approve_merge")
     assert (data["status"], data["pr"]) == ("done", 70)
     assert outside.calls[4:] == ["ask", "ask", "check", "review", "pr", "merge", "close"]  # 承認の後に実装が始まる
     assert "承認された設計に沿って" in outside.prompts[4]
@@ -262,7 +271,8 @@ def test_standard_はレビューの指摘を直して検査から進め直し_P
     outside = Fake(repo)
     outside.issue_text = {"title": "機能を足す", "body": "一覧に絞り込みを足す"}
     outside.findings = [[MAJOR, MINOR], [MINOR]]
-    data = run_past_design(repo, outside)
+    run_past_design(repo, outside)
+    data = approved_at(repo, outside, "approve_merge")
     assert (data["status"], data["mode"]) == ("done", "standard")
     assert outside.calls == ["mode", "ask", "ask", "check", "review", "ask", "check", "review", "pr", "merge", "close"]
     assert "引数の形が変わる" in outside.prompts[4] and "気になる" not in outside.prompts[4]  # 直すのは must の重要度だけ
@@ -342,7 +352,8 @@ def test_上限まで指摘が残れば初期開発の外では止まり_再実�
     assert (data["status"], data["step"], data["reviews"]) == ("stopped", "review", 2)
     assert "2 回レビューしても直すべき指摘が 1 件残った" in data["reason"] and "引数の形が変わる" in data["reason"]
     again = Fake(repo)
-    assert run_with_mode(repo, again)["status"] == "done"
+    assert run_with_mode(repo, again)["step"] == "approve_merge"
+    assert approved_at(repo, again, "approve_merge")["status"] == "done"
     assert again.calls == ["pr", "merge", "close"]
     assert "- [major] a.txt:1（public_contract）引数の形が変わる" in again.bodies[0]
 
@@ -634,6 +645,11 @@ def test_サブコマンドは承認で止まって材料を返し_approve_で�
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     item = out["items"][0]
     assert (out["status"], item["result"], item["step"], item["approval"]["what"]) == ("stopped", "waiting", "approve_design", "設計")
+    assert run_cli.main(["7", "--approve"]) != 0
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    item = out["items"][0]
+    assert (item["result"], item["step"], item["approval"]["what"]) == ("waiting", "approve_merge", "本番へのマージ")
+    assert "利用者が回答した後にだけ --approve" in out["cause"]["detail"]  # 会話の AI がうっかり承認しない
     assert run_cli.main(["7", "--approve"]) == 0
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert (out["status"], out["items"][0]["pr"]) == ("ok", 70)
