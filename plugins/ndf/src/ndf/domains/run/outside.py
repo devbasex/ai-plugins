@@ -92,6 +92,10 @@ class Outside:
             raise
         return None if proc.returncode == 0 else f"終了コード {proc.returncode}\n{out[-TAIL:]}"
 
+    def pull_reader(self) -> github.GitHub:
+        """片付け（`ndf worktree sweep`）が head のブランチごとの PR を読む口。"""
+        return self._hub()
+
     def _hub(self) -> github.GitHub:
         return github.GitHub(self.repo, github.client())
 

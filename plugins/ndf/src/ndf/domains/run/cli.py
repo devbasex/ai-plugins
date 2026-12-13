@@ -76,7 +76,10 @@ def _item(job: flow.Job) -> dict[str, Any]:
     done = data["status"] == flow.DONE
     row = {"kind": "issue", "name": f"#{job.number}", "result": data["status"], "pr": data.get("pr"), "usd": data["usd"]}
     row["docs"], row["mode"] = data.get("docs"), data.get("mode")
-    return row if done else {**row, "step": data["step"], "reason": data["reason"], "worktree": data.get("worktree")}
+    if done:
+        return row
+    stopped = {**row, "step": data["step"], "reason": data["reason"], "worktree": data.get("worktree")}
+    return {**stopped, "disk": data["disk"]} if "disk" in data else stopped
 
 
 def _release(level: str, main: Path, jobs: list[flow.Job]) -> dict[str, Any]:
