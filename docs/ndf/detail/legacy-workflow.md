@@ -23,6 +23,7 @@ covers:
   - "plugins/ndf/src/ndf/core/run_trailer_decide.py"
   - "plugins/ndf/skills/development-workflow/**"
   - "plugins/ndf/skills/decision-request/**"
+  - "plugins/ndf/tests/skills/test_schema_refs.py"
   - "plugins/ndf/skills/implementation-plan/**"
   - "plugins/ndf/skills/install-wrapper/**"
   - "plugins/ndf/skills/issue-plan-strategy/**"

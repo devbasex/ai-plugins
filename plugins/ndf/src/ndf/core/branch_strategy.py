@@ -205,8 +205,12 @@ def _read_files(read: Callable[[str], Optional[str]]) -> dict[str, dict]:
         raise StrategyError(f"`{PROJECT}` を JSON として読めない（{exc}）", UNREADABLE) from None
 
 
-def _check_files(files: dict[str, dict], root: Path) -> Strategy:
-    """読んだ設定の中身を検査して型にする。`root` は移行のコマンドの文に載せるリポジトリの根。"""
+def _check_files(files: dict[str, dict], root: Path, committed: bool = False) -> Strategy:
+    """読んだ設定の中身を検査して型にする。`root` は移行のコマンドの文に載せるリポジトリの根。
+
+    `committed` はコミット済みの設定（マージ先のブランチなど）を読むとき真にする。その場で消す項目（読み手が無い）だけは
+    止めずに除いて読む。項目を消す変更の Pull Request の検査が、まだ項目を持つマージ先の設定を読めずに落ちないため（#3881）。
+    作業場所の設定は従来どおり止め、`ndf settings migrate` へ案内する。"""
     project = files.get("project")
     if not isinstance(project, dict) or SECTION not in project:
         command = COMMAND
@@ -214,6 +218,8 @@ def _check_files(files: dict[str, dict], root: Path) -> Strategy:
             f"`{PROJECT}` にセクション `{SECTION}` がありません。`{command} init --kind <種類>`"
             f"（既存のリポジトリは `{command} measure`）で作ってください"
         )
+    if committed:
+        project = settings_renames.without_dropped("project", project)
     removed = settings_renames.old_keys_detail("project", project, root)
     if removed:  # スキーマの検証の前に見る（何を打てばよいかを理由にする）
         raise StrategyError(removed)
@@ -267,7 +273,7 @@ def load_at_ref(root: Path, ref: str, git: Optional[Git] = None) -> Strategy:
             done = g.attempt("show", f"{ref}:{DECL_DIR}/{name}")
             return done.stdout if done.returncode == 0 else None
 
-        return _check_files(_read_files(read), Path(root))
+        return _check_files(_read_files(read), Path(root), committed=True)
     except GitError as exc:
         raise StrategyError(f"ref `{ref}` の設定を読めない（{exc}）", UNREADABLE) from None
 
@@ -307,7 +313,7 @@ def load_from_blobs(blobs: list[Optional[bytes]], commit: str, cwd: Optional[Pat
         except UnicodeDecodeError as exc:
             raise StrategyError(f"`{commit}` の `{DECL_DIR}/{name}` を読めない（{exc}）", UNREADABLE) from None
 
-    return _check_files(_read_files(read), cwd if cwd is not None else Path("."))
+    return _check_files(_read_files(read), cwd if cwd is not None else Path("."), committed=True)
 
 
 def get(strategy: Strategy, pointer: str) -> Any:

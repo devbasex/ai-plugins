@@ -161,6 +161,19 @@ def test_pr_4854_load_at_commit_checks_shape_of_the_commit(make_repo, files, whe
     assert where in e.value.reason
 
 
+def test_issue_3881_committed_settings_drop_removed_keys_but_working_files_stop(make_repo):
+    """#3881: マージ先のブランチのようにコミット済みの設定は、その場で消す項目（読み手が無い）を除いて読む。項目を消す変更の
+    Pull Request がマージ先の設定を読めずに落ちないため。作業場所の設定は従来どおり止まり、移す旧いキーはコミットでも止まる。"""
+    project = {"version": 1, "branch_strategy": section("plugin")}
+    project["branch_strategy"]["reviews"] = {"impl": {"checks": [], "diff": "none"}}
+    root = make_repo({"project.json": project})
+    assert bs.load_at_ref(root, "main").section == section("plugin")
+    assert bs.load_at_commit(bs.Git(cwd=root), "HEAD").section == section("plugin")
+    with pytest.raises(bs.StrategyError) as e:
+        bs.load(root)
+    assert "/branch_strategy/reviews は消す" in e.value.reason
+
+
 def test_get_reads_one_value():
     s = bs.Strategy(section("mobile"))
     assert bs.get(s, "/branches/base") == "develop"

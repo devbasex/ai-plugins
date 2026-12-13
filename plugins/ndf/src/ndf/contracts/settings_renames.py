@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import copy
 import shlex
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
@@ -166,6 +167,20 @@ def migrate_steps(root: Optional[Path]) -> str:
         f"{where}ndf settings migrate --root {target} を打って差分を利用者に示し、"
         "利用者が承認してから --apply <差分のハッシュ> を付けて打ち直す。承認を得ずに --apply を打たない"
     )
+
+
+def without_dropped(file: str, data: Mapping[str, Any]) -> dict[str, Any]:
+    """その場で消す行（`new` が null）が指す項目を除いた写し。`data` は変えない。移す・改める行の旧いキーは残す。
+
+    消す項目は読み手が無く、除いても読む値は変わらない。コミット済みの設定（マージ先のブランチなど）を、項目を消した後の規則で
+    読むときに使う（#3881。消す変更の Pull Request が、まだ項目を持つマージ先の設定を読めずに止まらないように）。"""
+    out = copy.deepcopy(dict(data))
+    for row in load():
+        if row.file != file or row.new is not None:
+            continue
+        for old, _ in list(expanded_positions(row, out)):
+            container_of(out, old).pop(old[-1], None)
+    return out
 
 
 def old_keys_detail(file: str, data: Mapping[str, Any], root: Path) -> Optional[str]:

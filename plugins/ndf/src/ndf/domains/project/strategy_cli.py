@@ -90,7 +90,7 @@ def _declared_section(root: Path) -> Optional[dict[str, Any]]:
 
 def _write(args: argparse.Namespace, root: Path, presets: dict[str, Any]) -> int:
     """測った結果に回答を入れて書く。`--result` が無ければ今のセクションを基盤にし（回答したキーだけを変え、利用者が決めた
-    merge.actor・verify・reviews を種類の既定へ戻さない）、セクションも無ければ測り直す。"""
+    merge.actor・verify を種類の既定へ戻さない）、セクションも無ければ測り直す。"""
     prior = (
         jsonfile.read_object(Path(args.result))
         if args.result

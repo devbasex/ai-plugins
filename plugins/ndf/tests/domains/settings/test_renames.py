@@ -34,6 +34,7 @@ def test_rename_table_matches_the_schemas():
     assert [r.id for r in rows] == [
         "release-changelog",
         "project-changelog-heading",
+        "project-branch-strategy-reviews",
         "review-limits-rounds",
         "instructions-released-changelog",
     ]
@@ -101,3 +102,17 @@ def test_issue_4882_released_from_tags_is_kept():
     assert _errors("instructions", data) == []
     assert renames.old_keys("instructions", data) == []
     assert renames.migrate("instructions", data) == (data, [])
+
+
+def test_issue_3881_reviews_fail_the_schema_and_migrate_removes_them(tmp_path: Path):
+    """読み手の無い `branch_strategy.reviews` は書けば止まり、ndf settings migrate が消す。"""
+    pointer = "/branch_strategy/reviews"
+    data = {"version": 1, "branch_strategy": section("plugin")}
+    data["branch_strategy"]["reviews"] = {"impl": {"checks": [], "diff": "none"}}
+    assert _errors("project", data)
+    got, patch = renames.migrate("project", data)
+    assert [(op["op"], op["path"]) for op in patch] == [("test", pointer), ("remove", pointer)]
+    assert got == {"version": 1, "branch_strategy": section("plugin")}
+    assert _errors("project", got) == []
+    text = renames.old_keys_detail("project", data, tmp_path)
+    assert text is not None and f"{pointer} は消す" in text
