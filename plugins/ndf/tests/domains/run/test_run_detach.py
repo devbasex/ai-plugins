@@ -29,7 +29,9 @@ def _fake(tmp_path: Path, body: str) -> Path:
 def _loop(tmp_path: Path, exe: Path) -> list[str]:
     mark = tmp_path / "mark.json"
     mark.write_text("{}")
-    subprocess.run(["sh", "-c", detach.loop_script(), "t", str(mark), str(exe), "run", "1"], check=True, capture_output=True, timeout=30)
+    subprocess.run(
+        ["sh", "-c", detach.loop_script(), "t", str(mark), str(exe), "", "run", "1"], check=True, capture_output=True, timeout=30
+    )
     assert not mark.exists()  # 抜けたら消す
     return (tmp_path / "args").read_text().splitlines()
 
@@ -191,7 +193,7 @@ def test_loop_gives_up_and_leaves_relaunch_limit_for_listed_issues(tmp_path: Pat
     mark.write_text(json.dumps({"issues": [7, 8]}))
     exe = _fake(tmp_path, "exit 1")
     subprocess.run(
-        ["sh", "-c", detach.loop_script(), "t", str(mark), str(exe), "run", "7", "8"], check=True, capture_output=True, timeout=30
+        ["sh", "-c", detach.loop_script(), "t", str(mark), str(exe), "", "run", "7", "8"], check=True, capture_output=True, timeout=30
     )
     got = stops.read(folder)
     assert sorted(got) == [7, 8]

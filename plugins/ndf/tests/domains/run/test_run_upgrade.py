@@ -116,6 +116,6 @@ def test_loop_relaunches_with_new_entry_on_relaunch_code(tmp_path: Path) -> None
     mark.write_text("{}")
     new = _fake(tmp_path / "new-ndf", log, "exit 0")
     old = _fake(tmp_path / "old-ndf", log, f'printf %s "{new}" > "{mark}{detach.NEXT}"\nexit {exit_codes.code_of("relaunch")}')
-    subprocess.run(["sh", "-c", detach.loop_script(), "t", str(mark), str(old), "run", "1"], check=True, timeout=30)
+    subprocess.run(["sh", "-c", detach.loop_script(), "t", str(mark), str(old), "", "run", "1"], check=True, timeout=30)
     assert log.read_text().splitlines() == [f"{old} run 1", f"{new} run 1"]  # 同じ引数で新しいバージョンを打つ
     assert not mark.exists() and not Path(f"{mark}{detach.NEXT}").exists()
