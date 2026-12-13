@@ -83,6 +83,9 @@ def _show_state(folder: Path) -> int:
             ("asking", a["issue"], a["question"]) for a in entry["asks"]
         ]
         items += [{"kind": "issue", "name": f"#{n}", "repo": main, "result": kind, "reason": why} for kind, n, why in rows]
+        if (ask := entry.get("release_ask")) is not None:
+            scope = {k: ask[k] for k in ("since", "lines", "pulls")}
+            items.append({"kind": "release", "name": ask["level"], "repo": main, "result": "asking", "reason": ask["question"], **scope})
     pause = plan.paused(folder)
     phase = "running" if pause is None else "pausing" if stopping else "paused"
     metrics = {
