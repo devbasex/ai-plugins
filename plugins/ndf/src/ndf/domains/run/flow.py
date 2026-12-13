@@ -1,6 +1,6 @@
 """工程の定義を読んで、1 つの Issue を最後まで進める。
 
-工程の並び・直す工程・回数はデータ（`contracts/workflow/run/<名前>.json`）が持ち、ここは読んで進めるだけにする。
+工程の並び・直す工程・回数（直す失敗と衝突で別々）はデータ（`contracts/workflow/run/<名前>.json`）が持ち、ここは読んで進めるだけにする。
 次に行う工程は記録（`.ndf/run/<番号>.json` の `step`）に残すので、もう一度実行すると終わった工程を飛ばして続きから進む。
 工程（直す工程も）を行うたびに、始まりと終わりの時刻（UTC の ISO 8601）・通ったかを記録の `times` へ足し、直した回数を `repairs` へ数える（`ndf run --report` が集計する）。
 """
@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator, Optional
 
 from ndf import contracts
-from ndf.domains.run.outside import Failed, Outside
+from ndf.domains.run.outside import Conflict, Failed, Outside
 
 DONE, STOPPED, RUNNING = "done", "stopped", "running"
 Action = Callable[["Job", Mapping[str, Any], Optional[str]], None]
@@ -94,7 +94,7 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
     steps = {s["id"]: s for s in workflow["steps"]}
     order = list(steps)
     job.save(status=RUNNING, reason=None, step=job.data.get("step") or order[0])
-    repaired = 0
+    used = {"repair": 0, "conflict": 0}  # 直した回数と、衝突を解いた回数
     while True:
         step = steps[job.data["step"]]
         job.say(step["label"])
@@ -102,15 +102,18 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
             with _clocked(job, step["id"]):
                 actions[step["run"]](job, step, None)
         except Failed as failed:
-            if failed.log is None or "repair" not in step:
+            kind = "conflict" if isinstance(failed, Conflict) and "conflict" in step else "repair"
+            if failed.log is None or kind not in step:
                 raise
-            if repaired >= workflow["repairs"]:
-                raise Failed(f"{repaired} 回直しても通らない: {failed.reason}") from failed
-            repaired += 1
-            job.save(repairs=job.data["repairs"] + 1)
-            repair = workflow["repair"][step["repair"]]
-            job.say(f"{failed.reason} → {repair['label']}（{repaired}/{workflow['repairs']} 回目）")
-            with _clocked(job, step["repair"]):
+            limit = workflow["conflicts" if kind == "conflict" else "repairs"]
+            if used[kind] >= limit:
+                raise Failed(f"{used[kind]} 回直しても通らない: {failed.reason}") from failed
+            used[kind] += 1
+            if kind == "repair":
+                job.save(repairs=job.data["repairs"] + 1)
+            repair = workflow["repair"][step[kind]]
+            job.say(f"{failed.reason} → {repair['label']}（{used[kind]}/{limit} 回目）")
+            with _clocked(job, step[kind]):
                 actions[repair["run"]](job, repair, failed.log)
             job.save(step=repair["then"])
             continue

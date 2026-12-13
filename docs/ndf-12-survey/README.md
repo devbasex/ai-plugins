@@ -14,6 +14,7 @@ NDF の作り直し（#1142、`plugins/ndf-next/`、11.0）を進めてきた結
 | [02-code.md](02-code.md) | ndf-next のコードの構造。層と依存の向き、同じ役割の書き方の数、大きさ、テスト、契約とスキーマ、外部ライブラリ |
 | [03-release.md](03-release.md) | リリースと並列の運用。リリース 1 回の手間、問題の分類、仕組みの大きさ、外部の一般的なやり方との比較 |
 | [04-external.md](04-external.md) | 外部の方法論（arc42・C4・ADR・EARS・DORA ほか）と、AI エージェントの開発フレームワークの競合 |
+| [05-professional-engineering.md](05-professional-engineering.md) | Vibe coding でない開発が目指すこと（変更し続けられること）の研究・主張・ISO の基準と、NDF の今との照らし合わせ（2026-12-13） |
 
 ## 結論
 

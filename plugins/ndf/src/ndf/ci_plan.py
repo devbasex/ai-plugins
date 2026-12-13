@@ -34,6 +34,7 @@ from ndf.contracts import result
 from ndf.core import branch_strategy, merge_approval, merge_method, release_config
 from ndf.core.production_merge import Verdict
 from ndf.domains.release import land, merge_rejudge, route_decide
+from ndf.testing import declared, means
 
 
 class Rejudging(Protocol):
@@ -615,6 +616,36 @@ def add_no_checks_argument(p: argparse.ArgumentParser) -> None:
         f"していなければ CI が始まらない停止理由で止まる。省けば作業場所のプロジェクトの設定の ci.{NO_CHECKS_KEY}、"
         f"無ければ上限の設定 {NO_CHECKS}",
     )
+
+
+# `watch` の `--required` の説明。省けば設定の必須のチェックを待つ（#4011）
+REQUIRED_HELP = "待つ必須のチェック（1 つの --required に 1 つの名前。カンマでつながない）。省けば作業場所の設定の ci.required_checks"
+
+
+def resolve_required(tool: str, args: argparse.Namespace) -> Optional[dict]:
+    """`watch` が待つ必須のチェックを決めて `args.required` に入れる。決められなければ `invalid` で止まる結果（#4011）。
+
+    必須のチェックの SSOT は設定なので、省けば作業場所の設定の `ci.required_checks` を使う。カンマでつないだ名前は
+    存在しないチェックとして上限まで待ち続けるので、分けた渡し方を添えて断る。
+    """
+    joined = [name for name in args.required if "," in name]
+    if joined:
+        split = " ".join(f"--required {n.strip()}" for name in joined for n in name.split(",") if n.strip())
+        return result.stopped(tool, "invalid", f"--required はカンマでつながず 1 つずつ渡す（例: {split}）")
+    if args.required:
+        return None
+    section, key = means.REQUIRED_CHECKS_KEYS
+    try:
+        found = declared.read_ndf_settings(Path.cwd())
+    except declared.NdfSettingsError as exc:
+        return result.stopped(tool, "invalid", f"--required を省いたが設定を読めない（{exc}）。--required で必須のチェックを渡す")
+    project = found[1] if found is not None else None
+    required = means.decide(project).required if isinstance(project, dict) else ()
+    if not required:
+        file = merge_rejudge.PROJECT_FILE
+        return result.stopped(tool, "invalid", f"--required を省いたが {file} に {section}.{key} が無い。--required で渡す")
+    args.required = list(required)
+    return None
 
 
 def attach_no_checks(

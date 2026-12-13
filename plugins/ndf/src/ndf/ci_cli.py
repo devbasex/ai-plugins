@@ -71,7 +71,7 @@ def _watch_parser(sub: Any) -> None:
     w = sub.add_parser("watch", help="PR の HEAD の必須のチェックの結論が出るまで待つ")
     w.add_argument("--pr", type=int, required=True)
     w.add_argument("--repo", help="<所有者>/<リポジトリ>。省けば作業場所の origin")
-    w.add_argument("--required", action="append", required=True, help="待つ必須のチェック（PR の HEAD の設定から渡す）")
+    w.add_argument("--required", action="append", default=[], help=ci_plan.REQUIRED_HELP)
     w.add_argument("--test", action="append", default=[], help="テストのチェックの名前（分割ジョブも数える）")
     w.add_argument("--budget", type=float, required=True, help="待ちの合計の秒（ランナーの割り当ての待ちは数えない）")
     ci_plan.add_no_checks_argument(w)
@@ -300,6 +300,9 @@ class HeadReader:
 def _watch(args: argparse.Namespace) -> dict:
     if args.base is not None and args.head is None:
         return result.stopped(TOOL, "invalid", "--base は --head と組で渡す")
+    unresolved = ci_plan.resolve_required(TOOL, args)
+    if unresolved is not None:
+        return unresolved
     # 上限の解除が待ちの残りを越えるなら githubkit の中で眠らず、`infra_wait` と `retry_after` で返す。
     # 残りは Watch と同じ数え方（ランナーの割り当ての待ちを予算に数えない）で読む
     # 読み手は PR の HEAD が分かってから差し込む（PR を読む API の呼び出しも同じ予算に入れる）
