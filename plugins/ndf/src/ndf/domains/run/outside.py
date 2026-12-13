@@ -10,6 +10,7 @@ from typing import Any, NamedTuple, Optional, Sequence
 
 from ndf import contracts, process_group
 from ndf.adapters import ci, claude, github, github_merge
+from ndf.domains.project import measure_ci
 
 ANSWER_SCHEMA = "workflow/run/answer.schema.json"
 SYSTEM = "あなたは、渡された作業場所の中だけでコードを書く開発者です。頼まれたことだけを行い、決められた JSON で返します。"
@@ -136,6 +137,26 @@ class Outside:
             if not outcome.merged and outcome.kind != github_merge.MERGE_QUEUE_PENDING:
                 raise Failed(f"#{pr} をマージできない: {outcome.detail}")
         self._await_queue(hub, pr, seconds, interval)
+
+    def required_checks(self, branch: str) -> list[str]:
+        """ブランチ `branch` の保護の規則が求める必須のチェックの名前。"""
+        return measure_ci.required_contexts(self._hub().branch_rules(branch))
+
+    def await_deploy(self, workflow: str, branch: str, pr: int, seconds: float, interval: float) -> str:
+        """PR `pr` を `branch` へマージしたコミットの push で起動した workflow `workflow` が終わるまで待ち、通った実行の URL を返す。
+
+        落ちた・時間の上限までに終わらなければ `Failed`（同じコマンドを実行し直すと、待ちから続ける）。"""
+        hub = self._hub()
+        commit, deadline = hub.pull(pr).merge_sha, time.monotonic() + seconds
+        while True:
+            runs = hub.workflow_runs(workflow, branch, commit)
+            if runs and runs[0]["status"] == "completed":
+                if runs[0]["conclusion"] in ci.PASSING:
+                    return str(runs[0]["html_url"])
+                raise Failed(f"{branch} のデプロイ（{workflow}）が通らない（{runs[0]['conclusion']}）: {runs[0]['html_url']}")
+            if time.monotonic() >= deadline:
+                raise Failed(f"{branch} のデプロイ（{workflow}）が {seconds:g} 秒のうちに終わらない")
+            time.sleep(interval)
 
     def _await_checks(self, hub: github.GitHub, pull: github.Pull, checks: Sequence[str], seconds: float) -> None:
         def on_round(reading: ci.Reading, elapsed: float) -> None:

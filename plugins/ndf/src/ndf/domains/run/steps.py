@@ -144,6 +144,71 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         job.say(f"PR #{data['pr']} を出した")
 
 
+def verify(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
+    """ブランチ戦略の設定の検証ブランチ（`branches.verify`）ごとに、作業ブランチのコミットを cherry-pick した PR を出してマージし、デプロイを待つ。
+
+    進みは記録の `verify`（検証ブランチ → `pr`・`merged`・`deploy`）に残し、もう一度実行すると終わった所を飛ばす。設定が無ければ何もしない。"""
+    if branch_strategy.SECTION not in _config_in(job.main):
+        return
+    targets = branch_strategy.load(job.main).verify_branches
+    done: dict[str, dict[str, Any]] = job.data.setdefault("verify", {})
+    for target in targets:
+        name = target["branch"]
+        row = done.setdefault(name, {})
+        if "pr" not in row:
+            row.update(_pick_onto(job, name))
+            row["pr"] = job.outside.create_pr(row["branch"], name, f"{job.data['title']}（{name}）", _verify_body(job, name))
+            job.save(verify=done)
+            job.say(f"{name} へ PR #{row['pr']} を出した")
+        if not row.get("merged"):
+            try:
+                job.outside.merge(row["pr"], row["head"], job.outside.required_checks(name), step["seconds"], step["interval"])
+            except Behind as behind:
+                raise Failed(f"{name} への PR #{row['pr']} が検証ブランチと衝突しているか遅れている（{behind}）") from behind
+            row["merged"] = True
+            job.save(verify=done)
+            with _SHARED:
+                Git(job.main).attempt("push", job.data["remote"], "--delete", row["branch"])  # GitHub がマージの後に消していれば失敗する
+        if "deploy" not in row:
+            workflow = target.get("deploy")
+            row["deploy"] = job.outside.await_deploy(workflow, name, row["pr"], step["seconds"], step["interval"]) if workflow else None
+            job.save(verify=done)
+            job.say(f"{name} のデプロイ: {row['deploy'] or 'workflow の設定が無いので待たない'}")
+
+
+def _pick_onto(job: Job, target: str) -> dict[str, str]:
+    """作業ブランチのコミット（マージを除く）を `target` の上へ移した短命ブランチを push し、ブランチ名と先頭を返す。
+
+    移すのは `rebase --onto`（`<base>..HEAD` の cherry-pick と同じ）。作業ブランチへ検証ブランチをマージしない（起点を汚さないため）。
+    衝突したら取り消して止まる。"""
+    data = job.data
+    remote, short = data["remote"], f"{data['branch']}-for-{target.replace('/', '-')}"
+    head = Git(_tree_of(job)).rev_parse("HEAD")
+    place, git = places.resolve("worktrees", job.main) / short, Git(job.main)
+    with _SHARED:
+        git.fetch_branch_or_raise(remote, target)
+        git.attempt("worktree", "remove", "--force", str(place))  # 前の実行が途中で落ちて残したもの
+        git.run("worktree", "add", "--no-track", "-B", short, str(place), head)
+    try:
+        work = Git(place)
+        moved = work.attempt("rebase", "--onto", f"{remote}/{target}", f"{remote}/{data['base']}")
+        if moved.returncode != 0:
+            work.attempt("rebase", "--abort")
+            raise Failed(f"{target} の上へ作業ブランチのコミットを移すと衝突した: {(moved.stdout + moved.stderr).strip()[-2000:]}")
+        work.run("push", "--force", remote, short)
+        return {"branch": short, "head": work.rev_parse("HEAD")}
+    finally:
+        with _SHARED:
+            git.attempt("worktree", "remove", "--force", str(place))
+            git.attempt("branch", "-D", short)
+
+
+def _verify_body(job: Job, target: str) -> str:
+    return (
+        f"{job.data['summary']}\n\n{job.data['branch']}（PR #{job.data['pr']}）のコミットを {target} の上へ移した。\n\nRefs #{job.number}\n"
+    )
+
+
 def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     tree = _tree_of(job)
     while True:
@@ -177,4 +242,4 @@ def wrap_up(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         git.attempt("push", job.data["remote"], "--delete", branch)  # GitHub がマージの後に消していれば失敗する
 
 
-ACTIONS: dict[str, Action] = {f.__name__: f for f in (prepare, ai, check, docs, pr, merge, wrap_up)}
+ACTIONS: dict[str, Action] = {f.__name__: f for f in (prepare, ai, check, docs, pr, verify, merge, wrap_up)}
