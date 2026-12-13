@@ -17,7 +17,7 @@ from ndf import contracts
 from ndf.adapters.git import MERGE_HEAD, Git
 from ndf.adapters.github_pulls import pull_url
 from ndf.core import branch_strategy, json_pointer, places, uv_share
-from ndf.domains.run import room
+from ndf.domains.run import order, room
 from ndf.domains.run.docs import docs
 from ndf.domains.run.flow import Action, Job, Rejected, Waiting
 from ndf.domains.run.outside import Answer, Behind, Conflict, Failed
@@ -301,15 +301,34 @@ def _verify_body(job: Job, target: str) -> str:
 
 
 def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
+    """CI を待ってマージする。マージの前に、変えたファイルの重なる押さえ（`order`）があれば待つ。
+
+    衝突を `order.HOLD_AFTER` 回解いた PR は、マージされるまで順番を押さえる（解く間も押さえ続ける）。"""
     tree = _tree_of(job)
     while True:
+        files = order.pr_files(job)
+        if job.data["conflicts"] >= order.HOLD_AFTER:
+            order.claim_turn(job, files)
+        order.wait_turn(job, files, step["seconds"], step["interval"])
         try:
             head = Git(tree).run("rev-parse", "HEAD").strip()
             job.outside.merge(job.data["pr"], head, means.decide(_config_in(tree)).required, step["seconds"], step["interval"])
-            return
+            break
         except Behind as behind:
             job.say(f"{behind} → マージ先を作業場所へマージする")
-            _take_base(job, Git(tree))
+            _take_base_or_claim(job, Git(tree), files)
+    if job.data.get("hold"):
+        order.drop_turn(job)
+
+
+def _take_base_or_claim(job: Job, git: Git, files: list[str]) -> None:
+    """マージ先を作業場所へマージする。衝突して、これから解く衝突で押さえる回数に届くなら、解く前に順番を押さえる。"""
+    try:
+        _take_base(job, git)
+    except Conflict:
+        if job.data["conflicts"] + 1 >= order.HOLD_AFTER:
+            order.claim_turn(job, files)
+        raise
 
 
 def _take_base(job: Job, git: Git) -> None:
