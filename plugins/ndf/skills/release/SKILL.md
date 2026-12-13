@@ -470,6 +470,8 @@ CD の形のバージョンは `main 1a2b3c4 → main 5d6e7f8` のようにリ�
   手順は形ごとのファイル（`form-package-plugin.md` / `form-service.md` / `form-desktop.md` /
   `form-mobile.md` / `form-procedure.md` / `form-slide.md` / `form-document.md` /
   `form-spreadsheet.md` / `form-page.md`）にある
+- [references/iac-deploy.md](references/iac-deploy.md) — IaC（AWS CDK・Terraform など）の変更のデプロイの型（差分を承認資料に載せる・
+  確認の値を付けて反映する）と、アプリと IaC が別のリポジトリにある変更の順序
 - [references/completion-check.md](references/completion-check.md) — 公開操作が済んだことの
   確かめ方のうち、形で変わらないもの。ログの扱い・待ちの上限・照会の間隔
 - [references/db-migration.md](references/db-migration.md) — DB の移行を流す場所・拡張してから縮める順序・

@@ -1,5 +1,7 @@
 """`ndf run` の工程 `docs`: 変えたファイルから書き直す詳細設計書を決め、AI に文書の一式（`docs/<対象>/`）を実物に合わせさせる。
 
+設計の工程（`design_chapters`）には、変える見込みのファイルから、実装の前に書き直す章を決めて渡す。
+
 Issue の下書き（`issues/<番号>/`・`issues/<番号1>-<番号2>/`）があれば AI へ材料として渡し、決まったことを一式へ写させてから、
 同じ PR で消す。用語集の確定前の出所（`pending_source`）が消す下書きを指す語は、出所を写し先の文書へ付け替える。
 """
@@ -17,11 +19,14 @@ from ndf.core import issue_docs
 from ndf.domains.manifests import front_matter
 from ndf.domains.records import spec
 from ndf.domains.records import spec_decide as sd
+from ndf.domains.release.record_decide import glob_matches
 from ndf.domains.run.flow import Job, definition_file
 from ndf.domains.run.outside import Failed
 
 ROOT = "docs"
 SHARED = ("requirements.md", "design.md", "plan.md", "mock")
+# 設計の工程で、詳細設計書と一緒に渡す共通の文書（要求定義書・設計書）
+DESIGN_SHARED = SHARED[:2]
 
 
 class Match(NamedTuple):
@@ -89,6 +94,16 @@ def _remove_drafts(git: Git, tree: Path, dirs: Sequence[Path], removed: Sequence
 
 def _bullets(rows: Iterable[str]) -> str:
     return "\n".join(f"- {r}" for r in rows) or "- 無い"
+
+
+def design_chapters(tree: Path, files: Sequence[str]) -> str:
+    """実装の前に書き直す章の一覧（指示に載せる箇条書き）。`files`（変える見込みのファイル）を `covers` で受け持つ詳細設計書と、
+    その対象の要求定義書・設計書。受け持つものが無ければ、すべての対象の要求定義書・設計書。"""
+    chapters = sorted(tree.glob(f"{ROOT}/*/detail/*.md"))
+    owned = [c for c in chapters if any(glob_matches(g, f) for g in _globs_of(c) for f in files)]
+    targets = sorted({c.parents[1] for c in owned or chapters})
+    shared = [t / s for t in targets for s in DESIGN_SHARED if (t / s).exists()]
+    return _bullets(str(p.relative_to(tree)) for p in [*owned, *shared])
 
 
 def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:

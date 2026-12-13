@@ -17,7 +17,7 @@ from ndf.adapters.git import MERGE_HEAD, Git
 from ndf.adapters.github_pulls import pull_url
 from ndf.core import branch_strategy, json_pointer, places, uv_share
 from ndf.domains.run import order, reviews, room
-from ndf.domains.run.docs import docs
+from ndf.domains.run.docs import design_chapters, docs
 from ndf.domains.run.flow import Action, Job, Rejected, Waiting, definition_file
 from ndf.domains.run.outside import Answer, Behind, Conflict, Failed
 from ndf.domains.worktree import deps
@@ -87,8 +87,8 @@ def prepare(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         raise Failed(f"依存の用意に失敗した（{done.failed}）: {' / '.join(done.tail)}")
 
 
-def _ask(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> Answer:
-    """工程の指示を AI に渡して回答を得て、費用を足す。"""
+def _ask(job: Job, step: Mapping[str, Any], failure: Optional[str], **extra: str) -> Answer:
+    """工程の指示を AI に渡して回答を得て、費用を足す。`extra` は工程の指示だけが使う値。"""
     tree = job.tree
     project = _config_in(tree)
     scoped = [s[SCOPE_KEY] for s in json_pointer.value_of(project, SUITES, []) if s.get("kind") != "lint" and SCOPE_KEY in s]
@@ -99,7 +99,7 @@ def _ask(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> Answer:
         checks="\n".join(f"- {c}" for c in commands) or "- 決められたものは無い",
         failure=failure,
         rules=step.get("rules"),  # build と design の工程（設計を直す工程も）だけが持ち、直す工程の指示は使わない
-        feedback=_feedback(job, failure),
+        **extra,
     )
     answer = job.outside.ask(prompt, tree, step["seconds"])
     job.charge(answer.usd)
@@ -120,8 +120,11 @@ def ai(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
 
 
 def design(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """コードの前に設計書を AI に直させ、要約を承認の材料に残す。PR の題と本文には使わない（実装の回答から作る）。"""
-    answer = _ask(job, step, failure)
+    """コードの前に文書の一式の書き直す章を AI に直させ、要約を承認の材料に残す。PR の題と本文には使わない（実装の回答から作る）。
+
+    書き直す章は、モードを決めたときの変える見込みのファイル（記録の `mode_files`）から決める。却下の理由と、設計のレビューの指摘（`failure`）を渡す。"""
+    chapters = design_chapters(job.tree, job.data["mode_files"])
+    answer = _ask(job, step, failure, chapters=chapters, feedback=_feedback(job, failure))
     job.save(design=answer.summary, feedback=None)
 
 

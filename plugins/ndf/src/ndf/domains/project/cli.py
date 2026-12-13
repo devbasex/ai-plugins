@@ -33,8 +33,9 @@ from filelock import FileLock, Timeout
 from ndf import cli, contracts
 from ndf.adapters import git
 from ndf.contracts import limits, result
+from ndf.core import branch_strategy as bs
 from ndf.core import places
-from ndf.domains.project import analysis_record, check, measure_ci, measure_repo, secret, strategy_cli, write
+from ndf.domains.project import analysis_record, check, measure_ci, measure_repo, release_targets, secret, strategy_cli, write
 from ndf.domains.project import strategy_write as bw
 from ndf.domains.project.items import STATUSES, unknown
 from ndf.domains.records import files, jsonfile
@@ -93,6 +94,13 @@ def _ci_items(tree: measure_repo.Tree, step: _Steps, gh_repo: Optional[str], hea
     return list(ci_part["notes"])
 
 
+def _release_candidates(tree: measure_repo.Tree, state: dict[str, Any], decl: Optional[dict[str, Any]]) -> dict[str, Any]:
+    """環境と配る対象の候補（#5465）。ワークフローは HEAD の木から読む（秘密の名前のファイルは読まない）。"""
+    section = decl.get(bs.SECTION) if isinstance(decl, dict) else None
+    workflows = {p: tree.text(p) for p in tree.files if p.startswith(release_targets.WORKFLOWS) and p.endswith((".yml", ".yaml"))}
+    return release_targets.candidates(state, section, workflows)
+
+
 def measure_project(root: Path, budget: float) -> dict[str, Any]:
     """設定の項目を測る。git の木から測る項目を先に、残りの時間で `gh` の項目を測る。"""
     start = time.monotonic()
@@ -104,6 +112,7 @@ def measure_project(root: Path, budget: float) -> dict[str, Any]:
     decl = check.load(main)
     state = check.branch_state(repo, check.declared_branches(decl), tree.remote)
     notes += _ci_items(tree, step, _gh_repo(repo, tree.remote), state["head"])
+    targets = step("release_candidates", lambda: _release_candidates(tree, state, decl))
     if tree.skipped:
         notes.append(f"秘密の名前のファイルを開かなかった: {'・'.join(tree.skipped[:10])}")
     return {
@@ -112,6 +121,7 @@ def measure_project(root: Path, budget: float) -> dict[str, Any]:
         "items": {k: step.items[k] for k in write.ITEM_KEYS if k in step.items},
         "inputs": check.inputs(repo, tree.files),
         "branch_state": state,
+        "release_candidates": targets if targets is not None else release_targets.candidates({}, None, {}),
         "skipped_files": tree.skipped,
         "notes": notes,
     }

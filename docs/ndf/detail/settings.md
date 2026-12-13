@@ -102,7 +102,24 @@ flowchart LR
 3. 消した項目の表（`contracts/data/ndf-settings-renames.json`）にある項目が残れば、場所と `ndf settings migrate` を示して止まる。ブランチ戦略は `.ndf/project.json` の `branch_strategy` だけから読み、ほかのファイルに残ったキーは探さない
 4. `ndf settings migrate` は、差分とハッシュを示す実行と、そのハッシュを渡して書く実行に分ける
 
-ブランチ戦略の古いキーが残りうるのは `.ndf/worktree.json`・`.ndf/project.json`・`.ndf/release.json` の 3 か所だったが、読む側は `.ndf/project.json` の `branch_strategy` だけを読み、残ったキーを移すコマンドは持たない。ブランチ戦略の `branches` は、本番（`production`）・開発（`base`）に加えて、本番の前に確かめる検証ブランチの一覧（`verify`。ブランチと、あればデプロイの workflow）を持てる。使い方は [自動開発](run.md#工程) にある。テストのコマンドは `.ndf/project.json` の `test` だけが持つ。`.ndf/pace.json` が持つのは、承認ゲートで照らすレッドラインのパス（`boundary_paths`）と、検査のトリガーの行数の閾値（`triggers.lines`）だけである。
+ブランチ戦略の `branches` は、本番（`production`）・開発（`base`）に加えて、本番の前に確かめる検証ブランチの一覧（`verify`。ブランチと、あればデプロイの workflow）を持てる。使い方は [自動開発](run.md#工程) にある。テストのコマンドは `.ndf/project.json` の `test` だけが持つ。`.ndf/pace.json` が持つのは、承認ゲートで照らすレッドラインのパス（`boundary_paths`）と、検査のトリガーの行数の閾値（`triggers.lines`）だけである。
+
+### 環境と配る対象
+
+ブランチ戦略は、開発・検証・本番の環境の一覧（`branch_strategy.deploy_environments`）を持てる。1 件は名前・役割（`development`・`verify`・`production`）・マージ先（`branch` か、`branches` の値を指す `channel` のどちらか 1 つ）・承認の要否（`approval`）・反映の後に確かめる URL である。
+
+```json
+"deploy_environments": [
+  {"name": "production", "role": "production", "channel": "production", "url": "https://example.com"},
+  {"name": "qa", "role": "verify", "branch": "qa/epsilon"}
+],
+"release": {"deliveries": [{"target": "web", "type": "web", "app": "shop", "environment": "production"}]}
+```
+
+- 配る対象の行（`release.deliveries`）は、種類（`type`。web・worker・daemon・batch・migration・iac）・属するアプリ（`app`）・配る環境（`environment`）・定義が別のリポジトリにあるときの参照（`repo`）を持てる。1 つのアプリでも Web・ワーカー・定期バッチ・DB の移行は配り方と順序が違うので、対象ごとに行を分け、`app` で束ねる
+- あるブランチへのマージを承認に数えるかは、そのブランチに当たる環境の `approval`、無ければ役割で決め、本番だけを真にする。検証環境は確かめるための場所で、そこへのマージを承認に数えると本番の承認を経ずにリリースしたことになるためである。当たる環境が無いブランチと、環境を書かないリポジトリは、これまでの判定のまま動く
+- 環境の名前が重複しないこと、`deliveries[].environment` が定義した環境を指すことは、JSON Schema で書けないので `validate` が規則 R11 として確かめる（R1 と同じ扱い）
+- `ndf project measure` は結果の `release_candidates` に環境と配る対象の候補を出す。環境はブランチ戦略（無ければリモートのブランチの構成）から、配る対象は `.github/workflows` のファイル名と中身から推す。候補は書かず、採るかは解析の回答で決める。名前からの推測は外れうるので、確かめを経ずに設定へ入れないためである
 
 ### フェーズ
 
@@ -112,7 +129,7 @@ flowchart LR
 
 `ndf check` は `plugins/ndf/` を見る。Python の構文木を 1 ファイルに 1 回だけ作り、すべての規則が同じ木を読む。規則のしきい値は `checks/rules.json` にある。0 件にできない規則（コピーで生まれた重複）だけはラチェットで基準と比べ、増えたら落とす。`docs/` は見ない。
 
-量の上限（`.ndf/project.json` の `budget`）は、使っていない依存と、ライブラリで置き換えられる自作の箇所をどちらも 0 に保つ。置き換えの規則（`contracts/replaceable/`）は 3 つで、`fcntl.flock` の直接の呼び出しは filelock、表の列の `" | "` の join は tabulate、例外を受けて続ける `try` と sleep を持つ繰り返しは tenacity へ置き換える。例外をすべて出し直す `try` は後始末だけで再試行しないので数えない。置き換えられないファイルは、規則の `exempt` にパスと理由の組で書く。今の例外は、標準ライブラリだけで動く縛りのある hook の経路、共有のロックを持ち続ける保存先（filelock の共有のロックは SQLite で排他し、古い版の `fcntl.flock` と締め出し合わない）、tabulate の包みそのものである。
+量の上限（`.ndf/project.json` の `budget`）は、使っていない依存と、ライブラリで置き換えられる自作の箇所をどちらも 0 に保つ。置き換えの規則は `contracts/replaceable/` にあり、排他は filelock、表は tabulate、再試行は tenacity へ寄せる。置き換えられないファイルは、規則の `exempt` にパスと理由の組で書く。
 禁止語の規則は、用語集の設定の禁止語と、用語集の項目が持つ廃止した語（単独でマッチする廃止した語を含む）を当てる。廃止した語の指摘には替える語を添える。同じ廃止した語を複数の項目が持つときは、その項目の語を用語集の並びで全部挙げ、意味に合わせて選ばせる。
 
 このリポジトリでは、`.ndf/project.json` の検査の組に `ndf-check`（静的解析）を置き、`plugins/ndf/bin/ndf check` で流す。`ndf run` の検査と手元の確かめが、CI と同じ規則で変更を落とすためである。エントリポイントは自分の隣の `src` を起動するので、worktree で打てば導入済みの版でなくその worktree のコードを検査する（[導入と起動](install.md#決めたことと理由)）。
