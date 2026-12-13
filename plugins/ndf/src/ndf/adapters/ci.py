@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional, TypeVar
 
 from ndf.adapters import git
-from ndf.adapters.github import GitHub, GitHubError, Pull, text_of
+from ndf.adapters.github import PER_PAGE, GitHub, GitHubError, Pull, text_of
 from ndf.adapters.github_merge import TARGET_MOVED
 from ndf.contracts import facts, limits
 from ndf.testing import ci_logs, declared, junit
@@ -95,10 +95,10 @@ def check_of(run: dict) -> Check:
     """
     status, conclusion, completed = text_of(run["status"]).lower(), text_of(run["conclusion"]).lower(), text_of(run["completed_at"])
     state = _state_of(status, conclusion, completed)
-    return Check(text_of(run["name"]), state, conclusion if state == State.DONE else "", int(run["id"]), _suite_of(run))
+    return Check(text_of(run["name"]), state, conclusion if state == State.DONE else "", int(run["id"]), _suite_id(run))
 
 
-def _suite_of(run: Mapping[str, Any]) -> Optional[int]:
+def _suite_id(run: Mapping[str, Any]) -> Optional[int]:
     """check run の属する check suite の id（`check_suite.id`）。無ければ None。"""
     suite = run.get("check_suite")
     got = suite.get("id") if isinstance(suite, Mapping) else None
@@ -763,17 +763,36 @@ class Watch:
         return min(interval, self._remaining_at(now))
 
 
-def read_commit(github: GitHub, sha: str, required: Iterable[str], tests: Iterable[str]) -> Reading:
-    """コミット `sha` の必須のチェックを 1 回読む。分割ジョブだけが当たる必須のキーがあれば、その suite が終わったかも読む。"""
+# コミットの check suite の一覧（`GET /repos/<owner>/<repo>/commits/<sha>/check-suites`）の経路のひな形
+CHECK_SUITES_PATH = "/repos/{repo}/commits/{sha}/check-suites"
+
+
+def check_suite_states(github: GitHub, sha: str) -> dict[int, str]:
+    """コミット `sha` の check suite の id と状態（`completed`・`in_progress`・`queued` など。小文字）。Actions ではワークフローの
+    実行の状態（#4403）。要求は 1 回で、1 ページ目（`PER_PAGE` 件）だけを読む（載らない suite は呼び手が読めないものとして扱う）。"""
+    body = github.rest("GET", CHECK_SUITES_PATH.format(repo=github.repo, sha=sha), params={"per_page": PER_PAGE})
+    rows = body.get("check_suites") if isinstance(body, dict) else None
+    return {
+        s["id"]: text_of(s.get("status")).lower()
+        for s in (rows if isinstance(rows, list) else [])
+        if isinstance(s, dict) and isinstance(s.get("id"), int) and not isinstance(s.get("id"), bool)
+    }
+
+
+def read_head_checks(github: GitHub, sha: str, required: Iterable[str], tests: Iterable[str]) -> Reading:
+    """コミット `sha` の必須のチェックを 1 回読む。分割ジョブだけが当たる必須のキーがあれば、コミットの suite の状態も 1 回で読む。
+
+    読むべき suite が一覧に 1 つでも無ければ suite を読めないものとし（`open_suites` は None）、一覧のチェックがすべて終わるまで待つ。"""
     runs, names = github.check_runs(sha), list(required)
     asked = suites_to_ask(runs, names)
-    open_suites = {i for i in asked if github.check_suite_status(i) != "completed"} if asked else None
+    states = check_suite_states(github, sha) if asked else {}
+    open_suites = {i for i in asked if states[i] != "completed"} if asked and asked <= states.keys() else None
     return read(runs, names, tests, open_suites)
 
 
 def watch_head(github: GitHub, sha: str, required: list[str], tests: list[str]) -> Callable[[], Reading]:
     """コミット `sha` の必須のチェックを読む関数（`Watch.reader` に渡す）。読めなければ `GitHubError`。"""
-    return lambda: read_commit(github, sha, required, tests)
+    return lambda: read_head_checks(github, sha, required, tests)
 
 
 def job_notes(hub: GitHub, run_id: int, conclusion: str) -> list[str]:

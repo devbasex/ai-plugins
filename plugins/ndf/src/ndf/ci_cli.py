@@ -33,7 +33,7 @@ from ndf.adapters.ci import (
     failed_tests_of,
     files_of,
     is_test_check,
-    read_commit,
+    read_head_checks,
     watch_head,
 )
 from ndf.adapters.github import GitHub, MergeExpect, MergeOutcome, Pull
@@ -287,14 +287,14 @@ class HeadReader:
 
     def __call__(self) -> Reading:
         if self.pinned is not None:
-            return read_commit(self.hub, self.pinned, self.required, self.tests)
+            return read_head_checks(self.hub, self.pinned, self.required, self.tests)
         if self.local is not None:
             if self.pull.head_sha != self.local:
                 self.pull = self.hub.pull(self.pull.number)
                 if self.pull.head_sha != self.local:
                     return Reading([], [], [BEHIND.format(sha=self.local[:12])], [], [], [], False)
             self.local = None  # 追いついた後は、PR の HEAD（見張りが移した新しい HEAD を含む）のチェックを読む
-        return read_commit(self.hub, self.pull.head_sha, self.required, self.tests)
+        return read_head_checks(self.hub, self.pull.head_sha, self.required, self.tests)
 
 
 def _watch(args: argparse.Namespace) -> dict:

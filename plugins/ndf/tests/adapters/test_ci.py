@@ -137,25 +137,40 @@ def test_shards_alone_without_suites_wait_until_the_list_settles() -> None:
 
 
 class _SuiteHub:
+    repo = "o/r"
+
     def __init__(self, runs: list[dict], states: dict[int, str]) -> None:
         self.runs, self.states, self.asked = runs, states, []
 
     def check_runs(self, sha: str) -> list[dict]:
         return self.runs
 
-    def check_suite_status(self, suite_id: int) -> str:
-        self.asked.append(suite_id)
-        return self.states[suite_id]
+    def rest(self, method: str, path: str, params: dict) -> dict:
+        self.asked.append(path)
+        return {"total_count": len(self.states), "check_suites": [{"id": i, "status": s} for i, s in self.states.items()]}
 
 
 def test_read_commit_asks_the_suite_of_shards_only_when_needed() -> None:
     hub = _SuiteHub(_shards(), {5: "in_progress"})
-    assert ci.read_commit(hub, "sha", ["pytest"], ["pytest"]).verdict == "pending"
+    assert ci.read_head_checks(hub, "sha", ["pytest"], ["pytest"]).verdict == "pending"
     hub.states[5] = "completed"
-    assert ci.read_commit(hub, "sha", ["pytest"], ["pytest"]).verdict == "passed"
+    assert ci.read_head_checks(hub, "sha", ["pytest"], ["pytest"]).verdict == "passed"
     named = _SuiteHub([*_shards(), run("pytest", rid=9, check_suite={"id": 5})], {})
-    assert ci.read_commit(named, "sha", ["pytest"], ["pytest"]).verdict == "passed"
-    assert (hub.asked, named.asked) == ([5, 5], [])
+    assert ci.read_head_checks(named, "sha", ["pytest"], ["pytest"]).verdict == "passed"
+    assert (hub.asked, named.asked) == (["/repos/o/r/commits/sha/check-suites"] * 2, [])
+
+
+def test_check_suite_states_keeps_only_suites_with_an_id() -> None:
+    hub = _SuiteHub([], {})
+    hub.rest = lambda method, path, params: {"check_suites": [{"id": 5, "status": "COMPLETED"}, {"status": "queued"}, {"id": True}]}
+    assert ci.check_suite_states(hub, "sha") == {5: "completed"}
+
+
+def test_read_commit_waits_for_the_list_when_the_suite_is_not_listed() -> None:
+    # 分割ジョブの suite がコミットの suite の一覧に無ければ、suite を読めないものとして一覧のチェックがすべて終わるまで待つ
+    early = [*_shards(), run("pytest (NDF の ok の出力)", status="in_progress", rid=8)]
+    assert ci.read_head_checks(_SuiteHub(early, {7: "completed"}), "sha", ["pytest"], ["pytest"]).verdict == "pending"
+    assert ci.read_head_checks(_SuiteHub(_shards(), {7: "completed"}), "sha", ["pytest"], ["pytest"]).verdict == "passed"
 
 
 def test_empty_list_is_pending() -> None:
