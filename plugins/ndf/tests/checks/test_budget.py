@@ -78,8 +78,8 @@ def replaceable(tmp_path: Path):
     (dest / budget.REPLACEABLE).mkdir()
     contracts.use_dir(dest)
 
-    def put(key: str, find: dict, exempt: list[str] | None = None) -> None:
-        item = {"summary": f"{key} の規則", "find": find, "replace_with": "lib", "exempt": exempt if exempt is not None else []}
+    def put(key: str, find: dict, exempt: dict[str, str] | None = None) -> None:
+        item = {"summary": f"{key} の規則", "find": find, "replace_with": "lib", "exempt": exempt if exempt is not None else {}}
         _write(dest / budget.REPLACEABLE / f"{key}.json", json.dumps(item, ensure_ascii=False))
 
     yield put
@@ -301,7 +301,7 @@ def test_replaceable_hits_counts_matching_calls(tree, replaceable):
 
 
 def test_replaceable_hits_skips_the_exempt_location(tree, replaceable):
-    replaceable("fcntl-flock", FLOCK, exempt=["src/ndf/hooks_like.py"])
+    replaceable("fcntl-flock", FLOCK, exempt={"src/ndf/hooks_like.py": "標準ライブラリだけで動く"})
     tree.write("src/ndf/hooks_like.py", "import fcntl\n\n\ndef f(fd):\n    fcntl.flock(fd, 1)\n")
     tree.write("src/ndf/other.py", "import fcntl\n\n\ndef f(fd):\n    fcntl.flock(fd, 1)\n")
     assert [h.path.rsplit("/", 1)[-1] for h in budget.replaceable_hits(tree.scope())] == ["other.py"]
@@ -328,6 +328,17 @@ def test_replaceable_hits_counts_retry_loops(tree, replaceable):
         "    while True:\n        try:\n            return g()\n        except OSError:\n            pass\n",
     )
     assert [h.line for h in budget.replaceable_hits(tree.scope())] == [5]
+
+
+def test_replaceable_hits_skips_loops_whose_handlers_all_raise(tree, replaceable):
+    """例外をすべて出し直す try（後始末だけ）と眠りを持つ繰り返しは、再試行でないので数えない（#4330 の write_gate）。"""
+    replaceable("retry-loop", {"kind": "loop", "callee": "sleep"})
+    tree.write(
+        "src/ndf/a.py",
+        "import asyncio\n\n\nasync def f(g):\n    while True:\n        try:\n            await g()\n        except BaseException:\n"
+        "            g.close()\n            raise\n        await asyncio.sleep(1)\n",
+    )
+    assert budget.replaceable_hits(tree.scope()) == []
 
 
 def test_replaceable_hits_walks_each_tree_once_whatever_the_number_of_rules(tree, replaceable, monkeypatch):

@@ -7,14 +7,14 @@
       "commit": "a646b7fce561ad2ff62ab2eed680da69e2761c5e"
     },
     "copy-dup-body": {
-      "max": 29,
-      "measured": "2026-12-11",
-      "commit": "0b110ab35baa27b482270ad6a36c911a2a321318"
+      "max": 26,
+      "measured": "2026-12-13",
+      "commit": "bb9048ecf6284e5e51577efc51d5a87632e1740b"
     },
     "banned-word-migrating": {
-      "max": 6908,
+      "max": 6906,
       "measured": "2026-12-13",
-      "commit": "a41319f1391c48aeb56a807e6a2ca411d3bb454b"
+      "commit": "bb9048ecf6284e5e51577efc51d5a87632e1740b"
     }
   }
 }

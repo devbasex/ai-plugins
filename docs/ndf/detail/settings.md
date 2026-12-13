@@ -19,6 +19,7 @@ covers:
   - "plugins/ndf/src/ndf/core/canonical_digest.py"
   - "plugins/ndf/src/ndf/core/json_pointer.py"
   - "plugins/ndf/src/ndf/core/legacy_store.py"
+  - "plugins/ndf/src/ndf/core/mdtable.py"
   - "plugins/ndf/src/ndf/core/places.py"
   - "plugins/ndf/src/ndf/place_paths.py"
   - "plugins/ndf/src/ndf/safe_read.py"
@@ -27,6 +28,11 @@ covers:
   - "plugins/ndf/tests/domains/settings/**"
   - "plugins/ndf/tests/contracts/**"
   - "plugins/ndf/tests/core/test_places.py"
+  - "plugins/ndf/tests/core/test_markdown_tables.py"
+  - "plugins/ndf/tests/core/test_descriptor_locks.py"
+  - "plugins/ndf/tests/core/test_retry_loops.py"
+  - "plugins/ndf/tests/checks/test_budget.py"
+  - "plugins/ndf/tests/checks/test_review_items.py"
   - ".ndf/project.json"
 ---
 
@@ -59,6 +65,7 @@ covers:
 | 検査 | `src/ndf/checks/` | `ndf check`。兆候、層の向き、値の重複、禁止語、規約の生成物 |
 | 見本の照合 | `domains/samples/` | テストの見本が、相手の公開した記述と合うかを確かめる |
 | 小さな部品 | `safe_read.py`・`values.py`・`canonical_digest.py`・`json_pointer.py`・`legacy_store.py` | リンクをたどらない読み取り、値の形、正規化した JSON のハッシュ、前の版の記録の移し替え |
+| 表の組み立て | `core/mdtable.py` | 製品が書く Markdown の表。tabulate を呼ぶのはここだけで、列の幅をそろえない |
 | 方針の知識 | `skills/ndf-policies/` | ブランチの運用の原則。AI が判断に迷ったときに読む |
 
 ## 主な処理の流れ
@@ -92,6 +99,8 @@ flowchart LR
 
 `ndf check` は `plugins/ndf/` を見る。Python の構文木を 1 ファイルに 1 回だけ作り、すべての規則が同じ木を読む。規則のしきい値は `checks/rules.json` にある。0 件にできない規則（コピーで生まれた重複）だけはラチェットで基準と比べ、増えたら落とす。`docs/` は見ない。
 
+量の上限（`.ndf/project.json` の `budget`）は、使っていない依存と、ライブラリで置き換えられる自作の箇所をどちらも 0 に保つ。置き換えの規則（`contracts/replaceable/`）は 3 つで、`fcntl.flock` の直接の呼び出しは filelock、表の列の `" | "` の join は tabulate、例外を受けて続ける `try` と sleep を持つ繰り返しは tenacity へ置き換える。例外をすべて出し直す `try` は後始末だけで再試行しないので数えない。置き換えられないファイルは、規則の `exempt` にパスと理由の組で書く。今の例外は、標準ライブラリだけで動く縛りのある hook の経路、共有のロックを持ち続ける保存先（filelock の共有のロックは SQLite で排他し、古い版の `fcntl.flock` と締め出し合わない）、tabulate の包みそのものである。
+
 このリポジトリでは、`.ndf/project.json` の検査の組に `ndf-check`（静的解析）を置き、`plugins/ndf/bin/ndf check` で流す。`ndf run` の検査と手元の確かめが、CI と同じ規則で変更を落とすためである。エントリポイントは自分の隣の `src` を起動するので、worktree で打てば導入済みの版でなくその worktree のコードを検査する（[導入と起動](install.md#決めたことと理由)）。
 
 ## 異常系の扱い
@@ -113,3 +122,5 @@ flowchart LR
 - **設定の移行は、示す実行と書く実行に分ける。** 利用者が見ていない差分を書かない
 - **古い設定の形を読み続けない。** 使う人が限られる間は、移す方が単純である（[要求定義書のやらないこと](../requirements.md#やらないこと)）
 - **規約の文書は定義から作る。** 手で書いた一覧は、引数を足すたびにずれる
+- **排他・再試行・表は自作せずライブラリで書く。** 自作は待ちの秒や上限の扱いが箇所ごとにずれる。排他は記述子のロック（filelock の `lock_descriptor`）に移しても同じ `flock` を取るので、古い版の NDF と同じファイルで締め出し合える
+- **置き換えの例外には理由を添える。** 理由の無い例外は、縛りが解けた後も残り続ける

@@ -1,6 +1,6 @@
 {
-  "summary": "fcntl.flock の直接の呼び出し。filelock で置き換えられる。cross-review の状態のロックは、取った後に開いたファイルとパスの inode を比べるため除く（filelock は比べる手段を持たない。#4850）",
+  "summary": "fcntl.flock の直接の呼び出し。filelock（パスのロックは FileLock、開いた記述子のロックは lock_descriptor・unlock_descriptor）で置き換えられる",
   "find": {"kind": "call", "name": "fcntl.flock"},
   "replace_with": "filelock",
-  "exempt": ["src/ndf/domains/hooks/counter.py", "src/ndf/domains/hooks/env.py", "src/ndf/domains/hooks/outbox.py", "src/ndf/domains/crossreview/store.py"]
+  "exempt": {"src/ndf/identity.py": "標準ライブラリだけで動く縛り（contracts/hooks/imports.json の stdlib_only）があり、filelock を読めない", "src/ndf/domains/hooks/env.py": "標準ライブラリだけで動く縛り（contracts/hooks/imports.json の stdlib_only）があり、filelock を読めない", "src/ndf/core/durable_locks.py": "共有のロック（LOCK_SH）を持ち続ける。filelock の共有のロック（ReadWriteLock）は SQLite で排他し、fcntl.flock の共有のロックを持つ古いバージョンのプロセスと締め出し合わない", "src/ndf/progress/store.py": "共有のロック（LOCK_SH）を持ち続ける。filelock の共有のロック（ReadWriteLock）は SQLite で排他し、fcntl.flock の共有のロックを持つ古いバージョンのプロセスと締め出し合わない"}
 }

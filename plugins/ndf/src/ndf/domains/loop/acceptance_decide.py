@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Optional
 
+from ndf.core import mdtable
 from ndf.core.plan import inputs_decide as inputs
 from ndf.core.requirements_decide import Criterion, Doc
 
@@ -21,6 +22,8 @@ STALE = "条件の文が変わった（行の条件のハッシュ値が今の�
 
 # リリース後の行の手段の欄
 NO_MEANS = "—"
+# 確認の表の区切りの行のセル（左寄せ）
+LEFT_RULE = ":---"
 PRE_MERGE, POST_RELEASE = inputs.KINDS
 
 
@@ -30,11 +33,6 @@ class AcceptanceError(Exception):
 
 # 確認の記録の 1 行（区分・手段・条件のハッシュ値・表示用の番号）
 Check = inputs.TableRow
-
-
-def _head_lines(columns: Sequence[str]) -> list[str]:
-    """表の見出しの行と、その下の区切りの行。"""
-    return [inputs.pipe_row(columns), inputs.pipe_row([":---" for _ in columns])]
 
 
 def new_rows(criteria: Sequence[Criterion], pre_merge: Mapping[int, str], post_release: Iterable[int]) -> dict[int, Check]:
@@ -95,10 +93,8 @@ def read_back(run: str, path: str, rows: Mapping[int, Check]) -> dict[int, Optio
 
 def table_text(table: inputs.RunTable) -> str:
     """表 1 つを `### 実行 <実行を指す値> / <パス>` の見出しつきの Markdown にする（行は表の順。`inputs.read_tables` が元へ戻す）。"""
-    rows = [
-        inputs.pipe_row([str(r.number), r.kind, inputs.cell(r.means) if r.kind == PRE_MERGE else NO_MEANS, r.version]) for r in table.rows
-    ]
-    return "\n".join([f"{inputs.RUN_HEADING} {table.run} / {table.path}", "", *_head_lines(inputs.RUN_HEAD), *rows])
+    rows = [[str(r.number), r.kind, inputs.cell(r.means) if r.kind == PRE_MERGE else NO_MEANS, r.version] for r in table.rows]
+    return "\n".join([f"{inputs.RUN_HEADING} {table.run} / {table.path}", "", *mdtable.table(inputs.RUN_HEAD, rows, LEFT_RULE)])
 
 
 def doc_item(doc: Doc, table: Optional[inputs.RunTable], run: str) -> dict[str, Any]:

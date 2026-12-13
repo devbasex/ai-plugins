@@ -1,6 +1,6 @@
 {
-  "summary": "Markdown のテーブルの列を \" | \" の join で組み立てる。tabulate で置き換えられる",
+  "summary": "Markdown のテーブルの列を \" | \" の join で組み立てる。tabulate（包みの src/ndf/core/mdtable.py の table）で置き換えられる",
   "find": {"kind": "join", "separator": " | "},
   "replace_with": "tabulate",
-  "exempt": []
+  "exempt": {"src/ndf/core/mdtable.py": "tabulate の包みそのもの。tabulate へ渡す表の形（TableFormat）の行の書き方で、列の幅をそろえない書式を作る"}
 }

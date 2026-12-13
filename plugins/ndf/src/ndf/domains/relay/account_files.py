@@ -28,7 +28,7 @@ from typing import Any, Iterator, Mapping, NamedTuple, Optional, Protocol, Union
 
 from ndf.adapters import claude_usage, keychain
 from ndf.contracts import limits
-from ndf.domains.relay import account_registry as reg
+from ndf.domains.relay import account_registry as reg, dir_lock
 from ndf.domains.relay import signals
 from ndf.safe_read import StatError, open_regular_stat
 from ndf.values import EXPIRES_AT, SHA256_HEX, filled
@@ -783,17 +783,11 @@ def _lock_in(d: int, wait: float) -> Iterator[Optional[str]]:
 
 
 def _take_lock_at(d: int, wait: float) -> Optional[str]:
-    deadline = time.monotonic() + wait
-    while True:
-        try:
-            os.mkdir(REFRESH_LOCK, 0o700, dir_fd=d)
-            return None
-        except FileExistsError:
-            if time.monotonic() >= deadline:
-                return BUSY
-            time.sleep(0.1)
-        except OSError as exc:
-            return exc.strerror or type(exc).__name__
+    try:
+        got = dir_lock.wait(lambda: os.mkdir(REFRESH_LOCK, 0o700, dir_fd=d), time.monotonic() + wait, 0.1, time.monotonic, time.sleep)
+    except OSError as exc:
+        return exc.strerror or type(exc).__name__
+    return None if got else BUSY
 
 
 def _checkable(pending: Any) -> bool:

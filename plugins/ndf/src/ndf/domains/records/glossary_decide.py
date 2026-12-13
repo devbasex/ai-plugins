@@ -12,6 +12,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from ndf.core import mdtable
+
 # 表の空のセル
 EMPTY_CELL = "—"
 # 1 文字の前後が漢字か（単独でマッチする廃止した語は、前後が漢字の出現に当てない）
@@ -65,9 +67,9 @@ def _deprecated(term: Mapping[str, Any]) -> list[str]:
     return _listed(term, "deprecated") + [f"{w}（単独）" for w in _listed(term, "deprecated_standalone")]
 
 
-def _row(term: Mapping[str, Any]) -> str:
+def _row(term: Mapping[str, Any]) -> list[str]:
     source = term["source"] if "source" in term else None
-    cells = [
+    return [
         _cell(term["term"]),
         _code(term["code"] if "code" in term else None),
         _cell(term["meaning"]),
@@ -75,7 +77,6 @@ def _row(term: Mapping[str, Any]) -> str:
         _code(term["deprecated_code"] if "deprecated_code" in term else None),
         f"`{source}`" if source else EMPTY_CELL,
     ]
-    return "| " + " | ".join(cells) + " |"
 
 
 def context_path(layout: Layout, cid: str) -> str:
@@ -88,8 +89,7 @@ def _context_text(layout: Layout, ctx: Mapping[str, Any], terms: list[Mapping[st
     lines += [f"この文書は `{layout.source}` から作る。手で直さない。索引は `{layout.document}` にある。", ""]
     if "meaning" in ctx and ctx["meaning"]:
         lines += [str(ctx["meaning"]), ""]
-    lines += ["| " + " | ".join(COLUMNS) + " |", "| " + " | ".join("---" for _ in COLUMNS) + " |"]
-    lines += [_row(t) for t in terms]
+    lines += mdtable.table(COLUMNS, [_row(t) for t in terms])
     return "\n".join(lines) + "\n"
 
 
