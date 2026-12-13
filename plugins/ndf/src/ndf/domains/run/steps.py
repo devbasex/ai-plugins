@@ -43,12 +43,12 @@ def check_commands(project: Mapping[str, Any]) -> list[str]:
 
 
 def _base_of(job: Job, git: Git, remote: str) -> str:
-    """起点・PR の宛て先・マージの前に取り込むブランチ。ブランチ戦略の設定の `branches.base`、設定が無ければリモートの既定ブランチ。"""
+    """作業ブランチの分岐元・PR の宛て先・マージの前に作業ブランチへマージするブランチ。ブランチ戦略の設定の `branches.base`、設定が無ければリモートの既定ブランチ。"""
     if branch_strategy.SECTION in _config_in(job.main):
         try:
             return branch_strategy.load(job.main).base
         except branch_strategy.StrategyError as exc:
-            raise Failed(f"ブランチ戦略の設定を読めない: {exc}") from exc
+            raise Failed(f"{branch_strategy.SECTION} の設定が壊れている: {exc}") from exc
     base = git.remote_default_branch(remote)
     if base is None:
         raise Failed(f"{remote} の既定ブランチが分からない")

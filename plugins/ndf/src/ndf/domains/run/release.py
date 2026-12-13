@@ -38,9 +38,9 @@ class ReleaseError(Exception):
 
 @dataclass(frozen=True)
 class _Run:
-    """1 回のリリースで使うもの。`tip` は版上げの PR の起点のブランチの先頭、`source` はその起点のブランチ、`target` は PR の宛て先、`unit` はバージョンを上げるユニット。
+    """1 回のリリースで使うもの。`tip` は版上げの PR の元になるブランチの先頭、`source` はその元になるブランチ、`target` は PR の宛て先、`unit` はバージョンを上げるユニット。
 
-    起点と宛て先はリリース方式（`release_strategy`）が決める（`branch_strategy.route_of`。`merge_base_branch` は base → production、
+    元と宛て先はリリース方式（`release_strategy`）が決める（`branch_strategy.route_of`。`merge_base_branch` は base → production、
     ほかは production → production）。"""
 
     git: git.Git
@@ -61,7 +61,7 @@ class _Run:
 
 
 def release(level: str, repo: Path) -> dict:
-    """版上げの PR の起点のブランチの先頭から `level`（patch・minor・major）の幅でバージョンを出し、バージョン・PR の URL・Release の URL を返す。"""
+    """版上げの PR の元になるブランチの先頭から `level`（patch・minor・major）の幅でバージョンを出し、バージョン・PR の URL・Release の URL を返す。"""
     run = _start_run(repo)
     store = run.store(run.git.workdir())
     current = store.read(run.git, run.tip, run.unit) or version_store.INITIAL
@@ -82,7 +82,7 @@ def release(level: str, repo: Path) -> dict:
 
 
 def _start_run(repo: Path) -> _Run:
-    """版上げの PR の起点と宛て先のブランチとタグを取得し、起点の先頭の設定からバージョンを上げるユニット（`release.plugin`。無ければ先頭のユニット）を決める。"""
+    """版上げの PR の元と宛て先のブランチとタグを取得し、元の先頭の設定からバージョンを上げるユニット（`release.plugin`。無ければ先頭のユニット）を決める。"""
     main_dir, remote = git.Git(repo).main_and_remote()
     repo_git = git.Git(main_dir)
     route = branch_strategy.route_of(branch_strategy.load(repo))
@@ -124,9 +124,9 @@ def _release_url(run: _Run, version: str) -> Optional[str]:
 
 
 def _pulls_since(run: _Run, store: version_store.VersionStore) -> list[int]:
-    """起点のブランチに入り、まだ出していない PR の番号。
+    """元になるブランチに入り、まだ出していない PR の番号。
 
-    起点が宛て先と同じ（`trunk` など）なら前のバージョンのタグから後、違えば（`merge_base_branch`）宛て先の先頭から後（`since_decide`）。"""
+    元が宛て先と同じ（`trunk` など）なら前のバージョンのタグから後、違えば（`merge_base_branch`）宛て先の先頭から後（`since_decide`）。"""
     if run.source != run.target:
         since = run.git.rev_parse(f"{run.remote}/{run.target}")
     else:
