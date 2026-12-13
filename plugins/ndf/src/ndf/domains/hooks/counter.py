@@ -4,18 +4,19 @@
 Stop の変更要求の合計と、同じ拒否の回数と、guard が Tool の呼び出しごとに覚える値（`memo`。#3995）を持つ。数え直すのは利用者の入力だけで、中継が送った入力は数え直さない
 （中継は送る前に `mark_relay` でマーカーを立てる）。
 
-排他は `fcntl` で取り、待つのは `hook.counter-lock` の秒まで。取れない・ファイルが壊れているときは数えずに通す
+排他は filelock の記述子のロックで取り、待つのは `hook.counter-lock` の秒まで。取れない・ファイルが壊れているときは数えずに通す
 （変更を要求せず、拒否は案内へ下げる）。
 """
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import re
 from pathlib import Path
 from typing import Any, Optional
+
+from filelock import unlock_descriptor
 
 from ndf.domains.hooks import tables
 from ndf.domains.relay import signals
@@ -65,7 +66,7 @@ class Counter:
             return cls.unusable()
         data = _read(fd)
         if data is None:
-            fcntl.flock(fd, fcntl.LOCK_UN)
+            unlock_descriptor(fd)
             os.close(fd)
             return cls.unusable()
         return cls(path, data, fd)
@@ -84,7 +85,7 @@ class Counter:
                 os.ftruncate(self._fd, 0)
                 os.write(self._fd, payload)
         finally:
-            fcntl.flock(self._fd, fcntl.LOCK_UN)
+            unlock_descriptor(self._fd)
             os.close(self._fd)
             self._fd = None
 

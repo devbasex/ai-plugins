@@ -31,6 +31,8 @@ import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import Any, NamedTuple, Optional, Protocol, TypeVar
 
+import tenacity
+
 from ndf.adapters.github_limits import Expired
 from ndf.adapters.github_pulls import target_of
 from ndf.contracts import limits
@@ -491,21 +493,38 @@ def patient(
     `errors` の失敗は `github.GitHubError` の属性（`secondary`・`hinted`・`retry_after`）を持つ。
     待ちの後の時刻が期限 `until`（`clock` の値）を超えるなら、待たずに `Expired`。
     """
-    attempt = 1
-    while True:
-        try:
-            return call()
-        except errors as exc:
-            failed: Any = exc
-            wait = throttle_decide.wait_before_retry(failed.secondary, attempt, failed.retry_after, failed.hinted)
-            if wait is None:
-                raise
-            if block is not None:
-                block(wait)
-            if until is not None and clock() + wait > until:
-                raise Expired from exc
-            sleep(wait)
-            attempt += 1
+
+    waits: dict[int, float] = {}  # 試した回 → その失敗の後に待つ秒（再試行するときだけ入る）
+
+    def again(state: tenacity.RetryCallState) -> bool:
+        failed: Any = state.outcome.exception() if state.outcome is not None else None
+        if not isinstance(failed, errors):
+            return False
+        wait = throttle_decide.wait_before_retry(failed.secondary, state.attempt_number, failed.retry_after, failed.hinted)
+        if wait is None:
+            return False
+        waits[state.attempt_number] = wait
+        return True
+
+    def seconds(state: tenacity.RetryCallState) -> float:
+        return waits[state.attempt_number]
+
+    def tell(state: tenacity.RetryCallState) -> None:
+        if block is not None:
+            block(seconds(state))
+
+    def give_up(state: tenacity.RetryCallState) -> T:
+        raise Expired from (state.outcome.exception() if state.outcome is not None else None)
+
+    # 待ちの秒を `block` へ知らせてから（after）、期限を超えるなら眠らずに `Expired`（stop）、超えなければ眠って再試行する
+    return tenacity.Retrying(
+        retry=again,
+        after=tell,
+        stop=lambda state: until is not None and clock() + seconds(state) > until,
+        wait=seconds,
+        sleep=sleep,
+        retry_error_callback=give_up,
+    )(call)
 
 
 class GitHubPort:

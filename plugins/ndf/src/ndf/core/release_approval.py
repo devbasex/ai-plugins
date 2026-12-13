@@ -297,7 +297,7 @@ def presented_material(body: str) -> str:
     return body.split("\n\n", 1)[1] if "\n\n" in body else ""
 
 
-def legacy_presentation_of(answer: Trail, presented: Sequence[Presentation]) -> Optional[Presentation]:
+def old_presentation_of(answer: Trail, presented: Sequence[Presentation]) -> Optional[Presentation]:
     """「回答した提示:」の行が無い古い形の利用者の回答 `answer` が結び付く提示（設計の「古い形の回答と提示の結び付け」）。
 
     回答のコメントより前に投稿された提示のうち投稿の順で最も新しい提示で、HEAD と資料の SHA-256 が回答と同じものだけ。
@@ -352,7 +352,7 @@ def timeline_of(repository: object) -> Optional[Timeline]:
     return Timeline(tuple(items), pulls)
 
 
-def legacy_settled(timeline: Timeline, comment_id: int, base: str) -> bool:
+def old_settled(timeline: Timeline, comment_id: int, base: str) -> bool:
     """古い形の提示 `comment_id` の後に、PR のマージ先も、マージ先 `base` の設定のファイルも変わっていないと証明できるか。
 
     マージ先は、タイムラインで提示の投稿より後にマージ先の変更（`BaseRefChangedEvent`）が無いことで確かめる（条件 4）。

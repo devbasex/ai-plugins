@@ -524,7 +524,7 @@ def test_issue_4850_10_pending_record_gets_its_kind_from_the_rounds_before_it(do
     ("entry", "design", "done", "last"),
     [("run", True, 2, True), ("report", False, 2, False), ("report", False, 3, True)],
 )
-def test_issue_5120_migration_keeps_the_legacy_limit_when_the_new_default_is_raised(
+def test_issue_5120_migration_keeps_the_old_limit_when_the_new_default_is_raised(
     repos: Repos, tmp_path: Path, monkeypatch, entry: str, design: bool, done: int, last: bool
 ) -> None:
     """旧い状態の判定待ちは、新規のレビューの既定を上げても、移行用の上限（`run` の設計 PR は設計用、`report` は

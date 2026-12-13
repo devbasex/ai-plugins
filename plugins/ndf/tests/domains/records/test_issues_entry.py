@@ -403,7 +403,7 @@ def _move(
     return out
 
 
-def test_migration_move_returns_migrate_when_tracked_legacy_files_can_move(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_migration_move_returns_migrate_when_tracked_old_files_can_move(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     wt = _worktree(tmp_path, monkeypatch, {"issues/issue-5-plan.md": "plan\n"})
     for action in ("start", "resume"):  # next と work のどちらの手でも通る
         out = _move(wt, action)
@@ -417,7 +417,7 @@ def test_migration_move_does_not_look_on_moves_that_do_not_run_a_stage(tmp_path:
         assert _move(wt, action) is None
 
 
-def test_migration_move_skips_ls_files_without_legacy_names(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_migration_move_skips_ls_files_without_old_names(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     wt = _worktree(tmp_path, monkeypatch, {"issues/5/plan.md": "plan\n"})
     monkeypatch.setattr(issues_scan, "_git_entries", lambda *_a, **_k: pytest.fail("git ls-files を起動した"))
     warnings: list[str] = []

@@ -302,7 +302,7 @@ def test_check_refuses_criteria_outside_the_issues_or_the_document(issues, loop,
     assert got["cause"]["kind"] == "invalid"
 
 
-def test_check_in_legacy_refactor_is_ok_without_reading(loop, monkeypatch: pytest.MonkeyPatch):
+def test_check_in_old_refactor_is_ok_without_reading(loop, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(acceptance, "find_docs", lambda *a: pytest.fail("要求仕様書を読んだ"))
     monkeypatch.setattr(acceptance, "read_bodies", lambda cwd, ns: pytest.fail("本文を読んだ"))
     assert loop("check", "--issue", "7", "--run", RUN, "--mode", "legacy-refactor")["status"] == "ok"

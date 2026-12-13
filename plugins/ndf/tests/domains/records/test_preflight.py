@@ -8,12 +8,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import settings_legacy as legacy
 
 from ndf.contracts import result
 from ndf.domains.records import preflight
 from ndf.domains.records import preflight_decide as pd
-from ndf.domains.settings import renames
 
 OK = {"status": "ok", "summary": "s", "metrics": {"present": True}}
 
@@ -181,16 +179,6 @@ def test_mvv_checked_accepts_the_approved_body_with_other_newlines(tmp_path: Pat
     sha = hashlib.sha256(b"a\nb\n").hexdigest()
     _place(tmp_path, {"mvv.json": _approved(sha=sha), "mvv.md": b"a\r\nb\r\n"})
     assert preflight.mvv_checked(tmp_path) == _ok("approved")
-
-
-@pytest.mark.parametrize("body", ["mvv.md", "../x.md"])
-@pytest.mark.parametrize("files", [{}, {"mvv.md": b"z"}])
-def test_mvv_checked_reports_a_legacy_key_before_the_body(tmp_path: Path, body: str, files: dict[str, bytes | None]) -> None:
-    decl = {**legacy.mvv(1), "body": body}
-    _place(tmp_path, {"mvv.json": json.dumps(decl).encode("utf-8"), **files})
-    why = renames.legacy_detail("mvv", decl, tmp_path)
-    assert why is not None
-    assert preflight.mvv_checked(tmp_path) == _stopped(why)
 
 
 # NOTE: 現状固定。UTF-8 でない設定は停止の結果にならず、UnicodeDecodeError がそのまま出る

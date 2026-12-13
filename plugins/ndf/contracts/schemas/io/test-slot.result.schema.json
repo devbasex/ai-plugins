@@ -57,14 +57,6 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "retired_from": {
-            "type": "string",
-            "description": "退避した旧い状態の保存先（状態の保存先の用意で退避したときだけ）"
-          },
-          "retired_to": {
-            "type": "string",
-            "description": "退避した先"
-          },
           "detail": {
             "type": "string",
             "description": "設定の誤りの箇所（run が invalid で止まったとき）"

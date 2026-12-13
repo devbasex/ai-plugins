@@ -324,7 +324,7 @@ def main(argv: list[str]) -> int:
         return result.emit(result.stopped(TOOL, exc.kind, exc.detail))
     except slots.Stopped as exc:
         # テストのスロットの待ちの諦めとメモリの停止（collected の収集の確認）。落ちたテストに数えずに停止理由にする（I9）
-        return result.emit(result.stopped(TOOL, exc.cause, exc.summary(), items=exc.retired))
+        return result.emit(result.stopped(TOOL, exc.cause, exc.summary()))
     except Exception as exc:
         kind = _stop_kind(exc)
         if kind is None:

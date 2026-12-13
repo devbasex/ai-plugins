@@ -153,7 +153,9 @@ def test_a_symlinked_table_is_not_read(copy, tmp_path, name):
 
 
 def test_a_broken_row_is_named_by_its_line_without_the_text(copy):
-    copy.write_items(ROUTED, ("1-2", "秘密の行"))
+    copy.write_items(ROUTED)
+    routed = "| " + " | ".join(ROUTED) + " |\n"
+    copy.table.write_text(copy.table.read_text(encoding="utf-8").replace(routed, routed + "| 1-2 | 秘密の行 |\n"), encoding="utf-8")
     with pytest.raises(CheckError, match="6 行目") as caught:
         copy.findings()
     assert "秘密の行" not in str(caught.value)

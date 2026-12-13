@@ -124,7 +124,7 @@ def test_3604_6_prepare_links_syncs_and_writes_a_starting_lease(tmp_path):
     [
         ("no_refresh", True),
         ("identity_mismatch", True),
-        ("legacy_config", True),
+        ("old_config", True),
         ("no_credentials", False),
         ("account_unreadable", False),
     ],
@@ -136,7 +136,7 @@ def test_prepare_refuses_by_reason_and_marks_only_the_relogin_reasons(tmp_path, 
         _json(acc / reg.CRED_FILE, {"claudeAiOauth": {"accessToken": ACCESS, "refreshToken": ""}})
     elif reason == "identity_mismatch":
         _json(acc / reg.CONFIG_FILE, {"oauthAccount": {"emailAddress": "someone@example.com"}})
-    elif reason == "legacy_config":
+    elif reason == "old_config":
         _json(acc / ".config.json", {"oauthAccount": {"emailAddress": "work1@example.com"}})
     elif reason == "no_credentials":
         (acc / reg.CRED_FILE).unlink()
@@ -561,7 +561,7 @@ def _swap_after_prepare(kind: str, w: dict, tmp_path: Path) -> None:
         ("account-to-shared", "not_account_local"),
         ("account-hardlink", "not_account_local"),
         ("shared-hardlink", "not_account_local"),
-        ("legacy", "legacy_config"),
+        ("legacy", "old_config"),
         ("identity", "identity_mismatch"),
     ],
 )

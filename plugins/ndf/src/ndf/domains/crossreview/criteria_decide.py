@@ -266,10 +266,10 @@ def _setting_name(pointer: str) -> str:
     return ".".join(settings_renames.tokens(pointer))
 
 
-def _legacy_rounds_detail(raw: Mapping[str, Any], where: str) -> Optional[str]:
+def _old_rounds_detail(raw: Mapping[str, Any], where: str) -> Optional[str]:
     """旧版のキー（改名表の `review` の行で消すもの。`limits.rounds`）が残るときの停止の文。無ければ `None`。
     キーの名前は改名表の行から取る。書かれた値は載せない。移行の手順は `settings_renames.migrate_steps` の共通の文で案内する。"""
-    found = settings_renames.legacy_keys("review", raw)
+    found = settings_renames.old_keys("review", raw)
     if not found:
         return None
     keys = "・".join(_setting_name(k.old) for k in found)
@@ -290,7 +290,7 @@ def project_limits_of(raw: Mapping[str, Any], where: str) -> ProjectLimits:
     value = raw["limits"]
     if not isinstance(value, Mapping):
         raise ReviewDeclInvalid(_unknown_keys(where))
-    legacy = _legacy_rounds_detail(raw, where)
+    legacy = _old_rounds_detail(raw, where)
     if legacy is not None:
         raise ReviewDeclInvalid(legacy)
     if not set(value) <= set(ProjectLimits._fields):

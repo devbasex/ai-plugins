@@ -1,4 +1,4 @@
-"""`ndf relay account add <名前>`: OAuth のアカウントの登録（旧い NDF の中継の複製の `account add` を移した。#3569）。
+"""`ndf relay account add <名前>`: OAuth のアカウントの登録（#3569）。
 
 結果 JSON を出すサブコマンドなので、登録は 2 回に分ける。1 回目（`--code` なし）は `claude auth login` を新しいセッションで
 起動して生かしておき（待機中のログイン。標準入力は FIFO）、認可の URL と期限を返す。2 回目（`--code`）は認可コードの
@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, NamedTuple, Optional, Union
 
 import psutil
+import tenacity
 
 from ndf import identity
 from ndf.adapters import claude as claude_adapter
@@ -366,18 +367,24 @@ def _discard_expired(store: Path, name: str, now: float, strict: bool = False) -
 
 def _read_url(out: Path, proc: subprocess.Popen) -> Optional[str]:
     deadline = time.monotonic() + limits.seconds("relay.login-url")
-    while time.monotonic() < deadline:
+
+    def read() -> tuple[bool, Optional[str]]:
+        """（待ち終えたか, URL）。締め切りを過ぎた・URL が出た・ログインのプロセスが終わったら待ち終える。"""
+        if time.monotonic() >= deadline:
+            return True, None
         try:
             text = ANSI_RE.sub("", out.read_text(encoding="utf-8", errors="replace"))
         except OSError:
             text = ""
         urls = URL_RE.findall(text)
         if urls:
-            return next((u for u in urls if "oauth" in u), urls[0])
-        if proc.poll() is not None:
-            return None
-        time.sleep(POLL_INTERVAL)
-    return None
+            return True, next((u for u in urls if "oauth" in u), urls[0])
+        return proc.poll() is not None, None
+
+    retrying = tenacity.Retrying(
+        retry=tenacity.retry_if_result(lambda got: not got[0]), wait=tenacity.wait_fixed(POLL_INTERVAL), sleep=time.sleep
+    )
+    return retrying(read)[1]
 
 
 def _start(store: Path, name: str, environ: Mapping[str, str], now: float) -> Added:

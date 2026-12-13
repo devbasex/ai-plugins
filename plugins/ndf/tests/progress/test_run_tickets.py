@@ -461,7 +461,7 @@ def test_a_proxy_in_the_settings_of_an_outside_worktree_stops_before_a_connectio
 # --- 受け入れ条件の数と記録 ---
 
 
-def test_legacy_refactor_counts_the_criteria_of_the_ticket(world, monkeypatch) -> None:
+def test_old_refactor_counts_the_criteria_of_the_ticket(world, monkeypatch) -> None:
     monkeypatch.setattr(units_criteria.issue_body, "GitHubBodies", lambda *a: pytest.fail("GitHub を読んだ"))
     world.fake.issues[TICKET]["description"] = "## 受け入れ条件\n\n- [ ] 1 つ目\n- [ ] 2 つ目\n"
     assert units_criteria.requirement_counts(world.main, [TICKET], "legacy-refactor", None) == {TICKET: 2}

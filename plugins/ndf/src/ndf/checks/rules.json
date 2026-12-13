@@ -261,7 +261,7 @@
       "git_dir_exempt": [
         "ndf.adapters.git",
         "ndf.core.places",
-        "ndf.core.legacy_store",
+        "ndf.core.store_relocate",
         "ndf.adapters.launch_approval",
         "ndf.domains.crossrefactor.workspace"
       ],

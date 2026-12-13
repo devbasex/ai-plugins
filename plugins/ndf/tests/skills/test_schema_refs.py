@@ -90,56 +90,12 @@ def test_ci_exempt_entry_shape(exempt: dict, ok: bool):
     assert valid(validator(PROJECT), project_with(exempt=[exempt])) is ok
 
 
-# ---- project.schema.json の branch_strategy.reviews（I-016） ----
-# PR の種類（impl・sprint・release・design・spec）ごとに `{checks, diff}` を同じ形で書き、受ける値だけが違う
-
-KINDS = {
-    "impl": (["cross-refactoring", "cross-review", "behavior"], ["pr", "none"]),
-    "sprint": (["cross-refactoring", "cross-review", "behavior"], ["unchecked", "none"]),
-    "release": (["cross-review"], ["pr", "resolution", "none"]),
-    "design": (["cross-review"], ["pr", "none"]),
-    "spec": (["cross-review"], ["pr", "none"]),
-}
-ALL_CHECKS = ["cross-refactoring", "cross-review", "behavior"]
-ALL_DIFFS = ["pr", "none", "unchecked", "resolution"]
+# ---- project.schema.json の branch_strategy.reviews（#3881 で削除） ----
+# 読み手の無い欄で、書いても振る舞いが変わらなかった。今は書けば設定の誤りとして止まる
 
 
-def reviews_pass(reviews: object) -> bool:
-    """`reviews` を置いたセクション（release を書ける release_branch の mobile）がスキーマを通るか。"""
+def test_branch_strategy_rejects_reviews():
     section = strategy_fixture.section("mobile")
-    section["reviews"] = reviews
-    return bs.validate(section) == []
-
-
-@pytest.mark.parametrize("kind", sorted(KINDS))
-@pytest.mark.parametrize("check", ALL_CHECKS)
-def test_review_checks_accepted_per_kind(kind: str, check: str):
-    checks, diffs = KINDS[kind]
-    assert reviews_pass({kind: {"checks": [check], "diff": diffs[0]}}) is (check in checks)
-
-
-@pytest.mark.parametrize("kind", sorted(KINDS))
-@pytest.mark.parametrize("diff", ALL_DIFFS)
-def test_review_diff_accepted_per_kind(kind: str, diff: str):
-    _, diffs = KINDS[kind]
-    assert reviews_pass({kind: {"checks": [], "diff": diff}}) is (diff in diffs)
-
-
-@pytest.mark.parametrize("kind", sorted(KINDS))
-def test_review_entry_shape(kind: str):
-    checks, diffs = KINDS[kind]
-    ok = {"checks": checks, "diff": diffs[0]}
-    assert reviews_pass({kind: ok})
-    assert not reviews_pass({kind: {"checks": checks}})  # diff は必須
-    assert not reviews_pass({kind: {"diff": diffs[0]}})  # checks は必須
-    assert not reviews_pass({kind: {**ok, "extra": 1}})
-    assert not reviews_pass({kind: {"checks": [checks[0], checks[0]], "diff": diffs[0]}})  # 重なりは落とす
-    assert not reviews_pass({kind: {"checks": checks[0], "diff": diffs[0]}})
-    assert not reviews_pass({kind: []})
-
-
-def test_reviews_object_shape():
-    assert reviews_pass({})
-    assert reviews_pass({k: {"checks": c, "diff": d[-1]} for k, (c, d) in KINDS.items()})
-    assert not reviews_pass({"hotfix": {"checks": [], "diff": "none"}})
-    assert not reviews_pass([])
+    assert bs.validate(section) == []
+    section["reviews"] = {"impl": {"checks": ["cross-review"], "diff": "pr"}}
+    assert bs.validate(section) != []

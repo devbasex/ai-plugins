@@ -1,0 +1,21 @@
+{
+  "summary": "ndf run の工程の定義（即時修正の hotfix。原因が分かっていて、約束と方針を変えず、revert 1 回で戻せる不具合の直し）。項目の意味は prototype.json の summary と同じ。rules はモードで変わる書き方の決まりで、build の指示へ差し込む",
+  "lanes": 5,
+  "tools": "Read,Edit,Write,Bash,Grep,Glob",
+  "repairs": 3,
+  "conflicts": 5,
+  "lead_until": "merge",
+  "steps": [
+    {"id": "prepare", "label": "作業場所を作る", "run": "prepare"},
+    {"id": "build", "label": "AI がコードを書く", "run": "ai", "prompt": "build.md", "seconds": 5400, "rules": "直す前に、不具合を再現するテストを先に書く。引数・出力・設定・API と方針は変えず、revert 1 回で戻せる変更にとどめる"},
+    {"id": "docs", "label": "AI が文書の一式を実物に合わせる", "run": "docs", "prompt": "docs.md", "seconds": 1800},
+    {"id": "check", "label": "検査を流す", "run": "check", "seconds": 1200, "repair": "fix"},
+    {"id": "pr", "label": "PR を出す", "run": "pr"},
+    {"id": "merge", "label": "CI を待ってマージする", "run": "merge", "seconds": 5400, "interval": 30, "repair": "fix", "conflict": "resolve"},
+    {"id": "close", "label": "Issue を閉じて片付ける", "run": "wrap_up"}
+  ],
+  "repair": {
+    "fix": {"label": "AI が失敗を直す", "run": "ai", "prompt": "fix.md", "seconds": 3600, "then": "check"},
+    "resolve": {"label": "AI がマージ先との衝突を解く", "run": "ai", "prompt": "fix.md", "seconds": 3600, "then": "check"}
+  }
+}

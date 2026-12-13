@@ -81,7 +81,7 @@
 | --- | --- |
 | `ndf delegate-run` | `--runtime`（string・必須・値 `codex`・`agy`・`kiro`）: 起動するランタイム<br>`--use`（string・任意・既定 `"delegate"`・値 `review`・`delegate`）: 用途（読むだけの委譲は review）<br>`command`（array of string・任意・位置）: `--` の後に起動コマンドを指定する。{args} は `codex exec`、`agy`、`kiro-cli chat --no-interactive` の直後に置く |
 
-結果の `metrics`: 決まった項目を持たない。`items` の要素: `retired_from`（string）・`retired_to`（string）
+結果の `metrics`: 決まった項目を持たない。`items` の要素: 決まった項目を持たない
 
 ## `ndf document-rebuild`
 
@@ -180,7 +180,7 @@
 | --- | --- |
 | `ndf launch-args` | 引数を受けない |
 
-結果の `metrics`: 決まった項目を持たない。`items` の要素: `args`（array of string）・`kind`（string）・`reason`（string）
+結果の `metrics`: 決まった項目を持たない。`items` の要素: `args`（array of string）
 
 ## `ndf launch-config`
 
@@ -333,7 +333,7 @@
 
 | 呼び方 | 引数 |
 | --- | --- |
-| `ndf project branch-strategy` | `verb`（string・必須・位置・値 `init`・`measure`・`write`・`migrate`・`remove`）: init・measure・write・migrate・remove<br>`--kind`（string・任意・値 `web-develop`・`web-trunk`・`mobile`・`docs`・`plugin`）: 代表のリポジトリの種類（init は必須。measure・write は候補の先頭にする）<br>`--answers`（string・任意）: 質問への回答（セクションの JSON Pointer → 値）<br>`--result`（string・任意）: write の基盤にする measure の結果（省けば今のセクション、無ければ測り直す）<br>`--digest`（string・任意）: 示した差分のハッシュ。合うときだけ書く<br>`--dry-run`（boolean・任意）: init で書かずに差分とハッシュだけを示す<br>`--root`（string・任意・既定 `"."`）: リポジトリの作業場所 |
+| `ndf project branch-strategy` | `verb`（string・必須・位置・値 `init`・`measure`・`write`・`remove`）: init・measure・write・remove<br>`--kind`（string・任意・値 `web-develop`・`web-trunk`・`mobile`・`docs`・`plugin`）: 代表のリポジトリの種類（init は必須。measure・write は候補の先頭にする）<br>`--answers`（string・任意）: 質問への回答（セクションの JSON Pointer → 値）<br>`--result`（string・任意）: write の基盤にする measure の結果（省けば今のセクション、無ければ測り直す）<br>`--digest`（string・任意）: 示した差分のハッシュ。合うときだけ書く<br>`--dry-run`（boolean・任意）: init で書かずに差分とハッシュだけを示す<br>`--root`（string・任意・既定 `"."`）: リポジトリの作業場所 |
 | `ndf project check` | `--force`（boolean・任意）: 新しくても古いと判定する（手動の再解析）<br>`--root`（string・任意・既定 `"."`）: リポジトリの作業場所 |
 | `ndf project measure` | `--out`（string・必須）: 測定の結果の保存先（リポジトリの外の一時ディレクトリ）<br>`--budget`（number・任意）: 締め切りの秒（省けば上限の設定の project.measure）<br>`--root`（string・任意・既定 `"."`）: リポジトリの作業場所 |
 | `ndf project schema` | `--out`（string・任意）: 書く先。省けば標準出力 |
@@ -395,7 +395,7 @@
 | `ndf refactor tests` | `--changed`（array of string・必須）<br>`--work`（string・任意・既定 `"."`） |
 | `ndf refactor touched` | `--base`（string・必須）<br>`--head`（string・任意・既定 `"HEAD"`）<br>`--scope`（array of string・必須）<br>`--symbols`（array of string・任意）<br>`--work`（string・任意・既定 `"."`） |
 
-結果の `metrics`: `adopted`（integer）・`budget_minutes`（number）・`coding_minutes`（number）・`collected`（integer）・`deferred`（integer）・`files`（integer）・`fix_rounds`（integer）・`flaky_fixed`（integer）・`items`（integer）・`judged`（integer）・`kept`（integer）・`open`（integer）・`paths`（integer）・`plan_comment`（string）・`report`（string）・`reverted`（integer）・`safety_net_minutes`（number）・`scope_tests`（integer）・`skipped`（integer）・`swept`（integer）・`symbols`（integer）・`uncollected`（integer）・`undecided`（integer）・`unmapped`（integer）・`unreadable`（integer）・`whole_files`（integer）。`items` の要素: `by`（array of string）・`collected`（array of string）・`estimate`（object）・`feasibility`（array of object）・`files`（array of string）・`final`（object か null）・`head`（string）・`history`（array）・`id`（string）・`inherited`（array of string）・`kind`（string）・`outside_failures`（object）・`path`（string）・`paths`（array of string）・`phases`（object）・`reason`（string）・`retired_from`（string）・`retired_to`（string）・`rounds`（integer）・`start`（string）・`status`（string）・`symbol`（string）・`symbols`（object）・`tier`（string）・`title`（string）・`uncollected`（array of string）・`undecided`（array of string）・`unmapped`（array of string）・`unreadable`（array of string）・`whole_files`（array of string）
+結果の `metrics`: `adopted`（integer）・`budget_minutes`（number）・`coding_minutes`（number）・`collected`（integer）・`deferred`（integer）・`files`（integer）・`fix_rounds`（integer）・`flaky_fixed`（integer）・`items`（integer）・`judged`（integer）・`kept`（integer）・`open`（integer）・`paths`（integer）・`plan_comment`（string）・`report`（string）・`reverted`（integer）・`safety_net_minutes`（number）・`scope_tests`（integer）・`skipped`（integer）・`swept`（integer）・`symbols`（integer）・`uncollected`（integer）・`undecided`（integer）・`unmapped`（integer）・`unreadable`（integer）・`whole_files`（integer）。`items` の要素: `by`（array of string）・`collected`（array of string）・`estimate`（object）・`feasibility`（array of object）・`files`（array of string）・`final`（object か null）・`head`（string）・`history`（array）・`id`（string）・`inherited`（array of string）・`kind`（string）・`outside_failures`（object）・`path`（string）・`paths`（array of string）・`phases`（object）・`reason`（string）・`rounds`（integer）・`start`（string）・`status`（string）・`symbol`（string）・`symbols`（object）・`tier`（string）・`title`（string）・`uncollected`（array of string）・`undecided`（array of string）・`unmapped`（array of string）・`unreadable`（array of string）・`whole_files`（array of string）
 
 ## `ndf relay`
 
@@ -480,7 +480,7 @@
 | `ndf route templates` | 引数を受けない |
 | `ndf route test` | `--result`（string・任意）<br>`--failed-from`（string・任意）<br>`--causes-log`（string・任意）: テストのコマンドを渡すときに、ndf route repeat が書いた同じ原因の記録を渡す。テストが通ると記録を消す。--failed-from とは組まない<br>`command`（string・任意・位置） |
 
-結果の `metrics`: `advisory_failed_suites`（array of string）・`exit_code`（integer）・`failed_runs`（integer）・`failed_suites`（array of string）・`failed_tests`（array of string）・`lint`（boolean）・`reused`（boolean）・`runs`（integer）・`same_cause`（integer）・`seconds`（number）・`skipped_suites`（array of string）・`streak`（integer）・`templates`（integer）・`timed_out_suites`（array of string）・`unretried_suites`（array of string）・`unrun_suites`（array of string）。`items` の要素: `advisory`（boolean）・`capped`（boolean）・`command`（string）・`exit_code`（integer）・`first_seconds`（number）・`kind`（string）・`limit`（number）・`log`（string）・`name`（string）・`params`（array of string）・`passed`（boolean）・`path`（string）・`position`（integer）・`purpose`（string）・`reason`（string）・`retired_from`（string）・`retired_to`（string）・`retried`（boolean）・`seconds`（number）・`skipped`（boolean）・`skipped_by`（string）・`suite`（string）・`timed_out`（boolean）
+結果の `metrics`: `advisory_failed_suites`（array of string）・`exit_code`（integer）・`failed_runs`（integer）・`failed_suites`（array of string）・`failed_tests`（array of string）・`lint`（boolean）・`reused`（boolean）・`runs`（integer）・`same_cause`（integer）・`seconds`（number）・`skipped_suites`（array of string）・`streak`（integer）・`templates`（integer）・`timed_out_suites`（array of string）・`unretried_suites`（array of string）・`unrun_suites`（array of string）。`items` の要素: `advisory`（boolean）・`capped`（boolean）・`command`（string）・`exit_code`（integer）・`first_seconds`（number）・`kind`（string）・`limit`（number）・`log`（string）・`name`（string）・`params`（array of string）・`passed`（boolean）・`path`（string）・`position`（integer）・`purpose`（string）・`reason`（string）・`retried`（boolean）・`seconds`（number）・`skipped`（boolean）・`skipped_by`（string）・`suite`（string）・`timed_out`（boolean）
 
 ## `ndf run`
 
@@ -490,7 +490,7 @@
 | --- | --- |
 | `ndf run` | `issues`（array of integer・任意・位置）: Issue の番号<br>`--lanes`（integer・任意）: 同時に進める Issue の数。省けば工程の定義の lanes<br>`--release`（string・任意・値 `patch`・`minor`・`major`）: すべての Issue が終わったら、この幅でバージョンを上げて出す。Issue を省けばリリースだけを行う<br>`--report`（boolean・任意）: 何も進めず、記録から Issue ごとの時間と費用を集計して出す。Issue を省けば全件 |
 
-結果の `metrics`: `done`（integer）・`issues`（integer）・`lead_seconds_median`（number か null）・`merged`（integer）・`release`（object）・`rework`（integer）・`rework_rate`（number か null）・`stopped`（integer）・`usd`（number）・`usd_median`（number か null）。`items` の要素: `causes`（array of integer）・`docs`（string か null）・`kind`（const "issue"）・`lead_seconds`（integer か null）・`name`（string）・`pr`（integer か null）・`reason`（string）・`repairs`（integer）・`result`（string）・`step`（string）・`steps`（object）・`usd`（number）・`worktree`（string か null）
+結果の `metrics`: `done`（integer）・`issues`（integer）・`lead_seconds_median`（number か null）・`merged`（integer）・`release`（object）・`rework`（integer）・`rework_rate`（number か null）・`stopped`（integer）・`usd`（number）・`usd_median`（number か null）。`items` の要素: `causes`（array of integer）・`docs`（string か null）・`kind`（const "issue"）・`lead_seconds`（integer か null）・`mode`（string か null）・`name`（string）・`pr`（integer か null）・`reason`（string）・`repairs`（integer）・`result`（string）・`step`（string）・`steps`（object）・`usd`（number）・`worktree`（string か null）
 
 ## `ndf samples`
 
@@ -522,7 +522,7 @@
 | --- | --- |
 | `ndf settings migrate` | `--root`（string・必須）: リポジトリの根<br>`--apply`（string・任意）: 承認した差分のハッシュ（migrate が示した 64 桁の 16 進） |
 
-結果の `metrics`: `digest`（string）・`files`（integer）。`items` の要素: `file`（string）・`kind`（const "settings-file"）・`legacy_keys`（integer）・`operations`（integer）・`patch`（array of object）・`path`（string）・`reindent`（boolean）
+結果の `metrics`: `digest`（string）・`files`（integer）。`items` の要素: `file`（string）・`kind`（const "settings-file"）・`old_keys`（integer）・`operations`（integer）・`patch`（array of object）・`path`（string）・`reindent`（boolean）
 
 ## `ndf statusline`
 
@@ -546,7 +546,7 @@
 | `ndf test-slot report` | `--since`（string・任意・既定 `"7d"`）: 期間（既定 7d） |
 | `ndf test-slot run` | `--wait-limit`（integer・任意）: スロットとメモリを待つ上限の秒（既定は設定の値）<br>`command`（array of string・任意・位置）: -- の後ろにシェルのコマンド 1 つ |
 
-結果の `metrics`: `available_mib`（integer か null）・`gave_up`（integer）・`memory_stopped`（integer）・`oom_kill_increase`（integer）・`runs`（integer）・`waited_runs`（integer）・`waited_seconds`（number）。`items` の要素: `detail`（string）・`retired_from`（string）・`retired_to`（string）
+結果の `metrics`: `available_mib`（integer か null）・`gave_up`（integer）・`memory_stopped`（integer）・`oom_kill_increase`（integer）・`runs`（integer）・`waited_runs`（integer）・`waited_seconds`（number）。`items` の要素: `detail`（string）
 
 ## `ndf tickets`
 

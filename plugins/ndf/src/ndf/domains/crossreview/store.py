@@ -21,7 +21,6 @@ PR を巻き直す（閉じて新しい番号で出し直す）と、状態フ�
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import json
 import os
 import re
@@ -32,6 +31,8 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
+
+from filelock import lock_descriptor, unlock_descriptor
 
 from ndf.contracts import limits
 from ndf.core import places
@@ -266,7 +267,7 @@ def plan_work_dirs(layout: Layout) -> Optional[Path]:
     return found if found.is_dir() else None
 
 
-def legacy_candidates(layout: Layout, paths: Iterable[Path], notes: Optional[list[str]] = None) -> list[Candidate]:
+def old_candidates(layout: Layout, paths: Iterable[Path], notes: Optional[list[str]] = None) -> list[Candidate]:
     """読めて、対象のリポジトリが配置と同じ候補。読めないファイルは注意に載せて外す。"""
     found = []
     for path in sorted(paths):
@@ -290,15 +291,15 @@ def _file_matches(path: Path, needle: re.Pattern[bytes]) -> bool:
         return False
 
 
-def _legacy_origin(layout: Layout, pr: int) -> int:
+def _old_origin(layout: Layout, pr: int) -> int:
     """11.0.54 までの状態ファイルから引いた元の番号。当たらなければ渡された番号。名前の当たらないときだけ、今の番号が
     渡された番号のファイル（巻き直した PR）を中身の文字列で絞ってから読む。"""
     root = plan_work_dirs(layout)
-    if root is None or legacy_candidates(layout, root.rglob(STATE_NAME.format(pr=pr))):
+    if root is None or old_candidates(layout, root.rglob(STATE_NAME.format(pr=pr))):
         return pr
     needle = re.compile(rb'"%s"\s*:\s*%d\b' % (CURRENT_KEY.encode(), pr))
     rewound = [path for path in root.rglob(STATE_NAME.format(pr="*")) if _file_matches(path, needle)]
-    found = [c for c in legacy_candidates(layout, rewound) if c.data.get(CURRENT_KEY) == pr and c.ref.origin_pr]
+    found = [c for c in old_candidates(layout, rewound) if c.data.get(CURRENT_KEY) == pr and c.ref.origin_pr]
     return max(found, key=lambda c: c.mtime).ref.origin_pr if found else pr
 
 
@@ -315,7 +316,7 @@ def resolve(layout: Layout, pr: int, notes: Optional[list[str]] = None) -> State
         target = layout.state_path(origin)
         if target.is_file():
             return StateRef(origin, pr, target)
-    origin = _legacy_origin(layout, pr)
+    origin = _old_origin(layout, pr)
     return StateRef(origin, pr, layout.state_path(origin))
 
 
@@ -336,17 +337,13 @@ def _owner(path: Path) -> str:
 
 def _flock_until(fd: int, path: Path, pr: int, deadline: float, clock: Callable[[], float], sleep: Callable[[float], None]) -> None:
     """開いたロックのファイルの排他を、取れるか上限の時刻まで取り直す。上限を過ぎたらファイルを閉じて `LockTimeout`。"""
-    while True:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return
-        except BlockingIOError:
-            if clock() >= deadline:
-                os.close(fd)
-                raise LockTimeout(
-                    f"PR #{pr} の状態のロック {path} を待つ上限を過ぎた（オーナー: {_owner(path)}）。"
-                    "オーナーの処理が終わってから同じコマンドを打ち直す"
-                ) from None
+    while not lock_descriptor(fd, blocking=False):
+        if clock() >= deadline:
+            os.close(fd)
+            raise LockTimeout(
+                f"PR #{pr} の状態のロック {path} を待つ上限を過ぎた（オーナー: {_owner(path)}）。"
+                "オーナーの処理が終わってから同じコマンドを打ち直す"
+            )
         sleep(LOCK_POLL)
 
 
@@ -368,7 +365,7 @@ def _take_lock(path: Path, pr: int, deadline: float, clock: Callable[[], float],
 
 
 def _release(fd: int) -> None:
-    fcntl.flock(fd, fcntl.LOCK_UN)
+    unlock_descriptor(fd)
     os.close(fd)
 
 
@@ -490,9 +487,7 @@ def _try_lock(path: Path) -> Optional[int]:
         return None
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+    if not lock_descriptor(fd, blocking=False):
         os.close(fd)
         return None
     return fd

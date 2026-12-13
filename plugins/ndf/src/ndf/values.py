@@ -7,7 +7,6 @@ import re
 from collections.abc import Callable, Mapping
 from typing import Any, Generic, Optional, TypeVar
 
-from ndf.identity import BRANCH_STRATEGY_SECTION
 
 _Key = TypeVar("_Key")
 _Value = TypeVar("_Value")
@@ -73,37 +72,5 @@ ACTIONS_ENV = "GITHUB_ACTIONS"
 ASSEMBLED_NOTICE = "ndf-assembled"
 
 
-# 設定のキーの改名表（コントラクトの保存先からの相対パス）。行の振り分けは下の述語が持つ。CLI（`ndf.contracts.settings_renames`）と
-# hook（`ndf.contracts` を import しない）が同じ規則で行を分けるため、層の下のここに置く（#5059）
+# 設定のキーの改名表（コントラクトの保存先からの相対パス）
 SETTINGS_RENAMES_TABLE = "data/ndf-settings-renames.json"
-# ブランチ戦略の旧いキーが残りうる 4 か所（表 ndf-files の ID）
-SETTINGS_LEGACY_FILES = ("project", "worktree", "supervise", "release")
-
-
-def removes(row: Mapping[str, Any]) -> bool:
-    """改名表で、セクションへ移した後に消す旧いキーの行（`new` が null で、キー `new_file` を持つ）。"""
-    return row.get("new") is None and "new_file" in row
-
-
-def drops_in_place(row: Mapping[str, Any]) -> bool:
-    """改名表で、同じファイルの中で項目を消す行（`new` が null で、キー `new_file` を持たない）。"""
-    return row.get("new") is None and "new_file" not in row
-
-
-def moves_into_section(row: Mapping[str, Any]) -> bool:
-    """改名表で、`.ndf/project.json` のセクション `branch_strategy` の下へ移す行。"""
-    new = row.get("new")
-    section = f"/{BRANCH_STRATEGY_SECTION}"
-    return row.get("new_file") == "project" and isinstance(new, str) and (new == section or new.startswith(section + "/"))
-
-
-def renames_in_place(row: Mapping[str, Any]) -> bool:
-    """改名表で、`ndf settings migrate` が扱う行（ブランチ戦略のセクションへ移す行と、移した後に消す行を除く）。"""
-    return not removes(row) and not moves_into_section(row)
-
-
-def concerns_section(row: Mapping[str, Any]) -> bool:
-    """改名表で、旧い設定の検査が読む行（セクションへ移す行と、旧い 4 か所の移した後に消す行）。"""
-    if removes(row):
-        return row.get("file") in SETTINGS_LEGACY_FILES
-    return moves_into_section(row)

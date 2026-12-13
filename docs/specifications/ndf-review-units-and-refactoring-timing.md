@@ -76,7 +76,7 @@ graph LR
 用語の定義は、用語集の設定（`.ndf/glossary.json` の `document`）が指す [docs/glossary.md](../glossary.md) にある。
 この文書で使う語は「レビューの単位」「単位の PR」「つなぎ目」「集めた時点」「リファクタリングの時機」である。
 「レビューの単位」は、ブランチ戦略の宣言の `reviews`（PR の種類ごとに掛けるレビューと対象の差分の組）の意味を
-この仕様で置き換えた。旧い意味の語の行き先は [#3881](https://github.com/devbasex/ai-plugins/issues/3881) が決める。
+この仕様で置き換えた。旧い意味の `reviews` は読み手が無いため [#3881](https://github.com/devbasex/ai-plugins/issues/3881) で設定から消した。
 
 字の近い 3 つの語は次の意味で使う。
 

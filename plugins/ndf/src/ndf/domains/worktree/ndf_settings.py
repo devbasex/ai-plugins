@@ -3,8 +3,7 @@
 設定はメインディレクトリから読む（どの worktree から打っても同じ設定になる）。読む位置は、保存先の表の行
 （`ndf-files` の `worktree` の列 `main_keys`・`worktree-local` の保存先）から `core.places` が返す。
 
-- 共有設定が無ければ `None`（worktree の運用を使わないリポジトリ）。読めない・バージョンが違う・旧いブランチ戦略のキーが残れば
-  `NdfSettingsError`（旧いキーは位置と移行のコマンドを理由に出す。`core.branch_strategy_legacy`）
+- 共有設定が無ければ `None`（worktree の運用を使わないリポジトリ）。読めない・バージョンが違えば `NdfSettingsError`
 - 個人設定は `LOCAL_KEYS` の項目だけを重ねる（運用を決める項目は共有設定だけが持つ。リモート名 `remote` もここに入れず、
   `adapters/git.py` の `remote_of` が共有設定から読む）。壊れていても共有の
   運用を止めず、反映しなかった項目と理由を `local_ignored` に載せる
@@ -23,7 +22,6 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.core import branch_strategy as bs
-from ndf.core import branch_strategy_legacy as legacy
 from ndf.core import places
 from ndf.domains.worktree import atomic, guard_decide
 
@@ -132,16 +130,12 @@ def _merge(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
 
 
 def load(main_dir: Path) -> Optional[NdfSettings]:
-    """メインディレクトリの設定。共有設定が無ければ `None`。旧いキーが残れば既定へ倒さずに `NdfSettingsError`。"""
+    """メインディレクトリの設定。共有設定が無ければ `None`。バージョンが違えば既定へ倒さずに `NdfSettingsError`。"""
     shared = shared_file(main_dir)
     if not shared.exists():
         return None
     data = read_object(shared)
-    rows = legacy.table_rows()
-    if not guard_decide.worktree_usable(data, rows):
-        found = legacy.find_legacy({"worktree": data}, legacy.moves_from(rows))
-        if found:
-            raise NdfSettingsError(legacy.legacy_reason(found, "11"))
+    if not guard_decide.worktree_usable(data):
         raise NdfSettingsError(f"{shared} の version が {VERSION} でない: {data.get('version')!r}")
     over, ignored = _local_overrides(local_file(main_dir))
     return NdfSettings(_merge(data, over), ignored)

@@ -1,7 +1,7 @@
 """承認の証跡の後に、リリースの PR をブランチ戦略の設定の主体と方式で入れる（GitHub Actions の workflow が打つ）。
 
-設定は `.ndf/project.json` の `branch_strategy`（`core.branch_strategy` が読む）の 1 か所で、手順は 10 系の
-`release_lib/land.py` の `land_approved` と同じ（#3672 の I5・I7・I10・I12）。
+設定は `.ndf/project.json` の `branch_strategy`（`core.branch_strategy` が読む）の 1 か所で、手順は次のとおり
+（#3672 の I5・I7・I10・I12）。
 
 1. マージ済みの PR は、本番ブランチ宛てなら記録を補い（人のマージの記録・迂回の記録）、ベースブランチへ戻す PR へ再開する
 2. `merge.actor: human` なら NDF はマージしない（人のマージを待つ）
@@ -95,7 +95,7 @@ class Required(NamedTuple):
 
 
 def ruleset_mismatch(strategy: Strategy, facts: RuleFacts) -> list[dict]:
-    """セクションの値と本番ブランチの ruleset の食い違いを I10 の比べ方で並べる（10 系と同じ）。空なら一致。
+    """セクションの値と本番ブランチの ruleset の食い違いを I10 の比べ方で並べる。空なら一致。
 
     ruleset が無いときは `merge-queue` の設定だけを食い違いにする。`merge.admin: true` では承認の数を比べず、
     迂回の可否が `always`・`pull_requests_only` 以外なら食い違い。"""
@@ -148,7 +148,7 @@ def may_bump(row: dict) -> bool:
 
 
 def check_production_pr(strategy: Strategy, pr: dict, prod: dict, queue: list[dict]) -> Optional[str]:
-    """本番の PR がマージの方式ごとの確かめを通るか（10 系と同じ）。通れば None、落ちれば理由の文。
+    """本番の PR がマージの方式ごとの確かめを通るか。通れば None、落ちれば理由の文。
 
     `pr` は `number`・`bump`（版上げの PR か。比べられなければ None）・`cut_version`（切った時点の本番の版数）・
     `contains_tip`（head が本番の HEAD を含むか）、`prod` は `tip`・`version`、`queue` はキューの PR（各 `number`・`bump`）と、
@@ -410,7 +410,7 @@ class Lander:
 
     def _review_refusal(self, pull: Pull, now: Pull) -> Landed | None:
         """`approval.via: review`: 読み直した PR `now` の HEAD が `pull` から動いたか、write 以上の人の最新の承認のレビューが
-        今の HEAD へのものでなければ止まった結果（承認されていれば None。10 系の `approval_of` と同じ読み方）。"""
+        今の HEAD へのものでなければ止まった結果（承認されていれば None）。"""
         if now.head_sha != pull.head_sha:
             return Landed(
                 False, "refused", f"#{pull.number} の HEAD が {pull.head_sha[:12]} から {now.head_sha[:12]} へ動いた。{REAPPROVE}"
@@ -471,7 +471,7 @@ class Lander:
         return ProductionSnapshot(tip, self._version_at(tip, rows) if tip else None, rows)
 
     def _bump_facts(self, number: int, head: str, prod: ProductionSnapshot) -> dict:
-        """PR の head と本番の HEAD `prod.tip` の比べ（10 系の `GhPort._bump_facts` と同じ値）。
+        """PR の head と本番の HEAD `prod.tip` の比べ。
 
         `bump` は版上げの PR か（`bump_of`）、`cut_version` は切った時点（head と本番の分岐点）の版数、`contains_tip` は
         head が本番の HEAD を含むか。`prod` は `_production_facts` の本番の HEAD・版数と、同じ HEAD で求めた版数の候補
@@ -490,7 +490,7 @@ class Lander:
         """本番ブランチの merge queue の PR（自分を除く）と、版上げの PR か。全ページを読む（後ろの版上げを衝突の検査から外さない）。
 
         キューの外の、本番ブランチ宛てで開いており今の head が承認された版上げの PR（版上げでないと分かるものを除く）は
-        `approved_release` の行で足す（10 系の `GhPort.queue` と同じ。`check_production_pr` の保留の検査。決定 18）。"""
+        `approved_release` の行で足す（`check_production_pr` の保留の検査。決定 18）。"""
         heads = merge_queue.heads(self.hub, self.production)
         out = [self._bump_facts(n, h, prod) for n, h in heads if n != number]
         queued = {n for n, _ in heads}

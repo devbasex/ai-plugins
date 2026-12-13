@@ -403,7 +403,7 @@ def test_rewound_pr_gets_its_own_record_and_threads(wt: Path, tmp_path: Path, ca
     assert state["report_earlier"][str(PR)]["threads"] == old["threads"]
 
 
-def test_rewinding_a_legacy_state_binds_the_old_record_to_the_old_pr(wt: Path, tmp_path: Path, capsys, monkeypatch, hub) -> None:
+def test_rewinding_a_old_state_binds_the_old_record_to_the_old_pr(wt: Path, tmp_path: Path, capsys, monkeypatch, hub) -> None:
     """PR 3944 の r5-2: report_pr の無い旧形式の状態ファイルを `state --current` で巻き直すと、旧コメントは旧 PR の記録として
     退避し、新しい PR へは新しいコメントを書く（旧コメントを PATCH しない）。"""
     state_dir = tmp_path / "st"

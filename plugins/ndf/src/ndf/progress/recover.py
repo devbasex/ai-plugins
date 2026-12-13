@@ -319,11 +319,11 @@ _ARG0, _BASE, _PR_BASE = "\0arg0", "\0base", "\0pr_base"
 
 def is_default_review(template: str, review: Any) -> bool:
     """差し込み `review` が、テンプレート `template` の既定の起動（`ndf cross-review run`）の形か。今の形と、前のバージョンの形
-    （`launch_scripts.legacy_review`。再実行が今の形に組み直す。#4716）の両方を認める。
+    （`launch_scripts.old_review`。再実行が今の形に組み直す。#4716）の両方を認める。
 
     工程から組んだ既定の起動は、後ろに区分の引数 `--round-pool <区分の名前> --gate-rejections <回数>` が付く
     （`plan_runs.pool_values`）。`--gate-rejections` の無い並びも受けるのは、#5108 の前に保存した起動の値を再実行が読むためである。"""
-    if launch_scripts.legacy_review(template, review, plan_runs.POOL_FLAG) is not None:
+    if launch_scripts.old_review(template, review, plan_runs.POOL_FLAG) is not None:
         return True
     shape = launch_scripts.review_launch(template, _ARG0, _BASE, _PR_BASE)
     if not launch_scripts.is_argv(review):

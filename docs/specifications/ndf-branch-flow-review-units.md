@@ -2,6 +2,11 @@
 
 ## この仕様の今の状態
 
+**移った先の `branch_strategy.reviews` も、課題 #3881 で消した。** 11 系のコード（`plugins/ndf/src/ndf/`）に読む箇所が無く、
+書いても振る舞いが変わらなかったためである。スキーマ（`project.schema.json` の `$defs/BranchStrategy`）から欄を外し、書けば
+設定の誤りとして止まる。`ndf settings migrate` が改名表の行 `project-branch-strategy-reviews` で消す。
+この文書の値の意味（`diff: unchecked` など）は、どの版の設定にも当たらない記録である。
+
 **この文書が書く置き場（`.ndf/worktree.json` の `branch_flow.reviews`）の読み手は、課題 #3672 の手順 1 で消えた。**
 消したのは PR #3701（https://github.com/devbasex/ai-plugins/pull/3701 、`develop` へマージ済み）である。
 レビューの単位は、ブランチ戦略の宣言（`.ndf/project.json` の `branch_strategy`）の `reviews` へ移った。

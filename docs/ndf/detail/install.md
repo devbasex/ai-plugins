@@ -19,7 +19,11 @@ covers:
   - "plugins/ndf/skills/statusline/**"
   - "plugins/ndf/skills/skill-stats/**"
   - "plugins/ndf/skills/official-skills-autoloader/**"
-  - "plugins/ndf/tests/bin/test_ndf_own_src.py"
+  - "plugins/ndf/tests/bin/**"
+  - "plugins/ndf/tests/cli/**"
+  - "plugins/ndf/tests/identity/**"
+  - "plugins/ndf/tests/domains/entry/**"
+  - "plugins/ndf/tests/support/self_support.py"
 ---
 
 # 導入と起動 詳細設計書
@@ -41,7 +45,7 @@ NDF をランタイムへ入れ、`ndf` のコマンドを起動するまでの�
 | プラグインの定義 | `.claude-plugin/plugin.json`・`.codex-plugin/plugin.json` | 名前・バージョン・hook の登録・Codex へ配る Skill の並び。バージョンを決めるのは `version` だけ |
 | 配る Skill の表 | `manifests/skills.json` | Skill ごとに配るランタイムと、配らない理由 |
 | エントリポイント | `bin/ndf`・`bin/start.py` | uv と依存を用意し、`python -m ndf` を呼ぶ |
-| 試しの起動 | `bin/ndf-claude` | 入っている古い NDF を外し、このプラグインだけを読む `claude` を起動する |
+| 試しの起動 | `bin/ndf-claude` | このプラグインを `--plugin-dir` で読む `claude` を起動する。引数は `ndf launch-args`（Skill を回す起動と同じ値）から読む |
 | ランチャー | `cli/`（パッケージ `ndf-cli`） | 端末の `ndf`。導入済みのプラグインを探し、その `bin/ndf` を呼ぶ |
 | 依存 | `pyproject.toml` と `uv.lock` | 依存をバージョンで固定する |
 | サブコマンドの表 | `src/ndf/cli.py` | 名前からモジュールを引き、呼ぶときだけ import する |
@@ -73,7 +77,8 @@ flowchart TB
 1. `bin/ndf` は自分の実体の位置からプラグインの根を求め、`plugin.json` の名前とバージョンを読む
 2. 仮想環境は `<キャッシュ>/ndf/venv/<バージョン>` に置く。バージョンごとに分けるので、2 つのバージョンを入れても部品が混ざらない
 3. `start.py` は、環境の中のパッケージのファイルがそろっているかを、`uv.lock` が変わったときだけ確かめる
-4. 呼び出し元の `PYTHONPATH`・`VIRTUAL_ENV` などは `NDF_CALLER_*` に写し、サブコマンドを呼ぶ前に戻す。NDF が子で打つ `uv run` が、利用先のリポジトリで NDF の環境を書き換えないためである
+4. `python -m ndf` は、サブコマンドを呼ぶ前に状態の保存先 `<NDF_STATE_HOME か XDG_STATE_HOME か ~/.local/state>/<プラグイン名>` を作り、形のバージョンのファイル `format.json` を置く。中継の文脈の記録・計測・statusline・AI の起動の記録も、この保存先の下に置く
+5. 呼び出し元の `PYTHONPATH`・`VIRTUAL_ENV` などは `NDF_CALLER_*` に写し、サブコマンドを呼ぶ前に戻す。NDF が子で打つ `uv run` が、利用先のリポジトリで NDF の環境を書き換えないためである
 
 ### 端末のランチャー
 
@@ -100,4 +105,5 @@ flowchart TB
 - **プラグインの名前をコードに書かない。** 名前は `plugin.json` から読む。入れ替えのときに書き換えるのは `plugin.json` 2 本だけで済む
 - **サブコマンドは呼ぶときだけ import する。** ほかのサブコマンドの依存を起動のたびに読まない
 - **Skill の実体は 1 か所に置き、Codex の定義は表から作る。** Claude Code は `skills/` をすべて読むので並びを書かない。明示の指示でだけ起動する Skill には、Codex 向けに暗黙の起動を止める方針のファイルを作る
+- **前のメジャーバージョンの環境を引き継がない。** 前の版の状態の保存先を退避する・動いている前の版のラッパーを確かめる・入っている前の版の NDF を外して起動する、といった処理は持たない。理由は [要求定義書のやらないこと](../requirements.md#やらないこと) にある
 - **hook の入り口は `bin/ndf` を通さない。** 操作のたびに動くので、uv の同期を待てない。仕組みは [操作の見張り](hooks.md) にある

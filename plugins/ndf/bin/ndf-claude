@@ -4,11 +4,7 @@
 #   bin/ndf-claude                                              # 対話のセッション
 #   bin/ndf-claude -p --output-format stream-json --verbose "…"  # 1 回の質問
 #
-# `claude --plugin-dir <このプラグイン>` だけでは、入っている旧い NDF も読まれ、同じ名前の Skill と旧い hook が並ぶ。
-# ここでは旧い NDF を `--settings` の `enabledPlugins` で外し、`--plugin-dir` でこのプラグインを読む。
-# - 外す設定と読む引数は `ndf launch-args`（Skill を回す `claude -p` と同じ 1 か所の値）から読み、ここに写さない
-# - `--settings` はこの起動だけに効く。利用者の設定ファイルは書き換えない
-# - 外す設定は、このプラグインと同じ名前の行を持たない（入れ替えの後も自分を外さない）
+# 読む引数は `ndf launch-args`（Skill を回す `claude -p` と同じ 1 か所の値）から読み、ここに写さない。
 set -euo pipefail
 
 # このファイルの実体のパス（シンボリックリンクをたどる。bash 3.2 と macOS の readlink で動く形）

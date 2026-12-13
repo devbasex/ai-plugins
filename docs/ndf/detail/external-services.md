@@ -4,6 +4,7 @@ covers:
   - "plugins/ndf/src/ndf/domains/tickets/**"
   - "plugins/ndf/src/ndf/core/tracker.py"
   - "plugins/ndf/src/ndf/core/issue_body.py"
+  - "plugins/ndf/tests/core/test_issue_body*.py"
   - "plugins/ndf/src/ndf/adapters/__init__.py"
   - "plugins/ndf/src/ndf/adapters/git.py"
   - "plugins/ndf/src/ndf/adapters/git_*.py"

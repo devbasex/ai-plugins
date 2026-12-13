@@ -1,6 +1,6 @@
 {
-  "summary": "try と sleep を持つ繰り返しで自作した打ち直し。tenacity で置き換えられる",
+  "summary": "try と sleep を持ち、例外を受けて続ける繰り返しで自作した再試行。tenacity で置き換えられる。受けた例外をすべて出し直す try（後始末だけの try）は再試行でないので数えない",
   "find": {"kind": "loop", "callee": "sleep"},
   "replace_with": "tenacity",
-  "exempt": []
+  "exempt": {}
 }

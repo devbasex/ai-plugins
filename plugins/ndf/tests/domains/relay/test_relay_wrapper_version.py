@@ -70,7 +70,7 @@ def test_4575_the_wrapper_refuses_an_unrecorded_wrapper_at_the_deadline(tmp_path
         ended, spawn, _ = _run_with_sleep(tmp_path, [], slept.append, monkeypatch)
     finally:
         os.close(fd)
-    assert ended.cause == "precondition" and "t2（旧い NDF）" in ended.reason and spawn.calls == [] and slept
+    assert ended.cause == "precondition" and "t2（バージョン不明）" in ended.reason and spawn.calls == [] and slept
 
 
 def test_4575_a_stop_that_arrives_while_checking_the_versions_starts_no_child(tmp_path, monkeypatch):

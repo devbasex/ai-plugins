@@ -43,7 +43,7 @@ def default_extension_rounds() -> int:
     return int(limits.value(EXTENSION_ROUNDS, "count"))
 
 
-def legacy_max_rounds(every_section: bool) -> int:
+def old_max_rounds(every_section: bool) -> int:
     """11.0.54 までの状態の移行に渡す上限（`every_section` なら設計の PR の値）。設定の値も新規のレビューの既定も使わない
     （既定を上げると、旧版が旧い上限で回した判定待ちが移行で別の種類になる。#5120）。"""
     return int(limits.value(LEGACY_DESIGN_MAX_ROUNDS if every_section else LEGACY_MAX_ROUNDS, "count"))

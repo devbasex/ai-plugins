@@ -31,7 +31,6 @@ from ndf.domains.records import files, jsonl
 from ndf.domains.records import mvv_decide as md
 from ndf.domains.records import mvv_material_decide as mm
 from ndf.domains.records.mvv_decide import MvvError
-from ndf.domains.settings import renames
 from ndf.progress.gate import records
 from ndf.progress.gate.checks import Changed, MvvFacts
 
@@ -106,22 +105,14 @@ def decl_at(root: Path, ref: str) -> dict[str, Any]:
 
 
 def decl_from(raw: bytes, ref: str, root: Path) -> dict[str, Any]:
-    """参照 `ref` から読んだ MVV の設定のバイト列を解析して確かめる。壊れている・旧いキーが残るなら `MvvError`。"""
+    """参照 `ref` から読んだ MVV の設定のバイト列を解析して確かめる。壊れていれば `MvvError`。"""
     try:
         decl = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise MvvError(f"{ref} の MVV の設定を読めない: {exc}") from exc
     if not isinstance(decl, dict):
         raise MvvError(f"{ref} の MVV の設定が object でない")
-    _refuse_legacy(decl, root)
     return decl
-
-
-def _refuse_legacy(raw: Mapping[str, Any], root: Path) -> None:
-    """旧いキーが残る MVV の設定なら `MvvError`（既定へ倒さない）。"""
-    legacy = renames.legacy_detail("mvv", raw, root)
-    if legacy is not None:
-        raise MvvError(legacy)
 
 
 def principles() -> bytes:
@@ -455,7 +446,6 @@ def worktree_version(root: Path) -> Optional[int]:
         raise MvvError(f"worktree の MVV の設定を読めない: {exc}") from exc
     if not isinstance(raw, dict):
         raise MvvError("worktree の MVV の設定が object でない")
-    _refuse_legacy(raw, root)
     return md.current_version(raw)
 
 

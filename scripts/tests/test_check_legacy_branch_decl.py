@@ -57,7 +57,6 @@ def test_repository_data_shape():
     assert not any(p.startswith("plugins/ndf-next/") for p in paths)
     # 旧いキーが残ってよい置き場（I8）は一覧に載せない
     for allowed in (
-        "plugins/ndf/src/ndf/domains/project/strategy_migrate.py",
         "plugins/ndf/contracts/data/ndf-settings-renames.json",
         "CHANGELOG.md",
     ):

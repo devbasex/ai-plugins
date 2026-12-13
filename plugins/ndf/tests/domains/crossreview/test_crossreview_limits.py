@@ -314,7 +314,7 @@ def test_issue_5120_8_the_migration_table_removes_the_old_rounds_key_in_place() 
     from ndf.domains.settings import renames
 
     body = {"version": 1, "focus": [], "limits": {"rounds": 4, "usd": 5}}
-    assert [(k.file, k.old, k.new) for k in renames.legacy_keys("review", body)] == [("review", "/limits/rounds", None)]
+    assert [(k.file, k.old, k.new) for k in renames.old_keys("review", body)] == [("review", "/limits/rounds", None)]
     migrated, _ = renames.migrate("review", body)
     assert migrated["limits"] == {"usd": 5}
     assert contracts.schema_errors(migrated, "schemas/ndf-settings/review.schema.json") == []

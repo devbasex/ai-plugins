@@ -1,15 +1,9 @@
-"""設定のキーの改名表（`contracts/data/ndf-settings-renames.json`）の行の振り分けと、旧いキーの検出（#3613・#3672・#4882）。
+"""設定のキーの改名表（`contracts/data/ndf-settings-renames.json`）の行の読み取りと、旧いキーの検出（#3613・#4882）。
 
-改名表は 1 つで、2 つの読み手が行を分けて読む。同じ判定を読み手ごとに書かないため、振り分けをここに置く。
+行は同じファイルの中でキーの名前と値を改める行と、その場で消す行（`new` が null）で、`ndf settings migrate`
+（`ndf.domains.settings.renames`）と設定を読む側の止める検査が読む。
 
-- ブランチ戦略のセクション（`branch_strategy`）へ移す行と、移した後に消す行: 解析の
-  `ndf project branch-strategy migrate` と旧い設定の検査（`ndf.core.branch_strategy_legacy`）
-- 残りの行（同じファイルの中でキーの名前と値を改める行と、その場で消す行）: `ndf settings migrate`
-  （`ndf.domains.settings.renames`）と設定を読む側の止める検査
-
-消す行（`new` が null）は 2 種類ある。キー `new_file` を持つ行はセクションへ移した後に消し、持たない行はその場で消す（#4882）。
-
-残りの行で旧いキーを探して停止理由の文を作る部分もここに置く。設定を読む `ndf.core` の部品は上の層
+旧いキーを探して停止理由の文を作る部分もここに置く。設定を読む `ndf.core` の部品は上の層
 （`ndf.domains`）を読めないためである。旧いキーの名前と旧い値はコードに書かず、改名表から引く。ここの関数は設定ファイルを
 読み書きせず、終了コードを持たない。
 
@@ -20,21 +14,17 @@
 
 from __future__ import annotations
 
+import copy
 import shlex
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf import contracts, identity, place_paths, values
-
-# 行の振り分けの述語と表の位置は `ndf.values` が持つ（hook も同じ規則を読む。#5059）
-from ndf.values import drops_in_place, moves_into_section, removes, renames_in_place  # noqa: F401
+from ndf import contracts, place_paths, values
 
 # 改名表（コントラクトの保存先からの相対パス）
 TABLE = values.SETTINGS_RENAMES_TABLE
-# ブランチ戦略のセクションの名前（`.ndf/project.json` の最上位のキー）
-SECTION = identity.BRANCH_STRATEGY_SECTION
 # 配列のすべての要素を指す参照トークン
 EVERY = "*"
 
@@ -65,7 +55,7 @@ class Rename:
 
 
 @dataclass(frozen=True)
-class LegacyKey:
+class OldKey:
     """設定に実在する旧いキー。`old` と `new` は配列の添字を広げた位置。消す項目は `new` が None。"""
 
     file: str
@@ -79,7 +69,7 @@ def relpath(file: str) -> str:
 
 
 def load() -> tuple[Rename, ...]:
-    """改名表のうち、同じファイルの中でキーの名前と値を改める行と、その場で消す行を、表の並びのまま返す。"""
+    """改名表の行を、表の並びのまま返す。"""
     try:
         found = rows(contracts.ContractError)
     except (KeyError, TypeError):
@@ -94,7 +84,6 @@ def load() -> tuple[Rename, ...]:
             dict(r["when"]) if "when" in r else {},
         )
         for r in found
-        if renames_in_place(r)
     )
 
 
@@ -153,14 +142,12 @@ def expanded_positions(row: Rename, data: Any) -> Iterator[tuple[list[str], Opti
         yield parts, None if new_last is None else [*parts[:-1], new_last]
 
 
-def legacy_keys(file: str, data: Mapping[str, Any]) -> list[LegacyKey]:
+def old_keys(file: str, data: Mapping[str, Any]) -> list[OldKey]:
     """設定の今の中身に実在する旧いキー。表の並び・配列の添字の順に並ぶ。表に無い `file` なら空。"""
-    found: list[LegacyKey] = []
+    found: list[OldKey] = []
     for row in load():
         if row.file == file:
-            found += [
-                LegacyKey(file, pointer_of(old), None if new is None else pointer_of(new)) for old, new in expanded_positions(row, data)
-            ]
+            found += [OldKey(file, pointer_of(old), None if new is None else pointer_of(new)) for old, new in expanded_positions(row, data)]
     return found
 
 
@@ -182,9 +169,23 @@ def migrate_steps(root: Optional[Path]) -> str:
     )
 
 
-def legacy_detail(file: str, data: Mapping[str, Any], root: Path) -> Optional[str]:
+def without_dropped(file: str, data: Mapping[str, Any]) -> dict[str, Any]:
+    """その場で消す行（`new` が null）が指す項目を除いた写し。`data` は変えない。移す・改める行の旧いキーは残す。
+
+    消す項目は読み手が無く、除いても読む値は変わらない。コミット済みの設定（マージ先のブランチなど）を、項目を消した後の規則で
+    読むときに使う（#3881。消す変更の Pull Request が、まだ項目を持つマージ先の設定を読めずに止まらないように）。"""
+    out = copy.deepcopy(dict(data))
+    for row in load():
+        if row.file != file or row.new is not None:
+            continue
+        for old, _ in list(expanded_positions(row, out)):
+            container_of(out, old).pop(old[-1], None)
+    return out
+
+
+def old_keys_detail(file: str, data: Mapping[str, Any], root: Path) -> Optional[str]:
     """旧いキーが残れば、停止理由の文（ファイル・旧いキーの位置 → 新しいキーの位置か「消す」・打つコマンド）。無ければ `None`。"""
-    found = legacy_keys(file, data)
+    found = old_keys(file, data)
     if not found:
         return None
     pairs = "、".join(f"{k.old} は消す" if k.new is None else f"{k.old} → {k.new}" for k in found)

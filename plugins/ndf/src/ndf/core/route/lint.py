@@ -949,7 +949,7 @@ def cmd_lint(
     try:
         return _lint(a, cwd, project, Tools(runner, clock, probe, start, allow))
     except slots.Stopped as exc:
-        return _emit_stopped(a, result.stopped(TOOL, exc.cause, exc.summary(), items=exc.retired))
+        return _emit_stopped(a, result.stopped(TOOL, exc.cause, exc.summary()))
     except OSError as exc:
         return _emit_stopped(a, _os_failure(exc))
 

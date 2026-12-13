@@ -166,7 +166,7 @@ def check(roots: Sequence[Path], hub: Callable[[Path], GitHub] = repo_hub) -> di
     for root in roots:
         key = readers[root].key if root in readers else ""
         closed, missed, _ = states[key] if key in states else ClosedStates({}, frozenset(), None)
-        items += issues_decide.legacy_items(scans[root].files, scans[root].refs, str(root), scans[root].globs)
+        items += issues_decide.old_items(scans[root].files, scans[root].refs, str(root), scans[root].globs)
         items += issues_decide.stale_items(dirs[root], closed, missed, str(root))
         unread |= {n for d in dirs[root] for n in d.numbers if n in missed or n not in closed}
     return _report(items, frozenset(unread), [s.reason for s in states.values() if s.reason is not None])
@@ -278,10 +278,10 @@ def needs_scan(root: Path) -> tuple[str, Optional[issues_decide.MigrateRecord]]:
         return RESUME, record
     top = root / issue_docs.folder()
     names = os.listdir(top) if top.is_dir() else []
-    if any(issue_docs.legacy_parts(f"{issue_docs.folder()}/{n}") is not None for n in names):
+    if any(issue_docs.old_parts(f"{issue_docs.folder()}/{n}") is not None for n in names):
         return SCAN, record
     refs, _globs = glossary_settings(root)
-    if any(issue_docs.legacy_parts(r.path) is not None for r in refs):
+    if any(issue_docs.old_parts(r.path) is not None for r in refs):
         return SCAN, record
     settings = root / issues_refs.settings_rel_of(root)
     if settings.is_file() and issues_refs.renewed(settings.read_bytes()) is not None:

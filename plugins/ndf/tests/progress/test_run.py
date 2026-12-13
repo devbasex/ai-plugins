@@ -550,10 +550,6 @@ def test_prod_branch_follows_the_branch_strategy(repo, kind):
 def test_prod_branch_cannot_be_decided_without_the_strategy(repo):
     with pytest.raises(command.FactUnknown, match="ndf project branch-strategy init"):
         command.facts_of(("prod_branch",), {}, repo)
-    strategy_fixture.write(repo, "docs")
-    (repo / ".ndf" / "worktree.json").write_text(json.dumps({"version": 1, "production_branch": "main"}))
-    with pytest.raises(command.FactUnknown, match="ndf project branch-strategy migrate"):
-        command.facts_of(("prod_branch",), {}, repo)
 
 
 def test_facts_of_reads_a_ndf_settings_that_is_not_an_object_as_empty_and_refuses_broken_json(repo):

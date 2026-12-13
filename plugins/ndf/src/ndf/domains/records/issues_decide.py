@@ -1,7 +1,7 @@
 """閉じた Issue の文書の判定（#5300 の決定 4。詳細設計の issues_decide）。
 
 走査したファイルを Issue のディレクトリにまとめ、各 Issue の開閉から、名前のすべての番号が閉じたディレクトリ（`stale_docs`）と、
-開閉を読めなかった番号を持つディレクトリ（`unreadable`）、旧い形のファイルと参照（`legacy_layout`・`legacy_reference`）の行にする。
+開閉を読めなかった番号を持つディレクトリ（`unreadable`）、旧い形のファイルと参照（`old_layout`・`old_reference`）の行にする。
 ファイルと GitHub には触れない。`items` の `category` の値の SSOT は `records.result.schema.json`。
 """
 
@@ -319,7 +319,7 @@ def _feed_text(nfa: _Nfa, states: frozenset[int], text: str) -> frozenset[int]:
     return states
 
 
-def _stranded_legacy_path(glob: str) -> Optional[str]:
+def _stranded_old_path(glob: str) -> Optional[str]:
     """glob が当たる旧い形のパスのうち、移し先には glob が当たらないものの 1 つ。無ければ None。
 
     旧い形 `issues/issue-<番号の並び>-<名前>` と移し先 `issues/<番号の並び>/<名前>` に、glob を同時に当てて調べる。番号の並びと
@@ -359,28 +359,26 @@ def _stranded_legacy_path(glob: str) -> Optional[str]:
     return None
 
 
-def _is_legacy_glob(glob: str) -> bool:
+def _is_old_glob(glob: str) -> bool:
     """用語集の検査の対象パスの glob が、旧い形のファイルに当たり、その移し先に当たらないか。
 
     `issues/*-design.md` のように、`*` が `/` をまたいで新しい形の別のパスに当たる glob も、移した文書を拾えないので旧い形とみなす。"""
-    witness = _stranded_legacy_path(glob)
-    return witness is not None and issue_docs.legacy_parts(witness) is not None
+    witness = _stranded_old_path(glob)
+    return witness is not None and issue_docs.old_parts(witness) is not None
 
 
-def legacy_items(
+def old_items(
     files: Sequence[FileSeen], refs: Sequence[GlossaryRef], root: Optional[str], globs: Sequence[str] = ()
 ) -> list[dict[str, Any]]:
-    """旧い形のファイルを `legacy_layout`、用語集の旧い形の参照と対象パスの旧い形の glob を `legacy_reference` の行にする。"""
+    """旧い形のファイルを `old_layout`、用語集の旧い形の参照と対象パスの旧い形の glob を `old_reference` の行にする。"""
     rows: list[dict[str, Any]] = []
     for f in files:
-        parts = issue_docs.legacy_parts(f.path)
+        parts = issue_docs.old_parts(f.path)
         if f.in_worktree and parts is not None:
-            rows.append(_row(root, category="legacy_layout", numbers=sorted(parts[0]), path=f.path))
-    rows += [_row(root, category="legacy_reference", path=r.path, term=r.term) for r in refs if issue_docs.legacy_parts(r.path) is not None]
+            rows.append(_row(root, category="old_layout", numbers=sorted(parts[0]), path=f.path))
+    rows += [_row(root, category="old_reference", path=r.path, term=r.term) for r in refs if issue_docs.old_parts(r.path) is not None]
     rows += [
-        _row(root, category="legacy_reference", path=g, reason="対象パスの glob が旧い形のファイルに当たる")
-        for g in globs
-        if _is_legacy_glob(g)
+        _row(root, category="old_reference", path=g, reason="対象パスの glob が旧い形のファイルに当たる") for g in globs if _is_old_glob(g)
     ]
     return rows
 
@@ -401,14 +399,14 @@ def verdict(items: Sequence[Mapping[str, Any]], unread: frozenset[int]) -> tuple
 _CHECKED_SUFFIXES = (issue_docs.REQUIREMENTS_SUFFIX, issue_docs.DESIGN_SUFFIX, "-design-decisions.md", issue_docs.DETAIL_SUFFIX)
 
 
-def _legacy_globs() -> dict[str, str]:
+def _old_globs() -> dict[str, str]:
     top = issue_docs.folder()
     return {f"{top}/*{suffix}": f"{top}/*/{suffix.removeprefix('-')}" for suffix in _CHECKED_SUFFIXES}
 
 
 def new_globs(paths: Sequence[Any]) -> list[Any]:
     """用語集の検査の対象パスのうち、旧い形の glob と文字どおり一致するものだけを新しい形にした並び（順序と文字列でない値は保つ）。"""
-    table = _legacy_globs()
+    table = _old_globs()
     return [table[p] if isinstance(p, str) and p in table else p for p in paths]
 
 
@@ -459,7 +457,7 @@ def reference_rows(
     同じ文書だと確かめられないので `unrecorded` にする。旧いパスにファイルがあるものは、そのファイルの行が扱う。"""
     rows: list[dict[str, Any]] = []
     for ref in refs:
-        if issue_docs.legacy_parts(ref.path) is None:
+        if issue_docs.old_parts(ref.path) is None:
             continue
         new = rewritable.get(ref.path)
         if new is not None and not committed:
@@ -704,7 +702,7 @@ def migration_plan(
     """
     taken = frozenset({f.path for f in files if f.in_worktree} | occupied)
     parents = _parent_dirs(taken)
-    candidates = [f for f in files if issue_docs.legacy_parts(f.path) is not None and not (f.in_head and in_main)]
+    candidates = [f for f in files if issue_docs.old_parts(f.path) is not None and not (f.in_head and in_main)]
     targets = [issue_docs.migrated_path(f.path) for f in candidates]
     shared = Counter(t for t in targets if t is not None)
     ready: list[Move] = []

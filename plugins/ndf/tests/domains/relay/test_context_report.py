@@ -12,7 +12,7 @@ import pytest
 from ndf import identity
 from ndf.contracts import internal
 from ndf.contracts.internal import InternalError
-from ndf.domains.relay import cli, context_records, context_report, registry
+from ndf.domains.relay import cli, context_records, context_report
 from ndf.domains.relay.context_thresholds import Thresholds
 
 CONTINUE = "継続"
@@ -307,12 +307,10 @@ def test_take_current_behavior_plain_first_user_and_unreadable(tmp_path):
 # --- 判定の記録・見込みの較正・record（#3995 の Task 1 で test_context_policy から移した） ---
 
 
-def test_context_dir_follows_the_legacy_state_root(tmp_path):
+def test_context_dir_follows_the_state_dir(tmp_path):
     assert context_records.context_dir({"NDF_CONTEXT_DIR": str(tmp_path)}) == tmp_path
     env = {"NDF_STATE_HOME": str(tmp_path / "s")}
-    assert context_records.context_dir(env) == tmp_path / "s" / "context"
-    assert registry.legacy_root(env) == identity.legacy_state_root(env) / "relay"
-    assert identity.legacy_state_root({"XDG_STATE_HOME": str(tmp_path)}) == tmp_path / "ndf"
+    assert context_records.context_dir(env) == identity.state_dir_in(env) / "context" == tmp_path / "s" / identity.load().name / "context"
 
 
 def test_recorded_work_normalizes_issue_numbers():

@@ -27,7 +27,7 @@ def _snapshot(base: Path) -> dict[str, bytes]:
 
 @pytest.fixture
 def old_store(root):
-    """format.json の無い、入れ替えの前の保存先（今の NDF の .git/ndf/state にあたる）。"""
+    """format.json の無い保存先。"""
     (root / "dbos").mkdir(parents=True)
     (root / "dbos" / "run-old.sqlite").write_bytes(b"old")
     (root / "progress.sqlite").write_bytes(b"progress")
@@ -40,10 +40,10 @@ def test_missing_store_is_created_with_format(root):
     assert _format(root) == durable.STORE_FORMAT
 
 
-def test_store_without_format_is_retired_as_the_legacy_form(old_store):
-    # 規則 P1: format.json の無い保存先は旧い NDF の形のバージョン 10 で名付ける（identity と同じ規則）
+def test_store_without_format_is_retired_as_form_zero(old_store):
+    # 規則 P1: format.json の無い保存先は形の番号 0 で名付ける
     ready = durable.prepare_store(old_store, NOW)
-    assert ready.retired_to == old_store.with_name("state.v10-20261114")
+    assert ready.retired_to == old_store.with_name("state.v0-20261114")
     assert (ready.retired_to / "dbos" / "run-old.sqlite").read_bytes() == b"old"
     assert (ready.retired_to / "progress.sqlite").read_bytes() == b"progress"
     assert sorted(p.name for p in old_store.iterdir()) == ["format.json"]
@@ -61,7 +61,7 @@ def test_store_with_older_format_is_retired_with_its_number(root):
 
 def test_retire_target_that_exists_stops_without_changes(old_store):
     # 規則 P2: 退避先が既にあれば何も変えずに止まる
-    taken = old_store.with_name("state.v10-20261114")
+    taken = old_store.with_name("state.v0-20261114")
     taken.mkdir()
     before = _snapshot(old_store)
     with pytest.raises(durable.StoreRetireTargetExists) as err:
@@ -78,36 +78,21 @@ def test_retire_names_both_places_when_the_format_file_cannot_be_written(old_sto
         raise OSError("No space left on device")
 
     monkeypatch.setattr(durable, "_write_format", fail)
-    retired = old_store.with_name("state.v10-20261114")
+    retired = old_store.with_name("state.v0-20261114")
     with pytest.raises(durable.StoreConfigBroken) as err:
         durable.prepare_store(old_store, NOW)
     assert err.value.paths == (old_store, retired)
     assert (retired / "progress.sqlite").read_bytes() == b"progress"
 
 
-@pytest.mark.parametrize("var", ["NDF_ACCOUNTS_DIR", "NDF_LOCK_DIR"])
-def test_retire_stops_before_the_rename_when_a_kept_location_is_inside(old_store, monkeypatch, var):
-    # 旧い NDF の退避しない保存先（環境変数が指す先も）を中に持つ保存先は、名前を変える前に止まる
-    kept = old_store / "kept"
-    kept.mkdir()
-    (kept / "x").write_text("keep")
-    monkeypatch.setenv(var, str(kept))
-    before = _snapshot(old_store)
-    with pytest.raises(durable.StoreConfigBroken, match="退避しない保存先") as err:
-        durable.prepare_store(old_store, NOW)
-    assert err.value.paths == (old_store, kept)
-    assert _snapshot(old_store) == before
-    assert not old_store.with_name("state.v10-20261114").exists()
-
-
 def test_a_store_holding_only_an_interrupted_format_file_is_not_retired(root):
-    # format.json を書く途中で止まった一時ファイルだけの保存先は、旧い利用者のデータとして退避しない
+    # format.json を書く途中で止まった一時ファイルだけの保存先は、データとして退避しない
     root.mkdir(parents=True)
     (root / ".format.json.99999.tmp").write_text("{")
     ready = durable.prepare_store(root, NOW)
     assert ready.retired_to is None
     assert _format(root) == durable.STORE_FORMAT
-    assert not root.with_name("state.v10-20261114").exists()
+    assert not root.with_name("state.v0-20261114").exists()
 
 
 def test_store_with_newer_format_is_left_untouched(root):
@@ -144,8 +129,8 @@ def _hold(path: Path, mode: int):
 @pytest.mark.parametrize(
     ("lock", "mode", "error"),
     [
-        ("dbos/run-old.lock", fcntl.LOCK_EX, durable.StoreLegacyRunning),  # キーのロックを持つ今の NDF（10.x）の耐久ワークフロー
-        ("progress.sqlite.lock", fcntl.LOCK_SH, durable.StoreLegacyRunning),  # 別のチェックアウトからステートマシンの DB を開いたプロセス
+        ("dbos/run-old.lock", fcntl.LOCK_EX, durable.StoreRetireBusy),  # キーのロックを持つ耐久ワークフロー
+        ("progress.sqlite.lock", fcntl.LOCK_SH, durable.StoreRetireBusy),  # 別のチェックアウトからステートマシンの DB を開いたプロセス
     ],
 )
 def test_retire_stops_with_store_in_use_while_a_lock_is_held(old_store, lock, mode, error):
@@ -171,27 +156,27 @@ def test_retire_stops_with_store_in_use_while_a_lock_is_held(old_store, lock, mo
 
 
 def test_an_old_run_holding_its_lock_is_not_waited_for(old_store, monkeypatch):
-    # 10 系の耐久の実行の錠が取れなければ、prepare_store は待ち直さずに legacy_running で止まる
+    # 形の古い保存先を使う実行の錠が取れなければ、prepare_store は待ち直さずに retire_busy で止まる
     held = _hold(old_store / "dbos" / "run-old.lock", fcntl.LOCK_EX)
     calls = []
     align = durable._align_store
     monkeypatch.setattr(durable, "_align_store", lambda root, now: calls.append(root) or align(root, now))
     try:
-        with pytest.raises(durable.StoreLegacyRunning) as err:
+        with pytest.raises(durable.StoreRetireBusy) as err:
             durable.prepare_store(old_store, NOW)
     finally:
         held.close()
     assert calls == [old_store]
-    assert err.value.path_items() == [{"path": str(old_store / "dbos" / "run-old.lock"), "reason": "legacy_running"}]
+    assert err.value.path_items() == [{"path": str(old_store / "dbos" / "run-old.lock"), "reason": "retire_busy"}]
 
 
 def test_retire_holds_the_old_locks_through_the_rename_and_the_format_file(old_store, monkeypatch):
-    # 不変条件 I3b: 旧い錠の確かめから名前の変更と format.json の書き込みが終わるまで、旧い錠を持ち続ける
+    # 不変条件 I3b: 錠の確かめから名前の変更と format.json の書き込みが終わるまで、錠を持ち続ける
     key_lock = old_store / "dbos" / "run-old.lock"
     key_lock.write_text("")
     progress_lock = old_store / durable.PROGRESS_LOCK
     progress_lock.write_text("")
-    retired = old_store.with_name("state.v10-20261114")
+    retired = old_store.with_name("state.v0-20261114")
     seen: dict[str, bool] = {}
     rename = Path.rename
     write_format = durable._write_format

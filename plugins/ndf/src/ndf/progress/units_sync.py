@@ -330,14 +330,14 @@ def _documents(s: _Sync) -> list[_Doc]:
     listing = _issue_listing(s, s.head)
     dests: dict[str, None] = {}
     for path in sorted(listing):
-        parts = issue_docs.legacy_parts(path)
+        parts = issue_docs.old_parts(path)
         dest = issue_docs.migrated_path(path) if parts is not None else path
         numbers = parts[0] if parts is not None else issue_docs.dir_numbers(path)
         if dest is not None and numbers & issues and _doc_kind(dest) is not None and issue_docs.dir_numbers(dest) == numbers:
             dests[dest] = None
     found = []
     for dest in dests:
-        legacy = issue_docs.legacy_doc_path(issue_docs.dir_numbers(dest), posixpath.basename(dest))
+        legacy = issue_docs.old_doc_path(issue_docs.dir_numbers(dest), posixpath.basename(dest))
         source, _ = issue_docs.chosen_path(dest, legacy, listing)
         assert source is not None  # dest は旧い形か新しい形のどちらかから作った
         if listing[source][0] not in REGULAR_MODES:
@@ -366,7 +366,7 @@ def _layout_view(s: _Sync, commit: str, files: Sequence[_Doc]) -> dict[str, tupl
     legacy: dict[str, tuple[str, str, str]] = {}  # 反映先 → （旧いパス, モード, blob の ID）
     for doc in files:
         source = (
-            doc.dest if doc.dest in listing else issue_docs.legacy_doc_path(issue_docs.dir_numbers(doc.dest), posixpath.basename(doc.dest))
+            doc.dest if doc.dest in listing else issue_docs.old_doc_path(issue_docs.dir_numbers(doc.dest), posixpath.basename(doc.dest))
         )
         if source in listing:
             mode, _, oid = listing[source]

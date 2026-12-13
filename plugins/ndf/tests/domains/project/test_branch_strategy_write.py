@@ -16,8 +16,7 @@ from strategy_fixture import FIX, KINDS, section
 
 from ndf import contracts
 from ndf.core import branch_strategy as bs
-from ndf.core import branch_strategy_legacy as legacy
-from ndf.domains.project import strategy_measure, strategy_migrate
+from ndf.domains.project import strategy_measure
 from ndf.domains.project import strategy_write as bw
 
 from ._branch_strategy import fake_api, history_repo, make_repo, run_cli
@@ -162,31 +161,19 @@ def test_cli_write_answers_keeps_the_declared_section(tmp_path, capsys):
     assert out["values"]["merge"] == {**declared["merge"], "commit": "squash"}
 
 
-def test_migrate_remove_row_only_clears_the_key_the_check_found(tmp_path):
-    root = make_repo(
-        tmp_path, {"project.json": {"version": 1, "branch_strategy": section("docs")}, "worktree.json": {"version": 1, "branch_flow": {}}}
-    )
-    with pytest.raises(bs.StrategyError):
-        bs.load(root)  # 旧いキーの検査がそのキーを返す
-    plan, _ = strategy_migrate.plan_migration(root, legacy.load_moves())
-    bw.commit_plan(root, plan, plan.digest)
-    assert bs.load(root).section == section("docs")
-
-
 # --- ai-plugins の値（受け入れ条件 15） --------------------------------------------------------
 
 
 @pytest.mark.skipif(not (REPO_ROOT / ".ndf" / "project.json").is_file(), reason="プラグインだけを写した実行にはリポジトリの設定が無い")
 def test_ai_plugins_section_is_the_plugin_row_with_its_measured_facts():
     """ai-plugins の `.ndf/project.json` のセクションは、`init --kind plugin` に ai-plugins の測った事実を渡した結果と一致する。
-    移行が持ち込んだ利用者の値（届け先 `release.deliveries`・レビューの単位 `reviews`）と、既定を持たず利用者が書く
+    移行が持ち込んだ利用者の値（届け先 `release.deliveries`）と、既定を持たず利用者が書く
     マージの起動のしかた（`release.cd.merge_on`。#4795 の設計書の「入出力のコントラクト」）だけが init の外にある。"""
     declared = json.loads((REPO_ROOT / ".ndf" / "project.json").read_text(encoding="utf-8"))[bs.SECTION]
     facts = {"production": "main", "plugin": "ndf", "runtimes": ["claude", "codex"], "workflow": "release-cd.yml", "merge_queue": True}
     init, questions = bw.init_values("plugin", facts, bw.load_presets())
     assert questions == []
     carried = copy.deepcopy(declared)
-    carried.pop("reviews", None)
     carried["release"].pop("deliveries", None)
     carried["release"]["cd"].pop("merge_on", None)
     assert carried == init

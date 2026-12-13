@@ -823,8 +823,8 @@ class _ReasonedStop(durable.StoreStopped):
             [],
             {},
         ),
-        # NOTE: 現状固定。IdentityError の kind（ここでは legacy_running）を見ずに config_broken にする（`ndf progress` も同じ）
-        (identity.IdentityError("名前が無い", kind="legacy_running"), "config_broken", "名前が無い", [], {}),
+        # NOTE: 現状固定。IdentityError の kind（ここでは old_running）を見ずに config_broken にする（`ndf progress` も同じ）
+        (identity.IdentityError("名前が無い", kind="old_running"), "config_broken", "名前が無い", [], {}),
         (_CPE, "precondition", _GIT_OUTSIDE, [], {}),
         (contracts.ContractError("形が違う"), "invalid", "形が違う", [], {}),
         # NOTE: 現状固定。`ndf progress` は errors を items に載せるが、`ndf lanes` は載せない

@@ -117,7 +117,7 @@ def is_argv(value: Any) -> bool:
     return isinstance(value, list) and all(isinstance(x, str) for x in value)
 
 
-def legacy_review(template_name: str, value: Any, pool_flag: str) -> Optional[LegacyLaunch]:
+def old_review(template_name: str, value: Any, pool_flag: str) -> Optional[LegacyLaunch]:
     """値が、テンプレート `template_name` の前のバージョンの既定のレビューの起動（`LEGACY_REVIEW_WITH_PR`）なら、そのブランチと区分。
 
     後ろは空か `<pool_flag> <区分の名前>` だけを認める。実装と design-pr-review は、前のバージョンでもこの台本を使っていない。
@@ -133,7 +133,7 @@ def legacy_review(template_name: str, value: Any, pool_flag: str) -> Optional[Le
     return LegacyLaunch(head[3], rest[1] if rest else None)
 
 
-def legacy_refactor(value: Any) -> Optional[str]:
+def old_refactor(value: Any) -> Optional[str]:
     """値が、前のバージョンの既定のリファクタリングの起動（`LEGACY_REFACTOR_WITH_PR`）なら、そのブランチ。
 
     後ろは最終ゲートの確かめ先の引数（`--required` か `--local-test`）で始まる。

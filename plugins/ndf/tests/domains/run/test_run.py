@@ -10,7 +10,7 @@ from typing import Iterable, Optional
 import pytest
 from ndf.adapters.github import Pull
 from ndf.domains.run import flow, steps
-from ndf.domains.run.outside import Answer, Behind, Conflict, Failed, Outside
+from ndf.domains.run.outside import Answer, Behind, Conflict, Failed, Mode, Outside
 from strategy_fixture import section
 
 
@@ -30,6 +30,8 @@ class Fake(Outside):
         self.merge_errors: list[Exception] = []
         self.bases: list[str] = []
         self.heads: list[str] = []
+        self.bodies: list[str] = []
+        self.issue_text = {"title": "直す", "body": "本文 {そのまま}"}
         self.summary = "要約"
 
     def ask(self, prompt: str, worktree: Path, seconds: float) -> Answer:
@@ -44,7 +46,13 @@ class Fake(Outside):
         return "だめな所" if self.failing >= 0 else None
 
     def issue(self, number: int) -> dict:
-        return {"title": "直す", "body": "本文 {そのまま}"}
+        return self.issue_text
+
+    def pick_mode(self, prompt: str, cwd: Path, step: object, schema: str) -> Mode:
+        """AI の代わりに、文言だけの Issue は light、ほかは standard を選ぶ。"""
+        self.calls.append("mode")
+        self.prompts.append(prompt)
+        return Mode("light" if "文言" in self.issue_text["title"] else "standard", ["a.txt"], "選んだ理由", 0.25)
 
     def close_issue(self, number: int) -> None:
         self.calls.append("close")
@@ -52,6 +60,7 @@ class Fake(Outside):
     def create_pr(self, branch: str, base: str, title: str, body: str) -> int:
         self.calls.append("pr")
         self.bases.append(base)
+        self.bodies.append(body)
         assert f"Closes #{branch.removeprefix('run/')}" in body
         return 70
 
@@ -96,6 +105,64 @@ def test_最後まで通る(repo: Path) -> None:
     assert data["docs"] == "文書の一式が無い"
     assert "本文 {そのまま}" in outside.prompts[0]
     assert not Path(data["worktree"]).exists()
+
+
+def _with_phase(main: Path, phase: str) -> None:
+    path = main / ".ndf/project.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "phase": phase}))
+
+
+def run_with_mode(main: Path, outside: Fake, number: int = 7) -> dict:
+    folder = main / ".ndf/run"
+    folder.mkdir(exist_ok=True)
+    job = flow.Job.open(number, folder, main, outside)
+    flow.run(job, steps.choose_mode, steps.ACTIONS)
+    return job.data
+
+
+def test_初期開発のフェーズは_AI_に聞かず_prototype_を通る(repo: Path) -> None:
+    _with_phase(repo, "initial")
+    outside = Fake(repo)
+    data = run_with_mode(repo, outside)
+    assert (data["status"], data["mode"]) == ("done", "prototype")
+    assert outside.calls[0] == "ask" and "テストは後からでもよい" in outside.prompts[0]
+    assert data["times"][0]["step"] == "mode"
+    assert "Mode: prototype（フェーズが初期開発）" in outside.bodies[0]
+
+
+@pytest.mark.parametrize(
+    ("issue", "mode", "rule"),
+    [
+        ({"title": "文言を直す", "body": "画面の文言だけを変える"}, "light", "振る舞いもプログラムの構造も変えない"),
+        ({"title": "機能を足す", "body": "一覧に絞り込みを足す"}, "standard", "設計書の該当する所へ決めたことと危険を書き"),
+    ],
+)
+def test_立ち上げのフェーズは_AI_が選んだモードの工程を通り_記録と_PR_に残す(repo: Path, issue: dict, mode: str, rule: str) -> None:
+    _with_phase(repo, "early")
+    outside = Fake(repo)
+    outside.issue_text = issue
+    data = run_with_mode(repo, outside)
+    assert (data["status"], data["mode"], data["mode_files"]) == ("done", mode, ["a.txt"])
+    assert outside.calls == ["mode", "ask", "check", "pr", "merge", "close"]
+    assert issue["body"] in outside.prompts[0] and rule in outside.prompts[1]
+    assert f"Mode: {mode}（選んだ理由）" in outside.bodies[0]
+    assert data["usd"] == 0.75
+    again = Fake(repo)
+    run_with_mode(repo, again)
+    assert again.calls == []  # 終わった Issue はモードも決め直さない
+
+
+def test_モードを決められなければ_mode_の工程で止まり_再実行で決め直す(repo: Path) -> None:
+    _with_phase(repo, "early")
+    outside = Fake(repo)
+
+    def broken(*args: object) -> Mode:
+        raise Failed("AI の呼び出しに失敗した")
+
+    outside.pick_mode = broken  # type: ignore[method-assign]
+    data = run_with_mode(repo, outside)
+    assert (data["status"], data["step"], "mode" in data) == ("stopped", "mode", False)
+    assert run_with_mode(repo, Fake(repo))["mode"] == "standard"
 
 
 def test_検査の失敗は_AI_が直し_上限で止まる(repo: Path) -> None:

@@ -10,6 +10,7 @@ covers:
   - "plugins/ndf/skills/quality-gates/**"
   - "plugins/ndf/tests/adapters/test_ci*.py"
   - "plugins/ndf/tests/support/merge_hub.py"
+  - "plugins/ndf/tests/testing/**"
   - "scripts/pytest_shard.py"
   - "scripts/pytest-shard-seconds.json"
 ---

@@ -140,7 +140,7 @@ def map_paths(text: str) -> Optional[list[str]]:
 
 def _numbers_of(path: str) -> frozenset[int]:
     """設計の文書のパス（新旧どちらの形でも）の名前の番号の集合。"""
-    parts = issue_docs.legacy_parts(path)
+    parts = issue_docs.old_parts(path)
     return parts[0] if parts else issue_docs.dir_numbers(path)
 
 
@@ -154,7 +154,7 @@ def _chosen_docs(
     この読み出しのものを返し、呼び出し元は読み直さない（`ls-tree` と本文の取得を種類ごとに 1 回にするため）。旧い形も
     並んで残っていれば、`chosen_path` の警告を `warnings` へ足す。
     """
-    pairs = {numbers: (issue_docs.doc_path(numbers, kind), issue_docs.legacy_doc_path(numbers, kind)) for numbers in groups}
+    pairs = {numbers: (issue_docs.doc_path(numbers, kind), issue_docs.old_doc_path(numbers, kind)) for numbers in groups}
     if not pairs:
         return {}
     texts = tree.read_all([path for pair in pairs.values() for path in pair])
@@ -177,7 +177,7 @@ def _groups(names: Sequence[str], issues: Iterable[int], kind: str) -> set[froze
     wanted = set(issues)
     found: set[frozenset[int]] = set()
     for name in names:
-        parts = issue_docs.legacy_parts(name)
+        parts = issue_docs.old_parts(name)
         if parts is not None:
             numbers = parts[0] if parts[1] == kind else frozenset()
         else:

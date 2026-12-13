@@ -51,7 +51,7 @@ durable._retry_values = _instant_retry(durable._retry_values)
 from ndf import cli
 from ndf.checks import spec_model
 from ndf.contracts import result as result_contract
-from ndf.core import legacy_store
+from ndf.core import store_relocate
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 # 形の誤った結果 JSON をわざと作るテストのマーカー
@@ -69,9 +69,9 @@ _ok_tools: set[str] = set()
 def _real_records_stay(monkeypatch):
     """移し替え（#4244）はテストの一時ディレクトリの中の旧位置だけを対象にする。作業ディレクトリがこのリポジトリのままの
     テストが、開発の機械の本物の記録 `.git/ndf/` を移さないためである。"""
-    pending = legacy_store.pending
+    pending = store_relocate.pending
     inside = Path(tempfile.gettempdir()).resolve()
-    monkeypatch.setattr(legacy_store, "pending", lambda legacy: legacy.resolve().is_relative_to(inside) and pending(legacy))
+    monkeypatch.setattr(store_relocate, "pending", lambda legacy: legacy.resolve().is_relative_to(inside) and pending(legacy))
 
 
 def pytest_configure(config: pytest.Config) -> None:

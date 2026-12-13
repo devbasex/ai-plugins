@@ -145,7 +145,7 @@ def held(
         return
     try:
         lim = test_limits.load_limits(cwd if cwd is not None else Path.cwd())
-        directory, _retired = slots.slots_location(env)
+        directory = slots.slots_location(env)
         directory.mkdir(parents=True, exist_ok=True)
     except (test_limits.SlotConfigError, identity.IdentityError, OSError) as exc:
         raise NoSlot(f"重い起動のスロットを用意できない: {exc}") from exc

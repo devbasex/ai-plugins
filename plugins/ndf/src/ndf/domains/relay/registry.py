@@ -11,9 +11,6 @@
 | `next.json`・`question.json` | hook が書くシグナルファイル（`signals`） |
 | `activity.json` | Stop の hook が書く、最後の応答の時刻・セッション・終えた応答の `uuid`（`reply`）・バックグラウンドの作業の一覧（`id`・`type`。観測できなければ `null`。`signals`） |
 | `shells-ended.json` | `ndf relay ls --activity` が書く、出力のファイルを読めないバックグラウンドのシェルの終わりを最初に確かめた時刻（`observe`） |
-
-旧い NDF（10.x）のラッパーは `<旧い状態の根>/relay/<作業ディレクトリ>/relay.lock` を持つ。旧い状態の根は
-`NDF_STATE_HOME` → `$XDG_STATE_HOME/ndf` → `~/.local/state/ndf` の順で決まる（旧い NDF と同じ規則）。
 """
 
 from __future__ import annotations
@@ -170,19 +167,6 @@ def _version(directory: Path) -> Optional[str]:
     return version if isinstance(version, str) else None
 
 
-def legacy_root(environ: Mapping[str, str]) -> Path:
-    return identity.legacy_state_root(environ) / "relay"
-
-
-def legacy_running(environ: Mapping[str, str]) -> list[hub_decide.Running]:
-    """旧い NDF（10.x）のラッパーのうち動いているもの。バージョンは分からないので None。"""
-    return [hub_decide.Running(d.name, None) for d in _busy_dirs(legacy_root(environ))]
-
-
-def all_running(state_dir: Path, environ: Mapping[str, str]) -> list[hub_decide.Running]:
-    return running(state_dir) + legacy_running(environ)
-
-
 def settled(
     read: Callable[[], list[hub_decide.Running]],
     deadline: float,
@@ -192,9 +176,7 @@ def settled(
 ) -> list[hub_decide.Running]:
     """今のバージョンの保存先のラッパーの一覧（`read`）を、`waits` が偽になるか `deadline`（`clock` の時刻）になるまで読み直し、
     最後の結果を返す。最初の結果で `waits` が偽なら読み直さない。起動したばかりのラッパーは錠を取った直後にバージョンを書くので、
-    短く待てば記録が現れる（#4575 の決定 7）。
-
-    旧い NDF 10.x のラッパーはいつもバージョンが無いので、渡さない（`for_mix` が分けて読む）。"""
+    短く待てば記録が現れる（#4575 の決定 7）。"""
     interval = limits.value(VERSION_WAIT, "interval")
     got = read()
     while waits(got) and clock() < deadline:
@@ -205,7 +187,6 @@ def settled(
 
 def for_mix(
     state_dir: Path,
-    environ: Mapping[str, str],
     version: str,
     skip: Optional[str],
     clock: Callable[[], float],
@@ -214,38 +195,28 @@ def for_mix(
     """バージョンの混在の判定（`hub_decide.mixed`）が読める稼働の一覧。置き換え対象 `skip` も含めて返し、混在の判定では呼び手が除く。
     本数の上限の判定と置き換え対象の稼働の確認も、この一覧を使う（読み直した最新の一覧で判定する。#4575 の決定 7）。
 
-    各保存先をまず 1 回ずつ読み、次の両方に当たるときだけ今のバージョンの保存先を `settled` で読み直す。
-    - 今のバージョンの保存先に、`skip` 以外でバージョンが未記録のラッパーがある
-    - 旧い NDF 10.x の保存先の `skip` 以外のラッパーと、記録済みの `skip` 以外のラッパーだけでは、混在で断ることが決まらない
-    読み直した（実際に待った）ときは、待つ間に動き出した 10.x のラッパーも判定に入るよう、旧い保存先も読み直す。
-    混在で断ることが決まったときは、今のバージョンの保存先の未記録のラッパー（`skip` を除く）を一覧から外し、確定した不一致だけを
-    停止の対象として案内させる（記録の途中の同じバージョンのラッパーを旧い NDF と案内しない）。
+    保存先をまず 1 回読み、次の両方に当たるときだけ `settled` で読み直す。
+    - `skip` 以外でバージョンが未記録のラッパーがある
+    - 記録済みの `skip` 以外のラッパーだけでは、混在で断ることが決まらない
+    混在で断ることが決まったときは、未記録のラッパー（`skip` を除く）を一覧から外し、確定した不一致だけを停止の対象として案内させる
+    （記録の途中の同じバージョンのラッパーを違うバージョンと案内しない）。
     ハブ（起動・再起動）とラッパー自身が同じ順で判定する。"""
-    legacy = legacy_running(environ)
-    reads = [0]
-
-    def read() -> list[hub_decide.Running]:
-        reads[0] += 1
-        return running(state_dir)
 
     def decided(got: list[hub_decide.Running]) -> bool:
-        known = [r for r in got if r.name != skip and r.version is not None] + [r for r in legacy if r.name != skip]
+        known = [r for r in got if r.name != skip and r.version is not None]
         return not hub_decide.mixed(version, known).ok
 
     def waits(got: list[hub_decide.Running]) -> bool:
         return any(r.name != skip and r.version is None for r in got) and not decided(got)
 
-    current = settled(read, clock() + limits.seconds(VERSION_WAIT), clock, sleep, waits)
-    if reads[0] > 1:
-        legacy = legacy_running(environ)
+    current = settled(lambda: running(state_dir), clock() + limits.seconds(VERSION_WAIT), clock, sleep, waits)
     if decided(current):
         current = [r for r in current if r.version is not None or r.name == skip]
-    return current + legacy
+    return current
 
 
 def checked_mix(
     state_dir: Path,
-    environ: Mapping[str, str],
     version: str,
     skip: Optional[str],
     clock: Callable[[], float],
@@ -253,6 +224,6 @@ def checked_mix(
 ) -> tuple[list[hub_decide.Running], hub_decide.Decision]:
     """稼働の一覧（`for_mix`）と、`skip` を除いた一覧でのバージョンの混在の判定（`hub_decide.mixed`）。一覧は `skip` も含めて返す
     （本数の上限の判定と対象の稼働の確認に使う）。"""
-    running = for_mix(state_dir, environ, version, skip, clock, sleep)
+    running = for_mix(state_dir, version, skip, clock, sleep)
     others = [r for r in running if r.name != skip]
     return running, hub_decide.mixed(version, others)

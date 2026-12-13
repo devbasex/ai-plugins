@@ -21,7 +21,6 @@ from ndf.contracts import causes, facts, limits, result
 from ndf.domains.records import files, jsonfile
 from ndf.domains.records import mvv_decide as md
 from ndf.domains.records import preflight_decide as pd
-from ndf.domains.settings import renames
 
 # 子プロセスの結果 JSON を返す関数（引数の列 → 結果）
 Runner = Callable[[list[str], Path], Mapping[str, Any]]
@@ -98,15 +97,12 @@ def mvv_state(root: Path) -> str:
 
 
 def mvv_checked(root: Path) -> pd.Checked:
-    """MVV の状態を確かめる。旧いキーが残る・本文が承認の記録と違う・読めなければ止まる。旧いキーは本文より先に見る。"""
+    """MVV の状態を確かめる。本文が承認の記録と違う・読めなければ止まる。"""
     try:
         decl = _mvv_decl(root)
     except jsonfile.JsonFileError:
         state, bad_body = md.State.UNREADABLE, None
     else:
-        legacy = renames.legacy_detail("mvv", decl, root) if decl is not None else None
-        if legacy is not None:
-            return pd.Checked(pd.MVV, result.stopped(TOOL, "precondition", legacy))
         state, bad_body = _mvv_state_of(root, decl)
     if state in (md.State.MISMATCH, md.State.UNREADABLE):
         why = bad_body or f"プロジェクト MVV の状態が {state}（本文を承認し直すか、承認した本文へ戻す）"

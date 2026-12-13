@@ -83,8 +83,8 @@ CLI が起動したツール（Serena MCP など）は、利用者の操作な�
 
 ## ブランチ名とブランチ戦略
 
-`.ndf/worktree.json` はブランチ名を持たない。ベースブランチ・本番ブランチ・スプリントの起点・本番へのリリース方式・
-レビューの単位は、ブランチ戦略の設定（`.ndf/project.json` の `branch_strategy`）の 1 か所にある。
+`.ndf/worktree.json` はブランチ名を持たない。ベースブランチ・本番ブランチ・スプリントの起点・本番へのリリース方式は、
+ブランチ戦略の設定（`.ndf/project.json` の `branch_strategy`）の 1 か所にある。
 **このセクションは人もエージェントも手で書かない。** 作る・変える・移す・消すのは
 `ndf project branch-strategy` だけで、手順は `development-workflow` の
 `references/project-analysis.md` の「ブランチ戦略の設定」にある。
@@ -96,7 +96,6 @@ worktree の仕組みが読む値は次のとおりである。
 | `branches.base` | `follow_branch: true` のときのメインディレクトリの追従先。スプリントの PR のマージ先 |
 | `branches.production` | 本番ブランチ（承認を求める対象）。ベースブランチを流用しない |
 | `sprint.start` | `ndf worktree create` の既定の起点（`base` ならベースブランチ、`production` なら本番ブランチ） |
-| `reviews` | PR の種類ごとに掛けるレビュー（下の「レビューの単位」） |
 
 - セクションが無い・スキーマに落ちる・旧い設定のキーが残るときは、読む側が理由（ファイル・キーの位置・打つコマンド）を
   出して止まる。既定ブランチへは落ちない
@@ -109,38 +108,11 @@ worktree の仕組みが読む値は次のとおりである。
 - 既存のリポジトリの使い方から案を作る・設定と実際の使い方のずれを見るときは `ndf project branch-strategy measure` を打つ
   （`development-workflow` の `references/project-analysis.md` の「ブランチ戦略の設定」）
 
-### レビューの単位
+### PR の種類ごとのレビュー
 
-どの PR に何のレビューを掛けるかは、セクションの `reviews` が PR の種類ごとに持つ。書いていない種類は既定値で動く。
-
-| キー | 値 | 意味 |
-| --- | --- | --- |
-| `reviews.<種類>` | `impl`（実装 PR）・`sprint`（スプリントの PR）・`release`（リリースブランチの PR）・`design`（設計 PR）・`spec`（確定仕様化の PR） | PR の種類 |
-| `reviews.<種類>.checks` | `cross-refactoring`・`cross-review`・`behavior`（振る舞いの確認）の重複の無い並び | 掛けるレビュー。ステップは常にリファクタリング → cross-review → 振る舞いの確認の順に置く |
-| `reviews.<種類>.diff` | `pr`（PR の差分全体）・`unchecked`（未検査の差分）・`resolution`（衝突の解消の差分）・`none`（掛けない） | 対象の差分 |
-
-`release` の行は、リリース方式（`release_strategy`）が `release_branch` のときだけ持てる。
-書いていない種類の既定値は、課題のまとまりの記録（並列開発計画のレーンのまとまり）の有無で決まる。
-
-| 種類 | まとまりの記録あり | まとまりの記録なし |
-| --- | --- | --- |
-| `impl` | `cross-review` / `pr` | 掛けない |
-| `sprint` | `cross-refactoring`・`behavior` / `unchecked` | 3 つすべて / `unchecked` |
-| `release` | 掛けない | 掛けない |
-| `design` | `cross-review` / `pr` | `cross-review` / `pr` |
-| `spec` | 掛けない | 掛けない |
-
-成り立たない組み合わせは、セクションを書く前の検査（`ndf project branch-strategy`）と読む側（`ndf progress new`・`ndf project check`）が
-直すキーと理由を 1 件 1 行で出して止める。
-
-- `diff` が `none` なのに `checks` がある・`none` 以外なのに `checks` が空
-- 実装の差分がどの PR でも cross-review されない。実装の差分を覆うのは `impl` の `pr`・`sprint` の `unchecked`・
-  `release` の `pr` の 3 つで、`release` の `resolution` は衝突の解消の差分しか見ないため数えない
-- 書いていない種類の既定値が、書いた行と同じ実装の差分を cross-review する（同じ差分を 2 回レビューする）
-
-リファクタリングを止める条件（差分が文書のファイルだけ・テストを確かめる手段の無いリポジトリ・`workflow.stages` で無効にしたリポジトリ・リファクタリングの無いモード）は設定より先に効き、
-`cross-refactoring` を選んでも外れる。リリースブランチの PR のレビューは、開発版のデプロイのプランが承認資料より前に
-掛ける（`release` の `references/release-steps.md`）。
+セクションに PR の種類ごとのレビューを書く欄（旧い `reviews`）は無い。11 系のコードに読む箇所が無く、書いても
+振る舞いが変わらなかったため #3881 で消した。書くとスキーマに落ちて止まり、`ndf settings migrate` が消す。
+どの PR にどのレビューを掛けるかは工程が決め、ユニットの PR の単位は実装計画が決める。
 
 ## 取得と送信に使うリモートの名前
 
@@ -412,16 +384,10 @@ ndf worktree localenv verify "$WT"; echo $?
 `version` を上げるのは、既存の項目の意味を変えるときに限る。項目の追加では上げない。
 読み取り側は知らない項目を無視する。
 
-## 改名した旧いキーを書き換える
+## 消した項目を設定から外す
 
-11.0 で改名したキーの旧い名前が残る設定を読むと、NDF は旧いキーと新しいキーを示して止まる。既定の値へは倒さない。
-旧いキーと新しいキー・値の対応は改名表（`contracts/data/ndf-settings-renames.json`）の 1 つが持ち、キーの種類ごとに
-書き換えるコマンドが分かれる。
-
-- `.ndf/worktree.json` にあったブランチ戦略のキー（旧い名前は改名表にある）は、`.ndf/project.json` の
-  `branch_strategy` へ移した。移すのは `ndf project branch-strategy migrate` で、手順は上の「ブランチ名とブランチ戦略」にある
-- `.ndf/mvv.json` の各バージョンの確かめの記録（旧い `vet` → `validation`、その中の `verdict` → `result`・
-  `at` → `checked_at`）は、次の `ndf settings migrate` が書き換える
+消した項目（改名表 `contracts/data/ndf-settings-renames.json` の行）が残る設定を読むと、NDF は項目の位置を示して止まる。
+既定の値へは倒さない。外すのは `ndf settings migrate` である。
 
 書き換えは 2 回の実行に分ける。1 回目は差分を示すだけで、ファイルを書かない。
 

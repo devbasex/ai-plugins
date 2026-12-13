@@ -257,15 +257,16 @@ def test_whole_fields_move_when_many_short_strings_overflow():
     assert json.loads(Path(moved["full_text"]).read_text()) == {"result": many}
 
 
-def test_open_run_prepares_state_dir_so_next_prepare_keeps_it():
-    """記録が先に保存先を作っても、次の用意が保存先ごと退避しない（#3394）。"""
+def test_open_run_prepares_state_dir_with_the_format_file():
+    """記録が先に保存先を作っても、保存先は用意済み（format.json がある）で、記録は残る（#3394）。"""
     from ndf import identity
 
     log = run_log.open_run("entry", location="repo")
     ident = identity.load()
 
-    assert identity.prepare_state_dir(ident).path == ident.state_dir
-    assert log.path.exists() and not list(ident.state_dir.parent.glob(ident.state_dir.name + identity.RETIRED_SUFFIX + "*"))
+    assert (ident.state_dir / identity.FORMAT_FILE).exists()
+    assert identity.prepare_state_dir(ident) == ident.state_dir
+    assert log.path.exists()
 
 
 def test_redact_hides_dict_keys_bytes_and_non_json_values(monkeypatch):

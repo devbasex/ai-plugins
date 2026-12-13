@@ -6,10 +6,9 @@
   届いたことを確かめる。届いていなければ `TrailError`（回答したつもりで止まり続けない）
 - 確かめ（`check`）: 証跡を読んで判定し、判定を commit status `approval_decide.STATUS_CONTEXT` に付ける（workflow が打つ）
 - 迂回の記録（`write_admin_record`）: 本番の PR を管理者の迂回でマージしたことを、照らした証跡を指すコメントで残す（#3506）。
-  マーカー `ADMIN_MARK` は証跡のマーカーと別で、証跡の判定に数えない。旧いプラグイン（`release_lib/approval_trail.py`）と同じマーカーと行を持つ
-- 書き手（`trail_writer`）: 承認の証跡を書くのはケースごとに 1 つだけ（#3672 の I12・#3671）。10 系の
-  `approval_trail.trail_writer` と同じ表で、ブランチ戦略の設定（`.ndf/project.json` の `branch_strategy`）の
-  `approval.via` と `merge.actor` で決める
+  マーカー `ADMIN_MARK` は証跡のマーカーと別で、証跡の判定に数えない
+- 書き手（`trail_writer`）: 承認の証跡を書くのはケースごとに 1 つだけ（#3672 の I12・#3671）。下の表のとおり、ブランチ戦略の設定
+  （`.ndf/project.json` の `branch_strategy`）の `approval.via` と `merge.actor` で決める
 
 | ケース | 書き手 |
 | --- | --- |
@@ -62,9 +61,9 @@ from ndf.core.production_merge import PROJECT_FILE
 from ndf.domains.release import approval_decide, forms_decide, notes_decide, route_decide
 from ndf.domains.release.route_decide import Merger
 
-# 迂回の記録のマーカーと行の見出し（旧いプラグインと同じ文字列。作り直しは旧いプラグインを読み込まないため別に持つ）
+# 迂回の記録のマーカーと行の見出し
 ADMIN_MARK = f"<!-- {identity.FIXED_WORDS['workflow_namespace']}:admin-merge -->"
-# 人のマージの記録のマーカーと行の見出し（10 系の `release_lib/land.py` の `HUMAN_MARK` と同じ文字列）
+# 人のマージの記録のマーカーと行の見出し
 HUMAN_MARK = f"<!-- {identity.FIXED_WORDS['workflow_namespace']}:human-merge -->"
 HUMAN_SHA_LINE = "人がマージした HEAD:"
 
@@ -73,7 +72,7 @@ ADMIN_TRAIL_LINE = "照らした承認の証跡:"
 
 
 class Writer(StrEnum):
-    """承認の証跡の書き手（10 系の `approval_trail.WRITER_*` と同じ値）。"""
+    """承認の証跡の書き手。"""
 
     ANSWER = "answer"  # リリース承認ゲートの回答を書く手順（`release-steps answer`）
     LAND = "land"  # 人のマージの記録（`release-steps merge` がマージ済みを見つけたとき）
@@ -94,7 +93,7 @@ _RECORDED: dict[tuple[str, str], Optional[dict[tuple[str, str], str]]] = {}
 
 
 def trail_writer(strategy: Strategy, merged_by_human: bool) -> str:
-    """承認の証跡の書き手をケースごとに 1 つ返す（モジュールの説明の表。10 系の `approval_trail.trail_writer` と同じ）。"""
+    """承認の証跡の書き手をケースごとに 1 つ返す（モジュールの説明の表）。"""
     sec = strategy.section
     if sec["approval"]["via"] == "review":
         return WRITER_GITHUB
@@ -365,14 +364,14 @@ def _strategy_section(found: FileAt) -> Optional[Mapping[str, Any]]:
 def _legacy(hub: GitHub, pull: Pull, got: Read, now: _Now, viewer: Viewer) -> Optional[approval_decide.Trail]:
     """今の HEAD への最新の提示が 4 行を持たない古い形なら、引き継げる古い形の回答（設計の「古い形の承認を引き継ぐ条件」）。
 
-    結び付く回答（`legacy_presentation_of`）の有効な最新の回答について、次をすべて確かめたときだけ返す。主体が `ndf ci merge`
+    結び付く回答（`old_presentation_of`）の有効な最新の回答について、次をすべて確かめたときだけ返す。主体が `ndf ci merge`
     なら提示と回答を token と同じアカウントが書いた。マージ先と PR の HEAD のリリースの設定が同じ。古い資料の届き方のセクションが
     今の HEAD の設定と同じ操作と届け先を示す。提示の後にマージ先とその設定のファイルが変わっていない（照会 1 回）。
     どれかが欠ければ None（呼び手が新しい形の資料で質問し直す）。照会は安い確かめがすべて通った後に 1 回だけ打つ。"""
     latest = approval_decide.latest_presentation(got.presented, pull.head_sha)
     if latest is None or latest.fixed is not None:
         return None
-    linked = [t for t in _trails(hub, got.comments) if release_approval.legacy_presentation_of(t, got.presented) == latest]
+    linked = [t for t in _trails(hub, got.comments) if release_approval.old_presentation_of(t, got.presented) == latest]
     answered = release_approval.answer_chain(linked, latest).latest
     if answered is None:
         return None
@@ -385,11 +384,11 @@ def _legacy(hub: GitHub, pull: Pull, got: Read, now: _Now, viewer: Viewer) -> Op
         reach = forms_decide.facts_of(head, pull.base_ref)
     except forms_decide.FormUnsupported:  # noqa: NDF401 ネットワーク: GitHub から読んだ設定の形を扱えなければ引き継がない
         return None
-    lines = forms_decide.legacy_reach_lines(release_approval.presented_material(got.comments[latest.order].body))
-    if lines is None or not forms_decide.legacy_reach_matches(lines, reach):
+    lines = forms_decide.old_reach_lines(release_approval.presented_material(got.comments[latest.order].body))
+    if lines is None or not forms_decide.old_reach_matches(lines, reach):
         return None
     timeline = _timeline(hub, pull.number, pull.base_ref)
-    if timeline is None or not release_approval.legacy_settled(timeline, latest.comment_id, pull.base_ref):
+    if timeline is None or not release_approval.old_settled(timeline, latest.comment_id, pull.base_ref):
         return None
     return answered
 
@@ -865,8 +864,8 @@ def post_status(hub: GitHub, sha: str, judgment: approval_decide.Judgment) -> No
 def review_commit(hub: GitHub, number: int) -> str | None:
     """`approval.via: review` の承認: write 以上の権限を持つ人の最新の承認のレビューのコミット（無ければ None）。
 
-    人ごとに最後の判定（`REVIEW_VERDICTS`）だけを数え、承認の後に同じ人が変更要求していれば前の承認を使わない（10 系の
-    `approval_trail.approved_review_commit` と同じ）。"""
+    人ごとに最後の判定（`REVIEW_VERDICTS`）だけを数え、承認の後に同じ人が変更要求していれば前の承認を使わない（GitHub の
+    レビューの判定と同じ数え方）。"""
     last: dict[str, dict] = {}
     for r in sorted((r for r in hub.reviews(number) if isinstance(r, dict)), key=lambda r: text_of(r.get("submitted_at"))):
         if r.get("state") in REVIEW_VERDICTS:

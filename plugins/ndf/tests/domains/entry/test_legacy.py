@@ -10,7 +10,7 @@ import shlex
 import pytest
 from ndf.contracts import facts
 from ndf.domains.entry import legacy
-from ndf.domains.relay import account_registry, registry
+from ndf.domains.relay import account_registry
 
 TABLE = "entry-legacy"
 RELAY_MARK = "# 中継の複製（ndf relay install が置いた）"
@@ -37,7 +37,6 @@ def shipped_text(row_id: str, **fill: str) -> str:
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(registry, "legacy_running", lambda environ: [])
     return tmp_path
 
 
@@ -180,18 +179,6 @@ def test_edited_shellrc_keeps_relay_of_same_dir_only(home, env):
     shellrc = put(home / ".claude" / "ndf" / "shellrc", SHELLRC_BODY + "alias x=y\n")
     legacy.sweep(env, "apply")
     assert shellrc.exists() and relay.exists()
-
-
-def test_running_10x_wrapper_keeps_10x_files_and_what_they_call(home, env, monkeypatch):
-    monkeypatch.setattr(registry, "legacy_running", lambda environ: [object()])
-    relay = entries(home)
-    shellrc = put(home / ".claude" / "ndf" / "shellrc", SHELLRC_BODY)
-    loader = put(home / ".shellrc.d" / "ndf-relay.sh", LOADER_BODY)
-    items = by_path(legacy.sweep(env, "apply"))
-    assert loader.exists() and shellrc.exists() and relay.exists()
-    assert "10.x" in items[loader].reason
-    # 11.x のスクリプトは 10.x のラッパーに関係なく消える
-    assert not (home / ".local" / "bin" / "ndf").exists()
 
 
 def test_relay_root_without_neighbour_is_kept(home, env):
@@ -375,20 +362,6 @@ def test_link_into_a_users_ndf_cli_dir_is_an_upstream(home, env):
     items = by_path(legacy.sweep(env, "apply", tool_dir=tools(home)))
     assert ndf.is_symlink() and items[ndf].action == "kept"
     assert relay.exists() and (relay.parent / "relay.root").exists()
-
-
-def test_status_does_not_look_at_running_wrappers(home, env, monkeypatch):
-    def boom(environ):
-        raise PermissionError(13, "denied")
-
-    monkeypatch.setattr(registry, "legacy_running", boom)
-    entries(home)
-    put(home / ".claude" / "ndf" / "shellrc", SHELLRC_BODY)
-    assert {i.action for i in legacy.sweep(env, "status")} == {"leftover"}
-    # 10.x の対象が無ければ、片付けでも調べない
-    (home / ".claude" / "ndf" / "shellrc").unlink()
-    kept = {i.path.name for i in legacy.sweep(env, "apply") if i.action != "removed"}
-    assert kept == {"relay.root", "relay.version"}
 
 
 def test_registry_is_read_once_per_sweep(home, env, monkeypatch):
@@ -885,7 +858,7 @@ def test_uv_link_replaced_by_a_launcher_before_the_relay_is_removed_keeps_the_re
     uv_link(home, ndf)
     assert legacy._Sweep(env, "status", frozenset(), tools(home)).uv_link(ndf)
     launcher = f'#!/bin/sh\nexec python3 {relay} "$@"\n'
-    real = legacy._legacy_removable
+    real = legacy._old_removable
 
     def replace_while_judging_the_relay(path, row, known):
         if row["id"] == "relay-py" and ndf.is_symlink():
@@ -893,7 +866,7 @@ def test_uv_link_replaced_by_a_launcher_before_the_relay_is_removed_keeps_the_re
             ndf.write_text(launcher, encoding="utf-8")
         return real(path, row, known)
 
-    monkeypatch.setattr(legacy, "_legacy_removable", replace_while_judging_the_relay)
+    monkeypatch.setattr(legacy, "_old_removable", replace_while_judging_the_relay)
     items = by_path(legacy.sweep(env, "apply", tool_dir=tools(home)))
     assert not legacy._Sweep(env, "status", frozenset(), tools(home)).uv_link(ndf)
     assert ndf.read_text() == launcher and relay.exists()

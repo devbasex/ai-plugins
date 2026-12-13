@@ -97,12 +97,7 @@ def test_ndf_settings_reads_start_and_target_from_the_section(tmp_path: Path, ki
     assert ndf_settings.sprint_pr_target(tmp_path) == strategy_fixture.EXPECTED[kind][1]
 
 
-def test_ndf_settings_strategy_stops_without_section_or_with_legacy_keys(tmp_path: Path) -> None:
+def test_ndf_settings_strategy_stops_without_section(tmp_path: Path) -> None:
     git_sandbox.sh(tmp_path, "init", "-q")
     with pytest.raises(ndf_settings.NdfSettingsError, match="ndf project branch-strategy init"):
         ndf_settings.strategy(tmp_path)
-    strategy_fixture.write(tmp_path, "docs")
-    _write(tmp_path, "worktree.json", {"version": 1, "production_branch": "main"})
-    for read in (ndf_settings.load, ndf_settings.strategy):
-        with pytest.raises(ndf_settings.NdfSettingsError, match="`/production_branch` は旧い"):
-            read(tmp_path)

@@ -148,7 +148,7 @@ def _replace_on_relogin(staging: Path, final: Path, now: float, config_moved: bo
 
     置き換えの前に今の登録へ `needs_relogin` を立てる（読めなければ `account.json` を消す）。途中で止まって新しい認証と
     旧い本人・世代が混ざっても、起動と使用率の取得はその登録を飛ばす。`needs_relogin` は最後に置く新しい `account.json` で外れる。
-    旧形式の `.config.json` は `backups/` へ移す（残すと Claude Code が先に読み、次の起動も `legacy_config` で止まる）。
+    旧形式の `.config.json` は `backups/` へ移す（残すと Claude Code が先に読み、次の起動も `old_config` で止まる）。
     前の登録の保留の更新（`.ndf-oauth-pending.json`）も消さずに `backups/` へ移す（残すと新しい登録の取得が検証できない保留で止まる）。
     `config_moved` は macOS の確定で、置く手順に入る前の `staging` に `.claude.json` があったこと（確定の記録の `config_staged`）。
     真なら `staging` に無い `.claude.json` は既に移ったものとして `final` の側を消さない。偽なら新しいログインが作らなかったので、

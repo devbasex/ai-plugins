@@ -37,7 +37,7 @@ def test_required_value_survives_the_summary_round_trip() -> None:
 
 
 @pytest.mark.parametrize("extension", [None, {}, {"required": "3"}, {"required": 3.0}])
-def test_without_an_int_required_value_finish_uses_the_legacy_name_and_required_of_is_none(extension: dict | None) -> None:
+def test_without_an_int_required_value_finish_uses_the_old_name_and_required_of_is_none(extension: dict | None) -> None:
     gaps = _gaps_of(extension)
     assert [g["name"] for g in gaps if g["kind"] == review_gaps.GAP_NO_EXTENSION] == ["rounds"]
     assert review_gaps.required_of(gaps) is None

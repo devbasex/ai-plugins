@@ -256,9 +256,9 @@ def test_dir_numbers_matches_the_whole_path(path: str, numbers: set[int]) -> Non
         ("issues/issue-7-plan.md\n", None),
     ],
 )
-def test_legacy_parts_splits_the_numbers_and_the_rest(path: str, parts: Optional[tuple[set[int], str]]) -> None:
+def test_old_parts_splits_the_numbers_and_the_rest(path: str, parts: Optional[tuple[set[int], str]]) -> None:
     expected = None if parts is None else (frozenset(parts[0]), parts[1])
-    assert issue_docs.legacy_parts(path) == expected
+    assert issue_docs.old_parts(path) == expected
 
 
 @pytest.mark.parametrize(
@@ -274,7 +274,7 @@ def test_legacy_parts_splits_the_numbers_and_the_rest(path: str, parts: Optional
         ("issues/index.md", None),
     ],
 )
-def test_migrated_path_maps_the_legacy_name_to_the_new_shape(path: str, new: Optional[str]) -> None:
+def test_migrated_path_maps_the_old_name_to_the_new_shape(path: str, new: Optional[str]) -> None:
     assert issue_docs.migrated_path(path) == new
 
 
@@ -282,7 +282,7 @@ def test_migrated_path_keeps_the_numbers_and_the_rest_of_the_name() -> None:
     path = "issues/issue-9062-9061-design-cli.md"
     new = issue_docs.migrated_path(path)
     assert new is not None
-    numbers, rest = issue_docs.legacy_parts(path) or (frozenset(), "")
+    numbers, rest = issue_docs.old_parts(path) or (frozenset(), "")
     assert issue_docs.dir_numbers(new) == numbers
     assert new.rsplit("/", 1)[1] == rest
 

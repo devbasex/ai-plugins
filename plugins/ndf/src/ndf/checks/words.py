@@ -116,26 +116,36 @@ def _exempted(line: str, start: int, end: int, phrases: Collection[str]) -> bool
     return False
 
 
+def _replacements(glossary: Mapping[str, Any], key: str) -> dict[str, list[str]]:
+    """廃止した語 → 替える語（その語を `key` に持つ項目の名前。用語集の並び、重なりは 1 つ）。"""
+    found: dict[str, list[str]] = {}
+    for term in (t for t in glossary["terms"] if key in t):
+        for w in term[key]:
+            names = found.setdefault(w, [])
+            names += [] if term["term"] in names else [term["term"]]
+    return found
+
+
+def _guide(names: list[str]) -> str:
+    """替える語の案内。複数の項目が持つ語は、意味で選ぶ語を並べる（1 つに決めつけない。#3787）。"""
+    if len(names) == 1:
+        return f"「{names[0]}」と書く"
+    return f"意味に合わせて{''.join(f'「{n}」' for n in names)}のどれかで書く"
+
+
 def _words_from(config: dict[str, Any], glossary: dict[str, Any]) -> dict[str, str]:
     """用語集の設定と用語集から、禁止する語 → 理由（廃止した語は替える語、禁止語は「禁止語」）を作る。
 
-    同じ廃止した語を複数の項目が持つときは、用語集で先に出る項目の語を理由に書く。
+    同じ廃止した語を複数の項目が持つときは、どの項目の語も理由に挙げ、意味で選ばせる。
     """
-    words: dict[str, str] = {}
-    for term in (t for t in glossary["terms"] if "deprecated" in t):
-        for w in term["deprecated"]:
-            words.setdefault(w, f"廃止した語。「{term['term']}」と書く")
+    words = {w: f"廃止した語。{_guide(names)}" for w, names in _replacements(glossary, "deprecated").items()}
     words.update({w: "禁止語" for w in _banned_from(config)})
     return words
 
 
 def _standalone_from(glossary: dict[str, Any]) -> dict[str, str]:
-    """単独でマッチする廃止した語（`deprecated_standalone`）→ 理由。同じ語は先に出る項目の語を理由に書く。"""
-    words: dict[str, str] = {}
-    for term in (t for t in glossary["terms"] if "deprecated_standalone" in t):
-        for w in term["deprecated_standalone"]:
-            words.setdefault(w, f"廃止した語（単独の出現）。「{term['term']}」と書く")
-    return words
+    """単独でマッチする廃止した語（`deprecated_standalone`）→ 理由。複数の項目が持つ語は、どの項目の語も理由に挙げる。"""
+    return {w: f"廃止した語（単独の出現）。{_guide(names)}" for w, names in _replacements(glossary, "deprecated_standalone").items()}
 
 
 def _part(word: str, standalone: bool) -> str:

@@ -3,10 +3,8 @@
 サブコマンドを足す子 Issue は、`COMMANDS` へ 1 行（サブコマンドの名前 → `main(argv: list[str]) -> int` を持つモジュール）を足す。
 モジュールは呼ぶときだけ読む（ほかのサブコマンドの依存を起動のたびに読まない）。
 
-サブコマンドを呼ぶ前に、状態の保存先を 1 回用意する（`identity.prepare_state_dir`。サブコマンドの書き手が `format.json` の無い
-保存先を作り、後の用意がそれを旧い保存先と見なして退避するのを防ぐ）。旧い保存先を退避したら、元と先を 1 件 1 行で
-標準エラーへ書く。用意に失敗したらサブコマンドを呼ばず、`stopped` の結果 JSON で止める（種類は `IdentityError.kind`。旧いラッパーが
-動いていれば `store_in_use`、退避先が既にあれば `precondition`、ほかは `config_broken`）。
+サブコマンドを呼ぶ前に、状態の保存先を 1 回用意する（`identity.prepare_state_dir`）。用意に失敗したらサブコマンドを呼ばず、
+`stopped` の結果 JSON で止める（種類は `IdentityError.kind`、ほかは `config_broken`）。
 使い方の表示（サブコマンドなし・`--help`）と知らないサブコマンドは保存先に触れない。
 
 結果の形の明示 `--output-format=json|text`（`--output-format json` も可）は、サブコマンドの名前より前に置いたものだけをエントリポイントで
@@ -155,14 +153,9 @@ def _output_format(args: list[str]) -> tuple[str | None, list[str], str | None]:
     return fmt, rest, None
 
 
-def _stop(tool: str, kind: str, detail: str, items: list[dict[str, str]] | None = None) -> int:
+def _stop(tool: str, kind: str, detail: str) -> int:
     """止まった結果 JSON を出し、その終了コードを返す。"""
-    return result.emit(result.stopped(tool, kind, detail, items=items))
-
-
-def _print_retired(items: list[dict[str, str]]) -> None:
-    for item in items:
-        print(identity.RETIRED_LINE.format(**item), file=sys.stderr)
+    return result.emit(result.stopped(tool, kind, detail))
 
 
 def _unknown(ident: identity.PluginIdentity, name: str) -> int:
@@ -171,21 +164,14 @@ def _unknown(ident: identity.PluginIdentity, name: str) -> int:
     return _stop(TOOL, "invalid", f"知らないサブコマンド: {name}")
 
 
-def _not_prepared(exc: Exception, kind: str, items: list[dict[str, str]]) -> int:
-    """状態の保存先を用意できなかった結果を出す。退避の途中か後で失敗しても、それまでに退避した元と先を残す（標準エラーと items の両方）。"""
-    _print_retired([item for item in items if "retired_from" in item])
-    return _stop(TOOL, kind, f"状態の保存先を用意できない: {exc}", items=items)
-
-
 def _prepare(ident: identity.PluginIdentity) -> int | None:
-    """状態の保存先を用意し、退避した元と先を標準エラーへ書く。用意できなければ止まった結果の終了コード。"""
+    """状態の保存先を用意する。用意できなければ止まった結果の終了コード。"""
     try:
-        ready = identity.prepare_state_dir(ident)
+        identity.prepare_state_dir(ident)
     except identity.IdentityError as exc:
-        return _not_prepared(exc, exc.kind, exc.items())
+        return _stop(TOOL, exc.kind, f"状態の保存先を用意できない: {exc}")
     except OSError as exc:
-        return _not_prepared(exc, "config_broken", [])
-    _print_retired(ready.items())
+        return _stop(TOOL, "config_broken", f"状態の保存先を用意できない: {exc}")
     return None
 
 

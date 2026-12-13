@@ -146,7 +146,7 @@ class _Opened(Exception):
     [((), False), (("--purpose", "design"), True), (("--purpose", "design", "--max-rounds", "7"), None)],
 )
 @pytest.mark.parametrize("declared", [None, {"design_rounds": 2, "code_rounds": 2}])
-def test_issue_5120_migration_gets_the_legacy_limit_not_the_settings(
+def test_issue_5120_migration_gets_the_old_limit_not_the_settings(
     tmp_path: Path, monkeypatch, extra: tuple[str, ...], every_section, declared
 ) -> None:
     """11.0.54 までの状態の移行（`_open_session`）に渡す上限は、設定の有無によらず移行用の上限（`--max-rounds` があればその値）。"""
@@ -165,7 +165,7 @@ def test_issue_5120_migration_gets_the_legacy_limit_not_the_settings(
     args.state_dir = str(tmp_path / "st")
     with contextlib.ExitStack() as stack, pytest.raises(_Opened):
         cli._ready(args, stack)
-    assert seen == [7 if every_section is None else cr_settings.legacy_max_rounds(every_section)]
+    assert seen == [7 if every_section is None else cr_settings.old_max_rounds(every_section)]
 
 
 # --- PR を通した通常ラウンドと延長ラウンド（#4850 の決定 2・4） ---------------------------------------------

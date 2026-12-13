@@ -18,10 +18,9 @@
             "init",
             "measure",
             "write",
-            "migrate",
             "remove"
           ],
-          "description": "init・measure・write・migrate・remove",
+          "description": "init・measure・write・remove",
           "x-ndf-positional": true
         },
         "--kind": {

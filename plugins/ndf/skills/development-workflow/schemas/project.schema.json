@@ -342,153 +342,6 @@
             }
           }
         },
-        "reviews": {
-          "type": "object",
-          "description": "レビューの単位（#3163）。PR の種類ごとに掛けるレビューと対象の差分。release は release_strategy が release_branch のときだけ書ける（R9）",
-          "additionalProperties": false,
-          "properties": {
-            "impl": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "checks",
-                "diff"
-              ],
-              "properties": {
-                "checks": {
-                  "type": "array",
-                  "uniqueItems": true,
-                  "items": {
-                    "type": "string",
-                    "enum": [
-                      "cross-refactoring",
-                      "cross-review",
-                      "behavior"
-                    ]
-                  }
-                },
-                "diff": {
-                  "type": "string",
-                  "enum": [
-                    "pr",
-                    "none"
-                  ]
-                }
-              }
-            },
-            "sprint": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "checks",
-                "diff"
-              ],
-              "properties": {
-                "checks": {
-                  "type": "array",
-                  "uniqueItems": true,
-                  "items": {
-                    "type": "string",
-                    "enum": [
-                      "cross-refactoring",
-                      "cross-review",
-                      "behavior"
-                    ]
-                  }
-                },
-                "diff": {
-                  "type": "string",
-                  "enum": [
-                    "unchecked",
-                    "none"
-                  ]
-                }
-              }
-            },
-            "release": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "checks",
-                "diff"
-              ],
-              "properties": {
-                "checks": {
-                  "type": "array",
-                  "uniqueItems": true,
-                  "items": {
-                    "type": "string",
-                    "enum": [
-                      "cross-review"
-                    ]
-                  }
-                },
-                "diff": {
-                  "type": "string",
-                  "enum": [
-                    "pr",
-                    "resolution",
-                    "none"
-                  ]
-                }
-              }
-            },
-            "design": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "checks",
-                "diff"
-              ],
-              "properties": {
-                "checks": {
-                  "type": "array",
-                  "uniqueItems": true,
-                  "items": {
-                    "type": "string",
-                    "enum": [
-                      "cross-review"
-                    ]
-                  }
-                },
-                "diff": {
-                  "type": "string",
-                  "enum": [
-                    "pr",
-                    "none"
-                  ]
-                }
-              }
-            },
-            "spec": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "checks",
-                "diff"
-              ],
-              "properties": {
-                "checks": {
-                  "type": "array",
-                  "uniqueItems": true,
-                  "items": {
-                    "type": "string",
-                    "enum": [
-                      "cross-review"
-                    ]
-                  }
-                },
-                "diff": {
-                  "type": "string",
-                  "enum": [
-                    "pr",
-                    "none"
-                  ]
-                }
-              }
-            }
-          }
-        },
         "release": {
           "type": "object",
           "additionalProperties": false,
@@ -1154,32 +1007,6 @@
           }
         },
         {
-          "title": "R9",
-          "if": {
-            "not": {
-              "required": [
-                "release_strategy"
-              ],
-              "properties": {
-                "release_strategy": {
-                  "const": "release_branch"
-                }
-              }
-            }
-          },
-          "then": {
-            "properties": {
-              "reviews": {
-                "not": {
-                  "required": [
-                    "release"
-                  ]
-                }
-              }
-            }
-          }
-        },
-        {
           "title": "R10",
           "if": {
             "required": [
@@ -1819,11 +1646,21 @@
           "additionalProperties": false,
           "description": "完了・やらない・開き直しに使う状態の ID",
           "properties": {
-            "done": {"type": "integer"},
-            "rejected": {"type": "integer"},
-            "reopen": {"type": "integer"}
+            "done": {
+              "type": "integer"
+            },
+            "rejected": {
+              "type": "integer"
+            },
+            "reopen": {
+              "type": "integer"
+            }
           },
-          "required": ["done", "rejected", "reopen"],
+          "required": [
+            "done",
+            "rejected",
+            "reopen"
+          ],
           "type": "object"
         },
         "branch_prefix": {
@@ -1832,7 +1669,11 @@
           "type": "string"
         }
       },
-      "required": ["project", "statuses", "branch_prefix"],
+      "required": [
+        "project",
+        "statuses",
+        "branch_prefix"
+      ],
       "title": "IssuesRedmine",
       "type": "object"
     },

@@ -65,7 +65,7 @@ def test_strip_item_keeps_an_empty_ci_when_the_old_ci_had_no_required_checks():
 # ---------------------------------------------------------------- strip_legacy
 
 
-def test_strip_legacy_takes_the_old_keys_out():
+def test_strip_old_takes_the_old_keys_out():
     before = copy.deepcopy(OLD_DOC)
     got, names = analysis_record.strip_legacy(OLD_DOC)
     assert names == [
@@ -82,14 +82,14 @@ def test_strip_legacy_takes_the_old_keys_out():
     assert OLD_DOC == before
 
 
-def test_strip_legacy_takes_the_five_unread_items_out_even_when_their_shape_is_wrong():
+def test_strip_old_takes_the_five_unread_items_out_even_when_their_shape_is_wrong():
     keys = ["languages", "services", "checks", "ndf_policies", "instructions"]
     got, names = analysis_record.strip_legacy({"version": 1, **{k: "形の違う値" for k in keys}})
     assert (got, names) == ({"version": 1}, keys)
     assert contracts.schema_errors(got, check.SCHEMA) == []
 
 
-def test_strip_legacy_keeps_the_issue_store_that_cross_review_reads():
+def test_strip_old_keeps_the_issue_store_that_cross_review_reads():
     """cross-review の起票は `issues.primary` を読む（#3780）ので、解析の書き出しで消さない。"""
     doc = {"version": 1, "issues": {"primary": "github", "others": ["markdown"]}}
     got, names = analysis_record.strip_legacy(doc)
@@ -97,13 +97,13 @@ def test_strip_legacy_keeps_the_issue_store_that_cross_review_reads():
     assert contracts.schema_errors(got, check.SCHEMA) == []
 
 
-def test_strip_legacy_leaves_a_new_settings_as_it_is():
+def test_strip_old_leaves_a_new_settings_as_it_is():
     new = {"version": 1, "test": {"suites": []}, "ci": {}, "materials": {"unknown": "回答が無い"}, "analysis": {"written": {}}}
     got, names = analysis_record.strip_legacy(new)
     assert names == [] and got == new
 
 
-def test_strip_legacy_of_an_old_settings_without_written_and_required_checks_fits_the_schema():
+def test_strip_old_of_an_old_settings_without_written_and_required_checks_fits_the_schema():
     old = {
         "version": 1,
         "ci": {"provider": "github-actions", "workflows": []},
@@ -114,7 +114,7 @@ def test_strip_legacy_of_an_old_settings_without_written_and_required_checks_fit
     assert contracts.schema_errors(got, check.SCHEMA) == []
 
 
-def test_strip_legacy_leaves_an_analysis_that_is_not_an_object():
+def test_strip_old_leaves_an_analysis_that_is_not_an_object():
     got, names = analysis_record.strip_legacy({"version": 1, "analysis": "壊れた値"})
     assert got == {"version": 1, "analysis": "壊れた値"} and names == []
 

@@ -113,21 +113,6 @@ def self_place(environ: Mapping[str, str]) -> Place:
     return Place(None, None, None, base / RC_NAME, rcs, base / "self.lock", base / SELF_RECORD)
 
 
-def overlaps_state(place: Place, locations: list[Path]) -> bool:
-    """devbase でなければ、`ndf self` のファイルを置くディレクトリが、最初の起動が退避しうる保存先と重なるか。
-
-    環境変数とシンボリックリンクを解決した実際のパスで比べ、同じか、片方がもう片方の中にあれば重なりとする。
-    """
-    if place.devbase:
-        return False
-    own = place.rc_file.parent.resolve()
-    for location in locations:
-        other = location.resolve()
-        if own == other or own.is_relative_to(other) or other.is_relative_to(own):
-            return True
-    return False
-
-
 def _zsh_files(home: Path, environ: Mapping[str, str]) -> tuple[Path, ...]:
     return ((Path(environ["ZDOTDIR"]) if environ.get("ZDOTDIR") else home) / ".zshrc",)
 
@@ -225,7 +210,7 @@ def _body_diff(lines: list[str], claude: bool) -> int:
 BIN_SCRIPT = "bin-script"
 
 
-def _legacy_row(path: Path, kind: str) -> str | None:
+def _old_row(path: Path, kind: str) -> str | None:
     """`shipped` の種類（表の行のファイルの名前か `bin-script`）に当たる表 `entry-legacy` の行の id。"""
     name = path.name if kind == BIN_SCRIPT else kind
     found = [r["id"] for r in facts.rows(legacy.TABLE) if r["name"] == name and (kind != BIN_SCRIPT or r["where"] == "bin")]
@@ -245,7 +230,7 @@ def shipped_form(path: Path, kind: str) -> tuple[bool, int]:
         return False, 0
     if kind == RC_NAME:
         return _sh_form(text)
-    rid = _legacy_row(path, kind)
+    rid = _old_row(path, kind)
     if rid is None:
         return False, 0
     environ = os.environ

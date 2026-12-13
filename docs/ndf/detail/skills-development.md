@@ -11,6 +11,9 @@ covers:
   - "plugins/ndf/skills/logging-guidelines/**"
   - "plugins/ndf/skills/qa-security-scan/**"
   - "plugins/ndf/skills/ml-model-structure/**"
+  - "scripts/check-skill-repo-assumptions.py"
+  - "scripts/repo-assumptions-allow/**"
+  - "scripts/tests/test_check_skill_repo_assumptions.py"
 ---
 
 # 開発の手順と知識 詳細設計書
@@ -67,7 +70,7 @@ Skill どうしは、問いで受け持ちを分ける。「何を満たすか�
 | --- | --- |
 | 合う Skill が選ばれない | `description` のトリガ語を直す。`skill-stats` で呼ばれた回数を数えて材料にする |
 | 2 つの Skill が同じ語で起動する | トリガ語を一意にする。`scripts/check-skill-frontmatter.py` が NDF の中の重複を見つける |
-| 本文がリポジトリ固有の語を前提にする | `scripts/check-skill-repo-assumptions.py` が ai-plugins に固有の語を見つける |
+| 本文がリポジトリ固有の語を前提にする | `scripts/check-skill-repo-assumptions.py` が ai-plugins に固有の語を見つける。違反でない箇所は `scripts/repo-assumptions-allow/` に 1 件 1 ファイルで理由を添えて許す |
 | 頼みの受け入れ条件が曖昧 | `requirements-design` が、実装の前に確かめられる形へ直すよう求める |
 
 ## 決めたことと理由

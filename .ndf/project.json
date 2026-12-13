@@ -476,20 +476,7 @@
       "commit": "merge",
       "admin": false
     },
-    "verify": null,
-    "reviews": {
-      "impl": {
-        "checks": [],
-        "diff": "none"
-      },
-      "sprint": {
-        "checks": [
-          "cross-refactoring",
-          "cross-review"
-        ],
-        "diff": "unchecked"
-      }
-    }
+    "verify": null
   },
   "analysis": {
     "written": {
@@ -519,8 +506,8 @@
   },
   "budget": {
     "ci_jobs": 41,
-    "unused_deps": 4,
-    "replaceable": 25,
+    "unused_deps": 0,
+    "replaceable": 0,
     "dep_modules": {
       "markdown-it-py": "markdown_it",
       "python-dotenv": "dotenv",

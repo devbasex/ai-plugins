@@ -108,7 +108,7 @@ def test_generation_reads_the_registered_generation(tmp_path):
     assert reg.generation(tmp_path, "none") == ""
     # 世代を持たない旧い登録は、登録簿ごとに違う世代を持つ（同じ状態の保存先を共有しても記録が重ならない）
     legacy = reg.generation(tmp_path, "work2")
-    assert legacy == reg.legacy_generation(tmp_path, "work2") and reg.GEN_RE.fullmatch(legacy)
+    assert legacy == reg.derived_generation(tmp_path, "work2") and reg.GEN_RE.fullmatch(legacy)
     assert reg.load(tmp_path, "work2").generation == legacy
     _account(tmp_path / "other", "work2")
     assert reg.generation(tmp_path / "other", "work2") not in ("", "_", legacy)
@@ -474,7 +474,7 @@ def test_r1_1_relogin_interrupted_after_the_credentials_leaves_the_old_row_needi
     assert got.needs_relogin and got.generation == old_gen and got.email == "a@example.com"
 
 
-def test_r1_8_relogin_moves_a_legacy_config_to_backups(tmp_path):
+def test_r1_8_relogin_moves_a_old_config_to_backups(tmp_path):
     """旧形式の .config.json は登録し直しで backups/ へ移り、次の起動は新しい .claude.json を読む。"""
     from ndf.domains.relay import account_dir as ad
 
@@ -513,7 +513,7 @@ def test_r2_2_relogin_keeps_an_existing_backup_of_the_same_name(tmp_path):
     assert (backups / f"{reg.LEGACY_CONFIG_FILE}.7-1").read_text() == "now"
 
 
-def test_r3_2_relogin_moves_a_legacy_config_without_hard_links(tmp_path, monkeypatch):
+def test_r3_2_relogin_moves_a_old_config_without_hard_links(tmp_path, monkeypatch):
     """ハードリンク非対応のファイルシステムでも、既存のバックアップを残したまま旧形式の設定を退避して登録し直せる。"""
     store, again = _registered_then_staged(tmp_path)
     final = store / "work1"

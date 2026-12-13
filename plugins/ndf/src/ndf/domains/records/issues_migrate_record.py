@@ -260,10 +260,10 @@ def origin_holds(origin_dir: str, name: str) -> bool:
     if not name or "/" in name or name in (".", ".."):
         return False
     if not origin_dir:
-        return issue_docs.legacy_parts(f"{issue_docs.folder()}/{name}") is not None
+        return issue_docs.old_parts(f"{issue_docs.folder()}/{name}") is not None
     numbers = issue_docs.issue_dir_numbers(origin_dir)
     try:
-        legacy = issue_docs.legacy_doc_path(numbers, name)
+        legacy = issue_docs.old_doc_path(numbers, name)
     except ValueError:  # noqa: NDF401 ファイル: 番号の無いディレクトリの名前は移行の書く形でないとして拒む
         return False
     return issue_docs.migrated_path(legacy) == f"{issue_docs.folder()}/{origin_dir}/{name}"

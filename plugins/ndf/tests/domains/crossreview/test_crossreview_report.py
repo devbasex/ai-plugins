@@ -448,7 +448,7 @@ def test_rewound_pr_opens_threads_only_for_open_findings() -> None:
     assert again.resolved == [1001]
 
 
-def test_legacy_record_without_an_owner_is_not_reused_after_a_rewind() -> None:
+def test_old_record_without_an_owner_is_not_reused_after_a_rewind() -> None:
     """PR 3944 の r5-2: オーナー（report_pr）の無い旧形式の記録は、巻き直す前なら元の PR のものとして使い、巻き直した後なら
     コメントとスレッドの id を使わずに退避する。"""
     legacy = {**_state(), "report_comment": "https://github.com/o/r/pull/7#issuecomment-5", "threads": {"r1-1": {"comment": 1}}}

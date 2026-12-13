@@ -19,7 +19,7 @@ from ndf.adapters.github_limits import GitHubError
 from ndf.adapters.github_pulls import WHOLE_BLOB, account_id_of, whole_text
 
 # 迂回の可否（ruleset の `current_user_can_bypass`）の強さ。弱いほうを全体の値にする。`always`・`pull_requests_only` だけが
-# 本番の PR を越えられる（10 系の `release_case._BYPASS_ORDER` と同じ並び）
+# 本番の PR を越えられる
 BYPASS_ORDER = ("never", "exempt", "pull_requests_only", "always")
 # PR の規則の種類（`rules/branches/<branch>` の `type`）。承認の数とマージの方式の指定を持つ
 PULL_REQUEST_RULE = "pull_request"
@@ -34,7 +34,7 @@ INTEGRATION_ID = "integration_id"
 
 
 class RuleFacts(NamedTuple):
-    """本番ブランチの ruleset と従来のブランチ保護を重ねた事実（#3672 の I10。10 系の `release_case.RuleFacts` と同じ値）。
+    """本番ブランチの ruleset と従来のブランチ保護を重ねた事実（#3672 の I10）。
 
     `bypass` は当たった ruleset の `current_user_can_bypass`（どれか 1 つでも越えられない値なら、その値。ruleset が無ければ None）。
     `queue_merge_method` は merge queue の規則の `parameters.merge_method`（`MERGE`・`SQUASH`・`REBASE`）。

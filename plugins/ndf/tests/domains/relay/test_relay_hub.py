@@ -159,19 +159,6 @@ def test_spin_is_passed_to_tmux_even_when_unset(ctx):
     assert hub.spawn_env({"NDF_RELAY_SPIN": "30"}, ctx.state_dir, "t1", {})["NDF_RELAY_SPIN"] == "30"
 
 
-def test_old_ndf_wrapper_blocks_spawn_and_restart(ctx, tmp_path, hold_lock):
-    # 旧いバージョンのラッパーが動いていれば、新しいバージョンで起動しない（3341-2）
-    assert hub.submit(ctx, {"kind": "spawn", "name": "t1"}).ok
-    fd = hold_lock(tmp_path / "old" / "relay" / "20261113T1" / registry.LOCK_FILE)
-    try:
-        spawn = hub.submit(ctx, {"kind": "spawn", "name": "t2"})
-        restart = hub.submit(ctx, {"kind": "restart", "name": "t1"})
-    finally:
-        os.close(fd)
-    assert spawn.cause == restart.cause == "precondition"
-    assert "旧い NDF" in spawn.summary and ctx.tmux.has("t1")
-
-
 def test_stop_and_unknown_requests(ctx):
     assert hub.submit(ctx, {"kind": "spawn", "name": "t1"}).ok
     assert hub.submit(ctx, {"kind": "stop", "name": "t1"}).ok

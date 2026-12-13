@@ -20,20 +20,11 @@
     },
     "items": {
       "type": "array",
-      "description": "ndf delegate-run の項目の並び（状態の保存先の用意で退避した元と先だけ）",
+      "description": "ndf delegate-run の項目の並び（持たない）",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "properties": {
-          "retired_from": {
-            "type": "string",
-            "description": "退避した旧い状態の保存先"
-          },
-          "retired_to": {
-            "type": "string",
-            "description": "退避した先"
-          }
-        }
+        "properties": {}
       }
     }
   }

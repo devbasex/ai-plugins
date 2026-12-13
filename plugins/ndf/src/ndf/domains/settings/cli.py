@@ -45,7 +45,7 @@ class Target:
     text: str
     migrated: dict[str, Any]
     patch: list[dict[str, Any]]
-    legacy: int
+    old: int
 
 
 def _dump(data: Any) -> str:
@@ -70,7 +70,7 @@ def _targets(root: Path) -> list[Target]:
         text = path.read_text(encoding="utf-8")
         data = jsonfile.read_object(path)
         migrated, patch = renames.migrate(file, data)
-        out.append(Target(file, path, rel, text, migrated, patch, len(renames.legacy_keys(file, data))))
+        out.append(Target(file, path, rel, text, migrated, patch, len(renames.old_keys(file, data))))
     return out
 
 
@@ -98,7 +98,7 @@ def plan(root: Path) -> dict[str, Any]:
             "kind": "settings-file",
             "file": t.file,
             "path": t.rel,
-            "legacy_keys": t.legacy,
+            "old_keys": t.old,
             "patch": t.patch,
             "reindent": _dump(json.loads(t.text)) != t.text,
         }
@@ -114,7 +114,7 @@ def _schema_errors(targets: list[Target]) -> list[str]:
     errs: list[str] = []
     for t in targets:
         errs += [f"{t.rel}: {e}" for e in contracts.schema_errors(t.migrated, contracts.schema_path(f"{SCHEMA_DIR}/{t.file}"))]
-        errs += [f"{t.rel}: 旧いキー {k.old} と新しいキー {k.new} の両方がある" for k in renames.legacy_keys(t.file, t.migrated)]
+        errs += [f"{t.rel}: 旧いキー {k.old} と新しいキー {k.new} の両方がある" for k in renames.old_keys(t.file, t.migrated)]
     return errs
 
 

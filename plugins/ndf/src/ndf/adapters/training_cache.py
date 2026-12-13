@@ -213,7 +213,7 @@ def context(runtime: str, env: Mapping[str, str]) -> str:
 
 def cache_path() -> Path:
     """バックアップの保存先（状態の保存先の `training.json`）。"""
-    return identity.prepare_state_dir(identity.load()).path / CACHE_FILE
+    return identity.prepare_state_dir(identity.load()) / CACHE_FILE
 
 
 def _stamp(now: float) -> str:

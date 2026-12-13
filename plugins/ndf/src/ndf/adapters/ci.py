@@ -127,7 +127,7 @@ def latest(runs: Iterable[dict]) -> list[Check]:
     """同じ名前のチェックを最新の実行 1 件へ畳む（再実行で通ったチェックは通ったとして読む）。並びは名前の順。
 
     同じ名前に skipped でない実行があれば、skipped の実行は畳む対象から外す。本文の編集などの後の実行が
-    skipped を返しても、先の失敗を隠さない（#3594、10 系の #3445 と同じ規則）。
+    skipped を返しても、先の失敗を隠さない（#3594・#3445）。
     """
     rows = list(runs)
     ran = {text_of(r["name"]) for r in rows if not _run_skipped(r)}
