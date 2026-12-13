@@ -31,7 +31,7 @@
         },
         "--approve": {
           "type": "boolean",
-          "description": "承認を待つ Issue を承認して続きから進む"
+          "description": "承認を待つ Issue（Issue を省いて --release と添えれば版上げの PR）を承認して続きから進む。利用者が回答した後にだけ打つ"
         },
         "--reject": {
           "type": "string",

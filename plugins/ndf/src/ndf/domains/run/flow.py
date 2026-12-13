@@ -7,6 +7,7 @@
 解いた衝突の回数は `conflicts` へ数え、マージの順番（`order`）が読む。
 承認の工程は、回答が無ければ `Waiting` を上げ、記録を `waiting` にして止まる（何を承認するかと読む材料は記録の `approval`）。
 回答（`answer`）は記録の `approvals` に残し、承認なら次の工程へ、却下なら工程の `reject` の工程へ理由（記録の `feedback`）を持って戻る。
+工程が `Unapproved`（承認した先頭とマージする先頭が違う）を上げたら、工程の `approve` の承認の工程へ戻り、もう一度承認を求める（#5851）。
 """
 
 from __future__ import annotations
@@ -24,6 +25,8 @@ from typing import Any, Callable, Iterator, Optional
 from ndf import contracts
 from ndf.domains.run.outside import Conflict, Failed, Outside
 
+# 止まった結果の文で承認の打ち方を示すときに添える。会話の AI がうっかり承認を書かないため（#5851）
+ANSWER_HINT = "利用者が回答した後にだけ --approve（却下なら --reject <理由>）を添える"
 # 記録の状態と結果の items の result。PARTIAL は結果だけで使い、マージしたが満たしていない受け入れ条件が残り Issue を開いたまま残したもの
 DONE, STOPPED, RUNNING, WAITING, PARTIAL = "done", "stopped", "running", "waiting", "partial"
 Action = Callable[["Job", Mapping[str, Any], Optional[str]], None]
@@ -43,6 +46,10 @@ class Rejected(Exception):
     def __init__(self, reason: str):
         super().__init__(f"却下された: {reason}")
         self.reason = reason
+
+
+class Unapproved(Exception):
+    """承認した先頭と、これからマージする先頭が違う。工程の `approve` の承認の工程へ戻り、もう一度承認を求める。"""
 
 
 class NotWaiting(ValueError):
@@ -168,7 +175,7 @@ def drive(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
         _walk(job, workflow, actions)
     except Waiting as waiting:
         job.save(status=WAITING, reason=str(waiting), approval=waiting.approval)
-        job.say(f"止まった（{job.data['step']}）: {waiting}。--approve か --reject <理由> で続きから進む")
+        job.say(f"止まった（{job.data['step']}）: {waiting}。{ANSWER_HINT}と、同じコマンドで続きから進む")
     except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、止まるのはこの Issue だけにする
         _record_stop(job, exc)
 
@@ -195,6 +202,12 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
                 raise Failed(str(rejected)) from rejected
             job.say(f"{rejected} → {steps[step['reject']]['label']}")
             job.save(step=step["reject"], feedback=rejected.reason)
+            continue
+        except Unapproved as stale:
+            if "approve" not in step:
+                raise Failed(str(stale)) from stale
+            job.say(f"{stale} → {steps[step['approve']]['label']}")
+            job.save(step=step["approve"])
             continue
         except Failed as failed:
             kind = "conflict" if isinstance(failed, Conflict) and "conflict" in step else "repair"

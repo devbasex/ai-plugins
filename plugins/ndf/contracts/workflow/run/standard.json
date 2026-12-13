@@ -1,5 +1,5 @@
 {
-  "summary": "ndf run の工程の定義（標準の standard。hotfix・light・strict のどれにも当たらない変更）。項目の意味は prototype.json の summary と同じ。rules はモードで変わる書き方の決まりで、design と build の指示へ差し込む。approve は人の承認を待って止まる工程で、what は何を承認するか、reject は却下されたときに理由を持って戻る工程。verify はブランチ戦略の設定の検証ブランチ（branches.verify）へ cherry-pick の PR を出してマージし、デプロイを待つ工程で、本番へのマージの前に置く（設定が無ければ何もしない）。no_design_review は設計のレビューを省いた理由で、承認の材料に載せる",
+  "summary": "ndf run の工程の定義（標準の standard。hotfix・light・strict のどれにも当たらない変更）。項目の意味は prototype.json の summary と同じ。rules はモードで変わる書き方の決まりで、design と build の指示へ差し込む。approve は人の承認を待って止まる工程で、what は何を承認するか、reject は却下されたときに理由を持って戻る工程。verify はブランチ戦略の設定の検証ブランチ（branches.verify）へ cherry-pick の PR を出してマージし、デプロイを待つ工程で、本番へのマージの前に置く（設定が無ければ何もしない）。no_design_review は設計のレビューを省いた理由で、承認の材料に載せる。approve_merge は運用中のフェーズ（early・production）で本番ブランチへマージする前に人の承認を待つ工程で、検証ブランチの工程の後に置く。merge の approve は、承認した先頭とマージする先頭が違うときに戻り、もう一度承認を求める工程",
   "concurrency": 5,
   "tools": "Read,Edit,Write,Bash,Grep,Glob",
   "repairs": 3,
@@ -15,7 +15,8 @@
     {"id": "review", "label": "AI が差分をレビューする", "run": "review", "prompt": "review.md", "schema": "review.schema.json", "tools": "Read,Grep,Glob,Bash", "seconds": 1800, "rounds": 2, "must": ["critical", "major"], "repair": "fix"},
     {"id": "pr", "label": "PR を出す", "run": "pr"},
     {"id": "verify", "label": "検証ブランチへ出してデプロイを待つ", "run": "verify", "seconds": 5400, "interval": 30},
-    {"id": "merge", "label": "CI を待ってマージする", "run": "merge", "seconds": 5400, "interval": 30, "repair": "fix", "conflict": "resolve"},
+    {"id": "approve_merge", "label": "本番へのマージの承認を待つ", "run": "approve_merge", "what": "本番へのマージ"},
+    {"id": "merge", "label": "CI を待ってマージする", "run": "merge", "seconds": 5400, "interval": 30, "repair": "fix", "conflict": "resolve", "approve": "approve_merge"},
     {"id": "close", "label": "Issue を閉じて片付ける", "run": "wrap_up"}
   ],
   "repair": {

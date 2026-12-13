@@ -6,8 +6,10 @@
 始めに Issue ごとにモードを決め、その工程の定義で進める（初期開発のフェーズなら prototype、ほかは AI が hotfix・light・standard・strict から選ぶ）。
 途中で止まっても、同じコマンドをもう一度実行すれば続きから進む。
 AI が満たせなかった受け入れ条件を返すと、PR はマージしても Issue は閉じず、結果の `items` は `partial` で残りを `unmet` に出す（#5834）。
-承認の工程（standard・strict の設計の承認）では止まり、結果の `items` の `approval` に何を承認するかと読む材料を返す。
-`--approve`（却下なら `--reject <理由>`）を添えて実行し直すと、回答を記録に残して続きから進む。途中の進みは標準エラーに 1 行ずつ、結果は最後に結果 JSON で出す。
+承認の工程（standard・strict の設計の承認と、運用中のフェーズの本番へのマージの承認）では止まり、結果の `items` の `approval` に
+何を承認するかと読む材料を返す。利用者が回答した後にだけ `--approve`（却下なら `--reject <理由>`）を添えて実行し直すと、回答を記録に残して続きから進む。
+運用中のフェーズで `merge_base_branch` の版上げの PR は、マージの前に承認で止まり、材料を結果の `metrics.release.approval` に返す。
+利用者が承認した後にだけ、Issue の番号を省いた `--release <幅> --approve` で続きから進む（#5851）。途中の進みは標準エラーに 1 行ずつ、結果は最後に結果 JSON で出す。
 始めに毎回、マージ・クローズの後に残ったブランチ・worktree・退避先を片付ける（`ndf worktree sweep` と同じ。残して知らせるものは `warnings`）。
 `--report` は何も進めず、記録から Issue ごとの着手からマージまでの時間・工程ごとの時間・費用・直した回数と、手戻り率（マージした PR のうち原因の PR を書いたものの割合）を集計して出す（端末なら表）。
 """
@@ -46,7 +48,10 @@ def _parser() -> argparse.ArgumentParser:
         help="すべての Issue が終わったら、この幅でバージョンを上げて出す。Issue を省けばリリースだけを行う",
     )
     answer = p.add_mutually_exclusive_group()
-    answer.add_argument("--approve", action="store_true", help="承認を待つ Issue を承認して続きから進む")
+    answer.add_argument(
+        "--approve", action="store_true",
+        help="承認を待つ Issue（Issue を省いて --release と添えれば版上げの PR）を承認して続きから進む。利用者が回答した後にだけ打つ",
+    )  # fmt: skip
     answer.add_argument("--reject", metavar="理由", help="承認を待つ Issue を却下し、理由を渡して設計からやり直す")
     p.add_argument("--report", action="store_true", help="何も進めず、記録から Issue ごとの時間と費用を集計して出す。Issue を省けば全件")
     return p
@@ -101,10 +106,10 @@ def _item(job: flow.Job) -> dict[str, Any]:
     return {**stopped, "disk": data["disk"]} if "disk" in data else stopped
 
 
-def _release(level: str, main: Path, jobs: list[flow.Job]) -> dict[str, Any]:
+def _release(level: str, main: Path, jobs: list[flow.Job], approve: bool = False) -> dict[str, Any]:
     """バージョンを上げて出す。出した後は記録に残し、同じ Issue でもう一度実行しても 2 度出さない。"""
     rows = report.rows(places.prepare("ndf-run", main), flow.load(WORKFLOW)["lead_until"])
-    out = importlib.import_module("ndf.domains.run.release").release(level, main, rows)
+    out = importlib.import_module("ndf.domains.run.release").release(level, main, rows, approve)
     for job in jobs:
         job.save(released=True)
     return out
@@ -125,8 +130,8 @@ def main(argv: list[str]) -> int:
     if not args.issues and args.release is None:
         parser.error("Issue の番号か --release を渡す")
     answer = (True, None) if args.approve else (False, args.reject) if args.reject is not None else None
-    if answer is not None and not args.issues:
-        parser.error("--approve と --reject には Issue の番号を渡す")
+    if answer is not None and not args.issues and not (args.approve and args.release is not None):
+        parser.error("--reject には Issue の番号を、--approve には Issue の番号か --release を渡す")
     main_dir = places.main_dir(Path.cwd())
     notes = _sweep(main_dir)
     try:
@@ -138,7 +143,7 @@ def main(argv: list[str]) -> int:
     metrics: dict[str, Any] = {"done": len(items) - len(left), "stopped": len(left), "usd": round(sum(i["usd"] for i in items), 4)}
     if left:
         gaps = [{"kind": i["step"], "name": i["name"], "reason": i["reason"]} for i in left]
-        detail = f"{len(items)} 件のうち {len(left)} 件が止まった。理由を直して（承認待ちなら --approve か --reject <理由> を添えて）同じコマンドをもう一度実行すると続きから進む"
+        detail = f"{len(items)} 件のうち {len(left)} 件が止まった。理由を直して（承認待ちなら、{flow.ANSWER_HINT}）同じコマンドをもう一度実行すると続きから進む"
         return result.emit(result.stopped(TOOL, "incomplete", detail, items=items, metrics=metrics, gaps=gaps, warnings=notes))
     partial = sum(1 for i in items if i["result"] == flow.PARTIAL)
     metrics["partial"] = partial
@@ -147,8 +152,13 @@ def main(argv: list[str]) -> int:
         summary += f"（うち {partial} 件は満たしていない受け入れ条件が残り、Issue を開いたまま残した。残りは items の unmet）"
     if args.release is not None and (not jobs or not all(j.data.get("released") for j in jobs)):
         try:
-            metrics["release"] = _release(args.release, main_dir, jobs)
+            metrics["release"] = _release(args.release, main_dir, jobs, args.approve and not args.issues)
         except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、マージした Issue の結果を添えて止まる
+            if hasattr(exc, "approval"):  # 版上げの PR の承認を待つ（release.ApprovalWaiting）
+                metrics["release"] = {"approval": exc.approval}
+                detail = f"{exc}。利用者が承認した後にだけ --release {args.release} --approve（Issue の番号は省く）を添えてもう一度実行すると続きから進む"
+                gaps = [{"kind": "release", "name": exc.approval["pr"], "reason": str(exc)}]
+                return result.emit(result.stopped(TOOL, "incomplete", detail, items=items, metrics=metrics, gaps=gaps, warnings=notes))
             detail = f"{summary}が、リリースに失敗した: {exc}" if items else f"リリースに失敗した: {exc}"
             return result.emit(result.stopped(TOOL, "unknown", detail, items=items, metrics=metrics, warnings=notes))
     return result.emit(result.result(TOOL, result.OK, summary, items=items, metrics=metrics, warnings=notes))
