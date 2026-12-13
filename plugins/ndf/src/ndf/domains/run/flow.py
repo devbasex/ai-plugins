@@ -4,6 +4,7 @@
 工程の並び・直す工程・回数（直す失敗と衝突で別々）はデータ（`contracts/workflow/run/<名前>.json`）が持ち、ここは読んで進めるだけにする。
 次に行う工程は記録（`.ndf/run/<番号>.json` の `step`）に残すので、もう一度実行すると終わった工程を飛ばして続きから進む。
 工程（直す工程も）を行うたびに、始まりと終わりの時刻（UTC の ISO 8601）・通ったかを記録の `times` へ足し、直した回数を `repairs` へ数える（`ndf run --report` が集計する）。
+進めるプロセスの番号・開始時刻・ホスト名を記録の `pid`・`pid_start`・`host` に残し、`ndf run --status` が落ちたプロセスの記録を見分ける。
 解いた衝突の回数は `conflicts` へ数え、マージの順番（`order`）が読む。
 承認の工程は、回答が無ければ `Waiting` を上げ、記録を `waiting` にして止まる（何を承認するかと読む材料は記録の `approval`）。
 回答（`answer`）は記録の `approvals` に残し、承認なら次の工程へ、却下なら工程の `reject` の工程へ理由（記録の `feedback`）を持って戻る。
@@ -14,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import sys
 from contextlib import contextmanager
 from collections.abc import Mapping
@@ -23,6 +25,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator, Optional
 
 from ndf import contracts
+from ndf.domains.relay import account_registry
 from ndf.domains.run.outside import Conflict, Failed, Outside
 
 # 止まった結果の文で承認の打ち方を示すときに添える。会話の AI がうっかり承認を書かないため（#5851）
@@ -154,6 +157,8 @@ def run(job: Job, choose: Callable[[Job, Mapping[str, Any]], str], actions: Mapp
     if job.data.get("status") == DONE:
         job.say("は終わっている")
         return
+    # 別のプロセスが、落ちて進んでいない記録を見分ける（`ndf run --status`）。開始時刻で pid の使い回しと区別する
+    job.save(pid=os.getpid(), pid_start=account_registry.proc_start(os.getpid()), host=socket.gethostname())
     if "mode" not in job.data:
         step = load("mode")
         job.save(status=RUNNING, reason=None, step=step["id"])
