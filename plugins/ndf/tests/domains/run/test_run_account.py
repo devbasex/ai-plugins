@@ -7,15 +7,17 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from ndf.adapters import claude, launch_slot
 from ndf.contracts import facts
 from ndf.domains.relay import account_choice, plan_claude
 from ndf.domains.relay import account_registry as reg
-from ndf.domains.run import flow
+from ndf.domains.run import detach, flow
 from ndf.domains.run.outside import Failed, Outside
 from relay_children import put_usage, register
 
@@ -162,3 +164,78 @@ def test_どのアカウントも上限なら起動せず_最も早く戻る時�
         _review(tmp_path, Outside(tmp_path, "o/r", "Read"))
 
     assert "work1 が利用上限に当たり" in stop.value.reason and "分からない" not in stop.value.reason and _calls(fake) == []
+
+
+# `--detached` の始める前のログインの確かめ（#5903）: 登録簿があれば AI の起動で使うつもりのアカウントで確かめる
+
+
+def _service_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """常駐サービスと同じ環境: `CLAUDE_CONFIG_DIR` が無く、`~/.claude`（`<tmp>/claude` を指す）を見る。`~/.claude` を返す。"""
+    home = tmp_path / "home"
+    home.mkdir()
+    (tmp_path / "claude").mkdir(exist_ok=True)
+    (home / ".claude").symlink_to(tmp_path / "claude")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    return home / ".claude"
+
+
+def _auth_status(seen: list, logged_in: Path) -> object:
+    """偽の `claude auth status`: 見た設定のディレクトリを `seen` へ足し、`logged_in` の下のディレクトリだけログイン済みと回答する。"""
+
+    def run(cmd, env, **kw):
+        config = Path(env.get("CLAUDE_CONFIG_DIR") or Path(env["HOME"]) / ".claude")
+        seen.append(config)
+        ok = config.resolve().is_relative_to(logged_in.resolve())
+        return SimpleNamespace(stdout=json.dumps({"loggedIn": ok, "configDirectory": str(config)}), returncode=0)
+
+    return run
+
+
+def test_detached_のログインの確かめは_登録簿のアカウントで行い_既定のログインが無くても始める(
+    tmp_path: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = register(tmp_path, "work1")
+    _service_home(tmp_path, monkeypatch)
+    seen: list = []
+
+    got = detach.account_login_problem(dict(os.environ), tmp_path / "work", None, _auth_status(seen, store))
+
+    assert got is None and [p.resolve() for p in seen] == [(store / "work1").resolve()]
+
+
+def test_detached_のログインの確かめは_登録簿のどのアカウントも使えなければ理由を返して止まる(
+    tmp_path: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = register(tmp_path, "work1")
+    (store / "work1" / reg.ACCOUNT_FILE).write_text(
+        json.dumps({"name": "work1", "email": "work1@example.com", "needs_relogin": True, "generation": "g1"})
+    )
+    _service_home(tmp_path, monkeypatch)
+
+    got = detach.account_login_problem(dict(os.environ), tmp_path / "work", None, _auth_status([], store))
+
+    assert got is not None and detach.NO_ACCOUNT in got and "ログインしていない" in got
+
+
+def test_detached_のログインの確かめは_選んだアカウントがログインしていなければ名前を添えて止まる(
+    tmp_path: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    register(tmp_path, "work1")
+    _service_home(tmp_path, monkeypatch)
+
+    got = detach.account_login_problem(dict(os.environ), tmp_path / "work", None, _auth_status([], tmp_path / "nowhere"))
+
+    assert got is not None and "work1" in got and "ログインしていない" in got
+
+
+def test_detached_のログインの確かめは_登録簿が無ければ起動したときの環境で行う(
+    tmp_path: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home_claude = _service_home(tmp_path, monkeypatch)
+    seen: list = []
+
+    assert detach.account_login_problem(dict(os.environ), tmp_path / "work", None, _auth_status(seen, home_claude)) is None
+    assert seen == [home_claude]
+    stopped = detach.account_login_problem(dict(os.environ), tmp_path / "work", None, _auth_status([], tmp_path / "nowhere"))
+    assert stopped == detach.login_problem(dict(os.environ), _auth_status([], tmp_path / "nowhere"))

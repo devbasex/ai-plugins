@@ -149,7 +149,7 @@ def test_cli_detached_stops_before_any_issue_without_login(
     from ndf.domains.run import cli as run_cli
 
     monkeypatch.chdir(repo)
-    monkeypatch.setattr(run_cli.detach, "login_problem", lambda environ: "ログインしていない")
+    monkeypatch.setattr(run_cli.detach, "account_login_problem", lambda environ, cwd, wanted: "ログインしていない")
     monkeypatch.setattr(run_cli, "_sweep", lambda main: pytest.fail("ログインが無ければ始めない"))
     assert run_cli.main(["7", "--detached", str(repo / "mark.json")]) == exit_codes.code_of("precondition")
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
