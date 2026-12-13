@@ -324,20 +324,8 @@ def test_4795_a_design_gate_answer_by_human_lets_ndf_ci_merge_merge(monkeypatch,
 
 # --- #4795 の Task 7: 提示に結び付いたマージの照らし合わせと、マージの進め方（条件 5・7） ---------------------------------
 
-# キューの検査の定義を固定した SHA と、照らせる構成の規則の一覧（グループの方式 ALLGREEN・発行元を固定した必須のチェック・
-# `workflows` の規則）。キューの検査の定義は配るバージョンのテンプレートと同じ本文
-FLOW_SHA = "9" * 40
-QUEUE_RULES = [
-    {"type": "merge_queue", "parameters": {"merge_method": "MERGE", "grouping_strategy": "ALLGREEN"}},
-    {
-        "type": "required_status_checks",
-        "parameters": {"required_status_checks": [{"context": "ndf-release-config", "integration_id": 15368}]},
-    },
-    {
-        "type": "workflows",
-        "parameters": {"workflows": [{"path": ".github/workflows/ndf-release-queue-check.yml", "repository_id": 99, "sha": FLOW_SHA}]},
-    },
-]
+# merge queue のある本番ブランチの規則の一覧
+QUEUE_RULES = [{"type": "merge_queue", "parameters": {"merge_method": "MERGE", "grouping_strategy": "ALLGREEN"}}]
 
 
 def _queue_time(monkeypatch: pytest.MonkeyPatch, hub: merge_hub.MergeHub) -> None:
@@ -371,7 +359,6 @@ def _bound_hub(monkeypatch: pytest.MonkeyPatch, section: dict, queued: bool = Fa
     hub.pulls_of = {7: merge_hub.pull(queued=queued)}
     hub.files = {"main": (merge_hub.project_text(section), "c1")}
     hub.rules_of = {"main": QUEUE_RULES} if section["merge"]["method"] == "merge-queue" else {}
-    hub.workflow_files = {FLOW_SHA: _template()}
     # キューは最初の待ちの間に PR をマージする（ほかの振る舞いはテストが `on_sleep` を替えて作る）
     hub.on_sleep = lambda h: h.land_queue(7) if h.pulls_of[7].queued else None
     if queued:
@@ -380,13 +367,6 @@ def _bound_hub(monkeypatch: pytest.MonkeyPatch, section: dict, queued: bool = Fa
     for key, value in hub_args.items():
         setattr(hub, key, value)
     return hub
-
-
-def _template() -> str:
-    from ndf import identity
-    from ndf.core import merge_method
-
-    return (identity.ROOT / merge_method.QUEUE_TEMPLATE).read_text(encoding="utf-8")
 
 
 def _bound(hub: merge_hub.MergeHub, section: dict, value: str = "approved", reask: bool = False) -> list[str]:

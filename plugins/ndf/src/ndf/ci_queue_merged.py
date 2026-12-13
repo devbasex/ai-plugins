@@ -755,11 +755,10 @@ def _unknown_both(outputs: dict[str, Any], notes: list[str], why: str) -> None:
     notes.append(why)
 
 
-def merged_warnings(w: Any, merged_at: Optional[str], known: Known = Known()) -> Optional[tuple[dict[str, Any], list[str]]]:
+def merged_warnings(w: Any, merged_at: Optional[str], known: Known = Known()) -> tuple[dict[str, Any], list[str]]:
     """マージ済みの PR の突き合わせの結果 `outputs`（`config_drift` は `drift`・`unknown` のときだけ、`approval_revoked` は取り消しなら真、
     確かめられなければ `unknown`、`entry_unbound` はマージされた項目に承認の結び付けが無いとき真）と、`summary` の末尾に書く注意の文。
 
-    マージされた項目の追加の記録の経路が `self` でなければ（同じ承認で、キューの検査が照らせる構成で入れ直した）None（突き合わせない）。
     マージされた項目を記録から特定できなければ、設定と承認のどちらも `unknown`。コメントを読めなければ、承認の取り消しを載せず、その旨を
     注意に書く（この実行が結び付けを書けなかったと確かめていれば、`entry_unbound` と、承認の `unknown` を載せる）。"""
     outputs: dict[str, Any] = {}
@@ -778,9 +777,6 @@ def merged_warnings(w: Any, merged_at: Optional[str], known: Known = Known()) ->
     link = merged_link(merge_approval.queue_records_of(comments, w.viewer.account_id), w.bound.approval)
     if link is not None and link.entry is not None and not _merged_as_bound(w, link.entry.entry_at):
         link = None  # マージされた項目と GitHub の出来事で確かめられない（外れた後に別の項目が入った・読めない）
-    # 結び付けで対応を確かめた投入だけを、経路で突き合わせから外す（投入の記録だけでは、その投入がマージされた項目と言えない）
-    if link is not None and link.entry is not None and link.enqueue.route != merge_method.SELF:
-        return None
     if link is not None and link.entry is None:
         outputs["entry_unbound"] = True
         notes.append("マージされた項目に承認の結び付けが無い")
@@ -802,15 +798,10 @@ def merged_warnings(w: Any, merged_at: Optional[str], known: Known = Known()) ->
 
 
 def merged_result(w: Any, merged_at: Optional[str], detail: str, how: str = "merged", known: Known = Known()) -> dict:
-    """マージ済みの PR の結果。NDF だけで照らす経路（`w.route` が `SELF`）なら、`outputs.queue_check` と、設定・承認の突き合わせの警告を足す。
-
-    キューの検査の経路（`CHECKED`）と、マージされた項目をキューの検査が照らせる構成で入れた（追加の記録の経路が `self` でない）ときは
-    突き合わせず、これまでの結果のまま（`merged_warnings`）。`known` は読み済みの値（`Known`）。"""
+    """マージ済みの PR の結果に、`outputs.queue_check`（NDF だけで照らす経路 `self`）と、設定・承認の突き合わせの警告を足す。
+    `known` は読み済みの値（`Known`）。"""
     plain = result.result(TOOL, result.OK, detail, items=pr_items(w.pull.number, known.merge_sha), metrics={"merge": how})
-    found = merged_warnings(w, merged_at, known) if w.route == merge_method.SELF else None
-    if found is None:
-        return plain
-    outputs, notes = found
+    outputs, notes = merged_warnings(w, merged_at, known)
     return {
         **plain,
         "summary": plain["summary"] + (f"（{'・'.join(notes)}）" if notes else ""),

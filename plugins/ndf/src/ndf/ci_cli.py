@@ -20,7 +20,7 @@ import uuid
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-from ndf import ci_plan, ci_presented, ci_queue, ci_queue_check, ci_setup, ci_setup_apply, cli
+from ndf import ci_plan, ci_presented, ci_queue, cli
 from ndf.adapters import git
 from ndf.adapters import github as github_mod
 from ndf.adapters import github_merge
@@ -113,8 +113,6 @@ def _parser() -> argparse.ArgumentParser:
     w2.add_argument("--answer-record", required=True, help="ndf plan next --answer が書いた回答の記録")
     w2.add_argument("--presented", required=True, help="承認待ちのステップが書いた承認の対象のファイル")
     w2.set_defaults(run=_answer)
-    ci_queue_check.add_queue_check(sub, _hub)
-    ci_setup.add_queue_setup(sub, _hub, ci_setup_apply.apply)
     return p
 
 
@@ -835,7 +833,7 @@ def _send_merge(
     pull = got.pull
     expect_head = head if head is not None else pull.head_sha
     if plan.queue:
-        return ci_plan.queue_merge(args, hub, got, rejudge, expect_head, plan.route)
+        return ci_plan.queue_merge(args, hub, got, rejudge, expect_head)
     if plan.bound:
         return ci_plan.plain_merge(args, hub, got, rejudge, expect_head, plan)
     if plan.tip is not None:

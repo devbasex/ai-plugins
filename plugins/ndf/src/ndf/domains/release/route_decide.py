@@ -35,6 +35,10 @@ Route = branch_strategy.Route
 route_of = branch_strategy.route_of
 bundle_unsupported = branch_strategy.bundle_unsupported
 
+# まとめの PR（#5119）を merge queue へ入れない理由。先に並ぶ PR と合わせた版数を確かめていたキューの検査（組織のルールセットに
+# 置く `ndf ci queue-check`）は、利用者がいないので取り除いた（#5664）。組織のルールセットを持てないリポジトリでは、それまでも常に入れないと判定していた
+BUNDLE_QUEUE_REFUSAL = "まとめの PR は merge queue へ入れない（先に並ぶ PR と合わせた版数を確かめるキューの検査が無い。#5664）"
+
 
 class Landing(NamedTuple):
     """本番の PR のマージの主体（`ndf`・`human`）と方式（`direct`・`strict`・`merge-queue`）と履歴の作り方・管理者の迂回。"""
@@ -59,16 +63,16 @@ def bundle_pull_unsupported(strategy: Strategy) -> Optional[str]:
     """設定がまとめの PR（上げるユニットが無いまとめ。#5119）を作って入れる対象でなければ理由の文、対象なら None。
 
     `bundle_unsupported` の対象のうち、`merge.method` が `merge-queue` の設定だけである。まとめの PR が版数を変えないことは、
-    本番へそのまま進むコミットとその第 1 親で確かめないと、確かめの後に本番ブランチが進んだときに外れる。両方を固定できるのは
-    キューの検査（`ndf ci queue-check` がグループのコミットで確かめる）だけで、`strict`・`direct` のマージの API は本番ブランチの
-    先頭を固定できず、早送りは PR の HEAD を固定できない（PR 5197 の r1-4・r1-6・r1-7・r1-21）。"""
+    本番へそのまま進むコミットとその第 1 親で確かめないと、確かめの後に本番ブランチが進んだときに外れる。`strict`・`direct` の
+    マージの API は本番ブランチの先頭を固定できず、早送りは PR の HEAD を固定できない（PR 5197 の r1-4・r1-6・r1-7・r1-21）。
+    `merge-queue` でも、入れる前に `BUNDLE_QUEUE_REFUSAL` で止める（`land.Lander._gate`・`assembled_pulls.require_queue_takes_bundle`）。"""
     why = bundle_unsupported(strategy)
     if why is not None:
         return why
     if strategy.merge_method != QUEUE:
         return (
             f"merge.method が {strategy.merge_method} で、{QUEUE} でない（まとめの PR が版数を変えないことを、本番へ入るコミットで"
-            "確かめられるのはマージキューの検査だけ）。スプリントの PR を先にマージしてからまとめる"
+            "確かめられない）。スプリントの PR を先にマージしてからまとめる"
         )
     return None
 
@@ -77,9 +81,7 @@ def queue_commit_mismatch(strategy: Strategy, queue_method: Optional[str]) -> Op
     """`merge-queue` の設定で、キューのマージ方式 `queue_method`（規則の `merge_method`。`MERGE` など）が `merge.commit` と違えば、
     キューの方式（小文字）。同じ・読めない・`merge-queue` でなければ None。
 
-    キューは自分のマージ方式でマージするので、設定の履歴の作り方と違えば投入の前に止める。投入（`land.ruleset_mismatch`）と
-    組み立て（`assembled_pulls.require_queue_takes_bundle`）が同じ規則で照らし、組み立ての時に通った PR が投入で拒まれないようにする
-    （PR 5197 の r6-7）。"""
+    キューは自分のマージ方式でマージするので、設定の履歴の作り方と違えば投入の前に止める（投入の `land.ruleset_mismatch`。PR 5197 の r6-7）。"""
     if strategy.merge_method != QUEUE or not queue_method:
         return None
     got = queue_method.lower()

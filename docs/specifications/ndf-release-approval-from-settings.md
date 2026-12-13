@@ -35,12 +35,12 @@ ai-plugins 自身（`tag` の書式あり・`github_release: true`）の質問�
 | `src/ndf/core/release_approval.py` | 提示・回答の正本・起動の記録の行の形と、有効な最新の回答を決める規則 |
 | `src/ndf/core/merge_approval.py` | マージの承認の証跡（写しを含む）の書き込みと数え方、キューの結び付けと外す記録 |
 | `src/ndf/domains/release/trail.py`・`approval_decide.py`・`cli.py` | `release-steps present`・`answer`・`approval-check`・`merge` |
-| `src/ndf/ci_cli.py`・`ci_plan.py`・`ci_queue.py`・`core/merge_method.py` | `ndf ci merge` の照合・マージの送り方・キューの待ちと再投入、`ndf ci queue-check` |
+| `src/ndf/ci_cli.py`・`ci_plan.py`・`ci_queue.py`・`core/merge_method.py` | `ndf ci merge` の照合・マージの送り方・キューの待ちと再投入 |
 | `src/ndf/domains/release/dispatch.py`・`dispatch_decide.py`・`done_read.py` | `release-steps dispatch-merge`（CD の workflow の起動と待ち）と後処理の完了の記録の読み取り |
 | `src/ndf/domains/release/land.py` | CD の workflow の中の `release-steps merge` |
 | `src/ndf/adapters/github_actions.py`・`github_queue.py`・`github_rules.py` | workflow の起動と実行の読み取り、キューへの追加と外す変更、規則の一覧の読み取り |
 | `src/ndf/progress/carry.py`・`progress/gate/carrying.py` | 会話で受けた設計 PR の回答の控えと、流し直した承認ゲートでの引き継ぎ |
-| `skills/release/assets/workflows/ndf-release.yml`・`ndf-release-queue-check.yml`、`.github/workflows/ndf-release-reusable.yml` | CD の workflow のテンプレート、merge queue の検査のテンプレート、共通の workflow |
+| `skills/release/assets/workflows/ndf-release.yml`、`.github/workflows/ndf-release-reusable.yml` | CD の workflow のテンプレート、共通の workflow |
 
 ```mermaid
 graph TD
@@ -282,7 +282,7 @@ ndf ci merge --repo <R> --pr <N> --approved-head <提示した HEAD> --approved-
 | `direct` | 本番のブランチに merge queue が無い | `--method` の方式でマージ | 送る直前に保護を確かめて送る（承認に結び付いた通常のマージ）。規則が最新化を求めれば `refused` |
 | `strict`（規則がある） | 最新のマージが求められ、head が本番の HEAD を含む（比較の GET 1 回） | `--method` の方式でマージ | 送る直前に保護と本番の先頭を確かめて送る（承認に結び付いた通常のマージ） |
 | `strict`（規則が無い） | head が本番の HEAD を含む | 早送り（`merge_method.fast_forward`。提示が固定した本番のブランチを、照合した HEAD から進んでいないときだけ動かす） | 同じ |
-| `merge-queue` | merge queue があり、キューの方式が `merge.commit` と同じ | REST のマージを送らず、キューへの追加（`enqueuePullRequest`）だけを送る（`github_queue.enqueue_only`） | 下の「照らせる構成」ならキューの検査でも照らし、でなければ NDF だけで照らす経路で入れる（[ndf-ci-merge-queue-self-check.md](ndf-ci-merge-queue-self-check.md)） |
+| `merge-queue` | merge queue があり、キューの方式が `merge.commit` と同じ | REST のマージを送らず、キューへの追加（`enqueuePullRequest`）だけを送る（`github_queue.enqueue_only`） | NDF だけで照らす経路で入れる（[ndf-ci-merge-queue-self-check.md](ndf-ci-merge-queue-self-check.md)） |
 
 **承認に結び付いた通常のマージ**（`--presentation`・`--approval`・`--approved-config` がそろった `direct` と規則のある `strict`）の、送る前に確かめる条件、事前に防げない変更、マージの後に `outputs` で返す差分（`base_drift`・`config_drift`・`approval_revoked`・`stale_base`）と判定できない項目、PR の記録と再実行、利用先の workflow の実行の増分は、[ndf-release-approval-plain-merge.md](ndf-release-approval-plain-merge.md) が正である（ https://github.com/devbasex/ai-plugins/issues/4990 ）。**防げるのは送る直前の照会までで、その後の変更は防げない。** `--approved-config` だけの呼び出しは、この 2 つでは `refused` になる。
 
@@ -295,20 +295,7 @@ ndf ci merge --repo <R> --pr <N> --approved-head <提示した HEAD> --approved-
 - 照合を通した後（追加したとき、または既にキューにあったとき）に、結び付けのコメント（`ndf:merge-queue-entry`）を 1 件書く。中身は `--approval`・`--presentation`・`--approved-config` と、GitHub が受理した追加の応答の `enqueuedAt` である。項目が結び付いた承認は、今の項目の追加時刻を持つ最も新しい結び付けが指す承認とする。新しい承認が記録されただけでは、古い承認で入った項目を残す理由にならない
 - 自分が結び付けた項目が消えて PR が未マージのとき、結果の記録が `removed` で実際に外れた項目の追加時刻が自分の項目と同じで、根拠の回答が自分と別なら、ほかのコマンドが外したとみなし、自分の承認が今も有効なときだけ 1 回入れ直す
 
-**照らせる構成**（`merge_method.queue_checkable`）: キューでマージを確定するのは必須のチェックなので、最後の読み取りからキューの完了までの間に設定が変わっても止められるよう、キューの検査で設定のバージョンと承認を照らせる構成かを、次の 3 つを規則の一覧から確かめて判定する。3 つがそろえばキューの検査で照らす経路（`outputs.queue_check` が `checked`）で入れる。1 つでも満たさないか確かめられなければ、止まらずに NDF だけで照らす経路（`self`）で入れる。その経路と、構成を整える `ndf ci queue-setup` は [ndf-ci-merge-queue-self-check.md](ndf-ci-merge-queue-self-check.md) が正である。
-
-1. merge queue の `grouping_strategy` が `ALLGREEN`。`HEADGREEN` ではグループの末尾の検査だけで先の PR もマージされる
-2. 必須のチェック `ndf-release-config` の `integration_id` が GitHub Actions のアプリ（github.com では `15368`、GHES は `GET /apps/github-actions` で読む）。名前だけでは別の連携の成功でも満たされる
-3. `workflows` の規則が、テンプレート（`ndf-release-queue-check.yml`）の置き場とコミットの SHA を固定し、その SHA のファイルが配った版と同じ起動の条件（`pull_request` と `merge_group`）・ジョブ名・`ndf ci queue-check` の手順を持つ。グループのコミットの定義で動くと、先に並んだ PR が検査を書き換えられるためである
-
-`ndf ci queue-check`（`merge_group` のときだけ照らす。`pull_request` では NDF を導入せずに成功で終える）は、グループのブランチ名（`gh-readonly-queue/<マージ先>/pr-<番号>-<HEAD>`）から PR を特定し、項目の承認を次の順で決める。
-
-1. 今の項目の追加時刻を持つ結び付けのコメントがあれば、最も新しいものが指す承認
-2. 無く、追加時刻より前の上限（`binding_seconds`。120 秒）以内に有効な追加の記録があれば、結び付けが現れるまで読み直して待つ
-3. 1 も 2 も当たらず、最新の提示が `ndf_ci_merge` を固定していれば失敗
-4. それ以外は照らさない経路の項目として通す
-
-決まった承認について、今の有効な承認と同じ回答か、グループのブランチ名のマージ先が提示のマージ先と同じか、グループのコミットと `merge_group.base_sha` の `.ndf/project.json` の oid が承認した組み合わせと同じかを確かめ、どれか違えば失敗で終える。この構成では、キューへ追加した後の却下もマージの前に効く。
+キューの中の検査（`ndf ci queue-check`）で照らす経路と、その構成を整える `ndf ci queue-setup` は、組織のルールセット（GitHub の Enterprise プラン）を前提にし、利用者がいないので取り除いた（#5664。経緯は [ndf-ci-merge-queue-self-check.md](ndf-ci-merge-queue-self-check.md) の「取り除いた機能」）。
 
 ### CD の workflow の判定
 
@@ -440,7 +427,7 @@ PR のコメントのマーカー（`<!-- ndf:… -->`）:
 | GitHub GraphQL | `read_pair`（マージ先と HEAD の設定・既定のブランチ・キューの状態・従来の保護の最新化の要否）、`enqueuePullRequest`・`dequeuePullRequest`、PR のタイムライン（古い形の記録だけ） |
 | GitHub REST | 規則の一覧、比較、PR のコメント、workflow の起動・実行の一覧と詳細・成果物・ジョブ・check run の注記、`GET /apps/github-actions`（GHES） |
 | GitHub の公開の稼働状況（`https://www.githubstatus.com/api/v2/components.json`） | 載るまでの上限の後と、キューの再投入の前。github.com の宛先のときだけ読み、読めなければ障害の情報が無いとみなす |
-| GitHub Actions | CD の workflow（テンプレート `ndf-release.yml` と共通の `ndf-release-reusable.yml`）、キューの検査（`ndf-release-queue-check.yml`） |
+| GitHub Actions | CD の workflow（テンプレート `ndf-release.yml` と共通の `ndf-release-reusable.yml`） |
 
 ## エラー処理
 
@@ -462,7 +449,6 @@ PR のコメントのマーカー（`<!-- ndf:… -->`）:
 - **会話の AI が本番へのマージを起動できる経路（C2: 認証・認可を変える操作）**: `--by user` は呼び出し側の申告で、`answer` は利用者が実際に回答したかを確かめられない。これを止めるのは手順書の「利用者が会話で回答した後にだけ打つ」だけである。工程の承認ゲートの `--by human` と同じ確かめ方で、弱くも強くもない。設計承認ゲートでこの経路を受け入れた。受け入れない利用先は `approval.via: review` か `merge.actor: human` を使い、写しを作らない
 - 権限の無い人の書き込みは、数える証跡の条件（token と同じアカウント・編集されていない）で防ぐ
 - `workflow_dispatch` の入力は書き込み権限を持つ人なら任意の文字列で送れるので、`run:` の中へ式で展開しない
-- キューの検査の定義は、ルールセットの `workflows` の規則で固定した SHA で動かす。規則を変えられるのはルールセットを編集できる管理者だけで、管理者の操作は承認者が確かめた範囲の外として扱わない
 - この設計が保証しないこと: 承認に結び付いた通常のマージで、最後の照会からマージの確定までの変更（[ndf-release-approval-plain-merge.md](ndf-release-approval-plain-merge.md) の「事前に防げない変更」）。照らせる構成でないキューで、外す側か追加する側の読み直しより先にキューがマージを終えた後の却下は効かない。NDF だけで照らす経路で止められない場合（R1〜R4）とマージ後の知らせ方は [ndf-ci-merge-queue-self-check.md](ndf-ci-merge-queue-self-check.md) にある
 - 会話の回答の原文と実在のアカウントの login・ID は PR のコメントに書かない
 
@@ -470,7 +456,7 @@ PR のコメントのマーカー（`<!-- ndf:… -->`）:
 
 - **従来のテンプレートからの移行**: コピー済みの CD の workflow には `approval` の入力が無い。`merge_on: dispatch` へ移るときは、(1) テンプレートで置き換え（`approval`・`dispatch` の入力・`run-name`・呼び出すジョブの `actions: read`）、`uses:` の参照を承認ごとの `concurrency` を持つ NDF のタグへ上げる、(2) `.ndf/project.json` に `merge_on: dispatch` を書く、の順に行う。逆にすると (1) までの間 `dispatch-merge` が拒まれる
 - **ai-plugins の `merge_on`**: ai-plugins の設定には `merge_on` をまだ書いていない。リリースの前の NDF の設定のスキーマは `merge_on` を知らず、読んだ時点で止まるためである。書き足すのは https://github.com/devbasex/ai-plugins/issues/4914 で行う。それまでの ai-plugins の版上げ PR は、主体が `workflow_dispatch` で `next` を返さない（従来どおり）
-- **merge queue を使う利用先**: 構成を整えなくても、`ndf ci merge` は NDF だけで照らす経路でキューへ入れる。キューの検査でも照らすには、`ndf ci queue-setup` で、グループの方式を `ALLGREEN` にし、組織のルールセットの `workflows` の規則で固定先のテンプレートの SHA を固定し、必須のチェック `ndf-release-config` の発行元を GitHub Actions にする（[ndf-ci-merge-queue-self-check.md](ndf-ci-merge-queue-self-check.md)）。merge queue を使わない利用先には workflow を持ち込まない
+- **merge queue を使う利用先**: `ndf ci merge` は NDF だけで照らす経路でキューへ入れる（[ndf-ci-merge-queue-self-check.md](ndf-ci-merge-queue-self-check.md)）。merge queue を使わない利用先には workflow を持ち込まない
 - **未確認のまま残ること**:
   - ルールセットの `workflows` の規則が固定した SHA で `merge_group` の検査を動かすこと、個人のアカウントのリポジトリで使えること、この規則だけでキューのマージを止められるか（止められるなら必須のチェックと `pull_request` の起動は要らない）は、公式の文書でしか確かめていない。検証用のリポジトリでの確認は行っていない
   - 人の取り消し・ジョブの時間の上限・ランナーの停止で GitHub が付ける注記の文言は公開の契約ではなく、実物を確かめていない。どの形にも合わない注記は人が止めた場合と同じに扱うので、人が止めたマージを起動し直すことはない
@@ -485,12 +471,12 @@ PR のコメントのマーカー（`<!-- ndf:… -->`）:
 - 提示し直し・却下・設定の変更・主体の変更・書き手の違い・マージ先の変更の後に、`ndf ci merge` と CD の判定が古い承認を数えないこと。同じ `--after` の承認と却下が 3 つの順で重なっても、最後は却下が有効になること
 - 承認を却下へ変えた後の古い `ndf ci merge` と、提示の後に届け先が手動だけに変わった古いコマンドが `approval_stale` で止まり、キューにあれば外し、新しい承認でキューに入った項目は残すこと
 - `merge.method` ごとに、GitHub の規則と食い違えばマージを送らずに止まり、`merge-queue` では通常のマージを 1 回も送らないこと。承認に結び付いた `direct` と規則がある `strict` の観点は [ndf-release-approval-plain-merge.md](ndf-release-approval-plain-merge.md) にある
-- キューで待つ間に設定が変わると外れて `approval_stale` になり、期限で外して `--requeue` を返し、再投入の上限を超えないこと。`ndf ci queue-check` が結び付けの記録で照らし、照らす経路の記録を確かめられない項目を失敗にすること
+- キューで待つ間に設定が変わると外れて `approval_stale` になり、期限で外して `--requeue` を返し、再投入の上限を超えないこと
 - `dispatch-merge` が同じ承認で起動を重ねず、後処理の完了の記録だけで `done` を返し、起動の記録・上限・確定・再開・待ち・取り消しの各表のとおりに返すこと
 - 古い形の提示への承認が、標準の古い資料で設定が変わっていなければ引き継がれ、`tag`・届け先・マージを許す規則のどれかが変わると問い直しになること
 - 設計 PR で、`approval_stale` の後に控えを書いて `routes.retry` を打つと、6 つの値がそろえば問い直さずに回答が記録されること。そろわなければ出し直すこと
 - 手順書の場合分け（受け入れ条件 10）は、`.md` の文言を固定するテストを書かず、レビューで確かめた
-- 主なテストは `plugins/ndf/tests/` の `domains/release/test_release_forms.py`・`test_release_materials.py`・`test_trail.py`・`test_trail_legacy.py`・`test_dispatch.py`、`domains/records/test_reading_docs.py`、`adapters/test_ci_cli_target.py`・`test_ci_cli_target_queue_wait.py`・`test_ci_cli_target_changed.py`・`test_ci_cli_queue_check.py`、`skills/test_release_workflows.py`、`progress/test_gate_answering.py`・`test_run.py`
+- 主なテストは `plugins/ndf/tests/` の `domains/release/test_release_forms.py`・`test_release_materials.py`・`test_trail.py`・`test_trail_legacy.py`・`test_dispatch.py`、`domains/records/test_reading_docs.py`、`adapters/test_ci_cli_target.py`・`test_ci_cli_target_queue_wait.py`・`test_ci_cli_target_changed.py`、`skills/test_release_workflows.py`、`progress/test_gate_answering.py`・`test_run.py`
 
 ## 関連リンク
 

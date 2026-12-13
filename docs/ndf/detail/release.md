@@ -8,6 +8,8 @@ covers:
   - "plugins/ndf/skills/deploy/**"
   - "plugins/ndf/skills/cherry-pick-pr/**"
   - "plugins/ndf/tests/domains/release/**"
+  - "plugins/ndf/tests/core/test_release_config*.py"
+  - "plugins/ndf/tests/skills/test_release_workflows.py"
   - ".ndf/release.json"
   - "scripts/benchmark-repos.json"
   - "scripts/check-benchmark-repos.py"
@@ -102,6 +104,7 @@ ai-plugins は `report` に、ベンチマークのリポジトリ（[開発指�
 | Claude Code と Codex の定義のバージョンが食い違う | タグを作らずに止まる |
 | 本文の変更点とコミットの値が違う・PR が見つからない | そのコミットの公開だけを止める。前のコミットで作ったものは残り、もう一度実行すると残りを作る |
 | 前のバージョンの後に PR が無い | バージョンを作らない（`not_applicable`） |
+| 上げるバージョンが無く、まだマージしていないスプリントの PR だけをまとめて入れる PR（まとめの PR）になる | PR を作らずに止まり、スプリントの PR を先にマージするよう伝える。まとめの PR が版数を変えないことは、本番へ進むコミットで確かめないと外れる。`direct`・`strict` はそのコミットを固定できず、merge queue でも先に並ぶ PR と合わせた版数を確かめる検査を置けない（キューの検査は組織のルールセットが前提で持たない。[テスト・CI・マージ](ci.md#マージ)）。作ってから断ると承認の手間が無駄になるので、組み立ての時に止める |
 | 設定が無い・形が違う・扱わない形 | `precondition` で止まる |
 | GitHub の書き込みの制限 | `infra_wait` で止まり、待つ秒を返す |
 

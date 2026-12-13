@@ -1,4 +1,4 @@
-"""マージキューと参照の書き込み、キューの検査の構成を確かめる読み取り（`ndf.adapters.github.GitHub` から分けた。#4795）。
+"""マージキューと参照の書き込み（`ndf.adapters.github.GitHub` から分けた。#4795）。
 
 - `dequeue`: 外す前の照会で、マージ済み・キューに無い・項目が入れ替わったを見分け、外した結果（`github_merge.Dequeued`）を返す。
   外す変更が失敗したら照会を 1 回だけ打ち直し、その間にキューがマージを終えていれば `merged` を返す
@@ -6,9 +6,8 @@
 - `enqueue`・`put_in_queue`: キューへの追加と、その送信
 - `send_guarded`・`send_guard`: マージ先を決めた書き込み（`merge_onto` の REST のマージとキューへの追加）の送信。書き込みの
   順番を取った後・送る直前に PR を照らし、結果の分からない失敗は今の状態（`merged_onto`・`queued_onto`）を確かめてから送り直す
-- `actions_app_id`・`rule_workflow_text`: キューの検査を照らせる構成か（`merge_method.queue_checkable`）を決める読み取り
 - `contents_text`: ある時点のファイルの本文を内容の API で読む（版数の確かめと Latest の書式の解決が共有する）
-- `entries_selection`・`read_page`: merge queue の項目を 1 ページ読む選択と、読み切れたかの解釈（版上げの衝突の確かめとキューの検査が共有する）
+- `entries_selection`・`read_page`: merge queue の項目を 1 ページ読む選択と、読み切れたかの解釈（版上げの衝突の確かめが使う）
 - `merged_basis`・`pre_merge_commit`・`config_oid_at`: マージ済みの PR を適用する前のマージ先のコミット（PR のマージ先・マージの時刻と
   同じ照会で読む。#4990）と、そのコミットの設定のバージョンの読み取り（マージ後の突き合わせ。#5099）
 
@@ -67,8 +66,7 @@ class GitHub(Protocol):
     ) -> Optional[MergeOutcome]: ...
 
 
-# merge queue の entries の 1 ページの件数（GitHub の上限）。版上げの衝突の確かめ（`merge_queue.heads`）とキューの検査
-# （`release_config.read_queue_group`）が同じ規則で読む（PR 5197 の r5-9）
+# merge queue の entries の 1 ページの件数（GitHub の上限）。版上げの衝突の確かめ（`merge_queue.heads`）が読む
 QUEUE_ENTRIES_PER_PAGE = 100
 
 
@@ -92,9 +90,8 @@ def read_page(entries: Any) -> tuple[list[dict], Optional[str]]:
     return nodes, after
 
 
-# github.com の API のホスト名と、そこでの GitHub Actions のアプリの ID（GitHub Enterprise Server では `GET /apps/github-actions` で読む）
+# github.com の API のホスト名
 GITHUB_COM_API = "api.github.com"
-GITHUB_COM_ACTIONS_APP = 15368
 
 
 # 権限の不足を表す GraphQL の誤りの種類と、一時的な失敗を表す GraphQL の誤りの文（小文字で比べる）
@@ -483,18 +480,6 @@ def on_github_com(base_url: Any) -> bool:
     return urlsplit(str(base_url)).hostname == GITHUB_COM_API
 
 
-def actions_app_id(hub: GitHub) -> Optional[int]:
-    """GitHub Actions のアプリの ID（github.com は定数、Enterprise Server は `GET /apps/github-actions`）。読めなければ None。"""
-    if on_github_com(hub.api.config.base_url):
-        return GITHUB_COM_ACTIONS_APP
-    try:
-        got = hub.rest("GET", "/apps/github-actions")
-    except GitHubError:  # noqa: NDF401 ネットワーク: 読めなければ照らせない構成として呼び手が止める
-        return None
-    found = got.get("id") if isinstance(got, dict) else None
-    return found if isinstance(found, int) else None
-
-
 def contents_text(hub: GitHub, repo: str, path: str, ref: str) -> Optional[str]:
     """リポジトリ `repo` の `ref`（ブランチ・タグ・SHA）の時点の `path` のファイルの本文（GitHub の内容の API）。
 
@@ -509,69 +494,6 @@ def contents_text(hub: GitHub, repo: str, path: str, ref: str) -> Optional[str]:
     if not isinstance(got, dict) or got.get("encoding") != "base64":
         return None
     return base64.b64decode(text_of(got.get("content"))).decode("utf-8", errors="replace")
-
-
-# 注釈付きのタグをたどる回数の上限（タグを指すタグの連なり。git は連なりを許すが、リリースタグはタグのオブジェクト 1 つで足りる）
-_TAG_DEPTH = 4
-
-
-def rule_workflow_text(hub: GitHub, repository_id: int, path: str, sha: str) -> Optional[str]:
-    """規則の `workflows` の 1 件が指すリポジトリ（ID）の、SHA `sha` の `path` のファイルの本文。読めなければ None。"""
-    try:
-        repo = hub.rest("GET", f"/repositories/{int(repository_id)}")
-    except GitHubError:  # noqa: NDF401 ネットワーク: 読めなければ照らせない構成として呼び手が止める
-        return None
-    name = text_of(repo.get("full_name")) if isinstance(repo, dict) else ""
-    return repo_file_text(hub, name, path, sha) if name else None
-
-
-def tag_commit(hub: GitHub, repo: str, tag: str) -> Optional[str]:
-    """リポジトリ `repo` のタグ `tag` が指すコミットの SHA。注釈付きのタグはタグのオブジェクトをたどる。解決できなければ None。
-
-    呼び手は、タグの名前でなくこの SHA でソースを読む。名前で読み直すと、確かめた後にタグが付け替えられたとき別のコミットを読む。"""
-    try:
-        got = hub.rest("GET", f"/repos/{repo}/git/ref/tags/{quote(tag)}")
-        for _ in range(_TAG_DEPTH):
-            target = got.get("object") if isinstance(got, dict) else None
-            kind, sha = (text_of(target.get("type")), text_of(target.get("sha"))) if isinstance(target, dict) else ("", "")
-            if kind == "commit" and sha:
-                return sha
-            if kind != "tag" or not sha:
-                return None
-            got = hub.rest("GET", f"/repos/{repo}/git/tags/{sha}")
-    except GitHubError:  # noqa: NDF401 ネットワーク: 解決できないタグは確かめられないとして呼び手が止める
-        return None
-    return None
-
-
-def repo_file_text(hub: GitHub, repo: str, path: str, ref: Optional[str] = None) -> Optional[str]:
-    """リポジトリ `repo` の `path` のファイルの本文（`ref` があればその ref のもの、無ければ既定ブランチのもの）。無い・読めなければ None。"""
-    try:
-        got = hub.rest("GET", f"/repos/{repo}/contents/{quote(path)}", params={"ref": ref} if ref is not None else None)
-    except GitHubError:  # noqa: NDF401 ネットワーク: 読めなければ無いものとして呼び手が止める
-        return None
-    content = got.get("content") if isinstance(got, dict) else None
-    if not isinstance(content, str):
-        return None
-    try:
-        return base64.b64decode(content).decode("utf-8")
-    except (ValueError, UnicodeDecodeError):  # noqa: NDF401 ファイル: 読めない本文は無いものとして呼び手が止める
-        return None
-
-
-def repo_listing(hub: GitHub, repo: str, path: str) -> list[str]:
-    """リポジトリ `repo` の既定ブランチのディレクトリ `path` にあるファイルのパス。ディレクトリが無ければ空（404）。"""
-    try:
-        got = hub.rest("GET", f"/repos/{repo}/contents/{quote(path)}")
-    except GitHubError as exc:
-        if exc.status == 404:
-            return []
-        raise
-    return (
-        [f["path"] for f in got if isinstance(f, dict) and f.get("type") == "file" and isinstance(f.get("path"), str)]
-        if isinstance(got, list)
-        else []
-    )
 
 
 # 変更ファイルの全体の上限（GitHub の仕様の値。1 ページの件数は `PER_PAGE`）
@@ -889,7 +811,7 @@ def config_oid_at(hub: GitHub, base_ref: str, path: str, sha: str) -> Optional[s
     return oid if isinstance(oid, str) and oid else None
 
 
-# PR がマージキューから外れた出来事（#5099）。キューでマージされると理由 `merged` の出来事が残り、利用者・NDF・キューの検査が外すと別の理由で
+# PR がマージキューから外れた出来事（#5099）。キューでマージされると理由 `merged` の出来事が残り、利用者・NDF・キューのチェックが外すと別の理由で
 # 残る（GitHub の実データで確かめた）。新しい順に 100 件まで読む（マージされた項目の追加時刻より後の出来事だけを使うので、古い出来事は要らない）
 _REMOVALS_PAGE = 100
 REMOVALS_QUERY = (

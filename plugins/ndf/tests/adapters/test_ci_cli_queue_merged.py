@@ -14,7 +14,7 @@ from ndf.adapters.github import GitHubError
 
 import merge_hub
 
-from .test_ci_cli_queue_self import _rules_without, _setup, _waiting
+from .test_ci_cli_queue_self import _setup, _waiting
 from .test_ci_cli_target import QUEUE_RULES, _bound, _bound_hub, _merge_cmd, _section, trail_publisher
 from .test_ci_cli_target import _run as _run_cli
 
@@ -26,8 +26,8 @@ MERGED_AT_OLD = "2026-11-29T00:00:00Z"
 
 
 def _self_rules(*, method: str = "MERGE") -> list[dict]:
-    """必須のチェックを欠いた（キューの検査が照らせない）規則。キューの方式は `method`。"""
-    return _rules_without(lambda r: (r[1]["parameters"].update(required_status_checks=[]), r[0]["parameters"].update(merge_method=method)))
+    """merge queue の規則。キューの方式は `method`。"""
+    return [{"type": "merge_queue", "parameters": {"merge_method": method, "grouping_strategy": "ALLGREEN"}}]
 
 
 def _self_hub(monkeypatch: pytest.MonkeyPatch, method: str = "merge", **hub_args: object) -> tuple[merge_hub.MergeHub, list[str], dict]:
@@ -210,15 +210,6 @@ def test_5099_an_already_merged_pull_without_a_self_record_returns_the_plain_ok(
     hub.land_queue(7)
     found = _run_cli(_cmd(bound), capsys, last_result)
     assert found["kind"] == "ok" and found["metrics"]["merge"] == "already" and "outputs" not in found
-    assert "commit_history" not in hub.calls
-
-
-def test_5099_a_complete_configuration_does_not_reconcile_after_the_merge(monkeypatch, capsys, last_result) -> None:
-    """キューの検査が照らせる構成（`checked` の経路）は、マージ後に突き合わせしない（受け入れ条件 7 の退行を防ぐ）。"""
-    section = _section()
-    hub = _bound_hub(monkeypatch, section)
-    found = _run_cli(_merge_cmd(*_bound(hub, section)), capsys, last_result)
-    assert found["kind"] == "ok" and "outputs" not in found
     assert "commit_history" not in hub.calls
 
 
@@ -456,20 +447,6 @@ def test_5099_a_watched_entry_that_was_taken_out_before_another_merge_is_unknown
     again = _run_cli(_cmd(bound), capsys, last_result)
     expected = {"queue_check": "self", "config_drift": "unknown", "approval_revoked": "unknown"}
     assert first["outputs"] == again["outputs"] == expected
-
-
-def test_5099_a_merge_requeued_through_the_checked_queue_is_not_reconciled_as_self(monkeypatch, capsys, last_result) -> None:
-    """r2-4: 同じ承認で、検査の導入後にキューの検査が照らす経路で入れ直してマージされたら、前の `self` の投入と組み合わせず、突き合わせない。"""
-    from ndf.core import merge_approval
-
-    hub, bound, _ = _self_hub(monkeypatch)
-    _pre_config(hub, "c2")
-    _entry_record(hub, bound, _enqueue_record(hub, bound))
-    again = _record(hub, merge_approval.render_enqueue(int(bound[5]), 2, "requeue", "", "merge"))
-    _record(hub, merge_approval.render_entry(int(bound[5]), int(bound[3]), "c1", MERGED_AT_OLD, again))
-    hub.land_queue(7)
-    found = _run_cli(_cmd(bound), capsys, last_result)
-    assert found["kind"] == "ok" and "outputs" not in found
 
 
 def test_5099_a_rejection_written_beside_the_approval_after_the_enqueue_is_a_revocation(monkeypatch) -> None:

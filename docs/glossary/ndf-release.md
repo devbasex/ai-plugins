@@ -112,9 +112,7 @@ release が走らせるリリースの種別・リリースコマンド・公開
 | 検証環境 | — | マージの前に変更を試す場所。リポジトリごとに設定ファイルで種類を選ぶ。プラグインなら検証用マーケットプレイス、Web なら staging 環境 | — | — | `plugins/ndf/skills/release/references/form-service.md` |
 | バージョンアップ | — | 版上げの PR の中でバージョンを上げること。書き換えるファイルは `.ndf/project.json` のセクション `branch_strategy` の `release.version_store` で決める | バージョン上げ | — | `plugins/ndf/skills/release/references/release-steps.md` |
 | merge queue への追加 | — | 承認済みのコミット を `expectedHeadOid` に渡して、本番の PR を merge queue へ入れること（GraphQL の `enqueuePullRequest`）。PR の head が違えば GitHub が断る | キューへの投入 | — | — |
-| NDF だけで照らす経路 | — | `ndf ci merge` が merge queue の検査（必須のチェック `ndf-release-config`）を使えない構成のリポジトリで、PR を merge queue へ入れるときの進め方。NDF 自身が承認と設定のバージョンを、キューへ入れる前・入れた後・待つ間に照らし、前に並ぶ項目が設定を変えうるときは入れずに待つ | — | — | `docs/specifications/ndf-ci-merge-queue-self-check.md` |
-| ルールセット変更の許可 | — | ルールセットを変える `ndf ci queue-setup --apply` を打ってよいという利用者の許可を、変更の内容の識別子とともに Issue か PR のコメントへ書いた記録。記録が無いか、変更の内容が違えば、ルールセットを変えない | — | — | `docs/specifications/ndf-ci-merge-queue-self-check.md` |
-| 固定先 | — | 組織のルールセットの `workflows` の規則がコミットの SHA で固定する、merge queue の検査のコピー（`ndf-release-queue-check.yml`）を置くリポジトリ。検査を足す対象のリポジトリとは別にする | — | — | `docs/specifications/ndf-ci-merge-queue-self-check.md` |
+| NDF だけで照らす経路 | — | `ndf ci merge` が PR を merge queue へ入れるときの進め方。NDF 自身が承認と設定のバージョンを、キューへ入れる前・入れた後・待つ間に照らし、前に並ぶ項目が設定を変えうるときは入れずに待つ | — | — | `docs/specifications/ndf-ci-merge-queue-self-check.md` |
 | 自己外し | — | NDF だけで照らす経路で、`ndf ci merge` が自分の入れた項目を merge queue から外すこと。外す前に理由を PR のコメントへ記録し、同じ承認で外した通算に上限がある | — | — | `docs/specifications/ndf-ci-merge-queue-self-check.md` |
 | バージョンの保存先 | — | パッケージのバージョンを持つファイルと、その読み書きのアダプタ（`plugin`・`json` など）。`.ndf/project.json` のセクション `branch_strategy` の `release.version_store` で選ぶ | — | — | `docs/specifications/ndf-project-flow-close-and-unversioned-records.md` |
 | リリースのワークフロー | — | 本番リリースのパイプライン。本番チャネルへ変更を届ける手順の並び | 本番のプラン | — | `docs/specifications/ndf-next-terms-and-settings-renames.md` |

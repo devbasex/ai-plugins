@@ -14,7 +14,6 @@ from ndf.adapters.github import GitHubError, MergeOutcome
 from ndf.adapters.github_merge import MergeExpect
 from ndf.core import merge_approval
 
-from .test_ci_cli_queue_self import MISSING, _rules_without
 from .test_ci_cli_target import APPROVED, QUEUE_RULES, _bound, _bound_hub, _marks, _merge_cmd, _run, _section
 
 
@@ -43,7 +42,6 @@ def test_5133_a_failed_verification_reports_the_entry_it_could_not_take_out(monk
     （失敗を送出して結果を落とさない）。"""
     section = _section()
     hub = _bound_hub(monkeypatch, section)
-    hub.rules_of = {"main": _rules_without(MISSING[1][1])}  # 検査のチェックだけを欠く（キューは残る）
     bound = _bound(hub, section)
 
     def merge(number: int, expect: Optional[MergeExpect] = None, **_: Any) -> MergeOutcome:

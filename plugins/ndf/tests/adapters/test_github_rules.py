@@ -5,14 +5,12 @@ githubkit へ `httpx.MockTransport` を渡し、ネットワークへ出ない�
 
 from __future__ import annotations
 
-import json
 
 import httpx
 import pytest
 
 from ndf.adapters import github_rules
 from ndf.adapters.github_rules import NO_RULES, RuleFacts, merge_facts
-from ndf.core.ruleset_permission import Scope
 
 from ._github_helpers import RouteServer, hub, offline_client
 
@@ -171,99 +169,7 @@ def test_rule_refusal_stops_what_github_does_not_enforce() -> None:
     assert "最新のマージ" in (merge_method.rule_refusal("strict", "merge", method_facts_of([other], False), True) or "")
 
 
-# --- キューの検査を照らせる構成（#4795 の `merge_method.queue_checkable`） ---------------------------------------------------
-
-
-def _checkable_rules(app: int = 15368, sha: object = "9" * 40, grouping: str = "ALLGREEN") -> list[dict]:
-    flow = {"path": "ci/ndf-release-queue-check.yml", "repository_id": 3, "ref": "refs/heads/main"}
-    if sha is not None:
-        flow["sha"] = sha
-    return [
-        {"type": "merge_queue", "parameters": {"grouping_strategy": grouping}},
-        {
-            "type": "required_status_checks",
-            "parameters": {"required_status_checks": [{"context": "ndf-release-config", "integration_id": app}]},
-        },
-        {"type": "workflows", "parameters": {"workflows": [flow]}},
-    ]
-
-
-def _template_text() -> str:
-    from ndf import identity
-    from ndf.core import merge_method
-
-    return (identity.ROOT / merge_method.QUEUE_TEMPLATE).read_text(encoding="utf-8")
-
-
-def test_queue_checkable_passes_the_three_conditions() -> None:
-    from ndf.core import merge_method
-
-    assert merge_method.queue_checkable(_checkable_rules(), 15368, _template_text()) == []
-    # GitHub Enterprise Server では、読んだ GitHub Actions のアプリの ID と比べる
-    assert merge_method.queue_checkable(_checkable_rules(app=42), 42, _template_text()) == []
-
-
-def test_queue_checkable_lists_each_missing_condition() -> None:
-    from ndf.core import merge_method
-
-    assert len(merge_method.queue_checkable(_checkable_rules(grouping="HEADGREEN"), 15368, _template_text())) == 1
-    assert len(merge_method.queue_checkable(_checkable_rules(app=1), 15368, _template_text())) == 1
-    assert len(merge_method.queue_checkable(_checkable_rules(), None, _template_text())) == 1
-    # ブランチ名の ref だけで SHA の無い指定は数えない
-    assert merge_method.queue_workflow(_checkable_rules(sha=None)) is None
-    assert len(merge_method.queue_checkable(_checkable_rules(sha=None), 15368, _template_text())) == 1
-    assert len(merge_method.queue_checkable(_checkable_rules(), 15368, None)) == 1
-
-
-# --- ndf ci queue-setup のルールセットの読み取り（#5099 の決定 4） ----------------------------------------------------------
-
-
-def test_5099_find_rulesets_splits_repository_and_organization_rulesets() -> None:
-    rules = [
-        {"type": "merge_queue", "ruleset_id": 7, "ruleset_source_type": "Repository", "ruleset_source": REPO},
-        {"type": "pull_request", "ruleset_id": 7, "ruleset_source_type": "Repository", "ruleset_source": REPO},
-        {"type": "workflows", "ruleset_id": 70, "ruleset_source_type": "Organization", "ruleset_source": "devbasex"},
-        {"type": "workflows", "ruleset_id": 71, "ruleset_source_type": "Organization", "ruleset_source": "elsewhere"},
-    ]
-    server = RouteServer({("GET", f"/repos/{REPO}/rules/branches/main"): [httpx.Response(200, json=rules)]})
-    got = hub(REPO, server)
-    assert github_rules.find_rulesets(got, REPO, None, "main") == [{"id": 7, "types": {"merge_queue", "pull_request"}}]
-    assert github_rules.find_rulesets(got, REPO, "DevBasex", "main") == [{"id": 70, "types": {"workflows"}}]
-
-
-def test_5099_ruleset_reach_resolves_the_default_branch_wildcards_and_literal_names() -> None:
-    routes = {
-        ("GET", f"/repos/{REPO}"): [httpx.Response(200, json={"default_branch": "main"})],
-        ("GET", f"/repos/{REPO}/branches"): [httpx.Response(200, json=[{"name": "main"}, {"name": "release/1"}, {"name": "feat"}])],
-    }
-    server = RouteServer(routes)
-    conditions = {"ref_name": {"include": ["~DEFAULT_BRANCH", "refs/heads/release/*"], "exclude": []}}
-    got = github_rules.ruleset_reach(hub(REPO, server), Scope(REPO, None, 7), conditions)
-    assert got.branches == {REPO: ["main", "release/1"]} and got.complete
-    literal = RouteServer({("GET", f"/repos/{REPO}/branches/gone"): [httpx.Response(404, json={})]})
-    got = github_rules.ruleset_reach(
-        hub(REPO, literal), Scope(REPO, None, 7), {"ref_name": {"include": ["refs/heads/gone"]}}, {"default_branch": "main"}
-    )
-    assert got.branches == {REPO: []} and got.complete
-
-
-def test_5099_ruleset_reach_of_an_organization_ruleset_reads_every_matching_repository() -> None:
-    routes = {
-        ("GET", "/orgs/devbasex/repos"): [httpx.Response(200, json=[{"name": "ai-plugins", "id": 1, "default_branch": "main"}, {"name": "x", "id": 2, "default_branch": "dev"}, {"name": "y", "id": 3, "default_branch": "main"}])],
-        ("GET", "/orgs/devbasex/properties/values"): [httpx.Response(200, json=[{"repository_name": "ai-plugins", "properties": [{"property_name": "tier", "value": "prod"}]}, {"repository_name": "x", "properties": [{"property_name": "tier", "value": "prod"}]}])],
-        ("GET", "/repos/devbasex/x/branches"): [httpx.Response(500, json={})],
-        ("GET", "/orgs/devbasex"): [httpx.Response(200, json={"public_repos": 1, "total_private_repos": 2})],
-    }  # fmt: skip
-    conditions = {
-        "ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []},
-        "repository_property": {"include": [{"name": "tier", "property_values": ["prod"]}], "exclude": []},
-    }
-    got = github_rules.ruleset_reach(hub(REPO, RouteServer(routes)), Scope(REPO, "devbasex", 70), conditions)
-    assert got.branches == {"devbasex/ai-plugins": ["main"], "devbasex/x": ["dev"]} and got.complete
-    unread = github_rules.ruleset_reach(
-        hub(REPO, RouteServer(routes)), Scope(REPO, "devbasex", 70), {**conditions, "ref_name": {"include": ["~ALL"]}}
-    )
-    assert unread.branches["devbasex/x"] is None and not unread.complete
+# --- ルールセットのパターンとコメントの編集の情報（#5099） ----------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -280,33 +186,6 @@ def test_5099_ruleset_reach_of_an_organization_ruleset_reads_every_matching_repo
 )
 def test_5099_patterns_follow_github_and_a_star_does_not_cross_a_slash(name, pattern, hit) -> None:
     assert github_rules.glob_match(name, pattern) is hit
-
-
-def test_5099_an_excluded_star_pattern_leaves_deeper_branches_in_the_reach() -> None:
-    """`release/*` の除外は `release/team/v1` を外さない（GitHub ではそのブランチにもルールが当たる）。"""
-    routes = {("GET", f"/repos/{REPO}/branches"): [httpx.Response(200, json=[{"name": "release/1"}, {"name": "release/team/v1"}])]}
-    conditions = {"ref_name": {"include": ["refs/heads/release/**/*"], "exclude": ["refs/heads/release/*"]}}
-    got = github_rules.ruleset_reach(hub(REPO, RouteServer(routes)), Scope(REPO, None, 7), conditions, {"default_branch": "main"})
-    assert got.branches == {REPO: ["release/team/v1"]}
-
-
-@pytest.mark.parametrize(
-    ("org", "listed"),
-    [
-        ({"public_repos": 1, "total_private_repos": 2}, [{"name": "ai-plugins", "id": 1, "default_branch": "main"}]),
-        ({"public_repos": 1}, [{"name": "ai-plugins", "id": 1, "default_branch": "main"}]),
-        ({"public_repos": 1, "total_private_repos": 0}, [{"name": "other", "id": 2, "default_branch": "main"}]),
-    ],
-)
-def test_5099_an_org_reach_is_incomplete_when_the_token_cannot_list_every_repository(org, listed) -> None:
-    """組織の件数より少ない一覧・件数を読めない・対象のリポジトリが一覧に無いときは、読み切れていないとする。"""
-    routes = {
-        ("GET", "/orgs/devbasex/repos"): [httpx.Response(200, json=listed)],
-        ("GET", "/orgs/devbasex"): [httpx.Response(200, json=org)],
-    }
-    conditions = {"ref_name": {"include": ["~DEFAULT_BRANCH"]}}
-    got = github_rules.ruleset_reach(hub(REPO, RouteServer(routes)), Scope(REPO, "devbasex", 70), conditions)
-    assert not got.complete
 
 
 def test_5099_comments_since_asks_github_to_narrow_by_the_time() -> None:
@@ -333,67 +212,3 @@ def test_5099_comment_edits_of_reads_the_edit_fields_by_node_id_and_drops_commen
     assert got[1]["created_at"] is None
     assert b"IC_11" in server.sent("POST")[0].content and len(server.sent("POST")) == 1
     assert github_rules.comment_edits_of(hub(REPO, server), []) == [] and len(server.sent("POST")) == 1
-
-
-@pytest.mark.parametrize(
-    ("membership", "admin"), [({"role": "admin", "state": "active"}, True), ({"role": "member", "state": "active"}, False), (None, False)]
-)
-def test_5099_is_admin_of_an_organization_ruleset_needs_an_active_owner(membership, admin) -> None:
-    response = httpx.Response(200, json=membership) if membership is not None else httpx.Response(404, json={})
-    server = RouteServer({("GET", "/orgs/devbasex/memberships/alice"): [response]})
-    assert github_rules.is_admin(hub(REPO, server), Scope(REPO, "devbasex", 70), "alice") is admin
-
-
-def test_5099_is_admin_does_not_turn_a_token_without_the_members_permission_into_a_non_owner() -> None:
-    """照会の権限が無い（403）ときは、オーナーでないとは言えないので偽にせず GitHubError を投げる（呼び手が要る権限を示す）。"""
-    server = RouteServer({("GET", "/orgs/devbasex/memberships/alice"): [httpx.Response(403, json={"message": "Forbidden"})]})
-    with pytest.raises(github.GitHubError) as caught:
-        github_rules.is_admin(hub(REPO, server), Scope(REPO, "devbasex", 70), "alice")
-    assert caught.value.status == 403
-
-
-def test_5099_workflow_reach_reads_the_sharing_only_for_a_private_repository() -> None:
-    public = RouteServer({("GET", "/repos/devbasex/ci"): [httpx.Response(200, json={"visibility": "public"})]})
-    assert github_rules.workflow_reach(hub(REPO, public), "devbasex/ci") == github_rules.Reach("public", "")
-    assert public.sent("GET")[-1].url.path == "/repos/devbasex/ci"
-    private = RouteServer({
-        ("GET", "/repos/devbasex/ci"): [httpx.Response(200, json={"visibility": "private"})],
-        ("GET", "/repos/devbasex/ci/actions/permissions/access"): [httpx.Response(200, json={"access_level": "organization"})],
-    })  # fmt: skip
-    assert github_rules.workflow_reach(hub(REPO, private), "devbasex/ci") == github_rules.Reach("private", "organization")
-
-
-def test_5099_with_rules_adds_only_the_added_rules_and_replaces_the_same_type() -> None:
-    """足す規則だけを加え、同じ種類の規則は置き換え、ほかの規則と項目（条件・適用・除外）は変えない。外すチェックだけを外す。"""
-    queue = {"type": "merge_queue", "parameters": {"grouping_strategy": "HEADGREEN", "merge_method": "MERGE"}}
-    checks = {
-        "type": "required_status_checks",
-        "parameters": {"required_status_checks": [{"context": "a"}, {"context": "b", "integration_id": 1}]},
-    }
-    ruleset = {
-        "id": 7,
-        "name": "protect",
-        "enforcement": "active",
-        "conditions": {"ref_name": {}},
-        "rules": [queue, {"type": "deletion"}, checks],
-    }
-    green = {"type": "merge_queue", "parameters": {"grouping_strategy": "ALLGREEN", "merge_method": "MERGE"}}
-    got = github_rules.with_rules(ruleset, [green], [{"context": "b", "integration_id": 1}])
-    assert got["rules"] == [
-        green,
-        {"type": "deletion"},
-        {"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "a"}]}},
-    ]
-    assert {k: got[k] for k in ("name", "enforcement", "conditions")} == {k: ruleset[k] for k in ("name", "enforcement", "conditions")}
-    assert ruleset["rules"][0] is queue and queue["parameters"]["grouping_strategy"] == "HEADGREEN"  # 元の JSON は変えない
-    workflows = {"type": "workflows", "parameters": {"workflows": []}}
-    assert github_rules.with_rules(ruleset, [workflows])["rules"][-1] == workflows
-
-
-def test_5099_put_ruleset_sends_the_body_to_the_ruleset_path() -> None:
-    body = {"name": "org", "enforcement": "active", "conditions": {}, "rules": []}
-    server = RouteServer({("PUT", "/orgs/o/rulesets/70"): [httpx.Response(200, json={"id": 70})]})
-    checked: list[int] = []
-    got = github_rules.put_ruleset(hub(REPO, server), Scope(REPO, "o", 70), body, lambda: checked.append(len(server.seen)))
-    assert got == {"id": 70} and checked == [0]  # 送る直前（まだ何も送っていない時点）に突き合わせを呼ぶ
-    assert json.loads(server.sent("PUT")[0].content) == body

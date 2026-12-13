@@ -269,7 +269,7 @@ def bundle_drift(
     repo_git: git_mod.Git, repo_name: str, before: str, after: str, before_strategy: Optional[Strategy] = None
 ) -> list[tuple[store_mod.Unit, str]]:
     """まとめの PR（#5119）が、利用者に見える版数を `before` から `after`（コミットかツリー）で変えているか。変えたユニットと新しい版数
-    （無くなったら `NO_VERSION`）をユニットの順に返す。キューの検査・組み立て・承認資料が共有する。`before_strategy` は呼び手が読み済みの
+    （無くなったら `NO_VERSION`）をユニットの順に返す。組み立て・承認資料が共有する。`before_strategy` は呼び手が読み済みの
     `before` の設定（設定のファイルが変わっていなければ `after` の設定にも使い、読み直さない。PR 5197 の r2-12）。
 
     公開の `versions_changed` と違い、版数のファイルや値を消したユニットも変化として数える（公開はタグを作らないが、まとめの PR は版数を
