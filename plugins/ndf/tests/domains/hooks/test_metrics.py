@@ -93,14 +93,14 @@ def test_stats_reports_percentiles_counts_and_injection():
             "total_ms": ms,
             "verdict": v,
             "inject_chars": c,
-            "guards": [{"name": "stop-wait", "ms": ms / 2, "kind": v}],
+            "guards": [{"name": "relay-marker", "ms": ms / 2, "kind": v}],
         }
         for ms, v, c in [(10, "pass", 0), (20, "pushback", 100), (30, "limited", 0), (40, "pass", 0)]
     ]
     got = metrics.stats(recs)
     stop_row = got["events"]["claude:Stop"]
     assert stop_row["p50_ms"] == 20 and stop_row["p95_ms"] == 40 and stop_row["pushbacks"] == 1 and stop_row["limited"] == 1
-    assert stop_row["inject_max"] == 100 and got["guards"]["stop-wait"]["p95_ms"] == 20
+    assert stop_row["inject_max"] == 100 and got["guards"]["relay-marker"]["p95_ms"] == 20
 
 
 def test_stats_command_reads_the_records(tmp_path, capsys, last_result):

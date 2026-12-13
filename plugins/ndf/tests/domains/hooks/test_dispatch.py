@@ -363,7 +363,7 @@ def test_the_entry_point_passes_the_alarm_deadline_to_the_guards(tmp_path, monke
 
 
 def test_later_guards_see_that_an_earlier_guard_already_asked_for_a_change(tmp_path, fake_guards):
-    # #4000: 前の guard が変更要求か拒否を返した後の guard には `decided` が真で渡る（stop-wait はモデルを呼ばない）
+    # #4000: 前の guard が変更要求か拒否を返した後の guard には `decided` が真で渡る（ask-forward は止めた質問を書かない）
     seen: list[tuple[str, bool]] = []
 
     def watch(name, verdict):

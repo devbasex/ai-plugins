@@ -23,7 +23,7 @@ covers:
 | 位置と設定 | `repo`・`ndf_settings`・`setup` | メインディレクトリと作業場所の一覧、設定 `.ndf/worktree.json` と個人設定 `.ndf/worktree.local.json` の読み取り、設定の導入 |
 | 用意 | `create`・`deps`・`core/start_point`・`core/disk_space`・`core/uv_share` | ディスクの空きを確かめ、起点を決めて作業場所を作り、依存を用意する |
 | 片付け | `sweep`・`merged`・`cleanup`・`removal`・`trash`・`mainlock` と各 `_decide` | マージ・クローズの後の作業場所とブランチを外す。外す前に追跡していないファイルを退避する |
-| メインディレクトリを守る | `hook_guard`・`guard_decide`・`write_target`・`session_decide`・`follow` | メインディレクトリへの書き込みを案内する。セッションの始めに、メインディレクトリの未コミットの変更を伝える |
+| メインディレクトリの知らせ | `guard_decide`・`session_decide`・`follow` | 共有の設定を使えるかを判断する。セッションの始めに、メインディレクトリの未コミットの変更を伝える |
 | テスト環境 | `testenv*`・`allocations`・`localenv*`・`container` | 作業場所ごとの compose の環境、スロットとポートの割り当て、公開と回収 |
 | 入り口 | `cli`・`cli_env`・`outcomes` | `ndf worktree` のサブコマンドと結果の語 |
 

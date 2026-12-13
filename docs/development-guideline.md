@@ -409,9 +409,9 @@ NDF の一式の入り口は [docs/ndf/README.md](ndf/README.md) である。
 
 | hook | 回数 | 中身 | 扱い |
 | --- | --- | --- | --- |
-| `stop-wait` | 1,603 | 応答の終わりの文が人の回答を待っているように見えると、差し戻す | 止めて、消す |
-| `script-chain` | 1,338 | `ndf` のコマンドを演算子やループでつなぐと、止める | 止めて、消す |
-| `read-repeat`・`full-test`・`merge-production`・`main-dir-write` | 92 | 読み直し・全体テスト・直接のマージ・書き込み先 | 止めて、消す |
+| `stop-wait` | 1,603 | 応答の終わりの文が人の回答を待っているように見えると、差し戻す | 消した |
+| `script-chain` | 1,338 | `ndf` のコマンドを演算子やループでつなぐと、止める | 消した |
+| `read-repeat`・`full-test`・`merge-production`・`main-dir-write` | 92 | 読み直し・全体テスト・直接のマージ・書き込み先 | 消した |
 | `rm-variable`・`heredoc`・`sleep`・`process-wait` | 139 | 空の変数での `rm`、意図しない展開、終わらない待ち | 残す。データが消えることと、止まったままになることを防ぐ |
 
 中継と計画を動かすための hook（`relay-busy`・`ask-forward`・`context-limit` など）は、動きの部品なので残す。
