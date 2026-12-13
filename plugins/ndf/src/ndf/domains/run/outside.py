@@ -43,6 +43,11 @@ class Mode(NamedTuple):
     usd: float
 
 
+class Review(NamedTuple):
+    findings: list[dict[str, Any]]
+    usd: float
+
+
 class Behind(Exception):
     """PR がマージ先と衝突しているか、マージ先より遅れている。"""
 
@@ -64,6 +69,11 @@ class Outside:
         """モードを決める工程の定義 `step` の Tool と時間の上限、回答の形 `schema` で、AI にモードを 1 つ選ばせる。"""
         answer, usd = self._call(prompt, cwd, step["seconds"], schema, step["tools"])
         return Mode(answer["mode"], answer["files"], answer["reason"], usd)
+
+    def review(self, prompt: str, cwd: Path, step: Mapping[str, Any], schema: str) -> Review:
+        """レビューの工程の定義 `step` の Tool と時間の上限、回答の形 `schema` で、AI に差分の指摘を返させる。"""
+        answer, usd = self._call(prompt, cwd, step["seconds"], schema, step["tools"])
+        return Review(answer["findings"], usd)
 
     def _call(self, prompt: str, cwd: Path, seconds: float, schema_name: str, tools: str) -> tuple[dict[str, Any], float]:
         schema = dict(contracts.load_schema(schema_name))

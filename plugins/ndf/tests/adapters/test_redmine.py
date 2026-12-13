@@ -76,10 +76,10 @@ def test_request_json_rejects_control_chars_by_default() -> None:
 # --- take_key / held_key ---
 
 
-def test_take_key_removes_from_environment_and_masks() -> None:
+def test_take_key_keeps_the_environment_and_masks() -> None:
     env = {"REDMINE_API_KEY": KEY, "OTHER": "x"}
     redmine.take_key(env)
-    assert env == {"OTHER": "x"}
+    assert env == {"REDMINE_API_KEY": KEY, "OTHER": "x"}
     assert redmine.held_key() == KEY
     assert KEY in run_log.secret_values()
 
@@ -88,7 +88,6 @@ def test_take_key_removes_from_environment_and_masks() -> None:
 def test_take_key_ignores_absent_or_empty(env: dict[str, str]) -> None:
     redmine.take_key(env)
     assert redmine.held_key() is None
-    assert "REDMINE_API_KEY" not in env
 
 
 # --- Client.ticket ---
@@ -356,6 +355,15 @@ def test_search_reads_open_and_closed_without_open_issues_param() -> None:
         assert request.url.path == "/projects/proj-a/search.json"
         assert "open_issues" not in request.url.params
         assert request.url.params["issues"] == "1" and request.url.params["q"] == "重複 語"
+
+
+def test_search_adds_subprojects_scope_only_when_asked() -> None:
+    seen: list[httpx.Request] = []
+    client, _ = _client(_search_handler(1, seen))
+    client.search("proj-a", "w", max_pages=1)
+    client.search("proj-a", "w", max_pages=1, subprojects=True)
+    assert "scope" not in seen[0].url.params
+    assert seen[1].url.params["scope"] == "subprojects"
 
 
 def test_search_incomplete_when_pages_exceeded() -> None:

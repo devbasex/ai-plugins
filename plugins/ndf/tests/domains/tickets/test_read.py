@@ -56,15 +56,6 @@ def test_no_key_connects_zero_times(world: World, monkeypatch: pytest.MonkeyPatc
     assert world.fake.requests == []
 
 
-def test_no_key_under_relay_tells_how_to_start_a_keyed_conversation(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    """`ndf relay run` の会話でキーが無ければ、`command claude` での始め方を停止理由に出す（受け入れ条件 16）。"""
-    monkeypatch.setattr(redmine, "_held", None)
-    monkeypatch.setenv("NDF_RELAY_DIR", str(world.ctx.main))
-    assert "command claude" in str(_stops(world, Kind.no_key))
-    monkeypatch.delenv("NDF_RELAY_DIR")
-    assert "command claude" not in str(_stops(world, Kind.no_key))
-
-
 def test_key_goes_to_redmine_url_only(world: World) -> None:
     world.fake.add(5, "題")
     assert read.ticket(world.ctx, 5).subject == "題"
@@ -355,6 +346,24 @@ def test_unknown_status_id_is_unread_in_closed_states_and_an_error_elsewhere(wor
     with pytest.raises(RedmineError) as caught:
         read.ticket(world.ctx, 1)
     assert caught.value.kind == Kind.unknown_status
+
+
+def test_include_subprojects_drops_the_exclusion_and_widens_search(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    world.fake.add(1)
+    project(world.main, include_subprojects=True)
+    ctx = world.context()
+    read.ticket_list(ctx, {"project_id": "9"})
+    assert "subproject_id" not in world.fake.requests[-1][2]
+    seen: list[tuple[str, bool]] = []
+
+    class _Client:
+        def search(self, project: str, words: str, max_pages: int, subprojects: bool = False) -> None:
+            seen.append((project, subprojects))
+
+    monkeypatch.setattr(read, "client_of", lambda given: _Client())
+    read.search_all(ctx, "w")
+    read.search_all(world.ctx, "w")
+    assert seen == [("sample", True), ("sample", False)]
 
 
 def test_ticket_list_always_excludes_subprojects(world: World) -> None:

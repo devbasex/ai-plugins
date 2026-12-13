@@ -57,8 +57,8 @@ def _ref_number(prefix: str) -> re.Pattern[str]:
 
 # 対応の記録を足せないときの案内（Issue の管理先が Redmine で、キーを持たないプロセス）
 def no_key() -> str:
-    """対応の記録を足せないときの停止理由（`ndf relay run` の会話なら、キーを持つ会話の始め方を添える）。"""
-    return f"対応の記録を足すには API キーが必要（環境変数 {redmine.KEY_ENV} を入れて起動した会話で打つ{redmine.keyed_start_hint()}）"
+    """対応の記録を足せないときの停止理由。"""
+    return f"対応の記録を足すには API キーが必要（環境変数 {redmine.KEY_ENV} を入れて起動した会話で打つ）"
 
 
 # 書いた結果

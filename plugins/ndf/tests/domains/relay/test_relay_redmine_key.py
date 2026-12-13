@@ -1,4 +1,4 @@
-"""Redmine の API キーは `ndf` が起動の直後に取り出して持ち、子のプロセスへ渡さない（#5418 の受け入れ条件 16・22）。"""
+"""Redmine の API キーは `ndf` が起動の直後に読んで記録で伏せ、子のプロセスへはそのまま受け継がせる（#5591）。"""
 
 from __future__ import annotations
 
@@ -20,39 +20,34 @@ def _reset(monkeypatch):
     monkeypatch.setattr(run_log, "_extra_secrets", [])
 
 
-def test_entrypoint_takes_the_key_out_of_the_environment_and_masks_it(monkeypatch, capsys, tmp_path):
+def test_entrypoint_reads_the_key_masks_it_and_leaves_it_in_the_environment(monkeypatch, capsys, tmp_path):
     monkeypatch.setenv(redmine.KEY_ENV, KEY)
     monkeypatch.setattr(sys, "argv", ["ndf", "--version"])
     with pytest.raises(SystemExit):
         runpy.run_module("ndf", run_name="__main__")
-    assert redmine.KEY_ENV not in os.environ
+    assert os.environ[redmine.KEY_ENV] == KEY
     assert redmine.held_key() == KEY
     assert KEY in run_log.secret_values()
     assert KEY not in capsys.readouterr().out
-    # 利用者のシェルにキーがあっても、`ndf relay run` が起動する会話の環境にキーは無い
-    assert redmine.KEY_ENV not in session_env.child_env(os.environ, tmp_path)
+    # 利用者のシェルにキーがあれば、`ndf relay run` が起動する会話もそのキーを受け継ぐ
+    assert session_env.child_env(os.environ, tmp_path)[redmine.KEY_ENV] == KEY
 
 
-def test_child_env_drops_the_key_even_when_the_parent_has_it(tmp_path):
-    assert redmine.KEY_ENV not in session_env.child_env({redmine.KEY_ENV: KEY, "PATH": "/usr/bin"}, tmp_path)
+def test_child_env_keeps_the_key_of_the_parent(tmp_path):
+    assert session_env.child_env({redmine.KEY_ENV: KEY, "PATH": "/usr/bin"}, tmp_path)[redmine.KEY_ENV] == KEY
 
 
-def test_spawn_env_blanks_the_key(tmp_path):
-    env = hub.spawn_env({redmine.KEY_ENV: KEY}, tmp_path, "w1", {})
-    assert env[redmine.KEY_ENV] == ""
-    assert KEY not in env.values()
+def test_spawn_env_passes_the_key_to_the_lane(tmp_path):
+    assert hub.spawn_env({redmine.KEY_ENV: KEY}, tmp_path, "w1", {})[redmine.KEY_ENV] == KEY
 
 
-def test_no_key_reason_points_to_command_claude_inside_a_relay_conversation(monkeypatch):
+def test_spawn_env_without_the_key_does_not_add_it(tmp_path):
+    assert redmine.KEY_ENV not in hub.spawn_env({"PATH": "/usr/bin"}, tmp_path, "w1", {})
+
+
+def test_no_key_reason_names_the_variable(monkeypatch):
     monkeypatch.setenv("NDF_RELAY_DIR", "/tmp/relay")
     with pytest.raises(redmine.RedmineError) as err:
         redmine.Client("https://redmine.example.test").ticket(1)
     assert err.value.kind == redmine.Kind.no_key
-    assert "command claude" in str(err.value)
-
-
-def test_no_key_reason_without_relay_has_no_relay_hint(monkeypatch):
-    monkeypatch.delenv("NDF_RELAY_DIR", raising=False)
-    with pytest.raises(redmine.RedmineError) as err:
-        redmine.Client("https://redmine.example.test").ticket(1)
-    assert "command claude" not in str(err.value)
+    assert redmine.KEY_ENV in str(err.value) and "command claude" not in str(err.value)
