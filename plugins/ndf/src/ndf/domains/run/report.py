@@ -1,33 +1,32 @@
 """`ndf run` の記録（`.ndf/run/<番号>.json`）から、Issue ごとの時間と費用を集計する（`ndf run --report`。#5768）。
 
-着手からマージまでの時間は、最初の工程の始まりからマージの工程が通った時まで。まだ通っていなければ None。
+着手からマージまでの時間は、最初の工程の始まりから、工程の定義の `lead_until` の工程（マージ）が通った時まで。まだ通っていなければ None。
 工程ごとの時間は、同じ工程（直す工程も）を行った時間の合計。時間はすべて秒。
 """
 
 from __future__ import annotations
 
-import json
 import statistics
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
-# 着手からマージまでの終わりにする工程
-MERGE = "merge"
+from ndf.domains.run import flow
 
 
 def _seconds(start: str, end: str) -> int:
     return int((datetime.fromisoformat(end) - datetime.fromisoformat(start)).total_seconds())
 
 
-def row(data: Mapping[str, Any]) -> dict[str, Any]:
-    """1 つの Issue の記録を集計した 1 行。"""
-    times = [t for t in data.get("times", []) if t.get("end")]
-    steps: dict[str, int] = {}
+def row(data: Mapping[str, Any], until: str) -> dict[str, Any]:
+    """1 つの Issue の記録を集計した 1 行。`until` は着手からマージまでの終わりにする工程。"""
+    times = [t for t in data["times"] if t["end"]]
+    steps: Counter[str] = Counter()
     for t in times:
-        steps[t["step"]] = steps.get(t["step"], 0) + _seconds(t["start"], t["end"])
-    merged = [t for t in times if t["step"] == MERGE and t.get("ok")]
+        steps[t["step"]] += _seconds(t["start"], t["end"])
+    merged = [t for t in times if t["step"] == until and t["ok"]]
     lead = _seconds(data["times"][0]["start"], merged[-1]["end"]) if merged else None
     return {
         "kind": "issue",
@@ -35,17 +34,17 @@ def row(data: Mapping[str, Any]) -> dict[str, Any]:
         "result": data.get("status"),
         "pr": data.get("pr"),
         "lead_seconds": lead,
-        "steps": steps,
-        "usd": data.get("usd", 0.0),
-        "repairs": data.get("repairs", 0),
+        "steps": dict(steps),
+        "usd": data["usd"],
+        "repairs": data["repairs"],
     }
 
 
-def rows(folder: Path, numbers: Sequence[int] = ()) -> list[dict[str, Any]]:
+def rows(folder: Path, until: str, numbers: Sequence[int] = ()) -> list[dict[str, Any]]:
     """`folder` の記録を Issue の番号の順に集計する。`numbers` を渡せばその Issue だけ。"""
     found = sorted((int(p.stem), p) for p in folder.glob("*.json") if p.stem.isdigit())
     wanted = set(numbers)
-    return [row(json.loads(p.read_text(encoding="utf-8"))) for n, p in found if not wanted or n in wanted]
+    return [row(flow.read(p, n), until) for n, p in found if not wanted or n in wanted]
 
 
 def medians(items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:

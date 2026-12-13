@@ -65,7 +65,7 @@ def _item(job: flow.Job) -> dict[str, Any]:
 
 def _release(level: str, main: Path, jobs: list[flow.Job]) -> dict[str, Any]:
     """バージョンを上げて出す。出した後は記録に残し、同じ Issue でもう一度実行しても 2 度出さない。"""
-    rows = report.rows(places.prepare("ndf-run", main))
+    rows = report.rows(places.prepare("ndf-run", main), flow.load(WORKFLOW)["lead_until"])
     out = importlib.import_module("ndf.domains.run.release").release(level, main, rows)
     for job in jobs:
         job.save(released=True)
@@ -73,7 +73,7 @@ def _release(level: str, main: Path, jobs: list[flow.Job]) -> dict[str, Any]:
 
 
 def _report(numbers: list[int], main: Path) -> int:
-    items = report.rows(places.prepare("ndf-run", main), numbers)
+    items = report.rows(places.prepare("ndf-run", main), flow.load(WORKFLOW)["lead_until"], numbers)
     metrics = {**report.medians(items), "issues": len(items), "usd": round(sum(i["usd"] for i in items), 4)}
     summary = f"{len(items)} 件の Issue の時間と費用を集計した"
     return result.emit(result.result(TOOL, result.OK, summary, items=items, metrics=metrics), columns=report.COLUMNS)

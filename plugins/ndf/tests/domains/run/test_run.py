@@ -200,6 +200,6 @@ def test_マージまで通っていない_Issue_は時間を出さない(repo: 
 
     outside = Fake(repo)
     outside.merge_errors = [Failed("CI が終わらない")]
-    row = report.row(drive(repo, outside))
+    row = report.row(drive(repo, outside), "merge")
     assert (row["lead_seconds"], row["result"]) == (None, "stopped")
     assert report.release_note([row], [70]) == ""

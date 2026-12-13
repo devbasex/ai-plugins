@@ -41,8 +41,7 @@ class Job:
     @classmethod
     def open(cls, number: int, folder: Path, main: Path, outside: Outside) -> "Job":
         path = folder / f"{number}.json"
-        data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {"issue": number, "usd": 0.0}
-        return cls(number, path, main, outside, data)
+        return cls(number, path, main, outside, read(path, number))
 
     def save(self, **values: Any) -> None:
         self.data.update(values)
@@ -54,15 +53,21 @@ class Job:
         print(f"#{self.number} {text}", file=sys.stderr, flush=True)
 
 
+def read(path: Path, number: int) -> dict[str, Any]:
+    """記録のファイルを読む。無ければ新しい記録。時刻と直した回数を持たない前の記録には、空の値を足す。"""
+    fresh: dict[str, Any] = {"issue": number, "usd": 0.0, "times": [], "repairs": 0}
+    return {**fresh, **json.loads(path.read_text(encoding="utf-8"))} if path.is_file() else fresh
+
+
 def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 @contextmanager
-def _timed(job: Job, step: str) -> Iterator[None]:
+def _clocked(job: Job, step: str) -> Iterator[None]:
     """工程の始まりを記録し、終わり（失敗で抜けたときも）と通ったか（`ok`）を書き足す。"""
     entry: dict[str, Any] = {"step": step, "start": now(), "end": None, "ok": False}
-    job.data.setdefault("times", []).append(entry)
+    job.data["times"].append(entry)
     job.save()
     try:
         yield
@@ -94,7 +99,7 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
         step = steps[job.data["step"]]
         job.say(step["label"])
         try:
-            with _timed(job, step["id"]):
+            with _clocked(job, step["id"]):
                 actions[step["run"]](job, step, None)
         except Failed as failed:
             if failed.log is None or "repair" not in step:
@@ -102,10 +107,10 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
             if repaired >= workflow["repairs"]:
                 raise Failed(f"{repaired} 回直しても通らない: {failed.reason}") from failed
             repaired += 1
-            job.save(repairs=job.data.get("repairs", 0) + 1)
+            job.save(repairs=job.data["repairs"] + 1)
             repair = workflow["repair"][step["repair"]]
             job.say(f"{failed.reason} → {repair['label']}（{repaired}/{workflow['repairs']} 回目）")
-            with _timed(job, step["repair"]):
+            with _clocked(job, step["repair"]):
                 actions[repair["run"]](job, repair, failed.log)
             job.save(step=repair["then"])
             continue
