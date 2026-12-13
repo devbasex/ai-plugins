@@ -118,11 +118,24 @@ def _newness(run: dict, index: int) -> tuple:
     return (0 if stamp else 1, stamp, int(run["id"]), index)
 
 
+def _run_skipped(run: dict) -> bool:
+    """結論が skipped の実行か。"""
+    return text_of(run["conclusion"]).lower() == "skipped"
+
+
 def latest(runs: Iterable[dict]) -> list[Check]:
-    """同じ名前のチェックを最新の実行 1 件へ畳む（再実行で通ったチェックは通ったとして読む）。並びは名前の順。"""
+    """同じ名前のチェックを最新の実行 1 件へ畳む（再実行で通ったチェックは通ったとして読む）。並びは名前の順。
+
+    同じ名前に skipped でない実行があれば、skipped の実行は畳む対象から外す。本文の編集などの後の実行が
+    skipped を返しても、先の失敗を隠さない（#3594、10 系の #3445 と同じ規則）。
+    """
+    rows = list(runs)
+    ran = {text_of(r["name"]) for r in rows if not _run_skipped(r)}
     best: dict[str, tuple[tuple, dict]] = {}
-    for i, run in enumerate(runs):
+    for i, run in enumerate(rows):
         name, rank = text_of(run["name"]), _newness(run, i)
+        if name in ran and _run_skipped(run):
+            continue
         if name not in best or rank >= best[name][0]:
             best[name] = (rank, run)
     return [check_of(best[name][1]) for name in sorted(best)]
