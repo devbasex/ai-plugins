@@ -32,6 +32,7 @@ class Fake(Outside):
         self.summary = "要約"
         self.unmet: tuple[str, ...] = ()
         self.findings: list[list[dict]] = []  # レビューの回ごとの指摘。尽きたら指摘なし
+        self.dropped: list[tuple[Path, bool]] = []  # compose の環境を消した作業場所と、そのとき作業場所が残っていたか
 
     def ask(self, prompt: str, worktree: Path, seconds: float) -> Answer:
         self.calls.append("ask")
@@ -60,6 +61,10 @@ class Fake(Outside):
 
     def close_issue(self, number: int) -> None:
         self.calls.append("close")
+
+    def drop_compose(self, worktree: Path) -> list[str]:
+        self.dropped.append((worktree, worktree.exists()))
+        return []
 
     def create_pr(self, branch: str, base: str, title: str, body: str) -> int:
         self.calls.append("pr")
@@ -92,6 +97,7 @@ def test_最後まで通る(repo: Path) -> None:
     assert data["docs"] == "文書の一式が無い"
     assert "本文 {そのまま}" in outside.prompts[0]
     assert not Path(data["worktree"]).exists()
+    assert outside.dropped == [(Path(data["worktree"]), True)]  # 作業場所を消す前に compose の環境を消す
 
 
 def test_満たしていない受け入れ条件があれば_マージしても_Issue_を閉じず_items_に残りを出す(
@@ -426,6 +432,7 @@ def test_検査の失敗は_AI_が直し_上限で止まる(repo: Path) -> None:
     assert (data["status"], data["step"]) == ("stopped", "check")
     assert outside.calls == ["ask", "check"] * 4
     assert "だめな所" in outside.prompts[1]
+    assert outside.dropped == []  # 途中で止まった Issue の環境は再開に使うので残す
 
 
 def test_もう一度実行すると続きから進む(repo: Path) -> None:
