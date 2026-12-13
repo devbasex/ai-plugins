@@ -304,12 +304,13 @@ def _inside_detached(args: argparse.Namespace) -> Optional[int]:
     if args.issues and not listed:
         return result.emit(result.stopped(TOOL, "incomplete", "--stop で止めた Issue だけが残り、進める Issue が無い"))
     args.issues = listed
-    return _login_stop()
+    return _login_stop(args.account)
 
 
-def _login_stop() -> Optional[int]:
-    """tmux の中の claude がログインしていなければ、どの Issue も始めずに止まる。していれば None。"""
-    problem = detach.login_problem(os.environ)
+def _login_stop(wanted: Optional[str]) -> Optional[int]:
+    """tmux の中の claude が、AI の起動で使うつもりのアカウント（`--account` の `wanted` か登録簿から選んだもの。登録簿が無ければ
+    起動したときの環境）でログインしていなければ、どの Issue も始めずに止まる。していれば None。"""
+    problem = detach.account_login_problem(os.environ, Path.cwd(), wanted)
     if problem is None:
         return None
     return result.emit(result.stopped(TOOL, "precondition", f"どの Issue も始めずに止まった: {problem}"))

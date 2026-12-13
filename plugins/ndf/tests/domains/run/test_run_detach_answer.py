@@ -103,7 +103,7 @@ def cli_repo(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(run_cli.git.Git, "remote_repo", lambda self: "o/r")
     monkeypatch.setattr(run_cli.github, "client", lambda: None)
     monkeypatch.setattr(run_cli.github, "GitHub", lambda *_: Hub({}))
-    monkeypatch.setattr(run_cli.detach, "login_problem", lambda environ: None)
+    monkeypatch.setattr(run_cli.detach, "account_login_problem", lambda environ, cwd, wanted: None)
     return repo
 
 
