@@ -1,4 +1,4 @@
-"""`ndf run` のテストが共有するもの: 起点のリポジトリ（`repo`）と、名前を添えて打つ git。"""
+"""`ndf run` のテストが共有するもの: 起点のリポジトリ（`repo`）と、名前を添えて打つ git。テストごとに記録の DBOS を閉じる。"""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from ndf.domains.run import record
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -30,3 +31,9 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     git(tmp_path, "clone", "--bare", str(seed), "origin.git")
     git(tmp_path, "clone", str(tmp_path / "origin.git"), str(main))
     return main
+
+
+@pytest.fixture(autouse=True)
+def _close_record():
+    yield
+    record.stop_dbos()

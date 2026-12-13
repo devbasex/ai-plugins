@@ -2,25 +2,28 @@
 
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 
 import pytest
-from ndf.domains.run import flow, order
+from ndf.domains.run import flow, order, record
 
 from .test_run import Fake, drive
 
 DEAD = 2**22 + 12345  # 使われていない pid
 
 
+def _put(folder: Path, number: int, **values: object) -> None:
+    """Issue の記録を `values` にして残す（記録の DB へ書く）。"""
+    job = _job(folder, number)
+    job.data.update(values)
+    flow.keep(job)
+
+
 def _record(
     folder: Path, number: int, files: list[str], *, since: str = "2026-12-13T00:00:00+00:00", pid: int = 0, status: str = "running"
-) -> Path:
-    path = folder / f"{number}.json"
-    held = {"pid": pid or os.getpid(), "files": files, "since": since}
-    path.write_text(json.dumps({"issue": number, "status": status, "hold": held}))
-    return path
+) -> None:
+    _put(folder, number, status=status, hold={"pid": pid or os.getpid(), "files": files, "since": since})
 
 
 def _job(folder: Path, number: int = 7) -> flow.Job:
@@ -49,12 +52,12 @@ def test_押さえた_PR_どうしは先に押さえた方を先にする(tmp_pa
 
 
 def test_押さえが外れるまで待ち_上限を過ぎたら止めずに進む(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    holder = _record(tmp_path, 509, ["a.txt"])
+    _record(tmp_path, 509, ["a.txt"])
     sleeps: list[float] = []
 
     def sleep(seconds: float) -> None:  # 1 回待つ間に、押さえた Issue がマージされる
         sleeps.append(seconds)
-        holder.write_text(json.dumps({"issue": 509, "status": "done", "hold": None}))
+        _put(tmp_path, 509, status="done", hold=None)
 
     monkeypatch.setattr(order.time, "sleep", sleep)
     order.wait_turn(_job(tmp_path), ["a.txt"], 60, 5)
@@ -72,15 +75,14 @@ def test_衝突を_2_回解いた_PR_はマージまで押さえ_重なる_Issue
     seen: list[list[int]] = []
 
     def merge(pr: int, head: str, checks: object, seconds: float, interval: float, method: object = None) -> None:
-        held = json.loads((folder / "7.json").read_text())["hold"]
+        held = record.read(folder, 7)["hold"]  # 工程の途中の記録も読める
         assert held["files"] == ["a.txt"] and held["pid"] == os.getpid()  # 実際に変えたファイルで押さえている
         seen.append(order.ahead(flow.Job.open(8, folder, repo, outside), ["a.txt", "b.txt"]))
         seen.append(order.ahead(flow.Job.open(9, folder, repo, outside), ["b.txt"]))
         Fake.merge(outside, pr, head, checks, seconds, interval)
 
     outside.merge = merge  # type: ignore[method-assign]
-    folder.mkdir(parents=True)
-    (folder / "7.json").write_text(json.dumps({"issue": 7, "conflicts": 2}))  # 前の実行で衝突を 2 回解いた
+    _put(folder, 7, conflicts=2)  # 前の実行で衝突を 2 回解いた
     data = drive(repo, outside)
     assert data["status"] == "done"
     assert seen == [[7], []]  # 重なる #8 は待ち、重ならない #9 は待たない
@@ -90,7 +92,6 @@ def test_衝突を_2_回解いた_PR_はマージまで押さえ_重なる_Issue
 def test_衝突が_1_回なら押さえない(repo: Path) -> None:
     outside = Fake(repo)
     folder = repo / ".ndf/run"
-    folder.mkdir(parents=True)
-    (folder / "7.json").write_text(json.dumps({"issue": 7, "conflicts": 1}))
+    _put(folder, 7, conflicts=1)
     data = drive(repo, outside)
     assert (data["status"], data.get("hold")) == ("done", None)

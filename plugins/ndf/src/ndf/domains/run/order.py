@@ -1,7 +1,7 @@
 """マージの順番: 衝突を何度も解いた PR がマージされるまで、変えたファイルの重なるほかの Issue のマージを待たせる（#5828）。
 
 並行して流すと、変えるファイルの多い PR ほど小さな PR に追い越され続け、衝突の上限で止まる。
-衝突を `HOLD_AFTER` 回解いた PR は、記録（`.ndf/run/<番号>.json`）の `hold` に実際に変えたファイル・pid・時刻を書く。
+衝突を `HOLD_AFTER` 回解いた PR は、記録（`record`）の `hold` に実際に変えたファイル・pid・時刻を書く。
 ほかの Issue（別のプロセスの `ndf run` も同じ記録の保存先を読む）はマージの前にこれを読み、変えたファイルが重なれば待つ。
 重ならない PR は待たない。待つのは順番を付け直すためだけで、止めない・失敗にしない（上限の時間を過ぎたら知らせて進む）。
 押さえた PR どうしは、先に押さえた方を先にマージする。押さえは、その Issue が進行中（`running`）でプロセスが生きているときだけ効く。
@@ -17,7 +17,7 @@ from typing import Any
 import psutil
 
 from ndf.adapters.git import Git
-from ndf.core.plan.files import read_json
+from ndf.domains.run import record
 from ndf.domains.run.flow import RUNNING, Job, now
 
 # マージの順番を押さえる、解いた衝突の回数
@@ -43,7 +43,7 @@ def drop_turn(job: Job) -> None:
 def _live_claims(job: Job) -> list[dict[str, Any]]:
     """ほかの Issue の効いている押さえ（`issue` を足す）。"""
     found = []
-    for data in filter(None, map(read_json, job.path.parent.glob("*.json"))):
+    for data in record.read_all(job.folder).values():
         held = data.get("hold")
         if held and data.get("issue") != job.number and data.get("status") == RUNNING and psutil.pid_exists(held["pid"]):
             found.append({**held, "issue": data["issue"]})

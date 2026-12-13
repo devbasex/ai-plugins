@@ -777,19 +777,16 @@ def test_status_は記録から進み具合を出し_落ちたプロセスの記
     drive(repo, stopped, 8)
     dead = subprocess.Popen(["true"])
     dead.wait()
+
+    def put(number: int, **values: object) -> None:  # 記録の DB へ書く
+        other = flow.Job.open(number, repo / ".ndf/run", repo, Fake(repo))
+        other.data.update(values)
+        flow.keep(other)
+
     for number, pid in ((9, os.getpid()), (10, dead.pid)):  # 流している途中と、プロセスが落ちて進んでいない記録
-        record = {
-            **flow.read(repo / ".ndf/run/x", number),
-            "status": "running",
-            "step": "build",
-            "pid": pid,
-            "pid_start": start,
-            "host": socket.gethostname(),
-        }
-        record["times"] = [{"step": "prepare", "start": "2026-12-13T00:00:00+00:00", "end": None, "ok": False}]
-        (repo / f".ndf/run/{number}.json").write_text(json.dumps(record))
-    waiting = {**flow.read(repo / ".ndf/run/x", 11), "status": "waiting", "step": "approve_design", "approval": {"what": "設計"}}
-    (repo / ".ndf/run/11.json").write_text(json.dumps(waiting))
+        times = [{"step": "prepare", "start": "2026-12-13T00:00:00+00:00", "end": None, "ok": False}]
+        put(number, status="running", step="build", pid=pid, pid_start=start, host=socket.gethostname(), times=times)
+    put(11, status="waiting", step="approve_design", approval={"what": "設計"})
     monkeypatch.chdir(repo)
     assert run_cli.main(["--status"]) == 0
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])

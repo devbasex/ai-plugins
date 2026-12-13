@@ -81,7 +81,7 @@ def prepare(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         git.fetch_branch_or_raise(remote, base)
         created = not tree.exists()
         if created:
-            for note in room.ensure_room(job, [tree.parent, job.path.parent]):
+            for note in room.ensure_room(job, [tree.parent, job.folder]):
                 job.say(note)
             git.run("worktree", "add", "--no-track", "-B", branch, str(tree), f"{remote}/{base}")
     job.save(branch=branch, worktree=str(tree))

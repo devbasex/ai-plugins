@@ -1,4 +1,4 @@
-"""`ndf run` の記録（`.ndf/run/<番号>.json`）から、Issue ごとの時間と費用を集計する（`ndf run --report`。#5768）。
+"""`ndf run` の記録（`record`）から、Issue ごとの時間と費用を集計する（`ndf run --report`。#5768）。
 
 着手からマージまでの時間は、最初の工程の始まりから、工程の定義の `lead_until` の工程（マージ）が通った時まで。まだ通っていなければ None。
 工程ごとの時間は、同じ工程（直す工程も）を行った時間の合計。時間はすべて秒。
@@ -13,12 +13,12 @@ import socket
 import statistics
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
 from ndf.domains.relay import account_registry
-from ndf.domains.run import flow
+from ndf.domains.run import flow, record
 
 
 # 不具合の直しの PR の本文で、原因になった PR を示す 1 行（`build.md` が書かせる）
@@ -56,10 +56,9 @@ def row(data: Mapping[str, Any], until: str) -> dict[str, Any]:
 
 
 def issue_records(folder: Path, numbers: Sequence[int] = ()) -> list[dict[str, Any]]:
-    """`folder` の記録を Issue の番号の順に読む。`numbers` を渡せばその Issue だけ。"""
-    found = sorted((int(p.stem), p) for p in folder.glob("*.json") if p.stem.isdigit())
+    """`folder` の記録（DBOS）を Issue の番号の順に読む。`numbers` を渡せばその Issue だけ。書き込みの排他を取らない。"""
     wanted = set(numbers)
-    return [flow.read(p, n) for n, p in found if not wanted or n in wanted]
+    return [{**flow.first_record(n), **data} for n, data in record.read_all(folder).items() if not wanted or n in wanted]
 
 
 def rows(folder: Path, until: str, numbers: Sequence[int] = ()) -> list[dict[str, Any]]:
@@ -83,9 +82,9 @@ def _alive(data: Mapping[str, Any]) -> bool:
     return account_registry.proc_start(data["pid"]) == data.get("pid_start")
 
 
-def status_row(data: Mapping[str, Any], path: Path) -> dict[str, Any]:
+def status_row(data: Mapping[str, Any]) -> dict[str, Any]:
     """1 つの Issue の進み具合。状態の語は `ndf run` の結果の items の `result` と同じで、落ちたプロセスの記録は `lost`。
-    最後に変わった時刻は記録のファイルを書いた時刻（記録は変わるたびに書き直す）。"""
+    最後に変わった時刻は記録の `updated_at`（記録を変えるたびに書く）。"""
     state = data.get("status")
     if state == flow.RUNNING and not _alive(data):
         state = LOST
@@ -101,7 +100,7 @@ def status_row(data: Mapping[str, Any], path: Path) -> dict[str, Any]:
         "pr": data.get("pr"),
         "usd": data["usd"],
         "started_at": data["times"][0]["start"] if data["times"] else None,
-        "updated_at": datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat(timespec="seconds"),
+        "updated_at": data.get("updated_at"),
     }
     if state == flow.WAITING:
         out["approval"] = data["approval"]
@@ -111,10 +110,8 @@ def status_row(data: Mapping[str, Any], path: Path) -> dict[str, Any]:
 
 
 def progress_rows(folder: Path, numbers: Sequence[int] = ()) -> list[dict[str, Any]]:
-    """`folder` の記録の進み具合を Issue の番号の順に読む。`numbers` を渡せばその Issue だけ。フォルダが無ければ空。"""
-    found = sorted((int(p.stem), p) for p in folder.glob("*.json") if p.stem.isdigit()) if folder.is_dir() else []
-    wanted = set(numbers)
-    return [status_row(flow.read(p, n), p) for n, p in found if not wanted or n in wanted]
+    """`folder` の記録の進み具合を Issue の番号の順に読む。`numbers` を渡せばその Issue だけ。記録が無ければ空。書き込みの排他を取らない。"""
+    return [status_row(data) for data in issue_records(folder, numbers)]
 
 
 STATUS_COLUMNS = (

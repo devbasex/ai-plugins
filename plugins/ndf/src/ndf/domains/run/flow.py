@@ -2,8 +2,10 @@
 
 始めにモードを決める工程（`mode`）でモードを記録の `mode` に残し、その名前の定義を読む。決めたモードは再実行でも決め直さない。
 工程の並び・直す工程・回数（直す失敗と衝突で別々）はデータ（`contracts/workflow/run/<名前>.json`）が持ち、ここは読んで進めるだけにする。
-次に行う工程は記録（`.ndf/run/<番号>.json` の `step`）に残すので、もう一度実行すると終わった工程を飛ばして続きから進む。
-工程（直す工程も）を行うたびに、始まりと終わりの時刻（UTC の ISO 8601）・通ったかを記録の `times` へ足し、直した回数を `repairs` へ数える（`ndf run --report` が集計する）。
+流れは耐久ワークフロー、工程（直す工程も）は耐久ステップで、記録は DBOS に残す（`record`。#5858）。
+次に行う工程は記録の `step` に残すので、もう一度実行すると、落ちた実行は済んだ工程を飛ばし、止まった実行は止まった工程から進む。
+工程を行うたびに、始まりと終わりの時刻（UTC の ISO 8601）・通ったかを記録の `times` へ足し、直した回数を `repairs` へ数える（`ndf run --report` が集計する）。
+記録を変えるたびに時刻を `updated_at` に残す（`ndf run --status` の最後に変わった時刻）。
 進めるプロセスの番号・開始時刻・ホスト名を記録の `pid`・`pid_start`・`host` に残し、`ndf run --status` が落ちたプロセスの記録を見分ける。
 解いた衝突の回数は `conflicts` へ数え、マージの順番（`order`）が読む。
 承認の工程は、回答が無ければ `Waiting` を上げ、記録を `waiting` にして止まる（何を承認するかと読む材料は記録の `approval`）。
@@ -13,19 +15,18 @@
 
 from __future__ import annotations
 
-import json
 import os
 import socket
 import sys
-from contextlib import contextmanager
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterator, Optional
+from typing import Any, Callable, Optional
 
 from ndf import contracts
+from ndf.core import durable_locks
 from ndf.domains.relay import account_registry
+from ndf.domains.run import record
 from ndf.domains.run.outside import Conflict, Failed, Outside
 
 # 止まった結果の文で承認の打ち方を示すときに添える。会話の AI がうっかり承認を書かないため（#5851）
@@ -42,6 +43,9 @@ class Waiting(Exception):
         super().__init__(f"{approval['what']}の承認を待っている")
         self.approval = approval
 
+    def __reduce__(self) -> tuple[Any, ...]:
+        return (Waiting, (self.approval,))  # 工程の失敗として記録へ書き、回復で読み戻す
+
 
 class Rejected(Exception):
     """承認の工程で却下された。`reason` は却下の理由。"""
@@ -49,6 +53,9 @@ class Rejected(Exception):
     def __init__(self, reason: str):
         super().__init__(f"却下された: {reason}")
         self.reason = reason
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return (Rejected, (self.reason,))  # 工程の失敗として記録へ書き、回復で読み戻す
 
 
 class Unapproved(Exception):
@@ -70,24 +77,23 @@ def definition_file(name: str) -> str:
 
 @dataclass
 class Job:
-    """1 つの Issue の作業。`data` は記録のファイルの中身。"""
+    """1 つの Issue の作業。`folder` は記録の DB の保存先、`data` は今の記録。"""
 
     number: int
-    path: Path
+    folder: Path
     main: Path
     outside: Outside
     data: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def open(cls, number: int, folder: Path, main: Path, outside: Outside) -> "Job":
-        path = folder / f"{number}.json"
-        return cls(number, path, main, outside, read(path, number))
+        found = record.read(folder, number)
+        return cls(number, folder, main, outside, first_record(number) if found is None else {**first_record(number), **found})
 
     def save(self, **values: Any) -> None:
-        self.data.update(values)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, self.path)
+        """記録を変える。流れの中なら、今の記録を実行のイベントへ書く（読み出しはこれを読む）。"""
+        self.data.update(values, updated_at=now())
+        record.write_event(self.data)
 
     def say(self, text: str) -> None:
         print(f"#{self.number} {text}", file=sys.stderr, flush=True)
@@ -115,12 +121,13 @@ def answer(job: Job, approved: bool, reason: Optional[str] = None) -> None:
         raise NotWaiting(f"#{job.number} は承認を待っていない（状態: {job.data.get('status') or '未着手'}）")
     given = {"step": job.data["step"], "approved": approved, "reason": reason, "at": now()}
     job.save(answer=given, approvals=[*job.data["approvals"], given])
+    keep(job)
     job.say(f"{job.data['approval']['what']}を{'承認した' if approved else '却下した'}")
 
 
-def read(path: Path, number: int) -> dict[str, Any]:
-    """記録のファイルを読む。無ければ新しい記録。時刻・直した回数・解いた衝突の回数・レビューの回数・承認の回答を持たない前の記録には、空の値を足す。"""
-    fresh: dict[str, Any] = {
+def first_record(number: int) -> dict[str, Any]:
+    """まだ実行の無い Issue の記録。"""
+    return {
         "issue": number,
         "usd": 0.0,
         "times": [],
@@ -131,29 +138,42 @@ def read(path: Path, number: int) -> dict[str, Any]:
         "review_findings": [],
         "approvals": [],
     }
-    return {**fresh, **json.loads(path.read_text(encoding="utf-8"))} if path.is_file() else fresh
 
 
-def now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+def keep(job: Job) -> None:
+    """流れの外で変えた記録（承認の回答・リリースしたフラグ）を残す。"""
+    record.run_turn(job, None)
 
 
-@contextmanager
-def _clocked(job: Job, step: str) -> Iterator[None]:
-    """工程の始まりを記録し、終わり（失敗で抜けたときも）と通ったか（`ok`）を書き足す。"""
-    entry: dict[str, Any] = {"step": step, "start": now(), "end": None, "ok": False}
-    job.data["times"].append(entry)
-    job.save()
-    try:
-        yield
-        entry["ok"] = True
-    finally:
-        entry["end"] = now()
-        job.save()
+now = record.now
+
+
+def _step(job: Job, name: str, call: Callable[[], Any]) -> Any:
+    """工程 `name` を耐久ステップで行い、記録を工程の後の記録にして値を返す。工程の失敗はここで上げ直す。
+
+    回復で済んだ工程は流さず、記録した出力から記録と失敗を戻す。流れ（`_walk`）の外の型の失敗は `Failed` にして記録する。"""
+
+    def guarded() -> Any:
+        try:
+            return call()
+        except (Failed, Waiting, Rejected, Unapproved, durable_locks.StoreBusy):  # 混雑は耐久ステップがリトライする
+            raise
+        except Exception as exc:  # どの失敗でも、記録に残せる形にして流れへ返す
+            raise Failed(f"{type(exc).__name__}: {exc}") from exc
+
+    out = record.act(job, name, guarded)
+    job.data = out["data"]
+    if out["error"] is not None:
+        raise out["error"]
+    return out["value"]
 
 
 def run(job: Job, choose: Callable[[Job, Mapping[str, Any]], str], actions: Mapping[str, Action]) -> None:
-    """モードが記録に無ければ `choose` で決めて残し、そのモードの定義で最後まで進める。止まったら理由を記録して返る。"""
+    """モードが記録に無ければ `choose` で決めて残し、そのモードの定義で最後まで進める。止まったら理由を記録して返る。流れは耐久ワークフローで流す。"""
+    record.run_turn(job, lambda j: _run(j, choose, actions))
+
+
+def _run(job: Job, choose: Callable[[Job, Mapping[str, Any]], str], actions: Mapping[str, Action]) -> None:
     if job.data.get("status") == DONE:
         job.say("は終わっている")
         return
@@ -163,17 +183,20 @@ def run(job: Job, choose: Callable[[Job, Mapping[str, Any]], str], actions: Mapp
         step = load("mode")
         job.save(status=RUNNING, reason=None, step=step["id"])
         try:
-            with _clocked(job, step["id"]):
-                mode = choose(job, step)
+            mode = _step(job, step["id"], lambda: choose(job, step))
         except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、止まるのはこの Issue だけにする
             _record_stop(job, exc)
             return
         job.save(mode=mode, step=None)
-    drive(job, load(job.data["mode"]), actions)
+    _drive_from(job, load(job.data["mode"]), actions)
 
 
 def drive(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) -> None:
-    """記録の工程から最後まで進める。止まったら理由を記録して返る（例外を上げない）。"""
+    """記録の工程から最後まで進める。止まったら理由を記録して返る（例外を上げない）。流れは耐久ワークフローで流す。"""
+    record.run_turn(job, lambda j: _drive_from(j, workflow, actions))
+
+
+def _drive_from(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) -> None:
     if job.data.get("status") == DONE:
         job.say("は終わっている")
         return
@@ -201,8 +224,7 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
         step = steps[job.data["step"]]
         job.say(step["label"])
         try:
-            with _clocked(job, step["id"]):
-                actions[step["run"]](job, step, None)
+            _step(job, step["id"], lambda: actions[step["run"]](job, step, None))
         except Rejected as rejected:
             if "reject" not in step:
                 raise Failed(str(rejected)) from rejected
@@ -226,8 +248,8 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
             job.save(**{f"{kind}s": job.data[f"{kind}s"] + 1})  # 直した回数（repairs）と解いた衝突の回数（conflicts）
             repair = workflow["repair"][step[kind]]
             job.say(f"{failed.reason} → {repair['label']}（{used[kind]}/{limit} 回目）")
-            with _clocked(job, step[kind]):
-                actions[repair["run"]](job, repair, failed.log)
+            log = failed.log
+            _step(job, step[kind], lambda: actions[repair["run"]](job, repair, log))
             job.save(step=repair["then"])
             continue
         at = order.index(step["id"]) + 1
