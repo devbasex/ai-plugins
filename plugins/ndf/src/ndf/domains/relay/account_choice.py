@@ -167,12 +167,16 @@ def candidates(env: Mapping[str, str], store: Path, state_dir: Path, now: float,
 
     `env` は親の環境（`child_env` の出力でもよい。`CLAUDE_CONFIG_DIR`・`NDF_SHARED_CONFIG_DIR` は同じ）。
     """
+    return [n for n, why in ready_reasons(env, store, state_dir, now, cwd, argv).items() if why is None]
+
+
+def ready_reasons(env: Mapping[str, str], store: Path, state_dir: Path, now: float, cwd: Path, argv: list[str]) -> dict[str, Optional[str]]:
+    """再登録が必要でなく、外した間でない登録済みアカウントの名前と、`account_dir.ready` で外れた理由の符号（通れば None）。"""
     child = session_env.child_env(env, state_dir, None, decided=True)
-    return [
-        n
+    return {
+        n: account_dir.ready(store, n, env, launch_of(child, store, state_dir, a, cwd, argv)).reason
         for n, a in usable(store, state_dir, now, env).items()
-        if account_dir.ready(store, n, env, launch_of(child, store, state_dir, a, cwd, argv)).reason is None
-    ]
+    }
 
 
 Decl = tuple[dict[str, str], bool]  # 従量の接続の設定（変数の組、保存した設定か）

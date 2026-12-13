@@ -24,6 +24,7 @@ from ndf.domains.relay import account_registry as reg
 NOT_READY_LINE = "アカウント {name} で起動できない（{why}）。設定のディレクトリ {config} でログインを確かめる"
 LIMIT_LINE = "アカウント {name} が利用上限に当たり、替え先が無い。上限が戻るのは {at}。その後に同じコマンドを実行すれば続きから進む"
 UNKNOWN_RESET = "分からない時刻"
+REFUSED_LINE = "起動できるアカウントが無い。上限でないアカウントが起動の前の確かめで外れた: {refused}"
 
 
 class Chosen(NamedTuple):
@@ -40,13 +41,17 @@ def pick_account(
 
     登録簿にアカウントが無い・起動できる候補が無ければ None（起動したときの環境のまま）。明示の名前で起動できなければ、
     見ている設定のディレクトリを添えた停止理由の 1 行。上限のアカウントのほかに候補が無ければ、上限が最も早く戻るアカウントの
-    戻る時刻を添えた停止理由の 1 行（既定のログインへ落とさない）。
+    戻る時刻を添えた停止理由の 1 行（既定のログインへ落とさない）。上限でないアカウントが起動の前の確かめ（`account_dir.ready`）で
+    外れて候補が無ければ、外れたアカウントの名前と理由を並べた停止理由の 1 行（#5913）。
+    `CLAUDE_CONFIG_DIR` が登録済みアカウントの設定ディレクトリを指す環境でも、共有の登録簿から選ぶ（`account_registry.with_shared`）。
     """
+    environ = reg.with_shared(environ)
     store = reg.store_dir(environ)
     if not reg.names(store):
         return None
     state, now = identity.load().state_dir, time.time()
-    names = account_choice.candidates(environ, store, state, now, cwd, list(argv))
+    reasons = account_choice.ready_reasons(environ, store, state, now, cwd, list(argv))
+    names = [n for n, why in reasons.items() if why is None]
     if wanted is not None and wanted not in names:
         return _not_ready(environ, store, wanted, cwd, argv, now)
     loaded = account_choice.loaded(store)
@@ -57,6 +62,9 @@ def pick_account(
     pick = account_decide.choose("running" if keep else "start", keep, rows, pool, account_choice.guards())
     if pick.account is None or pick.account not in names:
         limited = [r.name for r in rows if r.limited and r.name in loaded]
+        refused = {n: why for n, why in reasons.items() if why is not None and n not in limited}
+        if refused:
+            return REFUSED_LINE.format(refused="、".join(f"{n}（{launch_target.why_of(w, n)}）" for n, w in refused.items()))
         return min((_reset_line(store, loaded[n], now) for n in limited), default=(0.0, None))[1]
     return Chosen(pick.account, _overlay(environ, store, state, loaded[pick.account], cwd, argv))
 
@@ -96,7 +104,7 @@ def _not_ready(environ: Mapping[str, str], store: Path, name: str, cwd: Path, ar
 
 def limited_line(environ: Mapping[str, str], name: str) -> str:
     """アカウント `name` が上限に当たり替え先が無いときの、上限が戻る時刻を添えた停止理由の 1 行。"""
-    store = reg.store_dir(environ)
+    store = reg.store_dir(reg.with_shared(environ))
     acc = account_choice.loaded(store).get(name)
     return _reset_line(store, acc, time.time())[1] if acc is not None else LIMIT_LINE.format(name=name, at=UNKNOWN_RESET)
 
