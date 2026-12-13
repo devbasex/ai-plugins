@@ -38,7 +38,7 @@ from ndf import cli
 from ndf.adapters import git, github
 from ndf.contracts import result
 from ndf.core import places
-from ndf.domains.run import detach, flow, record, report, steps
+from ndf.domains.run import children, detach, flow, record, report, steps
 from ndf.domains.run.outside import Outside
 from ndf.domains.worktree import sweep
 
@@ -98,14 +98,39 @@ def _run_all(
     busy = {j.number for j in jobs if report.busy_elsewhere(j.data)}
     for job in (j for j in jobs if j.number in busy):  # 同じ Issue を 2 つのプロセスで進めない
         job.data = {**job.data, "status": flow.STOPPED, "reason": f"別のプロセス（pid {job.data['pid']}）が進めている"}
+    busy |= _stop_previous_children([j for j in jobs if j.number not in busy], folder)
     pool = ThreadPoolExecutor(max_workers=concurrency or workflow["concurrency"])
+    with children.handling_signals():  # SIGTERM・SIGHUP を受けたら、起動した子を止めてから終わる
+        _advance_all(pool, jobs, busy)
+    return jobs
+
+
+def _advance_all(pool: ThreadPoolExecutor, jobs: list[flow.Job], busy: set[int]) -> None:
+    """止まっていない Issue を並べて進め、すべて終わるまで待つ。Ctrl+C なら起動した子を止め、始めていない Issue へ進まない。"""
     try:
         futures = [pool.submit(flow.run, job, steps.choose_mode, steps.ACTIONS) for job in jobs if job.number not in busy]
         for future in futures:
             future.result()
+    except KeyboardInterrupt:  # Ctrl+C は新しい組で動く子に届かないので、止めてから伝える
+        children.stop_live()
+        raise
     finally:
         pool.shutdown(cancel_futures=True)  # Ctrl+C なら、始めていない Issue へ進まない
-    return jobs
+
+
+def _stop_previous_children(jobs: list[flow.Job], folder: Path) -> set[int]:
+    """前の回（kill されて落ちた回を含む）の子の組が残っていれば止める。別のホストの記録が残る Issue は止まりにして番号を返す。"""
+    refused: set[int] = set()
+    for job in jobs:
+        try:
+            stopped = children.stop_recorded(folder, job.number)
+        except children.Refused as exc:
+            job.data = {**job.data, "status": flow.STOPPED, "reason": str(exc)}
+            refused.add(job.number)
+            continue
+        if stopped:
+            job.say(f"前の回の子のプロセスの組 {', '.join(map(str, stopped))} が残っていたので止めた")
+    return refused
 
 
 def _sweep(main: Path) -> list[str]:
