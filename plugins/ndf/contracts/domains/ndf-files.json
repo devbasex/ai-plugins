@@ -17,7 +17,7 @@
   "rows": [
     {"id": "project", "location": "ndf", "path": "project.json", "kind": "ndf_settings", "tracked": true, "writer": "人と解析（M7）", "ends": "kept", "keys": ["phase", "test", "ci", "issues", "materials", "docs", "analysis", "workflow", "branch_strategy", "toolchain", "budget"], "main_keys": ["branch_strategy"]},
     {"id": "project-analysis", "location": "analysis", "path": "project.json", "kind": "record", "tracked": false, "writer": "解析（M7）", "ends": "replaced", "keys": ["analyzer", "inputs", "branches", "written_digest", "pending"]},
-    {"id": "release", "location": "ndf", "path": "release.json", "kind": "ndf_settings", "tracked": true, "writer": "人", "ends": "kept", "keys": ["steps", "undistributed", "bump_undistributed"]},
+    {"id": "release", "location": "ndf", "path": "release.json", "kind": "ndf_settings", "tracked": true, "writer": "人", "ends": "kept", "keys": ["steps", "undistributed", "bump_undistributed", "debt"]},
     {"id": "worktree", "location": "ndf", "path": "worktree.json", "kind": "ndf_settings", "tracked": true, "writer": "人", "ends": "kept", "keys": ["remote", "guard", "follow_branch", "disk", "deps", "localenv", "testenv"], "main_keys": ["remote", "guard", "follow_branch", "disk", "deps", "localenv", "testenv"]},
     {"id": "worktree-local", "location": "ndf-main", "path": "worktree.local.json", "kind": "ndf_settings", "tracked": false, "writer": "人（各自の機械の値。worktree.json のキーを上書きする）", "ends": "kept", "keys": ["follow_branch", "localenv", "testenv"]},
     {"id": "glossary", "location": "ndf", "path": "glossary.json", "kind": "ndf_settings", "tracked": true, "writer": "人", "ends": "kept", "keys": ["format", "source", "document", "document_dir", "max_lines", "check"]},

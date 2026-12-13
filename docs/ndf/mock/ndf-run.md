@@ -138,10 +138,10 @@ $ ndf --output-format=json run 104 --release major
 #104 CI を待ってマージする
 #104 Issue を閉じて片付ける
 #104 終わった: PR #213 をマージした
-{"tool": "run", "status": "ok", "summary": "1 件の Issue をマージした", "items": [{"kind": "issue", "name": "#104", "result": "done", "pr": 213, "usd": 0.7021, "docs": "docs/app/detail/login.md, docs/app/design.md"}], "metrics": {"done": 1, "stopped": 0, "usd": 0.7021, "release": {"version": "2.0.0", "pr": "https://github.com/example/app/pull/214", "release": "https://github.com/example/app/releases/tag/v2.0.0"}}}
+{"tool": "run", "status": "ok", "summary": "1 件の Issue をマージした", "items": [{"kind": "issue", "name": "#104", "result": "done", "pr": 213, "usd": 0.7021, "docs": "docs/app/detail/login.md, docs/app/design.md"}], "metrics": {"done": 1, "stopped": 0, "usd": 0.7021, "release": {"version": "2.0.0", "pr": "https://github.com/example/app/pull/214", "release": "https://github.com/example/app/releases/tag/v2.0.0", "debt": {"net_lines": 412, "duplicates": 37, "hot": [["src/app/login.py", 4]], "exceeded": ["コードの行数が +412 行（上限 300 行）", "1 個のファイルを 3 本より多い PR が触った"], "issue": "https://github.com/example/app/issues/215"}}}}
 ```
 
-`metrics.release` が、出したバージョン・バージョンを上げた PR・GitHub Release の URL を持つ。端末の表では URL が途中で切れるので、URL を使うときは JSON で受ける。
+`metrics.release` が、出したバージョン・バージョンを上げた PR・GitHub Release の URL を持つ。`debt` は前のバージョンから測った負債で、上限を超えたので `exceeded` に理由が並び、リファクタリングの Issue（`issue`）を起票した。超えなければ `exceeded` は空で、`issue` は空文字である。端末の表では URL が途中で切れるので、URL を使うときは JSON で受ける。
 
 Issue の番号を省くと、リリースだけを行う。
 
@@ -161,20 +161,21 @@ $ ndf --output-format=json run --release patch
 
 ```console
 $ ndf run --report
-3 件の Issue の時間と費用を集計した
+3 件の Issue の時間と費用と手戻り率を集計した
 
-Issue  結果     PR   着手からマージ  費用（USD）  直した回数  工程ごと（分）
------  -------  ---  --------------  -----------  ----------  ---------------------------------------------------------------------------
-#101   done     210  42.5 分         0.9412       1           prepare=0.4 build=12.1 check=3.2 fix=6.8 docs=4.0 pr=0.3 merge=15.2 close=0.2
-#103   done     212  1530.2 分       3.1875       3           prepare=0.4 build=10.9 check=8.5 fix=22.3 docs=3.8 pr=0.3 merge=12.6 close=0.2
-#105   running  215  -               0.7021       0           prepare=0.3 build=9.4 check=2.1 docs=3.5 pr=0.3
+Issue  結果     PR   着手からマージ  費用（USD）  直した回数  原因の PR  工程ごと（分）
+-----  -------  ---  --------------  -----------  ----------  ---------  ---------------------------------------------------------------------------
+#101   done     210  42.5 分         0.9412       1           -          prepare=0.4 build=12.1 check=3.2 fix=6.8 docs=4.0 pr=0.3 merge=15.2 close=0.2
+#103   done     212  1530.2 分       3.1875       3           #198       prepare=0.4 build=10.9 check=8.5 fix=22.3 docs=3.8 pr=0.3 merge=12.6 close=0.2
+#105   running  215  -               0.7021       0           -          prepare=0.3 build=9.4 check=2.1 docs=3.5 pr=0.3
 
-計数: issues=3, merged=2, lead_seconds_median=47181.0, usd_median=2.0644, usd=4.8308
+計数: issues=3, merged=2, lead_seconds_median=47181.0, usd_median=2.0644, rework=1, rework_rate=0.5, usd=4.8308
 ```
 
 - 着手からマージまでは、最初の工程の始まりから `merge` が通った時までである。人が止めて置いた時間も含むので、`#103` は長い
 - `#105` は進めている途中で終わった記録なので、`結果` が `running` で、着手からマージまでが空になる
 - 中央値は、マージまで通った Issue（ここでは `#101` と `#103`）だけで計算する
+- 手戻り率（`rework_rate`）は、マージまで通った Issue のうち、PR の本文に `Caused-by: #<番号>` の行で原因の PR を書いたもの（ここでは PR 198 の手戻りを直した `#103`）の割合である。書かれていない PR は手戻りに数えないだけで、工程は止めない
 
 `--release` で作るバージョンを上げる PR の本文にも、そのリリースに入った Issue の着手からマージまでの時間と費用の中央値が `## ndf run の実測` として載る。
 
