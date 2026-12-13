@@ -10,11 +10,13 @@
 - DBOS の実行者はプロセスごとに分け、起動のときに別のプロセスの途中の実行を拾わない（拾うのは同じコマンドを打ったとき）
 - 記録の DB の混雑（`StoreBusy`）だけは、耐久ステップの中でリトライする
 - 読むだけの操作は DBOS を起動せず、書き込みの排他も取らない（WAL の読み手は書き手を待たない）
+- 期間を過ぎて実行を消した Issue（`retention`）は、同じ DB の退避の表 `ARCHIVE` に最後の記録を残し、読み出しはそこから読む
 """
 
 from __future__ import annotations
 
 import copy
+import json
 import os
 import re
 import sqlite3
@@ -34,6 +36,8 @@ EVENT = "data"
 RUN_KEY = "run-issues"
 PREFIX = "run-issue-"
 _ID = re.compile(rf"^{PREFIX}(\d+)-(\d+)$")
+# 期間を過ぎて実行を消した Issue の最後の記録を残す表（DBOS の表ではない。`retention`。#5889）
+ARCHIVE = "ndf_run_archive"
 
 
 class Job(Protocol):
@@ -116,15 +120,38 @@ def _latest_runs(folder: Path, numbers: Optional[Iterable[int]] = None) -> dict[
         }
 
 
+def archived(folder: Path, numbers: Optional[Iterable[int]] = None) -> dict[int, dict[str, Any]]:
+    """退避した Issue の最後の記録（番号 → 記録。`retention`）。`numbers` を渡せばその Issue だけ。表が無ければ空。"""
+    if not (folder / FILE).is_file():
+        return {}
+    wanted = None if numbers is None else set(numbers)
+    with closing(sqlite3.connect(folder / FILE, timeout=5)) as conn:
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (ARCHIVE,)).fetchone() is None:
+            return {}
+        rows = conn.execute(f"SELECT issue, data FROM {ARCHIVE}").fetchall()  # noqa: S608 表の名前は定数
+    return {n: json.loads(d) for n, d in rows if wanted is None or n in wanted}
+
+
+def archive(folder: Path, records: dict[int, dict[str, Any]]) -> None:
+    """Issue の最後の記録を退避の表へ書く（同じ Issue は置き換える）。DBOS の実行を消す前に呼ぶ。"""
+    with closing(sqlite3.connect(folder / FILE, timeout=5)) as conn, conn:
+        conn.execute(f"CREATE TABLE IF NOT EXISTS {ARCHIVE} (issue INTEGER PRIMARY KEY, data TEXT NOT NULL, archived_at TEXT NOT NULL)")
+        conn.executemany(
+            f"INSERT OR REPLACE INTO {ARCHIVE} (issue, data, archived_at) VALUES (?, ?, ?)",  # noqa: S608 表の名前は定数
+            [(n, json.dumps(d, ensure_ascii=False), now()) for n, d in records.items()],
+        )
+
+
 def read(folder: Path, number: int) -> Optional[dict[str, Any]]:
-    """Issue の今の記録。実行が無ければ None。"""
+    """Issue の今の記録。実行が無ければ退避した記録、それも無ければ None。"""
     got = _latest_runs(folder, [number]).get(number)
-    return got.data if got is not None else None
+    return got.data if got is not None else archived(folder, [number]).get(number)
 
 
 def read_all(folder: Path) -> dict[int, dict[str, Any]]:
-    """記録のある Issue の今の記録（番号 → 記録）。"""
-    return {n: got.data for n, got in sorted(_latest_runs(folder).items()) if got.data}
+    """記録のある Issue の今の記録（番号 → 記録）。実行の無い Issue は退避した記録を読む。"""
+    found = {**archived(folder), **{n: got.data for n, got in _latest_runs(folder).items() if got.data}}
+    return dict(sorted(found.items()))
 
 
 def write_event(data: dict[str, Any]) -> None:

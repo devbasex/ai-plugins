@@ -15,6 +15,7 @@ AI が満たせなかった受け入れ条件を返すと、PR はマージし�
 運用中のフェーズで `merge_base_branch` の版上げの PR は、マージの前に承認で止まり、材料を結果の `metrics.release.approval` に返す。
 利用者が承認した後にだけ、Issue の番号を省いた `--release <幅> --approve` で続きから進む（#5851）。途中の進みは標準エラーに 1 行ずつ、結果は最後に結果 JSON で出す。
 始めに毎回、マージ・クローズの後に残ったブランチ・worktree・退避先を片付ける（`ndf worktree sweep` と同じ。残して知らせるものは `warnings`）。
+続けて、期間を過ぎて終わった Issue の記録を退避して消す（`retention`。`--report` の値は変わらない。#5889）。
 `--report` は何も進めず、書き込みの排他を取らずに記録から Issue ごとの着手からマージまでの時間・工程ごとの時間・費用・直した回数と、手戻り率（マージした PR のうち原因の PR を書いたものの割合）を集計して出す（端末なら表）。
 `--status` は何も進めず、AI も呼ばず、書き込みの排他も取らずに、記録から Issue ごとの進み具合（状態・今の工程・停止理由・PR・費用・時刻）を出す。流している途中に別のプロセスから打てる（#5864）。
 `--detach` で動かしている Issue には、tmux のサーバー・セッションの名前と、つなぐコマンドを `tmux` に添える。
@@ -43,7 +44,7 @@ from ndf import cli
 from ndf.adapters import git, github
 from ndf.contracts import result
 from ndf.core import places
-from ndf.domains.run import children, detach, flow, halt, record, report, steps
+from ndf.domains.run import children, detach, flow, halt, record, report, retention, steps
 from ndf.domains.run.outside import Outside
 from ndf.domains.worktree import sweep
 
@@ -153,6 +154,18 @@ def _sweep(main: Path) -> list[str]:
         return [f"片付けに失敗した: {exc}"]
     print(f"片付け: {len(rec.items)} 件（消さずに知らせるものは結果の warnings）", file=sys.stderr, flush=True)
     return sweep.kept_notes(rec)
+
+
+def _prune(main: Path) -> list[str]:
+    """期間を過ぎた Issue の記録を退避して消す（`retention`）。失敗しても Issue は進め、知らせる文を返す。"""
+    try:
+        gone = retention.prune(places.prepare("ndf-run", main))
+    except Exception as exc:  # noqa: BLE001 ファイル: 記録の DB のどの失敗でも、Issue の作業は止めずに知らせる
+        print(f"記録の退避に失敗した: {exc}", file=sys.stderr, flush=True)
+        return [f"記録の退避に失敗した: {exc}"]
+    if gone:
+        print(f"期間を過ぎた {len(gone)} 件の Issue の記録を退避した", file=sys.stderr, flush=True)
+    return []
 
 
 def _item(job: flow.Job) -> dict[str, Any]:
@@ -341,7 +354,7 @@ def _main_body(argv: list[str]) -> int:
     early = _detach(argv, args.issues, main_dir) if args.detach else _inside_detached(args) if args.detached else None
     if early is not None:
         return early
-    notes = _sweep(main_dir)
+    notes = _sweep(main_dir) + _prune(main_dir)
     try:
         jobs = _run_all(args.issues, args.concurrency, main_dir, answer, args.account) if args.issues else []
     except flow.NotWaiting as exc:
