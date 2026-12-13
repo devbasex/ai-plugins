@@ -93,7 +93,8 @@ def _pulled_steps(trusted: Trusted, repo_git: git_mod.Git, branch: str, facts: m
     - 手順は、その作業場所に作ったリリースブランチ `branch` の上で流す。PR を入れないときと同じく、今のブランチ名を読める（r7-4）。
       ブランチは作業場所を片付けるときに消えるので、呼び手は抜けた後に PR を入れた作業場所で同じ名前のブランチを作れる
     - 手順の前に、同じバージョンを本番の保存先へ書き（PR で増えたユニットは本番に無いので書かない）、手順は次のバージョンを読める。
-      差分の起点はその書き込みの直後のツリーで、パッチは手順が `writes` へ書いた変化だけを持つ（r7-3）。`writes` が空なら差分を採らない
+      差分の起点はその書き込みの直後のツリーで、パッチは手順が `writes` と組み立てが書いたファイル（`wrote`）へ書いた変化だけを
+      持つ（r7-3）。手順が `wrote`（版を持つマニフェストの説明文など）を書き換えても、パッチから落とさない（#5386）
     - 手順が `writes` の外を変えれば、`assemble._commit` と同じく `AssembleError`"""
     with workspace.workspace(repo_git, trusted.commit) as place:
         workspace.create_branch(place, branch)
@@ -103,8 +104,9 @@ def _pulled_steps(trusted: Trusted, repo_git: git_mod.Git, branch: str, facts: m
         place.git.run("add", "--all")
         base = place.git.run("write-tree").strip()
         writes = run_steps(place.path, trusted.decl, facts)
-        require_declared(place.git.status_paths(), sorted(wrote | writes))
-        if not writes:
+        allowed = sorted(wrote | writes)
+        require_declared(place.git.status_paths(), allowed)
+        if not allowed:
             return b"", writes
         place.git.run("add", "--all")
-        return place.git.run_bytes("diff", "--cached", "--binary", "--no-renames", base, "--", *sorted(writes)), writes
+        return place.git.run_bytes("diff", "--cached", "--binary", "--no-renames", base, "--", *allowed), writes
