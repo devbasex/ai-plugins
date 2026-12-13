@@ -40,7 +40,7 @@ class World:
         return context_of(self.main, cwd=cwd or self.main, env=self.env(**env), state=self.root / "state" / "o" / "r", transport=self.fake)
 
 
-def project(main: Path, **url: str) -> None:
+def project(main: Path, **url: Any) -> None:
     doc = json.loads(json.dumps(PROJECT))
     doc["issues"]["redmine"].update(url)
     (main / ".ndf").mkdir(parents=True, exist_ok=True)

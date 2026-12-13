@@ -3,7 +3,7 @@
 `ndf run` に Issue の番号を渡したときに、利用者の端末に何が出るかを示す。Issue の番号・PR の番号・費用・パスは例である。中の動きは [自動開発の詳細設計書](../detail/run.md) にある。
 
 ```text
-ndf run <Issue の番号>... [--lanes <数>] [--release <patch|minor|major>]
+ndf run <Issue の番号>... [--lanes <数>] [--release <patch|minor|major>] [--approve | --reject <理由>]
 ndf run --report [<Issue の番号>...]
 ```
 
@@ -21,7 +21,7 @@ JSON にしたいときは `ndf --output-format=json run 101` のように、サ
 ```console
 $ ndf run 101 102
 片付け: 4 件（消さずに知らせるものは結果の warnings）
-#101 モード standard: 機能の追加に当たる
+#101 モード light: 振る舞いを変えない局所の変更に当たる
 #102 モード light: docs/ の文書だけの変更に当たる
 #101 作業場所を作る
 #102 作業場所を作る
@@ -131,7 +131,58 @@ issue  #103  done    212  3.1875  docs/app/detail/export.md
 - `#103` は、止まった工程 `check` から始まる。作業場所を作り直さず、AI にコードを書かせ直さない
 - 直す回数の上限は、実行し直すたびに 0 から数える。費用と、`--report` で出す直した回数は前の実行の分を含む
 
-## 3. `--release major` でバージョンを出す
+## 3. 設計の承認で止まり、回答して続きから進む
+
+`standard`・`strict` のモードでは、AI が設計の文書を先に直した後、人の承認を待って止まる。
+
+```console
+$ ndf --output-format=json run 106
+片付け: 0 件（消さずに知らせるものは結果の warnings）
+#106 モード standard: 機能の追加に当たる
+#106 作業場所を作る
+#106 AI が設計の文書を先に直す
+#106 設計の承認を待つ
+#106 止まった（approve_design）: 設計の承認を待っている。--approve か --reject <理由> で続きから進む
+```
+
+結果の `status` は `stopped`、`cause.kind` は `incomplete` で、終了コードは 6 である。止まった Issue の `items` の要素は次の形になる（JSON を読みやすく折り返した）。
+
+```json
+{"kind": "issue", "name": "#106", "result": "waiting", "pr": null, "usd": 0.3120, "mode": "standard",
+ "step": "approve_design", "reason": "設計の承認を待っている", "worktree": "/home/dev/app/.worktrees/run/106",
+ "approval": {"what": "設計", "summary": "CSV の書き出しを非同期にする。危険: …", "diff": "diff --git a/docs/app/design.md …"}}
+```
+
+- `approval` は、何を承認するか（`what`）と読む材料である。PR が無いうちは、AI が書いた設計の要約（`summary`）と作業場所の差分（`diff`）を持つ。PR があれば、その URL（`pr`）を持つ
+- 回答しないまま同じコマンドを打っても、同じ所で止まる
+
+承認するなら `--approve` を添えて打つ。コードを書く工程から続く。
+
+```console
+$ ndf run 106 --approve
+片付け: 0 件（消さずに知らせるものは結果の warnings）
+#106 設計を承認した
+#106 設計の承認を待つ
+#106 AI がコードを書く
+  （以降は 1. と同じ）
+```
+
+却下するなら `--reject <理由>` を添える。AI は理由を受け取って設計を直し、もう一度承認を待って止まる。
+
+```console
+$ ndf run 106 --reject "書き出しの上限件数を決めていない"
+片付け: 0 件（消さずに知らせるものは結果の warnings）
+#106 設計を却下した
+#106 設計の承認を待つ
+#106 却下された: 書き出しの上限件数を決めていない → AI が設計の文書を先に直す
+#106 AI が設計の文書を先に直す
+#106 設計の承認を待つ
+#106 止まった（approve_design）: 設計の承認を待っている。--approve か --reject <理由> で続きから進む
+```
+
+承認を待っていない Issue を 1 つでも渡すと、どの Issue にも回答を書かず、引数の誤りで終わる。
+
+## 4. `--release major` でバージョンを出す
 
 すべての Issue がマージされた後に、バージョンを上げる PR を作り、CI を待ってマージし、CD がタグと GitHub Release を作るまで待つ。バージョンを上げる工程は標準エラーに行を出さない。
 
@@ -164,7 +215,7 @@ $ ndf --output-format=json run --release patch
 
 リリースの途中で止まったとき（CI が通らない、CD が失敗したなど）は、`status` が `stopped`、`cause.kind` が `unknown` になり、終了コードは 1 である。原因を直して同じコマンドを打つと、GitHub の状態から続きの位置を決める。開いている PR があれば CI の待ちから、マージ済みなら CD の待ちから進み、同じバージョンを 2 度作らない。同じ Issue の番号で実行し直しても、出したバージョンを出し直さない。
 
-## 4. `--report` で時間と費用を集計する
+## 5. `--report` で時間と費用を集計する
 
 工程を進めず、記録だけを読んで Issue ごとの時間と費用を出す。番号を省くと記録のある全件である。
 
@@ -193,5 +244,5 @@ Issue  結果     PR   着手からマージ  費用（USD）  直した回数  
 | 終わり方 | `status` | `cause.kind` | 終了コード |
 | --- | --- | --- | --- |
 | すべての Issue が終わり、リリースも済んだ | `ok` | - | 0 |
-| 止まった Issue がある | `stopped` | `incomplete` | 6 |
+| 止まった Issue か、承認を待つ Issue がある | `stopped` | `incomplete` | 6 |
 | リリースに失敗した | `stopped` | `unknown` | 1 |

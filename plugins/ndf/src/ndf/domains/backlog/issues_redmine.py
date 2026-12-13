@@ -1,7 +1,7 @@
 """Redmine のチケットの棚卸し向けの読み書き（`issues_gh` と同じ役目の関数を、Redmine の語で行う。#5418 の決定 9・14）。
 
 - 読み取りは `domains/tickets/read.py` の `ticket_list`・`version_list`・`ticket` だけ、書き込みは `write.py` の関数だけを使う
-- 一覧は設定のプロジェクトだけ（サブプロジェクトは含めない。`read.ticket_list` が `subproject_id=!*` を付ける）
+- 一覧は設定のプロジェクトだけ（`include_subprojects` が偽なら、`read.ticket_list` が `subproject_id=!*` を付けてサブプロジェクトを含めない）
 - 棚卸しの形では、マイルストーンは対象バージョンの名前、ラベルはトラッカーと優先度の名前（名前で分類する）
 - 対象バージョンは名前でなく ID と所有するプロジェクトで持つ（同じ名前のバージョンが共有で 2 つ見えることがある）
 - 対応先の無い操作は関数を置かず、`UNSUPPORTED` に理由を持たせる。呼び出し側が行わずに報告へ出す

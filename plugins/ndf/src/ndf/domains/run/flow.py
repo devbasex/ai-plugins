@@ -4,6 +4,8 @@
 工程の並び・直す工程・回数（直す失敗と衝突で別々）はデータ（`contracts/workflow/run/<名前>.json`）が持ち、ここは読んで進めるだけにする。
 次に行う工程は記録（`.ndf/run/<番号>.json` の `step`）に残すので、もう一度実行すると終わった工程を飛ばして続きから進む。
 工程（直す工程も）を行うたびに、始まりと終わりの時刻（UTC の ISO 8601）・通ったかを記録の `times` へ足し、直した回数を `repairs` へ数える（`ndf run --report` が集計する）。
+承認の工程は、回答が無ければ `Waiting` を上げ、記録を `waiting` にして止まる（何を承認するかと読む材料は記録の `approval`）。
+回答（`answer`）は記録の `approvals` に残し、承認なら次の工程へ、却下なら工程の `reject` の工程へ理由（記録の `feedback`）を持って戻る。
 """
 
 from __future__ import annotations
@@ -21,8 +23,28 @@ from typing import Any, Callable, Iterator, Optional
 from ndf import contracts
 from ndf.domains.run.outside import Conflict, Failed, Outside
 
-DONE, STOPPED, RUNNING = "done", "stopped", "running"
+DONE, STOPPED, RUNNING, WAITING = "done", "stopped", "running", "waiting"
 Action = Callable[["Job", Mapping[str, Any], Optional[str]], None]
+
+
+class Waiting(Exception):
+    """承認の工程で回答を待つ。`approval` は何を承認するか（`what`）と読む材料。"""
+
+    def __init__(self, approval: dict[str, Any]):
+        super().__init__(f"{approval['what']}の承認を待っている")
+        self.approval = approval
+
+
+class Rejected(Exception):
+    """承認の工程で却下された。`reason` は却下の理由。"""
+
+    def __init__(self, reason: str):
+        super().__init__(f"却下された: {reason}")
+        self.reason = reason
+
+
+class NotWaiting(ValueError):
+    """承認を待っていない Issue へ回答を渡した。"""
 
 
 def load(name: str) -> dict[str, Any]:
@@ -54,9 +76,18 @@ class Job:
         print(f"#{self.number} {text}", file=sys.stderr, flush=True)
 
 
+def answer(job: Job, approved: bool, reason: Optional[str] = None) -> None:
+    """承認を待つ Issue へ回答を渡し、記録の `approvals` に残す。次の実行で承認の工程が読む（`answer`）。"""
+    if job.data.get("status") != WAITING:
+        raise NotWaiting(f"#{job.number} は承認を待っていない（状態: {job.data.get('status') or '未着手'}）")
+    given = {"step": job.data["step"], "approved": approved, "reason": reason, "at": now()}
+    job.save(answer=given, approvals=[*job.data["approvals"], given])
+    job.say(f"{job.data['approval']['what']}を{'承認した' if approved else '却下した'}")
+
+
 def read(path: Path, number: int) -> dict[str, Any]:
-    """記録のファイルを読む。無ければ新しい記録。時刻・直した回数・レビューの回数を持たない前の記録には、空の値を足す。"""
-    fresh: dict[str, Any] = {"issue": number, "usd": 0.0, "times": [], "repairs": 0, "reviews": 0, "review_fixes": 0}
+    """記録のファイルを読む。無ければ新しい記録。時刻・直した回数・レビューの回数・承認の回答を持たない前の記録には、空の値を足す。"""
+    fresh: dict[str, Any] = {"issue": number, "usd": 0.0, "times": [], "repairs": 0, "reviews": 0, "review_fixes": 0, "approvals": []}
     return {**fresh, **json.loads(path.read_text(encoding="utf-8"))} if path.is_file() else fresh
 
 
@@ -103,6 +134,9 @@ def drive(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
         return
     try:
         _walk(job, workflow, actions)
+    except Waiting as waiting:
+        job.save(status=WAITING, reason=str(waiting), approval=waiting.approval)
+        job.say(f"止まった（{job.data['step']}）: {waiting}。--approve か --reject <理由> で続きから進む")
     except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、止まるのはこの Issue だけにする
         _record_stop(job, exc)
 
@@ -124,6 +158,12 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
         try:
             with _clocked(job, step["id"]):
                 actions[step["run"]](job, step, None)
+        except Rejected as rejected:
+            if "reject" not in step:
+                raise Failed(str(rejected)) from rejected
+            job.say(f"{rejected} → {steps[step['reject']]['label']}")
+            job.save(step=step["reject"], feedback=rejected.reason)
+            continue
         except Failed as failed:
             kind = "conflict" if isinstance(failed, Conflict) and "conflict" in step else "repair"
             if failed.log is None or kind not in step:
