@@ -24,8 +24,8 @@ covers:
 | `debt.py` | 出した後に、前のバージョンからの負債を測り、超えたらリファクタリングの Issue を起票する |
 | `report.py` | 記録から Issue ごとの時間・費用・直した回数・原因の PR と、手戻り率を集計する |
 | `contracts/workflow/run/<モード>.json` | モード（`prototype`・`hotfix`・`light`・`standard`・`strict`）ごとの工程の並び、書き方の決まり（`rules`）、直す工程、直す回数、時間の上限、同時に進める数、AI に許す Tool、着手からマージまでの終わりにする工程（`lead_until`） |
-| `contracts/workflow/run/*.md` | AI へ渡す指示（設計・書く・直す・文書・レビュー） |
-| `answer.schema.json`・`mode.schema.json`・`review.schema.json` | AI の回答の形（設計・書く・直す、モードを決める、レビュー） |
+| `contracts/workflow/run/*.md` | AI へ渡す指示（設計・設計のレビュー・書く・直す・文書・レビュー） |
+| `answer.schema.json`・`mode.schema.json`・`review.schema.json` | AI の回答の形（設計・書く・直す、モードを決める、レビューと設計のレビュー） |
 
 外を呼ぶ口を `Outside` 1 つにまとめたのは、テストで差し替える場所を 1 つにするためである。
 
@@ -37,6 +37,10 @@ flowchart LR
     P --> B[build<br/>AI が書く]
     P -. standard・strict .-> G[design<br/>AI が設計を書く]
     G --> A[approve_design<br/>設計の承認で止まる]
+    G -. strict .-> DR[design_review<br/>AI が設計をレビュー]
+    DR --> A
+    DR -. 直すべき指摘 .-> RD[redesign<br/>AI が設計を直す]
+    RD --> A
     A -- 承認 --> B
     A -. 却下 .-> G
     B --> D[docs<br/>文書]
@@ -58,7 +62,8 @@ flowchart LR
 | --- | --- |
 | mode | フェーズ（`.ndf/project.json` の `phase`）が初期開発なら `prototype`。ほかは Issue を AI に渡し、変える見込みのファイルを挙げさせて `hotfix`・`light`・`standard`・`strict` から 1 つを選ばせる（指示は `mode.md`、選び方は [開発指針](../../development-guideline.md#選び方)）。選んだモード・理由・変える見込みのファイルを記録に残し、その名前の定義で後の工程を進める |
 | prepare | 開発のブランチ（下記）を取得し、`.worktrees/run/<番号>` にブランチ `run/<番号>` の作業場所を作り、`.venv` を uv のキャッシュと共有して依存を用意する（[作業場所](worktree.md)）。作る前に作業場所と記録の保存先の空きを確かめる（[異常系](#異常系)） |
-| design | `standard`・`strict` だけ。コードの前に、AI に設計の文書を直させる（指示は `design.md`、何を直すかはモードの `rules`）。回答の要約を記録の `design` に残し、承認の材料にする。却下された後なら理由も渡す |
+| design | `standard`・`strict` だけ。コードの前に、AI に文書の一式（`docs/<対象>/`）を直させる（指示は `design.md`、何を直すかはモードの `rules`）。書き直す章は、mode で挙げた変える見込みのファイルを `covers:` で受け持つ詳細設計書と、その対象の要求定義書・設計書（受け持つものが無ければ、すべての対象の要求定義書・設計書）で、指示に載せる。Issue ごとの下書きは作らせない。回答の要約を記録の `design` に残し、承認の材料にする。却下された後なら理由も渡す |
+| design_review | `strict` だけ。設計の文書の差分を AI に 1 回だけ読ませる（指示は `design_review.md`、観点はレビューの工程と同じ開発指針の指針 3 の 5 つ）。`must` の指摘があれば `redesign`（設計の AI に指摘を渡して直させる）を経て承認へ進む。読んだら記録の `design_reviewed` を立て、直した後や却下で設計へ戻った後も読み直さない（指針 4）。指摘は記録の `design_findings` に残し、承認の材料に載せる |
 | approve_design | `standard`・`strict` だけ。[承認](#承認) を待つ |
 | build | Issue の題と本文、作業場所、検査のコマンド、モードの書き方の決まり（`rules`）を AI に渡す。回答の PR の題と本文を記録に残す。本文には、受け入れ条件ごとに確かめたテストと、不具合の直しで原因の PR が分かれば `Caused-by: #<番号>` の行を書かせる |
 | docs | 変えたファイルを受け持つ詳細設計書を `covers:` から引き、AI に書き直させる。Issue の下書きがあれば一式へ写させて消す |
@@ -91,7 +96,7 @@ Issue の工程の前に、毎回 `ndf worktree sweep` で、前の実行や手�
 
 ## 直す流れ
 
-工程が失敗の記録を持って失敗し、その工程に `repair` があれば、記録を AI（`fix.md`）に渡して直させ、`then` の工程（check）からやり直す。直すのは 1 回の起動の 1 つの Issue につき `repairs` 回（3 回）までで、超えたらその Issue だけが止まる。上限の数え方は再実行のたびに 0 からで、人が原因を除いてから再実行する前提である。マージ先との衝突は `fix` ではなく `resolve`（指示は同じ `fix.md`）が解き、`repairs` とは別に `conflicts` 回（5 回）まで数える。衝突は同時に進む他の PR のマージで起き、実装の失敗ではないので、直す回数に数えない。
+工程が失敗の記録を持って失敗し、その工程に `repair` があれば、記録を AI（`fix.md`）に渡して直させ、`then` の工程（check）からやり直す。直すのは 1 回の起動の 1 つの Issue につき `repairs` 回（3 回）までで、超えたらその Issue だけが止まる。上限の数え方は再実行のたびに 0 からで、人が原因を除いてから再実行する前提である。マージ先との衝突は `fix` ではなく `resolve`（指示は同じ `fix.md`）が解き、`repairs` とは別に `conflicts` 回（5 回）まで数える。衝突は同時に進む他の PR のマージで起き、実装の失敗ではないので、直す回数に数えない。設計のレビューの指摘を直す `redesign`（指示は `design.md`）だけは、コードがまだ無いので check でなく `approve_design` へ進み、`repairs` に数える。
 
 失敗の記録として渡すのは、検査の出力の末尾、落ちた CI のジョブのログ、衝突したファイルの一覧、merge queue で落ちた実行の URL である。記録の無い失敗（AI が何も変えなかった、PR をマージできない設定など）は直さずに止まる。
 
@@ -146,13 +151,13 @@ build の AI は、回答の `unmet` に、この作業で満たせなかった�
 
 ## 承認
 
-工程の定義に `{"run": "approve", "what": "<何を承認するか>", "reject": "<却下で戻る工程>"}` の行を書くと、`ndf run` はそこで止まる。止まった Issue は記録の状態を `waiting` にし、結果の `items` の `approval` に、何を承認するか（`what`）と読む材料を返す。材料は、PR があればその URL（`pr`）、無ければ設計の要約（`summary`）と作業場所の差分（`diff`）である。回答が無いまま実行し直しても、同じ所で止まり続ける。
+工程の定義に `{"run": "approve", "what": "<何を承認するか>", "reject": "<却下で戻る工程>"}` の行を書くと、`ndf run` はそこで止まる。止まった Issue は記録の状態を `waiting` にし、結果の `items` の `approval` に、何を承認するか（`what`）と読む材料を返す。材料は、PR があればその URL（`pr`）、無ければ設計の要約（`summary`）と作業場所の差分（`diff`）、`strict` なら設計のレビューの指摘（`findings`）である。回答が無いまま実行し直しても、同じ所で止まり続ける。
 
 `ndf run <番号> --approve` は承認を、`--reject <理由>` は却下を記録の `approvals`（工程・承認か・理由・時刻）に足してから進める。承認なら次の工程へ、却下なら `reject` の工程（設計）へ理由を持って戻り、直した設計でもう一度止まる。渡した Issue のどれかが承認を待っていなければ、どれにも回答を書かず、何も進めずに引数の誤りで終わる。一部だけに回答が付くと、人がどれを承認したか分からなくなるためである。
 
 承認を待つ Issue があるときも、結果全体は止まった Issue があるときと同じ `stopped`（`incomplete`）で終わる。止まり方の違いは `items` の `result`（`waiting`）で見分ける。
 
-`standard`・`strict` は、開発指針のとおり設計を先に書いてから承認を取るので、`design` → `approve_design` → `build` の順に並べる。`prototype`・`hotfix`・`light` には承認の行を置かない。設計を書く工程を build から分けたのは、コードを書く前に人が方向を直せるようにし、却下のたびに実装の費用を捨てないためである。設計の回答の要約は承認の材料にだけ使い、PR の題と本文は実装（build）の回答から作る。設計の後にコードが変われば、設計の要約は PR の説明として古くなるためである。
+`standard`・`strict` は、開発指針のとおり設計を先に書いてから承認を取るので、`design` → `approve_design` → `build` の順に並べる。`strict` は、指針 3 の観点に当たる変更なので、承認の前に `design_review` を置く。人が読む前に、後から直すと高くつく危険を AI に洗わせて直しておくためである。`prototype`・`hotfix`・`light` には承認の行を置かない。設計を書く工程を build から分けたのは、コードを書く前に人が方向を直せるようにし、却下のたびに実装の費用を捨てないためである。設計の回答の要約は承認の材料にだけ使い、PR の題と本文は実装（build）の回答から作る。設計の後にコードが変われば、設計の要約は PR の説明として古くなるためである。
 
 ## 記録と再開
 

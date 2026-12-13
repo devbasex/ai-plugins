@@ -154,7 +154,7 @@ $ ndf --output-format=json run 106
  "approval": {"what": "設計", "summary": "CSV の書き出しを非同期にする。危険: …", "diff": "diff --git a/docs/app/design.md …"}}
 ```
 
-- `approval` は、何を承認するか（`what`）と読む材料である。PR が無いうちは、AI が書いた設計の要約（`summary`）と作業場所の差分（`diff`）を持つ。PR があれば、その URL（`pr`）を持つ
+- `approval` は、何を承認するか（`what`）と読む材料である。PR が無いうちは、AI が書いた設計の要約（`summary`）と作業場所の差分（`diff`）を持つ。`strict` では、承認の前に AI が設計をレビューした指摘（`findings`）も持つ。PR があれば、その URL（`pr`）を持つ
 - 回答しないまま同じコマンドを打っても、同じ所で止まる
 
 承認するなら `--approve` を添えて打つ。コードを書く工程から続く。

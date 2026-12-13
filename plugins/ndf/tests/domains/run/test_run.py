@@ -32,6 +32,7 @@ class Fake(Outside):
         self.summary = "要約"
         self.unmet: tuple[str, ...] = ()
         self.findings: list[list[dict]] = []  # レビューの回ごとの指摘。尽きたら指摘なし
+        self.mode: Optional[str] = None  # AI が選ぶモード。None なら題から選ぶ
 
     def ask(self, prompt: str, worktree: Path, seconds: float) -> Answer:
         self.calls.append("ask")
@@ -51,7 +52,8 @@ class Fake(Outside):
         """AI の代わりに、文言だけの Issue は light、ほかは standard を選ぶ。"""
         self.calls.append("mode")
         self.prompts.append(prompt)
-        return Mode("light" if "文言" in self.issue_text["title"] else "standard", ["a.txt"], "選んだ理由", 0.25)
+        mode = self.mode or ("light" if "文言" in self.issue_text["title"] else "standard")
+        return Mode(mode, ["a.txt"], "選んだ理由", 0.25)
 
     def review(self, prompt: str, cwd: Path, step: object, schema: str) -> Review:
         self.calls.append("review")
@@ -199,6 +201,37 @@ def test_却下すると理由を渡して設計からやり直し_もう一度�
     assert (data["status"], data["step"]) == ("waiting", "approve_design")
     assert outside.calls == ["ask"] and "前の設計は却下された。理由: 危険が書かれていない" in outside.prompts[0]
     assert data["approvals"][0]["reason"] == "危険が書かれていない" and data["feedback"] is None
+
+
+def test_strict_は書き直す章を渡して一式を先に直し_設計のレビューの指摘を直してから承認を経て実装する(repo: Path) -> None:
+    detail = repo / "docs/app/detail"
+    detail.mkdir(parents=True)
+    for name, covers in {"a": ["a.txt"], "other": ["lib/**"]}.items():
+        (detail / f"{name}.md").write_text(f"---\ncovers: {json.dumps(covers)}\n---\n# {name}\n")
+    (repo / "docs/app/requirements.md").write_text("# 要求\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-m", "文書")
+    git(repo, "push")
+    _with_phase(repo, "early")
+    outside = Fake(repo)
+    outside.mode = "strict"
+    finding = {"severity": "major", "aspect": "public_contract", "path": "docs/app/detail/a.md", "line": None, "body": "戻し方が無い"}
+    outside.findings = [[finding]]
+    data = run_with_mode(repo, outside)
+    assert (data["status"], data["mode"], data["step"]) == ("waiting", "strict", "approve_design")
+    assert outside.calls == ["mode", "ask", "review", "ask"]  # 設計 → レビュー 1 回 → 指摘を直す。直した後は読み直さない
+    assert "- docs/app/detail/a.md\n- docs/app/requirements.md\n" in outside.prompts[1] and "other.md" not in outside.prompts[1]
+    assert "下書き" in outside.prompts[1] and "要求定義書・設計書・詳細設計書" in outside.prompts[1]
+    assert "戻し方が無い" in outside.prompts[3]
+    assert data["approval"]["findings"] == [finding] and "+4" in data["approval"]["diff"]  # 差分は直した設計
+    flow.answer(flow.Job.open(7, repo / ".ndf/run", repo, outside), False, "危険が足りない")
+    data = run_with_mode(repo, outside)
+    assert (data["step"], outside.calls[4:]) == ("approve_design", ["ask"])  # 却下で設計へ戻ってもレビューし直さない
+    flow.answer(flow.Job.open(7, repo / ".ndf/run", repo, outside), True)
+    data = run_with_mode(repo, outside)
+    assert (data["status"], data["pr"]) == ("done", 70)
+    assert outside.calls[5:] == ["ask", "ask", "check", "review", "pr", "merge", "close"]  # 承認の後に実装が始まる
+    assert "承認された設計に沿って" in outside.prompts[5]
 
 
 def test_承認を待っていない_Issue_へ回答を渡せない(repo: Path) -> None:
@@ -663,6 +696,7 @@ def drive_standard(main: Path, outside: Fake) -> dict:
     folder = main / ".ndf/run"
     folder.mkdir(exist_ok=True)
     job = flow.Job.open(7, folder, main, outside)
+    job.data.setdefault("mode_files", [])  # モードを決める工程が残す値
     flow.drive(job, flow.load("standard"), steps.ACTIONS)
     if (job.data["status"], job.data["step"]) == ("waiting", "approve_design"):
         flow.answer(job, True)  # 設計の承認は検証ブランチの工程より前にある

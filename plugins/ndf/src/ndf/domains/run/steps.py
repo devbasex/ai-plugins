@@ -18,9 +18,9 @@ from ndf.adapters.git import MERGE_HEAD, Git
 from ndf.adapters.github_pulls import pull_url
 from ndf.core import branch_strategy, json_pointer, places, uv_share
 from ndf.domains.run import order, room
-from ndf.domains.run.docs import docs
+from ndf.domains.run.docs import design_chapters, docs
 from ndf.domains.run.flow import Action, Job, Rejected, Waiting
-from ndf.domains.run.outside import Answer, Behind, Conflict, Failed
+from ndf.domains.run.outside import Answer, Behind, Conflict, Failed, Review
 from ndf.domains.worktree import deps
 from ndf.testing import means
 from ndf.testing.scoped import SCOPE_KEY
@@ -94,8 +94,8 @@ def prepare(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         raise Failed(f"依存の用意に失敗した（{done.failed}）: {' / '.join(done.tail)}")
 
 
-def _ask(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> Answer:
-    """工程の指示を AI に渡して回答を得て、費用を足す。"""
+def _ask(job: Job, step: Mapping[str, Any], failure: Optional[str], **extra: str) -> Answer:
+    """工程の指示を AI に渡して回答を得て、費用を足す。`extra` は工程の指示だけが使う値。"""
     issue, tree = job.outside.issue(job.number), _tree_of(job)
     project = _config_in(tree)
     scoped = [s[SCOPE_KEY] for s in json_pointer.value_of(project, SUITES, []) if s.get("kind") != "lint" and SCOPE_KEY in s]
@@ -108,7 +108,7 @@ def _ask(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> Answer:
         body=issue["body"],
         failure=failure,
         rules=step.get("rules"),  # build と design の工程だけが持ち、直す工程の指示は使わない
-        feedback=f"前の設計は却下された。理由: {job.data['feedback']}" if job.data.get("feedback") else "",
+        **extra,
     )
     answer = job.outside.ask(prompt, tree, step["seconds"])
     job.save(usd=round(job.data["usd"] + answer.usd, 4))
@@ -123,9 +123,29 @@ def ai(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
 
 
 def design(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """コードの前に設計書を AI に直させ、要約を承認の材料に残す。PR の題と本文には使わない（実装の回答から作る）。"""
-    answer = _ask(job, step, failure)
+    """コードの前に文書の一式の書き直す章を AI に直させ、要約を承認の材料に残す。PR の題と本文には使わない（実装の回答から作る）。
+
+    書き直す章は、モードを決めたときの変える見込みのファイル（記録の `mode_files`）から決める。却下の理由と、設計のレビューの指摘（`failure`）を渡す。"""
+    notes = [f"前の設計は却下された。理由: {job.data['feedback']}"] if job.data.get("feedback") else []
+    if failure:
+        notes.append(failure)
+    chapters = design_chapters(_tree_of(job), job.data["mode_files"])
+    answer = _ask(job, step, failure, chapters=chapters, feedback="\n\n".join(notes))
     job.save(design=answer.summary, feedback=None)
+
+
+def design_review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
+    """設計の文書の差分を AI に 1 回だけ読ませ、`must` の重要度の指摘があれば設計を直させる。指摘は承認の材料に残す。
+
+    読んだら記録の `design_reviewed` を立て、直した後や却下で設計に戻った後も読み直さない（開発指針の指針 4）。"""
+    if job.data.get("design_reviewed"):
+        return
+    found = _review_diff(job, step)
+    must = [f for f in found.findings if f["severity"] in step["must"]]
+    job.save(design_reviewed=True, design_findings=found.findings)
+    if must:
+        text = "\n".join(_review_line(f) for f in must)
+        raise Failed(f"設計のレビューで直すべき指摘が {len(must)} 件ある", f"設計のレビューの指摘（直してから承認へ進む）:\n{text}")
 
 
 def approve(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
@@ -139,13 +159,14 @@ def approve(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
 
 
 def _approval_material(job: Job) -> dict[str, Any]:
-    """承認で読む材料。PR があればその URL、無ければ設計の要約と作業場所の差分。"""
+    """承認で読む材料。PR があればその URL、無ければ設計の要約と作業場所の差分（設計のレビューを掛けたならその指摘も）。"""
     data = job.data
     if "pr" in data:
         return {"pr": pull_url(job.outside.repo, data["pr"])}
     git = Git(_tree_of(job))
     git.run("add", "-A")  # 新しいファイルも差分に載せる
-    return {"summary": data.get("design"), "diff": git.run("diff", "HEAD")}
+    found = {"findings": data["design_findings"]} if "design_findings" in data else {}
+    return {"summary": data.get("design"), "diff": git.run("diff", "HEAD"), **found}
 
 
 def check(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
@@ -169,14 +190,8 @@ def _review_line(f: Mapping[str, Any]) -> str:
     return f"- [{f['severity']}] {place}（{f['aspect']}）{f['body']}"
 
 
-def review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """AI に差分を読ませ、`must` の重要度の指摘を直させる。`rounds` 回目にも残れば、初期開発なら PR に残して進み、ほかは止まる。
-
-    レビューを終えたら（指摘が無い・上限に当たった）記録の `review_done` を立て、直した後や CI の直しから戻っても読み直さない。
-    止まった後に再実行すると、指摘を PR に残して進む。
-    """
-    if job.data.get("review_done"):
-        return
+def _review_diff(job: Job, step: Mapping[str, Any]) -> Review:
+    """マージ先との分岐点からの作業場所の差分を、工程の指示で AI に読ませて指摘を得て、費用を足す。"""
     tree, issue = _tree_of(job), job.outside.issue(job.number)
     git = Git(tree)
     git.run("add", "-A")
@@ -185,9 +200,22 @@ def review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         worktree=tree, since=since, number=job.number, title=issue["title"], body=issue["body"]
     )
     found = job.outside.review(prompt, tree, step, f"workflow/run/{step['schema']}")
+    job.save(usd=round(job.data["usd"] + found.usd, 4))
+    return found
+
+
+def review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
+    """AI に差分を読ませ、`must` の重要度の指摘を直させる。`rounds` 回目にも残れば、初期開発なら PR に残して進み、ほかは止まる。
+
+    レビューを終えたら（指摘が無い・上限に当たった）記録の `review_done` を立て、直した後や CI の直しから戻っても読み直さない。
+    止まった後に再実行すると、指摘を PR に残して進む。
+    """
+    if job.data.get("review_done"):
+        return
+    found = _review_diff(job, step)
     rounds = job.data["reviews"] + 1
     must = [f for f in found.findings if f["severity"] in step["must"]]
-    job.save(usd=round(job.data["usd"] + found.usd, 4), reviews=rounds, review_findings=found.findings)
+    job.save(reviews=rounds, review_findings=found.findings)
     text = "\n".join(_review_line(f) for f in must)
     if must and rounds < step["rounds"]:
         job.save(review_fixes=job.data["review_fixes"] + 1)
@@ -356,4 +384,6 @@ def wrap_up(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         git.attempt("push", job.data["remote"], "--delete", branch)  # GitHub がマージの後に消していれば失敗する
 
 
-ACTIONS: dict[str, Action] = {f.__name__: f for f in (prepare, design, approve, ai, check, review, docs, pr, verify, merge, wrap_up)}
+ACTIONS: dict[str, Action] = {
+    f.__name__: f for f in (prepare, design, design_review, approve, ai, check, review, docs, pr, verify, merge, wrap_up)
+}
