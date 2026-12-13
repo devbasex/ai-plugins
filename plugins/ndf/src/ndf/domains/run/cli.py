@@ -1,10 +1,12 @@
 """サブコマンド `ndf run`: Issue の番号を渡すと、実装からマージ・Issue のクローズまでを進める。
 
-    ndf run <Issue の番号>... [--lanes <数>] [--release <patch|minor|major>]
+    ndf run <Issue の番号>... [--lanes <数>] [--release <patch|minor|major>] [--approve | --reject <理由>]
     ndf run --report [<Issue の番号>...]
 
 始めに Issue ごとにモードを決め、その工程の定義で進める（初期開発のフェーズなら prototype、ほかは AI が hotfix・light・standard・strict から選ぶ）。
-途中で止まっても、同じコマンドをもう一度実行すれば続きから進む。途中の進みは標準エラーに 1 行ずつ、結果は最後に結果 JSON で出す。
+途中で止まっても、同じコマンドをもう一度実行すれば続きから進む。
+承認の工程（standard・strict の設計の承認）では止まり、結果の `items` の `approval` に何を承認するかと読む材料を返す。
+`--approve`（却下なら `--reject <理由>`）を添えて実行し直すと、回答を記録に残して続きから進む。途中の進みは標準エラーに 1 行ずつ、結果は最後に結果 JSON で出す。
 始めに毎回、マージ・クローズの後に残ったブランチ・worktree・退避先を片付ける（`ndf worktree sweep` と同じ。残して知らせるものは `warnings`）。
 `--report` は何も進めず、記録から Issue ごとの着手からマージまでの時間・工程ごとの時間・費用・直した回数と、手戻り率（マージした PR のうち原因の PR を書いたものの割合）を集計して出す（端末なら表）。
 """
@@ -42,14 +44,24 @@ def _parser() -> argparse.ArgumentParser:
         choices=["patch", "minor", "major"],
         help="すべての Issue が終わったら、この幅でバージョンを上げて出す。Issue を省けばリリースだけを行う",
     )
+    answer = p.add_mutually_exclusive_group()
+    answer.add_argument("--approve", action="store_true", help="承認を待つ Issue を承認して続きから進む")
+    answer.add_argument("--reject", metavar="理由", help="承認を待つ Issue を却下し、理由を渡して設計からやり直す")
     p.add_argument("--report", action="store_true", help="何も進めず、記録から Issue ごとの時間と費用を集計して出す。Issue を省けば全件")
     return p
 
 
-def _run_all(numbers: list[int], lanes: Optional[int], main: Path) -> list[flow.Job]:
+def _run_all(numbers: list[int], lanes: Optional[int], main: Path, answer: Optional[tuple[bool, Optional[str]]] = None) -> list[flow.Job]:
+    """Issue を進める。`answer`（承認か・却下の理由）を渡せば、先にどの Issue にも回答を記録する（待っていなければ `flow.NotWaiting`）。"""
     workflow, folder = flow.load(WORKFLOW), places.prepare("ndf-run", main)
     outside = Outside(main, git.Git(main).remote_repo(), workflow["tools"])
     jobs = [flow.Job.open(n, folder, main, outside) for n in dict.fromkeys(numbers)]
+    if answer is not None:
+        waiting = [j for j in jobs if j.data.get("status") != flow.WAITING]
+        if waiting:
+            raise flow.NotWaiting(f"承認を待っていない Issue がある: {', '.join(f'#{j.number}' for j in waiting)}")
+        for job in jobs:
+            flow.answer(job, *answer)
     pool = ThreadPoolExecutor(max_workers=lanes or workflow["lanes"])
     try:
         futures = [pool.submit(flow.run, job, steps.choose_mode, steps.ACTIONS) for job in jobs]
@@ -79,6 +91,8 @@ def _item(job: flow.Job) -> dict[str, Any]:
     if done:
         return row
     stopped = {**row, "step": data["step"], "reason": data["reason"], "worktree": data.get("worktree")}
+    if data["status"] == flow.WAITING:
+        return {**stopped, "approval": data["approval"]}
     return {**stopped, "disk": data["disk"]} if "disk" in data else stopped
 
 
@@ -105,15 +119,21 @@ def main(argv: list[str]) -> int:
         return _report(args.issues, places.main_dir(Path.cwd()))
     if not args.issues and args.release is None:
         parser.error("Issue の番号か --release を渡す")
+    answer = (True, None) if args.approve else (False, args.reject) if args.reject is not None else None
+    if answer is not None and not args.issues:
+        parser.error("--approve と --reject には Issue の番号を渡す")
     main_dir = places.main_dir(Path.cwd())
     notes = _sweep(main_dir)
-    jobs = _run_all(args.issues, args.lanes, main_dir) if args.issues else []
+    try:
+        jobs = _run_all(args.issues, args.lanes, main_dir, answer) if args.issues else []
+    except flow.NotWaiting as exc:
+        parser.error(str(exc))
     items = [_item(j) for j in jobs]
     left = [i for i in items if i["result"] != flow.DONE]
     metrics: dict[str, Any] = {"done": len(items) - len(left), "stopped": len(left), "usd": round(sum(i["usd"] for i in items), 4)}
     if left:
         gaps = [{"kind": i["step"], "name": i["name"], "reason": i["reason"]} for i in left]
-        detail = f"{len(items)} 件のうち {len(left)} 件が止まった。理由を直して同じコマンドをもう一度実行すると続きから進む"
+        detail = f"{len(items)} 件のうち {len(left)} 件が止まった。理由を直して（承認待ちなら --approve か --reject <理由> を添えて）同じコマンドをもう一度実行すると続きから進む"
         return result.emit(result.stopped(TOOL, "incomplete", detail, items=items, metrics=metrics, gaps=gaps, warnings=notes))
     summary = f"{len(items)} 件の Issue をマージした" if items else "リリースした"
     if args.release is not None and (not jobs or not all(j.data.get("released") for j in jobs)):
