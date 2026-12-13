@@ -19,6 +19,7 @@ covers:
   - "plugins/ndf/skills/statusline/**"
   - "plugins/ndf/skills/skill-stats/**"
   - "plugins/ndf/skills/official-skills-autoloader/**"
+  - "plugins/ndf/tests/bin/test_ndf_own_src.py"
 ---
 
 # 導入と起動 詳細設計書
@@ -95,6 +96,7 @@ flowchart TB
 - **依存はバージョンを固定した仮想環境へ入れ、利用者の Python に触れない。** 環境の違いによる失敗を減らす方を採った。起動のたびに同期を確かめる分だけ遅くなる
 - **uv もバージョンとハッシュを固定して入れる。** インストーラが各アーカイブのハッシュを持つので、インストーラを固定すれば入れるものまで固定される
 - **プラグインの根はファイルの位置だけから求める。** `CLAUDE_PLUGIN_ROOT` は、ほかのプラグインの hook の子として動いたときに別の値が残っているので、確かめにだけ使う
+- **エントリポイントは、自分の隣の `src` を起動する。** 仮想環境は依存だけを持ち、版で共有しても、動くコードは呼んだ `bin/ndf` の位置で決まる。worktree の `plugins/ndf/bin/ndf` を打てば、導入済みの版でなくその worktree の変更を動かして確かめられる
 - **プラグインの名前をコードに書かない。** 名前は `plugin.json` から読む。入れ替えのときに書き換えるのは `plugin.json` 2 本だけで済む
 - **サブコマンドは呼ぶときだけ import する。** ほかのサブコマンドの依存を起動のたびに読まない
 - **Skill の実体は 1 か所に置き、Codex の定義は表から作る。** Claude Code は `skills/` をすべて読むので並びを書かない。明示の指示でだけ起動する Skill には、Codex 向けに暗黙の起動を止める方針のファイルを作る

@@ -42,9 +42,10 @@
             "enum": [
               "production",
               "dev",
-              "verify"
+              "verify",
+              "report"
             ],
-            "description": "走らせる段階。production は本番の組み立て、dev は開発版の組み立て、verify はリリース後のテスト"
+            "description": "走らせる段階。production は本番の組み立て、dev は開発版の組み立て、verify はリリース後のテスト、report は ndf run --release が版上げの PR を作る前（バージョンを書いた作業場所で）。report のコマンドは標準出力を版上げの PR の本文に載せ、失敗してもリリースを止めない（失敗も本文に載せる）"
           },
           "command": {
             "type": "array",

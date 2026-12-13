@@ -139,9 +139,10 @@ def _pulls_since(run: _Run, store: version_store.VersionStore) -> list[int]:
 
 
 def _open_bump_pull(run: _Run, version: str, numbers: list[int], measured: str) -> github.Pull:
-    """作業場所でバージョンを書いてブランチを送り、変更点を本文に載せた PR を作る。
+    """作業場所でバージョンを書いてブランチを送り、変更点と設定の段階 `report` の手順の出力と実測を本文に載せた PR を作る。
 
-    CD は本文の変更点を GitHub Release の本文にし、コミットの `Ndf-Notes` の値と違えば止まるので、同じブロックから両方を書く。"""
+    CD は本文の変更点を GitHub Release の本文にし、コミットの `Ndf-Notes` の値と違えば止まるので、同じブロックから両方を書く。
+    `report` の手順は送った後の作業場所で流す（手順が書いたファイルをコミットに入れない）。"""
     branch, title = run.formats.branch_of(version), included_decide.RELEASE_TITLE.format(unit=run.unit.name, version=version)
     bodies = tuple(notes_decide.PullBody(p.number, p.title, p.body) for p in gather.pull_facts(run.hub, numbers))
     notes = assemble.compose_notes([notes_decide.UnitInput(run.unit.name, version, bodies)], Publisher(run.hub)).notes
@@ -155,10 +156,11 @@ def _open_bump_pull(run: _Run, version: str, numbers: list[int], measured: str) 
         trailers = f"{record_decide.included_trailer(numbers)}\n{assemble.notes_trailers(notes)}"
         work.run("commit", "--quiet", "--allow-empty", "-m", f"{title}\n\n{trailers}")
         work.run("push", "--quiet", "--force", run.remote, f"HEAD:refs/heads/{branch}")
+        reports = [ndf_settings.report_text(path, s, version) for s in ndf_settings.load(path).reports()]
     finally:
         _remove_place(run, path)
         run.git.attempt("branch", "-D", branch)
-    body = f"{title}\n\n" + "\n\n".join([*(n.block for n in notes), *([measured] if measured else [])])
+    body = f"{title}\n\n" + "\n\n".join([*(n.block for n in notes), *(r for r in reports if r), *([measured] if measured else [])])
     asked = {"title": title, "head": branch, "base": run.target, "body": body}
     return run.hub.pull(int(run.hub.rest("POST", f"/repos/{run.hub.repo}/pulls", asked)["number"]))
 
