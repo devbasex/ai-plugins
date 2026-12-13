@@ -18,7 +18,9 @@
         "issues": {"type": "integer", "description": "--report: 集計した Issue の数"},
         "merged": {"type": "integer", "description": "--report: マージまで通った Issue の数"},
         "lead_seconds_median": {"type": ["number", "null"], "description": "--report: マージまで通った Issue の、着手からマージまでの秒の中央値"},
-        "usd_median": {"type": ["number", "null"], "description": "--report: マージまで通った Issue の費用（USD）の中央値"}
+        "usd_median": {"type": ["number", "null"], "description": "--report: マージまで通った Issue の費用（USD）の中央値"},
+        "rework": {"type": "integer", "description": "--report: マージまで通った Issue のうち、PR の本文に原因の PR（Caused-by: #<番号>）を書いたものの数"},
+        "rework_rate": {"type": ["number", "null"], "description": "--report: 手戻り率。rework を merged で割った値。マージまで通った Issue が無ければ null"}
       }
     },
     "items": {
@@ -39,7 +41,8 @@
           "worktree": {"type": ["string", "null"], "description": "止まった作業場所"},
           "lead_seconds": {"type": ["integer", "null"], "description": "--report: 最初の工程の始まりからマージの工程が通るまでの秒。通っていなければ null"},
           "steps": {"type": "object", "additionalProperties": {"type": "integer"}, "description": "--report: 工程（直す工程も）の id ごとの秒の合計"},
-          "repairs": {"type": "integer", "description": "--report: AI が失敗を直した回数（前の起動の分を含む）"}
+          "repairs": {"type": "integer", "description": "--report: AI が失敗を直した回数（前の起動の分を含む）"},
+          "causes": {"type": "array", "items": {"type": "integer"}, "description": "--report: PR の本文に原因として書いた PR の番号（Caused-by: #<番号> の行）"}
         }
       }
     }
