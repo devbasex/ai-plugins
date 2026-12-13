@@ -28,7 +28,9 @@ def _fake(tmp_path: Path, body: str) -> Path:
 def _loop(tmp_path: Path, exe: Path) -> list[str]:
     mark = tmp_path / "mark.json"
     mark.write_text("{}")
-    subprocess.run(["sh", "-c", detach.loop_script(), "t", str(mark), str(exe), "run", "1"], check=True, capture_output=True, timeout=30)
+    subprocess.run(
+        ["sh", "-c", detach.loop_script(), "t", str(mark), str(exe), "", "run", "1"], check=True, capture_output=True, timeout=30
+    )
     assert not mark.exists()  # 抜けたら消す
     return (tmp_path / "args").read_text().splitlines()
 
