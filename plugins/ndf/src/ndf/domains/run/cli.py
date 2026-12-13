@@ -1,6 +1,6 @@
 """サブコマンド `ndf run`: Issue の番号を渡すと、実装からマージ・Issue のクローズまでを進める。
 
-    ndf run <Issue の番号>... [--lanes <数>] [--release <patch|minor|major>] [--approve | --reject <理由>]
+    ndf run <Issue の番号>... [--concurrency <数>] [--release <patch|minor|major>] [--approve | --reject <理由>]
     ndf run --report [<Issue の番号>...]
 
 始めに Issue ごとにモードを決め、その工程の定義で進める（初期開発のフェーズなら prototype、ほかは AI が hotfix・light・standard・strict から選ぶ）。
@@ -38,7 +38,7 @@ def _parser() -> argparse.ArgumentParser:
         prog=f"ndf {TOOL}", description="Issue の番号を渡すと、実装からマージまでを進める。もう一度実行すると続きから進む"
     )
     p.add_argument("issues", type=int, nargs="*", help="Issue の番号")
-    p.add_argument("--lanes", type=int, help="同時に進める Issue の数。省けば工程の定義の lanes")
+    p.add_argument("--concurrency", type=int, help="同時に進める Issue の数。省けば工程の定義の concurrency")
     p.add_argument(
         "--release",
         choices=["patch", "minor", "major"],
@@ -51,7 +51,9 @@ def _parser() -> argparse.ArgumentParser:
     return p
 
 
-def _run_all(numbers: list[int], lanes: Optional[int], main: Path, answer: Optional[tuple[bool, Optional[str]]] = None) -> list[flow.Job]:
+def _run_all(
+    numbers: list[int], concurrency: Optional[int], main: Path, answer: Optional[tuple[bool, Optional[str]]] = None
+) -> list[flow.Job]:
     """Issue を進める。`answer`（承認か・却下の理由）を渡せば、先にどの Issue にも回答を記録する（待っていなければ `flow.NotWaiting`）。"""
     workflow, folder = flow.load(WORKFLOW), places.prepare("ndf-run", main)
     outside = Outside(main, git.Git(main).remote_repo(), workflow["tools"])
@@ -62,7 +64,7 @@ def _run_all(numbers: list[int], lanes: Optional[int], main: Path, answer: Optio
             raise flow.NotWaiting(f"承認を待っていない Issue がある: {', '.join(f'#{j.number}' for j in waiting)}")
         for job in jobs:
             flow.answer(job, *answer)
-    pool = ThreadPoolExecutor(max_workers=lanes or workflow["lanes"])
+    pool = ThreadPoolExecutor(max_workers=concurrency or workflow["concurrency"])
     try:
         futures = [pool.submit(flow.run, job, steps.choose_mode, steps.ACTIONS) for job in jobs]
         for future in futures:
@@ -125,7 +127,7 @@ def main(argv: list[str]) -> int:
     main_dir = places.main_dir(Path.cwd())
     notes = _sweep(main_dir)
     try:
-        jobs = _run_all(args.issues, args.lanes, main_dir, answer) if args.issues else []
+        jobs = _run_all(args.issues, args.concurrency, main_dir, answer) if args.issues else []
     except flow.NotWaiting as exc:
         parser.error(str(exc))
     items = [_item(j) for j in jobs]
