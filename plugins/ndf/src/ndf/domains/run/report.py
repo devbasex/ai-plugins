@@ -16,6 +16,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Optional
 
 from ndf.domains.relay import account_registry
@@ -116,9 +117,25 @@ def status_row(data: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-def progress_rows(folder: Path, numbers: Sequence[int] = ()) -> list[dict[str, Any]]:
-    """`folder` の記録の進み具合を Issue の番号の順に読む。`numbers` を渡せばその Issue だけ。記録が無ければ空。書き込みの排他を取らない。"""
-    return [status_row(data) for data in issue_records(folder, numbers)]
+def progress_rows(
+    folder: Path, numbers: Sequence[int] = (), notes: Mapping[int, Mapping[str, Any]] = MappingProxyType({})
+) -> list[dict[str, Any]]:
+    """`folder` の記録の進み具合を Issue の番号の順に読む。`numbers` を渡せばその Issue だけ。記録が無ければ空。書き込みの排他を取らない。
+
+    `notes` は Issue ごとの止まりの記録（`stops.read`）で、ある Issue には `stop` に添える。Issue の記録が無い Issue は、
+    止まりの記録だけから止まりの行を作る（`--detach` で始める前に止まった。#5875）。"""
+    rows = {data["issue"]: status_row(data) for data in issue_records(folder, numbers)}
+    for number, note in notes.items():
+        rows[number] = {**rows[number], "stop": dict(note)} if number in rows else _stop_only_row(number, note)
+    return [rows[n] for n in sorted(rows)]
+
+
+def _stop_only_row(number: int, note: Mapping[str, Any]) -> dict[str, Any]:
+    """Issue の記録が無く、止まりの記録だけがある Issue の進み具合の 1 行。"""
+    return {
+        "kind": "issue", "name": f"#{number}", "result": flow.STOPPED, "mode": None, "step": None, "reason": note.get("detail"),
+        "pr": None, "usd": 0, "started_at": None, "updated_at": note.get("at"), "stop": dict(note),
+    }  # fmt: skip
 
 
 STATUS_COLUMNS = (

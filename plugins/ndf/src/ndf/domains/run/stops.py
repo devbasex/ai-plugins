@@ -1,0 +1,68 @@
+"""`ndf run` の止まりの記録: 停止理由を、文とは別に種類の値で Issue ごとに残す（#5875）。
+
+`--detach` では、ログインが無くてどの Issue も始めずに止まると Issue の記録（`record`）がまだ無く、tmux のサーバーも閉じるので、
+理由を後から読む所が残らない。そこで記録の保存先の `stops/<Issue の番号>.json` に、種類（`kind`）・理由の文（`detail`）・
+種類ごとの値を残し、`ndf run --status` が別のプロセスから読む。呼び手は文でなく種類で次にすることを決める。
+
+| 種類 | 意味 | 添える値 |
+| --- | --- | --- |
+| `login_missing` | claude がログインしていない・見ている設定のディレクトリが違う | `config_dir` |
+| `usage_limit` | アカウントが利用上限に当たり、替え先が無い | `resets_at`（分からなければ null） |
+| `input_wait` | 工程が端末の入力を待っている | `attach` |
+| `relaunch_limit` | `--detach` の繰り返しが、起動し直しの回数の上限に達して諦めた | `limit`・`exit_code` |
+
+`relaunch_limit` は tmux の中のシェルの繰り返し（`detach.LOOP`）が同じ形で書く。同じ番号で `ndf run` を始め直すと消す。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Optional, Sequence
+
+from ndf.adapters import claude
+from ndf.core.plan.files import read_json, write_json
+from ndf.domains.run import record
+
+FOLDER = "stops"
+# 利用上限は、AI の起動の失敗（`claude.Failure`）と同じ値
+USAGE_LIMIT = claude.Failure.USAGE_LIMIT.value
+LOGIN_MISSING, INPUT_WAIT, RELAUNCH_LIMIT = "login_missing", "input_wait", "relaunch_limit"
+KINDS = (LOGIN_MISSING, USAGE_LIMIT, INPUT_WAIT, RELAUNCH_LIMIT)
+
+
+def login_note(config_dir: Path) -> dict[str, Any]:
+    return {"kind": LOGIN_MISSING, "config_dir": str(config_dir)}
+
+
+def limit_note(resets_at: Optional[str]) -> dict[str, Any]:
+    return {"kind": USAGE_LIMIT, "resets_at": resets_at}
+
+
+def input_note(attach: str) -> dict[str, Any]:
+    return {"kind": INPUT_WAIT, "attach": attach}
+
+
+def _path(folder: Path, number: int) -> Path:
+    return folder / FOLDER / f"{number}.json"
+
+
+def write(folder: Path, numbers: Sequence[int], note: dict[str, Any], detail: str) -> None:
+    """Issue `numbers` の止まりの記録を、種類と値 `note` と理由の文 `detail` で書く。"""
+    for number in dict.fromkeys(numbers):
+        write_json(_path(folder, number), {"issue": number, **note, "detail": detail, "at": record.now()})
+
+
+def unset(folder: Path, numbers: Sequence[int]) -> None:
+    """Issue `numbers` の止まりの記録を消す（同じ番号で始め直した）。"""
+    for number in numbers:
+        _path(folder, number).unlink(missing_ok=True)
+
+
+def read(folder: Path, numbers: Sequence[int] = ()) -> dict[int, dict[str, Any]]:
+    """止まりの記録を Issue の番号ごとに読む。`numbers` を渡せばその Issue だけ。書きかけ・壊れたものは読まない。"""
+    out: dict[int, dict[str, Any]] = {}
+    for path in sorted((folder / FOLDER).glob("*.json")):
+        got = read_json(path) if path.stem.isdigit() else None
+        if isinstance(got, dict) and got.get("kind") in KINDS and (not numbers or int(path.stem) in numbers):
+            out[int(path.stem)] = got
+    return out
