@@ -186,3 +186,18 @@ def test_report_steps_go_into_the_body_without_stopping(made: SimpleNamespace, m
     assert "left.txt" not in git_sandbox.sh(made.origin, "ls-tree", "--name-only", "release/v1.2.4")
     recorded = run_release.notes_decide.notes_of_message(git_sandbox.sh(made.origin, "log", "-1", "--format=%B", "release/v1.2.4"))
     assert recorded and run_release.notes_decide.mismatched(body, recorded) == []
+
+
+def test_merge_base_branch_bumps_on_base_and_targets_production(made: SimpleNamespace) -> None:
+    project = json.loads((made.work / ".ndf/project.json").read_text())
+    branches = {"release_strategy": "merge_base_branch", "branches": {"base": "develop", "production": "main"}}
+    project["branch_strategy"] |= branches | {"sprint": {"start": "base", "integrate": "check", "doc_prs": "base"}}
+    _write(made.work, ".ndf/project.json", project)
+    git_sandbox.sh(made.work, "commit", "-qam", "Merge pull request #6 from o/faster")
+    git_sandbox.sh(made.work, "push", "-q", "origin", "HEAD:refs/heads/develop")
+    assert run_release.release("patch", made.work)["version"] == "1.2.4"
+    asked = made.hub.created[0]
+    assert asked["base"] == "main"
+    assert "（#6）" in asked["body"] and "（#5）" not in asked["body"]  # main に入った #5 は出し済み
+    develop = git_sandbox.sh(made.origin, "rev-parse", "develop").strip()
+    assert git_sandbox.sh(made.origin, "rev-parse", "release/v1.2.4^").strip() == develop

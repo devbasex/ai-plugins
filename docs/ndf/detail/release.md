@@ -8,6 +8,7 @@ covers:
   - "plugins/ndf/skills/deploy/**"
   - "plugins/ndf/skills/cherry-pick-pr/**"
   - "plugins/ndf/tests/domains/release/**"
+  - ".ndf/release.json"
   - "scripts/benchmark-repos.json"
   - "scripts/check-benchmark-repos.py"
   - "scripts/tests/test_check_benchmark_repos.py"
@@ -70,7 +71,7 @@ sequenceDiagram
 
 ### 設定の手順（`.ndf/release.json`）
 
-リポジトリごとに要る作業は、`.ndf/release.json` の `steps` に段階を付けて書く。段階は `production`（本番の組み立て）・`dev`（開発版の組み立て）・`verify`（リリース後のテスト）・`report`（版上げの PR に載せる報告）の 4 つである。どれも認証の値を消した環境で流す。
+リポジトリごとに必要な作業は、`.ndf/release.json` の `steps` に段階を付けて書く。段階は `production`（本番の組み立て）・`dev`（開発版の組み立て）・`verify`（リリース後のテスト）・`report`（版上げの PR に載せる報告）の 4 つである。どれも認証の値を消した環境で流す。
 
 `report` は `ndf run --release` が、バージョンを書いて送った後の一時の作業場所で流し、標準出力を版上げの PR の本文の変更点の後に載せる。ほかの段階と違い、失敗してもリリースを止めず、失敗したことを本文に載せる。報告は人が読んで判断する材料であり、リリースの可否を決めるものではないからである。送った後に流すので、手順が書いたファイルはコミットに入らない。
 
