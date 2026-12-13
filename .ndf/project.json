@@ -53,6 +53,19 @@
         ]
       },
       {
+        "name": "ndf-check",
+        "runner": "ndf-check",
+        "kind": "lint",
+        "command": "plugins/ndf/bin/ndf check",
+        "needs": [],
+        "paths": [
+          "plugins/ndf"
+        ],
+        "ci_jobs": [
+          ".github/workflows/script-structure.yml"
+        ]
+      },
+      {
         "name": "ndf-contracts",
         "runner": "check-ndf-contracts",
         "kind": "lint",
