@@ -149,6 +149,42 @@ def test_cli_watch_passes(monkeypatch: pytest.MonkeyPatch, capsys: pytest.Captur
     assert last_result(capsys.readouterr().out)["status"] == "ok"
 
 
+def test_cli_watch_without_required_uses_the_configured_checks(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], last_result: Callable[[str], dict], _work: Path
+) -> None:
+    # #4011: --required を省けば設定の ci.required_checks を待つ（設定に無い lint が来なければ通らない）
+    (_work / ".ndf" / "project.json").write_text(json.dumps({"ci": {"required_checks": ["pytest", "doc-lint"]}}), encoding="utf-8")
+    _serve(monkeypatch, [run("pytest", rid=1), run("doc-lint", rid=2)])
+    assert ci_cli.main(["watch", "--pr", "7", "--repo", REPO, "--budget", "60"]) == 0
+    out = last_result(capsys.readouterr().out)
+    assert out["status"] == "ok"
+
+
+def test_cli_watch_without_required_or_setting_is_invalid(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], last_result: Callable[[str], dict]
+) -> None:
+    calls: list[str] = []
+    _serve(monkeypatch, [], calls=calls)
+    assert ci_cli.main(["watch", "--pr", "7", "--repo", REPO, "--budget", "60"]) == causes.exit_code("invalid")
+    out = last_result(capsys.readouterr().out)
+    assert out["cause"]["kind"] == "invalid" and "ci.required_checks" in out["cause"]["detail"]
+    assert calls == []
+
+
+def test_cli_watch_refuses_comma_joined_required(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], last_result: Callable[[str], dict]
+) -> None:
+    # #4011: カンマでつないだ名前を 1 つのチェックとして待たず、直し方を示して断る
+    calls: list[str] = []
+    _serve(monkeypatch, [], calls=calls)
+    argv = ["watch", "--pr", "7", "--repo", REPO, "--required", "pytest,doc-lint", "--budget", "60"]
+    assert ci_cli.main(argv) == causes.exit_code("invalid")
+    out = last_result(capsys.readouterr().out)
+    assert out["cause"]["kind"] == "invalid"
+    assert "--required pytest --required doc-lint" in out["cause"]["detail"]
+    assert calls == []
+
+
 def test_cli_watch_after_merge_with_failed_shard(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], last_result: Callable[[str], dict]
 ) -> None:

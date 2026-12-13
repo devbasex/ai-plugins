@@ -41,6 +41,7 @@ from ndf.contracts import result
 from ndf.core import actors, approval_words, merge_approval, production_merge, release_config
 from ndf.core.production_merge import Verdict
 from ndf.domains.release import merge_rejudge, trail
+from ndf.testing import declared, means
 from ndf.values import REQUIRE_METHOD_FLAG
 
 # 結果 JSON の tool の名前はサブコマンドの名前（SSOT は `cli.COMMANDS`）
@@ -71,7 +72,12 @@ def _watch_parser(sub: Any) -> None:
     w = sub.add_parser("watch", help="PR の HEAD の必須のチェックの結論が出るまで待つ")
     w.add_argument("--pr", type=int, required=True)
     w.add_argument("--repo", help="<所有者>/<リポジトリ>。省けば作業場所の origin")
-    w.add_argument("--required", action="append", required=True, help="待つ必須のチェック（PR の HEAD の設定から渡す）")
+    w.add_argument(
+        "--required",
+        action="append",
+        default=[],
+        help="待つ必須のチェック（1 つの --required に 1 つの名前。カンマでつながない）。省けば作業場所の .ndf/project.json の ci.required_checks",
+    )
     w.add_argument("--test", action="append", default=[], help="テストのチェックの名前（分割ジョブも数える）")
     w.add_argument("--budget", type=float, required=True, help="待ちの合計の秒（ランナーの割り当ての待ちは数えない）")
     ci_plan.add_no_checks_argument(w)
@@ -297,9 +303,36 @@ class HeadReader:
         return read_head_checks(self.hub, self.pull.head_sha, self.required, self.tests)
 
 
+def _watch_required(args: argparse.Namespace) -> Optional[dict]:
+    """待つ必須のチェックを決めて `args.required` に入れる。決められなければ `invalid` で止まる結果（#4011）。
+
+    カンマを含む名前は存在しないチェックとして待ち続けるので断る。省けば作業場所の設定の `ci.required_checks` を使う。
+    """
+    joined = [name for name in args.required if "," in name]
+    if joined:
+        split = " ".join(f"--required {n.strip()}" for name in joined for n in name.split(",") if n.strip())
+        return result.stopped(TOOL, "invalid", f"--required はカンマでつながず 1 つずつ渡す（例: {split}）")
+    if args.required:
+        return None
+    section, key = means.REQUIRED_CHECKS_KEYS
+    try:
+        found = declared.read_ndf_settings(Path.cwd())
+    except declared.NdfSettingsError as exc:
+        return result.stopped(TOOL, "invalid", f"--required を省いたが設定を読めない（{exc}）。--required で必須のチェックを渡す")
+    project = found[1] if found is not None else None
+    required = means.decide(project).required if isinstance(project, dict) else ()
+    if not required:
+        return result.stopped(TOOL, "invalid", f"--required を省いたが {PROJECT_FILE} に {section}.{key} が無い。--required で渡す")
+    args.required = list(required)
+    return None
+
+
 def _watch(args: argparse.Namespace) -> dict:
     if args.base is not None and args.head is None:
         return result.stopped(TOOL, "invalid", "--base は --head と組で渡す")
+    unresolved = _watch_required(args)
+    if unresolved is not None:
+        return unresolved
     # 上限の解除が待ちの残りを越えるなら githubkit の中で眠らず、`infra_wait` と `retry_after` で返す。
     # 残りは Watch と同じ数え方（ランナーの割り当ての待ちを予算に数えない）で読む
     # 読み手は PR の HEAD が分かってから差し込む（PR を読む API の呼び出しも同じ予算に入れる）
