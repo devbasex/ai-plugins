@@ -15,10 +15,8 @@
   },
   "rows": [
     {"id": "review", "skill": "cross-review", "launch": false, "coding": false, "fix": false, "alive": false, "reassign": false, "relaunch_in_place": false, "undo": false},
-    {"id": "critique", "skill": "cross-review", "launch": false, "coding": false, "fix": false, "alive": false, "reassign": false, "relaunch_in_place": false, "undo": false},
     {"id": "propose", "skill": "cross-refactoring", "launch": true, "coding": false, "fix": false, "alive": false, "reassign": true, "relaunch_in_place": true, "undo": false},
     {"id": "plan", "skill": "cross-refactoring", "launch": true, "coding": false, "fix": false, "alive": true, "reassign": true, "relaunch_in_place": true, "undo": true},
-    {"id": "judge-test-changes", "skill": "cross-refactoring", "launch": false, "coding": false, "fix": false, "alive": false, "reassign": false, "relaunch_in_place": false, "undo": false},
     {"id": "add-tests", "skill": "cross-refactoring", "launch": true, "coding": true, "fix": false, "alive": true, "reassign": true, "relaunch_in_place": true, "undo": true},
     {"id": "implement", "skill": "cross-refactoring", "launch": true, "coding": true, "fix": false, "alive": true, "reassign": true, "relaunch_in_place": true, "undo": true},
     {"id": "fix", "skill": "cross-refactoring", "launch": true, "coding": true, "fix": true, "alive": true, "reassign": true, "relaunch_in_place": false, "undo": false, "resume_as": "verify"},

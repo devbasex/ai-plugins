@@ -76,8 +76,8 @@ ASSEMBLED_NOTICE = "ndf-assembled"
 # 設定のキーの改名表（コントラクトの保存先からの相対パス）。行の振り分けは下の述語が持つ。CLI（`ndf.contracts.settings_renames`）と
 # hook（`ndf.contracts` を import しない）が同じ規則で行を分けるため、層の下のここに置く（#5059）
 SETTINGS_RENAMES_TABLE = "data/ndf-settings-renames.json"
-# ブランチ戦略の旧いキーが残りうる 4 か所（表 ndf-files の ID）
-SETTINGS_LEGACY_FILES = ("project", "worktree", "supervise", "release")
+# ブランチ戦略の旧いキーが残りうる 3 か所（表 ndf-files の ID）
+SETTINGS_LEGACY_FILES = ("project", "worktree", "release")
 
 
 def removes(row: Mapping[str, Any]) -> bool:
@@ -103,7 +103,7 @@ def renames_in_place(row: Mapping[str, Any]) -> bool:
 
 
 def concerns_section(row: Mapping[str, Any]) -> bool:
-    """改名表で、旧い設定の検査が読む行（セクションへ移す行と、旧い 4 か所の移した後に消す行）。"""
+    """改名表で、旧い設定の検査が読む行（セクションへ移す行と、旧い 3 か所の移した後に消す行）。"""
     if removes(row):
         return row.get("file") in SETTINGS_LEGACY_FILES
     return moves_into_section(row)

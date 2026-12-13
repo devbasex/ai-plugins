@@ -1,0 +1,10 @@
+{
+  "summary": "ndf run の始めにモードを決める工程。フェーズ（.ndf/project.json の phase）が initial なら prototype にし、ほかは指示 prompt（同じフォルダの .md）を AI に渡して、回答の形 schema の mode の選択肢から 1 つを選ばせる。選んだ名前の工程の定義（<mode>.json）で後の工程を進める。id は記録の step と times に残す工程の名前。tools は AI に許す Tool（読むだけ）。seconds は時間の上限",
+  "id": "mode",
+  "label": "モードを決める",
+  "initial": "prototype",
+  "prompt": "mode.md",
+  "schema": "mode.schema.json",
+  "tools": "Read,Grep,Glob",
+  "seconds": 600
+}

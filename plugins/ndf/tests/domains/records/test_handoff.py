@@ -59,7 +59,7 @@ def test_path_candidates_skip_urls_commands_and_placeholders() -> None:
 
 
 def test_path_candidates_come_only_from_lines_that_say_created() -> None:
-    text = "バージョンは `10.17.x`（`ndf--v10.17.51`）。`origin/develop` の `facts.value` と `result.OK` を読む\n`docs/b.md` を作成した\n"
+    text = "バージョンは `12.0.x`（`ndf--v12.0.0`）。`origin/develop` の `facts.value` と `result.OK` を読む\n`docs/b.md` を作成した\n"
     assert hd.path_candidates(text) == ["docs/b.md"]
 
 

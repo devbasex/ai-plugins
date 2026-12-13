@@ -16,7 +16,7 @@
 | `decision-request` | 内部（予告なく変えてよい） | 引数を受けない | — | `ask` | — | none | 人へ判断を求める前に、経緯・根拠・選択肢を示す手順 |
 | `deploy` | 内部（予告なく変えてよい） | `[^ ]+` | — | `worktree` | — | none | 環境ブランチへのデプロイの Pull Request を作る。引数は環境ブランチの名前 |
 | `design` | 内部（予告なく変えてよい） | 引数を受けない | — | `backlog` | — | none | 領域ごとの設計の観点と手順 |
-| `development-workflow` | 公開 | `#[1-9][0-9]*`<br>`--loop( [0-9A-Za-z][0-9A-Za-z_-]*)?( --milestones ([^ "]+\|"[^"]+")\| --budget-(laps\|usd\|hours) ([0-9]+(\.[0-9]+)?\|default))*( -- 終わり: .+)?` | — | `ask`・`backlog`・`glossary`・`handoff`・`mvv`・`mvv-body`・`pace`・`parallel`・`project`・`projects`・`release`・`supervise`・`worktree`・`worktree-local` | `NDF_FACTORY_RUN`・`NDF_VERSION`・`NDF_STATE_HOME`・`NDF_LOOP_EXCLUDE`・`NDF_ISSUE_REQUEST_FILE`・`NDF_MVV_STATE_DIR`・`NDF_PROGRESS_DB`・`NDF_ORGANIZER_DIR`・`NDF_ORGANIZER_LANE`・`GH_TOKEN` | block | 課題を指して、要求から本番のリリースまでの開発の工程を回す |
+| `development-workflow` | 公開 | `#[1-9][0-9]*`<br>`--loop( [0-9A-Za-z][0-9A-Za-z_-]*)?( --milestones ([^ "]+\|"[^"]+")\| --budget-(laps\|usd\|hours) ([0-9]+(\.[0-9]+)?\|default))*( -- 終わり: .+)?` | — | `ask`・`backlog`・`glossary`・`handoff`・`mvv`・`mvv-body`・`pace`・`parallel`・`project`・`release`・`worktree`・`worktree-local` | `NDF_FACTORY_RUN`・`NDF_VERSION`・`NDF_STATE_HOME`・`NDF_LOOP_EXCLUDE`・`NDF_ISSUE_REQUEST_FILE`・`NDF_MVV_STATE_DIR`・`NDF_PROGRESS_DB`・`NDF_ORGANIZER_DIR`・`NDF_ORGANIZER_LANE`・`GH_TOKEN` | block | 課題を指して、要求から本番のリリースまでの開発の工程を回す |
 | `docker-container-access` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | コンテナへの接続と localhost の経路の失敗を調べる |
 | `document-drafting` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | 文書の下書きを書く手順 |
 | `document-rebuild` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | 既存の文書を作り直す手順 |
@@ -48,8 +48,8 @@
 | `progress-tracking` | 内部（予告なく変えてよい） | （引数なし）<br>`.*` | — | — | — | none | スプリントのステートマシンから工程の進み具合を読み、スプリントを閉じる |
 | `qa-security-scan` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | セキュリティの検査を流して結果をまとめる |
 | `quality-gates` | 内部（予告なく変えてよい） | 引数を受けない | — | `project` | — | none | テスト・静的解析・型の検査をまとめて流す |
-| `refactoring` | 内部（予告なく変えてよい） | 引数を受けない | — | `code-metrics` | — | none | 言語ごとのリファクタリングの手順 |
-| `release` | 内部（予告なく変えてよい） | 引数を受けない | — | `instructions`・`project`・`release`・`supervise`・`worktree` | — | none | バージョンを作り、開発版と本番へリリースする |
+| `refactoring` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | 言語ごとのリファクタリングの手順 |
+| `release` | 内部（予告なく変えてよい） | 引数を受けない | — | `instructions`・`project`・`release`・`worktree` | — | none | バージョンを作り、開発版と本番へリリースする |
 | `release-verification` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | リリースしたバージョンを実際に使って受け入れ条件を確かめる |
 | `requirements-design` | 内部（予告なく変えてよい） | 引数を受けない | — | `glossary`・`issue-items` | — | none | 課題から要求と受け入れ条件をまとめる |
 | `restart` | 内部（予告なく変えてよい） | （引数なし）<br>`.*` | — | `handoff` | — | block | 再開のコマンドで claude を再起動する（中継の下では応答の末尾の ndf-next ブロックで切り替える） |
