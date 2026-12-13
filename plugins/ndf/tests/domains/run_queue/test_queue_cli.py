@@ -140,3 +140,16 @@ def _wait(check: Any) -> None:
     while not check():
         assert time.monotonic() < end, "待ちの上限を超えた"
         time.sleep(0.1)
+
+
+def test_状態に確かめ待ちの_Issue_と残りの条件が出る(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    folder = places.prepare("ndf-queue", repo)
+    world = Fake([answer(queue=[1]), answer(close=[{"issue": 1, "why": "done", "evidence": "実装がある"}])], concurrency=1)
+    with capsys.disabled():
+        plan.turn(folder, world, [str(repo)])
+        world.states[1] = ("partial", "実機で確かめる")
+        plan.turn(folder, world)
+    record.stop_dbos()
+    assert queue_cli.main(["--status"]) == 0
+    items = _last(capsys)["items"]
+    assert [(i["name"], i["result"], i["reason"]) for i in items] == [("#1", "verifying", "実機で確かめる")]

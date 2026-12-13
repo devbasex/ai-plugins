@@ -14,6 +14,10 @@
 判断・実行・起動はそれぞれ耐久ステップなので、プロセスが落ちても同じコマンドで済んだステップを繰り返さずに続く。
 測った値と判断（根拠の値）はステップの出力と計画の `judgments` に残る。Issue・PR・リリースの状態は写しを持たず、そのつど GitHub から読む。
 
+`partial`（マージしたが満たしていない受け入れ条件が残った）で終わった Issue は、閉じず、流し直さず、待ち行列の外の
+確かめ待ち（`verifying`）に置く。判断の AI が閉じる・待ち行列へ入れると回答しても、スクリプトが行わない。Issue の本文の `## 進行` に
+人か AI が確かめの結果を書くと、材料で分かり、確かめ待ちを外れる（#5906）。
+
 中断（`pause.json` がある）の間は、新しい判断と新しい `ndf run` を始めず、流している `ndf run` に工程の境目で止まる求め（`ndf run --stop` と
 同じ `halt`）を書く。時間の上限を過ぎたら今の工程の子を止める。人が止めた（`stopped_by_user`）`ndf run` は計画に残し、再開で続きを起動する。
 
@@ -106,7 +110,10 @@ def initial() -> dict[str, Any]:
 
 def new_entry() -> dict[str, Any]:
     """リポジトリ 1 つの計画。`last` は前に判断した時点、`queue` は待ち行列、`running` は流している Issue。"""
-    return {"last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, "release_ask": None}
+    return {
+        "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, "release_ask": None,
+        "verifying": [],
+    }  # fmt: skip
 
 
 # --- 中断の求め ----------------------------------------------------------------------------
@@ -175,6 +182,8 @@ def turn(folder: Path, world: World, repos: Sequence[str] = ()) -> dict[str, Any
     state = copy.deepcopy(found.data) if found is not None and found.data else initial()
     for main in repos:
         state["repos"].setdefault(main, new_entry())
+    for main, entry in state["repos"].items():  # 前の形の計画に、後から足した項目を補う
+        state["repos"][main] = {**new_entry(), **entry}
     n = 1 if found is None else found.turn + 1
     return dict(durable.start(queue_cycle, f"{PREFIX}{n}", n, state))
 
@@ -219,6 +228,9 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
 
 def _sort_run(entry: dict[str, Any], number: int, got: Optional[str], reason: Optional[str], pause: Any) -> tuple[bool, Optional[str]]:
     """流している Issue 1 件の状態を計画へ写す。計画に残すか（流し続ける・続きを起動する）と、判断へ渡す出来事を返す。"""
+    if got == flow.PARTIAL:  # 確かめ待ちへ置く。判断は回さない（次の判断の材料に載る）
+        entry["verifying"] = [v for v in entry["verifying"] if v["issue"] != number] + [{"issue": number, "reason": reason}]
+        return False, None
     if got in FINISHED:
         return False, None
     if got == report.LOST or (got == halt.USER_STOP and pause is not None):
@@ -291,7 +303,17 @@ def queue_judge(main: str, state: Mapping[str, Any], seen: Mapping[str, Any]) ->
         answer, usd = world.judge(main, materials)
     except Exception as exc:  # noqa: BLE001 外部コマンド: AI と GitHub のどの失敗でも、計画は止めずに次の起点で判断し直す
         return {"error": f"{type(exc).__name__}: {exc}", "usd": 0.0}
-    return {"answer": answer, "usd": usd}
+    out = {"answer": answer, "usd": usd}
+    if "verifying" in materials:  # 開いている Issue のうち partial で終わったもの（材料を集めた時点の GitHub と ndf run の記録）
+        out["verifying"] = list(materials["verifying"])
+    return out
+
+
+def _settle_verifying(entry: dict[str, Any], judged: Mapping[str, Any]) -> set[int]:
+    """確かめ待ちを材料で直し、閉じない・流さない Issue の番号を返す。`## 進行` が書かれた Issue は確かめ待ちを外れる。"""
+    if "verifying" in judged:
+        entry["verifying"] = [{"issue": v["issue"], "reason": v["reason"]} for v in judged["verifying"] if not v.get("progress")]
+    return {v["issue"] for v in entry["verifying"]}
 
 
 def _umbrella_body(merge: Mapping[str, Any]) -> str:
@@ -299,10 +321,10 @@ def _umbrella_body(merge: Mapping[str, Any]) -> str:
     return f"{merge['body']}\n\n## まとめた Issue\n\n{members}\n\n## まとめた根拠（ndf queue）\n\n{merge['evidence']}\n"
 
 
-def _close_all(world: World, main: str, answer: Mapping[str, Any], running: set[int], errors: list[str]) -> set[int]:
-    """閉じると決めた Issue を閉じ、閉じた番号を返す。流している Issue には触れない。"""
+def _close_all(world: World, main: str, answer: Mapping[str, Any], kept: set[int], errors: list[str]) -> set[int]:
+    """閉じると決めた Issue を閉じ、閉じた番号を返す。`kept`（流している・確かめ待ちの Issue）には触れない。"""
     closed: set[int] = set()
-    for item in (c for c in answer["close"] if c["issue"] not in running):
+    for item in (c for c in answer["close"] if c["issue"] not in kept):
         try:
             world.close(main, item["issue"], item["why"], item["evidence"])
             closed.add(item["issue"])
@@ -348,9 +370,12 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
         judgment["answer"] = answer = judged["answer"]
         judgment["errors"] = errors = []
         running = set(entry["running"])
-        closed = _close_all(world, main, answer, running, errors)
+        verifying = _settle_verifying(entry, judged)
+        errors += [f"#{c['issue']} は partial で確かめ待ちなので閉じない" for c in answer["close"] if c["issue"] in verifying]
+        closed = _close_all(world, main, answer, running | verifying, errors)
         asked = {a["issue"] for a in answer["ask"]}
-        queue = _merge_all(world, main, answer, [n for n in dict.fromkeys(answer["queue"]) if n not in running | closed | asked], errors)
+        kept = running | closed | asked | verifying
+        queue = _merge_all(world, main, answer, [n for n in dict.fromkeys(answer["queue"]) if n not in kept], errors)
         for item in answer["append"]:
             try:
                 world.append(main, item["issue"], item["text"])
