@@ -20,26 +20,33 @@
 - worktree の設定があるリポジトリでは、個人設定の無視の行を `.ndf/.gitignore` に用意する。足せなければ警告にして作る
 - 管理先が `redmine` のリポジトリでは、作業の全体のブランチを `--ticket` と `--summary` から `<branch_prefix><番号>-<要約>` に
   組み立てる。新しく切る `sprint/` と、`<branch_prefix>` で始まり形の違う名前は止める。既にあるブランチは止めない（`ticket_branch`。#5418）
+- 作る前に、worktree の保存先とステートマシンの DB の保存先のディスクの空きを確かめる。下限を下回れば何も作らずに `infra_wait` で
+  止め、下限の設定が正しくなければ `invalid` で止める。読めなければ警告にして作る（`ndf.core.disk_space`。#5008）
+- 作った後に、同じファイルシステムの uv のキャッシュで `uv sync --frozen` を打ち、`.venv` をキャッシュからのリンクで作る。
+  失敗は警告にして作成を成功で返す（`ndf.core.uv_share`。#5008）
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
 from ndf.adapters.git import Git, mask_urls, tracking_refspec
-from ndf.core import places, tracker
+from ndf.core import disk_space, places, tracker, uv_share
 from ndf.domains.worktree import ndf_settings, repo, setup
 
 
 class CreateError(Exception):
-    """作れない。`kind` は停止理由の表の種類（`invalid`・`precondition`・`refused`・`transient`・`unknown`）。"""
+    """作れない。`kind` は停止理由の表の種類（`invalid`・`precondition`・`refused`・`transient`・`infra_wait`・`unknown`）。
+    `items` は確かめたディレクトリごとの空き（`kind: disk`）。"""
 
-    def __init__(self, kind: str, detail: str) -> None:
+    def __init__(self, kind: str, detail: str, items: Sequence[dict[str, Any]] = ()) -> None:
         super().__init__(detail)
         self.kind = kind
+        self.items = list(items)
 
 
 @dataclass(frozen=True)
@@ -51,6 +58,9 @@ class Created:
     new_branch: bool
     warnings: list[str] = field(default_factory=list)
     snapshot: Optional[dict[str, Any]] = None
+    # 確かめた空き（`kind: disk`）と依存物の共有の結果（`kind: uv_share`）
+    disks: tuple[dict[str, Any], ...] = ()
+    shared: Optional[dict[str, Any]] = None
 
 
 def start_branch(main_dir: Path) -> str:
@@ -172,10 +182,11 @@ def create(
         settings = ndf_settings.load(main_dir)  # 旧いキーの残る worktree の設定では作らない
     except ndf_settings.NdfSettingsError as exc:
         raise CreateError("precondition", str(exc)) from exc
+    disks, warnings = _check_disk(main_dir, target)
     base = start_branch(main_dir) if start is None else start
     snap = _snapshot(main_dir, state_dir)
     remote = g.remote()
-    warnings = [] if settings is None else list(setup.ignore_local(g.cwd or main_dir))
+    warnings += [] if settings is None else list(setup.ignore_local(g.cwd or main_dir))
     if require_fetch:
         ref = _fetch_declared(g, remote, base, branch)
     else:
@@ -183,9 +194,28 @@ def create(
         ref = _start_ref(g, base, remote)
     if g.has_ref(f"refs/heads/{branch}"):
         g.run("worktree", "add", "-q", str(target), branch)
-        return Created(target, branch, base, branch, False, warnings, snap)
-    if g.has_ref(f"refs/remotes/{remote}/{branch}"):
+        start_ref, new_branch = branch, False
+    elif g.has_ref(f"refs/remotes/{remote}/{branch}"):
         g.run("worktree", "add", "-q", "--track", "-b", branch, str(target), f"{remote}/{branch}")
-        return Created(target, branch, base, f"{remote}/{branch}", False, warnings, snap)
-    g.run("worktree", "add", "-q", "--no-track", "-b", branch, str(target), ref)
-    return Created(target, branch, base, ref, True, warnings, snap)
+        start_ref, new_branch = f"{remote}/{branch}", False
+    else:
+        g.run("worktree", "add", "-q", "--no-track", "-b", branch, str(target), ref)
+        start_ref, new_branch = ref, True
+    shared = uv_share.share(target)
+    warnings += [w for w in (shared.warning(),) if w is not None]
+    return Created(target, branch, base, start_ref, new_branch, warnings, snap, tuple(disks), shared.item())
+
+
+def _check_disk(main_dir: Path, target: Path) -> tuple[list[dict[str, Any]], list[str]]:
+    """worktree の保存先とステートマシンの DB の保存先の空きを確かめ、`items` と警告を返す。下回れば `CreateError`（infra_wait）、
+    下限の設定が正しくなければ `CreateError`（invalid）。"""
+    try:
+        checked = disk_space.check([target.parent, disk_space.store_dir(main_dir)], main_dir)
+    except disk_space.FloorInvalid as exc:
+        raise CreateError("invalid", f"ディスクの空きの下限の設定が正しくないので worktree を作らない: {exc}") from exc
+    except places.PlaceError as exc:
+        raise CreateError(exc.kind, str(exc)) from exc
+    found = disk_space.items(checked)
+    if checked.low:
+        raise CreateError("infra_wait", disk_space.summary(checked.low, f"worktree {target} を作らない"), found)
+    return found, disk_space.unreadable_lines(checked)

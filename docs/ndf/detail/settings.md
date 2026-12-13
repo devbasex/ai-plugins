@@ -25,6 +25,8 @@ covers:
   - "plugins/ndf/src/ndf/values.py"
   - "plugins/ndf/skills/ndf-policies/**"
   - "plugins/ndf/tests/domains/settings/**"
+  - "plugins/ndf/tests/contracts/**"
+  - "plugins/ndf/tests/core/test_places.py"
 ---
 
 # 設定と規約 詳細設計書

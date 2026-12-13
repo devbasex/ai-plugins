@@ -91,7 +91,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf.core import loop
 from ndf.progress.lane import liveness
-from ndf.progress.lane.machine import CAP_WAITS
+from ndf.progress.lane.machine import CAP_WAITS, DISK
 
 # 計画の状態（コントラクト progress.json の table_states.plan）は、レーンの行の状態と同じ語の定数を使う
 from ndf.progress.lane.types import CANCELLED, COMPLETED, PAUSED, RUNNING
@@ -106,6 +106,8 @@ from ndf.progress.plan.run_acts import (
     PHASE_READY as PHASE_READY,
     Settle as Settle,
     Assign as Assign,
+    CloseDisk as CloseDisk,
+    DISK_LOW as DISK_LOW,
     ASSIGN_PREFIX as ASSIGN_PREFIX,
     _cancel_key as _cancel_key,
     CANCEL_PREFIX as CANCEL_PREFIX,
@@ -178,6 +180,7 @@ from ndf.progress.plan.run_state import (
 
 # 返送の判断は `deliver_decide` にある
 from ndf.progress.plan.deliver_decide import _after_deliver, _deliveries, _reportable, _tick_deliveries
+from ndf.progress.plan import run_disk_decide
 
 
 @dataclass(frozen=True)
@@ -472,6 +475,9 @@ def _after_observe(state: RunState, policy: Policy) -> loop.Next[Act, RunState]:
     notices = _reportable(state, snap)
     if notices:
         return loop.Next.step(notices[0], state)
+    close = run_disk_decide.disk_clear(state, found)
+    if close is not None:
+        return loop.Next.step(close, state)
     # 返送・触る場所・既定の順序・順序を外す・まとめたリリースの手（#4304・#5298）を、起動の前にこの順で 1 件ずつ出す
     pending = [*_deliveries(state, snap, policy), *_touch_moves(snap), *_orders(state, snap), *_lifts(state, snap), *_release_act(snap)]
     if pending:
@@ -565,7 +571,9 @@ def _before_end(state: RunState, snap: Snapshot, found: list[Launch | Leave], po
     retrying = {a.key for a in _launches(snap) if a.halt} & set(state.tried)
     if retrying - set(state.launched) - set(state.failed):
         return loop.Next.step(Sleep(policy.poll), state)
-    return None
+    # 開いた `disk_low` が残る計画は完了しないので、完了より先に閉じる（#5008）
+    close = run_disk_decide.disk_clear(state, found)
+    return None if close is None else loop.Next.step(close, state)
 
 
 def _withdrawable(snap: Snapshot) -> list[Withdraw]:
@@ -730,8 +738,8 @@ def _expiry_reason(act: Launch, policy: Policy) -> str:
 def _after_launch(state: RunState, act: Launch, value: dict[str, Any], policy: Policy) -> RunState:
     state = replace(state, tried=(*state.tried, act.key))
     if value.get("waiting"):
-        # マシンの上限で待たされた起動は失敗でも起動でもない（次の読み直しで数え直す）
-        return state
+        # マシンの上限・ディスクの空きで待たされた起動は失敗でも起動でもない（次の読み直しで数え直す）。空きの待ちは `disk_low` で知らせる
+        return run_disk_decide.disk_notice(state, act, value) if value["waiting"].get("reason") == DISK else state
     if not act.halt:
         state = replace(state, history=(*state.history, LaunchTry(act.lane, act.row, act.key, bool(value["ok"]), str(value["detail"]))))
     if value["ok"]:
@@ -803,6 +811,11 @@ def _after_withdraw(state: RunState, act: Withdraw, value: Any, policy: Policy) 
         # 計画が動いていないか、リクエストが既に閉じていた（写しが古い）。読み直して従う
         return loop.Next.step(_observe(state, policy), state)
     return _after_observe(state, policy)
+
+
+def _after_close_disk(state: RunState, act: CloseDisk, value: Optional[bool], policy: Policy) -> loop.Next[Act, RunState]:
+    """`disk_low` を閉じた手の結果。写しから外し、閉じられなかった（計画が動いていない・既に閉じていた）なら読み直す。"""
+    return _reobserve_or_continue(run_disk_decide.closed(state), value is None, policy)
 
 
 def _observe(state: RunState, policy: Policy) -> Observe:
@@ -932,6 +945,7 @@ _AFTER: dict[type, Callable[[RunState, Any, Any, Policy], loop.Next[Act, RunStat
     Settle: _after_release_step,
     Report: _after_report,
     Withdraw: _after_withdraw,
+    CloseDisk: _after_close_disk,
     Assign: _after_assign,
     Touches: lambda state, _act, value, policy: _after_touches(state, value, policy),
 }
@@ -945,7 +959,13 @@ def decide(policy: Policy, state: RunState, done: Optional[Done]) -> loop.Next[A
         snap = Snapshot.of(done.value)
         continued = _continued(state)
         reread = replace(
-            _reopen_closed(state, snap), snapshot=snap, tried=(), observed=state.observed + 1, lifted=False, standby_waited=False
+            _reopen_closed(state, snap),
+            snapshot=snap,
+            tried=(),
+            disk_waits=(),
+            observed=state.observed + 1,
+            lifted=False,
+            standby_waited=False,
         )
         fresh = _expire_launched(_settle(reread), policy)
         return _after_observe(_notice_stalls(_tick_deliveries(fresh, policy), policy, continued), policy)

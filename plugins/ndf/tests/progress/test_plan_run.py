@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -997,3 +998,79 @@ def test_4304_deliver_release_and_assemble_come_out_from_the_reads_alone():
         run_decide.Assemble(("request-3",)),
         Sleep(30.0),
     ]
+
+
+# --- #5008: 行を始める起動の前のディスクの空き（受け入れ条件 12・14・15・17） ----------------------------------------------
+
+
+@pytest.fixture
+def disk(monkeypatch, tmp_path):
+    """worktree の保存先（`.worktrees`）とステートマシンの DB の保存先（`tmp_path`）を別のファイルシステムに見せ、空きの GiB を
+    保存先ごとに決める関数。読んだ保存先を `read` に残す。"""
+    import os
+    import subprocess
+    from collections import namedtuple
+    from types import SimpleNamespace
+
+    from ndf.core import disk_space
+
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    trees = tmp_path / ".worktrees"
+    trees.mkdir()
+    usage = namedtuple("usage", "total used free")
+    read: list = []
+
+    def arrange(trees_gib=100.0, store_gib=100.0):
+        def stat(path):
+            return SimpleNamespace(st_dev=2 if Path(path) == trees else 1)
+
+        def disk_usage(path):
+            read.append(Path(path))
+            free = trees_gib if Path(path) == trees else store_gib
+            return usage(200 * 2**30, 0, int(free * 2**30))
+
+        monkeypatch.setattr(disk_space, "os", SimpleNamespace(stat=stat, environ=os.environ))
+        monkeypatch.setattr(disk_space, "disk_usage", disk_usage)
+        return read
+
+    return arrange
+
+
+@pytest.mark.parametrize(("trees_gib", "store_gib"), [(1.0, 100.0), (100.0, 1.0)])
+def test_5008_a_start_of_a_row_is_not_launched_while_the_disk_is_below_the_floor(lane_launch, disk, tmp_path, trees_gib, store_gib):
+    """worktree の側でも、別のファイルシステムの DB の側でも、空きが下限（既定 200 GiB の 10% = 20 GiB）を下回れば起動せずに待たせる。"""
+    launch_with, seen, _ = lane_launch
+    read = disk(trees_gib, store_gib)
+    got = launch_with(3, how={})
+    assert got["ok"] is False and "final" not in got and got["waiting"]["reason"] == machine.DISK
+    (low,) = got["waiting"]["disks"]
+    assert (low["free_gib"], low["floor_gib"]) == (1.0, 20.0) and "1.0 GiB" in got["detail"] and "20.0 GiB" in got["detail"]
+    assert low["name"] == str(tmp_path / ".worktrees" if trees_gib < 20 else tmp_path)
+    assert seen["replace"] == [] and set(read) == {tmp_path / ".worktrees", tmp_path}
+
+
+def test_5008_a_start_of_a_row_is_launched_as_now_when_the_disk_is_above_the_floor(lane_launch, disk):
+    launch_with, seen, _ = lane_launch
+    disk(20.0, 20.0)
+    assert launch_with(3, {"ok": True, "detail": "起動した"}, how={}) == {"ok": True, "detail": "起動した"}
+    assert len(seen["replace"]) == 1
+
+
+def test_5008_a_continuing_start_is_launched_without_checking_the_disk(lane_launch, disk):
+    """回答の後の続きの起動（走っている作業）は、空きが下限を下回っていても確かめずに打つ（受け入れ条件 15）。"""
+    launch_with, seen, _ = lane_launch
+    read = disk(1.0, 1.0)
+    assert launch_with(3, {"ok": True, "detail": "起動した"})["ok"]
+    assert read == [] and len(seen["replace"]) == 1
+
+
+@pytest.mark.parametrize("value", ['"20"', "-1"])
+def test_5008_a_floor_setting_that_is_wrong_stops_the_start_for_good(lane_launch, disk, tmp_path, value):
+    """下限の設定が数でない・負なら、既定の値に置き換えずに打ち直しても同じ失敗（final）で止め、理由に設定の誤りを出す。"""
+    launch_with, seen, _ = lane_launch
+    disk(100.0, 100.0)
+    (tmp_path / ".ndf").mkdir()
+    (tmp_path / ".ndf" / "worktree.json").write_text(f'{{"version": 1, "disk": {{"free_floor_gib": {value}}}}}', encoding="utf-8")
+    got = launch_with(3, how={})
+    assert got["ok"] is False and got["final"] is True and "下限の設定が正しくない" in got["detail"]
+    assert seen["replace"] == []
