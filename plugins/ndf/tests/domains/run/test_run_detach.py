@@ -7,6 +7,7 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -130,6 +131,32 @@ def test_detached_loop_in_tmux_restarts_killed_run(tmp_path: Path, monkeypatch: 
     mark = folder / detach.FOLDER / "ndf-run-repo-1.json"
     assert (tmp_path / "args").read_text().splitlines() == [f"run 5855 --detached {mark}"] * 2
     _wait(lambda: detach.sessions(folder, os.environ) == [] and not detach._tmux(os.environ, got.session.name).has(got.session.name))
+
+
+@pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux が無い")
+def test_detached_run_finishes_after_launching_session_is_killed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`--detach` を打った会話のプロセスの組を kill -9 しても、tmux の中の ndf run は起動し直さずに最後まで進む（#5778）。"""
+    monkeypatch.setenv("TMUX_TMPDIR", str(tmp_path))
+    monkeypatch.delenv("TMUX", raising=False)
+    go, done = tmp_path / "go", tmp_path / "done"
+    exe = _fake(tmp_path, f'while [ ! -e "{go}" ]; do sleep 0.1; done\ntouch "{done}"\nexit 0')
+    main, folder = tmp_path / "repo", tmp_path / "rec"
+    main.mkdir()
+    talk = (
+        "import os, sys, time; from pathlib import Path; from ndf import identity; from ndf.domains.run import detach\n"
+        "identity.entrypoint = lambda _root: Path(sys.argv[1])\n"
+        "detach.start_detached(['7'], [7], Path(sys.argv[2]), Path(sys.argv[3]), dict(os.environ)); time.sleep(60)"
+    )
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
+    conversation = subprocess.Popen([sys.executable, "-c", talk, str(exe), str(main), str(folder)], env=env, start_new_session=True)
+    try:
+        _wait(lambda: (tmp_path / "pids").exists())
+    finally:
+        os.killpg(conversation.pid, signal.SIGKILL)
+        conversation.wait()
+        go.touch()  # 会話が止まった後に、残りを進める
+    _wait(lambda: not (folder / detach.FOLDER / "ndf-run-repo-1.json").exists())
+    assert done.exists() and len((tmp_path / "pids").read_text().split()) == 1
 
 
 def test_cli_detach_without_tmux_stops_before_any_work(
