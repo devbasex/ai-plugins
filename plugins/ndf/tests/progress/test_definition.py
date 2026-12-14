@@ -138,6 +138,20 @@ def test_a_stage_without_a_phase_passes_and_is_kept_through_the_snapshot():
     assert stages.snapshot_from(internal.read_record("stage-snapshot", raw)) == snap
 
 
+def test_a_saved_definition_is_checked_once_and_a_broken_one_is_refused_every_time(monkeypatch):
+    """状態を見るたびの読み直しで、同じ中身の形を確かめ直さない（#6066）。"""
+    raw = {**stages.snapshot_dict(definition.load_definition("operation")), "context": {"issues": [6066]}, "enablement": {}}
+    raw["version"] = internal.version()
+    checked, require = [], internal._require
+    monkeypatch.setattr(internal, "_require", lambda kind, row: checked.append(kind) or require(kind, row))
+    first = internal.read_snapshot(raw)
+    assert first == internal.read_snapshot(raw) == raw
+    assert checked == ["stage-snapshot"]
+    for _ in range(2):
+        with pytest.raises(internal.InternalError, match="形が違う"):
+            internal.read_snapshot({**raw, "stages": "x"})
+
+
 def test_a_snapshot_saved_before_the_phase_table_reads_without_phases_and_keeps_its_close_stages():
     # 旧形式のスナップショット（phases を持たず、工程の phase に close が残る）は、突き合わせずに読む
     snap = definition.load_definition("operation")
