@@ -19,6 +19,8 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Collection, Iterable
 
+import semver
+
 # リリースの単位のマージの件名の形の SSOT（件名を組む `units.merge_subject` がここを読む。`units` は git を読むので判断のモジュールから読まない）
 UNIT_MERGE_SUBJECT = "Merge {unit} into {branch}"
 # GitHub が PR を本番ブランチへ入れるマージコミットの件名の形の SSOT（まとめたスプリントの PR を入れる件名も同じ形にする。`_MERGE` が読む）
@@ -52,6 +54,7 @@ _NOT_INCLUDED_TITLES = (
 )
 
 
+_RELEASED = _pattern(RELEASE_TITLE, {"unit": r"\S+", "version": r"(?P<version>\S+)"})
 _UNIT_MERGE = re.compile(_pattern(UNIT_MERGE_SUBJECT, {"unit": r"(?P<unit>\S+)", "branch": r"(?P<branch>\S+)"}).pattern + "$")
 
 
@@ -85,6 +88,12 @@ def number_of(subject: str, skipped: Collection[str] = (), is_release: Callable[
 def numbers(subjects: Iterable[str], skipped: Collection[str] = (), is_release: Callable[[str], bool] = _never) -> list[int]:
     """含む PR の番号（重なりを除き、小さい順）。`skipped` は含めないブランチ（本番ブランチ）。"""
     return sorted({n for n in (number_of(s, skipped, is_release) for s in subjects) if n is not None})
+
+
+def released_version(subject: str) -> str | None:
+    """件名が版上げのコミットかリリースの PR の squash の題（`RELEASE_TITLE`）なら、そのバージョン。ほかは None。"""
+    m = _RELEASED.match(subject)
+    return m.group("version") if m is not None and semver.Version.is_valid(m.group("version")) else None
 
 
 def is_unit_merge(subject: str, is_release: Callable[[str], bool]) -> bool:
