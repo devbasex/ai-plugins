@@ -15,13 +15,13 @@
       "type": ["object", "null"],
       "additionalProperties": false,
       "required": ["behavior", "impact", "criteria", "unverified", "rollback"],
-      "description": "人が承認で読む材料。設計とコードを書く工程だけが書き、失敗を直す工程と文書の工程は null。調べても分からない項目は、推測や空で埋めずに null にする",
+      "description": "人が承認で読む材料。コードを書く工程と、実物から設計を書く工程だけが書き、ほかの工程（テスト・失敗を直す・文書だけ）は null。調べても分からない項目は、推測や空で埋めずに null にする",
       "properties": {
         "behavior": {
           "type": ["object", "null"],
           "additionalProperties": false,
           "required": ["before", "after"],
-          "description": "変わる動作。利用者から見える言葉で書く（関数名やファイル名で書かない）。利用者から見える動作が変わらなければ、そう書く",
+          "description": "変わる動作（仕様の変化の説明）。具体例（入力と結果）を添えて、利用者から見える言葉で書く（関数名やファイル名で書かない）。利用者から見える動作が変わらなければ、そう書く",
           "properties": {"before": {"type": "string", "minLength": 1, "description": "変更前"}, "after": {"type": "string", "minLength": 1, "description": "変更後"}}
         },
         "impact": {

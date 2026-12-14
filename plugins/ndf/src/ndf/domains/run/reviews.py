@@ -1,13 +1,13 @@
-"""`ndf run` のレビューの工程: 設計のレビュー（`design_review`）と差分のレビュー（`review`）。`steps.ACTIONS` から選ばれる。
+"""`ndf run` のレビューの工程（`review`）。`steps.ACTIONS` から選ばれる。
 
-どちらも AI の指摘のうち工程の `must` の重要度のものを直す工程へ渡し、結果を記録に残して、直した後や戻った後に読み直さない。
+設計の文書とコードの差分をまとめて AI に読ませ、工程の `must` の重要度の指摘を直す工程へ渡す。設計の観点を足すのは工程が `rules` を持つ strict だけ。
 レビューの AI は読むだけの Tool で起動し（`Outside.review`）、差分は指示に載せる。それでも作業場所が変われば、変更を捨てて止まる（`_review_untouched`）。
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, NamedTuple, Optional, Sequence
+from typing import Any, NamedTuple, Optional
 
 from ndf.adapters.git import Git
 from ndf.adapters.secret_lines import redact
@@ -38,89 +38,60 @@ def _review_untouched(job: Job, step: Mapping[str, Any], prompt: str) -> tuple[R
     return found, tree
 
 
-def design_review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """設計を AI に 1 回だけレビューさせ、`must` の重要度の指摘を設計の直し（工程の `repair`）へ渡す。
-
-    直した後はレビューをやり直さない。例外は `recheck` の重要度と観点の指摘が出たときで、直した後に 1 回だけ確かめる。
-    結果は記録の `design_review`（回数・最後の回の指摘）に残し、承認の材料に載せる。終えたら直した後や却下の後に戻っても読み直さない。
-    """
-    if "design_review" not in job.data:
-        job.save(design_review={"rounds": 0, "findings": [], "done": False})
-    record = job.data["design_review"]
-    if record["done"]:
-        return
-    git = Git(job.tree)
-    git.run("add", "-A")  # 新しい文書も差分に載せる
-    found, _tree = _review_untouched(job, step, job.prompt(step, worktree=job.tree, diff=git.run("diff", "--staged", "HEAD")))
-    must = [f for f in found.findings if f["severity"] in step["must"]]
-    recheck = step["recheck"]
-    again = record["rounds"] == 0 and any(f["severity"] in recheck["severity"] and f["aspect"] in recheck["aspect"] for f in must)
-    record = {**record, "rounds": record["rounds"] + 1, "findings": found.findings, "done": not again}
-    job.charge(found.usd, found.account, design_review=record)
-    if must and record["rounds"] == 1:
-        text = "\n".join(review_line(f) for f in must)
-        raise Failed(f"設計のレビューで直すべき指摘が {len(must)} 件ある", f"設計のレビューの指摘（直して、設計の文書へ反映する）:\n{text}")
-
-
 def review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """AI に差分を読ませ、`must` の重要度の指摘を直させる。`rounds` 回目にも残れば、初期開発なら PR に残して進み、ほかは止まる。
+    """AI に設計とコードの差分を読ませ、`must` の重要度の指摘を直させる。`rounds` 回目にも残れば、初期開発なら PR に残して進み、ほかは止まる。
 
     2 回目からは前の回の指摘と、前の回のレビューから直した差分を指示に載せる。指摘は回の番号（`round`）を付けて記録の
     `review_findings` へ足していき、どの回の指摘も PR に残す。
     レビューを終えたら（指摘が無い・上限に当たった）記録の `review_done` を立て、直した後や CI の直しから戻っても読み直さない。
-    止まった後に再実行すると、指摘を PR に残して進む。
+    止まった後に再実行すると、指摘を PR に残して進む。strict へ上げた・却下で作り直したときだけ、`review_start` の後を新しい 1 回目にする。
     """
     if job.data.get("review_done"):
         return
-    git = Git(job.tree)
-    git.run("add", "-A")
-    since = git.merge_base(f"{job.data['remote']}/{job.data['base']}", "HEAD")
     rounds = job.data["reviews"] + 1
+    here = rounds - job.data["review_start"]  # 今のレビューの何回目か
     past = job.data["review_findings"]
-    prompt = job.prompt(step, worktree=job.tree, diff=git.run("diff", "--staged", since), previous=_earlier_round(git, job.data, past))
+    diff = job.worktree_diff()
+    earlier = _earlier_round(Git(job.tree), job.data, past) if here > 1 else "無し（1 回目のレビュー）"
+    rules = step["rules"] if "rules" in step else ""
+    prompt = job.prompt(step, worktree=job.tree, rules=rules, diff=diff, previous=earlier)
     found, tree = _review_untouched(job, step, prompt)
     must = [f for f in found.findings if f["severity"] in step["must"]]
     kept = [*past, *({**f, "round": rounds} for f in found.findings)]
     job.charge(found.usd, found.account, reviews=rounds, review_findings=kept, review_tree=tree)
     text = "\n".join(review_line(f) for f in must)
-    if must and rounds < step["rounds"]:
-        job.save(review_fixes=job.data["review_fixes"] + 1)
+    if must and here < step["rounds"]:
+        job.save(review_fixes=job.data["review_fixes"] + 1, review_fixed=[*_fixed_rounds(job.data), rounds])
         raise Failed(f"レビューで直すべき指摘が {len(must)} 件ある", f"レビューの指摘（直した後の検査から進め直す）:\n{text}")
     job.save(review_done=True)
     if not must:
         return
     if not destination.guarded(destination.base_phase(job)):
-        job.say(f"{rounds} 回レビューしても直すべき指摘が {len(must)} 件残った → PR に残して進む")
+        job.say(f"{here} 回レビューしても直すべき指摘が {len(must)} 件残った → PR に残して進む")
         return
-    raise Failed(f"{rounds} 回レビューしても直すべき指摘が {len(must)} 件残った。直すか、もう一度実行して PR に残して進める:\n{text}")
+    raise Failed(f"{here} 回レビューしても直すべき指摘が {len(must)} 件残った。直すか、もう一度実行して PR に残して進める:\n{text}")
 
 
 class Reviewed(NamedTuple):
-    """済んだレビューの回数・直した回数・指摘（回の番号 `round` 付き）。承認の材料（`material`）が読む。"""
+    """済んだレビューの回数・指摘を直した回の番号・指摘（回の番号 `round` 付き）。承認の材料（`material`）が読む。"""
 
     rounds: int
-    fixes: int
+    fixed: list[int]
     findings: list[dict[str, Any]]
 
 
-def design_reviewed(data: Mapping[str, Any], must: Sequence[str]) -> Optional[Reviewed]:
-    """設計のレビューの結果。していなければ None。直しへ渡すのは 1 回目の `must` の重要度だけで、記録には最後の回の指摘だけが残る。"""
-    record = data.get("design_review")
-    if record is None:
-        return None
-    fixes = 1 if record["rounds"] > 1 or any(f["severity"] in must for f in record["findings"]) else 0
-    return Reviewed(record["rounds"], fixes, [{**f, "round": record["rounds"]} for f in record["findings"]])
+def _fixed_rounds(data: Mapping[str, Any]) -> list[int]:
+    """`must` の指摘を直す工程へ渡した回の番号。番号を残さない前の形の記録は、1 回目から続けて直した分とする。"""
+    return list(data["review_fixed"]) if "review_fixed" in data else list(range(1, data["review_fixes"] + 1))
 
 
 def code_reviewed(data: Mapping[str, Any]) -> Optional[Reviewed]:
     """差分のレビューの結果。していなければ None。"""
-    return Reviewed(data["reviews"], data["review_fixes"], data["review_findings"]) if data["reviews"] else None
+    return Reviewed(data["reviews"], _fixed_rounds(data), data["review_findings"]) if data["reviews"] else None
 
 
 def _earlier_round(git: Git, data: Mapping[str, Any], past: list[dict[str, Any]]) -> str:
-    """指示に載せる前の回の指摘と、前の回のレビューから直した差分。1 回目なら無いと書く。"""
-    if not data["reviews"]:
-        return "無し（1 回目のレビュー）"
+    """指示に載せる前の回の指摘と、前の回のレビューから直した差分。"""
     last = [f for f in past if f["round"] == data["reviews"]]
     lines = "\n".join(review_line(f) for f in last) or "（指摘は無かった）"
     fixed = git.attempt("diff", "--staged", data["review_tree"]).stdout if "review_tree" in data else ""

@@ -39,7 +39,7 @@
         },
         "--reject": {
           "type": "string",
-          "description": "承認を待つ Issue を却下し、理由を渡して設計からやり直す"
+          "description": "承認を待つ Issue を却下し、理由を渡して実装からやり直す（hotfix・light は止まる）"
         },
         "--report": {
           "type": "boolean",

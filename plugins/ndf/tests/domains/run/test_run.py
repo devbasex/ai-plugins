@@ -93,6 +93,20 @@ class Fake(Outside):
             raise self.merge_errors.pop(0)
 
 
+class TestsFirst(Fake):
+    """テストを先に書く工程ではテストだけを、設計を書く工程では何も変えない AI。"""
+
+    __test__ = False
+
+    def ask(self, prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
+        before = (worktree / "a.txt").read_text()
+        answer = super().ask(prompt, worktree, seconds, env)
+        if "受け入れ条件を写したテストだけ" in prompt:
+            (worktree / "a.txt").write_text(before)
+            (worktree / "test_a.txt").write_text("テスト\n")
+        return answer
+
+
 def drive(main: Path, outside: Fake, number: int = 7) -> dict:
     folder = main / ".ndf/run"
     folder.mkdir(exist_ok=True)
@@ -199,12 +213,6 @@ def approved_at(main: Path, outside: Fake, step: str, number: int = 7) -> dict:
     return run_with_mode(main, outside, number)
 
 
-def run_past_design(main: Path, outside: Fake, number: int = 7) -> dict:
-    """設計の承認で止まった所を承認して、本番へのマージの承認まで進める。"""
-    run_with_mode(main, outside, number)
-    return approved_at(main, outside, "approve_design", number)
-
-
 def test_初期開発のフェーズは_AI_に聞かず_prototype_を通る(repo: Path) -> None:
     _with_phase(repo, "initial")
     outside = Fake(repo)
@@ -238,41 +246,80 @@ def test_立ち上げのフェーズは_AI_が選んだモードの工程を通�
     assert again.calls == []  # 終わった Issue はモードも決め直さない
 
 
-def test_standard_は設計の承認で止まり_承認すると実装からマージまで進む(repo: Path) -> None:
+FEATURE = {"title": "機能を足す", "body": "一覧に絞り込みを足す"}
+
+
+def _log(tree: str) -> list[str]:
+    """作業場所のコミットごとに変えたファイル（新しい順。マージ先にあるものを除く）。"""
+    return git(Path(tree), "log", "--name-only", "--format=%x00", "origin/main..HEAD").split("\0")[1:]
+
+
+@pytest.mark.parametrize("mode", ["standard", "strict"])
+def test_テスト_実装_設計_レビューの順に進み_本番へのマージの承認で_1_回だけ止まる(repo: Path, mode: str) -> None:
+    _with_phase(repo, "early")
+    outside = TestsFirst(repo)
+    outside.issue_text = FEATURE
+    if mode == "strict":
+        _strict(outside)
+    data = run_with_mode(repo, outside)
+    assert (data["status"], data["mode"], data["step"]) == ("waiting", mode, "approve_merge")
+    assert [t["step"] for t in data["times"]][:7] == ["mode", "prepare", "write_tests", "build", "switch_build", "write_design", "check"]
+    assert [c for c in outside.calls if c != "mode"] == ["ask", "ask", "ask", "check", "review", "pr"]
+    tests, build, design = [p for p in outside.prompts if "Issue #7" in p and "モードを" not in p][:3]
+    assert "受け入れ条件を写したテストだけ" in tests and "先に書いてある受け入れ条件のテストを通す" in build
+    assert "決めたこと・捨てた案・前提" in design and FEATURE["body"] in design
+    review = outside.prompts[-1]
+    assert "+テスト" in review and ("設計も見る" in review) == (mode == "strict")  # 先にコミットしたテストもレビューの差分に載る
+    data = approved_at(repo, outside, "approve_merge")
+    assert (data["status"], [a["step"] for a in data["approvals"]]) == ("done", ["approve_merge"])
+
+
+def test_テストは実装より前のコミットにあり_記録から順序を確かめられる(repo: Path) -> None:
+    _with_phase(repo, "early")
+    outside = TestsFirst(repo)
+    outside.issue_text = FEATURE
+    data = run_with_mode(repo, outside)
+    assert [c.split() for c in _log(data["worktree"])] == [["a.txt"], ["test_a.txt"]]  # 新しい順: 実装、その前にテスト
+    first = git(Path(data["worktree"]), "rev-parse", "HEAD~1").strip()
+    assert data["test_commit"] == {"commit": first, "files": ["test_a.txt"]}
+    assert data["approval"]["verification"]["test_commit"] == {"state": "known", "commit": first, "files": ["test_a.txt"]}
+
+
+def test_commit_の_hook_がテストだけのコミットを断ったら_迂回せず理由を承認の材料に出す(repo: Path) -> None:
+    _with_phase(repo, "early")
+    hook = repo / ".git/hooks/pre-commit"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\ngit diff --cached --name-only | grep -q '^a.txt$' || { echo テストが落ちる; exit 1; }\n")
+    hook.chmod(0o755)
+    outside = TestsFirst(repo)
+    outside.issue_text = FEATURE
+    data = run_with_mode(repo, outside)
+    assert (data["status"], data["step"]) == ("waiting", "approve_merge")
+    assert [c.split() for c in _log(data["worktree"])] == [["a.txt", "test_a.txt"]]
+    got = data["approval"]["verification"]["test_commit"]
+    assert got["state"] == "unavailable" and "テストが落ちる" in got["reason"]
+    assert any(r.startswith("テストの順序: ") for r in data["approval"]["risks"])
+
+
+def test_却下すると理由を渡して実装からやり直し_設計とレビューもやり直して承認で止まる(repo: Path) -> None:
     _with_phase(repo, "early")
     outside = Fake(repo)
-    outside.issue_text = {"title": "機能を足す", "body": "一覧に絞り込みを足す"}
-    data = run_with_mode(repo, outside)
-    assert (data["status"], data["mode"], data["step"]) == ("waiting", "standard", "approve_design")
-    assert outside.calls == ["mode", "ask"] and "設計書の該当する所へ、決めたことと危険を書く" in outside.prompts[1]
-    assert data["approval"]["what"] == "設計" and data["approval"]["summary"] == "要約"
-    assert "+1" in data["approval"]["diff"]  # 読む材料は作業場所の差分
-    again = Fake(repo)
-    run_with_mode(repo, again)
-    assert again.calls == []  # 回答が無ければ同じ所で止まり続ける
-    job = flow.Job.open(7, repo / ".ndf/run", repo, again)
-    flow.answer(job, True)
-    run_with_mode(repo, again)
-    data = approved_at(repo, again, "approve_merge")
-    assert (data["status"], data["pr"]) == ("done", 70)
-    assert again.calls == ["ask", "check", "review", "pr", "merge", "close"]
-    assert "承認された設計に沿って" in again.prompts[0]
-    assert [(a["step"], a["approved"]) for a in data["approvals"]] == [("approve_design", True), ("approve_merge", True)]
-
-
-def test_却下すると理由を渡して設計からやり直し_もう一度承認で止まる(repo: Path) -> None:
-    _with_phase(repo, "early")
-    run_with_mode(repo, Fake(repo))
+    outside.unmet = ("上限",)
+    run_with_mode(repo, outside)
     outside = Fake(repo)
-    job = flow.Job.open(7, repo / ".ndf/run", repo, outside)
-    flow.answer(job, False, "危険が書かれていない")
+    outside.findings = [[MAJOR], []]
+    flow.answer(flow.Job.open(7, repo / ".ndf/run", repo, outside), False, "危険が書かれていない")
     data = run_with_mode(repo, outside)
-    assert (data["status"], data["step"]) == ("waiting", "approve_design")
-    assert outside.calls == ["ask"] and "前の設計は却下された。理由: 危険が書かれていない" in outside.prompts[0]
-    assert data["approvals"][0]["reason"] == "危険が書かれていない" and data["feedback"] is None
+    assert (data["status"], data["step"]) == ("waiting", "approve_merge")
+    assert outside.calls == ["ask", "ask", "check", "review", "ask", "check", "review"]  # 実装 → 設計 → レビュー → 直し。PR は同じ
+    assert "却下された" in outside.prompts[0] and "危険が書かれていない" in outside.prompts[0]
+    assert "無し（1 回目のレビュー）" in outside.prompts[2] and "1 回目の指摘" not in outside.prompts[2]
+    assert (data["approvals"][0]["reason"], data["feedback"], data["unmet"]) == ("危険が書かれていない", None, [])
+    review = data["approval"]["verification"]["review"]
+    assert (review["rounds"], review["fixes"], review["findings"][0]["handed_to_fix"]) == (3, 1, True)
 
 
-def test_strict_は書き直す章を渡して一式を先に直し_設計のレビューの指摘を直してから承認を経て実装する(repo: Path) -> None:
+def test_文書の一式があれば_実物から書く設計に変えたファイルの章と共通の文書を渡す(repo: Path) -> None:
     detail = repo / "docs/app/detail"
     detail.mkdir(parents=True)
     for name, covers in {"a": ["a.txt"], "other": ["lib/**"]}.items():
@@ -284,26 +331,19 @@ def test_strict_は書き直す章を渡して一式を先に直し_設計のレ
     _with_phase(repo, "early")
     outside = Fake(repo)
     _strict(outside)
-    finding = {"severity": "major", "aspect": "public_contract", "path": "docs/app/detail/a.md", "line": None, "body": "戻し方が無い"}
-    outside.findings = [[finding]]
+    written = outside.ask
+
+    def ask(prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
+        if "設計と仕様の変化の説明" in prompt:
+            (worktree / "docs/app/detail/a.md").write_text("# a\n決めたこと\n")
+        return written(prompt, worktree, seconds, env)
+
+    outside.ask = ask  # type: ignore[method-assign]
     data = run_with_mode(repo, outside)
-    assert (data["status"], data["mode"], data["step"]) == ("waiting", "strict", "approve_design")
-    assert outside.calls == ["ask", "review", "ask"]  # 設計 → レビュー 1 回 → 指摘を直す。直した後は読み直さない
-    assert "- docs/app/detail/a.md\n- docs/app/requirements.md\n" in outside.prompts[0] and "other.md" not in outside.prompts[0]
-    assert "下書き" in outside.prompts[0] and "要求定義書・設計書・詳細設計書" in outside.prompts[0]
-    assert "戻し方が無い" in outside.prompts[2]
-    assert (
-        data["approval"]["design_review"] == {"rounds": 1, "findings": [finding]} and "+3" in data["approval"]["diff"]
-    )  # 差分は直した設計
-    flow.answer(flow.Job.open(7, repo / ".ndf/run", repo, outside), False, "危険が足りない")
-    data = run_with_mode(repo, outside)
-    assert (data["step"], outside.calls[3:]) == ("approve_design", ["ask"])  # 却下で設計へ戻ってもレビューし直さない
-    run_past = approved_at(repo, outside, "approve_design")
-    assert run_past["step"] == "approve_merge"
-    data = approved_at(repo, outside, "approve_merge")
-    assert (data["status"], data["pr"]) == ("done", 70)
-    assert outside.calls[4:] == ["ask", "ask", "check", "review", "pr", "merge", "close"]  # 承認の後に実装が始まる
-    assert "承認された設計に沿って" in outside.prompts[4]
+    prompt = outside.prompts[2]  # テスト・実装・設計
+    assert "- docs/app/detail/a.md（変えたファイル: a.txt）" in prompt and "- docs/app/requirements.md" in prompt
+    assert "other.md" not in prompt and "要求定義書・設計書・詳細設計書" in prompt
+    assert data["approval"]["design"] == {"state": "known", "summary": "要約", "files": ["docs/app/detail/a.md"]}
 
 
 def test_承認を待っていない_Issue_へ回答を渡せない(repo: Path) -> None:
@@ -334,12 +374,12 @@ def test_standard_はレビューの指摘を直して検査から進め直し_P
     outside = Fake(repo)
     outside.issue_text = {"title": "機能を足す", "body": "一覧に絞り込みを足す"}
     outside.findings = [[MAJOR, MINOR], [MINOR]]
-    run_past_design(repo, outside)
+    run_with_mode(repo, outside)
     data = approved_at(repo, outside, "approve_merge")
     assert (data["status"], data["mode"]) == ("done", "standard")
-    assert outside.calls == ["mode", "ask", "ask", "check", "review", "ask", "check", "review", "pr", "merge", "close"]
-    assert "引数の形が変わる" in outside.prompts[4] and "気になる" not in outside.prompts[4]  # 直すのは must の重要度だけ
-    assert "指針 3" not in outside.prompts[3] and "読みやすさ" in outside.prompts[3]
+    assert outside.calls == ["mode", "ask", "ask", "ask", "check", "review", "ask", "check", "review", "pr", "merge", "close"]
+    assert "引数の形が変わる" in outside.prompts[5] and "気になる" not in outside.prompts[5]  # 直すのは must の重要度だけ
+    assert "指針 3" not in outside.prompts[4] and "読みやすさ" in outside.prompts[4]
     assert (data["reviews"], data["review_fixes"], data["repairs"]) == (2, 1, 1)
     shown = (
         "指摘:\n- [major] a.txt:1（public_contract）引数の形が変わる（1 回目）\n- [minor] a.txt（external_exposure）気になる（1 回目）\n"
@@ -352,11 +392,11 @@ def test_2_回目のレビューには_1_回目の指摘と直した差分を渡
     outside = Fake(repo)
     outside.issue_text = {"title": "機能を足す", "body": "一覧に絞り込みを足す"}
     outside.findings = [[MAJOR, MINOR], []]
-    run_past_design(repo, outside)
-    first, second = outside.prompts[3], outside.prompts[5]  # mode・設計・実装・レビュー・直し・レビュー
-    assert "無し（1 回目のレビュー）" in first and "+3" in first
+    run_with_mode(repo, outside)
+    first, second = outside.prompts[4], outside.prompts[6]  # mode・テスト・実装・設計・レビュー・直し・レビュー
+    assert "無し（1 回目のレビュー）" in first and "+4" in first
     assert "1 回目の指摘:\n- [major] a.txt:1（public_contract）引数の形が変わる\n- [minor]" in second
-    assert "-3\n+5" in second  # 直しの AI が a.txt を 3 から 5 へ変えた差分
+    assert "-4\n+6" in second  # 直しの AI が a.txt を 4 から 6 へ変えた差分
 
 
 def test_レビューの_AI_が作業場所を変えたら変更を捨てて止まる(repo: Path) -> None:
@@ -411,7 +451,7 @@ def test_上限まで指摘が残れば初期開発の外では止まり_再実�
     outside = Fake(repo)
     outside.issue_text = {"title": "機能を足す", "body": "本文"}
     outside.findings = [[MAJOR], [MAJOR]]
-    data = run_past_design(repo, outside)
+    data = run_with_mode(repo, outside)
     assert (data["status"], data["step"], data["reviews"]) == ("stopped", "review", 2)
     assert "2 回レビューしても直すべき指摘が 1 件残った" in data["reason"] and "引数の形が変わる" in data["reason"]
     again = Fake(repo)
@@ -423,50 +463,6 @@ def test_上限まで指摘が残れば初期開発の外では止まり_再実�
 
 def _strict(outside: Fake) -> None:
     outside.pick_mode = lambda *args: Mode("strict", ["a.txt"], "公開したコントラクトを変える", 0.25)  # type: ignore[method-assign]
-
-
-CRITICAL = {"severity": "critical", "aspect": "secrets_permissions_approval", "path": "docs/design.md", "line": 3, "body": "秘密が漏れる"}
-CODE = {"severity": "critical", "aspect": "existing_code", "path": "docs/design.md", "line": 4, "body": "今の関数と違う"}
-
-
-def test_standard_は設計のレビューをせず_省いた理由を承認の材料に残す(repo: Path) -> None:
-    _with_phase(repo, "early")
-    outside = Fake(repo)
-    outside.issue_text = {"title": "機能を足す", "body": "一覧に絞り込みを足す"}
-    data = run_with_mode(repo, outside)
-    assert "review" not in outside.calls
-    note = data["approval"]["design_review"]
-    assert "設計のレビューをせずに承認へ進んだ" in note["skipped"] and "モード standard: 選んだ理由" in note["skipped"]
-    assert "異常系や競合の細部は書かず" in outside.prompts[1]
-
-
-def test_strict_は設計を_1_回だけレビューし_直した後はやり直さない(repo: Path) -> None:
-    _with_phase(repo, "early")
-    outside = Fake(repo)
-    _strict(outside)
-    outside.findings = [[MAJOR, MINOR]]
-    data = run_with_mode(repo, outside)
-    assert (data["status"], data["step"]) == ("waiting", "approve_design")
-    assert outside.calls == ["ask", "review", "ask"]  # 設計 → レビュー → 指摘を直す。やり直さない
-    assert "既存のコードとの食い違い" in outside.prompts[1] and "異常系の網羅" in outside.prompts[1]
-    assert "引数の形が変わる" in outside.prompts[2] and "気になる" not in outside.prompts[2]
-    assert data["approval"]["design_review"] == {"rounds": 1, "findings": [MAJOR, MINOR]}
-    flow.answer(flow.Job.open(7, repo / ".ndf/run", repo, outside), False, "戻し方が無い")
-    data = run_with_mode(repo, outside)
-    assert outside.calls[3:] == ["ask"] and data["step"] == "approve_design"  # 却下の後も設計のレビューはやり直さない
-
-
-@pytest.mark.parametrize(("first", "rounds"), [([CRITICAL], 2), ([CODE], 1)])
-def test_strict_は_4_つの観点の重大な指摘のときだけ直した後に_1_回確かめる(repo: Path, first: list, rounds: int) -> None:
-    _with_phase(repo, "early")
-    outside = Fake(repo)
-    _strict(outside)
-    outside.findings = [first, [MAJOR]]
-    data = run_with_mode(repo, outside)
-    assert (data["status"], data["step"], data["design_review"]["rounds"]) == ("waiting", "approve_design", rounds)
-    assert outside.calls.count("review") == rounds and outside.calls.count("ask") == 2  # 確かめで残った指摘は直さず承認へ
-    if rounds == 2:
-        assert data["approval"]["design_review"]["findings"] == [MAJOR]
 
 
 def test_初期開発のフェーズでは上限まで残った指摘を_PR_に残して進む(repo: Path) -> None:
@@ -787,11 +783,12 @@ def test_サブコマンドは承認で止まって材料を返し_approve_で�
     assert run_cli.main(["7"]) != 0
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     item = out["items"][0]
-    assert (out["status"], item["result"], item["step"], item["approval"]["what"]) == ("stopped", "waiting", "approve_design", "設計")
-    assert run_cli.main(["7", "--approve"]) != 0
-    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
-    item = out["items"][0]
-    assert (item["result"], item["step"], item["approval"]["what"]) == ("waiting", "approve_merge", "本番へのマージ")
+    assert (out["status"], item["result"], item["step"], item["approval"]["what"]) == (
+        "stopped",
+        "waiting",
+        "approve_merge",
+        "本番へのマージ",
+    )
     assert "利用者が回答した後にだけ --approve" in out["cause"]["detail"]  # 会話の AI がうっかり承認しない
     assert run_cli.main(["7", "--approve"]) == 0
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
@@ -854,13 +851,13 @@ def test_status_は記録から進み具合を出し_落ちたプロセスの記
     for number, pid in ((9, os.getpid()), (10, dead.pid)):  # 流している途中と、プロセスが落ちて進んでいない記録
         times = [{"step": "prepare", "start": "2026-12-13T00:00:00+00:00", "end": None, "ok": False}]
         put(number, status="running", step="build", pid=pid, pid_start=start, host=socket.gethostname(), times=times)
-    put(11, status="waiting", step="approve_design", approval={"what": "設計"})
+    put(11, status="waiting", step="approve_merge", approval={"what": "本番へのマージ"})
     monkeypatch.chdir(repo)
     assert run_cli.main(["--status"]) == 0
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     items = {int(i["name"][1:]): i for i in out["items"]}
     assert {n: i["result"] for n, i in items.items()} == {7: "done", 8: "stopped", 9: "running", 10: "lost", 11: "waiting"}
-    assert (items[11]["approval"]["what"], items[11]["started_at"]) == ("設計", None)
+    assert (items[11]["approval"]["what"], items[11]["started_at"]) == ("本番へのマージ", None)
     assert (items[7]["pr"], items[7]["usd"], items[8]["step"], items[8]["reason"]) == (70, 0.5, "merge", "CI が終わらない")
     assert (items[9]["step"], items[9]["started_at"]) == ("build", "2026-12-13T00:00:00+00:00")
     assert all(i["updated_at"] for i in items.values())

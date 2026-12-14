@@ -103,6 +103,7 @@ def test_Issue_の_PR_の承認の材料は_確かめていない所を危険に
     assert gate.merge_material(data, "o/r", "本番へのマージ", "abc", ["qa", "qb", "qc"]) == {
         "what": "本番へのマージ",
         "pulls": ["https://github.com/o/r/pull/70"],
+        "diff": "https://github.com/o/r/pull/70/files",
         "head": "abc",
         "into": "承認すると main へマージし、本番へ反映され得る",
         "deploys_checked": ["qa: デプロイが通った https://ci/1（PR https://github.com/o/r/pull/80）"],
