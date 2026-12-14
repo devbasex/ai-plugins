@@ -20,11 +20,12 @@ from typing import Any, NamedTuple, Optional
 
 
 class Measured(NamedTuple):
-    """前に判断した時点から測った値。`commit` は今のデフォルトブランチの先頭。"""
+    """前に判断した時点から測った値。`commit` は今のデフォルトブランチの先頭、`version` はそこから届く最も新しいバージョン（タグ）。"""
 
     commit: str
     lines: int
     merged: int
+    version: Optional[str] = None
 
 
 def judge_reasons(

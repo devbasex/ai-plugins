@@ -80,11 +80,13 @@ class World:
         return (*base, *base_span.previous_version(base))
 
     def measure(self, main: str, last: Optional[Mapping[str, Any]]) -> trigger.Measured:
-        repo_git, base, head = self._base(main)
+        found = self._base(main)
+        repo_git, base, head = found
+        version = base_span.latest_version(found)
         if last is None:
-            return trigger.Measured(head, 0, 0)
+            return trigger.Measured(head, 0, 0, version)
         lines = sum(debt.changed_lines(repo_git, last["commit"], head, ndf_settings.load(Path(main)).debt))
-        return trigger.Measured(head, lines, len(base_span.pulls_merged_after(self._hub(main), base, last["at"])))
+        return trigger.Measured(head, lines, len(base_span.pulls_merged_after(self._hub(main), base, last["at"])), version)
 
     def base_ci(self, main: str) -> Optional[dict[str, Any]]:
         """デフォルトブランチの最新のコミットの CI が落ちていれば、ブランチ・コミット・落ちたチェックの名前。落ちていなければ None。"""
