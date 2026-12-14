@@ -28,7 +28,7 @@ from typing import Callable, Mapping, NamedTuple, Optional, Sequence, Union
 
 import semver
 
-from ndf import identity
+from ndf import identity, process_start
 from ndf.adapters import cli_floor
 from ndf.adapters.claude import CLAUDE
 from ndf.contracts import limits
@@ -56,7 +56,8 @@ GATE_FLOOR = "2.1.295"
 # 合成の一時ファイルと固定のファイルの名前の末尾（保存先は `settings_path`）
 PIN_SUFFIX = ".pin.json"
 PIN_OK_SUFFIX = ".pin.ok"
-_STEM_RE = re.compile(r"(\d+)-(\d+\.\d{2})-[0-9a-f]{16}")
+# 作り手の pid・開始時刻（時刻か、`process_start` の `<boot_id>.<clock tick>`）・乱数
+_STEM_RE = re.compile(r"(\d+)-(?:(\d+\.\d{2})|([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.\d+))-[0-9a-f]{16}")
 # 登録簿のキーの子で、提供元の選択・認証の値・接続先・ヘッダーのほかに、実効値が期待値と同じであるべき変数
 _KEY_SAME = tuple(k for k in _CHECKED_VALUES if k not in (*reg.AUTH_ENV, "ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS"))
 # 動いているキーの子の設定の当たりのうち、止めてよい時点を待つもの（キーが変更前の接続先にしか送られない。別冊の「設定の変更でキーの子を止める範囲」）
@@ -632,7 +633,7 @@ def drift(
 def _owner_ended(stem: str) -> bool:
     """名前の `owner` の pid と開始時刻のプロセスが生きていないと確かめられたら真（形の違う名前は消さない）。"""
     m = _STEM_RE.fullmatch(stem)
-    return m is not None and reg.proc_start(int(m.group(1))) != float(m.group(2))
+    return m is not None and process_start.still_running(int(m.group(1)), m.group(3) or float(m.group(2))) is False
 
 
 def _candidate_blocked(stem: str, since: Optional[float]) -> bool:
@@ -644,7 +645,7 @@ def _candidate_blocked(stem: str, since: Optional[float]) -> bool:
     if since is None:
         return False
     m = _STEM_RE.fullmatch(stem)
-    return m is None or float(m.group(2)) <= since
+    return m is None or m.group(2) is None or float(m.group(2)) <= since  # 時刻でない開始時刻は比べられない
 
 
 def _sweep(d: Path) -> None:
@@ -776,7 +777,7 @@ def key_target(
     cwd, argv = args.cwd, args.argv
     if not registry and (isinstance(decl, str) or not _is_key(decl)):
         return target_env(env, reg.METERED, store, state_dir, LaunchArgs(cwd, argv, decl))
-    start = reg.proc_start(os.getpid())
+    start = process_start.recorded_start(os.getpid())
     try:
         d = _settings_dir(state_dir)
         fd = os.open(d, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
@@ -798,7 +799,7 @@ def key_target(
             LaunchArgs(cwd, argv, None if registry else decl),
             record,
             (real, fd),
-            f"{os.getpid()}-{start:.2f}-{secrets.token_hex(8)}",
+            f"{os.getpid()}-{start if isinstance(start, str) else f'{start:.2f}'}-{secrets.token_hex(8)}",
         )
     finally:
         os.close(fd)

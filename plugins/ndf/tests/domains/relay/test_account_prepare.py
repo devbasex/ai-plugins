@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from ndf import process_start
 from ndf.domains.relay import account_choice, account_effective, account_lease
 from ndf.domains.relay import account_dir as ad
 from ndf.domains.relay import account_files
@@ -586,7 +587,7 @@ def _put_lease(w: dict, owner: dict, child, state: str = "running", lease: str =
 
 
 def _me() -> dict:
-    return {"pid": os.getpid(), "start": reg.proc_start(os.getpid())}
+    return {"pid": os.getpid(), "start": process_start.recorded_start(os.getpid())}
 
 
 def _dead() -> dict:
@@ -630,7 +631,7 @@ def test_i10_a_lease_without_a_start_time_is_not_alive(tmp_path):
 def test_attach_refuses_a_child_whose_start_time_is_unknown(tmp_path, monkeypatch):
     w = _world(tmp_path)
     got = _prepare(w)
-    monkeypatch.setattr(reg, "proc_start", lambda pid: None)
+    monkeypatch.setattr(process_start, "recorded_start", lambda pid: None)
     assert ad.attach(w["store"], "work1", got.lease, os.getpid()) == "child_unknown"
     assert _leases(w)[got.lease]["child"] is None
 

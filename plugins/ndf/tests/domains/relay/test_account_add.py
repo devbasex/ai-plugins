@@ -1,7 +1,7 @@
 """`ndf relay account add`: ブラウザを開かない登録・ログインの切れた登録の登録し直し・端末の案内（#5236 #5238）。
 
 子の `claude auth login` は起動しない。`Popen` を偽物にし、ログインの済んだ設定ディレクトリと認可の URL を偽物が置く。
-待機中のログインの生死は `_start_time` の差し替えで決め、本物のプロセスを止めない。
+待機中のログインの生死は `_alive` の差し替えで決め、本物のプロセスを止めない。
 """
 
 from __future__ import annotations
@@ -71,7 +71,7 @@ class _Login:
         monkeypatch.setattr(account_login.subprocess, "Popen", Proc)
         monkeypatch.setattr(account_login, "_claude", lambda: "/nonexistent/claude")
         monkeypatch.setattr(account_login, "require_claude", lambda claude, env: None)
-        monkeypatch.setattr(account_login, "_start_time", lambda pid: 5.0 if login.alive else None)
+        monkeypatch.setattr(account_login, "_alive", lambda pending: login.alive)
         who = account_registry.Identity("main@example.com", "", "")
         monkeypatch.setattr(account_login, "_identity", lambda claude, config_dir, environ: who)
 

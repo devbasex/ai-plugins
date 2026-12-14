@@ -18,12 +18,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ndf import identity
+from ndf import identity, process_start
 from ndf.core import places
 from ndf.core.plan.files import write_json
 from ndf.domains.queue import cli as queue_cli
 from ndf.domains.queue import plan, priority
-from ndf.domains.relay import account_registry
 from ndf.domains.run import detach, record
 
 from .test_queue_plan import Fake, answer
@@ -132,7 +131,7 @@ def test_kill_9_で落ちた計画のプロセスの記録は_起動し直しを
     folder = places.prepare("ndf-queue", repo)
     dead = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
     write_json(
-        folder / queue_cli.RUNNER, {"pid": dead.pid, "pid_start": account_registry.proc_start(dead.pid), "host": socket.gethostname()}
+        folder / queue_cli.RUNNER, {"pid": dead.pid, "pid_start": process_start.recorded_start(dead.pid), "host": socket.gethostname()}
     )
     assert queue_cli._live_runner(folder) is not None  # 動いている間は別のプロセスとして断る
     os.kill(dead.pid, signal.SIGKILL)
@@ -362,7 +361,7 @@ def test_gh_の認証が切れると新しい_ndf_run_を始めず_状態に理�
     monkeypatch.setattr(queue_cli.record, "stop_dbos", lambda: None)
     alive = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
     try:
-        runner = {"pid": alive.pid, "pid_start": account_registry.proc_start(alive.pid), "host": socket.gethostname()}
+        runner = {"pid": alive.pid, "pid_start": process_start.recorded_start(alive.pid), "host": socket.gethostname()}
         write_json(folder / queue_cli.RUNNER, {**runner, "attach": queue_cli._attach_command(queue_cli._parser().parse_args(
             ["--detached", str(marker)]
         ))})  # fmt: skip
