@@ -5,7 +5,7 @@
   "description": "1 つのリポジトリの状況を材料に、Issue のやる・やらない・まとめる・順番・バージョンを出すかを決めた回答（#5880）。作る・消すは ndf queue のスクリプトが行う",
   "type": "object",
   "additionalProperties": false,
-  "required": ["close", "merge", "append", "queue", "ask", "release", "release_answered", "evidence"],
+  "required": ["close", "merge", "append", "queue", "ask", "approvals", "blocked_by", "release", "release_answered", "evidence"],
   "properties": {
     "close": {
       "type": "array",
@@ -65,7 +65,35 @@
         }
       }
     },
-    "release": {"type": ["string", "null"], "enum": ["patch", "minor", "major", null], "description": "バージョンを出すならそのバージョン種別。出さなければ null。patch は ndf queue がそのまま出し、minor・major は人に問う（plan の release_ask）"},
+    "approvals": {
+      "type": "array",
+      "description": "承認を待つ Issue（plan の approvals）への人の回答。wishes がその Issue を #番号 で挙げて承認・却下と回答したときだけ書く。回答が無ければ空。AI が回答を作らない",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["issue", "approved", "reason"],
+        "properties": {
+          "issue": {"type": "integer"},
+          "approved": {"type": "boolean", "description": "承認なら true、却下なら false"},
+          "reason": {"type": ["string", "null"], "description": "却下の理由（要望に書かれた理由）。承認なら null"}
+        }
+      }
+    },
+    "blocked_by": {
+      "type": "array",
+      "description": "見つけた意味の順序。issue は by の結果を前提にする。ndf queue が GitHub の Issue の依存（blocked by）へ足し、by が閉じるまでどのマシンの queue も issue を流さない。足すだけで、既にある依存は書かない",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["issue", "by", "evidence"],
+        "properties": {
+          "issue": {"type": "integer"},
+          "by": {"type": "integer"},
+          "evidence": {"type": "string", "minLength": 1, "description": "issue が by の結果を前提にする根拠"}
+        }
+      }
+    },
+    "release": {"type": ["string", "null"], "enum": ["patch", "minor", "major", null], "description": "バージョンを出すならそのバージョン種別。出さなければ null。patch は ndf queue がそのまま出し、minor・major は人に問う（plan の release_ask）。版数を持たないリポジトリ（rules.release.versioned が false）は本番へ出すなら patch"},
     "release_answered": {"type": "boolean", "description": "plan の release_ask（バージョンを出すかの質問）への人の回答が wishes にあれば true。release はその回答のバージョン種別（まだ出さないなら null）。回答が無ければ false"},
     "evidence": {"type": "string", "minLength": 1, "description": "順番・バージョンを出すかを決めた根拠の値"}
   }

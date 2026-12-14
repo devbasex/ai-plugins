@@ -107,6 +107,23 @@ def test_動いていない番号を渡しても何もせず_not_running_で知�
         run_cli.main(["--stop"])
 
 
+def test_別のホストで動いている_Issue_は止めず_refused_の止まりで知らせる(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder, results = repo / ".ndf/run", _results(monkeypatch)
+    folder.mkdir(parents=True)
+    busy = flow.Job.open(7, folder, repo, Fake(repo))
+    busy.data.update(status=flow.RUNNING, step="build", host="other-host", pid=1)
+    flow.keep(busy)
+    monkeypatch.setattr(run_cli.report, "busy_elsewhere", lambda data: data.get("status") == flow.RUNNING)
+    monkeypatch.chdir(repo)
+    assert run_cli.main(["--stop", "7"]) != 0
+    out = results[-1]
+    assert out["cause"]["kind"] == "precondition"
+    assert [(i["name"], i["result"]) for i in out["items"]] == [("#7", halt.REFUSED)]
+    assert "other-host" in out["items"][0]["reason"]
+    assert out["metrics"] == {"issues": 1, halt.USER_STOP: 0}
+    assert not halt.requested(folder, 7)  # 求めを書かない
+
+
 def test_止める求めのある_Issue_の子は起動した直後に止める(tmp_path: Path) -> None:
     folder = tmp_path / "run"
     halt.request(folder, 7)

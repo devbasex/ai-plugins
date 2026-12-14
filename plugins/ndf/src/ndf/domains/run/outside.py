@@ -18,7 +18,7 @@ from ndf.adapters import ci, claude, github, github_merge
 from ndf.adapters.run_log import child_process_env
 from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.project import measure_ci
-from ndf.domains.run import account, children
+from ndf.domains.run import account, children, lock
 from ndf.domains.worktree import container
 
 ANSWER_SCHEMA = "workflow/run/answer.schema.json"
@@ -28,11 +28,13 @@ TAIL = 12000
 
 
 class Failed(Exception):
-    """工程の失敗。`log` があれば AI に渡して直させる。無ければ、その Issue はここで止まる。"""
+    """工程の失敗。`log` があれば AI に渡して直させる。無ければ、その Issue はここで止まる。
 
-    def __init__(self, reason: str, log: Optional[str] = None):
+    `note` は止まりの記録の種類と値（`stops`。利用上限・ログインが無いなど。#5875）。"""
+
+    def __init__(self, reason: str, log: Optional[str] = None, note: Optional[dict[str, Any]] = None):
         super().__init__(reason)
-        self.reason, self.log = reason, log
+        self.reason, self.log, self.note = reason, log, note
 
 
 class Conflict(Failed):
@@ -76,12 +78,11 @@ class Behind(Exception):
 class Outside:
     """`main` はメインディレクトリ、`repo` は `<所有者>/<リポジトリ>`、`tools` は AI に許す Tool。
 
-    `account` は AI を起動するアカウントの明示の名前（`ndf run --account`）。省けば登録簿から選ぶ。`current` は前に使ったアカウント
-    （初めは起動したときの環境の `NDF_CLAUDE_ACCOUNT`）で、閾値の内側なら替えない。"""
+    `account` は AI を起動するアカウントの明示の名前（`ndf run --account`）。省けば登録簿から選ぶ。起動ごとに
+    `account.pick_account` が選び直す。"""
 
     def __init__(self, main: Path, repo: str, tools: str, account: Optional[str] = None):
         self.main, self.repo, self.tools, self.account = main, repo, tools, account
-        self.current: Optional[str] = os.environ.get("NDF_CLAUDE_ACCOUNT")
 
     def ask(self, prompt: str, worktree: Path, seconds: float, env: Optional[Mapping[str, str]] = None) -> Answer:
         """AI を 1 回呼ぶ。`env` は AI の環境へ重ねる値。進められないと返したら `Failed`。"""
@@ -119,9 +120,9 @@ class Outside:
         )
         argv = claude.claude_args(call)
         environ = child_process_env(launch.env)
-        picked = account.pick_account(environ, cwd, argv, self.account, self.current)
-        if isinstance(picked, str):
-            raise Failed(picked)
+        picked = account.pick_account(environ, cwd, argv, self.account)
+        if isinstance(picked, account.Unusable):
+            raise Failed(picked.line, note=picked.note)
         env: dict[str, Optional[str]] = dict(launch.env) if launch.env is not None else {}
         if picked is not None:
             env.update(picked.env)
@@ -130,10 +131,9 @@ class Outside:
             options = claude.LaunchOptions(env=env, chosen=picked is not None, started=started)
             reply = claude.call_claude(argv, prompt, seconds, cwd, options)
         used = reply.account if picked else None
-        if used is not None:
-            self.current = used
         if picked and reply.failure is claude.Failure.USAGE_LIMIT:
-            raise Failed(account.limited_line(environ, used or picked.name))
+            stop = account.limited(environ, used or picked.name)
+            raise Failed(stop.line, note=stop.note)
         if not reply.ok:
             raise Failed(f"AI の呼び出しに失敗した: {reply.error}")
         if contracts.schema_errors(reply.answer, schema_name):
@@ -177,6 +177,16 @@ class Outside:
 
     def close_issue(self, number: int) -> None:
         self._hub().close_issue(number)
+
+    def mark_running(self, number: int, who: str, on: bool) -> None:
+        """Issue のラベル `ndf: running (<マシン>)` を付ける・外す（ロックの補助。#5926）。"""
+        lock.mark_issue(self._hub(), number, who, on)
+
+    def append_to_issue(self, number: int, section: str) -> None:
+        """Issue の本文の末尾にセクションを足す。"""
+        hub = self._hub()
+        body = hub.issue_body(number).body
+        hub.rest("PATCH", f"/repos/{hub.repo}/issues/{int(number)}", {"body": f"{body}\n\n{section}"})
 
     def create_pr(self, branch: str, base: str, title: str, body: str) -> int:
         """PR の番号。ブランチの開いた PR があれば、作らずにその番号を返す。"""

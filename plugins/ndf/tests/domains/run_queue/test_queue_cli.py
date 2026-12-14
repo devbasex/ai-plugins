@@ -3,16 +3,26 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import signal
+import socket
 import subprocess
+import sys
+import tempfile
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
+from ndf import identity
 from ndf.core import places
+from ndf.core.plan.files import write_json
 from ndf.domains.queue import cli as queue_cli
 from ndf.domains.queue import plan
-from ndf.domains.run import record
+from ndf.domains.relay import account_registry
+from ndf.domains.run import detach, record
 
 from .test_queue_plan import Fake, answer
 
@@ -84,7 +94,143 @@ def test_minor_の版上げの質問が状態に出て_ask_で回答するとそ
     entry = done[0]["repos"][str(repo)]
     assert (entry["release"], entry["release_ask"]) == ("minor", None)  # 回答を受けて質問を外し、流している 1 が終わるのを待つ
     world.calls.clear()
-    world.states[1] = ("done", None)
+    world.states[1] = ("done", None, None)
     with capsys.disabled():
         plan.turn(folder, world)
     assert [c for c in world.calls if c[0] in ("launch", "release")] == [("release", "minor"), ("launch", 2)]
+
+
+def test_承認待ちの_Issue_は状態の_asking_に承認の材料を添えて出る(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from .test_queue_plan import MATERIAL, WAITING
+
+    folder = places.prepare("ndf-queue", repo)
+    world = Fake([answer(queue=[1])], concurrency=1)
+    with capsys.disabled():
+        plan.turn(folder, world, [str(repo)])
+        world.states[1] = WAITING
+        threading.Thread(target=lambda: plan.turn(folder, world), daemon=True).start()
+        end = time.monotonic() + 30
+        while not ((found := plan.last_cycle(folder)) and found.data and found.data["repos"][str(repo)]["approvals"]):
+            assert time.monotonic() < end
+            time.sleep(0.05)
+    assert queue_cli._show_state(folder) == 0
+    asking = [i for i in _last(capsys)["items"] if i["result"] == "asking"]
+    assert [(i["name"], i["approval"]) for i in asking] == [("#1", MATERIAL)]
+
+
+def test_kill_9_で落ちた計画のプロセスの記録は_起動し直しを止めない(repo: Path) -> None:
+    folder = places.prepare("ndf-queue", repo)
+    dead = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    write_json(
+        folder / queue_cli.RUNNER, {"pid": dead.pid, "pid_start": account_registry.proc_start(dead.pid), "host": socket.gethostname()}
+    )
+    assert queue_cli._live_runner(folder) is not None  # 動いている間は別のプロセスとして断る
+    os.kill(dead.pid, signal.SIGKILL)
+    dead.wait()
+    assert queue_cli._live_runner(folder) is None  # 落ちた後に残った記録では断らず、同じコマンドで DBOS の記録から続く
+
+
+@pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux が無い")
+def test_detach_の繰り返しは_kill_9_で落ちた_ndf_queue_を同じ引数で起動し直す(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    sockets = tempfile.mkdtemp(prefix="ndfq")  # tmux のソケットのパスの長さの上限に収める
+    monkeypatch.setenv("TMUX_TMPDIR", sockets)
+    monkeypatch.delenv("TMUX", raising=False)
+    exe = tmp_path / "fake-ndf"  # 1 回目は動き続け、起動し直した 2 回目は終わる偽の ndf
+    exe.write_text(f'#!/bin/sh\necho $$ >> "{tmp_path}/pids"\necho "$*" >> "{tmp_path}/args"\n'
+                   f'if [ "$(wc -l < "{tmp_path}/pids")" -eq 1 ]; then sleep 60; fi\nexit 0\n')  # fmt: skip
+    exe.chmod(0o755)
+    monkeypatch.setattr(identity, "entrypoint", lambda _root: exe)
+    main, folder = tmp_path / "repo", tmp_path / "rec"
+    main.mkdir()
+    got = detach.start_detached(["--concurrency", "2"], [], main, folder, dict(os.environ), sub="queue")
+    assert got.session is not None
+    _wait(lambda: (tmp_path / "pids").exists())
+    os.kill(int((tmp_path / "pids").read_text().split()[0]), signal.SIGKILL)
+    mark = folder / detach.FOLDER / f"{got.session.name}.json"
+    _wait(lambda: not mark.exists())
+    assert (tmp_path / "args").read_text().splitlines() == [f"queue --concurrency 2 --detached {mark}"] * 2
+    _wait(lambda: not detach.server(os.environ, got.session.name).has(got.session.name))
+    shutil.rmtree(sockets, ignore_errors=True)
+
+
+def _wait(check: Any) -> None:
+    end = time.monotonic() + 30
+    while not check():
+        assert time.monotonic() < end, "待ちの上限を超えた"
+        time.sleep(0.1)
+
+
+def test_状態に確かめ待ちの_Issue_と残りの条件が出る(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    folder = places.prepare("ndf-queue", repo)
+    world = Fake([answer(queue=[1]), answer(close=[{"issue": 1, "why": "done", "evidence": "実装がある"}])], concurrency=1)
+    with capsys.disabled():
+        plan.turn(folder, world, [str(repo)])
+        world.states[1] = ("partial", "merge", "実機で確かめる")
+        plan.turn(folder, world)
+    record.stop_dbos()
+    assert queue_cli.main(["--status"]) == 0
+    items = _last(capsys)["items"]
+    assert [(i["name"], i["result"], i["reason"]) for i in items] == [("#1", "verifying", "実機で確かめる")]
+
+
+def test_gh_の認証が切れると新しい_ndf_run_を始めず_状態に理由と_attach_のコマンドが出る(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = places.prepare("ndf-queue", repo)
+    world = Fake([answer(queue=[1, 2])], concurrency=1)
+    with capsys.disabled():
+        plan.turn(folder, world, [str(repo)])
+    world.calls.clear()
+    world.expired = {"gh": "GitHub の認証が切れている。gh auth login する"}
+    world.states[1] = ("done", None, None)  # スロットが空いても 2 は流さない
+    resting = threading.Thread(target=lambda: plan.turn(folder, world))
+    resting.start()
+    end = time.monotonic() + 30
+    while (got := plan.last_cycle(folder)) is None or not got.data or not got.data["repos"][str(repo)]["auth"]:
+        assert time.monotonic() < end, "待ちの上限を超えた"
+        time.sleep(0.05)
+    marker = folder / detach.FOLDER / "ndf-run-main-1.json"  # `ndf queue --detach` が中で打つ `--detached` のマーカー
+    monkeypatch.setattr(queue_cli.record, "stop_dbos", lambda: None)
+    alive = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        runner = {"pid": alive.pid, "pid_start": account_registry.proc_start(alive.pid), "host": socket.gethostname()}
+        write_json(folder / queue_cli.RUNNER, {**runner, "attach": queue_cli._attach_command(queue_cli._parser().parse_args(
+            ["--detached", str(marker)]
+        ))})  # fmt: skip
+        assert queue_cli.main(["--status"]) == 0
+    finally:
+        alive.kill()
+        world.expired = {}  # 認証を直すと、次の読み直し（ここでは再開のメッセージで早める）で 2 を流す
+        plan.send_message(folder, {"kind": "resume"})
+        resting.join(60)
+    auth = [i for i in _last(capsys)["items"] if i["kind"] == "auth"]
+    assert [(i["name"], i["result"], i["reason"], i["attach"]) for i in auth] == [
+        ("gh", "auth_stopped", "GitHub の認証が切れている。gh auth login する", "tmux -L ndf-run-main-1 attach -t =ndf-run-main-1")
+    ]
+    assert world.calls == [("launch", 2)]
+
+
+def test_別のリポジトリで打つと回っている計画へ足し_状態にリポジトリごとの待ち行列が出る(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = places.prepare("ndf-queue", repo)
+    world = Fake([answer(queue=[1]), answer(queue=[11, 12])], concurrency=1)
+    with capsys.disabled():
+        plan.turn(folder, world, [str(repo)])
+    done: list[dict[str, Any]] = []
+    resting = threading.Thread(target=lambda: done.append(plan.turn(folder, world)))
+    resting.start()  # 1 を流していてスロットが無いので休む
+    other = tmp_path / "other"
+    other.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=other, check=True)
+    monkeypatch.chdir(other)
+    monkeypatch.setattr(queue_cli.record, "stop_dbos", lambda: None)
+    monkeypatch.setattr(queue_cli, "_live_runner", lambda _folder: {"pid": 1, "host": "h"})  # 別のプロセスが回している
+    monkeypatch.setattr(places, "prepare", lambda name, cwd, env=None: folder)  # 状態の保存先はマシンに 1 つ
+    assert queue_cli.main([]) == 0
+    assert _last(capsys)["status"] == "ok"
+    resting.join(60)
+    record.stop_dbos()
+    assert queue_cli.main(["--status"]) == 0
+    repos = {r["repo"]: (r["queue"], r["running"]) for r in _last(capsys)["metrics"]["repos"]}
+    assert repos == {str(repo): ([], [1]), str(other): ([11, 12], [])}

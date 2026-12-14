@@ -501,8 +501,8 @@ class LaunchSteps:
             done()
         rows, unknown = account_fresh.fresh_rows(got) if got is not None else (None, frozenset())
         recorded = inputs.usage.rows if inputs.usage is not None else []
-        pool = account_decide.Pool(candidates, explicit=explicit, unknown=unknown)
-        pick = account_decide.choose("start", None, recorded if rows is None else rows, pool, self.s.guards)
+        pool = account_decide.Pool(candidates, explicit=explicit, unknown=unknown, busy=account_choice.busy(self.store, candidates))
+        pick = account_decide.choose("start", None, recorded if rows is None else rows, pool, self.s.need)
         fallback = env if metered else None
         asked = [n for n in candidates if got and n in got]  # 使用率を取りにいった起動の候補
         missed = sorted(n for n in asked if n in unknown)

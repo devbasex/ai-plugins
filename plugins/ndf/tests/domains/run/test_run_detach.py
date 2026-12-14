@@ -1,4 +1,4 @@
-"""`ndf run --detach`（`detach`）: tmux の中の繰り返し・tmux が無いとき・ログインの確かめ・同じ Issue の排他（#5855）。"""
+"""`ndf run --detach`（`detach`）: tmux の中の繰り返し・tmux が無いとき・ログインの確かめ・同じ Issue の排他（#5855）・止まりの記録（#5875）。"""
 
 from __future__ import annotations
 
@@ -14,7 +14,8 @@ from types import SimpleNamespace
 import pytest
 from ndf import identity
 from ndf.contracts import exit_codes
-from ndf.domains.run import detach, flow, report
+from ndf.core import places
+from ndf.domains.run import detach, flow, report, stops
 
 
 def _fake(tmp_path: Path, body: str) -> Path:
@@ -28,7 +29,9 @@ def _fake(tmp_path: Path, body: str) -> Path:
 def _loop(tmp_path: Path, exe: Path) -> list[str]:
     mark = tmp_path / "mark.json"
     mark.write_text("{}")
-    subprocess.run(["sh", "-c", detach.loop_script(), "t", str(mark), str(exe), "run", "1"], check=True, capture_output=True, timeout=30)
+    subprocess.run(
+        ["sh", "-c", detach.loop_script(), "t", str(mark), str(exe), "", "run", "1"], check=True, capture_output=True, timeout=30
+    )
     assert not mark.exists()  # 抜けたら消す
     return (tmp_path / "args").read_text().splitlines()
 
@@ -154,3 +157,101 @@ def test_cli_detached_stops_before_any_issue_without_login(
     assert run_cli.main(["7", "--detached", str(repo / "mark.json")]) == exit_codes.code_of("precondition")
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert "ログインしていない" in out["summary"]
+
+
+def _status(repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], *numbers: str) -> list[dict]:
+    """別のプロセスと同じく、記録だけを読む `ndf run --status` の items。"""
+    from ndf.domains.run import cli as run_cli
+
+    monkeypatch.chdir(repo)
+    capsys.readouterr()
+    assert run_cli.main(["--status", *numbers]) == 0
+    return json.loads(capsys.readouterr().out.strip().splitlines()[-1])["items"]
+
+
+def test_cli_detached_without_login_leaves_login_missing_for_status(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """始める前に止まると Issue の記録は無いが、止まりの記録から種類と見ている設定のディレクトリを読める（#5875）。"""
+    from ndf.domains.run import cli as run_cli
+
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(repo / "conf"))
+    monkeypatch.setattr(run_cli.detach, "account_login_problem", lambda environ, cwd, wanted: "ログインしていない")
+    monkeypatch.setattr(run_cli, "_sweep", lambda main: pytest.fail("ログインが無ければ始めない"))
+    assert run_cli.main(["7", "--detached", str(repo / "mark.json")]) == exit_codes.code_of("precondition")
+
+    [item] = _status(repo, monkeypatch, capsys, "7")
+    assert item["name"] == "#7" and item["result"] == flow.STOPPED and "ログインしていない" in item["reason"]
+    assert item["stop"]["kind"] == stops.LOGIN_MISSING and item["stop"]["config_dir"] == str(repo / "conf")
+
+
+def test_loop_gives_up_and_leaves_relaunch_limit_for_listed_issues(tmp_path: Path) -> None:
+    folder = tmp_path / "rec"
+    mark = folder / detach.FOLDER / "t.json"
+    mark.parent.mkdir(parents=True)
+    mark.write_text(json.dumps({"issues": [7, 8]}))
+    exe = _fake(tmp_path, "exit 1")
+    subprocess.run(
+        ["sh", "-c", detach.loop_script(), "t", str(mark), str(exe), "", "run", "7", "8"], check=True, capture_output=True, timeout=30
+    )
+    got = stops.read(folder)
+    assert sorted(got) == [7, 8]
+    limit = int(detach.limits.value(detach.LIMIT, "count"))
+    assert got[7]["kind"] == stops.RELAUNCH_LIMIT and got[7]["limit"] == limit and got[7]["exit_code"] == 1
+    assert "起動し直しても終わらない" in got[7]["detail"] and got[7]["at"]
+
+
+def test_status_shows_each_kind_and_rerun_clears_it(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """4 つの種類はどれも、Issue の記録が無くても `--status` で種類の値つきで読め、同じ番号で始め直すと消える。"""
+    folder = places.prepare("ndf-run", repo)
+    notes = {
+        1: stops.login_note(repo / "conf"),
+        2: stops.limit_note("2026-12-13T10:00+09:00"),
+        3: stops.input_note("tmux -L ndf-run-main-1 attach -t =ndf-run-main-1"),
+        4: {"kind": stops.RELAUNCH_LIMIT, "limit": 5, "exit_code": 1},
+    }
+    for number, note in notes.items():
+        stops.write(folder, [number], note, f"理由 {number}")
+    items = _status(repo, monkeypatch, capsys)
+    assert [(i["name"], i["stop"]["kind"]) for i in items] == [(f"#{n}", notes[n]["kind"]) for n in notes]
+    assert items[1]["stop"]["resets_at"] == "2026-12-13T10:00+09:00" and items[2]["stop"]["attach"].startswith("tmux -L")
+    detach.start_detached(["3"], [3], repo, folder, {"NDF_RELAY_TMUX": str(repo / "no-tmux")})  # 起動し直すと前の理由を消す
+    assert 3 not in stops.read(folder)
+
+
+def test_usage_limit_failure_is_kept_as_stop_note(repo: Path) -> None:
+    from ndf.domains.run.outside import Failed
+
+    folder = places.prepare("ndf-run", repo)
+    job = flow.Job(9, folder, repo, None, {**flow.first_record(9), "step": "implement"})
+    flow._record_stop(job, Failed("上限", note=stops.limit_note(None)))
+    note = stops.read(folder)[9]
+    assert job.data["status"] == flow.STOPPED and note["kind"] == stops.USAGE_LIMIT
+    assert note["resets_at"] is None and note["detail"] == "上限"
+
+
+@pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux が無い")
+def test_detach_without_login_is_readable_after_tmux_server_closes(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """ログインの無い claude で `--detach` を打つと、tmux のサーバーが閉じた後に番号の理由を種類の値つきで読める（#5875）。"""
+    monkeypatch.setenv("TMUX_TMPDIR", str(tmp_path))
+    monkeypatch.delenv("TMUX", raising=False)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake_claude = bin_dir / detach.claude.CLAUDE
+    fake_claude.write_text("#!/bin/sh\necho '{\"loggedIn\": false}'\n")
+    fake_claude.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "conf"))
+    folder = places.prepare("ndf-run", repo)
+    got = detach.start_detached(["7"], [7], repo, folder, dict(os.environ))
+    assert got.session is not None
+    _wait(lambda: not detach._tmux(os.environ, got.session.name).has(got.session.name), 60)
+
+    [item] = _status(repo, monkeypatch, capsys, "7")
+    assert item["result"] == flow.STOPPED and item["stop"]["kind"] == stops.LOGIN_MISSING
+    assert item["stop"]["config_dir"] == str(tmp_path / "conf")

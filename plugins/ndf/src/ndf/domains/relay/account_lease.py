@@ -28,13 +28,23 @@ def _lease_path(store: Path, name: str, lease: str) -> Path:
     return reg.lease_dir(store, name) / f"{lease}.json"
 
 
-def new_lease(store: Path, name: str, generation: str) -> str:
-    """`starting` の届けを書いて ID を返す。呼ぶ側が登録の排他を持つ。"""
+# 届けの起動の種類（`relay.launch-need` の見込みの量の名前。#5933）。`ndf run` の呼び出しと、直接対話の会話
+CALL, TALK = "call", "talk"
+
+
+def new_lease(store: Path, name: str, generation: str, need: str = TALK) -> str:
+    """`starting` の届けを書いて ID を返す。`need` は起動の種類。呼ぶ側が登録の排他を持つ。"""
     lease = secrets.token_hex(8)
     d = reg.lease_dir(store, name)
     d.mkdir(mode=0o700, parents=True, exist_ok=True)
-    reg.write(d / f"{lease}.json", {"generation": generation, "state": "starting", "owner": _who(os.getpid()), "child": None})
+    row = {"generation": generation, "state": "starting", "owner": _who(os.getpid()), "child": None, "need": need}
+    reg.write(d / f"{lease}.json", row)
     return lease
+
+
+def kinds(store: Path, name: str) -> list[str]:
+    """その名前で同時に動いている起動の種類（生きている届けごとに 1 つ。種類の無い届けは会話）。"""
+    return [row.get("need") if row.get("need") in (CALL, TALK) else TALK for row in reg.alive_leases(store, name)]
 
 
 def drop_lease(store: Path, name: str, lease: Optional[str]) -> None:
@@ -97,7 +107,7 @@ def acquire(store: Path, name: str, config_dir: Path, generation: str) -> str:
                 raise reg.AccountError(f"reregistered: アカウント {name} は起動した後に登録し直された")
             if registered.needs_relogin:  # 認証ファイルを置き換えた直後に止まった登録し直しは、旧世代のままでも別アカウントの認証を持つ
                 raise reg.AccountError(f"needs_relogin: アカウント {name} は登録し直しが要る")
-            return new_lease(store, name, generation)
+            return new_lease(store, name, generation, CALL)
     except reg.AccountLockTimeout as exc:
         raise reg.AccountError(f"lock_timeout: アカウント {name} の排他を取れない") from exc
     except OSError as exc:

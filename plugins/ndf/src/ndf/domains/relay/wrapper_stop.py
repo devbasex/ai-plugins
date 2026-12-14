@@ -309,7 +309,7 @@ class StopSteps:
             rows = inputs.usage.rows if inputs.usage is not None else []
             fallbacks = inputs.fallbacks()
             pick = account_decide.choose(
-                "auth", sec.account, rows, account_decide.Pool(inputs.candidates(), fallbacks, explicit=self._explicit()), self.s.guards
+                "auth", sec.account, rows, account_decide.Pool(inputs.candidates(), fallbacks, explicit=self._explicit()), self.s.need
             )
             if pick.kind != "switch" and sec.rekeyed and sec.account in fallbacks:  # 登録し直した名前は新しい世代の候補に残す
                 return Pick("switch", sec.account, REKEYED_REASON.format(name=sec.account), (str(sec.account),))

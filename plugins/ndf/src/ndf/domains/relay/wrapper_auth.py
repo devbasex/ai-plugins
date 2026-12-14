@@ -97,7 +97,7 @@ class AuthSteps:
                 sec.account,
                 rows,
                 account_decide.Pool(inputs.candidates(), inputs.fallbacks(), explicit=self._explicit()),
-                self.s.guards,
+                self.s.need,
             )
 
         if account_decide.metered(sec.account):  # 従量の接続は外した間の代わりに、この続きで試した接続先として除く

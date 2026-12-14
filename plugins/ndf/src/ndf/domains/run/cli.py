@@ -19,12 +19,18 @@ AI が満たせなかった受け入れ条件を返すと、PR はマージし�
 `--report` は何も進めず、書き込みの排他を取らずに記録から Issue ごとの着手からマージまでの時間・工程ごとの時間・費用・直した回数と、手戻り率（マージした PR のうち原因の PR を書いたものの割合）を集計して出す（端末なら表）。
 `--status` は何も進めず、AI も呼ばず、書き込みの排他も取らずに、記録から Issue ごとの進み具合（状態・今の工程・停止理由・PR・費用・時刻）を出す。流している途中に別のプロセスから打てる（#5864）。
 `--detach` で動かしている Issue には、tmux のサーバー・セッションの名前と、つなぐコマンドを `tmux` に添える。
+止まりの記録（`stops`。ログインが無い・利用上限・端末の入力待ち・起動し直しの上限）のある Issue には、種類の値つきで `stop` に添える。
+Issue の記録が無い（始める前に止まった）Issue も、止まりの記録があれば `stopped` の行で出す（#5875）。
 `--detach` は、打つごとに専用の tmux のサーバーを起動し、その中のシェルの繰り返しで同じ引数の `ndf run` を動かして、すぐに戻る（`detach`）。
+承認の回答（`--approve`・`--reject`）は最初の 1 回だけに付け、起動し直しには付けない（次の承認を人が読まずに通さない。#5876）。
 別のプロセスが進めている Issue（記録が進行中で、進めていたプロセスが動いている）は進めず、止まりとして返す。
+工程を始める Issue にはマシン間のロック（`lock`。git ref `refs/ndf/lock/<番号>`）を掛け、他のマシンが流している Issue は進めず、
+その理由で止まりとして返す。期限の切れたロックは取り直し、push 済みのブランチがあればそこから続ける。done・partial で外し、止まった
+Issue は掛けたままにする（#5926）。
 工程の境目で NDF の導入に新しいバージョンがあれば、新しい工程を始めずに止まり、終了コードの表の `relaunch` で終わる（#5856）。
 結果は `stopped`（`cause.kind` が `relaunch`）で、バージョンと新しい `bin/ndf` を `metrics.relaunch` に返す。`--detach` の繰り返しは
 その `bin/ndf` で同じ引数で起動し直し、外から直接打った `ndf run` では、起動し直すかを呼んだ側が決める。
-`--stop` は、別のプロセスが流している Issue に止める求めを書いてその子の組を止め、流している側が止まりを記録するのを待って返す（`halt`）。
+`--stop` は、別のプロセスが流している Issue に止める求めを書いてその子の組を止め、流している側が止まりを記録するのを待って返す（`stop`・`halt`）。
 止めた Issue の記録は `stopped_by_user` で、同じプロセスのほかの Issue は続く。`--detach` のセッションからは番号を外し、Issue が残らなければ閉じる。
 動いていない番号には何もせず、items の `result` の `not_running` で知らせる。同じ番号でもう一度実行すると、止まった工程から続く。
 """
@@ -34,17 +40,16 @@ from __future__ import annotations
 import argparse
 import importlib
 import os
-import socket
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf import cli
+from ndf import cli, identity
 from ndf.adapters import git, github
 from ndf.contracts import result
 from ndf.core import places
-from ndf.domains.run import children, detach, flow, halt, record, report, retention, steps
+from ndf.domains.run import children, detach, flow, halt, lock, record, report, retention, steps, stop, stops
 from ndf.domains.run.outside import Outside
 from ndf.domains.worktree import sweep
 
@@ -109,12 +114,79 @@ def _run_all(
     for job in (j for j in jobs if j.number in busy):  # 同じ Issue を 2 つのプロセスで進めない
         job.data = {**job.data, "status": flow.STOPPED, "reason": f"別のプロセス（pid {job.data['pid']}）が進めている"}
     busy |= _stop_previous_children([j for j in jobs if j.number not in busy], folder)
-    for job in (j for j in jobs if j.number not in busy):  # もう一度実行した Issue は、前の --stop の求めを残さない
+    for job in (j for j in jobs if j.number not in busy):  # もう一度実行した Issue は、前の --stop の求めと止まりの記録を残さない
         halt.withdraw_request(folder, job.number)
+    stops.unset(folder, [j.number for j in jobs if j.number not in busy])
+    busy |= _lock_all([j for j in jobs if j.number not in busy and j.data.get("status") != flow.DONE], main, outside)
     pool = ThreadPoolExecutor(max_workers=concurrency or workflow["concurrency"])
-    with children.handling_signals():  # SIGTERM・SIGHUP を受けたら、起動した子を止めてから終わる
-        _advance_all(pool, jobs, busy)
+    try:
+        with children.handling_signals():  # SIGTERM・SIGHUP を受けたら、起動した子を止めてから終わる
+            _advance_all(pool, jobs, busy)
+    finally:
+        _unlock_finished(jobs, outside)
     return jobs
+
+
+def _say(text: str) -> None:
+    print(text, file=sys.stderr, flush=True)
+
+
+def _lock_all(jobs: list[flow.Job], main: Path, outside: Outside) -> set[int]:
+    """工程を始める Issue にマシン間のロックを掛け（`lock`）、他のマシンが流している Issue を止まりにして番号を返す（#5926）。
+
+    期限の切れたロックは取り直し、取り直したことを Issue の本文に書く。保存先に届かなければ、ロックを掛けずに進めて知らせる。"""
+    refused: set[int] = set()
+    try:
+        repo_git = git.Git(main)
+        remote = repo_git.remote()
+    except git.GitError as exc:
+        _say(f"ロックの保存先が分からないので、ロックを掛けずに進める: {exc}")
+        return refused
+    who = lock.machine()
+    for job in jobs:
+        try:
+            got = lock.take_lock(repo_git, remote, job.number, who)
+        except (lock.LockError, git.GitError) as exc:
+            job.say(f"ロックを掛けられないので、ロックを掛けずに進める: {exc}")
+            continue
+        if got.lock is None:
+            holder = got.holder
+            reason = f"他のマシン {holder.machine} が流している（ロックの期限 {holder.expires}）" if holder else "他のマシンが流している"
+            job.data = {**job.data, "status": flow.STOPPED, "reason": reason}
+            job.say(f"止まった: {reason}")
+            refused.add(job.number)
+            continue
+        job.held = lock.Held(repo_git, remote, got.lock)
+        _best_effort(job, "ラベルを付けられない", lambda n=job.number: outside.mark_running(n, who, True))
+        if got.took_over is not None:
+            old = got.took_over
+            job.data = {**job.data, "took_over": {"machine": old.machine, "at": old.at, "expires": old.expires}}
+            job.say(f"期限の切れた {old.machine} のロックを取り直した")
+            _best_effort(
+                job, "取り直したことを本文に書けない", lambda n=job.number, o=old: outside.append_to_issue(n, lock.took_over_text(o, who))
+            )
+    return refused
+
+
+def _unlock_finished(jobs: list[flow.Job], outside: Outside) -> None:
+    """終わった（done・partial）Issue のロックを外す。止まった Issue は掛けたままにする（同じマシンで続ける）。"""
+    for job in jobs:
+        held = job.held
+        if held is None or job.data.get("status") != flow.DONE:
+            continue
+        try:
+            lock.unlock(held.g, held.remote, held.lock)
+        except git.GitError as exc:
+            job.say(f"ロックを外せない（期限で外れる）: {exc}")
+        job.held = None
+        _best_effort(job, "ラベルを外せない", lambda n=job.number, m=held.lock.machine: outside.mark_running(n, m, False))
+
+
+def _best_effort(job: flow.Job, what: str, call: Any) -> None:
+    try:
+        call()
+    except Exception as exc:  # noqa: BLE001 外部コマンド: 補助のラベル・本文の追記の失敗では止めない
+        job.say(f"{what}: {exc}")
 
 
 def _advance_all(pool: ThreadPoolExecutor, jobs: list[flow.Job], busy: set[int]) -> None:
@@ -202,7 +274,7 @@ def _report(numbers: list[int], main: Path) -> int:
 
 def _progress(numbers: list[int], main: Path) -> int:
     folder = places.resolve("ndf-run", main)
-    items = report.progress_rows(folder, numbers)
+    items = report.progress_rows(folder, numbers, stops.read(folder, numbers))
     attached = {n: s for s in detach.sessions(folder, os.environ) for n in s.issues}
     for item in items:
         if int(item["name"][1:]) in attached:  # --detach で動かしている。人が tmux につないで画面を見る・入力に回答する
@@ -213,57 +285,14 @@ def _progress(numbers: list[int], main: Path) -> int:
 
 
 def _stop_issues(numbers: list[int], main: Path) -> int:
-    """別のプロセスが流している Issue を止める。動いていない番号には何もせず、結果の items で知らせる。"""
-    folder = places.resolve("ndf-run", main)
-    found = {d["issue"]: d for d in report.issue_records(folder, numbers)}
-    items: list[dict[str, Any]] = []
-    asked: list[int] = []
-    emptied: set[str] = set()
-    for number in dict.fromkeys(numbers):
-        data = found.get(number)
-        left = detach.drop_issue(folder, os.environ, number)  # 起動し直しで進め直さない
-        emptied |= {s.name for s in left if not s.issues}
-        if data is None or not report.busy_elsewhere(data):
-            items.append(halt.stop_item(number, halt.NOT_RUNNING, f"動いていない（状態: {halt.state_of(data)}）ので何もしていない"))
-        elif data.get("host") != socket.gethostname():
-            items.append(halt.stop_item(number, halt.REFUSED, f"別のホスト {data.get('host')} で動いていて、ここからは止められない"))
-        else:
-            halt.request(folder, number)
-            asked.append(number)
-    until = halt.wait_end()
-    for number in asked:
-        items.append(_await_halt(folder, number, until))
-    notes = [
-        f"tmux のセッション {name} を閉じられなかった"
-        for name in sorted(emptied)
-        if not detach.close_emptied(folder, os.environ, name, until)
-    ]
+    """別のプロセスが流している Issue を止める（`stop`）。動いていない番号には何もせず、結果の items で知らせる。"""
+    items, notes = stop.stop_issues(places.resolve("ndf-run", main), numbers, os.environ)
     done = sum(1 for i in items if i["result"] == halt.USER_STOP)
     summary = f"{len(items)} 件のうち {done} 件を止めた"
     metrics = {"issues": len(items), halt.USER_STOP: done}
     if any(i["result"] == halt.REFUSED for i in items):
         return result.emit(result.stopped(TOOL, "precondition", summary, items=items, metrics=metrics, warnings=notes))
     return result.emit(result.result(TOOL, result.OK, summary, items=items, metrics=metrics, warnings=notes))
-
-
-def _await_halt(folder: Path, number: int, until: float) -> dict[str, Any]:
-    """Issue `number` の子の組を止めながら、流している側が止まりを記録するのを `until` まで待ち、結果の items の 1 件を返す。"""
-    pids: list[int] = []
-
-    def settled() -> bool:
-        pids.extend(children.stop_recorded(folder, number))  # 求めを読む前に起動された子も止める
-        [data] = report.issue_records(folder, [number])
-        return not report.busy_elsewhere(data)
-
-    if not halt.wait_until(settled, until):
-        return halt.stop_item(
-            number, halt.REQUESTED, "止める求めを書いたが、待ちの上限までに止まりを確かめられない。次の工程の境目で止まる", pids
-        )
-    [data] = report.issue_records(folder, [number])
-    if data.get("status") == halt.USER_STOP:
-        return halt.stop_item(number, halt.USER_STOP, halt.REASON, pids)
-    halt.withdraw_request(folder, number)
-    return halt.stop_item(number, halt.NOT_RUNNING, f"止める前に終わった（状態: {halt.state_of(data)}）", pids)
 
 
 def _detach(argv: list[str], numbers: list[int], main: Path) -> int:
@@ -303,16 +332,21 @@ def _inside_detached(args: argparse.Namespace) -> Optional[int]:
     if args.issues and not listed:
         return result.emit(result.stopped(TOOL, "incomplete", "--stop で止めた Issue だけが残り、進める Issue が無い"))
     args.issues = listed
-    return _login_stop(args.account)
+    return _login_stop(args.issues, args.account)
 
 
-def _login_stop(wanted: Optional[str]) -> Optional[int]:
+def _login_stop(numbers: list[int], wanted: Optional[str]) -> Optional[int]:
     """tmux の中の claude が、AI の起動で使うつもりのアカウント（`--account` の `wanted` か登録簿から選んだもの。登録簿が無ければ
-    起動したときの環境）でログインしていなければ、どの Issue も始めずに止まる。していれば None。"""
+    起動したときの環境）でログインしていなければ、どの Issue も始めずに止まる。していれば None。
+
+    Issue の記録はまだ無く tmux のサーバーも閉じるので、理由は Issue ごとの止まりの記録に残し、`--status` で読めるようにする（#5875）。"""
     problem = detach.account_login_problem(os.environ, Path.cwd(), wanted)
     if problem is None:
         return None
-    return result.emit(result.stopped(TOOL, "precondition", f"どの Issue も始めずに止まった: {problem}"))
+    detail = f"どの Issue も始めずに止まった: {problem}"
+    folder = places.prepare("ndf-run", places.main_dir(Path.cwd()))
+    stops.write(folder, numbers, stops.login_note(identity.claude_config_root(os.environ)), detail)
+    return result.emit(result.stopped(TOOL, "precondition", detail))
 
 
 def main(argv: list[str]) -> int:

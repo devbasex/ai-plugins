@@ -133,7 +133,7 @@ LOG_LEVEL = "WARNING"
 FORMAT = 1
 # 耐久ワークフローの関数（`@durable.workflow` を付けた src の関数）のソースの sha256。
 # 関数を変えたら、FORMAT を上げるか、呼び出しの順が変わらないと判断してこの値だけを書き直す
-FORMAT_SOURCE_HASH = "47b25eddf69971ccfdb5084618c1b34fc3015e98be51849abff0c991577fb397"
+FORMAT_SOURCE_HASH = "14eeda2250d73e782dee7f0e315cf55f2f1ccd0ab4754c7dcc04dc03cf12d108"
 # チェックアウトの保存先の `format.json` の番号（docs/specifications/ndf-rebuild.md の決定 85）
 STORE_FORMAT = 2
 # キーの名前の接頭辞。名前の形を決めるだけで、URL の片付けの絞り込みには使わない（絞るのは実行の一覧）

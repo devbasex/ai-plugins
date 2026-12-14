@@ -7,8 +7,12 @@
   抜けてセッションとサーバーを閉じる。起動し直しの回数は `run.detach` の `count` まで。
   表の `relaunch` で終われば、`ndf run` が導入の記録から探してマーカーの隣（`<マーカー>.next`）へ書いた新しいバージョンの `bin/ndf` で、
   回数に数えずに同じ引数で起動し直す（#5856）。新しい `bin/ndf` が書かれていなければ異常として数える
+- 承認の回答（`--approve`・`--reject`）は最初の 1 回だけに付け、起動し直し（バージョンの更新でも）には付けない（#5876）。
+  付けたままだと、回答を使った後に落ちたとき、人が読んでいない次の承認を通してしまう。回答を記録へ書いた後に落ちたなら、
+  承認の工程が記録の回答を 1 回だけ使う（工程が違えば使わない）。書く前に落ちたなら、起動し直しは承認待ちで止まる
 - `--detached` の `ndf run` は、Issue を始める前に `claude auth status` で、ログインと設定のディレクトリが使うつもりのものかを確かめる。
-  アカウントの登録簿があれば、AI の起動で使うつもりのアカウント（`--account` か登録簿から選んだもの）の環境で確かめる（#5903）
+  アカウントの登録簿があれば、AI の起動で使うつもりのアカウント（`--account` か登録簿から選んだもの）の環境で確かめる（#5903）。
+  違えば、見ている設定のディレクトリを添えた止まりの記録を Issue ごとに書く
 - 起動したセッションは、記録の保存先の `detached-runs/<名前>.json` に Issue の番号と一緒に残し、`ndf run --status` がつなぐコマンドを添える。
   繰り返しを抜けたら消す。サーバーが無ければ（kill された）読まない
 - tmux は必須。無ければ起動せず、理由と入れ方を返す
@@ -32,7 +36,7 @@ from ndf.core.plan.files import write_json
 from ndf.domains.relay import session_env
 from ndf.domains.relay.tmux import Tmux
 from ndf.domains.relay import account_registry as reg
-from ndf.domains.run import account, halt
+from ndf.domains.run import account, halt, stops
 
 LIMIT = "run.detach"
 PREFIX = "ndf-run-"
@@ -44,18 +48,28 @@ INSTALL = (
 )
 # 新しいバージョンの `bin/ndf` を書くファイルの、マーカーのパスへ足す後ろ
 NEXT = ".next"
-# tmux のセッションの中で回す繰り返し。$1 は抜けたら消すマーカーのファイル、$2 は打つ ndf、残りはその引数
-LOOP = """f=$1; ndf=$2; shift 2
+# tmux のセッションの中で回す繰り返し。$1 は抜けたら消すマーカーのファイル、$2 は打つ ndf、$3 は最初の 1 回だけに付ける
+# 承認の回答（無ければ空）、残りは ndf の引数。
+# 起動し直しの上限で諦めたら、マーカーに残る Issue ごとに止まりの記録（`stops`）を記録の保存先（マーカーの 1 つ上）の `stops/` へ書く
+LOOP = """f=$1; ndf=$2; a=$3; shift 3
 n=0
 while :; do
   rm -f "$f{next}"
-  "$ndf" "$@"; rc=$?
+  if [ -n "$a" ]; then "$ndf" "$@" "$a"; rc=$?; a=; else "$ndf" "$@"; rc=$?; fi
   case " {final} " in *" $rc "*) break ;; esac
   if [ "$rc" -eq {relaunch} ] && [ -s "$f{next}" ]; then
     ndf=$(cat "$f{next}"); echo "ndf run が新しいバージョンのために終わった。$ndf で起動し直す" >&2; continue
   fi
   n=$((n+1))
-  if [ "$n" -gt {limit} ]; then echo "ndf run が終了コード $rc で終わった。{limit} 回起動し直しても終わらないので止める" >&2; break; fi
+  if [ "$n" -gt {limit} ]; then
+    why="ndf run が終了コード $rc で終わった。{limit} 回起動し直しても終わらないので止める"; echo "$why" >&2
+    s="${{f%/*}}/../{stops}"; at=$(date -u +%Y-%m-%dT%H:%M:%S+00:00)
+    for i in $(tr -c '0-9' ' ' < "$f"); do
+      mkdir -p "$s" && printf '{{"issue": %s, "kind": "{kind}", "limit": {limit}, "exit_code": %s, "detail": "%s", "at": "%s"}}\n' \
+        "$i" "$rc" "$why" "$at" > "$s/$i.json"
+    done
+    break
+  fi
   echo "ndf run が終了コード $rc で終わった。同じ引数で起動し直す（$n/{limit} 回目）" >&2
 done
 rm -f "$f" "$f{next}"
@@ -81,7 +95,9 @@ def loop_script() -> str:
     again = {exit_codes.code_of("failed"), exit_codes.code_of("relaunch")}
     final = " ".join(str(r["code"]) for r in facts.rows(exit_codes.TABLE) if r["code"] not in again)
     count = int(limits.value(LIMIT, "count"))
-    return LOOP.format(final=final, relaunch=exit_codes.code_of("relaunch"), limit=count, next=NEXT)
+    return LOOP.format(
+        final=final, relaunch=exit_codes.code_of("relaunch"), limit=count, next=NEXT, stops=stops.FOLDER, kind=stops.RELAUNCH_LIMIT
+    )
 
 
 def hand_over_entry(mark: Path, entry: str) -> None:
@@ -171,22 +187,43 @@ def tmux_missing(environ: Mapping[str, str]) -> Optional[str]:
     return None if shutil.which(exe) is not None else f"tmux が見つからない（{exe}）。{INSTALL}"
 
 
+def split_answer(argv: Sequence[str]) -> tuple[list[str], str]:
+    """`argv` を、承認の回答（`--approve`・`--reject <理由>`。略した形・`=` の形を含む）を除いた引数と、
+    最初の 1 回だけに付ける 1 語の回答（`--approve`・`--reject=<理由>`。無ければ空）に分ける（#5876）。
+
+    argparse が受けた後の引数なので、`--ap` 以上なら `--approve`、`--rej` 以上なら `--reject` の略（`--a`・`--re` は他と紛れて通らない）。"""
+    rest: list[str] = []
+    answer = ""
+    tokens = iter(argv)
+    for token in tokens:
+        name, eq, value = token.partition("=")
+        if len(name) >= len("--ap") and "--approve".startswith(name):
+            answer = "--approve"
+        elif len(name) >= len("--rej") and "--reject".startswith(name):
+            answer = f"--reject={value if eq else next(tokens, '')}"
+        else:
+            rest.append(token)
+    return rest, answer
+
+
 def start_detached(
     argv: Sequence[str], issues: Sequence[int], main: Path, folder: Path, environ: Mapping[str, str], sub: str = "run"
 ) -> Launched:
     """`argv`（`--detach` を除いた `ndf <sub>` の引数）を、新しく起動した専用の tmux のサーバーの中の繰り返しで動かす。
 
-    `sub` は打つサブコマンド（`ndf queue --detach` は `queue`。#5880）。"""
+    `sub` は打つサブコマンド（`ndf queue --detach` は `queue`。#5880）。承認の回答は最初の 1 回だけに付ける（`split_answer`。#5876）。"""
     busy = [s for s in sessions(folder, environ) if set(s.issues) & set(issues)]
     if busy:
         names = ", ".join(f"{s.name}（{s.attach}）" for s in busy)
         return Launched(f"同じ Issue を進めているセッションがある: {names}")
+    stops.unset(folder, issues)  # 前の回の止まりの記録を、新しく起動した回の理由と取り違えない
     name = _unused_server(main, environ)
     mark = folder / FOLDER / f"{name}.json"
     mark.parent.mkdir(parents=True, exist_ok=True)
     mark.write_text(json.dumps({"issues": list(issues)}), encoding="utf-8")
     ndf = identity.entrypoint(identity.load().root)
-    command = ["sh", "-c", loop_script(), name, str(mark), str(ndf), sub, *argv, "--detached", str(mark)]
+    rest, answer = split_answer(argv)
+    command = ["sh", "-c", loop_script(), name, str(mark), str(ndf), answer, sub, *rest, "--detached", str(mark)]
     started = _tmux(environ, name).start(name, main, command, session_env.tool_env(environ))
     if not started.ok:
         mark.unlink(missing_ok=True)
@@ -205,12 +242,12 @@ def account_login_problem(environ: Mapping[str, str], cwd: Path, wanted: Optiona
 
     登録簿があれば、`wanted`（`--account`）か登録簿から選んだアカウントの環境（`account.pick_account` の値を重ねたもの）で確かめる。
     登録簿が無い・起動できるアカウントが無ければ、AI の起動と同じく起動したときの環境 `environ` で確かめる。"""
-    picked = account.pick_account(environ, cwd, [], wanted, None)
+    picked = account.pick_account(environ, cwd, [], wanted)
     if isinstance(picked, str):
         return picked
     if picked is None:
         problem = login_problem(environ, runner)
-        return f"{NO_ACCOUNT}。{problem}" if problem is not None and reg.names(reg.store_dir(environ)) else problem
+        return f"{NO_ACCOUNT}。{problem}" if problem is not None and reg.names(reg.store_dir(reg.with_shared(environ))) else problem
     env = {**environ, **{k: v for k, v in picked.env.items() if v is not None}}
     for gone in (k for k, v in picked.env.items() if v is None):
         env.pop(gone, None)

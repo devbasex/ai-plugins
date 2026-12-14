@@ -1,6 +1,7 @@
 """見回りの替えと最後の砦（U9。#3604 #3864 の決定 4・8・11、I12・I13・I14）。
 
-- 見回り: 今のアカウントが閾値の外側で替える先があれば、止めてよい時点で子を止めて同じ会話を続ける
+- 見回り: 今が従量の接続で上限でない登録済みアカウントがあれば、止めてよい時点で子を止めて同じ会話を続ける。
+  登録済みアカウントの会話は、使用率が高くても実際に上限に当たるまで替えない（#5933）
 - 止めてよい時点: 静かな時間・回答待ちの質問が無い・会話の記録の最後が終わった応答で、それが最後の入力より後
 - 上限の後: 使用率を取るラッパーは画面の上限の行で今のアカウントを取り直し、取り直した記録が上限のときだけ替える（#4404）。
   替え先を順に試す（次点まで届く）。待つ間も取得の記録を読み直し、解けたアカウントで続ける
@@ -84,31 +85,48 @@ def _envs(spawn):
     return [env.get("NDF_CLAUDE_ACCOUNT") for _, env in spawn.calls]
 
 
-def _guarded(tmp_path, usages, turn=60.0, tool=False, outputs=None, exit_code=None):
-    """work1 で動く子の見回り。`usages` は名前 → (5 時間, 7 日)。`turn` は起動から会話の記録の終わりの応答までの秒（None は記録なし）。"""
+def _guarded(tmp_path, usages, turn=60.0, tool=False, outputs=None, exit_code=None, pin=None):
+    """子の見回り。`pin` が無ければ指定の従量の接続で、あれば指定の登録済みアカウント `pin` で起動する。
+
+    `usages` は名前 → (5 時間, 7 日)。従量の接続で起動するときは、起動の後に登録する（先にあれば登録済みが先に選ばれる）。
+    `turn` は起動から会話の記録の終わりの応答までの秒（None は記録なし）。"""
 
     def prepare(d, state):
-        register(tmp_path, *usages)
-        accounts.use(state, "work1")
+        register(tmp_path, *(usages if pin is not None else ()))
+        if pin is not None:
+            accounts.use(state, pin)
 
-    def on_start(session_id):  # 使用率は work1 で起動した後に取れた（最初の起動は記録の無い並びで指定の work1）
+    def on_start(session_id):  # 使用率は起動した後に取れた
+        if pin is None:
+            register(tmp_path, *usages)
         for n, (five, seven) in usages.items():
             put_usage(tmp_path, n, five, seven)
         if turn is not None:
             put_turn(tmp_path, session_id, time.time() + turn, tool)
 
     first = no_work(Hooked(outputs or [b"working\r\n"], exit_code, on_start))
-    return run_wrapper(tmp_path, [first, FakeChild([], 0)], prepare)
+    environ = {**make_settings(tmp_path).environ, "NDF_SUPERVISE_CLAUDE_FALLBACK": BEDROCK_DECL}
+    environ.update({} if pin is not None else {"NDF_CLAUDE_ACCOUNT": reg.METERED})
+    return run_wrapper(tmp_path, [first, FakeChild([], 0)], prepare, environ=environ)
 
 
 def test_d11_i12_3864_4_guard_switches_at_the_safe_point_and_resumes_the_same_conversation(tmp_path):
-    # 決定 11・I12・受け入れ条件 #3864 の 4（見回り）: 閾値の外側の work1 は、止めてよい時点で work2 へ替えて同じ会話を続ける
+    # 決定 11・I12・受け入れ条件 #3864 の 4（見回り）: 従量の接続は、止めてよい時点で work2 へ替えて同じ会話を続ける
     # （どの使用率で替えるかは test_relay_decide.py の choose のテストが持つ）
-    ended, spawn, w = _guarded(tmp_path, {"work1": (86.0, None), "work2": (10.0, None)})
+    ended, spawn, w = _guarded(tmp_path, {"work2": (10.0, None)})
     (first, _), (second, _) = spawn.calls
-    assert _envs(spawn) == ["work1", "work2"] and ended.cause == ""
-    assert second[:3] == [wrapper.CLAUDE, "--resume", first[2]] and second[-1].startswith(switch_decide.GUARD_RESUME_PROMPT)
-    assert [(r["from"], r["account"], r["reason"]) for r in rows_of(w, "account") if "from" in r][-1] == ("work1", "work2", "guard")
+    assert _envs(spawn) == [reg.METERED, "work2"] and ended.cause == ""
+    assert second[:3] == [wrapper.CLAUDE, "--resume", first[2]] and second[-1].startswith(switch_decide.GUARD_BACK_PROMPT)
+    rows = [(r["from"], r["account"], r["reason"]) for r in rows_of(w, "account") if "from" in r]
+    assert rows[-1] == (reg.METERED, "work2", "guard")
+
+
+def test_5933_a_high_usage_conversation_is_not_switched_by_the_patrol(tmp_path):
+    # #5933 の受け入れ条件 3: 5 時間・7 日が高くても上限に当たっていなければ、見回りで替えずに同じアカウントで終わる
+    outputs = [b"working\r\n"] + [b""] * 8
+    ended, spawn, w = _guarded(tmp_path, {"work1": (99.0, 99.0), "work2": (10.0, None)}, outputs=outputs, exit_code=0, pin="work1")
+    assert _envs(spawn) == ["work1"] and "書かずに終わった" in ended.reason
+    assert switch_decide.GUARD_POINT not in [r["reason"] for r in rows_of(w, "active")]
 
 
 @pytest.mark.parametrize(
@@ -124,8 +142,8 @@ def test_d11_i12_3864_4_guard_switches_at_the_safe_point_and_resumes_the_same_co
 def test_i13_guard_does_not_stop_the_child_outside_the_safe_point(tmp_path, turn, tool, outputs):
     # I13: 止めてよい時点の外では子を止めない。子が自分で終わるまで替えず、替えずに終わる
     outputs = outputs or [b"working\r\n"] + [b""] * 8
-    ended, spawn, w = _guarded(tmp_path, {"work1": (86.0, None), "work2": (10.0, None)}, turn, tool, outputs, 0)
-    assert _envs(spawn) == ["work1"] and "書かずに終わった" in ended.reason
+    ended, spawn, w = _guarded(tmp_path, {"work2": (10.0, None)}, turn, tool, outputs, 0)
+    assert _envs(spawn) == [reg.METERED] and "書かずに終わった" in ended.reason
     if outputs[-1] == b"":
         assert switch_decide.GUARD_POINT in [r["reason"] for r in rows_of(w, "active")]
 
@@ -439,8 +457,8 @@ def test_r1_6_a_target_that_fails_the_last_check_keeps_the_child_and_picks_again
     monkeypatch.setattr(account_dir, "ready", ready)
     monkeypatch.setattr(wrapper.Wrapper, "_recheck_choice", recheck)
     outputs = [b"working\r\n"] + [b""] * 8
-    ended, spawn, w = _guarded(tmp_path, {"work1": (86.0, None), "work2": (10.0, None)}, outputs=outputs, exit_code=0)
-    assert _envs(spawn) == ["work1"] and "書かずに終わった" in ended.reason
+    ended, spawn, w = _guarded(tmp_path, {"work2": (10.0, None)}, outputs=outputs, exit_code=0)
+    assert _envs(spawn) == [reg.METERED] and "書かずに終わった" in ended.reason
     assert [(r["account"], r["reason"]) for r in rows_of(w, "account_recheck")] == [("work2", "lock_timeout")]
 
 
