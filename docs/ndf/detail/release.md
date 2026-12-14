@@ -45,7 +45,10 @@ sequenceDiagram
     G->>CD: 本番ブランチへの push
     CD->>CD: 入ったコミットのバージョンを読む
     CD->>G: 足りないタグと GitHub Release を作る
+    N->>G: 本番ブランチと開発のブランチが別なら、本番ブランチを開発のブランチへ戻す
 ```
+
+戻す理由と、`ndf run --release` での戻し方は [自動開発](run.md#本番ブランチを開発のブランチへ戻す) にある。
 
 ## モジュールの構成
 
@@ -67,7 +70,7 @@ sequenceDiagram
 
 ### バージョンの保存先
 
-バージョンをどこに持つかは `.ndf/project.json` の `branch_strategy.release.version_store` で決まり、`version_store.load` がアダプターを選ぶ。種類は `plugin`（マーケットプレイスの各プラグインの定義）・`json`・`pubspec`・`tag`（ファイルに持たずタグから読む）・`none` である。ほかのモジュールは種類の名前で分岐せず、アダプターの口だけを呼ぶ。言語やパッケージの形が増えても、アダプターを 1 つ足せば済むようにするためである。
+バージョンをどこに持つかは `.ndf/project.json` の `branch_strategy.release.version_store` で決まり、`version_store.load` がアダプターを選ぶ。種類は `plugin`（マーケットプレイスの各プラグインの定義）・`json`・`pubspec`・`tag`（ファイルに持たずタグから読む）・`none` である。ほかのモジュールは種類の名前で分岐せず、アダプターの口だけを呼ぶ。言語やパッケージの形が増えても、アダプターを 1 つ足せば済むようにするためである。`none` は番号を残さないので、`ndf run --release` は版上げのコミットの題から数える（[バージョンを持たない設定の番号](run.md#バージョンを持たない設定の番号)）。
 
 ### 設定の手順と PR を入れて組むとき
 

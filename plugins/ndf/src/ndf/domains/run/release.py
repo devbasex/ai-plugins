@@ -9,6 +9,10 @@
 3. 今のバージョンの Release の後に入った PR が無い → 何も作らず、今のバージョンの結果を返す
 4. ほか → 作業場所を作り、バージョンを書くところから
 
+本番ブランチと開発のブランチが別のリリース方式（`merge_base_branch` など。`route_of` の `sync`）では、出した後に本番ブランチを
+開発のブランチへ戻す PR をマージする（`_sync_back`。#6008）。戻さないと次も同じバージョンを作ろうとするためである。戻す前に
+止まった実行の続きは、次の実行が始めに戻す。バージョンを持たない設定は、本番ブランチに入った版上げのコミットの題から数える。
+
 出した後に、前のバージョンから今のバージョンまでの負債を測り、決めた量を超えたらリファクタリングの Issue を 1 件起票する（`debt`。#5800）。
 
 運用中のフェーズで、版上げの PR が開発のブランチから本番ブランチへ入る設定（`merge_base_branch`）では、CI の後・マージの前に
@@ -84,8 +88,10 @@ def release(level: str, repo: Path, runs: Sequence[Mapping[str, Any]] = (), appr
     `runs` は `ndf run` の記録の集計（`report.rows`）。入った Issue の時間と費用の中央値を PR の本文に載せる。
     `approve` は利用者の承認の回答。承認を待つ設定で、待っていた PR と先頭が今と同じときだけ承認として記録する。"""
     run = _start_run(repo)
+    if _sync_back(run):
+        run = _start_run(repo)  # 前の実行が戻さずに止まった版上げを、起点の先頭に含める
     store = run.store(run.git.workdir())
-    current = store.read(run.git, run.tip, run.unit) or version_store.INITIAL
+    current = _current_version(run, store)
     version, pull = current, _pull(run, current)
     released = _release_url(run, current)
     if pull is None or not pull.merged or released is not None:
@@ -101,7 +107,9 @@ def release(level: str, repo: Path, runs: Sequence[Mapping[str, Any]] = (), appr
         _hold_for_approval(run, repo, pull, approve)
         pull = _land_pull(run, pull)
     released = _await_release(run, version, pull)
-    return {**_released_row(run, version, pull, released), "debt": _check_debt(run, version, pull)}
+    row = {**_released_row(run, version, pull, released), "debt": _check_debt(run, version, pull)}
+    _sync_back(run)
+    return row
 
 
 def _start_run(repo: Path) -> _Run:
@@ -120,6 +128,14 @@ def _start_run(repo: Path) -> _Run:
     units = version_store.load(main_dir, strategy, hub.repo).units_at(repo_git, tip)
     unit = next((u for u in units if u.name == strategy.release_plugin), units[0])
     return _Run(repo_git, hub, remote, tip, route.source, route.target, strategy, unit)
+
+
+def _current_version(run: _Run, store: version_store.VersionStore) -> str:
+    """今のバージョン。バージョンを持たない設定では、本番ブランチに入った版上げのコミットの題のうち最も大きいもの。"""
+    if run.strategy.has_version_number:
+        return store.read(run.git, run.tip, run.unit) or version_store.INITIAL
+    subjects = gather.subjects(run.git, f"{run.remote}/{run.target}")
+    return version_decide.highest(v for v in map(included_decide.released_version, subjects) if v is not None) or version_store.INITIAL
 
 
 def _released_row(run: _Run, version: str, pull: Optional[github.Pull], released: str) -> dict:
@@ -230,9 +246,9 @@ def _await_ci(run: _Run, pull: github.Pull) -> None:
         raise ReleaseError(f"#{pull.number} の CI が通らない（{reading.verdict}）: {', '.join(names)}")
 
 
-def _land_pull(run: _Run, pull: github.Pull) -> github.Pull:
-    """マージを送り、マージキューがあれば入るまで待って、マージ済みの PR を返す。"""
-    outcome = run.hub.merge(pull.number, expect_head=pull.head_sha)
+def _land_pull(run: _Run, pull: github.Pull, method: Optional[str] = None) -> github.Pull:
+    """マージを送り、マージキューがあれば入るまで待って、マージ済みの PR を返す。`method` を省けば許された方式から選ぶ。"""
+    outcome = run.hub.merge(pull.number, expect_head=pull.head_sha, method=method)
     if not outcome.merged and outcome.kind != github_merge.MERGE_QUEUE_PENDING:
         raise ReleaseError(f"#{pull.number} をマージできない: {outcome.detail}")
 
@@ -244,6 +260,52 @@ def _land_pull(run: _Run, pull: github.Pull) -> github.Pull:
         return now if now.merged else None
 
     return _wait_until_made(landed, limits.seconds("test-run.ci-wait"), f"#{pull.number} のマージ")
+
+
+def _sync_back(run: _Run) -> bool:
+    """本番ブランチを開発のブランチへ戻す PR をマージする。戻したら真、戻す必要が無ければ偽。
+
+    方式は merge commit にする（squash・rebase では祖先の関係が切れ、次の版上げの PR が衝突する）。マージキューがあればその方式に従う。"""
+    base = run.strategy.base
+    if not branch_strategy.route_of(run.strategy).sync or base == run.target:
+        return False
+    for name in (run.target, base):
+        gather.fetch(run.git, run.remote, name)
+    if run.git.is_ancestor(f"{run.remote}/{run.target}", f"{run.remote}/{base}"):
+        return False
+    pull = _sync_pull(run, base)
+    try:
+        try:
+            _await_ci(run, pull)
+            _land_pull(run, pull, github.MERGE_COMMIT)
+        except ReleaseError:
+            # 並んだ別の実行が先にマージしたか、本番ブランチが進んで PR の先頭が動いたときだけ、1 度だけ続ける
+            now = run.hub.pull(pull.number)
+            if now.base_ref != base or (not now.merged and now.head_sha == pull.head_sha):
+                raise
+            if not now.merged:
+                _await_ci(run, now)
+                _land_pull(run, now, github.MERGE_COMMIT)
+    except ReleaseError as exc:
+        where = pull_url(run.hub.repo, pull.number)
+        raise ReleaseError(f"{run.target} を {base} へ戻せない（{where}。直して同じコマンドを実行し直すと続きから進む）: {exc}") from exc
+    return True
+
+
+def _sync_pull(run: _Run, base: str) -> github.Pull:
+    """本番ブランチを `base` へ戻す開いた PR。無ければ作り、並んだ別の実行が先に作っていればそれを使う。"""
+    found = run.hub.open_pulls_of_head(run.target, 1, base)
+    if found:
+        return found[0]
+    title = included_decide.SYNC_TITLE.format(production=run.target, base=base)
+    asked = {"title": title, "head": run.target, "base": base, "body": ""}
+    try:
+        return run.hub.pull(int(run.hub.rest("POST", f"/repos/{run.hub.repo}/pulls", asked)["number"]))
+    except github.GitHubError as exc:
+        found = run.hub.open_pulls_of_head(run.target, 1, base) if exc.status == HTTPStatus.UNPROCESSABLE_ENTITY else []
+        if not found:
+            raise
+        return found[0]
 
 
 def _await_release(run: _Run, version: str, pull: github.Pull) -> str:
