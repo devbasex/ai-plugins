@@ -16,6 +16,8 @@
 - 人へ知らせるときは `ndf notify` と同じ Slack の口（`notify.slack_settings`・`notify.slack_call`）で 1 回送る。設定は
   環境変数とメインディレクトリから上の `.env` から読み、無ければ送らない（#5896）
 - 認証（gh・`claude auth status`・クラウド）は周ごとに確かめ、切れた種類と理由を返す（`auth`。#5895）
+- 止まりが NDF の不具合なら NDF のリポジトリ（公開）へ起票し、同じ題があれば追記する。環境の値を外し、起票元のリポジトリを本文の先頭と
+  ラベルに残し、止まった Issue の blocked by に足す（`report_ndf`。#5897）。材料には起票元のラベルのある Issue（`foreign`）を載せる
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import time
@@ -31,8 +34,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf import child_command, contracts
-from ndf.adapters import ci, git, github, notify
+from ndf import child_command, contracts, identity
+from ndf.adapters import ci, git, github, notify, publish
 from ndf.contracts import limits
 from ndf.core import branch_strategy, places
 from ndf.domains.queue import trigger
@@ -54,6 +57,14 @@ BODY = 300
 RELEASE = 0
 # 残りの確かめが済んだことを人か AI が書く、Issue の本文の見出し `## 進行` の中身（#5906）
 _PROGRESS = re.compile(rf"^{re.escape(records.ISSUE_SECTION)}[ \t]*\n(.*?)(?=^## |\Z)", re.MULTILINE | re.DOTALL)
+# NDF 自身の不具合を起票するリポジトリ（公開。#5897）
+NDF_REPO = "devbasex/ai-plugins"
+# 起票元のラベルの接頭辞。後ろに起票したリポジトリ（owner/name）を付ける
+FROM_LABEL = f"{identity.FIXED_WORDS['workflow_namespace']}: from "
+# GitHub のラベルの名前の長さの上限の字数
+LABEL_MAX = 50
+# 起票の本文で、利用先のメインディレクトリのパスに置き換える文
+MAIN_TEXT = "（利用先のリポジトリ）"
 
 
 def _search_time(at: str) -> str:
@@ -91,6 +102,21 @@ def open_blockers(issue: Mapping[str, Any]) -> int:
 def unmet_text(row: Mapping[str, Any]) -> str:
     """`partial` の記録に残った、満たしていない受け入れ条件を 1 つの文にする。"""
     return " / ".join(row["unmet"])
+
+
+def from_label(repo: str) -> str:
+    """起票元のラベル（`ndf: from <リポジトリ>`）。"""
+    return f"{FROM_LABEL}{repo}"[:LABEL_MAX]
+
+
+def filed_from(labels: Sequence[str]) -> Optional[str]:
+    """起票元のラベルから、起票したリポジトリ。ラベルが無ければ None。"""
+    return next((label[len(FROM_LABEL) :] for label in labels if label.startswith(FROM_LABEL)), None)
+
+
+def ndf_bug_body(repo: str, source: int, text: str) -> str:
+    """NDF の不具合の Issue の本文。起票元を先頭（材料に載る `BODY` 字の中）に置く。"""
+    return f"起票元: {repo}（{repo}#{source} がこの不具合で止まった。直すまで blocked by で待たせる）\n\n{text}\n"
 
 
 def repo_rules(project: Mapping[str, Any], base: str) -> dict[str, Any]:
@@ -291,13 +317,12 @@ class World:
         for note in notes:
             print(note, file=sys.stderr, flush=True)
 
-    def materials(self, main: str, entry: Mapping[str, Any], looked: Mapping[str, Any], wishes: Sequence[Any]) -> dict[str, Any]:
-        """判断の材料。Issue ごとに最後の `ndf run` の結果（`partial` なら満たしていない受け入れ条件）と本文の `## 進行` を添え、
-        `partial` で終わった開いている Issue を `verifying`（確かめ待ち。`## 進行` があれば確かめが済んだ）に並べる（#5906）。"""
-        hub = self._hub(main)
+    def _open_issues(self, main: str, hub: github.GitHub) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+        """開いている Issue の材料・確かめ待ち（`verifying`）・ほかのリポジトリが起票した Issue（`foreign`）。"""
         rows = {int(r["name"][1:]): r for r in report.progress_rows(self._run_folder(main))}
         issues: list[dict[str, Any]] = []
         verifying: list[dict[str, Any]] = []
+        foreign: list[dict[str, Any]] = []
         for i in hub.pages(f"/repos/{hub.repo}/issues", {"state": "open", "per_page": 100}):
             if i["html_url"].rsplit("/", 2)[-2] != "issues":  # 一覧は PR も返す
                 continue
@@ -310,12 +335,21 @@ class World:
                 "progress": progress_of(i["body"]),
                 "blocked_by": open_blockers(i),
             }
+            if (filer := filed_from(labels)) is not None:  # ほかのリポジトリが NDF の不具合として起票した Issue（#5897）
+                foreign.append({"issue": i["number"], "from": filer, "at": i["created_at"]})
             row = rows.get(i["number"])
             if row is not None:
                 item["run"] = {"result": row["result"], "pr": row["pr"], **({"unmet": row["unmet"]} if "unmet" in row else {})}
                 if row["result"] == flow.PARTIAL:
                     verifying.append({"issue": i["number"], "reason": unmet_text(row), "progress": item["progress"]})
             issues.append(item)
+        return issues, verifying, foreign
+
+    def materials(self, main: str, entry: Mapping[str, Any], looked: Mapping[str, Any], wishes: Sequence[Any]) -> dict[str, Any]:
+        """判断の材料。Issue ごとに最後の `ndf run` の結果（`partial` なら満たしていない受け入れ条件）と本文の `## 進行` を添え、
+        `partial` で終わった開いている Issue を `verifying`（確かめ待ち。`## 進行` があれば確かめが済んだ）に並べる（#5906）。"""
+        hub = self._hub(main)
+        issues, verifying, foreign = self._open_issues(main, hub)
         merged: list[dict[str, Any]] = []
         if entry["last"] is not None:
             _git, base, _tip = self._base(main)
@@ -348,6 +382,7 @@ class World:
             "merged_pulls": merged,
             "runs": runs,
             "verifying": verifying,
+            "foreign": foreign,
         }
 
     def judge(self, main: str, materials: Mapping[str, Any]) -> tuple[dict[str, Any], float]:
@@ -371,6 +406,49 @@ class World:
 
     def append(self, main: str, number: int, text: str) -> None:
         self._add_to_body(main, number, f"## ndf queue の追記\n\n{text}")
+
+    def _ndf_hub(self) -> github.GitHub:
+        return github.GitHub(NDF_REPO, github.client())
+
+    def _same_bug(self, hub: github.GitHub, title: str) -> Optional[dict[str, Any]]:
+        """NDF のリポジトリの開いた Issue のうち、題が同じもの（同じ形の不具合）。無ければ None。"""
+        words = title.replace('"', " ")
+        query = f'repo:{hub.repo} is:issue is:open in:title "{words}"'
+        found = hub.rest("GET", "/search/issues", params={"q": query, "per_page": 100})["items"]
+        return next((i for i in found if i["title"] == title), None)
+
+    def _guarded(self, hub: github.GitHub, main: str, *texts: str) -> list[str]:
+        """公開のリポジトリへ書く文から、利用先の環境の値（メインディレクトリ・ホーム・メール・手元のアカウントとホスト名・
+        秘密の環境変数の値・公開でないリポジトリへの参照）を落とす（`publish.Publisher.guarded`）。"""
+        writer = publish.Publisher(hub, accounts=publish.local_accounts() | {socket.gethostname()})
+        safe, _dropped = writer.guarded(*(t.replace(main, MAIN_TEXT) for t in texts), assume_public=True)
+        return safe
+
+    def report_ndf(self, main: str, source: int, title: str, text: str) -> int:
+        """止まりが NDF の不具合なら、NDF のリポジトリ（公開）へ起票し、番号を返す。同じ題の開いた Issue があれば本文に追記する。
+
+        題と本文から利用先の環境の値を落とし（`_guarded`）、起票元のリポジトリを本文の先頭とラベル（`from_label`）に残す。
+        止まった利用先の Issue `source` の blocked by に起票した Issue を足し、直しが閉じるまで流さない（#5897）。"""
+        source_hub = self._hub(main)
+        repo = source_hub.repo
+        hub = self._ndf_hub()
+        safe_title, safe_text = self._guarded(hub, main, title, text)
+        body = ndf_bug_body(repo, source, safe_text)
+        found = self._same_bug(hub, safe_title)
+        if found is None:
+            found = hub.rest("POST", f"/repos/{hub.repo}/issues", {"title": safe_title, "body": body, "labels": [from_label(repo)]})
+        else:
+            number = int(found["number"])
+            now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            hub.rest(
+                "PATCH", f"/repos/{hub.repo}/issues/{number}", {"body": f"{hub.issue_body(number).body}\n\n## 再発（{now}）\n\n{body}"}
+            )
+            hub.rest("POST", f"/repos/{hub.repo}/issues/{number}/labels", {"labels": [from_label(repo)]})
+        try:
+            source_hub.rest("POST", f"/repos/{repo}/issues/{int(source)}/dependencies/blocked_by", {"issue_id": int(found["id"])})
+        except github.GitHubError as exc:  # 依存が足せなくても起票は残す。止まった Issue はこの判断では待ち行列へ戻さない
+            print(f"#{source} の blocked by に {hub.repo}#{found['number']} を足せない: {exc}", file=sys.stderr, flush=True)
+        return int(found["number"])
 
     def _start(self, main: str, key: int, *args: str) -> None:
         # AI のアカウントは ndf run が起動するたびに登録簿から選ぶ（#5857）

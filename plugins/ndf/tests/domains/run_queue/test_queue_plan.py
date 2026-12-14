@@ -45,6 +45,7 @@ def answer(**over: Any) -> dict[str, Any]:
         "blocked_by": [],
         "release": None,
         "release_answered": False,
+        "ndf_bugs": [],
         "evidence": "値",
         **over,
     }
@@ -565,6 +566,92 @@ def test_回っている周へ足したリポジトリは判断して流し_外�
     resting.join(60)
     assert list(done[0]["repos"]) == [MAIN]
     assert ("launch", 12) not in world.calls
+
+
+FAC, NDF = "/repo/fac", "/repo/ai"
+NAMES = {FAC: "o/fac", NDF: "devbasex/ai-plugins"}
+
+
+class Marked(Fake):
+    """リポジトリごとに回答・起票元のラベル・blocked by を持つ偽の外の口。NDF の不具合の起票は blocked by を足して 950 を返す（#5897）。"""
+
+    def __init__(self, answers: dict[str, list[dict[str, Any]]], concurrency: int = 1):
+        super().__init__([], concurrency)
+        self.by_main = {main: list(got) for main, got in answers.items()}
+        self.foreign: dict[str, list[dict[str, Any]]] = {}
+        self.blockers: dict[str, list[int]] = {}  # GitHub の開いた blocked by が残る Issue
+
+    def blocked(self, main: str) -> list[int]:
+        return list(self.blockers.get(main, []))
+
+    def materials(self, main: str, entry: Any, looked: Any, wishes: Any) -> dict[str, Any]:
+        got = super().materials(main, entry, looked, wishes)
+        return {**got, "repo": NAMES[main], "foreign": self.foreign.get(main, [])}
+
+    def judge(self, main: str, materials: Any) -> tuple[dict[str, Any], float]:
+        self.calls.append(("judge", main))
+        return self.by_main[main].pop(0), 0.5
+
+    def report_ndf(self, main: str, source: int, title: str, text: str) -> int:
+        self.calls.append(("report_ndf", main, source, title, text))
+        self.blockers.setdefault(main, []).append(source)  # 止まった Issue の blocked by に入る
+        return 950
+
+
+def _bug(issue: int) -> dict[str, Any]:
+    return {
+        "issue": issue,
+        "title": "ndf run: 検査が工程の外のファイルで落ちる",
+        "body": "検査の範囲が誤る",
+        "evidence": "工程 check の理由",
+    }
+
+
+def test_NDF_の不具合と判断した止まりは起票し_止まった_Issue_を_blocked_by_が外れるまで流さない(tmp_path: Path) -> None:
+    world = Marked({FAC: [answer(queue=[3, 4]), answer(queue=[3, 4], ndf_bugs=[_bug(3)]), answer(queue=[3])]})
+    plan.turn(tmp_path, world, [FAC])
+    world.calls.clear()
+    world.states[3] = ("stopped", "check", "検査が落ちた")
+    state = plan.turn(tmp_path, world)
+    report = [c for c in world.calls if c[0] == "report_ndf"]
+    assert len(report) == 1 and report[0][1:4] == (FAC, 3, "ndf run: 検査が工程の外のファイルで落ちる")
+    assert "工程 check の理由" in report[0][4]  # 判断の根拠も本文に載る
+    entry = state["repos"][FAC]
+    assert (entry["queue"], entry["running"], entry["stuck"]) == ([], [4], [])  # 判断が 3 を戻しても流さない
+    assert entry["blocked"] == [3]  # GitHub の blocked by を読み直す前から流さない
+    world.calls.clear()
+    world.states[4] = ("done", None, None)
+    state = plan.turn(tmp_path, world)  # 待ち行列が空いて判断し直す。blocked by が残る 3 は流さない
+    assert [c for c in world.calls if c[0] == "launch"] == []
+    assert (state["repos"][FAC]["queue"], state["repos"][FAC]["blocked"]) == ([], [3])
+
+
+def test_起票元を計画に持つマシンは起票した_NDF_の_Issue_を先に流す(tmp_path: Path) -> None:
+    world = Marked({FAC: [answer()], NDF: [answer(queue=[20, 950])]})
+    world.foreign[NDF] = [{"issue": 950, "from": "o/fac", "at": datetime.now(timezone.utc).isoformat()}]
+    state = plan.turn(tmp_path, world, [FAC, NDF])
+    assert [c for c in world.calls if c[0] == "launch"] == [("launch", 950)]
+    assert state["repos"][NDF]["queue"] == [20]
+
+
+def test_ほかのリポジトリが起票した_Issue_は後ろに置き_流す_Issue_が尽きてスロットが空いたときだけ流す(tmp_path: Path) -> None:
+    world = Marked({NDF: [answer(queue=[950, 20])]})
+    world.foreign[NDF] = [{"issue": 950, "from": "o/fac", "at": datetime.now(timezone.utc).isoformat()}]
+    plan.turn(tmp_path, world, [NDF])
+    assert [c for c in world.calls if c[0] == "launch"] == [("launch", 20)]
+    world.calls.clear()
+    world.states[20] = ("done", None, None)
+    state = plan.turn(tmp_path, world)
+    assert world.calls == [("launch", 950)]
+    assert state["repos"][NDF]["running"] == [950]
+
+
+def test_ほかのリポジトリが起票した_Issue_でも起票から長く開いていればほかと同じ順で流す(tmp_path: Path) -> None:
+    world = Marked({NDF: [answer(queue=[950, 20])]})
+    old = datetime.now(timezone.utc) - timedelta(seconds=plan.limits.seconds(plan.FOREIGN) + 60)
+    world.foreign[NDF] = [{"issue": 950, "from": "o/fac", "at": old.isoformat()}]
+    plan.turn(tmp_path, world, [NDF])
+    assert [c for c in world.calls if c[0] == "launch"] == [("launch", 950)]
 
 
 def _wait_for(folder: Path, done: Any) -> None:
