@@ -139,7 +139,7 @@ sequenceDiagram
 
 ### 会話の中での利用
 
-利用者が会話で頼むと、AI は合う Skill を選んで読み、手順に従って `ndf` のサブコマンドを打つ。初期開発のリポジトリでは、開発の入り口の Skill（`development-workflow`）が `ndf run` へ渡して終わる。ほかのフェーズのリポジトリでは、11 系の流れ（`detail/legacy-workflow.md`）が動く。
+利用者が会話で頼むと、AI は合う Skill を選んで読み、手順に従って `ndf` のサブコマンドを打つ。開発の入り口の Skill（`development-workflow`）は、フェーズとブランチ戦略によらず `ndf run` か `ndf queue` へ渡す。入り口を 1 つにするのは、フェーズで道を分けると 11 系の流れ（`detail/legacy-workflow.md`）を消せず、2 つの仕組みを保ち続けるためである。
 
 ## データの構造
 
