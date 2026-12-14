@@ -246,7 +246,7 @@ def _shard_only(checks: list[Check], key: str) -> list[Check]:
 
 
 def suites_to_ask(runs: Iterable[dict], required: Iterable[str]) -> set[int]:
-    """終わったかを読む必要のある check suite の id。分割ジョブだけが当たる必須のキーの、すべて終わった分割ジョブの suite。"""
+    """状態を読めないと待ちを決められない check suite の id。分割ジョブだけが当たる必須のキーの、すべて終わった分割ジョブの suite。"""
     checks = latest(runs)
     asked: set[int] = set()
     for key in {required_key(r) for r in required}:
@@ -272,16 +272,17 @@ def read(runs: Iterable[dict], required: Iterable[str], tests: Iterable[str], op
     """必須のチェック（分割ジョブを含む）の今の状態を読む。
 
     一覧にまだ現れない必須のチェックは、ほかのチェックが終わるまでは push の直後として待ち（`pending`）、
-    一覧のチェックがすべて終わった後も現れなければ `missing` にする（#2317）。
+    一覧のチェックがすべて終わった後も現れなければ `missing` にする（#2317）。一覧のチェックがすべて終わっていても、
+    `open_suites` に終わっていない check suite があれば、`needs` の先の集計のジョブがまだ作られていないだけのことがあるので待つ（#6061）。
 
     分割ジョブだけが当たる必須のキーは、分割ジョブの属するワークフローの実行が終わるまで現れていないと数える
     （集計のジョブがまだ作られていないだけのことがある。#4403）。`open_suites` は終わっていない check suite の id
-    （`suites_to_ask` の suite を読んだ結果）。None なら一覧のチェックがすべて終わったかで代える。
+    （コミットの suite を読んだ結果）。None なら一覧のチェックがすべて終わったかで代える。
     """
     checks, test_names = latest(runs), bare_names(tests)
     wanted = {required_key(r) for r in required}
     mine, present = _match_required(checks, wanted)
-    settled = bool(checks) and all(c.state in (State.DONE, State.STALE) for c in checks)
+    settled = bool(checks) and not open_suites and all(c.state in (State.DONE, State.STALE) for c in checks)
     # 分割ジョブだけが当たり、属するワークフローの実行が終わっていないキーは、集計のジョブを待つ（実行中として数える）
     awaited = sorted(k for k in present if _awaits_aggregate(_shard_only(checks, k), open_suites, settled))
     present.difference_update(awaited)
@@ -778,29 +779,45 @@ class Watch:
 
 # コミットの check suite の一覧（`GET /repos/<owner>/<repo>/commits/<sha>/check-suites`）の経路のひな形
 CHECK_SUITES_PATH = "/repos/{repo}/commits/{sha}/check-suites"
+# ワークフローの実行の check suite を作る App の名前（`app.slug`）
+ACTIONS_APP = "github-actions"
 
 
 def check_suite_states(github: GitHub, sha: str) -> dict[int, str]:
     """コミット `sha` の check suite の id と状態（`completed`・`in_progress`・`queued` など。小文字）。Actions ではワークフローの
-    実行の状態（#4403）。要求は 1 回で、1 ページ目（`PER_PAGE` 件）だけを読む（載らない suite は呼び手が読めないものとして扱う）。"""
+    実行の状態（#4403）。要求は 1 回で、1 ページ目（`PER_PAGE` 件）だけを読む（載らない suite は呼び手が読めないものとして扱う）。
+    GitHub は、チェックを登録しない App にも `queued` のまま終わらない suite を作る。待つと終わらないので外す（`_idle_app`）。"""
     body = github.rest("GET", CHECK_SUITES_PATH.format(repo=github.repo, sha=sha), params={"per_page": PER_PAGE})
     rows = body.get("check_suites") if isinstance(body, dict) else None
     return {
         s["id"]: text_of(s.get("status")).lower()
         for s in (rows if isinstance(rows, list) else [])
-        if isinstance(s, dict) and isinstance(s.get("id"), int) and not isinstance(s.get("id"), bool)
+        if isinstance(s, dict) and isinstance(s.get("id"), int) and not isinstance(s.get("id"), bool) and not _idle_app(s)
     }
 
 
-def read_head_checks(github: GitHub, sha: str, required: Iterable[str], tests: Iterable[str]) -> Reading:
-    """コミット `sha` の必須のチェックを 1 回読む。分割ジョブだけが当たる必須のキーがあれば、コミットの suite の状態も 1 回で読む。
+def _idle_app(suite: Mapping[str, Any]) -> bool:
+    """GitHub Actions でない App の、チェックが 1 つも無い check suite か（Actions の実行は、ジョブが始まる前でも待つ）。"""
+    app = suite.get("app")
+    return suite.get("latest_check_runs_count") == 0 and isinstance(app, Mapping) and app.get("slug") != ACTIONS_APP
 
+
+def read_head_checks(github: GitHub, sha: str, required: Iterable[str], tests: Sequence[str]) -> Reading:
+    """コミット `sha` の必須のチェックを 1 回読む。分割ジョブだけが当たる必須のキーか、一覧のチェックがすべて終わっても現れない
+    必須のチェックがあれば、コミットの suite の状態も 1 回で読む。終わっていない suite があれば、現れるのを待つ（#6061）。
+
+    suite がすべて終わっていれば、一覧を読んでから終わるまでの間に現れたチェックを落とさないよう、一覧を読み直して決める。
     読むべき suite が一覧に 1 つでも無ければ suite を読めないものとし（`open_suites` は None）、一覧のチェックがすべて終わるまで待つ。"""
     runs, names = github.check_runs(sha), list(required)
-    asked = suites_to_ask(runs, names)
-    states = check_suite_states(github, sha) if asked else {}
-    open_suites = {i for i in asked if states[i] != "completed"} if asked and asked <= states.keys() else None
-    return read(runs, names, tests, open_suites)
+    reading, asked = read(runs, names, tests), suites_to_ask(runs, names)
+    if not asked and reading.verdict != Verdict.MISSING:
+        return reading
+    states = check_suite_states(github, sha)
+    if not asked <= states.keys():
+        return reading
+    open_suites = {i for i, state in states.items() if state != "completed"}
+    reading = read(runs, names, tests, open_suites)
+    return read(github.check_runs(sha), names, tests, open_suites) if reading.verdict == Verdict.MISSING else reading
 
 
 def watch_head(github: GitHub, sha: str, required: list[str], tests: list[str]) -> Callable[[], Reading]:

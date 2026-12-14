@@ -10,7 +10,7 @@ from typing import Any, Optional
 
 from ndf.domains.queue import priority
 from ndf.domains.queue.scope import ALL, AUTHORS, INSIDE, OUTSIDE, SCOPE
-from ndf.domains.run import flow, halt, report
+from ndf.domains.run import flow, halt, report, stops
 
 # `ndf run` の状態の語（`ndf run --status` の items の result）: 終わった（閉じていて流さなかったものを含む）・判断へ渡す止まり
 FINISHED = frozenset({flow.DONE, flow.PARTIAL, flow.CLOSED})
@@ -18,9 +18,13 @@ FINISHED = frozenset({flow.DONE, flow.PARTIAL, flow.CLOSED})
 STALLED = "no_progress"
 # 新しいバージョンの NDF で起動し直すために止まった `ndf run` の状態と、計画を終えるときに残す項目。止まりとして数えず、続きを起動する（#5966）
 NEWER_VERSION = report.NEWER_VERSION
-STUCK = frozenset({flow.STOPPED, flow.WAITING, halt.USER_STOP, STALLED})
+# CI の実行がすべて終わっても必須のチェックが現れずに止まった `ndf run` の状態。失敗に数えず、続きから流し直す（#6061）
+CHECK_MISSING = stops.CHECK_MISSING
+STUCK = frozenset({flow.STOPPED, flow.WAITING, halt.USER_STOP, STALLED, CHECK_MISSING})
 # 止まった `ndf run` の続きを起動する種類（計画のリポジトリの、続きを待つ Issue の項目も同じ語）と、新しく流す種類
 AGAIN, START = "again", "start"
+# 計画のリポジトリの、`CHECK_MISSING` で流し直した Issue の項目（流し直しごとに 1 つ並べ、回数を数える）
+RETRIED = "retried"
 # 計画のリポジトリの承認待ち（材料を添えて人に質問する Issue）と、`ndf run` へ渡す前の人の回答の項目
 APPROVALS, ANSWERS = "approvals", "answers"
 # 計画のリポジトリの、確かめ待ち・同じ失敗で流すのをやめた種類・失敗の種類ごとの止まった Issue・バージョンを出すかの質問の項目
@@ -53,12 +57,13 @@ def new_entry() -> dict[str, Any]:
     `priority` はこのマシンでのリポジトリの優先（小さいほど先。無ければ None で最後。#5947）、`version` は直近に測ったバージョン。
     `scope` は流してよい範囲（無ければ None ですべて）、`in_scope` は範囲の中の開いている Issue（#5958）。
     `authors` は作成者の絞り方（`write` か `all`。まだ読めていなければ None で、何も流さない）、`outside` は範囲の外の Issue の件数（#6000）。
+    `retried` は必須のチェックが現れずに止まって流し直した Issue（1 回ごとに 1 つ。#6061）。
     `facts` は計画に出る Issue の題と開いた blocked by の相手、`facts_at` はそれを読んだ時刻（#5998）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
         FAILURES: {}, REPEATED: [], VERIFYING: [], APPROVALS: [], ANSWERS: [], BASE_RED: None, "leaving": False,
         "auth": {}, "locked": [], "blocked": [], "name": None, "foreign": [], priority.RANK: None, "version": None,
-        SCOPE: None, AUTHORS: None, INSIDE: [], OUTSIDE: 0, FACTS: [], FACTS_AT: None,
+        SCOPE: None, AUTHORS: None, INSIDE: [], OUTSIDE: 0, FACTS: [], FACTS_AT: None, RETRIED: [],
     }  # fmt: skip
 
 

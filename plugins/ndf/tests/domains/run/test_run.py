@@ -919,3 +919,44 @@ def test_push_の直後に古い_HEAD_が返っても_push_した_HEAD_でマー
     monkeypatch.setattr(outside_mod.time, "sleep", lambda s: None)
     out.merge(70, "new", [], 60, 1, "merge")
     assert merged == [("new", "merge")]  # 古い HEAD を前提にマージせず、渡した方式で送る
+
+
+@pytest.mark.parametrize("appears", [True, False])
+def test_名前の違う集計のジョブを待ってマージし_実行が終わっても現れなければ種類を分けて止まる(
+    monkeypatch: pytest.MonkeyPatch, appears: bool
+) -> None:
+    from types import SimpleNamespace
+
+    from ndf.adapters import ci
+
+    def check(name: str, rid: int) -> dict[str, Any]:
+        times = {"started_at": "2026-12-14T10:00:00Z", "completed_at": "2026-12-14T10:13:08Z"}
+        return {"id": rid, "name": name, "status": "completed", "conclusion": "success", "check_suite": {"id": 5}, **times}
+
+    shards = [check(f"e2e-shard ({k})", k) for k in (1, 2, 3)]
+    reads = iter([shards, [*shards, check("e2e", 9)]] if appears else [])
+    suites = {"check_suites": [{"id": 5, "status": "in_progress" if appears else "completed"}]}
+    merged: list[str] = []
+    hub = SimpleNamespace(
+        repo="o/r",
+        pull=lambda pr: SimpleNamespace(number=pr, merged=False, head_sha="new", mergeable=True),
+        in_merge_queue=lambda pr: False,
+        check_runs=lambda sha: next(reads, shards),
+        rest=lambda *a, **k: suites,
+        merge=lambda pr, expect_head, method: (
+            merged.append(expect_head) or SimpleNamespace(merged=True, behind=False, kind="merged", detail="")
+        ),
+    )
+    out = Outside(Path("."), "o/r", "Read")
+    monkeypatch.setattr(out, "_hub", lambda: hub)
+    monkeypatch.setattr(out, "_await_queue", lambda *a: None)
+    real = ci.Watch
+    monkeypatch.setattr(ci, "Watch", lambda *a, **k: real(*a, **k, sleep=lambda s: None))
+    if appears:
+        out.merge(641, "new", ["e2e"], 60, 1)
+        assert merged == ["new"]
+        return
+    with pytest.raises(Failed, match="#641 の必須のチェック e2e が現れない") as stopped:
+        out.merge(641, "new", ["e2e"], 60, 1)
+    assert stopped.value.note == {"kind": "check_missing", "checks": ["e2e"]}
+    assert merged == []

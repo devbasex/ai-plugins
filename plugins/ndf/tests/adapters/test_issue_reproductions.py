@@ -81,7 +81,8 @@ def test_issue_2317_watch_stops_naming_a_required_check_the_pr_removed(
     assert code == causes.exit_code("precondition")
     assert (out["status"], out["cause"]["kind"], out["metrics"]["rounds"]) == ("stopped", "precondition", 1)
     assert {"kind": "check", "name": "runtime-smoke (kiro)", "result": "missing", "test": False} in out["items"]
-    assert sum(p.endswith("/check-runs") for p in calls) == 1
+    # 一覧を読むのは、suite がすべて終わっていると確かめた後の読み直し（#6061）を足した 2 回だけ
+    assert sum(p.endswith("/check-runs") for p in calls) == 2
     # 待つ間は、待っているチェックの名前と経過を出す（遅れの見張りが「出力なし」で打ち切らない）
     ci_cli._progress(ci_cli.Reading([], [], ["pytest"], [], [], ["runtime-smoke (kiro)"], False), 61.0)
     assert "CI を待っている（61 秒）: pytest, runtime-smoke (kiro)" in capsys.readouterr().err
