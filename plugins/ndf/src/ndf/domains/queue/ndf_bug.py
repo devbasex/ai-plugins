@@ -74,7 +74,7 @@ def report_bug(source_hub: github.GitHub, hub: github.GitHub, main: str, source:
         issues.append_to_body(hub, number, f"## 再発（{now}）\n\n{body}")
         hub.rest("POST", f"/repos/{hub.repo}/issues/{number}/labels", {"labels": [from_label(repo)]})
     try:
-        source_hub.rest("POST", f"/repos/{repo}/issues/{int(source)}/dependencies/blocked_by", {"issue_id": int(found["id"])})
+        issues.add_blocker(source_hub, source, found["id"])
     except github.GitHubError as exc:  # 依存が足せなくても起票は残す。止まった Issue はこの判断では待ち行列へ戻さない
         print(f"#{source} の blocked by に {hub.repo}#{found['number']} を足せない: {exc}", file=sys.stderr, flush=True)
     return int(found["number"])

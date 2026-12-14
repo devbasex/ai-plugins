@@ -40,7 +40,7 @@ covers:
 | `switch.py` | 設計の後とデプロイの前に、後の工程のモードを切り替えるかを AI に決めさせる（[モードの切り替え](#モードの切り替え)） |
 | `lock.py` | マシン間の Issue のロックを掛ける・延ばす・取り直す・外す・読む（[マシン間の Issue のロック](#マシン間の-issue-のロック)）。`ndf queue` も読む |
 | `claims.py` | 進める Issue に `lock.py` のロックを掛け、終わったら外す |
-| `issues.py` | Issue の起票と、本文の末尾への追記。`ndf queue` も使う |
+| `issues.py` | Issue の起票、本文の末尾への追記、blocked by の追加。`ndf queue` も使う |
 | `upgrade.py` | 工程の境目で、今有効な NDF の導入が動いているコードより新しいかを決める（[新しいバージョンで続ける](#新しいバージョンで続ける)） |
 | `contracts/workflow/run/<モード>.json` | モード（`prototype`・`hotfix`・`light`・`standard`・`strict`）ごとの工程の並び、書き方の決まり（`rules`）、直す工程、直す回数、時間の上限、同時に進める数、AI に許す Tool、着手からマージまでの終わりにする工程（`lead_until`） |
 | `contracts/workflow/run/*.md` | AI へ渡す指示（設計・設計のレビュー・書く・直す・文書・レビュー・モードの切り替え） |

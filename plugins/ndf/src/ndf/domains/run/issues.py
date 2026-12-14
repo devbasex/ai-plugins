@@ -1,4 +1,4 @@
-"""Issue への書き込みのうち、`ndf run` と `ndf queue` が使う起票と追記。"""
+"""Issue への書き込みのうち、`ndf run` と `ndf queue` が使う起票・追記・依存の追加。"""
 
 from __future__ import annotations
 
@@ -17,3 +17,8 @@ def append_to_body(hub: github.GitHub, number: int, section: str) -> None:
     """Issue の本文の末尾にセクションを足す。"""
     body = hub.issue_body(number).body
     hub.rest("PATCH", f"/repos/{hub.repo}/issues/{int(number)}", {"body": f"{body}\n\n{section}"})
+
+
+def add_blocker(hub: github.GitHub, number: int, blocker_id: int) -> None:
+    """Issue `number` の blocked by に、id が `blocker_id` の Issue を足す。"""
+    hub.rest("POST", f"/repos/{hub.repo}/issues/{int(number)}/dependencies/blocked_by", {"issue_id": int(blocker_id)})
