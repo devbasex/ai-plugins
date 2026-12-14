@@ -5,7 +5,7 @@
   "description": "1 つのリポジトリの状況を材料に、Issue のやる・やらない・まとめる・順番・バージョンを出すかを決めた回答（#5880）。作る・消すは ndf queue のスクリプトが行う",
   "type": "object",
   "additionalProperties": false,
-  "required": ["close", "merge", "append", "queue", "ask", "release", "release_answered", "evidence"],
+  "required": ["close", "merge", "append", "queue", "ask", "blocked_by", "release", "release_answered", "evidence"],
   "properties": {
     "close": {
       "type": "array",
@@ -62,6 +62,20 @@
           "issue": {"type": "integer"},
           "question": {"type": "string", "minLength": 1},
           "why": {"type": "string", "enum": ["information", "approval"]}
+        }
+      }
+    },
+    "blocked_by": {
+      "type": "array",
+      "description": "見つけた意味の順序。issue は by の結果を前提にする。ndf queue が GitHub の Issue の依存（blocked by）へ足し、by が閉じるまでどのマシンの queue も issue を流さない。足すだけで、既にある依存は書かない",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["issue", "by", "evidence"],
+        "properties": {
+          "issue": {"type": "integer"},
+          "by": {"type": "integer"},
+          "evidence": {"type": "string", "minLength": 1, "description": "issue が by の結果を前提にする根拠"}
         }
       }
     },

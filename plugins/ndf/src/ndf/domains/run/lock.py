@@ -1,0 +1,200 @@
+"""マシン間の Issue のロック: 同じ Issue を 2 台のマシンが同時に流さない（#5926）。
+
+共有する場所は GitHub だけにする。ロックは Issue ごとの隠れた git ref `refs/ndf/lock/<番号>` で、指すコミットのメッセージに
+マシンの名前・掛けた時刻・期限を書く（木は空）。
+
+- 掛ける: ref が無いことを条件に push する（`--force-with-lease=<ref>:`）。2 台が同時に掛けても 1 台だけが取れる
+- 延ばす: 前のコミットの子を作り、ref が前のコミットを指すことを条件に push する。取り直された後は断られ、他人のロックを上書きしない
+- 取り直す: 期限の切れたロックは、オーナーのマシンが落ちたものとして、ref がそのコミットを指すことを条件に置き換える
+- 外す: ref が自分のコミットを指すことを条件に消す
+- 読む: `git fetch` の 1 回で全部の ref とメッセージを手元の同じ名前へ写して読む
+
+マシンの名前は環境変数 `NDF_MACHINE`、無ければホスト名。人が見て分かるように、Issue に `ndf: running (<マシン>)` のラベルを補助で付ける
+（SSOT は ref。ラベルの失敗では止めない）。期限は上限の設定 `run.lock` の秒。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import socket
+import urllib.parse
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Any, Optional
+
+from ndf import identity
+from ndf.adapters import git
+from ndf.contracts import limits
+
+_NS = identity.FIXED_WORDS["workflow_namespace"]
+PREFIX = f"refs/{_NS}/lock/"
+LIMIT = "run.lock"
+MACHINE_ENV = identity.env_name("machine")
+LABEL = f"{_NS}: running"
+# ロックのコミットを作る名前（利用者の git の設定が無くても作れるようにする）
+_WHO = ("-c", f"user.name={_NS}", "-c", f"user.email={_NS}@localhost")
+
+
+class LockError(Exception):
+    """ロックの保存先を読めない・書けない（取り合いに負けたのでない失敗）。"""
+
+
+@dataclass(frozen=True)
+class Lock:
+    """1 つの Issue のロック。`sha` は ref が指すコミット、`at`・`expires` は UTC の ISO 8601。"""
+
+    number: int
+    sha: str
+    machine: str
+    at: str
+    expires: str
+
+    def expired(self, now: datetime) -> bool:
+        return now >= datetime.fromisoformat(self.expires)
+
+
+@dataclass(frozen=True)
+class Got:
+    """掛けた結果。`lock` は取れたロック（取れなければ None）、`holder` は取れなかったときのオーナー、`took_over` は取り直した前のロック。"""
+
+    lock: Optional[Lock]
+    holder: Optional[Lock] = None
+    took_over: Optional[Lock] = None
+
+
+def machine(env: Mapping[str, str] = os.environ) -> str:
+    """このマシンの名前。"""
+    return env.get(MACHINE_ENV) or socket.gethostname()
+
+
+def running_label(who: str) -> str:
+    return f"{LABEL} ({who})"
+
+
+def lock_ref(number: int) -> str:
+    return f"{PREFIX}{int(number)}"
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _parse_lock(number: int, sha: str, text: str) -> Lock:
+    body = text.split("\n", 1)[1] if "\n" in text else "{}"
+    try:
+        got = json.loads(body)
+        return Lock(number, sha, str(got["machine"]), str(got["at"]), str(got["expires"]))
+    except (ValueError, KeyError, TypeError):  # 読めないロックは期限の切れたものとして扱い、取り直せるようにする
+        return Lock(number, sha, "?", "1970-01-01T00:00:00+00:00", "1970-01-01T00:00:00+00:00")
+
+
+def _lock_commit(g: git.Git, number: int, who: str, now: datetime, parent: Optional[str]) -> Lock:
+    at = now.isoformat(timespec="seconds")
+    expires = (now + timedelta(seconds=limits.seconds(LIMIT))).isoformat(timespec="seconds")
+    message = f"{_NS} lock #{number}\n" + json.dumps({"machine": who, "at": at, "expires": expires}, ensure_ascii=False)
+    tree = g.run_bytes("mktree", stdin=b"").decode().strip()
+    sha = g.run(*_WHO, "commit-tree", tree, "-m", message, *(("-p", parent) if parent else ())).strip()
+    return Lock(number, sha, who, at, expires)
+
+
+def _push_lock(g: git.Git, remote: str, number: int, sha: str, expect: str) -> bool:
+    """ref が `expect`（空なら無いこと）のときだけ `sha`（空なら消す）にする。断られたら False。"""
+    target = f"{sha}:{lock_ref(number)}" if sha else f":{lock_ref(number)}"
+    return g.attempt("push", "--quiet", "--no-verify", f"--force-with-lease={lock_ref(number)}:{expect}", remote, target).returncode == 0
+
+
+def read_locks(g: git.Git, remote: str) -> dict[int, Lock]:
+    """リモートのすべてのロック（Issue の番号 → ロック）。期限の切れたものも返す。読めなければ `LockError`。"""
+    done = g.attempt("fetch", "--quiet", "--prune", "--no-write-fetch-head", remote, f"+{PREFIX}*:{PREFIX}*")
+    if done.returncode != 0:
+        raise LockError(f"ロックを読めない: {done.stderr.strip()}")
+    rows = g.ref_rows("%(refname)%00%(objectname)%00%(contents)%00", PREFIX.rstrip("/"))
+    if rows.returncode != 0:
+        raise LockError(f"ロックを読めない: {rows.stderr.strip()}")
+    parts = rows.stdout.split("\0")
+    out: dict[int, Lock] = {}
+    for name, sha, text in zip(parts[0::3], parts[1::3], parts[2::3]):
+        number = name.strip().removeprefix(PREFIX)
+        if number.isdigit():
+            out[int(number)] = _parse_lock(int(number), sha.strip(), text.strip())
+    return out
+
+
+def take_lock(g: git.Git, remote: str, number: int, who: str, now: Optional[datetime] = None) -> Got:
+    """Issue にロックを掛ける。自分のロックなら延ばし、期限の切れた他人のロックは取り直す。取り合いに負けたらオーナーを返す。"""
+    now = now or _utc_now()
+    current = read_locks(g, remote).get(number)
+    if current is not None and current.machine != who and not current.expired(now):
+        return Got(None, holder=current)
+    mine = current is not None and current.machine == who
+    new = _lock_commit(g, number, who, now, current.sha if mine else None)
+    if _push_lock(g, remote, number, new.sha, current.sha if current is not None else ""):
+        return Got(new, took_over=None if current is None or mine else current)
+    after = read_locks(g, remote).get(number)
+    if after is None or after.machine == who:
+        raise LockError(f"#{number} のロックを書けない")
+    return Got(None, holder=after)
+
+
+def renew(g: git.Git, remote: str, lock: Lock, now: Optional[datetime] = None) -> Optional[Lock]:
+    """ロックの期限を延ばす。別のマシンに取り直されていれば None。同じマシンが先に延ばしていればそのロックを、
+    保存先に届かなければ前のロックのまま返す。"""
+    new = _lock_commit(g, lock.number, lock.machine, now or _utc_now(), lock.sha)
+    if _push_lock(g, remote, lock.number, new.sha, lock.sha):
+        return new
+    try:
+        after = read_locks(g, remote).get(lock.number)
+    except LockError:
+        return lock
+    if after is not None and after.machine == lock.machine:  # 同じマシンの別のプロセス（queue と ndf run）が先に延ばした
+        return after
+    return None if after is None or after.sha != lock.sha else lock
+
+
+def unlock(g: git.Git, remote: str, lock: Lock) -> bool:
+    """自分のロックを外す。ref が別のコミットを指していれば外さない（False）。"""
+    return _push_lock(g, remote, lock.number, "", lock.sha)
+
+
+def running_elsewhere(locks: Mapping[int, Lock], who: str, now: Optional[datetime] = None) -> dict[int, str]:
+    """他のマシンが流している（期限の切れていない）Issue → マシンの名前。"""
+    now = now or _utc_now()
+    return {n: lk.machine for n, lk in locks.items() if lk.machine != who and not lk.expired(now)}
+
+
+def took_over_text(old: Lock, who: str) -> str:
+    """取り直したことを Issue の本文に書くセクション。"""
+    return (
+        f"## ndf run がロックを取り直した\n\n"
+        f"- 前のオーナー: {old.machine}（掛けた時刻 {old.at}・期限 {old.expires}）\n"
+        f"- 取り直したマシン: {who}\n"
+        f"- 期限が切れたので、前のオーナーのマシンが落ちたものとして続ける。push 済みのブランチがあればそこから続ける\n"
+    )
+
+
+def mark_issue(hub: Any, number: int, who: str, on: bool) -> None:
+    """Issue のラベル `ndf: running (<マシン>)` を付ける・外す（補助。失敗は呼び手が知らせるだけにする）。"""
+    name = running_label(who)
+    if on:
+        hub.rest("POST", f"/repos/{hub.repo}/issues/{int(number)}/labels", {"labels": [name]})
+    else:
+        hub.rest("DELETE", f"/repos/{hub.repo}/issues/{int(number)}/labels/{urllib.parse.quote(name, safe='')}")
+
+
+@dataclass
+class Held:
+    """流している Issue のロックと、延ばすための保存先（`ndf run` の Issue ごとの作業が持つ）。"""
+
+    g: git.Git
+    remote: str
+    lock: Lock
+
+    def keep(self) -> bool:
+        """期限を延ばす。別のマシンに取り直されていれば False。"""
+        got = renew(self.g, self.remote, self.lock)
+        if got is None:
+            return False
+        self.lock = got
+        return True

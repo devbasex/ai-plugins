@@ -26,6 +26,12 @@
 
 動いているのに記録が決まった時間変わらない `ndf run`（`STALLED`）は、`ndf run --stop` と同じ口で止めてから止まりとして判断へ渡す（#5892）。
 
+マシン間の取り合いは GitHub だけで防ぐ（#5926）。周の初めに、リポジトリごとにマシン間のロック（`ndf run` が掛ける git ref。
+`domains.run.lock`）を 1 回で読み、他のマシンが流している Issue（計画の `locked`）を流さない。このマシンが持つ Issue のロックは
+ここで延ばす（止まって持ち続けている間も掛けたままにする）。取り合いに負けた `ndf run` は止まりにせず待ち行列へ戻し、ロックが外れたら流す。
+意味の順序は GitHub の Issue の依存（blocked by）で共有する。判断の AI が見つけた順序（回答の `blocked_by`）を依存へ足し、
+開いた blocked by が残る Issue（計画の `blocked`）は流さない。依存は足すだけにする。
+
 外の操作（GitHub・AI・`ndf run` の起動）は `World` が持ち、テストは差し替える。
 """
 
@@ -75,6 +81,12 @@ class World(Protocol):
 
     def run_states(self, main: str, numbers: Sequence[int]) -> dict[int, tuple[Optional[str], Optional[str], Optional[str]]]: ...
 
+    def locks(self, main: str, mine: Sequence[int]) -> dict[int, str]: ...
+
+    def blocked(self, main: str) -> list[int]: ...
+
+    def block(self, main: str, issue: int, by: int) -> None: ...
+
     def hold(self, main: str, numbers: Sequence[int], overdue: bool) -> None: ...
 
     def stop(self, main: str, numbers: Sequence[int]) -> None: ...
@@ -116,10 +128,11 @@ def new_entry() -> dict[str, Any]:
     """リポジトリ 1 つの計画。`last` は前に判断した時点、`queue` は待ち行列、`running` は流している Issue。
 
     `failures` は失敗の種類ごとの止まった Issue、`repeated` は回数に達して流すのをやめた種類と原因の Issue、
-    `verifying` は partial で終わった確かめ待ちの Issue。"""
+    `verifying` は partial で終わった確かめ待ちの Issue、`locked` は他のマシンが流している Issue とマシンの名前、
+    `blocked` は開いた blocked by が残る Issue（#5926）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, "release_ask": None,
-        "failures": {}, "repeated": [], "verifying": [],
+        "failures": {}, "repeated": [], "verifying": [], "locked": [], "blocked": [],
     }  # fmt: skip
 
 
@@ -236,7 +249,13 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
 def _sort_run(
     entry: dict[str, Any], number: int, got: Optional[str], step: Optional[str], reason: Optional[str], pause: Any
 ) -> tuple[bool, Optional[str]]:
-    """流している Issue 1 件の状態を計画へ写す。計画に残すか（流し続ける・続きを起動する）と、判断へ渡す出来事を返す。"""
+    """流している Issue 1 件の状態を計画へ写す。計画に残すか（流し続ける・続きを起動する）と、判断へ渡す出来事を返す。
+
+    他のマシンがロックを持つ Issue で止まったのは取り合いに負けたので、止まりにせず待ち行列の先頭へ戻す（ロックが外れたら流す）。"""
+    if got in STUCK and number in locked_issues(entry):
+        if number not in entry["queue"]:
+            entry["queue"].insert(0, number)
+        return False, None
     if got == flow.PARTIAL:  # 確かめ待ちへ置く。判断は回さない（次の判断の材料に載る）
         entry["verifying"] = [v for v in entry["verifying"] if v["issue"] != number] + [{"issue": number, "reason": reason}]
         return False, None
@@ -261,6 +280,7 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
     state = copy.deepcopy(state)
     events: dict[str, list[str]] = {}
     for main, entry in state["repos"].items():
+        _read_shared(world, main, entry)
         states = world.run_states(main, entry["running"])
         stalled = [n for n in entry["running"] if states[n][0] == STALLED]
         if stalled:  # 進まない `ndf run` は止めてから判断へ渡す。止まりの記録が残るので、判断で戻せば止まった工程から続く
@@ -278,6 +298,30 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
             world.hold(main, entry["running"], overdue(pause))
         events[main] = happened
     return state, events
+
+
+def locked_issues(entry: Mapping[str, Any]) -> set[int]:
+    """他のマシンが流している Issue。"""
+    return {lk["issue"] for lk in entry["locked"]}
+
+
+def _held_here(entry: Mapping[str, Any]) -> list[int]:
+    """このマシンの計画が持つ Issue（ロックを延ばす）。"""
+    return [*entry["running"], *entry[AGAIN], *(s["issue"] for s in entry["stuck"]), *(a["issue"] for a in entry["asks"]), *entry["queue"]]
+
+
+def _read_shared(world: World, main: str, entry: dict[str, Any]) -> None:
+    """マシン間で共有するもの（他のマシンのロック・blocked by）を読んで計画へ写し、このマシンが持つロックを延ばす。
+    読めなければ前の値のまま続ける（`ndf run` が掛けるロックが取り合いを防ぐ）。"""
+    try:
+        others = world.locks(main, _held_here(entry))
+        entry["locked"] = [{"issue": n, "machine": m} for n, m in sorted(others.items())]
+    except Exception as exc:  # noqa: BLE001 外部コマンド: git のどの失敗でも、計画は止めずに次の周で読み直す
+        print(f"ロックを読めない: {exc}", file=sys.stderr, flush=True)
+    try:
+        entry["blocked"] = sorted(world.blocked(main))
+    except Exception as exc:  # noqa: BLE001 外部コマンド: GitHub のどの失敗でも、計画は止めずに次の周で読み直す
+        print(f"Issue の依存を読めない: {exc}", file=sys.stderr, flush=True)
 
 
 def _same_failure_key(step: Optional[str], reason: Optional[str]) -> str:
@@ -446,8 +490,20 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
         entry["queue"], entry["asks"] = queue, answer["ask"]
         entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in set(queue) | closed]
         _settle_release(world, main, entry, answer, answered=any(w["repo"] == main for w in wishes), errors=errors)
+        _add_blocked_by(world, main, entry, answer["blocked_by"], errors)
     state["judgments"] = [*state["judgments"], judgment][-KEPT:]
     return state
+
+
+def _add_blocked_by(world: World, main: str, entry: dict[str, Any], found: Sequence[Mapping[str, Any]], errors: list[str]) -> None:
+    """判断の AI が見つけた順序（`issue` は `by` の結果を前提にする）を GitHub の blocked by へ足し、その Issue を流さない。"""
+    for item in found:
+        try:
+            world.block(main, item["issue"], item["by"])
+        except Exception as exc:  # noqa: BLE001 外部コマンド: 1 件の失敗で残りの判断を止めない
+            errors.append(f"#{item['issue']} の blocked by に #{item['by']} を足せない: {exc}")
+            continue
+        entry["blocked"] = sorted({*entry["blocked"], item["issue"]})
 
 
 def _settle_release(world: World, main: str, entry: dict[str, Any], answer: Mapping[str, Any], answered: bool, errors: list[str]) -> None:
@@ -494,7 +550,8 @@ def _starts(state: Mapping[str, Any], world: World) -> list[tuple[str, int, str]
     for main, entry in state["repos"].items():
         if world.releasing(main):
             continue
-        for number in entry["queue"][: max(free, 0)]:
+        skip = locked_issues(entry) | set(entry["blocked"])  # 他のマシンが流している・開いた blocked by が残る
+        for number in [n for n in entry["queue"] if n not in skip][: max(free, 0)]:
             out.append((main, number, START))
             free -= 1
     return out

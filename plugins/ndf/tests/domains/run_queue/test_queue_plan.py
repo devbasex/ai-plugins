@@ -37,6 +37,7 @@ def answer(**over: Any) -> dict[str, Any]:
         "append": [],
         "queue": [],
         "ask": [],
+        "blocked_by": [],
         "release": None,
         "release_answered": False,
         "evidence": "値",
@@ -60,6 +61,15 @@ class Fake:
 
     def run_states(self, main: str, numbers: Any) -> dict[int, Any]:
         return {n: self.states.get(n, ("running", None, None)) for n in numbers}
+
+    def locks(self, main: str, mine: Any) -> dict[int, str]:
+        return {}
+
+    def blocked(self, main: str) -> list[int]:
+        return []
+
+    def block(self, main: str, issue: int, by: int) -> None:
+        self.calls.append(("block", issue, by))
 
     def hold(self, main: str, numbers: Any, overdue: bool) -> None:
         self.calls.append(("hold", tuple(numbers), overdue))

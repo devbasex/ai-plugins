@@ -18,7 +18,7 @@ from ndf.adapters import ci, claude, github, github_merge
 from ndf.adapters.run_log import child_process_env
 from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.project import measure_ci
-from ndf.domains.run import account, children
+from ndf.domains.run import account, children, lock
 from ndf.domains.worktree import container
 
 ANSWER_SCHEMA = "workflow/run/answer.schema.json"
@@ -180,6 +180,16 @@ class Outside:
 
     def close_issue(self, number: int) -> None:
         self._hub().close_issue(number)
+
+    def mark_running(self, number: int, who: str, on: bool) -> None:
+        """Issue のラベル `ndf: running (<マシン>)` を付ける・外す（ロックの補助。#5926）。"""
+        lock.mark_issue(self._hub(), number, who, on)
+
+    def append_to_issue(self, number: int, section: str) -> None:
+        """Issue の本文の末尾にセクションを足す。"""
+        hub = self._hub()
+        body = hub.issue_body(number).body
+        hub.rest("PATCH", f"/repos/{hub.repo}/issues/{int(number)}", {"body": f"{body}\n\n{section}"})
 
     def create_pr(self, branch: str, base: str, title: str, body: str) -> int:
         """PR の番号。ブランチの開いた PR があれば、作らずにその番号を返す。"""

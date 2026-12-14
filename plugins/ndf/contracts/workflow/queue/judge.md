@@ -11,10 +11,12 @@
    minor・major は ndf queue が人に質問し（`plan` の `release_ask`）、回答するまで出さない。`wishes` にその質問への回答（例「12.3.0 で出す」「PATCH で出す」「まだ出さない」）があれば、回答のバージョン種別を release に、`release_answered` を true にする（まだ出さないなら release は null）
 7. 人の要望（`wishes`）は必ず反映する（例「#123 を先に」「この Issue はやらない」）
 8. 確かめ待ち（`verifying`。`ndf run` が `partial` で終わり、満たしていない受け入れ条件 `run.unmet` が残った Issue）: 実装があっても close・queue に入れない（入れてもスクリプトが行わない）。本文の `## 進行`（`progress`）に確かめの結果が書かれていれば、それを根拠に閉じるか流し直すかを決める
+9. 意味の順序の共有: ある Issue が別の Issue の結果を前提にすると分かったら、blocked_by に足す（GitHub の Issue の依存になり、他のマシンの queue も読む）。`issues` の `blocked_by` は開いた blocked by の数で、0 でない Issue は流れない。依存の確かな根拠があるときだけ足し、優先順位だけの理由では足さない
+10. 他のマシンが流している Issue（`plan` の `locked`）: queue に入れても流れない。ロックが外れたら流れる
 
 人に問うのは、AI が持たない情報（業務の優先度・お金・外部との約束など）が必要なときと、フェーズとモードの決まりで承認が必要なときだけにする。材料から決められることは自分で決める。流している Issue（`running`）は止めない・queue に入れない。
 
-返すもの: close・merge・append・queue・ask・release・release_answered・evidence。根拠の値と文は、Issue と同じ言語で書く。
+返すもの: close・merge・append・queue・ask・blocked_by・release・release_answered・evidence。根拠の値と文は、Issue と同じ言語で書く。
 
 # 材料
 

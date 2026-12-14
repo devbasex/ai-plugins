@@ -9221,6 +9221,20 @@
       "meaning": "ndf queue で、ndf run が partial（マージしたが満たしていない受け入れ条件が残った）で終わった Issue を、閉じず流し直さず待ち行列の外に置いた状態。Issue の本文の `## 進行` に確かめの結果が書かれると外れる",
       "source": "plugins/ndf/src/ndf/domains/queue/plan.py",
       "code": "verifying"
+    },
+    {
+      "term": "Issue のロック",
+      "context": "ndf-parallel",
+      "meaning": "ndf run が工程を始めるときに Issue に掛け、done・partial で外す、マシン間の期限つきの印（git ref refs/ndf/lock/<番号>）。指すコミットにマシンの名前・掛けた時刻・期限を持つ。待ち行列に並べただけの Issue には掛けない。期限の切れたロックは別のマシンが取り直す",
+      "source": "plugins/ndf/src/ndf/domains/run/lock.py",
+      "code": "refs/ndf/lock"
+    },
+    {
+      "term": "Issue の依存（blocked by）",
+      "context": "ndf-parallel",
+      "meaning": "GitHub の Issue の依存の機能で、ある Issue が前提にする別の Issue を指す印。ndf queue は判断の AI が見つけた意味の依存をここへ足し（足すだけで消さない）、開いた blocked by が残る Issue をどのマシンでも流さない",
+      "source": "plugins/ndf/src/ndf/domains/queue/plan.py",
+      "code": "blocked_by"
     }
   ]
 }
