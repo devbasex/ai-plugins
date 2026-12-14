@@ -44,6 +44,8 @@
 | サポートする選択肢 | — | 設定で選べる値（supported options）。リリース方式の値・delivery の種類・リリースの形など。汎用性の後退は、ある種類に必要なサポートする選択肢を代わりの形なしに無くすことで起きる | — | — | `docs/specifications/ndf-design-representative-repos.md` |
 | 代表のリポジトリの種類 | — | NDF が扱えることを保つリポジトリの種類。代表のリポジトリの設定の kinds に名前で書く（ai-plugins では Web サービス・モバイルアプリ・業務文書だけ） | — | — | `docs/specifications/ndf-design-representative-repos.md` |
 | 代表のリポジトリ | — | 代表のリポジトリの種類ごとに、設計の振る舞いを確かめるために選ぶ、このリポジトリの作るものを使う側のリポジトリ（実物か、設定を仮に置いたもの） | — | — | `docs/specifications/ndf-design-representative-repos.md` |
+| 横断の関心事 | — | どの機能の設計でも落としやすい、複数の構成要素にまたがる決めごと（国際化の基盤・アクセシビリティ・冪等と排他・失敗の応答の形・時刻帯と通貨・テストデータ）。設計書の同じ名前のセクションで 1 行ずつ確かめ、当たらない行は「当たらない」と理由を書く | — | — | `plugins/ndf/skills/design/references/design-writing.md` |
+| 層（詳細設計） | `layers` | 詳細設計の表で、ファイルと関数を役割で分ける区分。既定は API・アプリケーション・ドメイン・インフラで、.ndf/design.json の layers で名前を差し替える | — | — | `plugins/ndf/skills/design/references/detailed-design.md` |
 | 代表のリポジトリの設定 | — | .ndf/design.json の representative_repos。代表のリポジトリの種類の一覧・表を求めるパス・扱えなくなる種類があるときに名指すレッドラインの番号を持つ。置いたリポジトリで、触るファイルがそのパスに当たる設計だけに設計の検査が振る舞いの表を求める | — | — | `docs/specifications/ndf-design-representative-repos.md` |
 | このリポジトリだけの事情 | — | 設計を書くリポジトリの運用で決めた値。作るものの既定や振る舞いへ入れず、そのリポジトリの .ndf/ の設定に置く。ai-plugins では「ai-plugins だけの事情」と書く | — | — | `docs/specifications/ndf-design-representative-repos.md` |
 | ai-plugins だけの事情 | — | ai-plugins の運用で決めた値（ブランチの運用・リリースの形・マーケットプレイスの名前など）。NDF の既定や振る舞いへ入れず、ai-plugins の .ndf/ の設定に置く | — | — | `docs/specifications/ndf-design-representative-repos.md` |

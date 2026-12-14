@@ -39,7 +39,7 @@
     {"id": "ask", "location": "ndf", "path": "ask.json", "kind": "ndf_settings", "tracked": true, "writer": "人", "ends": "kept", "keys": ["mode", "allow", "cost", "extra"]},
     {"id": "estimate", "location": "ndf", "path": "estimate.json", "kind": "ndf_settings", "tracked": true, "writer": "人", "ends": "kept", "keys": ["records_dir", "size_unit_seconds", "scale", "allocation_minutes"]},
     {"id": "issue-items", "location": "ndf", "path": "issue-items.json", "kind": "ndf_settings", "tracked": true, "writer": "人", "ends": "kept", "keys": ["kinds", "last", "record_headings", "kind_labels", "items"]},
-    {"id": "design-settings", "location": "ndf", "path": "design.json", "kind": "ndf_settings", "tracked": true, "writer": "人", "ends": "kept", "keys": ["representative_repos", "screen_mock"]},
+    {"id": "design-settings", "location": "ndf", "path": "design.json", "kind": "ndf_settings", "tracked": true, "writer": "人", "ends": "kept", "keys": ["representative_repos", "layers", "screen_mock"]},
     {"id": "handoff", "location": "ndf-handoff", "path": "<id>.md", "kind": "record", "tracked": false, "writer": "中継（M3）", "ends": "cleanup"},
     {"id": "worktree-registry", "location": "ndf-var", "path": "worktree-registry.json", "kind": "record", "tracked": false, "writer": "作業場所の用意と片付け（M8）", "ends": "replaced"},
     {"id": "checkout-id", "location": "ndf-var", "path": "checkout-id", "kind": "record", "tracked": false, "writer": "最初に必要とした処理（スプリントの作成。チェックアウトごとの無作為な識別。#5300 の決定 5）", "ends": "kept"},

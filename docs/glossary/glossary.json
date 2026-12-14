@@ -8036,6 +8036,19 @@
       "source": "docs/specifications/ndf-design-representative-repos.md"
     },
     {
+      "term": "横断の関心事",
+      "context": "ndf-design",
+      "meaning": "どの機能の設計でも落としやすい、複数の構成要素にまたがる決めごと（国際化の基盤・アクセシビリティ・冪等と排他・失敗の応答の形・時刻帯と通貨・テストデータ）。設計書の同じ名前のセクションで 1 行ずつ確かめ、当たらない行は「当たらない」と理由を書く",
+      "source": "plugins/ndf/skills/design/references/design-writing.md"
+    },
+    {
+      "term": "層（詳細設計）",
+      "context": "ndf-design",
+      "meaning": "詳細設計の表で、ファイルと関数を役割で分ける区分。既定は API・アプリケーション・ドメイン・インフラで、.ndf/design.json の layers で名前を差し替える",
+      "source": "plugins/ndf/skills/design/references/detailed-design.md",
+      "code": "layers"
+    },
+    {
       "term": "代表のリポジトリの設定",
       "context": "ndf-design",
       "meaning": ".ndf/design.json の representative_repos。代表のリポジトリの種類の一覧・表を求めるパス・扱えなくなる種類があるときに名指すレッドラインの番号を持つ。置いたリポジトリで、触るファイルがそのパスに当たる設計だけに設計の検査が振る舞いの表を求める",

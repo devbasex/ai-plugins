@@ -54,16 +54,17 @@ worktree・チーム・公開・[backlog.schema.json](../../contracts/schemas/nd
 
 worktree・チーム・内部（予告なく変えてよい）・[design-settings.schema.json](../../contracts/schemas/ndf-settings/design-settings.schema.json)。読む工程: `ndf records design mock`（設計承認ゲートの前に画面モックを確かめるとき（screen_mock））
 
-設計の工程が使う設定。代表のリポジトリ（設計者が読む）と、画面モックの検査（screen_mock。無ければ検査は無効）を持つ。形が違えば画面モックのコマンドは precondition で止まる
+設計の工程が使う設定。代表のリポジトリと詳細設計の層の名前（どちらも設計者が読む）と、画面モックの検査（screen_mock。無ければ検査は無効）を持つ。形が違えば画面モックのコマンドは precondition で止まる
 
 | キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
 | --- | --- | --- | --- | --- | --- |
 | `$schema` | string | — | — | 任意 | エディタが読むスキーマの場所 |
+| `layers` | array of string | — | — | 任意 | 詳細設計のモジュールマップと関数の仕様の表の「層」の列に書く名前。無ければ API・アプリケーション・ドメイン・インフラ を使う。設計者が読み、NDF のコードは読まない |
 | `representative_repos` | object | — | — | 任意 | NDF が扱えることを保つリポジトリの種類と、設計の振る舞いを代表のリポジトリで確かめる変更のパス。設計者が読み、NDF のコードは読まない |
 | `screen_mock` | object | — | — | 任意 | 画面モックの検査。あれば検査は有効で、画面のパターンに当たるファイルに触る設計は、画面モックが足りなければ設計承認ゲートの前で止まる。無ければ検査は無効 |
 | `version` | integer | — | `1` | 任意 | 設定の形のバージョン |
 
-例: `{"version": 1, "screen_mock": {"paths": ["src/pages/**/*", "src/**/*.vue"]}}`
+例: `{"version": 1, "layers": ["画面", "ユースケース", "ドメイン", "ゲートウェイ"], "screen_mock": {"paths": ["src/pages/**/*", "src/**/*.vue"]}}`
 
 ## `.ndf/estimate.json`（estimate）
 
