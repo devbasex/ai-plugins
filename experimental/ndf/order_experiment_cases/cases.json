@@ -1,8 +1,0 @@
-[
-  {"issue": 5938, "pr": 5944, "impact": "通常", "lines": 246, "usd": 3.40},
-  {"issue": 5891, "pr": 5941, "impact": "通常", "lines": 190, "usd": 3.98},
-  {"issue": 5894, "pr": 5927, "impact": "通常", "lines": 270, "usd": 3.54},
-  {"issue": 5918, "pr": 5932, "impact": "重大", "lines": 280, "usd": 3.95},
-  {"issue": 5857, "pr": 5881, "impact": "重大", "lines": 450, "usd": 4.44},
-  {"issue": 5926, "pr": 5930, "impact": "重大", "lines": 762, "usd": 8.39}
-]
