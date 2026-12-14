@@ -39,6 +39,11 @@ RUNNING, WAITING, APPROVED, FAILED, DONE = "running", "waiting", "approved", "fa
 VERSIONED, RELEASE_PR = "versioned", "release_pr"
 # 計画のリポジトリの、デフォルトブランチの CI が落ちている間の値（ブランチ・直す Issue など）の項目
 BASE_RED = "base_red"
+# 計画のリポジトリの、デフォルトブランチの先頭でマージを止めないチェック（必須でない・定期実行）が落ちている間の値（コミット・落ちたチェック・
+# 起票した Issue）の項目。同じ失敗を起票し直さないために持つ（#6094）
+BASE_LOOSE = "base_loose"
+# デフォルトブランチの CI の読み取り（`world.World.base_ci`）の、マージを止めない落ちたチェックの名前のキー
+LOOSE = "loose"
 # 計画のリポジトリの、`--status` に出す Issue の題と開いた blocked by の相手（`world.World.issue_facts` の行）と、それを読んだ時刻の項目（#5998）
 FACTS, FACTS_AT = "facts", "facts_at"
 # 計画のリポジトリの、開いた blocked by が閉じたら判断を待たずに流し直す Issue の項目（#6068）
@@ -72,7 +77,7 @@ def new_entry() -> dict[str, Any]:
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
         RELEASE_HELD: None, RELEASE_RUN: None,
-        FAILURES: {}, REPEATED: [], VERIFYING: [], APPROVALS: [], ANSWERS: [], BASE_RED: None, "leaving": False,
+        FAILURES: {}, REPEATED: [], VERIFYING: [], APPROVALS: [], ANSWERS: [], BASE_RED: None, BASE_LOOSE: None, "leaving": False,
         "auth": {}, "locked": [], "blocked": [], UNBLOCK: [], "name": None, "foreign": [], priority.RANK: None, "version": None,
         SCOPE: None, AUTHORS: None, INSIDE: [], OUTSIDE: 0, FACTS: [], FACTS_AT: None, RETRIED: [],
     }  # fmt: skip

@@ -97,7 +97,7 @@ def test_範囲を変えて_Issue_を読めない間は流さず_デフォルト
 
     world = Scoped([answer(queue=[1])], {1: "03 今"})
     monkeypatch.setattr(world, "in_scope", broken)
-    world.red = {"branch": "main", "commit": "c", "failed": ["lint"]}
+    world.red = {"branch": "main", "commit": "c", "failed": ["lint"], "loose": []}
     scope.set_scope(tmp_path, MAIN, NOW)
     plan.turn(tmp_path, world, [MAIN])
     assert world.launched() == [900]

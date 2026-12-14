@@ -36,6 +36,13 @@ class Hub:
         self.conclusion = "failure"
 
     def rest(self, method: str, path: str, payload: Any = None, params: Any = None) -> Any:
+        if path == "/repos/o/r/actions/runs":  # 先頭のコミットの実行と起動のイベント
+            runs = [
+                {"check_suite_id": 10, "event": "push"},
+                {"check_suite_id": 20, "event": "schedule"},
+                {"check_suite_id": 30, "event": "push"},
+            ]
+            return {"workflow_runs": runs}
         self.asked.append(params["q"])
         return {"items": [{"number": 7, "title": "入った", "body": "本文"}]}
 
@@ -43,7 +50,13 @@ class Hub:
         return []
 
     def check_runs(self, head: str) -> list[dict[str, Any]]:
-        return [{"name": "test", "status": "completed", "conclusion": self.conclusion, "completed_at": AT, "started_at": AT, "id": 1}]
+        run = {"status": "completed", "conclusion": self.conclusion, "completed_at": AT, "started_at": AT}
+        names = [("test", 10), ("stale", 20), ("lint", 30)]  # 必須で push・必須で定期実行・必須でない
+        return [{**run, "name": name, "id": suite, "check_suite": {"id": suite}} for name, suite in names]
+
+    def branch_rules(self, branch: str) -> list[dict[str, Any]]:
+        checks = [{"context": "test"}, {"context": "stale"}]
+        return [{"type": "required_status_checks", "parameters": {"required_status_checks": checks}}]
 
 
 @pytest.fixture
@@ -117,12 +130,12 @@ def test_自動の_PATCH_は前のバージョンから間隔の内は待たせ_
     assert reason is None or "v2" in reason
 
 
-def test_デフォルトブランチの先頭の_CI_が落ちていれば落ちたチェックを返し_通れば_None(
+def test_デフォルトブランチの先頭の_CI_が落ちていれば_止める必須のチェックと止めない定期実行と必須でないチェックを分けて返し_通れば_None(
     repo: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     main, _first, head = repo
     world, hub = _world(monkeypatch)
-    assert world.base_ci(str(main)) == {"branch": "main", "commit": head, "failed": ["test"]}
+    assert world.base_ci(str(main)) == {"branch": "main", "commit": head, "failed": ["test"], "loose": ["lint", "stale"]}
     hub.conclusion = "success"
     assert world.base_ci(str(main)) is None
 
@@ -190,3 +203,19 @@ def test_メインディレクトリの設定が壊れていれば_初期開発�
     (main / ".ndf/project.json").write_text(json.dumps({"phase": "initial", "branch_strategy": {"kind": 1}}))
     rules = world.rules(str(main))
     assert rules["approval"]["production"] is True and "壊れている" in rules["error"]
+
+
+def test_閉じた_Issue_だけを開き直す(monkeypatch: pytest.MonkeyPatch) -> None:
+    world, hub = _world(monkeypatch)
+    sent: list[Any] = []
+    states = {1: "closed", 2: "open"}
+    monkeypatch.setattr(
+        hub,
+        "rest",
+        lambda method, path, payload=None, params=None: (
+            sent.append((method, path, payload)) or {"state": states[int(path.rsplit("/", 1)[1])]}
+        ),
+    )
+    assert world.reopen("/repo", 1) is True and ("PATCH", "/repos/o/r/issues/1", {"state": "open"}) in sent
+    sent.clear()
+    assert world.reopen("/repo", 2) is False and [m for m, *_ in sent] == ["GET"]
