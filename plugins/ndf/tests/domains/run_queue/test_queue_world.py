@@ -166,6 +166,25 @@ def test_設定の無いリポジトリでも決まりと材料が作れ_宛て�
     assert _material(world_mod.World(1), monkeypatch, tmp_path, rules)["rules"] == rules
 
 
+def test_知らせの口が設定されていなければ送らずに偽を返す(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / ".git").mkdir()
+    for name in ("SLACK_BOT_TOKEN", "SLACK_CHANNEL_ID"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert world_mod.World(1).notify(str(tmp_path), "question", "#7: どちらの形にするか") is False
+
+
+def test_知らせの口が設定されていれば_ndf_notify_と同じ_Slack_の口で送る(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / ".git").mkdir()
+    for name in ("SLACK_BOT_TOKEN", "SLACK_CHANNEL_ID", "SLACK_USER_MENTION"):
+        monkeypatch.delenv(name, raising=False)
+    (tmp_path / ".env").write_text("SLACK_BOT_TOKEN=t\nSLACK_CHANNEL_ID=C1\n")
+    sent: list[Any] = []
+    monkeypatch.setattr(world_mod.notify, "slack_call", lambda method, payload, settings, timeout: sent.append((method, payload)))
+    assert world_mod.World(1).notify(str(tmp_path), "failure", "同じ失敗") is True
+    assert sent == [("chat.postMessage", {"channel": "C1", "text": f"同じ失敗の繰り返し: 同じ失敗\n{tmp_path}"})]
+
+
 def test_認証は_gh_の_401_と_claude_のログインの止まりを種類ごとに返し_届かない失敗は切れとみなさない(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
