@@ -25,6 +25,8 @@ STUCK = frozenset({flow.STOPPED, flow.WAITING, halt.USER_STOP, STALLED, CHECK_MI
 AGAIN, START = "again", "start"
 # 計画のリポジトリの、`CHECK_MISSING` で流し直した Issue の項目（流し直しごとに 1 つ並べ、回数を数える）
 RETRIED = "retried"
+# 計画のリポジトリの、見回りで流し直す続き（`AGAIN` のうち `CHECK_MISSING` で流し直すもの）の項目。スロットの空きを待たずに起動する（#6098）
+PATROL = "patrol"
 # 計画のリポジトリの承認待ち（材料を添えて人に質問する Issue）と、`ndf run` へ渡す前の人の回答の項目
 APPROVALS, ANSWERS = "approvals", "answers"
 # 計画のリポジトリの、確かめ待ち・同じ失敗で流すのをやめた種類・失敗の種類ごとの止まった Issue・バージョンを出すかの質問の項目
@@ -68,6 +70,7 @@ def new_entry() -> dict[str, Any]:
     `scope` は流してよい範囲（無ければ None ですべて）、`in_scope` は範囲の中の開いている Issue（#5958）。
     `authors` は作成者の絞り方（`write` か `all`。まだ読めていなければ None で、何も流さない）、`outside` は範囲の外の Issue の件数（#6000）。
     `retried` は必須のチェックが現れずに止まって流し直した Issue（1 回ごとに 1 つ。#6061）。
+    `patrol` は続きのうち、見回りで流し直すもの（スロットの空きを待たない。#6098）。
     `facts` は計画に出る Issue の題と開いた blocked by の相手、`facts_at` はそれを読んだ時刻（#5998）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
@@ -75,6 +78,7 @@ def new_entry() -> dict[str, Any]:
         FAILURES: {}, REPEATED: [], VERIFYING: [], APPROVALS: [], ANSWERS: [], BASE_RED: None, BASE_LOOSE: None, "leaving": False,
         "auth": {}, "locked": [], "blocked": [], UNBLOCK: [], "name": None, "foreign": [], priority.RANK: None, "version": None,
         SCOPE: None, AUTHORS: None, INSIDE: [], OUTSIDE: 0, FACTS: [], FACTS_AT: None, RETRIED: [],
+        PATROL: [],
     }  # fmt: skip
 
 
