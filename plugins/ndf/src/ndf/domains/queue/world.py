@@ -5,11 +5,14 @@
 - 閉じる・追記するときは、根拠の値を本文の末尾へ足してから行う
 - `ndf run` は Issue ごとに新しいセッションの子プロセスで起動し、終わるのを待たない（このプロセスが落ちても `ndf run` は続く）
 - 中断の間は、流している Issue に `ndf run --stop` と同じ止める求め（`halt`）を書き、時間の上限を過ぎたら子の組を止める
+- 動いている `ndf run` の記録が `queue.stall` の秒より長く変わっていなければ、止まり（`plan.STALLED`）として返す。
+  止めるのは `ndf run --stop` と同じ口（`stop.stop_issues`）で行う（#5892）
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -23,15 +26,17 @@ from ndf.adapters import git, github
 from ndf.contracts import limits
 from ndf.core import places
 from ndf.domains.queue import trigger
-from ndf.domains.queue.plan import FINISHED
+from ndf.domains.queue.plan import FINISHED, STALLED
 from ndf.domains.release import ndf_settings
-from ndf.domains.run import children, debt, flow, halt, report
+from ndf.domains.run import children, debt, flow, halt, report, stop
 from ndf.domains.run.outside import Failed, Outside
 from ndf.progress import records
 
 PROMPT = "workflow/queue/judge.md"
 SCHEMA = "workflow/queue/judge.schema.json"
 LIMIT = "queue.judge"
+# 動いている `ndf run` を止まりとして扱う、記録が変わらない秒
+STALL = "queue.stall"
 # 材料に載せる本文の文字数（1 件ごと）。全文は AI が読める
 BODY = 300
 # バージョンを出す `ndf run --release` を起動したときの、このプロセスの起動の表のキー
@@ -42,6 +47,17 @@ _PROGRESS = re.compile(rf"^{re.escape(records.ISSUE_SECTION)}[ \t]*\n(.*?)(?=^##
 
 def _search_time(at: str) -> str:
     return datetime.fromisoformat(at).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def stalled_reason(row: Mapping[str, Any], now: datetime) -> Optional[str]:
+    """進み具合の 1 行（`report.status_row`）が、動いているのに記録が `queue.stall` の秒より長く変わっていなければ、その理由。ほかは None。"""
+    if row["result"] != flow.RUNNING or not row.get("updated_at"):
+        return None
+    idle = (now - datetime.fromisoformat(row["updated_at"])).total_seconds()
+    limit = limits.seconds(STALL)
+    if idle < limit:
+        return None
+    return f"工程 {row['step']} が {idle / 60:.0f} 分進んでいない（上限 {limit / 60:.0f} 分。最後に変わった時刻 {row['updated_at']}）"
 
 
 def _head(body: Optional[str]) -> Optional[str]:
@@ -113,12 +129,17 @@ class World:
         return places.resolve("ndf-run", Path(main))
 
     def run_states(self, main: str, numbers: Sequence[int]) -> dict[int, tuple[Optional[str], Optional[str], Optional[str]]]:
-        """Issue ごとの `ndf run` の状態の語・工程・理由。このプロセスが起動した `ndf run` が動いていれば、記録に関わらず流している。"""
+        """Issue ごとの `ndf run` の状態の語・工程・理由。このプロセスが起動した `ndf run` が動いていれば、記録に関わらず流している。
+        動いている記録が `queue.stall` の秒より長く変わっていなければ止まり（`STALLED`）。"""
         rows = {int(r["name"][1:]): r for r in report.progress_rows(self._run_folder(main), numbers)} if numbers else {}
+        now = datetime.now(timezone.utc)
         out: dict[int, tuple[Optional[str], Optional[str], Optional[str]]] = {}
         for number in numbers:
             proc = self._procs.get((main, number))
-            if proc is not None and proc.poll() is None:
+            idle = stalled_reason(rows[number], now) if number in rows else None
+            if idle is not None:
+                out[number] = (STALLED, rows[number].get("step"), idle)
+            elif proc is not None and proc.poll() is None:
                 out[number] = ("running", None, None)
             elif number in rows and rows[number]["result"] == flow.PARTIAL:
                 out[number] = (flow.PARTIAL, rows[number].get("step"), unmet_text(rows[number]))
@@ -137,6 +158,12 @@ class World:
                     children.stop_recorded(folder, number)
                 except children.Refused as exc:  # 別のホストの子は止められない。工程の境目で止まる
                     print(f"#{number} の子を止められない: {exc}", file=sys.stderr, flush=True)
+
+    def stop(self, main: str, numbers: Sequence[int]) -> None:
+        """`ndf run --stop` と同じ口で止める。止まりを確かめられなくても、工程の境目で止まる求めは残る。"""
+        _items, notes = stop.stop_issues(self._run_folder(main), list(numbers), os.environ)
+        for note in notes:
+            print(note, file=sys.stderr, flush=True)
 
     def materials(self, main: str, entry: Mapping[str, Any], looked: Mapping[str, Any], wishes: Sequence[Any]) -> dict[str, Any]:
         """判断の材料。Issue ごとに最後の `ndf run` の結果（`partial` なら満たしていない受け入れ条件）と本文の `## 進行` を添え、

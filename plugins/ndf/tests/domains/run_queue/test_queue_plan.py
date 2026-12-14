@@ -64,6 +64,9 @@ class Fake:
     def hold(self, main: str, numbers: Any, overdue: bool) -> None:
         self.calls.append(("hold", tuple(numbers), overdue))
 
+    def stop(self, main: str, numbers: Any) -> None:
+        self.calls.append(("stop", tuple(numbers)))
+
     def materials(self, main: str, entry: Any, looked: Any, wishes: Any) -> dict[str, Any]:
         return {"reasons": looked["reasons"], "requests": [w["text"] for w in wishes]}
 
@@ -150,6 +153,18 @@ def test_止まった_Issue_と人の要望は値を待たずに次の判断で�
     assert state["repos"][MAIN]["stuck"] == []  # 実行し直すと決めた 1 は待ち行列へ戻る
     assert state["repos"][MAIN]["queue"] == [2, 1]
     assert state["repos"][MAIN]["running"] == [3]
+
+
+def test_工程が決まった時間進まない_ndf_run_は止めてから止まりとして判断へ渡し_空いたスロットに次を流す(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1, 2, 3]), answer(queue=[2, 3])], concurrency=2)
+    plan.turn(tmp_path, world, [MAIN])
+    world.calls.clear()
+    world.states[1] = (plan.STALLED, "build", "工程 build が 130 分進んでいない")
+    state = plan.turn(tmp_path, world)
+    assert world.calls[:2] == [("stop", (1,)), ("judge", ("出来事: #1 が止まった（no_progress: 工程 build が 130 分進んでいない）",))]
+    assert world.calls[2:] == [("launch", 3)]  # 止めた 1 の代わりに空いたスロットへ待ち行列の先頭を流す
+    entry = state["repos"][MAIN]
+    assert (entry["running"], entry["queue"]) == ([2, 3], [])
 
 
 def test_中断の間は判断も起動もせず_流している_ndf_run_に止まる求めを伝え_再開で人が止めた_Issue_の続きを起動する(tmp_path: Path) -> None:

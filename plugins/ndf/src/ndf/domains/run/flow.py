@@ -32,7 +32,7 @@ from typing import Any, Callable, Optional
 from ndf import contracts
 from ndf.core import durable_calls, durable_locks
 from ndf.domains.relay import account_registry
-from ndf.domains.run import children, halt, record, upgrade
+from ndf.domains.run import children, halt, record, stops, upgrade
 from ndf.domains.run.outside import Conflict, Failed, Outside
 
 # 止まった結果の文で承認の打ち方を示すときに添える。会話の AI がうっかり承認を書かないため（#5851）
@@ -283,6 +283,8 @@ def _record_stop(job: Job, exc: Exception) -> None:
         )
     else:
         reason = exc.reason if isinstance(exc, Failed) else f"{type(exc).__name__}: {exc}"
+    if isinstance(exc, Failed) and exc.note is not None:  # 種類の値で読めるように、止まりの記録にも残す（#5875）
+        stops.write(job.folder, [job.number], exc.note, reason)
     job.save(status=STOPPED, reason=reason)
     job.say(f"止まった（{job.data.get('step')}）: {reason}")  # 読めない記録は工程を持たないことがある
 

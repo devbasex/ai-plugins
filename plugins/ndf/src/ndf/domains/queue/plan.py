@@ -24,6 +24,8 @@
 中断（`pause.json` がある）の間は、新しい判断と新しい `ndf run` を始めず、流している `ndf run` に工程の境目で止まる求め（`ndf run --stop` と
 同じ `halt`）を書く。時間の上限を過ぎたら今の工程の子を止める。人が止めた（`stopped_by_user`）`ndf run` は計画に残し、再開で続きを起動する。
 
+動いているのに記録が決まった時間変わらない `ndf run`（`STALLED`）は、`ndf run --stop` と同じ口で止めてから止まりとして判断へ渡す（#5892）。
+
 外の操作（GitHub・AI・`ndf run` の起動）は `World` が持ち、テストは差し替える。
 """
 
@@ -51,7 +53,9 @@ LIMIT = "queue.rest"
 _ID = re.compile(rf"^{PREFIX}(\d+)$")
 # `ndf run` の状態の語（`ndf run --status` の items の result）: 終わった・判断へ渡す止まり
 FINISHED = frozenset({flow.DONE, flow.PARTIAL})
-STUCK = frozenset({flow.STOPPED, flow.WAITING, halt.USER_STOP})
+# 動いているが、記録が決まった時間（`queue.stall`）変わっていない `ndf run`。`ndf run --stop` の口で止めて判断へ渡す（#5892）
+STALLED = "no_progress"
+STUCK = frozenset({flow.STOPPED, flow.WAITING, halt.USER_STOP, STALLED})
 # 止まった `ndf run` の続きを起動する種類（ほかは新しく流す `start` と、バージョンの幅の `ndf run --release`）
 AGAIN, START = "again", "start"
 # 判断の AI が選べば自動で出すバージョン種別。ほかの種別は人に問う（#5904）
@@ -72,6 +76,8 @@ class World(Protocol):
     def run_states(self, main: str, numbers: Sequence[int]) -> dict[int, tuple[Optional[str], Optional[str], Optional[str]]]: ...
 
     def hold(self, main: str, numbers: Sequence[int], overdue: bool) -> None: ...
+
+    def stop(self, main: str, numbers: Sequence[int]) -> None: ...
 
     def materials(self, main: str, entry: Mapping[str, Any], looked: Mapping[str, Any], wishes: Sequence[Any]) -> dict[str, Any]: ...
 
@@ -256,6 +262,9 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
     events: dict[str, list[str]] = {}
     for main, entry in state["repos"].items():
         states = world.run_states(main, entry["running"])
+        stalled = [n for n in entry["running"] if states[n][0] == STALLED]
+        if stalled:  # 進まない `ndf run` は止めてから判断へ渡す。止まりの記録が残るので、判断で戻せば止まった工程から続く
+            world.stop(main, stalled)
         sorted_runs = [(n, *_sort_run(entry, n, *states[n], pause)) for n in entry["running"]]
         happened = [event for _n, _keep, event in sorted_runs if event is not None]
         for n, _keep, event in sorted_runs:
