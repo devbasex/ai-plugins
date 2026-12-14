@@ -12,7 +12,7 @@ AI を起動したアカウントは工程と一緒に記録の `accounts` へ�
 進めるプロセスの番号・開始時刻・ホスト名を記録の `pid`・`pid_start`・`host` に残し、`ndf run --status` が落ちたプロセスの記録を見分ける。
 解いた衝突の回数は `conflicts` へ数え、マージの順番（`order`）が読む。
 承認の工程は、回答が無ければ `Waiting` を上げ、記録を `waiting` にして止まる（何を承認するかと読む材料は記録の `approval`）。
-回答（`answer`）は記録の `approvals` に残し、承認なら次の工程へ、却下なら工程の `reject` の工程へ理由（記録の `feedback`）を持って戻る。
+回答（`answer`）は記録の `approvals` に残し、承認なら次の工程へ、却下なら工程の `reject` の工程（実装）へ理由（記録の `feedback`）を持って戻る。`reject` の無い工程なら止まる。
 工程が `Unapproved`（承認した先頭とマージする先頭が違う）を上げたら、工程の `approve` の承認の工程へ戻り、もう一度承認を求める（#5851）。
 工程を始める前ごとに、今有効な NDF の導入のバージョンを読み（`upgrade`）、新しければ新しい工程を始めずに止まり、記録の `relaunch` と
 `upgrades` に残す（#5856）。呼んだ側（`cli`）は終了コードの表の `relaunch` で終わり、`--detach` の繰り返しが新しいバージョンで起動し直す。
@@ -152,10 +152,10 @@ class Job:
         return Path(self.data["worktree"])
 
     def worktree_diff(self) -> str:
-        """作業場所のコミットしていない差分。新しいファイルも載せる。"""
+        """マージ先から分かれた所からの、作業場所の差分。コミットの前のファイルも、先にコミットしたテストも載せる。"""
         git = Git(self.tree)
         git.run("add", "-A")
-        return git.run("diff", "HEAD")
+        return git.run("diff", git.merge_base(f"{self.data['remote']}/{self.data['base']}", "HEAD"))
 
     def skip(self) -> None:
         """今の工程を、することが無いので省いたと記録する（`ndf run --status <番号>` が済みと見分ける）。"""
@@ -192,6 +192,11 @@ def take_answer(job: Job, step: Mapping[str, Any]) -> bool:
     return True
 
 
+def restart_review(data: Mapping[str, Any]) -> dict[str, Any]:
+    """済んだレビューを、もう一度 1 回目から行わせる記録の値。それまでの回の指摘と回数は残す。"""
+    return {"review_done": False, "review_start": data["reviews"]}
+
+
 def answer(job: Job, approved: bool, reason: Optional[str] = None) -> None:
     """承認を待つ Issue へ回答を渡し、記録の `approvals` に残す。次の実行で承認の工程が読む（`answer`）。"""
     if job.data.get("status") != WAITING:
@@ -213,6 +218,7 @@ def first_record(number: int) -> dict[str, Any]:
         "reviews": 0,
         "review_fixes": 0,
         "review_findings": [],
+        "review_start": 0,
         "approvals": [],
         "upgrades": [],
         "accounts": [],
@@ -451,7 +457,8 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
         try:
             _step(job, step["id"], lambda: actions[step["run"]](job, step, None))
         except Rejected as rejected:
-            _go_back(job, steps, step.get("reject"), rejected, feedback=rejected.reason)
+            # 作り直すので、レビューと検証ブランチでの確かめも、直した後の実装でやり直す
+            _go_back(job, steps, step.get("reject"), rejected, feedback=rejected.reason, verify={}, **restart_review(job.data))
             continue
         except Unapproved as stale:
             _go_back(job, steps, step.get("approve"), stale)

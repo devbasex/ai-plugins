@@ -2026,9 +2026,16 @@
     {
       "term": "モードの切り替え",
       "context": "ndf-workflow",
-      "meaning": "ndf run の途中（設計の後とデプロイの前）に、AI が Issue と差分から後の工程のモードを strict へ上げるか軽い工程へ下げるかを決め、その工程の定義へ移ること。一度上げた後は下げない",
+      "meaning": "ndf run の途中（実装の後とデプロイの前）に、AI が Issue と差分から後の工程のモードを strict へ上げるか軽い工程へ下げるかを決め、その工程の定義へ移ること。一度上げた後は下げない",
       "code": "switch",
       "source": "plugins/ndf/contracts/workflow/run/switch.md"
+    },
+    {
+      "term": "仕様の変化の説明",
+      "context": "ndf-workflow",
+      "meaning": "変更で仕様がどう変わるかを、変わる前と後の具体例（入力と結果）で、コードでなく要求と設計の言葉で書いた説明。ndf run が実装の後に実物から書かせ、本番へのマージの承認の材料に載せる",
+      "code": "behavior_change",
+      "source": "docs/ndf/methodology.md"
     },
     {
       "term": "pace",
@@ -9293,7 +9300,7 @@
     {
       "term": "止まりの記録",
       "context": "ndf-durable",
-      "meaning": "ndf run が Issue ごとに残す、停止理由を文と別に表す種類（kind: login_missing・usage_limit・input_wait・relaunch_limit）と種類ごとの値と理由の文。記録の保存先の stops/<番号>.json にあり、--status が items[].stop に添える。--detach で始める前に止まった Issue も、これで理由を後から読める",
+      "meaning": "ndf run が Issue ごとに残す、停止理由を文と別に表す種類（kind: login_missing・usage_limit・input_wait・relaunch_limit・check_missing）と種類ごとの値と理由の文。記録の保存先の stops/<番号>.json にあり、--status が items[].stop に添える。--detach で始める前に止まった Issue も、これで理由を後から読める",
       "source": "docs/ndf/detail/run.md",
       "code": "stops"
     },

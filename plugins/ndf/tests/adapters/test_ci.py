@@ -682,3 +682,52 @@ def test_watch_steps_the_interval_back_one_factor_on_a_change() -> None:
     readings = [RUNNING, RUNNING, RUNNING, other, PASSED]
     ci.Watch(_reader(readings, clock, reads), 3600, clock=clock, sleep=clock.sleep).run()
     assert clock.sleeps == [first, first * factor, first * factor**2, first * factor]
+
+
+# --- `needs` の先の、名前の違う集計のジョブ（#6061） ---
+
+
+class _AggregateHub(_SuiteHub):
+    """チェックの一覧を読むたびに `rounds` の順で返す（尽きたら最後のまま）。"""
+
+    def __init__(self, rounds: list[list[dict]], states: dict[int, str]) -> None:
+        super().__init__([], states)
+        self.rounds = rounds
+
+    def check_runs(self, sha: str) -> list[dict]:
+        return self.rounds.pop(0) if len(self.rounds) > 1 else self.rounds[0]
+
+
+def _e2e_shards() -> list[dict]:
+    return [run(f"e2e-shard ({k})", rid=k, check_suite={"id": 5}) for k in (1, 2, 3)]
+
+
+def _e2e(**over) -> dict:
+    return run("e2e", rid=9, check_suite={"id": 5}, **over)
+
+
+def test_issue_6061_waits_for_an_aggregate_named_unlike_its_shards() -> None:
+    hub = _AggregateHub([_e2e_shards(), [*_e2e_shards(), _e2e(status="in_progress")], [*_e2e_shards(), _e2e()]], {5: "in_progress"})
+    clock = Clock()
+    done = ci.Watch(ci.watch_head(hub, "sha", ["e2e"], []), 3600, clock=clock, sleep=clock.sleep).run()
+    assert (done.reading.verdict, done.rounds) == ("passed", 3)
+
+
+def test_issue_6061_missing_only_after_every_run_ended() -> None:
+    ended = {5: "completed"}
+    assert ci.read_head_checks(_AggregateHub([_e2e_shards()], {**ended, 6: "queued"}), "sha", ["e2e"], []).verdict == "pending"
+    got = ci.read_head_checks(_AggregateHub([_e2e_shards()], ended), "sha", ["e2e"], [])
+    assert (got.verdict, got.missing) == ("missing", ["e2e"])
+    # 一覧を読んでから suite を読むまでの間に現れて終わったチェックは、読み直して拾う
+    assert ci.read_head_checks(_AggregateHub([_e2e_shards(), [*_e2e_shards(), _e2e()]], ended), "sha", ["e2e"], []).verdict == "passed"
+
+
+def test_issue_6061_ignores_suites_of_apps_that_never_add_a_check() -> None:
+    hub = _SuiteHub([], {})
+    rows = [
+        {"id": 5, "status": "queued", "latest_check_runs_count": 0, "app": {"slug": "some-app"}},
+        {"id": 6, "status": "queued", "latest_check_runs_count": 0, "app": {"slug": "github-actions"}},
+        {"id": 7, "status": "queued", "latest_check_runs_count": 1, "app": {"slug": "some-app"}},
+    ]
+    hub.rest = lambda method, path, params: {"check_suites": rows}
+    assert ci.check_suite_states(hub, "sha") == {6: "queued", 7: "queued"}

@@ -10,9 +10,9 @@ AI は起動するたびに中継のアカウントの登録簿から起動先�
 始めに Issue ごとにモードを決め、その工程の定義で進める（初期開発のフェーズなら prototype、ほかは AI が hotfix・light・standard・strict から選ぶ）。
 途中で止まっても落ちても、同じコマンドをもう一度実行すれば続きから進む（記録は耐久ワークフロー。`record`）。
 AI が満たせなかった受け入れ条件を返すと、PR はマージしても Issue は閉じず、結果の `items` は `partial` で残りを `unmet` に出す（#5834）。
-承認の工程（standard・strict の設計の承認と、初期開発でないリポジトリの本番へのマージの承認）では止まり、結果の `items` の `approval` に
+承認の工程（承認が必要なリポジトリの本番へのマージの承認）では止まり、結果の `items` の `approval` に
 何を承認するかと読む材料を返す。利用者が回答した後にだけ `--approve`（却下なら `--reject <理由>`）を添えて実行し直すと、回答を記録に残して続きから進む。
-初期開発でないリポジトリ（フェーズの設定が無いものを含む）で `merge_base_branch`・`release_branch` の版上げの PR は、マージの前に承認で止まり、材料を結果の `metrics.release.approval` に返す。
+`merge_base_branch`・`release_branch` の版上げの PR は、フェーズによらず、マージの前に承認で止まり、材料を結果の `metrics.release.approval` に返す。
 利用者が承認した後にだけ、Issue の番号を省いた `--release <幅> --approve` で続きから進む（#5851）。途中の進みは標準エラーに 1 行ずつ、結果は最後に結果 JSON で出す。
 始めに毎回、マージ・クローズの後に残ったブランチ・worktree・退避先を片付ける（`ndf worktree sweep` と同じ。残して知らせるものは `warnings`）。
 続けて、期間を過ぎて終わった Issue の記録を退避して消す（`retention`。`--report` の値は変わらない。#5889）。
@@ -71,7 +71,9 @@ def _parser() -> argparse.ArgumentParser:
         "--approve", action="store_true",
         help="承認を待つ Issue（Issue を省いて --release と添えれば版上げの PR）を承認して続きから進む。利用者が回答した後にだけ打つ",
     )  # fmt: skip
-    answer.add_argument("--reject", metavar="理由", help="承認を待つ Issue を却下し、理由を渡して設計からやり直す")
+    answer.add_argument(
+        "--reject", metavar="理由", help="承認を待つ Issue を却下し、理由を渡して実装からやり直す（hotfix・light は止まる）"
+    )
     p.add_argument("--report", action="store_true", help="何も進めず、記録から Issue ごとの時間と費用を集計して出す。Issue を省けば全件")
     p.add_argument(
         "--status", action="store_true",

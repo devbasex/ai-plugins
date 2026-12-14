@@ -50,6 +50,7 @@ def _serve(
     responses = {
         "/pulls/7": lambda: httpx.Response(200, json=PULL),
         "/check-runs": lambda: httpx.Response(200, json={"total_count": len(runs), "check_runs": runs}),
+        "/check-suites": lambda: httpx.Response(200, json={"total_count": 0, "check_suites": []}),
         "/logs": lambda: httpx.Response(log_status, text=log, headers={"content-type": "text/plain"}),
         "/actions/runs/9/artifacts": lambda: httpx.Response(200, json={"total_count": 0, "artifacts": []}),
         "/actions/runs/9": lambda: httpx.Response(200, json={"id": 9, "path": ".github/workflows/pytest.yml@refs/pull/7/merge"}),
@@ -219,8 +220,7 @@ def test_cli_items_marks_missing_and_stale_test_checks(
 ) -> None:
     # 現状固定: missing・stale の行の test は、分割ジョブを含むテストのチェック（--test "pytest (0/2)"）かで決まる。
     # 以前は Reading（missing=["CI / pytest (1/2)", "doc-lint"]・stale=["pytest", "W / lint (0/2)"]）を作って
-    # ci_cli._items を直接呼んでいた。公開のエントリポイントでは missing の名前は必須の検証のキー（前置きを外した名前）で、
-    # missing も stale も名前の順（大文字が先）に並ぶ
+    # ci_cli._items を直接呼んでいた。公開の口では missing は前置きを外した検証のキーで、どちらも名前の順（大文字が先）に並ぶ
     done_at = "2026-11-12T13:33:00Z"
     runs = [
         run("pytest", status="in_progress", completed_at=done_at, rid=1),

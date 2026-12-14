@@ -10,6 +10,7 @@
 | `usage_limit` | アカウントが利用上限に当たり、替え先が無い | `resets_at`（分からなければ null） |
 | `input_wait` | 工程が端末の入力を待っている | `attach` |
 | `relaunch_limit` | `--detach` の繰り返しが、起動し直しの回数の上限に達して諦めた | `limit`・`exit_code` |
+| `check_missing` | CI の実行がすべて終わっても、必須のチェックが現れない | `checks` |
 
 `relaunch_limit` は tmux の中のシェルの繰り返し（`detach.LOOP`）が同じ形で書く。同じ番号で `ndf run` を始め直すと消す。
 """
@@ -26,8 +27,8 @@ from ndf.domains.run import record
 FOLDER = "stops"
 # 利用上限は、AI の起動の失敗（`claude.Failure`）と同じ値
 USAGE_LIMIT = claude.Failure.USAGE_LIMIT.value
-LOGIN_MISSING, INPUT_WAIT, RELAUNCH_LIMIT = "login_missing", "input_wait", "relaunch_limit"
-KINDS = (LOGIN_MISSING, USAGE_LIMIT, INPUT_WAIT, RELAUNCH_LIMIT)
+LOGIN_MISSING, INPUT_WAIT, RELAUNCH_LIMIT, CHECK_MISSING = "login_missing", "input_wait", "relaunch_limit", "check_missing"
+KINDS = (LOGIN_MISSING, USAGE_LIMIT, INPUT_WAIT, RELAUNCH_LIMIT, CHECK_MISSING)
 
 
 def login_note(config_dir: Path) -> dict[str, Any]:
@@ -40,6 +41,10 @@ def limit_note(resets_at: Optional[str]) -> dict[str, Any]:
 
 def input_note(attach: str) -> dict[str, Any]:
     return {"kind": INPUT_WAIT, "attach": attach}
+
+
+def missing_note(checks: Sequence[str]) -> dict[str, Any]:
+    return {"kind": CHECK_MISSING, "checks": list(checks)}
 
 
 def _path(folder: Path, number: int) -> Path:

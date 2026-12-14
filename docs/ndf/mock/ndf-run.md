@@ -141,56 +141,68 @@ issue  #103  done    212  3.1875  docs/app/detail/export.md
 - `#103` は、止まった工程 `check` から始まる。作業場所を作り直さず、AI にコードを書かせ直さない
 - 直す回数の上限は、実行し直すたびに 0 から数える。費用と、`--report` で出す直した回数は前の実行の分を含む
 
-## 3. 設計の承認で止まり、回答して続きから進む
+## 3. 本番へのマージの承認で止まり、回答して続きから進む
 
-`standard`・`strict` のモードでは、AI が設計の文書を先に直した後、人の承認を待って止まる。
+承認が必要なリポジトリ（承認の明示の設定を先に見て、無いときだけフェーズで決める）では、本番へマージする前に 1 回だけ、人の承認を待って止まる。`standard`・`strict` のモードでは、テスト・実装・設計・レビューが済んだ実物がそろってから止まる。
 
 ```console
 $ ndf --output-format=json run 106
 片付け: 0 件（消さずに知らせるものは結果の warnings）
 #106 モード standard: 機能の追加に当たる
 #106 作業場所を作る
-#106 AI が設計の文書を先に直す
-#106 設計の承認を待つ
-#106 止まった（approve_design）: 設計の承認を待っている。利用者が回答した後にだけ --approve（却下なら --reject <理由>）を添えると、同じコマンドで続きから進む
+#106 AI がテストを先に書く
+#106 AI がコードを書く
+#106 AI が実装の後にモードを切り替えるか決める
+#106 モード standard のまま進む: どの条件にも当たらない
+#106 AI が実物から設計と仕様の変化の説明を書く
+#106 検査を流す
+#106 AI が設計と差分をまとめてレビューする
+#106 AI がデプロイの前にモードを切り替えるか決める
+#106 モード standard のまま進む: どの条件にも当たらない
+#106 PR を出す
+#106 PR #216 を出した
+#106 検証ブランチへ出してデプロイを待つ
+#106 本番へのマージの承認を待つ
+#106 止まった（approve_merge）: 本番へのマージの承認を待っている。利用者が回答した後にだけ --approve（却下なら --reject <理由>）を添えると、同じコマンドで続きから進む
 ```
 
-結果の `status` は `stopped`、`cause.kind` は `incomplete` で、終了コードは 6 である。止まった Issue の `items` の要素は次の形になる（JSON を読みやすく折り返した）。
+結果の `status` は `stopped`、`cause.kind` は `incomplete` で、終了コードは 6 である。止まった Issue の `items` の要素は次の形になる（JSON を読みやすく折り返し、一部を省いた）。
 
 ```json
-{"kind": "issue", "name": "#106", "result": "waiting", "pr": null, "usd": 0.3120, "mode": "standard",
- "step": "approve_design", "reason": "設計の承認を待っている", "worktree": "/home/dev/app/.worktrees/run/106",
- "approval": {"what": "設計", "summary": "CSV の書き出しを非同期にする。危険: …", "diff": "diff --git a/docs/app/design.md …",
-  "design_review": {"skipped": "…設計のレビューをせずに承認へ進んだ（モード standard: 機能の追加に当たる）"}}}
+{"kind": "issue", "name": "#106", "result": "waiting", "pr": 216, "usd": 1.9120, "mode": "standard",
+ "step": "approve_merge", "reason": "本番へのマージの承認を待っている", "worktree": "/home/dev/app/.worktrees/run/106",
+ "approval": {"what": "本番へのマージ", "pulls": ["https://github.com/example/app/pull/216"],
+  "diff": "https://github.com/example/app/pull/216/files",
+  "design": {"state": "known", "summary": "CSV の書き出しを非同期にした。捨てた案: … 前提: … 危険: …", "files": ["docs/app/design.md"]},
+  "behavior_change": {"state": "known", "before": "1 万件の書き出しは画面が固まる", "after": "すぐに受け付け、できたら知らせる"},
+  "verification": {"test_commit": {"state": "known", "commit": "3f2a…", "files": ["tests/test_export.py"]}}}}
 ```
 
-- `approval` は、何を承認するか（`what`）と読む材料である。PR が無いうちは、AI が書いた設計の要約（`summary`）と作業場所の差分（`diff`）を持つ。PR があれば、その URL（`pr`）を持つ
-- 設計の承認では `design_review` も持つ。`strict` は設計のレビューの回数と残った指摘（`rounds`・`findings`）、`standard` はレビューを省いた理由（`skipped`）である
-- 変わる動作（`behavior_change`）・影響する範囲（`impact`）・確認結果（`verification`）・未確認のこと（`unverified`）・元に戻す方法（`rollback`）・変更の量（`change_size`）も持つ（上の例では省いた）。例: `"unverified": {"state": "none", "detail": "確かめていないことは無い"}`、`"rollback": {"state": "unavailable", "reason": "AI の回答に無い"}`
+- `approval` は、何を承認するか（`what`）と読む材料である。実物の差分（`diff`）・設計（`design`）・仕様の変化の説明（`behavior_change`）を 1 回で読む
+- 影響する範囲（`impact`）・確認結果（`verification`）・未確認のこと（`unverified`）・元に戻す方法（`rollback`）・変更の量（`change_size`）・未検証の危険（`risks`）なども持つ。例: `"unverified": {"state": "none", "detail": "確かめていないことは無い"}`、`"rollback": {"state": "unavailable", "reason": "AI の回答に無い"}`
 - 回答しないまま同じコマンドを打っても、同じ所で止まる
 
-承認するなら `--approve` を添えて打つ。コードを書く工程から続く。
+承認するなら `--approve` を添えて打つ。マージの工程から続く。
 
 ```console
 $ ndf run 106 --approve
 片付け: 0 件（消さずに知らせるものは結果の warnings）
-#106 設計を承認した
-#106 設計の承認を待つ
-#106 AI がコードを書く
+#106 本番へのマージを承認した
+#106 本番へのマージの承認を待つ
+#106 CI を待ってマージする
   （以降は 1. と同じ）
 ```
 
-却下するなら `--reject <理由>` を添える。AI は理由を受け取って設計を直し、もう一度承認を待って止まる。
+却下するなら `--reject <理由>` を添える。AI は理由を受け取って実装を直し、設計とレビューもやり直して、もう一度承認を待って止まる（`hotfix`・`light` は作り直さずに止まる）。
 
 ```console
 $ ndf run 106 --reject "書き出しの上限件数を決めていない"
 片付け: 0 件（消さずに知らせるものは結果の warnings）
-#106 設計を却下した
-#106 設計の承認を待つ
-#106 却下された: 書き出しの上限件数を決めていない → AI が設計の文書を先に直す
-#106 AI が設計の文書を先に直す
-#106 設計の承認を待つ
-#106 止まった（approve_design）: 設計の承認を待っている。利用者が回答した後にだけ --approve（却下なら --reject <理由>）を添えると、同じコマンドで続きから進む
+#106 本番へのマージを却下した
+#106 本番へのマージの承認を待つ
+#106 却下された: 書き出しの上限件数を決めていない → AI がコードを書く
+#106 AI がコードを書く
+  （以降は上と同じく、本番へのマージの承認で止まる）
 ```
 
 承認を待っていない Issue を 1 つでも渡すと、どの Issue にも回答を書かず、引数の誤りで終わる。
@@ -265,7 +277,7 @@ Issue  状態     工程            理由                                    PR
 -----  -------  --------------  --------------------------------------  ---  -----------  -------------------------
 #101   done     -               -                                       210  0.9412       2026-12-13T02:41:07+00:00
 #103   running  merge           -                                       212  1.2050       2026-12-13T03:05:44+00:00
-#106   waiting  approve_design  設計の承認を待っている                  -    0.3120       2026-12-13T02:58:19+00:00
+#106   waiting  approve_merge   本番へのマージの承認を待っている        216  1.9120       2026-12-13T02:58:19+00:00
 #107   lost     check           -                                       -    0.4410       2026-12-13T01:12:30+00:00
 
 計数: status_version=1, issues=4

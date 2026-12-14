@@ -100,13 +100,13 @@ def test_承認待ちの_Issue_は承認の工程が待ちで_後の工程は未
     (item,) = _status(capsys, "7")
     rows = {s["id"]: s for s in item["step_progress"]}
     assert item["result"] == "waiting"
-    assert [rows[i]["state"] for i in ("design", "approve_design", "build", "close")] == ["done", "waiting", "pending", "pending"]
-    assert (rows["build"]["started_at"], rows["build"]["seconds"], rows["approve_design"]["retries"]) == (None, None, 0)
+    assert [rows[i]["state"] for i in ("write_design", "approve_merge", "merge", "close")] == ["done", "waiting", "pending", "pending"]
+    assert (rows["merge"]["started_at"], rows["merge"]["seconds"], rows["approve_merge"]["retries"]) == (None, None, 0)
     flow.answer(job, False, "章が足りない")
-    job = _run(repo, Fake(repo))  # 却下で設計からやり直し、もう一度承認で止まる
+    job = _run(repo, Fake(repo))  # 却下で実装からやり直し、もう一度承認で止まる
     (item,) = _status(capsys, "7")
     rows = {s["id"]: s for s in item["step_progress"]}
-    assert (rows["design"]["retries"], rows["approve_design"]["state"], rows["approve_design"]["retries"]) == (1, "waiting", 0)
+    assert (rows["build"]["retries"], rows["approve_merge"]["state"], rows["approve_merge"]["retries"]) == (1, "waiting", 0)
 
 
 def test_実行中の工程は今までの秒を足し_落ちた記録では失敗にする() -> None:
@@ -131,11 +131,11 @@ def test_直す工程の実行中は_渡した工程が失敗で_戻って通る
 
 
 def test_モードを切り替えた_Issue_は切り替える前に通った工程の後に先の工程が並ぶ() -> None:
-    switched = [{"from": "standard", "mode": "light", "after": "switch_design", "step": "build", "toward": "down"}]
-    times = [_time("prepare", 0, 1), _time("design", 1, 2), _time("switch_design", 2, 3), _time("build", 3, None, ok=False)]
-    ids = list(_rows("build", times, mode="light", mode_switches=switched))
-    assert ids[:6] == ["mode", "prepare", "design", "switch_design", "build", "docs"]
-    assert "approve_design" not in ids and ids[-1] == "close"
+    switched = [{"from": "standard", "mode": "light", "after": "switch_build", "step": "docs", "toward": "down"}]
+    times = [_time("prepare", 0, 1), _time("build", 1, 2), _time("switch_build", 2, 3), _time("docs", 3, None, ok=False)]
+    ids = list(_rows("docs", times, mode="light", mode_switches=switched))
+    assert ids[:6] == ["mode", "prepare", "write_tests", "build", "switch_build", "docs"]
+    assert "write_design" not in ids and ids[-1] == "close"
 
 
 def test_このバージョンに無いモードの記録とモードを決める前の記録も読める() -> None:

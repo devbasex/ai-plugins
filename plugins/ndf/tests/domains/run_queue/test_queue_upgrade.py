@@ -132,3 +132,13 @@ def test_起動し直せずに止まった計画は状態に理由が出る(
     assert queue_cli.main(["--status"]) == 0
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert out["metrics"]["newer_version"] == MOVED and "12.2.6 で起動し直すために止まっている" in out["summary"]
+
+
+def test_止まりの記録の種類から_必須のチェックが現れない止まりを見分ける(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    data = {"issue": 4, "status": "stopped", "step": "merge", "reason": "現れない", "usd": 0, "times": []}
+    world = world_mod.World(1)
+    monkeypatch.setattr(world, "_run_folder", lambda main: tmp_path)
+    monkeypatch.setattr(world_mod.report, "issue_records", lambda folder, numbers: [data])
+    assert world.run_states(MAIN, [4]) == {4: ("stopped", "merge", "現れない")}
+    world_mod.stops.write(tmp_path, [4], world_mod.stops.missing_note(["e2e"]), "現れない")
+    assert world.run_states(MAIN, [4]) == {4: (shape.CHECK_MISSING, "merge", "現れない")}

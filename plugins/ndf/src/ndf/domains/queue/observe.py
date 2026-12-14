@@ -7,6 +7,8 @@
 直す Issue は計画の `base_red` に 1 件だけ持つ。CI が通ったら求めを消し、止めたマージが続く（#5894）。
 
 NDF の新しいバージョンのために止まった `ndf run`（`NEWER_VERSION`）は、どの工程でも止まりとして数えず、続きを起動する（#5966）。
+必須のチェックが現れずに止まった `ndf run`（`CHECK_MISSING`）は失敗に数えず、`queue.same_failures` 回までは続きを起動し、
+それでも現れなければ止まりとして判断へ渡す（#6061）。
 止まりは種類ごとに数え、同じ失敗が続いたら原因の Issue を起票する（`failures`。#5893）。
 
 動いているのに記録が決まった時間変わらない `ndf run`（`STALLED`）は、`ndf run --stop` と同じ口で止めてから止まりとして判断へ渡す（#5892）。
@@ -38,10 +40,12 @@ from ndf.domains.queue.shape import (
     AGAIN,
     APPROVALS,
     BASE_RED,
+    CHECK_MISSING,
     FACTS,
     FACTS_AT,
     FINISHED,
     NEWER_VERSION,
+    RETRIED,
     STALLED,
     STUCK,
     VERIFYING,
@@ -59,13 +63,15 @@ if TYPE_CHECKING:
 
 
 def _sort_run(
-    entry: dict[str, Any], number: int, got: Optional[str], step: Optional[str], reason: Optional[str]
+    entry: dict[str, Any], number: int, got: Optional[str], step: Optional[str], reason: Optional[str], retries: int
 ) -> tuple[bool, Optional[str]]:
     """流している Issue 1 件の状態を計画へ写す。計画に残すか（流し続ける・続きを起動する）と、判断へ渡す出来事を返す。
 
     中断で止まったものは、再開の後に初めて読んでも止まりにせず続きを起動する（止まりの理由で個別の `--stop` と見分ける。#5974）。
     他のマシンがロックを持つ Issue で止まったのは取り合いに負けたので、止まりにせず待ち行列の先頭へ戻す（ロックが外れたら流す）。
+    必須のチェックが現れずに止まったものは、`retries` 回までは続きを起動し、超えたら止まりにする（#6061）。
     スロットを待つ続きは続きのまま残し、動き出したか終わったものは続きから外す（スロットの数を実際に合わせる。#5976）。"""
+    waited = number in entry[AGAIN]
     entry[AGAIN] = [n for n in entry[AGAIN] if n != number]
     if got in STUCK and number in locked_issues(entry):
         if number not in entry["queue"]:
@@ -77,6 +83,11 @@ def _sort_run(
     if got in FINISHED or got == flow.WAITING:  # 承認待ちは人に問う（`_hold_approval`）。失敗として数えず、判断も回さない
         return False, None
     if got in (report.LOST, NEWER_VERSION) or (got == halt.USER_STOP and reason == halt.PAUSE_REASON):
+        entry[AGAIN].append(number)
+        return True, None
+    if got == CHECK_MISSING and (waited or entry[RETRIED].count(number) < retries):
+        if not waited:  # スロットを待つ間に読み直しても、流し直した回数に数えない
+            entry[RETRIED].append(number)
         entry[AGAIN].append(number)
         return True, None
     if got in STUCK:
@@ -196,17 +207,19 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     waiting = [n for n in entry["running"] if states[n][0] == flow.WAITING]
     for n in waiting:
         _hold_approval(world, main, entry, n, states[n][1])
-    sorted_runs = [(n, *_sort_run(entry, n, *states[n])) for n in entry["running"]]
+    retries = int(world.limits(main)["same_failures"]) if any(states[n][0] == CHECK_MISSING for n in entry["running"]) else 0
+    sorted_runs = [(n, *_sort_run(entry, n, *states[n], retries)) for n in entry["running"]]
     happened = [event for _n, _keep, event in sorted_runs if event is not None]
     for n, _keep, event in sorted_runs:
         if event is not None:
             got, step, reason = states[n]
-            if got == halt.USER_STOP:  # 人が意図して止めた。失敗として数えない
+            if got in (halt.USER_STOP, CHECK_MISSING):  # 人が意図して止めた・CI の側の止まり。Issue の失敗として数えない
                 continue
             happened += count_failure(world, main, entry, n, step, reason)
     if any(not keep and event is None and n not in waiting for n, keep, event in sorted_runs) and not entry["queue"]:
         happened.append("待ち行列が空いた")
     entry["running"] = [n for n, keep, _event in sorted_runs if keep]
+    entry[RETRIED] = [n for n in entry[RETRIED] if n in entry["running"]]
     if pause is not None and entry["running"]:
         world.hold(main, entry["running"], overdue(pause))
     return happened

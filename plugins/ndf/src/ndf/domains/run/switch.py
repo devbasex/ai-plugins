@@ -1,4 +1,4 @@
-"""`ndf run` の切り替えの工程（`switch`）。設計の後とデプロイの前に、後の工程のモードを上げるか下げるかを AI に選ばせる（#5739）。
+"""`ndf run` の切り替えの工程（`switch`）。実装の後（設計を書く前）とデプロイの前に、後の工程のモードを上げるか下げるかを AI に選ばせる（#5739）。
 
 選択肢は工程の定義の `to` の `up`・`down`（先のモード・進め直す工程・当たる条件 `when`）で、AI は Issue と差分を読み、当たる向きか `stay` を返す。
 当たれば記録の `switch` に残し、流れ（`flow._switch`）がその定義へ移る。一度上げた後は下げない（上げ下げを繰り返さないため）。
@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Optional
 
-from ndf.domains.run.flow import Job, definition_file
+from ndf.domains.run.flow import Job, definition_file, restart_review
 
 
 def _offered(job: Job, step: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
@@ -40,4 +40,5 @@ def switch(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     if picked is None:  # stay か、この工程で選べない向き
         job.say(f"モード {job.data.get('mode')} のまま進む: {answer['reason']}")
         return
-    job.save(switch={"mode": picked["mode"], "step": picked["step"], "toward": answer["toward"], "reason": answer["reason"]})
+    again = restart_review(job.data) if answer["toward"] == "up" else {}  # 上げた先の観点で、レビューをやり直す
+    job.save(switch={"mode": picked["mode"], "step": picked["step"], "toward": answer["toward"], "reason": answer["reason"]}, **again)
