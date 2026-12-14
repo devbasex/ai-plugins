@@ -2605,6 +2605,13 @@
       "source": "docs/specifications/ndf-testenv-reclaim.md"
     },
     {
+      "term": "割り当ての無い環境",
+      "context": "ndf-worktree",
+      "meaning": "作業場所の下を作業ディレクトリに持つ compose のプロジェクトのうち、割り当て表に有効な行が無いもの。docker compose run を直に打つと立つ。ndf worktree testenv sweep と ndf worktree merged が見回る",
+      "source": "plugins/ndf/skills/worktree/references/test-execution.md",
+      "code": "compose_sweep"
+    },
+    {
       "term": "残った割り当て",
       "context": "ndf-worktree",
       "meaning": "解放の時刻が空で、worktree のディレクトリが無く、git worktree lock もされていない割り当て",
@@ -7902,6 +7909,42 @@
       "source": "plugins/ndf/skills/tdd-cycle/references/external-dependencies.md"
     },
     {
+      "term": "シャード",
+      "context": "ndf-ci-test",
+      "meaning": "テストを並列に走らせるために分けた 1 つ分。CI では 1 つのジョブが 1 つのシャードを走らせ、割り当てはテストのファイルごとに行う",
+      "source": "plugins/ndf/skills/tdd-cycle/references/ci-testing.md"
+    },
+    {
+      "term": "集約ジョブ",
+      "context": "ndf-ci-test",
+      "meaning": "すべてのシャードの結果をまとめて 1 つの結論を出すジョブ。必須のチェックにはこのジョブの名前だけを登録する",
+      "source": "plugins/ndf/skills/tdd-cycle/references/ci-testing.md"
+    },
+    {
+      "term": "実測秒の表",
+      "context": "ndf-ci-test",
+      "meaning": "テストのファイルごとの実測の秒数を持つ表。シャードへの割り当ての重さに使い、JUnit XML から作る",
+      "source": "plugins/ndf/skills/tdd-cycle/references/ci-testing.md"
+    },
+    {
+      "term": "件数の突き合わせ",
+      "context": "ndf-ci-test",
+      "meaning": "収集したテストの件数と、全シャードが走らせた件数の合計を比べ、違えば止めること",
+      "source": "plugins/ndf/skills/tdd-cycle/references/ci-testing.md"
+    },
+    {
+      "term": "サービスコンテナ",
+      "context": "ndf-ci-test",
+      "meaning": "GitHub Actions のジョブが、ワークフローの `services:` で定義して立てるコンテナ",
+      "source": "plugins/ndf/skills/tdd-cycle/references/ci-testing.md"
+    },
+    {
+      "term": "移行済みイメージ",
+      "context": "ndf-ci-test",
+      "meaning": "マイグレーションを適用した DB を作り込んだコンテナのイメージ。タグは作り込みの手順のバージョン・DB のバージョン・移行ファイルの内容から決める",
+      "source": "plugins/ndf/skills/tdd-cycle/references/ci-testing.md"
+    },
+    {
       "term": "収集の確かめ",
       "context": "ndf-cross-refactoring",
       "meaning": "cross-refactoring が、足したテストを全体の実行が収集するかを suite の `collect_command` で確かめる工程。成功と読む終了コードは suite の設定から読み、設定が無ければ 0 だけ",
@@ -9302,6 +9345,13 @@
       "meaning": "ndf queue の計画にあるリポジトリの、空いたスロットを埋める順（1 以上の整数。小さいほど先）。`ndf queue --priority` でマシンごとに決め、ほかのマシンと共有しない。決めていないリポジトリは最後に置く。リポジトリの中の Issue の順は変えない",
       "source": "plugins/ndf/src/ndf/domains/queue/priority.py",
       "code": "priority"
+    },
+    {
+      "term": "流してよい範囲",
+      "context": "ndf-parallel",
+      "meaning": "ndf queue の計画にあるリポジトリで、流す・閉じる・まとめることを許す Issue の範囲（マイルストーン 1 つかラベル 1 つ）。`ndf queue --scope` で人がマシンごとに決め、外すまで残る。範囲の外の Issue は、判断の AI が選んでもスクリプトが流さない。決めていないリポジトリはすべての開いている Issue が範囲に入る",
+      "source": "plugins/ndf/src/ndf/domains/queue/scope.py",
+      "code": "scope"
     },
     {
       "term": "計画の事象",

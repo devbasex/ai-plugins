@@ -1,6 +1,6 @@
 ---
 name: tdd-cycle
-description: "Write a failing test first, then the smallest implementation that passes, and keep tests free of real waits and child processes. Use when adding behavior, fixing a bug, or writing, fixing or reviewing a test（テスト駆動・先にテスト・再現テスト・テストを書く・テストを直す・遅いテスト）."
+description: "Write a failing test first, then the smallest implementation that passes, and keep tests free of real waits and child processes. Use when adding behavior, fixing a bug, or writing, fixing or reviewing a test（テスト駆動・先にテスト・再現テスト・テストを書く・テストを直す・遅いテスト・CI のテスト）."
 ---
 
 # テスト駆動のサイクル
@@ -27,6 +27,7 @@ description: "Write a failing test first, then the smallest implementation that 
 **テストを書く・直す・レビューするときは、サイクルの外でもこのセクションと [references/test-quality.md](references/test-quality.md) に従う。**
 
 変更が DB・キャッシュ・キューとワーカー・外部 API に触れるときは、[references/external-dependencies.md](references/external-dependencies.md) も読む。
+CI のテストのワークフローを作る・直す・速くするときは、[references/ci-testing.md](references/ci-testing.md) を読む。
 
 - **本物の時間を待たない。** `sleep`・ポーリング（上限つきでも）・timeout・錠の待ちを本物の時間で確かめない。判断を
   純粋な関数へ寄せ、時計と結果を差し替えて確かめる（例 5）
@@ -175,4 +176,5 @@ E   ImportError: cannot import name 'validate'   ← 期待と違う。先にこ
 - [references/test-quality.md](references/test-quality.md) — 脆いテスト・本物の時間を待つテスト・子のプロセスを起動するテストの例と代替
 - [references/testing-levels.md](references/testing-levels.md) — 単体・結合・コントラクト・端から端までの使い分け
 - [references/external-dependencies.md](references/external-dependencies.md) — DB・キャッシュ・キューとワーカー・外部 API を使うテストの階層・つなぐ先・テストデータ・1 件の所要時間の上限
+- [references/ci-testing.md](references/ci-testing.md) — CI で DB・キャッシュを立てるテンプレート・シャードの割り当てと件数の突き合わせ・必須のチェック・CI の時間の目標
 - `/ndf:out-of-scope` — 対象の外で見つけた課題の起票と、起票先のリポジトリの判断

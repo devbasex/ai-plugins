@@ -9,6 +9,8 @@
 `partial`（マージしたが満たしていない受け入れ条件が残った）で終わった Issue は、閉じず、流し直さず、待ち行列の外の
 確かめ待ち（`verifying`）に置く。判断の AI が閉じる・待ち行列へ入れると回答しても、スクリプトが行わない。Issue の本文の `## 進行` に
 人か AI が確かめの結果を書くと、材料で分かり、確かめ待ちを外れる（#5906）。
+
+流してよい範囲の外の Issue は、判断の AI が回答しても閉じず、まとめず、待ち行列へ入れない。まとめ用の Issue は範囲へ入れる（#5958）。
 """
 
 from __future__ import annotations
@@ -19,7 +21,8 @@ from contextlib import contextmanager
 from typing import Any
 
 from ndf.domains.queue.port import World
-from ndf.domains.queue.shape import ANSWERS, APPROVALS, RELEASE_ASK, VERIFYING, put_fix_first, repeated_issues
+from ndf.domains.queue.scope import INSIDE, SCOPE
+from ndf.domains.queue.shape import ANSWERS, APPROVALS, RELEASE_ASK, VERIFYING, outside_scope, put_fix_first, repeated_issues
 
 # 要望の中の Issue の番号
 _ISSUE = re.compile(r"#(\d+)")
@@ -88,7 +91,7 @@ def _settle_marks(entry: dict[str, Any], judged: Mapping[str, Any]) -> None:
 
 
 def _close_all(world: World, main: str, answer: Mapping[str, Any], kept: set[int], errors: list[str]) -> set[int]:
-    """閉じると決めた Issue を閉じ、閉じた番号を返す。`kept`（流している・確かめ待ちの Issue）には触れない。"""
+    """閉じると決めた Issue を閉じ、閉じた番号を返す。`kept`（流している・確かめ待ち・流してよい範囲の外の Issue）には触れない。"""
     closed: set[int] = set()
     for item in (c for c in answer["close"] if c["issue"] not in kept):
         with _collect_failure(errors, f"#{item['issue']} を閉じられない"):
@@ -97,11 +100,14 @@ def _close_all(world: World, main: str, answer: Mapping[str, Any], kept: set[int
     return closed
 
 
-def _merge_all(world: World, main: str, answer: Mapping[str, Any], queue: list[int], errors: list[str]) -> list[int]:
-    """まとめ用の Issue を起票し、待ち行列の中の組をそれに置き換えた待ち行列を返す。"""
-    for merge in answer["merge"]:
+def _merge_all(world: World, main: str, entry: dict[str, Any], answer: Mapping[str, Any], queue: list[int], errors: list[str]) -> list[int]:
+    """まとめ用の Issue を起票し、待ち行列の中の組をそれに置き換えた待ち行列を返す。流してよい範囲の外の Issue を含む組はまとめない。"""
+    for merge in (m for m in answer["merge"] if not outside_scope(entry, m["issues"])):
         with _collect_failure(errors, f"{', '.join(f'#{n}' for n in merge['issues'])} をまとめられない"):
             number = world.umbrella(main, merge["title"], _umbrella_body(merge))
+            if entry.get(SCOPE) is not None:
+                world.put_in_scope(main, number, entry[SCOPE])
+                entry[INSIDE] = sorted({*entry[INSIDE], number})
             spots = [queue.index(n) for n in merge["issues"] if n in queue]
             queue = [n for n in queue if n not in merge["issues"]]
             queue.insert(min(spots) if spots else len(queue), number)
@@ -185,14 +191,17 @@ def settle_answer(
     running = set(entry["running"])
     verifying = _settle_verifying(entry, judged)
     errors += [f"#{c['issue']} は partial で確かめ待ちなので閉じない" for c in answer["close"] if c["issue"] in verifying]
-    closed = _close_all(world, main, answer, running | verifying, errors)
+    chosen = [*answer["queue"], *(c["issue"] for c in answer["close"]), *(n for m in answer["merge"] for n in m["issues"])]
+    outside = outside_scope(entry, chosen)
+    errors += [f"#{n} は流してよい範囲の外なので、流さない・閉じない・まとめない" for n in sorted(outside)]
+    closed = _close_all(world, main, answer, running | verifying | outside, errors)
     asked = {a["issue"] for a in answer["ask"]}
     _settle_marks(entry, judged)
     _settle_approvals(entry, answer, wishes, errors)
     approving = {a["issue"] for a in entry[APPROVALS]} | {a["issue"] for a in entry[ANSWERS]}
     blocked = set(entry["blocked"]) | _report_bugs(world, main, entry, answer, errors)
-    kept = running | closed | asked | verifying | repeated_issues(entry) | approving | blocked
-    queue = _merge_all(world, main, answer, [n for n in dict.fromkeys(answer["queue"]) if n not in kept], errors)
+    kept = running | closed | asked | verifying | repeated_issues(entry) | approving | blocked | outside
+    queue = _merge_all(world, main, entry, answer, [n for n in dict.fromkeys(answer["queue"]) if n not in kept], errors)
     _append_all(world, main, answer, errors)
     entry["queue"], entry["asks"] = queue, answer["ask"]
     entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in set(queue) | closed | blocked]

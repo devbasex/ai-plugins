@@ -2,6 +2,7 @@
 
     ndf worktree deps <worktree> [--if-unprepared]
     ndf worktree localenv <setup|verify|healthcheck|aim|mode> [worktree]
+    ndf worktree testenv sweep [--idle <期間>] [--apply] [--volumes]   # 割り当ての無い環境の見回り（既定は見るだけ）
     ndf worktree testenv <env|tag|bake|up|stop|down|test|compose-env|reap|reclaim|expose|unexpose> [worktree] [オプション]
 
 設定（か、そのセクション）が無いリポジトリでは何もせず、`ok` と「適用外」の要約を返す。
@@ -21,7 +22,8 @@ from ndf.domains.worktree import container, deps, localenv, localenv_decide, out
 from ndf.testing.command import parse_period
 
 LOCALENV = ("setup", "verify", "healthcheck", "aim", "mode")
-TESTENV = ("env", "tag", "bake", "up", "stop", "down", "test", "compose-env", "reap", "reclaim", "expose", "unexpose", "store-up")
+# testenv の操作。`sweep` は testenv の設定が無くても働き、処理は `cli` が持つ
+TESTENV = ("env", "tag", "bake", "up", "stop", "down", "test", "compose-env", "reap", "reclaim", "expose", "unexpose", "store-up", "sweep")
 NOT_APPLICABLE = "適用外（設定か、そのセクションが無い）"
 
 
@@ -40,6 +42,7 @@ def add_parsers(sub: Any) -> None:
     te.add_argument("--kind")
     te.add_argument("--out", type=Path)
     te.add_argument("--idle")
+    te.add_argument("--apply", action="store_true", help="sweep で環境を実際に止める・外す（付けなければ見るだけ）")
     te.add_argument("--volumes", action="store_true")
     te.add_argument("--wait-service", action="append", default=[], dest="wait")
 

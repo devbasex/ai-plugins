@@ -41,6 +41,7 @@ from ndf.domains.queue.notices import notify_people
 from ndf.domains.queue.observe import guard_repo, look_repo, observe_repo, read_usage
 from ndf.domains.queue.pause import paused
 from ndf.domains.queue.port import World
+from ndf.domains.queue.scope import INSIDE, SCOPE, scopes
 from ndf.domains.queue.settle import settle_answer
 from ndf.domains.queue.shape import AGAIN, NEWER_VERSION, START, VERIFYING, initial, new_entry
 from ndf.domains.queue.starts import APPROVE, REJECT, answer_reason, plan_starts, settle_start
@@ -194,9 +195,11 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
     if state[NEWER_VERSION] is not None:
         return state, {}
     happened: dict[str, list[str]] = {}
-    ranks = priority.priorities(_ctx["folder"])
+    ranks, allowed = priority.priorities(_ctx["folder"]), scopes(_ctx["folder"])
     for main, entry in state["repos"].items():
         entry[priority.RANK] = ranks.get(main)
+        if entry.get(SCOPE) != allowed.get(main):  # 前の範囲の Issue を残さない（読めない間は何も流さない）
+            entry[SCOPE], entry[INSIDE] = allowed.get(main), []
         before = list(entry["running"])
         happened[main] = observe_repo(world, main, entry, pause)
         events.note_ended(state, main, before)
@@ -232,6 +235,8 @@ def queue_look(state: Mapping[str, Any], happened: Mapping[str, list[str]]) -> d
         if entry["leaving"]:
             continue
         wished = [f"人の要望: {w['text']}" for w in state["wishes"] if w["repo"] == main]
+        if entry["last"] is not None and entry["last"].get(SCOPE) != entry.get(SCOPE):
+            wished.append("流してよい範囲が変わった")
         repos[main] = look_repo(world, main, entry, [*happened[main], *wished], at, pause is not None)
     usage = account_usage.throttle(read_usage(world), world.concurrency)
     wake = any(r["reasons"] for r in repos.values()) or bool(
@@ -275,7 +280,7 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
     world: World = _ctx["world"]
     state = copy.deepcopy(state)
     entry = state["repos"][main]
-    entry["last"] = {"commit": seen["metrics"]["commit"], "at": record.now()}
+    entry["last"] = {"commit": seen["metrics"]["commit"], "at": record.now(), SCOPE: entry.get(SCOPE)}
     wishes = [w for w in state["wishes"] if w["repo"] == main]
     state["wishes"] = [w for w in state["wishes"] if w["repo"] != main]
     judgment: dict[str, Any] = {
