@@ -9,7 +9,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any, Optional
 
 from ndf.domains.queue import priority
-from ndf.domains.queue.scope import INSIDE, SCOPE
+from ndf.domains.queue.scope import ALL, AUTHORS, INSIDE, OUTSIDE, SCOPE
 from ndf.domains.run import flow, halt, report
 
 # `ndf run` の状態の語（`ndf run --status` の items の result）: 終わった（閉じていて流さなかったものを含む）・判断へ渡す止まり
@@ -50,12 +50,13 @@ def new_entry() -> dict[str, Any]:
     `name` は GitHub のリポジトリ（owner/name）、`foreign` は起票元のラベルのある Issue（#5897）、
     `priority` はこのマシンでのリポジトリの優先（小さいほど先。無ければ None で最後。#5947）、`version` は直近に測ったバージョン。
     `scope` は流してよい範囲（無ければ None ですべて）、`in_scope` は範囲の中の開いている Issue（#5958）。
+    `authors` は作成者の絞り方（`write` か `all`。まだ読めていなければ None で、何も流さない）、`outside` は範囲の外の Issue の件数（#6000）。
     `facts` は計画に出る Issue の題と開いた blocked by の相手、`facts_at` はそれを読んだ時刻（#5998）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
         FAILURES: {}, REPEATED: [], VERIFYING: [], APPROVALS: [], ANSWERS: [], BASE_RED: None, "leaving": False,
         "auth": {}, "locked": [], "blocked": [], "name": None, "foreign": [], priority.RANK: None, "version": None,
-        SCOPE: None, INSIDE: [], FACTS: [], FACTS_AT: None,
+        SCOPE: None, AUTHORS: None, INSIDE: [], OUTSIDE: 0, FACTS: [], FACTS_AT: None,
     }  # fmt: skip
 
 
@@ -94,10 +95,10 @@ def fix_of(entry: Mapping[str, Any]) -> Optional[int]:
 
 
 def outside_scope(entry: Mapping[str, Any], numbers: Iterable[int]) -> set[int]:
-    """`numbers` のうち、流してよい範囲の外の Issue。範囲を決めていなければ空。
+    """`numbers` のうち、流してよい範囲の外の Issue。人が範囲を決めておらず、作成者でも絞っていなければ空。
 
     デフォルトブランチを直す Issue は、ほかの Issue のマージを止めているので、範囲に関わらず流す。"""
-    if entry.get(SCOPE) is None:  # 前の形の計画の途中の周には項目が無い
+    if entry.get(SCOPE) is None and (AUTHORS not in entry or entry[AUTHORS] == ALL):  # 前の形の計画の途中の周には項目が無い
         return set()
     return set(numbers) - {*entry[INSIDE], fix_of(entry)}
 

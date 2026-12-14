@@ -61,7 +61,13 @@
               "pr": {"type": "string", "description": "読む PR の URL"},
               "summary": {"type": ["string", "null"], "description": "AI が書いた設計の要約"},
               "diff": {"type": "string", "description": "作業場所の差分（git diff）"},
-              "design_review": {"type": "object", "description": "設計の承認: strict はレビューの回数 rounds と最後の回の指摘 findings（形は workflow/run/review.schema.json の findings の 1 件）、レビューを省くモードは省いた理由 skipped"}
+              "design_review": {"type": "object", "description": "設計の承認: strict はレビューの回数 rounds と最後の回の指摘 findings（形は workflow/run/review.schema.json の findings の 1 件）、レビューを省くモードは省いた理由 skipped"},
+              "behavior_change": {"$ref": "../../schemas/approval-material.schema.json#/$defs/behavior_change"},
+              "impact": {"$ref": "../../schemas/approval-material.schema.json#/$defs/impact"},
+              "verification": {"$ref": "../../schemas/approval-material.schema.json#/$defs/verification"},
+              "unverified": {"$ref": "../../schemas/approval-material.schema.json#/$defs/unverified"},
+              "rollback": {"$ref": "../../schemas/approval-material.schema.json#/$defs/rollback"},
+              "change_size": {"$ref": "../../schemas/approval-material.schema.json#/$defs/change_size"}
             }
           },
           "started_at": {"type": ["string", "null"], "description": "--status: 最初の工程を始めた時刻（UTC の ISO 8601）。まだ始めていなければ null"},

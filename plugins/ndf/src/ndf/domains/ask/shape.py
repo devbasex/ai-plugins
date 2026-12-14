@@ -1,0 +1,90 @@
+"""質問の形を確かめて組む。形の SSOT は `contracts/schemas/ask.schema.json`（#5995）。"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import ValidationError
+
+from ndf import contracts
+from ndf.domains.ask.evidence import EvidenceError, collect_evidence
+
+SCHEMA = "schemas/ask.schema.json"
+MISSING, INVALID = "missing", "invalid"
+# AskUserQuestion の質問の見出し（12 字まで）と、推奨の選択肢の名前に足す語
+_HEADER, _RECOMMENDED = "判断", "（推奨）"
+
+
+def shape_version() -> int:
+    """質問の形のバージョン。"""
+    return int(contracts.load_schema(SCHEMA)["$defs"]["question"]["properties"]["version"]["const"])
+
+
+def problems(given: Any) -> list[dict[str, str]]:
+    """質問の誤り（種類・項目の場所・理由）。空の文字列と空の配列も、欠けた項目に数える。空の並びなら正しい。"""
+    schema = {**contracts.load_schema(SCHEMA), "$ref": "#/$defs/input"}
+    found = [row for error in Draft202012Validator(schema).iter_errors(given) for row in _rows(error)]
+    if not found:
+        found = _conflicts(given)
+    return sorted({row["name"]: row for row in found}.values(), key=lambda row: row["name"])
+
+
+def _row(kind: str, name: str, reason: str) -> dict[str, str]:
+    return {"kind": kind, "name": name, "reason": reason}
+
+
+def _rows(error: ValidationError) -> list[dict[str, str]]:
+    place = [str(p) for p in error.absolute_path]
+    if error.validator == "required":
+        fields = error.schema["properties"]
+        return [_row(MISSING, "/".join([*place, k]), _about(fields[k])) for k in error.validator_value if k not in error.instance]
+    empty = isinstance(error.instance, (str, list)) and not (error.instance.strip() if isinstance(error.instance, str) else error.instance)
+    reason = _about(error.schema) if empty or error.validator == "pattern" else error.message
+    return [_row(MISSING if empty else INVALID, "/".join(place) or "(最上位)", reason)]
+
+
+def _about(field: Mapping[str, Any]) -> str:
+    return str(field["description"]) if "description" in field else "形が合わない"
+
+
+def _conflicts(given: Mapping[str, Any]) -> list[dict[str, str]]:
+    """スキーマで見ない、項目どうしの食い違い。"""
+    options, pick = given["options"], given["recommendation"]["option"]
+    labels = [o["label"] for o in options]
+    views = {tuple(sorted(o["compare"])) if "compare" in o else () for o in options}
+    checks = (
+        (len(set(labels)) < len(labels), "options", "選択肢の名前が重なっている"),
+        (pick not in labels, "recommendation/option", f"選択肢に無い名前: {pick}"),
+        (len(views) > 1, "options/compare", "比べる観点が選択肢の間でそろっていない"),
+    )
+    return [_row(INVALID, name, reason) for bad, name, reason in checks if bad]
+
+
+def with_excerpts(given: Mapping[str, Any], cwd: Path) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    """根拠に抜粋を付けた質問と、読めなかった根拠の誤り。"""
+    found, bad = [], []
+    for i, ref in enumerate(given["evidence"]):
+        try:
+            found.append(collect_evidence(ref, cwd))
+        except EvidenceError as exc:
+            bad.append(_row(INVALID, f"evidence/{i}/ref", str(exc)))
+    return {**given, "evidence": found}, bad
+
+
+def standard_question(question: Mapping[str, Any]) -> dict[str, Any]:
+    """標準の AskUserQuestion へそのまま渡す入力。推奨する選択肢を 1 番目に置く。"""
+    pick = question["recommendation"]["option"]
+    ordered = sorted(question["options"], key=lambda o: o["label"] != pick)
+    options = [{"label": o["label"] + (_RECOMMENDED if o["label"] == pick else ""), "description": o["changes"]} for o in ordered]
+    row = dict(question=question["question"], header=_HEADER, multiSelect=False, options=options)
+    return dict(questions=[row], metadata=dict(source=question["source"]))
+
+
+def is_id(text: str) -> bool:
+    """質問の ID の形か。保存先のパスに使うので、読む前に確かめる。"""
+    pattern = contracts.load_schema(SCHEMA)["$defs"]["question"]["properties"]["id"]["pattern"]
+    return re.fullmatch(pattern, text) is not None

@@ -62,3 +62,8 @@
 | アーキテクチャ設計書 | — | プロジェクト全体の形を、目標から ADR までの 14 のセクションと読む順で残す文書。Issue ごとの設計文書の前に、触る領域に当たるセクションを読む | — | — | `plugins/ndf/skills/design/references/architecture-document.md` |
 | ADR | — | アーキテクチャ設計書の形と違う形を選んだ決定か、未決の質問を決めた決定の記録。状況・決定・採らなかった案を末尾に追記し、設計 Pull Request に載せる。Issue の中だけの決定は設計の決定 | — | — | `plugins/ndf/skills/design/references/architecture-document.md` |
 | 未決の質問 | — | アーキテクチャ設計書のセクションの 1 つ。全体の形のうちまだ決めていないことと、決める時期。決めたら ADR に残す | — | — | `plugins/ndf/skills/design/references/architecture-document.md` |
+| IaC への申し送り | — | IaC が別のリポジトリにあるときに、アプリの設計書から IaC の側へ、足してほしい資源・値と条件・アプリが受け取る値・必要な時期を渡す表。行ごとに IaC のリポジトリの Issue か PR を結ぶ | — | — | `plugins/ndf/skills/design/references/infrastructure.md` |
+| 脅威の洗い出し | — | 設計書の「セキュリティ」のセクションの表。守る資産とエントリポイントの組ごとに、STRIDE の 6 区分のうち当たる脅威と対策を書く。cross-review の脅威の範囲とは別 | — | — | `plugins/ndf/skills/design/references/security.md` |
+| 操作の記録 | — | 誰が（委任を受けたエージェントを含む）・いつ・どの経路で・何を・どの対象に行ったかを残す、追記だけの記録。個人情報と秘密情報の値は書かない。調べるためのログとは分ける | — | — | `plugins/ndf/skills/design/references/security.md` |
+| 障害対応の手順書 | — | 監視の通知を受けた人が最初に開く、確かめ方と対応を書いた文書（runbook）。既定の保存先は docs/runbooks/ | — | — | `plugins/ndf/skills/design/references/operations.md` |
+| 本番を使い始める条件 | — | 新しい構成要素や機能を本番で使い始める前に満たすことと、その確かめ方を並べた、設計書の「運用」のセクションの表 | — | — | `plugins/ndf/skills/design/references/operations.md` |

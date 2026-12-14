@@ -12,7 +12,7 @@
 
 {feedback}
 
-返すもの: summary は承認する人が読む要約（決めたこと・その理由・危険）、pr_title は設計の題。どちらも Issue と同じ言語で書く。情報の不足などで設計できないときだけ blocked に理由を書き、ほかは null にする。unmet は空にする。
+返すもの: summary は承認する人が読む要約（決めたこと・その理由・危険）、pr_title は設計の題。どちらも Issue と同じ言語で書く。情報の不足などで設計できないときだけ blocked に理由を書き、ほかは null にする。unmet は空にする。approval_material は人が承認で読む材料で、この設計のとおりに作ったときの変わる動作・影響する範囲・未確認のこと・元に戻す方法を書き、criteria は null にする。分からない項目は空や推測で埋めず null にする。
 
 # Issue #{number}: {title}
 

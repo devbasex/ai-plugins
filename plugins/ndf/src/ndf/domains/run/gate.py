@@ -15,7 +15,7 @@ from typing import Any, Optional
 from ndf.adapters import github
 from ndf.adapters.git import Git
 from ndf.adapters.github_pulls import pull_url
-from ndf.domains.run import destination
+from ndf.domains.run import destination, material
 from ndf.domains.run.flow import Job, Rejected, Unapproved, Waiting
 from ndf.domains.run.reviews import review_line
 
@@ -76,7 +76,7 @@ def merge_material(job_data: Mapping[str, Any], repo: str, what: str, head: str,
         risks.append(f"差分のレビュー: モード {mode} はレビューの工程を持たないので、レビューしていない")
     risks += [f"残したレビューの指摘: {review_line(f)[2:]}" for f in _listed(data, "review_findings")]
     risks += [f"満たしていない受け入れ条件: {u}" for u in _listed(data, "unmet")]
-    material = {
+    out = {
         "what": what,
         "pulls": [pull_url(repo, data["pr"])],
         "head": head,
@@ -85,8 +85,15 @@ def merge_material(job_data: Mapping[str, Any], repo: str, what: str, head: str,
         "risks": _named(risks, NO_RISK),
     }
     if data.get("reask"):
-        material["reask"] = data["reask"]
-    return material
+        out["reask"] = data["reask"]
+    return out
+
+
+def _merge_waiting(job: Job, what: str, head: str, targets: Sequence[str]) -> Waiting:
+    """承認の材料へ、変わる動作・影響する範囲・確認結果などの項目（`material`）を足して待つ。"""
+    out = merge_material(job.data, job.outside.repo, what, head, targets)
+    risks = [r for r in out["risks"] if r != NO_RISK]
+    return Waiting({**out, **material.merge_items(job, head, risks)})
 
 
 def release_material(
@@ -130,14 +137,14 @@ def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
     targets = destination.verify_targets(job)
     given = job.data.get("answer")
     if given is None or given["step"] != step["id"]:
-        raise Waiting(merge_material(job.data, job.outside.repo, step["what"], head, targets))
+        raise _merge_waiting(job, step["what"], head, targets)
     job.save(answer=None)
     if not given["approved"]:
         raise Rejected(given["reason"] or "理由なし")
     shown = job.data["approval"]["head"]
     if shown != head:
         job.save(reask=f"承認した {shown[:12]} の後に作業ブランチへコミットが足された（今の先頭は {head[:12]}）")
-        raise Waiting(merge_material(job.data, job.outside.repo, step["what"], head, targets))
+        raise _merge_waiting(job, step["what"], head, targets)
     job.save(merge_approved_head=head, reask=None)
 
 

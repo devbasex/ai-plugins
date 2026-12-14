@@ -9356,9 +9356,16 @@
     {
       "term": "流してよい範囲",
       "context": "ndf-parallel",
-      "meaning": "ndf queue の計画にあるリポジトリで、流す・閉じる・まとめることを許す Issue の範囲（マイルストーン 1 つかラベル 1 つ）。`ndf queue --scope` で人がマシンごとに決め、外すまで残る。範囲の外の Issue は、判断の AI が選んでもスクリプトが流さない。決めていないリポジトリはすべての開いている Issue が範囲に入る",
+      "meaning": "ndf queue の計画にあるリポジトリで、流す・閉じる・まとめることを許す Issue の範囲（マイルストーン 1 つかラベル 1 つ）。`ndf queue --scope` で人がマシンごとに決め、外すまで残る。範囲の外の Issue は、判断の AI が選んでもスクリプトが流さない。決めていないリポジトリはすべての開いている Issue が範囲に入る。設定 `queue.authors` で絞っている間（公開リポジトリの既定）は、書き込み権限のある人と ndf queue 自身が作成した Issue と、流してよいラベルの効く Issue だけが入る",
       "source": "plugins/ndf/src/ndf/domains/queue/scope.py",
       "code": "scope"
+    },
+    {
+      "term": "流してよいラベル",
+      "context": "ndf-parallel",
+      "meaning": "書き込み権限の無い人や bot が作成した Issue を流してよい範囲へ入れるラベル（設定 `queue.go_label`。既定 `ndf: go`）。書き込み権限のある人が付けたときだけ効き、付けた後に本文か題が変わると、付け直すまで効かない",
+      "source": "plugins/ndf/src/ndf/domains/queue/authors.py",
+      "code": "go_label"
     },
     {
       "term": "計画の事象",
@@ -9393,11 +9400,54 @@
       "code": "Scratch"
     },
     {
+      "term": "判断の材料",
+      "context": "ndf-workflow",
+      "meaning": "人に判断を求めるときに示す 5 つの項目。何を決めるか・分かったこと・根拠の場所・選択肢ごとに変わること・推奨と理由。ndf ask はどれかが欠けた質問を出さない",
+      "source": "docs/ndf/detail/ask.md"
+    },
+    {
+      "term": "質問の受け手",
+      "context": "ndf-workflow",
+      "meaning": "ndf ask の質問を別のプロセスから読み、人の回答を返す画面。会話を起動するときに環境変数 NDF_ASK_SCREEN で居ることを伝える。居なければ AskUserQuestion で聞く",
+      "source": "docs/ndf/detail/ask.md",
+      "code": "receiver"
+    },
+    {
       "term": "待っている理由",
       "context": "ndf-parallel",
       "meaning": "ndf queue --status が、待機中の Issue（待ち行列のものと、開いた blocked by が残って待ち行列に入らないもの）に種類の値で出す、まだ流し始めない理由。空き待ち（slot）・blocked by の完了待ち（blocked_by）・アカウントの上限（account_limit）・認証切れ（auth）・中断中（paused）・ほかのマシンが流している（other_machine）で、当たるものをすべて並べる",
       "source": "plugins/ndf/src/ndf/domains/queue/status.py",
       "code": "waits"
+    },
+    {
+      "term": "IaC への申し送り",
+      "context": "ndf-design",
+      "meaning": "IaC が別のリポジトリにあるときに、アプリの設計書から IaC の側へ、足してほしい資源・値と条件・アプリが受け取る値・必要な時期を渡す表。行ごとに IaC のリポジトリの Issue か PR を結ぶ",
+      "source": "plugins/ndf/skills/design/references/infrastructure.md"
+    },
+    {
+      "term": "脅威の洗い出し",
+      "context": "ndf-design",
+      "meaning": "設計書の「セキュリティ」のセクションの表。守る資産とエントリポイントの組ごとに、STRIDE の 6 区分のうち当たる脅威と対策を書く。cross-review の脅威の範囲とは別",
+      "source": "plugins/ndf/skills/design/references/security.md"
+    },
+    {
+      "term": "操作の記録",
+      "context": "ndf-design",
+      "meaning": "誰が（委任を受けたエージェントを含む）・いつ・どの経路で・何を・どの対象に行ったかを残す、追記だけの記録。個人情報と秘密情報の値は書かない。調べるためのログとは分ける",
+      "source": "plugins/ndf/skills/design/references/security.md"
+    },
+    {
+      "term": "障害対応の手順書",
+      "context": "ndf-design",
+      "meaning": "監視の通知を受けた人が最初に開く、確かめ方と対応を書いた文書（runbook）。既定の保存先は docs/runbooks/",
+      "source": "plugins/ndf/skills/design/references/operations.md"
+    },
+    {
+      "term": "本番を使い始める条件",
+      "context": "ndf-design",
+      "meaning": "新しい構成要素や機能を本番で使い始める前に満たすことと、その確かめ方を並べた、設計書の「運用」のセクションの表",
+      "source": "plugins/ndf/skills/design/references/operations.md"
     }
   ]
 }

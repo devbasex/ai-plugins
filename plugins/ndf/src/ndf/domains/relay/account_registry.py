@@ -18,6 +18,8 @@ import re
 import secrets
 import shlex
 import shutil
+import socket
+import time
 from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
@@ -299,10 +301,26 @@ def _alive(who: Any) -> bool:
     return process_start.still_running(who["pid"], who.get("start")) is not False
 
 
+def _elsewhere(row: Mapping[str, Any]) -> bool:
+    """ほかのホスト（登録簿を共有する別のコンテナなど）が書いた届けか。ホスト名の無い前の形の届けは、このホストのものとして読む。"""
+    return row.get("host") not in (None, socket.gethostname())
+
+
+def _lease_alive(path: Path, row: Mapping[str, Any]) -> bool:
+    """届けが生きているか。ほかのホストの PID はここから見えないので、更新の時刻（`account_lease` が進める）と期限で決める。"""
+    if not _elsewhere(row):
+        return _alive(row.get("owner")) or _alive(row.get("child"))
+    try:
+        return time.time() - path.stat().st_mtime <= limits.seconds("relay.lease")
+    except FileNotFoundError:  # noqa: NDF401 ファイル: 読んだ後に相手が消した届けは終わっている
+        return False
+
+
 def _scan_leases(store: Path, name: str) -> Iterator[tuple[Path, Optional[dict[str, Any]]]]:
     """使用の届けを 1 件ずつ読み、(パス, 生きていればその中身・残骸か読めなければ None) を流す。消さない。
 
-    生きているとは、`owner` か `child` が開始時刻も同じで生きているか、確かめられないこと。置き換えで書く届けが読めなければ
+    生きているとは、`owner` か `child` が開始時刻も同じで生きているか、確かめられないこと。ほかのホストの届けは、更新の時刻から
+    期限（`relay.lease`）の内であること（`_lease_alive`）。置き換えで書く届けが読めなければ
     残骸とする。読み方と生きているかの判定はここだけに置き、全件を集めるか 1 件で打ち切るかは呼ぶ側が選ぶ。
     """
     d = lease_dir(store, name)
@@ -313,14 +331,14 @@ def _scan_leases(store: Path, name: str) -> Iterator[tuple[Path, Optional[dict[s
             row = json.loads(p.read_text(encoding="utf-8"))
         except (OSError, ValueError):  # 読めない届けは残骸とする（消すかは呼ぶ側が決める）
             row = None
-        alive = isinstance(row, dict) and (_alive(row.get("owner")) or _alive(row.get("child")))
+        alive = isinstance(row, dict) and _lease_alive(p, row)
         yield p, row if alive else None
 
 
 def live_leases(store: Path, name: str) -> list[dict[str, Any]]:
     """生きている使用の届け（`_scan_leases`）。残骸と読めない届けは消して進む。
 
-    消すのは、どちらも消えた・pid が使い回されたと確かめられた届けだけ。呼ぶ側が登録の排他（`locked(store, name)`）を持つ。"""
+    消すのは、どちらも消えた・pid が使い回されたと確かめられた届けと、期限を過ぎたほかのホストの届けだけ。呼ぶ側が登録の排他（`locked(store, name)`）を持つ。"""
     out = []
     for p, row in _scan_leases(store, name):
         if row is not None:
@@ -347,6 +365,9 @@ def refuse_in_use(store: Path, name: str) -> None:
     live = live_leases(store, name)
     if not live:
         return
+    away = next((row["host"] for row in live if _elsewhere(row)), None)
+    if away is not None:
+        raise AccountInUse(f"アカウント {name} を別のホスト（{away}）で動いているレーンが使っている。その子を /exit で終えてから登録し直す")
     if any(_alive(row.get("owner")) for row in live):
         raise AccountInUse(f"アカウント {name} を動いているレーンが使っている。その子を /exit で終えてから登録し直す")
     raise AccountInUse(f"アカウント {name} を動いているプロセス（pid {live[0]['child']['pid']}）が使っている。終えてから登録し直す")

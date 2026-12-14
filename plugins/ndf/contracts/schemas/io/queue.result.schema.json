@@ -15,7 +15,7 @@
         "state": {"type": "string", "enum": ["running", "pausing", "paused"], "description": "--status: 回している・中断を求めて流している ndf run が止まるのを待っている・中断済み"},
         "stopping": {"type": "integer", "description": "--status: 中断を求めた後、まだ止まっていない ndf run の数"},
         "cycle": {"type": "integer", "description": "--status: 最後の周の回"},
-        "repos": {"type": "array", "description": "--status: 計画にあるリポジトリごとの待ち行列（repo・priority・queue・running・leaving・blocked_total・facts_at・next_release。priority はこのマシンでの優先で、小さいほど先、決めていなければ null。leaving は外している途中で、流している ndf run が終わると消える。blocked_total は items の blocked を切る前の全体の件数。facts_at は items の title と waits の blocked by の相手を GitHub から読んだ時刻（ISO 8601。まだ読んでいなければ null）。next_release は次のバージョンを出す見込み）"},
+        "repos": {"type": "array", "description": "--status: 計画にあるリポジトリごとの待ち行列（repo・priority・scope・authors・outside・queue・running・leaving・blocked_total・facts_at・next_release。priority はこのマシンでの優先で、小さいほど先、決めていなければ null。scope は人が決めた流してよい範囲で、決めていなければ null。authors は効いている作成者の絞り方（write・all。まだ読めていなければ null で、何も流さない）。outside は流してよい範囲の外なので流さない開いている Issue の件数。leaving は外している途中で、流している ndf run が終わると消える。blocked_total は items の blocked を切る前の全体の件数。facts_at は items の title と waits の blocked by の相手を GitHub から読んだ時刻（ISO 8601。まだ読んでいなければ null）。next_release は次のバージョンを出す見込み）"},
         "runner": {"type": ["object", "null"], "description": "--status: 計画を回しているプロセス（pid・pid_start・host・attach）。無ければ null"},
         "usd": {"type": "number", "description": "--status: 判断の AI の費用の合計（USD）。--wait: 前の待ちからの判断の AI の費用（USD）"},
         "wishes": {"type": "array", "description": "--status: 次の判断で反映する人の要望"},
@@ -76,7 +76,18 @@
           "since": {"type": ["string", "null"], "description": "release: 前のバージョン（タグ。無ければ最初のコミット）。測れなければ null"},
           "lines": {"type": ["integer", "null"], "description": "release: 前のバージョンからの変更の量（行）。測れなければ null"},
           "pulls": {"type": "array", "description": "release: 前のバージョンから入る PR（number・title）"},
-          "approval": {"type": "object", "description": "issue の asking（承認待ち）: ndf run が出した承認の材料（何を承認するか・PR・先頭・検証環境での確かめ・未検証の危険）。ndf queue --ask で「#<番号> を承認する」か却下と理由を回答する"},
+          "approval": {"type": "object", "description": "issue の asking（承認待ち）: ndf run が出した承認の材料（何を承認するか・PR・先頭・検証環境での確かめ・未検証の危険）。ndf queue --ask で「#<番号> を承認する」か却下と理由を回答する", "properties": {
+            "behavior_change": {"$ref": "../../schemas/approval-material.schema.json#/$defs/behavior_change"},
+            "impact": {"$ref": "../../schemas/approval-material.schema.json#/$defs/impact"},
+            "verification": {"$ref": "../../schemas/approval-material.schema.json#/$defs/verification"},
+            "unverified": {"$ref": "../../schemas/approval-material.schema.json#/$defs/unverified"},
+            "rollback": {"$ref": "../../schemas/approval-material.schema.json#/$defs/rollback"},
+            "change_size": {"$ref": "../../schemas/approval-material.schema.json#/$defs/change_size"}
+          }},
+          "user_impact": {"$ref": "../../schemas/approval-material.schema.json#/$defs/user_impact"},
+          "included_pulls": {"$ref": "../../schemas/approval-material.schema.json#/$defs/included_pulls"},
+          "level_reason": {"$ref": "../../schemas/approval-material.schema.json#/$defs/level_reason"},
+          "rollback": {"$ref": "../../schemas/approval-material.schema.json#/$defs/rollback"},
           "server": {"type": "string"},
           "session": {"type": "string"},
           "attach": {"type": ["string", "null"], "description": "セッションにつなぐコマンド。auth は計画を回している tmux の画面へ入るコマンド（--detach で回していなければ null）"}
