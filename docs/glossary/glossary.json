@@ -9354,6 +9354,13 @@
       "code": "priority"
     },
     {
+      "term": "同時に流す数の上限",
+      "context": "ndf-parallel",
+      "meaning": "ndf queue の計画が、すべてのリポジトリを合わせて同時に流す ndf run の数の上限（1 以上の整数）。`ndf queue --concurrency` でマシンごとに決め、回っている計画を止めずに変えられる。承認待ちと止まった Issue は数えない",
+      "source": "plugins/ndf/src/ndf/domains/queue/concurrency.py",
+      "code": "concurrency"
+    },
+    {
       "term": "流してよい範囲",
       "context": "ndf-parallel",
       "meaning": "ndf queue の計画にあるリポジトリで、流す・閉じる・まとめることを許す Issue の範囲（マイルストーン 1 つかラベル 1 つ）。`ndf queue --scope` で人がマシンごとに決め、外すまで残る。範囲の外の Issue は、判断の AI が選んでもスクリプトが流さない。決めていないリポジトリはすべての開いている Issue が範囲に入る。設定 `queue.authors` で絞っている間（公開リポジトリの既定）は、書き込み権限のある人と ndf queue 自身が作成した Issue と、流してよいラベルの効く Issue だけが入る",

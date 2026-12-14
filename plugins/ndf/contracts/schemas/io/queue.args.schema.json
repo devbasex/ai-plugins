@@ -10,7 +10,7 @@
       "properties": {
         "--concurrency": {
           "type": "integer",
-          "description": "マシン全体で同時に流す ndf run の数。省けば ndf run の工程の定義の concurrency"
+          "description": "マシン全体で同時に流す ndf run の数の上限（1 以上）。回っている計画にも別の値を渡すと、流しているものを止めずに変わる。省けば前に決めた値、無ければ ndf run の工程の定義の concurrency"
         },
         "--priority": {
           "type": "integer",

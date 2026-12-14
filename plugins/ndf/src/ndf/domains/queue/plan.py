@@ -18,7 +18,7 @@
 呼んだ側（`cli`）が新しいバージョンで起動し直し、次の周が止まった工程から続ける（#5966）。
 
 リポジトリは別のディレクトリから回っている周へメッセージ（`join`）で足し、`leave` で外す（#5917）。外すと待ち行列を捨てて新しく
-判断も起動もせず、流している `ndf run` が終わってから計画から消える。同時に流す数（`World.concurrency`）はすべてのリポジトリで分け合う。
+判断も起動もせず、流している `ndf run` が終わってから計画から消える。同時に流す数の上限（`concurrency`）はすべてのリポジトリで分け合う。
 
 この周の手順のほかは、計画の形（`shape`）・中断の求め（`pause`）・休みの間の読み取り（`observe`）・回答の実行（`settle`）・流すものの
 選び方（`starts`）・人への知らせ（`notices`）・番号つきの事象（`events`）に分ける。外の操作（GitHub・AI・`ndf run` の起動）は `port.World` が持ち、テストは差し替える。
@@ -36,7 +36,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf.contracts import limits
 from ndf.core import durable, durable_calls
-from ndf.domains.queue import account_usage, events, priority
+from ndf.domains.queue import account_usage, concurrency, events, priority
 from ndf.domains.queue.notices import notify_people
 from ndf.domains.queue.observe import guard_repo, look_repo, observe_repo, read_facts, read_scope, read_usage
 from ndf.domains.queue.pause import paused
@@ -195,6 +195,7 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
     if state[NEWER_VERSION] is not None:
         return state, {}
     happened: dict[str, list[str]] = {}
+    state[concurrency.LIMIT] = concurrency.saved_limit(_ctx["folder"]) or world.concurrency
     ranks, allowed = priority.priorities(_ctx["folder"]), scopes(_ctx["folder"])
     for main, entry in state["repos"].items():
         entry[priority.RANK] = ranks.get(main)
@@ -238,7 +239,7 @@ def queue_look(state: Mapping[str, Any], happened: Mapping[str, list[str]]) -> d
         if entry["last"] is not None and entry["last"].get(SCOPE) != entry.get(SCOPE):
             wished.append("流してよい範囲が変わった")
         repos[main] = look_repo(world, main, entry, [*happened[main], *wished], at, pause is not None)
-    usage = account_usage.throttle(read_usage(world), world.concurrency)
+    usage = account_usage.throttle(read_usage(world), concurrency.effective_limit(state, world))
     wake = any(r["reasons"] for r in repos.values()) or bool(
         plan_starts(_with_looked(state, {"repos": repos, "usage": usage}), world, pause is not None)
     )

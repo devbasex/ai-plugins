@@ -78,7 +78,7 @@ def _or_error(read: Callable[[], Any]) -> Any:
 
 
 class World:
-    """`concurrency` はマシン全体で同時に流す `ndf run` の数、`account` は AI を起動するアカウントの明示の名前。"""
+    """`concurrency` は、上限を決めていないとき（`concurrency.saved_limit` が無い）に同時に流す `ndf run` の数、`account` は AI を起動するアカウントの明示の名前。"""
 
     def __init__(self, concurrency: int, account: Optional[str] = None):
         self.concurrency, self.account = concurrency, account
