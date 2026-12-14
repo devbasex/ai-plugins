@@ -9312,6 +9312,13 @@
       "code": "refs/ndf/lock"
     },
     {
+      "term": "版上げのロック",
+      "context": "ndf-parallel",
+      "meaning": "ndf run --release が版上げの間だけリポジトリに 1 つ掛ける、マシン間の期限つきのマーカー（git ref refs/ndf/lock/release）。取れなければ版上げを始めない。成功・失敗・承認待ちのどれで終わっても外す",
+      "source": "plugins/ndf/src/ndf/domains/run/lock.py",
+      "code": "refs/ndf/lock/release"
+    },
+    {
       "term": "Issue の依存（blocked by）",
       "context": "ndf-parallel",
       "meaning": "GitHub の Issue の依存の機能で、ある Issue が前提にする別の Issue を指すリンク。ndf queue は判断の AI が見つけた意味の依存をここへ足し（足すだけで消さない）、開いた blocked by が残る Issue をどのマシンでも流さない",

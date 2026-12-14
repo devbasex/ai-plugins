@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import git_sandbox
 import pytest
@@ -13,6 +15,7 @@ from strategy_fixture import section
 
 from ndf.adapters import github
 from ndf.adapters.github_merge import MERGE_QUEUE_PENDING, MergeOutcome
+from ndf.domains.run import lock
 from ndf.domains.run import release as run_release
 
 PLUGIN = "plugins/sample/.claude-plugin/plugin.json"
@@ -289,4 +292,31 @@ def test_head_moved_after_asking_is_not_approved(made: SimpleNamespace) -> None:
     with pytest.raises(run_release.ApprovalWaiting) as again:
         run_release.release("patch", made.work, approve=True)
     assert "先頭が cccccccccccc に変わった" in again.value.approval["reask"]
+    assert made.hub.merges == []
+
+
+def _other_machine_takes(made: SimpleNamespace, number: int, now: datetime | None = None) -> None:
+    other = made.work.parent / "other"
+    git_sandbox.sh(made.work.parent, "clone", "-q", str(made.origin), str(other))
+    assert lock.take_lock(run_release.git.Git(other), "origin", number, "b", now).lock is not None
+
+
+def test_release_does_not_start_while_another_machine_releases(made: SimpleNamespace) -> None:
+    """版上げは 1 つのリポジトリにつき同時に 1 つだけ走る（#6015）。"""
+    _other_machine_takes(made, lock.RELEASE)
+    with pytest.raises(lock.LockError, match="他のマシン b が版上げを進めている"):
+        run_release.release("patch", made.work)
+    assert (made.hub.created, made.hub.merges) == ([], [])
+
+
+def test_release_stops_before_the_merge_when_the_lock_was_retaken(made: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    waited = run_release._await_ci
+
+    def slow(*args: Any) -> None:  # CI を待つ間に期限が切れ、別のマシンが取り直す
+        waited(*args)
+        _other_machine_takes(made, lock.RELEASE, datetime.now(timezone.utc) + timedelta(days=1))
+
+    monkeypatch.setattr(run_release, "_await_ci", slow)
+    with pytest.raises(run_release.ReleaseError, match="別のマシンが取り直した"):
+        run_release.release("patch", made.work)
     assert made.hub.merges == []
