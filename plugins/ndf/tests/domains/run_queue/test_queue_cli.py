@@ -173,6 +173,43 @@ def test_状態に確かめ待ちの_Issue_と残りの条件が出る(repo: Pat
     assert [(i["name"], i["result"], i["reason"]) for i in items] == [("#1", "verifying", "実機で確かめる")]
 
 
+def test_gh_の認証が切れると新しい_ndf_run_を始めず_状態に理由と_attach_のコマンドが出る(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = places.prepare("ndf-queue", repo)
+    world = Fake([answer(queue=[1, 2])], concurrency=1)
+    with capsys.disabled():
+        plan.turn(folder, world, [str(repo)])
+    world.calls.clear()
+    world.expired = {"gh": "GitHub の認証が切れている。gh auth login する"}
+    world.states[1] = ("done", None, None)  # スロットが空いても 2 は流さない
+    resting = threading.Thread(target=lambda: plan.turn(folder, world))
+    resting.start()
+    end = time.monotonic() + 30
+    while (got := plan.last_cycle(folder)) is None or not got.data or not got.data["repos"][str(repo)]["auth"]:
+        assert time.monotonic() < end, "待ちの上限を超えた"
+        time.sleep(0.05)
+    marker = folder / detach.FOLDER / "ndf-run-main-1.json"  # `ndf queue --detach` が中で打つ `--detached` のマーカー
+    monkeypatch.setattr(queue_cli.record, "stop_dbos", lambda: None)
+    alive = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        runner = {"pid": alive.pid, "pid_start": account_registry.proc_start(alive.pid), "host": socket.gethostname()}
+        write_json(folder / queue_cli.RUNNER, {**runner, "attach": queue_cli._attach_command(queue_cli._parser().parse_args(
+            ["--detached", str(marker)]
+        ))})  # fmt: skip
+        assert queue_cli.main(["--status"]) == 0
+    finally:
+        alive.kill()
+        world.expired = {}  # 認証を直すと、次の読み直し（ここでは再開のメッセージで早める）で 2 を流す
+        plan.send_message(folder, {"kind": "resume"})
+        resting.join(60)
+    auth = [i for i in _last(capsys)["items"] if i["kind"] == "auth"]
+    assert [(i["name"], i["result"], i["reason"], i["attach"]) for i in auth] == [
+        ("gh", "auth_stopped", "GitHub の認証が切れている。gh auth login する", "tmux -L ndf-run-main-1 attach -t =ndf-run-main-1")
+    ]
+    assert world.calls == [("launch", 2)]
+
+
 def test_別のリポジトリで打つと回っている計画へ足し_状態にリポジトリごとの待ち行列が出る(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
