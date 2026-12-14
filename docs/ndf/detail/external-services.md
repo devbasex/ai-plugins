@@ -125,8 +125,8 @@ sequenceDiagram
 
 | 起きたこと | 扱い |
 | --- | --- |
-| git・GitHub・Redmine の失敗 | それぞれ `GitError`・`GitHubError`・`RedmineError` で返す。空の値を返して成功に見せない |
-| `Git.fetch` を通る取得が、別のプロセスの git と同じ git ref の更新でぶつかった | 少し待って実行し直す。回数の上限（`FETCH_ATTEMPTS`）まで続けてぶつかれば失敗を返す。ほかの理由の失敗は実行し直さない |
+| git・GitHub・Redmine の失敗 | それぞれ `GitError`・`GitHubError`・`RedmineError` で返す。空の値を返して成功に見せない。git と GitHub の失敗が、間を置けば通りうるものかの見分けは `git_parse.is_passing` と `GitHubError.passing` が持ち、`ndf run` はそれを読んで工程をリトライする（[一時的な失敗のリトライ](run.md#一時的な失敗のリトライ)） |
+| `Git.fetch` を通る取得が、別のプロセスの git と同じ git ref の更新でぶつかった | 少し待って実行し直す。回数の上限（`FETCH_ATTEMPTS`）まで続けてぶつかれば失敗を返す。ほかの理由の失敗は、ここでは実行し直さずに呼ぶ側へ返す |
 | GitHub の上限 | 代われる読み取りは REST と GraphQL のもう片方で読む。代われない操作は待ちの残りの内で待ち、越えれば待つ秒を呼ぶ側へ返す |
 | merge queue への追加を GitHub が断った | PR のマージの状態を読み直し、断りの種類を返す。GitHub が状態を計算中なら、間隔を空けて回数の上限まで読み直し、決まらなければ種類を `unknown` とする。不達・上限・権限の不足・一時的な失敗は断りとせず、`GitHubError` のまま返す |
 | 送った結果が分からない | マージ・キュー・チケットの書き込みは、今の状態を読み直してから送り直す |

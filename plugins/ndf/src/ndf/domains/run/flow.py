@@ -7,6 +7,8 @@
 次に行う工程は記録の `step` に残すので、もう一度実行すると、落ちた実行は済んだ工程を飛ばし、止まった実行は止まった工程から進む。
 AI を起動したアカウントは工程と一緒に記録の `accounts` へ足す（#5857）。
 工程を行うたびに、始まりと終わりの時刻（UTC の ISO 8601）・通ったかを記録の `times` へ足し、直した回数を `repairs` へ数える（`ndf run --report` が集計する）。
+一時的な失敗（参照の更新のぶつかり・GitHub の一時的な誤り・merge queue からの外れ）は、上限の設定 `run.transient` の回数まで、同じ工程をその場でリトライする（`_step_retrying`。#6068）。
+止まった時刻は記録の `stopped_at` に、止まりから再開までは `resumes` に残す（`--report` が中央値を出す。承認待ちは数えない。#6068）。
 失敗した工程の出力の末尾は記録の `outputs`（工程 → 末尾）に、次にその工程を行うまで残す（`ndf run --status <番号>` が読む。#5999）。
 記録を変えるたびに時刻を `updated_at` に残す（`ndf run --status` の最後に変わった時刻）。
 進めるプロセスの番号・開始時刻・ホスト名を記録の `pid`・`pid_start`・`host` に残し、`ndf run --status` が落ちたプロセスの記録を見分ける。
@@ -27,13 +29,17 @@ from __future__ import annotations
 import os
 import socket
 import sys
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
 from ndf import contracts, process_start
-from ndf.adapters.git import Git
+from ndf.adapters.git import Git, GitError
+from ndf.adapters.git_parse import is_passing
+from ndf.adapters.github_limits import GitHubError
+from ndf.contracts import limits
 from ndf.core import durable_calls, durable_locks
 from ndf.domains.run import children, halt, leftover, lock, record, stops, upgrade
 from ndf.domains.run.outside import Conflict, Failed, Outside
@@ -46,6 +52,8 @@ DONE, STOPPED, RUNNING, WAITING, PARTIAL = "done", "stopped", "running", "waitin
 CLOSED = "skipped_closed"
 # 人が `ndf run --stop` で止めた（失敗・異常終了の `stopped`・`lost` と見分ける。#5874）
 USER_STOP = halt.USER_STOP
+# 一時的な失敗の工程を行う回数の上限と間隔の、上限の設定の名前（#6068）
+TRANSIENT = "run.transient"
 Action = Callable[["Job", Mapping[str, Any], Optional[str]], None]
 # 工程の境目でバージョンを確かめる処理の DBOS の patch の名前（#5856）
 PATCH = "run-relaunch"
@@ -218,6 +226,8 @@ def first_record(number: int) -> dict[str, Any]:
         "accounts": [],
         "mode_switches": [],
         "outputs": {},
+        "stopped_at": None,
+        "resumes": [],
     }
 
 
@@ -279,13 +289,34 @@ def _step(job: Job, name: str, call: Callable[[], Any]) -> Any:
         except durable_locks.StoreBusy:  # 混雑は耐久ステップがリトライする
             raise
         except Exception as exc:  # どの失敗でも、記録に残せる形にして流れへ返す
-            raise Failed(f"{type(exc).__name__}: {exc}") from exc
+            raise Failed(f"{type(exc).__name__}: {exc}", transient=_is_transient(exc)) from exc
 
     out = record.act(job, name, guarded)
     job.data = out["data"]
     if out["error"] is not None:
         raise out["error"]
     return out["value"]
+
+
+def _is_transient(exc: Exception) -> bool:
+    """工程の例外が、間を置いてリトライすれば通りうる失敗か。"""
+    return exc.passing if isinstance(exc, GitHubError) else isinstance(exc, GitError) and is_passing(str(exc))
+
+
+def _step_retrying(job: Job, name: str, call: Callable[[], Any]) -> Any:
+    """`_step` で工程を行い、一時的な失敗なら間を置いて同じ工程をリトライする。決まった回数を行っても残れば失敗を上げる。"""
+    left = int(limits.value(TRANSIENT, "attempts"))
+    while True:
+        left -= 1
+        try:
+            return _step(job, name, call)
+        except Failed as failed:
+            if not failed.transient or left <= 0:
+                raise
+            job.say(f"一時的な失敗なのでリトライする（残り {left} 回）: {failed.reason}")
+        halt.wait_until(lambda: halt.requested(job.folder, job.number), time.monotonic() + limits.value(TRANSIENT, "interval"))
+        _check_halt(job)
+        _keep_lock(job)
 
 
 def run(job: Job, choose: Callable[[Job, Mapping[str, Any]], str], actions: Mapping[str, Action]) -> None:
@@ -298,12 +329,12 @@ def _run(job: Job, choose: Callable[[Job, Mapping[str, Any]], str], actions: Map
         job.say("は終わっている")
         return
     # 別のプロセスが、落ちて進んでいない記録を見分ける（`ndf run --status`）。開始時刻で pid の使い回しと区別する
-    job.save(pid=os.getpid(), pid_start=process_start.recorded_start(os.getpid()), host=socket.gethostname())
+    job.save(pid=os.getpid(), pid_start=process_start.recorded_start(os.getpid()), host=socket.gethostname(), **_resume_fields(job))
     if "mode" not in job.data:
         step = load("mode")
         job.save(status=RUNNING, reason=None, step=step["id"])
         try:
-            mode = _step(job, step["id"], lambda: choose(job, step))
+            mode = _step_retrying(job, step["id"], lambda: choose(job, step))
         except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、止まるのはこの Issue だけにする
             _record_stop(job, exc)
             return
@@ -343,7 +374,7 @@ def _drive_from(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Act
         _walk(job, workflow, actions)
     except Relaunch as up:
         moved = {"from": up.newer.before, "to": up.newer.after, "step": job.data["step"], "at": now()}
-        job.save(status=STOPPED, reason=str(up), relaunch=up.newer.fields(), upgrades=[*job.data["upgrades"], moved])
+        job.save(status=STOPPED, reason=str(up), stopped_at=now(), relaunch=up.newer.fields(), upgrades=[*job.data["upgrades"], moved])
         job.say(f"止まった（{job.data['step']}）: {up}")
     except Waiting as waiting:
         job.save(status=WAITING, reason=str(waiting), approval=waiting.approval)
@@ -352,10 +383,19 @@ def _drive_from(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Act
         _record_stop(job, exc)
 
 
+def _resume_fields(job: Job) -> dict[str, Any]:
+    """止まっていた Issue を再開するときに記録へ足す値（止まった工程・止まった時刻・再開した時刻）。止まっていなければ空。"""
+    since = job.data.get("stopped_at")  # この項目を持たない前のバージョンの記録も続ける
+    if since is None:
+        return {}
+    row = {"step": job.data.get("step"), "stopped_at": since, "resumed_at": now()}
+    return {"stopped_at": None, "resumes": [*job.data["resumes"], row]}
+
+
 def _record_stop(job: Job, exc: Exception) -> None:
     if isinstance(exc, Halted) or halt.requested(job.folder, job.number):  # 止める求めで子が止まって工程が失敗したのも、人が止めたとする
         reason = halt.reason_of(job.folder, job.number)
-        job.save(status=USER_STOP, reason=reason)
+        job.save(status=USER_STOP, reason=reason, stopped_at=now())
         halt.withdraw_request(job.folder, job.number)
         job.say(f"止まった（{job.data.get('step')}）: {reason}")
         return
@@ -367,7 +407,7 @@ def _record_stop(job: Job, exc: Exception) -> None:
         reason = exc.reason if isinstance(exc, Failed) else f"{type(exc).__name__}: {exc}"
     if isinstance(exc, Failed) and exc.note is not None:  # 種類の値で読めるように、止まりの記録にも残す（#5875）
         stops.write(job.folder, [job.number], exc.note, reason)
-    job.save(status=STOPPED, reason=reason)
+    job.save(status=STOPPED, reason=reason, stopped_at=now())
     job.say(f"止まった（{job.data.get('step')}）: {reason}")  # 読めない記録は工程を持たないことがある
 
 
@@ -438,7 +478,7 @@ def _go_back(job: Job, steps: Mapping[str, Mapping[str, Any]], to: Optional[str]
 
 
 def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) -> None:
-    job.save(status=RUNNING, reason=None, relaunch=None, step=job.data.get("step") or workflow["steps"][0]["id"])
+    job.save(status=RUNNING, reason=None, relaunch=None, **_resume_fields(job), step=job.data.get("step") or workflow["steps"][0]["id"])
     used = {"repair": 0, "conflict": 0}  # 直した回数と、衝突を解いた回数
     watch = durable_calls.patched(PATCH)  # 確かめを入れる前の形で記録した実行の回復では偽
     while True:
@@ -449,7 +489,7 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
         step = steps[job.data["step"]]
         job.say(step["label"])
         try:
-            _step(job, step["id"], lambda: actions[step["run"]](job, step, None))
+            _step_retrying(job, step["id"], lambda: actions[step["run"]](job, step, None))
         except Rejected as rejected:
             _go_back(job, steps, step.get("reject"), rejected, feedback=rejected.reason)
             continue
@@ -483,5 +523,5 @@ def _repair(
     repair = workflow["repair"][step[kind]]
     job.say(f"{failed.reason} → {repair['label']}（{used[kind]}/{limit} 回目）")
     log = failed.log
-    _step(job, step[kind], lambda: actions[repair["run"]](job, repair, log))
+    _step_retrying(job, step[kind], lambda: actions[repair["run"]](job, repair, log))
     job.save(step=repair["then"])

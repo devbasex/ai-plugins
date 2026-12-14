@@ -42,7 +42,7 @@ from ndf.domains.queue.observe import guard_repo, look_repo, observe_repo, read_
 from ndf.domains.queue.pause import paused
 from ndf.domains.queue.scope import INSIDE, SCOPE, scopes
 from ndf.domains.queue.settle import settle_answer
-from ndf.domains.queue.shape import AGAIN, NEWER_VERSION, START, VERIFYING, initial, new_entry
+from ndf.domains.queue.shape import AGAIN, NEWER_VERSION, START, UNBLOCK, VERIFYING, initial, new_entry
 from ndf.domains.queue.starts import APPROVE, REJECT, answer_reason, plan_starts, settle_start
 from ndf.domains.run import record
 
@@ -134,7 +134,7 @@ def _absorb(state: dict[str, Any], message: Any) -> None:
     main = str(message["repo"])
     if message["kind"] == LEAVE:
         if main in state["repos"]:
-            state["repos"][main].update(leaving=True, queue=[], release=None, release_ask=None)
+            state["repos"][main].update({"leaving": True, "queue": [], UNBLOCK: [], "release": None, "release_ask": None})
             state["wishes"] = [w for w in state["wishes"] if w["repo"] != main]
         return
     entry = state["repos"].setdefault(main, new_entry())

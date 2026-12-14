@@ -29,6 +29,7 @@ from ndf.domains.queue.shape import (
     ANSWERS,
     APPROVALS,
     RELEASE_ASK,
+    UNBLOCK,
     VERIFYING,
     VERSIONED,
     drop_row,
@@ -37,7 +38,7 @@ from ndf.domains.queue.shape import (
     replace_row,
     repeated_issues,
 )
-from ndf.domains.run import destination
+from ndf.domains.run import destination, halt
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -223,6 +224,16 @@ def _append_all(world: World, main: str, answer: Mapping[str, Any], errors: list
             world.append(main, item["issue"], item["text"])
 
 
+def _unblock_candidates(entry: Mapping[str, Any], answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]]) -> list[int]:
+    """blocked by が閉じたら流し直してよい Issue: 判断が流すと決めたもの・前から待つもの・止まったもの。
+
+    人が止めた Issue と、人の要望が挙げたのに判断が待ち行列へ入れなかった Issue は入れない。まとめた Issue は、まとめ用の Issue が流れる。"""
+    stuck = [s["issue"] for s in entry["stuck"] if s.get("state") != halt.USER_STOP]
+    before = [n for n in (*entry[UNBLOCK], *entry["queue"], *stuck) if n not in _named(wishes)]
+    merged = {n for m in answer["merge"] for n in m["issues"]}
+    return [n for n in dict.fromkeys([*answer["queue"], *before]) if n not in merged]
+
+
 def settle_answer(
     world: World, main: str, entry: dict[str, Any], judged: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]]
 ) -> list[str]:
@@ -230,6 +241,8 @@ def settle_answer(
     answer = judged["answer"]
     errors: list[str] = []
     running = set(entry["running"])
+    entry.setdefault(UNBLOCK, [])
+    candidates = _unblock_candidates(entry, answer, wishes)
     verifying = _settle_verifying(entry, judged)
     errors += [f"#{c['issue']} は partial で確かめ待ちなので閉じない" for c in answer["close"] if c["issue"] in verifying]
     chosen = [*answer["queue"], *(c["issue"] for c in answer["close"]), *(n for m in answer["merge"] for n in m["issues"])]
@@ -245,7 +258,8 @@ def settle_answer(
     _settle_approvals(entry, answer, wishes, errors)
     approving = {a["issue"] for a in entry[APPROVALS]} | {a["issue"] for a in entry[ANSWERS]}
     blocked = set(entry["blocked"]) | _report_bugs(world, main, entry, answer, errors)
-    kept = running | closed | asked | verifying | repeated_issues(entry) | approving | blocked | outside
+    never = running | closed | asked | verifying | repeated_issues(entry) | approving | outside
+    kept = never | blocked
     queue = _merge_all(world, main, entry, answer, [n for n in dict.fromkeys(answer["queue"]) if n not in kept], errors)
     _append_all(world, main, answer, errors)
     entry["queue"], entry["asks"] = queue, asks
@@ -253,4 +267,5 @@ def settle_answer(
     put_fix_first(entry)  # 判断の待ち行列でも、デフォルトブランチを直す Issue を先頭に保つ
     _settle_release(world, main, entry, judged, answered=bool(wishes), errors=errors)
     _add_blocked_by(world, main, entry, answer["blocked_by"], errors)
+    entry[UNBLOCK] = [n for n in candidates if n in entry["blocked"] and n not in never]
     return errors

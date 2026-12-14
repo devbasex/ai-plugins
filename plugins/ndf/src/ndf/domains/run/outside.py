@@ -244,11 +244,12 @@ class Outside:
             if hub.pull(pr).merged:
                 return
             if not waiting:
-                raise Failed(f"#{pr} が merge queue から外れた", self._queue_log(hub, pr))
+                urls = self._queue_failures(hub, pr)  # 落ちた実行が無ければ、コードの失敗ではないので積み直す（#6068）
+                log = "\n".join([f"merge queue の CI の後に #{pr} が外れた。落ちた実行（gh run view <URL> --log-failed で読める）:", *urls])
+                raise Failed(f"#{pr} が merge queue から外れた", log, transient=not urls)
             time.sleep(interval)
         raise Failed(f"#{pr} が merge queue で {seconds:g} 秒のうちにマージされない")
 
-    def _queue_log(self, hub: github.GitHub, pr: int) -> str:
-        """merge queue の CI のうち、この PR の落ちた実行の URL。"""
-        urls = [r["html_url"] for r in hub.failed_runs("merge_group") if f"/pr-{pr}-" in r["head_branch"]]
-        return "\n".join([f"merge queue の CI の後に #{pr} が外れた。落ちた実行（gh run view <URL> --log-failed で読める）:", *urls[:3]])
+    def _queue_failures(self, hub: github.GitHub, pr: int) -> list[str]:
+        """merge queue の CI のうち、この PR の落ちた実行の URL（新しい順に 3 件まで）。"""
+        return [r["html_url"] for r in hub.failed_runs("merge_group") if f"/pr-{pr}-" in r["head_branch"]][:3]
