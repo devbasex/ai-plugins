@@ -33,7 +33,8 @@ from ndf import child_command, contracts
 from ndf.adapters import ci, git, github, notify
 from ndf.contracts import limits
 from ndf.core import places
-from ndf.domains.queue import account_state, base_span, judge_materials, ndf_bug, own_locks, run_progress, trigger
+from ndf.domains.queue import account_state, base_span, judge_materials, ndf_bug, run_progress, trigger
+from ndf.domains.queue.own_locks import tend_locks
 from ndf.domains.queue.priority import RANK
 from ndf.domains.queue.shape import ANSWERS, APPROVALS, FINISHED, NEWER_VERSION, RELEASE_ASK, REPEATED, VERIFYING
 from ndf.domains.release import ndf_settings
@@ -151,7 +152,7 @@ class World:
         if own:
             rows = report.progress_rows(self._run_folder(main), list(own))
             active = {int(r["name"][1:]) for r in rows if r["result"] == flow.RUNNING} | {n for n in own if self._alive(main, n)}
-            own_locks.tend_locks(repo_git, self._hub(main), remote, own, mine, active)
+            tend_locks(repo_git, self._hub(main), remote, own, mine, active)
         return lock.running_elsewhere(found, who)
 
     def blocked(self, main: str) -> list[int]:
