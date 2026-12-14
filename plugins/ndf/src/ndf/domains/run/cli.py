@@ -38,6 +38,7 @@ Issue は掛けたままにする（#5926）。ロックを取った後に Issue
 from __future__ import annotations
 
 import argparse
+import functools
 import importlib
 import os
 import sys
@@ -158,7 +159,8 @@ def _stop_previous_children(jobs: list[flow.Job], folder: Path) -> set[int]:
 def _sweep(main: Path) -> list[str]:
     """マージ・クローズの後に残ったものを片付け、消さずに残したものを知らせる文を返す。片付けに失敗しても Issue は進める。"""
     try:
-        rec = sweep.sweep(main, github.GitHub(git.Git(main).remote_repo(), github.client()), Path.cwd())
+        in_use = functools.partial(report.branch_in_use, places.resolve("ndf-run", main))
+        rec = sweep.sweep(main, github.GitHub(git.Git(main).remote_repo(), github.client()), in_use, Path.cwd())
     except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、Issue の作業は止めずに知らせる
         print(f"片付けに失敗した: {exc}", file=sys.stderr, flush=True)
         return [f"片付けに失敗した: {exc}"]
@@ -262,7 +264,7 @@ def _relaunch_stop(
     """NDF の新しいバージョンのために止まった Issue があれば、終了コードの表の `relaunch` で終える。無ければ None。
 
     `--detached` のマーカー `mark` があれば、繰り返しが次に打つ新しいバージョンの `bin/ndf` をその隣へ書く（#5856）。"""
-    moved = next((found for j in jobs if (found := report.newer_version(j.data))), None)
+    moved = next((m for j in jobs if (m := detach.relaunching(j.data)) is not None), None)
     if moved is None:
         return None
     detail = (

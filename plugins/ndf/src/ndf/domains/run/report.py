@@ -20,9 +20,11 @@ from types import MappingProxyType
 from typing import Any, Optional
 
 from ndf.domains.relay import account_registry
-from ndf.domains.run import flow, record
+from ndf.domains.run import detach, flow, record
 
 
+# `ndf run` が Issue ごとに作るブランチ（作業ブランチと、検証ブランチへの PR の短命ブランチ `run/<番号>-for-<検証ブランチ>`）
+_BRANCH = re.compile(r"^run/(\d+)(?:-for-.+)?$")
 # 不具合の直しの PR の本文で、原因になった PR を示す 1 行（`build.md` が書かせる）
 CAUSE = re.compile(r"^Caused-by: #(\d+)\s*$", re.MULTILINE)
 
@@ -92,9 +94,15 @@ def busy_elsewhere(data: Mapping[str, Any]) -> bool:
     return data.get("status") == flow.RUNNING and not mine and _alive(data)
 
 
-def newer_version(data: Mapping[str, Any]) -> Optional[dict[str, Any]]:
-    """NDF の新しいバージョンのために止まった記録なら、その値（記録の `relaunch`: `from`・`to`・`entrypoint`）。ほかは None。"""
-    return data.get("relaunch") if data.get("status") == flow.STOPPED else None
+def branch_in_use(folder: Path, branch: str) -> bool:
+    """`branch` が、実行中の `ndf run`（このプロセスも含む）の Issue のものか。片付け（`worktree.sweep`）が消さずに残す（#5981）。
+
+    新しいバージョンで起動し直すために止まった Issue（記録の `relaunch`）も、すぐに続きを流すので実行中とみなす。"""
+    found = _BRANCH.match(branch)
+    data = record.read(folder, int(found[1])) if found else None
+    if data is None:
+        return False
+    return detach.relaunching(data) is not None or (data.get("status") == flow.RUNNING and _alive(data))
 
 
 def status_row(data: Mapping[str, Any]) -> dict[str, Any]:
@@ -121,7 +129,7 @@ def status_row(data: Mapping[str, Any]) -> dict[str, Any]:
         out["approval"] = data["approval"]
     if state == flow.PARTIAL:
         out["unmet"] = data["unmet"]
-    if (moved := newer_version(data)) is not None:
+    if (moved := detach.relaunching(data)) is not None:
         out[NEWER_VERSION] = moved
     return out
 
