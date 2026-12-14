@@ -1,0 +1,81 @@
+"""`ndf queue` の計画の形: 計画とリポジトリごとの項目の初めの値、項目で使う語、項目だけから決まる読み方。
+
+計画は耐久ワークフローの記録（JSON）にそのまま残るので、項目は辞書で持つ。外の操作と中断の求めは持たない。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any, Optional
+
+from ndf.domains.run import flow, halt
+
+# `ndf run` の状態の語（`ndf run --status` の items の result）: 終わった・判断へ渡す止まり
+FINISHED = frozenset({flow.DONE, flow.PARTIAL})
+# 動いているが、記録が決まった時間（`queue.stall`）変わっていない `ndf run`。`ndf run --stop` の口で止めて判断へ渡す（#5892）
+STALLED = "no_progress"
+STUCK = frozenset({flow.STOPPED, flow.WAITING, halt.USER_STOP, STALLED})
+# 止まった `ndf run` の続きを起動する種類（計画のリポジトリの、続きを待つ Issue の項目も同じ語）と、新しく流す種類
+AGAIN, START = "again", "start"
+# 計画のリポジトリの承認待ち（材料を添えて人に質問する Issue）と、`ndf run` へ渡す前の人の回答の項目
+APPROVALS, ANSWERS = "approvals", "answers"
+# 計画のリポジトリの、確かめ待ち・同じ失敗で流すのをやめた種類・失敗の種類ごとの止まった Issue・バージョンを出すかの質問の項目
+VERIFYING, REPEATED, FAILURES, RELEASE_ASK = "verifying", "repeated", "failures", "release_ask"
+# アカウントの使用率の計画の `usage.state`: すべてが上限（新しく始めない）・すべてが `ndf run` の呼び出しの見込みの量を残りに入れられない（同時に流す数を減らす）（#5891）
+LIMITED, NEAR = "limited", "near"
+# アカウントの使用率の行と計画の `usage` の、上限が戻る時刻のキー
+RESETS = "reset_at"
+
+
+def initial() -> dict[str, Any]:
+    """計画の全体。`notified` は人へ知らせ済みの知らせのキー（`_notices`）、`usage` はアカウントの使用率で絞っている間の値（`throttle`）。"""
+    return {"cycle": 0, "repos": {}, "wishes": [], "judgments": [], "usd": 0.0, "notified": [], "usage": None}
+
+
+def new_entry() -> dict[str, Any]:
+    """リポジトリ 1 つの計画。`last` は前に判断した時点、`queue` は待ち行列、`running` は流している Issue。
+
+    `failures` は失敗の種類ごとの止まった Issue、`repeated` は回数に達して流すのをやめた種類と原因の Issue、
+    `verifying` は partial で終わった確かめ待ちの Issue、`approvals` は承認を待つ Issue と材料、`answers` は渡す前の人の回答、
+    `locked` は他のマシンが流している Issue とマシンの名前、`blocked` は開いた blocked by が残る Issue（#5926）。
+    `name` は GitHub のリポジトリ（owner/name）、`foreign` は起票元のラベルのある Issue（#5897）。"""
+    return {
+        "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
+        FAILURES: {}, REPEATED: [], VERIFYING: [], APPROVALS: [], ANSWERS: [], "base_red": None, "leaving": False,
+        "auth": {}, "locked": [], "blocked": [], "name": None, "foreign": [],
+    }  # fmt: skip
+
+
+def locked_issues(entry: Mapping[str, Any]) -> set[int]:
+    """他のマシンが流している Issue。"""
+    return {lk["issue"] for lk in entry["locked"]}
+
+
+def repeated_issues(entry: Mapping[str, Any]) -> set[int]:
+    """流すのをやめた種類で止まった Issue。"""
+    return {n for r in entry[REPEATED] for n in r["issues"]}
+
+
+def held_here(entry: Mapping[str, Any]) -> list[int]:
+    """このマシンの計画が持つ Issue（ロックを延ばす）。"""
+    asked = [*entry["asks"], *entry[APPROVALS], *entry[ANSWERS]]  # 承認を待つ・回答を渡す前の Issue も、このマシンが流し直す
+    return [*entry["running"], *entry[AGAIN], *(s["issue"] for s in entry["stuck"]), *(a["issue"] for a in asked), *entry["queue"]]
+
+
+def fix_of(entry: Mapping[str, Any]) -> Optional[int]:
+    """デフォルトブランチを直す Issue の番号。CI が通っている・まだ起票できていなければ None。"""
+    return None if entry["base_red"] is None else entry["base_red"]["issue"]
+
+
+def put_fix_first(entry: dict[str, Any]) -> None:
+    """直す Issue を待ち行列の先頭に 1 件だけ置く（流しているなら置かない）。"""
+    fix = fix_of(entry)
+    if fix is None:
+        return
+    rest = [n for n in entry["queue"] if n != fix]
+    entry["queue"] = rest if fix in entry["running"] else [fix, *rest]
+
+
+def slots_used(state: Mapping[str, Any]) -> int:
+    """流している `ndf run` の数（続きを待つものは数えない）。"""
+    return sum(len(e["running"]) - len(e[AGAIN]) for e in state["repos"].values())

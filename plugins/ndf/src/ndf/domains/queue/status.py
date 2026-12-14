@@ -1,0 +1,78 @@
+"""`ndf queue --status` の結果: 計画の記録と中断の求めから、項目と数を組む。何も進めず、外の口（GitHub・AI）も読まない。"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any, Optional
+
+from ndf.contracts import result
+from ndf.core import places
+from ndf.domains.queue import plan
+from ndf.domains.queue.pause import paused
+from ndf.domains.queue.shape import ANSWERS, APPROVALS, LIMITED, RELEASE_ASK, REPEATED, RESETS, VERIFYING, initial, new_entry
+from ndf.domains.run import report
+
+# 認証が切れて判断と新しい ndf run を止めている項目の result
+AUTH_STOPPED = "auth_stopped"
+# 状態の形のバージョン。項目を消すか意味を変えるときに上げ、足すだけなら上げない
+STATE_FORMAT = 1
+
+
+def _repo_items(main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """リポジトリ 1 つの Issue とバージョンを出す質問の項目。"""
+    rows = [("running", n, None) for n in entry["running"]]
+    rows += [("queued", n, None) for n in entry["queue"]]
+    rows += [("stuck", s["issue"], s["reason"]) for s in entry["stuck"]]
+    rows += [("asking", a["issue"], a["question"]) for a in entry["asks"]]
+    rows += [(VERIFYING, v["issue"], v["reason"]) for v in entry[VERIFYING]]  # 確かめ待ち: reason は残りの条件
+    rows += [("locked", lk["issue"], f"他のマシン {lk['machine']} が流している") for lk in entry["locked"]]
+    rows += [(REPEATED, r["cause"], f"同じ失敗（{r['kind']}）: {' '.join(f'#{n}' for n in r['issues'])}") for r in entry[REPEATED]]
+    rows += [("answered", a["issue"], "承認した" if a["approved"] else f"却下した: {a['reason']}") for a in entry[ANSWERS]]
+    items = [{"kind": "issue", "name": f"#{n}", "repo": main, "result": kind, "reason": why} for kind, n, why in rows]
+    for a in entry[APPROVALS]:  # 承認待ち: 承認の材料（`ndf run` の記録の approval）を添えて問う（#5918）
+        asked = {"kind": "issue", "name": f"#{a['issue']}", "repo": main, "result": "asking", "reason": a["question"]}
+        items.append({**asked, "approval": a["approval"]})
+    if (ask := entry[RELEASE_ASK]) is not None:
+        scope = {k: ask[k] for k in ("since", "lines", "pulls")}
+        items.append({"kind": "release", "name": ask["level"], "repo": main, "result": "asking", "reason": ask["question"], **scope})
+    return items
+
+
+def _stopping(main: str, entry: Mapping[str, Any]) -> int:
+    """まだ動いている `ndf run` の数（中断で止まるのを待つもの）。"""
+    records = report.issue_records(places.resolve("ndf-run", Path(main)), entry["running"])
+    return sum(1 for d in records if d["issue"] in entry["running"] and report.busy_elsewhere(d))
+
+
+def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -> dict[str, Any]:
+    """計画の状態の結果 JSON。`runner` は計画を回しているプロセスの記録（回していなければ None）。"""
+    found = plan.last_cycle(folder)
+    state = found.data if found is not None and found.data else initial()
+    entries = {main: {**new_entry(), **stored} for main, stored in state["repos"].items()}  # 前の形の計画に、後から足した項目を補う
+    items = [item for main, entry in entries.items() for item in _repo_items(main, entry)]
+    attach = runner.get("attach") if runner is not None else None
+    items += [
+        {"kind": "auth", "name": kind, "repo": main, "result": AUTH_STOPPED, "reason": why, "attach": attach}
+        for main, entry in entries.items()
+        for kind, why in entry["auth"].items()
+    ]
+    stopping = sum(_stopping(main, entry) for main, entry in entries.items())
+    pause = paused(folder)
+    phase = "running" if pause is None else "pausing" if stopping else "paused"
+    metrics = {
+        "status_version": STATE_FORMAT,
+        "state": phase,
+        "stopping": stopping if pause is not None else 0,
+        "cycle": state["cycle"],
+        "repos": [{"repo": m, "queue": e["queue"], "running": e["running"], "leaving": e["leaving"]} for m, e in entries.items()],
+        "runner": runner,
+        "usd": state["usd"],
+        "wishes": state["wishes"],
+        "judgments": state["judgments"],
+        "usage": state.get("usage"),
+    }
+    summary = f"計画の状態は {phase}。{len(items)} 件の Issue が計画にある"
+    if (usage := state.get("usage")) is not None and usage["state"] == LIMITED:
+        summary += f"。すべてのアカウントが上限なので、リセット（{usage[RESETS] or '分からない時刻'}）まで新しい ndf run を始めない"
+    return result.result(tool, result.OK, summary, items=items, metrics=metrics)

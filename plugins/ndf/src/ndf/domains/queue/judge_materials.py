@@ -1,0 +1,114 @@
+"""`ndf queue` の判断の材料のうち、Issue の一覧・本文・リポジトリの決まりの読み方。
+
+材料にはリポジトリの決まり（フェーズ・本番と宛て先のブランチ・検証ブランチ・承認・リリースの形）を、`ndf run` と同じ読み方
+（宛て先のブランチの `.ndf/project.json`。`destination`・`branch_strategy`）で載せる。設定が無ければ無いとわかる値で載せる（#5920）。
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping, Sequence
+from typing import Any, Optional
+
+from ndf.adapters import github
+from ndf.core import branch_strategy
+from ndf.domains.queue.ndf_bug import filed_from
+from ndf.domains.run import flow, gate
+from ndf.progress import records
+
+# 材料に載せる本文の文字数（1 件ごと）。全文は AI が読める
+BODY = 300
+# 残りの確かめが済んだことを人か AI が書く、Issue の本文の見出し `## 進行` の中身（#5906）
+_PROGRESS = re.compile(rf"^{re.escape(records.ISSUE_SECTION)}[ \t]*\n(.*?)(?=^## |\Z)", re.MULTILINE | re.DOTALL)
+
+
+def head(body: Optional[str]) -> Optional[str]:
+    """本文の先頭（材料に載せる分）。本文が無ければ None。"""
+    return body[:BODY] if body else None
+
+
+def progress_of(body: Optional[str]) -> Optional[str]:
+    """本文の `## 進行` の中身（次の `## ` の見出しまで）。見出しが無ければ None。"""
+    found = _PROGRESS.search(body) if body is not None else None
+    return None if found is None else found[1].strip()
+
+
+def open_blockers(issue: Mapping[str, Any]) -> int:
+    """Issue の一覧の 1 件の、開いた blocked by の数。"""
+    summary = issue.get("issue_dependencies_summary")  # 依存の集計を返さない GitHub（Enterprise Server など）は依存が無いとみなす
+    return int(summary["blocked_by"]) if summary else 0
+
+
+def unmet_text(row: Mapping[str, Any]) -> str:
+    """`partial` の記録に残った、満たしていない受け入れ条件を 1 つの文にする。"""
+    return " / ".join(row["unmet"])
+
+
+def repo_rules(project: Mapping[str, Any], base: str) -> dict[str, Any]:
+    """宛て先のブランチ `base` の `.ndf/project.json` の中身 `project` から、判断に使うリポジトリの決まり（#5920）。
+
+    `approval.production` は本番ブランチへ入れる前に人の承認が必要か（`ndf run` と同じく運用中のフェーズだけ。`gate.guarded`）。
+    ブランチ戦略の設定が無ければ、宛て先のブランチがそのまま本番へ届き、承認の形とリリースの形は None（設定が無い）。
+    設定が壊れていれば、その理由を `error` に書き、設定が無いときと同じ値にする（判断を止めない）。"""
+    phase = branch_strategy.project_phase(project)
+    rules: dict[str, Any] = {
+        "phase": phase,
+        "base": base,
+        "production": base,
+        "verify": [],
+        "approval": {"production": gate.guarded(phase), "target": None, "via": None},
+        "release": None,
+    }
+    if branch_strategy.SECTION not in project:
+        return rules
+    try:
+        strategy = branch_strategy.of_project(project)
+    except branch_strategy.StrategyError as exc:
+        return {**rules, "error": f"{branch_strategy.SECTION} の設定が壊れている: {exc.reason}"}
+    route = branch_strategy.route_of(strategy)
+    section = strategy.section
+    rules.update(
+        production=strategy.production,
+        verify=[t["branch"] for t in strategy.verify_branches],
+        approval={**rules["approval"], "target": section["approval"]["target"], "via": strategy.approval_via},
+        release={
+            "form": section["release"]["form"],
+            "strategy": strategy.release_strategy,
+            "versioned": route.bump,
+            "release_pr": route.release_pr,
+        },
+    )
+    return rules
+
+
+def open_issues(
+    hub: github.GitHub, progress: Sequence[Mapping[str, Any]]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """開いている Issue の材料・確かめ待ち（`verifying`）・ほかのリポジトリが起票した Issue（`foreign`）。
+
+    `progress` はリポジトリの `ndf run` の進み具合の行（`report.progress_rows`）。"""
+    rows = {int(r["name"][1:]): r for r in progress}
+    issues: list[dict[str, Any]] = []
+    verifying: list[dict[str, Any]] = []
+    foreign: list[dict[str, Any]] = []
+    for i in hub.pages(f"/repos/{hub.repo}/issues", {"state": "open", "per_page": 100}):
+        if i["html_url"].rsplit("/", 2)[-2] != "issues":  # 一覧は PR も返す
+            continue
+        labels = [label["name"] for label in i["labels"]]
+        item = {
+            "number": i["number"],
+            "title": i["title"],
+            "labels": labels,
+            "body": head(i["body"]),
+            "progress": progress_of(i["body"]),
+            "blocked_by": open_blockers(i),
+        }
+        if (filer := filed_from(labels)) is not None:  # ほかのリポジトリが NDF の不具合として起票した Issue（#5897）
+            foreign.append({"issue": i["number"], "from": filer, "at": i["created_at"]})
+        row = rows.get(i["number"])
+        if row is not None:
+            item["run"] = {"result": row["result"], "pr": row["pr"], **({"unmet": row["unmet"]} if "unmet" in row else {})}
+            if row["result"] == flow.PARTIAL:
+                verifying.append({"issue": i["number"], "reason": unmet_text(row), "progress": item["progress"]})
+        issues.append(item)
+    return issues, verifying, foreign

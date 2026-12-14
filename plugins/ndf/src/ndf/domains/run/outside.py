@@ -18,7 +18,7 @@ from ndf.adapters import ci, claude, github, github_merge
 from ndf.adapters.run_log import child_process_env
 from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.project import measure_ci
-from ndf.domains.run import account, children, lock
+from ndf.domains.run import account, children, issues, lock
 from ndf.domains.worktree import container
 
 ANSWER_SCHEMA = "workflow/run/answer.schema.json"
@@ -184,9 +184,7 @@ class Outside:
 
     def append_to_issue(self, number: int, section: str) -> None:
         """Issue の本文の末尾にセクションを足す。"""
-        hub = self._hub()
-        body = hub.issue_body(number).body
-        hub.rest("PATCH", f"/repos/{hub.repo}/issues/{int(number)}", {"body": f"{body}\n\n{section}"})
+        issues.append_to_body(self._hub(), number, section)
 
     def create_pr(self, branch: str, base: str, title: str, body: str) -> int:
         """PR の番号。ブランチの開いた PR があれば、作らずにその番号を返す。"""

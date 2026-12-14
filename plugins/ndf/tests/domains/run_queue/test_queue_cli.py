@@ -113,7 +113,7 @@ def test_承認待ちの_Issue_は状態の_asking_に承認の材料を添え�
         while not ((found := plan.last_cycle(folder)) and found.data and found.data["repos"][str(repo)]["approvals"]):
             assert time.monotonic() < end
             time.sleep(0.05)
-    assert queue_cli._show_state(folder) == 0
+    assert queue_cli.main(["--status"]) == 0
     asking = [i for i in _last(capsys)["items"] if i["result"] == "asking"]
     assert [(i["name"], i["approval"]) for i in asking] == [("#1", MATERIAL)]
 

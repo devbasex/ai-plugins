@@ -13,7 +13,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.domains.queue import plan, trigger
+from ndf.domains.queue import plan, shape, starts, trigger
+from ndf.domains.queue.pause import PAUSE
 from ndf.domains.run import record
 
 MAIN = "/repo/a"
@@ -207,7 +208,7 @@ def test_工程が決まった時間進まない_ndf_run_は止めてから止�
     world = Fake([answer(queue=[1, 2, 3]), answer(queue=[2, 3])], concurrency=2)
     plan.turn(tmp_path, world, [MAIN])
     world.calls.clear()
-    world.states[1] = (plan.STALLED, "build", "工程 build が 130 分進んでいない")
+    world.states[1] = (shape.STALLED, "build", "工程 build が 130 分進んでいない")
     state = plan.turn(tmp_path, world)
     assert world.calls[:2] == [("stop", (1,)), ("judge", ("出来事: #1 が止まった（no_progress: 工程 build が 130 分進んでいない）",))]
     assert world.calls[2:] == [("launch", 3)]  # 止めた 1 の代わりに空いたスロットへ待ち行列の先頭を流す
@@ -219,7 +220,7 @@ def test_中断の間は判断も起動もせず_流している_ndf_run_に止�
     world = Fake([answer(queue=[1, 2, 3])], concurrency=2)
     plan.turn(tmp_path, world, [MAIN])
     world.calls.clear()
-    (tmp_path / plan.PAUSE).write_text(json.dumps({"at": 0, "until": None}))
+    (tmp_path / PAUSE).write_text(json.dumps({"at": 0, "until": None}))
     world.states[1] = ("stopped_by_user", "run", "止めた")
     world.states[2] = ("done", None, None)
     rounds = iter(range(100))
@@ -227,7 +228,7 @@ def test_中断の間は判断も起動もせず_流している_ndf_run_に止�
 
     def states(main: str, numbers: Any) -> Any:
         if next(rounds) == 3:
-            (tmp_path / plan.PAUSE).unlink()  # 再開の指示
+            (tmp_path / PAUSE).unlink()  # 再開の指示
         return real(main, numbers)
 
     world.run_states = states  # type: ignore[method-assign]
@@ -426,14 +427,14 @@ def test_同じ失敗の繰り返しと中断の完了を知らせる(tmp_path: 
     world.states[2] = ("stopped", "check", "pytest が見つからない")
     plan.turn(tmp_path, world)
     assert [k for k, _t in world.notices] == ["failure"]
-    (tmp_path / plan.PAUSE).write_text(json.dumps({"at": 0, "until": None}))
+    (tmp_path / PAUSE).write_text(json.dumps({"at": 0, "until": None}))
     world.states[3] = ("stopped_by_user", "run", "止めた")  # 流していた 3 が工程の境目で止まり、中断が済む
     rounds = iter(range(100))
     real = world.run_states
 
     def states(main: str, numbers: Any) -> Any:
         if next(rounds) == 3:
-            (tmp_path / plan.PAUSE).unlink()
+            (tmp_path / PAUSE).unlink()
         return real(main, numbers)
 
     world.run_states = states  # type: ignore[method-assign]
@@ -573,7 +574,7 @@ def test_回っている周へ足したリポジトリは判断して流し_外�
 
 
 def _account(name: str, limited: bool = False, near: bool = False, reset_at: Optional[float] = None) -> dict[str, Any]:
-    return {"name": name, "limited": limited, "near": near, plan.RESETS: reset_at}
+    return {"name": name, "limited": limited, "near": near, shape.RESETS: reset_at}
 
 
 def test_すべてのアカウントが上限の間は新しい_ndf_run_を始めず_いちばん早いリセットを出して休み_リセットの後に続きから流す(
@@ -593,7 +594,7 @@ def test_すべてのアカウントが上限の間は新しい_ndf_run_を始�
         assert time.monotonic() < end, "待ちの上限を超えた"
         time.sleep(0.05)
     expected = datetime.fromtimestamp(early).astimezone().isoformat(timespec="minutes")
-    assert got.data["usage"] == {"state": plan.LIMITED, "slots": 0, plan.RESETS: expected}
+    assert got.data["usage"] == {"state": shape.LIMITED, "slots": 0, shape.RESETS: expected}
     time.sleep(0.3)  # 休みの読み直しを何度か回しても起動しない
     assert world.calls == []
     world.accounts = [_account("a"), _account("b", limited=True, reset_at=early)]  # a の窓がリセットされた
@@ -608,13 +609,13 @@ def test_すべてのアカウントが見込みの量を残りに入れられ�
     world.accounts = [_account("a", near=True), _account("b", limited=True)]
     state = plan.turn(tmp_path, world, [MAIN])
     assert [c for c in world.calls if c[0] == "launch"] == [("launch", 1)]
-    assert state["usage"] == {"state": plan.NEAR, "slots": plan.NEAR_SLOTS, plan.RESETS: None}
+    assert state["usage"] == {"state": shape.NEAR, "slots": starts.NEAR_SLOTS, shape.RESETS: None}
 
 
 def test_使用率で絞るのはすべてのアカウントが見込みの量を残りに入れられないか上限のときだけ() -> None:
-    assert plan.throttle([], 3) is None  # 登録簿にアカウントが無い
-    assert plan.throttle([_account("a", near=True), _account("b")], 3) is None  # 1 つでも余裕があれば絞らない
-    assert plan.throttle([_account("a", limited=True)], 3) == {"state": plan.LIMITED, "slots": 0, plan.RESETS: None}  # 時刻が分からない
+    assert starts.throttle([], 3) is None  # 登録簿にアカウントが無い
+    assert starts.throttle([_account("a", near=True), _account("b")], 3) is None  # 1 つでも余裕があれば絞らない
+    assert starts.throttle([_account("a", limited=True)], 3) == {"state": shape.LIMITED, "slots": 0, shape.RESETS: None}  # 時刻が分からない
 
 
 FAC, NDF = "/repo/fac", "/repo/ai"
@@ -697,7 +698,7 @@ def test_ほかのリポジトリが起票した_Issue_は後ろに置き_流す
 
 def test_ほかのリポジトリが起票した_Issue_でも起票から長く開いていればほかと同じ順で流す(tmp_path: Path) -> None:
     world = Marked({NDF: [answer(queue=[950, 20])]})
-    old = datetime.now(timezone.utc) - timedelta(seconds=plan.limits.seconds(plan.FOREIGN) + 60)
+    old = datetime.now(timezone.utc) - timedelta(seconds=plan.limits.seconds(starts.FOREIGN) + 60)
     world.foreign[NDF] = [{"issue": 950, "from": "o/fac", "at": old.isoformat()}]
     plan.turn(tmp_path, world, [NDF])
     assert [c for c in world.calls if c[0] == "launch"] == [("launch", 950)]

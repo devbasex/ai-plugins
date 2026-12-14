@@ -38,16 +38,13 @@ from ndf import cli
 from ndf.contracts import result
 from ndf.core import places
 from ndf.core.plan.files import write_json
-from ndf.domains.queue import plan
+from ndf.domains.queue import plan, status
+from ndf.domains.queue.pause import PAUSE
 from ndf.domains.relay import account_registry
-from ndf.domains.run import detach, flow, record, report
+from ndf.domains.run import detach, flow, record
 
 TOOL = cli.tool_of(__name__)
 RUNNER = "runner.json"
-# 認証が切れて判断と新しい ndf run を止めている項目の result
-AUTH_STOPPED = "auth_stopped"
-# 状態の形のバージョン。項目を消すか意味を変えるときに上げ、足すだけなら上げない
-STATE_FORMAT = 1
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -79,66 +76,6 @@ def _live_runner(folder: Path) -> Optional[dict[str, Any]]:
     return got if account_registry.proc_start(got["pid"]) == got.get("pid_start") else None
 
 
-def _show_state(folder: Path) -> int:
-    found = plan.last_cycle(folder)
-    state = found.data if found is not None and found.data else plan.initial()
-    items: list[dict[str, Any]] = []
-    repos: list[dict[str, Any]] = []
-    stopping = 0
-    for main, stored in state["repos"].items():
-        entry = {**plan.new_entry(), **stored}  # 前の形の計画に、後から足した項目を補う
-        repos.append({"repo": main, "queue": entry["queue"], "running": entry["running"], "leaving": entry["leaving"]})
-        records = {d["issue"]: d for d in report.issue_records(places.resolve("ndf-run", Path(main)), entry["running"])}
-        stopping += sum(1 for n in entry["running"] if n in records and report.busy_elsewhere(records[n]))
-        rows = [("running", n, None) for n in entry["running"]] + [("queued", n, None) for n in entry["queue"]]
-        rows += (
-            [("stuck", s["issue"], s["reason"]) for s in entry["stuck"]]
-            + [("asking", a["issue"], a["question"]) for a in entry["asks"]]
-            + [("verifying", v["issue"], v["reason"]) for v in entry["verifying"]]
-        )  # 確かめ待ち: reason は残りの条件
-        rows += [("locked", lk["issue"], f"他のマシン {lk['machine']} が流している") for lk in entry["locked"]]
-        rows += [("repeated", r["cause"], f"同じ失敗（{r['kind']}）: {' '.join(f'#{n}' for n in r['issues'])}") for r in entry["repeated"]]
-        rows += [("answered", a["issue"], "承認した" if a["approved"] else f"却下した: {a['reason']}") for a in entry[plan.ANSWERS]]
-        items += [{"kind": "issue", "name": f"#{n}", "repo": main, "result": kind, "reason": why} for kind, n, why in rows]
-        items += [  # 承認待ち: 承認の材料（`ndf run` の記録の approval）を添えて問う（#5918）
-            {
-                "kind": "issue",
-                "name": f"#{a['issue']}",
-                "repo": main,
-                "result": "asking",
-                "reason": a["question"],
-                "approval": a["approval"],
-            }
-            for a in entry[plan.APPROVALS]
-        ]
-        if (ask := entry.get("release_ask")) is not None:
-            scope = {k: ask[k] for k in ("since", "lines", "pulls")}
-            items.append({"kind": "release", "name": ask["level"], "repo": main, "result": "asking", "reason": ask["question"], **scope})
-    runner = _live_runner(folder)
-    attach = runner.get("attach") if runner is not None else None
-    for main, stored in state["repos"].items():
-        for kind, why in {**plan.new_entry(), **stored}["auth"].items():
-            items.append({"kind": "auth", "name": kind, "repo": main, "result": AUTH_STOPPED, "reason": why, "attach": attach})
-    pause = plan.paused(folder)
-    phase = "running" if pause is None else "pausing" if stopping else "paused"
-    metrics = {
-        "status_version": STATE_FORMAT,
-        "state": phase,
-        "stopping": stopping if pause is not None else 0,
-        "cycle": state["cycle"],
-        "repos": repos,
-        "runner": runner,
-        "usd": state["usd"],
-        "wishes": state["wishes"],
-        "judgments": state["judgments"],
-        "usage": state.get("usage"),
-    }
-    summary = f"計画の状態は {phase}。{len(items)} 件の Issue が計画にある"
-    if (usage := state.get("usage")) is not None and usage["state"] == plan.LIMITED:
-        summary += f"。すべてのアカウントが上限なので、リセット（{usage[plan.RESETS] or '分からない時刻'}）まで新しい ndf run を始めない"
-    return result.emit(result.result(TOOL, result.OK, summary, items=items, metrics=metrics))
-
-
 def _send_wish(folder: Path, main: Path, text: str) -> int:
     sent = plan.send_message(folder, {"kind": "request", "repo": str(main), "text": text, "at": record.now()})
     if sent is None:
@@ -147,7 +84,7 @@ def _send_wish(folder: Path, main: Path, text: str) -> int:
 
 
 def _request_pause(folder: Path, within: Optional[float]) -> int:
-    write_json(folder / plan.PAUSE, {"at": time.time(), "until": None if within is None else time.time() + within})
+    write_json(folder / PAUSE, {"at": time.time(), "until": None if within is None else time.time() + within})
     sent = plan.send_message(folder, {"kind": "pause"}, tries=1)
     note = "" if sent is not None else "（回っている計画が無いので、次に回したときから効く）"
     return result.emit(result.result(TOOL, result.OK, f"中断を求めた{note}。止まりは ndf queue --status の metrics.state で読める"))
@@ -231,7 +168,7 @@ def _dispatch(argv: list[str]) -> int:
     main_dir = places.main_dir(Path.cwd())
     folder = places.prepare("ndf-queue", main_dir)
     if args.status:
-        return _show_state(folder)
+        return result.emit(status.state_result(TOOL, folder, _live_runner(folder)))
     if args.ask is not None:
         return _send_wish(folder, main_dir, args.ask)
     if args.pause:
@@ -239,5 +176,5 @@ def _dispatch(argv: list[str]) -> int:
     if args.leave:
         return _leave(folder, main_dir)
     if args.resume:
-        (folder / plan.PAUSE).unlink(missing_ok=True)
+        (folder / PAUSE).unlink(missing_ok=True)
     return _start_in_tmux(args, argv, folder, main_dir) if args.detach else _serve(args, folder, main_dir)
