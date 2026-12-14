@@ -223,7 +223,7 @@ U・I・A によらず掛ける。理解する人は、その部分に責任を�
 | 承認の宣言（`merge.actor`・`approval.via`・`approval.target`）を読まず、承認の位置が宣言と逆になる | [#6011](https://github.com/devbasex/ai-plugins/issues/6011) |
 | queue が起動した版上げの承認待ち・失敗を追わず、承認を版上げの PR へ渡せない。リリースの承認を AI の読み取りだけで通す | [#6010](https://github.com/devbasex/ai-plugins/issues/6010) |
 | 判断の AI が Issue を閉じる基準が、U で変わらない | [#6013](https://github.com/devbasex/ai-plugins/issues/6013) |
-| G2 の手続き（検証環境・デプロイの結果・段階的な展開・戻し方の確かめ）を見届けない | [#6014](https://github.com/devbasex/ai-plugins/issues/6014) |
+| G2 の手続きのうち、段階的な展開と戻し方の確かめを見届けない。検証環境での確かめは、検証ブランチの設定があれば影響が軽微・局所の変更にも掛ける | 新しく起票する |
 | develop→main・release ブランチの型で、版上げが新しい変更を出せない | [#6008](https://github.com/devbasex/ai-plugins/issues/6008)・[#6009](https://github.com/devbasex/ai-plugins/issues/6009) |
 | 版上げがマシン間で排他でない。ロックが取れないとロック無しで進む経路がある | [#6015](https://github.com/devbasex/ai-plugins/issues/6015) |
 

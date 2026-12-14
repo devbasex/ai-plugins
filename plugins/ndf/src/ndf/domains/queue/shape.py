@@ -25,6 +25,8 @@ AGAIN, START = "again", "start"
 APPROVALS, ANSWERS = "approvals", "answers"
 # 計画のリポジトリの、確かめ待ち・同じ失敗で流すのをやめた種類・失敗の種類ごとの止まった Issue・バージョンを出すかの質問の項目
 VERIFYING, REPEATED, FAILURES, RELEASE_ASK = "verifying", "repeated", "failures", "release_ask"
+# 判断の材料のリリースの形で、バージョンを持つか（`judge_materials` が書き、`settle` が読む）
+VERSIONED = "versioned"
 # 計画のリポジトリの、デフォルトブランチの CI が落ちている間の値（ブランチ・直す Issue など）の項目
 BASE_RED = "base_red"
 # 計画のリポジトリの、`--status` に出す Issue の題と開いた blocked by の相手（`port.World.issue_facts` の行）と、それを読んだ時刻の項目（#5998）

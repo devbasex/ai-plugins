@@ -14,6 +14,7 @@ from ndf.adapters import github
 from ndf.core import branch_strategy
 from ndf.domains.queue.ndf_bug import filed_from
 from ndf.domains.queue.scope import milestone_title
+from ndf.domains.queue.shape import VERSIONED
 from ndf.domains.run import flow, gate
 from ndf.progress import records
 
@@ -98,7 +99,7 @@ def repo_rules(project: Mapping[str, Any], base: str) -> dict[str, Any]:
         release={
             "form": section["release"]["form"],
             "strategy": strategy.release_strategy,
-            "versioned": route.bump,
+            VERSIONED: route.bump,
             "release_pr": route.release_pr,
         },
     )

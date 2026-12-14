@@ -117,7 +117,7 @@ flowchart LR
 "release": {"deliveries": [{"target": "web", "type": "web", "app": "shop", "environment": "production"}]}
 ```
 
-- 配る対象の行（`release.deliveries`）は、種類（`type`。web・worker・daemon・batch・migration・iac）・属するアプリ（`app`）・配る環境（`environment`）・定義が別のリポジトリにあるときの参照（`repo`）を持てる。1 つのアプリでも Web・ワーカー・定期バッチ・DB の移行は配り方と順序が違うので、対象ごとに行を分け、`app` で束ねる
+- 配る対象の行（`release.deliveries`）は、種類（`type`。web・worker・daemon・batch・migration・iac）・属するアプリ（`app`）・配る環境（`environment`）・定義が別のリポジトリにあるときの参照（`repo`）を持てる。`ndf run` は、本番へ自動で届き、結果の読み方（`result`）を持つ行の結果を待つ（[本番へのデプロイの見届け](release.md#本番へのデプロイの見届け)）。1 つのアプリでも Web・ワーカー・定期バッチ・DB の移行は配り方と順序が違うので、対象ごとに行を分け、`app` で束ねる
 - あるブランチへのマージを承認に数えるかは、そのブランチに当たる環境の `approval`、無ければ役割で決め、本番だけを真にする。検証環境は確かめるための場所で、そこへのマージを承認に数えると本番の承認を経ずにリリースしたことになるためである。当たる環境が無いブランチと、環境を書かないリポジトリは、これまでの判定のまま動く
 - 環境の名前が重複しないこと、`deliveries[].environment` が定義した環境を指すことは、JSON Schema で書けないので `validate` が確かめる
 
