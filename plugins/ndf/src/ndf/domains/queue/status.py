@@ -10,13 +10,34 @@ from ndf.contracts import result
 from ndf.core import places
 from ndf.domains.queue import plan
 from ndf.domains.queue.pause import paused
-from ndf.domains.queue.shape import ANSWERS, APPROVALS, LIMITED, RELEASE_ASK, REPEATED, RESETS, VERIFYING, initial, new_entry
+from ndf.domains.queue.shape import ANSWERS, APPROVALS, BASE_RED, LIMITED, RELEASE_ASK, REPEATED, RESETS, VERIFYING, initial, new_entry
 from ndf.domains.run import report
 
 # 認証が切れて判断と新しい ndf run を止めている項目の result
 AUTH_STOPPED = "auth_stopped"
 # 状態の形のバージョン。項目を消すか意味を変えるときに上げ、足すだけなら上げない
 STATE_FORMAT = 1
+
+
+def release_outlook(state: Mapping[str, Any], main: str) -> dict[str, Any]:
+    """リポジトリ 1 つの次のバージョンを出す見込み（`ndf queue --status` で利用先の会話が読む。#5938）。
+
+    `state` は見込みの種類: `asking`（人の回答を待つ）・`starting`（次に起動する）・`held`（デフォルトブランチの CI か認証で止めている）・
+    `not_yet`（直近の判断は出さないと決めた）・`unjudged`（まだ判断していない）。`level` はバージョン種別、`reason` は判断の根拠の値。"""
+    entry = {**new_entry(), **state["repos"][main]}
+    last = next((j for j in reversed(state["judgments"]) if j["repo"] == main and "answer" in j), None)
+    out: dict[str, Any] = {
+        "level": None,
+        "reason": None if last is None else last["answer"]["evidence"],
+        "judged_at": None if last is None else last["at"],
+    }
+    if (ask := entry[RELEASE_ASK]) is not None:
+        return {**out, "state": "asking", "level": ask["level"], "reason": ask["question"]}
+    if entry["release"]:
+        held = [f"デフォルトブランチ {entry[BASE_RED]['branch']} の CI が落ちている"] if entry[BASE_RED] else []
+        held += [f"認証が切れている（{kind}）" for kind in entry["auth"]]
+        return {**out, "state": "held" if held else "starting", "level": entry["release"], **({"held": held} if held else {})}
+    return {**out, "state": "unjudged" if last is None else "not_yet"}
 
 
 def _repo_items(main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -65,7 +86,10 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
         "state": phase,
         "stopping": stopping if pause is not None else 0,
         "cycle": state["cycle"],
-        "repos": [{"repo": m, "queue": e["queue"], "running": e["running"], "leaving": e["leaving"]} for m, e in entries.items()],
+        "repos": [
+            {"repo": m, "queue": e["queue"], "running": e["running"], "leaving": e["leaving"], "next_release": release_outlook(state, m)}
+            for m, e in entries.items()
+        ],
         "runner": runner,
         "usd": state["usd"],
         "wishes": state["wishes"],

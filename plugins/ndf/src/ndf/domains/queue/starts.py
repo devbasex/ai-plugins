@@ -19,7 +19,7 @@ from typing import Any, Optional
 
 from ndf.contracts import limits
 from ndf.domains.queue.port import World
-from ndf.domains.queue.shape import AGAIN, ANSWERS, LIMITED, NEAR, RESETS, START, fix_of, locked_issues, slots_used
+from ndf.domains.queue.shape import AGAIN, ANSWERS, BASE_RED, LIMITED, NEAR, RESETS, START, fix_of, locked_issues, slots_used
 
 # ほかのリポジトリが起票した Issue を後ろに置く秒（#5897）
 FOREIGN = "queue.foreign"
@@ -47,7 +47,11 @@ def throttle(rows: Sequence[Mapping[str, Any]], concurrency: int) -> Optional[di
 
 
 def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[tuple[str, int, str]]:
-    """これから起動するもの。止まった `ndf run` の続き・承認の回答を渡す続き・バージョンを出す・待ち行列の先頭の順。中断の間（`resting`）と、すべてのアカウントが上限の間は空。"""
+    """これから起動するもの。止まった `ndf run` の続き・承認の回答を渡す続き・バージョンを出す・待ち行列の先頭の順。中断の間（`resting`）と、すべてのアカウントが上限の間は空。
+
+    バージョンを出す `ndf run --release` は、流している Issue を待たずに起動する。版上げの PR は main から切って
+    バージョンの数字だけを変えるので流している PR とぶつからず、流している PR は後からマージされて次のバージョンに入る（#5938）。
+    版上げが動いている間は 2 本目を起動しない。"""
     usage = state.get("usage")
     if resting or (usage is not None and usage["state"] == LIMITED):
         return []
@@ -58,7 +62,7 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
         out += [(main, n, AGAIN) for n in entry[AGAIN]]
         out += [(main, a["issue"], APPROVE if a["approved"] else REJECT) for a in entry[ANSWERS]]
         free -= len(entry[ANSWERS])
-        if entry["release"] and not entry["running"] and not entry["base_red"] and not world.releasing(main):
+        if entry["release"] and not entry[BASE_RED] and not world.releasing(main):
             out.append((main, 0, str(entry["release"])))
     later: list[tuple[str, int, str]] = []
     own = {e["name"] for e in state["repos"].values() if e["name"]}

@@ -14,6 +14,8 @@
 - 人へ知らせるときは `ndf notify` と同じ Slack の口（`notify.slack_settings`・`notify.slack_call`）で 1 回送る。設定は
   環境変数とメインディレクトリから上の `.env` から読み、無ければ送らない（#5896）
 - 認証（gh・`claude auth status`・クラウド）は周ごとに確かめ、切れた種類と理由を返す（`auth`。#5895）
+- 利用先のリポジトリの開いた Issue が blocked by に持ち、前のバージョンの後に閉じた Issue を、バージョンを出す理由として材料の
+  `downstream` に載せる（REST の `/issues/{番号}/dependencies/blocking`。#5938）
 - アカウントの使用率は中継の登録簿の取得の記録から、`ndf run` がアカウントを選ぶのと同じ読み方（`accounts.usages`・`ndf run` の
   呼び出しの見込みの量 `account_choice.need`）で読む（`usage`。#5891）。Bedrock などの従量の接続と、登録簿にアカウントが無いときは空（絞らない）
 """
@@ -160,15 +162,39 @@ class World:
     def lift_merges(self, main: str) -> None:
         order.lift_merges(self._run_folder(main))
 
-    def release_scope(self, main: str) -> dict[str, Any]:
-        """前のバージョン（デフォルトブランチから届く最も新しいタグ。無ければ最初のコミット）からの変更の量と、入る PR。"""
+    def _since(self, main: str) -> tuple[git.Git, str, str, str, str]:
+        """前のバージョン（デフォルトブランチから届く最も新しいタグ。無ければ最初のコミット）。git・ブランチ・先頭・前のバージョン・その時刻。"""
         repo_git, base, head = self._base(main)
         tagged = repo_git.attempt("describe", "--tags", "--abbrev=0", head)
         since = tagged.stdout.strip() if tagged.returncode == 0 else repo_git.run("rev-list", "--max-parents=0", head).split()[-1]
-        at = repo_git.run("log", "-1", "--format=%cI", since).strip()
+        return repo_git, base, head, since, repo_git.run("log", "-1", "--format=%cI", since).strip()
+
+    def release_scope(self, main: str) -> dict[str, Any]:
+        """前のバージョンからの変更の量と、入る PR。"""
+        repo_git, base, head, since, at = self._since(main)
         lines = trigger.changed_lines(repo_git, since, head, ndf_settings.load(Path(main)).debt)
         pulls = [{"number": p["number"], "title": p["title"]} for p in self._merged(main, base, at)]
         return {"since": since, "lines": lines, "pulls": pulls}
+
+    def downstream(self, main: str) -> list[dict[str, Any]]:
+        """利用先のリポジトリの開いた Issue が blocked by に持つ、前のバージョンの後に閉じた Issue（#5938）。
+
+        閉じたのにリリース済みのバージョンに入っていない直しで、利用先が待っている。バージョンを出す理由として判断の材料に載せる。"""
+        _git, _base, _head, since, at = self._since(main)
+        hub = self._hub(main)
+        out: list[dict[str, Any]] = []
+        query = f"repo:{hub.repo} is:issue is:closed closed:>{_search_time(at)}"  # 検索の先頭の 100 件（`_merged` と同じ）
+        for i in hub.rest("GET", "/search/issues", params={"q": query, "per_page": 100})["items"]:
+            if not judge_materials.blocking_count(i):
+                continue
+            waiting = [
+                {"repo": judge_materials.issue_repo(w), "number": w["number"], "title": w["title"]}
+                for w in hub.pages(f"/repos/{hub.repo}/issues/{int(i['number'])}/dependencies/blocking", {"per_page": 100})
+                if w["state"] == "open" and judge_materials.issue_repo(w) != hub.repo
+            ]
+            if waiting:
+                out.append({"issue": i["number"], "title": i["title"], "since": since, "waiting": waiting})
+        return out
 
     def rules(self, main: str) -> dict[str, Any]:
         """リポジトリの決まり（`judge_materials.repo_rules`）。宛て先のブランチは `ndf run` と同じく、メインディレクトリの設定の `branches.base`（無ければ既定ブランチ）。"""
@@ -256,6 +282,10 @@ class World:
             found = self._merged(main, base, entry["last"]["at"])
             merged = [{"number": p["number"], "title": p["title"], "body": judge_materials.head(p["body"])} for p in found]
         runs = [r for r in report.progress_rows(self._run_folder(main)) if r["result"] not in FINISHED]
+        try:
+            downstream: Any = self.downstream(main)
+        except Exception as exc:  # noqa: BLE001 外部コマンド: git・GitHub のどの失敗でも、ほかの材料で判断を続ける
+            downstream = {"error": f"{type(exc).__name__}: {exc}"}
         return {
             "repo": hub.repo,
             "rules": self.rules(main),
@@ -282,6 +312,7 @@ class World:
             "merged_pulls": merged,
             "runs": runs,
             VERIFYING: verifying,
+            "downstream": downstream,
             "foreign": foreign,
         }
 

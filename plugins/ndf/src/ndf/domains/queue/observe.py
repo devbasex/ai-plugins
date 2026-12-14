@@ -35,6 +35,7 @@ from ndf.domains.queue.port import World
 from ndf.domains.queue.shape import (
     AGAIN,
     APPROVALS,
+    BASE_RED,
     FAILURES,
     FINISHED,
     REPEATED,
@@ -158,9 +159,9 @@ def guard_repo(world: World, main: str, entry: dict[str, Any]) -> None:
     except Exception:  # noqa: BLE001, NDF401 外部コマンド: git・GitHub のどの失敗でも、前の止めを保って次の間隔で読み直す
         return
     if red is None:
-        if entry["base_red"] is not None:
+        if entry[BASE_RED] is not None:
             world.lift_merges(main)
-            entry["base_red"] = None
+            entry[BASE_RED] = None
         return
     fix = fix_of(entry)
     if fix is None:
@@ -168,7 +169,7 @@ def guard_repo(world: World, main: str, entry: dict[str, Any]) -> None:
             fix = world.umbrella(main, f"デフォルトブランチ {red['branch']} の CI が落ちている", _fix_body(red))
         except Exception:  # noqa: BLE001 外部コマンド: 起票できなくてもマージは止め、次の間隔で起票し直す
             fix = None
-    entry["base_red"] = {**red, "issue": fix}
+    entry[BASE_RED] = {**red, "issue": fix}
     world.hold_merges(main, fix, f"デフォルトブランチ {red['branch']} の CI が落ちている（{', '.join(red['failed'])}）")
     put_fix_first(entry)
 

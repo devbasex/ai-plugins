@@ -35,6 +35,8 @@ class Fake(Outside):
         self.findings: list[list[dict]] = []  # レビューの回ごとの指摘。尽きたら指摘なし
         self.envs: list[Optional[dict]] = []  # AI と検査へ渡した環境
         self.dropped: list[tuple[Path, bool]] = []  # compose の環境を消した作業場所と、そのとき作業場所が残っていたか
+        self.switches: list[str] = []  # 切り替えの工程で選ぶ向き。尽きたら stay
+        self.decided: list[str] = []  # 切り替えの工程へ渡した指示
 
     def ask(self, prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
         self.calls.append("ask")
@@ -57,6 +59,11 @@ class Fake(Outside):
         self.calls.append("mode")
         self.prompts.append(prompt)
         return Mode("light" if "文言" in self.issue_text["title"] else "standard", ["a.txt"], "選んだ理由", 0.25)
+
+    def decide(self, prompt: str, cwd: Path, seconds: float, schema: str) -> tuple[dict, float, Optional[str]]:
+        """切り替えの工程の AI の代わり。`switches` の向きを順に選ぶ。"""
+        self.decided.append(prompt)
+        return {"toward": self.switches.pop(0) if self.switches else "stay", "reason": "切り替えを決めた理由"}, 0.0, None
 
     def review(self, prompt: str, cwd: Path, step: object, schema: str) -> Review:
         self.calls.append("review")

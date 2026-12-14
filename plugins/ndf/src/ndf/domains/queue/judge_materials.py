@@ -39,6 +39,17 @@ def open_blockers(issue: Mapping[str, Any]) -> int:
     return int(summary["blocked_by"]) if summary else 0
 
 
+def blocking_count(issue: Mapping[str, Any]) -> int:
+    """Issue の一覧の 1 件を blocked by に持つ、開いた Issue の数。"""
+    summary = issue.get("issue_dependencies_summary")
+    return int(summary["blocking"]) if summary else 0
+
+
+def issue_repo(issue: Mapping[str, Any]) -> str:
+    """Issue の `html_url` から `owner/repo`。"""
+    return "/".join(issue["html_url"].split("/")[3:5])
+
+
 def unmet_text(row: Mapping[str, Any]) -> str:
     """`partial` の記録に残った、満たしていない受け入れ条件を 1 つの文にする。"""
     return " / ".join(row["unmet"])

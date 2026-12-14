@@ -147,6 +147,45 @@ def test_順序は_GitHub_の_blocked_by_へ足し_開いた_blocked_by_が残�
     assert world.blocked("/repo") == [2]
 
 
+def test_利用先が待っている直しがマージ済みで未リリースなら判断の材料に入る(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    url = "https://github.com/o/r/issues/"
+    closed = [  # 前のバージョンの後に閉じた Issue（GitHub の検索の結果）
+        {"number": 5903, "title": "直した", "issue_dependencies_summary": {"blocked_by": 0, "blocking": 1}},
+        {"number": 5904, "title": "誰も待たない", "issue_dependencies_summary": {"blocked_by": 0, "blocking": 0}},
+        {"number": 5905, "title": "依存の集計が無い"},
+    ]
+    blocking = [
+        {"number": 576, "title": "実機で確かめる", "state": "open", "html_url": "https://github.com/volareinc/nd-factory/issues/576"},
+        {"number": 9, "title": "同じリポジトリ", "state": "open", "html_url": f"{url}9"},
+        {"number": 500, "title": "閉じた", "state": "closed", "html_url": "https://github.com/volareinc/nd-factory/issues/500"},
+    ]
+    asked: list[Any] = []
+
+    class DepHub(Hub):
+        def rest(self, method: str, path: str, payload: Any = None, params: Any = None) -> Any:
+            asked.append((path, params))
+            return {"items": closed}
+
+        def pages(self, path: str, query: Any = None) -> list[dict[str, Any]]:
+            asked.append((path, query))
+            return blocking
+
+    world = world_mod.World(1)
+    monkeypatch.setattr(world, "_hub", lambda main: DepHub())
+    monkeypatch.setattr(world, "_since", lambda main: (None, "main", "c9", "v12.2.3", "2026-12-13T09:00:00+09:00"))
+    got = world.downstream("/repo")
+    assert got == [{
+        "issue": 5903, "title": "直した", "since": "v12.2.3",
+        "waiting": [{"repo": "volareinc/nd-factory", "number": 576, "title": "実機で確かめる"}],
+    }]  # fmt: skip
+    assert asked == [
+        ("/search/issues", {"q": "repo:o/r is:issue is:closed closed:>2026-12-13T00:00:00Z", "per_page": 100}),
+        ("/repos/o/r/issues/5903/dependencies/blocking", {"per_page": 100}),
+    ]
+    monkeypatch.setattr(world, "downstream", lambda main: got)
+    assert _material(world, monkeypatch, tmp_path, judge_materials.repo_rules({}, "main"))["downstream"] == got
+
+
 def _material(world: world_mod.World, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, rules: dict[str, Any]) -> dict[str, Any]:
     hub = Hub()
     hub.pages = lambda path, params: []  # type: ignore[attr-defined]

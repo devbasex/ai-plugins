@@ -21,6 +21,8 @@ AGAIN, START = "again", "start"
 APPROVALS, ANSWERS = "approvals", "answers"
 # 計画のリポジトリの、確かめ待ち・同じ失敗で流すのをやめた種類・失敗の種類ごとの止まった Issue・バージョンを出すかの質問の項目
 VERIFYING, REPEATED, FAILURES, RELEASE_ASK = "verifying", "repeated", "failures", "release_ask"
+# 計画のリポジトリの、デフォルトブランチの CI が落ちている間の値（ブランチ・直す Issue など）の項目
+BASE_RED = "base_red"
 # アカウントの使用率の計画の `usage.state`: すべてが上限（新しく始めない）・すべてが `ndf run` の呼び出しの見込みの量を残りに入れられない（同時に流す数を減らす）（#5891）
 LIMITED, NEAR = "limited", "near"
 # アカウントの使用率の行と計画の `usage` の、上限が戻る時刻のキー
@@ -41,7 +43,7 @@ def new_entry() -> dict[str, Any]:
     `name` は GitHub のリポジトリ（owner/name）、`foreign` は起票元のラベルのある Issue（#5897）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
-        FAILURES: {}, REPEATED: [], VERIFYING: [], APPROVALS: [], ANSWERS: [], "base_red": None, "leaving": False,
+        FAILURES: {}, REPEATED: [], VERIFYING: [], APPROVALS: [], ANSWERS: [], BASE_RED: None, "leaving": False,
         "auth": {}, "locked": [], "blocked": [], "name": None, "foreign": [],
     }  # fmt: skip
 
@@ -64,7 +66,7 @@ def held_here(entry: Mapping[str, Any]) -> list[int]:
 
 def fix_of(entry: Mapping[str, Any]) -> Optional[int]:
     """デフォルトブランチを直す Issue の番号。CI が通っている・まだ起票できていなければ None。"""
-    return None if entry["base_red"] is None else entry["base_red"]["issue"]
+    return None if entry[BASE_RED] is None else entry[BASE_RED]["issue"]
 
 
 def put_fix_first(entry: dict[str, Any]) -> None:
