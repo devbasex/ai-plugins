@@ -238,18 +238,43 @@ def test_中断の間は判断も起動もせず_流している_ndf_run_に止�
     assert state["repos"][MAIN]["running"] == [1, 3]
 
 
-def test_判断が_patch_なら流している_Issue_が無くなった後に_patch_で版上げを起動する(tmp_path: Path) -> None:
-    world = Fake([answer(queue=[1, 2]), answer(release="patch"), answer()], concurrency=2)
+def test_流している_Issue_が_5_件あっても判断が_patch_を出すと決めた周で版上げを起動する(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1, 2, 3, 4, 5, 6, 7]), answer(queue=[6, 7], release="patch")], concurrency=5)
     plan.turn(tmp_path, world, [MAIN])
     world.states[1] = ("stopped", "check", "検査が落ちた")
-    state = plan.turn(tmp_path, world)  # 2 を流している間に patch と判断した
-    assert not any(c[0] == "release" for c in world.calls)
-    assert (state["repos"][MAIN]["release"], state["repos"][MAIN]["release_ask"]) == ("patch", None)  # patch は問わない
     world.calls.clear()
-    world.states[2] = ("done", None, None)
+    state = plan.turn(tmp_path, world)  # 2〜5 と、空いたスロットへ 6 を流す
+    assert [c for c in world.calls if c[0] in ("launch", "release")] == [("release", "patch"), ("launch", 6)]
+    entry = state["repos"][MAIN]
+    assert (len(entry["running"]), entry["release"], entry["release_ask"]) == (5, None, None)  # patch は問わない
+
+
+def test_版上げが動いている間は_2_本目の版上げを起動せず_終わったら起動する(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    world = Fake([answer(queue=[1, 2], release="patch")], concurrency=2)
+    monkeypatch.setattr(world, "releasing", lambda main: True)
+    state = plan.turn(tmp_path, world, [MAIN])
+    assert not any(c[0] == "release" for c in world.calls)
+    assert state["repos"][MAIN]["release"] == "patch"  # 判断は残り、動いている版上げが終わってから起動する
+    monkeypatch.setattr(world, "releasing", lambda main: False)
+    world.states[1] = ("done", None, None)
     state = plan.turn(tmp_path, world)
-    assert world.calls == [("judge", ("出来事: 待ち行列が空いた",)), ("release", "patch")]
+    assert ("release", "patch") in world.calls
     assert state["repos"][MAIN]["release"] is None
+
+
+def test_次のバージョンの見込みは判断の結果と理由を持つ(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    world = Fake(
+        [answer(queue=[1], evidence="前のバージョンから 3 行"), answer(release="patch", evidence="利用先が #70 を待つ")], concurrency=1
+    )
+    state = plan.turn(tmp_path, world, [MAIN])
+    assert plan.release_outlook(plan.initial() | {"repos": {MAIN: plan.new_entry()}}, MAIN)["state"] == "unjudged"
+    assert plan.release_outlook(state, MAIN) == {"state": "not_yet", "level": None, "reason": "前のバージョンから 3 行",
+                                                 "judged_at": state["judgments"][-1]["at"]}  # fmt: skip
+    monkeypatch.setattr(world, "releasing", lambda main: True)
+    world.states[1] = ("stopped", "check", "検査が落ちた")
+    state = plan.turn(tmp_path, world)
+    got = plan.release_outlook(state, MAIN)
+    assert (got["state"], got["level"], got["reason"]) == ("starting", "patch", "利用先が #70 を待つ")
 
 
 @pytest.mark.parametrize("level", ["minor", "major"])

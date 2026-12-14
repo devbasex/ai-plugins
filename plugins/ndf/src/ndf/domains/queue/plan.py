@@ -870,6 +870,27 @@ def _settle_release(world: World, main: str, entry: dict[str, Any], judged: Mapp
     entry["release_ask"] = {"level": level, "question": question, "evidence": answer["evidence"], **scope}
 
 
+def release_outlook(state: Mapping[str, Any], main: str) -> dict[str, Any]:
+    """リポジトリ 1 つの次のバージョンを出す見込み（`ndf queue --status` で利用先の会話が読む。#5938）。
+
+    `state` は見込みの種類: `asking`（人の回答を待つ）・`starting`（次に起動する）・`held`（デフォルトブランチの CI か認証で止めている）・
+    `not_yet`（直近の判断は出さないと決めた）・`unjudged`（まだ判断していない）。`level` はバージョン種別、`reason` は判断の根拠の値。"""
+    entry = {**new_entry(), **state["repos"][main]}
+    last = next((j for j in reversed(state["judgments"]) if j["repo"] == main and "answer" in j), None)
+    out: dict[str, Any] = {
+        "level": None,
+        "reason": None if last is None else last["answer"]["evidence"],
+        "judged_at": None if last is None else last["at"],
+    }
+    if (ask := entry["release_ask"]) is not None:
+        return {**out, "state": "asking", "level": ask["level"], "reason": ask["question"]}
+    if entry["release"]:
+        held = [f"デフォルトブランチ {entry['base_red']['branch']} の CI が落ちている"] if entry["base_red"] else []
+        held += [f"認証が切れている（{kind}）" for kind in entry["auth"]]
+        return {**out, "state": "held" if held else "starting", "level": entry["release"], **({"held": held} if held else {})}
+    return {**out, "state": "unjudged" if last is None else "not_yet"}
+
+
 @durable.step
 def queue_plan_starts(state: Mapping[str, Any]) -> list[tuple[str, int, str]]:
     """これから起動するもの（リポジトリ・Issue の番号・種類）。"""
@@ -877,7 +898,11 @@ def queue_plan_starts(state: Mapping[str, Any]) -> list[tuple[str, int, str]]:
 
 
 def _starts(state: Mapping[str, Any], world: World) -> list[tuple[str, int, str]]:
-    """これから起動するもの。止まった `ndf run` の続き・承認の回答を渡す続き・バージョンを出す・待ち行列の先頭の順。中断の間と、すべてのアカウントが上限の間は空。"""
+    """これから起動するもの。止まった `ndf run` の続き・承認の回答を渡す続き・バージョンを出す・待ち行列の先頭の順。中断の間と、すべてのアカウントが上限の間は空。
+
+    バージョンを出す `ndf run --release` は、流している Issue を待たずに起動する。版上げの PR は main から切って
+    バージョンの数字だけを変えるので流している PR とぶつからず、流している PR は後からマージされて次のバージョンに入る（#5938）。
+    版上げが動いている間は 2 本目を起動しない。"""
     usage = state.get("usage")
     if paused(_ctx["folder"]) is not None or (usage is not None and usage["state"] == LIMITED):
         return []
@@ -888,7 +913,7 @@ def _starts(state: Mapping[str, Any], world: World) -> list[tuple[str, int, str]
         out += [(main, n, AGAIN) for n in entry[AGAIN]]
         out += [(main, a["issue"], APPROVE if a["approved"] else REJECT) for a in entry[ANSWERS]]
         free -= len(entry[ANSWERS])
-        if entry["release"] and not entry["running"] and not entry["base_red"] and not world.releasing(main):
+        if entry["release"] and not entry["base_red"] and not world.releasing(main):
             out.append((main, 0, str(entry["release"])))
     later: list[tuple[str, int, str]] = []
     own = {e["name"] for e in state["repos"].values() if e["name"]}
