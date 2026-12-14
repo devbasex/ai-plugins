@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
 from ndf.adapters import git_index
@@ -26,7 +26,7 @@ def settle_generated(job: Job, git: Git, seconds: float, env: Mapping[str, str])
     """衝突したファイルがすべて作り直すファイルなら、作り直してマージをコミットし None。ほかは衝突を残し、AI への失敗の記録に足す文を返す。"""
     entries = git_index.unmerged_entries(git)
     files = sorted({path for path, _ in entries})
-    rows = {f: next((r for r in _generated_rows(job) if any(glob_matches(p, f) for p in r["paths"])), None) for f in files}
+    rows = _generator_rows(job, files)
     commands = list(dict.fromkeys(r["command"] for r in rows.values() if r is not None))
     if not commands:
         return ""
@@ -58,8 +58,15 @@ def _generator_log(job: Job, commands: list[str], seconds: float, env: Mapping[s
     return None
 
 
-def _generated_rows(job: Job) -> list[dict[str, Any]]:
-    return json_pointer.value_of(destination.project(job), REGENERATE, [])
+def without_generated(job: Job, files: Sequence[str]) -> list[str]:
+    """`files` から、マージで作り直すファイルを除いたもの。"""
+    return [f for f, row in _generator_rows(job, files).items() if row is None]
+
+
+def _generator_rows(job: Job, files: Sequence[str]) -> dict[str, Optional[dict[str, Any]]]:
+    """ファイルごとの、当たる設定の組。作り直すファイルでなければ None。"""
+    rows = json_pointer.value_of(destination.project(job), REGENERATE, [])
+    return {f: next((r for r in rows if any(glob_matches(p, f) for p in r["paths"])), None) for f in files}
 
 
 def _command_note(when: str, commands: list[str]) -> str:

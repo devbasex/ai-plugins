@@ -30,6 +30,10 @@
         "usd_median": {"type": ["number", "null"], "description": "--report: マージまで通った Issue の費用（USD）の中央値"},
         "rework": {"type": "integer", "description": "--report: マージまで通った Issue のうち、PR の本文に原因の PR（Caused-by: #<番号>）を書いたものの数"},
         "rework_rate": {"type": ["number", "null"], "description": "--report: 手戻り率。rework を merged で割った値。マージまで通った Issue が無ければ null"},
+        "breakdown_seconds": {"type": "object", "additionalProperties": false, "properties": {"ai": {"type": "integer"}, "check": {"type": "integer"}, "ci": {"type": "integer"}, "queue": {"type": "integer"}, "human": {"type": "integer"}, "stopped": {"type": "integer"}, "other": {"type": "integer"}}, "description": "--report: 集計した Issue の時間の内訳（items の breakdown）の合計"},
+        "stopped_usd": {"type": "number", "description": "--report: 止まった Issue（stopped・stopped_by_user）の AI の費用（USD）の合計。止めた工程のそこまでの費用を含む"},
+        "usd_estimated": {"type": "number", "description": "--report: 費用のうち、AI を止めた・期限切れで費用を読めずに見込みの額（1 回の呼び出しの見込みの費用）で数えた分の合計（USD）"},
+        "by_version": {"type": "array", "description": "--report: Issue の最後の工程を行った NDF のバージョンごとの集計（version・issues・usd と、metrics と同じ merged・中央値・手戻り率・breakdown_seconds・stopped・stopped_usd・usd_estimated）。バージョンを記録していない記録の version は null", "items": {"type": "object", "required": ["version", "issues", "usd", "breakdown_seconds"]}},
         "resumes": {"type": "integer", "description": "--report: 止まった後に再開した回数（承認待ちは含まない）"},
         "resume_seconds_median": {"type": ["number", "null"], "description": "--report: 止まりから再開までの秒の中央値。再開が無ければ null"},
         "status_version": {"type": "integer", "description": "--status: 進み具合の形のバージョン。項目を消すか意味を変えるときに上げ、足すだけなら上げない"}
@@ -123,6 +127,9 @@
           "lead_seconds": {"type": ["integer", "null"], "description": "--report: 最初の工程の始まりからマージの工程が通るまでの秒。通っていなければ null"},
           "steps": {"type": "object", "additionalProperties": {"type": "integer"}, "description": "--report: 工程（直す工程も）の id ごとの秒の合計"},
           "repairs": {"type": "integer", "description": "--report: AI が失敗を直した回数（前の起動の分を含む）"},
+          "breakdown": {"type": "object", "additionalProperties": false, "properties": {"ai": {"type": "integer"}, "check": {"type": "integer"}, "ci": {"type": "integer"}, "queue": {"type": "integer"}, "human": {"type": "integer"}, "stopped": {"type": "integer"}, "other": {"type": "integer"}}, "description": "--report: 最初の工程の始まりから最後の工程の終わりまでの秒の内訳。AI の作業 ai・検査 check・CI の待ち ci（マージの工程の merge queue に入る前と、検証ブランチ・デプロイの待ち）・merge queue の待ち queue・人の回答の待ち human（承認の回答を待って止まった間）・止まり stopped（ほかの工程の間の空き）・その他 other"},
+          "version": {"type": ["string", "null"], "description": "--report: 最後の工程を行った NDF のバージョン。記録していなければ null"},
+          "usd_estimated": {"type": "number", "description": "--report: usd のうち、AI を止めた・期限切れで費用を読めずに見込みの額で数えた分（USD）"},
           "children": {"type": "array", "items": {"type": "integer"}, "description": "--stop: 止めた子（AI と検査のコマンド）のプロセスの組の番号"},
           "resume_seconds": {"type": "array", "items": {"type": "integer"}, "description": "--report: 止まりから再開までの秒（再開した順。承認待ちは含まない）"},
           "causes": {"type": "array", "items": {"type": "integer"}, "description": "--report: PR の本文に原因として書いた PR の番号（Caused-by: #<番号> の行）"}
