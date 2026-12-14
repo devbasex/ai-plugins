@@ -18,6 +18,7 @@
    `rules.approval.production` が true（本番ブランチ `rules.production` へ入れる前に人の承認が必要。承認の明示の設定を先に見て、無ければ初期開発でないときに真。`phase` が initial でも true になる）なら、patch も ndf queue が人に質問し、回答するまで出さない
    `downstream` は、利用先のリポジトリの開いた Issue（`waiting`）が blocked by に持ち、前のバージョン（`since`）の後に閉じた Issue。リリース済みのバージョンに入っていない直しを利用先が待っているので、バージョンを出す理由にする（`error` があれば読めなかった）
    minor・major は ndf queue が人に質問し（`plan` の `release_ask`）、回答するまで出さない。`wishes` にその質問への回答（例「12.3.0 で出す」「PATCH で出す」「まだ出さない」）があれば、回答のバージョン種別を release に、`release_answered` を true にする（まだ出さないなら release は null）
+   自動の patch は、前のバージョンから間が無ければ ndf queue が待たせてまとめて出す（`plan` の `release` が出すと決めたバージョン種別、`release_held` が待たせている理由）。間隔を理由に release を null にしない。`wishes` が今すぐ出す・まだ出さないと求めていれば、質問が無くても `release_answered` を true にする（まだ出さないなら release は null）
    release を null にしないときは、人がその質問で読む release_material（利用者への影響・バージョン種別の理由・元に戻す方法）も書く。`unreleased` の `pulls` が、前のバージョン（`since`）の後に入った PR（`error` があれば読めなかった）。release が null なら release_material も null にする
 7. 人の要望（`wishes`）は必ず反映する（例「#123 を先に」「この Issue はやらない」）
 8. 確かめ待ち（`verifying`。`ndf run` が `partial` で終わり、満たしていない受け入れ条件 `run.unmet` が残った Issue）: 実装があっても close・queue に入れない（入れてもスクリプトが行わない）。本文の `## 進行`（`progress`）に確かめの結果が書かれていれば、それを根拠に閉じるか流し直すかを決める

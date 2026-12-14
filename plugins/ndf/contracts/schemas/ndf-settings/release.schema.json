@@ -134,7 +134,7 @@
     "queue": {
       "type": "object",
       "additionalProperties": false,
-      "description": "ndf queue が判断を回す起点（#5880）。前に判断した時点のデフォルトブランチのコミットから、どれかを超えたら回す。人の要望・Issue の止まり・待ち行列が空いたときは値を待たずに回す。same_failures は同じ失敗の繰り返しを止める回数、authors と go_label は流してよい Issue の作成者（#6000）。既定は仮の値で、実績を見て決め直す。書かないキーは default",
+      "description": "ndf queue が判断を回す起点（#5880）。前に判断した時点のデフォルトブランチのコミットから、どれかを超えたら回す。人の要望・Issue の止まり・待ち行列が空いたときは値を待たずに回す。same_failures は同じ失敗の繰り返しを止める回数、patch_interval_hours は自動の PATCH の最短の間隔（#6076）、authors と go_label は流してよい Issue の作成者（#6000）。既定は仮の値で、実績を見て決め直す。書かないキーは default",
       "properties": {
         "changed_lines": {
           "type": "integer",
@@ -159,6 +159,12 @@
           "minimum": 1,
           "default": 3,
           "description": "同じ種類の失敗（同じ工程・同じ理由の止まり）がこの回数続いたら、その種類で止まった Issue を流すのをやめ、原因の Issue を起票する（#5893）"
+        },
+        "patch_interval_hours": {
+          "type": "number",
+          "minimum": 0,
+          "default": 2,
+          "description": "自動の PATCH を、前のバージョンから何時間は出さずにまとめるか（#6076）。0 なら待たない。利用先が待っている直しがあるときと、人が出すと回答したときは待たない"
         },
         "authors": {
           "type": "string",

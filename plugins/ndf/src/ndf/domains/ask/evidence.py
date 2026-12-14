@@ -64,7 +64,7 @@ def _issue_text(ref: str, cwd: Path) -> tuple[str, str]:
         title, body = read_issue(repo, int(found["number"]))
     except github.GitHubError as exc:
         raise EvidenceError(f"Issue を読めない: {ref}: {exc}") from None
-    return f"{github_pulls.GITHUB_URL}{repo}/issues/{found['number']}", f"{title}\n\n{body}"
+    return github_pulls.issue_link(repo, int(found["number"])), f"{title}\n\n{body}"
 
 
 def read_issue(repo: str, number: int) -> tuple[str, str]:

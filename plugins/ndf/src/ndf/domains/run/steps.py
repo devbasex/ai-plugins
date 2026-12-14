@@ -14,6 +14,7 @@ from collections.abc import Mapping
 from typing import Any, Optional
 
 from ndf.adapters.git import MERGE_HEAD, Git
+from ndf.adapters.github_pulls import issue_link
 from ndf.adapters.secret_lines import redact
 from ndf.core import json_pointer, places, uv_share
 from ndf.domains.run import children, compose, deploys, destination, gate, leftover, order, regenerate, reviews, room, terms
@@ -179,9 +180,14 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     if "pr" not in data:
         note = f"Docs: {data['docs']}\n\n" if data.get("docs_asked") else ""
         mode = f"Mode: {data['mode']}（{data['mode_reason']}）\n\n" if "mode" in data else ""
-        body = f"{data['summary']}\n\n{mode}{reviews.review_note(data)}{note}{_close_line(job)}\n"
+        body = f"{_issue_line(job)}{data['summary']}\n\n{mode}{reviews.review_note(data)}{note}{_close_line(job)}\n"
         job.save(pr=job.outside.create_pr(data["branch"], data["base"], data["title"], body))
         job.say(f"PR #{data['pr']} を出した")
+
+
+def _issue_line(job: Job) -> str:
+    """PR の本文の先頭に置く、元の Issue へのリンク。`Closes`・`Refs` と違い、満たせなかった条件や宛て先のブランチによらず同じ形で載せる（#6034）。"""
+    return f"Issue: {issue_link(job.outside.repo, job.number)}\n\n"
 
 
 def _close_line(job: Job) -> str:
@@ -255,9 +261,8 @@ def _pick_onto(job: Job, target: str) -> dict[str, str]:
 
 
 def _verify_body(job: Job, target: str) -> str:
-    return (
-        f"{job.data['summary']}\n\n{job.data['branch']}（PR #{job.data['pr']}）のコミットを {target} の上へ移した。\n\nRefs #{job.number}\n"
-    )
+    moved = f"{job.data['branch']}（PR #{job.data['pr']}）のコミットを {target} の上へ移した。"
+    return f"{_issue_line(job)}{job.data['summary']}\n\n{moved}\n\nRefs #{job.number}\n"
 
 
 def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
@@ -267,6 +272,7 @@ def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     衝突を `order.HOLD_AFTER` 回解いた PR は、マージされるまで順番を押さえる（解く間も押さえ続ける）。"""
     tree = job.tree
     while True:
+        _push_checked(job, step, Git(tree))  # 前の実行が検査で止まり、push せずに残したマージも含む
         files = order.pr_files(job)
         if job.data["conflicts"] >= order.HOLD_AFTER:
             order.claim_turn(job, files)
@@ -295,8 +301,22 @@ def _take_base_or_claim(job: Job, git: Git, files: list[str], seconds: float) ->
         raise
 
 
+def _push_checked(job: Job, step: Mapping[str, Any], git: Git) -> None:
+    """まだ push していないコミット（マージ先のマージ）があれば、検査（`check`）を通してから push する。
+
+    衝突しなくても、両方の変更が合わさって検査に落ちることがある。落ちたら push せずに、直す工程へ渡す。"""
+    remote, branch = job.data["remote"], job.data["branch"]
+    pushed = f"refs/remotes/{remote}/{branch}"
+    if git.has_ref(pushed) and git.run("rev-list", "--count", f"{pushed}..HEAD").strip() == "0":
+        return
+    check(job, step, None)
+    git.run("push", remote, branch)
+
+
 def _take_base(job: Job, git: Git, seconds: float) -> None:
-    """マージ先を作業場所へマージして push する。生成物だけの衝突は作り直して解き（`regenerate`）、ほかの衝突は、マーカーを残したまま `Conflict`。"""
+    """マージ先を作業場所へマージする。push は検査の後（`_push_checked`）。
+
+    生成物だけの衝突は作り直して解き（`regenerate`）、ほかの衝突は、マーカーを残したまま `Conflict`。"""
     remote, base = job.data["remote"], job.data["base"]
     with _SHARED:
         git.fetch_branch_or_raise(remote, base)
@@ -307,7 +327,6 @@ def _take_base(job: Job, git: Git, seconds: float) -> None:
             files = git.run("status", "--short")
             log = f"{base} をマージすると衝突した。マーカーが作業場所に残っている\n{files}\n{merged.stdout}"
             raise Conflict(f"{base} と衝突した", f"{log}\n{note}" if note else log)
-    git.run("push", remote, job.data["branch"])
 
 
 def _deploy_rows(job: Job) -> list[Mapping[str, Any]]:

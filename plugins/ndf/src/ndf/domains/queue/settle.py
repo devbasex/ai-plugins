@@ -29,6 +29,7 @@ from ndf.domains.queue.shape import (
     ANSWERS,
     APPROVALS,
     RELEASE_ASK,
+    RELEASE_HELD,
     UNBLOCK,
     VERIFYING,
     VERSIONED,
@@ -47,6 +48,8 @@ if TYPE_CHECKING:
 _ISSUE = re.compile(r"#(\d+)")
 # 判断の AI が選べば自動で出すバージョン種別。ほかの種別と、承認が必要なリポジトリでは人に問う（#5904・#5920）
 AUTO_LEVEL = "patch"
+# 自動の PATCH を決めた直後の、待たせる理由の初めの値。`observe.read_release_hold` が測って書き換えるか外す（#6076）
+UNMEASURED = "前のバージョンからの間隔をまだ測れていない（動いている版上げがあれば、終わってから測る）"
 
 
 @contextmanager
@@ -202,23 +205,29 @@ def _settle_release(world: World, main: str, entry: dict[str, Any], judged: Mapp
     版数を持たないリポジトリ（`release_unversioned`）は幅を選ばず、出すかだけを決める。出すときは承認が必要なら質問にし、必要でなければ出す。
     `ndf run --release` は幅を求めるので PATCH で起動する（#5919）。
 
+    自動の PATCH は、前のバージョンから最短の間隔が過ぎるまで待たせる（`RELEASE_HELD`）。人が出すと回答したものと、版数を持たないリポジトリは
+    待たせない。待つ間に MINOR・MAJOR と決まったら、待たせた PATCH は質問に置き換える（#6076）。
+
     人の回答は `--ask` の要望で届き、判断の AI が `release_answered` で示す。要望が無い判断の `release_answered` は回答とみなさない。"""
     entry.setdefault(RELEASE_ASK, None)
     answer = judged["answer"]
     level, approval, unversioned = answer["release"], release_needs_approval(judged), release_unversioned(judged)
     if unversioned and level is not None:
         level = AUTO_LEVEL
-    if entry[RELEASE_ASK] is not None and answered and answer.get("release_answered"):
-        entry[RELEASE_ASK], entry["release"] = None, level  # 「まだ出さない」は null
+    replied = answered and bool(answer.get("release_answered"))
+    if replied and (entry[RELEASE_ASK] is not None or entry["release"]):
+        entry[RELEASE_ASK], entry["release"], entry[RELEASE_HELD] = None, level, None  # 「まだ出さない」は null
         return
     if level is None or (level == AUTO_LEVEL and not approval):
-        entry["release"] = level or entry["release"]
+        if level is not None:
+            entry["release"], entry[RELEASE_HELD] = level, None if replied or unversioned else UNMEASURED
         return
     scope: dict[str, Any] = {"since": None, "lines": None, "pulls": []}  # 量が測れなくても質問は出す
     with _collect_failure(errors, "前のバージョンからの変更の量を測れない"):
         scope = world.release_scope(main)
     question = _release_question(level, scope, approval, unversioned)
     told = {"evidence": answer["evidence"], "release_material": answer.get("release_material")}
+    entry["release"] = None
     entry[RELEASE_ASK] = {"level": level, "question": question, **told, **scope}
 
 

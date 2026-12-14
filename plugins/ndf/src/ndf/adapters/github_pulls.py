@@ -28,6 +28,11 @@ def pull_url(repo: str, number: int) -> str:
     return f"{GITHUB_URL}{repo}/pull/{number}"
 
 
+def issue_link(repo: str, number: int) -> str:
+    """リポジトリ（`<所有者>/<リポジトリ>`）の Issue の URL。"""
+    return f"{GITHUB_URL}{repo}/issues/{number}"
+
+
 def pr_url(repo: Optional[str], number: Optional[int]) -> Optional[str]:
     """PR の URL（`repo` は `<所有者>/<リポジトリ>`）。どちらかが無ければ None。"""
     return pull_url(repo, number) if repo and number else None
