@@ -42,6 +42,8 @@ from ndf.domains.queue.shape import (
     AGAIN,
     APPROVALS,
     BASE_RED,
+    FACTS,
+    FACTS_AT,
     FAILURES,
     FINISHED,
     NEWER_VERSION,
@@ -55,8 +57,9 @@ from ndf.domains.queue.shape import (
     locks_to_renew,
     put_fix_first,
     repeated_issues,
+    shown_issues,
 )
-from ndf.domains.run import flow, halt, report
+from ndf.domains.run import flow, halt, record, report
 
 # 前のバージョンの `ndf queue` が失敗として計画に残した、新しいバージョンのための止まりの理由（`flow.Relaunch` の文）
 _VERSION_STOP = re.compile(r"NDF の新しいバージョン \S+ がある（動いているのは ")
@@ -113,12 +116,25 @@ def _read_shared(world: World, main: str, entry: dict[str, Any]) -> None:
         entry["blocked"] = sorted(world.blocked(main))
     except Exception as exc:  # noqa: BLE001 外部コマンド: GitHub のどの失敗でも、計画は止めずに次の周で読み直す
         print(f"Issue の依存を読めない: {exc}", file=sys.stderr, flush=True)
+    read_facts(world, main, entry)
     if entry[SCOPE] is None:
         return
     try:
         entry[INSIDE] = sorted(world.in_scope(main, entry[SCOPE]))
     except Exception as exc:  # noqa: BLE001 外部コマンド: GitHub のどの失敗でも、計画は止めずに次の周で読み直す
         print(f"流してよい範囲の Issue を読めない: {exc}", file=sys.stderr, flush=True)
+
+
+def read_facts(world: World, main: str, entry: dict[str, Any]) -> None:
+    """計画に出る Issue の題と blocked by の相手を、読んだ時刻と一緒に計画へ残す（`--status` が使う。#5998）。読めなければ前の値のまま。"""
+    numbers = shown_issues(entry)
+    if not numbers:
+        return
+    try:
+        entry[FACTS] = world.issue_facts(main, numbers)
+        entry[FACTS_AT] = record.now()
+    except Exception as exc:  # noqa: BLE001 外部コマンド: GitHub のどの失敗でも、計画は止めずに次の周で読み直す
+        print(f"Issue の題と blocked by を読めない: {exc}", file=sys.stderr, flush=True)
 
 
 def _same_failure_key(step: Optional[str], reason: Optional[str]) -> str:

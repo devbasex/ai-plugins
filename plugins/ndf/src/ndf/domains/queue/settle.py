@@ -100,8 +100,8 @@ def _settle_marks(entry: dict[str, Any], judged: Mapping[str, Any]) -> None:
 
 def _close_questions(judged: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], kept: set[int]) -> list[dict[str, Any]]:
     """運用中のフェーズで、閉じる前に人に問う質問（`asks` の形）。人の要望が `#番号` で挙げた Issue と `kept` は問わない。
-    初期開発と、フェーズの決まりが無いリポジトリでは空（#6013）。"""
-    if "rules" not in judged or not gate.guarded(judged["rules"]["phase"]):
+    初期開発では空。フェーズの無いリポジトリは、開発方法論のとおり運用中として扱い、問う（#6013）。"""
+    if "rules" not in judged or judged["rules"]["phase"] == gate.INITIAL:
         return []
     skipped = kept | _named(wishes)
     return [
@@ -198,7 +198,8 @@ def _settle_release(world: World, main: str, entry: dict[str, Any], judged: Mapp
     with _collect_failure(errors, "前のバージョンからの変更の量を測れない"):
         scope = world.release_scope(main)
     question = _release_question(level, scope, approval, unversioned)
-    entry[RELEASE_ASK] = {"level": level, "question": question, "evidence": answer["evidence"], **scope}
+    told = {"evidence": answer["evidence"], "release_material": answer.get("release_material")}
+    entry[RELEASE_ASK] = {"level": level, "question": question, **told, **scope}
 
 
 def _append_all(world: World, main: str, answer: Mapping[str, Any], errors: list[str]) -> None:

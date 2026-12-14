@@ -46,6 +46,7 @@ def answer(**over: Any) -> dict[str, Any]:
         "blocked_by": [],
         "release": None,
         "release_answered": False,
+        "release_material": None,
         "ndf_bugs": [],
         "evidence": "値",
         **over,
@@ -63,6 +64,7 @@ class Fake:
         self.states: dict[int, tuple[Optional[str], Optional[str], Optional[str]]] = {}
         self.expired: dict[str, str] = {}  # 切れている認証の種類と理由
         self.red: Optional[dict[str, Any]] = None  # デフォルトブランチの CI が落ちていればその値
+        self.waiting_for: dict[int, list[dict[str, Any]]] = {}  # 開いた blocked by の相手
         self.accounts: list[dict[str, Any]] = []  # アカウントごとの使用率の行（空なら絞らない）
 
     def limits(self, main: str) -> dict[str, Any]:
@@ -90,7 +92,10 @@ class Fake:
         return {}
 
     def blocked(self, main: str) -> list[int]:
-        return []
+        return sorted(self.waiting_for)
+
+    def issue_facts(self, main: str, numbers: Any) -> list[dict[str, Any]]:
+        return [{"issue": n, "title": f"題 {n}", "blocked_by": self.waiting_for.get(n, [])} for n in numbers]
 
     def block(self, main: str, issue: int, by: int) -> None:
         self.calls.append(("block", issue, by))
@@ -369,13 +374,15 @@ def test_運用中のフェーズでは_Issue_を閉じる前に人に質問し_
     assert state["repos"][MAIN]["asks"] == []
 
 
-@pytest.mark.parametrize("phase", ["initial", None])
-def test_初期開発とフェーズの無いリポジトリでは_Issue_を問わずに閉じる(tmp_path: Path, phase: Optional[str]) -> None:
+@pytest.mark.parametrize(("phase", "asked"), [("initial", []), ("early", [5]), (None, [5])])
+def test_初期開発だけ_Issue_を問わずに閉じ_フェーズの無いリポジトリは運用中として問う(
+    tmp_path: Path, phase: Optional[str], asked: list[int]
+) -> None:
     world = Phased([answer(close=CLOSE_5)])
     world.phase = phase
     state = plan.turn(tmp_path, world, [MAIN])
-    assert ("close", 5, "done", "PR 70 が直した") in world.calls
-    assert state["repos"][MAIN]["asks"] == []
+    assert (("close", 5, "done", "PR 70 が直した") in world.calls) == (not asked)
+    assert [a["issue"] for a in state["repos"][MAIN]["asks"]] == asked
 
 
 class Unversioned(Fake):

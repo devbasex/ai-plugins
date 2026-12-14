@@ -1,0 +1,246 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "approval-material.schema.json",
+  "title": "承認の材料の項目",
+  "description": "人が承認で読む項目の形。ndf run --status と ndf queue --status が同じ形で出す。どの項目も state で、値がある・無いと確かめた・取れなかったを分ける。前の形の記録にはこの項目が無い",
+  "$defs": {
+    "state": {
+      "enum": ["known", "none", "unavailable"],
+      "description": "値がある（known）・無いと確かめた（none。何が無いかは detail）・取れなかった（unavailable。理由は reason）。取れなかった項目を「無し」と読まない"
+    },
+    "detail": {"type": "string", "description": "state が none のとき: 何が無いか"},
+    "reason": {"type": "string", "description": "state が unavailable のとき: 取れなかった理由"},
+    "explained": {
+      "allOf": [
+        {"if": {"properties": {"state": {"const": "none"}}}, "then": {"required": ["detail"]}},
+        {"if": {"properties": {"state": {"const": "unavailable"}}}, "then": {"required": ["reason"]}}
+      ]
+    },
+    "area": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["result", "detail"],
+      "properties": {"result": {"enum": ["changed", "unchanged", "unchecked"], "description": "変わる・変わらないと確かめた・確かめていない"}, "detail": {"type": "string"}}
+    },
+    "behavior_change": {
+      "description": "変わる動作（利用者から見える言葉）",
+      "type": "object",
+      "required": ["state"],
+      "additionalProperties": false,
+      "properties": {
+        "state": {"$ref": "#/$defs/state"},
+        "before": {"type": "string"},
+        "after": {"type": "string"},
+        "detail": {"$ref": "#/$defs/detail"},
+        "reason": {"$ref": "#/$defs/reason"}
+      },
+      "allOf": [{"if": {"properties": {"state": {"const": "known"}}}, "then": {"required": ["before", "after"]}}, {"$ref": "#/$defs/explained"}]
+    },
+    "impact": {
+      "description": "影響する範囲。変わる所 changed と、API・データ・設定が変わるか",
+      "type": "object",
+      "required": ["state"],
+      "additionalProperties": false,
+      "properties": {
+        "state": {"$ref": "#/$defs/state"},
+        "changed": {"type": "array", "items": {"type": "string"}},
+        "api": {"$ref": "#/$defs/area"},
+        "data": {"$ref": "#/$defs/area"},
+        "config": {"$ref": "#/$defs/area"},
+        "detail": {"$ref": "#/$defs/detail"},
+        "reason": {"$ref": "#/$defs/reason"}
+      },
+      "allOf": [
+        {"if": {"properties": {"state": {"const": "known"}}}, "then": {"required": ["changed", "api", "data", "config"]}},
+        {"$ref": "#/$defs/explained"}
+      ]
+    },
+    "verification": {
+      "description": "確認結果。受け入れ条件ごとの可否・CI の結果・レビューで、state はそれぞれが持つ",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["criteria", "ci", "review"],
+      "properties": {
+        "criteria": {
+          "description": "受け入れ条件ごとの可否 met と、それを確かめたテスト test",
+          "type": "object",
+          "required": ["state"],
+          "additionalProperties": false,
+          "properties": {
+            "state": {"$ref": "#/$defs/state"},
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["criterion", "met", "test"],
+                "properties": {"criterion": {"type": "string"}, "met": {"type": "boolean"}, "test": {"type": "string"}}
+              }
+            },
+            "detail": {"$ref": "#/$defs/detail"},
+            "reason": {"$ref": "#/$defs/reason"}
+          },
+          "allOf": [{"if": {"properties": {"state": {"const": "known"}}}, "then": {"required": ["items"]}}, {"$ref": "#/$defs/explained"}]
+        },
+        "ci": {
+          "description": "承認を求めた時点の、先頭 head の CI の結果。passed は通ったチェックの数、failed・running はチェックの名前。同じコマンドを回答なしで実行し直すと読み直す",
+          "type": "object",
+          "required": ["state"],
+          "additionalProperties": false,
+          "properties": {
+            "state": {"$ref": "#/$defs/state"},
+            "result": {"enum": ["passed", "failed", "running"]},
+            "head": {"type": "string"},
+            "passed": {"type": "integer"},
+            "failed": {"type": "array", "items": {"type": "string"}},
+            "running": {"type": "array", "items": {"type": "string"}},
+            "detail": {"$ref": "#/$defs/detail"},
+            "reason": {"$ref": "#/$defs/reason"}
+          },
+          "allOf": [
+            {"if": {"properties": {"state": {"const": "known"}}}, "then": {"required": ["result", "head", "passed", "failed", "running"]}},
+            {"$ref": "#/$defs/explained"}
+          ]
+        },
+        "review": {
+          "description": "レビューの回数 rounds・直した回数 fixes・指摘 findings。設計の承認では設計のレビュー（指摘は最後の回だけ）、本番へのマージの承認では差分のレビュー",
+          "type": "object",
+          "required": ["state"],
+          "additionalProperties": false,
+          "properties": {
+            "state": {"$ref": "#/$defs/state"},
+            "rounds": {"type": "integer"},
+            "fixes": {"type": "integer"},
+            "findings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["severity", "aspect", "path", "line", "body", "round", "handed_to_fix"],
+                "properties": {
+                  "round": {"type": "integer", "description": "何回目のレビューの指摘か"},
+                  "handed_to_fix": {"type": "boolean", "description": "直す工程へ渡したか。偽なら直さずに残した指摘"}
+                }
+              },
+              "description": "形は workflow/run/review.schema.json の findings の 1 件に round と handed_to_fix を足したもの"
+            },
+            "detail": {"$ref": "#/$defs/detail"},
+            "reason": {"$ref": "#/$defs/reason"}
+          },
+          "allOf": [
+            {"if": {"properties": {"state": {"const": "known"}}}, "then": {"required": ["rounds", "fixes", "findings"]}},
+            {"$ref": "#/$defs/explained"}
+          ]
+        }
+      }
+    },
+    "unverified": {
+      "description": "確かめていないこと what と、問題が起きたときの影響 impact。AI の回答から取れなかったとき（unavailable）も、NDF が見つけたものがあれば items に載せる",
+      "type": "object",
+      "required": ["state"],
+      "additionalProperties": false,
+      "properties": {
+        "state": {"$ref": "#/$defs/state"},
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["what", "impact"],
+            "properties": {"what": {"type": "string"}, "impact": {"type": "string"}}
+          }
+        },
+        "detail": {"$ref": "#/$defs/detail"},
+        "reason": {"$ref": "#/$defs/reason"}
+      },
+      "allOf": [{"if": {"properties": {"state": {"const": "known"}}}, "then": {"required": ["items"]}}, {"$ref": "#/$defs/explained"}]
+    },
+    "rollback": {
+      "description": "元に戻す方法。手順 steps・目安の時間 minutes（分）・データの変更の有無 data_change",
+      "type": "object",
+      "required": ["state"],
+      "additionalProperties": false,
+      "properties": {
+        "state": {"$ref": "#/$defs/state"},
+        "steps": {"type": "string"},
+        "minutes": {"type": "integer"},
+        "data_change": {"type": "boolean"},
+        "detail": {"$ref": "#/$defs/detail"},
+        "reason": {"$ref": "#/$defs/reason"}
+      },
+      "allOf": [
+        {"if": {"properties": {"state": {"const": "known"}}}, "then": {"required": ["steps", "minutes", "data_change"]}},
+        {"$ref": "#/$defs/explained"}
+      ]
+    },
+    "change_size": {
+      "description": "変更の量。ファイルの数・追加した行数・削除した行数",
+      "type": "object",
+      "required": ["state"],
+      "additionalProperties": false,
+      "properties": {
+        "state": {"$ref": "#/$defs/state"},
+        "files": {"type": "integer"},
+        "additions": {"type": "integer"},
+        "deletions": {"type": "integer"},
+        "detail": {"$ref": "#/$defs/detail"},
+        "reason": {"$ref": "#/$defs/reason"}
+      },
+      "allOf": [
+        {"if": {"properties": {"state": {"const": "known"}}}, "then": {"required": ["files", "additions", "deletions"]}},
+        {"$ref": "#/$defs/explained"}
+      ]
+    },
+    "user_impact": {
+      "description": "利用者への影響。新機能 features・修正 fixes（無ければ空）・互換性 compatibility",
+      "type": "object",
+      "required": ["state"],
+      "additionalProperties": false,
+      "properties": {
+        "state": {"$ref": "#/$defs/state"},
+        "features": {"type": "array", "items": {"type": "string"}},
+        "fixes": {"type": "array", "items": {"type": "string"}},
+        "compatibility": {"type": "string"},
+        "detail": {"$ref": "#/$defs/detail"},
+        "reason": {"$ref": "#/$defs/reason"}
+      },
+      "allOf": [
+        {"if": {"properties": {"state": {"const": "known"}}}, "then": {"required": ["features", "fixes", "compatibility"]}},
+        {"$ref": "#/$defs/explained"}
+      ]
+    },
+    "included_pulls": {
+      "description": "含む PR の番号と題",
+      "type": "object",
+      "required": ["state"],
+      "additionalProperties": false,
+      "properties": {
+        "state": {"$ref": "#/$defs/state"},
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["number", "title"],
+            "properties": {"number": {"type": "integer"}, "title": {"type": "string"}}
+          }
+        },
+        "detail": {"$ref": "#/$defs/detail"},
+        "reason": {"$ref": "#/$defs/reason"}
+      },
+      "allOf": [{"if": {"properties": {"state": {"const": "known"}}}, "then": {"required": ["items"]}}, {"$ref": "#/$defs/explained"}]
+    },
+    "level_reason": {
+      "description": "バージョン種別の理由",
+      "type": "object",
+      "required": ["state"],
+      "additionalProperties": false,
+      "properties": {
+        "state": {"$ref": "#/$defs/state"},
+        "text": {"type": "string"},
+        "detail": {"$ref": "#/$defs/detail"},
+        "reason": {"$ref": "#/$defs/reason"}
+      },
+      "allOf": [{"if": {"properties": {"state": {"const": "known"}}}, "then": {"required": ["text"]}}, {"$ref": "#/$defs/explained"}]
+    }
+  }
+}
