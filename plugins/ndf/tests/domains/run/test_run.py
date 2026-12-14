@@ -516,6 +516,43 @@ def test_マージ先との衝突は_AI_が直してからマージする(repo: 
     assert git(tmp_path / "origin.git", "log", "--format=%s", "main").splitlines() == ["別の変更", "始め"]
 
 
+@pytest.mark.parametrize(
+    ("failing", "states", "repairs"),
+    [(1, ["done"], 1), (4, ["stopped", "done"], 3)],  # 直しの上限で止まっても、次の実行が検査から続けて push する
+)
+def test_衝突なくマージ先をマージした後の検査の落ちは_push_の前に_AI_が直す(
+    repo: Path, tmp_path: Path, failing: int, states: list[str], repairs: int
+) -> None:
+    origin, other = tmp_path / "origin.git", tmp_path / "other"
+    git(tmp_path, "clone", str(origin), str(other))
+    pushed: list[list[str]] = []  # 検査のコマンドを流した時点で push 済みのブランチのファイル
+
+    class Moving(Fake):
+        def command(self, *args: Any, **kwargs: Any) -> Optional[str]:
+            if "pr" in self.calls:
+                pushed.append(git(origin, "ls-tree", "--name-only", "run/7").split())
+            return super().command(*args, **kwargs)
+
+        def merge(self, *args: Any, **kwargs: Any) -> None:
+            if "merge" not in self.calls:  # CI を待つ間に、マージ先へ別のファイルが入る
+                (other / "b.txt").write_text("other\n")
+                git(other, "add", "-A")
+                git(other, "commit", "-m", "別の変更")
+                git(other, "push")
+                self.failing = failing
+                self.merge_errors = [Behind("遅れている")]
+            super().merge(*args, **kwargs)
+
+    outside = Moving(repo)
+    runs = [drive(repo, outside) for _ in states]
+    assert [d["status"] for d in runs] == states
+    assert (runs[-1]["repairs"], runs[-1]["conflicts"]) == (repairs, 0)
+    assert outside.calls[:6] == ["ask", "check", "pr", "merge", "check", "ask"] and outside.calls[-3:] == ["check", "merge", "close"]
+    assert outside.calls.count("merge") == 2
+    assert "だめな所" in outside.prompts[1]
+    assert not any("b.txt" in files for files in pushed)  # どの検査も、マージ先の変更を push する前に流す
+
+
 def test_マージキューへの追加が衝突で断られたら_マージ先をマージして衝突を解く(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
