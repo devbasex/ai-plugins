@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import signal
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -315,3 +316,53 @@ def test_partial_で終わった_Issue_は実装があっても閉じず流し�
     state = plan.turn(tmp_path, world)  # 1 の本文の ## 進行 に確かめの結果が書かれた後の判断
     assert ("close", 1, "done", "detach.py に実装がある") in world.calls
     assert state["repos"][MAIN]["verifying"] == []
+
+
+OTHER = "/repo/b"
+
+
+def test_2_つのリポジトリで流す_ndf_run_の合計は_concurrency_を超えない(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1, 2]), answer(queue=[11, 12, 13])], concurrency=3)
+    state = plan.turn(tmp_path, world, [MAIN, OTHER])
+    assert [c for c in world.calls if c[0] == "launch"] == [("launch", 1), ("launch", 2), ("launch", 11)]
+    assert sum(len(e["running"]) for e in state["repos"].values()) == 3
+    world.calls.clear()
+    world.states[11] = ("done", None, None)  # b の 1 件が終わって、マシンのスロットが 1 つ空いた
+    state = plan.turn(tmp_path, world)
+    assert world.calls == [("launch", 12)]
+    assert sum(len(e["running"]) for e in state["repos"].values()) == 3
+    assert state["repos"][OTHER]["queue"] == [13]
+
+
+def test_回っている周へ足したリポジトリは判断して流し_外すと流し終えてから計画から消える(tmp_path: Path) -> None:
+    import threading
+
+    world = Fake([answer(queue=[1]), answer(queue=[11, 12]), answer(), answer()], concurrency=1)
+    plan.turn(tmp_path, world, [MAIN])
+    done: list[dict[str, Any]] = []
+    resting = threading.Thread(target=lambda: done.append(plan.turn(tmp_path, world)))
+    resting.start()  # 1 を流していてスロットが無いので休む
+    assert plan.send_message(tmp_path, {"kind": plan.JOIN, "repo": OTHER}) is not None
+    resting.join(60)
+    assert done[0]["repos"][OTHER]["queue"] == [11, 12]  # 足したリポジトリも初めての判断が回る
+    world.states[1] = ("done", None, None)
+    state = plan.turn(tmp_path, world)
+    assert [c for c in world.calls if c[0] == "launch"] == [("launch", 1), ("launch", 11)]  # 合計はマシンの 1 本
+    assert state["repos"][OTHER]["running"] == [11]
+    done.clear()
+    resting = threading.Thread(target=lambda: done.append(plan.turn(tmp_path, world)))
+    resting.start()
+    assert plan.send_message(tmp_path, {"kind": plan.LEAVE, "repo": OTHER}) is not None
+    end = time.monotonic() + 30
+    while plan.last_cycle(tmp_path).data["repos"][OTHER]["leaving"] is not True:
+        assert time.monotonic() < end
+        time.sleep(0.05)
+    assert plan.last_cycle(tmp_path).data["repos"][OTHER]["queue"] == []  # 外すと待ち行列を捨て、流している 11 は残す
+    world.states[11] = ("done", None, None)
+    while OTHER in plan.last_cycle(tmp_path).data["repos"]:
+        assert time.monotonic() < end
+        time.sleep(0.05)
+    assert plan.send_message(tmp_path, {"kind": "request", "repo": MAIN, "text": "起きる", "at": "t"}) is not None
+    resting.join(60)
+    assert list(done[0]["repos"]) == [MAIN]
+    assert ("launch", 12) not in world.calls

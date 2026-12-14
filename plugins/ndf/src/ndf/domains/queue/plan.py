@@ -26,6 +26,9 @@
 
 動いているのに記録が決まった時間変わらない `ndf run`（`STALLED`）は、`ndf run --stop` と同じ口で止めてから止まりとして判断へ渡す（#5892）。
 
+リポジトリは別のディレクトリから回っている周へメッセージ（`join`）で足し、`leave` で外す（#5917）。外すと待ち行列を捨てて新しく
+判断も起動もせず、流している `ndf run` が終わってから計画から消える。同時に流す数（`World.concurrency`）はすべてのリポジトリで分け合う。
+
 外の操作（GitHub・AI・`ndf run` の起動）は `World` が持ち、テストは差し替える。
 """
 
@@ -58,6 +61,8 @@ STALLED = "no_progress"
 STUCK = frozenset({flow.STOPPED, flow.WAITING, halt.USER_STOP, STALLED})
 # 止まった `ndf run` の続きを起動する種類（ほかは新しく流す `start` と、バージョンの幅の `ndf run --release`）
 AGAIN, START = "again", "start"
+# リポジトリを計画へ足す・外すメッセージの種類（#5917）
+JOIN, LEAVE = "join", "leave"
 # 判断の AI が選べば自動で出すバージョン種別。ほかの種別と、承認が必要なフェーズでは人に問う（#5904・#5920）
 AUTO_LEVEL = "patch"
 # 計画の `judgments` に残す直近の判断の数（すべての判断はステップの出力に残る）
@@ -119,7 +124,7 @@ def new_entry() -> dict[str, Any]:
     `verifying` は partial で終わった確かめ待ちの Issue。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, "release_ask": None,
-        "failures": {}, "repeated": [], "verifying": [],
+        "failures": {}, "repeated": [], "verifying": [], "leaving": False,
     }  # fmt: skip
 
 
@@ -200,8 +205,20 @@ def _publish(state: Mapping[str, Any]) -> None:
 
 
 def _absorb(state: dict[str, Any], message: Any) -> None:
-    """メッセージを計画へ入れる。要望は次の判断で反映し、ほか（中断・再開）は休みを終えるだけ。"""
-    if isinstance(message, dict) and message.get("kind") == "request":
+    """メッセージを計画へ入れる。リポジトリを足す・外す、要望は次の判断で反映し、ほか（中断・再開）は休みを終えるだけ。
+
+    要望と足すメッセージは、そのリポジトリが計画に無ければ足す（外している途中なら戻す）。"""
+    if not isinstance(message, dict) or message.get("kind") not in ("request", JOIN, LEAVE):
+        return
+    main = str(message["repo"])
+    if message["kind"] == LEAVE:
+        if main in state["repos"]:
+            state["repos"][main].update(leaving=True, queue=[], release=None, release_ask=None)
+            state["wishes"] = [w for w in state["wishes"] if w["repo"] != main]
+        return
+    entry = state["repos"].setdefault(main, new_entry())
+    entry["leaving"] = False
+    if message["kind"] == "request":
         state["wishes"].append(message)
 
 
@@ -277,6 +294,13 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
         if pause is not None and entry["running"]:
             world.hold(main, entry["running"], overdue(pause))
         events[main] = happened
+    for main in [m for m, e in state["repos"].items() if e["leaving"]]:  # 外すリポジトリは続きを起動せず、流し終えたら消す
+        entry = state["repos"][main]
+        entry["running"] = [n for n in entry["running"] if n not in entry[AGAIN]]
+        entry[AGAIN] = []
+        if not entry["running"]:
+            del state["repos"][main]
+            events.pop(main)
     return state, events
 
 
@@ -341,6 +365,8 @@ def queue_look(state: Mapping[str, Any], events: Mapping[str, list[str]]) -> dic
     at = datetime.now(timezone.utc)
     repos: dict[str, Any] = {}
     for main, entry in state["repos"].items():
+        if entry["leaving"]:
+            continue
         try:
             measured = world.measure(main, entry["last"])
         except Exception as exc:  # noqa: BLE001 外部コマンド: git・GitHub のどの失敗でも、計画は止めずに次の間隔で測り直す
@@ -504,7 +530,7 @@ def _starts(state: Mapping[str, Any], world: World) -> list[tuple[str, int, str]
         if entry["release"] and not entry["running"] and not world.releasing(main):
             out.append((main, 0, str(entry["release"])))
     for main, entry in state["repos"].items():
-        if world.releasing(main):
+        if entry["leaving"] or world.releasing(main):
             continue
         for number in entry["queue"][: max(free, 0)]:
             out.append((main, number, START))
