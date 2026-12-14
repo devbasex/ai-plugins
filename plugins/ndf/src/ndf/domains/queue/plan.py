@@ -67,8 +67,8 @@ _ctx: dict[str, Any] = {}
 
 
 def last_cycle(folder: Path) -> Optional[Cycle]:
-    """最後の周。記録の DB が無ければ None。DBOS を起動せず、書き込みの排他も取らない。"""
-    if not (folder / record.FILE).is_file():
+    """最後の周。記録の DB が無いか、起動中でまだ表が無ければ None。DBOS を起動せず、書き込みの排他も取らない。"""
+    if not durable.schema_of(folder / record.FILE):
         return None
     with durable.records_reader(record.database_url(folder)) as client:
         found: Optional[tuple[int, Any]] = None
