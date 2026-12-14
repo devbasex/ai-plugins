@@ -27,6 +27,8 @@ APPROVALS, ANSWERS = "approvals", "answers"
 VERIFYING, REPEATED, FAILURES, RELEASE_ASK = "verifying", "repeated", "failures", "release_ask"
 # 計画のリポジトリの、デフォルトブランチの CI が落ちている間の値（ブランチ・直す Issue など）の項目
 BASE_RED = "base_red"
+# 計画のリポジトリの、`--status` に出す Issue の題と開いた blocked by の相手（`port.World.issue_facts` の行）と、それを読んだ時刻の項目（#5998）
+FACTS, FACTS_AT = "facts", "facts_at"
 
 
 def initial() -> dict[str, Any]:
@@ -48,12 +50,13 @@ def new_entry() -> dict[str, Any]:
     `name` は GitHub のリポジトリ（owner/name）、`foreign` は起票元のラベルのある Issue（#5897）、
     `priority` はこのマシンでのリポジトリの優先（小さいほど先。無ければ None で最後。#5947）、`version` は直近に測ったバージョン。
     `scope` は流してよい範囲（無ければ None ですべて）、`in_scope` は範囲の中の開いている Issue（#5958）。
-    `authors` は作成者の絞り方（`write` か `all`。まだ読めていなければ None で、何も流さない）、`outside` は範囲の外の Issue の件数（#6000）。"""
+    `authors` は作成者の絞り方（`write` か `all`。まだ読めていなければ None で、何も流さない）、`outside` は範囲の外の Issue の件数（#6000）。
+    `facts` は計画に出る Issue の題と開いた blocked by の相手、`facts_at` はそれを読んだ時刻（#5998）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
         FAILURES: {}, REPEATED: [], VERIFYING: [], APPROVALS: [], ANSWERS: [], BASE_RED: None, "leaving": False,
         "auth": {}, "locked": [], "blocked": [], "name": None, "foreign": [], priority.RANK: None, "version": None,
-        SCOPE: None, AUTHORS: None, INSIDE: [], OUTSIDE: 0,
+        SCOPE: None, AUTHORS: None, INSIDE: [], OUTSIDE: 0, FACTS: [], FACTS_AT: None,
     }  # fmt: skip
 
 
@@ -71,6 +74,12 @@ def held_here(entry: Mapping[str, Any]) -> list[int]:
     """このマシンの計画が持つ Issue。"""
     asked = [*entry["asks"], *entry[APPROVALS], *entry[ANSWERS]]  # 承認を待つ・回答を渡す前の Issue も、このマシンが流し直す
     return [*entry["running"], *entry[AGAIN], *(s["issue"] for s in entry["stuck"]), *(a["issue"] for a in asked), *entry["queue"]]
+
+
+def shown_issues(entry: Mapping[str, Any]) -> list[int]:
+    """`--status` に出る Issue（題を読むもの）。"""
+    others = [*(v["issue"] for v in entry[VERIFYING]), *locked_issues(entry), *(r["cause"] for r in entry[REPEATED])]
+    return list(dict.fromkeys([*held_here(entry), *entry["blocked"], *others]))
 
 
 def locks_to_renew(entry: Mapping[str, Any]) -> list[int]:

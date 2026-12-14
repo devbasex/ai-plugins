@@ -149,3 +149,4 @@
 | 流してよいラベル | `go_label` | 書き込み権限の無い人や bot が作成した Issue を流してよい範囲へ入れるラベル（設定 `queue.go_label`。既定 `ndf: go`）。書き込み権限のある人が付けたときだけ効き、付けた後に本文か題が変わると、付け直すまで効かない | — | — | `plugins/ndf/src/ndf/domains/queue/authors.py` |
 | 計画の事象 | `events` | ndf queue の計画に起きた変化（Issue が終わった・止まった、人に問う、バージョンを出した、流しているものが無くなったなど）を、番号の順に計画の記録へ残したもの。ndf queue --wait が前の待ちの番号より後を読み、オーガナイザーの状況報告にする | — | — | `plugins/ndf/src/ndf/domains/queue/events.py` |
 | 一時領域 | `Scratch` | 一時ファイルを置くディレクトリ。OS の一時領域（/tmp など）と、ndf run が Issue の工程ごとに OS の一時領域の直下へ作り、工程の子へ TMPDIR で渡して、工程が終われば丸ごと消す専用の一時領域がある | — | — | `plugins/ndf/src/ndf/domains/run/scratch.py` |
+| 待っている理由 | `waits` | ndf queue --status が、待機中の Issue（待ち行列のものと、開いた blocked by が残って待ち行列に入らないもの）に種類の値で出す、まだ流し始めない理由。空き待ち（slot）・blocked by の完了待ち（blocked_by）・アカウントの上限（account_limit）・認証切れ（auth）・中断中（paused）・ほかのマシンが流している（other_machine）で、当たるものをすべて並べる | — | — | `plugins/ndf/src/ndf/domains/queue/status.py` |

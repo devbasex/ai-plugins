@@ -182,6 +182,11 @@ class World:
         """開いた blocked by が残る、開いている Issue。"""
         return [i["number"] for i in self._open_rows(main) if judge_materials.open_blockers(i) > 0]
 
+    def issue_facts(self, main: str, numbers: Sequence[int]) -> list[dict[str, Any]]:
+        """Issue ごとの題と、開いた blocked by の相手（リポジトリと番号）。読めない番号は入らない。"""
+        got = self._hub(main).aliased({str(n): judge_materials.facts_selection(n) for n in numbers})
+        return [judge_materials.issue_fact(int(n), found) for n, found in got.items() if found is not None]
+
     def _open_rows(self, main: str) -> list[dict[str, Any]]:
         hub = self._hub(main)
         return hub.pages(f"/repos/{hub.repo}/issues", {"state": "open", "per_page": 100})

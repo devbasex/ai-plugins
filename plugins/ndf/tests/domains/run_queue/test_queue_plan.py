@@ -63,6 +63,7 @@ class Fake:
         self.states: dict[int, tuple[Optional[str], Optional[str], Optional[str]]] = {}
         self.expired: dict[str, str] = {}  # 切れている認証の種類と理由
         self.red: Optional[dict[str, Any]] = None  # デフォルトブランチの CI が落ちていればその値
+        self.waiting_for: dict[int, list[dict[str, Any]]] = {}  # 開いた blocked by の相手
         self.accounts: list[dict[str, Any]] = []  # アカウントごとの使用率の行（空なら絞らない）
 
     def limits(self, main: str) -> dict[str, Any]:
@@ -90,7 +91,10 @@ class Fake:
         return {}
 
     def blocked(self, main: str) -> list[int]:
-        return []
+        return sorted(self.waiting_for)
+
+    def issue_facts(self, main: str, numbers: Any) -> list[dict[str, Any]]:
+        return [{"issue": n, "title": f"題 {n}", "blocked_by": self.waiting_for.get(n, [])} for n in numbers]
 
     def in_scope(self, main: str, scope: Any) -> authors.Inside:
         """作成者でも範囲でも絞らないリポジトリ。"""
