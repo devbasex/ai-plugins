@@ -14,7 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Collection, Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum, auto
@@ -206,14 +206,6 @@ def _delete_draft(ctx: TicketsContext, ident: str) -> None:
     (ctx.state / "drafts" / f"{ident}.json").unlink(missing_ok=True)
 
 
-def prune_drafts(ctx: TicketsContext, numbers: Collection[int]) -> None:
-    """そのチケットの、反映済みになった書き込みの下書きを消す。送れていない下書きと書き込みの記録の行は残す。"""
-    for ident in drafts_of(ctx):
-        row = last_row(ctx, ident)
-        if row is not None and row.phase == Phase.applied and row.number in numbers:
-            _delete_draft(ctx, ident)
-
-
 @contextmanager
 def _ident_lock(ctx: TicketsContext, ident: str) -> Iterator[None]:
     """識別子ごとのロック。取れなければ `WriteError("lock")`。"""
@@ -325,11 +317,6 @@ def _notes_have_ident(notes: Sequence[Note], ident: str) -> bool:
 def _status_ident(ctx: TicketsContext, number: int, which: str, origin: str) -> str:
     """状態の変更の理由の注記の識別子。"""
     return ident_of(ctx, str(number), _OP_CLOSE, f"close:{number}:{which}:{origin}")
-
-
-def has_status_note(ctx: TicketsContext, number: int, which: str, origin: str, notes: Sequence[Note]) -> bool:
-    """読んだ注記 `notes` に、同じ引数の `set_status` が送った理由の注記があるか（結果の分からない送信が届いたかを見分ける）。"""
-    return _notes_have_ident(notes, _status_ident(ctx, number, which, origin))
 
 
 def _body_changes(found: Ticket, boundary: int) -> list[Mapping[str, Any]]:

@@ -42,7 +42,6 @@
     {"name": "pr-review", "runtimes": ["claude", "codex"]},
     {"name": "pr-tests", "runtimes": ["claude", "codex"]},
     {"name": "problem-solving", "runtimes": ["claude", "codex"]},
-    {"name": "progress-tracking", "runtimes": ["claude", "codex"]},
     {"name": "qa-security-scan", "runtimes": ["claude", "codex"]},
     {"name": "quality-gates", "runtimes": ["claude", "codex"]},
     {"name": "refactoring", "runtimes": ["claude", "codex"]},

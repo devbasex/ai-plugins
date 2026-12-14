@@ -1,7 +1,7 @@
 """スプリント PR の「通した工程」に書く実行の行を組み立て、読む（#4735 の決定 2・決定 4。詳細設計の「進捗記録・クリーンアップの記録」）。
 
-行は対象の Issue・確認の表（要求仕様書 1 本につき 1 行）・実行を指す値・モードの 4 種類である。書くのは `ndf.progress.records`、
-読むのはリリースの対応の記録で、層の決まりからどちらも読める `core` に形と語を置く。判断だけで、I/O を持たない。
+行は対象の Issue・確認の表（要求仕様書 1 本につき 1 行）・実行を指す値・モードの 4 種類である。書いたのは 11 系の
+工程で、12 系はリリースの対応の記録が、前に書かれた行を読むだけである。判断だけで、I/O を持たない。
 
 ```text
 対象の Issue: #7 #9
@@ -17,12 +17,11 @@ Redmine のチケットを管理するリポジトリでは、番号を `redmine
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
 from typing import NamedTuple, Optional
 
-# 「通した工程」のセクションの見出し（`ndf.progress.records.PR_SECTION` もここを読む）
+# 「通した工程」のセクションの見出し
 HEADING = "## 通した工程"
-# 行の語。`run_lines` と `parse_trailer` がここを読む
+# 行の語。`parse_trailer` がここを読む
 TRAILER_WORDS = ("対象の Issue", "確認の表", "実行", "モード")
 ISSUES, TABLE, RUN, MODE = TRAILER_WORDS
 _LINE = re.compile(rf"^({'|'.join(map(re.escape, TRAILER_WORDS))}): ?(.*)$")
@@ -43,16 +42,6 @@ class Trailer(NamedTuple):
     tables: tuple[tuple[int, str], ...]
     run: str
     mode: str
-
-
-def run_lines(issues: Sequence[int], tables: Sequence[tuple[int, str]], run: str, mode: str, prefix: str = "") -> str:
-    """「通した工程」の工程の行の前に置く、対象の Issue・確認の表・実行・モードの行（改行でつなぐ。末尾に改行を付けない）。
-
-    番号は `{prefix}#<番号>` で書く（`redmine` なら `redmine#7`）。"""
-    lines = [f"{ISSUES}: {' '.join(f'{prefix}#{n}' for n in issues)}"]
-    lines += [f"{TABLE}: {prefix}#{issue} {path}" for issue, path in tables]
-    lines += [f"{RUN}: {run}", f"{MODE}: {mode}"]
-    return "\n".join(lines)
 
 
 def _section_lines(body: str) -> list[str]:

@@ -1,7 +1,0 @@
-{
-  "summary": "プロジェクトの指紋を取る git の上限",
-  "seconds": 60,
-  "read_by": [
-    "ndf.domains.records.preflight"
-  ]
-}

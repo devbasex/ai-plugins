@@ -12,10 +12,9 @@ import pytest
 
 from ndf import contracts
 from ndf.adapters import notify
-from ndf.contracts import chosen
+from ndf.contracts import internal
 from ndf.domains.gws import thumbnails
-from ndf.domains.materials import collect
-from ndf.progress import definition, model
+from ndf.domains.records import mvv_checks
 
 
 def _only(root: Path, rel: str, change: Callable[[dict[str, Any]], None]) -> None:
@@ -40,32 +39,24 @@ def _node(schema: dict[str, Any], *keys: str) -> dict[str, Any]:
     return node
 
 
-ITEM = ("properties", "items", "items", "properties")
+# 例に使うスキーマ（サムネイルの大きさの並びを持つ）
+SIZES = "schemas/io/gws.result.schema.json"
 
 
 @pytest.mark.parametrize(
     ("module", "name", "rel", "keys", "added", "want"),
     [
-        (chosen, "CHOOSERS", chosen.SCHEMA, ("properties", "chooser"), "later", ("script", "conductor", "human", "later")),
-        (model, "MVV_PACES", definition.CONTEXT, ("$defs", "mvv_pace"), "later", ("fast", "auto", "later")),
+        (mvv_checks, "MVV_PACES", internal.CONTEXT, ("$defs", "mvv_pace"), "later", ("fast", "auto", "later")),
         (
             thumbnails,
             "SIZES",
-            "schemas/io/gws.result.schema.json",
+            SIZES,
             ("properties", "metrics", "properties", "size"),
             "HUGE",
             ("SMALL", "MEDIUM", "LARGE", "HUGE"),
         ),
-        (
-            collect,
-            "INTERFACE_VALUES",
-            "schemas/io/materials.result.schema.json",
-            (*ITEM, "public_interface", "properties", "value"),
-            "変わらないと見込む",
-            ("変わらないと見込む", "変わらない", "変わる"),
-        ),
     ],
-    ids=["CHOOSERS", "MVV_PACES", "SIZES", "INTERFACE_VALUES"],
+    ids=["MVV_PACES", "SIZES"],
 )
 def test_a_value_added_to_the_schema_reaches_the_constant(tmp_path, module, name, rel, keys, added, want):
     _only(tmp_path, rel, lambda schema: _node(schema, *keys)["enum"].append(added))
@@ -83,33 +74,17 @@ def test_a_kind_without_a_title_is_messaged_by_its_value(tmp_path):
     assert [message(k) for k in ("later", "soon", "done")] == ["later: 本文", "まもなく: 本文", "完了: 本文"]
 
 
-@pytest.mark.parametrize(("pace", "ok"), [("normal", True), ("fast", True), ("auto", True), ("slow", False)])
-def test_the_context_accepts_the_paces_of_both_groups(pace, ok):
-    assert (contracts.schema_errors({"pace": pace}, definition.CONTEXT) == []) is ok
-
-
 def test_a_schema_is_parsed_once_for_the_constant_and_the_validator(monkeypatch):
     read: list[Path] = []
     load = contracts.read_json
     monkeypatch.setattr(contracts, "read_json", lambda path: read.append(path) or load(path))
     contracts.use_dir(None)  # 読み手のキャッシュを捨てる
-    contracts.schema_enum(chosen.SCHEMA, "/properties/chooser")
-    contracts.schema_errors({}, chosen.SCHEMA)
-    assert read == [contracts.contracts_dir() / chosen.SCHEMA]
-
-
-def test_the_context_schema_is_parsed_once_for_the_paces_and_the_keys(monkeypatch):
-    read: list[Path] = []
-    load = contracts.read_json
-    monkeypatch.setattr(contracts, "read_json", lambda path: read.append(path) or load(path))
-    contracts.use_dir(None)  # 読み手のキャッシュを捨てる
-    _reread(model)
-    definition.context_source("pace")
-    definition.context_source("pace")
-    assert read == [contracts.contracts_dir() / definition.CONTEXT]
+    contracts.schema_enum(internal.CONTEXT, "/$defs/mvv_pace")
+    contracts.schema_errors({}, internal.CONTEXT)
+    assert read == [contracts.contracts_dir() / internal.CONTEXT]
 
 
 @pytest.mark.parametrize("pointer", ["/properties/none", "/properties/event", "/title/x"])
 def test_a_pointer_without_an_enum_is_refused(pointer):
     with pytest.raises(contracts.ContractError, match="enum が無い"):
-        contracts.schema_enum(chosen.SCHEMA, pointer)
+        contracts.schema_enum(SIZES, pointer)

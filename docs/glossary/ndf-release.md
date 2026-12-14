@@ -67,7 +67,7 @@ release が走らせるリリースの種別・リリースコマンド・公開
 | 導入の操作 | — | プラグインの導入・更新と、取得元の登録・更新（`claude plugin install` / `update` / `marketplace add` / `marketplace update`、`codex plugin add` / `marketplace add`）。リリース後テストの worker は利用者の設定ディレクトリでこれを打たない | — | — | `docs/specifications/ndf-sprint-close-final-stage.md` |
 | 利用者の設定のスナップショット | — | 利用者の設定ディレクトリの、導入済みのプラグインと取得元の登録をキーと値の組で書き出したもの。リリース後テストの前に取り、後で今の状態と比べる | — | — | `docs/specifications/ndf-sprint-close-final-stage.md` |
 | 対象のバージョン | — | リリース後テストの記録の `対象のバージョン:` の行に書くバージョン。全角の括弧から後ろは注記として読まない。先頭の小文字の `v` の有無は同じバージョンとして扱う | — | — | `plugins/ndf/skills/release-verification/SKILL.md` |
-| 本番のバージョン | — | リリース記録の `バージョン:` の行の `→` の右に書く、本番へ出したバージョン。全角の括弧から後ろは注記として読まない。読み取った値は先頭の `v` を付けない形にそろえる | — | — | `plugins/ndf/skills/progress-tracking/SKILL.md` |
+| 本番のバージョン | — | リリース記録の `バージョン:` の行の `→` の右に書く、本番へ出したバージョン。全角の括弧から後ろは注記として読まない。読み取った値は先頭の `v` を付けない形にそろえる | — | — | `plugins/ndf/skills/development-workflow/references/production-merge.md` |
 | デプロイ | — | 開発・本番を問わず、環境へ変更を届けること。本番へのデプロイだけをリリースと呼ぶ。工程の名前でもある | 配布 | — | `docs/specifications/ndf-deploy-and-release-terms.md` |
 | 開発版のデプロイ | — | 開発版のチャネルへバージョンを出すことと、検証の環境への反映。フェーズの名前でもある | 検証リリース、検証への配布、開発版の配布 | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
 | デプロイなし | — | リリース記録の段階の値。どの環境へも届けずに工程を終えたこと | 配布なし | — | `docs/specifications/ndf-deploy-and-release-terms.md` |

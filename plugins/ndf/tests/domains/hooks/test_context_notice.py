@@ -232,6 +232,6 @@ def test_context_limit_notice_names_the_values_and_the_cut_points():
     # #3995: 知らせの文は文脈の量・判断開始の値・運用上限と役ごとの切りどころを書き、注入の上限（600 字）以下
     t = thresholds({}, tables.policy_value)
     text = context_limit._notice(599_999, t)
-    for part in (str(t.decide_from), str(t.limit), "599999", "カットポイント", "wait"):
+    for part in (str(t.decide_from), str(t.limit), "599999", "待っている作業が無い時点"):
         assert part in text
     assert len(text) <= tables.policy_value("hook.budget.post-tool-use", "inject_chars")

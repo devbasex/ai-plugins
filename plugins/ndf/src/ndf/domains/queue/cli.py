@@ -50,7 +50,7 @@ from typing import Any, Optional
 from ndf import cli
 from ndf.contracts import limits, result
 from ndf.core import places
-from ndf.core.plan.files import write_json
+from ndf.core.json_files import write_json
 from ndf.domains.queue import concurrency, plan, priority, runner, scope, status, wait
 from ndf.domains.queue.pause import PAUSE
 from ndf.domains.queue.shape import NEWER_VERSION

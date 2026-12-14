@@ -13,7 +13,7 @@ from ndf.domains.records import cli, mvv_gate
 
 from . import test_mvv_gate as base
 from .test_mvv_gate import DOCS, FOLLOW, HEAD, Ask, Hub, _hub, _inputs, _no_hub, _stopped
-from .test_mvv_gate_inputs import _cli_gate, _plan_inputs
+from .test_mvv_gate_inputs import _cli_gate, _judge_inputs
 
 # 同じ作業場所と判定の記録の偽物を使う（fixture は module の属性として登録される）
 repo, notes = base.repo, base.notes
@@ -76,7 +76,7 @@ def test_the_cli_stops_as_approval_stale_when_the_pr_moved_since_the_review(
         raise mvv_gate.StaleReview("head が違う")
 
     monkeypatch.setattr(cli.mvv_gate, "gate", stale)
-    monkeypatch.setenv("NDF_STAGE_INPUT", json.dumps(_plan_inputs(repo)))
+    monkeypatch.setenv("NDF_STAGE_INPUT", json.dumps(_judge_inputs(repo)))
 
     out = _cli_gate(repo, capsys, "design")
 

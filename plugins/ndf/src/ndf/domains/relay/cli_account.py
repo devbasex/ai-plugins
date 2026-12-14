@@ -103,7 +103,7 @@ def _acc_key_helper(a: argparse.Namespace) -> int:
 
     記録先と ID は起動引数の `--record`・`--id` だけから決め（両方か、どちらも無いか）、ある起動は記録の錠の中で払い出しを照らす。
     払い出しのたびに `--pin` の固定のファイルの設定と今の設定を比べ、違えば出さない（記録には `cause: pin` の行。別冊の
-    「確かめた設定への固定」）。`--record` の無い起動（入れ子の `ndf plan`）は、出す前に同じ名前の `.pin.ok` を作る。
+    「確かめた設定への固定」）。`--record` の無い起動（入れ子の `claude -p`）は、出す前に同じ名前の `.pin.ok` を作る。
     標準エラーと記録にキーの値も指紋も出さない。
     """
     if (a.record is None) != (a.id is None):
@@ -133,7 +133,7 @@ def _acc_key_helper(a: argparse.Namespace) -> int:
 
 
 def _mark_payout(pin: Path) -> bool:
-    """入れ子の `ndf plan` の払い出しのマーク（固定のファイルと同じ名前の `.pin.ok`。0600）を作る。作れなければ偽。"""
+    """入れ子の `claude -p` の払い出しのマーク（固定のファイルと同じ名前の `.pin.ok`。0600）を作る。作れなければ偽。"""
     mark = pin.with_name(pin.name.removesuffix(".json") + ".ok")
     try:
         os.close(os.open(mark, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600))
@@ -587,7 +587,7 @@ def _account_registry(args: argparse.Namespace) -> int:
     except account_registry.NotRegistered as exc:
         return result.emit(result.stopped(TOOL, "refused", str(exc)))
     except account_registry.AccountInUse as exc:
-        # その名前の設定ディレクトリを動いている子か `ndf plan` が使っている（I10）。何も変えずに止める
+        # その名前の設定ディレクトリを動いている子か NDF が起動した `claude -p` が使っている（I10）。何も変えずに止める
         return result.emit(result.stopped(TOOL, "refused", str(exc)))
     except account_registry.AccountLockTimeout as exc:
         return result.emit(result.stopped(TOOL, "store_in_use", str(exc)))  # 書かずに返す。打ち直さず人へ戻す
@@ -607,7 +607,7 @@ def parser(sub: Any, help_text: str) -> None:
     p["api-key-helper"].add_argument("--generation", help="起動のときの登録簿のキーの世代（API キーの名前だけ）")
     p["api-key-helper"].add_argument("--record", help="払い出しの記録（ラッパーが作る）")
     p["api-key-helper"].add_argument("--id", help="helper の ID")
-    p["api-key-helper"].add_argument("--pin", help="確かめた設定への固定のファイル（ラッパーと ndf plan が作る）")
+    p["api-key-helper"].add_argument("--pin", help="確かめた設定への固定のファイル（ラッパーと、NDF が起動する claude -p の確かめが作る）")
     p["config-gate"].add_argument("--pin", required=True, help="確かめた設定への固定のファイル")
     p["config-gate"].add_argument("--record", help="払い出しの記録（ラッパーが作る）")
     p["config-gate"].add_argument("--id", help="helper の ID")

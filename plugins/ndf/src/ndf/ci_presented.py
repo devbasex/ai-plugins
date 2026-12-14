@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Optional
 
 from ndf.core import approval_words, merge_approval
 
@@ -43,11 +42,3 @@ def write_presented(path: Path, body: dict, target: merge_approval.MergeTarget, 
     _swap_in(material, approval_material(target, production))
     _swap_in(path, json.dumps(body, ensure_ascii=False))
     return material
-
-
-def shown_target(shown: dict) -> Optional[merge_approval.MergeTarget]:
-    """承認の対象のファイルの中身（`write_presented` が書く形）から読んだ承認の対象。形が違えば None。"""
-    try:
-        return merge_approval.MergeTarget(str(shown["repo"]), int(shown["number"]), str(shown["base"]), str(shown["head"]))
-    except (KeyError, TypeError, ValueError):  # noqa: NDF401 ファイル: 形の違う中身は承認の対象が無いとして呼び手が扱う
-        return None

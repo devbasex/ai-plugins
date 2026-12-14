@@ -1,22 +1,21 @@
 """課題の文書の名前（#4337 の決定 2）。
 
 設計書と要求仕様書のパスの形・名前に含む課題の番号・実装計画と要求仕様書のパスの書式・要求仕様書の
-「元の Issue」の行を 1 か所で持つ。`ndf loop design-tests`・リファクタリングの既定（`progress.refactor_values`）・
-ドキュメント再構成（`domains.docrebuild`）・要求仕様書の解析（`core.requirements_decide`）がここを読む。
+「元の Issue」の行を 1 か所で持つ。ドキュメント再構成（`domains.docrebuild`）・要求仕様書の解析（`core.requirements_decide`）がここを読む。
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Container, Iterable, Mapping
+from collections.abc import Container, Iterable
 from functools import cache
 from typing import Optional
 
 from ndf.core import tracker
-from ndf.core.plan.inputs_decide import body_lines, outside_fences
+from ndf.core.issue_sections import body_lines, outside_fences
 
-# パスの形（ディレクトリ・接尾辞・生成・名前の番号の判定）はプランの実行の子（#3291）の `ndf.core.plan.issue_paths` が 1 か所で持ち、ここから読めるようにする
-from ndf.core.plan.issue_paths import (  # noqa: F401
+# パスの形（ディレクトリ・接尾辞・生成・名前の番号の判定）はプランの実行の子（#3291）の `ndf.core.issue_paths` が 1 か所で持ち、ここから読めるようにする
+from ndf.core.issue_paths import (  # noqa: F401
     DESIGN_SUFFIX,
     DETAIL_SUFFIX,
     ISSUE_DIR,
@@ -28,16 +27,12 @@ from ndf.core.plan.issue_paths import (  # noqa: F401
     UNITS_SUFFIX,
     _doc_pattern,
     design_issues,
-    design_only_issues,
-    document_issues,
     folder,
     is_design_or_detail,
     name_numbers,
-    plan_issues,
     plan_doc_path,
     requirements_issue,
     requirements_path,
-    units_issues,
 )
 
 # 文書の種類（旧い名前の接尾辞）と新しいファイルの名前。新しい名前は旧い接尾辞から先頭の `-` を除いたもの
@@ -99,15 +94,6 @@ def dir_numbers(path: str) -> frozenset[int]:
     return name_numbers(_new_shape(), path)
 
 
-def holding_numbers(path: str) -> frozenset[int]:
-    """ファイルを持つ Issue の番号: Issue のディレクトリの下（深さを問わない）か、旧い形のファイル。番号を持たなければ空集合。"""
-    parts = path.split("/")
-    if len(parts) >= 3 and parts[0] == folder() and issue_dir_numbers(parts[1]):
-        return issue_dir_numbers(parts[1])
-    legacy = old_parts(path)
-    return legacy[0] if legacy is not None else frozenset()
-
-
 def old_parts(path: str) -> Optional[tuple[frozenset[int], str]]:
     """旧い形のパスなら番号の集合と残りの名前、違えば None。"""
     m = old_shape().fullmatch(path)
@@ -127,21 +113,6 @@ def migrated_path(path: str) -> Optional[str]:
     if rest == KINDS[REQUIREMENTS_SUFFIX] and len(numbers) > 1:
         return None
     return doc_path(numbers, rest)
-
-
-def migrated_listing(listing: Mapping[str, Optional[tuple[str, str, str]]]) -> dict[str, Optional[tuple[str, str, str]]]:
-    """一覧の旧い形のパスを、`ndf records issues migrate` が移す先のパス（`migrated_path`）へ写す（#5449・#5484）。
-
-    移行の前に承認したスプリントでも、移した後の今のパスで承認の時点のコミットを読むためである。値（コミットの項目）は
-    元のパスのものを保つので、`read_all` は写したパスのまま旧い形の中身を読む。移す先が同じコミットに既にあれば写さない。
-    """
-    out = dict(listing)
-    for path, entry in listing.items():
-        moved = migrated_path(path)
-        if moved is not None and moved not in listing:
-            del out[path]
-            out[moved] = entry
-    return out
 
 
 def current_path(path: str) -> str:

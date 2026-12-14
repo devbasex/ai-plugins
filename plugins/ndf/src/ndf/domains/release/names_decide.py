@@ -30,7 +30,6 @@ VERSION, PLUGIN = branch_strategy.VERSION_SLOT, branch_strategy.PLUGIN_SLOT
 # まとめの PR のブランチ名の書式は `core.branch_strategy` が持つ（`progress` も読む）
 BUNDLE_BRANCH = branch_strategy.BUNDLE_BRANCH
 bundle_branch = branch_strategy.bundle_branch
-bundle_numbers = branch_strategy.bundle_numbers
 is_bundle_branch = branch_strategy.is_bundle_branch
 # 置き換えの語 → 読み戻す形（`{plugin}` は単位の名前をエスケープして入れるのでここに持たない）
 _VERSION_FORM = r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"

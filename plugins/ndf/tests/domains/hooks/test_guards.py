@@ -491,7 +491,7 @@ _CHECK = "ndf records handoff check .ndf/handoff/x.md"
         ("main", "ndf records handoff other .ndf/handoff/x.md", False),
         ("main", "ndf relay context record --work 1 --out f", False),
         ("main", f"{_CHECK} && rm y", False),
-        ("main", "ndf lanes status p1", False),
+        ("main", "ndf queue --status", False),
         ("main", f"{_CHECK} > settings.json", False),
         ("main", f"{_CHECK} >> f", False),
         ("main", f"{_CHECK} >| f", False),
@@ -595,7 +595,7 @@ def test_context_limit_passes_the_handoff_calls_at_the_operating_limit(tmp_path)
     chains = [f"{record} {op} {check}" for op in ("&&", ";", "|")]
     for payload in (read, stop_task, *(bash(tmp_path, c) for c in (check, *chains))):
         assert deny_reason(call_entry("claude", "PreToolUse", payload)) is None
-    for payload in (bash(tmp_path, "ndf lanes status p1"), bash(tmp_path, check, run_in_background=True)):
+    for payload in (bash(tmp_path, "ndf queue --status"), bash(tmp_path, check, run_in_background=True)):
         assert deny_reason(call_entry("claude", "PreToolUse", payload)) is not None
 
 
@@ -617,12 +617,12 @@ def test_hook_off_context_limit_neither_judges_nor_notifies(tmp_path, monkeypatc
 
 
 def test_context_limit_reason_tells_how_to_stop_the_watches_and_hand_over():
-    # #3995 の 3995:8・テスト設計の 8: 監視を TaskStop で止め、supervisor を待ち、wait の行を残し、引継ぎ文書を書いて終える
+    # #3995 の 3995:8・テスト設計の 8: 監視を TaskStop で止め、ndf run とサブエージェントを待ち、引継ぎ文書を書いて終える
     t = thresholds({}, tables.policy_value)
     for under, end in ((True, "次のセグメントのブロック"), (False, "ndf-next")):
         text = context_limit._reason(t, under, "/work/repo", ".ndf/handoff/")
-        parts = ("parallel-<計画>", "ndf records --cwd /work/repo handoff check '.ndf/handoff/<文書>.md' ")
-        for part in ("TaskStop", "supervisor", "wait の行", *parts, end):
+        check = "ndf records --cwd /work/repo handoff check '.ndf/handoff/<文書>.md' "
+        for part in ("TaskStop", "ndf run とサブエージェント", check, end):
             assert part in text
         assert len(text) <= 600
 
@@ -646,27 +646,27 @@ def test_context_limit_reason_fits_the_budget_with_a_long_main_directory(tmp_pat
     reason = deny_reason(call_entry("claude", "PreToolUse", bash(main, "ls")))
     assert "全文:" not in reason and len(reason) <= 600
     assert f"ndf records --cwd {os.path.realpath(main)} handoff check '.ndf/handoff/<文書>.md' " in reason
-    assert ("次のセグメントのブロック" if under else "ndf-next") in reason and "wait の行" in reason
+    assert ("次のセグメントのブロック" if under else "ndf-next") in reason
 
 
 def test_context_limit_reason_comes_alone_with_a_long_main_directory(tmp_path):
-    # #3995（r4-1・r6-1）: 引継ぎの手順だけを出し、230 字のメインディレクトリで wait の行まで切らない
+    # #3995（r4-1・r6-1）: 引継ぎの手順だけを出し、230 字のメインディレクトリで 最後の文まで切らない
     main = tmp_path / ("m" * (230 - len(os.path.realpath(tmp_path / "m")) + 1))
     usage_transcript(main, 900000)
-    command = "ndf lanes status p1 && ndf records handoff check .ndf/handoff/next.md"
+    command = "ndf queue --status && ndf records handoff check .ndf/handoff/next.md"
     reason = deny_reason(call_entry("claude", "PreToolUse", bash(main, command)))
-    assert "全文:" not in reason and len(reason) <= 600 and reason.endswith("wait の行を残す。")
+    assert "全文:" not in reason and len(reason) <= 600 and reason.endswith("終わりを待つ。")
 
 
 def test_context_limit_reason_reaches_the_end_with_a_quoted_main_directory_outside_the_relay(tmp_path):
-    # #3995（r7-1）: 中継の外で空白を含む 243 字のメインディレクトリ（引用で 2 字増える）でも、wait の行まで切らない
+    # #3995（r7-1）: 中継の外で空白を含む 243 字のメインディレクトリ（引用で 2 字増える）でも、最後の文まで切らない
     main = tmp_path / "a b"
     main = tmp_path / ("a b" + "m" * (243 - len(os.path.realpath(main))))
     assert len(os.path.realpath(main)) == 243
     usage_transcript(main, 900000)
     reason = deny_reason(call_entry("claude", "PreToolUse", bash(main, "ls")))
     assert f"--cwd '{os.path.realpath(main)}' " in reason and "ndf-next" in reason
-    assert "全文:" not in reason and len(reason) <= 600 and reason.endswith("wait の行を残す。")
+    assert "全文:" not in reason and len(reason) <= 600 and reason.endswith("終わりを待つ。")
 
 
 def test_context_limit_reason_does_not_carry_the_context_size(tmp_path):

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf import place_paths
-from ndf.core.plan.files import read_json
+from ndf.core.json_files import read_json
 from ndf.safe_write import publish_new
 
 WAITING, ANSWERED, RETRACTED, TIMEOUT = "waiting", "answered", "retracted", "timeout"

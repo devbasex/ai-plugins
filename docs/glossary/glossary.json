@@ -1295,7 +1295,7 @@
       "context": "ndf-parallel",
       "meaning": "Issue のまとまりごとのスプリントを作業として JSON に並べる計画（形はスキーマ sprint-plan.schema.json）。計画全体の目標を goal に、各作業に対象の Issue・触る場所・先に終わる作業を書く。並列開発計画のレーンが名前で指すか、単独で ndf lanes init または ndf lanes start に渡し、作成の時点で作業がレーンの行へ展開される",
       "code": "sprint_plan",
-      "source": "plugins/ndf/contracts/workflow/sprint-plan.schema.json",
+      "source": "docs/specifications/ndf-sprint-plan-and-parallel-plan.md",
       "deprecated": [
         "実行計画"
       ],
@@ -1310,7 +1310,7 @@
       "context": "ndf-parallel",
       "meaning": "計画の保存先のリポジトリに置き、同時に進めるレーンの一覧と、レーンに共通の決まりを書く JSON の計画（形はスキーマ parallel-plan.schema.json。レーンは別のリポジトリでもよい）。オーガナイザーが読む。名前（計画名）を持つ",
       "code": "parallel_plan",
-      "source": "plugins/ndf/contracts/workflow/parallel-plan.schema.json",
+      "source": "docs/specifications/ndf-sprint-plan-and-parallel-plan.md",
       "deprecated": [
         "並列の計画"
       ]
@@ -1325,7 +1325,7 @@
       "context": "ndf-parallel",
       "meaning": "スプリント実行計画に並べる 1 件。Issue のまとまり 1 つを流すスプリント 1 つで、耐久ワークフローがレーンの行として起動する",
       "code": "plan_work",
-      "source": "plugins/ndf/contracts/workflow/sprint-plan.schema.json"
+      "source": "docs/specifications/ndf-sprint-plan-and-parallel-plan.md"
     },
     {
       "term": "見守りプロセス",
@@ -2040,20 +2040,20 @@
       "context": "ndf-loop",
       "meaning": "進め方の 1 つ。工程は normal と同じで、設計承認ゲート・リリース承認ゲートだけを MVV 判定で自動にする。「従う」でレッドラインが無いときだけ通し、ほかは利用者へ戻す",
       "code": "auto",
-      "source": "plugins/ndf/skills/development-workflow/references/pace.md"
+      "source": "docs/specifications/ndf-supervise-queue-resume-and-gate-evidence.md"
     },
     {
       "term": "実践投入",
       "context": "ndf-loop",
       "meaning": "pace: fast の検証の場所。実装の Pull Request がベースブランチへ入り、承認前の試用（開発版のデプロイ・版上げの PR の head からのインストールなど）で使われること。fast の検査はその後にトリガーで通る",
-      "source": "plugins/ndf/skills/development-workflow/references/pace.md"
+      "source": "docs/specifications/ndf-mvv-gate-every-pace.md"
     },
     {
       "term": "resume",
       "context": "ndf-supervise",
       "meaning": "new sprint のマニフェストで then_of のステージが持つ、そのステージから最後までを流す queue のコマンド。承認ゲートで止まった後に続きを流す",
       "code": "resume",
-      "source": "plugins/ndf/skills/development-workflow/references/pace.md"
+      "source": "docs/specifications/ndf-supervise-queue-resume-and-gate-evidence.md"
     },
     {
       "term": "MVV",
@@ -2075,7 +2075,7 @@
       "term": "レビューの保留",
       "context": "ndf-loop",
       "meaning": "対象の PR の cross-review の記録（mvv-validation.jsonl の mvv-review の行）に残る、直っていないレッドラインの指摘と、現在のプロジェクト MVV のバージョンで修正を見送り、利用者の判断を待っているレビュー指摘。1 件でもあれば承認ゲートを省かない。MVV 判定の出力 holds に載る",
-      "source": "plugins/ndf/skills/development-workflow/references/pace.md"
+      "source": "docs/specifications/ndf-mvv-gate-every-pace.md"
     },
     {
       "term": "助言の MVV 判定",
@@ -4729,13 +4729,13 @@
       "term": "最終工程の記録",
       "context": "ndf-workflow",
       "meaning": "最終工程を終えたことを示す、GitHub に残った記録。デプロイはリリース記録の `段階:`、リリース後テストはその Issue の行、振り返りは Issue の本文の `振り返り: <コメントの URL>` の行のうち、指すコメントの識別子が記録の PR の最後のリリース記録のコメントの識別子以上のもの（その実行の振り返り）。sprint-close.py が閉じる前に確かめる",
-      "source": "plugins/ndf/skills/progress-tracking/SKILL.md"
+      "source": "docs/specifications/ndf-sprint-close-final-stage.md"
     },
     {
       "term": "閉じる予定の参照",
       "context": "ndf-workflow",
       "meaning": "Pull Request の本文に `最終工程の後に閉じる: #<番号>` と書く形。GitHub は閉じず、sprint-close.py がスプリント Issue として集める。マージ先が既定ブランチの Pull Request では、NDF の手順が closing keywords をこの形へ置き換える",
-      "source": "plugins/ndf/skills/progress-tracking/SKILL.md"
+      "source": "docs/specifications/ndf-sprint-close-final-stage.md"
     },
     {
       "term": "バージョンの差し込み",
@@ -4900,7 +4900,7 @@
       "term": "オーナーのキー",
       "context": "ndf-worktree",
       "meaning": "オーナーの記録を取り合う対象。エントリポイントのコントラクトが、解決した入力から作る形を定義する（例 cross-refactoring:pr=2301。#2335）",
-      "source": "plugins/ndf/skills/development-workflow/references/loop.md",
+      "source": "docs/specifications/ndf-parallel-resume-lost-lanes.md",
       "code": "lease_key"
     },
     {
@@ -5142,7 +5142,7 @@
       "term": "レーン",
       "context": "ndf-parallel",
       "meaning": "並列開発計画の下で、名前つきのラッパー 1 本が進める開発の流れ。最初の入力には、初期の 1 行（input）か行の一覧（rows）を指定する。スプリント実行計画の名前（sprint_plan）も指定でき、参照したスプリント実行計画の作業を順に起動する行へ展開する。レーンのリポジトリは計画の保存先と違ってもよい（別のリポジトリのレーン）。名前は役割を含めず、役割は計画の設定の入力で読む。物理層のラッパーとフロー層の流れの組",
-      "source": "plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md"
+      "source": "docs/specifications/ndf-sprint-plan-and-parallel-plan.md"
     },
     {
       "term": "同時実行数の 1 つ分",
@@ -5194,43 +5194,43 @@
       "term": "別のリポジトリのレーン",
       "context": "ndf-parallel",
       "meaning": "並列開発計画の置かれたリポジトリと違うリポジトリで動く、計画のレーン。質問と承認はオーガナイザーを通し、リリースは自分のリポジトリのチャネルへ出す",
-      "source": "plugins/ndf/skills/development-workflow/references/parallel.md"
+      "source": "docs/specifications/ndf-parallel-other-repo-lanes-and-outside-plan.md"
     },
     {
       "term": "リクエストした側",
       "context": "ndf-parallel",
       "meaning": "作業の途中で、別のリポジトリの改修が先に必要だと分かったレーンと、そのレーンが進めている Issue",
-      "source": "plugins/ndf/skills/development-workflow/references/parallel-cross-repo.md"
+      "source": "docs/specifications/ndf-parallel-cross-repo-lane.md"
     },
     {
       "term": "相手のリポジトリ",
       "context": "ndf-parallel",
       "meaning": "リクエストした側が改修を必要とする、リクエストした側と違うリポジトリ。改修はそのリポジトリの規約（Issue・承認ゲート・漏れの検査）で進む",
-      "source": "plugins/ndf/skills/development-workflow/references/parallel-cross-repo.md"
+      "source": "docs/specifications/ndf-parallel-cross-repo-lane.md"
     },
     {
       "term": "完全な形の参照",
       "context": "ndf-parallel",
       "meaning": "<所有者>/<リポジトリ>#<番号> の形で Issue を指す書き方。リポジトリをまたいで Issue を対に結ぶときに使い、番号だけの #<番号> は使わない",
-      "source": "plugins/ndf/skills/development-workflow/references/parallel-cross-repo.md"
+      "source": "docs/specifications/ndf-parallel-cross-repo-lane.md"
     },
     {
       "term": "代わりの手順",
       "context": "ndf-parallel",
       "meaning": "別のリポジトリの改修が必要なときの既定の手順（別のリポジトリのレーンの起動）を使えないときに取る、out-of-scope の別のリポジトリへの起票",
-      "source": "plugins/ndf/skills/development-workflow/references/parallel-cross-repo.md"
+      "source": "docs/specifications/ndf-parallel-cross-repo-lane.md"
     },
     {
       "term": "相手のレーン",
       "context": "ndf-parallel",
       "meaning": "リクエストした側が並列開発計画へ足す、相手のリポジトリのクローンを repo にした別のリポジトリのレーン。相手の Issue を最初の入力に持つ",
-      "source": "plugins/ndf/skills/development-workflow/references/parallel-cross-repo.md"
+      "source": "docs/specifications/ndf-parallel-cross-repo-lane.md"
     },
     {
       "term": "計画の外のセッション",
       "context": "ndf-parallel",
       "meaning": "動いている計画があるマシンで、計画のレーンでもオーガナイザーでもないのに開発ループかスプリントを始めるセッション。基本不許可で、必要ならレーン数の上限を変えて計画へレーンを足す",
-      "source": "plugins/ndf/skills/development-workflow/references/parallel.md"
+      "source": "docs/specifications/ndf-parallel-other-repo-lanes-and-outside-plan.md"
     },
     {
       "term": "レーン数の上限",
@@ -5266,13 +5266,13 @@
       "term": "保留したループの 1 回",
       "context": "ndf-parallel",
       "meaning": "並列開発計画のループのレーンで、回答を待たずに締めたループの 1 回（リリース待ち・質問待ち）。Issue は締め直すまで選定から外し、回答の後に残りの工程を流して 1 回だけ締め直す",
-      "source": "plugins/ndf/skills/development-workflow/references/loop.md"
+      "source": "docs/specifications/ndf-workflow-development-loop.md"
     },
     {
       "term": "質問待ち",
       "context": "ndf-parallel",
       "meaning": "作業の途中の質問を質問の hook がオーガナイザーへ送り、止まったプランとステップを残して締めたループの 1 回の結果",
-      "source": "plugins/ndf/skills/development-workflow/references/loop.md"
+      "source": "docs/specifications/ndf-workflow-development-loop.md"
     },
     {
       "term": "判断開始の値",
@@ -5489,7 +5489,7 @@
       "term": "フェーズの結果",
       "context": "ndf-supervise",
       "meaning": "supervise の 1 つのプランの実行の終わり方を結果 JSON の形で書いたファイル（状態ディレクトリの phase-result.json）。supervise.py run の終了コードはこの status から決まる（#2337）",
-      "source": "plugins/ndf/skills/development-workflow/references/agent-layers.md"
+      "source": "docs/specifications/ndf-supervise-queue-resume-and-gate-evidence.md"
     },
     {
       "term": "利用者の設定ディレクトリ",
@@ -5627,7 +5627,7 @@
       "term": "本番のバージョン",
       "context": "ndf-release",
       "meaning": "リリース記録の `バージョン:` の行の `→` の右に書く、本番へ出したバージョン。全角の括弧から後ろは注記として読まない。読み取った値は先頭の `v` を付けない形にそろえる",
-      "source": "plugins/ndf/skills/progress-tracking/SKILL.md"
+      "source": "plugins/ndf/skills/development-workflow/references/production-merge.md"
     },
     {
       "term": "設計承認ゲート",
@@ -5702,7 +5702,7 @@
       "term": "リリース待ち",
       "context": "ndf-parallel",
       "meaning": "リリースのリクエストを送り、回答を待たずに締めたループの 1 回の結果。まとめはまだ流していない",
-      "source": "plugins/ndf/skills/development-workflow/references/loop.md",
+      "source": "docs/specifications/ndf-workflow-development-loop.md",
       "deprecated": [
         "配布待ち"
       ]
@@ -5711,7 +5711,7 @@
       "term": "リリースのリクエスト",
       "context": "ndf-parallel",
       "meaning": "レーンがリリース承認ゲートの手前で、リリースをオーガナイザーへ頼むために送る 1 件のメッセージ（parallel.py request）。テンプレートで出すリポジトリのレーンだけが送る",
-      "source": "plugins/ndf/skills/development-workflow/references/parallel.md",
+      "source": "docs/specifications/ndf-stage-reopen-delivery-and-redo.md",
       "deprecated": [
         "配布の依頼"
       ]
@@ -5720,7 +5720,7 @@
       "term": "Issue の差し込み",
       "context": "ndf-parallel",
       "meaning": "リリースのリクエストのプランのコマンドが、Issue の番号の代わりに持つ `{plan_issues}`。ステップを流す時点に、プランの `課題` の空白区切りで埋まる",
-      "source": "plugins/ndf/skills/development-workflow/references/parallel.md",
+      "source": "docs/specifications/ndf-sprint-plan-and-parallel-plan.md",
       "deprecated": [
         "課題の差し込み"
       ]
@@ -7003,13 +7003,13 @@
         "進行表"
       ],
       "code": "machine_id",
-      "source": "plugins/ndf/skills/development-workflow/references/approval-answer.md"
+      "source": "docs/specifications/ndf-stage-reopen-and-approval-hold.md"
     },
     {
       "term": "スプリントのステートマシン",
       "context": "ndf-durable",
       "meaning": "スプリント 1 つの工程の行と状態を持つステートマシン。スプリント 1 つにつき 1 つ",
-      "source": "plugins/ndf/skills/development-workflow/references/approval-answer.md"
+      "source": "docs/specifications/ndf-stage-reopen-and-approval-hold.md"
     },
     {
       "term": "レーンのステートマシン",
@@ -7027,7 +7027,7 @@
       "term": "終了のマーカー",
       "context": "ndf-durable",
       "meaning": "工程の出力が入出力規約に合ったときに、ステートマシンの行へ付ける「終了」の記録",
-      "source": "plugins/ndf/skills/progress-tracking/SKILL.md"
+      "source": "docs/specifications/ndf-stage-reopen-and-approval-hold.md"
     },
     {
       "term": "工程の定義",
@@ -8819,14 +8819,14 @@
       "term": "消えたレーン",
       "context": "ndf-parallel",
       "meaning": "再開の判定で、実行中の作業（スプリントか開発ループ）を持ち、ラッパーが動いていないと確かめられ、記録の読み取りの失敗・動いている工程の処理・回答待ちによる持ち越しにも当たらないレーン",
-      "source": "plugins/ndf/skills/development-workflow/references/parallel.md"
+      "source": "docs/specifications/ndf-parallel-resume-lost-lanes.md"
     },
     {
       "term": "再開の指示",
       "code": "row_recovery_requested",
       "context": "ndf-parallel",
       "meaning": "実行中か区切りで止めた計画に ndf lanes start を実行するか、--instructed を付けずに ndf lanes run で監視を再開したときに、実行中の作業へ記録する指示。耐久ワークフローは、指示のあった作業のレーンが消えていれば 1 回だけ起動し直す",
-      "source": "plugins/ndf/skills/development-workflow/references/parallel.md"
+      "source": "docs/specifications/ndf-parallel-resume-lost-lanes.md"
     },
     {
       "term": "フェーズ",
@@ -8857,7 +8857,7 @@
       "context": "ndf-parallel",
       "meaning": "並列開発計画のレーンで、NDF のコマンドが、自分では進められない待ち（フェーズの待ち・計画へ出したリリース承認ゲートの回答待ち）に入り応答を終えてよいことを示す 1 文。待ちの結果・レーンの `/goal` の終わりの条件・本文の待ちの検査が同じ定数から読む",
       "code": "TURN_END",
-      "source": "docs/ndf/detail/legacy-workflow.md"
+      "source": "docs/ndf/detail/hooks.md"
     },
     {
       "term": "担い手",
@@ -9109,14 +9109,14 @@
       "term": "画面モック",
       "context": "ndf-design",
       "meaning": "画面を変える設計の成果物。画面と状態ごとの静的な HTML と、それを画面の幅ごとに撮った PNG。Issue のディレクトリの mock/ に置き、設計書の「画面モック」のセクションが画像を指す",
-      "source": "docs/ndf/detail/legacy-workflow.md"
+      "source": "plugins/ndf/skills/design/references/screen-mock.md"
     },
     {
       "term": "画面モックの検査",
       "context": "ndf-design",
       "meaning": "画面モックの不足を設計承認ゲートの前に調べて止める検査（ndf records design mock）。.ndf/design.json の screen_mock を置いたリポジトリでだけ働く",
       "code": "screen_mock",
-      "source": "docs/ndf/detail/legacy-workflow.md"
+      "source": "plugins/ndf/skills/design/references/screen-mock.md"
     },
     {
       "term": "改名",

@@ -12,8 +12,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple, Optional
 
-from ndf.adapters.git import Git
-
 
 # worktree の `.git` ファイルの前置き（`gitdir: <Git 管理領域>`）
 _GITDIR_PREFIX = "gitdir:"
@@ -80,22 +78,3 @@ def main_of(root: Path, configured: Optional[Callable[[Path], Optional[Path]]] =
         return parent
     candidate = configured(found.common) if configured is not None else None
     return candidate if candidate is not None and owned(candidate, found.common) else None
-
-
-# `git config --show-scope` の出力のうち、Git がメインディレクトリの `core.worktree` として読む範囲（後の行が勝つ）
-_REPO_SCOPES = frozenset({"local", "worktree"})
-
-
-def configured_main(common: Path) -> Optional[Path]:
-    """共通管理ディレクトリ `common` の設定の `core.worktree` が指す位置（git の起動 1 回）。値が無ければ None。
-
-    Git の設定の適用順に従い、`common/config` と、`extensions.worktreeConfig` が有効なら `common/config.worktree`
-    （メインディレクトリの worktree ごとの設定）を読み、後の値を使う。`--git-dir` で `common` を指すので、Git が両方を読む。
-    システムと利用者の設定の `core.worktree` は、Git がリポジトリの位置に使わないので数えない。`include` と `includeIf` で
-    読み込む値も、Git がworktreeの位置を決めるときには展開しないので、`--no-includes` で読まない（展開すると、読み込んだ値にも
-    元のファイルのスコープが付き、直接書いた値を上書きする）。相対の値は `common` から解く。"""
-    done = Git(common).attempt(f"--git-dir={common}", "config", "--no-includes", "--show-scope", "--get-all", "core.worktree")
-    if done.returncode != 0:
-        return None
-    found = [value for scope, _, value in (line.partition("\t") for line in done.stdout.splitlines()) if scope in _REPO_SCOPES and value]
-    return Path(os.path.realpath(common / found[-1])) if found else None

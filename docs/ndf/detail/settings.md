@@ -47,6 +47,8 @@ covers:
   - "scripts/tests/test_light_checks_declared.py"
   - ".ndf/project.json"
   - ".ndf/pace.json"
+  - "plugins/ndf/tests/core/test_fixed_size_reads.py"
+  - "plugins/ndf/tests/domains/test_ndf_settings.py"
 ---
 
 # 設定と規約 詳細設計書
@@ -104,7 +106,7 @@ flowchart LR
 3. 消した項目の表（`contracts/data/ndf-settings-renames.json`）にある項目が残れば、場所と `ndf settings migrate` を示して止まる。ブランチ戦略は `.ndf/project.json` の `branch_strategy` だけから読み、ほかのファイルに残ったキーは探さない
 4. `ndf settings migrate` は、差分とハッシュを示す実行と、そのハッシュを渡して書く実行に分ける
 
-ブランチ戦略の `branches` は、本番（`production`）・開発（`base`）に加えて、本番の前に確かめる検証ブランチの一覧（`verify`。ブランチと、あればデプロイの workflow）を持てる。使い方は [自動開発](run.md#工程) にある。承認を取る PR（`approval.target`）・承認の取り方（`approval.via`）・マージする主体（`merge.actor`）は、`ndf run`・`ndf queue` が従う（[GitHub の上の承認とマージに従う](approval.md#github-の上の承認とマージに従う)）。テストのコマンドは `.ndf/project.json` の `test` だけが持つ。`.ndf/pace.json` が持つのは、承認ゲートで照らすレッドラインのパス（`boundary_paths`）と、検査のトリガーの行数の閾値（`triggers.lines`）だけである。
+ブランチ戦略の `branches` は、本番（`production`）・開発（`base`）に加えて、本番の前に確かめる検証ブランチの一覧（`verify`。ブランチと、あればデプロイの workflow）を持てる。使い方は [自動開発](run.md#工程) にある。承認を取る PR（`approval.target`）・承認の取り方（`approval.via`）・マージする主体（`merge.actor`）は、`ndf run`・`ndf queue` が従う（[GitHub の上の承認とマージに従う](approval.md#github-の上の承認とマージに従う)）。テストのコマンドは `.ndf/project.json` の `test` だけが持つ。`.ndf/pace.json` が持つのは、MVV 判定で照らすレッドラインのパス（`boundary_paths`）だけである。
 
 `.ndf/project.json` の `workflow.commit_tools` は、リポジトリの commit の hook（`core.hooksPath`）が使うコマンドの名前を挙げる。hook の中身はリポジトリごとに違い NDF からは読み取れないので、必要なコマンドはリポジトリ側が宣言する。使い方は [自動開発](run.md#異常系) にある。
 

@@ -22,7 +22,7 @@ from typing import NamedTuple, Optional, Union
 from ndf import contracts, place_paths
 from ndf.contracts import limits
 
-# 上限の設定の名前とキー（`ndf.progress.lane.machine.CAP_POLICY` はこれを指す）
+# 上限の設定の名前とキー
 POLICY = ("relay.max-named", "count")
 FILE = "cap.json"
 CAP_FILE_VERSION = 1
@@ -33,11 +33,6 @@ REFUSAL = "max-named"
 # リレーハブが、登録簿に行が無いか席が空の続きの起動（`--seated`）を断った結果の items の項目の値。頼む側は起動の許可を通して
 # `--seated` を外して打ち直す（#4575 の決定 6）
 NO_SEAT = "no-seat"
-# 待機レーンの待機の理由（フェーズの待ち・承認の回答待ち。#5151）。`ndf lanes seats` の項目の `standby` が取る値で、唯一の定義は
-# 結果のスキーマ（`io/lanes.result`）の `$defs/standby_reason` の列挙である。計画の待機の判定（`ndf.progress.lane.types` の
-# `PHASE_WAIT`・`APPROVAL_WAIT`）と中継の読み手（`ndf.domains.relay.seats`）は、ここを通してその列挙を読む
-STANDBY_REASONS = contracts.schema_enum(contracts.schema_path("io/lanes.result"), "/$defs/standby_reason")
-STANDBY_PHASE, STANDBY_APPROVAL = STANDBY_REASONS
 _DIGITS = re.compile(r"^[1-9][0-9]*$")
 
 

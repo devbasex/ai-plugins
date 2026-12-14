@@ -26,19 +26,16 @@
 | 種類 | 意味 | 標準の型 | 終了コード | ルート | 再試行の方針 | 尽きたとき |
 | --- | --- | --- | --- | --- | --- | --- |
 | `account_unavailable` | 中継のラッパーが、上限か認証の失敗の後に替え先も今のアカウントも用意できず、子を起動せずに会話を送らずに止まった | configuration | 3（precondition） | human | — | — |
-| `admit_busy` | 通常の ndf relay spawn・restart が、マシンの起動の排他を relay.hub-wait の秒の間に取れず、起動の要求をリレーハブへ送らずに止まった。何も送っていないので、もう一度実行してよい | timeout | 1（failed） | human | — | — |
 | `approval_stale` | 承認の後に承認の対象（HEAD・マージ先）が変わった、または有効な承認が無い。承認ゲートを持つ工程を流し直して質問し直す | validation | 1（failed） | conductor | — | — |
 | `bad_report` | 呼んだ作業が結果 JSON を返さなかった・形が違った | validation | 2（unreadable） | conductor | — | — |
 | `base_conflict` | ベースブランチと衝突 | runtime | 4（base_conflict） | step | — | — |
 | `cache_expired` | 回答を渡す会話のキャッシュが失効したか、有効と確かめられなかった。ラッパーは元の会話を止めず、質問も開いたままにしている。呼び出し元は、確保済みの起動枠を維持し、スプリントの記録と引継ぎの文書から作業を再開する新しい会話に回答を渡す | runtime | 1（failed） | step | — | — |
 | `check_failed` | テスト以外のチェック（静的解析・文書の検査・PR の本文の検査）が落ちた | validation | 1（failed） | step | — | — |
-| `check_timeout` | 静的解析の suite が時間切れになった。直す worker へは回さず、人が見直してから打ち直す。suite ごとの上限を打ち直しでも超えた場合は、上限（test.lint_suite_seconds）か検査を見直す。ステップ全体の上限に当たって打てなかった・打ち直せなかった場合は、検査の数か所要時間を見直す | timeout | 1（failed） | human | — | — |
 | `ci_pending` | CI のチェックが終わっていない | timeout | 1（failed） | retry | cause.ci-pending | step |
 | `config_broken` | プラグインの定義（plugin.json）かコントラクトのファイルが読めず、起動できない | configuration | 2（unreadable） | human | — | — |
 | `deploy_failed` | CD の結果が失敗 | runtime | 5（cd_failed） | human | — | — |
 | `deps_missing` | 依存の欠け | configuration | 69（deps_missing） | human | — | — |
 | `fix_limit` | 改修・収束の回数の上限 | runtime | 1（failed） | human | — | — |
-| `format_mismatch` | 計画が記録した形の番号（保存先・耐久の記録・ステートマシンの表のバージョン）が自分のものと違い、レーンを起動しなかった。計画と同じ形の NDF で打ち直す | configuration | 2（unreadable） | human | — | — |
 | `format_newer` | 保存先・ステートマシンの表・耐久の記録の形のバージョンが自分より新しい。何も書いていない。新しい NDF で打ち直す | configuration | 2（unreadable） | human | — | — |
 | `github` | GitHub の API の誤り（読めない・書けない。404 とレート制限を含む）で、版上げの PR の組み立てなどが何も書かずに止まった。誤りが収まってから打ち直す | communication | 1（failed） | conductor | — | — |
 | `incomplete` | 手順は終わったが欠けが残る（結果は gaps を持つ） | runtime | 6（incomplete） | conductor | — | — |
@@ -61,13 +58,11 @@
 | `push_rejected` | push 前の検査（pre-push の hook）が push を断った | validation | 1（failed） | step | — | — |
 | `refused` | 不変条件で操作を断った | validation | 1（failed） | human | — | — |
 | `relaunch` | NDF の導入に動いているコードより新しいバージョンがあるので、新しい工程を始めずに終えた。metrics.relaunch（ndf queue は metrics.newer_version）の bin/ndf で同じ引数で実行すると、新しいバージョンで続きから進む（ndf run・ndf queue の --detach の繰り返しは自分で起動し直す） | runtime | 76（relaunch） | conductor | — | — |
-| `restore_unsupported` | PostgreSQL の URL でステートマシンの DB の戻しを求めた。バックアップと戻しは DB の運用で行う | configuration | 3（precondition） | human | — | — |
 | `samples_mismatch` | 見本が本物の公開の記述と食い違う（相手の API の形が変わったか、見本が古い） | validation | 1（failed） | step | — | — |
 | `spin` | 中継のラッパーが再起動ループの検出（起動から間もないセグメントの続き）に当たり、次のセグメントを起動せずに止まった | runtime | 1（failed） | human | — | — |
-| `store_broken` | 記録の DB（ステートマシンの DB か DBOS のキーのファイル）が quick_check を通らない・ジャーナルに書けない。壊れたキーのファイルは broken/ へ移した。ステートマシンの DB は ndf progress restore でバックアップから戻す | runtime | 2（unreadable） | human | — | — |
+| `store_broken` | 記録の DB（DBOS のキーのファイル）が quick_check を通らない・ジャーナルに書けない。壊れたキーのファイルは broken/ へ移した | runtime | 2（unreadable） | human | — | — |
 | `store_busy` | ステートマシンの DB（SQLite）の書き込みの待ちが busy_timeout を超えた | timeout | 75（infra_wait） | retry | cause.store-busy | step |
 | `store_in_use` | 排他が要る操作（保存先の退避・ステートマシンの DB の戻し・実行のキーのロック）で、ほかのプロセスが保存先か DB かキーを持っていた。何も変えていない（待ちの上限に当たったときはオーナーのホスト・pid・時刻を添える） | runtime | 3（precondition） | human | — | — |
-| `store_unreachable` | 記録の DB へ繋げない・使えない（接続・認証の失敗・途中の切断、SQLite のファイルを開けない・ディスクの満杯や I/O の誤り）。DB は壊れていないのでバックアップから戻さず、打ち直す | communication | 75（infra_wait） | retry | cause.store-unreachable | step |
 | `test_failed` | テストのチェック（CI か手元）が落ちた | runtime | 1（failed） | step | — | — |
 | `transient` | 一時的な失敗（5xx・接続の切断・Cloudflare の HTML の 403・529 overloaded・secondary rate limit） | communication | 75（infra_wait） | retry | cause.transient | step |
 | `unknown` | 種類を決められない（例外・結果 JSON を出さない外部のコマンド） | runtime | 1（failed） | conductor | — | — |
@@ -76,4 +71,3 @@
 | `usage_limit` | LLM の利用上限。retry_after があればその秒を待って打ち直し、無ければ人へ戻す | communication | 1（failed） | retry | cause.usage-limit | human |
 | `wait_timeout` | 待ちの上限に達しただけで、待つ相手は動いている。conductor は結果の next の同じ待ちを打つ | timeout | 3（precondition） | conductor | — | — |
 | `work_stopped` | worker が作業を終えられずに欠けを残した | runtime | 1（failed） | step | — | — |
-| `workflow_failed` | 耐久ワークフローの記録がコードの例外で終わっている | runtime | 1（failed） | human | — | — |

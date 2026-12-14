@@ -35,11 +35,11 @@
 | 眠りのループ | — | 本体（入れ子の関数を除く）で sleep を呼ぶ for / while のループ。再試行と待ちの両方が当たり、lib/waits.py の外では構造チェックが落とす（#2343） | — | — | `docs/specifications/ndf-limits-declaration-and-retry-policy.md` |
 | 最後の照会 | — | 待ちの次の眠りが上限を超えるとき、残りの秒だけ眠った後に上限の時刻に打つ 1 回の照会（#2343） | — | — | `docs/specifications/ndf-limits-declaration-and-retry-policy.md` |
 | 本体 | — | エントリポイントの仕事の中身を持つ関数。実行の核が呼び、結果 JSON か終了コードを返す（#2337） | — | — | `docs/specifications/ndf-lease-stage-and-concurrent-runs.md` |
-| ステートマシン | `machine_id` | 工程の並びと、それぞれの状態を持つ表。計画のステートマシン・レーンのステートマシン・スプリントのステートマシンの 3 つの階層がある。今の `sprint.json` を置き換える | 進行表 | — | `plugins/ndf/skills/development-workflow/references/approval-answer.md` |
-| スプリントのステートマシン | — | スプリント 1 つの工程の行と状態を持つステートマシン。スプリント 1 つにつき 1 つ | — | — | `plugins/ndf/skills/development-workflow/references/approval-answer.md` |
+| ステートマシン | `machine_id` | 工程の並びと、それぞれの状態を持つ表。計画のステートマシン・レーンのステートマシン・スプリントのステートマシンの 3 つの階層がある。今の `sprint.json` を置き換える | 進行表 | — | `docs/specifications/ndf-stage-reopen-and-approval-hold.md` |
+| スプリントのステートマシン | — | スプリント 1 つの工程の行と状態を持つステートマシン。スプリント 1 つにつき 1 つ | — | — | `docs/specifications/ndf-stage-reopen-and-approval-hold.md` |
 | レーンのステートマシン | — | レーン 1 つの中のスプリントの順番表を持つステートマシン。レーンの conductor が持つ | — | — | `docs/specifications/ndf-parallel-resume-lost-lanes.md` |
 | 計画のステートマシン | — | 開発計画 1 つのレーンの配列と、レーンをまたぐ決まりを持つステートマシン。オーガナイザーが持つ | — | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
-| 終了のマーカー | — | 工程の出力が入出力規約に合ったときに、ステートマシンの行へ付ける「終了」の記録 | — | — | `plugins/ndf/skills/progress-tracking/SKILL.md` |
+| 終了のマーカー | — | 工程の出力が入出力規約に合ったときに、ステートマシンの行へ付ける「終了」の記録 | — | — | `docs/specifications/ndf-stage-reopen-and-approval-hold.md` |
 | 工程の定義 | — | モードの工程の並びと、工程ごとのアクティビティの並び・入出力規約の参照・順序の属性を持つ、Serverless Workflow の書式の JSON 文書 | — | — | `docs/specifications/ndf-progress-check-stage-output.md` |
 | 組み換え | — | スプリントのまとめの振り返りの後に、次以降のスプリントの順番表を必要なときだけ変える工程 | — | — | `docs/specifications/ndf-rebuild.md` |
 | アクティビティ | — | 工程の中の実行 1 つ。DBOS のステップ 1 つで流し、入力の範囲と出力の規約を持つ。プラン 1 本の実行・承認ゲートの回答の待ち・記録の 3 種類がある。プランのステップとは別 | — | — | `docs/specifications/ndf-project-flow-close-and-unversioned-records.md` |

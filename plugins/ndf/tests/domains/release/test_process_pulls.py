@@ -69,10 +69,6 @@ def test_judge_history_unreadable_is_undecided():
     assert pp.judge("fix/x", _text(_sec()), lambda: ["{broken"]) is Kind.UNDECIDED
 
 
-def test_prefixes_from_progress_table():
-    assert pp.prefixes() == ("sprint/", "design/")
-
-
 @pytest.mark.parametrize(
     "fmt,name,want",
     [

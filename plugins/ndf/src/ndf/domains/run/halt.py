@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Mapping, Optional, Sequence
 
 from ndf.contracts import limits
-from ndf.core.plan.files import write_json
+from ndf.core.json_files import write_json
 
 FOLDER = "halts"
 LIMIT = "run.stop"

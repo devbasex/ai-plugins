@@ -10,31 +10,24 @@ import json
 from pathlib import Path
 from typing import Any
 
-import git_sandbox
-import httpx
 import pytest
 from tickets_world import World, joined, without_key
 
 from ndf.contracts import result
 from ndf.core import issue_body
-from ndf.core.requirements_decide import Criterion, parse_doc
-from ndf.domains.loop import acceptance
-from ndf.domains.records import cli as records_cli
-from ndf.domains.records import close_decide, requirements_cmd
 from ndf.domains.release import (
     acceptance_ensure,
     acceptance_record,
     approval_decide,
     record,
     record_decide,
-    record_read,
     record_unversioned,
 )
 from ndf.domains.release import cli as release_cli
 from ndf.domains.release.acceptance_record_decide import AcceptanceError
 
 from ._fakes import HEAD, FakeHub, merged_node, pull, section
-from .test_acceptance_record import CR1, CR2, CR3, COMMITS, MERGE, RELEASE, RUN, VERSION, _comment, _commit, _table
+from .test_acceptance_record import CR1, CR2, CR3, COMMITS, MERGE, RELEASE, RUN, VERSION, _commit, _table
 from .test_release_cd import _hub as cd_hub
 from .test_release_cd import _lander, _shown, _user
 
@@ -208,31 +201,9 @@ def test_reading_the_records_with_a_key_adds_the_missing_acceptance_once(world, 
     _released(hub, world, monkeypatch)
     out = _run(monkeypatch, capsys, world, hub, "records", "--pr", "11", "--version", VERSION, "--bodies")
     assert out["outputs"]["issues"] == [7, 8, 9] and len(out["outputs"]["acceptance_targets"]) == 3
-    assert acceptance_record.read_map(hub, 11, VERSION, None).commit == MERGE
     assert len(hub.comments(11)) == 2 and _issue_reads(hub) == []
     again = _run(monkeypatch, capsys, world, hub, "records", "--pr", "11", "--version", VERSION, "--bodies")
     assert again["outputs"]["acceptance_targets"] == out["outputs"]["acceptance_targets"] and len(hub.comments(11)) == 2
-
-
-def test_the_added_acceptance_holds_the_records_a_worker_left_on_hand(world, monkeypatch, capsys) -> None:
-    monkeypatch.setattr("ndf.core.places.prepare_locks", lambda cwd: world.root / "locks")
-    hub = _hub()
-    _released(hub, world, monkeypatch)
-    path = "issues/9/requirements.md"
-    criteria = (Criterion(1, "条件", CR3), Criterion(2, "条件 2", CR1))
-    acceptance.save_pending(world.main, 9, acceptance.PendingRecord(RUN, path, criteria, {2: "worker"}, ()))
-
-    def edited(request: httpx.Request) -> httpx.Response:
-        world.fake.human_edit(9, world.fake.issues[9]["description"] + "\n人の追記", user=8)
-        return world.fake.route(request, json.loads(request.content))
-
-    world.fake.rules.append((lambda r: r.method == "PUT", edited))
-    out = _run(monkeypatch, capsys, world, hub, "records", "--pr", "11", "--version", VERSION)
-    made = acceptance_record.read_map(hub, 11, VERSION, None).as_json()
-    (table,) = [t for t in made["runs"][0]["tables"] if t["requirements"] == path]
-    assert len(table["rows"]) == 2 and acceptance.pending_records(world.main, 9) == []
-    assert "worker" in world.fake.issues[9]["description"]
-    assert [(o["issue"], o["user_id"]) for o in out["outputs"]["overwritten"]] == [(9, 8)] and "上書きした" in out["warnings"][0]
 
 
 def test_reading_the_records_without_a_key_stops_with_the_command(world, monkeypatch, capsys) -> None:
@@ -310,95 +281,8 @@ def test_an_unknown_commit_stops_and_asks_for_it(world) -> None:
 # --- 足す前に選ぶリリース記録（read_map） ---
 
 
-def _release_comment(version: str = VERSION, unit: str | None = None, login: str = "octocat") -> Any:
-    return _comment(record_decide.render_record(record_decide.Record(version, RELEASE, (11, 12), unit)), login)
-
-
-def test_read_map_hands_the_release_record_of_the_unit_to_ensure() -> None:
-    hub = _hub()
-    hub.comments_of[11] = [_release_comment(unit="a"), _release_comment(unit="b"), _release_comment("9.9.9", "b")]
-    seen: list[tuple[int, record_decide.Record]] = []
-    made = object()
-
-    def ensure(pr: int, rec: record_decide.Record) -> Any:
-        seen.append((pr, rec))
-        return made
-
-    assert acceptance_record.read_map(hub, 11, VERSION, "b", ensure) is made
-    assert [(pr, r.version, r.unit) for pr, r in seen] == [(11, VERSION, "b")]
-    rep = record_read.representative_of(hub, 11, record_read.Selection(VERSION, None, "b"), hub.comments(11))[1]
-    assert rep == seen[0][1]
-
-
-def test_read_map_does_not_trust_a_release_record_of_a_stranger() -> None:
-    hub = _hub()
-    hub.comments_of[11] = [_release_comment(login="stranger")]
-    with pytest.raises(AcceptanceError, match="対応の記録が無い"):
-        acceptance_record.read_map(hub, 11, VERSION, None, lambda pr, rec: pytest.fail("足した"))
-    assert len(hub.comments(11)) == 1
-
-
 # --- 読む側のコマンド（`ndf records`。リリース記録だけがある #11） ---
-
-
-@pytest.fixture
-def unmapped(world: World, monkeypatch: pytest.MonkeyPatch) -> FakeHub:
-    """キーの無い CD が書いた、対応の記録の無いリリース。リポジトリは本物の git で、リモートの `<所有者>/<リポジトリ>` だけを持つ。"""
-    git_sandbox.isolate_git(world.root, monkeypatch)
-    git_sandbox.sh(world.main, "init", "-q", "-b", "main")
-    git_sandbox.sh(world.main, "remote", "add", "origin", "https://github.com/o/r.git")
-    hub = _hub()
-    _released(hub, world, monkeypatch)
-    monkeypatch.setattr(requirements_cmd, "hub_of", lambda repo: hub)
-    world.fake.add(8, description="報告")
-    world.fake.requests.clear()
-    return hub
-
-
-def _records_command(world: World, capsys: pytest.CaptureFixture[str], *argv: str) -> dict[str, Any]:
-    capsys.readouterr()
-    records_cli.main(["--cwd", str(world.main), *argv])
-    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
-    assert result.errors(out) == []
-    return out
-
-
-CLOSE = ("close-release", "--pr", "11", "--version", VERSION, "--stage", close_decide.DEPLOY)
-
-
-def test_close_release_adds_the_record_and_goes_on_to_the_judgement(world, unmapped, capsys) -> None:
-    got = _records_command(world, capsys, *CLOSE)
-    assert got["status"] == "ok" and {i["issue"]: i["result"] for i in got["items"]} == {7: "closed", 8: "closed", 9: "closed"}
-    assert [world.fake.issues[n]["status_id"] for n in (7, 8, 9)] == [5, 5, 5] and _issue_reads(unmapped) == []
-
-
-def test_close_release_without_a_key_returns_the_command_and_no_gh_command(world, unmapped, monkeypatch, capsys) -> None:
-    without_key(monkeypatch)
-    got = _records_command(world, capsys, *CLOSE)
-    assert got["cause"]["kind"] == "precondition" and got["next"]["argv"][:3] == ["ndf", "release-steps", "record-acceptance"]
-    shown = json.dumps(got, ensure_ascii=False)
-    assert "gh issue" not in shown and "close-check" not in shown and world.fake.requests == []
 
 
 REQUIREMENTS = "元の Issue: redmine#7\n\n## 受け入れ条件\n\n- [ ] 1 つ目\n"
 SHOW = ("requirements", "show", "--issue", "7", "--release", "11", "--version", VERSION)
-
-
-def test_requirements_of_a_release_adds_the_record_and_returns_the_documents(world, unmapped, monkeypatch, capsys) -> None:
-    doc = parse_doc("issues/7/requirements.md", REQUIREMENTS.encode(), source="tree", commit=MERGE, repo="o/r")
-    read: list[Any] = []
-
-    def released_docs(git: Any, remote: str, mapped: Any, issues: Any, repo: str, warnings: Any) -> list[Any]:
-        read.append((mapped.commit, issues))
-        return [doc]
-
-    monkeypatch.setattr(acceptance_record, "released_docs", released_docs)
-    got = _records_command(world, capsys, *SHOW)
-    assert got["status"] == "ok" and [i["issue"] for i in got["items"]] == [7] and read == [(MERGE, [7])]
-    assert _records(unmapped, 11)[0].acceptance is not None or len(unmapped.comments(11)) == 2
-
-
-def test_requirements_of_a_release_without_a_key_return_the_command(world, unmapped, monkeypatch, capsys) -> None:
-    without_key(monkeypatch)
-    got = _records_command(world, capsys, *SHOW)
-    assert got["cause"]["kind"] == "precondition" and got["next"]["argv"][:3] == ["ndf", "release-steps", "record-acceptance"]

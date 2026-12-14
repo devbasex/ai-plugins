@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from ndf.core.plan.files import read_json, write_json
+from ndf.core.json_files import read_json, write_json
 
 # リポジトリのメインディレクトリごとの優先（#5947）
 PRIORITY = "priority.json"

@@ -232,6 +232,5 @@ Pull Request に載り、リポジトリの履歴へ残る。
 
 ## 参照
 
-- [SKILL.md](../SKILL.md) — モードの判定と工程表、人手の承認を求める承認ゲート
+- [SKILL.md](../SKILL.md) — `ndf run` で進める作業と、扱わない作業
 - [approval-request.md](approval-request.md) — 承認を求めるときに提示するもの
-- [workflow-modes.md](workflow-modes.md) — 判定の境界事例

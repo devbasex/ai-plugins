@@ -52,19 +52,18 @@ worktree・チーム・公開・[backlog.schema.json](../../contracts/schemas/nd
 
 ## `.ndf/design.json`（design-settings）
 
-worktree・チーム・内部（予告なく変えてよい）・[design-settings.schema.json](../../contracts/schemas/ndf-settings/design-settings.schema.json)。読む工程: `ndf records design mock`（設計承認ゲートの前に画面モックを確かめるとき（screen_mock））
+worktree・チーム・内部（予告なく変えてよい）・[design-settings.schema.json](../../contracts/schemas/ndf-settings/design-settings.schema.json)。読む工程: `design の Skill`（設計書と詳細設計書を書くとき）
 
-設計の工程が使う設定。代表のリポジトリと詳細設計の層の名前（どちらも設計者が読む）と、画面モックの検査（screen_mock。無ければ検査は無効）を持つ。形が違えば画面モックのコマンドは precondition で止まる
+設計の工程が使う設定。代表のリポジトリと、詳細設計の層の名前を持つ。どちらも設計者（AI）が読み、NDF のコードは読まない
 
 | キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
 | --- | --- | --- | --- | --- | --- |
 | `$schema` | string | — | — | 任意 | エディタが読むスキーマの場所 |
 | `layers` | array of string | — | — | 任意 | 詳細設計のモジュールマップと関数の仕様の表の「層」の列に書く名前。無ければ API・アプリケーション・ドメイン・インフラ を使う。設計者が読み、NDF のコードは読まない |
 | `representative_repos` | object | — | — | 任意 | NDF が扱えることを保つリポジトリの種類と、設計の振る舞いを代表のリポジトリで確かめる変更のパス。設計者が読み、NDF のコードは読まない |
-| `screen_mock` | object | — | — | 任意 | 画面モックの検査。あれば検査は有効で、画面のパターンに当たるファイルに触る設計は、画面モックが足りなければ設計承認ゲートの前で止まる。無ければ検査は無効 |
 | `version` | integer | — | `1` | 任意 | 設定の形のバージョン |
 
-例: `{"version": 1, "layers": ["画面", "ユースケース", "ドメイン", "ゲートウェイ"], "screen_mock": {"paths": ["src/pages/**/*", "src/**/*.vue"]}}`
+例: `{"version": 1, "layers": ["画面", "ユースケース", "ドメイン", "ゲートウェイ"]}`
 
 ## `.ndf/estimate.json`（estimate）
 
@@ -154,7 +153,7 @@ Claude Code の非対話の起動のうち、利用者の設定・プラグイ�
 
 ## `.ndf/mvv.json`（mvv）
 
-worktree・チーム・公開・[mvv.schema.json](../../contracts/schemas/ndf-settings/mvv.schema.json)。読む工程: `ndf records mvv`（MVV 判定と改訂の提案のとき）・`ndf records preflight`（工程の前の確かめで本文の保存先を読むとき）・`ndf answer`（承認ゲートで MVV のバージョンを照らすとき）
+worktree・チーム・公開・[mvv.schema.json](../../contracts/schemas/ndf-settings/mvv.schema.json)。読む工程: `ndf records mvv`（MVV 判定と改訂の提案のとき）
 
 プロジェクト MVV の本文の保存先・改訂の設定・承認されたバージョンの並び。人の承認（M7）で書く
 
@@ -170,7 +169,7 @@ worktree・チーム・公開・[mvv.schema.json](../../contracts/schemas/ndf-se
 
 ## `.ndf/mvv.md`（mvv-body）
 
-—・チーム・公開・[mvv-body.sections.json](../../contracts/schemas/ndf-settings/mvv-body.sections.json)。読む工程: `ndf records mvv`（MVV 判定で本文を読むとき）・`ndf records preflight`（工程の前に本文があるかを確かめるとき）
+—・チーム・公開・[mvv-body.sections.json](../../contracts/schemas/ndf-settings/mvv-body.sections.json)。読む工程: `ndf records mvv`（MVV 判定で本文を読むとき）
 
 Markdown の設定。セクションの並び:
 
@@ -186,22 +185,21 @@ Markdown の設定。セクションの並び:
 
 ## `.ndf/pace.json`（pace）
 
-worktree・チーム・公開・[pace.schema.json](../../contracts/schemas/ndf-settings/pace.schema.json)。読む工程: `ndf answer`（承認ゲートでレッドラインのパスを照らすとき）・`ndf loop check-trigger`（検査のトリガーの行数の閾値を読むとき）
+worktree・チーム・内部（予告なく変えてよい）・[pace.schema.json](../../contracts/schemas/ndf-settings/pace.schema.json)。読む工程: `ndf records mvv gate`（MVV 判定でレッドラインのパスを照らすとき）
 
-承認ゲートで照らすレッドラインのパスと、検査のトリガーの行数の閾値
+MVV 判定が照らすレッドラインのパス
 
 | キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
 | --- | --- | --- | --- | --- | --- |
 | `$schema` | string | — | — | 任意 | 編集のときの補完に使うスキーマの位置。読み手は参照しない |
 | `boundary_paths` | array of string | — | — | 任意 | レッドラインのパス（触れる変更は人の承認が要る）の glob |
-| `triggers` | object | — | — | 任意 | 検査のトリガーの閾値 |
 | `version` | integer | — | `1` | 必須 | 設定の形のバージョン。読み手は知らないバージョンを読まない |
 
-例: `{"version": 1, "boundary_paths": [".github/workflows/**"], "triggers": {"lines": 3000}}`
+例: `{"version": 1, "boundary_paths": [".github/workflows/**"]}`
 
 ## `.ndf/project.json`（project）
 
-worktree（抑制コメントのキーはメインディレクトリ）・チーム・公開・[project.schema.json](../../contracts/schemas/ndf-settings/project.schema.json)。読む工程: `ndf records preflight`（工程の前の確かめで、知らないキーを数える）・`ndf release-steps`（本番のマージで branch_strategy（マージの主体・方式・迂回）をメインディレクトリから読む）・`ndf refactor`（リファクタリングで test.suites の収集のコマンドを読む）・`ndf progress`（ステートマシンを作るときに workflow.stages の工程の有効・無効を読む）・`ndf records close-check`（課題を閉じてよいかを決めるときに workflow.close の条件の要否を読む）・`ndf cross-review run`（残した指摘を起票するかを決めるときに issues.primary をメインディレクトリから読む（ndf cross-review report も同じ。#3780））・`ndf lanes`（並列開発計画の検査と順序付けで、workflow.merge_files（重なってもマージで解くファイルの一覧）を計画のリポジトリの主の作業ディレクトリの設定ファイルから読む（#5298））
+worktree（抑制コメントのキーはメインディレクトリ）・チーム・公開・[project.schema.json](../../contracts/schemas/ndf-settings/project.schema.json)。読む工程: `ndf release-steps`（本番のマージで branch_strategy（マージの主体・方式・迂回）をメインディレクトリから読む）・`ndf refactor`（リファクタリングで test.suites の収集のコマンドを読む）・`ndf cross-review run`（残した指摘を起票するかを決めるときに issues.primary をメインディレクトリから読む（ndf cross-review report も同じ。#3780））
 
 テスト・CI・リリースの経路・課題の保存先の設定。人と解析（M7）が書く。無ければ既定で動く
 
@@ -219,7 +217,7 @@ worktree（抑制コメントのキーはメインディレクトリ）・チー
 | `test` | Test か Unknown か null | — | — | 任意 | テストの戦略（suites）。テストのコマンドの SSOT |
 | `toolchain` | Toolchain | — | — | 任意 | このリポジトリの CI が何で回すか。検査（ndf check の規則 toolchain）が読む。キーごとに独立して効き、無いキーは突き合わせない。NDF 自身が動く条件は配るコントラクト（contracts/data/toolchain.json）が持つ |
 | `version` | integer | — | `1` | 必須 | 設定の形のバージョン。読み手は知らないバージョンを読まない |
-| `workflow` | object | — | — | 任意 | 工程の有効・無効の設定（stages）と、プランのテンプレートの起動（launch）と、レビューの単位の行数の目安と上限（review_units）と、課題を閉じる条件の要否（close）と、重なってもマージで解くファイルの一覧（merge_files）と、マージで作り直すファイル（regenerate）と、commit の hook に要る道具（commit_tools） |
+| `workflow` | object | — | — | 任意 | 工程の設定。マージで作り直すファイル（regenerate）と、commit の hook に要る道具（commit_tools） |
 
 例: `{"version": 1, "test": {"suites": [{"name": "pytest", "runner": "pytest", "command": "uv run pytest -q"}]}}`
 
@@ -243,7 +241,7 @@ worktree・チーム・公開・[release.schema.json](../../contracts/schemas/nd
 
 ## `.ndf/review.json`（review）
 
-worktree・チーム・公開・[review.schema.json](../../contracts/schemas/ndf-settings/review.schema.json)。読む工程: `ndf loop`（レビューの引数を組むとき）・`工程: コードレビュー`（レビューの観点を足すとき）・`ndf cross-review run`（相手役と修正担当へ重点（基準 3）を渡すとき・修正担当の会話を続けるかを決めるとき。version 1 の focus と fixer_sessions と limits だけを読み、version 2・3 は invalid で止める（#3941・#4013・#2468）。copy_dup は修正担当を起動するときに、取得元を確かめた PR のマージ先のコミットから読む（#5233））
+worktree・チーム・公開・[review.schema.json](../../contracts/schemas/ndf-settings/review.schema.json)。読む工程: `ndf cross-review run`（相手役と修正担当へ重点（基準 3）を渡すとき・修正担当の会話を続けるかを決めるとき。version 1 の focus と fixer_sessions と limits だけを読み、version 2・3 は invalid で止める（#3941・#4013・#2468）。copy_dup は修正担当を起動するときに、取得元を確かめた PR のマージ先のコミットから読む（#5233））
 
 レビューで必ず見る観点の並びと、指摘の基準・見送り・返信を差し替えるプロファイル。ndf cross-review run は、メインディレクトリ（レビュー対象の worktree を作った元の clone）の .ndf/review.json を開き、シンボリックリンクならリンク先を読む。レビュー対象の worktree にある .ndf/review.json は、メインディレクトリの設定がそこを指すリンクである場合を除いて読まない。fixer_sessions が true で、設定ファイルの実体がレビュー対象の worktree の中にある場合、ndf cross-review run は相手役も修正担当も起動せずに invalid で停止する。メインディレクトリの .ndf ディレクトリか review.json がシンボリックリンクなら、limits は読まない（リンク先は問わない）。バージョンごとのキーの必須・許可・禁止の条件は、このスキーマの allOf を参照する。ndf cross-review run が読むキーは、このスキーマの x-ndf-read-by を参照する
 

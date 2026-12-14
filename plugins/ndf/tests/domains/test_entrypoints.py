@@ -48,12 +48,12 @@ def test_cases_are_judged_by_the_entrypoint(case):
     assert accepts(case["entrypoint"], case["call"], case["env"]) is case["valid"]
 
 
-def test_every_entrypoint_has_an_accepted_case_and_new_loop_resume_are_shown():
+def test_every_entrypoint_has_an_accepted_case_and_new_and_resume_are_shown():
     accepted = {r["entrypoint"] for r in facts.rows(CASES, valid=True)}
     hooks = set(facts.ids(EP, kind="hook"))
     assert set(facts.ids(EP)) - hooks <= accepted
     assert accepted & hooks
-    assert {"new", "loop", "resume"} <= set(facts.ids(CASES, valid=True))
+    assert {"new", "resume"} <= set(facts.ids(CASES, valid=True))
 
 
 def test_entrypoints_refer_to_declared_env_files_and_locations():
@@ -79,14 +79,8 @@ def test_env_the_service_sets_is_in_the_workflow_entrypoint():
     assert by_service <= set(facts.value(EP, "skill-workflow", "env"))
     assert facts.value(EP, "skill-workflow", "env") == facts.value(EP, "block-next", "env")
     assert facts.value(EP, "skill-workflow", "args") == facts.value(EP, "block-next", "args")
-    assert facts.value(ENV, "NDF_PROGRESS_DB", "secret") is True
 
 
 def test_locations_given_by_env_name_a_declared_variable():
     for r in facts.rows(LOCATIONS, root="env"):
         assert r["path"] == ".", r["id"]
-
-
-def test_loop_record_is_kept_in_the_main_directory():
-    """開発ループの記録は、どの worktree から再開・監視しても同じメインディレクトリの位置にある。"""
-    assert facts.value(LOCATIONS, facts.value(EP, "file-loop-record", "target"), "root") == "main"

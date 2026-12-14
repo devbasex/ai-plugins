@@ -11,7 +11,6 @@ import pytest
 
 from ndf.adapters import git
 from ndf.contracts import limits as contract_limits
-from ndf.core.route import launch_scripts
 from ndf.domains.crossreview import changes, cli, cli_args
 from ndf.domains.crossreview import settings as cr_settings
 from ndf.domains.crossreview import finish_decide as fin
@@ -129,12 +128,6 @@ def test_issue_5120_settings_through_a_link_fall_back_to_the_defaults(tmp_path: 
         (main / ".ndf" / "review.json").symlink_to(holder / ".ndf" / "review.json")
     cfg = cli._run_config(_args(main, monkeypatch, "--purpose", "design"))
     assert (cfg.max_rounds, cfg.extension_rounds, cfg.settings.limits_ignored) == (DESIGN_DEFAULT, EXTENSION_DEFAULT, True)
-
-
-@pytest.mark.parametrize("name", ["design", "design-pr-review", "impl"])
-def test_issue_5120_6_the_review_launched_by_a_stage_does_not_pass_max_rounds(name: str) -> None:
-    """受け入れ条件 6: 工程が組むレビューの起動は `--max-rounds` を渡さないので、上のとおり設定の値が上限になる。"""
-    assert "--max-rounds" not in launch_scripts.review_command(name, "main")
 
 
 class _Opened(Exception):

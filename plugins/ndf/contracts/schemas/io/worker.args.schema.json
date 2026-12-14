@@ -29,24 +29,6 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
-          "const": "attention",
-          "description": "下位の命令（入れ子は空白でつなぐ）"
-        },
-        "progress": {
-          "type": "string",
-          "x-ndf-positional": true
-        }
-      },
-      "required": [
-        "subcommand",
-        "progress"
-      ]
-    },
-    {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "subcommand": {
           "const": "closing-check",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
@@ -107,59 +89,6 @@
       "required": [
         "subcommand",
         "--state-dir"
-      ]
-    },
-    {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "subcommand": {
-          "const": "plan-edit",
-          "description": "下位の命令（入れ子は空白でつなぐ）"
-        },
-        "plan": {
-          "type": "string",
-          "x-ndf-positional": true
-        },
-        "--new": {
-          "type": "string"
-        },
-        "--reason": {
-          "type": "string"
-        },
-        "--state-dir": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "subcommand",
-        "plan",
-        "--new",
-        "--reason"
-      ]
-    },
-    {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "subcommand": {
-          "const": "plan-edits",
-          "description": "下位の命令（入れ子は空白でつなぐ）"
-        },
-        "plans": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "x-ndf-positional": true
-        },
-        "--state-dir": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "subcommand",
-        "plans"
       ]
     },
     {

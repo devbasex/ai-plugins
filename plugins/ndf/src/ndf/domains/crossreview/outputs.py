@@ -24,9 +24,9 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf.core.plan import files
+from ndf.core import json_files
 
-KIND_KEY = files.RECORD_KIND_KEY
+KIND_KEY = json_files.RECORD_KIND_KEY
 RECORD_KIND = "cross-review-output"
 TEXT_KEY = "written"
 FILE_KEY = "identity"

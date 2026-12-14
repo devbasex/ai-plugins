@@ -35,14 +35,14 @@ NDF のプログラムから AI（主に `claude -p`）を起動し、決まっ�
 | `claude -p` の起動 | `claude.py`・`claude_precheck.py`・`claude_gate.py` | 権限ごとの引数を組み、起動し、回答を読む。期限を超えたらプロセスの組ごと止める |
 | 起動の前置き | `launch_slot.py`・`training*.py`・`cli_floor.py` | 学習に使わない設定か、メモリの空きがあるか、CLI が古すぎないかを確かめる |
 | 判断の呼び出し | `llm.py` | Tool を使わせずに選択肢か JSON のスキーマで回答させる |
-| worker | `core/worker*.py`・`contracts/worker/` | 11 系のプランの作業を `claude -p` の 1 回に渡し、結果ファイルで受け取る |
+| worker | `core/worker*.py`・`contracts/worker/` | 文書の組み直しと読み手役の確かめを `claude -p` の 1 回に渡し、結果ファイルで受け取る |
 | 起動の設定 | `launch_settings.py`・`launch_approval.py`・`launch_candidates.py`・`launch_records.py` | `.ndf/launch.json` の MCP と Tool の追加を、利用者の承認の後にだけ使う |
 | モデルの選択 | `model_*.py`・`claude_choice.py`・`experiment_rows.py` | 起動ごとのモデルと effort を、引数・環境変数・設定・実験の表の順で決める |
 | 外部の CLI | `agents.py`・`cli.py`・`skills/external-ai/` | codex・kiro・agy を起動して見張る（11 系のレビューの相手役） |
 | 記録 | `run_log.py`・`transcript.py`・`claude_usage.py` | 1 回の実行を識別子で追う記録、会話の記録の末尾、アカウントの使用率 |
 | 会話の中の役割 | `agents/*.md` | Claude Code のサブエージェントの定義 |
 
-`ndf run` が使うのは `claude -p` の起動と前置き、起動先のアカウントの確かめだけである（[自動開発](run.md)）。worker・起動の設定・モデルの選択・外部の CLI は、11 系の工程とレビューのためにあり、置き換えたら消す。
+`ndf run` が使うのは `claude -p` の起動と前置き、起動先のアカウントの確かめだけである（[自動開発](run.md)）。worker・起動の設定・モデルの選択・外部の CLI は、会話の中の Skill とレビューのためにあり、置き換えたら消す。
 
 ## 権限
 
@@ -91,7 +91,9 @@ flowchart TD
 
 ## worker
 
-11 系のプランの各作業は、`ndf worker run` が `contracts/worker/prompt.md` に作業の名前（`kinds.json`）・入力・手順・読む Skill を差し込み、`full` の権限で起動する。worker は作業の結果を決まった保存先の結果ファイルに書き、`ndf worker run` はその `status`（`ok`・`gate`・`stopped`）だけで成否を決める。worker の応答の文から成否を読まないのは、文の書き方で結果が変わらないようにするためである。
+文書の組み直しと読み手役の確かめは、`ndf worker run` が `contracts/worker/` の手順（`document-rebuild.md`・`document-rebuild-gate.md`）に入力を差し込み、`full` の権限で起動する。worker は作業の結果を決まった保存先の結果ファイルに書き、`ndf worker run` はその `status`（`ok`・`gate`・`stopped`）だけで成否を決める。worker の応答の文から成否を読まないのは、文の書き方で結果が変わらないようにするためである。
+
+worker へ渡す規則には、`ndf check` の重複の指摘を名前の付け替えで通さない指示を足す。指示の文は `contracts/worker/copy-dup.md` の 1 か所だけが持ち、起動のたびに読む。サブエージェントの定義でなく規約（`contracts/`）に置くのは、会話の役割の定義を変えても worker の指示が変わらないようにするためである。
 
 ## 起動の設定
 
@@ -99,7 +101,7 @@ flowchart TD
 
 ## サブエージェント
 
-`agents/` は、会話の中の Claude Code が起動するサブエージェントの定義である。11 系の 3 層（conductor → supervisor → worker）の `supervisor`・`supervisor-waits`・`worker` と、調査・デバッグ・レビューなどの専門の役割を持つ。
+`agents/` は、会話の中の Claude Code が起動するサブエージェントの定義である。調査・デバッグ・レビューなどの専門の役割を持つ。
 
 ## 異常系
 

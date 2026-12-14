@@ -534,7 +534,7 @@ def test_no_reserve_detail_names_the_value_to_set_and_how_to_continue() -> None:
     text = rd.no_reserve_detail(_plan(rounds), "")
     assert "延長ラウンド 2" in text and "元の clone" in text and "`.ndf` の `review.json`" in text
     assert "`limits.extension_rounds` を 3 以上" in text
-    assert "`routes.retry`" in text and "`ndf progress next <machine_id>`" in text and "ndf cross-review run" in text
+    assert "ndf cross-review run" in text
     assert "`limits.extension_rounds` を 1 以上" in rd.no_reserve_detail(_plan(rounds, rejections=2), "")
     assert "シンボリックリンク" not in text
 

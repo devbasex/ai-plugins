@@ -5,11 +5,11 @@ from ndf.checks import structure
 
 def test_lower_layer_reading_upper_layer_fails(plugin, rules):
     plugin.write("src/ndf/core/__init__.py", "")
-    plugin.write("src/ndf/core/loop.py", "from ndf.progress import model\n")
-    plugin.write("src/ndf/progress/__init__.py", "")
-    plugin.write("src/ndf/progress/model.py", "from ndf.core import loop\n")
+    plugin.write("src/ndf/core/low.py", "from ndf.domains import model\n")
+    plugin.write("src/ndf/domains/__init__.py", "")
+    plugin.write("src/ndf/domains/model.py", "from ndf.core import low\n")
     found = structure.check(plugin.scope(), rules)
-    assert [(f.rule, f.path.rsplit("/", 1)[-1]) for f in found] == [("layer", "loop.py")]
+    assert [(f.rule, f.path.rsplit("/", 1)[-1]) for f in found] == [("layer", "low.py")]
 
 
 def test_durable_import_only_in_durable_module(plugin, rules):
@@ -59,12 +59,12 @@ def test_relative_imports_are_resolved(plugin):
 
 def test_from_import_of_a_module_gets_the_rules(plugin, rules):
     plugin.write("src/ndf/core/__init__.py", "")
-    plugin.write("src/ndf/core/loop.py", "from ndf import progress\n")
+    plugin.write("src/ndf/core/low.py", "from ndf import domains\n")
     plugin.write("src/ndf/core/plan_decide.py", "from ndf.core import durable\n")
     plugin.write("src/ndf/core/step_decide.py", "from ndf import adapters\n")
     found = structure.check(plugin.scope(), rules)
     assert sorted((f.rule, f.path.rsplit("/", 1)[-1]) for f in found) == [
         ("decide-pure", "plan_decide.py"),
         ("decide-pure", "step_decide.py"),
-        ("layer", "loop.py"),
+        ("layer", "low.py"),
     ]

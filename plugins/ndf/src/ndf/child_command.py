@@ -6,7 +6,7 @@
 パッケージを先に `sys.modules` へ入れない）。環境変数は消さないので、子の下のステップは呼び出し元の値をそのまま受ける。
 子の標準出力・標準エラーは UTF-8 に決め（`CHILD_ENCODING`）、読む側も `child_encoding` で UTF-8 と分かる。ロケールの
 文字コードは呼び出し元のまま（`-I` が無視する `PYTHONUTF8` は `-X utf8=` で写す）なので、子の下のステップの出力は従来どおり
-ロケールで読む。`os.execv` で自分を置き換えるとき（`ndf answer work`）は、呼び出し元が置き換える前の文字コードで読むので、
+ロケールで読む。`os.execv` で自分を置き換えるときは、呼び出し元が置き換える前の文字コードで読むので、
 今の標準出力・標準エラーの文字コードを写す（`ndf_command` の `keep_streams`）。
 このモジュールはエントリポイント（`ndf.cli`）を読まず、標準ライブラリだけを使うので、どの層からも読める。
 """
@@ -16,7 +16,6 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
-from typing import Any, Optional
 
 # このプラグインの Python のパッケージの名前（`python -m` で打つ名前）
 PACKAGE = __package__.partition(".")[0]
@@ -55,7 +54,7 @@ def ndf_command(*args: str, keep_streams: bool = False) -> list[str]:
     `-I` は `PYTHONUTF8`・`PYTHONIOENCODING` も無視するので、子の標準出力・標準エラーは起動の 1 行で決める。既定は
     `CHILD_ENCODING`（ロケールや呼び出し元の指定で親子の文字コードが食い違わない。読む側は `child_encoding` で選ぶ）。
     `keep_streams` は今の標準出力・標準エラーの文字コードと誤りの扱いを写す（`os.execv` で自分を置き換えるとき。呼び出し元は
-    置き換える前のプロセスの文字コードで読むため。`ndf answer work`）。ロケールの文字コードは変えず、`PYTHONUTF8` は
+    置き換える前のプロセスの文字コードで読むため）。ロケールの文字コードは変えず、`PYTHONUTF8` は
     `-X utf8=` で写す（子の下のステップの出力は、従来どおり呼び出し元のロケールで読む。#4029）。"""
     mode = os.environ.get(_UTF8_MODE_ENV)
     utf8 = ["-X", f"utf8={mode}"] if mode in _UTF8_MODES else []
@@ -70,16 +69,3 @@ def _current_streams() -> tuple[tuple[str, str], tuple[str, str]]:
         encoding, errors = getattr(stream, "encoding", None), getattr(stream, "errors", None)
         pairs.append((encoding, errors or fallback[1]) if encoding else fallback)
     return pairs[0], pairs[1]
-
-
-def child_encoding(argv: list[str]) -> Optional[str]:
-    """`argv` の出力を読む文字コード。`ndf_command` の子なら `CHILD_ENCODING`、ほかのコマンドは None（ロケールで読む）。"""
-    head = ndf_command()
-    return CHILD_ENCODING if argv[: len(head)] == head else None
-
-
-def child_decoding(argv: list[str]) -> dict[str, Any]:
-    """`argv` の出力を読む `subprocess.run` の引数。`ndf_command` の子は `CHILD_ENCODING` で厳密に読み（読めなければ
-    `UnicodeDecodeError`）、ほかのコマンドはロケールで読む（`text=True`）。"""
-    encoding = child_encoding(argv)
-    return {"text": True} if encoding is None else {"encoding": encoding}

@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -28,19 +27,20 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from ndf import cli, contracts, identity
-from ndf.contracts import causes, result
-from ndf.core import release_config, route, start_point
-from ndf.core.plan import files
+from ndf.contracts import causes, limits, result
+from ndf.core import json_files, release_config, start_point
 from ndf.adapters import github
+from ndf.adapters.git import Git
 from ndf.domains.docrebuild import drive, gate, select_decide
 from ndf.domains.records import reading
 from ndf.domains.records.pull_view import PullView
 from ndf.domains.release import forms_decide
-from ndf.progress import invoke
+from ndf.testing import declared
 
 TOOL = cli.tool_of(__name__)
 RESULT_SCHEMA = drive.RESULT_SCHEMA
 ENTRY = result.ENTRY
+PROJECT_FILE = f"{identity.FIXED_WORDS['ndf_settings_dir']}/{declared.PROJECT_FILE}"
 
 
 @contracts.cached_reader
@@ -62,7 +62,7 @@ def _parser() -> argparse.ArgumentParser:
     r.add_argument("--out", required=True, help="結果 JSON を書くファイル")
     g = sub.add_parser("gate", help="承認ゲートの前に、質問・承認資料・変わった文書を読み手役に読ませて記録する")
     g.add_argument("--gate", required=True, choices=(gate.DESIGN, gate.RELEASE), help="承認ゲートの種類")
-    g.add_argument("--pr", type=int, help="承認する PR の番号（省けば、設計は作業場所のブランチの PR、リリースは工程の入力の pr）")
+    g.add_argument("--pr", type=int, help="承認する PR の番号（設計で省けば、作業場所のブランチの PR）")
     g.add_argument("--material", help="リリースの承認資料のファイル（ndf release-steps materials の出力。--gate release だけ）")
     g.add_argument(
         "--reviewed",
@@ -103,11 +103,9 @@ def _gate_args(a: argparse.Namespace) -> gate.GateArgs:
     cwd = Path.cwd()
     if a.material is not None and a.gate != gate.RELEASE:
         raise gate.Precondition("--material は --gate release だけで受ける")
-    raw = invoke.stage_inputs(os.environ)
-    inputs = raw if raw is not None else {}
     return gate.GateArgs(
         a.gate, a.pr, (cwd / a.material).resolve() if a.material else None, a.reviewed, a.no_doc_fix,
-        (cwd / a.state_dir).resolve(), cwd, inputs,
+        (cwd / a.state_dir).resolve(), cwd,
     )  # fmt: skip
 
 
@@ -116,17 +114,18 @@ def _github_of(repo: str) -> github.GitHub:
 
 
 def _ci_watch(number: int, cwd: Path) -> dict[str, Any]:
-    """`ndf ci watch` を、設計のプランの CI のステップと同じ設定の値（必須のチェック・待ちの秒の既定）で打つ。"""
-    project = invoke._project(cwd)
+    """`ndf ci watch` を、設定の必須のチェック（`ci.required_checks`）で打つ。"""
+    project = json_files.read_json(Git(cwd).toplevel() / PROJECT_FILE)
+    ci = project.get("ci") if project is not None else None
+    required = ci.get("required_checks") if isinstance(ci, dict) else None
     argv = [
         str(identity.entrypoint(identity.load().root)),
         "ci",
         "watch",
         "--pr",
         str(number),
-        f"--budget={route.params()['ci_budget'].default}",
+        f"--budget={int(limits.seconds('ci.budget'))}",
     ]
-    required = invoke._project_value("required", project)
     argv += [f"--required={r}" for r in (required if isinstance(required, list) else [])]
     done = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, encoding="utf-8", check=False)
     got = result.last_line(done.stdout)
@@ -166,7 +165,7 @@ def main(argv: list[str]) -> int:
         got = result.stopped(TOOL, "unknown", f"想定外の例外: {type(exc).__name__}: {exc}")
     out, code = adopt(got)
     try:
-        files.write_json(Path(a.out), out)
+        json_files.write_json(Path(a.out), out)
     except OSError as exc:
         return result.emit(result.stopped(TOOL, "precondition", f"結果を {a.out} へ書けない: {exc.strerror or exc}"))
     return result.emit(out, code)

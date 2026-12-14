@@ -304,24 +304,6 @@ def test_4795_a_copy_written_by_another_account_is_not_counted(monkeypatch) -> N
     assert hub.merged == []
 
 
-def test_4795_a_design_gate_answer_by_human_lets_ndf_ci_merge_merge(monkeypatch, tmp_path) -> None:
-    """決定 4 の 1 つ目の場合: 工程の承認ゲート（設計 PR）の `--by human` の回答が書く証跡を、起票の設定でも `ndf ci merge` が数える。
-
-    今のコードで通る。設計 PR が止まった原因は工程の承認ゲートの書き込みの規則ではなく、会話だけで回答して工程の承認ゲートを
-    通らなかった場合（決定 4 の 2 つ目の場合）にある、という Task 13 の前提の確かめである。"""
-    from ndf.core import merge_approval
-    from ndf.progress import gate
-    from ndf.progress.gate import answering
-
-    hub = _issue_4795_hub(monkeypatch)
-    seen = gate.Target(merge_hub.HEAD, None, merge_hub.REPO, 7, "main", True)
-    q = gate.Question("q1", "m1", "design", "gate", "design", ("approved", "changes"), pr=7, target=seen)
-    a = gate.Answer(q.id, "approved", "設計を承認", "human", "k-design", seen=seen)
-    answering._post_trail(q, a, seen, merge_approval.USER_BY, gate.github_post(tmp_path, hub=lambda: hub))  # type: ignore[arg-type,return-value]
-    assert ci_cli.main(APPROVED) == 0
-    assert hub.merged == [7]
-
-
 # --- #4795 の Task 7: 提示に結び付いたマージの照らし合わせと、マージの進め方（条件 5・7） ---------------------------------
 
 # merge queue のある本番ブランチの規則の一覧

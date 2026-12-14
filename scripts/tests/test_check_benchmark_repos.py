@@ -30,7 +30,7 @@ def test_removed_skill_and_command_name_the_file_and_line(tmp_path: Path) -> Non
         tmp_path,
         {
             "AGENTS.md": "# 開発\n\n`/ndf:development-workflow` で進める。\n`/ndf:removed-skill` と `ndf gone-command` も使う。\n`ndf run 12`\n",
-            ".claude/skills/x/SKILL.md": "plugins/ndf/skills/removed-skill/SKILL.md を読む。ndf:worker に渡す\n",
+            ".claude/skills/x/SKILL.md": "plugins/ndf/skills/removed-skill/SKILL.md を読む。ndf:researcher に渡す\n",
         },
     )
     assert chk.check(top, KNOWN) == [

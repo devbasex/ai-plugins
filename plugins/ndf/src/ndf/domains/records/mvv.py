@@ -24,15 +24,14 @@ from ndf.adapters import git as git_mod
 from ndf.adapters import markdown, publish, run_log
 from ndf.adapters.github import GitHub, GitHubError, Pull
 from ndf.adapters.github_pulls import previous_name
-from ndf.contracts import internal, worker_paths
+from ndf.contracts import facts, internal, worker_paths
 from ndf.core import places
 from ndf.core.converge import oscillation
 from ndf.domains.records import files, jsonl
 from ndf.domains.records import mvv_decide as md
 from ndf.domains.records import mvv_material_decide as mm
 from ndf.domains.records.mvv_decide import MvvError
-from ndf.progress.gate import records
-from ndf.progress.gate.checks import Changed, MvvFacts
+from ndf.domains.records.mvv_checks import Changed, MvvFacts
 
 # LLM の判定の関数: MVV 判定の入力を受け、判定の語と費用・秒の実測値を返す
 Judge = Callable[[Mapping[str, str]], tuple[str, Mapping[str, Any]]]
@@ -40,7 +39,7 @@ Judge = Callable[[Mapping[str, str]], tuple[str, Mapping[str, Any]]]
 
 # 共通原則の本文（コントラクトの保存先からの相対）
 PRINCIPLES = "data/ndf-common-principles.md"
-# 本文と共通原則のスナップショットのディレクトリ（`records.mvv_state_dir()` の下）
+# 本文と共通原則のスナップショットのディレクトリ（`state_dir()` の下）
 SNAPSHOT_DIR = "snapshots"
 # ファイル名に入れる sha256 の先頭の文字数
 _NAME_SHA = 12
@@ -77,9 +76,16 @@ class Snapshot(NamedTuple):
         return md.identity_of(self.state, self.version, self.sha256, self.principles_sha256)
 
 
+def state_dir() -> Path:
+    """MVV の記録とスナップショットの保存先（表 locations の mvv-state。環境変数があればその位置、無ければ状態の保存先）。"""
+    var = facts.value("locations", "mvv-state", "env")
+    # 環境変数があれば identity を読まない。状態の保存先を解けなければ IdentityError のまま
+    return Path(os.environ[var]) if os.environ.get(var) else identity.load().state_dir / places.relpath("mvv-state")
+
+
 def record_path(file_id: str) -> Path:
     """記録のファイル（表 ndf-files の mvv-validation・mvv-signals）。"""
-    return records.mvv_record_path(file_id)
+    return state_dir() / facts.value("ndf-files", file_id, "path")
 
 
 @cache
@@ -182,7 +188,7 @@ def _snapshot_dir(outside: Optional[Path]) -> Path:
     担当はこのパスを後で開くので、確かめた後に中身を差し替えられる場所（`outside` の中・ほかの利用者が根までのどこかの
     項目を差し替えられる場所）なら `MvvError`。
     """
-    where = Path(os.path.realpath(records.mvv_state_dir() / SNAPSHOT_DIR))
+    where = Path(os.path.realpath(state_dir() / SNAPSHOT_DIR))
     if outside is not None and where.is_relative_to(os.path.realpath(outside)):
         raise MvvError(f"MVV のスナップショットの保存先 {where} がレビューする worktree {outside} の中にある。worktree の外にする")
     try:

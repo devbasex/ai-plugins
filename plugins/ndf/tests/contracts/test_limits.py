@@ -10,7 +10,6 @@ def test_policy_and_values_from_plugin_ndf_settings():
     p = limits.policy("cause.infra-wait")
     assert (p.attempts, p.interval, p.factor, p.max_interval) == (3, 600, 2, 3600)
     assert limits.value("handoff.lines", "count") == 300
-    assert limits.seconds("loop.lease") == 21600
     assert p.read_by == ("ndf.contracts.causes",)
 
 

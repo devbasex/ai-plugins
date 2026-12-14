@@ -5,9 +5,6 @@ from __future__ import annotations
 
 from ndf.checks import spec_render
 from ndf.core import mdtable
-from ndf.core.plan import inputs_decide as inputs
-from ndf.core.plan import units_files
-from ndf.domains.loop import acceptance_decide
 from ndf.domains.records import glossary_decide as gd
 
 
@@ -37,29 +34,6 @@ def test_glossary_context_without_terms_keeps_the_header() -> None:
     g = {"contexts": [{"id": "empty", "name": "空"}], "terms": []}
     got = gd.render_files(g, gd.Layout("glossary.json", "docs/words.md", "docs/words", 50))["docs/words/empty.md"]
     assert got.endswith("| 語 | 識別子 | 意味 | 廃止した語 | 廃止した識別子 | SSOT |\n| --- | --- | --- | --- | --- | --- |\n")
-
-
-def test_acceptance_table_uses_left_rules_and_reads_back() -> None:
-    rows = (inputs.TableRow("マージ前", "a|b\nc", "h1", 1), inputs.TableRow("リリース後", "", "h22", 12))
-    table = inputs.RunTable("r1", "docs/req.md", rows)
-    got = acceptance_decide.table_text(table)
-    assert got.splitlines()[2:] == [
-        "| " + " | ".join(inputs.RUN_HEAD) + " |",
-        "| " + " | ".join(":---" for _ in inputs.RUN_HEAD) + " |",
-        "| 1 | マージ前 | a\\|b<br>c | h1 |",
-        "| 12 | リリース後 | — | h22 |",
-    ]
-    back = inputs.read_tables(f"{inputs.CHECKS_HEADING}\n\n{got}\n")[("r1", "docs/req.md")]
-    assert back.rows == rows
-
-
-def test_units_table_escapes_every_cell() -> None:
-    assert units_files._markdown_table(["a", "b|c"], [["x", "1\n2"], ["長い値", ""]]) == [
-        "| a | b\\|c |",
-        "| --- | --- |",
-        "| x | 1<br>2 |",
-        "| 長い値 |  |",
-    ]
 
 
 def test_mdtable_writes_rows_without_padding() -> None:

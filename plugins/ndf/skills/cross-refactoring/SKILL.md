@@ -21,9 +21,7 @@ allowed-tools:
 `refactoring` Skill は「テストで守りながら 1 手ずつ直す」手順を持つが、
 **何を直すかの発見**と**直した結果の検証**を持たない。この Skill がその 2 つを補う。
 
-**工程表では `standard` と `legacy-refactor` のリファクタリングがこの Skill を指す。**
-前提を満たせないときの退避先は `development-workflow` の
-`references/workflow-modes.md`「リファクタリングの退避先」にある。
+**人が呼ぶときだけ使う。** `ndf run` はこの Skill を起動しない。前提を満たせないときは、`refactoring` Skill だけで直す。
 
 - [docs/01-state-and-propose.md](docs/01-state-and-propose.md) — 作業場所・状態ファイル・再開・課題が触る関数・提案
 - [docs/02-plan-and-implement.md](docs/02-plan-and-implement.md) — リファクタリング計画と予算・項目ごとのテスト追加・実装・検証と修正
@@ -115,22 +113,8 @@ ndf refactor run --pr 130 --branch feat/x --base <ベースブランチ> --scope
 - 対象の Pull Request が開いている（未作成なら `/ndf:pr` で先に作る。Draft かどうかは問わない）
 - 対象のリポジトリ（またはその worktree）の中で会話を始めている。単独起動のコマンドは**すべてそこで打ち**、Skill の
   ディレクトリへ移らない。対象のリポジトリは打った場所が属する git のworktreeの根で決まり、git のworktreeでない
-  場所では `ndf progress docs-only` も `ndf refactor run` も止まる
-- プロダクションコードの差分がある。起動の前に `ndf progress docs-only` を打ち、飛ばしてよいかを見る（読み方は下の表）
-
-差分の確かめは、対象のリポジトリの中で次の 1 行を打ち、結果 JSON の `status` と `cause.kind` を見る。
-
-```bash
-ndf progress docs-only --base <マージ先のブランチ>
-```
-
-| 結果 | 意味 | cross-refactoring を |
-| --- | --- | --- |
-| `ok` | 差分が文書だけでない（プロダクションコードの差分がある） | 起動する |
-| `stopped`・`not_applicable` | 差分が文書だけ（飛ばしてよい） | 起動しない |
-| `stopped`・`precondition` / `invalid` | 差分を読めない・`--base` の誤り（判定していない） | 飛ばしてよいとは読まない。対象のリポジトリの中で、起点を直して打ち直す |
-| `stopped`・`deps_missing` | 依存が欠けた（判定していない） | 起動するかを決めない。理由を見て依存を入れ、打ち直す |
-
+  場所では `ndf refactor run` が止まる
+- プロダクションコードの差分がある。起動の前に `git diff --name-only origin/<マージ先のブランチ>...HEAD` を見て、文書のファイルだけなら起動しない
 
 ## 全体フロー
 
@@ -192,8 +176,7 @@ ndf refactor run --pr <PR> --branch <head ブランチ> --base <マージ先の�
 | `--max-fix` | 項目ごとの修正と、最終ゲート修正の回数の上限（既定 2） |
 | `--budget-minutes` / `--safety-net-minutes` | 実装の予算と安全網の上限（「引数」と同じ） |
 
-待ち方の規約は [waiting.md](../development-workflow/references/waiting.md)、待ちから戻った後に同じ応答で次の手順へ
-進む規則は [agent-layers.md](../development-workflow/references/agent-layers.md) の supervisor の規則にある。
+待ち方の規約は [waiting.md](../development-workflow/references/waiting.md) にある。待ちから戻ったら、同じ応答で次の手順へ進む。
 結果の形と終了コードは [exit-codes.md](../../docs/contracts/exit-codes.md) と結果のコントラクト
 （[result.schema.json](../../contracts/schemas/result.schema.json)）にある。
 

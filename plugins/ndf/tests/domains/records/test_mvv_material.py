@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 from ndf.domains.records import mvv
 from ndf.domains.records import mvv_material_decide as mm
-from ndf.progress.gate.checks import Changed, MvvFacts, check_claimed_sections
+from ndf.domains.records.mvv_checks import Changed, MvvFacts, check_claimed_sections
 
 BASE = MvvFacts(status="approved", current="h", approved="h", referenced="h", mode="mvv", boundary_paths=(".ndf/",))
 

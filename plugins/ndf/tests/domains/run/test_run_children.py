@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 from ndf import process_group
 from ndf.adapters import claude
-from ndf.core.plan.files import write_json
+from ndf.core.json_files import write_json
 from ndf.domains.run import advance, children, flow
 from ndf.domains.run.outside import Outside
 

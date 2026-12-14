@@ -129,11 +129,11 @@ PR を**読むだけの相手役（既定は codex と kiro）**にレビュー�
 | `--state-dir DIR` | 状態ファイル・相手役の出力・要約を置く保存先を指定する。ふだんは省く。渡すなら、レビューする worktree の外に置き（中なら `precondition`）、再開と掛け直しでも同じ値を渡す | メインディレクトリの `.ndf/cross-review/<所有者>/<リポジトリ>/pr-<元の番号>/` |
 | `--base BRANCH` | 差分の起点（`--base...HEAD`） | 必須 |
 | `--worktree DIR` / `--branch NAME` | レビューする worktree と head ブランチ | 打った場所とその現在のブランチ |
-| `--purpose P` | PR の目的。設計のプランのテンプレートの purpose（`ndf loop review-args --purpose design` が組む値）なら、変わったセクションを必ず詳細レビューへ通す | `cross-review` |
+| `--purpose P` | PR の目的。`design`（設計の PR）なら、変わったセクションを必ず詳細レビューへ通す | `cross-review` |
 | `--reviewer RUNTIME` | 相手役（繰り返して複数。同じ名前の重なりは 1 者に数え、1 者だけなら席を埋めない） | 既定の席（codex・kiro。`allowed` で足りなければ claude で埋める） |
 | `--max-rounds N` | PR を通した通常ラウンドの上限。設定の `design_rounds`・`code_rounds` より優先する | 設定の値。設定が無ければ、設計の PR（`--purpose design`）は `5`、ほかは `10` |
 | `--gate-rejections N` | その PR の承認ゲートの変更要求の回数。実際に使う区分が既定の区分の場合だけ予備延長枠に足す（「ラウンドと終わり方」の表の延長ラウンドの行）。渡した値と記録の大きいほうを使うので、後で省いても減らない | `0` |
-| `--round-pool NAME` | ラウンドを数える区分の名前（半角英数字・`.`・`-`・`_` の 1〜64 文字）。通常ラウンドと延長ラウンドをこの区分だけで数える。`ndf progress` が既定のコマンドでレビューを起動するときは、工程の進行が渡す。`workflow.launch.review` で指定したコマンドには足さない | 省くと、区分名が記録されていないラウンドだけを数える。判定待ちのラウンドは、記録されている区分で再開する |
+| `--round-pool NAME` | ラウンドを数える区分の名前（半角英数字・`.`・`-`・`_` の 1〜64 文字）。通常ラウンドと延長ラウンドをこの区分だけで数える。 | 省くと、区分名が記録されていないラウンドだけを数える。判定待ちのラウンドは、記録されている区分で再開する |
 | `--findings FILE` | 組み直しが残した足すべき内容（組み直しの結果 JSON のファイル。`items` に文字列か `{"id", "text"}`）。指摘と同じく直したか見送ったかで終わらせる | なし |
 
 例:
@@ -179,8 +179,7 @@ ndf cross-review run --pr <PR> --base <マージ先のブランチ> [--worktree 
   [--reviewer <R>]... [--max-rounds N] [--gate-rejections N] [--findings <F>] [--state-dir <D>]
 ```
 
-待ち方の規約は [waiting.md](../development-workflow/references/waiting.md)、待ちから戻った後に同じ応答で次の手順へ
-進む規則は [agent-layers.md](../development-workflow/references/agent-layers.md) の supervisor の規則にある。
+待ち方の規約は [waiting.md](../development-workflow/references/waiting.md) にある。待ちから戻ったら、同じ応答で次の手順へ進む。
 結果の形と終了コードは [exit-codes.md](../../docs/contracts/exit-codes.md) と結果のコントラクト
 （[result.schema.json](../../contracts/schemas/result.schema.json)）にある。
 
@@ -188,7 +187,7 @@ ndf cross-review run --pr <PR> --base <マージ先のブランチ> [--worktree 
 | --- | --- | --- |
 | `ok` | 終わり方に欠けが無い（収束・責了、または上限・振動・誤りで終わったが欠け 0 件。理由は `decisions`） | `items`・`metrics`・`decisions`・`outputs` を「作業完了報告」へ写す |
 | `stopped`・`incomplete` | 未解決の指摘・扱わなかった足すべき内容・理由の無い見送りが残る（`gaps`） | `gaps` を報告する。続けるなら同じコマンドを打ち直す（延長ラウンドが 1 つ回る） |
-| `stopped`・`incomplete`（`gaps` に `no_extension_round`） | 延長ラウンドが要るのに予備延長枠が残らない。相手役も修正担当も起動していない | 打ち直さない。未解決が 0 件・`critical` が無く CI が通るなら、読まれていない差分（最後の修正と後のコミット）を呼び出した AI が読み、責了として次へ進む（レーンでは `ndf lanes decided` で記録し、利用者へ問わない）。未解決か `critical` が残れば人へ戻す。既定の区分で承認ゲートの変更要求の後なら `--gate-rejections` を渡して打ち直す。名前付きの区分には足せない。上限を上げて続けるには、元の clone の `.ndf/review.json` の `limits.extension_rounds` を、欠けの名前 `extension_rounds>=<要る値>` の値以上にする。`unreviewed_fix`（名前 `last_round`）の欠けは、最後のラウンドの修正を相手役がまだ読んでいないことを示す |
+| `stopped`・`incomplete`（`gaps` に `no_extension_round`） | 延長ラウンドが要るのに予備延長枠が残らない。相手役も修正担当も起動していない | 打ち直さない。未解決が 0 件・`critical` が無く CI が通るなら、読まれていない差分（最後の修正と後のコミット）を呼び出した AI が読み、責了として次へ進む（利用者へ問わない）。未解決か `critical` が残れば人へ戻す。既定の区分で承認ゲートの変更要求の後なら `--gate-rejections` を渡して打ち直す。名前付きの区分には足せない。上限を上げて続けるには、元の clone の `.ndf/review.json` の `limits.extension_rounds` を、欠けの名前 `extension_rounds>=<要る値>` の値以上にする。`unreviewed_fix`（名前 `last_round`）の欠けは、最後のラウンドの修正を相手役がまだ読んでいないことを示す |
 | `stopped`・`test_failed` | 修正担当に直させても関連するテストが失敗する（コマンドは `items` の `kind: test`） | 直すものを人へ戻す。直してコミットし、head ブランチへ push してから、同じコマンドを打ち直す（`run` は人が足したコミットを送らないことがある） |
 | `stopped`・`wait_timeout` / `infra_wait` | テストのスロットの空きを待ちきれない・メモリの見張りがテストを止めた | 同じ HEAD で打ち直すと、そのラウンドテストから続く |
 | `stopped`・`deps_missing` | テストのコマンドを起動できない（実行ファイルが無い・終了コード 126 か 127） | 依存を用意して打ち直す。手元で実行できないリポジトリは、マージ先の設定から `scope_command` を外す |

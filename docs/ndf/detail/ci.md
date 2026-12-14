@@ -32,11 +32,11 @@ covers:
 | 何で確かめるか | `testing/means.py`・`testing/declared.py`・`testing/scoped.py`・`testing/related.py` | 設定の `test.suites` と必須のチェックから、手元で流すもの・CI に任せるものを決める。触ったファイルのテストだけを流すコマンドを組む |
 | CI を読む | `adapters/ci.py`・`testing/ci_logs.py`・`testing/junit.py` | PR の HEAD のチェックを読み、落ちたものを種類に分ける。落ちたテストをジョブのログと JUnit の XML から読む |
 | マージ | `ci_cli.py`・`ci_plan.py`・`ci_plain_settle.py`・`core/merge_method.py` | `ndf ci watch`・`ndf ci merge`。マージの方式を GitHub の規則と照らして送る |
-| 承認に結び付いたマージ | `ci_queue*.py`・`ci_presented.py`・`core/merge_approval.py` | 11 系の承認の証跡を確かめてから merge queue へ入れ、待つ間に承認か設定が有効でなくなれば外す |
+| 承認に結び付いたマージ | `ci_queue*.py`・`ci_presented.py`・`core/merge_approval.py` | 承認の証跡を確かめてから merge queue へ入れ、待つ間に承認か設定が有効でなくなれば外す |
 | 同時に動かす数 | `slot_pool.py`・`testing/slots.py`・`testing/machine.py`・`testing/weight.py`・`testing/limits.py`・`testing/command.py`・`testing/records.py` | 重い処理（テストと AI の起動）をスロットに収める。`ndf test-slot` |
 | テストの部品 | `testing/isolation.py`・`testing/waits.py`・`testing/behavior.py`・`testing/testenv.py` | NDF 自身のテストが本物の状態の保存先へ書かないこと、時間を待たないことを確かめる部品 |
 
-`ndf run` が使うのは、上の「何で確かめるか」「CI を読む」と、GitHub の読み書きの部品だけである。承認に結び付いたマージは 11 系の工程のためにあり、置き換えたら消す。
+`ndf run` が使うのは、上の「何で確かめるか」「CI を読む」と、GitHub の読み書きの部品だけである。承認に結び付いたマージは、会話の中で `ndf ci merge` を打つ Skill のためにあり、置き換えたら消す。
 
 ## 何で確かめるか
 

@@ -2,7 +2,7 @@
 
 **サブエージェントへ Skill の本文を丸ごと読ませず、要る手順だけを抜粋で渡す**（#828）。抜粋は
 本文から、呼ぶ側が要る部分だけを取り出したものである。**SSOT は本文であり、抜粋に本文に無い
-規則を置かない。** 見本は [progress-tracking/references/excerpt.md](progress-tracking/references/excerpt.md) である。
+規則を置かない。** 見本は [plan-to-spec/references/excerpt.md](plan-to-spec/references/excerpt.md) である。
 Skill 全体の執筆規約は [AUTHORING.md](AUTHORING.md) にある。
 
 ## 形と置く場所
@@ -27,7 +27,7 @@ python3 -c 'import sys; print(len(open(sys.argv[1], encoding="utf-8").read()))' 
 
 | 入れる | 入れない |
 | --- | --- |
-| worker（または supervisor）がその作業で打つコマンド | 上の層の責務（進捗記録・push・投稿・起票・承認ゲートの判断） |
+| worker がその作業で打つコマンド | 上の層の責務（進捗記録・push・投稿・起票・承認ゲートの判断） |
 | 結果の読み方（出力・終了コード・結果ファイルの形） | 対話の確認（利用者へ問う手順）。worker では「行わない」側に読み替えて書く |
 | その作業の中で下す判断の基準 | 値を解決するコード（`$SCRIPTS` / `$SKILL_DIR` / ベースブランチ / 起票先）。上の層が解いた値を起動指示の「入力」で渡す |
 | | 例・図・チェックリスト・理由の説明（本文を読めば分かる） |
@@ -40,4 +40,4 @@ python3 -c 'import sys; print(len(open(sys.argv[1], encoding="utf-8").read()))' 
 1. 「入れない」に当たるものを外す
 2. それでも超えるなら、超えさせた手順（長いコマンドの列・分岐の多い判断）をスクリプトへ出す。
    これは本文を縮める課題（#845 の子）の仕事であり、その課題の受け入れ条件へ足す
-3. スクリプトへ出るまでは抜粋を置かず、supervisor が要る段落を起動指示の「手順」へコピーする
+3. スクリプトへ出るまでは抜粋を置かず、呼ぶ側が要る段落を起動指示の「手順」へコピーする

@@ -40,13 +40,6 @@ def _ok(argv: list[str], capsys, last_result) -> None:
     assert (report["tool"], report["status"]) == (argv[0], "ok")
 
 
-def test_plan_check_ok_output(tmp_path, capsys, last_result):
-    """`ndf plan` のほかのテストは子プロセスで打つため、同じプロセスで ok を出す（プランの形を確かめるだけ）。"""
-    plan = tmp_path / "p.json"
-    plan.write_text(json.dumps({"name": "p", "repo": str(tmp_path), "steps": [{"id": "a", "run": ["true"]}]}), encoding="utf-8")
-    _ok(["plan", "check", str(plan)], capsys, last_result)
-
-
 def test_release_steps_config_snapshot_ok_output(tmp_path, monkeypatch, capsys, last_result):
     """利用者の設定のスナップショットを一時の保存先から取り、一時のファイルへ書く（利用者の設定を読まない）。"""
     monkeypatch.setenv(verify.CLAUDE_DIR_ENV, str(tmp_path / "claude"))

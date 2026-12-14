@@ -172,7 +172,7 @@
       "suggests": [],
       "deny_key": "none",
       "limits": ["hook.counter-lock"],
-      "params": {"wait_commands": ["ndf lanes wait", "ndf plan wait", "ndf ci watch"]},
+      "params": {"wait_commands": ["ndf queue --wait", "ndf ci watch"]},
       "fail_closed": true
     },
     {

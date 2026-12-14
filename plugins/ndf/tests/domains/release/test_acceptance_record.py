@@ -300,7 +300,7 @@ def test_records_without_acceptance_has_no_issues_key() -> None:
 def _doc(issue: int, body: str):
     from ndf.core.requirements_decide import Doc
 
-    return Doc(f"issues/{issue}/requirements.md", "release", MERGE, issue, body, (), "0" * 12)
+    return Doc(f"issues/{issue}/requirements.md", MERGE, issue, body, (), "0" * 12)
 
 
 def _correct(hub: FakeHub, docs: dict, included: tuple[int, ...] = (11, 12)) -> AcceptanceMap:
@@ -357,41 +357,6 @@ def _unit_body(commit: str, unit: str | None, reason: str | None = None) -> str:
     return acceptance_record_decide.render_acceptance(m, 11, reason)
 
 
-def test_read_map_returns_the_trusted_record_and_the_latest_correction() -> None:
-    hub = _hub()
-    hub.comments_of[11] = [
-        _comment(_acceptance_body("9" * 40), "stranger"),
-        _comment(_acceptance_body("1" * 40)),
-        _comment(_acceptance_body("2" * 40)),
-    ]
-    assert acceptance_record.read_map(hub, 11, VERSION, None).commit == "1" * 40
-    hub.comments_of[11].append(_comment(_acceptance_body("3" * 40, "直した")))
-    hub.comments_of[11].append(_comment(_acceptance_body("8" * 40, "偽の訂正"), "stranger"))
-    assert acceptance_record.read_map(hub, 11, VERSION, None).commit == "3" * 40
-    assert hub.node_reads == []
-
-
-def test_read_map_stops_without_a_trusted_record_of_the_value_and_unit() -> None:
-    hub = _hub()
-    hub.comments_of[11] = [_comment(_acceptance_body("1" * 40), "stranger"), _comment(_acceptance_body("2" * 40, version="9.9.9"))]
-    with pytest.raises(AcceptanceError, match=f"#11 に値 {VERSION}の対応の記録が無い。release-steps record-acceptance を打つ"):
-        acceptance_record.read_map(hub, 11, VERSION, None)
-    hub.comments_of[11] = [_comment(_unit_body("1" * 40, None)), _comment(_unit_body("2" * 40, "b"))]
-    with pytest.raises(AcceptanceError, match=f"#11 に値 {VERSION}・単位 aの対応の記録が無い"):
-        acceptance_record.read_map(hub, 11, VERSION, "a")
-    assert acceptance_record.read_map(hub, 11, VERSION, "b").commit == "2" * 40
-    assert acceptance_record.read_map(hub, 11, VERSION, None).commit == "1" * 40
-
-
-def test_read_map_stops_on_an_edited_trusted_record_but_not_on_an_edited_untrusted_one() -> None:
-    hub = _hub()
-    hub.comments_of[11] = [_comment(_acceptance_body("1" * 40), "stranger", edited=True), _comment(_acceptance_body("2" * 40))]
-    assert acceptance_record.read_map(hub, 11, VERSION, None).commit == "2" * 40
-    hub.comments_of[11].insert(0, _comment(_acceptance_body("3" * 40), edited=True))
-    with pytest.raises(AcceptanceError, match="編集"):
-        acceptance_record.read_map(hub, 11, VERSION, None)
-
-
 def _given(unit: str | None = None, reason: str | None = None) -> acceptance_record.Given:
     return acceptance_record.Given(11, VERSION, MERGE, RELEASE, (11, 12), unit, reason)
 
@@ -411,7 +376,6 @@ def test_record_acceptance_writes_when_the_held_record_is_untrusted_or_of_anothe
         state, made, url = acceptance_record.record_acceptance(hub, _given(unit), lambda h: None, github_issues(hub))
         assert state == acceptance_record.WRITTEN and url and made.commit == MERGE and made.unit == unit
         assert len(hub.comments(11)) == 2
-        assert acceptance_record.read_map(hub, 11, VERSION, unit) == made
 
 
 def test_record_acceptance_correction_ignores_an_untrusted_record_to_correct() -> None:

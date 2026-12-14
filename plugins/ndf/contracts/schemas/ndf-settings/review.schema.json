@@ -316,14 +316,6 @@
   "x-ndf-location": "worktree",
   "x-ndf-read-by": [
     {
-      "by": "ndf loop",
-      "when": "レビューの引数を組むとき"
-    },
-    {
-      "by": "工程: コードレビュー",
-      "when": "レビューの観点を足すとき"
-    },
-    {
       "by": "ndf cross-review run",
       "when": "相手役と修正担当へ重点（基準 3）を渡すとき・修正担当の会話を続けるかを決めるとき。version 1 の focus と fixer_sessions と limits だけを読み、version 2・3 は invalid で止める（#3941・#4013・#2468）。copy_dup は修正担当を起動するときに、取得元を確かめた PR のマージ先のコミットから読む（#5233）"
     }

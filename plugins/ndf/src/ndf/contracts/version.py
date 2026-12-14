@@ -1,7 +1,7 @@
 """コントラクトのバージョン（`contracts/version.json`）の読み手と、バージョンの上げ忘れの検査。
 
-保存されるデータが写し持つコントラクト（結果 JSON の形・選択の記録の形・停止理由の種類・回答の語彙）は、
-この 1 つのバージョンだけを持つ（表ごとにバージョンを持たない）。ステートマシンなどの保存する側は `current()` を記録に写す。
+保存されるデータが写し持つコントラクト（結果 JSON の形・停止理由の種類・回答の語彙）は、
+この 1 つのバージョンだけを持つ（表ごとにバージョンを持たない）。保存する側は `current()` を記録に写す。
 バージョンの履歴の各行は、そのバージョンのコントラクトの指紋（`fingerprint()` の sha256）を持つ。コントラクトを変えたのに末尾の行の指紋が
 合わなければ、バージョンを 1 つ上げて今の指紋の行を末尾へ足すまで検査（`ndf contracts check`）が落ちる。
 """
@@ -18,7 +18,7 @@ from ndf.contracts import causes, facts
 NDF_SETTINGS = "version.json"
 SCHEMA = contracts.schema_path("version")
 # 指紋に入れるコントラクトのスキーマ（保存されるデータの形）
-SCHEMAS = ("result", "route-chosen")
+SCHEMAS = ("result",)
 # 指紋に入れる語彙の事実の表
 VOCABULARIES = ("answers",)
 

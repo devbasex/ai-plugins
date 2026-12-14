@@ -331,8 +331,7 @@
           ".ndf/mvv.md"
         ],
         "tests": [
-          "plugins/ndf/tests/domains/records/test_mvv_gate.py",
-          "plugins/ndf/tests/progress/gate/test_gate_checks.py"
+          "plugins/ndf/tests/domains/records/test_mvv_gate.py"
         ]
       },
       {
@@ -423,14 +422,6 @@
       },
       {
         "paths": [
-          "plugins/ndf/skills/development-workflow/references/conductor-entrypoints.md"
-        ],
-        "tests": [
-          "scripts/tests/test_root_conftest.py"
-        ]
-      },
-      {
-        "paths": [
           "plugins/ndf/skills/notion-writing/SKILL.md"
         ],
         "tests": [
@@ -463,7 +454,6 @@
         ],
         "tests": [
           "plugins/ndf/tests/domains/records/test_glossary.py",
-          "plugins/ndf/tests/domains/records/test_preflight.py",
           "plugins/ndf/tests/domains/records/test_spec.py"
         ]
       }
@@ -568,19 +558,6 @@
     }
   },
   "workflow": {
-    "launch": {
-      "rebuild": [
-        "scripts/launch-document-rebuild.sh"
-      ]
-    },
-    "merge_files": [
-      "plugins/ndf/docs/contracts/commands.md",
-      "plugins/ndf/skills/development-workflow/references/parallel.md",
-      "docs/glossary.md",
-      "docs/glossary/*",
-      "plugins/ndf/src/ndf/checks/children.json",
-      "plugins/ndf/src/ndf/checks/ratchet.json"
-    ],
     "regenerate": [
       {
         "paths": [

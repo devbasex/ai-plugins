@@ -8,13 +8,16 @@ covers:
   - "plugins/ndf/skills/document-systems/**"
   - "plugins/ndf/skills/layout-review/**"
   - "plugins/ndf/skills/notion-writing/**"
+  - "plugins/ndf/tests/domains/docrebuild/**"
+  - "scripts/check-doc-line-limit.py"
+  - "scripts/tests/test_doc_line_limit.py"
 ---
 
 # 文書の作成
 
 提案資料・稟議書・報告・マニュアルなどの業務文書を、種類ごとの決まりに沿って書き、出どころを残し、置く先へ出して、描画した見た目で確かめる。何のために作るかは [要求定義書](../requirements.md) の「11. 文書の作成」にある。
 
-この機能の大半は、AI が読んで使う手順（Skill）である。プログラムは `ndf document-rebuild` の 1 つだけで、11 系の工程（[会話で進める開発の工程](legacy-workflow.md)）から呼ばれる。`ndf run` が変更のたびに `docs/` の文書の一式を書き直す工程は、[自動開発](run.md) が持つ。
+この機能の大半は、AI が読んで使う手順（Skill）である。プログラムは `ndf document-rebuild` の 1 つだけで、会話の中の Skill から呼ばれる。`ndf run` が変更のたびに `docs/` の文書の一式を書き直す工程は、[自動開発](run.md) が持つ。
 
 ## 構成と責務
 
@@ -71,7 +74,7 @@ flowchart LR
 
 ### `ndf document-rebuild gate`
 
-承認ゲートの直前に打つ。PR の head を固め、承認の質問・承認資料・前に読ませてから変わった文書の部分を、worker に読み手役として読ませる。結果は `reading-docs.jsonl` と `reading-checks.jsonl` に書き、質問を止める hook がそれを見る。直しが必要なら記録を書かずに変更要求で止まる。合格した承認資料は PR のコメントとして足す。PR の題と本文は書き換えない。
+PR の承認を求める直前に打つ。承認する PR は `--pr` で渡し、設計では省くと作業場所のブランチの PR を使う。リリースでは省けない。工程の記録から PR を引かないのは、記録を持たない会話からも同じに打てるようにするためである。PR の head を固め、承認の質問・承認資料・前に読ませてから変わった文書の部分を、worker に読み手役として読ませる。結果は `reading-docs.jsonl` と `reading-checks.jsonl` に書き、質問を止める hook がそれを見る。直しが必要なら記録を書かずに変更要求で止まる。合格した承認資料は PR のコメントとして足す。PR の題と本文は書き換えない。
 
 ## 異常系
 
@@ -90,4 +93,4 @@ flowchart LR
 - **知識を 1 か所に置く。** 置く先ごとの手順は `document-systems` だけ、文章の決まりは `document-style` だけが持つ。同じ決まりを 2 か所に書くと、片方だけが古くなる
 - **組み直しを別の手順にする。** 書き手は調べた順に書き、その順で読むと筋が通って見えるので、食い違いに気づけない。レビューの前に組み直すと、構成の指摘と内容の指摘が混ざらない
 - **描画して見る。** ソースを読んでも、文字あふれや崩れは分からない。描画できないときは、見たことにせず止まる
-- **`document-rebuild` のコマンドは 11 系の工程と一緒に消す。** 12.0.0 では、文書の書き直しを `ndf run` の工程 `docs` が行う。`run` と `gate` は Issue ごとの設計書と承認ゲートを前提にしており、それらを消すときに残す理由が無くなる。Skill は会話の中で使い続ける
+- **`document-rebuild` のコマンドは、承認ゲートと一緒に見直す。** 文書の書き直しは `ndf run` の工程 `docs` が行う。`run` と `gate` は Issue ごとの設計書と承認ゲートを前提にしており、それらを消すときに残す理由が無くなる。Skill は会話の中で使い続ける

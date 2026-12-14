@@ -395,7 +395,7 @@ def write_question(
 ) -> bool:
     """AskUserQuestion の質問。転送は中継が待つ。
 
-    質問の区分（`metadata.source`）があれば `source` に書く。回答の記録（`ndf lanes answer`）が承認ゲートの質問を見分ける。
+    質問の区分（`metadata.source`）があれば `source` に書く。回答の記録が承認ゲートの質問を見分ける。
     `launch` を渡すと、排他の中で同じ保存先の今の起動の記録（`current_launch`）と照らし、同じ文字列のときだけ
     `launch` の項目を足して書く。違う・今の起動が無いなら書かずに偽（止めた子の hook が次の子の質問を上書きしない。#3814）。
     `launch` が None（hook の環境に起動の ID が無い）なら、`launch.json` が無いときだけ照らさずに書く。起動の ID を

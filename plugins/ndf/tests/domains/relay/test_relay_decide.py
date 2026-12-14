@@ -104,10 +104,10 @@ def test_the_limit_switch_resumes_with_the_limit_prompt_even_when_the_stall_and_
     assert (got.kind, got.prompt, got.account) == ("account", switch_decide.RESUME_PROMPT, "main")
 
 
-def test_handover_prompt_asks_to_keep_the_wait_line_and_check_the_document():
-    # #3995 の 3995:7: 求める文は wait の行を残すことと ndf records handoff check を含み、背景の作業の終わりについて書かない
+def test_handover_prompt_asks_to_check_the_document():
+    # #3995 の 3995:7: 求める文は ndf records handoff check を含み、背景の作業の終わりについて書かない
     prompt = switch_decide.HANDOVER_PROMPT
-    assert "ndf lanes wait" in prompt and "ndf records --cwd <メインディレクトリの絶対パス> handoff check" in prompt
+    assert "ndf records --cwd <メインディレクトリの絶対パス> handoff check" in prompt
     assert "背景" not in prompt
 
 

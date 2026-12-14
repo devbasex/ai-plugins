@@ -21,7 +21,6 @@
 from __future__ import annotations
 
 import os
-import re
 import uuid
 from collections.abc import Mapping
 from pathlib import Path
@@ -32,19 +31,11 @@ from ndf import identity, place_paths
 from ndf.adapters import git, git_layout
 from ndf.contracts import facts
 from ndf.core import store_relocate
-from ndf.safe_read import read_prefix
-from ndf.safe_write import publish_new
 
 # 追跡しないフォルダに置く `.gitignore` の中身（中のファイルと `.gitignore` 自身を無視する）
 IGNORE_ALL = "*\n"
 # 機械の状態の保存先の行と、旧位置のパスを読み替える対象の行
 VAR, STATE = "ndf-var", "ndf-state"
-# チェックアウトの識別のファイル（表 ndf-files の行）
-CHECKOUT_ID = "checkout-id"
-# スプリントの文脈で、チェックアウトの識別を持つキー（作成が書き、人に聞く一覧の保存が照らす。#5300 の決定 5）
-CONTEXT_CHECKOUT = "checkout_id"
-# `uuid.uuid4().hex` の形。チェックアウトの識別（文脈のスキーマの checkout_id と同じ）と、人に聞く一覧の識別子が使う
-UUID_HEX = re.compile(r"[0-9a-f]{32}")
 # 移し替えを済ませた共通ディレクトリ
 _MIGRATED: set[Path] = set()
 T = TypeVar("T")
@@ -149,38 +140,6 @@ def repo_ids(cwd: Path) -> tuple[str, Optional[str]]:
         # リモートの無いリポジトリ。識別に使うだけで開かないので、`--separate-git-dir` やサブモジュールでも同じ求め方にする
         return str(common_dir(cwd).parent), None
     return _without_userinfo(url), git.repo_of_url(url)
-
-
-def read_checkout_id(cwd: Path) -> Optional[str]:
-    """チェックアウト（メインディレクトリ）の識別。まだ作っていなければ None。worktree からもメインディレクトリのファイルを読む。
-
-    中身が識別の形（32 桁の 16 進）でなければ `PlaceError`（空や途中のファイルを識別として使わない）。"""
-    path = file_path(CHECKOUT_ID, cwd)
-    if not os.path.lexists(path):
-        return None
-    try:
-        value = read_prefix(path, 64).decode("utf-8", "replace").strip()
-    except OSError as exc:
-        raise PlaceError("precondition", f"チェックアウトの識別を読めない: {exc}", (path,)) from None
-    if not UUID_HEX.fullmatch(value):
-        raise PlaceError("precondition", f"チェックアウトの識別 {path} の中身が識別の形でない", (path,))
-    return value
-
-
-def checkout_id(cwd: Path) -> str:
-    """チェックアウトの識別（無作為な UUID）。無ければ、既にあれば上書きしない作り方（`0600`）で作る（#5300 の決定 5）。
-
-    値はパスもホスト名も含まないので、別のホストの同じパスの clone とも重ならない。同時に作った別の処理があれば、その値を使う。"""
-    found = read_checkout_id(cwd)
-    if found is not None:
-        return found
-    path = prepare_file(CHECKOUT_ID, cwd)
-    value = uuid.uuid4().hex
-    try:
-        made = publish_new(path, f"{value}\n".encode())
-    except OSError as exc:
-        raise PlaceError("precondition", f"チェックアウトの識別を作れない: {exc}", (path,)) from None
-    return value if made else checkout_id(cwd)
 
 
 def _identity() -> identity.PluginIdentity:
@@ -379,13 +338,3 @@ def prepare_file(row: str, cwd: Path, env: Optional[Mapping[str, str]] = None) -
     if location["tracked"] and not found["tracked"]:
         _add_ignore_line(folder, found["path"])
     return folder / found["path"]
-
-
-def relocated(value: T, pair: Optional[store_relocate.Pair]) -> T:
-    """値の中の旧位置のパスを新しい位置にする。組が無ければ値をそのまま返す。"""
-    return value if pair is None else store_relocate.relocate(value, pair)
-
-
-def as_recorded(value: T, pair: Optional[store_relocate.Pair]) -> T:
-    """`relocated` の逆向き（前のバージョンが記録の要約と名前を求めた形に戻す）。組が無ければ値をそのまま返す。"""
-    return value if pair is None else store_relocate.original(value, pair)

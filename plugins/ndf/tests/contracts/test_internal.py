@@ -21,7 +21,6 @@ USAGE = {"at": AT, "caller": usage.SUBAGENT, "agent_id": "a", "transcript": "/t.
 SIGNAL = {"at": AT, "kind": md.OVERRIDE_PASS, "repo": "/m", "state": "s", "gate": "g", "pr": 1}
 VALIDATION = md.judged_row("k", md.FOLLOW, AT, "/m", {"usd": None, "reasons": ["r"], "boundary": [], "basis": ["Value 1"]})
 DECISION = {**cr.record_row("s1", "#1", APPLIED, cr.MARK_HANDOFF, None), "at": AT}
-ANSWERED = {"kind": "gate-answered", "lap": 2, "pr": 4301, "answer": "approved", "head": "abc", "note": ""}
 READING = {
     "at": AT,
     "repo": "o/r",
@@ -29,7 +28,6 @@ READING = {
     "prs": [{"number": 1, "branch": "design/x", "head": "b" * 40}],
     "reads": [{"name": "question", "reader": "承認する人", "round": 1, "result": "passed"}],
 }
-LEASE = {"kind": "lease-taken", "session": "s1", "until": 1795400600.0}
 # 旧いプラグインの hook が書いた行（バージョン 0）
 OLD_DECISION = {
     **DECISION,
@@ -49,31 +47,6 @@ OLD_DECISION = {
     "margin": 50_000,
     "config_error": None,
 }
-SNAPSHOT = {
-    "mode": "standard",
-    "definition_version": "1.0.0",
-    "sha256": "ab",
-    "height": 4,
-    "stages": [
-        {
-            "id": "deploy",
-            "name": "デプロイ",
-            "phase": "release",
-            "steps": [{"id": "release", "call": "ndf.plan", "kind": "release", "range": "sprint_diff", "gate": None, "args": {}}],
-            "inputs": ["pr"],
-            "outputs": ["delivery", "product_version"],
-        },
-        {"id": "verify", "name": "リリース後テスト", "phase": "release", "steps": [], "inputs": ["product_version"], "outputs": []},
-    ],
-    "context": {"issues": [1]},
-    "enablement": {"デプロイ": {"enabled": True, "reason": None, "source": "definition"}},
-}
-# 製品のバージョンを version で書いた工程の入出力（バージョン 0）
-OLD_STAGES = [
-    {**SNAPSHOT["stages"][0], "outputs": ["delivery", "version"]},
-    {**SNAPSHOT["stages"][1], "inputs": ["version"]},
-]
-OLD_SNAPSHOT = {**{k: v for k, v in SNAPSHOT.items() if k != "definition_version"}, "version": "1.0.0", "stages": OLD_STAGES}
 OLD_COLUMNS = ("schema", "policy", "margin", "config_error")
 
 
@@ -102,17 +75,6 @@ def kind_of(exc: pytest.ExceptionInfo[internal.InternalError]) -> str:
         ),
         ("context-records", OLD_DECISION, {k: v for k, v in OLD_DECISION.items() if k not in OLD_COLUMNS}),
         ("context-records", {k: v for k, v in DECISION.items() if k != "event"}, {**DECISION, "event": cr.EVENT_DECISION}),
-        ("context", {"pace": "auto", "version": "11.0.23"}, {"pace": "auto", "product_version": "11.0.23"}),
-        ("context", {"pace": "auto"}, {"pace": "auto"}),
-        ("stage-snapshot", OLD_SNAPSHOT, SNAPSHOT),
-        ("loop-event", {"at": 1795400000.123456, **ANSWERED}, {"at": "2026-11-23T02:13:20.123456+00:00", **ANSWERED}),
-        ("loop-event", {"at": 1795400000, **LEASE}, {"at": "2026-11-23T02:13:20.000000+00:00", **LEASE}),
-        # バージョン 0 の出荷のイベントの `version` は製品のバージョン（文字列）で、形のバージョンではない
-        (
-            "loop-event",
-            {"at": 1795400000.0, "kind": "version-shipped", "lap": 2, "version": "11.0.23"},
-            {"at": "2026-11-23T02:13:20.000000+00:00", "kind": "version-shipped", "lap": 2, "product_version": "11.0.23"},
-        ),
     ],
 )
 def test_read_moves_a_version_zero_row_to_the_current_version(kind, old, new):
@@ -130,8 +92,6 @@ def test_read_moves_a_version_zero_row_to_the_current_version(kind, old, new):
         ("mvv-validation", md.reuse_row(VALIDATION, AT, "/m")),
         ("context-records", DECISION),
         ("context-records", cr.record_row(None, "", APPLIED, None, "手動")),
-        ("context", {"issues": [1], "product_version": "11.0.23"}),
-        ("stage-snapshot", SNAPSHOT),
         ("reading-check", READING),
         ("reading-check", {**READING, "prs": []}),
     ],
@@ -180,13 +140,6 @@ def test_migrate_runs_the_steps_from_the_version_of_the_row(contracts_copy, monk
     with pytest.raises(internal.InternalError) as exc:
         internal.migrate("sample", {"version": 3})
     assert kind_of(exc) == "precondition"
-
-
-@pytest.mark.parametrize("line", ["{not json", "[1]", "1", "null"])
-def test_read_line_refuses_a_line_that_is_not_an_object(line):
-    with pytest.raises(internal.InternalError) as exc:
-        internal.read_line("usage", line)
-    assert kind_of(exc) == "invalid"
 
 
 # ---------------------------------------------------------------- 型の確かめ
@@ -254,18 +207,6 @@ def test_the_refusal_shows_the_place_in_the_schema_and_not_the_row(change, where
 def test_the_refusal_names_the_missing_field():
     with pytest.raises(internal.InternalError, match="caller"):
         internal.write_record("usage", {k: v for k, v in USAGE.items() if k != "caller"})
-
-
-@pytest.mark.parametrize(
-    ("old", "new"),
-    [
-        ({"version": "11.0.23", "pr": 3}, {"product_version": "11.0.23", "pr": 3}),
-        ({"version": "11.0.22", "product_version": "11.0.23"}, {"product_version": "11.0.23"}),
-        ({"pr": 3}, {"pr": 3}),
-    ],
-)
-def test_stage_values_move_the_product_version(old, new):
-    assert internal.stage_values(old) == new
 
 
 @pytest.mark.parametrize("at", [AT, "2026-11-23T01:00:00Z", "2026-11-23T01:00:00.123456+00:00"])

@@ -38,7 +38,6 @@ from ndf.adapters.github_rules import (
 CHECK_TTL = 7 * 24 * 3600
 # NDF が確かめる規則の種類と、PR のマージに関わらない種類（REST の `type` の表記）。どちらにも無い種類は確かめられない
 LINEAR_RULE = "required_linear_history"
-CHECKED_KINDS = frozenset({REQUIRED_RULE, PULL_REQUEST_RULE, LINEAR_RULE})
 IGNORED_KINDS = frozenset({"creation", "deletion", "non_fast_forward", "branch_name_pattern", "tag_name_pattern"})
 # 合格とする CheckRun の結論と、実行中とみなす状態（CheckRun の `status`・StatusContext の `state`）
 PASSING_CONCLUSIONS = frozenset({"SUCCESS", "NEUTRAL", "SKIPPED"})

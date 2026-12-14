@@ -18,7 +18,6 @@ from ndf.core import places
 from ndf.domains.records import jsonl, mvv, mvv_gate
 from ndf.domains.records import mvv_decide as md
 from ndf.domains.records import mvv_material_decide as mm
-from ndf.progress import gate
 
 from . import test_mvv_gate
 from .test_mvv_gate import DOCS, FOLLOW, HEAD, SHA, Ask, _hub, _inputs
@@ -203,10 +202,8 @@ class GateGit:
         return tuple(None for _ in wheres)
 
 
-def test_the_gate_puts_the_holds_on_the_pr_and_the_approval_material(
-    fake_git: Path, notes: list[tuple[int, str]], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # 保留の文は holds にだけ置き、why には件数の固定の文だけ。PR のコメントと承認資料にも保留が載る。
+def test_the_gate_puts_the_holds_on_the_pr(fake_git: Path, notes: list[tuple[int, str]], monkeypatch: pytest.MonkeyPatch) -> None:
+    # 保留の文は holds にだけ置き、why には件数の固定の文だけ。PR のコメントにも保留が載る。
     # 承認ゲートの経路は Git のアダプターとベースの MVV の読み取りを偽にして通す
     body = fake_git.parent / "mvv.md"
     body.write_text(test_mvv_gate.BODY, encoding="utf-8")
@@ -220,7 +217,6 @@ def test_the_gate_puts_the_holds_on_the_pr_and_the_approval_material(
     assert (out["skip"], hold) == (False, "PR #5 の Value 1（deferred・needs_user）: 理由 1")
     assert "レビューの保留が 1 件ある（内容は保留の欄）" in out["why"] and not any(hold in w for w in out["why"])
     assert f"### レビューの保留\n\n- {hold}" in notes[-1][1]
-    assert f"  - {hold}" in gate.mvv_lines(out, "design", PR, HEAD)
 
 
 def test_records_are_read_once_and_a_broken_row_stops_the_reuse(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:

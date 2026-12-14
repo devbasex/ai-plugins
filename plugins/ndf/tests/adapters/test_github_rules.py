@@ -7,7 +7,6 @@ from __future__ import annotations
 
 
 import httpx
-import pytest
 
 from ndf.adapters import github_rules
 from ndf.adapters.github_rules import NO_RULES, RuleFacts, merge_facts
@@ -170,22 +169,6 @@ def test_rule_refusal_stops_what_github_does_not_enforce() -> None:
 
 
 # --- ルールセットのパターンとコメントの編集の情報（#5099） ----------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("name", "pattern", "hit"),
-    [
-        ("release/1", "release/*", True),
-        ("release/team/v1", "release/*", False),
-        ("release/team/v1", "release/**/*", True),
-        ("release/v1", "release/**/*", True),
-        ("a/b", "a?b", False),
-        ("v1", "v[0-9]", True),
-        ("v/", "v[!0-9]", False),
-    ],
-)
-def test_5099_patterns_follow_github_and_a_star_does_not_cross_a_slash(name, pattern, hit) -> None:
-    assert github_rules.glob_match(name, pattern) is hit
 
 
 def test_5099_comments_since_asks_github_to_narrow_by_the_time() -> None:

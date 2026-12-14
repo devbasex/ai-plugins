@@ -9,11 +9,12 @@ covers:
   - "plugins/ndf/skills/fix/**"
   - "plugins/ndf/tests/domains/crossreview/**"
   - "plugins/ndf/tests/domains/crossrefactor/**"
+  - "plugins/ndf/tests/core/converge/**"
 ---
 
 # 複数の AI によるレビューとリファクタリング（置き換えて消す）
 
-11 系のレビューの仕組みである。PR を別の AI に読ませて指摘を直し、指摘が無くなるまで繰り返す。決めた時間の中で構造の改善を提案させ、テストで確かめて入れる。[会話で進める開発の工程](legacy-workflow.md) のコードレビューとリファクタリングの工程から呼ばれる。要求は [要求定義書](../requirements.md) の「14.」にある。12.0.0 では新しい機能を足さない。
+11 系のレビューの仕組みである。PR を別の AI に読ませて指摘を直し、指摘が無くなるまで繰り返す。決めた時間の中で構造の改善を提案させ、テストで確かめて入れる。会話の中の Skill から呼ばれる。要求は [要求定義書](../requirements.md) の「14.」にある。12.0.0 では新しい機能を足さない。
 
 ## 今の姿
 

@@ -28,7 +28,7 @@ from typing import Any, Mapping, NamedTuple, Optional, Sequence
 
 from ndf import identity
 from ndf.contracts import exit_codes, facts, limits, result
-from ndf.core.plan.files import write_json
+from ndf.core.json_files import write_json
 from ndf.domains.relay import session_env
 from ndf.domains.relay.tmux import Tmux
 from ndf.domains.run import flow, halt, stops

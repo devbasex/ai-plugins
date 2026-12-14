@@ -175,7 +175,6 @@ def test_fact_value_missing_table(capsys):
         ("causes/_meta.json", 1),
         ("facts/exit-codes.json", 2),
         ("facts/answers.json", 2),
-        ("schemas/route-chosen.schema.json", 2),
         ("schemas/version.schema.json", 2),
         ("version.json", 1),
     ],

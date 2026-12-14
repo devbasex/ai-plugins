@@ -1,6 +1,6 @@
 """共有の替え先: 起動できる候補と、確定した替え先の子の環境と起動引数（#3604 #3864 の決定 3・8）。
 
-ラッパーと `ndf plan` の `claude -p` は、どちらもこのモジュールの `target_env` だけで替え先の環境と起動引数を作り、
+ラッパーと NDF が起動する `claude -p` は、どちらもこのモジュールの `target_env` だけで替え先の環境と起動引数を作り、
 返った `env`・`argv` と同じ作業ディレクトリで起動する（確かめした組と起動する組を同じにする）。
 
 - 登録済みアカウントは `account_dir.prepare` の後に `session_env.account_env` を当てる（`prepare` が認証の上書きを確かめる）
@@ -285,7 +285,7 @@ class Made(NamedTuple):
 
 
 def _pinned(child: dict[str, str], pin: str) -> dict[str, str]:
-    """子の環境に親の接続の識別を入れる（入れ子の `ndf plan` が読み直した設定と比べる）。"""
+    """子の環境に親の接続の識別を入れる（入れ子の `claude -p` が読み直した設定と比べる）。"""
     return {**child, PIN_ENV: pin}
 
 
@@ -527,7 +527,7 @@ class Read(NamedTuple):
     stamps: Mapping[str, Optional[tuple]]
     # 子の環境の `PATH` で関所のバージョンを読む `claude` の実パスを返す手（None なら `cli_floor.resolve` をそのまま打つ）
     exe_for: Optional[Callable[[Mapping[str, str]], Optional[str]]] = None
-    # 偽なら替え先の確かめでキーの子（API キーの設定の従量の接続と登録簿の API キー）を合成も確かめもしない（`ndf plan` のキーを渡せない形）
+    # 偽なら替え先の確かめでキーの子（API キーの設定の従量の接続と登録簿の API キー）を合成も確かめもしない（キーを渡せない起動の形）
     keys: bool = True
 
 
@@ -778,7 +778,7 @@ def key_target(
 ) -> Union[Built, str]:
     """キーの子（API キーの設定の従量の接続）の替え先。固定のファイルのパスを決めて (b) の形の起動引数で確かめ、通れば
     `Resolved.pins` を固定のファイルへ書く（別冊の「確かめた設定への固定」）。`record` はラッパーの払い出しの記録先と helper の ID
-    （`ndf plan` は None）。キーの子でなければ `target_env` と同じ。登録簿のキーの子かは `env` の `NDF_CLAUDE_ACCOUNT` で決める
+    （NDF が起動する `claude -p` は None）。キーの子でなければ `target_env` と同じ。登録簿のキーの子かは `env` の `NDF_CLAUDE_ACCOUNT` で決める
     （引数の上限のため。`child_env(…, account=target, decided=True)` の出力が持つ）。`args.decl` は `LaunchArgs` のとおり。
     """
     registry = (env.get("NDF_CLAUDE_ACCOUNT") or "").startswith(KEY_PREFIX)  # noqa: NDF501 利用者の入力: 名前の無い環境は従量の接続
@@ -933,7 +933,7 @@ def inherited_generation(env: Mapping[str, str]) -> Optional[str]:
 def retry_env(
     env: Mapping[str, str], state_dir: Path, now: float, cwd: Path, argv: list[str], keys: bool = False
 ) -> Optional[tuple[Built, str]]:
-    """`ndf plan` の上限での打ち直しの替え先（決定 9）。返りは（`target_env` の `Built`、替え先の名前）か None。
+    """NDF が起動した `claude -p` の上限での打ち直しの替え先（決定 9）。返りは（`target_env` の `Built`、替え先の名前）か None。
 
     `env` の `NDF_CLAUDE_ACCOUNT` を上限（`claude -p` が受けた API の上限の応答）として `choose` の `limit` を呼び、`switch` なら `target_env` を打つ。`keys` が偽なら
     キーの子（API キーの設定の従量の接続と登録簿の API キー）を替え先にしない（`call_claude` の起動の形がキーを渡せないとき）。
@@ -957,6 +957,6 @@ def retry_env(
     child = session_env.child_env(env, state_dir, pick.account, decided=True)
     got = target_env(child, pick.account, store, state_dir, LaunchArgs(cwd, argv))
     if isinstance(got, str):
-        print(f"ndf plan: 替え先 {pick.account} を用意できない（{got}）。打ち直さない", file=sys.stderr)
+        print(f"替え先 {pick.account} を用意できない（{got}）。打ち直さない", file=sys.stderr)
         return None
     return got, pick.account

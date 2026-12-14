@@ -16,8 +16,8 @@ from ndf.domains.relay.signals import Background
 
 # 文脈の量が上限を超えたときに中継が子へ送る 1 行（#2595。hook の外でも判定の機会を作る）
 HANDOVER_PROMPT = (
-    "文脈の量が運用上限を超えたので、ラッパーが子を止めて起動し直した。オーガナイザーは引継ぎ文書の「現在地」に打ち直す ndf lanes wait の"
-    f"行を残す。引継ぎ文書をメインディレクトリの {identity.FIXED_WORDS['ndf_settings_dir']}/handoff の下に絶対パスで更新し、"
+    "文脈の量が運用上限を超えたので、ラッパーが子を止めて起動し直した。"
+    f"引継ぎ文書をメインディレクトリの {identity.FIXED_WORDS['ndf_settings_dir']}/handoff の下に絶対パスで更新し、"
     "ndf records --cwd <メインディレクトリの絶対パス> handoff check <文書の絶対パス> で確かめ、"
     "保存と検査が通ったときだけ次のセグメントのブロック（ndf-next）を出してセグメントを終える。"
     "通らなければブロックを出さずに理由を伝える"
@@ -32,11 +32,8 @@ GUARD_BACK_PROMPT = "利用上限が解けたアカウントへ戻した。中�
 AUTH_RESUME_PROMPT = "認証の失敗でアカウントを替えた。中断したところから続ける"
 # 見回りで替えた先の最初の入力に足す 1 行（子を止めると監視も終わるが、起動し直した会話はそれを知らない。#4049 の決定 9）
 MONITOR_RESUME = (
-    "バックグラウンドの監視（ndf lanes wait・ndf plan wait・ndf ci watch・Monitor）は、アカウントの切り替えで終了した。"
-    "動かしていた監視を始め直す。ndf lanes wait は、最後に受け取った結果のどこまでを処理したかを会話の記録で確かめ、処理していないもの"
-    "（items・metrics.new_stalls・計画が終わったことの利用者への報告）だけを development-workflow の parallel.md の「手順」どおりに処理してから、"
-    "その結果の next を打つ（next が null なら計画は終わったので打たない）。結果を受け取っていないか読めなければ、打ったときと同じコマンド"
-    "（--after も同じ値）を打つ。ほかの監視は、打ったときと同じコマンドを打つ"
+    "バックグラウンドの監視（ndf queue --wait・ndf ci watch・Monitor）は、アカウントの切り替えで終了した。"
+    "動かしていた監視を、打ったときと同じコマンドで始め直す"
 )
 # 止めるものも待つものも無い見回りの理由
 ACTIVE = "子が動いている"

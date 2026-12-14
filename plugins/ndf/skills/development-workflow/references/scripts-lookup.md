@@ -16,5 +16,3 @@ command -v ndf >/dev/null 2>&1 || { echo "ndf が PATH に無い: プラグイ�
 ```
 
 この 1 行は `tests/skills/test_scripts_lookup.py` が取り出し、`ndf` を含まない `PATH` で打って終了コード 3 を確かめる。
-
-conductor が直に打つサブコマンドは [conductor-entrypoints.md](conductor-entrypoints.md) にある。

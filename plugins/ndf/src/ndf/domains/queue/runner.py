@@ -11,7 +11,7 @@ from typing import Any, Optional
 
 from ndf import process_start
 from ndf.contracts import limits
-from ndf.core.plan.files import write_json
+from ndf.core.json_files import write_json
 from ndf.domains.queue import plan
 from ndf.domains.run import detach
 

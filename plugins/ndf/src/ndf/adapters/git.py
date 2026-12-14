@@ -32,13 +32,11 @@ from ndf.adapters.git_parse import _COMMIT_MARK, PROBE_CONFIG, PROBE_FETCH, SURR
 from ndf.adapters.git_parse import FULL_SHA as FULL_SHA
 from ndf.adapters.git_parse import HEADS as HEADS
 from ndf.adapters.git_parse import GitError as GitError
-from ndf.adapters.git_parse import GitHubTarget as GitHubTarget
 from ndf.adapters.git_parse import RemoteSource as RemoteSource
 from ndf.adapters.git_parse import LogEntry as LogEntry
 from ndf.adapters.git_parse import WorktreeEntry as WorktreeEntry
 from ndf.adapters.git_parse import decode_output as decode_output
 from ndf.adapters.git_parse import first_parent_lines as first_parent_lines
-from ndf.adapters.git_parse import github_target as github_target
 from ndf.adapters.git_parse import is_ref_race
 from ndf.adapters.git_parse import mask_urls as mask_urls
 from ndf.adapters.git_parse import nul_paths as nul_paths
@@ -202,28 +200,6 @@ def run_git(args: list[str], cwd: Optional[Path], env: Optional[Mapping[str, str
     """git を 1 回起動する（既定の起動の関数）。認証の入力を端末へ求めない（`NO_PROMPT`）。"""
     proc = _start(args, cwd, text=True, env=env)
     return Completed(proc.returncode, proc.stdout, proc.stderr)
-
-
-def picked_marker(commit: str) -> str:
-    """`git cherry-pick -x` がコミットメッセージに残す、移した元のコミットの行（衝突を解いて `--continue` しても残る）。"""
-    return f"(cherry picked from commit {commit})"
-
-
-def worktree_identity(path: Path) -> Optional[str]:
-    """worktree `path` の `.git` ファイルの inode と更新時刻（ナノ秒）。読めなければ None。
-
-    `git worktree add` が作るファイルなので、外して同じパスとブランチで作り直した worktree は違う値になる。
-    """
-    try:
-        found = os.stat(Path(path) / ".git")
-    except OSError:  # noqa: NDF401 ファイル: 読めない worktree は同じものと確かめられないので None
-        return None
-    return f"{found.st_ino}:{found.st_mtime_ns}"
-
-
-def same_worktree(path: Path, made: Optional[str]) -> bool:
-    """worktree `path` が、識別の値 `made`（`worktree_identity`）を記録したときのものか。値が無いか読めなければ偽。"""
-    return made is not None and worktree_identity(path) == made
 
 
 def _failed(args: tuple[str, ...], returncode: int, stderr: str) -> GitError:
@@ -650,16 +626,6 @@ class Git:
         """blob の元のバイト列を、何件でも git を 1 回だけ起動して `names` の順に返す。無い・blob でないものは None。"""
         return [got[1] if got is not None and got[0] == "blob" else None for got in self.objects(*names)]
 
-    def checkout_bytes(self, name: str) -> Optional[bytes]:
-        """`name`（`<コミット>:<パス>`）をチェックアウトしたときに作業場所へ書かれるバイト列（`git cat-file --filters`。git の起動は 1 回）。
-
-        パスごとの属性（改行の変換・smudge）を当て、インデックスや追跡のフラグは読まない。無い・読めなければ None（終了コード 128）。ほかは `GitError`。"""
-        args = ("cat-file", "--filters", name)
-        done = _start(list(args), self.cwd, text=False, stdin=None, env=self.env, deadline=self.deadline)
-        if done.returncode not in (0, 128):
-            raise _failed(args, done.returncode, done.stderr.decode("utf-8", "replace"))
-        return done.stdout if done.returncode == 0 else None
-
     def tree_entries(self, commit: str, *paths: str) -> list[tuple[str, str, str, str]]:
         """`commit` のツリーで `paths`（リポジトリの根からのパス）に当たるエントリの（モード・種類・id・パス）。git の起動は 1 回。
 
@@ -825,12 +791,6 @@ class Git:
             return Completed(128, "", str(e))
         return self.attempt("checkout", "-q", "--detach", sha)
 
-    def checkout_paths(self, commit: str, paths: Sequence[str]) -> None:
-        """`paths` の中身を `commit` のものにする（索引と作業場所）。`commit` は `-` で始まらない完全な SHA に限る。"""
-        if not FULL_SHA.match(commit):
-            raise GitError(f"完全な SHA でない: {commit!r}")
-        self.run("checkout", "-q", commit, "--", *paths)
-
     def merge_ff(self, ref: str, *options: str) -> Completed:
         """`ref` を fast-forward だけでマージする。結果はそのまま返す。`ref` を option として読ませない（3364-7）。
 
@@ -917,15 +877,6 @@ class Git:
         """`git push <remote>` の送り先ごとの `<所有者>/<リポジトリ>`（`pushurl`・`pushInsteadOf` を反映する。GitHub の URL で
         なければ None）。"""
         return [repo_of_url(url) for url in self.run("remote", "get-url", "--push", "--all", "--", remote).splitlines()]
-
-    def push_urls(self, remote: str) -> list[str]:
-        """`git push <remote>` の送り先の URL（`pushurl`・`insteadOf`・`pushInsteadOf` を 1 回当てた値）。認証情報を含み得る。
-
-        バイト列で読み、git が URL ごとに足す LF だけで区切る。テキストで読んで `splitlines` すると、URL の末尾の CR が落ちて
-        設定の値と違う URL になる。UTF-8 でないバイトは、引数に渡すと元のバイトへ戻る形で持つ。
-        """
-        out = self.run_bytes("remote", "get-url", "--push", "--all", "--", remote)
-        return [decode_output(line) for line in out.split(b"\n")[:-1]]
 
     def remote_default_branch(self, remote: Optional[str] = None) -> Optional[str]:
         """リモートの既定ブランチ（取得済みの `refs/remotes/<remote>/HEAD` の指す先から `<remote>/` を外した名前）。

@@ -22,7 +22,7 @@
     "state_machine": {
       "type": "string",
       "minLength": 1,
-      "description": "テストした実行のステートマシンの ID。デプロイを飛ばした実行の記録を records close-check --verification へ渡すときに必須で、--skipped-deploy と同じ値（#4735）"
+      "description": "テストした実行のステートマシンの ID。前のバージョンの記録が持つ（#4735）"
     },
     "issues": {
       "type": "array",

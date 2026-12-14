@@ -20,7 +20,7 @@
 - worktree の設定があるリポジトリでは、個人設定の無視の行を `.ndf/.gitignore` に用意する。足せなければ警告にして作る
 - 管理先が `redmine` のリポジトリでは、作業の全体のブランチを `--ticket` と `--summary` から `<branch_prefix><番号>-<要約>` に
   組み立てる。新しく切る `sprint/` と、`<branch_prefix>` で始まり形の違う名前は止める。既にあるブランチは止めない（`ticket_branch`。#5418）
-- 作る前に、worktree の保存先とステートマシンの DB の保存先のディスクの空きを確かめる。下限を下回れば何も作らずに `infra_wait` で
+- 作る前に、worktree の保存先と状態の保存先のディスクの空きを確かめる。下限を下回れば何も作らずに `infra_wait` で
   止め、下限の設定が正しくなければ `invalid` で止める。読めなければ警告にして作る（`ndf.core.disk_space`。#5008）
 - 作った後に、同じファイルシステムの uv のキャッシュで `uv sync --frozen` を打ち、`.venv` をキャッシュからのリンクで作る。
   失敗は警告にして作成を成功で返す（`ndf.core.uv_share`。#5008）
@@ -37,7 +37,6 @@ from typing import Any, Optional
 from ndf.adapters.git import Git, mask_urls, tracking_refspec
 from ndf.core import disk_space, places, tracker, uv_share
 from ndf.domains.worktree import ndf_settings, repo, setup
-from ndf.progress import store
 
 
 class CreateError(Exception):
@@ -208,11 +207,10 @@ def create(
 
 
 def _check_disk(main_dir: Path, target: Path) -> tuple[list[dict[str, Any]], list[str]]:
-    """worktree の保存先とステートマシンの DB の保存先の空きを確かめ、`items` と警告を返す。下回れば `CreateError`（infra_wait）、
+    """worktree の保存先と状態の保存先の空きを確かめ、`items` と警告を返す。下回れば `CreateError`（infra_wait）、
     下限の設定が正しくなければ `CreateError`（invalid）。"""
     try:
-        checked = db = disk_space.db_dir(store.default_url(places.resolve(places.STATE, main_dir)))
-        checked = disk_space.check([target.parent, db], main_dir)
+        checked = disk_space.check([target.parent, places.resolve(places.STATE, main_dir)], main_dir)
     except disk_space.FloorInvalid as exc:
         raise CreateError("invalid", f"ディスクの空きの下限の設定が正しくないので worktree を作らない: {exc}") from exc
     except places.PlaceError as exc:
