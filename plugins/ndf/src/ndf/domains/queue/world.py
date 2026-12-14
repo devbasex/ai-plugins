@@ -180,25 +180,25 @@ class World:
     def _run_folder(self, main: str) -> Path:
         return places.resolve("ndf-run", Path(main))
 
-    def run_states(self, main: str, numbers: Sequence[int]) -> dict[int, tuple[Optional[str], Optional[str]]]:
-        """Issue ごとの `ndf run` の状態の語と理由。このプロセスが起動した `ndf run` が動いていれば、記録に関わらず流している。
+    def run_states(self, main: str, numbers: Sequence[int]) -> dict[int, tuple[Optional[str], Optional[str], Optional[str]]]:
+        """Issue ごとの `ndf run` の状態の語・工程・理由。このプロセスが起動した `ndf run` が動いていれば、記録に関わらず流している。
         動いている記録が `queue.stall` の秒より長く変わっていなければ止まり（`STALLED`）。"""
         rows = {int(r["name"][1:]): r for r in report.progress_rows(self._run_folder(main), numbers)} if numbers else {}
         now = datetime.now(timezone.utc)
-        out: dict[int, tuple[Optional[str], Optional[str]]] = {}
+        out: dict[int, tuple[Optional[str], Optional[str], Optional[str]]] = {}
         for number in numbers:
             proc = self._procs.get((main, number))
             idle = stalled_reason(rows[number], now) if number in rows else None
             if idle is not None:
-                out[number] = (STALLED, idle)
+                out[number] = (STALLED, rows[number].get("step"), idle)
             elif proc is not None and proc.poll() is None:
-                out[number] = ("running", None)
+                out[number] = ("running", None, None)
             elif number in rows and rows[number]["result"] == flow.PARTIAL:
-                out[number] = (flow.PARTIAL, unmet_text(rows[number]))
+                out[number] = (flow.PARTIAL, rows[number].get("step"), unmet_text(rows[number]))
             elif number in rows:
-                out[number] = (rows[number]["result"], rows[number]["reason"])
+                out[number] = (rows[number]["result"], rows[number]["step"], rows[number]["reason"])
             else:
-                out[number] = ("stopped", "ndf run が記録を残さずに終わった")
+                out[number] = ("stopped", None, "ndf run が記録を残さずに終わった")
         return out
 
     def hold(self, main: str, numbers: Sequence[int], overdue: bool) -> None:
@@ -253,7 +253,7 @@ class World:
             "reasons": looked["reasons"],
             "metrics": looked["metrics"],
             "wishes": [w["text"] for w in wishes],
-            "plan": {k: entry.get(k) for k in ("queue", "running", "stuck", "asks", "release_ask", "verifying")},
+            "plan": {k: entry.get(k) for k in ("queue", "running", "stuck", "asks", "release_ask", "repeated", "verifying")},
             "issues": issues,
             "merged_pulls": merged,
             "runs": runs,

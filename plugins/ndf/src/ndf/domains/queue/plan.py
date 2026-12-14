@@ -11,6 +11,9 @@
 3. 実行する: Issue を閉じる・まとめ用の Issue を起票する・本文に追記する・待ち行列を並べ替える（`queue_apply`）。流している Issue は止めない
 4. 流す: スロットが空いていれば、止まった `ndf run` の続きと待ち行列の先頭から `ndf run` を 1 件ずつ起動する（`queue_start_run`）
 
+同じ種類の失敗（同じ工程・同じ理由の止まり）が `queue.same_failures` 回続いたら、その種類で止まった Issue を待ち行列へ戻さず、
+原因の Issue を 1 件だけ起票して計画の `repeated` に残す（#5893）。種類の違う Issue は流し続ける。
+
 判断・実行・起動はそれぞれ耐久ステップなので、プロセスが落ちても同じコマンドで済んだステップを繰り返さずに続く。
 測った値と判断（根拠の値）はステップの出力と計画の `judgments` に残る。Issue・PR・リリースの状態は写しを持たず、そのつど GitHub から読む。
 
@@ -31,6 +34,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+import sys
 import time
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
@@ -69,7 +73,7 @@ class World(Protocol):
 
     def measure(self, main: str, last: Optional[Mapping[str, Any]]) -> trigger.Measured: ...
 
-    def run_states(self, main: str, numbers: Sequence[int]) -> dict[int, tuple[Optional[str], Optional[str]]]: ...
+    def run_states(self, main: str, numbers: Sequence[int]) -> dict[int, tuple[Optional[str], Optional[str], Optional[str]]]: ...
 
     def hold(self, main: str, numbers: Sequence[int], overdue: bool) -> None: ...
 
@@ -109,10 +113,13 @@ def initial() -> dict[str, Any]:
 
 
 def new_entry() -> dict[str, Any]:
-    """リポジトリ 1 つの計画。`last` は前に判断した時点、`queue` は待ち行列、`running` は流している Issue。"""
+    """リポジトリ 1 つの計画。`last` は前に判断した時点、`queue` は待ち行列、`running` は流している Issue。
+
+    `failures` は失敗の種類ごとの止まった Issue、`repeated` は回数に達して流すのをやめた種類と原因の Issue、
+    `verifying` は partial で終わった確かめ待ちの Issue。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, "release_ask": None,
-        "verifying": [],
+        "failures": {}, "repeated": [], "verifying": [],
     }  # fmt: skip
 
 
@@ -226,7 +233,9 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
     return state
 
 
-def _sort_run(entry: dict[str, Any], number: int, got: Optional[str], reason: Optional[str], pause: Any) -> tuple[bool, Optional[str]]:
+def _sort_run(
+    entry: dict[str, Any], number: int, got: Optional[str], step: Optional[str], reason: Optional[str], pause: Any
+) -> tuple[bool, Optional[str]]:
     """流している Issue 1 件の状態を計画へ写す。計画に残すか（流し続ける・続きを起動する）と、判断へ渡す出来事を返す。"""
     if got == flow.PARTIAL:  # 確かめ待ちへ置く。判断は回さない（次の判断の材料に載る）
         entry["verifying"] = [v for v in entry["verifying"] if v["issue"] != number] + [{"issue": number, "reason": reason}]
@@ -238,7 +247,8 @@ def _sort_run(entry: dict[str, Any], number: int, got: Optional[str], reason: Op
             entry[AGAIN].append(number)
         return True, None
     if got in STUCK:
-        entry["stuck"] = [s for s in entry["stuck"] if s["issue"] != number] + [{"issue": number, "state": got, "reason": reason}]
+        stuck = {"issue": number, "state": got, "step": step, "reason": reason}
+        entry["stuck"] = [s for s in entry["stuck"] if s["issue"] != number] + [stuck]
         return False, f"#{number} が止まった（{got}: {reason}）"
     return True, None
 
@@ -257,6 +267,10 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
             world.stop(main, stalled)
         sorted_runs = [(n, *_sort_run(entry, n, *states[n], pause)) for n in entry["running"]]
         happened = [event for _n, _keep, event in sorted_runs if event is not None]
+        for n, _keep, event in sorted_runs:
+            if event is not None:
+                _got, step, reason = states[n]
+                happened += _count_failure(world, main, entry, n, step, reason)
         if any(not keep and event is None for _n, keep, event in sorted_runs) and not entry["queue"]:
             happened.append("待ち行列が空いた")
         entry["running"] = [n for n, keep, _event in sorted_runs if keep]
@@ -264,6 +278,54 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
             world.hold(main, entry["running"], overdue(pause))
         events[main] = happened
     return state, events
+
+
+def _same_failure_key(step: Optional[str], reason: Optional[str]) -> str:
+    """失敗の種類（同じ工程・同じ理由）。"""
+    return f"{step}: {reason}"
+
+
+def repeated_issues(entry: Mapping[str, Any]) -> set[int]:
+    """流すのをやめた種類で止まった Issue。"""
+    return {n for r in entry["repeated"] for n in r["issues"]}
+
+
+def _count_failure(world: World, main: str, entry: dict[str, Any], number: int, step: Optional[str], reason: Optional[str]) -> list[str]:
+    """止まりを種類ごとに数え、`queue.same_failures` 回に達したら原因の Issue を 1 件だけ起票する。判断へ渡す出来事を返す。"""
+    kind = _same_failure_key(step, reason)
+    repeated = entry["repeated"]
+    for item in repeated:
+        if item["kind"] == kind:  # 起票済みの種類: 止まった Issue を加えるだけ
+            item["issues"] = sorted({*item["issues"], number})
+            return []
+    failures = entry["failures"]
+    failures.setdefault(kind, []).append(number)
+    limit = int(world.limits(main)["same_failures"])
+    if len(failures[kind]) < limit:
+        return []
+    issues = sorted(set(failures[kind]))
+    try:
+        cause = world.umbrella(main, _cause_title(kind), _cause_body(step, reason, failures[kind], limit))
+    except Exception as exc:  # noqa: BLE001 外部コマンド: 起票できなければ数を残し、次の止まりで起票し直す
+        return [f"同じ失敗（{kind}）が {limit} 回続いたが、原因の Issue を起票できない: {exc}"]
+    del failures[kind]
+    repeated.append({"kind": kind, "step": step, "reason": reason, "issues": issues, "cause": cause})
+    numbers = " ".join(f"#{n}" for n in issues)
+    message = f"同じ失敗（{kind}）が {limit} 回続いた。{numbers} を流すのをやめ、原因の Issue #{cause} を起票した"
+    print(message, file=sys.stderr, flush=True)
+    return [message]
+
+
+def _cause_title(kind: str) -> str:
+    return f"ndf queue: 同じ失敗が続いた（{kind[:80]}）"
+
+
+def _cause_body(step: Optional[str], reason: Optional[str], stops: Sequence[int], limit: int) -> str:
+    listed = "\n".join(f"- #{n}" for n in stops)
+    return (
+        f"同じ工程・同じ理由の止まりが {limit} 回続いたので、ndf queue はこの種類で止まった Issue を流すのをやめた（#5893）。\n\n"
+        f"- 工程: {step}\n- 理由: {reason}\n\n## 止まった Issue（止まった順）\n\n{listed}\n"
+    )
 
 
 def _slots_used(state: Mapping[str, Any]) -> int:
@@ -376,7 +438,7 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
         errors += [f"#{c['issue']} は partial で確かめ待ちなので閉じない" for c in answer["close"] if c["issue"] in verifying]
         closed = _close_all(world, main, answer, running | verifying, errors)
         asked = {a["issue"] for a in answer["ask"]}
-        kept = running | closed | asked | verifying
+        kept = running | closed | asked | verifying | repeated_issues(entry)
         queue = _merge_all(world, main, answer, [n for n in dict.fromkeys(answer["queue"]) if n not in kept], errors)
         for item in answer["append"]:
             try:

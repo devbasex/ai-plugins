@@ -52,16 +52,18 @@ def test_起動した_ndf_run_が動いている間は前の回の止まりの�
     world = world_mod.World(1)
     monkeypatch.setattr(world, "_run_folder", lambda main: tmp_path)
     monkeypatch.setattr(
-        world_mod.report, "progress_rows", lambda folder, numbers: [{"name": "#4", "result": "stopped", "reason": "前の回"}]
+        world_mod.report,
+        "progress_rows",
+        lambda folder, numbers: [{"name": "#4", "result": "stopped", "step": "check", "reason": "前の回"}],
     )
     proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
     world._procs[("/repo", 4)] = proc
     try:
-        assert world.run_states("/repo", [4]) == {4: ("running", None)}
+        assert world.run_states("/repo", [4]) == {4: ("running", None, None)}
     finally:
         proc.kill()
         proc.wait()
-    assert world.run_states("/repo", [4]) == {4: ("stopped", "前の回")}
+    assert world.run_states("/repo", [4]) == {4: ("stopped", "check", "前の回")}
 
 
 def test_動いている_ndf_run_の記録が決まった時間変わらなければ止まりとして返し_止めるのは_ndf_run_stop_の口(
@@ -85,9 +87,9 @@ def test_動いている_ndf_run_の記録が決まった時間変わらなけ�
     finally:
         proc.kill()
         proc.wait()
-    assert got[4][0] == plan.STALLED and "工程 build" in str(got[4][1])
-    assert got[5] == ("running", None)
-    assert got[6] == ("waiting", "承認待ち")  # 承認待ちは進まなくても止まりにしない
+    assert got[4][:2] == (plan.STALLED, "build") and "工程 build" in str(got[4][2])
+    assert got[5] == ("running", "check", None)
+    assert got[6] == ("waiting", "approve", "承認待ち")  # 承認待ちは進まなくても止まりにしない
     stopped: list[Any] = []
     monkeypatch.setattr(world_mod.stop, "stop_issues", lambda folder, numbers, environ: (stopped.append((folder, numbers)) or [], []))
     world.stop("/repo", [4])
@@ -119,7 +121,7 @@ def test_材料は_Issue_ごとの最後の_ndf_run_の結果と_partial_の残�
         {"issue": 5, "reason": "実機で確かめる", "progress": "実機で確かめた"},
         {"issue": 6, "reason": "a / b", "progress": None},
     ]
-    assert world.run_states("/repo", [6]) == {6: ("partial", "a / b")}
+    assert world.run_states("/repo", [6]) == {6: ("partial", None, "a / b")}
 
 
 def _material(world: world_mod.World, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, rules: dict[str, Any]) -> dict[str, Any]:

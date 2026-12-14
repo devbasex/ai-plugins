@@ -6,7 +6,7 @@
 2. まとめる: 変える見込みのファイルが重なるか、根本原因が同じか
 3. リファクタリングを入れる: 負債の Issue（題が「リファクタリング:」で始まる）は、待ち行列に入れるだけ。新しく作らない
 4. 順番: 優先順位と意味の依存（ある Issue の結果を前提にする Issue を後ろへ）。直近の停止理由と衝突も見る
-5. 止まった Issue（`runs` の stuck）: 止まった工程と理由から、実行し直す（queue へ入れる）・本文を直して実行し直す（append と queue）・人に問う（ask）を選ぶ
+5. 止まった Issue（`runs` の stuck）: 止まった工程と理由から、実行し直す（queue へ入れる）・本文を直して実行し直す（append と queue）・人に問う（ask）を選ぶ。`plan` の `repeated` にある Issue は、同じ失敗が続いたので ndf queue が流すのをやめ、原因の Issue（`cause`）を起票済み。queue に入れても流さない
 6. バージョンを出す: 前のバージョンからの変更の量とマージした PR の数（`measured`）と、リポジトリの決まり（`rules`）
    `rules.release` が null（ブランチ戦略の設定が無い）か `rules.release.release_pr` が false（スプリントの PR が本番の PR を兼ねる）なら release は null にする。
    `rules.release.versioned` が false（版数を持たない）でも、出すときは patch を選ぶ
