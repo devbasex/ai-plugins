@@ -223,6 +223,10 @@ class World:
             downstream: Any = self.downstream(main)
         except Exception as exc:  # noqa: BLE001 外部コマンド: git・GitHub のどの失敗でも、ほかの材料で判断を続ける
             downstream = {"error": f"{type(exc).__name__}: {exc}"}
+        try:
+            unreleased: Any = self.release_scope(main)
+        except Exception as exc:  # noqa: BLE001 外部コマンド: git・GitHub のどの失敗でも、ほかの材料で判断を続ける
+            unreleased = {"error": f"{type(exc).__name__}: {exc}"}
         return {
             "repo": hub.repo,
             "rules": self.rules(main),
@@ -235,6 +239,7 @@ class World:
             "runs": runs,
             VERIFYING: verifying,
             "downstream": downstream,
+            "unreleased": unreleased,
             "foreign": foreign,
         }
 
