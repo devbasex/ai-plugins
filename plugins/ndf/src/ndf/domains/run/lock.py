@@ -8,6 +8,7 @@
 - 取り直す: 期限の切れたロックは、オーナーのマシンが落ちたものとして、ref がそのコミットを指すことを条件に置き換える
 - 外す: ref が自分のコミットを指すことを条件に消す
 - 版上げ: 1 つのリポジトリに 1 つの `refs/ndf/lock/release` を同じ手順で掛ける（`hold_release`。#6015）
+- マージの順番: merge の工程の Issue は、同じコミットに押さえ（`turn`。押さえた時刻と変えたファイル）も書き、ほかのマシンの `order` が読む（#6083）
 - 読む: `git fetch` の 1 回で全部の ref とメッセージを手元の同じ名前へ写して読む
 
 マシンの名前は環境変数 `NDF_MACHINE`、無ければホスト名。人が見て分かるように、Issue に `ndf: running (<マシン>)` のラベルを補助で付ける
@@ -23,7 +24,7 @@ import sys
 import urllib.parse
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -53,13 +54,14 @@ class LockError(Exception):
 
 @dataclass(frozen=True)
 class Lock:
-    """1 つの Issue（`number` が `RELEASE` なら版上げ）のロック。`sha` は ref が指すコミット、`at`・`expires` は UTC の ISO 8601。"""
+    """1 つの Issue（`number` が `RELEASE` なら版上げ）のロック。`sha` は ref が指すコミット、`at`・`expires` は UTC の ISO 8601、`turn` はマージの順番の押さえ（`since`・`files`。無ければ None）。"""
 
     number: int
     sha: str
     machine: str
     at: str
     expires: str
+    turn: Optional[dict[str, Any]] = None
 
     def expired(self, now: datetime) -> bool:
         return now >= datetime.fromisoformat(self.expires)
@@ -95,18 +97,19 @@ def _parse_lock(number: int, sha: str, text: str) -> Lock:
     body = text.split("\n", 1)[1] if "\n" in text else "{}"
     try:
         got = json.loads(body)
-        return Lock(number, sha, str(got["machine"]), str(got["at"]), str(got["expires"]))
+        return Lock(number, sha, str(got["machine"]), str(got["at"]), str(got["expires"]), got.get("turn"))
     except (ValueError, KeyError, TypeError):  # 読めないロックは期限の切れたものとして扱い、取り直せるようにする
         return Lock(number, sha, "?", "1970-01-01T00:00:00+00:00", "1970-01-01T00:00:00+00:00")
 
 
-def _lock_commit(g: git.Git, number: int, who: str, now: datetime, parent: Optional[str]) -> Lock:
+def _lock_commit(g: git.Git, number: int, who: str, now: datetime, parent: Optional[str], turn: Optional[dict[str, Any]] = None) -> Lock:
     at = now.isoformat(timespec="seconds")
     expires = (now + timedelta(seconds=limits.seconds(LIMIT))).isoformat(timespec="seconds")
-    message = f"{_NS} lock #{number}\n" + json.dumps({"machine": who, "at": at, "expires": expires}, ensure_ascii=False)
+    message = f"{_NS} lock #{number}\n" + json.dumps({"machine": who, "at": at, "expires": expires, "turn": turn})
     tree = g.run_bytes("mktree", stdin=b"").decode().strip()
-    sha = g.run(*_WHO, "commit-tree", tree, "-m", message, *(("-p", parent) if parent else ())).strip()
-    return Lock(number, sha, who, at, expires)
+    # 押さえのファイルが多いと引数の長さの上限を超えるので、標準入力で渡す
+    sha = g.run_bytes(*_WHO, "commit-tree", tree, "-F", "-", *(("-p", parent) if parent else ()), stdin=message.encode()).decode().strip()
+    return Lock(number, sha, who, at, expires, turn)
 
 
 def _push_lock(g: git.Git, remote: str, number: int, sha: str, expect: str) -> bool:
@@ -141,13 +144,22 @@ def _fetch_locks(g: git.Git, remote: str) -> dict[int, Lock]:
 def take_lock(g: git.Git, remote: str, number: int, who: str, now: Optional[datetime] = None) -> Got:
     """Issue にロックを掛ける。自分のロックなら延ばし、期限の切れた他人のロックは取り直す。取り合いに負けたらオーナーを返す。
     保存先の読み書きの失敗は、上限の設定の回数までやり直す（一時的な失敗で止めない）。"""
-    again = tenacity.Retrying(
+    return _retrying_store()(_try_lock, g, remote, number, who, now or _utc_now())
+
+
+def _retrying_store() -> tenacity.Retrying:
+    return tenacity.Retrying(
         retry=tenacity.retry_if_exception_type((LockError, git.GitError)),
         stop=tenacity.stop_after_attempt(int(limits.value(LIMIT, "attempts"))),
         wait=tenacity.wait_fixed(limits.value(LIMIT, "interval")),
         reraise=True,
     )
-    return again(_try_lock, g, remote, number, who, now or _utc_now())
+
+
+def read_turns(g: git.Git, remote: str) -> dict[int, Lock]:
+    """マージの順番の押さえを持つ、期限の切れていないロック（Issue の番号 → ロック）。読めなければ上限の設定の回数まで読み直す。"""
+    found, at = _retrying_store()(read_locks, g, remote), _utc_now()
+    return {number: held for number, held in found.items() if held.turn is not None and not held.expired(at)}
 
 
 def _try_lock(g: git.Git, remote: str, number: int, who: str, now: datetime) -> Got:
@@ -165,9 +177,9 @@ def _try_lock(g: git.Git, remote: str, number: int, who: str, now: datetime) -> 
 
 
 def renew(g: git.Git, remote: str, lock: Lock, now: Optional[datetime] = None) -> Optional[Lock]:
-    """ロックの期限を延ばす。別のマシンに取り直されていれば None。同じマシンが先に延ばしていればそのロックを、
+    """ロックの期限を延ばす（`lock` の押さえ `turn` も書く）。別のマシンに取り直されていれば None。同じマシンが先に延ばしていればそのロックを、
     保存先に届かなければ前のロックのまま返す。"""
-    new = _lock_commit(g, lock.number, lock.machine, now or _utc_now(), lock.sha)
+    new = _lock_commit(g, lock.number, lock.machine, now or _utc_now(), lock.sha, lock.turn)
     if _push_lock(g, remote, lock.number, new.sha, lock.sha):
         return new
     try:
@@ -224,6 +236,21 @@ class Held:
             return False
         self.lock = got
         return True
+
+    def hold_turn(self, turn: Optional[dict[str, Any]]) -> None:
+        """マージの順番の押さえをロックに書く（None なら消す）。期限も延びる。書けなければ `LockError`。"""
+        _retrying_store()(self._try_turn, turn)
+
+    def _try_turn(self, turn: Optional[dict[str, Any]]) -> None:
+        before = self.lock
+        got = renew(self.g, self.remote, replace(before, turn=turn))
+        if got is None:
+            raise LockError(f"#{before.number} のロックを別のマシンが取り直した")
+        if got.sha == before.sha:
+            raise LockError(f"{lock_ref(before.number)} を書けない")
+        self.lock = got
+        if got.turn != turn:  # 同じマシンの queue が先に延ばした。そのロックへ書き直す
+            raise LockError(f"{lock_ref(before.number)} を先に延ばされた")
 
 
 @contextmanager

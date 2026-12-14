@@ -9147,6 +9147,13 @@
       "code": "refs/ndf/lock"
     },
     {
+      "term": "マージの順番の押さえ",
+      "context": "ndf-parallel",
+      "meaning": "merge の工程に着いた ndf run の Issue が、マージされるまで記録と Issue のロックに書いておく、押さえた時刻と実際に変えたファイル。ファイルの重なる後の PR はこれが消えるまでマージを待つ",
+      "source": "plugins/ndf/src/ndf/domains/run/order.py",
+      "code": "hold"
+    },
+    {
       "term": "版上げのロック",
       "context": "ndf-parallel",
       "meaning": "ndf run --release が版上げの間だけリポジトリに 1 つ掛ける、マシン間の期限つきのマーカー（git ref refs/ndf/lock/release）。取れなければ版上げを始めない。成功・失敗・承認待ちのどれで終わっても外す",
