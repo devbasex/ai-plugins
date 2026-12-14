@@ -10,7 +10,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from relay_children import put_usage, register
 from strategy_fixture import section
+from ndf.contracts import facts
 from ndf.domains.queue import plan
 from ndf.domains.queue import world as world_mod
 
@@ -239,6 +241,24 @@ def test_認証は_gh_の_401_と_claude_のログインの止まりを種類ご
     got = world.auth("/repo")
     assert set(got) == {"gh", "claude"} and "Bad credentials" in got["gh"]
     assert world.auth("/repo") == {"claude": "ログインしていない"}
+
+
+def test_アカウントの使用率は登録簿の取得の記録から上限と見込みの量が入らないこととリセットの時刻を読む(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in (*facts.ids("env", child="account-drop"), "NDF_ACCOUNTS_DIR", "NDF_CLAUDE_ACCOUNT", "NDF_RELAY_DIR", "NDF_RELAY_PIN"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("CLAUDE_CODE_USE_BEDROCK", raising=False)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    assert world_mod.World(1).usage() == []  # 登録簿にアカウントが無ければ絞らない
+    register(tmp_path, "work1", "work2", "work3")
+    put_usage(tmp_path, "work1", 100)  # 1 時間後に解ける 5 時間の窓が上限
+    put_usage(tmp_path, "work2", 99)  # ndf run の呼び出しの見込みの量が残りに入らない
+    put_usage(tmp_path, "work3", 10)
+    rows = {r["name"]: r for r in world_mod.World(1).usage()}
+    assert (rows["work1"]["limited"], rows["work2"]["limited"], rows["work3"]["limited"]) == (True, False, False)
+    assert (rows["work2"]["near"], rows["work3"]["near"]) == (True, False)
+    assert rows["work1"][plan.RESETS] is not None and rows["work2"][plan.RESETS] is None
 
 
 class NdfHub(Hub):

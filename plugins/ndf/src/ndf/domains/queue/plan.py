@@ -51,6 +51,11 @@
 リポジトリは別のディレクトリから回っている周へメッセージ（`join`）で足し、`leave` で外す（#5917）。外すと待ち行列を捨てて新しく
 判断も起動もせず、流している `ndf run` が終わってから計画から消える。同時に流す数（`World.concurrency`）はすべてのリポジトリで分け合う。
 
+アカウントの使用率（5 時間・7 日の窓。`World.usage`）は休みの読み直しのたびに読み、計画の `usage` に残す（#5891）。登録した
+すべてのアカウントが上限なら、新しい `ndf run`（続きとバージョンを出すものを含む）を始めず、いちばん早いリセットの時刻を
+`usage.reset_at` に出して休む。すべてが `ndf run` の呼び出しの見込みの量（中継の `relay.launch-need` の call）を残りに入れられないなら、同時に流す数を
+`NEAR_SLOTS` に減らす。リセットを過ぎると窓は 0% として読まれるので、次の読み直しで止めずに続きから流す。流している `ndf run` は止めない。
+
 止まりを判断の AI が NDF の不具合と回答したら（`ndf_bugs`）、NDF のリポジトリへ起票し（同じ題なら本文に追記）、止まった Issue の
 blocked by に足して待ち行列から外す（計画の `blocked` に入り、ほかの blocked by と同じく流さない）。起票元のラベルのある Issue（`foreign`）は、
 起票したリポジトリをこのマシンの計画が持てば待ち行列の先頭へ出し、持たなければ後ろに置いて、ほかに流す Issue が無くスロットが空いたときだけ
@@ -102,6 +107,12 @@ JOIN, LEAVE = "join", "leave"
 AUTO_LEVEL = "patch"
 # 計画の `judgments` に残す直近の判断の数（すべての判断はステップの出力に残る）
 KEPT = 20
+# アカウントの使用率の計画の `usage.state`: すべてが上限（新しく始めない）・すべてが `ndf run` の呼び出しの見込みの量を残りに入れられない（同時に流す数を減らす）（#5891）
+LIMITED, NEAR = "limited", "near"
+# すべてのアカウントが見込みの量を残りに入れられないときに同時に流す数
+NEAR_SLOTS = 1
+# アカウントの使用率の行と計画の `usage` の、上限が戻る時刻のキー
+RESETS = "reset_at"
 
 
 class World(Protocol):
@@ -112,6 +123,8 @@ class World(Protocol):
     def limits(self, main: str) -> Mapping[str, Any]: ...
 
     def auth(self, main: str) -> dict[str, str]: ...
+
+    def usage(self) -> list[dict[str, Any]]: ...
 
     def measure(self, main: str, last: Optional[Mapping[str, Any]]) -> trigger.Measured: ...
 
@@ -171,8 +184,8 @@ _ctx: dict[str, Any] = {}
 
 
 def initial() -> dict[str, Any]:
-    """計画の全体。`notified` は人へ知らせ済みの知らせのキー（`_notices`）。"""
-    return {"cycle": 0, "repos": {}, "wishes": [], "judgments": [], "usd": 0.0, "notified": []}
+    """計画の全体。`notified` は人へ知らせ済みの知らせのキー（`_notices`）、`usage` はアカウントの使用率で絞っている間の値（`throttle`）。"""
+    return {"cycle": 0, "repos": {}, "wishes": [], "judgments": [], "usd": 0.0, "notified": [], "usage": None}
 
 
 def new_entry() -> dict[str, Any]:
@@ -293,7 +306,7 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
         state, events = queue_observe(state)
         state = queue_guard(state)
         looked = queue_look(state, events)
-        state = _with_auth(state, looked)
+        state = _with_looked(state, looked)
         _publish(state)
         if looked["wake"]:
             break
@@ -605,8 +618,34 @@ def queue_look(state: Mapping[str, Any], events: Mapping[str, list[str]]) -> dic
             [] if pause is not None else trigger.judge_reasons(measured, entry["last"], at, world.limits(main), [*events[main], *wished])
         )
         repos[main] = {"metrics": measured._asdict(), "reasons": reasons, **checked}
-    wake = any(r["reasons"] for r in repos.values()) or bool(_starts(_with_auth(state, {"repos": repos}), world))
-    return {"repos": repos, "wake": wake}
+    usage = throttle(_read_usage(world), world.concurrency)
+    wake = any(r["reasons"] for r in repos.values()) or bool(_starts(_with_looked(state, {"repos": repos, "usage": usage}), world))
+    return {"repos": repos, "usage": usage, "wake": wake}
+
+
+def _read_usage(world: World) -> list[dict[str, Any]]:
+    """アカウントごとの使用率の行。読めなければ空（絞らない）。"""
+    try:
+        return world.usage()
+    except Exception as exc:  # noqa: BLE001 ファイル: 使用率の記録が読めなくても計画は止めない
+        print(f"アカウントの使用率を読めない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+        return []
+
+
+def throttle(rows: Sequence[Mapping[str, Any]], concurrency: int) -> Optional[dict[str, Any]]:
+    """アカウントの使用率の行（`limited`・`near`・上限が戻る時刻 `reset_at` の Unix 秒）から、絞る値。絞らなければ None。
+
+    すべてが上限なら同時に流す数は 0 で、`reset_at` はいちばん早いリセットの時刻（分からなければ None）。
+    すべてが見込みの量を残りに入れられなければ `NEAR_SLOTS`（`concurrency` より大きくしない）。アカウントが無ければ絞らない。"""
+    if not rows:
+        return None
+    if all(r["limited"] for r in rows):
+        resets = [float(r[RESETS]) for r in rows if r[RESETS] is not None]
+        at = datetime.fromtimestamp(min(resets)).astimezone().isoformat(timespec="minutes") if resets else None
+        return {"state": LIMITED, "slots": 0, RESETS: at}
+    if all(r["limited"] or r["near"] for r in rows):
+        return {"state": NEAR, "slots": min(NEAR_SLOTS, concurrency), RESETS: None}
+    return None
 
 
 def _check_auth(world: World, main: str, entry: Mapping[str, Any]) -> Optional[dict[str, str]]:
@@ -621,9 +660,10 @@ def _check_auth(world: World, main: str, entry: Mapping[str, Any]) -> Optional[d
     return expired
 
 
-def _with_auth(state: Mapping[str, Any], looked: Mapping[str, Any]) -> dict[str, Any]:
-    """測った認証を計画へ写す（切れた種類と理由。通れば空）。確かめられなかったリポジトリは前の値のまま。"""
+def _with_looked(state: Mapping[str, Any], looked: Mapping[str, Any]) -> dict[str, Any]:
+    """測った認証（切れた種類と理由。通れば空）とアカウントの使用率で絞る値を計画へ写す。確かめられなかったリポジトリの認証は前の値のまま。"""
     state = copy.deepcopy(dict(state))
+    state["usage"] = looked["usage"]
     for main, seen in looked["repos"].items():
         if "auth" in seen:
             state["repos"][main]["auth"] = dict(seen["auth"])
@@ -837,11 +877,12 @@ def queue_plan_starts(state: Mapping[str, Any]) -> list[tuple[str, int, str]]:
 
 
 def _starts(state: Mapping[str, Any], world: World) -> list[tuple[str, int, str]]:
-    """これから起動するもの。止まった `ndf run` の続き・承認の回答を渡す続き・バージョンを出す・待ち行列の先頭の順。中断の間は空。"""
-    if paused(_ctx["folder"]) is not None:
+    """これから起動するもの。止まった `ndf run` の続き・承認の回答を渡す続き・バージョンを出す・待ち行列の先頭の順。中断の間と、すべてのアカウントが上限の間は空。"""
+    usage = state.get("usage")
+    if paused(_ctx["folder"]) is not None or (usage is not None and usage["state"] == LIMITED):
         return []
     out: list[tuple[str, int, str]] = []
-    free = world.concurrency - _slots_used(state)
+    free = (world.concurrency if usage is None else usage["slots"]) - _slots_used(state)
     ready = {main: entry for main, entry in state["repos"].items() if not entry.get("auth")}  # 認証が切れたリポジトリは始めない
     for main, entry in ready.items():
         out += [(main, n, AGAIN) for n in entry[AGAIN]]

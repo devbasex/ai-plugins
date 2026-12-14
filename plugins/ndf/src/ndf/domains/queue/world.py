@@ -16,6 +16,8 @@
 - 人へ知らせるときは `ndf notify` と同じ Slack の口（`notify.slack_settings`・`notify.slack_call`）で 1 回送る。設定は
   環境変数とメインディレクトリから上の `.env` から読み、無ければ送らない（#5896）
 - 認証（gh・`claude auth status`・クラウド）は周ごとに確かめ、切れた種類と理由を返す（`auth`。#5895）
+- アカウントの使用率は中継の登録簿の取得の記録から、`ndf run` がアカウントを選ぶのと同じ読み方（`accounts.usages`・`ndf run` の
+  呼び出しの見込みの量 `account_choice.need`）で読む（`usage`。#5891）。Bedrock などの従量の接続と、登録簿にアカウントが無いときは空（絞らない）
 - 止まりが NDF の不具合なら NDF のリポジトリ（公開）へ起票し、同じ題があれば追記する。環境の値を外し、起票元のリポジトリを本文の先頭と
   ラベルに残し、止まった Issue の blocked by に足す（`report_ndf`。#5897）。材料には起票元のラベルのある Issue（`foreign`）を載せる
 """
@@ -39,8 +41,9 @@ from ndf.adapters import ci, git, github, notify, publish
 from ndf.contracts import limits
 from ndf.core import branch_strategy, places
 from ndf.domains.queue import trigger
-from ndf.domains.queue.plan import ANSWERS, APPROVALS, FINISHED, STALLED
-from ndf.domains.relay import account_metered
+from ndf.domains.queue.plan import ANSWERS, APPROVALS, FINISHED, RESETS, STALLED
+from ndf.domains.relay import account_choice, account_decide, account_lease, account_metered, accounts
+from ndf.domains.relay import account_registry as reg
 from ndf.domains.release import ndf_settings
 from ndf.domains.run import children, debt, destination, detach, flow, gate, halt, lock, order, report, stop
 from ndf.domains.run.outside import Failed, Outside
@@ -195,6 +198,24 @@ class World:
             problem = detach.account_login_problem(os.environ, Path(main), self.account)
             if problem is not None:
                 out["claude"] = problem
+        return out
+
+    def usage(self) -> list[dict[str, Any]]:
+        """登録したアカウントごとの、上限か（`limited`）・`ndf run` の呼び出しの見込みの量が残りに入らないか（`near`）・
+        上限が戻る時刻（`reset_at`。Unix 秒、分からなければ None）。"""
+        if account_metered.from_env(os.environ) is not None:
+            return []
+        store = reg.store_dir(reg.with_shared(os.environ))
+        loaded = account_choice.loaded(store)
+        now = time.time()
+        rows = {r.name: r for r in accounts.usages(store, now, {n: a.generation for n, a in loaded.items()})}
+        need = account_choice.need(account_lease.CALL)
+        out: list[dict[str, Any]] = []
+        for name, acc in loaded.items():
+            row = rows.get(name)
+            limited = row is not None and row.limited
+            resets = accounts.resets_at(store, name, acc.generation, now) if limited else None
+            out.append({"name": name, "limited": limited, "near": not account_decide.fits(row, need), RESETS: resets})
         return out
 
     def _base(self, main: str) -> tuple[git.Git, str, str]:
