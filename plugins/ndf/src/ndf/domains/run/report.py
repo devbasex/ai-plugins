@@ -20,7 +20,7 @@ from types import MappingProxyType
 from typing import Any, Optional
 
 from ndf import process_start
-from ndf.domains.run import detach, flow, record
+from ndf.domains.run import detach, flow, record, step_progress
 
 
 # `ndf run` が Issue ごとに作るブランチ（作業ブランチと、検証ブランチへの PR の短命ブランチ `run/<番号>-for-<検証ブランチ>`）
@@ -135,13 +135,21 @@ def status_row(data: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def progress_rows(
-    folder: Path, numbers: Sequence[int] = (), notes: Mapping[int, Mapping[str, Any]] = MappingProxyType({})
+    folder: Path,
+    numbers: Sequence[int] = (),
+    notes: Mapping[int, Mapping[str, Any]] = MappingProxyType({}),
+    with_steps: bool = False,
 ) -> list[dict[str, Any]]:
     """`folder` の記録の進み具合を Issue の番号の順に読む。`numbers` を渡せばその Issue だけ。記録が無ければ空。書き込みの排他を取らない。
 
     `notes` は Issue ごとの止まりの記録（`stops.read`）で、ある Issue には `stop` に添える。Issue の記録が無い Issue は、
-    止まりの記録だけから止まりの行を作る（`--detach` で始める前に止まった。#5875）。"""
-    rows = {data["issue"]: status_row(data) for data in issue_records(folder, numbers)}
+    止まりの記録だけから止まりの行を作る（`--detach` で始める前に止まった。#5875）。
+    `with_steps` なら、記録のある Issue に工程ごとの経過を `step_progress` で添える（#5999）。"""
+    rows = {}
+    for data in issue_records(folder, numbers):
+        got = rows[data["issue"]] = status_row(data)
+        if with_steps:
+            got["step_progress"] = step_progress.step_rows(data, got["result"])
     for number, note in notes.items():
         rows[number] = {**rows[number], "stop": dict(note)} if number in rows else _stop_only_row(number, note)
     return [rows[n] for n in sorted(rows)]
@@ -164,6 +172,9 @@ STATUS_COLUMNS = (
     ("費用（USD）", "usd"),
     ("最後に変わった時刻", "updated_at"),
 )
+
+# 1 件を指したときの表に足す列
+STEP_COLUMN = ("工程ごと", lambda r: " ".join(f"{s['id']}={s['state']}" for s in r["step_progress"]) if "step_progress" in r else None)
 
 
 def medians(items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:

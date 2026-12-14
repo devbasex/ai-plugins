@@ -113,6 +113,7 @@ def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     git = Git(tree)
     chapters = sorted(tree.glob(f"{ROOT}/*/detail/*.md"))
     if not chapters:
+        job.skip()
         job.save(docs="文書の一式が無い")
         return
     git.run("add", "-A")
@@ -122,6 +123,7 @@ def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     found = match_chapters(git, tree, chapters, since)
     drafts = draft_dirs(tree, job.number)
     if not found.owned and not found.unowned and not drafts:
+        job.skip()
         job.save(docs="文書だけの変更")
         return
     draft_files = _draft_files(tree, drafts)

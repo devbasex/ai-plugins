@@ -1,0 +1,105 @@
+"""`ndf run` の終わり方: 進めた Issue の行と要約を組み、止まった・起動し直す・リリースした結果 JSON を出す。
+
+Issue を進める手順は `cli` が持ち、ここは進め終えた `Job` だけを読む。リリースは止まった Issue が無いときだけ行う。
+"""
+
+from __future__ import annotations
+
+import importlib
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any, Optional
+
+from ndf import cli
+from ndf.contracts import result
+from ndf.core import places
+from ndf.domains.run import detach, flow, report
+
+TOOL = cli.tool_of(f"{__package__}.cli")
+# 同時に進める数・AI に許す Tool・集計の最終工程を読む定義（どのモードの定義も同じ値を持つ）
+WORKFLOW = "prototype"
+
+
+def job_item(job: flow.Job) -> dict[str, Any]:
+    """進めた Issue 1 件の、結果の items の行。"""
+    data = job.data
+    done = data["status"] == flow.DONE
+    row = {"kind": "issue", "name": f"#{job.number}", "result": data["status"], "pr": data.get("pr"), "usd": data["usd"]}
+    row["docs"], row["mode"] = data.get("docs"), data.get("mode")
+    if done and data.get("unmet"):
+        return {**row, "result": flow.PARTIAL, "unmet": data["unmet"]}
+    if done or data["status"] == flow.CLOSED:
+        return row
+    stopped = {**row, "step": data["step"], "reason": data["reason"], "worktree": data.get("worktree")}
+    if data["status"] == flow.WAITING:
+        return {**stopped, "approval": data["approval"]}
+    return {**stopped, "disk": data["disk"]} if "disk" in data else stopped
+
+
+def _finished_summary(merged: int, partial: int, closed: int) -> str:
+    """止まった Issue が無いときの要約の文。"""
+    summary = f"{merged} 件の Issue をマージした"
+    if partial:
+        summary += f"（うち {partial} 件は満たしていない受け入れ条件が残り、Issue を開いたまま残した。残りは items の unmet）"
+    if closed:
+        summary += f"（ほかに {closed} 件は Issue が閉じているので流していない）"
+    return summary
+
+
+def _release(level: str, main: Path, jobs: Sequence[flow.Job], approve: bool) -> dict[str, Any]:
+    """バージョンを上げて出す。出した後は記録に残し、同じ Issue でもう一度実行しても 2 度出さない。"""
+    rows = report.rows(places.prepare("ndf-run", main), flow.load(WORKFLOW)["lead_until"])
+    out = importlib.import_module("ndf.domains.run.release").release(level, main, rows, approve)
+    for job in jobs:
+        job.save(released=True)
+        flow.keep(job)
+    return out
+
+
+def _relaunch_stop(jobs: Sequence[flow.Job], fields: Mapping[str, Any], mark: Optional[str]) -> Optional[int]:
+    """NDF の新しいバージョンのために止まった Issue があれば、終了コードの表の `relaunch` で終える。無ければ None。
+
+    `fields` は結果に添える items・metrics・warnings。`--detached` のマーカー `mark` があれば、繰り返しが次に打つ新しいバージョンの `bin/ndf` をその隣へ書く（#5856）。"""
+    moved = next((m for j in jobs if (m := detach.relaunching(j.data)) is not None), None)
+    if moved is None:
+        return None
+    detail = (
+        f"NDF の新しいバージョン {moved['to']} がある（動いているのは {moved['from']}）。"
+        f"{moved['entrypoint']} で同じ引数で実行すると、新しいバージョンで続きから進む"
+    )
+    fields = {**fields, "metrics": {**fields["metrics"], "relaunch": moved}}
+    return result.emit(detach.relaunch_result(TOOL, detail, moved["entrypoint"], mark, **fields))
+
+
+def conclude(jobs: Sequence[flow.Job], notes: Sequence[str], main: Path, level: Optional[str], approve: bool, mark: Optional[str]) -> int:
+    """進め終えた `jobs` の結果 JSON を出して終了コードを返す。止まった Issue が無ければ、先に幅 `level` のリリースを行う。
+
+    `approve` は `--approve`、`mark` は `--detached` のマーカー、`notes` は結果の `warnings`。"""
+    items = [job_item(j) for j in jobs]
+    left = [i for i in items if i["result"] not in (flow.DONE, flow.PARTIAL, flow.CLOSED)]
+    closed = sum(1 for i in items if i["result"] == flow.CLOSED)
+    metrics: dict[str, Any] = {
+        "done": len(items) - len(left) - closed, "stopped": len(left), flow.CLOSED: closed, "usd": round(sum(i["usd"] for i in items), 4),
+    }  # fmt: skip
+    fields: dict[str, Any] = {"items": items, "metrics": metrics, "warnings": notes}
+    relaunched = _relaunch_stop(jobs, fields, mark)
+    if relaunched is not None:
+        return relaunched
+    if left:
+        gaps = [{"kind": i["step"], "name": i["name"], "reason": i["reason"]} for i in left]
+        detail = f"{len(items)} 件のうち {len(left)} 件が止まった。理由を直して（承認待ちなら、{flow.ANSWER_HINT}）同じコマンドをもう一度実行すると続きから進む"
+        return result.emit(result.stopped(TOOL, "incomplete", detail, gaps=gaps, **fields))
+    partial = metrics["partial"] = sum(1 for i in items if i["result"] == flow.PARTIAL)
+    summary = _finished_summary(len(items) - closed, partial, closed) if items else "リリースした"
+    if level is not None and (not jobs or not all(j.data.get("released") for j in jobs)):
+        try:
+            metrics["release"] = _release(level, main, jobs, approve and not jobs)
+        except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、マージした Issue の結果を添えて止まる
+            if hasattr(exc, "approval"):  # 版上げの PR の承認を待つ（release.ApprovalWaiting）
+                metrics["release"] = {"approval": exc.approval}
+                detail = f"{exc}。利用者が承認した後にだけ --release {level} --approve（Issue の番号は省く）を添えてもう一度実行すると続きから進む"
+                gaps = [{"kind": "release", "name": exc.approval["pr"], "reason": str(exc)}]
+                return result.emit(result.stopped(TOOL, "incomplete", detail, gaps=gaps, **fields))
+            detail = f"{summary}が、リリースに失敗した: {exc}" if items else f"リリースに失敗した: {exc}"
+            return result.emit(result.stopped(TOOL, "unknown", detail, **fields))
+    return result.emit(result.result(TOOL, result.OK, summary, **fields))

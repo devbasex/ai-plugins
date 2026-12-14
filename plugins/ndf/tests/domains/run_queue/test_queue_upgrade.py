@@ -119,7 +119,7 @@ def test_新しいバージョンへ渡して終わり_渡せなければ理由�
     assert why in out["summary"]
     handed = Path(f"{mark}{detach.NEXT}")
     assert (handed.read_text() if handed.exists() else None) == (str(entry) if usable and detached else None)
-    assert not (places.prepare("ndf-queue", tmp_path) / queue_cli.RUNNER).exists()
+    assert not (places.prepare("ndf-queue", tmp_path) / queue_cli.runner.RUNNER).exists()
 
 
 def test_起動し直せずに止まった計画は状態に理由が出る(
