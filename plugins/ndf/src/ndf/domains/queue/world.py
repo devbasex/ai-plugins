@@ -39,7 +39,7 @@ from ndf.domains.queue import account_state, authors, base_span, judge_materials
 from ndf.domains.queue.own_locks import tend_locks
 from ndf.domains.queue.priority import RANK
 from ndf.domains.queue.scope import AUTHORS, INSIDE, MILESTONE, SCOPE
-from ndf.domains.queue.shape import ANSWERS, APPROVALS, FINISHED, NEWER_VERSION, RELEASE_ASK, REPEATED, VERIFYING
+from ndf.domains.queue.shape import ANSWERS, APPROVALS, FINISHED, NEWER_VERSION, RELEASE_ASK, REPEATED, UNBLOCK, VERIFYING
 from ndf.domains.release import ndf_settings
 from ndf.domains.run import children, debt, destination, flow, halt, issues, lock, order, report, stop, stops, upgrade
 from ndf.domains.run.outside import Failed, Outside
@@ -66,6 +66,7 @@ PLAN_KEYS = (
     ANSWERS,
     "locked",
     "blocked",
+    UNBLOCK,
 )
 
 

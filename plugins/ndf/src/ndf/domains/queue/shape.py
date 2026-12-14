@@ -35,6 +35,8 @@ VERSIONED = "versioned"
 BASE_RED = "base_red"
 # 計画のリポジトリの、`--status` に出す Issue の題と開いた blocked by の相手（`world.World.issue_facts` の行）と、それを読んだ時刻の項目（#5998）
 FACTS, FACTS_AT = "facts", "facts_at"
+# 計画のリポジトリの、開いた blocked by が閉じたら判断を待たずに流し直す Issue の項目（#6068）
+UNBLOCK = "unblock"
 
 
 def initial() -> dict[str, Any]:
@@ -53,6 +55,7 @@ def new_entry() -> dict[str, Any]:
     `failures` は失敗の種類ごとの止まった Issue、`repeated` は回数に達して流すのをやめた種類と原因の Issue、
     `verifying` は partial で終わった確かめ待ちの Issue、`approvals` は承認を待つ Issue と材料、`answers` は渡す前の人の回答、
     `locked` は他のマシンが流している Issue とマシンの名前、`blocked` は開いた blocked by が残る Issue（#5926）。
+    `unblock` は、流すと決めた・止まった Issue のうち blocked by が閉じるのを待つもの（#6068）。
     `name` は GitHub のリポジトリ（owner/name）、`foreign` は起票元のラベルのある Issue（#5897）、
     `priority` はこのマシンでのリポジトリの優先（小さいほど先。無ければ None で最後。#5947）、`version` は直近に測ったバージョン。
     `scope` は流してよい範囲（無ければ None ですべて）、`in_scope` は範囲の中の開いている Issue（#5958）。
@@ -62,7 +65,7 @@ def new_entry() -> dict[str, Any]:
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
         FAILURES: {}, REPEATED: [], VERIFYING: [], APPROVALS: [], ANSWERS: [], BASE_RED: None, "leaving": False,
-        "auth": {}, "locked": [], "blocked": [], "name": None, "foreign": [], priority.RANK: None, "version": None,
+        "auth": {}, "locked": [], "blocked": [], UNBLOCK: [], "name": None, "foreign": [], priority.RANK: None, "version": None,
         SCOPE: None, AUTHORS: None, INSIDE: [], OUTSIDE: 0, FACTS: [], FACTS_AT: None, RETRIED: [],
     }  # fmt: skip
 
@@ -98,6 +101,18 @@ def shown_issues(entry: Mapping[str, Any]) -> list[int]:
     """`--status` に出る Issue（題を読むもの）。"""
     others = [*(v["issue"] for v in entry[VERIFYING]), *locked_issues(entry), *(r["cause"] for r in entry[REPEATED])]
     return list(dict.fromkeys([*held_here(entry), *entry["blocked"], *others]))
+
+
+def requeue_unblocked(entry: dict[str, Any]) -> None:
+    """blocked by がすべて閉じた Issue を、判断を待たずに待ち行列の先頭へ戻す（#6068）。"""
+    waiting, blocked = entry.setdefault(UNBLOCK, []), set(entry["blocked"])  # 前の形の計画の途中の周には項目が無い
+    freed = [n for n in waiting if n not in blocked]
+    if not freed:
+        return
+    entry[UNBLOCK] = [n for n in waiting if n in blocked]
+    entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in freed]
+    held = {*held_here(entry), *repeated_issues(entry), *(v["issue"] for v in entry[VERIFYING])}
+    entry["queue"] = [*(n for n in freed if n not in held), *entry["queue"]]
 
 
 def locks_to_renew(entry: Mapping[str, Any]) -> list[int]:
