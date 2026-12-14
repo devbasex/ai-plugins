@@ -28,11 +28,13 @@ TAIL = 12000
 
 
 class Failed(Exception):
-    """工程の失敗。`log` があれば AI に渡して直させる。無ければ、その Issue はここで止まる。"""
+    """工程の失敗。`log` があれば AI に渡して直させる。無ければ、その Issue はここで止まる。
 
-    def __init__(self, reason: str, log: Optional[str] = None):
+    `note` は止まりの記録の種類と値（`stops`。利用上限・ログインが無いなど。#5875）。"""
+
+    def __init__(self, reason: str, log: Optional[str] = None, note: Optional[dict[str, Any]] = None):
         super().__init__(reason)
-        self.reason, self.log = reason, log
+        self.reason, self.log, self.note = reason, log, note
 
 
 class Conflict(Failed):
@@ -120,8 +122,8 @@ class Outside:
         argv = claude.claude_args(call)
         environ = child_process_env(launch.env)
         picked = account.pick_account(environ, cwd, argv, self.account, self.current)
-        if isinstance(picked, str):
-            raise Failed(picked)
+        if isinstance(picked, account.Unusable):
+            raise Failed(picked.line, note=picked.note)
         env: dict[str, Optional[str]] = dict(launch.env) if launch.env is not None else {}
         if picked is not None:
             env.update(picked.env)
@@ -133,7 +135,8 @@ class Outside:
         if used is not None:
             self.current = used
         if picked and reply.failure is claude.Failure.USAGE_LIMIT:
-            raise Failed(account.limited_line(environ, used or picked.name))
+            stop = account.limited(environ, used or picked.name)
+            raise Failed(stop.line, note=stop.note)
         if not reply.ok:
             raise Failed(f"AI の呼び出しに失敗した: {reply.error}")
         if contracts.schema_errors(reply.answer, schema_name):

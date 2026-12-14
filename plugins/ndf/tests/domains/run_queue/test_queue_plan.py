@@ -15,7 +15,7 @@ from ndf.domains.queue import plan, trigger
 from ndf.domains.run import record
 
 MAIN = "/repo/a"
-LIMITS = {"changed_lines": 1000, "merged_pulls": 10, "elapsed_hours": 24}
+LIMITS = {"changed_lines": 1000, "merged_pulls": 10, "elapsed_hours": 24, "same_failures": 2}
 
 
 @pytest.fixture(autouse=True)
@@ -50,7 +50,7 @@ class Fake:
     def __init__(self, answers: list[dict[str, Any]], concurrency: int = 2, lines: int = 0):
         self.answers, self.concurrency, self.lines = list(answers), concurrency, lines
         self.calls: list[tuple[Any, ...]] = []
-        self.states: dict[int, tuple[Optional[str], Optional[str]]] = {}
+        self.states: dict[int, tuple[Optional[str], Optional[str], Optional[str]]] = {}
         self.red: Optional[dict[str, Any]] = None  # デフォルトブランチの CI が落ちていればその値
 
     def limits(self, main: str) -> dict[str, Any]:
@@ -60,10 +60,13 @@ class Fake:
         return trigger.Measured("c1", self.lines, 0)
 
     def run_states(self, main: str, numbers: Any) -> dict[int, Any]:
-        return {n: self.states.get(n, ("running", None)) for n in numbers}
+        return {n: self.states.get(n, ("running", None, None)) for n in numbers}
 
     def hold(self, main: str, numbers: Any, overdue: bool) -> None:
         self.calls.append(("hold", tuple(numbers), overdue))
+
+    def stop(self, main: str, numbers: Any) -> None:
+        self.calls.append(("stop", tuple(numbers)))
 
     def materials(self, main: str, entry: Any, looked: Any, wishes: Any) -> dict[str, Any]:
         return {"reasons": looked["reasons"], "requests": [w["text"] for w in wishes]}
@@ -120,7 +123,7 @@ def test_済んだ_Issue_を根拠つきで閉じ_まとめて_待ち行列の�
     assert (entry["running"], entry["queue"]) == ([1, 2], [900])  # まとめた 3・4 はまとめ用の Issue に置き換わる
     assert state["judgments"][-1]["answer"]["close"][0]["evidence"] == "PR 70 が Closes #5"  # 判断と根拠の値が記録に残る
     world.calls.clear()
-    world.states[1] = ("done", None)  # 1 が終わってスロットが空いた
+    world.states[1] = ("done", None, None)  # 1 が終わってスロットが空いた
     state = plan.turn(tmp_path, world)
     assert world.calls == [("launch", 900)]  # 起点に当たらないので判断せず、空いたスロットに次を流す
     assert state["repos"][MAIN]["running"] == [2, 900]
@@ -154,7 +157,7 @@ def test_止まった_Issue_と人の要望は値を待たずに次の判断で�
     world = Fake([answer(queue=[1, 2, 3]), answer(queue=[3, 2, 1], append=[{"issue": 2, "text": "直した"}])], concurrency=1)
     plan.turn(tmp_path, world, [MAIN])
     world.calls.clear()
-    world.states[1] = ("stopped", "検査が落ちた")
+    world.states[1] = ("stopped", "check", "検査が落ちた")
     state = plan.turn(tmp_path, world)
     assert world.calls[0] == ("judge", ("出来事: #1 が止まった（stopped: 検査が落ちた）",))
     assert state["repos"][MAIN]["stuck"] == []  # 実行し直すと決めた 1 は待ち行列へ戻る
@@ -162,13 +165,25 @@ def test_止まった_Issue_と人の要望は値を待たずに次の判断で�
     assert state["repos"][MAIN]["running"] == [3]
 
 
+def test_工程が決まった時間進まない_ndf_run_は止めてから止まりとして判断へ渡し_空いたスロットに次を流す(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1, 2, 3]), answer(queue=[2, 3])], concurrency=2)
+    plan.turn(tmp_path, world, [MAIN])
+    world.calls.clear()
+    world.states[1] = (plan.STALLED, "build", "工程 build が 130 分進んでいない")
+    state = plan.turn(tmp_path, world)
+    assert world.calls[:2] == [("stop", (1,)), ("judge", ("出来事: #1 が止まった（no_progress: 工程 build が 130 分進んでいない）",))]
+    assert world.calls[2:] == [("launch", 3)]  # 止めた 1 の代わりに空いたスロットへ待ち行列の先頭を流す
+    entry = state["repos"][MAIN]
+    assert (entry["running"], entry["queue"]) == ([2, 3], [])
+
+
 def test_中断の間は判断も起動もせず_流している_ndf_run_に止まる求めを伝え_再開で人が止めた_Issue_の続きを起動する(tmp_path: Path) -> None:
     world = Fake([answer(queue=[1, 2, 3])], concurrency=2)
     plan.turn(tmp_path, world, [MAIN])
     world.calls.clear()
     (tmp_path / plan.PAUSE).write_text(json.dumps({"at": 0, "until": None}))
-    world.states[1] = ("stopped_by_user", "止めた")
-    world.states[2] = ("done", None)
+    world.states[1] = ("stopped_by_user", "run", "止めた")
+    world.states[2] = ("done", None, None)
     rounds = iter(range(100))
     real = world.run_states
 
@@ -188,12 +203,12 @@ def test_中断の間は判断も起動もせず_流している_ndf_run_に止�
 def test_判断が_patch_なら流している_Issue_が無くなった後に_patch_で版上げを起動する(tmp_path: Path) -> None:
     world = Fake([answer(queue=[1, 2]), answer(release="patch"), answer()], concurrency=2)
     plan.turn(tmp_path, world, [MAIN])
-    world.states[1] = ("stopped", "検査が落ちた")
+    world.states[1] = ("stopped", "check", "検査が落ちた")
     state = plan.turn(tmp_path, world)  # 2 を流している間に patch と判断した
     assert not any(c[0] == "release" for c in world.calls)
     assert (state["repos"][MAIN]["release"], state["repos"][MAIN]["release_ask"]) == ("patch", None)  # patch は問わない
     world.calls.clear()
-    world.states[2] = ("done", None)
+    world.states[2] = ("done", None, None)
     state = plan.turn(tmp_path, world)
     assert world.calls == [("judge", ("出来事: 待ち行列が空いた",)), ("release", "patch")]
     assert state["repos"][MAIN]["release"] is None
@@ -206,9 +221,9 @@ def test_判断が_minor_major_なら版上げを起動せず質問にし_ほか
     ask = state["repos"][MAIN]["release_ask"]
     assert (ask["level"], ask["since"], ask["lines"], ask["pulls"]) == (level, "v12.2.0", 1500, [{"number": 70, "title": "直した"}])
     assert "#70" in ask["question"]  # 質問にバージョン種別・前のバージョンからの量・入る PR を添える
-    world.states[1] = ("done", None)
+    world.states[1] = ("done", None, None)
     plan.turn(tmp_path, world)
-    world.states[2] = ("done", None)
+    world.states[2] = ("done", None, None)
     state = plan.turn(tmp_path, world)
     assert [c for c in world.calls if c[0] in ("launch", "release")] == [("launch", 1), ("launch", 2)]
     assert state["repos"][MAIN]["release_ask"]["level"] == level  # 回答するまで質問は残る
@@ -238,11 +253,42 @@ def test_プロセスが落ちても_同じコマンドで済んだ判断と起�
     assert plan.last_cycle(tmp_path).workflow_id == f"{plan.PREFIX}1"  # 落ちた周を同じ ID で流し直した
 
 
+def test_同じ工程_同じ理由の止まりが回数に達すると_その種類の_Issue_を流さず_原因の_Issue_を1件だけ起票する(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1, 2, 3, 4])] + [answer(queue=[1, 2, 3, 4, 5])] * 4, concurrency=2)
+    plan.turn(tmp_path, world, [MAIN])
+    world.states[1] = ("stopped", "check", "pytest が見つからない")
+    world.states[2] = ("stopped", "check", "pytest が見つからない")  # 同じ工程・同じ理由が 2 回（回数は 2）
+    state = plan.turn(tmp_path, world)
+    entry = state["repos"][MAIN]
+    assert [c for c in world.calls if c[0] == "umbrella"] == [("umbrella", "ndf queue: 同じ失敗が続いた（check: pytest が見つからない）")]
+    assert entry["repeated"] == [
+        {"kind": "check: pytest が見つからない", "step": "check", "reason": "pytest が見つからない", "issues": [1, 2], "cause": 900}
+    ]
+    assert 1 not in entry["queue"] + entry["running"] and 2 not in entry["queue"] + entry["running"]  # AI が戻しても流さない
+    world.states[3] = ("stopped", "check", "pytest が見つからない")  # 同じ種類の 3 回目は起票し直さない
+    state = plan.turn(tmp_path, world)
+    assert len([c for c in world.calls if c[0] == "umbrella"]) == 1
+    assert state["repos"][MAIN]["repeated"][0]["issues"] == [1, 2, 3]
+    assert 3 not in state["repos"][MAIN]["queue"]
+
+
+def test_種類の違う_Issue_は流し続ける(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1, 2, 3])] + [answer(queue=[1, 2, 3])] * 3, concurrency=2)
+    plan.turn(tmp_path, world, [MAIN])
+    world.states[1] = ("stopped", "check", "pytest が見つからない")
+    world.states[2] = ("stopped", "review", "pytest が見つからない")  # 工程が違えば別の種類
+    state = plan.turn(tmp_path, world)
+    entry = state["repos"][MAIN]
+    assert not any(c[0] == "umbrella" for c in world.calls)
+    assert entry["repeated"] == []
+    assert sorted(entry["running"] + entry["queue"]) == [1, 2, 3]  # 止まった Issue も実行し直す・ほかの Issue も流す
+
+
 def test_partial_で終わった_Issue_は実装があっても閉じず流し直さず確かめ待ちに置き_進行が書かれると外れる(tmp_path: Path) -> None:
     close = [{"issue": 1, "why": "done", "evidence": "detach.py に実装がある"}]
     world = Fake([answer(queue=[1]), answer(close=close, queue=[1]), answer(close=close)], concurrency=1)
     plan.turn(tmp_path, world, [MAIN])
-    world.states[1] = ("partial", "実機で確かめる")
+    world.states[1] = ("partial", "merge", "実機で確かめる")
     world.calls.clear()
     state = plan.turn(tmp_path, world)  # 1 が partial で終わり、待ち行列が空いたので判断する
     entry = state["repos"][MAIN]
@@ -264,7 +310,7 @@ def test_デフォルトブランチの_CI_が落ちている間はマージを�
     plan.turn(tmp_path, world, [MAIN])  # 1 を流している
     world.calls.clear()
     world.red = {"branch": "main", "commit": "c9", "failed": ["pytest"]}
-    world.states[1] = ("stopped", "検査が落ちた")  # 判断が回り、待ち行列を並べ替える
+    world.states[1] = ("stopped", "check", "検査が落ちた")  # 判断が回り、待ち行列を並べ替える
     state = plan.turn(tmp_path, world)
     entry = state["repos"][MAIN]
     assert [c for c in world.calls if c[0] == "umbrella"] == [("umbrella", "デフォルトブランチ main の CI が落ちている")]
@@ -277,7 +323,7 @@ def test_デフォルトブランチの_CI_が落ちている間はマージを�
 
     def states(main: str, numbers: Any) -> Any:
         if next(rounds) == 3:  # 落ちたまま 3 回休んだ後に、直す Issue がマージされて CI が通る
-            world.red, world.states[900] = None, ("done", None)
+            world.red, world.states[900] = None, ("done", None, None)
         return real(main, numbers)
 
     world.run_states = states  # type: ignore[method-assign]

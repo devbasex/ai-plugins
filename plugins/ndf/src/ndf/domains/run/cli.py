@@ -19,6 +19,8 @@ AI が満たせなかった受け入れ条件を返すと、PR はマージし�
 `--report` は何も進めず、書き込みの排他を取らずに記録から Issue ごとの着手からマージまでの時間・工程ごとの時間・費用・直した回数と、手戻り率（マージした PR のうち原因の PR を書いたものの割合）を集計して出す（端末なら表）。
 `--status` は何も進めず、AI も呼ばず、書き込みの排他も取らずに、記録から Issue ごとの進み具合（状態・今の工程・停止理由・PR・費用・時刻）を出す。流している途中に別のプロセスから打てる（#5864）。
 `--detach` で動かしている Issue には、tmux のサーバー・セッションの名前と、つなぐコマンドを `tmux` に添える。
+止まりの記録（`stops`。ログインが無い・利用上限・端末の入力待ち・起動し直しの上限）のある Issue には、種類の値つきで `stop` に添える。
+Issue の記録が無い（始める前に止まった）Issue も、止まりの記録があれば `stopped` の行で出す（#5875）。
 `--detach` は、打つごとに専用の tmux のサーバーを起動し、その中のシェルの繰り返しで同じ引数の `ndf run` を動かして、すぐに戻る（`detach`）。
 承認の回答（`--approve`・`--reject`）は最初の 1 回だけに付け、起動し直しには付けない（次の承認を人が読まずに通さない。#5876）。
 別のプロセスが進めている Issue（記録が進行中で、進めていたプロセスが動いている）は進めず、止まりとして返す。
@@ -40,11 +42,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf import cli
+from ndf import cli, identity
 from ndf.adapters import git, github
 from ndf.contracts import result
 from ndf.core import places
-from ndf.domains.run import children, detach, flow, halt, record, report, retention, steps, stop
+from ndf.domains.run import children, detach, flow, halt, record, report, retention, steps, stop, stops
 from ndf.domains.run.outside import Outside
 from ndf.domains.worktree import sweep
 
@@ -109,8 +111,9 @@ def _run_all(
     for job in (j for j in jobs if j.number in busy):  # 同じ Issue を 2 つのプロセスで進めない
         job.data = {**job.data, "status": flow.STOPPED, "reason": f"別のプロセス（pid {job.data['pid']}）が進めている"}
     busy |= _stop_previous_children([j for j in jobs if j.number not in busy], folder)
-    for job in (j for j in jobs if j.number not in busy):  # もう一度実行した Issue は、前の --stop の求めを残さない
+    for job in (j for j in jobs if j.number not in busy):  # もう一度実行した Issue は、前の --stop の求めと止まりの記録を残さない
         halt.withdraw_request(folder, job.number)
+    stops.unset(folder, [j.number for j in jobs if j.number not in busy])
     pool = ThreadPoolExecutor(max_workers=concurrency or workflow["concurrency"])
     with children.handling_signals():  # SIGTERM・SIGHUP を受けたら、起動した子を止めてから終わる
         _advance_all(pool, jobs, busy)
@@ -202,7 +205,7 @@ def _report(numbers: list[int], main: Path) -> int:
 
 def _progress(numbers: list[int], main: Path) -> int:
     folder = places.resolve("ndf-run", main)
-    items = report.progress_rows(folder, numbers)
+    items = report.progress_rows(folder, numbers, stops.read(folder, numbers))
     attached = {n: s for s in detach.sessions(folder, os.environ) for n in s.issues}
     for item in items:
         if int(item["name"][1:]) in attached:  # --detach で動かしている。人が tmux につないで画面を見る・入力に回答する
@@ -260,16 +263,21 @@ def _inside_detached(args: argparse.Namespace) -> Optional[int]:
     if args.issues and not listed:
         return result.emit(result.stopped(TOOL, "incomplete", "--stop で止めた Issue だけが残り、進める Issue が無い"))
     args.issues = listed
-    return _login_stop(args.account)
+    return _login_stop(args.issues, args.account)
 
 
-def _login_stop(wanted: Optional[str]) -> Optional[int]:
+def _login_stop(numbers: list[int], wanted: Optional[str]) -> Optional[int]:
     """tmux の中の claude が、AI の起動で使うつもりのアカウント（`--account` の `wanted` か登録簿から選んだもの。登録簿が無ければ
-    起動したときの環境）でログインしていなければ、どの Issue も始めずに止まる。していれば None。"""
+    起動したときの環境）でログインしていなければ、どの Issue も始めずに止まる。していれば None。
+
+    Issue の記録はまだ無く tmux のサーバーも閉じるので、理由は Issue ごとの止まりの記録に残し、`--status` で読めるようにする（#5875）。"""
     problem = detach.account_login_problem(os.environ, Path.cwd(), wanted)
     if problem is None:
         return None
-    return result.emit(result.stopped(TOOL, "precondition", f"どの Issue も始めずに止まった: {problem}"))
+    detail = f"どの Issue も始めずに止まった: {problem}"
+    folder = places.prepare("ndf-run", places.main_dir(Path.cwd()))
+    stops.write(folder, numbers, stops.login_note(identity.claude_config_root(os.environ)), detail)
+    return result.emit(result.stopped(TOOL, "precondition", detail))
 
 
 def main(argv: list[str]) -> int:

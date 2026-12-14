@@ -154,6 +154,22 @@ def shared_config_dir(environ: Mapping[str, str]) -> Path:
     return identity.claude_config_root(environ)
 
 
+def with_shared(environ: Mapping[str, str]) -> Mapping[str, str]:
+    """`CLAUDE_CONFIG_DIR` が登録済みアカウントの設定ディレクトリ（`<共有>/ndf/accounts/<名前>`）を指し、`NDF_SHARED_CONFIG_DIR` が
+    無い環境なら、`NDF_SHARED_CONFIG_DIR` に共有の設定ディレクトリを足した環境。ほかはそのまま（#5913）。
+
+    登録済みアカウントの子の外で、アカウントの設定ディレクトリを `CLAUDE_CONFIG_DIR` に渡された環境（常駐サービスなど）でも、
+    共有の設定をアカウント側と取り違えずに共有の登録簿から選ぶため。"""
+    config = environ.get("CLAUDE_CONFIG_DIR")
+    if "NDF_SHARED_CONFIG_DIR" in environ or not config:
+        return environ
+    account = Path(config)
+    store = account.parent
+    if store.name != "accounts" or store.parent.name != identity.FINAL_NAME or not (account / ACCOUNT_FILE).is_file():
+        return environ
+    return {**environ, "NDF_SHARED_CONFIG_DIR": str(store.parent.parent)}
+
+
 def store_dir(environ: Mapping[str, str]) -> Path:
     """保存先。`NDF_ACCOUNTS_DIR` → `<共有の設定ディレクトリ>/ndf/accounts`。
 
