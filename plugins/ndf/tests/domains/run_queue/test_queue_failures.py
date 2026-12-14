@@ -90,7 +90,7 @@ def test_起動に失敗した_Issue_は待ち行列から止まりへ移る(tmp
 
 def test_CI_が落ちて起票もできない間は_直す_Issue_の無いままマージを止める(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     world = _breaks(Fake([answer(queue=[1])]), monkeypatch, "umbrella")
-    world.red = {"branch": "main", "commit": "c9", "failed": ["test"]}
+    world.red = {"branch": "main", "commit": "c9", "failed": ["test"], "loose": []}
     entry = plan.turn(tmp_path, world, [MAIN])["repos"][MAIN]
     assert entry["base_red"] == {"branch": "main", "commit": "c9", "failed": ["test"], "issue": None}
     assert ("hold_merges", None) in world.calls and entry["running"] == [1]

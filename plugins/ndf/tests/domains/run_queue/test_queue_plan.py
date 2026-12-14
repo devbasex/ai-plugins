@@ -66,6 +66,7 @@ class Fake:
         self.states: dict[int, tuple[Optional[str], Optional[str], Optional[str]]] = {}
         self.expired: dict[str, str] = {}  # 切れている認証の種類と理由
         self.red: Optional[dict[str, Any]] = None  # デフォルトブランチの CI が落ちていればその値
+        self.closed: set[int] = set()  # 閉じている Issue
         self.waiting_for: dict[int, list[dict[str, Any]]] = {}  # 開いた blocked by の相手
         self.faults: set[int] = set()  # 止まりの原因が NDF のコードにあると記録から確かめられる Issue
         self.hold_reason: Optional[str] = None  # 前のバージョンから間が無ければ、自動の PATCH を待たせる理由
@@ -169,6 +170,13 @@ class Fake:
 
     def lift_merges(self, main: str) -> None:
         self.calls.append(("lift_merges",))
+
+    def reopen(self, main: str, number: int) -> bool:
+        if number not in self.closed:
+            return False
+        self.calls.append(("reopen", number))
+        self.closed.discard(number)
+        return True
 
 
 def test_済んだ_Issue_を根拠つきで閉じ_まとめて_待ち行列の先頭からスロットの数だけ流し_スロットが空くと次を流す(tmp_path: Path) -> None:
@@ -606,7 +614,7 @@ def test_デフォルトブランチの_CI_が落ちている間はマージを�
     world = Fake([answer(queue=[1, 2, 3]), answer(queue=[3, 2])], concurrency=1)
     plan.turn(tmp_path, world, [MAIN])  # 1 を流している
     world.calls.clear()
-    world.red = {"branch": "main", "commit": "c9", "failed": ["pytest"]}
+    world.red = {"branch": "main", "commit": "c9", "failed": ["pytest"], "loose": []}
     world.states[1] = ("stopped", "check", "検査が落ちた")  # 判断が回り、待ち行列を並べ替える
     state = plan.turn(tmp_path, world)
     entry = state["repos"][MAIN]
@@ -635,7 +643,7 @@ def test_直す_Issue_はスロットが埋まっていても起動する(tmp_pa
     world = Fake([answer(queue=[1, 2])], concurrency=1)
     plan.turn(tmp_path, world, [MAIN])  # 1 がスロットを埋める
     world.calls.clear()
-    world.red = {"branch": "main", "commit": "c9", "failed": ["pytest"]}
+    world.red = {"branch": "main", "commit": "c9", "failed": ["pytest"], "loose": []}
     state = plan.turn(tmp_path, world)
     assert [c for c in world.calls if c[0] == "launch"] == [("launch", 900)]  # 流している 1 はマージで待つので、詰まらせない
     assert state["repos"][MAIN]["running"] == [1, 900] and state["repos"][MAIN]["queue"] == [2]

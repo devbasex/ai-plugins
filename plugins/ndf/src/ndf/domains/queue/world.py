@@ -31,10 +31,11 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf import child_command, contracts
-from ndf.adapters import ci, git, github, notify
+from ndf.adapters import ci, git, github, github_actions, notify
 from ndf.contracts import limits
 from ndf.core import places
 from ndf.domains.backlog import issues_gh
+from ndf.domains.project import measure_ci
 from ndf.domains.queue import account_state, authors, base_span, judge_materials, ndf_bug, run_progress, trigger
 from ndf.domains.queue.own_locks import tend_locks
 from ndf.domains.queue.priority import RANK
@@ -43,6 +44,7 @@ from ndf.domains.queue.shape import (
     ANSWERS,
     APPROVALS,
     FINISHED,
+    LOOSE,
     NEWER_VERSION,
     RELEASE_ASK,
     RELEASE_HELD,
@@ -57,6 +59,8 @@ from ndf.domains.run.outside import Failed, Outside
 PROMPT = "workflow/queue/judge.md"
 SCHEMA = "workflow/queue/judge.schema.json"
 LIMIT = "queue.judge"
+# 定期実行の起動のイベント。このイベントで動いたチェックの失敗では、デフォルトブランチのマージを止めない（#6094）
+SCHEDULE = "schedule"
 # バージョンを出す `ndf run --release` を起動したときの、このプロセスの起動の表のキー
 RELEASE = 0
 # 判断の材料に載せる、リポジトリの計画の項目
@@ -136,10 +140,25 @@ class World:
         return sum(debt.changed_lines(repo_git, since, until, ndf_settings.load(Path(main)).debt))
 
     def base_ci(self, main: str) -> Optional[dict[str, Any]]:
-        """デフォルトブランチの最新のコミットの CI が落ちていれば、ブランチ・コミット・落ちたチェックの名前。落ちていなければ None。"""
+        """デフォルトブランチの最新のコミットの CI が落ちていれば、ブランチ・コミット・マージを止める落ちたチェック（`failed`）と、
+        止めない落ちたチェック（`loose`。必須のチェックでないか、定期実行 `schedule` で動いたもの。#6094）の名前。落ちていなければ None。"""
         _git, branch, head = self._base(main)
-        failed = [c.name for c in ci.latest(self._hub(main).check_runs(head)) if c.failed]
-        return {"branch": branch, "commit": head, "failed": failed} if failed else None
+        hub = self._hub(main)
+        failed = [c for c in ci.latest(hub.check_runs(head)) if c.failed]
+        if not failed:
+            return None
+        required = set(measure_ci.required_contexts(hub.branch_rules(branch)))
+        scheduled = {r["check_suite_id"] for r in github_actions.commit_runs(hub, head) if r["event"] == SCHEDULE}
+        holding = [c.name for c in failed if c.name in required and c.suite not in scheduled]
+        return {"branch": branch, "commit": head, "failed": holding, LOOSE: [c.name for c in failed if c.name not in holding]}
+
+    def reopen(self, main: str, number: int) -> bool:
+        """Issue が閉じていれば開き直す。開き直したか（#6094）。"""
+        hub = self._hub(main)
+        if not issues.is_closed(hub, number):
+            return False
+        hub.rest("PATCH", f"/repos/{hub.repo}/issues/{int(number)}", {"state": "open"})
+        return True
 
     def hold_merges(self, main: str, fix: Optional[int], reason: str) -> None:
         order.hold_merges(self._run_folder(main), fix, reason)
