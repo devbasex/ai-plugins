@@ -1,4 +1,7 @@
-"""`ndf queue --status` の結果: 計画の記録と中断の求めから、項目と数を組む。何も進めず、外の口（GitHub・AI）も読まない。"""
+"""`ndf queue --status` の結果: 計画の記録と中断の求めから、項目と数を組む。何も進めず、外の口（GitHub・AI）も読まない。
+
+待機中の Issue（待ち行列のものと、開いた blocked by が残って待ち行列に入らないもの）には、待っている理由を種類の値で `waits` に並べる。
+題と blocked by の相手は周が計画に残した値（`shape.FACTS`）で、読んだ時刻を `metrics.repos` の `facts_at` に出す（#5998）。"""
 
 from __future__ import annotations
 
@@ -15,12 +18,17 @@ from ndf.domains.queue.shape import (
     ANSWERS,
     APPROVALS,
     BASE_RED,
+    FACTS,
+    FACTS_AT,
     NEWER_VERSION,
     RELEASE_ASK,
     REPEATED,
     VERIFYING,
     initial,
+    locked_issues,
     new_entry,
+    outside_scope,
+    shown_issues,
     slots_used,
 )
 from ndf.domains.run import report
@@ -29,6 +37,10 @@ from ndf.domains.run import report
 AUTH_STOPPED = "auth_stopped"
 # 状態の形のバージョン。項目を消すか意味を変えるときに上げ、足すだけなら上げない
 STATE_FORMAT = 1
+# 待っている理由の種類: 空き待ち（ほかの理由が無い）・blocked by の完了待ち・アカウントの上限・認証切れ・中断中・ほかのマシンが流している
+SLOT, BLOCKED_BY, ACCOUNT_LIMIT, AUTH, PAUSED, OTHER_MACHINE = "slot", "blocked_by", "account_limit", "auth", "paused", "other_machine"
+# blocked by で待ち行列に入らない Issue の項目の result と、リポジトリごとに出す件数の上限（全体の件数は `blocked_total`）
+BLOCKED, BLOCKED_SHOWN = "blocked", 20
 
 
 def release_outlook(state: Mapping[str, Any], main: str) -> dict[str, Any]:
@@ -52,10 +64,28 @@ def release_outlook(state: Mapping[str, Any], main: str) -> dict[str, Any]:
     return {**out, "state": "unjudged" if last is None else "not_yet"}
 
 
-def _repo_items(main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """リポジトリ 1 つの Issue とバージョンを出す質問の項目。"""
+def _blocked_only(entry: Mapping[str, Any]) -> list[int]:
+    """開いた blocked by だけが流さない理由の Issue（計画のほかの項目に出るもの・流してよい範囲の外・外している途中は除く）。"""
+    if entry["leaving"]:
+        return []
+    elsewhere = {*shown_issues({**entry, "blocked": []}), *outside_scope(entry, entry["blocked"])}
+    return [n for n in entry["blocked"] if n not in elsewhere]
+
+
+def _waiting_reasons(entry: Mapping[str, Any], number: int, common: list[str]) -> list[dict[str, Any]]:
+    """待機中の Issue が待っている理由のすべて。`common` は計画の全体にかかる理由の種類。"""
+    kinds = [*common, *([AUTH] if entry["auth"] else []), *([OTHER_MACHINE] if number in locked_issues(entry) else [])]
+    waits: list[dict[str, Any]] = [{"kind": kind} for kind in kinds]
+    if number in entry["blocked"]:
+        waits.append({"kind": BLOCKED_BY, "issues": next((f["blocked_by"] for f in entry[FACTS] if f["issue"] == number), [])})
+    return waits or [{"kind": SLOT}]
+
+
+def _repo_items(main: str, entry: Mapping[str, Any], common: list[str]) -> list[dict[str, Any]]:
+    """リポジトリ 1 つの Issue とバージョンを出す質問の項目。`common` は計画の全体にかかる待っている理由の種類。"""
     rows = [("running", n, None) for n in entry["running"]]
     rows += [("queued", n, None) for n in entry["queue"]]
+    rows += [(BLOCKED, n, None) for n in _blocked_only(entry)[:BLOCKED_SHOWN]]
     rows += [("stuck", s["issue"], s["reason"]) for s in entry["stuck"]]
     rows += [("asking", a["issue"], a["question"]) for a in entry["asks"]]
     rows += [(VERIFYING, v["issue"], v["reason"]) for v in entry[VERIFYING]]  # 確かめ待ち: reason は残りの条件
@@ -66,6 +96,13 @@ def _repo_items(main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
     for a in entry[APPROVALS]:  # 承認待ち: 承認の材料（`ndf run` の記録の approval）を添えて問う（#5918）
         asked = {"kind": "issue", "name": f"#{a['issue']}", "repo": main, "result": "asking", "reason": a["question"]}
         items.append({**asked, "approval": a["approval"]})
+    titles = {f"#{f['issue']}": f["title"] for f in entry[FACTS]}
+    for item in items:
+        item["title"] = titles.get(item["name"])
+        if item["result"] in ("queued", BLOCKED):
+            number = int(item["name"][1:])
+            item["position"] = entry["queue"].index(number) + 1 if item["result"] == "queued" else None
+            item["waits"] = _waiting_reasons(entry, number, common)
     if (ask := entry[RELEASE_ASK]) is not None:
         scope = {k: ask[k] for k in ("since", "lines", "pulls")}
         items.append({"kind": "release", "name": ask["level"], "repo": main, "result": "asking", "reason": ask["question"], **scope})
@@ -83,7 +120,10 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
     found = plan.last_cycle(folder)
     state = found.data if found is not None and found.data else initial()
     entries = {main: {**new_entry(), **stored} for main, stored in state["repos"].items()}  # 前の形の計画に、後から足した項目を補う
-    items = [item for main, entry in entries.items() for item in _repo_items(main, entry)]
+    pause, usage = paused(folder), state.get("usage")
+    common = [PAUSED] if pause is not None else []
+    common += [ACCOUNT_LIMIT] if usage is not None and usage["state"] == LIMITED else []
+    items = [item for main, entry in entries.items() for item in _repo_items(main, entry, common)]
     attach = runner.get("attach") if runner is not None else None
     items += [
         {"kind": "auth", "name": kind, "repo": main, "result": AUTH_STOPPED, "reason": why, "attach": attach}
@@ -91,7 +131,6 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
         for kind, why in entry["auth"].items()
     ]
     stopping = sum(_stopping(main, entry) for main, entry in entries.items())
-    pause = paused(folder)
     phase = "running" if pause is None else "pausing" if stopping else "paused"
     ranks, allowed = priority.priorities(folder), scope.scopes(folder)
     limit, running = concurrency.saved_limit(folder) or state.get(concurrency.LIMIT), slots_used({"repos": entries})
@@ -110,6 +149,8 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
                 "queue": e["queue"],
                 "running": e["running"],
                 "leaving": e["leaving"],
+                "blocked_total": len(_blocked_only(e)),
+                FACTS_AT: e[FACTS_AT],
                 "next_release": release_outlook(state, m),
             }
             for m, e in entries.items()
@@ -118,11 +159,11 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
         "usd": state["usd"],
         "wishes": state["wishes"],
         "judgments": state["judgments"],
-        "usage": state.get("usage"),
+        "usage": usage,
         NEWER_VERSION: state.get(NEWER_VERSION),
     }
     summary = f"計画の状態は {phase}。{len(items)} 件の Issue が計画にある。流している ndf run は {running} 件（上限は {limit or '未定'}）"
-    if (usage := state.get("usage")) is not None and usage["state"] == LIMITED:
+    if usage is not None and usage["state"] == LIMITED:
         summary += f"。すべてのアカウントが上限なので、リセット（{usage[RESETS] or '分からない時刻'}）まで新しい ndf run を始めない"
     if (moved := state.get(NEWER_VERSION)) is not None and runner is None:
         summary += (

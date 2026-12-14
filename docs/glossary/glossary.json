@@ -9391,6 +9391,13 @@
       "meaning": "一時ファイルを置くディレクトリ。OS の一時領域（/tmp など）と、ndf run が Issue の工程ごとに OS の一時領域の直下へ作り、工程の子へ TMPDIR で渡して、工程が終われば丸ごと消す専用の一時領域がある",
       "source": "plugins/ndf/src/ndf/domains/run/scratch.py",
       "code": "Scratch"
+    },
+    {
+      "term": "待っている理由",
+      "context": "ndf-parallel",
+      "meaning": "ndf queue --status が、待機中の Issue（待ち行列のものと、開いた blocked by が残って待ち行列に入らないもの）に種類の値で出す、まだ流し始めない理由。空き待ち（slot）・blocked by の完了待ち（blocked_by）・アカウントの上限（account_limit）・認証切れ（auth）・中断中（paused）・ほかのマシンが流している（other_machine）で、当たるものをすべて並べる",
+      "source": "plugins/ndf/src/ndf/domains/queue/status.py",
+      "code": "waits"
     }
   ]
 }

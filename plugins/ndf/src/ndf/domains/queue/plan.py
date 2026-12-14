@@ -38,7 +38,7 @@ from ndf.contracts import limits
 from ndf.core import durable, durable_calls
 from ndf.domains.queue import account_usage, concurrency, events, priority
 from ndf.domains.queue.notices import notify_people
-from ndf.domains.queue.observe import guard_repo, look_repo, observe_repo, read_usage
+from ndf.domains.queue.observe import guard_repo, look_repo, observe_repo, read_facts, read_usage
 from ndf.domains.queue.pause import paused
 from ndf.domains.queue.port import World
 from ndf.domains.queue.scope import INSIDE, SCOPE, scopes
@@ -297,6 +297,7 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
     else:
         judgment["answer"] = judged["answer"]
         judgment["errors"] = settle_answer(world, main, entry, judged, wishes)
+        read_facts(world, main, entry)  # 待ち行列に入った Issue の題を、次の周を待たずに出す
     state["judgments"] = [*state["judgments"], judgment][-KEPT:]
     events.note_judged(state, main, judged)
     notify_people(world, state, paused(_ctx["folder"]))

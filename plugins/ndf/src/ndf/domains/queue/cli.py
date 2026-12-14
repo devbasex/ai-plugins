@@ -31,6 +31,8 @@
 `running`・`pausing`（止まるのを待つ Issue の数は `metrics.stopping`）・`paused` のどれか。
 認証（gh・`claude auth status`・クラウド）が切れたリポジトリは、種類ごとに `kind` が `auth` の項目（`result` は `auth_stopped`）を出し、
 理由と、計画を回している tmux の画面へ入る `attach` のコマンドを添える（#5895。`--detach` で回していなければ null）。
+待機中の Issue（待ち行列の `queued` と、開いた blocked by が残って待ち行列に入らない `blocked`）の項目は、待っている理由を種類の値で
+`waits` に並べる（`status`）。題と blocked by の相手は周が読んで計画に残した値で、読んだ時刻は `metrics.repos` の `facts_at`（#5998）。
 `metrics.repos` の `next_release` は次のバージョンを出す見込み（`status.release_outlook`。判断の結果と理由）で、利用先の会話が読む（#5938）。
 アカウントの使用率で同時に流す数を絞っている間は `metrics.usage` に絞り方（`limited`・`near`）・同時に流す数・いちばん早いリセットの
 時刻を出す（#5891。絞っていなければ null）。
