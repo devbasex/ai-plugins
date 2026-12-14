@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import threading
+from pathlib import Path
 from typing import Any, Optional
 
 from ndf.adapters.git import Git
@@ -20,16 +21,17 @@ from ndf.domains.run.outside import Failed
 SHARED = threading.Lock()
 
 
-def _main_config(job: Job) -> dict[str, Any]:
-    path = places.file_path("project", job.main)
+def config_in(tree: Path) -> dict[str, Any]:
+    """作業場所 `tree` の `.ndf/project.json` の中身。無ければ空。"""
+    path = places.file_path("project", tree)
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
 
-def _base_of(job: Job, git: Git, remote: str) -> str:
+def main_base(main: Path, git: Git, remote: str) -> str:
     """作業ブランチの分岐元・PR の宛て先・マージの前に作業ブランチへマージするブランチ。メインディレクトリのブランチ戦略の設定の `branches.base`、設定が無ければリモートの既定ブランチ。"""
-    if branch_strategy.SECTION in _main_config(job):
+    if branch_strategy.SECTION in config_in(main):
         try:
-            return branch_strategy.load(job.main).base
+            return branch_strategy.load(main).base
         except branch_strategy.StrategyError as exc:
             raise Failed(f"{branch_strategy.SECTION} の設定が壊れている: {exc}") from exc
     base = git.remote_default_branch(remote)
@@ -44,16 +46,21 @@ def ref(job: Job) -> str:
         git = Git(job.main)
         remote = git.remote()
         with SHARED:
-            base = _base_of(job, git, remote)
+            base = main_base(job.main, git, remote)
             git.fetch_branch_or_raise(remote, base)
         job.save(remote=remote, base=base)
     return f"{job.data['remote']}/{job.data['base']}"
 
 
+def project_at(main: Path, at: str) -> dict[str, Any]:
+    """ref `at` の `.ndf/project.json` の中身。無ければ空。"""
+    done = Git(main).attempt("show", f"{at}:{branch_strategy.PROJECT}")
+    return json.loads(done.stdout) if done.returncode == 0 else {}
+
+
 def project(job: Job) -> dict[str, Any]:
     """宛て先のブランチの `.ndf/project.json` の中身。無ければ空。"""
-    done = Git(job.main).attempt("show", f"{ref(job)}:{branch_strategy.PROJECT}")
-    return json.loads(done.stdout) if done.returncode == 0 else {}
+    return project_at(job.main, ref(job))
 
 
 def base_phase(job: Job) -> Optional[str]:

@@ -220,6 +220,28 @@ def test_判断が_minor_major_なら版上げを起動せず質問にし_ほか
     assert state["repos"][MAIN]["release_ask"]["level"] == level  # 回答するまで質問は残る
 
 
+def test_承認が必要なフェーズでは_patch_でも版上げを起動せず本番へ出すことを人に問う(tmp_path: Path) -> None:
+    class Production(Fake):
+        def materials(self, main: str, entry: Any, looked: Any, wishes: Any) -> dict[str, Any]:
+            rules = {"phase": "production", "approval": {"production": True, "target": "release_pr", "via": "gate"}}
+            return {**super().materials(main, entry, looked, wishes), "rules": rules}
+
+    world = Production([answer(release="patch")])
+    state = plan.turn(tmp_path, world, [MAIN])
+    ask = state["repos"][MAIN]["release_ask"]
+    assert (state["repos"][MAIN]["release"], ask["level"]) == (None, "patch")
+    assert "承認が必要" in ask["question"]
+    assert not any(c[0] == "release" for c in world.calls)
+
+
+def test_決まりの無い材料でも判断が止まらず_patch_は問わずに出す(tmp_path: Path) -> None:
+    world = Fake([answer(release="patch")])  # 材料に rules が無い（設定の無いリポジトリと同じ扱い）
+    state = plan.turn(tmp_path, world, [MAIN])
+    assert "error" not in state["judgments"][-1]
+    assert state["repos"][MAIN]["release_ask"] is None
+    assert ("release", "patch") in world.calls
+
+
 def _crash_in_launch(folder: Path) -> None:
     class Killed(Fake):
         def launch(self, main: str, number: int) -> None:
