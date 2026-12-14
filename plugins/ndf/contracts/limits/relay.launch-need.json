@@ -1,0 +1,12 @@
+{
+  "summary": "起動 1 つが使う見込みの量（窓の使用率の百分率の点。#5933）。call は ndf run の 1 回の呼び出し、talk は直接対話の会話 1 本。five_hour・seven_day はそれぞれの窓の残りに入りきるかの確かめに使う。使用量の記録と使用率の前後の差から測れるまでの既定値",
+  "ratios": {
+    "call.five_hour": 5,
+    "call.seven_day": 1,
+    "talk.five_hour": 40,
+    "talk.seven_day": 15
+  },
+  "read_by": [
+    "ndf.domains.relay.account_choice"
+  ]
+}
