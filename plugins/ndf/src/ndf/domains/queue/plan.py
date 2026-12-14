@@ -30,6 +30,10 @@
 
 動いているのに記録が決まった時間変わらない `ndf run`（`STALLED`）は、`ndf run --stop` と同じ口で止めてから止まりとして判断へ渡す（#5892）。
 
+認証（gh・`claude auth status`・クラウド）は休みの読み直しのたびに確かめる（#5895）。切れたリポジトリは判断と新しい `ndf run`（続きと
+バージョンを出すものを含む）を始めず、計画の `auth` に種類と理由を残す（状態には attach のコマンドと一緒に出る）。流している `ndf run` は
+止めず、ほかのリポジトリは流し続ける。認証を直すと、次の読み直しで止めた所（待ち行列・続き）から進む。
+
 リポジトリは別のディレクトリから回っている周へメッセージ（`join`）で足し、`leave` で外す（#5917）。外すと待ち行列を捨てて新しく
 判断も起動もせず、流している `ndf run` が終わってから計画から消える。同時に流す数（`World.concurrency`）はすべてのリポジトリで分け合う。
 
@@ -79,6 +83,8 @@ class World(Protocol):
     concurrency: int
 
     def limits(self, main: str) -> Mapping[str, Any]: ...
+
+    def auth(self, main: str) -> dict[str, str]: ...
 
     def measure(self, main: str, last: Optional[Mapping[str, Any]]) -> trigger.Measured: ...
 
@@ -134,7 +140,7 @@ def new_entry() -> dict[str, Any]:
     `verifying` は partial で終わった確かめ待ちの Issue。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, "release_ask": None,
-        "failures": {}, "repeated": [], "verifying": [], "base_red": None, "leaving": False,
+        "failures": {}, "repeated": [], "verifying": [], "base_red": None, "leaving": False, "auth": {},
     }  # fmt: skip
 
 
@@ -242,6 +248,7 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
         state, events = queue_observe(state)
         state = queue_guard(state)
         looked = queue_look(state, events)
+        state = _with_auth(state, looked)
         _publish(state)
         if looked["wake"]:
             break
@@ -424,7 +431,7 @@ def _slots_used(state: Mapping[str, Any]) -> int:
 
 @durable.step
 def queue_look(state: Mapping[str, Any], events: Mapping[str, list[str]]) -> dict[str, Any]:
-    """起点を測る。中断の間は判断も起動もしない。測れないリポジトリは、理由を残してこの回は判断しない。"""
+    """認証を確かめ、起点を測る。中断の間は判断も起動もしない。測れない・認証が切れたリポジトリは、理由を残してこの回は判断しない。"""
     world: World = _ctx["world"]
     pause = paused(_ctx["folder"])
     at = datetime.now(timezone.utc)
@@ -432,18 +439,44 @@ def queue_look(state: Mapping[str, Any], events: Mapping[str, list[str]]) -> dic
     for main, entry in state["repos"].items():
         if entry["leaving"]:
             continue
+        expired = _check_auth(world, main, entry)
+        checked = {} if expired is None else {"auth": expired}  # 確かめられなければ計画の値を変えない
+        if expired:
+            repos[main] = {"metrics": None, "reasons": [], **checked}
+            continue
         try:
             measured = world.measure(main, entry["last"])
         except Exception as exc:  # noqa: BLE001 外部コマンド: git・GitHub のどの失敗でも、計画は止めずに次の間隔で測り直す
-            repos[main] = {"metrics": None, "reasons": [], "error": f"{type(exc).__name__}: {exc}"}
+            repos[main] = {"metrics": None, "reasons": [], "error": f"{type(exc).__name__}: {exc}", **checked}
             continue
         wished = [f"人の要望: {w['text']}" for w in state["wishes"] if w["repo"] == main]
         reasons = (
             [] if pause is not None else trigger.judge_reasons(measured, entry["last"], at, world.limits(main), [*events[main], *wished])
         )
-        repos[main] = {"metrics": measured._asdict(), "reasons": reasons}
-    wake = any(r["reasons"] for r in repos.values()) or bool(_starts(state, world))
+        repos[main] = {"metrics": measured._asdict(), "reasons": reasons, **checked}
+    wake = any(r["reasons"] for r in repos.values()) or bool(_starts(_with_auth(state, {"repos": repos}), world))
     return {"repos": repos, "wake": wake}
+
+
+def _check_auth(world: World, main: str, entry: Mapping[str, Any]) -> Optional[dict[str, str]]:
+    """切れている認証の種類と理由（通れば空）。確かめられなければ None。切れ方が変わったら標準エラーで知らせる。"""
+    try:
+        expired = world.auth(main)
+    except Exception as exc:  # noqa: BLE001 外部コマンド: 確かめの失敗は切れとみなさず、測る側の失敗として扱う
+        print(f"{main} の認証を確かめられない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+        return None
+    if expired and expired != entry["auth"]:
+        print(f"{main} の認証が切れたので、判断と新しい ndf run を止める: {expired}", file=sys.stderr, flush=True)
+    return expired
+
+
+def _with_auth(state: Mapping[str, Any], looked: Mapping[str, Any]) -> dict[str, Any]:
+    """測った認証を計画へ写す（切れた種類と理由。通れば空）。確かめられなかったリポジトリは前の値のまま。"""
+    state = copy.deepcopy(dict(state))
+    for main, seen in looked["repos"].items():
+        if "auth" in seen:
+            state["repos"][main]["auth"] = dict(seen["auth"])
+    return state
 
 
 @durable.step
@@ -591,11 +624,12 @@ def _starts(state: Mapping[str, Any], world: World) -> list[tuple[str, int, str]
         return []
     out: list[tuple[str, int, str]] = []
     free = world.concurrency - _slots_used(state)
-    for main, entry in state["repos"].items():
+    ready = {main: entry for main, entry in state["repos"].items() if not entry.get("auth")}  # 認証が切れたリポジトリは始めない
+    for main, entry in ready.items():
         out += [(main, n, AGAIN) for n in entry[AGAIN]]
         if entry["release"] and not entry["running"] and not entry["base_red"] and not world.releasing(main):
             out.append((main, 0, str(entry["release"])))
-    for main, entry in state["repos"].items():
+    for main, entry in ready.items():
         if entry["leaving"] or world.releasing(main):
             continue
         queue = entry["queue"]

@@ -164,3 +164,21 @@ def test_設定の無いリポジトリでも決まりと材料が作れ_宛て�
     broken = world_mod.repo_rules({"phase": "early", "branch_strategy": {"kind": 1}}, "main")
     assert broken["approval"]["production"] is True and "壊れている" in broken["error"]  # 壊れた設定でも止めない
     assert _material(world_mod.World(1), monkeypatch, tmp_path, rules)["rules"] == rules
+
+
+def test_認証は_gh_の_401_と_claude_のログインの止まりを種類ごとに返し_届かない失敗は切れとみなさない(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    world = world_mod.World(1)
+    failures = iter([world_mod.github.GitHubError("Bad credentials", 401), world_mod.github.GitHubError("届かない", 0, unreached=True)])
+
+    class Failing(Hub):
+        def rest(self, method: str, path: str, payload: Any = None, params: Any = None) -> None:
+            raise next(failures)
+
+    monkeypatch.setattr(world, "_hub", lambda main: Failing())
+    monkeypatch.delenv("CLAUDE_CODE_USE_BEDROCK", raising=False)
+    monkeypatch.setattr(world_mod.detach, "account_login_problem", lambda environ, cwd, wanted: "ログインしていない")
+    got = world.auth("/repo")
+    assert set(got) == {"gh", "claude"} and "Bad credentials" in got["gh"]
+    assert world.auth("/repo") == {"claude": "ログインしていない"}
