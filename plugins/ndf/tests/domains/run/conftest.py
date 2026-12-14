@@ -41,3 +41,12 @@ def _close_record():
     # DBOS のログは最初に起動したときの sys.stderr（capsys の写し）を持ち続け、次のテストで閉じたストリームへ書いて落ちる。
     # 出し先を外し、次の起動で今の sys.stderr へ作り直させる
     logging.getLogger("dbos").handlers.clear()
+
+
+@pytest.fixture(autouse=True)
+def _no_lock_marks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ロックの補助のラベルと本文の追記（GitHub）を、テストの偽物の外では送らない。"""
+    from ndf.domains.run.outside import Outside
+
+    monkeypatch.setattr(Outside, "mark_running", lambda self, number, who, on: None)
+    monkeypatch.setattr(Outside, "append_to_issue", lambda self, number, section: None)

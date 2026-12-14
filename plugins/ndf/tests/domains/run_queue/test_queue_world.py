@@ -124,6 +124,27 @@ def test_材料は_Issue_ごとの最後の_ndf_run_の結果と_partial_の残�
     assert world.run_states("/repo", [6]) == {6: ("partial", None, "a / b")}
 
 
+def test_順序は_GitHub_の_blocked_by_へ足し_開いた_blocked_by_が残る_Issue_を読む(monkeypatch: pytest.MonkeyPatch) -> None:
+    class DepHub(Hub):
+        def rest(self, method: str, path: str, payload: Any = None, params: Any = None) -> Any:
+            super().rest(method, path, payload, params)
+            return {"id": 9001} if method == "GET" else None
+
+        def pages(self, path: str, query: Any = None) -> list[dict[str, Any]]:
+            return [
+                {"number": 2, "issue_dependencies_summary": {"blocked_by": 1, "total_blocked_by": 1}},
+                {"number": 3, "issue_dependencies_summary": {"blocked_by": 0, "total_blocked_by": 1}},  # 閉じた依存だけ
+                {"number": 4},
+            ]
+
+    hub = DepHub()
+    world = world_mod.World(1)
+    monkeypatch.setattr(world, "_hub", lambda main: hub)
+    world.block("/repo", 2, 1)
+    assert hub.sent == [("GET", "/repos/o/r/issues/1", None), ("POST", "/repos/o/r/issues/2/dependencies/blocked_by", {"issue_id": 9001})]
+    assert world.blocked("/repo") == [2]
+
+
 def _material(world: world_mod.World, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, rules: dict[str, Any]) -> dict[str, Any]:
     hub = Hub()
     hub.pages = lambda path, params: []  # type: ignore[attr-defined]
