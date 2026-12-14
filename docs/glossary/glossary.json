@@ -2598,6 +2598,13 @@
       "source": "docs/specifications/ndf-testenv-reclaim.md"
     },
     {
+      "term": "割り当ての無い環境",
+      "context": "ndf-worktree",
+      "meaning": "作業場所の下を作業ディレクトリに持つ compose のプロジェクトのうち、割り当て表に有効な行が無いもの。docker compose run を直に打つと立つ。ndf worktree testenv sweep と ndf worktree merged が見回る",
+      "source": "plugins/ndf/skills/worktree/references/test-execution.md",
+      "code": "compose_sweep"
+    },
+    {
       "term": "残った割り当て",
       "context": "ndf-worktree",
       "meaning": "解放の時刻が空で、worktree のディレクトリが無く、git worktree lock もされていない割り当て",

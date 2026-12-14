@@ -457,6 +457,21 @@ ndf worktree --cwd <メインディレクトリ> testenv reclaim  # 結果を 1 
 回収が同じ環境名を処理している間、`env`・`up`・`test` は 5 秒待ち、終わらなければ「同じ環境名のテスト環境を回収しています」で
 終了コード 1 になる。打ち直せば通る。別のコンテナの回収が異常終了したときは、回収の予約の上限 330 秒まで同じ理由で止まる。
 
+### 割り当ての無い環境を見回る
+
+worktree で `docker compose run` を直に打つと、worktree レジストリに載らず `reap`・`reclaim`・`down` の働かない環境が立つ。`sweep` は compose のラベルでこの環境を探す。`testenv` の設定が無いリポジトリでも働く。
+
+```bash
+ndf worktree --cwd <メインディレクトリ> testenv sweep                       # 判定を見るだけ
+ndf worktree --cwd <メインディレクトリ> testenv sweep --idle 45m --apply    # 止める・外す
+```
+
+`items[].verdict` は、上から先に当たったものになる。`--apply` を付けなければ何も変えない。
+- `testing`（`docker compose run` の一時のコンテナが動いている）・`keep`（残す）: 触らない
+- `absent`（worktree が無い）・`merged`（ブランチの PR がマージ済み）: コンテナとネットワークを外す
+- `idle`（`--idle` の期間使っていない）・`over`（動いている環境が `testenv.max_running` を超えた）: 止める。`over` は使っていない時間の長いものから
+- `ndf worktree merged` は、クリーンアップの最後に `--idle` の無い `sweep --apply` と同じ見回りを行う。ボリュームは残る。消すなら `--volumes` を付ける（戻せない）。メインディレクトリの環境・ほかのリポジトリの環境・開発コンテナ・worktree レジストリに有効な行のある環境は対象にしない。`docker compose exec` で走るテストは、一時のコンテナが無いので実行中と見分けられない
+
 依存物のハードリンク複製は worktree の削除で消える。実体はメインディレクトリ側に残る。
 
 ## 手元で確かめたこと

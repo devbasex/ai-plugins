@@ -241,6 +241,11 @@
           "type": "boolean",
           "description": "false のとき、ndf worktree testenv down がテスト環境のボリュームを残す。無しと true では消す。消えたデータは戻せない"
         },
+        "max_running": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "動かしておく、割り当ての無い環境（作業場所で直に打った docker compose の環境）の数の上限。超えた分を、使っていない時間の長いものから ndf worktree merged と testenv sweep --apply が止める。無ければ上限なし"
+        },
         "golden_tag_paths": {
           "type": "array",
           "description": "基準のタグを計算する資産のパス。内容が同じなら焼き直さない",

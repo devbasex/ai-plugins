@@ -21,6 +21,7 @@ worktree の設定・セッション開始 hook・テスト環境の割り当て
 | テスト環境の用意 | — | 到達の確認が通らないときに、テスト環境を起動して到達を確かめ直すこと | — | — | `plugins/ndf/skills/worktree/references/test-execution.md` |
 | テスト環境のスロット | — | テスト環境へ割り当てる 0〜63 の番号。worktree ごとのポートの計算に使う | — | — | `docs/specifications/ndf-testenv-reclaim.md` |
 | テスト環境の割り当て | — | worktree とテスト環境の環境名・スロット・ポートの対応。worktree レジストリの 1 行で、解放の時刻が空の間は有効である | — | — | `docs/specifications/ndf-testenv-reclaim.md` |
+| 割り当ての無い環境 | `compose_sweep` | 作業場所の下を作業ディレクトリに持つ compose のプロジェクトのうち、割り当て表に有効な行が無いもの。docker compose run を直に打つと立つ。ndf worktree testenv sweep と ndf worktree merged が見回る | — | — | `plugins/ndf/skills/worktree/references/test-execution.md` |
 | 残った割り当て | — | 解放の時刻が空で、worktree のディレクトリが無く、git worktree lock もされていない割り当て | — | — | `docs/specifications/ndf-testenv-reclaim.md` |
 | テスト環境の回収 | — | 残った割り当てのテスト環境を compose の定義なしで破棄し、解放の時刻を書くこと | — | — | `docs/specifications/ndf-testenv-reclaim.md` |
 | 見えない位置の割り当て | — | worktree のパスがメインディレクトリの下に無く、親のディレクトリが無いか、親のディレクトリがメインディレクトリと別のファイルシステムにある割り当て。回収を打った位置から存在を確かめられないため、残った割り当てとして判定しない | — | — | `docs/specifications/ndf-testenv-reclaim.md` |

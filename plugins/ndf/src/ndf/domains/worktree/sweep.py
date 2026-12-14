@@ -36,7 +36,7 @@ class PullReader(Protocol):
     def pulls_by_head(self, branches: Iterable[str]) -> dict[str, list[Pull]]: ...
 
 
-def _strategy_or_none(main_dir: Path) -> Optional[Strategy]:
+def strategy_or_none(main_dir: Path) -> Optional[Strategy]:
     """ブランチ戦略の設定。無い・読めないリポジトリでも片付けは進める（守るのは既定ブランチだけになる）。"""
     try:
         return ndf_settings.strategy(main_dir)
@@ -121,7 +121,7 @@ def sweep(main_dir: Path, hub: PullReader, cwd: Optional[Path] = None, now: Opti
     """片付けを行い、記録を返す。`items` の `kept` は、消さずに知らせるもの。"""
     main = Git(main_dir)
     when = now if now is not None else datetime.now(timezone.utc)
-    remote, strategy, rec = main.remote(), _strategy_or_none(main_dir), merged.Record()
+    remote, strategy, rec = main.remote(), strategy_or_none(main_dir), merged.Record()
     with mainlock.held(main):
         main.run("worktree", "prune")  # 保存先の消えた worktree を先に片付ける（外す対象に数えない）
         skip = _protected(main, main_dir, cwd if cwd is not None else main_dir, remote)
