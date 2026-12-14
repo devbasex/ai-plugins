@@ -28,11 +28,21 @@ class Failed(Exception):
     """工程の失敗。`log` があれば AI に渡して直させる。無ければ、その Issue はここで止まる。
 
     `note` は止まりの記録の種類と値（`stops`。利用上限・ログインが無いなど。#5875）。
+    `usd` は失敗するまでに AI に掛かった費用、`estimated` はそのうち費用を読めずに見込み（`account_budget.call_usd`）で数えた額、
+    `account` は AI を起動したアカウント（流れが記録の費用へ足す。止めた実行の費用を 0 にしない。#6070）。
     `transient` は一時的な失敗か（同じ工程を決まった回数までリトライする。`flow`。#6068）。"""
 
-    def __init__(self, reason: str, log: Optional[str] = None, note: Optional[dict[str, Any]] = None, transient: bool = False):
+    def __init__(
+        self,
+        reason: str,
+        log: Optional[str] = None,
+        note: Optional[dict[str, Any]] = None,
+        spent: tuple[float, float, Optional[str]] = (0.0, 0.0, None),
+        transient: bool = False,
+    ):
         super().__init__(reason)
         self.reason, self.log, self.note, self.transient = reason, log, note, transient
+        self.usd, self.estimated, self.account = spent
 
     def kept_output(self) -> Optional[dict[str, Any]]:
         """記録に残す出力の末尾（`text`）と、上限で切ったか（`truncated`）。出力が無ければ None。切れ目で秘密の形が崩れないよう、伏せてから切る。"""
@@ -65,9 +75,9 @@ def call_ai(prompt: str, cwd: Path, seconds: float, schema_name: str, launch: La
     while True:
         picked = account.pick_account(environ, cwd, argv, launch.account, skip)
         if stop is not None and not (isinstance(picked, account.Chosen) and picked.key):
-            raise Failed(stop.line, note=stop.note)
+            raise Failed(stop.line, note=stop.note, spent=(lost, 0.0, None))
         if isinstance(picked, account.Unusable):
-            raise Failed(picked.line, note=picked.note)
+            raise Failed(picked.line, note=picked.note, spent=(lost, 0.0, None))
         reply = _launch(argv, prompt, seconds, cwd, launch, picked)
         used = reply.account if picked else None
         if picked and picked.key:
@@ -81,10 +91,16 @@ def call_ai(prompt: str, cwd: Path, seconds: float, schema_name: str, launch: La
             break
         skip.add(picked.name)
     if not reply.ok:
-        raise Failed(f"AI の呼び出しに失敗した: {reply.error}")
+        raise Failed(f"AI の呼び出しに失敗した: {reply.error}", spent=_failed_cost(reply, lost, used))
     if contracts.schema_errors(reply.answer, schema_name):
-        raise Failed(f"AI の回答が決まった形でない: {reply.raw[-500:]}")
+        raise Failed(f"AI の回答が決まった形でない: {reply.raw[-500:]}", spent=(reply.cost + lost, 0.0, used))
     return reply.answer, reply.cost + lost, used
+
+
+def _failed_cost(reply: claude.ClaudeReply, lost: float, used: Optional[str]) -> tuple[float, float, Optional[str]]:
+    """失敗した呼び出しの費用（費用・見込みで数えた額・アカウント）。起動したが結果を読めずに終わった（止めた・期限切れ）呼び出しは見込みの費用で数える。"""
+    guess = account_budget.call_usd() if reply.launched and reply.session_cost_usd is None and not reply.cost else 0.0
+    return reply.cost + lost + guess, guess, used
 
 
 def _launch(

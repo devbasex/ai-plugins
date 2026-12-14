@@ -282,7 +282,9 @@ def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
             head = Git(tree).run("rev-parse", "HEAD").strip()
             gate.hold_to_approved(job, head)  # 承認した先頭を expect_head にしてマージする
             checks = means.decide(destination.config_in(tree)).required
-            job.outside.merge(job.data["pr"], head, checks, step["seconds"], step["interval"], destination.merge_commit(job))
+            queued = job.outside.merge(job.data["pr"], head, checks, step["seconds"], step["interval"], destination.merge_commit(job))
+            if queued:  # マージされるのを待ち始めた時刻（`ndf run --report` の merge queue の時間。#6070）
+                job.data["times"][-1]["queued"] = queued
             break
         except Behind as behind:
             job.say(f"{behind} → マージ先を作業場所へマージする")
