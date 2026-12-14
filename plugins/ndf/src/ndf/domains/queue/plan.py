@@ -56,6 +56,10 @@ blocked by に足して待ち行列から外す（計画の `blocked` に入り�
 起票したリポジトリをこのマシンの計画が持てば待ち行列の先頭へ出し、持たなければ後ろに置いて、ほかに流す Issue が無くスロットが空いたときだけ
 流す。起票から `queue.foreign` の秒を過ぎても開いていれば、ほかの Issue と同じ順で流す（#5897）。
 
+リポジトリの優先（`priority.json`。小さいほど先。`ndf queue --priority`）はマシンごとの値で、周の読み直しで計画の `priority` に写す。
+空いたスロットは優先の高いリポジトリの待ち行列から埋め、流せる Issue が尽きたら次のリポジトリで埋める。優先の無いリポジトリは最後に置く。
+優先はリポジトリの間の順だけを決め、ロック・blocked by・起票元の並べ方は変えない（#5947）。
+
 外の操作（GitHub・AI・`ndf run` の起動）は `World` が持ち、テストは差し替える。
 """
 
@@ -63,6 +67,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import re
 import sys
 import time
@@ -73,12 +78,17 @@ from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf.contracts import limits
 from ndf.core import durable, durable_calls
+from ndf.core.plan.files import read_json, write_json
 from ndf.domains.queue import trigger
 from ndf.domains.run import flow, halt, record, report
 
 TOPIC = "queue-message"
 PREFIX = "queue-cycle-"
 PAUSE = "pause.json"
+# リポジトリのメインディレクトリごとの優先（#5947）
+PRIORITY = "priority.json"
+# 計画のリポジトリの優先の項目
+RANK = "priority"
 LIMIT = "queue.rest"
 # ほかのリポジトリが起票した Issue を後ろに置く秒（#5897）
 FOREIGN = "queue.foreign"
@@ -181,11 +191,12 @@ def new_entry() -> dict[str, Any]:
     `failures` は失敗の種類ごとの止まった Issue、`repeated` は回数に達して流すのをやめた種類と原因の Issue、
     `verifying` は partial で終わった確かめ待ちの Issue、`approvals` は承認を待つ Issue と材料、`answers` は渡す前の人の回答、
     `locked` は他のマシンが流している Issue とマシンの名前、`blocked` は開いた blocked by が残る Issue（#5926）。
-    `name` は GitHub のリポジトリ（owner/name）、`foreign` は起票元のラベルのある Issue（#5897）。"""
+    `name` は GitHub のリポジトリ（owner/name）、`foreign` は起票元のラベルのある Issue（#5897）、
+    `priority` はこのマシンでのリポジトリの優先（小さいほど先。無ければ None で最後。#5947）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, "release_ask": None,
         "failures": {}, "repeated": [], "verifying": [], APPROVALS: [], ANSWERS: [], "base_red": None, "leaving": False,
-        "auth": {}, "locked": [], "blocked": [], "name": None, "foreign": [],
+        "auth": {}, "locked": [], "blocked": [], "name": None, "foreign": [], RANK: None,
     }  # fmt: skip
 
 
@@ -207,6 +218,26 @@ def paused(folder: Path) -> Optional[dict[str, Any]]:
 def overdue(pause: Mapping[str, Any]) -> bool:
     """中断の時間の上限を過ぎたか。"""
     return pause["until"] is not None and time.time() >= float(pause["until"])
+
+
+# --- リポジトリの優先 ------------------------------------------------------------------------
+
+
+def priorities(folder: Path) -> dict[str, int]:
+    """このマシンでのリポジトリの優先（メインディレクトリ → 優先）。決めていないリポジトリは入らない。"""
+    found = read_json(folder / PRIORITY)
+    return {} if found is None else found
+
+
+def set_priority(folder: Path, main: str, priority: int) -> None:
+    """リポジトリの優先を決める。回っている計画は次の読み直しで使う。"""
+    write_json(folder / PRIORITY, {**priorities(folder), main: priority})
+
+
+def _by_priority(repos: Mapping[str, Any]) -> list[tuple[str, Any]]:
+    """リポジトリを優先の高い順に並べる。同じ優先は加えた順、優先の無いものは最後。"""
+    ranks = {main: entry.get(RANK) for main, entry in repos.items()}  # 前の形の計画の途中の周には項目が無い
+    return sorted(repos.items(), key=lambda item: math.inf if ranks[item[0]] is None else ranks[item[0]])
 
 
 # --- 記録の DB ---------------------------------------------------------------------------
@@ -347,7 +378,9 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
     pause = paused(_ctx["folder"])
     state = copy.deepcopy(state)
     events: dict[str, list[str]] = {}
+    ranks = priorities(_ctx["folder"])
     for main, entry in state["repos"].items():
+        entry[RANK] = ranks.get(main)
         _read_shared(world, main, entry)
         states = world.run_states(main, entry["running"])
         stalled = [n for n in entry["running"] if states[n][0] == STALLED]
@@ -837,12 +870,13 @@ def queue_plan_starts(state: Mapping[str, Any]) -> list[tuple[str, int, str]]:
 
 
 def _starts(state: Mapping[str, Any], world: World) -> list[tuple[str, int, str]]:
-    """これから起動するもの。止まった `ndf run` の続き・承認の回答を渡す続き・バージョンを出す・待ち行列の先頭の順。中断の間は空。"""
+    """これから起動するもの。止まった `ndf run` の続き・承認の回答を渡す続き・バージョンを出す・待ち行列の先頭の順。
+    待ち行列は優先の高いリポジトリから取る（`_by_priority`）。中断の間は空。"""
     if paused(_ctx["folder"]) is not None:
         return []
     out: list[tuple[str, int, str]] = []
     free = world.concurrency - _slots_used(state)
-    ready = {main: entry for main, entry in state["repos"].items() if not entry.get("auth")}  # 認証が切れたリポジトリは始めない
+    ready = {main: entry for main, entry in _by_priority(state["repos"]) if not entry.get("auth")}  # 認証が切れたリポジトリは始めない
     for main, entry in ready.items():
         out += [(main, n, AGAIN) for n in entry[AGAIN]]
         out += [(main, a["issue"], APPROVE if a["approved"] else REJECT) for a in entry[ANSWERS]]

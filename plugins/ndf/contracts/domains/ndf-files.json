@@ -77,6 +77,7 @@
     {"id": "run-record", "location": "ndf-run", "path": "dbos.sqlite", "kind": "record", "tracked": false, "writer": "ndf run（RN1。Issue ごとの耐久ワークフローの記録。#5858）", "ends": "kept"},
     {"id": "queue-record", "location": "ndf-queue", "path": "dbos.sqlite", "kind": "record", "tracked": false, "writer": "ndf queue（RN2。マシンに 1 本の並行開発計画の判断と起動の耐久ワークフローの記録。#5880）", "ends": "kept"},
     {"id": "queue-runner", "location": "ndf-queue", "path": "runner.json", "kind": "exchange", "tracked": false, "writer": "ndf queue（RN2。計画を回しているプロセスの番号・開始時刻・ホスト名。#5880）", "ends": "run"},
+    {"id": "queue-priority", "location": "ndf-queue", "path": "priority.json", "kind": "exchange", "tracked": false, "writer": "ndf queue --priority（RN2。このマシンでのリポジトリの優先。#5947）", "ends": "kept"},
     {"id": "queue-pause", "location": "ndf-queue", "path": "pause.json", "kind": "exchange", "tracked": false, "writer": "ndf queue --pause（RN2。中断の指示と時間の上限。--resume が消す。#5880）", "ends": "run"},
     {"id": "loop-record", "location": "ndf-loop", "path": "<loop>/loop.json", "kind": "record", "tracked": false, "writer": "開発ループとスプリント（M1）", "ends": "cleanup", "reader": "service"},
     {"id": "close-release-state", "location": "ndf-closing", "path": "pr<pr>-<key>.json", "kind": "record", "tracked": false, "writer": "スプリントを閉じる工程（records close-release。<pr> は記録の PR、<key> は値と単位の SHA-256 の先頭 12 桁）", "ends": "run"},

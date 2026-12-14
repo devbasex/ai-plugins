@@ -39,7 +39,7 @@ from ndf.adapters import ci, git, github, notify, publish
 from ndf.contracts import limits
 from ndf.core import branch_strategy, places
 from ndf.domains.queue import trigger
-from ndf.domains.queue.plan import ANSWERS, APPROVALS, FINISHED, STALLED
+from ndf.domains.queue.plan import ANSWERS, APPROVALS, FINISHED, RANK, STALLED
 from ndf.domains.relay import account_metered
 from ndf.domains.release import ndf_settings
 from ndf.domains.run import children, debt, destination, detach, flow, gate, halt, lock, order, report, stop
@@ -365,6 +365,7 @@ class World:
             "plan": {
                 k: entry.get(k)
                 for k in (
+                    RANK,
                     "queue",
                     "running",
                     "stuck",
