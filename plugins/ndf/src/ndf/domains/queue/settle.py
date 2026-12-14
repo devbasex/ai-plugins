@@ -25,7 +25,7 @@ from typing import Any
 
 from ndf.domains.queue.port import World
 from ndf.domains.queue.scope import INSIDE, SCOPE
-from ndf.domains.queue.shape import ANSWERS, APPROVALS, RELEASE_ASK, VERIFYING, outside_scope, put_fix_first, repeated_issues
+from ndf.domains.queue.shape import ANSWERS, APPROVALS, RELEASE_ASK, VERIFYING, VERSIONED, outside_scope, put_fix_first, repeated_issues
 from ndf.domains.run import gate
 
 # 要望の中の Issue の番号
@@ -159,7 +159,7 @@ def release_needs_approval(judged: Mapping[str, Any]) -> bool:
 def release_unversioned(judged: Mapping[str, Any]) -> bool:
     """判断の材料のリポジトリの決まりで、版数を持たない（リリースの形の `versioned` が偽）か。決まりが無ければ偽（#5919）。"""
     form = judged["rules"].get("release") if "rules" in judged else None
-    return form is not None and form["versioned"] is False
+    return form is not None and form[VERSIONED] is False
 
 
 def _release_question(level: str, scope: Mapping[str, Any], approval: bool, unversioned: bool) -> str:

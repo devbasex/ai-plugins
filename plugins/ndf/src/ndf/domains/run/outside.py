@@ -206,7 +206,7 @@ class Outside:
         return [*([left] if left else []), *container.Shell.from_env().drop_compose(worktree)]
 
     def pull_reader(self) -> github.GitHub:
-        """片付け（`ndf worktree sweep`）が head のブランチごとの PR を読む口。"""
+        """片付け（`ndf worktree sweep`）とデプロイの見届け（`deploys`）が GitHub を読む口。"""
         return self._hub()
 
     def _hub(self) -> github.GitHub:
