@@ -21,7 +21,7 @@
 判断も起動もせず、流している `ndf run` が終わってから計画から消える。同時に流す数（`World.concurrency`）はすべてのリポジトリで分け合う。
 
 この周の手順のほかは、計画の形（`shape`）・中断の求め（`pause`）・休みの間の読み取り（`observe`）・回答の実行（`settle`）・流すものの
-選び方（`starts`）・人への知らせ（`notices`）に分ける。外の操作（GitHub・AI・`ndf run` の起動）は `port.World` が持ち、テストは差し替える。
+選び方（`starts`）・人への知らせ（`notices`）・番号つきの事象（`events`）に分ける。外の操作（GitHub・AI・`ndf run` の起動）は `port.World` が持ち、テストは差し替える。
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf.contracts import limits
 from ndf.core import durable, durable_calls
-from ndf.domains.queue import account_usage, priority
+from ndf.domains.queue import account_usage, events, priority
 from ndf.domains.queue.notices import notify_people
 from ndf.domains.queue.observe import guard_repo, look_repo, observe_repo, read_usage
 from ndf.domains.queue.pause import paused
@@ -147,12 +147,13 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
     state["cycle"] = n
     _publish(state)
     while True:
-        state, events = queue_observe(state)
+        state, happened = queue_observe(state)
         if state.get(NEWER_VERSION) is not None:
             return _carry_over(state)
         state = queue_guard(state)
-        looked = queue_look(state, events)
+        looked = queue_look(state, happened)
         state = _with_looked(state, looked)
+        events.note_looked(state, looked)
         _publish(state)
         if looked["wake"]:
             break
@@ -165,7 +166,9 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
             _publish(state)
     for main, number, kind in queue_plan_starts(state):
         reason = answer_reason(state["repos"][main], number) if kind == REJECT else None
-        state = settle_start(state, main, number, kind, queue_start_run(main, number, kind, reason))
+        failed = queue_start_run(main, number, kind, reason)
+        state = settle_start(state, main, number, kind, failed)
+        events.note_start(state, main, f"#{number}" if number else f"release {kind}", failed)
         _publish(state)
     return _carry_over(state)
 
@@ -190,20 +193,22 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
     state[NEWER_VERSION] = next((found for found in newer if found is not None), None)
     if state[NEWER_VERSION] is not None:
         return state, {}
-    events: dict[str, list[str]] = {}
+    happened: dict[str, list[str]] = {}
     ranks = priority.priorities(_ctx["folder"])
     for main, entry in state["repos"].items():
         entry[priority.RANK] = ranks.get(main)
-        events[main] = observe_repo(world, main, entry, pause)
+        before = list(entry["running"])
+        happened[main] = observe_repo(world, main, entry, pause)
+        events.note_ended(state, main, before)
     for main in [m for m, e in state["repos"].items() if e["leaving"]]:  # 外すリポジトリは続きを起動せず、流し終えたら消す
         entry = state["repos"][main]
         entry["running"] = [n for n in entry["running"] if n not in entry[AGAIN]]
         entry[AGAIN] = []
         if not entry["running"]:
             del state["repos"][main]
-            events.pop(main)
+            happened.pop(main)
     notify_people(world, state, pause)
-    return state, events
+    return state, happened
 
 
 @durable.step
@@ -217,7 +222,7 @@ def queue_guard(state: dict[str, Any]) -> dict[str, Any]:
 
 
 @durable.step
-def queue_look(state: Mapping[str, Any], events: Mapping[str, list[str]]) -> dict[str, Any]:
+def queue_look(state: Mapping[str, Any], happened: Mapping[str, list[str]]) -> dict[str, Any]:
     """認証を確かめ、起点を測る。中断の間は判断も起動もしない。測れない・認証が切れたリポジトリは、理由を残してこの回は判断しない。"""
     world: World = _ctx["world"]
     pause = paused(_ctx["folder"])
@@ -227,12 +232,14 @@ def queue_look(state: Mapping[str, Any], events: Mapping[str, list[str]]) -> dic
         if entry["leaving"]:
             continue
         wished = [f"人の要望: {w['text']}" for w in state["wishes"] if w["repo"] == main]
-        repos[main] = look_repo(world, main, entry, [*events[main], *wished], at, pause is not None)
+        repos[main] = look_repo(world, main, entry, [*happened[main], *wished], at, pause is not None)
     usage = account_usage.throttle(read_usage(world), world.concurrency)
     wake = any(r["reasons"] for r in repos.values()) or bool(
         plan_starts(_with_looked(state, {"repos": repos, "usage": usage}), world, pause is not None)
     )
-    return {"repos": repos, "usage": usage, "wake": wake}
+    resting = not wake and pause is None
+    idle = events.idle_reason(state, any(world.releasing(main) for main in repos)) if resting else None
+    return {"repos": repos, "usage": usage, "wake": wake, events.IDLE: idle}
 
 
 def _with_looked(state: Mapping[str, Any], looked: Mapping[str, Any]) -> dict[str, Any]:
@@ -289,6 +296,7 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
         judgment["answer"] = judged["answer"]
         judgment["errors"] = settle_answer(world, main, entry, judged, wishes)
     state["judgments"] = [*state["judgments"], judgment][-KEPT:]
+    events.note_judged(state, main, judged)
     notify_people(world, state, paused(_ctx["folder"]))
     return state
 

@@ -260,6 +260,75 @@ def _wait(check: Any) -> None:
         time.sleep(0.1)
 
 
+# 偽の外の口で `ndf queue` を動かす、tmux の中の ndf。最初の判断で 1・2 を流し、中断の求めが来たら 1 は中断で止まる
+_PAUSED_NDF = """#!{python}
+import sys
+from pathlib import Path
+sys.path[:0] = {path!r}
+from ndf.domains.queue import cli, world
+from ndf.domains.run import halt
+from tests.domains.run_queue.test_queue_plan import Fake, answer
+log = Path({log!r})
+class Logged(Fake):
+    def launch(self, main, number):
+        with log.open("a") as out:
+            print(number, file=out)
+    def judge(self, *args):
+        with log.open("a") as out:
+            print("judge", file=out)
+        return super().judge(*args)
+    def hold(self, main, numbers, overdue):
+        log.with_name("held").touch()
+    def run_states(self, main, numbers):
+        stopped = log.with_name("stopped").exists()
+        return {{n: ("stopped_by_user", "run", halt.PAUSE_REASON) if stopped else ("running", None, None) for n in numbers}}
+world.World = lambda *_args: Logged([answer(queue=[1, 2, 3])], concurrency=int(sys.argv[sys.argv.index("--concurrency") + 1]))
+sys.exit(cli.main(sys.argv[2:]))
+"""
+
+
+@pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux が無い")
+def test_中断してプロセスを終わらせた後の_resume_detach_で_休みの間隔を待たずに続きと空いたスロットの_Issue_を流す(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sockets = tempfile.mkdtemp(prefix="ndfq")  # tmux のソケットのパスの長さの上限に収める
+    monkeypatch.setenv("TMUX_TMPDIR", sockets)
+    monkeypatch.delenv("TMUX", raising=False)
+    exe, log = tmp_path / "paused-ndf", tmp_path / "log"
+    exe.write_text(_PAUSED_NDF.format(python=sys.executable, path=[str(Path(__file__).parents[3]), *sys.path], log=str(log)))
+    exe.chmod(0o755)
+    monkeypatch.setattr(identity, "entrypoint", lambda _root: exe)
+    folder = places.prepare("ndf-queue", repo)
+    names: list[str] = []
+
+    def start(*argv: str) -> None:
+        assert queue_cli.main([*argv, "--detach"]) == 0
+        names.append(_last(capsys)["items"][0]["name"])
+
+    def resting(cycle: str) -> bool:
+        """`cycle` の休み（`queue.rest` の間隔は本物の 300 秒）に入ったか。"""
+        found = plan.last_cycle(folder)
+        return found is not None and found.workflow_id == cycle and found.status in plan.durable.WAITING and bool(found.data)
+
+    try:
+        start("--concurrency", "2")
+        _wait(lambda: resting(f"{plan.PREFIX}2"))
+        assert queue_cli.main(["--pause"]) == 0
+        capsys.readouterr()
+        _wait((tmp_path / "held").exists)  # 中断のメッセージを読み終えて、もう一度休みに入る
+        time.sleep(1)
+        detach.server(os.environ, names[0]).kill(names[0])
+        _wait(lambda: queue_cli._live_runner(folder) is None)
+        (tmp_path / "stopped").touch()  # 計画が読まないうちに、中断で 1・2 が止まった
+        start("--resume", "--concurrency", "3")
+        _wait(lambda: len(log.read_text().split()) >= 6)
+        assert log.read_text().split()[:6] == ["judge", "1", "2", "1", "2", "3"]  # 判断（人への質問）を挟まずに流す
+    finally:
+        for name in names:
+            detach.server(os.environ, name).kill(name)
+        shutil.rmtree(sockets, ignore_errors=True)
+
+
 def test_状態に確かめ待ちの_Issue_と残りの条件が出る(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     folder = places.prepare("ndf-queue", repo)
     world = Fake([answer(queue=[1]), answer(close=[{"issue": 1, "why": "done", "evidence": "実装がある"}])], concurrency=1)

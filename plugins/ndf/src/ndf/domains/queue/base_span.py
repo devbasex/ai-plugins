@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import sys
 from datetime import datetime, timezone
 from typing import Any, NamedTuple
 
 from ndf.adapters import git, github
 from ndf.domains.queue import judge_materials
+from ndf.domains.release import gather
 from ndf.domains.run.outside import Failed
 
 
@@ -26,6 +28,17 @@ def refresh_base(repo_git: git.Git) -> Base:
         raise Failed(f"{remote} の既定ブランチが分からない")
     repo_git.fetch_branch_or_raise(remote, branch)
     return Base(repo_git, branch, repo_git.run("rev-parse", f"{remote}/{branch}").strip())
+
+
+def latest_version(base: Base) -> str:
+    """リモートのタグを取得してから読む、デフォルトブランチの今のバージョン（`previous_version` の値）。
+
+    CD はマージの後にタグを付け、`refresh_base` はタグを取得しない。取得に失敗しても手元のタグで読む。"""
+    try:
+        gather.fetch_tags(base.git, base.git.remote())
+    except git.GitError as exc:
+        print(f"リモートのタグを取得できない: {exc}", file=sys.stderr, flush=True)
+    return previous_version(base)[0]
 
 
 def previous_version(base: Base) -> tuple[str, str]:

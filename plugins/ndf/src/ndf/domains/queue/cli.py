@@ -3,6 +3,7 @@
     ndf queue [--concurrency <数>] [--account <名前>] [--detach]   # 打った所のリポジトリを計画に加え、計画を回し続ける
     ndf queue --priority <数>                                     # 打った所のリポジトリのこのマシンでの優先（小さいほど先）を決めて加える
     ndf queue --status                                            # 計画の状態を結果 JSON で出す（何も進めない）
+    ndf queue --wait [--after <番号>]                              # 知らせる事象が出るか約 30 分で戻り、前の待ちからの変化を返す（背景で打つ）
     ndf queue --ask "<要望>"                                       # 人の要望を送る（例「#123 を先に」「#45 はやらない」「#67 を承認する」）
     ndf queue --pause [--within <秒>]                              # 中断する。流している ndf run は工程の境目で止まる
     ndf queue --resume [--detach]                                 # 中断した所から続ける（マシンの再起動の後も同じ）
@@ -16,6 +17,8 @@
 待ち行列を並べ替える・バージョンを出すをスクリプトが行い、スロットが空くたびに待ち行列の先頭から `ndf run` を流す。
 流した `ndf run` が NDF の新しいバージョンのために止まったら、終了コードの表の `relaunch` で終わる。`--detach` なら新しいバージョンで
 起動し直し、止まった工程から続ける。起動し直せなければ理由を返し、同じバージョンのまま流し直さない（#5966）。
+`--wait` は、計画を見守る会話（オーガナイザー）が背景で打つ（`wait`。#5980）。戻るたびに結果の要約を利用者へ短く報告し、結果の `next`
+（次の `--wait`）を背景で実行する。`next` が無ければ計画を回すプロセスが居ないので、利用者へ伝える。最初の `--wait` は `--detach` の結果の `next` にある。
 `--detach` は `ndf run --detach` と同じく、専用の tmux のサーバーの中で動かしてすぐに戻る。
 要望・中断・再開は回っている周へ DBOS のメッセージで届け、休んでいる計画を進める。
 `--pause` の間は新しい判断と新しい `ndf run` を始めず、流している `ndf run` には工程の境目で止まる求めを書く。
@@ -43,7 +46,7 @@ from ndf import cli
 from ndf.contracts import limits, result
 from ndf.core import places
 from ndf.core.plan.files import write_json
-from ndf.domains.queue import plan, priority, status
+from ndf.domains.queue import plan, priority, status, wait
 from ndf.domains.queue.pause import PAUSE
 from ndf.domains.queue.shape import NEWER_VERSION
 from ndf.domains.relay import account_registry
@@ -69,11 +72,18 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--detached", metavar="マーカー", help=argparse.SUPPRESS)
     one = p.add_mutually_exclusive_group()
     one.add_argument("--status", action="store_true", help="何も進めず、計画の状態を出す")
+    one.add_argument(
+        "--wait",
+        action="store_true",
+        help="人に問う・止まった・バージョンを出したなどの事象が出るか上限の秒（約 30 分）で戻り、前の待ちからの変化と次の待ち（next）を返す。"
+        "背景で打ち、戻るたびに利用者へ短く報告して next を実行する",
+    )
     one.add_argument("--ask", metavar="要望", help="人の要望を送る。次の判断で反映する")
     one.add_argument("--pause", action="store_true", help="中断する。流している ndf run は工程の境目で止まる")
     one.add_argument("--resume", action="store_true", help="中断した所から続ける")
     one.add_argument("--leave", action="store_true", help="打った所のリポジトリを計画から外す。流している ndf run は終わるまで流す")
     p.add_argument("--within", type=float, metavar="秒", help="--pause の時間の上限。過ぎたら今の工程を捨てて止める")
+    p.add_argument("--after", type=int, metavar="番号", help="--wait の、前の待ちが返した最後の事象の番号。省けば今の最後の番号")
     return p
 
 
@@ -81,10 +91,12 @@ def _check_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> No
     """一緒に渡せない引数を断る。"""
     if args.within is not None and not args.pause:
         parser.error("--within は --pause と一緒に渡す")
+    if args.after is not None and not args.wait:
+        parser.error("--after は --wait と一緒に渡す")
     if args.priority is not None:
         if args.priority < 1:
             parser.error("--priority は 1 以上の整数を渡す")
-        if args.status or args.ask is not None or args.pause or args.leave:
+        if args.status or args.wait or args.ask is not None or args.pause or args.leave:
             parser.error("--priority はリポジトリを計画へ加えるとき（--resume・--detach を含む）に渡す")
 
 
@@ -140,6 +152,12 @@ def _request_pause(folder: Path, within: Optional[float]) -> int:
     return result.emit(result.result(TOOL, result.OK, f"中断を求めた{note}。止まりは ndf queue --status の metrics.state で読める"))
 
 
+def _end_pause(folder: Path) -> None:
+    """中断の求めを消し、最後の周の休みを終わらせる。回すプロセスが無くても記録に残り、起動し直した周がすぐに読む（#5974）。"""
+    (folder / PAUSE).unlink(missing_ok=True)
+    plan.send_message(folder, {"kind": "resume"}, tries=1)
+
+
 def _leave(folder: Path, main: Path) -> int:
     sent = _send_or_wait(folder, {"kind": plan.LEAVE, "repo": str(main)})
     if sent is None:
@@ -150,9 +168,8 @@ def _leave(folder: Path, main: Path) -> int:
 
 
 def _join(folder: Path, main: Path, other: dict[str, Any], resume: bool) -> int:
-    """回っている計画へ、打った所のリポジトリを足す（再開なら再開も伝える）。"""
-    if resume:
-        plan.send_message(folder, {"kind": "resume"}, tries=1)
+    """回っている計画へ、打った所のリポジトリを足す（再開は `_end_pause` が伝えてある）。"""
+    following = wait.first_wait(folder)
     sent = _send_or_wait(folder, {"kind": plan.JOIN, "repo": str(main)})
     if sent is None:
         return result.emit(
@@ -162,11 +179,11 @@ def _join(folder: Path, main: Path, other: dict[str, Any], resume: bool) -> int:
         )
     done = "再開し、" if resume else ""
     summary = f"{done}{main} を計画へ足した（計画は pid {other['pid']} が回している）"
-    return result.emit(result.result(TOOL, result.OK, summary, metrics={"sent_to": sent}))
+    return result.emit(result.result(TOOL, result.OK, summary, metrics={"sent_to": sent}, next=following))
 
 
 def _serve(args: argparse.Namespace, folder: Path, main: Path) -> int:
-    """計画を回し続ける。別のプロセスが回していれば、打った所のリポジトリを足して（再開なら再開も伝えて）戻る。"""
+    """計画を回し続ける。別のプロセスが回していれば、打った所のリポジトリを足して戻る。"""
     other = _live_runner(folder)
     if other is not None:
         return _join(folder, main, other, args.resume)
@@ -209,13 +226,14 @@ def _start_in_tmux(args: argparse.Namespace, argv: list[str], folder: Path, main
     if missing is not None:
         return result.emit(result.deps_missing(TOOL, missing))
     if _live_runner(folder) is not None:
-        return _serve(args, folder, main)  # 回っている計画へリポジトリを足す（再開なら再開も伝える）
+        return _serve(args, folder, main)  # 回っている計画へリポジトリを足す
     rest = [a for a in argv if a not in ("--detach", "--resume")]
+    following = wait.first_wait(folder)  # 起動の後の事象を読み落とさないよう、起動の前の番号から待つ
     got = detach.start_detached(rest, [], main, folder, os.environ, sub=TOOL)
     if got.session is None:
         return result.emit(result.stopped(TOOL, "precondition", got.detail))
     items = [{"kind": "session", "name": got.session.name, "result": "started", **got.session.fields()}]
-    return result.emit(result.result(TOOL, result.OK, got.detail, items=items))
+    return result.emit(result.result(TOOL, result.OK, got.detail, items=items, next=following))
 
 
 def main(argv: list[str]) -> int:
@@ -233,6 +251,8 @@ def _dispatch(argv: list[str]) -> int:
     folder = places.prepare("ndf-queue", main_dir)
     if args.status:
         return result.emit(status.state_result(TOOL, folder, _live_runner(folder)))
+    if args.wait:
+        return result.emit(wait.wait_result(TOOL, wait.wait_events(folder, args.after, lambda: _starting(folder))))
     if args.ask is not None:
         return _send_wish(folder, main_dir, args.ask)
     if args.pause:
@@ -242,5 +262,5 @@ def _dispatch(argv: list[str]) -> int:
     if args.priority is not None and args.detached is None:  # tmux の中の起動し直しで、後から変えた優先を戻さない
         priority.set_priority(folder, str(main_dir), args.priority)
     if args.resume:
-        (folder / PAUSE).unlink(missing_ok=True)
+        _end_pause(folder)
     return _start_in_tmux(args, argv, folder, main_dir) if args.detach else _serve(args, folder, main_dir)
