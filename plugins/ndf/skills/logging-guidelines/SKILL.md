@@ -123,5 +123,5 @@ if errors:
 
 ## 関連スキル
 
-- `/ndf:problem-solving` — ログから根本原因を特定する手順
-- `/ndf:investigation-rules` — ログをエビデンスとして扱う際の注意点
+- `problem-solving` — ログから根本原因を特定する手順
+- `investigation-rules` — ログをエビデンスとして扱う際の注意点

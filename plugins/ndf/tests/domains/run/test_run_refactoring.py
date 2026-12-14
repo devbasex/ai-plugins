@@ -126,7 +126,7 @@ def test_ほかの_Issue_の工程の指示と_PR_の本文は変わらない(re
     data = _drive(repo, outside, "standard")
     assert data["status"] == "done", data.get("reason")
     assert "足したテストが落ちることを" in outside.prompts[0] and steps.NO_COMMITS in outside.prompts[1]
-    assert refactoring.PR_HEAD not in outside.bodies[0] and refactoring.REFERENCES not in json.dumps(outside.prompts)
+    assert refactoring.PR_HEAD not in outside.bodies[0] and refactoring.PROMPTS not in json.dumps(outside.prompts)
 
 
 @pytest.mark.parametrize("title, expected", [(TITLE, True), ("リファクタリング：全角", True), ("リファクタリングの測り方", False)])

@@ -42,7 +42,7 @@ from ndf.adapters.git_parse import is_passing
 from ndf.adapters.github_limits import GitHubError
 from ndf.contracts import limits
 from ndf.core import durable_calls, durable_locks
-from ndf.domains.run import children, halt, leftover, lock, on_github, record, stops, upgrade
+from ndf.domains.run import children, halt, leftover, lock, on_github, record, skill_files, stops, upgrade
 from ndf.domains.run.outside import Conflict, Failed, Outside
 
 # 止まった結果の文で承認の打ち方を示すときに添える。会話の AI がうっかり承認を書かないため（#5851）
@@ -179,10 +179,13 @@ class Job:
         self.save(usd=round(self.data["usd"] + usd, 4), **values, **({"accounts": used} if used else {}))
 
     def prompt(self, step: Mapping[str, Any], **values: Any) -> str:
-        """工程の指示（`step` の `prompt`）へ、Issue の番号・題・本文と `values` を差し込む。続きから流す Issue の本文には、マージ済みの PR と残りを足す。"""
+        """工程の指示（`step` の `prompt`）へ、Issue の番号・題・本文と `values` を差し込む。続きから流す Issue の本文には、マージ済みの PR と残りを足す。
+
+        指示が指す Skill の文書は、あるものだけを残す（`skill_files`）。"""
         issue = self.outside.issue(self.number)
         body = issue["body"] + leftover.before_text(self.data.get("before"))
-        return contracts.load_text(definition_file(step["prompt"])).format(number=self.number, title=issue["title"], body=body, **values)
+        text = skill_files.load_prompt(definition_file(step["prompt"]), self.say)
+        return text.format(number=self.number, title=issue["title"], body=body, **values)
 
 
 def issue_result(data: Mapping[str, Any]) -> Optional[str]:

@@ -1,6 +1,6 @@
 """リファクタリングの Issue の見分け・工程の指示に足す材料・指標の表（#6102）。
 
-`ndf run` の AI は Skill を読まないので、Skill `refactoring` の references と `cross-refactoring` のテンプレートのパスを工程の指示へ渡して読ませる。
+どの Issue でも読ませる Skill の文書は `skill_files` が渡す。ここは、Skill `refactoring` の references と `cross-refactoring` のテンプレートのパスを、リファクタリングの Issue の指示へ渡して読ませる。
 文は写さない。観点と兆候の名前は `vocabulary.md` の表から読む。
 
 リファクタリングの Issue は題の頭（`TITLE_HEAD`）で見分け、工程の定義の `refactoring` の値を工程の値へ重ねる（`step_for`）。

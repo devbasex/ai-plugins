@@ -14,13 +14,12 @@ import shutil
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-from ndf import contracts
 from ndf.adapters.git import MERGE_HEAD, Git
 from ndf.core import issue_docs
 from ndf.domains.manifests import front_matter
 from ndf.domains.records import spec
 from ndf.domains.records import spec_decide as sd
-from ndf.domains.run import terms
+from ndf.domains.run import skill_files, terms
 from ndf.domains.run.flow import Job, definition_file
 from ndf.domains.run.outside import Answer, Failed
 
@@ -134,7 +133,7 @@ def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     # 受け持ちの無いファイルと下書きは、どの対象のものか分からないので、すべての対象を渡す
     every = found.unowned or drafts
     targets = sorted({c.parents[1] for c in chapters if every or str(c.relative_to(tree)) in found.owned})
-    prompt = contracts.load_text(definition_file(step["prompt"])).format(
+    prompt = skill_files.load_prompt(definition_file(step["prompt"]), job.say).format(
         worktree=tree,
         since=since,
         number=job.number,
