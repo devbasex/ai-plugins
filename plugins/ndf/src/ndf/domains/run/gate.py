@@ -1,7 +1,7 @@
 """`ndf run` の本番へのマージの承認の材料と、承認の工程（#5851）。
 
 初期開発（`initial`）でないリポジトリだけで、本番ブランチへのマージの前に人の承認を取る（`destination.guarded`）。
-材料は、含む PR・検証環境での確かめの結果（検証ブランチのデプロイの URL）・未検証の危険で、無い材料は「無し」でなく名前で書く。
+材料は、含む PR と実物の差分・設計と仕様の変化の説明（`material`）・検証環境での確かめの結果（検証ブランチのデプロイの URL）・未検証の危険で、無い材料は「無し」でなく名前で書く。
 人が一度で判断でき、空の欄を「問題なし」と読まないようにするためである（11 系の `ndf-release-approval-materials.md` を継承）。
 承認の工程（`approve_merge`）は承認した先頭を記録の `merge_approved_head` に残し、マージの工程はその先頭でだけマージする。
 先頭が進んでいれば `hold_to_approved` が `Unapproved` を上げて承認へ戻す。
@@ -72,11 +72,15 @@ def merge_material(job_data: Mapping[str, Any], repo: str, what: str, head: str,
             risks.append(f"検証環境での確かめ: {name} へマージしたが、deploy の workflow の設定が無いのでデプロイを確かめていない")
     if not data.get("reviews"):
         risks.append(f"差分のレビュー: モード {mode} はレビューの工程を持たないので、レビューしていない")
+    order = data.get("test_commit")
+    if order is not None and "reason" in order:
+        risks.append(f"テストの順序: テストが実装より前のコミットにあるかを確かめられない（{order['reason']}）")
     risks += [f"残したレビューの指摘: {review_line(f)[2:]}" for f in _listed(data, "review_findings")]
     risks += [f"満たしていない受け入れ条件: {u}" for u in _listed(data, "unmet")]
     out = {
         "what": what,
         "pulls": [pull_url(repo, data["pr"])],
+        "diff": f"{pull_url(repo, data['pr'])}/files",
         **_landing_items(head, data["base"], deploys, risks),
     }
     if data.get("reask"):

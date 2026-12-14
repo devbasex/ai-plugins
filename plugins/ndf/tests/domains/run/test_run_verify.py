@@ -75,12 +75,7 @@ def drive_standard(main: Path, outside: Fake) -> dict:
     folder = main / ".ndf/run"
     folder.mkdir(exist_ok=True)
     job = flow.Job.open(7, folder, main, outside)
-    job.data.setdefault("mode_files", [])  # モードを決める工程が残す値
     flow.drive(job, flow.load("standard"), steps.ACTIONS)
-    if (job.data["status"], job.data["step"]) == ("waiting", "approve_design"):
-        flow.answer(job, True)  # 設計の承認は検証ブランチの工程より前にある
-        job = flow.Job.open(7, folder, main, outside)
-        flow.drive(job, flow.load("standard"), steps.ACTIONS)
     return job.data
 
 
@@ -90,8 +85,22 @@ def test_standard_は検証ブランチへ_cherry_pick_の_PR_を出しデプロ
     outside = VerifyFake(repo, origin)
     data = drive_standard(repo, outside)
     assert data["status"] == "done", data.get("reason")
-    assert outside.calls == ["ask", "ask", "check", "review", "pr", "pr qa/epsilon", "merge qa", "deploy deploy-qa.yml", "merge", "close"]
-    assert outside.picked["qa/epsilon"] == ["題", "Refs", "#7"]  # 作業ブランチのコミットだけを移す（main の設定のコミットは移さない）
+    assert outside.calls == [
+        "ask",
+        "ask",
+        "ask",
+        "check",
+        "review",
+        "pr",
+        "pr qa/epsilon",
+        "merge qa",
+        "deploy deploy-qa.yml",
+        "merge",
+        "close",
+    ]
+    assert (
+        outside.picked["qa/epsilon"] == ["題", "Refs", "#7"] * 2
+    )  # テストと実装のコミット。作業ブランチのコミットだけを移す（main の設定のコミットは移さない）
     assert data["verify"]["qa/epsilon"] == {
         "branch": "run/7-for-qa-epsilon", "head": data["verify"]["qa/epsilon"]["head"], "pr": 80, "merged": True,
         "deploy": "https://github.com/o/r/actions/runs/1",
