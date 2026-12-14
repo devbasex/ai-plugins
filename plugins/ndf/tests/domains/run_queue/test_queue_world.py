@@ -17,6 +17,8 @@ from ndf.domains.queue import account_state, account_usage, judge_materials, ndf
 from ndf.domains.queue import world as world_mod
 from ndf.domains.run import leftover
 
+from .test_queue_plan import FAULT
+
 
 class Hub:
     repo = "o/r"
@@ -307,8 +309,11 @@ def test_アカウントの使用率は登録簿の取得の記録から上限�
     assert rows["work1"][account_usage.RESETS] is not None and rows["work2"][account_usage.RESETS] is None
 
 
+TITLE = "ndf run: 検査が工程の外のファイルで落ちる"
+
+
 class NdfHub(Hub):
-    """NDF のリポジトリの偽物。`same` があれば題の検索でそれを返す。"""
+    """NDF のリポジトリの偽物。`same` があれば開いた Issue の一覧に入れる。"""
 
     repo = ndf_bug.NDF_REPO
 
@@ -318,11 +323,16 @@ class NdfHub(Hub):
 
     def rest(self, method: str, path: str, payload: Any = None, params: Any = None) -> Any:
         self.sent.append((method, path, payload))
-        if path == "/search/issues":
-            return {"items": [] if self.same is None else [{"title": "ほかの題", "number": 1}, self.same]}
         if method == "POST" and path.endswith("/issues"):
             return {"number": 5990, "id": 77}
         return None
+
+    def pages(self, path: str, params: Any = None) -> list[dict[str, Any]]:
+        assert path == f"/repos/{self.repo}/issues" and params["state"] == "open"
+        url = f"https://github.com/{self.repo}"
+        other = {"title": "ほかの題", "number": 1, "body": None, "html_url": f"{url}/issues/1"}
+        pull = {"title": TITLE, "number": 2, "body": ndf_bug.cause_line(FAULT), "html_url": f"{url}/pull/2"}
+        return [other, pull, *([] if self.same is None else [{**self.same, "html_url": f"{url}/issues/5990"}])]
 
 
 def _report(monkeypatch: pytest.MonkeyPatch, ndf: NdfHub, main: str) -> tuple[Hub, int]:
@@ -331,7 +341,7 @@ def _report(monkeypatch: pytest.MonkeyPatch, ndf: NdfHub, main: str) -> tuple[Hu
     world = world_mod.World(1)
     monkeypatch.setattr(world, "_hub", lambda m: source)
     monkeypatch.setattr(world, "_ndf_hub", lambda: ndf)
-    got = world.report_ndf(main, 12, "ndf run: 検査が工程の外のファイルで落ちる", "検査が落ちた")
+    got = world.report_ndf(main, 12, FAULT, TITLE, "検査が落ちた")
     return source, got
 
 
@@ -345,13 +355,18 @@ def test_NDF_の不具合は起票元のラベルつきで_NDF_のリポジト�
     assert len(created) == 1 and created[0][1] == f"/repos/{ndf_bug.NDF_REPO}/issues"
     payload = created[0][2]
     assert payload["labels"] == ["ndf: from o/fac"]
+    assert ndf_bug.cause_line(FAULT) in payload["body"].splitlines()
     assert payload["body"].startswith("起票元: o/fac（o/fac#12")  # 材料に載る先頭の 300 字の中
     assert source.sent == [("POST", "/repos/o/fac/issues/12/dependencies/blocked_by", {"issue_id": 77})]
 
 
-def test_同じ形の_NDF_の不具合の_2_回目は新しく起票せず本文に追記する(monkeypatch: pytest.MonkeyPatch) -> None:
-    same = {"title": "ndf run: 検査が工程の外のファイルで落ちる", "number": 5990, "id": 77}
-    ndf = NdfHub(same)
+@pytest.mark.parametrize(
+    "found", [{"title": TITLE, "body": None}, {"title": "別の題", "body": f"起票元: o/b\n{ndf_bug.cause_line(FAULT)}\n\n本文"}]
+)
+def test_同じ題か同じ原因の_NDF_の不具合の_2_回目は新しく起票せず本文に追記する(
+    monkeypatch: pytest.MonkeyPatch, found: dict[str, Any]
+) -> None:
+    ndf = NdfHub({**found, "number": 5990, "id": 77})
     source, got = _report(monkeypatch, ndf, "/repo/fac")
     assert got == 5990
     assert not [s for s in ndf.sent if s[0] == "POST" and s[1].endswith("/issues")]  # 起票しない
@@ -375,7 +390,7 @@ def test_起票の本文に利用先の環境の値が載らない(monkeypatch: 
     world = world_mod.World(1)
     monkeypatch.setattr(world, "_hub", lambda m: source)
     monkeypatch.setattr(world, "_ndf_hub", lambda: ndf)
-    world.report_ndf(main, 12, "題", text)
+    world.report_ndf(main, 12, FAULT, "題", text)
     body = next(s[2]["body"] for s in ndf.sent if s[0] == "POST")
     for value in (main, "/home/someone", "box-17", "someone", secret, "a.b@example.co.jp"):
         assert value not in body

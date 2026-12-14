@@ -14,7 +14,7 @@ from ndf.core import places
 from ndf.domains.queue import cli as queue_cli
 from ndf.domains.queue import plan, shape
 from ndf.domains.queue import world as world_mod
-from ndf.domains.run import detach, record
+from ndf.domains.run import detach, flow, halt, record
 
 from .test_queue_plan import MAIN, Fake, answer
 
@@ -142,3 +142,37 @@ def test_止まりの記録の種類から_必須のチェックが現れない�
     assert world.run_states(MAIN, [4]) == {4: ("stopped", "merge", "現れない")}
     world_mod.stops.write(tmp_path, [4], world_mod.stops.missing_note(["e2e"]), "現れない")
     assert world.run_states(MAIN, [4]) == {4: (shape.CHECK_MISSING, "merge", "現れない")}
+
+
+@pytest.mark.parametrize(
+    ("status", "reason", "extra", "error"),
+    [
+        ("stopped", "KeyError: 'a'", {}, KeyError("a")),
+        ("stopped", "OSError: 届かない", {}, OSError("届かない")),  # 一時的な失敗・利用先の失敗
+        ("stopped_by_user", halt.REASON, {}, None),
+        ("stopped", REASON, {"relaunch": MOVED}, None),
+        ("stopped_by_user", halt.REASON, {}, KeyError("a")),  # 前の止まりの記録が残っていても、今の止まりの原因とみなさない
+    ],
+)
+def test_NDF_のコードの誤りで止まった記録だけを_NDF_の不具合の根拠にする(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: str, reason: str, extra: dict[str, Any], error: Any
+) -> None:
+    data = {"issue": 4, "status": status, "step": "merge", "reason": reason, "usd": 0, "times": [], **extra}
+    world = world_mod.World(1)
+    monkeypatch.setattr(world, "_run_folder", lambda main: tmp_path)
+    monkeypatch.setattr(world_mod.report, "issue_records", lambda folder, numbers: [data])
+    if error is not None:
+        job = flow.Job(4, tmp_path, tmp_path, None, {**flow.first_record(4), "step": "merge"})  # type: ignore[arg-type]
+
+        def broken() -> None:
+            raise error
+
+        with pytest.raises(flow.Failed) as failed:
+            flow._step(job, "merge", broken)
+        flow._record_stop(job, failed.value)
+    got = world.ndf_fault(MAIN, 4)
+    if (status, reason) != ("stopped", "KeyError: 'a'"):
+        assert got is None
+        return
+    assert got is not None and (got["kind"], got["error"]) == ("ndf_fault", "KeyError")
+    assert got["where"].startswith("ndf.domains.run.")

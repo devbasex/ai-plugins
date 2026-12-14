@@ -48,8 +48,8 @@
           "kind": {"enum": ["issue", "release", "session", "auth", "queue"]},
           "name": {"type": "string", "description": "Issue の番号（#<番号>）・バージョン種別（minor・major）・セッションの名前・切れた認証の種類（gh・claude・cloud）・出したバージョンのタグ（--wait）・計画の全体の事象は queue（--wait）"},
           "repo": {"type": "string", "description": "リポジトリのメインディレクトリ"},
-          "result": {"type": "string", "enum": ["running", "queued", "blocked", "locked", "stuck", "asking", "answered", "verifying", "repeated", "started", "auth_stopped", "done", "released", "ndf_bug", "idle", "paused"], "description": "流している・待ち行列にある・開いた blocked by が残って待ち行列に入らない（リポジトリごとに 20 件まで）・他のマシンが流している・止まって判断を待つ・人に問うている（承認待ちの Issue を含む）・人の承認の回答を ndf run へ渡す前・確かめ待ち（ndf run が partial で終わり、閉じず流し直さない）・同じ失敗が続いて流すのをやめた（name は原因の Issue）・tmux で動かし始めた・認証が切れてそのリポジトリの判断と新しい ndf run を止めている。--wait だけの語: 終わった・バージョンを出した・NDF の不具合を起票した・流しているものが無くなった・中断が済んだ"},
-          "reason": {"type": ["string", "null"], "description": "停止理由か、人に問うている内容か、確かめ待ちの残りの受け入れ条件か、同じ失敗の種類と止まった Issue か、認証が切れた理由と直し方か、--wait の事象の内容"},
+          "result": {"type": "string", "enum": ["running", "queued", "blocked", "locked", "stuck", "asking", "answered", "verifying", "repeated", "started", "auth_stopped", "done", "released", "ndf_bug", "idle", "paused"], "description": "流している・待ち行列にある・開いた blocked by が残って待ち行列に入らない（リポジトリごとに 20 件まで）・他のマシンが流している・止まって判断を待つ・人に問うている（承認待ちの Issue を含む）・人の承認の回答を ndf run へ渡す前・確かめ待ち（ndf run が partial で終わり、閉じず流し直さない）・同じ失敗が続いて流すのをやめた（name は止まった Issue）・tmux で動かし始めた・認証が切れてそのリポジトリの判断と新しい ndf run を止めている。--wait だけの語: 終わった・バージョンを出した・NDF の不具合を起票した・流しているものが無くなった・中断が済んだ"},
+          "reason": {"type": ["string", "null"], "description": "停止理由か、人に問うている内容か、確かめ待ちの残りの受け入れ条件か、同じ失敗の種類か、認証が切れた理由と直し方か、--wait の事象の内容"},
           "title": {"type": ["string", "null"], "description": "--status の issue: Issue の題（metrics.repos の facts_at の時点）。まだ読めていなければ null"},
           "position": {"type": ["integer", "null"], "description": "--status の queued と blocked: リポジトリの待ち行列の中の並び順（1 から）。待ち行列に入らない blocked は null"},
           "waits": {

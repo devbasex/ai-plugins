@@ -50,7 +50,7 @@ def initial() -> dict[str, Any]:
 def new_entry() -> dict[str, Any]:
     """リポジトリ 1 つの計画。`last` は前に判断した時点、`queue` は待ち行列、`running` は流している Issue。
 
-    `failures` は失敗の種類ごとの止まった Issue、`repeated` は回数に達して流すのをやめた種類と原因の Issue、
+    `failures` は失敗の種類ごとの止まった Issue、`repeated` は回数に達して流すのをやめた種類と止まった Issue、
     `verifying` は partial で終わった確かめ待ちの Issue、`approvals` は承認を待つ Issue と材料、`answers` は渡す前の人の回答、
     `locked` は他のマシンが流している Issue とマシンの名前、`blocked` は開いた blocked by が残る Issue（#5926）。
     `name` は GitHub のリポジトリ（owner/name）、`foreign` は起票元のラベルのある Issue（#5897）、
@@ -96,7 +96,7 @@ def held_here(entry: Mapping[str, Any]) -> list[int]:
 
 def shown_issues(entry: Mapping[str, Any]) -> list[int]:
     """`--status` に出る Issue（題を読むもの）。"""
-    others = [*(v["issue"] for v in entry[VERIFYING]), *locked_issues(entry), *(r["cause"] for r in entry[REPEATED])]
+    others = [*(v["issue"] for v in entry[VERIFYING]), *locked_issues(entry), *repeated_issues(entry)]
     return list(dict.fromkeys([*held_here(entry), *entry["blocked"], *others]))
 
 

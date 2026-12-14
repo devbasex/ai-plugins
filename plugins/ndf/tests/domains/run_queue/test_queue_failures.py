@@ -15,7 +15,7 @@ from ndf.domains.queue import notices, observe, plan, shape
 from ndf.domains.queue.shape import initial, new_entry
 from ndf.domains.run import detach, record
 
-from .test_queue_plan import MAIN, MATERIAL, Fake, answer
+from .test_queue_plan import FAC, MAIN, MATERIAL, Fake, Marked, _bug, answer
 
 
 @pytest.fixture(autouse=True)
@@ -48,6 +48,7 @@ def test_判断の実行がすべて失敗しても理由を残し_残りの待�
     world = _breaks(
         Fake([got]), monkeypatch, "close", "umbrella", "append", "report_ndf", "block", "release_scope", "locks", "blocked", "usage"
     )
+    world.faults = {7}
     state = plan.turn(tmp_path, world, [MAIN])
     assert state["judgments"][-1]["errors"] == [
         "#5 を閉じられない: 届かない",
@@ -61,6 +62,17 @@ def test_判断の実行がすべて失敗しても理由を残し_残りの待�
     entry = state["repos"][MAIN]
     assert (entry["running"], entry["queue"], entry["blocked"]) == ([1, 2], [5], [])
     assert entry["release_ask"]["since"] is None and entry["release"] is None
+
+
+def test_原因が_NDF_のコードにあると記録から確かめられない止まりは_判断が不具合と回答しても起票しない(tmp_path: Path) -> None:
+    world = Marked({FAC: [answer(queue=[3]), answer(ndf_bugs=[_bug(3)])]})
+    plan.turn(tmp_path, world, [FAC])
+    world.states[3] = ("stopped", "check", "検査が落ちた")
+    state = plan.turn(tmp_path, world)
+    assert not [c for c in world.calls if c[0] in ("report_ndf", "umbrella")]
+    assert state["judgments"][-1]["errors"] == ["#3 の止まりの原因が NDF のコードにあると記録から確かめられないので、起票しない"]
+    entry = state["repos"][FAC]
+    assert (entry["blocked"], [s["issue"] for s in entry["stuck"]]) == ([], [3])  # 計画を blocked by で止めず、止まりのまま残す
 
 
 def test_判断に失敗しても計画は止まらず理由が残る(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -95,7 +107,7 @@ def test_状態は種類ごとに決まった順と理由で項目を出す(
         "stuck": [{"issue": 3, "reason": "検査が落ちた"}],
         "asks": [{"issue": 4, "question": "どちらか"}],
         "verifying": [{"issue": 5, "reason": "残り"}],
-        "repeated": [{"cause": 7, "kind": "check: 落ちた", "issues": [8, 9]}],
+        "repeated": [{"kind": "check: 落ちた", "issues": [8, 9]}],
         "answers": [{"issue": 10, "approved": True, "reason": None}, {"issue": 11, "approved": False, "reason": "危ない"}],
         "approvals": [{"issue": 12, "question": "承認するか", "approval": MATERIAL}],
         "release_ask": {"level": "minor", "question": "出すか", "since": "v1", "lines": 3, "pulls": [], "evidence": "値"},
@@ -111,16 +123,17 @@ def test_状態は種類ごとに決まった順と理由で項目を出す(
         ("issue", "#3", "stuck", "検査が落ちた"),
         ("issue", "#4", "asking", "どちらか"),
         ("issue", "#5", "verifying", "残り"),
-        ("issue", "#7", "repeated", "同じ失敗（check: 落ちた）: #8 #9"),
+        ("issue", "#8", "repeated", "同じ失敗: check: 落ちた"),
+        ("issue", "#9", "repeated", "同じ失敗: check: 落ちた"),
         ("issue", "#10", "answered", "承認した"),
         ("issue", "#11", "answered", "却下した: 危ない"),
         ("issue", "#12", "asking", "承認するか"),
         ("release", "minor", "asking", "出すか"),
         ("auth", "gh", "auth_stopped", "切れた"),
     ]
-    assert got["items"][8]["approval"] == MATERIAL
-    assert {k: got["items"][9][k] for k in ("since", "lines", "pulls")} == {"since": "v1", "lines": 3, "pulls": []}
-    assert got["items"][10]["attach"] is None
+    assert got["items"][9]["approval"] == MATERIAL
+    assert {k: got["items"][10][k] for k in ("since", "lines", "pulls")} == {"since": "v1", "lines": 3, "pulls": []}
+    assert got["items"][11]["attach"] is None
     outlook = {"level": "minor", "reason": "出すか", "judged_at": None, "state": "asking"}
     repo = {"repo": str(tmp_path), "priority": None, "scope": None, "authors": None, "outside": 0, "queue": [2], "running": [1]}
     repo |= {"leaving": False, "blocked_total": 0, "facts_at": None, "next_release": outlook}
@@ -134,7 +147,7 @@ def test_人への知らせは_リポジトリごとに質問_承認待ち_バ�
         "asks": [{"issue": 4, "question": "どちらか"}],
         "approvals": [{"issue": 12, "question": "承認するか", "approval": MATERIAL}],
         "release_ask": {"level": "minor", "question": "出すか"},
-        "repeated": [{"cause": 7, "kind": "check: 落ちた", "issues": [8, 9]}],
+        "repeated": [{"kind": "check: 落ちた", "issues": [8, 9]}],
     }
     state = {**initial(), "repos": {MAIN: entry}}
     assert notices._notices(state, {"at": 0, "until": None}) == [
@@ -145,8 +158,8 @@ def test_人への知らせは_リポジトリごとに質問_承認待ち_バ�
             f"{MAIN}|repeated|check: 落ちた",
             MAIN,
             "failure",
-            "#7",
-            "同じ失敗（check: 落ちた）で #8 #9 を流すのをやめた。原因の Issue #7",
+            "#8",
+            "同じ失敗（check: 落ちた）で #8 #9 を流すのをやめた",
         ),
         ("paused", MAIN, "done", "queue", "中断が済んだ。流している ndf run はすべて止まった。ndf queue --resume で続ける"),
     ]
@@ -228,3 +241,15 @@ def test_スロットを待つ間の読み直しは_流し直しの回数に数�
     for _ in range(4):  # 回数（2）を超えて読み直す
         assert observe.observe_repo(world, MAIN, entry, None) == []
     assert (entry["again"], entry[shape.RETRIED], entry["stuck"]) == ([1], [1], [])
+
+
+def test_種類の違う_Issue_は流し続ける(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1, 2, 3])] + [answer(queue=[1, 2, 3])] * 3, concurrency=2)
+    plan.turn(tmp_path, world, [MAIN])
+    world.states[1] = ("stopped", "check", "pytest が見つからない")
+    world.states[2] = ("stopped", "review", "pytest が見つからない")  # 工程が違えば別の種類
+    state = plan.turn(tmp_path, world)
+    entry = state["repos"][MAIN]
+    assert not any(c[0] == "umbrella" for c in world.calls)
+    assert entry["repeated"] == []
+    assert sorted(entry["running"] + entry["queue"]) == [1, 2, 3]  # 止まった Issue も実行し直す・ほかの Issue も流す

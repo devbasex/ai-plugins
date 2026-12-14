@@ -285,7 +285,7 @@ def _step(job: Job, name: str, call: Callable[[], Any]) -> Any:
         except durable_locks.StoreBusy:  # 混雑は耐久ステップがリトライする
             raise
         except Exception as exc:  # どの失敗でも、記録に残せる形にして流れへ返す
-            raise Failed(f"{type(exc).__name__}: {exc}") from exc
+            raise Failed(f"{type(exc).__name__}: {exc}", note=stops.fault_note(exc)) from exc
 
     out = record.act(job, name, guarded)
     job.data = out["data"]
@@ -371,8 +371,9 @@ def _record_stop(job: Job, exc: Exception) -> None:
         )
     else:
         reason = exc.reason if isinstance(exc, Failed) else f"{type(exc).__name__}: {exc}"
-    if isinstance(exc, Failed) and exc.note is not None:  # 種類の値で読めるように、止まりの記録にも残す（#5875）
-        stops.write(job.folder, [job.number], exc.note, reason)
+    note = exc.note if isinstance(exc, Failed) else stops.fault_note(exc)
+    if note is not None:  # 種類の値で読めるように、止まりの記録にも残す（#5875）
+        stops.write(job.folder, [job.number], note, reason)
     job.save(status=STOPPED, reason=reason)
     job.say(f"止まった（{job.data.get('step')}）: {reason}")  # 読めない記録は工程を持たないことがある
 

@@ -246,7 +246,9 @@ class World:
         """判断の材料。Issue ごとに最後の `ndf run` の結果（`partial` なら満たしていない受け入れ条件）と本文の `## 進行` を添え、
         `partial` で終わった開いている Issue を `verifying`（確かめ待ち。`## 進行` があれば確かめが済んだ）に並べる（#5906）。"""
         hub = self._hub(main)
-        rows = report.progress_rows(self._run_folder(main))
+        folder = self._run_folder(main)
+        rows = report.progress_rows(folder)
+        faults = run_progress.confirmed_faults(rows, stops.read(folder))
         opened, verifying, foreign = judge_materials.open_issues(hub, rows)
         merged: list[dict[str, Any]] = []
         if entry["last"] is not None:
@@ -262,6 +264,7 @@ class World:
             "issues": opened,
             "merged_pulls": merged,
             "runs": [r for r in rows if r["result"] not in FINISHED],
+            "ndf_faults": [dict(note) for note in faults.values()],
             VERIFYING: verifying,
             "downstream": _read_or_error(lambda: self.downstream(main)),
             "unreleased": _read_or_error(lambda: self.release_scope(main)),
@@ -292,9 +295,14 @@ class World:
     def _ndf_hub(self) -> github.GitHub:
         return github.GitHub(ndf_bug.NDF_REPO, github.client())
 
-    def report_ndf(self, main: str, source: int, title: str, text: str) -> int:
-        """NDF の不具合を NDF のリポジトリへ起票し、番号を返す（`ndf_bug.report_bug`）。"""
-        return ndf_bug.report_bug(self._hub(main), self._ndf_hub(), main, source, title, text)
+    def ndf_fault(self, main: str, number: int) -> Optional[Mapping[str, Any]]:
+        """Issue の止まりの原因が NDF のコードにあると記録から確かめられれば、その止まりの記録。確かめられなければ None（#6075）。"""
+        notes = stops.read(self._run_folder(main), [number])
+        return run_progress.confirmed_faults(self._rows(main, [number]), notes).get(number)
+
+    def report_ndf(self, main: str, source: int, fault: Mapping[str, Any], title: str, text: str) -> int:
+        """止まりの記録 `fault` で確かめた NDF の不具合を NDF のリポジトリへ起票し、番号を返す（`ndf_bug.report_bug`）。"""
+        return ndf_bug.report_bug(self._hub(main), self._ndf_hub(), main, source, ndf_bug.Bug(fault, title, text))
 
     def _start(self, main: str, key: int, *args: str) -> None:
         # AI のアカウントは ndf run が起動するたびに登録簿から選ぶ（#5857）
