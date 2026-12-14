@@ -1,6 +1,6 @@
 """`ndf run` の終わり方: 進めた Issue の行と要約を組み、止まった・起動し直す・リリースした結果 JSON を出す。
 
-Issue を進める手順は `cli` が持ち、ここは進め終えた `Job` だけを読む。リリースは止まった Issue が無いときだけ行う。
+Issue を進める手順は `advance` が持ち、ここは進め終えた `Job` だけを読む。リリースは止まった Issue が無いときだけ行う。
 """
 
 from __future__ import annotations
@@ -23,15 +23,15 @@ WORKFLOW = "prototype"
 def job_item(job: flow.Job) -> dict[str, Any]:
     """進めた Issue 1 件の、結果の items の行。"""
     data = job.data
-    done = data["status"] == flow.DONE
-    row = {"kind": "issue", "name": f"#{job.number}", "result": data["status"], "pr": data.get("pr"), "usd": data["usd"]}
+    state = flow.issue_result(data)
+    row = {"kind": "issue", "name": f"#{job.number}", "result": state, "pr": data.get("pr"), "usd": data["usd"]}
     row["docs"], row["mode"] = data.get("docs"), data.get("mode")
-    if done and data.get("unmet"):
-        return {**row, "result": flow.PARTIAL, "unmet": data["unmet"]}
-    if done or data["status"] == flow.CLOSED:
+    if state == flow.PARTIAL:
+        return {**row, "unmet": data["unmet"]}
+    if state in (flow.DONE, flow.CLOSED):
         return row
     stopped = {**row, "step": data["step"], "reason": data["reason"], "worktree": data.get("worktree")}
-    if data["status"] == flow.WAITING:
+    if state == flow.WAITING:
         return {**stopped, "approval": data["approval"]}
     return {**stopped, "disk": data["disk"]} if "disk" in data else stopped
 

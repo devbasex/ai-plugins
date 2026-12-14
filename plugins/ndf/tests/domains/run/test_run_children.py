@@ -16,8 +16,7 @@ import pytest
 from ndf import process_group
 from ndf.adapters import claude
 from ndf.core.plan.files import write_json
-from ndf.domains.run import children, flow
-from ndf.domains.run import cli as run_cli
+from ndf.domains.run import advance, children, flow
 from ndf.domains.run.outside import Outside
 
 
@@ -83,7 +82,7 @@ def test_別のホストの記録は止めずに断り_cli_は止まりにする
     folder = tmp_path / "run"
     write_json(children.issue_folder(folder, 7) / f"1{children.SUFFIX}", {"pid": 1, "host": "elsewhere", "started": 0})
     job = flow.Job(7, folder, tmp_path, Outside(tmp_path, "o/r", "Read"), flow.first_record(7))
-    assert run_cli._stop_previous_children([job], folder) == {7}
+    assert advance._stop_previous_children([job], folder) == []
     assert job.data["status"] == flow.STOPPED and "elsewhere" in job.data["reason"]
 
 

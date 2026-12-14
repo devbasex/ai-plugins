@@ -38,6 +38,11 @@ class Match(NamedTuple):
     doubled: dict[str, list[str]]
 
 
+def _chapters(tree: Path) -> list[Path]:
+    """すべての対象の詳細設計書。"""
+    return sorted(tree.glob(f"{ROOT}/*/detail/*.md"))
+
+
 def _globs_of(chapter: Path) -> list[str]:
     try:
         head = front_matter.read(chapter.read_text(encoding="utf-8"), str(chapter))
@@ -100,7 +105,7 @@ def _bullets(rows: Iterable[str]) -> str:
 def design_chapters(tree: Path, files: Sequence[str]) -> str:
     """実装の前に書き直す章の一覧（指示に載せる箇条書き）。`files`（変える見込みのファイル）を `covers` で受け持つ詳細設計書と、
     その対象の要求定義書・設計書。受け持つものが無ければ、すべての対象の要求定義書・設計書。"""
-    chapters = sorted(tree.glob(f"{ROOT}/*/detail/*.md"))
+    chapters = _chapters(tree)
     owned = [c for c in chapters if any(glob_matches(g, f) for g in _globs_of(c) for f in files)]
     targets = sorted({c.parents[1] for c in owned or chapters})
     shared = [t / s for t in targets for s in DESIGN_SHARED if (t / s).exists()]
@@ -111,7 +116,7 @@ def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """結果は記録の `docs` に 1 行で残す（直した文書の一覧・直さなかった理由・飛ばした理由）。"""
     tree = job.tree
     git = Git(tree)
-    chapters = sorted(tree.glob(f"{ROOT}/*/detail/*.md"))
+    chapters = _chapters(tree)
     if not chapters:
         job.skip()
         job.save(docs="文書の一式が無い")
