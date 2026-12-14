@@ -30,6 +30,16 @@
 
 動いているのに記録が決まった時間変わらない `ndf run`（`STALLED`）は、`ndf run --stop` と同じ口で止めてから止まりとして判断へ渡す（#5892）。
 
+マシン間の取り合いは GitHub だけで防ぐ（#5926）。周の初めに、リポジトリごとにマシン間のロック（`ndf run` が掛ける git ref。
+`domains.run.lock`）を 1 回で読み、他のマシンが流している Issue（計画の `locked`）を流さない。このマシンが持つ Issue のロックは
+ここで延ばす（止まって持ち続けている間も掛けたままにする）。取り合いに負けた `ndf run` は止まりにせず待ち行列へ戻し、ロックが外れたら流す。
+意味の順序は GitHub の Issue の依存（blocked by）で共有する。判断の AI が見つけた順序（回答の `blocked_by`）を依存へ足し、
+開いた blocked by が残る Issue（計画の `blocked`）は流さない。依存は足すだけにする。
+
+人に問うもの（判断の `asks`・バージョンを出すかの `release_ask`。待ち通知）・同じ失敗の繰り返し（`repeated`）・中断の完了は、状態に出すのに加えて
+既存の知らせの口（`ndf notify` の Slack）で知らせる（#5896）。知らせたものは計画の `notified` にキーで残し、回答が来て消えるまで
+同じ知らせを繰り返さない。知らせの口が設定されていなければ、状態に出すだけで計画は止めない。
+
 認証（gh・`claude auth status`・クラウド）は休みの読み直しのたびに確かめる（#5895）。切れたリポジトリは判断と新しい `ndf run`（続きと
 バージョンを出すものを含む）を始めず、計画の `auth` に種類と理由を残す（状態には attach のコマンドと一緒に出る）。流している `ndf run` は
 止めず、ほかのリポジトリは流し続ける。認証を直すと、次の読み直しで止めた所（待ち行列・続き）から進む。
@@ -38,7 +48,7 @@
 判断も起動もせず、流している `ndf run` が終わってから計画から消える。同時に流す数（`World.concurrency`）はすべてのリポジトリで分け合う。
 
 止まりを判断の AI が NDF の不具合と回答したら（`ndf_bugs`）、NDF のリポジトリへ起票し（同じ題なら本文に追記）、止まった Issue の
-blocked by に足して待ち行列から外す。開いた blocked by が残る Issue（材料の `blocked`）は流さない。起票元のラベルのある Issue（`foreign`）は、
+blocked by に足して待ち行列から外す（計画の `blocked` に入り、ほかの blocked by と同じく流さない）。起票元のラベルのある Issue（`foreign`）は、
 起票したリポジトリをこのマシンの計画が持てば待ち行列の先頭へ出し、持たなければ後ろに置いて、ほかに流す Issue が無くスロットが空いたときだけ
 流す。起票から `queue.foreign` の秒を過ぎても開いていれば、ほかの Issue と同じ順で流す（#5897）。
 
@@ -97,6 +107,12 @@ class World(Protocol):
 
     def run_states(self, main: str, numbers: Sequence[int]) -> dict[int, tuple[Optional[str], Optional[str], Optional[str]]]: ...
 
+    def locks(self, main: str, mine: Sequence[int]) -> dict[int, str]: ...
+
+    def blocked(self, main: str) -> list[int]: ...
+
+    def block(self, main: str, issue: int, by: int) -> None: ...
+
     def hold(self, main: str, numbers: Sequence[int], overdue: bool) -> None: ...
 
     def stop(self, main: str, numbers: Sequence[int]) -> None: ...
@@ -121,6 +137,8 @@ class World(Protocol):
 
     def release_scope(self, main: str) -> dict[str, Any]: ...
 
+    def notify(self, main: str, kind: str, text: str) -> bool: ...
+
     def base_ci(self, main: str) -> Optional[dict[str, Any]]: ...
 
     def hold_merges(self, main: str, fix: Optional[int], reason: str) -> None: ...
@@ -139,19 +157,21 @@ _ctx: dict[str, Any] = {}
 
 
 def initial() -> dict[str, Any]:
-    return {"cycle": 0, "repos": {}, "wishes": [], "judgments": [], "usd": 0.0}
+    """計画の全体。`notified` は人へ知らせ済みの知らせのキー（`_notices`）。"""
+    return {"cycle": 0, "repos": {}, "wishes": [], "judgments": [], "usd": 0.0, "notified": []}
 
 
 def new_entry() -> dict[str, Any]:
     """リポジトリ 1 つの計画。`last` は前に判断した時点、`queue` は待ち行列、`running` は流している Issue。
 
     `failures` は失敗の種類ごとの止まった Issue、`repeated` は回数に達して流すのをやめた種類と原因の Issue、
-    `verifying` は partial で終わった確かめ待ちの Issue。`name` は GitHub のリポジトリ（owner/name）、`foreign` は起票元のラベルのある Issue、
-    `blocked` は開いた blocked by が残る Issue、`reported` は NDF の不具合として起票した止まり（#5897）。"""
+    `verifying` は partial で終わった確かめ待ちの Issue、`locked` は他のマシンが流している Issue とマシンの名前、
+    `blocked` は開いた blocked by が残る Issue（#5926）。`name` は GitHub のリポジトリ（owner/name）、`foreign` は起票元のラベルのある
+    Issue（#5897）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, "release_ask": None,
-        "failures": {}, "repeated": [], "verifying": [], "base_red": None, "leaving": False, "auth": {},
-        "name": None, "foreign": [], "blocked": [], "reported": [],
+        "failures": {}, "repeated": [], "verifying": [], "base_red": None, "leaving": False, "auth": {}, "locked": [], "blocked": [],
+        "name": None, "foreign": [],
     }  # fmt: skip
 
 
@@ -218,7 +238,7 @@ def turn(folder: Path, world: World, repos: Sequence[str] = ()) -> dict[str, Any
     found = last_cycle(folder)
     if found is not None and found.status in durable.WAITING:
         return dict(durable_calls.resume_unfinished(found.workflow_id))
-    state = copy.deepcopy(found.data) if found is not None and found.data else initial()
+    state = {**initial(), **copy.deepcopy(found.data)} if found is not None and found.data else initial()
     for main in repos:
         state["repos"].setdefault(main, new_entry())
     for main, entry in state["repos"].items():  # 前の形の計画に、後から足した項目を補う
@@ -282,7 +302,13 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
 def _sort_run(
     entry: dict[str, Any], number: int, got: Optional[str], step: Optional[str], reason: Optional[str], pause: Any
 ) -> tuple[bool, Optional[str]]:
-    """流している Issue 1 件の状態を計画へ写す。計画に残すか（流し続ける・続きを起動する）と、判断へ渡す出来事を返す。"""
+    """流している Issue 1 件の状態を計画へ写す。計画に残すか（流し続ける・続きを起動する）と、判断へ渡す出来事を返す。
+
+    他のマシンがロックを持つ Issue で止まったのは取り合いに負けたので、止まりにせず待ち行列の先頭へ戻す（ロックが外れたら流す）。"""
+    if got in STUCK and number in locked_issues(entry):
+        if number not in entry["queue"]:
+            entry["queue"].insert(0, number)
+        return False, None
     if got == flow.PARTIAL:  # 確かめ待ちへ置く。判断は回さない（次の判断の材料に載る）
         entry["verifying"] = [v for v in entry["verifying"] if v["issue"] != number] + [{"issue": number, "reason": reason}]
         return False, None
@@ -307,6 +333,7 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
     state = copy.deepcopy(state)
     events: dict[str, list[str]] = {}
     for main, entry in state["repos"].items():
+        _read_shared(world, main, entry)
         states = world.run_states(main, entry["running"])
         stalled = [n for n in entry["running"] if states[n][0] == STALLED]
         if stalled:  # 進まない `ndf run` は止めてから判断へ渡す。止まりの記録が残るので、判断で戻せば止まった工程から続く
@@ -330,7 +357,74 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
         if not entry["running"]:
             del state["repos"][main]
             events.pop(main)
+    _notify(world, state, pause)
     return state, events
+
+
+def locked_issues(entry: Mapping[str, Any]) -> set[int]:
+    """他のマシンが流している Issue。"""
+    return {lk["issue"] for lk in entry["locked"]}
+
+
+def _held_here(entry: Mapping[str, Any]) -> list[int]:
+    """このマシンの計画が持つ Issue（ロックを延ばす）。"""
+    return [*entry["running"], *entry[AGAIN], *(s["issue"] for s in entry["stuck"]), *(a["issue"] for a in entry["asks"]), *entry["queue"]]
+
+
+def _read_shared(world: World, main: str, entry: dict[str, Any]) -> None:
+    """マシン間で共有するもの（他のマシンのロック・blocked by）を読んで計画へ写し、このマシンが持つロックを延ばす。
+    読めなければ前の値のまま続ける（`ndf run` が掛けるロックが取り合いを防ぐ）。"""
+    try:
+        others = world.locks(main, _held_here(entry))
+        entry["locked"] = [{"issue": n, "machine": m} for n, m in sorted(others.items())]
+    except Exception as exc:  # noqa: BLE001 外部コマンド: git のどの失敗でも、計画は止めずに次の周で読み直す
+        print(f"ロックを読めない: {exc}", file=sys.stderr, flush=True)
+    try:
+        entry["blocked"] = sorted(world.blocked(main))
+    except Exception as exc:  # noqa: BLE001 外部コマンド: GitHub のどの失敗でも、計画は止めずに次の周で読み直す
+        print(f"Issue の依存を読めない: {exc}", file=sys.stderr, flush=True)
+
+
+def _notices(state: Mapping[str, Any], pause: Any) -> list[tuple[str, str, str, str]]:
+    """今の計画で人へ知らせるもの（キー・リポジトリ・知らせの種類・本文）。キーは回答が来て消えるまで変わらない。"""
+    out: list[tuple[str, str, str, str]] = []
+    for main, entry in state["repos"].items():
+        out += [
+            (f"{main}|ask|{a['issue']}", main, "question", f"#{a['issue']}: {a['question']}（ndf queue --ask で回答する）")
+            for a in entry["asks"]
+        ]
+        if (ask := entry.get("release_ask")) is not None:
+            out.append((f"{main}|release|{ask['level']}", main, "approval", ask["question"]))
+        for r in entry["repeated"]:
+            numbers = " ".join(f"#{n}" for n in r["issues"])
+            out.append(
+                (
+                    f"{main}|repeated|{r['kind']}",
+                    main,
+                    "failure",
+                    f"同じ失敗（{r['kind']}）で {numbers} を流すのをやめた。原因の Issue #{r['cause']}",
+                )
+            )
+    if pause is not None and state["repos"] and _slots_used(state) == 0:
+        first = next(iter(state["repos"]))
+        out.append(("paused", first, "done", "中断が済んだ。流している ndf run はすべて止まった。ndf queue --resume で続ける"))
+    return out
+
+
+def _notify(world: World, state: dict[str, Any], pause: Any) -> None:
+    """まだ知らせていないものだけを知らせ、`notified` を今の知らせのキーに置き換える（消えたキーは次に出たらまた知らせる）。
+
+    知らせの口が無い・送れないときも知らせ済みとして扱い、計画は止めない（状態には `ndf queue --status` で出ている）。"""
+    done = set(state["notified"])
+    current = _notices(state, pause)
+    for key, main, kind, text in current:
+        if key in done:
+            continue
+        try:
+            world.notify(main, kind, text)
+        except Exception as exc:  # noqa: BLE001 外部コマンド: 知らせの失敗で計画を止めない
+            print(f"知らせを送れない（{kind}）: {exc}", file=sys.stderr, flush=True)
+    state["notified"] = [key for key, _main, _kind, _text in current]
 
 
 def _fix_body(red: Mapping[str, Any]) -> str:
@@ -505,7 +599,7 @@ def queue_judge(main: str, state: Mapping[str, Any], seen: Mapping[str, Any]) ->
         out["verifying"] = list(materials["verifying"])
     if "rules" in materials:  # リポジトリの決まり（フェーズ・承認・リリースの形。#5920）
         out["rules"] = dict(materials["rules"])
-    for key in ("repo", "foreign", "blocked"):  # リポジトリの名前・起票元のラベルのある Issue・blocked by が残る Issue（#5897）
+    for key in ("repo", "foreign"):  # リポジトリの名前・起票元のラベルのある Issue（#5897）
         if key in materials:
             out[key] = copy.deepcopy(materials[key])
     return out
@@ -528,31 +622,26 @@ def _bug_text(bug: Mapping[str, Any]) -> str:
 
 
 def _report_bugs(world: World, main: str, entry: dict[str, Any], answer: Mapping[str, Any], errors: list[str]) -> set[int]:
-    """NDF の不具合と判断した止まりを NDF のリポジトリへ起票し（同じ題なら追記）、起票できた止まりの Issue の番号を返す。"""
+    """NDF の不具合と判断した止まりを NDF のリポジトリへ起票し（同じ題なら追記）、起票できた止まりの Issue を計画の `blocked` に入れて
+    番号を返す。次の周に GitHub の blocked by を読み直すまで流さない。"""
     reported: set[int] = set()
     for bug in answer["ndf_bugs"]:
         try:
-            number = world.report_ndf(main, bug["issue"], bug["title"], _bug_text(bug))
+            world.report_ndf(main, bug["issue"], bug["title"], _bug_text(bug))
         except Exception as exc:  # noqa: BLE001 外部コマンド: 1 件の失敗で残りの判断を止めない
             errors.append(f"#{bug['issue']} の止まりを NDF の不具合として起票できない: {exc}")
             continue
-        entry["reported"] = [r for r in entry["reported"] if r["issue"] != bug["issue"]] + [{"issue": bug["issue"], "fix": number}]
+        entry["blocked"] = sorted({*entry["blocked"], bug["issue"]})
         reported.add(bug["issue"])
     return reported
 
 
-def _settle_marks(entry: dict[str, Any], judged: Mapping[str, Any]) -> set[int]:
-    """材料のリポジトリの名前・起票元のラベル・blocked by を計画へ写し、blocked by が残る Issue の番号を返す。
-
-    起票した止まり（`reported`）は、blocked by が材料に現れるか外れるまで流さない（依存の反映を待つ）。"""
+def _settle_marks(entry: dict[str, Any], judged: Mapping[str, Any]) -> None:
+    """材料のリポジトリの名前・起票元のラベルのある Issue を計画へ写す。"""
     if "repo" in judged:
         entry["name"] = judged["repo"]
     if "foreign" in judged:
         entry["foreign"] = list(judged["foreign"])
-    if "blocked" in judged:
-        entry["blocked"] = list(judged["blocked"])
-        entry["reported"] = []  # 依存は GitHub から読めたので、起票した止まりの記録は消す
-    return set(entry["blocked"]) | {r["issue"] for r in entry["reported"]}
 
 
 def _close_all(world: World, main: str, answer: Mapping[str, Any], kept: set[int], errors: list[str]) -> set[int]:
@@ -608,7 +697,8 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
         errors += [f"#{c['issue']} は partial で確かめ待ちなので閉じない" for c in answer["close"] if c["issue"] in verifying]
         closed = _close_all(world, main, answer, running | verifying, errors)
         asked = {a["issue"] for a in answer["ask"]}
-        blocked = _settle_marks(entry, judged) | _report_bugs(world, main, entry, answer, errors)
+        _settle_marks(entry, judged)
+        blocked = set(entry["blocked"]) | _report_bugs(world, main, entry, answer, errors)
         kept = running | closed | asked | verifying | repeated_issues(entry) | blocked
         queue = _merge_all(world, main, answer, [n for n in dict.fromkeys(answer["queue"]) if n not in kept], errors)
         for item in answer["append"]:
@@ -620,8 +710,21 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
         entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in set(queue) | closed | blocked]
         _put_fix_first(entry)  # 判断の待ち行列でも、デフォルトブランチを直す Issue を先頭に保つ
         _settle_release(world, main, entry, judged, answered=any(w["repo"] == main for w in wishes), errors=errors)
+        _add_blocked_by(world, main, entry, answer["blocked_by"], errors)
     state["judgments"] = [*state["judgments"], judgment][-KEPT:]
+    _notify(world, state, paused(_ctx["folder"]))
     return state
+
+
+def _add_blocked_by(world: World, main: str, entry: dict[str, Any], found: Sequence[Mapping[str, Any]], errors: list[str]) -> None:
+    """判断の AI が見つけた順序（`issue` は `by` の結果を前提にする）を GitHub の blocked by へ足し、その Issue を流さない。"""
+    for item in found:
+        try:
+            world.block(main, item["issue"], item["by"])
+        except Exception as exc:  # noqa: BLE001 外部コマンド: 1 件の失敗で残りの判断を止めない
+            errors.append(f"#{item['issue']} の blocked by に #{item['by']} を足せない: {exc}")
+            continue
+        entry["blocked"] = sorted({*entry["blocked"], item["issue"]})
 
 
 def release_needs_approval(judged: Mapping[str, Any]) -> bool:
@@ -701,11 +804,14 @@ def _starts(state: Mapping[str, Any], world: World) -> list[tuple[str, int, str]
     for main, entry in ready.items():
         if entry["leaving"] or world.releasing(main):
             continue
+        skip = locked_issues(entry) | set(entry["blocked"])  # 他のマシンが流している・開いた blocked by が残る
         queue = entry["queue"]
         fix = _fix_of(entry)
-        if fix is not None and queue[:1] == [fix]:  # 流している ndf run はマージで待つので、スロットが空かなくても起動する
+        # 流している ndf run はマージで待つので、スロットが空かなくても起動する
+        if fix is not None and queue[:1] == [fix] and fix not in skip:
             out.append((main, fix, START))
             free, queue = free - 1, queue[1:]
+        queue = [n for n in queue if n not in skip]
         mine, others = _foreign_split(entry, own)
         later += [(main, n, START) for n in queue if n in others]
         queue = [n for n in queue if n in mine] + [n for n in queue if n not in mine | others]

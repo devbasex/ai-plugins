@@ -39,6 +39,7 @@ def answer(**over: Any) -> dict[str, Any]:
         "append": [],
         "queue": [],
         "ask": [],
+        "blocked_by": [],
         "release": None,
         "release_answered": False,
         "ndf_bugs": [],
@@ -53,6 +54,8 @@ class Fake:
     def __init__(self, answers: list[dict[str, Any]], concurrency: int = 2, lines: int = 0):
         self.answers, self.concurrency, self.lines = list(answers), concurrency, lines
         self.calls: list[tuple[Any, ...]] = []
+        self.notices: list[tuple[str, str]] = []  # 人へ知らせた（種類・本文）。`configured` が偽なら知らせの口が無い
+        self.configured = True
         self.states: dict[int, tuple[Optional[str], Optional[str], Optional[str]]] = {}
         self.expired: dict[str, str] = {}  # 切れている認証の種類と理由
         self.red: Optional[dict[str, Any]] = None  # デフォルトブランチの CI が落ちていればその値
@@ -68,6 +71,15 @@ class Fake:
 
     def run_states(self, main: str, numbers: Any) -> dict[int, Any]:
         return {n: self.states.get(n, ("running", None, None)) for n in numbers}
+
+    def locks(self, main: str, mine: Any) -> dict[int, str]:
+        return {}
+
+    def blocked(self, main: str) -> list[int]:
+        return []
+
+    def block(self, main: str, issue: int, by: int) -> None:
+        self.calls.append(("block", issue, by))
 
     def hold(self, main: str, numbers: Any, overdue: bool) -> None:
         self.calls.append(("hold", tuple(numbers), overdue))
@@ -103,6 +115,12 @@ class Fake:
 
     def release_scope(self, main: str) -> dict[str, Any]:
         return {"since": "v12.2.0", "lines": 1500, "pulls": [{"number": 70, "title": "直した"}]}
+
+    def notify(self, main: str, kind: str, text: str) -> bool:
+        if not self.configured:
+            return False
+        self.notices.append((kind, text))
+        return True
 
     def base_ci(self, main: str) -> Optional[dict[str, Any]]:
         return self.red
@@ -375,6 +393,61 @@ def test_partial_で終わった_Issue_は実装があっても閉じず流し�
     assert state["repos"][MAIN]["verifying"] == []
 
 
+def test_人に問うものができると1回だけ知らせ_回答が来るまで繰り返さず_また問えばまた知らせる(tmp_path: Path) -> None:
+    ask = [{"issue": 7, "question": "どちらの形にするか"}]
+    world = Fake([answer(ask=ask), answer(ask=ask), answer(), answer(ask=ask)], lines=1200)  # 毎回の周で判断が回る
+    plan.turn(tmp_path, world, [MAIN])
+    assert world.notices == [("question", "#7: どちらの形にするか（ndf queue --ask で回答する）")]
+    plan.turn(tmp_path, world)  # 回答が来ないまま同じ質問が残る
+    assert len(world.notices) == 1
+    plan.turn(tmp_path, world)  # 回答が来て質問が消えた
+    state = plan.turn(tmp_path, world)  # 新しく問う
+    assert len(world.notices) == 2
+    assert state["notified"] == [f"{MAIN}|ask|7"]
+
+
+def test_同じ失敗の繰り返しと中断の完了を知らせる(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1, 2, 3])] + [answer(queue=[1, 2, 3])] * 2, concurrency=2)
+    plan.turn(tmp_path, world, [MAIN])
+    world.states[1] = ("stopped", "check", "pytest が見つからない")
+    world.states[2] = ("stopped", "check", "pytest が見つからない")
+    plan.turn(tmp_path, world)
+    assert [k for k, _t in world.notices] == ["failure"]
+    (tmp_path / plan.PAUSE).write_text(json.dumps({"at": 0, "until": None}))
+    world.states[3] = ("stopped_by_user", "run", "止めた")  # 流していた 3 が工程の境目で止まり、中断が済む
+    rounds = iter(range(100))
+    real = world.run_states
+
+    def states(main: str, numbers: Any) -> Any:
+        if next(rounds) == 3:
+            (tmp_path / plan.PAUSE).unlink()
+        return real(main, numbers)
+
+    world.run_states = states  # type: ignore[method-assign]
+    plan.turn(tmp_path, world)
+    assert [k for k, _t in world.notices] == ["failure", "done"]  # 中断が済んだことを 1 回だけ知らせる
+
+
+def test_知らせの口が設定されていなければ状態に出すだけで計画は止まらない(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1], ask=[{"issue": 7, "question": "どちらの形にするか"}])])
+    world.configured = False
+    state = plan.turn(tmp_path, world, [MAIN])
+    assert world.notices == []
+    assert state["repos"][MAIN]["asks"] == [{"issue": 7, "question": "どちらの形にするか"}]  # 状態には出る
+    assert ("launch", 1) in world.calls  # 計画は止まらず流し続ける
+
+
+def test_知らせを送れなくても計画は止まらない(tmp_path: Path) -> None:
+    class Broken(Fake):
+        def notify(self, main: str, kind: str, text: str) -> bool:
+            raise RuntimeError("Slack が落ちている")
+
+    world = Broken([answer(queue=[1], ask=[{"issue": 7, "question": "どちらの形にするか"}])])
+    state = plan.turn(tmp_path, world, [MAIN])
+    assert ("launch", 1) in world.calls
+    assert state["notified"] == [f"{MAIN}|ask|7"]  # 送れない知らせを周ごとに送り直さない
+
+
 def test_gh_の認証が切れると判断も新しい_ndf_run_も始めず_直すと止めた所から続く(tmp_path: Path) -> None:
     world = Fake([answer(queue=[1, 2])], concurrency=1)
     plan.turn(tmp_path, world, [MAIN])
@@ -497,11 +570,14 @@ class Marked(Fake):
         super().__init__([], concurrency)
         self.by_main = {main: list(got) for main, got in answers.items()}
         self.foreign: dict[str, list[dict[str, Any]]] = {}
-        self.blocked: dict[str, list[int]] = {}
+        self.blockers: dict[str, list[int]] = {}  # GitHub の開いた blocked by が残る Issue
+
+    def blocked(self, main: str) -> list[int]:
+        return list(self.blockers.get(main, []))
 
     def materials(self, main: str, entry: Any, looked: Any, wishes: Any) -> dict[str, Any]:
         got = super().materials(main, entry, looked, wishes)
-        return {**got, "repo": NAMES[main], "foreign": self.foreign.get(main, []), "blocked": self.blocked.get(main, [])}
+        return {**got, "repo": NAMES[main], "foreign": self.foreign.get(main, [])}
 
     def judge(self, main: str, materials: Any) -> tuple[dict[str, Any], float]:
         self.calls.append(("judge", main))
@@ -509,7 +585,7 @@ class Marked(Fake):
 
     def report_ndf(self, main: str, source: int, title: str, text: str) -> int:
         self.calls.append(("report_ndf", main, source, title, text))
-        self.blocked.setdefault(main, []).append(source)  # 止まった Issue の blocked by に入る
+        self.blockers.setdefault(main, []).append(source)  # 止まった Issue の blocked by に入る
         return 950
 
 
@@ -533,7 +609,7 @@ def test_NDF_の不具合と判断した止まりは起票し_止まった_Issue
     assert "工程 check の理由" in report[0][4]  # 判断の根拠も本文に載る
     entry = state["repos"][FAC]
     assert (entry["queue"], entry["running"], entry["stuck"]) == ([], [4], [])  # 判断が 3 を戻しても流さない
-    assert entry["reported"] == [{"issue": 3, "fix": 950}]
+    assert entry["blocked"] == [3]  # GitHub の blocked by を読み直す前から流さない
     world.calls.clear()
     world.states[4] = ("done", None, None)
     state = plan.turn(tmp_path, world)  # 待ち行列が空いて判断し直す。blocked by が残る 3 は流さない

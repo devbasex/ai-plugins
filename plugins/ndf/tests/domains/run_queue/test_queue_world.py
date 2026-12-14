@@ -124,6 +124,27 @@ def test_材料は_Issue_ごとの最後の_ndf_run_の結果と_partial_の残�
     assert world.run_states("/repo", [6]) == {6: ("partial", None, "a / b")}
 
 
+def test_順序は_GitHub_の_blocked_by_へ足し_開いた_blocked_by_が残る_Issue_を読む(monkeypatch: pytest.MonkeyPatch) -> None:
+    class DepHub(Hub):
+        def rest(self, method: str, path: str, payload: Any = None, params: Any = None) -> Any:
+            super().rest(method, path, payload, params)
+            return {"id": 9001} if method == "GET" else None
+
+        def pages(self, path: str, query: Any = None) -> list[dict[str, Any]]:
+            return [
+                {"number": 2, "issue_dependencies_summary": {"blocked_by": 1, "total_blocked_by": 1}},
+                {"number": 3, "issue_dependencies_summary": {"blocked_by": 0, "total_blocked_by": 1}},  # 閉じた依存だけ
+                {"number": 4},
+            ]
+
+    hub = DepHub()
+    world = world_mod.World(1)
+    monkeypatch.setattr(world, "_hub", lambda main: hub)
+    world.block("/repo", 2, 1)
+    assert hub.sent == [("GET", "/repos/o/r/issues/1", None), ("POST", "/repos/o/r/issues/2/dependencies/blocked_by", {"issue_id": 9001})]
+    assert world.blocked("/repo") == [2]
+
+
 def _material(world: world_mod.World, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, rules: dict[str, Any]) -> dict[str, Any]:
     hub = Hub()
     hub.pages = lambda path, params: []  # type: ignore[attr-defined]
@@ -164,6 +185,25 @@ def test_設定の無いリポジトリでも決まりと材料が作れ_宛て�
     broken = world_mod.repo_rules({"phase": "early", "branch_strategy": {"kind": 1}}, "main")
     assert broken["approval"]["production"] is True and "壊れている" in broken["error"]  # 壊れた設定でも止めない
     assert _material(world_mod.World(1), monkeypatch, tmp_path, rules)["rules"] == rules
+
+
+def test_知らせの口が設定されていなければ送らずに偽を返す(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / ".git").mkdir()
+    for name in ("SLACK_BOT_TOKEN", "SLACK_CHANNEL_ID"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert world_mod.World(1).notify(str(tmp_path), "question", "#7: どちらの形にするか") is False
+
+
+def test_知らせの口が設定されていれば_ndf_notify_と同じ_Slack_の口で送る(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / ".git").mkdir()
+    for name in ("SLACK_BOT_TOKEN", "SLACK_CHANNEL_ID", "SLACK_USER_MENTION"):
+        monkeypatch.delenv(name, raising=False)
+    (tmp_path / ".env").write_text("SLACK_BOT_TOKEN=t\nSLACK_CHANNEL_ID=C1\n")
+    sent: list[Any] = []
+    monkeypatch.setattr(world_mod.notify, "slack_call", lambda method, payload, settings, timeout: sent.append((method, payload)))
+    assert world_mod.World(1).notify(str(tmp_path), "failure", "同じ失敗") is True
+    assert sent == [("chat.postMessage", {"channel": "C1", "text": f"同じ失敗の繰り返し: 同じ失敗\n{tmp_path}"})]
 
 
 def test_認証は_gh_の_401_と_claude_のログインの止まりを種類ごとに返し_届かない失敗は切れとみなさない(
@@ -259,7 +299,7 @@ def test_起票の本文に利用先の環境の値が載らない(monkeypatch: 
     assert "app.py で落ちた" in body  # 環境の値でない文は残る
 
 
-def test_材料に起票元のラベルのある_Issue_と_開いた_blocked_by_が残る_Issue_が載る(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_材料に起票元のラベルのある_Issue_と_開いた_blocked_by_の数が載る(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     hub = Hub()
     base = {"title": "t", "body": "x", "created_at": "2026-12-14T00:00:00Z"}
     issues = [
@@ -275,4 +315,4 @@ def test_材料に起票元のラベルのある_Issue_と_開いた_blocked_by_
     monkeypatch.setattr(world_mod.report, "progress_rows", lambda folder, numbers=(): [])
     got = world.materials("/repo", {"last": None}, {"reasons": [], "metrics": None}, [])
     assert got["foreign"] == [{"issue": 5, "from": "o/fac", "at": "2026-12-14T00:00:00Z"}]
-    assert got["blocked"] == [6]
+    assert {i["number"]: i["blocked_by"] for i in got["issues"]} == {5: 0, 6: 1, 7: 0}

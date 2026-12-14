@@ -94,6 +94,7 @@ def _show_state(folder: Path) -> int:
             + [("asking", a["issue"], a["question"]) for a in entry["asks"]]
             + [("verifying", v["issue"], v["reason"]) for v in entry["verifying"]]
         )  # 確かめ待ち: reason は残りの条件
+        rows += [("locked", lk["issue"], f"他のマシン {lk['machine']} が流している") for lk in entry["locked"]]
         rows += [("repeated", r["cause"], f"同じ失敗（{r['kind']}）: {' '.join(f'#{n}' for n in r['issues'])}") for r in entry["repeated"]]
         items += [{"kind": "issue", "name": f"#{n}", "repo": main, "result": kind, "reason": why} for kind, n, why in rows]
         if (ask := entry.get("release_ask")) is not None:

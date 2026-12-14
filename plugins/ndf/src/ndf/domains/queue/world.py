@@ -7,12 +7,16 @@
   （宛て先のブランチの `.ndf/project.json`。`destination`・`branch_strategy`）で載せる。設定が無ければ無いとわかる値で載せる（#5920）
 - `ndf run` は Issue ごとに新しいセッションの子プロセスで起動し、終わるのを待たない（このプロセスが落ちても `ndf run` は続く）
 - 中断の間は、流している Issue に `ndf run --stop` と同じ止める求め（`halt`）を書き、時間の上限を過ぎたら子の組を止める
+- マシン間のロック（`domains.run.lock`）は `git fetch` の 1 回で読み、このマシンが持つ Issue のロックを延ばす（#5926）
+- 意味の順序は GitHub の Issue の依存（REST の `/issues/{番号}/dependencies/blocked_by`）へ足す。開いた blocked by の数は
+  Issue の一覧の `issue_dependencies_summary.blocked_by` で読む
 - 動いている `ndf run` の記録が `queue.stall` の秒より長く変わっていなければ、止まり（`plan.STALLED`）として返す。
   止めるのは `ndf run --stop` と同じ口（`stop.stop_issues`）で行う（#5892）
+- 人へ知らせるときは `ndf notify` と同じ Slack の口（`notify.slack_settings`・`notify.slack_call`）で 1 回送る。設定は
+  環境変数とメインディレクトリから上の `.env` から読み、無ければ送らない（#5896）
 - 認証（gh・`claude auth status`・クラウド）は周ごとに確かめ、切れた種類と理由を返す（`auth`。#5895）
 - 止まりが NDF の不具合なら NDF のリポジトリ（公開）へ起票し、同じ題があれば追記する。環境の値を外し、起票元のリポジトリを本文の先頭と
-  ラベルに残し、止まった Issue の blocked by に足す（`report_ndf`。#5897）。材料には起票元のラベルのある Issue（`foreign`）と、
-  開いた blocked by が残る Issue（`blocked`）を載せる
+  ラベルに残し、止まった Issue の blocked by に足す（`report_ndf`。#5897）。材料には起票元のラベルのある Issue（`foreign`）を載せる
 """
 
 from __future__ import annotations
@@ -23,20 +27,21 @@ import re
 import socket
 import subprocess
 import sys
+import time
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
 
 from ndf import child_command, contracts, identity
-from ndf.adapters import ci, git, github, publish
+from ndf.adapters import ci, git, github, notify, publish
 from ndf.contracts import limits
 from ndf.core import branch_strategy, places
 from ndf.domains.queue import trigger
 from ndf.domains.queue.plan import FINISHED, STALLED
 from ndf.domains.relay import account_metered
 from ndf.domains.release import ndf_settings
-from ndf.domains.run import children, debt, destination, detach, flow, gate, halt, order, report, stop
+from ndf.domains.run import children, debt, destination, detach, flow, gate, halt, lock, order, report, stop
 from ndf.domains.run.outside import Failed, Outside
 from ndf.progress import records
 
@@ -87,6 +92,12 @@ def progress_of(body: Optional[str]) -> Optional[str]:
     return None if found is None else found[1].strip()
 
 
+def open_blockers(issue: Mapping[str, Any]) -> int:
+    """Issue の一覧の 1 件の、開いた blocked by の数。"""
+    summary = issue.get("issue_dependencies_summary")  # 依存の集計を返さない GitHub（Enterprise Server など）は依存が無いとみなす
+    return int(summary["blocked_by"]) if summary else 0
+
+
 def unmet_text(row: Mapping[str, Any]) -> str:
     """`partial` の記録に残った、満たしていない受け入れ条件を 1 つの文にする。"""
     return " / ".join(row["unmet"])
@@ -100,12 +111,6 @@ def from_label(repo: str) -> str:
 def filed_from(labels: Sequence[str]) -> Optional[str]:
     """起票元のラベルから、起票したリポジトリ。ラベルが無ければ None。"""
     return next((label[len(FROM_LABEL) :] for label in labels if label.startswith(FROM_LABEL)), None)
-
-
-def _has_open_blockers(issue: Mapping[str, Any]) -> bool:
-    """開いた blocked by が残る Issue か（REST の Issue の `issue_dependencies_summary.blocked_by` は開いた依存の数）。"""
-    summary = issue.get("issue_dependencies_summary")
-    return isinstance(summary, Mapping) and bool(summary.get("blocked_by"))
 
 
 def ndf_bug_body(repo: str, source: int, text: str) -> str:
@@ -273,6 +278,28 @@ class World:
                 out[number] = ("stopped", None, "ndf run が記録を残さずに終わった")
         return out
 
+    def locks(self, main: str, mine: Sequence[int]) -> dict[int, str]:
+        """他のマシンが流している Issue → マシンの名前。`mine`（この計画が持つ Issue）のうちこのマシンのロックは延ばす。"""
+        repo_git, who = self._git(main), lock.machine()
+        remote = repo_git.remote()
+        found = lock.read_locks(repo_git, remote)
+        for number in dict.fromkeys(mine):
+            if number in found and found[number].machine == who:
+                lock.renew(repo_git, remote, found[number])
+        return lock.running_elsewhere(found, who)
+
+    def blocked(self, main: str) -> list[int]:
+        """開いた blocked by が残る、開いている Issue。"""
+        hub = self._hub(main)
+        rows = hub.pages(f"/repos/{hub.repo}/issues", {"state": "open", "per_page": 100})
+        return [i["number"] for i in rows if open_blockers(i) > 0]
+
+    def block(self, main: str, issue: int, by: int) -> None:
+        """`issue` の blocked by に `by` を足す（足すだけ。消さない）。"""
+        hub = self._hub(main)
+        blocker = hub.rest("GET", f"/repos/{hub.repo}/issues/{int(by)}")["id"]
+        hub.rest("POST", f"/repos/{hub.repo}/issues/{int(issue)}/dependencies/blocked_by", {"issue_id": blocker})
+
     def hold(self, main: str, numbers: Sequence[int], overdue: bool) -> None:
         folder = self._run_folder(main)
         for number in numbers:
@@ -297,7 +324,6 @@ class World:
         issues: list[dict[str, Any]] = []
         verifying: list[dict[str, Any]] = []
         foreign: list[dict[str, Any]] = []
-        blocked: list[int] = []
         for i in hub.pages(f"/repos/{hub.repo}/issues", {"state": "open", "per_page": 100}):
             if i["html_url"].rsplit("/", 2)[-2] != "issues":  # 一覧は PR も返す
                 continue
@@ -308,12 +334,10 @@ class World:
                 "labels": labels,
                 "body": _head(i["body"]),
                 "progress": progress_of(i["body"]),
+                "blocked_by": open_blockers(i),
             }
             if (filer := filed_from(labels)) is not None:  # ほかのリポジトリが NDF の不具合として起票した Issue（#5897）
                 foreign.append({"issue": i["number"], "from": filer, "at": i["created_at"]})
-            if _has_open_blockers(i):  # 開いた blocked by が残る Issue は流さない
-                item["blocked"] = True
-                blocked.append(i["number"])
             row = rows.get(i["number"])
             if row is not None:
                 item["run"] = {"result": row["result"], "pr": row["pr"], **({"unmet": row["unmet"]} if "unmet" in row else {})}
@@ -332,13 +356,14 @@ class World:
             "reasons": looked["reasons"],
             "metrics": looked["metrics"],
             "wishes": [w["text"] for w in wishes],
-            "plan": {k: entry.get(k) for k in ("queue", "running", "stuck", "asks", "release_ask", "repeated", "verifying")},
+            "plan": {
+                k: entry.get(k) for k in ("queue", "running", "stuck", "asks", "release_ask", "repeated", "verifying", "locked", "blocked")
+            },
             "issues": issues,
             "merged_pulls": merged,
             "runs": runs,
             "verifying": verifying,
             "foreign": foreign,
-            "blocked": blocked,
         }
 
     def judge(self, main: str, materials: Mapping[str, Any]) -> tuple[dict[str, Any], float]:
@@ -418,6 +443,16 @@ class World:
 
     def release(self, main: str, level: str) -> None:
         self._start(main, RELEASE, "--release", level)
+
+    def notify(self, main: str, kind: str, text: str) -> bool:
+        """人へ 1 件知らせる。知らせの口（Slack）が設定されていなければ送らずに偽。送れなければ `PostError`。"""
+        settings = notify.slack_settings(Path(main), None, dict(os.environ))
+        if settings is None:
+            return False
+        notice = notify.Notice(kind=kind, key=kind, text=f"{text}\n{main}", cwd=Path(main), created_at=time.time())
+        payload = {"channel": settings.channel, "text": notice.message(settings.mention)}
+        notify.slack_call("chat.postMessage", payload, settings, limits.seconds("notify.slack"))
+        return True
 
     def releasing(self, main: str) -> bool:
         proc = self._procs.get((main, RELEASE))

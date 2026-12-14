@@ -55,6 +55,15 @@ def missing_commit_tools(project: Mapping[str, Any]) -> list[str]:
     return [name for name in json_pointer.value_of(project, COMMIT_TOOLS, []) if shutil.which(name) is None]
 
 
+def _start_point(git: Git, job: Job, remote: str, base: str, branch: str) -> str:
+    """作業ブランチの起点。別のマシンのロックを取り直した Issue は、push 済みのブランチがあればそこから続ける（#5926）。"""
+    if job.data.get("took_over"):
+        got = git.attempt("fetch", "--quiet", remote, f"+refs/heads/{branch}:refs/remotes/{remote}/{branch}")
+        if got.returncode == 0:
+            return f"{remote}/{branch}"
+    return f"{remote}/{base}"
+
+
 def prepare(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """作業場所を作り依存を用意する。commit の hook に要る道具が足りなければ、何も作らずに止まる（#5812）。"""
     missing = missing_commit_tools(destination.config_in(job.main))
@@ -70,7 +79,7 @@ def prepare(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         if created:
             for note in room.ensure_room(job, [tree.parent, job.folder]):
                 job.say(note)
-            git.run("worktree", "add", "--no-track", "-B", branch, str(tree), f"{remote}/{base}")
+            git.run("worktree", "add", "--no-track", "-B", branch, str(tree), _start_point(git, job, remote, base, branch))
     job.save(branch=branch, worktree=str(tree))
     if created:
         shared = uv_share.sync_venv(tree)
