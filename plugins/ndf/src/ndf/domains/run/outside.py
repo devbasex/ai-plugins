@@ -19,7 +19,7 @@ from ndf.adapters.run_log import child_process_env
 from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.project import measure_ci
 from ndf.domains.run import account, children, issues, lock
-from ndf.domains.worktree import container
+from ndf.domains.worktree import container, ndf_settings, testenv_sweep
 
 ANSWER_SCHEMA = "workflow/run/answer.schema.json"
 SYSTEM = "あなたは、渡された作業場所の中だけでコードを書く開発者です。頼まれたことだけを行い、決められた JSON で返します。"
@@ -160,8 +160,15 @@ class Outside:
         return None if proc.returncode == 0 else f"終了コード {proc.returncode}\n{out[-TAIL:]}"
 
     def drop_compose(self, worktree: Path) -> list[str]:
-        """検査が作業場所で立てた compose の環境を消し、知らせる文を返す（`container.Shell.drop_compose`）。"""
-        return container.Shell.from_env().drop_compose(worktree)
+        """作業場所を外す前にテスト環境を片付け、知らせる文を返す。
+
+        割り当てたテスト環境を破棄し（共用のストアのその接頭辞のデータも消す。#5456）、検査が立てた compose の環境を消す
+        （`container.Shell.drop_compose`）。破棄できなくても続ける。割り当ては残り、後の回収（`testenv.reclaim`）が消し直す。"""
+        try:
+            left = testenv_sweep.close_for_removal(worktree)
+        except ndf_settings.NdfSettingsError as exc:
+            left = f"テスト環境を閉じられない: {exc}"
+        return [*([left] if left else []), *container.Shell.from_env().drop_compose(worktree)]
 
     def pull_reader(self) -> github.GitHub:
         """片付け（`ndf worktree sweep`）が head のブランチごとの PR を読む口。"""

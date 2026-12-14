@@ -10,6 +10,7 @@ import pytest
 from worktree_fakes import FakeShell, compose_testenv_targets
 
 from ndf.adapters.git import Completed
+from ndf.domains.run.outside import Outside
 from ndf.domains.worktree import (
     cli_env,
     container,
@@ -144,6 +145,25 @@ def test_shared_store_down_drops_only_the_prefix_of_its_worktree(main_repo: Path
     pa, pb = testenv.assign(a)["store_prefix"], testenv.assign(b)["store_prefix"]
     assert testenv.down(a) == 0 and a.book.current(a.key) is None
     assert _drops(fake) == [pa] and pb != pa and b.book.current(b.key) is not None  # 条件 4
+
+
+def test_shared_store_run_cleanup_drops_only_the_prefix_of_its_worktree(
+    main_repo: Path, run_git: Callable, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = StoreShell()
+    a, b = _store_targets(main_repo, run_git, ["feat/ra", "feat/rb"], fake)
+    prefix = testenv.assign(a)["store_prefix"]
+    testenv.assign(b)
+    monkeypatch.setattr(container.Shell, "from_env", fake.shell)
+    outside = Outside(main_repo, "o/r", "")
+    assert outside.drop_compose(a.path) == []
+    assert _drops(fake) == [prefix] and a.book.current(a.key) is None and b.book.current(b.key) is not None
+    fake.running = {}  # 共用のストアが止まっていても片付けは続き、割り当ては後の回収のために残る
+    [said] = outside.drop_compose(b.path)
+    assert STORE_PROJECT in said and b.book.current(b.key) is not None
+    (main_repo / ".ndf" / "worktree.json").write_text("{", encoding="utf-8")  # 設定が壊れていても片付けは続く
+    [said] = outside.drop_compose(b.path)
+    assert "worktree.json" in said
 
 
 def test_shared_store_down_volumes_does_not_touch_the_store_project(main_repo: Path, run_git: Callable) -> None:

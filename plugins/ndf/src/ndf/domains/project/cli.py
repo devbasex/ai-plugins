@@ -35,7 +35,8 @@ from ndf.adapters import git
 from ndf.contracts import limits, result
 from ndf.core import branch_strategy as bs
 from ndf.core import places
-from ndf.domains.project import analysis_record, check, measure_ci, measure_repo, release_targets, secret, strategy_cli, write
+from ndf.core.production_merge import DELIVERIES
+from ndf.domains.project import analysis_record, check, compose, measure_ci, measure_repo, release_targets, secret, strategy_cli, write
 from ndf.domains.project import strategy_write as bw
 from ndf.domains.project.items import STATUSES, unknown
 from ndf.domains.records import files, jsonfile
@@ -95,10 +96,12 @@ def _ci_items(tree: measure_repo.Tree, step: _Steps, gh_repo: Optional[str], hea
 
 
 def _release_candidates(tree: measure_repo.Tree, state: dict[str, Any], decl: Optional[dict[str, Any]]) -> dict[str, Any]:
-    """環境と配る対象の候補（#5465）。ワークフローは HEAD の木から読む（秘密の名前のファイルは読まない）。"""
+    """環境と配る対象の候補（#5465）。ワークフローと compose のファイルは HEAD の木から読む（秘密の名前のファイルは読まない）。"""
     section = decl.get(bs.SECTION) if isinstance(decl, dict) else None
     workflows = {p: tree.text(p) for p in tree.files if p.startswith(release_targets.WORKFLOWS) and p.endswith((".yml", ".yaml"))}
-    return release_targets.candidates(state, section, workflows)
+    got = release_targets.candidates(state, section, workflows)
+    got[DELIVERIES] += compose.deliveries(measure_repo.compose_texts(tree))
+    return got
 
 
 def measure_project(root: Path, budget: float) -> dict[str, Any]:
