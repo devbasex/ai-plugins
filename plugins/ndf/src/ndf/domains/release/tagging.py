@@ -44,7 +44,7 @@ from ndf.contracts import limits
 from ndf import identity
 from ndf.core import branch_strategy, production_merge
 from ndf.core.branch_strategy import Strategy
-from ndf.domains.release import forms_decide, included_decide, names_decide, notes_decide, record, version_decide
+from ndf.domains.release import forms_decide, gather, included_decide, names_decide, notes_decide, record, version_decide
 from ndf.domains.release import plugins as plugins_mod
 from ndf.domains.release import version_store as store_mod
 
@@ -474,7 +474,7 @@ def looks_like_bump(repo_git: git_mod.Git, revision: str, formats: names_decide.
     - そのコミットか、それが持ち込んだコミット（`<コミット>^1..<コミット>`）に `Ndf-Notes` の行がある
     - 件名が `Release: ` で始まる
     - 件名がリリースブランチからのマージ（`Merge pull request #N from …` か `Land #N from …`）である"""
-    subject = repo_git.run("log", "-1", "--format=%s", git_mod.END_OF_OPTIONS, revision).strip()
+    subject = "".join(gather.subjects(repo_git, revision, "-1")).strip()
     branch = included_decide.merged_branch(subject)
     if subject.startswith(RELEASE_PREFIX) or (branch is not None and formats.is_release_branch(branch)):
         return True
