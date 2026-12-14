@@ -6,9 +6,12 @@
 
 from __future__ import annotations
 
+import json
 import os
+import posixpath
 import re
 import shutil
+import socket
 import subprocess
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -16,6 +19,7 @@ from pathlib import Path
 from typing import Optional
 
 from ndf.adapters.git import Completed
+from ndf.testing.testenv import within
 
 # 実行系のコマンドを差し替える環境変数と、その既定
 DOCKER_ENV = "NDF_DOCKER_COMMAND"
@@ -58,6 +62,15 @@ def compose_project(name: str) -> Optional[str]:
     return got if got else None  # noqa: NDF501 利用者の入力: 使える文字の無い名前は compose の名前を持たない
 
 
+def translate(path: str, pairs: Mapping[str, str]) -> Optional[str]:
+    """`path` を、`path` を含む最も深いキーの値（ホストのパス）へ置き換える。含むキーが無い・値が空（tmpfs など）なら `None`。"""
+    key = max((k for k in pairs if within(path, k)), key=len, default=None)
+    if key is None or not pairs[key]:
+        return None
+    rel = posixpath.relpath(path, key)
+    return pairs[key] if rel == "." else posixpath.join(pairs[key], rel)
+
+
 @dataclass(frozen=True)
 class Shell:
     """設定のコマンドとコンテナの実行系の起動。"""
@@ -80,6 +93,19 @@ class Shell:
 
     def docker_run(self, *args: str, env: Optional[Mapping[str, str]] = None, cwd: Optional[Path] = None) -> Completed:
         return self.runner([self.docker, *args], cwd, env)
+
+    def own_mounts(self) -> Optional[dict[str, str]]:
+        """自分（開発コンテナ）のマウントの、コンテナの中のパスからホストのパスへの対応。
+
+        ホスト名（既定ではコンテナの ID）で引く。引けなければ `None`（ホストで直接動く・DinD・ホスト名を変えた開発コンテナ）。
+        """
+        done = self.docker_run("container", "inspect", "--format", "{{json .Mounts}}", socket.gethostname())
+        if done.returncode != 0 or not done.stdout.strip():
+            return None
+        mounts = json.loads(done.stdout)
+        if mounts is None:  # マウントが 1 つも無いコンテナ
+            return {}
+        return {m["Destination"]: m["Source"] if "Source" in m else "" for m in mounts}
 
     def containers(self, project: str, service: Optional[str] = None) -> list[str]:
         """プロジェクト（とサービス）の動いているコンテナの名前。読めなければ空。"""

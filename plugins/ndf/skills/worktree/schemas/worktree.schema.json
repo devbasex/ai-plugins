@@ -237,6 +237,17 @@
           "type": "string",
           "description": "テスト環境が相乗りするネットワーク名。空文字ならテスト環境ごとに作る"
         },
+        "host_paths": {
+          "type": "object",
+          "description": "ホストのパスの対応表。開発コンテナの中の絶対パスからホストのパスへの対応で、開発コンテナがホストの Docker を使う形（DooD）のとき、compose へ渡す NDF_WORKTREE の置き換えに使う。無ければ開発コンテナのマウントから探す。環境変数 NDF_HOST_PATHS があれば読まない。機械ごとに違うので個人設定に書く",
+          "propertyNames": {
+            "pattern": "^/"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
         "discard_volumes": {
           "type": "boolean",
           "description": "false のとき、ndf worktree testenv down がテスト環境のボリュームを残す。無しと true では消す。消えたデータは戻せない"

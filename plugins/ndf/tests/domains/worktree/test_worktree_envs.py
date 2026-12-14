@@ -704,7 +704,7 @@ def test_reap_stops_only_unreleased_rows_idle_long_enough(tmp_path: Path) -> Non
     fake = FakeShell({"compose -p": Completed(0, "", "")})
     t = testenv.Target(tmp_path, tmp_path, {}, (), fake.shell(), book)
     assert testenv_sweep.reap(t, 3600) == [{"kind": "testenv", "name": "env-a", "worktree": "/w/a", "result": "stopped"}]
-    assert [c[0] for c in fake.calls] == [["true", "compose", "-p", "env-a", "stop"]]
+    assert [c[0] for c in fake.calls if c[0][1] == "compose"] == [["true", "compose", "-p", "env-a", "stop"]]
 
 
 # 現状固定（I-026）: 公開中の判定。expose が dict で closed_at が無いか None の行だけが公開中（解放の後も閉じるまで）。
@@ -877,3 +877,58 @@ def test_local_testenv_only_excluded_items_is_not_overlaid(main_repo: Path, run_
 def test_local_testenv_without_excluded_items_reports_nothing(main_repo: Path, run_git: Callable) -> None:
     got = _loaded(main_repo, run_git, {"testenv": {"test_command": "base"}}, {"testenv": {"test_command": "mine"}})
     assert got.section("testenv") == {"test_command": "mine"} and got.local_ignored == ()
+
+
+# --- 開発コンテナがホストの Docker を使う形（DooD。#5457） ---
+
+
+def _mounted(fake: FakeShell, *mounts: dict) -> None:
+    fake.outputs["container inspect"] = Completed(0, json.dumps(list(mounts)), "")
+
+
+def _compose_calls(fake: FakeShell) -> list[tuple[str, str]]:
+    """打った compose の（サブコマンド, 渡した `NDF_WORKTREE`）。"""
+    return [(next(a for a in argv if a in ("up", "down")), env["NDF_WORKTREE"]) for argv, _, env in fake.calls if argv[1] == "compose"]
+
+
+def test_dood_up_passes_the_host_path_of_the_deepest_mount(main_repo: Path, run_git: Callable) -> None:
+    fake = FakeShell()
+    t = _plain_testenv(main_repo, run_git, "feat/dood", fake)
+    _mounted(fake, {"Destination": str(t.main_dir), "Source": "/srv/main"},
+             {"Destination": str(t.main_dir / ".worktrees"), "Source": "/srv/trees"},
+             {"Destination": str(t.main_dir) + "-other", "Source": "/srv/other"})  # fmt: skip
+    assert testenv.up(t) == 0
+    assert _compose_calls(fake) == [("up", "/srv/trees/feat/dood")]
+
+
+def test_dood_unseen_worktree_stops_up_but_not_down(main_repo: Path, run_git: Callable) -> None:
+    fake = FakeShell()
+    t = _plain_testenv(main_repo, run_git, "feat/unseen", fake)
+    _mounted(fake, {"Destination": "/elsewhere", "Source": "/srv/x"}, {"Destination": str(t.path.parent), "Type": "tmpfs"})
+    with pytest.raises(testenv.TestenvError, match="見えないため起動しない.*NDF_HOST_PATHS"):
+        testenv.up(t)
+    assert _compose_calls(fake) == [] and t.book.current(t.key) is None
+    testenv.assign(t)
+    assert testenv.down(t) == 0
+    assert _compose_calls(fake) == [("down", t.key)]
+
+
+def test_host_path_is_unchanged_when_not_in_a_container(main_repo: Path, run_git: Callable) -> None:
+    fake = FakeShell({"container inspect": Completed(1, "", "No such container")})
+    t = _plain_testenv(main_repo, run_git, "feat/host", fake)
+    assert testenv.up(t) == 0
+    assert _compose_calls(fake) == [("up", t.key)]
+
+
+def test_explicit_host_paths_win_over_mounts(main_repo: Path, run_git: Callable, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = FakeShell()
+    t = _plain_testenv(main_repo, run_git, "feat/map", fake)
+    _mounted(fake, {"Destination": str(t.main_dir), "Source": "/srv/mount"})
+    t.section["host_paths"] = {str(t.main_dir) + "/": "/srv/setting"}
+    assert testenv.host_worktree(t, t.key) == "/srv/setting/.worktrees/feat/map"
+    monkeypatch.setenv("NDF_HOST_PATHS", f"/a=/b; {t.path}=/srv/env;")
+    assert testenv.host_worktree(t, t.key) == "/srv/env"
+    monkeypatch.setenv("NDF_HOST_PATHS", "/work")
+    with pytest.raises(testenv.TestenvError, match="対応表"):
+        testenv.up(t)
+    assert _compose_calls(fake) == []

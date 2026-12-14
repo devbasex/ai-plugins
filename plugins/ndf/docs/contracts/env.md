@@ -104,6 +104,7 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `NDF_CONTEXT_LIMIT` | user | integer | — | 文脈の量の運用上限（正の整数）。guard・中継のラッパー・ndf relay context resolve が読む。判断開始の値がこれを上回れば同じ値へ下げる。正の整数でなければ無視する | 内部（予告なく変えてよい） |
 | `NDF_FACTORY_RUN` | service | flag | — | サービスの実行ジョブの中で動いているマーカー | 公開 |
 | `NDF_HOOK_OFF` | user | string | — | 止める guard の名前をカンマでつなぐ。all で全部を止める。無ければ全部の guard が働く。閾値はこの変数で受けず、上限の設定から読む | 内部（予告なく変えてよい） |
+| `NDF_HOST_PATHS` | user | string | — | ホストのパスの対応表。<開発コンテナの中のパス>=<ホストのパス> を ; で区切って並べる。あれば設定の testenv.host_paths を読まない | 内部（予告なく変えてよい） |
 | `NDF_ISSUE_REQUEST_FILE` | service | path | — | 作業のリポジトリと別の起票先への起票を、承認資料を書かずにリクエストの 1 行（{repo, title, body, labels} の JSON）として足すファイル。サービスが起票するかを決める。無ければ承認資料で止まる | 公開 |
 | `NDF_LANES_RUN` | ndf | string | — | 計画を進める耐久ワークフロー（ndf lanes run）が起動の最初に置く計画の名前。ワークフローが起動する子のプロセスへは渡すが、中継が起動する対話のセッションへは渡さない（中継から起動したオーガナイザーのセッションを workflow と扱わないため）。あれば ndf lanes idle の書き手を workflow として扱い、オーガナイザーだけが書ける一覧の事象（idle_listed・idle_adjusted）を断る。書き手は環境変数で決める | 内部（予告なく変えてよい） |
 | `NDF_LAUNCHER_DIGEST` | ndf | string | — | ランチャー（cli/src/ndf_cli）が bin/ndf を起動するときに渡す、自分のパッケージの .py のファイルすべてのダイジェスト。本体は読んだ直後に自分の環境から外し、プラグインのランチャーと違えば入れ直しの 1 行を出す。無ければ確かめない | 内部（予告なく変えてよい） |

@@ -73,7 +73,9 @@ docker exec "$APP" sh -lc "readlink '$SRC_TARGET' || echo 'symlink ではない'
 
 **ホストとコンテナでパスが一致しない構成がある。** コンテナを操作する場所とコンテナ
 実行系の動く場所が異なると、相対パスで書かれたマウント元は存在しないパスを指す。この
-場合は定義を叩く操作をコンテナ実行系と同じ場所で行う。
+場合は定義を叩く操作をコンテナ実行系と同じ場所で行う。`ndf worktree localenv` は compose を起動しないため、
+パスを直さない。worktree ごとのテスト環境（`ndf worktree testenv`）は、NDF がホストのパスへ直して渡す
+（[`dood.md`](dood.md)）。
 
 ## worktree を用意する
 

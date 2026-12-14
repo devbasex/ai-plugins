@@ -116,7 +116,7 @@ worktree レジストリはメインディレクトリの `.ndf/var/worktree-reg
    | --- | --- |
    | `NDF_ENVIRONMENT` | 環境名（compose のプロジェクト名にも使う） |
    | `NDF_SLOT` | スロット番号 |
-   | `NDF_WORKTREE` | worktree の絶対パス |
+   | `NDF_WORKTREE` | worktree の絶対パス。DooD の開発コンテナではホストのパス（[`dood.md`](dood.md)） |
    | `NDF_SHARED_NETWORK` | 設定の `shared_network` |
    | `NDF_PORT_<役割名>` | 採番したポート。役割名は大文字にし、英数以外は `_` へ置き換える |
 
@@ -367,10 +367,8 @@ docker compose exec -T app cat .ndf-evidence/reach-<乱数>
 | 上限の超過 | サービス名と上限の秒 |
 | 起動しても届かない | 2 度目の到達の確認の理由 |
 
-テスト環境の compose の定義は `NDF_WORKTREE` をアプリのコードの位置へマウントしておく。ホストの Docker を共有する
-コンテナの中（DooD）では、バインド元をデーモンから見たパスにするのはプロジェクトの compose の定義の持ち物である。
-worktree をデーモンから見える場所へ置くのは NDF が行う（cross-review と cross-refactoring の worktree は、
-既定では `<メインディレクトリ>/.ndf/var/work/` の下に置く。環境変数 `NDF_WORKTREE_BASE` があればその保存先に置く）。
+テスト環境の compose の定義は `NDF_WORKTREE` をアプリのコードの位置へマウントしておく。ホストの Docker を使う開発コンテナでの
+振る舞いと直し方は [`dood.md`](dood.md) にある。
 
 **detached HEAD の worktree も同じに扱う。** 環境名は `<リポジトリ>-wt-detached-<worktree のディレクトリ名>-<worktree の
 パスの要約値 6 桁>` で、HEAD が動いても変わらない。worktree レジストリの行の `branch` は空である。
