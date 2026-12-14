@@ -63,7 +63,7 @@ def test_事象が無ければ上限の秒で戻り_終わった_Issue_だけで
         plan.turn(folder, world)  # 1 が終わり、2 を流す
     record.stop_dbos()
     _limit(monkeypatch, 0.3)
-    monkeypatch.setattr(queue_cli, "_starting", lambda _folder: True)
+    monkeypatch.setattr(queue_cli.runner, "starting", lambda _folder: True)
     started = time.monotonic()
     got = _wait(capsys, "--after", "0")
     assert time.monotonic() - started >= 0.3
@@ -87,7 +87,7 @@ def test_待っている間に_Issue_が止まると上限を待たずに戻り_
     with capsys.disabled():
         plan.turn(folder, world, [str(repo)])
     _limit(monkeypatch, 60)
-    monkeypatch.setattr(queue_cli, "_starting", lambda _folder: True)
+    monkeypatch.setattr(queue_cli.runner, "starting", lambda _folder: True)
     monkeypatch.setattr(queue_cli.record, "stop_dbos", lambda: None)  # 同じプロセスで回している計画の DB を閉じない
 
     def stop_soon() -> None:
