@@ -3488,6 +3488,12 @@
       "source": "docs/specifications/ci-required-checks-reconcile.md"
     },
     {
+      "term": "定期実行",
+      "context": "ndf-ci-test",
+      "meaning": "ワークフローの実行のうち、起動のイベントが schedule のもの。ndf queue はデフォルトブランチの先頭でこれと必須でないチェックが落ちても、Issue にするだけでマージを止めない（#6094）",
+      "code": "schedule"
+    },
+    {
       "term": "チェックの名前",
       "context": "ndf-ci-test",
       "meaning": "ジョブの結果が Pull Request に載るときの名前。ジョブの name:（無ければ job id）に matrix の値が付いたもの。必須のチェックはこの名前で検証する",

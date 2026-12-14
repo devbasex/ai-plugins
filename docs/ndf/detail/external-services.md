@@ -50,7 +50,7 @@ NDF が Git・GitHub・Redmine・Google Workspace・Slack とどうつながる�
 | まとまり | モジュール | 責務 |
 | --- | --- | --- |
 | Git | `adapters/git.py`・`git_*.py` | git を起動するのは `Git` だけ。出力の読み取り（`git_parse`）、利用者の設定を読まない一時の作業場所（`git_isolated`）、メインディレクトリの割り出し（`git_layout`）、リモートの取得（`git_remote`）を分ける |
-| GitHub | `adapters/github.py` と `github_*.py` | githubkit の上で REST と GraphQL を呼ぶ。マージの方式と保護の判定（`github_merge`・`github_guard`・`github_rules`）、merge queue（`github_queue`・`merge_queue`）、上限の見分け（`github_limits`）、Actions の起動（`github_actions`）を分ける |
+| GitHub | `adapters/github.py` と `github_*.py` | githubkit の上で REST と GraphQL を呼ぶ。マージの方式と保護の判定（`github_merge`・`github_guard`・`github_rules`）、merge queue（`github_queue`・`merge_queue`）、上限の見分け（`github_limits`）、Actions の起動と実行の読み取り（`github_actions`。コミットごとの実行の起動のイベントも読む）を分ける |
 | 書き込みの順番 | `adapters/write_gate.py` | 同じマシンの GitHub への書き込みに順番を取らせる |
 | 本文の公開 | `adapters/publish.py`・`secret_lines.py` | Issue・PR・コメントへ書く本文から、秘密と私的な情報を落とす |
 | HTTP と通知 | `adapters/http.py`・`notify.py` | HTTP は httpx だけが行う。Slack への送信と送信待ちの送り出し |
