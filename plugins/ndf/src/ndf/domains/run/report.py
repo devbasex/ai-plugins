@@ -7,6 +7,7 @@
 マージの工程は、マージを頼んでマージされるのを待ち始めた時刻（`queued`）の前を CI の待ち、後を merge queue にする。
 バージョンごとの集計は、Issue の最後の工程を行った NDF のバージョン（記録の `times` の `version`。無い前の記録は None）で Issue を分けて足す。
 JSON のファイルに記録していた前の形の記録（`<保存先>/<番号>.json`）も、耐久ワークフローの記録の無い Issue なら読む。
+止まりから再開までの時間（#6068）は、記録の `resumes` から 1 回ごとに出す。再開していない止まりと承認待ちは数えない。
 手戻り率は、マージした Issue のうち、PR の本文（記録の `summary`）に原因の PR を `Caused-by: #<番号>` の行で書いたものの割合（#5801）。書かれていなければ数えないだけで止めない。
 進み具合（`ndf run --status`。#5864）は、流している途中に別のプロセスから記録を読むだけで返す。形のバージョンは `STATUS_VERSION`。
 """
@@ -101,6 +102,7 @@ def row(data: Mapping[str, Any], until: str) -> dict[str, Any]:
         "usd": data["usd"],
         "usd_estimated": data["usd_estimated"],
         "repairs": data["repairs"],
+        "resume_seconds": [_seconds(r["stopped_at"], r["resumed_at"]) for r in data["resumes"]],
         "causes": causes(data["summary"]) if "summary" in data else [],  # AI が書く前に止まった記録には本文が無い
     }
 
@@ -282,6 +284,12 @@ def medians(items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     }
 
 
+def resume_medians(items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """止まりから再開までの回数と時間の中央値。マージまで通っていない Issue の分も数える。"""
+    waits = [s for i in items for s in i["resume_seconds"]]
+    return {"resumes": len(waits), "resume_seconds_median": statistics.median(waits) if waits else None}
+
+
 def minutes(seconds: Optional[float]) -> str:
     return "-" if seconds is None else f"{seconds / 60:.1f} 分"
 
@@ -304,6 +312,7 @@ COLUMNS = (
     ("着手からマージ", lambda r: minutes(r["lead_seconds"])),
     ("費用（USD）", "usd"),
     ("直した回数", "repairs"),
+    ("止まりから再開", lambda r: " ".join(minutes(s) for s in r["resume_seconds"]) or "-"),
     ("原因の PR", lambda r: " ".join(f"#{n}" for n in r["causes"]) or "-"),
     ("工程ごと（分）", lambda r: " ".join(f"{k}={v / 60:.1f}" for k, v in r["steps"].items())),
     ("時間の内訳（分）", lambda r: " ".join(f"{k}={v / 60:.1f}" for k, v in r["breakdown"].items() if v)),

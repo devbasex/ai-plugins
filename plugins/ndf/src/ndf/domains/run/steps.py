@@ -267,6 +267,7 @@ def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     衝突を `order.HOLD_AFTER` 回解いた PR は、マージされるまで順番を押さえる（解く間も押さえ続ける）。"""
     tree = job.tree
     while True:
+        _push_checked(job, step, Git(tree))  # 前の実行が検査で止まり、push せずに残したマージも含む
         files = order.pr_files(job)
         if job.data["conflicts"] >= order.HOLD_AFTER:
             order.claim_turn(job, files)
@@ -297,8 +298,22 @@ def _take_base_or_claim(job: Job, git: Git, files: list[str], seconds: float) ->
         raise
 
 
+def _push_checked(job: Job, step: Mapping[str, Any], git: Git) -> None:
+    """まだ push していないコミット（マージ先のマージ）があれば、検査（`check`）を通してから push する。
+
+    衝突しなくても、両方の変更が合わさって検査に落ちることがある。落ちたら push せずに、直す工程へ渡す。"""
+    remote, branch = job.data["remote"], job.data["branch"]
+    pushed = f"refs/remotes/{remote}/{branch}"
+    if git.has_ref(pushed) and git.run("rev-list", "--count", f"{pushed}..HEAD").strip() == "0":
+        return
+    check(job, step, None)
+    git.run("push", remote, branch)
+
+
 def _take_base(job: Job, git: Git, seconds: float) -> None:
-    """マージ先を作業場所へマージして push する。生成物だけの衝突は作り直して解き（`regenerate`）、ほかの衝突は、マーカーを残したまま `Conflict`。"""
+    """マージ先を作業場所へマージする。push は検査の後（`_push_checked`）。
+
+    生成物だけの衝突は作り直して解き（`regenerate`）、ほかの衝突は、マーカーを残したまま `Conflict`。"""
     remote, base = job.data["remote"], job.data["base"]
     with _SHARED:
         git.fetch_branch_or_raise(remote, base)
@@ -309,7 +324,6 @@ def _take_base(job: Job, git: Git, seconds: float) -> None:
             files = git.run("status", "--short")
             log = f"{base} をマージすると衝突した。マーカーが作業場所に残っている\n{files}\n{merged.stdout}"
             raise Conflict(f"{base} と衝突した", f"{log}\n{note}" if note else log)
-    git.run("push", remote, job.data["branch"])
 
 
 def _deploy_rows(job: Job) -> list[Mapping[str, Any]]:

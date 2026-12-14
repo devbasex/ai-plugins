@@ -29,6 +29,8 @@ from ndf.domains.queue.shape import (
     ANSWERS,
     APPROVALS,
     RELEASE_ASK,
+    RELEASE_HELD,
+    UNBLOCK,
     VERIFYING,
     VERSIONED,
     drop_row,
@@ -37,7 +39,7 @@ from ndf.domains.queue.shape import (
     replace_row,
     repeated_issues,
 )
-from ndf.domains.run import destination
+from ndf.domains.run import destination, halt
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -46,6 +48,8 @@ if TYPE_CHECKING:
 _ISSUE = re.compile(r"#(\d+)")
 # 判断の AI が選べば自動で出すバージョン種別。ほかの種別と、承認が必要なリポジトリでは人に問う（#5904・#5920）
 AUTO_LEVEL = "patch"
+# 自動の PATCH を決めた直後の、待たせる理由の初めの値。`observe.read_release_hold` が測って書き換えるか外す（#6076）
+UNMEASURED = "前のバージョンからの間隔をまだ測れていない（動いている版上げがあれば、終わってから測る）"
 
 
 @contextmanager
@@ -196,23 +200,29 @@ def _settle_release(world: World, main: str, entry: dict[str, Any], judged: Mapp
     版数を持たないリポジトリ（`release_unversioned`）は幅を選ばず、出すかだけを決める。出すときは承認が必要なら質問にし、必要でなければ出す。
     `ndf run --release` は幅を求めるので PATCH で起動する（#5919）。
 
+    自動の PATCH は、前のバージョンから最短の間隔が過ぎるまで待たせる（`RELEASE_HELD`）。人が出すと回答したものと、版数を持たないリポジトリは
+    待たせない。待つ間に MINOR・MAJOR と決まったら、待たせた PATCH は質問に置き換える（#6076）。
+
     人の回答は `--ask` の要望で届き、判断の AI が `release_answered` で示す。要望が無い判断の `release_answered` は回答とみなさない。"""
     entry.setdefault(RELEASE_ASK, None)
     answer = judged["answer"]
     level, approval, unversioned = answer["release"], release_needs_approval(judged), release_unversioned(judged)
     if unversioned and level is not None:
         level = AUTO_LEVEL
-    if entry[RELEASE_ASK] is not None and answered and answer.get("release_answered"):
-        entry[RELEASE_ASK], entry["release"] = None, level  # 「まだ出さない」は null
+    replied = answered and bool(answer.get("release_answered"))
+    if replied and (entry[RELEASE_ASK] is not None or entry["release"]):
+        entry[RELEASE_ASK], entry["release"], entry[RELEASE_HELD] = None, level, None  # 「まだ出さない」は null
         return
     if level is None or (level == AUTO_LEVEL and not approval):
-        entry["release"] = level or entry["release"]
+        if level is not None:
+            entry["release"], entry[RELEASE_HELD] = level, None if replied or unversioned else UNMEASURED
         return
     scope: dict[str, Any] = {"since": None, "lines": None, "pulls": []}  # 量が測れなくても質問は出す
     with _collect_failure(errors, "前のバージョンからの変更の量を測れない"):
         scope = world.release_scope(main)
     question = _release_question(level, scope, approval, unversioned)
     told = {"evidence": answer["evidence"], "release_material": answer.get("release_material")}
+    entry["release"] = None
     entry[RELEASE_ASK] = {"level": level, "question": question, **told, **scope}
 
 
@@ -223,6 +233,16 @@ def _append_all(world: World, main: str, answer: Mapping[str, Any], errors: list
             world.append(main, item["issue"], item["text"])
 
 
+def _unblock_candidates(entry: Mapping[str, Any], answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]]) -> list[int]:
+    """blocked by が閉じたら流し直してよい Issue: 判断が流すと決めたもの・前から待つもの・止まったもの。
+
+    人が止めた Issue と、人の要望が挙げたのに判断が待ち行列へ入れなかった Issue は入れない。まとめた Issue は、まとめ用の Issue が流れる。"""
+    stuck = [s["issue"] for s in entry["stuck"] if s.get("state") != halt.USER_STOP]
+    before = [n for n in (*entry[UNBLOCK], *entry["queue"], *stuck) if n not in _named(wishes)]
+    merged = {n for m in answer["merge"] for n in m["issues"]}
+    return [n for n in dict.fromkeys([*answer["queue"], *before]) if n not in merged]
+
+
 def settle_answer(
     world: World, main: str, entry: dict[str, Any], judged: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]]
 ) -> list[str]:
@@ -230,6 +250,8 @@ def settle_answer(
     answer = judged["answer"]
     errors: list[str] = []
     running = set(entry["running"])
+    entry.setdefault(UNBLOCK, [])
+    candidates = _unblock_candidates(entry, answer, wishes)
     verifying = _settle_verifying(entry, judged)
     errors += [f"#{c['issue']} は partial で確かめ待ちなので閉じない" for c in answer["close"] if c["issue"] in verifying]
     chosen = [*answer["queue"], *(c["issue"] for c in answer["close"]), *(n for m in answer["merge"] for n in m["issues"])]
@@ -245,7 +267,8 @@ def settle_answer(
     _settle_approvals(entry, answer, wishes, errors)
     approving = {a["issue"] for a in entry[APPROVALS]} | {a["issue"] for a in entry[ANSWERS]}
     blocked = set(entry["blocked"]) | _report_bugs(world, main, entry, answer, errors)
-    kept = running | closed | asked | verifying | repeated_issues(entry) | approving | blocked | outside
+    never = running | closed | asked | verifying | repeated_issues(entry) | approving | outside
+    kept = never | blocked
     queue = _merge_all(world, main, entry, answer, [n for n in dict.fromkeys(answer["queue"]) if n not in kept], errors)
     _append_all(world, main, answer, errors)
     entry["queue"], entry["asks"] = queue, asks
@@ -253,4 +276,5 @@ def settle_answer(
     put_fix_first(entry)  # 判断の待ち行列でも、デフォルトブランチを直す Issue を先頭に保つ
     _settle_release(world, main, entry, judged, answered=bool(wishes), errors=errors)
     _add_blocked_by(world, main, entry, answer["blocked_by"], errors)
+    entry[UNBLOCK] = [n for n in candidates if n in entry["blocked"] and n not in never]
     return errors

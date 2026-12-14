@@ -29,7 +29,8 @@ class Failed(Exception):
 
     `note` は止まりの記録の種類と値（`stops`。利用上限・ログインが無いなど。#5875）。
     `usd` は失敗するまでに AI に掛かった費用、`estimated` はそのうち費用を読めずに見込み（`account_budget.call_usd`）で数えた額、
-    `account` は AI を起動したアカウント（流れが記録の費用へ足す。止めた実行の費用を 0 にしない。#6070）。"""
+    `account` は AI を起動したアカウント（流れが記録の費用へ足す。止めた実行の費用を 0 にしない。#6070）。
+    `transient` は一時的な失敗か（同じ工程を決まった回数までリトライする。`flow`。#6068）。"""
 
     def __init__(
         self,
@@ -37,9 +38,10 @@ class Failed(Exception):
         log: Optional[str] = None,
         note: Optional[dict[str, Any]] = None,
         spent: tuple[float, float, Optional[str]] = (0.0, 0.0, None),
+        transient: bool = False,
     ):
         super().__init__(reason)
-        self.reason, self.log, self.note = reason, log, note
+        self.reason, self.log, self.note, self.transient = reason, log, note, transient
         self.usd, self.estimated, self.account = spent
 
     def kept_output(self) -> Optional[dict[str, Any]]:

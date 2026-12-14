@@ -39,7 +39,17 @@ from ndf.domains.queue import account_state, authors, base_span, judge_materials
 from ndf.domains.queue.own_locks import tend_locks
 from ndf.domains.queue.priority import RANK
 from ndf.domains.queue.scope import AUTHORS, INSIDE, MILESTONE, SCOPE
-from ndf.domains.queue.shape import ANSWERS, APPROVALS, FINISHED, NEWER_VERSION, RELEASE_ASK, REPEATED, VERIFYING
+from ndf.domains.queue.shape import (
+    ANSWERS,
+    APPROVALS,
+    FINISHED,
+    NEWER_VERSION,
+    RELEASE_ASK,
+    RELEASE_HELD,
+    REPEATED,
+    UNBLOCK,
+    VERIFYING,
+)
 from ndf.domains.release import ndf_settings
 from ndf.domains.run import children, debt, destination, flow, halt, issues, lock, order, report, stop, stops, upgrade
 from ndf.domains.run.outside import Failed, Outside
@@ -59,6 +69,8 @@ PLAN_KEYS = (
     "running",
     "stuck",
     "asks",
+    "release",
+    RELEASE_HELD,
     RELEASE_ASK,
     REPEATED,
     VERIFYING,
@@ -66,6 +78,7 @@ PLAN_KEYS = (
     ANSWERS,
     "locked",
     "blocked",
+    UNBLOCK,
 )
 
 
@@ -143,6 +156,16 @@ class World:
     def downstream(self, main: str) -> list[dict[str, Any]]:
         *_base, since, at = self._since(main)
         return base_span.downstream(self._hub(main), since, at)
+
+    def release_hold(self, main: str) -> Optional[str]:
+        """自動の PATCH を待たせる理由。前のバージョンから `patch_interval_hours` が過ぎたか、利用先が待っている直しがあれば None（#6076）。"""
+        found = self._base(main)
+        version = base_span.latest_version(found)  # 別のプロセスが出したバージョンも見るよう、タグを取得してから測る
+        _since, at = base_span.previous_version(found)
+        until = datetime.fromisoformat(at) + timedelta(hours=self.limits(main)["patch_interval_hours"])
+        if datetime.now(timezone.utc) >= until or base_span.consumers_waiting(self._hub(main), version, at):
+            return None
+        return f"前のバージョン {version} から間が無いので、{until.isoformat(timespec='minutes')} まで直しをまとめて待つ"
 
     def rules(self, main: str) -> dict[str, Any]:
         """リポジトリの決まり（`judge_materials.repo_rules`）。宛て先のブランチは `ndf run` と同じく、メインディレクトリの設定の `branches.base`（無ければ既定ブランチ）。"""
