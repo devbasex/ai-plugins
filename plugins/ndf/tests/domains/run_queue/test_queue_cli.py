@@ -3,16 +3,26 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import signal
+import socket
 import subprocess
+import sys
+import tempfile
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
+from ndf import identity
 from ndf.core import places
+from ndf.core.plan.files import write_json
 from ndf.domains.queue import cli as queue_cli
 from ndf.domains.queue import plan
-from ndf.domains.run import record
+from ndf.domains.relay import account_registry
+from ndf.domains.run import detach, record
 
 from .test_queue_plan import Fake, answer
 
@@ -88,6 +98,48 @@ def test_minor_の版上げの質問が状態に出て_ask_で回答するとそ
     with capsys.disabled():
         plan.turn(folder, world)
     assert [c for c in world.calls if c[0] in ("launch", "release")] == [("release", "minor"), ("launch", 2)]
+
+
+def test_kill_9_で落ちた計画のプロセスの記録は_起動し直しを止めない(repo: Path) -> None:
+    folder = places.prepare("ndf-queue", repo)
+    dead = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    write_json(
+        folder / queue_cli.RUNNER, {"pid": dead.pid, "pid_start": account_registry.proc_start(dead.pid), "host": socket.gethostname()}
+    )
+    assert queue_cli._live_runner(folder) is not None  # 動いている間は別のプロセスとして断る
+    os.kill(dead.pid, signal.SIGKILL)
+    dead.wait()
+    assert queue_cli._live_runner(folder) is None  # 落ちた後に残った記録では断らず、同じコマンドで DBOS の記録から続く
+
+
+@pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux が無い")
+def test_detach_の繰り返しは_kill_9_で落ちた_ndf_queue_を同じ引数で起動し直す(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    sockets = tempfile.mkdtemp(prefix="ndfq")  # tmux のソケットのパスの長さの上限に収める
+    monkeypatch.setenv("TMUX_TMPDIR", sockets)
+    monkeypatch.delenv("TMUX", raising=False)
+    exe = tmp_path / "fake-ndf"  # 1 回目は動き続け、起動し直した 2 回目は終わる偽の ndf
+    exe.write_text(f'#!/bin/sh\necho $$ >> "{tmp_path}/pids"\necho "$*" >> "{tmp_path}/args"\n'
+                   f'if [ "$(wc -l < "{tmp_path}/pids")" -eq 1 ]; then sleep 60; fi\nexit 0\n')  # fmt: skip
+    exe.chmod(0o755)
+    monkeypatch.setattr(identity, "entrypoint", lambda _root: exe)
+    main, folder = tmp_path / "repo", tmp_path / "rec"
+    main.mkdir()
+    got = detach.start_detached(["--concurrency", "2"], [], main, folder, dict(os.environ), sub="queue")
+    assert got.session is not None
+    _wait(lambda: (tmp_path / "pids").exists())
+    os.kill(int((tmp_path / "pids").read_text().split()[0]), signal.SIGKILL)
+    mark = folder / detach.FOLDER / f"{got.session.name}.json"
+    _wait(lambda: not mark.exists())
+    assert (tmp_path / "args").read_text().splitlines() == [f"queue --concurrency 2 --detached {mark}"] * 2
+    _wait(lambda: not detach.server(os.environ, got.session.name).has(got.session.name))
+    shutil.rmtree(sockets, ignore_errors=True)
+
+
+def _wait(check: Any) -> None:
+    end = time.monotonic() + 30
+    while not check():
+        assert time.monotonic() < end, "待ちの上限を超えた"
+        time.sleep(0.1)
 
 
 def test_状態に確かめ待ちの_Issue_と残りの条件が出る(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:

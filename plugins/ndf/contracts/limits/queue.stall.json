@@ -1,0 +1,7 @@
+{
+  "summary": "ndf queue が、流している ndf run の記録が変わらないまま過ぎたら止まりとして扱う秒（#5892）。工程の定義の最も長い工程の秒（5400）より長くする",
+  "seconds": 7200,
+  "read_by": [
+    "ndf.domains.queue.world"
+  ]
+}
