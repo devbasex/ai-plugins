@@ -38,7 +38,7 @@ ENDPOINT_SCHEMA = f"{limits.SCHEMA}#/$defs/endpoint"
 CASES = "hooks/reply-judge-cases.json"
 # 相対パスなら送信先を確かめられないとみなす設定ディレクトリの変数（判定用の `claude` はセッションと違う
 # 作業ディレクトリで動くので、相対パスが同じディレクトリに解ける保証が無い）
-RELATIVE_REFUSED = ("CLAUDE_CONFIG_DIR", "ANTHROPIC_CONFIG_DIR")
+RELATIVE_REFUSED = ("CLAUDE_CONFIG_DIR", account_effective.PROFILE_DIR)
 # 打つ前に残っていなければならない秒。これを切れば起動せずに時間切れにする
 LEAST_SECONDS = 0.5
 # 質問の文で本文を囲むタグ

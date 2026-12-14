@@ -39,7 +39,7 @@
 | 使用率 | — | 登録済みアカウントの 5 時間と 7 日の利用上限に対する使用の割合（%）。ラッパーが使用率の API（GET /api/oauth/usage）で、動いていないアカウントを含むすべての登録済みアカウントから取り、最後に成功した取得の値だけで判断する。リセットの時刻を過ぎていない窓ごとに判断に使う（一覧はその大きいほうを出す） | — | — | `docs/specifications/ndf-relay-account-switching.md` |
 | 使用率の記録 | — | 使用率の API の最後に成功した取得の値を持つファイル（<アカウントの登録簿>/.usage-fetch/<名前>/<登録の世代>.json）。成功した取得が窓を丸ごと置き換える。ラッパーの見回りはこれを読み、一覧と最初のセグメントの選択は打った時刻以後に書かれた値だけを使う | — | — | `docs/specifications/ndf-relay-fresh-usage.md` |
 | 支出上限 | — | 追加利用の支出の上限（individual spend limit）。extra_usage.spend_limit_reached が真なら達したとする。spend.percent ≥ 100・spend.severity = critical は表示の補足だけに使う（#2036） | — | — | `plugins/ndf/skills/development-workflow/references/relay-accounts.md` |
-| 従量の接続 | — | 利用上限の無い、使った分だけ費用が掛かる claude の接続（Bedrock か Anthropic API の API キー）。中身は利用者が定義し、登録済みアカウントがすべて上限か認証できないときに使う | — | — | `docs/specifications/ndf-relay-metered-and-api-keys.md` |
+| 従量の接続 | — | 利用上限の無い、使った分だけ費用が掛かる claude の接続（Bedrock か Anthropic API の API キー）。中身は利用者が定義し、登録済みアカウントがすべて上限か認証できないときに使う。付与のある登録済み API キーだけは、ndf run がアカウントと同じ並びで先に使う | — | — | `docs/specifications/ndf-relay-metered-and-api-keys.md` |
 | アカウントの保存先 | — | 登録済みアカウントごとの設定ディレクトリを並べた <共有の設定ディレクトリ>/ndf/accounts/。NDF の側で書くのは lib/claude_accounts.py とその部品だけで、認証ファイルと .claude.json は claude 自身も書く | — | — | `plugins/ndf/skills/development-workflow/references/relay-accounts.md` |
 | 従量の接続の設定 | — | 従量の接続で起動する子へ足す変数の並び（KEY=VALUE を空白区切り）。環境変数 NDF_SUPERVISE_CLAUDE_FALLBACK か、relay の保存先に保存した設定が持ち、環境変数があればそちらだけが効く。ラッパーと supervise.py が同じものを読む | — | — | `docs/specifications/ndf-relay-metered-and-api-keys.md` |
 | 登録の途中の状態 | — | OAuth の account add を 2 回の呼び出しに分けたとき、1 回目（認可の URL を出す）と 2 回目（認可コードで登録を終える）の間に relay の保存先へ残す状態。期限を過ぎたら捨てる | — | — | `docs/specifications/ndf-next-closed-children-subcommands.md` |
@@ -74,7 +74,7 @@
 | アカウントの選定 | — | ラッパーがセグメントを起動するときに、指定・残量・上限から使うアカウントを決める手順 | — | — | `docs/specifications/ndf-relay-lane-parent-session-env.md` |
 | サブスクリプション | — | 利用者が Anthropic と結ぶ Claude のコントラクト（Max・Ultra・Team）。利用上限（5 時間・週）と月の API クレジットを持つ。supervise.py の「プラン」とは別の物 | — | — | `docs/specifications/ndf-relay-metered-and-api-keys.md` |
 | API クレジット | — | サブスクリプションにリンクした Console 組織へ毎月付く API の残高。利用上限と別枠で、未使用分は請求の周期の終わりで消える | — | — | `docs/specifications/ndf-relay-metered-and-api-keys.md` |
-| 登録済み API キー | — | 利用者が預けた Anthropic の API キー。名前と、結び付いた登録済みアカウントを持つ。11 系は、API キーの使い方の設定が「使わない」でなければ、上限か認証の失敗の後の復帰先として子の起動に使う | — | — | `docs/specifications/ndf-relay-metered-and-api-keys.md` |
+| 登録済み API キー | — | 利用者が預けた Anthropic の API キー。名前と、結び付いた登録済みアカウントを持つ。11 系は、API キーの使い方の設定が「使わない」でなければ、上限か認証の失敗の後の復帰先として子の起動に使い、付与があれば ndf run の並びにも入れる | — | — | `docs/specifications/ndf-relay-metered-and-api-keys.md` |
 | 残高切れ | — | API キーの要求が "credit balance is too low" で失敗した状態。そのキーはその 1 回の起動の中でだけ候補から外れる | — | — | `docs/specifications/ndf-relay-metered-and-api-keys.md` |
 | API キーの使い方の設定 | — | 登録済み API キーを使うかを決める 1 つの設定。値は「使わない」「常に使う」「上限に近いとき使う」で、既定は「使わない」。11 系は「使わない」でなければ上限か認証の失敗の後の復帰先にキーを使う（10 系はこの値で worker の起動を選んだ） | — | — | `docs/specifications/ndf-relay-metered-and-api-keys.md` |
 | API キーの登録簿 | — | 登録済み API キーと API キーの使い方の設定を持つ、アカウントの保存先の 1 つのファイル（0600） | — | — | `docs/specifications/ndf-relay-metered-and-api-keys.md` |
@@ -110,3 +110,5 @@
 | 古いエントリポイント | — | NDF 11.2 までの relay.py・relay.root・relay.version・ndf-relay と、それを呼ぶ 10.x の claude 関数のシェルの設定。ndf self install・uninstall が片付ける | — | — | `docs/specifications/ndf-cli-launcher-and-self-install.md` |
 | 打った時点の使用率 | — | コマンドを打った時刻以後に使用率の API から取れた値。自分の取得でも、ほかのプロセスが同じ時間に取った結果でもよい。一覧と最初のセグメントの選択はこれだけを使う | — | — | `docs/specifications/ndf-relay-fresh-usage.md` |
 | 改名 | — | 登録済みアカウントの名前を、ログインし直さずに別の名前へ変えること（ndf relay account rename <旧> <新>）。設定ディレクトリと、名前に結び付く記録をまとめて移す | — | — | `docs/specifications/ndf-next-terms-and-settings-renames.md` |
+| API キーの付与 | `grants` | 登録済み API キーの組織に配られた、有効期限のあるクレジット。額・付与の日時・有効期限を API キーの登録簿に持つ。ndf run は、有効期限を 7 日の窓のリセットの代わりに置いてアカウントと同じ並びに入れ、見込みの費用が残りに入る間だけ使う | — | — | `plugins/ndf/src/ndf/domains/relay/account_budget.py` |
+| 管理用のプロファイル | `ndf-admin-<組織>` | 組織の API キーの消費を読むための、ant CLI の org:admin のサインイン。名前は ndf-admin-<組織> で、同じ組織のキーが使い回す。ant を使えなければ Admin API キーを代わりに登録する | — | — | `plugins/ndf/src/ndf/domains/relay/account_admin.py` |

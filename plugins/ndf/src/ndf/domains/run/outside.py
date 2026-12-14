@@ -1,7 +1,7 @@
 """`ndf run` が呼ぶ外の口: AI（`claude -p`）・GitHub・検査のコマンド・検査で立った compose の環境の片付け。テストは `Outside` を差し替える。
 
 AI は起動するたびに中継のアカウントの登録簿から起動先を選び直し（`account`）、利用上限に当たれば替え先で 1 回だけ実行し直す（#5857）。
-替え先が無ければ、上限が戻る時刻を添えた `Failed` で止まる。使ったアカウントは回答の `account` で返し、工程ごとに記録へ残す。
+替え先のアカウントが無ければ登録簿の API キーで、それも無ければ、上限が戻る時刻を添えた `Failed` で止まる（#5935）。使ったアカウントは回答の `account` で返し、工程ごとに記録へ残す。
 """
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ import os
 import subprocess
 import time
 from collections.abc import Mapping
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, NamedTuple, Optional, Sequence
 
@@ -18,6 +19,8 @@ from ndf.adapters import ci, claude, github, github_merge
 from ndf.adapters.run_log import child_process_env
 from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.project import measure_ci
+from ndf.domains.relay import account_budget
+from ndf.domains.relay import account_registry as reg
 from ndf.domains.run import account, children, lock
 from ndf.domains.worktree import container
 
@@ -120,25 +123,45 @@ class Outside:
         )
         argv = claude.claude_args(call)
         environ = child_process_env(launch.env)
-        picked = account.pick_account(environ, cwd, argv, self.account)
-        if isinstance(picked, account.Unusable):
-            raise Failed(picked.line, note=picked.note)
-        env: dict[str, Optional[str]] = dict(launch.env) if launch.env is not None else {}
-        if picked is not None:
-            env.update(picked.env)
-        # 新しい組で起動して組を Issue ごとに記録し、ndf run が止まる・落ちた後に残った AI を止められるようにする（#5882）
-        with children.launches() as started:
-            options = claude.LaunchOptions(env=env, chosen=picked is not None, started=started)
-            reply = claude.call_claude(argv, prompt, seconds, cwd, options)
-        used = reply.account if picked else None
-        if picked and reply.failure is claude.Failure.USAGE_LIMIT:
-            stop = account.limited(environ, used or picked.name)
-            raise Failed(stop.line, note=stop.note)
+        skip: set[str] = set()  # この呼び出しで使えなかった起動先
+        stop: Optional[account.Unusable] = None  # アカウントの上限の停止理由（API キーで続けられなければこれで止まる）
+        lost = 0.0  # 使えなかった API キーの呼び出しの費用
+        while True:
+            picked = account.pick_account(environ, cwd, argv, self.account, skip)
+            if stop is not None and not (isinstance(picked, account.Chosen) and picked.key):
+                raise Failed(stop.line, note=stop.note)
+            if isinstance(picked, account.Unusable):
+                raise Failed(picked.line, note=picked.note)
+            reply = self._launch(argv, prompt, seconds, cwd, launch, picked)
+            used = reply.account if picked else None
+            if picked and picked.key:
+                if not account.settle_key(environ, picked.key, reply):
+                    break
+                lost += reply.cost
+            elif picked and reply.failure is claude.Failure.USAGE_LIMIT:
+                stop = account.limited(environ, used or picked.name)
+                skip.add(used or picked.name)
+            else:
+                break
+            skip.add(picked.name)
         if not reply.ok:
             raise Failed(f"AI の呼び出しに失敗した: {reply.error}")
         if contracts.schema_errors(reply.answer, schema_name):
             raise Failed(f"AI の回答が決まった形でない: {reply.raw[-500:]}")
-        return reply.answer, reply.cost, used
+        return reply.answer, reply.cost + lost, used
+
+    def _launch(
+        self, argv: Sequence[str], prompt: str, seconds: float, cwd: Path, launch: "_Launch", picked: Optional[account.Chosen]
+    ) -> claude.ClaudeReply:
+        """選んだ起動先で AI を 1 回起動する。API キーなら、動いている間は使用の届けを置く。"""
+        env: dict[str, Optional[str]] = dict(launch.env) if launch.env is not None else {}
+        if picked is not None:
+            env.update(picked.env)
+        store = reg.store_dir(reg.with_shared(os.environ))
+        # 新しい組で起動して組を Issue ごとに記録し、ndf run が止まる・落ちた後に残った AI を止められるようにする（#5882）
+        with account_budget.holding_key(store, picked.key) if picked and picked.key else nullcontext(), children.launches() as started:
+            options = claude.LaunchOptions(env=env, chosen=picked is not None, started=started)
+            return claude.call_claude(argv, prompt, seconds, cwd, options)
 
     def command(self, command: str, worktree: Path, seconds: float, env: Optional[Mapping[str, str]] = None) -> Optional[str]:
         """検査のコマンドを流す。`env` は今の環境へ重ねる値。通れば None、落ちれば出力の末尾。"""

@@ -243,11 +243,13 @@ def account_login_problem(environ: Mapping[str, str], cwd: Path, wanted: Optiona
     登録簿があれば、`wanted`（`--account`）か登録簿から選んだアカウントの環境（`account.pick_account` の値を重ねたもの）で確かめる。
     登録簿が無い・起動できるアカウントが無ければ、AI の起動と同じく起動したときの環境 `environ` で確かめる。"""
     picked = account.pick_account(environ, cwd, [], wanted)
-    if isinstance(picked, str):
-        return picked
+    if isinstance(picked, account.Unusable):
+        return picked.line
     if picked is None:
         problem = login_problem(environ, runner)
         return f"{NO_ACCOUNT}。{problem}" if problem is not None and reg.names(reg.store_dir(reg.with_shared(environ))) else problem
+    if picked.key:  # API キーの起動はログインを使わない
+        return None
     env = {**environ, **{k: v for k, v in picked.env.items() if v is not None}}
     for gone in (k for k, v in picked.env.items() if v is None):
         env.pop(gone, None)

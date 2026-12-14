@@ -16,13 +16,14 @@ from types import SimpleNamespace
 import pytest
 from ndf.adapters import claude, launch_slot
 from ndf.contracts import facts
-from ndf.domains.relay import account_choice, account_decide, accounts, plan_claude
+from ndf.domains.relay import account_budget, account_choice, account_decide, accounts, plan_claude
 from ndf.domains.relay import account_registry as reg
 from ndf.domains.run import detach, flow
 from ndf.domains.run.outside import Failed, Outside
-from relay_children import put_usage, put_usages, register
+from relay_children import put_book, put_usage, put_usages, register
 
-# 偽の claude: 呼ばれたアカウントと設定のディレクトリを `FAKE_OUT` へ足し、`FAKE_LIMITED` のアカウントでは上限で終える
+# 偽の claude: 呼ばれたアカウントと設定のディレクトリを `FAKE_OUT` へ足し、`FAKE_LIMITED` のアカウントでは上限で、`FAKE_NO_CREDIT` のキーでは
+# 残高切れで終える
 FAKE = """#!{python}
 import json, os, pathlib, sys
 if sys.argv[1:] == ["--version"]:
@@ -34,7 +35,9 @@ calls = json.loads(out.read_text()) if out.exists() else []
 account = os.environ.get("NDF_CLAUDE_ACCOUNT")
 calls.append({{"account": account, "config": os.environ.get("CLAUDE_CONFIG_DIR")}})
 out.write_text(json.dumps(calls))
-if account in os.environ.get("FAKE_LIMITED", "").split(","):
+if account in os.environ.get("FAKE_NO_CREDIT", "").split(","):
+    print(json.dumps({{"is_error": True, "api_error_status": 400, "result": "Credit balance is too low"}}))
+elif account in os.environ.get("FAKE_LIMITED", "").split(","):
     print(json.dumps({{"is_error": True, "api_error_status": 429, "result": "You've hit your limit"}}))
 else:
     print(json.dumps({{"result": json.dumps({{"findings": []}}), "total_cost_usd": 0.1}}))
@@ -272,3 +275,68 @@ def test_detached_のログインの確かめは_登録簿が無ければ起動�
     assert seen == [home_claude]
     stopped = detach.account_login_problem(dict(os.environ), tmp_path / "work", None, _auth_status([], tmp_path / "nowhere"))
     assert stopped == detach.login_problem(dict(os.environ), _auth_status([], tmp_path / "nowhere"))
+
+
+# ---------------------------------------------------------------- 登録簿の API キー（#5935）
+
+
+def _put_key(store: Path, left: float, days: float = 1.0) -> account_budget.Grant:
+    """付与 100 ドルのうち `left` ドルが残り、`days` 日後に期限が切れる API キー `key-main`。消費は読み終えたキャッシュで渡す。"""
+    now = time.time()
+    grant = account_budget.Grant(100.0, float(int(now - 86400)), float(int(now + days * 86400)))
+    put_book(store)
+    book = reg.read_book(store)
+    book["orgs"] = {"acme": {"admin_key": "fake-admin-key"}}
+    book["keys"]["key-main"].update(org="acme", api_key_id="apikey_fake", grants=[grant.row()])
+    reg.write(reg.book_path(store), book)
+    saved = {"key": ["apikey_fake", grant.start], "at": now, "usd": 100.0 - left, "until": now}
+    path = store / account_budget.COSTS_DIR / "key-main.json"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps(saved))
+    return grant
+
+
+def _with_key(tmp_path: Path, left: float, days: float = 1.0) -> Path:
+    """7 日のリセットが 5 日後のアカウント `work1` と、API キー `key-main`。"""
+    store = register(tmp_path, "work1")
+    put_usages(store, [account_decide.Usage("work1", 10.0, 0.0, time.time() + 5 * 86400, None, False)])
+    put_usage(tmp_path, "work1", 10, 10)
+    _reset_in(store, "work1", time.time() + 5 * 86400)
+    _put_key(store, left, days)
+    return store
+
+
+def test_有効期限の近いAPIキーを_7日のリセットの遅いアカウントより先に使い_費用を記録する(tmp_path: Path, fake: Path) -> None:
+    store = _with_key(tmp_path, left=90.0)
+
+    got = _review(tmp_path, Outside(tmp_path, "o/r", "Read"))
+
+    assert got.account == "key:key-main" and [c["account"] for c in _calls(fake)] == ["key:key-main"]
+    assert json.loads((store / account_budget.COSTS_DIR / "key-main.jsonl").read_text())["usd"] == 0.1
+
+
+@pytest.mark.parametrize(("left", "days"), [(12.0, 1.0), (90.0, 6.0)])  # 残り 12 − 余裕 10 に見込み 5 が入らない・期限が遅い
+def test_残りに入らないか期限の遅いAPIキーより_アカウントを先に使う(tmp_path: Path, fake: Path, left: float, days: float) -> None:
+    _with_key(tmp_path, left, days)
+
+    assert _review(tmp_path, Outside(tmp_path, "o/r", "Read")).account == "work1"
+
+
+def test_残高切れのエラーでキーを有効期限まで外し_アカウントで実行し直す(
+    tmp_path: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = _with_key(tmp_path, left=90.0)
+    monkeypatch.setenv("FAKE_NO_CREDIT", "key:key-main")
+    outside = Outside(tmp_path, "o/r", "Read")
+
+    assert [_review(tmp_path, outside).account for _ in range(2)] == ["work1", "work1"]
+    assert [c["account"] for c in _calls(fake)] == ["key:key-main", "work1", "work1"]
+    row = reg.read_book(store)["keys"]["key-main"]
+    assert row["spent_until"] == row["grants"][0]["expires_at"]
+
+
+def test_アカウントが上限に当たり替え先が無ければ_APIキーで続ける(tmp_path: Path, fake: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _with_key(tmp_path, left=90.0, days=6.0)
+    monkeypatch.setenv("FAKE_LIMITED", "work1")
+
+    assert _review(tmp_path, Outside(tmp_path, "o/r", "Read")).account == "key:key-main"
