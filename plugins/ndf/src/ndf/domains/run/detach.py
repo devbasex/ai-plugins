@@ -247,7 +247,7 @@ def account_login_problem(environ: Mapping[str, str], cwd: Path, wanted: Optiona
         return picked
     if picked is None:
         problem = login_problem(environ, runner)
-        return f"{NO_ACCOUNT}。{problem}" if problem is not None and reg.names(reg.store_dir(environ)) else problem
+        return f"{NO_ACCOUNT}。{problem}" if problem is not None and reg.names(reg.store_dir(reg.with_shared(environ))) else problem
     env = {**environ, **{k: v for k, v in picked.env.items() if v is not None}}
     for gone in (k for k, v in picked.env.items() if v is None):
         env.pop(gone, None)

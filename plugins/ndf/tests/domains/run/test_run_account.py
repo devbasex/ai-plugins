@@ -166,6 +166,32 @@ def test_どのアカウントも上限なら起動せず_最も早く戻る時�
     assert "work1 が利用上限に当たり" in stop.value.reason and "分からない" not in stop.value.reason and _calls(fake) == []
 
 
+def test_上限でないアカウントが起動の前の確かめで外れたら_上限でなく外れた名前と理由で止まる(tmp_path: Path, fake: Path) -> None:
+    store = register(tmp_path, "work1", "work2")
+    put_usage(tmp_path, "work1", 100)
+    put_usage(tmp_path, "work2", 10)
+    (store / "work2" / "projects").mkdir()  # 共有の projects でない実体で、起動の前の確かめに外れる
+
+    with pytest.raises(Failed) as stop:
+        _review(tmp_path, Outside(tmp_path, "o/r", "Read"))
+
+    reason = stop.value.reason
+    assert "利用上限" not in reason and "work2（" in reason and "projects" in reason and _calls(fake) == []
+
+
+def test_CLAUDE_CONFIG_DIR_がアカウントのディレクトリを指し共有の変数が無くても_共有の登録簿から選ぶ(
+    tmp_path: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = register(tmp_path, "work1", "work2")
+    put_usage(tmp_path, "work1", 100)
+    put_usage(tmp_path, "work2", 0)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(store / "work1"))  # #5903 の避け方で常駐サービスに渡した値
+
+    got = _review(tmp_path, Outside(tmp_path, "o/r", "Read"))
+
+    assert got.account == "work2" and [c["config"] for c in _calls(fake)] == [str((store / "work2").absolute())]
+
+
 # `--detached` の始める前のログインの確かめ（#5903）: 登録簿があれば AI の起動で使うつもりのアカウントで確かめる
 
 
