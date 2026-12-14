@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any, Optional, Protocol
 
-from ndf.domains.queue import trigger
+from ndf.domains.queue import authors, trigger
 
 
 class World(Protocol):
@@ -33,7 +33,7 @@ class World(Protocol):
 
     def issue_facts(self, main: str, numbers: Sequence[int]) -> list[dict[str, Any]]: ...
 
-    def in_scope(self, main: str, scope: Mapping[str, str]) -> list[int]: ...
+    def in_scope(self, main: str, scope: Optional[Mapping[str, str]]) -> authors.Inside: ...
 
     def put_in_scope(self, main: str, number: int, scope: Mapping[str, str]) -> None: ...
 

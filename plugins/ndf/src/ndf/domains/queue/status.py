@@ -143,6 +143,8 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
                 "repo": m,
                 priority.RANK: ranks.get(m),
                 scope.SCOPE: allowed.get(m),
+                scope.AUTHORS: e[scope.AUTHORS],
+                scope.OUTSIDE: e[scope.OUTSIDE],
                 "queue": e["queue"],
                 "running": e["running"],
                 "leaving": e["leaving"],
@@ -160,6 +162,8 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
         NEWER_VERSION: state.get(NEWER_VERSION),
     }
     summary = f"計画の状態は {phase}。{len(items)} 件の Issue が計画にある"
+    if outside := sum(e[scope.OUTSIDE] for e in entries.values()):
+        summary += f"。流してよい範囲の外なので流さない Issue が {outside} 件ある"
     if usage is not None and usage["state"] == LIMITED:
         summary += f"。すべてのアカウントが上限なので、リセット（{usage[RESETS] or '分からない時刻'}）まで新しい ndf run を始めない"
     if (moved := state.get(NEWER_VERSION)) is not None and runner is None:

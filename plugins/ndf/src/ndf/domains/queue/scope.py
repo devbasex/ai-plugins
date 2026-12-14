@@ -14,8 +14,8 @@ FILE = "scope.json"
 MILESTONE, LABEL = "milestone", "label"
 # 範囲を外す（すべての開いている Issue を流してよい）ときに渡す値
 ALL = "all"
-# 計画のリポジトリの、流してよい範囲と、直近に読んだ範囲の中の開いている Issue の項目
-SCOPE, INSIDE = "scope", "in_scope"
+# 計画のリポジトリの、人が決めた範囲・作成者の絞り方（`authors.Inside`。#6000）・直近に読んだ範囲の中の開いている Issue・外の件数の項目
+SCOPE, AUTHORS, INSIDE, OUTSIDE = "scope", "authors", "in_scope", "outside"
 
 
 def parse_scope(text: str) -> Optional[dict[str, str]]:
@@ -38,6 +38,11 @@ def set_scope(folder: Path, main: str, scope: Optional[Mapping[str, str]]) -> No
     """リポジトリの流してよい範囲を決める（None なら外す）。回っている計画は次の読み直しで使う。"""
     rest = {m: s for m, s in scopes(folder).items() if m != main}
     write_json(folder / FILE, rest if scope is None else {**rest, main: dict(scope)})
+
+
+def is_issue(row: Mapping[str, Any]) -> bool:
+    """REST の Issue の一覧の 1 件が Issue か（一覧は PR も返す）。"""
+    return str(row["html_url"]).rsplit("/", 2)[-2] == "issues"
 
 
 def milestone_title(issue: Mapping[str, Any]) -> Optional[str]:

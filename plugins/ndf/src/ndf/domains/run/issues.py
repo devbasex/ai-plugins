@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import Any
+
 from ndf.adapters import github
 
 
-def file_issue(hub: github.GitHub, title: str, text: str, after: str) -> str:
-    """`title` の Issue を作り、URL を返す。`after`（ISO 8601）より後に更新された Issue に同じ題があれば作らずにその URL。"""
+def file_issue(
+    hub: github.GitHub, title: str, text: str, after: str, reusable: Callable[[dict[str, Any]], bool] = lambda _found: True
+) -> str:
+    """`title` の Issue を作り、URL を返す。`after`（ISO 8601）より後に更新された Issue に同じ題で `reusable` なものがあれば作らずにその URL。"""
     for found in hub.pages(f"/repos/{hub.repo}/issues", {"state": "all", "since": after}):
-        if found.get("title") == title:
+        if found.get("title") == title and reusable(found):
             return str(found["html_url"])
     return str(hub.rest("POST", f"/repos/{hub.repo}/issues", {"title": title, "body": text})["html_url"])
 

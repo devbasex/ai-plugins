@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.domains.queue import account_usage, observe, plan, priority, settle, shape, starts, status, trigger
+from ndf.domains.queue import account_usage, authors, observe, plan, priority, settle, shape, starts, status, trigger
 from ndf.domains.queue.pause import PAUSE
 from ndf.domains.run import halt, record
 
@@ -96,6 +96,10 @@ class Fake:
 
     def issue_facts(self, main: str, numbers: Any) -> list[dict[str, Any]]:
         return [{"issue": n, "title": f"題 {n}", "blocked_by": self.waiting_for.get(n, [])} for n in numbers]
+
+    def in_scope(self, main: str, scope: Any) -> authors.Inside:
+        """作成者でも範囲でも絞らないリポジトリ。"""
+        return authors.Inside("all", [], 0)
 
     def block(self, main: str, issue: int, by: int) -> None:
         self.calls.append(("block", issue, by))
