@@ -46,8 +46,10 @@ $ ndf run 101 102
 #101 PR を出す
 #101 PR #210 を出した
 #101 CI を待ってマージする
+#102 本番へのデプロイの結果を待つ
 #102 Issue を閉じて片付ける
 #102 終わった: PR #211 をマージした
+#101 本番へのデプロイの結果を待つ
 #101 Issue を閉じて片付ける
 #101 終わった: PR #210 をマージした
 2 件の Issue をマージした
@@ -108,6 +110,8 @@ issue  #103  stopped  -    2.6107  -                         check  3 回直し�
 
 止まった Issue の行は、止まった工程（`step`）・理由（`reason`）・途中のコードがある作業場所（`worktree`）を持つ。JSON では、止まった Issue が `gaps` にも並び、`cause.kind` が `incomplete` になる。
 
+マージの後に本番へのデプロイが落ちたときは、`step` が `deploy` になり、Issue は開いたまま残る。理由に、マージした PR と、通らなかった届け先・workflow・コミットが出る。GitHub で workflow を実行し直して通してから同じコマンドを打つと、デプロイの確かめから進む。設定に待つデプロイが無ければ、この工程は何もせずに次へ進む（[本番へのデプロイの見届け](../detail/release.md#本番へのデプロイの見届け)）。
+
 利用者は作業場所で原因を見て、Issue の本文か環境を直す。その後、同じコマンドを打つ。
 
 ```console
@@ -119,6 +123,7 @@ $ ndf run 101 103
 #103 PR を出す
 #103 PR #212 を出した
 #103 CI を待ってマージする
+#103 本番へのデプロイの結果を待つ
 #103 Issue を閉じて片付ける
 #103 終わった: PR #212 をマージした
 2 件の Issue をマージした
@@ -160,6 +165,7 @@ $ ndf --output-format=json run 106
 
 - `approval` は、何を承認するか（`what`）と読む材料である。PR が無いうちは、AI が書いた設計の要約（`summary`）と作業場所の差分（`diff`）を持つ。PR があれば、その URL（`pr`）を持つ
 - 設計の承認では `design_review` も持つ。`strict` は設計のレビューの回数と残った指摘（`rounds`・`findings`）、`standard` はレビューを省いた理由（`skipped`）である
+- 変わる動作（`behavior_change`）・影響する範囲（`impact`）・確認結果（`verification`）・未確認のこと（`unverified`）・元に戻す方法（`rollback`）・変更の量（`change_size`）も持つ（上の例では省いた）。例: `"unverified": {"state": "none", "detail": "確かめていないことは無い"}`、`"rollback": {"state": "unavailable", "reason": "AI の回答に無い"}`
 - 回答しないまま同じコマンドを打っても、同じ所で止まる
 
 承認するなら `--approve` を添えて打つ。コードを書く工程から続く。
@@ -190,7 +196,7 @@ $ ndf run 106 --reject "書き出しの上限件数を決めていない"
 
 ## 4. `--release major` でバージョンを出す
 
-すべての Issue がマージされた後に、バージョンを上げる PR を作り、CI を待ってマージし、CD がタグと GitHub Release を作るまで待つ。バージョンを上げる工程は標準エラーに行を出さない。
+すべての Issue がマージされた後に、バージョンを上げる PR を作り、CI を待ってマージし、CD がタグと GitHub Release を作り、設定のデプロイが通るまで待つ。バージョンを上げる工程は標準エラーに行を出さない。
 
 ```console
 $ ndf --output-format=json run 104 --release major
@@ -202,6 +208,7 @@ $ ndf --output-format=json run 104 --release major
 #104 PR を出す
 #104 PR #213 を出した
 #104 CI を待ってマージする
+#104 本番へのデプロイの結果を待つ
 #104 Issue を閉じて片付ける
 #104 終わった: PR #213 をマージした
 {"tool": "run", "status": "ok", "summary": "1 件の Issue をマージした", "items": [{"kind": "issue", "name": "#104", "result": "done", "pr": 213, "usd": 0.7021, "docs": "docs/app/detail/login.md, docs/app/design.md"}], "metrics": {"done": 1, "stopped": 0, "usd": 0.7021, "release": {"version": "2.0.0", "pr": "https://github.com/example/app/pull/214", "release": "https://github.com/example/app/releases/tag/v2.0.0", "debt": {"net_lines": 412, "duplicates": 37, "hot": [["src/app/login.py", 4]], "exceeded": ["コードの行数が +412 行（上限 300 行）", "1 個のファイルを 3 本より多い PR が触った"], "issue": "https://github.com/example/app/issues/215"}}}}
@@ -219,7 +226,7 @@ $ ndf --output-format=json run --release patch
 
 この例は、前のリリースの後にマージされた PR が無い場合である。新しいバージョンを作らず、今のバージョンの情報を返す。
 
-リリースの途中で止まったとき（CI が通らない、CD が失敗したなど）は、`status` が `stopped`、`cause.kind` が `unknown` になり、終了コードは 1 である。原因を直して同じコマンドを打つと、GitHub の状態から続きの位置を決める。開いている PR があれば CI の待ちから、マージ済みなら CD の待ちから進み、同じバージョンを 2 度作らない。同じ Issue の番号で実行し直しても、出したバージョンを出し直さない。
+リリースの途中で止まったとき（CI が通らない、CD が失敗したなど）は、`status` が `stopped`、`cause.kind` が `unknown` になり、終了コードは 1 である。原因を直して同じコマンドを打つと、GitHub の状態から続きの位置を決める。開いている PR があれば CI の待ちから、マージ済みなら CD の待ちから進み、同じバージョンを 2 度作らない。本番ブランチを開発のブランチへ戻せずに止まったときは、理由に戻す PR の URL が出て、次の実行が始めに戻してから進む。同じ Issue の番号で実行し直しても、出したバージョンを出し直さない。
 
 ## 5. `--report` で時間と費用を集計する
 
@@ -266,6 +273,7 @@ Issue  状態     工程            理由                                    PR
 - `#106` のように人の答えを待っているものは `waiting` で、JSON では `items[].approval` に何を承認するかと読む材料が入る
 - `#107` は記録が進行中のまま、進めていたプロセスが無い（落ちた・Ctrl+C で止めた）ので `lost` になる。同じ番号で `ndf run 107` を打ち直すと続きから進む
 - 終了コードはいつも 0 である
+- Issue を 1 件だけ指すと（`ndf run --status 107`）、表に `工程ごと` の列（`prepare=done build=done check=failed …`）が増え、JSON の `items[].step_progress` に工程ごとの状態・始まり・秒・やり直した回数と、失敗した工程の出力の末尾が入る（[詳細設計書](../detail/run-status.md#1-件の工程ごとの経過)）
 - `--detach` で動かしている Issue には、JSON の `items[].tmux` につなぐコマンド（例 `tmux -L ndf-run-app-1 attach -t =ndf-run-app-1`）が入る
 - ログインが無い・利用上限などで止まった Issue には、JSON の `items[].stop` に停止理由の種類と値（例 `{"kind": "usage_limit", "resets_at": "2026-12-13T15:00+09:00", ...}`）が入る。始める前に止まって記録の無い Issue も、`stopped` の行で出る（種類の一覧は [詳細設計書](../detail/run.md#停止理由を種類で読む)）
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Any, Iterable, Optional
 
 import pytest
 from ndf.adapters.github import Pull
@@ -519,6 +519,63 @@ def test_マージ先との衝突は_AI_が直してからマージする(repo: 
     assert git(tmp_path / "origin.git", "log", "--format=%s", "main").splitlines() == ["別の変更", "始め"]
 
 
+def test_マージキューへの追加が衝突で断られたら_マージ先をマージして衝突を解く(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ndf.adapters import github, github_queue
+
+    origin, other = tmp_path / "origin.git", tmp_path / "other"
+    git(tmp_path, "clone", str(origin), str(other))
+    states = iter(["unknown", "dirty"])  # 断りの直後は、GitHub がまだ衝突を計算している
+    monkeypatch.setattr(github_queue, "pause", lambda seconds: None)
+
+    class Hub(github.GitHub):
+        """REST のマージを 405 で断り、1 回目の追加を衝突で断る GitHub。2 回目の追加は受け、すぐにマージする。"""
+
+        adds = 0
+
+        def pull(self, number: int, timeout: Optional[float] = None) -> Pull:
+            state = next(states, "clean") if self.adds == 1 else "clean"
+            head = git(origin, "rev-parse", "run/7").strip()
+            return Pull(number, "open", self.adds == 2, head, "run/7", "main", "", state, "octocat", "OWNER")
+
+        def in_merge_queue(self, number: int) -> bool:
+            return False
+
+        def allowed_merge_methods(self, branch: str) -> tuple[str, ...]:
+            return ("merge",)
+
+        def rest(self, *args: object, **kwargs: object) -> object:
+            raise github.GitHubError("merge queue", status=405)
+
+        def graphql(self, query: str, variables: dict, every_error: bool = False) -> dict:
+            if "enqueuePullRequest" not in query:
+                return {"repository": {"pullRequest": {"id": "PR", "isMergeQueueEnabled": True, "isInMergeQueue": False}}}
+            self.adds += 1
+            if self.adds == 1:
+                raise github.GitHubError("GraphQL の誤り: Pull request has merge conflicts and Pull request not in mergeable state")
+            return {"enqueuePullRequest": {}}
+
+    class Queued(Fake):
+        hub = Hub("o/r", github.client(auth="t"))
+
+        def _hub(self) -> github.GitHub:
+            return self.hub
+
+        def merge(self, pr: int, *args: Any, **kwargs: Any) -> None:
+            self.calls.append("merge")
+            if self.hub.adds == 0:  # CI を待つ間に、マージ先の同じ行が変わる
+                (other / "a.txt").write_text("other\n")
+                git(other, "commit", "-am", "別の変更")
+                git(other, "push")
+            Outside.merge(self, pr, *args, **kwargs)
+
+    outside = Queued(repo)
+    data = drive(repo, outside)
+    assert (data["status"], data["conflicts"]) == ("done", 1)
+    assert outside.calls == ["ask", "check", "pr", "merge", "ask", "check", "merge", "close"]
+
+
 def test_衝突は直す回数と別に数え_文書の_AI_をやり直さない(repo: Path) -> None:
     outside, failures = Fake(repo), [Conflict("衝突", "a.txt")] * 4 + [Failed("CI", "ログ")] * 3
     workflow = flow.load("prototype")
@@ -747,7 +804,7 @@ def test_工程の時刻を残し_2_件の時間と費用を集計して出す(
     first = Fake(repo)
     first.failing = 1  # 1 回直す
     data = drive(repo, first, 7)
-    assert [t["step"] for t in data["times"]] == ["prepare", "build", "docs", "check", "fix", "check", "pr", "merge", "close"]
+    assert [t["step"] for t in data["times"]] == ["prepare", "build", "docs", "check", "fix", "check", "pr", "merge", "deploy", "close"]
     assert [t["ok"] for t in data["times"] if t["step"] == "check"] == [False, True]
     assert data["repairs"] == 1
     second = Fake(repo)

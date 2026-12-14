@@ -91,7 +91,7 @@
         },
         "worktree": {
           "type": "string",
-          "description": "テスト環境を使う worktree（testenv env・reap・reclaim）"
+          "description": "テスト環境を使う worktree（testenv env・reap・reclaim・sweep）"
         },
         "branch": {
           "type": [
@@ -213,7 +213,7 @@
           },
           "verdict": {
             "type": "string",
-            "description": "片付けの判定（cleanup）"
+            "description": "片付けの判定（cleanup・testenv sweep）"
           },
           "reason": {
             "type": "string",
@@ -241,11 +241,11 @@
           },
           "name": {
             "type": "string",
-            "description": "対象の名前（merged・trash・testenv reap・reclaim）"
+            "description": "対象の名前（merged・trash・testenv reap・reclaim・sweep）"
           },
           "result": {
             "type": "string",
-            "description": "操作の結果（merged・testenv reap・reclaim・create の disk（low・ok）・uv_share（prepared・skipped・failed））"
+            "description": "操作の結果（merged・testenv reap・reclaim・sweep・create の disk（low・ok）・uv_share（prepared・skipped・failed））"
           },
           "sha": {
             "type": "string",
@@ -300,7 +300,7 @@
           },
           "worktree": {
             "type": "string",
-            "description": "テスト環境を使う worktree（testenv env・reap・reclaim）"
+            "description": "テスト環境を使う worktree（testenv env・reap・reclaim・sweep）"
           },
           "branch": {
             "type": [

@@ -18,12 +18,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ndf import identity
+from ndf import identity, process_start
 from ndf.core import places
 from ndf.core.plan.files import write_json
 from ndf.domains.queue import cli as queue_cli
 from ndf.domains.queue import plan, priority
-from ndf.domains.relay import account_registry
 from ndf.domains.run import detach, record
 
 from .test_queue_plan import Fake, answer
@@ -132,12 +131,13 @@ def test_kill_9_で落ちた計画のプロセスの記録は_起動し直しを
     folder = places.prepare("ndf-queue", repo)
     dead = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
     write_json(
-        folder / queue_cli.RUNNER, {"pid": dead.pid, "pid_start": account_registry.proc_start(dead.pid), "host": socket.gethostname()}
+        folder / queue_cli.runner.RUNNER,
+        {"pid": dead.pid, "pid_start": process_start.recorded_start(dead.pid), "host": socket.gethostname()},
     )
-    assert queue_cli._live_runner(folder) is not None  # 動いている間は別のプロセスとして断る
+    assert queue_cli.runner.live_runner(folder) is not None  # 動いている間は別のプロセスとして断る
     os.kill(dead.pid, signal.SIGKILL)
     dead.wait()
-    assert queue_cli._live_runner(folder) is None  # 落ちた後に残った記録では断らず、同じコマンドで DBOS の記録から続く
+    assert queue_cli.runner.live_runner(folder) is None  # 落ちた後に残った記録では断らず、同じコマンドで DBOS の記録から続く
 
 
 @pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux が無い")
@@ -171,7 +171,7 @@ def _empty_records(folder: Path) -> None:
 
 def _short_limit(monkeypatch: pytest.MonkeyPatch) -> None:
     real = queue_cli.limits.seconds
-    monkeypatch.setattr(queue_cli.limits, "seconds", lambda name: 0.1 if name == queue_cli.START_LIMIT else real(name))
+    monkeypatch.setattr(queue_cli.limits, "seconds", lambda name: 0.1 if name == queue_cli.runner.START_LIMIT else real(name))
     monkeypatch.setattr(plan.time, "sleep", lambda _s: None)
 
 
@@ -183,7 +183,7 @@ def test_表の無い記録の_DB_でも例外にならず_起動中かどうか
     folder = places.prepare("ndf-queue", repo)
     _empty_records(folder)
     _short_limit(monkeypatch)
-    monkeypatch.setattr(queue_cli, "_live_runner", lambda _folder: {"pid": 1, "host": "h"} if starting else None)
+    monkeypatch.setattr(queue_cli.runner, "live_runner", lambda _folder: {"pid": 1, "host": "h"} if starting else None)
     queue_cli.main(argv)
     got = _last(capsys)
     assert got["status"] == ("ok" if argv == ["--pause"] else "stopped")  # 中断の求めはファイルに残って届く
@@ -196,7 +196,7 @@ def test_起動中の計画へ別のリポジトリを足すと_最初の周が�
 ) -> None:
     folder = places.prepare("ndf-queue", repo)
     _empty_records(folder)
-    monkeypatch.setattr(queue_cli, "_live_runner", lambda _folder: {"pid": 1, "host": "h"})
+    monkeypatch.setattr(queue_cli.runner, "live_runner", lambda _folder: {"pid": 1, "host": "h"})
     found = iter([None, None, "queue-cycle-1"])  # send_message の待ちを 2 回使い切った後に周ができる
     monkeypatch.setattr(plan, "send_message", lambda _folder, _message: next(found))
     assert queue_cli.main([]) == 0
@@ -318,7 +318,7 @@ def test_中断してプロセスを終わらせた後の_resume_detach_で_休�
         _wait((tmp_path / "held").exists)  # 中断のメッセージを読み終えて、もう一度休みに入る
         time.sleep(1)
         detach.server(os.environ, names[0]).kill(names[0])
-        _wait(lambda: queue_cli._live_runner(folder) is None)
+        _wait(lambda: queue_cli.runner.live_runner(folder) is None)
         (tmp_path / "stopped").touch()  # 計画が読まないうちに、中断で 1・2 が止まった
         start("--resume", "--concurrency", "3")
         _wait(lambda: len(log.read_text().split()) >= 6)
@@ -362,8 +362,8 @@ def test_gh_の認証が切れると新しい_ndf_run_を始めず_状態に理�
     monkeypatch.setattr(queue_cli.record, "stop_dbos", lambda: None)
     alive = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
     try:
-        runner = {"pid": alive.pid, "pid_start": account_registry.proc_start(alive.pid), "host": socket.gethostname()}
-        write_json(folder / queue_cli.RUNNER, {**runner, "attach": queue_cli._attach_command(queue_cli._parser().parse_args(
+        runner = {"pid": alive.pid, "pid_start": process_start.recorded_start(alive.pid), "host": socket.gethostname()}
+        write_json(folder / queue_cli.runner.RUNNER, {**runner, "attach": queue_cli._attach_command(queue_cli._parser().parse_args(
             ["--detached", str(marker)]
         ))})  # fmt: skip
         assert queue_cli.main(["--status"]) == 0
@@ -394,7 +394,7 @@ def test_別のリポジトリで打つと回っている計画へ足し_状態�
     subprocess.run(["git", "init", "-q", "-b", "main"], cwd=other, check=True)
     monkeypatch.chdir(other)
     monkeypatch.setattr(queue_cli.record, "stop_dbos", lambda: None)
-    monkeypatch.setattr(queue_cli, "_live_runner", lambda _folder: {"pid": 1, "host": "h"})  # 別のプロセスが回している
+    monkeypatch.setattr(queue_cli.runner, "live_runner", lambda _folder: {"pid": 1, "host": "h"})  # 別のプロセスが回している
     monkeypatch.setattr(places, "prepare", lambda name, cwd, env=None: folder)  # 状態の保存先はマシンに 1 つ
     assert queue_cli.main(["--priority", "1"]) == 0
     assert _last(capsys)["status"] == "ok"
@@ -414,7 +414,16 @@ def test_優先は別の値を渡すと変わり_tmux_の中の起動し直し�
     assert priority.priorities(folder) == {str(repo): 1}
 
 
-@pytest.mark.parametrize("argv", [["--priority", "0"], ["--priority", "1", "--status"], ["--priority", "1", "--leave"]])
-def test_優先は_1_以上で_計画へ加えるときだけ受け取る(repo: Path, argv: list[str]) -> None:
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--priority", "0"],
+        ["--priority", "1", "--status"],
+        ["--priority", "1", "--leave"],
+        ["--concurrency", "0"],
+        ["--concurrency", "2", "--status"],
+    ],
+)
+def test_優先と上限は_1_以上で_計画へ加えるときだけ受け取る(repo: Path, argv: list[str]) -> None:
     with pytest.raises(SystemExit):
         queue_cli.main(argv)

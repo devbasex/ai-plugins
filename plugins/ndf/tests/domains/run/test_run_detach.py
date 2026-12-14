@@ -94,10 +94,10 @@ def test_login_problem_reports_other_config_dir(tmp_path: Path) -> None:
 
 def test_busy_elsewhere_only_for_running_record_of_other_live_process() -> None:
     me = {"status": flow.RUNNING, "pid": os.getpid(), "host": report.socket.gethostname()}
-    me["pid_start"] = report.account_registry.proc_start(os.getpid())
+    me["pid_start"] = report.process_start.recorded_start(os.getpid())
     assert not report.busy_elsewhere(me)
     parent = os.getppid()
-    other = {**me, "pid": parent, "pid_start": report.account_registry.proc_start(parent)}
+    other = {**me, "pid": parent, "pid_start": report.process_start.recorded_start(parent)}
     assert report.busy_elsewhere(other)
     assert not report.busy_elsewhere({**other, "status": flow.STOPPED})
     assert not report.busy_elsewhere({**other, "pid_start": "違う"})  # 落ちたプロセスの記録は続きから進めてよい
@@ -130,7 +130,7 @@ def test_detached_loop_in_tmux_restarts_killed_run(tmp_path: Path, monkeypatch: 
     _wait(lambda: not (folder / detach.FOLDER / "ndf-run-repo-1.json").exists())
     mark = folder / detach.FOLDER / "ndf-run-repo-1.json"
     assert (tmp_path / "args").read_text().splitlines() == [f"run 5855 --detached {mark}"] * 2
-    _wait(lambda: detach.sessions(folder, os.environ) == [] and not detach._tmux(os.environ, got.session.name).has(got.session.name))
+    _wait(lambda: detach.sessions(folder, os.environ) == [] and not detach.server(os.environ, got.session.name).has(got.session.name))
 
 
 @pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux が無い")
@@ -277,7 +277,7 @@ def test_detach_without_login_is_readable_after_tmux_server_closes(
     folder = places.prepare("ndf-run", repo)
     got = detach.start_detached(["7"], [7], repo, folder, dict(os.environ))
     assert got.session is not None
-    _wait(lambda: not detach._tmux(os.environ, got.session.name).has(got.session.name), 60)
+    _wait(lambda: not detach.server(os.environ, got.session.name).has(got.session.name), 60)
 
     [item] = _status(repo, monkeypatch, capsys, "7")
     assert item["result"] == flow.STOPPED and item["stop"]["kind"] == stops.LOGIN_MISSING

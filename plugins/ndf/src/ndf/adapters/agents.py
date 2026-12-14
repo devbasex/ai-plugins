@@ -258,6 +258,12 @@ def usage_limit(text: str) -> Optional[str]:
     return None
 
 
+def credit_low(text: str) -> bool:
+    """API キーの残高切れ（「credit balance is too low」）を告げる文か。"""
+    low = text.lower()
+    return "credit balance" in low and "too low" in low
+
+
 def claude_body(payload: Mapping[str, Any], stdout: str) -> str:
     """claude の外側の JSON のオブジェクトの、結果を探す本文: `result` の文字列。無ければ出力のまま。本文の JSON は解析しない。"""
     body = payload.get("result")

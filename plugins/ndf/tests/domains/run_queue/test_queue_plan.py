@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.domains.queue import account_usage, observe, plan, priority, shape, starts, status, trigger
+from ndf.domains.queue import account_usage, authors, observe, plan, priority, settle, shape, starts, status, trigger
 from ndf.domains.queue.pause import PAUSE
 from ndf.domains.run import halt, record
 
@@ -46,6 +46,7 @@ def answer(**over: Any) -> dict[str, Any]:
         "blocked_by": [],
         "release": None,
         "release_answered": False,
+        "release_material": None,
         "ndf_bugs": [],
         "evidence": "値",
         **over,
@@ -63,6 +64,7 @@ class Fake:
         self.states: dict[int, tuple[Optional[str], Optional[str], Optional[str]]] = {}
         self.expired: dict[str, str] = {}  # 切れている認証の種類と理由
         self.red: Optional[dict[str, Any]] = None  # デフォルトブランチの CI が落ちていればその値
+        self.waiting_for: dict[int, list[dict[str, Any]]] = {}  # 開いた blocked by の相手
         self.accounts: list[dict[str, Any]] = []  # アカウントごとの使用率の行（空なら絞らない）
 
     def limits(self, main: str) -> dict[str, Any]:
@@ -90,7 +92,14 @@ class Fake:
         return {}
 
     def blocked(self, main: str) -> list[int]:
-        return []
+        return sorted(self.waiting_for)
+
+    def issue_facts(self, main: str, numbers: Any) -> list[dict[str, Any]]:
+        return [{"issue": n, "title": f"題 {n}", "blocked_by": self.waiting_for.get(n, [])} for n in numbers]
+
+    def in_scope(self, main: str, scope: Any) -> authors.Inside:
+        """作成者でも範囲でも絞らないリポジトリ。"""
+        return authors.Inside("all", [], 0)
 
     def block(self, main: str, issue: int, by: int) -> None:
         self.calls.append(("block", issue, by))
@@ -328,6 +337,58 @@ def test_承認が必要なフェーズでは_patch_でも版上げを起動せ�
     assert not any(c[0] == "release" for c in world.calls)
 
 
+class Phased(Fake):
+    """材料にフェーズの決まりを載せる。"""
+
+    phase: Any = "production"
+
+    def materials(self, main: str, entry: Any, looked: Any, wishes: Any) -> dict[str, Any]:
+        rules = {"phase": self.phase, "approval": {"production": self.phase == "production"}}
+        return {**super().materials(main, entry, looked, wishes), "rules": rules}
+
+
+def _turn_with_wish(folder: Path, world: Fake, text: str) -> dict[str, Any]:
+    """休んでいる周へ人の要望を送り、判断が済んだ後の計画を返す。"""
+    done: list[dict[str, Any]] = []
+    resting = threading.Thread(target=lambda: done.append(plan.turn(folder, world)))
+    resting.start()
+    assert plan.send_message(folder, {"kind": "request", "repo": MAIN, "text": text}) is not None
+    resting.join(60)
+    return done[0]
+
+
+CLOSE_5 = [{"issue": 5, "why": "done", "evidence": "PR 70 が直した"}]
+
+
+def test_運用中のフェーズでは_Issue_を閉じる前に人に質問し_要望が番号を挙げた判断でだけ閉じる(tmp_path: Path) -> None:
+    ask = [{"issue": 5, "question": "AI の質問", "why": "information"}]
+    world = Phased([answer(close=CLOSE_5, queue=[5, 1], ask=ask), answer(close=CLOSE_5), answer(close=CLOSE_5)])
+    state = plan.turn(tmp_path, world, [MAIN])
+    entry = state["repos"][MAIN]
+    assert not any(c[0] == "close" for c in world.calls)
+    assert (entry["running"], entry["queue"]) == ([1], [])  # 問う Issue は流さず、ほかの Issue は流す
+    assert [a["issue"] for a in entry["asks"]] == [5]
+    assert "理由: done" in entry["asks"][0]["question"] and "PR 70 が直した" in entry["asks"][0]["question"]
+    state = _turn_with_wish(tmp_path, world, "#50 を先に")  # 別の番号の要望では閉じず、質問が残る
+    assert [a["issue"] for a in state["repos"][MAIN]["asks"]] == [5]
+    assert not any(c[0] == "close" for c in world.calls)
+    assert len([n for n in world.notices if "#5:" in n[1]]) == 1
+    state = _turn_with_wish(tmp_path, world, "#5 を閉じる")
+    assert ("close", 5, "done", "PR 70 が直した") in world.calls
+    assert state["repos"][MAIN]["asks"] == []
+
+
+@pytest.mark.parametrize(("phase", "asked"), [("initial", []), ("early", [5]), (None, [5])])
+def test_初期開発だけ_Issue_を問わずに閉じ_フェーズの無いリポジトリは運用中として問う(
+    tmp_path: Path, phase: Optional[str], asked: list[int]
+) -> None:
+    world = Phased([answer(close=CLOSE_5)])
+    world.phase = phase
+    state = plan.turn(tmp_path, world, [MAIN])
+    assert (("close", 5, "done", "PR 70 が直した") in world.calls) == (not asked)
+    assert [a["issue"] for a in state["repos"][MAIN]["asks"]] == asked
+
+
 class Unversioned(Fake):
     """版数を持たない Web サービスのリポジトリ（`release.version_store.kind: none`）。`production` は本番へ入れる前に承認が必要か。"""
 
@@ -418,6 +479,35 @@ def test_同じ工程_同じ理由の止まりが回数に達すると_その種
     assert len([c for c in world.calls if c[0] == "umbrella"]) == 1
     assert state["repos"][MAIN]["repeated"][0]["issues"] == [1, 2, 3]
     assert 3 not in state["repos"][MAIN]["queue"]
+
+
+def test_人が止めた_Issue_は何件でも同じ失敗として数えず_止まりとして判断に渡す(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1, 2, 3]), answer()], concurrency=3)
+    plan.turn(tmp_path, world, [MAIN])
+    world.calls.clear()
+    world.states = {n: ("stopped_by_user", "build", halt.REASON) for n in (1, 2, 3)}  # 回数（2）を超える
+    entry = plan.turn(tmp_path, world)["repos"][MAIN]
+    assert world.calls == [("judge", tuple(f"出来事: #{n} が止まった（stopped_by_user: {halt.REASON}）" for n in (1, 2, 3)))]
+    assert (entry["failures"], entry["repeated"]) == ({}, [])
+    assert [s["issue"] for s in entry["stuck"]] == [1, 2, 3]
+
+
+def test_計画に残る人の停止の数と流すのをやめた種類を外し_待ち行列へは判断が入れたときに流す() -> None:
+    kind, other = f"build: {halt.REASON}", "check: pytest が見つからない"
+    stuck = [{"issue": n, "state": "stopped_by_user", "step": "build", "reason": halt.REASON} for n in (1, 2)]
+    kept = {"kind": other, "step": "check", "reason": "pytest が見つからない", "issues": [3, 4], "cause": 901}
+    entry = {
+        **shape.new_entry(),
+        "stuck": stuck,
+        "failures": {f"review: {halt.REASON}": [5], "review: 落ちた": [6]},
+        "repeated": [{"kind": kind, "step": "build", "reason": halt.REASON, "issues": [1, 2], "cause": 900}, kept],
+    }
+    world = Fake([])
+    assert observe.observe_repo(world, MAIN, entry, None) == []
+    assert (entry["failures"], entry["repeated"]) == ({"review: 落ちた": [6]}, [kept])
+    assert (entry["queue"], entry["stuck"]) == ([], stuck)  # 外しただけでは流さない
+    settle.settle_answer(world, MAIN, entry, {"answer": answer(queue=[1, 3])}, [])
+    assert (entry["queue"], [s["issue"] for s in entry["stuck"]]) == ([1], [2])  # 人の停止でない 3 は流さないまま
 
 
 def test_種類の違う_Issue_は流し続ける(tmp_path: Path) -> None:

@@ -1,0 +1,8 @@
+{
+  "summary": "ndf ask wait が回答を待つ上限の秒と、読み直す間隔の秒（#5995）。上限は Claude Code の背景の Bash の timeout の上限（7200 秒）の内で戻り、結果の next で待ち直すための値",
+  "seconds": 6900,
+  "interval": 2,
+  "read_by": [
+    "ndf.domains.ask.store"
+  ]
+}

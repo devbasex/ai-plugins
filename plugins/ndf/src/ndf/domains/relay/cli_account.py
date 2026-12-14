@@ -23,6 +23,8 @@ from typing import Any, Callable, Iterator, Mapping, NamedTuple, Optional
 from ndf import cli, identity
 from ndf.contracts import result
 from ndf.domains.relay import (
+    account_admin,
+    account_budget,
     account_choice,
     account_files,
     account_fresh,
@@ -283,15 +285,68 @@ def _acc_bedrock(store: Path, a: argparse.Namespace) -> int:
     )
 
 
+def _ask_admin(a: argparse.Namespace) -> account_admin.Ask:
+    """管理用の資格情報の用意のしかた（Admin API キーは `--admin-key` のときだけ標準入力の 1 行から読む）。"""
+    pasted = None
+    if a.admin_key:
+        pasted = _stdin_secret("Admin API キーの値（表示しない）: ", lambda: "結び付けていない。もう一度実行する").strip()
+        if not pasted:
+            raise account_metered.MeteredError("input_missing", "Admin API キーの値を標準入力で渡す")
+    return account_admin.Ask(a.org, pasted, a.install_ant)
+
+
+def _use_warning(use: str) -> list[str]:
+    return (
+        []
+        if use in ("always", "near-limit")
+        else ["API キーの使い方が off なので使わない。ndf relay account api-key-use near-limit で使う側にする"]
+    )
+
+
+def _acc_grant(store: Path, a: argparse.Namespace) -> int:
+    grant = account_budget.parse_grant(a.usd, a.granted_at, a.expires_at)
+    assert grant is not None  # 3 つとも必須の引数
+    row = account_budget.add_grant(store, a.name, grant)
+    use = row.pop("use")
+    return result.emit(
+        result.result(TOOL, result.OK, f"付与を登録した: {a.name} {grant.usd:g} ドル", items=[row], warnings=_use_warning(use))
+    )
+
+
+def _acc_admin(store: Path, a: argparse.Namespace) -> int:
+    row = account_admin.link(store, os.environ, a.name, _ask_admin(a))
+    return result.emit(result.result(TOOL, result.OK, f"消費を読む資格情報を結び付けた: {a.name}（組織 {row['org']}）", items=[row]))
+
+
 def _acc_api_key(store: Path, a: argparse.Namespace) -> int:
     usd = account_metered.amount(a.monthly)
+    grant = account_budget.parse_grant(a.grant, a.granted_at, a.expires_at)
+    if grant is not None and not a.admin_key:
+        account_admin.ensure_ant(a.install_ant)  # キーの値を読む前に、導入の同意を得る
     key = account_metered.read_key(
         a.key_file,
         "" if a.key_file else _stdin_secret("API キーの値（表示しない）: ", lambda: "登録していない。打ち直すか --key-file で渡す"),
     )
-    row = account_metered.add_api_key(store, os.environ, account_metered.KeyRequest(a.name, a.account, key, usd))
+    ask = _ask_admin(a)
+    req = account_metered.KeyRequest(a.name, a.account, key, usd, grant.row() if grant else None)
+    row = account_metered.add_api_key(store, os.environ, req)
     note = "組織に買ったクレジットか自動チャージがあると、月の API クレジットを使い切った後もそちらから払われる（Console の spend limit で抑える）"
-    return result.emit(result.result(TOOL, result.OK, f"登録した: {a.name}（アカウント {a.account}）", items=[row], warnings=[note]))
+    warnings = [note]
+    if grant is None:
+        warnings.append(
+            f"付与の額と期間が無いので復帰先にだけ使う。ndf run の並びに入れるなら ndf relay account api-key-grant {a.name} で付与を登録する"
+        )
+    else:
+        warnings += _use_warning(str(account_registry.read_book(store).get("use")))
+        row.update(account_budget.list_cells(account_budget.Budget(a.name, account_budget.READY, grant)))
+    if grant is not None or ask.admin_key:
+        try:
+            row.update(account_admin.link(store, os.environ, a.name, ask))
+        except account_metered.MeteredError as exc:  # キーの登録は済んでいる。残りの手順だけを案内する
+            warnings.append(
+                f"{exc}。キーは登録した（復帰先にだけ使う）。端末で ndf relay account api-key-admin {a.name} を打つと続きから進む"
+            )
+    return result.emit(result.result(TOOL, result.OK, f"登録した: {a.name}（アカウント {a.account}）", items=[row], warnings=warnings))
 
 
 class SecretUnread(Exception):
@@ -403,10 +458,16 @@ def _acc_list(store: Path, a: argparse.Namespace) -> int:
         return usages, got
 
     rows, warnings = account_registry.list_rows(store, os.environ, accounts.pinned(state_dir), fetched)
+    budgets = account_budget.budgets(store, os.environ, time.time())
+    by_key = {b.name: b for b in budgets}
+    rows = [{**r, **account_budget.list_cells(by_key[r["name"]])} if r["kind"] == "api_key" and r["name"] in by_key else r for r in rows]
     names = [u.name for u in usages]
+    if account_registry.recovery_keys(store):  # 使い方が off のキーは起動に使わない
+        usages += [b.usage() for b in budgets if b.fits]
     rows = account_table.use_order(rows, usages, account_choice.need(account_lease.CALL), account_choice.busy(store, names))
     # 待っても直らない行には直し方を 1 行添える（起動の知らせと同じ文。#5215 の受け入れ条件 3）
     warnings += [launch_target.RELOGIN_LINE.format(name=r["name"]) for r in rows if r.get("state") == account_registry.RELOGIN_STATE]
+    warnings += account_budget.notes(budgets)
     metrics = {"accounts": sum(r["kind"] == "oauth" for r in rows), "keys": sum(r["kind"] == "api_key" for r in rows)}
     summary = f"登録: アカウント {metrics['accounts']} 件・API キー {metrics['keys']} 件" if rows else "登録済みのアカウントは無い"
     obj = result.result(TOOL, result.OK, summary, items=rows, metrics=metrics, warnings=warnings)
@@ -501,6 +562,10 @@ ACCOUNT_REGISTRY = (
     AccountSub("add", "OAuth のアカウントを登録する（--code なしで認可の URL を出し、--code で認可コードを渡す）", _acc_add),
     AccountSub("add-bedrock", "Bedrock の従量の接続を確かめて保存する", _acc_bedrock),
     AccountSub("add-api-key", "API キーを確かめて保存する（値は標準入力か --key-file）", _acc_api_key),
+    AccountSub("api-key-grant", "API キーの付与（額・付与の日時・有効期限）を登録する（次の付与もこれで足す）", _acc_grant),
+    AccountSub(
+        "api-key-admin", "API キーの消費を読む管理用の資格情報を用意する（ant の org:admin のサインインか Admin API キー）", _acc_admin
+    ),
     AccountSub("api-key-monthly", "API キーの月の額を定義する（0 で外す）", _acc_monthly),
     AccountSub("api-key-use", "API キーへ切り替える使い方と閾値を読む・書く", _acc_use),
     AccountSub("list", "登録したアカウント・従量の接続・API キーの一覧", _acc_list),
@@ -555,6 +620,20 @@ def parser(sub: Any, help_text: str) -> None:
     p["add-api-key"].add_argument("--account", required=True, help="結び付ける登録済みアカウント")
     p["add-api-key"].add_argument("--key-file", help="キーの値を 1 行目に持つファイル（省けば標準入力の 1 行）")
     p["add-api-key"].add_argument("--monthly", help="月の額（ドル）")
+    p["add-api-key"].add_argument("--grant", help="付与の額（ドル）。渡すと、続けて管理用のサインインまで行う")
+    for opt, text in (("granted-at", "付与の日時"), ("expires-at", "付与の有効期限")):
+        p["add-api-key"].add_argument(f"--{opt}", help=f"{text}（ISO 8601。時間帯を省けば利用者の時間帯）")
+    for sub_name in ("add-api-key", "api-key-admin"):
+        p[sub_name].add_argument("--org", help="組織の名前（同じ組織のキーは同じ名前にし、サインインを使い回す。省けばキーの名前）")
+        p[sub_name].add_argument(
+            "--admin-key", action="store_true", help="ant でサインインせず、標準入力の 1 行で Admin API キーを渡す（API キーの値の次の行）"
+        )
+        p[sub_name].add_argument("--install-ant", action="store_true", help="ant CLI が無ければ入れる（利用者の同意）")
+    p["api-key-admin"].add_argument("name", help="API キーの名前")
+    p["api-key-grant"].add_argument("name", help="API キーの名前")
+    p["api-key-grant"].add_argument("usd", help="付与の額（ドル）")
+    p["api-key-grant"].add_argument("granted_at", help="付与の日時（ISO 8601。時間帯を省けば利用者の時間帯）")
+    p["api-key-grant"].add_argument("expires_at", help="付与の有効期限（同じ形）")
     p["api-key-monthly"].add_argument("name", help="API キーの名前")
     p["api-key-monthly"].add_argument("usd", help="月の額（ドル。0 で外す）")
     p["api-key-use"].add_argument("mode", nargs="?", choices=account_registry.USES, help="使い方（省けば今の値を出す）")

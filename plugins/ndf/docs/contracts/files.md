@@ -12,6 +12,9 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `archived-docs` | `issues-old` repo:issues/old | `<name>.md` | document | 追跡 | クリーンアップの工程 | kept | 内部（予告なく変えてよい） |
 | `ask` | `ndf` repo:.ndf | `ask.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `ask-journal` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `ask.jsonl` | record | — | 人への質問の守り（M3a） | kept | 公開 |
+| `ask-question` | `ndf-ask` state:ask | `<id>/question.json` | exchange | — | ndf ask open（RN3。判断の材料を持つ質問。#5995） | kept | 内部（予告なく変えてよい） |
+| `ask-received` | `ndf-ask` state:ask | `<id>/received.json` | exchange | — | ndf ask wait（RN3。待つ側が回答を受け取ったマーカー。#5995） | kept | 内部（予告なく変えてよい） |
+| `ask-settled` | `ndf-ask` state:ask | `<id>/settled.json` | exchange | — | ndf ask answer・retract（RN3。回答か取り下げ。先に書いた 1 つだけが効く。#5995） | kept | 内部（予告なく変えてよい） |
 | `backlog` | `ndf` repo:.ndf | `backlog.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `backlog-before` | `backlog-state` main:.ndf/backlog/state（NDF_UPKEEP_STATE_DIR で差し替え） | `<repo>/before-<id>.json` | record | — | 棚卸し（M6） | kept | 内部（予告なく変えてよい） |
 | `backlog-candidates` | `backlog-state` main:.ndf/backlog/state（NDF_UPKEEP_STATE_DIR で差し替え） | `<repo>/candidates.json` | record | — | 棚卸し（M6） | replaced | 内部（予告なく変えてよい） |
@@ -69,6 +72,7 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `plan-progress` | `ndf-tmp` repo:.ndf/tmp | `<sprint>/<n>-<plan>-state/progress.jsonl` | record | — | プランの実行（ndf plan） | cleanup | 公開 |
 | `project` | `ndf` repo:.ndf | `project.json` | ndf_settings | 追跡 | 人と解析（M7） | kept | 内部（予告なく変えてよい） |
 | `project-analysis` | `analysis` repo:.ndf/analysis | `project.json` | record | — | 解析（M7） | replaced | 内部（予告なく変えてよい） |
+| `queue-concurrency` | `ndf-queue` state:queue | `concurrency.json` | exchange | — | ndf queue --concurrency（RN2。このマシンで同時に流す ndf run の数の上限。#5997） | kept | 内部（予告なく変えてよい） |
 | `queue-pause` | `ndf-queue` state:queue | `pause.json` | exchange | — | ndf queue --pause（RN2。中断の指示と時間の上限。--resume が消す。#5880） | run | 内部（予告なく変えてよい） |
 | `queue-priority` | `ndf-queue` state:queue | `priority.json` | exchange | — | ndf queue --priority（RN2。このマシンでのリポジトリの優先。#5947） | kept | 内部（予告なく変えてよい） |
 | `queue-record` | `ndf-queue` state:queue | `dbos.sqlite` | record | — | ndf queue（RN2。マシンに 1 本の並行開発計画の判断と起動の耐久ワークフローの記録。#5880） | kept | 内部（予告なく変えてよい） |

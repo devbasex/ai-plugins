@@ -3,7 +3,7 @@
 作業場所と Git の操作はここが行い、AI・GitHub・検査のコマンドは `job.outside` を呼ぶ。
 作業場所を作る前に、設定の `workflow.commit_tools` の道具が PATH にあるかと、ディスクの空きを確かめて足りなければ空きを作り（`room.ensure_room`）、作った後は `.venv` を uv のキャッシュと共有する（`uv_share`）。
 作業場所で打つコマンド（依存の用意・検査）と AI には、リポジトリごとに違う `COMPOSE_PROJECT_NAME` を渡す（`compose`。#5862）。
-承認の工程（`approve`）は、記録に回答が無ければ、何を承認するかと読む材料（設計の要約と差分、PR があればその URL、設計のレビューの結果か省いた理由）を持って止まる。
+承認の工程（`approve`）は、記録に回答が無ければ、何を承認するかと読む材料（設計の要約と差分、PR があればその URL、設計のレビューの結果か省いた理由、変わる動作・影響する範囲などの項目 `material`）を持って止まる。
 本番へのマージの承認（`approve_merge`）と、承認した先頭でだけマージする確かめは `gate` が持つ（#5851）。
 """
 
@@ -16,7 +16,7 @@ from typing import Any, Optional
 from ndf.adapters.git import MERGE_HEAD, Git
 from ndf.adapters.github_pulls import pull_url
 from ndf.core import json_pointer, places, uv_share
-from ndf.domains.run import children, compose, destination, gate, order, reviews, room, terms
+from ndf.domains.run import children, compose, deploys, destination, gate, material, order, reviews, room, terms
 from ndf.domains.run import switch as mode_switch
 from ndf.domains.run.docs import design_chapters, docs
 from ndf.domains.run.flow import Action, Job, Rejected, Waiting, definition_file
@@ -128,6 +128,8 @@ def ai(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     job.save(commit=answer.title)
     if "title" not in job.data:
         job.save(title=answer.title, summary=answer.summary, unmet=list(answer.unmet))
+    if answer.material is not None:  # 失敗を直す工程は書かないので、コードを書いた回答のものを残す
+        job.save(approval_material=answer.material)
 
 
 def design(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
@@ -136,14 +138,14 @@ def design(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     書き直す章は、モードを決めたときの変える見込みのファイル（記録の `mode_files`）から決める。却下の理由と、設計のレビューの指摘（`failure`）を渡す。"""
     chapters = design_chapters(job.tree, job.data["mode_files"])
     answer = _ask(job, step, failure, chapters=chapters, feedback=_feedback(job, failure))
-    job.save(design=answer.summary, feedback=None)
+    job.save(design=answer.summary, design_material=answer.material, feedback=None)
 
 
 def approve(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """回答が無ければ、何を承認するか（工程の `what`）と読む材料を持って止まる。却下なら理由を持って `Rejected`。"""
     given = job.data.get("answer")
     if given is None or given["step"] != step["id"]:
-        raise Waiting({"what": step["what"], **_approval_material(job), **_design_review_note(job, step)})
+        raise Waiting({"what": step["what"], **_approval_material(job), **_design_review_note(job, step), **material.design_items(job)})
     job.save(answer=None)
     if not given["approved"]:
         raise Rejected(given["reason"] or "理由なし")
@@ -206,6 +208,8 @@ def _close_line(job: Job) -> str:
     """PR の本文の Issue への参照。満たせなかった受け入れ条件があれば、マージで閉じないように `Refs` にして残りを並べる。"""
     unmet = job.data.get("unmet")
     if not unmet:
+        if _deploy_rows(job):  # マージで閉じると、デプロイが落ちても Issue が完了に見える
+            return f"本番へのデプロイが通った後に Issue を閉じる。\n\nRefs #{job.number}"
         return f"Closes #{job.number}"
     lines = "\n".join(f"- {u}" for u in unmet)
     return f"満たしていない受け入れ条件（Issue は開いたまま残す）:\n{lines}\n\nRefs #{job.number}"
@@ -216,7 +220,8 @@ def verify(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
 
     進みは記録の `verify`（検証ブランチ → `pr`・`merged`・`deploy`）に残し、もう一度実行すると終わった所を飛ばす。設定が無ければ何もしない。"""
     strategy = destination.base_strategy(job)
-    if strategy is None:
+    if strategy is None or not strategy.verify_branches:
+        job.skip()
         return
     done: dict[str, dict[str, Any]] = job.data.setdefault("verify", {})
     for target in strategy.verify_branches:
@@ -324,6 +329,29 @@ def _take_base(job: Job, git: Git) -> None:
     git.run("push", remote, job.data["branch"])
 
 
+def _deploy_rows(job: Job) -> list[Mapping[str, Any]]:
+    """この Issue のマージの後に結果を待つ本番の届け先。宛て先が本番ブランチでなければ空（本番へは版上げの PR が届ける）。"""
+    strategy = destination.base_strategy(job)
+    if strategy is None or job.data["base"] != strategy.production:
+        return []
+    return deploys.awaited(strategy, bumped=False)
+
+
+def deploy(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
+    """本番ブランチへマージした後、設定のデプロイの結果を待つ。通らなければ Issue を閉じずに止まり、もう一度実行すると待ちから続ける。"""
+    git, remote = Git(job.main), job.data["remote"]
+    with _SHARED:
+        git.fetch_branch_or_raise(remote, job.data["base"])  # この Issue が変えた設定も読む
+    rows = _deploy_rows(job)
+    if not rows:
+        job.skip()
+        return
+    hub = job.outside.pull_reader()
+    left = deploys.undelivered(hub, git, remote, hub.pull(job.data["pr"]), rows)
+    if left:
+        raise Failed(f"#{job.data['pr']} は {job.data['base']} へマージしたが、デプロイを確かめられない: {' / '.join(left)}")
+
+
 def wrap_up(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """Issue を閉じて片付ける。満たせなかった受け入れ条件があれば、Issue は閉じずに残す（結果は `partial`）。
 
@@ -358,6 +386,7 @@ ACTIONS: dict[str, Action] = {
         pr,
         verify,
         merge,
+        deploy,
         wrap_up,
     )
 }

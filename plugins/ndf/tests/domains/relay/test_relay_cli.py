@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from ndf import cli as top
-from ndf import identity
+from ndf import identity, process_start
 from ndf.contracts import causes, limits
 from ndf.domains.relay import (
     accounts,
@@ -807,7 +807,7 @@ def test_i10_add_and_remove_stop_while_the_account_is_in_use(tmp_path, monkeypat
         assert account_registry.generation(store, "work1") == gen
     path = account_registry.lease_dir(store, "work1") / f"{lease}.json"
     row = json.loads(path.read_text())
-    row.update(owner={"pid": os.getpid(), "start": 1.0}, child={"pid": os.getpid(), "start": account_registry.proc_start(os.getpid())})
+    row.update(owner={"pid": os.getpid(), "start": 1.0}, child={"pid": os.getpid(), "start": process_start.recorded_start(os.getpid())})
     path.write_text(json.dumps(row))  # ラッパーだけが終わり、子の claude が残っている
     capsys.readouterr()
     assert cli.main(["account", "remove", "work1"]) == 1

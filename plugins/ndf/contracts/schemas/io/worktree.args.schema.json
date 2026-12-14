@@ -301,7 +301,8 @@
             "reclaim",
             "expose",
             "unexpose",
-            "store-up"
+            "store-up",
+            "sweep"
           ],
           "x-ndf-positional": true
         },
@@ -323,6 +324,10 @@
         },
         "--idle": {
           "type": "string"
+        },
+        "--apply": {
+          "type": "boolean",
+          "description": "sweep で環境を実際に止める・外す（付けなければ見るだけ）"
         },
         "--volumes": {
           "type": "boolean"

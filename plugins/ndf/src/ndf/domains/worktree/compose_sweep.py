@@ -1,0 +1,212 @@
+"""割り当ての無い環境の見回り（`ndf worktree testenv sweep` と `merged` のクリーンアップ。#5458）。
+
+作業場所で直に打った `docker compose run` の環境は割り当て表に載らず、`reap`・`reclaim`・`down` が働かない。compose のラベルの
+作業ディレクトリが保存先 `.worktrees/` の下のプロジェクトを探し、判定（`compose_sweep_decide`）に従って止めるか外す。
+
+次のものは対象にしない（結果にも載せない）。
+
+- 作業ディレクトリが 1 つでも `.worktrees/` の外にあるプロジェクト（メインディレクトリの環境・ほかのリポジトリの環境）
+- 開発コンテナ（`devcontainer.local_folder` のラベルか、`.devcontainer` の下の作業ディレクトリを持つもの）
+- 割り当て表に有効な行のあるプロジェクト（`reap`・`reclaim`・`down` が扱う）
+
+外すのはコンテナとネットワークで、ボリュームは求められたときだけ消す。compose の定義は読まない。
+"""
+
+from __future__ import annotations
+
+import calendar
+import os
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Iterable, Optional
+
+from ndf import identity
+from ndf.adapters.git import Git, GitError
+from ndf.adapters.github import GitHubError
+from ndf.core import places
+from ndf.domains.worktree import allocations, compose_sweep_decide, container, outcomes
+from ndf.domains.worktree.compose_sweep_decide import REASONS, REMOVES, STOPS, TESTING, Facts
+
+ONEOFF_LABEL = "com.docker.compose.oneoff"
+DEVCONTAINER_LABEL = "devcontainer.local_folder"
+DEVCONTAINER_DIR = ".devcontainer"
+
+# 渡したブランチのうちマージ済みのものを返す関数（`merged.merged_branches`）
+Landed = Callable[[Iterable[str]], set[str]]
+
+
+@dataclass(frozen=True)
+class _Row:
+    """`docker ps -a` の 1 件。"""
+
+    project: str
+    workdir: str
+    oneoff: bool
+    devcontainer: bool
+    running: bool
+    cid: str
+
+
+@dataclass(frozen=True)
+class _Env:
+    """割り当ての無い環境 1 つ。`place` は作業場所（無ければ `None`）、`shown` は結果に載せる位置。"""
+
+    name: str
+    rows: tuple[_Row, ...]
+    place: Optional[Path]
+    shown: str
+    branch: Optional[str]
+
+    @property
+    def running(self) -> list[str]:
+        return [r.cid for r in self.rows if r.running]
+
+
+def _containers(shell: container.Shell) -> Optional[list[_Row]]:
+    """compose のコンテナ（停止済みを含む）。調べられなければ `None`。"""
+    labels = (container.PROJECT_LABEL, container.WORKDIR_LABEL, ONEOFF_LABEL, DEVCONTAINER_LABEL)
+    found = shell.compose_rows(*(f'{{{{.Label "{x}"}}}}' for x in labels), "{{.State}}", "{{.ID}}")
+    if found is None:
+        return None
+    return [_Row(p, w, o == "True", bool(d), s in ("running", "restarting", "paused"), c) for p, w, o, d, s, c in found]
+
+
+def _place(workdir: str, root: str) -> Optional[str]:
+    """作業ディレクトリを含む作業場所（`.git` を持つ最も近い親）。`root` の下に無ければ `None`。"""
+    at = workdir
+    while at != root:
+        if os.path.lexists(os.path.join(at, ".git")):
+            return at
+        at = os.path.dirname(at)
+    return None
+
+
+def _envs(main: Git, main_dir: Path, rows: list[_Row]) -> list[_Env]:
+    """対象の環境。作業場所を 1 つに決められないものは、外さない側へ倒して対象にしない。"""
+    root = os.path.realpath(places.resolve("worktrees", main_dir))
+    scratch = os.path.join(root, identity.FIXED_WORDS["ndf_settings_dir"])
+    assigned = {r.get("environment") for r in allocations.Allocations.of(main).rows() if allocations.active(r)}
+    trees = {os.path.realpath(w.path): w for w in main.worktrees()}
+    out = []
+    for name in sorted({r.project for r in rows} - assigned):
+        mine = tuple(r for r in rows if r.project == name)
+        workdirs = {os.path.realpath(r.workdir) if r.workdir else "" for r in mine}
+        if not all(w.startswith(root + os.sep) and not (w + os.sep).startswith(scratch + os.sep) for w in workdirs):
+            continue
+        if any(r.devcontainer for r in mine) or any(DEVCONTAINER_DIR in Path(w).parts for w in workdirs):
+            continue
+        found = {_place(w, root) for w in workdirs}
+        if len(found) != 1:
+            continue
+        [place] = found
+        if place is None and any(t.locked and w.is_relative_to(p) for p, t in trees.items() for w in map(Path, workdirs)):
+            continue  # locked の worktree は保存先が見えないだけのことがある
+        tree = trees.get(place) if place is not None else None
+        out.append(_Env(name, mine, Path(place) if place is not None else None, place or min(workdirs), tree.branch if tree else None))
+    return out
+
+
+def _started_at(shell: container.Shell, ids: list[str]) -> dict[str, float]:
+    """コンテナの ID → 起動した時刻。調べられなければ空。"""
+    done = shell.docker_run("inspect", "-f", "{{.Id}} {{.State.StartedAt}}", *ids) if ids else None
+    if done is None or done.returncode != 0:
+        return {}
+    pairs = [line.split() for line in done.stdout.splitlines() if line.strip()]
+    return {i: float(calendar.timegm(time.strptime(at[:19], "%Y-%m-%dT%H:%M:%S"))) for i, at in pairs}
+
+
+def _index_updated(place: Optional[Path]) -> list[float]:
+    """作業場所の git の index の更新の時刻（読めなければ空）。"""
+    if place is None:
+        return []
+    try:
+        return [(place / Git(place).run("rev-parse", "--git-path", "index").strip()).stat().st_mtime]
+    except (GitError, OSError):  # index を読めない作業場所は、コンテナの起動の時刻だけで決める
+        return []
+
+
+def _last_used(env: _Env, started: dict[str, float], now: float) -> float:
+    """最後に使った時刻: コンテナの起動と、作業場所の git の index の更新のうち新しい方。どちらも読めなければ今（止めない側）。
+
+    `docker compose run` は動いている DB を起動し直さないので、コンテナの起動だけでは使い続けている環境を古いと取り違える。
+    """
+    times = [at for cid, at in started.items() if any(cid.startswith(r) for r in env.running)]
+    return max([*times, *_index_updated(env.place)], default=now)
+
+
+def _testing_now(shell: container.Shell, name: str) -> bool:
+    """止める・外す直前の確かめ直し（判定の後に始まったテストを止めない）。調べられなければ実行中として扱う。"""
+    labels = (f"label={container.PROJECT_LABEL}={name}", f"label={ONEOFF_LABEL}=True")
+    done = shell.docker_run("ps", "-q", *(x for label in labels for x in ("--filter", label)))
+    return done.returncode != 0 or bool(done.stdout.strip())
+
+
+def _settle(shell: container.Shell, env: _Env, verdict: str, volumes: bool) -> tuple[str, str]:
+    """判定のとおりに止めるか外し、(結果, 理由) を返す。"""
+    if _testing_now(shell, env.name):
+        return outcomes.KEPT, REASONS[TESTING]
+    if verdict in STOPS:
+        if shell.docker_run("stop", *env.running).returncode != 0:
+            return outcomes.KEPT, f"{REASONS[verdict]}が、止められない"
+        return outcomes.STOPPED, REASONS[verdict]
+    failed = shell.remove_project(env.name, volumes=volumes)
+    if failed:
+        return outcomes.KEPT, f"{REASONS[verdict]}が、{'・'.join(failed)}の削除に失敗した"
+    return outcomes.RECLAIMED, REASONS[verdict]
+
+
+@dataclass(frozen=True)
+class Options:
+    """見回りの指定。`apply` が偽なら見るだけで、何も止めず・外さない（`result` はすべて `kept`）。"""
+
+    limit: Optional[int] = None  # 動かしておく数の上限
+    idle: Optional[float] = None  # 使っていないと数える秒（None は判定しない）
+    apply: bool = False
+    volumes: bool = False  # 外すときにボリュームも消す
+
+
+def sweep(main_dir: Path, landed: Landed, opts: Options, shell: Optional[container.Shell] = None) -> list[dict[str, Any]]:
+    """見回って 1 件ごとの判定と結果を返す。"""
+    sh = shell if shell is not None else container.Shell.from_env()
+    if not sh.has_docker():
+        return []
+
+    def failed(reason: str) -> dict[str, Any]:
+        return {"kind": "testenv", "name": "sweep", "result": outcomes.KEPT, "reason": reason}
+
+    rows = _containers(sh)
+    if rows is None:
+        return [failed("compose の環境を調べられない（docker ps が失敗した）")]
+    envs = _envs(Git(main_dir), main_dir, rows)
+    items: list[dict[str, Any]] = []
+    branches = {e.branch for e in envs if e.branch is not None}
+    done: set[str] = set()
+    try:
+        done = landed(branches) if branches else done
+    except GitHubError as exc:
+        items.append(failed(f"PR の状態を読めないため、マージ済みかを判定しない: {exc}"))
+    now = time.time()
+    started = _started_at(sh, [cid for e in envs for cid in e.running])
+    verdicts = compose_sweep_decide.decide(
+        [
+            Facts(
+                e.name,
+                running=bool(e.running),
+                testing=any(r.oneoff and r.running for r in e.rows),
+                absent=e.place is None,
+                merged=e.branch in done,
+                last_used=_last_used(e, started, now) if e.running else now,
+            )
+            for e in envs
+        ],
+        now,
+        opts.idle,
+        opts.limit,
+    )
+    for e in envs:
+        verdict = verdicts[e.name]
+        acts = opts.apply and verdict in (*REMOVES, *STOPS)
+        got, reason = _settle(sh, e, verdict, opts.volumes) if acts else (outcomes.KEPT, REASONS[verdict])
+        items.append({"kind": "testenv", "name": e.name, "worktree": e.shown, "verdict": verdict, "result": got, "reason": reason})
+    return items

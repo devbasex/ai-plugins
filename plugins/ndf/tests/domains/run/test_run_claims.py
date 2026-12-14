@@ -33,7 +33,9 @@ def claimed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(git.Git, "remote", lambda self: "origin")
     monkeypatch.setattr(lock, "machine", lambda: "a")
     monkeypatch.setattr(lock, "take_lock", lambda *a: lock.Got(NEW, took_over=OLD))
+    monkeypatch.setattr(lock, "read_locks", lambda *a: {7: NEW})
     monkeypatch.setattr(lock, "unlock", lambda *a: True)
+    monkeypatch.setattr(flow, "keep", lambda job: None)
     monkeypatch.setattr(flow, "skip_closed", lambda job: job.say("閉じている"))
 
 
@@ -41,7 +43,7 @@ def _said(capsys: pytest.CaptureFixture[str]) -> list[str]:
     return capsys.readouterr().err.splitlines()
 
 
-def test_保存先が分からなければ_ロックを掛けずにすべて進める(
+def test_保存先が分からなければ_ロック無しで進まずにすべて止まる(
     tmp_path: Path, claimed: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     def broken(self: git.Git) -> str:
@@ -49,22 +51,24 @@ def test_保存先が分からなければ_ロックを掛けずにすべて進�
 
     monkeypatch.setattr(git.Git, "remote", broken)
     job = _job(tmp_path)
-    assert claims.lock_all([job], tmp_path, _outside()) == set()
-    assert job.held is None
-    assert _said(capsys) == ["ロックの保存先が分からないので、ロックを掛けずに進める: 無い"]
+    assert claims.lock_all([job], tmp_path, _outside()) == {7}
+    reason = "ロックの保存先が分からないので進めない: 無い"
+    assert (job.held, job.data) == (None, {"status": flow.STOPPED, "reason": reason, "step": claims.STEP})
+    assert _said(capsys) == [f"#7 止まった: {reason}"]
 
 
-def test_ロックを掛けられなければ_掛けずに進める(
+def test_ロックを掛けられなければ_ロック無しで進まずに止まる(
     tmp_path: Path, claimed: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     def broken(*_args: Any) -> Any:
         raise lock.LockError("届かない")
 
     monkeypatch.setattr(lock, "take_lock", broken)
-    job = _job(tmp_path)
-    assert claims.lock_all([job], tmp_path, _outside()) == set()
-    assert job.held is None
-    assert _said(capsys) == ["#7 ロックを掛けられないので、ロックを掛けずに進める: 届かない"]
+    job = _job(tmp_path, status=flow.STOPPED, step="check")
+    assert claims.lock_all([job], tmp_path, _outside()) == {7}
+    reason = "ロックを掛けられないので進めない: 届かない"
+    assert (job.held, job.data) == (None, {"status": flow.STOPPED, "reason": reason, "step": "check"})
+    assert _said(capsys) == [f"#7 止まった: {reason}"]
 
 
 @pytest.mark.parametrize(
@@ -77,7 +81,7 @@ def test_負けたら理由を残して進めない(
     monkeypatch.setattr(lock, "take_lock", lambda *a: lock.Got(None, holder=holder))
     job = _job(tmp_path)
     assert claims.lock_all([job], tmp_path, _outside()) == {7}
-    assert (job.held, job.data) == (None, {"status": flow.STOPPED, "reason": reason})
+    assert (job.held, job.data) == (None, {"status": flow.STOPPED, "reason": reason, "step": claims.STEP})
     assert _said(capsys) == [f"#7 止まった: {reason}"]
 
 
@@ -90,7 +94,8 @@ def test_状態もラベルも本文も触れなくても_ロックを取り直�
     assert job.held is not None and job.held.lock == NEW
     assert job.data == {"took_over": {"machine": "b", "at": "前", "expires": "切れた"}}
     assert _said(capsys) == [
-        "#7 Issue の状態を読めないので、開いているとみなして進める: 届かない",
+        "#7 Issue の状態を読めないので、開いているとみなして進める: 届かない",  # ロックを取る前
+        "#7 Issue の状態を読めないので、開いているとみなして進める: 届かない",  # 取った後の読み直し
         "#7 ラベルを付けられない: 届かない",
         "#7 期限の切れた b のロックを取り直した",
         "#7 取り直したことを本文に書けない: 届かない",

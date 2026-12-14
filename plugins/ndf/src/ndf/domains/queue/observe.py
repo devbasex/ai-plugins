@@ -2,21 +2,20 @@
 
 外の読み取りの失敗では計画を止めず、前の値のまま次の読み直しに任せる。
 
-同じ種類の失敗（同じ工程・同じ理由の止まり）が `queue.same_failures` 回続いたら、その種類で止まった Issue を待ち行列へ戻さず、
-原因の Issue を 1 件だけ起票して計画の `repeated` に残す（#5893）。種類の違う Issue は流し続ける。
+同じ種類の失敗（同じ工程・同じ理由の止まり）は `failures` が数える（#5893）。人が `ndf run --stop` で止めたものは失敗ではないので、
+止まりとして判断へ渡すだけで数えない（#6017）。
 
 デフォルトブランチの最新のコミットの CI が落ちている間は（`queue_guard`。周の休みの間も読み直す）、直す Issue のほかの `ndf run` の
 マージを止める求め（`order.hold_merges`）を書き、直す Issue（無ければ起票。題が同じなら作らない）を待ち行列の先頭に入れ、バージョンを出さない。
 直す Issue は計画の `base_red` に 1 件だけ持つ。CI が通ったら求めを消し、止めたマージが続く（#5894）。
 
-NDF の新しいバージョンのために止まった `ndf run`（`NEWER_VERSION`）は、どの工程でも止まりとして数えず、続きを起動する。前のバージョンの
-`ndf queue` が同じ失敗として数えた分は計画から外す（`_release_version_stops`。#5966）。
+NDF の新しいバージョンのために止まった `ndf run`（`NEWER_VERSION`）は、どの工程でも止まりとして数えず、続きを起動する（#5966）。
 
 動いているのに記録が決まった時間変わらない `ndf run`（`STALLED`）は、`ndf run --stop` と同じ口で止めてから止まりとして判断へ渡す（#5892）。
 
 マシン間の取り合いは GitHub だけで防ぐ（#5926）。周の初めに、リポジトリごとにマシン間のロック（`ndf run` が掛ける git ref。
-`domains.run.lock`）を 1 回で読み、他のマシンが流している Issue（計画の `locked`）を流さない。このマシンが持つ Issue のロックは
-ここで延ばす（止まって持ち続けている間も掛けたままにする）。取り合いに負けた `ndf run` は止まりにせず待ち行列へ戻し、ロックが外れたら流す。
+`domains.run.lock`）を 1 回で読み、他のマシンが流している Issue（計画の `locked`）を流さない。このマシンのロックのうち、流している・
+止まって持ち続けている Issue のものはここで延ばし、待ち行列の Issue のものは延ばさず、閉じた Issue のものは外す（`own_locks`。#5994）。取り合いに負けた `ndf run` は止まりにせず待ち行列へ戻し、ロックが外れたら流す。
 意味の順序は GitHub の Issue の依存（blocked by）で共有する。判断の AI が見つけた順序（回答の `blocked_by`）を依存へ足し、
 開いた blocked by が残る Issue（計画の `blocked`）は流さない。依存は足すだけにする。
 
@@ -27,37 +26,44 @@ NDF の新しいバージョンのために止まった `ndf run`（`NEWER_VERSI
 
 from __future__ import annotations
 
-import re
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Any, Optional
 
 from ndf.domains.queue import trigger
+from ndf.domains.queue.failures import count_failure, forget_user_stops, release_version_stops
 from ndf.domains.queue.pause import overdue
 from ndf.domains.queue.port import World
-from ndf.domains.queue.scope import INSIDE, SCOPE
+from ndf.domains.queue.scope import AUTHORS, INSIDE, OUTSIDE, SCOPE
 from ndf.domains.queue.shape import (
     AGAIN,
     APPROVALS,
     BASE_RED,
-    FAILURES,
+    FACTS,
+    FACTS_AT,
     FINISHED,
     NEWER_VERSION,
-    REPEATED,
     STALLED,
     STUCK,
     VERIFYING,
     fix_of,
-    held_here,
     locked_issues,
+    locks_to_renew,
     put_fix_first,
-    repeated_issues,
+    shown_issues,
 )
-from ndf.domains.run import flow, halt, report
+from ndf.domains.run import flow, halt, record, report
 
-# 前のバージョンの `ndf queue` が失敗として計画に残した、新しいバージョンのための止まりの理由（`flow.Relaunch` の文）
-_VERSION_STOP = re.compile(r"NDF の新しいバージョン \S+ がある（動いているのは ")
+
+@contextmanager
+def _keep_before(what: str) -> Iterator[None]:
+    """`what` の読み取りの失敗を標準エラーで知らせ、計画を前の値のまま続ける（次の周で読み直す）。"""
+    try:
+        yield
+    except Exception as exc:  # noqa: BLE001 外部コマンド: git・GitHub のどの失敗でも、計画は止めずに次の周で読み直す
+        print(f"{what}を読めない: {exc}", file=sys.stderr, flush=True)
 
 
 def _sort_run(
@@ -102,77 +108,29 @@ def _hold_approval(world: World, main: str, entry: dict[str, Any], number: int, 
 def _read_shared(world: World, main: str, entry: dict[str, Any]) -> None:
     """マシン間で共有するもの（他のマシンのロック・blocked by・流してよい範囲の中の Issue）を読んで計画へ写し、このマシンが持つロックを延ばす。
     読めなければ前の値のまま続ける（`ndf run` が掛けるロックが取り合いを防ぐ）。"""
-    try:
-        others = world.locks(main, held_here(entry))
+    with _keep_before("ロック"):
+        others = world.locks(main, locks_to_renew(entry))
         entry["locked"] = [{"issue": n, "machine": m} for n, m in sorted(others.items())]
-    except Exception as exc:  # noqa: BLE001 外部コマンド: git のどの失敗でも、計画は止めずに次の周で読み直す
-        print(f"ロックを読めない: {exc}", file=sys.stderr, flush=True)
-    try:
+    with _keep_before("Issue の依存"):
         entry["blocked"] = sorted(world.blocked(main))
-    except Exception as exc:  # noqa: BLE001 外部コマンド: GitHub のどの失敗でも、計画は止めずに次の周で読み直す
-        print(f"Issue の依存を読めない: {exc}", file=sys.stderr, flush=True)
-    if entry[SCOPE] is None:
+    read_facts(world, main, entry)
+    read_scope(world, main, entry)
+
+
+def read_scope(world: World, main: str, entry: dict[str, Any]) -> None:
+    """流してよい範囲の中の Issue を読んで計画へ写す。読めなければ前の値のまま続ける（前の値が無ければ何も流さない）。"""
+    with _keep_before("流してよい範囲の Issue "):
+        entry[AUTHORS], entry[INSIDE], entry[OUTSIDE] = world.in_scope(main, entry[SCOPE])
+
+
+def read_facts(world: World, main: str, entry: dict[str, Any]) -> None:
+    """計画に出る Issue の題と blocked by の相手を、読んだ時刻と一緒に計画へ残す（`--status` が使う。#5998）。読めなければ前の値のまま。"""
+    numbers = shown_issues(entry)
+    if not numbers:
         return
-    try:
-        entry[INSIDE] = sorted(world.in_scope(main, entry[SCOPE]))
-    except Exception as exc:  # noqa: BLE001 外部コマンド: GitHub のどの失敗でも、計画は止めずに次の周で読み直す
-        print(f"流してよい範囲の Issue を読めない: {exc}", file=sys.stderr, flush=True)
-
-
-def _same_failure_key(step: Optional[str], reason: Optional[str]) -> str:
-    """失敗の種類（同じ工程・同じ理由）。"""
-    return f"{step}: {reason}"
-
-
-def _count_failure(world: World, main: str, entry: dict[str, Any], number: int, step: Optional[str], reason: Optional[str]) -> list[str]:
-    """止まりを種類ごとに数え、`queue.same_failures` 回に達したら原因の Issue を 1 件だけ起票する。判断へ渡す出来事を返す。"""
-    kind = _same_failure_key(step, reason)
-    repeated = entry[REPEATED]
-    for item in repeated:
-        if item["kind"] == kind:  # 起票済みの種類: 止まった Issue を加えるだけ
-            item["issues"] = sorted({*item["issues"], number})
-            return []
-    failures = entry[FAILURES]
-    failures.setdefault(kind, []).append(number)
-    limit = int(world.limits(main)["same_failures"])
-    if len(failures[kind]) < limit:
-        return []
-    issues = sorted(set(failures[kind]))
-    try:
-        cause = world.umbrella(main, _cause_title(kind), _cause_body(step, reason, failures[kind], limit))
-    except Exception as exc:  # noqa: BLE001 外部コマンド: 起票できなければ数を残し、次の止まりで起票し直す
-        return [f"同じ失敗（{kind}）が {limit} 回続いたが、原因の Issue を起票できない: {exc}"]
-    del failures[kind]
-    repeated.append({"kind": kind, "step": step, "reason": reason, "issues": issues, "cause": cause})
-    numbers = " ".join(f"#{n}" for n in issues)
-    message = f"同じ失敗（{kind}）が {limit} 回続いた。{numbers} を流すのをやめ、原因の Issue #{cause} を起票した"
-    print(message, file=sys.stderr, flush=True)
-    return [message]
-
-
-def _release_version_stops(entry: dict[str, Any]) -> None:
-    """新しいバージョンのための止まりを失敗の数と流すのをやめた種類から外し、止めていた Issue を待ち行列の先頭へ戻す（#5966）。"""
-    entry[FAILURES] = {kind: stops for kind, stops in entry[FAILURES].items() if not _VERSION_STOP.search(kind)}
-    freed = {n for r in entry[REPEATED] if _VERSION_STOP.search(r["kind"]) for n in r["issues"]}
-    freed |= {s["issue"] for s in entry["stuck"] if _VERSION_STOP.search(str(s["reason"]))}
-    if not freed:
-        return
-    entry[REPEATED] = [r for r in entry[REPEATED] if not _VERSION_STOP.search(r["kind"])]
-    entry["stuck"] = [s for s in entry["stuck"] if not _VERSION_STOP.search(str(s["reason"]))]
-    held = {*held_here(entry), *repeated_issues(entry), *(v["issue"] for v in entry[VERIFYING])}
-    entry["queue"] = [*sorted(freed - held), *entry["queue"]]
-
-
-def _cause_title(kind: str) -> str:
-    return f"ndf queue: 同じ失敗が続いた（{kind[:80]}）"
-
-
-def _cause_body(step: Optional[str], reason: Optional[str], stops: Sequence[int], limit: int) -> str:
-    listed = "\n".join(f"- #{n}" for n in stops)
-    return (
-        f"同じ工程・同じ理由の止まりが {limit} 回続いたので、ndf queue はこの種類で止まった Issue を流すのをやめた（#5893）。\n\n"
-        f"- 工程: {step}\n- 理由: {reason}\n\n## 止まった Issue（止まった順）\n\n{listed}\n"
-    )
+    with _keep_before("Issue の題と blocked by "):
+        entry[FACTS] = world.issue_facts(main, numbers)
+        entry[FACTS_AT] = record.now()
 
 
 def _fix_body(red: Mapping[str, Any]) -> str:
@@ -228,7 +186,8 @@ def _check_auth(world: World, main: str, entry: Mapping[str, Any]) -> Optional[d
 
 def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional[Mapping[str, Any]]) -> list[str]:
     """1 つのリポジトリの流している `ndf run` の状態を読んで計画を直し、判断へ渡す出来事を返す。"""
-    _release_version_stops(entry)
+    release_version_stops(entry)
+    forget_user_stops(entry)
     _read_shared(world, main, entry)
     world.sweep_scratch(main)
     states = world.run_states(main, entry["running"])
@@ -242,8 +201,10 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     happened = [event for _n, _keep, event in sorted_runs if event is not None]
     for n, _keep, event in sorted_runs:
         if event is not None:
-            _got, step, reason = states[n]
-            happened += _count_failure(world, main, entry, n, step, reason)
+            got, step, reason = states[n]
+            if got == halt.USER_STOP:  # 人が意図して止めた。失敗として数えない
+                continue
+            happened += count_failure(world, main, entry, n, step, reason)
     if any(not keep and event is None and n not in waiting for n, keep, event in sorted_runs) and not entry["queue"]:
         happened.append("待ち行列が空いた")
     entry["running"] = [n for n, keep, _event in sorted_runs if keep]

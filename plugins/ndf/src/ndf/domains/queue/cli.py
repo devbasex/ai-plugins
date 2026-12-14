@@ -14,6 +14,8 @@
 計画を回すプロセスはマシンに 1 つで、番号を `runner.json` に残す。別のプロセスが回していれば始めず、打った所のリポジトリを
 回っている周へメッセージで足す（`--resume` なら再開も伝える）。`--leave` は同じくメッセージで外す（#5917）。
 `--priority` はリポジトリの優先を `priority.json` に書く。別の値を渡せば変わり、流している Issue を止めずに次の起動から効く（#5947）。
+`--concurrency` は同時に流す数の上限を `concurrency.json` に書く。別の値を渡せば変わり、次の起動から効く。下げても流している
+`ndf run` は止めず、上限を下回るまで新しく始めない（#5997）。
 `--scope` は流してよい範囲を `scope.json` に書く。範囲の外の Issue は、判断の AI が選んでもスクリプトが流さず、閉じない。別の値を渡せば
 変わり、流している Issue を止めずに次の判断から効く（#5958）。
 起点（`.ndf/release.json` の `queue`。`trigger`）に当たったときだけ AI に判断させ、Issue を閉じる・まとめる・追記する・
@@ -29,6 +31,8 @@
 `running`・`pausing`（止まるのを待つ Issue の数は `metrics.stopping`）・`paused` のどれか。
 認証（gh・`claude auth status`・クラウド）が切れたリポジトリは、種類ごとに `kind` が `auth` の項目（`result` は `auth_stopped`）を出し、
 理由と、計画を回している tmux の画面へ入る `attach` のコマンドを添える（#5895。`--detach` で回していなければ null）。
+待機中の Issue（待ち行列の `queued` と、開いた blocked by が残って待ち行列に入らない `blocked`）の項目は、待っている理由を種類の値で
+`waits` に並べる（`status`）。題と blocked by の相手は周が読んで計画に残した値で、読んだ時刻は `metrics.repos` の `facts_at`（#5998）。
 `metrics.repos` の `next_release` は次のバージョンを出す見込み（`status.release_outlook`。判断の結果と理由）で、利用先の会話が読む（#5938）。
 アカウントの使用率で同時に流す数を絞っている間は `metrics.usage` に絞り方（`limited`・`near`）・同時に流す数・いちばん早いリセットの
 時刻を出す（#5891。絞っていなければ null）。
@@ -38,9 +42,7 @@ from __future__ import annotations
 
 import argparse
 import importlib
-import json
 import os
-import socket
 import time
 from pathlib import Path
 from typing import Any, Optional
@@ -49,21 +51,23 @@ from ndf import cli
 from ndf.contracts import limits, result
 from ndf.core import places
 from ndf.core.plan.files import write_json
-from ndf.domains.queue import plan, priority, scope, status, wait
+from ndf.domains.queue import concurrency, plan, priority, runner, scope, status, wait
 from ndf.domains.queue.pause import PAUSE
 from ndf.domains.queue.shape import NEWER_VERSION
-from ndf.domains.relay import account_registry
 from ndf.domains.run import detach, flow, record
 
 TOOL = cli.tool_of(__name__)
-RUNNER = "runner.json"
-# 起動中の計画の最初の周を待つ上限
-START_LIMIT = "queue.start"
 
 
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog=f"ndf {TOOL}", description="マシンに 1 本の並行開発計画を保ち、判断して ndf run を流し続ける")
-    p.add_argument("--concurrency", type=int, help="マシン全体で同時に流す ndf run の数。省けば ndf run の工程の定義の concurrency")
+    p.add_argument(
+        "--concurrency",
+        type=int,
+        metavar="数",
+        help="マシン全体で同時に流す ndf run の数の上限（1 以上）。回っている計画にも別の値を渡すと、流しているものを止めずに変わる。"
+        "省けば前に決めた値、無ければ ndf run の工程の定義の concurrency",
+    )
     p.add_argument(
         "--priority",
         type=int,
@@ -105,48 +109,24 @@ def _check_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> No
         parser.error("--after は --wait と一緒に渡す")
     if args.priority is not None and args.priority < 1:
         parser.error("--priority は 1 以上の整数を渡す")
-    if args.priority is not None or "scope" in args:
+    if args.concurrency is not None and args.concurrency < 1:
+        parser.error("--concurrency は 1 以上の整数を渡す")
+    if args.concurrency is not None or args.priority is not None or "scope" in args:
         if args.status or args.wait or args.ask is not None or args.pause or args.leave:
-            parser.error("--priority と --scope はリポジトリを計画へ加えるとき（--resume・--detach を含む）に渡す")
-
-
-def _live_runner(folder: Path) -> Optional[dict[str, Any]]:
-    """計画を回している、このプロセスでない動いているプロセスの記録。無ければ None。"""
-    try:
-        got = json.loads((folder / RUNNER).read_text(encoding="utf-8"))
-    except (OSError, ValueError):  # noqa: NDF401 ファイル: 無い・書きかけの記録は、回しているプロセスが無いとみなす
-        return None
-    if not isinstance(got, dict) or got.get("pid") == os.getpid():
-        return None
-    if got.get("host") != socket.gethostname():
-        return got
-    return got if account_registry.proc_start(got["pid"]) == got.get("pid_start") else None
-
-
-def _starting(folder: Path) -> bool:
-    """計画を回すプロセスか、それを起動する tmux のセッションが動いているか。周へ届かないときに、起動中かを見分ける。"""
-    return _live_runner(folder) is not None or detach.any_alive(folder, os.environ)
-
-
-def _send_or_wait(folder: Path, message: dict[str, Any]) -> Optional[str]:
-    """回っている周へメッセージを送り、送った周の ID を返す。計画が起動中なら、最初の周ができるまで上限の秒だけ待つ（#5961）。"""
-    end = time.monotonic() + limits.seconds(START_LIMIT)
-    while (sent := plan.send_message(folder, message)) is None and _starting(folder) and time.monotonic() < end:
-        pass  # 待つ間隔は send_message が持つ
-    return sent
+            parser.error("--concurrency・--priority・--scope はリポジトリを計画へ加えるとき（--resume・--detach を含む）に渡す")
 
 
 def _report_unsent(folder: Path, then: str) -> int:
     """メッセージが周へ届かなかった止まり。起動中なら少し待つ案内、計画が無ければ回してから `then` する案内を返す。"""
-    if _starting(folder):
-        why = f"計画はまだ起動中で、{limits.seconds(START_LIMIT):g} 秒待っても周が始まらない。少し待ってもう一度打つ"
+    if runner.starting(folder):
+        why = f"計画はまだ起動中で、{limits.seconds(runner.START_LIMIT):g} 秒待っても周が始まらない。少し待ってもう一度打つ"
     else:
         why = f"回っている計画が無い。ndf queue で計画を回してから{then}"
     return result.emit(result.stopped(TOOL, "precondition", why))
 
 
 def _send_wish(folder: Path, main: Path, text: str) -> int:
-    sent = _send_or_wait(folder, {"kind": "request", "repo": str(main), "text": text, "at": record.now()})
+    sent = runner.send_or_wait(folder, {"kind": "request", "repo": str(main), "text": text, "at": record.now()})
     if sent is None:
         return _report_unsent(folder, "送る")
     return result.emit(result.result(TOOL, result.OK, f"要望を {sent} へ送った。次の判断で反映する", metrics={"sent_to": sent}))
@@ -157,7 +137,7 @@ def _request_pause(folder: Path, within: Optional[float]) -> int:
     sent = plan.send_message(folder, {"kind": "pause"}, tries=1)
     note = ""
     if sent is None:  # 求めはファイルに残るので、起動中でも待たない
-        starting = _starting(folder)
+        starting = runner.starting(folder)
         note = "（計画はまだ起動中なので、最初の周から効く）" if starting else "（回っている計画が無いので、次に回したときから効く）"
     return result.emit(result.result(TOOL, result.OK, f"中断を求めた{note}。止まりは ndf queue --status の metrics.state で読める"))
 
@@ -169,7 +149,7 @@ def _end_pause(folder: Path) -> None:
 
 
 def _leave(folder: Path, main: Path) -> int:
-    sent = _send_or_wait(folder, {"kind": plan.LEAVE, "repo": str(main)})
+    sent = runner.send_or_wait(folder, {"kind": plan.LEAVE, "repo": str(main)})
     if sent is None:
         return _report_unsent(folder, "外す")
     return result.emit(
@@ -180,7 +160,7 @@ def _leave(folder: Path, main: Path) -> int:
 def _join(folder: Path, main: Path, other: dict[str, Any], resume: bool) -> int:
     """回っている計画へ、打った所のリポジトリを足す（再開は `_end_pause` が伝えてある）。"""
     following = wait.first_wait(folder)
-    sent = _send_or_wait(folder, {"kind": plan.JOIN, "repo": str(main)})
+    sent = runner.send_or_wait(folder, {"kind": plan.JOIN, "repo": str(main)})
     if sent is None:
         return result.emit(
             result.stopped(
@@ -194,12 +174,10 @@ def _join(folder: Path, main: Path, other: dict[str, Any], resume: bool) -> int:
 
 def _serve(args: argparse.Namespace, folder: Path, main: Path) -> int:
     """計画を回し続ける。別のプロセスが回していれば、打った所のリポジトリを足して戻る。"""
-    other = _live_runner(folder)
+    other = runner.live_runner(folder)
     if other is not None:
         return _join(folder, main, other, args.resume)
-    pid = os.getpid()
-    runner = {"pid": pid, "pid_start": account_registry.proc_start(pid), "host": socket.gethostname(), "attach": _attach_command(args)}
-    write_json(folder / RUNNER, runner)
+    runner.write(folder, _attach_command(args))
     # 外の口（GitHub・AI の依存）は、状態を読むだけの口では読まない
     world = importlib.import_module("ndf.domains.queue.world").World(
         args.concurrency or flow.load("prototype")["concurrency"], args.account
@@ -208,7 +186,7 @@ def _serve(args: argparse.Namespace, folder: Path, main: Path) -> int:
         while (moved := plan.turn(folder, world, [str(main)]).get(NEWER_VERSION)) is None:
             pass
     finally:
-        (folder / RUNNER).unlink(missing_ok=True)
+        (folder / runner.RUNNER).unlink(missing_ok=True)
     return _hand_over(moved, args.detached)
 
 
@@ -235,15 +213,12 @@ def _start_in_tmux(args: argparse.Namespace, argv: list[str], folder: Path, main
     missing = detach.tmux_missing(os.environ)
     if missing is not None:
         return result.emit(result.deps_missing(TOOL, missing))
-    if _live_runner(folder) is not None:
+    if runner.live_runner(folder) is not None:
         return _serve(args, folder, main)  # 回っている計画へリポジトリを足す
     rest = [a for a in argv if a not in ("--detach", "--resume")]
     following = wait.first_wait(folder)  # 起動の後の事象を読み落とさないよう、起動の前の番号から待つ
     got = detach.start_detached(rest, [], main, folder, os.environ, sub=TOOL)
-    if got.session is None:
-        return result.emit(result.stopped(TOOL, "precondition", got.detail))
-    items = [{"kind": "session", "name": got.session.name, "result": "started", **got.session.fields()}]
-    return result.emit(result.result(TOOL, result.OK, got.detail, items=items, next=following))
+    return result.emit(detach.launched_result(TOOL, got, next=following))
 
 
 def main(argv: list[str]) -> int:
@@ -260,15 +235,17 @@ def _dispatch(argv: list[str]) -> int:
     main_dir = places.main_dir(Path.cwd())
     folder = places.prepare("ndf-queue", main_dir)
     if args.status:
-        return result.emit(status.state_result(TOOL, folder, _live_runner(folder)))
+        return result.emit(status.state_result(TOOL, folder, runner.live_runner(folder)))
     if args.wait:
-        return result.emit(wait.wait_result(TOOL, wait.wait_events(folder, args.after, lambda: _starting(folder))))
+        return result.emit(wait.wait_result(TOOL, wait.wait_events(folder, args.after, lambda: runner.starting(folder))))
     if args.ask is not None:
         return _send_wish(folder, main_dir, args.ask)
     if args.pause:
         return _request_pause(folder, args.within)
     if args.leave:
         return _leave(folder, main_dir)
+    if args.concurrency is not None and args.detached is None:  # 優先と同じく、起動し直しで戻さない
+        concurrency.set_limit(folder, args.concurrency)
     if args.priority is not None and args.detached is None:  # tmux の中の起動し直しで、後から変えた優先を戻さない
         priority.set_priority(folder, str(main_dir), args.priority)
     if "scope" in args and args.detached is None:  # 優先と同じく、起動し直しで戻さない

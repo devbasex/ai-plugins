@@ -24,6 +24,7 @@ def switch(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """AI に向きを選ばせ、上げる・下げるなら記録の `switch` に先のモードと工程を残す。選べる向きが無ければ AI を呼ばない。"""
     offered = _offered(job, step)
     if not offered:
+        job.skip()
         return
     git = Git(job.tree)
     git.run("add", "-A")  # 新しいファイルも差分に載せる

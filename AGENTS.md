@@ -134,7 +134,7 @@ ai-plugins/
 |-------------|------|
 | [docs/ndf/](docs/ndf/README.md) | NDF の文書の一式（要求定義書・設計書・詳細設計書・コマンドの見本・実装計画）と、機能の一覧 |
 | [docs/project-overview.md](docs/project-overview.md) | プロジェクト概要・インストール方法 |
-| [docs/development-guideline.md](docs/development-guideline.md) | NDF の開発指針（優先すること・検査を掛ける範囲・モード・Issue の棚卸しの基準） |
+| [docs/development-guideline.md](docs/development-guideline.md) | NDF の開発指針（優先すること・検査を掛ける範囲・Issue の棚卸しの基準）。手続きの 6 つの目的と、変更を分ける 5 つの軸は [docs/ndf/methodology.md](docs/ndf/methodology.md) |
 | [docs/plugin-development-guide.md](docs/plugin-development-guide.md) | プラグイン開発ガイド（構造、plugin.json、検証） |
 | [docs/versioning-and-distribution.md](docs/versioning-and-distribution.md) | 版とリリース（チャネル、版の付け方、ランタイムごとの取得と導入、版数を持つ箇所、過去の版へ戻る）。版数の扱いの正本 |
 | [docs/ndf-plugin-reference.md](docs/ndf-plugin-reference.md) | NDFプラグイン詳細リファレンス |

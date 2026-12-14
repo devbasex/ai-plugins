@@ -11,6 +11,9 @@
 人か AI が確かめの結果を書くと、材料で分かり、確かめ待ちを外れる（#5906）。
 
 流してよい範囲の外の Issue は、判断の AI が回答しても閉じず、まとめず、待ち行列へ入れない。まとめ用の Issue は範囲へ入れる（#5958）。
+書き込み権限の無い人が作成した、流してよいラベルの無い Issue も範囲の外に入る（`authors`。#6000）。
+
+運用中のフェーズでは、判断の AI が閉じると回答した Issue を、人の要望が `#番号` で挙げていなければ閉じず、根拠を添えて人に問う（#6013）。
 """
 
 from __future__ import annotations
@@ -22,7 +25,8 @@ from typing import Any
 
 from ndf.domains.queue.port import World
 from ndf.domains.queue.scope import INSIDE, SCOPE
-from ndf.domains.queue.shape import ANSWERS, APPROVALS, RELEASE_ASK, VERIFYING, outside_scope, put_fix_first, repeated_issues
+from ndf.domains.queue.shape import ANSWERS, APPROVALS, RELEASE_ASK, VERIFYING, VERSIONED, outside_scope, put_fix_first, repeated_issues
+from ndf.domains.run import destination
 
 # 要望の中の Issue の番号
 _ISSUE = re.compile(r"#(\d+)")
@@ -39,11 +43,16 @@ def _collect_failure(errors: list[str], failure: str) -> Iterator[None]:
         errors.append(f"{failure}: {exc}")
 
 
+def _named(wishes: Sequence[Mapping[str, Any]]) -> set[int]:
+    """人の要望が `#番号` で挙げた Issue。"""
+    return {int(n) for w in wishes for n in _ISSUE.findall(str(w["text"]))}
+
+
 def _settle_approvals(entry: dict[str, Any], answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], errors: list[str]) -> None:
     """承認待ちへの回答を計画へ写す。回答とみなすのは、この判断に届いた人の要望が `#番号` で挙げた、承認を待つ Issue だけ。
     要望の無い判断で AI が回答しても、承認を書かない（AI が回答を作らない）。"""
     waiting = {a["issue"] for a in entry[APPROVALS]}
-    named = {int(n) for w in wishes for n in _ISSUE.findall(str(w["text"]))}
+    named = _named(wishes)
     for item in answer[APPROVALS]:
         number = item["issue"]
         if number not in waiting or number not in named:
@@ -90,8 +99,26 @@ def _settle_marks(entry: dict[str, Any], judged: Mapping[str, Any]) -> None:
         entry["foreign"] = list(judged["foreign"])
 
 
+def _close_questions(judged: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], kept: set[int]) -> list[dict[str, Any]]:
+    """運用中のフェーズで、閉じる前に人に問う質問（`asks` の形）。人の要望が `#番号` で挙げた Issue と `kept` は問わない。
+    初期開発では空。フェーズの無いリポジトリは、開発方法論のとおり運用中として扱い、問う（#6013）。"""
+    if "rules" not in judged or not destination.guarded(judged["rules"]["phase"]):
+        return []
+    skipped = kept | _named(wishes)
+    return [
+        {
+            "issue": c["issue"],
+            "question": f"運用中のフェーズなので問う。閉じてよいか（理由: {c['why']}。根拠: {c['evidence']}）。"
+            f"例「#{c['issue']} を閉じる」「#{c['issue']} は閉じない」",
+            "why": "approval",
+        }
+        for c in judged["answer"]["close"]
+        if c["issue"] not in skipped
+    ]
+
+
 def _close_all(world: World, main: str, answer: Mapping[str, Any], kept: set[int], errors: list[str]) -> set[int]:
-    """閉じると決めた Issue を閉じ、閉じた番号を返す。`kept`（流している・確かめ待ち・流してよい範囲の外の Issue）には触れない。"""
+    """閉じると決めた Issue を閉じ、閉じた番号を返す。`kept`（流している・確かめ待ち・流してよい範囲の外・閉じる前に人に問う Issue）には触れない。"""
     closed: set[int] = set()
     for item in (c for c in answer["close"] if c["issue"] not in kept):
         with _collect_failure(errors, f"#{item['issue']} を閉じられない"):
@@ -107,7 +134,7 @@ def _merge_all(world: World, main: str, entry: dict[str, Any], answer: Mapping[s
             number = world.umbrella(main, merge["title"], _umbrella_body(merge))
             if entry.get(SCOPE) is not None:
                 world.put_in_scope(main, number, entry[SCOPE])
-                entry[INSIDE] = sorted({*entry[INSIDE], number})
+            entry[INSIDE] = sorted({*entry[INSIDE], number})
             spots = [queue.index(n) for n in merge["issues"] if n in queue]
             queue = [n for n in queue if n not in merge["issues"]]
             queue.insert(min(spots) if spots else len(queue), number)
@@ -132,7 +159,7 @@ def release_needs_approval(judged: Mapping[str, Any]) -> bool:
 def release_unversioned(judged: Mapping[str, Any]) -> bool:
     """判断の材料のリポジトリの決まりで、版数を持たない（リリースの形の `versioned` が偽）か。決まりが無ければ偽（#5919）。"""
     form = judged["rules"].get("release") if "rules" in judged else None
-    return form is not None and form["versioned"] is False
+    return form is not None and form[VERSIONED] is False
 
 
 def _release_question(level: str, scope: Mapping[str, Any], approval: bool, unversioned: bool) -> str:
@@ -172,7 +199,8 @@ def _settle_release(world: World, main: str, entry: dict[str, Any], judged: Mapp
     with _collect_failure(errors, "前のバージョンからの変更の量を測れない"):
         scope = world.release_scope(main)
     question = _release_question(level, scope, approval, unversioned)
-    entry[RELEASE_ASK] = {"level": level, "question": question, "evidence": answer["evidence"], **scope}
+    told = {"evidence": answer["evidence"], "release_material": answer.get("release_material")}
+    entry[RELEASE_ASK] = {"level": level, "question": question, **told, **scope}
 
 
 def _append_all(world: World, main: str, answer: Mapping[str, Any], errors: list[str]) -> None:
@@ -194,8 +222,12 @@ def settle_answer(
     chosen = [*answer["queue"], *(c["issue"] for c in answer["close"]), *(n for m in answer["merge"] for n in m["issues"])]
     outside = outside_scope(entry, chosen)
     errors += [f"#{n} は流してよい範囲の外なので、流さない・閉じない・まとめない" for n in sorted(outside)]
-    closed = _close_all(world, main, answer, running | verifying | outside, errors)
-    asked = {a["issue"] for a in answer["ask"]}
+    untouched = running | verifying | outside
+    questions = _close_questions(judged, wishes, untouched)
+    unclosed = {q["issue"] for q in questions}
+    asks = [*(a for a in answer["ask"] if a["issue"] not in unclosed), *questions]
+    closed = _close_all(world, main, answer, untouched | unclosed, errors)
+    asked = {a["issue"] for a in asks}
     _settle_marks(entry, judged)
     _settle_approvals(entry, answer, wishes, errors)
     approving = {a["issue"] for a in entry[APPROVALS]} | {a["issue"] for a in entry[ANSWERS]}
@@ -203,7 +235,7 @@ def settle_answer(
     kept = running | closed | asked | verifying | repeated_issues(entry) | approving | blocked | outside
     queue = _merge_all(world, main, entry, answer, [n for n in dict.fromkeys(answer["queue"]) if n not in kept], errors)
     _append_all(world, main, answer, errors)
-    entry["queue"], entry["asks"] = queue, answer["ask"]
+    entry["queue"], entry["asks"] = queue, asks
     entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in set(queue) | closed | blocked]
     put_fix_first(entry)  # 判断の待ち行列でも、デフォルトブランチを直す Issue を先頭に保つ
     _settle_release(world, main, entry, judged, answered=bool(wishes), errors=errors)

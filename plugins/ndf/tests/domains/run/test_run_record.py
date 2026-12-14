@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 
 import pytest
-from ndf.domains.run import children, flow, record
+from ndf.domains.run import children, flow, outcome, record
 
 from .test_run import Fake, drive
 
@@ -30,7 +30,7 @@ def test_工程の途中で落ちても_同じコマンドで済んだ工程を�
     again = Fake(repo)
     data = drive(repo, again)
     assert (data["status"], again.calls) == ("done", ["merge", "close"])  # 実装・検査・PR は繰り返さない
-    assert [t["step"] for t in data["times"]] == ["prepare", "build", "docs", "check", "pr", "merge", "close"]
+    assert [t["step"] for t in data["times"]] == ["prepare", "build", "docs", "check", "pr", "merge", "deploy", "close"]
     assert record._latest_runs(repo / ".ndf/run", [7])[7].workflow_id == f"{record.PREFIX}7-1"  # 落ちた実行を同じ ID で流し直した
 
 
@@ -53,7 +53,7 @@ def test_記録の_DB_が混んでいても_report_と_status_と状態の読み
         assert run_cli.main(["--report"]) == 0
         reported = capsys.readouterr().out.strip().splitlines()[-1]
         assert run_cli.main(["--status"]) == 0
-        state = run_cli._item(flow.Job.open(7, repo / ".ndf/run", repo, Fake(repo)))
+        state = outcome.job_item(flow.Job.open(7, repo / ".ndf/run", repo, Fake(repo)))
         assert time.monotonic() - began < 5  # 書き手を待たない（SQLite の待ちの上限は 5 秒・DBOS は 30 秒）
     finally:
         busy.rollback()

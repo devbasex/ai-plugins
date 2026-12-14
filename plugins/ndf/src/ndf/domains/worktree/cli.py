@@ -35,6 +35,8 @@ from ndf.domains.worktree import (
     cleanup,
     cleanup_decide,
     cli_env,
+    compose_sweep,
+    compose_sweep_decide,
     create,
     ndf_settings,
     deps,
@@ -49,6 +51,7 @@ from ndf.domains.worktree import (
     testenv,
     trash,
 )
+from ndf.testing.command import parse_period
 from ndf.progress import command, model, stages, store
 
 TOOL = cli.tool_of(__name__)
@@ -285,6 +288,29 @@ def _check(args: argparse.Namespace, where: repo.Location) -> dict[str, Any]:
     return result.result(TOOL, result.OK, f"設定: {got.state}", items, {"present": got.state == setup.PRESENT})
 
 
+def _testenv_sweep(args: argparse.Namespace, where: repo.Location) -> dict[str, Any]:
+    """割り当ての無い環境の見回り。`--apply` が無ければ見るだけ。"""
+    try:
+        idle = parse_period(args.idle) if args.idle is not None else None
+    except ValueError as exc:
+        return result.stopped(TOOL, "invalid", f"--idle: {exc}")
+    main, decl = Git(where.main_dir), ndf_settings.load(where.main_dir)
+    pick = merged.merged_branches(main, where.main_dir, _hub(main), sweep.strategy_or_none(where.main_dir), main.remote())
+    limit = decl.max_running if decl is not None else None
+    items = compose_sweep.sweep(where.main_dir, pick, compose_sweep.Options(limit, idle, args.apply, args.volumes))
+    if args.apply:
+        count = {word: sum(1 for i in items if i["result"] == word) for word in (outcomes.RECLAIMED, outcomes.STOPPED)}
+        return result.result(TOOL, result.OK, f"外した: {count[outcomes.RECLAIMED]} 件・止めた: {count[outcomes.STOPPED]} 件", items)
+    verdicts = [i["verdict"] for i in items if "verdict" in i]
+    removes = sum(1 for v in verdicts if v in compose_sweep_decide.REMOVES)
+    stops = sum(1 for v in verdicts if v in compose_sweep_decide.STOPS)
+    return result.result(TOOL, result.OK, f"見ただけ: 外す {removes} 件・止める {stops} 件（片付けるなら --apply を付ける）", items)
+
+
+def _testenv(args: argparse.Namespace, where: repo.Location) -> dict[str, Any]:
+    return _testenv_sweep(args, where) if args.action == "sweep" else cli_env.run_testenv(TOOL, args)
+
+
 def _env(run: Callable[[str, argparse.Namespace], dict[str, Any]]) -> Callable[[argparse.Namespace, repo.Location], dict[str, Any]]:
     return lambda args, where: run(TOOL, args)
 
@@ -302,7 +328,7 @@ HANDLERS: dict[str, Callable[[argparse.Namespace, repo.Location], dict[str, Any]
     "check": _check,
     deps.SECTION: _env(cli_env.run_deps),
     localenv.SECTION: _env(cli_env.run_localenv),
-    testenv.SECTION: _env(cli_env.run_testenv),
+    testenv.SECTION: _testenv,
 }
 
 

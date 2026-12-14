@@ -3,6 +3,8 @@
 - 届けは登録の保存先の `.leases/<名前>/`（`account_registry.lease_dir`）に 1 件 1 ファイル（`<ID>.json`）で置く
 - 用意（`account_dir.prepare`）が `starting` で書き、関所で止めた子の pid を `attach` で書いて `running` にする
 - 生きている届けのある間、登録・削除は止まる。オーナーと子が死んだ届けは残骸として消される（`account_registry.live_leases`）
+- 届けはホスト名を持ち、書いたプロセスが動いている間、更新の時刻（ファイルの mtime）を進める。ほかのホストは PID でなく更新の時刻と
+  期限（`relay.lease`）で生死を決める（#6029）
 - 書き換えは登録の排他（`account_registry.locked`）の中で行う。書き戻し・子の終了・登録の削除が読む
 
 `account_dir` の行数の上限（1,000 行）のため分けた。`account_dir` が同じ名前で引く。
@@ -13,15 +15,19 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import socket
+import threading
 from contextlib import suppress
 from pathlib import Path
 from typing import Any, Optional
 
+from ndf import process_start
+from ndf.contracts import limits
 from ndf.domains.relay import account_registry as reg
 
 
 def _who(pid: int) -> dict[str, Any]:
-    return {"pid": pid, "start": reg.proc_start(pid)}
+    return {"pid": pid, "start": process_start.recorded_start(pid)}
 
 
 def _lease_path(store: Path, name: str, lease: str) -> Path:
@@ -32,13 +38,30 @@ def _lease_path(store: Path, name: str, lease: str) -> Path:
 CALL, TALK = "call", "talk"
 
 
+def _renew(path: Path, interval: float) -> None:
+    """届けが消えるまで `interval` 秒ごとに更新の時刻を進める。中身は書き換えない（登録の排他を待たず、消えた届けを作り直さない）。"""
+    pause = threading.Event()
+    while not pause.wait(interval) and path.exists():
+        with suppress(OSError):  # noqa: NDF402 ファイル: 一時の失敗は次の間隔で進める
+            os.utime(path)
+
+
 def new_lease(store: Path, name: str, generation: str, need: str = TALK) -> str:
-    """`starting` の届けを書いて ID を返す。`need` は起動の種類。呼ぶ側が登録の排他を持つ。"""
+    """`starting` の届けを書き、更新の時刻を進め始めて ID を返す。`need` は起動の種類。呼ぶ側が登録の排他を持つ。"""
     lease = secrets.token_hex(8)
     d = reg.lease_dir(store, name)
     d.mkdir(mode=0o700, parents=True, exist_ok=True)
-    row = {"generation": generation, "state": "starting", "owner": _who(os.getpid()), "child": None, "need": need}
-    reg.write(d / f"{lease}.json", row)
+    row = {
+        "generation": generation,
+        "state": "starting",
+        "host": socket.gethostname(),
+        "owner": _who(os.getpid()),
+        "child": None,
+        "need": need,
+    }
+    path = _lease_path(store, name, lease)
+    reg.write(path, row)
+    threading.Thread(target=_renew, args=(path, limits.value("relay.lease", "interval")), name="ndf-relay-lease", daemon=True).start()
     return lease
 
 

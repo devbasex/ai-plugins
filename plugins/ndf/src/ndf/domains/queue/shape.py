@@ -9,7 +9,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any, Optional
 
 from ndf.domains.queue import priority
-from ndf.domains.queue.scope import INSIDE, SCOPE
+from ndf.domains.queue.scope import ALL, AUTHORS, INSIDE, OUTSIDE, SCOPE
 from ndf.domains.run import flow, halt, report
 
 # `ndf run` の状態の語（`ndf run --status` の items の result）: 終わった（閉じていて流さなかったものを含む）・判断へ渡す止まり
@@ -25,8 +25,12 @@ AGAIN, START = "again", "start"
 APPROVALS, ANSWERS = "approvals", "answers"
 # 計画のリポジトリの、確かめ待ち・同じ失敗で流すのをやめた種類・失敗の種類ごとの止まった Issue・バージョンを出すかの質問の項目
 VERIFYING, REPEATED, FAILURES, RELEASE_ASK = "verifying", "repeated", "failures", "release_ask"
+# 判断の材料のリリースの形で、バージョンを持つか（`judge_materials` が書き、`settle` が読む）
+VERSIONED = "versioned"
 # 計画のリポジトリの、デフォルトブランチの CI が落ちている間の値（ブランチ・直す Issue など）の項目
 BASE_RED = "base_red"
+# 計画のリポジトリの、`--status` に出す Issue の題と開いた blocked by の相手（`port.World.issue_facts` の行）と、それを読んだ時刻の項目（#5998）
+FACTS, FACTS_AT = "facts", "facts_at"
 
 
 def initial() -> dict[str, Any]:
@@ -47,12 +51,14 @@ def new_entry() -> dict[str, Any]:
     `locked` は他のマシンが流している Issue とマシンの名前、`blocked` は開いた blocked by が残る Issue（#5926）。
     `name` は GitHub のリポジトリ（owner/name）、`foreign` は起票元のラベルのある Issue（#5897）、
     `priority` はこのマシンでのリポジトリの優先（小さいほど先。無ければ None で最後。#5947）、`version` は直近に測ったバージョン。
-    `scope` は流してよい範囲（無ければ None ですべて）、`in_scope` は範囲の中の開いている Issue（#5958）。"""
+    `scope` は流してよい範囲（無ければ None ですべて）、`in_scope` は範囲の中の開いている Issue（#5958）。
+    `authors` は作成者の絞り方（`write` か `all`。まだ読めていなければ None で、何も流さない）、`outside` は範囲の外の Issue の件数（#6000）。
+    `facts` は計画に出る Issue の題と開いた blocked by の相手、`facts_at` はそれを読んだ時刻（#5998）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
         FAILURES: {}, REPEATED: [], VERIFYING: [], APPROVALS: [], ANSWERS: [], BASE_RED: None, "leaving": False,
         "auth": {}, "locked": [], "blocked": [], "name": None, "foreign": [], priority.RANK: None, "version": None,
-        SCOPE: None, INSIDE: [],
+        SCOPE: None, AUTHORS: None, INSIDE: [], OUTSIDE: 0, FACTS: [], FACTS_AT: None,
     }  # fmt: skip
 
 
@@ -67,9 +73,22 @@ def repeated_issues(entry: Mapping[str, Any]) -> set[int]:
 
 
 def held_here(entry: Mapping[str, Any]) -> list[int]:
-    """このマシンの計画が持つ Issue（ロックを延ばす）。"""
+    """このマシンの計画が持つ Issue。"""
     asked = [*entry["asks"], *entry[APPROVALS], *entry[ANSWERS]]  # 承認を待つ・回答を渡す前の Issue も、このマシンが流し直す
     return [*entry["running"], *entry[AGAIN], *(s["issue"] for s in entry["stuck"]), *(a["issue"] for a in asked), *entry["queue"]]
+
+
+def shown_issues(entry: Mapping[str, Any]) -> list[int]:
+    """`--status` に出る Issue（題を読むもの）。"""
+    others = [*(v["issue"] for v in entry[VERIFYING]), *locked_issues(entry), *(r["cause"] for r in entry[REPEATED])]
+    return list(dict.fromkeys([*held_here(entry), *entry["blocked"], *others]))
+
+
+def locks_to_renew(entry: Mapping[str, Any]) -> list[int]:
+    """ロックを延ばす Issue: 流している・続きを待つ・止まった・人に問うものと、止まって blocked by を待つもの。
+    待ち行列の Issue は流していないので延ばさない（流し始める `ndf run` が掛け直す。#5994）。"""
+    queued = set(entry["queue"])
+    return [n for n in dict.fromkeys([*held_here(entry), *entry["blocked"]]) if n not in queued]
 
 
 def fix_of(entry: Mapping[str, Any]) -> Optional[int]:
@@ -78,10 +97,10 @@ def fix_of(entry: Mapping[str, Any]) -> Optional[int]:
 
 
 def outside_scope(entry: Mapping[str, Any], numbers: Iterable[int]) -> set[int]:
-    """`numbers` のうち、流してよい範囲の外の Issue。範囲を決めていなければ空。
+    """`numbers` のうち、流してよい範囲の外の Issue。人が範囲を決めておらず、作成者でも絞っていなければ空。
 
     デフォルトブランチを直す Issue は、ほかの Issue のマージを止めているので、範囲に関わらず流す。"""
-    if entry.get(SCOPE) is None:  # 前の形の計画の途中の周には項目が無い
+    if entry.get(SCOPE) is None and (AUTHORS not in entry or entry[AUTHORS] == ALL):  # 前の形の計画の途中の周には項目が無い
         return set()
     return set(numbers) - {*entry[INSIDE], fix_of(entry)}
 

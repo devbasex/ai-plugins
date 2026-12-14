@@ -59,6 +59,18 @@ def _with_verify(main: Path, origin: Path) -> None:
     git(main, "push", "-q", "origin", "HEAD:refs/heads/main", "HEAD:refs/heads/qa/epsilon")
 
 
+@pytest.mark.parametrize("mode", ["hotfix", "light"])
+def test_軽いモードも検証ブランチへ入れて確かめてから_main_へマージする(repo: Path, tmp_path: Path, mode: str) -> None:
+    origin = tmp_path / "origin.git"
+    _with_verify(repo, origin)
+    outside = VerifyFake(repo, origin)
+    (repo / ".ndf/run").mkdir(exist_ok=True)
+    job = flow.Job.open(7, repo / ".ndf/run", repo, outside)
+    flow.drive(job, flow.load(mode), steps.ACTIONS)
+    assert job.data["status"] == "done", job.data.get("reason")
+    assert outside.calls[-5:] == ["pr qa/epsilon", "merge qa", "deploy deploy-qa.yml", "merge", "close"]
+
+
 def drive_standard(main: Path, outside: Fake) -> dict:
     folder = main / ".ndf/run"
     folder.mkdir(exist_ok=True)

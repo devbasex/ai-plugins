@@ -9,17 +9,31 @@
 選んだアカウントは、設定のディレクトリ（`CLAUDE_CONFIG_DIR`）を含む値を子の環境へ明示して渡す（tmux のサーバーを起動した時点の
 環境に頼らない）。起動の前の確かめ（使用の届け・認証の上書き）と、利用上限での替え先での実行し直しは中継の仕組み（`plan_claude`）が当てる。
 登録簿にアカウントが無ければ（中継の外）選ばず、今までどおり起動したときの環境で起動する。
+
+登録簿の API キーも、付与の残りを数えられれば同じ並びに入れる（`account_budget`。#5935）。付与の有効期限を 7 日の窓のリセットの代わりに置き、
+見込みの費用が残りに入らないキーは選ばない。残りを数えられないキーは、起動できるアカウントが無いときの復帰先にする。
 """
 
 from __future__ import annotations
 
+import sys
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Mapping, NamedTuple, Optional, Sequence, Union
+from typing import AbstractSet, Any, Mapping, NamedTuple, Optional, Sequence, Union
 
 from ndf import identity
-from ndf.domains.relay import account_choice, account_decide, account_dir, account_lease, accounts, launch_target, session_env
+from ndf.adapters import claude
+from ndf.domains.relay import (
+    account_budget,
+    account_choice,
+    account_decide,
+    account_dir,
+    account_lease,
+    accounts,
+    launch_target,
+    session_env,
+)
 from ndf.domains.relay import account_registry as reg
 from ndf.domains.run import stops
 
@@ -35,6 +49,11 @@ class Chosen(NamedTuple):
     name: str
     env: dict[str, Optional[str]]
 
+    @property
+    def key(self) -> Optional[str]:
+        """登録簿の API キーなら、その名前。"""
+        return self.name.removeprefix(account_decide.KEY_PREFIX) if account_decide.metered(self.name) else None
+
 
 class Unusable(NamedTuple):
     """起動できるアカウントが無い。`line` は停止理由の 1 行、`note` は止まりの記録の種類と値（`stops`。#5875）。"""
@@ -43,8 +62,10 @@ class Unusable(NamedTuple):
     note: dict[str, Any]
 
 
-def pick_account(environ: Mapping[str, str], cwd: Path, argv: Sequence[str], wanted: Optional[str]) -> Union[Chosen, Unusable, None]:
-    """今使うアカウント。`environ` は子へ渡す前の環境、`wanted` は明示の名前。
+def pick_account(
+    environ: Mapping[str, str], cwd: Path, argv: Sequence[str], wanted: Optional[str], skip: AbstractSet[str] = frozenset()
+) -> Union[Chosen, Unusable, None]:
+    """今使うアカウント。`environ` は子へ渡す前の環境、`wanted` は明示の名前、`skip` はこの呼び出しで使えなかった起動先。
 
     登録簿にアカウントが無い・起動できる候補が無ければ None（起動したときの環境のまま）。明示の名前で起動できなければ、
     見ている設定のディレクトリを添えた `Unusable`（`login_missing`）。上限のアカウントのほかに候補が無ければ、上限が最も早く戻る
@@ -58,14 +79,19 @@ def pick_account(environ: Mapping[str, str], cwd: Path, argv: Sequence[str], wan
         return None
     state, now = identity.load().state_dir, time.time()
     reasons = account_choice.ready_reasons(environ, store, state, now, cwd, list(argv))
-    names = [n for n, why in reasons.items() if why is None]
+    names = [n for n, why in reasons.items() if why is None and n not in skip]
     if wanted is not None and wanted not in names:
         return _not_ready(environ, store, wanted, cwd, argv, now)
     loaded = account_choice.loaded(store)
     rows, _ = accounts.usage_rows(store, now, {n: a.generation for n, a in loaded.items()})
     pinned = _pin_of(state)
+    keys, spare = _api_keys(environ, store, cwd, argv, skip) if wanted is None else ([], [])
+    rows += [b.usage() for b in keys]
+    names += [b.usage().name for b in keys]
     pool = account_decide.Pool(names, explicit=tuple(n for n in (wanted, pinned) if n), busy=account_choice.busy(store, names))
     pick = account_decide.choose("start", None, rows, pool, account_choice.need(account_lease.CALL))
+    if pick.account is None and spare:
+        return _key_chosen(environ, store, state, spare[0])
     if pick.account is None or pick.account not in names:
         limited = [r.name for r in rows if r.limited and r.name in loaded]
         refused = {n: why for n, why in reasons.items() if why is not None and n not in limited}
@@ -73,7 +99,57 @@ def pick_account(environ: Mapping[str, str], cwd: Path, argv: Sequence[str], wan
             line = REFUSED_LINE.format(refused="、".join(f"{n}（{launch_target.why_of(w, n)}）" for n, w in refused.items()))
             return Unusable(line, stops.login_note(store.absolute()))
         return min((_reset_line(store, loaded[n], now) for n in limited), default=(0.0, None), key=lambda got: got[0])[1]
+    if account_decide.metered(pick.account):
+        return _key_chosen(environ, store, state, pick.account)
     return Chosen(pick.account, _overlay(environ, store, state, loaded[pick.account], cwd, argv))
+
+
+_told: set[str] = set()  # 出した知らせ（同じ知らせを呼び出しごとに繰り返さない）
+
+
+def _api_keys(
+    environ: Mapping[str, str], store: Path, cwd: Path, argv: Sequence[str], skip: AbstractSet[str]
+) -> tuple[list[account_budget.Budget], list[str]]:
+    """登録簿の API キーのうち、起動の前の確かめに通り、見込みの費用が付与の残りに入るものと、復帰先の起動先の名前。
+
+    使い方が `off` のキーはどちらにも入らない。人の操作で直るキーは標準エラーの 1 行で知らせる。"""
+    read = account_choice.read_before(store)
+    probes = account_choice.fallbacks(read, environ, None, cwd, list(argv), frozenset(skip))
+    ready = {p.name for p in probes if p.reason is None}
+    if not ready:
+        return [], []
+    found = [b for b in account_budget.budgets(store, environ, time.time()) if b.usage().name in ready]
+    for line in account_budget.notes(found):
+        if line not in _told:
+            _told.add(line)
+            print(line, file=sys.stderr)
+    return [b for b in found if b.fits], [b.usage().name for b in found if b.state in account_budget.FALLBACK]
+
+
+def _key_chosen(environ: Mapping[str, str], store: Path, state: Path, target: str) -> Chosen:
+    """登録簿の API キー `target`（`key:<名前>`）の起動先。"""
+    name = target.removeprefix(account_decide.KEY_PREFIX)
+    child = session_env.child_env(environ, state, target, decided=True)
+    generation = reg.row_generation(reg.read_book(store)["keys"].get(name))
+    env = account_choice.key_child_env(child, name, generation or "")  # noqa: NDF501 ファイル: 世代の無い行は起動の前の確かめで外れている
+    return Chosen(target, {n: env.get(n) for n in session_env.ACCOUNT_TARGET})
+
+
+def settle_key(environ: Mapping[str, str], name: str, reply: claude.ClaudeReply) -> bool:
+    """API キーの呼び出しの後始末（費用の記録と、残高切れの記録）。別の起動先で実行し直してよければ真。
+
+    費用を読めずに終わった（期限切れなど）呼び出しは見込みの費用で数える。実行し直すのは、残高切れ・上限と、費用の掛からないうちに
+    失敗した（起動の前の確かめ・キーの失効など）とき。"""
+    store, now = reg.store_dir(reg.with_shared(environ)), time.time()
+    unread = reply.failure is claude.Failure.TIMEOUT and reply.launched and not reply.cost
+    usd = account_budget.call_usd() if unread else reply.cost
+    if usd:
+        account_budget.spend(store, name, usd, now)
+    if reply.failure is claude.Failure.CREDIT_LOW:
+        account_budget.mark_spent(store, name, now)
+    if reply.ok or reply.failure in (claude.Failure.TIMEOUT, claude.Failure.NO_SLOT):
+        return False
+    return not usd or reply.failure in (claude.Failure.CREDIT_LOW, claude.Failure.USAGE_LIMIT)
 
 
 def _pin_of(state: Path) -> Optional[str]:

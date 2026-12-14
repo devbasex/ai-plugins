@@ -18,6 +18,7 @@ from typing import Any, Mapping, NamedTuple, Optional, Sequence
 
 import httpx
 
+from ndf.adapters.agents import credit_low
 from ndf.contracts import limits
 from ndf.domains.relay import account_registry as reg
 
@@ -32,6 +33,9 @@ REASONS = {
 }
 CHECK_URL = "https://api.anthropic.com/v1/messages"
 CHECK_MODEL = "claude-haiku-4-5"  # 確かめに使う安いモデル。NDF_API_KEY_CHECK_MODEL で差し替えられる
+
+
+PROFILE_OPT = "--profile"  # 接続のプロファイルを渡すオプション（`aws` と `ant` で同じ名前）
 
 
 class MeteredError(Exception):
@@ -50,6 +54,7 @@ class KeyRequest(NamedTuple):
     account: str
     key: str
     monthly: Optional[float]
+    grant: Optional[dict[str, Any]] = None  # 付与の行（`account_budget.Grant.row`）。あれば、登録簿の使い方の初めの値を使う側にする
 
 
 class Target(NamedTuple):
@@ -103,7 +108,7 @@ def profiles(environ: Mapping[str, str]) -> list[str]:
 
 
 def region_of(environ: Mapping[str, str], profile: str) -> str:
-    p = _aws(environ, ["configure", "get", "region", "--profile", profile])
+    p = _aws(environ, ["configure", "get", "region", PROFILE_OPT, profile])
     return p.stdout.strip() if p is not None and p.returncode == 0 else ""
 
 
@@ -116,7 +121,7 @@ def models(environ: Mapping[str, str], profile: str, reg_name: str) -> list[str]
         "SYSTEM_DEFINED",
         "--output",
         "json",
-        "--profile",
+        PROFILE_OPT,
         profile,
         "--region",
         reg_name,
@@ -161,7 +166,7 @@ def classify_failure(err: str) -> tuple[str, str]:
 
 def verify_identity(environ: Mapping[str, str], t: Target) -> Optional[tuple[str, str]]:
     """認証（`sts get-caller-identity`）だけを確かめる。通れば None、落ちれば (区分, 種類)。"""
-    p = _aws(environ, ["sts", "get-caller-identity", "--output", "json", "--profile", t.profile, "--region", t.region], t.profile, t.region)
+    p = _aws(environ, ["sts", "get-caller-identity", "--output", "json", PROFILE_OPT, t.profile, "--region", t.region], t.profile, t.region)
     if p is None:
         return "unclassified", ""
     return None if p.returncode == 0 else ("auth_expired", error_name(p.stderr))
@@ -174,7 +179,7 @@ def verify(environ: Mapping[str, str], t: Target) -> Optional[tuple[str, str]]:
         return fail
     messages = json.dumps([{"role": "user", "content": [{"text": "ping"}]}])
     args = ["bedrock-runtime", "converse", "--model-id", t.model, "--messages", messages]
-    args += ["--inference-config", json.dumps({"maxTokens": 1}), "--output", "json", "--profile", t.profile, "--region", t.region]
+    args += ["--inference-config", json.dumps({"maxTokens": 1}), "--output", "json", PROFILE_OPT, t.profile, "--region", t.region]
     p = _aws(environ, args, t.profile, t.region)
     if p is None:
         return "unclassified", ""
@@ -256,8 +261,7 @@ def check_api_key(key: str, environ: Mapping[str, str], transport: Optional[http
     etype = err.get("type") if isinstance(err.get("type"), str) else None
     if resp.status_code == 401 or etype == "authentication_error":
         return "auth_failed", resp.status_code, etype
-    msg = str(err.get("message") or "").lower()  # noqa: NDF501 ネットワーク: 応答に message が無ければ残高切れでない
-    if "credit balance" in msg and "too low" in msg:
+    if credit_low(str(err.get("message"))):
         return "credit_low", resp.status_code, etype
     return "unclassified", resp.status_code, etype
 
@@ -292,7 +296,7 @@ def add_api_key(
     store: Path, environ: Mapping[str, str], req: KeyRequest, transport: Optional[httpx.BaseTransport] = None
 ) -> dict[str, Any]:
     """API キーを確かめ、通ったときだけ保存する（同じ名前なら置き換える）。結果にキーの値を含めない。"""
-    name, account, key, monthly = req
+    name, account, key, monthly, grant = req
     accounts = reg.names(store)
     if name == reg.METERED or name in accounts:
         raise MeteredError("invalid", f"名前が登録済みアカウントか予約の名前と重なる: {name}")
@@ -311,10 +315,14 @@ def add_api_key(
         _refuse_taken(book, account, name)  # 確かめている間に別のキーが結び付いたら書かない
         replaced = name in book["keys"]
         book.setdefault("version", 1)
+        if grant is not None and not reg.book_path(store).exists():
+            book["use"] = "near-limit"  # 使い方をまだ選んでいない。付与つきの登録は使うためのもの
         book.setdefault("use", "off")
         row: dict[str, Any] = {"key": key, "account": account, "added_at": reg.iso_utc(at), "generation": str(uuid.uuid4())}
         if monthly is not None:
             row["monthly_usd"] = monthly
+        if grant is not None:
+            row["grants"] = [grant]
         book["keys"][name] = row
         reg.write(reg.book_path(store), book)
     return {"name": name, "kind": "api_key", "account": account, "monthly_usd": monthly, "replaced": replaced}
@@ -338,13 +346,19 @@ def read_key(key_file: Optional[str], stdin_line: str) -> str:
         raise MeteredError("input_missing", f"--key-file を読めない（{exc.strerror}）") from exc
 
 
+def key_row(book: Mapping[str, Any], name: str) -> dict[str, Any]:
+    """登録簿の API キー `name` の行。登録が無ければ `MeteredError`。"""
+    row = book["keys"].get(name)
+    if not isinstance(row, dict):
+        raise MeteredError("refused", f"登録されていない: {name}")
+    return row
+
+
 def set_monthly(store: Path, name: str, usd: Optional[float]) -> dict[str, Any]:
     """登録済みのキーの月の額を書く（None で外す）。値と世代は変えない。"""
     with reg.locked(store, reg.BOOK_LOCK):
         book = reg.read_book(store)
-        row = book["keys"].get(name)
-        if not isinstance(row, dict):
-            raise MeteredError("refused", f"登録されていない: {name}")
+        row = key_row(book, name)
         if usd is None:
             row.pop("monthly_usd", None)
         else:

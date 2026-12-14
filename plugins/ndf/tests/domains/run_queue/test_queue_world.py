@@ -33,6 +33,10 @@ class Hub:
         self.sent.append(("close", number))
 
 
+# Issue の一覧の 1 件の作成者
+BY = {"user": {"login": "w", "id": 1}, "author_association": "MEMBER"}
+
+
 def test_閉じる_Issue_は根拠の値を本文に残してから閉じる(monkeypatch: pytest.MonkeyPatch) -> None:
     hub = Hub()
     world = world_mod.World(1)
@@ -103,7 +107,7 @@ def test_材料は_Issue_ごとの最後の_ndf_run_の結果と_partial_の残�
 ) -> None:
     hub = Hub()
     body = "やること\n\n## 進行\n\n実機で確かめた\n\n## 別\n"
-    issue = {"number": 5, "title": "t", "labels": [], "body": body, "html_url": "https://github.com/o/r/issues/5"}
+    issue = {"number": 5, "title": "t", "labels": [], "body": body, "html_url": "https://github.com/o/r/issues/5", **BY}
     hub.pages = lambda path, params: [issue, {**issue, "number": 6, "body": "x", "html_url": "https://github.com/o/r/issues/6"}]  # type: ignore[attr-defined]
     world = world_mod.World(1)
     monkeypatch.setattr(world, "_hub", lambda main: hub)
@@ -381,7 +385,7 @@ def test_材料に起票元のラベルのある_Issue_と_開いた_blocked_by_
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     hub = Hub()
-    base = {"title": "t", "body": "x", "created_at": "2026-12-14T00:00:00Z"}
+    base = {"title": "t", "body": "x", "created_at": "2026-12-14T00:00:00Z", **BY}
     issues = [
         {**base, "number": 5, "labels": [{"name": "ndf: from o/fac"}], "html_url": "https://github.com/o/r/issues/5"},
         {
