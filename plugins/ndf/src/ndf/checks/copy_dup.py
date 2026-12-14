@@ -478,6 +478,12 @@ def _trees(scope: Scope) -> dict[str, ast.Module]:
     return {src.rel: src.tree for src in scope.code()}
 
 
+def unkept(trees: Mapping[str, ast.Module], rules: Mapping[str, Any]) -> list[Finding]:
+    """`kept` を当てずに数えた、`trees` の同じ名前の関数と同じ文字列。どのリポジトリのコードにも使う（`domains.run.codemetrics`）。"""
+    conf = rules["copy_dup"]
+    return top_functions(trees, conf) + repeated_strings(trees, conf)
+
+
 def check(scope: Scope, rules: dict[str, Any]) -> list[Finding]:
     """製品のコードの、ファイルをまたぐ名前と文字列の重複を並べる。"""
     trees, conf = _trees(scope), rules["copy_dup"]

@@ -44,6 +44,14 @@ def _close_record():
 
 
 @pytest.fixture(autouse=True)
+def _no_metric_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    """指標を測る外のツール（uvx・npx）を、テストの偽物の外では起動しない。"""
+    from ndf.domains.run import codemetrics
+
+    monkeypatch.setattr(codemetrics, "which", lambda name: None)
+
+
+@pytest.fixture(autouse=True)
 def _no_lock_marks(monkeypatch: pytest.MonkeyPatch) -> None:
     """ロックの補助のラベルと本文の追記・Issue の状態・マージ済みの PR・CI の読み取り（GitHub）を、テストの偽物の外では送らない。"""
     from ndf.domains.run.outside import Outside

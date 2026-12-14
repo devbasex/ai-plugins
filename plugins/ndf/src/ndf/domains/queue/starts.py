@@ -29,15 +29,22 @@ from ndf.domains.queue.account_usage import LIMITED
 from ndf.domains.queue.shape import (
     AGAIN,
     ANSWERS,
+    APPROVED,
     BASE_RED,
+    FAILED,
     PATROL,
     RELEASE_HELD,
+    RELEASE_RUN,
+    RUNNING,
     START,
+    WAITING,
     drop_number,
     drop_row,
     fix_of,
     locked_issues,
     outside_scope,
+    release_row,
+    release_state,
     slots_used,
 )
 
@@ -49,6 +56,8 @@ FOREIGN = "queue.foreign"
 # 承認待ちの `ndf run` へ人の回答を渡して続きを起動する種類（`ndf run <番号> --approve`・`--reject <理由>`。#5918）。
 # ほかの種類は `shape` の `AGAIN`・`START` と、バージョンの幅の `ndf run --release`
 APPROVE, REJECT = "approve", "reject"
+# 人が承認した版上げの PR の続きを起動する種類（`ndf run --release <幅> --approve`。#6010）
+APPROVE_RELEASE = "approve_release"
 
 
 def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[tuple[str, int, str]]:
@@ -74,8 +83,10 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
         resumed = _resumed_starts(entry, free)
         out += [(main, number, kind) for number, kind in resumed]
         free -= len(resumed)
-        if entry["release"] and not entry.get(RELEASE_HELD) and not entry[BASE_RED] and not world.releasing(main):
-            out.append((main, 0, str(entry["release"])))
+        # 終わった版上げの結果を読むまで（RUNNING）と、版上げの PR の承認を待つ間（WAITING）は、次の版上げを起動しない
+        ready_to_release = entry["release"] and not entry.get(RELEASE_HELD) and release_state(entry) not in (RUNNING, WAITING)
+        if ready_to_release and not entry[BASE_RED] and not world.releasing(main):
+            out.append((main, 0, APPROVE_RELEASE if release_state(entry) == APPROVED else str(entry["release"])))
     later: list[tuple[str, int, str]] = []
     own = {e["name"] for e in state["repos"].values() if e["name"]}
     for main, entry in ready.items():
@@ -148,8 +159,10 @@ def settle_start(state: dict[str, Any], main: str, number: int, kind: str, faile
         drop_row(entry, ANSWERS, number)
         if failed is None:
             entry["running"].append(number)
-    else:
+    else:  # バージョンを出す。起動できなければ版上げの失敗として残す
+        entry[RELEASE_RUN] = release_row(entry["release"], RUNNING if failed is None else FAILED, failed)
         entry["release"] = None
+        return state
     if failed is not None:
         entry["stuck"].append({"issue": number, "state": "launch", "reason": failed})
     return state

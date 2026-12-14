@@ -42,7 +42,7 @@ from ndf.adapters.git_parse import is_passing
 from ndf.adapters.github_limits import GitHubError
 from ndf.contracts import limits
 from ndf.core import durable_calls, durable_locks
-from ndf.domains.run import children, halt, leftover, lock, record, stops, upgrade
+from ndf.domains.run import children, halt, leftover, lock, on_github, record, stops, upgrade
 from ndf.domains.run.outside import Conflict, Failed, Outside
 
 # 止まった結果の文で承認の打ち方を示すときに添える。会話の AI がうっかり承認を書かないため（#5851）
@@ -66,7 +66,8 @@ class Waiting(Exception):
     """承認の工程で回答を待つ。`approval` は何を承認するか（`what`）と読む材料。"""
 
     def __init__(self, approval: dict[str, Any]):
-        super().__init__(f"{approval['what']}の承認を待っている")
+        github = approval.get(on_github.KEY)
+        super().__init__(f"{approval['what']}の承認を待っている" if github is None else github["how"])
         self.approval = approval
 
     def __reduce__(self) -> tuple[Any, ...]:
@@ -206,10 +207,15 @@ def restart_review(data: Mapping[str, Any]) -> dict[str, Any]:
     return {"review_done": False, "review_start": data["reviews"]}
 
 
+def takes_answer(job: Job) -> bool:
+    """`--approve`・`--reject` の回答で進む承認を待っているか。GitHub の上の承認かマージを待つ Issue は、回答では進まない（#6011）。"""
+    return job.data.get("status") == WAITING and on_github.KEY not in job.data["approval"]
+
+
 def answer(job: Job, approved: bool, reason: Optional[str] = None) -> None:
     """承認を待つ Issue へ回答を渡し、記録の `approvals` に残す。次の実行で承認の工程が読む（`answer`）。"""
-    if job.data.get("status") != WAITING:
-        raise NotWaiting(f"#{job.number} は承認を待っていない（状態: {job.data.get('status') or '未着手'}）")
+    if not takes_answer(job):
+        raise NotWaiting(f"#{job.number} は回答で進む承認を待っていない（状態: {job.data.get('status') or '未着手'}）")
     given = {"step": job.data["step"], "approved": approved, "reason": reason, "at": now()}
     job.save(answer=given, approvals=[*job.data["approvals"], given])
     keep(job)
@@ -389,7 +395,8 @@ def _drive_from(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Act
         job.say(f"止まった（{job.data['step']}）: {up}")
     except Waiting as waiting:
         job.save(status=WAITING, reason=str(waiting), approval=waiting.approval)
-        job.say(f"止まった（{job.data['step']}）: {waiting}。{ANSWER_HINT}と、同じコマンドで続きから進む")
+        hint = f"{ANSWER_HINT}と、" if takes_answer(job) else "済んだ後に、"
+        job.say(f"止まった（{job.data['step']}）: {waiting}。{hint}同じコマンドで続きから進む")
     except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、止まるのはこの Issue だけにする
         _record_stop(job, exc)
 
