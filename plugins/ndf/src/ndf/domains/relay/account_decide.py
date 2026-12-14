@@ -1,16 +1,20 @@
-"""アカウントの選択（#4404 #4527）。どの場面も `choose` 1 つで決める。時計とファイルを読まない純粋な関数。
+"""アカウントの選択（#4404 #4527 #5933）。どの場面も `choose` 1 つで決める。時計とファイルを読まない純粋な関数。
 
-基準は「できるだけ長く続けられる」で、無駄な切り替えをしない。
+基準は「できるだけ止まらずに開発でき、7 日の上限を余さず使い切る」。7 日の窓は予算で、リセットで残りが捨てられるので
+期限の早いものから使う。5 時間の窓は速さの制限で、入りきるかの確かめにだけ使う。
 
 - 使えるのは、使用率の API の結果（取得の記録。`Usage`）で上限でない登録済みアカウント。画面の行では決めない
-- 並び（`ranked`）: 閾値の内側（5 時間 < A かつ 7 日 < C）を外側より先に、その中では明示（環境変数 → 指定）を先に、
-  残りは余裕（100 − 窓の使用率の最大）の大きい順 → 名前の順。使用率の分からない（記録の無い）ものは同じ側の最後
-- 替えるのは、今の起動先で続けられないときだけ:
+- 並び（`ranked`）: 入りきる（`fits`）ものを入りきらないものより先に、その中では明示（環境変数 → 指定）を先に、
+  残りは 7 日の窓のリセットの早い順 → 名前の順。7 日の窓が始まっていない（リセットが分からない）ものは同じ側の後ろ、
+  使用率の分からない（記録の無い）ものはさらに後ろ
+- 入りきるかは、起動の見込みの量（`Need`）と同時に動いているものの見込みの合計（`Pool.busy`）を、5 時間と 7 日の
+  それぞれの使用率に足して 100% を超えないこと。見込みの量は場面で変える（`ndf run` の呼び出しは小さく、対話の会話は大きい）
+- 動いている会話は実際に上限に当たるまで替えない:
 
 | 場面 | 判断 |
 | --- | --- |
 | `start`（最初の起動） | 並びの先頭。使用率を取れなかった名前（`Pool.unknown`）は取れた名前のすべての後。どれも取れなければ明示の名前だけ。候補が無ければ既定のログイン |
-| `running`（区切り・見回り） | 今が閾値の内側なら替えない。外側なら内側の候補の先頭へ、従量の接続なら上限でない候補の先頭へ戻る |
+| `running`（区切り・見回り） | 今が上限でなければ替えない。上限なら並びの先頭へ、従量の接続なら上限でない候補の先頭へ戻る |
 | `limit`（上限の後） | 今が API の結果で上限でなければ同じアカウントで続ける。上限なら並びの先頭、無ければ従量の接続、無ければ `wait_reset` |
 | `auth`（認証の失敗の後） | 今を除いた並びの先頭、無ければ従量の接続、無ければ `stalled` |
 
@@ -21,7 +25,8 @@
 from __future__ import annotations
 
 import math
-from typing import NamedTuple, Optional, Sequence
+from types import MappingProxyType
+from typing import Mapping, NamedTuple, Optional, Sequence
 
 from ndf.domains.relay.account_registry import METERED
 
@@ -46,11 +51,14 @@ class Usage(NamedTuple):
     five_resets_at: Optional[float] = None
 
 
-class Guards(NamedTuple):
-    """閾値 A・C（`relay.five-hour-guard`・`relay.weekly-guard`）。どちらかの窓が閾値以上なら閾値の外側。"""
+class Need(NamedTuple):
+    """起動 1 つが使う見込みの量（窓の使用率の百分率の点。`relay.launch-need`）。"""
 
     five: float
     seven: float
+
+
+NO_NEED = Need(0.0, 0.0)
 
 
 class Pick(NamedTuple):
@@ -68,23 +76,29 @@ def metered(name: Optional[str]) -> bool:
     return name is not None and (name == METERED or name.startswith(KEY_PREFIX))
 
 
-def inside(u: Optional[Usage], g: Guards) -> bool:
-    """閾値の内側か（上限でなく、5 時間が A より下か窓が無く、7 日が C より下か窓が無い）。分からないものは内側。"""
+def _sum(needs: Sequence[Need]) -> Need:
+    return Need(sum(n.five for n in needs), sum(n.seven for n in needs))
+
+
+def fits(u: Optional[Usage], need: Need, busy: Need = NO_NEED) -> bool:
+    """見込み `need` が、同時に動いているものの見込み `busy` を引いた 5 時間と 7 日の残りに入るか。分からないものは入る。"""
     if u is None:
         return True
     if u.limited:
         return False
-    return not ((u.five is not None and u.five >= g.five) or (u.seven is not None and u.seven >= g.seven))
+    total = _sum((need, busy))
+    five, seven = (0.0 if v is None else v for v in (u.five, u.seven))
+    return five + total.five <= 100.0 and seven + total.seven <= 100.0
 
 
-def _headroom(u: Optional[Usage]) -> float:
-    """余裕（100 − 窓の使用率の最大）。分からないものは -inf（同じ側の最後）。"""
-    if u is None or u.percent is None:
-        return -math.inf
-    return 100.0 - max(v for v in (u.five, u.seven, u.percent) if v is not None)
-
-
-def ranked(exclude: Optional[str], rows: Sequence[Usage], candidates: Sequence[str], g: Guards, explicit: Sequence[str] = ()) -> list[str]:
+def ranked(
+    exclude: Optional[str],
+    rows: Sequence[Usage],
+    candidates: Sequence[str],
+    need: Need,
+    explicit: Sequence[str] = (),
+    busy: Mapping[str, Sequence[Need]] = MappingProxyType({}),
+) -> list[str]:
     """`candidates` から `exclude` と上限のものを除き、選ぶ順に並べた名前（モジュールの説明の「並び」）。"""
     by = {u.name: u for u in rows}
     first = {name: i for i, name in enumerate(dict.fromkeys(n for n in explicit if n))}
@@ -93,26 +107,29 @@ def ranked(exclude: Optional[str], rows: Sequence[Usage], candidates: Sequence[s
         u = by.get(name)
         if name == exclude or (u is not None and u.limited):
             continue
-        keyed.append((not inside(u, g), first[name] if name in first else len(first), -_headroom(u), name))
+        resets = math.inf if u is None or u.seven_resets_at is None else u.seven_resets_at
+        place = first[name] if name in first else len(first)
+        keyed.append((not fits(u, need, _sum(busy[name] if name in busy else ())), place, resets, u is None, name))
     return [key[-1] for key in sorted(keyed)]
 
 
-def _label(name: str, rows: Sequence[Usage], g: Guards) -> str:
+def _label(name: str, rows: Sequence[Usage]) -> str:
     u = next((r for r in rows if r.name == name), None)
     if u is None or u.percent is None:
         return f"{name}（使用率が分からない）"
-    return f"{name}（{u.percent:g}%{'' if inside(u, g) else '・閾値の外側'}）"
+    return f"{name}（{u.percent:g}%）"
 
 
 class Pool(NamedTuple):
     """選べる起動先。`candidates` は起動できる登録済みアカウント、`fallbacks` は従量の接続（起動できる順）、
     `explicit` は明示の名前（環境変数 → 指定の順。空文字は無いものとして読む）、`unknown` は打った時点の使用率を
-    取れなかった名前（#5215）。"""
+    取れなかった名前（#5215）、`busy` は名前ごとの同時に動いているものの見込みの量（#5933）。"""
 
     candidates: Sequence[str]
     fallbacks: Sequence[str] = ()
     explicit: Sequence[str] = ()
     unknown: frozenset[str] = frozenset()
+    busy: Mapping[str, Sequence[Need]] = MappingProxyType({})
 
 
 def _unknown_order(pool: Pool) -> list[str]:
@@ -125,28 +142,26 @@ def _unknown_order(pool: Pool) -> list[str]:
     return first + sorted(names.difference(first))
 
 
-def _start(rows: Sequence[Usage], pool: Pool, g: Guards) -> Pick:
+def _start(rows: Sequence[Usage], pool: Pool, need: Need) -> Pick:
     known = [n for n in pool.candidates if n not in pool.unknown]
-    order = ranked(None, rows, known, g, pool.explicit) + _unknown_order(pool)
+    order = ranked(None, rows, known, need, pool.explicit, pool.busy) + _unknown_order(pool)
     if not order:
         return Pick("keep", None, "起動できる登録済みアカウントが無い。既定のログインで起動する")
-    return Pick("switch", order[0], f"{_label(order[0], rows, g)} で起動する", tuple(order))
+    return Pick("switch", order[0], f"{_label(order[0], rows)} で起動する", tuple(order))
 
 
-def _running(current: Optional[str], rows: Sequence[Usage], pool: Pool, g: Guards) -> Pick:
+def _running(current: Optional[str], rows: Sequence[Usage], pool: Pool, need: Need) -> Pick:
     now = next((u for u in rows if u.name == current), None)
-    order = ranked(current, rows, pool.candidates, g, pool.explicit)
-    if current is None or (not metered(current) and inside(now, g)):
+    order = ranked(current, rows, pool.candidates, need, pool.explicit, pool.busy)
+    if current is None or (not metered(current) and not (now is not None and now.limited)):
         who = DEFAULT_LOGIN if current is None else current
         return Pick("keep", current, f"{who} で続ける", tuple(n for n in (current, *order) if n is not None))
-    if not metered(current):
-        order = [n for n in order if inside(next((u for u in rows if u.name == n), None), g)]
     if not order:
-        return Pick("keep", current, f"{_label(current, rows, g)} より長く続けられる候補が無い", (current,))
-    return Pick("switch", order[0], f"{_label(current, rows, g)} から {_label(order[0], rows, g)} へ替える", tuple(order))
+        return Pick("keep", current, f"{_label(current, rows)} から替える候補が無い", (current,))
+    return Pick("switch", order[0], f"{_label(current, rows)} から {_label(order[0], rows)} へ替える", tuple(order))
 
 
-def _after(scene: str, current: Optional[str], rows: Sequence[Usage], pool: Pool, g: Guards) -> Pick:
+def _after(scene: str, current: Optional[str], rows: Sequence[Usage], pool: Pool, need: Need) -> Pick:
     """`limit`・`auth` の判断（モジュールの説明の表）。"""
     who = DEFAULT_LOGIN if current is None else current
     now = next((u for u in rows if u.name == current), None)
@@ -154,10 +169,10 @@ def _after(scene: str, current: Optional[str], rows: Sequence[Usage], pool: Pool
     if scene == "limit" and usable and not (now is not None and now.limited):
         return Pick("switch", current, f"{current} は API の結果で上限でない。同じアカウントで続ける", (current,))
     tail = [f for f in pool.fallbacks if f != current]
-    order = ranked(current, rows, pool.candidates, g, pool.explicit)
+    order = ranked(current, rows, pool.candidates, need, pool.explicit, pool.busy)
     what = f"{who} が上限に当たった" if scene == "limit" else f"{who} の認証に失敗した"
     if order:
-        return Pick("switch", order[0], f"{what}。{_label(order[0], rows, g)} で再開する", tuple(order + tail))
+        return Pick("switch", order[0], f"{what}。{_label(order[0], rows)} で再開する", tuple(order + tail))
     if tail:
         return Pick("switch", tail[0], f"{what}。登録済みの替え先が無いので従量の接続 {tail[0]} で再開する", tuple(tail))
     if scene == "limit":
@@ -165,12 +180,13 @@ def _after(scene: str, current: Optional[str], rows: Sequence[Usage], pool: Pool
     return Pick("stalled", current, f"{what}。替える先が無い")
 
 
-def choose(scene: str, current: Optional[str], rows: Sequence[Usage], pool: Pool, g: Guards) -> Pick:
-    """場面 `scene` での起動先（モジュールの説明の表）。`pool` は選べる起動先（候補・従量の接続・明示の名前）。"""
+def choose(scene: str, current: Optional[str], rows: Sequence[Usage], pool: Pool, need: Need) -> Pick:
+    """場面 `scene` での起動先（モジュールの説明の表）。`pool` は選べる起動先（候補・従量の接続・明示の名前・同時に動いている
+    ものの見込み）、`need` はこの起動の見込みの量。"""
     if scene not in SCENES:
         raise ValueError(f"場面 {scene} は無い")
     if scene == "start":
-        return _start(rows, pool, g)
+        return _start(rows, pool, need)
     if scene == "running":
-        return _running(current, rows, pool, g)
-    return _after(scene, current, rows, pool, g)
+        return _running(current, rows, pool, need)
+    return _after(scene, current, rows, pool, need)

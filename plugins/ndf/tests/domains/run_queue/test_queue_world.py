@@ -226,6 +226,23 @@ def test_設定の無いリポジトリでも決まりと材料が作れ_宛て�
     assert _material(world_mod.World(1), monkeypatch, tmp_path, rules)["rules"] == rules
 
 
+def test_承認の材料は_ndf_run_の記録から読み_人の回答は_approve_か_reject_を付けて_ndf_run_を起動する(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = world_mod.World(1)
+    monkeypatch.setattr(world, "_run_folder", lambda main: tmp_path)
+    material = {"what": "本番へのマージ", "pulls": ["https://github.com/o/r/pull/9"]}
+    monkeypatch.setattr(
+        world_mod.report, "progress_rows", lambda folder, numbers: [{"name": "#4", "result": "waiting", "approval": material}]
+    )
+    assert world.approval("/repo", 4) == material
+    started: list[tuple[str, ...]] = []
+    monkeypatch.setattr(world, "_start", lambda main, key, *args: started.append(args))
+    world.answer("/repo", 4, True, None)
+    world.answer("/repo", 5, False, "文言を直す")
+    assert started == [("4", "--approve"), ("5", "--reject", "文言を直す")]
+
+
 def test_知らせの口が設定されていなければ送らずに偽を返す(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / ".git").mkdir()
     for name in ("SLACK_BOT_TOKEN", "SLACK_CHANNEL_ID"):

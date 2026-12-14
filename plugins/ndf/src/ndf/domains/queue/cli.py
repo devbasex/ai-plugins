@@ -2,7 +2,7 @@
 
     ndf queue [--concurrency <数>] [--account <名前>] [--detach]   # 打った所のリポジトリを計画に加え、計画を回し続ける
     ndf queue --status                                            # 計画の状態を結果 JSON で出す（何も進めない）
-    ndf queue --ask "<要望>"                                       # 人の要望を送る（例「#123 を先に」「#45 はやらない」）
+    ndf queue --ask "<要望>"                                       # 人の要望を送る（例「#123 を先に」「#45 はやらない」「#67 を承認する」）
     ndf queue --pause [--within <秒>]                              # 中断する。流している ndf run は工程の境目で止まる
     ndf queue --resume [--detach]                                 # 中断した所から続ける（マシンの再起動の後も同じ）
     ndf queue --leave                                             # 打った所のリポジトリを計画から外す
@@ -100,7 +100,19 @@ def _show_state(folder: Path) -> int:
         )  # 確かめ待ち: reason は残りの条件
         rows += [("locked", lk["issue"], f"他のマシン {lk['machine']} が流している") for lk in entry["locked"]]
         rows += [("repeated", r["cause"], f"同じ失敗（{r['kind']}）: {' '.join(f'#{n}' for n in r['issues'])}") for r in entry["repeated"]]
+        rows += [("answered", a["issue"], "承認した" if a["approved"] else f"却下した: {a['reason']}") for a in entry[plan.ANSWERS]]
         items += [{"kind": "issue", "name": f"#{n}", "repo": main, "result": kind, "reason": why} for kind, n, why in rows]
+        items += [  # 承認待ち: 承認の材料（`ndf run` の記録の approval）を添えて問う（#5918）
+            {
+                "kind": "issue",
+                "name": f"#{a['issue']}",
+                "repo": main,
+                "result": "asking",
+                "reason": a["question"],
+                "approval": a["approval"],
+            }
+            for a in entry[plan.APPROVALS]
+        ]
         if (ask := entry.get("release_ask")) is not None:
             scope = {k: ask[k] for k in ("since", "lines", "pulls")}
             items.append({"kind": "release", "name": ask["level"], "repo": main, "result": "asking", "reason": ask["question"], **scope})

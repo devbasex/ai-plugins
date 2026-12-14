@@ -23,8 +23,10 @@ from typing import Any, Callable, Iterator, Mapping, NamedTuple, Optional
 from ndf import cli, identity
 from ndf.contracts import result
 from ndf.domains.relay import (
+    account_choice,
     account_files,
     account_fresh,
+    account_lease,
     account_login,
     account_table,
     account_metered,
@@ -392,12 +394,17 @@ def _acc_list(store: Path, a: argparse.Namespace) -> int:
     state_dir = identity.load().state_dir
     since, deadline = time.time(), account_fresh.fresh_deadline(time.monotonic())  # 打った時刻より後に取れた値だけを出す
 
+    usages: list[Any] = []  # 取れた使用率の行（表を起動に使う順に並べる。#5933）
+
     def fetched(generations: Mapping[str, str]) -> tuple[list[Any], Mapping[str, account_fresh.Fresh]]:
         with _stop_after_saving():
             got = account_fresh.fetch_fresh_all(store, generations, since, deadline)
-        return account_fresh.fresh_rows(got)[0], got
+        usages[:] = account_fresh.fresh_rows(got)[0]
+        return usages, got
 
     rows, warnings = account_registry.list_rows(store, os.environ, accounts.pinned(state_dir), fetched)
+    names = [u.name for u in usages]
+    rows = account_table.use_order(rows, usages, account_choice.need(account_lease.CALL), account_choice.busy(store, names))
     # 待っても直らない行には直し方を 1 行添える（起動の知らせと同じ文。#5215 の受け入れ条件 3）
     warnings += [launch_target.RELOGIN_LINE.format(name=r["name"]) for r in rows if r.get("state") == account_registry.RELOGIN_STATE]
     metrics = {"accounts": sum(r["kind"] == "oauth" for r in rows), "keys": sum(r["kind"] == "api_key" for r in rows)}

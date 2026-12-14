@@ -1,39 +1,52 @@
-"""端末で読む `ndf relay account list` の表（#4003 #5878）。
+"""端末で読む `ndf relay account list` の表（#4003 #5878 #5933）。
 
 ふつうの端末の幅（80 桁。全角は 2 桁）に収まるよう、列を絞って短く出す。識別（メールアドレス）・種類・取れなかった理由の符号は
-JSON（`list_rows` の行）にだけ置き、理由は理由のある行だけ表の下に `名前: 理由` で出す。時刻は利用者の時間帯で年月日時分まで出す。
+JSON（`list_rows` の行）にだけ置き、理由は理由のある行だけ表の下に `名前: 理由` で出す。時刻は利用者の時間帯で出す
+（5 時間の窓のリセットと取得時刻は時分、7 日の窓のリセットは月日時分）。
+
+行は起動に使う順（`account_decide.ranked`）に並べ、上限のもの・リセットの分からない行（使用率を取れなかったもの・従量の接続・
+API キー）は後ろに元の順で置く。
 """
 
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, Mapping, Optional, Sequence
 
 from ndf.contracts import internal, text_view
-from ndf.domains.relay import account_registry
-from ndf.domains.relay.accounts import FULL
+from ndf.domains.relay import account_decide, account_registry
 
-# 窓ごとの使用率とリセットの時刻のキー（`list_rows` の行）
+# 窓ごとの使用率のキー（`list_rows` の行。リセットの時刻は `<窓>_resets_at`）
 _FIVE, _SEVEN = account_registry.WINDOWS
-_WINDOWS = tuple((w, f"{w}_resets_at") for w in account_registry.WINDOWS)
 # 状態の列の短い表記（JSON の `state` は変えない）。取れなかった行は理由を表の下へ出し、列は「取れない」にする
 _SHORT_STATE = {account_registry.RELOGIN_STATE: "要再登録", "環境変数の設定": "環境変数", "保存した設定": "保存済み"}
 UNREAD_STATE = "取れない"
-TIME_FORMAT = "%Y-%m-%d %H:%M"
+CLOCK_FORMAT = "%H:%M"  # 5 時間の窓のリセットと取得時刻（5 時間以内・打った時刻の後）
+DAY_FORMAT = "%m-%d %H:%M"  # 7 日の窓のリセット
 
 
-def local_time(at: Optional[str]) -> Optional[str]:
-    """ISO 8601 の時刻を利用者の時間帯の `YYYY-MM-DD HH:MM` にする。無ければ None（`-`）。"""
-    return None if not at else datetime.fromtimestamp(internal.epoch(at)).strftime(TIME_FORMAT)
+def local_time(at: Optional[str], fmt: str = DAY_FORMAT) -> Optional[str]:
+    """ISO 8601 の時刻を利用者の時間帯の `fmt` の形にする。無ければ None（`-`）。"""
+    return None if not at else datetime.fromtimestamp(internal.epoch(at)).strftime(fmt)
 
 
-def next_reset(row: dict[str, Any]) -> Optional[str]:
-    """次のリセットの時刻（ISO 8601）。上限の行は上限に当たった窓のリセット（両方なら遅いほう）、ほかは早く来るほう。"""
-    resets = [(row.get(p), row[r]) for p, r in _WINDOWS if row.get(r)]
-    if row.get("state") == "上限":
-        full = [at for p, at in resets if p is not None and p >= FULL]
-        return max(full, key=internal.epoch) if full else None
-    return min((at for _, at in resets), key=internal.epoch, default=None)
+def use_order(
+    rows: Sequence[dict[str, Any]],
+    usages: Sequence[account_decide.Usage],
+    need: account_decide.Need,
+    busy: Mapping[str, Sequence[account_decide.Need]],
+) -> list[dict[str, Any]]:
+    """一覧の行を起動に使う順に並べる。並びに入らない行は後ろに元の順で置く。指定のアカウント（`pinned`）は明示として先に置く。"""
+    names = [str(r["name"]) for r in rows if r.get("kind") == "oauth" and not r.get("error")]
+    pinned = [str(r["name"]) for r in rows if r.get("kind") == "oauth" and r.get("pinned")]
+    order = account_decide.ranked(None, usages, names, need, pinned, busy)
+    place = {n: i for i, n in enumerate(order)}
+
+    def key(r: dict[str, Any]) -> int:
+        name = str(r["name"])
+        return place[name] if r.get("kind") == "oauth" and name in place else len(order)
+
+    return sorted(rows, key=key)
 
 
 def _percent(key: str) -> Any:
@@ -59,8 +72,9 @@ LIST_COLUMNS: tuple[text_view.Column, ...] = (
     ("7d", _percent(_SEVEN)),
     ("月の額", _monthly),
     ("状態", _state),
-    ("次のリセット", lambda r: local_time(next_reset(r))),
-    ("取得時刻", lambda r: local_time(r.get(account_registry.FETCHED_AT))),
+    ("5hリセット", lambda r: local_time(r.get(f"{_FIVE}_resets_at"), CLOCK_FORMAT)),
+    ("7dリセット", lambda r: local_time(r.get(f"{_SEVEN}_resets_at"))),
+    ("取得", lambda r: local_time(r.get(account_registry.FETCHED_AT), CLOCK_FORMAT)),
 )
 
 

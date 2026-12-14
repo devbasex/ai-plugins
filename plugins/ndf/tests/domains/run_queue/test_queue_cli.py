@@ -108,6 +108,24 @@ def test_状態に次のバージョンの見込みが出る(repo: Path, capsys:
     assert "minor でバージョンを出すか" in outlook["reason"]
 
 
+def test_承認待ちの_Issue_は状態の_asking_に承認の材料を添えて出る(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from .test_queue_plan import MATERIAL, WAITING
+
+    folder = places.prepare("ndf-queue", repo)
+    world = Fake([answer(queue=[1])], concurrency=1)
+    with capsys.disabled():
+        plan.turn(folder, world, [str(repo)])
+        world.states[1] = WAITING
+        threading.Thread(target=lambda: plan.turn(folder, world), daemon=True).start()
+        end = time.monotonic() + 30
+        while not ((found := plan.last_cycle(folder)) and found.data and found.data["repos"][str(repo)]["approvals"]):
+            assert time.monotonic() < end
+            time.sleep(0.05)
+    assert queue_cli._show_state(folder) == 0
+    asking = [i for i in _last(capsys)["items"] if i["result"] == "asking"]
+    assert [(i["name"], i["approval"]) for i in asking] == [("#1", MATERIAL)]
+
+
 def test_kill_9_で落ちた計画のプロセスの記録は_起動し直しを止めない(repo: Path) -> None:
     folder = places.prepare("ndf-queue", repo)
     dead = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
