@@ -189,6 +189,14 @@ def _add_blocked_by(world: World, main: str, entry: dict[str, Any], found: Seque
             entry["blocked"] = sorted({*entry["blocked"], item["issue"]})
 
 
+def _remove_blocked_by(world: World, main: str, found: Sequence[Mapping[str, Any]], outside: set[int], errors: list[str]) -> None:
+    """判断の AI が外すと決めた blocked by を、理由を本文に残して GitHub から外す。計画の `blocked` は次の周が読み直す（#6117）。
+    流してよい範囲の外（`outside`）の Issue には触れない。"""
+    for item in (i for i in found if i["issue"] not in outside):
+        with _collect_failure(errors, f"#{item['issue']} の blocked by から #{item['by']} を外せないか、理由を本文に残せない"):
+            world.unblock(main, item["issue"], item["by"], item["evidence"])
+
+
 def release_unversioned(judged: Mapping[str, Any]) -> bool:
     """判断の材料のリポジトリの決まりで、版数を持たない（リリースの形の `versioned` が偽）か。決まりが無ければ偽（#5919）。"""
     form = judged["rules"].get("release") if "rules" in judged else None
@@ -422,9 +430,10 @@ def settle_answer(
     candidates = _unblock_candidates(entry, answer, wishes)
     verifying = _settle_verifying(entry, judged)
     errors += [f"#{c['issue']} は partial で確かめ待ちなので閉じない" for c in answer["close"] if c["issue"] in verifying]
-    chosen = [*answer["queue"], *(c["issue"] for c in answer["close"]), *(n for m in answer["merge"] for n in m["issues"])]
+    removals = answer["remove_blocked_by"] if "remove_blocked_by" in answer else []  # 前のバージョンの判断の回答は持たない
+    chosen = [*answer["queue"], *(i["issue"] for i in (*answer["close"], *removals)), *(n for m in answer["merge"] for n in m["issues"])]
     outside = outside_scope(entry, chosen)
-    errors += [f"#{n} は流してよい範囲の外なので、流さない・閉じない・まとめない" for n in sorted(outside)]
+    errors += [f"#{n} は流してよい範囲の外なので、流さない・閉じない・まとめない・blocked by を外さない" for n in sorted(outside)]
     untouched = running | verifying | outside
     questions = _close_questions(judged, wishes, untouched)
     unclosed = {q["issue"] for q in questions}
@@ -443,6 +452,7 @@ def settle_answer(
     entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in set(queue) | closed | blocked]
     put_fix_first(entry)  # 判断の待ち行列でも、デフォルトブランチを直す Issue を先頭に保つ
     _settle_release(world, main, entry, judged, wishes, errors)
+    _remove_blocked_by(world, main, removals, outside, errors)
     _add_blocked_by(world, main, entry, answer["blocked_by"], errors)
     entry[UNBLOCK] = [n for n in candidates if n in entry["blocked"] and n not in never]
     return errors

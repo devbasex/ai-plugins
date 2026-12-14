@@ -53,7 +53,7 @@ covers:
 | `claims.py` | 流し始める Issue に `lock.py` のロックを掛け、終わったら外す。閉じている Issue はロックを掛けずに流さず、マージ済みの PR の残りが確かめだけの Issue も流さない。終わった記録があっても開いている Issue は、記録を始めからに戻す（[終わったのに開いている Issue](#終わったのに開いている-issue)） |
 | `pr_text.py` | PR の本文を GitHub の上限に収める（[PR の本文の上限](#pr-の本文の上限)） |
 | `leftover.py` | 満たせない受け入れ条件を PR の本文のマーカーにして読み書きし、残りが確かめだけで流さないかを決める（[残りの続きを流す](#残りの続きを流す)）。`ndf queue` も使う |
-| `issues.py` | Issue の起票、本文の末尾への追記、blocked by の追加、閉じているかの読み取り。`ndf queue` も使う |
+| `issues.py` | Issue の起票、本文の末尾への追記、blocked by の追加と削除、閉じているかの読み取り。`ndf queue` も使う |
 | `upgrade.py` | 工程の境目で、今有効な NDF の導入が動いているコードより新しいかを決める（[新しいバージョンで続ける](#新しいバージョンで続ける)） |
 | `contracts/workflow/run/<モード>.json` | モード（`prototype`・`hotfix`・`light`・`standard`・`strict`）ごとの工程の並び、書き方の決まり（`rules`）、直す工程、直す回数、時間の上限、同時に進める数、AI に許す Tool、着手からマージまでの終わりにする工程（`lead_until`） |
 | `contracts/workflow/run/*.md` | AI へ渡す指示（テスト・書く・直す・文書・設計の説明・レビュー・モードの切り替え）。`refactoring_issue.md` だけは、起票するリファクタリングの Issue の本文である |

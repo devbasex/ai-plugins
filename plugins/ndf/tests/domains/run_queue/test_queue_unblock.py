@@ -69,3 +69,22 @@ def test_流している_Issue_は待ち行列へ重ねて戻さない() -> None
     entry = {**new_entry(), UNBLOCK: [1, 2, 3], "blocked": [3], "running": [2], "queue": [4]}
     requeue_unblocked(entry)
     assert (entry["queue"], entry[UNBLOCK]) == ([1, 4], [3])
+
+
+def test_判断が_blocked_by_を外すと回答すると_依存を外して流す(tmp_path: Path) -> None:
+    removal = {"issue": 1, "by": 9, "evidence": "9 の確かめに 1 が必要"}
+    world = Fake([answer(queue=[1], remove_blocked_by=[removal])])
+    world.waiting_for = {1: [{"repo": "o/r", "number": 9}]}
+    plan.turn(tmp_path, world, [MAIN])
+    entry = plan.turn(tmp_path, world)["repos"][MAIN]  # 次の周が依存を読み直し、判断を待たずに流す
+    assert [c for c in world.calls if c[0] != "judge"] == [("unblock", 1, 9, "9 の確かめに 1 が必要"), ("launch", 1)]
+    assert (entry["running"], entry["blocked"]) == ([1], [])
+
+
+def test_流してよい範囲の外の_Issue_の_blocked_by_は外さない() -> None:
+    world = Fake([])
+    entry = {**new_entry(), "authors": "write", "in_scope": [2], "blocked": [1]}
+    told = answer(remove_blocked_by=[{"issue": 1, "by": 9, "evidence": "理由"}])
+    errors = settle.settle_answer(world, MAIN, entry, {"answer": told}, [])  # type: ignore[arg-type]
+    assert world.calls == []
+    assert len(errors) == 1 and errors[0].startswith("#1 は流してよい範囲の外")

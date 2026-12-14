@@ -9169,7 +9169,7 @@
     {
       "term": "Issue の依存（blocked by）",
       "context": "ndf-parallel",
-      "meaning": "GitHub の Issue の依存の機能で、ある Issue が前提にする別の Issue を指すリンク。ndf queue は判断の AI が見つけた意味の依存をここへ足し（足すだけで消さない）、開いた blocked by が残る Issue をどのマシンでも流さない",
+      "meaning": "GitHub の Issue の依存の機能で、ある Issue が前提にする別の Issue を指すリンク。ndf queue は判断の AI が見つけた意味の依存をここへ足し、外すと決めたものは理由を本文に残して外す。開いた blocked by が残る Issue は流さない。相手がすべて確かめ待ちの Issue なら待たない",
       "source": "plugins/ndf/src/ndf/domains/queue/observe.py",
       "code": "blocked_by"
     },

@@ -7,7 +7,7 @@
 - 承認を待つ `ndf run` の材料は記録の `approval` から読み、人の回答は `ndf run <番号> --approve`（却下なら `--reject <理由>`）で渡す（#5918）
 - 中断の間は、流している Issue に `ndf run --stop` と同じ止める求め（`halt`）を書き、時間の上限を過ぎたら子の組を止める
 - マシン間のロック（`domains.run.lock`）は `git fetch` の 1 回で読み、このマシンのロックを延ばすか外す（`own_locks`。#5926）
-- 意味の順序は GitHub の Issue の依存（REST の `/issues/{番号}/dependencies/blocked_by`）へ足す。開いた blocked by の数は
+- 意味の順序は GitHub の Issue の依存（REST の `/issues/{番号}/dependencies/blocked_by`）へ足し、判断が外すと決めたものを外す。開いた blocked by の数は
   Issue の一覧の `issue_dependencies_summary.blocked_by` で読む
 - 流してよい範囲の中の Issue も、開いている Issue の一覧のマイルストーン・ラベルと作成者から読む（#5958。作成者は `authors`。#6000）
 - 止まりとみなした `ndf run` を止めるのは `ndf run --stop` と同じ口（`stop.stop_issues`）で行う（#5892）
@@ -43,6 +43,7 @@ from ndf.domains.queue.scope import AUTHORS, INSIDE, MILESTONE, SCOPE
 from ndf.domains.queue.shape import (
     ANSWERS,
     APPROVALS,
+    FACTS,
     FINISHED,
     LOOSE,
     NEWER_VERSION,
@@ -91,6 +92,7 @@ PLAN_KEYS = (
     "locked",
     "blocked",
     UNBLOCK,
+    FACTS,
 )
 
 
@@ -256,8 +258,9 @@ class World:
         return lock.running_elsewhere(found, who)
 
     def blocked(self, main: str) -> list[int]:
-        """開いた blocked by が残る、開いている Issue。"""
-        return [i["number"] for i in judge_materials.open_rows(self._hub(main)) if judge_materials.open_blockers(i) > 0]
+        """開いた blocked by を待つ、開いている Issue（`judge_materials.blocked_issues`）。"""
+        hub = self._hub(main)
+        return judge_materials.blocked_issues(hub, judge_materials.open_rows(hub), lambda numbers: self._rows(main, numbers))
 
     def issue_facts(self, main: str, numbers: Sequence[int]) -> list[dict[str, Any]]:
         """Issue ごとの題と、開いた blocked by の相手（リポジトリと番号）。読めない番号は入らない。"""
@@ -278,10 +281,19 @@ class World:
             issues_gh.add_labels(hub, number, [scope["name"]])
 
     def block(self, main: str, issue: int, by: int) -> None:
-        """`issue` の blocked by に `by` を足す（足すだけ。消さない）。"""
+        """`issue` の blocked by に `by` を足す。"""
         hub = self._hub(main)
-        blocker = hub.rest("GET", f"/repos/{hub.repo}/issues/{int(by)}")["id"]
-        issues.add_blocker(hub, issue, blocker)
+        issues.add_blocker(hub, issue, self._issue_id(hub, by))
+
+    def unblock(self, main: str, issue: int, by: int, evidence: str) -> None:
+        """`issue` の blocked by から `by` を外し、外した理由を `issue` の本文に残す（#6117）。"""
+        hub = self._hub(main)
+        issues.remove_blocker(hub, issue, self._issue_id(hub, by))
+        issues.append_to_body(hub, issue, f"## ndf queue が blocked by から #{by} を外した理由\n\n{evidence}")
+
+    def _issue_id(self, hub: github.GitHub, number: int) -> int:
+        """Issue の依存の REST が受け取る id。"""
+        return int(hub.rest("GET", f"/repos/{hub.repo}/issues/{int(number)}")["id"])
 
     def hold(self, main: str, numbers: Sequence[int], overdue: bool) -> None:
         folder = self._run_folder(main)

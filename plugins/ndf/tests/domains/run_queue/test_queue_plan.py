@@ -45,6 +45,7 @@ def answer(**over: Any) -> dict[str, Any]:
         "ask": [],
         "approvals": [],
         "blocked_by": [],
+        "remove_blocked_by": [],
         "release": None,
         "release_answered": False,
         "release_until": None,
@@ -108,6 +109,10 @@ class Fake:
 
     def block(self, main: str, issue: int, by: int) -> None:
         self.calls.append(("block", issue, by))
+
+    def unblock(self, main: str, issue: int, by: int, evidence: str) -> None:
+        self.calls.append(("unblock", issue, by, evidence))
+        self.waiting_for.pop(issue)
 
     def hold(self, main: str, numbers: Any, overdue: bool) -> None:
         self.calls.append(("hold", tuple(numbers), overdue))
