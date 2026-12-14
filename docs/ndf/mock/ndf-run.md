@@ -57,7 +57,7 @@ kind   name  result  pr   usd     docs
 issue  #101  done    210  0.9412  docs/app/detail/login.md
 issue  #102  done    211  0.893   文書だけの変更
 
-計数: done=2, stopped=0, usd=1.8342
+計数: done=2, stopped=0, skipped_closed=0, usd=1.8342, partial=0
 警告: branch fix/typo を残した: どこにも push していないコミットが 2 件ある
 ```
 
@@ -69,6 +69,7 @@ issue  #102  done    211  0.893   文書だけの変更
 - `AI が差分をレビューする` は `light`・`standard`・`strict` で出る。`light` は 1 回、`standard`・`strict` は 2 回までレビューする。レビューの回数・直した回数と、どの回の指摘も（回の番号付き）は PR の本文の `Review:` に載る
 - `docs` は、工程 `docs` で直した文書か、直さなかった理由である。`#102` は文書だけを変えたので、書き直す文書が無い
 - AI が受け入れ条件の一部を満たせなかった Issue は、マージしても閉じず、`result` が `partial` になる。満たしていない条件は JSON の `items` の `unmet` と PR の本文に載り、要約の行に `（うち 1 件は満たしていない受け入れ条件が残り、Issue を開いたまま残した。残りは items の unmet）` が付く。計数の `done` は `partial` を含み、別に `partial=1` が出る
+- 始める前に Issue が閉じていれば流さず、`result` が `skipped_closed` になる。要約の行に `（ほかに 1 件は Issue が閉じているので流していない）` が付き、計数の `skipped_closed` に数える（`done` には含めない）。理由は [マシン間の Issue のロック](../detail/run.md#マシン間の-issue-のロック) にある
 - `usd` は AI の費用（USD）である
 
 ## 2. 途中で止まり、同じコマンドで続きから進む
@@ -99,7 +100,7 @@ kind   name  result   pr   usd     docs                      step   reason      
 issue  #101  done     210  0.9412  docs/app/detail/login.md  -      -                                        -
 issue  #103  stopped  -    2.6107  -                         check  3 回直しても通らない: 検査が 1 件落ちた  /home/dev/app/.worktrees/run/103
 
-計数: done=1, stopped=1, usd=3.5519
+計数: done=1, stopped=1, skipped_closed=0, usd=3.5519
 
 停止理由: incomplete
   2 件のうち 1 件が止まった。理由を直して同じコマンドをもう一度実行すると続きから進む
@@ -127,7 +128,7 @@ kind   name  result  pr   usd     docs
 issue  #101  done    210  0.9412  docs/app/detail/login.md
 issue  #103  done    212  3.1875  docs/app/detail/export.md
 
-計数: done=2, stopped=0, usd=4.1287
+計数: done=2, stopped=0, skipped_closed=0, usd=4.1287, partial=0
 ```
 
 - 終わった `#101` は何もせず、前の結果をそのまま返す

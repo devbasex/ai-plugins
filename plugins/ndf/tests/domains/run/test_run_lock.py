@@ -11,7 +11,10 @@ from typing import Any
 
 import pytest
 from ndf.adapters import git as git_adapter
-from ndf.domains.run import flow, lock, steps
+from ndf.domains.queue import run_progress
+from ndf.domains.queue.shape import FINISHED
+from ndf.domains.run import flow, lock, report, steps
+from ndf.domains.run.outside import Outside
 
 from .conftest import git
 
@@ -101,6 +104,67 @@ def test_ndf_run_は他のマシンが流している_Issue_を進めず_理由�
     jobs = _run_all(repo, monkeypatch, [7], lambda job: ran.append(job.number))
     assert ran == []
     assert jobs[0].data["status"] == flow.STOPPED and "他のマシン b が流している" in jobs[0].data["reason"]
+
+
+def test_別のマシンが流し終えて閉じた_Issue_は_ロックが外れても流れず_ロックとラベルを残さない(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    b = _clone(repo, "b")
+    theirs = lock.take_lock(b, "origin", 7, "b").lock
+    assert theirs is not None
+    assert lock.unlock(b, "origin", theirs)  # 別のマシンが Issue を閉じてロックを外した
+    monkeypatch.setenv(lock.MACHINE_ENV, "a")
+    monkeypatch.setattr(Outside, "issue_closed", lambda self, number: number == 7)
+    marks: list[tuple[int, bool]] = []
+    monkeypatch.setattr(Outside, "mark_running", lambda self, number, who, on: marks.append((number, on)))
+    ran: list[int] = []
+
+    def finish(job: flow.Job) -> None:
+        ran.append(job.number)
+        job.data["status"] = flow.DONE
+
+    jobs = _run_all(repo, monkeypatch, [7, 8], finish)
+    assert ran == [8]
+    assert lock.read_locks(git_adapter.Git(repo), "origin") == {}
+    assert marks == [(8, True), (8, False)]  # 閉じた 7 にはラベルを付けない
+    assert jobs[0].data["status"] == flow.CLOSED
+    rows = report.progress_rows(repo / ".ndf/run", [7])
+    assert run_progress.read_states(rows, [7], lambda n: False)[7][0] in FINISHED  # queue は記録から終わったものとして読む
+
+
+def test_前に止まった_Issue_が閉じていれば_掛けたままのロックとラベルを外す(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(lock.MACHINE_ENV, "a")
+    marks: list[bool] = []
+    monkeypatch.setattr(Outside, "mark_running", lambda self, number, who, on: marks.append(on))
+
+    def stop(job: flow.Job) -> None:
+        job.save(status=flow.STOPPED, reason="検査が落ちた", step="check", pr=70)
+        flow.keep(job)
+
+    _run_all(repo, monkeypatch, [7], stop)
+    monkeypatch.setattr(Outside, "issue_closed", lambda self, number: True)
+    monkeypatch.setattr(Outside, "pull_merged", lambda self, pr: False)
+    ran: list[int] = []
+    _run_all(repo, monkeypatch, [7], lambda job: ran.append(job.number))
+    assert (ran, marks) == ([], [True, False])
+    assert lock.read_locks(git_adapter.Git(repo), "origin") == {}
+    monkeypatch.setattr(Outside, "pull_merged", lambda self, pr: True)  # 自分の PR のマージで閉じたなら、残りの片付けへ進む
+    _run_all(repo, monkeypatch, [7], lambda job: ran.append(job.number))
+    assert (ran, marks) == ([7], [True, False])
+
+
+def test_落ちたままの前の回があっても_閉じた_Issue_の記録は_skipped_closed_になる(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    job = flow.Job(7, repo / ".ndf/run", repo, None, flow.first_record(7))  # type: ignore[arg-type]
+    saved: list[str] = []
+
+    def keep(kept: flow.Job) -> None:  # 1 回目は前の回の記録で終わる
+        saved.append(kept.data["status"])
+        if len(saved) == 1:
+            kept.data = {**kept.data, "status": flow.RUNNING}
+
+    monkeypatch.setattr(flow, "keep", keep)
+    flow.skip_closed(job)
+    assert (saved, job.data["status"]) == ([flow.CLOSED, flow.CLOSED], flow.CLOSED)
 
 
 def test_ロックを取り直した_Issue_は_push_済みのブランチから作業場所を作る(repo: Path) -> None:
