@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from strategy_fixture import section
 
-from ndf.domains.run import flow, steps
+from ndf.domains.run import flow
 from ndf.domains.run.outside import Behind
 
 from .conftest import git
@@ -81,17 +81,50 @@ def test_マージ先をマージして先頭が進めば_マージせずに承�
     assert (data["status"], outside.heads[-1]) == ("done", data["merge_approved_head"])
 
 
-@pytest.mark.parametrize("phase", ["initial", None])
-def test_初期開発とフェーズの無いリポジトリでは止まらない(repo: Path, phase: str | None) -> None:
-    if phase is not None:
-        _with_phase(repo, phase)
-    outside = Fake(repo)
-    folder = repo / ".ndf/run"
-    folder.mkdir()
-    job = flow.Job.open(7, folder, repo, outside)
-    flow.drive(job, flow.load("light"), steps.ACTIONS)
-    assert job.data["status"] == "done" and "approval" not in job.data
+def test_初期開発では止まらず_フェーズの無いリポジトリは運用中として止まる(repo: Path) -> None:
+    unknown = Fake(repo)
+    unknown.issue_text = LIGHT
+    data = run_with_mode(repo, unknown, 8)
+    assert (data["step"], data["mode"]["users"]) == ("approve_merge", "production")
+    outside = _light(repo, "initial")
+    data = run_with_mode(repo, outside)
+    assert data["status"] == "done" and "approval" not in data
     assert outside.calls[-2:] == ["merge", "close"]
+
+
+def _with_control(main: Path, **values: object) -> None:
+    """変更管理の設定（`change_control`）を足して、宛て先のブランチへ push する。"""
+    path = main / ".ndf/project.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "change_control": values}))
+    git(main, "commit", "-qam", "変更管理の設定")
+    git(main, "push", "-q", "origin", "HEAD:refs/heads/main")
+
+
+def test_承認を受け取るのはサービスの責任者が渡したものだけ(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from ndf.domains.run import cli as run_cli
+
+    outside = _light(repo, "production")
+    _with_control(repo, service_owners=["Owner"])
+    data = run_with_mode(repo, outside)
+    assert (data["step"], data["approval"]["approvers"]) == ("approve_merge", ["Owner"])
+    monkeypatch.setattr(run_cli, "Outside", lambda main, name, tools, account=None: outside)
+    monkeypatch.setattr(run_cli.git.Git, "remote_repo", lambda self: "o/r")
+    outside.who = "someone"
+    with pytest.raises(flow.NotApprover, match="サービスの責任者（Owner）だけ"):
+        run_cli._run_all([7], 1, repo, (True, None))
+    assert "merge" not in outside.calls
+    outside.who = "owner"  # GitHub の login は大文字と小文字を区別しない
+    (job,) = run_cli._run_all([7], 1, repo, (True, None))
+    assert job.data["status"] == "done" and job.data["approvals"][0]["by"] == "owner"
+
+
+def test_変更を止める期間は本番へ出さずに止まる(repo: Path) -> None:
+    outside = _light(repo, "production")
+    _with_control(repo, freezes=[{"from": "2000-01-01", "to": "2999-12-31", "reason": "決算"}])
+    run_with_mode(repo, outside)
+    data = approved_at(repo, outside, "approve_merge")
+    assert (data["status"], data["step"]) == ("stopped", "merge") and "決算" in data["reason"]
+    assert "merge" not in outside.calls
 
 
 def test_本番でない開発のブランチへのマージでは止まらない(repo: Path) -> None:
@@ -111,7 +144,7 @@ def test_検証ブランチのデプロイの後に止まり_デプロイの_URL
     _with_verify(repo, origin)
     _with_phase(repo, "early")
     outside = VerifyFake(repo, origin)
-    data = drive_standard(repo, outside)
+    data = drive_standard(repo, outside, land=False)
     assert (data["status"], data["step"]) == ("waiting", "approve_merge")
     assert outside.calls[-1] == "deploy deploy-qa.yml" and "merge" not in outside.calls
     assert data["approval"]["deploys_checked"] == [

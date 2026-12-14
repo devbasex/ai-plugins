@@ -1,0 +1,207 @@
+{
+  "summary": "ndf run の手続きの表（docs/ndf/methodology.md の 5 つの軸と 6 つの目的）。モードは軸ごとに 1 つの値を持つ組で、axes の values が取り得る値（影響・説明責任・仕様の変化は重い順）、unknown が分からないときの値。values の when は AI が値を選ぶ条件で、上から順に見て最初に当たった値を採る。purposes の procedures の cases は上から順に見て、when の軸の値がすべて当たった最初の行を採り、do が手続きの中身になる（どれにも当たらないか do が null なら、その手続きは掛けない）。steps は、その手続きのために流す工程（steps.json の id）と、工程の項目へ重ねる値。left が true なら ndf run が行わず人に残す手続きで、本番へのマージの承認の材料に載せる。names は、モードを 1 つの名前で持っていたバージョンの記録を読み替える値の組",
+  "axes": {
+    "users": {
+      "label": "利用者",
+      "unknown": "production",
+      "values": {
+        "production": {"label": "業務で使う多くの利用者"},
+        "early": {"label": "限られた利用者"},
+        "initial": {"label": "作る人だけ"}
+      }
+    },
+    "impact": {
+      "label": "影響",
+      "unknown": "critical",
+      "values": {
+        "critical": {"label": "重大", "when": "秘密・権限・承認の経路、外部への公開、データの移行と保存の形、公開したコントラクト（今の使い方が動かなくなる変え方だけ。引数や設定を足すだけなら当たらない）のどれかを変える"},
+        "normal": {"label": "通常", "when": "振る舞い・構造・約束（引数・出力・設定・API）のどれかを変える（原因の分かった不具合を仕様どおりへ戻す直しは、局所の条件を見る）"},
+        "local": {"label": "局所", "when": "原因の分かった不具合の直しで、約束を変えず、revert 1 回で戻せる"},
+        "trivial": {"label": "軽微", "when": "振る舞いも構造も変えない（文言、docs/ の文書、テストの追加、互換の範囲の依存の更新）"}
+      }
+    },
+    "accountability": {
+      "label": "説明責任",
+      "unknown": "none",
+      "values": {
+        "applies": {"label": "ある"},
+        "none": {"label": "ない"}
+      }
+    },
+    "spec_change": {
+      "label": "仕様の変化",
+      "unknown": "decision",
+      "values": {
+        "decision": {"label": "判断", "when": "設計の判断（作りの選択・捨てた案・前提）・要求・公開したコントラクトのどれかを変える"},
+        "behavior": {"label": "振る舞い", "when": "利用者や他のシステムから見た振る舞いを足す・変える（判断は変えない）"},
+        "none": {"label": "なし", "when": "仕様は変わらない（振る舞いを保つ構造の整理、仕様どおりへの不具合の直し、文言）"}
+      }
+    },
+    "timing": {
+      "label": "時期",
+      "unknown": "before",
+      "values": {
+        "before": {"label": "事前"},
+        "after": {"label": "事後（緊急）"},
+        "routine": {"label": "前もって済み（定型）"}
+      }
+    }
+  },
+  "routine_impacts": ["local", "trivial"],
+  "names": {
+    "prototype": {"users": "initial"},
+    "hotfix": {"impact": "local", "spec_change": "none"},
+    "light": {"impact": "trivial", "spec_change": "none"},
+    "standard": {"impact": "normal"},
+    "strict": {"impact": "critical"}
+  },
+  "purposes": {
+    "G1": {
+      "label": "誤りを作らない",
+      "procedures": [
+        {"id": "acceptance", "label": "受け入れ条件", "cases": [
+          {"when": {"users": ["initial"]}, "do": "1〜3 行"},
+          {"when": {"impact": ["trivial"]}, "do": "1 行"},
+          {"when": {"impact": ["local"]}, "do": "再現の手順"},
+          {"when": {}, "do": "受け入れ条件"}
+        ]},
+        {"id": "design", "label": "先に書く設計", "cases": [
+          {"when": {"users": ["initial"]}, "do": null},
+          {"when": {"impact": ["normal"]}, "do": "設計書の該当する所", "steps": {"design": {"rules": "設計書の該当する所へ、決めたことと危険を書く。利用者への影響も書く"}}},
+          {"when": {"impact": ["critical"]}, "do": "要求定義書・設計書・詳細設計書", "steps": {"design": {"rules": "要求定義書・設計書・詳細設計書の該当する所を直し、決めたこと・危険・利用者への影響・移行・戻し方を書く"}}}
+        ]},
+        {"id": "design_review", "label": "設計のレビュー（AI）", "cases": [
+          {"when": {"users": ["initial"]}, "do": null},
+          {"when": {"impact": ["critical"]}, "do": "1 回", "steps": {"review_design": {}}}
+        ]},
+        {"id": "test", "label": "テスト", "cases": [
+          {"when": {"users": ["initial"]}, "do": "主な流れだけ", "steps": {"build": {"rules": "主な流れを確かめるテストが無ければ足す。テストは後からでもよい"}}},
+          {"when": {"impact": ["trivial"]}, "do": "関連する既存のテスト", "steps": {"build": {"rules": "振る舞いもプログラムの構造も変えない。関連する既存のテストを流して確かめる"}}},
+          {"when": {"impact": ["local"]}, "do": "再現するテストを先に", "steps": {"build": {"rules": "直す前に、不具合を再現するテストを先に書く。引数・出力・設定・API と方針は変えず、revert 1 回で戻せる変更にとどめる"}}},
+          {"when": {"impact": ["normal"]}, "do": "先に書く", "steps": {"build": {"rules": "承認された設計に沿って、受け入れ条件を確かめるテストを先に書く"}}},
+          {"when": {"impact": ["critical"]}, "do": "先に書く", "steps": {"build": {"rules": "承認された設計に沿って、受け入れ条件と戻し方を確かめるテストを先に書く"}}}
+        ]},
+        {"id": "review", "label": "実装のレビュー（AI）", "cases": [
+          {"when": {"users": ["initial"]}, "do": null},
+          {"when": {"impact": ["trivial"]}, "do": "1 回", "steps": {"review": {"rounds": 1}}},
+          {"when": {"impact": ["local"]}, "do": "リリースの後に 1 回", "left": true},
+          {"when": {}, "do": "2 回まで", "steps": {"review": {"rounds": 2}}}
+        ]}
+      ]
+    },
+    "G2": {
+      "label": "誤りの害を広げない",
+      "procedures": [
+        {"id": "verify", "label": "検証環境での確かめ", "cases": [
+          {"when": {"users": ["initial"]}, "do": null},
+          {"when": {"timing": ["after"]}, "do": null},
+          {"when": {"impact": ["normal"]}, "do": "検証ブランチがあれば通す", "steps": {"verify": {}}},
+          {"when": {"impact": ["critical"]}, "do": "通す", "steps": {"verify": {}}}
+        ]},
+        {"id": "rollout", "label": "展開", "cases": [
+          {"when": {"users": ["initial"]}, "do": null},
+          {"when": {"impact": ["critical"]}, "do": "段階的に（機能の切り替え・一部の利用者から）", "left": true},
+          {"when": {}, "do": "そのまま"}
+        ]},
+        {"id": "rollback", "label": "戻し方", "cases": [
+          {"when": {"users": ["initial"]}, "do": null},
+          {"when": {"impact": ["critical"]}, "do": "先に書いて確かめる"},
+          {"when": {}, "do": "revert"}
+        ]},
+        {"id": "after_release", "label": "リリースの後", "cases": [
+          {"when": {"users": ["initial"]}, "do": null},
+          {"when": {"impact": ["local"]}, "do": "直ったことを確かめる", "left": true},
+          {"when": {"impact": ["normal"]}, "do": "受け入れ条件を確かめる", "left": true},
+          {"when": {"impact": ["critical"]}, "do": "受け入れ条件・監視・戻し方を確かめる", "left": true}
+        ]}
+      ]
+    },
+    "G3": {
+      "label": "害を負う人が受け入れる",
+      "procedures": [
+        {"id": "impact_analysis", "label": "影響の分析", "cases": [
+          {"when": {"users": ["initial"]}, "do": null},
+          {"when": {"timing": ["routine"]}, "do": null},
+          {"when": {"impact": ["local"]}, "do": "直す範囲"},
+          {"when": {"impact": ["normal"]}, "do": "利用者への影響"},
+          {"when": {"impact": ["critical"]}, "do": "利用者への影響・移行・戻し方"}
+        ]},
+        {"id": "design_approval", "label": "設計の承認", "cases": [
+          {"when": {"users": ["initial"]}, "do": null},
+          {"when": {"timing": ["after"], "impact": ["normal", "critical"]}, "do": "期限の内に事後に取る", "left": true},
+          {"when": {"impact": ["normal"]}, "do": "取る", "steps": {"approve_design": {"no_design_review": "秘密・権限・承認の経路、外部への公開や送信、データの移行と保存の形、利用者に公開したコントラクトのどれも変えないと判定したので、設計のレビューをせずに承認へ進んだ"}}},
+          {"when": {"impact": ["critical"]}, "do": "取る", "steps": {"approve_design": {"no_design_review": "設計の工程の後に影響が重大へ変わり、済んだ手続きをやり直さないので、設計のレビューをせずに承認へ進んだ"}}}
+        ]},
+        {"id": "release_approval", "label": "リリースの承認", "cases": [
+          {"when": {"users": ["initial"]}, "do": null},
+          {"when": {"timing": ["routine"]}, "do": null},
+          {"when": {"timing": ["after"]}, "do": "期限の内に事後に取る", "left": true},
+          {"when": {}, "do": "取る", "steps": {"approve_merge": {}}}
+        ]},
+        {"id": "migration", "label": "移行", "cases": [
+          {"when": {"users": ["production"], "impact": ["critical"]}, "do": "公開したコントラクトは新旧を並べる期間を置き、移行の手順を示してから古い方を消す。データの形は、足す → 両方へ書く → 読みを移す → 古い方を消す、の順に分けて出す", "left": true},
+          {"when": {"users": ["early"], "impact": ["critical"]}, "do": "公開したコントラクトは、移行の方法を示す", "left": true}
+        ]},
+        {"id": "release_note", "label": "利用者へのアナウンス", "cases": [
+          {"when": {"users": ["production"], "spec_change": ["behavior", "decision"]}, "do": "リリースノートに利用者向けの説明を書く", "left": true}
+        ]},
+        {"id": "freeze", "label": "変更を止める期間", "cases": [
+          {"when": {"users": ["production"], "timing": ["before", "routine"]}, "do": "リポジトリが設定した期間は出さない", "steps": {"merge": {"freeze": true}}}
+        ]}
+      ]
+    },
+    "G4": {
+      "label": "第三者へ示せる",
+      "procedures": [
+        {"id": "controls", "label": "統制の一覧", "cases": [
+          {"when": {"accountability": ["applies"], "users": ["initial"]}, "do": "運用の前に満たす統制を一覧に残す", "left": true}
+        ]},
+        {"id": "approval_record", "label": "リクエストと承認の記録", "cases": [
+          {"when": {"accountability": ["applies"], "users": ["early", "production"]}, "do": "Issue に関係する統制の名前を書き、承認の記録に承認者・日時・承認したコミットを残す", "left": true}
+        ]},
+        {"id": "separation", "label": "職務の分離", "cases": [
+          {"when": {"accountability": ["applies"], "users": ["early", "production"], "timing": ["after"]}, "do": "作った人と別の人の承認を、期限の内に事後に取る", "left": true},
+          {"when": {"accountability": ["applies"], "users": ["early", "production"]}, "do": "承認する人を、作った人（AI を起動した人を含む）と別の人にする", "left": true, "steps": {"approve_merge": {}}}
+        ]},
+        {"id": "evidence", "label": "テストの証跡", "cases": [
+          {"when": {"accountability": ["applies"], "users": ["early", "production"]}, "do": "期待値・結果・実施した環境・日時を残す", "left": true}
+        ]},
+        {"id": "approved_only", "label": "承認したものだけを本番へ", "cases": [
+          {"when": {"accountability": ["applies"], "users": ["early", "production"], "timing": ["after"]}, "do": "事後に承認するコミットと、本番へ移したコミットが一致することを確かめる", "left": true},
+          {"when": {"accountability": ["applies"], "users": ["early", "production"]}, "do": "承認したコミットと本番へ移すコミットが一致することを確かめてから移す", "steps": {"approve_merge": {}}}
+        ]},
+        {"id": "retention", "label": "記録の保存", "cases": [
+          {"when": {"accountability": ["applies"], "users": ["early", "production"]}, "do": "記録を、リポジトリが設定する保存期間のあいだ、改変できない所に残す", "left": true}
+        ]},
+        {"id": "periodic_review", "label": "定期の見直し", "cases": [
+          {"when": {"accountability": ["applies"], "users": ["early", "production"]}, "do": "決めた期間ごとに、本番へ入った変更の一覧と承認の記録を突き合わせる", "left": true}
+        ]}
+      ]
+    },
+    "G5": {
+      "label": "後の人が変え続けられる",
+      "procedures": [
+        {"id": "docs", "label": "文書の一式", "cases": [
+          {"when": {}, "do": "実物に合わせて書く", "steps": {"docs": {}}}
+        ]},
+        {"id": "ci", "label": "CI", "cases": [
+          {"when": {}, "do": "通す", "steps": {"check": {}}}
+        ]}
+      ]
+    },
+    "G6": {
+      "label": "責任を持つ人が仕様を理解している",
+      "procedures": [
+        {"id": "explanation", "label": "仕様の変化の説明", "cases": [
+          {"when": {"spec_change": ["behavior"]}, "do": "何が変わるかを、具体例（入力と結果）から 1 画面で読める量で書く", "left": true},
+          {"when": {"spec_change": ["decision"]}, "do": "何が変わるかを具体例から書き、なぜそうしたか・決めたこと・捨てた案・前提を、変わる前と後を並べて書く", "left": true}
+        ]},
+        {"id": "reading", "label": "人が読んだことの確かめ", "cases": [
+          {"when": {"spec_change": ["behavior", "decision"], "timing": ["after"]}, "do": "期限の内に事後に読む", "left": true},
+          {"when": {"spec_change": ["behavior"]}, "do": "区切り（リリースごと）にまとめて読む", "left": true},
+          {"when": {"spec_change": ["decision"]}, "do": "作る前に読む", "left": true}
+        ]}
+      ]
+    }
+  }
+}

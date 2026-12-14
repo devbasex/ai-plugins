@@ -103,7 +103,7 @@ flowchart LR
 
 ブランチ戦略の `branches` は、本番（`production`）・開発（`base`）に加えて、本番の前に確かめる検証ブランチの一覧（`verify`。ブランチと、あればデプロイの workflow）を持てる。使い方は [自動開発](run.md#工程) にある。テストのコマンドは `.ndf/project.json` の `test` だけが持つ。`.ndf/pace.json` が持つのは、承認ゲートで照らすレッドラインのパス（`boundary_paths`）と、検査のトリガーの行数の閾値（`triggers.lines`）だけである。
 
-`.ndf/project.json` の `workflow.commit_tools` は、リポジトリの commit の hook（`core.hooksPath`）が使うコマンドの名前を挙げる。hook の中身はリポジトリごとに違い NDF からは読み取れないので、必要なコマンドはリポジトリ側が宣言する。使い方は [自動開発](run.md#異常系) にある。
+`.ndf/project.json` の `workflow.commit_tools` は、リポジトリの commit の hook（`core.hooksPath`）が使うコマンドの名前を挙げる。hook の中身はリポジトリごとに違い NDF からは読み取れないので、必要なコマンドはリポジトリ側が設定に書く。使い方は [自動開発](run.md#異常系) にある。
 
 ### 環境と配る対象
 
@@ -131,7 +131,28 @@ flowchart LR
 
 ### フェーズ
 
-`.ndf/project.json` の `phase` は `initial`（初期開発）・`early`（立ち上げ）・`production`（運用中）のどれかで、`branch_strategy.repo_phase`（作業ツリーのファイル）と `branch_strategy.project_phase`（読み込み済みの中身）が読む。無いか知らない値なら未設定として扱う。`ndf run` は中身を宛て先のブランチから読んで渡す（[宛て先のブランチの設定](run.md#宛て先のブランチの設定)）。フェーズごとの態度は [開発指針](../../development-guideline.md) にある。人へ聞く操作を、検証用の環境の外に残る戻せない操作だけに絞る原則は、`contracts/data/ndf-common-principles.md` にある。
+`.ndf/project.json` の `phase` は `initial`（初期開発）・`early`（立ち上げ）・`production`（運用中）のどれかで、`branch_strategy.repo_phase`（作業ツリーのファイル）と `branch_strategy.project_phase`（読み込み済みの中身）が読む。無いか知らない値なら未設定として扱い、`ndf run` は運用中と同じに扱う（理由は [開発方法論](../methodology.md#5-つの軸)）。`ndf run` は中身を宛て先のブランチから読んで渡す（[宛て先のブランチの設定](run.md#宛て先のブランチの設定)）。フェーズごとの態度は [開発指針](../../development-guideline.md) にある。人へ聞く操作を、検証用の環境の外に残る戻せない操作だけに絞る原則は、`contracts/data/ndf-common-principles.md` にある。
+
+### 変更管理の設定
+
+`.ndf/project.json` の `change_control` は、変更ごとに掛ける手続きのうち、リポジトリの事情でしか決まらないものを持つ。どれも省け、人だけが書く。解析（`ndf project`）は推測して埋めない。統制の範囲や承認する人は、決めた人が示すものだからである。
+
+```json
+"change_control": {
+  "service_owners": ["octocat"],
+  "accountability": [{"paths": ["src/billing/**"], "control": "IT 業務処理統制「請求額の計算」"}],
+  "routine_changes": [{"name": "互換の範囲の依存の更新", "description": "ロックファイルだけを変え、メジャーバージョンを上げない"}],
+  "freezes": [{"from": "2027-03-25", "to": "2027-04-05", "reason": "決算"}]
+}
+```
+
+| 項目 | 意味 | 効く所 |
+| --- | --- | --- |
+| `service_owners` | サービスの責任者の GitHub の login | [承認](run-modes.md#承認) を渡せる人 |
+| `accountability` | 説明責任のある所のパスと統制の名前 | [モードの軸](run-modes.md#モードと手続き) の説明責任 |
+| `routine_changes` | 定型の変更の名前と条件 | 当たれば本番へのマージの承認を省く |
+| `freezes` | 変更を止める期間 | [変更を止める期間](run-modes.md#変更を止める期間) |
+| `record_retention_days`・`review_interval_days`・`emergency_approval_hours` | 記録を残す日数・定期の見直しの間隔・緊急の変更の事後承認の期限 | 読むコードはまだ無い。人が手続きを行うときの基準として書く |
 
 ### 検査
 
@@ -160,7 +181,7 @@ flowchart LR
 - **停止理由は文でなく種類で返す。** 呼ぶ側が文を読んで判断すると、文の言い換えで動きが変わる
 - **表を 1 項目 1 ファイルに分ける。** 並行の変更が同じファイルで衝突しない
 - **設定の移行は、示す実行と書く実行に分ける。** 利用者が見ていない差分を書かない
-- **読み手の無い設定・キー・定義は持たない。** 書いても効かない設定は、利用者に効くと思わせ、保つ手間だけが残る。読む工程が無くなったら、スキーマと保存先の表からも消す。読み手はコードとは限らず、`.ndf/design.json` の `layers`（詳細設計の層の名前）のように、設計する AI だけが読む項目もある。これもスキーマに載せ、書き間違いを形の検査で見つけられるようにする（使い方は [開発の手順と知識](skills-development.md#設計の抜けと責務の混在を見つける)）
+- **読み手の無い設定・キー・定義は持たない。** 書いても効かない設定は、利用者に効くと思わせ、保つ手間だけが残る。読む工程が無くなったら、スキーマと保存先の表からも消す。読み手はコードとは限らず、`.ndf/design.json` の `layers`（詳細設計の層の名前）のように、設計する AI だけが読む項目や、`change_control.record_retention_days` のように人だけが読む項目もある。これもスキーマに載せ、書き間違いを形の検査で見つけられるようにする（使い方は [開発の手順と知識](skills-development.md#設計の抜けと責務の混在を見つける)）
 - **古い設定の形を読み続けず、前のメジャーバージョンの設定を移すコマンドも持たない。** 理由は [要求定義書のやらないこと](../requirements.md#やらないこと) にある
 - **規約の文書は定義から作る。** 手で書いた一覧は、引数を足すたびにずれる
 - **排他・再試行・表は自作せずライブラリで書く。** 自作は待ちの秒や上限の扱いが箇所ごとにずれる。排他は記述子のロック（filelock の `lock_descriptor`）に移しても同じ `flock` を取るので、古い版の NDF と同じファイルで締め出し合える

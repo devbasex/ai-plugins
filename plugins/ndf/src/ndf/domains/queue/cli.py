@@ -54,7 +54,7 @@ from ndf.core.plan.files import write_json
 from ndf.domains.queue import plan, priority, scope, status, wait
 from ndf.domains.queue.pause import PAUSE
 from ndf.domains.queue.shape import NEWER_VERSION
-from ndf.domains.run import detach, flow, record
+from ndf.domains.run import detach, procedures, record
 
 TOOL = cli.tool_of(__name__)
 RUNNER = "runner.json"
@@ -203,7 +203,7 @@ def _serve(args: argparse.Namespace, folder: Path, main: Path) -> int:
     write_json(folder / RUNNER, runner)
     # 外の口（GitHub・AI の依存）は、状態を読むだけの口では読まない
     world = importlib.import_module("ndf.domains.queue.world").World(
-        args.concurrency or flow.load("prototype")["concurrency"], args.account
+        args.concurrency or procedures.all_steps()["concurrency"], args.account
     )
     try:
         while (moved := plan.turn(folder, world, [str(main)]).get(NEWER_VERSION)) is None:

@@ -7,12 +7,12 @@ from pathlib import Path
 from typing import Optional
 
 import pytest
-from ndf.domains.run import flow, steps
+from ndf.domains.run import flow, procedures, steps
 from ndf.domains.run.outside import Failed, Outside
 from strategy_fixture import section
 
 from .conftest import git
-from .test_run import Fake
+from .test_run import STANDARD, Fake
 
 
 class VerifyFake(Fake):
@@ -59,16 +59,18 @@ def _with_verify(main: Path, origin: Path) -> None:
     git(main, "push", "-q", "origin", "HEAD:refs/heads/main", "HEAD:refs/heads/qa/epsilon")
 
 
-def drive_standard(main: Path, outside: Fake) -> dict:
+def drive_standard(main: Path, outside: Fake, land: bool = True) -> dict:
+    """影響が通常の工程を、設計の承認（`land` なら本番へのマージの承認も）を渡しながら進める。"""
     folder = main / ".ndf/run"
     folder.mkdir(exist_ok=True)
     job = flow.Job.open(7, folder, main, outside)
-    job.data.setdefault("mode_files", [])  # モードを決める工程が残す値
-    flow.drive(job, flow.load("standard"), steps.ACTIONS)
-    if (job.data["status"], job.data["step"]) == ("waiting", "approve_design"):
-        flow.answer(job, True)  # 設計の承認は検証ブランチの工程より前にある
+    job.data.update(mode=STANDARD, mode_files=[])  # モードを決める工程が残す値
+    workflow = procedures.workflow_of(STANDARD)
+    flow.drive(job, workflow, steps.ACTIONS)
+    while job.data["status"] == "waiting" and (land or job.data["step"] == "approve_design"):
+        flow.answer(job, True)
         job = flow.Job.open(7, folder, main, outside)
-        flow.drive(job, flow.load("standard"), steps.ACTIONS)
+        flow.drive(job, workflow, steps.ACTIONS)
     return job.data
 
 

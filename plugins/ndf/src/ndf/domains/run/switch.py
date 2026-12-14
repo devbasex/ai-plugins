@@ -1,45 +1,92 @@
-"""`ndf run` の切り替えの工程（`switch`）。設計の後とデプロイの前に、後の工程のモードを上げるか下げるかを AI に選ばせる（#5739）。
+"""`ndf run` のモード（軸の値の組）を始めに決める工程（`choose_mode`）と、途中で見直す工程（`switch`。#5739・#6033）。
 
-選択肢は工程の定義の `to` の `up`・`down`（先のモード・進め直す工程・当たる条件 `when`）で、AI は Issue と差分を読み、当たる向きか `stay` を返す。
-当たれば記録の `switch` に残し、流れ（`flow._switch`）がその定義へ移る。一度上げた後は下げない（上げ下げを繰り返さないため）。
+利用者はフェーズから、影響と仕様の変化は AI の判定から、説明責任は変えるファイルと設定の照らし合わせから決める。時期は、AI が定型の変更の
+設定に当たると判定したら定型、ほかは事前にする。分からない値は `procedures.decided` が「分からないとき」の値にする。
+見直すのは、差分で変わり得る影響・説明責任・仕様の変化の 3 つで、設計の後・実装の後・本番へのマージの前に AI が差分を読む。前の見直しから
+差分が変わっていなければ AI を呼ばない。説明責任を「ある」から「ない」へ変えるのは人が決めるので、ここでは外さない。
 AI は読むだけの Tool で作業場所へ閉じ込めて起動する（`Outside.decide`）。
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import hashlib
+from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
 from ndf.adapters.git import Git
+from ndf.domains.run import destination, procedures
+from ndf.domains.run.docs import staged_diff, staged_files
 from ndf.domains.run.flow import Job, definition_file
 
 
-def _offered(job: Job, step: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
-    """工程 `step` で選べる向きと、その先。一度上げた後は下げる向きを外す。"""
-    raised = any(m["toward"] == "up" for m in job.data["mode_switches"])
-    return {d: to for d, to in step["to"].items() if not (d == "down" and raised)}
+def _declared_rows(rows: Sequence[str]) -> str:
+    return "\n".join(f"- {r}" for r in rows) or "- 設定が無い"
+
+
+def choose_mode(job: Job, step: Mapping[str, Any]) -> procedures.Mode:
+    """始めのモード。初期開発のフェーズなら、どの影響でも同じ工程になるので AI に聞かない。"""
+    phase = destination.base_phase(job)
+    if phase == procedures.INITIAL:
+        job.save(mode_reason="フェーズが初期開発なので、影響と仕様の変化は判定せず、分からないときの値にした")
+        return procedures.decided(users=phase)
+    project = destination.project(job)
+    routine = {r["name"]: r["description"] for r in procedures.change_control(project, "routine_changes")}
+    prompt = job.prompt(
+        step,
+        impact=procedures.axis_choices(procedures.IMPACT),
+        spec_change=procedures.axis_choices(procedures.SPEC_CHANGE),
+        routine=_declared_rows([f"{name}: {text}" for name, text in routine.items()]),
+        accountability=_declared_rows(
+            [f"{', '.join(r['paths'])}: {r['control']}" for r in procedures.change_control(project, "accountability")]
+        ),
+    )
+    picked = job.outside.pick_mode(prompt, job.main, step, definition_file(step["schema"]))
+    controls = procedures.touched_controls(project, picked.files)
+    mode = procedures.decided(
+        users=phase,
+        impact=picked.impact,
+        spec_change=picked.spec_change,
+        accountability=procedures.APPLIES if controls else None,
+        timing=procedures.ROUTINE if picked.routine in routine else None,
+    )
+    job.charge(picked.usd, picked.account, mode_reason=picked.reason, mode_files=picked.files, controls=controls)
+    job.say(f"モード {procedures.mode_text(mode)}: {picked.reason}")
+    return mode
 
 
 def switch(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """AI に向きを選ばせ、上げる・下げるなら記録の `switch` に先のモードと工程を残す。選べる向きが無ければ AI を呼ばない。"""
-    offered = _offered(job, step)
-    if not offered:
-        return
+    """宛て先からの差分で影響・説明責任・仕様の変化を決め直し、変わったら記録の `switch` に新しいモードと理由を残す。"""
     git = Git(job.tree)
     git.run("add", "-A")  # 新しいファイルも差分に載せる
+    since = git.merge_base(f"{job.data['remote']}/{job.data['base']}", "HEAD")
+    diff = staged_diff(git, since)
+    digest = hashlib.sha256(diff.encode(errors="replace")).hexdigest()
+    if job.data.get("mode_diff") == digest:
+        return
+    mode = job.data["mode"]
     prompt = job.prompt(
         step,
         worktree=job.tree,
-        mode=job.data.get("mode"),
+        mode=procedures.mode_text(mode),
         reason=job.data.get("mode_reason"),
         label=step["label"],
-        options="\n".join(f"- {d}: {o['when']} → モード {o['mode']} へ切り替える" for d, o in offered.items()),
-        diff=git.run("diff", "HEAD"),
+        impact=procedures.axis_choices(procedures.IMPACT),
+        impact_now=mode[procedures.IMPACT],
+        spec_change=procedures.axis_choices(procedures.SPEC_CHANGE),
+        spec_change_now=mode[procedures.SPEC_CHANGE],
+        diff=diff,
     )
     answer, usd, account = job.outside.decide(prompt, job.tree, step["seconds"], definition_file(step["schema"]))
-    job.charge(usd, account)
-    picked = offered.get(answer["toward"])
-    if picked is None:  # stay か、この工程で選べない向き
-        job.say(f"モード {job.data.get('mode')} のまま進む: {answer['reason']}")
+    found = procedures.touched_controls(destination.project(job), staged_files(git, since))
+    controls = list(dict.fromkeys([*job.data["controls"], *found]))
+    reason = answer["reason"]
+    new = {**mode, procedures.IMPACT: answer["impact"], procedures.SPEC_CHANGE: answer["spec_change"]}
+    if found and mode[procedures.ACCOUNTABILITY] != procedures.APPLIES:
+        new[procedures.ACCOUNTABILITY] = procedures.APPLIES
+        reason = f"{reason}。説明責任のある所（{'、'.join(found)}）を変える"
+    new = procedures.decided(**new)
+    job.charge(usd, account, mode_diff=digest, controls=controls)
+    if new == mode:
+        job.say(f"モードのまま進む: {reason}")
         return
-    job.save(switch={"mode": picked["mode"], "step": picked["step"], "toward": answer["toward"], "reason": answer["reason"]})
+    job.save(switch={"mode": new, "reason": reason})

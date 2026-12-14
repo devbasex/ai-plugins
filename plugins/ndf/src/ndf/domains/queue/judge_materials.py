@@ -71,7 +71,7 @@ def unmet_text(row: Mapping[str, Any]) -> str:
 def repo_rules(project: Mapping[str, Any], base: str) -> dict[str, Any]:
     """宛て先のブランチ `base` の `.ndf/project.json` の中身 `project` から、判断に使うリポジトリの決まり（#5920）。
 
-    `approval.production` は本番ブランチへ入れる前に人の承認が必要か（`ndf run` と同じく運用中のフェーズだけ。`gate.guarded`）。
+    `approval.production` は本番ブランチへ入れる前に人の承認が必要か（`ndf run` と同じく、初期開発でなければ必要。フェーズが無ければ運用中として扱う。`gate.guarded`）。
     ブランチ戦略の設定が無ければ、宛て先のブランチがそのまま本番へ届き、承認の形とリリースの形は None（設定が無い）。
     設定が壊れていれば、その理由を `error` に書き、設定が無いときと同じ値にする（判断を止めない）。"""
     phase = branch_strategy.project_phase(project)

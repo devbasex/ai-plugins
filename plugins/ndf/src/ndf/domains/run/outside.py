@@ -53,7 +53,11 @@ class Answer(NamedTuple):
 
 
 class Mode(NamedTuple):
-    mode: str
+    """始めに AI が判定した軸の値。`routine` は当たった定型の変更の名前。"""
+
+    impact: str
+    spec_change: str
+    routine: Optional[str]
     files: list[str]
     reason: str
     usd: float
@@ -95,9 +99,9 @@ class Outside:
         return Answer(answer["summary"], answer["pr_title"], usd, tuple(answer["unmet"]), used)
 
     def pick_mode(self, prompt: str, cwd: Path, step: Mapping[str, Any], schema: str) -> Mode:
-        """モードを決める工程の定義 `step` の Tool と時間の上限、回答の形 `schema` で、AI にモードを 1 つ選ばせる。"""
+        """モードを決める工程の定義 `step` の Tool と時間の上限、回答の形 `schema` で、AI に軸の値を選ばせる。"""
         answer, usd, used = self._call(prompt, cwd, step["seconds"], schema, _Launch(step["tools"]))
-        return Mode(answer["mode"], answer["files"], answer["reason"], usd, used)
+        return Mode(*(answer[k] for k in ("impact", "spec_change", "routine", "files", "reason")), usd, used)
 
     def review(self, prompt: str, cwd: Path, step: Mapping[str, Any], schema: str) -> Review:
         """レビューの工程の定義 `step` の時間の上限と回答の形 `schema` で、AI に差分の指摘を返させる。
@@ -215,6 +219,10 @@ class Outside:
 
     def close_issue(self, number: int) -> None:
         self._hub().close_issue(number)
+
+    def login(self) -> str:
+        """GitHub の token の利用者（承認の回答を渡した人）。読めなければ空。"""
+        return self._hub().viewer().login
 
     def mark_running(self, number: int, who: str, on: bool) -> None:
         """Issue のラベル `ndf: running (<マシン>)` を付ける・外す（ロックの補助。#5926）。"""

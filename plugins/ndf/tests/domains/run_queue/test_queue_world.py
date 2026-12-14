@@ -220,7 +220,7 @@ def test_設定の無いリポジトリでも決まりと材料が作れ_宛て�
         "base": "main",
         "production": "main",
         "verify": [],
-        "approval": {"production": False, "target": None, "via": None},
+        "approval": {"production": True, "target": None, "via": None},
         "release": None,
     }
     broken = judge_materials.repo_rules({"phase": "early", "branch_strategy": {"kind": 1}}, "main")

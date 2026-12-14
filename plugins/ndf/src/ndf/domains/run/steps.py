@@ -3,7 +3,7 @@
 作業場所と Git の操作はここが行い、AI・GitHub・検査のコマンドは `job.outside` を呼ぶ。
 作業場所を作る前に、設定の `workflow.commit_tools` の道具が PATH にあるかと、ディスクの空きを確かめて足りなければ空きを作り（`room.ensure_room`）、作った後は `.venv` を uv のキャッシュと共有する（`uv_share`）。
 作業場所で打つコマンド（依存の用意・検査）と AI には、リポジトリごとに違う `COMPOSE_PROJECT_NAME` を渡す（`compose`。#5862）。
-承認の工程（`approve`）は、記録に回答が無ければ、何を承認するかと読む材料（設計の要約と差分、PR があればその URL、設計のレビューの結果か省いた理由）を持って止まる。
+承認の工程（`approve`）は、記録に回答が無ければ、何を承認するかと読む材料（設計の要約と差分、PR があればその URL、設計のレビューの結果か省いた理由、承認するサービスの責任者）を持って止まる。
 本番へのマージの承認（`approve_merge`）と、承認した先頭でだけマージする確かめは `gate` が持つ（#5851）。
 """
 
@@ -16,10 +16,10 @@ from typing import Any, Optional
 from ndf.adapters.git import MERGE_HEAD, Git
 from ndf.adapters.github_pulls import pull_url
 from ndf.core import json_pointer, places, uv_share
-from ndf.domains.run import children, compose, destination, gate, order, reviews, room, terms
+from ndf.domains.run import children, compose, destination, gate, order, procedures, reviews, room, terms
 from ndf.domains.run import switch as mode_switch
 from ndf.domains.run.docs import design_chapters, docs
-from ndf.domains.run.flow import Action, Job, Rejected, Waiting, definition_file
+from ndf.domains.run.flow import Action, Job, Rejected, Waiting
 from ndf.domains.run.gate import approve_merge
 from ndf.domains.run.outside import Answer, Behind, Conflict, Failed
 from ndf.domains.worktree import deps
@@ -38,17 +38,6 @@ def check_commands(project: Mapping[str, Any]) -> list[str]:
     """手元で流す検査。静的解析は必ず流し、テストの全体は、任せられる CI が無いときだけ流す（`means.decide`）。"""
     lint = [s["command"] for s in json_pointer.value_of(project, SUITES, []) if s.get("kind") == "lint"]
     return [*lint, *(command for _, command in means.decide(project).suites)]
-
-
-def choose_mode(job: Job, step: Mapping[str, Any]) -> str:
-    """工程の定義の名前。初期開発のフェーズなら `step` の `initial`、ほかは Issue と変える見込みのファイルから AI が選ぶ。"""
-    if destination.base_phase(job) == "initial":
-        job.save(mode_reason="フェーズが初期開発")
-        return step["initial"]
-    picked = job.outside.pick_mode(job.prompt(step), job.main, step, definition_file(step["schema"]))
-    job.charge(picked.usd, picked.account, mode_reason=picked.reason, mode_files=picked.files)
-    job.say(f"モード {picked.mode}: {picked.reason}")
-    return picked.mode
 
 
 def missing_commit_tools(project: Mapping[str, Any]) -> list[str]:
@@ -143,7 +132,9 @@ def approve(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """回答が無ければ、何を承認するか（工程の `what`）と読む材料を持って止まる。却下なら理由を持って `Rejected`。"""
     given = job.data.get("answer")
     if given is None or given["step"] != step["id"]:
-        raise Waiting({"what": step["what"], **_approval_material(job), **_design_review_note(job, step)})
+        raise Waiting(
+            {"what": step["what"], **_approval_material(job), **_design_review_note(job, step), **gate.approvers(destination.project(job))}
+        )
     job.save(answer=None)
     if not given["approved"]:
         raise Rejected(given["reason"] or "理由なし")
@@ -155,7 +146,7 @@ def _design_review_note(job: Job, step: Mapping[str, Any]) -> dict[str, Any]:
         record = job.data["design_review"]
         return {"design_review": {"rounds": record["rounds"], "findings": record["findings"]}}
     if "no_design_review" in step:
-        reason = f"{step['no_design_review']}（モード {job.data.get('mode')}: {job.data.get('mode_reason')}）"
+        reason = f"{step['no_design_review']}（モード {procedures.mode_text(job.data['mode'])}: {job.data.get('mode_reason')}）"
         return {"design_review": {"skipped": reason}}
     return {}
 
@@ -196,7 +187,7 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     git.run("push", data["remote"], data["branch"])
     if "pr" not in data:
         note = f"Docs: {data['docs']}\n\n" if data.get("docs_asked") else ""
-        mode = f"Mode: {data['mode']}（{data['mode_reason']}）\n\n" if "mode" in data else ""
+        mode = f"Mode: {procedures.mode_text(data['mode'])}（{data.get('mode_reason')}）\n\n" if "mode" in data else ""
         body = f"{data['summary']}\n\n{mode}{reviews.review_note(data)}{note}{_close_line(job)}\n"
         job.save(pr=job.outside.create_pr(data["branch"], data["base"], data["title"], body))
         job.say(f"PR #{data['pr']} を出した")
@@ -283,6 +274,8 @@ def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
 
     衝突を `order.HOLD_AFTER` 回解いた PR は、マージされるまで順番を押さえる（解く間も押さえ続ける）。"""
     tree = job.tree
+    if step.get("freeze"):
+        gate.check_freeze(destination.project(job), job.data["base"] == destination.production(job))
     while True:
         files = order.pr_files(job)
         if job.data["conflicts"] >= order.HOLD_AFTER:

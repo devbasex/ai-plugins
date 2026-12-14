@@ -52,8 +52,15 @@ NDF が提供する工程・承認ゲート・モード・ステップの語。d
 | 3 層 | — | スプリントの中の工程を conductor → supervisor → worker の順に起動して通す形。ロール層のうち conductor・supervisor・worker の 3 つ | — | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
 | 最小構成の `claude -p` | — | Tool と指示を絞った 1 回の判断。judge のステップと MVV 判定が使う | — | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
 | 実行レベル | — | 仕事を渡す実行方式の LLM の使い方の水準。レベル 1 = スクリプト、レベル 2 = 分類の判断、レベル 3 = インライン実行の LLM | — | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
-| モード | `mode` | 変更の目的物で決める工程の振り分け。上から operation / documentation / standard / legacy-refactor / light | — | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
-| モードの切り替え | `switch` | ndf run の途中（設計の後とデプロイの前）に、AI が Issue と差分から後の工程のモードを strict へ上げるか軽い工程へ下げるかを決め、その工程の定義へ移ること。一度上げた後は下げない | — | — | `plugins/ndf/contracts/workflow/run/switch.md` |
+| モード | `mode` | 変更の目的物で決める工程の振り分け。上から operation / documentation / standard / legacy-refactor / light。ndf run では、軸（利用者・影響・説明責任・仕様の変化・時期）ごとに 1 つの値を持つ組 | — | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
+| モードの切り替え | `switch` | ndf run の途中（設計の後・実装の後・本番へのマージの前）に、差分から影響・説明責任・仕様の変化を決め直し、値が変わったら後の工程を組み立て直すこと。済んだ工程はやり直さず、後から必要になった承認とレビューだけを補う | — | — | `plugins/ndf/contracts/workflow/run/switch.md` |
+| 軸 | — | 開発方法論で、変更に掛ける手続きを決める 5 つの観点（利用者・影響・説明責任・仕様の変化・時期）。どの変更も軸ごとにちょうど 1 つの値を取り、その組が ndf run のモードになる | — | — | `docs/ndf/methodology.md` |
+| 説明責任 | `accountability` | 変える所について、外（監査人・認証機関・顧客とのコントラクト）へ統制を示す責任があるかを表す軸。当たる所は .ndf/project.json の change_control.accountability にパスと統制の名前で書く | — | — | `docs/ndf/methodology.md` |
+| 仕様の変化 | `spec_change` | 人が知っておくべき仕様がどれだけ変わるかを表す軸。値は判断・振る舞い・なし | — | — | `docs/ndf/methodology.md` |
+| サービスの責任者 | `service_owners` | 変更の害を負う側を代表する人。設計と本番へのマージ・リリースの承認を渡す。.ndf/project.json の change_control.service_owners に GitHub の login で書く | — | — | `docs/ndf/methodology.md` |
+| 定型の変更 | `routine_changes` | 前もって承認を済ませ、変更ごとの本番へのマージの承認を省く変更。.ndf/project.json の change_control.routine_changes に一覧を書き、影響が軽微か局所のものだけに効く | — | — | `docs/ndf/methodology.md` |
+| 緊急の変更 | — | 遅れる間に害が広がるので、承認を決めた期限の内に事後に取る変更。人が緊急と決める | — | — | `docs/ndf/methodology.md` |
+| 変更を止める期間 | `freezes` | 決算期など、運用中のリポジトリが緊急の変更のほかを本番へ出さない期間。.ndf/project.json の change_control.freezes に書く | — | — | `docs/ndf/methodology.md` |
 | 検査 | — | リファクタリング・コードレビュー・完了判定・Pull Request を通すフェーズ。fast ではトリガーが立ったときだけ、前回の検査からの差分に流す。コードレビューだけは開発版ごとに流す（--review-only） | — | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
 | 完了判定 | — | コマンドの証跡で完了を判定する工程。スクラムの完了の定義に当たる | — | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
 | 実装計画 | — | implementation-plan が issues/ に書く、実装の前の計画 | — | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |

@@ -45,7 +45,7 @@
           "result": {"type": "string", "enum": ["done", "partial", "skipped_closed", "stopped", "running", "waiting", "lost", "stopped_by_user", "requested", "not_running", "refused"], "description": "最後まで進んだか、マージしたが満たしていない受け入れ条件が残り Issue を開いたまま残したか（partial）、始める前に Issue が閉じていたので流さなかったか（skipped_closed）、途中で止まったか、承認の工程で回答を待っているか（waiting）、人が --stop で止めたか（stopped_by_user。失敗の stopped・異常終了の lost と別）。--report では、進めている途中で終わった記録の running もある。--status では進めている途中の running と、進めていたプロセスが落ちて進んでいない lost もある。--stop では、止めた stopped_by_user・止める求めを書いたが待ちの上限までに止まりを確かめられない requested・動いていないので何もしていない not_running・別のホストで動いていて止められない refused"},
           "pr": {"type": ["integer", "null"], "description": "PR の番号。まだ無ければ null"},
           "usd": {"type": "number", "description": "AI の費用（USD）"},
-          "mode": {"type": ["string", "null"], "description": "通したモード（工程の定義の名前）。モードを決める前なら null"},
+          "mode": {"type": ["object", "string", "null"], "description": "通したモード（軸の名前 users・impact・accountability・spec_change・timing から値への組。値は workflow/run/procedures.json の axes）。モードを決める前なら null。モードを 1 つの名前で持っていたバージョンの記録なら、その名前"},
           "docs": {"type": ["string", "null"], "description": "直した文書の一覧か、直さなかった・飛ばした理由。工程 docs の前なら null"},
           "newer_version": {"type": "object", "description": "--status: result が stopped で、NDF の新しいバージョンのために止まったとき: from・to・entrypoint（metrics.relaunch と同じ形）"},
           "unmet": {"type": "array", "items": {"type": "string"}, "description": "result が partial のとき: AI が満たせなかったと返した受け入れ条件"},
@@ -61,7 +61,10 @@
               "pr": {"type": "string", "description": "読む PR の URL"},
               "summary": {"type": ["string", "null"], "description": "AI が書いた設計の要約"},
               "diff": {"type": "string", "description": "作業場所の差分（git diff）"},
-              "design_review": {"type": "object", "description": "設計の承認: strict はレビューの回数 rounds と最後の回の指摘 findings（形は workflow/run/review.schema.json の findings の 1 件）、レビューを省くモードは省いた理由 skipped"}
+              "design_review": {"type": "object", "description": "設計の承認: 影響が重大ならレビューの回数 rounds と最後の回の指摘 findings（形は workflow/run/review.schema.json の findings の 1 件）、レビューを省いたなら省いた理由 skipped"},
+              "approvers": {"type": "array", "items": {"type": "string"}, "description": "承認する人。サービスの責任者の設定（change_control.service_owners）。設定が無ければ、無いことを書いた 1 行"},
+              "left_procedures": {"type": "array", "items": {"type": "string"}, "description": "本番へのマージの承認: ndf run が行わず人に残る手続き"},
+              "controls": {"type": "array", "items": {"type": "string"}, "description": "本番へのマージの承認: 変えた所に当たる統制の名前（change_control.accountability の設定）"}
             }
           },
           "started_at": {"type": ["string", "null"], "description": "--status: 最初の工程を始めた時刻（UTC の ISO 8601）。まだ始めていなければ null"},

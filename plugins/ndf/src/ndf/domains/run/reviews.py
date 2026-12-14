@@ -11,7 +11,6 @@ from typing import Any, Optional
 
 from ndf.adapters.git import Git
 from ndf.adapters.secret_lines import redact
-from ndf.domains.run import destination
 from ndf.domains.run.flow import Job, definition_file
 from ndf.domains.run.outside import Failed, Review
 
@@ -63,7 +62,7 @@ def design_review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
 
 
 def review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """AI に差分を読ませ、`must` の重要度の指摘を直させる。`rounds` 回目にも残れば、初期開発なら PR に残して進み、ほかは止まる。
+    """AI に差分を読ませ、`must` の重要度の指摘を直させる。`rounds` 回目にも残れば止まる。
 
     2 回目からは前の回の指摘と、前の回のレビューから直した差分を指示に載せる。指摘は回の番号（`round`）を付けて記録の
     `review_findings` へ足していき、どの回の指摘も PR に残す。
@@ -88,9 +87,6 @@ def review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         raise Failed(f"レビューで直すべき指摘が {len(must)} 件ある", f"レビューの指摘（直した後の検査から進め直す）:\n{text}")
     job.save(review_done=True)
     if not must:
-        return
-    if destination.base_phase(job) == "initial":
-        job.say(f"{rounds} 回レビューしても直すべき指摘が {len(must)} 件残った → PR に残して進む")
         return
     raise Failed(f"{rounds} 回レビューしても直すべき指摘が {len(must)} 件残った。直すか、もう一度実行して PR に残して進める:\n{text}")
 

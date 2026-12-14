@@ -15,7 +15,7 @@
     "fields": {"type": "array", "summary": "外の呼び手が頼る項目。書き手はこの項目の名前と意味を変えない。ほかの項目は足してよい", "optional": true}
   },
   "rows": [
-    {"id": "project", "location": "ndf", "path": "project.json", "kind": "ndf_settings", "tracked": true, "writer": "人と解析（M7）", "ends": "kept", "keys": ["phase", "test", "ci", "issues", "materials", "docs", "analysis", "workflow", "branch_strategy", "toolchain", "budget"], "main_keys": ["branch_strategy"]},
+    {"id": "project", "location": "ndf", "path": "project.json", "kind": "ndf_settings", "tracked": true, "writer": "人と解析（M7）", "ends": "kept", "keys": ["phase", "change_control", "test", "ci", "issues", "materials", "docs", "analysis", "workflow", "branch_strategy", "toolchain", "budget"], "main_keys": ["branch_strategy"]},
     {"id": "project-analysis", "location": "analysis", "path": "project.json", "kind": "record", "tracked": false, "writer": "解析（M7）", "ends": "replaced", "keys": ["analyzer", "inputs", "branches", "written_digest", "pending"]},
     {"id": "release", "location": "ndf", "path": "release.json", "kind": "ndf_settings", "tracked": true, "writer": "人", "ends": "kept", "keys": ["steps", "undistributed", "bump_undistributed", "debt", "queue"]},
     {"id": "worktree", "location": "ndf", "path": "worktree.json", "kind": "ndf_settings", "tracked": true, "writer": "人", "ends": "kept", "keys": ["remote", "guard", "follow_branch", "disk", "deps", "localenv", "testenv"], "main_keys": ["remote", "guard", "follow_branch", "disk", "deps", "localenv", "testenv"]},

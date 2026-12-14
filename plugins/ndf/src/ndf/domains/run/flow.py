@@ -1,8 +1,9 @@
 """モードを決めて工程の定義を読み、1 つの Issue を最後まで進める。
 
-始めにモードを決める工程（`mode`）でモードを記録の `mode` に残し、その名前の定義を読む。決めたモードは再実行でも決め直さない。
-途中の切り替えの工程（`switch`）が記録の `switch` に先のモードと工程を残したら、その定義へ移って続ける（`_switch`。#5739）。
-工程の並び・直す工程・回数（直す失敗と衝突で別々）はデータ（`contracts/workflow/run/<名前>.json`）が持ち、ここは読んで進めるだけにする。
+始めにモードを決める工程（`mode`）でモード（軸の値の組）を記録の `mode` に残し、その値から工程の定義を組み立てる（`procedures`。#6033）。
+決めたモードは再実行でも決め直さない。途中の見直しの工程（`switch`）が記録の `switch` に新しいモードを残したら、後の工程を組み立て直して
+続ける（`_switch`。#5739）。済んだ工程はやり直さず、後から必要になった承認とレビューだけを補う（`_detour`）。
+工程の並び・直す工程・回数（直す失敗と衝突で別々）はデータ（`contracts/workflow/run/steps.json`）が持ち、ここは読んで進めるだけにする。
 流れは耐久ワークフロー、工程（直す工程も）は耐久ステップで、記録は DBOS に残す（`record`。#5858）。
 次に行う工程は記録の `step` に残すので、もう一度実行すると、落ちた実行は済んだ工程を飛ばし、止まった実行は止まった工程から進む。
 AI を起動したアカウントは工程と一緒に記録の `accounts` へ足す（#5857）。
@@ -33,7 +34,7 @@ from typing import Any, Callable, Optional
 
 from ndf import contracts, process_start
 from ndf.core import durable_calls, durable_locks
-from ndf.domains.run import children, halt, lock, record, stops, upgrade
+from ndf.domains.run import children, halt, lock, procedures, record, stops, upgrade
 from ndf.domains.run.outside import Conflict, Failed, Outside
 
 # 止まった結果の文で承認の打ち方を示すときに添える。会話の AI がうっかり承認を書かないため（#5851）
@@ -81,6 +82,10 @@ class NotWaiting(ValueError):
     """承認を待っていない Issue へ回答を渡した。"""
 
 
+class NotApprover(ValueError):
+    """承認の回答を渡したのが、リポジトリが設定したサービスの責任者でない。"""
+
+
 class Relaunch(Exception):
     """今有効な NDF の導入が動いているコードより新しい。新しい工程を始めずに止まり、新しいバージョンで起動し直す。"""
 
@@ -106,7 +111,7 @@ def record_problem(data: Mapping[str, Any], workflow: Mapping[str, Any]) -> Opti
         return f"値の型が違う: {', '.join(wrong)}"
     step = data.get("step")
     if step is not None and step not in {s["id"] for s in workflow["steps"]}:
-        return f"工程 {step} がモード {data.get('mode')} の工程の定義に無い"
+        return f"工程 {step} がモード（{data.get('mode')}）の工程の定義に無い"
     return None
 
 
@@ -164,11 +169,13 @@ class Job:
         )
 
 
-def answer(job: Job, approved: bool, reason: Optional[str] = None) -> None:
-    """承認を待つ Issue へ回答を渡し、記録の `approvals` に残す。次の実行で承認の工程が読む（`answer`）。"""
+def answer(job: Job, approved: bool, reason: Optional[str] = None, by: Optional[str] = None) -> None:
+    """承認を待つ Issue へ回答を渡し、記録の `approvals` に残す。次の実行で承認の工程が読む（`answer`）。
+
+    `by` は承認したサービスの責任者（設定のあるリポジトリだけ）。"""
     if job.data.get("status") != WAITING:
         raise NotWaiting(f"#{job.number} は承認を待っていない（状態: {job.data.get('status') or '未着手'}）")
-    given = {"step": job.data["step"], "approved": approved, "reason": reason, "at": now()}
+    given = {"step": job.data["step"], "approved": approved, "reason": reason, "by": by, "at": now()}
     job.save(answer=given, approvals=[*job.data["approvals"], given])
     keep(job)
     job.say(f"{job.data['approval']['what']}を{'承認した' if approved else '却下した'}")
@@ -189,6 +196,7 @@ def first_record(number: int) -> dict[str, Any]:
         "upgrades": [],
         "accounts": [],
         "mode_switches": [],
+        "controls": [],
     }
 
 
@@ -231,12 +239,12 @@ def _step(job: Job, name: str, call: Callable[[], Any]) -> Any:
     return out["value"]
 
 
-def run(job: Job, choose: Callable[[Job, Mapping[str, Any]], str], actions: Mapping[str, Action]) -> None:
-    """モードが記録に無ければ `choose` で決めて残し、そのモードの定義で最後まで進める。止まったら理由を記録して返る。流れは耐久ワークフローで流す。"""
+def run(job: Job, choose: Callable[[Job, Mapping[str, Any]], procedures.Mode], actions: Mapping[str, Action]) -> None:
+    """モードが記録に無ければ `choose` で決めて残し、そのモードの工程の定義で最後まで進める。止まったら理由を記録して返る。流れは耐久ワークフローで流す。"""
     record.run_turn(job, lambda j: _run(j, choose, actions))
 
 
-def _run(job: Job, choose: Callable[[Job, Mapping[str, Any]], str], actions: Mapping[str, Action]) -> None:
+def _run(job: Job, choose: Callable[[Job, Mapping[str, Any]], procedures.Mode], actions: Mapping[str, Action]) -> None:
     if job.data.get("status") == DONE:
         job.say("は終わっている")
         return
@@ -255,10 +263,13 @@ def _run(job: Job, choose: Callable[[Job, Mapping[str, Any]], str], actions: Map
             _record_stop(job, Halted())
             return
     try:
-        workflow = load(job.data["mode"])
-    except Exception as exc:  # noqa: BLE001 ファイル: 記録のモードの定義がこのバージョンに無い・読めない
-        _record_stop(job, Unreadable(f"モード {job.data['mode']} の工程の定義を読めない（{type(exc).__name__}）"))
+        mode = procedures.of_record(job.data["mode"])
+    except ValueError as exc:
+        _record_stop(job, Unreadable(str(exc)))
         return
+    if mode != job.data["mode"]:  # モードを 1 つの名前で持っていたバージョンの記録
+        job.save(mode=mode)
+    workflow = procedures.workflow_of(mode)
     _drive_from(job, workflow, actions)
 
 
@@ -327,43 +338,44 @@ def _check_version(job: Job, watch: bool) -> None:
 
 
 def _switch(job: Job) -> dict[str, Any]:
-    """記録の `switch`（切り替えの工程が決めた先のモード `mode`・進め直す工程 `step`・向き・理由）の定義を読み、記録のモードと次の工程を移して返す。
+    """見直しの工程が記録の `switch` に残した新しいモード（`mode` と理由）へ移り、組み立て直した工程の定義を返す。
 
-    モードと次の工程は 1 回の保存で移すので、もう一度実行すると切り替えた先のモードの定義で続きから進む。
-    切り替えは、元のモード（`from`）と切り替えた工程（`after`）・時刻を添えて記録の `mode_switches` へ足す。"""
-    to = job.data["switch"]
-    try:
-        workflow = load(to["mode"])
-    except Exception as exc:  # ファイル: 切り替える先のモードの定義がこのバージョンに無い・読めない
-        raise Unreadable(f"切り替える先のモード {to['mode']} の工程の定義を読めない（{type(exc).__name__}）") from exc
-    if to["step"] not in {s["id"] for s in workflow["steps"]}:
-        raise Unreadable(f"工程 {to['step']} がモード {to['mode']} の工程の定義に無い")
-    before = job.data.get("mode")
-    moved = {**to, "from": before, "after": job.data["step"], "at": now()}
+    切り替えは、元のモード（`from`）と見直した工程（`after`）・時刻を添えて記録の `mode_switches` へ足す。"""
+    to, before = job.data["switch"], job.data["mode"]
+    mode = procedures.of_record(to["mode"])
     job.save(
-        mode=to["mode"],
-        mode_reason=f"{before} から切り替えた: {to['reason']}",
-        mode_switches=[*job.data["mode_switches"], moved],
+        mode=mode,
+        mode_reason=f"途中で見直した: {to['reason']}",
+        mode_switches=[*job.data["mode_switches"], {**to, "from": before, "after": job.data["step"], "at": now()}],
         switch=None,
-        step=to["step"],
     )
-    job.say(f"モードを {before} から {to['mode']} へ切り替えた: {to['reason']}")
-    return workflow
+    job.say(f"モードを見直した: {procedures.mode_text(before)} → {procedures.mode_text(mode)}（{to['reason']}）")
+    return procedures.workflow_of(mode)
+
+
+def _detour(job: Job, workflow: Mapping[str, Any], done: str) -> list[str]:
+    """見直しの工程 `done` より前にあり、後から必要になってまだ通っていない工程（工程の `catch_up`。承認とレビュー）。"""
+    passed = {t["step"] for t in job.data["times"] if t["ok"]}
+    earlier = workflow["order"][: workflow["order"].index(done)]
+    return [s["id"] for s in workflow["steps"] if s.get("catch_up") and s["id"] in earlier and s["id"] not in passed]
 
 
 def _next_workflow(job: Job, workflow: Mapping[str, Any], done: str) -> Optional[Mapping[str, Any]]:
     """工程 `done` の後に進む工程を記録に残し、続きを進める工程の定義を返す。最後の工程を終えたら記録を終わりにして None。
 
-    切り替えの工程が記録の `switch` を残していれば、切り替えた先のモードの定義を返す（`_switch`）。"""
+    見直しの工程が記録の `switch` を残していれば、組み立て直した工程の定義を返す（`_switch`）。補う工程（`_detour`）があれば先に
+    流し、元の続きの工程と一緒に記録の `detour` に残す。"""
     if job.data.get("switch"):
-        return _switch(job)
-    order = [s["id"] for s in workflow["steps"]]
-    at = order.index(done) + 1
-    if at == len(order):
+        workflow = _switch(job)
+        after = procedures.step_after(workflow, done)
+        detour = [*_detour(job, workflow, done), *([after] if after else [])]
+    else:
+        detour = job.data.get("detour") or [procedures.step_after(workflow, done)]
+    if detour[0] is None:
         job.save(status=DONE)
         job.say(f"終わった: PR #{job.data['pr']} をマージした")
         return None
-    job.save(step=order[at])
+    job.save(step=detour[0], detour=detour[1:])
     return workflow
 
 
@@ -384,13 +396,13 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
             if "reject" not in step:
                 raise Failed(str(rejected)) from rejected
             job.say(f"{rejected} → {steps[step['reject']]['label']}")
-            job.save(step=step["reject"], feedback=rejected.reason)
+            job.save(step=step["reject"], feedback=rejected.reason, detour=None)
             continue
         except Unapproved as stale:
             if "approve" not in step:
                 raise Failed(str(stale)) from stale
             job.say(f"{stale} → {steps[step['approve']]['label']}")
-            job.save(step=step["approve"])
+            job.save(step=step["approve"], detour=None)
             continue
         except Failed as failed:
             _repair(job, workflow, actions, step, failed, used)
@@ -420,4 +432,4 @@ def _repair(
     job.say(f"{failed.reason} → {repair['label']}（{used[kind]}/{limit} 回目）")
     log = failed.log
     _step(job, step[kind], lambda: actions[repair["run"]](job, repair, log))
-    job.save(step=repair["then"])
+    job.save(step=repair["then"], detour=None)

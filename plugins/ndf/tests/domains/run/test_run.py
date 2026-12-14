@@ -3,17 +3,30 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 from typing import Iterable, Optional
 
 import pytest
 from ndf.adapters.github import Pull
-from ndf.domains.run import flow, steps
+from ndf.domains.run import flow, procedures, steps, switch
 from ndf.domains.run.outside import Answer, Behind, Conflict, Failed, Mode, Outside, Review
 from strategy_fixture import section
 
 from .conftest import git
+
+
+# 初期開発と、立ち上げのフェーズの影響ごとのモード
+PROTOTYPE = procedures.decided(users="initial")
+LIGHT = procedures.decided(users="early", impact="trivial", spec_change="none")
+STANDARD = procedures.decided(users="early", impact="normal")
+STRICT = procedures.decided(users="early", impact="critical")
+
+
+def picked(mode: dict, reason: str = "選んだ理由", files: tuple[str, ...] = ("a.txt",), routine: Optional[str] = None) -> Mode:
+    """モードを決める AI の回答。"""
+    return Mode(mode["impact"], mode["spec_change"], routine, list(files), reason, 0.25)
 
 
 class Fake(Outside):
@@ -35,8 +48,9 @@ class Fake(Outside):
         self.findings: list[list[dict]] = []  # レビューの回ごとの指摘。尽きたら指摘なし
         self.envs: list[Optional[dict]] = []  # AI と検査へ渡した環境
         self.dropped: list[tuple[Path, bool]] = []  # compose の環境を消した作業場所と、そのとき作業場所が残っていたか
-        self.switches: list[str] = []  # 切り替えの工程で選ぶ向き。尽きたら stay
-        self.decided: list[str] = []  # 切り替えの工程へ渡した指示
+        self.switches: list[dict] = []  # 見直しの工程で選ぶモード。尽きたら始めのモードのまま
+        self.decided: list[str] = []  # 見直しの工程へ渡した指示
+        self.who = "owner"
 
     def ask(self, prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
         self.calls.append("ask")
@@ -55,15 +69,24 @@ class Fake(Outside):
         return self.issue_text
 
     def pick_mode(self, prompt: str, cwd: Path, step: object, schema: str) -> Mode:
-        """AI の代わりに、文言だけの Issue は light、ほかは standard を選ぶ。"""
+        """AI の代わりに、文言だけの Issue は影響が軽微、ほかは通常を選ぶ。"""
         self.calls.append("mode")
         self.prompts.append(prompt)
-        return Mode("light" if "文言" in self.issue_text["title"] else "standard", ["a.txt"], "選んだ理由", 0.25)
+        return picked(LIGHT if "文言" in self.issue_text["title"] else STANDARD)
 
     def decide(self, prompt: str, cwd: Path, seconds: float, schema: str) -> tuple[dict, float, Optional[str]]:
-        """切り替えの工程の AI の代わり。`switches` の向きを順に選ぶ。"""
+        """見直しの工程の AI の代わり。`switches` のモードを順に選び、尽きたら指示に載った今の値を返す。"""
         self.decided.append(prompt)
-        return {"toward": self.switches.pop(0) if self.switches else "stay", "reason": "切り替えを決めた理由"}, 0.0, None
+        now = re.search(r"影響は (\w+)、仕様の変化は (\w+)）", prompt)
+        assert now is not None
+        impact, change = now.groups()
+        if self.switches:
+            to = self.switches.pop(0)
+            impact, change = to["impact"], to["spec_change"]
+        return {"impact": impact, "spec_change": change, "reason": "見直した理由"}, 0.0, None
+
+    def login(self) -> str:
+        return self.who
 
     def review(self, prompt: str, cwd: Path, step: object, schema: str) -> Review:
         self.calls.append("review")
@@ -97,7 +120,7 @@ def drive(main: Path, outside: Fake, number: int = 7) -> dict:
     folder = main / ".ndf/run"
     folder.mkdir(exist_ok=True)
     job = flow.Job.open(number, folder, main, outside)
-    flow.drive(job, flow.load("prototype"), steps.ACTIONS)
+    flow.drive(job, procedures.workflow_of(PROTOTYPE), steps.ACTIONS)
     return job.data
 
 
@@ -170,7 +193,7 @@ def test_宛て先のブランチにだけ_initial_があればメインディ�
     assert "phase" not in json.loads((repo / ".ndf/project.json").read_text())
     outside = Fake(repo)
     data = run_with_mode(repo, outside)
-    assert (data["status"], data["mode"], data["mode_reason"]) == ("done", "prototype", "フェーズが初期開発")
+    assert (data["status"], data["mode"]) == ("done", PROTOTYPE) and "フェーズが初期開発" in data["mode_reason"]
     assert "mode" not in outside.calls
 
 
@@ -186,7 +209,7 @@ def run_with_mode(main: Path, outside: Fake, number: int = 7) -> dict:
     folder = main / ".ndf/run"
     folder.mkdir(exist_ok=True)
     job = flow.Job.open(number, folder, main, outside)
-    flow.run(job, steps.choose_mode, steps.ACTIONS)
+    flow.run(job, switch.choose_mode, steps.ACTIONS)
     return job.data
 
 
@@ -208,19 +231,19 @@ def test_初期開発のフェーズは_AI_に聞かず_prototype_を通る(repo
     _with_phase(repo, "initial")
     outside = Fake(repo)
     data = run_with_mode(repo, outside)
-    assert (data["status"], data["mode"]) == ("done", "prototype")
+    assert (data["status"], data["mode"]) == ("done", PROTOTYPE)
     assert outside.calls[0] == "ask" and "テストは後からでもよい" in outside.prompts[0]
     assert data["times"][0]["step"] == "mode"
-    assert "Mode: prototype（フェーズが初期開発）" in outside.bodies[0]
+    assert "Mode: 利用者=作る人だけ・影響=重大・説明責任=ない・仕様の変化=判断・時期=事前（フェーズが初期開発" in outside.bodies[0]
 
 
 @pytest.mark.parametrize(
     ("issue", "mode", "rule"),
     [
-        ({"title": "文言を直す", "body": "画面の文言だけを変える"}, "light", "振る舞いもプログラムの構造も変えない"),
+        ({"title": "文言を直す", "body": "画面の文言だけを変える"}, LIGHT, "振る舞いもプログラムの構造も変えない"),
     ],
 )
-def test_立ち上げのフェーズは_AI_が選んだモードの工程を通り_記録と_PR_に残す(repo: Path, issue: dict, mode: str, rule: str) -> None:
+def test_立ち上げのフェーズは_AI_が選んだモードの工程を通り_記録と_PR_に残す(repo: Path, issue: dict, mode: dict, rule: str) -> None:
     _with_phase(repo, "early")
     outside = Fake(repo)
     outside.issue_text = issue
@@ -229,7 +252,7 @@ def test_立ち上げのフェーズは_AI_が選んだモードの工程を通�
     assert (data["status"], data["mode"], data["mode_files"]) == ("done", mode, ["a.txt"])
     assert outside.calls == ["mode", "ask", "check", "review", "pr", "merge", "close"]
     assert issue["body"] in outside.prompts[0] and rule in outside.prompts[1]
-    assert f"Mode: {mode}（選んだ理由）" in outside.bodies[0]
+    assert f"Mode: {procedures.mode_text(mode)}（選んだ理由）" in outside.bodies[0]
     assert "Review: 1 回（指摘を直した 0 回）。指摘は無い" in outside.bodies[0]
     assert data["usd"] == 0.875
     again = Fake(repo)
@@ -242,7 +265,7 @@ def test_standard_は設計の承認で止まり_承認すると実装からマ�
     outside = Fake(repo)
     outside.issue_text = {"title": "機能を足す", "body": "一覧に絞り込みを足す"}
     data = run_with_mode(repo, outside)
-    assert (data["status"], data["mode"], data["step"]) == ("waiting", "standard", "approve_design")
+    assert (data["status"], data["mode"], data["step"]) == ("waiting", STANDARD, "approve_design")
     assert outside.calls == ["mode", "ask"] and "設計書の該当する所へ、決めたことと危険を書く" in outside.prompts[1]
     assert data["approval"]["what"] == "設計" and data["approval"]["summary"] == "要約"
     assert "+1" in data["approval"]["diff"]  # 読む材料は作業場所の差分
@@ -286,7 +309,7 @@ def test_strict_は書き直す章を渡して一式を先に直し_設計のレ
     finding = {"severity": "major", "aspect": "public_contract", "path": "docs/app/detail/a.md", "line": None, "body": "戻し方が無い"}
     outside.findings = [[finding]]
     data = run_with_mode(repo, outside)
-    assert (data["status"], data["mode"], data["step"]) == ("waiting", "strict", "approve_design")
+    assert (data["status"], data["mode"], data["step"]) == ("waiting", STRICT, "approve_design")
     assert outside.calls == ["ask", "review", "ask"]  # 設計 → レビュー 1 回 → 指摘を直す。直した後は読み直さない
     assert "- docs/app/detail/a.md\n- docs/app/requirements.md\n" in outside.prompts[0] and "other.md" not in outside.prompts[0]
     assert "下書き" in outside.prompts[0] and "要求定義書・設計書・詳細設計書" in outside.prompts[0]
@@ -321,7 +344,7 @@ def test_モードを決められなければ_mode_の工程で止まり_再実�
     outside.pick_mode = broken  # type: ignore[method-assign]
     data = run_with_mode(repo, outside)
     assert (data["status"], data["step"], "mode" in data) == ("stopped", "mode", False)
-    assert run_with_mode(repo, Fake(repo))["mode"] == "standard"
+    assert run_with_mode(repo, Fake(repo))["mode"] == STANDARD
 
 
 MAJOR = {"severity": "major", "aspect": "public_contract", "path": "a.txt", "line": 1, "body": "引数の形が変わる"}
@@ -335,7 +358,7 @@ def test_standard_はレビューの指摘を直して検査から進め直し_P
     outside.findings = [[MAJOR, MINOR], [MINOR]]
     run_past_design(repo, outside)
     data = approved_at(repo, outside, "approve_merge")
-    assert (data["status"], data["mode"]) == ("done", "standard")
+    assert (data["status"], data["mode"]) == ("done", STANDARD)
     assert outside.calls == ["mode", "ask", "ask", "check", "review", "ask", "check", "review", "pr", "merge", "close"]
     assert "引数の形が変わる" in outside.prompts[4] and "気になる" not in outside.prompts[4]  # 直すのは must の重要度だけ
     assert "指針 3" not in outside.prompts[3] and "読みやすさ" in outside.prompts[3]
@@ -394,14 +417,12 @@ def test_レビューの_AI_は読むだけの_Tool_で作業場所へ閉じ込�
 
 
 def test_秘密に見える値を含む指摘は_PR_の本文で伏せ字になる(repo: Path) -> None:
-    _with_phase(repo, "initial")
+    _with_phase(repo, "early")
     outside = Fake(repo)
     token = "ghp_" + "a1B2c3D4e5F6g7H8i9J0"
     outside.findings = [[{**MINOR, "body": f"ログに {token} が出る"}]]
-    folder = repo / ".ndf/run"
-    folder.mkdir()
-    job = flow.Job.open(7, folder, repo, outside)
-    flow.drive(job, flow.load("light"), steps.ACTIONS)
+    outside.issue_text = {"title": "文言を直す", "body": "画面の文言だけを変える"}
+    run_with_mode(repo, outside)
     assert token not in outside.bodies[0] and "指摘:\n（伏せた）\n" in outside.bodies[0]
 
 
@@ -421,7 +442,7 @@ def test_上限まで指摘が残れば初期開発の外では止まり_再実�
 
 
 def _strict(outside: Fake) -> None:
-    outside.pick_mode = lambda *args: Mode("strict", ["a.txt"], "公開したコントラクトを変える", 0.25)  # type: ignore[method-assign]
+    outside.pick_mode = lambda *args: picked(STRICT, "公開したコントラクトを変える")  # type: ignore[method-assign]
 
 
 CRITICAL = {"severity": "critical", "aspect": "secrets_permissions_approval", "path": "docs/design.md", "line": 3, "body": "秘密が漏れる"}
@@ -435,7 +456,10 @@ def test_standard_は設計のレビューをせず_省いた理由を承認の�
     data = run_with_mode(repo, outside)
     assert "review" not in outside.calls
     note = data["approval"]["design_review"]
-    assert "設計のレビューをせずに承認へ進んだ" in note["skipped"] and "モード standard: 選んだ理由" in note["skipped"]
+    assert (
+        "設計のレビューをせずに承認へ進んだ" in note["skipped"]
+        and f"モード {procedures.mode_text(STANDARD)}: 選んだ理由" in note["skipped"]
+    )
     assert "異常系や競合の細部は書かず" in outside.prompts[1]
 
 
@@ -466,19 +490,6 @@ def test_strict_は_4_つの観点の重大な指摘のときだけ直した後�
     assert outside.calls.count("review") == rounds and outside.calls.count("ask") == 2  # 確かめで残った指摘は直さず承認へ
     if rounds == 2:
         assert data["approval"]["design_review"]["findings"] == [MAJOR]
-
-
-def test_初期開発のフェーズでは上限まで残った指摘を_PR_に残して進む(repo: Path) -> None:
-    _with_phase(repo, "initial")
-    outside = Fake(repo)
-    outside.findings = [[MAJOR]]
-    folder = repo / ".ndf/run"
-    folder.mkdir()
-    job = flow.Job.open(7, folder, repo, outside)
-    flow.drive(job, flow.load("light"), steps.ACTIONS)  # light はレビューを 1 回だけ行う
-    assert job.data["status"] == "done"
-    assert outside.calls == ["ask", "check", "review", "pr", "merge", "close"]
-    assert "Review: 1 回（指摘を直した 0 回）。指摘:\n- [major]" in outside.bodies[0]
 
 
 def test_検査の失敗は_AI_が直し_上限で止まる(repo: Path) -> None:
@@ -521,7 +532,7 @@ def test_マージ先との衝突は_AI_が直してからマージする(repo: 
 
 def test_衝突は直す回数と別に数え_文書の_AI_をやり直さない(repo: Path) -> None:
     outside, failures = Fake(repo), [Conflict("衝突", "a.txt")] * 4 + [Failed("CI", "ログ")] * 3
-    workflow = flow.load("prototype")
+    workflow = procedures.workflow_of(PROTOTYPE)
     actions = dict(steps.ACTIONS)
 
     def merge(job: flow.Job, step: object, failure: object) -> None:
@@ -659,7 +670,7 @@ def test_下書きを_AI_に渡して一式へ写させ_同じ_PR_で消す(repo
         return 70
 
     outside.ask, outside.create_pr = ask, create_pr  # type: ignore[method-assign]
-    flow.drive(job, flow.load("prototype"), steps.ACTIONS)
+    flow.drive(job, procedures.workflow_of(PROTOTYPE), steps.ACTIONS)
     assert job.data["status"] == "done", job.data.get("reason")
     assert "- issues/7/requirements.md\n- issues/7-8/design.md\n" in outside.prompts[1]
     assert "issues/70" not in outside.prompts[1]
@@ -775,8 +786,8 @@ def test_status_は記録から進み具合を出し_落ちたプロセスの記
 
     (repo / ".ndf/run").mkdir()
     job = flow.Job.open(7, repo / ".ndf/run", repo, Fake(repo))
-    job.data.update(mode="prototype", mode_reason="フェーズが初期開発")  # モードを決める工程を飛ばす
-    flow.run(job, steps.choose_mode, steps.ACTIONS)
+    job.data.update(mode=PROTOTYPE, mode_reason="フェーズが初期開発")  # モードを決める工程を飛ばす
+    flow.run(job, switch.choose_mode, steps.ACTIONS)
     assert (job.data["status"], job.data["pid"], job.data["host"]) == ("done", os.getpid(), socket.gethostname())
     start = job.data["pid_start"]
     stopped = Fake(repo)
@@ -803,7 +814,7 @@ def test_status_は記録から進み具合を出し_落ちたプロセスの記
     assert (items[7]["pr"], items[7]["usd"], items[8]["step"], items[8]["reason"]) == (70, 0.5, "merge", "CI が終わらない")
     assert (items[9]["step"], items[9]["started_at"]) == ("build", "2026-12-13T00:00:00+00:00")
     assert all(i["updated_at"] for i in items.values())
-    assert (out["metrics"]["status_version"], out["metrics"]["issues"]) == (1, 5)
+    assert (out["metrics"]["status_version"], out["metrics"]["issues"]) == (2, 5)
     assert run_cli.main(["--status", "8"]) == 0
     assert [i["name"] for i in json.loads(capsys.readouterr().out.strip().splitlines()[-1])["items"]] == ["#8"]
 

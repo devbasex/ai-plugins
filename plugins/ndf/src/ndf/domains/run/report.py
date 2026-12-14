@@ -70,8 +70,9 @@ def rows(folder: Path, until: str, numbers: Sequence[int] = ()) -> list[dict[str
     return [row(data, until) for data in issue_records(folder, numbers)]
 
 
-# 進み具合の形のバージョン。項目を消すか意味を変えるときに上げ、足すだけなら上げない（nd-factory が読む公開の形）
-STATUS_VERSION = 1
+# 進み具合の形のバージョン。項目を消すか意味を変えるときに上げ、足すだけなら上げない（nd-factory が読む公開の形）。
+# 2 は、`mode` が 1 つの名前から軸の値の組（利用者・影響・説明責任・仕様の変化・時期）になった
+STATUS_VERSION = 2
 # 記録は進行中のままで、進めていたプロセスが無い（落ちた・Ctrl+C）
 LOST = "lost"
 # NDF の新しいバージョンのために止まった `ndf run` の、進み具合に添える値（動いていた・新しいバージョンと `bin/ndf`）のキー（#5966）

@@ -11,9 +11,9 @@ from types import SimpleNamespace
 import pytest
 from ndf.contracts import exit_codes
 from ndf.domains.run import cli as run_cli
-from ndf.domains.run import detach, flow, steps, upgrade
+from ndf.domains.run import detach, flow, procedures, steps, switch, upgrade
 
-from .test_run import Fake, drive
+from .test_run import PROTOTYPE, Fake, drive
 
 
 def _cache(tmp_path: Path, *versions: str) -> tuple[dict[str, str], dict[str, Path]]:
@@ -78,7 +78,7 @@ def test_読めない形の記録では止まり理由を出す(repo: Path, chan
     outside = Fake(repo)
     job = flow.Job.open(7, folder, repo, outside)
     job.data.update(change)
-    flow.drive(job, flow.load("prototype"), steps.ACTIONS)
+    flow.drive(job, procedures.workflow_of(PROTOTYPE), steps.ACTIONS)
     assert job.data["status"] == "stopped" and outside.calls == []
     assert "記録の形を読めないので続けない" in job.data["reason"] and expect in job.data["reason"]
 
@@ -89,8 +89,8 @@ def test_読めないモードの記録では止まり理由を出す(repo: Path
     outside = Fake(repo)
     job = flow.Job.open(7, folder, repo, outside)
     job.data["mode"] = "無いモード"
-    flow.run(job, steps.choose_mode, steps.ACTIONS)
-    assert job.data["status"] == "stopped" and "モード 無いモード の工程の定義を読めない" in job.data["reason"]
+    flow.run(job, switch.choose_mode, steps.ACTIONS)
+    assert job.data["status"] == "stopped" and "モード 無いモード を読めない" in job.data["reason"]
 
 
 def test_relaunch_stop_ends_with_relaunch_code_and_hands_entry_to_loop(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

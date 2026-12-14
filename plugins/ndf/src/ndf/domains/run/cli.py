@@ -7,10 +7,10 @@
     ndf run --stop <Issue の番号>...      # 流している Issue を止める（#5874）
 
 AI は起動するたびに中継のアカウントの登録簿から起動先を選び直し、利用上限に当たれば替え先で実行し直す（`--account` で明示の名前を先に置く。#5857）。
-始めに Issue ごとにモードを決め、その工程の定義で進める（初期開発のフェーズなら prototype、ほかは AI が hotfix・light・standard・strict から選ぶ）。
+始めに Issue ごとにモード（利用者・影響・説明責任・仕様の変化・時期の 5 つの軸の値の組）を決め、値から組み立てた工程で進める（#6033）。
 途中で止まっても落ちても、同じコマンドをもう一度実行すれば続きから進む（記録は耐久ワークフロー。`record`）。
 AI が満たせなかった受け入れ条件を返すと、PR はマージしても Issue は閉じず、結果の `items` は `partial` で残りを `unmet` に出す（#5834）。
-承認の工程（standard・strict の設計の承認と、運用中のフェーズの本番へのマージの承認）では止まり、結果の `items` の `approval` に
+承認の工程（影響が通常・重大の設計の承認と、初期開発でないフェーズの本番へのマージの承認）では止まり、結果の `items` の `approval` に
 何を承認するかと読む材料を返す。利用者が回答した後にだけ `--approve`（却下なら `--reject <理由>`）を添えて実行し直すと、回答を記録に残して続きから進む。
 運用中のフェーズで `merge_base_branch`・`release_branch` の版上げの PR は、マージの前に承認で止まり、材料を結果の `metrics.release.approval` に返す。
 利用者が承認した後にだけ、Issue の番号を省いた `--release <幅> --approve` で続きから進む（#5851）。途中の進みは標準エラーに 1 行ずつ、結果は最後に結果 JSON で出す。
@@ -50,13 +50,28 @@ from ndf import cli, identity
 from ndf.adapters import git, github
 from ndf.contracts import result
 from ndf.core import places
-from ndf.domains.run import children, claims, detach, flow, halt, login, record, report, retention, steps, stop, stops
+from ndf.domains.run import (
+    children,
+    claims,
+    destination,
+    detach,
+    flow,
+    gate,
+    halt,
+    login,
+    procedures,
+    record,
+    report,
+    retention,
+    steps,
+    stop,
+    stops,
+    switch,
+)
 from ndf.domains.run.outside import Outside
 from ndf.domains.worktree import sweep
 
 TOOL = cli.tool_of(__name__)
-# 同時に進める数・AI に許す Tool・集計の最終工程を読む定義（どのモードの定義も同じ値を持つ）
-WORKFLOW = "prototype"
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -99,18 +114,21 @@ def _run_all(
     answer: Optional[tuple[bool, Optional[str]]] = None,
     account: Optional[str] = None,
 ) -> list[flow.Job]:
-    """Issue を進める。`answer`（承認か・却下の理由）を渡せば、先にどの Issue にも回答を記録する（待っていなければ `flow.NotWaiting`）。
+    """Issue を進める。`answer`（承認か・却下の理由）を渡せば、先にどの Issue にも回答を記録する（待っていなければ `flow.NotWaiting`、
+    承認を渡したのが設定したサービスの責任者でなければ `flow.NotApprover`）。
 
     `account` は AI を起動するアカウントの明示の名前（`--account`）。"""
-    workflow, folder = flow.load(WORKFLOW), places.prepare("ndf-run", main)
+    workflow, folder = procedures.all_steps(), places.prepare("ndf-run", main)
     outside = Outside(main, git.Git(main).remote_repo(), workflow["tools"], account)
     jobs = [flow.Job.open(n, folder, main, outside) for n in dict.fromkeys(numbers)]
     if answer is not None:
         waiting = [j for j in jobs if j.data.get("status") != flow.WAITING]
         if waiting:
             raise flow.NotWaiting(f"承認を待っていない Issue がある: {', '.join(f'#{j.number}' for j in waiting)}")
-        for job in jobs:
-            flow.answer(job, *answer)
+        approved = answer[0]
+        by = [gate.check_approver(destination.project(j), outside.login) if approved else None for j in jobs]
+        for job, who in zip(jobs, by):
+            flow.answer(job, *answer, who)
     busy = {j.number for j in jobs if report.busy_elsewhere(j.data)}
     for job in (j for j in jobs if j.number in busy):  # 同じ Issue を 2 つのプロセスで進めない
         job.data = {**job.data, "status": flow.STOPPED, "reason": f"別のプロセス（pid {job.data['pid']}）が進めている"}
@@ -131,7 +149,7 @@ def _claim_and_run(job: flow.Job, main: Path, outside: Outside) -> None:
     if job.data.get("status") != flow.DONE and claims.lock_all([job], main, outside):
         return
     try:
-        flow.run(job, steps.choose_mode, steps.ACTIONS)
+        flow.run(job, switch.choose_mode, steps.ACTIONS)
     finally:
         claims.unlock_finished([job], outside)
 
@@ -215,7 +233,7 @@ def _finished_summary(merged: int, partial: int, closed: int) -> str:
 
 def _release(level: str, main: Path, jobs: list[flow.Job], approve: bool = False) -> dict[str, Any]:
     """バージョンを上げて出す。出した後は記録に残し、同じ Issue でもう一度実行しても 2 度出さない。"""
-    rows = report.rows(places.prepare("ndf-run", main), flow.load(WORKFLOW)["lead_until"])
+    rows = report.rows(places.prepare("ndf-run", main), procedures.all_steps()["lead_until"])
     out = importlib.import_module("ndf.domains.run.release").release(level, main, rows, approve)
     for job in jobs:
         job.save(released=True)
@@ -224,7 +242,7 @@ def _release(level: str, main: Path, jobs: list[flow.Job], approve: bool = False
 
 
 def _report(numbers: list[int], main: Path) -> int:
-    items = report.rows(places.prepare("ndf-run", main), flow.load(WORKFLOW)["lead_until"], numbers)
+    items = report.rows(places.prepare("ndf-run", main), procedures.all_steps()["lead_until"], numbers)
     metrics = {**report.medians(items), "issues": len(items), "usd": round(sum(i["usd"] for i in items), 4)}
     summary = f"{len(items)} 件の Issue の時間と費用と手戻り率を集計した"
     return result.emit(result.result(TOOL, result.OK, summary, items=items, metrics=metrics), columns=report.COLUMNS)
@@ -349,7 +367,7 @@ def _main_body(argv: list[str]) -> int:
     notes = _sweep(main_dir) + _prune(main_dir)
     try:
         jobs = _run_all(args.issues, args.concurrency, main_dir, answer, args.account) if args.issues else []
-    except flow.NotWaiting as exc:
+    except (flow.NotWaiting, flow.NotApprover) as exc:
         parser.error(str(exc))
     items = [_item(j) for j in jobs]
     left = [i for i in items if i["result"] not in (flow.DONE, flow.PARTIAL, flow.CLOSED)]

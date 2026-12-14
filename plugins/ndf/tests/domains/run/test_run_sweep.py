@@ -14,7 +14,7 @@ from ndf import process_start
 from ndf.adapters.git import Git
 from ndf.adapters.github import Pull
 from ndf.domains.run import cli as run_cli
-from ndf.domains.run import flow, report, room, steps
+from ndf.domains.run import flow, procedures, report, room, steps
 from ndf.domains.run.outside import Answer
 from ndf.domains.worktree import cli as worktree_cli
 
@@ -62,7 +62,7 @@ def test_流し直している途中で別の_ndf_run_が片付けても_作業�
 
     job = flow.Job.open(7, merged / ".ndf/run", merged, Swept(merged))
     job.data["mode_reason"] = "テスト"
-    flow.run(job, lambda job, step: "prototype", steps.ACTIONS)
+    flow.run(job, lambda job, step: procedures.decided(users="initial"), steps.ACTIONS)
     assert job.data["status"] == "done"
     assert kept == [True]
 

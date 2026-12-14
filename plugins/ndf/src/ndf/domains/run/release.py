@@ -40,7 +40,8 @@ from ndf.core import branch_strategy, places
 from ndf.domains.project import measure_ci
 from ndf.domains.release import assemble, forms_decide, gather, included_decide, names_decide, ndf_settings, notes_decide, record_decide
 from ndf.domains.release import version_decide, version_store
-from ndf.domains.run import debt, gate, issues, lock, report
+from ndf.domains.run import debt, destination, flow, gate, issues, lock, report
+from ndf.domains.run.outside import Failed
 from ndf.domains.worktree import repo as worktrees
 
 T = TypeVar("T")
@@ -237,8 +238,16 @@ def _remove_place(run: _Run, path: Path) -> None:
 
 def _hold_for_approval(run: _Run, repo: Path, pull: github.Pull, approve: bool) -> None:
     """運用中のフェーズで、開発のブランチから本番ブランチへ入る版上げの PR は、承認した先頭でなければ `ApprovalWaiting` で止まる。"""
-    if run.source == run.target or not gate.guarded(branch_strategy.repo_phase(repo)):
+    phase = branch_strategy.repo_phase(repo)
+    if run.source == run.target or not gate.guarded(phase):
         return
+    project = destination.config_in(repo)
+    try:
+        gate.check_freeze(project, phase != "early")  # 変更を止める期間は、業務で使う多くの利用者のいるフェーズだけに効く
+        if approve:
+            gate.check_approver(project, lambda: run.hub.viewer().login)
+    except (flow.NotApprover, Failed) as exc:
+        raise ReleaseError(str(exc)) from exc
     folder = places.prepare("ndf-run", run.git.workdir())
     path = folder / APPROVAL_FILE
     held = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
@@ -248,7 +257,7 @@ def _hold_for_approval(run: _Run, repo: Path, pull: github.Pull, approve: bool) 
         return
     numbers = _pulls_since(run, run.store(run.git.workdir()))
     records = report.issue_records(folder)
-    material = gate.release_material("本番へのリリース", pull, run.hub.repo, numbers, records)
+    material = {**gate.release_material("本番へのリリース", pull, run.hub.repo, numbers, records), **gate.approvers(project)}
     if held.get("pr") == pull.number and not same:
         material["reask"] = f"承認を求めた {str(held['head'])[:12]} の後に版上げの PR の先頭が {pull.head_sha[:12]} に変わった"
     path.write_text(json.dumps({"pr": pull.number, "head": pull.head_sha, "approved": False}) + "\n", encoding="utf-8")

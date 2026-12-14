@@ -7,11 +7,11 @@ from pathlib import Path
 from typing import Optional
 
 from ndf.domains.records import glossary
-from ndf.domains.run import flow, steps, terms
+from ndf.domains.run import flow, procedures, steps, terms
 from ndf.domains.run.outside import Answer
 
 from .conftest import git
-from .test_run import Fake
+from .test_run import PROTOTYPE, Fake
 
 
 def _with_glossary(main: Path) -> None:
@@ -28,7 +28,7 @@ def _drive(main: Path, outside: Fake) -> flow.Job:
     folder = main / ".ndf/run"
     folder.mkdir(exist_ok=True)
     job = flow.Job.open(7, folder, main, outside)
-    flow.drive(job, flow.load("prototype"), steps.ACTIONS)
+    flow.drive(job, procedures.workflow_of(PROTOTYPE), steps.ACTIONS)
     return job
 
 
@@ -54,7 +54,7 @@ def test_用語集の使い方を指示に載せ_AI_が足した語から文書�
     folder.mkdir(exist_ok=True)
     job = flow.Job.open(7, folder, repo, outside)
     outside.ask, outside.create_pr = ask, create_pr  # type: ignore[method-assign]
-    flow.drive(job, flow.load("prototype"), steps.ACTIONS)
+    flow.drive(job, procedures.workflow_of(PROTOTYPE), steps.ACTIONS)
     assert job.data["status"] == "done", job.data.get("reason")
     assert "用語集（glossary.json。人が読む文書は docs/words.md）" in outside.prompts[0]
     assert shown["stale"] == []

@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from ndf.domains.run import flow, record, report, retention
+from ndf.domains.run import flow, procedures, record, report, retention
 
 from .test_run import Fake, drive
 
@@ -28,7 +28,7 @@ def test_期間より古い記録が周ごとに消え_report_の集計の値は
     folder = repo / ".ndf/run"
     assert drive(repo, Fake(repo))["status"] == "done"
     record.stop_dbos()
-    until = flow.load("prototype")["lead_until"]
+    until = procedures.all_steps()["lead_until"]
     before = report.rows(folder, until)
     assert retention.prune(folder) == []  # 期間の内は消さない
     assert retention.prune(folder, now=LATER) == [7]

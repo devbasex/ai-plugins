@@ -2019,16 +2019,63 @@
     {
       "term": "モード",
       "context": "ndf-workflow",
-      "meaning": "変更の目的物で決める工程の振り分け。上から operation / documentation / standard / legacy-refactor / light",
+      "meaning": "変更の目的物で決める工程の振り分け。上から operation / documentation / standard / legacy-refactor / light。ndf run では、軸（利用者・影響・説明責任・仕様の変化・時期）ごとに 1 つの値を持つ組",
       "code": "mode",
       "source": "plugins/ndf/skills/development-workflow/references/glossary.md"
     },
     {
       "term": "モードの切り替え",
       "context": "ndf-workflow",
-      "meaning": "ndf run の途中（設計の後とデプロイの前）に、AI が Issue と差分から後の工程のモードを strict へ上げるか軽い工程へ下げるかを決め、その工程の定義へ移ること。一度上げた後は下げない",
+      "meaning": "ndf run の途中（設計の後・実装の後・本番へのマージの前）に、差分から影響・説明責任・仕様の変化を決め直し、値が変わったら後の工程を組み立て直すこと。済んだ工程はやり直さず、後から必要になった承認とレビューだけを補う",
       "code": "switch",
       "source": "plugins/ndf/contracts/workflow/run/switch.md"
+    },
+    {
+      "term": "軸",
+      "context": "ndf-workflow",
+      "meaning": "開発方法論で、変更に掛ける手続きを決める 5 つの観点（利用者・影響・説明責任・仕様の変化・時期）。どの変更も軸ごとにちょうど 1 つの値を取り、その組が ndf run のモードになる",
+      "source": "docs/ndf/methodology.md"
+    },
+    {
+      "term": "説明責任",
+      "context": "ndf-workflow",
+      "meaning": "変える所について、外（監査人・認証機関・顧客とのコントラクト）へ統制を示す責任があるかを表す軸。当たる所は .ndf/project.json の change_control.accountability にパスと統制の名前で書く",
+      "code": "accountability",
+      "source": "docs/ndf/methodology.md"
+    },
+    {
+      "term": "仕様の変化",
+      "context": "ndf-workflow",
+      "meaning": "人が知っておくべき仕様がどれだけ変わるかを表す軸。値は判断・振る舞い・なし",
+      "code": "spec_change",
+      "source": "docs/ndf/methodology.md"
+    },
+    {
+      "term": "サービスの責任者",
+      "context": "ndf-workflow",
+      "meaning": "変更の害を負う側を代表する人。設計と本番へのマージ・リリースの承認を渡す。.ndf/project.json の change_control.service_owners に GitHub の login で書く",
+      "code": "service_owners",
+      "source": "docs/ndf/methodology.md"
+    },
+    {
+      "term": "定型の変更",
+      "context": "ndf-workflow",
+      "meaning": "前もって承認を済ませ、変更ごとの本番へのマージの承認を省く変更。.ndf/project.json の change_control.routine_changes に一覧を書き、影響が軽微か局所のものだけに効く",
+      "code": "routine_changes",
+      "source": "docs/ndf/methodology.md"
+    },
+    {
+      "term": "緊急の変更",
+      "context": "ndf-workflow",
+      "meaning": "遅れる間に害が広がるので、承認を決めた期限の内に事後に取る変更。人が緊急と決める",
+      "source": "docs/ndf/methodology.md"
+    },
+    {
+      "term": "変更を止める期間",
+      "context": "ndf-workflow",
+      "meaning": "決算期など、運用中のリポジトリが緊急の変更のほかを本番へ出さない期間。.ndf/project.json の change_control.freezes に書く",
+      "code": "freezes",
+      "source": "docs/ndf/methodology.md"
     },
     {
       "term": "pace",

@@ -2,13 +2,15 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "workflow/run/mode.schema.json",
   "title": "ndf run がモードを決める AI の回答",
-  "description": "初期開発でないリポジトリで、ndf run の始めに AI が選ぶモード。mode の値は同じフォルダの工程の定義（<mode>.json）の名前",
+  "description": "初期開発でないリポジトリで、ndf run の始めに AI が判定する軸の値。値の意味は同じフォルダの procedures.json の axes",
   "type": "object",
   "additionalProperties": false,
-  "required": ["mode", "files", "reason"],
+  "required": ["impact", "spec_change", "routine", "files", "reason"],
   "properties": {
-    "mode": {"type": "string", "enum": ["hotfix", "light", "standard", "strict"], "description": "選んだモード"},
+    "impact": {"type": "string", "enum": ["critical", "normal", "local", "trivial"], "description": "影響"},
+    "spec_change": {"type": "string", "enum": ["decision", "behavior", "none"], "description": "仕様の変化"},
+    "routine": {"type": ["string", "null"], "description": "当たった定型の変更の名前。一覧に当たらないか一覧が無ければ null"},
     "files": {"type": "array", "items": {"type": "string"}, "description": "変える見込みのファイル（リポジトリの根からのパス）"},
-    "reason": {"type": "string", "description": "選んだ理由の 1 文。選び方のどの項目に当たったか"}
+    "reason": {"type": "string", "description": "選んだ理由の 1 文。影響と仕様の変化のどの条件に当たったか"}
   }
 }

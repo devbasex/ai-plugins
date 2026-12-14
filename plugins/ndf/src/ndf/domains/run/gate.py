@@ -1,6 +1,8 @@
 """`ndf run` の本番へのマージの承認の材料と、承認を置くかの判定（#5851）。
 
-運用中のフェーズ（`early`・`production`）だけで、本番ブランチへのマージの前に人の承認を取る。初期開発（`initial`）では置かない。
+本番ブランチへのマージの前に人の承認を取る。初期開発（`initial`）では置かず、フェーズの無いリポジトリは運用中として扱う。
+承認するのは、リポジトリが設定したサービスの責任者（`change_control.service_owners`。害を負う側の代表）である（#6033）。設定があれば、
+それ以外の GitHub の利用者が渡した承認は受け取らない。設定が無ければ確かめず、無いことを材料に書く。
 材料は、含む PR・検証環境での確かめの結果（検証ブランチのデプロイの URL）・未検証の危険で、無い材料は「無し」でなく名前で書く。
 人が一度で判断でき、空の欄を「問題なし」と読まないようにするためである（11 系の `ndf-release-approval-materials.md` を継承）。
 承認の工程（`approve_merge`）は承認した先頭を記録の `merge_approved_head` に残し、マージの工程はその先頭でだけマージする。
@@ -9,26 +11,55 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from datetime import date
 from typing import Any, Optional
 
 from ndf.adapters import github
 from ndf.adapters.git import Git
 from ndf.adapters.github_pulls import pull_url
-from ndf.domains.run import destination
-from ndf.domains.run.flow import Job, Rejected, Unapproved, Waiting
+from ndf.domains.run import destination, procedures
+from ndf.domains.run.flow import Job, NotApprover, Rejected, Unapproved, Waiting
+from ndf.domains.run.outside import Failed
 from ndf.domains.run.reviews import review_line
 
-# 承認を置かないフェーズ（初期開発）。フェーズの無いリポジトリでも置かない
-INITIAL = "initial"
 # 危険が 1 つも無いときも、空の欄にせず何を確かめたかを書く
 NO_RISK = "未検証の危険: 残したレビューの指摘・満たしていない受け入れ条件・検証環境で確かめていない変更のどれも無い"
 NO_DEPLOY = "検証環境で確かめた結果は無い（理由は risks）"
 
 
 def guarded(phase: Optional[str]) -> bool:
-    """フェーズ `phase` が運用中（初期開発でない設定済みのフェーズ）なら真。"""
-    return phase is not None and phase != INITIAL
+    """フェーズ `phase` が運用中なら真。フェーズが無ければ運用中として扱う。"""
+    return phase != procedures.INITIAL
+
+
+def approvers(project: Mapping[str, Any]) -> dict[str, Any]:
+    """承認の材料に載せる、承認する人（サービスの責任者の設定）。"""
+    return {
+        "approvers": procedures.change_control(project, "service_owners")
+        or ["サービスの責任者の設定（change_control.service_owners）が無い"]
+    }
+
+
+def check_approver(project: Mapping[str, Any], login: Callable[[], str]) -> Optional[str]:
+    """承認を渡した GitHub の利用者（`login`）がサービスの責任者なら、その名前を返す。違えば `NotApprover`。設定が無ければ確かめずに None。"""
+    owners = procedures.change_control(project, "service_owners")
+    if not owners:
+        return None
+    who = login()
+    if who.lower() not in {o.lower() for o in owners}:
+        raise NotApprover(f"承認できるのはサービスの責任者（{', '.join(owners)}）だけで、{who or '読めない利用者'} は当たらない")
+    return who
+
+
+def check_freeze(project: Mapping[str, Any], to_production: bool, today: Optional[date] = None) -> None:
+    """本番へ出す変更で、今日がリポジトリの設定した変更を止める期間（始めと終わりの日を含む）なら `Failed`。"""
+    day = (today or date.today()).isoformat()
+    for row in procedures.change_control(project, "freezes"):
+        if to_production and row["from"] <= day <= row["to"]:
+            raise Failed(
+                f"変更を止める期間（{row['from']}〜{row['to']}。{row['reason']}）なので本番へ出さない。終わってからもう一度実行する"
+            )
 
 
 def into(branch: str) -> str:
@@ -60,7 +91,7 @@ def _named(lines: list[str], absent: str) -> list[str]:
 
 def merge_material(job_data: Mapping[str, Any], repo: str, what: str, head: str, targets: Sequence[str]) -> dict[str, Any]:
     """Issue の PR を本番ブランチへマージする前に読む材料。`targets` は設定の検証ブランチ（設定が無ければ空）。"""
-    data, mode = job_data, job_data.get("mode")
+    data, mode = job_data, procedures.mode_text(job_data["mode"])
     deploys, risks, done = [], [], _verify_rows(job_data)
     if not targets:
         risks.append("検証環境での確かめ: 検証ブランチ（branches.verify）の設定が無いので、検証環境で確かめていない")
@@ -83,6 +114,8 @@ def merge_material(job_data: Mapping[str, Any], repo: str, what: str, head: str,
         "into": into(data["base"]),
         "deploys_checked": _named(deploys, NO_DEPLOY),
         "risks": _named(risks, NO_RISK),
+        "left_procedures": procedures.left_to_people(data["mode"]),
+        "controls": data["controls"],
     }
     if data.get("reask"):
         material["reask"] = data["reask"]
@@ -118,25 +151,26 @@ def release_material(
 
 
 def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """運用中のフェーズで本番ブランチへマージする前に、承認を待つ。承認した先頭（記録の `merge_approved_head`）がそのままなら、もう一度は求めない。
+    """本番ブランチへマージする前に、承認を待つ（この工程を流すかは手続きの表が決める）。承認した先頭（記録の `merge_approved_head`）がそのままなら、もう一度は求めない。
 
     回答の後に作業ブランチの先頭が、止まったときに見せた先頭（記録の `approval.head`）から進んでいれば、承認にせず、もう一度承認を求める。"""
-    if not guarded(destination.base_phase(job)) or job.data["base"] != destination.production(job):
+    if job.data["base"] != destination.production(job):
         return
     head = Git(job.tree).rev_parse("HEAD")
     if job.data.get("merge_approved_head") == head:
         return
     targets = destination.verify_targets(job)
     given = job.data.get("answer")
+    people = approvers(destination.project(job))
     if given is None or given["step"] != step["id"]:
-        raise Waiting(merge_material(job.data, job.outside.repo, step["what"], head, targets))
+        raise Waiting({**merge_material(job.data, job.outside.repo, step["what"], head, targets), **people})
     job.save(answer=None)
     if not given["approved"]:
         raise Rejected(given["reason"] or "理由なし")
     shown = job.data["approval"]["head"]
     if shown != head:
         job.save(reask=f"承認した {shown[:12]} の後に作業ブランチへコミットが足された（今の先頭は {head[:12]}）")
-        raise Waiting(merge_material(job.data, job.outside.repo, step["what"], head, targets))
+        raise Waiting({**merge_material(job.data, job.outside.repo, step["what"], head, targets), **people})
     job.save(merge_approved_head=head, reask=None)
 
 

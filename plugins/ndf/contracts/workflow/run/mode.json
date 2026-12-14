@@ -1,8 +1,7 @@
 {
-  "summary": "ndf run の始めにモードを決める工程。フェーズ（.ndf/project.json の phase）が initial なら prototype にし、ほかは指示 prompt（同じフォルダの .md）を AI に渡して、回答の形 schema の mode の選択肢から 1 つを選ばせる。選んだ名前の工程の定義（<mode>.json）で後の工程を進める。id は記録の step と times に残す工程の名前。tools は AI に許す Tool（読むだけ）。seconds は時間の上限",
+  "summary": "ndf run の始めにモード（procedures.json の軸の値の組）を決める工程。利用者はフェーズ（.ndf/project.json の phase。無ければ運用中）、影響と仕様の変化と定型の変更に当たるかは指示 prompt（同じフォルダの .md）を渡した AI、説明責任は変える見込みのファイルと設定（change_control.accountability）の照らし合わせで決める。フェーズが initial なら工程が影響と仕様の変化で変わらないので、AI に聞かない。id は記録の step と times に残す工程の名前。tools は AI に許す Tool（読むだけ）。seconds は時間の上限",
   "id": "mode",
   "label": "モードを決める",
-  "initial": "prototype",
   "prompt": "mode.md",
   "schema": "mode.schema.json",
   "tools": "Read,Grep,Glob",

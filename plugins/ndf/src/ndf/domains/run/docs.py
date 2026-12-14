@@ -46,17 +46,23 @@ def _globs_of(chapter: Path) -> list[str]:
     return list(head["covers"]) if "covers" in head else []
 
 
-def _changed(git: Git, since: str, paths: Iterable[str] = ()) -> list[str]:
+def staged_files(git: Git, since: str, paths: Iterable[str] = ()) -> list[str]:
+    """`since` から index までに変えたファイル。`paths` を渡せばその中だけ。"""
     return [p for p in git.run("diff", "--staged", "--name-only", "--no-renames", "-z", since, "--", *paths).split("\0") if p]
+
+
+def staged_diff(git: Git, since: str) -> str:
+    """`since` から index までの差分。"""
+    return git.run("diff", "--staged", since)
 
 
 def match_chapters(git: Git, tree: Path, chapters: Sequence[Path], since: str) -> Match:
     """`since` から変えたファイルを、詳細設計書の `covers` と照らす。どこも受け持たない文書（`.md`）は数えない。"""
-    changed = [p for p in _changed(git, since) if not p.startswith(f"{ROOT}/")]
+    changed = [p for p in staged_files(git, since) if not p.startswith(f"{ROOT}/")]
     owners: dict[str, list[str]] = {p: [] for p in changed}
     for chapter in chapters:
         globs = [f":(glob){g}" for g in _globs_of(chapter)]
-        for path in _changed(git, since, globs) if globs else []:
+        for path in staged_files(git, since, globs) if globs else []:
             if path in owners:
                 owners[path].append(str(chapter.relative_to(tree)))
     owned: dict[str, list[str]] = {}
@@ -142,7 +148,7 @@ def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     with terms.render_after(tree):
         answer = job.outside.ask(prompt, tree, step["seconds"])
     git.run("add", "-A")
-    written = _changed(git, since, [str(t.relative_to(tree)) for t in targets])
+    written = staged_files(git, since, [str(t.relative_to(tree)) for t in targets])
     if drafts:
         _remove_drafts(git, tree, drafts, draft_files, written)
         git.run("add", "-A")

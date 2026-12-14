@@ -1,13 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "workflow/run/switch.schema.json",
-  "title": "ndf run がモードを途中で切り替える AI の回答",
-  "description": "ndf run の切り替えの工程（設計の後・デプロイの前）で、AI が差分と Issue から選ぶ向き。up と down は工程の定義の同じ名前の選択肢、stay は今のモードのまま進む",
+  "title": "ndf run がモードを途中で見直す AI の回答",
+  "description": "ndf run の見直しの工程（設計の後・実装の後・本番へのマージの前）で、AI が差分と Issue から判定し直す軸の値。値の意味は同じフォルダの procedures.json の axes",
   "type": "object",
   "additionalProperties": false,
-  "required": ["toward", "reason"],
+  "required": ["impact", "spec_change", "reason"],
   "properties": {
-    "toward": {"type": "string", "enum": ["up", "down", "stay"], "description": "選んだ向き"},
+    "impact": {"type": "string", "enum": ["critical", "normal", "local", "trivial"], "description": "影響"},
+    "spec_change": {"type": "string", "enum": ["decision", "behavior", "none"], "description": "仕様の変化"},
     "reason": {"type": "string", "description": "選んだ理由の 1 文。どの条件に当たったか"}
   }
 }

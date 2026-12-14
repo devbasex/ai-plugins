@@ -240,13 +240,13 @@ def test_report_steps_go_into_the_body_without_stopping(made: SimpleNamespace, m
     assert recorded and run_release.notes_decide.mismatched(body, recorded) == []
 
 
-def _develop_to_main(made: SimpleNamespace, phase: str | None = None, strategy: str = "merge_base_branch") -> None:
+def _develop_to_main(made: SimpleNamespace, phase: str = "initial", strategy: str = "merge_base_branch") -> None:
     """開発のブランチが develop・本番ブランチが main のリリース方式 `strategy` の設定にし、develop へ #6 を入れる。"""
     project = json.loads((made.work / ".ndf/project.json").read_text())
     branches = {"release_strategy": strategy, "branches": {"base": "develop", "production": "main"}}
     sprint = section("mobile" if strategy == "release_branch" else "web-develop")["sprint"]
     project["branch_strategy"] |= branches | {"sprint": sprint}
-    _write(made.work, ".ndf/project.json", project | ({"phase": phase} if phase else {}))
+    _write(made.work, ".ndf/project.json", project | {"phase": phase})
     git_sandbox.sh(made.work, "commit", "-qam", "Merge pull request #6 from o/faster")
     git_sandbox.sh(made.work, "push", "-q", "origin", "HEAD:refs/heads/develop")
 
