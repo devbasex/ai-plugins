@@ -9254,6 +9254,13 @@
       "meaning": "GitHub の Issue の依存の機能で、ある Issue が前提にする別の Issue を指すリンク。ndf queue は判断の AI が見つけた意味の依存をここへ足し（足すだけで消さない）、開いた blocked by が残る Issue をどのマシンでも流さない",
       "source": "plugins/ndf/src/ndf/domains/queue/plan.py",
       "code": "blocked_by"
+    },
+    {
+      "term": "起票元",
+      "context": "ndf-parallel",
+      "meaning": "ndf queue が利用先のリポジトリで見つけた NDF の不具合を NDF のリポジトリへ起票したときの、起票したリポジトリ（owner/name）。本文の先頭とラベル `ndf: from <リポジトリ>` に残し、マシンの名前は使わない。起票元を計画に持つマシンはその Issue を先に流し、ほかのマシンは空いたときだけ流す",
+      "source": "plugins/ndf/src/ndf/domains/queue/world.py",
+      "code": "from_label"
     }
   ]
 }

@@ -11,16 +11,18 @@
    `rules.release` が null（ブランチ戦略の設定が無い）か `rules.release.release_pr` が false（スプリントの PR が本番の PR を兼ねる）なら release は null にする。
    `rules.release.versioned` が false（版数を持たない）なら幅を選ばず、本番へ出すかだけを決める。出すなら patch、出さないなら null を返す（ndf queue はどの幅も「本番へ出す」と読む）
    `rules.approval.production` が true（運用中のフェーズで、本番ブランチ `rules.production` へ入れる前に人の承認が必要）なら、patch も ndf queue が人に質問し、回答するまで出さない
+   `downstream` は、利用先のリポジトリの開いた Issue（`waiting`）が blocked by に持ち、前のバージョン（`since`）の後に閉じた Issue。リリース済みのバージョンに入っていない直しを利用先が待っているので、バージョンを出す理由にする（`error` があれば読めなかった）
    minor・major は ndf queue が人に質問し（`plan` の `release_ask`）、回答するまで出さない。`wishes` にその質問への回答（例「12.3.0 で出す」「PATCH で出す」「まだ出さない」）があれば、回答のバージョン種別を release に、`release_answered` を true にする（まだ出さないなら release は null）
 7. 人の要望（`wishes`）は必ず反映する（例「#123 を先に」「この Issue はやらない」）
 8. 確かめ待ち（`verifying`。`ndf run` が `partial` で終わり、満たしていない受け入れ条件 `run.unmet` が残った Issue）: 実装があっても close・queue に入れない（入れてもスクリプトが行わない）。本文の `## 進行`（`progress`）に確かめの結果が書かれていれば、それを根拠に閉じるか流し直すかを決める
 9. 承認待ち（`plan` の `approvals`。運用中のフェーズで `ndf run` が本番へのマージの前に人の承認を待っている Issue）: queue に入れない。`wishes` がその Issue を `#番号` で挙げて承認・却下と回答していれば、approvals にその回答（却下なら要望に書かれた理由）を書く。回答が無ければ approvals は空にし、承認を推測で書かない
 10. 意味の順序の共有: ある Issue が別の Issue の結果を前提にすると分かったら、blocked_by に足す（GitHub の Issue の依存になり、他のマシンの queue も読む）。`issues` の `blocked_by` は開いた blocked by の数で、0 でない Issue は流れない。依存の確かな根拠があるときだけ足し、優先順位だけの理由では足さない
 11. 他のマシンが流している Issue（`plan` の `locked`）: queue に入れても流れない。ロックが外れたら流れる
+12. NDF の不具合（`ndf_bugs`）: 止まった Issue の工程と理由が、利用先のコードや Issue でなく NDF（`ndf run`・`ndf queue` などの工程）の誤りによるなら、利用先で回避して終わらせず ndf_bugs に入れる。ndf queue が NDF のリポジトリ（公開）へ起票し、止まった Issue をその直しが閉じるまで流さない。同じ形の不具合には同じ題を付ける。本文には利用先の業務の中身・組織名・環境の値を書かない。`foreign` は、ほかのリポジトリ（`from`）が NDF の不具合として起票した Issue で、ndf queue が並べ方を決める
 
 人に問うのは、AI が持たない情報（業務の優先度・お金・外部との約束など）が必要なときと、フェーズとモードの決まり（`rules` の `phase`・`approval`）で承認が必要なときだけにする。フェーズ・ブランチ・承認・リリースの形は `rules` を使い、`.ndf/project.json` を読み直さない（`rules` は宛て先のブランチ `rules.base` にコミットされた設定。`rules.error` があれば設定が壊れている）。材料から決められることは自分で決める。流している Issue（`running`）は止めない・queue に入れない。
 
-返すもの: close・merge・append・queue・ask・approvals・blocked_by・release・release_answered・evidence。根拠の値と文は、Issue と同じ言語で書く。
+返すもの: close・merge・append・queue・ask・approvals・blocked_by・release・release_answered・ndf_bugs・evidence。根拠の値と文は、Issue と同じ言語で書く。
 
 # 材料
 

@@ -45,6 +45,7 @@ def answer(**over: Any) -> dict[str, Any]:
         "blocked_by": [],
         "release": None,
         "release_answered": False,
+        "ndf_bugs": [],
         "evidence": "値",
         **over,
     }
@@ -61,12 +62,16 @@ class Fake:
         self.states: dict[int, tuple[Optional[str], Optional[str], Optional[str]]] = {}
         self.expired: dict[str, str] = {}  # 切れている認証の種類と理由
         self.red: Optional[dict[str, Any]] = None  # デフォルトブランチの CI が落ちていればその値
+        self.accounts: list[dict[str, Any]] = []  # アカウントごとの使用率の行（空なら絞らない）
 
     def limits(self, main: str) -> dict[str, Any]:
         return LIMITS
 
     def auth(self, main: str) -> dict[str, str]:
         return dict(self.expired)
+
+    def usage(self) -> list[dict[str, Any]]:
+        return [dict(a) for a in self.accounts]
 
     def measure(self, main: str, last: Any) -> trigger.Measured:
         return trigger.Measured("c1", self.lines, 0)
@@ -233,18 +238,43 @@ def test_中断の間は判断も起動もせず_流している_ndf_run_に止�
     assert state["repos"][MAIN]["running"] == [1, 3]
 
 
-def test_判断が_patch_なら流している_Issue_が無くなった後に_patch_で版上げを起動する(tmp_path: Path) -> None:
-    world = Fake([answer(queue=[1, 2]), answer(release="patch"), answer()], concurrency=2)
+def test_流している_Issue_が_5_件あっても判断が_patch_を出すと決めた周で版上げを起動する(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1, 2, 3, 4, 5, 6, 7]), answer(queue=[6, 7], release="patch")], concurrency=5)
     plan.turn(tmp_path, world, [MAIN])
     world.states[1] = ("stopped", "check", "検査が落ちた")
-    state = plan.turn(tmp_path, world)  # 2 を流している間に patch と判断した
-    assert not any(c[0] == "release" for c in world.calls)
-    assert (state["repos"][MAIN]["release"], state["repos"][MAIN]["release_ask"]) == ("patch", None)  # patch は問わない
     world.calls.clear()
-    world.states[2] = ("done", None, None)
+    state = plan.turn(tmp_path, world)  # 2〜5 と、空いたスロットへ 6 を流す
+    assert [c for c in world.calls if c[0] in ("launch", "release")] == [("release", "patch"), ("launch", 6)]
+    entry = state["repos"][MAIN]
+    assert (len(entry["running"]), entry["release"], entry["release_ask"]) == (5, None, None)  # patch は問わない
+
+
+def test_版上げが動いている間は_2_本目の版上げを起動せず_終わったら起動する(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    world = Fake([answer(queue=[1, 2], release="patch")], concurrency=2)
+    monkeypatch.setattr(world, "releasing", lambda main: True)
+    state = plan.turn(tmp_path, world, [MAIN])
+    assert not any(c[0] == "release" for c in world.calls)
+    assert state["repos"][MAIN]["release"] == "patch"  # 判断は残り、動いている版上げが終わってから起動する
+    monkeypatch.setattr(world, "releasing", lambda main: False)
+    world.states[1] = ("done", None, None)
     state = plan.turn(tmp_path, world)
-    assert world.calls == [("judge", ("出来事: 待ち行列が空いた",)), ("release", "patch")]
+    assert ("release", "patch") in world.calls
     assert state["repos"][MAIN]["release"] is None
+
+
+def test_次のバージョンの見込みは判断の結果と理由を持つ(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    world = Fake(
+        [answer(queue=[1], evidence="前のバージョンから 3 行"), answer(release="patch", evidence="利用先が #70 を待つ")], concurrency=1
+    )
+    state = plan.turn(tmp_path, world, [MAIN])
+    assert plan.release_outlook(plan.initial() | {"repos": {MAIN: plan.new_entry()}}, MAIN)["state"] == "unjudged"
+    assert plan.release_outlook(state, MAIN) == {"state": "not_yet", "level": None, "reason": "前のバージョンから 3 行",
+                                                 "judged_at": state["judgments"][-1]["at"]}  # fmt: skip
+    monkeypatch.setattr(world, "releasing", lambda main: True)
+    world.states[1] = ("stopped", "check", "検査が落ちた")
+    state = plan.turn(tmp_path, world)
+    got = plan.release_outlook(state, MAIN)
+    assert (got["state"], got["level"], got["reason"]) == ("starting", "patch", "利用先が #70 を待つ")
 
 
 @pytest.mark.parametrize("level", ["minor", "major"])
@@ -565,6 +595,137 @@ def test_回っている周へ足したリポジトリは判断して流し_外�
     resting.join(60)
     assert list(done[0]["repos"]) == [MAIN]
     assert ("launch", 12) not in world.calls
+
+
+def _account(name: str, limited: bool = False, near: bool = False, reset_at: Optional[float] = None) -> dict[str, Any]:
+    return {"name": name, "limited": limited, "near": near, plan.RESETS: reset_at}
+
+
+def test_すべてのアカウントが上限の間は新しい_ndf_run_を始めず_いちばん早いリセットを出して休み_リセットの後に続きから流す(
+    tmp_path: Path,
+) -> None:
+    world = Fake([answer(queue=[1, 2, 3])], concurrency=1)
+    plan.turn(tmp_path, world, [MAIN])  # 1 を流している
+    world.calls.clear()
+    early, late = time.time() + 3600, time.time() + 7200
+    world.accounts = [_account("a", limited=True, reset_at=late), _account("b", limited=True, reset_at=early)]
+    world.states[1] = ("done", None, None)  # スロットが空いたが、すべてのアカウントが上限なので 2 を流さない
+    done: list[dict[str, Any]] = []
+    resting = threading.Thread(target=lambda: done.append(plan.turn(tmp_path, world)))
+    resting.start()
+    end = time.monotonic() + 30
+    while (got := plan.last_cycle(tmp_path)) is None or not got.data or not got.data.get("usage"):
+        assert time.monotonic() < end, "待ちの上限を超えた"
+        time.sleep(0.05)
+    expected = datetime.fromtimestamp(early).astimezone().isoformat(timespec="minutes")
+    assert got.data["usage"] == {"state": plan.LIMITED, "slots": 0, plan.RESETS: expected}
+    time.sleep(0.3)  # 休みの読み直しを何度か回しても起動しない
+    assert world.calls == []
+    world.accounts = [_account("a"), _account("b", limited=True, reset_at=early)]  # a の窓がリセットされた
+    resting.join(60)
+    assert world.calls == [("launch", 2)]
+    assert done[0]["usage"] is None
+    assert (done[0]["repos"][MAIN]["running"], done[0]["repos"][MAIN]["queue"]) == ([2], [3])
+
+
+def test_すべてのアカウントが見込みの量を残りに入れられなければ同時に流す数を減らす(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1, 2, 3])], concurrency=3)
+    world.accounts = [_account("a", near=True), _account("b", limited=True)]
+    state = plan.turn(tmp_path, world, [MAIN])
+    assert [c for c in world.calls if c[0] == "launch"] == [("launch", 1)]
+    assert state["usage"] == {"state": plan.NEAR, "slots": plan.NEAR_SLOTS, plan.RESETS: None}
+
+
+def test_使用率で絞るのはすべてのアカウントが見込みの量を残りに入れられないか上限のときだけ() -> None:
+    assert plan.throttle([], 3) is None  # 登録簿にアカウントが無い
+    assert plan.throttle([_account("a", near=True), _account("b")], 3) is None  # 1 つでも余裕があれば絞らない
+    assert plan.throttle([_account("a", limited=True)], 3) == {"state": plan.LIMITED, "slots": 0, plan.RESETS: None}  # 時刻が分からない
+
+
+FAC, NDF = "/repo/fac", "/repo/ai"
+NAMES = {FAC: "o/fac", NDF: "devbasex/ai-plugins"}
+
+
+class Marked(Fake):
+    """リポジトリごとに回答・起票元のラベル・blocked by を持つ偽の外の口。NDF の不具合の起票は blocked by を足して 950 を返す（#5897）。"""
+
+    def __init__(self, answers: dict[str, list[dict[str, Any]]], concurrency: int = 1):
+        super().__init__([], concurrency)
+        self.by_main = {main: list(got) for main, got in answers.items()}
+        self.foreign: dict[str, list[dict[str, Any]]] = {}
+        self.blockers: dict[str, list[int]] = {}  # GitHub の開いた blocked by が残る Issue
+
+    def blocked(self, main: str) -> list[int]:
+        return list(self.blockers.get(main, []))
+
+    def materials(self, main: str, entry: Any, looked: Any, wishes: Any) -> dict[str, Any]:
+        got = super().materials(main, entry, looked, wishes)
+        return {**got, "repo": NAMES[main], "foreign": self.foreign.get(main, [])}
+
+    def judge(self, main: str, materials: Any) -> tuple[dict[str, Any], float]:
+        self.calls.append(("judge", main))
+        return self.by_main[main].pop(0), 0.5
+
+    def report_ndf(self, main: str, source: int, title: str, text: str) -> int:
+        self.calls.append(("report_ndf", main, source, title, text))
+        self.blockers.setdefault(main, []).append(source)  # 止まった Issue の blocked by に入る
+        return 950
+
+
+def _bug(issue: int) -> dict[str, Any]:
+    return {
+        "issue": issue,
+        "title": "ndf run: 検査が工程の外のファイルで落ちる",
+        "body": "検査の範囲が誤る",
+        "evidence": "工程 check の理由",
+    }
+
+
+def test_NDF_の不具合と判断した止まりは起票し_止まった_Issue_を_blocked_by_が外れるまで流さない(tmp_path: Path) -> None:
+    world = Marked({FAC: [answer(queue=[3, 4]), answer(queue=[3, 4], ndf_bugs=[_bug(3)]), answer(queue=[3])]})
+    plan.turn(tmp_path, world, [FAC])
+    world.calls.clear()
+    world.states[3] = ("stopped", "check", "検査が落ちた")
+    state = plan.turn(tmp_path, world)
+    report = [c for c in world.calls if c[0] == "report_ndf"]
+    assert len(report) == 1 and report[0][1:4] == (FAC, 3, "ndf run: 検査が工程の外のファイルで落ちる")
+    assert "工程 check の理由" in report[0][4]  # 判断の根拠も本文に載る
+    entry = state["repos"][FAC]
+    assert (entry["queue"], entry["running"], entry["stuck"]) == ([], [4], [])  # 判断が 3 を戻しても流さない
+    assert entry["blocked"] == [3]  # GitHub の blocked by を読み直す前から流さない
+    world.calls.clear()
+    world.states[4] = ("done", None, None)
+    state = plan.turn(tmp_path, world)  # 待ち行列が空いて判断し直す。blocked by が残る 3 は流さない
+    assert [c for c in world.calls if c[0] == "launch"] == []
+    assert (state["repos"][FAC]["queue"], state["repos"][FAC]["blocked"]) == ([], [3])
+
+
+def test_起票元を計画に持つマシンは起票した_NDF_の_Issue_を先に流す(tmp_path: Path) -> None:
+    world = Marked({FAC: [answer()], NDF: [answer(queue=[20, 950])]})
+    world.foreign[NDF] = [{"issue": 950, "from": "o/fac", "at": datetime.now(timezone.utc).isoformat()}]
+    state = plan.turn(tmp_path, world, [FAC, NDF])
+    assert [c for c in world.calls if c[0] == "launch"] == [("launch", 950)]
+    assert state["repos"][NDF]["queue"] == [20]
+
+
+def test_ほかのリポジトリが起票した_Issue_は後ろに置き_流す_Issue_が尽きてスロットが空いたときだけ流す(tmp_path: Path) -> None:
+    world = Marked({NDF: [answer(queue=[950, 20])]})
+    world.foreign[NDF] = [{"issue": 950, "from": "o/fac", "at": datetime.now(timezone.utc).isoformat()}]
+    plan.turn(tmp_path, world, [NDF])
+    assert [c for c in world.calls if c[0] == "launch"] == [("launch", 20)]
+    world.calls.clear()
+    world.states[20] = ("done", None, None)
+    state = plan.turn(tmp_path, world)
+    assert world.calls == [("launch", 950)]
+    assert state["repos"][NDF]["running"] == [950]
+
+
+def test_ほかのリポジトリが起票した_Issue_でも起票から長く開いていればほかと同じ順で流す(tmp_path: Path) -> None:
+    world = Marked({NDF: [answer(queue=[950, 20])]})
+    old = datetime.now(timezone.utc) - timedelta(seconds=plan.limits.seconds(plan.FOREIGN) + 60)
+    world.foreign[NDF] = [{"issue": 950, "from": "o/fac", "at": old.isoformat()}]
+    plan.turn(tmp_path, world, [NDF])
+    assert [c for c in world.calls if c[0] == "launch"] == [("launch", 950)]
 
 
 def _wait_for(folder: Path, done: Any) -> None:

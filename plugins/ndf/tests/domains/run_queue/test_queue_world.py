@@ -10,7 +10,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from relay_children import put_usage, register
 from strategy_fixture import section
+from ndf.contracts import facts
 from ndf.domains.queue import plan
 from ndf.domains.queue import world as world_mod
 
@@ -145,6 +147,45 @@ def test_順序は_GitHub_の_blocked_by_へ足し_開いた_blocked_by_が残�
     assert world.blocked("/repo") == [2]
 
 
+def test_利用先が待っている直しがマージ済みで未リリースなら判断の材料に入る(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    url = "https://github.com/o/r/issues/"
+    closed = [  # 前のバージョンの後に閉じた Issue（GitHub の検索の結果）
+        {"number": 5903, "title": "直した", "issue_dependencies_summary": {"blocked_by": 0, "blocking": 1}},
+        {"number": 5904, "title": "誰も待たない", "issue_dependencies_summary": {"blocked_by": 0, "blocking": 0}},
+        {"number": 5905, "title": "依存の集計が無い"},
+    ]
+    blocking = [
+        {"number": 576, "title": "実機で確かめる", "state": "open", "html_url": "https://github.com/volareinc/nd-factory/issues/576"},
+        {"number": 9, "title": "同じリポジトリ", "state": "open", "html_url": f"{url}9"},
+        {"number": 500, "title": "閉じた", "state": "closed", "html_url": "https://github.com/volareinc/nd-factory/issues/500"},
+    ]
+    asked: list[Any] = []
+
+    class DepHub(Hub):
+        def rest(self, method: str, path: str, payload: Any = None, params: Any = None) -> Any:
+            asked.append((path, params))
+            return {"items": closed}
+
+        def pages(self, path: str, query: Any = None) -> list[dict[str, Any]]:
+            asked.append((path, query))
+            return blocking
+
+    world = world_mod.World(1)
+    monkeypatch.setattr(world, "_hub", lambda main: DepHub())
+    monkeypatch.setattr(world, "_since", lambda main: (None, "main", "c9", "v12.2.3", "2026-12-13T09:00:00+09:00"))
+    got = world.downstream("/repo")
+    assert got == [{
+        "issue": 5903, "title": "直した", "since": "v12.2.3",
+        "waiting": [{"repo": "volareinc/nd-factory", "number": 576, "title": "実機で確かめる"}],
+    }]  # fmt: skip
+    assert asked == [
+        ("/search/issues", {"q": "repo:o/r is:issue is:closed closed:>2026-12-13T00:00:00Z", "per_page": 100}),
+        ("/repos/o/r/issues/5903/dependencies/blocking", {"per_page": 100}),
+    ]
+    monkeypatch.setattr(world, "downstream", lambda main: got)
+    assert _material(world, monkeypatch, tmp_path, world_mod.repo_rules({}, "main"))["downstream"] == got
+
+
 def _material(world: world_mod.World, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, rules: dict[str, Any]) -> dict[str, Any]:
     hub = Hub()
     hub.pages = lambda path, params: []  # type: ignore[attr-defined]
@@ -239,3 +280,115 @@ def test_認証は_gh_の_401_と_claude_のログインの止まりを種類ご
     got = world.auth("/repo")
     assert set(got) == {"gh", "claude"} and "Bad credentials" in got["gh"]
     assert world.auth("/repo") == {"claude": "ログインしていない"}
+
+
+def test_アカウントの使用率は登録簿の取得の記録から上限と見込みの量が入らないこととリセットの時刻を読む(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in (*facts.ids("env", child="account-drop"), "NDF_ACCOUNTS_DIR", "NDF_CLAUDE_ACCOUNT", "NDF_RELAY_DIR", "NDF_RELAY_PIN"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("CLAUDE_CODE_USE_BEDROCK", raising=False)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    assert world_mod.World(1).usage() == []  # 登録簿にアカウントが無ければ絞らない
+    register(tmp_path, "work1", "work2", "work3")
+    put_usage(tmp_path, "work1", 100)  # 1 時間後に解ける 5 時間の窓が上限
+    put_usage(tmp_path, "work2", 99)  # ndf run の呼び出しの見込みの量が残りに入らない
+    put_usage(tmp_path, "work3", 10)
+    rows = {r["name"]: r for r in world_mod.World(1).usage()}
+    assert (rows["work1"]["limited"], rows["work2"]["limited"], rows["work3"]["limited"]) == (True, False, False)
+    assert (rows["work2"]["near"], rows["work3"]["near"]) == (True, False)
+    assert rows["work1"][plan.RESETS] is not None and rows["work2"][plan.RESETS] is None
+
+
+class NdfHub(Hub):
+    """NDF のリポジトリの偽物。`same` があれば題の検索でそれを返す。"""
+
+    repo = world_mod.NDF_REPO
+
+    def __init__(self, same: Any = None) -> None:
+        super().__init__()
+        self.same = same
+
+    def rest(self, method: str, path: str, payload: Any = None, params: Any = None) -> Any:
+        self.sent.append((method, path, payload))
+        if path == "/search/issues":
+            return {"items": [] if self.same is None else [{"title": "ほかの題", "number": 1}, self.same]}
+        if method == "POST" and path.endswith("/issues"):
+            return {"number": 5990, "id": 77}
+        return None
+
+
+def _report(monkeypatch: pytest.MonkeyPatch, ndf: NdfHub, main: str) -> tuple[Hub, int]:
+    source = Hub()
+    source.repo = "o/fac"
+    world = world_mod.World(1)
+    monkeypatch.setattr(world, "_hub", lambda m: source)
+    monkeypatch.setattr(world, "_ndf_hub", lambda: ndf)
+    got = world.report_ndf(main, 12, "ndf run: 検査が工程の外のファイルで落ちる", "検査が落ちた")
+    return source, got
+
+
+def test_NDF_の不具合は起票元のラベルつきで_NDF_のリポジトリへ起票し_止まった_Issue_の_blocked_by_に足す(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ndf = NdfHub()
+    source, got = _report(monkeypatch, ndf, "/repo/fac")
+    assert got == 5990
+    created = [s for s in ndf.sent if s[0] == "POST"]
+    assert len(created) == 1 and created[0][1] == f"/repos/{world_mod.NDF_REPO}/issues"
+    payload = created[0][2]
+    assert payload["labels"] == ["ndf: from o/fac"]
+    assert payload["body"].startswith("起票元: o/fac（o/fac#12")  # 材料に載る先頭の 300 字の中
+    assert source.sent == [("POST", "/repos/o/fac/issues/12/dependencies/blocked_by", {"issue_id": 77})]
+
+
+def test_同じ形の_NDF_の不具合の_2_回目は新しく起票せず本文に追記する(monkeypatch: pytest.MonkeyPatch) -> None:
+    same = {"title": "ndf run: 検査が工程の外のファイルで落ちる", "number": 5990, "id": 77}
+    ndf = NdfHub(same)
+    source, got = _report(monkeypatch, ndf, "/repo/fac")
+    assert got == 5990
+    assert not [s for s in ndf.sent if s[0] == "POST" and s[1].endswith("/issues")]  # 起票しない
+    patch = [s for s in ndf.sent if s[0] == "PATCH"]
+    assert patch[0][1] == f"/repos/{world_mod.NDF_REPO}/issues/5990"
+    assert patch[0][2]["body"].startswith("元の本文\n\n## 再発") and "検査が落ちた" in patch[0][2]["body"]
+    assert source.sent == [("POST", "/repos/o/fac/issues/12/dependencies/blocked_by", {"issue_id": 77})]
+
+
+def test_起票の本文に利用先の環境の値が載らない(monkeypatch: pytest.MonkeyPatch) -> None:
+    main = "/home/someone/work/fac"
+    secret = "s3cr3t-token-value"
+    monkeypatch.setenv("HOME", "/home/someone")
+    monkeypatch.setenv("USER", "someone")
+    monkeypatch.setenv("NDF_TEST_SECRET", secret)
+    monkeypatch.setattr(world_mod.socket, "gethostname", lambda: "box-17")
+    text = f"{main}/app.py で落ちた。/home/someone/.cache を読む。box-17 の someone が {secret} で入った。連絡先 a.b@example.co.jp"
+    ndf = NdfHub()
+    source = Hub()
+    source.repo = "o/fac"
+    world = world_mod.World(1)
+    monkeypatch.setattr(world, "_hub", lambda m: source)
+    monkeypatch.setattr(world, "_ndf_hub", lambda: ndf)
+    world.report_ndf(main, 12, "題", text)
+    body = next(s[2]["body"] for s in ndf.sent if s[0] == "POST")
+    for value in (main, "/home/someone", "box-17", "someone", secret, "a.b@example.co.jp"):
+        assert value not in body
+    assert "app.py で落ちた" in body  # 環境の値でない文は残る
+
+
+def test_材料に起票元のラベルのある_Issue_と_開いた_blocked_by_の数が載る(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    hub = Hub()
+    base = {"title": "t", "body": "x", "created_at": "2026-12-14T00:00:00Z"}
+    issues = [
+        {**base, "number": 5, "labels": [{"name": "ndf: from o/fac"}], "html_url": "https://github.com/o/r/issues/5"},
+        {**base, "number": 6, "labels": [], "html_url": "https://github.com/o/r/issues/6", "issue_dependencies_summary": {"blocked_by": 1}},
+        {**base, "number": 7, "labels": [], "html_url": "https://github.com/o/r/issues/7", "issue_dependencies_summary": {"blocked_by": 0}},
+    ]
+    hub.pages = lambda path, params: issues  # type: ignore[attr-defined]
+    world = world_mod.World(1)
+    monkeypatch.setattr(world, "_hub", lambda main: hub)
+    monkeypatch.setattr(world, "_run_folder", lambda main: tmp_path)
+    monkeypatch.setattr(world, "rules", lambda main: world_mod.repo_rules({}, "main"))
+    monkeypatch.setattr(world_mod.report, "progress_rows", lambda folder, numbers=(): [])
+    got = world.materials("/repo", {"last": None}, {"reasons": [], "metrics": None}, [])
+    assert got["foreign"] == [{"issue": 5, "from": "o/fac", "at": "2026-12-14T00:00:00Z"}]
+    assert {i["number"]: i["blocked_by"] for i in got["issues"]} == {5: 0, 6: 1, 7: 0}

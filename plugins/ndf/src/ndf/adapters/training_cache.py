@@ -60,7 +60,7 @@ CLAUDE_CLOUD_AUTH = tuple(
 )
 # claude のログインのアカウントの記録（設定の保存先の外のホーム、または CLAUDE_CONFIG_DIR の下）
 CLAUDE_STATE = ".claude.json"
-# claude の OAuth の認証情報（設定の保存先の下。CLAUDE_CONFIG_DIR が無い macOS ではキーチェーン）
+# claude の OAuth の認証情報（設定の保存先の下。macOS ではキーチェーンの保存先ごとの項目か既定の項目）
 CLAUDE_CREDENTIALS = ".credentials.json"
 # 項目の名前の規則は Keychain の読み書き（adapters/keychain.py）が持つ
 KEYCHAIN_SERVICE = keychain.SERVICE
@@ -145,7 +145,7 @@ def _home(env: Mapping[str, str]) -> Path:
 
 
 def _keychain_oauth() -> Optional[dict]:
-    """macOS のキーチェーンの `claudeAiOauth`。読めなければ None。"""
+    """macOS のキーチェーンの既定の項目の `claudeAiOauth`。読めなければ None。"""
     try:
         out = subprocess.run(
             ["security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-w"],
@@ -154,21 +154,38 @@ def _keychain_oauth() -> Optional[dict]:
             timeout=limits.seconds("claude-training.keychain"),
             check=False,
         ).stdout
-        entry = json.loads(out).get("claudeAiOauth")
-    except (OSError, subprocess.SubprocessError, ValueError, AttributeError):  # noqa: NDF401 外部コマンド: 読めなければ認証が無いとして扱う
+    except (OSError, subprocess.SubprocessError):  # noqa: NDF401 外部コマンド: 読めなければ認証が無いとして扱う
+        return None
+    return _claude_ai_oauth(out)
+
+
+def _config_keychain_oauth(conf: str, env: Mapping[str, str]) -> Optional[dict]:
+    """macOS のキーチェーンの、設定の保存先 `conf` ごとの項目の `claudeAiOauth`（#5943）。読めなければ None。
+
+    登録簿のアカウントは資格情報をこの項目に持ち、認証ファイルを持たない。別のアカウントや既定の項目では代えない。"""
+    got = keychain.read(conf, env, limits.seconds("claude-training.keychain"))
+    return _claude_ai_oauth(got.value) if got.kind == "ok" else None
+
+
+def _claude_ai_oauth(text: str) -> Optional[dict]:
+    """キーチェーンの項目の値（JSON の文字列）の `claudeAiOauth`。読めなければ None。"""
+    try:
+        entry = json.loads(text).get("claudeAiOauth")
+    except (ValueError, AttributeError):  # noqa: NDF401 外部コマンド: 読めなければ認証が無いとして扱う
         return None
     return entry if isinstance(entry, dict) else None
 
 
 def claude_oauth_entry(env: Mapping[str, str]) -> Optional[dict]:
-    """認証ファイル（→ `CLAUDE_CONFIG_DIR` が無い macOS ではキーチェーン）の `claudeAiOauth`。無ければ None。
+    """認証ファイル（→ macOS ではキーチェーン）の `claudeAiOauth`。無ければ None。
 
+    macOS のキーチェーンは、`CLAUDE_CONFIG_DIR` があればその保存先の項目、無ければ既定の項目を読む（#5943）。
     確かめに使うトークン（`training._claude_token`）と認証の文脈（`context`）の両方がここから読む。"""
     conf = env.get("CLAUDE_CONFIG_DIR")
     credentials = _read_json((Path(conf) if conf else _home(env) / ".claude") / CLAUDE_CREDENTIALS)
     entry = credentials.get("claudeAiOauth") if credentials is not None else None
-    if not isinstance(entry, dict) and not conf and sys.platform == "darwin":
-        entry = _keychain_oauth()
+    if not isinstance(entry, dict) and sys.platform == "darwin":
+        entry = _config_keychain_oauth(conf, env) if conf else _keychain_oauth()
     return entry if isinstance(entry, dict) else None
 
 
@@ -401,7 +418,10 @@ def _cached_verdict(runtime: str, entry: object, now: float, expected: str) -> V
         said = f"（{reason}）" if isinstance(reason, str) and reason else ""
         return Verdict(f"{runtime} のアカウントが入力を学習に使う設定なので起動しない{said}。{off_by_hand(runtime)}")
     if training is not False:
-        return Verdict(_ask_check(runtime, f"確かめられなかった: {entry.get('reason')}"))
+        # 確かめられなかった記録も、認証の文脈が変われば（キーチェーンが読めるようになった後など）確かめ直せば直りうる（#5943）
+        return Verdict(
+            _ask_check(runtime, f"確かめられなかった: {entry.get('reason')}"), stale=training is None and entry.get("context") != expected
+        )
     if entry.get("context") != expected:
         # トークンの更新でも変わるので、確かめ直せば直りうる（起動の口がその場で確かめ直す）
         return Verdict(
