@@ -117,6 +117,8 @@ def test_材料には前に判断した後に入った_PR_と計画の決まっ�
     assert list(got["plan"]) == [
         "priority",
         "scope",
+        "authors",
+        "in_scope",
         "queue",
         "running",
         "stuck",

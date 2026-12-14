@@ -89,7 +89,7 @@ flowchart LR
 | switch_design・switch_deploy | [モードの切り替え](#モードの切り替え)。switch_design は `standard`・`strict` の design の後、switch_deploy は `hotfix`・`light`・`standard` の pr の前に置く |
 | review_design | `strict` だけ。設計を 1 回だけレビューする（[設計のレビュー](#設計のレビュー)） |
 | approve_design | `standard`・`strict` だけ。[承認](#承認) を待つ |
-| build | Issue の題と本文、作業場所、検査のコマンド、モードの書き方の決まり（`rules`）を AI に渡す。回答の PR の題と本文を記録に残す。本文には、受け入れ条件ごとに確かめたテストと、不具合の直しで原因の PR が分かれば `Caused-by: #<番号>` の行を書かせる |
+| build | Issue の題と本文（コメントは渡さない。公開リポジトリではだれでもコメントを書けるので、AI が自分で読みに行かない決まりを本文の後ろに足す）、作業場所、検査のコマンド、モードの書き方の決まり（`rules`）を AI に渡す。回答の PR の題と本文を記録に残す。本文には、受け入れ条件ごとに確かめたテストと、不具合の直しで原因の PR が分かれば `Caused-by: #<番号>` の行を書かせる |
 | docs | 変えたファイルを受け持つ詳細設計書を `covers:` から引き、AI に書き直させる。Issue の下書きがあれば一式へ写させて消す |
 | check | 衝突マーカーが残っていないかを見て、検査のコマンドを流す |
 | review | `light`・`standard`・`strict` だけにある。AI が差分を読み、指摘を決まった形で返す（[レビューの工程](#レビューの工程)） |
