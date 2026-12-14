@@ -6,13 +6,14 @@
 流れは耐久ワークフロー、工程（直す工程も）は耐久ステップで、記録は DBOS に残す（`record`。#5858）。
 次に行う工程は記録の `step` に残すので、もう一度実行すると、落ちた実行は済んだ工程を飛ばし、止まった実行は止まった工程から進む。
 AI を起動したアカウントは工程と一緒に記録の `accounts` へ足す（#5857）。
+失敗・止めた工程でも、そこまでに AI に掛かった費用（`Failed.usd`）を記録の `usd` へ足し、見込みで数えた分は `usd_estimated` にも足す（#6070）。
 工程を行うたびに、始まりと終わりの時刻（UTC の ISO 8601）・通ったかを記録の `times` へ足し、直した回数を `repairs` へ数える（`ndf run --report` が集計する）。
 一時的な失敗（参照の更新のぶつかり・GitHub の一時的な誤り・merge queue からの外れ）は、上限の設定 `run.transient` の回数まで、同じ工程をその場でリトライする（`_step_retrying`。#6068）。
 止まった時刻は記録の `stopped_at` に、止まりから再開までは `resumes` に残す（`--report` が中央値を出す。承認待ちは数えない。#6068）。
 失敗した工程の出力の末尾は記録の `outputs`（工程 → 末尾）に、次にその工程を行うまで残す（`ndf run --status <番号>` が読む。#5999）。
 記録を変えるたびに時刻を `updated_at` に残す（`ndf run --status` の最後に変わった時刻）。
 進めるプロセスの番号・開始時刻・ホスト名を記録の `pid`・`pid_start`・`host` に残し、`ndf run --status` が落ちたプロセスの記録を見分ける。
-解いた衝突の回数は `conflicts` へ数え、マージの順番（`order`）が読む。
+解いた衝突の回数は、再実行をまたいで `conflicts` へ数える（解き直しの多さを比べる材料）。
 承認の工程は、回答が無ければ `Waiting` を上げ、記録を `waiting` にして止まる（何を承認するかと読む材料は記録の `approval`）。
 回答（`answer`）は記録の `approvals` に残し、承認なら次の工程へ、却下なら工程の `reject` の工程（実装）へ理由（記録の `feedback`）を持って戻る。`reject` の無い工程なら止まる。
 工程が `Unapproved`（承認した先頭とマージする先頭が違う）を上げたら、工程の `approve` の承認の工程へ戻り、もう一度承認を求める（#5851）。
@@ -226,6 +227,7 @@ def first_record(number: int) -> dict[str, Any]:
     return {
         "issue": number,
         "usd": 0.0,
+        "usd_estimated": 0.0,
         "times": [],
         "repairs": 0,
         "conflicts": 0,
@@ -297,11 +299,14 @@ def _step(job: Job, name: str, call: Callable[[], Any]) -> Any:
         except Failed as failed:
             if (kept := failed.kept_output()) is not None:
                 outputs[name] = kept
+            if failed.usd:  # 失敗・止めた工程でも、そこまでに AI に掛かった費用を残す（#6070）
+                guessed = {"usd_estimated": round(job.data["usd_estimated"] + failed.estimated, 4)} if failed.estimated else {}
+                job.charge(failed.usd, failed.account, **guessed)
             raise
         except durable_locks.StoreBusy:  # 混雑は耐久ステップがリトライする
             raise
         except Exception as exc:  # どの失敗でも、記録に残せる形にして流れへ返す
-            raise Failed(f"{type(exc).__name__}: {exc}", transient=_is_transient(exc)) from exc
+            raise Failed(f"{type(exc).__name__}: {exc}", note=stops.fault_note(exc), transient=_is_transient(exc)) from exc
 
     out = record.act(job, name, guarded)
     job.data = out["data"]
@@ -418,8 +423,9 @@ def _record_stop(job: Job, exc: Exception) -> None:
         )
     else:
         reason = exc.reason if isinstance(exc, Failed) else f"{type(exc).__name__}: {exc}"
-    if isinstance(exc, Failed) and exc.note is not None:  # 種類の値で読めるように、止まりの記録にも残す（#5875）
-        stops.write(job.folder, [job.number], exc.note, reason)
+    note = exc.note if isinstance(exc, Failed) else stops.fault_note(exc)
+    if note is not None:  # 種類の値で読めるように、止まりの記録にも残す（#5875）
+        stops.write(job.folder, [job.number], note, reason)
     job.save(status=STOPPED, reason=reason, stopped_at=now())
     job.say(f"止まった（{job.data.get('step')}）: {reason}")  # 読めない記録は工程を持たないことがある
 

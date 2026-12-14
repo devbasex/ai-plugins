@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf.core import durable, durable_calls, durable_locks
+from ndf.domains.run import upgrade
 
 FILE = "dbos.sqlite"
 EVENT = "data"
@@ -196,10 +197,10 @@ def issue_workflow(number: int, data: dict[str, Any]) -> dict[str, Any]:
 
 @durable.retrying_step(durable_locks.StoreBusy.kind)
 def act(job: Job, name: str, call: Callable[[], Any]) -> dict[str, Any]:
-    """工程 `name` を行う耐久ステップ。始まりと終わりの時刻・通ったかを記録の `times` へ足す。
+    """工程 `name` を行う耐久ステップ。始まりと終わりの時刻・通ったか・行った NDF のバージョンを記録の `times` へ足す。
 
     出力は工程の後の記録（`data`）・工程の値（`value`）・失敗（`error`）。混雑（`StoreBusy`）だけは外へ出してリトライさせる。"""
-    entry: dict[str, Any] = {"step": name, "start": now(), "end": None, "ok": False}
+    entry: dict[str, Any] = {"step": name, "start": now(), "end": None, "ok": False, "version": upgrade.OWN_VERSION}
     job.data["times"].append(entry)
     job.save()
     value, error = None, None

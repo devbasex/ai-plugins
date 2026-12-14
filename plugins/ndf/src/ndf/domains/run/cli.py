@@ -17,7 +17,7 @@ AI が満たせなかった受け入れ条件を返すと、PR はマージし�
 ブランチ戦略の設定が `merge.actor: human` なら人のマージを、`approval.via: review` なら GitHub のレビューの承認を待って止まり（材料の `on_github`）、済んだ後の実行が続きから進む（#6011）。
 始めに毎回、マージ・クローズの後に残ったブランチ・worktree・退避先を片付ける（`ndf worktree sweep` と同じ。残して知らせるものは `warnings`）。
 続けて、期間を過ぎて終わった Issue の記録を退避して消す（`retention`。`--report` の値は変わらない。#5889）。
-`--report` は何も進めず、書き込みの排他を取らずに記録から Issue ごとの着手からマージまでの時間・工程ごとの時間・費用・直した回数・止まりから再開までの時間と、手戻り率（マージした PR のうち原因の PR を書いたものの割合）を集計して出す（端末なら表）。
+`--report` は何も進めず、書き込みの排他を取らずに記録から Issue ごとの着手からマージまでの時間・工程ごとの時間・時間の内訳（AI の作業・検査・CI の待ち・merge queue・人の回答の待ち・止まり）・費用・直した回数・止まりから再開までの時間と、バージョンごとの集計・止めた実行の費用と、手戻り率（マージした PR のうち原因の PR を書いたものの割合）を集計して出す（端末なら表）。
 `--status` は何も進めず、AI も呼ばず、書き込みの排他も取らずに、記録から Issue ごとの進み具合（状態・今の工程・停止理由・PR・費用・時刻）を出す。流している途中に別のプロセスから打てる（#5864）。
 Issue を 1 件だけ指すと、工程ごとの経過（状態・始まり・秒・やり直した回数）と失敗した工程の出力の末尾も `step_progress` に添える（#5999）。
 `--detach` で動かしている Issue には、tmux のサーバー・セッションの名前と、つなぐコマンドを `tmux` に添える。
@@ -114,8 +114,15 @@ def _prune(main: Path) -> list[str]:
 
 def _report(numbers: list[int], main: Path) -> int:
     items = report.rows(places.prepare("ndf-run", main), flow.load(outcome.WORKFLOW)["lead_until"], numbers)
-    metrics = {**report.medians(items), **report.resume_medians(items), "issues": len(items), "usd": round(sum(i["usd"] for i in items), 4)}
-    summary = f"{len(items)} 件の Issue の時間と費用と手戻り率を集計した"
+    metrics = {
+        **report.medians(items),
+        **report.resume_medians(items),
+        **report.time_and_stop_sums(items),
+        "issues": len(items),
+        "usd": round(sum(i["usd"] for i in items), 4),
+        "by_version": report.per_version(items),
+    }
+    summary = f"{len(items)} 件の Issue の時間の内訳と費用と手戻り率を集計した"
     return result.emit(result.result(TOOL, result.OK, summary, items=items, metrics=metrics), columns=report.COLUMNS)
 
 

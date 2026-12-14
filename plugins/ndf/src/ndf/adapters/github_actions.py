@@ -63,3 +63,9 @@ def dispatched_runs(hub: GitHub, workflow: str, since: Optional[str]) -> list[di
         if not rows or not isinstance(total, int) or len(out) >= total:
             return out
     raise GitHubError(f"{path} の実行が {pages} ページを超える（上限 github.list-pages）")
+
+
+def commit_runs(hub: GitHub, sha: str) -> list[dict]:
+    """コミット `sha` に対する、workflow と起動のイベントを問わない実行（`event`・`check_suite_id` を持つ。最初の 1 ページ 100 件。#6094）。"""
+    body = hub.rest("GET", f"/repos/{hub.repo}/actions/runs", params={"head_sha": sha, "per_page": PER_PAGE})
+    return list(body["workflow_runs"])

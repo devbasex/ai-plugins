@@ -173,15 +173,17 @@ def _waiting_on_github(job: Job, wait: str, what: str, pr: int, head: str) -> Wa
     return Waiting({**found, on_github.KEY: note})
 
 
-def land(job: Job, step: Mapping[str, Any], pr: int, head: str, checks: Sequence[str]) -> None:
+def land(job: Job, step: Mapping[str, Any], pr: int, head: str, checks: Sequence[str]) -> Optional[str]:
     """PR `pr` を先頭 `head` でマージする。人がマージする設定ならマージを送らず、マージされていなければ必須のチェックが通った後に待つ。
-    レビューの承認が足りずにマージできないときも、直す工程へ渡さずに待つ。"""
+    レビューの承認が足りずにマージできないときも、直す工程へ渡さずに待つ。
+
+    マージされるのを待ち始めた時刻（`Outside.merge`）を返す。人がマージしたか、前の実行でもうマージされていれば None。"""
     if destination.merges_by_human(job):
         if not job.outside.merged_by_human(pr, head, checks, step["seconds"], step["interval"]):
             raise _waiting_on_github(job, on_github.MERGE, "PR のマージ", pr, head)
-        return
+        return None
     try:
-        job.outside.merge(pr, head, checks, step["seconds"], step["interval"], destination.merge_commit(job))
+        return job.outside.merge(pr, head, checks, step["seconds"], step["interval"], destination.merge_commit(job))
     except on_github.ReviewMissing as short:
         job.say(str(short))
         raise _waiting_on_github(job, on_github.REVIEW, "PR のマージ", pr, head) from short

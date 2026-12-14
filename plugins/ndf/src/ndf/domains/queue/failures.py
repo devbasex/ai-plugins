@@ -1,7 +1,8 @@
-"""`ndf queue` の同じ失敗の数え方: 止まりを種類ごとに数え、続いたら原因の Issue を起票してその種類を流すのをやめる。
+"""`ndf queue` の同じ失敗の数え方: 止まりを種類ごとに数え、続いたらその種類を流すのをやめて人に知らせる。
 
 同じ種類の失敗（同じ工程・同じ理由の止まり）が `queue.same_failures` 回続いたら、その種類で止まった Issue を待ち行列へ戻さず、
-原因の Issue を 1 件だけ起票して計画の `repeated` に残す（#5893）。種類の違う Issue は流し続ける。人が `ndf run --stop` で止めたものは
+計画の `repeated` に残す（#5893）。続いたことだけでは原因が NDF のコードにあると確かめられないので、Issue は起票しない
+（起票は `ndf_bug`。#6075）。種類の違う Issue は流し続ける。人が `ndf run --stop` で止めたものは
 失敗ではないので、止まりとして判断へ渡すだけで数えない。前のバージョンが数えた分は計画から外す（`forget_user_stops`。#6017）。
 
 NDF の新しいバージョンのための止まりも失敗ではない。前のバージョンの `ndf queue` が同じ失敗として数えた分は計画から外す
@@ -12,7 +13,6 @@ from __future__ import annotations
 
 import re
 import sys
-from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.domains.queue.shape import FAILURES, REPEATED, VERIFYING, held_here, repeated_issues
@@ -31,11 +31,11 @@ def _same_failure_key(step: Optional[str], reason: Optional[str]) -> str:
 
 
 def count_failure(world: World, main: str, entry: dict[str, Any], number: int, step: Optional[str], reason: Optional[str]) -> list[str]:
-    """止まりを種類ごとに数え、`queue.same_failures` 回に達したら原因の Issue を 1 件だけ起票する。判断へ渡す出来事を返す。"""
+    """止まりを種類ごとに数え、`queue.same_failures` 回に達したらその種類を流すのをやめる。判断へ渡す出来事を返す。"""
     kind = _same_failure_key(step, reason)
     repeated = entry[REPEATED]
     for item in repeated:
-        if item["kind"] == kind:  # 起票済みの種類: 止まった Issue を加えるだけ
+        if item["kind"] == kind:  # 流すのをやめた種類: 止まった Issue を加えるだけ
             item["issues"] = sorted({*item["issues"], number})
             return []
     failures = entry[FAILURES]
@@ -43,15 +43,9 @@ def count_failure(world: World, main: str, entry: dict[str, Any], number: int, s
     limit = int(world.limits(main)["same_failures"])
     if len(failures[kind]) < limit:
         return []
-    issues = sorted(set(failures[kind]))
-    try:
-        cause = world.umbrella(main, _cause_title(kind), _cause_body(step, reason, failures[kind], limit))
-    except Exception as exc:  # noqa: BLE001 外部コマンド: 起票できなければ数を残し、次の止まりで起票し直す
-        return [f"同じ失敗（{kind}）が {limit} 回続いたが、原因の Issue を起票できない: {exc}"]
-    del failures[kind]
-    repeated.append({"kind": kind, "step": step, "reason": reason, "issues": issues, "cause": cause})
-    numbers = " ".join(f"#{n}" for n in issues)
-    message = f"同じ失敗（{kind}）が {limit} 回続いた。{numbers} を流すのをやめ、原因の Issue #{cause} を起票した"
+    issues = sorted(set(failures.pop(kind)))
+    repeated.append({"kind": kind, "step": step, "reason": reason, "issues": issues})
+    message = f"同じ失敗（{kind}）が {limit} 回続いた。{' '.join(f'#{n}' for n in issues)} を流すのをやめた"
     print(message, file=sys.stderr, flush=True)
     return [message]
 
@@ -74,15 +68,3 @@ def forget_user_stops(entry: dict[str, Any]) -> None:
     判断が入れたときに流す（#6017）。"""
     entry[FAILURES] = {kind: stops for kind, stops in entry[FAILURES].items() if not kind.endswith(_same_failure_key("", halt.REASON))}
     entry[REPEATED] = [r for r in entry[REPEATED] if r["reason"] != halt.REASON]
-
-
-def _cause_title(kind: str) -> str:
-    return f"ndf queue: 同じ失敗が続いた（{kind[:80]}）"
-
-
-def _cause_body(step: Optional[str], reason: Optional[str], stops: Sequence[int], limit: int) -> str:
-    listed = "\n".join(f"- #{n}" for n in stops)
-    return (
-        f"同じ工程・同じ理由の止まりが {limit} 回続いたので、ndf queue はこの種類で止まった Issue を流すのをやめた（#5893）。\n\n"
-        f"- 工程: {step}\n- 理由: {reason}\n\n## 止まった Issue（止まった順）\n\n{listed}\n"
-    )

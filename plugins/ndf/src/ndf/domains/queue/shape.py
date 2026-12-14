@@ -25,6 +25,8 @@ STUCK = frozenset({flow.STOPPED, flow.WAITING, halt.USER_STOP, STALLED, CHECK_MI
 AGAIN, START = "again", "start"
 # 計画のリポジトリの、`CHECK_MISSING` で流し直した Issue の項目（流し直しごとに 1 つ並べ、回数を数える）
 RETRIED = "retried"
+# 計画のリポジトリの、見回りで流し直す続き（`AGAIN` のうち `CHECK_MISSING` で流し直すもの）の項目。スロットの空きを待たずに起動する（#6098）
+PATROL = "patrol"
 # 計画のリポジトリの承認待ち（材料を添えて人に質問する Issue）と、`ndf run` へ渡す前の人の回答の項目
 APPROVALS, ANSWERS = "approvals", "answers"
 # 計画のリポジトリの、確かめ待ち・同じ失敗で流すのをやめた種類・失敗の種類ごとの止まった Issue・バージョンを出すかの質問の項目
@@ -35,6 +37,11 @@ RELEASE_HELD = "release_held"
 VERSIONED = "versioned"
 # 計画のリポジトリの、デフォルトブランチの CI が落ちている間の値（ブランチ・直す Issue など）の項目
 BASE_RED = "base_red"
+# 計画のリポジトリの、デフォルトブランチの先頭でマージを止めないチェック（必須でない・定期実行）が落ちている間の値（コミット・落ちたチェック・
+# 起票した Issue）の項目。同じ失敗を起票し直さないために持つ（#6094）
+BASE_LOOSE = "base_loose"
+# デフォルトブランチの CI の読み取り（`world.World.base_ci`）の、マージを止めない落ちたチェックの名前のキー
+LOOSE = "loose"
 # 計画のリポジトリの、`--status` に出す Issue の題と開いた blocked by の相手（`world.World.issue_facts` の行）と、それを読んだ時刻の項目（#5998）
 FACTS, FACTS_AT = "facts", "facts_at"
 # 計画のリポジトリの、開いた blocked by が閉じたら判断を待たずに流し直す Issue の項目（#6068）
@@ -54,7 +61,7 @@ def initial() -> dict[str, Any]:
 def new_entry() -> dict[str, Any]:
     """リポジトリ 1 つの計画。`last` は前に判断した時点、`queue` は待ち行列、`running` は流している Issue。
 
-    `failures` は失敗の種類ごとの止まった Issue、`repeated` は回数に達して流すのをやめた種類と原因の Issue、
+    `failures` は失敗の種類ごとの止まった Issue、`repeated` は回数に達して流すのをやめた種類と止まった Issue、
     `verifying` は partial で終わった確かめ待ちの Issue、`approvals` は承認を待つ Issue と材料、`answers` は渡す前の人の回答、
     `locked` は他のマシンが流している Issue とマシンの名前、`blocked` は開いた blocked by が残る Issue（#5926）。
     `unblock` は、流すと決めた・止まった Issue のうち blocked by が閉じるのを待つもの（#6068）。
@@ -63,13 +70,15 @@ def new_entry() -> dict[str, Any]:
     `scope` は流してよい範囲（無ければ None ですべて）、`in_scope` は範囲の中の開いている Issue（#5958）。
     `authors` は作成者の絞り方（`write` か `all`。まだ読めていなければ None で、何も流さない）、`outside` は範囲の外の Issue の件数（#6000）。
     `retried` は必須のチェックが現れずに止まって流し直した Issue（1 回ごとに 1 つ。#6061）。
+    `patrol` は続きのうち、見回りで流し直すもの（スロットの空きを待たない。#6098）。
     `facts` は計画に出る Issue の題と開いた blocked by の相手、`facts_at` はそれを読んだ時刻（#5998）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
         RELEASE_HELD: None,
-        FAILURES: {}, REPEATED: [], VERIFYING: [], APPROVALS: [], ANSWERS: [], BASE_RED: None, "leaving": False,
+        FAILURES: {}, REPEATED: [], VERIFYING: [], APPROVALS: [], ANSWERS: [], BASE_RED: None, BASE_LOOSE: None, "leaving": False,
         "auth": {}, "locked": [], "blocked": [], UNBLOCK: [], "name": None, "foreign": [], priority.RANK: None, "version": None,
         SCOPE: None, AUTHORS: None, INSIDE: [], OUTSIDE: 0, FACTS: [], FACTS_AT: None, RETRIED: [],
+        PATROL: [],
     }  # fmt: skip
 
 
@@ -102,7 +111,7 @@ def held_here(entry: Mapping[str, Any]) -> list[int]:
 
 def shown_issues(entry: Mapping[str, Any]) -> list[int]:
     """`--status` に出る Issue（題を読むもの）。"""
-    others = [*(v["issue"] for v in entry[VERIFYING]), *locked_issues(entry), *(r["cause"] for r in entry[REPEATED])]
+    others = [*(v["issue"] for v in entry[VERIFYING]), *locked_issues(entry), *repeated_issues(entry)]
     return list(dict.fromkeys([*held_here(entry), *entry["blocked"], *others]))
 
 

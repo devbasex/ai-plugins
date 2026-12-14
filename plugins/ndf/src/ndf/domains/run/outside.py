@@ -16,7 +16,7 @@ from ndf import process_group
 from ndf.adapters import ci, github, github_merge, publish
 from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.project import measure_ci
-from ndf.domains.run import children, issues, lock, on_github, stops
+from ndf.domains.run import children, issues, lock, on_github, record, stops
 from ndf.domains.run.ai import Failed, Launch, call_ai
 from ndf.domains.worktree import container, ndf_settings, testenv_sweep
 
@@ -72,7 +72,7 @@ class Outside:
         """AI を 1 回呼ぶ。`env` は AI の環境へ重ねる値。進められないと返したら `Failed`。"""
         answer, usd, used = call_ai(prompt, worktree, seconds, ANSWER_SCHEMA, Launch(self.account, self.tools, env=env))
         if answer["blocked"]:
-            raise Failed(f"AI が進められないと返した: {answer['blocked']}")
+            raise Failed(f"AI が進められないと返した: {answer['blocked']}", spent=(usd, 0.0, used))
         unmet, material = tuple(answer["unmet"]), answer["approval_material"]
         return Answer(answer["summary"], answer["pr_title"], usd, unmet, used, material, answer["unmet_code"])
 
@@ -171,10 +171,14 @@ class Outside:
         found = hub.open_pulls_of_head(branch, 1)
         return found[0].number if found else hub.create_pull(branch, base, title, body)
 
-    def merge(self, pr: int, head: str, checks: Sequence[str], seconds: float, interval: float, method: Optional[str] = None) -> None:
+    def merge(
+        self, pr: int, head: str, checks: Sequence[str], seconds: float, interval: float, method: Optional[str] = None
+    ) -> Optional[str]:
         """必須のチェックを待ってマージし、merge queue ならマージされるまで待つ。先にマージ先を作業場所へマージする必要があれば `Behind`。
 
         `method` は設定の `merge.commit`（merge・squash・rebase）。None なら基底のブランチで許された方式から選ぶ。
+        CI の待ちを終えてマージを頼み、マージされるのを待ち始めた時刻（UTC の ISO 8601）を返す（`--report` の merge queue の時間。#6070）。
+        前の実行でもうマージされていれば None。
 
         `head` は作業場所から push した HEAD。push の直後は GitHub が古い HEAD を返すことがあり、その HEAD の CI を待って
         マージすると断られるので、PR の HEAD が `head` になるまで読み直す。レビューの承認が足りなければ `on_github.ReviewMissing`。
@@ -182,7 +186,7 @@ class Outside:
         hub = self._hub()
         pull = self._ready(hub, pr, head, seconds, interval)
         if pull is None:
-            return
+            return None
         if not hub.in_merge_queue(pr):
             self._await_checks(hub, pull, checks, seconds)
             outcome = on_github.send_merge(hub, pull, method)
@@ -190,7 +194,9 @@ class Outside:
                 raise Behind(outcome.detail)
             if not outcome.merged and outcome.kind != github_merge.MERGE_QUEUE_PENDING:
                 raise Failed(f"#{pr} をマージできない: {outcome.detail}")
+        queued = record.now()
         self._await_queue(hub, pr, seconds, interval)
+        return queued
 
     def merged_by_human(self, pr: int, head: str, checks: Sequence[str], seconds: float, interval: float) -> bool:
         """人がマージしたか。まだなら、人がマージできるように必須のチェックの通るのを待つ（落ちれば `Failed`、衝突していれば `Behind`）。"""
