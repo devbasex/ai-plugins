@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
@@ -16,24 +15,15 @@ from ndf.core import branch_strategy
 from ndf.domains.queue.ndf_bug import filed_from
 from ndf.domains.queue.scope import is_issue, milestone_title
 from ndf.domains.queue.shape import VERSIONED
-from ndf.domains.run import destination, flow
-from ndf.progress import records
+from ndf.domains.run import destination, flow, leftover
 
 # 材料に載せる本文の文字数（1 件ごと）。全文は AI が読める
 BODY = 300
-# 残りの確かめが済んだことを人か AI が書く、Issue の本文の見出し `## 進行` の中身（#5906）
-_PROGRESS = re.compile(rf"^{re.escape(records.ISSUE_SECTION)}[ \t]*\n(.*?)(?=^## |\Z)", re.MULTILINE | re.DOTALL)
 
 
 def head(body: Optional[str]) -> Optional[str]:
     """本文の先頭（材料に載せる分）。本文が無ければ None。"""
     return body[:BODY] if body else None
-
-
-def progress_of(body: Optional[str]) -> Optional[str]:
-    """本文の `## 進行` の中身（次の `## ` の見出しまで）。見出しが無ければ None。"""
-    found = _PROGRESS.search(body) if body is not None else None
-    return None if found is None else found[1].strip()
 
 
 def open_blockers(issue: Mapping[str, Any]) -> int:
@@ -117,7 +107,8 @@ def open_issues(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     """開いている Issue の材料・確かめ待ち（`verifying`）・ほかのリポジトリが起票した Issue（`foreign`）。
 
-    `progress` はリポジトリの `ndf run` の進み具合の行（`report.progress_rows`）。"""
+    `progress` はリポジトリの `ndf run` の進み具合の行（`report.progress_rows`）。残りにコードの作業がある `partial` と、マージの後に
+    受け入れ条件が書き換えられた `partial` は、流し直せるので確かめ待ちに入れない（`leftover.waits`。#6059）。"""
     rows = {int(r["name"][1:]): r for r in progress}
     issues: list[dict[str, Any]] = []
     verifying: list[dict[str, Any]] = []
@@ -135,15 +126,17 @@ def open_issues(
             "labels": labels,
             "milestone": milestone_title(i),
             "body": head(i["body"]),
-            "progress": progress_of(i["body"]),
+            "progress": leftover.progress_of(i["body"]),
             "blocked_by": open_blockers(i),
         }
         if (filer := filed_from(labels)) is not None:  # ほかのリポジトリが NDF の不具合として起票した Issue（#5897）
             foreign.append({"issue": i["number"], "from": filer, "at": i["created_at"]})
         row = rows.get(i["number"])
         if row is not None:
-            item["run"] = {"result": row["result"], "pr": row["pr"], **({"unmet": row["unmet"]} if "unmet" in row else {})}
-            if row["result"] == flow.PARTIAL:
-                verifying.append({"issue": i["number"], "reason": unmet_text(row), "progress": item["progress"]})
+            item["run"] = {"result": row["result"], "pr": row["pr"], **{k: row[k] for k in ("unmet", leftover.CODE) if k in row}}
+            waits = row["result"] == flow.PARTIAL and leftover.waits(row, i["body"])
+            if waits or (row["result"] == flow.PARTIAL and item["progress"] and not row.get(leftover.CODE)):
+                progress = None if waits else item["progress"]
+                verifying.append({"issue": i["number"], "reason": unmet_text(row), "progress": progress})
         issues.append(item)
     return issues, verifying, foreign

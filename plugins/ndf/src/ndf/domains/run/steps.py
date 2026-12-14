@@ -16,7 +16,7 @@ from typing import Any, Optional
 from ndf.adapters.git import MERGE_HEAD, Git
 from ndf.adapters.secret_lines import redact
 from ndf.core import json_pointer, places, uv_share
-from ndf.domains.run import children, compose, deploys, destination, gate, order, reviews, room, terms
+from ndf.domains.run import children, compose, deploys, destination, gate, leftover, order, reviews, room, terms
 from ndf.domains.run import switch as mode_switch
 from ndf.domains.run.docs import docs
 from ndf.domains.run.flow import Action, Job, definition_file
@@ -141,10 +141,13 @@ def ai(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """AI にコードを書かせるか、失敗（`failure`）を直させる。承認の却下から戻った回は理由を渡し、PR の材料も書き直させる。"""
     rejected = job.data.get("feedback")
     note = f"前の実装は本番へのマージの承認で却下された。この作業場所の実装を、理由に合わせて直す。理由: {rejected}" if rejected else ""
+    written = "title" not in job.data or rejected
+    conditions = leftover.conditions_hash(job.outside.issue(job.number)["body"]) if written else None  # AI が読む時点の条件（#6059）
     answer = _ask(job, step, failure, feedback=note)
     job.save(commit=answer.title)
-    if "title" not in job.data or rejected:
-        job.save(title=answer.title, summary=answer.summary, unmet=list(answer.unmet), feedback=None)
+    if written:
+        left = {"unmet": list(answer.unmet), leftover.CODE: answer.unmet_code, leftover.CONDITIONS: conditions}
+        job.save(title=answer.title, summary=answer.summary, feedback=None, **left)
     if answer.material is not None or rejected:  # 失敗を直す工程は書かないので、コードを書いた回答のものを残す
         job.save(approval_material=answer.material)
 
@@ -182,14 +185,12 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
 
 
 def _close_line(job: Job) -> str:
-    """PR の本文の Issue への参照。満たせなかった受け入れ条件があれば、マージで閉じないように `Refs` にして残りを並べる。"""
-    unmet = job.data.get("unmet")
-    if not unmet:
+    """PR の本文の Issue への参照。満たせなかった受け入れ条件があれば、マージで閉じないように `Refs` にして残りとマーカーを並べる（`leftover`）。"""
+    if not job.data.get("unmet"):
         if _deploy_rows(job):  # マージで閉じると、デプロイが落ちても Issue が完了に見える
             return f"本番へのデプロイが通った後に Issue を閉じる。\n\nRefs #{job.number}"
         return f"Closes #{job.number}"
-    lines = "\n".join(f"- {u}" for u in unmet)
-    return f"満たしていない受け入れ条件（Issue は開いたまま残す）:\n{lines}\n\nRefs #{job.number}"
+    return f"{leftover.pull_note(job.data)}\n\nRefs #{job.number}"
 
 
 def verify(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:

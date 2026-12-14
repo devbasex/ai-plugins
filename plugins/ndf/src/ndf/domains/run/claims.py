@@ -1,6 +1,7 @@
 """`ndf run` が進める Issue にマシン間のロック（`lock`）を掛け、終わったら外す（#5926）。
 
-ロックを掛けられなければ、その Issue を止める（二重に流さない。#6015）。ラベルや本文を書けない失敗では止めず、知らせて進める。
+ロックを掛けられなければ、その Issue を止める（二重に流さない。#6015）。
+マージ済みの PR の残りが確かめだけの Issue は、どのマシンの PR でも流さない（`leftover`。#6059）。ラベルや本文を書けない失敗では止めず、知らせて進める。
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from ndf.adapters import git
-from ndf.domains.run import flow, lock
+from ndf.domains.run import flow, leftover, lock
 from ndf.domains.run.outside import Outside
 
 # 並べて進める Issue のロックの読み書きは 1 つずつ行う（同じ ref を同時に取得すると git が断る）
@@ -58,6 +59,8 @@ def _claim_issue(job: flow.Job, repo_git: git.Git, remote: str, who: str, outsid
     closed = _issue_closed(job, outside)
     if closed and not _own_pull_merged(job, outside):
         return _skip_closed(job, outside)
+    if not closed and not _work_left(job, outside):
+        return False
     if not closed:
         _call_or_say(job, "ラベルを付けられない", lambda: outside.mark_running(job.number, who, True))
     if (old := got.took_over) is not None:
@@ -65,6 +68,42 @@ def _claim_issue(job: flow.Job, repo_git: git.Git, remote: str, who: str, outsid
         job.say(f"期限の切れた {old.machine} のロックを取り直した")
         _call_or_say(job, "取り直したことを本文に書けない", lambda: outside.append_to_issue(job.number, lock.took_over_text(old, who)))
     return True
+
+
+def _work_left(job: flow.Job, outside: Outside) -> bool:
+    """マージ済みの PR を読み、この Issue にまだ流す作業があるかを返す。残りが確かめだけなら、ロックを外して流さずに終える（#6059）。
+
+    PR を出した後の続きは、自分の PR なので読まない。残りを作る続きなら、PR と残りを記録の `before` に残して AI へ渡す。
+    PR を読めなければ、同じ内容の PR を出さないように止まりにする。"""
+    if "pr" in job.data:
+        return True
+    try:
+        pull = outside.merged_pull(f"run/{job.number}")
+        found = None if pull is None else leftover.read_note(pull.body)
+        if pull is None or found is None:
+            return True
+        waits = leftover.waits(found, outside.issue(job.number)["body"])
+    except Exception as exc:  # noqa: BLE001 外部コマンド: GitHub のどの失敗でも、止まるのはこの Issue だけにする
+        _stop_unlocked(job, f"マージ済みの PR を確かめられないので進めない: {exc}")
+        return False
+    left = {**found, "pr": pull.number}
+    if waits:
+        _release_lock(job, outside, marked="status" in job.data)
+        flow.skip_verifying(job, left)
+        return False
+    job.data = {**job.data, "before": left}
+    return True
+
+
+def reopen_partial(job: flow.Job, outside: Outside) -> None:
+    """このマシンの記録で `partial` の開いている Issue は、流し直せるなら（`leftover.waits`）記録を始めからに戻す（#6059）。"""
+    if job.data.get("status") != flow.DONE or not job.data.get("unmet"):
+        return
+    failure = "Issue を読めないので、確かめ待ちのままにする"
+    if _call_or_say(
+        job, failure, lambda: not outside.issue_closed(job.number) and not leftover.waits(job.data, outside.issue(job.number)["body"])
+    ):
+        flow.reset_record(job)
 
 
 def _stop_unlocked(job: flow.Job, reason: str) -> None:

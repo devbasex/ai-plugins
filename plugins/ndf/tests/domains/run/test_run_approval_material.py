@@ -64,7 +64,7 @@ def _approval(main: Path, outside: Fake, title: str, monkeypatch: pytest.MonkeyP
 def test_本番へのマージの承認の_status_に受け入れ条件_CI_レビューと直しが出て_今の項目も残る(
     repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    answered = {"summary": "", "pr_title": "", "blocked": None, "unmet": [], "approval_material": TOLD}
+    answered = {"summary": "", "pr_title": "", "blocked": None, "unmet": [], "unmet_code": False, "approval_material": TOLD}
     assert contracts.schema_errors(answered, ANSWER_SCHEMA) == []
     outside = Told(repo, TOLD)
     outside.findings = [[MAJOR, MINOR], [MINOR]]

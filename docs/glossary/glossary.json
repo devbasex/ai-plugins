@@ -9307,7 +9307,7 @@
     {
       "term": "確かめ待ち",
       "context": "ndf-parallel",
-      "meaning": "ndf queue で、ndf run が partial（マージしたが満たしていない受け入れ条件が残った）で終わった Issue を、閉じず流し直さず待ち行列の外に置いた状態。Issue の本文の `## 進行` に確かめの結果が書かれると外れる",
+      "meaning": "ndf queue で、ndf run が partial（マージしたが満たしていない受け入れ条件が残った）で終わった Issue を、閉じず流し直さず待ち行列の外に置いた状態。Issue の本文の `## 進行` に確かめの結果が書かれるか、受け入れ条件が書き換えられると外れる。残りにコードの作業がある Issue は入れない",
       "source": "plugins/ndf/src/ndf/domains/queue/settle.py",
       "code": "verifying"
     },

@@ -23,7 +23,12 @@ def _job(tmp_path: Path, **data: Any) -> flow.Job:
 
 
 def _outside(**over: Any) -> Any:
-    calls = {"issue_closed": lambda n: False, "pull_merged": lambda pr: False, "mark_running": lambda *a: None}
+    calls = {
+        "issue_closed": lambda n: False,
+        "pull_merged": lambda pr: False,
+        "mark_running": lambda *a: None,
+        "merged_pull": lambda b: None,
+    }
     return SimpleNamespace(**{**calls, "append_to_issue": lambda *a: None, **over})
 
 
