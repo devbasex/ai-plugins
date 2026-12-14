@@ -255,6 +255,10 @@ def _row_files(t: Target, base: Path) -> list[str]:
     return out
 
 
+def _run_compose(t: Target, row: dict[str, Any], files: list[str], cwd: Path, *args: str) -> int:
+    return t.shell.docker_run("compose", "-p", row["environment"], *files, *args, env=compose_values(t, row), cwd=cwd).returncode
+
+
 def compose_row(t: Target, row: dict[str, Any], *args: str) -> int:
     """割り当て表の行の環境へ `docker compose` を打つ（見回り・回収が使う）。定義・値・作業場所は起動したときに揃える。
 
@@ -262,16 +266,13 @@ def compose_row(t: Target, row: dict[str, Any], *args: str) -> int:
     """
     recorded = row.get("worktree")
     base = Path(recorded) if isinstance(recorded, str) and recorded and Path(recorded).is_dir() else t.main_dir
-    files = _row_files(t, base)
-    return t.shell.docker_run("compose", "-p", row["environment"], *files, *args, env=compose_values(t, row), cwd=base).returncode
+    return _run_compose(t, row, _row_files(t, base), base, *args)
 
 
 def compose(t: Target, row: dict[str, Any], *args: str) -> int:
     """`docker compose -p <環境名> -f ... <args>` を打ち、終了コードを返す。定義が 1 件も無ければ打たずに 2。"""
     files = compose_file_args(t)
-    if not files:
-        return 2
-    return t.shell.docker_run("compose", "-p", row["environment"], *files, *args, env=compose_values(t, row), cwd=t.path).returncode
+    return _run_compose(t, row, files, t.path, *args) if files else 2
 
 
 def compose_env(t: Target) -> dict[str, str]:
@@ -333,7 +334,7 @@ def _tag_to_record(t: Target, row: dict[str, Any], value: Optional[str]) -> Opti
     if value is None:
         return None
     if not row.get("golden_tag"):
-        volumes = t.shell.docker_run("volume", "ls", "-q", "--filter", f"label={container.PROJECT_LABEL}={row['environment']}")
+        volumes = t.shell.docker_run("volume", "ls", "-q", *container.in_project(row["environment"]))
         if volumes.returncode != 0 or volumes.stdout.strip():
             return None
     return value
@@ -438,11 +439,17 @@ def down(t: Target, volumes: bool = False) -> int:
 # --- テストの実行 --------------------------------------------------------------
 
 
-def _prepare_evidence_root(t: Target) -> None:
-    """証跡の保存先を用意する。リンクをたどって worktree の外へ書かないように、外を指していれば `TestenvError`。"""
-    real = os.path.realpath(t.path / EVIDENCE)
+def _real_inside(t: Target, path: Path) -> str:
+    """証跡の保存先 `path` の実体のパス。worktree の外を指せば `TestenvError`。"""
+    real = os.path.realpath(path)
     if not t.contains(real):
         raise TestenvError(f"証跡の保存先が worktree の外を指す: {real}")
+    return real
+
+
+def _prepare_evidence_root(t: Target) -> None:
+    """証跡の保存先を用意する。リンクをたどって worktree の外へ書かないように、外を指していれば `TestenvError`。"""
+    _real_inside(t, t.path / EVIDENCE)
     try:
         places.prepare("testenv-evidence", t.path)
     except places.PlaceError as exc:
@@ -463,9 +470,7 @@ def _kind_values(spec: dict[str, Any], ports: dict[str, Any]) -> dict[str, str]:
 def _prepare_evidence(t: Target, environment: str, out: Optional[Path]) -> str:
     """証跡の保存先を決めて作り、実体のパスを返す。worktree の外を指せば `TestenvError`。"""
     where = out if out is not None else t.path / EVIDENCE / f"{environment}-{time.strftime(allocations.COMPACT_STAMP, time.gmtime())}"
-    real = os.path.realpath(where if where.is_absolute() else t.path / where)
-    if not t.contains(real):
-        raise TestenvError(f"証跡の保存先が worktree の外を指す: {real}")
+    real = _real_inside(t, t.path / where)  # 絶対パスはそのまま使われる
     _prepare_evidence_root(t)
     Path(real).mkdir(parents=True, exist_ok=True)
     return real
@@ -534,14 +539,13 @@ def run_test(t: Target, kind: str, out: Optional[Path] = None) -> int:
 
 def _workdirs(t: Target, environment: str) -> Optional[list[str]]:
     """環境のコンテナ（停止済みを含む）の作業ディレクトリ（compose のラベル）。調べられなければ `None`（「無い」と区別する）。"""
-    fmt = '{{index .Config.Labels "com.docker.compose.project.working_dir"}}'
-    listed = t.shell.docker_run("ps", "-a", "--filter", f"label={container.PROJECT_LABEL}={environment}", "--format", "{{.Names}}")
+    listed = t.shell.docker_run("ps", "-a", *container.in_project(environment), "--format", "{{.Names}}")
     if listed.returncode != 0:
         return None
-    names = [n for n in listed.stdout.split() if n]
+    names = listed.stdout.split()
     if not names:
         return []
-    done = t.shell.docker_run("inspect", "-f", fmt, *names)
+    done = t.shell.docker_run("inspect", "-f", f'{{{{index .Config.Labels "{container.WORKDIR_LABEL}"}}}}', *names)
     return [line.strip() for line in done.stdout.splitlines()] if done.returncode == 0 else [""]
 
 

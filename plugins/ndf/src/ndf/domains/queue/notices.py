@@ -20,33 +20,17 @@ def _notices(state: Mapping[str, Any], pause: Any) -> list[tuple[str, str, str, 
     """今の計画で人へ知らせるもの（キー・リポジトリ・知らせの種類・Issue の番号などの名前・本文）。キーは回答が来て消えるまで変わらない。"""
     out: list[tuple[str, str, str, str, str]] = []
     for main, entry in state["repos"].items():
-        out += [
-            (
-                f"{main}|ask|{a['issue']}",
-                main,
-                "question",
-                f"#{a['issue']}",
-                f"#{a['issue']}: {a['question']}（ndf queue --ask で回答する）",
-            )
-            for a in entry["asks"]
-        ]
-        out += [
-            (f"{main}|approval|{a['issue']}", main, "approval", f"#{a['issue']}", f"#{a['issue']}: {a['question']}")
-            for a in entry[APPROVALS]
-        ]
+        for key, kind, rows, how in (
+            ("ask", "question", entry["asks"], "（ndf queue --ask で回答する）"),
+            ("approval", "approval", entry[APPROVALS], ""),
+        ):
+            out += [(f"{main}|{key}|{a['issue']}", main, kind, f"#{a['issue']}", f"#{a['issue']}: {a['question']}{how}") for a in rows]
         if (ask := entry.get(RELEASE_ASK)) is not None:
             out.append((f"{main}|release|{ask['level']}", main, "approval", ask["level"], ask["question"]))
         for r in entry[REPEATED]:
             numbers = " ".join(f"#{n}" for n in r["issues"])
-            out.append(
-                (
-                    f"{main}|repeated|{r['kind']}",
-                    main,
-                    "failure",
-                    f"#{r['cause']}",
-                    f"同じ失敗（{r['kind']}）で {numbers} を流すのをやめた。原因の Issue #{r['cause']}",
-                )
-            )
+            text = f"同じ失敗（{r['kind']}）で {numbers} を流すのをやめた。原因の Issue #{r['cause']}"
+            out.append((f"{main}|repeated|{r['kind']}", main, "failure", f"#{r['cause']}", text))
     if pause is not None and state["repos"] and slots_used(state) == 0:
         first = next(iter(state["repos"]))
         out.append(("paused", first, "done", "queue", "中断が済んだ。流している ndf run はすべて止まった。ndf queue --resume で続ける"))

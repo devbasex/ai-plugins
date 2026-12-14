@@ -263,13 +263,9 @@ def queue_judge(main: str, state: Mapping[str, Any], seen: Mapping[str, Any]) ->
     except Exception as exc:  # noqa: BLE001 外部コマンド: AI と GitHub のどの失敗でも、計画は止めずに次の起点で判断し直す
         return {"error": f"{type(exc).__name__}: {exc}", "usd": 0.0}
     out = {"answer": answer, "usd": usd}
-    if VERIFYING in materials:  # 開いている Issue のうち partial で終わったもの（材料を集めた時点の GitHub と ndf run の記録）
-        out[VERIFYING] = list(materials[VERIFYING])
-    if "rules" in materials:  # リポジトリの決まり（フェーズ・承認・リリースの形。#5920）
-        out["rules"] = dict(materials["rules"])
-    for key in ("repo", "foreign"):  # リポジトリの名前・起票元のラベルのある Issue（#5897）
-        if key in materials:
-            out[key] = copy.deepcopy(materials[key])
+    # 開いている Issue のうち partial で終わったもの（材料を集めた時点の GitHub と ndf run の記録）・リポジトリの決まり（#5920）・
+    # リポジトリの名前と起票元のラベルのある Issue（#5897）
+    out.update({key: copy.deepcopy(materials[key]) for key in (VERIFYING, "rules", "repo", "foreign") if key in materials})
     return out
 
 
