@@ -240,18 +240,21 @@ def test_report_steps_go_into_the_body_without_stopping(made: SimpleNamespace, m
     assert recorded and run_release.notes_decide.mismatched(body, recorded) == []
 
 
-def _merge_base_branch(made: SimpleNamespace, phase: str | None = None) -> None:
-    """develop から main へ版上げの PR を出す設定にし、develop へ #6 を入れる。"""
+def _develop_to_main(made: SimpleNamespace, phase: str | None = None, strategy: str = "merge_base_branch") -> None:
+    """開発のブランチが develop・本番ブランチが main のリリース方式 `strategy` の設定にし、develop へ #6 を入れる。"""
     project = json.loads((made.work / ".ndf/project.json").read_text())
-    branches = {"release_strategy": "merge_base_branch", "branches": {"base": "develop", "production": "main"}}
-    project["branch_strategy"] |= branches | {"sprint": {"start": "base", "integrate": "check", "doc_prs": "base"}}
+    branches = {"release_strategy": strategy, "branches": {"base": "develop", "production": "main"}}
+    sprint = section("mobile" if strategy == "release_branch" else "web-develop")["sprint"]
+    project["branch_strategy"] |= branches | {"sprint": sprint}
     _write(made.work, ".ndf/project.json", project | ({"phase": phase} if phase else {}))
     git_sandbox.sh(made.work, "commit", "-qam", "Merge pull request #6 from o/faster")
     git_sandbox.sh(made.work, "push", "-q", "origin", "HEAD:refs/heads/develop")
 
 
-def test_merge_base_branch_bumps_on_base_and_targets_production(made: SimpleNamespace) -> None:
-    _merge_base_branch(made)
+@pytest.mark.parametrize("strategy", ["merge_base_branch", "release_branch"])
+def test_bumps_on_base_and_targets_production(made: SimpleNamespace, strategy: str) -> None:
+    """develop に入った変更を含むバージョンを main へ出す（release ブランチの型も同じ。#6009）。"""
+    _develop_to_main(made, strategy=strategy)
     develop = git_sandbox.sh(made.origin, "rev-parse", "develop").strip()
     assert run_release.release("patch", made.work)["version"] == "1.2.4"
     asked = made.hub.created[0]
@@ -275,18 +278,22 @@ def _bumps(made: SimpleNamespace) -> list[dict]:
 
 
 def _unversioned(made: SimpleNamespace) -> None:
-    """版数もタグも持たない設定にする（この後の `_merge_base_branch` がコミットして develop へ送る）。"""
+    """版数もタグも持たない設定にする（この後の `_develop_to_main` がコミットして develop へ送る）。"""
     project = json.loads((made.work / ".ndf/project.json").read_text())
     project["branch_strategy"]["release"] |= {"version_store": {"kind": "none"}, "tag": None, "github_release": False}
     _write(made.work, ".ndf/project.json", project)
 
 
-@pytest.mark.parametrize(("versioned", "first", "second"), [(True, "1.2.4", "1.2.5"), (False, "0.0.1", "0.0.2")])
-def test_merge_base_branch_releases_new_changes_again(made: SimpleNamespace, versioned: bool, first: str, second: str) -> None:
+@pytest.mark.parametrize(
+    ("strategy", "first", "second"),
+    [("merge_base_branch", "1.2.4", "1.2.5"), ("merge_base_branch", "0.0.1", "0.0.2"), ("release_branch", "1.2.4", "1.2.5")],
+    ids=["merge_base_branch", "unversioned", "release_branch"],
+)
+def test_releases_new_changes_again(made: SimpleNamespace, strategy: str, first: str, second: str) -> None:
     """2 回目は新しいバージョンと PR で、間に develop へ入った PR だけを本番へ出す。版数を持たない設定でも同じ（#6008）。"""
-    if not versioned:
+    if first == "0.0.1":
         _unversioned(made)
-    _merge_base_branch(made)
+    _develop_to_main(made, strategy=strategy)
     one = run_release.release("patch", made.work)
     assert made.hub.created[1]["title"] == "Sync: main を develop へ戻す"
     git_sandbox.sh(made.origin, "merge-base", "--is-ancestor", "main", "develop")
@@ -304,7 +311,7 @@ def test_merge_base_branch_releases_new_changes_again(made: SimpleNamespace, ver
 
 def test_stopped_sync_is_finished_by_the_next_run(made: SimpleNamespace) -> None:
     """戻す PR のマージが断られたら PR を示して止まり、次の実行が同じ PR を戻してから新しいバージョンを出す。"""
-    _merge_base_branch(made)
+    _develop_to_main(made)
     made.hub.refusal = lambda: None
     with pytest.raises(run_release.ReleaseError, match="main を develop へ戻せない.*/pull/10"):
         run_release.release("patch", made.work)
@@ -316,7 +323,7 @@ def test_stopped_sync_is_finished_by_the_next_run(made: SimpleNamespace) -> None
 
 def test_sync_is_sent_again_when_production_moved(made: SimpleNamespace) -> None:
     """戻す PR の先頭が動いて断られたら、新しい先頭で 1 度だけ送り直す。"""
-    _merge_base_branch(made)
+    _develop_to_main(made)
 
     def move() -> None:
         made.hub.refusal = None
@@ -358,7 +365,7 @@ def test_debt_over_the_limit_files_one_refactoring_issue(made: SimpleNamespace) 
 
 def test_production_phase_waits_for_approval_before_merging_into_production(made: SimpleNamespace) -> None:
     """運用中のフェーズの merge_base_branch は、版上げの PR を本番へマージする前に承認で止まる（#5851）。"""
-    _merge_base_branch(made, "production")
+    _develop_to_main(made, "production")
     with pytest.raises(run_release.ApprovalWaiting) as waiting:
         run_release.release("patch", made.work)
     approval = waiting.value.approval
@@ -377,7 +384,7 @@ def test_production_phase_waits_for_approval_before_merging_into_production(made
 
 
 def test_head_moved_after_asking_is_not_approved(made: SimpleNamespace) -> None:
-    _merge_base_branch(made, "early")
+    _develop_to_main(made, "early")
     with pytest.raises(run_release.ApprovalWaiting):
         run_release.release("patch", made.work)
     made.hub.prs[-1] = made.hub.prs[-1]._replace(head_sha="c" * 40)  # 承認を求めた後に PR の先頭が進む
