@@ -9209,6 +9209,13 @@
       "code": "topic"
     },
     {
+      "term": "止まりの記録",
+      "context": "ndf-durable",
+      "meaning": "ndf run が Issue ごとに残す、停止理由を文と別に表す種類（kind: login_missing・usage_limit・input_wait・relaunch_limit）と種類ごとの値と理由の文。記録の保存先の stops/<番号>.json にあり、--status が items[].stop に添える。--detach で始める前に止まった Issue も、これで理由を後から読める",
+      "source": "docs/ndf/detail/run.md",
+      "code": "stops"
+    },
+    {
       "term": "確かめ待ち",
       "context": "ndf-parallel",
       "meaning": "ndf queue で、ndf run が partial（マージしたが満たしていない受け入れ条件が残った）で終わった Issue を、閉じず流し直さず待ち行列の外に置いた状態。Issue の本文の `## 進行` に確かめの結果が書かれると外れる",
