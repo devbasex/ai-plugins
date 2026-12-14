@@ -4,6 +4,7 @@
   "interval": 0.1,
   "read_by": [
     "ndf.domains.relay.account_login",
+    "ndf.domains.run.scratch",
     "ndf.process_group"
   ]
 }

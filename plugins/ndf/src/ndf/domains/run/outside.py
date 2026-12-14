@@ -154,7 +154,7 @@ class Outside:
         self, argv: Sequence[str], prompt: str, seconds: float, cwd: Path, launch: "_Launch", picked: Optional[account.Chosen]
     ) -> claude.ClaudeReply:
         """選んだ起動先で AI を 1 回起動する。API キーなら、動いている間は使用の届けを置く。"""
-        env: dict[str, Optional[str]] = dict(launch.env) if launch.env is not None else {}
+        env: dict[str, Optional[str]] = {**({} if launch.env is None else launch.env), **children.scratch_env()}
         if picked is not None:
             env.update(picked.env)
         store = reg.store_dir(reg.with_shared(os.environ))
@@ -168,7 +168,7 @@ class Outside:
         with children.launches() as started:
             proc = subprocess.Popen(
                 command, shell=True, cwd=worktree, text=True, errors="replace", start_new_session=True,
-                env={**os.environ, **env} if env else None,
+                env={**os.environ, **({} if env is None else env), **children.scratch_env()},
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             )  # fmt: skip
             started(proc.pid)

@@ -80,6 +80,9 @@ class Fake:
     def run_states(self, main: str, numbers: Any) -> dict[int, Any]:
         return {n: self.states.get(n, ("running", None, None)) for n in numbers}
 
+    def sweep_scratch(self, main: str) -> None:
+        self.swept = main
+
     def newer_version(self, main: str, numbers: Any) -> Optional[dict[str, Any]]:
         return None
 
@@ -167,6 +170,7 @@ def test_済んだ_Issue_を根拠つきで閉じ_まとめて_待ち行列の�
     world.calls.clear()
     world.states[1] = ("done", None, None)  # 1 が終わってスロットが空いた
     state = plan.turn(tmp_path, world)
+    assert world.swept == MAIN  # 周ごとに、落ちた ndf run の一時領域を消す（#5970）
     assert world.calls == [("launch", 900)]  # 起点に当たらないので判断せず、空いたスロットに次を流す
     assert state["repos"][MAIN]["running"] == [2, 900]
     assert plan.last_cycle(tmp_path).data["repos"][MAIN]["running"] == [2, 900]  # 状態は DBOS の記録から読める

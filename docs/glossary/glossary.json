@@ -9327,6 +9327,13 @@
       "context": "ndf-design",
       "meaning": "アーキテクチャ設計書のセクションの 1 つ。全体の形のうちまだ決めていないことと、決める時期。決めたら ADR に残す",
       "source": "plugins/ndf/skills/design/references/architecture-document.md"
+    },
+    {
+      "term": "一時領域",
+      "context": "ndf-parallel",
+      "meaning": "一時ファイルを置くディレクトリ。OS の一時領域（/tmp など）と、ndf run が Issue の工程ごとに OS の一時領域の直下へ作り、工程の子へ TMPDIR で渡して、工程が終われば丸ごと消す専用の一時領域がある",
+      "source": "plugins/ndf/src/ndf/domains/run/scratch.py",
+      "code": "Scratch"
     }
   ]
 }

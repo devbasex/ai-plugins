@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 
 import pytest
-from ndf.domains.run import flow, record
+from ndf.domains.run import children, flow, record
 
 from .test_run import Fake, drive
 
@@ -26,6 +26,7 @@ def test_工程の途中で落ちても_同じコマンドで済んだ工程を�
     assert child.exitcode == -signal.SIGKILL
     left = record.read(repo / ".ndf/run", 7)
     assert (left["status"], left["step"]) == ("running", "merge")  # 落ちた所が記録に残っている
+    assert children.sweep_scratch(repo / ".ndf/run") == []  # 落ちたプロセスの一時領域を残さない
     again = Fake(repo)
     data = drive(repo, again)
     assert (data["status"], again.calls) == ("done", ["merge", "close"])  # 実装・検査・PR は繰り返さない

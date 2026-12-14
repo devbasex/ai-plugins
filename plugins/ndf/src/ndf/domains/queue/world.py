@@ -136,6 +136,10 @@ class World:
         rows = report.progress_rows(self._run_folder(main), numbers) if numbers else []
         return run_progress.read_states(rows, numbers, lambda number: self._alive(main, number))
 
+    def sweep_scratch(self, main: str) -> None:
+        """落ちた `ndf run` が残した一時領域を消す（#5970）。消せなければ次の周で消し直す。"""
+        children.sweep_scratch(self._run_folder(main))
+
     def newer_version(self, main: str, numbers: Sequence[int]) -> Optional[dict[str, Any]]:
         """このプロセスと同じバージョンの `ndf run` が NDF の新しいバージョンのために止まっていれば、そのバージョンと `bin/ndf`
         （記録の `relaunch`）。前のバージョンの止まりは、もう起動し直しているので数えない。"""
