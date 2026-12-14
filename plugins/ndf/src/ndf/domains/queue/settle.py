@@ -11,6 +11,7 @@
 人か AI が確かめの結果を書くと、材料で分かり、確かめ待ちを外れる（#5906）。
 
 流してよい範囲の外の Issue は、判断の AI が回答しても閉じず、まとめず、待ち行列へ入れない。まとめ用の Issue は範囲へ入れる（#5958）。
+書き込み権限の無い人が作成した、流してよいラベルの無い Issue も範囲の外に入る（`authors`。#6000）。
 
 運用中のフェーズでは、判断の AI が閉じると回答した Issue を、人の要望が `#番号` で挙げていなければ閉じず、根拠を添えて人に問う（#6013）。
 """
@@ -133,7 +134,7 @@ def _merge_all(world: World, main: str, entry: dict[str, Any], answer: Mapping[s
             number = world.umbrella(main, merge["title"], _umbrella_body(merge))
             if entry.get(SCOPE) is not None:
                 world.put_in_scope(main, number, entry[SCOPE])
-                entry[INSIDE] = sorted({*entry[INSIDE], number})
+            entry[INSIDE] = sorted({*entry[INSIDE], number})
             spots = [queue.index(n) for n in merge["issues"] if n in queue]
             queue = [n for n in queue if n not in merge["issues"]]
             queue.insert(min(spots) if spots else len(queue), number)
