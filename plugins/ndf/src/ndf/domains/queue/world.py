@@ -48,6 +48,7 @@ from ndf.domains.queue.shape import (
     NEWER_VERSION,
     RELEASE_ASK,
     RELEASE_HELD,
+    RELEASE_STOP,
     REPEATED,
     UNBLOCK,
     VERIFYING,
@@ -76,6 +77,7 @@ PLAN_KEYS = (
     "release",
     RELEASE_HELD,
     RELEASE_ASK,
+    RELEASE_STOP,
     REPEATED,
     VERIFYING,
     APPROVALS,
@@ -151,6 +153,10 @@ class World:
         scheduled = {r["check_suite_id"] for r in github_actions.commit_runs(hub, head) if r["event"] == SCHEDULE}
         holding = [c.name for c in failed if c.name in required and c.suite not in scheduled]
         return {"branch": branch, "commit": head, "failed": holding, LOOSE: [c.name for c in failed if c.name not in holding]}
+
+    def issue_closed(self, main: str, number: int) -> bool:
+        """Issue が閉じているか（「まだ出さない」に添えた条件が満ちたか。#6110）。"""
+        return issues.is_closed(self._hub(main), number)
 
     def reopen(self, main: str, number: int) -> bool:
         """Issue が閉じていれば開き直す。開き直したか（#6094）。"""

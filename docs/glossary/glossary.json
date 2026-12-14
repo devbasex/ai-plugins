@@ -9310,6 +9310,13 @@
       "meaning": "`ndf queue` が休みの読み直しで見つけた、必須のチェックが現れずに止まった `ndf run` を、判断を待たずに止まった工程から起動する続き。承認の回答を渡す続きと同じく、スロットの空きを待たずに起動し、一時的に上限を超えてよい",
       "code": "patrol",
       "source": "docs/ndf/detail/queue.md"
+    },
+    {
+      "term": "まだ出さないの止め",
+      "context": "ndf-parallel",
+      "meaning": "`ndf queue` の計画に残す、人がバージョンを出すかの質問に「まだ出さない」と回答したことと、添えた条件（閉じるのを待つ Issue の番号）。人が出すと回答するまで、同じリポジトリではもう一度問わず、出さない。条件の Issue が閉じると外れ、1 回だけもう一度問う",
+      "code": "release_stop",
+      "source": "docs/ndf/detail/queue.md"
     }
   ]
 }

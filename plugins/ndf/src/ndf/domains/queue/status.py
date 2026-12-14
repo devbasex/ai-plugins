@@ -23,6 +23,7 @@ from ndf.domains.queue.shape import (
     NEWER_VERSION,
     RELEASE_ASK,
     RELEASE_HELD,
+    RELEASE_STOP,
     REPEATED,
     VERIFYING,
     initial,
@@ -45,11 +46,21 @@ SLOT, BLOCKED_BY, ACCOUNT_LIMIT, AUTH, PAUSED, OTHER_MACHINE = "slot", "blocked_
 BLOCKED, BLOCKED_SHOWN = "blocked", 20
 
 
+def stop_text(stop: Mapping[str, Any]) -> str:
+    """人の「まだ出さない」を残していることと、その解き方（#6110）。"""
+    until = f"か、#{stop['until']} が閉じると 1 回だけもう一度問う" if stop["until"] is not None else ""
+    return (
+        "人が「まだ出さない」と回答したので、バージョンを出すかをもう一度問わず、出さない。"
+        f"解くには ndf queue --ask で出すと回答する（例「minor で出す」「本番へ出す」）{until}"
+    )
+
+
 def release_outlook(state: Mapping[str, Any], main: str) -> dict[str, Any]:
     """リポジトリ 1 つの次のバージョンを出す見込み（`ndf queue --status` で利用先の会話が読む。#5938）。
 
     `state` は見込みの種類: `asking`（人の回答を待つ）・`starting`（次に起動する）・`held`（デフォルトブランチの CI・認証・前のバージョンからの最短の間隔で止めている）・
-    `not_yet`（直近の判断は出さないと決めた）・`unjudged`（まだ判断していない）。`level` はバージョン種別、`reason` は判断の根拠の値。"""
+    `not_yet`（直近の判断は出さないと決めた）・`stopped`（人が「まだ出さない」と回答したのでもう一度問わない。#6110）・`unjudged`（まだ判断していない）。
+    `level` はバージョン種別、`reason` は判断の根拠の値。`stopped` では `reason` が止めの解き方で、`until` が添えた条件の Issue。"""
     entry = {**new_entry(), **state["repos"][main]}
     last = next((j for j in reversed(state["judgments"]) if j["repo"] == main and "answer" in j), None)
     out: dict[str, Any] = {
@@ -57,6 +68,8 @@ def release_outlook(state: Mapping[str, Any], main: str) -> dict[str, Any]:
         "reason": None if last is None else last["answer"]["evidence"],
         "judged_at": None if last is None else last["at"],
     }
+    if (stop := entry[RELEASE_STOP]) is not None:
+        return {**out, "state": "stopped", "reason": stop_text(stop), "until": stop["until"]}
     if (ask := entry[RELEASE_ASK]) is not None:
         return {**out, "state": "asking", "level": ask["level"], "reason": ask["question"]}
     if entry["release"]:

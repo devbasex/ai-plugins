@@ -5,7 +5,7 @@
   "description": "1 つのリポジトリの状況を材料に、Issue のやる・やらない・まとめる・順番・バージョンを出すかを決めた回答（#5880）。作る・消すは ndf queue のスクリプトが行う",
   "type": "object",
   "additionalProperties": false,
-  "required": ["close", "merge", "append", "queue", "ask", "approvals", "blocked_by", "release", "release_answered", "release_material", "ndf_bugs", "evidence"],
+  "required": ["close", "merge", "append", "queue", "ask", "approvals", "blocked_by", "release", "release_answered", "release_until", "release_material", "ndf_bugs", "evidence"],
   "properties": {
     "close": {
       "type": "array",
@@ -95,6 +95,7 @@
     },
     "release": {"type": ["string", "null"], "enum": ["patch", "minor", "major", null], "description": "バージョンを出すならそのバージョン種別。出さなければ null。patch は ndf queue がそのまま出し、minor・major は人に問う（plan の release_ask）。版数を持たないリポジトリ（rules.release.versioned が false）は本番へ出すなら patch"},
     "release_answered": {"type": "boolean", "description": "plan の release_ask（バージョンを出すかの質問）への人の回答か、今すぐ出す・まだ出さないという要望が wishes にあれば true。release はその回答のバージョン種別（まだ出さないなら null）。回答が無ければ false"},
+    "release_until": {"type": ["integer", "null"], "description": "人がまだ出さないと回答し、ある Issue の完了（マージ）までと条件を添えたときの、その Issue の番号。ndf queue はその Issue が閉じるか人が出すと回答するまでもう一度問わない（plan の release_stop）。条件が無いか、まだ出さないの回答でなければ null"},
     "release_material": {
       "type": ["object", "null"],
       "additionalProperties": false,
