@@ -213,11 +213,11 @@ def _judged(label: Any, request: Mapping[str, Any]) -> tuple[Optional[str], Opti
     return None, None
 
 
-def _find_request(request_id: str) -> Optional[tuple[_Requests, int]]:
-    """承認のリクエストの履歴を読み、識別子のリクエストの索引と位置を返す。無ければ None。"""
+def _find_request(request_id: str) -> Optional[tuple[_Requests, int, dict[str, Any]]]:
+    """承認のリクエストの履歴を読み、識別子のリクエストの索引・位置・行を返す。無ければ None。"""
     requests = _Requests(records.whole_rows(state_file(QUESTIONS)))
     index = requests.by_id.get(request_id)
-    return None if index is None else (requests, index)
+    return None if index is None else (requests, index, requests.rows[index])
 
 
 def request_answer(request_id: str) -> tuple[Optional[str], Optional[str]]:
@@ -225,8 +225,7 @@ def request_answer(request_id: str) -> tuple[Optional[str], Optional[str]]:
     found = _find_request(request_id)
     if found is None:
         return None, None
-    requests, index = found
-    return _judged(_last_labels().get(request_id), requests.rows[index])
+    return _judged(_last_labels().get(request_id), found[2])
 
 
 def consent_by_answer(request_id: str, repo: str, sha256: str, target: Path, candidate: Optional[Path]) -> Optional[str]:
@@ -238,8 +237,7 @@ def consent_by_answer(request_id: str, repo: str, sha256: str, target: Path, can
     found = _find_request(request_id)
     if found is None:
         return None
-    requests, index = found
-    req = requests.rows[index]
+    requests, index, req = found
     asked = (req.get("repo"), req.get("action"), req.get("sha256"), req.get("target"), req.get("candidate"))
     if asked != (repo, Action.APPROVE, sha256, str(target), str(candidate) if candidate is not None else None) or requests.newer(index):
         return None
@@ -266,8 +264,7 @@ def approve_by_answer(repo: str, sha256: str, request_id: str) -> Optional[str]:
     found = _find_request(request_id)
     if found is None:
         return None
-    requests, index = found
-    req = requests.rows[index]
+    requests, index, req = found
     if (req.get("repo"), req.get("action"), req.get("sha256")) != (repo, Action.APPROVE, sha256):
         return None
     approvals = _Approvals(records.whole_rows(state_file(APPROVALS)))

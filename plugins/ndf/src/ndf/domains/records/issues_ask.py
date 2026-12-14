@@ -516,11 +516,6 @@ def holding(st: store.Store, main: Path, refs: Iterable[RowRef]) -> Iterator[fro
         yield frozenset(ok)
 
 
-def settings_approved(st: store.Store, main: Path, root: Path, sha256: str) -> bool:
-    """作業場所 `root` の設定の書き換え（操作 `settings`）に今の承認があり、承認した「書き換える前」の SHA-256 が `sha256` と同じか。"""
-    return settings_approval(st, main, root, sha256) is not None
-
-
 def settings_approval(st: store.Store, main: Path, root: Path, sha256: str) -> Optional[RowRef]:
     """作業場所 `root` の設定の書き換え（操作 `settings`）の、承認した「書き換える前」の SHA-256 が `sha256` と同じで今の承認がある
     最も新しい行（一覧の識別子, 一覧のファイルの SHA-256, 行の番号）。無ければ None。書く間は `holding` でこの行を確かめ直す。"""
@@ -766,11 +761,6 @@ def refused_rows(view: Standing, listed: Mapping[str, Any], approval_seq: int, m
     if view.secret is None:
         view.secret = refusal_secret(main)
     return {i for i, key in enumerate(row_refusal_keys(listed, view.secret)) if key in later}
-
-
-def refused_after(st: store.Store, listed: Mapping[str, Any], approval_seq: int, main: Path) -> set[int]:
-    """承認（事象の番号 `approval_seq`）より後に、同じ組（リポジトリ・作業場所・操作・パス・SHA-256）を拒否された行の番号。"""
-    return refused_rows(read_standing(st, [listed["machine_id"]]), listed, approval_seq, main)
 
 
 def check_route(via: Optional[str], answer_id: Optional[str]) -> None:

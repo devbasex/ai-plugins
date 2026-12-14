@@ -164,11 +164,6 @@ def test_a_snapshot_saved_before_the_phase_table_reads_without_phases_and_keeps_
     assert old.phases is None and old.stage("確定仕様化").phase == "close"
 
 
-def test_modes_are_ordered_by_height():
-    heights = definition.mode_heights()
-    assert sorted(heights, key=heights.__getitem__) == ["light", "operation", "legacy-refactor", "standard", "documentation"]
-
-
 # モードごとの工程の並び（#3702）。ほかのモードは Task 1 の退行テストのまま。standard・legacy-refactor は設計の PR を開いたまま
 # 詳細設計・計画・再構成まで書き足し、ドキュメントレビューの終わりで 1 回だけ承認してマージする
 _DESIGN_GATED = ("設計", ("design", "design-review", "design-reading", "design-gate"))

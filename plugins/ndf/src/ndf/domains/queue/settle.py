@@ -244,11 +244,6 @@ def _answers_release(wishes: Sequence[Mapping[str, Any]], versions: set[str], pu
     return bool(pull) and (int(pull.rsplit("/", 1)[1]) in _named(wishes) or re.search(rf"{re.escape(pull)}(?!\d)", said) is not None)
 
 
-def _names_level(wishes: Sequence[Mapping[str, Any]], level: str) -> bool:
-    """人の要望がバージョン種別（例「minor で出す」）を挙げているか（#6110）。"""
-    return any(re.search(rf"(?<![A-Za-z]){level}(?![A-Za-z])", str(w["text"]), re.IGNORECASE) for w in wishes)
-
-
 def _settle_release_approval(
     world: World, main: str, entry: dict[str, Any], answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], errors: list[str]
 ) -> None:
@@ -379,6 +374,15 @@ def _settle_release(
         return _settle_release_approval(world, main, entry, answer, wishes, errors)
     if release_state(entry) == APPROVED:
         return  # 承認した版上げの続きを起動するまで、ほかの版上げに置き換えない
+    _settle_level(world, main, entry, judged, wishes, errors)
+
+
+def _settle_level(
+    world: World, main: str, entry: dict[str, Any], judged: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], errors: list[str]
+) -> None:
+    """動いている版上げが無いときに、人の回答・「まだ出さない」の止め・判断の種別の順で、次に出すバージョンを決める（`_settle_release`）。"""
+    answer = judged["answer"]
+    level = answer["release"]
     unversioned = release_unversioned(judged)
     level = AUTO_LEVEL if level is not None and unversioned else level
     replied = bool(wishes) and bool(answer.get("release_answered"))
@@ -394,12 +398,11 @@ def _settle_release(
         return
     if entry[RELEASE_ANSWER] is not None:
         return _retry_answered(entry, level)
-    at_once = unversioned or (replied and entry[RELEASE_ASK] is None)  # 受け取らなかった質問への回答では、間隔の待ちを飛ばさない
-    if level is None or level == AUTO_LEVEL:
-        if level is not None:
-            entry["release"], entry[RELEASE_HELD] = level, None if at_once else UNMEASURED
-        return
-    _ask_release(world, main, entry, level, answer, errors)
+    if level not in (None, AUTO_LEVEL):
+        return _ask_release(world, main, entry, level, answer, errors)
+    if level is not None:
+        at_once = unversioned or (replied and entry[RELEASE_ASK] is None)  # 受け取らなかった質問への回答では、間隔の待ちを飛ばさない
+        entry["release"], entry[RELEASE_HELD] = level, None if at_once else UNMEASURED
 
 
 def _append_all(world: World, main: str, answer: Mapping[str, Any], errors: list[str]) -> None:
@@ -419,6 +422,17 @@ def _unblock_candidates(entry: Mapping[str, Any], answer: Mapping[str, Any], wis
     return [n for n in dict.fromkeys([*answer["queue"], *before]) if n not in merged]
 
 
+def _outside_chosen(
+    entry: Mapping[str, Any], answer: Mapping[str, Any], removals: Sequence[Mapping[str, Any]], errors: list[str]
+) -> set[int]:
+    """判断が流す・閉じる・まとめる・blocked by を外す（`removals`）と決めた Issue のうち、流してよい範囲の外のもの。
+    受け取らない理由を `errors` へ足す。"""
+    chosen = [*answer["queue"], *(i["issue"] for i in (*answer["close"], *removals)), *(n for m in answer["merge"] for n in m["issues"])]
+    outside = outside_scope(entry, chosen)
+    errors += [f"#{n} は流してよい範囲の外なので、流さない・閉じない・まとめない・blocked by を外さない" for n in sorted(outside)]
+    return outside
+
+
 def settle_answer(
     world: World, main: str, entry: dict[str, Any], judged: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]]
 ) -> list[str]:
@@ -431,9 +445,7 @@ def settle_answer(
     verifying = _settle_verifying(entry, judged)
     errors += [f"#{c['issue']} は partial で確かめ待ちなので閉じない" for c in answer["close"] if c["issue"] in verifying]
     removals = answer["remove_blocked_by"] if "remove_blocked_by" in answer else []  # 前のバージョンの判断の回答は持たない
-    chosen = [*answer["queue"], *(i["issue"] for i in (*answer["close"], *removals)), *(n for m in answer["merge"] for n in m["issues"])]
-    outside = outside_scope(entry, chosen)
-    errors += [f"#{n} は流してよい範囲の外なので、流さない・閉じない・まとめない・blocked by を外さない" for n in sorted(outside)]
+    outside = _outside_chosen(entry, answer, removals, errors)
     untouched = running | verifying | outside
     questions = _close_questions(judged, wishes, untouched)
     unclosed = {q["issue"] for q in questions}
@@ -442,7 +454,7 @@ def settle_answer(
     asked = {a["issue"] for a in asks}
     _settle_marks(entry, judged)
     _settle_approvals(entry, answer, wishes, errors)
-    approving = {a["issue"] for a in entry[APPROVALS]} | {a["issue"] for a in entry[ANSWERS]}
+    approving = {a["issue"] for a in (*entry[APPROVALS], *entry[ANSWERS])}
     blocked = set(entry["blocked"]) | _report_bugs(world, main, entry, answer, errors)
     never = running | closed | asked | verifying | repeated_issues(entry) | approving | outside
     kept = never | blocked

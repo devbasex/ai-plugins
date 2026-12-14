@@ -419,10 +419,6 @@ def write_question(
     return write_json(path, {**data, "launch": launch}, wait, allow=lambda: current_launch(path.parent) == launch)
 
 
-def has_question(directory: Path) -> bool:
-    return (directory / QUESTION_FILE).is_file()
-
-
 def read_question(directory: Path) -> Optional[dict[str, Any]]:
     """質問のファイルの中身。無ければ None。壊れていれば `SignalError`、在るが読めなければ `QuestionUnreadable`。"""
     path = directory / QUESTION_FILE

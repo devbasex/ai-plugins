@@ -108,3 +108,14 @@ def test_detach_は起動したセッションの行を返し_起動できなけ
     monkeypatch.setattr(detach, "start_detached", lambda *_args, **_kw: detach.Launched("作れない"))
     code, out = run([SimpleNamespace(number=7)], "--detach")
     assert (code, out["cause"]["detail"], out["items"]) == (exit_codes.code_of("precondition"), "作れない", [])
+
+
+def test_新しいバージョンのために止まった_Issue_があれば_起動し直す終了コードで返しリリースしない(
+    run: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(release, "release", lambda *_args: pytest.fail("起動し直すまでリリースしない"))
+    moved = {"from": "1.0.0", "to": "1.0.1", "entrypoint": "/new/bin/ndf"}
+    code, out = run([_job(1, flow.STOPPED, step="check", reason="新しいバージョン", relaunch=moved)], "--release", "patch")
+    assert code == causes.exit_code("relaunch")
+    assert out["metrics"] == {"done": 0, "stopped": 1, flow.CLOSED: 0, "usd": 0.5, "relaunch": moved}
+    assert "gaps" not in out and out["cause"]["detail"].startswith("NDF の新しいバージョン 1.0.1 がある（動いているのは 1.0.0）")

@@ -75,11 +75,6 @@ def ticket_context(main: Path) -> TicketsContext:
     return context_of(main)
 
 
-def issues_module(main: Path) -> ModuleType:
-    """管理先（`.ndf/project.json` の `issues.primary`）の Issue の読み書きのモジュール。`redmine` なら `issues_redmine`、そのほかは `issues_gh`。"""
-    return issues_redmine if tracker.kind_of(main) == tracker.REDMINE else issues_gh
-
-
 def _redmine_main() -> Optional[Path]:
     """管理先が Redmine ならメインディレクトリ。git の外などで求められなければ GitHub として扱う（今までの振る舞い）。"""
     return tracker.redmine_main(Path.cwd())

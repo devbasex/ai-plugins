@@ -51,22 +51,6 @@ def _outcomes(mine: list[Mapping[str, Any]]) -> _Outcomes:
     )
 
 
-def _rows_with(issue: int, verification: Optional[Iterable[Mapping[str, Any]]], outcome: str) -> list[Mapping[str, Any]]:
-    if verification is None:
-        return []
-    return getattr(_outcomes(_rows_of(issue, verification)), outcome)
-
-
-def blocking_rows(issue: int, verification: Optional[Iterable[Mapping[str, Any]]]) -> list[Mapping[str, Any]]:
-    """課題を閉じない、リリース後テストの行（その課題の failed。記録が無ければ空）。"""
-    return _rows_with(issue, verification, "failed")
-
-
-def waiting_rows(issue: int, verification: Optional[Iterable[Mapping[str, Any]]]) -> list[Mapping[str, Any]]:
-    """閉じるかを人が決める、リリース後テストの行（その課題の not_run。記録が無ければ空）。"""
-    return _rows_with(issue, verification, "not_run")
-
-
 class Verdict(NamedTuple):
     """課題を閉じてよいか（`CLOSE` / `KEEP` / `ASK`）・理由・テストで確認できたか・反映の判定（`--records` のときだけ）。"""
 

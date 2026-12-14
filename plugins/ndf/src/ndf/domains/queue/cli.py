@@ -107,13 +107,12 @@ def _check_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> No
         parser.error("--within は --pause と一緒に渡す")
     if args.after is not None and not args.wait:
         parser.error("--after は --wait と一緒に渡す")
-    if args.priority is not None and args.priority < 1:
-        parser.error("--priority は 1 以上の整数を渡す")
-    if args.concurrency is not None and args.concurrency < 1:
-        parser.error("--concurrency は 1 以上の整数を渡す")
-    if args.concurrency is not None or args.priority is not None or "scope" in args:
-        if args.status or args.wait or args.ask is not None or args.pause or args.leave:
-            parser.error("--concurrency・--priority・--scope はリポジトリを計画へ加えるとき（--resume・--detach を含む）に渡す")
+    for option, value in (("--priority", args.priority), ("--concurrency", args.concurrency)):
+        if value is not None and value < 1:
+            parser.error(f"{option} は 1 以上の整数を渡す")
+    adding = args.concurrency is not None or args.priority is not None or "scope" in args
+    if adding and (args.ask is not None or any((args.status, args.wait, args.pause, args.leave))):
+        parser.error("--concurrency・--priority・--scope はリポジトリを計画へ加えるとき（--resume・--detach を含む）に渡す")
 
 
 def _save_settings(args: argparse.Namespace, folder: Path, main: Path) -> None:

@@ -59,15 +59,3 @@ def since_of(kind: SpanKind, production_head: str, prev: Optional[str], fork_poi
     if got is None:
         raise ValueError(f"範囲の取り方 {kind} の起点が無い")
     return got
-
-
-def until_of(kind: SpanKind, base_head: str, production_head: str, units_head: Optional[str], pr_head: Optional[str]) -> str:
-    """範囲の終点。`units` では `units_head`、`pr` では `pr_head` が要る（無ければ ValueError）。"""
-    if kind == SpanKind.BASE:
-        return base_head
-    if kind == SpanKind.TRUNK:
-        return production_head
-    got = units_head if kind == SpanKind.UNITS else pr_head
-    if got is None:
-        raise ValueError(f"範囲の取り方 {kind} の終点が無い")
-    return got

@@ -319,6 +319,25 @@ def _observe_release(world: World, main: str, entry: dict[str, Any]) -> None:
     entry[RELEASE_RUN] = release_row(level, **got)
 
 
+def _settle_runs(world: World, main: str, entry: dict[str, Any], states: Mapping[int, tuple[Any, ...]]) -> list[str]:
+    """流している `ndf run` の状態 `states` から、終わったもの・止まったものを計画へ写し、判断へ渡す出来事を返す。"""
+    running, happened = entry["running"], []
+    retries = int(world.limits(main)["same_failures"]) if any(states[n][0] == CHECK_MISSING for n in running) else 0
+    sorted_runs = {n: _sort_run(entry, n, *states[n], retries) for n in running}
+    failed = {n: event for n, (_keep, event) in sorted_runs.items() if event is not None}
+    happened += failed.values()
+    for n in failed:
+        got, step, reason = states[n]
+        if got not in (halt.USER_STOP, CHECK_MISSING):  # 人が意図して止めた・CI の側の止まりは、Issue の失敗として数えない
+            happened += count_failure(world, main, entry, n, step, reason)
+    entry["running"] = [n for n in running if sorted_runs[n][0]]
+    entry[RETRIED] = [n for n in entry[RETRIED] if n in entry["running"]]
+    ended = set(running) - {*entry["running"], *failed}
+    if any(states[n][0] != flow.WAITING for n in ended) and not entry["queue"]:
+        happened.append("待ち行列が空いた")
+    return happened
+
+
 def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional[Mapping[str, Any]]) -> list[str]:
     """1 つのリポジトリの流している `ndf run` の状態を読んで計画を直し、判断へ渡す出来事を返す。"""
     release_version_stops(entry)
@@ -331,25 +350,12 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     stalled = [n for n in entry["running"] if states[n][0] == STALLED]
     if stalled:  # 進まない `ndf run` は止めてから判断へ渡す。止まりの記録が残るので、判断で戻せば止まった工程から続く
         world.stop(main, stalled)
-    waiting = [n for n in entry["running"] if states[n][0] == flow.WAITING]
-    for n in waiting:
+    for n in [n for n in entry["running"] if states[n][0] == flow.WAITING]:
         _hold_approval(world, main, entry, n, states[n][1])
     fix = fix_of(entry)
     if fix in entry["running"] and states[fix][0] in FINISHED:
         entry[BASE_RED][FIX_ENDED] = True
-    retries = int(world.limits(main)["same_failures"]) if any(states[n][0] == CHECK_MISSING for n in entry["running"]) else 0
-    sorted_runs = [(n, *_sort_run(entry, n, *states[n], retries)) for n in entry["running"]]
-    happened = [event for _n, _keep, event in sorted_runs if event is not None]
-    for n, _keep, event in sorted_runs:
-        if event is not None:
-            got, step, reason = states[n]
-            if got in (halt.USER_STOP, CHECK_MISSING):  # 人が意図して止めた・CI の側の止まり。Issue の失敗として数えない
-                continue
-            happened += count_failure(world, main, entry, n, step, reason)
-    if any(not keep and event is None and n not in waiting for n, keep, event in sorted_runs) and not entry["queue"]:
-        happened.append("待ち行列が空いた")
-    entry["running"] = [n for n, keep, _event in sorted_runs if keep]
-    entry[RETRIED] = [n for n in entry[RETRIED] if n in entry["running"]]
+    happened = _settle_runs(world, main, entry, states)
     _resume_settled(world, main, entry)
     if pause is not None and entry["running"]:
         world.hold(main, entry["running"], overdue(pause))

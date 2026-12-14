@@ -71,16 +71,38 @@ def _relaunch_stop(jobs: Sequence[flow.Job], fields: Mapping[str, Any], mark: Op
     return result.emit(detach.relaunch_result(TOOL, detail, moved["entrypoint"], mark, **fields))
 
 
+def _release_stop(exc: Exception, level: str, summary: str, fields: Mapping[str, Any]) -> int:
+    """幅 `level` のリリースが終わらなかった結果を出す。版上げの PR の承認を待つもの（`release.ApprovalWaiting`）なら承認の材料と続け方、
+    ほかは失敗の理由。`fields` は結果に添える items・metrics・warnings、`summary` はマージした Issue の要約。"""
+    if not hasattr(exc, "approval"):
+        detail = f"{summary}が、リリースに失敗した: {exc}" if fields["items"] else f"リリースに失敗した: {exc}"
+        return result.emit(result.stopped(TOOL, "unknown", detail, **fields))
+    fields["metrics"]["release"] = {"approval": exc.approval}
+    how = f"済んだ後に --release {level}" if on_github.KEY in exc.approval else f"利用者が承認した後にだけ --release {level} --approve"
+    detail = f"{exc}。{how}（Issue の番号は省く）を添えてもう一度実行すると続きから進む"
+    gaps = [{"kind": "release", "name": exc.approval["pr"], "reason": str(exc)}]
+    return result.emit(result.stopped(TOOL, "incomplete", detail, gaps=gaps, **fields))
+
+
+def _counts_of(items: Sequence[Mapping[str, Any]], stopped: int) -> dict[str, Any]:
+    """進めた Issue の行 `items` の件数と費用。`stopped` は止まった Issue の件数。"""
+    closed = sum(1 for i in items if i["result"] == flow.CLOSED)
+    usd = round(sum(i["usd"] for i in items), 4)
+    return {"done": len(items) - stopped - closed, "stopped": stopped, flow.CLOSED: closed, "usd": usd}
+
+
+def _already_released(jobs: Sequence[flow.Job]) -> bool:
+    """進めた Issue のすべてを、前の実行でもうリリースしたか。"""
+    return bool(jobs) and all(j.data.get("released") for j in jobs)
+
+
 def conclude(jobs: Sequence[flow.Job], notes: Sequence[str], main: Path, level: Optional[str], approve: bool, mark: Optional[str]) -> int:
     """進め終えた `jobs` の結果 JSON を出して終了コードを返す。止まった Issue が無ければ、先に幅 `level` のリリースを行う。
 
     `approve` は `--approve`、`mark` は `--detached` のマーカー、`notes` は結果の `warnings`。"""
     items = [job_item(j) for j in jobs]
     left = [i for i in items if i["result"] not in (flow.DONE, flow.PARTIAL, flow.CLOSED)]
-    closed = sum(1 for i in items if i["result"] == flow.CLOSED)
-    metrics: dict[str, Any] = {
-        "done": len(items) - len(left) - closed, "stopped": len(left), flow.CLOSED: closed, "usd": round(sum(i["usd"] for i in items), 4),
-    }  # fmt: skip
+    metrics = _counts_of(items, len(left))
     fields: dict[str, Any] = {"items": items, "metrics": metrics, "warnings": notes}
     relaunched = _relaunch_stop(jobs, fields, mark)
     if relaunched is not None:
@@ -90,21 +112,10 @@ def conclude(jobs: Sequence[flow.Job], notes: Sequence[str], main: Path, level: 
         detail = f"{len(items)} 件のうち {len(left)} 件が止まった。理由を直して（承認待ちなら、{flow.ANSWER_HINT}）同じコマンドをもう一度実行すると続きから進む"
         return result.emit(result.stopped(TOOL, "incomplete", detail, gaps=gaps, **fields))
     partial = metrics["partial"] = sum(1 for i in items if i["result"] == flow.PARTIAL)
-    summary = _finished_summary(len(items) - closed, partial, closed) if items else "リリースした"
-    if level is not None and (not jobs or not all(j.data.get("released") for j in jobs)):
+    summary = _finished_summary(metrics["done"], partial, metrics[flow.CLOSED]) if items else "リリースした"
+    if level is not None and not _already_released(jobs):
         try:
             metrics["release"] = _release(level, main, jobs, approve and not jobs)
         except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、マージした Issue の結果を添えて止まる
-            if hasattr(exc, "approval"):  # 版上げの PR の承認を待つ（release.ApprovalWaiting）
-                metrics["release"] = {"approval": exc.approval}
-                how = (
-                    f"済んだ後に --release {level}"
-                    if on_github.KEY in exc.approval
-                    else f"利用者が承認した後にだけ --release {level} --approve"
-                )
-                detail = f"{exc}。{how}（Issue の番号は省く）を添えてもう一度実行すると続きから進む"
-                gaps = [{"kind": "release", "name": exc.approval["pr"], "reason": str(exc)}]
-                return result.emit(result.stopped(TOOL, "incomplete", detail, gaps=gaps, **fields))
-            detail = f"{summary}が、リリースに失敗した: {exc}" if items else f"リリースに失敗した: {exc}"
-            return result.emit(result.stopped(TOOL, "unknown", detail, **fields))
+            return _release_stop(exc, level, summary, fields)
     return result.emit(result.result(TOOL, result.OK, summary, **fields))

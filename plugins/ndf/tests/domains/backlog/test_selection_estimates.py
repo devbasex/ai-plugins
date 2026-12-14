@@ -246,13 +246,6 @@ def test_without_a_harm_guide_the_impact_is_kept_without_a_band_check():
     assert model.parse_estimate(raw, cfg, given=True).impact == "表示"
 
 
-def test_estimate_to_json_keeps_reasons_and_the_impact():
-    est = model.parse_estimate({**_raw(1, "d"), "ubv": {"step": 5, "why": "w", "impact": "機能"}}, Config(), given=True)
-    got = est.to_json()
-    assert got["ubv"] == {"step": 5, "why": "w", "impact": "機能"} and got["tc"] == {"step": 2, "why": "根拠"}
-    assert got["mitigation"] == "無い" and got["digest"] == "d"
-
-
 def _table(rows: list[dict]) -> str:
     ms = {"rows": rows, "large_slot": None, "boundary": None}
     return (

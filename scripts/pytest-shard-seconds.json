@@ -156,7 +156,6 @@
   "plugins/ndf/tests/core/converge/test_untracked_in_the_way.py": 0.0,
   "plugins/ndf/tests/core/plan/test_assemble.py": 0.0,
   "plugins/ndf/tests/core/plan/test_inputs.py": 0.4,
-  "plugins/ndf/tests/core/plan/test_inputs_check_rows.py": 0.0,
   "plugins/ndf/tests/core/plan/test_model.py": 0.1,
   "plugins/ndf/tests/core/plan/test_queue.py": 0.1,
   "plugins/ndf/tests/core/plan/test_queue_run.py": 0.1,

@@ -218,19 +218,5 @@ def _classify_runner(words: list[str], suite: Mapping[str, object]) -> str | Non
     return None
 
 
-def is_whole(words: Sequence[str], suites: Iterable[Mapping[str, object]]) -> bool:
-    """単純コマンド 1 つ（語の並び）が、設定のテストの suite の全体の実行か。並列の指定の有無は問わない。
-
-    設定の `command` の最後の単純コマンドと同じか、`runner` がコマンドの位置にあって対象が全体（無いか `.` だけ）なら真。
-    `scope_command` の `{paths}` へファイルを入れた範囲の実行は、対象がファイルなので偽になる。
-    """
-    target = list(words)
-    return any(
-        _matches_declared(target, s) or ((args := _runner_args(target, s)) is not None and _targets_whole(args))
-        for s in suites
-        if is_test_suite(s)
-    )
-
-
 def is_heavy(command: str | Sequence[str], suites: Iterable[Mapping[str, object]]) -> bool:
     return classify(command, suites) is not None

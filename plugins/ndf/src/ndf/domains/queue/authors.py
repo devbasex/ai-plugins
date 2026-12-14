@@ -60,6 +60,14 @@ def label_holds(node: Mapping[str, Any], label: str, can_write: Callable[[str], 
     return all(at < marks[-1]["at"] for at in changed)
 
 
+def _numbers_allowed(hub: GitHub, rows: Sequence[Mapping[str, Any]], label: str) -> set[int]:
+    """`rows` のうち、書き込み権限のある人が作成したか、流してよいラベル `label` が効く Issue。"""
+    writers = {r["number"] for r in rows if written_by_writer(hub, r)}
+    marked = [r["number"] for r in rows if r["number"] not in writers and label in [m["name"] for m in r["labels"]]]
+    nodes = hub.nodes(marked, "issue", _LABEL_FIELDS) if marked else {}
+    return writers | {n for n in marked if label_holds(nodes[n], label, lambda who: hub.permission(who) in WRITE_PERMISSIONS)}
+
+
 def read_inside(
     hub: GitHub, open_rows: Callable[[], Sequence[Mapping[str, Any]]], scope: Optional[Mapping[str, str]], limits: Mapping[str, Any]
 ) -> Inside:
@@ -70,10 +78,6 @@ def read_inside(
     opened = [r for r in open_rows() if is_issue(r)]
     rows = [r for r in opened if scope is None or scope_covers(scope, r)]
     if rule == WRITE:
-        label = limits["go_label"]
-        writers = {r["number"] for r in rows if written_by_writer(hub, r)}
-        marked = [r["number"] for r in rows if r["number"] not in writers and label in [m["name"] for m in r["labels"]]]
-        nodes = hub.nodes(marked, "issue", _LABEL_FIELDS) if marked else {}
-        allowed = writers | {n for n in marked if label_holds(nodes[n], label, lambda who: hub.permission(who) in WRITE_PERMISSIONS)}
+        allowed = _numbers_allowed(hub, rows, limits["go_label"])
         rows = [r for r in rows if r["number"] in allowed]
     return Inside(rule, sorted(r["number"] for r in rows), len(opened) - len(rows))

@@ -350,22 +350,6 @@ def test_broken_contract_stops(repo, rules, monkeypatch):
         repo.check(rules)
 
 
-def test_workflow_tools_reads_pinned_uses_and_steps_without_with(tmp_path):
-    path = tmp_path / "w.yml"
-    path.write_text(_workflow(f"- uses: {UV}", _py("3.13"), "- run: echo"), encoding="utf-8")
-    assert [(t.action, t.line, t.values) for t in toolchain.workflow_tools(path)] == [
-        (toolchain.SETUP_UV, 8, {}),
-        (toolchain.SETUP_PYTHON, 9, {"python-version": ("3.13", 11)}),
-    ]
-
-
-def test_workflow_tools_stops_on_broken_yaml(tmp_path):
-    path = tmp_path / "w.yml"
-    path.write_text("a: b: c\n", encoding="utf-8")
-    with pytest.raises(CheckError, match="w.yml"):
-        toolchain.workflow_tools(path)
-
-
 @pytest.mark.parametrize(
     ("text", "expected"),
     [

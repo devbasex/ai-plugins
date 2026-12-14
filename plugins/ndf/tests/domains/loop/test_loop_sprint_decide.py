@@ -42,11 +42,6 @@ def test_close_plan_rejects_unknown_values(facts: sd.CloseFacts) -> None:
         sd.close_plan(facts, PACES)
 
 
-def test_prod_version_strips_the_dev_suffix() -> None:
-    assert sd.prod_version("1.3.0-dev.2") == "1.3.0"
-    assert sd.prod_version(None) is None
-
-
 def test_5119_a_bundle_release_closes_without_searching_the_record() -> None:
     """まとめの PR で入ったリリースは記録を持たないので、--record-pr 0 を明示しなくても記録なしとして組む（決定 5）。"""
     plan = sd.close_plan(sd.CloseFacts("auto", (sd.PROMOTE,), mvv=True, bundle=900), PACES)

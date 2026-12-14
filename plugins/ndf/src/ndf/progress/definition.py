@@ -611,11 +611,6 @@ def stage_io(name: str) -> stages.StageDef:
     )
 
 
-def mode_heights() -> dict[str, int]:
-    """モード → 高さ。範囲の変更でモードを下げる操作を断るのに使う。"""
-    return {m: _ndf_meta(contracts.load_json(f"{MODES_DIR}/{m}.json"))["height"] for m in modes()}
-
-
 # --- 出力の足りない承認の読み方と失敗の理由（#4513 の決定 4） ---------------------------------------------------------
 
 # 承認の回答を経て終わったプランの結果の metrics で、判断を求めて止まったときの要約を載せるキー（#4513）

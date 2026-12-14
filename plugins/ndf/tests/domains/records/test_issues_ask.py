@@ -519,20 +519,20 @@ def _settings_list(st: store.Store, root: Path, sprint: str) -> tuple[dict[str, 
     return got, hashlib.sha256(settings.read_bytes()).hexdigest()
 
 
-def test_settings_approved_needs_a_current_approval_for_the_same_settings_digest(root: Path, st: store.Store, sprint: str) -> None:
+def test_settings_approval_needs_a_current_approval_for_the_same_settings_digest(root: Path, st: store.Store, sprint: str) -> None:
     got, sha = _settings_list(st, root, sprint)
-    assert not issues_ask.settings_approved(st, root, root, sha)  # 回答がまだ無い
+    assert issues_ask.settings_approval(st, root, root, sha) is None  # 回答がまだ無い
     _answer(st, root, got)
-    assert issues_ask.settings_approved(st, root, root, sha)
-    assert not issues_ask.settings_approved(st, root, root, "0" * 64)  # 承認の後に設定を編集した
-    assert not issues_ask.settings_approved(st, root, root / "other", sha)  # 別の作業場所
+    assert issues_ask.settings_approval(st, root, root, sha) is not None
+    assert issues_ask.settings_approval(st, root, root, "0" * 64) is None  # 承認の後に設定を編集した
+    assert issues_ask.settings_approval(st, root, root / "other", sha) is None  # 別の作業場所
 
 
-def test_settings_approved_is_overturned_by_a_later_refusal(root: Path, st: store.Store, sprint: str) -> None:
+def test_settings_approval_is_overturned_by_a_later_refusal(root: Path, st: store.Store, sprint: str) -> None:
     got, sha = _settings_list(st, root, sprint)
     _answer(st, root, got)
     _answer(st, root, got, "refused")
-    assert not issues_ask.settings_approved(st, root, root, sha)
+    assert issues_ask.settings_approval(st, root, root, sha) is None
 
 
 def test_cli_migrate_moves_an_untracked_document_after_the_answer_and_not_before(

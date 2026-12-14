@@ -84,24 +84,38 @@ def pick_account(
         return _not_ready(environ, store, wanted, cwd, argv, now)
     loaded = account_choice.loaded(store)
     rows, _ = accounts.usage_rows(store, now, {n: a.generation for n, a in loaded.items()})
-    pinned = _pin_of(state)
     keys, spare = _api_keys(environ, store, cwd, argv, skip) if wanted is None else ([], [])
     rows += [b.usage() for b in keys]
     names += [b.usage().name for b in keys]
-    pool = account_decide.Pool(names, explicit=tuple(n for n in (wanted, pinned) if n), busy=account_choice.busy(store, names))
-    pick = account_decide.choose("start", None, rows, pool, account_choice.need(account_lease.CALL))
-    if pick.account is None and spare:
+    picked = _first_choice(store, rows, names, (wanted, _pin_of(state)))
+    if picked is None and spare:
         return _key_chosen(environ, store, state, spare[0])
-    if pick.account is None or pick.account not in names:
-        limited = [r.name for r in rows if r.limited and r.name in loaded]
-        refused = {n: why for n, why in reasons.items() if why is not None and n not in limited}
-        if refused:
-            line = REFUSED_LINE.format(refused="、".join(f"{n}（{launch_target.why_of(w, n)}）" for n, w in refused.items()))
-            return Unusable(line, stops.login_note(store.absolute()))
-        return min((_reset_line(store, loaded[n], now) for n in limited), default=(0.0, None), key=lambda got: got[0])[1]
-    if account_decide.metered(pick.account):
-        return _key_chosen(environ, store, state, pick.account)
-    return Chosen(pick.account, _overlay(environ, store, state, loaded[pick.account], cwd, argv))
+    if picked not in names:
+        return _none_left(store, loaded, rows, reasons, now)
+    if account_decide.metered(picked):
+        return _key_chosen(environ, store, state, picked)
+    return Chosen(picked, _overlay(environ, store, state, loaded[picked], cwd, argv))
+
+
+def _first_choice(
+    store: Path, rows: Sequence[account_decide.Usage], names: Sequence[str], explicit: Sequence[Optional[str]]
+) -> Optional[str]:
+    """中継と同じ選び方での、起動先の候補 `names` の先頭。`explicit` は明示の名前（無いものは None）。選べなければ None。"""
+    pool = account_decide.Pool(names, explicit=tuple(n for n in explicit if n), busy=account_choice.busy(store, names))
+    return account_decide.choose("start", None, rows, pool, account_choice.need(account_lease.CALL)).account
+
+
+def _none_left(
+    store: Path, loaded: Mapping[str, Any], rows: Sequence[account_decide.Usage], reasons: Mapping[str, Any], now: float
+) -> Optional[Unusable]:
+    """起動できるアカウントが無い理由。起動の前の確かめで外れたアカウント（上限のものを除く）があればその名前と理由、
+    無ければ上限が最も早く戻る時刻。どちらも無ければ None（起動したときの環境で起動する）。"""
+    limited = [r.name for r in rows if r.limited and r.name in loaded]
+    refused = {n: why for n, why in reasons.items() if why is not None and n not in limited}
+    if refused:
+        line = REFUSED_LINE.format(refused="、".join(f"{n}（{launch_target.why_of(w, n)}）" for n, w in refused.items()))
+        return Unusable(line, stops.login_note(store.absolute()))
+    return min((_reset_line(store, loaded[n], now) for n in limited), default=(0.0, None), key=lambda got: got[0])[1]
 
 
 _told: set[str] = set()  # 出した知らせ（同じ知らせを呼び出しごとに繰り返さない）

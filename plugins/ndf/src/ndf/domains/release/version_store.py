@@ -198,8 +198,59 @@ class PluginStore:
             raise StoreError(str(exc)) from None
 
 
+class _WholeRepo:
+    """リポジトリ全体で 1 つのバージョンを持つ保存先に共通の処理（ユニットは設定の名前の 1 つ）。"""
+
+    name: str
+
+    def units(self) -> list[Unit]:
+        return [Unit(self.name, "")]
+
+    def units_at(self, repo_git: git_mod.Git, ref: str) -> list[Unit]:
+        return self.units()  # ユニットが設定だけで決まるので、git を起動しない
+
+    def require_consistent(self, unit: Unit) -> None:
+        return None  # バージョンを 1 か所にだけ持つ
+
+
+class _SingleFile(_WholeRepo):
+    """1 つのファイル（`path`）にバージョンを持つ保存先に共通の処理。"""
+
+    path: str
+
+    def paths(self) -> frozenset[str]:
+        return frozenset({self.path})
+
+    def version_paths(self, unit: Unit) -> frozenset[str]:
+        return frozenset({self.path})
+
+    def file_for(self, unit: Unit) -> Optional[str]:
+        return self.path
+
+
+class _NoFile(_WholeRepo):
+    """バージョンのファイルを持たない保存先に共通の処理。"""
+
+    kind: str
+
+    def write(self, unit: Unit, new: str) -> list[str]:
+        return []
+
+    def paths(self) -> frozenset[str]:
+        return frozenset()
+
+    def version_paths(self, unit: Unit) -> frozenset[str]:
+        return frozenset()
+
+    def file_for(self, unit: Unit) -> Optional[str]:
+        return None
+
+    def version_from(self, text: str) -> Optional[str]:
+        raise _no_version_file(self.kind)
+
+
 @dataclass
-class JsonStore:
+class JsonStore(_SingleFile):
     """JSON のファイルの 1 つの位置にリポジトリ全体のバージョンを持つ保存先（`package.json` の `/version` など）。"""
 
     root: Path
@@ -214,12 +265,6 @@ class JsonStore:
     def from_setting(cls, root: Path, name: str, store: dict, release: dict) -> "JsonStore":
         files = plugins_mod.repo_rows(store["files"]) if "files" in store else ()
         return cls(Path(root), name, plugins_mod.repo_path(store["path"]), store["pointer"], files)
-
-    def units(self) -> list[Unit]:
-        return [Unit(self.name, "")]
-
-    def units_at(self, repo_git: git_mod.Git, ref: str) -> list[Unit]:
-        return self.units()  # ユニットが設定だけで決まるので、git を起動しない
 
     def _value(self, text: str) -> str:
         try:
@@ -247,21 +292,12 @@ class JsonStore:
     def paths(self) -> frozenset[str]:
         return frozenset({self.path, *(row["path"] for row in self.files)})
 
-    def version_paths(self, unit: Unit) -> frozenset[str]:
-        return frozenset({self.path})
-
-    def require_consistent(self, unit: Unit) -> None:
-        return None  # バージョンを 1 か所にだけ持つ
-
-    def file_for(self, unit: Unit) -> Optional[str]:
-        return self.path
-
     def version_from(self, text: str) -> Optional[str]:
         return self._value(text)
 
 
 @dataclass
-class PubspecStore:
+class PubspecStore(_SingleFile):
     """Flutter の `pubspec.yaml` の `version:` にリポジトリ全体のバージョンを持つ保存先。"""
 
     root: Path
@@ -273,12 +309,6 @@ class PubspecStore:
     @classmethod
     def from_setting(cls, root: Path, name: str, store: dict, release: dict) -> "PubspecStore":
         return cls(Path(root), name, plugins_mod.repo_path(store["path"]))
-
-    def units(self) -> list[Unit]:
-        return [Unit(self.name, "")]
-
-    def units_at(self, repo_git: git_mod.Git, ref: str) -> list[Unit]:
-        return self.units()  # ユニットが設定だけで決まるので、git を起動しない
 
     def read(self, repo_git: git_mod.Git, ref: str, unit: Unit) -> Optional[str]:
         text = _show(repo_git, ref, self.path)
@@ -295,24 +325,12 @@ class PubspecStore:
         target.write_bytes(replaced.encode("utf-8"))
         return [self.path]
 
-    def paths(self) -> frozenset[str]:
-        return frozenset({self.path})
-
-    def version_paths(self, unit: Unit) -> frozenset[str]:
-        return frozenset({self.path})
-
-    def require_consistent(self, unit: Unit) -> None:
-        return None  # バージョンを 1 か所にだけ持つ
-
-    def file_for(self, unit: Unit) -> Optional[str]:
-        return self.path
-
     def version_from(self, text: str) -> Optional[str]:
         return pubspec_version(text)
 
 
 @dataclass
-class TagStore:
+class TagStore(_NoFile):
     """タグだけでバージョンを持つ保存先（バージョンのファイルを持たない）。
 
     `published` を渡すと（`only_published`）、今のバージョンはその名前の集合（設定のリモートにあるタグ）に入るタグだけから読む
@@ -328,12 +346,6 @@ class TagStore:
     def from_setting(cls, root: Path, name: str, store: dict, release: dict) -> "TagStore":
         return cls(name, names_decide.formats_of(release))
 
-    def units(self) -> list[Unit]:
-        return [Unit(self.name, "")]
-
-    def units_at(self, repo_git: git_mod.Git, ref: str) -> list[Unit]:
-        return self.units()  # ユニットが設定だけで決まるので、git を起動しない
-
     def read(self, repo_git: git_mod.Git, ref: str, unit: Unit) -> Optional[str]:
         tags = tags_at(repo_git, ref)
         if self.published is not None:
@@ -342,27 +354,9 @@ class TagStore:
         top = names_decide.highest_tag(self.formats, unit.name, tags)
         return top[1] if top is not None else None
 
-    def write(self, unit: Unit, new: str) -> list[str]:
-        return []
-
-    def paths(self) -> frozenset[str]:
-        return frozenset()
-
-    def version_paths(self, unit: Unit) -> frozenset[str]:
-        return frozenset()
-
-    def require_consistent(self, unit: Unit) -> None:
-        return None  # バージョンを 1 か所にだけ持つ
-
-    def file_for(self, unit: Unit) -> Optional[str]:
-        return None  # タグから読む（`read`）
-
-    def version_from(self, text: str) -> Optional[str]:
-        raise _no_version_file(self.kind)
-
 
 @dataclass
-class NoneStore:
+class NoneStore(_NoFile):
     """バージョンを持たない保存先。"""
 
     name: str
@@ -373,32 +367,8 @@ class NoneStore:
     def from_setting(cls, root: Path, name: str, store: dict, release: dict) -> "NoneStore":
         return cls(name)
 
-    def units(self) -> list[Unit]:
-        return [Unit(self.name, "")]
-
-    def units_at(self, repo_git: git_mod.Git, ref: str) -> list[Unit]:
-        return self.units()  # ユニットが設定だけで決まるので、git を起動しない
-
     def read(self, repo_git: git_mod.Git, ref: str, unit: Unit) -> Optional[str]:
         return None
-
-    def write(self, unit: Unit, new: str) -> list[str]:
-        return []
-
-    def paths(self) -> frozenset[str]:
-        return frozenset()
-
-    def version_paths(self, unit: Unit) -> frozenset[str]:
-        return frozenset()
-
-    def require_consistent(self, unit: Unit) -> None:
-        return None  # バージョンを 1 か所にだけ持つ
-
-    def file_for(self, unit: Unit) -> Optional[str]:
-        return None  # バージョンを持たない
-
-    def version_from(self, text: str) -> Optional[str]:
-        raise _no_version_file(self.kind)
 
 
 # 種類 → アダプターのクラス（設定のスキーマの `version_store` の `oneOf` の種類と同じ集合。テストが照らす）

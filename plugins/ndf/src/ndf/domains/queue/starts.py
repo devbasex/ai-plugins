@@ -77,36 +77,55 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
         return []
     out: list[tuple[str, int, str]] = []
     free = (concurrency.effective_limit(state, world) if usage is None else usage["slots"]) - slots_used(state)
-    ranked = priority.by_priority(state["repos"])
-    ready = {main: entry for main, entry in ranked if not entry.get("auth")}  # 認証が切れたリポジトリは始めない
+    # 認証が切れたリポジトリは始めない
+    ready = {main: entry for main, entry in priority.by_priority(state["repos"]) if not entry.get("auth")}
     for main, entry in ready.items():
         resumed = _resumed_starts(entry, free)
         out += [(main, number, kind) for number, kind in resumed]
         free -= len(resumed)
-        # 終わった版上げの結果を読むまで（RUNNING）と、版上げの PR の承認を待つ間（WAITING）は、次の版上げを起動しない
-        ready_to_release = entry["release"] and not entry.get(RELEASE_HELD) and release_state(entry) not in (RUNNING, WAITING)
-        if ready_to_release and not entry[BASE_RED] and not world.releasing(main):
-            out.append((main, 0, APPROVE_RELEASE if release_state(entry) == APPROVED else str(entry["release"])))
+        kind = _release_start(entry)
+        if kind is not None and not world.releasing(main):
+            out.append((main, 0, kind))
+    return out + _queued_starts(state, world, ready, free)
+
+
+def _queued_starts(state: Mapping[str, Any], world: World, ready: Mapping[str, Mapping[str, Any]], free: int) -> list[tuple[str, int, str]]:
+    """始めてよいリポジトリ `ready` の待ち行列から、`free` 本の空きで起動する Issue。"""
+    out: list[tuple[str, int, str]] = []
     later: list[tuple[str, int, str]] = []
     own = {e["name"] for e in state["repos"].values() if e["name"]}
     for main, entry in ready.items():
         if entry["leaving"] or world.releasing(main):
             continue
-        skip = locked_issues(entry) | set(entry["blocked"])  # 他のマシンが流している・開いた blocked by が残る
-        queue = entry["queue"]
-        skip |= outside_scope(entry, queue)
-        fix = fix_of(entry)
-        if fix is not None and queue[:1] == [fix] and fix not in skip:
-            out.append((main, fix, START))
-            free, queue = free - 1, queue[1:]
-        queue = [n for n in queue if n not in skip]
-        mine, others = _foreign_split(entry, own)
-        later += [(main, n, START) for n in queue if n in others]
-        queue = [n for n in queue if n in mine] + [n for n in queue if n not in mine | others]
-        for number in queue[: max(free, 0)]:
-            out.append((main, number, START))
-            free -= 1
+        started, others = _first_in_queue(entry, own, free)
+        out += [(main, number, START) for number in started]
+        free -= len(started)
+        later += [(main, number, START) for number in others]
     return out + later[: max(free, 0)]  # ほかのリポジトリが起票した Issue は、流す Issue が尽きてスロットが空いたときだけ
+
+
+def _release_start(entry: Mapping[str, Any]) -> Optional[str]:
+    """リポジトリ 1 つの、これから起動する版上げの種類。終わった版上げの結果を読むまで（RUNNING）と、版上げの PR の承認を待つ間
+    （WAITING）、自動の PATCH を待たせている間、デフォルトブランチの CI が落ちている間は、次の版上げを起動しない（None）。"""
+    running = release_state(entry)
+    if not entry["release"] or entry.get(RELEASE_HELD) or running in (RUNNING, WAITING) or entry[BASE_RED]:
+        return None
+    return APPROVE_RELEASE if running == APPROVED else str(entry["release"])
+
+
+def _first_in_queue(entry: Mapping[str, Any], own: set[str], free: int) -> tuple[list[int], list[int]]:
+    """リポジトリ 1 つの待ち行列から、`free` 本の空きで今起動する Issue と、空きが余ったときだけ起動する Issue（ほかのリポジトリが起票したもの）。
+    先頭のデフォルトブランチを直す Issue は空きを待たない。"""
+    queue = entry["queue"]
+    skip = locked_issues(entry) | set(entry["blocked"]) | outside_scope(entry, queue)  # 他のマシンが流している・開いた blocked by が残る
+    started: list[int] = []
+    fix = fix_of(entry)
+    if fix is not None and queue[:1] == [fix] and fix not in skip:
+        started, free, queue = [fix], free - 1, queue[1:]
+    queue = [n for n in queue if n not in skip]
+    mine, others = _foreign_split(entry, own)
+    ordered = [n for n in queue if n in mine] + [n for n in queue if n not in mine | others]
+    return started + ordered[: max(free, 0)], [n for n in queue if n in others]
 
 
 def _resumed_starts(entry: Mapping[str, Any], free: int) -> list[tuple[int, str]]:

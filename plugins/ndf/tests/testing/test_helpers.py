@@ -1,13 +1,12 @@
-"""揺れない待ち・語の並びの比較・テスト環境の回収の判定・振る舞いの確認の起動。"""
+"""揺れない待ち・テスト環境の回収の判定・振る舞いの確認の起動。"""
 
 from __future__ import annotations
 
-import shlex
 from pathlib import Path
 
 import pytest
 
-from ndf.testing import behavior, cmd_match, testenv, waits
+from ndf.testing import behavior, testenv, waits
 
 
 def test_returns_before_fails_only_when_the_body_waited():
@@ -16,13 +15,6 @@ def test_returns_before_fails_only_when_the_body_waited():
     with pytest.raises(AssertionError):
         with waits.returns_before(0):
             pass
-
-
-def test_same_cmd_ignores_quoting_of_full_width_paths():
-    path = "/work/ワーク ツリー/a.py"
-    assert cmd_match.same_cmd(f"python3 {shlex.quote(path)} -q", ["python3", path, "-q"])
-    assert not cmd_match.same_cmd("python3 a.py", ["python3", "b.py"])
-    assert not cmd_match.same_cmd("python3 'a.py", ["python3", "a.py"])
 
 
 def test_location_seen_climbs_to_the_nearest_surviving_ancestor(tmp_path):

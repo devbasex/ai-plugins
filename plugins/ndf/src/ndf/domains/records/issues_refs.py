@@ -167,13 +167,18 @@ def untracked_source_rewrite(root: Path, git: Git, head: str, moved: Mapping[str
     terms = g.get("terms") if isinstance(g, dict) else None
     if data is None or not isinstance(terms, list):
         return None
-    new_terms = [
+    new_terms = _moved_terms(terms, moved)
+    return (source, data, _json_bytes({**g, "terms": new_terms})) if new_terms != terms else None
+
+
+def _moved_terms(terms: list[Any], moved: Mapping[str, str]) -> list[Any]:
+    """用語集の語のうち `pending_source` が `moved` の旧い値のものだけを、新しい値にした語の並び。"""
+    return [
         {**t, "pending_source": moved[t["pending_source"]]}
         if isinstance(t, dict) and isinstance(t.get("pending_source"), str) and t["pending_source"] in moved
         else t
         for t in terms
     ]
-    return (source, data, _json_bytes({**g, "terms": new_terms})) if new_terms != terms else None
 
 
 def _moved_term(term: Any, new_paths: Mapping[str, str], by_source: Mapping[str, str]) -> Any:
@@ -466,12 +471,7 @@ def _repointed(body: bytes, moved: Mapping[str, str]) -> Optional[bytes]:
     if got is None:
         return None
     g, terms = got
-    new_terms = [
-        {**t, "pending_source": moved[t["pending_source"]]}
-        if isinstance(t, dict) and isinstance(t.get("pending_source"), str) and t["pending_source"] in moved
-        else t
-        for t in terms
-    ]
+    new_terms = _moved_terms(terms, moved)
     return _json_bytes({**g, "terms": new_terms}) if new_terms != terms else body
 
 
@@ -531,12 +531,6 @@ def settings_sha(git: Git, head: str, settings_rel: str) -> Optional[str]:
     """`head` のバージョンの設定の SHA-256（承認した「書き換える前」と照らす値）。無ければ None。"""
     got = _settings_at(git, head, settings_rel)
     return content_sha256(got) if got is not None else None
-
-
-def old_globs_in(git: Git, head: str, settings_rel: str) -> bool:
-    """`head` のバージョンの設定の対象パスに、移行が新しい形へ置き換える旧い形の glob があるか。設定が無ければ偽。"""
-    got = _settings_at(git, head, settings_rel)
-    return got is not None and renewed(got) is not None
 
 
 def renewed(data: bytes) -> Optional[bytes]:

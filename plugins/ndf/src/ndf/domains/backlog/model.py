@@ -246,19 +246,6 @@ class Estimate:
     def over(self) -> bool:
         return self.size == OVER_SCALE
 
-    def to_json(self) -> dict[str, Any]:
-        """記録（estimates.json）の 1 行の形。列は `{"step", "why"}`（根拠が無ければ `step` だけ）で、`ubv` は区分も持つ。"""
-        cols: dict[str, Any] = {}
-        for c in COLUMNS:
-            col: dict[str, Any] = {"step": getattr(self, c)}
-            if c in self.why:
-                col["why"] = self.why[c]
-            cols[c] = col
-        if self.impact is not None:
-            cols["ubv"]["impact"] = self.impact
-        return {"number": self.number, "digest": self.digest, **cols, "mitigation": self.mitigation,
-                "waiting_decision": self.waiting_decision, "observed_harm": self.observed_harm}  # fmt: skip
-
 
 def _flag(raw: dict, key: str) -> bool:
     return bool(raw[key]) if key in raw else False

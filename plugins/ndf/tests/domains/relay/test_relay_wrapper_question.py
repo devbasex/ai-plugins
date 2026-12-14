@@ -57,7 +57,7 @@ def test_question_that_cannot_reach_the_plan_keeps_the_reason(tmp_path, monkeypa
     monkeypatch.setattr(wrapper.Wrapper, "_write_state", spy)
     ended, _, w = run_wrapper(tmp_path, [AskingChild({1: "q"}, exit_at=3)], ask_plan=ask_plan)
     assert asked == [[{"question": "q"}]] and ended.cause == ""
-    assert not signals.has_question(w.dir)
+    assert not signals.question_present(w.dir)
     assert any(state == "waiting" and "計画のリクエストへ載せられない" in reason for state, reason in states)
     assert [(r["ok"], "壊れた" in r["reason"]) for r in log_rows(w) if r["kind"] == "plan_question"] == [(False, True)]
 

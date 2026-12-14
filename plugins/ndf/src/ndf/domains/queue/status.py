@@ -89,11 +89,16 @@ def release_outlook(state: Mapping[str, Any], main: str) -> dict[str, Any]:
     if (stop := entry[RELEASE_STOP]) is not None:
         return {**out, "state": "stopped", "reason": stop_text(stop), "until": stop["until"]}
     if entry["release"]:
-        held = [f"デフォルトブランチ {entry[BASE_RED]['branch']} の CI が落ちている"] if entry[BASE_RED] else []
-        held += [f"認証が切れている（{kind}）" for kind in entry["auth"]]
-        held += [entry[RELEASE_HELD]] if entry[RELEASE_HELD] else []
+        held = _held_reasons(entry)
         return {**out, "state": "held" if held else "starting", "level": entry["release"], **({"held": held} if held else {})}
     return {**out, "state": "unjudged" if last is None else "not_yet"}
+
+
+def _held_reasons(entry: Mapping[str, Any]) -> list[str]:
+    """次のバージョンを出すのを止めている理由（デフォルトブランチの CI・認証・前のバージョンからの最短の間隔）。"""
+    held = [f"デフォルトブランチ {entry[BASE_RED]['branch']} の CI が落ちている"] if entry[BASE_RED] else []
+    held += [f"認証が切れている（{kind}）" for kind in entry["auth"]]
+    return [*held, entry[RELEASE_HELD]] if entry[RELEASE_HELD] else held
 
 
 def _blocked_only(entry: Mapping[str, Any]) -> list[int]:
@@ -113,8 +118,8 @@ def _waiting_reasons(entry: Mapping[str, Any], number: int, common: list[str]) -
     return waits or [{"kind": SLOT}]
 
 
-def _repo_items(main: str, entry: Mapping[str, Any], common: list[str]) -> list[dict[str, Any]]:
-    """リポジトリ 1 つの Issue とバージョンを出す質問の項目。`common` は計画の全体にかかる待っている理由の種類。"""
+def _issue_rows(entry: Mapping[str, Any]) -> list[tuple[str, int, Optional[str]]]:
+    """リポジトリ 1 つの Issue の（項目の result・番号・理由）。承認待ち（`APPROVALS`）は材料を添えるので入れない。"""
     rows = [("running", n, None) for n in entry["running"]]
     rows += [("queued", n, None) for n in entry["queue"]]
     rows += [(BLOCKED, n, None) for n in _blocked_only(entry)[:BLOCKED_SHOWN]]
@@ -125,17 +130,12 @@ def _repo_items(main: str, entry: Mapping[str, Any], common: list[str]) -> list[
     rows += [("locked", lk["issue"], f"他のマシン {lk['machine']} が流している") for lk in entry["locked"]]
     rows += [(REPEATED, n, f"同じ失敗: {r['kind']}") for r in entry[REPEATED] for n in r["issues"]]
     rows += [("answered", a["issue"], "承認した" if a["approved"] else f"却下した: {a['reason']}") for a in entry[ANSWERS]]
-    items = [{"kind": "issue", "name": f"#{n}", "repo": main, "result": kind, "reason": why} for kind, n, why in rows]
-    for a in entry[APPROVALS]:  # 承認待ち: 承認の材料（`ndf run` の記録の approval）を添えて問う（#5918）
-        asked = {"kind": "issue", "name": f"#{a['issue']}", "repo": main, "result": "asking", "reason": a["question"]}
-        items.append({**asked, "approval": a["approval"]})
-    titles = {f"#{f['issue']}": f["title"] for f in entry[FACTS]}
-    for item in items:
-        item["title"] = titles.get(item["name"])
-        if item["result"] in ("queued", BLOCKED):
-            number = int(item["name"][1:])
-            item["position"] = entry["queue"].index(number) + 1 if item["result"] == "queued" else None
-            item["waits"] = _waiting_reasons(entry, number, common)
+    return rows
+
+
+def _release_items(main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """リポジトリ 1 つの、バージョンを出す質問と起動した版上げの項目。"""
+    items = []
     if (ask := entry[RELEASE_ASK]) is not None:
         scope = {k: ask[k] for k in ("since", "lines", "pulls")}
         asked = {"kind": "release", "name": ask["level"], "repo": main, "result": "asking", "reason": ask["question"]}
@@ -147,10 +147,66 @@ def _repo_items(main: str, entry: Mapping[str, Any], common: list[str]) -> list[
     return items
 
 
+def _repo_items(main: str, entry: Mapping[str, Any], common: list[str]) -> list[dict[str, Any]]:
+    """リポジトリ 1 つの Issue とバージョンを出す質問の項目。`common` は計画の全体にかかる待っている理由の種類。"""
+    items = [{"kind": "issue", "name": f"#{n}", "repo": main, "result": kind, "reason": why} for kind, n, why in _issue_rows(entry)]
+    for a in entry[APPROVALS]:  # 承認待ち: 承認の材料（`ndf run` の記録の approval）を添えて問う（#5918）
+        asked = {"kind": "issue", "name": f"#{a['issue']}", "repo": main, "result": "asking", "reason": a["question"]}
+        items.append({**asked, "approval": a["approval"]})
+    titles = {f"#{f['issue']}": f["title"] for f in entry[FACTS]}
+    for item in items:
+        item["title"] = titles.get(item["name"])
+        if item["result"] in ("queued", BLOCKED):
+            number = int(item["name"][1:])
+            item["position"] = entry["queue"].index(number) + 1 if item["result"] == "queued" else None
+            item["waits"] = _waiting_reasons(entry, number, common)
+    return items + _release_items(main, entry)
+
+
 def _stopping(main: str, entry: Mapping[str, Any]) -> int:
     """まだ動いている `ndf run` の数（中断で止まるのを待つもの）。"""
     records = report.issue_records(places.resolve("ndf-run", Path(main)), entry["running"])
     return sum(1 for d in records if d["issue"] in entry["running"] and report.busy_elsewhere(d))
+
+
+def _auth_items(entries: Mapping[str, Mapping[str, Any]], runner: Optional[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """認証が切れて判断と新しい `ndf run` を止めているリポジトリの項目。`attach` は計画を回しているセッションへの入り方。"""
+    attach = runner.get("attach") if runner is not None else None
+    return [
+        {"kind": "auth", "name": kind, "repo": main, "result": AUTH_STOPPED, "reason": why, "attach": attach}
+        for main, entry in entries.items()
+        for kind, why in entry["auth"].items()
+    ]
+
+
+def _repo_metrics(main: str, entry: Mapping[str, Any], state: Mapping[str, Any]) -> dict[str, Any]:
+    """リポジトリ 1 つの状態の値（優先と流してよい範囲の設定は呼び手が足す）。"""
+    return {
+        scope.AUTHORS: entry[scope.AUTHORS],
+        scope.OUTSIDE: entry[scope.OUTSIDE],
+        "queue": entry["queue"],
+        "running": entry["running"],
+        "leaving": entry["leaving"],
+        "blocked_total": len(_blocked_only(entry)),
+        FACTS_AT: entry[FACTS_AT],
+        "next_release": release_outlook(state, main),
+    }
+
+
+def _state_text(metrics: Mapping[str, Any], count: int) -> str:
+    """計画の状態の要約。`metrics` は結果の metrics、`count` は項目の件数。"""
+    said = f"計画の状態は {metrics['state']}。{count} 件の Issue が計画にある。流している ndf run は {metrics['running']} 件"
+    said += f"（上限は {metrics[concurrency.LIMIT] or '未定'}）"
+    if outside := sum(row[scope.OUTSIDE] for row in metrics["repos"]):
+        said += f"。流してよい範囲の外なので流さない Issue が {outside} 件ある"
+    if (usage := metrics["usage"]) is not None and usage["state"] == LIMITED:
+        said += f"。すべてのアカウントが上限なので、リセット（{usage[RESETS] or '分からない時刻'}）まで新しい ndf run を始めない"
+    if (moved := metrics[NEWER_VERSION]) is not None and metrics["runner"] is None:
+        said += (
+            f"。NDF の新しいバージョン {moved['to']} で起動し直すために止まっている（動いていたのは {moved['from']}）。"
+            f"動き出さなければ {moved['entrypoint']} queue --detach で続ける。実行できなければ NDF を入れ直す"
+        )
+    return said
 
 
 def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -> dict[str, Any]:
@@ -162,38 +218,19 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
     common = [PAUSED] if pause is not None else []
     common += [ACCOUNT_LIMIT] if usage is not None and usage["state"] == LIMITED else []
     items = [item for main, entry in entries.items() for item in _repo_items(main, entry, common)]
-    attach = runner.get("attach") if runner is not None else None
-    items += [
-        {"kind": "auth", "name": kind, "repo": main, "result": AUTH_STOPPED, "reason": why, "attach": attach}
-        for main, entry in entries.items()
-        for kind, why in entry["auth"].items()
-    ]
+    items += _auth_items(entries, runner)
     stopping = sum(_stopping(main, entry) for main, entry in entries.items())
     phase = "running" if pause is None else "pausing" if stopping else "paused"
     ranks, allowed = priority.priorities(folder), scope.scopes(folder)
-    limit, running = concurrency.saved_limit(folder) or state.get(concurrency.LIMIT), slots_used({"repos": entries})
     metrics = {
         "status_version": STATE_FORMAT,
         "state": phase,
         "stopping": stopping if pause is not None else 0,
         "cycle": state["cycle"],
-        concurrency.LIMIT: limit,
-        "running": running,
+        concurrency.LIMIT: concurrency.saved_limit(folder) or state.get(concurrency.LIMIT),
+        "running": slots_used({"repos": entries}),
         "repos": [
-            {
-                "repo": m,
-                priority.RANK: ranks.get(m),
-                scope.SCOPE: allowed.get(m),
-                scope.AUTHORS: e[scope.AUTHORS],
-                scope.OUTSIDE: e[scope.OUTSIDE],
-                "queue": e["queue"],
-                "running": e["running"],
-                "leaving": e["leaving"],
-                "blocked_total": len(_blocked_only(e)),
-                FACTS_AT: e[FACTS_AT],
-                "next_release": release_outlook(state, m),
-            }
-            for m, e in entries.items()
+            {"repo": m, priority.RANK: ranks.get(m), scope.SCOPE: allowed.get(m), **_repo_metrics(m, e, state)} for m, e in entries.items()
         ],
         "runner": runner,
         "usd": state["usd"],
@@ -202,14 +239,4 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
         "usage": usage,
         NEWER_VERSION: state.get(NEWER_VERSION),
     }
-    summary = f"計画の状態は {phase}。{len(items)} 件の Issue が計画にある。流している ndf run は {running} 件（上限は {limit or '未定'}）"
-    if outside := sum(e[scope.OUTSIDE] for e in entries.values()):
-        summary += f"。流してよい範囲の外なので流さない Issue が {outside} 件ある"
-    if usage is not None and usage["state"] == LIMITED:
-        summary += f"。すべてのアカウントが上限なので、リセット（{usage[RESETS] or '分からない時刻'}）まで新しい ndf run を始めない"
-    if (moved := state.get(NEWER_VERSION)) is not None and runner is None:
-        summary += (
-            f"。NDF の新しいバージョン {moved['to']} で起動し直すために止まっている（動いていたのは {moved['from']}）。"
-            f"動き出さなければ {moved['entrypoint']} queue --detach で続ける。実行できなければ NDF を入れ直す"
-        )
-    return result.result(tool, result.OK, summary, items=items, metrics=metrics)
+    return result.result(tool, result.OK, _state_text(metrics, len(items)), items=items, metrics=metrics)

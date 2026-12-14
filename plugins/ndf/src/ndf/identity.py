@@ -119,12 +119,6 @@ def _env_keys() -> dict[str, tuple[str, ...]]:
     return found
 
 
-def _env_dir(var: str, *default: str) -> Path:
-    """環境変数 `var` が空でなければそのパス、空か無ければ HOME の下の `default`。"""
-    value = os.environ.get(var, "")
-    return Path(value) if value else Path.home().joinpath(*default)
-
-
 def _state_home(environ: Mapping[str, str]) -> Path:
     """状態の保存先の根（保存先は `<根>/<プラグイン名>`）。環境 `environ` の `NDF_STATE_HOME`・`XDG_STATE_HOME`・`~/.local/state` の順に引く。"""
     for name in ("NDF_STATE_HOME", "XDG_STATE_HOME"):  # 先に引くほうが先
