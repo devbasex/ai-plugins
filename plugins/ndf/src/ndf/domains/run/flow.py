@@ -35,7 +35,7 @@ from typing import Any, Callable, Optional
 from ndf import contracts, process_start
 from ndf.adapters.git import Git
 from ndf.core import durable_calls, durable_locks
-from ndf.domains.run import children, halt, lock, record, stops, upgrade
+from ndf.domains.run import children, halt, leftover, lock, record, stops, upgrade
 from ndf.domains.run.outside import Conflict, Failed, Outside
 
 # 止まった結果の文で承認の打ち方を示すときに添える。会話の AI がうっかり承認を書かないため（#5851）
@@ -169,11 +169,10 @@ class Job:
         self.save(usd=round(self.data["usd"] + usd, 4), **values, **({"accounts": used} if used else {}))
 
     def prompt(self, step: Mapping[str, Any], **values: Any) -> str:
-        """工程の指示（`step` の `prompt`）へ、Issue の番号・題・本文と `values` を差し込む。"""
+        """工程の指示（`step` の `prompt`）へ、Issue の番号・題・本文と `values` を差し込む。続きから流す Issue の本文には、マージ済みの PR と残りを足す。"""
         issue = self.outside.issue(self.number)
-        return contracts.load_text(definition_file(step["prompt"])).format(
-            number=self.number, title=issue["title"], body=issue["body"], **values
-        )
+        body = issue["body"] + leftover.before_text(self.data.get("before"))
+        return contracts.load_text(definition_file(step["prompt"])).format(number=self.number, title=issue["title"], body=body, **values)
 
 
 def issue_result(data: Mapping[str, Any]) -> Optional[str]:
@@ -229,12 +228,31 @@ def keep(job: Job) -> None:
 
 def skip_closed(job: Job) -> None:
     """閉じている Issue を流さずに終え、記録に残す（`ndf queue` が待ち行列へ戻さない。#5979）。"""
-    for _ in range(2):  # 落ちたままの前の回があれば、1 回目の保存はその回を前の記録で終えるだけなので、もう一度残す
-        job.save(status=CLOSED, reason="Issue が閉じているので流さない")
-        keep(job)
-        if job.data["status"] == CLOSED:
-            break
+    _finish_unrun(job, status=CLOSED, reason="Issue が閉じているので流さない")
     job.say("は閉じているので流さない")
+
+
+def skip_verifying(job: Job, left: Mapping[str, Any]) -> None:
+    """マージ済みの PR の残りが確かめだけの Issue を流さずに終え、PR と残り `left` を記録に残す。
+
+    記録は PR を出したマシンと同じ `partial` になるので、このマシンの `ndf queue` も確かめ待ちに置く（#6059）。"""
+    reason = f"PR #{left['pr']} がマージ済みで、残りは確かめだけなので流さない"
+    _finish_unrun(job, status=DONE, reason=reason, **left)
+    job.say(reason)
+
+
+def reset_record(job: Job) -> None:
+    """終わった Issue の記録を、費用だけを引き継いで始めからに戻す（残りの続きを流す。#6059）。"""
+    job.data = {**first_record(job.number), "usd": job.data["usd"], "accounts": job.data["accounts"]}
+
+
+def _finish_unrun(job: Job, **values: Any) -> None:
+    """Issue を流さずに、記録を `values`（`status` を含む）にして残す。"""
+    for _ in range(2):  # 落ちたままの前の回があれば、1 回目の保存はその回を前の記録で終えるだけなので、もう一度残す
+        job.save(**values)
+        keep(job)
+        if job.data["status"] == values["status"]:
+            break
 
 
 now = record.now

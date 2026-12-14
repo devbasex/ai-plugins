@@ -16,7 +16,7 @@ from typing import Any, Optional
 from ndf.adapters.git import MERGE_HEAD, Git
 from ndf.adapters.github_pulls import pull_url
 from ndf.core import json_pointer, places, uv_share
-from ndf.domains.run import children, compose, deploys, destination, gate, material, order, reviews, room, terms
+from ndf.domains.run import children, compose, deploys, destination, gate, leftover, material, order, reviews, room, terms
 from ndf.domains.run import switch as mode_switch
 from ndf.domains.run.docs import design_chapters, docs
 from ndf.domains.run.flow import Action, Job, Waiting, definition_file, take_answer
@@ -124,10 +124,13 @@ def _feedback(job: Job, failure: Optional[str]) -> str:
 
 
 def ai(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
+    first = "title" not in job.data
+    conditions = leftover.conditions_hash(job.outside.issue(job.number)["body"]) if first else None  # AI が読む時点の条件（#6059）
     answer = _ask(job, step, failure)
     job.save(commit=answer.title)
-    if "title" not in job.data:
-        job.save(title=answer.title, summary=answer.summary, unmet=list(answer.unmet))
+    if first:
+        left = {"unmet": list(answer.unmet), leftover.CODE: answer.unmet_code, leftover.CONDITIONS: conditions}
+        job.save(title=answer.title, summary=answer.summary, **left)
     if answer.material is not None:  # 失敗を直す工程は書かないので、コードを書いた回答のものを残す
         job.save(approval_material=answer.material)
 
@@ -199,14 +202,12 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
 
 
 def _close_line(job: Job) -> str:
-    """PR の本文の Issue への参照。満たせなかった受け入れ条件があれば、マージで閉じないように `Refs` にして残りを並べる。"""
-    unmet = job.data.get("unmet")
-    if not unmet:
+    """PR の本文の Issue への参照。満たせなかった受け入れ条件があれば、マージで閉じないように `Refs` にして残りとマーカーを並べる（`leftover`）。"""
+    if not job.data.get("unmet"):
         if _deploy_rows(job):  # マージで閉じると、デプロイが落ちても Issue が完了に見える
             return f"本番へのデプロイが通った後に Issue を閉じる。\n\nRefs #{job.number}"
         return f"Closes #{job.number}"
-    lines = "\n".join(f"- {u}" for u in unmet)
-    return f"満たしていない受け入れ条件（Issue は開いたまま残す）:\n{lines}\n\nRefs #{job.number}"
+    return f"{leftover.pull_note(job.data)}\n\nRefs #{job.number}"
 
 
 def verify(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:

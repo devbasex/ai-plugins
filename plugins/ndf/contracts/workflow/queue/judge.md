@@ -21,6 +21,7 @@
    release を null にしないときは、人がその質問で読む release_material（利用者への影響・バージョン種別の理由・元に戻す方法）も書く。`unreleased` の `pulls` が、前のバージョン（`since`）の後に入った PR（`error` があれば読めなかった）。release が null なら release_material も null にする
 7. 人の要望（`wishes`）は必ず反映する（例「#123 を先に」「この Issue はやらない」）
 8. 確かめ待ち（`verifying`。`ndf run` が `partial` で終わり、満たしていない受け入れ条件 `run.unmet` が残った Issue）: 実装があっても close・queue に入れない（入れてもスクリプトが行わない）。本文の `## 進行`（`progress`）に確かめの結果が書かれていれば、それを根拠に閉じるか流し直すかを決める
+   `partial` でも `verifying` に無い Issue は、残りにコードの作業がある（`run.unmet_code`）か、マージの後に受け入れ条件が書き換えられた Issue。閉じずに queue に入れる（ndf run が残りの続きだけを流す）
 9. 承認待ち（`plan` の `approvals`。初期開発でないリポジトリで `ndf run` が本番へのマージの前に人の承認を待っている Issue）: queue に入れない。`wishes` がその Issue を `#番号` で挙げて承認・却下と回答していれば、approvals にその回答（却下なら要望に書かれた理由）を書く。回答が無ければ approvals は空にし、承認を推測で書かない
 10. 意味の順序の共有: ある Issue が別の Issue の結果を前提にすると分かったら、blocked_by に足す（GitHub の Issue の依存になり、他のマシンの queue も読む）。`issues` の `blocked_by` は開いた blocked by の数で、0 でない Issue は流れない。依存の確かな根拠があるときだけ足し、優先順位だけの理由では足さない
 11. 他のマシンが流している Issue（`plan` の `locked`）: queue に入れても流れない。ロックが外れたら流れる

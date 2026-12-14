@@ -20,7 +20,7 @@ from types import MappingProxyType
 from typing import Any, Optional
 
 from ndf import process_start
-from ndf.domains.run import detach, flow, record, step_progress
+from ndf.domains.run import detach, flow, leftover, record, step_progress
 
 
 # `ndf run` が Issue ごとに作るブランチ（作業ブランチと、検証ブランチへの PR の短命ブランチ `run/<番号>-for-<検証ブランチ>`）
@@ -127,6 +127,8 @@ def status_row(data: Mapping[str, Any]) -> dict[str, Any]:
         out["approval"] = data["approval"]
     if state == flow.PARTIAL:
         out["unmet"] = data["unmet"]
+        out[leftover.CODE] = bool(data.get(leftover.CODE))
+        out[leftover.CONDITIONS] = data.get(leftover.CONDITIONS)
     if (moved := detach.relaunching(data)) is not None:
         out[NEWER_VERSION] = moved
     return out
