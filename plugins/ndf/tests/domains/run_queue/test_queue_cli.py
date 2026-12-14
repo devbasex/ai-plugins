@@ -94,7 +94,7 @@ def test_minor_の版上げの質問が状態に出て_ask_で回答するとそ
     entry = done[0]["repos"][str(repo)]
     assert (entry["release"], entry["release_ask"]) == ("minor", None)  # 回答を受けて質問を外し、流している 1 が終わるのを待つ
     world.calls.clear()
-    world.states[1] = ("done", None)
+    world.states[1] = ("done", None, None)
     with capsys.disabled():
         plan.turn(folder, world)
     assert [c for c in world.calls if c[0] in ("launch", "release")] == [("release", "minor"), ("launch", 2)]
@@ -147,7 +147,7 @@ def test_状態に確かめ待ちの_Issue_と残りの条件が出る(repo: Pat
     world = Fake([answer(queue=[1]), answer(close=[{"issue": 1, "why": "done", "evidence": "実装がある"}])], concurrency=1)
     with capsys.disabled():
         plan.turn(folder, world, [str(repo)])
-        world.states[1] = ("partial", "実機で確かめる")
+        world.states[1] = ("partial", "merge", "実機で確かめる")
         plan.turn(folder, world)
     record.stop_dbos()
     assert queue_cli.main(["--status"]) == 0
