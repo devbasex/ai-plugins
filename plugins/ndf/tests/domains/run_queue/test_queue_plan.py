@@ -249,6 +249,47 @@ def test_承認が必要なフェーズでは_patch_でも版上げを起動せ�
     assert not any(c[0] == "release" for c in world.calls)
 
 
+class Unversioned(Fake):
+    """版数を持たない Web サービスのリポジトリ（`release.version_store.kind: none`）。`production` は本番へ入れる前に承認が必要か。"""
+
+    def __init__(self, answers: list[dict[str, Any]], production: bool):
+        super().__init__(answers)
+        self.production = production
+
+    def materials(self, main: str, entry: Any, looked: Any, wishes: Any) -> dict[str, Any]:
+        rules = {
+            "phase": "production" if self.production else "initial",
+            "approval": {"production": self.production, "target": "release_pr", "via": "gate"},
+            "release": {"form": "web", "strategy": "merge_base_branch", "versioned": False, "release_pr": True},
+        }
+        return {**super().materials(main, entry, looked, wishes), "rules": rules}
+
+
+@pytest.mark.parametrize("level", ["patch", "minor", "major"])
+def test_版数を持たないリポジトリは幅を選ばず_承認が必要でない決まりなら本番へ出す(tmp_path: Path, level: str) -> None:
+    world = Unversioned([answer(release=level)], production=False)
+    state = plan.turn(tmp_path, world, [MAIN])
+    assert state["repos"][MAIN]["release_ask"] is None  # minor・major を選んでも幅を問わない
+    assert ("release", "patch") in world.calls
+
+
+@pytest.mark.parametrize("level", ["patch", "minor"])
+def test_版数を持たないリポジトリで承認が必要な決まりなら本番へ出すかだけを人に質問し_回答で出す(tmp_path: Path, level: str) -> None:
+    world = Unversioned([answer(release=level), answer(release="patch", release_answered=True)], production=True)
+    state = plan.turn(tmp_path, world, [MAIN])
+    ask = state["repos"][MAIN]["release_ask"]
+    assert not any(c[0] == "release" for c in world.calls)
+    assert "本番へ出すか" in ask["question"] and "承認が必要" in ask["question"]
+    assert level not in ask["question"] and "バージョン" not in ask["question"]  # 幅もバージョンも問わない
+    done: list[dict[str, Any]] = []
+    resting = threading.Thread(target=lambda: done.append(plan.turn(tmp_path, world)))
+    resting.start()  # 流すものが無いので、回答が来るまで休む
+    assert plan.send_message(tmp_path, {"kind": "request", "repo": MAIN, "text": "本番へ出す"}) is not None
+    resting.join(60)
+    assert done[0]["repos"][MAIN]["release_ask"] is None
+    assert ("release", "patch") in world.calls
+
+
 def test_決まりの無い材料でも判断が止まらず_patch_は問わずに出す(tmp_path: Path) -> None:
     world = Fake([answer(release="patch")])  # 材料に rules が無い（設定の無いリポジトリと同じ扱い）
     state = plan.turn(tmp_path, world, [MAIN])

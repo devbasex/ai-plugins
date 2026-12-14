@@ -584,14 +584,39 @@ def release_needs_approval(judged: Mapping[str, Any]) -> bool:
     return bool(judged["rules"]["approval"]["production"])
 
 
+def release_unversioned(judged: Mapping[str, Any]) -> bool:
+    """判断の材料のリポジトリの決まりで、版数を持たない（リリースの形の `versioned` が偽）か。決まりが無ければ偽（#5919）。"""
+    form = judged["rules"].get("release") if "rules" in judged else None
+    return form is not None and form["versioned"] is False
+
+
+def _release_question(level: str, scope: Mapping[str, Any], approval: bool, unversioned: bool) -> str:
+    """バージョンを出すかの質問の文。版数を持たないリポジトリでは幅を添えず、本番へ出すかだけを問う（#5919）。"""
+    pulls = "".join(f" #{p['number']}" for p in scope["pulls"])
+    why = "本番へ入れる前に承認が必要なフェーズなので問う。" if approval else ""
+    if unversioned:
+        return (
+            f"{why}本番へ出すか（{scope['since']} から {scope['lines']} 行・PR {len(scope['pulls'])} 本{pulls}）。"
+            "ndf queue --ask で回答する（例「本番へ出す」「まだ出さない」）"
+        )
+    return (
+        f"{why}{level} でバージョンを出すか（前のバージョン {scope['since']} から {scope['lines']} 行・PR {len(scope['pulls'])} 本{pulls}）。"
+        f"ndf queue --ask で回答する（例「{level} で出す」「PATCH で出す」「まだ出さない」）"
+    )
+
+
 def _settle_release(world: World, main: str, entry: dict[str, Any], judged: Mapping[str, Any], answered: bool, errors: list[str]) -> None:
     """バージョンを出す判断を計画へ写す。PATCH は出す。MINOR・MAJOR は質問（`release_ask`）にし、人の回答を受けたらそのバージョン種別で出す。
     リポジトリの決まりで本番へ入れる前に承認が必要（`release_needs_approval`。運用中のフェーズ）なら、PATCH も質問にする（#5920）。
+    版数を持たないリポジトリ（`release_unversioned`）は幅を選ばず、出すかだけを決める。出すときは承認が必要なら質問にし、必要でなければ出す。
+    `ndf run --release` は幅を求めるので PATCH で起動する（#5919）。
 
     人の回答は `--ask` の要望で届き、判断の AI が `release_answered` で示す。要望が無い判断の `release_answered` は回答とみなさない。"""
     entry.setdefault("release_ask", None)
     answer = judged["answer"]
-    level, approval = answer["release"], release_needs_approval(judged)
+    level, approval, unversioned = answer["release"], release_needs_approval(judged), release_unversioned(judged)
+    if unversioned and level is not None:
+        level = AUTO_LEVEL
     if entry["release_ask"] is not None and answered and answer.get("release_answered"):
         entry["release_ask"], entry["release"] = None, level  # 「まだ出さない」は null
         return
@@ -603,12 +628,7 @@ def _settle_release(world: World, main: str, entry: dict[str, Any], judged: Mapp
     except Exception as exc:  # noqa: BLE001 外部コマンド: 量が測れなくても質問は出す
         errors.append(f"前のバージョンからの変更の量を測れない: {exc}")
         scope = {"since": None, "lines": None, "pulls": []}
-    pulls = "".join(f" #{p['number']}" for p in scope["pulls"])
-    why = "本番へ入れる前に承認が必要なフェーズなので問う。" if approval else ""
-    question = (
-        f"{why}{level} でバージョンを出すか（前のバージョン {scope['since']} から {scope['lines']} 行・PR {len(scope['pulls'])} 本{pulls}）。"
-        f"ndf queue --ask で回答する（例「{level} で出す」「PATCH で出す」「まだ出さない」）"
-    )
+    question = _release_question(level, scope, approval, unversioned)
     entry["release_ask"] = {"level": level, "question": question, "evidence": answer["evidence"], **scope}
 
 
