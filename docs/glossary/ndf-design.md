@@ -59,3 +59,6 @@
 | 触るシンボル | `touch_symbol` | 設計の結果の触るファイルのセルに `<パス>::<名前>` で書く、ファイルの中の関数・クラス・メソッドの名前。同じファイルでも触るシンボルが交わらない実装のプランは同時に流れる | — | — | `docs/specifications/ndf-touch-symbols-and-unit-conflict.md` |
 | 画面モック | — | 画面を変える設計の成果物。画面と状態ごとの静的な HTML と、それを画面の幅ごとに撮った PNG。Issue のディレクトリの mock/ に置き、設計書の「画面モック」のセクションが画像を指す | — | — | — |
 | 画面モックの検査 | `screen_mock` | 画面モックの不足を設計承認ゲートの前に調べて止める検査（ndf records design mock）。.ndf/design.json の screen_mock を置いたリポジトリでだけ働く | — | — | — |
+| アーキテクチャ設計書 | — | プロジェクト全体の形を、目標から ADR までの 14 のセクションと読む順で残す文書。Issue ごとの設計文書の前に、触る領域に当たるセクションを読む | — | — | `plugins/ndf/skills/design/references/architecture-document.md` |
+| ADR | — | アーキテクチャ設計書の形と違う形を選んだ決定か、未決の質問を決めた決定の記録。状況・決定・採らなかった案を末尾に追記し、設計 Pull Request に載せる。Issue の中だけの決定は設計の決定 | — | — | `plugins/ndf/skills/design/references/architecture-document.md` |
+| 未決の質問 | — | アーキテクチャ設計書のセクションの 1 つ。全体の形のうちまだ決めていないことと、決める時期。決めたら ADR に残す | — | — | `plugins/ndf/skills/design/references/architecture-document.md` |
