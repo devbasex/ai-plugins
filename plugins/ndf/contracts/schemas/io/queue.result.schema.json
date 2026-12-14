@@ -15,11 +15,12 @@
         "state": {"type": "string", "enum": ["running", "pausing", "paused"], "description": "--status: 回している・中断を求めて流している ndf run が止まるのを待っている・中断済み"},
         "stopping": {"type": "integer", "description": "--status: 中断を求めた後、まだ止まっていない ndf run の数"},
         "cycle": {"type": "integer", "description": "--status: 最後の周の回"},
-        "repos": {"type": "array", "description": "--status: 計画にあるリポジトリごとの待ち行列（repo・priority・queue・running・leaving。priority はこのマシンでの優先で、小さいほど先、決めていなければ null。leaving は外している途中で、流している ndf run が終わると消える）"},
+        "repos": {"type": "array", "description": "--status: 計画にあるリポジトリごとの待ち行列（repo・priority・queue・running・leaving・next_release。priority はこのマシンでの優先で、小さいほど先、決めていなければ null。leaving は外している途中で、流している ndf run が終わると消える。next_release は次のバージョンを出す見込み）"},
         "runner": {"type": ["object", "null"], "description": "--status: 計画を回しているプロセス（pid・pid_start・host・attach）。無ければ null"},
         "usd": {"type": "number", "description": "--status: 判断の AI の費用の合計（USD）"},
         "wishes": {"type": "array", "description": "--status: 次の判断で反映する人の要望"},
         "judgments": {"type": "array", "description": "--status: 直近の判断（理由・測った値・回答・実行の失敗）。すべての判断は DBOS のステップの出力に残る"},
+        "usage": {"type": ["object", "null"], "description": "--status: アカウントの使用率で同時に流す数を絞っている間の値（state は limited＝すべてのアカウントが上限で新しい ndf run を始めない・near＝すべてが ndf run の呼び出しの見込みの量を残りに入れられず減らす、slots は同時に流す数、reset_at は limited のときのいちばん早いリセットの時刻（ISO 8601。分からなければ null））。絞っていなければ null"},
         "sent_to": {"type": "string", "description": "--ask・--leave・回っている計画へリポジトリを足したとき: メッセージを送った周の実行の ID"}
       }
     },
