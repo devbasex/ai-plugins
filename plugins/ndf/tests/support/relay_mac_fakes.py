@@ -138,7 +138,7 @@ def mac_fixture(tmp_path, monkeypatch):
     monkeypatch.setattr(account_login, "_claude", lambda: "claude")
     monkeypatch.setattr(account_login, "require_claude", lambda claude, env: None)
     monkeypatch.setattr(account_login.subprocess, "Popen", login)
-    monkeypatch.setattr(account_login, "_start_time", lambda pid: None)  # 子は生きていない（止めるシグナルを送らない）
+    monkeypatch.setattr(account_login, "_alive", lambda pending: False)  # 子は生きていない（止めるシグナルを送らない）
     monkeypatch.setattr(account_login, "_identity", lambda claude, config_dir, environ: reg.Identity("a@example.com", "o1", "Org"))
     store = tmp_path / "store"
     env = {"PATH": "/usr/bin:/bin", "USER": "alice", "HOME": str(tmp_path / "home"), "CLAUDE_CONFIG_DIR": str(tmp_path / "shared")}

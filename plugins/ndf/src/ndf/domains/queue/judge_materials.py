@@ -40,6 +40,18 @@ def open_blockers(issue: Mapping[str, Any]) -> int:
     return int(summary["blocked_by"]) if summary else 0
 
 
+def facts_selection(number: int) -> str:
+    """Issue 1 件の題と blocked by の相手の、GraphQL の選択（`GitHub.aliased` へ渡す）。"""
+    return f"issue(number: {number}) {{ title blockedBy(first: 50) {{ nodes {{ number state html_url: url }} }} }}"
+
+
+def issue_fact(number: int, found: Mapping[str, Any]) -> dict[str, Any]:
+    """`facts_selection` の 1 件から、題と開いた blocked by の相手。読む権限の無い相手（null）は除く。"""
+    blockers = [b for b in found["blockedBy"]["nodes"] if b is not None and b["state"] == "OPEN"]
+    by = [{"repo": issue_repo(b), "number": b["number"]} for b in blockers]
+    return {"issue": number, "title": found["title"], "blocked_by": by}
+
+
 def blocking_count(issue: Mapping[str, Any]) -> int:
     """Issue の一覧の 1 件を blocked by に持つ、開いた Issue の数。"""
     summary = issue.get("issue_dependencies_summary")

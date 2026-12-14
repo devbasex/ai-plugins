@@ -1,11 +1,10 @@
 """`ndf run` が進める Issue にマシン間のロック（`lock`）を掛け、終わったら外す（#5926）。
 
-保存先に届かない・ラベルや本文を書けないといった失敗では Issue の作業を止めず、知らせて進める。
+ロックを掛けられなければ、その Issue を止める（二重に流さない。#6015）。ラベルや本文を書けない失敗では止めず、知らせて進める。
 """
 
 from __future__ import annotations
 
-import sys
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -17,6 +16,8 @@ from ndf.domains.run.outside import Outside
 
 # 並べて進める Issue のロックの読み書きは 1 つずつ行う（同じ ref を同時に取得すると git が断る）
 _TAKING = threading.Lock()
+# 工程を始める前に、ロックを取れずに止まったことを示す工程の名前
+STEP = "claim"
 
 
 def lock_all(jobs: list[flow.Job], main: Path, outside: Outside) -> set[int]:
@@ -25,13 +26,14 @@ def lock_all(jobs: list[flow.Job], main: Path, outside: Outside) -> set[int]:
     他のマシンが流している Issue は止まりにする。閉じている Issue のロックは取らず、このマシンが持っていれば外して流さない（#5994）。
     ロックを取った後にも Issue を読み直し、別のマシンが流し終えるなどして閉じていれば、ロックを外して流さない（#5979）。このマシンの PR がマージされて閉じた Issue は、残りの工程（片付け）へ進める。
 
-    期限の切れたロックは取り直し、取り直したことを Issue の本文に書く。保存先に届かなければ、ロックを掛けずに進めて知らせる。"""
+    期限の切れたロックは取り直し、取り直したことを Issue の本文に書く。保存先が分からない・届かないなら、ロック無しで進めずに止まりにする（#6015）。"""
     try:
         repo_git = git.Git(main)
         remote = repo_git.remote()
     except git.GitError as exc:
-        print(f"ロックの保存先が分からないので、ロックを掛けずに進める: {exc}", file=sys.stderr, flush=True)
-        return set()
+        for job in jobs:
+            _stop_unlocked(job, f"ロックの保存先が分からないので進めない: {exc}")
+        return {job.number for job in jobs}
     who = lock.machine()
     return {job.number for job in jobs if not _claim_issue(job, repo_git, remote, who, outside)}
 
@@ -45,13 +47,12 @@ def _claim_issue(job: flow.Job, repo_git: git.Git, remote: str, who: str, outsid
         with _TAKING:
             got = lock.take_lock(repo_git, remote, job.number, who)
     except (lock.LockError, git.GitError) as exc:
-        job.say(f"ロックを掛けられないので、ロックを掛けずに進める: {exc}")
-        return True
+        _stop_unlocked(job, f"ロックを掛けられないので進めない: {exc}")
+        return False
     if got.lock is None:
         holder = got.holder
         reason = f"他のマシン {holder.machine} が流している（ロックの期限 {holder.expires}）" if holder else "他のマシンが流している"
-        job.data = {**job.data, "status": flow.STOPPED, "reason": reason}
-        job.say(f"止まった: {reason}")
+        _stop_unlocked(job, reason)
         return False
     job.held = lock.Held(repo_git, remote, got.lock)
     closed = _issue_closed(job, outside)
@@ -64,6 +65,16 @@ def _claim_issue(job: flow.Job, repo_git: git.Git, remote: str, who: str, outsid
         job.say(f"期限の切れた {old.machine} のロックを取り直した")
         _call_or_say(job, "取り直したことを本文に書けない", lambda: outside.append_to_issue(job.number, lock.took_over_text(old, who)))
     return True
+
+
+def _stop_unlocked(job: flow.Job, reason: str) -> None:
+    """ロックを取れなかった Issue を止まりにする。初めて流す Issue は記録にも残す（`ndf queue` が理由を読む）。
+    続きの Issue の記録は、止まった工程と承認待ちを失わないように変えない。"""
+    first = "status" not in job.data
+    job.data = {**job.data, "status": flow.STOPPED, "reason": reason, "step": job.data.get("step") or STEP}
+    if first:
+        flow.keep(job)
+    job.say(f"止まった: {reason}")
 
 
 def _issue_closed(job: flow.Job, outside: Outside) -> bool:

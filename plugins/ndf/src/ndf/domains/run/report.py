@@ -19,7 +19,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Optional
 
-from ndf.domains.relay import account_registry
+from ndf import process_start
 from ndf.domains.run import detach, flow, record
 
 
@@ -80,12 +80,12 @@ NEWER_VERSION = "newer_version"
 
 def _alive(data: Mapping[str, Any]) -> bool:
     """記録を進めていたプロセスが動いているか。開始時刻も同じかで、pid の使い回しと区別する。
-    別のマシンの記録は確かめられないので動いているとみなす。番号の無い記録は前のバージョンのもので、落ちたとみなす。"""
+    別のマシンの記録と、生存を確かめられない記録は動いているとみなす。番号の無い記録は前のバージョンのもので、落ちたとみなす。"""
     if "pid" not in data:
         return False
     if data.get("host") != socket.gethostname():
         return True
-    return account_registry.proc_start(data["pid"]) == data.get("pid_start")
+    return process_start.still_running(data["pid"], data.get("pid_start")) is not False
 
 
 def busy_elsewhere(data: Mapping[str, Any]) -> bool:

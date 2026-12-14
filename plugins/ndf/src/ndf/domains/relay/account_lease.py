@@ -17,11 +17,12 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any, Optional
 
+from ndf import process_start
 from ndf.domains.relay import account_registry as reg
 
 
 def _who(pid: int) -> dict[str, Any]:
-    return {"pid": pid, "start": reg.proc_start(pid)}
+    return {"pid": pid, "start": process_start.recorded_start(pid)}
 
 
 def _lease_path(store: Path, name: str, lease: str) -> Path:
