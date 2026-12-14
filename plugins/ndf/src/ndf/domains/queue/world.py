@@ -32,10 +32,10 @@ from typing import Any, Optional
 
 from ndf import child_command, contracts
 from ndf.adapters import ci, git, github, notify
-from ndf.contracts import limits
+from ndf.contracts import causes, limits
 from ndf.core import places
 from ndf.domains.backlog import issues_gh
-from ndf.domains.queue import account_state, authors, base_span, judge_materials, ndf_bug, run_progress, trigger
+from ndf.domains.queue import account_state, authors, base_span, judge_materials, ndf_bug, release_answer, run_progress, trigger
 from ndf.domains.queue.own_locks import tend_locks
 from ndf.domains.queue.priority import RANK
 from ndf.domains.queue.scope import AUTHORS, INSIDE, MILESTONE, SCOPE
@@ -44,6 +44,7 @@ from ndf.domains.queue.shape import (
     APPROVALS,
     FINISHED,
     NEWER_VERSION,
+    RELEASE_ANSWER,
     RELEASE_ASK,
     RELEASE_HELD,
     REPEATED,
@@ -71,6 +72,7 @@ PLAN_KEYS = (
     "asks",
     "release",
     RELEASE_HELD,
+    RELEASE_ANSWER,
     RELEASE_ASK,
     REPEATED,
     VERIFYING,
@@ -355,3 +357,11 @@ class World:
 
     def releasing(self, main: str) -> bool:
         return self._alive(main, RELEASE)
+
+    def release_outcome(self, main: str) -> str:
+        """このプロセスが最後に起動した `ndf run --release` の結果（`release_answer` の語）。承認待ちで止まったものは失敗としない。"""
+        proc = self._procs.get((main, RELEASE))
+        code = None if proc is None else proc.poll()
+        if proc is not None and code is None:
+            return release_answer.RUNNING
+        return release_answer.ENDED if code in (None, 0, causes.exit_code("incomplete")) else release_answer.FAILED

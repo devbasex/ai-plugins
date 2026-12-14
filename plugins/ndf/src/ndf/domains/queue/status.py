@@ -21,6 +21,7 @@ from ndf.domains.queue.shape import (
     FACTS,
     FACTS_AT,
     NEWER_VERSION,
+    RELEASE_ANSWER,
     RELEASE_ASK,
     RELEASE_HELD,
     REPEATED,
@@ -47,7 +48,7 @@ BLOCKED, BLOCKED_SHOWN = "blocked", 20
 def release_outlook(state: Mapping[str, Any], main: str) -> dict[str, Any]:
     """リポジトリ 1 つの次のバージョンを出す見込み（`ndf queue --status` で利用先の会話が読む。#5938）。
 
-    `state` は見込みの種類: `asking`（人の回答を待つ）・`starting`（次に起動する）・`held`（デフォルトブランチの CI・認証・前のバージョンからの最短の間隔で止めている）・
+    `state` は見込みの種類: `asking`（人の回答を待つ）・`starting`（次に起動するか、人の回答の幅で起動して出るのを待っている）・`held`（デフォルトブランチの CI・認証・前のバージョンからの最短の間隔で止めている）・
     `not_yet`（直近の判断は出さないと決めた）・`unjudged`（まだ判断していない）。`level` はバージョン種別、`reason` は判断の根拠の値。"""
     entry = {**new_entry(), **state["repos"][main]}
     last = next((j for j in reversed(state["judgments"]) if j["repo"] == main and "answer" in j), None)
@@ -63,6 +64,8 @@ def release_outlook(state: Mapping[str, Any], main: str) -> dict[str, Any]:
         held += [f"認証が切れている（{kind}）" for kind in entry["auth"]]
         held += [entry[RELEASE_HELD]] if entry[RELEASE_HELD] else []
         return {**out, "state": "held" if held else "starting", "level": entry["release"], **({"held": held} if held else {})}
+    if entry[RELEASE_ANSWER]:
+        return {**out, "state": "starting", "level": entry[RELEASE_ANSWER]}
     return {**out, "state": "unjudged" if last is None else "not_yet"}
 
 

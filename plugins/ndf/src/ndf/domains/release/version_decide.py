@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from typing import NamedTuple, Optional
 
@@ -27,6 +28,8 @@ PRODUCTION, DEV = "production", "dev"
 CHANNELS = (PRODUCTION, DEV)
 # 開発版の接尾辞の名前（`-dev.<n>`）
 DEV_LABEL = "dev"
+# タグの名前の末尾のバージョン（前に付く部分はタグの書式によって変わるので見ない）
+_VERSION_TAIL = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
 
 
 class VersionError(ValueError):
@@ -110,3 +113,13 @@ def clear_of(planned: str, shipped: Optional[str], level: str, channel: str) -> 
         return planned
     raised = production_next(base_of(shipped), level)
     return raised if channel == PRODUCTION else f"{raised}-{DEV_LABEL}.1"
+
+
+def level_between(before: str, after: str) -> Optional[str]:
+    """タグかバージョン `before` から `after` へ上がった幅。どちらかを読めないか、上がっていなければ None。"""
+    found = [_VERSION_TAIL.search(name) for name in (before, after)]
+    names = [got[0] for got in found if got is not None and semver.Version.is_valid(got[0])]  # 日付の形などのタグを除く
+    if len(names) != len(found):
+        return None
+    old, new = map(parse, names)
+    return next((level for level in LEVELS if getattr(new, level) != getattr(old, level)), None) if new > old else None

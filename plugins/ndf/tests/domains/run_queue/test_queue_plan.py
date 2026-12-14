@@ -144,6 +144,9 @@ class Fake:
     def releasing(self, main: str) -> bool:
         return False
 
+    def release_outcome(self, main: str) -> str:
+        return "running"
+
     def release_hold(self, main: str) -> Optional[str]:
         return self.hold_reason
 

@@ -33,7 +33,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Optional
 
-from ndf.domains.queue import trigger
+from ndf.domains.queue import release_answer, trigger
 from ndf.domains.queue.failures import count_failure, forget_user_stops, release_version_stops
 from ndf.domains.queue.pause import overdue
 from ndf.domains.queue.scope import AUTHORS, INSIDE, OUTSIDE, SCOPE
@@ -46,6 +46,7 @@ from ndf.domains.queue.shape import (
     FACTS_AT,
     FINISHED,
     NEWER_VERSION,
+    RELEASE_ANSWER,
     RELEASE_HELD,
     RETRIED,
     STALLED,
@@ -242,9 +243,11 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
 def look_repo(world: World, main: str, entry: Mapping[str, Any], happened: Sequence[str], at: datetime, resting: bool) -> dict[str, Any]:
     """1 つのリポジトリの認証を確かめ、起点を測る。`happened` は出来事と人の要望、`resting` は中断の間（判断しない）。"""
     expired = _check_auth(world, main, entry)
-    checked = {} if expired is None else {"auth": expired}  # 確かめられなければ計画の値を変えない
+    checked: dict[str, Any] = {} if expired is None else {"auth": expired}  # 確かめられなければ計画の値を変えない
     if expired:
         return {"metrics": None, "reasons": [], **checked}
+    if entry.get(RELEASE_ANSWER) is not None:  # 終わった版上げのバージョンを見落とさないよう、バージョンより先に読む
+        checked[release_answer.OUTCOME] = world.release_outcome(main)
     try:
         measured = world.measure(main, entry["last"])
     except Exception as exc:  # noqa: BLE001 外部コマンド: git・GitHub のどの失敗でも、計画は止めずに次の間隔で測り直す

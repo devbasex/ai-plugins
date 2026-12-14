@@ -28,8 +28,10 @@ from ndf.domains.queue.scope import INSIDE, SCOPE
 from ndf.domains.queue.shape import (
     ANSWERS,
     APPROVALS,
+    RELEASE_ANSWER,
     RELEASE_ASK,
     RELEASE_HELD,
+    RELEASE_MISMATCH,
     UNBLOCK,
     VERIFYING,
     VERSIONED,
@@ -203,6 +205,8 @@ def _settle_release(world: World, main: str, entry: dict[str, Any], judged: Mapp
     自動の PATCH は、前のバージョンから最短の間隔が過ぎるまで待たせる（`RELEASE_HELD`）。人が出すと回答したものと、版数を持たないリポジトリは
     待たせない。待つ間に MINOR・MAJOR と決まったら、待たせた PATCH は質問に置き換える（#6076）。
 
+    人が回答したバージョン種別は、そのバージョンが出るまで `RELEASE_ANSWER` に残し（`release_answer`）、その間の判断の幅では変えない（#6089）。
+
     人の回答は `--ask` の要望で届き、判断の AI が `release_answered` で示す。要望が無い判断の `release_answered` は回答とみなさない。"""
     entry.setdefault(RELEASE_ASK, None)
     answer = judged["answer"]
@@ -210,12 +214,16 @@ def _settle_release(world: World, main: str, entry: dict[str, Any], judged: Mapp
     if unversioned and level is not None:
         level = AUTO_LEVEL
     replied = answered and bool(answer.get("release_answered"))
-    if replied and (entry[RELEASE_ASK] is not None or entry["release"]):
+    if replied and (entry[RELEASE_ASK] is not None or entry["release"] or entry.get(RELEASE_ANSWER)):
         entry[RELEASE_ASK], entry["release"], entry[RELEASE_HELD] = None, level, None  # 「まだ出さない」は null
+        entry[RELEASE_ANSWER], entry[RELEASE_MISMATCH] = level, None
+        return
+    if entry.get(RELEASE_ANSWER) is not None:
         return
     if level is None or (level == AUTO_LEVEL and not approval):
         if level is not None:
             entry["release"], entry[RELEASE_HELD] = level, None if replied or unversioned else UNMEASURED
+            entry[RELEASE_ANSWER] = level if replied else None
         return
     scope: dict[str, Any] = {"since": None, "lines": None, "pulls": []}  # 量が測れなくても質問は出す
     with _collect_failure(errors, "前のバージョンからの変更の量を測れない"):

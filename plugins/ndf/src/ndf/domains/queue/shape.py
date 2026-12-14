@@ -31,6 +31,8 @@ APPROVALS, ANSWERS = "approvals", "answers"
 VERIFYING, REPEATED, FAILURES, RELEASE_ASK = "verifying", "repeated", "failures", "release_ask"
 # 自動の PATCH を前のバージョンから最短の間隔が過ぎるまで待たせている理由の項目。待たせていなければ None（#6076）
 RELEASE_HELD = "release_held"
+# 人が回答したバージョン種別（そのバージョンが出るまで残す）と、回答と違う幅で出たバージョンと知らせの本文の項目。無ければ None（#6089）
+RELEASE_ANSWER, RELEASE_MISMATCH = "release_answer", "release_mismatch"
 # 判断の材料のリリースの形で、バージョンを持つか（`judge_materials` が書き、`settle` が読む）
 VERSIONED = "versioned"
 # 計画のリポジトリの、デフォルトブランチの CI が落ちている間の値（ブランチ・直す Issue など）の項目
@@ -66,7 +68,7 @@ def new_entry() -> dict[str, Any]:
     `facts` は計画に出る Issue の題と開いた blocked by の相手、`facts_at` はそれを読んだ時刻（#5998）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
-        RELEASE_HELD: None,
+        RELEASE_HELD: None, RELEASE_ANSWER: None, RELEASE_MISMATCH: None,
         FAILURES: {}, REPEATED: [], VERIFYING: [], APPROVALS: [], ANSWERS: [], BASE_RED: None, "leaving": False,
         "auth": {}, "locked": [], "blocked": [], UNBLOCK: [], "name": None, "foreign": [], priority.RANK: None, "version": None,
         SCOPE: None, AUTHORS: None, INSIDE: [], OUTSIDE: 0, FACTS: [], FACTS_AT: None, RETRIED: [],
