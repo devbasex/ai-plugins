@@ -79,6 +79,25 @@ def test_取り合いに負けた_queue_は止まりにせず待ち行列へ戻�
     assert (entry["running"], entry["queue"], entry["stuck"]) == ([2], [1], [])  # 1 はロックが外れたら流す
 
 
+def test_並べた後に別のマシンが閉じた_Issue_は_ロックが外れても待ち行列へ戻らず判断も回さない(tmp_path: Path, origin: Path) -> None:
+    b = Machine(origin, "b", [answer(queue=[1, 2, 3])])
+    theirs = lock.take_lock(b.g, "origin", 1, "a").lock
+    assert theirs is not None
+    entry = plan.turn(tmp_path / "qb", b, [MAIN])["repos"][MAIN]
+    assert (entry["running"], entry["queue"]) == ([2], [1, 3])
+    lock.unlock(b.g, "origin", theirs)  # a が 1 を閉じてロックを外した
+    b.states[2], b.calls = ("done", None, None), []
+    plan.turn(tmp_path / "qb", b)
+    assert b.calls == [("launch", 1)]
+    b.states[1], b.calls = (
+        ("skipped_closed", None, "Issue が閉じているので流さない"),
+        [],
+    )  # ndf run がロックを取ってから読み、流さずに終えた
+    entry = plan.turn(tmp_path / "qb", b)["repos"][MAIN]
+    assert b.calls == [("launch", 3)]
+    assert (entry["running"], entry["queue"], entry["stuck"]) == ([3], [], [])
+
+
 def test_並べただけの_Issue_にはロックが掛からない(tmp_path: Path, origin: Path) -> None:
     a = Machine(origin, "a", [answer(queue=[1, 2, 3])])
     plan.turn(tmp_path / "qa", a, [MAIN])

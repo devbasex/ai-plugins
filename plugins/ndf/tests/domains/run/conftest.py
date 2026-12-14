@@ -45,8 +45,9 @@ def _close_record():
 
 @pytest.fixture(autouse=True)
 def _no_lock_marks(monkeypatch: pytest.MonkeyPatch) -> None:
-    """ロックの補助のラベルと本文の追記（GitHub）を、テストの偽物の外では送らない。"""
+    """ロックの補助のラベルと本文の追記・Issue の状態の読み取り（GitHub）を、テストの偽物の外では送らない。"""
     from ndf.domains.run.outside import Outside
 
     monkeypatch.setattr(Outside, "mark_running", lambda self, number, who, on: None)
+    monkeypatch.setattr(Outside, "issue_closed", lambda self, number: False)
     monkeypatch.setattr(Outside, "append_to_issue", lambda self, number, section: None)

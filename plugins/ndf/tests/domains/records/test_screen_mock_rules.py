@@ -29,7 +29,14 @@ CURRENT = {
 # --- settings_of ---------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("text", [None, json.dumps(CURRENT, ensure_ascii=False)])
+@pytest.mark.parametrize(
+    "text",
+    [
+        None,
+        json.dumps(CURRENT, ensure_ascii=False),
+        json.dumps({**CURRENT, "layers": ["画面", "ユースケース"]}, ensure_ascii=False),
+    ],
+)
 def test_settings_of_is_none_without_the_file_or_the_screen_mock_key(text):
     assert sm.settings_of(text) is None
 
@@ -51,6 +58,10 @@ def test_settings_of_returns_the_patterns_in_the_written_order():
         json.dumps({"version": 1, "screen_mock": {"paths": [""]}}),
         json.dumps({"version": 1, "screen_mock": {"paths": ["src/**"], "other": True}}),
         json.dumps({"version": 1, "screen_mock": ["src/**"]}),
+        json.dumps({"version": 1, "layers": []}),
+        json.dumps({"version": 1, "layers": [""]}),
+        json.dumps({"version": 1, "layers": ["API", "API"]}),
+        json.dumps({"version": 1, "layers": "API"}),
     ],
 )
 def test_settings_of_refuses_an_unreadable_or_misshaped_setting(text):

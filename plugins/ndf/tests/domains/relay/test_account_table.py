@@ -78,6 +78,28 @@ def test_5933_the_list_is_in_the_use_order_and_unknown_resets_go_last():
     assert [r["name"] for r in got] == ["beta", "gamma", "alpha", "fresh", "full", "lost", "aaa-key"]
 
 
+def test_limited_rows_follow_in_the_order_they_come_back():
+    """上限の行は、使える行の後に、上限の窓のリセットの早い順に並ぶ（登録の順に残さない）。"""
+    rows = [
+        _oauth("g3", seven=100.0, state="上限", seven_day_resets_at="2026-12-16T00:00:00+00:00"),
+        _oauth("gmail", seven=100.0, state="上限", seven_day_resets_at="2026-12-14T11:00:00+00:00"),
+        _oauth("main", seven=100.0, state="上限", seven_day_resets_at="2026-12-14T21:00:00+00:00"),
+        _oauth(
+            "both",
+            five=100.0,
+            seven=100.0,
+            state="上限",
+            five_hour_resets_at="2026-12-14T05:00:00+00:00",
+            seven_day_resets_at="2026-12-15T00:00:00+00:00",
+        ),
+        {"name": "team-api", "kind": "api_key", "state": "使える"},
+        _oauth("alpha"),
+    ]
+    usages = [_usage("alpha", 60.0, 86400.0)] + [_usage(n, 100.0, None, limited=True) for n in ("g3", "gmail", "main", "both")]
+    got = account_table.use_order(rows, usages, account_decide.Need(5.0, 1.0), {})
+    assert [r["name"] for r in got] == ["alpha", "gmail", "main", "both", "g3", "team-api"]
+
+
 def test_six_accounts_and_two_keys_fit_in_80_columns(jst):
     """アカウント 6 件・API キー 2 件の表の各行が 80 桁に収まり、理由は表の下に出る。メールアドレスは表に出さない。"""
     rows = [

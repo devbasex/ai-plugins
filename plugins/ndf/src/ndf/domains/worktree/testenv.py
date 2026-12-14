@@ -9,6 +9,8 @@
 - `run_test`: 設定の `test_kinds.<種類>.run` を、割り当ての値（エントリポイントの URL・証跡の保存先・データの接頭辞）を渡して打つ。
   終了コードはそのまま返す。種類に `service` があれば、そのコンテナが worktree を見ているかを先に確かめる（`reach`）。
   `up`・`run_test` は、共用のストアがあれば先にそれが動いているかを確かめる（`_check_store`）
+- `host_worktree`: デーモンから見た worktree のパス。開発コンテナがホストの Docker を使う形（DooD）では、compose のバインドを
+  ホストが解くため、`NDF_WORKTREE` をこの値で渡す
 - `compose_env`: 割り当て済みのテスト環境をコンテナへ渡す値（割り当てを新しく取らない）
 
 設定・`testenv` セクションが無いリポジトリでは `target` が `None` を返し、どれも打たない。
@@ -18,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import posixpath
 import secrets
 import time
 from collections.abc import Iterator
@@ -28,6 +31,7 @@ from typing import Any, Optional
 
 from filelock import FileLock, Timeout
 
+from ndf import identity
 from ndf.adapters.git import Git
 from ndf.contracts import limits
 from ndf.core import places
@@ -39,6 +43,9 @@ SECTION = ndf_settings.TESTENV
 EVIDENCE = places.relpath("testenv-evidence")
 # 同じテスト環境の実行の目印を待つ上限の方針（contracts/limits/）
 INUSE_LOCK = "worktree.inuse-lock"
+# ホストのパスの対応表を渡す環境変数（`<中のパス>=<ホストのパス>` を `;` で区切る）と、設定の項目
+HOST_PATHS_ENV = identity.env_name("host-paths")
+HOST_PATHS = "host_paths"
 
 
 class TestenvError(Exception):
@@ -180,11 +187,54 @@ def compose_file_args(t: Target) -> list[str]:
     return out
 
 
+def _host_paths(t: Target) -> dict[str, str]:
+    """明示されたホストのパスの対応表。環境変数があれば設定は読まない。形が違えば `TestenvError`。"""
+    text = os.environ.get(HOST_PATHS_ENV, "").strip()
+    if text:
+        pairs: Any = dict(item.strip().partition("=")[::2] for item in text.split(";") if item.strip())
+    else:
+        pairs = t.at(HOST_PATHS)
+    if pairs is None:
+        return {}
+    if not isinstance(pairs, dict) or not all(k.startswith("/") and isinstance(v, str) and v for k, v in pairs.items()):
+        raise TestenvError(
+            f"ホストのパスの対応表（{HOST_PATHS_ENV} か testenv.{HOST_PATHS}）は「<中の絶対パス>=<ホストのパス>」で書く: {pairs}"
+        )
+    return {posixpath.normpath(k): v for k, v in pairs.items()}
+
+
+def host_worktree(t: Target, worktree: str) -> Optional[str]:
+    """デーモンから見た `worktree` のパス。デーモンから見えなければ `None`。
+
+    明示の対応表 → 開発コンテナ自身のマウントの順に探す。自分のコンテナを引けなければ直す必要が無いとみなし、そのまま返す。
+    """
+    given = container.translate(worktree, _host_paths(t))
+    if given is not None:
+        return given
+    mounts = t.shell.own_mounts()
+    return worktree if mounts is None else container.translate(worktree, mounts)
+
+
+def _check_visible(t: Target) -> None:
+    """worktree がデーモンから見えなければ `TestenvError`（空のバインドで起動すると、初期化が失敗してデータを壊しうる）。"""
+    if host_worktree(t, t.key) is None:
+        raise TestenvError(
+            f"Docker のデーモンから {t.key} が見えないため起動しない（開発コンテナのどのマウントの下にも無い）。"
+            "ホストのディレクトリかボリュームをマウントした場所へ worktree を作り直すか、"
+            f"対応表を環境変数 {HOST_PATHS_ENV}=<中のパス>=<ホストのパス> か設定の testenv.{HOST_PATHS} で渡す"
+        )
+
+
 def compose_values(t: Target, row: dict[str, Any]) -> dict[str, str]:
-    """`row` の環境を起動したときと同じ、compose へ渡す値（worktree は行が持つもの）。"""
+    """`row` の環境を起動したときと同じ、compose へ渡す値（worktree は行が持つもののホストのパス）。
+
+    デーモンから見えない worktree は元のパスで渡す（止めるのは `up` だけ。停止・破棄・回収は続ける）。
+    """
     network = t.at("shared_network")
     ports = row.get("ports")
     worktree = str(row["worktree"]) if row.get("worktree") else t.key
+    seen = host_worktree(t, worktree)
+    worktree = worktree if seen is None else seen
     out = testenv_decide.compose_values(row["environment"], row["slot"], worktree, network if isinstance(network, str) else "",
                                         ports if isinstance(ports, dict) else {})  # fmt: skip
     prefix = row.get("store_prefix")
@@ -205,6 +255,10 @@ def _row_files(t: Target, base: Path) -> list[str]:
     return out
 
 
+def _run_compose(t: Target, row: dict[str, Any], files: list[str], cwd: Path, *args: str) -> int:
+    return t.shell.docker_run("compose", "-p", row["environment"], *files, *args, env=compose_values(t, row), cwd=cwd).returncode
+
+
 def compose_row(t: Target, row: dict[str, Any], *args: str) -> int:
     """割り当て表の行の環境へ `docker compose` を打つ（見回り・回収が使う）。定義・値・作業場所は起動したときに揃える。
 
@@ -212,16 +266,13 @@ def compose_row(t: Target, row: dict[str, Any], *args: str) -> int:
     """
     recorded = row.get("worktree")
     base = Path(recorded) if isinstance(recorded, str) and recorded and Path(recorded).is_dir() else t.main_dir
-    files = _row_files(t, base)
-    return t.shell.docker_run("compose", "-p", row["environment"], *files, *args, env=compose_values(t, row), cwd=base).returncode
+    return _run_compose(t, row, _row_files(t, base), base, *args)
 
 
 def compose(t: Target, row: dict[str, Any], *args: str) -> int:
     """`docker compose -p <環境名> -f ... <args>` を打ち、終了コードを返す。定義が 1 件も無ければ打たずに 2。"""
     files = compose_file_args(t)
-    if not files:
-        return 2
-    return t.shell.docker_run("compose", "-p", row["environment"], *files, *args, env=compose_values(t, row), cwd=t.path).returncode
+    return _run_compose(t, row, files, t.path, *args) if files else 2
 
 
 def compose_env(t: Target) -> dict[str, str]:
@@ -283,7 +334,7 @@ def _tag_to_record(t: Target, row: dict[str, Any], value: Optional[str]) -> Opti
     if value is None:
         return None
     if not row.get("golden_tag"):
-        volumes = t.shell.docker_run("volume", "ls", "-q", "--filter", f"label={container.PROJECT_LABEL}={row['environment']}")
+        volumes = t.shell.docker_run("volume", "ls", "-q", *container.in_project(row["environment"]))
         if volumes.returncode != 0 or volumes.stdout.strip():
             return None
     return value
@@ -301,6 +352,7 @@ def up(t: Target, profile: Optional[str] = None, value: Optional[str] = None, wa
     """起動する。基準のタグは起動が通ってから割り当て表へ書く（失敗した起動のタグで公開させない）。"""
     if not t.shell.has_docker():
         raise TestenvError("コンテナの実行系が見つからない")
+    _check_visible(t)
     row = assign(t)
     _check_store(t, row["environment"])
     recorded = _tag_to_record(t, row, value if value is not None else tag(t))
@@ -387,11 +439,17 @@ def down(t: Target, volumes: bool = False) -> int:
 # --- テストの実行 --------------------------------------------------------------
 
 
-def _prepare_evidence_root(t: Target) -> None:
-    """証跡の保存先を用意する。リンクをたどって worktree の外へ書かないように、外を指していれば `TestenvError`。"""
-    real = os.path.realpath(t.path / EVIDENCE)
+def _real_inside(t: Target, path: Path) -> str:
+    """証跡の保存先 `path` の実体のパス。worktree の外を指せば `TestenvError`。"""
+    real = os.path.realpath(path)
     if not t.contains(real):
         raise TestenvError(f"証跡の保存先が worktree の外を指す: {real}")
+    return real
+
+
+def _prepare_evidence_root(t: Target) -> None:
+    """証跡の保存先を用意する。リンクをたどって worktree の外へ書かないように、外を指していれば `TestenvError`。"""
+    _real_inside(t, t.path / EVIDENCE)
     try:
         places.prepare("testenv-evidence", t.path)
     except places.PlaceError as exc:
@@ -412,9 +470,7 @@ def _kind_values(spec: dict[str, Any], ports: dict[str, Any]) -> dict[str, str]:
 def _prepare_evidence(t: Target, environment: str, out: Optional[Path]) -> str:
     """証跡の保存先を決めて作り、実体のパスを返す。worktree の外を指せば `TestenvError`。"""
     where = out if out is not None else t.path / EVIDENCE / f"{environment}-{time.strftime(allocations.COMPACT_STAMP, time.gmtime())}"
-    real = os.path.realpath(where if where.is_absolute() else t.path / where)
-    if not t.contains(real):
-        raise TestenvError(f"証跡の保存先が worktree の外を指す: {real}")
+    real = _real_inside(t, t.path / where)  # 絶対パスはそのまま使われる
     _prepare_evidence_root(t)
     Path(real).mkdir(parents=True, exist_ok=True)
     return real
@@ -483,14 +539,13 @@ def run_test(t: Target, kind: str, out: Optional[Path] = None) -> int:
 
 def _workdirs(t: Target, environment: str) -> Optional[list[str]]:
     """環境のコンテナ（停止済みを含む）の作業ディレクトリ（compose のラベル）。調べられなければ `None`（「無い」と区別する）。"""
-    fmt = '{{index .Config.Labels "com.docker.compose.project.working_dir"}}'
-    listed = t.shell.docker_run("ps", "-a", "--filter", f"label={container.PROJECT_LABEL}={environment}", "--format", "{{.Names}}")
+    listed = t.shell.docker_run("ps", "-a", *container.in_project(environment), "--format", "{{.Names}}")
     if listed.returncode != 0:
         return None
-    names = [n for n in listed.stdout.split() if n]
+    names = listed.stdout.split()
     if not names:
         return []
-    done = t.shell.docker_run("inspect", "-f", fmt, *names)
+    done = t.shell.docker_run("inspect", "-f", f'{{{{index .Config.Labels "{container.WORKDIR_LABEL}"}}}}', *names)
     return [line.strip() for line in done.stdout.splitlines()] if done.returncode == 0 else [""]
 
 

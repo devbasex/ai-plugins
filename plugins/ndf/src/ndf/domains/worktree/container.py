@@ -6,9 +6,12 @@
 
 from __future__ import annotations
 
+import json
 import os
+import posixpath
 import re
 import shutil
+import socket
 import subprocess
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -16,6 +19,7 @@ from pathlib import Path
 from typing import Optional
 
 from ndf.adapters.git import Completed
+from ndf.testing.testenv import within
 
 # 実行系のコマンドを差し替える環境変数と、その既定
 DOCKER_ENV = "NDF_DOCKER_COMMAND"
@@ -58,6 +62,20 @@ def compose_project(name: str) -> Optional[str]:
     return got if got else None  # noqa: NDF501 利用者の入力: 使える文字の無い名前は compose の名前を持たない
 
 
+def in_project(project: str) -> tuple[str, str]:
+    """compose のプロジェクトのものだけに絞る、実行系の一覧のコマンドの引数。"""
+    return "--filter", f"label={PROJECT_LABEL}={project}"
+
+
+def translate(path: str, pairs: Mapping[str, str]) -> Optional[str]:
+    """`path` を、`path` を含む最も深いキーの値（ホストのパス）へ置き換える。含むキーが無い・値が空（tmpfs など）なら `None`。"""
+    key = max((k for k in pairs if within(path, k)), key=len, default=None)
+    if key is None or not pairs[key]:
+        return None
+    rel = posixpath.relpath(path, key)
+    return pairs[key] if rel == "." else posixpath.join(pairs[key], rel)
+
+
 @dataclass(frozen=True)
 class Shell:
     """設定のコマンドとコンテナの実行系の起動。"""
@@ -81,22 +99,32 @@ class Shell:
     def docker_run(self, *args: str, env: Optional[Mapping[str, str]] = None, cwd: Optional[Path] = None) -> Completed:
         return self.runner([self.docker, *args], cwd, env)
 
+    def own_mounts(self) -> Optional[dict[str, str]]:
+        """自分（開発コンテナ）のマウントの、コンテナの中のパスからホストのパスへの対応。
+
+        ホスト名（既定ではコンテナの ID）で引く。引けなければ `None`（ホストで直接動く・DinD・ホスト名を変えた開発コンテナ）。
+        """
+        done = self.docker_run("container", "inspect", "--format", "{{json .Mounts}}", socket.gethostname())
+        if done.returncode != 0 or not done.stdout.strip():
+            return None
+        mounts = json.loads(done.stdout)
+        if mounts is None:  # マウントが 1 つも無いコンテナ
+            return {}
+        return {m["Destination"]: m["Source"] if "Source" in m else "" for m in mounts}
+
     def containers(self, project: str, service: Optional[str] = None) -> list[str]:
         """プロジェクト（とサービス）の動いているコンテナの名前。読めなければ空。"""
-        filters = ["--filter", f"label={PROJECT_LABEL}={project}"]
-        if service:
-            filters += ["--filter", f"label={SERVICE_LABEL}={service}"]
-        done = self.docker_run("ps", *filters, "--format", "{{.Names}}")
-        return [n for n in done.stdout.split() if n] if done.returncode == 0 else []
+        of_service = ["--filter", f"label={SERVICE_LABEL}={service}"] if service else []
+        return self._words("ps", *in_project(project), *of_service, "--format", "{{.Names}}")
 
     def services(self, project: str) -> list[str]:
         """プロジェクトで動いているサービスの名前（1 回の `docker ps`）。読めなければ空。"""
-        done = self.docker_run("ps", "--filter", f"label={PROJECT_LABEL}={project}", "--format", f'{{{{.Label "{SERVICE_LABEL}"}}}}')
-        return [n for n in done.stdout.split() if n] if done.returncode == 0 else []
+        return self._words("ps", *in_project(project), "--format", f'{{{{.Label "{SERVICE_LABEL}"}}}}')
 
-    def _ids(self, *args: str) -> list[str]:
+    def _words(self, *args: str) -> list[str]:
+        """実行系の一覧のコマンドが返した語。失敗したら空。"""
         done = self.docker_run(*args)
-        return sorted({n for n in done.stdout.split() if n}) if done.returncode == 0 else []
+        return done.stdout.split() if done.returncode == 0 else []
 
     def drop_compose(self, tree: Path) -> list[str]:
         """`tree`（とその下）を作業ディレクトリに持つ compose のプロジェクトを、コンテナ・ネットワーク・ボリューム・
@@ -123,19 +151,17 @@ class Shell:
             (mine if inside else foreign).add(project.strip())
         said = [f"compose の環境 {p} はほかの作業ディレクトリのコンテナも持つので残した" for p in sorted(mine & foreign)]
         for project in sorted(mine - foreign):
-            label = f"label={PROJECT_LABEL}={project}"
-            images = sorted(
-                {*self._ids("images", "-q", "--filter", f"reference={project}-*"), *self._ids("images", "-q", "--filter", label)}
-            )
+            mine_only = in_project(project)
+            named = self._words("images", "-q", "--filter", f"reference={project}-*")
             failed = [
                 kind
                 for kind, ids, remove in (
-                    ("コンテナ", self._ids("ps", "-aq", "--filter", label), ("rm", "-f")),
-                    ("ネットワーク", self._ids("network", "ls", "-q", "--filter", label), ("network", "rm")),
-                    ("ボリューム", self._ids("volume", "ls", "-q", "--filter", label), ("volume", "rm", "-f")),
-                    ("イメージ", images, ("rmi", "-f")),
+                    ("コンテナ", self._words("ps", "-aq", *mine_only), ("rm", "-f")),
+                    ("ネットワーク", self._words("network", "ls", "-q", *mine_only), ("network", "rm")),
+                    ("ボリューム", self._words("volume", "ls", "-q", *mine_only), ("volume", "rm", "-f")),
+                    ("イメージ", [*named, *self._words("images", "-q", *mine_only)], ("rmi", "-f")),
                 )
-                if ids and self.docker_run(*remove, *ids).returncode != 0
+                if ids and self.docker_run(*remove, *sorted(set(ids))).returncode != 0
             ]
             said.append(f"compose の環境 {project} を消した" + (f"（{'・'.join(failed)}の削除に失敗した）" if failed else ""))
         return said

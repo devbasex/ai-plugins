@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import subprocess
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any, Optional
 
 from ndf.contracts import exit_codes, limits, result
@@ -15,6 +16,8 @@ from ndf.domains.gws import report_decide as rd
 
 # 結果の辞書と終了コードの組
 Outcome = tuple[dict[str, Any], int]
+# Docker と Podman がコンテナの中に置く目印のファイル。どれかがあればコンテナの中とみなす
+CONTAINER_MARKERS = (Path("/.dockerenv"), Path("/run/.containerenv"))
 
 
 class GwsStop(Exception):
@@ -43,8 +46,20 @@ def unauthenticated_code() -> int:
 
 
 def login_request(retry: str) -> str:
-    """利用者に `gws auth login` を頼む案内の文（Claude Code とほかのランタイムでのログインの打ち方）。`retry` は終えた後に打ち直すもの。"""
-    return f"利用者に `gws auth login` を頼み（Claude Code では `! gws auth login`、ほかのランタイムでは別の端末で打つ）、終えたら {retry} を打ち直す"
+    """利用者に `gws auth login` を頼む案内の文（Claude Code とほかのランタイムでのログインの打ち方）。`retry` は終えた後に実行するもの。
+
+    コンテナの中では、ブラウザが callback の URL に接続できないときの手（URL をコンテナの中で curl で打つ）を足す。
+    """
+    callback = ""
+    if any(marker.exists() for marker in CONTAINER_MARKERS):
+        callback = (
+            "承認の後にブラウザが `http://localhost:<ポート>/` に接続できなければ、`gws auth login` を待たせたまま、アドレス欄の URL の全体を"
+            "コピーし、同じコンテナの別の端末で `curl '<URL>'` を打つよう伝え（URL は認可コードを含むので会話に貼らない）、"
+        )
+    return (
+        "利用者に `gws auth login` を頼み（Claude Code では `! gws auth login`、ほかのランタイムでは別の端末で打つ）、"
+        f"{callback}終えたら {retry} をもう一度実行する"
+    )
 
 
 def unauthenticated_gate(

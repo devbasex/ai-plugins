@@ -61,10 +61,20 @@ LogEntry = tuple[str, tuple[str, ...], list[tuple[str, str, str, str]]]
 
 # ブランチの参照の接頭辞（`git worktree list --porcelain` の branch の行）
 HEADS = "refs/heads/"
+# 別の git が同じ参照を先に更新したときの `git fetch` の誤り（1 つ目の形は新しい git、2 つ目は参照を 1 つずつ更新する古い git と、ロックのファイルの取り合い）
+_REF_RACE = re.compile(
+    r"fetching ref .* failed: (?:incorrect old value provided|reference already exists)"
+    r"|cannot lock ref .*(?:but expected|reference already exists|File exists)"
+)
 
 
 class GitError(Exception):
     """git が失敗した・出力が読めない・引数が誤り。"""
+
+
+def is_ref_race(stderr: str) -> bool:
+    """`git fetch` の標準エラーが、別の git との参照の更新のぶつかりを表すか（もう一度打てば通る。#5956）。"""
+    return _REF_RACE.search(stderr) is not None
 
 
 def mask_urls(text: str) -> str:

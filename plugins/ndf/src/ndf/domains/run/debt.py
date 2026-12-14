@@ -16,7 +16,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from ndf.adapters import git, github
+from ndf.adapters import git
 from ndf.core import places
 from ndf.domains.release import gather, names_decide
 
@@ -40,14 +40,17 @@ def pathspecs(debt: Mapping) -> list[str]:
     return [*debt["paths"], *(f":(exclude,glob){p}" for p in debt["exclude"])]
 
 
+def changed_lines(repo_git: git.Git, since: str, until: str, debt: Mapping) -> tuple[int, int]:
+    """`since` から `until` までに追加した行数と削除した行数（バイナリは数えない）。"""
+    rows = [r.split("\t", 2) for r in repo_git.run("diff", "--numstat", since, until, "--", *pathspecs(debt)).splitlines()]
+    counted = [(int(plus), int(minus)) for plus, minus, _path in rows if plus != "-"]
+    return sum(plus for plus, _ in counted), sum(minus for _, minus in counted)
+
+
 def measure_span(repo_git: git.Git, since: str, until: str, debt: Mapping, production: str, formats: names_decide.NameFormats) -> Measured:
     """`since` から `until` までを測る。"""
     specs = pathspecs(debt)
-    added = removed = 0
-    for row in repo_git.run("diff", "--numstat", since, until, "--", *specs).splitlines():
-        plus, minus, _path = row.split("\t", 2)
-        if plus != "-":  # バイナリは数えない
-            added, removed = added + int(plus), removed + int(minus)
+    added, removed = changed_lines(repo_git, since, until, debt)
     scope = set(git.nul_paths(repo_git.run("diff", "--name-only", "-z", since, until, "--", *specs)))
     commits = gather.included_commits(repo_git, since, until, production, formats)
     touches = Counter(f for files in gather.changed_by_pull(repo_git, commits).values() for f in files if f in scope)
@@ -107,11 +110,3 @@ def body(measured: Measured, reasons: Sequence[str], span: str) -> str:
             f"測る範囲と量は `{places.file_relpath('release')}` の `debt` で変えられる。",
         ]
     )
-
-
-def file_issue(hub: github.GitHub, title: str, text: str, after: str) -> str:
-    """`title` の Issue を作り、URL を返す。`after`（ISO 8601）より後に更新された Issue に同じ題があれば作らずにその URL。"""
-    for found in hub.pages(f"/repos/{hub.repo}/issues", {"state": "all", "since": after}):
-        if found.get("title") == title:
-            return str(found["html_url"])
-    return str(hub.rest("POST", f"/repos/{hub.repo}/issues", {"title": title, "body": text})["html_url"])
