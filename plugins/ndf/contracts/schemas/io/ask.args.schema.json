@@ -1,0 +1,135 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schemas/io/ask.args.schema.json",
+  "title": "ndf ask の引数",
+  "description": "ndf ask が受ける引数。キーは引数の名前（オプションは -- の名前、位置引数は名前）。規約の生成が作り、手で直さない",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "answer",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "id": {
+          "type": "string",
+          "description": "質問の ID",
+          "x-ndf-positional": true
+        },
+        "--option": {
+          "type": "string",
+          "description": "選んだ選択肢の名前"
+        },
+        "--note": {
+          "type": "string",
+          "description": "回答の文。どの選択肢でもない回答は、これだけを渡す"
+        },
+        "--by": {
+          "type": "string",
+          "description": "回答した人の名前"
+        }
+      },
+      "required": [
+        "subcommand",
+        "id"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "list",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--all": {
+          "type": "boolean",
+          "description": "回答済みと取り下げたものも並べる"
+        }
+      },
+      "required": [
+        "subcommand"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "open",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--file": {
+          "type": "string",
+          "description": "質問の JSON のファイル（形は schemas/ask.schema.json の input）。省けば標準入力"
+        }
+      },
+      "required": [
+        "subcommand"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "retract",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "id": {
+          "type": "string",
+          "description": "質問の ID",
+          "x-ndf-positional": true
+        },
+        "--reason": {
+          "type": "string",
+          "description": "取り下げる理由"
+        }
+      },
+      "required": [
+        "subcommand",
+        "id",
+        "--reason"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "show",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "id": {
+          "type": "string",
+          "description": "質問の ID",
+          "x-ndf-positional": true
+        }
+      },
+      "required": [
+        "subcommand",
+        "id"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "wait",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "id": {
+          "type": "string",
+          "description": "質問の ID",
+          "x-ndf-positional": true
+        }
+      },
+      "required": [
+        "subcommand",
+        "id"
+      ]
+    }
+  ]
+}

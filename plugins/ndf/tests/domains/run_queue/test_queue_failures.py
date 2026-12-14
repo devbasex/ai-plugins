@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import subprocess
 from pathlib import Path
 from typing import Any
 
 import pytest
+from ndf.contracts import exit_codes
 from ndf.domains.queue import cli as queue_cli
-from ndf.domains.queue import notices, plan
+from ndf.domains.queue import notices, observe, plan
 from ndf.domains.queue.shape import initial, new_entry
-from ndf.domains.run import record
+from ndf.domains.run import detach, record
 
 from .test_queue_plan import MAIN, MATERIAL, Fake, answer
 
@@ -159,3 +161,47 @@ def test_判断の出力は材料のうち計画へ写す項目を持ち_材料�
         state = {**initial(), "repos": {MAIN: new_entry()}}
         got = plan.queue_judge.__wrapped__(MAIN, state, {"reasons": [], "metrics": {}})  # type: ignore[attr-defined]
         assert {k: v for k, v in got.items() if k not in ("answer", "usd")} == materials
+
+
+def test_共有するものを読めなければ_理由を標準エラーに出し_前の値のまま続ける(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    before = {
+        **new_entry(), "queue": [1], "locked": [{"issue": 3, "machine": "b"}], "blocked": [4],
+        "facts": [{"issue": 1}], "facts_at": "前", "authors": "all", "in_scope": [1], "outside": 2,
+    }  # fmt: skip
+    entry = copy.deepcopy(before)
+    world = _breaks(Fake([]), monkeypatch, "locks", "blocked", "issue_facts", "in_scope")
+    assert observe.observe_repo(world, MAIN, entry, None) == []
+    assert entry == before
+    assert capsys.readouterr().err.splitlines() == [
+        "ロックを読めない: 届かない",
+        "Issue の依存を読めない: 届かない",
+        "Issue の題と blocked by を読めない: 届かない",
+        "流してよい範囲の Issue を読めない: 届かない",
+    ]
+
+
+def test_流している_Issue_が無ければ_ndf_run_の記録を読まない(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ndf.domains.queue import world as outside
+
+    monkeypatch.setattr(outside.report, "progress_rows", lambda *_args: pytest.fail("空の番号ですべての記録を読まない"))
+    world = outside.World(1)
+    assert (world.run_states(MAIN, []), world.newer_version(MAIN, [])) == ({}, None)
+
+
+def test_detach_は起動したセッションの行と次の待ちを返し_起動できなければ理由で止まる(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(detach, "tmux_missing", lambda environ: None)
+    monkeypatch.setattr(detach, "start_detached", lambda *_args, **_kw: detach.Launched("始めた", detach.Session("ndf-run-a-1", [])))
+    assert queue_cli.main(["--detach"]) == 0
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert (out["summary"], out["metrics"], out["next"]["argv"][1:3]) == ("始めた", {}, ["queue", "--wait"])
+    assert [(i["kind"], i["name"], i["result"]) for i in out["items"]] == [("session", "ndf-run-a-1", "started")]
+    monkeypatch.setattr(detach, "start_detached", lambda *_args, **_kw: detach.Launched("作れない"))
+    assert queue_cli.main(["--detach"]) == exit_codes.code_of("precondition")
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert (out["cause"]["detail"], "next" in out) == ("作れない", False)

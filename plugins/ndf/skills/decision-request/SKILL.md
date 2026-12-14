@@ -32,8 +32,43 @@ description: "Before asking the user to decide or approve, lay out the findings,
 ような本文の質問は返事が漏れ、判断待ちのまま残る。本文で回答を待って終えると、Stop の hook の guard `stop-wait` が
 変更を要求する。
 
+- **画面を持つ利用先が起動した会話（環境変数 `NDF_ASK_SCREEN` がある）では、`ndf ask` で聞く。** 下の「`ndf ask` で聞く」に従う
 - **推奨を 1 番目の選択肢にする。** 承認ゲートでも並びだけを入れ替える
 - **例外は認可コードの入力の待ちだけ。** 認可の URL を本文に出して、貼られるコードを待つ（AskUserQuestion を通さない）
+
+## `ndf ask` で聞く
+
+下の「示すもの」の 5 つを JSON にして `ndf ask open` の標準入力へ渡す。欠けた項目と、読めない根拠があれば、場所を返して質問を出さない。
+承認ゲート（`ndf-gate:<番号>`）の質問は受けない。マージとリリースの承認は `ndf run <番号> --approve`・`--reject` で行う。
+
+```bash
+ndf ask open <<'JSON'
+{
+  "source": "ndf-ask:cost",
+  "question": "負荷の確かめに有料の環境を足すか",
+  "blocked": "負荷の確かめを始められない",
+  "findings": ["手元では 1 回に 3 時間かかる"],
+  "evidence": [
+    {"kind": "file", "ref": "tools/load.py:10-20", "note": "同時に流す数"},
+    {"kind": "issue", "ref": "#123"},
+    {"kind": "output", "ref": "/tmp/load.txt", "command": "python3 tools/load.py"}
+  ],
+  "options": [
+    {"label": "足さない", "changes": "費用は増えない。確かめは 1 日 2 回まで"},
+    {"label": "足す", "changes": "月 10 ドル増える。確かめは 10 分で終わる"}
+  ],
+  "recommendation": {"option": "足さない", "reason": "確かめは今週だけで、2 回で足りる"},
+  "changes_if": "確かめを毎日続けるなら足す",
+  "reversible": "いつでも足せる"
+}
+JSON
+```
+
+- 根拠の抜粋は `ndf ask` が実物から取る。自分で書き写さない
+- 選択肢には、比べる観点（`compare`。観点の名前と値）と見本（`sample`）を付けてよい
+- 結果の `next`（`ndf ask wait <ID>`）を Bash の `run_in_background`（`timeout` は 7200000）で打ち、応答を終える。終わったら、`metrics.delivered` が `true` なら回答に従って続きを始め、`next` があれば待ち直す。会話を再開したときも同じコマンドで待ち直す
+- 自分で決められるようになったら `ndf ask retract <ID> --reason <理由>` で取り下げる
+- `metrics.receiver` が `none` なら質問は残っていない。材料を応答の本文に書き、`metrics.ask_user_question` を入力にして `AskUserQuestion` で聞く
 
 ## 示すもの
 

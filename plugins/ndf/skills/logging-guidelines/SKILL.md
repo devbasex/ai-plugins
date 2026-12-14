@@ -107,6 +107,9 @@ if errors:
 
 ループ件数カウントなどは、多くの場合メトリクスに寄せる。
 
+監視の項目と閾値・通知先・保存先と残す期間は、設計書の「運用」のセクションで決める（`design` の [operations.md](../design/references/operations.md)）。
+誰が何をしたかを残す操作の記録はログと分け、「セキュリティ」のセクションで決める（[security.md](../design/references/security.md)）。
+
 ## アンチパターン一覧
 
 | アンチパターン | 問題 |

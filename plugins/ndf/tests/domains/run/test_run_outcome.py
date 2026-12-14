@@ -1,0 +1,110 @@
+"""`ndf run` の結果 JSON（進めた Issue の行・要約・リリースの成否・`--detach` の起動）の現状固定テスト（#5990）。"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from ndf.contracts import causes, exit_codes
+from ndf.domains.run import cli as run_cli
+from ndf.domains.run import detach, flow, release
+
+
+def _job(number: int, status: str, **data: Any) -> Any:
+    job = SimpleNamespace(number=number, data={"status": status, "usd": 0.5, **data})
+    job.save = job.data.update
+    return job
+
+
+def _row(number: int, result: str, **extra: Any) -> dict[str, Any]:
+    return {"kind": "issue", "name": f"#{number}", "result": result, "pr": None, "usd": 0.5, "docs": None, "mode": None, **extra}
+
+
+@pytest.fixture
+def run(repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> Any:
+    """`jobs` を進め終えたことにして `ndf run` を打ち、終了コードと結果 JSON を返す。"""
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(run_cli, "_sweep", lambda main: ["残した worktree"])
+    monkeypatch.setattr(run_cli, "_prune", lambda main: [])
+    monkeypatch.setattr(flow, "keep", lambda job: None)
+
+    def go(jobs: list[Any], *argv: str) -> tuple[int, dict[str, Any]]:
+        monkeypatch.setattr(run_cli, "_run_all", lambda *_args: jobs)
+        code = run_cli.main([*(str(j.number) for j in jobs), *argv])
+        return code, json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+
+    return go
+
+
+@pytest.mark.ndf_bad_result  # items の disk を結果のスキーマ（contracts）がまだ持たない。今の出力をそのまま固定する
+def test_止まった_Issue_があれば_種類ごとの行と足りないものを返し_リリースしない(run: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(release, "release", lambda *_args: pytest.fail("止まった Issue があればリリースしない"))
+    stopped = {"step": "check", "reason": "検査が落ちた"}
+    jobs = [
+        _job(1, flow.DONE),
+        _job(2, flow.CLOSED),
+        _job(3, flow.STOPPED, **stopped, disk={"free": 1}),
+        _job(4, flow.WAITING, step="approve_merge", reason="待つ", approval={"what": "本番"}),
+    ]
+    code, out = run(jobs, "--release", "patch")
+    assert code == exit_codes.code_of("incomplete")
+    assert out["items"] == [
+        _row(1, flow.DONE),
+        _row(2, flow.CLOSED),
+        _row(3, flow.STOPPED, **stopped, worktree=None, disk={"free": 1}),
+        _row(4, flow.WAITING, step="approve_merge", reason="待つ", worktree=None, approval={"what": "本番"}),
+    ]
+    assert out["metrics"] == {"done": 1, "stopped": 2, flow.CLOSED: 1, "usd": 2.0}
+    assert out["gaps"] == [
+        {"kind": "check", "name": "#3", "reason": "検査が落ちた"},
+        {"kind": "approve_merge", "name": "#4", "reason": "待つ"},
+    ]
+    assert out["warnings"] == ["残した worktree"]
+    assert out["cause"]["detail"].startswith("4 件のうち 2 件が止まった。")
+
+
+def test_終われば残った条件と閉じていた件数を要約に書き_リリースを_1_度だけ行う(run: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    levels: list[str] = []
+    monkeypatch.setattr(release, "release", lambda level, *_args: levels.append(level) or {"version": "1.2.4"})
+    jobs = [_job(1, flow.DONE), _job(2, flow.DONE, unmet=["実機で確かめる"]), _job(3, flow.CLOSED)]
+    code, out = run(jobs, "--release", "minor")
+    assert code == 0
+    assert out["items"][1] == _row(2, flow.PARTIAL, unmet=["実機で確かめる"])
+    assert out["metrics"] == {"done": 2, "stopped": 0, flow.CLOSED: 1, "usd": 1.5, "partial": 1, "release": {"version": "1.2.4"}}
+    assert out["summary"] == (
+        "2 件の Issue をマージした（うち 1 件は満たしていない受け入れ条件が残り、Issue を開いたまま残した。残りは items の unmet）"
+        "（ほかに 1 件は Issue が閉じているので流していない）"
+    )
+    assert "release" not in run(jobs, "--release", "minor")[1]["metrics"] and levels == ["minor"]
+
+
+@pytest.mark.parametrize(
+    ("jobs", "detail"),
+    [([], "リリースに失敗した: 届かない"), ([_job(1, flow.DONE)], "1 件の Issue をマージしたが、リリースに失敗した: 届かない")],
+)
+def test_リリースに失敗したら_マージした_Issue_の結果を添えて止まる(
+    run: Any, monkeypatch: pytest.MonkeyPatch, jobs: list[Any], detail: str
+) -> None:
+    def broken(*_args: Any) -> None:
+        raise RuntimeError("届かない")
+
+    monkeypatch.setattr(release, "release", broken)
+    code, out = run(jobs, "--release", "patch")
+    assert (code, out["cause"]["detail"]) == (causes.exit_code("unknown"), detail)
+    assert len(out["items"]) == len(jobs) and "release" not in out["metrics"] and "gaps" not in out
+
+
+@pytest.mark.ndf_bad_result  # items の session の行 を結果のスキーマ（contracts）がまだ持たない。今の出力をそのまま固定する
+def test_detach_は起動したセッションの行を返し_起動できなければ理由で止まる(run: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(detach, "tmux_missing", lambda environ: None)
+    monkeypatch.setattr(detach, "start_detached", lambda *_args, **_kw: detach.Launched("始めた", detach.Session("ndf-run-a-1", [7])))
+    code, out = run([SimpleNamespace(number=7)], "--detach")
+    session = {"server": "ndf-run-a-1", "session": "ndf-run-a-1", "attach": "tmux -L ndf-run-a-1 attach -t =ndf-run-a-1"}
+    assert (code, out["summary"], out["metrics"]) == (0, "始めた", {"issues": 1})
+    assert out["items"] == [{"kind": "session", "name": "ndf-run-a-1", "result": "started", **session}]
+    monkeypatch.setattr(detach, "start_detached", lambda *_args, **_kw: detach.Launched("作れない"))
+    code, out = run([SimpleNamespace(number=7)], "--detach")
+    assert (code, out["cause"]["detail"], out["items"]) == (exit_codes.code_of("precondition"), "作れない", [])

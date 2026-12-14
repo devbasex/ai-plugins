@@ -27,6 +27,7 @@ covers:
   - "plugins/ndf/skills/ndf-policies/**"
   - "plugins/ndf/tests/domains/settings/**"
   - "plugins/ndf/tests/domains/test_branch_flows.py"
+  - "plugins/ndf/tests/domains/test_entrypoints.py"
   - "plugins/ndf/tests/contracts/**"
   - "plugins/ndf/tests/checks/**"
   - "plugins/ndf/tests/core/test_places.py"

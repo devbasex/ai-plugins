@@ -77,7 +77,7 @@ def test_start_detached_は回答を繰り返しの最初の_1_回だけに渡�
             started.append(command)
             return SimpleNamespace(ok=True)
 
-    monkeypatch.setattr(detach, "_tmux", lambda environ, name: FakeTmux())
+    monkeypatch.setattr(detach, "server", lambda environ, name: FakeTmux())
     monkeypatch.setattr(detach.identity, "entrypoint", lambda _root: Path("/bin/ndf"))
     main = tmp_path / "repo"
     main.mkdir()

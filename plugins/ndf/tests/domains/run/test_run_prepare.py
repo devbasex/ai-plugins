@@ -8,7 +8,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from ndf.domains.run import flow
+from ndf.domains.run import flow, outcome
 
 from .conftest import git
 from .test_run import Fake, Hub, _merged_tree, drive
@@ -68,9 +68,8 @@ def test_空きを作っても足りなければ理由を記録と結果に出�
     assert len(data["disk"]["tried"]) == 4 and outside.calls == []
     assert called[0] == "stale:versions" and called[-1] == "stale:tmux"
     assert not (repo / ".worktrees/run/7").exists()
-    from ndf.domains.run import cli as run_cli
 
-    item = run_cli._item(flow.Job.open(7, repo / ".ndf/run", repo, outside))
+    item = outcome.job_item(flow.Job.open(7, repo / ".ndf/run", repo, outside))
     assert item["disk"]["freed_gib"] == 1.0
 
 

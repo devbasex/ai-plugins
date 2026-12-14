@@ -10,8 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 from ndf.contracts import exit_codes
-from ndf.domains.run import cli as run_cli
-from ndf.domains.run import detach, flow, steps, upgrade
+from ndf.domains.run import detach, flow, outcome, steps, upgrade
 
 from .test_run import Fake, drive
 
@@ -97,12 +96,12 @@ def test_relaunch_stop_ends_with_relaunch_code_and_hands_entry_to_loop(tmp_path:
     moved = {"from": "12.0.1", "to": "12.0.2", "entrypoint": "/x/12.0.2/bin/ndf"}
     job = SimpleNamespace(data={"status": flow.STOPPED, "relaunch": moved})
     mark = tmp_path / "mark.json"
-    code = run_cli._relaunch_stop([job], [], {"done": 0}, [], str(mark))
+    code = outcome._relaunch_stop([job], {"metrics": {"done": 0}}, str(mark))
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert code == exit_codes.code_of("relaunch")
     assert (out["status"], out["cause"]["kind"], out["metrics"]["relaunch"]) == ("stopped", "relaunch", moved)
     assert Path(f"{mark}{detach.NEXT}").read_text() == moved["entrypoint"]
-    assert run_cli._relaunch_stop([SimpleNamespace(data={"status": flow.STOPPED, "relaunch": None})], [], {}, [], None) is None
+    assert outcome._relaunch_stop([SimpleNamespace(data={"status": flow.STOPPED, "relaunch": None})], {}, None) is None
 
 
 def _fake(path: Path, log: Path, body: str) -> Path:

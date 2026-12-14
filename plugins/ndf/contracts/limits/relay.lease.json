@@ -1,0 +1,9 @@
+{
+  "summary": "ほかのホストの使用の届けを、最後の更新から使用中として扱う秒（seconds）と、届けを書いたプロセスが更新の時刻を進める間隔（interval。#6029）",
+  "seconds": 300,
+  "interval": 30,
+  "read_by": [
+    "ndf.domains.relay.account_lease",
+    "ndf.domains.relay.account_registry"
+  ]
+}

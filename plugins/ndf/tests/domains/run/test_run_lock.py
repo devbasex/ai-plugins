@@ -14,7 +14,7 @@ import tenacity
 from ndf.adapters import git as git_adapter
 from ndf.domains.queue import run_progress
 from ndf.domains.queue.shape import FINISHED
-from ndf.domains.run import flow, lock, report, steps
+from ndf.domains.run import flow, lock, outcome, report, steps
 from ndf.domains.run.outside import Outside
 
 from .conftest import git
@@ -218,14 +218,13 @@ def test_ロックを取り直した_Issue_は_push_済みのブランチから�
 def test_ロックの保存先に届かなければ_Issue_を流さず_理由を記録に残す(
     repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from ndf.domains.run import cli as run_cli
 
     git(repo, "remote", "set-url", "origin", str(repo.parent / "無い.git"))
     monkeypatch.setattr(lock.tenacity, "wait_fixed", lambda _seconds: tenacity.wait_none())
     ran: list[int] = []
     (job,) = _run_all(repo, monkeypatch, [7], lambda job: ran.append(job.number))
     assert ran == []
-    item = run_cli._item(job)  # 工程を始める前の止まりも、結果の行にできる
+    item = outcome.job_item(job)  # 工程を始める前の止まりも、結果の行にできる
     assert (item["result"], item["step"]) == (flow.STOPPED, "claim") and "ロックを掛けられないので進めない" in item["reason"]
     (row,) = report.progress_rows(repo / ".ndf/run", [7])
     assert (row["result"], row["reason"]) == (flow.STOPPED, item["reason"])

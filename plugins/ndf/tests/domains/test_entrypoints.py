@@ -63,7 +63,7 @@ def test_entrypoints_refer_to_declared_env_files_and_locations():
         assert set(r["env"]) <= env, r["id"]
         assert set(r.get("files", [])) <= files, r["id"]
         assert r["order"] in {"kept", "caller-first"}, r["id"]
-        assert re.fullmatch(r"[A-Z][0-9]+[a-z]?\+?", r["owner_child"]), r["id"]
+        assert re.fullmatch(r"[A-Z]+[0-9]+[a-z]?\+?", r["owner_child"]), r["id"]
         assert ("args" in r) is (r["kind"] in ARG_KINDS), r["id"]
     for r in facts.rows(EP, kind="file"):
         assert {facts.value(FILES, f, "location") for f in r["files"]} == {r["target"]}, r["id"]

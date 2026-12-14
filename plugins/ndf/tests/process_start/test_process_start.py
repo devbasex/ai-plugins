@@ -47,7 +47,7 @@ def _reused(start: str) -> str:
 def _judged(tmp_path: Path, pid: int, start: Any) -> dict[str, bool]:
     """`pid` と `start` の記録を、生存を比べる所のそれぞれに読ませた判定。"""
     run = {"status": flow.RUNNING, "pid": pid, "pid_start": start, "host": HOST, "issue": 1, "usd": 0, "times": []}
-    write_json(tmp_path / queue_cli.RUNNER, {"pid": pid, "pid_start": start, "host": HOST})
+    write_json(tmp_path / queue_cli.runner.RUNNER, {"pid": pid, "pid_start": start, "host": HOST})
     area = {"path": str(tmp_path / f"{scratch.PREFIX}1-x"), "issue": 1, "pid": pid, "start": start, "host": HOST}
     write_json(tmp_path / scratch.FOLDER / f"{scratch.PREFIX}1-x.json", area)
     lease = account_registry.lease_dir(tmp_path, "work1")
@@ -60,7 +60,7 @@ def _judged(tmp_path: Path, pid: int, start: Any) -> dict[str, bool]:
     stem = f"{pid}-{start if isinstance(start, str) else f'{start:.2f}'}-{'0' * 16}"
     return {
         "run": report.status_row(run)["result"] == flow.RUNNING,
-        "queue": queue_cli._live_runner(tmp_path) is not None,
+        "queue": queue_cli.runner.live_runner(tmp_path) is not None,
         "scratch": scratch.abandoned(tmp_path) == [],
         "lease": account_lease.in_use(tmp_path, "work1"),
         "login": account_login.waiting_until(tmp_path, "work1", 1.0) is not None,

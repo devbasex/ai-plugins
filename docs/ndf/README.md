@@ -13,11 +13,11 @@ NDF が何をし、どう作られているかを読むための一式である�
 
 ## 機能の一覧
 
-機能ごとの詳細設計書が、先頭の `covers:` で受け持つコードのパス（根からの glob）を持つ。テスト（`tests/`）・説明（`README.md`・`docs/`）・`uv.lock` を除くすべてのファイルが、ちょうど 1 つの機能に当たる。`ndf run` を使った例は[コマンドの見本](mock/ndf-run.md)にある。
+機能ごとの詳細設計書が、先頭の `covers:` で受け持つコードのパス（根からの glob）を持つ。テスト（`tests/`）・説明（`README.md`・`docs/`）・`uv.lock` を除くすべてのファイルが、ちょうど 1 つの機能に当たる。長くて分けた続きの文書（`detail/run-status.md`）は `covers:` を持たず、元の文書が受け持つ。`ndf run` を使った例は[コマンドの見本](mock/ndf-run.md)にある。
 
 | # | 機能 | 詳細設計書 |
 | --- | --- | --- |
-| 1 | Issue からマージ・リリースまでの自動開発 | [detail/run.md](detail/run.md)・人の承認 [detail/approval.md](detail/approval.md)・並行開発の計画を回し続ける [detail/queue.md](detail/queue.md) |
+| 1 | Issue からマージ・リリースまでの自動開発 | [detail/run.md](detail/run.md)（進み具合の読み方は [detail/run-status.md](detail/run-status.md)）・人の承認 [detail/approval.md](detail/approval.md)・並行開発の計画を回し続ける [detail/queue.md](detail/queue.md) |
 | 2 | リリース | [detail/release.md](detail/release.md) |
 | 3 | テスト・CI・マージ | [detail/ci.md](detail/ci.md) |
 | 4 | 作業場所の用意と片付け | [detail/worktree.md](detail/worktree.md) |
@@ -32,4 +32,5 @@ NDF が何をし、どう作られているかを読むための一式である�
 | 13 | 会話で進める開発の工程（置き換えて消す） | [detail/legacy-workflow.md](detail/legacy-workflow.md) |
 | 14 | 複数の AI によるレビューとリファクタリング（置き換えて消す） | [detail/legacy-review.md](detail/legacy-review.md) |
 | 15 | E2E テストの計画・実装・証跡（別のプラグイン playwright-kit） | [detail/playwright-kit.md](detail/playwright-kit.md) |
-| 16 | 設計書とコードを書く順序の比較（実験版。配らない） | [detail/order-experiment.md](detail/order-experiment.md) |
+| 16 | 判断の材料を持つ質問 | [detail/ask.md](detail/ask.md) |
+| 17 | 設計書とコードを書く順序の比較（実験版。配らない） | [detail/order-experiment.md](detail/order-experiment.md) |
