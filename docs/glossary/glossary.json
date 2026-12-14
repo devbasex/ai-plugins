@@ -2024,6 +2024,13 @@
       "source": "plugins/ndf/skills/development-workflow/references/glossary.md"
     },
     {
+      "term": "モードの切り替え",
+      "context": "ndf-workflow",
+      "meaning": "ndf run の途中（設計の後とデプロイの前）に、AI が Issue と差分から後の工程のモードを strict へ上げるか軽い工程へ下げるかを決め、その工程の定義へ移ること。一度上げた後は下げない",
+      "code": "switch",
+      "source": "plugins/ndf/contracts/workflow/run/switch.md"
+    },
+    {
       "term": "pace",
       "context": "ndf-loop",
       "meaning": "モードとは別の軸で、工程をどう通すかを決める。ウォーターフォールで各工程を検証し人の承認を取る normal、normal の承認だけを MVV 判定にする auto、実践投入の中で検証しながら MVV で自動に進める fast の 3 つ",
@@ -9268,6 +9275,13 @@
       "meaning": "組織の API キーの消費を読むための、ant CLI の org:admin のサインイン。名前は ndf-admin-<組織> で、同じ組織のキーが使い回す。ant を使えなければ Admin API キーを代わりに登録する",
       "source": "plugins/ndf/src/ndf/domains/relay/account_admin.py",
       "code": "ndf-admin-<組織>"
+    },
+    {
+      "term": "リポジトリの優先",
+      "context": "ndf-parallel",
+      "meaning": "ndf queue の計画にあるリポジトリの、空いたスロットを埋める順（1 以上の整数。小さいほど先）。`ndf queue --priority` でマシンごとに決め、ほかのマシンと共有しない。決めていないリポジトリは最後に置く。リポジトリの中の Issue の順は変えない",
+      "source": "plugins/ndf/src/ndf/domains/queue/plan.py",
+      "code": "priority"
     }
   ]
 }

@@ -19,7 +19,7 @@ from typing import Any, Callable, NamedTuple, Optional
 
 from ndf.adapters import git
 from ndf.contracts import facts, limits
-from ndf.domains.project import check
+from ndf.domains.project import check, compose
 from ndf.domains.project.items import MAX_EVIDENCE, measured, obj, question, seq
 from ndf.domains.project.secret import is_secret_path, redact
 
@@ -238,29 +238,9 @@ def dependencies(tree: Tree) -> dict[str, dict[str, str]]:
     return {s.language: s.read(tree) for s in DEP_SOURCES}
 
 
-def compose_services(text: str) -> list[str]:
-    """compose のファイルの `services:` の直下の名前（YAML を読まずに字下げで拾う）。空行と行頭がコメントの行は飛ばす。"""
-    names: list[str] = []
-    inside = False
-    indent: Optional[int] = None
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        lead = len(line) - len(line.lstrip())
-        if lead == 0:
-            inside = line.rstrip() == "services:"
-        elif inside:
-            indent = lead if indent is None else indent
-            if lead == indent and stripped.endswith(":"):
-                names.append(stripped[:-1].strip("'\""))
-    return names
-
-
-def service_names(tree: Tree) -> list[str]:
-    """根と 1 段下の compose のファイルのサービス名（重複なく整列）。テストの質問の候補にする。"""
-    files = tree.shallow("compose*.y*ml", "docker-compose*.y*ml")
-    return sorted({name for f in files for name in compose_services(tree.text(f))})
+def compose_texts(tree: Tree) -> dict[str, str]:
+    """根と 1 段下の compose のファイル（パス → 中身）。"""
+    return {f: tree.text(f) for f in tree.shallow(*check.COMPOSE_NAMES)}
 
 
 def _test_scripts(tree: Tree, filename: str) -> list[str]:
@@ -271,12 +251,23 @@ def _test_scripts(tree: Tree, filename: str) -> list[str]:
     return cmds
 
 
+def _test_shells(tree: Tree) -> list[str]:
+    return [p for p in tree.files if p.count("/") <= 1 and "test" in p.rsplit("/", 1)[-1] and p.endswith(".sh")]
+
+
 def _test_commands(tree: Tree) -> list[str]:
     cmds = _test_scripts(tree, "package.json") + _test_scripts(tree, "composer.json")
     for f in tree.shallow("Makefile"):
         cmds += [f"{f}: {m.group(0).strip()}" for m in re.finditer(r"^test[\w-]*:.*$", tree.text(f), re.M)]
-    cmds += [p for p in tree.files if p.count("/") <= 1 and "test" in p.rsplit("/", 1)[-1] and p.endswith(".sh")]
+    cmds += _test_shells(tree)
     return cmds[:MAX_EVIDENCE]
+
+
+def _test_lines(tree: Tree) -> list[compose.Line]:
+    """テストのコマンドを書いた行（指示書・README・Makefile・scripts の定義）と、テストのシェルスクリプトの全部の行。"""
+    files = docs_of(tree) + tree.shallow("Makefile", "package.json", "composer.json")
+    lines = [compose.Line(f, ln) for f in files for ln in tree.text(f).splitlines() if TEST_WORDS.search(ln)]
+    return lines + [compose.Line(f, ln) for f in _test_shells(tree) for ln in tree.text(f).splitlines()]
 
 
 def _runner_configs(tree: Tree, runner: str, configs: tuple[str, ...]) -> list[str]:
@@ -295,7 +286,7 @@ def docs_of(tree: Tree) -> list[str]:
     return instruction_files(tree) + tree.shallow("README*.md")
 
 
-def measure_test(tree: Tree, deps: dict[str, dict[str, str]], services: list[str]) -> dict[str, Any]:
+def measure_test(tree: Tree, deps: dict[str, dict[str, str]], composes: dict[str, str]) -> dict[str, Any]:
     all_deps = {k for d in deps.values() for k in d}
     runners = []
     for runner, (configs, dep_names) in RUNNERS.items():
@@ -308,7 +299,8 @@ def measure_test(tree: Tree, deps: dict[str, dict[str, str]], services: list[str
     evidence = tree.grep(docs_of(tree), TEST_WORDS)
     if not runners and not commands and not evidence:
         return measured({"suites": []})
-    return question({"runners": runners, "commands": commands, "compose_services": services}, evidence)
+    candidates = {"runners": runners, "commands": commands, "compose_services": compose.service_names(composes)}
+    return question({**candidates, **compose.test_files(composes, _test_lines(tree))}, evidence)
 
 
 def _normalize(path: str) -> str:
@@ -376,7 +368,7 @@ def measure_materials(tree: Tree, deps: dict[str, dict[str, str]]) -> dict[str, 
 
 Step = Callable[[str, Callable[[], Any]], Any]
 # 設定の項目でない処理の名前。`step` が失敗の記録をこの名前で `items` へ入れても、結果に出さない
-AUX_STEPS = ("dependencies", "services", "instructions")
+AUX_STEPS = ("dependencies", "compose_texts", "instructions")
 
 
 def measure(tree: Tree, step: Step, items: dict[str, Any]) -> list[str]:
@@ -384,10 +376,10 @@ def measure(tree: Tree, step: Step, items: dict[str, Any]) -> list[str]:
     dep = step("dependencies", lambda: dependencies(tree))
     if dep is None:
         dep = {lang: {} for lang in DEP_LANGUAGES}
-    services = step("services", lambda: service_names(tree))
-    if services is None:
-        services = []
-    test_result = step("test", lambda: measure_test(tree, dep, services))
+    composes = step("compose_texts", lambda: compose_texts(tree))
+    if composes is None:
+        composes = {}
+    test_result = step("test", lambda: measure_test(tree, dep, composes))
     if test_result is not None:
         items["test"] = test_result
     notes = step("instructions", lambda: instruction_notes(tree))  # 素材の README の読み取りが時間を使い切る前に測る

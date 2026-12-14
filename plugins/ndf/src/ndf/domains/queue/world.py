@@ -16,6 +16,10 @@
 - 人へ知らせるときは `ndf notify` と同じ Slack の口（`notify.slack_settings`・`notify.slack_call`）で 1 回送る。設定は
   環境変数とメインディレクトリから上の `.env` から読み、無ければ送らない（#5896）
 - 認証（gh・`claude auth status`・クラウド）は周ごとに確かめ、切れた種類と理由を返す（`auth`。#5895）
+- 利用先のリポジトリの開いた Issue が blocked by に持ち、前のバージョンの後に閉じた Issue を、バージョンを出す理由として材料の
+  `downstream` に載せる（REST の `/issues/{番号}/dependencies/blocking`。#5938）
+- アカウントの使用率は中継の登録簿の取得の記録から、`ndf run` がアカウントを選ぶのと同じ読み方（`accounts.usages`・`ndf run` の
+  呼び出しの見込みの量 `account_choice.need`）で読む（`usage`。#5891）。Bedrock などの従量の接続と、登録簿にアカウントが無いときは空（絞らない）
 - 止まりが NDF の不具合なら NDF のリポジトリ（公開）へ起票し、同じ題があれば追記する。環境の値を外し、起票元のリポジトリを本文の先頭と
   ラベルに残し、止まった Issue の blocked by に足す（`report_ndf`。#5897）。材料には起票元のラベルのある Issue（`foreign`）を載せる
 """
@@ -39,8 +43,11 @@ from ndf.adapters import ci, git, github, notify, publish
 from ndf.contracts import limits
 from ndf.core import branch_strategy, places
 from ndf.domains.queue import trigger
+from ndf.domains.queue.account_usage import RESETS
 from ndf.domains.queue.plan import ANSWERS, APPROVALS, FINISHED, STALLED
-from ndf.domains.relay import account_metered
+from ndf.domains.queue.priority import RANK
+from ndf.domains.relay import account_choice, account_decide, account_lease, account_metered, accounts
+from ndf.domains.relay import account_registry as reg
 from ndf.domains.release import ndf_settings
 from ndf.domains.run import children, debt, destination, detach, flow, gate, halt, lock, order, report, stop
 from ndf.domains.run.outside import Failed, Outside
@@ -97,6 +104,17 @@ def open_blockers(issue: Mapping[str, Any]) -> int:
     """Issue の一覧の 1 件の、開いた blocked by の数。"""
     summary = issue.get("issue_dependencies_summary")  # 依存の集計を返さない GitHub（Enterprise Server など）は依存が無いとみなす
     return int(summary["blocked_by"]) if summary else 0
+
+
+def blocking_count(issue: Mapping[str, Any]) -> int:
+    """Issue の一覧の 1 件を blocked by に持つ、開いた Issue の数。"""
+    summary = issue.get("issue_dependencies_summary")
+    return int(summary["blocking"]) if summary else 0
+
+
+def issue_repo(issue: Mapping[str, Any]) -> str:
+    """Issue の `html_url` から `owner/repo`。"""
+    return "/".join(issue["html_url"].split("/")[3:5])
 
 
 def unmet_text(row: Mapping[str, Any]) -> str:
@@ -197,6 +215,24 @@ class World:
                 out["claude"] = problem
         return out
 
+    def usage(self) -> list[dict[str, Any]]:
+        """登録したアカウントごとの、上限か（`limited`）・`ndf run` の呼び出しの見込みの量が残りに入らないか（`near`）・
+        上限が戻る時刻（`reset_at`。Unix 秒、分からなければ None）。"""
+        if account_metered.from_env(os.environ) is not None:
+            return []
+        store = reg.store_dir(reg.with_shared(os.environ))
+        loaded = account_choice.loaded(store)
+        now = time.time()
+        rows = {r.name: r for r in accounts.usages(store, now, {n: a.generation for n, a in loaded.items()})}
+        need = account_choice.need(account_lease.CALL)
+        out: list[dict[str, Any]] = []
+        for name, acc in loaded.items():
+            row = rows.get(name)
+            limited = row is not None and row.limited
+            resets = accounts.resets_at(store, name, acc.generation, now) if limited else None
+            out.append({"name": name, "limited": limited, "near": not account_decide.fits(row, need), RESETS: resets})
+        return out
+
     def _base(self, main: str) -> tuple[git.Git, str, str]:
         """デフォルトブランチを取得し、git・名前・先頭のコミットを返す。"""
         repo_git = self._git(main)
@@ -232,15 +268,39 @@ class World:
     def lift_merges(self, main: str) -> None:
         order.lift_merges(self._run_folder(main))
 
-    def release_scope(self, main: str) -> dict[str, Any]:
-        """前のバージョン（デフォルトブランチから届く最も新しいタグ。無ければ最初のコミット）からの変更の量と、入る PR。"""
+    def _since(self, main: str) -> tuple[git.Git, str, str, str, str]:
+        """前のバージョン（デフォルトブランチから届く最も新しいタグ。無ければ最初のコミット）。git・ブランチ・先頭・前のバージョン・その時刻。"""
         repo_git, base, head = self._base(main)
         tagged = repo_git.attempt("describe", "--tags", "--abbrev=0", head)
         since = tagged.stdout.strip() if tagged.returncode == 0 else repo_git.run("rev-list", "--max-parents=0", head).split()[-1]
-        at = repo_git.run("log", "-1", "--format=%cI", since).strip()
+        return repo_git, base, head, since, repo_git.run("log", "-1", "--format=%cI", since).strip()
+
+    def release_scope(self, main: str) -> dict[str, Any]:
+        """前のバージョンからの変更の量と、入る PR。"""
+        repo_git, base, head, since, at = self._since(main)
         lines = trigger.changed_lines(repo_git, since, head, ndf_settings.load(Path(main)).debt)
         pulls = [{"number": p["number"], "title": p["title"]} for p in self._merged(main, base, at)]
         return {"since": since, "lines": lines, "pulls": pulls}
+
+    def downstream(self, main: str) -> list[dict[str, Any]]:
+        """利用先のリポジトリの開いた Issue が blocked by に持つ、前のバージョンの後に閉じた Issue（#5938）。
+
+        閉じたのにリリース済みのバージョンに入っていない直しで、利用先が待っている。バージョンを出す理由として判断の材料に載せる。"""
+        _git, _base, _head, since, at = self._since(main)
+        hub = self._hub(main)
+        out: list[dict[str, Any]] = []
+        query = f"repo:{hub.repo} is:issue is:closed closed:>{_search_time(at)}"  # 検索の先頭の 100 件（`_merged` と同じ）
+        for i in hub.rest("GET", "/search/issues", params={"q": query, "per_page": 100})["items"]:
+            if not blocking_count(i):
+                continue
+            waiting = [
+                {"repo": issue_repo(w), "number": w["number"], "title": w["title"]}
+                for w in hub.pages(f"/repos/{hub.repo}/issues/{int(i['number'])}/dependencies/blocking", {"per_page": 100})
+                if w["state"] == "open" and issue_repo(w) != hub.repo
+            ]
+            if waiting:
+                out.append({"issue": i["number"], "title": i["title"], "since": since, "waiting": waiting})
+        return out
 
     def rules(self, main: str) -> dict[str, Any]:
         """リポジトリの決まり（`repo_rules`）。宛て先のブランチは `ndf run` と同じく、メインディレクトリの設定の `branches.base`（無ければ既定ブランチ）。"""
@@ -356,6 +416,10 @@ class World:
             found = self._merged(main, base, entry["last"]["at"])
             merged = [{"number": p["number"], "title": p["title"], "body": _head(p["body"])} for p in found]
         runs = [r for r in report.progress_rows(self._run_folder(main)) if r["result"] not in FINISHED]
+        try:
+            downstream: Any = self.downstream(main)
+        except Exception as exc:  # noqa: BLE001 外部コマンド: git・GitHub のどの失敗でも、ほかの材料で判断を続ける
+            downstream = {"error": f"{type(exc).__name__}: {exc}"}
         return {
             "repo": hub.repo,
             "rules": self.rules(main),
@@ -365,6 +429,7 @@ class World:
             "plan": {
                 k: entry.get(k)
                 for k in (
+                    RANK,
                     "queue",
                     "running",
                     "stuck",
@@ -382,6 +447,7 @@ class World:
             "merged_pulls": merged,
             "runs": runs,
             "verifying": verifying,
+            "downstream": downstream,
             "foreign": foreign,
         }
 

@@ -99,6 +99,7 @@ def test_the_result_has_environment_and_delivery_candidates(repo, monkeypatch):
     _git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
     (repo / ".github" / "workflows").mkdir(parents=True)
     (repo / ".github" / "workflows" / "deploy-worker.yml").write_text("on: push\n", encoding="utf-8")
+    (repo / "compose.yml").write_text("services:\n  queue:\n    build: .\n  cache:\n    image: valkey/valkey:8\n", encoding="utf-8")
     _git(repo, "add", ".")
     _git(repo, "commit", "-qm", "wf")
     got, _ = _measure(repo, monkeypatch)
@@ -113,6 +114,7 @@ def test_the_result_has_environment_and_delivery_candidates(repo, monkeypatch):
                 "type": "worker",
                 "trigger": "workflow deploy-worker.yml",
                 "evidence": ".github/workflows/deploy-worker.yml",
-            }
+            },
+            {"target": "queue", "type": "worker", "evidence": "compose.yml"},
         ],
     }

@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from ndf.domains.project import items as forms
-from ndf.domains.project import cli, measure_ci, measure_repo, secret
+from ndf.domains.project import cli, compose, measure_ci, measure_repo, secret
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -97,6 +97,21 @@ def test_regression_test_question_materials_ci_and_old_guide_note(repo, monkeypa
             "runners": [{"runner": "phpunit", "config": ["phpunit.xml"], "dependency": ["phpunit/phpunit"]}],
             "commands": ["composer.json: test = phpunit"],
             "compose_services": ["app", "db", "web"],
+            "compose_files": ["compose.yml"],
+            "compose": [
+                {
+                    "path": "compose.yml",
+                    "score": 6,
+                    "reasons": ["テストのコマンドが使う（AGENTS.md）: +5", "DB・キャッシュなどの補助のサービスがある: +1"],
+                    "services": [{"name": "app"}, {"name": "db", "kind": "db"}],
+                },
+                {
+                    "path": "web/docker-compose.yml",
+                    "score": 1,
+                    "reasons": ["DB・キャッシュなどの補助のサービスがある: +1"],
+                    "services": [{"name": "web"}, {"name": "db", "kind": "db"}],
+                },
+            ],
         },
         "evidence": [{"path": "AGENTS.md", "line": 1, "text": "テストは docker compose exec app phpunit で打つ"}],
     }
@@ -168,13 +183,13 @@ def test_measure_puts_only_test_and_materials_and_returns_the_instruction_notes(
     items: dict = {}
     steps: list[str] = []
     notes = measure_repo.measure(_tree(repo), lambda key, fn: steps.append(key) or fn(), items)
-    assert steps == ["dependencies", "services", "test", "instructions", "materials"]  # 注記は素材より先
+    assert steps == ["dependencies", "compose_texts", "test", "instructions", "materials"]  # 注記は素材より先
     assert list(items) == ["test", "materials"]
     assert items["test"]["candidates"]["compose_services"] == ["app", "db"]
     assert len(notes) == 1 and "NDF_PLUGIN_GUIDE_START" in notes[0]
 
 
-@pytest.mark.parametrize("failed", ["dependencies", "service_names", "instruction_notes"])
+@pytest.mark.parametrize("failed", ["dependencies", "compose_texts", "instruction_notes"])
 def test_measure_keeps_measuring_after_a_failed_step(repo, monkeypatch, failed):
     def boom(tree):
         raise RuntimeError("x")
@@ -183,49 +198,32 @@ def test_measure_keeps_measuring_after_a_failed_step(repo, monkeypatch, failed):
     step = cli._Steps(time.monotonic() + 30)
     notes = measure_repo.measure(_tree(repo), step, step.items)
     assert list(step.items) == ["test", "materials"]  # 補助の処理の失敗は項目にしない
-    assert step.items["test"]["candidates"]["compose_services"] == ([] if failed == "service_names" else ["app", "db"])
+    assert step.items["test"]["candidates"]["compose_services"] == ([] if failed == "compose_texts" else ["app", "db"])
     assert (notes == []) == (failed == "instruction_notes")
 
 
-def test_service_names_are_sorted_and_unique_and_skip_unreadable_files(tmp_path):
+def test_compose_texts_skip_unreadable_files(tmp_path):
     files = {
         "compose.yml": "services:\n  web:\n    image: x\n  db:\n    image: y\n",
         "sub/docker-compose.yml": "services:\n  db:\n  app:\n",
         "docker-compose.big.yml": "services:\n  big:\n" + "#" * measure_repo.MAX_READ + "\n",
     }
-    assert measure_repo.service_names(_tree(_small_repo(tmp_path, files))) == ["app", "db", "web"]
+    assert compose.service_names(measure_repo.compose_texts(_tree(_small_repo(tmp_path, files)))) == ["app", "db", "web"]
+    (tmp_path / "other").mkdir()
+    assert measure_repo.compose_texts(_tree(_small_repo(tmp_path / "other", {"a.txt": "a\n"}))) == {}
 
 
-def test_service_names_without_compose_files_is_empty(tmp_path):
-    assert measure_repo.service_names(_tree(_small_repo(tmp_path, {"a.txt": "a\n"}))) == []
-
-
-def test_compose_services_reads_only_the_names():
-    text = "version: '3'\nservices:\n  # comment\n  web:\n    image: 'nginx'\n  redis:\n    build: .\nvolumes:\n  x:\n"
-    assert measure_repo.compose_services(text) == ["web", "redis"]
-
-
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        # 空行・行頭のコメントの行（字下げの有無を問わず）は飛ばす。行末のコメントは落とさないため、`web:  # …` は名前にならない
-        (
-            'services:\n\n  # 先頭のコメント\n  web:  # 行末のコメント\n    image: nginx  # バージョン\n  "db":\n    image: "postgres:16"\n'
-            "#root comment\n  cache:\n    image: redis\n",
-            ["db", "cache"],
-        ),
-        # `services:` の行末の空白は無視する。次の根の行で終わる
-        ("version: 3\nservices:   \n  a:\n    image: x\nvolumes:\n  data:\n", ["a"]),
-        ("x:\n  services:\n    nope:\n", []),
-        ("services: # コメント\n  a:\n", []),
-        # 最初の行の字下げを直下とし、値を持つ行は名前にしない
-        ("services:\n    deep:\n      image: i\n    two: {}\n", ["deep"]),
-        ("", []),
-    ],
-)
-def test_compose_services_skips_blank_and_comment_lines(text, expected):
-    """現状固定（I-030）: `services:` の中の空行・コメントの行・行末のコメントの扱い。"""
-    assert measure_repo.compose_services(text) == expected
+def test_measure_reads_the_compose_file_from_the_test_commands(tmp_path):
+    body = "services:\n  app:\n    build: .\n"
+    files = {
+        "a/compose.yml": body,
+        "b/compose.yml": body,
+        "pytest.ini": "",
+        "b/run-tests.sh": "docker compose -f compose.yml up -d\n",
+    }
+    items: dict = {}
+    measure_repo.measure(_tree(_small_repo(tmp_path, files)), lambda key, fn: fn(), items)
+    assert items["test"]["candidates"]["compose_files"] == ["b/compose.yml"]
 
 
 def test_required_contexts_reads_the_required_status_checks():

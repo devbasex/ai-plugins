@@ -20,7 +20,7 @@ from ndf import identity
 from ndf.core import places
 from ndf.core.plan.files import write_json
 from ndf.domains.queue import cli as queue_cli
-from ndf.domains.queue import plan
+from ndf.domains.queue import plan, priority
 from ndf.domains.relay import account_registry
 from ndf.domains.run import detach, record
 
@@ -92,12 +92,20 @@ def test_minor_の版上げの質問が状態に出て_ask_で回答するとそ
     assert queue_cli.main(["--ask", "12.3.0 で出す"]) == 0
     resting.join(60)
     entry = done[0]["repos"][str(repo)]
-    assert (entry["release"], entry["release_ask"]) == ("minor", None)  # 回答を受けて質問を外し、流している 1 が終わるのを待つ
-    world.calls.clear()
-    world.states[1] = ("done", None, None)
+    assert (entry["release"], entry["release_ask"]) == (None, None)  # 回答を受けて質問を外し、流している 1 を待たずに起動した
+    assert [c for c in world.calls if c[0] in ("launch", "release")] == [("launch", 1), ("release", "minor")]
+
+
+def test_状態に次のバージョンの見込みが出る(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    folder = places.prepare("ndf-queue", repo)
+    world = Fake([answer(queue=[1], release="minor", evidence="前のバージョンから 1500 行")], concurrency=1)
     with capsys.disabled():
-        plan.turn(folder, world)
-    assert [c for c in world.calls if c[0] in ("launch", "release")] == [("release", "minor"), ("launch", 2)]
+        plan.turn(folder, world, [str(repo)])
+    record.stop_dbos()
+    assert queue_cli.main(["--status"]) == 0
+    outlook = _last(capsys)["metrics"]["repos"][0]["next_release"]
+    assert (outlook["state"], outlook["level"]) == ("asking", "minor")
+    assert "minor でバージョンを出すか" in outlook["reason"]
 
 
 def test_承認待ちの_Issue_は状態の_asking_に承認の材料を添えて出る(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -210,7 +218,7 @@ def test_gh_の認証が切れると新しい_ndf_run_を始めず_状態に理�
     assert world.calls == [("launch", 2)]
 
 
-def test_別のリポジトリで打つと回っている計画へ足し_状態にリポジトリごとの待ち行列が出る(
+def test_別のリポジトリで打つと回っている計画へ足し_状態にリポジトリごとの優先と待ち行列が出る(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     folder = places.prepare("ndf-queue", repo)
@@ -227,10 +235,25 @@ def test_別のリポジトリで打つと回っている計画へ足し_状態�
     monkeypatch.setattr(queue_cli.record, "stop_dbos", lambda: None)
     monkeypatch.setattr(queue_cli, "_live_runner", lambda _folder: {"pid": 1, "host": "h"})  # 別のプロセスが回している
     monkeypatch.setattr(places, "prepare", lambda name, cwd, env=None: folder)  # 状態の保存先はマシンに 1 つ
-    assert queue_cli.main([]) == 0
+    assert queue_cli.main(["--priority", "1"]) == 0
     assert _last(capsys)["status"] == "ok"
     resting.join(60)
+    assert done[0]["repos"][str(other)]["priority"] == 1  # 回っている計画が読み直して使う
     record.stop_dbos()
     assert queue_cli.main(["--status"]) == 0
-    repos = {r["repo"]: (r["queue"], r["running"]) for r in _last(capsys)["metrics"]["repos"]}
-    assert repos == {str(repo): ([], [1]), str(other): ([11, 12], [])}
+    repos = {r["repo"]: (r["priority"], r["queue"], r["running"]) for r in _last(capsys)["metrics"]["repos"]}
+    assert repos == {str(repo): (None, [], [1]), str(other): (1, [11, 12], [])}
+
+
+def test_優先は別の値を渡すと変わり_tmux_の中の起動し直しでは戻らない(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder = places.prepare("ndf-queue", repo)
+    monkeypatch.setattr(queue_cli, "_serve", lambda *_args: 0)
+    for argv in (["--priority", "2"], ["--priority", "1"], ["--priority", "2", "--detached", "m.json"], []):
+        assert queue_cli.main(argv) == 0
+    assert priority.priorities(folder) == {str(repo): 1}
+
+
+@pytest.mark.parametrize("argv", [["--priority", "0"], ["--priority", "1", "--status"], ["--priority", "1", "--leave"]])
+def test_優先は_1_以上で_計画へ加えるときだけ受け取る(repo: Path, argv: list[str]) -> None:
+    with pytest.raises(SystemExit):
+        queue_cli.main(argv)

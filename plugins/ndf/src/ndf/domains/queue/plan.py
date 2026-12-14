@@ -51,10 +51,19 @@
 リポジトリは別のディレクトリから回っている周へメッセージ（`join`）で足し、`leave` で外す（#5917）。外すと待ち行列を捨てて新しく
 判断も起動もせず、流している `ndf run` が終わってから計画から消える。同時に流す数（`World.concurrency`）はすべてのリポジトリで分け合う。
 
+アカウントの使用率（5 時間・7 日の窓。`World.usage`）は休みの読み直しのたびに読み、計画の `usage` に残す（#5891）。登録した
+すべてのアカウントが上限なら、新しい `ndf run`（続きとバージョンを出すものを含む）を始めず、いちばん早いリセットの時刻を
+`usage.reset_at` に出して休む。すべてが `ndf run` の呼び出しの見込みの量（中継の `relay.launch-need` の call）を残りに入れられないなら、同時に流す数を
+`account_usage.NEAR_SLOTS` に減らす。リセットを過ぎると窓は 0% として読まれるので、次の読み直しで止めずに続きから流す。流している `ndf run` は止めない。
+
 止まりを判断の AI が NDF の不具合と回答したら（`ndf_bugs`）、NDF のリポジトリへ起票し（同じ題なら本文に追記）、止まった Issue の
 blocked by に足して待ち行列から外す（計画の `blocked` に入り、ほかの blocked by と同じく流さない）。起票元のラベルのある Issue（`foreign`）は、
 起票したリポジトリをこのマシンの計画が持てば待ち行列の先頭へ出し、持たなければ後ろに置いて、ほかに流す Issue が無くスロットが空いたときだけ
 流す。起票から `queue.foreign` の秒を過ぎても開いていれば、ほかの Issue と同じ順で流す（#5897）。
+
+リポジトリの優先（`priority.json`。小さいほど先。`ndf queue --priority`）はマシンごとの値で、周の読み直しで計画の `priority` に写す。
+空いたスロットは優先の高いリポジトリの待ち行列から埋め、流せる Issue が尽きたら次のリポジトリで埋める。優先の無いリポジトリは最後に置く。
+優先はリポジトリの間の順だけを決め、ロック・blocked by・起票元の並べ方は変えない（#5947）。
 
 外の操作（GitHub・AI・`ndf run` の起動）は `World` が持ち、テストは差し替える。
 """
@@ -73,7 +82,7 @@ from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf.contracts import limits
 from ndf.core import durable, durable_calls
-from ndf.domains.queue import trigger
+from ndf.domains.queue import account_usage, priority, trigger
 from ndf.domains.run import flow, halt, record, report
 
 TOPIC = "queue-message"
@@ -112,6 +121,8 @@ class World(Protocol):
     def limits(self, main: str) -> Mapping[str, Any]: ...
 
     def auth(self, main: str) -> dict[str, str]: ...
+
+    def usage(self) -> list[dict[str, Any]]: ...
 
     def measure(self, main: str, last: Optional[Mapping[str, Any]]) -> trigger.Measured: ...
 
@@ -171,8 +182,8 @@ _ctx: dict[str, Any] = {}
 
 
 def initial() -> dict[str, Any]:
-    """計画の全体。`notified` は人へ知らせ済みの知らせのキー（`_notices`）。"""
-    return {"cycle": 0, "repos": {}, "wishes": [], "judgments": [], "usd": 0.0, "notified": []}
+    """計画の全体。`notified` は人へ知らせ済みの知らせのキー（`_notices`）、`usage` はアカウントの使用率で絞っている間の値（`account_usage.throttle`）。"""
+    return {"cycle": 0, "repos": {}, "wishes": [], "judgments": [], "usd": 0.0, "notified": [], "usage": None}
 
 
 def new_entry() -> dict[str, Any]:
@@ -181,11 +192,12 @@ def new_entry() -> dict[str, Any]:
     `failures` は失敗の種類ごとの止まった Issue、`repeated` は回数に達して流すのをやめた種類と原因の Issue、
     `verifying` は partial で終わった確かめ待ちの Issue、`approvals` は承認を待つ Issue と材料、`answers` は渡す前の人の回答、
     `locked` は他のマシンが流している Issue とマシンの名前、`blocked` は開いた blocked by が残る Issue（#5926）。
-    `name` は GitHub のリポジトリ（owner/name）、`foreign` は起票元のラベルのある Issue（#5897）。"""
+    `name` は GitHub のリポジトリ（owner/name）、`foreign` は起票元のラベルのある Issue（#5897）、
+    `priority` はこのマシンでのリポジトリの優先（小さいほど先。無ければ None で最後。#5947）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, "release_ask": None,
         "failures": {}, "repeated": [], "verifying": [], APPROVALS: [], ANSWERS: [], "base_red": None, "leaving": False,
-        "auth": {}, "locked": [], "blocked": [], "name": None, "foreign": [],
+        "auth": {}, "locked": [], "blocked": [], "name": None, "foreign": [], priority.RANK: None,
     }  # fmt: skip
 
 
@@ -293,7 +305,7 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
         state, events = queue_observe(state)
         state = queue_guard(state)
         looked = queue_look(state, events)
-        state = _with_auth(state, looked)
+        state = _with_looked(state, looked)
         _publish(state)
         if looked["wake"]:
             break
@@ -347,7 +359,9 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
     pause = paused(_ctx["folder"])
     state = copy.deepcopy(state)
     events: dict[str, list[str]] = {}
+    ranks = priority.priorities(_ctx["folder"])
     for main, entry in state["repos"].items():
+        entry[priority.RANK] = ranks.get(main)
         _read_shared(world, main, entry)
         states = world.run_states(main, entry["running"])
         stalled = [n for n in entry["running"] if states[n][0] == STALLED]
@@ -605,8 +619,18 @@ def queue_look(state: Mapping[str, Any], events: Mapping[str, list[str]]) -> dic
             [] if pause is not None else trigger.judge_reasons(measured, entry["last"], at, world.limits(main), [*events[main], *wished])
         )
         repos[main] = {"metrics": measured._asdict(), "reasons": reasons, **checked}
-    wake = any(r["reasons"] for r in repos.values()) or bool(_starts(_with_auth(state, {"repos": repos}), world))
-    return {"repos": repos, "wake": wake}
+    usage = account_usage.throttle(_read_usage(world), world.concurrency)
+    wake = any(r["reasons"] for r in repos.values()) or bool(_starts(_with_looked(state, {"repos": repos, "usage": usage}), world))
+    return {"repos": repos, "usage": usage, "wake": wake}
+
+
+def _read_usage(world: World) -> list[dict[str, Any]]:
+    """アカウントごとの使用率の行。読めなければ空（絞らない）。"""
+    try:
+        return world.usage()
+    except Exception as exc:  # noqa: BLE001 ファイル: 使用率の記録が読めなくても計画は止めない
+        print(f"アカウントの使用率を読めない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+        return []
 
 
 def _check_auth(world: World, main: str, entry: Mapping[str, Any]) -> Optional[dict[str, str]]:
@@ -621,9 +645,10 @@ def _check_auth(world: World, main: str, entry: Mapping[str, Any]) -> Optional[d
     return expired
 
 
-def _with_auth(state: Mapping[str, Any], looked: Mapping[str, Any]) -> dict[str, Any]:
-    """測った認証を計画へ写す（切れた種類と理由。通れば空）。確かめられなかったリポジトリは前の値のまま。"""
+def _with_looked(state: Mapping[str, Any], looked: Mapping[str, Any]) -> dict[str, Any]:
+    """測った認証（切れた種類と理由。通れば空）とアカウントの使用率で絞る値を計画へ写す。確かめられなかったリポジトリの認証は前の値のまま。"""
     state = copy.deepcopy(dict(state))
+    state["usage"] = looked["usage"]
     for main, seen in looked["repos"].items():
         if "auth" in seen:
             state["repos"][main]["auth"] = dict(seen["auth"])
@@ -830,6 +855,27 @@ def _settle_release(world: World, main: str, entry: dict[str, Any], judged: Mapp
     entry["release_ask"] = {"level": level, "question": question, "evidence": answer["evidence"], **scope}
 
 
+def release_outlook(state: Mapping[str, Any], main: str) -> dict[str, Any]:
+    """リポジトリ 1 つの次のバージョンを出す見込み（`ndf queue --status` で利用先の会話が読む。#5938）。
+
+    `state` は見込みの種類: `asking`（人の回答を待つ）・`starting`（次に起動する）・`held`（デフォルトブランチの CI か認証で止めている）・
+    `not_yet`（直近の判断は出さないと決めた）・`unjudged`（まだ判断していない）。`level` はバージョン種別、`reason` は判断の根拠の値。"""
+    entry = {**new_entry(), **state["repos"][main]}
+    last = next((j for j in reversed(state["judgments"]) if j["repo"] == main and "answer" in j), None)
+    out: dict[str, Any] = {
+        "level": None,
+        "reason": None if last is None else last["answer"]["evidence"],
+        "judged_at": None if last is None else last["at"],
+    }
+    if (ask := entry["release_ask"]) is not None:
+        return {**out, "state": "asking", "level": ask["level"], "reason": ask["question"]}
+    if entry["release"]:
+        held = [f"デフォルトブランチ {entry['base_red']['branch']} の CI が落ちている"] if entry["base_red"] else []
+        held += [f"認証が切れている（{kind}）" for kind in entry["auth"]]
+        return {**out, "state": "held" if held else "starting", "level": entry["release"], **({"held": held} if held else {})}
+    return {**out, "state": "unjudged" if last is None else "not_yet"}
+
+
 @durable.step
 def queue_plan_starts(state: Mapping[str, Any]) -> list[tuple[str, int, str]]:
     """これから起動するもの（リポジトリ・Issue の番号・種類）。"""
@@ -837,17 +883,25 @@ def queue_plan_starts(state: Mapping[str, Any]) -> list[tuple[str, int, str]]:
 
 
 def _starts(state: Mapping[str, Any], world: World) -> list[tuple[str, int, str]]:
-    """これから起動するもの。止まった `ndf run` の続き・承認の回答を渡す続き・バージョンを出す・待ち行列の先頭の順。中断の間は空。"""
-    if paused(_ctx["folder"]) is not None:
+    """これから起動するもの。止まった `ndf run` の続き・承認の回答を渡す続き・バージョンを出す・待ち行列の先頭の順。
+    待ち行列は優先の高いリポジトリから取る（`priority.by_priority`）。中断の間と、すべてのアカウントが上限の間は空。
+
+    バージョンを出す `ndf run --release` は、流している Issue を待たずに起動する。版上げの PR は main から切って
+    バージョンの数字だけを変えるので流している PR とぶつからず、流している PR は後からマージされて次のバージョンに入る（#5938）。
+    版上げが動いている間は 2 本目を起動しない。"""
+    usage = state.get("usage")
+    if paused(_ctx["folder"]) is not None or (usage is not None and usage["state"] == account_usage.LIMITED):
         return []
     out: list[tuple[str, int, str]] = []
-    free = world.concurrency - _slots_used(state)
-    ready = {main: entry for main, entry in state["repos"].items() if not entry.get("auth")}  # 認証が切れたリポジトリは始めない
+    free = (world.concurrency if usage is None else usage["slots"]) - _slots_used(state)
+    ready = {
+        main: entry for main, entry in priority.by_priority(state["repos"]) if not entry.get("auth")
+    }  # 認証が切れたリポジトリは始めない
     for main, entry in ready.items():
         out += [(main, n, AGAIN) for n in entry[AGAIN]]
         out += [(main, a["issue"], APPROVE if a["approved"] else REJECT) for a in entry[ANSWERS]]
         free -= len(entry[ANSWERS])
-        if entry["release"] and not entry["running"] and not entry["base_red"] and not world.releasing(main):
+        if entry["release"] and not entry["base_red"] and not world.releasing(main):
             out.append((main, 0, str(entry["release"])))
     later: list[tuple[str, int, str]] = []
     own = {e["name"] for e in state["repos"].values() if e["name"]}
