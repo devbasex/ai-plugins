@@ -213,6 +213,10 @@ def test_ndf_settings_parse_accepts_bool_timeout_as_number(tmp_path: Path) -> No
         ),
         ({"version": 1, "steps": [{"name": "a", "stage": "dev", "command": []}]}, "steps の a の command は空でない文字列の配列"),
         (
+            {"version": 1, "steps": [{"name": "a", "stage": "production", "command": ["t"], "github_auth": True}]},
+            "steps の a の github_auth は真偽で、真にできるのは段階 report だけ",
+        ),
+        (
             {"version": 1, "steps": [{"name": "a", "stage": "dev", "command": ["t"], "timeout_seconds": 0}]},
             "steps の a の timeout_seconds は正の数",
         ),

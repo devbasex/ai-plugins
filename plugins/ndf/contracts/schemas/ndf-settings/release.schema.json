@@ -74,6 +74,11 @@
             "minimum": 1,
             "default": 600,
             "description": "コマンド 1 つの時間の上限"
+          },
+          "github_auth": {
+            "type": "boolean",
+            "default": false,
+            "description": "コマンドへ GitHub の認証の環境変数（GH_TOKEN・GITHUB_TOKEN）を渡すか。真にできるのは段階 report だけ。非公開のリポジトリを読む報告に使う。既定では、どの段階のコマンドにも渡さない"
           }
         }
       }

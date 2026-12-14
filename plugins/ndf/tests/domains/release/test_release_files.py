@@ -124,6 +124,17 @@ def test_declared_step_runs_without_the_release_token(tmp_path: Path, monkeypatc
     assert (tmp_path / "ENV.txt").read_text(encoding="utf-8").split() == ["NDF_KEEP"]
 
 
+def test_only_an_opted_in_report_step_receives_the_github_auth(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`github_auth` が真の報告の手順へは GitHub の認証の値を渡し、書いていない報告の手順へは渡さない（#6125）。"""
+    root = init_repo(tmp_path / "repo")
+    monkeypatch.setenv("GH_TOKEN", "t1")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "h")
+    command = ["sh", "-c", "echo ${GH_TOKEN:+token} ${GIT_CONFIG_VALUE_0:+config}"]
+    plain = {"name": "報告", "stage": "report", "command": command}
+    write_json(root / ".ndf" / "release.json", {"version": 1, "steps": [plain, {**plain, "github_auth": True}]})
+    assert [decl_mod.report_text(root, s, "1.0.0") for s in decl_mod.load(root).reports()] == ["", "token"]
+
+
 def _bumped_repo(tmp_path: Path) -> tuple[Path, str]:
     """kit を 1.2.2 から 1.2.3 へ上げたコミットを HEAD に持つリポジトリと、その SHA。"""
     root = _repo(init_repo(tmp_path / "repo"))
