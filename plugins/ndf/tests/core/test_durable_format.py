@@ -1,6 +1,6 @@
 """形の番号の上げ忘れを落とす（docs/specifications/ndf-rebuild.md の決定 84）。
 
-耐久ワークフローの関数のソースの hash を FORMAT_SOURCE_HASH と比べる。
+耐久ワークフローの関数のソースの hash を format_source_hash.txt と比べる。このファイルをスクリプトとして実行すると hash を作り直す。
 """
 
 from __future__ import annotations
@@ -9,9 +9,8 @@ import ast
 import hashlib
 from pathlib import Path
 
-from ndf.core import durable
-
 SRC = Path(__file__).resolve().parents[2] / "src"
+FORMAT_SOURCE_HASH = Path(__file__).with_name("format_source_hash.txt")
 
 
 def _is_workflow_decorator(node: ast.expr) -> bool:
@@ -33,8 +32,8 @@ def workflow_source_hash(src: Path) -> str:
 
 
 def test_format_source_hash_matches_the_workflow_functions():
-    """耐久ワークフローの関数を変えたら、FORMAT を上げるか、呼び出しの順が変わらないと判断して hash だけを書き直す。"""
-    assert workflow_source_hash(SRC) == durable.FORMAT_SOURCE_HASH
+    """耐久ワークフローの関数を変えたら、FORMAT を上げるか、呼び出しの順が変わらないと判断して hash だけを作り直す。"""
+    assert workflow_source_hash(SRC) == FORMAT_SOURCE_HASH.read_text(encoding="utf-8").strip()
 
 
 def test_workflow_source_hash_changes_with_a_workflow_body(tmp_path):
@@ -48,3 +47,7 @@ def test_workflow_source_hash_changes_with_a_workflow_body(tmp_path):
 
     module.write_text("from ndf.core import durable\n\n@durable.workflow\ndef run():\n    return 2\n")
     assert workflow_source_hash(tmp_path) != before
+
+
+if __name__ == "__main__":
+    FORMAT_SOURCE_HASH.write_text(f"{workflow_source_hash(SRC)}\n", encoding="utf-8")

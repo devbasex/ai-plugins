@@ -40,6 +40,7 @@ covers:
   - "plugins/ndf/tests/route/**"
   - "plugins/ndf/tests/core/test_design_results.py"
   - "plugins/ndf/tests/core/test_durable*.py"
+  - "plugins/ndf/tests/core/format_source_hash.txt"
   - "plugins/ndf/tests/core/test_issue_docs.py"
   - "plugins/ndf/tests/core/test_requirements_*.py"
 ---
@@ -118,4 +119,5 @@ flowchart LR
 - **新しい機能を足さない。** 2 つの仕組みが並ぶ間の費用を抑えるためである。直すのは、使い続けるうえで止まる不具合だけにする
 - **置き換える先。** 12.1 で、急ぎの直し・軽い変更・標準・厳格の工程を、`ndf run` の工程の定義（`contracts/workflow/run/`）にデータとして足す。承認は、リポジトリのフェーズの設定で必要な所にだけ置く。その後の 12.x で、この文書の `covers:` のコードと Skill を消す（[実装計画](../plan.md)）
 - **耐久実行の部品（`core/durable*.py`）は消さない。** `ndf run` の記録も同じ部品で DBOS を扱う（[自動開発の記録と再開](run.md#記録と再開)）。混雑のリトライ・失敗したステップからの流し直し・形の違う実行の分け方を、2 つの仕組みで別々に持たないためである
+- **形の番号の上げ忘れは、耐久ワークフローの関数のソースのハッシュで見つける。** 途中の実行は形の番号が同じときだけ回復するので、呼び出しの順を変えて番号を上げ忘れると、前の形の記録を新しい処理で流してしまう。関数を変えるとテストが落ちるので、番号を上げるか、呼び出しの順が変わらないと判断してから、ハッシュを作り直す。ハッシュはコードに書かず、生成したファイル（`tests/core/format_source_hash.txt`）に分ける。関数を変えた PR どうしが衝突しても、[AI を呼ばずに作り直せる](run.md#生成物の衝突) ようにするためである
 - **一度に消さない。** 12.1 の工程が代わりに動く前に消すと、初期開発のほかのフェーズのリポジトリが開発を進められなくなる

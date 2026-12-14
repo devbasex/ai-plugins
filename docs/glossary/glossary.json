@@ -6817,10 +6817,9 @@
     {
       "term": "マージで作り直すファイル",
       "context": "ndf-ci-test",
-      "meaning": "字面の衝突をしたら、設定のコマンドで作り直して解くファイル。`.ndf/project.json` の `workflow.merge_files` に、パスのパターンとコマンドの組で書く",
-      "code": "merge_files",
-      "source": "",
-      "pending_source": "issues/5629/design.md"
+      "meaning": "ほかのファイルから生成され、字面の衝突をしたら、AI を呼ばずに生成のコマンドで作り直して解くファイル（用語集の索引など）。`.ndf/project.json` の `workflow.regenerate` に、パスのパターンとコマンドの組で書く",
+      "code": "regenerate",
+      "source": "docs/ndf/detail/run.md"
     },
     {
       "term": "CI の待ち",
