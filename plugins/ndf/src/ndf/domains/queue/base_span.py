@@ -8,6 +8,7 @@ from typing import Any, NamedTuple
 
 from ndf.adapters import git, github
 from ndf.domains.queue import judge_materials
+from ndf.domains.queue.ndf_bug import filed_from
 from ndf.domains.release import gather
 from ndf.domains.run.outside import Failed
 
@@ -76,3 +77,12 @@ def downstream(hub: github.GitHub, since: str, at: str) -> list[dict[str, Any]]:
         if waiting:
             out.append({"issue": i["number"], "title": i["title"], "since": since, "waiting": waiting})
     return out
+
+
+def consumers_waiting(hub: github.GitHub, since: str, at: str) -> bool:
+    """利用先が待っている直しが、前のバージョン `since`（時刻 `at`）の後に入ったか（#6076）。
+
+    利用先の開いた Issue が blocked by に持つもの（`downstream`）か、ほかのリポジトリの起票元のラベルがあり、完了として閉じたもの。"""
+    own = {None, hub.repo}
+    closed = _search(hub, "is:issue is:closed reason:completed", "closed", at)
+    return any(filed_from([label["name"] for label in i["labels"]]) not in own for i in closed) or bool(downstream(hub, since, at))

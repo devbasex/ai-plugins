@@ -46,6 +46,7 @@ from ndf.domains.queue.shape import (
     FACTS_AT,
     FINISHED,
     NEWER_VERSION,
+    RELEASE_HELD,
     RETRIED,
     STALLED,
     STUCK,
@@ -153,6 +154,15 @@ def read_scope(world: World, main: str, entry: dict[str, Any]) -> None:
         entry[AUTHORS], entry[INSIDE], entry[OUTSIDE] = world.in_scope(main, entry[SCOPE])
 
 
+def read_release_hold(world: World, main: str, entry: dict[str, Any]) -> None:
+    """待たせている自動の PATCH を、まだ待たせるかを測り直して計画へ写す（#6076）。読めない間は待たせたままにする。
+    版上げが動いている間は、その前のバージョンから測ってしまうので測らない。"""
+    if not entry["release"] or not entry.get(RELEASE_HELD) or world.releasing(main):
+        return
+    with _keep_previous("前のバージョンからの間隔を測れない"):
+        entry[RELEASE_HELD] = world.release_hold(main)
+
+
 def read_facts(world: World, main: str, entry: dict[str, Any]) -> None:
     """計画に出る Issue の題と blocked by の相手を、読んだ時刻と一緒に計画へ残す（`--status` が使う。#5998）。読めなければ前の値のまま。"""
     numbers = shown_issues(entry)
@@ -219,6 +229,7 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     release_version_stops(entry)
     forget_user_stops(entry)
     _read_shared(world, main, entry)
+    read_release_hold(world, main, entry)
     world.sweep_scratch(main)
     states = world.run_states(main, entry["running"])
     stalled = [n for n in entry["running"] if states[n][0] == STALLED]

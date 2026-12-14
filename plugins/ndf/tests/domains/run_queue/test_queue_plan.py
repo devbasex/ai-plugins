@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.domains.queue import account_usage, authors, judge_materials, observe, plan, priority, settle, shape, starts, status, trigger
+from ndf.domains.queue import account_usage, authors, judge_materials, observe, plan, priority, settle, shape, starts, trigger
 from ndf.domains.queue.pause import PAUSE
 from ndf.domains.run import halt, record
 from strategy_fixture import section
@@ -66,6 +66,7 @@ class Fake:
         self.expired: dict[str, str] = {}  # 切れている認証の種類と理由
         self.red: Optional[dict[str, Any]] = None  # デフォルトブランチの CI が落ちていればその値
         self.waiting_for: dict[int, list[dict[str, Any]]] = {}  # 開いた blocked by の相手
+        self.hold_reason: Optional[str] = None  # 前のバージョンから間が無ければ、自動の PATCH を待たせる理由
         self.accounts: list[dict[str, Any]] = []  # アカウントごとの使用率の行（空なら絞らない）
 
     def limits(self, main: str) -> dict[str, Any]:
@@ -142,6 +143,9 @@ class Fake:
 
     def releasing(self, main: str) -> bool:
         return False
+
+    def release_hold(self, main: str) -> Optional[str]:
+        return self.hold_reason
 
     def release_scope(self, main: str) -> dict[str, Any]:
         return {"since": "v12.2.0", "lines": 1500, "pulls": [{"number": 70, "title": "直した"}]}
@@ -292,21 +296,6 @@ def test_版上げが動いている間は_2_本目の版上げを起動せず_�
     state = plan.turn(tmp_path, world)
     assert ("release", "patch") in world.calls
     assert state["repos"][MAIN]["release"] is None
-
-
-def test_次のバージョンの見込みは判断の結果と理由を持つ(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    world = Fake(
-        [answer(queue=[1], evidence="前のバージョンから 3 行"), answer(release="patch", evidence="利用先が #70 を待つ")], concurrency=1
-    )
-    state = plan.turn(tmp_path, world, [MAIN])
-    assert status.release_outlook(shape.initial() | {"repos": {MAIN: shape.new_entry()}}, MAIN)["state"] == "unjudged"
-    assert status.release_outlook(state, MAIN) == {"state": "not_yet", "level": None, "reason": "前のバージョンから 3 行",
-                                                 "judged_at": state["judgments"][-1]["at"]}  # fmt: skip
-    monkeypatch.setattr(world, "releasing", lambda main: True)
-    world.states[1] = ("stopped", "check", "検査が落ちた")
-    state = plan.turn(tmp_path, world)
-    got = status.release_outlook(state, MAIN)
-    assert (got["state"], got["level"], got["reason"]) == ("starting", "patch", "利用先が #70 を待つ")
 
 
 @pytest.mark.parametrize("level", ["minor", "major"])

@@ -254,7 +254,7 @@ U・I・A によらず掛ける。理解する人は、その部分に責任を�
 
 | 差 | 直す Issue |
 | --- | --- |
-| PR の本文に、依頼へのリンクと、仕様の変化の短い説明が必ず入るとは限らない | [#6034](https://github.com/devbasex/ai-plugins/issues/6034)・[#6035](https://github.com/devbasex/ai-plugins/issues/6035) |
+| PR の本文に、仕様の変化の短い説明が必ず入るとは限らない | [#6035](https://github.com/devbasex/ai-plugins/issues/6035) |
 | queue が起動した版上げの承認待ち・失敗を追わない | [#6010](https://github.com/devbasex/ai-plugins/issues/6010) |
 | 判断の AI が Issue を閉じる基準が、U で変わらない | [#6013](https://github.com/devbasex/ai-plugins/issues/6013) |
 | develop→main・release ブランチの型で、版上げが新しい変更を出せない | [#6008](https://github.com/devbasex/ai-plugins/issues/6008)・[#6009](https://github.com/devbasex/ai-plugins/issues/6009) |
