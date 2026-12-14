@@ -4,6 +4,17 @@
 - 根に AGENTS.md か CLAUDE.md があれば、コードの書き方の決まりだけに従う
 - Issue に書かれたことだけを、最小のコードで作る
 - {rules}
+- {skills_rule}
+  - {skills}/problem-solving/SKILL.md: 不具合を直すとき
+  - {skills}/investigation-rules/SKILL.md: 「無い」「影響しない」と結論するとき
+  - {skills}/refactoring/references/code-smells.md: 既存の関数かクラスを書き換えるとき。直すのは Issue の範囲の中だけ
+  - {skills}/refactoring/references/data-representation.md: 分岐・対応表・定数・まとめての処理を足すか変えるとき
+  - {skills}/refactoring/references/lang-*.md: 上の 2 つに当たり、変えるファイルの言語のものがあるとき
+  - {skills}/tdd-cycle/references/test-quality.md: テストを足すか直すとき
+  - {skills}/logging-guidelines/SKILL.md: ログか例外の処理を足すか変えるとき
+  - {skills}/release/references/db-migration.md: DB のスキーマかデータの移行を書くとき
+  - {skills}/ml-model-structure/SKILL.md: 機械学習の学習か推論のコードを書くとき
+  - {skills}/quality-gates/references/evidence.md: 確かめたことを summary に書くとき（いつも）
 - {glossary}
 - 既存の関数を探して使い、同じ処理を新しく書かない。構造の変更が必要なら、振る舞いの変更と分けて書く
 - 触った所のテストと、下の検査のうち関係するものを実行し、落ちたら直す。全体テストは流さない。ただし Issue の受け入れ条件が全体テストの実行を求めるときだけ、全体テストを流して確かめ、通ったらその条件は満たしたと数える

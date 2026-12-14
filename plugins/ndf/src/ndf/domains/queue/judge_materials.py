@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Optional
 
 from ndf.adapters import github
@@ -103,6 +103,41 @@ def open_rows(hub: github.GitHub) -> list[dict[str, Any]]:
     return hub.pages(f"/repos/{hub.repo}/issues", {"state": "open", "per_page": 100})
 
 
+def _verifying_row(issue: Mapping[str, Any], row: Mapping[str, Any]) -> Optional[dict[str, Any]]:
+    """`ndf run` の進み具合の行 `row` から、Issue の確かめ待ちの行。確かめ待ちでなければ None。`progress` は確かめが済んだときの `## 進行`。"""
+    if row["result"] != flow.PARTIAL:
+        return None
+    progress = leftover.progress_of(issue["body"])
+    waits = leftover.waits(row, issue["body"])
+    if not waits and (not progress or row.get(leftover.CODE)):
+        return None
+    return {"issue": issue["number"], "reason": unmet_text(row), "progress": None if waits else progress}
+
+
+def blocked_issues(
+    hub: github.GitHub, opened: Sequence[Mapping[str, Any]], read_progress: Callable[[list[int]], Sequence[Mapping[str, Any]]]
+) -> list[int]:
+    """開いている Issue `opened` のうち、開いた blocked by を待つもの。
+
+    相手がすべて、マージ済みで確かめだけが残る同じリポジトリの Issue なら待たない。確かめに後の Issue が必要なことがあり、
+    待ち合うためである（#6117）。`read_progress` は番号を渡して `ndf run` の進み具合の行を読む。読めない相手があれば待つ。"""
+    counts = {i["number"]: open_blockers(i) for i in opened if open_blockers(i) > 0}
+    if not counts:
+        return []
+    facts = hub.aliased({str(n): facts_selection(n) for n in counts})
+    blockers = {int(n): [] if found is None else issue_fact(int(n), found)["blocked_by"] for n, found in facts.items()}
+    by_number = {i["number"]: i for i in opened}
+    near = {b["number"] for by in blockers.values() for b in by if b["repo"] == hub.repo and b["number"] in by_number}
+    rows = {int(r["name"][1:]): r for r in read_progress(sorted(near))}
+    merged = {n for n in near if n in rows and _verifying_row(by_number[n], rows[n]) is not None}
+
+    def waits(number: int) -> bool:
+        passed = [b for b in blockers[number] if b["repo"] == hub.repo and b["number"] in merged]
+        return len(passed) < counts[number]
+
+    return [n for n in counts if waits(n)]
+
+
 def open_issues(
     hub: github.GitHub, progress: Sequence[Mapping[str, Any]]
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
@@ -135,9 +170,7 @@ def open_issues(
         row = rows.get(i["number"])
         if row is not None:
             item["run"] = {"result": row["result"], "pr": row["pr"], **{k: row[k] for k in ("unmet", leftover.CODE) if k in row}}
-            waits = row["result"] == flow.PARTIAL and leftover.waits(row, i["body"])
-            if waits or (row["result"] == flow.PARTIAL and item["progress"] and not row.get(leftover.CODE)):
-                progress = None if waits else item["progress"]
-                verifying.append({"issue": i["number"], "reason": unmet_text(row), "progress": progress})
+            if (found := _verifying_row(i, row)) is not None:
+                verifying.append(found)
         issues.append(item)
     return issues, verifying, foreign

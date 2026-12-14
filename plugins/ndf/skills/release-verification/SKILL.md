@@ -141,7 +141,7 @@ ndf loop acceptance show --issue <新方式の Issue>... --release <記録の PR
 規則に従う（実行したコマンド・終了コード・実行時刻・対象範囲）。
 
 **要求の仕様に `## リリース後の確認の計画` があれば、確かめる前に読む。** 書き方は `requirements-design` の
-[acceptance-criteria.md](../requirements-design/references/acceptance-criteria.md) にある。
+[post-release-checks.md](../requirements-design/references/post-release-checks.md) にある。
 
 - **`条件` 列の頭の受け入れ条件番号で、要求仕様書の受け入れ条件を引き当てる。** 文の一致では引き当てない
 - **引き当てた後に、番号の指す要求仕様書の条件と行の要約が同じ条件かを突き合わせる。** 食い違えば保留を記録せず、

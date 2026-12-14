@@ -135,7 +135,7 @@ flowchart LR
 | --- | --- |
 | `pr` | 会話の中でコミット・push・PR の作成と更新を行う。push と PR の作成の前に、push の先・マージ先・ファイルを利用者へ示す |
 | `pr-tests` | PR の本文のテストの計画を実行し、結果を PR のコメントに残す |
-| `quality-gates` | 完了を、打ったコマンドと結果で示す決まり |
+| `quality-gates` | 完了を、打ったコマンドと結果で示す決まり。証跡の残し方は `references/evidence.md` に分け、[`ndf run` のコードを書く AI](run-skills.md) にも読ませる |
 
 ## 異常系
 

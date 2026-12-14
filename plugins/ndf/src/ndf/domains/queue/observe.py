@@ -19,7 +19,8 @@ NDF の新しいバージョンのために止まった `ndf run`（`NEWER_VERSI
 `domains.run.lock`）を 1 回で読み、他のマシンが流している Issue（計画の `locked`）を流さない。このマシンのロックのうち、流している・
 止まって持ち続けている Issue のものはここで延ばし、待ち行列の Issue のものは延ばさず、閉じた Issue のものは外す（`own_locks`。#5994）。取り合いに負けた `ndf run` は止まりにせず待ち行列へ戻し、ロックが外れたら流す。
 意味の順序は GitHub の Issue の依存（blocked by）で共有する。判断の AI が見つけた順序（回答の `blocked_by`）を依存へ足し、
-開いた blocked by が残る Issue（計画の `blocked`）は流さない。依存は足すだけにする。
+開いた blocked by が残る Issue（計画の `blocked`）は流さない。判断の AI が外すと決めた依存（回答の `remove_blocked_by`）は外す。
+相手がすべて、マージ済みで確かめだけが残る Issue なら待たない（#6117）。
 流すと決めた・止まった Issue（計画の `unblock`）は、blocked by がすべて閉じたら、判断を待たずに待ち行列の先頭へ戻す（#6068）。
 
 認証（gh・`claude auth status`・クラウド）は休みの読み直しのたびに確かめる（#5895）。切れたリポジトリは判断と新しい `ndf run`（続きと

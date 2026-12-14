@@ -309,6 +309,7 @@ Issue は報告で、要求仕様書はその報告をもとに今の姿と根�
 ## 参照
 
 - [references/acceptance-criteria.md](references/acceptance-criteria.md) — 受け入れ条件の形式と性質
+- [references/post-release-checks.md](references/post-release-checks.md) — 手動確認の時期と、リリース後の確認の計画
 - [references/nonfunctional-requirements.md](references/nonfunctional-requirements.md) — 非機能の 6 大項目の書き方・例・該当の判定
 - [references/spec-template.md](references/spec-template.md) — 仕様のテンプレート
 - [references/document-roles.md](references/document-roles.md) — 文書の役割の表（5 つの文書の読み手・判断・順序、変更の種類ごとの中心、省いてよい文書と条件）

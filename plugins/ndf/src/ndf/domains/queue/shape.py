@@ -74,7 +74,7 @@ def new_entry() -> dict[str, Any]:
 
     `failures` は失敗の種類ごとの止まった Issue、`repeated` は回数に達して流すのをやめた種類と止まった Issue、
     `verifying` は partial で終わった確かめ待ちの Issue、`approvals` は承認を待つ Issue と材料、`answers` は渡す前の人の回答、
-    `locked` は他のマシンが流している Issue とマシンの名前、`blocked` は開いた blocked by が残る Issue（#5926）。
+    `locked` は他のマシンが流している Issue とマシンの名前、`blocked` は開いた blocked by を待つ Issue（#5926。確かめ待ちの相手だけなら入らない。#6117）。
     `unblock` は、流すと決めた・止まった Issue のうち blocked by が閉じるのを待つもの（#6068）。
     `name` は GitHub のリポジトリ（owner/name）、`foreign` は起票元のラベルのある Issue（#5897）、
     `priority` はこのマシンでのリポジトリの優先（小さいほど先。無ければ None で最後。#5947）、`version` は直近に測ったバージョン。
