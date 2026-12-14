@@ -66,6 +66,28 @@ def _state(attempts: Sequence[Mapping[str, Any]], issue_state: Optional[str], ah
     return SKIPPED if last.get("skipped") else FINISHED
 
 
+def _step_row(data: Mapping[str, Any], step: Mapping[str, Any], place: int, issue_state: Optional[str], now: datetime) -> dict[str, Any]:
+    """工程 1 つの経過。`place` は今の工程からの位置（0 が今の工程、正は後ろ、負は前）。"""
+    times = data["times"]
+    attempts = [t for t in times if t["step"] == step["id"]]
+    if issue_state == flow.WAITING and place == 0:
+        state = WAITING
+    else:  # 今の工程も、最後に行った工程でなければ、戻ってこれから行う
+        ahead = "repairs" not in step and (place > 0 or (place == 0 and bool(attempts) and attempts[-1] is not times[-1]))
+        state = _state(attempts, issue_state, ahead, place < 0)
+    row = {
+        "id": step["id"],
+        "label": step["label"],
+        "state": state,
+        "started_at": attempts[0]["start"] if attempts else None,
+        "seconds": _seconds_used(attempts, state == RUNNING, now),
+        "retries": max(0, sum(1 for t in attempts if not t.get("held")) - 1),
+    }
+    if state == FAILED and step["id"] in data["outputs"]:
+        row["output"] = data["outputs"][step["id"]]
+    return row
+
+
 def step_rows(data: Mapping[str, Any], issue_state: Optional[str], now: Optional[datetime] = None) -> list[dict[str, Any]]:
     """記録 `data` の工程ごとの経過。`issue_state` は Issue の状態（`report.status_row` の `result`。落ちたプロセスの記録は `lost`）。"""
     times = data["times"]
@@ -73,23 +95,5 @@ def step_rows(data: Mapping[str, Any], issue_state: Optional[str], now: Optional
     known = {p["id"] for p in path}
     path += [{"id": i, "label": i, "repairs": True} for i in dict.fromkeys(t["step"] for t in times) if i not in known]
     at = next((i for i, p in enumerate(path) if p["id"] == data.get("step")), 0)
-    out = []
-    for i, step in enumerate(path):
-        attempts = [t for t in times if t["step"] == step["id"]]
-        if issue_state == flow.WAITING and i == at:
-            state = WAITING
-        else:  # 今の工程も、最後に行った工程でなければ、戻ってこれから行う
-            ahead = "repairs" not in step and (i > at or (i == at and bool(attempts) and attempts[-1] is not times[-1]))
-            state = _state(attempts, issue_state, ahead, i < at)
-        row = {
-            "id": step["id"],
-            "label": step["label"],
-            "state": state,
-            "started_at": attempts[0]["start"] if attempts else None,
-            "seconds": _seconds_used(attempts, state == RUNNING, now or datetime.now(timezone.utc)),
-            "retries": max(0, sum(1 for t in attempts if not t.get("held")) - 1),
-        }
-        if state == FAILED and step["id"] in data["outputs"]:
-            row["output"] = data["outputs"][step["id"]]
-        out.append(row)
-    return out
+    spent_to = now or datetime.now(timezone.utc)
+    return [_step_row(data, step, i - at, issue_state, spent_to) for i, step in enumerate(path)]

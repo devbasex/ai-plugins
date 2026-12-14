@@ -6,15 +6,9 @@ import pytest
 
 from ndf import contracts
 from ndf.core.plan.inputs_decide import (
-    DesignResult,
-    absorbed_missing,
     criteria,
     design_handlings,
     files_cell,
-    kinds_lack,
-    merged_files,
-    path_present,
-    section_lack,
 )
 
 BODY = """## 目的
@@ -40,39 +34,6 @@ x
 
 def test_criteria_reads_checkboxes_outside_code_blocks():
     assert criteria(BODY) == ["A が動く", "B が動く"]
-
-
-def test_section_lack_names_a_missing_or_empty_section():
-    """受け入れ条件のセクションを持たない本文を通さない（#2246）。"""
-    assert section_lack(BODY) is None
-    assert "セクションが無い" in section_lack("## 目的\n\nx\n")
-    assert "条件が無い" in section_lack("## 受け入れ条件\n\n説明だけ\n")
-
-
-def test_kinds_lack_lists_criteria_without_a_kind():
-    """区分の無い受け入れ条件を拾う（#2357）。"""
-    assert kinds_lack(BODY) == [2]
-    assert kinds_lack("## 受け入れ条件\n\n- [ ] A\n") == [1]
-
-
-def test_absorbed_missing_lists_lost_criteria_per_issue():
-    """統合した課題の受け入れ条件が統合先から落ちていれば拾う（#2274）。"""
-    absorbed = {10: "## 受け入れ条件\n\n- [ ] A が動く\n- [ ] C が動く\n"}
-    assert absorbed_missing(BODY, absorbed) == {10: ["C が動く"]}
-
-
-def test_merged_files_keep_every_issue_of_the_theme():
-    """主題で束ねた課題の触るファイルを先頭の課題の分だけにしない（#2056）。"""
-    assert merged_files([DesignResult(1, ("a.py", "b.py")), DesignResult(2, ("b.py", "c.py"))]) == ("a.py", "b.py", "c.py")
-
-
-def test_path_present_accepts_a_path_relative_to_a_subdirectory():
-    """サブディレクトリからの相対のパスで書いたテストを実在として扱う（#2553・#1811）。"""
-    files = ["plugins/x/tests/test_a.py", "docs/a.md"]
-    assert path_present("tests/test_a.py", files, "plugins/x")
-    assert path_present("./tests/test_a.py", files)
-    assert path_present("plugins/x/tests/test_a.py", files)
-    assert not path_present("tests/test_b.py", files, "plugins/x")
 
 
 def test_a_cell_delegating_files_to_a_split_document_names_the_linked_document():
@@ -228,61 +189,6 @@ def test_the_project_declares_the_limits_of_a_unit_with_either_or_both_values():
         assert contracts.schema_errors(wrong, REVIEW_UNITS), wrong
     project = contracts.schema_path("ndf-settings/project")
     assert contracts.schema_errors({"version": 1, "workflow": {"review_units": {"lines": 800}}}, project)
-
-
-# --- 現状固定（I-003: check_kinds の表の読み方を記録する。acceptance_decide.read_checks は #4735 で組ごとの表へ移した） ---
-
-CHECKS_TABLE = """## 受け入れ条件の確認
-
-説明
-
-| 手段 | 区分 | 条件 |
-| --- | --- | --- |
-| `test_a` | マージ前 | 1 |
-| — | リリース後 | 2. 補足 |
-|  | マージ前 | 3 |
-| — | マージ前 | 4 |
-| x | 未定 | 5 |
-| y | マージ前 | 番号なし |
-| 短い |
-| `pytest t.py` | マージ前 | 1 |
-
-```md
-| z | マージ前 | 6 |
-```
-
-### 小見出しはセクションの中
-| w | リリース後 | 7 |
-
-## 次のセクション
-| v | マージ前 | 8 |
-"""
-
-
-def test_current_check_kinds_over_the_same_table():
-    from ndf.core.plan.inputs_decide import check_kinds
-
-    # 列の順は見出しで決まる。同じ番号は後の行が勝つ。
-    # 小見出しの後の行は別の表。見出しが無ければ最初の表の列の順で読み、最初の表に無い番号だけを足す（#3886 の r4-1・r5-1）
-    assert check_kinds(CHECKS_TABLE) == {1: "マージ前", 2: "リリース後", 3: "マージ前", 4: "マージ前", 7: "リリース後"}
-
-
-def test_current_check_kinds_without_a_usable_table():
-    from ndf.core.plan.inputs_decide import check_kinds
-
-    # 手段の列が無い表も読む（CRLF も読む）
-    no_means = "## 受け入れ条件の確認\r\n\r\n| 条件 | 区分 |\r\n| --- | --- |\r\n| 1 | マージ前 |\r\n"
-    assert check_kinds(no_means) == {1: "マージ前"}
-    # 見出しの行だけ・セクションが無い・見出しが違う
-    for body in (
-        "## 受け入れ条件の確認\n| 条件 | 区分 | 手段 |\n",
-        "",
-        "## 受け入れ条件の確認(旧)\n\n| 条件 | 区分 | 手段 |\n|---|---|---|\n| 1 | リリース後 | x |\n",
-    ):
-        assert check_kinds(body) == {}
-    # 見出しの行末の空白は許す
-    trailing = "## 受け入れ条件の確認 \n\n| 条件 | 区分 | 手段 |\n|---|---|---|\n| 1 | リリース後 | x |\n"
-    assert check_kinds(trailing) == {1: "リリース後"}
 
 
 # --- 現状固定（I-016: section_lines と design_tests_decide の囲みの読み方の重複を寄せる前に、両方の読み方を記録する） ---

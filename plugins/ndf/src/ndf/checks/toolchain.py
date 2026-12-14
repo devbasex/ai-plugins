@@ -28,7 +28,7 @@ from packaging.version import VERSION_PATTERN, Version
 from ruamel.yaml.comments import CommentedMap
 from ruamel.yaml.scalarstring import LiteralScalarString
 
-from ndf.checks.model import WORKFLOWS_KEY, CheckError, Finding, Scope, Workflow, read_workflow
+from ndf.checks.model import WORKFLOWS_KEY, CheckError, Finding, Scope, Workflow
 from ndf.contracts import toolchain as contract
 
 RULE = __name__.rsplit(".", 1)[-1]
@@ -84,11 +84,6 @@ def _tools(wf: Workflow) -> list[ToolUse]:
         values = {str(k): _scalar(given, k, wf.lines) for k in given} if isinstance(given, CommentedMap) else {}
         found.append(ToolUse(action, step.lc.key("uses")[0] + 1, values))
     return found
-
-
-def workflow_tools(path: Path) -> list[ToolUse]:
-    """1 本のワークフローの `setup-uv`・`setup-python` のステップ（`uses` の `@` の後ろと注記を除いた名前で拾う）。"""
-    return _tools(read_workflow(path))
 
 
 @functools.cache

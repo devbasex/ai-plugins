@@ -439,12 +439,7 @@ def render_held(b: PlainBinding, merge_sha: str, send_id: Optional[int]) -> str:
 # 決まった語の違い）で、自由記述を含まない
 _VALUE_HEADS = frozenset(
     {
-        merge_approval.APPROVAL_LINE,
-        merge_approval.PRESENTED_LINE,
-        merge_approval.CONFIG_LINE,
-        merge_approval.METHOD_LINE,
-        _BASE_LINE,
-        _HEAD_LINE,
+        *_BINDING_HEADS,
         _COMMIT_LINE,
         _OUTPUTS_LINE,
         _REVOKED_LINE,

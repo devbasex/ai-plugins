@@ -24,7 +24,7 @@ import argparse
 import functools
 import json
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -157,14 +157,6 @@ def _write(st: store.Store, machine_id: str, *drafts: model.EventDraft) -> list[
 
 
 # --- 次の 1 手（純粋な判断） ----------------------------------------------------------------
-
-
-def _last_of_kind(events: Iterable[model.Event], kind: str) -> Optional[model.Event]:
-    found = None
-    for ev in events:
-        if ev.draft.kind == kind:
-            found = ev
-    return found
 
 
 def _void_answer(v: View, ev: Optional[model.Event], gate: Optional[str]) -> bool:

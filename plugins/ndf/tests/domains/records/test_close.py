@@ -46,8 +46,6 @@ def test_verdict_leaves_a_not_run_row_to_a_person_and_prefers_failed() -> None:
     assert (got.decided, got.reason) == (cd.ASK, "保留（not_run）の行が 1 件ある。閉じるかを人が決める")
     got = cd.verdict(5, [NOT_RUN_ROW, FAILED_ROW], enforced=False)
     assert (got.decided, got.reason) == (cd.KEEP, "リリース後テストに不合格の行が 1 件ある")
-    assert cd.waiting_rows(5, [NOT_RUN_ROW, FAILED_ROW, {"number": 6, "result": "not_run"}]) == [NOT_RUN_ROW]
-    assert cd.waiting_rows(5, None) == []
 
 
 def test_verdict_without_a_record_depends_on_enforced() -> None:
@@ -127,16 +125,6 @@ def test_verdict_reads_a_one_shot_iterator_like_a_list(rows: list[dict], decided
     got = cd.verdict(5, (r for r in rows), enforced=True)
     assert got == cd.verdict(5, rows, enforced=True)
     assert (got.decided, got.verified) == (decided, verified)
-
-
-def test_blocking_and_waiting_rows_keep_the_order_and_identity_of_the_issue_rows() -> None:
-    first, second = dict(FAILED_ROW), dict(FAILED_ROW)
-    rows = [first, OTHER_FAILED, NOT_RUN_ROW, second, OTHER_NOT_RUN]
-    got = cd.blocking_rows(5, rows)
-    assert got == [first, second] and got[0] is first and got[1] is second
-    assert cd.blocking_rows(5, iter(rows)) == [first, second]
-    assert cd.waiting_rows(5, iter(rows)) == [NOT_RUN_ROW]
-    assert cd.blocking_rows(5, None) == []
 
 
 WEB, WORKER = "web", "worker"

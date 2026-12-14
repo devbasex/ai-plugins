@@ -18,7 +18,7 @@ from ndf.adapters import claude, launch_slot
 from ndf.contracts import facts
 from ndf.domains.relay import account_budget, account_choice, account_decide, accounts, plan_claude
 from ndf.domains.relay import account_registry as reg
-from ndf.domains.run import flow, login
+from ndf.domains.run import ai, flow, login
 from ndf.domains.run.outside import Failed, Outside
 from relay_children import put_book, put_usage, put_usages, register
 
@@ -340,3 +340,28 @@ def test_アカウントが上限に当たり替え先が無ければ_APIキー�
     monkeypatch.setenv("FAKE_LIMITED", "work1")
 
     assert _review(tmp_path, Outside(tmp_path, "o/r", "Read")).account == "key:key-main"
+
+
+def test_どのアカウントも上限なら_残りを数えられない_APIキーで起動する(tmp_path: Path, fake: Path) -> None:
+    store = register(tmp_path, "work1")
+    put_usage(tmp_path, "work1", 100)
+    put_book(store)  # 付与の無いキー。残りを数えられないので復帰先にだけ使う
+
+    assert _review(tmp_path, Outside(tmp_path, "o/r", "Read")).account == "key:key-main"
+
+
+@pytest.mark.parametrize(
+    ("reply", "detail", "spent"),
+    [
+        (claude.ClaudeReply(False, None, "", 0.2, error="落ちた"), "AI の呼び出しに失敗した: 落ちた", (0.2, 0.0, None)),
+        (claude.ClaudeReply(True, {"x": 1}, "x", 0.2), "AI の回答が決まった形でない: x", (0.2, 0.0, None)),
+    ],
+)
+def test_AI_の失敗と形の違う回答は_費用を添えて止まる(
+    tmp_path: Path, fake: Path, monkeypatch: pytest.MonkeyPatch, reply: claude.ClaudeReply, detail: str, spent: tuple
+) -> None:
+    monkeypatch.setattr(ai, "_launch", lambda *_args: reply)
+    with pytest.raises(Failed) as caught:
+        _review(tmp_path, Outside(tmp_path, "o/r", "Read"))
+    failed = caught.value
+    assert (str(failed), (failed.usd, failed.estimated, failed.account)) == (detail, spent)

@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 from bisect import bisect_left
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from typing import NamedTuple, Optional, TypeVar
+from typing import NamedTuple, Optional
 
 from markdown_it import MarkdownIt
 from markdown_it.common.html_re import attr_name, attribute, open_tag
@@ -288,16 +288,6 @@ MERGE_HANDLING = "マージする"
 FILES_COLUMN = "触るファイル"
 ISSUE_COLUMN, HANDLING_COLUMN = "課題", "扱い"
 _LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+\.md)(?:#[^)]*)?\)")
-_T = TypeVar("_T")
-
-
-class DesignResult(NamedTuple):
-    """課題 1 つの設計の結果。`units` は PR の単位の名前（触るファイルのセルの先頭の括弧）。"""
-
-    issue: int
-    files: tuple[str, ...]
-    units: tuple[str, ...] = ()
-    delegated: tuple[str, ...] = ()
 
 
 def files_cell(cell: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -323,14 +313,8 @@ def physical_lines(text: str) -> list[str]:
     return lines
 
 
-def heading_at(lines: Sequence[str], heading: str) -> Optional[int]:
-    """囲みと HTML コメントの外で、行全体（行末の空白を除く）が `heading` と一致する最初の行の添字。無ければ None。"""
-    found = _after_heading(lines, heading)
-    return None if found is None else found[0]
-
-
 def _after_heading(lines: Sequence[str], heading: str) -> Optional[tuple[int, list[tuple[int, str]], set[int]]]:
-    """`heading_at` の添字、それより後ろの囲みと HTML コメントの外の行、コメントの行の添字（添字は `lines` のもの）。無ければ None。
+    """囲みと HTML コメントの外で、行全体（行末の空白を除く）が `heading` と一致する最初の行の添字、それより後ろの囲みと HTML コメントの外の行、コメントの行の添字（添字は `lines` のもの）。無ければ None。
 
     見出しの検索とセクションの読み出しが、1 回の解析を共有する。
     """
@@ -476,15 +460,6 @@ def criteria_blocks(body: str) -> list[str]:
     return ["".join(f"{line}\n" for line in block) for block in blocks]
 
 
-def section_lack(body: str) -> Optional[str]:
-    """受け入れ条件のセクションが無い・空なら理由。あれば None。"""
-    if section_lines(body, HEADING) is None:
-        return f"本文に {HEADING} のセクションが無い"
-    if not criteria(body):
-        return f"{HEADING} のセクションにチェックボックスの条件が無い"
-    return None
-
-
 # 表のセルの区切り（`\|` は区切りでなくセルの中の `|`）と、セルの中の改行の書き方
 _CELL_SEP = re.compile(r"(?<!\\)\|")
 _CELL_BREAK = "<br>"
@@ -518,28 +493,6 @@ def section_span(lines: Sequence[str], heading: str) -> Optional[tuple[int, int]
     return at + 1, end
 
 
-def checks_table_spans(lines: Sequence[str]) -> list[tuple[int, int]]:
-    """`## 受け入れ条件の確認` のセクションの、囲みと HTML コメントの外の表の行の範囲（終わりは含まない）を上から。セクション・表が無ければ空。
-
-    範囲は囲みかコメントの中の行の手前で終える（その行は読まず、書き換えない）。
-    """
-    found = _after_heading(lines, CHECKS_HEADING)
-    if found is None:
-        return []
-    visible = found[1]
-    end = next((i for i, line in visible if SECTION_END.match(line)), len(lines))
-    outside = {i for i, _ in visible if i < end}
-    spans: list[tuple[int, int]] = []
-    for i, line in visible:
-        if i >= end:
-            break
-        if not line.strip().startswith("|") or (spans and i < spans[-1][1]):
-            continue
-        last = next((j for j in range(i, end) if j not in outside or not _table_line(lines[j], j > i)), end)
-        spans.append((i, last))
-    return spans
-
-
 def _table_line(line: str, after_row: bool) -> bool:
     """表の続きの行か。`|` で始まる行のほか、表の行の直後の区切りの行（`--- | ---` のように先頭の `|` を省いた形）も含める。
 
@@ -552,79 +505,6 @@ def _is_rule(line: str) -> bool:
     """表の見出しの下の区切りの行（`| :--- | ---: |` のようにすべてのセルが `-` と `:` だけ）か。"""
     found = cells(line)
     return bool(found) and all(_RULE_CELL.match(c) for c in found)
-
-
-def check_rows(body: str, head: Sequence[str], valid: Callable[[list[str]], bool] = lambda row: True) -> list[tuple[int, list[str]]]:
-    """`## 受け入れ条件の確認` の表のデータ行を、(条件の番号, `head` の列の順に並べたセル) で上から返す。
-
-    `head` の先頭は番号の列。最初の表の最初の行を見出し、次の行を区切りとして読む。最初の表が無いか、
-    見出しに `head` の列が 1 つでも無ければ空。後続の表は、見出し（最初の行の次が区切りの行）があれば、`head` の列が
-    そろうときだけその見出しの列で読み、そろわない表は別の表として読み飛ばす（#3886 の r6-2）。見出しの無い表だけを最初の
-    表の見出しの列の順で読む。後続の表からは、それより前の表で `valid` な記録の得られた番号の行を除いて足す（重複は先頭の表を
-    優先し、後続の表にしかない記録や、前の表の行が無効な番号の記録は引き継ぐ。#3886 の r4-1・r5-1・r6-1）。番号が読めない
-    行・列が足りない行は飛ばす。`valid` は `head` の順に並べたセルを受け取り、記録として有効かを返す。
-    """
-    out: list[tuple[int, list[str]]] = []
-    seen: set[int] = set()
-    for k, (rows, cols) in enumerate(_check_tables(body_lines(body), head)):
-        table_rows = []
-        for row in rows:
-            found = cells(row)
-            num = re.match(r"^(\d+)", found[cols[0]]) if len(found) > max(cols) else None
-            if num and (k == 0 or int(num.group(1)) not in seen):
-                table_rows.append((int(num.group(1)), [found[i] for i in cols]))
-        out.extend(table_rows)
-        seen.update(n for n, row in table_rows if valid(row))
-    return out
-
-
-def _check_tables(lines: Sequence[str], head: Sequence[str]) -> list[tuple[list[str], list[int]]]:
-    """`check_rows` が読む表を、(データ行, `head` の順の列の添字) で上から返す。先頭は常に最初の表。
-
-    最初の表が無いか、2 行に満たないか、見出しに `head` の列が 1 つでも無ければ空。後続の表は、見出しがあって `head` の列が
-    そろわなければ除き、見出しが無ければ最初の表の列の順で読む。"""
-    tables = [list(lines[a:b]) for a, b in checks_table_spans(lines)]
-    if not tables or len(tables[0]) < 2:
-        return []
-    first_head = cells(tables[0][0])
-    if any(h not in first_head for h in head):
-        return []
-    base = [first_head.index(h) for h in head]
-    out: list[tuple[list[str], list[int]]] = []
-    for k, rows in enumerate(tables):
-        # 見出しは、次の行が区切りで列数も同じときだけ。見出しの無い表のデータ行の直後の区切り（列数が違う）を見出しと
-        # 取り違えると、表全体を読み飛ばす（#3886 の r8-1）
-        headed = k == 0 or (len(rows) >= 2 and _is_rule(rows[1]) and len(cells(rows[1])) == len(cells(rows[0])))
-        found_head = cells(rows[0])
-        if headed and any(h not in found_head for h in head):
-            continue
-        cols = [found_head.index(h) for h in head] if headed else base
-        out.append((rows[2:] if headed else rows, cols))
-    return out
-
-
-def check_values(body: str, head: Sequence[str], parse: Callable[[list[str]], Optional[_T]]) -> dict[int, _T]:
-    """`check_rows` の行を `parse`（`head` の順のセルを受け取り、無効なら None）で解釈した {条件の番号: 値}。
-
-    無効な行は読まない。同じ番号の行が続けば後の行が勝つ。
-    """
-    out: dict[int, _T] = {}
-    for num, row in check_rows(body, head, lambda row: parse(row) is not None):
-        value = parse(row)
-        if value is not None:
-            out[num] = value
-    return out
-
-
-def check_kinds(body: str) -> dict[int, str]:
-    """`## 受け入れ条件の確認` の表の {条件の番号: 区分}。表が無ければ空。区分の語が違う行は読まない。"""
-    return check_values(body, CHECKS_HEAD, lambda row: row[1] if row[1] in KINDS else None)
-
-
-def kinds_lack(body: str) -> list[int]:
-    """区分の無い受け入れ条件の番号（1 から）。確認の表が無ければ、すべての条件が区分を欠く。"""
-    kinds = check_kinds(body)
-    return [n for n in range(1, len(criteria(body)) + 1) if n not in kinds]
 
 
 # 実行と要求仕様書の組ごとの確認の表（#4735）。`## 受け入れ条件の確認` の下に `### 実行 <実行を指す値> / <パス>` の見出しと表を組ごとに置く
@@ -726,17 +606,6 @@ def counted(table: Optional[RunTable], criteria: Sequence[tuple[int, str]]) -> d
     return {n: by_version[v]._replace(number=n) for n, v in criteria if v in by_version}
 
 
-def absorbed_missing(target_body: str, absorbed: Mapping[int, str]) -> dict[int, list[str]]:
-    """統合した課題の受け入れ条件のうち、統合先の本文の受け入れ条件に無い文を、課題ごとに返す（#2274）。"""
-    present = set(criteria(target_body))
-    out = {}
-    for issue, body in absorbed.items():
-        lost = [c for c in criteria(body) if c not in present]
-        if lost:
-            out[issue] = lost
-    return out
-
-
 def design_handlings(text: str) -> dict[int, tuple[str, Optional[int]]]:
     """設計書の「設計の結果」の表の {課題の番号: (扱い, 統合先の課題の番号)}（#3702）。
 
@@ -817,15 +686,3 @@ def design_cells(text: str) -> dict[int, list[str]]:
         cell = row[at_files] if at_files is not None and len(row) > at_files else ""
         out.setdefault(issue, []).append(cell)
     return out
-
-
-def merged_files(results: Sequence[DesignResult]) -> tuple[str, ...]:
-    """主題で束ねた課題の、触るファイルの和（並びは最初に現れた順。#2056）。"""
-    return tuple(dict.fromkeys(f for r in results for f in r.files))
-
-
-def path_present(name: str, files: Sequence[str], subdir: str = "") -> bool:
-    """テストの名前 `name` が実在のファイルを指すか。リポジトリの根からの相対・`subdir` からの相対・末尾の一致のどれか。"""
-    name = name.strip().removeprefix("./")
-    prefix = subdir.strip("/") + "/" if subdir.strip("/") else ""
-    return any(f in (name, prefix + name) or f.endswith("/" + name) for f in files)

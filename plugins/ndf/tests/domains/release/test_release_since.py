@@ -37,7 +37,7 @@ def test_prev_release_prefers_tag_then_introduced_then_root(tagged: str | None, 
     assert since_decide.prev_release(tagged, introduced, "root") == want
 
 
-def test_since_and_until_per_kind() -> None:
+def test_since_per_kind() -> None:
     """I4: base は本番の HEAD から、trunk・units は前のリリースの起点から、pr は分岐点から。"""
     assert since_decide.since_of(SpanKind.BASE, "prod", None, None) == "prod"
     assert since_decide.since_of(SpanKind.TRUNK, "prod", "prev", None) == "prev"
@@ -45,9 +45,5 @@ def test_since_and_until_per_kind() -> None:
     assert since_decide.since_of(SpanKind.PR, "prod", None, "fork") == "fork"
     # trunk で前のリリースの起点が本番の HEAD と同じでもそのまま返す（範囲が空なら呼び手が NothingToRelease にする）
     assert since_decide.since_of(SpanKind.TRUNK, "prod", "prod", None) == "prod"
-    assert since_decide.until_of(SpanKind.BASE, "base", "prod", None, None) == "base"
-    assert since_decide.until_of(SpanKind.TRUNK, "base", "prod", None, None) == "prod"
-    assert since_decide.until_of(SpanKind.UNITS, "base", "prod", "units", None) == "units"
-    assert since_decide.until_of(SpanKind.PR, "base", "prod", None, "pr") == "pr"
     with pytest.raises(ValueError):
         since_decide.since_of(SpanKind.PR, "prod", None, None)

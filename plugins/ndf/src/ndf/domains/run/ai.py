@@ -68,6 +68,18 @@ def call_ai(prompt: str, cwd: Path, seconds: float, schema_name: str, launch: La
         system=SYSTEM, permission=claude.Permission.TOOLS, tools=launch.tools, json_schema=schema, readable=launch.readable
     )
     argv = claude.claude_args(call)
+    reply, lost, used = _call_usable(argv, prompt, cwd, seconds, launch)
+    if not reply.ok:
+        raise Failed(f"AI の呼び出しに失敗した: {reply.error}", spent=_failed_cost(reply, lost, used))
+    if contracts.schema_errors(reply.answer, schema_name):
+        raise Failed(f"AI の回答が決まった形でない: {reply.raw[-500:]}", spent=(reply.cost + lost, 0.0, used))
+    return reply.answer, reply.cost + lost, used
+
+
+def _call_usable(
+    argv: Sequence[str], prompt: str, cwd: Path, seconds: float, launch: Launch
+) -> tuple[claude.ClaudeReply, float, Optional[str]]:
+    """使える起動先に当たるまで、起動先を選び直して AI を呼ぶ。回答・使えなかった API キーの呼び出しの費用・起動したアカウントを返す。"""
     environ = child_process_env(launch.env)
     skip: set[str] = set()  # この呼び出しで使えなかった起動先
     stop: Optional[account.Unusable] = None  # アカウントの上限の停止理由（API キーで続けられなければこれで止まる）
@@ -82,19 +94,14 @@ def call_ai(prompt: str, cwd: Path, seconds: float, schema_name: str, launch: La
         used = reply.account if picked else None
         if picked and picked.key:
             if not account.settle_key(environ, picked.key, reply):
-                break
+                return reply, lost, used
             lost += reply.cost
         elif picked and reply.failure is claude.Failure.USAGE_LIMIT:
             stop = account.limited(environ, used or picked.name)
             skip.add(used or picked.name)
         else:
-            break
+            return reply, lost, used
         skip.add(picked.name)
-    if not reply.ok:
-        raise Failed(f"AI の呼び出しに失敗した: {reply.error}", spent=_failed_cost(reply, lost, used))
-    if contracts.schema_errors(reply.answer, schema_name):
-        raise Failed(f"AI の回答が決まった形でない: {reply.raw[-500:]}", spent=(reply.cost + lost, 0.0, used))
-    return reply.answer, reply.cost + lost, used
 
 
 def _failed_cost(reply: claude.ClaudeReply, lost: float, used: Optional[str]) -> tuple[float, float, Optional[str]]:

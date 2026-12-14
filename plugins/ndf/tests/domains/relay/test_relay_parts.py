@@ -61,7 +61,7 @@ def test_signal_write_gives_up_when_the_lock_is_held(tmp_path, hold_lock):
 def test_question_and_locations_from_the_environment(tmp_path):
     payload = {"tool_use_id": "t", "tool_input": {"questions": [{"question": "q"}]}, "cwd": "/w"}
     assert signals.write_question(tmp_path / signals.QUESTION_FILE, "s1", payload, 0.1)
-    assert signals.has_question(tmp_path)
+    assert signals.question_present(tmp_path)
     assert json.loads((tmp_path / signals.QUESTION_FILE).read_text(encoding="utf-8"))["questions"] == [{"question": "q"}]
     assert signals.relay_dir({}) is None and signals.relay_dir({"NDF_RELAY_DIR": str(tmp_path / "none")}) is None
     assert signals.relay_dir(signals.launch_env(tmp_path, "L1", "s1")) == tmp_path

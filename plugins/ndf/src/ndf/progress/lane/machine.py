@@ -149,11 +149,6 @@ class Seated(NamedTuple):
     standby: tuple[tuple[str, str], ...] = ()
 
 
-def entry_key(row: Mapping[str, Any]) -> str:
-    """登録簿の行の計画の所在（読めない計画の検証に使う）。"""
-    return f"{row['cwd']}:{row['plan']}"
-
-
 def _conductor(row: Mapping[str, Any]) -> bool:
     return row.get("role") == launch.ROLE and bool(row.get("plan")) and bool(row.get("cwd"))
 

@@ -76,11 +76,6 @@ class PairMoved(GitHubError):
 _PULL = f"{PULL_FIELDS} mergedAt mergeQueueEntry {{ enqueuedAt }}"
 
 
-def _blob_selection(sha: str, fields: str = "oid") -> str:
-    """コミット `sha` の `.ndf/project.json` の Blob から `fields` を読む選択式。"""
-    return f"object(expression: {json.dumps(f'{sha}:{production_merge.PROJECT_FILE}')}) {{ ... on Blob {{ {fields} }} }}"
-
-
 def _selections(number: int, base_ref: str, head_sha: str) -> dict[str, str]:
     path = json.dumps(f"{head_sha}:{production_merge.PROJECT_FILE}")
     ref = json.dumps(f"refs/heads/{base_ref}")

@@ -326,11 +326,6 @@ def _collect(
     return Collected(files, skipped, excluded, tuple(n for n in rest if n not in found), handled)
 
 
-def design_paths(names: Sequence[str], issues: Sequence[int]) -> list[str]:
-    """ディレクトリの番号の並びに課題のどれかを持つ設計書（`issues/<番号の並び>/design.md`）のパス。"""
-    return [path for path in names if issue_paths.design_only_issues(path) & set(issues)]
-
-
 def _design_rows(
     tree: Tree, listing: Mapping[str, Optional[tuple[str, str, str]]], issues: Sequence[int]
 ) -> dict[int, list[tuple[str, Optional[int]]]]:

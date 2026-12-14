@@ -427,3 +427,26 @@ def test_優先は別の値を渡すと変わり_tmux_の中の起動し直し�
 def test_優先と上限は_1_以上で_計画へ加えるときだけ受け取る(repo: Path, argv: list[str]) -> None:
     with pytest.raises(SystemExit):
         queue_cli.main(argv)
+
+
+@pytest.mark.parametrize(
+    ("argv", "why"),
+    [
+        (["--within", "60"], "--within は --pause と一緒に渡す"),
+        (["--after", "3"], "--after は --wait と一緒に渡す"),
+        (["--priority", "0"], "--priority は 1 以上の整数を渡す"),
+        (["--concurrency", "0"], "--concurrency は 1 以上の整数を渡す"),
+        *(
+            (["--priority", "1", *one], "--concurrency・--priority・--scope はリポジトリを計画へ加えるとき")
+            for one in (["--status"], ["--wait"], ["--ask", "x"], ["--pause"], ["--leave"])
+        ),
+        (["--concurrency", "2", "--status"], "--concurrency・--priority・--scope はリポジトリを計画へ加えるとき"),
+        (["--scope", "all", "--status"], "--concurrency・--priority・--scope はリポジトリを計画へ加えるとき"),
+    ],
+)
+def test_一緒に渡せない引数と範囲の外の値は_理由を出して断る(
+    argv: list[str], why: str, repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as caught:
+        queue_cli.main(argv)
+    assert caught.value.code == 2 and why in capsys.readouterr().err

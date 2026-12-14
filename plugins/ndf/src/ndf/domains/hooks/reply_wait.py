@@ -460,15 +460,6 @@ def _waits(lines: list[ProseLine], kinds: dict[int, str | None] | None = None) -
     return [s for s in _sentences(headings + _last_lines(lines)) if _asks_reply(s)]
 
 
-def _unquoted(text: str) -> str:
-    """かぎ括弧の引用の中身を除いた文（入れ子は内側から外す）。"""
-    prev = None
-    while prev != text:
-        prev = text
-        text = _QUOTED.sub("", text)
-    return text
-
-
 def _clauses(sentence: str) -> list[str]:
     """文を読点で句に分ける。主題（「…は、」「…も、」）だけの句は、その主題で述べる次の句とつなぐ。"""
     out: list[str] = []
