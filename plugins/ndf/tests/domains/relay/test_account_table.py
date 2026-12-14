@@ -7,7 +7,7 @@ import time
 import pytest
 
 from ndf.contracts import result, text_view
-from ndf.domains.relay import account_registry, account_table, accounts
+from ndf.domains.relay import account_decide, account_registry, account_table, accounts
 
 FIVE = "2026-12-13T15:44:20.121221+00:00"  # JST では 2026-12-14 00:44
 WEEK = "2026-12-18T03:00:00+00:00"  # JST では 2026-12-18 12:00
@@ -43,23 +43,39 @@ def _oauth(name: str, five: float = 10.0, seven: float = 60.0, **more) -> dict:
     return {**row, **more}
 
 
-def test_the_next_reset_is_the_earlier_window_or_the_full_one():
-    """上限でない行は早く来る窓、上限の行は上限に当たった窓のリセット。"""
-    assert account_table.next_reset(_oauth("a")) == FIVE
-    assert account_table.next_reset(_oauth("b", five=100.0, state="上限")) == FIVE
-    assert account_table.next_reset(_oauth("c", seven=100.0, state="上限")) == WEEK
-    assert account_table.next_reset(_oauth("d", five=100.0, seven=100.0, state="上限")) == WEEK
-    assert account_table.next_reset(_oauth("e", five_hour_resets_at=None)) == WEEK
-    assert account_table.next_reset({"name": "k", "kind": "api_key", "state": "使える"}) is None
-
-
-def test_the_table_shows_the_reset_and_the_fetch_time_in_the_user_zone(jst):
-    """表の次のリセットと取得時刻は利用者の時間帯の `YYYY-MM-DD HH:MM`。上限の行はその窓のリセット。"""
+def test_the_table_shows_both_resets_and_the_fetch_time_in_the_user_zone(jst):
+    """5 時間の窓のリセットと取得時刻は時分、7 日の窓のリセットは月日時分（利用者の時間帯）で別の列に出す。"""
     rows = [_oauth("free"), _oauth("weekly", seven=100.0, state="上限")]
     lines = account_table.list_text(result.result("relay", "ok", "登録", items=rows)).splitlines()
-    assert lines[2].split() == ["名前", "5h", "7d", "月の額", "状態", "次のリセット", "取得時刻"]
-    assert lines[4].split() == ["free", "10%", "60%", "-", "使える", "2026-12-14", "00:44", "2026-12-13", "21:01"]
-    assert lines[5].split() == ["weekly", "10%", "100%", "-", "上限", "2026-12-18", "12:00", "2026-12-13", "21:01"]
+    assert lines[2].split() == ["名前", "5h", "7d", "月の額", "状態", "5hリセット", "7dリセット", "取得"]
+    assert lines[4].split() == ["free", "10%", "60%", "-", "使える", "00:44", "12-18", "12:00", "21:01"]
+    assert lines[5].split() == ["weekly", "10%", "100%", "-", "上限", "00:44", "12-18", "12:00", "21:01"]
+
+
+def _usage(name: str, seven: float, resets: float | None, limited: bool = False) -> account_decide.Usage:
+    return account_decide.Usage(name, seven, 0.0, seven, resets, limited)
+
+
+def test_5933_the_list_is_in_the_use_order_and_unknown_resets_go_last():
+    """表は起動に使う順（7 日のリセットの早い順）。上限・取れなかった行・API キーは後ろに元の順で置く。"""
+    rows = [
+        _oauth("alpha"),
+        _oauth("beta"),
+        _oauth("full", seven=100.0, state="上限"),
+        _oauth("lost", fetched_at=None, error="timeout"),
+        {"name": "aaa-key", "kind": "api_key", "state": "使える"},
+        _oauth("gamma"),
+        _oauth("fresh", seven=0.0),
+    ]
+    usages = [
+        _usage("alpha", 10.0, 5 * 86400.0),
+        _usage("beta", 90.0, 3 * 3600.0),
+        _usage("full", 100.0, 3600.0, limited=True),
+        _usage("gamma", 50.0, 86400.0),
+        _usage("fresh", 0.0, None),  # 7 日の窓が始まっていない
+    ]
+    got = account_table.use_order(rows, usages, account_decide.Need(5.0, 1.0), {})
+    assert [r["name"] for r in got] == ["beta", "gamma", "alpha", "fresh", "full", "lost", "aaa-key"]
 
 
 def test_six_accounts_and_two_keys_fit_in_80_columns(jst):

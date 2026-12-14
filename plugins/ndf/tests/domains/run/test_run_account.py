@@ -9,17 +9,18 @@ import contextlib
 import json
 import os
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from ndf.adapters import claude, launch_slot
 from ndf.contracts import facts
-from ndf.domains.relay import account_choice, plan_claude
+from ndf.domains.relay import account_choice, account_decide, accounts, plan_claude
 from ndf.domains.relay import account_registry as reg
 from ndf.domains.run import detach, flow
 from ndf.domains.run.outside import Failed, Outside
-from relay_children import put_usage, register
+from relay_children import put_usage, put_usages, register
 
 # 偽の claude: 呼ばれたアカウントと設定のディレクトリを `FAKE_OUT` へ足し、`FAKE_LIMITED` のアカウントでは上限で終える
 FAKE = """#!{python}
@@ -96,16 +97,23 @@ def test_途中で中継がアカウントを切り替えると_次の起動か�
     assert [c["config"] for c in _calls(fake)] == [str((store / "work1").absolute()), str((store / "work2").absolute())]
 
 
-def test_前に使ったアカウントが閾値の内側なら替えない(tmp_path: Path, fake: Path) -> None:
-    register(tmp_path, "work1", "work2")
-    put_usage(tmp_path, "work1", 10)
-    put_usage(tmp_path, "work2", 50)
-    outside = Outside(tmp_path, "o/r", "Read")
+def test_呼び出しごとに_7日のリセットの早いアカウントから使い切る(tmp_path: Path, fake: Path) -> None:
+    store = register(tmp_path, "early", "late")
+    now = time.time()
+    put_usages(store, [account_decide.Usage("early", 90.0, 0.0, 90.0, None, False)])  # 7 日 90%
+    put_usages(store, [account_decide.Usage("late", 10.0, 0.0, 10.0, None, False)])  # 7 日 10%
+    _reset_in(store, "early", now + 3 * 3600)  # 3 時間後にリセット
+    _reset_in(store, "late", now + 5 * 86400)  # 5 日後にリセット
 
-    _review(tmp_path, outside)
-    put_usage(tmp_path, "work2", 0)  # work2 に余裕が増えても、work1 で続けられれば替えない
+    assert _review(tmp_path, Outside(tmp_path, "o/r", "Read")).account == "early"
 
-    assert _review(tmp_path, outside).account == "work1"
+
+def _reset_in(store: Path, name: str, at: float) -> None:
+    """取得の記録の 7 日の窓のリセットの時刻を `at` に書き換える。"""
+    path = accounts.fetch_path(store, name, "g1")
+    rec = json.loads(path.read_text())
+    rec["windows"]["seven_day"]["resets_at"] = at
+    path.write_text(json.dumps(rec))
 
 
 def test_明示の名前のアカウントで起動する(tmp_path: Path, fake: Path) -> None:
@@ -133,7 +141,6 @@ def test_利用上限の失敗で_替え先で実行し直して進む(tmp_path:
     got = _review(tmp_path, outside)
 
     assert got.account == "work2" and [c["account"] for c in _calls(fake)] == ["work1", "work2"]
-    assert outside.current == "work2"
 
 
 def test_替え先が無ければ_上限が戻る時刻を添えて止まる(tmp_path: Path, fake: Path, monkeypatch: pytest.MonkeyPatch) -> None:

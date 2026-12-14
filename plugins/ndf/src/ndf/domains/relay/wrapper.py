@@ -122,7 +122,7 @@ class Settings:
     stall: float
     spin: switch_decide.Spin
     context_limit: int
-    guards: account_decide.Guards
+    need: account_decide.Need  # 直接対話の会話 1 本の見込みの量（`relay.launch-need` の talk。#5933）
     transcript_bytes: int
     ask_plan: Optional[AskPlan] = None
     first_args: tuple[str, ...] = ()
@@ -603,7 +603,7 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
         inputs = self._inputs(now, True)
         rows = inputs.usage.rows if inputs.usage is not None else []
         pick = account_decide.choose(
-            "running", sec.account, rows, account_decide.Pool(inputs.candidates(), explicit=self._explicit()), self.s.guards
+            "running", sec.account, rows, account_decide.Pool(inputs.candidates(), explicit=self._explicit()), self.s.need
         )
         return Choice(pick.order)
 

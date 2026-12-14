@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from ndf.domains.relay import account_effective
+from ndf.domains.relay import account_choice, account_effective, account_lease
 from ndf.domains.relay import account_dir as ad
 from ndf.domains.relay import account_files
 from ndf.domains.relay import account_register
@@ -693,3 +693,14 @@ def test_r3_1_acquire_refuses_an_old_generation_left_by_an_interrupted_relogin(t
     with pytest.raises(reg.AccountError, match="needs_relogin"):
         ad.acquire(w["store"], "work1", w["acc"], "g1")
     assert _leases(w) == {}
+
+
+def test_5933_busy_counts_the_live_leases_by_their_launch_kind(tmp_path):
+    # #5933: 同時に動いている起動（生きている使用の届け）を種類ごとの見込みの量で数え、選ぶときに残りから先に引く
+    store = tmp_path / "store"
+    ad.new_lease(store, "work1", "g1")  # 中継の会話（種類を省けば会話）
+    ad.new_lease(store, "work1", "g1", account_lease.CALL)  # ndf run の呼び出し
+    got = account_choice.busy(store, ["work1", "work2"])
+    talk, call = account_choice.need(account_lease.TALK), account_choice.need(account_lease.CALL)
+    assert sorted(got["work1"]) == sorted([talk, call]) and got["work2"] == []
+    assert call.five < talk.five and call.seven < talk.seven  # 呼び出しは会話より小さい見込み

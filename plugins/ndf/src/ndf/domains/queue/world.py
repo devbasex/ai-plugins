@@ -6,6 +6,7 @@
 - 材料にはリポジトリの決まり（フェーズ・本番と宛て先のブランチ・検証ブランチ・承認・リリースの形）を、`ndf run` と同じ読み方
   （宛て先のブランチの `.ndf/project.json`。`destination`・`branch_strategy`）で載せる。設定が無ければ無いとわかる値で載せる（#5920）
 - `ndf run` は Issue ごとに新しいセッションの子プロセスで起動し、終わるのを待たない（このプロセスが落ちても `ndf run` は続く）
+- 承認を待つ `ndf run` の材料は記録の `approval` から読み、人の回答は `ndf run <番号> --approve`（却下なら `--reject <理由>`）で渡す（#5918）
 - 中断の間は、流している Issue に `ndf run --stop` と同じ止める求め（`halt`）を書き、時間の上限を過ぎたら子の組を止める
 - マシン間のロック（`domains.run.lock`）は `git fetch` の 1 回で読み、このマシンが持つ Issue のロックを延ばす（#5926）
 - 意味の順序は GitHub の Issue の依存（REST の `/issues/{番号}/dependencies/blocked_by`）へ足す。開いた blocked by の数は
@@ -38,7 +39,7 @@ from ndf.adapters import ci, git, github, notify, publish
 from ndf.contracts import limits
 from ndf.core import branch_strategy, places
 from ndf.domains.queue import trigger
-from ndf.domains.queue.plan import FINISHED, STALLED
+from ndf.domains.queue.plan import ANSWERS, APPROVALS, FINISHED, STALLED
 from ndf.domains.relay import account_metered
 from ndf.domains.release import ndf_settings
 from ndf.domains.run import children, debt, destination, detach, flow, gate, halt, lock, order, report, stop
@@ -316,10 +317,8 @@ class World:
         for note in notes:
             print(note, file=sys.stderr, flush=True)
 
-    def materials(self, main: str, entry: Mapping[str, Any], looked: Mapping[str, Any], wishes: Sequence[Any]) -> dict[str, Any]:
-        """判断の材料。Issue ごとに最後の `ndf run` の結果（`partial` なら満たしていない受け入れ条件）と本文の `## 進行` を添え、
-        `partial` で終わった開いている Issue を `verifying`（確かめ待ち。`## 進行` があれば確かめが済んだ）に並べる（#5906）。"""
-        hub = self._hub(main)
+    def _open_issues(self, main: str, hub: github.GitHub) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+        """開いている Issue の材料・確かめ待ち（`verifying`）・ほかのリポジトリが起票した Issue（`foreign`）。"""
         rows = {int(r["name"][1:]): r for r in report.progress_rows(self._run_folder(main))}
         issues: list[dict[str, Any]] = []
         verifying: list[dict[str, Any]] = []
@@ -344,6 +343,13 @@ class World:
                 if row["result"] == flow.PARTIAL:
                     verifying.append({"issue": i["number"], "reason": unmet_text(row), "progress": item["progress"]})
             issues.append(item)
+        return issues, verifying, foreign
+
+    def materials(self, main: str, entry: Mapping[str, Any], looked: Mapping[str, Any], wishes: Sequence[Any]) -> dict[str, Any]:
+        """判断の材料。Issue ごとに最後の `ndf run` の結果（`partial` なら満たしていない受け入れ条件）と本文の `## 進行` を添え、
+        `partial` で終わった開いている Issue を `verifying`（確かめ待ち。`## 進行` があれば確かめが済んだ）に並べる（#5906）。"""
+        hub = self._hub(main)
+        issues, verifying, foreign = self._open_issues(main, hub)
         merged: list[dict[str, Any]] = []
         if entry["last"] is not None:
             _git, base, _tip = self._base(main)
@@ -357,7 +363,20 @@ class World:
             "metrics": looked["metrics"],
             "wishes": [w["text"] for w in wishes],
             "plan": {
-                k: entry.get(k) for k in ("queue", "running", "stuck", "asks", "release_ask", "repeated", "verifying", "locked", "blocked")
+                k: entry.get(k)
+                for k in (
+                    "queue",
+                    "running",
+                    "stuck",
+                    "asks",
+                    "release_ask",
+                    "repeated",
+                    "verifying",
+                    APPROVALS,
+                    ANSWERS,
+                    "locked",
+                    "blocked",
+                )
             },
             "issues": issues,
             "merged_pulls": merged,
@@ -440,6 +459,17 @@ class World:
 
     def launch(self, main: str, number: int) -> None:
         self._start(main, number, str(number))
+
+    def approval(self, main: str, number: int) -> dict[str, Any]:
+        """承認を待つ `ndf run` の、何を承認するかと読む材料（記録の `approval`）。記録が無ければ空。"""
+        for row in report.progress_rows(self._run_folder(main), [number]):
+            if "approval" in row:
+                return dict(row["approval"])
+        return {}
+
+    def answer(self, main: str, number: int, approved: bool, reason: Optional[str]) -> None:
+        """人の回答を添えて `ndf run` の続きを起動する。却下には理由（`plan` が必ず添える）を渡す。"""
+        self._start(main, number, str(number), *(["--approve"] if approved else ["--reject", str(reason)]))
 
     def release(self, main: str, level: str) -> None:
         self._start(main, RELEASE, "--release", level)

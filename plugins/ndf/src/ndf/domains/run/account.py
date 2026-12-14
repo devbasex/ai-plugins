@@ -1,8 +1,9 @@
 """`ndf run` が AI を 1 回起動するたびに選ぶ起動先のアカウント（#5857）。
 
 起動したときの環境のアカウントに固定せず、起動ごとに中継のアカウントの登録簿から選び直す。途中で中継が会話のアカウントを替えても、
-次の起動から登録簿の今の値（使用率の取得の記録・外した間・再登録が必要か）で選ぶ。選び方は中継と同じ `account_decide.choose` で、
-前に使ったアカウントがあれば `running`（閾値の内側なら替えない）、無ければ `start`（並びの先頭）。明示の名前（`ndf run --account`・
+次の起動から登録簿の今の値（使用率の取得の記録・外した間・再登録が必要か）で選ぶ。選び方は中継と同じ `account_decide.choose` の
+`start`（並びの先頭）で、呼び出しごとに起動し直すので、呼び出しの間で替えても費用はほぼ無い。見込みの量は小さい呼び出しの分
+（`relay.launch-need` の call）で、残りの少ないアカウントを使い切る（#5933）。明示の名前（`ndf run --account`・
 中継の指定 `ndf relay account use`）を先に置く。
 
 選んだアカウントは、設定のディレクトリ（`CLAUDE_CONFIG_DIR`）を含む値を子の環境へ明示して渡す（tmux のサーバーを起動した時点の
@@ -18,7 +19,7 @@ from pathlib import Path
 from typing import Any, Mapping, NamedTuple, Optional, Sequence, Union
 
 from ndf import identity
-from ndf.domains.relay import account_choice, account_decide, account_dir, accounts, launch_target, session_env
+from ndf.domains.relay import account_choice, account_decide, account_dir, account_lease, accounts, launch_target, session_env
 from ndf.domains.relay import account_registry as reg
 from ndf.domains.run import stops
 
@@ -42,10 +43,8 @@ class Unusable(NamedTuple):
     note: dict[str, Any]
 
 
-def pick_account(
-    environ: Mapping[str, str], cwd: Path, argv: Sequence[str], wanted: Optional[str], current: Optional[str]
-) -> Union[Chosen, Unusable, None]:
-    """今使うアカウント。`environ` は子へ渡す前の環境、`wanted` は明示の名前、`current` は前に使った名前。
+def pick_account(environ: Mapping[str, str], cwd: Path, argv: Sequence[str], wanted: Optional[str]) -> Union[Chosen, Unusable, None]:
+    """今使うアカウント。`environ` は子へ渡す前の環境、`wanted` は明示の名前。
 
     登録簿にアカウントが無い・起動できる候補が無ければ None（起動したときの環境のまま）。明示の名前で起動できなければ、
     見ている設定のディレクトリを添えた `Unusable`（`login_missing`）。上限のアカウントのほかに候補が無ければ、上限が最も早く戻る
@@ -65,9 +64,8 @@ def pick_account(
     loaded = account_choice.loaded(store)
     rows, _ = accounts.usage_rows(store, now, {n: a.generation for n, a in loaded.items()})
     pinned = _pin_of(state)
-    pool = account_decide.Pool(names, explicit=tuple(n for n in (wanted, pinned) if n))
-    keep = current if current in names else None
-    pick = account_decide.choose("running" if keep else "start", keep, rows, pool, account_choice.guards())
+    pool = account_decide.Pool(names, explicit=tuple(n for n in (wanted, pinned) if n), busy=account_choice.busy(store, names))
+    pick = account_decide.choose("start", None, rows, pool, account_choice.need(account_lease.CALL))
     if pick.account is None or pick.account not in names:
         limited = [r.name for r in rows if r.limited and r.name in loaded]
         refused = {n: why for n, why in reasons.items() if why is not None and n not in limited}

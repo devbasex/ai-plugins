@@ -78,12 +78,11 @@ class Behind(Exception):
 class Outside:
     """`main` はメインディレクトリ、`repo` は `<所有者>/<リポジトリ>`、`tools` は AI に許す Tool。
 
-    `account` は AI を起動するアカウントの明示の名前（`ndf run --account`）。省けば登録簿から選ぶ。`current` は前に使ったアカウント
-    （初めは起動したときの環境の `NDF_CLAUDE_ACCOUNT`）で、閾値の内側なら替えない。"""
+    `account` は AI を起動するアカウントの明示の名前（`ndf run --account`）。省けば登録簿から選ぶ。起動ごとに
+    `account.pick_account` が選び直す。"""
 
     def __init__(self, main: Path, repo: str, tools: str, account: Optional[str] = None):
         self.main, self.repo, self.tools, self.account = main, repo, tools, account
-        self.current: Optional[str] = os.environ.get("NDF_CLAUDE_ACCOUNT")
 
     def ask(self, prompt: str, worktree: Path, seconds: float, env: Optional[Mapping[str, str]] = None) -> Answer:
         """AI を 1 回呼ぶ。`env` は AI の環境へ重ねる値。進められないと返したら `Failed`。"""
@@ -121,7 +120,7 @@ class Outside:
         )
         argv = claude.claude_args(call)
         environ = child_process_env(launch.env)
-        picked = account.pick_account(environ, cwd, argv, self.account, self.current)
+        picked = account.pick_account(environ, cwd, argv, self.account)
         if isinstance(picked, account.Unusable):
             raise Failed(picked.line, note=picked.note)
         env: dict[str, Optional[str]] = dict(launch.env) if launch.env is not None else {}
@@ -132,8 +131,6 @@ class Outside:
             options = claude.LaunchOptions(env=env, chosen=picked is not None, started=started)
             reply = claude.call_claude(argv, prompt, seconds, cwd, options)
         used = reply.account if picked else None
-        if used is not None:
-            self.current = used
         if picked and reply.failure is claude.Failure.USAGE_LIMIT:
             stop = account.limited(environ, used or picked.name)
             raise Failed(stop.line, note=stop.note)

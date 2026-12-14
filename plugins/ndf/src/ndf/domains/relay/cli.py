@@ -46,9 +46,11 @@ from ndf.contracts import causes, limits, named_cap, result
 from ndf.core import actors, places
 from ndf.core import durable_locks
 from ndf.domains.relay import (
+    account_choice,
     account_decide,
     account_files,
     account_fresh,
+    account_lease,
     accounts,
     again,
     claude_args,
@@ -497,7 +499,7 @@ def wrapper_settings(
         stall=limits.seconds("relay.stall"),
         spin=hub.spin_of(environ),
         context_limit=context_thresholds.thresholds(environ, limits.value).limit,
-        guards=account_decide.Guards(limits.value("relay.five-hour-guard", "count"), limits.value("relay.weekly-guard", "count")),
+        need=account_choice.need(account_lease.TALK),
         transcript_bytes=int(limits.value("relay.transcript-tail", "count")),
         ask_plan=lane_question.plan_asker(environ, name, cwd, ident.root, limits.seconds("relay.lanes-ask")),
         ask_retry=_ask_retry(),

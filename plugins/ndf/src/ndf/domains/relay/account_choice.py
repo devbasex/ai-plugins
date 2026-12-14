@@ -36,6 +36,7 @@ from ndf.domains.relay import (
     account_decide,
     account_dir,
     account_effective,
+    account_lease,
     accounts,
     claude_args,
     key_helper,
@@ -893,9 +894,17 @@ def reverify(built: Built, cwd: Path) -> Optional[str]:
     return verify(built.env, built.argv, cwd, reg.shared_config_dir(built.env), built.env, _helper(helper))[0]
 
 
-def guards() -> account_decide.Guards:
-    """閾値 A・C（`relay.five-hour-guard`・`relay.weekly-guard`）。"""
-    return account_decide.Guards(limits.value("relay.five-hour-guard", "count"), limits.value("relay.weekly-guard", "count"))
+def need(kind: str) -> account_decide.Need:
+    """起動の種類 `kind`（`account_lease.CALL`・`TALK`）の見込みの量（`relay.launch-need`）。"""
+    got = limits.policy("relay.launch-need").ratios
+    if got is None:
+        raise limits.LimitsError("上限の設定の方針 relay.launch-need に ratios が無い")
+    return account_decide.Need(float(got[f"{kind}.five_hour"]), float(got[f"{kind}.seven_day"]))
+
+
+def busy(store: Path, names: Sequence[str]) -> dict[str, list[account_decide.Need]]:
+    """名前ごとの、同時に動いている起動（生きている使用の届け）の見込みの量。"""
+    return {n: [need(k) for k in account_lease.kinds(store, n)] for n in names}
 
 
 def _limited_rows(store: Path, now: float, name: str) -> list[account_decide.Usage]:
@@ -930,9 +939,9 @@ def retry_env(
     decl = metered_decl(store, env)
     probes = fallbacks(read, env, decl if isinstance(decl, tuple) else None, cwd, argv, frozenset())
     usable = [p.name for p in probes if p.reason is None]
-    pick = account_decide.choose(
-        "limit", account.name, rows, account_decide.Pool(candidates(env, store, state_dir, now, cwd, argv), usable), guards()
-    )
+    names = candidates(env, store, state_dir, now, cwd, argv)
+    pool = account_decide.Pool(names, usable, busy=busy(store, names))
+    pick = account_decide.choose("limit", account.name, rows, pool, need(account_lease.CALL))
     if pick.kind != "switch" or pick.account is None:
         return None
     child = session_env.child_env(env, state_dir, pick.account, decided=True)
