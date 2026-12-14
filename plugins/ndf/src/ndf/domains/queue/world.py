@@ -7,6 +7,9 @@
   （宛て先のブランチの `.ndf/project.json`。`destination`・`branch_strategy`）で載せる。設定が無ければ無いとわかる値で載せる（#5920）
 - `ndf run` は Issue ごとに新しいセッションの子プロセスで起動し、終わるのを待たない（このプロセスが落ちても `ndf run` は続く）
 - 中断の間は、流している Issue に `ndf run --stop` と同じ止める求め（`halt`）を書き、時間の上限を過ぎたら子の組を止める
+- マシン間のロック（`domains.run.lock`）は `git fetch` の 1 回で読み、このマシンが持つ Issue のロックを延ばす（#5926）
+- 意味の順序は GitHub の Issue の依存（REST の `/issues/{番号}/dependencies/blocked_by`）へ足す。開いた blocked by の数は
+  Issue の一覧の `issue_dependencies_summary.blocked_by` で読む
 - 動いている `ndf run` の記録が `queue.stall` の秒より長く変わっていなければ、止まり（`plan.STALLED`）として返す。
   止めるのは `ndf run --stop` と同じ口（`stop.stop_issues`）で行う（#5892）
 - 人へ知らせるときは `ndf notify` と同じ Slack の口（`notify.slack_settings`・`notify.slack_call`）で 1 回送る。設定は
@@ -38,7 +41,7 @@ from ndf.domains.queue.plan import FINISHED, RESETS, STALLED
 from ndf.domains.relay import account_choice, account_decide, account_metered, accounts
 from ndf.domains.relay import account_registry as reg
 from ndf.domains.release import ndf_settings
-from ndf.domains.run import children, debt, destination, detach, flow, gate, halt, order, report, stop
+from ndf.domains.run import children, debt, destination, detach, flow, gate, halt, lock, order, report, stop
 from ndf.domains.run.outside import Failed, Outside
 from ndf.progress import records
 
@@ -79,6 +82,12 @@ def progress_of(body: Optional[str]) -> Optional[str]:
     """本文の `## 進行` の中身（次の `## ` の見出しまで）。見出しが無ければ None。"""
     found = _PROGRESS.search(body) if body is not None else None
     return None if found is None else found[1].strip()
+
+
+def open_blockers(issue: Mapping[str, Any]) -> int:
+    """Issue の一覧の 1 件の、開いた blocked by の数。"""
+    summary = issue.get("issue_dependencies_summary")  # 依存の集計を返さない GitHub（Enterprise Server など）は依存が無いとみなす
+    return int(summary["blocked_by"]) if summary else 0
 
 
 def unmet_text(row: Mapping[str, Any]) -> str:
@@ -263,6 +272,28 @@ class World:
                 out[number] = ("stopped", None, "ndf run が記録を残さずに終わった")
         return out
 
+    def locks(self, main: str, mine: Sequence[int]) -> dict[int, str]:
+        """他のマシンが流している Issue → マシンの名前。`mine`（この計画が持つ Issue）のうちこのマシンのロックは延ばす。"""
+        repo_git, who = self._git(main), lock.machine()
+        remote = repo_git.remote()
+        found = lock.read_locks(repo_git, remote)
+        for number in dict.fromkeys(mine):
+            if number in found and found[number].machine == who:
+                lock.renew(repo_git, remote, found[number])
+        return lock.running_elsewhere(found, who)
+
+    def blocked(self, main: str) -> list[int]:
+        """開いた blocked by が残る、開いている Issue。"""
+        hub = self._hub(main)
+        rows = hub.pages(f"/repos/{hub.repo}/issues", {"state": "open", "per_page": 100})
+        return [i["number"] for i in rows if open_blockers(i) > 0]
+
+    def block(self, main: str, issue: int, by: int) -> None:
+        """`issue` の blocked by に `by` を足す（足すだけ。消さない）。"""
+        hub = self._hub(main)
+        blocker = hub.rest("GET", f"/repos/{hub.repo}/issues/{int(by)}")["id"]
+        hub.rest("POST", f"/repos/{hub.repo}/issues/{int(issue)}/dependencies/blocked_by", {"issue_id": blocker})
+
     def hold(self, main: str, numbers: Sequence[int], overdue: bool) -> None:
         folder = self._run_folder(main)
         for number in numbers:
@@ -296,6 +327,7 @@ class World:
                 "labels": labels,
                 "body": _head(i["body"]),
                 "progress": progress_of(i["body"]),
+                "blocked_by": open_blockers(i),
             }
             row = rows.get(i["number"])
             if row is not None:
@@ -315,7 +347,9 @@ class World:
             "reasons": looked["reasons"],
             "metrics": looked["metrics"],
             "wishes": [w["text"] for w in wishes],
-            "plan": {k: entry.get(k) for k in ("queue", "running", "stuck", "asks", "release_ask", "repeated", "verifying")},
+            "plan": {
+                k: entry.get(k) for k in ("queue", "running", "stuck", "asks", "release_ask", "repeated", "verifying", "locked", "blocked")
+            },
             "issues": issues,
             "merged_pulls": merged,
             "runs": runs,

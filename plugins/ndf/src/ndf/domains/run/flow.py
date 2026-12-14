@@ -16,6 +16,7 @@ AI を起動したアカウントは工程と一緒に記録の `accounts` へ�
 `upgrades` に残す（#5856）。呼んだ側（`cli`）は終了コードの表の `relaunch` で終わり、`--detach` の繰り返しが新しいバージョンで起動し直す。
 この確かめは DBOS の patch（`PATCH`）の後ろに置き、確かめを入れる前の形で記録した実行の回復では行わない。
 記録の形を読めない（工程の定義に無い工程・読めないモード・値の型の違い）なら、続けずに理由を記録して止まる。
+工程の境目ごとに、マシン間のロック（`lock`）を掛けていれば期限を延ばし、別のマシンに取り直されていれば止まる（#5926）。
 工程の境目・直す工程の前・工程が失敗したときに、外から止める求め（`ndf run --stop`。`halt`）を読み、あれば記録を `stopped_by_user` にして止まる（#5874）。
 """
 
@@ -32,7 +33,7 @@ from typing import Any, Callable, Optional
 from ndf import contracts
 from ndf.core import durable_calls, durable_locks
 from ndf.domains.relay import account_registry
-from ndf.domains.run import children, halt, record, stops, upgrade
+from ndf.domains.run import children, halt, lock, record, stops, upgrade
 from ndf.domains.run.outside import Conflict, Failed, Outside
 
 # 止まった結果の文で承認の打ち方を示すときに添える。会話の AI がうっかり承認を書かないため（#5851）
@@ -125,6 +126,8 @@ class Job:
     main: Path
     outside: Outside
     data: dict[str, Any] = field(default_factory=dict)
+    # マシン間のロック（`lock`）。掛けていなければ None。工程の境目で延ばす（#5926）
+    held: Optional[lock.Held] = None
 
     @classmethod
     def open(cls, number: int, folder: Path, main: Path, outside: Outside) -> "Job":
@@ -295,6 +298,13 @@ def _check_halt(job: Job) -> None:
         raise Halted()
 
 
+def _keep_lock(job: Job) -> None:
+    """ロックの期限を延ばす。別のマシンに取り直されていれば、新しい工程を始めずに止まる。"""
+    if job.held is not None and not job.held.keep():
+        job.held = None
+        raise Failed(f"#{job.number} のロックを別のマシンが取り直した（期限が切れていた）。そのマシンが続きを流す")
+
+
 def _check_version(job: Job, watch: bool) -> None:
     """`watch` なら、今有効な NDF の導入が動いているコードより新しいかを読み、新しければ `Relaunch` を上げる。"""
     found = upgrade.installed_newer(job.main) if watch else None
@@ -310,6 +320,7 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
     watch = durable_calls.patched(PATCH)  # 確かめを入れる前の形で記録した実行の回復では偽
     while True:
         _check_halt(job)
+        _keep_lock(job)
         _check_version(job, watch)
         step = steps[job.data["step"]]
         job.say(step["label"])
