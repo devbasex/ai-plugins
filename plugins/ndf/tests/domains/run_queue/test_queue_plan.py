@@ -46,6 +46,7 @@ def answer(**over: Any) -> dict[str, Any]:
         "blocked_by": [],
         "release": None,
         "release_answered": False,
+        "release_material": None,
         "ndf_bugs": [],
         "evidence": "値",
         **over,

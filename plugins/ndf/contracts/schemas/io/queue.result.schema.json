@@ -52,7 +52,18 @@
           "since": {"type": ["string", "null"], "description": "release: 前のバージョン（タグ。無ければ最初のコミット）。測れなければ null"},
           "lines": {"type": ["integer", "null"], "description": "release: 前のバージョンからの変更の量（行）。測れなければ null"},
           "pulls": {"type": "array", "description": "release: 前のバージョンから入る PR（number・title）"},
-          "approval": {"type": "object", "description": "issue の asking（承認待ち）: ndf run が出した承認の材料（何を承認するか・PR・先頭・検証環境での確かめ・未検証の危険）。ndf queue --ask で「#<番号> を承認する」か却下と理由を回答する"},
+          "approval": {"type": "object", "description": "issue の asking（承認待ち）: ndf run が出した承認の材料（何を承認するか・PR・先頭・検証環境での確かめ・未検証の危険）。ndf queue --ask で「#<番号> を承認する」か却下と理由を回答する", "properties": {
+            "behavior_change": {"$ref": "../../schemas/approval-material.schema.json#/$defs/behavior_change"},
+            "impact": {"$ref": "../../schemas/approval-material.schema.json#/$defs/impact"},
+            "verification": {"$ref": "../../schemas/approval-material.schema.json#/$defs/verification"},
+            "unverified": {"$ref": "../../schemas/approval-material.schema.json#/$defs/unverified"},
+            "rollback": {"$ref": "../../schemas/approval-material.schema.json#/$defs/rollback"},
+            "change_size": {"$ref": "../../schemas/approval-material.schema.json#/$defs/change_size"}
+          }},
+          "user_impact": {"$ref": "../../schemas/approval-material.schema.json#/$defs/user_impact"},
+          "included_pulls": {"$ref": "../../schemas/approval-material.schema.json#/$defs/included_pulls"},
+          "level_reason": {"$ref": "../../schemas/approval-material.schema.json#/$defs/level_reason"},
+          "rollback": {"$ref": "../../schemas/approval-material.schema.json#/$defs/rollback"},
           "server": {"type": "string"},
           "session": {"type": "string"},
           "attach": {"type": ["string", "null"], "description": "セッションにつなぐコマンド。auth は計画を回している tmux の画面へ入るコマンド（--detach で回していなければ null）"}

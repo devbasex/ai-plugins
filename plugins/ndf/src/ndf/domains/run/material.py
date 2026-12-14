@@ -1,0 +1,174 @@
+"""承認の材料のうち、変わる動作・影響する範囲・確認結果・未確認のこと・元に戻す方法・変更の量を組む（#5996）。
+
+どの項目も `state` を持ち、値がある（`known`）・無いと確かめた（`none`。何が無いかは `detail`）・取れなかった（`unavailable`。理由は
+`reason`）を分ける。空の欄を「問題なし」と読ませないためである。文の材料は AI の回答の `approval_material`（`workflow/run/answer.schema.json`）から、
+CI・レビュー・変更の量は GitHub・記録・git から読む。読めなくても承認は止めず、取れなかったと書く。
+形は `contracts/schemas/approval-material.schema.json`。`ndf queue` のバージョンを出す質問（`release_ask`）の項目も同じ形で組む。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from typing import Any, NamedTuple, Optional
+
+from ndf import contracts
+from ndf.adapters import ci
+from ndf.adapters.git import Git, GitError
+from ndf.domains.run import debt, flow, reviews
+from ndf.domains.run.outside import ANSWER_SCHEMA
+
+KNOWN, NONE, UNAVAILABLE = "known", "none", "unavailable"
+NOT_TOLD = "AI の回答に無い"
+BEFORE_BUILD = "設計の承認の時点ではまだ実装していないので、確かめていない"
+# 影響する範囲で、変わるか・変わらないと確かめたかを必ず書く所（API・データ・設定）
+AREAS = contracts.schema_enum(
+    ANSWER_SCHEMA, "/properties/approval_material/properties/impact/properties/areas/items/properties/area"
+)  # fmt: skip
+
+Item = dict[str, Any]
+
+
+class Told(NamedTuple):
+    """AI の回答の `approval_material`。書かなかった（前の形の記録も）・分からないと返した項目は None。"""
+
+    behavior: Optional[Item] = None
+    impact: Optional[Item] = None
+    criteria: Optional[list[Item]] = None
+    unverified: Optional[list[Item]] = None
+    rollback: Optional[Item] = None
+
+
+class ToldRelease(NamedTuple):
+    """判断の AI の回答の `release_material`。None の意味は `Told` と同じ。"""
+
+    user_impact: Optional[Item] = None
+    level_reason: Optional[str] = None
+    rollback: Optional[Item] = None
+
+
+def known_item(**values: Any) -> Item:
+    return {"state": KNOWN, **values}
+
+
+def none_item(detail: str) -> Item:
+    return {"state": NONE, "detail": detail}
+
+
+def unavailable_item(reason: str) -> Item:
+    return {"state": UNAVAILABLE, "reason": reason}
+
+
+def _told(given: Optional[Item]) -> Told:
+    return Told() if given is None else Told(**given)
+
+
+def _told_item(found: Optional[Item]) -> Item:
+    return unavailable_item(NOT_TOLD) if found is None else known_item(**found)
+
+
+def _impact(found: Optional[Item]) -> Item:
+    if found is None:
+        return unavailable_item(NOT_TOLD)
+    areas = {area: {"result": "unchecked", "detail": NOT_TOLD} for area in AREAS}
+    areas.update({a["area"]: {"result": a["result"], "detail": a["detail"]} for a in found["areas"]})
+    return known_item(changed=found["changed"], **areas)
+
+
+def _criteria(found: Optional[list[Item]]) -> Item:
+    if found is None:
+        return unavailable_item(NOT_TOLD)
+    return known_item(items=found) if found else none_item("Issue に受け入れ条件が無い")
+
+
+def _unverified(found: Optional[list[Item]], risks: Sequence[str]) -> Item:
+    """AI が書いた未確認のことへ、NDF が見つけた未検証の危険 `risks` を足す。AI が書いていなければ、危険だけを添えて取れなかったとする。"""
+    seen = [{"what": r, "impact": "取れなかった（NDF が見つけたもので、影響は調べていない）"} for r in risks]
+    if found is None:
+        return {**unavailable_item(NOT_TOLD), **({"items": seen} if seen else {})}
+    items = [*found, *seen]
+    return known_item(items=items) if items else none_item("確かめていないことは無い")
+
+
+def _must(job: flow.Job, run: str) -> list[str]:
+    """通しているモードのレビューの工程 `run` が、直す工程へ渡す重要度。"""
+    mode = job.data.get("mode")
+    steps = flow.load(mode)["steps"] if mode is not None else []
+    return next((list(s["must"]) for s in steps if s["run"] == run), [])
+
+
+def _review_item(found: Optional[reviews.Reviewed], must: Sequence[str], absent: str) -> Item:
+    """レビューの回数と指摘。`handed_to_fix` は、直す工程へ渡した指摘か（直した回までの、重要度が `must` のもの）。"""
+    if found is None:
+        return none_item(absent)
+    rows = [{**f, "handed_to_fix": f["round"] <= found.fixes and f["severity"] in must} for f in found.findings]
+    return known_item(rounds=found.rounds, fixes=found.fixes, findings=rows)
+
+
+def _ci(job: flow.Job, head: str) -> Item:
+    """承認を求めた時点の、先頭 `head` の CI の結果。"""
+    try:
+        checks = job.outside.ci_checks(head)
+    except Exception as exc:  # noqa: BLE001 外部コマンド: GitHub のどの失敗でも、取れなかったと書いて承認を求める
+        return unavailable_item(f"{type(exc).__name__}: {exc}")
+    if not checks:
+        return unavailable_item(f"{head[:12]} の CI のチェックがまだ無い")
+    failed = [c.name for c in checks if c.failed]
+    running = [c.name for c in checks if c.state != ci.State.DONE]
+    result = "failed" if failed else "running" if running else "passed"
+    return known_item(result=result, head=head, passed=len(checks) - len(failed) - len(running), failed=failed, running=running)
+
+
+def _change_size(job: flow.Job, head: Optional[str] = None) -> Item:
+    """開発のブランチから分かれた所から `head` まで（省けば、追跡しているファイルの今の中身まで）の変更の量。"""
+    try:
+        git = Git(job.tree)
+        since = git.merge_base(f"{job.data['remote']}/{job.data['base']}", "HEAD")
+        rows = debt.numstat(git, since, *([] if head is None else [head]))
+    except GitError as exc:
+        return unavailable_item(f"差分を測れない: {exc}")
+    return known_item(files=len(rows), additions=sum(plus for plus, _ in rows), deletions=sum(minus for _, minus in rows))
+
+
+def _all_items(told: Told, verification: Item, size: Item, risks: Sequence[str]) -> dict[str, Item]:
+    return dict(
+        behavior_change=_told_item(told.behavior),
+        impact=_impact(told.impact),
+        verification=verification,
+        unverified=_unverified(told.unverified, risks),
+        rollback=_told_item(told.rollback),
+        change_size=size,
+    )
+
+
+def design_items(job: flow.Job) -> dict[str, Item]:
+    """設計の承認の材料。変更の量は作業場所の今の中身から測るので、呼ぶ側が先に新しいファイルを index へ載せる。"""
+    told, before = _told(job.data.get("design_material")), unavailable_item(BEFORE_BUILD)
+    must = _must(job, "design_review")
+    review = _review_item(reviews.design_reviewed(job.data, must), must, f"モード {job.data.get('mode')} は設計のレビューをしない")
+    return _all_items(told, dict(criteria=before, ci=before, review=review), _change_size(job), ())
+
+
+def merge_items(job: flow.Job, head: str, risks: Sequence[str]) -> dict[str, Item]:
+    """本番へのマージの承認の材料。`risks` は NDF が見つけた未検証の危険。"""
+    told = _told(job.data.get("approval_material"))
+    absent = f"差分のレビューをしていない（モード {job.data.get('mode')}）"
+    review = _review_item(reviews.code_reviewed(job.data), _must(job, "review"), absent)
+    return _all_items(told, dict(criteria=_criteria(told.criteria), ci=_ci(job, head), review=review), _change_size(job, head), risks)
+
+
+def _included_pulls(ask: Mapping[str, Any]) -> Item:
+    if ask.get("since") is None:
+        return unavailable_item("前のバージョンからの変更を測れない")
+    return known_item(items=ask["pulls"]) if ask["pulls"] else none_item("前のバージョンの後に入った PR は無い")
+
+
+def release_items(ask: Mapping[str, Any]) -> dict[str, Item]:
+    """バージョンを出す質問 `ask`（計画の `release_ask`）の材料。前の形の計画の質問は `release_material` を持たない。"""
+    given = ask.get("release_material")
+    told = ToldRelease() if given is None else ToldRelease(**given)
+    return dict(
+        user_impact=_told_item(told.user_impact),
+        included_pulls=_included_pulls(ask),
+        level_reason=unavailable_item(NOT_TOLD) if told.level_reason is None else known_item(text=told.level_reason),
+        rollback=_told_item(told.rollback),
+    )

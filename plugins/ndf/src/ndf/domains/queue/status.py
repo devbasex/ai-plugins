@@ -12,7 +12,7 @@ from ndf.domains.queue import plan, priority, scope
 from ndf.domains.queue.account_usage import LIMITED, RESETS
 from ndf.domains.queue.pause import paused
 from ndf.domains.queue.shape import ANSWERS, APPROVALS, BASE_RED, NEWER_VERSION, RELEASE_ASK, REPEATED, VERIFYING, initial, new_entry
-from ndf.domains.run import report
+from ndf.domains.run import material, report
 
 # 認証が切れて判断と新しい ndf run を止めている項目の result
 AUTH_STOPPED = "auth_stopped"
@@ -57,7 +57,8 @@ def _repo_items(main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
         items.append({**asked, "approval": a["approval"]})
     if (ask := entry[RELEASE_ASK]) is not None:
         scope = {k: ask[k] for k in ("since", "lines", "pulls")}
-        items.append({"kind": "release", "name": ask["level"], "repo": main, "result": "asking", "reason": ask["question"], **scope})
+        asked = {"kind": "release", "name": ask["level"], "repo": main, "result": "asking", "reason": ask["question"]}
+        items.append({**asked, **scope, **material.release_items(ask)})
     return items
 
 
