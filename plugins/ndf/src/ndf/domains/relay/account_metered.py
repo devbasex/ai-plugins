@@ -159,13 +159,19 @@ def classify_failure(err: str) -> tuple[str, str]:
     return "unclassified", name
 
 
-def verify(environ: Mapping[str, str], t: Target) -> Optional[tuple[str, str]]:
-    """認証（`sts get-caller-identity`）と 1 回の短い応答（最大 1 トークン）を確かめる。通れば None、落ちれば (区分, 種類)。"""
+def verify_identity(environ: Mapping[str, str], t: Target) -> Optional[tuple[str, str]]:
+    """認証（`sts get-caller-identity`）だけを確かめる。通れば None、落ちれば (区分, 種類)。"""
     p = _aws(environ, ["sts", "get-caller-identity", "--output", "json", "--profile", t.profile, "--region", t.region], t.profile, t.region)
     if p is None:
         return "unclassified", ""
-    if p.returncode != 0:
-        return "auth_expired", error_name(p.stderr)
+    return None if p.returncode == 0 else ("auth_expired", error_name(p.stderr))
+
+
+def verify(environ: Mapping[str, str], t: Target) -> Optional[tuple[str, str]]:
+    """認証（`sts get-caller-identity`）と 1 回の短い応答（最大 1 トークン）を確かめる。通れば None、落ちれば (区分, 種類)。"""
+    fail = verify_identity(environ, t)
+    if fail is not None:
+        return fail
     messages = json.dumps([{"role": "user", "content": [{"text": "ping"}]}])
     args = ["bedrock-runtime", "converse", "--model-id", t.model, "--messages", messages]
     args += ["--inference-config", json.dumps({"maxTokens": 1}), "--output", "json", "--profile", t.profile, "--region", t.region]

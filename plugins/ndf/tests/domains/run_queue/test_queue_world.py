@@ -183,3 +183,21 @@ def test_知らせの口が設定されていれば_ndf_notify_と同じ_Slack_�
     monkeypatch.setattr(world_mod.notify, "slack_call", lambda method, payload, settings, timeout: sent.append((method, payload)))
     assert world_mod.World(1).notify(str(tmp_path), "failure", "同じ失敗") is True
     assert sent == [("chat.postMessage", {"channel": "C1", "text": f"同じ失敗の繰り返し: 同じ失敗\n{tmp_path}"})]
+
+
+def test_認証は_gh_の_401_と_claude_のログインの止まりを種類ごとに返し_届かない失敗は切れとみなさない(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    world = world_mod.World(1)
+    failures = iter([world_mod.github.GitHubError("Bad credentials", 401), world_mod.github.GitHubError("届かない", 0, unreached=True)])
+
+    class Failing(Hub):
+        def rest(self, method: str, path: str, payload: Any = None, params: Any = None) -> None:
+            raise next(failures)
+
+    monkeypatch.setattr(world, "_hub", lambda main: Failing())
+    monkeypatch.delenv("CLAUDE_CODE_USE_BEDROCK", raising=False)
+    monkeypatch.setattr(world_mod.detach, "account_login_problem", lambda environ, cwd, wanted: "ログインしていない")
+    got = world.auth("/repo")
+    assert set(got) == {"gh", "claude"} and "Bad credentials" in got["gh"]
+    assert world.auth("/repo") == {"claude": "ログインしていない"}

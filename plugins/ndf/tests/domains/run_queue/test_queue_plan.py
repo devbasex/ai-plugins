@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import signal
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -54,10 +55,14 @@ class Fake:
         self.notices: list[tuple[str, str]] = []  # 人へ知らせた（種類・本文）。`configured` が偽なら知らせの口が無い
         self.configured = True
         self.states: dict[int, tuple[Optional[str], Optional[str], Optional[str]]] = {}
+        self.expired: dict[str, str] = {}  # 切れている認証の種類と理由
         self.red: Optional[dict[str, Any]] = None  # デフォルトブランチの CI が落ちていればその値
 
     def limits(self, main: str) -> dict[str, Any]:
         return LIMITS
+
+    def auth(self, main: str) -> dict[str, str]:
+        return dict(self.expired)
 
     def measure(self, main: str, last: Any) -> trigger.Measured:
         return trigger.Measured("c1", self.lines, 0)
@@ -389,6 +394,28 @@ def test_知らせを送れなくても計画は止まらない(tmp_path: Path) 
     state = plan.turn(tmp_path, world, [MAIN])
     assert ("launch", 1) in world.calls
     assert state["notified"] == [f"{MAIN}|ask|7"]  # 送れない知らせを周ごとに送り直さない
+
+
+def test_gh_の認証が切れると判断も新しい_ndf_run_も始めず_直すと止めた所から続く(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1, 2])], concurrency=1)
+    plan.turn(tmp_path, world, [MAIN])
+    world.calls.clear()
+    world.expired = {"gh": "GitHub の認証が切れている"}
+    world.states[1] = ("done", None, None)  # スロットが空いたが、認証が切れているので 2 を流さない
+    done: list[dict[str, Any]] = []
+    resting = threading.Thread(target=lambda: done.append(plan.turn(tmp_path, world)))
+    resting.start()
+    end = time.monotonic() + 30
+    while (got := plan.last_cycle(tmp_path)) is None or not got.data or not got.data["repos"][MAIN]["auth"]:
+        assert time.monotonic() < end, "待ちの上限を超えた"
+        time.sleep(0.05)
+    assert got.data["repos"][MAIN]["auth"] == {"gh": "GitHub の認証が切れている"}
+    assert world.calls == []
+    world.expired = {}  # 認証を直す
+    resting.join(60)
+    assert world.calls == [("launch", 2)]
+    entry = done[0]["repos"][MAIN]
+    assert (entry["auth"], entry["running"], entry["queue"]) == ({}, [2], [])
 
 
 def test_デフォルトブランチの_CI_が落ちている間はマージを止め_直す_Issue_を_1_件だけ先頭に入れ_直ったら止めを外す(tmp_path: Path) -> None:

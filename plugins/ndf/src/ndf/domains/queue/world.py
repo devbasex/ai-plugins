@@ -11,6 +11,7 @@
   止めるのは `ndf run --stop` と同じ口（`stop.stop_issues`）で行う（#5892）
 - 人へ知らせるときは `ndf notify` と同じ Slack の口（`notify.slack_settings`・`notify.slack_call`）で 1 回送る。設定は
   環境変数とメインディレクトリから上の `.env` から読み、無ければ送らない（#5896）
+- 認証（gh・`claude auth status`・クラウド）は周ごとに確かめ、切れた種類と理由を返す（`auth`。#5895）
 """
 
 from __future__ import annotations
@@ -32,8 +33,9 @@ from ndf.contracts import limits
 from ndf.core import branch_strategy, places
 from ndf.domains.queue import trigger
 from ndf.domains.queue.plan import FINISHED, STALLED
+from ndf.domains.relay import account_metered
 from ndf.domains.release import ndf_settings
-from ndf.domains.run import children, debt, destination, flow, gate, halt, order, report, stop
+from ndf.domains.run import children, debt, destination, detach, flow, gate, halt, order, report, stop
 from ndf.domains.run.outside import Failed, Outside
 from ndf.progress import records
 
@@ -133,6 +135,31 @@ class World:
 
     def limits(self, main: str) -> Mapping[str, Any]:
         return ndf_settings.load(Path(main)).queue
+
+    def auth(self, main: str) -> dict[str, str]:
+        """切れている認証（`plan.AUTH_KINDS` の種類）と理由。すべて通れば空。
+
+        gh は GitHub へ 1 回要求して 401（認証が無いを含む）だけを切れとみなす（届かない失敗は測る側が扱う）。
+        AI は、Bedrock を使う環境ならクラウド（`aws sts get-caller-identity`）、ほかは `claude auth status`
+        （ログインと `configDirectory`。`ndf run --detach` と同じ確かめ）を見る。"""
+        out: dict[str, str] = {}
+        try:
+            self._hub(main).rest("GET", "/rate_limit")
+        except github.GitHubError as exc:
+            if exc.status == 401 or (exc.status == 0 and not exc.passing):
+                out["gh"] = f"GitHub の認証が切れている（{exc}）。gh auth login する"
+        target = account_metered.from_env(os.environ)
+        if target is not None:
+            fail = account_metered.verify_identity(os.environ, target)
+            if fail is not None:
+                out["cloud"] = (
+                    f"{target.label()} の認証が切れている（{fail[1] or fail[0]}）。aws sso login --profile {target.profile} などで入り直す"
+                )
+        else:
+            problem = detach.account_login_problem(os.environ, Path(main), self.account)
+            if problem is not None:
+                out["claude"] = problem
+        return out
 
     def _base(self, main: str) -> tuple[git.Git, str, str]:
         """デフォルトブランチを取得し、git・名前・先頭のコミットを返す。"""
