@@ -16,7 +16,7 @@ from typing import Any, Optional
 from ndf.adapters.git import MERGE_HEAD, Git
 from ndf.adapters.github_pulls import pull_url
 from ndf.core import json_pointer, places, uv_share
-from ndf.domains.run import children, compose, deploys, destination, gate, leftover, material, order, reviews, room, terms
+from ndf.domains.run import children, compose, deploys, destination, gate, leftover, material, order, regenerate, reviews, room, terms
 from ndf.domains.run import switch as mode_switch
 from ndf.domains.run.docs import design_chapters, docs
 from ndf.domains.run.flow import Action, Job, Waiting, definition_file, take_answer
@@ -297,30 +297,33 @@ def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
             break
         except Behind as behind:
             job.say(f"{behind} → マージ先を作業場所へマージする")
-            _take_base_or_claim(job, Git(tree), files)
+            _take_base_or_claim(job, Git(tree), files, step["seconds"])
     if job.data.get("hold"):
         order.drop_turn(job)
 
 
-def _take_base_or_claim(job: Job, git: Git, files: list[str]) -> None:
+def _take_base_or_claim(job: Job, git: Git, files: list[str], seconds: float) -> None:
     """マージ先を作業場所へマージする。衝突して、これから解く衝突で押さえる回数に届くなら、解く前に順番を押さえる。"""
     try:
-        _take_base(job, git)
+        _take_base(job, git, seconds)
     except Conflict:
         if job.data["conflicts"] + 1 >= order.HOLD_AFTER:
             order.claim_turn(job, files)
         raise
 
 
-def _take_base(job: Job, git: Git) -> None:
-    """マージ先を作業場所へマージして push する。衝突したら、マーカーを残したまま `Conflict`。"""
+def _take_base(job: Job, git: Git, seconds: float) -> None:
+    """マージ先を作業場所へマージして push する。生成物だけの衝突は作り直して解き（`regenerate`）、ほかの衝突は、マーカーを残したまま `Conflict`。"""
     remote, base = job.data["remote"], job.data["base"]
     with _SHARED:
         git.fetch_branch_or_raise(remote, base)
     merged = git.attempt("merge", "-m", f"{base} をマージする", f"{remote}/{base}")
     if merged.returncode != 0:
-        files = git.run("status", "--short")
-        raise Conflict(f"{base} と衝突した", f"{base} をマージすると衝突した。マーカーが作業場所に残っている\n{files}\n{merged.stdout}")
+        note = regenerate.settle_generated(job, git, seconds, _compose_env(job))
+        if note is not None:
+            files = git.run("status", "--short")
+            log = f"{base} をマージすると衝突した。マーカーが作業場所に残っている\n{files}\n{merged.stdout}"
+            raise Conflict(f"{base} と衝突した", f"{log}\n{note}" if note else log)
     git.run("push", remote, job.data["branch"])
 
 
