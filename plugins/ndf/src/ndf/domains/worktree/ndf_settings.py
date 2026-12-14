@@ -32,6 +32,7 @@ VERSION = guard_decide.WORKTREE_VERSION
 DEPS = "deps"
 LOCALENV = "localenv"
 TESTENV = "testenv"
+MAX_RUNNING = "max_running"
 LOCAL_KEYS: dict[str, type] = {"follow_branch": bool, LOCALENV: dict, TESTENV: dict}
 # 個人設定の testenv から重ねない項目（追跡されない設定から、人の操作なしで動くコマンドや公開の設定を差し込ませない。#5456 の決定 8）
 SHARED_STORE = "shared_store"
@@ -73,6 +74,15 @@ class NdfSettings:
         """セクション（`deps`・`localenv`・`testenv` など）の値。無い・オブジェクトでなければ `None`。"""
         value = self.raw.get(name)
         return value if isinstance(value, dict) else None
+
+    @property
+    def max_running(self) -> Optional[int]:
+        """動かしておく割り当ての無い環境の数の上限（`testenv.max_running`）。無ければ `None`、形が違えば `NdfSettingsError`。"""
+        section = self.section(TESTENV)
+        value = section.get(MAX_RUNNING) if section is not None else None
+        if value is not None and (type(value) is not int or value < 1):
+            raise NdfSettingsError(f"{TESTENV}.{MAX_RUNNING} は 1 以上の整数で書く: {value!r}")
+        return value
 
     @property
     def follow_branch(self) -> bool:

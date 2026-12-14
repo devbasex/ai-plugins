@@ -20,7 +20,8 @@ PR 1 件ごとに、メインディレクトリの排他（`mainlock`）を取�
 更新してから `git merge --ff-only <リモート名>/<ベースブランチ>` でマージする（`git branch -d` は HEAD に含まれたブランチだけを消す）。
 読み手役に読ませた承認資料のコピー（表 ndf-files の reading-materials）は、渡した PR に限らず、閉じた PR のものを消す。渡していない PR の状態は、渡した PR を読むクエリが
 100 件に満たない残りの分で読む。読めなかった PR のコピーは残し、次のクリーンアップで確かめる（#4446）。
-最後に `git worktree prune` を打ち、worktree の消えた割り当てのテスト環境を回収する（`testenv.reclaim`）。
+最後に `git worktree prune` を打ち、worktree の消えた割り当てのテスト環境を回収し（`testenv.reclaim`）、割り当ての無い環境を見回って
+片付ける（`compose_sweep.sweep`。#5458）。
 `git pull` は使わない（`FETCH_HEAD` をほかのセッションの fetch と取り合い、マージが止まる。#3317）。
 """
 
@@ -38,7 +39,18 @@ from ndf.adapters.github import Pull
 from ndf.contracts import facts
 from ndf.core import places
 from ndf.core.branch_strategy import Strategy
-from ndf.domains.worktree import mainlock, merged_decide, ndf_settings, outcomes, removal, repo, testenv, trash
+from ndf.domains.worktree import (
+    compose_sweep,
+    compose_sweep_decide,
+    mainlock,
+    merged_decide,
+    ndf_settings,
+    outcomes,
+    removal,
+    repo,
+    testenv,
+    trash,
+)
 
 # 未コミットの変更を理由に並べるパスの上限
 LISTED = 5
@@ -52,6 +64,8 @@ class PullsReader(Protocol):
     repo: str
 
     def pulls(self, numbers: Iterable[int], spare: Iterable[int] = ()) -> dict[int, Optional[Pull]]: ...
+
+    def pulls_by_head(self, branches: Iterable[str]) -> dict[str, list[Pull]]: ...
 
 
 @dataclass
@@ -229,6 +243,17 @@ def keep_reason(main: Git, main_dir: Path, branch: str, strategy: Strategy, remo
     return keep
 
 
+def merged_branches(main: Git, main_dir: Path, hub: PullsReader, strategy: Optional[Strategy], remote: str) -> compose_sweep.Landed:
+    """渡したブランチのうち、PR がマージ済みで、開いた PR が無く、残す理由（`keep_reason`）の無いものを返す関数。"""
+
+    def pick(branches: Iterable[str]) -> set[str]:
+        found = {b: [p for p in pulls if not p.cross_repository] for b, pulls in hub.pulls_by_head(branches).items()}
+        done = [b for b, pulls in found.items() if any(p.merged for p in pulls) and all(p.state != "open" for p in pulls)]
+        return {b for b in done if strategy is None or keep_reason(main, main_dir, b, strategy, remote) is None}
+
+    return pick
+
+
 def _one(main: Git, main_dir: Path, pull: Pull, keep: Optional[str], rec: Record) -> None:
     if keep is not None:
         rec.add("branch", pull.head_ref, outcomes.KEPT, keep)
@@ -293,7 +318,8 @@ def _drop_closed_copies(copies: dict[int, list[Path]], pulls: dict[int, Optional
 def after_merge(main_dir: Path, numbers: list[int], hub: PullsReader, snapshot: Optional[Path] = None) -> Record:
     """マージの後のクリーンアップを行い、記録を返す。"""
     main = Git(main_dir)
-    ndf_settings.load(main_dir)  # 旧いキーの残る worktree の設定では片付けない
+    decl = ndf_settings.load(main_dir)  # 旧いキーの残る worktree の設定では片付けない
+    limit = decl.max_running if decl is not None else None
     strategy = strategy_of(main_dir, snapshot)
     copies = _material_copies(hub.repo)
     pulls = hub.pulls(numbers, spare=copies)
@@ -319,4 +345,6 @@ def after_merge(main_dir: Path, numbers: list[int], hub: PullsReader, snapshot: 
             rec.items.extend({**i, "swept": True} for i in testenv.reclaim(t))
         except testenv.TestenvError as exc:  # worktree とブランチは片付け済み。全体を止めず、回収しなかったことを残す
             rec.add("testenv", "reclaim", outcomes.KEPT, f"回収しなかった: {exc}", swept=True)
+    found = compose_sweep.sweep(main_dir, merged_branches(main, main_dir, hub, strategy, remote), compose_sweep.Options(limit, apply=True))
+    rec.items.extend(i for i in found if i.get("verdict") != compose_sweep_decide.KEEP)
     return rec
