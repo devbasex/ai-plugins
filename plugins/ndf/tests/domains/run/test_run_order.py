@@ -209,9 +209,9 @@ def test_別のマシンの押さえもロックから読んで待ち_止まっ�
 
     hub = SimpleNamespace()
     monkeypatch.setattr(own_locks, "_is_closed", lambda *_: False)
-    own_locks.tend_locks(ga, hub, "origin", {8: lock.read_locks(ga, "origin")[8]}, [8], [8])
+    own_locks.tend_locks(ga, hub, "origin", {8: lock.read_locks(ga, "origin")[8]}, {8: {}})
     assert order.ahead(b, ["a.txt"]) == [8]  # 流している間は、queue が延ばしても残る
-    own_locks.tend_locks(ga, hub, "origin", {8: lock.read_locks(ga, "origin")[8]}, [8], [])
+    own_locks.tend_locks(ga, hub, "origin", {8: lock.read_locks(ga, "origin")[8]}, {})
     assert order.ahead(b, ["a.txt"]) == []  # 落ちた ndf run の押さえは queue が消す
 
     order.claim_turn(a, ["a.txt"])

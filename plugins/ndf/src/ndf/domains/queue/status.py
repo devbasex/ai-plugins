@@ -118,6 +118,12 @@ def _waiting_reasons(entry: Mapping[str, Any], number: int, common: list[str]) -
     return waits or [{"kind": SLOT}]
 
 
+def _holder_text(locked: Mapping[str, Any]) -> str:
+    """他のマシンが流している Issue の、マシンと進み具合。前のバージョンの NDF が掛けたロックは進み具合を持たない。"""
+    step, at = locked.get("step") or "不明", locked.get("progressed_at") or "不明"
+    return f"他のマシン {locked['machine']} が流している（工程: {step}・最後に進んだ時刻: {at}）"
+
+
 def _issue_rows(entry: Mapping[str, Any]) -> list[tuple[str, int, Optional[str]]]:
     """リポジトリ 1 つの Issue の（項目の result・番号・理由）。承認待ち（`APPROVALS`）は材料を添えるので入れない。"""
     rows = [("running", n, None) for n in entry["running"]]
@@ -127,7 +133,7 @@ def _issue_rows(entry: Mapping[str, Any]) -> list[tuple[str, int, Optional[str]]
     rows += [("stuck", s["issue"], s["reason"]) for s in entry["stuck"] if s["issue"] not in repeated]
     rows += [("asking", a["issue"], a["question"]) for a in entry["asks"]]
     rows += [(VERIFYING, v["issue"], v["reason"]) for v in entry[VERIFYING]]  # 確かめ待ち: reason は残りの条件
-    rows += [("locked", lk["issue"], f"他のマシン {lk['machine']} が流している") for lk in entry["locked"]]
+    rows += [("locked", lk["issue"], _holder_text(lk)) for lk in entry["locked"]]
     rows += [(REPEATED, n, f"同じ失敗: {r['kind']}") for r in entry[REPEATED] for n in r["issues"]]
     rows += [("answered", a["issue"], "承認した" if a["approved"] else f"却下した: {a['reason']}") for a in entry[ANSWERS]]
     return rows
@@ -153,9 +159,12 @@ def _repo_items(main: str, entry: Mapping[str, Any], common: list[str]) -> list[
     for a in entry[APPROVALS]:  # 承認待ち: 承認の材料（`ndf run` の記録の approval）を添えて問う（#5918）
         asked = {"kind": "issue", "name": f"#{a['issue']}", "repo": main, "result": "asking", "reason": a["question"]}
         items.append({**asked, "approval": a["approval"]})
+    holders = {f"#{lk['issue']}": {k: lk.get(k) for k in ("machine", "step", "progressed_at")} for lk in entry["locked"]}
     titles = {f"#{f['issue']}": f["title"] for f in entry[FACTS]}
     for item in items:
         item["title"] = titles.get(item["name"])
+        if item["result"] == "locked":
+            item["holder"] = holders[item["name"]]
         if item["result"] in ("queued", BLOCKED):
             number = int(item["name"][1:])
             item["position"] = entry["queue"].index(number) + 1 if item["result"] == "queued" else None

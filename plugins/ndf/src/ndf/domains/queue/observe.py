@@ -16,8 +16,8 @@ NDF の新しいバージョンのために止まった `ndf run`（`NEWER_VERSI
 動いているのに記録が決まった時間変わらない `ndf run`（`STALLED`）は、`ndf run --stop` と同じ口で止めてから止まりとして判断へ渡す（#5892）。
 
 マシン間の取り合いは GitHub だけで防ぐ（#5926）。周の初めに、リポジトリごとにマシン間のロック（`ndf run` が掛ける git ref。
-`domains.run.lock`）を 1 回で読み、他のマシンが流している Issue（計画の `locked`）を流さない。このマシンのロックのうち、流している・
-止まって持ち続けている Issue のものはここで延ばし、待ち行列の Issue のものは延ばさず、閉じた Issue のものは外す（`own_locks`。#5994）。取り合いに負けた `ndf run` は止まりにせず待ち行列へ戻し、ロックが外れたら流す。
+`domains.run.lock`）を 1 回で読み、他のマシンが流している Issue（計画の `locked`）を流さない。このマシンのロックのうち、`ndf run` が
+動いている Issue のものだけをここで延ばし、閉じた Issue のものは外す。止まった・並べただけの Issue のものは期限で外れる（`own_locks`。#5994・#6127）。取り合いに負けた `ndf run` は止まりにせず待ち行列へ戻し、ロックが外れたら流す。
 意味の順序は GitHub の Issue の依存（blocked by）で共有する。判断の AI が見つけた順序（回答の `blocked_by`）を依存へ足し、
 開いた blocked by が残る Issue（計画の `blocked`）は流さない。判断の AI が外すと決めた依存（回答の `remove_blocked_by`）は外す。
 相手がすべて、マージ済みで確かめだけが残る Issue なら待たない（#6117）。
@@ -53,6 +53,7 @@ from ndf.domains.queue.shape import (
     FIX_ENDED,
     LOOSE,
     NEWER_VERSION,
+    PARENTS,
     PATROL,
     RELEASE_HELD,
     RELEASE_RUN,
@@ -66,7 +67,6 @@ from ndf.domains.queue.shape import (
     drop_row,
     fix_of,
     locked_issues,
-    locks_to_renew,
     put_fix_first,
     release_row,
     release_state,
@@ -162,14 +162,17 @@ def _keep_previous(failure: str) -> Iterator[None]:
 
 
 def _read_shared(world: World, main: str, entry: dict[str, Any]) -> None:
-    """マシン間で共有するもの（他のマシンのロック・blocked by・流してよい範囲の中の Issue）を読んで計画へ写し、このマシンが持つロックを延ばす。
+    """マシン間で共有するもの（他のマシンのロック・blocked by・流してよい範囲の中の Issue）を読んで計画へ写し、このマシンの動いている `ndf run` のロックを延ばす。
     読めなければ前の値のまま続ける（`ndf run` が掛けるロックが取り合いを防ぐ）。"""
     with _keep_previous("ロックを読めない"):
-        others = world.locks(main, locks_to_renew(entry))
-        entry["locked"] = [{"issue": n, "machine": m} for n, m in sorted(others.items())]
+        others = sorted(world.locks(main).items())
+        entry["locked"] = [{"issue": n, "machine": lk.machine, "step": lk.step, "progressed_at": lk.progressed_at} for n, lk in others]
     with _keep_previous("Issue の依存を読めない"):
         entry["blocked"] = sorted(world.blocked(main))
         requeue_unblocked(entry)
+    with _keep_previous("子の Issue を持つ Issue を読めない"):
+        entry[PARENTS] = sorted(world.parents(main))
+        entry["queue"] = [n for n in entry["queue"] if n not in entry[PARENTS]]
     read_facts(world, main, entry)
     read_scope(world, main, entry)
 

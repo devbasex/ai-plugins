@@ -6,7 +6,7 @@
 - `ndf run` は Issue ごとに新しいセッションの子プロセスで起動し、終わるのを待たない（このプロセスが落ちても `ndf run` は続く）
 - 承認を待つ `ndf run` の材料は記録の `approval` から読み、人の回答は `ndf run <番号> --approve`（却下なら `--reject <理由>`）で渡す（#5918）
 - 中断の間は、流している Issue に `ndf run --stop` と同じ止める求め（`halt`）を書き、時間の上限を過ぎたら子の組を止める
-- マシン間のロック（`domains.run.lock`）は `git fetch` の 1 回で読み、このマシンのロックを延ばすか外す（`own_locks`。#5926）
+- マシン間のロック（`domains.run.lock`）は `git fetch` の 1 回で読み、このマシンの動いている `ndf run` のロックを延ばし、閉じた Issue のロックを外す（`own_locks`。#5926）
 - 意味の順序は GitHub の Issue の依存（REST の `/issues/{番号}/dependencies/blocked_by`）へ足し、判断が外すと決めたものを外す。開いた blocked by の数は
   Issue の一覧の `issue_dependencies_summary.blocked_by` で読む
 - 流してよい範囲の中の Issue も、開いている Issue の一覧のマイルストーン・ラベルと作成者から読む（#5958。作成者は `authors`。#6000）
@@ -245,22 +245,29 @@ class World:
         rows = self._rows(main, numbers)
         return next((r[NEWER_VERSION] for r in rows if NEWER_VERSION in r and r[NEWER_VERSION]["from"] == upgrade.OWN_VERSION), None)
 
-    def locks(self, main: str, mine: Sequence[int]) -> dict[int, str]:
-        """他のマシンが流している Issue → マシンの名前。このマシンのロックは、`mine` の Issue のものを延ばし、閉じた Issue のものを外す。"""
+    def locks(self, main: str) -> dict[int, lock.Lock]:
+        """他のマシンが流している Issue → そのロック。このマシンのロックは、`ndf run` が動いて進んでいる Issue の
+        ものだけを延ばし、閉じた Issue のものを外す。記録が長く変わらないもの（`run_progress.stalled_reason`）は延ばさない。"""
         repo_git, who = self._git(main), lock.machine()
         remote = repo_git.remote()
         found = lock.read_locks(repo_git, remote)
         own = {n: held for n, held in found.items() if held.machine == who}
         if own:
-            running = {int(r["name"][1:]) for r in self._rows(main, list(own)) if r["result"] == flow.RUNNING}
-            active = running | {n for n in own if self._alive(main, n)}
-            tend_locks(repo_git, self._hub(main), remote, own, mine, active)
+            rows = self._rows(main, list(own))
+            states = run_progress.read_states(rows, list(own), lambda number: self._alive(main, number))
+            found_rows = {int(r["name"][1:]): r for r in rows}
+            active = {n: found_rows[n] if n in found_rows else {} for n in own if states[n][0] == flow.RUNNING}
+            tend_locks(repo_git, self._hub(main), remote, own, active)
         return lock.running_elsewhere(found, who)
 
     def blocked(self, main: str) -> list[int]:
         """開いた blocked by を待つ、開いている Issue（`judge_materials.blocked_issues`）。"""
         hub = self._hub(main)
         return judge_materials.blocked_issues(hub, judge_materials.open_rows(hub), lambda numbers: self._rows(main, numbers))
+
+    def parents(self, main: str) -> list[int]:
+        """子の Issue を持つ、開いている Issue。"""
+        return [row["number"] for row in judge_materials.open_rows(self._hub(main)) if judge_materials.sub_issues(row)["total"]]
 
     def issue_facts(self, main: str, numbers: Sequence[int]) -> list[dict[str, Any]]:
         """Issue ごとの題と、開いた blocked by の相手（リポジトリと番号）。読めない番号は入らない。"""

@@ -7,17 +7,18 @@
 from __future__ import annotations
 
 import subprocess
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 import pytest
 from ndf.adapters import git as git_adapter
-from ndf.domains.queue import plan, shape
+from ndf.domains.queue import observe, plan, status
 from ndf.domains.queue import world as world_mod
 from ndf.domains.run import lock
 
-from .test_queue_plan import MAIN, Fake, answer
+from .test_queue_plan import MAIN, Fake, _close, answer  # noqa: F401 自動で使う fixture も持ち込む
 
 
 def _git(cwd: Path, *args: str) -> None:
@@ -45,7 +46,7 @@ class Machine(Fake):
         _git(origin.parent, "clone", "-q", str(origin), str(clone))
         self.g, self.who, self.stale = git_adapter.Git(clone), who, False
 
-    def locks(self, main: str, mine: Any) -> dict[int, str]:
+    def locks(self, main: str) -> dict[int, lock.Lock]:
         return {} if self.stale else lock.running_elsewhere(lock.read_locks(self.g, "origin"), self.who)
 
     def launch(self, main: str, number: int) -> None:
@@ -64,7 +65,7 @@ def test_2_つの_queue_が同じリポジトリを回しても同じ_Issue_を�
     state = plan.turn(tmp_path / "qb", b, [MAIN])
     assert [c for c in a.calls if c[0] == "launch"] == [("launch", 1)]
     assert [c for c in b.calls if c[0] == "launch"] == [("launch", 2)]  # a が流している 1 を飛ばす
-    assert state["repos"][MAIN]["locked"] == [{"issue": 1, "machine": "a"}]
+    assert [(lk["issue"], lk["machine"]) for lk in state["repos"][MAIN]["locked"]] == [(1, "a")]
 
 
 def test_取り合いに負けた_queue_は止まりにせず待ち行列へ戻して次の_Issue_へ進む(tmp_path: Path, origin: Path) -> None:
@@ -154,24 +155,95 @@ class Hub:
         return {"state": "closed" if number in self.closed else "open"}
 
 
-def test_queue_は持ち続ける_Issue_のロックだけを延ばし_閉じた_Issue_のロックは外す(
+def _queue_world(main: Path, hub: Hub, rows: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch) -> world_mod.World:
+    """マシン a の本物の外の口。GitHub は `hub`、`ndf run` の記録は `rows`。"""
+    monkeypatch.setenv(lock.MACHINE_ENV, "a")
+    world = world_mod.World(1)
+    monkeypatch.setattr(world, "_hub", lambda _main: hub)
+    monkeypatch.setattr(world, "_run_folder", lambda _main: main.parent / "run")
+    monkeypatch.setattr(world_mod.report, "progress_rows", lambda folder, numbers: rows)
+    return world
+
+
+def test_queue_は動いている_ndf_run_のロックだけを延ばし_閉じた_Issue_のロックは外す(
     tmp_path: Path, origin: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _git(tmp_path, "clone", "-q", str(origin), "a")
-    main, g = tmp_path / "a", git_adapter.Git(tmp_path / "a")
-    at = datetime.now(timezone.utc) - timedelta(hours=1)
-    before = {n: lock.take_lock(g, "origin", n, "a", at).lock for n in range(1, 9)}
-    before[9] = lock.take_lock(g, "origin", 9, "b", at).lock
-    monkeypatch.setenv(lock.MACHINE_ENV, "a")
-    hub, world = Hub(closed={2, 6, 7, 9}, unread={4}), world_mod.World(1)
-    monkeypatch.setattr(world, "_hub", lambda _main: hub)
-    monkeypatch.setattr(world, "_run_folder", lambda _main: tmp_path / "run")
-    rows = [{"name": "#7", "result": "running"}]
-    monkeypatch.setattr(world_mod.report, "progress_rows", lambda folder, numbers: rows)
-    entry = {**shape.new_entry(), "running": [1, 7], "again": [1], "queue": [5], "blocked": [5, 8]}
-    entry["stuck"] = [{"issue": n} for n in (2, 3, 4)]
-    assert world.locks(str(main), shape.locks_to_renew(entry)) == {9: "b"}
+    g, now = git_adapter.Git(tmp_path / "a"), datetime.now(timezone.utc)
+    before = {n: lock.take_lock(g, "origin", n, "a", now - timedelta(hours=1)).lock for n in range(1, 8)}
+    before[9] = lock.take_lock(g, "origin", 9, "b", now - timedelta(hours=1)).lock
+    hub, moved = Hub(closed={2, 6, 7, 9}, unread={4}), (now - timedelta(minutes=3)).isoformat()
+    rows = [
+        {"name": "#1", "result": "running", "step": "build", "updated_at": moved, "reason": None},
+        {"name": "#3", "result": "stopped", "step": "check", "updated_at": moved, "reason": "検査が落ちた"},
+        {"name": "#4", "result": "waiting", "step": "approve_merge", "updated_at": moved, "reason": "承認を待つ"},
+        {"name": "#5", "result": "running", "step": "check", "updated_at": (now - timedelta(days=1)).isoformat()},  # 進んでいない
+        {"name": "#7", "result": "running", "step": "cleanup", "updated_at": moved, "reason": None},
+    ]
+    world = _queue_world(tmp_path / "a", hub, rows, monkeypatch)
+    assert set(world.locks(str(tmp_path / "a"))) == {9}
     after = lock.read_locks(g, "origin")
-    assert set(after) == {1, 3, 4, 5, 7, 8, 9}  # 閉じた 2 と、計画に無い閉じた 6 は外れる。片付けの途中の 7 と他のマシンの 9 は残る
-    assert {n for n in after if after[n] != before[n]} == {1, 3, 4, 7, 8}  # 待ち行列の 5 は延ばさない
+    assert set(after) == {1, 3, 4, 5, 7, 9}  # 閉じた 2・6 は外れる。片付けの途中の 7 と他のマシンの 9 は残る
+    assert {n for n in after if after[n] != before[n]} == {1, 7}  # 止まった 3・承認待ちの 4・進んでいない 5 は延ばさない
+    assert (after[1].step, after[1].progressed_at) == ("build", moved)
     assert hub.unmarked == [2, 6]
+
+
+def test_止まった_Issue_のロックは_周を重ねても延びず_期限の後に別のマシンが取り直せる(
+    tmp_path: Path, origin: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _git(tmp_path, "clone", "-q", str(origin), "a")
+    _git(tmp_path, "clone", "-q", str(origin), "b")
+    a, b = git_adapter.Git(tmp_path / "a"), git_adapter.Git(tmp_path / "b")
+    held = lock.take_lock(a, "origin", 3, "a").lock
+    assert held is not None
+    held = lock.renew(a, "origin", replace(held, turn={"since": "前", "files": ["a.txt"]}))  # 落ちた ndf run が押さえを残した
+    assert held is not None
+    rows = [{"name": "#3", "result": "stopped", "step": "merge", "updated_at": held.at, "reason": "落ちた"}]
+    world = _queue_world(tmp_path / "a", Hub(closed=set(), unread=set()), rows, monkeypatch)
+    for _ in range(2):
+        world.locks(str(tmp_path / "a"))
+    left = lock.read_locks(b, "origin")[3]
+    assert (left.turn, left.expires) == (None, held.expires)  # 押さえは消え、期限は延びない
+    expired = datetime.fromisoformat(held.expires)
+    assert set(lock.running_elsewhere({3: left}, "b", expired - timedelta(seconds=1))) == {3}
+    assert lock.running_elsewhere({3: left}, "b", expired) == {}
+    assert lock.take_lock(b, "origin", 3, "b", expired).lock is not None
+
+
+def test_他のマシンの工程と最後に進んだ時刻が_status_に出る(tmp_path: Path, origin: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    a, b = Machine(origin, "a", []), Machine(origin, "b", [answer(queue=[1, 2])])
+    taken = lock.take_lock(a.g, "origin", 1, "a").lock
+    assert taken is not None
+    held = lock.Held(a.g, "origin", taken)
+    assert held.keep("check")
+    state = plan.turn(tmp_path / "qb", b, [MAIN])
+    monkeypatch.setattr(status.plan, "last_cycle", lambda _folder: plan.Cycle("queue-cycle-1", "SUCCESS", 1, state))
+    monkeypatch.setattr(status, "_stopping", lambda _main, _entry: 0)
+    (item,) = [i for i in status.state_result("queue", tmp_path, None)["items"] if i["result"] == "locked"]
+    assert item["name"] == "#1" and held.lock.progressed_at is not None
+    assert item["holder"] == {"machine": "a", "step": "check", "progressed_at": held.lock.progressed_at}
+    assert "check" in item["reason"] and held.lock.progressed_at in item["reason"]
+
+
+def test_子の_Issue_を持つ_Issue_は_並んでいても判断が選んでも流さない(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1, 2, 3])])
+    world.with_children = {1}
+    state = plan.turn(tmp_path, world, [MAIN])
+    assert [c for c in world.calls if c[0] == "launch"] == [("launch", 2), ("launch", 3)]
+    assert state["repos"][MAIN]["queue"] == [] and any("#1 " in e for e in state["judgments"][-1]["errors"])
+    entry = {**state["repos"][MAIN], "queue": [1, 4]}  # 前のバージョンの計画が並べていた
+    observe.observe_repo(world, MAIN, entry, None)
+    assert entry["queue"] == [4]
+
+
+def test_子の_Issue_を持つ_Issue_は_すべて閉じていても_一覧の集計から見分ける(monkeypatch: pytest.MonkeyPatch) -> None:
+    rows = [
+        {"number": 1, "sub_issues_summary": {"total": 14, "completed": 14}},
+        {"number": 2, "sub_issues_summary": {"total": 0, "completed": 0}},
+        {"number": 3},  # 集計を返さない GitHub
+    ]
+    world = world_mod.World(1)
+    monkeypatch.setattr(world, "_hub", lambda _main: None)
+    monkeypatch.setattr(world_mod.judge_materials, "open_rows", lambda _hub: rows)
+    assert world.parents(MAIN) == [1]
