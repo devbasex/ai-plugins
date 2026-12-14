@@ -1,4 +1,6 @@
-"""このマシンが持つ Issue のロックを、延ばすか外す: 計画が持つ Issue のロックは延ばし、閉じた Issue のロックは外す（#5994）。
+"""このマシンが持つ Issue のロックを、延ばすか外す: `ndf run` が動いている Issue のロックは延ばし、閉じた Issue のロックは外す（#5994）。
+
+止まった・人の回答を待つ・並べただけの Issue のロックは延ばさず、期限で外れるのに任せる。流していない Issue を、空きのある別のマシンから塞がない（#6127）。
 
 1 件の失敗は知らせて、残りのロックを続ける（1 件の失敗で、ほかのロックの期限を切らさない）。
 """
@@ -6,35 +8,44 @@
 from __future__ import annotations
 
 import sys
-from collections.abc import Collection, Mapping
+from collections.abc import Mapping
 from dataclasses import replace
+from typing import Any
 
 from ndf.adapters import git, github
 from ndf.domains.run import issues, lock
 
 
 def tend_locks(
-    repo_git: git.Git, hub: github.GitHub, remote: str, own: Mapping[int, lock.Lock], renewed: Collection[int], active: Collection[int]
+    repo_git: git.Git, hub: github.GitHub, remote: str, own: Mapping[int, lock.Lock], active: Mapping[int, Mapping[str, Any]]
 ) -> None:
-    """`own`（このマシンのロック）のうち、閉じた Issue のものを外し、`renewed` の Issue のものを延ばす。
+    """`own`（このマシンのロック）のうち、`active`（今動いている `ndf run` の Issue → 進み具合の行。記録がまだ無ければ空）のものだけを延ばし、
+    今の工程と最後に進んだ時刻を書く。
 
-    `active`（今動いている `ndf run`）の Issue は、自分の PR のマージで閉じて片付けの途中のことがあるので、閉じていても外さない。
-    動いていない Issue のマージの順番の押さえは、ほかのマシンが待ち続けないように消す（#6083）。"""
+    動いている Issue は、自分の PR のマージで閉じて片付けの途中のことがあるので、閉じていても外さない。
+    動いていない Issue のマージの順番の押さえは、ほかのマシンが待ち続けないように、期限を延ばさずに消す（#6083）。"""
     for number, held in own.items():
         try:
-            if number not in active and _is_closed(hub, number):
+            if number in active:
+                lock.renew(repo_git, remote, _with_progress(held, active[number]))
+            elif _is_closed(hub, number):
                 _drop_lock(repo_git, hub, remote, held)
-            elif number in renewed:
-                lock.renew(repo_git, remote, held if number in active else replace(held, turn=None))
+            elif held.turn is not None:
+                lock.clear_turn(repo_git, remote, held)
         except git.GitError as exc:
             print(f"#{number} のロックを延ばせない・外せない: {exc}", file=sys.stderr, flush=True)
 
 
+def _with_progress(held: lock.Lock, row: Mapping[str, Any]) -> lock.Lock:
+    """記録の進み具合を写したロック。記録にまだ無ければロックの値のまま。"""
+    return replace(held, step=row.get("step") or held.step, progressed_at=row.get("updated_at") or held.progressed_at)
+
+
 def _is_closed(hub: github.GitHub, number: int) -> bool:
-    """Issue が閉じているか。読めなければ開いているとみなす（止まった Issue のロックを失わない）。"""
+    """Issue が閉じているか。読めなければ開いているとみなす（開いている Issue のロックを、期限より前に外さない）。"""
     try:
         return issues.is_closed(hub, number)
-    except Exception as exc:  # noqa: BLE001 外部コマンド: GitHub のどの失敗でも、ロックを延ばして次の周で読み直す
+    except Exception as exc:  # noqa: BLE001 外部コマンド: GitHub のどの失敗でも、ロックを残して次の周で読み直す
         print(f"#{number} の状態を読めないので、開いているとみなす: {exc}", file=sys.stderr, flush=True)
         return False
 

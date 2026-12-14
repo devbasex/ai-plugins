@@ -22,13 +22,18 @@ def _entry(**over: Any) -> dict[str, Any]:
 def test_共有の読み取りがすべて失敗しても_前の値のまま理由を知らせて続ける(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    before = {"locked": [{"issue": 9, "machine": "b"}], "blocked": [8], "authors": "write", "in_scope": [1], "outside": 3, "facts": ["前"]}
+    before = {"locked": [{"issue": 9, "machine": "b"}], "blocked": [8], "parents": [7], "authors": "write", "in_scope": [1]}
+    before |= {"outside": 3, "facts": ["前"]}
     entry = _entry(queue=[1], **before)
-    assert observe.observe_repo(_breaks(Fake([]), monkeypatch, "locks", "blocked", "issue_facts", "in_scope"), MAIN, entry, None) == []
+    assert (
+        observe.observe_repo(_breaks(Fake([]), monkeypatch, "locks", "blocked", "parents", "issue_facts", "in_scope"), MAIN, entry, None)
+        == []
+    )
     assert {k: entry[k] for k in before} == before and entry["facts_at"] is None
     assert capsys.readouterr().err.splitlines() == [
         "ロックを読めない: 届かない",
         "Issue の依存を読めない: 届かない",
+        "子の Issue を持つ Issue を読めない: 届かない",
         "Issue の題と blocked by を読めない: 届かない",
         "流してよい範囲の Issue を読めない: 届かない",
     ]

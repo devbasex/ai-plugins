@@ -15,7 +15,7 @@ from typing import Any, Optional
 import pytest
 from ndf.domains.queue import account_usage, authors, observe, plan, priority, settle, shape, starts, trigger
 from ndf.domains.queue.pause import PAUSE
-from ndf.domains.run import halt, record
+from ndf.domains.run import halt, lock, record
 
 MAIN = "/repo/a"
 MATERIAL = {"what": "本番へのマージ", "pulls": ["https://github.com/o/r/pull/9"], "head": "abc", "risks": ["無し"]}
@@ -69,6 +69,7 @@ class Fake:
         self.red: Optional[dict[str, Any]] = None  # デフォルトブランチの CI が落ちていればその値
         self.closed: set[int] = set()  # 閉じている Issue
         self.waiting_for: dict[int, list[dict[str, Any]]] = {}  # 開いた blocked by の相手
+        self.with_children: set[int] = set()  # 子の Issue を持つ Issue
         self.faults: set[int] = set()  # 止まりの原因が NDF のコードにあると記録から確かめられる Issue
         self.hold_reason: Optional[str] = None  # 前のバージョンから間が無ければ、自動の PATCH を待たせる理由
         self.accounts: list[dict[str, Any]] = []  # アカウントごとの使用率の行（空なら絞らない）
@@ -94,8 +95,11 @@ class Fake:
     def newer_version(self, main: str, numbers: Any) -> Optional[dict[str, Any]]:
         return None
 
-    def locks(self, main: str, mine: Any) -> dict[int, str]:
+    def locks(self, main: str) -> dict[int, lock.Lock]:
         return {}
+
+    def parents(self, main: str) -> list[int]:
+        return sorted(self.with_children)
 
     def blocked(self, main: str) -> list[int]:
         return sorted(self.waiting_for)
