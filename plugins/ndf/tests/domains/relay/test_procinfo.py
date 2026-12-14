@@ -320,7 +320,7 @@ def test_5138_sweep_is_none_when_another_real_uid_can_act_as_me_on_macos(mac, id
     assert procinfo.sweep_cmdlines() is None
 
 
-def test_5138_sweep_blind_since_is_the_latest_start_time_rounded_like_proc_start(mac):
+def test_5138_sweep_blind_since_is_the_latest_start_time_rounded_to_two_digits(mac):
     mac(11, cmdline=psutil.AccessDenied, uid=OTHER_UID, create_time=100.126)
     mac(12, cmdline=psutil.AccessDenied, uid=OTHER_UID, create_time=300.987)
     mac(13, cmdline=psutil.AccessDenied, uid=OTHER_UID, create_time=200.5)

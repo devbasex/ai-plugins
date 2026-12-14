@@ -12,7 +12,7 @@ AI は起動するたびに中継のアカウントの登録簿から起動先�
 AI が満たせなかった受け入れ条件を返すと、PR はマージしても Issue は閉じず、結果の `items` は `partial` で残りを `unmet` に出す（#5834）。
 承認の工程（standard・strict の設計の承認と、運用中のフェーズの本番へのマージの承認）では止まり、結果の `items` の `approval` に
 何を承認するかと読む材料を返す。利用者が回答した後にだけ `--approve`（却下なら `--reject <理由>`）を添えて実行し直すと、回答を記録に残して続きから進む。
-運用中のフェーズで `merge_base_branch` の版上げの PR は、マージの前に承認で止まり、材料を結果の `metrics.release.approval` に返す。
+運用中のフェーズで `merge_base_branch`・`release_branch` の版上げの PR は、マージの前に承認で止まり、材料を結果の `metrics.release.approval` に返す。
 利用者が承認した後にだけ、Issue の番号を省いた `--release <幅> --approve` で続きから進む（#5851）。途中の進みは標準エラーに 1 行ずつ、結果は最後に結果 JSON で出す。
 始めに毎回、マージ・クローズの後に残ったブランチ・worktree・退避先を片付ける（`ndf worktree sweep` と同じ。残して知らせるものは `warnings`）。
 続けて、期間を過ぎて終わった Issue の記録を退避して消す（`retention`。`--report` の値は変わらない。#5889）。

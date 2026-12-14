@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.domains.relay import account_registry
+from ndf import process_start
 from ndf.domains.run import cli as run_cli
 from ndf.domains.run import flow, step_progress, steps
 from ndf.domains.run.outside import KEPT_TAIL
@@ -149,7 +149,7 @@ def test_一覧の形と大きさは変わらず_工程の経過と出力は_1_�
 ) -> None:
     folder = repo / ".ndf/run"
     folder.mkdir()
-    mine = {"pid": os.getpid(), "pid_start": account_registry.proc_start(os.getpid()), "host": socket.gethostname()}
+    mine = {"pid": os.getpid(), "pid_start": process_start.recorded_start(os.getpid()), "host": socket.gethostname()}
     sizes = []
     for text in ("", "x" * KEPT_TAIL):  # 出力の大きさは一覧に効かない
         for number in (7, 8):

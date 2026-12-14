@@ -23,10 +23,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, NamedTuple, Optional, Union
 
-import psutil
 from filelock import FileLock, Timeout
 
-from ndf import identity
+from ndf import identity, process_start
 from ndf.adapters import training, training_cache
 from ndf.contracts import facts, internal, limits
 from ndf.contracts.provider_flag import AUTH_KEEPER, checked_rows, declared_pairs, metered_checked, provider_on
@@ -293,36 +292,11 @@ def lease_dir(store: Path, name: str) -> Path:
     return store / LEASES_DIR / name
 
 
-def proc_start(pid: int) -> Optional[float]:
-    """プロセスの開始時刻（pid の使い回しと区別する）。無い・終わったプロセスは None。"""
-    try:
-        p = psutil.Process(pid)
-        if p.status() == psutil.STATUS_ZOMBIE:
-            return None
-        return round(p.create_time(), 2)
-    except psutil.Error:  # noqa: NDF401 外部コマンド: 無いプロセスは開始の時刻を持たない
-        return None
-
-
-def _seen(who: Any) -> Optional[bool]:
-    """届けの `owner`・`child` が生きているか。消えた・終わった・pid が使い回された（開始時刻が違う）と確かめられたら偽、
-    権限などで確かめられなければ None（生きているかもしれない）。開始時刻を記録していない `who` は偽。"""
-    if not (isinstance(who, dict) and isinstance(who.get("pid"), int) and isinstance(who.get("start"), (int, float))):
-        return False
-    try:
-        p = psutil.Process(who["pid"])
-        if p.status() == psutil.STATUS_ZOMBIE:
-            return False
-        return round(p.create_time(), 2) == who["start"]
-    except (psutil.NoSuchProcess, psutil.ZombieProcess):  # noqa: NDF401 外部コマンド: 消えたプロセスは使っていない
-        return False
-    except psutil.Error:  # noqa: NDF401 外部コマンド: 確かめられないプロセスは使っているかもしれない（届けを消さない）
-        return None
-
-
 def _alive(who: Any) -> bool:
-    """`_seen` が偽でない（確かめられないものも生きているとみなす）。"""
-    return _seen(who) is not False
+    """届けの `owner`・`child` が生きているか（確かめられないものも生きているとみなす）。開始時刻を記録していない `who` は偽。"""
+    if not (isinstance(who, dict) and isinstance(who.get("pid"), int)):
+        return False
+    return process_start.still_running(who["pid"], who.get("start")) is not False
 
 
 def _scan_leases(store: Path, name: str) -> Iterator[tuple[Path, Optional[dict[str, Any]]]]:

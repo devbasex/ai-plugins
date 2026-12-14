@@ -94,10 +94,10 @@ def test_login_problem_reports_other_config_dir(tmp_path: Path) -> None:
 
 def test_busy_elsewhere_only_for_running_record_of_other_live_process() -> None:
     me = {"status": flow.RUNNING, "pid": os.getpid(), "host": report.socket.gethostname()}
-    me["pid_start"] = report.account_registry.proc_start(os.getpid())
+    me["pid_start"] = report.process_start.recorded_start(os.getpid())
     assert not report.busy_elsewhere(me)
     parent = os.getppid()
-    other = {**me, "pid": parent, "pid_start": report.account_registry.proc_start(parent)}
+    other = {**me, "pid": parent, "pid_start": report.process_start.recorded_start(parent)}
     assert report.busy_elsewhere(other)
     assert not report.busy_elsewhere({**other, "status": flow.STOPPED})
     assert not report.busy_elsewhere({**other, "pid_start": "違う"})  # 落ちたプロセスの記録は続きから進めてよい

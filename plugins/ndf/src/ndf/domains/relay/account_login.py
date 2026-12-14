@@ -25,10 +25,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, NamedTuple, Optional, Union
 
-import psutil
 import tenacity
 
-from ndf import identity
+from ndf import identity, process_start
 from ndf.adapters import claude as claude_adapter
 from ndf.adapters import cli_floor, keychain
 from ndf.contracts import facts, limits
@@ -238,33 +237,24 @@ def _target(store: Path, name: str, environ: Mapping[str, str], pending: bool = 
     return account_files.Target(store, name, environ, pending)
 
 
-def _start_time(pid: int) -> Optional[float]:
-    try:
-        p = psutil.Process(pid)
-        if p.status() == psutil.STATUS_ZOMBIE:
-            return None
-        return round(p.create_time(), 2)
-    except psutil.Error:  # noqa: NDF401 外部コマンド: 無いプロセスは開始の時刻を持たない
-        return None
-
-
 def _read_pending(store: Path, name: str) -> Optional[dict[str, Any]]:
     try:
         d = json.loads((reg.pending_dir(store, name) / PENDING_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):  # noqa: NDF401 ファイル: 読めない途中の状態は無いものとして作り直す
         return None
-    ok = isinstance(d, dict) and isinstance(d.get("pid"), int) and isinstance(d.get("pid_start"), (int, float))
+    ok = isinstance(d, dict) and isinstance(d.get("pid"), int) and isinstance(d.get("pid_start"), (str, int, float))
     return d if ok else None
 
 
-def _alive(p: dict[str, Any]) -> bool:
-    return _start_time(p["pid"]) == p["pid_start"]
+def _alive(p: dict[str, Any]) -> Optional[bool]:
+    """待機中のログインが動いているか。確かめられなければ None。"""
+    return process_start.still_running(p["pid"], p["pid_start"])
 
 
 def waiting_until(store: Path, name: str, now: float) -> Optional[str]:
     """待機中のログインが生きていて期限内なら、その期限（ISO 8601）。無い・終わった・期限切れなら None（読むだけ）。"""
     p = _read_pending(store, name)
-    if p is None or not _alive(p) or _expired(store, name, now):
+    if p is None or _alive(p) is False or _expired(store, name, now):
         return None
     until = p.get("expires_at")
     return until if isinstance(until, str) else None
@@ -276,14 +266,14 @@ def discard_pending(store: Path, name: str, environ: Optional[Mapping[str, str]]
     macOS は途中の項目を先に消し、消せたときだけディレクトリを消す（消せなければ `LoginError` でディレクトリを残す。I18）。
     途中の `config` か、ログインの子を起動した記録 `pending.json` が無ければ項目に触れない（`security` を打たない）。"""
     p = _read_pending(store, name)
-    if p is not None and _alive(p):
+    if p is not None and _alive(p) is True:  # 確かめられないときは、pid を使い回した別のプロセスを止めないよう送らない
         for sig in (signal.SIGTERM, signal.SIGKILL):
             try:
                 os.killpg(p["pid"], sig)
             except OSError:
                 break
-            _wait_until(lambda: not _alive(p), limits.seconds("procs.stop-tree"))
-            if not _alive(p):
+            _wait_until(lambda: _alive(p) is not True, limits.seconds("procs.stop-tree"))
+            if _alive(p) is not True:
                 break
     d = reg.pending_dir(store, name)
     if account_files.keeps_in_keychain() and (d / PENDING_FILE).is_file() and _pending_config(store, name).is_dir():
@@ -423,7 +413,7 @@ def _start_held(store: Path, name: str, environ: Mapping[str, str], now: float) 
             os.close(rfd)
             os.close(ofd)
         expires = now + PENDING_TTL
-        started = _start_time(proc.pid) or 0.0  # noqa: NDF501 外部コマンド: 開始の時刻を読めなければ 0（生きているとみなさない）
+        started = process_start.recorded_start(proc.pid) or 0.0  # noqa: NDF501 外部コマンド: 開始の時刻を読めなければ 0（生きているとみなさない）
         row = {"version": 1, "name": name, "pid": proc.pid, "pid_start": started, "created_at": reg.iso_utc(now)}
         reg.write(d / PENDING_FILE, {**row, "expires_at": reg.iso_utc(expires), "expires": expires})
         url = _read_url(d / PENDING_OUT, proc)
@@ -447,7 +437,7 @@ def _wait_until(done: Callable[[], bool], seconds: float) -> bool:
 
 
 def _wait_exit(p: dict[str, Any]) -> bool:
-    return _wait_until(lambda: not _alive(p), limits.seconds("relay.login-exit"))
+    return _wait_until(lambda: _alive(p) is False, limits.seconds("relay.login-exit"))
 
 
 # 登録の後始末（`account_register.register` の `settle`。前の世代・新しい世代を受け、登録の排他の中で呼ばれる。偽を返せば失敗）

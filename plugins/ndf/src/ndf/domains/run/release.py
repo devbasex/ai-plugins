@@ -2,6 +2,8 @@
 
 バージョンアップの PR を作り、CI を待ってマージし、CD がタグと GitHub Release を作るまで待つ。AI も承認ゲートも通さない。
 
+版上げは 1 つのリポジトリに同時に 1 つだけ走る。始めにマシン間のロック（`lock.hold_release`）を取り、取れなければ何もせずに止まる（#6015）。
+
 続きの位置は記録を持たずに GitHub から読む。同じコマンドを実行し直すと、次の順で決まる。
 
 1. 今のバージョンのバージョンアップの PR がマージ済みで Release がまだ無い → CD の待ちから
@@ -15,7 +17,7 @@
 
 出した後に、前のバージョンから今のバージョンまでの負債を測り、決めた量を超えたらリファクタリングの Issue を 1 件起票する（`debt`。#5800）。
 
-運用中のフェーズで、版上げの PR が開発のブランチから本番ブランチへ入る設定（`merge_base_branch`）では、CI の後・マージの前に
+運用中のフェーズで、版上げの PR が開発のブランチから本番ブランチへ入る設定（`merge_base_branch`・`release_branch`）では、CI の後・マージの前に
 人の承認を待つ（`ApprovalWaiting`。#5851）。承認を求めた PR と先頭を記録（`release-approval.json`）に残し、`approve` が渡されても
 先頭が変わっていれば承認にせず、もう一度承認を求める。マージは承認した先頭を `expect_head` にして送る。
 """
@@ -38,7 +40,7 @@ from ndf.core import branch_strategy, places
 from ndf.domains.project import measure_ci
 from ndf.domains.release import assemble, forms_decide, gather, included_decide, names_decide, ndf_settings, notes_decide, record_decide
 from ndf.domains.release import version_decide, version_store
-from ndf.domains.run import debt, gate, issues, report
+from ndf.domains.run import debt, gate, issues, lock, report
 from ndf.domains.worktree import repo as worktrees
 
 T = TypeVar("T")
@@ -60,10 +62,11 @@ class ApprovalWaiting(ReleaseError):
 
 @dataclass(frozen=True)
 class _Run:
-    """1 回のリリースで使うもの。`tip` は版上げの PR の元になるブランチの先頭、`source` はその元になるブランチ、`target` は PR の宛て先、`unit` はバージョンを上げるユニット。
+    """1 回のリリースで使うもの。`tip` は版上げの PR の元になるブランチの先頭、`source` はその元になるブランチ、`target` は PR の宛て先、`unit` はバージョンを上げるユニット、`held` は版上げのロック。
 
-    元と宛て先はリリース方式（`release_strategy`）が決める（`branch_strategy.route_of`。`merge_base_branch` は base → production、
-    ほかは production → production）。"""
+    元と宛て先はリリース方式（`release_strategy`）が決める（`branch_strategy.route_of`。`merge_base_branch` と `release_branch` は
+    base → production、ほかは production → production）。`release_branch` の経路の元は、選んだスプリントを集める本番ブランチだが、
+    `ndf run` は Issue の PR を base へ入れるので、base の先頭を元にする（#6009）。"""
 
     git: git.Git
     hub: github.GitHub
@@ -73,6 +76,12 @@ class _Run:
     target: str
     strategy: branch_strategy.Strategy
     unit: version_store.Unit
+    held: lock.Held
+
+    def keep_lock(self) -> None:
+        """版上げのロックの期限を延ばす。別のマシンに取り直されていれば、続けずに止まる。"""
+        if not self.held.keep():
+            raise ReleaseError("版上げのロックを別のマシンが取り直した（期限が切れていた）。そのマシンが続きを進める")
 
     @property
     def formats(self) -> names_decide.NameFormats:
@@ -87,9 +96,15 @@ def release(level: str, repo: Path, runs: Sequence[Mapping[str, Any]] = (), appr
 
     `runs` は `ndf run` の記録の集計（`report.rows`）。入った Issue の時間と費用の中央値を PR の本文に載せる。
     `approve` は利用者の承認の回答。承認を待つ設定で、待っていた PR と先頭が今と同じときだけ承認として記録する。"""
-    run = _start_run(repo)
+    with lock.hold_release(repo) as held:
+        return _release_locked(level, held, repo, runs, approve)
+
+
+def _release_locked(level: str, held: lock.Held, repo: Path, runs: Sequence[Mapping[str, Any]], approve: bool) -> dict:
+    """版上げのロックを持って、GitHub から読んだ続きの位置から出す。待ちの前後ごとにロックを延ばす。"""
+    run = _start_run(repo, held)
     if _sync_back(run):
-        run = _start_run(repo)  # 前の実行が戻さずに止まった版上げを、起点の先頭に含める
+        run = _start_run(repo, held)  # 前の実行が戻さずに止まった版上げを、起点の先頭に含める
     store = run.store(run.git.workdir())
     current = _current_version(run, store)
     version, pull = current, _pull(run, current)
@@ -103,31 +118,36 @@ def release(level: str, repo: Path, runs: Sequence[Mapping[str, Any]] = (), appr
                 return _released_row(run, current, _pull(run, current), released)
             pull = _open_bump_pull(run, version, numbers, report.release_note(runs, numbers))
     if not pull.merged:
+        run.keep_lock()
         _await_ci(run, pull)
+        run.keep_lock()
         _hold_for_approval(run, repo, pull, approve)
         pull = _land_pull(run, pull)
+    run.keep_lock()
     released = _await_release(run, version, pull)
     row = {**_released_row(run, version, pull, released), "debt": _check_debt(run, version, pull)}
     _sync_back(run)
     return row
 
 
-def _start_run(repo: Path) -> _Run:
+def _start_run(repo: Path, held: lock.Held) -> _Run:
     """版上げの PR の元と宛て先のブランチとタグを取得し、元の先頭の設定からバージョンを上げるユニット（`release.plugin`。無ければ先頭のユニット）を決める。"""
     main_dir, remote = git.Git(repo).main_and_remote()
     repo_git = git.Git(main_dir)
-    route = branch_strategy.route_of(branch_strategy.load(repo))
-    if not route.release_pr or route.source is None:
+    declared = branch_strategy.load(repo)
+    route = branch_strategy.route_of(declared)
+    source = declared.base if route.collects_units else route.source
+    if not route.release_pr or source is None:
         raise ReleaseError("この設定（approval.target が production_pr）は版上げの PR を作らない。スプリントの PR が本番の PR を兼ねる")
-    for name in dict.fromkeys((route.source, route.target)):
+    for name in dict.fromkeys((source, route.target)):
         gather.fetch(repo_git, remote, name)
     gather.fetch_tags(repo_git, remote)
-    tip = repo_git.rev_parse(f"{remote}/{route.source}")
+    tip = repo_git.rev_parse(f"{remote}/{source}")
     strategy = branch_strategy.load_at_commit(repo_git, tip)
     hub = github.GitHub(repo_git.remote_repo(remote), github.client())
     units = version_store.load(main_dir, strategy, hub.repo).units_at(repo_git, tip)
     unit = next((u for u in units if u.name == strategy.release_plugin), units[0])
-    return _Run(repo_git, hub, remote, tip, route.source, route.target, strategy, unit)
+    return _Run(repo_git, hub, remote, tip, source, route.target, strategy, unit, held)
 
 
 def _current_version(run: _Run, store: version_store.VersionStore) -> str:
@@ -165,7 +185,7 @@ def _release_url(run: _Run, version: str) -> Optional[str]:
 def _pulls_since(run: _Run, store: version_store.VersionStore) -> list[int]:
     """元になるブランチに入り、まだ出していない PR の番号。
 
-    元が宛て先と同じ（`trunk` など）なら前のバージョンのタグから後、違えば（`merge_base_branch`）宛て先の先頭から後（`since_decide`）。"""
+    元が宛て先と同じ（`trunk` など）なら前のバージョンのタグから後、違えば（`merge_base_branch`・`release_branch`）宛て先の先頭から後（`since_decide`）。"""
     if run.source != run.target:
         since = run.git.rev_parse(f"{run.remote}/{run.target}")
     else:
@@ -191,6 +211,7 @@ def _open_bump_pull(run: _Run, version: str, numbers: list[int], measured: str) 
         work.run("add", "--all")
         trailers = f"{record_decide.included_trailer(numbers)}\n{assemble.notes_trailers(notes)}"
         work.run("commit", "--quiet", "--allow-empty", "-m", f"{title}\n\n{trailers}")
+        run.keep_lock()  # 設定の手順が長くかかっても、取り直したマシンの版上げの PR を上書きしない
         work.run("push", "--quiet", "--force", run.remote, f"HEAD:refs/heads/{branch}")
         reports = [ndf_settings.report_text(path, s, version) for s in ndf_settings.load(path).reports()]
     finally:
@@ -273,10 +294,12 @@ def _sync_back(run: _Run) -> bool:
         gather.fetch(run.git, run.remote, name)
     if run.git.is_ancestor(f"{run.remote}/{run.target}", f"{run.remote}/{base}"):
         return False
+    run.keep_lock()
     pull = _sync_pull(run, base)
     try:
         try:
             _await_ci(run, pull)
+            run.keep_lock()
             _land_pull(run, pull, github.MERGE_COMMIT)
         except ReleaseError:
             # 並んだ別の実行が先にマージしたか、本番ブランチが進んで PR の先頭が動いたときだけ、1 度だけ続ける
@@ -285,6 +308,7 @@ def _sync_back(run: _Run) -> bool:
                 raise
             if not now.merged:
                 _await_ci(run, now)
+                run.keep_lock()
                 _land_pull(run, now, github.MERGE_COMMIT)
     except ReleaseError as exc:
         where = pull_url(run.hub.repo, pull.number)

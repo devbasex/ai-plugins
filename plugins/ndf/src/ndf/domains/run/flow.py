@@ -32,9 +32,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from ndf import contracts
+from ndf import contracts, process_start
 from ndf.core import durable_calls, durable_locks
-from ndf.domains.relay import account_registry
 from ndf.domains.run import children, halt, lock, record, stops, upgrade
 from ndf.domains.run.outside import Conflict, Failed, Outside
 
@@ -257,7 +256,7 @@ def _run(job: Job, choose: Callable[[Job, Mapping[str, Any]], str], actions: Map
         job.say("は終わっている")
         return
     # 別のプロセスが、落ちて進んでいない記録を見分ける（`ndf run --status`）。開始時刻で pid の使い回しと区別する
-    job.save(pid=os.getpid(), pid_start=account_registry.proc_start(os.getpid()), host=socket.gethostname())
+    job.save(pid=os.getpid(), pid_start=process_start.recorded_start(os.getpid()), host=socket.gethostname())
     if "mode" not in job.data:
         step = load("mode")
         job.save(status=RUNNING, reason=None, step=step["id"])
