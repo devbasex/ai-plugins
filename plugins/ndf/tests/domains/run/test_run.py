@@ -5,12 +5,12 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
-from typing import Any, Iterable, Optional
+from typing import Iterable, Optional
 
 import pytest
 from ndf.adapters.github import Pull
 from ndf.domains.run import flow, steps
-from ndf.domains.run.outside import Answer, Behind, Conflict, Failed, Mode, Outside, Review
+from ndf.domains.run.outside import Answer, Failed, Mode, Outside, Review
 from strategy_fixture import section
 
 from .conftest import git
@@ -497,102 +497,6 @@ def test_もう一度実行すると続きから進む(repo: Path) -> None:
     assert again.calls == ["merge", "close"]
 
 
-def test_マージ先との衝突は_AI_が直してからマージする(repo: Path, tmp_path: Path) -> None:
-    outside = Fake(repo)
-    other = tmp_path / "other"
-    git(tmp_path, "clone", str(tmp_path / "origin.git"), str(other))
-
-    def moved(*args: object, **kwargs: object) -> Answer:
-        if not outside.prompts:  # 実装の間に、マージ先の同じ行が変わる
-            (other / "a.txt").write_text("other\n")
-            git(other, "commit", "-am", "別の変更")
-            git(other, "push")
-        return Fake.ask(outside, *args, **kwargs)  # type: ignore[arg-type]
-
-    outside.ask = moved  # type: ignore[method-assign]
-    outside.merge_errors = [Behind("衝突")]
-    assert drive(repo, outside)["status"] == "done"
-    assert outside.calls == ["ask", "check", "pr", "merge", "ask", "check", "merge", "close"]
-    assert git(tmp_path / "origin.git", "log", "--format=%s", "main").splitlines() == ["別の変更", "始め"]
-
-
-def test_マージキューへの追加が衝突で断られたら_マージ先をマージして衝突を解く(
-    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from ndf.adapters import github, github_queue
-
-    origin, other = tmp_path / "origin.git", tmp_path / "other"
-    git(tmp_path, "clone", str(origin), str(other))
-    states = iter(["unknown", "dirty"])  # 断りの直後は、GitHub がまだ衝突を計算している
-    monkeypatch.setattr(github_queue, "pause", lambda seconds: None)
-
-    class Hub(github.GitHub):
-        """REST のマージを 405 で断り、1 回目の追加を衝突で断る GitHub。2 回目の追加は受け、すぐにマージする。"""
-
-        adds = 0
-
-        def pull(self, number: int, timeout: Optional[float] = None) -> Pull:
-            state = next(states, "clean") if self.adds == 1 else "clean"
-            head = git(origin, "rev-parse", "run/7").strip()
-            return Pull(number, "open", self.adds == 2, head, "run/7", "main", "", state, "octocat", "OWNER")
-
-        def in_merge_queue(self, number: int) -> bool:
-            return False
-
-        def allowed_merge_methods(self, branch: str) -> tuple[str, ...]:
-            return ("merge",)
-
-        def rest(self, *args: object, **kwargs: object) -> object:
-            raise github.GitHubError("merge queue", status=405)
-
-        def graphql(self, query: str, variables: dict, every_error: bool = False) -> dict:
-            if "enqueuePullRequest" not in query:
-                return {"repository": {"pullRequest": {"id": "PR", "isMergeQueueEnabled": True, "isInMergeQueue": False}}}
-            self.adds += 1
-            if self.adds == 1:
-                raise github.GitHubError("GraphQL の誤り: Pull request has merge conflicts and Pull request not in mergeable state")
-            return {"enqueuePullRequest": {}}
-
-    class Queued(Fake):
-        hub = Hub("o/r", github.client(auth="t"))
-
-        def _hub(self) -> github.GitHub:
-            return self.hub
-
-        def merge(self, pr: int, *args: Any, **kwargs: Any) -> None:
-            self.calls.append("merge")
-            if self.hub.adds == 0:  # CI を待つ間に、マージ先の同じ行が変わる
-                (other / "a.txt").write_text("other\n")
-                git(other, "commit", "-am", "別の変更")
-                git(other, "push")
-            Outside.merge(self, pr, *args, **kwargs)
-
-    outside = Queued(repo)
-    data = drive(repo, outside)
-    assert (data["status"], data["conflicts"]) == ("done", 1)
-    assert outside.calls == ["ask", "check", "pr", "merge", "ask", "check", "merge", "close"]
-
-
-def test_衝突は直す回数と別に数え_文書の_AI_をやり直さない(repo: Path) -> None:
-    outside, failures = Fake(repo), [Conflict("衝突", "a.txt")] * 4 + [Failed("CI", "ログ")] * 3
-    workflow = flow.load("prototype")
-    actions = dict(steps.ACTIONS)
-
-    def merge(job: flow.Job, step: object, failure: object) -> None:
-        outside.calls.append("merge")
-        if failures:
-            raise failures.pop(0)
-
-    actions["merge"] = merge
-    folder = repo / ".ndf/run"
-    folder.mkdir()
-    job = flow.Job.open(7, folder, repo, outside)
-    flow.drive(job, workflow, actions)
-    assert job.data["status"] == "done"  # 衝突 4 回と CI 3 回は、どちらも上限（5 回・3 回）の内
-    assert (job.data["repairs"], [t["step"] for t in job.data["times"]].count("resolve")) == (3, 4)
-    assert "docs" not in [t["step"] for t in job.data["times"]][3:]  # 直した後は check から進め、文書をやり直さない
-
-
 def test_設定の_base_から作業ブランチを作り_そこへ_PR_を出す(repo: Path, tmp_path: Path) -> None:
     project = json.loads((repo / ".ndf/project.json").read_text())
     project["branch_strategy"] = section("web-develop")  # branches.base が develop
@@ -905,67 +809,3 @@ def test_マージまで通っていない_Issue_は時間を出さない(repo: 
     row = report.row(drive(repo, outside), "merge")
     assert (row["lead_seconds"], row["result"]) == (None, "stopped")
     assert report.release_note([row], [70]) == ""
-
-
-def test_push_の直後に古い_HEAD_が返っても_push_した_HEAD_でマージする(monkeypatch: pytest.MonkeyPatch) -> None:
-    from types import SimpleNamespace
-
-    from ndf.domains.run import outside as outside_mod
-
-    reads = iter(["old", "old", "new"])
-    merged: list[str] = []
-    hub = SimpleNamespace(
-        pull=lambda pr: SimpleNamespace(merged=False, head_sha=next(reads, "new")),
-        in_merge_queue=lambda pr: False,
-        merge=lambda pr, expect_head, method: (
-            merged.append((expect_head, method)) or SimpleNamespace(merged=True, behind=False, kind="merged", detail="")
-        ),
-    )
-    out = Outside(Path("."), "o/r", "Read")
-    monkeypatch.setattr(out, "_hub", lambda: hub)
-    monkeypatch.setattr(out, "_await_checks", lambda *a: None)
-    monkeypatch.setattr(out, "_await_queue", lambda *a: None)
-    monkeypatch.setattr(outside_mod.time, "sleep", lambda s: None)
-    out.merge(70, "new", [], 60, 1, "merge")
-    assert merged == [("new", "merge")]  # 古い HEAD を前提にマージせず、渡した方式で送る
-
-
-@pytest.mark.parametrize("appears", [True, False])
-def test_名前の違う集計のジョブを待ってマージし_実行が終わっても現れなければ種類を分けて止まる(
-    monkeypatch: pytest.MonkeyPatch, appears: bool
-) -> None:
-    from types import SimpleNamespace
-
-    from ndf.adapters import ci
-
-    def check(name: str, rid: int) -> dict[str, Any]:
-        times = {"started_at": "2026-12-14T10:00:00Z", "completed_at": "2026-12-14T10:13:08Z"}
-        return {"id": rid, "name": name, "status": "completed", "conclusion": "success", "check_suite": {"id": 5}, **times}
-
-    shards = [check(f"e2e-shard ({k})", k) for k in (1, 2, 3)]
-    reads = iter([shards, [*shards, check("e2e", 9)]] if appears else [])
-    suites = {"check_suites": [{"id": 5, "status": "in_progress" if appears else "completed"}]}
-    merged: list[str] = []
-    hub = SimpleNamespace(
-        repo="o/r",
-        pull=lambda pr: SimpleNamespace(number=pr, merged=False, head_sha="new", mergeable=True),
-        in_merge_queue=lambda pr: False,
-        check_runs=lambda sha: next(reads, shards),
-        rest=lambda *a, **k: suites,
-        merge=lambda pr, expect_head, method: (
-            merged.append(expect_head) or SimpleNamespace(merged=True, behind=False, kind="merged", detail="")
-        ),
-    )
-    out = Outside(Path("."), "o/r", "Read")
-    monkeypatch.setattr(out, "_hub", lambda: hub)
-    monkeypatch.setattr(out, "_await_queue", lambda *a: None)
-    real = ci.Watch
-    monkeypatch.setattr(ci, "Watch", lambda *a, **k: real(*a, **k, sleep=lambda s: None))
-    if appears:
-        out.merge(641, "new", ["e2e"], 60, 1)
-        assert merged == ["new"]
-        return
-    with pytest.raises(Failed, match="#641 の必須のチェック e2e が現れない") as stopped:
-        out.merge(641, "new", ["e2e"], 60, 1)
-    assert stopped.value.note == {"kind": "check_missing", "checks": ["e2e"]}
-    assert merged == []

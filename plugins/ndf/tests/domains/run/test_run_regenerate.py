@@ -82,7 +82,7 @@ def test_生成物だけの衝突は_AI_を呼ばずに作り直してマージ�
     outside = Generated(repo, other)
     data = drive(repo, outside)
     assert (data["status"], data["conflicts"]) == ("done", 0)
-    assert outside.calls == ["ask", "check", "pr", "merge", INDEX, "merge", "close"]
+    assert outside.calls == ["ask", "check", "pr", "merge", INDEX, "check", "merge", "close"]  # 作り直した後も、push の前に検査を通す
     assert "resolve" not in [t["step"] for t in data["times"]]
     _merge_branch(outside, tmp_path)
     assert _pushed(tmp_path, "index.md") == "first\nmine\nother\n"  # 両方の語が入り、マーカーは残らない
