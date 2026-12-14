@@ -9,10 +9,8 @@
 
 from __future__ import annotations
 
-import json
 import shutil
 from collections.abc import Mapping
-from pathlib import Path
 from typing import Any, Optional
 
 from ndf.adapters.git import MERGE_HEAD, Git
@@ -33,11 +31,6 @@ SUITES = "/test/suites"
 COMMIT_TOOLS = "/workflow/commit_tools"
 # 同じリポジトリの取得と worktree の増減は 1 つずつ行う（宛て先を決める取得と同じロック）
 _SHARED = destination.SHARED
-
-
-def _config_in(tree: Path) -> dict[str, Any]:
-    path = places.file_path("project", tree)
-    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
 
 def check_commands(project: Mapping[str, Any]) -> list[str]:
@@ -64,7 +57,7 @@ def missing_commit_tools(project: Mapping[str, Any]) -> list[str]:
 
 def prepare(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """作業場所を作り依存を用意する。commit の hook に要る道具が足りなければ、何も作らずに止まる（#5812）。"""
-    missing = missing_commit_tools(_config_in(job.main))
+    missing = missing_commit_tools(destination.config_in(job.main))
     if missing:
         raise Failed(f"commit の hook に要る道具が PATH に無い: {', '.join(missing)}。入れてからもう一度実行する")
     git, branch = Git(job.main), f"run/{job.number}"
@@ -96,7 +89,7 @@ def _compose_env(job: Job) -> dict[str, str]:
 def _ask(job: Job, step: Mapping[str, Any], failure: Optional[str], **extra: str) -> Answer:
     """工程の指示を AI に渡して回答を得て、費用を足す。`extra` は工程の指示だけが使う値。"""
     tree = job.tree
-    project = _config_in(tree)
+    project = destination.config_in(tree)
     scoped = [s[SCOPE_KEY] for s in json_pointer.value_of(project, SUITES, []) if s.get("kind") != "lint" and SCOPE_KEY in s]
     commands = [*check_commands(project), *(f"{c}（{{paths}} は触った所のテスト）" for c in scoped)]
     prompt = job.prompt(
@@ -175,7 +168,7 @@ def check(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         raise Failed("衝突マーカーが残っている", "\n".join(marks))
     git.run("add", "-A")  # 新しいファイルも検査の対象にする
     logs = []
-    for command in check_commands(_config_in(tree)):
+    for command in check_commands(destination.config_in(tree)):
         out = job.outside.command(command, tree, step["seconds"], env=_compose_env(job))
         if out is not None:
             logs.append(f"## {command}\n{out}")
@@ -289,7 +282,7 @@ def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         try:
             head = Git(tree).run("rev-parse", "HEAD").strip()
             gate.hold_to_approved(job, head)  # 承認した先頭を expect_head にしてマージする
-            checks = means.decide(_config_in(tree)).required
+            checks = means.decide(destination.config_in(tree)).required
             job.outside.merge(job.data["pr"], head, checks, step["seconds"], step["interval"], destination.merge_commit(job))
             break
         except Behind as behind:
