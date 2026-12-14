@@ -83,7 +83,7 @@
           },
           "term": {
             "type": "string",
-            "description": "用語（glossary meanings・spec）か、旧い形の参照を持つ用語集の語（issues check）"
+            "description": "用語（glossary meanings・spec）か、旧い形の参照を持つ用語集の語（issues check）か、断片の無いモジュール・工程の名前（docs build）"
           },
           "word": {
             "type": "string",

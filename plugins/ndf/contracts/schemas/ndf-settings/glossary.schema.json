@@ -32,6 +32,10 @@
       "type": "string",
       "description": "用語集の SSOT のパス（リポジトリの根から）"
     },
+    "terms_dir": {
+      "type": "string",
+      "description": "語の断片（*.json。1 語 1 ファイルで、中身は SSOT の terms の 1 件と同じ形）の保存先。SSOT の語の後に名前の順で足して読む。省くと SSOT だけを読む"
+    },
     "document": {
       "type": "string",
       "description": "生成する索引の文書のパス"

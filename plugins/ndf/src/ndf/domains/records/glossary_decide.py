@@ -42,6 +42,8 @@ class Layout:
     document: str
     document_dir: str
     max_lines: int
+    # 1 語 1 ファイルの語の断片（`*.json`）の保存先。使わなければ空
+    terms_dir: str = ""
 
 
 def _cell(value: Any) -> str:

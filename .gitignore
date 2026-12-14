@@ -77,3 +77,9 @@ node_modules/
 
 # 承認資料。配布の工程が書く記録で、コミットしない（#2009）
 issues/approval-*.md
+
+# 断片から組み立てる文書と、用語集から作る文書。追跡せず、CI が組み立てて docs のブランチへ置く（#6088）
+/docs/ndf/*
+!/docs/ndf/fragments/
+/docs/glossary.md
+/docs/glossary/*.md
