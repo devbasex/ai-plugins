@@ -49,8 +49,11 @@ def test_回っている計画の上限を上げると_休みを終えて空い�
     world = Fake([answer(queue=[1, 2, 3, 4])], concurrency=1)
     with capsys.disabled():  # DBOS のログの出力先が、テストの後に閉じる capsys のストリームを掴まない
         plan.turn(folder, world, [str(repo)])
+    looked = threading.Event()  # 使用率は、周が上限を読んだ後に読む
+    monkeypatch.setattr(world, "usage", lambda: looked.set() or [])
     resting = threading.Thread(target=lambda: plan.turn(folder, world))
     resting.start()  # 1 を流していてスロットが無いので、本物の間隔（300 秒）で休む
+    assert looked.wait(60)  # 前の上限を読む前に変えると、周が休まずに終わり、足すメッセージの届く周が無くなる
     with monkeypatch.context() as patch:
         patch.setattr(queue_cli.record, "stop_dbos", lambda: None)  # 同じプロセスで回している計画の DB を閉じない
         patch.setattr(queue_cli.runner, "live_runner", lambda _folder: {"pid": 1, "host": "h"})  # 別のプロセスが回している
