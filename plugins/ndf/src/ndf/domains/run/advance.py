@@ -52,9 +52,9 @@ def run_all(
 
 def _answer_all(jobs: Sequence[flow.Job], approved: bool, reason: Optional[str]) -> None:
     """どの Issue にも承認の回答を記録する。待っていない Issue が 1 つでもあれば、どれにも書かずに `flow.NotWaiting`。"""
-    others = [j for j in jobs if j.data.get("status") != flow.WAITING]
+    others = [j for j in jobs if not flow.takes_answer(j)]
     if others:
-        raise flow.NotWaiting(f"承認を待っていない Issue がある: {', '.join(f'#{j.number}' for j in others)}")
+        raise flow.NotWaiting(f"回答で進む承認を待っていない Issue がある: {', '.join(f'#{j.number}' for j in others)}")
     for job in jobs:
         flow.answer(job, approved, reason)
 
@@ -92,7 +92,7 @@ def _stop_previous_children(jobs: Sequence[flow.Job], folder: Path) -> list[flow
 
 def _claim_and_run(job: flow.Job, main: Path, outside: Outside) -> None:
     """Issue 1 件を進める。ロックは流し始めるときに掛け、終わったらすぐ外す（順番を待つ Issue には掛けない。#5994）。"""
-    claims.reopen_partial(job, outside)
+    claims.reopen_finished(job, outside)
     if job.data.get("status") != flow.DONE and claims.lock_all([job], main, outside):
         return
     try:

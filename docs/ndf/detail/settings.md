@@ -104,7 +104,7 @@ flowchart LR
 3. 消した項目の表（`contracts/data/ndf-settings-renames.json`）にある項目が残れば、場所と `ndf settings migrate` を示して止まる。ブランチ戦略は `.ndf/project.json` の `branch_strategy` だけから読み、ほかのファイルに残ったキーは探さない
 4. `ndf settings migrate` は、差分とハッシュを示す実行と、そのハッシュを渡して書く実行に分ける
 
-ブランチ戦略の `branches` は、本番（`production`）・開発（`base`）に加えて、本番の前に確かめる検証ブランチの一覧（`verify`。ブランチと、あればデプロイの workflow）を持てる。使い方は [自動開発](run.md#工程) にある。テストのコマンドは `.ndf/project.json` の `test` だけが持つ。`.ndf/pace.json` が持つのは、承認ゲートで照らすレッドラインのパス（`boundary_paths`）と、検査のトリガーの行数の閾値（`triggers.lines`）だけである。
+ブランチ戦略の `branches` は、本番（`production`）・開発（`base`）に加えて、本番の前に確かめる検証ブランチの一覧（`verify`。ブランチと、あればデプロイの workflow）を持てる。使い方は [自動開発](run.md#工程) にある。承認を取る PR（`approval.target`）・承認の取り方（`approval.via`）・マージする主体（`merge.actor`）は、`ndf run`・`ndf queue` が従う（[GitHub の上の承認とマージに従う](approval.md#github-の上の承認とマージに従う)）。テストのコマンドは `.ndf/project.json` の `test` だけが持つ。`.ndf/pace.json` が持つのは、承認ゲートで照らすレッドラインのパス（`boundary_paths`）と、検査のトリガーの行数の閾値（`triggers.lines`）だけである。
 
 `.ndf/project.json` の `workflow.commit_tools` は、リポジトリの commit の hook（`core.hooksPath`）が使うコマンドの名前を挙げる。hook の中身はリポジトリごとに違い NDF からは読み取れないので、必要なコマンドはリポジトリ側が宣言する。使い方は [自動開発](run.md#異常系) にある。
 
@@ -143,7 +143,7 @@ flowchart LR
 
 `ndf check` は `plugins/ndf/` を見る。規則のしきい値は `checks/rules.json` にある。0 件にできない規則（コピーで生まれた重複）だけはラチェットで基準と比べ、増えたら落とす。`docs/` は見ない。
 
-コピーで生まれた重複は、同じ名前の関数（`copy-dup`）に加えて、名前を変えて残したコピーも本体で数える（`copy-dup-body`）。関数の名前・docstring・型注釈を除き、引数と局所の名前の違いを同じとみなして比べる。名前を変えるだけで `copy-dup` の指摘を通せないようにするためである。指摘の直し方（共通の関数にまとめてコピーを消し、名前を変えて通さない）は `checks/README.md` の 1 か所にあり、修正担当と worker はそれを読む。
+コピーで生まれた重複は、同じ名前の関数（`copy-dup`）に加えて、名前を変えて残したコピーも本体で数える（`copy-dup-body`）。関数の名前・docstring・型注釈を除き、引数と局所の名前の違いを同じとみなして比べる。名前を変えるだけで `copy-dup` の指摘を通せないようにするためである。指摘の直し方（共通の関数にまとめてコピーを消し、名前を変えて通さない）は `checks/README.md` の 1 か所にあり、修正担当と worker はそれを読む。同じ名前の関数と同じ文字列の数え方は、`ndf run` の [負債の測定](run-refactoring.md#負債を測る) も使う。ラチェットの基準はこのリポジトリのものなので、測定では当てない。
 
 量の上限（`.ndf/project.json` の `budget`）は、使っていない依存と、ライブラリで置き換えられる自作の箇所をどちらも 0 に保つ。置き換えの規則は `contracts/replaceable/` にあり、排他は filelock、表は tabulate、再試行は tenacity へ寄せる。置き換えられないファイルは、規則の `exempt` にパスと理由の組で書く。
 

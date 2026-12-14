@@ -13,10 +13,9 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.domains.queue import account_usage, authors, judge_materials, observe, plan, priority, settle, shape, starts, trigger
+from ndf.domains.queue import account_usage, authors, observe, plan, priority, settle, shape, starts, trigger
 from ndf.domains.queue.pause import PAUSE
 from ndf.domains.run import halt, record
-from strategy_fixture import section
 
 MAIN = "/repo/a"
 MATERIAL = {"what": "本番へのマージ", "pulls": ["https://github.com/o/r/pull/9"], "head": "abc", "risks": ["無し"]}
@@ -48,6 +47,7 @@ def answer(**over: Any) -> dict[str, Any]:
         "blocked_by": [],
         "release": None,
         "release_answered": False,
+        "release_until": None,
         "release_material": None,
         "ndf_bugs": [],
         "evidence": "値",
@@ -144,14 +144,17 @@ class Fake:
     def answer(self, main: str, number: int, approved: bool, reason: Optional[str]) -> None:
         self.calls.append(("answer", number, approved, reason))
 
-    def release(self, main: str, level: str) -> None:
-        self.calls.append(("release", level))
+    def release(self, main: str, level: str, approve: bool = False) -> None:
+        self.calls.append(("release", level, "approve") if approve else ("release", level))
+
+    def release_result(self, main: str) -> dict[str, Any]:
+        return {"state": "done"}
+
+    def next_versions(self, main: str) -> dict[str, str]:
+        return {"patch": "12.2.1", "minor": "12.3.0", "major": "13.0.0"}
 
     def releasing(self, main: str) -> bool:
         return False
-
-    def release_outcome(self, main: str) -> str:
-        return "running"
 
     def release_hold(self, main: str) -> Optional[str]:
         return self.hold_reason
@@ -173,6 +176,9 @@ class Fake:
 
     def lift_merges(self, main: str) -> None:
         self.calls.append(("lift_merges",))
+
+    def issue_closed(self, main: str, number: int) -> bool:
+        return number in self.closed
 
     def reopen(self, main: str, number: int) -> bool:
         if number not in self.closed:
@@ -329,20 +335,6 @@ def test_判断が_minor_major_なら版上げを起動せず質問にし_ほか
     assert state["repos"][MAIN]["release_ask"]["level"] == level  # 回答するまで質問は残る
 
 
-@pytest.mark.parametrize(("phase", "level"), [("production", "patch"), ("initial", "patch"), ("initial", "minor")])
-def test_承認が必要なリポジトリでは_patch_でも版上げを起動せず本番へ出すことを人に問う(tmp_path: Path, phase: str, level: str) -> None:
-    rules = judge_materials.repo_rules({"phase": phase, "branch_strategy": section("web-develop")}, "develop")
-
-    class Gated(Fake):
-        def materials(self, main: str, entry: Any, looked: Any, wishes: Any) -> dict[str, Any]:
-            return {**super().materials(main, entry, looked, wishes), "rules": rules}
-
-    world = Gated([answer(release=level)])
-    entry = plan.turn(tmp_path, world, [MAIN])["repos"][MAIN]
-    assert (entry["release"], entry["release_ask"]["level"]) == (None, level) and "承認が必要" in entry["release_ask"]["question"]
-    assert not any(c[0] == "release" for c in world.calls)
-
-
 class Phased(Fake):
     """材料にフェーズの決まりを載せる。"""
 
@@ -395,44 +387,24 @@ def test_初期開発だけ_Issue_を問わずに閉じ_フェーズの無いリ
     assert [a["issue"] for a in state["repos"][MAIN]["asks"]] == asked
 
 
-class Unversioned(Fake):
-    """版数を持たない Web サービスのリポジトリ（`release.version_store.kind: none`）。`production` は本番へ入れる前に承認が必要か。"""
-
-    def __init__(self, answers: list[dict[str, Any]], production: bool):
-        super().__init__(answers)
-        self.production = production
-
-    def materials(self, main: str, entry: Any, looked: Any, wishes: Any) -> dict[str, Any]:
-        rules = {
-            "phase": "production" if self.production else "initial",
-            "approval": {"production": self.production, "target": "release_pr", "via": "gate"},
-            "release": {"form": "web", "strategy": "merge_base_branch", "versioned": False, "release_pr": True},
-        }
-        return {**super().materials(main, entry, looked, wishes), "rules": rules}
-
-
 @pytest.mark.parametrize("level", ["patch", "minor", "major"])
-def test_版数を持たないリポジトリは幅を選ばず_承認が必要でない決まりなら本番へ出す(tmp_path: Path, level: str) -> None:
-    world = Unversioned([answer(release=level)], production=False)
-    state = plan.turn(tmp_path, world, [MAIN])
-    assert state["repos"][MAIN]["release_ask"] is None  # minor・major を選んでも幅を問わない
-    assert ("release", "patch") in world.calls
+def test_版数を持たないリポジトリは_幅を選ばず_問わずに版上げを起動する(tmp_path: Path, level: str) -> None:
+    """版数を持たない設定は、開発のブランチと本番ブランチが別で、版上げの PR が本番の前の承認を待つ。"""
 
+    class Unversioned(Fake):
+        def materials(self, main: str, entry: Any, looked: Any, wishes: Any) -> dict[str, Any]:
+            rules = {
+                "phase": "production",
+                "base": "develop",
+                "production": "main",
+                "approval": {"production": True, "target": "release_pr", "via": "gate"},
+                "release": {"form": "web", "strategy": "merge_base_branch", "versioned": False, "release_pr": True},
+            }
+            return {**super().materials(main, entry, looked, wishes), "rules": rules}
 
-@pytest.mark.parametrize("level", ["patch", "minor"])
-def test_版数を持たないリポジトリで承認が必要な決まりなら本番へ出すかだけを人に質問し_回答で出す(tmp_path: Path, level: str) -> None:
-    world = Unversioned([answer(release=level), answer(release="patch", release_answered=True)], production=True)
+    world = Unversioned([answer(release=level)])
     state = plan.turn(tmp_path, world, [MAIN])
-    ask = state["repos"][MAIN]["release_ask"]
-    assert not any(c[0] == "release" for c in world.calls)
-    assert "本番へ出すか" in ask["question"] and "承認が必要" in ask["question"]
-    assert level not in ask["question"] and "バージョン" not in ask["question"]  # 幅もバージョンも問わない
-    done: list[dict[str, Any]] = []
-    resting = threading.Thread(target=lambda: done.append(plan.turn(tmp_path, world)))
-    resting.start()  # 流すものが無いので、回答が来るまで休む
-    assert plan.send_message(tmp_path, {"kind": "request", "repo": MAIN, "text": "本番へ出す"}) is not None
-    resting.join(60)
-    assert done[0]["repos"][MAIN]["release_ask"] is None
+    assert state["repos"][MAIN]["release_ask"] is None
     assert ("release", "patch") in world.calls
 
 
@@ -611,45 +583,6 @@ def test_gh_の認証が切れると判断も新しい_ndf_run_も始めず_直�
     assert world.calls == [("launch", 2)]
     entry = done[0]["repos"][MAIN]
     assert (entry["auth"], entry["running"], entry["queue"]) == ({}, [2], [])
-
-
-def test_デフォルトブランチの_CI_が落ちている間はマージを止め_直す_Issue_を_1_件だけ先頭に入れ_直ったら止めを外す(tmp_path: Path) -> None:
-    world = Fake([answer(queue=[1, 2, 3]), answer(queue=[3, 2])], concurrency=1)
-    plan.turn(tmp_path, world, [MAIN])  # 1 を流している
-    world.calls.clear()
-    world.red = {"branch": "main", "commit": "c9", "failed": ["pytest"], "loose": []}
-    world.states[1] = ("stopped", "check", "検査が落ちた")  # 判断が回り、待ち行列を並べ替える
-    state = plan.turn(tmp_path, world)
-    entry = state["repos"][MAIN]
-    assert [c for c in world.calls if c[0] == "umbrella"] == [("umbrella", "デフォルトブランチ main の CI が落ちている")]
-    assert ("hold_merges", 900) in world.calls  # 直す Issue のほかのマージを止める
-    assert ("launch", 900) in world.calls  # 判断の並べ替えの後も直す Issue が先頭で、最初に起動する
-    assert entry["base_red"]["issue"] == 900 and entry["queue"] == [3, 2]
-    world.calls.clear()
-    rounds = iter(range(100))
-    real = world.run_states
-
-    def states(main: str, numbers: Any) -> Any:
-        if next(rounds) == 3:  # 落ちたまま 3 回休んだ後に、直す Issue がマージされて CI が通る
-            world.red, world.states[900] = None, ("done", None, None)
-        return real(main, numbers)
-
-    world.run_states = states  # type: ignore[method-assign]
-    state = plan.turn(tmp_path, world)
-    assert [c for c in world.calls if c[0] == "umbrella"] == []  # 落ちたままの間も起票し直さない
-    assert world.calls.count(("hold_merges", 900)) == 3  # 休みの間も止め続ける
-    assert ("lift_merges",) in world.calls and ("launch", 3) in world.calls  # 直ったら止めを外し、ほかを流す
-    assert state["repos"][MAIN]["base_red"] is None
-
-
-def test_直す_Issue_はスロットが埋まっていても起動する(tmp_path: Path) -> None:
-    world = Fake([answer(queue=[1, 2])], concurrency=1)
-    plan.turn(tmp_path, world, [MAIN])  # 1 がスロットを埋める
-    world.calls.clear()
-    world.red = {"branch": "main", "commit": "c9", "failed": ["pytest"], "loose": []}
-    state = plan.turn(tmp_path, world)
-    assert [c for c in world.calls if c[0] == "launch"] == [("launch", 900)]  # 流している 1 はマージで待つので、詰まらせない
-    assert state["repos"][MAIN]["running"] == [1, 900] and state["repos"][MAIN]["queue"] == [2]
 
 
 OTHER = "/repo/b"

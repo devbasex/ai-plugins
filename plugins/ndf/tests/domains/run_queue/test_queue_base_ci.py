@@ -70,3 +70,38 @@ def test_定期実行の必須でないチェックが落ちても_マージを�
     assert not [c for c in world.calls if c[0] == "hold_merges"] and ("lift_merges",) in world.calls  # 前の止めも外す
     assert entry["base_red"] is None and entry["queue"] == [3]
     assert entry["base_loose"] == {"commit": "c9", "failed": ["issues-stale"], "issue": 900}
+
+
+def test_現状固定_起票できなければ_標準エラーへ出し_次の間隔で起票し直す(monkeypatch: pytest.MonkeyPatch, capsys: Any) -> None:
+    world = Fake([])
+    world.red = {"branch": "main", "commit": "c9", "failed": ["pytest"], "loose": ["issues-stale"]}
+    bodies: list[str] = []
+
+    def broken(main: str, title: str, body: str) -> int:
+        bodies.append(body)
+        raise RuntimeError("届かない")
+
+    monkeypatch.setattr(world, "umbrella", broken)
+    entry = _entry(queue=[3])
+    observe.guard_repo(world, MAIN, entry)
+    err = capsys.readouterr().err
+    assert f"{MAIN} の必須でないチェックの失敗を起票できない: RuntimeError: 届かない" in err
+    assert f"{MAIN} のデフォルトブランチを直す Issue を開けない: RuntimeError: 届かない" in err
+    assert entry["base_loose"] is None and entry["base_red"]["issue"] is None
+    assert bodies == [
+        "デフォルトブランチ main の最新のコミット c9 で、必須でないか定期実行（schedule）で動いたチェックが"
+        "落ちている。ndf queue はほかの ndf run のマージを止めない。\n\n## 落ちたチェック\n\n- issues-stale\n",
+        "デフォルトブランチ main の最新のコミット c9 の CI が落ちている。直るまで ndf queue はほかの "
+        "ndf run のマージを止めている。\n\n## 落ちたチェック\n\n- pytest\n",
+    ]
+
+
+def test_現状固定_続きの起動の結果は_続きと見回りから外し_失敗なら流している所からも外す() -> None:
+    from ndf.domains.queue import starts
+
+    entry = _entry(again=[4, 5], patrol=[4, 5], running=[4, 5], queue=[6, 7])
+    state = {"repos": {MAIN: entry}}
+    starts.settle_start(state, MAIN, 4, shape.AGAIN, "起動できない")
+    starts.settle_start(state, MAIN, 5, shape.AGAIN, None)
+    starts.settle_start(state, MAIN, 6, shape.START, None)
+    assert (entry["again"], entry["patrol"], entry["running"], entry["queue"]) == ([], [], [5, 6], [7])

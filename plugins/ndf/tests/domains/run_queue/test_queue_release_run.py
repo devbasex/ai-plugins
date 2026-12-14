@@ -1,0 +1,259 @@
+"""`ndf queue` が起動した版上げを追う（#6010）: 承認待ちなら人に質問し、失敗なら知らせ、人の承認を版上げの PR へ渡す。"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from typing import Any, Optional
+
+import pytest
+from ndf.domains.queue import judge_materials, plan, release_run, status, wait
+from ndf.domains.queue import world as world_mod
+from ndf.domains.run import on_github
+from strategy_fixture import section
+
+from .test_queue_plan import MAIN, Fake, _close, _quick_rest, _turn_with_wish, answer  # noqa: F401 自動で使う fixture も持ち込む
+
+PULL = "https://github.com/o/r/pull/19"
+APPROVAL = {"version": "12.2.1", "what": "本番へのリリース", "pr": PULL, "head": "abc", "risks": ["無し"]}
+WAITING = {"state": "waiting", "approval": APPROVAL}
+SPLIT = judge_materials.repo_rules({"phase": "production", "branch_strategy": section("web-develop")}, "develop")
+
+
+class Releasing(Fake):
+    """決まり `rules` のリポジトリ。起動した版上げは `results` を順に返して終わる（空なら動き続ける）。"""
+
+    def __init__(self, answers: list[dict[str, Any]], results: list[dict[str, Any]], rules: Optional[dict[str, Any]] = None):
+        super().__init__(answers)
+        self.results, self.rules = list(results), SPLIT if rules is None else rules
+        self.active = False
+
+    def release(self, main: str, level: str, approve: bool = False) -> None:
+        super().release(main, level, approve)
+        self.active = True
+
+    def materials(self, main: str, entry: Any, looked: Any, wishes: Any) -> dict[str, Any]:
+        return {**super().materials(main, entry, looked, wishes), "rules": self.rules}
+
+    def releasing(self, main: str) -> bool:
+        return self.active and not self.results
+
+    def release_result(self, main: str) -> dict[str, Any]:
+        self.active = False
+        return dict(self.results.pop(0))
+
+    def released(self) -> list[tuple[Any, ...]]:
+        return [c for c in self.calls if c[0] == "release"]
+
+
+def _items(state: dict[str, Any], monkeypatch: pytest.MonkeyPatch, folder: Path) -> list[dict[str, Any]]:
+    monkeypatch.setattr(status, "_stopping", lambda main, entry: 0)
+    return [i for i in status.state_result("queue", folder, None)["items"] if i["kind"] == "release"]
+
+
+def test_版上げの_PR_の承認待ちを人に質問し_PR_を挙げた承認だけを_approve_で渡す(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    yes = answer(release="patch", release_answered=True)
+    world = Releasing([answer(release="patch"), yes, yes], [WAITING])
+    plan.turn(tmp_path, world, [MAIN])
+    assert world.released() == [("release", "patch")]  # PR で承認を問うので、起動の前には問わない
+    state = _turn_with_wish(tmp_path, world, "#1 を先に")  # 関係の無い要望を、AI が承認と読み違えた
+    entry = state["repos"][MAIN]
+    assert entry["release_run"]["state"] == "waiting" and world.released() == [("release", "patch")]
+    assert PULL in state["judgments"][-1]["errors"][-1]
+    (item,) = _items(state, monkeypatch, tmp_path)
+    assert (item["name"], item["result"], item["approval"]) == ("patch", "asking", APPROVAL)
+    assert "#19 を承認する" in item["reason"]
+    assert status.release_outlook(state, MAIN)["state"] == "asking"
+    assert [kind for kind, text in world.notices if PULL in text] == ["approval"]  # 1 回だけ知らせる
+    assert wait.wait_result("queue", wait.Seen(state, [], 0, 0, wait.EVENT))["metrics"]["asking"] == 1
+    state = _turn_with_wish(tmp_path, world, "#19 を承認する")
+    assert world.released() == [("release", "patch"), ("release", "patch", "approve")]
+    assert state["repos"][MAIN]["release_run"] == {"level": "patch", "state": "running", "reason": None}
+
+
+@pytest.mark.parametrize("wish", ["12.2.1 はまだ出さない", f"{PULL} はまだ出さない"])
+def test_まだ出さないと回答した版上げの_PR_は待つのをやめ_続きを起動しない(tmp_path: Path, wish: str) -> None:
+    world = Releasing([answer(release="patch"), answer(release_answered=True)], [WAITING])
+    plan.turn(tmp_path, world, [MAIN])
+    entry = _turn_with_wish(tmp_path, world, wish)["repos"][MAIN]
+    assert (entry["release_run"], entry["release"]) == (None, None)
+    assert world.released() == [("release", "patch")]
+
+
+def test_承認の後に先頭が変わればもう一度質問し_失敗すれば理由を知らせる(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    moved = {"state": "waiting", "approval": {**APPROVAL, "head": "def", "reask": "先頭が変わった"}}
+    failed = {"state": "failed", "reason": "#19 の CI が通らない（failed）: glossary-check"}
+    yes = answer(release="patch", release_answered=True)
+    world = Releasing([answer(release="patch"), yes, yes, answer()], [WAITING])
+    plan.turn(tmp_path, world, [MAIN])
+    _turn_with_wish(tmp_path, world, "12.2.1 を承認する")
+    world.results = [moved]
+    _turn_with_wish(tmp_path, world, "#19 を承認する")
+    assert [kind for kind, text in world.notices if PULL in text] == ["approval", "approval"]
+    world.results = [failed]
+    state = _turn_with_wish(tmp_path, world, "#1 を先に")
+    (item,) = _items(state, monkeypatch, tmp_path)
+    assert (item["result"], item["reason"]) == ("stuck", failed["reason"])
+    assert status.release_outlook(state, MAIN)["state"] == "failed"
+    assert [text for kind, text in world.notices if kind == "release_failed"] == [
+        f"patch の版上げ（ndf run --release）が失敗した: {failed['reason']}"
+    ]
+    event = next(e for e in state["events"] if e["kind"] == "stuck")
+    assert (event["name"], wait._item(event)["kind"]) == ("patch", "release")  # `--wait` もすぐに戻る
+    assert len(world.released()) == 3  # 失敗した版上げを、判断を待たずに起動し直さない
+
+
+def test_版上げが終われば計画から外れ_起動できなければ失敗として知らせる(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    world = Releasing([answer(release="patch"), answer()], [{"state": "done"}])
+    plan.turn(tmp_path / "a", world, [MAIN])
+    state = _turn_with_wish(tmp_path / "a", world, "#1 を先に")
+    assert state["repos"][MAIN]["release_run"] is None
+
+    def broken(*_args: Any, **_kwargs: Any) -> None:
+        raise RuntimeError("起動できない")
+
+    world = Releasing([answer(release="patch"), answer()], [])
+    monkeypatch.setattr(world, "release", broken)
+    state = plan.turn(tmp_path / "b", world, [MAIN])
+    assert state["repos"][MAIN]["release_run"] == {"level": "patch", "state": "failed", "reason": "RuntimeError: 起動できない"}
+    state = _turn_with_wish(tmp_path / "b", world, "#1 を先に")
+    assert [kind for kind, _text in world.notices] == ["release_failed"]
+    assert len([e for e in state["events"] if e["kind"] == "stuck"]) == 1
+
+
+def test_人が版上げの_PR_を直接マージして新しいバージョンが出れば_待つのをやめる(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    version = ["v12.2.0"]
+    world = Releasing([answer(release="patch"), answer()], [WAITING])
+    real = world.measure
+    monkeypatch.setattr(world, "measure", lambda main, last: real(main, last)._replace(version=version[0]))
+    plan.turn(tmp_path, world, [MAIN])
+    assert _turn_with_wish(tmp_path, world, "#1 を先に")["repos"][MAIN]["release_run"] is not None
+    version[0], world.answers = "v12.2.1", [answer()]
+    assert _turn_with_wish(tmp_path, world, "#1 を先に")["repos"][MAIN]["release_run"] is None
+
+
+@pytest.mark.parametrize("wait_for", [on_github.MERGE, on_github.REVIEW])
+def test_GitHub_の上の操作を待つ版上げは_会話の承認で進めず_済んだら_approve_なしで続ける(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wait_for: str
+) -> None:
+    note = on_github.wait_note(wait_for, "o/r", 19, "a" * 40)
+    done: list[bool] = []
+    world = Releasing(
+        [answer(release="patch"), answer(release="patch", release_answered=True)],
+        [{"state": "waiting", "approval": {**APPROVAL, on_github.KEY: note}}],
+    )
+    monkeypatch.setattr(world, "settled_on_github", lambda _main, got: got == note and bool(done), raising=False)
+    plan.turn(tmp_path, world, [MAIN])
+    state = _turn_with_wish(tmp_path, world, "#19 を承認する")
+    run = state["repos"][MAIN]["release_run"]
+    assert run["state"] == "waiting" and note["how"] in run["reason"] and "--ask" not in run["reason"]
+    assert "GitHub の上" in state["judgments"][-1]["errors"][-1] and world.released() == [("release", "patch")]
+    done.append(True)
+    state = plan.turn(tmp_path, world)  # 判断も要望も待たない
+    assert world.released() == [("release", "patch")] * 2
+    assert state["repos"][MAIN]["release_run"]["state"] == "running"
+
+
+def test_本番ブランチを戻す_PR_のマージを待つ版上げも_人に知らせ_まだ出さないで待つのをやめる(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    note = on_github.wait_note(on_github.MERGE, "o/r", 19, "a" * 40)
+    approval = {"what": "main を develop へ戻す PR のマージ", "pr": PULL, "head": "a" * 40, on_github.KEY: note}
+    world = Releasing([answer(release="patch"), answer(), answer(release_answered=True)], [{"state": "waiting", "approval": approval}])
+    monkeypatch.setattr(world, "settled_on_github", lambda _main, _note: False, raising=False)
+    plan.turn(tmp_path, world, [MAIN])
+    _turn_with_wish(tmp_path, world, "#1 を先に")
+    assert [kind for kind, text in world.notices if PULL in text] == ["approval"]
+    assert _turn_with_wish(tmp_path, world, "#19 はまだ出さない")["repos"][MAIN]["release_run"] is None
+
+
+def test_承認が必要な_trunk_でも_PATCH_は起動の前に問わず_版上げの_PR_で問う(tmp_path: Path) -> None:
+    rules = judge_materials.repo_rules({"phase": "production", "branch_strategy": section("plugin")}, "main")
+    assert rules["approval"]["production"] is True and rules["base"] == rules["production"]
+    world = Releasing([answer(release="patch"), answer()], [WAITING], rules)
+    assert plan.turn(tmp_path, world, [MAIN])["repos"][MAIN]["release_ask"] is None
+    assert world.released() == [("release", "patch")]
+    assert "#19 を承認する" in _turn_with_wish(tmp_path, world, "#1 を先に")["repos"][MAIN]["release_run"]["reason"]
+
+
+@pytest.mark.parametrize(("phase", "level", "other", "wish"), [
+    ("production", "minor", "12.2.1", "12.3.0"), ("initial", "minor", "12.2.1", "12.3.0"),
+])  # fmt: skip
+def test_バージョンを出す質問は_質問のバージョンを挙げた回答だけで通る(
+    tmp_path: Path, phase: str, level: str, other: str, wish: str
+) -> None:
+    """MINOR は、フェーズによらず起動の前に問う。"""
+    rules = judge_materials.repo_rules({"phase": phase, "branch_strategy": section("plugin")}, "main")
+    yes = answer(release=level, release_answered=True)
+    world = Releasing([answer(release=level), yes, yes, yes], [], rules)
+    ask = plan.turn(tmp_path, world, [MAIN])["repos"][MAIN]["release_ask"]
+    assert wish in ask["question"]
+    for text in ("#1 を先に", f"{other} で出す"):  # 関係の無い要望と、AI が返した種別と違うバージョン
+        state = _turn_with_wish(tmp_path, world, text)
+        assert state["repos"][MAIN]["release_ask"] == ask and world.released() == []
+        assert wish in state["judgments"][-1]["errors"][-1]
+    state = _turn_with_wish(tmp_path, world, f"v{wish} で出す")
+    assert state["repos"][MAIN]["release_ask"] is None and world.released() == [("release", level)]
+
+
+def _production_pr() -> dict[str, Any]:
+    """スプリントの PR が本番の PR を兼ねる設定（`release_pr` が偽）の決まり。"""
+    rules = judge_materials.repo_rules({"phase": "initial", "branch_strategy": section("web-trunk")}, "main")
+    assert rules["release"]["release_pr"] is False
+    return rules
+
+
+@pytest.mark.parametrize("rules", [_production_pr(), judge_materials.repo_rules({"phase": "initial"}, "main")])
+@pytest.mark.parametrize("level", ["patch", "minor"])
+def test_版上げの_PR_を作らない設定では_判断の_AI_がリリースを返しても起動しない(tmp_path: Path, rules: dict[str, Any], level: str) -> None:
+    world = Releasing([answer(release=level)], [], rules)
+    state = plan.turn(tmp_path, world, [MAIN])
+    entry = state["repos"][MAIN]
+    assert world.released() == [] and (entry["release"], entry["release_ask"]) == (None, None)
+    assert "版上げの PR を作らない" in state["judgments"][-1]["errors"][-1]
+
+
+def _ended(world: world_mod.World, main: str) -> dict[str, Any]:
+    world._procs[(main, world_mod.RELEASE)].wait(30)
+    assert world.releasing(main) is False
+    return world.release_result(main)
+
+
+def test_起動した版上げの出力から結果を読み_計画のプロセスを起動し直しても追える(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    printed: dict[str, str] = {}
+
+    def command(*args: str) -> list[str]:
+        printed["args"] = " ".join(args)
+        return [sys.executable, "-c", printed["code"]]
+
+    monkeypatch.setattr(world_mod.child_command, "ndf_command", command)
+    world, main = world_mod.World(1), str(tmp_path)
+    monkeypatch.setattr(world_mod.World, "_run_folder", lambda self, _main: tmp_path / "run")
+    assert world.releasing(main) is False
+    emit = "import json; print(json.dumps({'status': %r, 'summary': '要約', 'metrics': %r}))"
+    for code, want in (
+        (emit % ("ok", {"release": {"version": "1.2.4"}}), {"state": "done"}),
+        (emit % ("stopped", {"release": {"approval": APPROVAL}}), {"state": "waiting", "approval": APPROVAL}),
+        (emit % ("stopped", {}), {"state": "failed", "reason": "要約"}),
+        (
+            "raise SystemExit('落ちた')",
+            {"state": "failed", "reason": "ndf run --release が結果を出さずに終わった: 落ちた"},
+        ),
+    ):
+        printed["code"] = code
+        world.release(main, "patch")
+        assert printed["args"] == "run --release patch"
+        assert _ended(world, main) == want
+    printed["code"] = "import time; time.sleep(60)"
+    world.release(main, "patch", approve=True)
+    assert printed["args"] == "run --release patch --approve"
+    again = world_mod.World(1)  # 起動し直した計画のプロセス
+    try:
+        assert again.releasing(main) is True
+        printed["args"] = "起動していない"
+        again.release(main, "patch")  # 動いている間は 2 本目を起動しない
+        assert printed["args"] == "起動していない"
+    finally:
+        world._procs[(main, world_mod.RELEASE)].kill()
+        world._procs[(main, world_mod.RELEASE)].wait(30)
+    assert again.releasing(main) is False and release_run.still_releasing(tmp_path / "無い") is False

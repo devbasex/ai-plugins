@@ -16,7 +16,7 @@ from ndf import process_group
 from ndf.adapters import ci, github, github_merge, publish
 from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.project import measure_ci
-from ndf.domains.run import children, issues, lock, record, stops
+from ndf.domains.run import children, issues, lock, on_github, record, stops
 from ndf.domains.run.ai import Failed, Launch, call_ai
 from ndf.domains.worktree import container, ndf_settings, testenv_sweep
 
@@ -181,20 +181,15 @@ class Outside:
         前の実行でもうマージされていれば None。
 
         `head` は作業場所から push した HEAD。push の直後は GitHub が古い HEAD を返すことがあり、その HEAD の CI を待って
-        マージすると断られるので、PR の HEAD が `head` になるまで読み直す。
+        マージすると断られるので、PR の HEAD が `head` になるまで読み直す。レビューの承認が足りなければ `on_github.ReviewMissing`。
         """
         hub = self._hub()
-        pull, deadline = hub.pull(pr), time.monotonic() + seconds
-        while not pull.merged and pull.head_sha != head:
-            if time.monotonic() >= deadline:
-                raise Failed(f"#{pr} は {head} を push したが、PR はまだ {pull.head_sha} を指している")
-            time.sleep(interval)
-            pull = hub.pull(pr)
-        if pull.merged:
+        pull = self._ready(hub, pr, head, seconds, interval)
+        if pull is None:
             return None
         if not hub.in_merge_queue(pr):
             self._await_checks(hub, pull, checks, seconds)
-            outcome = hub.merge(pr, expect_head=pull.head_sha, method=method)
+            outcome = on_github.send_merge(hub, pull, method)
             if outcome.behind or outcome.kind == "base_conflict":
                 raise Behind(outcome.detail)
             if not outcome.merged and outcome.kind != github_merge.MERGE_QUEUE_PENDING:
@@ -202,6 +197,33 @@ class Outside:
         queued = record.now()
         self._await_queue(hub, pr, seconds, interval)
         return queued
+
+    def merged_by_human(self, pr: int, head: str, checks: Sequence[str], seconds: float, interval: float) -> bool:
+        """人がマージしたか。まだなら、人がマージできるように必須のチェックの通るのを待つ（落ちれば `Failed`、衝突していれば `Behind`）。"""
+        hub = self._hub()
+        found = hub.pull(pr)
+        if found.merged:
+            return True
+        if found.state != "open":
+            raise Failed(f"#{pr} がマージされずに閉じられた")
+        pull = self._ready(hub, pr, head, seconds, interval)
+        if pull is not None:
+            self._await_checks(hub, pull, checks, seconds)
+        return hub.pull(pr).merged
+
+    def reviewed(self, pr: int, head: str) -> bool:
+        """PR の先頭 `head` が GitHub のレビューで承認されているか。"""
+        return on_github.head_reviewed(self._hub(), pr, head)
+
+    def _ready(self, hub: github.GitHub, pr: int, head: str, seconds: float, interval: float) -> Optional[github.Pull]:
+        """先頭が `head` になった PR。マージ済みなら None。"""
+        pull, deadline = hub.pull(pr), time.monotonic() + seconds
+        while not pull.merged and pull.head_sha != head:
+            if time.monotonic() >= deadline:
+                raise Failed(f"#{pr} は {head} を push したが、PR はまだ {pull.head_sha} を指している")
+            time.sleep(interval)
+            pull = hub.pull(pr)
+        return None if pull.merged else pull
 
     def ci_checks(self, commit: str) -> list[ci.Check]:
         """コミット `commit` の CI のチェックごとの最新の実行。"""

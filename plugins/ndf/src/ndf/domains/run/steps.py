@@ -17,12 +17,29 @@ from ndf.adapters.git import MERGE_HEAD, Git
 from ndf.adapters.github_pulls import issue_link
 from ndf.adapters.secret_lines import redact
 from ndf.core import json_pointer, places, uv_share
-from ndf.domains.run import children, compose, deploys, destination, gate, leftover, material, order, regenerate, reviews, room, terms
+from ndf.domains.run import (
+    children,
+    compose,
+    debt,
+    deploys,
+    destination,
+    gate,
+    leftover,
+    material,
+    order,
+    pr_text,
+    refactoring,
+    regenerate,
+    reviews,
+    room,
+    terms,
+)
 from ndf.domains.run import switch as mode_switch
 from ndf.domains.run.docs import docs
 from ndf.domains.run.flow import Action, Job, definition_file
 from ndf.domains.run.gate import approve_merge
 from ndf.domains.run.outside import Answer, Behind, Conflict, Failed
+from ndf.domains.run.pr_text import Part
 from ndf.domains.worktree import deps
 from ndf.testing import means
 from ndf.testing.scoped import SCOPE_KEY
@@ -31,6 +48,8 @@ from ndf.testing.scoped import SCOPE_KEY
 SUITES = "/test/suites"
 # commit の hook に要る道具の設定の位置
 COMMIT_TOOLS = "/workflow/commit_tools"
+# コードを書く工程のコミットの決まり。リファクタリングの Issue は工程の定義の `commits` で、項目ごとのコミットに替える（#6102）
+NO_COMMITS = "コミット・push・PR の作成・Issue への書き込みはしない。変えたファイルはそのまま残す"
 # 同じリポジトリの取得と worktree の増減は 1 つずつ行う（宛て先を決める取得と同じロック）
 _SHARED = destination.SHARED
 
@@ -103,13 +122,16 @@ def _ask(job: Job, step: Mapping[str, Any], failure: Optional[str], **extra: str
     project = destination.config_in(tree)
     scoped = [s[SCOPE_KEY] for s in json_pointer.value_of(project, SUITES, []) if s.get("kind") != "lint" and SCOPE_KEY in s]
     commands = [*check_commands(project), *(f"{c}（{{paths}} は触った所のテスト）" for c in scoped)]
+    step, paths = refactoring.step_for(step, job.outside.issue(job.number)["title"], tree)
     prompt = job.prompt(
         step,
         worktree=tree,
         checks="\n".join(f"- {c}" for c in commands) or "- 決められたものは無い",
         failure=failure,
+        commits=step["commits"] if "commits" in step else NO_COMMITS,
         rules=step.get("rules"),  # テストと実装の工程だけが持ち、直す工程の指示は使わない
         glossary=terms.guide(tree),
+        **paths,
         **extra,
     )
     with terms.render_after(tree):
@@ -178,9 +200,11 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         raise Failed("AI が何も変えなかった")
     git.run("push", data["remote"], data["branch"])
     if "pr" not in data:
-        note = f"Docs: {data['docs']}\n\n" if data.get("docs_asked") else ""
+        note = f"Docs: {pr_text.docs_line(data['docs'])}\n\n" if data.get("docs_asked") else ""
         mode = f"Mode: {data['mode']}（{data['mode_reason']}）\n\n" if "mode" in data else ""
-        body = f"{_issue_line(job)}{data['summary']}\n\n{material.pr_note(data)}{mode}{reviews.review_note(data)}{note}{_close_line(job)}\n"
+        told = [Part(f"{data['summary']}\n\n"), Part(material.pr_note(data)), Part(debt.metrics_note(job))]
+        shown = [Part(mode), Part(reviews.review_note(data)), Part(note)]
+        body = pr_text.within_limit([Part(_issue_line(job), keep=True), *told, *shown, Part(f"{_close_line(job)}\n", keep=True)])
         job.save(pr=job.outside.create_pr(data["branch"], data["base"], data["title"], body))
         job.say(f"PR #{data['pr']} を出した")
 
@@ -219,7 +243,7 @@ def verify(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         if not row.get("merged"):
             try:
                 checks = job.outside.required_checks(name)
-                job.outside.merge(row["pr"], row["head"], checks, step["seconds"], step["interval"], strategy.merge_commit)
+                gate.land(job, step, row["pr"], row["head"], checks)
             except Behind as behind:
                 raise Failed(f"{name} への PR #{row['pr']} が検証ブランチと衝突しているか遅れている（{behind}）") from behind
             row["merged"] = True
@@ -262,12 +286,14 @@ def _pick_onto(job: Job, target: str) -> dict[str, str]:
 
 def _verify_body(job: Job, target: str) -> str:
     moved = f"{job.data['branch']}（PR #{job.data['pr']}）のコミットを {target} の上へ移した。"
-    return f"{_issue_line(job)}{job.data['summary']}\n\n{moved}\n\nRefs #{job.number}\n"
+    tail = Part(f"{moved}\n\nRefs #{job.number}\n", keep=True)
+    return pr_text.within_limit([Part(_issue_line(job), keep=True), Part(f"{job.data['summary']}\n\n"), tail])
 
 
 def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """CI を待ってマージする。CI を待つ前に、マージの順番（`order`）を押さえ、変えたファイルの重なる先の PR と、デフォルトブランチの
-    CI が落ちている間の止め（`order.wait_base`）があれば待つ。順番は、マージされるまで（衝突を解く間・失敗を直す間も）押さえ続ける。"""
+    """CI を待ってマージする（人がマージする設定なら、人のマージを待つ。`gate.land`）。CI を待つ前に、マージの順番（`order`）を押さえ、
+    変えたファイルの重なる先の PR と、デフォルトブランチの CI が落ちている間の止め（`order.wait_base`）があれば待つ。
+    順番は、マージされるまで（衝突を解く間・失敗を直す間も）押さえ続ける。"""
     tree = job.tree
     while True:
         _push_checked(job, step, Git(tree))  # 前の実行が検査で止まり、push せずに残したマージも含む
@@ -279,7 +305,7 @@ def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
             head = Git(tree).run("rev-parse", "HEAD").strip()
             gate.hold_to_approved(job, head)  # 承認した先頭を expect_head にしてマージする
             checks = means.decide(destination.config_in(tree)).required
-            queued = job.outside.merge(job.data["pr"], head, checks, step["seconds"], step["interval"], destination.merge_commit(job))
+            queued = gate.land(job, step, job.data["pr"], head, checks)
             if queued:  # マージされるのを待ち始めた時刻（`ndf run --report` の merge queue の時間。#6070）
                 job.data["times"][-1]["queued"] = queued
             break

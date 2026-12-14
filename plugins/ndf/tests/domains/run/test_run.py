@@ -564,6 +564,57 @@ def test_変えたファイルから書き直す章を決めて_AI_に渡す(rep
     assert "- src/both.py: docs/app/detail/one.md, docs/app/detail/two.md" in prompt  # 重なり
 
 
+def test_文書を_2000_件以上変えても_PR_を作れ_Docs_の行はディレクトリと数だけにする(repo: Path) -> None:
+    detail = repo / "docs/app/detail"
+    detail.mkdir(parents=True)
+    (detail / "one.md").write_text('---\ncovers: ["src/**"]\n---\n# one\n')
+    git(repo, "add", "-A")
+    git(repo, "commit", "-m", "文書")
+    git(repo, "push")
+    outside, bodies = Fake(repo), []
+    many = 2_327
+
+    def ask(prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
+        (worktree / "src").mkdir(exist_ok=True)
+        (worktree / "src/x.py").write_text("1\n")
+        if outside.prompts:  # 文書の工程
+            for i in range(many):
+                (worktree / f"docs/app/detail/page-with-a-long-name-{i:05d}.md").write_text("書いた\n")
+        return Fake.ask(outside, prompt, worktree, seconds)
+
+    def create_pr(branch: str, base: str, title: str, body: str) -> int:
+        if len(body) > 65_536:
+            raise Failed("422 body is too long (maximum is 65536 characters)")
+        bodies.append(body)
+        return 70
+
+    outside.ask, outside.create_pr = ask, create_pr  # type: ignore[method-assign]
+    data = drive(repo, outside)
+    assert data["status"] == "done"
+    assert len(data["docs"]) > 65_536  # 記録には全部を残す
+    assert f"Docs: docs/ {many:,} 件\n\n" in bodies[0]
+    assert bodies[0].startswith("Issue: ") and bodies[0].endswith("Closes #7\n")
+
+
+def test_上限を超える本文は長いセクションから縮め_Issue_と残りの条件と記録を残す(repo: Path) -> None:
+    outside = Fake(repo)
+    outside.summary = "要約\n" + "長い説明。" * 30_000
+    outside.unmet = ("Issue に表を残す",)
+    bodies: list[str] = []
+
+    def create_pr(branch: str, base: str, title: str, body: str) -> int:  # 要約ごと縮むので、要約を丸ごと求める確かめを外す
+        bodies.append(body)
+        return 70
+
+    outside.create_pr = create_pr  # type: ignore[method-assign]
+    data = drive(repo, outside)
+    body = bodies[0]
+    assert data["pr"] == 70 and len(body) <= 65_536
+    assert body.startswith("Issue: https://github.com/o/r/issues/7\n\n")
+    assert "長いセクションを縮めた" in body and "ここから後を省いた" in body
+    assert "- Issue に表を残す" in body and "<!-- ndf-run: code=" in body and body.endswith("Refs #7\n")
+
+
 class Hub:
     """片付けが読む PR（head のブランチ → PR）。"""
 

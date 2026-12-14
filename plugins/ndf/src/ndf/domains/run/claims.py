@@ -95,15 +95,20 @@ def _work_left(job: flow.Job, outside: Outside) -> bool:
     return True
 
 
-def reopen_partial(job: flow.Job, outside: Outside) -> None:
-    """このマシンの記録で `partial` の開いている Issue は、流し直せるなら（`leftover.waits`）記録を始めからに戻す（#6059）。"""
-    if job.data.get("status") != flow.DONE or not job.data.get("unmet"):
+def reopen_finished(job: flow.Job, outside: Outside) -> None:
+    """このマシンの記録で終わったのに開いている Issue は、記録を始めからに戻して新しい実行にする（#6099）。
+
+    `partial` の Issue は、流し直せるとき（`leftover.waits`）だけ戻す（#6059）。"""
+    if job.data.get("status") != flow.DONE:
         return
-    failure = "Issue を読めないので、確かめ待ちのままにする"
-    if _call_or_say(
-        job, failure, lambda: not outside.issue_closed(job.number) and not leftover.waits(job.data, outside.issue(job.number)["body"])
-    ):
+    failure = "Issue を読めないので、終わったままにする"
+    if _call_or_say(job, failure, lambda: not outside.issue_closed(job.number) and not _still_waits(job, outside)):
         flow.reset_record(job)
+
+
+def _still_waits(job: flow.Job, outside: Outside) -> bool:
+    """このマシンの記録の残りが確かめだけか。残りが無ければ偽。"""
+    return bool(job.data.get("unmet")) and leftover.waits(job.data, outside.issue(job.number)["body"])
 
 
 def _stop_unlocked(job: flow.Job, reason: str) -> None:
