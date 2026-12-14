@@ -58,6 +58,7 @@ workflow の `assemble`（`ndf release-steps assemble --channel production`）�
 | `steps[].writes` | 任意 | コマンドが書くパスの前置き（根からの相対）。`[]` は何も書かないコマンド |
 | `steps[].guide` | 任意 | エージェントが判断する部分の手引き |
 | `steps[].timeout_seconds` | 任意 | コマンド 1 つの時間の上限。既定 600、1 以上 |
+| `steps[].github_auth` | 任意 | コマンドへ GitHub の認証の環境変数（`GH_TOKEN`・`GITHUB_TOKEN`）を渡すか。既定 `false`。`true` にできるのは、`ndf run --release` が流す段階 `report` だけ |
 | `undistributed` | 任意 | リリース対象に関わらないファイルの形。既定（テストのファイルの表）へ足す |
 | `bump_undistributed` | 任意 | リリース対象に関わらない変化だけの単位もバージョンを上げるか（既定は偽） |
 

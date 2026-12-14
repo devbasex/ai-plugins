@@ -7,6 +7,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _SPEC = importlib.util.spec_from_file_location("check_benchmark_repos", REPO_ROOT / "scripts/check-benchmark-repos.py")
 chk = importlib.util.module_from_spec(_SPEC)
@@ -52,6 +54,30 @@ def test_settings_are_read_with_the_new_schema(tmp_path: Path) -> None:
     assert found[0] == "`.ndf/old.json`: 新しい NDF が読まない設定ファイル"
     assert found[1].startswith("`.ndf/worktree.json` の `(最上位)`: 新しい NDF の設定のスキーマに合わない（") and "base_branch" in found[1]
     assert len(found) == 2
+
+
+def test_settings_findings_do_not_carry_the_values(tmp_path: Path) -> None:
+    """載せる先は公開の PR なので、非公開のリポジトリの設定の値を出さない（#6125）。"""
+    step = {"name": "a", "stage": "private-value", "command": ["t"]}
+    top = _repo(tmp_path, {".ndf/release.json": json.dumps({"version": 1, "steps": [step]})})
+    assert chk.check(top, KNOWN) == ["`.ndf/release.json` の `steps/0/stage`: 新しい NDF の設定のスキーマに合わない（スキーマの enum）"]
+
+
+def test_unreadable_repos_are_warned_without_stopping(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """認証が無く読めないリポジトリがあれば、表の前の警告に名前を書き、終了コードは 0 のまま（#6125）。"""
+    monkeypatch.setattr(chk, "fetch", lambda repo, dest: "could not read Username" if repo == "o/private" else None)
+    config = tmp_path / "repos.json"
+    config.write_text(json.dumps({"repos": [{"repo": r, "phase": "初期開発"} for r in ("o/public", "o/private")]}), encoding="utf-8")
+    assert chk.main(["--config", str(config)]) == 0
+    warning, table = capsys.readouterr().out.split("| リポジトリ |")
+    assert "> [!WARNING]" in warning and "o/private" in warning and "o/public" not in warning
+    assert "| o/private | 初期開発 | **照らせていない** |" in table
+
+
+def test_report_has_no_warning_when_every_repo_was_read() -> None:
+    assert "WARNING" not in chk.report([({"repo": "o/a", "phase": "初期開発"}, None, [])])
 
 
 def test_report_lists_findings_and_unreadable_repos() -> None:

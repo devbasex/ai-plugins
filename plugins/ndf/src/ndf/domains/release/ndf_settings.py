@@ -6,7 +6,7 @@
 
 | キー | 意味 | 既定 |
 | --- | --- | --- |
-| `steps` | リリースの段階で流すコマンド（`name`・`stage`・`command`・`writes`・`timeout_seconds`）。`command` の `{version}` は出すバージョンに置き換える。段階 `report` は標準出力を版上げの PR の本文に載せる | 無し |
+| `steps` | リリースの段階で流すコマンド（`name`・`stage`・`command`・`writes`・`timeout_seconds`・`github_auth`）。`command` の `{version}` は出すバージョンに置き換える。段階 `report` は標準出力を版上げの PR の本文に載せる | 無し |
 | `undistributed` | リリース対象に関わらないファイルの形（バージョンの単位の根からの gitignore の形）。テストのファイルの表から作る既定（`changes_decide.default_undistributed`）へ足す | 無し（既定だけ） |
 | `bump_undistributed` | リリース対象に関わらない変化だけのプラグインもバージョンを上げるか（#2217） | 偽 |
 | `debt` | `ndf run --release` の最後に負債を測る範囲と量（#5800。`domains.run.debt`）。`exclude` は既定へ足す（#5822） | スキーマの `default` |
@@ -70,6 +70,7 @@ class Step:
     command: tuple[str, ...]
     writes: tuple[str, ...] = ()
     timeout: float = DEFAULT_TIMEOUT
+    github_auth: bool = False
 
 
 @dataclass(frozen=True)
@@ -121,8 +122,11 @@ def _step(raw: object) -> Step:
     timeout = _value(raw, "timeout_seconds", DEFAULT_TIMEOUT)
     if not isinstance(timeout, (int, float)) or timeout <= 0:
         raise NdfSettingsError(f"steps の {name} の timeout_seconds は正の数")
+    github_auth = _value(raw, "github_auth", False)
+    if not isinstance(github_auth, bool) or (github_auth and stage != "report"):
+        raise NdfSettingsError(f"steps の {name} の github_auth は真偽で、真にできるのは段階 report だけ")
     writes = tuple(plugins_mod.repo_path(w) for w in _strings(raw, "writes", ()))  # git の表記で照らす
-    return Step(name, stage, tuple(command), writes, float(timeout))
+    return Step(name, stage, tuple(command), writes, float(timeout), github_auth)
 
 
 def _parse(raw: dict, root: Path) -> NdfSettings:
@@ -192,18 +196,20 @@ def load_at(repo_git: git_mod.Git, commit: str) -> NdfSettings:
     return _parse(raw, repo_git.workdir())
 
 
-def step_env(environ: Mapping[str, str]) -> dict[str, str]:
+def step_env(environ: Mapping[str, str], github_auth: bool = False) -> dict[str, str]:
     """設定の手順へ渡す環境変数。GitHub の認証の値（`github.TOKEN_ENV`）と、環境変数で渡す git の設定（`GIT_CONFIG_*`。
     workflow が送り先の認証のヘッダーを入れる）を消す。手順は承認の前のブランチの設定のコマンドなので、リリースの書き込みの
-    トークンを渡さない。"""
-    return {k: v for k, v in environ.items() if k not in github_mod.TOKEN_ENV and not k.startswith(_GIT_CONFIG_ENV)}
+    トークンを渡さない。`github_auth` が真の報告の手順にだけ、GitHub の認証の値を残す（非公開のリポジトリを読む。#6125）。"""
+    dropped = () if github_auth else github_mod.TOKEN_ENV
+    return {k: v for k, v in environ.items() if k not in dropped and not k.startswith(_GIT_CONFIG_ENV)}
 
 
 def _launch(root: Path, step: Step, version: str) -> subprocess.CompletedProcess[str]:
-    """設定の手順を 1 つ流す（認証の値を消した環境で）。起動できない・時間切れは `StepFailed`。"""
+    """設定の手順を 1 つ流す（`step_env` の環境で）。起動できない・時間切れは `StepFailed`。"""
     argv = [part.replace(VERSION_PLACEHOLDER, version) for part in step.command]
+    env = step_env(os.environ, step.github_auth)
     try:
-        return subprocess.run(argv, cwd=root, capture_output=True, text=True, timeout=step.timeout, check=False, env=step_env(os.environ))
+        return subprocess.run(argv, cwd=root, capture_output=True, text=True, timeout=step.timeout, check=False, env=env)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise StepFailed(f"手順 {step.name} を流せない: {exc}") from None
 

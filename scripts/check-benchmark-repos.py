@@ -8,7 +8,11 @@
 - `CLAUDE.md`・`AGENTS.md`・`.claude/` の下: `ndf:<名前>`（Skill かエージェント）・`plugins/ndf/skills/<名前>`・`ndf <サブコマンド>` が NDF にあるか
 
 結果は版上げの PR の本文に載せる Markdown で標準出力へ書く。`ndf run --release` がリリースの設定（`.ndf/release.json`）の
-段階 `report` の手順として打つ。食い違いと読めなかったリポジトリは載せるだけで、終了コードは 0 にする。
+段階 `report` の手順として打つ。食い違いは載せるだけにする。読めなかったリポジトリが 1 つでもあれば、照らせていないことを
+表の前の警告に書く。どちらも終了コードは 0 で、リリースは止めない（#6125）。
+
+非公開のリポジトリは `gh` の認証で読む。手順は `.ndf/release.json` の `github_auth` で認証の環境変数を受け取る。載せる先は公開の
+PR なので、設定の値は載せない。
 
     python3 scripts/check-benchmark-repos.py [--root <リポジトリ>] [--config <一覧>]
 """
@@ -40,6 +44,8 @@ SETTINGS_LOCATIONS = ("ndf", "ndf-main")
 SKILL_REF = re.compile(r"(?<![\w-])ndf:([a-z0-9][a-z0-9-]*)")
 SKILL_PATH = re.compile(r"plugins/ndf/skills/([a-z0-9][a-z0-9-]*)")
 COMMAND_REF = re.compile(r"(?:^|(?<=[\s`(\"'/]))ndf ([a-z][a-z0-9-]*)")
+# 誤りの文が、設定の値を含まずキーの名前だけを書くスキーマの語
+KEY_ONLY_RULES = ("additionalProperties", "required")
 # 読めなかった理由に載せる標準エラーの長さと、スキーマの誤りの文の長さ
 ERROR_TAIL = 300
 MESSAGE_LIMIT = 200
@@ -106,7 +112,8 @@ def _settings(top: Path, known: Known) -> list[str]:
         validator = Draft202012Validator(json.loads(schema.read_text(encoding="utf-8")))
         for err in sorted(validator.iter_errors(data), key=lambda e: list(e.absolute_path)):
             where = "/".join(str(p) for p in err.absolute_path) or "(最上位)"
-            found.append(f"`{rel}` の `{where}`: 新しい NDF の設定のスキーマに合わない（{_short(err.message)}）")
+            why = _short(err.message) if err.validator in KEY_ONLY_RULES else f"スキーマの {err.validator}"
+            found.append(f"`{rel}` の `{where}`: 新しい NDF の設定のスキーマに合わない（{why}）")
     return found
 
 
@@ -150,15 +157,23 @@ def report(rows: list[tuple[dict, str | None, list[str]]]) -> str:
     lines = [
         "## ベンチマークのリポジトリ",
         "",
-        "各リポジトリの既定ブランチが参照する NDF の Skill・コマンド・設定を、この版の NDF と照らした（#5782）。",
+        "各リポジトリの既定ブランチが参照する NDF の Skill・コマンド・設定を、この版の NDF と照らす（#5782）。",
         "",
     ]
+    unread = [bench["repo"] for bench, error, _ in rows if error is not None]
+    if unread:
+        lines += [
+            "> [!WARNING]",
+            f"> {len(rows)} 件のうち {len(unread)} 件は読めず、照らせていない（{'・'.join(unread)}）。"
+            "この版がこれらのリポジトリを壊さないかは確かめていない。",
+            "",
+        ]
     lines += ["| リポジトリ | フェーズ | 結果 |", "| --- | --- | --- |"]
     details = []
     for bench, error, found in rows:
         name = bench["repo"]
         if error is not None:
-            lines.append(f"| {name} | {bench['phase']} | 読めなかった |")
+            lines.append(f"| {name} | {bench['phase']} | **照らせていない** |")
             details.append(f"- {name}: 読めなかった（{' '.join(error.split())}）")
         else:
             lines.append(f"| {name} | {bench['phase']} | {f'食い違い {len(found)} 件' if found else '食い違いなし'} |")

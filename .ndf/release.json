@@ -14,7 +14,8 @@
       "stage": "report",
       "command": ["python3", "scripts/check-benchmark-repos.py", "--root", "."],
       "writes": [],
-      "timeout_seconds": 600
+      "timeout_seconds": 600,
+      "github_auth": true
     }
   ],
   "debt": {
