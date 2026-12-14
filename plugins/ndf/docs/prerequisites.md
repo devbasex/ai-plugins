@@ -22,14 +22,15 @@ NDF を初めて入れるときに、マシンに用意しておくツールの�
 
 | ツール | 必要とする機能 | 最低のバージョン | 備考 |
 | --- | --- | --- | --- |
-| tmux | Agent Wrapper（中継）と、並列開発計画のレーン | 記載なし | レーンは `tmux -L ndf-lanes` のソケットで動く |
+| tmux | Agent Wrapper（中継）、並列開発計画のレーン、`ndf run --detach`・`ndf queue`（会話と分離して動かす） | 記載なし | レーンは `tmux -L ndf-lanes`、`--detach` と queue は実行ごとの専用のサーバー（`tmux -L ndf-run-<名前>`）で動く |
 | codex（Codex CLI） | cross-review・cross-refactoring の既定のレビュー役、`external-ai` | 0.122.0 | `npm install -g @openai/codex` の後に `codex login` |
 | kiro-cli | cross-review・cross-refactoring の既定のレビュー役、`external-ai` | 記載なし（2.18.0・2.24.1 で確かめた） | 認証は `kiro-cli whoami` で確かめる |
 | agy（Antigravity CLI） | cross-review で名指ししたときのレビュー役（`--include agy`） | 記載なし | 認証は `agy models` で確かめる |
 | gws（Google Workspace CLI） | Google Drive・Docs・Slides への書き出しと読み込み（`/ndf:google-workspace`） | 記載なし | `npm install -g @googleworkspace/cli`。同意を取って NDF が入れることもある |
 | node・npm | gws と codex の導入、リリースの形「スライド」（pptx の生成） | 記載なし | — |
-| docker（compose を含む） | worktree ごとのテストの環境（`ndf worktree testenv`）、`chrome-cdp` の中継 | 記載なし | `NDF_DOCKER_COMMAND` で別のコマンドに替えられる |
+| docker（compose を含む） | worktree ごとのテストの環境（`ndf worktree testenv`）、`ndf run` の検査がリポジトリの compose の環境を使うとき（Issue ごとに `COMPOSE_PROJECT_NAME` を分け、終わったら消す）、`chrome-cdp` の中継 | 記載なし | `NDF_DOCKER_COMMAND` で別のコマンドに替えられる |
 | aws（AWS CLI） | Agent Wrapper のアカウントを Bedrock で使うとき | 記載なし | — |
+| ant（Anthropic CLI） | Agent Wrapper に登録した API キーの消費を、組織の管理用のサインイン（`org:admin`）で Anthropic から読むとき（#5935） | 記載なし（2.19.0 で確かめた） | 入れ方は下の「ant の入れ方」。Claude Code の `claude` とは別のツールで、Claude Console（platform.claude.com）の組織にサインインする |
 | security（macOS に最初からある） | Agent Wrapper のアカウントの資格情報をキーチェーンに置く | — | macOS だけ |
 
 ## 開発するプロジェクトによって必要なもの
@@ -40,7 +41,29 @@ NDF は、プロジェクトの CI・デプロイ・Issue 管理の操作を、�
 | --- | --- |
 | aws（AWS CLI）か gcloud（Google Cloud CLI） | Web アプリケーションなどで、デプロイ先や検証の環境がクラウドにあるとき。多くの Web サービスはどちらかが必要 |
 | redmine（[redmine-cli](https://github.com/aarondpn/redmine-cli)） | Issue の管理が Redmine のとき（`.ndf/project.json` の `issues.primary` が `redmine`）。NDF はチケットの読み書きをこの CLI に任せ、API キーを扱わない（#5574）。資格情報は `redmine auth login` か、環境変数 `REDMINE_SERVER`・`REDMINE_API_KEY` で渡す |
+| commit の hook が使うツール（例: gitleaks） | リポジトリが `core.hooksPath` の hook で秘密の検査などを行うとき。`.ndf/project.json` の `workflow.commit_tools`（例 `["gitleaks"]`）に書くと、`ndf run` が工程 `prepare` で PATH にあるかを確かめ、足りなければ AI を呼ぶ前に止まる（#5812）。書かないと、AI の実装の後の commit で初めて止まる |
 | プロジェクトのテスト・静的解析のツール | `.ndf/project.json` の `test` に書いたコマンドを手元で打つとき。CI でだけテストを流す設定（`test.ci.only`）なら手元には不要 |
+
+## ant の入れ方
+
+`ant` は Anthropic の公式の CLI である（[anthropics/anthropic-cli](https://github.com/anthropics/anthropic-cli)）。
+
+```bash
+# macOS
+brew install anthropics/tap/ant
+
+# Linux（リリースの tar.gz を取り、チェックサムを照合してから置く）
+V=2.19.0
+A=$(uname -s | tr A-Z a-z)_$(uname -m | sed -e s/x86_64/amd64/ -e s/aarch64/arm64/)
+curl -fsSLO "https://github.com/anthropics/anthropic-cli/releases/download/v${V}/ant_${V}_${A}.tar.gz"
+curl -fsSLO "https://github.com/anthropics/anthropic-cli/releases/download/v${V}/ant_${V}_checksums.txt"
+grep "ant_${V}_${A}.tar.gz" "ant_${V}_checksums.txt" | sha256sum -c -
+sudo tar -xzf "ant_${V}_${A}.tar.gz" -C /usr/local/bin ant
+ant --version
+```
+
+- 新しい版は [リリースの一覧](https://github.com/anthropics/anthropic-cli/releases) で確かめて `V` を替える
+- 組織の管理用のサインインは `ant auth login --profile <名前> --admin` で行う。ブラウザの無いコンテナでは `--no-browser` を足すと、認可の URL を出してコードを端末で受け取る。サインインする人は組織の admin の役割を持っている必要がある。個人の Console アカウントは、先に Console の Organization settings で組織を設定する
 
 ## 確かめ方
 
