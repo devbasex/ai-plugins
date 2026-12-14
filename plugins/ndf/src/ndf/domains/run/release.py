@@ -11,7 +11,7 @@
 
 出した後に、前のバージョンから今のバージョンまでの負債を測り、決めた量を超えたらリファクタリングの Issue を 1 件起票する（`debt`。#5800）。
 
-運用中のフェーズで、版上げの PR が開発のブランチから本番ブランチへ入る設定（`merge_base_branch`）では、CI の後・マージの前に
+初期開発でないリポジトリ（フェーズの設定が無いものを含む）で、版上げの PR が開発のブランチから本番ブランチへ入る設定（`merge_base_branch`）では、CI の後・マージの前に
 人の承認を待つ（`ApprovalWaiting`。#5851）。承認を求めた PR と先頭を記録（`release-approval.json`）に残し、`approve` が渡されても
 先頭が変わっていれば承認にせず、もう一度承認を求める。マージは承認した先頭を `expect_head` にして送る。
 """
@@ -34,7 +34,7 @@ from ndf.core import branch_strategy, places
 from ndf.domains.project import measure_ci
 from ndf.domains.release import assemble, forms_decide, gather, included_decide, names_decide, ndf_settings, notes_decide, record_decide
 from ndf.domains.release import version_decide, version_store
-from ndf.domains.run import debt, gate, issues, report
+from ndf.domains.run import debt, destination, gate, issues, report
 from ndf.domains.worktree import repo as worktrees
 
 T = TypeVar("T")
@@ -98,7 +98,7 @@ def release(level: str, repo: Path, runs: Sequence[Mapping[str, Any]] = (), appr
             pull = _open_bump_pull(run, version, numbers, report.release_note(runs, numbers))
     if not pull.merged:
         _await_ci(run, pull)
-        _hold_for_approval(run, repo, pull, approve)
+        _hold_for_approval(run, pull, approve)
         pull = _land_pull(run, pull)
     released = _await_release(run, version, pull)
     return {**_released_row(run, version, pull, released), "debt": _check_debt(run, version, pull)}
@@ -198,9 +198,12 @@ def _remove_place(run: _Run, path: Path) -> None:
         run.git.run("worktree", "remove", "--force", str(path))
 
 
-def _hold_for_approval(run: _Run, repo: Path, pull: github.Pull, approve: bool) -> None:
-    """運用中のフェーズで、開発のブランチから本番ブランチへ入る版上げの PR は、承認した先頭でなければ `ApprovalWaiting` で止まる。"""
-    if run.source == run.target or not gate.guarded(branch_strategy.repo_phase(repo)):
+def _hold_for_approval(run: _Run, pull: github.Pull, approve: bool) -> None:
+    """初期開発でないリポジトリで、開発のブランチから本番ブランチへ入る版上げの PR は、承認した先頭でなければ `ApprovalWaiting` で止まる。
+
+    フェーズは `ndf run` の Issue・`ndf queue` と同じく、開発のブランチの先頭にコミットされた設定から読む。"""
+    phase = branch_strategy.project_phase(destination.project_at(run.git.workdir(), run.tip))
+    if run.source == run.target or not destination.guarded(phase):
         return
     folder = places.prepare("ndf-run", run.git.workdir())
     path = folder / APPROVAL_FILE

@@ -42,7 +42,7 @@ def check_commands(project: Mapping[str, Any]) -> list[str]:
 
 def choose_mode(job: Job, step: Mapping[str, Any]) -> str:
     """工程の定義の名前。初期開発のフェーズなら `step` の `initial`、ほかは Issue と変える見込みのファイルから AI が選ぶ。"""
-    if destination.base_phase(job) == "initial":
+    if not destination.guarded(destination.base_phase(job)):
         job.save(mode_reason="フェーズが初期開発")
         return step["initial"]
     picked = job.outside.pick_mode(job.prompt(step), job.main, step, definition_file(step["schema"]))

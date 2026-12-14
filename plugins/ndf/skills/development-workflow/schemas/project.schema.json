@@ -27,7 +27,7 @@
         "early",
         "production"
       ],
-      "description": "リポジトリのフェーズ。initial（初期開発）は使うのが作る人だけ。early（立ち上げ）は作る人のほかに使う人が出てきた。production（運用中）は多くの人が業務で使っている。無ければ未設定で、読み手は None として扱う"
+      "description": "リポジトリのフェーズ。initial（初期開発）は使うのが作る人だけ。early（立ち上げ）は作る人のほかに使う人が出てきた。production（運用中）は多くの人が業務で使っている。無ければ未設定で、ndf run と ndf queue は production と同じに扱う"
     },
     "branch_strategy": {
       "$ref": "#/$defs/BranchStrategy",

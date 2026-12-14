@@ -89,7 +89,7 @@ def review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     job.save(review_done=True)
     if not must:
         return
-    if destination.base_phase(job) == "initial":
+    if not destination.guarded(destination.base_phase(job)):
         job.say(f"{rounds} 回レビューしても直すべき指摘が {len(must)} 件残った → PR に残して進む")
         return
     raise Failed(f"{rounds} 回レビューしても直すべき指摘が {len(must)} 件残った。直すか、もう一度実行して PR に残して進める:\n{text}")

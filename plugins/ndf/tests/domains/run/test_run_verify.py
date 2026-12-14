@@ -53,7 +53,7 @@ def _with_verify(main: Path, origin: Path) -> None:
     project = json.loads((main / ".ndf/project.json").read_text())
     strategy = section("web-trunk")
     strategy["branches"]["verify"] = [{"branch": "qa/epsilon", "deploy": "deploy-qa.yml"}]
-    project["branch_strategy"] = strategy
+    project |= {"branch_strategy": strategy, "phase": "initial"}  # 本番へのマージの承認は test_run_merge_approval.py で確かめる
     (main / ".ndf/project.json").write_text(json.dumps(project))
     git(main, "commit", "-qam", "検証ブランチの設定")
     git(main, "push", "-q", "origin", "HEAD:refs/heads/main", "HEAD:refs/heads/qa/epsilon")
