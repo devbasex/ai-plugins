@@ -7902,6 +7902,42 @@
       "source": "plugins/ndf/skills/tdd-cycle/references/external-dependencies.md"
     },
     {
+      "term": "シャード",
+      "context": "ndf-ci-test",
+      "meaning": "テストを並列に走らせるために分けた 1 つ分。CI では 1 つのジョブが 1 つのシャードを走らせ、割り当てはテストのファイルごとに行う",
+      "source": "plugins/ndf/skills/tdd-cycle/references/ci-testing.md"
+    },
+    {
+      "term": "集約ジョブ",
+      "context": "ndf-ci-test",
+      "meaning": "すべてのシャードの結果をまとめて 1 つの結論を出すジョブ。必須のチェックにはこのジョブの名前だけを登録する",
+      "source": "plugins/ndf/skills/tdd-cycle/references/ci-testing.md"
+    },
+    {
+      "term": "実測秒の表",
+      "context": "ndf-ci-test",
+      "meaning": "テストのファイルごとの実測の秒数を持つ表。シャードへの割り当ての重さに使い、JUnit XML から作る",
+      "source": "plugins/ndf/skills/tdd-cycle/references/ci-testing.md"
+    },
+    {
+      "term": "件数の突き合わせ",
+      "context": "ndf-ci-test",
+      "meaning": "収集したテストの件数と、全シャードが走らせた件数の合計を比べ、違えば止めること",
+      "source": "plugins/ndf/skills/tdd-cycle/references/ci-testing.md"
+    },
+    {
+      "term": "サービスコンテナ",
+      "context": "ndf-ci-test",
+      "meaning": "GitHub Actions のジョブが、ワークフローの `services:` で定義して立てるコンテナ",
+      "source": "plugins/ndf/skills/tdd-cycle/references/ci-testing.md"
+    },
+    {
+      "term": "移行済みイメージ",
+      "context": "ndf-ci-test",
+      "meaning": "マイグレーションを適用した DB を作り込んだコンテナのイメージ。タグは作り込みの手順のバージョン・DB のバージョン・移行ファイルの内容から決める",
+      "source": "plugins/ndf/skills/tdd-cycle/references/ci-testing.md"
+    },
+    {
       "term": "収集の確かめ",
       "context": "ndf-cross-refactoring",
       "meaning": "cross-refactoring が、足したテストを全体の実行が収集するかを suite の `collect_command` で確かめる工程。成功と読む終了コードは suite の設定から読み、設定が無ければ 0 だけ",
