@@ -29,7 +29,7 @@
 | P2 | 局所に収まる | 1 つの変更が、少ない場所の変更で済む | 変更が集中する場所を測る（指針 8）。作る AI に、既存の関数を使い、構造の変更と振る舞いの変更を分けさせる |
 | P3 | 確かめられる | 変更が壊していないことを、速く機械で確かめられる | テストと静的解析を、どのモードでも CI で通す |
 | P4 | 溜めない | 重複と複雑さが、作るたびに少しずつ返される | 行数・重複・集中を測り、超えたらまとめて返す（指針 8） |
-| P5 | 動かし続けられる | 動いている様子が見え、戻せ、手作業の運用が増えない | 初期開発を終える前に、ログ・監視・戻し方・手作業の運用をまとめて確かめる（[開発方法論](ndf/methodology.md) の「途中での見直し」） |
+| P5 | 動かし続けられる | 動いている様子が見え、戻せ、手作業の運用が増えない | 初期開発を終える前に、ログ・監視・戻し方・手作業の運用をまとめて確かめる（[開発方法論](https://github.com/devbasex/ai-plugins/blob/docs/docs/ndf/methodology.md) の「途中での見直し」） |
 | P6 | 結果で測る | 速さと壊れにくさを、感覚でなく数で見る | 着手からリリースまでの時間と、手戻り率を対で見る（指針 2、#5801） |
 | P7 | たどれる | 要求・変更・テスト・リリース・不具合の直しを、両方向にたどれる | Issue → PR → リリースをつなぐ。PR の本文に受け入れ条件ごとのテストと、直しなら原因の PR を書く（#5801） |
 
@@ -37,7 +37,7 @@
 
 ## 厳密さを決める軸
 
-手続きは変更の害を減らす道具で、掛けるたびに費用がかかる。どの手続きをどの変更に掛けるかは、手続きの目的（誤りを作らない・害を広げない・害を負う人が受け入れる・第三者へ示せる・変え続けられる・責任を持つ人が仕様を理解している）と、それを決める 5 つの軸（利用者・影響・説明責任・仕様の変化・時期）で決める。正本は [開発方法論](ndf/methodology.md) にある。
+手続きは変更の害を減らす道具で、掛けるたびに費用がかかる。どの手続きをどの変更に掛けるかは、手続きの目的（誤りを作らない・害を広げない・害を負う人が受け入れる・第三者へ示せる・変え続けられる・責任を持つ人が仕様を理解している）と、それを決める 5 つの軸（利用者・影響・説明責任・仕様の変化・時期）で決める。正本は [開発方法論](https://github.com/devbasex/ai-plugins/blob/docs/docs/ndf/methodology.md) にある。
 
 **どのフェーズでも変わらないもの:** MVV の「直前に人へ聞くこと」だけである。
 
@@ -188,7 +188,7 @@ docs/<対象>/
 
 ### ai-plugins での進め方
 
-NDF の一式の入り口は [docs/ndf/README.md](ndf/README.md) である。
+NDF の一式の入り口は [docs/ndf/README.md](https://github.com/devbasex/ai-plugins/blob/docs/docs/ndf/README.md) である。一式は `docs/ndf/fragments/` の断片から CI が組み立て、`docs` のブランチに置く（組み立てた文書は追跡しない）。
 
 1. 12.0.0 で、NDF の一式（`docs/ndf/`）を、新しいワークフローを中心に作る。`ndf run` に、文書を書き直す工程を入れる
 2. `docs/specifications/` と `issues/` の古い文書は、まとめて書き直さない。古い仕組みを消すときに、残す決定だけを一式へ移して一緒に消す
@@ -240,9 +240,9 @@ NDF の一式の入り口は [docs/ndf/README.md](ndf/README.md) である。
 
 | 種類 | 場所 | 作る・直す | 消す |
 | --- | --- | --- | --- |
-| 文書の一式 | `docs/<対象>/`（今は `docs/ndf/`） | `ndf run` の工程「文書」が、コードの変更と同じ PR で書き直す | 機能を消す PR で、同じ工程が章を消す |
+| 文書の一式 | `docs/<対象>/fragments/` の断片（今は `docs/ndf/`。組み立てた文書は `docs` のブランチ） | `ndf run` の工程「文書」が、コードの変更と同じ PR で書き直す | 機能を消す PR で、同じ工程が章を消す |
 | 指針と手引き | `docs/development-guideline.md`・`docs/versioning-and-distribution.md`・`docs/plugin-development-guide.md`・`docs/project-overview.md` | 決まりを変える PR で直す | 一式か別の指針へ移したら消す |
-| 生成物 | `docs/glossary.md`・`docs/glossary/`（用語集）・`docs/metrics/` | 生成のスクリプトだけが書く。手で直さない | 元のデータと一緒に |
+| 生成物 | 用語集の文書（`docs` のブランチの `docs/glossary.md`・`docs/glossary/*.md`。追跡しない）・`docs/metrics/` | 生成のスクリプトだけが書く。手で直さない | 元のデータと一緒に |
 | 日付の記録 | `docs/presentations/`・`docs/articles/`・`docs/ndf-12-survey/`・`docs/claude-code-skills-survey/`・`docs/claude-code-skills-official-reference/`・`docs/development-history/`・`docs/archive/` | 書いた日の内容のまま直さない | 消さない |
 | 消していく文書 | `docs/specifications/`・`docs/ndf-parallel-model.md`・`docs/ndf-plugin-reference.md`・`docs/ndf-swap-doc-destinations.md` | 足さない・直さない | 書いてある仕組みを消す PR で、工程「文書」が一緒に消す |
 
@@ -261,7 +261,7 @@ NDF の一式の入り口は [docs/ndf/README.md](ndf/README.md) である。
 
 ## モード
 
-NDF の今のモード（`prototype`・`hotfix`・`light`・`standard`・`strict`）は、開発方法論の U 利用者の「作る人だけ」と I 影響の 4 つの値を 1 列にしたものである。軸ごとの値の組へ分ける作りは #6007 で進める。値の選び方・手続き・途中での見直しは [開発方法論](ndf/methodology.md) にある。
+NDF の今のモード（`prototype`・`hotfix`・`light`・`standard`・`strict`）は、開発方法論の U 利用者の「作る人だけ」と I 影響の 4 つの値を 1 列にしたものである。軸ごとの値の組へ分ける作りは #6007 で進める。値の選び方・手続き・途中での見直しは [開発方法論](https://github.com/devbasex/ai-plugins/blob/docs/docs/ndf/methodology.md) にある。
 
 ## Issue の棚卸しの基準
 

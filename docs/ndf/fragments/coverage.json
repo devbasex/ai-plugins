@@ -1,0 +1,7 @@
+{
+  "rules": [
+    {"what": "工程", "chapter": "detail/run", "from": {"files": "plugins/ndf/contracts/workflow/run/*.json", "ids": "steps"}},
+    {"what": "モジュール", "chapter": "detail/run", "from": {"files": "plugins/ndf/src/ndf/domains/run/*.py", "except": ["__init__.py"]}},
+    {"what": "モジュール", "chapter": "detail/queue", "from": {"files": "plugins/ndf/src/ndf/domains/queue/*.py", "except": ["__init__.py"]}}
+  ]
+}

@@ -1,7 +1,7 @@
 # NDF の並行開発の役割と用語
 
 **誰が何を担い、何の単位で動くかを図と表で示す。例は 1 台のマシンの計画で、後の節で Factory の形とチーム開発の形との違いを示す。** 語の定義の正本は
-[用語集](glossary.md) で、この文書は語どうしの関係だけを持つ。
+[用語集](https://github.com/devbasex/ai-plugins/blob/docs/docs/glossary.md) で、この文書は語どうしの関係だけを持つ。
 
 **この文書のスクリプトの名前は 10 系の入口である。** 11.0.0 では `plugins/ndf/bin/ndf` の副命令が担う（`supervise.py` は `ndf plan`、`parallel.py` は `ndf lanes`、`relay.py` は `ndf relay`、`sprint-state.py loop` は `ndf loop`）。
 

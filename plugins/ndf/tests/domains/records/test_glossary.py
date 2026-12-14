@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -92,6 +93,13 @@ def test_render_writes_then_check_reports_nothing(tmp_path: Path) -> None:
     assert glossary.render(root, check=True) == []
 
 
+def test_check_skips_documents_git_ignores_because_they_are_not_tracked(tmp_path: Path) -> None:
+    root = _root(tmp_path, _g())
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    (root / ".gitignore").write_text("/docs/words.md\n", encoding="utf-8")
+    assert {r["path"] for r in glossary.render(root, check=True)} == {"docs/words/flow.md", "docs/words/empty.md"}
+
+
 def test_layout_reads_document_dir_and_max_lines(tmp_path: Path) -> None:
     root = _root(tmp_path, _g(), document_dir="docs/terms", max_lines=10)
     assert glossary.layout(root) == gd.Layout("glossary.json", "docs/words.md", "docs/terms", 10)
@@ -147,3 +155,53 @@ def test_layout_and_load_raise_on_bytes_that_are_not_utf8(tmp_path: Path) -> Non
     (root / "glossary.json").write_bytes(b"\xff")
     with pytest.raises(UnicodeDecodeError):
         glossary.load(root, glossary.layout(root))
+
+
+def _part(root: Path, name: str, **term: object) -> Path:
+    (root / "words").mkdir(exist_ok=True)
+    path = root / "words" / f"{name}.json"
+    path.write_text(json.dumps({"term": name, "context": "flow", "meaning": "断片の語", **term}, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def test_term_parts_are_read_after_the_source_and_saved_back_to_their_own_files(tmp_path: Path) -> None:
+    root = _root(tmp_path, _g(), terms_dir="words")
+    part = _part(root, "足した語", pending_source="issues/1/design.md")
+    lay = glossary.layout(root)
+    g = glossary.load(root, lay)
+    assert [t["term"] for t in g["terms"]] == [*(t["term"] for t in _g()["terms"]), "足した語"]
+    glossary.render(root, check=False)
+    assert "足した語" in (root / "docs/words/flow.md").read_text(encoding="utf-8")
+    g["terms"][-1] = {"term": "足した語", "context": "flow", "meaning": "断片の語", "source": "docs/a.md"}
+    assert glossary.save(root, lay, g) == ["words/足した語.json"]  # 変わらない SSOT は書かない
+    assert json.loads(part.read_text(encoding="utf-8"))["source"] == "docs/a.md"
+    assert glossary.load(root, lay) == g
+
+
+def test_load_rejects_a_term_part_that_is_not_one_term(tmp_path: Path) -> None:
+    root = _root(tmp_path, _g(), terms_dir="words")
+    _part(root, "語").write_text("[]", encoding="utf-8")
+    with pytest.raises(glossary.GlossaryError, match="1 つの語"):
+        glossary.load(root, glossary.layout(root))
+
+
+def test_two_branches_adding_terms_merge_without_conflict(tmp_path: Path) -> None:
+    root = _root(tmp_path, _g(), terms_dir="words")
+    (root / ".gitignore").write_text("/docs/\n", encoding="utf-8")
+
+    def git(*args: str) -> None:
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=root, check=True, capture_output=True)
+
+    def commit(message: str) -> None:
+        glossary.render(root, check=False)
+        git("add", "-A")
+        git("commit", "-q", "-m", message)
+
+    git("init", "-q", "-b", "main")
+    commit("base")
+    for name in ("語A", "語B"):
+        git("checkout", "-q", "-b", name, "main")
+        _part(root, name)
+        commit(name)
+    git("merge", "-q", "--no-edit", "語A")  # 衝突すれば失敗する
+    assert {"語A", "語B"} <= {t["term"] for t in glossary.load(root, glossary.layout(root))["terms"]}
