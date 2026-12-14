@@ -49,7 +49,7 @@
 | テストのチェック | — | 合否に使う PR のチェックの名前の集まり。`test.ci.check` があればその 1 つ、無ければ `ci.required_checks`、どちらも無ければ head のすべてのチェック | — | — | `docs/specifications/ndf-ci-only-tests.md` |
 | 衝突の状態 | `mergeable` | Pull Request をベースブランチへマージできるかを GitHub が計算した値（`mergeable`。MERGEABLE・CONFLICTING・UNKNOWN）。CONFLICTING の Pull Request では GitHub が pull_request のワークフローを起動しない | — | — | `docs/specifications/ndf-whole-test-ci-wait-conflict-stop.md` |
 | 字面の衝突 | — | `git merge` で、両側がファイルの同じ箇所を変えて自動で合わせられないこと。字面は合わさるがテストが落ちる振る舞いの衝突と区別する | — | — | — |
-| マージで作り直すファイル | `merge_files` | 字面の衝突をしたら、設定のコマンドで作り直して解くファイル。`.ndf/project.json` の `workflow.merge_files` に、パスのパターンとコマンドの組で書く | — | — | — |
+| マージで作り直すファイル | `regenerate` | ほかのファイルから生成され、字面の衝突をしたら、AI を呼ばずに生成のコマンドで作り直して解くファイル（用語集の索引など）。`.ndf/project.json` の `workflow.regenerate` に、パスのパターンとコマンドの組で書く | — | — | `docs/ndf/detail/run.md` |
 | CI の待ち | — | CI に任せる戦略の全体テストで、test-run.py が Pull Request のチェックの結論が出るまで照会を繰り返すこと。上限は ci_wait_timeout | — | — | `docs/specifications/ndf-whole-test-ci-wait-conflict-stop.md` |
 | CI | — | Pull Request ごとに自動で走る検査（GitHub Actions のワークフロー） | 継続的統合 | — | `docs/specifications/ndf-glossary-deprecated-meaning.md` |
 | 時間で区切った負荷試験 | — | 「N 分流す」のように、流す時間と同時に動かす本数を決めて所要や失敗を測る試験。結果がマシンのスペックで変わるため、受け入れ条件に置かない | — | — | — |

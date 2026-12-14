@@ -122,7 +122,7 @@
     },
     "workflow": {
       "type": "object",
-      "description": "工程の有効・無効の設定（stages）と、プランのテンプレートの起動（launch）と、レビューの単位の行数の目安と上限（review_units）と、課題を閉じる条件の要否（close）と、重なってもマージで解くファイルの一覧（merge_files）と、commit の hook に要る道具（commit_tools）",
+      "description": "工程の有効・無効の設定（stages）と、プランのテンプレートの起動（launch）と、レビューの単位の行数の目安と上限（review_units）と、課題を閉じる条件の要否（close）と、重なってもマージで解くファイルの一覧（merge_files）と、マージで作り直すファイル（regenerate）と、commit の hook に要る道具（commit_tools）",
       "properties": {
         "commit_tools": {
           "type": "array",
@@ -158,6 +158,34 @@
         },
         "merge_files": {
           "$ref": "#/$defs/MergeFiles"
+        },
+        "regenerate": {
+          "type": "array",
+          "description": "マージで作り直すファイル。ndf run がマージ先を作業ブランチへマージして衝突し、衝突したファイルがすべてどれかの組の paths に当たれば、AI を呼ばずに command で作り直す（#6067）。設定は PR の宛て先のブランチから読む",
+          "items": {
+            "type": "object",
+            "properties": {
+              "paths": {
+                "type": "array",
+                "description": "生成されるファイルのパターン（リポジトリのルートからの相対パス。git の :(glob) の書式）",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "command": {
+                "type": "string",
+                "description": "作業場所で打つ生成のコマンド。paths のファイルがマージ先の側の中身のままでも、すべてを作り直せること",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "paths",
+              "command"
+            ],
+            "additionalProperties": false
+          }
         },
         "launch": {
           "type": "object",

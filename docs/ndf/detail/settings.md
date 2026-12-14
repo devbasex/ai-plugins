@@ -108,6 +108,8 @@ flowchart LR
 
 `.ndf/project.json` の `workflow.commit_tools` は、リポジトリの commit の hook（`core.hooksPath`）が使うコマンドの名前を挙げる。hook の中身はリポジトリごとに違い NDF からは読み取れないので、必要なコマンドはリポジトリ側が宣言する。使い方は [自動開発](run.md#異常系) にある。
 
+`.ndf/project.json` の `workflow.regenerate` は、マージで作り直すファイルを、パスのパターン（`paths`）と生成のコマンド（`command`）の組で挙げる。どのファイルが生成物で何で作り直せるかはリポジトリごとに違うので、リポジトリ側が宣言する。無ければ、衝突はすべて AI が解く。コードと同じファイルに生成した値を書くと、ファイルごと作り直せないので、値は別のファイルに分ける。使い方は [自動開発](run.md#生成物の衝突) にある。
+
 ### 環境と配る対象
 
 ブランチ戦略は、開発・検証・本番の環境の一覧（`branch_strategy.deploy_environments`）を持てる。1 件は名前・役割（`development`・`verify`・`production`）・マージ先（`branch` か、`branches` の値を指す `channel` のどちらか 1 つ）・承認の要否（`approval`）・反映の後に確かめる URL である。

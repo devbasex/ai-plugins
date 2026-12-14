@@ -580,6 +580,27 @@
       "docs/glossary/*",
       "plugins/ndf/src/ndf/checks/children.json",
       "plugins/ndf/src/ndf/checks/ratchet.json"
+    ],
+    "regenerate": [
+      {
+        "paths": [
+          "docs/glossary.md",
+          "docs/glossary/*.md"
+        ],
+        "command": "plugins/ndf/bin/ndf records glossary render"
+      },
+      {
+        "paths": [
+          "plugins/ndf/docs/contracts/*.md"
+        ],
+        "command": "plugins/ndf/bin/ndf check --only spec-docs --write-spec"
+      },
+      {
+        "paths": [
+          "plugins/ndf/tests/core/format_source_hash.txt"
+        ],
+        "command": "python3 plugins/ndf/tests/core/test_durable_format.py"
+      }
     ]
   }
 }

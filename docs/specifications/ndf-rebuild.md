@@ -284,7 +284,7 @@ URL では台帳 `ndf_runs` に載った鍵だけを消す。DBOS の `delete_ch
 
 ### 決定 84: 開発版が出ても途中の実行を回復できるよう、アプリの版を NDF の版から切り離した形の番号にする
 
-`durable.launch` は `application_version` に `format-<FORMAT>-<鍵の名前>`（`durable.app_version`）を渡す。版名は DB 全体で一意のため鍵の名前を入れる。`FORMAT` を上げるのは耐久ワークフローの中の DBOS の呼び出しの順を変えたときだけで、上げ忘れは `@durable.workflow` の関数のソースの hash を `FORMAT_SOURCE_HASH` と比べるテストが落とす。
+`durable.launch` は `application_version` に `format-<FORMAT>-<鍵の名前>`（`durable.app_version`）を渡す。版名は DB 全体で一意のため鍵の名前を入れる。`FORMAT` を上げるのは耐久ワークフローの中の DBOS の呼び出しの順を変えたときだけで、上げ忘れは `@durable.workflow` の関数のソースの hash を `plugins/ndf/tests/core/format_source_hash.txt` と比べるテストが落とす。
 
 DBOS が回復で流すのは、`application_version` が今の `app_version` と同じ実行だけで、NDF は版の違う実行を照合して書き換えない。`FORMAT` の違う実行は回復されず、待ちの状態のまま記録に残る。`ndf plan pending` が一覧に出し、レーンの起動は形の番号の違いで止まる（決定 86）。自動では取り消さず、行も失敗にしない。`durable.cancel_before_launch` は、DBOS を起動せずに指定した 1 つの実行とその子を取り消す関数だけを提供し、本番コードの呼び手は無い（取り消すかは人が決めて呼ぶ）。
 

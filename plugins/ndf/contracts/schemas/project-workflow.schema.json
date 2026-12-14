@@ -43,6 +43,9 @@
     "merge_files": {
       "description": "重なってもマージで解くファイルの一覧（#5298）。形の SSOT は ndf-settings/project.schema.json の $defs/MergeFiles で、読む側がその定義（schemas/ndf-settings/project.schema.json#/$defs/MergeFiles）で確かめる。この検証器はファイルをまたぐ $ref を解かないので、ここには形を重ねて書かない"
     },
+    "regenerate": {
+      "description": "マージで作り直すファイルと生成のコマンドの組（#6067）。形の SSOT は ndf-settings/project.schema.json で、ndf run（ndf.domains.run.regenerate）だけが読むので、ここには形を重ねて書かない"
+    },
     "launch": {
       "type": "object",
       "additionalProperties": false,
