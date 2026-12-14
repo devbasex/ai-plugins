@@ -25,6 +25,7 @@
 | ジョブの識別子 | — | CI のジョブを指す `<ワークフローのファイルのパス>#<job id>`。`#<job id>` を省くとそのファイルのジョブすべてを指す。設定の suites[].ci_jobs と test.ci_exempt が使う | — | — | `docs/specifications/cross-refactoring-lint-suite-and-ci-coverage.md` |
 | 除外したジョブ | `ci_exempt` | 手元の検証で走らせないと定義したジョブ。設定の test.ci_exempt に理由と組で書く | — | — | `docs/specifications/cross-refactoring-lint-suite-and-ci-coverage.md` |
 | 必須のチェック | — | ブランチの ruleset の required_status_checks に context の名前で載ったチェック。落ちるか結果が無いとマージを塞ぐ | — | — | `docs/specifications/ci-required-checks-reconcile.md` |
+| 定期実行 | `schedule` | ワークフローの実行のうち、起動のイベントが schedule のもの。ndf queue はデフォルトブランチの先頭でこれと必須でないチェックが落ちても、Issue にするだけでマージを止めない（#6094） | — | — | — |
 | チェックの名前 | — | ジョブの結果が Pull Request に載るときの名前。ジョブの name:（無ければ job id）に matrix の値が付いたもの。必須のチェックはこの名前で検証する | — | — | `docs/specifications/ci-required-checks-reconcile.md` |
 | 必須にしないジョブ | — | 必須のチェックとの突き合わせで差に数えないと、理由と組で定義したジョブ | — | — | `docs/specifications/ci-required-checks-reconcile.md` |
 | 突き合わせのチェック | — | ワークフローのジョブから決まるチェックの名前と、マージ先のブランチの必須のチェックと、必須のチェックの設定を突き合わせ、差があれば落ちるチェック | — | — | `docs/specifications/ci-required-checks-reconcile.md` |
@@ -48,7 +49,7 @@
 | CI の失敗の改修 | — | CI の結果の監視が見つけたテストの失敗を直し、同じ PR へ push すること | — | — | `docs/specifications/ndf-ci-only-tests.md` |
 | テストのチェック | — | 合否に使う PR のチェックの名前の集まり。`test.ci.check` があればその 1 つ、無ければ `ci.required_checks`、どちらも無ければ head のすべてのチェック | — | — | `docs/specifications/ndf-ci-only-tests.md` |
 | 衝突の状態 | `mergeable` | Pull Request をベースブランチへマージできるかを GitHub が計算した値（`mergeable`。MERGEABLE・CONFLICTING・UNKNOWN）。CONFLICTING の Pull Request では GitHub が pull_request のワークフローを起動しない | — | — | `docs/specifications/ndf-whole-test-ci-wait-conflict-stop.md` |
-| 字面の衝突 | — | `git merge` で、両側がファイルの同じ箇所を変えて自動で合わせられないこと。字面は合わさるがテストが落ちる振る舞いの衝突と区別する | — | — | — |
+| 字面の衝突 | — | `git merge` で、両側がファイルの同じ箇所を変えて自動で合わせられないこと。字面は合わさるがテストが落ちる振る舞いの衝突と区別する | — | — | `docs/ndf/design.md` |
 | マージで作り直すファイル | `regenerate` | ほかのファイルから生成され、字面の衝突をしたら、AI を呼ばずに生成のコマンドで作り直して解くファイル（用語集の索引など）。`.ndf/project.json` の `workflow.regenerate` に、パスのパターンとコマンドの組で書く | — | — | `docs/ndf/detail/run.md` |
 | CI の待ち | — | CI に任せる戦略の全体テストで、test-run.py が Pull Request のチェックの結論が出るまで照会を繰り返すこと。上限は ci_wait_timeout | — | — | `docs/specifications/ndf-whole-test-ci-wait-conflict-stop.md` |
 | CI | — | Pull Request ごとに自動で走る検査（GitHub Actions のワークフロー） | 継続的統合 | — | `docs/specifications/ndf-glossary-deprecated-meaning.md` |

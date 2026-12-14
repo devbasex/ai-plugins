@@ -11,12 +11,14 @@
 | `input_wait` | 工程が端末の入力を待っている | `attach` |
 | `relaunch_limit` | `--detach` の繰り返しが、起動し直しの回数の上限に達して諦めた | `limit`・`exit_code` |
 | `check_missing` | CI の実行がすべて終わっても、必須のチェックが現れない | `checks` |
+| `ndf_fault` | NDF のコードの誤り（`CODE_ERRORS` の例外）で工程が落ちた | `error`・`where` |
 
 `relaunch_limit` は tmux の中のシェルの繰り返し（`detach.LOOP`）が同じ形で書く。同じ番号で `ndf run` を始め直すと消す。
 """
 
 from __future__ import annotations
 
+import traceback
 from pathlib import Path
 from typing import Any, Optional, Sequence
 
@@ -28,7 +30,10 @@ FOLDER = "stops"
 # 利用上限は、AI の起動の失敗（`claude.Failure`）と同じ値
 USAGE_LIMIT = claude.Failure.USAGE_LIMIT.value
 LOGIN_MISSING, INPUT_WAIT, RELAUNCH_LIMIT, CHECK_MISSING = "login_missing", "input_wait", "relaunch_limit", "check_missing"
-KINDS = (LOGIN_MISSING, USAGE_LIMIT, INPUT_WAIT, RELAUNCH_LIMIT, CHECK_MISSING)
+NDF_FAULT = "ndf_fault"
+KINDS = (LOGIN_MISSING, USAGE_LIMIT, INPUT_WAIT, RELAUNCH_LIMIT, CHECK_MISSING, NDF_FAULT)
+# コードの誤りでだけ起きる例外の型。外の失敗（`OSError`・`ValueError`・GitHub・git の例外など）と、これらを継いだ別の型は入れない（#6075）
+CODE_ERRORS = (TypeError, AttributeError, NameError, UnboundLocalError, KeyError, IndexError, AssertionError, NotImplementedError)
 
 
 def login_note(config_dir: Path) -> dict[str, Any]:
@@ -45,6 +50,15 @@ def input_note(attach: str) -> dict[str, Any]:
 
 def missing_note(checks: Sequence[str]) -> dict[str, Any]:
     return {"kind": CHECK_MISSING, "checks": list(checks)}
+
+
+def fault_note(exc: BaseException) -> Optional[dict[str, Any]]:
+    """`exc` が NDF のコードの誤り（`CODE_ERRORS`）なら、例外の型と、例外に最も近い NDF の関数。ほかの失敗なら None（#6075）。"""
+    if type(exc) not in CODE_ERRORS:
+        return None
+    frames = [(str(f.f_globals.get("__name__")), f.f_code.co_name) for f, _line in traceback.walk_tb(exc.__traceback__)]
+    where = next((f"{module}.{name}" for module, name in reversed(frames) if module.startswith("ndf.")), None)
+    return None if where is None else {"kind": NDF_FAULT, "error": type(exc).__name__, "where": where}
 
 
 def _path(folder: Path, number: int) -> Path:

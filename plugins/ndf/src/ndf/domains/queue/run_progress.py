@@ -12,7 +12,7 @@ from typing import Any, Callable, Optional
 from ndf.contracts import limits
 from ndf.domains.queue.judge_materials import unmet_text
 from ndf.domains.queue.shape import CHECK_MISSING, NEWER_VERSION, STALLED
-from ndf.domains.run import flow
+from ndf.domains.run import flow, stops
 
 # 動いている `ndf run` を止まりとして扱う、記録が変わらない秒
 STALL = "queue.stall"
@@ -29,6 +29,15 @@ def stalled_reason(row: Mapping[str, Any], now: datetime) -> Optional[str]:
     if idle < limit:
         return None
     return f"工程 {row['step']} が {idle / 60:.0f} 分進んでいない（上限 {limit / 60:.0f} 分。最後に変わった時刻 {row['updated_at']}）"
+
+
+def confirmed_faults(rows: Sequence[Mapping[str, Any]], notes: Mapping[int, Mapping[str, Any]]) -> dict[int, Mapping[str, Any]]:
+    """今の止まりの原因が NDF のコードにあると記録から確かめられる Issue と、その止まりの記録（`stops.NDF_FAULT`。#6075）。
+
+    `rows` は進み具合の行、`notes` は止まりの記録（`stops.read`）。人の停止・新しいバージョンのための止まりと、
+    今の停止理由と違う理由で書かれた前の止まりの記録は入らない。"""
+    stopped = {int(r["name"][1:]): r["reason"] for r in rows if r["result"] == flow.STOPPED and NEWER_VERSION not in r}
+    return {n: note for n, note in notes.items() if note["kind"] == stops.NDF_FAULT and n in stopped and stopped[n] == note["detail"]}
 
 
 def read_states(

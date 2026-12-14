@@ -5,11 +5,13 @@
 デフォルトブランチの最新のコミットの CI が落ちている間は（`queue_guard`。周の休みの間も読み直す）、直す Issue のほかの `ndf run` の
 マージを止める求め（`order.hold_merges`）を書き、直す Issue（無ければ起票。題が同じなら作らない）を待ち行列の先頭に入れ、バージョンを出さない。
 直す Issue は計画の `base_red` に 1 件だけ持つ。CI が通ったら求めを消し、止めたマージが続く（#5894）。
+止めるのは定期実行（schedule）でない必須のチェックが落ちたときだけで、ほかの落ちたチェックは開いた Issue にするだけにする（`base_loose`）。
+直す Issue が閉じていれば開き直し、落ちたチェックが変わったら本文に今の失敗を書く。開けなければ流さない（#6094）。
 
 NDF の新しいバージョンのために止まった `ndf run`（`NEWER_VERSION`）は、どの工程でも止まりとして数えず、続きを起動する（#5966）。
 必須のチェックが現れずに止まった `ndf run`（`CHECK_MISSING`）は失敗に数えず、`queue.same_failures` 回までは続きを起動し、
 それでも現れなければ止まりとして判断へ渡す（#6061）。
-止まりは種類ごとに数え、同じ失敗が続いたら原因の Issue を起票する（`failures`。#5893）。
+止まりは種類ごとに数え、同じ失敗が続いたらその種類を流すのをやめる（`failures`。#5893）。
 
 動いているのに記録が決まった時間変わらない `ndf run`（`STALLED`）は、`ndf run --stop` と同じ口で止めてから止まりとして判断へ渡す（#5892）。
 
@@ -40,12 +42,15 @@ from ndf.domains.queue.scope import AUTHORS, INSIDE, OUTSIDE, SCOPE
 from ndf.domains.queue.shape import (
     AGAIN,
     APPROVALS,
+    BASE_LOOSE,
     BASE_RED,
     CHECK_MISSING,
     FACTS,
     FACTS_AT,
     FINISHED,
+    LOOSE,
     NEWER_VERSION,
+    PATROL,
     RELEASE_ANSWER,
     RELEASE_HELD,
     RETRIED,
@@ -74,9 +79,11 @@ def _sort_run(
     中断で止まったものは、再開の後に初めて読んでも止まりにせず続きを起動する（止まりの理由で個別の `--stop` と見分ける。#5974）。
     他のマシンがロックを持つ Issue で止まったのは取り合いに負けたので、止まりにせず待ち行列の先頭へ戻す（ロックが外れたら流す）。
     必須のチェックが現れずに止まったものは、`retries` 回までは続きを起動し、超えたら止まりにする（#6061）。
-    スロットを待つ続きは続きのまま残し、動き出したか終わったものは続きから外す（スロットの数を実際に合わせる。#5976）。"""
+    スロットを待つ続きは続きのまま残し、動き出したか終わったものは続きから外す（スロットの数を実際に合わせる。#5976）。
+    見回りで流し直す続き（`CHECK_MISSING`）は `patrol` にも置き、スロットの空きを待たずに起動させる（#6098）。"""
     waited = number in entry[AGAIN]
     entry[AGAIN] = [n for n in entry[AGAIN] if n != number]
+    entry[PATROL] = [n for n in entry.setdefault(PATROL, []) if n != number]  # 前の形の計画の途中の周には項目が無い
     if got in STUCK and number in locked_issues(entry):
         if number not in entry["queue"]:
             entry["queue"].insert(0, number)
@@ -93,6 +100,7 @@ def _sort_run(
         if not waited:  # スロットを待つ間に読み直しても、流し直した回数に数えない
             entry[RETRIED].append(number)
         entry[AGAIN].append(number)
+        entry[PATROL].append(number)
         return True, None
     if got in STUCK:
         replace_row(entry, "stuck", {"issue": number, "state": got, "step": step, "reason": reason})
@@ -165,24 +173,66 @@ def _fix_body(red: Mapping[str, Any]) -> str:
     )
 
 
+def _loose_body(red: Mapping[str, Any], loose: Sequence[str]) -> str:
+    failed = "\n".join(f"- {name}" for name in loose)
+    return (
+        f"デフォルトブランチ {red['branch']} の最新のコミット {red['commit']} で、必須でないか定期実行（schedule）で動いたチェックが"
+        f"落ちている。ndf queue はほかの ndf run のマージを止めない。\n\n## 落ちたチェック\n\n{failed}\n"
+    )
+
+
+def _open_fix(world: World, main: str, entry: Mapping[str, Any], red: Mapping[str, Any]) -> Optional[int]:
+    """開いた直す Issue の番号。無ければ起票し、閉じていれば開き直し、落ちたチェックが変わったら本文に今の失敗を書く（#6094）。
+    起票か開き直しができなければ None（閉じた Issue を流さない。次の間隔でやり直す）。"""
+    fix = fix_of(entry)
+    try:
+        if fix is None:
+            fix = world.umbrella(main, f"デフォルトブランチ {red['branch']} の CI が落ちている", _fix_body(red))
+        elif entry[BASE_RED].get("failed") != red["failed"]:
+            world.append(main, fix, _fix_body(red))
+        world.reopen(main, fix)
+    except Exception as exc:  # noqa: BLE001 外部コマンド: 起票できなくてもマージは止め、次の間隔で起票し直す
+        print(f"{main} のデフォルトブランチを直す Issue を開けない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+        return None
+    return fix
+
+
+def _note_loose(world: World, main: str, entry: dict[str, Any], red: Optional[Mapping[str, Any]]) -> None:
+    """マージを止めない落ちたチェック（必須でない・定期実行）を、開いた Issue にするだけにする。同じコミットの同じ失敗は起票し直さない（#6094）。"""
+    loose = [] if red is None else list(red[LOOSE])
+    seen = entry.get(BASE_LOOSE)
+    if not loose:
+        entry[BASE_LOOSE] = None
+        return
+    if seen is not None and (seen["commit"], seen["failed"]) == (red["commit"], loose):
+        return
+    try:
+        number = world.umbrella(main, f"デフォルトブランチ {red['branch']} の必須でないチェックが落ちている", _loose_body(red, loose))
+        world.reopen(main, number)
+    except Exception as exc:  # noqa: BLE001 外部コマンド: 起票できなくても計画は止めず、次の間隔で起票し直す
+        print(f"{main} の必須でないチェックの失敗を起票できない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+        return
+    entry[BASE_LOOSE] = {"commit": red["commit"], "failed": loose, "issue": number}
+
+
 def guard_repo(world: World, main: str, entry: dict[str, Any]) -> None:
-    """1 つのリポジトリのデフォルトブランチの CI を読み、マージの止めと直す Issue を計画へ写す。読めなければ前のまま。"""
+    """1 つのリポジトリのデフォルトブランチの CI を読み、マージの止めと直す Issue を計画へ写す。読めなければ前のまま。
+    マージを止めるのは、定期実行でない必須のチェックが落ちたときだけ（#6094）。"""
     try:
         red = world.base_ci(main)
     except Exception:  # noqa: BLE001, NDF401 外部コマンド: git・GitHub のどの失敗でも、前の止めを保って次の間隔で読み直す
         return
-    if red is None:
+    _note_loose(world, main, entry, red)
+    if red is None or not red["failed"]:
         if entry[BASE_RED] is not None:
             world.lift_merges(main)
             entry[BASE_RED] = None
         return
-    fix = fix_of(entry)
-    if fix is None:
-        try:
-            fix = world.umbrella(main, f"デフォルトブランチ {red['branch']} の CI が落ちている", _fix_body(red))
-        except Exception:  # noqa: BLE001 外部コマンド: 起票できなくてもマージは止め、次の間隔で起票し直す
-            fix = None
-    entry[BASE_RED] = {**red, "issue": fix}
+    before = fix_of(entry)
+    fix = _open_fix(world, main, entry, red)
+    if before is not None and before != fix:  # 開けなかった・置き換えた直す Issue を待ち行列に残さない
+        entry["queue"] = [n for n in entry["queue"] if n != before]
+    entry[BASE_RED] = {**{k: v for k, v in red.items() if k != LOOSE}, "issue": fix}
     world.hold_merges(main, fix, f"デフォルトブランチ {red['branch']} の CI が落ちている（{', '.join(red['failed'])}）")
     put_fix_first(entry)
 

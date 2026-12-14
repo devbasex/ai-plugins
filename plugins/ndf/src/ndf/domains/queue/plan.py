@@ -42,7 +42,17 @@ from ndf.domains.queue.observe import guard_repo, look_repo, observe_repo, read_
 from ndf.domains.queue.pause import paused
 from ndf.domains.queue.scope import INSIDE, SCOPE, scopes
 from ndf.domains.queue.settle import settle_answer
-from ndf.domains.queue.shape import AGAIN, NEWER_VERSION, RELEASE_ANSWER, START, UNBLOCK, VERIFYING, initial, new_entry
+from ndf.domains.queue.shape import (
+    AGAIN,
+    NEWER_VERSION,
+    PATROL,
+    RELEASE_ANSWER,
+    START,
+    UNBLOCK,
+    VERIFYING,
+    initial,
+    new_entry,
+)
 from ndf.domains.queue.starts import APPROVE, REJECT, answer_reason, plan_starts, settle_start
 from ndf.domains.run import record
 
@@ -211,7 +221,7 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
     for main in [m for m, e in state["repos"].items() if e["leaving"]]:  # 外すリポジトリは続きを起動せず、流し終えたら消す
         entry = state["repos"][main]
         entry["running"] = [n for n in entry["running"] if n not in entry[AGAIN]]
-        entry[AGAIN] = []
+        entry[AGAIN], entry[PATROL] = [], []
         if not entry["running"]:
             del state["repos"][main]
             happened.pop(main)

@@ -140,3 +140,28 @@ def test_仕様の変化の説明は実物から書いた設計の回答を優�
     got = _approval(repo, outside, "機能を足す", monkeypatch, capsys)
     assert (got["behavior_change"]["after"], got["design"]["summary"]) == ("名前で絞ると 3 件", "決めたこと")
     assert got["verification"]["criteria"]["items"] == TOLD["criteria"] and got["impact"]["state"] == "known"
+
+
+def test_PR_の本文に仕様の変化の説明として変わる前と後と_設計の回答の判断を載せる(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    outside = Told(repo, TOLD)
+    told = outside.ask
+    outside.ask = lambda prompt, *a, **k: (  # type: ignore[method-assign]
+        told(prompt, *a, **k)._replace(summary="絞り込みを足すと決めた。全件を出し続ける案は捨てた")
+        if "実物を 1 回で読んで承認" in prompt
+        else told(prompt, *a, **k)
+    )
+    _approval(repo, outside, "機能を足す", monkeypatch, capsys)
+    body = outside.bodies[0]
+    assert "仕様の変化の説明:\n\n- 変わる前: 一覧に全件が出る\n- 変わった後: 絞り込める" in body
+    assert "判断（なぜ・決めたこと・捨てた案・前提）:\n\n絞り込みを足すと決めた。全件を出し続ける案は捨てた" in body
+
+
+def test_仕様の変化の説明が無ければ_PR_の本文に取れなかったと書き_設計を書かないモードは判断を載せない(repo: Path) -> None:
+    from .test_run import drive
+
+    outside = Told(repo, None)
+    assert drive(repo, outside)["status"] == "done"
+    body = outside.bodies[0]
+    assert "仕様の変化の説明:\n\n取れなかった（AI の回答に無い）" in body and "判断（なぜ" not in body

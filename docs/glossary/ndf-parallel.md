@@ -119,21 +119,20 @@
 | 稼働中のレーン | — | 実行中の行を持つか、ラッパーが動いているレーンのうち、待機レーンでないもの。承認ゲートでない質問・CI・背景の作業を待つ行を持つレーンを含む。マシン全体の同時実行の上限はこの数とほかの名前つきのラッパーを 1 本ずつ数える | マシンのプランの本数 | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
 | 待機レーン | `standby` | 並列開発計画のスプリントの行を実行中に持ち、フェーズの待ちか、設計承認ゲート・リリース承認ゲートの回答待ちを 1 つ以上持つレーン。待ちごとに、その待ちを覆う待機を出た記録（standby_left）が書かれるまでは、回答や待ちの解消が記録された後も待機レーンとして数える。同じレーンで次の待ちが起きれば、その待ちで再び待機レーンになる。マシン全体の稼働中の数に入れない。claude は止めずに残す | — | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
 | 起動の許可 | — | 耐久ワークフローが行を始める起動の前に、マシンの起動の排他の中で稼働中の数を数え、上限に収まるときだけ起動させる判定。収まらなければ起動の待ちに置く | — | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
-| 変えたファイル | `changed_files` | ユニットの PR の差分に現れたファイル。重なりの知らせのために耐久ワークフローが拾っていた。#5629 で拾わなくなる | — | — | `docs/specifications/ndf-parallel-touches-observation.md` |
-| 重なりの知らせ | `touches_overlap` | 同じ時間帯に動く 2 本のレーンの触る場所か変えたファイルが重なったことを、オーガナイザーへ伝えたリクエスト。#5629 で開かなくなり、旧い記録で開いたものは耐久ワークフローが閉じる | — | — | `docs/specifications/ndf-parallel-touches-observation.md` |
+| 変えたファイル | `changed_files` | ユニットの PR の差分に現れたファイル。計画を進める耐久ワークフローが拾ってレーンの行に記録し、重なりの知らせだけに使う。レーンの触る場所には足さない。計画の検査（I13）では断らない | — | — | `docs/specifications/ndf-parallel-touches-observation.md` |
+| 重なりの知らせ | `touches_overlap` | 同じ時間帯に動く 2 本のレーンの触る場所か変えたファイルが重なったことを、オーガナイザーへ伝えるリクエスト。別の計画のレーンとの重なりも含む | — | — | `docs/specifications/ndf-parallel-touches-observation.md` |
 | 消えたレーン | — | 再開の判定で、実行中の作業（スプリントか開発ループ）を持ち、ラッパーが動いていないと確かめられ、記録の読み取りの失敗・動いている工程の処理・回答待ちによる持ち越しにも当たらないレーン | — | — | `plugins/ndf/skills/development-workflow/references/parallel.md` |
 | 再開の指示 | `row_recovery_requested` | 実行中か区切りで止めた計画に ndf lanes start を実行するか、--instructed を付けずに ndf lanes run で監視を再開したときに、実行中の作業へ記録する指示。耐久ワークフローは、指示のあった作業のレーンが消えていれば 1 回だけ起動し直す | — | — | `plugins/ndf/skills/development-workflow/references/parallel.md` |
 | フェーズ | — | 並列開発計画が排他と順序を決める区切りで、工程の定義の `metadata.ndf.phase` が表す、触る共有のものが同じ工程のまとまり。設計・実装・リリース・確定仕様化・検証・振り返り・棚卸しの 7 つで、フェーズの表（`contracts/workflow/phases.json`）が規則を持つ。supervisor が通す工程のグループ（ndf-workflow のフェーズ）とは別の語。計画がレーンに流す最小のまとまりで、待機レーンが待機を出て次のフェーズを始めるときに、マシン全体の上限の判定を通る | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
 | フェーズの排他 | — | ほかのレーンの行との間で、同じフェーズに入ってよいかを決める規則。`none`・`after_touches`・`registered_paths`・`organizer_batch` の 4 種類 | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
 | フェーズの順序 | — | 同じ行の中で、どのフェーズが終わった後に始めてよいか。フェーズの表の `requires` が持ち、排他とは別に判定する | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
 | フェーズの待ち | — | 行がフェーズの最初の工程の手前で、そのフェーズの排他が許すまで止まっている状態。レーンのステートマシンの `row_held` で表す。実装の待ちはその 1 つ | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
-| ターンを終える合図 | `TURN_END` | 並列開発計画のレーンで、NDF のコマンドが、自分では進められない待ち（フェーズの待ち・計画へ出したリリース承認ゲートの回答待ち）に入り応答を終えてよいことを示す 1 文。待ちの結果・レーンの `/goal` の終わりの条件・本文の待ちの検査が同じ定数から読む | — | — | — |
+| ターンを終える合図 | `TURN_END` | 並列開発計画のレーンで、NDF のコマンドが、自分では進められない待ち（フェーズの待ち・計画へ出したリリース承認ゲートの回答待ち）に入り応答を終えてよいことを示す 1 文。待ちの結果・レーンの `/goal` の終わりの条件・本文の待ちの検査が同じ定数から読む | — | — | `docs/ndf/detail/legacy-workflow.md` |
 | 担い手 | — | フェーズの工程を流す主体。フェーズの表の `carrier` に、レーンの conductor（`lane`）かオーガナイザー（`organizer`）の値で持つ | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
 | 設計のフェーズ | — | 工程の定義の `metadata.ndf.phase` が `design` の工程の並び。設計承認ゲートと設計 Pull Request のマージを含む | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
 | 実装のフェーズ | — | 工程の定義の `metadata.ndf.phase` が `implement` の工程の並び（`standard` では実装〜Pull Request） | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
-| 実装の待ち | — | スプリントの行が実装のフェーズの最初の工程の手前で、レーンの `after` と、その行に当たる後ろの行の after を満たすまで止まっている状態 | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
-| 意味の依存 | — | 片方のレーンの変更が、もう片方の作るインターフェースや決定を前提にすること。大きな改名・移動の後でないと作業が無駄になることも含む。`after` はこの依存がある組だけに書く | — | — | — |
-| after の理由 | — | `after` の 1 件に添える、意味の依存の中身の文。新しく書く `after` には必須で、`ndf lanes status` に出る | — | — | — |
+| 実装の待ち | — | スプリントの行が実装のフェーズの最初の工程の手前で、レーンの `after` と、その行に当たる後ろの行の after を満たし、`touches` が確定するまで止まっている状態 | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
+| 意味の依存 | — | 片方の Issue の変更が、もう片方の Issue が作るインターフェースや決定を前提にすること。GitHub の Issue の依存（blocked by）で表し、ndf run はそれで順番を守る。触るファイルの重なりでは順番を付けない | — | — | `docs/ndf/design.md` |
 | 空いた時間にやることの一覧 | — | 計画のステートマシンが持つ、マシンのスロットが空いたときに耐久ワークフローが新しいレーンとして流す Issue の並び。優先順位の順に並ぶ | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
 | 割り当て | — | 耐久ワークフローが、空きのある読み直しで、空いた時間にやることの一覧の先頭の Issue を新しいレーンとして計画へ足すこと | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
 | 見守りプロセス | `keep` | 並列開発計画ごとに 1 本動き、計画を進める耐久ワークフローを子として起動して、落ちたら起動し直し、プラグインの新しいバージョンが入ったら新しいバージョンで起動し直すプロセス（ndf lanes keep） | — | — | `docs/specifications/ndf-parallel-unattended-progress.md` |
@@ -142,6 +141,7 @@
 | リリースの提示のリクエスト | `release_ready` | 計画を進める耐久ワークフローがまとめたリリースを承認の質問の用意まで組み立てた後に開く、オーガナイザーへ承認の質問を求めるリクエスト | — | — | `docs/specifications/ndf-parallel-unattended-progress.md` |
 | 確かめ待ち | `verifying` | ndf queue で、ndf run が partial（マージしたが満たしていない受け入れ条件が残った）で終わった Issue を、閉じず流し直さず待ち行列の外に置いた状態。Issue の本文の `## 進行` に確かめの結果が書かれるか、受け入れ条件が書き換えられると外れる。残りにコードの作業がある Issue は入れない | — | — | `plugins/ndf/src/ndf/domains/queue/settle.py` |
 | Issue のロック | `refs/ndf/lock` | ndf run が工程を始めるときに Issue に掛け、done・partial と、掛けた後に Issue が閉じていたときに外す、マシン間の期限つきのマーカー（git ref refs/ndf/lock/<番号>）。指すコミットにマシンの名前・掛けた時刻・期限を持つ。待ち行列に並べただけの Issue には掛けない。期限の切れたロックは別のマシンが取り直す | — | — | `plugins/ndf/src/ndf/domains/run/lock.py` |
+| マージの順番の押さえ | `hold` | merge の工程に着いた ndf run の Issue が、マージされるまで記録と Issue のロックに書いておく、押さえた時刻と実際に変えたファイル。ファイルの重なる後の PR はこれが消えるまでマージを待つ | — | — | `plugins/ndf/src/ndf/domains/run/order.py` |
 | 版上げのロック | `refs/ndf/lock/release` | ndf run --release が版上げの間だけリポジトリに 1 つ掛ける、マシン間の期限つきのマーカー（git ref refs/ndf/lock/release）。取れなければ版上げを始めない。成功・失敗・承認待ちのどれで終わっても外す | — | — | `plugins/ndf/src/ndf/domains/run/lock.py` |
 | Issue の依存（blocked by） | `blocked_by` | GitHub の Issue の依存の機能で、ある Issue が前提にする別の Issue を指すリンク。ndf queue は判断の AI が見つけた意味の依存をここへ足し（足すだけで消さない）、開いた blocked by が残る Issue をどのマシンでも流さない | — | — | `plugins/ndf/src/ndf/domains/queue/observe.py` |
 | 起票元 | `from_label` | ndf queue が利用先のリポジトリで見つけた NDF の不具合を NDF のリポジトリへ起票したときの、起票したリポジトリ（owner/name）。本文の先頭とラベル `ndf: from <リポジトリ>` に残し、マシンの名前は使わない。起票元を計画に持つマシンはその Issue を先に流し、ほかのマシンは空いたときだけ流す | — | — | `plugins/ndf/src/ndf/domains/queue/ndf_bug.py` |
@@ -152,3 +152,4 @@
 | 計画の事象 | `events` | ndf queue の計画に起きた変化（Issue が終わった・止まった、人に問う、バージョンを出した、流しているものが無くなったなど）を、番号の順に計画の記録へ残したもの。ndf queue --wait が前の待ちの番号より後を読み、オーガナイザーの状況報告にする | — | — | `plugins/ndf/src/ndf/domains/queue/events.py` |
 | 一時領域 | `Scratch` | 一時ファイルを置くディレクトリ。OS の一時領域（/tmp など）と、ndf run が Issue の工程ごとに OS の一時領域の直下へ作り、工程の子へ TMPDIR で渡して、工程が終われば丸ごと消す専用の一時領域がある | — | — | `plugins/ndf/src/ndf/domains/run/scratch.py` |
 | 待っている理由 | `waits` | ndf queue --status が、待機中の Issue（待ち行列のものと、開いた blocked by が残って待ち行列に入らないもの）に種類の値で出す、まだ流し始めない理由。空き待ち（slot）・blocked by の完了待ち（blocked_by）・アカウントの上限（account_limit）・認証切れ（auth）・中断中（paused）・ほかのマシンが流している（other_machine）で、当たるものをすべて並べる | — | — | `plugins/ndf/src/ndf/domains/queue/status.py` |
+| 見回りで流し直す続き | `patrol` | `ndf queue` が休みの読み直しで見つけた、必須のチェックが現れずに止まった `ndf run` を、判断を待たずに止まった工程から起動する続き。承認の回答を渡す続きと同じく、スロットの空きを待たずに起動し、一時的に上限を超えてよい | — | — | `docs/ndf/detail/queue.md` |

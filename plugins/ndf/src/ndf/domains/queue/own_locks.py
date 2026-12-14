@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Collection, Mapping
+from dataclasses import replace
 
 from ndf.adapters import git, github
 from ndf.domains.run import issues, lock
@@ -17,13 +18,14 @@ def tend_locks(
 ) -> None:
     """`own`（このマシンのロック）のうち、閉じた Issue のものを外し、`renewed` の Issue のものを延ばす。
 
-    `active`（今動いている `ndf run`）の Issue は、自分の PR のマージで閉じて片付けの途中のことがあるので、閉じていても外さない。"""
+    `active`（今動いている `ndf run`）の Issue は、自分の PR のマージで閉じて片付けの途中のことがあるので、閉じていても外さない。
+    動いていない Issue のマージの順番の押さえは、ほかのマシンが待ち続けないように消す（#6083）。"""
     for number, held in own.items():
         try:
             if number not in active and _is_closed(hub, number):
                 _drop_lock(repo_git, hub, remote, held)
             elif number in renewed:
-                lock.renew(repo_git, remote, held)
+                lock.renew(repo_git, remote, held if number in active else replace(held, turn=None))
         except git.GitError as exc:
             print(f"#{number} のロックを延ばせない・外せない: {exc}", file=sys.stderr, flush=True)
 

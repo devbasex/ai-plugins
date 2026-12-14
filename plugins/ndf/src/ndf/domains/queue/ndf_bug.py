@@ -1,6 +1,7 @@
 """`ndf queue` が利用先で見つけた NDF 自身の不具合の起票（#5897）。
 
-止まりが NDF の不具合なら NDF のリポジトリ（公開）へ起票し、同じ題があれば追記する。環境の値を外し、起票元のリポジトリを本文の先頭と
+止まりの原因が NDF のコードにあると `ndf run` の止まりの記録（`stops.NDF_FAULT`）から確かめられたときだけ、NDF のリポジトリ（公開）へ
+起票し、開いている同じ題か同じ原因（`cause_line`）の Issue があれば追記する（#6075）。環境の値を外し、起票元のリポジトリを本文の先頭と
 ラベルに残し、止まった Issue の blocked by に足す（`report_ndf`。#5897）。材料には起票元のラベルのある Issue（`foreign`）を載せる。
 """
 
@@ -8,12 +9,13 @@ from __future__ import annotations
 
 import socket
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 
 from ndf import identity
 from ndf.adapters import github, publish
+from ndf.domains.queue.scope import is_issue
 from ndf.domains.run import issues
 
 # NDF 自身の不具合を起票するリポジトリ（公開。#5897）
@@ -26,6 +28,14 @@ LABEL_MAX = 50
 MAIN_TEXT = "（利用先のリポジトリ）"
 
 
+class Bug(NamedTuple):
+    """起票する NDF の不具合。`fault` は止まりの記録（`stops.fault_note` の値）、題と本文は判断の AI の回答。"""
+
+    fault: Mapping[str, Any]
+    title: str
+    text: str
+
+
 def from_label(repo: str) -> str:
     """起票元のラベル（`ndf: from <リポジトリ>`）。"""
     return f"{FROM_LABEL}{repo}"[:LABEL_MAX]
@@ -36,17 +46,22 @@ def filed_from(labels: Sequence[str]) -> Optional[str]:
     return next((label[len(FROM_LABEL) :] for label in labels if label.startswith(FROM_LABEL)), None)
 
 
-def ndf_bug_body(repo: str, source: int, text: str) -> str:
-    """NDF の不具合の Issue の本文。起票元を先頭（材料に載る `BODY` 字の中）に置く。"""
-    return f"起票元: {repo}（{repo}#{source} がこの不具合で止まった。直すまで blocked by で待たせる）\n\n{text}\n"
+def cause_line(fault: Mapping[str, Any]) -> str:
+    """止まりの記録 `fault`（`stops.fault_note` の値）の原因を表す、本文の 1 行。同じ原因の Issue をこの行で見分ける。"""
+    return f"原因の場所: `{fault['where']}`（{fault['error']}）"
 
 
-def _same_bug(hub: github.GitHub, title: str) -> Optional[dict[str, Any]]:
-    """NDF のリポジトリの開いた Issue のうち、題が同じもの（同じ形の不具合）。無ければ None。"""
-    words = title.replace('"', " ")
-    query = f'repo:{hub.repo} is:issue is:open in:title "{words}"'
-    found = hub.rest("GET", "/search/issues", params={"q": query, "per_page": 100})["items"]
-    return next((i for i in found if i["title"] == title), None)
+def ndf_bug_body(repo: str, source: int, cause: str, text: str) -> str:
+    """NDF の不具合の Issue の本文。起票元と原因の行（`cause_line`）を先頭（材料に載る `BODY` 字の中）に置く。"""
+    return f"起票元: {repo}（{repo}#{source} がこの不具合で止まった。直すまで blocked by で待たせる）\n{cause}\n\n{text}\n"
+
+
+def _same_bug(hub: github.GitHub, title: str, cause: str) -> Optional[dict[str, Any]]:
+    """NDF のリポジトリの開いた Issue のうち、原因の行が同じもの、無ければ題が同じもの。どちらも無ければ None。
+    検索は起票したばかりの Issue をまだ返さないことがあるので、一覧を読む。"""
+    found = [i for i in hub.pages(f"/repos/{hub.repo}/issues", {"state": "open", "per_page": 100}) if is_issue(i)]
+    same_cause = (i for i in found if i["body"] is not None and cause in i["body"].splitlines())
+    return next(same_cause, None) or next((i for i in found if i["title"] == title), None)
 
 
 def _publishable(hub: github.GitHub, main: str, *texts: str) -> list[str]:
@@ -57,15 +72,17 @@ def _publishable(hub: github.GitHub, main: str, *texts: str) -> list[str]:
     return safe
 
 
-def report_bug(source_hub: github.GitHub, hub: github.GitHub, main: str, source: int, title: str, text: str) -> int:
-    """止まりが NDF の不具合なら、NDF のリポジトリ（公開。`hub`）へ起票し、番号を返す。同じ題の開いた Issue があれば本文に追記する。
+def report_bug(source_hub: github.GitHub, hub: github.GitHub, main: str, source: int, bug: Bug) -> int:
+    """止まりの記録で確かめた NDF の不具合 `bug` を、NDF のリポジトリ（公開。`hub`）へ起票し、番号を返す。
+    同じ題か同じ原因の開いた Issue があれば、起票せず本文に追記する。
 
     題と本文から利用先の環境の値を落とし（`_publishable`）、起票元のリポジトリを本文の先頭とラベル（`from_label`）に残す。
     止まった利用先（`source_hub`）の Issue `source` の blocked by に起票した Issue を足し、直しが閉じるまで流さない（#5897）。"""
     repo = source_hub.repo
-    safe_title, safe_text = _publishable(hub, main, title, text)
-    body = ndf_bug_body(repo, source, safe_text)
-    found = _same_bug(hub, safe_title)
+    safe_title, safe_text = _publishable(hub, main, bug.title, bug.text)
+    cause = cause_line(bug.fault)
+    body = ndf_bug_body(repo, source, cause, safe_text)
+    found = _same_bug(hub, safe_title, cause)
     if found is None:
         found = hub.rest("POST", f"/repos/{hub.repo}/issues", {"title": safe_title, "body": body, "labels": [from_label(repo)]})
     else:

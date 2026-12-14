@@ -416,12 +416,6 @@
       "source": "plugins/ndf/skills/development-workflow/references/glossary.md"
     },
     {
-      "term": "追加の承認の記録",
-      "context": "ndf-workflow",
-      "meaning": "スプリントの途中で足した設計 PR を利用者が承認したことの記録。`ndf progress add-design` が作った質問への `ndf answer` の承認の回答として、ステートマシンに追記される（`add-design` は書かない）。PR・承認した HEAD・足した Issue・ユニットを持つ",
-      "source": "issues/5267/design.md"
-    },
-    {
       "term": "承認資料",
       "context": "ndf-workflow",
       "meaning": "承認を求めるときに示すもの。対象を開くためのものと、承認の判断に使うものの 2 層を持つ",
@@ -749,13 +743,11 @@
     {
       "term": "即時修正",
       "context": "ndf-workflow",
-      "meaning": "モード hotfix。4 つの条件（`development-workflow` の `references/mode-criteria.md`）を満たす不具合を、実装・完了判定・リリースを先に通し、リリースの後にリリース後レビューで見ること",
+      "meaning": "4 つの条件（`development-workflow` の SKILL.md の「即時修正」）を満たす不具合を、起票せず、その場のプランで直すこと",
       "deprecated": [
         "その場で直す"
       ],
-      "source": "",
-      "pending_source": "issues/4517/design.md",
-      "code": "hotfix"
+      "source": "plugins/ndf/skills/development-workflow/references/glossary.md"
     },
     {
       "term": "棚卸し",
@@ -920,9 +912,8 @@
     {
       "term": "判定役",
       "context": "ndf-cross-review",
-      "meaning": "cross-review で、止める重さになった指摘について「主な流れで起きる」と「防御が無い」が事実かを確かめる読むだけの AI",
-      "source": "plugins/ndf/skills/cross-review/docs/01-state-and-review.md",
-      "pending_source": "issues/5271/design.md"
+      "meaning": "cross-review で、相手役が書いた重い指摘が実際に起きるかを確かめる読むだけの AI",
+      "source": "plugins/ndf/skills/cross-review/docs/01-state-and-review.md"
     },
     {
       "term": "直さずに残す指摘",
@@ -2083,9 +2074,8 @@
     {
       "term": "レビューの保留",
       "context": "ndf-loop",
-      "meaning": "対象の PR の cross-review の記録（mvv-validation.jsonl の mvv-review の行）に残る、1 件でもあれば承認ゲートを MVV 判定で省かないもの。対象 PR の現在のプロジェクト MVV のバージョンについて、同じ指摘の最新の記録だけを使って、2 種類を数える。最新の記録の見送りの区分が needs_decision なら AI の判断待ち、gate なら人の確認待ちとして数え、decided などの保留にしない区分なら数えない。承認資料に載せて人が見るものは、番号の付いた指摘（必ず人の承認が要る操作に当たる指摘）と、見送りの区分が gate・無い・知らない値の見送りである。呼び出した AI の判断を待つものは、見送りの区分 needs_decision の見送りで、AI の判断で decided か gate に変わるまでの間だけ保留になり、承認資料の「承認ゲートで見る指摘」には載らない。MVV 判定の出力 holds に載る",
-      "source": "plugins/ndf/skills/development-workflow/references/pace.md",
-      "pending_source": "issues/5204/design.md"
+      "meaning": "対象の PR の cross-review の記録（mvv-validation.jsonl の mvv-review の行）に残る、直っていないレッドラインの指摘と、現在のプロジェクト MVV のバージョンで修正を見送り、利用者の判断を待っているレビュー指摘。1 件でもあれば承認ゲートを省かない。MVV 判定の出力 holds に載る",
+      "source": "plugins/ndf/skills/development-workflow/references/pace.md"
     },
     {
       "term": "助言の MVV 判定",
@@ -2120,16 +2110,14 @@
     {
       "term": "根拠の行の確かめ",
       "context": "ndf-cross-review",
-      "meaning": "Pull Request が足した MVV の根拠の行（指示と結果での呼び名は「根拠の記述」）について、書いたバージョンが承認済みの今のバージョンか、項目がそのバージョンにあるかを、ndf cross-review run が機械で確かめること。根拠の行の誤りには、指摘の判断「直さない」（skip）を選べない。判断で足すラウンドを使い切った場合は「承認ゲートで見る」（gate）を選べる。その場合は、確かめが済んでいないことを承認資料に残し、設計承認は人が行う",
-      "source": "plugins/ndf/skills/cross-review/SKILL.md",
-      "pending_source": "issues/5204/design.md"
+      "meaning": "Pull Request が足した MVV の根拠の行（指示と結果での呼び名は「根拠の記述」）について、書いたバージョンが承認済みの今のバージョンか、項目がそのバージョンにあるかを、ndf cross-review run が機械で確かめること。誤りは直るまで残り、見送れない",
+      "source": "plugins/ndf/skills/cross-review/SKILL.md"
     },
     {
       "term": "MVV に反する指摘",
       "context": "ndf-cross-review",
       "meaning": "cross-review の指摘のうち、承認済みのプロジェクト MVV に反するもの（指摘の基準 5）。修正担当へ渡すかは「残す指摘の線引き」に従う（実装 PR の 2 ラウンド目以降は、変えた行を指さない major を修正担当へ渡さず記録に残すことがある）。必ず人の承認が必要な操作に当たるものも同じで、番号は MVV の記録と承認資料に残る。番号は 2 種類ある。P<番号> は承認済みのプロジェクト MVV の表の行で、MVV に反するかと同じく、承認済みの MVV があるときだけ判定する。C<番号> は NDF の共通原則の表の行で、プロジェクトの MVV には依らない。今は、相手役に番号の付け方を示すのが承認済みの MVV があるときだけなので、MVV の無いリポジトリでは C<番号> も付かない。その場合も、指摘の基準 2 が秘密・認証認可などの問題を指摘し、承認ゲートは MVV 判定で省かれないので、C<番号> の操作は人が承認ゲートで承認する。修正担当へ渡した指摘は、直すか理由を添えて見送るまで収束を止める",
-      "source": "plugins/ndf/skills/cross-review/docs/01-state-and-review.md",
-      "pending_source": "issues/5204/design.md"
+      "source": "plugins/ndf/skills/cross-review/docs/01-state-and-review.md"
     },
     {
       "term": "MVV の改訂",
@@ -3500,6 +3488,12 @@
       "source": "docs/specifications/ci-required-checks-reconcile.md"
     },
     {
+      "term": "定期実行",
+      "context": "ndf-ci-test",
+      "meaning": "ワークフローの実行のうち、起動のイベントが schedule のもの。ndf queue はデフォルトブランチの先頭でこれと必須でないチェックが落ちても、Issue にするだけでマージを止めない（#6094）",
+      "code": "schedule"
+    },
+    {
       "term": "チェックの名前",
       "context": "ndf-ci-test",
       "meaning": "ジョブの結果が Pull Request に載るときの名前。ジョブの name:（無ければ job id）に matrix の値が付いたもの。必須のチェックはこの名前で検証する",
@@ -4185,10 +4179,9 @@
     {
       "term": "延長ラウンド",
       "context": "ndf-cross-review",
-      "meaning": "cross-review のラウンドのうち、通常ラウンドの後に 1 つずつ足すもの。終わった後の掛け直し、承認ゲートで変更を求められた後の掛け直し、通常ラウンドの残りが無い再開、延長ラウンドの途中で止まった後の再開、最後のラウンドで critical を直した後、指摘の判断を当てた後に再レビューが必要な場合（「直す」の指摘があるか、閉じていない指摘に「ラウンドを足す」がある場合と、判断の後に PR の head か比較元が変わった場合）に足す。予備延長枠の使い切りに「ラウンドを足す」（round）を記録しても、前回のレビュー結果を使える場合はラウンドを足さない。相手役は、通常ラウンドと同じ範囲の規則で、前に読まれたコミットからの差分を読む。回せる数はラウンドの区分ごとに 3 種類に分けて数える。指摘の判断で足したもの（延長の理由 decided。判断で足すラウンド）は判断で足すラウンドの上限まで、実害を確かめた指摘を直して読み直すもの（延長の理由 harm。実害を直すラウンド）は実害を直すラウンドの上限まで、ほかの理由のものは予備延長枠の大きさまでである",
+      "meaning": "cross-review のラウンドのうち、通常ラウンドの後に 1 つずつ足すもの。終わった後の掛け直し、承認ゲートで変更を求められた後の掛け直し、通常ラウンドの残りが無い再開、延長ラウンドの途中で止まった後の再開、最後のラウンドで critical を直した後に足す。相手役は、通常ラウンドと同じ範囲の規則で、前に読まれたコミットからの差分を読む。回せる数は区分ごとに予備延長枠の大きさまでである",
       "source": "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md",
-      "code": "extension",
-      "pending_source": "issues/5204/design.md"
+      "code": "extension"
     },
     {
       "term": "関連するテスト",
@@ -4199,10 +4192,9 @@
     {
       "term": "予備延長枠",
       "context": "ndf-cross-review",
-      "meaning": "cross-review の 1 つのラウンドの区分で、判断で足すラウンド（延長の理由 decided）と実害を直すラウンド（延長の理由 harm）を除く延長ラウンドを回せる数。基本の大きさ（既定は 15。プロジェクトの設定 `limits.extension_rounds` で変えられる）に、その PR の承認ゲートの変更要求の回数を足した数である（足すのは、既定の区分で数えるときだけ）。区分の中で数え、再開でも掛け直しでも戻らない。使い切った後は、呼び出した AI が指摘の判断で閉じるか、判断で足すラウンドの上限の内でラウンドを足す",
+      "meaning": "cross-review の 1 つの区分で延長ラウンドを回せる数。基本の大きさ（既定は 15。プロジェクトの設定 `extension_rounds` で変えられる）に、その PR の承認ゲートの変更要求の回数を足した数である（足すのは、既定の区分で数えるときだけ）。区分の中で数え、再開でも掛け直しでも戻らない。使い切った後は、延長ラウンドを足さずに人へ戻す",
       "source": "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md",
-      "code": "cross-review.extension-rounds",
-      "pending_source": "issues/5204/design.md"
+      "code": "cross-review.extension-rounds"
     },
     {
       "term": "ラウンドの区分",
@@ -6811,8 +6803,7 @@
       "term": "字面の衝突",
       "context": "ndf-ci-test",
       "meaning": "`git merge` で、両側がファイルの同じ箇所を変えて自動で合わせられないこと。字面は合わさるがテストが落ちる振る舞いの衝突と区別する",
-      "source": "",
-      "pending_source": "issues/5629/design.md"
+      "source": "docs/ndf/design.md"
     },
     {
       "term": "マージで作り直すファイル",
@@ -8744,63 +8735,22 @@
     {
       "term": "変えたファイル",
       "context": "ndf-parallel",
-      "meaning": "ユニットの PR の差分に現れたファイル。重なりの知らせのために耐久ワークフローが拾っていた。#5629 で拾わなくなる",
+      "meaning": "ユニットの PR の差分に現れたファイル。計画を進める耐久ワークフローが拾ってレーンの行に記録し、重なりの知らせだけに使う。レーンの触る場所には足さない。計画の検査（I13）では断らない",
       "code": "changed_files",
-      "source": "docs/specifications/ndf-parallel-touches-observation.md",
-      "pending_source": "issues/5629/design.md"
+      "source": "docs/specifications/ndf-parallel-touches-observation.md"
     },
     {
       "term": "重なりの知らせ",
       "context": "ndf-parallel",
-      "meaning": "同じ時間帯に動く 2 本のレーンの触る場所か変えたファイルが重なったことを、オーガナイザーへ伝えたリクエスト。#5629 で開かなくなり、旧い記録で開いたものは耐久ワークフローが閉じる",
+      "meaning": "同じ時間帯に動く 2 本のレーンの触る場所か変えたファイルが重なったことを、オーガナイザーへ伝えるリクエスト。別の計画のレーンとの重なりも含む",
       "code": "touches_overlap",
-      "source": "docs/specifications/ndf-parallel-touches-observation.md",
-      "pending_source": "issues/5629/design.md"
-    },
-    {
-      "term": "リリース後レビュー",
-      "context": "ndf-workflow",
-      "meaning": "hotfix のリリースの後に、マージ済みの差分を cross-review の相手役が読み、指摘を戻す・直す・見送るに分ける工程",
-      "source": "",
-      "pending_source": "issues/4517/design.md",
-      "code": "post_release_review"
-    },
-    {
-      "term": "計画の時点の判定",
-      "context": "ndf-workflow",
-      "meaning": "並列開発計画の行と開発ループの周に載せる、Issue ごとのモードと根拠（judgments）。行のモードはここからコードが決め、スプリントでは ndf progress new の --mode に渡る参考の値になる。スプリント実行計画の作業は judgments を持たない。作業のモードは args の --mode で指定し、省くと standard で始まる。モード判定の結果を使うときは、計画を書くときに判定して --mode に書く",
-      "source": "",
-      "pending_source": "issues/4517/design.md"
-    },
-    {
-      "term": "判定の記録",
-      "context": "ndf-workflow",
-      "meaning": "工程「要求と受け入れ条件」の出力 mode_judgment。Issue ごとのモードと根拠・スプリントのモード・参考の値を持ち、スプリントの工程表を決める",
-      "source": "",
-      "pending_source": "issues/4517/design.md",
-      "code": "mode_judgment"
-    },
-    {
-      "term": "作業中の直し",
-      "context": "ndf-workflow",
-      "meaning": "作業の途中で見つけた、今の作業を妨げる不具合のうち、4 条件を満たし今の作業場所の中で直せるものを、今の変更に含めて直すこと。同じ PR で完了判定とレビューを通る。今の作業を妨げない不具合は起票して hotfix のスプリントにする",
-      "source": "",
-      "pending_source": "issues/4517/design.md"
-    },
-    {
-      "term": "リポジトリの知識",
-      "context": "ndf-workflow",
-      "meaning": "documentation のタイプの 1 つ。docs/ と README.md を新しく書く・組み直す仕事で、読み手はこのリポジトリで作業するエンジニアと AI。素材の収集と出典の確定・体裁レビュー・確定仕様化・リリース後テストを通らない。既存の記述を直すだけなら light",
-      "source": "",
-      "pending_source": "issues/4517/design.md",
-      "code": "repo-knowledge"
+      "source": "docs/specifications/ndf-parallel-touches-observation.md"
     },
     {
       "term": "流れの設定",
       "context": "ndf-workflow",
       "meaning": "`.ndf/project.json` の `workflow` のうち、リポジトリの種類・工程の要否・閉じる条件を指定する項目。書くのは利用者で、無ければ NDF の既定の流れになる",
-      "source": "",
-      "pending_source": "issues/4580/design.md"
+      "source": "docs/specifications/ndf-project-flow-close-and-unversioned-records.md"
     },
     {
       "term": "開き直し",
@@ -8907,8 +8857,7 @@
       "context": "ndf-parallel",
       "meaning": "並列開発計画のレーンで、NDF のコマンドが、自分では進められない待ち（フェーズの待ち・計画へ出したリリース承認ゲートの回答待ち）に入り応答を終えてよいことを示す 1 文。待ちの結果・レーンの `/goal` の終わりの条件・本文の待ちの検査が同じ定数から読む",
       "code": "TURN_END",
-      "source": "",
-      "pending_source": "issues/5350/design.md"
+      "source": "docs/ndf/detail/legacy-workflow.md"
     },
     {
       "term": "担い手",
@@ -8931,23 +8880,14 @@
     {
       "term": "実装の待ち",
       "context": "ndf-parallel",
-      "meaning": "スプリントの行が実装のフェーズの最初の工程の手前で、レーンの `after` と、その行に当たる後ろの行の after を満たすまで止まっている状態",
-      "source": "docs/specifications/ndf-parallel-plan-phases-and-idle-list.md",
-      "pending_source": "issues/5629/design.md"
+      "meaning": "スプリントの行が実装のフェーズの最初の工程の手前で、レーンの `after` と、その行に当たる後ろの行の after を満たし、`touches` が確定するまで止まっている状態",
+      "source": "docs/specifications/ndf-parallel-plan-phases-and-idle-list.md"
     },
     {
       "term": "意味の依存",
       "context": "ndf-parallel",
-      "meaning": "片方のレーンの変更が、もう片方の作るインターフェースや決定を前提にすること。大きな改名・移動の後でないと作業が無駄になることも含む。`after` はこの依存がある組だけに書く",
-      "source": "",
-      "pending_source": "issues/5629/design.md"
-    },
-    {
-      "term": "after の理由",
-      "context": "ndf-parallel",
-      "meaning": "`after` の 1 件に添える、意味の依存の中身の文。新しく書く `after` には必須で、`ndf lanes status` に出る",
-      "source": "",
-      "pending_source": "issues/5629/design.md"
+      "meaning": "片方の Issue の変更が、もう片方の Issue が作るインターフェースや決定を前提にすること。GitHub の Issue の依存（blocked by）で表し、ndf run はそれで順番を守る。触るファイルの重なりでは順番を付けない",
+      "source": "docs/ndf/design.md"
     },
     {
       "term": "空いた時間にやることの一覧",
@@ -9029,39 +8969,13 @@
       "term": "依存物の共有",
       "context": "ndf-worktree",
       "meaning": "worktree ごとの依存物を、同じファイルシステムにあるパッケージのキャッシュからのリンクで作り、ファイルの実体を worktree の数だけ複写しないこと。依存物のディレクトリは worktree ごとに別である",
-      "source": "",
-      "pending_source": "issues/5008/design.md"
+      "source": "docs/ndf/detail/worktree.md"
     },
     {
       "term": "空きの下限",
       "context": "ndf-worktree",
       "meaning": "worktree の保存先とステートマシンの DB の保存先のファイルシステムで、新しい worktree の作成と行を始めるレーンの起動を許す空きの最小の量。既定はファイルシステムの大きさの 10% を 5 GiB 以上・20 GiB 以下に収めた値",
-      "source": "",
-      "pending_source": "issues/5008/design.md"
-    },
-    {
-      "term": "指摘の判断",
-      "context": "ndf-cross-review",
-      "meaning": "cross-review が止まったときに、呼び出した AI（レーンの conductor かオーガナイザー）が、停止結果に載る項目ごとに、ndf cross-review decide が返す選択肢（「直す」「直さない」「ラウンドを足す」「承認ゲートで見る」のうち、その項目で今選べるもの）から決めた記録。項目には、指摘のほか、テストの失敗（tests）や延長枠の使い切り（延長枠切れの欠けの名前と、最後の修正の未レビューの last_round）もある。停止結果に載る項目の名前と発生回（その欠けを開いたラウンドの番号）を指定して記録し、その組に当てる。PR の状態の保存先へ追記し、次の起動が指摘へ当てる",
-      "source": "",
-      "pending_source": "issues/5204/design.md",
-      "code": "ndf cross-review decide"
-    },
-    {
-      "term": "判断で足すラウンドの上限",
-      "context": "ndf-cross-review",
-      "meaning": "指摘の判断でラウンドを足せる数。ラウンドの区分（--round-pool）ごとに数え、予備延長枠とは別に数える。上限に達したラウンドの区分では、選択肢が残る項目は decide が返した選択肢で閉じる（決められなければ、テストの失敗は「直さない」、指摘は「承認ゲートで見る」を記録する）。延長枠切れと最後の修正の未レビューは、上限に達すると選択肢が無いため、判断を記録せず終了判定へ進む。critical の指摘は残りが 2 未満で上限に達したとみなす。実害を確かめた指摘にはこの上限を当てず、実害を直すラウンドの上限で数える",
-      "source": "",
-      "pending_source": "issues/5204/design.md",
-      "code": "cross-review.decided-rounds"
-    },
-    {
-      "term": "実害を直すラウンドの上限",
-      "context": "ndf-cross-review",
-      "meaning": "cross-review で、実害を確かめた指摘（指摘の判断に --harm を付けたもの）を直すラウンドと、直った後を相手役が読み直すラウンドを足せる数。ラウンドの区分ごとに、判断で足すラウンドとも予備延長枠とも別に数える。実害の記録は、相手役の全員が、PR の現在の head でその記録を名指しし、実害が解消したか実害が無かったと確認した場合に閉じる。使い切っても閉じなければ、レビューを完了にせず incomplete で止める",
-      "source": "",
-      "pending_source": "issues/5204/design.md",
-      "code": "cross-review.harm-rounds"
+      "source": "docs/ndf/detail/worktree.md"
     },
     {
       "term": "シェルの設定のディレクトリ",
@@ -9116,43 +9030,6 @@
         "打ち直"
       ],
       "source": "docs/specifications/ndf-glossary-deprecated-meaning.md"
-    },
-    {
-      "term": "設計の不足",
-      "context": "ndf-cross-review",
-      "meaning": "cross-review の修正担当が、承認済みの設計どおりでは直せない指摘をコードを変えずに返すときの見送りの区分。当たる設計の決定と足りない点を添える。レビューを止めない。conductor は、同じバージョンで直す不足を今の Issue の設計書に記録し、次のバージョンへ回す不足を別の Issue として起票して、設計をやり直す",
-      "source": "",
-      "pending_source": "issues/5304/design.md",
-      "code": "design_gap"
-    },
-    {
-      "term": "脅威の範囲",
-      "context": "ndf-cross-review",
-      "meaning": "プロジェクトがレビューで防ぐと決めた相手の範囲。.ndf/review.json の threat_scope に書き、相手役と修正担当へ渡す",
-      "source": "",
-      "pending_source": "issues/5304/design.md",
-      "code": "threat_scope"
-    },
-    {
-      "term": "PR の範囲",
-      "context": "ndf-cross-review",
-      "meaning": "cross-review を起動する者が --scope-file で渡す、その PR が担当する変更の範囲の文。相手役と修正担当へ渡す",
-      "source": "",
-      "pending_source": "issues/5304/design.md"
-    },
-    {
-      "term": "修正の入力",
-      "context": "ndf-cross-review",
-      "meaning": "修正担当と、指摘の直しを頼まれた worker へ渡す、設計文書のパス・PR の範囲・脅威の範囲・直してよい範囲の一式。ndf cross-review brief が書く",
-      "source": "",
-      "pending_source": "issues/5304/design.md"
-    },
-    {
-      "term": "ラウンドの静的解析",
-      "context": "ndf-cross-review",
-      "meaning": "cross-review がラウンドの修正の後に、設定の静的解析の suite を実行し、違反を同じラウンドで修正担当に直させること",
-      "source": "",
-      "pending_source": "issues/5304/design.md"
     },
     {
       "term": "Issue のディレクトリ",
@@ -9232,16 +9109,14 @@
       "term": "画面モック",
       "context": "ndf-design",
       "meaning": "画面を変える設計の成果物。画面と状態ごとの静的な HTML と、それを画面の幅ごとに撮った PNG。Issue のディレクトリの mock/ に置き、設計書の「画面モック」のセクションが画像を指す",
-      "source": "",
-      "pending_source": "issues/5459/design.md"
+      "source": "docs/ndf/detail/legacy-workflow.md"
     },
     {
       "term": "画面モックの検査",
       "context": "ndf-design",
       "meaning": "画面モックの不足を設計承認ゲートの前に調べて止める検査（ndf records design mock）。.ndf/design.json の screen_mock を置いたリポジトリでだけ働く",
       "code": "screen_mock",
-      "source": "",
-      "pending_source": "issues/5459/design.md"
+      "source": "docs/ndf/detail/legacy-workflow.md"
     },
     {
       "term": "改名",
@@ -9250,58 +9125,18 @@
       "source": "docs/specifications/ndf-next-terms-and-settings-renames.md"
     },
     {
-      "term": "何が起きるか",
-      "context": "ndf-cross-review",
-      "meaning": "cross-review の指摘の 3 つの軸の 1 つ。戻せない損失・安全の低下（loss）、誤った結果・食い違い・誤らせる文（wrong）、表現だけ（wording）のどれか",
-      "source": "",
-      "pending_source": "issues/5271/design.md",
-      "code": "effect"
-    },
-    {
-      "term": "どこで起きるか",
-      "context": "ndf-cross-review",
-      "meaning": "cross-review の指摘の 3 つの軸の 1 つ。主な流れ（main）、稀な場合・特定の環境（rare）、起きない（never）のどれか",
-      "source": "",
-      "pending_source": "issues/5271/design.md",
-      "code": "where"
-    },
-    {
-      "term": "すでにある防御",
-      "context": "ndf-cross-review",
-      "meaning": "cross-review の指摘の 3 つの軸の 1 つ。同じ経路に効く、すでにある防御の数（defenses）。0 が「無し」",
-      "source": "",
-      "pending_source": "issues/5271/design.md",
-      "code": "defenses"
-    },
-    {
-      "term": "主な流れ",
-      "context": "ndf-cross-review",
-      "meaning": "利用者が普通に使う経路。cross-review の指摘の基準 1 と同じ範囲",
-      "source": "",
-      "pending_source": "issues/5271/design.md"
-    },
-    {
-      "term": "対象の種類",
-      "context": "ndf-cross-review",
-      "meaning": "cross-review の指摘が指すファイルの種類（コード・設計書・手順書）。指摘ごとにパスで決まり、マージを止めてよい条件を変える",
-      "source": "",
-      "pending_source": "issues/5271/design.md",
-      "code": "target"
-    },
-    {
-      "term": "論点",
-      "context": "ndf-cross-review",
-      "meaning": "cross-review で後へ回した指摘を、似た問題ごとにまとめる分け方。重さの表の一覧から相手役が選び、論点ごとに開いている Issue 1 件へ寄せる",
-      "source": "",
-      "pending_source": "issues/5271/design.md",
-      "code": "topic"
-    },
-    {
       "term": "止まりの記録",
       "context": "ndf-durable",
-      "meaning": "ndf run が Issue ごとに残す、停止理由を文と別に表す種類（kind: login_missing・usage_limit・input_wait・relaunch_limit・check_missing）と種類ごとの値と理由の文。記録の保存先の stops/<番号>.json にあり、--status が items[].stop に添える。--detach で始める前に止まった Issue も、これで理由を後から読める",
+      "meaning": "ndf run が Issue ごとに残す、停止理由を文と別に表す種類（kind: login_missing・usage_limit・input_wait・relaunch_limit・check_missing・ndf_fault）と種類ごとの値と理由の文。記録の保存先の stops/<番号>.json にあり、--status が items[].stop に添える。--detach で始める前に止まった Issue も、これで理由を後から読める",
       "source": "docs/ndf/detail/run.md",
       "code": "stops"
+    },
+    {
+      "term": "時間の内訳",
+      "context": "ndf-durable",
+      "meaning": "ndf run --report が Issue ごととバージョンごとに出す、最初の工程の始まりから最後の工程の終わりまでの秒の分け方。AI の作業・検査・CI の待ち・merge queue の待ち・人の回答の待ち（承認の回答を待って止まった間）・止まり（ほかの工程の間の空き）・その他に分ける",
+      "source": "plugins/ndf/src/ndf/domains/run/report.py",
+      "code": "breakdown"
     },
     {
       "term": "確かめ待ち",
@@ -9316,6 +9151,13 @@
       "meaning": "ndf run が工程を始めるときに Issue に掛け、done・partial と、掛けた後に Issue が閉じていたときに外す、マシン間の期限つきのマーカー（git ref refs/ndf/lock/<番号>）。指すコミットにマシンの名前・掛けた時刻・期限を持つ。待ち行列に並べただけの Issue には掛けない。期限の切れたロックは別のマシンが取り直す",
       "source": "plugins/ndf/src/ndf/domains/run/lock.py",
       "code": "refs/ndf/lock"
+    },
+    {
+      "term": "マージの順番の押さえ",
+      "context": "ndf-parallel",
+      "meaning": "merge の工程に着いた ndf run の Issue が、マージされるまで記録と Issue のロックに書いておく、押さえた時刻と実際に変えたファイル。ファイルの重なる後の PR はこれが消えるまでマージを待つ",
+      "source": "plugins/ndf/src/ndf/domains/run/order.py",
+      "code": "hold"
     },
     {
       "term": "版上げのロック",
@@ -9461,6 +9303,13 @@
       "context": "ndf-design",
       "meaning": "新しい構成要素や機能を本番で使い始める前に満たすことと、その確かめ方を並べた、設計書の「運用」のセクションの表",
       "source": "plugins/ndf/skills/design/references/operations.md"
+    },
+    {
+      "term": "見回りで流し直す続き",
+      "context": "ndf-parallel",
+      "meaning": "`ndf queue` が休みの読み直しで見つけた、必須のチェックが現れずに止まった `ndf run` を、判断を待たずに止まった工程から起動する続き。承認の回答を渡す続きと同じく、スロットの空きを待たずに起動し、一時的に上限を超えてよい",
+      "code": "patrol",
+      "source": "docs/ndf/detail/queue.md"
     }
   ]
 }

@@ -30,6 +30,7 @@ from ndf.domains.queue.shape import (
     locked_issues,
     new_entry,
     outside_scope,
+    repeated_issues,
     shown_issues,
     slots_used,
 )
@@ -91,11 +92,12 @@ def _repo_items(main: str, entry: Mapping[str, Any], common: list[str]) -> list[
     rows = [("running", n, None) for n in entry["running"]]
     rows += [("queued", n, None) for n in entry["queue"]]
     rows += [(BLOCKED, n, None) for n in _blocked_only(entry)[:BLOCKED_SHOWN]]
-    rows += [("stuck", s["issue"], s["reason"]) for s in entry["stuck"]]
+    repeated = repeated_issues(entry)  # 流すのをやめた Issue は、判断を待つ止まりと重ねて出さない
+    rows += [("stuck", s["issue"], s["reason"]) for s in entry["stuck"] if s["issue"] not in repeated]
     rows += [("asking", a["issue"], a["question"]) for a in entry["asks"]]
     rows += [(VERIFYING, v["issue"], v["reason"]) for v in entry[VERIFYING]]  # 確かめ待ち: reason は残りの条件
     rows += [("locked", lk["issue"], f"他のマシン {lk['machine']} が流している") for lk in entry["locked"]]
-    rows += [(REPEATED, r["cause"], f"同じ失敗（{r['kind']}）: {' '.join(f'#{n}' for n in r['issues'])}") for r in entry[REPEATED]]
+    rows += [(REPEATED, n, f"同じ失敗: {r['kind']}") for r in entry[REPEATED] for n in r["issues"]]
     rows += [("answered", a["issue"], "承認した" if a["approved"] else f"却下した: {a['reason']}") for a in entry[ANSWERS]]
     items = [{"kind": "issue", "name": f"#{n}", "repo": main, "result": kind, "reason": why} for kind, n, why in rows]
     for a in entry[APPROVALS]:  # 承認待ち: 承認の材料（`ndf run` の記録の approval）を添えて問う（#5918）

@@ -44,7 +44,7 @@ def _releases(world: Fake) -> list[Any]:
 
 @pytest.mark.parametrize("later", [None, "patch", "minor"])
 def test_minor_の回答の後に別の要望の判断が入っても_minor_で起動する(tmp_path: Path, later: Optional[str]) -> None:
-    red = {"branch": "main", "commit": "c1", "failed": ["pytest"]}
+    red = {"branch": "main", "commit": "c1", "failed": ["pytest"], "loose": []}
     world = Versioned([answer(release="minor"), answer(release="minor", release_answered=True), answer(release=later, queue=[3])])
     plan.turn(tmp_path, world, [MAIN])
     world.red = red  # CI が落ちている間は起動しない（12.2.11 のときと同じ順）
@@ -107,6 +107,21 @@ def test_起動を待つ間は前の版上げの結果で回答を変えず_ま�
     entry["release"] = None  # 起動した後
     settle.settle_answer(Fake([]), MAIN, entry, {"answer": answer(release_answered=True)}, [{"text": "まだ出さない"}])
     assert (entry["release"], entry["release_answer"]) == (None, None)
+
+
+def test_まだ出さないと回答した後は_判断が出すと決めるまで起動しない(tmp_path: Path) -> None:
+    later = [answer(release_answered=True), answer(queue=[3]), answer(release="patch")]
+    world = Versioned([answer(release="minor"), answer(release="minor", release_answered=True), *later])
+    plan.turn(tmp_path, world, [MAIN])
+    world.red = {"branch": "main", "commit": "c1", "failed": ["pytest"], "loose": []}  # 回答した minor を起動せずに残す
+    plan.turn(tmp_path, world)
+    assert _turn_with_wish(tmp_path, world, "minor で出す")["repos"][MAIN]["release"] == "minor"
+    _turn_with_wish(tmp_path, world, "まだ出さない")
+    world.red = None
+    _turn_with_wish(tmp_path, world, "#3 を先に")
+    assert _releases(world) == []
+    _turn_with_wish(tmp_path, world, "#4 も流す")  # 判断が出すと決めた
+    assert _releases(world) == ["patch"]
 
 
 @pytest.mark.parametrize(
