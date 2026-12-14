@@ -2,6 +2,7 @@
   "summary": "ndf queue の要望・リポジトリを足す・外すメッセージが、起動中の計画（tmux のセッションか回すプロセスが動いているが、周がまだ無い）の最初の周を待つ上限の秒（#5961）。過ぎたら、まだ起動中と返して止まる",
   "seconds": 60,
   "read_by": [
-    "ndf.domains.queue.cli"
+    "ndf.domains.queue.cli",
+    "ndf.domains.queue.runner"
   ]
 }

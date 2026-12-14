@@ -9,7 +9,7 @@
   "properties": {
     "close": {
       "type": "array",
-      "description": "閉じる Issue。根拠の値（指す PR・変わったファイル）を evidence に書く。ndf queue が本文に残してから閉じる",
+      "description": "閉じる Issue。根拠の値（指す PR・変わったファイル）を evidence に書く。ndf queue が本文に残してから閉じる。運用中のフェーズでは、wishes が #番号 で挙げていない Issue は閉じずに人に問う",
       "items": {
         "type": "object",
         "additionalProperties": false,

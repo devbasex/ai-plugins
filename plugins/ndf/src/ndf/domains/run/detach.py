@@ -100,25 +100,17 @@ def relaunching(data: Mapping[str, Any]) -> Optional[dict[str, Any]]:
     return data.get("relaunch") if data.get("status") == flow.STOPPED else None
 
 
-def hand_over_entry(mark: Path, entry: str) -> None:
-    """繰り返しが次に打つ新しいバージョンの `bin/ndf` を、マーカー `mark` の隣へ書く。"""
-    Path(f"{mark}{NEXT}").write_text(entry, encoding="utf-8")
-
-
 def relaunch_result(tool: str, detail: str, entry: str, mark: Optional[str], **fields: Any) -> dict[str, Any]:
-    """新しいバージョンの `bin/ndf`（`entry`）で起動し直すために終える結果。`--detached` のマーカー `mark` があれば `entry` を繰り返しへ渡す。"""
+    """新しいバージョンの `bin/ndf`（`entry`）で起動し直すために終える結果。`--detached` のマーカー `mark` があれば 繰り返しが次に打つ
+    `bin/ndf` として、`entry` をその隣へ書く。"""
     if mark is not None:
-        hand_over_entry(Path(mark), entry)
+        Path(f"{mark}{NEXT}").write_text(entry, encoding="utf-8")
     return result.stopped(tool, "relaunch", detail, **fields)
-
-
-def _tmux(environ: Mapping[str, str], name: str) -> Tmux:
-    return Tmux(environ, limits.seconds(LIMIT), socket=name)
 
 
 def server(environ: Mapping[str, str], name: str) -> Tmux:
     """サーバー `name`（`-L`）の tmux。"""
-    return _tmux(environ, name)
+    return Tmux(environ, limits.seconds(LIMIT), socket=name)
 
 
 def server_prefix(main: Path) -> str:
@@ -130,7 +122,7 @@ def _unused_server(main: Path, environ: Mapping[str, str]) -> str:
     """まだサーバーの無い `ndf-run-<リポジトリ>-<連番>`。"""
     head = server_prefix(main)
     n = 1
-    while _tmux(environ, f"{head}{n}").has(f"{head}{n}"):
+    while server(environ, f"{head}{n}").has(f"{head}{n}"):
         n += 1
     return f"{head}{n}"
 
@@ -138,12 +130,12 @@ def _unused_server(main: Path, environ: Mapping[str, str]) -> str:
 def sessions(folder: Path, environ: Mapping[str, str]) -> list[Session]:
     """記録の保存先 `folder` に残した、サーバーが動いているセッション。"""
     found = [Session(path.stem, _issues(path)) for path in sorted((folder / FOLDER).glob(f"{PREFIX}*.json"))]
-    return [s for s in found if s.issues and _tmux(environ, s.name).has(s.name)]
+    return [s for s in found if s.issues and server(environ, s.name).has(s.name)]
 
 
 def any_alive(folder: Path, environ: Mapping[str, str]) -> bool:
     """記録の保存先 `folder` に残したセッションのどれかのサーバーが動いているか（Issue を持たない `ndf queue` のセッションも数える）。"""
-    return any(_tmux(environ, path.stem).has(path.stem) for path in (folder / FOLDER).glob(f"{PREFIX}*.json"))
+    return any(server(environ, path.stem).has(path.stem) for path in (folder / FOLDER).glob(f"{PREFIX}*.json"))
 
 
 def listed_issues(folder: Path, name: str) -> list[int]:
@@ -179,7 +171,7 @@ def still_listed(mark: Path, numbers: Sequence[int]) -> list[int]:
 
 def close_emptied(folder: Path, environ: Mapping[str, str], name: str, until: float) -> bool:
     """Issue の残らないセッション `name` が自分で抜けるのを `until`（`time.monotonic` の時刻）まで待ち、残っていれば閉じる。閉じたか。"""
-    tmux = _tmux(environ, name)
+    tmux = server(environ, name)
     gone = halt.wait_until(lambda: not tmux.has(name), until) or tmux.kill(name).ok or not tmux.has(name)
     if gone:
         (folder / FOLDER / f"{name}.json").unlink(missing_ok=True)
@@ -193,9 +185,17 @@ class Launched(NamedTuple):
     session: Optional[Session] = None
 
 
+def launched_result(tool: str, got: Launched, **fields: Any) -> dict[str, Any]:
+    """起動の結果 `got` の結果 JSON。起動したセッションを items に置いて `fields` を添え、起動せずに止まったならその理由を返す。"""
+    if got.session is None:
+        return result.stopped(tool, "precondition", got.detail)
+    items = [{"kind": "session", "name": got.session.name, "result": "started", **got.session.fields()}]
+    return result.result(tool, result.OK, got.detail, items=items, **fields)
+
+
 def tmux_missing(environ: Mapping[str, str]) -> Optional[str]:
     """tmux が無ければ、理由と入れ方の文。あれば None。"""
-    exe = _tmux(environ, "").exe
+    exe = server(environ, "").exe
     return None if shutil.which(exe) is not None else f"tmux が見つからない（{exe}）。{INSTALL}"
 
 
@@ -236,7 +236,7 @@ def start_detached(
     ndf = identity.entrypoint(identity.load().root)
     rest, answer = split_answer(argv)
     command = ["sh", "-c", loop_script(), name, str(mark), str(ndf), answer, sub, *rest, "--detached", str(mark)]
-    started = _tmux(environ, name).start(name, main, command, session_env.tool_env(environ))
+    started = server(environ, name).start(name, main, command, session_env.tool_env(environ))
     if not started.ok:
         mark.unlink(missing_ok=True)
         return Launched(f"tmux のセッションを作れない: {started.detail}")

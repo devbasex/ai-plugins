@@ -130,7 +130,7 @@ def test_detached_loop_in_tmux_restarts_killed_run(tmp_path: Path, monkeypatch: 
     _wait(lambda: not (folder / detach.FOLDER / "ndf-run-repo-1.json").exists())
     mark = folder / detach.FOLDER / "ndf-run-repo-1.json"
     assert (tmp_path / "args").read_text().splitlines() == [f"run 5855 --detached {mark}"] * 2
-    _wait(lambda: detach.sessions(folder, os.environ) == [] and not detach._tmux(os.environ, got.session.name).has(got.session.name))
+    _wait(lambda: detach.sessions(folder, os.environ) == [] and not detach.server(os.environ, got.session.name).has(got.session.name))
 
 
 @pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux が無い")
@@ -277,7 +277,7 @@ def test_detach_without_login_is_readable_after_tmux_server_closes(
     folder = places.prepare("ndf-run", repo)
     got = detach.start_detached(["7"], [7], repo, folder, dict(os.environ))
     assert got.session is not None
-    _wait(lambda: not detach._tmux(os.environ, got.session.name).has(got.session.name), 60)
+    _wait(lambda: not detach.server(os.environ, got.session.name).has(got.session.name), 60)
 
     [item] = _status(repo, monkeypatch, capsys, "7")
     assert item["result"] == flow.STOPPED and item["stop"]["kind"] == stops.LOGIN_MISSING
