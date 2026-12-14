@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -16,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from ndf import process_start
+from ndf.contracts import limits
 from ndf.domains.relay import account_choice, account_effective, account_lease
 from ndf.domains.relay import account_dir as ad
 from ndf.domains.relay import account_files
@@ -705,3 +707,49 @@ def test_5933_busy_counts_the_live_leases_by_their_launch_kind(tmp_path):
     talk, call = account_choice.need(account_lease.TALK), account_choice.need(account_lease.CALL)
     assert sorted(got["work1"]) == sorted([talk, call]) and got["work2"] == []
     assert call.five < talk.five and call.seven < talk.seven  # 呼び出しは会話より小さい見込み
+
+
+# ---------------------------------------------------------------- 登録簿を共有する別のホスト（コンテナ）の届け（#6029）
+
+
+def _put_remote(w: dict, who: dict, age: float, lease: str = "l1") -> Path:
+    """別のホストの、最後の更新から `age` 秒たった届け。"""
+    d = reg.lease_dir(w["store"], "work1")
+    d.mkdir(parents=True, exist_ok=True)
+    p = _json(d / f"{lease}.json", {"generation": "g1", "state": "running", "host": "other-host", "owner": who, "child": None})
+    at = time.time() - age
+    os.utime(p, (at, at))
+    return p
+
+
+def test_6029_a_lease_of_another_host_is_alive_until_its_limit(tmp_path):
+    w = _world(tmp_path)
+    limit = limits.seconds("relay.lease")
+    p = _put_remote(w, _dead(), limit - 60)  # ここから見える PID は別のプロセスに当たる
+    assert ad.in_use(w["store"], "work1") and p.exists()
+    with pytest.raises(reg.AccountInUse, match="other-host"):
+        reg.remove_account(w["store"], "work1", lambda: True)
+    _put_remote(w, _dead(), limit + 60)  # 落ちたコンテナの届け
+    assert not ad.in_use(w["store"], "work1") and not p.exists()
+
+
+def test_6029_the_same_pid_on_another_host_is_not_taken_as_ours(tmp_path):
+    w = _world(tmp_path)
+    p = _put_remote(w, _me(), limits.seconds("relay.lease") + 60)  # PID も開始時刻もこのプロセスと同じ
+    assert not ad.in_use(w["store"], "work1") and not p.exists()
+
+
+def test_6029_the_owner_records_its_host_and_renews_the_lease_until_it_is_dropped(tmp_path, monkeypatch):
+    monkeypatch.setattr(account_lease.limits, "value", lambda name, key: 0.01)
+    store = tmp_path / "store"
+    lease = ad.new_lease(store, "work1", "g1")
+    p = reg.lease_dir(store, "work1") / f"{lease}.json"
+    assert _read(p)["host"] == socket.gethostname()
+    os.utime(p, (1.0, 1.0))
+    end = time.monotonic() + 10
+    while p.stat().st_mtime < 2 and time.monotonic() < end:
+        time.sleep(0.01)
+    assert p.stat().st_mtime > 2
+    ad.drop_lease(store, "work1", lease)
+    time.sleep(0.05)
+    assert not p.exists()  # 更新は消した届けを作り直さない
