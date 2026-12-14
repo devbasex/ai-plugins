@@ -75,13 +75,16 @@ def _show_state(folder: Path) -> int:
     state = found.data if found is not None and found.data else plan.initial()
     items: list[dict[str, Any]] = []
     stopping = 0
-    for main, entry in state["repos"].items():
+    for main, stored in state["repos"].items():
+        entry = {**plan.new_entry(), **stored}  # 前の形の計画に、後から足した項目を補う
         records = {d["issue"]: d for d in report.issue_records(places.resolve("ndf-run", Path(main)), entry["running"])}
         stopping += sum(1 for n in entry["running"] if n in records and report.busy_elsewhere(records[n]))
         rows = [("running", n, None) for n in entry["running"]] + [("queued", n, None) for n in entry["queue"]]
-        rows += [("stuck", s["issue"], s["reason"]) for s in entry["stuck"]] + [
-            ("asking", a["issue"], a["question"]) for a in entry["asks"]
-        ]
+        rows += (
+            [("stuck", s["issue"], s["reason"]) for s in entry["stuck"]]
+            + [("asking", a["issue"], a["question"]) for a in entry["asks"]]
+            + [("verifying", v["issue"], v["reason"]) for v in entry["verifying"]]
+        )  # 確かめ待ち: reason は残りの条件
         rows += [("repeated", r["cause"], f"同じ失敗（{r['kind']}）: {' '.join(f'#{n}' for n in r['issues'])}") for r in entry["repeated"]]
         items += [{"kind": "issue", "name": f"#{n}", "repo": main, "result": kind, "reason": why} for kind, n, why in rows]
         if (ask := entry.get("release_ask")) is not None:

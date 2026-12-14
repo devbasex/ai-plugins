@@ -140,3 +140,4 @@
 | 一時的な失敗 | — | 並列開発計画の耐久ワークフローで、時間が経てば解ける失敗。ステートマシンの DB の混雑による StoreBusy（database is locked で待ちの上限を超えたもの）のうち、繰り返しても外の操作（レーンの起動・回答の送信・git や GitHub の操作）を繰り返さない耐久ステップで起きたものだけを指し、コードの例外は含めない。そのステップの中で自動でリトライし、上限を超えて記録されたら失敗したステップから自動で流し直す。回答の返送やリリースのステップで、外の操作が済んだかを記録から確かめられない失敗は一時的な失敗に数えず、自動では続けない。見守りプロセスの知らせに従ってオーガナイザーが確かめてから続ける（#5550） | — | — | `docs/specifications/ndf-parallel-store-busy-and-failed-run-fork.md` |
 | 回答の返送 | — | オーガナイザーが記録した回答を、計画を進める耐久ワークフローがレーンへ渡し、レーンが受け取った記録を見てリクエストを閉じること | — | — | `docs/specifications/ndf-parallel-unattended-progress.md` |
 | リリースの提示のリクエスト | `release_ready` | 計画を進める耐久ワークフローがまとめたリリースを承認の質問の用意まで組み立てた後に開く、オーガナイザーへ承認の質問を求めるリクエスト | — | — | `docs/specifications/ndf-parallel-unattended-progress.md` |
+| 確かめ待ち | `verifying` | ndf queue で、ndf run が partial（マージしたが満たしていない受け入れ条件が残った）で終わった Issue を、閉じず流し直さず待ち行列の外に置いた状態。Issue の本文の `## 進行` に確かめの結果が書かれると外れる | — | — | `plugins/ndf/src/ndf/domains/queue/plan.py` |

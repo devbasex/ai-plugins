@@ -257,3 +257,24 @@ def test_種類の違う_Issue_は流し続ける(tmp_path: Path) -> None:
     assert not any(c[0] == "umbrella" for c in world.calls)
     assert entry["repeated"] == []
     assert sorted(entry["running"] + entry["queue"]) == [1, 2, 3]  # 止まった Issue も実行し直す・ほかの Issue も流す
+
+
+def test_partial_で終わった_Issue_は実装があっても閉じず流し直さず確かめ待ちに置き_進行が書かれると外れる(tmp_path: Path) -> None:
+    close = [{"issue": 1, "why": "done", "evidence": "detach.py に実装がある"}]
+    world = Fake([answer(queue=[1]), answer(close=close, queue=[1]), answer(close=close)], concurrency=1)
+    plan.turn(tmp_path, world, [MAIN])
+    world.states[1] = ("partial", "merge", "実機で確かめる")
+    world.calls.clear()
+    state = plan.turn(tmp_path, world)  # 1 が partial で終わり、待ち行列が空いたので判断する
+    entry = state["repos"][MAIN]
+    assert [c[0] for c in world.calls] == ["judge"]  # 判断が閉じる・流すと回答しても行わない
+    assert (entry["running"], entry["queue"]) == ([], [])
+    assert entry["verifying"] == [{"issue": 1, "reason": "実機で確かめる"}]
+    assert state["judgments"][-1]["errors"] == ["#1 は partial で確かめ待ちなので閉じない"]
+    world.materials = lambda main, entry, looked, wishes: {  # type: ignore[method-assign]
+        "reasons": looked["reasons"], "verifying": [{"issue": 1, "reason": "実機で確かめる", "progress": "実機で確かめた"}]
+    }  # fmt: skip
+    world.lines = 1200  # 変更の量が起点を超えて、次の判断が回る
+    state = plan.turn(tmp_path, world)  # 1 の本文の ## 進行 に確かめの結果が書かれた後の判断
+    assert ("close", 1, "done", "detach.py に実装がある") in world.calls
+    assert state["repos"][MAIN]["verifying"] == []
