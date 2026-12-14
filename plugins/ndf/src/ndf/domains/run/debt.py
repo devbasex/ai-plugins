@@ -1,26 +1,41 @@
-"""負債を量と集中で測り、決めた量を超えたらリファクタリングの Issue を 1 件起票する（`ndf run --release` の最後。#5800）。
+"""負債を複雑さ・重複・量・集中で測り、決めた量を超えたらリファクタリングの Issue を 1 件起票する（`ndf run --release` の最後。#5800）。
 
 開発指針の指針 8（リファクタリングはスプリントごとに行わず、行数の増え方と修正が集中する場所を見てまとめて行う）のきっかけ。
-前のバージョンから今のバージョンまでについて、次の 3 つを測る。対象のパスと量は `.ndf/release.json` の `debt`（既定はスキーマの `default`。仮の値）。
+前のバージョンから今のバージョンまでについて、次の 4 つを測る。対象のパスと量は `.ndf/release.json` の `debt`（既定はスキーマの `default`。仮の値）。
 
+- 複雑度が `max_complexity` を超える関数の増え（`codemetrics`。測れなければ理由を載せて進む。#6102）
+- 重複の量（同じ `block_lines` 行の塊が 2 か所以上に現れる数。前のバージョンからの増え）
 - コードの行数の増減（`git diff --numstat`。テストと文書は `exclude` で外す）
 - 変更が集中したファイル（マージした PR のうち、そのファイルを触った PR の数）
-- 重複の量（同じ `block_lines` 行の塊が 2 か所以上に現れる数。前のバージョンからの増え）
 
+行数と集中は起票のきっかけにだけ使い、本文（`contracts/workflow/run/refactoring_issue.md`）は関数を簡単にすることと重複をまとめることを先に促す。
+ファイルを分けただけでは、次のバージョンで変更がまた集まるためである。
 起票した Issue は次の波で `ndf run` に通す。同じバージョンの Issue が既にあれば作らない。
 """
 
 from __future__ import annotations
 
+import re
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
-from ndf.adapters import git
+from ndf import contracts
+from ndf.adapters import git, github
 from ndf.core import places
-from ndf.domains.release import gather, names_decide
+from ndf.domains.release import gather, names_decide, ndf_settings
+from ndf.domains.run import codemetrics, refactoring
+from ndf.domains.run.flow import Job, definition_file
+from ndf.domains.run.report import causes
+from ndf.testing.related import is_test_file
 
-TITLE = "リファクタリング: {unit} v{version} までに溜まった量と集中を返す"
+TITLE = refactoring.TITLE_HEAD + " {unit} v{version} までに溜まった複雑さと重複を減らす"
+# 本文に並べる場所の数の上限（指標ごと）
+TOP = 10
+# 重複 1 件で並べる場所の数の上限
+SHOWN_PLACES = 5
+# 起票の本文の「変更が集中したファイル」の 1 行
+_HOT = re.compile(r"^- `(.+?)`: (\d+) 本の PR$", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -28,12 +43,24 @@ class Measured:
     added: int
     removed: int
     hot: list[tuple[str, int]]  # 触った PR の数の多い順のファイルと数
-    duplicates: int  # 今のバージョンの重複の塊の数
-    duplicates_before: int  # 前のバージョンの重複の塊の数
+    before: codemetrics.Snapshot  # 前のバージョン
+    after: codemetrics.Snapshot  # 今のバージョン
+    pulls: tuple[int, ...] = ()  # 範囲にマージした PR
 
     @property
     def net(self) -> int:
         return self.added - self.removed
+
+    def more_complex(self, over: int) -> list[codemetrics.Function]:
+        """今のバージョンで新しく複雑度が `over` を超えた関数。"""
+        known = {(f.path, f.name) for f in self.before.complex_functions(over)}
+        return [f for f in self.after.complex_functions(over) if (f.path, f.name) not in known]
+
+    def complex_growth(self, over: int) -> int:
+        """複雑度が `over` を超える関数の増え。片方のバージョンだけ測れなかったら比べられないので 0。"""
+        if self.before.gaps_of("complexity") != self.after.gaps_of("complexity"):
+            return 0
+        return len(self.after.complex_functions(over)) - len(self.before.complex_functions(over))
 
 
 def pathspecs(debt: Mapping) -> list[str]:
@@ -59,59 +86,110 @@ def measure_span(repo_git: git.Git, since: str, until: str, debt: Mapping, produ
     scope = set(git.nul_paths(repo_git.run("diff", "--name-only", "-z", since, until, "--", *specs)))
     commits = gather.included_commits(repo_git, since, until, production, formats)
     touches = Counter(f for files in gather.changed_by_pull(repo_git, commits).values() for f in files if f in scope)
-    blocks = int(debt["block_lines"])
-    return Measured(
-        added,
-        removed,
-        touches.most_common(),
-        repeated_blocks(repo_git, until, specs, blocks),
-        repeated_blocks(repo_git, since, specs, blocks),
-    )
+    before, after = (snapshot(repo_git, commit, debt) for commit in (since, until))
+    return Measured(added, removed, touches.most_common(), before, after, tuple(commits))
 
 
-def repeated_blocks(repo_git: git.Git, commit: str, specs: Sequence[str], size: int) -> int:
-    """`commit` の対象のファイルで、空行を除いて続く `size` 行の塊のうち、2 か所以上に現れるものの数。"""
-    done = repo_git.attempt("grep", "-I", "--null", "-e", "", commit, "--", *specs)  # 1 回の起動で全ファイルの行を読む
-    files: dict[str, list[str]] = {}
-    for row in done.stdout.splitlines():
-        path, _sep, text = row.partition("\0")
-        if text.strip():
-            files.setdefault(path, []).append(text.strip())
-    seen = Counter(tuple(lines[i : i + size]) for lines in files.values() for i in range(len(lines) - size + 1))
-    return sum(1 for n in seen.values() if n > 1)
+def snapshot(repo_git: git.Git, commit: str, debt: Mapping) -> codemetrics.Snapshot:
+    """`commit` の、設定の範囲の指標。"""
+    return codemetrics.measure(codemetrics.read_code(repo_git, commit, pathspecs(debt)), int(debt["block_lines"]))
 
 
 def exceeded(measured: Measured, debt: Mapping) -> list[str]:
     """超えた量を書いた文。超えていなければ空。"""
     out = []
+    over = debt["max_complexity"]
+    if (more := measured.complex_growth(over)) > debt["max_new_complex"]:
+        out.append(f"複雑度 {over} 超の関数が {more:+} 個（上限 {debt['max_new_complex']} 個）")
+    grown = len(measured.after.blocks) - len(measured.before.blocks)
+    if grown > debt["max_new_duplicates"]:
+        out.append(f"重複の塊が {grown:+} 個（上限 {debt['max_new_duplicates']} 個）")
     if measured.net > debt["max_net_lines"]:
         out.append(f"コードの行数が {measured.net:+} 行（上限 {debt['max_net_lines']} 行）")
     hot = [(f, n) for f, n in measured.hot if n > debt["max_touches"]]
     if hot:
         out.append(f"{len(hot)} 個のファイルを {debt['max_touches']} 本より多い PR が触った")
-    grown = measured.duplicates - measured.duplicates_before
-    if grown > debt["max_new_duplicates"]:
-        out.append(f"重複の塊が {grown:+} 個（上限 {debt['max_new_duplicates']} 個）")
     return out
 
 
-def body(measured: Measured, reasons: Sequence[str], span: str) -> str:
-    hot = [f"- `{f}`: {n} 本の PR" for f, n in measured.hot[:10]] or ["- 無し"]
+def refactoring_bugs(hub: github.GitHub, pulls: Sequence[int]) -> list[tuple[int, int]]:
+    """`pulls` のうち、リファクタリングの PR が原因だと本文の `Caused-by` に書いた不具合の直しと、その原因の PR。"""
+    bodies = hub.nodes(pulls, "pullRequest", "body")
+    fixes = [(n, cause) for n, found in bodies.items() for cause in causes(str(found.get("body")))]
+    made = hub.nodes({cause for _, cause in fixes}, "pullRequest", "body") if fixes else {}
+    return [(n, cause) for n, cause in fixes if refactoring.PR_HEAD in str(made[cause].get("body"))]
+
+
+def _listed(rows: Iterable[str]) -> str:
+    return "\n".join(f"- {r}" for r in rows) or "- 無し"
+
+
+def body(measured: Measured, reasons: Sequence[str], span: str, debt: Mapping, bugs: Sequence[tuple[int, int]] = ()) -> str:
+    """Issue の本文。直す場所（複雑な関数・重複・使われないコード）を名指しし、優先する種類と観点を載せる。"""
+    before, after, over = measured.before, measured.after, debt["max_complexity"]
+    fresh = measured.more_complex(over)
+    functions = [*fresh, *(f for f in after.complex_functions(over) if f not in fresh)][:TOP]
+    large = sorted(((n, p) for p, n in after.files.items() if n > debt["max_file_lines"]), reverse=True)
+    return contracts.load_text(definition_file("refactoring_issue.md")).format(
+        span=span,
+        reasons=_listed(reasons),
+        measured=refactoring.table(before, after, debt),
+        net=f"+{measured.added} / −{measured.removed}（差し引き {measured.net:+}）",
+        over=over,
+        functions=_listed(
+            f"`{f.path}:{f.line}` の `{f.name}`: 複雑度 {f.complexity}・{f.lines} 行{'（このバージョンで超えた）' if f in fresh else ''}"
+            for f in functions
+        ),
+        blocks=_listed(_clone_places(c) for c in after.block_places[:TOP]),
+        clones=_listed(_clone_places(c) for c in after.clones[:TOP]),
+        copies=_listed(
+            f"{c.text}: {'・'.join(f'`{p}`' for p in c.paths[:SHOWN_PLACES])}{' ほか' * (len(c.paths) > SHOWN_PLACES)}"
+            for c in after.copies[:TOP]
+        ),
+        unused=_listed(u.text for u in after.unused[:TOP]),
+        large_over=debt["max_file_lines"],
+        large=_listed(f"`{p}`: {n} 行" for n, p in large[:TOP]),
+        hot=_listed(f"`{f}`: {n} 本の PR" for f, n in measured.hot[:TOP]),
+        bugs=_listed(f"#{fixed} が直した不具合（原因は #{cause}）" for fixed, cause in bugs),
+        viewpoints="・".join(refactoring.viewpoints()),
+        smells="・".join(refactoring.smells()),
+        settings=places.file_relpath("release"),
+    )
+
+
+def _clone_places(found: codemetrics.Clone) -> str:
+    shown = "・".join(f"`{p}:{start}-{end}`" for p, start, end in found.places[:SHOWN_PLACES])
+    more = len(found.places) - SHOWN_PLACES
+    return f"{found.lines} 行: {shown}{f' ほか {more} か所' if more > 0 else ''}"
+
+
+def metrics_note(job: Job) -> str:
+    """リファクタリングの PR の本文に載せる、触った範囲と全体の指標の前後。ほかの Issue なら空。測れなくても PR は出し、理由を書く。"""
+    issue = job.outside.issue(job.number)
+    if not refactoring.is_refactoring(issue["title"]):
+        return ""
+    try:
+        note = _pr_metrics(job, issue["body"])
+    except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、測れなかったと書いて PR を出す
+        note = f"測れなかった: {type(exc).__name__}: {exc}"
+    return f"{refactoring.PR_HEAD}\n\n{note}\n\n"
+
+
+def _pr_metrics(job: Job, issue_body: str) -> str:
+    repo_git = git.Git(job.tree)
+    settings = ndf_settings.load(job.tree).debt
+    since = repo_git.merge_base(f"{job.data['remote']}/{job.data['base']}", "HEAD")
+    changed = git.nul_paths(repo_git.run("diff", "--name-only", "--no-renames", "-z", since, "HEAD"))
+    added, removed = changed_lines(repo_git, since, "HEAD", settings)
+    tests = [f for f in changed if is_test_file(f)]
+    hot = [f"`{f}`（{n} 本）" for f, n in _HOT.findall(issue_body) if f in changed]
     return "\n".join(
         [
-            f"`ndf run --release` が {span} を測り、決めた量を超えた。まとめてリファクタリングする（開発指針の指針 8）。",
+            refactoring.table(snapshot(repo_git, since, settings), snapshot(repo_git, "HEAD", settings), settings, set(changed)),
             "",
-            "## 超えた量",
-            *(f"- {r}" for r in reasons),
-            "",
-            "## 測った値",
-            f"- コードの行数: +{measured.added} / −{measured.removed}（差し引き {measured.net:+}）",
-            f"- 重複の塊: {measured.duplicates_before} → {measured.duplicates} 個",
-            "",
-            "## 変更が集中したファイル",
-            *hot,
-            "",
-            "振る舞いを変えずに構造だけを直す。構造を変える前に、触る所の今の振る舞いをそのまま確かめる現状固定テストを先に足す。",
-            f"測る範囲と量は `{places.file_relpath('release')}` の `debt` で変えられる。",
+            f"- 差し引きの行数（テストを除く）: {added - removed:+}（+{added} / −{removed}）",
+            f"- 触ったファイルのうち、起票の測定で変更が集中していたもの: {'・'.join(hot) or '無し'}",
+            f"- 足したか変えたテストのファイル: {'・'.join(f'`{t}`' for t in tests) or '無し'}（全体テストの通過はこの PR の CI で見る）",
+            "- 後の不具合: この PR を `Caused-by` に書いた直しを、次の測定が数えて起票の本文に載せる",
         ]
     )
