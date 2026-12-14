@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf import cli
-from ndf.contracts import result
+from ndf.contracts import limits, result
 from ndf.core import places
 from ndf.core.plan.files import write_json
 from ndf.domains.queue import account_usage, plan, priority
@@ -48,6 +48,8 @@ from ndf.domains.run import detach, flow, record, report
 
 TOOL = cli.tool_of(__name__)
 RUNNER = "runner.json"
+# 起動中の計画の最初の周を待つ上限
+START_LIMIT = "queue.start"
 # 認証が切れて判断と新しい ndf run を止めている項目の result
 AUTH_STOPPED = "auth_stopped"
 # 状態の形のバージョン。項目を消すか意味を変えるときに上げ、足すだけなら上げない
@@ -173,24 +175,49 @@ def _show_state(folder: Path) -> int:
     return result.emit(result.result(TOOL, result.OK, summary, items=items, metrics=metrics))
 
 
+def _starting(folder: Path) -> bool:
+    """計画を回すプロセスか、それを起動する tmux のセッションが動いているか。周へ届かないときに、起動中かを見分ける。"""
+    return _live_runner(folder) is not None or detach.any_alive(folder, os.environ)
+
+
+def _send_or_wait(folder: Path, message: dict[str, Any]) -> Optional[str]:
+    """回っている周へメッセージを送り、送った周の ID を返す。計画が起動中なら、最初の周ができるまで上限の秒だけ待つ（#5961）。"""
+    end = time.monotonic() + limits.seconds(START_LIMIT)
+    while (sent := plan.send_message(folder, message)) is None and _starting(folder) and time.monotonic() < end:
+        pass  # 待つ間隔は send_message が持つ
+    return sent
+
+
+def _report_unsent(folder: Path, then: str) -> int:
+    """メッセージが周へ届かなかった止まり。起動中なら少し待つ案内、計画が無ければ回してから `then` する案内を返す。"""
+    if _starting(folder):
+        why = f"計画はまだ起動中で、{limits.seconds(START_LIMIT):g} 秒待っても周が始まらない。少し待ってもう一度打つ"
+    else:
+        why = f"回っている計画が無い。ndf queue で計画を回してから{then}"
+    return result.emit(result.stopped(TOOL, "precondition", why))
+
+
 def _send_wish(folder: Path, main: Path, text: str) -> int:
-    sent = plan.send_message(folder, {"kind": "request", "repo": str(main), "text": text, "at": record.now()})
+    sent = _send_or_wait(folder, {"kind": "request", "repo": str(main), "text": text, "at": record.now()})
     if sent is None:
-        return result.emit(result.stopped(TOOL, "precondition", "回っている計画が無い。ndf queue で計画を回してから送る"))
+        return _report_unsent(folder, "送る")
     return result.emit(result.result(TOOL, result.OK, f"要望を {sent} へ送った。次の判断で反映する", metrics={"sent_to": sent}))
 
 
 def _request_pause(folder: Path, within: Optional[float]) -> int:
     write_json(folder / plan.PAUSE, {"at": time.time(), "until": None if within is None else time.time() + within})
     sent = plan.send_message(folder, {"kind": "pause"}, tries=1)
-    note = "" if sent is not None else "（回っている計画が無いので、次に回したときから効く）"
+    note = ""
+    if sent is None:  # 求めはファイルに残るので、起動中でも待たない
+        starting = _starting(folder)
+        note = "（計画はまだ起動中なので、最初の周から効く）" if starting else "（回っている計画が無いので、次に回したときから効く）"
     return result.emit(result.result(TOOL, result.OK, f"中断を求めた{note}。止まりは ndf queue --status の metrics.state で読める"))
 
 
 def _leave(folder: Path, main: Path) -> int:
-    sent = plan.send_message(folder, {"kind": plan.LEAVE, "repo": str(main)})
+    sent = _send_or_wait(folder, {"kind": plan.LEAVE, "repo": str(main)})
     if sent is None:
-        return result.emit(result.stopped(TOOL, "precondition", "回っている計画が無い。ndf queue で計画を回してから外す"))
+        return _report_unsent(folder, "外す")
     return result.emit(
         result.result(TOOL, result.OK, f"{main} を計画から外した。流している ndf run は終わるまで流す", metrics={"sent_to": sent})
     )
@@ -200,11 +227,11 @@ def _join(folder: Path, main: Path, other: dict[str, Any], resume: bool) -> int:
     """回っている計画へ、打った所のリポジトリを足す（再開なら再開も伝える）。"""
     if resume:
         plan.send_message(folder, {"kind": "resume"}, tries=1)
-    sent = plan.send_message(folder, {"kind": plan.JOIN, "repo": str(main)})
+    sent = _send_or_wait(folder, {"kind": plan.JOIN, "repo": str(main)})
     if sent is None:
         return result.emit(
             result.stopped(
-                TOOL, "precondition", f"別のプロセス（pid {other['pid']}・{other.get('host')}）が計画を回しているが、周へ届かない"
+                TOOL, "precondition", f"別のプロセス（pid {other['pid']}・{other.get('host')}）は計画をまだ起動中で、周へ届かない"
             )
         )
     done = "再開し、" if resume else ""

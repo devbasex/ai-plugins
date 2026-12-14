@@ -7,11 +7,13 @@ import os
 import shutil
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -159,6 +161,96 @@ def test_detach_の繰り返しは_kill_9_で落ちた_ndf_queue_を同じ引数
     assert (tmp_path / "args").read_text().splitlines() == [f"queue --concurrency 2 --detached {mark}"] * 2
     _wait(lambda: not detach.server(os.environ, got.session.name).has(got.session.name))
     shutil.rmtree(sockets, ignore_errors=True)
+
+
+def _empty_records(folder: Path) -> None:
+    """起動中の記録の DB（ファイルはあるが表が無い）を作る。"""
+    with closing(sqlite3.connect(folder / record.FILE)) as conn:
+        conn.execute("PRAGMA journal_mode=WAL")
+
+
+def _short_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = queue_cli.limits.seconds
+    monkeypatch.setattr(queue_cli.limits, "seconds", lambda name: 0.1 if name == queue_cli.START_LIMIT else real(name))
+    monkeypatch.setattr(plan.time, "sleep", lambda _s: None)
+
+
+@pytest.mark.parametrize(("starting", "why"), [(True, "まだ起動中"), (False, "回っている計画が無い")])
+@pytest.mark.parametrize("argv", [["--ask", "#3 を先に"], ["--leave"], ["--pause"]])
+def test_表の無い記録の_DB_でも例外にならず_起動中かどうかの理由を返す(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], argv: list[str], starting: bool, why: str
+) -> None:
+    folder = places.prepare("ndf-queue", repo)
+    _empty_records(folder)
+    _short_limit(monkeypatch)
+    monkeypatch.setattr(queue_cli, "_live_runner", lambda _folder: {"pid": 1, "host": "h"} if starting else None)
+    queue_cli.main(argv)
+    got = _last(capsys)
+    assert got["status"] == ("ok" if argv == ["--pause"] else "stopped")  # 中断の求めはファイルに残って届く
+    assert why in json.dumps(got, ensure_ascii=False)
+    assert queue_cli.main(["--status"]) == 0
+
+
+def test_起動中の計画へ別のリポジトリを足すと_最初の周ができるまで待って届く(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = places.prepare("ndf-queue", repo)
+    _empty_records(folder)
+    monkeypatch.setattr(queue_cli, "_live_runner", lambda _folder: {"pid": 1, "host": "h"})
+    found = iter([None, None, "queue-cycle-1"])  # send_message の待ちを 2 回使い切った後に周ができる
+    monkeypatch.setattr(plan, "send_message", lambda _folder, _message: next(found))
+    assert queue_cli.main([]) == 0
+    assert _last(capsys)["metrics"]["sent_to"] == "queue-cycle-1"
+
+
+# 偽の外の口で `ndf queue` を動かす、tmux の中の ndf。表の無い DB ができてから遅れて DBOS を起動する
+_SLOW_NDF = """#!{python}
+import sys, time
+sys.path[:0] = {path!r}
+from ndf.domains.queue import cli, plan, world
+from ndf.domains.run import record
+from tests.domains.run_queue.test_queue_plan import Fake, answer
+from tests.domains.run_queue.test_queue_cli import _empty_records
+class Slow(Fake):
+    def judge(self, *args):
+        time.sleep(3)  # 最初の周の判断の AI が動いている間に要望が届く
+        return super().judge(*args)
+world.World = lambda *_args: Slow([answer(), answer(queue=[3])], concurrency=0)
+real = record.launch_for
+def slow(folder):
+    if not (folder / record.FILE).exists():
+        _empty_records(folder)
+        time.sleep(7)  # send_message の待ち（5 秒）より長い
+    real(folder)
+record.launch_for = slow
+sys.exit(cli.main(sys.argv[2:]))
+"""
+
+
+@pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux が無い")
+def test_DB_の無い状態から_detach_と_ask_を続けて打つと_要望が最初の周に届く(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sockets = tempfile.mkdtemp(prefix="ndfq")  # tmux のソケットのパスの長さの上限に収める
+    monkeypatch.setenv("TMUX_TMPDIR", sockets)
+    monkeypatch.delenv("TMUX", raising=False)
+    exe = tmp_path / "slow-ndf"
+    exe.write_text(_SLOW_NDF.format(python=sys.executable, path=[str(Path(__file__).parents[3]), *sys.path]))
+    exe.chmod(0o755)
+    monkeypatch.setattr(identity, "entrypoint", lambda _root: exe)
+    folder = places.prepare("ndf-queue", repo)
+    assert not (folder / record.FILE).exists()
+    assert queue_cli.main(["--detach"]) == 0
+    name = _last(capsys)["items"][0]["name"]
+    try:
+        assert queue_cli.main(["--ask", "#3 を先に"]) == 0
+        assert _last(capsys)["metrics"]["sent_to"] == f"{plan.PREFIX}1"
+        _wait(
+            lambda: (got := plan.last_cycle(folder)) and got.data and any("#3 を先に" in str(j["reasons"]) for j in got.data["judgments"])
+        )
+    finally:
+        detach.server(os.environ, name).kill(name)
+        shutil.rmtree(sockets, ignore_errors=True)
 
 
 def _wait(check: Any) -> None:

@@ -134,6 +134,11 @@ def sessions(folder: Path, environ: Mapping[str, str]) -> list[Session]:
     return [s for s in found if s.issues and _tmux(environ, s.name).has(s.name)]
 
 
+def any_alive(folder: Path, environ: Mapping[str, str]) -> bool:
+    """記録の保存先 `folder` に残したセッションのどれかのサーバーが動いているか（Issue を持たない `ndf queue` のセッションも数える）。"""
+    return any(_tmux(environ, path.stem).has(path.stem) for path in (folder / FOLDER).glob(f"{PREFIX}*.json"))
+
+
 def listed_issues(folder: Path, name: str) -> list[int]:
     """記録の保存先 `folder` に残したセッション `name` の Issue の番号。記録が無ければ空。"""
     return _issues(folder / FOLDER / f"{name}.json")
