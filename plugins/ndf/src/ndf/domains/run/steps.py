@@ -17,7 +17,7 @@ from ndf.adapters.git import MERGE_HEAD, Git
 from ndf.adapters.github_pulls import issue_link
 from ndf.adapters.secret_lines import redact
 from ndf.core import json_pointer, places, uv_share
-from ndf.domains.run import children, compose, deploys, destination, gate, leftover, order, regenerate, reviews, room, terms
+from ndf.domains.run import children, compose, deploys, destination, gate, leftover, material, order, regenerate, reviews, room, terms
 from ndf.domains.run import switch as mode_switch
 from ndf.domains.run.docs import docs
 from ndf.domains.run.flow import Action, Job, definition_file
@@ -180,7 +180,7 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     if "pr" not in data:
         note = f"Docs: {data['docs']}\n\n" if data.get("docs_asked") else ""
         mode = f"Mode: {data['mode']}（{data['mode_reason']}）\n\n" if "mode" in data else ""
-        body = f"{_issue_line(job)}{data['summary']}\n\n{mode}{reviews.review_note(data)}{note}{_close_line(job)}\n"
+        body = f"{_issue_line(job)}{data['summary']}\n\n{material.pr_note(data)}{mode}{reviews.review_note(data)}{note}{_close_line(job)}\n"
         job.save(pr=job.outside.create_pr(data["branch"], data["base"], data["title"], body))
         job.say(f"PR #{data['pr']} を出した")
 
