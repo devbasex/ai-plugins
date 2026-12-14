@@ -40,14 +40,17 @@ def pathspecs(debt: Mapping) -> list[str]:
     return [*debt["paths"], *(f":(exclude,glob){p}" for p in debt["exclude"])]
 
 
+def changed_lines(repo_git: git.Git, since: str, until: str, debt: Mapping) -> tuple[int, int]:
+    """`since` から `until` までに追加した行数と削除した行数（バイナリは数えない）。"""
+    rows = [r.split("\t", 2) for r in repo_git.run("diff", "--numstat", since, until, "--", *pathspecs(debt)).splitlines()]
+    counted = [(int(plus), int(minus)) for plus, minus, _path in rows if plus != "-"]
+    return sum(plus for plus, _ in counted), sum(minus for _, minus in counted)
+
+
 def measure_span(repo_git: git.Git, since: str, until: str, debt: Mapping, production: str, formats: names_decide.NameFormats) -> Measured:
     """`since` から `until` までを測る。"""
     specs = pathspecs(debt)
-    added = removed = 0
-    for row in repo_git.run("diff", "--numstat", since, until, "--", *specs).splitlines():
-        plus, minus, _path = row.split("\t", 2)
-        if plus != "-":  # バイナリは数えない
-            added, removed = added + int(plus), removed + int(minus)
+    added, removed = changed_lines(repo_git, since, until, debt)
     scope = set(git.nul_paths(repo_git.run("diff", "--name-only", "-z", since, until, "--", *specs)))
     commits = gather.included_commits(repo_git, since, until, production, formats)
     touches = Counter(f for files in gather.changed_by_pull(repo_git, commits).values() for f in files if f in scope)

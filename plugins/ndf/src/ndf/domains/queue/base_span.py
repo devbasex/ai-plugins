@@ -1,0 +1,65 @@
+"""デフォルトブランチの今の先頭と、前のバージョンからの範囲を読む（GitHub の写しは持たず、そのつど取得する）。"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, NamedTuple
+
+from ndf.adapters import git, github
+from ndf.domains.queue import judge_materials
+from ndf.domains.run.outside import Failed
+
+
+class Base(NamedTuple):
+    """取得し直したデフォルトブランチ。`head` は先頭のコミット。"""
+
+    git: git.Git
+    branch: str
+    head: str
+
+
+def refresh_base(repo_git: git.Git) -> Base:
+    """デフォルトブランチを取得して読む。"""
+    remote = repo_git.remote()
+    branch = repo_git.remote_default_branch(remote)
+    if branch is None:
+        raise Failed(f"{remote} の既定ブランチが分からない")
+    repo_git.fetch_branch_or_raise(remote, branch)
+    return Base(repo_git, branch, repo_git.run("rev-parse", f"{remote}/{branch}").strip())
+
+
+def previous_version(base: Base) -> tuple[str, str]:
+    """前のバージョン（デフォルトブランチから届く最も新しいタグ。無ければ最初のコミット）と、その時刻。"""
+    tagged = base.git.attempt("describe", "--tags", "--abbrev=0", base.head)
+    since = tagged.stdout.strip() if tagged.returncode == 0 else base.git.run("rev-list", "--max-parents=0", base.head).split()[-1]
+    return since, base.git.run("log", "-1", "--format=%cI", since).strip()
+
+
+def _search(hub: github.GitHub, terms: str, event: str, at: str) -> list[dict[str, Any]]:
+    """`event`（`merged`・`closed`）が `at` より後の、`terms` に合う Issue か PR（GitHub の検索の先頭の 100 件）。"""
+    after = datetime.fromisoformat(at).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    query = f"repo:{hub.repo} {terms} {event}:>{after}"
+    return list(hub.rest("GET", "/search/issues", params={"q": query, "per_page": 100})["items"])
+
+
+def pulls_merged_after(hub: github.GitHub, branch: str, at: str) -> list[dict[str, Any]]:
+    """`at` より後に `branch` へマージした PR（先頭の 100 件。起点の値はそれより小さい）。"""
+    return _search(hub, f"is:pr is:merged base:{branch}", "merged", at)
+
+
+def downstream(hub: github.GitHub, since: str, at: str) -> list[dict[str, Any]]:
+    """利用先のリポジトリの開いた Issue が blocked by に持つ、前のバージョン `since`（時刻 `at`）の後に閉じた Issue（#5938）。
+
+    閉じたのにリリース済みのバージョンに入っていない直しで、利用先が待っている。バージョンを出す理由として判断の材料に載せる。"""
+    out: list[dict[str, Any]] = []
+    for i in _search(hub, "is:issue is:closed", "closed", at):
+        if not judge_materials.blocking_count(i):
+            continue
+        waiting = [
+            {"repo": judge_materials.issue_repo(w), "number": w["number"], "title": w["title"]}
+            for w in hub.pages(f"/repos/{hub.repo}/issues/{int(i['number'])}/dependencies/blocking", {"per_page": 100})
+            if w["state"] == "open" and judge_materials.issue_repo(w) != hub.repo
+        ]
+        if waiting:
+            out.append({"issue": i["number"], "title": i["title"], "since": since, "waiting": waiting})
+    return out

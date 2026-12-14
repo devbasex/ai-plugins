@@ -13,7 +13,7 @@ import pytest
 from relay_children import put_usage, register
 from strategy_fixture import section
 from ndf.contracts import facts
-from ndf.domains.queue import account_usage, judge_materials, ndf_bug, shape
+from ndf.domains.queue import account_state, account_usage, judge_materials, ndf_bug, run_progress, shape
 from ndf.domains.queue import world as world_mod
 
 
@@ -71,7 +71,7 @@ def test_起動した_ndf_run_が動いている間は前の回の止まりの�
 def test_動いている_ndf_run_の記録が決まった時間変わらなければ止まりとして返し_止めるのは_ndf_run_stop_の口(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    limit = world_mod.limits.seconds(world_mod.STALL)
+    limit = world_mod.limits.seconds(run_progress.STALL)
     old = (datetime.now(timezone.utc) - timedelta(seconds=limit + 60)).isoformat(timespec="seconds")
     new = datetime.now(timezone.utc).isoformat(timespec="seconds")
     rows = [
@@ -276,7 +276,7 @@ def test_認証は_gh_の_401_と_claude_のログインの止まりを種類ご
 
     monkeypatch.setattr(world, "_hub", lambda main: Failing())
     monkeypatch.delenv("CLAUDE_CODE_USE_BEDROCK", raising=False)
-    monkeypatch.setattr(world_mod.login, "account_login_problem", lambda environ, cwd, wanted: "ログインしていない")
+    monkeypatch.setattr(account_state.login, "account_login_problem", lambda environ, cwd, wanted: "ログインしていない")
     got = world.auth("/repo")
     assert set(got) == {"gh", "claude"} and "Bad credentials" in got["gh"]
     assert world.auth("/repo") == {"claude": "ログインしていない"}
