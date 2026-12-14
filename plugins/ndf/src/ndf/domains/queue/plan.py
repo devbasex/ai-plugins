@@ -26,6 +26,10 @@
 
 動いているのに記録が決まった時間変わらない `ndf run`（`STALLED`）は、`ndf run --stop` と同じ口で止めてから止まりとして判断へ渡す（#5892）。
 
+人に問うもの（判断の `asks`・バージョンを出すかの `release_ask`。待ち通知）・同じ失敗の繰り返し（`repeated`）・中断の完了は、状態に出すのに加えて
+既存の知らせの口（`ndf notify` の Slack）で知らせる（#5896）。知らせたものは計画の `notified` にキーで残し、回答が来て消えるまで
+同じ知らせを繰り返さない。知らせの口が設定されていなければ、状態に出すだけで計画は止めない。
+
 外の操作（GitHub・AI・`ndf run` の起動）は `World` が持ち、テストは差し替える。
 """
 
@@ -97,6 +101,8 @@ class World(Protocol):
 
     def release_scope(self, main: str) -> dict[str, Any]: ...
 
+    def notify(self, main: str, kind: str, text: str) -> bool: ...
+
 
 class Cycle(NamedTuple):
     workflow_id: str
@@ -109,7 +115,8 @@ _ctx: dict[str, Any] = {}
 
 
 def initial() -> dict[str, Any]:
-    return {"cycle": 0, "repos": {}, "wishes": [], "judgments": [], "usd": 0.0}
+    """計画の全体。`notified` は人へ知らせ済みの知らせのキー（`_notices`）。"""
+    return {"cycle": 0, "repos": {}, "wishes": [], "judgments": [], "usd": 0.0, "notified": []}
 
 
 def new_entry() -> dict[str, Any]:
@@ -186,7 +193,7 @@ def turn(folder: Path, world: World, repos: Sequence[str] = ()) -> dict[str, Any
     found = last_cycle(folder)
     if found is not None and found.status in durable.WAITING:
         return dict(durable_calls.resume_unfinished(found.workflow_id))
-    state = copy.deepcopy(found.data) if found is not None and found.data else initial()
+    state = {**initial(), **copy.deepcopy(found.data)} if found is not None and found.data else initial()
     for main in repos:
         state["repos"].setdefault(main, new_entry())
     for main, entry in state["repos"].items():  # 前の形の計画に、後から足した項目を補う
@@ -277,7 +284,50 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
         if pause is not None and entry["running"]:
             world.hold(main, entry["running"], overdue(pause))
         events[main] = happened
+    _notify(world, state, pause)
     return state, events
+
+
+def _notices(state: Mapping[str, Any], pause: Any) -> list[tuple[str, str, str, str]]:
+    """今の計画で人へ知らせるもの（キー・リポジトリ・知らせの種類・本文）。キーは回答が来て消えるまで変わらない。"""
+    out: list[tuple[str, str, str, str]] = []
+    for main, entry in state["repos"].items():
+        out += [
+            (f"{main}|ask|{a['issue']}", main, "question", f"#{a['issue']}: {a['question']}（ndf queue --ask で回答する）")
+            for a in entry["asks"]
+        ]
+        if (ask := entry.get("release_ask")) is not None:
+            out.append((f"{main}|release|{ask['level']}", main, "approval", ask["question"]))
+        for r in entry["repeated"]:
+            numbers = " ".join(f"#{n}" for n in r["issues"])
+            out.append(
+                (
+                    f"{main}|repeated|{r['kind']}",
+                    main,
+                    "failure",
+                    f"同じ失敗（{r['kind']}）で {numbers} を流すのをやめた。原因の Issue #{r['cause']}",
+                )
+            )
+    if pause is not None and state["repos"] and _slots_used(state) == 0:
+        first = next(iter(state["repos"]))
+        out.append(("paused", first, "done", "中断が済んだ。流している ndf run はすべて止まった。ndf queue --resume で続ける"))
+    return out
+
+
+def _notify(world: World, state: dict[str, Any], pause: Any) -> None:
+    """まだ知らせていないものだけを知らせ、`notified` を今の知らせのキーに置き換える（消えたキーは次に出たらまた知らせる）。
+
+    知らせの口が無い・送れないときも知らせ済みとして扱い、計画は止めない（状態には `ndf queue --status` で出ている）。"""
+    done = set(state["notified"])
+    current = _notices(state, pause)
+    for key, main, kind, text in current:
+        if key in done:
+            continue
+        try:
+            world.notify(main, kind, text)
+        except Exception as exc:  # noqa: BLE001 外部コマンド: 知らせの失敗で計画を止めない
+            print(f"知らせを送れない（{kind}）: {exc}", file=sys.stderr, flush=True)
+    state["notified"] = [key for key, _main, _kind, _text in current]
 
 
 def _same_failure_key(step: Optional[str], reason: Optional[str]) -> str:
@@ -449,6 +499,7 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
         entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in set(queue) | closed]
         _settle_release(world, main, entry, judged, answered=any(w["repo"] == main for w in wishes), errors=errors)
     state["judgments"] = [*state["judgments"], judgment][-KEPT:]
+    _notify(world, state, paused(_ctx["folder"]))
     return state
 
 

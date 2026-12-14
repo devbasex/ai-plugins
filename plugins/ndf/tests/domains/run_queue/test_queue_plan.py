@@ -50,6 +50,8 @@ class Fake:
     def __init__(self, answers: list[dict[str, Any]], concurrency: int = 2, lines: int = 0):
         self.answers, self.concurrency, self.lines = list(answers), concurrency, lines
         self.calls: list[tuple[Any, ...]] = []
+        self.notices: list[tuple[str, str]] = []  # 人へ知らせた（種類・本文）。`configured` が偽なら知らせの口が無い
+        self.configured = True
         self.states: dict[int, tuple[Optional[str], Optional[str], Optional[str]]] = {}
 
     def limits(self, main: str) -> dict[str, Any]:
@@ -95,6 +97,12 @@ class Fake:
 
     def release_scope(self, main: str) -> dict[str, Any]:
         return {"since": "v12.2.0", "lines": 1500, "pulls": [{"number": 70, "title": "直した"}]}
+
+    def notify(self, main: str, kind: str, text: str) -> bool:
+        if not self.configured:
+            return False
+        self.notices.append((kind, text))
+        return True
 
 
 def test_済んだ_Issue_を根拠つきで閉じ_まとめて_待ち行列の先頭からスロットの数だけ流し_スロットが空くと次を流す(tmp_path: Path) -> None:
@@ -315,3 +323,58 @@ def test_partial_で終わった_Issue_は実装があっても閉じず流し�
     state = plan.turn(tmp_path, world)  # 1 の本文の ## 進行 に確かめの結果が書かれた後の判断
     assert ("close", 1, "done", "detach.py に実装がある") in world.calls
     assert state["repos"][MAIN]["verifying"] == []
+
+
+def test_人に問うものができると1回だけ知らせ_回答が来るまで繰り返さず_また問えばまた知らせる(tmp_path: Path) -> None:
+    ask = [{"issue": 7, "question": "どちらの形にするか"}]
+    world = Fake([answer(ask=ask), answer(ask=ask), answer(), answer(ask=ask)], lines=1200)  # 毎回の周で判断が回る
+    plan.turn(tmp_path, world, [MAIN])
+    assert world.notices == [("question", "#7: どちらの形にするか（ndf queue --ask で回答する）")]
+    plan.turn(tmp_path, world)  # 回答が来ないまま同じ質問が残る
+    assert len(world.notices) == 1
+    plan.turn(tmp_path, world)  # 回答が来て質問が消えた
+    state = plan.turn(tmp_path, world)  # 新しく問う
+    assert len(world.notices) == 2
+    assert state["notified"] == [f"{MAIN}|ask|7"]
+
+
+def test_同じ失敗の繰り返しと中断の完了を知らせる(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1, 2, 3])] + [answer(queue=[1, 2, 3])] * 2, concurrency=2)
+    plan.turn(tmp_path, world, [MAIN])
+    world.states[1] = ("stopped", "check", "pytest が見つからない")
+    world.states[2] = ("stopped", "check", "pytest が見つからない")
+    plan.turn(tmp_path, world)
+    assert [k for k, _t in world.notices] == ["failure"]
+    (tmp_path / plan.PAUSE).write_text(json.dumps({"at": 0, "until": None}))
+    world.states[3] = ("stopped_by_user", "run", "止めた")  # 流していた 3 が工程の境目で止まり、中断が済む
+    rounds = iter(range(100))
+    real = world.run_states
+
+    def states(main: str, numbers: Any) -> Any:
+        if next(rounds) == 3:
+            (tmp_path / plan.PAUSE).unlink()
+        return real(main, numbers)
+
+    world.run_states = states  # type: ignore[method-assign]
+    plan.turn(tmp_path, world)
+    assert [k for k, _t in world.notices] == ["failure", "done"]  # 中断が済んだことを 1 回だけ知らせる
+
+
+def test_知らせの口が設定されていなければ状態に出すだけで計画は止まらない(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1], ask=[{"issue": 7, "question": "どちらの形にするか"}])])
+    world.configured = False
+    state = plan.turn(tmp_path, world, [MAIN])
+    assert world.notices == []
+    assert state["repos"][MAIN]["asks"] == [{"issue": 7, "question": "どちらの形にするか"}]  # 状態には出る
+    assert ("launch", 1) in world.calls  # 計画は止まらず流し続ける
+
+
+def test_知らせを送れなくても計画は止まらない(tmp_path: Path) -> None:
+    class Broken(Fake):
+        def notify(self, main: str, kind: str, text: str) -> bool:
+            raise RuntimeError("Slack が落ちている")
+
+    world = Broken([answer(queue=[1], ask=[{"issue": 7, "question": "どちらの形にするか"}])])
+    state = plan.turn(tmp_path, world, [MAIN])
+    assert ("launch", 1) in world.calls
+    assert state["notified"] == [f"{MAIN}|ask|7"]  # 送れない知らせを周ごとに送り直さない

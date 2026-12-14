@@ -9,6 +9,8 @@
 - 中断の間は、流している Issue に `ndf run --stop` と同じ止める求め（`halt`）を書き、時間の上限を過ぎたら子の組を止める
 - 動いている `ndf run` の記録が `queue.stall` の秒より長く変わっていなければ、止まり（`plan.STALLED`）として返す。
   止めるのは `ndf run --stop` と同じ口（`stop.stop_issues`）で行う（#5892）
+- 人へ知らせるときは `ndf notify` と同じ Slack の口（`notify.slack_settings`・`notify.slack_call`）で 1 回送る。設定は
+  環境変数とメインディレクトリから上の `.env` から読み、無ければ送らない（#5896）
 """
 
 from __future__ import annotations
@@ -18,13 +20,14 @@ import os
 import re
 import subprocess
 import sys
+import time
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
 
 from ndf import child_command, contracts
-from ndf.adapters import git, github
+from ndf.adapters import git, github, notify
 from ndf.contracts import limits
 from ndf.core import branch_strategy, places
 from ndf.domains.queue import trigger
@@ -294,6 +297,16 @@ class World:
 
     def release(self, main: str, level: str) -> None:
         self._start(main, RELEASE, "--release", level)
+
+    def notify(self, main: str, kind: str, text: str) -> bool:
+        """人へ 1 件知らせる。知らせの口（Slack）が設定されていなければ送らずに偽。送れなければ `PostError`。"""
+        settings = notify.slack_settings(Path(main), None, dict(os.environ))
+        if settings is None:
+            return False
+        notice = notify.Notice(kind=kind, key=kind, text=f"{text}\n{main}", cwd=Path(main), created_at=time.time())
+        payload = {"channel": settings.channel, "text": notice.message(settings.mention)}
+        notify.slack_call("chat.postMessage", payload, settings, limits.seconds("notify.slack"))
+        return True
 
     def releasing(self, main: str) -> bool:
         proc = self._procs.get((main, RELEASE))
