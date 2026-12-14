@@ -243,7 +243,7 @@ def verify(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         if not row.get("merged"):
             try:
                 checks = job.outside.required_checks(name)
-                job.outside.merge(row["pr"], row["head"], checks, step["seconds"], step["interval"], strategy.merge_commit)
+                gate.land(job, step, row["pr"], row["head"], checks)
             except Behind as behind:
                 raise Failed(f"{name} への PR #{row['pr']} が検証ブランチと衝突しているか遅れている（{behind}）") from behind
             row["merged"] = True
@@ -291,8 +291,9 @@ def _verify_body(job: Job, target: str) -> str:
 
 
 def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """CI を待ってマージする。CI を待つ前に、マージの順番（`order`）を押さえ、変えたファイルの重なる先の PR と、デフォルトブランチの
-    CI が落ちている間の止め（`order.wait_base`）があれば待つ。順番は、マージされるまで（衝突を解く間・失敗を直す間も）押さえ続ける。"""
+    """CI を待ってマージする（人がマージする設定なら、人のマージを待つ。`gate.land`）。CI を待つ前に、マージの順番（`order`）を押さえ、
+    変えたファイルの重なる先の PR と、デフォルトブランチの CI が落ちている間の止め（`order.wait_base`）があれば待つ。
+    順番は、マージされるまで（衝突を解く間・失敗を直す間も）押さえ続ける。"""
     tree = job.tree
     while True:
         _push_checked(job, step, Git(tree))  # 前の実行が検査で止まり、push せずに残したマージも含む
@@ -304,7 +305,7 @@ def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
             head = Git(tree).run("rev-parse", "HEAD").strip()
             gate.hold_to_approved(job, head)  # 承認した先頭を expect_head にしてマージする
             checks = means.decide(destination.config_in(tree)).required
-            queued = job.outside.merge(job.data["pr"], head, checks, step["seconds"], step["interval"], destination.merge_commit(job))
+            queued = gate.land(job, step, job.data["pr"], head, checks)
             if queued:  # マージされるのを待ち始めた時刻（`ndf run --report` の merge queue の時間。#6070）
                 job.data["times"][-1]["queued"] = queued
             break

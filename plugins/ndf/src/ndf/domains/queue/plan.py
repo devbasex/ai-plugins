@@ -57,7 +57,7 @@ from ndf.domains.queue.shape import (
     release_state,
 )
 from ndf.domains.queue.starts import APPROVE, APPROVE_RELEASE, REJECT, answer_reason, plan_starts, settle_start
-from ndf.domains.run import record
+from ndf.domains.run import on_github, record
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -274,7 +274,10 @@ def _with_looked(state: Mapping[str, Any], looked: Mapping[str, Any]) -> dict[st
         if "auth" in seen:
             state["repos"][main]["auth"] = dict(seen["auth"])
         entry = state["repos"][main]
-        if release_state(entry) == WAITING and events.new_version(entry, seen) is not None:
+        waiting = (
+            release_state(entry) == WAITING and on_github.KEY not in entry[RELEASE_RUN]["approval"]
+        )  # GitHub の上の待ちは、済めば続ける
+        if waiting and events.new_version(entry, seen) is not None:
             entry[RELEASE_RUN] = None
     return state
 

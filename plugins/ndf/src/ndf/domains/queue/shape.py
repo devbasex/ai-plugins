@@ -41,6 +41,8 @@ RUNNING, WAITING, APPROVED, FAILED, DONE = "running", "waiting", "approved", "fa
 VERSIONED, RELEASE_PR = "versioned", "release_pr"
 # 計画のリポジトリの、デフォルトブランチの CI が落ちている間の値（ブランチ・直す Issue など）の項目
 BASE_RED = "base_red"
+# `BASE_RED` の値の、直す Issue の `ndf run` が終わってもこのコミットの同じチェックが落ちたままか。真の間は続けて流し直さない（#6099）
+FIX_ENDED = "fix_ended"
 # 計画のリポジトリの、デフォルトブランチの先頭でマージを止めないチェック（必須でない・定期実行）が落ちている間の値（コミット・落ちたチェック・
 # 起票した Issue）の項目。同じ失敗を起票し直さないために持つ（#6094）
 BASE_LOOSE = "base_loose"
@@ -90,6 +92,11 @@ def new_entry() -> dict[str, Any]:
 def drop_row(entry: dict[str, Any], key: str, number: int) -> None:
     """項目 `key` の行のうち、Issue `number` のものを外す。"""
     entry[key] = [row for row in entry[key] if row["issue"] != number]
+
+
+def drop_number(entry: dict[str, Any], key: str, number: int) -> None:
+    """項目 `key` の Issue の番号の並びから、`number` を外す。"""
+    entry[key] = [n for n in entry[key] if n != number]
 
 
 def replace_row(entry: dict[str, Any], key: str, row: dict[str, Any]) -> None:
@@ -165,9 +172,10 @@ def outside_scope(entry: Mapping[str, Any], numbers: Iterable[int]) -> set[int]:
 
 
 def put_fix_first(entry: dict[str, Any]) -> None:
-    """直す Issue を待ち行列の先頭に 1 件だけ置く（流しているなら置かない）。"""
+    """直す Issue を待ち行列の先頭に 1 件だけ置く（流しているなら置かない）。
+    同じコミットの同じ失敗で流し終えた Issue は、流し直しても変わらないので置かない（判断が待ち行列へ入れれば流す。#6099）。"""
     fix = fix_of(entry)
-    if fix is None:
+    if fix is None or entry[BASE_RED].get(FIX_ENDED):
         return
     rest = [n for n in entry["queue"] if n != fix]
     entry["queue"] = rest if fix in entry["running"] else [fix, *rest]
