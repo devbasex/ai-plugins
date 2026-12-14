@@ -1,16 +1,24 @@
-"""`ndf run` のマージの順番（#5828）: 衝突を何度も解いた PR がマージされるまで、変えたファイルの重なる PR だけを待たせる。"""
+"""`ndf run` のマージの順番（#5828・#6083）: 先に merge の工程に着いた PR がマージされるまで、変えたファイルの重なる PR だけを待たせる。"""
 
 from __future__ import annotations
 
+import json
 import os
+import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Optional
 
 import pytest
-from ndf.domains.run import flow, order, record
+from ndf.adapters import git as git_adapter
+from ndf.domains.queue import own_locks
+from ndf.domains.run import claims, flow, lock, order, record
+from ndf.domains.run.outside import Answer, Behind
 
+from .conftest import git
 from .test_run import Fake, drive
 
 DEAD = 2**22 + 12345  # 使われていない pid
@@ -75,9 +83,7 @@ def test_押さえが外れるまで待ち_上限を過ぎたら止めずに進�
     order.wait_turn(_job(tmp_path), ["a.txt"], 0, 5)  # 上限 0 秒: 待たずに進み、失敗にしない
 
 
-def test_衝突を_2_回解いた_PR_はマージまで押さえ_重なる_Issue_を待たせ_マージしたら外す(
-    repo: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_merge_の工程に着いた_PR_はマージまで押さえ_重なる_Issue_を待たせ_マージしたら外す(repo: Path) -> None:
     outside = Fake(repo)
     folder = repo / ".ndf/run"
     seen: list[list[int]] = []
@@ -90,19 +96,134 @@ def test_衝突を_2_回解いた_PR_はマージまで押さえ_重なる_Issue
         Fake.merge(outside, pr, head, checks, seconds, interval)
 
     outside.merge = merge  # type: ignore[method-assign]
-    _put(folder, 7, conflicts=2)  # 前の実行で衝突を 2 回解いた
     data = drive(repo, outside)
     assert data["status"] == "done"
     assert seen == [[7], []]  # 重なる #8 は待ち、重ならない #9 は待たない
     assert data["hold"] is None
 
 
-def test_衝突が_1_回なら押さえない(repo: Path) -> None:
-    outside = Fake(repo)
-    folder = repo / ".ndf/run"
-    _put(folder, 7, conflicts=1)
-    data = drive(repo, outside)
-    assert (data["status"], data.get("hold")) == ("done", None)
+class Merging(Fake):
+    """2 本の PR が共有する GitHub の代わり。`merge` は起点のリポジトリへ実際にマージし、衝突すれば `Behind`。"""
+
+    def __init__(
+        self, main: Path, number: int, line: int, hub: Path, merging: threading.Event, waiting: threading.Event, merged: list[int]
+    ):
+        super().__init__(main)
+        self.number, self.line, self.hub, self.merging, self.waiting, self.merged = number, line, hub, merging, waiting, merged
+
+    def ask(self, prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
+        answer_file = worktree / "a.txt"
+        lines = [x for x in answer_file.read_text().splitlines() if not x.startswith(("<<<", "===", ">>>"))]
+        lines[self.line] = f"#{self.number}"
+        answer_file.write_text("\n".join(lines) + "\n")
+        self.calls.append("ask")
+        return Answer("要約", "題", 0.5)
+
+    def merge(self, pr: int, head: str, checks: object, seconds: float, interval: float, method: Optional[str] = None) -> None:
+        self.calls.append("merge")
+        if not self.merging.is_set():  # 先の PR が CI を待つ間に、後の PR が待つか、待たずにマージされる
+            self.merging.set()
+            assert self.waiting.wait(30)
+        git(self.hub, "fetch", "-q")
+        git(self.hub, "reset", "-q", "--hard", "origin/main")
+        if git_adapter.Git(self.hub).attempt("merge", "--no-ff", "-m", "merge", head).returncode != 0:
+            git(self.hub, "merge", "--abort")
+            raise Behind("衝突している")
+        git(self.hub, "push", "-q", "origin", "HEAD:main")
+        self.merged.append(self.number)
+        self.waiting.set()
+
+
+@pytest.mark.parametrize(("line", "calls"), [(20, ["merge"]), (0, ["merge", "merge"])])
+def test_ファイルの重なる_2_本を並行して流すと_後の_PR_は先の_PR_のマージを待ち_解き直さずにマージされる(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, line: int, calls: list[str]
+) -> None:
+    (repo / "a.txt").write_text("".join(f"{n}\n" for n in range(21)))
+    git(repo, "commit", "-qam", "長くする")
+    git(repo, "push", "-q")
+    hub = repo.parent / "hub"
+    git(repo.parent, "clone", "-q", str(repo.parent / "origin.git"), str(hub))
+    merged: list[int] = []
+    shared = (hub, threading.Event(), threading.Event(), merged)
+
+    def sleep(seconds: float) -> None:
+        shared[2].set()
+        time.sleep(0.05)
+
+    _swap_sleep(monkeypatch, sleep)
+    first, second = Merging(repo, 7, 0, *shared), Merging(repo, 8, line, *shared)
+    with ThreadPoolExecutor(2) as pool:
+        one = pool.submit(drive, repo, first, 7)
+        assert shared[1].wait(30)
+        two = pool.submit(drive, repo, second, 8)
+        got = [one.result(60), two.result(60)]
+    assert [d["status"] for d in got] == ["done", "done"]
+    assert merged == [7, 8]  # 後の PR は追い越さない
+    assert [c for c in first.calls if c == "merge"] == ["merge"]
+    assert [c for c in second.calls if c == "merge"] == calls  # 同じ行なら先の PR の後に 1 回だけ解き、解き直さない
+    assert [d["conflicts"] for d in got] == [0, len(calls) - 1]
+
+
+def test_再実行した_PR_は列の最後に付き直す(tmp_path: Path) -> None:
+    job = _job(tmp_path)
+    old = "2026-12-13T00:00:00+00:00"
+    job.save(hold={"pid": os.getpid(), "files": ["a.txt"], "since": old})
+    order.claim_turn(job, ["a.txt"])
+    assert job.data["hold"]["since"] == old
+    job.save(hold={"pid": DEAD, "files": ["a.txt"], "since": old})
+    order.claim_turn(job, ["a.txt"])
+    assert job.data["hold"]["since"] > old
+
+
+def test_マージで作り直すファイルは重なりに数えない(repo: Path) -> None:
+    (repo / ".ndf/project.json").write_text(json.dumps({"workflow": {"regenerate": [{"paths": ["gen/*.md"], "command": "x"}]}}))
+    git(repo, "commit", "-qam", "設定")
+    git(repo, "push", "-q")
+    git(repo, "checkout", "-q", "-b", "run/7")
+    (repo / "gen").mkdir()
+    for name in ("gen/a.md", "b.txt"):
+        (repo / name).write_text("x\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "変更")
+    job = _job(repo / ".ndf/run")
+    job.main = repo
+    job.data.update(worktree=str(repo), remote="origin", base="main")
+    assert order.pr_files(job) == ["b.txt"]
+
+
+def _on_machine(folder: Path, g: git_adapter.Git, number: int, who: str) -> flow.Job:
+    job = _job(folder, number)
+    taken = lock.take_lock(g, "origin", number, who).lock
+    assert taken is not None
+    job.held = lock.Held(g, "origin", taken)
+    return job
+
+
+def test_別のマシンの押さえもロックから読んで待ち_止まったら待たない(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    git(tmp_path, "clone", "-q", str(tmp_path / "origin.git"), str(tmp_path / "b"))
+    ga, gb = git_adapter.Git(repo), git_adapter.Git(tmp_path / "b")
+    a, b = _on_machine(tmp_path / "ra", ga, 8, "a"), _on_machine(tmp_path / "rb", gb, 7, "b")
+    lock.renew(ga, "origin", a.held.lock)  # 同じマシンの queue が先に延ばしていても書ける
+    order.claim_turn(a, ["a.txt"])
+    assert (order.ahead(b, ["a.txt"]), order.ahead(b, ["b.txt"])) == ([8], [])
+
+    hub = SimpleNamespace()
+    monkeypatch.setattr(own_locks, "_is_closed", lambda *_: False)
+    own_locks.tend_locks(ga, hub, "origin", {8: lock.read_locks(ga, "origin")[8]}, [8], [8])
+    assert order.ahead(b, ["a.txt"]) == [8]  # 流している間は、queue が延ばしても残る
+    own_locks.tend_locks(ga, hub, "origin", {8: lock.read_locks(ga, "origin")[8]}, [8], [])
+    assert order.ahead(b, ["a.txt"]) == []  # 落ちた ndf run の押さえは queue が消す
+
+    order.claim_turn(a, ["a.txt"])
+    a.data["status"] = "stopped"
+    claims.unlock_finished([a], a.outside)
+    assert order.ahead(b, ["a.txt"]) == [] and 8 in lock.read_locks(gb, "origin")  # 止まったら押さえだけ消える
+
+
+def test_デフォルトブランチを直す_Issue_は順番を待たない(tmp_path: Path) -> None:
+    _record(tmp_path, 509, ["a.txt"])
+    order.hold_merges(tmp_path, 7, "落ちている")
+    order.wait_turn(_job(tmp_path), ["a.txt"], 60, 60)  # 待てばテストが終わらない
 
 
 def test_デフォルトブランチの_CI_が落ちている間は直す_Issue_のほかはマージを待ち_求めが消えたら続く(

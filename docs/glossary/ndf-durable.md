@@ -63,4 +63,5 @@
 | 二次レート制限 | — | GitHub が一次の上限とは別に、短い間の書き込みの多さ・同時の要求の多さで断る上限。403 か 429 と本文の secondary rate limit で返る | — | — | `docs/specifications/ndf-github-write-gate.md` |
 | 子の記録 | `steps/<ステップ>.pid.json` | プランのステップが起動した子のプロセスについて、状態の保存先の steps/<ステップ>.pid.json に書く記録。子が終われば消え、プランの親が落ちると残る。やり直しの前に読み、前の回の子が残っていれば止める | — | — | `docs/specifications/ndf-relay-background-wait.md` |
 | 起動のマーカー | `NDF_STEP_LAUNCH` | プランのステップが子の環境へ渡す、起動 1 回ごとの一意な値（NDF_STEP_LAUNCH）。子孫は環境を引き継ぐので、別のセッションへ出た子孫もこの値で見つけて止める | — | — | `docs/specifications/ndf-stage-reopen-and-approval-hold.md` |
-| 止まりの記録 | `stops` | ndf run が Issue ごとに残す、停止理由を文と別に表す種類（kind: login_missing・usage_limit・input_wait・relaunch_limit・check_missing）と種類ごとの値と理由の文。記録の保存先の stops/<番号>.json にあり、--status が items[].stop に添える。--detach で始める前に止まった Issue も、これで理由を後から読める | — | — | `docs/ndf/detail/run.md` |
+| 止まりの記録 | `stops` | ndf run が Issue ごとに残す、停止理由を文と別に表す種類（kind: login_missing・usage_limit・input_wait・relaunch_limit・check_missing・ndf_fault）と種類ごとの値と理由の文。記録の保存先の stops/<番号>.json にあり、--status が items[].stop に添える。--detach で始める前に止まった Issue も、これで理由を後から読める | — | — | `docs/ndf/detail/run.md` |
+| 時間の内訳 | `breakdown` | ndf run --report が Issue ごととバージョンごとに出す、最初の工程の始まりから最後の工程の終わりまでの秒の分け方。AI の作業・検査・CI の待ち・merge queue の待ち・人の回答の待ち（承認の回答を待って止まった間）・止まり（ほかの工程の間の空き）・その他に分ける | — | — | `plugins/ndf/src/ndf/domains/run/report.py` |

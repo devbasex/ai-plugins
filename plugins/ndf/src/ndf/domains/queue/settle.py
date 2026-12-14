@@ -110,12 +110,17 @@ def _bug_text(bug: Mapping[str, Any]) -> str:
 
 
 def _report_bugs(world: World, main: str, entry: dict[str, Any], answer: Mapping[str, Any], errors: list[str]) -> set[int]:
-    """NDF の不具合と判断した止まりを NDF のリポジトリへ起票し（同じ題なら追記）、起票できた止まりの Issue を計画の `blocked` に入れて
-    番号を返す。次の周に GitHub の blocked by を読み直すまで流さない。"""
+    """判断の AI が NDF の不具合と回答し、原因が NDF のコードにあると記録から確かめられた止まりだけを、NDF のリポジトリへ起票する
+    （同じ題か同じ原因の Issue があれば追記。#6075）。起票できた止まりの Issue を計画の `blocked` に入れて番号を返し、
+    次の周に GitHub の blocked by を読み直すまで流さない。"""
     reported: set[int] = set()
     for bug in answer["ndf_bugs"]:
         with _collect_failure(errors, f"#{bug['issue']} の止まりを NDF の不具合として起票できない"):
-            world.report_ndf(main, bug["issue"], bug["title"], _bug_text(bug))
+            fault = world.ndf_fault(main, bug["issue"])
+            if fault is None:
+                errors.append(f"#{bug['issue']} の止まりの原因が NDF のコードにあると記録から確かめられないので、起票しない")
+                continue
+            world.report_ndf(main, bug["issue"], fault, bug["title"], _bug_text(bug))
             reported.add(bug["issue"])
     entry["blocked"] = sorted({*entry["blocked"], *reported})
     return reported

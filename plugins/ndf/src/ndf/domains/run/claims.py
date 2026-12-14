@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from ndf.adapters import git
-from ndf.domains.run import flow, leftover, lock
+from ndf.domains.run import flow, leftover, lock, order
 from ndf.domains.run.outside import Outside
 
 # 並べて進める Issue のロックの読み書きは 1 つずつ行う（同じ ref を同時に取得すると git が断る）
@@ -141,10 +141,13 @@ def _skip_closed(job: flow.Job, outside: Outside) -> bool:
 
 
 def unlock_finished(jobs: list[flow.Job], outside: Outside) -> None:
-    """終わった（done・partial）Issue のロックを外す。止まった Issue は掛けたままにする（同じマシンで続ける）。"""
+    """終わった（done・partial）Issue のロックを外す。止まった Issue は掛けたままにし（同じマシンで続ける）、
+    マージの順番の押さえだけを消す（ほかのマシンを待たせない。#6083）。"""
     for job in jobs:
         if job.data.get("status") == flow.DONE:
             _release_lock(job, outside)
+        else:
+            order.share_turn(job, None)
 
 
 def _release_lock(job: flow.Job, outside: Outside, marked: bool = True) -> None:

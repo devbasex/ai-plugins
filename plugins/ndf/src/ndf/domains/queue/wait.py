@@ -25,7 +25,7 @@ _LABELS = (
     (events.DONE, "終わった"),
     (VERIFYING, "マージしたが確かめ待ち"),
     (events.STUCK, "止まった"),
-    (REPEATED, "同じ失敗が続いた（原因の Issue は reason）"),
+    (REPEATED, "同じ失敗が続いた（止まった Issue は reason）"),
     (events.NDF_BUG, "NDF の不具合として起票した"),
     (events.ASKING, "人に問う"),
 )

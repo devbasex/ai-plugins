@@ -1,13 +1,15 @@
-"""マージの順番: 衝突を何度も解いた PR がマージされるまで、変えたファイルの重なるほかの Issue のマージを待たせる（#5828）。
+"""マージの順番: 変えたファイルの重なる PR を 1 つの列にし、先の PR がマージされるまで後の PR のマージを待たせる（#5828・#6083）。
 
-並行して流すと、変えるファイルの多い PR ほど小さな PR に追い越され続け、衝突の上限で止まる。
-衝突を `HOLD_AFTER` 回解いた PR は、記録（`record`）の `hold` に実際に変えたファイル・pid・時刻を書く。
-ほかの Issue（別のプロセスの `ndf run` も同じ記録の保存先を読む）はマージの前にこれを読み、変えたファイルが重なれば待つ。
-重ならない PR は待たない。待つのは順番を付け直すためだけで、止めない・失敗にしない（上限の時間を過ぎたら知らせて進む）。
-押さえた PR どうしは、先に押さえた方を先にマージする。押さえは、その Issue が進行中（`running`）でプロセスが生きているときだけ効く。
+並行して流すと、衝突を解いて CI を待つ間にほかの PR が先に入り、また衝突する。そこで merge の工程に着いた PR は、CI を待つ前に
+記録（`record`）の `hold` へ実際に変えたファイル・pid・時刻を書いて順番を押さえ、マージされるまで押さえ続ける。
+先に押さえた PR と変えたファイルが重なれば待つ。重ならない PR は待たない。マージで作り直すファイル（`regenerate`）は、AI を呼ばずに
+解けるので重なりに数えない。待つのは順番を付けるためだけで、止めない・失敗にしない（上限の時間を過ぎたら知らせて進む）。
+押さえは、その Issue が進行中（`running`）でプロセスが生きているときだけ効く。
+記録はマシンごとにあるので、押さえは Issue のロック（`lock`）にも書き、ほかのマシンの押さえはロックから読む。
 
 デフォルトブランチの CI が落ちている間は、`ndf queue` が記録の保存先の `merge-hold.json` に止める求め（pid・直す Issue・理由）を書く（#5894）。
 直す Issue のほかの `ndf run` は、マージの前にこれを読み、求めが消えるまで待つ（上限で進まない）。求めは書いたプロセスが生きているときだけ効く。
+直す Issue は順番も待たない（先の PR が、直すのを待っているため）。
 """
 
 from __future__ import annotations
@@ -21,66 +23,87 @@ from typing import Any, Optional
 
 import psutil
 
-from ndf.adapters.git import Git
+from ndf.adapters.git import Git, GitError
 from ndf.core.plan.files import write_json
-from ndf.domains.run import halt, record
+from ndf.domains.run import halt, lock, record, regenerate
 from ndf.domains.run.flow import RUNNING, Halted, Job, now
 
-# マージの順番を押さえる、解いた衝突の回数
-HOLD_AFTER = 2
 # デフォルトブランチの CI が落ちている間の、マージを止める求め（記録の保存先の中）
 BASE_HOLD = "merge-hold.json"
 
 
 def pr_files(job: Job) -> list[str]:
-    """作業場所の HEAD がマージ先から変えたファイル。"""
-    return Git(job.tree).changed_files(f"{job.data['remote']}/{job.data['base']}", "HEAD")
+    """作業場所の HEAD がマージ先から変えたファイル。マージで作り直すファイルは除く。"""
+    return regenerate.without_generated(job, Git(job.tree).changed_files(f"{job.data['remote']}/{job.data['base']}", "HEAD"))
 
 
 def claim_turn(job: Job, files: Sequence[str]) -> None:
-    """マージの順番を押さえる。押さえ直しても始めの時刻は変えない（順番を保つ）。"""
+    """マージの順番を押さえる。押さえ直しても始めの時刻は変えない（順番を保つ）。
+
+    別のプロセスが書いた押さえは、止まっていた間に後の PR が進んでいるので、列の最後に付け直す。"""
     held = job.data.get("hold")
-    since = held["since"] if held else now()
+    since = held["since"] if held and held["pid"] == os.getpid() else now()
     job.save(hold={"pid": os.getpid(), "files": sorted(files), "since": since})
+    share_turn(job, {"since": since, "files": sorted(files)})
 
 
 def drop_turn(job: Job) -> None:
     job.save(hold=None)
+    share_turn(job, None)
 
 
-def _live_claims(job: Job) -> list[dict[str, Any]]:
-    """ほかの Issue の効いている押さえ（`issue` を足す）。"""
-    found = []
-    for data in record.read_all(job.folder).values():
-        held = data.get("hold")
-        if held and data.get("issue") != job.number and data.get("status") == RUNNING and psutil.pid_exists(held["pid"]):
-            found.append({**held, "issue": data["issue"]})
+def share_turn(job: Job, turn: Optional[dict[str, Any]]) -> None:
+    """押さえを Issue のロックに書く（None なら消す）。書けなくても止めずに知らせる。"""
+    if job.held is None or (turn is None and job.held.lock.turn is None):
+        return
+    try:
+        job.held.hold_turn(turn)
+    except (lock.LockError, GitError) as exc:
+        job.say(f"マージの順番をほかのマシンへ知らせられない: {exc}")
+
+
+def _live_claims(job: Job) -> dict[int, dict[str, Any]]:
+    """ほかの Issue の効いている押さえ（Issue の番号 → 押さえ）。このマシンの記録にある Issue は記録で、ほかはロックで見る。"""
+    rows = record.read_all(job.folder)
+    found = {
+        number: data["hold"]
+        for number, data in rows.items()
+        if data.get("hold") and data.get("status") == RUNNING and psutil.pid_exists(data["hold"]["pid"])
+    }
+    if job.held is not None:
+        try:
+            shared = lock.read_turns(job.held.g, job.held.remote)
+        except (lock.LockError, GitError) as exc:
+            job.say(f"ほかのマシンのマージの順番を読めない: {exc}")
+            shared = {}
+        who = job.held.lock.machine
+        found |= {n: held.turn for n, held in shared.items() if held.turn and (held.machine != who or n not in rows)}
+    found.pop(job.number, None)
     return found
 
 
 def ahead(job: Job, files: Sequence[str]) -> list[int]:
     """先にマージさせる Issue の番号。変えたファイルが重なる押さえ。自分も押さえていれば、先に押さえたものだけ。"""
     mine, touched = job.data.get("hold"), set(files)
-    rows = [h for h in _live_claims(job) if touched & set(h["files"])]
-    if mine:
-        rows = [h for h in rows if (h["since"], h["issue"]) < (mine["since"], job.number)]
-    return sorted(h["issue"] for h in rows)
+    rows = {n: h for n, h in _live_claims(job).items() if touched & set(h["files"])}
+    return sorted(n for n, h in rows.items() if not mine or (h["since"], n) < (mine["since"], job.number))
 
 
 def wait_turn(job: Job, files: Sequence[str], seconds: float, interval: float) -> None:
-    """先にマージさせる Issue が無くなるまで待つ。`seconds` を過ぎたら知らせて進む（止めない）。"""
+    """先にマージさせる Issue が無くなるまで待つ。`seconds` を過ぎたら知らせて進む（止めない）。待つ間も `ndf run --stop` の求めで止まる。"""
     deadline, told = time.monotonic() + seconds, None
-    while True:
-        first = ahead(job, files)
-        if not first:
-            return
+    while (first := ahead(job, files)) and not _fixes_base(job):
+        if halt.requested(job.folder, job.number):
+            raise Halted()
         if time.monotonic() >= deadline:
             job.say(f"{seconds:g} 秒待っても {_issue_list(first)} がマージされない → 待たずに進む")
-            return
+            break
         if first != told:
-            job.say(f"変えたファイルが重なり、衝突を何度も解いた {_issue_list(first)} を先にマージさせる → 待つ")
+            job.say(f"変えたファイルの重なる {_issue_list(first)} を先にマージさせる → 待つ")
             told = first
         time.sleep(interval)
+    if told is not None:
+        claim_turn(job, files)  # 待つ間に近づいたロックの期限を延ばす
 
 
 def _issue_list(numbers: Sequence[int]) -> str:
@@ -99,13 +122,23 @@ def lift_merges(folder: Path) -> None:
     (folder / BASE_HOLD).unlink(missing_ok=True)
 
 
-def merges_held(folder: Path, number: int) -> Optional[str]:
-    """Issue `number` のマージを止める理由。止めなければ None（求めは置き換えで書くので、書きかけを読まない）。"""
+def _base_hold(folder: Path) -> Optional[dict[str, Any]]:
+    """効いている止める求め。無いか、書いたプロセスが死んでいれば None（求めは置き換えで書くので、書きかけを読まない）。"""
     path = folder / BASE_HOLD
-    if not path.is_file():
-        return None
-    held = json.loads(path.read_text(encoding="utf-8"))
-    if not psutil.pid_exists(int(held["pid"])) or held["fix"] == number:
+    held = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+    return held if held is not None and psutil.pid_exists(int(held["pid"])) else None
+
+
+def _fixes_base(job: Job) -> bool:
+    """落ちているデフォルトブランチの CI を直す Issue か。"""
+    held = _base_hold(job.folder)
+    return held is not None and held["fix"] == job.number
+
+
+def merges_held(folder: Path, number: int) -> Optional[str]:
+    """Issue `number` のマージを止める理由。止めなければ None。"""
+    held = _base_hold(folder)
+    if held is None or held["fix"] == number:
         return None
     return str(held["reason"])
 

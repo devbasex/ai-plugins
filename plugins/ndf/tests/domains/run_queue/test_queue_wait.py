@@ -136,7 +136,7 @@ def test_人に問う_承認待ち_同じ失敗_流すものが無い_中断の�
     assert _kinds(state) == [("asking", "#9"), ("asking", "minor")]
     world.states.update({1: WAITING, 2: ("stopped", "check", "落ちた"), 3: ("stopped", "check", "落ちた")})
     state = plan.turn(tmp_path, world)
-    assert _kinds(state)[2:] == [("stuck", "#2"), ("stuck", "#3"), ("asking", "#1"), ("repeated", "#900")]
+    assert _kinds(state)[2:] == [("stuck", "#2"), ("stuck", "#3"), ("asking", "#1"), ("repeated", "#2")]
 
     def rest() -> None:  # 流すものが無いので休み続ける。中断の後、要望で周を終える
         plan.turn(tmp_path, world)
