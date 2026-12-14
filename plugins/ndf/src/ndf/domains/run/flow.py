@@ -41,6 +41,8 @@ from ndf.domains.run.outside import Conflict, Failed, Outside
 ANSWER_HINT = "利用者が回答した後にだけ --approve（却下なら --reject <理由>）を添える"
 # 記録の状態と結果の items の result。PARTIAL は結果だけで使い、マージしたが満たしていない受け入れ条件が残り Issue を開いたまま残したもの
 DONE, STOPPED, RUNNING, WAITING, PARTIAL = "done", "stopped", "running", "waiting", "partial"
+# 工程を始める前に Issue が閉じていたので流さなかった（#5979）
+CLOSED = "skipped_closed"
 # 人が `ndf run --stop` で止めた（失敗・異常終了の `stopped`・`lost` と見分ける。#5874）
 USER_STOP = halt.USER_STOP
 Action = Callable[["Job", Mapping[str, Any], Optional[str]], None]
@@ -194,6 +196,16 @@ def first_record(number: int) -> dict[str, Any]:
 def keep(job: Job) -> None:
     """流れの外で変えた記録（承認の回答・リリースしたフラグ）を残す。"""
     record.run_turn(job, None)
+
+
+def skip_closed(job: Job) -> None:
+    """閉じている Issue を流さずに終え、記録に残す（`ndf queue` が待ち行列へ戻さない。#5979）。"""
+    for _ in range(2):  # 落ちたままの前の回があれば、1 回目の保存はその回を前の記録で終えるだけなので、もう一度残す
+        job.save(status=CLOSED, reason="Issue が閉じているので流さない")
+        keep(job)
+        if job.data["status"] == CLOSED:
+            break
+    job.say("は閉じているので流さない")
 
 
 now = record.now
