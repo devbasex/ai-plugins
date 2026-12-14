@@ -32,3 +32,4 @@ NDF が何をし、どう作られているかを読むための一式である�
 | 13 | 会話で進める開発の工程（置き換えて消す） | [detail/legacy-workflow.md](detail/legacy-workflow.md) |
 | 14 | 複数の AI によるレビューとリファクタリング（置き換えて消す） | [detail/legacy-review.md](detail/legacy-review.md) |
 | 15 | E2E テストの計画・実装・証跡（別のプラグイン playwright-kit） | [detail/playwright-kit.md](detail/playwright-kit.md) |
+| 16 | 設計書とコードを書く順序の比較（実験版。配らない） | [detail/order-experiment.md](detail/order-experiment.md) |
