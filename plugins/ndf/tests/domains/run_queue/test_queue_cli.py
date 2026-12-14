@@ -153,3 +153,29 @@ def test_状態に確かめ待ちの_Issue_と残りの条件が出る(repo: Pat
     assert queue_cli.main(["--status"]) == 0
     items = _last(capsys)["items"]
     assert [(i["name"], i["result"], i["reason"]) for i in items] == [("#1", "verifying", "実機で確かめる")]
+
+
+def test_別のリポジトリで打つと回っている計画へ足し_状態にリポジトリごとの待ち行列が出る(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = places.prepare("ndf-queue", repo)
+    world = Fake([answer(queue=[1]), answer(queue=[11, 12])], concurrency=1)
+    with capsys.disabled():
+        plan.turn(folder, world, [str(repo)])
+    done: list[dict[str, Any]] = []
+    resting = threading.Thread(target=lambda: done.append(plan.turn(folder, world)))
+    resting.start()  # 1 を流していてスロットが無いので休む
+    other = tmp_path / "other"
+    other.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=other, check=True)
+    monkeypatch.chdir(other)
+    monkeypatch.setattr(queue_cli.record, "stop_dbos", lambda: None)
+    monkeypatch.setattr(queue_cli, "_live_runner", lambda _folder: {"pid": 1, "host": "h"})  # 別のプロセスが回している
+    monkeypatch.setattr(places, "prepare", lambda name, cwd, env=None: folder)  # 状態の保存先はマシンに 1 つ
+    assert queue_cli.main([]) == 0
+    assert _last(capsys)["status"] == "ok"
+    resting.join(60)
+    record.stop_dbos()
+    assert queue_cli.main(["--status"]) == 0
+    repos = {r["repo"]: (r["queue"], r["running"]) for r in _last(capsys)["metrics"]["repos"]}
+    assert repos == {str(repo): ([], [1]), str(other): ([11, 12], [])}
