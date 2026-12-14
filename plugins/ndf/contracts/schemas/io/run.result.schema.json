@@ -72,6 +72,33 @@
           },
           "started_at": {"type": ["string", "null"], "description": "--status: 最初の工程を始めた時刻（UTC の ISO 8601）。まだ始めていなければ null"},
           "updated_at": {"type": "string", "description": "--status: 記録が最後に変わった時刻（UTC の ISO 8601）"},
+          "step_progress": {
+            "type": "array",
+            "description": "--status で Issue を 1 件だけ指したとき: 通る工程を通る順に並べた、工程ごとの経過。モードを決める前はその工程だけ。直す工程は、行ったときだけ、失敗を渡した工程の後に並ぶ。Issue の記録が無ければ項目ごと無い",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "label", "state", "started_at", "seconds", "retries"],
+              "properties": {
+                "id": {"type": "string", "description": "工程の id（step と同じ値）"},
+                "label": {"type": "string", "description": "工程の名前（人が読む文）"},
+                "state": {"enum": ["done", "running", "failed", "waiting", "pending", "skipped"], "description": "済み（done）・実行中（running）・失敗か途中で落ちた（failed）・承認の回答待ち（waiting）・未着手か、前の工程へ戻ったのでもう一度行う（pending）・することが無いか、切り替えで通らずに省いた（skipped）"},
+                "started_at": {"type": ["string", "null"], "description": "最初に始めた時刻（UTC の ISO 8601）。始めていなければ null"},
+                "seconds": {"type": ["integer", "null"], "description": "かかった秒。やり直した分を含む合計で、実行中なら今までの分も足す。始めていないか、終わりの時刻が無ければ null"},
+                "retries": {"type": "integer", "description": "やり直した回数（1 回目を除く。承認の回答を待って止まった分は数えない）"},
+                "output": {
+                  "type": "object",
+                  "description": "state が failed で、出力のある失敗のとき: 検査や CI の出力の末尾",
+                  "additionalProperties": false,
+                  "required": ["text", "truncated"],
+                  "properties": {
+                    "text": {"type": "string", "maxLength": 4000, "description": "出力の末尾。秘密の形に当たる行は伏せてある"},
+                    "truncated": {"type": "boolean", "description": "上限を超えたので前の方を切ったか"}
+                  }
+                }
+              }
+            }
+          },
           "stop": {
             "type": "object",
             "description": "--status: 止まりの記録（ndf.domains.run.stops）。理由を文とは別に種類 kind で持つ。Issue の記録が無い（--detach で始める前に止まった）Issue もこれだけで stopped の行になる。同じ番号で始め直すと消える",

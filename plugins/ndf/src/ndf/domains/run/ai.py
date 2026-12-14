@@ -14,12 +14,14 @@ from typing import Any, NamedTuple, Optional
 
 from ndf import contracts
 from ndf.adapters import claude
-from ndf.adapters.run_log import child_process_env
+from ndf.adapters.run_log import child_process_env, redact_output
 from ndf.domains.relay import account_budget
 from ndf.domains.relay import account_registry as reg
 from ndf.domains.run import account, children
 
 SYSTEM = "あなたは、渡された作業場所の中だけでコードを書く開発者です。頼まれたことだけを行い、決められた JSON で返します。"
+# 記録に残し `ndf run --status <番号>` で返す、失敗した工程の出力の末尾の文字数（工程 1 つごと。#5999）
+KEPT_TAIL = 4000
 
 
 class Failed(Exception):
@@ -30,6 +32,13 @@ class Failed(Exception):
     def __init__(self, reason: str, log: Optional[str] = None, note: Optional[dict[str, Any]] = None):
         super().__init__(reason)
         self.reason, self.log, self.note = reason, log, note
+
+    def kept_output(self) -> Optional[dict[str, Any]]:
+        """記録に残す出力の末尾（`text`）と、上限で切ったか（`truncated`）。出力が無ければ None。切れ目で秘密の形が崩れないよう、伏せてから切る。"""
+        if self.log is None:
+            return None
+        text = redact_output(self.log)
+        return {"text": text[-KEPT_TAIL:], "truncated": len(text) > KEPT_TAIL}
 
 
 class Launch(NamedTuple):
