@@ -20,6 +20,7 @@ import pytest
 
 from types import SimpleNamespace
 
+from ndf import process_start
 from ndf.domains.relay import (
     account_choice,
     account_effective,
@@ -493,7 +494,7 @@ def test_r1_7_the_sweep_reads_proc_only_when_a_leftover_can_go(tmp_path, monkeyp
     reads = []
     monkeypatch.setattr(procinfo, "sweep_cmdlines", lambda: reads.append(1) or procinfo.Sweep([], None))
     account_choice._sweep(d)
-    mine = d / f"{os.getpid()}-{reg.proc_start(os.getpid()):.2f}-{'0' * 16}{account_choice.PIN_SUFFIX}"
+    mine = d / f"{os.getpid()}-{process_start.recorded_start(os.getpid())}-{'0' * 16}{account_choice.PIN_SUFFIX}"
     mine.write_text("{}", encoding="utf-8")
     account_choice._sweep(d)
     assert reads == [] and mine.exists()
@@ -699,7 +700,7 @@ def test_5138_key_target_does_not_delete_a_file_it_did_not_create(tmp_path, monk
     monkeypatch.setattr(account_choice.secrets, "token_hex", lambda n: "0" * (2 * n))
     d = account_choice.settings_path(s.state_dir)
     d.mkdir(mode=0o700, parents=True, exist_ok=True)
-    there = d / f"{os.getpid()}-{reg.proc_start(os.getpid()):.2f}-{'0' * 16}.json"
+    there = d / f"{os.getpid()}-{process_start.recorded_start(os.getpid())}-{'0' * 16}.json"
     there.write_text("利用者のファイル", encoding="utf-8")
     got = account_choice.key_target(env, store, s.state_dir, account_choice.LaunchArgs(tmp_path, key_src(tmp_path)), None)
     assert got == "key_record" and there.read_text(encoding="utf-8") == "利用者のファイル"

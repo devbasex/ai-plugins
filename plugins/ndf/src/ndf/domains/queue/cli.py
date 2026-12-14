@@ -45,14 +45,13 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf import cli
+from ndf import cli, process_start
 from ndf.contracts import limits, result
 from ndf.core import places
 from ndf.core.plan.files import write_json
 from ndf.domains.queue import plan, priority, scope, status, wait
 from ndf.domains.queue.pause import PAUSE
 from ndf.domains.queue.shape import NEWER_VERSION
-from ndf.domains.relay import account_registry
 from ndf.domains.run import detach, flow, record
 
 TOOL = cli.tool_of(__name__)
@@ -120,7 +119,7 @@ def _live_runner(folder: Path) -> Optional[dict[str, Any]]:
         return None
     if got.get("host") != socket.gethostname():
         return got
-    return got if account_registry.proc_start(got["pid"]) == got.get("pid_start") else None
+    return None if process_start.still_running(got["pid"], got.get("pid_start")) is False else got
 
 
 def _starting(folder: Path) -> bool:
@@ -198,7 +197,7 @@ def _serve(args: argparse.Namespace, folder: Path, main: Path) -> int:
     if other is not None:
         return _join(folder, main, other, args.resume)
     pid = os.getpid()
-    runner = {"pid": pid, "pid_start": account_registry.proc_start(pid), "host": socket.gethostname(), "attach": _attach_command(args)}
+    runner = {"pid": pid, "pid_start": process_start.recorded_start(pid), "host": socket.gethostname(), "attach": _attach_command(args)}
     write_json(folder / RUNNER, runner)
     # 外の口（GitHub・AI の依存）は、状態を読むだけの口では読まない
     world = importlib.import_module("ndf.domains.queue.world").World(

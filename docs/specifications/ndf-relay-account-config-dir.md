@@ -229,7 +229,7 @@ dotfiles への symlink を許すため、名前を 1 回 `realpath` で解き�
 
 | 状態 | 入る時点 | 生きているとみなす条件 | 出る時点 |
 | --- | --- | --- | --- |
-| `starting` | `prepare` が ok を返す直前か `acquire`（`owner` はラッパーか `ndf plan`） | `owner` の PID が生きており（ゾンビでない）、psutil で読んだ開始時刻（`create_time`）が記録と一致する。権限が無いなどで確かめられないプロセスは生きているとみなす（届けを消さない） | `attach` で子の pid を書けたら `running`。子の起動か `attach` に失敗したら、子を回収してから `release` で消す |
+| `starting` | `prepare` が ok を返す直前か `acquire`（`owner` はラッパーか `ndf plan`） | `owner` の PID が生きており（ゾンビでない）、開始時刻が記録と一致する（判定は `process_start.still_running`。#6006）。権限が無いなどで確かめられないプロセスは生きているとみなす（届けを消さない） | `attach` で子の pid を書けたら `running`。子の起動か `attach` に失敗したら、子を回収してから `release` で消す |
 | `running` | `attach` の後 | `owner` か `child` のどちらかが、`starting` と同じ条件で生きている | 子の終わりの `settle`（書き戻しの後に消す）か、`acquire` で取った届けなら `release` |
 
 関所の手順は、ラッパーの対話の子と `ndf plan` の `claude -p` で同じである。`owner` が `os.pipe()` を 2 組作り、子を

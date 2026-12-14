@@ -32,6 +32,8 @@ from typing import NamedTuple, Optional, TypeVar
 
 import psutil
 
+from ndf import process_start
+
 _T = TypeVar("_T")
 
 DELETED_SUFFIX = " (deleted)"
@@ -189,8 +191,8 @@ def cwd_label() -> Optional[str]:
 
 
 def _started(p: psutil.Process) -> Optional[float]:
-    """開始時刻（`reg.proc_start` と同じ丸め）。読めなければ `_Unreadable`、終わっていれば None。"""
-    return _probe(lambda: round(p.create_time(), 2))
+    """開始時刻（時刻の形。`process_start` と同じ丸め）。読めなければ `_Unreadable`、終わっていれば None。"""
+    return _probe(lambda: process_start.wall_start(p))
 
 
 def _still_same(p: psutil.Process) -> Optional[bool]:
