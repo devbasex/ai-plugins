@@ -26,7 +26,18 @@ from typing import TYPE_CHECKING, Any, Optional
 from ndf.contracts import limits
 from ndf.domains.queue import concurrency, priority
 from ndf.domains.queue.account_usage import LIMITED
-from ndf.domains.queue.shape import AGAIN, ANSWERS, BASE_RED, START, drop_row, fix_of, locked_issues, outside_scope, slots_used
+from ndf.domains.queue.shape import (
+    AGAIN,
+    ANSWERS,
+    BASE_RED,
+    RELEASE_HELD,
+    START,
+    drop_row,
+    fix_of,
+    locked_issues,
+    outside_scope,
+    slots_used,
+)
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -47,7 +58,7 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
 
     バージョンを出す `ndf run --release` は、流している Issue を待たずに起動する。版上げの PR は main から切って
     バージョンの数字だけを変えるので流している PR とぶつからず、流している PR は後からマージされて次のバージョンに入る（#5938）。
-    版上げが動いている間は 2 本目を起動しない。"""
+    版上げが動いている間は 2 本目を起動しない。自動の PATCH は、前のバージョンから最短の間隔が過ぎるまで起動しない（`RELEASE_HELD`。#6076）。"""
     usage = state.get("usage")
     if resting or (usage is not None and usage["state"] == LIMITED):
         return []
@@ -62,7 +73,7 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
             if free > 0 or number == fix_of(entry):
                 out.append((main, number, kind))
                 free -= 1
-        if entry["release"] and not entry[BASE_RED] and not world.releasing(main):
+        if entry["release"] and not entry.get(RELEASE_HELD) and not entry[BASE_RED] and not world.releasing(main):
             out.append((main, 0, str(entry["release"])))
     later: list[tuple[str, int, str]] = []
     own = {e["name"] for e in state["repos"].values() if e["name"]}
