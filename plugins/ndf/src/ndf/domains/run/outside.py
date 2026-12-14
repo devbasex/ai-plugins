@@ -16,7 +16,7 @@ from ndf import process_group
 from ndf.adapters import ci, github, github_merge, publish
 from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.project import measure_ci
-from ndf.domains.run import children, issues, lock
+from ndf.domains.run import children, issues, lock, stops
 from ndf.domains.run.ai import Failed, Launch, call_ai
 from ndf.domains.worktree import container, ndf_settings, testenv_sweep
 
@@ -233,6 +233,11 @@ class Outside:
         if failed:
             logs = [f"## {c.name}: {c.conclusion}\n{hub.job_log(c.job)[-TAIL:] if c.job else ''}" for c in failed]
             raise Failed(f"#{pull.number} の CI が {len(failed)} 件落ちた", "\n\n".join(logs))
+        if reading.verdict == ci.Verdict.MISSING:
+            raise Failed(
+                f"#{pull.number} の必須のチェック {', '.join(reading.missing)} が現れない（CI の実行はすべて終わっている）",
+                note=stops.missing_note(reading.missing),
+            )
         if reading.verdict != ci.Verdict.PASSED:
             raise Failed(f"#{pull.number} の CI が終わらない: {', '.join([*reading.running, *reading.queued, *reading.missing])}")
 

@@ -131,9 +131,8 @@ LOG_LEVEL = "WARNING"
 # 耐久ワークフローの中の DBOS の呼び出しの順の番号。
 # アプリのバージョンは `format-<FORMAT>-<キーの名前>`（docs/specifications/ndf-rebuild.md の決定 84）
 FORMAT = 1
-# 耐久ワークフローの関数（`@durable.workflow` を付けた src の関数）のソースの sha256。
-# 関数を変えたら、FORMAT を上げるか、呼び出しの順が変わらないと判断してこの値だけを書き直す
-FORMAT_SOURCE_HASH = "33162b16394bccd5659a26e9f67ee125e4cd84b88e8a94f70a354d9c69d6cdad"
+# 耐久ワークフローの関数（`@durable.workflow` を付けた src の関数）を変えたら、FORMAT を上げるか、呼び出しの順が変わらないと判断してから、
+# 関数のソースの sha256（tests/core/format_source_hash.txt）を tests/core/test_durable_format.py をスクリプトとして実行して作り直す
 # チェックアウトの保存先の `format.json` の番号（docs/specifications/ndf-rebuild.md の決定 85）
 STORE_FORMAT = 2
 # キーの名前の接頭辞。名前の形を決めるだけで、URL の片付けの絞り込みには使わない（絞るのは実行の一覧）

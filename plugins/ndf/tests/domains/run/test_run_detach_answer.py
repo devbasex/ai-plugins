@@ -90,7 +90,7 @@ def test_start_detached_は回答を繰り返しの最初の_1_回だけに渡�
 
 @pytest.fixture
 def cli_repo(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """運用中のフェーズで、設計と本番へのマージの承認を置く `standard` を通す `ndf run` のサブコマンド。"""
+    """運用中のフェーズで、本番へのマージの承認を置く `standard` を通す `ndf run` のサブコマンド。"""
     _with_phase(repo, "early")
     monkeypatch.chdir(repo)
 
@@ -116,19 +116,16 @@ def _relaunch_argv(argv: list[str]) -> list[str]:
     return detach.split_answer(argv)[0]
 
 
-@pytest.mark.parametrize(("answer", "step"), [(["--approve"], "approve_merge"), (["--reject", "危険が足りない"], "approve_design")])
-def test_回答を使った後に落ちても_起動し直しは次の承認を通さない(
-    cli_repo: Path, capsys: pytest.CaptureFixture[str], answer: list[str], step: str
-) -> None:
+def test_回答を使った後に落ちても_起動し直しは次の承認を通さない(cli_repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     mark = str(cli_repo / "mark.json")
     assert run_cli.main(["7", "--detached", mark]) != 0
-    assert _last(capsys)["items"][0]["step"] == "approve_design"
-    first = ["7", *answer, "--detached", mark]
+    assert _last(capsys)["items"][0]["step"] == "approve_merge"
+    first = ["7", "--reject", "危険が足りない", "--detached", mark]
     assert run_cli.main(first) != 0  # 回答を使い、次の承認で待つ（ここで落ちたとする）
-    assert _last(capsys)["items"][0]["step"] == step
+    assert _last(capsys)["items"][0]["step"] == "approve_merge"
     assert run_cli.main(_relaunch_argv(first)) == exit_codes.code_of("incomplete")
     item = _last(capsys)["items"][0]
-    assert (item["result"], item["step"]) == ("waiting", step)  # 人が読んでいない次の承認は待ったまま
+    assert (item["result"], item["step"]) == ("waiting", "approve_merge")  # 人が読んでいない次の承認は待ったまま
     [data] = run_cli.report.issue_records(cli_repo / ".ndf/run", [7])
     assert len(data["approvals"]) == 1
 
@@ -140,12 +137,12 @@ def test_回答を記録した後_使う前に落ちたら_起動し直しが記
     run_cli.main(["7", "--detached", mark])
     capsys.readouterr()
     job = flow.Job.open(7, cli_repo / ".ndf/run", cli_repo, Fake(cli_repo))
-    flow.answer(job, True)  # 回答を記録した所で落ちたとする
-    assert run_cli.main(_relaunch_argv(["7", "--approve", "--detached", mark])) != 0
+    flow.answer(job, False, "危険が足りない")  # 回答を記録した所で落ちたとする
+    assert run_cli.main(_relaunch_argv(["7", "--reject", "危険が足りない", "--detached", mark])) != 0
     item = _last(capsys)["items"][0]
-    assert (item["result"], item["step"]) == ("waiting", "approve_merge")  # 設計の承認だけに使い、次には使わない
+    assert (item["result"], item["step"]) == ("waiting", "approve_merge")  # 却下に 1 回だけ使い、次の承認には使わない
     [data] = run_cli.report.issue_records(cli_repo / ".ndf/run", [7])
-    assert [a["step"] for a in data["approvals"]] == ["approve_design"] and data.get("answer") is None
+    assert [a["step"] for a in data["approvals"]] == ["approve_merge"] and data.get("answer") is None
 
 
 def test_回答を記録する前に落ちたら_起動し直しは承認待ちに戻る(cli_repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -154,6 +151,6 @@ def test_回答を記録する前に落ちたら_起動し直しは承認待ち�
     capsys.readouterr()
     assert run_cli.main(_relaunch_argv(["7", "--approve", "--detached", mark])) == exit_codes.code_of("incomplete")
     item = _last(capsys)["items"][0]
-    assert (item["result"], item["step"]) == ("waiting", "approve_design")
+    assert (item["result"], item["step"]) == ("waiting", "approve_merge")
     [data] = run_cli.report.issue_records(cli_repo / ".ndf/run", [7])
     assert data["approvals"] == []
