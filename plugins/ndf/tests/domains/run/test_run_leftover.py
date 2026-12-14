@@ -102,6 +102,39 @@ def test_受け入れ条件が書き換えられてコードの作業が増え�
     assert "ask" in outside.calls and len(merged) == 2
 
 
+def test_done_の記録がある開いた_Issue_は_新しい実行として最初の工程から新しいブランチで流す(machines: Any) -> None:
+    merged: list[Pull] = []
+    first = Shared(machines.places["a"], merged)
+    first.unmet = ()
+    before = machines("a", first)
+    outside = Shared(machines.places["a"], merged, "別の失敗を直す")
+    outside.unmet = ()
+    data = machines("a", outside)
+    assert (before["status"], data["status"], len(merged)) == (flow.DONE, flow.DONE, 2)
+    assert [t["step"] for t in data["times"]][:2] == ["mode", "prepare"]
+    assert outside.calls == ["ask", "check", "pr", "merge", "close"] and "別の失敗を直す" in outside.prompts[0]
+    assert data["usd"] == before["usd"] * 2  # 費用は前の実行から引き継ぐ
+
+
+@pytest.mark.parametrize("readable", [True, False])
+def test_done_の記録がある_Issue_が閉じているか読めなければ_流さない(
+    machines: Any, monkeypatch: pytest.MonkeyPatch, readable: bool
+) -> None:
+    merged: list[Pull] = []
+    first = Shared(machines.places["a"], merged)
+    first.unmet = ()
+    machines("a", first)
+
+    def closed(self: Outside, number: int) -> bool:
+        if not readable:
+            raise RuntimeError("届かない")
+        return True
+
+    monkeypatch.setattr(Shared, "issue_closed", closed, raising=False)
+    outside = Shared(machines.places["a"], merged)
+    assert (machines("a", outside)["status"], outside.calls, len(merged)) == (flow.DONE, [], 1)
+
+
 def test_マージ済みの_PR_を読めなければ_流さずに止まる(machines: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     def broken(self: Outside, branch: str) -> None:
         raise RuntimeError("届かない")

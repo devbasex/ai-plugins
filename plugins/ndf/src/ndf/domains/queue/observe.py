@@ -45,6 +45,7 @@ from ndf.domains.queue.shape import (
     FACTS,
     FACTS_AT,
     FINISHED,
+    FIX_ENDED,
     NEWER_VERSION,
     RELEASE_HELD,
     RETRIED,
@@ -181,7 +182,10 @@ def guard_repo(world: World, main: str, entry: dict[str, Any]) -> None:
             fix = world.umbrella(main, f"デフォルトブランチ {red['branch']} の CI が落ちている", _fix_body(red))
         except Exception:  # noqa: BLE001 外部コマンド: 起票できなくてもマージは止め、次の間隔で起票し直す
             fix = None
+    before = entry[BASE_RED]
     entry[BASE_RED] = {**red, "issue": fix}
+    if before is not None and before.get(FIX_ENDED) and before["commit"] == red["commit"]:
+        entry[BASE_RED][FIX_ENDED] = True
     world.hold_merges(main, fix, f"デフォルトブランチ {red['branch']} の CI が落ちている（{', '.join(red['failed'])}）")
     put_fix_first(entry)
 
@@ -221,6 +225,9 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     waiting = [n for n in entry["running"] if states[n][0] == flow.WAITING]
     for n in waiting:
         _hold_approval(world, main, entry, n, states[n][1])
+    fix = fix_of(entry)
+    if fix in entry["running"] and states[fix][0] in FINISHED:
+        entry[BASE_RED][FIX_ENDED] = True
     retries = int(world.limits(main)["same_failures"]) if any(states[n][0] == CHECK_MISSING for n in entry["running"]) else 0
     sorted_runs = [(n, *_sort_run(entry, n, *states[n], retries)) for n in entry["running"]]
     happened = [event for _n, _keep, event in sorted_runs if event is not None]

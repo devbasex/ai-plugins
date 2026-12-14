@@ -35,6 +35,8 @@ RELEASE_HELD = "release_held"
 VERSIONED = "versioned"
 # 計画のリポジトリの、デフォルトブランチの CI が落ちている間の値（ブランチ・直す Issue など）の項目
 BASE_RED = "base_red"
+# `BASE_RED` の値の、直す Issue の `ndf run` が終わってもこのコミットの CI が落ちたままか。真の間は続けて流し直さない（#6099）
+FIX_ENDED = "fix_ended"
 # 計画のリポジトリの、`--status` に出す Issue の題と開いた blocked by の相手（`world.World.issue_facts` の行）と、それを読んだ時刻の項目（#5998）
 FACTS, FACTS_AT = "facts", "facts_at"
 # 計画のリポジトリの、開いた blocked by が閉じたら判断を待たずに流し直す Issue の項目（#6068）
@@ -140,9 +142,10 @@ def outside_scope(entry: Mapping[str, Any], numbers: Iterable[int]) -> set[int]:
 
 
 def put_fix_first(entry: dict[str, Any]) -> None:
-    """直す Issue を待ち行列の先頭に 1 件だけ置く（流しているなら置かない）。"""
+    """直す Issue を待ち行列の先頭に 1 件だけ置く（流しているなら置かない）。
+    同じコミットで流し終えた Issue は、流し直しても変わらないので置かない（判断が待ち行列へ入れれば流す。#6099）。"""
     fix = fix_of(entry)
-    if fix is None:
+    if fix is None or entry[BASE_RED].get(FIX_ENDED):
         return
     rest = [n for n in entry["queue"] if n != fix]
     entry["queue"] = rest if fix in entry["running"] else [fix, *rest]
