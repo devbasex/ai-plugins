@@ -1,4 +1,4 @@
-"""Issue への書き込みのうち、`ndf run` と `ndf queue` が使う起票・追記・依存の追加。"""
+"""Issue の操作のうち、`ndf run` と `ndf queue` が使う起票・追記・依存の追加と、閉じているかの読み取り。"""
 
 from __future__ import annotations
 
@@ -22,3 +22,8 @@ def append_to_body(hub: github.GitHub, number: int, section: str) -> None:
 def add_blocker(hub: github.GitHub, number: int, blocker_id: int) -> None:
     """Issue `number` の blocked by に、id が `blocker_id` の Issue を足す。"""
     hub.rest("POST", f"/repos/{hub.repo}/issues/{int(number)}/dependencies/blocked_by", {"issue_id": int(blocker_id)})
+
+
+def is_closed(hub: github.GitHub, number: int) -> bool:
+    """Issue が閉じているか。"""
+    return bool(hub.rest("GET", f"/repos/{hub.repo}/issues/{int(number)}")["state"] == "closed")

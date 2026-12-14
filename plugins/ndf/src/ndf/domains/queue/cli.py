@@ -29,6 +29,8 @@
 `running`・`pausing`（止まるのを待つ Issue の数は `metrics.stopping`）・`paused` のどれか。
 認証（gh・`claude auth status`・クラウド）が切れたリポジトリは、種類ごとに `kind` が `auth` の項目（`result` は `auth_stopped`）を出し、
 理由と、計画を回している tmux の画面へ入る `attach` のコマンドを添える（#5895。`--detach` で回していなければ null）。
+待機中の Issue（待ち行列の `queued` と、開いた blocked by が残って待ち行列に入らない `blocked`）の項目は、待っている理由を種類の値で
+`waits` に並べる（`status`）。題と blocked by の相手は周が読んで計画に残した値で、読んだ時刻は `metrics.repos` の `facts_at`（#5998）。
 `metrics.repos` の `next_release` は次のバージョンを出す見込み（`status.release_outlook`。判断の結果と理由）で、利用先の会話が読む（#5938）。
 アカウントの使用率で同時に流す数を絞っている間は `metrics.usage` に絞り方（`limited`・`near`）・同時に流す数・いちばん早いリセットの
 時刻を出す（#5891。絞っていなければ null）。
@@ -45,14 +47,13 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf import cli
+from ndf import cli, process_start
 from ndf.contracts import limits, result
 from ndf.core import places
 from ndf.core.plan.files import write_json
 from ndf.domains.queue import plan, priority, scope, status, wait
 from ndf.domains.queue.pause import PAUSE
 from ndf.domains.queue.shape import NEWER_VERSION
-from ndf.domains.relay import account_registry
 from ndf.domains.run import detach, flow, record
 
 TOOL = cli.tool_of(__name__)
@@ -120,7 +121,7 @@ def _live_runner(folder: Path) -> Optional[dict[str, Any]]:
         return None
     if got.get("host") != socket.gethostname():
         return got
-    return got if account_registry.proc_start(got["pid"]) == got.get("pid_start") else None
+    return None if process_start.still_running(got["pid"], got.get("pid_start")) is False else got
 
 
 def _starting(folder: Path) -> bool:
@@ -198,7 +199,7 @@ def _serve(args: argparse.Namespace, folder: Path, main: Path) -> int:
     if other is not None:
         return _join(folder, main, other, args.resume)
     pid = os.getpid()
-    runner = {"pid": pid, "pid_start": account_registry.proc_start(pid), "host": socket.gethostname(), "attach": _attach_command(args)}
+    runner = {"pid": pid, "pid_start": process_start.recorded_start(pid), "host": socket.gethostname(), "attach": _attach_command(args)}
     write_json(folder / RUNNER, runner)
     # 外の口（GitHub・AI の依存）は、状態を読むだけの口では読まない
     world = importlib.import_module("ndf.domains.queue.world").World(

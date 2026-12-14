@@ -12,7 +12,7 @@ AI は起動するたびに中継のアカウントの登録簿から起動先�
 AI が満たせなかった受け入れ条件を返すと、PR はマージしても Issue は閉じず、結果の `items` は `partial` で残りを `unmet` に出す（#5834）。
 承認の工程（standard・strict の設計の承認と、運用中のフェーズの本番へのマージの承認）では止まり、結果の `items` の `approval` に
 何を承認するかと読む材料を返す。利用者が回答した後にだけ `--approve`（却下なら `--reject <理由>`）を添えて実行し直すと、回答を記録に残して続きから進む。
-運用中のフェーズで `merge_base_branch` の版上げの PR は、マージの前に承認で止まり、材料を結果の `metrics.release.approval` に返す。
+運用中のフェーズで `merge_base_branch`・`release_branch` の版上げの PR は、マージの前に承認で止まり、材料を結果の `metrics.release.approval` に返す。
 利用者が承認した後にだけ、Issue の番号を省いた `--release <幅> --approve` で続きから進む（#5851）。途中の進みは標準エラーに 1 行ずつ、結果は最後に結果 JSON で出す。
 始めに毎回、マージ・クローズの後に残ったブランチ・worktree・退避先を片付ける（`ndf worktree sweep` と同じ。残して知らせるものは `warnings`）。
 続けて、期間を過ぎて終わった Issue の記録を退避して消す（`retention`。`--report` の値は変わらない。#5889）。
@@ -120,20 +120,26 @@ def _run_all(
     for job in (j for j in jobs if j.number not in busy):  # もう一度実行した Issue は、前の --stop の求めと止まりの記録を残さない
         halt.withdraw_request(folder, job.number)
     stops.unset(folder, [j.number for j in jobs if j.number not in busy])
-    busy |= claims.lock_all([j for j in jobs if j.number not in busy and j.data.get("status") != flow.DONE], main, outside)
     pool = ThreadPoolExecutor(max_workers=concurrency or workflow["concurrency"])
-    try:
-        with children.handling_signals():  # SIGTERM・SIGHUP を受けたら、起動した子を止めてから終わる
-            _advance_all(pool, jobs, busy)
-    finally:
-        claims.unlock_finished(jobs, outside)
+    with children.handling_signals():  # SIGTERM・SIGHUP を受けたら、起動した子を止めてから終わる
+        _advance_all(pool, [j for j in jobs if j.number not in busy], main, outside)
     return jobs
 
 
-def _advance_all(pool: ThreadPoolExecutor, jobs: list[flow.Job], busy: set[int]) -> None:
+def _claim_and_run(job: flow.Job, main: Path, outside: Outside) -> None:
+    """Issue 1 件を進める。ロックは流し始めるときに掛け、終わったらすぐ外す（順番を待つ Issue には掛けない。#5994）。"""
+    if job.data.get("status") != flow.DONE and claims.lock_all([job], main, outside):
+        return
+    try:
+        flow.run(job, steps.choose_mode, steps.ACTIONS)
+    finally:
+        claims.unlock_finished([job], outside)
+
+
+def _advance_all(pool: ThreadPoolExecutor, jobs: list[flow.Job], main: Path, outside: Outside) -> None:
     """止まっていない Issue を並べて進め、すべて終わるまで待つ。Ctrl+C なら起動した子を止め、始めていない Issue へ進まない。"""
     try:
-        futures = [pool.submit(flow.run, job, steps.choose_mode, steps.ACTIONS) for job in jobs if job.number not in busy]
+        futures = [pool.submit(_claim_and_run, job, main, outside) for job in jobs]
         for future in futures:
             future.result()
     except KeyboardInterrupt:  # Ctrl+C は新しい組で動く子に届かないので、止めてから伝える

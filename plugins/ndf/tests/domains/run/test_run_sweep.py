@@ -10,9 +10,9 @@ from pathlib import Path
 from typing import Optional
 
 import pytest
+from ndf import process_start
 from ndf.adapters.git import Git
 from ndf.adapters.github import Pull
-from ndf.domains.relay import account_registry
 from ndf.domains.run import cli as run_cli
 from ndf.domains.run import flow, report, room, steps
 from ndf.domains.run.outside import Answer
@@ -71,7 +71,7 @@ def test_流し直している途中で別の_ndf_run_が片付けても_作業�
 def test_どの片付けの入り口も_実行中の作業場所だけを残し_実行中でないものは消す(merged: Path, caller: str) -> None:
     dead = subprocess.Popen(["true"])
     dead.wait()
-    me = {"host": socket.gethostname(), "pid_start": account_registry.proc_start(os.getpid())}
+    me = {"host": socket.gethostname(), "pid_start": process_start.recorded_start(os.getpid())}
     running = _leave(merged, 8, status=flow.RUNNING, pid=os.getpid(), **me)
     relaunching = _leave(merged, 9, status=flow.STOPPED, relaunch={"to": "99.0.0"})
     gone = [
@@ -96,6 +96,6 @@ def test_どの片付けの入り口も_実行中の作業場所だけを残し_
 
 def test_検証ブランチへの短命ブランチも実行中の_Issue_のものとみなし_ほかの名前は見ない(merged: Path) -> None:
     folder = merged / ".ndf/run"
-    _leave(merged, 8, status=flow.RUNNING, pid=os.getpid(), host=socket.gethostname(), pid_start=account_registry.proc_start(os.getpid()))
+    _leave(merged, 8, status=flow.RUNNING, pid=os.getpid(), host=socket.gethostname(), pid_start=process_start.recorded_start(os.getpid()))
     assert report.branch_in_use(folder, "run/8-for-qa-epsilon")
     assert not any(report.branch_in_use(folder, b) for b in ("run/80", "feat/8", "run/8x"))
