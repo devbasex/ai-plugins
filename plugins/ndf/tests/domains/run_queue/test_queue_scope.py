@@ -10,7 +10,7 @@ from typing import Any, Optional
 import pytest
 from ndf.core import places
 from ndf.domains.queue import cli as queue_cli
-from ndf.domains.queue import plan, scope, shape, starts
+from ndf.domains.queue import authors, plan, scope, shape, starts
 from ndf.domains.queue import world as world_mod
 from ndf.domains.run import record
 
@@ -32,9 +32,9 @@ class Scoped(Fake):
         super().__init__(answers, concurrency)
         self.titles = titles
 
-    def in_scope(self, main: str, wanted: Any) -> list[int]:
+    def in_scope(self, main: str, wanted: Any) -> authors.Inside:
         rows = [{"number": n, "milestone": None if t is None else {"title": t}, "labels": []} for n, t in self.titles.items()]
-        return [r["number"] for r in rows if scope.scope_covers(wanted, r)]
+        return authors.Inside("all", [r["number"] for r in rows if wanted is None or scope.scope_covers(wanted, r)], 0)
 
     def put_in_scope(self, main: str, number: int, wanted: Any) -> None:
         self.titles[number] = wanted["name"]
@@ -149,9 +149,9 @@ def test_範囲の中の_Issue_は一覧のマイルストーンとラベルで�
 
         def pages(self, path: str, query: Any = None) -> list[dict[str, Any]]:
             return [
-                {"number": 1, "milestone": {"title": "03 今"}, "labels": []},
-                {"number": 2, "milestone": {"title": "04 後"}, "labels": [{"name": "go"}]},
-                {"number": 3, "milestone": None, "labels": []},
+                {"number": 1, "html_url": "https://github.com/o/r/issues/1", "milestone": {"title": "03 今"}, "labels": []},
+                {"number": 2, "html_url": "https://github.com/o/r/issues/2", "milestone": {"title": "04 後"}, "labels": [{"name": "go"}]},
+                {"number": 3, "html_url": "https://github.com/o/r/issues/3", "milestone": None, "labels": []},
             ]
 
         def rest(self, *args: Any) -> None:
@@ -160,7 +160,8 @@ def test_範囲の中の_Issue_は一覧のマイルストーンとラベルで�
     world, label = world_mod.World(1), {"kind": "label", "name": "go"}
     monkeypatch.setattr(world, "_hub", lambda main: Hub())
     monkeypatch.setattr(world_mod.issues_gh, "milestones", lambda hub: {"03 今": 7})
-    assert (world.in_scope("/repo", NOW), world.in_scope("/repo", label)) == ([1], [2])
+    monkeypatch.setattr(world, "limits", lambda main: {"authors": "all", "go_label": "ndf: go"})
+    assert (world.in_scope("/repo", NOW), world.in_scope("/repo", label)) == (("all", [1], 2), ("all", [2], 2))
     world.put_in_scope("/repo", 9, NOW)
     world.put_in_scope("/repo", 9, label)
     assert sent == [("PATCH", "/repos/o/r/issues/9", {"milestone": 7}), ("POST", "/repos/o/r/issues/9/labels", {"labels": ["go"]})]

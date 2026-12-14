@@ -38,7 +38,7 @@ from ndf.contracts import limits
 from ndf.core import durable, durable_calls
 from ndf.domains.queue import account_usage, concurrency, events, priority
 from ndf.domains.queue.notices import notify_people
-from ndf.domains.queue.observe import guard_repo, look_repo, observe_repo, read_facts, read_usage
+from ndf.domains.queue.observe import guard_repo, look_repo, observe_repo, read_facts, read_scope, read_usage
 from ndf.domains.queue.pause import paused
 from ndf.domains.queue.port import World
 from ndf.domains.queue.scope import INSIDE, SCOPE, scopes
@@ -306,7 +306,11 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
 
 @durable.step
 def queue_plan_starts(state: Mapping[str, Any]) -> list[tuple[str, int, str]]:
-    """これから起動するもの（リポジトリ・Issue の番号・種類）。"""
+    """これから起動するもの（リポジトリ・Issue の番号・種類）。判断の間に本文やラベルが変わった Issue を流さないよう、範囲を読み直して選ぶ（#6000）。"""
+    state = copy.deepcopy(dict(state))
+    for main, entry in state["repos"].items():
+        if entry["queue"]:
+            read_scope(_ctx["world"], main, entry)
     return plan_starts(state, _ctx["world"], paused(_ctx["folder"]) is not None)
 
 

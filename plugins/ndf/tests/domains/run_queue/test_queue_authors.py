@@ -1,0 +1,223 @@
+"""`ndf queue` の流してよい範囲のうち、Issue の作成者で決まる分: 公開リポジトリでは書き込み権限の無い人の Issue を流さず、
+流してよいラベルを付けると流れ、付けた後に本文か題が変わると流れない（#6000）。"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, Optional
+
+import httpx
+import pytest
+from ndf.adapters import github
+from ndf.domains.queue import authors, plan, shape, status
+from ndf.domains.queue import world as world_mod
+from ndf.domains.release import ndf_settings
+from ndf.domains.run import issues, record
+
+from .test_queue_plan import MAIN, Fake, answer
+
+ME = 42  # ndf queue の GitHub の token の利用者
+T1, T2, T3 = "2026-12-14T01:00:00Z", "2026-12-14T02:00:00Z", "2026-12-14T03:00:00Z"
+LIMITS = {"authors": "auto", "go_label": "ndf: go"}
+
+
+@pytest.fixture(autouse=True)
+def _close() -> Any:
+    yield
+    record.stop_dbos()
+
+
+def row(number: int, login: str, association: str, labels: tuple[str, ...] = (), user_id: int = 1, **more: Any) -> dict[str, Any]:
+    return {
+        "number": number,
+        "title": f"題 {number}",
+        "body": "本文",
+        "html_url": f"https://github.com/o/r/issues/{number}",
+        "user": {"login": login, "id": user_id},
+        "author_association": association,
+        "labels": [{"name": name} for name in labels],
+        "milestone": None,
+        "created_at": T1,
+        "updated_at": T1,
+        **more,
+    }
+
+
+def mark(at: str, who: Optional[str] = "writer", label: str = "ndf: go") -> dict[str, Any]:
+    return {"at": at, "label": {"name": label}, "actor": who and {"login": who}}
+
+
+def node(*events: dict[str, Any], edited: Optional[str] = None, renamed: Optional[str] = None) -> dict[str, Any]:
+    return {"edited": edited, "labeled": {"nodes": list(events)}, "renamed": {"nodes": [{"at": renamed}] if renamed else []}}
+
+
+class Hub(github.GitHub):
+    """信用の判定（`trusts`・`permission`）は本物を使い、通信だけを差し替える。"""
+
+    __setattr__ = object.__setattr__  # frozen の本物に、テストの値を持たせる
+
+    def __init__(self, rows: list[dict[str, Any]], visibility: str = "PUBLIC", marks: Optional[dict[int, dict[str, Any]]] = None):
+        super().__init__("o/r", github.client("t", transport=httpx.MockTransport(lambda _request: httpx.Response(500))))
+        self.rows, self.visibility, self.marks = rows, visibility, marks or {}
+        self.read: list[str] = []
+
+    def visibilities(self, repos: Any) -> dict[str, str]:
+        return {r: self.visibility for r in repos}
+
+    def viewer(self) -> github.Viewer:
+        return github.Viewer("me", ME)
+
+    def pages(self, path: str, query: Any = None) -> list[dict[str, Any]]:
+        self.read.append(path)
+        return self.rows
+
+    def rest(self, method: str, path: str, payload: Any = None, params: Any = None, headers: Any = None) -> Any:
+        if method == "POST":
+            return {"html_url": "https://github.com/o/r/issues/900"}
+        login = path.split("/")[-2]
+        return {"permission": {"writer": "write", "reader": "read"}.get(login, "none")}
+
+    def nodes(self, numbers: Any, node: str, fields: str, batch: str = "") -> dict[int, dict]:
+        return {n: self.marks[n] for n in numbers}
+
+
+ROWS = [
+    row(1, "owner", "OWNER"),
+    row(2, "writer", "MEMBER"),
+    row(3, "reader", "COLLABORATOR"),  # 共同作業者でも read だけ
+    row(4, "outsider", "NONE"),
+    row(5, "past", "CONTRIBUTOR"),
+    row(6, "ndf-app[bot]", "NONE", user_id=ME),  # ndf queue 自身が GitHub App の token で作成した
+    row(7, "dependabot[bot]", "NONE"),
+    row(8, "owner", "OWNER", html_url="https://github.com/o/r/pull/8"),
+]
+
+
+def world_of(monkeypatch: pytest.MonkeyPatch, hub: Hub, **limits: str) -> world_mod.World:
+    world = world_mod.World(1)
+    monkeypatch.setattr(world, "_hub", lambda main: hub)
+    monkeypatch.setattr(world, "limits", lambda main: {**LIMITS, **limits})
+    return world
+
+
+@pytest.mark.parametrize("visibility", ["PUBLIC", "UNKNOWN"])
+def test_公開リポジトリでは書き込み権限のある人と_ndf_queue_自身の_Issue_だけが範囲に入り_ほかの_bot_は入らない(
+    monkeypatch: pytest.MonkeyPatch, visibility: str
+) -> None:
+    assert world_of(monkeypatch, Hub(ROWS, visibility)).in_scope(MAIN, None) == ("write", [1, 2, 6], 4)
+
+
+def test_非公開リポジトリは作成者で絞らず_一覧も読まない(monkeypatch: pytest.MonkeyPatch) -> None:
+    hub = Hub(ROWS, "PRIVATE")
+    assert world_of(monkeypatch, hub).in_scope(MAIN, None) == ("all", [], 0)
+    assert hub.read == []
+
+
+def test_設定で公開リポジトリをだれでもに_非公開リポジトリを書き込み権限のある人に変えられる(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert world_of(monkeypatch, Hub(ROWS), authors="all").in_scope(MAIN, None) == ("all", [], 0)
+    assert world_of(monkeypatch, Hub(ROWS, "PRIVATE"), authors="write").in_scope(MAIN, None).numbers == [1, 2, 6]
+
+
+def test_人が決めた範囲と作成者の両方を満たす_Issue_だけが範囲に入る(monkeypatch: pytest.MonkeyPatch) -> None:
+    rows = [row(1, "writer", "MEMBER", ("now",)), row(2, "writer", "MEMBER"), row(3, "outsider", "NONE", ("now",))]
+    got = world_of(monkeypatch, Hub(rows)).in_scope(MAIN, {"kind": "label", "name": "now"})
+    assert got == ("write", [1], 2)
+
+
+@pytest.mark.parametrize(
+    ("found", "runs"),
+    [
+        (node(mark(T2)), True),
+        (node(mark(T2), edited=T1), True),  # ラベルより前の変更
+        (node(mark(T2), edited=T3), False),
+        (node(mark(T2), edited=T2), False),  # 同じ秒は後とみなす
+        (node(mark(T1), mark(T3), edited=T2), True),  # 変わった後に付け直した
+        (node(mark(T2), renamed=T3), False),
+        (node(mark(T2), renamed=T1), True),
+        (node(mark(T2, "outsider")), False),
+        (node(mark(T1), mark(T2, "reader")), False),  # 書き込み権限の無い人が付け直した
+        (node(mark(T2, None)), False),
+        (node(mark(T2, label="別")), False),
+        ({}, False),
+    ],
+)
+def test_ラベルは書き込み権限のある人が付け_その後に本文も題も変わっていないときだけ効く(
+    monkeypatch: pytest.MonkeyPatch, found: dict[str, Any], runs: bool
+) -> None:
+    hub = Hub([row(4, "outsider", "NONE", ("ndf: go",))], marks={4: found})
+    assert world_of(monkeypatch, hub).in_scope(MAIN, None).numbers == ([4] if runs else [])
+
+
+class Public(Fake):
+    """範囲の読み取りだけ本物を使う、公開リポジトリの外の口。"""
+
+    def __init__(self, answers: list[dict[str, Any]], hub: Hub):
+        super().__init__(answers, concurrency=5)
+        self.hub = hub
+
+    def in_scope(self, main: str, scope: Any) -> authors.Inside:
+        return authors.read_inside(self.hub, lambda: self.hub.rows, scope, LIMITS)
+
+    def launched(self) -> list[int]:
+        return [c[1] for c in self.calls if c[0] == "launch"]
+
+
+def test_外の人の_Issue_は判断の_AI_が選んでも流さず閉じず_状態に件数が出て_ラベルを付けると流れる(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(status, "_stopping", lambda *_args: 0)
+    hub = Hub([row(1, "writer", "MEMBER"), row(4, "outsider", "NONE")])
+    world = Public([answer(queue=[4, 1], close=[{"issue": 4, "why": "done", "evidence": "e"}]), answer(queue=[4])], hub)
+    state = plan.turn(tmp_path, world, [MAIN])
+    assert world.launched() == [1]
+    assert not any(c[0] == "close" for c in world.calls)
+    assert "#4" in state["judgments"][0]["errors"][0]
+    shown = status.state_result("queue", tmp_path, None)
+    assert (shown["metrics"]["repos"][0]["authors"], shown["metrics"]["repos"][0]["outside"]) == ("write", 1)
+    assert "流さない Issue が 1 件" in shown["summary"]
+    hub.rows, hub.marks = [row(1, "writer", "MEMBER"), row(4, "outsider", "NONE", ("ndf: go",))], {4: node(mark(T2))}
+    world.states[1] = ("done", None, None)
+    plan.turn(tmp_path, world)
+    assert world.launched() == [1, 4]
+
+
+def test_判断の間に本文が変わった_Issue_は起動の直前の読み直しで流さない(tmp_path: Path) -> None:
+    hub = Hub([row(4, "outsider", "NONE", ("ndf: go",))], marks={4: node(mark(T2))})
+
+    class Edited(Public):
+        def judge(self, main: str, materials: Any) -> tuple[dict[str, Any], float]:
+            hub.marks = {4: node(mark(T2), edited=T3)}
+            return super().judge(main, materials)
+
+    world = Edited([answer(queue=[4])], hub)
+    plan.turn(tmp_path, world, [MAIN])
+    assert world.launched() == []
+
+
+def test_範囲を一度も読めていなければ流さない() -> None:
+    assert shape.outside_scope(shape.new_entry(), [1]) == {1}
+
+
+def test_まとめ用の_Issue_は外の人が同じ題で作成したものを使わず新しく作成する(monkeypatch: pytest.MonkeyPatch) -> None:
+    outside, own = row(4, "outsider", "NONE", title="t"), row(6, "ndf-app[bot]", "NONE", user_id=ME, title="t")
+    assert world_of(monkeypatch, Hub([outside])).umbrella(MAIN, "t", "b") == 900
+    assert world_of(monkeypatch, Hub([outside, own])).umbrella(MAIN, "t", "b") == 6
+    assert world_of(monkeypatch, Hub([outside], "PRIVATE")).umbrella(MAIN, "t", "b") == 4
+
+
+def test_起票は使い回せるかを渡さなければ同じ題の_Issue_を使う() -> None:
+    assert issues.file_issue(Hub([row(4, "outsider", "NONE", title="t")]), "t", "b", "").endswith("/4")
+
+
+def test_判断の材料に作成者とリポジトリとの関係が載る() -> None:
+    (item,), _verifying, _foreign = world_mod.judge_materials.open_issues(Hub([row(4, "outsider", "NONE")]), [])
+    assert (item["author"], item["author_association"]) == ("outsider", "NONE")
+
+
+@pytest.mark.parametrize("bad", [{"authors": "だれか"}, {"authors": []}, {"go_label": ""}, {"go_label": 1}, {"changed_lines": "1"}])
+def test_設定は作成者の絞り方とラベルの名前を読み_違う値を断る(tmp_path: Path, bad: dict[str, Any]) -> None:
+    good = ndf_settings._parse({"version": ndf_settings.READABLE_VERSION, "queue": {"authors": "all"}}, tmp_path).queue
+    assert (good["authors"], good["go_label"]) == ("all", "ndf: go")
+    with pytest.raises(ndf_settings.NdfSettingsError):
+        ndf_settings._parse(json.loads(json.dumps({"version": ndf_settings.READABLE_VERSION, "queue": bad})), tmp_path)

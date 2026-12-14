@@ -33,8 +33,8 @@ def _job(folder: Path, number: int = 7) -> flow.Job:
     return flow.Job.open(number, folder, folder, Fake(folder))
 
 
-def _only_order_sleeps(monkeypatch: pytest.MonkeyPatch, sleep: Callable[[float], None]) -> None:
-    """`order` の待ちだけを差し替える。`time.sleep` そのものを替えると、DBOS の通知を待つスレッドの `sleep` も混ざる。"""
+def _swap_sleep(monkeypatch: pytest.MonkeyPatch, sleep: Callable[[float], None]) -> None:
+    """`order` の待ちだけを差し替える。`time.sleep` そのものを替えると、記録の DB のスレッドの待ちまで数えてしまう。"""
     monkeypatch.setattr(order, "time", SimpleNamespace(sleep=sleep, monotonic=time.monotonic))
 
 
@@ -67,7 +67,7 @@ def test_押さえが外れるまで待ち_上限を過ぎたら止めずに進�
         sleeps.append(seconds)
         _put(tmp_path, 509, status="done", hold=None)
 
-    _only_order_sleeps(monkeypatch, sleep)
+    _swap_sleep(monkeypatch, sleep)
     order.wait_turn(_job(tmp_path), ["a.txt"], 60, 5)
     assert sleeps == [5]
 
@@ -117,7 +117,7 @@ def test_デフォルトブランチの_CI_が落ちている間は直す_Issue_
         sleeps.append(seconds)
         order.lift_merges(tmp_path)
 
-    _only_order_sleeps(monkeypatch, sleep)
+    _swap_sleep(monkeypatch, sleep)
     order.wait_base(_job(tmp_path), 5)
     assert sleeps == [5]
 
@@ -144,6 +144,6 @@ def test_デフォルトブランチの_CI_が落ちている間は_ndf_run_が�
         order.lift_merges(folder)
 
     outside.merge = merge  # type: ignore[method-assign]
-    _only_order_sleeps(monkeypatch, sleep)
+    _swap_sleep(monkeypatch, sleep)
     data = drive(repo, outside)
     assert data["status"] == "done" and len(merged) == 1

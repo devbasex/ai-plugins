@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ask.result.schema.json",
+  "title": "ndf ask の結果 JSON",
+  "description": "ndf ask が標準出力の最後の 1 行に出す結果 JSON。共通の欄は結果のコントラクト（result.schema.json）が持ち、ここは metrics と items の形だけを足す。質問の形は schemas/ask.schema.json が持つ",
+  "allOf": [
+    {
+      "$ref": "../result.schema.json"
+    }
+  ],
+  "properties": {
+    "tool": {
+      "const": "ask"
+    },
+    "metrics": {
+      "type": "object",
+      "description": "ndf ask の計測値",
+      "additionalProperties": false,
+      "properties": {
+        "ask_version": {
+          "type": "integer",
+          "description": "質問の形のバージョン（schemas/ask.schema.json の version）"
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "open を断ったとき: 欠けている必須の項目の場所（options/0/changes の形）"
+        },
+        "receiver": {
+          "enum": [
+            "screen",
+            "none"
+          ],
+          "description": "open: 質問を出した先。画面を持つ受け手か、受け手が無い（質問を残さず、AskUserQuestion で聞く）"
+        },
+        "ask_user_question": {
+          "type": "object",
+          "description": "open で受け手が無いとき: AskUserQuestion へそのまま渡す入力。材料（items の質問）は、呼ぶ前の応答の本文に書く"
+        },
+        "applied": {
+          "type": "boolean",
+          "description": "answer・retract: この呼び出しで効いたか。同じ回答か取り下げが先に効いていれば false"
+        },
+        "delivered": {
+          "type": "boolean",
+          "description": "wait: この呼び出しが回答を受け取ったか。1 つの質問につき 1 回だけ true"
+        },
+        "woke_by": {
+          "enum": [
+            "answered",
+            "retracted",
+            "timeout"
+          ],
+          "description": "wait: 戻った理由。回答が来た・取り下げた・上限の秒を過ぎた（next で待ち直す）"
+        }
+      }
+    },
+    "items": {
+      "type": "array",
+      "description": "質問（断った open では、項目ごとの誤り）",
+      "items": {
+        "anyOf": [
+          {
+            "$ref": "schemas/ask.schema.json#/$defs/question"
+          },
+          {
+            "$ref": "schemas/ask.schema.json#/$defs/draft"
+          },
+          {
+            "$ref": "#/$defs/problem"
+          }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "problem": {
+      "type": "object",
+      "description": "質問の項目の誤り 1 件",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "name",
+        "reason"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "missing",
+            "invalid"
+          ],
+          "description": "必須の項目が欠けた・値が誤り（参照先が無いを含む）"
+        },
+        "name": {
+          "type": "string",
+          "description": "項目の場所"
+        },
+        "reason": {
+          "type": "string",
+          "description": "その項目に書くものか、誤りの理由"
+        }
+      }
+    }
+  }
+}

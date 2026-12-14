@@ -218,7 +218,8 @@ def verify(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
 
     進みは記録の `verify`（検証ブランチ → `pr`・`merged`・`deploy`）に残し、もう一度実行すると終わった所を飛ばす。設定が無ければ何もしない。"""
     strategy = destination.base_strategy(job)
-    if strategy is None:
+    if strategy is None or not strategy.verify_branches:
+        job.skip()
         return
     done: dict[str, dict[str, Any]] = job.data.setdefault("verify", {})
     for target in strategy.verify_branches:

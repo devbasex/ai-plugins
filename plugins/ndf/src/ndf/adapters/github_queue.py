@@ -23,7 +23,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from http import HTTPStatus
-from typing import Any, NamedTuple, Optional, Protocol, TypeVar
+from typing import Any, NamedTuple, Optional, Protocol, TypeVar, Union
 from urllib.parse import quote, urlsplit
 
 from ndf.adapters import github_merge, github_pulls
@@ -432,25 +432,50 @@ def queued_onto(hub: GitHub, number: int, base: str, expect_head: str) -> Callab
     return settled
 
 
+def _add_refused(exc: GitHubError) -> bool:
+    """キューへの追加の誤りが GitHub の断り（届いて断られた）か。不達・上限・権限の不足・一時的な失敗は偽（呼び手が投げ直す）。"""
+    return github_merge.refused_by_graphql(exc) and failure_kind(exc) == github_merge.OTHER_CAUSE
+
+
+def _after_refusal(hub: GitHub, pull: Pull, refusal: GitHubError) -> MergeOutcome:
+    """追加を断られた後に PR を読み直し、断りの結果（`github_merge.refused_outcome`）を返す。GitHub がマージの状態を計算中
+    （`unknown`）の間は、`send_guarded` と同じ間隔と回数で読み直す。"""
+    after = hub.pull(pull.number)
+    for attempt in range(1, SEND_TRIES):
+        if after.merged or after.merge_state != "unknown":
+            break
+        pause(float(attempt**2))
+        after = hub.pull(pull.number)
+    return github_merge.refused_outcome(pull, after, str(refusal))
+
+
 def put_in_queue(
     hub: GitHub, pull: Pull, node_id: Any, jump: bool, expect: Optional[MergeExpect], onto: Optional[Destination] = None
 ) -> tuple[Optional[MergeOutcome], Optional[str], bool]:
     """PR を HEAD のままキューへ入れ、受理された追加の追加時刻と、投入元が分からないか（`Added.unsure`）を添える。`expect` が
-    あれば入れた後に読み直し、マージ先が変わっていれば外して `github_merge.TARGET_MOVED` で断る。
+    あれば入れた後に読み直し、マージ先が変わっていれば外して `github_merge.TARGET_MOVED` で断る。GitHub が追加を断れば、PR を
+    読み直した断りの結果を返す（`_after_refusal`。衝突は `base_conflict`、遅れは `behind`）。
 
     `onto`（`merge_onto`）があれば、書き込みの順番を取った後・送る直前にマージ先と HEAD を照らし、結果の分からない失敗は
     キューの状態を読んでから送り直す。送り直す前は `onto.recheck` で今の設定と承認を照らす（`send_guarded`。追加の要求は HEAD
     だけを固定し、マージ先を固定しないので、順番を取った後の照らし合わせでマージ先を読み直す）。"""
     variables = {"id": node_id, "head": pull.head_sha, "jump": bool(jump)}
 
-    def send(sender: GitHub) -> Added:
-        return Added(github_merge.entry_of(sender.graphql(github_merge.ENQUEUE_MUTATION, variables).get("enqueuePullRequest")))
+    def send(sender: GitHub) -> Union[Added, GitHubError]:
+        try:
+            return Added(github_merge.entry_of(sender.graphql(github_merge.ENQUEUE_MUTATION, variables).get("enqueuePullRequest")))
+        except GitHubError as exc:
+            if not _add_refused(exc):
+                raise
+            return exc  # 書き込みの順番を放してから読み直す
 
     if onto is None:
         added = send(hub)
     else:
         settled = queued_onto(hub, pull.number, onto.base, pull.head_sha)
         added = send_guarded(hub, pull.number, onto, pull.head_sha, send, settled)
+    if isinstance(added, GitHubError):
+        return _after_refusal(hub, pull, added), None, False
     if expect is None:
         return None, added.entry_at, added.unsure
     after = hub.pull(pull.number)

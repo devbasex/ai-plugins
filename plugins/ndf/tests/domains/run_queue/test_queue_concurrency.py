@@ -53,7 +53,7 @@ def test_回っている計画の上限を上げると_休みを終えて空い�
     resting.start()  # 1 を流していてスロットが無いので、本物の間隔（300 秒）で休む
     with monkeypatch.context() as patch:
         patch.setattr(queue_cli.record, "stop_dbos", lambda: None)  # 同じプロセスで回している計画の DB を閉じない
-        patch.setattr(queue_cli, "_live_runner", lambda _folder: {"pid": 1, "host": "h"})  # 別のプロセスが回している
+        patch.setattr(queue_cli.runner, "live_runner", lambda _folder: {"pid": 1, "host": "h"})  # 別のプロセスが回している
         assert queue_cli.main(["--concurrency", "3"]) == 0
         resting.join(60)
     assert not resting.is_alive()
