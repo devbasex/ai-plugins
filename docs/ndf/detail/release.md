@@ -56,7 +56,7 @@ sequenceDiagram
 
 | まとまり | 主なモジュール | 責務 |
 | --- | --- | --- |
-| バージョン | `version_store`・`version_decide`・`plugins` | バージョンの保存先の読み書きと、次のバージョンの計算 |
+| バージョン | `version_store`・`version_decide`・`plugins` | バージョンの保存先の読み書き、次のバージョンの計算、2 つのバージョンの間のバージョン種別の見分け |
 | 名前と形 | `names_decide`・`forms_decide`・`route_decide` | タグとブランチの名前の書式、リリースの形、PR の起点とマージ先 |
 | 材料 | `gather`・`included_decide`・`since_decide`・`changes_decide` | 前のバージョンの後に入った PR と差分を Git と GitHub から集める |
 | 変更点 | `notes_decide`・`notes`・`placement` | 含む PR の本文から変更点のブロックを組み、読み戻して照らす |

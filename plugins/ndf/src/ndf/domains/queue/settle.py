@@ -34,8 +34,11 @@ from ndf.domains.queue.shape import (
     ANSWERS,
     APPROVALS,
     APPROVED,
+    FAILED,
+    RELEASE_ANSWER,
     RELEASE_ASK,
     RELEASE_HELD,
+    RELEASE_MISMATCH,
     RELEASE_PR,
     RELEASE_RUN,
     RELEASE_STOP,
@@ -250,7 +253,7 @@ def _settle_release_approval(
     if not _answers_release(wishes, {version} - {None}, pull):
         errors.append(f"版上げの PR への回答は、人の要望が {pull} かバージョン {version} を挙げていないので受け取らない")
     elif answer["release"] is None:
-        entry[RELEASE_RUN], entry[RELEASE_STOP] = None, _stop(world, main, answer, errors)
+        entry[RELEASE_RUN], entry[RELEASE_ANSWER], entry[RELEASE_STOP] = None, None, _stop(world, main, answer, errors)
     elif on_github.KEY in run["approval"]:
         errors.append(f"版上げの {pull} は GitHub の上の承認かマージを待つので、会話の承認では進めない")
     else:
@@ -269,8 +272,8 @@ def _says_level(world: World, main: str, level: str, wishes: Sequence[Mapping[st
 def _take_unasked_answer(entry: dict[str, Any], level: Optional[str], says: Callable[[], bool]) -> bool:
     """質問の無いときに届いた人の回答を計画へ写し、この判断での扱いが済んだかを返す。出すという回答は、自動の PATCH ならそのまま、
     MINOR・MAJOR なら要望がバージョン種別か次のバージョンを挙げたとき（`says`）だけ受け取り、問わずにその種別で出す（#6110）。
-    挙げていなければ、この後の扱いで質問にする。"""
-    if level is not None and level != AUTO_LEVEL and not says():
+    挙げていなければ、この後の扱いで質問にする。前の回答が残っていれば、PATCH も挙げたときだけ受け取る（読み違えで回答を変えない。#6089）。"""
+    if level is not None and (level != AUTO_LEVEL or entry[RELEASE_ANSWER] is not None) and not says():
         return False
     entry["release"], entry[RELEASE_HELD] = level, None  # 「まだ出さない」は、待たせている自動の PATCH を取りやめる
     return True
@@ -296,7 +299,7 @@ def _take_release_answer(
             if versions:
                 return True  # 質問をそのまま残す。バージョンを持たない質問は、この後の扱いで作り直す
     if taken:
-        entry[RELEASE_STOP] = None
+        entry[RELEASE_STOP], entry[RELEASE_ANSWER], entry[RELEASE_MISMATCH] = None, level, None
     return taken
 
 
@@ -313,9 +316,29 @@ def _still_stopped(world: World, main: str, entry: dict[str, Any], errors: list[
 
 def _drop_release(entry: dict[str, Any], level: Optional[str], errors: list[str]) -> None:
     """版上げの PR を作らないリポジトリで、AI が出すと回答しても出さない（#6010）。"""
-    entry[RELEASE_ASK] = entry["release"] = entry[RELEASE_HELD] = None
+    entry[RELEASE_ASK] = entry["release"] = entry[RELEASE_HELD] = entry[RELEASE_ANSWER] = None
     if level is not None:
         errors.append(f"このリポジトリの設定は版上げの PR を作らないので、{level} の版上げを起動しない")
+
+
+def _retry_answered(entry: dict[str, Any], level: Optional[str]) -> None:
+    """人の回答が残っている間の判断。起動した版上げが失敗していて判断が出すと決めたときだけ、回答の種別で起動し直す（#6089）。"""
+    if level is not None and release_state(entry) == FAILED:
+        entry["release"], entry[RELEASE_HELD] = entry[RELEASE_ANSWER], None
+
+
+def _ask_release(world: World, main: str, entry: dict[str, Any], level: str, answer: Mapping[str, Any], errors: list[str]) -> None:
+    """MINOR・MAJOR を出すかの質問（`RELEASE_ASK`）を計画へ置く。"""
+    scope: dict[str, Any] = {"since": None, "lines": None, "pulls": []}  # 量が測れなくても質問は出す
+    with _collect_failure(errors, "前のバージョンからの変更の量を測れない"):
+        scope = world.release_scope(main)
+    versions = {}  # 読めなければ回答を受け取れないので、次の判断が質問を作り直す
+    with _collect_failure(errors, "次に出るバージョンを読めない"):
+        versions = world.next_versions(main)
+    question = _release_question(level, versions[level] if versions else "（読めない）", scope)
+    told = {"evidence": answer["evidence"], "release_material": answer.get("release_material"), NEXT_VERSIONS: versions}
+    entry["release"] = entry[RELEASE_HELD] = None
+    entry[RELEASE_ASK] = {"level": level, "question": question, **told, **scope}
 
 
 def _settle_release(
@@ -329,6 +352,9 @@ def _settle_release(
     自動の PATCH は、前のバージョンから最短の間隔が過ぎるまで待たせる（`RELEASE_HELD`）。人が今すぐ出すと求めたものと、版数を持たないリポジトリは
     待たせない。待つ間に MINOR・MAJOR と決まったら、待たせた PATCH は質問に置き換える（#6076）。
 
+    人が回答したバージョン種別は、そのバージョンが出るまで `RELEASE_ANSWER` に残し（`release_answer`）、その間の判断の種別では変えない（#6089）。
+    起動した版上げが失敗していれば、判断が出すと決めたときに、もう一度問わず回答の種別で起動し直す。
+
     人の回答は `--ask` の要望で届き、判断の AI が `release_answered` で示し、要望が質問のバージョンを挙げていることをここで確かめる。
     質問の無い自動の PATCH は承認が必要ないので、今すぐ出す・まだ出さないという要望はバージョンを挙げなくても受け取る。
     質問が出る前に届いた MINOR・MAJOR の回答は、要望がバージョン種別か次のバージョンを挙げていれば受け取り、問わずに出す。
@@ -336,6 +362,7 @@ def _settle_release(
     もう一度問わず出さない。条件が満ちた判断で 1 回だけもう一度問う（#6110）。"""
     entry.setdefault(RELEASE_ASK, None)
     entry.setdefault(RELEASE_STOP, None)
+    entry.setdefault(RELEASE_ANSWER, None)
     answer = judged["answer"]
     level = answer["release"]
     if release_disabled(judged):
@@ -357,21 +384,14 @@ def _settle_release(
         return
     if _still_stopped(world, main, entry, errors):
         return
+    if entry[RELEASE_ANSWER] is not None:
+        return _retry_answered(entry, level)
     at_once = unversioned or (replied and entry[RELEASE_ASK] is None)  # 受け取らなかった質問への回答では、間隔の待ちを飛ばさない
     if level is None or level == AUTO_LEVEL:
         if level is not None:
             entry["release"], entry[RELEASE_HELD] = level, None if at_once else UNMEASURED
         return
-    scope: dict[str, Any] = {"since": None, "lines": None, "pulls": []}  # 量が測れなくても質問は出す
-    with _collect_failure(errors, "前のバージョンからの変更の量を測れない"):
-        scope = world.release_scope(main)
-    versions = {}  # 読めなければ回答を受け取れないので、次の判断が質問を作り直す
-    with _collect_failure(errors, "次に出るバージョンを読めない"):
-        versions = world.next_versions(main)
-    question = _release_question(level, versions[level] if versions else "（読めない）", scope)
-    told = {"evidence": answer["evidence"], "release_material": answer.get("release_material"), NEXT_VERSIONS: versions}
-    entry["release"] = entry[RELEASE_HELD] = None
-    entry[RELEASE_ASK] = {"level": level, "question": question, **told, **scope}
+    _ask_release(world, main, entry, level, answer, errors)
 
 
 def _append_all(world: World, main: str, answer: Mapping[str, Any], errors: list[str]) -> None:

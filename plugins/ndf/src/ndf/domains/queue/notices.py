@@ -1,6 +1,6 @@
 """`ndf queue` が人へ知らせるもの（質問・承認待ち・版上げの失敗・同じ失敗の繰り返し・中断の完了）を計画から選び、1 回だけ知らせる（#5896）。
 
-人に問うもの（判断の `asks`・バージョンを出すかの `release_ask`。・版上げの PR の承認 `release_run`。待ち通知）・版上げの失敗・同じ失敗の繰り返し（`repeated`）・中断の完了は、状態に出すのに加えて
+人に問うもの（判断の `asks`・バージョンを出すかの `release_ask`・版上げの PR の承認 `release_run`・回答と違うバージョン種別で出たバージョン `release_mismatch`。待ち通知）・版上げの失敗・同じ失敗の繰り返し（`repeated`）・中断の完了は、状態に出すのに加えて
 既存の知らせの口（`ndf notify` の Slack）で知らせる（#5896）。知らせたものは計画の `notified` にキーで残し、回答が来て消えるまで
 同じ知らせを繰り返さない。知らせの口が設定されていなければ、状態に出すだけで計画は止めない。知らせるものは計画の事象にも足す（`events`）。
 """
@@ -12,7 +12,17 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from ndf.domains.queue.events import note_notice
-from ndf.domains.queue.shape import APPROVALS, FAILED, RELEASE_ASK, RELEASE_RUN, REPEATED, WAITING, release_state, slots_used
+from ndf.domains.queue.shape import (
+    APPROVALS,
+    FAILED,
+    RELEASE_ASK,
+    RELEASE_MISMATCH,
+    RELEASE_RUN,
+    REPEATED,
+    WAITING,
+    release_state,
+    slots_used,
+)
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -29,6 +39,8 @@ def _notices(state: Mapping[str, Any], pause: Any) -> list[tuple[str, str, str, 
             out += [(f"{main}|{key}|{a['issue']}", main, kind, f"#{a['issue']}", f"#{a['issue']}: {a['question']}{how}") for a in rows]
         if (ask := entry.get(RELEASE_ASK)) is not None:
             out.append((f"{main}|release|{ask['level']}", main, "approval", ask["level"], ask["question"]))
+        if (gap := entry.get(RELEASE_MISMATCH)) is not None:
+            out.append((f"{main}|release-mismatch|{gap['version']}", main, "question", gap["version"], gap["text"]))
         if release_state(entry) == WAITING:
             run = entry[RELEASE_RUN]  # 承認の後に先頭が変わってもう一度質問するときも知らせるよう、キーに先頭を入れる
             key = f"{main}|release_approval|{run['approval']['pr']}|{run['approval']['head']}"

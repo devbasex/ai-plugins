@@ -36,7 +36,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
 from ndf.contracts import limits
 from ndf.core import durable, durable_calls
-from ndf.domains.queue import account_usage, concurrency, events, priority
+from ndf.domains.queue import account_usage, concurrency, events, priority, release_answer
 from ndf.domains.queue.notices import notify_people
 from ndf.domains.queue.observe import guard_repo, look_repo, observe_repo, read_facts, read_release_hold, read_scope, read_usage
 from ndf.domains.queue.pause import paused
@@ -46,6 +46,7 @@ from ndf.domains.queue.shape import (
     AGAIN,
     NEWER_VERSION,
     PATROL,
+    RELEASE_ANSWER,
     RELEASE_ASK,
     RELEASE_RUN,
     START,
@@ -147,7 +148,8 @@ def _absorb(state: dict[str, Any], message: Any) -> None:
     main = str(message["repo"])
     if message["kind"] == LEAVE:
         if main in state["repos"]:
-            state["repos"][main].update({"leaving": True, "queue": [], UNBLOCK: [], "release": None, RELEASE_ASK: None, RELEASE_RUN: None})
+            dropped = {"queue": [], UNBLOCK: [], "release": None, RELEASE_ASK: None, RELEASE_ANSWER: None, RELEASE_RUN: None}
+            state["repos"][main].update({"leaving": True, **dropped})
             state["wishes"] = [w for w in state["wishes"] if w["repo"] != main]
         return
     entry = state["repos"].setdefault(main, new_entry())
@@ -169,6 +171,7 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
         state = queue_guard(state)
         looked = queue_look(state, happened)
         state = _with_looked(state, looked)
+        release_answer.follow_releases(state, looked)
         events.note_looked(state, looked)
         _publish(state)
         if looked["wake"]:
