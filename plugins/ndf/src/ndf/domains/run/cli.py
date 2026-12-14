@@ -39,24 +39,21 @@ from __future__ import annotations
 
 import argparse
 import functools
-import importlib
 import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Optional
+from typing import Optional
 
 from ndf import cli, identity
 from ndf.adapters import git, github
 from ndf.contracts import result
 from ndf.core import places
-from ndf.domains.run import children, claims, detach, flow, halt, login, record, report, retention, steps, stop, stops
+from ndf.domains.run import children, claims, detach, flow, halt, login, outcome, record, report, retention, steps, stop, stops
 from ndf.domains.run.outside import Outside
 from ndf.domains.worktree import sweep
 
 TOOL = cli.tool_of(__name__)
-# 同時に進める数・AI に許す Tool・集計の最終工程を読む定義（どのモードの定義も同じ値を持つ）
-WORKFLOW = "prototype"
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -92,6 +89,12 @@ def _parser() -> argparse.ArgumentParser:
     return p
 
 
+def _say(text: str) -> str:
+    """途中の進みを標準エラーへ 1 行で出し、同じ文を返す。"""
+    print(text, file=sys.stderr, flush=True)
+    return text
+
+
 def _run_all(
     numbers: list[int],
     concurrency: Optional[int],
@@ -102,7 +105,7 @@ def _run_all(
     """Issue を進める。`answer`（承認か・却下の理由）を渡せば、先にどの Issue にも回答を記録する（待っていなければ `flow.NotWaiting`）。
 
     `account` は AI を起動するアカウントの明示の名前（`--account`）。"""
-    workflow, folder = flow.load(WORKFLOW), places.prepare("ndf-run", main)
+    workflow, folder = flow.load(outcome.WORKFLOW), places.prepare("ndf-run", main)
     outside = Outside(main, git.Git(main).remote_repo(), workflow["tools"], account)
     jobs = [flow.Job.open(n, folder, main, outside) for n in dict.fromkeys(numbers)]
     if answer is not None:
@@ -116,7 +119,7 @@ def _run_all(
         job.data = {**job.data, "status": flow.STOPPED, "reason": f"別のプロセス（pid {job.data['pid']}）が進めている"}
     busy |= _stop_previous_children([j for j in jobs if j.number not in busy], folder)
     for left in children.sweep_scratch(folder):  # 前の回の子を止めた後に、落ちた回の一時領域を消す
-        print(f"落ちた実行の一時領域 {left} を消せない", file=sys.stderr, flush=True)
+        _say(f"落ちた実行の一時領域 {left} を消せない")
     for job in (j for j in jobs if j.number not in busy):  # もう一度実行した Issue は、前の --stop の求めと止まりの記録を残さない
         halt.withdraw_request(folder, job.number)
     stops.unset(folder, [j.number for j in jobs if j.number not in busy])
@@ -170,9 +173,8 @@ def _sweep(main: Path) -> list[str]:
         in_use = functools.partial(report.branch_in_use, places.resolve("ndf-run", main))
         rec = sweep.sweep(main, github.GitHub(git.Git(main).remote_repo(), github.client()), in_use, Path.cwd())
     except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、Issue の作業は止めずに知らせる
-        print(f"片付けに失敗した: {exc}", file=sys.stderr, flush=True)
-        return [f"片付けに失敗した: {exc}"]
-    print(f"片付け: {len(rec.items)} 件（消さずに知らせるものは結果の warnings）", file=sys.stderr, flush=True)
+        return [_say(f"片付けに失敗した: {exc}")]
+    _say(f"片付け: {len(rec.items)} 件（消さずに知らせるものは結果の warnings）")
     return sweep.kept_notes(rec)
 
 
@@ -181,50 +183,14 @@ def _prune(main: Path) -> list[str]:
     try:
         gone = retention.prune(places.prepare("ndf-run", main))
     except Exception as exc:  # noqa: BLE001 ファイル: 記録の DB のどの失敗でも、Issue の作業は止めずに知らせる
-        print(f"記録の退避に失敗した: {exc}", file=sys.stderr, flush=True)
-        return [f"記録の退避に失敗した: {exc}"]
+        return [_say(f"記録の退避に失敗した: {exc}")]
     if gone:
-        print(f"期間を過ぎた {len(gone)} 件の Issue の記録を退避した", file=sys.stderr, flush=True)
+        _say(f"期間を過ぎた {len(gone)} 件の Issue の記録を退避した")
     return []
 
 
-def _item(job: flow.Job) -> dict[str, Any]:
-    data = job.data
-    done = data["status"] == flow.DONE
-    row = {"kind": "issue", "name": f"#{job.number}", "result": data["status"], "pr": data.get("pr"), "usd": data["usd"]}
-    row["docs"], row["mode"] = data.get("docs"), data.get("mode")
-    if done and data.get("unmet"):
-        return {**row, "result": flow.PARTIAL, "unmet": data["unmet"]}
-    if done or data["status"] == flow.CLOSED:
-        return row
-    stopped = {**row, "step": data["step"], "reason": data["reason"], "worktree": data.get("worktree")}
-    if data["status"] == flow.WAITING:
-        return {**stopped, "approval": data["approval"]}
-    return {**stopped, "disk": data["disk"]} if "disk" in data else stopped
-
-
-def _finished_summary(merged: int, partial: int, closed: int) -> str:
-    """止まった Issue が無いときの要約の文。"""
-    summary = f"{merged} 件の Issue をマージした"
-    if partial:
-        summary += f"（うち {partial} 件は満たしていない受け入れ条件が残り、Issue を開いたまま残した。残りは items の unmet）"
-    if closed:
-        summary += f"（ほかに {closed} 件は Issue が閉じているので流していない）"
-    return summary
-
-
-def _release(level: str, main: Path, jobs: list[flow.Job], approve: bool = False) -> dict[str, Any]:
-    """バージョンを上げて出す。出した後は記録に残し、同じ Issue でもう一度実行しても 2 度出さない。"""
-    rows = report.rows(places.prepare("ndf-run", main), flow.load(WORKFLOW)["lead_until"])
-    out = importlib.import_module("ndf.domains.run.release").release(level, main, rows, approve)
-    for job in jobs:
-        job.save(released=True)
-        flow.keep(job)
-    return out
-
-
 def _report(numbers: list[int], main: Path) -> int:
-    items = report.rows(places.prepare("ndf-run", main), flow.load(WORKFLOW)["lead_until"], numbers)
+    items = report.rows(places.prepare("ndf-run", main), flow.load(outcome.WORKFLOW)["lead_until"], numbers)
     metrics = {**report.medians(items), "issues": len(items), "usd": round(sum(i["usd"] for i in items), 4)}
     summary = f"{len(items)} 件の Issue の時間と費用と手戻り率を集計した"
     return result.emit(result.result(TOOL, result.OK, summary, items=items, metrics=metrics), columns=report.COLUMNS)
@@ -260,27 +226,7 @@ def _detach(argv: list[str], numbers: list[int], main: Path) -> int:
         return result.emit(result.deps_missing(TOOL, missing))
     rest = [a for a in argv if a != "--detach"]
     got = detach.start_detached(rest, numbers, main, places.prepare("ndf-run", main), os.environ)
-    if got.session is None:
-        return result.emit(result.stopped(TOOL, "precondition", got.detail))
-    items = [{"kind": "session", "name": got.session.name, "result": "started", **got.session.fields()}]
-    return result.emit(result.result(TOOL, result.OK, got.detail, items=items, metrics={"issues": len(numbers)}))
-
-
-def _relaunch_stop(
-    jobs: list[flow.Job], items: list[dict[str, Any]], metrics: dict[str, Any], notes: list[str], mark: Optional[str]
-) -> Optional[int]:
-    """NDF の新しいバージョンのために止まった Issue があれば、終了コードの表の `relaunch` で終える。無ければ None。
-
-    `--detached` のマーカー `mark` があれば、繰り返しが次に打つ新しいバージョンの `bin/ndf` をその隣へ書く（#5856）。"""
-    moved = next((m for j in jobs if (m := detach.relaunching(j.data)) is not None), None)
-    if moved is None:
-        return None
-    detail = (
-        f"NDF の新しいバージョン {moved['to']} がある（動いているのは {moved['from']}）。"
-        f"{moved['entrypoint']} で同じ引数で実行すると、新しいバージョンで続きから進む"
-    )
-    fields = {"items": items, "metrics": dict(metrics, relaunch=moved), "warnings": notes}
-    return result.emit(detach.relaunch_result(TOOL, detail, moved["entrypoint"], mark, **fields))
+    return result.emit(detach.launched_result(TOOL, got, metrics={"issues": len(numbers)}))
 
 
 def _inside_detached(args: argparse.Namespace) -> Optional[int]:
@@ -351,31 +297,4 @@ def _main_body(argv: list[str]) -> int:
         jobs = _run_all(args.issues, args.concurrency, main_dir, answer, args.account) if args.issues else []
     except flow.NotWaiting as exc:
         parser.error(str(exc))
-    items = [_item(j) for j in jobs]
-    left = [i for i in items if i["result"] not in (flow.DONE, flow.PARTIAL, flow.CLOSED)]
-    closed = sum(1 for i in items if i["result"] == flow.CLOSED)
-    metrics: dict[str, Any] = {
-        "done": len(items) - len(left) - closed, "stopped": len(left), flow.CLOSED: closed, "usd": round(sum(i["usd"] for i in items), 4),
-    }  # fmt: skip
-    relaunched = _relaunch_stop(jobs, items, metrics, notes, args.detached)
-    if relaunched is not None:
-        return relaunched
-    if left:
-        gaps = [{"kind": i["step"], "name": i["name"], "reason": i["reason"]} for i in left]
-        detail = f"{len(items)} 件のうち {len(left)} 件が止まった。理由を直して（承認待ちなら、{flow.ANSWER_HINT}）同じコマンドをもう一度実行すると続きから進む"
-        return result.emit(result.stopped(TOOL, "incomplete", detail, items=items, metrics=metrics, gaps=gaps, warnings=notes))
-    partial = sum(1 for i in items if i["result"] == flow.PARTIAL)
-    metrics["partial"] = partial
-    summary = _finished_summary(len(items) - closed, partial, closed) if items else "リリースした"
-    if args.release is not None and (not jobs or not all(j.data.get("released") for j in jobs)):
-        try:
-            metrics["release"] = _release(args.release, main_dir, jobs, args.approve and not args.issues)
-        except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、マージした Issue の結果を添えて止まる
-            if hasattr(exc, "approval"):  # 版上げの PR の承認を待つ（release.ApprovalWaiting）
-                metrics["release"] = {"approval": exc.approval}
-                detail = f"{exc}。利用者が承認した後にだけ --release {args.release} --approve（Issue の番号は省く）を添えてもう一度実行すると続きから進む"
-                gaps = [{"kind": "release", "name": exc.approval["pr"], "reason": str(exc)}]
-                return result.emit(result.stopped(TOOL, "incomplete", detail, items=items, metrics=metrics, gaps=gaps, warnings=notes))
-            detail = f"{summary}が、リリースに失敗した: {exc}" if items else f"リリースに失敗した: {exc}"
-            return result.emit(result.stopped(TOOL, "unknown", detail, items=items, metrics=metrics, warnings=notes))
-    return result.emit(result.result(TOOL, result.OK, summary, items=items, metrics=metrics, warnings=notes))
+    return outcome.conclude(jobs, notes, main_dir, args.release, args.approve, args.detached)
