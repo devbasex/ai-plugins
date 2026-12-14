@@ -170,7 +170,7 @@ def make_settings(tmp_path: Path, **changes) -> wrapper.Settings:
         # 偽の時計は呼ぶたびに 1 秒しか進まず、どのセグメントも短い。再起動ループの検出を確かめるテストだけが秒を渡す
         spin=switch_decide.Spin(3, 0.0),
         context_limit=800_000,
-        guards=account_decide.Guards(85.0, 90.0),
+        need=account_decide.Need(40.0, 15.0),  # 会話 1 本の見込み（`relay.launch-need` の talk の既定）
         transcript_bytes=4096,
         ask_retry=wrapper_ask.AskRetry(5, 5.0, 300.0),
     )
@@ -280,7 +280,8 @@ def put_usage(tmp_path: Path, name: str, five: float, seven: float | None = None
 def put_usages(store: Path, rows: list[account_decide.Usage], fetched_at: float | None = None, generation: str = "g1") -> None:
     """成功した取得の記録の形で `rows` を登録簿 `store` の下へ書く。上限の行は 5 時間の窓を 100% にする。
 
-    `fetched_at`（無ければ今）を取得の成功の時刻と最後に試した時刻（`at`）にする。
+    `fetched_at`（無ければ今）を取得の成功の時刻と最後に試した時刻（`at`）にする。7 日の窓のリセットは `seven_resets_at`
+    （無ければ 1 日後）。
     """
     now = time.time()
     at = now if fetched_at is None else fetched_at
@@ -289,7 +290,7 @@ def put_usages(store: Path, rows: list[account_decide.Usage], fetched_at: float 
         if u.five is not None or u.limited:
             windows["five_hour"] = {"percent": accounts.FULL if u.limited else float(u.five), "resets_at": now + 3600}
         if u.seven is not None:
-            windows["seven_day"] = {"percent": u.seven, "resets_at": now + 86400}
+            windows["seven_day"] = {"percent": u.seven, "resets_at": now + 86400 if u.seven_resets_at is None else u.seven_resets_at}
         row = {"at": at, "fetched_at": at, "error": None, "spend_limit_reached": None, "windows": windows}
         _json(accounts.fetch_path(store, u.name, generation), row)
 

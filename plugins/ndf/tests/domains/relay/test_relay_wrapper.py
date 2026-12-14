@@ -46,8 +46,8 @@ def test_next_block_starts_a_new_session_with_the_block_and_a_relay_mark(tmp_pat
     (first, first_env), (second, second_env) = spawn.calls
     assert first[:2] == [wrapper.CLAUDE, "--session-id"] and first[3:] == ["--model", "x", "最初の 1 行"]
     assert second[0:2] == [wrapper.CLAUDE, "--session-id"] and second[-1] == "/goal 次のセグメント" and second[2] != first[2]
-    # カットポイントで使用率が閾値を超えていれば、空いたアカウントで次のセグメントを始める（#3336）
-    assert (first_env["NDF_CLAUDE_ACCOUNT"], second_env["NDF_CLAUDE_ACCOUNT"]) == ("team", "main")
+    # カットポイントで使用率が高くても、上限に当たっていなければ同じアカウントで次のセグメントを始める（#5933）
+    assert (first_env["NDF_CLAUDE_ACCOUNT"], second_env["NDF_CLAUDE_ACCOUNT"]) == ("team", "team")
     assert first_env["NDF_RELAY_DIR"] == str(w.dir) and first_env["CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION"] == "false"
     assert markers.take(tmp_path / "state", second[2]) is True
     assert signals.read_next(w.dir) is None
@@ -326,17 +326,18 @@ def test_i15_short_switches_back_to_launched_accounts_end_on_the_third_return(tm
 
 def test_i15_short_switches_to_first_time_accounts_are_not_counted(tmp_path):
     # 決定 13（替えの扱い）: 初めての起動先への替え（team→main→gmail）は数えず、戻る替え 1 つでは止まらない
-    # 指定は置かない。最初は余裕の最も大きい team（1%）で起動し、起動の後の取得で team は 50% になる。上限の後は
-    # 今を除いた余裕の大きい順で main（5%）→ gmail（10%）→ main と替える
+    # 指定は置かない。最初は 7 日のリセットの最も早い team で起動し、起動の後の取得で team の 7 日は会話の見込みが入らない 90% になる。
+    # 上限の後は今を除いた入りきるものの、7 日のリセットの早い順で main → gmail → main と替える
+    now = time.time()
     rows = [
-        Usage("team", 50.0, 50.0, None, None, False),
-        Usage("main", 5.0, 5.0, None, None, False),
-        Usage("gmail", 10.0, 10.0, None, None, False),
+        Usage("team", 90.0, 50.0, 90.0, now + 3600, False),
+        Usage("main", 5.0, 5.0, 5.0, now + 7200, False),
+        Usage("gmail", 10.0, 10.0, 10.0, now + 10800, False),
     ]
     store = register(tmp_path, "team", "main", "gmail")
 
     def prepare(d, state):
-        put_usages(store, [rows[0]._replace(percent=1.0, five=1.0), *rows[1:]])
+        put_usages(store, [rows[0]._replace(percent=1.0, five=1.0, seven=1.0), *rows[1:]])
 
     children = [FakeChild([LIMIT_LINE], None) for _ in range(3)] + [FakeChild([], 0)]
     for c in children:
