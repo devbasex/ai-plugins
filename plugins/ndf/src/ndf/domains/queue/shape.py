@@ -11,8 +11,8 @@ from typing import Any, Optional
 from ndf.domains.queue import priority
 from ndf.domains.run import flow, halt
 
-# `ndf run` の状態の語（`ndf run --status` の items の result）: 終わった・判断へ渡す止まり
-FINISHED = frozenset({flow.DONE, flow.PARTIAL})
+# `ndf run` の状態の語（`ndf run --status` の items の result）: 終わった（閉じていて流さなかったものを含む）・判断へ渡す止まり
+FINISHED = frozenset({flow.DONE, flow.PARTIAL, flow.CLOSED})
 # 動いているが、記録が決まった時間（`queue.stall`）変わっていない `ndf run`。`ndf run --stop` の口で止めて判断へ渡す（#5892）
 STALLED = "no_progress"
 STUCK = frozenset({flow.STOPPED, flow.WAITING, halt.USER_STOP, STALLED})
