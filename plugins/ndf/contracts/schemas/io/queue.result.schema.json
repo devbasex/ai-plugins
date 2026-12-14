@@ -15,7 +15,7 @@
         "state": {"type": "string", "enum": ["running", "pausing", "paused"], "description": "--status: 回している・中断を求めて流している ndf run が止まるのを待っている・中断済み"},
         "stopping": {"type": "integer", "description": "--status: 中断を求めた後、まだ止まっていない ndf run の数"},
         "cycle": {"type": "integer", "description": "--status: 最後の周の回"},
-        "runner": {"type": ["object", "null"], "description": "--status: 計画を回しているプロセス（pid・pid_start・host）。無ければ null"},
+        "runner": {"type": ["object", "null"], "description": "--status: 計画を回しているプロセス（pid・pid_start・host・attach）。無ければ null"},
         "usd": {"type": "number", "description": "--status: 判断の AI の費用の合計（USD）"},
         "wishes": {"type": "array", "description": "--status: 次の判断で反映する人の要望"},
         "judgments": {"type": "array", "description": "--status: 直近の判断（理由・測った値・回答・実行の失敗）。すべての判断は DBOS のステップの出力に残る"},
@@ -24,22 +24,22 @@
     },
     "items": {
       "type": "array",
-      "description": "--status: 計画にある Issue と、人に問うているバージョンを出す判断（release）。tmux で動かし始めたとき（--detach）はそのセッション",
+      "description": "--status: 計画にある Issue と、人に問うているバージョンを出す判断（release）と、切れた認証（auth）。tmux で動かし始めたとき（--detach）はそのセッション",
       "items": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "kind": {"enum": ["issue", "release", "session"]},
-          "name": {"type": "string", "description": "Issue の番号（#<番号>）・バージョン種別（minor・major）・セッションの名前"},
+          "kind": {"enum": ["issue", "release", "session", "auth"]},
+          "name": {"type": "string", "description": "Issue の番号（#<番号>）・バージョン種別（minor・major）・セッションの名前・切れた認証の種類（gh・claude・cloud）"},
           "repo": {"type": "string", "description": "リポジトリのメインディレクトリ"},
-          "result": {"type": "string", "enum": ["running", "queued", "stuck", "asking", "verifying", "started"], "description": "流している・待ち行列にある・止まって判断を待つ・人に問うている・確かめ待ち（ndf run が partial で終わり、閉じず流し直さない）・tmux で動かし始めた"},
-          "reason": {"type": ["string", "null"], "description": "停止理由か、人に問うている内容か、確かめ待ちの残りの受け入れ条件"},
+          "result": {"type": "string", "enum": ["running", "queued", "stuck", "asking", "verifying", "started", "auth_stopped"], "description": "流している・待ち行列にある・止まって判断を待つ・人に問うている・確かめ待ち（ndf run が partial で終わり、閉じず流し直さない）・tmux で動かし始めた・認証が切れてそのリポジトリの判断と新しい ndf run を止めている"},
+          "reason": {"type": ["string", "null"], "description": "停止理由か、人に問うている内容か、確かめ待ちの残りの受け入れ条件か、認証が切れた理由と直し方"},
           "since": {"type": ["string", "null"], "description": "release: 前のバージョン（タグ。無ければ最初のコミット）。測れなければ null"},
           "lines": {"type": ["integer", "null"], "description": "release: 前のバージョンからの変更の量（行）。測れなければ null"},
           "pulls": {"type": "array", "description": "release: 前のバージョンから入る PR（number・title）"},
           "server": {"type": "string"},
           "session": {"type": "string"},
-          "attach": {"type": "string", "description": "セッションにつなぐコマンド"}
+          "attach": {"type": ["string", "null"], "description": "セッションにつなぐコマンド。auth は計画を回している tmux の画面へ入るコマンド（--detach で回していなければ null）"}
         }
       }
     }

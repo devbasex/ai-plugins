@@ -15,6 +15,8 @@
 `--pause` の間は新しい判断と新しい `ndf run` を始めず、流している `ndf run` には工程の境目で止まる求めを書く。
 `--within` の秒を過ぎたら、今の工程を捨てて止める（再開でその工程からやり直す）。状態の `metrics.state` は
 `running`・`pausing`（止まるのを待つ Issue の数は `metrics.stopping`）・`paused` のどれか。
+認証（gh・`claude auth status`・クラウド）が切れたリポジトリは、種類ごとに `kind` が `auth` の項目（`result` は `auth_stopped`）を出し、
+理由と、計画を回している tmux の画面へ入る `attach` のコマンドを添える（#5895。`--detach` で回していなければ null）。
 """
 
 from __future__ import annotations
@@ -38,6 +40,8 @@ from ndf.domains.run import detach, flow, record, report
 
 TOOL = cli.tool_of(__name__)
 RUNNER = "runner.json"
+# 認証が切れて判断と新しい ndf run を止めている項目の result
+AUTH_STOPPED = "auth_stopped"
 # 状態の形のバージョン。項目を消すか意味を変えるときに上げ、足すだけなら上げない
 STATE_FORMAT = 1
 
@@ -89,6 +93,11 @@ def _show_state(folder: Path) -> int:
         if (ask := entry.get("release_ask")) is not None:
             scope = {k: ask[k] for k in ("since", "lines", "pulls")}
             items.append({"kind": "release", "name": ask["level"], "repo": main, "result": "asking", "reason": ask["question"], **scope})
+    runner = _live_runner(folder)
+    attach = runner.get("attach") if runner is not None else None
+    for main, stored in state["repos"].items():
+        for kind, why in {**plan.new_entry(), **stored}["auth"].items():
+            items.append({"kind": "auth", "name": kind, "repo": main, "result": AUTH_STOPPED, "reason": why, "attach": attach})
     pause = plan.paused(folder)
     phase = "running" if pause is None else "pausing" if stopping else "paused"
     metrics = {
@@ -96,7 +105,7 @@ def _show_state(folder: Path) -> int:
         "state": phase,
         "stopping": stopping if pause is not None else 0,
         "cycle": state["cycle"],
-        "runner": _live_runner(folder),
+        "runner": runner,
         "usd": state["usd"],
         "wishes": state["wishes"],
         "judgments": state["judgments"],
@@ -130,7 +139,8 @@ def _serve(args: argparse.Namespace, folder: Path, main: Path) -> int:
             result.stopped(TOOL, "precondition", f"別のプロセス（pid {other['pid']}・{other.get('host')}）が計画を回している")
         )
     pid = os.getpid()
-    write_json(folder / RUNNER, {"pid": pid, "pid_start": account_registry.proc_start(pid), "host": socket.gethostname()})
+    runner = {"pid": pid, "pid_start": account_registry.proc_start(pid), "host": socket.gethostname(), "attach": _attach_command(args)}
+    write_json(folder / RUNNER, runner)
     # 外の口（GitHub・AI の依存）は、状態を読むだけの口では読まない
     world = importlib.import_module("ndf.domains.queue.world").World(
         args.concurrency or flow.load("prototype")["concurrency"], args.account
@@ -140,6 +150,11 @@ def _serve(args: argparse.Namespace, folder: Path, main: Path) -> int:
             plan.turn(folder, world, [str(main)])
     finally:
         (folder / RUNNER).unlink(missing_ok=True)
+
+
+def _attach_command(args: argparse.Namespace) -> Optional[str]:
+    """計画を回している tmux の画面へ入るコマンド（`--detach` のセッション）。`--detach` で回していなければ None。"""
+    return detach.Session(Path(args.detached).stem, []).attach if args.detached else None
 
 
 def _start_in_tmux(args: argparse.Namespace, argv: list[str], folder: Path, main: Path) -> int:

@@ -118,3 +118,21 @@ def test_材料は_Issue_ごとの最後の_ndf_run_の結果と_partial_の残�
         {"issue": 6, "reason": "a / b", "progress": None},
     ]
     assert world.run_states("/repo", [6]) == {6: ("partial", "a / b")}
+
+
+def test_認証は_gh_の_401_と_claude_のログインの止まりを種類ごとに返し_届かない失敗は切れとみなさない(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    world = world_mod.World(1)
+    failures = iter([world_mod.github.GitHubError("Bad credentials", 401), world_mod.github.GitHubError("届かない", 0, unreached=True)])
+
+    class Failing(Hub):
+        def rest(self, method: str, path: str, payload: Any = None, params: Any = None) -> None:
+            raise next(failures)
+
+    monkeypatch.setattr(world, "_hub", lambda main: Failing())
+    monkeypatch.delenv("CLAUDE_CODE_USE_BEDROCK", raising=False)
+    monkeypatch.setattr(world_mod.detach, "account_login_problem", lambda environ, cwd, wanted: "ログインしていない")
+    got = world.auth("/repo")
+    assert set(got) == {"gh", "claude"} and "Bad credentials" in got["gh"]
+    assert world.auth("/repo") == {"claude": "ログインしていない"}
