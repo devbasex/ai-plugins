@@ -137,6 +137,12 @@ def _request_pause(folder: Path, within: Optional[float]) -> int:
     return result.emit(result.result(TOOL, result.OK, f"中断を求めた{note}。止まりは ndf queue --status の metrics.state で読める"))
 
 
+def _end_pause(folder: Path) -> None:
+    """中断の求めを消し、最後の周の休みを終わらせる。回すプロセスが無くても記録に残り、起動し直した周がすぐに読む（#5974）。"""
+    (folder / PAUSE).unlink(missing_ok=True)
+    plan.send_message(folder, {"kind": "resume"}, tries=1)
+
+
 def _leave(folder: Path, main: Path) -> int:
     sent = _send_or_wait(folder, {"kind": plan.LEAVE, "repo": str(main)})
     if sent is None:
@@ -147,9 +153,7 @@ def _leave(folder: Path, main: Path) -> int:
 
 
 def _join(folder: Path, main: Path, other: dict[str, Any], resume: bool) -> int:
-    """回っている計画へ、打った所のリポジトリを足す（再開なら再開も伝える）。"""
-    if resume:
-        plan.send_message(folder, {"kind": "resume"}, tries=1)
+    """回っている計画へ、打った所のリポジトリを足す（再開は `_end_pause` が伝えてある）。"""
     sent = _send_or_wait(folder, {"kind": plan.JOIN, "repo": str(main)})
     if sent is None:
         return result.emit(
@@ -163,7 +167,7 @@ def _join(folder: Path, main: Path, other: dict[str, Any], resume: bool) -> int:
 
 
 def _serve(args: argparse.Namespace, folder: Path, main: Path) -> int:
-    """計画を回し続ける。別のプロセスが回していれば、打った所のリポジトリを足して（再開なら再開も伝えて）戻る。"""
+    """計画を回し続ける。別のプロセスが回していれば、打った所のリポジトリを足して戻る。"""
     other = _live_runner(folder)
     if other is not None:
         return _join(folder, main, other, args.resume)
@@ -191,7 +195,7 @@ def _start_in_tmux(args: argparse.Namespace, argv: list[str], folder: Path, main
     if missing is not None:
         return result.emit(result.deps_missing(TOOL, missing))
     if _live_runner(folder) is not None:
-        return _serve(args, folder, main)  # 回っている計画へリポジトリを足す（再開なら再開も伝える）
+        return _serve(args, folder, main)  # 回っている計画へリポジトリを足す
     rest = [a for a in argv if a not in ("--detach", "--resume")]
     got = detach.start_detached(rest, [], main, folder, os.environ, sub=TOOL)
     if got.session is None:
@@ -224,5 +228,5 @@ def _dispatch(argv: list[str]) -> int:
     if args.priority is not None and args.detached is None:  # tmux の中の起動し直しで、後から変えた優先を戻さない
         priority.set_priority(folder, str(main_dir), args.priority)
     if args.resume:
-        (folder / PAUSE).unlink(missing_ok=True)
+        _end_pause(folder)
     return _start_in_tmux(args, argv, folder, main_dir) if args.detach else _serve(args, folder, main_dir)

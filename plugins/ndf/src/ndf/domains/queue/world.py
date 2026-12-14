@@ -159,7 +159,7 @@ class World:
     def hold(self, main: str, numbers: Sequence[int], overdue: bool) -> None:
         folder = self._run_folder(main)
         for number in numbers:
-            halt.request(folder, number)
+            halt.request_pause(folder, number)
             if overdue:  # 急ぐとき: 今の工程を捨てて止める。記録は最後に済んだ工程まで残る
                 try:
                     children.stop_recorded(folder, number)

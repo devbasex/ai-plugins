@@ -158,3 +158,15 @@ def test_stop_closes_emptied_session(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert left.issues == []
     assert detach.close_emptied(folder, os.environ, name, time.monotonic())  # 待ちの上限を過ぎていれば、残ったセッションを閉じる
     assert not detach._tmux(os.environ, name).has(name) and not (folder / detach.FOLDER / f"{name}.json").exists()
+
+
+def test_中断の求めで止まった_Issue_は_人の_stop_と違う理由を記録し_人の求めを書き換えない(repo: Path) -> None:
+    folder = repo / ".ndf/run"
+    folder.mkdir(parents=True)
+    halt.request(folder, 8)
+    for number, reason in ((7, halt.PAUSE_REASON), (8, halt.REASON)):
+        job = flow.Job.open(number, folder, repo, Fake(repo))
+        halt.request_pause(folder, number)
+        flow._record_stop(job, flow.Halted())
+        assert (job.data["status"], job.data["reason"]) == (halt.USER_STOP, reason)
+        assert not halt.requested(folder, number)
