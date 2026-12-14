@@ -1,8 +1,11 @@
-"""`ndf queue` の同じ失敗の数え方: 同じ種類の失敗（同じ工程・同じ理由の止まり）が `queue.same_failures` 回続いたら、その種類で止まった
-Issue を待ち行列へ戻さず、原因の Issue を 1 件だけ起票して計画の `repeated` に残す（#5893）。種類の違う Issue は流し続ける。
+"""`ndf queue` の同じ失敗の数え方: 止まりを種類ごとに数え、続いたら原因の Issue を起票してその種類を流すのをやめる。
 
-前のバージョンの `ndf queue` が失敗として数えた、人が `ndf run --stop` で止めたもの（`forget_user_stops`。#6017）と、NDF の新しい
-バージョンのための止まり（`release_version_stops`。#5966）は、計画から外す。
+同じ種類の失敗（同じ工程・同じ理由の止まり）が `queue.same_failures` 回続いたら、その種類で止まった Issue を待ち行列へ戻さず、
+原因の Issue を 1 件だけ起票して計画の `repeated` に残す（#5893）。種類の違う Issue は流し続ける。人が `ndf run --stop` で止めたものは
+失敗ではないので、止まりとして判断へ渡すだけで数えない。前のバージョンが数えた分は計画から外す（`forget_user_stops`。#6017）。
+
+NDF の新しいバージョンのための止まりも失敗ではない。前のバージョンの `ndf queue` が同じ失敗として数えた分は計画から外す
+（`release_version_stops`。#5966）。
 """
 
 from __future__ import annotations
@@ -10,11 +13,13 @@ from __future__ import annotations
 import re
 import sys
 from collections.abc import Sequence
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
-from ndf.domains.queue.port import World
 from ndf.domains.queue.shape import FAILURES, REPEATED, VERIFYING, held_here, repeated_issues
 from ndf.domains.run import halt
+
+if TYPE_CHECKING:
+    from ndf.domains.queue.world import World
 
 # 前のバージョンの `ndf queue` が失敗として計画に残した、新しいバージョンのための止まりの理由（`flow.Relaunch` の文）
 _VERSION_STOP = re.compile(r"NDF の新しいバージョン \S+ がある（動いているのは ")

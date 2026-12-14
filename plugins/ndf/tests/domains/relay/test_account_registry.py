@@ -659,7 +659,7 @@ def test_a_lease_whose_process_cannot_be_checked_is_kept_and_stops_changes(tmp_p
     assert (reg.lease_dir(store, "work1") / "l1.json").exists() is kept
     if kept:
         with pytest.raises(reg.AccountInUse):
-            reg.ensure_free(store, "work1")
+            reg.refuse_in_use(store, "work1")
 
 
 def test_login_env_does_not_carry_the_parents_provider_or_auth_profile(tmp_path):

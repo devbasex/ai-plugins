@@ -107,6 +107,11 @@ def repo_rules(project: Mapping[str, Any], base: str) -> dict[str, Any]:
     return rules
 
 
+def open_rows(hub: github.GitHub) -> list[dict[str, Any]]:
+    """開いている Issue と PR の一覧（REST の行）。"""
+    return hub.pages(f"/repos/{hub.repo}/issues", {"state": "open", "per_page": 100})
+
+
 def open_issues(
     hub: github.GitHub, progress: Sequence[Mapping[str, Any]]
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
@@ -117,7 +122,7 @@ def open_issues(
     issues: list[dict[str, Any]] = []
     verifying: list[dict[str, Any]] = []
     foreign: list[dict[str, Any]] = []
-    for i in hub.pages(f"/repos/{hub.repo}/issues", {"state": "open", "per_page": 100}):
+    for i in open_rows(hub):
         if not is_issue(i):
             continue
         labels = [label["name"] for label in i["labels"]]

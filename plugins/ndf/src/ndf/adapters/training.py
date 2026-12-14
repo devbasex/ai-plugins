@@ -158,12 +158,6 @@ def codex_values(settings: object) -> Optional[dict[str, bool]]:
     return {key: settings[key] for key in CODEX_KEYS if key in settings}
 
 
-def codex_training(settings: object) -> Optional[bool]:
-    """3 つのキーから学習に使うか。形が違えば None（真の有無より先に形を見る）。"""
-    values = codex_values(settings)
-    return None if values is None else any(values.values())
-
-
 CLAUDE_ENDPOINT = Endpoint(
     CLAUDE_URL,
     "claude-training.call",

@@ -373,14 +373,6 @@ def refuse_in_use(store: Path, name: str) -> None:
     raise AccountInUse(f"アカウント {name} を動いているプロセス（pid {live[0]['child']['pid']}）が使っている。終えてから登録し直す")
 
 
-def ensure_free(store: Path, name: str) -> None:
-    """登録の排他の中で使用中を確かめるだけ（`account add` がログインを始める前に打つ）。
-
-    使用中なら `AccountInUse`、排他を待ちきれなければ `AccountLockTimeout`。登録の直前の確かめ（`register`）は別に残る。"""
-    with locked(store, name):
-        refuse_in_use(store, name)
-
-
 def generation(store: Path, name: str) -> str:
     """アカウントの登録の世代（`account.json` の `generation`）。登録が無ければ空文字、壊れていれば `AccountError`。
 

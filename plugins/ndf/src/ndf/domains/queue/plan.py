@@ -21,7 +21,7 @@
 判断も起動もせず、流している `ndf run` が終わってから計画から消える。同時に流す数の上限（`concurrency`）はすべてのリポジトリで分け合う。
 
 この周の手順のほかは、計画の形（`shape`）・中断の求め（`pause`）・休みの間の読み取り（`observe`）・回答の実行（`settle`）・流すものの
-選び方（`starts`）・人への知らせ（`notices`）・番号つきの事象（`events`）に分ける。外の操作（GitHub・AI・`ndf run` の起動）は `port.World` が持ち、テストは差し替える。
+選び方（`starts`）・人への知らせ（`notices`）・番号つきの事象（`events`）に分ける。外の操作（GitHub・AI・`ndf run` の起動）は `world.World` が持ち、テストは差し替える。
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ import time
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, NamedTuple, Optional
+from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
 from ndf.contracts import limits
 from ndf.core import durable, durable_calls
@@ -40,12 +40,14 @@ from ndf.domains.queue import account_usage, concurrency, events, priority
 from ndf.domains.queue.notices import notify_people
 from ndf.domains.queue.observe import guard_repo, look_repo, observe_repo, read_facts, read_scope, read_usage
 from ndf.domains.queue.pause import paused
-from ndf.domains.queue.port import World
 from ndf.domains.queue.scope import INSIDE, SCOPE, scopes
 from ndf.domains.queue.settle import settle_answer
 from ndf.domains.queue.shape import AGAIN, NEWER_VERSION, START, VERIFYING, initial, new_entry
 from ndf.domains.queue.starts import APPROVE, REJECT, answer_reason, plan_starts, settle_start
 from ndf.domains.run import record
+
+if TYPE_CHECKING:
+    from ndf.domains.queue.world import World
 
 TOPIC = "queue-message"
 PREFIX = "queue-cycle-"

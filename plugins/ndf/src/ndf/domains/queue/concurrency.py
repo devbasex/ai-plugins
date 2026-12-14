@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.core.plan.files import read_json, write_json
-from ndf.domains.queue.port import World
+
+if TYPE_CHECKING:
+    from ndf.domains.queue.world import World
 
 CONCURRENCY = "concurrency.json"
 # 計画の、この周で使う上限の項目

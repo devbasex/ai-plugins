@@ -21,13 +21,15 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.contracts import limits
 from ndf.domains.queue import concurrency, priority
 from ndf.domains.queue.account_usage import LIMITED
-from ndf.domains.queue.port import World
-from ndf.domains.queue.shape import AGAIN, ANSWERS, BASE_RED, START, fix_of, locked_issues, outside_scope, slots_used
+from ndf.domains.queue.shape import AGAIN, ANSWERS, BASE_RED, START, drop_row, fix_of, locked_issues, outside_scope, slots_used
+
+if TYPE_CHECKING:
+    from ndf.domains.queue.world import World
 
 # ほかのリポジトリが起票した Issue を後ろに置く秒（#5897）
 FOREIGN = "queue.foreign"
@@ -116,7 +118,7 @@ def settle_start(state: dict[str, Any], main: str, number: int, kind: str, faile
         if failed is None:
             entry["running"].append(number)
     elif kind in (APPROVE, REJECT):  # 起動できなければ回答を捨てて止まりにする（承認を残したまま流し直さない）
-        entry[ANSWERS] = [a for a in entry[ANSWERS] if a["issue"] != number]
+        drop_row(entry, ANSWERS, number)
         if failed is None:
             entry["running"].append(number)
     else:

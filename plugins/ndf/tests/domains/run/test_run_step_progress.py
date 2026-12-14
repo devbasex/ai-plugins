@@ -13,7 +13,7 @@ import pytest
 from ndf import process_start
 from ndf.domains.run import cli as run_cli
 from ndf.domains.run import flow, step_progress, steps
-from ndf.domains.run.outside import KEPT_TAIL
+from ndf.domains.run.ai import KEPT_TAIL
 
 from .test_run import Fake, _with_phase
 

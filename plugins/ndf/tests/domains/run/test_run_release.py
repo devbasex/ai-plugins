@@ -73,6 +73,8 @@ class Hub:
             raise github.GitHubError("Not Found", 404)
         return {"html_url": f"https://example.invalid/{tag}"}
 
+    create_pull = github.GitHub.create_pull
+
     def pages(self, _path: str, _query: dict) -> list[dict]:
         return self.issues
 
@@ -359,6 +361,34 @@ def test_sync_is_sent_again_when_production_moved(made: SimpleNamespace) -> None
     made.hub.refusal = move
     assert run_release.release("patch", made.work)["version"] == "1.2.4"
     assert made.hub.merges == [9, 10, 10]
+
+
+def test_pull_requests_are_asked_with_title_head_base_and_body(made: SimpleNamespace) -> None:
+    _develop_to_main(made)
+    run_release.release("patch", made.work)
+    bump, sync = made.hub.created
+    assert {k: v for k, v in bump.items() if k != "body"} == {"title": "Release: sample v1.2.4", "head": "release/v1.2.4", "base": "main"}
+    assert sync == {"title": "Sync: main を develop へ戻す", "head": "main", "base": "develop", "body": ""}
+
+
+def test_sync_pull_made_by_another_run_is_used(made: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    """戻す PR を作るときに別の実行が先に作っていれば（422）、それをマージする。ほかの失敗はそのまま止まる。"""
+    _develop_to_main(made)
+    real, status = made.hub.rest, 500
+
+    def taken(method: str, path: str, payload: dict | None = None) -> dict:
+        if method != "POST" or (payload or {}).get("head") != "main":
+            return real(method, path, payload)
+        if status == 422:
+            made.hub.add_sync()
+        raise github.GitHubError("already exists", status)
+
+    monkeypatch.setattr(made.hub, "rest", taken)
+    with pytest.raises(github.GitHubError):
+        run_release.release("patch", made.work)
+    status = 422
+    assert run_release.release("patch", made.work)["version"] == "1.2.4"
+    assert made.hub.merges == [9, 10]
 
 
 def test_debt_over_the_limit_files_one_refactoring_issue(made: SimpleNamespace) -> None:

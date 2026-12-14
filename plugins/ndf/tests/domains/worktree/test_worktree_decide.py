@@ -94,7 +94,6 @@ def test_ndf_settings_reads_start_and_target_from_the_section(tmp_path: Path, ki
     got = ndf_settings.strategy(tmp_path)
     targets = (got.pr_target("sprint"), got.pr_target("doc", strategy_fixture.SPRINT_BRANCH), got.pr_target("release"))
     assert (ndf_settings.sprint_start(tmp_path), *targets) == strategy_fixture.EXPECTED[kind]
-    assert ndf_settings.sprint_pr_target(tmp_path) == strategy_fixture.EXPECTED[kind][1]
 
 
 def test_ndf_settings_strategy_stops_without_section(tmp_path: Path) -> None:
