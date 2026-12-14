@@ -1,0 +1,142 @@
+name: test
+
+# DB とキャッシュをサービスコンテナで立てる CI のテストのテンプレート。利用者のリポジトリの .github/workflows/ci-test.yml へ置く。
+# 選び方と使い方は NDF の skills/tdd-cycle/references/ci-testing.md にある。
+#
+# 一緒に置くもの: NDF の skills/tdd-cycle/assets/ci/shard.py を .github/ci-test-shard.py へ写す。
+# 「書き換える所」のコメントが付いた行を、自分のリポジトリに合わせる。
+# 必須のチェックに登録するのは ci-test だけにする（シャードの数を変えても登録は変わらない）。
+
+on:
+  # paths で絞らない（起動しないと必須のチェックが待ちのまま残る）
+  pull_request:
+  # merge queue を使うなら、次の行のコメントを外す
+  # merge_group:
+
+permissions:
+  contents: read
+
+env:
+  # 書き換える所: シャードの数（数を持つのはここだけ）
+  SHARD_TOTAL: "4"
+  # 書き換える所: テストを選ぶ条件（例: -m "not slow"）。収集と実行の両方に同じ値が効く
+  PYTEST_ADDOPTS: ""
+
+jobs:
+  # テストの一覧を 1 回だけ作り、すべてのシャードと件数の突き合わせが同じ一覧を使う
+  plan:
+    name: plan
+    runs-on: ubuntu-latest
+    outputs:
+      shards: ${{ steps.shards.outputs.shards }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      # 書き換える所: 依存のインストール
+      - run: python -m pip install -r requirements.txt
+      # 書き換える所: テストの収集（1 行に 1 件、<ファイル>::<名前> を出す）
+      - run: python -m pytest --collect-only -q --disable-warnings > collected.txt || { cat collected.txt; exit 1; }
+      - id: shards
+        run: echo "shards=$(jq -nc --argjson n "$SHARD_TOTAL" '[range($n)]')" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: collected
+          path: collected.txt
+          overwrite: true
+          if-no-files-found: error
+
+  test:
+    name: test (${{ matrix.shard }})
+    needs: plan
+    runs-on: ubuntu-latest
+    strategy:
+      # 1 つ落ちても残りを走らせ、落ちたテストを 1 回の実行ですべて見えるようにする
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    # 書き換える所: DB とキャッシュ（本番と同じ種類とメジャーバージョン。ポートは 5432:5432 のように固定する）
+    services:
+      db:
+        image: postgres:17
+        env:
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: app
+          POSTGRES_DB: app_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U app -d app_test"
+          --health-interval 2s --health-timeout 5s --health-retries 30
+      cache:
+        image: redis:7
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      # 書き換える所: アプリが読む接続の設定（パスワードは使い捨ての DB だけの作り物）
+      DB_HOST: 127.0.0.1
+      DB_PORT: "5432"
+      DB_NAME: app_test
+      DB_USER: app
+      DB_PASSWORD: app
+      REDIS_HOST: 127.0.0.1
+      REDIS_PORT: "6379"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      # 書き換える所: 依存のインストール
+      - run: python -m pip install -r requirements.txt
+      # 書き換える所: マイグレーション（例: python manage.py migrate）
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: collected
+      - name: 持ち分のテスト
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          python3 .github/ci-test-shard.py assign --collected collected.txt \
+            --total "$SHARD_TOTAL" --index "$SHARD" --seconds .github/ci-test-seconds.json > shard-files.txt
+          mapfile -t files < shard-files.txt
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "持ち分なし"
+            exit 0
+          fi
+          # 書き換える所: テストの実行（渡したファイルだけを走らせ、JUnit XML を残す）
+          python -m pytest "${files[@]}" -o junit_family=xunit1 --junitxml="junit-$SHARD.xml"
+      # 持ち分の無いシャードは XML を作らない。作るはずの XML が無いときは ci-test の突き合わせが落とす
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: junit-${{ matrix.shard }}
+          path: junit-${{ matrix.shard }}.xml
+          overwrite: true
+          if-no-files-found: ignore
+
+  # 集約ジョブ。always() が無いと、シャードが落ちたときにスキップされ、必須のチェックは成功として扱われる
+  ci-test:
+    name: ci-test
+    needs: [plan, test]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: すべてのジョブの成功
+        env:
+          PLAN: ${{ needs.plan.result }}
+          TEST: ${{ needs.test.result }}
+        run: |
+          echo "plan=$PLAN test=$TEST"
+          test "$PLAN" = success && test "$TEST" = success
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: collected
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: junit-*
+          path: junit
+      - name: 件数の突き合わせ
+        run: python3 .github/ci-test-shard.py check --collected collected.txt --junit junit

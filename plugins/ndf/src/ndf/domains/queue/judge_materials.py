@@ -13,6 +13,7 @@ from typing import Any, Optional
 from ndf.adapters import github
 from ndf.core import branch_strategy
 from ndf.domains.queue.ndf_bug import filed_from
+from ndf.domains.queue.scope import milestone_title
 from ndf.domains.run import flow, gate
 from ndf.progress import records
 
@@ -110,6 +111,7 @@ def open_issues(
             "number": i["number"],
             "title": i["title"],
             "labels": labels,
+            "milestone": milestone_title(i),
             "body": head(i["body"]),
             "progress": progress_of(i["body"]),
             "blocked_by": open_blockers(i),

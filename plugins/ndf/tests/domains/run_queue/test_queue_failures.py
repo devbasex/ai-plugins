@@ -120,7 +120,7 @@ def test_状態は種類ごとに決まった順と理由で項目を出す(
     assert {k: got["items"][9][k] for k in ("since", "lines", "pulls")} == {"since": "v1", "lines": 3, "pulls": []}
     assert got["items"][10]["attach"] is None
     outlook = {"level": "minor", "reason": "出すか", "judged_at": None, "state": "asking"}
-    repo = {"repo": str(tmp_path), "priority": None, "queue": [2], "running": [1], "leaving": False, "next_release": outlook}
+    repo = {"repo": str(tmp_path), "priority": None, "scope": None, "queue": [2], "running": [1], "leaving": False, "next_release": outlook}
     assert got["metrics"]["repos"] == [repo]
     assert (got["metrics"]["state"], got["metrics"]["stopping"], got["metrics"]["usage"]) == ("running", 0, None)
 

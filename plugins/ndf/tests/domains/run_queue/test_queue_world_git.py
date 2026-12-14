@@ -116,6 +116,7 @@ def test_材料には前に判断した後に入った_PR_と計画の決まっ�
     assert (got["runs"], got["wishes"]) == ([rows[0]], ["先に"])
     assert list(got["plan"]) == [
         "priority",
+        "scope",
         "queue",
         "running",
         "stuck",

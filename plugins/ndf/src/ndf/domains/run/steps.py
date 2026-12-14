@@ -16,7 +16,7 @@ from typing import Any, Optional
 from ndf.adapters.git import MERGE_HEAD, Git
 from ndf.adapters.github_pulls import pull_url
 from ndf.core import json_pointer, places, uv_share
-from ndf.domains.run import compose, destination, gate, order, reviews, room, terms
+from ndf.domains.run import children, compose, destination, gate, order, reviews, room, terms
 from ndf.domains.run import switch as mode_switch
 from ndf.domains.run.docs import design_chapters, docs
 from ndf.domains.run.flow import Action, Job, Rejected, Waiting, definition_file
@@ -86,7 +86,7 @@ def prepare(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         shared = uv_share.sync_venv(tree)
         if shared.warning() is not None:
             job.say(str(shared.warning()))
-    done = deps.prepare(tree, if_unprepared=True, env=_compose_env(job))
+    done = deps.prepare(tree, if_unprepared=True, env={**_compose_env(job), **children.scratch_env()})
     if done.failed:
         raise Failed(f"依存の用意に失敗した（{done.failed}）: {' / '.join(done.tail)}")
 

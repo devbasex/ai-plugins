@@ -36,6 +36,7 @@ from typing import Any, Optional
 from ndf.domains.queue import trigger
 from ndf.domains.queue.pause import overdue
 from ndf.domains.queue.port import World
+from ndf.domains.queue.scope import INSIDE, SCOPE
 from ndf.domains.queue.shape import (
     AGAIN,
     APPROVALS,
@@ -100,7 +101,7 @@ def _hold_approval(world: World, main: str, entry: dict[str, Any], number: int, 
 
 
 def _read_shared(world: World, main: str, entry: dict[str, Any]) -> None:
-    """マシン間で共有するもの（他のマシンのロック・blocked by）を読んで計画へ写し、このマシンが持つロックを延ばす。
+    """マシン間で共有するもの（他のマシンのロック・blocked by・流してよい範囲の中の Issue）を読んで計画へ写し、このマシンが持つロックを延ばす。
     読めなければ前の値のまま続ける（`ndf run` が掛けるロックが取り合いを防ぐ）。"""
     try:
         others = world.locks(main, locks_to_renew(entry))
@@ -111,6 +112,12 @@ def _read_shared(world: World, main: str, entry: dict[str, Any]) -> None:
         entry["blocked"] = sorted(world.blocked(main))
     except Exception as exc:  # noqa: BLE001 外部コマンド: GitHub のどの失敗でも、計画は止めずに次の周で読み直す
         print(f"Issue の依存を読めない: {exc}", file=sys.stderr, flush=True)
+    if entry[SCOPE] is None:
+        return
+    try:
+        entry[INSIDE] = sorted(world.in_scope(main, entry[SCOPE]))
+    except Exception as exc:  # noqa: BLE001 外部コマンド: GitHub のどの失敗でも、計画は止めずに次の周で読み直す
+        print(f"流してよい範囲の Issue を読めない: {exc}", file=sys.stderr, flush=True)
 
 
 def _same_failure_key(step: Optional[str], reason: Optional[str]) -> str:
@@ -224,6 +231,7 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     """1 つのリポジトリの流している `ndf run` の状態を読んで計画を直し、判断へ渡す出来事を返す。"""
     _release_version_stops(entry)
     _read_shared(world, main, entry)
+    world.sweep_scratch(main)
     states = world.run_states(main, entry["running"])
     stalled = [n for n in entry["running"] if states[n][0] == STALLED]
     if stalled:  # 進まない `ndf run` は止めてから判断へ渡す。止まりの記録が残るので、判断で戻せば止まった工程から続く
