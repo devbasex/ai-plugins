@@ -1,6 +1,7 @@
 """モードを決めて工程の定義を読み、1 つの Issue を最後まで進める。
 
 始めにモードを決める工程（`mode`）でモードを記録の `mode` に残し、その名前の定義を読む。決めたモードは再実行でも決め直さない。
+途中の切り替えの工程（`switch`）が記録の `switch` に先のモードと工程を残したら、その定義へ移って続ける（`_switch`。#5739）。
 工程の並び・直す工程・回数（直す失敗と衝突で別々）はデータ（`contracts/workflow/run/<名前>.json`）が持ち、ここは読んで進めるだけにする。
 流れは耐久ワークフロー、工程（直す工程も）は耐久ステップで、記録は DBOS に残す（`record`。#5858）。
 次に行う工程は記録の `step` に残すので、もう一度実行すると、落ちた実行は済んだ工程を飛ばし、止まった実行は止まった工程から進む。
@@ -186,6 +187,7 @@ def first_record(number: int) -> dict[str, Any]:
         "approvals": [],
         "upgrades": [],
         "accounts": [],
+        "mode_switches": [],
     }
 
 
@@ -312,16 +314,56 @@ def _check_version(job: Job, watch: bool) -> None:
         raise Relaunch(found)
 
 
+def _switch(job: Job) -> dict[str, Any]:
+    """記録の `switch`（切り替えの工程が決めた先のモード `mode`・進め直す工程 `step`・向き・理由）の定義を読み、記録のモードと次の工程を移して返す。
+
+    モードと次の工程は 1 回の保存で移すので、もう一度実行すると切り替えた先のモードの定義で続きから進む。
+    切り替えは、元のモード（`from`）と切り替えた工程（`after`）・時刻を添えて記録の `mode_switches` へ足す。"""
+    to = job.data["switch"]
+    try:
+        workflow = load(to["mode"])
+    except Exception as exc:  # ファイル: 切り替える先のモードの定義がこのバージョンに無い・読めない
+        raise Unreadable(f"切り替える先のモード {to['mode']} の工程の定義を読めない（{type(exc).__name__}）") from exc
+    if to["step"] not in {s["id"] for s in workflow["steps"]}:
+        raise Unreadable(f"工程 {to['step']} がモード {to['mode']} の工程の定義に無い")
+    before = job.data.get("mode")
+    moved = {**to, "from": before, "after": job.data["step"], "at": now()}
+    job.save(
+        mode=to["mode"],
+        mode_reason=f"{before} から切り替えた: {to['reason']}",
+        mode_switches=[*job.data["mode_switches"], moved],
+        switch=None,
+        step=to["step"],
+    )
+    job.say(f"モードを {before} から {to['mode']} へ切り替えた: {to['reason']}")
+    return workflow
+
+
+def _next_workflow(job: Job, workflow: Mapping[str, Any], done: str) -> Optional[Mapping[str, Any]]:
+    """工程 `done` の後に進む工程を記録に残し、続きを進める工程の定義を返す。最後の工程を終えたら記録を終わりにして None。
+
+    切り替えの工程が記録の `switch` を残していれば、切り替えた先のモードの定義を返す（`_switch`）。"""
+    if job.data.get("switch"):
+        return _switch(job)
+    order = [s["id"] for s in workflow["steps"]]
+    at = order.index(done) + 1
+    if at == len(order):
+        job.save(status=DONE)
+        job.say(f"終わった: PR #{job.data['pr']} をマージした")
+        return None
+    job.save(step=order[at])
+    return workflow
+
+
 def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) -> None:
-    steps = {s["id"]: s for s in workflow["steps"]}
-    order = list(steps)
-    job.save(status=RUNNING, reason=None, relaunch=None, step=job.data.get("step") or order[0])
+    job.save(status=RUNNING, reason=None, relaunch=None, step=job.data.get("step") or workflow["steps"][0]["id"])
     used = {"repair": 0, "conflict": 0}  # 直した回数と、衝突を解いた回数
     watch = durable_calls.patched(PATCH)  # 確かめを入れる前の形で記録した実行の回復では偽
     while True:
         _check_halt(job)
         _keep_lock(job)
         _check_version(job, watch)
+        steps = {s["id"]: s for s in workflow["steps"]}
         step = steps[job.data["step"]]
         job.say(step["label"])
         try:
@@ -341,12 +383,10 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
         except Failed as failed:
             _repair(job, workflow, actions, step, failed, used)
             continue
-        at = order.index(step["id"]) + 1
-        if at == len(order):
-            job.save(status=DONE)
-            job.say(f"終わった: PR #{job.data['pr']} をマージした")
+        following = _next_workflow(job, workflow, step["id"])
+        if following is None:
             return
-        job.save(step=order[at])
+        workflow = following
 
 
 def _repair(

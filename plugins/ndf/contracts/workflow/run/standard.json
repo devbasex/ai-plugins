@@ -8,11 +8,13 @@
   "steps": [
     {"id": "prepare", "label": "作業場所を作る", "run": "prepare"},
     {"id": "design", "label": "AI が設計の文書を先に直す", "run": "design", "prompt": "design.md", "seconds": 1800, "rules": "設計書の該当する所へ、決めたことと危険を書く"},
+    {"id": "switch_design", "label": "AI が設計の後にモードを切り替えるか決める", "run": "switch", "prompt": "switch.md", "schema": "switch.schema.json", "seconds": 600, "to": {"up": {"mode": "strict", "step": "review_design", "when": "秘密・権限・承認の経路、外部への公開、データの移行と保存の形、公開したコントラクト（今の使い方が動かなくなる変え方だけ）、内部統制に関係する所のどれかに触れる"}, "down": {"mode": "light", "step": "build", "when": "秘密・権限・承認の経路、外部への公開、データの移行と保存の形、公開したコントラクト、内部統制に関係する所のどれにも触れないうえ、変更が振る舞いもプログラムの構造も変えない局所の変更に収まる"}}},
     {"id": "approve_design", "label": "設計の承認を待つ", "run": "approve", "what": "設計", "reject": "design", "no_design_review": "秘密・権限・承認の経路、外部への公開や送信、データの移行と保存の形、利用者に公開したコントラクトのどれも変えないと判定したので、設計のレビューをせずに承認へ進んだ"},
     {"id": "build", "label": "AI がコードを書く", "run": "ai", "prompt": "build.md", "seconds": 5400, "rules": "承認された設計に沿って、受け入れ条件を確かめるテストを先に書く"},
     {"id": "docs", "label": "AI が文書の一式を実物に合わせる", "run": "docs", "prompt": "docs.md", "seconds": 1800},
     {"id": "check", "label": "検査を流す", "run": "check", "seconds": 1200, "repair": "fix"},
     {"id": "review", "label": "AI が差分をレビューする", "run": "review", "prompt": "review.md", "schema": "review.schema.json", "seconds": 1800, "rounds": 2, "must": ["critical", "major"], "repair": "fix"},
+    {"id": "switch_deploy", "label": "AI がデプロイの前にモードを切り替えるか決める", "run": "switch", "prompt": "switch.md", "schema": "switch.schema.json", "seconds": 600, "to": {"up": {"mode": "strict", "step": "review_design", "when": "秘密・権限・承認の経路、外部への公開、データの移行と保存の形、公開したコントラクト（今の使い方が動かなくなる変え方だけ）、内部統制に関係する所のどれかに触れる"}}},
     {"id": "pr", "label": "PR を出す", "run": "pr"},
     {"id": "verify", "label": "検証ブランチへ出してデプロイを待つ", "run": "verify", "seconds": 5400, "interval": 30},
     {"id": "approve_merge", "label": "本番へのマージの承認を待つ", "run": "approve_merge", "what": "本番へのマージ"},
