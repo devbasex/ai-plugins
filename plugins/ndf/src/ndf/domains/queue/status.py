@@ -8,10 +8,21 @@ from typing import Any, Optional
 
 from ndf.contracts import result
 from ndf.core import places
-from ndf.domains.queue import plan, priority, scope
+from ndf.domains.queue import concurrency, plan, priority, scope
 from ndf.domains.queue.account_usage import LIMITED, RESETS
 from ndf.domains.queue.pause import paused
-from ndf.domains.queue.shape import ANSWERS, APPROVALS, BASE_RED, NEWER_VERSION, RELEASE_ASK, REPEATED, VERIFYING, initial, new_entry
+from ndf.domains.queue.shape import (
+    ANSWERS,
+    APPROVALS,
+    BASE_RED,
+    NEWER_VERSION,
+    RELEASE_ASK,
+    REPEATED,
+    VERIFYING,
+    initial,
+    new_entry,
+    slots_used,
+)
 from ndf.domains.run import report
 
 # 認証が切れて判断と新しい ndf run を止めている項目の result
@@ -83,11 +94,14 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
     pause = paused(folder)
     phase = "running" if pause is None else "pausing" if stopping else "paused"
     ranks, allowed = priority.priorities(folder), scope.scopes(folder)
+    limit, running = concurrency.saved_limit(folder) or state.get(concurrency.LIMIT), slots_used({"repos": entries})
     metrics = {
         "status_version": STATE_FORMAT,
         "state": phase,
         "stopping": stopping if pause is not None else 0,
         "cycle": state["cycle"],
+        concurrency.LIMIT: limit,
+        "running": running,
         "repos": [
             {
                 "repo": m,
@@ -107,7 +121,7 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
         "usage": state.get("usage"),
         NEWER_VERSION: state.get(NEWER_VERSION),
     }
-    summary = f"計画の状態は {phase}。{len(items)} 件の Issue が計画にある"
+    summary = f"計画の状態は {phase}。{len(items)} 件の Issue が計画にある。流している ndf run は {running} 件（上限は {limit or '未定'}）"
     if (usage := state.get("usage")) is not None and usage["state"] == LIMITED:
         summary += f"。すべてのアカウントが上限なので、リセット（{usage[RESETS] or '分からない時刻'}）まで新しい ndf run を始めない"
     if (moved := state.get(NEWER_VERSION)) is not None and runner is None:

@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from ndf.contracts import limits
-from ndf.domains.queue import priority
+from ndf.domains.queue import concurrency, priority
 from ndf.domains.queue.account_usage import LIMITED
 from ndf.domains.queue.port import World
 from ndf.domains.queue.shape import AGAIN, ANSWERS, BASE_RED, START, fix_of, locked_issues, outside_scope, slots_used
@@ -50,7 +50,7 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
     if resting or (usage is not None and usage["state"] == LIMITED):
         return []
     out: list[tuple[str, int, str]] = []
-    free = (world.concurrency if usage is None else usage["slots"]) - slots_used(state)
+    free = (concurrency.effective_limit(state, world) if usage is None else usage["slots"]) - slots_used(state)
     ranked = priority.by_priority(state["repos"])
     ready = {main: entry for main, entry in ranked if not entry.get("auth")}  # 認証が切れたリポジトリは始めない
     for main, entry in ready.items():

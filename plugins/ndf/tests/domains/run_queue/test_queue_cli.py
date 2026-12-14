@@ -413,7 +413,16 @@ def test_優先は別の値を渡すと変わり_tmux_の中の起動し直し�
     assert priority.priorities(folder) == {str(repo): 1}
 
 
-@pytest.mark.parametrize("argv", [["--priority", "0"], ["--priority", "1", "--status"], ["--priority", "1", "--leave"]])
-def test_優先は_1_以上で_計画へ加えるときだけ受け取る(repo: Path, argv: list[str]) -> None:
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--priority", "0"],
+        ["--priority", "1", "--status"],
+        ["--priority", "1", "--leave"],
+        ["--concurrency", "0"],
+        ["--concurrency", "2", "--status"],
+    ],
+)
+def test_優先と上限は_1_以上で_計画へ加えるときだけ受け取る(repo: Path, argv: list[str]) -> None:
     with pytest.raises(SystemExit):
         queue_cli.main(argv)
