@@ -1,32 +1,26 @@
 ---
 name: development-workflow
-description: "Classify a change into 5 workflow modes and route it to the required steps. Use when deciding how much process a change needs（モード判定・工程の振り分け）."
+description: "Take issues from code to merge and release with ndf run / ndf queue, in any repository phase and branch strategy. Use when starting or continuing development work（Issue を進めて・開発を始める・工程の振り分け）."
 ---
 
 # 開発ワークフローの振り分け
 
-変更内容をモードへ分類し、必要な工程だけを起動する。**全変更にフル工程を課さない。**
-判定の結果として返すもの（モード・必須工程・次のコマンド）の形は「3. 判定結果を出力する」にある。
-
-**判定基準を持つのはこの Skill だけである。** 他の Skill とエージェント定義は、判定結果を受け取る側に徹する。
-同じ基準を複数箇所へ書くと、モードを追加・変更したときに片方だけが古くなる。
-
-ステップ・パイプライン・セッションなどの語の意味は [references/glossary.md](references/glossary.md) にある。
-
-## 初期開発（`phase` が `initial`）
-
-**`.ndf/project.json` の `phase` が `initial` のリポジトリでは、この Skill は「Issue の番号を決めて `ndf run` を打ち、結果を報告する」だけで終わる。ここで読み終えてよい（以降のセクションは初期開発でないリポジトリの流れ）。** モード判定・承認ゲート・フェーズごとのプランは使わない。工程はスクリプトが最後まで進める。
+**開発は、リポジトリのフェーズ（`.ndf/project.json` の `phase`）とブランチ戦略によらず、`ndf run` か `ndf queue` で進める。**
+この Skill の仕事は、Issue の番号を決めてコマンドを打ち、承認の質問を利用者へ渡し、結果を報告することである。モード・工程・承認の要否はスクリプトが設定から決めるので、会話では判定しない。
 
 ```bash
-ndf run 5741 5742 --concurrency 5 --release patch   # Issue ごとに 作業場所 → コード → 検査 → PR → CI とマージ → 片付け
+ndf run 5741 5742 --concurrency 5   # 決まった Issue を、作業場所 → コード → 検査 → PR → CI とマージ → 片付け まで進める
+ndf queue --detach                  # 開いている Issue から選んで、待ち行列を流し続ける
 ```
 
-- 形は `ndf run <Issue の番号>... [--concurrency 5] [--release patch|minor|major]`。止まったら同じコマンドを実行すると続きから進む。結果は JSON と読める文で、Issue ごとのマージした PR か、止まった工程と理由が返る。Issue 無しの `ndf run --release <幅>` はバージョンを上げて出すだけを行う
 - リクエストが Issue になっていなければ、要点だけの短い Issue を起票してから打つ
-- 長く動くので Bash の `run_in_background` で打ち、完了の通知を待つ。待つ間に別の作業を進めてよい
-- 止まった Issue があれば、理由を利用者に伝え、直せるものは直してもう一度実行する
-- `ndf queue --detach` で待ち行列を流し続けるときは、結果の `next`（`ndf queue --wait`）を Bash の `run_in_background`（`timeout` は 2400000）で打つ。知らせる事象が出るか約 30 分で戻るので、**戻るたびに要約を利用者へ短く報告し、結果の `next` を同じ形で実行する**。`next` が無ければ計画を回すプロセスが居ないので、利用者へ伝えて回し直す
-- **途中で承認を聞かない。** 人に聞くのは、検証用の環境の外に残る取り返しのつかない操作の直前だけである
+- 長く動くので `ndf run` は Bash の `run_in_background` で打ち、完了の通知を待つ。結果には、Issue ごとのマージした PR か、止まった工程と理由が載る。止まったら理由を利用者に伝え、直せるものは直して同じコマンドを打つと続きから進む
+- **承認で止まったら（結果の `waiting`）、`approval` の材料と PR の URL を見せて `AskUserQuestion` で聞く（人のいない実行では聞かず、[asking.md](references/asking.md) の「人のいない実行」のとおりに終える）。** 利用者が回答した後にだけ `ndf run <番号> --approve`（却下は `--reject <理由>`）を打つ。`on_github` があれば、GitHub での人のマージかレビューの承認を待ち、済んだら同じコマンドを打つ。`ndf queue` の承認は `ndf queue --ask "#<番号> を承認する"` で渡す
+- バージョンを出すのは `ndf run --release <patch|minor|major>` で、Issue の番号と一緒に渡せばマージの後に出す。版上げの PR の承認は `ndf run --release <幅> --approve` で渡す
+- `ndf queue --detach` の後は、結果の `next`（`ndf queue --wait`）を Bash の `run_in_background`（`timeout` は 2400000）で打つ。知らせる事象が出るか約 30 分で戻るので、**戻るたびに要約を利用者へ短く報告し、結果の `next` を同じ形で実行する**。`next` が無ければ計画を回すプロセスが居ないので、利用者へ伝えて回し直す
+- スクリプトが求める承認のほかに人へ聞くのは、検証用の環境の外に残る取り返しのつかない操作の直前だけである
+
+**ここで読み終える。** 以降は 11 系の流れで、新しい作業には使わない。11 系で始めたスプリント・並列開発計画（`ndf progress`・`ndf lanes` の記録があるもの）を終えるときと、ほかの Skill がセクションを名指ししたときだけ読む。語の意味は [references/glossary.md](references/glossary.md) にある。
 
 ## 判定する単位
 
