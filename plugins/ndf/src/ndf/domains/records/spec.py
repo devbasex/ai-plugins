@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import contextlib
 import errno
-import json
 import os
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -128,10 +127,10 @@ def relink_glossary(root: Path, removed: set[str], texts: Mapping[str, str], ove
     applied = sd.apply_plan(g, plan) if plan is not None else g
     # 上限を超えるコンテキストがあれば、SSOT を書く前に止まる
     gd.render_files(applied, lay)
-    if plan is not None:
-        (root / lay.source).write_text(json.dumps(applied, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    saved = glossary.save(root, lay, applied) if plan is not None else []
     written = [row["path"] for row in glossary.render(root, check=False)]
-    return [lay.source, *written]
+    ignored = glossary.git_ignored(root, written)  # 追跡しない文書はコミットに入れない（git add が断る）
+    return [*dict.fromkeys([lay.source, *saved]), *(p for p in written if p not in ignored)]
 
 
 def commit(root: Path, paths: Sequence[str], message: str) -> str:

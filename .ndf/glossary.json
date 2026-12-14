@@ -2,6 +2,7 @@
   "version": 1,
   "format": "json",
   "source": "docs/glossary/glossary.json",
+  "terms_dir": "docs/glossary/terms",
   "document": "docs/glossary.md",
   "check": {
     "paths": [
@@ -18,7 +19,8 @@
       "plugins/*/skills/**/*.md",
       "docs/*/requirements.md",
       "docs/*/design.md",
-      "docs/*/detail/*.md"
+      "docs/*/detail/*.md",
+      "docs/*/fragments/**/*.md"
     ],
     "banned": {
       "words": [
@@ -82,6 +84,7 @@
         ".ndf/mvv.json",
         ".ndf/glossary.json",
         "docs/glossary/glossary.json",
+        "docs/glossary/terms/**",
         "docs/glossary.md",
         "plugins/ndf/tests/",
         "plugins/ndf/skills/qa-security-scan/02-auth-checklist.md",

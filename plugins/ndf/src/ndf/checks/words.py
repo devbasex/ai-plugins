@@ -71,13 +71,20 @@ def banned_words(repo_root: Path, config_name: str) -> BannedWords:
     if not config_path.is_file():
         return BannedWords({}, frozenset())
     config = _read(config_path)
-    glossary = _read(repo_root / config["source"])
+    glossary = _glossary_from(repo_root, config)
     standalone = _standalone_from(glossary)
     every = {**standalone, **_words_from(config, glossary)}
     moving = _migrating_from(config) - set(_banned_from(config))
     reasons = {w: r for w, r in every.items() if w not in moving}
     migrating = {w: f"{r}{MIGRATING}" for w, r in every.items() if w in moving}
     return BannedWords(reasons, frozenset(standalone), _exempt_from(glossary), migrating)
+
+
+def _glossary_from(repo_root: Path, config: Mapping[str, Any]) -> dict[str, Any]:
+    """用語集の `source` に、語の断片（設定の `terms_dir` の `*.json`。1 語 1 ファイル）を足したもの。"""
+    glossary = _read(repo_root / config["source"])
+    parts = sorted((repo_root / config["terms_dir"]).glob("*.json")) if "terms_dir" in config else []
+    return {**glossary, "terms": [*glossary["terms"], *(_read(p) for p in parts)]}
 
 
 def _banned_from(config: Mapping[str, Any]) -> list[str]:

@@ -1,0 +1,67 @@
+name: Docs branch
+
+# main へのマージの後に、文書の断片（docs/<対象>/fragments/）と用語集から文書を組み立て、組み立て専用のブランチ docs へ
+# push する（#6088）。組み立てた文書はリポジトリで追跡しないので、読む人は docs のブランチを GitHub の画面で読み、
+# AI は git fetch の後に git show origin/docs:<パス> で読む。閲覧の権限はリポジトリと同じで、GitHub Pages は使わない。
+#
+# - docs のブランチへ書くのはこの workflow だけ。concurrency で書き込みを 1 本ずつにし、毎回 main の先頭から作り直した
+#   1 つのコミットで置き換える（前の中身と衝突しない）。CI 以外の push は ruleset で禁じる
+# - GITHUB_TOKEN の push は workflow を起動しない（docs のブランチで CI は走らない）
+# - 断片の無いモジュール・工程があっても組み立てた文書は置き、警告で知らせる（Pull Request では glossary.yml が止める）
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: docs-branch
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: 0.13.7
+          enable-cache: true
+          cache-dependency-glob: plugins/ndf/uv.lock
+      - name: Build the documents from their fragments
+        run: |
+          plugins/ndf/bin/ndf records docs build > "$RUNNER_TEMP/build.json" || true
+          jq . "$RUNNER_TEMP/build.json"
+          # 組み立てられなかったとき（ok でも check_failed でもない）は、欠けた文書で docs のブランチを置き換えずに落ちる
+          jq -e '.status == "ok" or .cause.kind == "check_failed"' "$RUNNER_TEMP/build.json" > /dev/null
+          jq -e '.status == "ok"' "$RUNNER_TEMP/build.json" > /dev/null || echo "::warning::断片の無いモジュール・工程がある（上の items）"
+      - name: Render the glossary documents
+        run: plugins/ndf/bin/ndf records glossary render
+      - name: Push the built documents to the docs branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          out="$(mktemp -d)"
+          mkdir -p "$out/docs"
+          tar -C docs --exclude='./*/fragments' -cf - . | tar -C "$out/docs" -xf -
+          # docs/ の外（plugins/ など）は docs のブランチに無いので、相対リンクを main のファイルへ向ける
+          find "$out/docs/ndf" "$out/docs/glossary" -name '*.md' -exec \
+            sed -i -E "s#\]\((\.\./)+plugins/#](https://github.com/${GITHUB_REPOSITORY}/blob/main/plugins/#g" {} +
+          {
+            echo "# 組み立てた文書"
+            echo
+            echo "このブランチは CI（.github/workflows/docs-branch.yml）が main の ${GITHUB_SHA} から組み立てた文書を置く。"
+            echo "手で直さない。直すときは main の docs/<対象>/fragments/ の断片か、用語集の元データを直す。"
+            echo
+            echo "- [NDF の文書](docs/ndf/README.md)"
+            echo "- [用語集](docs/glossary.md)"
+          } > "$out/README.md"
+          cd "$out"
+          git init -q -b docs
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "docs: ${GITHUB_SHA} から組み立てた文書"
+          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:docs

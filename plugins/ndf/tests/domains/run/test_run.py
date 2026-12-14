@@ -615,6 +615,37 @@ def test_上限を超える本文は長いセクションから縮め_Issue_と�
     assert "- Issue に表を残す" in body and "<!-- ndf-run: code=" in body and body.endswith("Refs #7\n")
 
 
+def test_断片の一式なら_先頭の断片の_covers_で章を決め_新しい断片を足させる(repo: Path) -> None:
+    for name, covers in {"one": ["src/**"], "other": ["lib/**"]}.items():
+        chapter = repo / "docs/app/fragments/detail" / name
+        chapter.mkdir(parents=True)
+        (chapter / "00100.md").write_text(f"---\ncovers: {json.dumps(covers)}\n---\n")
+        (chapter / "00200.md").write_text(f"# {name}\n")
+    (repo / "docs/app/fragments/design").mkdir(parents=True)
+    (repo / "docs/app/fragments/design/00100.md").write_text("# 設計\n")
+    (repo / "docs/app/detail").mkdir(parents=True)
+    (repo / "docs/app/detail/one.md").write_text('---\ncovers: ["src/**"]\n---\n')  # 手元で組み立てた写し（数えない）
+    git(repo, "add", "-A")
+    git(repo, "commit", "-m", "文書")
+    git(repo, "push")
+    outside = Fake(repo)
+
+    def ask(prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
+        (worktree / "src").mkdir(exist_ok=True)
+        (worktree / "src/x.py").write_text("1\n")
+        if outside.prompts:
+            (worktree / "docs/app/fragments/detail/one/00250-1.md").write_text("足した\n")
+        return Fake.ask(outside, prompt, worktree, seconds)
+
+    outside.ask = ask  # type: ignore[method-assign]
+    data = drive(repo, outside)
+    assert (data["status"], data["docs"]) == ("done", "docs/app/fragments/detail/one/00250-1.md")
+    prompt = outside.prompts[1]
+    assert "- docs/app/fragments/detail/one（変えたファイル: src/x.py）" in prompt
+    assert "- docs/app/fragments/design" in prompt and "other" not in prompt and "docs/app/detail/one.md" not in prompt
+    assert "既存の断片に行を足さず" in prompt and "git show origin/docs:" in prompt
+
+
 class Hub:
     """片付けが読む PR（head のブランチ → PR）。"""
 

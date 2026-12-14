@@ -2,6 +2,8 @@
 
     ndf records glossary render [--check]          # 用語集の文書をコンテキストごとのファイルと索引に作る
     ndf records glossary meanings                  # 意味の説明に残った廃止した語
+    ndf records docs build [--check]               # 文書の断片（docs/<対象>/fragments/）から文書を組み立て、断片の無いモジュール・工程を知らせる
+    ndf records docs split <文書>...                # 組み立てた形の文書を断片へ分ける（断片の形へ移すとき）
     ndf records spec finalize --spec <F>... [--remove <設計>...] [--source-of <語>=<F>...] [-m <件名>]
     ndf records handoff check <文書> [--trim --history <退避先>]
     ndf records usage stop                         # SubagentStop の hook の入力（標準入力）を使用量ログへ 1 行書く
@@ -54,6 +56,7 @@ from ndf.domains.records import (
     close_decide,
     close_release,
     design_check,
+    doc_parts,
     glossary,
     gws,
     handoff,
@@ -71,6 +74,7 @@ from ndf.core import acceptance_port, branch_strategy, durable, issue_body, star
 from ndf.core.plan import runner as plan_runner
 from ndf.progress import command, definition, flow, invoke, model, stage_inputs, store
 from ndf.progress.invoke import INPUT_ENV
+from ndf.domains.records import doc_parts_decide as dpd
 from ndf.domains.records import glossary_decide as gd
 from ndf.domains.records import spec_decide as sd
 from ndf.domains.records.mvv_decide import State
@@ -122,6 +126,20 @@ def _glossary_render(args: argparse.Namespace, root: Path) -> dict[str, Any]:
         return result.stopped(TOOL, "check_failed", f"用語集の文書が SSOT と違う: {len(differ)} 件", items=differ)
     verb = "今と違う" if args.check else "書いた"
     return result.result(TOOL, result.OK, f"用語集の文書: {verb}ファイル {len(differ)} 件", differ)
+
+
+def _docs_build(args: argparse.Namespace, root: Path) -> dict[str, Any]:
+    built = doc_parts.build_docs(root, args.check)
+    missing = doc_parts.uncovered(root)
+    if missing:
+        return result.stopped(TOOL, "check_failed", f"断片の無いモジュール・工程が {len(missing)} 件ある", items=missing)
+    verb = "組み立てられる" if args.check else "組み立てた"
+    return result.result(TOOL, result.OK, f"文書の断片から{verb}文書: {len(built)} 本", built)
+
+
+def _docs_split(args: argparse.Namespace, root: Path) -> dict[str, Any]:
+    written = [row for doc in args.documents for row in doc_parts.split_doc(root, doc)]
+    return result.result(TOOL, result.OK, f"文書を断片へ分けた: {len(written)} 個", written)
 
 
 def _spec(args: argparse.Namespace, root: Path) -> dict[str, Any]:
@@ -830,6 +848,13 @@ def _parser() -> argparse.ArgumentParser:
     render.add_argument("--check", action="store_true", help="書かずに、今と違うファイルを出す")
     render.set_defaults(handler=_glossary_render)
     g.add_parser("meanings").set_defaults(handler=_glossary_meanings)
+    d = sub.add_parser("docs").add_subparsers(dest="action", required=True)
+    build = d.add_parser("build")
+    build.add_argument("--check", action="store_true", help="書かずに、組み立てられるかと断片の無いモジュール・工程を見る")
+    build.set_defaults(handler=_docs_build)
+    split = d.add_parser("split")
+    split.add_argument("documents", nargs="+", metavar="文書", help="分ける文書（docs/<対象>/<文書のパス>.md）")
+    split.set_defaults(handler=_docs_split)
     _add_spec(sub)
     _add_handoff(sub)
     _add_usage(sub)
@@ -856,6 +881,8 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
     except GitError as exc:
         return result.stopped(TOOL, "precondition", f"リポジトリを読めない: {exc}")
     except glossary.GlossaryError as exc:
+        return result.stopped(TOOL, "precondition", str(exc))
+    except dpd.PartsError as exc:
         return result.stopped(TOOL, "precondition", str(exc))
     except github_mod.GitHubError as exc:
         return result.stopped(TOOL, "transient", f"GitHub を読めない: {exc}")

@@ -161,7 +161,7 @@ ndf queue --status          # 今の状態と、回答を待っている質問�
 ndf queue --ask "#120 を承認する"   # 要望と承認を伝える
 ```
 
-仕組みの詳細は [docs/ndf/detail/queue.md](./docs/ndf/detail/queue.md) にあります。
+仕組みの詳細は [docs/ndf/detail/queue.md](https://github.com/devbasex/ai-plugins/blob/docs/docs/ndf/detail/queue.md) にあります。
 
 ## 何が入っているか
 
@@ -217,6 +217,7 @@ Claude Code向け core 50個、Codex向け core 46個です（配る先は [mani
 | --- | --- |
 | NDF の使い方の詳細 | [plugins/ndf/README.md](./plugins/ndf/README.md)、[docs/ndf-plugin-reference.md](./docs/ndf-plugin-reference.md) |
 | 並行開発の役割と用語 | [docs/ndf-parallel-model.md](./docs/ndf-parallel-model.md) |
+| NDF の設計の文書と用語集 | [NDF の文書](https://github.com/devbasex/ai-plugins/blob/docs/docs/ndf/README.md)・[用語集](https://github.com/devbasex/ai-plugins/blob/docs/docs/glossary.md)（CI が `docs/ndf/fragments/` の断片と用語集の元データから組み立て、`docs` のブランチに置く） |
 | バージョンごとの変更点 | [GitHub Releases の一覧](https://github.com/devbasex/ai-plugins/releases) |
 | 過去の版へ戻す | [docs/versioning-and-distribution.md の「利用者が過去の版へ戻る」](./docs/versioning-and-distribution.md#利用者が過去の版へ戻る) |
 | 質問・不具合の報告・要望 | [SUPPORT.md](./SUPPORT.md) |

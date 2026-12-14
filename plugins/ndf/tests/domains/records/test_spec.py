@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import subprocess
 from pathlib import Path
 
 import git_sandbox
@@ -75,6 +76,14 @@ def test_finalize_moves_the_source_renders_and_removes_the_design(tmp_path: Path
     assert not (root / "issues" / "d.md").exists()
     g = json.loads((root / "glossary.json").read_text(encoding="utf-8"))
     assert g["terms"][0]["source"] == "docs/a.md"
+
+
+def test_finalize_leaves_out_documents_git_ignores_because_git_add_refuses_them(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    (root / ".gitignore").write_text("/docs/words.md\n/docs/words/\n", encoding="utf-8")
+    paths = spec.finalize(root, ["docs/a.md"], ["issues/d.md"], {})
+    assert paths == ["docs/a.md", "glossary.json", "issues/d.md"]
 
 
 def test_finalize_matches_the_design_written_another_way(tmp_path: Path) -> None:

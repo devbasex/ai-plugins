@@ -4,7 +4,10 @@ name: Glossary
 #
 # 11 系の ndf records glossary で、生成した文書が用語集の源と一致し、どのコンテキストも上限の行数に収まること
 # （render --check）と、意味の説明に廃止した語が無いこと（meanings）を見る。追加した行の廃止した語は、
-# プラグインの中は ndf check の banned-word が見る。
+# プラグインの中は ndf check の banned-word が見る。生成した文書を追跡しないリポジトリでは、render --check は上限の行数だけを見る。
+#
+# 同じジョブで、文書の断片（docs/<対象>/fragments/）から文書を組み立てられることと、断片の無いモジュール・工程が
+# 無いこと（ndf records docs build --check）を見る（#6088）。組み立てた文書は docs-branch.yml が docs のブランチへ置く。
 on:
   pull_request:
   # merge queue の一時コミットで必須のチェックを回す（#3672 の手順 3）
@@ -27,3 +30,5 @@ jobs:
         run: plugins/ndf/bin/ndf records glossary render --check
       - name: Check the meanings for deprecated words
         run: plugins/ndf/bin/ndf records glossary meanings
+      - name: Check that the documents build from their fragments and cover every module and step
+        run: plugins/ndf/bin/ndf records docs build --check
