@@ -482,6 +482,22 @@ def test_head_moved_after_asking_is_not_approved(made: SimpleNamespace) -> None:
     assert made.hub.merges == []
 
 
+def test_approval_names_the_version_and_merges_the_approved_head(made: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    """承認の材料はバージョンを持ち、`--approve` は承認したコミットを `expect_head` にしてマージする（#6010）。"""
+    _develop_to_main(made, "production")
+    assert run_release.next_versions(made.work) == {"patch": "1.2.4", "minor": "1.3.0", "major": "2.0.0"}
+    assert made.hub.created == []  # 読むだけで、版上げの PR を作らない
+    with pytest.raises(run_release.ApprovalWaiting) as waiting:
+        run_release.release("patch", made.work)
+    sent: list[tuple[int, str]] = []
+    merge = made.hub.merge
+    monkeypatch.setattr(made.hub, "merge", lambda n, expect_head, **kw: (sent.append((n, expect_head)), merge(n, expect_head, **kw))[1])
+    run_release.release("patch", made.work, approve=True)
+    approval = waiting.value.approval
+    assert approval["version"] == "1.2.4"
+    assert sent[0] == (9, approval["head"])
+
+
 def _other_machine_takes(made: SimpleNamespace, number: int, now: datetime | None = None) -> None:
     other = made.work.parent / "other"
     git_sandbox.sh(made.work.parent, "clone", "-q", str(made.origin), str(other))

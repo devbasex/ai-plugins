@@ -63,7 +63,7 @@ class ApprovalWaiting(ReleaseError):
 
 @dataclass(frozen=True)
 class _Run:
-    """1 回のリリースで使うもの。`tip` は版上げの PR の元になるブランチの先頭、`source` はその元になるブランチ、`target` は PR の宛て先、`unit` はバージョンを上げるユニット、`held` は版上げのロック。
+    """1 回のリリースで使うもの。`tip` は版上げの PR の元になるブランチの先頭、`source` はその元になるブランチ、`target` は PR の宛て先、`unit` はバージョンを上げるユニット、`held` は版上げのロック（読むだけなら None）。
 
     元と宛て先はリリース方式（`release_strategy`）が決める（`branch_strategy.route_of`。`merge_base_branch` と `release_branch` は
     base → production、ほかは production → production）。`release_branch` の経路の元は、選んだスプリントを集める本番ブランチだが、
@@ -77,11 +77,11 @@ class _Run:
     target: str
     strategy: branch_strategy.Strategy
     unit: version_store.Unit
-    held: lock.Held
+    held: Optional[lock.Held]
 
     def keep_lock(self) -> None:
         """版上げのロックの期限を延ばす。別のマシンに取り直されていれば、続けずに止まる。"""
-        if not self.held.keep():
+        if self.held is not None and not self.held.keep():
             raise ReleaseError("版上げのロックを別のマシンが取り直した（期限が切れていた）。そのマシンが続きを進める")
 
     @property
@@ -124,7 +124,7 @@ def _release_locked(level: str, held: lock.Held, repo: Path, runs: Sequence[Mapp
         run.keep_lock()
         _await_ci(run, pull)
         run.keep_lock()
-        _hold_for_approval(run, pull, approve)
+        _hold_for_approval(run, version, pull, approve)
         pull = _land_pull(run, pull)
     run.keep_lock()
     released = _await_release(run, version, pull)
@@ -136,7 +136,14 @@ def _release_locked(level: str, held: lock.Held, repo: Path, runs: Sequence[Mapp
     return row
 
 
-def _start_run(repo: Path, held: lock.Held) -> _Run:
+def next_versions(repo: Path) -> dict[str, str]:
+    """バージョン種別ごとの、次に出るバージョン。何も書かず、版上げのロックも取らない。"""
+    run = _start_run(repo, None)
+    current = _current_version(run, run.store(run.git.workdir()))
+    return {level: version_decide.next_version(current, level, version_decide.PRODUCTION) for level in version_decide.LEVELS}
+
+
+def _start_run(repo: Path, held: Optional[lock.Held]) -> _Run:
     """版上げの PR の元と宛て先のブランチとタグを取得し、元の先頭の設定からバージョンを上げるユニット（`release.plugin`。無ければ先頭のユニット）を決める。"""
     main_dir, remote = git.Git(repo).main_and_remote()
     repo_git = git.Git(main_dir)
@@ -240,7 +247,7 @@ def _remove_place(run: _Run, path: Path) -> None:
         run.git.run("worktree", "remove", "--force", str(path))
 
 
-def _hold_for_approval(run: _Run, pull: github.Pull, approve: bool) -> None:
+def _hold_for_approval(run: _Run, version: str, pull: github.Pull, approve: bool) -> None:
     """開発のブランチから本番ブランチへ入る版上げの PR は、承認した先頭でなければ `ApprovalWaiting` で止まる。
 
     ブランチが別の設定は承認の設定（`approval`）を必ず持つので、フェーズを見ない（`Strategy.production_approval`。#6065）。"""
@@ -255,7 +262,7 @@ def _hold_for_approval(run: _Run, pull: github.Pull, approve: bool) -> None:
         return
     numbers = _pulls_since(run, run.store(run.git.workdir()))
     records = report.issue_records(folder)
-    material = gate.release_material("本番へのリリース", pull, run.hub.repo, numbers, records)
+    material = {"version": version, **gate.release_material("本番へのリリース", pull, run.hub.repo, numbers, records)}
     if held.get("pr") == pull.number and not same:
         material["reask"] = f"承認を求めた {str(held['head'])[:12]} の後に版上げの PR の先頭が {pull.head_sha[:12]} に変わった"
     path.write_text(json.dumps({"pr": pull.number, "head": pull.head_sha, "approved": False}) + "\n", encoding="utf-8")

@@ -45,6 +45,7 @@ from ndf.domains.queue.shape import (
     BASE_LOOSE,
     BASE_RED,
     CHECK_MISSING,
+    DONE,
     FACTS,
     FACTS_AT,
     FINISHED,
@@ -52,14 +53,19 @@ from ndf.domains.queue.shape import (
     NEWER_VERSION,
     PATROL,
     RELEASE_HELD,
+    RELEASE_RUN,
     RETRIED,
+    RUNNING,
     STALLED,
     STUCK,
     VERIFYING,
+    WAITING,
     fix_of,
     locked_issues,
     locks_to_renew,
     put_fix_first,
+    release_row,
+    release_state,
     replace_row,
     requeue_unblocked,
     shown_issues,
@@ -257,13 +263,35 @@ def _check_auth(world: World, main: str, entry: Mapping[str, Any]) -> Optional[d
     return expired
 
 
+def _observe_release(world: World, main: str, entry: dict[str, Any]) -> None:
+    """起動した版上げが終わっていれば結果を読み、承認待ちなら人への質問に、失敗なら理由つきで計画に残す。完了なら外す（#6010）。
+
+    承認待ちと失敗では、前の判断が残した次の版上げも捨てる（同じ所で止まるだけなので、次の判断が決め直す）。"""
+    if release_state(entry) != RUNNING or world.releasing(main):
+        return
+    got, level = world.release_result(main), entry[RELEASE_RUN]["level"]
+    if got["state"] == DONE:
+        entry[RELEASE_RUN] = None
+        return
+    entry["release"] = None
+    if got["state"] == WAITING:  # 回答の照らし合わせに、材料の PR とバージョンを使う
+        pull = got["approval"]["pr"]
+        name = f"#{pull.rsplit('/', 1)[1]}"
+        got["reason"] = (
+            f"版上げの PR {pull} を本番へマージするか（バージョン {got['approval']['version']}。何を承認するかと材料は approval）。"
+            f"ndf queue --ask で回答する（例「{name} を承認する」「{name} はまだ出さない」）"
+        )
+    entry[RELEASE_RUN] = release_row(level, **got)
+
+
 def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional[Mapping[str, Any]]) -> list[str]:
     """1 つのリポジトリの流している `ndf run` の状態を読んで計画を直し、判断へ渡す出来事を返す。"""
     release_version_stops(entry)
     forget_user_stops(entry)
     _read_shared(world, main, entry)
-    read_release_hold(world, main, entry)
     world.sweep_scratch(main)
+    _observe_release(world, main, entry)
+    read_release_hold(world, main, entry)
     states = world.run_states(main, entry["running"])
     stalled = [n for n in entry["running"] if states[n][0] == STALLED]
     if stalled:  # 進まない `ndf run` は止めてから判断へ渡す。止まりの記録が残るので、判断で戻せば止まった工程から続く
