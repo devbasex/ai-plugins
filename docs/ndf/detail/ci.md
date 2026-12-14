@@ -114,6 +114,10 @@ flowchart LR
 
 承認に結び付いたマージを merge queue で送るときは、承認と設定のバージョンを NDF だけで照らす（結果の `outputs.queue_check` は `self`）。入れる前に先に並ぶ PR が設定を変えうるかを確かめて待ち、入れた後も待つ間に承認を読み直し、有効でなくなれば自分の項目だけを外す。マージされた後も、入った設定と承認を突き合わせる。キューの側に検査のワークフローを置いて照らす形は持たない。その検査を必須にするには組織のルールセット（GitHub の Enterprise プラン）が必要で、使える利用者がいないためである。
 
+承認に結び付いたマージは、`merge.method` が `direct` か保護のある `strict` でも断らない。送る直前に承認した条件と本番ブランチの保護を NDF が確かめてから通常のマージで送り、事前に防げない違いはマージの後に結果の値で知らせる。断ると利用者が画面で手でマージするほかなく、承認の後に増えた内容を誰も確かめないためである（決定と条件は [ndf-release-approval-plain-merge.md](../../specifications/ndf-release-approval-plain-merge.md)）。
+
+承認の証跡を求めるのは開発の工程の PR だけで、工程の外で作った PR は、本番へ自動で届く設定でも承認を求めずにマージする。工程の PR かは、head のブランチ名と、PR を開いてからのマージ先の設定の版という GitHub から読んだ値だけで見分け、`ndf ci merge` が送る直前にも見分け直す。hook は見分けず、対象を付けた `ndf ci merge` へ案内する。見分けられないときは、NDF が無いときと同じく止めず、承認も求めない（[ndf-production-merge-approval.md](../../specifications/ndf-production-merge-approval.md) の「工程の外の PR と判定できないとき」）。
+
 `ndf run` のマージの流れ（遅れたらマージ先をマージする、merge queue から外れたら直させる）は [自動開発](run.md#直す流れ) にある。
 
 ## 同時に動かす数

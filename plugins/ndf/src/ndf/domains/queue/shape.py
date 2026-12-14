@@ -29,6 +29,8 @@ RETRIED = "retried"
 APPROVALS, ANSWERS = "approvals", "answers"
 # 計画のリポジトリの、確かめ待ち・同じ失敗で流すのをやめた種類・失敗の種類ごとの止まった Issue・バージョンを出すかの質問の項目
 VERIFYING, REPEATED, FAILURES, RELEASE_ASK = "verifying", "repeated", "failures", "release_ask"
+# 自動の PATCH を前のバージョンから最短の間隔が過ぎるまで待たせている理由の項目。待たせていなければ None（#6076）
+RELEASE_HELD = "release_held"
 # 計画のリポジトリの、起動した版上げ（`ndf run --release`）の項目と、その状態: 動いている・版上げの PR の承認を待つ・承認を受けて続きの起動を待つ・
 # 失敗した。完了は計画に残さない（#6010）
 RELEASE_RUN = "release_run"
@@ -69,7 +71,7 @@ def new_entry() -> dict[str, Any]:
     `facts` は計画に出る Issue の題と開いた blocked by の相手、`facts_at` はそれを読んだ時刻（#5998）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
-        RELEASE_RUN: None,
+        RELEASE_HELD: None, RELEASE_RUN: None,
         FAILURES: {}, REPEATED: [], VERIFYING: [], APPROVALS: [], ANSWERS: [], BASE_RED: None, "leaving": False,
         "auth": {}, "locked": [], "blocked": [], UNBLOCK: [], "name": None, "foreign": [], priority.RANK: None, "version": None,
         SCOPE: None, AUTHORS: None, INSIDE: [], OUTSIDE: 0, FACTS: [], FACTS_AT: None, RETRIED: [],

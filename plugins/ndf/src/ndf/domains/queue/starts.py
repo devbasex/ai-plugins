@@ -32,6 +32,7 @@ from ndf.domains.queue.shape import (
     APPROVED,
     BASE_RED,
     FAILED,
+    RELEASE_HELD,
     RELEASE_RUN,
     RUNNING,
     START,
@@ -66,7 +67,7 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
 
     バージョンを出す `ndf run --release` は、流している Issue を待たずに起動する。版上げの PR は main から切って
     バージョンの数字だけを変えるので流している PR とぶつからず、流している PR は後からマージされて次のバージョンに入る（#5938）。
-    版上げが動いている間は 2 本目を起動しない。"""
+    版上げが動いている間は 2 本目を起動しない。自動の PATCH は、前のバージョンから最短の間隔が過ぎるまで起動しない（`RELEASE_HELD`。#6076）。"""
     usage = state.get("usage")
     if resting or (usage is not None and usage["state"] == LIMITED):
         return []
@@ -82,7 +83,7 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
                 out.append((main, number, kind))
                 free -= 1
         # 終わった版上げの結果を読むまで（RUNNING）と、版上げの PR の承認を待つ間（WAITING）は、次の版上げを起動しない
-        ready_to_release = entry["release"] and release_state(entry) not in (RUNNING, WAITING)
+        ready_to_release = entry["release"] and not entry.get(RELEASE_HELD) and release_state(entry) not in (RUNNING, WAITING)
         if ready_to_release and not entry[BASE_RED] and not world.releasing(main):
             out.append((main, 0, APPROVE_RELEASE if release_state(entry) == APPROVED else str(entry["release"])))
     later: list[tuple[str, int, str]] = []

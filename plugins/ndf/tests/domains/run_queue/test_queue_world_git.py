@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -86,6 +87,36 @@ def test_バージョンを出す範囲は最後のタグから_タグが無け�
     assert world.release_scope(str(main)) == {"since": "v1", "lines": 3, "pulls": pulls}
 
 
+@pytest.mark.parametrize(
+    ("hours", "labels", "blocking", "held"),
+    [
+        (1, [], 0, True),
+        (3, [], 0, False),  # 既定の 2 時間を過ぎた
+        (1, ["ndf: from o/consumer"], 0, False),  # 利用先が起票した直し
+        (1, ["ndf: from o/r"], 0, True),  # 自分のリポジトリが起票した直しは利用先を待たせない
+        (1, [], 1, False),  # 利用先の Issue が blocked by で待つ直し
+    ],
+)
+def test_自動の_PATCH_は前のバージョンから間隔の内は待たせ_利用先が待っている直しがあれば待たせない(
+    repo: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch, hours: int, labels: list[str], blocking: int, held: bool
+) -> None:
+    main, _first, _head = repo
+    writer = main.parent / "writer"
+    (writer / "b.py").write_text("1\n")
+    monkeypatch.setenv("GIT_COMMITTER_DATE", (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat())
+    _git(writer, "add", "-A")
+    _git(writer, "commit", "-m", "v2")
+    _git(writer, "tag", "v2")  # CD がリモートにだけ付けたタグ
+    world, hub = _world(monkeypatch)
+    issue = {"number": 7, "title": "直した", "labels": [{"name": n} for n in labels], "issue_dependencies_summary": {"blocking": blocking}}
+    waiting = {"number": 1, "title": "待つ", "state": "open", "html_url": "https://github.com/o/consumer/issues/1"}
+    monkeypatch.setattr(hub, "rest", lambda *_a, **_k: {"items": [issue]})
+    monkeypatch.setattr(hub, "pages", lambda *_a, **_k: [waiting])
+    reason = world.release_hold(str(main))
+    assert (reason is not None) is held
+    assert reason is None or "v2" in reason
+
+
 def test_デフォルトブランチの先頭の_CI_が落ちていれば落ちたチェックを返し_通れば_None(
     repo: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -125,6 +156,8 @@ def test_材料には前に判断した後に入った_PR_と計画の決まっ�
         "running",
         "stuck",
         "asks",
+        "release",
+        "release_held",
         "release_ask",
         "release_run",
         "repeated",
