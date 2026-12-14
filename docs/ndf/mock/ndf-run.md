@@ -266,6 +266,7 @@ Issue  状態     工程            理由                                    PR
 - `#106` のように人の答えを待っているものは `waiting` で、JSON では `items[].approval` に何を承認するかと読む材料が入る
 - `#107` は記録が進行中のまま、進めていたプロセスが無い（落ちた・Ctrl+C で止めた）ので `lost` になる。同じ番号で `ndf run 107` を打ち直すと続きから進む
 - 終了コードはいつも 0 である
+- Issue を 1 件だけ指すと（`ndf run --status 107`）、表に `工程ごと` の列（`prepare=done build=done check=failed …`）が増え、JSON の `items[].step_progress` に工程ごとの状態・始まり・秒・やり直した回数と、失敗した工程の出力の末尾が入る（[詳細設計書](../detail/run-status.md#1-件の工程ごとの経過)）
 - `--detach` で動かしている Issue には、JSON の `items[].tmux` につなぐコマンド（例 `tmux -L ndf-run-app-1 attach -t =ndf-run-app-1`）が入る
 - ログインが無い・利用上限などで止まった Issue には、JSON の `items[].stop` に停止理由の種類と値（例 `{"kind": "usage_limit", "resets_at": "2026-12-13T15:00+09:00", ...}`）が入る。始める前に止まって記録の無い Issue も、`stopped` の行で出る（種類の一覧は [詳細設計書](../detail/run.md#停止理由を種類で読む)）
 

@@ -122,6 +122,7 @@ def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
 
     回答の後に作業ブランチの先頭が、止まったときに見せた先頭（記録の `approval.head`）から進んでいれば、承認にせず、もう一度承認を求める。"""
     if not guarded(destination.base_phase(job)) or job.data["base"] != destination.production(job):
+        job.skip()
         return
     head = Git(job.tree).rev_parse("HEAD")
     if job.data.get("merge_approved_head") == head:

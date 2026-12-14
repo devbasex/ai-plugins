@@ -18,6 +18,7 @@ AI が満たせなかった受け入れ条件を返すと、PR はマージし�
 続けて、期間を過ぎて終わった Issue の記録を退避して消す（`retention`。`--report` の値は変わらない。#5889）。
 `--report` は何も進めず、書き込みの排他を取らずに記録から Issue ごとの着手からマージまでの時間・工程ごとの時間・費用・直した回数と、手戻り率（マージした PR のうち原因の PR を書いたものの割合）を集計して出す（端末なら表）。
 `--status` は何も進めず、AI も呼ばず、書き込みの排他も取らずに、記録から Issue ごとの進み具合（状態・今の工程・停止理由・PR・費用・時刻）を出す。流している途中に別のプロセスから打てる（#5864）。
+Issue を 1 件だけ指すと、工程ごとの経過（状態・始まり・秒・やり直した回数）と失敗した工程の出力の末尾も `step_progress` に添える（#5999）。
 `--detach` で動かしている Issue には、tmux のサーバー・セッションの名前と、つなぐコマンドを `tmux` に添える。
 止まりの記録（`stops`。ログインが無い・利用上限・端末の入力待ち・起動し直しの上限）のある Issue には、種類の値つきで `stop` に添える。
 Issue の記録が無い（始める前に止まった）Issue も、止まりの記録があれば `stopped` の行で出す（#5875）。
@@ -80,7 +81,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--report", action="store_true", help="何も進めず、記録から Issue ごとの時間と費用を集計して出す。Issue を省けば全件")
     p.add_argument(
         "--status", action="store_true",
-        help="何も進めず、記録から Issue ごとの進み具合を出す。流している途中に別のプロセスから打てる。Issue を省けば全件",
+        help="何も進めず、記録から Issue ごとの進み具合を出す。流している途中に別のプロセスから打てる。Issue を省けば全件。1 件だけ渡すと工程ごとの経過と失敗した出力の末尾も出す",
     )  # fmt: skip
     p.add_argument(
         "--stop", action="store_true",
@@ -232,14 +233,16 @@ def _report(numbers: list[int], main: Path) -> int:
 
 def _progress(numbers: list[int], main: Path) -> int:
     folder = places.resolve("ndf-run", main)
-    items = report.progress_rows(folder, numbers, stops.read(folder, numbers))
+    one = len(set(numbers)) == 1  # 工程ごとの経過と出力の末尾は、1 件を指したときだけ返す（一覧を重くしない。#5999）
+    items = report.progress_rows(folder, numbers, stops.read(folder, numbers), with_steps=one)
     attached = {n: s for s in detach.sessions(folder, os.environ) for n in s.issues}
     for item in items:
         if int(item["name"][1:]) in attached:  # --detach で動かしている。人が tmux につないで画面を見る・入力に回答する
             item["tmux"] = attached[int(item["name"][1:])].fields()
     metrics = {"status_version": report.STATUS_VERSION, "issues": len(items)}
     summary = f"{len(items)} 件の Issue の進み具合を出した"
-    return result.emit(result.result(TOOL, result.OK, summary, items=items, metrics=metrics), columns=report.STATUS_COLUMNS)
+    columns = (*report.STATUS_COLUMNS, report.STEP_COLUMN) if one else report.STATUS_COLUMNS
+    return result.emit(result.result(TOOL, result.OK, summary, items=items, metrics=metrics), columns=columns)
 
 
 def _stop_issues(numbers: list[int], main: Path) -> int:
