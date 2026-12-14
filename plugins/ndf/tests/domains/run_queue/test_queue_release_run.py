@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.domains.queue import judge_materials, plan, release_run, settle, shape, status, wait
+from ndf.domains.queue import judge_materials, plan, release_run, settle_release, shape, status, wait
 from ndf.domains.queue import world as world_mod
 from ndf.domains.run import on_github
 from strategy_fixture import section
@@ -263,5 +263,5 @@ def test_承認した版上げの続きを起動するまで_次の判断はほ�
     entry = {**shape.new_entry(), "release": "minor", shape.RELEASE_RUN: shape.release_row("minor", shape.APPROVED)}
     before = {**entry}
     errors: list[str] = []
-    settle._settle_release(Fake([]), MAIN, entry, {"answer": answer(release="patch")}, [], errors)
+    settle_release.settle_release_answer(Fake([]), MAIN, entry, {"answer": answer(release="patch")}, [], errors)
     assert (entry, errors) == (before, [])
