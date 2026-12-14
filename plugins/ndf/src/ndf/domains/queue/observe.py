@@ -16,8 +16,8 @@ NDF の新しいバージョンのために止まった `ndf run`（`NEWER_VERSI
 動いているのに記録が決まった時間変わらない `ndf run`（`STALLED`）は、`ndf run --stop` と同じ口で止めてから止まりとして判断へ渡す（#5892）。
 
 マシン間の取り合いは GitHub だけで防ぐ（#5926）。周の初めに、リポジトリごとにマシン間のロック（`ndf run` が掛ける git ref。
-`domains.run.lock`）を 1 回で読み、他のマシンが流している Issue（計画の `locked`）を流さない。このマシンが持つ Issue のロックは
-ここで延ばす（止まって持ち続けている間も掛けたままにする）。取り合いに負けた `ndf run` は止まりにせず待ち行列へ戻し、ロックが外れたら流す。
+`domains.run.lock`）を 1 回で読み、他のマシンが流している Issue（計画の `locked`）を流さない。このマシンのロックのうち、流している・
+止まって持ち続けている Issue のものはここで延ばし、待ち行列の Issue のものは延ばさず、閉じた Issue のものは外す（`own_locks`。#5994）。取り合いに負けた `ndf run` は止まりにせず待ち行列へ戻し、ロックが外れたら流す。
 意味の順序は GitHub の Issue の依存（blocked by）で共有する。判断の AI が見つけた順序（回答の `blocked_by`）を依存へ足し、
 開いた blocked by が残る Issue（計画の `blocked`）は流さない。依存は足すだけにする。
 
@@ -52,6 +52,7 @@ from ndf.domains.queue.shape import (
     fix_of,
     held_here,
     locked_issues,
+    locks_to_renew,
     put_fix_first,
     repeated_issues,
 )
@@ -104,7 +105,7 @@ def _read_shared(world: World, main: str, entry: dict[str, Any]) -> None:
     """マシン間で共有するもの（他のマシンのロック・blocked by・流してよい範囲の中の Issue）を読んで計画へ写し、このマシンが持つロックを延ばす。
     読めなければ前の値のまま続ける（`ndf run` が掛けるロックが取り合いを防ぐ）。"""
     try:
-        others = world.locks(main, held_here(entry))
+        others = world.locks(main, locks_to_renew(entry))
         entry["locked"] = [{"issue": n, "machine": m} for n, m in sorted(others.items())]
     except Exception as exc:  # noqa: BLE001 外部コマンド: git のどの失敗でも、計画は止めずに次の周で読み直す
         print(f"ロックを読めない: {exc}", file=sys.stderr, flush=True)

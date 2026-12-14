@@ -33,6 +33,7 @@ def claimed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(git.Git, "remote", lambda self: "origin")
     monkeypatch.setattr(lock, "machine", lambda: "a")
     monkeypatch.setattr(lock, "take_lock", lambda *a: lock.Got(NEW, took_over=OLD))
+    monkeypatch.setattr(lock, "read_locks", lambda *a: {7: NEW})
     monkeypatch.setattr(lock, "unlock", lambda *a: True)
     monkeypatch.setattr(flow, "skip_closed", lambda job: job.say("閉じている"))
 
@@ -90,7 +91,8 @@ def test_状態もラベルも本文も触れなくても_ロックを取り直�
     assert job.held is not None and job.held.lock == NEW
     assert job.data == {"took_over": {"machine": "b", "at": "前", "expires": "切れた"}}
     assert _said(capsys) == [
-        "#7 Issue の状態を読めないので、開いているとみなして進める: 届かない",
+        "#7 Issue の状態を読めないので、開いているとみなして進める: 届かない",  # ロックを取る前
+        "#7 Issue の状態を読めないので、開いているとみなして進める: 届かない",  # 取った後の読み直し
         "#7 ラベルを付けられない: 届かない",
         "#7 期限の切れた b のロックを取り直した",
         "#7 取り直したことを本文に書けない: 届かない",

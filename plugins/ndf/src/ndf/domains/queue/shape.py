@@ -67,9 +67,16 @@ def repeated_issues(entry: Mapping[str, Any]) -> set[int]:
 
 
 def held_here(entry: Mapping[str, Any]) -> list[int]:
-    """このマシンの計画が持つ Issue（ロックを延ばす）。"""
+    """このマシンの計画が持つ Issue。"""
     asked = [*entry["asks"], *entry[APPROVALS], *entry[ANSWERS]]  # 承認を待つ・回答を渡す前の Issue も、このマシンが流し直す
     return [*entry["running"], *entry[AGAIN], *(s["issue"] for s in entry["stuck"]), *(a["issue"] for a in asked), *entry["queue"]]
+
+
+def locks_to_renew(entry: Mapping[str, Any]) -> list[int]:
+    """ロックを延ばす Issue: 流している・続きを待つ・止まった・人に問うものと、止まって blocked by を待つもの。
+    待ち行列の Issue は流していないので延ばさない（流し始める `ndf run` が掛け直す。#5994）。"""
+    queued = set(entry["queue"])
+    return [n for n in dict.fromkeys([*held_here(entry), *entry["blocked"]]) if n not in queued]
 
 
 def fix_of(entry: Mapping[str, Any]) -> Optional[int]:
