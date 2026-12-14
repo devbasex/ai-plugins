@@ -38,6 +38,7 @@ from ndf.domains.queue.shape import (
     RUNNING,
     START,
     WAITING,
+    drop_number,
     drop_row,
     fix_of,
     locked_issues,
@@ -146,12 +147,12 @@ def settle_start(state: dict[str, Any], main: str, number: int, kind: str, faile
     """起動の結果を計画へ写す（耐久ステップの出力から決まるので、回復でも同じ計画になる）。"""
     entry = state["repos"][main]
     if kind == AGAIN:
-        entry[AGAIN] = [n for n in entry[AGAIN] if n != number]
-        entry[PATROL] = [n for n in entry[PATROL] if n != number]
+        drop_number(entry, AGAIN, number)
+        drop_number(entry, PATROL, number)
         if failed is not None:
-            entry["running"] = [n for n in entry["running"] if n != number]
+            drop_number(entry, "running", number)
     elif kind == START:
-        entry["queue"] = [n for n in entry["queue"] if n != number]
+        drop_number(entry, "queue", number)
         if failed is None:
             entry["running"].append(number)
     elif kind in (APPROVE, REJECT):  # 起動できなければ回答を捨てて止まりにする（承認を残したまま流し直さない）

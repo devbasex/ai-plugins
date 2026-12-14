@@ -60,6 +60,7 @@ from ndf.domains.queue.shape import (
     STUCK,
     VERIFYING,
     WAITING,
+    drop_number,
     drop_row,
     fix_of,
     locked_issues,
@@ -88,8 +89,9 @@ def _sort_run(
     スロットを待つ続きは続きのまま残し、動き出したか終わったものは続きから外す（スロットの数を実際に合わせる。#5976）。
     見回りで流し直す続き（`CHECK_MISSING`）は `patrol` にも置き、スロットの空きを待たずに起動させる（#6098）。"""
     waited = number in entry[AGAIN]
-    entry[AGAIN] = [n for n in entry[AGAIN] if n != number]
-    entry[PATROL] = [n for n in entry.setdefault(PATROL, []) if n != number]  # 前の形の計画の途中の周には項目が無い
+    entry.setdefault(PATROL, [])  # 前の形の計画の途中の周には項目が無い
+    drop_number(entry, AGAIN, number)
+    drop_number(entry, PATROL, number)
     if got in STUCK and number in locked_issues(entry):
         if number not in entry["queue"]:
             entry["queue"].insert(0, number)
@@ -195,19 +197,21 @@ def read_facts(world: World, main: str, entry: dict[str, Any]) -> None:
         entry[FACTS_AT] = record.now()
 
 
+def _failed_list(names: Sequence[str]) -> str:
+    return "\n".join(f"- {name}" for name in names)
+
+
 def _fix_body(red: Mapping[str, Any]) -> str:
-    failed = "\n".join(f"- {name}" for name in red["failed"])
     return (
         f"デフォルトブランチ {red['branch']} の最新のコミット {red['commit']} の CI が落ちている。直るまで ndf queue はほかの "
-        f"ndf run のマージを止めている。\n\n## 落ちたチェック\n\n{failed}\n"
+        f"ndf run のマージを止めている。\n\n## 落ちたチェック\n\n{_failed_list(red['failed'])}\n"
     )
 
 
 def _loose_body(red: Mapping[str, Any], loose: Sequence[str]) -> str:
-    failed = "\n".join(f"- {name}" for name in loose)
     return (
         f"デフォルトブランチ {red['branch']} の最新のコミット {red['commit']} で、必須でないか定期実行（schedule）で動いたチェックが"
-        f"落ちている。ndf queue はほかの ndf run のマージを止めない。\n\n## 落ちたチェック\n\n{failed}\n"
+        f"落ちている。ndf queue はほかの ndf run のマージを止めない。\n\n## 落ちたチェック\n\n{_failed_list(loose)}\n"
     )
 
 
@@ -261,7 +265,7 @@ def guard_repo(world: World, main: str, entry: dict[str, Any]) -> None:
     before = fix_of(entry)
     fix = _open_fix(world, main, entry, red)
     if before is not None and before != fix:  # 開けなかった・置き換えた直す Issue を待ち行列に残さない
-        entry["queue"] = [n for n in entry["queue"] if n != before]
+        drop_number(entry, "queue", before)
     entry[BASE_RED] = {**{k: v for k, v in red.items() if k != LOOSE}, "issue": fix}
     world.hold_merges(main, fix, f"デフォルトブランチ {red['branch']} の CI が落ちている（{', '.join(red['failed'])}）")
     put_fix_first(entry)
