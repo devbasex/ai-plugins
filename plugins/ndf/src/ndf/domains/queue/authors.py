@@ -5,6 +5,8 @@
 変わっていなければ入る。
 
 - `ndf queue` 自身（GitHub の token の利用者。GitHub App でもよい）が作成した Issue は、範囲に入る
+- 設定 `queue.trusted_authors` の一覧にある作成者の Issue は、ラベル無しで範囲に入る。外の人の文が入りうることは、一覧に入れるかを
+  リポジトリごとに決めて扱う（#6134）
 - ほかの bot が作成した Issue は、外の人の Issue と同じく、流してよいラベルが無ければ入らない。bot の本文には外の人の文が入りうるため
 """
 
@@ -44,10 +46,10 @@ def authors_rule(hub: GitHub, limits: Mapping[str, Any]) -> str:
     return WRITE if publish.Publisher(hub, accounts=frozenset()).exposed() else ALL
 
 
-def written_by_writer(hub: GitHub, row: Mapping[str, Any]) -> bool:
-    """REST の Issue を、書き込み権限のある人か、この token の利用者（`ndf queue` 自身）が作成したか。"""
+def written_by_trusted(hub: GitHub, row: Mapping[str, Any], limits: Mapping[str, Any]) -> bool:
+    """REST の Issue を、信頼する作成者（設定 `limits` の一覧）か、書き込み権限のある人か、この token の利用者（`ndf queue` 自身）が作成したか。"""
     authored = Authored.from_rest(dict(row))
-    return hub.trusts(authored) or 0 < authored.author_id == hub.viewer().account_id
+    return authored.author in limits["trusted_authors"] or hub.trusts(authored) or 0 < authored.author_id == hub.viewer().account_id
 
 
 def label_holds(node: Mapping[str, Any], label: str, can_write: Callable[[str], bool]) -> bool:
@@ -60,9 +62,10 @@ def label_holds(node: Mapping[str, Any], label: str, can_write: Callable[[str], 
     return all(at < marks[-1]["at"] for at in changed)
 
 
-def _numbers_allowed(hub: GitHub, rows: Sequence[Mapping[str, Any]], label: str) -> set[int]:
-    """`rows` のうち、書き込み権限のある人が作成したか、流してよいラベル `label` が効く Issue。"""
-    writers = {r["number"] for r in rows if written_by_writer(hub, r)}
+def _numbers_allowed(hub: GitHub, rows: Sequence[Mapping[str, Any]], limits: Mapping[str, Any]) -> set[int]:
+    """`rows` のうち、信頼する作成者・書き込み権限のある人・`ndf queue` 自身が作成したか（`written_by_trusted`）、流してよいラベルが効く Issue。"""
+    label = limits["go_label"]
+    writers = {r["number"] for r in rows if written_by_trusted(hub, r, limits)}
     marked = [r["number"] for r in rows if r["number"] not in writers and label in [m["name"] for m in r["labels"]]]
     nodes = hub.nodes(marked, "issue", _LABEL_FIELDS) if marked else {}
     return writers | {n for n in marked if label_holds(nodes[n], label, lambda who: hub.permission(who) in WRITE_PERMISSIONS)}
@@ -78,6 +81,6 @@ def read_inside(
     opened = [r for r in open_rows() if is_issue(r)]
     rows = [r for r in opened if scope is None or scope_covers(scope, r)]
     if rule == WRITE:
-        allowed = _numbers_allowed(hub, rows, limits["go_label"])
+        allowed = _numbers_allowed(hub, rows, limits)
         rows = [r for r in rows if r["number"] in allowed]
     return Inside(rule, sorted(r["number"] for r in rows), len(opened) - len(rows))

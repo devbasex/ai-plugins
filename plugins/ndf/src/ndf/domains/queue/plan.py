@@ -40,8 +40,8 @@ from ndf.domains.queue import account_usage, concurrency, events, priority, rele
 from ndf.domains.queue.notices import notify_people
 from ndf.domains.queue.observe import guard_repo, look_repo, observe_repo, read_facts, read_release_hold, read_scope, read_usage
 from ndf.domains.queue.pause import paused
-from ndf.domains.queue.scope import INSIDE, SCOPE, scopes
-from ndf.domains.queue.settle import settle_answer
+from ndf.domains.queue.scope import INSIDE, NAMED, SCOPE, scopes
+from ndf.domains.queue.settle import named_with, settle_answer
 from ndf.domains.queue.shape import (
     AGAIN,
     NEWER_VERSION,
@@ -290,8 +290,9 @@ def queue_judge(main: str, state: Mapping[str, Any], seen: Mapping[str, Any]) ->
     """材料を集めて AI に判断させる。出力は回答と費用。失敗は理由を返す（次の起点で判断し直す）。"""
     world: World = _ctx["world"]
     wishes = [w for w in state["wishes"] if w["repo"] == main]
+    entry = {**state["repos"][main], NAMED: named_with(state["repos"][main], wishes)}
     try:
-        materials = world.materials(main, state["repos"][main], seen, wishes)
+        materials = world.materials(main, entry, seen, wishes)
         answer, usd = world.judge(main, materials)
     except Exception as exc:  # noqa: BLE001 外部コマンド: AI と GitHub のどの失敗でも、計画は止めずに次の起点で判断し直す
         return {"error": f"{type(exc).__name__}: {exc}", "usd": 0.0}

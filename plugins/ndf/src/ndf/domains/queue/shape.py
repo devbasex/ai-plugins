@@ -9,7 +9,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any, Optional
 
 from ndf.domains.queue import priority
-from ndf.domains.queue.scope import ALL, AUTHORS, INSIDE, OUTSIDE, SCOPE
+from ndf.domains.queue.scope import ALL, AUTHORS, INSIDE, NAMED, OUTSIDE, SCOPE
 from ndf.domains.run import flow, halt, report, stops
 
 # `ndf run` の状態の語（`ndf run --status` の items の result）: 終わった（閉じていて流さなかったものを含む）・判断へ渡す止まり
@@ -82,6 +82,7 @@ def new_entry() -> dict[str, Any]:
     `priority` はこのマシンでのリポジトリの優先（小さいほど先。無ければ None で最後。#5947）、`version` は直近に測ったバージョン。
     `scope` は流してよい範囲（無ければ None ですべて）、`in_scope` は範囲の中の開いている Issue（#5958）。
     `authors` は作成者の絞り方（`write` か `all`。まだ読めていなければ None で、何も流さない）、`outside` は範囲の外の Issue の件数（#6000）。
+    `named` は人が要望で名指しして流すと決めた Issue で、計画が持つ間は範囲の外でも流す（#6134）。
     `release_run` は起動した版上げ（`release_row`。無ければ None。#6010）。
     `retried` は必須のチェックが現れずに止まって流し直した Issue（1 回ごとに 1 つ。#6061）。
     `patrol` は続きのうち、見回りで流し直すもの（スロットの空きを待たない。#6098）。
@@ -92,7 +93,7 @@ def new_entry() -> dict[str, Any]:
         FAILURES: {}, REPEATED: [], VERIFYING: [], APPROVALS: [], ANSWERS: [], BASE_RED: None, BASE_LOOSE: None, "leaving": False,
         "auth": {}, "locked": [], "blocked": [], UNBLOCK: [], "name": None, "foreign": [], priority.RANK: None, "version": None,
         SCOPE: None, AUTHORS: None, INSIDE: [], OUTSIDE: 0, FACTS: [], FACTS_AT: None, RETRIED: [],
-        PATROL: [], PARENTS: [],
+        PATROL: [], PARENTS: [], NAMED: [],
     }  # fmt: skip
 
 
@@ -162,13 +163,19 @@ def fix_of(entry: Mapping[str, Any]) -> Optional[int]:
     return None if entry[BASE_RED] is None else entry[BASE_RED]["issue"]
 
 
+def named_in_plan(entry: Mapping[str, Any]) -> set[int]:
+    """人が要望で名指しして流すと決めた Issue のうち、計画に残るもの。"""
+    return set(entry[NAMED]) if NAMED in entry else set()  # 前の形の計画の途中の周には項目が無い
+
+
 def outside_scope(entry: Mapping[str, Any], numbers: Iterable[int]) -> set[int]:
     """`numbers` のうち、流してよい範囲の外の Issue。人が範囲を決めておらず、作成者でも絞っていなければ空。
 
-    デフォルトブランチを直す Issue は、ほかの Issue のマージを止めているので、範囲に関わらず流す。"""
+    デフォルトブランチを直す Issue は、ほかの Issue のマージを止めているので、範囲に関わらず流す。
+    人が要望で名指しした Issue は、人の明示の指示なので範囲に入れる（#6134）。"""
     if entry.get(SCOPE) is None and (AUTHORS not in entry or entry[AUTHORS] == ALL):  # 前の形の計画の途中の周には項目が無い
         return set()
-    return set(numbers) - {*entry[INSIDE], fix_of(entry)}
+    return set(numbers) - {*entry[INSIDE], *named_in_plan(entry), fix_of(entry)}
 
 
 def put_fix_first(entry: dict[str, Any]) -> None:

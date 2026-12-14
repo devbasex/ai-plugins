@@ -13,6 +13,7 @@
 
 流してよい範囲の外の Issue は、判断の AI が回答しても閉じず、まとめず、待ち行列へ入れない。まとめ用の Issue は範囲へ入れる（#5958）。
 書き込み権限の無い人が作成した、流してよいラベルの無い Issue も範囲の外に入る（`authors`。#6000）。
+人の要望が `#番号` で名指しした Issue は範囲に入れ、判断が流すと決めれば、計画が持つ間は範囲の外でも流す（`named`。#6134）。
 
 子の Issue を持つ Issue は、`ndf run` では終えられないので、判断の AI が回答しても待ち行列へ入れない（#6127）。
 
@@ -26,7 +27,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
-from ndf.domains.queue.scope import INSIDE, SCOPE
+from ndf.domains.queue.scope import INSIDE, NAMED, SCOPE
 from ndf.domains.queue.settle_release import collect_failure as _collect_failure
 from ndf.domains.queue.settle_release import named_issues as _named
 from ndf.domains.queue.settle_release import settle_release_answer
@@ -37,6 +38,8 @@ from ndf.domains.queue.shape import (
     UNBLOCK,
     VERIFYING,
     drop_row,
+    held_here,
+    named_in_plan,
     outside_scope,
     put_fix_first,
     replace_row,
@@ -189,6 +192,19 @@ def _outside_chosen(
     return outside
 
 
+def named_with(entry: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]]) -> list[int]:
+    """この判断の間に、名指しとして範囲に入れる Issue: 計画に残るものと、届いた要望が `#番号` で挙げたもの。"""
+    return sorted(named_in_plan(entry) | _named(wishes))
+
+
+def _keep_named(entry: dict[str, Any], before: set[int], answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]]) -> None:
+    """名指しした Issue のうち、流すと決めたものと前から残るもの（`before`）を、計画が持つ間だけ残す（#6134）。
+
+    要望は 1 回の判断で消えるので、スロットを待つ間と止まって流し直すときのために残す。流さないと決めた名指しは残さない。"""
+    held = {*held_here(entry), *entry[UNBLOCK], *(v["issue"] for v in entry[VERIFYING])}
+    entry[NAMED] = sorted((before | (_named(wishes) & set(answer["queue"]))) & held)
+
+
 def settle_answer(
     world: World, main: str, entry: dict[str, Any], judged: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]]
 ) -> list[str]:
@@ -197,6 +213,8 @@ def settle_answer(
     errors: list[str] = []
     running = set(entry["running"])
     entry.setdefault(UNBLOCK, [])
+    named_before = named_in_plan(entry)
+    entry[NAMED] = named_with(entry, wishes)  # この判断の間は、名指しした Issue をすべて範囲に入れる
     candidates = _unblock_candidates(entry, answer, wishes)
     verifying = _settle_verifying(entry, judged)
     errors += [f"#{c['issue']} は partial で確かめ待ちなので閉じない" for c in answer["close"] if c["issue"] in verifying]
@@ -225,4 +243,5 @@ def settle_answer(
     _remove_blocked_by(world, main, removals, outside, errors)
     _add_blocked_by(world, main, entry, answer["blocked_by"], errors)
     entry[UNBLOCK] = [n for n in candidates if n in entry["blocked"] and n not in never]
+    _keep_named(entry, named_before, answer, wishes)
     return errors

@@ -67,6 +67,7 @@ from ndf.domains.queue.shape import (
     drop_row,
     fix_of,
     locked_issues,
+    named_in_plan,
     put_fix_first,
     release_row,
     release_state,
@@ -181,6 +182,7 @@ def read_scope(world: World, main: str, entry: dict[str, Any]) -> None:
     """流してよい範囲の中の Issue を読んで計画へ写す。読めなければ前の値のまま続ける（前の値が無ければ何も流さない）。"""
     with _keep_previous("流してよい範囲の Issue を読めない"):
         entry[AUTHORS], entry[INSIDE], entry[OUTSIDE] = world.in_scope(main, entry[SCOPE])
+        entry[OUTSIDE] = max(0, entry[OUTSIDE] - len(named_in_plan(entry) - {*entry[INSIDE]}))  # 名指しした Issue は流す
 
 
 def read_release_hold(world: World, main: str, entry: dict[str, Any]) -> None:
