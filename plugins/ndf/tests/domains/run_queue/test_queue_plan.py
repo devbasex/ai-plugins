@@ -13,7 +13,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.domains.queue import account_usage, plan, priority, trigger
+from ndf.domains.queue import account_usage, plan, priority, shape, starts, status, trigger
+from ndf.domains.queue.pause import PAUSE
 from ndf.domains.run import record
 
 MAIN = "/repo/a"
@@ -207,7 +208,7 @@ def test_工程が決まった時間進まない_ndf_run_は止めてから止�
     world = Fake([answer(queue=[1, 2, 3]), answer(queue=[2, 3])], concurrency=2)
     plan.turn(tmp_path, world, [MAIN])
     world.calls.clear()
-    world.states[1] = (plan.STALLED, "build", "工程 build が 130 分進んでいない")
+    world.states[1] = (shape.STALLED, "build", "工程 build が 130 分進んでいない")
     state = plan.turn(tmp_path, world)
     assert world.calls[:2] == [("stop", (1,)), ("judge", ("出来事: #1 が止まった（no_progress: 工程 build が 130 分進んでいない）",))]
     assert world.calls[2:] == [("launch", 3)]  # 止めた 1 の代わりに空いたスロットへ待ち行列の先頭を流す
@@ -219,7 +220,7 @@ def test_中断の間は判断も起動もせず_流している_ndf_run_に止�
     world = Fake([answer(queue=[1, 2, 3])], concurrency=2)
     plan.turn(tmp_path, world, [MAIN])
     world.calls.clear()
-    (tmp_path / plan.PAUSE).write_text(json.dumps({"at": 0, "until": None}))
+    (tmp_path / PAUSE).write_text(json.dumps({"at": 0, "until": None}))
     world.states[1] = ("stopped_by_user", "run", "止めた")
     world.states[2] = ("done", None, None)
     rounds = iter(range(100))
@@ -227,7 +228,7 @@ def test_中断の間は判断も起動もせず_流している_ndf_run_に止�
 
     def states(main: str, numbers: Any) -> Any:
         if next(rounds) == 3:
-            (tmp_path / plan.PAUSE).unlink()  # 再開の指示
+            (tmp_path / PAUSE).unlink()  # 再開の指示
         return real(main, numbers)
 
     world.run_states = states  # type: ignore[method-assign]
@@ -267,13 +268,13 @@ def test_次のバージョンの見込みは判断の結果と理由を持つ(t
         [answer(queue=[1], evidence="前のバージョンから 3 行"), answer(release="patch", evidence="利用先が #70 を待つ")], concurrency=1
     )
     state = plan.turn(tmp_path, world, [MAIN])
-    assert plan.release_outlook(plan.initial() | {"repos": {MAIN: plan.new_entry()}}, MAIN)["state"] == "unjudged"
-    assert plan.release_outlook(state, MAIN) == {"state": "not_yet", "level": None, "reason": "前のバージョンから 3 行",
+    assert status.release_outlook(shape.initial() | {"repos": {MAIN: shape.new_entry()}}, MAIN)["state"] == "unjudged"
+    assert status.release_outlook(state, MAIN) == {"state": "not_yet", "level": None, "reason": "前のバージョンから 3 行",
                                                  "judged_at": state["judgments"][-1]["at"]}  # fmt: skip
     monkeypatch.setattr(world, "releasing", lambda main: True)
     world.states[1] = ("stopped", "check", "検査が落ちた")
     state = plan.turn(tmp_path, world)
-    got = plan.release_outlook(state, MAIN)
+    got = status.release_outlook(state, MAIN)
     assert (got["state"], got["level"], got["reason"]) == ("starting", "patch", "利用先が #70 を待つ")
 
 
@@ -451,14 +452,14 @@ def test_同じ失敗の繰り返しと中断の完了を知らせる(tmp_path: 
     world.states[2] = ("stopped", "check", "pytest が見つからない")
     plan.turn(tmp_path, world)
     assert [k for k, _t in world.notices] == ["failure"]
-    (tmp_path / plan.PAUSE).write_text(json.dumps({"at": 0, "until": None}))
+    (tmp_path / PAUSE).write_text(json.dumps({"at": 0, "until": None}))
     world.states[3] = ("stopped_by_user", "run", "止めた")  # 流していた 3 が工程の境目で止まり、中断が済む
     rounds = iter(range(100))
     real = world.run_states
 
     def states(main: str, numbers: Any) -> Any:
         if next(rounds) == 3:
-            (tmp_path / plan.PAUSE).unlink()
+            (tmp_path / PAUSE).unlink()
         return real(main, numbers)
 
     world.run_states = states  # type: ignore[method-assign]
@@ -726,7 +727,7 @@ def test_ほかのリポジトリが起票した_Issue_は後ろに置き_流す
 
 def test_ほかのリポジトリが起票した_Issue_でも起票から長く開いていればほかと同じ順で流す(tmp_path: Path) -> None:
     world = Marked({NDF: [answer(queue=[950, 20])]})
-    old = datetime.now(timezone.utc) - timedelta(seconds=plan.limits.seconds(plan.FOREIGN) + 60)
+    old = datetime.now(timezone.utc) - timedelta(seconds=plan.limits.seconds(starts.FOREIGN) + 60)
     world.foreign[NDF] = [{"issue": 950, "from": "o/fac", "at": old.isoformat()}]
     plan.turn(tmp_path, world, [NDF])
     assert [c for c in world.calls if c[0] == "launch"] == [("launch", 950)]

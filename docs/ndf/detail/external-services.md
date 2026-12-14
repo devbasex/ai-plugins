@@ -22,6 +22,7 @@ covers:
   - "plugins/ndf/skills/google-workspace/**"
   - "plugins/ndf/skills/docker-container-access/**"
   - "plugins/ndf/skills/chrome-cdp/**"
+  - "plugins/ndf/tests/adapters/test_git_fetch_race.py"
   - "plugins/ndf/tests/adapters/test_markdown.py"
   - "plugins/ndf/tests/adapters/test_notify*.py"
   - "plugins/ndf/tests/adapters/test_github*.py"
@@ -124,6 +125,7 @@ sequenceDiagram
 | 起きたこと | 扱い |
 | --- | --- |
 | git・GitHub・Redmine の失敗 | それぞれ `GitError`・`GitHubError`・`RedmineError` で返す。空の値を返して成功に見せない |
+| `Git.fetch` を通る取得が、別のプロセスの git と同じ git ref の更新でぶつかった | 少し待って打ち直す。回数の上限（`FETCH_ATTEMPTS`）まで続けてぶつかれば失敗を返す。ほかの理由の失敗は打ち直さない |
 | GitHub の上限 | 代われる読み取りは REST と GraphQL のもう片方で読む。代われない操作は待ちの残りの内で待ち、越えれば待つ秒を呼ぶ側へ返す |
 | 送った結果が分からない | マージ・キュー・チケットの書き込みは、今の状態を読み直してから送り直す |
 | 書き込みの記録を読めない | 書き込みを止めず、プロセスの中だけで間隔を空け、標準エラーに 1 行を出す |
@@ -137,12 +139,13 @@ sequenceDiagram
 ## 決めたことと理由
 
 - **GitHub は gh の子プロセスでなく githubkit で呼ぶ。** 応答の形、上限、再試行を 1 か所で扱える。認証の値だけは `gh auth token` から借りる
+- **`git fetch` の打ち直しは、git ref の更新のぶつかりに限る。** worktree は git ref を共有するので、同じリポジトリの複数のプロセスが同じブランチを同時に取得すると、後から更新する側の git が失敗する。相手の更新が済めば次は通るので、工程を止めずに打ち直す。ブランチが無い・認証が通らないといった失敗は打ち直しても変わらないので、すぐに返す。見分けは git の標準エラーの文で行い、git の版による文の違いは `git_parse` が吸収する。打ち直しは `Git.fetch` の中だけにあり、`attempt` などで直接打つ `fetch` には掛からない
 - **書き込みの間隔はマシン全体で数える。** `ndf run` が 5 件を同時に進めると、プロセスごとの間隔では GitHub の書き込みの上限に当たるためである
 - **秘密は CLI に任せ、子へは親の環境をそのまま渡す。** 秘密ごとに届け方を決めると、レーンに届かない秘密が生まれ、届けるたびにキーを置くファイルや接続先の記録などの仕組みが積み重なる。同じ利用者のプロセスから守る手段を NDF は持たないので、守るのは書き出しに絞る
 - **本文は送る前に必ず落とす。** AI が書いた PR の本文に、手元のパスや秘密が混ざりうる。書き先ごとに別の処理を持つと漏れるので、入り口を 1 つにした
 - **Redmine の応答の形は `adapters/redmine.py` の中だけで扱う。** NDF の語のキーの dict に直して返し、ほかの部品は Redmine を知らない
 - **Redmine の読み書きは redmine-cli に任せ、NDF は API キーを扱わない。** `gh` に任せる GitHub と同じ形である。NDF がキーを持つと、子へ渡さない・送り先を確かめるといった防御を自前で保つことになり、キーを持てない中継の会話・レーン・人のいない実行で工程が止まる。CLI に任せればどのプロセスからでも進められ、キーがログや結果に出ることもない
-- **Redmine の API キーの送り先を、NDF は確かめない。** NDF がキーを読んで送っていた頃（#5418）は、送る前に次の 3 つで守っていた。設定の `issues.redmine.url` と接続先が一致すること、接続先が `https://` であること、プロジェクトの設定（`.claude/settings.json` の `env` など）で接続先・プロキシ・TLS の CA を書き換えていないことである。今は持たない。理由は次の 3 つである（#5840）
+- **Redmine の API キーの送り先を、NDF は確かめない。** 理由は次の 3 つである
   - キーも実際の接続先も redmine-cli が決め、NDF は持たない。`REDMINE_SERVER` と `issues.redmine.url` は、コピーと書き込みの記録を分けることと、参照の URL を読み書きすることにだけ使う
   - プロジェクトの設定の `env` は、Claude Code のセッション全体に効く。NDF が呼ぶ前だけを確かめても、AI や利用者が `redmine` を直接打てば通らないので、境界にならない。その設定を書き換えられる相手は、hook で任意のコマンドも動かせる
   - 同じ利用者の権限で動くプロセスからキーを守ることは、範囲に含めない。`gh` の資格情報と同じ扱いである

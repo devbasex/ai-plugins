@@ -3,6 +3,7 @@
   "seconds": 30,
   "count": 5,
   "read_by": [
-    "ndf.domains.run.detach"
+    "ndf.domains.run.detach",
+    "ndf.domains.run.login"
   ]
 }

@@ -13,7 +13,7 @@ import pytest
 from relay_children import put_usage, register
 from strategy_fixture import section
 from ndf.contracts import facts
-from ndf.domains.queue import account_usage, plan
+from ndf.domains.queue import account_usage, judge_materials, ndf_bug, shape
 from ndf.domains.queue import world as world_mod
 
 
@@ -89,7 +89,7 @@ def test_動いている_ndf_run_の記録が決まった時間変わらなけ�
     finally:
         proc.kill()
         proc.wait()
-    assert got[4][:2] == (plan.STALLED, "build") and "工程 build" in str(got[4][2])
+    assert got[4][:2] == (shape.STALLED, "build") and "工程 build" in str(got[4][2])
     assert got[5] == ("running", "check", None)
     assert got[6] == ("waiting", "approve", "承認待ち")  # 承認待ちは進まなくても止まりにしない
     stopped: list[Any] = []
@@ -108,7 +108,7 @@ def test_材料は_Issue_ごとの最後の_ndf_run_の結果と_partial_の残�
     world = world_mod.World(1)
     monkeypatch.setattr(world, "_hub", lambda main: hub)
     monkeypatch.setattr(world, "_run_folder", lambda main: tmp_path)
-    monkeypatch.setattr(world, "rules", lambda main: world_mod.repo_rules({}, "main"))
+    monkeypatch.setattr(world, "rules", lambda main: judge_materials.repo_rules({}, "main"))
     rows = [
         {"name": "#5", "result": "partial", "reason": None, "pr": 70, "unmet": ["実機で確かめる"]},
         {"name": "#6", "result": "partial", "reason": None, "pr": 71, "unmet": ["a", "b"]},
@@ -183,7 +183,7 @@ def test_利用先が待っている直しがマージ済みで未リリース�
         ("/repos/o/r/issues/5903/dependencies/blocking", {"per_page": 100}),
     ]
     monkeypatch.setattr(world, "downstream", lambda main: got)
-    assert _material(world, monkeypatch, tmp_path, world_mod.repo_rules({}, "main"))["downstream"] == got
+    assert _material(world, monkeypatch, tmp_path, judge_materials.repo_rules({}, "main"))["downstream"] == got
 
 
 def _material(world: world_mod.World, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, rules: dict[str, Any]) -> dict[str, Any]:
@@ -201,7 +201,7 @@ def test_フェーズが_production_の設定からフェーズと承認の決�
 ) -> None:
     strategy = section("web-develop")  # nd-factory のような Web アプリ: develop から main へ出す
     strategy["branches"] = {**strategy["branches"], "verify": [{"branch": "staging"}]}
-    rules = world_mod.repo_rules({"phase": "production", "branch_strategy": strategy}, "develop")
+    rules = judge_materials.repo_rules({"phase": "production", "branch_strategy": strategy}, "develop")
     assert rules["phase"] == "production"
     assert rules["approval"]["production"] is True  # 本番へ入れる前に人の承認が必要
     assert (rules["base"], rules["production"], rules["verify"]) == ("develop", "main", ["staging"])
@@ -214,7 +214,7 @@ def test_フェーズが_production_の設定からフェーズと承認の決�
 def test_設定の無いリポジトリでも決まりと材料が作れ_宛て先のブランチがそのまま本番になる(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    rules = world_mod.repo_rules({}, "main")
+    rules = judge_materials.repo_rules({}, "main")
     assert rules == {
         "phase": None,
         "base": "main",
@@ -223,7 +223,7 @@ def test_設定の無いリポジトリでも決まりと材料が作れ_宛て�
         "approval": {"production": False, "target": None, "via": None},
         "release": None,
     }
-    broken = world_mod.repo_rules({"phase": "early", "branch_strategy": {"kind": 1}}, "main")
+    broken = judge_materials.repo_rules({"phase": "early", "branch_strategy": {"kind": 1}}, "main")
     assert broken["approval"]["production"] is True and "壊れている" in broken["error"]  # 壊れた設定でも止めない
     assert _material(world_mod.World(1), monkeypatch, tmp_path, rules)["rules"] == rules
 
@@ -276,7 +276,7 @@ def test_認証は_gh_の_401_と_claude_のログインの止まりを種類ご
 
     monkeypatch.setattr(world, "_hub", lambda main: Failing())
     monkeypatch.delenv("CLAUDE_CODE_USE_BEDROCK", raising=False)
-    monkeypatch.setattr(world_mod.detach, "account_login_problem", lambda environ, cwd, wanted: "ログインしていない")
+    monkeypatch.setattr(world_mod.login, "account_login_problem", lambda environ, cwd, wanted: "ログインしていない")
     got = world.auth("/repo")
     assert set(got) == {"gh", "claude"} and "Bad credentials" in got["gh"]
     assert world.auth("/repo") == {"claude": "ログインしていない"}
@@ -303,7 +303,7 @@ def test_アカウントの使用率は登録簿の取得の記録から上限�
 class NdfHub(Hub):
     """NDF のリポジトリの偽物。`same` があれば題の検索でそれを返す。"""
 
-    repo = world_mod.NDF_REPO
+    repo = ndf_bug.NDF_REPO
 
     def __init__(self, same: Any = None) -> None:
         super().__init__()
@@ -335,7 +335,7 @@ def test_NDF_の不具合は起票元のラベルつきで_NDF_のリポジト�
     source, got = _report(monkeypatch, ndf, "/repo/fac")
     assert got == 5990
     created = [s for s in ndf.sent if s[0] == "POST"]
-    assert len(created) == 1 and created[0][1] == f"/repos/{world_mod.NDF_REPO}/issues"
+    assert len(created) == 1 and created[0][1] == f"/repos/{ndf_bug.NDF_REPO}/issues"
     payload = created[0][2]
     assert payload["labels"] == ["ndf: from o/fac"]
     assert payload["body"].startswith("起票元: o/fac（o/fac#12")  # 材料に載る先頭の 300 字の中
@@ -349,7 +349,7 @@ def test_同じ形の_NDF_の不具合の_2_回目は新しく起票せず本文
     assert got == 5990
     assert not [s for s in ndf.sent if s[0] == "POST" and s[1].endswith("/issues")]  # 起票しない
     patch = [s for s in ndf.sent if s[0] == "PATCH"]
-    assert patch[0][1] == f"/repos/{world_mod.NDF_REPO}/issues/5990"
+    assert patch[0][1] == f"/repos/{ndf_bug.NDF_REPO}/issues/5990"
     assert patch[0][2]["body"].startswith("元の本文\n\n## 再発") and "検査が落ちた" in patch[0][2]["body"]
     assert source.sent == [("POST", "/repos/o/fac/issues/12/dependencies/blocked_by", {"issue_id": 77})]
 
@@ -360,7 +360,7 @@ def test_起票の本文に利用先の環境の値が載らない(monkeypatch: 
     monkeypatch.setenv("HOME", "/home/someone")
     monkeypatch.setenv("USER", "someone")
     monkeypatch.setenv("NDF_TEST_SECRET", secret)
-    monkeypatch.setattr(world_mod.socket, "gethostname", lambda: "box-17")
+    monkeypatch.setattr(ndf_bug.socket, "gethostname", lambda: "box-17")
     text = f"{main}/app.py で落ちた。/home/someone/.cache を読む。box-17 の someone が {secret} で入った。連絡先 a.b@example.co.jp"
     ndf = NdfHub()
     source = Hub()
@@ -387,7 +387,7 @@ def test_材料に起票元のラベルのある_Issue_と_開いた_blocked_by_
     world = world_mod.World(1)
     monkeypatch.setattr(world, "_hub", lambda main: hub)
     monkeypatch.setattr(world, "_run_folder", lambda main: tmp_path)
-    monkeypatch.setattr(world, "rules", lambda main: world_mod.repo_rules({}, "main"))
+    monkeypatch.setattr(world, "rules", lambda main: judge_materials.repo_rules({}, "main"))
     monkeypatch.setattr(world_mod.report, "progress_rows", lambda folder, numbers=(): [])
     got = world.materials("/repo", {"last": None}, {"reasons": [], "metrics": None}, [])
     assert got["foreign"] == [{"issue": 5, "from": "o/fac", "at": "2026-12-14T00:00:00Z"}]

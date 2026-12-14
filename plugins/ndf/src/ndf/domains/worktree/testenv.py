@@ -9,6 +9,8 @@
 - `run_test`: 設定の `test_kinds.<種類>.run` を、割り当ての値（エントリポイントの URL・証跡の保存先・データの接頭辞）を渡して打つ。
   終了コードはそのまま返す。種類に `service` があれば、そのコンテナが worktree を見ているかを先に確かめる（`reach`）。
   `up`・`run_test` は、共用のストアがあれば先にそれが動いているかを確かめる（`_check_store`）
+- `host_worktree`: デーモンから見た worktree のパス。開発コンテナがホストの Docker を使う形（DooD）では、compose のバインドを
+  ホストが解くため、`NDF_WORKTREE` をこの値で渡す
 - `compose_env`: 割り当て済みのテスト環境をコンテナへ渡す値（割り当てを新しく取らない）
 
 設定・`testenv` セクションが無いリポジトリでは `target` が `None` を返し、どれも打たない。
@@ -18,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import posixpath
 import secrets
 import time
 from collections.abc import Iterator
@@ -28,6 +31,7 @@ from typing import Any, Optional
 
 from filelock import FileLock, Timeout
 
+from ndf import identity
 from ndf.adapters.git import Git
 from ndf.contracts import limits
 from ndf.core import places
@@ -39,6 +43,9 @@ SECTION = ndf_settings.TESTENV
 EVIDENCE = places.relpath("testenv-evidence")
 # 同じテスト環境の実行の目印を待つ上限の方針（contracts/limits/）
 INUSE_LOCK = "worktree.inuse-lock"
+# ホストのパスの対応表を渡す環境変数（`<中のパス>=<ホストのパス>` を `;` で区切る）と、設定の項目
+HOST_PATHS_ENV = identity.env_name("host-paths")
+HOST_PATHS = "host_paths"
 
 
 class TestenvError(Exception):
@@ -180,11 +187,54 @@ def compose_file_args(t: Target) -> list[str]:
     return out
 
 
+def _host_paths(t: Target) -> dict[str, str]:
+    """明示されたホストのパスの対応表。環境変数があれば設定は読まない。形が違えば `TestenvError`。"""
+    text = os.environ.get(HOST_PATHS_ENV, "").strip()
+    if text:
+        pairs: Any = dict(item.strip().partition("=")[::2] for item in text.split(";") if item.strip())
+    else:
+        pairs = t.at(HOST_PATHS)
+    if pairs is None:
+        return {}
+    if not isinstance(pairs, dict) or not all(k.startswith("/") and isinstance(v, str) and v for k, v in pairs.items()):
+        raise TestenvError(
+            f"ホストのパスの対応表（{HOST_PATHS_ENV} か testenv.{HOST_PATHS}）は「<中の絶対パス>=<ホストのパス>」で書く: {pairs}"
+        )
+    return {posixpath.normpath(k): v for k, v in pairs.items()}
+
+
+def host_worktree(t: Target, worktree: str) -> Optional[str]:
+    """デーモンから見た `worktree` のパス。デーモンから見えなければ `None`。
+
+    明示の対応表 → 開発コンテナ自身のマウントの順に探す。自分のコンテナを引けなければ直す必要が無いとみなし、そのまま返す。
+    """
+    given = container.translate(worktree, _host_paths(t))
+    if given is not None:
+        return given
+    mounts = t.shell.own_mounts()
+    return worktree if mounts is None else container.translate(worktree, mounts)
+
+
+def _check_visible(t: Target) -> None:
+    """worktree がデーモンから見えなければ `TestenvError`（空のバインドで起動すると、初期化が失敗してデータを壊しうる）。"""
+    if host_worktree(t, t.key) is None:
+        raise TestenvError(
+            f"Docker のデーモンから {t.key} が見えないため起動しない（開発コンテナのどのマウントの下にも無い）。"
+            "ホストのディレクトリかボリュームをマウントした場所へ worktree を作り直すか、"
+            f"対応表を環境変数 {HOST_PATHS_ENV}=<中のパス>=<ホストのパス> か設定の testenv.{HOST_PATHS} で渡す"
+        )
+
+
 def compose_values(t: Target, row: dict[str, Any]) -> dict[str, str]:
-    """`row` の環境を起動したときと同じ、compose へ渡す値（worktree は行が持つもの）。"""
+    """`row` の環境を起動したときと同じ、compose へ渡す値（worktree は行が持つもののホストのパス）。
+
+    デーモンから見えない worktree は元のパスで渡す（止めるのは `up` だけ。停止・破棄・回収は続ける）。
+    """
     network = t.at("shared_network")
     ports = row.get("ports")
     worktree = str(row["worktree"]) if row.get("worktree") else t.key
+    seen = host_worktree(t, worktree)
+    worktree = worktree if seen is None else seen
     out = testenv_decide.compose_values(row["environment"], row["slot"], worktree, network if isinstance(network, str) else "",
                                         ports if isinstance(ports, dict) else {})  # fmt: skip
     prefix = row.get("store_prefix")
@@ -301,6 +351,7 @@ def up(t: Target, profile: Optional[str] = None, value: Optional[str] = None, wa
     """起動する。基準のタグは起動が通ってから割り当て表へ書く（失敗した起動のタグで公開させない）。"""
     if not t.shell.has_docker():
         raise TestenvError("コンテナの実行系が見つからない")
+    _check_visible(t)
     row = assign(t)
     _check_store(t, row["environment"])
     recorded = _tag_to_record(t, row, value if value is not None else tag(t))

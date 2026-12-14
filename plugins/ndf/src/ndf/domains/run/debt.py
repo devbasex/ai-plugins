@@ -16,7 +16,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from ndf.adapters import git, github
+from ndf.adapters import git
 from ndf.core import places
 from ndf.domains.release import gather, names_decide
 
@@ -107,11 +107,3 @@ def body(measured: Measured, reasons: Sequence[str], span: str) -> str:
             f"測る範囲と量は `{places.file_relpath('release')}` の `debt` で変えられる。",
         ]
     )
-
-
-def file_issue(hub: github.GitHub, title: str, text: str, after: str) -> str:
-    """`title` の Issue を作り、URL を返す。`after`（ISO 8601）より後に更新された Issue に同じ題があれば作らずにその URL。"""
-    for found in hub.pages(f"/repos/{hub.repo}/issues", {"state": "all", "since": after}):
-        if found.get("title") == title:
-            return str(found["html_url"])
-    return str(hub.rest("POST", f"/repos/{hub.repo}/issues", {"title": title, "body": text})["html_url"])
