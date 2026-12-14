@@ -328,6 +328,56 @@ def test_承認が必要なフェーズでは_patch_でも版上げを起動せ�
     assert not any(c[0] == "release" for c in world.calls)
 
 
+class Phased(Fake):
+    """材料にフェーズの決まりを載せる。"""
+
+    phase: Any = "production"
+
+    def materials(self, main: str, entry: Any, looked: Any, wishes: Any) -> dict[str, Any]:
+        rules = {"phase": self.phase, "approval": {"production": self.phase == "production"}}
+        return {**super().materials(main, entry, looked, wishes), "rules": rules}
+
+
+def _turn_with_wish(folder: Path, world: Fake, text: str) -> dict[str, Any]:
+    """休んでいる周へ人の要望を送り、判断が済んだ後の計画を返す。"""
+    done: list[dict[str, Any]] = []
+    resting = threading.Thread(target=lambda: done.append(plan.turn(folder, world)))
+    resting.start()
+    assert plan.send_message(folder, {"kind": "request", "repo": MAIN, "text": text}) is not None
+    resting.join(60)
+    return done[0]
+
+
+CLOSE_5 = [{"issue": 5, "why": "done", "evidence": "PR 70 が直した"}]
+
+
+def test_運用中のフェーズでは_Issue_を閉じる前に人に質問し_要望が番号を挙げた判断でだけ閉じる(tmp_path: Path) -> None:
+    ask = [{"issue": 5, "question": "AI の質問", "why": "information"}]
+    world = Phased([answer(close=CLOSE_5, queue=[5, 1], ask=ask), answer(close=CLOSE_5), answer(close=CLOSE_5)])
+    state = plan.turn(tmp_path, world, [MAIN])
+    entry = state["repos"][MAIN]
+    assert not any(c[0] == "close" for c in world.calls)
+    assert (entry["running"], entry["queue"]) == ([1], [])  # 問う Issue は流さず、ほかの Issue は流す
+    assert [a["issue"] for a in entry["asks"]] == [5]
+    assert "理由: done" in entry["asks"][0]["question"] and "PR 70 が直した" in entry["asks"][0]["question"]
+    state = _turn_with_wish(tmp_path, world, "#50 を先に")  # 別の番号の要望では閉じず、質問が残る
+    assert [a["issue"] for a in state["repos"][MAIN]["asks"]] == [5]
+    assert not any(c[0] == "close" for c in world.calls)
+    assert len([n for n in world.notices if "#5:" in n[1]]) == 1
+    state = _turn_with_wish(tmp_path, world, "#5 を閉じる")
+    assert ("close", 5, "done", "PR 70 が直した") in world.calls
+    assert state["repos"][MAIN]["asks"] == []
+
+
+@pytest.mark.parametrize("phase", ["initial", None])
+def test_初期開発とフェーズの無いリポジトリでは_Issue_を問わずに閉じる(tmp_path: Path, phase: Optional[str]) -> None:
+    world = Phased([answer(close=CLOSE_5)])
+    world.phase = phase
+    state = plan.turn(tmp_path, world, [MAIN])
+    assert ("close", 5, "done", "PR 70 が直した") in world.calls
+    assert state["repos"][MAIN]["asks"] == []
+
+
 class Unversioned(Fake):
     """版数を持たない Web サービスのリポジトリ（`release.version_store.kind: none`）。`production` は本番へ入れる前に承認が必要か。"""
 
