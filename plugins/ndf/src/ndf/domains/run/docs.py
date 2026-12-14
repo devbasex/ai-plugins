@@ -5,6 +5,9 @@
 
 Issue の下書き（`issues/<番号>/`・`issues/<番号1>-<番号2>/`）があれば AI へ材料として渡し、決まったことを一式へ写させてから、
 同じ PR で消す。用語集の確定前の出所（`pending_source`）が消す下書きを指す語は、出所を写し先の文書へ付け替える。
+
+一式を断片（`docs/<対象>/fragments/`。#6088）で置くリポジトリでは、詳細設計書は `parts/detail/<名前>/` のディレクトリで、
+`covers` は先頭の断片の frontmatter から読む。AI には既存の断片へ行を足さずに新しい断片を足させる。
 """
 
 from __future__ import annotations
@@ -17,14 +20,23 @@ from typing import Any, NamedTuple, Optional
 from ndf.adapters.git import MERGE_HEAD, Git
 from ndf.core import issue_docs
 from ndf.domains.manifests import front_matter
-from ndf.domains.records import spec
+from ndf.domains.records import doc_parts, spec
 from ndf.domains.records import spec_decide as sd
 from ndf.domains.run import skill_files, terms
 from ndf.domains.run.flow import Job, definition_file
 from ndf.domains.run.outside import Answer, Failed
 
-ROOT = "docs"
+ROOT = doc_parts.ROOT
 SHARED = ("requirements.md", "design.md", "plan.md", "mock")
+PARTS_GUIDE = (
+    "文書の一式は断片（`docs/<対象>/fragments/<文書のパス>/<順番>[-<名前>].md`）で置き、組み立てた文書（`docs/<対象>/<文書のパス>.md`）は"
+    "追跡しない。断片は段落・見出し・コードブロック・表の 1 行・箇条書きの 1 項目のどれか 1 つで、順番の昇順に組み立てる。"
+    "書き足すときは既存の断片に行を足さず、前後の断片の順番の間の数で新しい断片 `<順番>-{number}.md` を足す（並行する Issue と同じファイルに"
+    "書かず、マージで衝突しないため）。直す・消すときは、その断片のファイルを直す・消す。詳細設計書の `covers` は先頭の断片の frontmatter にある。"
+    "組み立てた全体は `git fetch` の後に `git show {remote}/docs:docs/<対象>/<文書のパス>.md` で読む。"
+    "書いた後に `ndf records docs build --check` で、組み立てられることと、断片の無いモジュール・工程が無いことを確かめる"
+)
+SINGLE_GUIDE = "文書は 1 本のファイルのまま直す"
 
 
 class Match(NamedTuple):
@@ -36,13 +48,30 @@ class Match(NamedTuple):
 
 
 def _chapters(tree: Path) -> list[Path]:
-    """すべての対象の詳細設計書。"""
-    return sorted(tree.glob(f"{ROOT}/*/detail/*.md"))
+    """すべての対象の詳細設計書（1 本のファイルか、断片のディレクトリ）。"""
+    parts = [d for d in tree.glob(f"{ROOT}/*/{doc_parts.PARTS}/detail/*") if d.is_dir()]
+    # 断片を持つ対象の 1 本のファイルは、手元で組み立てた追跡しない写しなので数えない
+    single = [f for f in tree.glob(f"{ROOT}/*/detail/*.md") if not (f.parents[1] / doc_parts.PARTS).is_dir()]
+    return sorted([*single, *parts])
+
+
+def _target(chapter: Path) -> Path:
+    """詳細設計書の対象（`docs/<対象>`）。"""
+    return chapter.parents[2] if chapter.is_dir() else chapter.parents[1]
+
+
+def _shared_docs(target: Path) -> list[Path]:
+    """対象の共通の文書（断片なら断片のディレクトリ）。"""
+    parts = target / doc_parts.PARTS
+    if parts.is_dir():
+        return [parts / Path(s).with_suffix("") for s in SHARED if (parts / Path(s).with_suffix("")).is_dir()]
+    return [target / s for s in SHARED if (target / s).exists()]
 
 
 def _globs_of(chapter: Path) -> list[str]:
+    text = doc_parts.chapter_head(chapter) if chapter.is_dir() else chapter.read_text(encoding="utf-8")
     try:
-        head = front_matter.read(chapter.read_text(encoding="utf-8"), str(chapter))
+        head = front_matter.read(text, str(chapter))
     except front_matter.FrontMatterError:  # まだ受け持ちを書いていない。受け持ちの無いファイルとして AI に直させる
         return []
     return list(head["covers"]) if "covers" in head else []
@@ -132,13 +161,18 @@ def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     draft_files = _draft_files(tree, drafts)
     # 受け持ちの無いファイルと下書きは、どの対象のものか分からないので、すべての対象を渡す
     every = found.unowned or drafts
-    targets = sorted({c.parents[1] for c in chapters if every or str(c.relative_to(tree)) in found.owned})
+    targets = sorted({_target(c) for c in chapters if every or str(c.relative_to(tree)) in found.owned})
     prompt = skill_files.load_prompt(definition_file(step["prompt"]), job.say).format(
         worktree=tree,
         since=since,
         number=job.number,
         chapters=_bullets(f"{name}（変えたファイル: {', '.join(paths)}）" for name, paths in found.owned.items()),
-        shared=_bullets(str((t / s).relative_to(tree)) for t in targets for s in SHARED if (t / s).exists()),
+        shared=_bullets(str(p.relative_to(tree)) for t in targets for p in _shared_docs(t)),
+        layout=(
+            PARTS_GUIDE.format(number=job.number, remote=job.data["remote"])
+            if any((t / doc_parts.PARTS).is_dir() for t in targets)
+            else SINGLE_GUIDE
+        ),
         unowned=_bullets(found.unowned if chapters else []),  # 一式が無いリポジトリに一式を作らせない
         doubled=_bullets(f"{path}: {', '.join(names)}" for path, names in found.doubled.items()),
         drafts=_bullets(draft_files),

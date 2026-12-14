@@ -80,3 +80,16 @@ def test_AI_が用語集を壊したら作り直せない理由で止まる(repo
     job = _drive(repo, outside)
     assert job.data["status"] != "done"
     assert "用語集の文書を作り直せない" in str(job.data.get("reason"))
+
+
+def test_語の断片を使う設定なら_新しい語を_1_語_1_ファイルで足させ_文書へ載せる(tmp_path: Path) -> None:
+    (tmp_path / ".ndf").mkdir()
+    (tmp_path / "words").mkdir()
+    setting = {"source": "glossary.json", "document": "docs/words.md", "terms_dir": "words"}
+    (tmp_path / ".ndf/glossary.json").write_text(json.dumps(setting))
+    (tmp_path / "glossary.json").write_text(json.dumps({"contexts": [{"id": "c", "name": "c"}], "terms": []}))
+    assert "words/<語>.json を 1 語 1 ファイルで足す" in terms.guide(tmp_path)
+    with terms.render_after(tmp_path):
+        term = {"context": "c", "term": "起動先", "meaning": "AI を起動するアカウント"}
+        (tmp_path / "words/起動先.json").write_text(json.dumps(term, ensure_ascii=False), encoding="utf-8")
+    assert "起動先" in (tmp_path / "docs/words/c.md").read_text(encoding="utf-8")
