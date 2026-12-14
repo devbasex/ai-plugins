@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import signal
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -52,11 +53,17 @@ class Fake:
     def __init__(self, answers: list[dict[str, Any]], concurrency: int = 2, lines: int = 0):
         self.answers, self.concurrency, self.lines = list(answers), concurrency, lines
         self.calls: list[tuple[Any, ...]] = []
+        self.notices: list[tuple[str, str]] = []  # 人へ知らせた（種類・本文）。`configured` が偽なら知らせの口が無い
+        self.configured = True
         self.states: dict[int, tuple[Optional[str], Optional[str], Optional[str]]] = {}
+        self.expired: dict[str, str] = {}  # 切れている認証の種類と理由
         self.red: Optional[dict[str, Any]] = None  # デフォルトブランチの CI が落ちていればその値
 
     def limits(self, main: str) -> dict[str, Any]:
         return LIMITS
+
+    def auth(self, main: str) -> dict[str, str]:
+        return dict(self.expired)
 
     def measure(self, main: str, last: Any) -> trigger.Measured:
         return trigger.Measured("c1", self.lines, 0)
@@ -107,6 +114,12 @@ class Fake:
 
     def release_scope(self, main: str) -> dict[str, Any]:
         return {"since": "v12.2.0", "lines": 1500, "pulls": [{"number": 70, "title": "直した"}]}
+
+    def notify(self, main: str, kind: str, text: str) -> bool:
+        if not self.configured:
+            return False
+        self.notices.append((kind, text))
+        return True
 
     def base_ci(self, main: str) -> Optional[dict[str, Any]]:
         return self.red
@@ -254,6 +267,47 @@ def test_承認が必要なフェーズでは_patch_でも版上げを起動せ�
     assert not any(c[0] == "release" for c in world.calls)
 
 
+class Unversioned(Fake):
+    """版数を持たない Web サービスのリポジトリ（`release.version_store.kind: none`）。`production` は本番へ入れる前に承認が必要か。"""
+
+    def __init__(self, answers: list[dict[str, Any]], production: bool):
+        super().__init__(answers)
+        self.production = production
+
+    def materials(self, main: str, entry: Any, looked: Any, wishes: Any) -> dict[str, Any]:
+        rules = {
+            "phase": "production" if self.production else "initial",
+            "approval": {"production": self.production, "target": "release_pr", "via": "gate"},
+            "release": {"form": "web", "strategy": "merge_base_branch", "versioned": False, "release_pr": True},
+        }
+        return {**super().materials(main, entry, looked, wishes), "rules": rules}
+
+
+@pytest.mark.parametrize("level", ["patch", "minor", "major"])
+def test_版数を持たないリポジトリは幅を選ばず_承認が必要でない決まりなら本番へ出す(tmp_path: Path, level: str) -> None:
+    world = Unversioned([answer(release=level)], production=False)
+    state = plan.turn(tmp_path, world, [MAIN])
+    assert state["repos"][MAIN]["release_ask"] is None  # minor・major を選んでも幅を問わない
+    assert ("release", "patch") in world.calls
+
+
+@pytest.mark.parametrize("level", ["patch", "minor"])
+def test_版数を持たないリポジトリで承認が必要な決まりなら本番へ出すかだけを人に質問し_回答で出す(tmp_path: Path, level: str) -> None:
+    world = Unversioned([answer(release=level), answer(release="patch", release_answered=True)], production=True)
+    state = plan.turn(tmp_path, world, [MAIN])
+    ask = state["repos"][MAIN]["release_ask"]
+    assert not any(c[0] == "release" for c in world.calls)
+    assert "本番へ出すか" in ask["question"] and "承認が必要" in ask["question"]
+    assert level not in ask["question"] and "バージョン" not in ask["question"]  # 幅もバージョンも問わない
+    done: list[dict[str, Any]] = []
+    resting = threading.Thread(target=lambda: done.append(plan.turn(tmp_path, world)))
+    resting.start()  # 流すものが無いので、回答が来るまで休む
+    assert plan.send_message(tmp_path, {"kind": "request", "repo": MAIN, "text": "本番へ出す"}) is not None
+    resting.join(60)
+    assert done[0]["repos"][MAIN]["release_ask"] is None
+    assert ("release", "patch") in world.calls
+
+
 def test_決まりの無い材料でも判断が止まらず_patch_は問わずに出す(tmp_path: Path) -> None:
     world = Fake([answer(release="patch")])  # 材料に rules が無い（設定の無いリポジトリと同じ扱い）
     state = plan.turn(tmp_path, world, [MAIN])
@@ -336,6 +390,83 @@ def test_partial_で終わった_Issue_は実装があっても閉じず流し�
     state = plan.turn(tmp_path, world)  # 1 の本文の ## 進行 に確かめの結果が書かれた後の判断
     assert ("close", 1, "done", "detach.py に実装がある") in world.calls
     assert state["repos"][MAIN]["verifying"] == []
+
+
+def test_人に問うものができると1回だけ知らせ_回答が来るまで繰り返さず_また問えばまた知らせる(tmp_path: Path) -> None:
+    ask = [{"issue": 7, "question": "どちらの形にするか"}]
+    world = Fake([answer(ask=ask), answer(ask=ask), answer(), answer(ask=ask)], lines=1200)  # 毎回の周で判断が回る
+    plan.turn(tmp_path, world, [MAIN])
+    assert world.notices == [("question", "#7: どちらの形にするか（ndf queue --ask で回答する）")]
+    plan.turn(tmp_path, world)  # 回答が来ないまま同じ質問が残る
+    assert len(world.notices) == 1
+    plan.turn(tmp_path, world)  # 回答が来て質問が消えた
+    state = plan.turn(tmp_path, world)  # 新しく問う
+    assert len(world.notices) == 2
+    assert state["notified"] == [f"{MAIN}|ask|7"]
+
+
+def test_同じ失敗の繰り返しと中断の完了を知らせる(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1, 2, 3])] + [answer(queue=[1, 2, 3])] * 2, concurrency=2)
+    plan.turn(tmp_path, world, [MAIN])
+    world.states[1] = ("stopped", "check", "pytest が見つからない")
+    world.states[2] = ("stopped", "check", "pytest が見つからない")
+    plan.turn(tmp_path, world)
+    assert [k for k, _t in world.notices] == ["failure"]
+    (tmp_path / plan.PAUSE).write_text(json.dumps({"at": 0, "until": None}))
+    world.states[3] = ("stopped_by_user", "run", "止めた")  # 流していた 3 が工程の境目で止まり、中断が済む
+    rounds = iter(range(100))
+    real = world.run_states
+
+    def states(main: str, numbers: Any) -> Any:
+        if next(rounds) == 3:
+            (tmp_path / plan.PAUSE).unlink()
+        return real(main, numbers)
+
+    world.run_states = states  # type: ignore[method-assign]
+    plan.turn(tmp_path, world)
+    assert [k for k, _t in world.notices] == ["failure", "done"]  # 中断が済んだことを 1 回だけ知らせる
+
+
+def test_知らせの口が設定されていなければ状態に出すだけで計画は止まらない(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1], ask=[{"issue": 7, "question": "どちらの形にするか"}])])
+    world.configured = False
+    state = plan.turn(tmp_path, world, [MAIN])
+    assert world.notices == []
+    assert state["repos"][MAIN]["asks"] == [{"issue": 7, "question": "どちらの形にするか"}]  # 状態には出る
+    assert ("launch", 1) in world.calls  # 計画は止まらず流し続ける
+
+
+def test_知らせを送れなくても計画は止まらない(tmp_path: Path) -> None:
+    class Broken(Fake):
+        def notify(self, main: str, kind: str, text: str) -> bool:
+            raise RuntimeError("Slack が落ちている")
+
+    world = Broken([answer(queue=[1], ask=[{"issue": 7, "question": "どちらの形にするか"}])])
+    state = plan.turn(tmp_path, world, [MAIN])
+    assert ("launch", 1) in world.calls
+    assert state["notified"] == [f"{MAIN}|ask|7"]  # 送れない知らせを周ごとに送り直さない
+
+
+def test_gh_の認証が切れると判断も新しい_ndf_run_も始めず_直すと止めた所から続く(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1, 2])], concurrency=1)
+    plan.turn(tmp_path, world, [MAIN])
+    world.calls.clear()
+    world.expired = {"gh": "GitHub の認証が切れている"}
+    world.states[1] = ("done", None, None)  # スロットが空いたが、認証が切れているので 2 を流さない
+    done: list[dict[str, Any]] = []
+    resting = threading.Thread(target=lambda: done.append(plan.turn(tmp_path, world)))
+    resting.start()
+    end = time.monotonic() + 30
+    while (got := plan.last_cycle(tmp_path)) is None or not got.data or not got.data["repos"][MAIN]["auth"]:
+        assert time.monotonic() < end, "待ちの上限を超えた"
+        time.sleep(0.05)
+    assert got.data["repos"][MAIN]["auth"] == {"gh": "GitHub の認証が切れている"}
+    assert world.calls == []
+    world.expired = {}  # 認証を直す
+    resting.join(60)
+    assert world.calls == [("launch", 2)]
+    entry = done[0]["repos"][MAIN]
+    assert (entry["auth"], entry["running"], entry["queue"]) == ({}, [2], [])
 
 
 def test_デフォルトブランチの_CI_が落ちている間はマージを止め_直す_Issue_を_1_件だけ先頭に入れ_直ったら止めを外す(tmp_path: Path) -> None:

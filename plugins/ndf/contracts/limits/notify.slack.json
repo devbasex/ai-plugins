@@ -3,6 +3,7 @@
   "seconds": 10,
   "read_by": [
     "ndf.adapters.notify",
-    "ndf.domains.hooks.sender"
+    "ndf.domains.hooks.sender",
+    "ndf.domains.queue.world"
   ]
 }
