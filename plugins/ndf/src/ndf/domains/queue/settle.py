@@ -38,7 +38,7 @@ from ndf.domains.queue.shape import (
     replace_row,
     repeated_issues,
 )
-from ndf.domains.run import destination, halt
+from ndf.domains.run import destination, halt, on_github
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -66,7 +66,7 @@ def _named(wishes: Sequence[Mapping[str, Any]]) -> set[int]:
 def _settle_approvals(entry: dict[str, Any], answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], errors: list[str]) -> None:
     """承認待ちへの回答を計画へ写す。回答とみなすのは、この判断に届いた人の要望が `#番号` で挙げた、承認を待つ Issue だけ。
     要望の無い判断で AI が回答しても、承認を書かない（AI が回答を作らない）。"""
-    waiting = {a["issue"] for a in entry[APPROVALS]}
+    waiting = {a["issue"] for a in entry[APPROVALS] if on_github.KEY not in a["approval"]}  # GitHub の上で待つものは回答で進まない
     named = _named(wishes)
     for item in answer[APPROVALS]:
         number = item["issue"]

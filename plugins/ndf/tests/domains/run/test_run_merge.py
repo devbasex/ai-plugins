@@ -100,6 +100,8 @@ def test_マージキューへの追加が衝突で断られたら_マージ先�
             raise github.GitHubError("merge queue", status=405)
 
         def graphql(self, query: str, variables: dict, every_error: bool = False) -> dict:
+            if "reviewDecision" in query:
+                return {"repository": {"pullRequest": {"reviewDecision": None}}}
             if "enqueuePullRequest" not in query:
                 return {"repository": {"pullRequest": {"id": "PR", "isMergeQueueEnabled": True, "isInMergeQueue": False}}}
             self.adds += 1
@@ -155,8 +157,9 @@ def test_push_の直後に古い_HEAD_が返っても_push_した_HEAD_でマー
     reads = iter(["old", "old", "new"])
     merged: list[str] = []
     hub = SimpleNamespace(
-        pull=lambda pr: SimpleNamespace(merged=False, head_sha=next(reads, "new")),
+        pull=lambda pr: SimpleNamespace(number=pr, merged=False, head_sha=next(reads, "new")),
         in_merge_queue=lambda pr: False,
+        repository=lambda query, variables: {"pullRequest": {"reviewDecision": None}},
         merge=lambda pr, expect_head, method: (
             merged.append((expect_head, method)) or SimpleNamespace(merged=True, behind=False, kind="merged", detail="")
         ),
@@ -190,6 +193,7 @@ def test_名前の違う集計のジョブを待ってマージし_実行が終�
         repo="o/r",
         pull=lambda pr: SimpleNamespace(number=pr, merged=False, head_sha="new", mergeable=True),
         in_merge_queue=lambda pr: False,
+        repository=lambda query, variables: {"pullRequest": {"reviewDecision": None}},
         check_runs=lambda sha: next(reads, shards),
         rest=lambda *a, **k: suites,
         merge=lambda pr, expect_head, method: (

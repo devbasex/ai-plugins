@@ -18,9 +18,11 @@
 
 出した後に、前のバージョンから今のバージョンまでの負債を測り、決めた量を超えたらリファクタリングの Issue を 1 件起票する（`debt`。#5800）。
 
-フェーズによらず、版上げの PR が開発のブランチから本番ブランチへ入る設定（`merge_base_branch`・`release_branch`）では、CI の後・マージの前に
-人の承認を待つ（`ApprovalWaiting`。#5851・#6065）。承認を求めた PR と先頭を記録（`release-approval.json`）に残し、`approve` が渡されても
+承認を版上げの PR で取る設定では、CI の後・マージの前に人の承認を待つ（`ApprovalWaiting`。#5851・#6065・#6011）。版上げの PR が開発の
+ブランチから本番ブランチへ入る設定（`merge_base_branch`・`release_branch`）ではフェーズによらず、`trunk` では承認が必要なリポジトリだけで待つ。承認を求めた PR と先頭を記録（`release-approval.json`）に残し、`approve` が渡されても
 先頭が変わっていれば承認にせず、もう一度承認を求める。マージは承認した先頭を `expect_head` にして送る。
+承認を GitHub のレビューで取る設定（`approval.via: review`）はレビューを、人がマージする設定（`merge.actor: human`）は人のマージを待ち、
+どちらも次の実行が GitHub を読み直して続ける（`on_github`。#6011）。
 """
 
 from __future__ import annotations
@@ -41,7 +43,7 @@ from ndf.core import branch_strategy, places
 from ndf.domains.project import measure_ci
 from ndf.domains.release import assemble, forms_decide, gather, included_decide, names_decide, ndf_settings, notes_decide, record_decide
 from ndf.domains.release import version_decide, version_store
-from ndf.domains.run import debt, deploys, gate, issues, lock, report
+from ndf.domains.run import debt, deploys, destination, gate, issues, lock, on_github, report
 from ndf.domains.worktree import repo as worktrees
 
 T = TypeVar("T")
@@ -57,7 +59,8 @@ class ApprovalWaiting(ReleaseError):
     """版上げの PR の本番へのマージの承認を待つ。`approval` は何を承認するかと読む材料。"""
 
     def __init__(self, approval: dict[str, Any]):
-        super().__init__(f"{approval['what']}の承認を待っている: {approval['pr']}")
+        github_note = approval.get(on_github.KEY)
+        super().__init__(f"{approval['what']}の承認を待っている: {approval['pr']}" if github_note is None else github_note["how"])
         self.approval = approval
 
 
@@ -240,11 +243,31 @@ def _remove_place(run: _Run, path: Path) -> None:
         run.git.run("worktree", "remove", "--force", str(path))
 
 
-def _hold_for_approval(run: _Run, pull: github.Pull, approve: bool) -> None:
-    """開発のブランチから本番ブランチへ入る版上げの PR は、承認した先頭でなければ `ApprovalWaiting` で止まる。
+def _held_on_github(run: _Run, pull: github.Pull, wait: str) -> ApprovalWaiting:
+    """PR `pull` の、GitHub の上の承認かマージ（`wait`）を待つ。版上げの PR なら承認の材料も見せる。"""
+    note = on_github.wait_note(wait, run.hub.repo, pull.number, pull.head_sha)
+    if pull.base_ref != run.target:
+        return ApprovalWaiting({"what": f"{run.target} を {pull.base_ref} へ戻す PR のマージ", "pr": note["url"], on_github.KEY: note})
+    records = report.issue_records(places.resolve("ndf-run", run.git.workdir()))
+    return ApprovalWaiting({**_release_material(run, pull, records), on_github.KEY: note})
 
-    ブランチが別の設定は承認の設定（`approval`）を必ず持つので、フェーズを見ない（`Strategy.production_approval`。#6065）。"""
-    if run.source == run.target:
+
+def _release_material(run: _Run, pull: github.Pull, records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    numbers = _pulls_since(run, run.store(run.git.workdir()))
+    return gate.release_material("本番へのリリース", pull, run.hub.repo, numbers, records)
+
+
+def _hold_for_approval(run: _Run, pull: github.Pull, approve: bool) -> None:
+    """承認が必要なリポジトリの版上げの PR は、承認した先頭でなければ `ApprovalWaiting` で止まる。
+
+    ブランチが別の設定は承認の設定（`approval`）を必ず持つので、フェーズを見ない（`Strategy.production_approval`。#6065）。
+    人がマージする設定では、マージが承認を兼ねるので、ここでは止めない（`_land_pull` が待つ）。"""
+    project = destination.project_at(run.git.workdir(), run.tip)
+    if run.strategy.merge_actor == "human" or not destination.production_guarded(project):
+        return
+    if run.strategy.approval_via == "review":
+        if not on_github.head_reviewed(run.hub, pull.number, pull.head_sha):
+            raise _held_on_github(run, pull, on_github.REVIEW)
         return
     folder = places.prepare("ndf-run", run.git.workdir())
     path = folder / APPROVAL_FILE
@@ -253,9 +276,7 @@ def _hold_for_approval(run: _Run, pull: github.Pull, approve: bool) -> None:
     if same and (held.get("approved") or approve):
         path.write_text(json.dumps({**held, "approved": True}) + "\n", encoding="utf-8")
         return
-    numbers = _pulls_since(run, run.store(run.git.workdir()))
-    records = report.issue_records(folder)
-    material = gate.release_material("本番へのリリース", pull, run.hub.repo, numbers, records)
+    material = _release_material(run, pull, report.issue_records(folder))
     if held.get("pr") == pull.number and not same:
         material["reask"] = f"承認を求めた {str(held['head'])[:12]} の後に版上げの PR の先頭が {pull.head_sha[:12]} に変わった"
     path.write_text(json.dumps({"pr": pull.number, "head": pull.head_sha, "approved": False}) + "\n", encoding="utf-8")
@@ -275,8 +296,15 @@ def _await_ci(run: _Run, pull: github.Pull) -> None:
 
 
 def _land_pull(run: _Run, pull: github.Pull, method: Optional[str] = None) -> github.Pull:
-    """マージを送り、マージキューがあれば入るまで待って、マージ済みの PR を返す。`method` を省けば許された方式から選ぶ。"""
-    outcome = run.hub.merge(pull.number, expect_head=pull.head_sha, method=method)
+    """マージを送り、マージキューがあれば入るまで待って、マージ済みの PR を返す。`method` を省けば許された方式から選ぶ。
+
+    人がマージする設定と、レビューの承認が足りない PR では、マージせずに `ApprovalWaiting`。"""
+    if run.strategy.merge_actor == "human":
+        raise _held_on_github(run, pull, on_github.MERGE)
+    try:
+        outcome = on_github.send_merge(run.hub, pull, method)
+    except on_github.ReviewMissing as short:
+        raise _held_on_github(run, pull, on_github.REVIEW) from short
     if not outcome.merged and outcome.kind != github_merge.MERGE_QUEUE_PENDING:
         raise ReleaseError(f"#{pull.number} をマージできない: {outcome.detail}")
 
@@ -306,6 +334,8 @@ def _sync_back(run: _Run) -> bool:
     try:
         try:
             _merge_sync(run, pull)
+        except ApprovalWaiting:
+            raise
         except ReleaseError:
             # 並んだ別の実行が先にマージしたか、本番ブランチが進んで PR の先頭が動いたときだけ、1 度だけ続ける
             now = run.hub.pull(pull.number)
@@ -313,6 +343,8 @@ def _sync_back(run: _Run) -> bool:
                 raise
             if not now.merged:
                 _merge_sync(run, now)
+    except ApprovalWaiting:
+        raise
     except ReleaseError as exc:
         where = pull_url(run.hub.repo, pull.number)
         raise ReleaseError(f"{run.target} を {base} へ戻せない（{where}。直して同じコマンドを実行し直すと続きから進む）: {exc}") from exc

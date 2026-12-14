@@ -54,7 +54,7 @@ def test_同じ_Issue_の行は置き換えて最後に並べる() -> None:
         running=[1, 2, 3],
         verifying=[{"issue": 1, "reason": "前"}, {"issue": 7, "reason": "別"}],
         stuck=[{"issue": 2, "reason": "前"}, {"issue": 8, "reason": "別"}],
-        approvals=[{"issue": 3}, {"issue": 9}],
+        approvals=[{"issue": 3, "approval": {}}, {"issue": 9, "approval": {}}],
         answers=[{"issue": 9, "approved": False, "reason": "前"}, {"issue": 10}],
     )
     assert observe.observe_repo(world, MAIN, entry, None) == ["#2 が止まった（stopped: 新しい理由）", "待ち行列が空いた"]

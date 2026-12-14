@@ -52,9 +52,9 @@ def run_all(
 
 def _answer_all(jobs: Sequence[flow.Job], approved: bool, reason: Optional[str]) -> None:
     """どの Issue にも承認の回答を記録する。待っていない Issue が 1 つでもあれば、どれにも書かずに `flow.NotWaiting`。"""
-    others = [j for j in jobs if j.data.get("status") != flow.WAITING]
+    others = [j for j in jobs if not flow.takes_answer(j)]
     if others:
-        raise flow.NotWaiting(f"承認を待っていない Issue がある: {', '.join(f'#{j.number}' for j in others)}")
+        raise flow.NotWaiting(f"回答で進む承認を待っていない Issue がある: {', '.join(f'#{j.number}' for j in others)}")
     for job in jobs:
         flow.answer(job, approved, reason)
 

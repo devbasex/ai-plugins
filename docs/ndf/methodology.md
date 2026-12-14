@@ -254,8 +254,6 @@ U・I・A によらず掛ける。理解する人は、その部分に責任を�
 
 | 差 | 直す Issue |
 | --- | --- |
-| リポジトリが宣言した承認とマージの方式（`merge.actor`・`approval.via`・`approval.target`）を読まず、NDF が自分でマージする | [#6011](https://github.com/devbasex/ai-plugins/issues/6011) |
-| `phase` の無いリポジトリを、承認では初期開発、モードの選択では初期開発でないとして扱う（運用中として扱い、宣言を読む） | [#6012](https://github.com/devbasex/ai-plugins/issues/6012)・[#6033](https://github.com/devbasex/ai-plugins/issues/6033) |
 | PR の本文に、依頼へのリンクと、仕様の変化の短い説明が必ず入るとは限らない | [#6034](https://github.com/devbasex/ai-plugins/issues/6034)・[#6035](https://github.com/devbasex/ai-plugins/issues/6035) |
 | queue が起動した版上げの承認待ち・失敗を追わない | [#6010](https://github.com/devbasex/ai-plugins/issues/6010) |
 | 判断の AI が Issue を閉じる基準が、U で変わらない | [#6013](https://github.com/devbasex/ai-plugins/issues/6013) |

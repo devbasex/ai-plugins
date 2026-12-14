@@ -213,7 +213,7 @@ def verify(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         if not row.get("merged"):
             try:
                 checks = job.outside.required_checks(name)
-                job.outside.merge(row["pr"], row["head"], checks, step["seconds"], step["interval"], strategy.merge_commit)
+                gate.land(job, step, row["pr"], row["head"], checks)
             except Behind as behind:
                 raise Failed(f"{name} への PR #{row['pr']} が検証ブランチと衝突しているか遅れている（{behind}）") from behind
             row["merged"] = True
@@ -261,7 +261,7 @@ def _verify_body(job: Job, target: str) -> str:
 
 
 def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """CI を待ってマージする。マージの前に、変えたファイルの重なる押さえ（`order`）と、デフォルトブランチの CI が落ちている間の止め
+    """CI を待ってマージする（人がマージする設定なら、人のマージを待つ。`gate.land`）。マージの前に、変えたファイルの重なる押さえ（`order`）と、デフォルトブランチの CI が落ちている間の止め
     （`order.wait_base`）があれば待つ。
 
     衝突を `order.HOLD_AFTER` 回解いた PR は、マージされるまで順番を押さえる（解く間も押さえ続ける）。"""
@@ -277,7 +277,7 @@ def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
             head = Git(tree).run("rev-parse", "HEAD").strip()
             gate.hold_to_approved(job, head)  # 承認した先頭を expect_head にしてマージする
             checks = means.decide(destination.config_in(tree)).required
-            job.outside.merge(job.data["pr"], head, checks, step["seconds"], step["interval"], destination.merge_commit(job))
+            gate.land(job, step, job.data["pr"], head, checks)
             break
         except Behind as behind:
             job.say(f"{behind} → マージ先を作業場所へマージする")

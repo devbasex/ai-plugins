@@ -5,6 +5,8 @@
 人が一度で判断でき、空の欄を「問題なし」と読まないようにするためである（11 系の `ndf-release-approval-materials.md` を継承）。
 承認の工程（`approve_merge`）は承認した先頭を記録の `merge_approved_head` に残し、マージの工程はその先頭でだけマージする。
 先頭が進んでいれば `hold_to_approved` が `Unapproved` を上げて承認へ戻す。
+承認を取る PR・承認の取り方・マージする主体は、ブランチ戦略の設定の `approval.target`・`approval.via`・`merge.actor` に従う（#6011）。
+GitHub の上の承認かマージを待つときは、材料の `on_github` に何を待つかを書いて止まり、次の実行が GitHub を読み直して続ける（`on_github`）。
 """
 
 from __future__ import annotations
@@ -15,7 +17,7 @@ from typing import Any, Optional
 from ndf.adapters import github
 from ndf.adapters.git import Git
 from ndf.adapters.github_pulls import pull_url
-from ndf.domains.run import destination, material
+from ndf.domains.run import destination, material, on_github
 from ndf.domains.run.flow import Job, Unapproved, Waiting, take_answer
 from ndf.domains.run.reviews import review_line
 
@@ -124,15 +126,25 @@ def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
     """承認が必要なリポジトリ（`destination.production_guarded`）で本番ブランチへマージする前に、承認を待つ。承認した先頭（記録の `merge_approved_head`）がそのままなら、もう一度は求めない。
 
     回答の後に作業ブランチの先頭が、止まったときに見せた先頭（記録の `approval.head`）から進んでいれば、承認にせず、もう一度承認を求める。
-    工程の `explicit` が真（初期開発のモード）なら、フェーズを見ず、承認の明示の設定があるときだけ待つ。"""
+    工程の `explicit` が真（初期開発のモード）なら、フェーズを見ず、承認の明示の設定があるときだけ待つ。
+    承認を版上げの PR で取る設定と、人がマージする設定（マージが承認を兼ね、材料はマージの工程が見せる）では待たない。
+    承認を GitHub のレビューで取る設定では、回答でなく、先頭を承認したレビューを待つ。"""
     judge = destination.explicit_approval if step.get("explicit") else destination.production_guarded
     if not judge(destination.project(job)) or job.data["base"] != destination.production(job):
+        job.skip()
+        return
+    if destination.approved_at_release(job) or destination.merges_by_human(job):
         job.skip()
         return
     head = Git(job.tree).rev_parse("HEAD")
     if job.data.get("merge_approved_head") == head:
         return
     targets = destination.verify_targets(job)
+    if destination.reviewed_on_github(job):
+        if not job.outside.reviewed(job.data["pr"], head):
+            raise _waiting_on_github(job, on_github.REVIEW, step["what"], job.data["pr"], head)
+        job.save(merge_approved_head=head, reask=None)
+        return
     if not take_answer(job, step):
         raise _merge_waiting(job, step["what"], head, targets)
     shown = job.data["approval"]["head"]
@@ -148,3 +160,28 @@ def hold_to_approved(job: Job, head: str) -> None:
     if approved is not None and approved != head:
         job.save(merge_approved_head=None, reask=f"承認した {approved[:12]} の後に作業ブランチの先頭が {head[:12]} に進んだ")
         raise Unapproved(job.data["reask"])
+
+
+def _waiting_on_github(job: Job, wait: str, what: str, pr: int, head: str) -> Waiting:
+    """GitHub の上の承認かマージ（`wait`）を待つ。Issue の PR なら承認の材料も見せ、検証ブランチへの PR なら PR だけを見せる。"""
+    note = on_github.wait_note(wait, job.outside.repo, pr, head)
+    if pr != job.data["pr"]:
+        return Waiting({"what": what, "pulls": [note["url"]], "head": head, on_github.KEY: note})
+    found = _merge_waiting(job, what, head, destination.verify_targets(job)).approval
+    if job.data["base"] != destination.production(job):
+        found["into"] = f"{job.data['base']} へマージする"
+    return Waiting({**found, on_github.KEY: note})
+
+
+def land(job: Job, step: Mapping[str, Any], pr: int, head: str, checks: Sequence[str]) -> None:
+    """PR `pr` を先頭 `head` でマージする。人がマージする設定ならマージを送らず、マージされていなければ必須のチェックが通った後に待つ。
+    レビューの承認が足りずにマージできないときも、直す工程へ渡さずに待つ。"""
+    if destination.merges_by_human(job):
+        if not job.outside.merged_by_human(pr, head, checks, step["seconds"], step["interval"]):
+            raise _waiting_on_github(job, on_github.MERGE, "PR のマージ", pr, head)
+        return
+    try:
+        job.outside.merge(pr, head, checks, step["seconds"], step["interval"], destination.merge_commit(job))
+    except on_github.ReviewMissing as short:
+        job.say(str(short))
+        raise _waiting_on_github(job, on_github.REVIEW, "PR のマージ", pr, head) from short
