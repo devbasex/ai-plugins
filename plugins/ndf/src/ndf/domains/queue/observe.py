@@ -55,7 +55,10 @@ def _sort_run(
 ) -> tuple[bool, Optional[str]]:
     """流している Issue 1 件の状態を計画へ写す。計画に残すか（流し続ける・続きを起動する）と、判断へ渡す出来事を返す。
 
-    他のマシンがロックを持つ Issue で止まったのは取り合いに負けたので、止まりにせず待ち行列の先頭へ戻す（ロックが外れたら流す）。"""
+    他のマシンがロックを持つ Issue で止まったのは取り合いに負けたので、止まりにせず待ち行列の先頭へ戻す（ロックが外れたら流す）。
+    中断で止めてスロットを待つ続きは、再開の後も続きのまま残す。動き出したか終わったものは続きから外す（スロットの数を実際に合わせる。#5976）。"""
+    awaiting = number in entry[AGAIN]
+    entry[AGAIN] = [n for n in entry[AGAIN] if n != number]
     if got in STUCK and number in locked_issues(entry):
         if number not in entry["queue"]:
             entry["queue"].insert(0, number)
@@ -65,9 +68,8 @@ def _sort_run(
         return False, None
     if got in FINISHED or got == flow.WAITING:  # 承認待ちは人に問う（`_hold_approval`）。失敗として数えず、判断も回さない
         return False, None
-    if got == report.LOST or (got == halt.USER_STOP and pause is not None):
-        if number not in entry[AGAIN]:
-            entry[AGAIN].append(number)
+    if got == report.LOST or (got == halt.USER_STOP and (pause is not None or awaiting)):
+        entry[AGAIN].append(number)
         return True, None
     if got in STUCK:
         stuck = {"issue": number, "state": got, "step": step, "reason": reason}
