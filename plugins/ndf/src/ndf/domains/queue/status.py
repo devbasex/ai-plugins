@@ -11,7 +11,7 @@ from typing import Any, Optional
 
 from ndf.contracts import result
 from ndf.core import places
-from ndf.domains.queue import plan, priority, scope
+from ndf.domains.queue import concurrency, plan, priority, scope
 from ndf.domains.queue.account_usage import LIMITED, RESETS
 from ndf.domains.queue.pause import paused
 from ndf.domains.queue.shape import (
@@ -29,6 +29,7 @@ from ndf.domains.queue.shape import (
     new_entry,
     outside_scope,
     shown_issues,
+    slots_used,
 )
 from ndf.domains.run import material, report
 
@@ -133,11 +134,14 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
     stopping = sum(_stopping(main, entry) for main, entry in entries.items())
     phase = "running" if pause is None else "pausing" if stopping else "paused"
     ranks, allowed = priority.priorities(folder), scope.scopes(folder)
+    limit, running = concurrency.saved_limit(folder) or state.get(concurrency.LIMIT), slots_used({"repos": entries})
     metrics = {
         "status_version": STATE_FORMAT,
         "state": phase,
         "stopping": stopping if pause is not None else 0,
         "cycle": state["cycle"],
+        concurrency.LIMIT: limit,
+        "running": running,
         "repos": [
             {
                 "repo": m,
@@ -161,7 +165,7 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
         "usage": usage,
         NEWER_VERSION: state.get(NEWER_VERSION),
     }
-    summary = f"計画の状態は {phase}。{len(items)} 件の Issue が計画にある"
+    summary = f"計画の状態は {phase}。{len(items)} 件の Issue が計画にある。流している ndf run は {running} 件（上限は {limit or '未定'}）"
     if outside := sum(e[scope.OUTSIDE] for e in entries.values()):
         summary += f"。流してよい範囲の外なので流さない Issue が {outside} 件ある"
     if usage is not None and usage["state"] == LIMITED:

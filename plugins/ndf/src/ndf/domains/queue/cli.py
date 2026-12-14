@@ -14,6 +14,8 @@
 計画を回すプロセスはマシンに 1 つで、番号を `runner.json` に残す。別のプロセスが回していれば始めず、打った所のリポジトリを
 回っている周へメッセージで足す（`--resume` なら再開も伝える）。`--leave` は同じくメッセージで外す（#5917）。
 `--priority` はリポジトリの優先を `priority.json` に書く。別の値を渡せば変わり、流している Issue を止めずに次の起動から効く（#5947）。
+`--concurrency` は同時に流す数の上限を `concurrency.json` に書く。別の値を渡せば変わり、次の起動から効く。下げても流している
+`ndf run` は止めず、上限を下回るまで新しく始めない（#5997）。
 `--scope` は流してよい範囲を `scope.json` に書く。範囲の外の Issue は、判断の AI が選んでもスクリプトが流さず、閉じない。別の値を渡せば
 変わり、流している Issue を止めずに次の判断から効く（#5958）。
 起点（`.ndf/release.json` の `queue`。`trigger`）に当たったときだけ AI に判断させ、Issue を閉じる・まとめる・追記する・
@@ -49,7 +51,7 @@ from ndf import cli
 from ndf.contracts import limits, result
 from ndf.core import places
 from ndf.core.plan.files import write_json
-from ndf.domains.queue import plan, priority, runner, scope, status, wait
+from ndf.domains.queue import concurrency, plan, priority, runner, scope, status, wait
 from ndf.domains.queue.pause import PAUSE
 from ndf.domains.queue.shape import NEWER_VERSION
 from ndf.domains.run import detach, flow, record
@@ -59,7 +61,13 @@ TOOL = cli.tool_of(__name__)
 
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog=f"ndf {TOOL}", description="マシンに 1 本の並行開発計画を保ち、判断して ndf run を流し続ける")
-    p.add_argument("--concurrency", type=int, help="マシン全体で同時に流す ndf run の数。省けば ndf run の工程の定義の concurrency")
+    p.add_argument(
+        "--concurrency",
+        type=int,
+        metavar="数",
+        help="マシン全体で同時に流す ndf run の数の上限（1 以上）。回っている計画にも別の値を渡すと、流しているものを止めずに変わる。"
+        "省けば前に決めた値、無ければ ndf run の工程の定義の concurrency",
+    )
     p.add_argument(
         "--priority",
         type=int,
@@ -101,9 +109,11 @@ def _check_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> No
         parser.error("--after は --wait と一緒に渡す")
     if args.priority is not None and args.priority < 1:
         parser.error("--priority は 1 以上の整数を渡す")
-    if args.priority is not None or "scope" in args:
+    if args.concurrency is not None and args.concurrency < 1:
+        parser.error("--concurrency は 1 以上の整数を渡す")
+    if args.concurrency is not None or args.priority is not None or "scope" in args:
         if args.status or args.wait or args.ask is not None or args.pause or args.leave:
-            parser.error("--priority と --scope はリポジトリを計画へ加えるとき（--resume・--detach を含む）に渡す")
+            parser.error("--concurrency・--priority・--scope はリポジトリを計画へ加えるとき（--resume・--detach を含む）に渡す")
 
 
 def _report_unsent(folder: Path, then: str) -> int:
@@ -234,6 +244,8 @@ def _dispatch(argv: list[str]) -> int:
         return _request_pause(folder, args.within)
     if args.leave:
         return _leave(folder, main_dir)
+    if args.concurrency is not None and args.detached is None:  # 優先と同じく、起動し直しで戻さない
+        concurrency.set_limit(folder, args.concurrency)
     if args.priority is not None and args.detached is None:  # tmux の中の起動し直しで、後から変えた優先を戻さない
         priority.set_priority(folder, str(main_dir), args.priority)
     if "scope" in args and args.detached is None:  # 優先と同じく、起動し直しで戻さない
