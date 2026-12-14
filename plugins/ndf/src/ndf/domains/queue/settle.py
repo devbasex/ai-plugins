@@ -172,7 +172,8 @@ def _settle_release(world: World, main: str, entry: dict[str, Any], judged: Mapp
     with _collect_failure(errors, "前のバージョンからの変更の量を測れない"):
         scope = world.release_scope(main)
     question = _release_question(level, scope, approval, unversioned)
-    entry[RELEASE_ASK] = {"level": level, "question": question, "evidence": answer["evidence"], **scope}
+    told = {"evidence": answer["evidence"], "release_material": answer.get("release_material")}
+    entry[RELEASE_ASK] = {"level": level, "question": question, **told, **scope}
 
 
 def _append_all(world: World, main: str, answer: Mapping[str, Any], errors: list[str]) -> None:

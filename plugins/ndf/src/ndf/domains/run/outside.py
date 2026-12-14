@@ -50,6 +50,7 @@ class Answer(NamedTuple):
     usd: float
     unmet: tuple[str, ...] = ()  # 満たせなかった受け入れ条件。空でなければ Issue を閉じない
     account: Optional[str] = None  # 起動したアカウント（登録簿から選ばなければ None）
+    material: Optional[dict[str, Any]] = None  # 承認の材料（`approval_material`）。書かない工程では None
 
 
 class Mode(NamedTuple):
@@ -92,7 +93,7 @@ class Outside:
         answer, usd, used = self._call(prompt, worktree, seconds, ANSWER_SCHEMA, _Launch(self.tools, env=env))
         if answer["blocked"]:
             raise Failed(f"AI が進められないと返した: {answer['blocked']}")
-        return Answer(answer["summary"], answer["pr_title"], usd, tuple(answer["unmet"]), used)
+        return Answer(answer["summary"], answer["pr_title"], usd, tuple(answer["unmet"]), used, answer["approval_material"])
 
     def pick_mode(self, prompt: str, cwd: Path, step: Mapping[str, Any], schema: str) -> Mode:
         """モードを決める工程の定義 `step` の Tool と時間の上限、回答の形 `schema` で、AI にモードを 1 つ選ばせる。"""
@@ -255,6 +256,10 @@ class Outside:
             if not outcome.merged and outcome.kind != github_merge.MERGE_QUEUE_PENDING:
                 raise Failed(f"#{pr} をマージできない: {outcome.detail}")
         self._await_queue(hub, pr, seconds, interval)
+
+    def ci_checks(self, commit: str) -> list[ci.Check]:
+        """コミット `commit` の CI のチェックごとの最新の実行。"""
+        return ci.latest(self._hub().check_runs(commit))
 
     def required_checks(self, branch: str) -> list[str]:
         """ブランチ `branch` の保護の規則が求める必須のチェックの名前。"""
