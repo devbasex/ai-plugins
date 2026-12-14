@@ -38,6 +38,9 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
     """これから起動するもの。止まった `ndf run` の続き・承認の回答を渡す続き・バージョンを出す・待ち行列の先頭の順。
     待ち行列は優先の高いリポジトリから取る（`priority.by_priority`）。中断の間（`resting`）と、すべてのアカウントが上限の間は空。
 
+    続きと承認の回答も 1 件ずつスロットを使い、空きが無ければ計画に残して次に空いたスロットで起動する（#5976）。
+    デフォルトブランチを直す Issue だけは、流している `ndf run` がマージで待つので、スロットが空かなくても起動する。
+
     バージョンを出す `ndf run --release` は、流している Issue を待たずに起動する。版上げの PR は main から切って
     バージョンの数字だけを変えるので流している PR とぶつからず、流している PR は後からマージされて次のバージョンに入る（#5938）。
     版上げが動いている間は 2 本目を起動しない。"""
@@ -49,9 +52,12 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
     ranked = priority.by_priority(state["repos"])
     ready = {main: entry for main, entry in ranked if not entry.get("auth")}  # 認証が切れたリポジトリは始めない
     for main, entry in ready.items():
-        out += [(main, n, AGAIN) for n in entry[AGAIN]]
-        out += [(main, a["issue"], APPROVE if a["approved"] else REJECT) for a in entry[ANSWERS]]
-        free -= len(entry[ANSWERS])
+        resumed = [(n, AGAIN) for n in entry[AGAIN]]
+        resumed += [(a["issue"], APPROVE if a["approved"] else REJECT) for a in entry[ANSWERS]]
+        for number, kind in resumed:
+            if free > 0 or number == fix_of(entry):
+                out.append((main, number, kind))
+                free -= 1
         if entry["release"] and not entry[BASE_RED] and not world.releasing(main):
             out.append((main, 0, str(entry["release"])))
     later: list[tuple[str, int, str]] = []
@@ -62,7 +68,6 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
         skip = locked_issues(entry) | set(entry["blocked"])  # 他のマシンが流している・開いた blocked by が残る
         queue = entry["queue"]
         fix = fix_of(entry)
-        # 流している ndf run はマージで待つので、スロットが空かなくても起動する
         if fix is not None and queue[:1] == [fix] and fix not in skip:
             out.append((main, fix, START))
             free, queue = free - 1, queue[1:]
