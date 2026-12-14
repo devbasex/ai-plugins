@@ -24,7 +24,8 @@ from typing import Any, Optional
 from ndf import cli, identity
 from ndf.contracts import result
 from ndf.core import places
-from ndf.domains.ask import shape, store
+from ndf.domains.ask import files, shape, store
+from ndf.domains.hooks import outbox
 
 TOOL = cli.tool_of(__name__)
 
@@ -78,8 +79,18 @@ def _open_question(args: argparse.Namespace) -> int:
         return _emit_question(question, why, receiver="none", ask_user_question=shape.standard_question(question))
     session = os.environ.get("CLAUDE_CODE_SESSION_ID")
     kept = store.keep_question(places.prepare("ndf-ask", Path.cwd()), question, places.main_dir(Path.cwd()), session)
+    _notify_waiting(kept, session)
     why = f"質問 {kept['id']} を出した。next を Bash の run_in_background（timeout は 7200000）で打ち、回答が来たら続きを始める"
     return _emit_question(kept, why, following=_next_wait(kept["id"]), receiver="screen")
+
+
+def _notify_waiting(question: dict[str, Any], session: Optional[str]) -> None:
+    """AskUserQuestion の質問と同じ待ちの知らせを送信待ちへ書く。書けなくても、出した質問は取り消さない。"""
+    payload = {"text": question["question"], "cwd": str(Path.cwd()), "session_id": session}
+    try:
+        outbox.notify(identity.load().state_dir, "question", payload, os.environ)
+    except OSError:  # noqa: NDF401 ファイル: 知らせを書けなくても、質問は画面に並んでいる
+        return
 
 
 def _report_bad(bad: list[dict[str, str]]) -> int:
@@ -132,13 +143,12 @@ def _wait_reply(folder: Path, ident: str) -> int:
     if why == store.RETRACTED:
         return _emit_question(question, f"質問 {ident} は取り下げられた: {question['retracted']['reason']}", **metrics)
     answer = question["answer"]
-    said = " / ".join(v for v in (answer["option"], answer["note"]) if v is not None)
     head = (
         "回答が来た。続きを始める"
         if delivered
         else f"この回答は {question['delivered_at']} に受け取り済み。続きを始めていれば、繰り返さない"
     )
-    return _emit_question(question, f"{head}: {said}", **metrics)
+    return _emit_question(question, f"{head}: {files.said(answer)}", **metrics)
 
 
 def main(argv: list[str]) -> int:
