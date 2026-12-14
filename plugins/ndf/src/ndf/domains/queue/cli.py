@@ -19,6 +19,8 @@
 `running`・`pausing`（止まるのを待つ Issue の数は `metrics.stopping`）・`paused` のどれか。
 認証（gh・`claude auth status`・クラウド）が切れたリポジトリは、種類ごとに `kind` が `auth` の項目（`result` は `auth_stopped`）を出し、
 理由と、計画を回している tmux の画面へ入る `attach` のコマンドを添える（#5895。`--detach` で回していなければ null）。
+アカウントの使用率で同時に流す数を絞っている間は `metrics.usage` に絞り方（`limited`・`near`）・同時に流す数・いちばん早いリセットの
+時刻を出す（#5891。絞っていなければ null）。
 """
 
 from __future__ import annotations
@@ -116,8 +118,11 @@ def _show_state(folder: Path) -> int:
         "usd": state["usd"],
         "wishes": state["wishes"],
         "judgments": state["judgments"],
+        "usage": state.get("usage"),
     }
     summary = f"計画の状態は {phase}。{len(items)} 件の Issue が計画にある"
+    if (usage := state.get("usage")) is not None and usage["state"] == plan.LIMITED:
+        summary += f"。すべてのアカウントが上限なので、リセット（{usage[plan.RESETS] or '分からない時刻'}）まで新しい ndf run を始めない"
     return result.emit(result.result(TOOL, result.OK, summary, items=items, metrics=metrics))
 
 

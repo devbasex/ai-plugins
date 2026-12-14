@@ -20,6 +20,7 @@
         "usd": {"type": "number", "description": "--status: 判断の AI の費用の合計（USD）"},
         "wishes": {"type": "array", "description": "--status: 次の判断で反映する人の要望"},
         "judgments": {"type": "array", "description": "--status: 直近の判断（理由・測った値・回答・実行の失敗）。すべての判断は DBOS のステップの出力に残る"},
+        "usage": {"type": ["object", "null"], "description": "--status: アカウントの使用率で同時に流す数を絞っている間の値（state は limited＝すべてのアカウントが上限で新しい ndf run を始めない・near＝すべてが閾値の外で減らす、slots は同時に流す数、reset_at は limited のときのいちばん早いリセットの時刻（ISO 8601。分からなければ null））。絞っていなければ null"},
         "sent_to": {"type": "string", "description": "--ask・--leave・回っている計画へリポジトリを足したとき: メッセージを送った周の実行の ID"}
       }
     },

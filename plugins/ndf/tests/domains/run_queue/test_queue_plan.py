@@ -57,12 +57,16 @@ class Fake:
         self.states: dict[int, tuple[Optional[str], Optional[str], Optional[str]]] = {}
         self.expired: dict[str, str] = {}  # 切れている認証の種類と理由
         self.red: Optional[dict[str, Any]] = None  # デフォルトブランチの CI が落ちていればその値
+        self.accounts: list[dict[str, Any]] = []  # アカウントごとの使用率の行（空なら絞らない）
 
     def limits(self, main: str) -> dict[str, Any]:
         return LIMITS
 
     def auth(self, main: str) -> dict[str, str]:
         return dict(self.expired)
+
+    def usage(self) -> list[dict[str, Any]]:
+        return [dict(a) for a in self.accounts]
 
     def measure(self, main: str, last: Any) -> trigger.Measured:
         return trigger.Measured("c1", self.lines, 0)
@@ -546,3 +550,48 @@ def test_回っている周へ足したリポジトリは判断して流し_外�
     resting.join(60)
     assert list(done[0]["repos"]) == [MAIN]
     assert ("launch", 12) not in world.calls
+
+
+def _account(name: str, limited: bool = False, near: bool = False, reset_at: Optional[float] = None) -> dict[str, Any]:
+    return {"name": name, "limited": limited, "near": near, plan.RESETS: reset_at}
+
+
+def test_すべてのアカウントが上限の間は新しい_ndf_run_を始めず_いちばん早いリセットを出して休み_リセットの後に続きから流す(
+    tmp_path: Path,
+) -> None:
+    world = Fake([answer(queue=[1, 2, 3])], concurrency=1)
+    plan.turn(tmp_path, world, [MAIN])  # 1 を流している
+    world.calls.clear()
+    early, late = time.time() + 3600, time.time() + 7200
+    world.accounts = [_account("a", limited=True, reset_at=late), _account("b", limited=True, reset_at=early)]
+    world.states[1] = ("done", None, None)  # スロットが空いたが、すべてのアカウントが上限なので 2 を流さない
+    done: list[dict[str, Any]] = []
+    resting = threading.Thread(target=lambda: done.append(plan.turn(tmp_path, world)))
+    resting.start()
+    end = time.monotonic() + 30
+    while (got := plan.last_cycle(tmp_path)) is None or not got.data or not got.data.get("usage"):
+        assert time.monotonic() < end, "待ちの上限を超えた"
+        time.sleep(0.05)
+    expected = datetime.fromtimestamp(early).astimezone().isoformat(timespec="minutes")
+    assert got.data["usage"] == {"state": plan.LIMITED, "slots": 0, plan.RESETS: expected}
+    time.sleep(0.3)  # 休みの読み直しを何度か回しても起動しない
+    assert world.calls == []
+    world.accounts = [_account("a"), _account("b", limited=True, reset_at=early)]  # a の窓がリセットされた
+    resting.join(60)
+    assert world.calls == [("launch", 2)]
+    assert done[0]["usage"] is None
+    assert (done[0]["repos"][MAIN]["running"], done[0]["repos"][MAIN]["queue"]) == ([2], [3])
+
+
+def test_すべてのアカウントが閾値の外なら同時に流す数を減らす(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1, 2, 3])], concurrency=3)
+    world.accounts = [_account("a", near=True), _account("b", limited=True)]
+    state = plan.turn(tmp_path, world, [MAIN])
+    assert [c for c in world.calls if c[0] == "launch"] == [("launch", 1)]
+    assert state["usage"] == {"state": plan.NEAR, "slots": plan.NEAR_SLOTS, plan.RESETS: None}
+
+
+def test_使用率で絞るのはすべてのアカウントが閾値の外か上限のときだけ() -> None:
+    assert plan.throttle([], 3) is None  # 登録簿にアカウントが無い
+    assert plan.throttle([_account("a", near=True), _account("b")], 3) is None  # 1 つでも余裕があれば絞らない
+    assert plan.throttle([_account("a", limited=True)], 3) == {"state": plan.LIMITED, "slots": 0, plan.RESETS: None}  # 時刻が分からない
