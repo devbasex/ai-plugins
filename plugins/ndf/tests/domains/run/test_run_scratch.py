@@ -20,7 +20,7 @@ from ndf import process_group
 from ndf.adapters import claude
 from ndf.core.plan.files import write_json
 from ndf.domains.queue import world as world_mod
-from ndf.domains.run import children, flow, halt, scratch
+from ndf.domains.run import advance, children, flow, halt, scratch
 from ndf.domains.run import cli as run_cli
 from ndf.domains.run.outside import Outside
 
@@ -98,11 +98,11 @@ def test_stop_で止めた_Issue_の一時領域が残らない(repo: Path, monk
 
     _with_phase(repo, "initial")
     monkeypatch.chdir(repo)
-    monkeypatch.setattr(run_cli, "Outside", lambda main, name, tools, account=None: Writing(main))
+    monkeypatch.setattr(advance, "Outside", lambda main, name, tools, account=None: Writing(main))
     monkeypatch.setattr(run_cli.git.Git, "remote_repo", lambda self: "o/r")
     folder = repo / ".ndf/run"
     got: list[flow.Job] = []
-    runner = threading.Thread(target=lambda: got.extend(run_cli._run_all([7], 1, repo)))
+    runner = threading.Thread(target=lambda: got.extend(advance.run_all([7], 1, repo)))
     runner.start()
     try:
         _wait_for(lambda: _written(folder) is not None)
@@ -135,10 +135,10 @@ def test_SIGKILL_で落ちた本体の一時領域は次の起動で消える(
     folder, area, child = dead_run
     _with_phase(repo, "initial")
     monkeypatch.setattr(run_cli.places, "prepare", lambda _id, _main: folder)
-    monkeypatch.setattr(run_cli, "Outside", lambda main, name, tools, account=None: Fake(main))
+    monkeypatch.setattr(advance, "Outside", lambda main, name, tools, account=None: Fake(main))
     monkeypatch.setattr(run_cli.git.Git, "remote_repo", lambda self: "o/r")
     assert area.exists()
-    [job] = run_cli._run_all([7], None, repo)
+    [job] = advance.run_all([7], None, repo)
     assert job.data["status"] == flow.DONE
     assert not process_group.group_alive(child) and not area.exists() and _areas(folder) == []
 

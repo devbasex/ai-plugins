@@ -9,8 +9,8 @@ from typing import Any
 
 import pytest
 from ndf.contracts import causes, exit_codes
+from ndf.domains.run import advance, detach, flow, release
 from ndf.domains.run import cli as run_cli
-from ndf.domains.run import detach, flow, release
 
 
 def _job(number: int, status: str, **data: Any) -> Any:
@@ -32,7 +32,7 @@ def run(repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixtu
     monkeypatch.setattr(flow, "keep", lambda job: None)
 
     def go(jobs: list[Any], *argv: str) -> tuple[int, dict[str, Any]]:
-        monkeypatch.setattr(run_cli, "_run_all", lambda *_args: jobs)
+        monkeypatch.setattr(advance, "run_all", lambda *_args: jobs)
         code = run_cli.main([*(str(j.number) for j in jobs), *argv])
         return code, json.loads(capsys.readouterr().out.strip().splitlines()[-1])
 

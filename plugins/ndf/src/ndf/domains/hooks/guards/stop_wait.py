@@ -5,6 +5,7 @@
 見たうえで軽いモデル（`reply_judge.ask`）へ渡す（#4000 の決定 1・5・6・10・11）。条件は詳細設計の「処理の手順」の
 表の順に見て、最初に当たった 1 つを notes の `judge` に書く。本文は notes に入れない。
 
+この会話が `ndf ask` で出した質問の回答をまだ受け取っていなければ、回答待ちの正しい終わりとして判定せずに通す（#6001）。
 NDF が非対話で起動した AI の子（`NDF_AI_CHILD`）の応答は、人が回答しないので判定せずに通す（#5823）。
 別の場所（ほかのセッション・レーン）の待ちを報告しただけの応答と、定型の結び（「引き続きよろしくお願いします。」）の前が
 完了の報告だけの応答は、モデルを呼ばずに通す。見出しで承認・選択を明示的に求め、後に本文が続く応答（`heading_wait`）は
@@ -25,6 +26,7 @@ from dataclasses import replace
 from typing import Optional
 
 from ndf.core import actors
+from ndf.domains.ask import files
 from ndf.domains.hooks import budget, reply_judge, reply_wait, tables
 from ndf.domains.hooks.verdict import Verdict, passing, pushback
 
@@ -195,6 +197,8 @@ def check(ctx, svc) -> Verdict:
         return _result("none", "skip:empty", False)
     if ctx.asked_this_turn:
         return _result(None, "skip:asked", False)
+    if files.unreceived_questions(svc.state_dir, ctx.session_id):
+        return _result(None, "skip:ask_open", False)
     # ルールだけで決まる判定: 本文の種類 → （`judge`, 変更要求か）
     by_rule = {
         "elsewhere_wait": ("skip:elsewhere", False),

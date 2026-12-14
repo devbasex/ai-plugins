@@ -46,6 +46,11 @@ def file_rel(row: str) -> str:
     return f"{rel(found['location'])}/{found['path']}"
 
 
+def name_in_place(row: str) -> str:
+    """表 `ndf-files` の行 `row` の、保存先からの相対パス。"""
+    return _row("ndf-files", row)["path"]
+
+
 def env_of(name: str) -> str | None:
     """表 `locations` の行 `name` を差し替える環境変数の名前。列 `env` が無ければ None。"""
     return _row("locations", name).get("env")

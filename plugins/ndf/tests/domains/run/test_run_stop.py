@@ -12,7 +12,7 @@ from typing import Optional
 
 import pytest
 from ndf import process_group
-from ndf.domains.run import children, detach, flow, halt
+from ndf.domains.run import advance, children, detach, flow, halt
 from ndf.domains.run import cli as run_cli
 from ndf.domains.run.outside import Outside
 
@@ -54,11 +54,11 @@ def test_2_件のうち_1_件を止めると子が残らず_もう_1_件は最�
     _with_phase(repo, "initial")
     monkeypatch.chdir(repo)
     release = threading.Event()
-    monkeypatch.setattr(run_cli, "Outside", lambda main, name, tools, account=None: Slow(main, release))
+    monkeypatch.setattr(advance, "Outside", lambda main, name, tools, account=None: Slow(main, release))
     monkeypatch.setattr(run_cli.git.Git, "remote_repo", lambda self: "o/r")
     folder, results = repo / ".ndf/run", _results(monkeypatch)
     got: dict[str, list[flow.Job]] = {}
-    runner = threading.Thread(target=lambda: got.setdefault("jobs", run_cli._run_all([7, 8], 2, repo)))
+    runner = threading.Thread(target=lambda: got.setdefault("jobs", advance.run_all([7, 8], 2, repo)))
     runner.start()
     try:
         _wait_for(lambda: any(children.issue_folder(folder, 7).glob(f"*{children.SUFFIX}")))
@@ -81,8 +81,8 @@ def test_2_件のうち_1_件を止めると子が残らず_もう_1_件は最�
     jobs = {j.number: j.data for j in got["jobs"]}
     assert (jobs[7]["status"], jobs[8]["status"]) == (halt.USER_STOP, flow.DONE)
     assert not halt.requested(folder, 7)
-    monkeypatch.setattr(run_cli, "Outside", lambda main, name, tools, account=None: Fake(main))
-    [again] = run_cli._run_all([7], None, repo)
+    monkeypatch.setattr(advance, "Outside", lambda main, name, tools, account=None: Fake(main))
+    [again] = advance.run_all([7], None, repo)
     assert again.data["status"] == flow.DONE
     steps = [t["step"] for t in again.data["times"]]
     assert steps.count("prepare") == 1 and steps.count("build") == 1  # 済んだ工程はやり直さず、止まった check から続く

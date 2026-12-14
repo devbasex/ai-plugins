@@ -1,0 +1,113 @@
+"""`ndf run` が Issue を並べて進める所: 進める Issue を選び、前の回の残りを片付け、決めた数まで同時に流して、終わるまで待つ。
+
+引数の読み取りは `cli`、進め終えた結果の組み立ては `outcome`、1 つの Issue の工程は `flow` が持つ。
+"""
+
+from __future__ import annotations
+
+import sys
+from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Optional
+
+from ndf.adapters import git
+from ndf.core import places
+from ndf.domains.run import children, claims, flow, halt, outcome, report, steps, stops
+from ndf.domains.run.outside import Outside
+
+
+def say(text: str) -> str:
+    """途中の進みを標準エラーへ 1 行で出し、同じ文を返す。"""
+    print(text, file=sys.stderr, flush=True)
+    return text
+
+
+def run_all(
+    numbers: list[int],
+    concurrency: Optional[int],
+    main: Path,
+    answer: Optional[tuple[bool, Optional[str]]] = None,
+    account: Optional[str] = None,
+) -> list[flow.Job]:
+    """Issue を進める。`answer`（承認か・却下の理由）を渡せば、先にどの Issue にも回答を記録する（待っていなければ `flow.NotWaiting`）。
+
+    `account` は AI を起動するアカウントの明示の名前（`--account`）。"""
+    workflow, folder = flow.load(outcome.WORKFLOW), places.prepare("ndf-run", main)
+    outside = Outside(main, git.Git(main).remote_repo(), workflow["tools"], account)
+    jobs = [flow.Job.open(n, folder, main, outside) for n in dict.fromkeys(numbers)]
+    if answer is not None:
+        _answer_all(jobs, *answer)
+    ready = _stop_previous_children(_refuse_busy(jobs), folder)
+    for left in children.sweep_scratch(folder):  # 前の回の子を止めた後に、落ちた回の一時領域を消す
+        say(f"落ちた実行の一時領域 {left} を消せない")
+    for job in ready:  # もう一度実行した Issue は、前の --stop の求めと止まりの記録を残さない
+        halt.withdraw_request(folder, job.number)
+    stops.unset(folder, [j.number for j in ready])
+    pool = ThreadPoolExecutor(max_workers=concurrency or workflow["concurrency"])
+    with children.handling_signals():  # SIGTERM・SIGHUP を受けたら、起動した子を止めてから終わる
+        _advance_all(pool, ready, main, outside)
+    return jobs
+
+
+def _answer_all(jobs: Sequence[flow.Job], approved: bool, reason: Optional[str]) -> None:
+    """どの Issue にも承認の回答を記録する。待っていない Issue が 1 つでもあれば、どれにも書かずに `flow.NotWaiting`。"""
+    others = [j for j in jobs if j.data.get("status") != flow.WAITING]
+    if others:
+        raise flow.NotWaiting(f"承認を待っていない Issue がある: {', '.join(f'#{j.number}' for j in others)}")
+    for job in jobs:
+        flow.answer(job, approved, reason)
+
+
+def _skip_this_time(job: flow.Job, reason: str) -> None:
+    """この回は進めずに止まりとして返す。記録は進めているプロセスのものなので、保存しない。"""
+    job.data = {**job.data, "status": flow.STOPPED, "reason": reason}
+
+
+def _refuse_busy(jobs: Sequence[flow.Job]) -> list[flow.Job]:
+    """別のプロセスが進めている Issue を止まりにし、残りを返す（同じ Issue を 2 つのプロセスで進めない）。"""
+    ready = []
+    for job in jobs:
+        if report.busy_elsewhere(job.data):
+            _skip_this_time(job, f"別のプロセス（pid {job.data['pid']}）が進めている")
+        else:
+            ready.append(job)
+    return ready
+
+
+def _stop_previous_children(jobs: Sequence[flow.Job], folder: Path) -> list[flow.Job]:
+    """前の回（kill されて落ちた回を含む）の子の組が残っていれば止める。別のホストの記録が残る Issue は止まりにし、残りを返す。"""
+    ready = []
+    for job in jobs:
+        try:
+            stopped = children.stop_recorded(folder, job.number)
+        except children.Refused as exc:
+            _skip_this_time(job, str(exc))
+            continue
+        if stopped:
+            job.say(f"前の回の子のプロセスの組 {', '.join(map(str, stopped))} が残っていたので止めた")
+        ready.append(job)
+    return ready
+
+
+def _claim_and_run(job: flow.Job, main: Path, outside: Outside) -> None:
+    """Issue 1 件を進める。ロックは流し始めるときに掛け、終わったらすぐ外す（順番を待つ Issue には掛けない。#5994）。"""
+    if job.data.get("status") != flow.DONE and claims.lock_all([job], main, outside):
+        return
+    try:
+        flow.run(job, steps.choose_mode, steps.ACTIONS)
+    finally:
+        claims.unlock_finished([job], outside)
+
+
+def _advance_all(pool: ThreadPoolExecutor, jobs: list[flow.Job], main: Path, outside: Outside) -> None:
+    """止まっていない Issue を並べて進め、すべて終わるまで待つ。Ctrl+C なら起動した子を止め、始めていない Issue へ進まない。"""
+    try:
+        futures = [pool.submit(_claim_and_run, job, main, outside) for job in jobs]
+        for future in futures:
+            future.result()
+    except KeyboardInterrupt:  # Ctrl+C は新しい組で動く子に届かないので、止めてから伝える
+        children.stop_live()
+        raise
+    finally:
+        pool.shutdown(cancel_futures=True)  # Ctrl+C なら、始めていない Issue へ進まない

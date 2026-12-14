@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from ndf import contracts, process_start
+from ndf.adapters.git import Git
 from ndf.core import durable_calls, durable_locks
 from ndf.domains.run import children, halt, lock, record, stops, upgrade
 from ndf.domains.run.outside import Conflict, Failed, Outside
@@ -150,6 +151,12 @@ class Job:
         """作業場所（`prepare` の工程が記録に残す）。"""
         return Path(self.data["worktree"])
 
+    def worktree_diff(self) -> str:
+        """作業場所のコミットしていない差分。新しいファイルも載せる。"""
+        git = Git(self.tree)
+        git.run("add", "-A")
+        return git.run("diff", "HEAD")
+
     def skip(self) -> None:
         """今の工程を、することが無いので省いたと記録する（`ndf run --status <番号>` が済みと見分ける）。"""
         self.data["times"][-1]["skipped"] = True
@@ -167,6 +174,23 @@ class Job:
         return contracts.load_text(definition_file(step["prompt"])).format(
             number=self.number, title=issue["title"], body=issue["body"], **values
         )
+
+
+def issue_result(data: Mapping[str, Any]) -> Optional[str]:
+    """記録の状態を結果の items の `result` で返す。マージしたが満たしていない受け入れ条件が残れば `PARTIAL`。"""
+    state = data.get("status")
+    return PARTIAL if state == DONE and data.get("unmet") else state
+
+
+def take_answer(job: Job, step: Mapping[str, Any]) -> bool:
+    """承認の工程 `step` への回答を記録から取り出す（使うのは 1 回だけ）。まだ無ければ偽、却下なら理由を持って `Rejected`。"""
+    given = job.data.get("answer")
+    if given is None or given["step"] != step["id"]:
+        return False
+    job.save(answer=None)
+    if not given["approved"]:
+        raise Rejected(given["reason"] or "理由なし")
+    return True
 
 
 def answer(job: Job, approved: bool, reason: Optional[str] = None) -> None:
@@ -270,11 +294,19 @@ def _run(job: Job, choose: Callable[[Job, Mapping[str, Any]], str], actions: Map
             _record_stop(job, Halted())
             return
     try:
-        workflow = load(job.data["mode"])
-    except Exception as exc:  # noqa: BLE001 ファイル: 記録のモードの定義がこのバージョンに無い・読めない
-        _record_stop(job, Unreadable(f"モード {job.data['mode']} の工程の定義を読めない（{type(exc).__name__}）"))
+        workflow = _load_mode("", job.data["mode"])
+    except Unreadable as exc:
+        _record_stop(job, exc)
         return
     _drive_from(job, workflow, actions)
+
+
+def _load_mode(which: str, mode: str) -> dict[str, Any]:
+    """モード `mode` の工程の定義。このバージョンに無い・読めないなら `Unreadable`。`which` は理由の文でモードの前に添える語。"""
+    try:
+        return load(mode)
+    except Exception as exc:  # ファイル: 定義が無い・読めない
+        raise Unreadable(f"{which}モード {mode} の工程の定義を読めない（{type(exc).__name__}）") from exc
 
 
 def drive(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) -> None:
@@ -347,10 +379,7 @@ def _switch(job: Job) -> dict[str, Any]:
     モードと次の工程は 1 回の保存で移すので、もう一度実行すると切り替えた先のモードの定義で続きから進む。
     切り替えは、元のモード（`from`）と切り替えた工程（`after`）・時刻を添えて記録の `mode_switches` へ足す。"""
     to = job.data["switch"]
-    try:
-        workflow = load(to["mode"])
-    except Exception as exc:  # ファイル: 切り替える先のモードの定義がこのバージョンに無い・読めない
-        raise Unreadable(f"切り替える先のモード {to['mode']} の工程の定義を読めない（{type(exc).__name__}）") from exc
+    workflow = _load_mode("切り替える先の", to["mode"])
     if to["step"] not in {s["id"] for s in workflow["steps"]}:
         raise Unreadable(f"工程 {to['step']} がモード {to['mode']} の工程の定義に無い")
     before = job.data.get("mode")
@@ -382,6 +411,14 @@ def _next_workflow(job: Job, workflow: Mapping[str, Any], done: str) -> Optional
     return workflow
 
 
+def _go_back(job: Job, steps: Mapping[str, Mapping[str, Any]], to: Optional[str], why: Exception, **saved: Any) -> None:
+    """承認を得られなかった工程から、戻る先の工程 `to` へ移し、`saved` も同じ 1 回の保存で残す。戻る先の無い工程なら `why` を理由に止まる。"""
+    if to is None:
+        raise Failed(str(why)) from why
+    job.say(f"{why} → {steps[to]['label']}")
+    job.save(step=to, **saved)
+
+
 def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) -> None:
     job.save(status=RUNNING, reason=None, relaunch=None, step=job.data.get("step") or workflow["steps"][0]["id"])
     used = {"repair": 0, "conflict": 0}  # 直した回数と、衝突を解いた回数
@@ -396,16 +433,10 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
         try:
             _step(job, step["id"], lambda: actions[step["run"]](job, step, None))
         except Rejected as rejected:
-            if "reject" not in step:
-                raise Failed(str(rejected)) from rejected
-            job.say(f"{rejected} → {steps[step['reject']]['label']}")
-            job.save(step=step["reject"], feedback=rejected.reason)
+            _go_back(job, steps, step.get("reject"), rejected, feedback=rejected.reason)
             continue
         except Unapproved as stale:
-            if "approve" not in step:
-                raise Failed(str(stale)) from stale
-            job.say(f"{stale} → {steps[step['approve']]['label']}")
-            job.save(step=step["approve"])
+            _go_back(job, steps, step.get("approve"), stale)
             continue
         except Failed as failed:
             _repair(job, workflow, actions, step, failed, used)

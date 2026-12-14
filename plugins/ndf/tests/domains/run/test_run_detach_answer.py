@@ -9,8 +9,8 @@ from types import SimpleNamespace
 
 import pytest
 from ndf.contracts import exit_codes
+from ndf.domains.run import advance, detach, flow
 from ndf.domains.run import cli as run_cli
-from ndf.domains.run import detach, flow
 
 from .test_run import Fake, Hub, _with_phase
 
@@ -99,7 +99,7 @@ def cli_repo(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         fake.issue_text = STANDARD
         return fake
 
-    monkeypatch.setattr(run_cli, "Outside", outside)
+    monkeypatch.setattr(advance, "Outside", outside)
     monkeypatch.setattr(run_cli.git.Git, "remote_repo", lambda self: "o/r")
     monkeypatch.setattr(run_cli.github, "client", lambda: None)
     monkeypatch.setattr(run_cli.github, "GitHub", lambda *_: Hub({}))

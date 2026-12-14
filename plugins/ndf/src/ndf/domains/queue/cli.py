@@ -116,6 +116,16 @@ def _check_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> No
             parser.error("--concurrency・--priority・--scope はリポジトリを計画へ加えるとき（--resume・--detach を含む）に渡す")
 
 
+def _save_settings(args: argparse.Namespace, folder: Path, main: Path) -> None:
+    """渡された同時に流す数の上限・優先・流してよい範囲を残す。渡されない値は変えない。"""
+    if args.concurrency is not None:
+        concurrency.set_limit(folder, args.concurrency)
+    if args.priority is not None:
+        priority.set_priority(folder, str(main), args.priority)
+    if "scope" in args:
+        scope.set_scope(folder, str(main), args.scope)
+
+
 def _report_unsent(folder: Path, then: str) -> int:
     """メッセージが周へ届かなかった止まり。起動中なら少し待つ案内、計画が無ければ回してから `then` する案内を返す。"""
     if runner.starting(folder):
@@ -244,12 +254,8 @@ def _dispatch(argv: list[str]) -> int:
         return _request_pause(folder, args.within)
     if args.leave:
         return _leave(folder, main_dir)
-    if args.concurrency is not None and args.detached is None:  # 優先と同じく、起動し直しで戻さない
-        concurrency.set_limit(folder, args.concurrency)
-    if args.priority is not None and args.detached is None:  # tmux の中の起動し直しで、後から変えた優先を戻さない
-        priority.set_priority(folder, str(main_dir), args.priority)
-    if "scope" in args and args.detached is None:  # 優先と同じく、起動し直しで戻さない
-        scope.set_scope(folder, str(main_dir), args.scope)
+    if args.detached is None:  # tmux の中の起動し直しで、後から変えた値を戻さない
+        _save_settings(args, folder, main_dir)
     if args.resume:
         _end_pause(folder)
     return _start_in_tmux(args, argv, folder, main_dir) if args.detach else _serve(args, folder, main_dir)

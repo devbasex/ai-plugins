@@ -132,7 +132,7 @@ Kiro CLI と agy は cross-review のレビュー担当と cross-refactoring の
 
 | ランタイム | 問い合わせの Tool | hook で止められるか | 扱い |
 |---|---|---|---|
-| Claude Code 2.1.314 | `AskUserQuestion`（`metadata.source` を持つ） | 止められる（PreToolUse の `deny`） | レーンの区分の無い質問だけを止める（`ask-forward`）。区分つきの質問は止めない |
+| Claude Code 2.1.314 | `AskUserQuestion`（`metadata.source` を持つ） | 止められる（PreToolUse の `deny`） | レーンの区分の無い質問を止める（`ask-forward`）。会話を起動した画面があるときは、区分 `ndf-ask:` の質問を `ndf ask` へ誘導する（`ask-redirect`） |
 | Codex CLI 0.164.0 | `request_user_input`（`codex features list` で `default_mode_request_user_input` が `under development`・`false`。exec では使えない） | 確かめていない（PreToolUse が発火するか、区分の欄があるか） | 対象外。Skill の手順の規則（`asking.md`）だけで守る |
 
 hook の無いランタイムでは、区分に当たる問いを本文か各ランタイムの問い合わせの Tool で出し、区分の名前を問いの先頭に書きます。
