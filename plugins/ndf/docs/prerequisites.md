@@ -52,7 +52,7 @@ NDF は、プロジェクトの CI・デプロイ・Issue 管理の操作を、�
 # macOS
 brew install anthropics/tap/ant
 
-# Linux（リリースの tar.gz を取り、チェックサムを照合してから置く）
+# Linux（リリースの tar.gz を取り、チェックサムを検証してから置く）
 V=2.19.0
 A=$(uname -s | tr A-Z a-z)_$(uname -m | sed -e s/x86_64/amd64/ -e s/aarch64/arm64/)
 curl -fsSLO "https://github.com/anthropics/anthropic-cli/releases/download/v${V}/ant_${V}_${A}.tar.gz"
@@ -62,7 +62,7 @@ sudo tar -xzf "ant_${V}_${A}.tar.gz" -C /usr/local/bin ant
 ant --version
 ```
 
-- 新しい版は [リリースの一覧](https://github.com/anthropics/anthropic-cli/releases) で確かめて `V` を替える
+- 新しいバージョンは [リリースの一覧](https://github.com/anthropics/anthropic-cli/releases) で確かめて `V` を替える
 - 組織の管理用のサインインは `ant auth login --profile <名前> --admin` で行う。ブラウザの無いコンテナでは `--no-browser` を足すと、認可の URL を出してコードを端末で受け取る。サインインする人は組織の admin の役割を持っている必要がある。個人の Console アカウントは、先に Console の Organization settings で組織を設定する
 
 ## 確かめ方
