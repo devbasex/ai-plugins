@@ -1,6 +1,7 @@
 """手順 0 の解析（`ndf project measure`）が出す、環境と配る対象の候補（#5465）。
 
-環境はリモートのブランチの構成と設定のブランチ戦略から、配る対象は `.github/workflows` のワークフローの名前と中身から推す。
+環境はリモートのブランチの構成と設定のブランチ戦略から、配る対象は `.github/workflows` のワークフローの名前と中身から推す
+（compose のサービスから推す分は `compose.py`）。
 候補は設定（`branch_strategy.deploy_environments`・`release.deliveries`）の形に合わせ、書くかは解析の回答で決める（ここは書かない）。
 """
 
@@ -20,8 +21,8 @@ WORKFLOWS = ".github/workflows/"
 TYPE_WORDS = (
     ("migration", re.compile(r"migrat")),
     ("iac", re.compile(r"terraform|pulumi|\bcdk\b|cloudformation|infra|\biac\b")),
-    ("batch", re.compile(r"batch|cron|schedule")),
-    ("worker", re.compile(r"worker|queue|sidekiq|celery")),
+    ("batch", re.compile(r"batch|cron|schedule|\bbeat\b")),
+    ("worker", re.compile(r"worker|queue|sidekiq|celery|horizon")),
     ("daemon", re.compile(r"daemon|receiver|listener|consumer")),
     ("web", re.compile(r"deploy|web|frontend|server")),
 )
@@ -31,7 +32,8 @@ CONTENT_WORDS = (("iac", re.compile(r"terraform|pulumi|cdk deploy")),)
 OTHER_REPO = re.compile(r"(?m)^\s*repository\s*:\s*[\"']?([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)")
 
 
-def _type_of(stem: str, text: str) -> Optional[str]:
+def type_of(stem: str, text: str) -> Optional[str]:
+    """配る対象の種類。名前で当て、当たらなければ中身で当てる。推せなければ None。"""
     name = stem.lower()
     for kind, words in TYPE_WORDS:
         if words.search(name):
@@ -45,7 +47,7 @@ def delivery_candidates(workflows: Mapping[str, str]) -> list[dict[str, Any]]:
     for path in sorted(workflows):
         name = path.rsplit("/", 1)[-1]
         stem = name.rsplit(".", 1)[0]
-        kind = _type_of(stem, workflows[path])
+        kind = type_of(stem, workflows[path])
         if kind is None:
             continue
         row: dict[str, Any] = {"target": stem, "type": kind, "trigger": f"workflow {name}", "evidence": path}
