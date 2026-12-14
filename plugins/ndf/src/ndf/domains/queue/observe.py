@@ -3,7 +3,8 @@
 外の読み取りの失敗では計画を止めず、前の値のまま次の読み直しに任せる。
 
 同じ種類の失敗（同じ工程・同じ理由の止まり）が `queue.same_failures` 回続いたら、その種類で止まった Issue を待ち行列へ戻さず、
-原因の Issue を 1 件だけ起票して計画の `repeated` に残す（#5893）。種類の違う Issue は流し続ける。
+原因の Issue を 1 件だけ起票して計画の `repeated` に残す（#5893）。種類の違う Issue は流し続ける。人が `ndf run --stop` で止めたものは
+失敗ではないので、止まりとして判断へ渡すだけで数えない。前のバージョンが数えた分は計画から外す（`_forget_user_stops`。#6017）。
 
 デフォルトブランチの最新のコミットの CI が落ちている間は（`queue_guard`。周の休みの間も読み直す）、直す Issue のほかの `ndf run` の
 マージを止める求め（`order.hold_merges`）を書き、直す Issue（無ければ起票。題が同じなら作らない）を待ち行列の先頭に入れ、バージョンを出さない。
@@ -163,6 +164,13 @@ def _release_version_stops(entry: dict[str, Any]) -> None:
     entry["queue"] = [*sorted(freed - held), *entry["queue"]]
 
 
+def _forget_user_stops(entry: dict[str, Any]) -> None:
+    """人の `ndf run --stop` による止まりを、失敗の数と流すのをやめた種類から外す。人が意図して止めたので待ち行列へは戻さず、
+    判断が入れたときに流す（#6017）。"""
+    entry[FAILURES] = {kind: stops for kind, stops in entry[FAILURES].items() if not kind.endswith(_same_failure_key("", halt.REASON))}
+    entry[REPEATED] = [r for r in entry[REPEATED] if r["reason"] != halt.REASON]
+
+
 def _cause_title(kind: str) -> str:
     return f"ndf queue: 同じ失敗が続いた（{kind[:80]}）"
 
@@ -229,6 +237,7 @@ def _check_auth(world: World, main: str, entry: Mapping[str, Any]) -> Optional[d
 def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional[Mapping[str, Any]]) -> list[str]:
     """1 つのリポジトリの流している `ndf run` の状態を読んで計画を直し、判断へ渡す出来事を返す。"""
     _release_version_stops(entry)
+    _forget_user_stops(entry)
     _read_shared(world, main, entry)
     world.sweep_scratch(main)
     states = world.run_states(main, entry["running"])
@@ -242,7 +251,9 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     happened = [event for _n, _keep, event in sorted_runs if event is not None]
     for n, _keep, event in sorted_runs:
         if event is not None:
-            _got, step, reason = states[n]
+            got, step, reason = states[n]
+            if got == halt.USER_STOP:  # 人が意図して止めた。失敗として数えない
+                continue
             happened += _count_failure(world, main, entry, n, step, reason)
     if any(not keep and event is None and n not in waiting for n, keep, event in sorted_runs) and not entry["queue"]:
         happened.append("待ち行列が空いた")
