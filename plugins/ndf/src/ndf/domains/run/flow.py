@@ -336,7 +336,7 @@ def _step_retrying(job: Job, name: str, call: Callable[[], Any]) -> Any:
             job.say(f"一時的な失敗なのでリトライする（残り {left} 回）: {failed.reason}")
         halt.wait_until(lambda: halt.requested(job.folder, job.number), time.monotonic() + limits.value(TRANSIENT, "interval"))
         _check_halt(job)
-        _keep_lock(job)
+        keep_lock(job)
 
 
 def run(job: Job, choose: Callable[[Job, Mapping[str, Any]], str], actions: Mapping[str, Action]) -> None:
@@ -354,7 +354,7 @@ def _run(job: Job, choose: Callable[[Job, Mapping[str, Any]], str], actions: Map
         step = load("mode")
         job.save(status=RUNNING, reason=None, step=step["id"])
         try:
-            _keep_lock(job)
+            keep_lock(job)
             mode = _step_retrying(job, step["id"], lambda: choose(job, step))
         except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、止まるのはこの Issue だけにする
             _record_stop(job, exc)
@@ -440,7 +440,7 @@ def _check_halt(job: Job) -> None:
         raise Halted()
 
 
-def _keep_lock(job: Job) -> None:
+def keep_lock(job: Job) -> None:
     """ロックの期限を延ばし、これから行う工程を書く。別のマシンに取り直されていれば、新しい工程を始めずに止まる。"""
     if job.held is not None and not job.held.keep(job.data.get("step")):
         job.held = None
@@ -506,7 +506,7 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
     watch = durable_calls.patched(PATCH)  # 確かめを入れる前の形で記録した実行の回復では偽
     while True:
         _check_halt(job)
-        _keep_lock(job)
+        keep_lock(job)
         _check_version(job, watch)
         steps = {s["id"]: s for s in workflow["steps"]}
         step = steps[job.data["step"]]

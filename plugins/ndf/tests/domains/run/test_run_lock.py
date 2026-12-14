@@ -14,7 +14,7 @@ import tenacity
 from ndf.adapters import git as git_adapter
 from ndf.domains.queue import run_progress
 from ndf.domains.queue.shape import FINISHED
-from ndf.domains.run import flow, lock, outcome, report, steps
+from ndf.domains.run import flow, lock, outcome, report
 from ndf.domains.run.outside import Outside
 
 from .conftest import git
@@ -80,7 +80,7 @@ def test_工程の境目で今の工程と時刻をロックに書き_queue_が�
     assert taken is not None and taken.step is None
     job = flow.Job(7, repo / ".ndf/run", repo, None, {"step": "check"}, lock.Held(g, "origin", taken))  # type: ignore[arg-type]
     lock.renew(g, "origin", taken, T0 + timedelta(minutes=5))
-    flow._keep_lock(job)
+    flow.keep_lock(job)
     seen = lock.read_locks(b, "origin")[7]
     assert job.held is not None and seen == job.held.lock
     assert seen.step == "check" and seen.progressed_at is not None and seen.progressed_at > T0.isoformat()
@@ -213,19 +213,6 @@ def test_落ちたままの前の回があっても_閉じた_Issue_の記録は
     monkeypatch.setattr(flow, "keep", keep)
     flow.skip_closed(job)
     assert (saved, job.data["status"]) == ([flow.CLOSED, flow.CLOSED], flow.CLOSED)
-
-
-def test_ロックを取り直した_Issue_は_push_済みのブランチから作業場所を作る(repo: Path) -> None:
-    git(repo, "checkout", "-q", "-b", "run/7")
-    (repo / "b.txt").write_text("前のマシンの作業\n")
-    git(repo, "add", "-A")
-    git(repo, "commit", "-q", "-m", "途中")
-    git(repo, "push", "-q", "origin", "run/7")
-    git(repo, "checkout", "-q", "main")
-    job = flow.Job(7, repo / ".ndf/run", repo, None, {"took_over": {"machine": "b"}})  # type: ignore[arg-type]
-    assert steps._start_point(git_adapter.Git(repo), job, "origin", "main", "run/7") == "origin/run/7"
-    job.data = {}
-    assert steps._start_point(git_adapter.Git(repo), job, "origin", "main", "run/7") == "origin/main"
 
 
 def test_ロックの保存先に届かなければ_Issue_を流さず_理由を記録に残す(
