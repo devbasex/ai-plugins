@@ -266,7 +266,7 @@ def skip_verifying(job: Job, left: Mapping[str, Any]) -> None:
 
 
 def reset_record(job: Job) -> None:
-    """終わった Issue の記録を、費用だけを引き継いで始めからに戻す（残りの続きを流す。#6059）。"""
+    """終わった Issue の記録を、費用だけを引き継いで始めからに戻す（開いている Issue をもう一度流す。#6059・#6099）。"""
     job.data = {**first_record(job.number), "usd": job.data["usd"], "accounts": job.data["accounts"]}
 
 

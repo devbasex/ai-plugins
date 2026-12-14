@@ -49,6 +49,7 @@ from ndf.domains.queue.shape import (
     FACTS,
     FACTS_AT,
     FINISHED,
+    FIX_ENDED,
     LOOSE,
     NEWER_VERSION,
     PATROL,
@@ -262,11 +263,13 @@ def guard_repo(world: World, main: str, entry: dict[str, Any]) -> None:
             world.lift_merges(main)
             entry[BASE_RED] = None
         return
-    before = fix_of(entry)
+    before = entry[BASE_RED]
     fix = _open_fix(world, main, entry, red)
-    if before is not None and before != fix:  # 開けなかった・置き換えた直す Issue を待ち行列に残さない
-        drop_number(entry, "queue", before)
+    if before is not None and before["issue"] not in (None, fix):  # 開けなかった・置き換えた直す Issue を待ち行列に残さない
+        drop_number(entry, "queue", before["issue"])
     entry[BASE_RED] = {**{k: v for k, v in red.items() if k != LOOSE}, "issue": fix}
+    if before is not None and before.get(FIX_ENDED) and (before["commit"], before["failed"]) == (red["commit"], red["failed"]):
+        entry[BASE_RED][FIX_ENDED] = True
     world.hold_merges(main, fix, f"デフォルトブランチ {red['branch']} の CI が落ちている（{', '.join(red['failed'])}）")
     put_fix_first(entry)
 
@@ -330,6 +333,9 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     waiting = [n for n in entry["running"] if states[n][0] == flow.WAITING]
     for n in waiting:
         _hold_approval(world, main, entry, n, states[n][1])
+    fix = fix_of(entry)
+    if fix in entry["running"] and states[fix][0] in FINISHED:
+        entry[BASE_RED][FIX_ENDED] = True
     retries = int(world.limits(main)["same_failures"]) if any(states[n][0] == CHECK_MISSING for n in entry["running"]) else 0
     sorted_runs = [(n, *_sort_run(entry, n, *states[n], retries)) for n in entry["running"]]
     happened = [event for _n, _keep, event in sorted_runs if event is not None]
