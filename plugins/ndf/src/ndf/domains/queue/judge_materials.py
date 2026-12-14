@@ -16,7 +16,7 @@ from ndf.core import branch_strategy
 from ndf.domains.queue.ndf_bug import filed_from
 from ndf.domains.queue.scope import is_issue, milestone_title
 from ndf.domains.queue.shape import VERSIONED
-from ndf.domains.run import flow, gate
+from ndf.domains.run import destination, flow
 from ndf.progress import records
 
 # 材料に載せる本文の文字数（1 件ごと）。全文は AI が読める
@@ -73,7 +73,7 @@ def unmet_text(row: Mapping[str, Any]) -> str:
 def repo_rules(project: Mapping[str, Any], base: str) -> dict[str, Any]:
     """宛て先のブランチ `base` の `.ndf/project.json` の中身 `project` から、判断に使うリポジトリの決まり（#5920）。
 
-    `approval.production` は本番ブランチへ入れる前に人の承認が必要か（`ndf run` と同じく運用中のフェーズだけ。`gate.guarded`）。
+    `approval.production` は本番ブランチへ入れる前に人の承認が必要か（`ndf run` と同じく初期開発でなければ真で、フェーズの設定が無いときも真。`destination.guarded`）。
     ブランチ戦略の設定が無ければ、宛て先のブランチがそのまま本番へ届き、承認の形とリリースの形は None（設定が無い）。
     設定が壊れていれば、その理由を `error` に書き、設定が無いときと同じ値にする（判断を止めない）。"""
     phase = branch_strategy.project_phase(project)
@@ -82,7 +82,7 @@ def repo_rules(project: Mapping[str, Any], base: str) -> dict[str, Any]:
         "base": base,
         "production": base,
         "verify": [],
-        "approval": {"production": gate.guarded(phase), "target": None, "via": None},
+        "approval": {"production": destination.guarded(phase), "target": None, "via": None},
         "release": None,
     }
     if branch_strategy.SECTION not in project:

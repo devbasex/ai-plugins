@@ -132,7 +132,7 @@ flowchart LR
 
 ### フェーズ
 
-`.ndf/project.json` の `phase` は `initial`（初期開発）・`early`（立ち上げ）・`production`（運用中）のどれかで、`branch_strategy.repo_phase`（作業ツリーのファイル）と `branch_strategy.project_phase`（読み込み済みの中身）が読む。無いか知らない値なら未設定として扱う。`ndf run` は中身を宛て先のブランチから読んで渡す（[宛て先のブランチの設定](run.md#宛て先のブランチの設定)）。フェーズごとの態度は [開発指針](../../development-guideline.md) にある。人へ聞く操作を、検証用の環境の外に残る戻せない操作だけに絞る原則は、`contracts/data/ndf-common-principles.md` にある。
+`.ndf/project.json` の `phase` は `initial`（初期開発）・`early`（立ち上げ）・`production`（運用中）のどれかで、`branch_strategy.project_phase`（読み込み済みの中身を受け取る）が読む。無いか知らない値なら未設定とし、`ndf run` と `ndf queue` は運用中と同じに扱う（[本番へのマージの承認](approval.md#本番へのマージの承認)）。どちらも中身を宛て先のブランチから読んで渡す（[宛て先のブランチの設定](run.md#宛て先のブランチの設定)）。フェーズごとの態度は [開発指針](../../development-guideline.md) にある。人へ聞く操作を、検証用の環境の外に残る戻せない操作だけに絞る原則は、`contracts/data/ndf-common-principles.md` にある。
 
 ### 検査
 

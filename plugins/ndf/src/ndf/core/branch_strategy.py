@@ -303,14 +303,6 @@ def load(root: Path) -> Strategy:
     return _check_files(_read_files(read), Path(root))
 
 
-def repo_phase(root: Path) -> Optional[str]:
-    """リポジトリのフェーズ（`.ndf/project.json` の `phase`）。無ければ None。スキーマの enum の外の値も None。"""
-    path = Path(root) / PROJECT
-    if not path.is_file():
-        return None
-    return project_phase(json.loads(path.read_text(encoding="utf-8")))
-
-
 def project_phase(project: Mapping[str, Any]) -> Optional[str]:
     """読み込み済みの `.ndf/project.json` の中身の `phase`。無ければ None。スキーマの enum の外の値も None。"""
     value = project.get("phase")

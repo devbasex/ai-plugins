@@ -36,7 +36,7 @@ from ndf.domains.queue.shape import (
     replace_row,
     repeated_issues,
 )
-from ndf.domains.run import gate
+from ndf.domains.run import destination
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -114,7 +114,7 @@ def _settle_marks(entry: dict[str, Any], judged: Mapping[str, Any]) -> None:
 def _close_questions(judged: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], kept: set[int]) -> list[dict[str, Any]]:
     """運用中のフェーズで、閉じる前に人に問う質問（`asks` の形）。人の要望が `#番号` で挙げた Issue と `kept` は問わない。
     初期開発では空。フェーズの無いリポジトリは、開発方法論のとおり運用中として扱い、問う（#6013）。"""
-    if "rules" not in judged or judged["rules"]["phase"] == gate.INITIAL:
+    if "rules" not in judged or not destination.guarded(judged["rules"]["phase"]):
         return []
     skipped = kept | _named(wishes)
     return [

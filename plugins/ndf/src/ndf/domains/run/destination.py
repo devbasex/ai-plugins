@@ -17,6 +17,8 @@ from ndf.core import branch_strategy, places
 from ndf.domains.run.flow import Job
 from ndf.domains.run.outside import Failed
 
+# 人の承認を置かず、AI にモードを選ばせないフェーズ（初期開発）
+INITIAL = "initial"
 # 同じリポジトリの取得と worktree の増減は、同時に打つと Git のロックで落ちるので 1 つずつ行う
 SHARED = threading.Lock()
 
@@ -66,6 +68,11 @@ def project(job: Job) -> dict[str, Any]:
 def base_phase(job: Job) -> Optional[str]:
     """宛て先のブランチの設定のフェーズ（`phase`）。無ければ None。"""
     return branch_strategy.project_phase(project(job))
+
+
+def guarded(phase: Optional[str]) -> bool:
+    """フェーズ `phase` が初期開発でなければ真。無い（None）リポジトリは、運用中の書き忘れを初期開発と取り違えないよう、運用中と同じに扱う（#6012）。"""
+    return phase != INITIAL
 
 
 def base_strategy(job: Job) -> Optional[branch_strategy.Strategy]:
