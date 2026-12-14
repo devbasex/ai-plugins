@@ -14,9 +14,9 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from ndf.domains.project.compose import DEFAULT_FILES
+
 NAME = "COMPOSE_PROJECT_NAME"
-# `docker compose` が既定で読む compose のファイル（作業場所の根）
-DEFAULT_FILES = ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml")
 _IN_DOTENV = re.compile(rf"^\s*{NAME}\s*=", re.MULTILINE)
 _TOP_NAME = re.compile(r"^name\s*:", re.MULTILINE)
 # プロジェクト名に使えない文字（小文字の英数字・`-`・`_` 以外）
