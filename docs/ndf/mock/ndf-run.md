@@ -247,21 +247,23 @@ $ ndf --output-format=json run --release patch
 
 ```console
 $ ndf run --report
-3 件の Issue の時間と費用と手戻り率を集計した
+3 件の Issue の時間の内訳と費用と手戻り率を集計した
 
-Issue  結果     PR   着手からマージ  費用（USD）  直した回数  原因の PR  工程ごと（分）
------  -------  ---  --------------  -----------  ----------  ---------  ---------------------------------------------------------------------------
-#101   done     210  48.6 分         0.9412       2           -          prepare=0.4 build=12.1 docs=4.0 check=4.8 fix=9.9 review=3.0 pr=0.3 merge=15.2 close=0.2
-#103   done     212  1530.2 分       3.1875       3           #198       prepare=0.4 build=10.9 docs=3.8 check=8.5 fix=22.3 review=1.8 pr=0.3 merge=12.6 close=0.2
-#105   running  215  -               0.7021       0           -          prepare=0.3 build=9.4 docs=3.5 check=2.1 review=1.6 pr=0.3
+Issue  結果     PR   着手からマージ  費用（USD）  直した回数  原因の PR  工程ごと（分）                                                               時間の内訳（分）                                       バージョン
+-----  -------  ---  --------------  -----------  ----------  ---------  ---------------------------------------------------------------------------  -----------------------------------------------------  ----------
+#101   done     210  48.6 分         0.9412       2           -          prepare=0.4 build=12.1 docs=4.0 check=4.8 fix=9.9 review=3.0 pr=0.3 merge=15.2 close=0.2  ai=29.0 check=4.8 ci=6.1 queue=9.1 stopped=0.1 other=0.5  3.4.0
+#103   done     212  1530.2 分       3.1875       3           #198       prepare=0.4 build=10.9 docs=3.8 check=8.5 fix=22.3 review=1.8 pr=0.3 merge=12.6 close=0.2  ai=38.8 check=8.5 ci=4.0 queue=8.6 human=1469.4 other=0.9  3.4.0
+#105   stopped  215  -               0.7021       0           -          prepare=0.3 build=9.4 docs=3.5 check=2.1 review=1.6 pr=0.3                    ai=14.5 check=2.1 stopped=0.2 other=0.6                3.5.0
 
-計数: issues=3, merged=2, lead_seconds_median=47364.0, usd_median=2.0644, rework=1, rework_rate=0.5, usd=4.8308
+計数: issues=3, merged=2, lead_seconds_median=47364.0, usd_median=2.0644, rework=1, rework_rate=0.5, usd=4.8308, stopped=1, stopped_usd=0.7021, usd_estimated=0.35, breakdown_seconds={...}, by_version=[{version=3.4.0, issues=2, ...}, {version=3.5.0, issues=1, ...}]
 ```
 
-- 着手からマージまでは、最初の工程の始まりから `merge` が通った時までである。人が止めて置いた時間も含むので、`#103` は長い
-- `#105` は進めている途中で終わった記録なので、`結果` が `running` で、着手からマージまでが空になる
+- 着手からマージまでは、最初の工程の始まりから `merge` が通った時までである。人が止めて置いた時間も含むので、`#103` は長い。時間の内訳を見ると、その大半が承認の回答の待ち（`human`）だと分かる
+- `merge` の時間は、CI の待ち（`ci`）とマージされるまでの merge queue の待ち（`queue`）に分かれる
+- `#105` は止めた記録なので、着手からマージまでが空になる。止めた工程のそこまでの費用も `usd` に入り、`stopped_usd` に数える。費用を読めずに見込みで数えた分は `usd_estimated` に出る
 - 中央値は、マージまで通った Issue（ここでは `#101` と `#103`）だけで計算する
 - 手戻り率（`rework_rate`）は、マージまで通った Issue のうち、PR の本文に `Caused-by: #<番号>` の行で原因の PR を書いたもの（ここでは PR 198 の手戻りを直した `#103`）の割合である。書かれていない PR は手戻りに数えないだけで、工程は止めない
+- `by_version` は、最後の工程を行った NDF のバージョンごとに同じ計数を出す。バージョンを記録していない前の記録は `version` が空になる
 
 `--release` で作るバージョンを上げる PR の本文にも、そのリリースに入った Issue の着手からマージまでの時間と費用の中央値が `## ndf run の実測` として載る。
 

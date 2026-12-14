@@ -1,0 +1,98 @@
+"""`ndf run --report` の時間の内訳（AI・検査・CI・merge queue・人の回答の待ち・止まり）と、止めた実行の費用（#6070）。"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, Optional
+
+import pytest
+from ndf.adapters import claude
+from ndf.domains.run import ai, report, upgrade
+from ndf.domains.run.outside import Answer, Failed
+
+from .test_run import Fake, drive
+
+
+def _t(step: str, start: str, end: str, **more: Any) -> dict[str, Any]:
+    return {"step": step, "start": f"2026-12-14T00:{start}+00:00", "end": f"2026-12-14T00:{end}+00:00", "ok": True, **more}
+
+
+def test_時間の内訳は工程を分類し_工程の間の空きを人の回答の待ちと止まりに分ける() -> None:
+    times = [
+        _t("build", "00:00", "10:00"),  # AI 10 分
+        _t("check", "10:00", "12:00"),  # 検査 2 分
+        _t("pr", "15:00", "16:00"),  # 止まり 3 分・その他 1 分
+        _t("approve_merge", "16:00", "16:00", held=True),  # 回答を待って止まった
+        _t("approve_merge", "26:00", "26:00"),  # 人の回答の待ち 10 分
+        _t("merge", "26:00", "36:00", queued="2026-12-14T00:30:00+00:00"),  # CI 4 分・merge queue 6 分
+        {"step": "close", "start": "2026-12-14T00:37:00+00:00", "end": None, "ok": False},  # 止まり 1 分。終わっていない工程は数えない
+    ]
+    got = report.breakdown(times)
+    assert got == {"ai": 600, "check": 120, "ci": 240, "queue": 360, "human": 600, "stopped": 240, "other": 60}
+
+
+def test_report_は止めた実行の費用と時間の内訳とバージョンごとの集計を出す(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from ndf.domains.run import cli as run_cli
+
+    class Killed(Fake):
+        def ask(self, prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
+            raise Failed("AI の呼び出しに失敗した: 止めた", spent=(5.0, 5.0, None))  # 止めて結果を読めなかった AI
+
+    stopped = drive(repo, Killed(repo), 8)
+    assert (stopped["status"], stopped["usd"], stopped["usd_estimated"]) == ("stopped", 5.0, 5.0)  # 費用を 0 にしない
+    assert drive(repo, Fake(repo), 7)["status"] == "done"
+    folder = repo / ".ndf/run"
+    legacy = {"issue": 5, "status": "done", "pr": 50, "usd": 2.0, "repairs": 0, "times": [_t("build", "00:00", "05:00")]}
+    (folder / "5.json").write_text(json.dumps(legacy))  # JSON のファイルに記録していた前の形の記録
+    monkeypatch.chdir(repo)
+    assert run_cli.main(["--report"]) == 0
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    items = {i["name"]: i for i in out["items"]}
+    assert set(items) == {"#5", "#7", "#8"}
+    assert (items["#5"]["breakdown"]["ai"], items["#5"]["version"]) == (300, None)
+    assert set(items["#7"]["breakdown"]) == set(report.KINDS) and items["#7"]["version"] == upgrade.OWN_VERSION
+    assert (out["metrics"]["stopped"], out["metrics"]["stopped_usd"], out["metrics"]["usd_estimated"]) == (1, 5.0, 5.0)
+    assert out["metrics"]["breakdown_seconds"]["ai"] >= 300
+    versions = {v["version"]: v for v in out["metrics"]["by_version"]}
+    assert (versions[None]["issues"], versions[upgrade.OWN_VERSION]["issues"]) == (1, 2)
+    assert versions[upgrade.OWN_VERSION]["stopped_usd"] == 5.0
+
+
+def test_結果を読めずに終わった_AI_の呼び出しは見込みの費用で数える() -> None:
+    killed = claude.ClaudeReply.failed("", "claude が終了コード -15 で終えた")._replace(launched=True)
+    assert ai._failed_cost(killed, 0.0, "a") == (5.0, 5.0, "a")  # 方針の call.usd
+    read = claude.ClaudeReply.failed("{}", "誤り", 1.25)._replace(launched=True, session_cost_usd=1.25)
+    assert ai._failed_cost(read, 0.5, None) == (1.75, 0.0, None)
+    assert ai._failed_cost(claude.ClaudeReply.failed("", "起動しない"), 0.0, None) == (0.0, 0.0, None)
+
+
+def test_マージの工程はマージされるのを待ち始めた時刻を残し_内訳で_merge_queue_に分ける(repo: Path) -> None:
+    class Queued(Fake):
+        def merge(self, pr: int, head: str, checks: object, seconds: float, interval: float, method: Optional[str] = None) -> Optional[str]:
+            super().merge(pr, head, checks, seconds, interval, method)
+            return "2026-12-14T00:00:00+00:00"
+
+    data = drive(repo, Queued(repo))
+    [merged] = [t for t in data["times"] if t["step"] == "merge"]
+    assert merged["queued"] == "2026-12-14T00:00:00+00:00"
+    assert all(t["version"] == upgrade.OWN_VERSION for t in data["times"])
+
+
+def test_Outside_の_merge_はマージされるのを待ち始めた時刻を返す(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from ndf.domains.run.outside import Outside
+
+    hub = SimpleNamespace(
+        pull=lambda pr: SimpleNamespace(merged=False, head_sha="h"),
+        in_merge_queue=lambda pr: True,  # merge queue に入っている
+    )
+    out = Outside(Path("."), "o/r", "Read")
+    monkeypatch.setattr(out, "_hub", lambda: hub)
+    monkeypatch.setattr(out, "_await_queue", lambda *a: None)
+    assert out.merge(70, "h", [], 60, 1) is not None
+    hub.pull = lambda pr: SimpleNamespace(merged=True, head_sha="h")
+    assert out.merge(70, "h", [], 60, 1) is None  # もうマージされていれば待たない

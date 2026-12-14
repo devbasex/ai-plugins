@@ -2,12 +2,18 @@
 
 着手からマージまでの時間は、最初の工程の始まりから、工程の定義の `lead_until` の工程（マージ）が通った時まで。まだ通っていなければ None。
 工程ごとの時間は、同じ工程（直す工程も）を行った時間の合計。時間はすべて秒。
+時間の内訳（`breakdown`。#6070）は、最初の工程の始まりから最後の工程の終わりまでを、AI の作業・検査・CI の待ち・merge queue・
+人の回答の待ち・止まり・その他に分ける。工程の間の空きは、前の工程が承認の回答を待って止まった（`held`）なら人の回答の待ち、ほかは止まり。
+マージの工程は、マージを頼んでマージされるのを待ち始めた時刻（`queued`）の前を CI の待ち、後を merge queue にする。
+バージョンごとの集計は、Issue の最後の工程を行った NDF のバージョン（記録の `times` の `version`。無い前の記録は None）で Issue を分けて足す。
+JSON のファイルに記録していた前の形の記録（`<保存先>/<番号>.json`）も、耐久ワークフローの記録の無い Issue なら読む。
 手戻り率は、マージした Issue のうち、PR の本文（記録の `summary`）に原因の PR を `Caused-by: #<番号>` の行で書いたものの割合（#5801）。書かれていなければ数えないだけで止めない。
 進み具合（`ndf run --status`。#5864）は、流している途中に別のプロセスから記録を読むだけで返す。形のバージョンは `STATUS_VERSION`。
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import socket
@@ -38,6 +44,43 @@ def _seconds(start: str, end: str) -> int:
     return int((datetime.fromisoformat(end) - datetime.fromisoformat(start)).total_seconds())
 
 
+# 時間の内訳の分け方: 工程 → 分類。無い工程はその他
+AI, CHECK, CI, QUEUE, HUMAN, STOP, OTHER = "ai", "check", "ci", "queue", "human", "stopped", "other"
+KINDS = (AI, CHECK, CI, QUEUE, HUMAN, STOP, OTHER)
+_KIND = {
+    **dict.fromkeys(("mode", "build", "docs", "write_tests", "write_design", "review", "switch_build", "switch_deploy"), AI),
+    **dict.fromkeys(("fix", "resolve"), AI),
+    "check": CHECK,
+    **dict.fromkeys(("merge", "verify", "deploy"), CI),
+}
+
+
+def breakdown(times: Sequence[Mapping[str, Any]]) -> dict[str, int]:
+    """工程の記録 `times` の時間の内訳（分類 → 秒）。終わっていない工程は数えない。"""
+    out = dict.fromkeys(KINDS, 0)
+    last: Optional[Mapping[str, Any]] = None
+    for t in times:
+        if last is not None and last["end"]:
+            out[HUMAN if "held" in last else STOP] += max(0, _seconds(last["end"], t["start"]))
+        if not t["end"]:
+            last = None
+            continue
+        kind = HUMAN if "held" in t else _KIND[t["step"]] if t["step"] in _KIND else OTHER
+        if "queued" in t:
+            out[QUEUE] += max(0, _seconds(t["queued"], t["end"]))
+            out[kind] += max(0, _seconds(t["start"], t["queued"]))
+        else:
+            out[kind] += _seconds(t["start"], t["end"])
+        last = t
+    return out
+
+
+def last_version(times: Sequence[Mapping[str, Any]]) -> Optional[str]:
+    """Issue の最後の工程を行った NDF のバージョン。記録していなければ None。"""
+    found = [t["version"] for t in times if "version" in t and t["version"]]
+    return found[-1] if found else None
+
+
 def row(data: Mapping[str, Any], until: str) -> dict[str, Any]:
     """1 つの Issue の記録を集計した 1 行。`until` は着手からマージまでの終わりにする工程。"""
     times = [t for t in data["times"] if t["end"]]
@@ -53,7 +96,10 @@ def row(data: Mapping[str, Any], until: str) -> dict[str, Any]:
         "pr": data.get("pr"),
         "lead_seconds": lead,
         "steps": dict(steps),
+        "breakdown": breakdown(data["times"]),
+        "version": last_version(data["times"]),
         "usd": data["usd"],
+        "usd_estimated": data["usd_estimated"],
         "repairs": data["repairs"],
         "causes": causes(data["summary"]) if "summary" in data else [],  # AI が書く前に止まった記録には本文が無い
     }
@@ -65,9 +111,53 @@ def issue_records(folder: Path, numbers: Sequence[int] = ()) -> list[dict[str, A
     return [{**flow.first_record(n), **data} for n, data in record.read_all(folder).items() if not wanted or n in wanted]
 
 
+def legacy_records(folder: Path, numbers: Sequence[int] = ()) -> dict[int, dict[str, Any]]:
+    """JSON のファイルに記録していた前の形の記録（`<保存先>/<番号>.json`。番号 → 記録）。`numbers` を渡せばその Issue だけ。読めないファイルは飛ばす。"""
+    wanted = set(numbers)
+    found: dict[int, dict[str, Any]] = {}
+    for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+        if not path.stem.isdigit() or (wanted and int(path.stem) not in wanted):
+            continue
+        data = _legacy_file(path)
+        if isinstance(data, dict):
+            found[int(path.stem)] = {**flow.first_record(int(path.stem)), **data, "issue": int(path.stem)}
+    return found
+
+
+def _legacy_file(path: Path) -> Any:
+    """前の形の記録のファイルの中身。読めなければ None（壊れた前の記録は集計に入れないだけにする）。"""
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # noqa: NDF401 ファイル: 壊れた前の記録は集計に入れないだけにする
+        return None
+
+
 def rows(folder: Path, until: str, numbers: Sequence[int] = ()) -> list[dict[str, Any]]:
-    """`folder` の記録を Issue の番号の順に集計する。`numbers` を渡せばその Issue だけ。"""
-    return [row(data, until) for data in issue_records(folder, numbers)]
+    """`folder` の記録を Issue の番号の順に集計する。`numbers` を渡せばその Issue だけ。耐久ワークフローの記録の無い Issue は前の形の記録を読む。"""
+    found = {**legacy_records(folder, numbers), **{d["issue"]: d for d in issue_records(folder, numbers)}}
+    return [row(found[n], until) for n in sorted(found)]
+
+
+def time_and_stop_sums(items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """集計した行の、時間の内訳の合計と、止めた実行（`stopped`・`stopped_by_user`）の費用の合計。"""
+    stopped = [i for i in items if i["result"] in (flow.STOPPED, flow.USER_STOP)]
+    return {
+        "breakdown_seconds": {k: sum(i["breakdown"][k] for i in items) for k in KINDS},
+        "stopped": len(stopped),
+        "stopped_usd": round(sum(i["usd"] for i in stopped), 4),
+        "usd_estimated": round(sum(i["usd_estimated"] for i in items), 4),
+    }
+
+
+def per_version(items: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """バージョンごとの Issue の数・時間の内訳の合計・費用の合計と、マージまで終わった Issue の中央値（`medians`）。"""
+    groups: dict[Optional[str], list[Mapping[str, Any]]] = {}
+    for i in items:
+        groups.setdefault(i["version"], []).append(i)
+    return [
+        {"version": v, "issues": len(g), **medians(g), **time_and_stop_sums(g), "usd": round(sum(i["usd"] for i in g), 4)}
+        for v, g in sorted(groups.items(), key=lambda kv: str(kv[0]))
+    ]
 
 
 # 進み具合の形のバージョン。項目を消すか意味を変えるときに上げ、足すだけなら上げない（nd-factory が読む公開の形）
@@ -216,4 +306,6 @@ COLUMNS = (
     ("直した回数", "repairs"),
     ("原因の PR", lambda r: " ".join(f"#{n}" for n in r["causes"]) or "-"),
     ("工程ごと（分）", lambda r: " ".join(f"{k}={v / 60:.1f}" for k, v in r["steps"].items())),
+    ("時間の内訳（分）", lambda r: " ".join(f"{k}={v / 60:.1f}" for k, v in r["breakdown"].items() if v)),
+    ("バージョン", "version"),
 )

@@ -6,6 +6,7 @@
 流れは耐久ワークフロー、工程（直す工程も）は耐久ステップで、記録は DBOS に残す（`record`。#5858）。
 次に行う工程は記録の `step` に残すので、もう一度実行すると、落ちた実行は済んだ工程を飛ばし、止まった実行は止まった工程から進む。
 AI を起動したアカウントは工程と一緒に記録の `accounts` へ足す（#5857）。
+失敗・止めた工程でも、そこまでに AI に掛かった費用（`Failed.usd`）を記録の `usd` へ足し、見込みで数えた分は `usd_estimated` にも足す（#6070）。
 工程を行うたびに、始まりと終わりの時刻（UTC の ISO 8601）・通ったかを記録の `times` へ足し、直した回数を `repairs` へ数える（`ndf run --report` が集計する）。
 失敗した工程の出力の末尾は記録の `outputs`（工程 → 末尾）に、次にその工程を行うまで残す（`ndf run --status <番号>` が読む。#5999）。
 記録を変えるたびに時刻を `updated_at` に残す（`ndf run --status` の最後に変わった時刻）。
@@ -212,6 +213,7 @@ def first_record(number: int) -> dict[str, Any]:
     return {
         "issue": number,
         "usd": 0.0,
+        "usd_estimated": 0.0,
         "times": [],
         "repairs": 0,
         "conflicts": 0,
@@ -281,6 +283,9 @@ def _step(job: Job, name: str, call: Callable[[], Any]) -> Any:
         except Failed as failed:
             if (kept := failed.kept_output()) is not None:
                 outputs[name] = kept
+            if failed.usd:  # 失敗・止めた工程でも、そこまでに AI に掛かった費用を残す（#6070）
+                guessed = {"usd_estimated": round(job.data["usd_estimated"] + failed.estimated, 4)} if failed.estimated else {}
+                job.charge(failed.usd, failed.account, **guessed)
             raise
         except durable_locks.StoreBusy:  # 混雑は耐久ステップがリトライする
             raise
