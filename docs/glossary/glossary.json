@@ -9370,6 +9370,19 @@
       "meaning": "一時ファイルを置くディレクトリ。OS の一時領域（/tmp など）と、ndf run が Issue の工程ごとに OS の一時領域の直下へ作り、工程の子へ TMPDIR で渡して、工程が終われば丸ごと消す専用の一時領域がある",
       "source": "plugins/ndf/src/ndf/domains/run/scratch.py",
       "code": "Scratch"
+    },
+    {
+      "term": "判断の材料",
+      "context": "ndf-workflow",
+      "meaning": "人に判断を求めるときに示す 5 つの項目。何を決めるか・分かったこと・根拠の場所・選択肢ごとに変わること・推奨と理由。ndf ask はどれかが欠けた質問を出さない",
+      "source": "docs/ndf/detail/ask.md"
+    },
+    {
+      "term": "質問の受け手",
+      "context": "ndf-workflow",
+      "meaning": "ndf ask の質問を別のプロセスから読み、人の回答を返す画面。会話を起動するときに環境変数 NDF_ASK_SCREEN で居ることを伝える。居なければ AskUserQuestion で聞く",
+      "source": "docs/ndf/detail/ask.md",
+      "code": "receiver"
     }
   ]
 }

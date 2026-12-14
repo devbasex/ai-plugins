@@ -1,0 +1,553 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schemas/ask.schema.json",
+  "title": "判断の材料を持つ質問",
+  "description": "ndf ask が受け取る質問（$defs の input）と、状態の保存先に残して結果 JSON で返す質問（$defs の question）の形。利用先の画面は question で検証する。項目を消すか意味を変えるときに version を上げ、任意の項目を足すだけなら上げない",
+  "$ref": "#/$defs/question",
+  "$defs": {
+    "option": {
+      "type": "object",
+      "description": "選択肢 1 つ",
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "changes"
+      ],
+      "properties": {
+        "label": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "選択肢の名前。質問の中で重ならない。回答と推奨はこの名前で指す"
+        },
+        "changes": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "選ぶと何が変わるか（得るもの・失うもの・後に残る作業）"
+        },
+        "compare": {
+          "type": "object",
+          "minProperties": 1,
+          "description": "比べる観点の名前 → この選択肢での値。どの選択肢も同じ観点を持つ",
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "観点の値"
+          }
+        },
+        "sample": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "この選択肢を選んだときの見本（コード・画面・文の例）"
+        }
+      }
+    },
+    "reference": {
+      "type": "object",
+      "description": "根拠の場所 1 つ（渡す形）",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "ref"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "file",
+            "issue",
+            "output"
+          ],
+          "description": "根拠の種類。file はファイルの行・issue は GitHub の Issue か PR・output はコマンドの出力を保存したファイル"
+        },
+        "ref": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "根拠の場所。file は <パス>:<行> か <パス>:<始め>-<終わり>、issue は #<番号>・<所有者>/<リポジトリ>#<番号>・URL、output は <パス> に行の範囲を付けてよい。相対パスは打った所から求める"
+        },
+        "command": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "output の出力を出したコマンド（output では必須）"
+        },
+        "note": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "この根拠が示すこと"
+        }
+      },
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "output"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "required": [
+          "command"
+        ],
+        "properties": {
+          "command": {
+            "description": "output の出力を出したコマンド（output では必須）"
+          }
+        }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "description": "根拠の場所 1 つと抜粋（返す形）",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "ref",
+        "excerpt",
+        "clipped",
+        "redacted"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "file",
+            "issue",
+            "output"
+          ],
+          "description": "根拠の種類。file はファイルの行・issue は GitHub の Issue か PR・output はコマンドの出力を保存したファイル"
+        },
+        "ref": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "根拠の場所。file は <パス>:<行> か <パス>:<始め>-<終わり>、issue は #<番号>・<所有者>/<リポジトリ>#<番号>・URL、output は <パス> に行の範囲を付けてよい。相対パスは打った所から求める"
+        },
+        "command": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "output の出力を出したコマンド（output では必須）"
+        },
+        "note": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "この根拠が示すこと"
+        },
+        "url": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "issue の URL"
+        },
+        "excerpt": {
+          "type": "string",
+          "description": "コマンドが実物から取った抜粋。issue は題と本文の始め"
+        },
+        "clipped": {
+          "type": "boolean",
+          "description": "上限を超えたので抜粋を切ったか"
+        },
+        "redacted": {
+          "type": "boolean",
+          "description": "秘密らしい値を伏せたか"
+        }
+      }
+    },
+    "input": {
+      "type": "object",
+      "description": "ndf ask open に渡す質問",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "question",
+        "blocked",
+        "findings",
+        "evidence",
+        "options",
+        "recommendation"
+      ],
+      "properties": {
+        "source": {
+          "type": "string",
+          "pattern": "^ndf-ask:(redline:[A-Z][0-9]+|[a-z][a-z0-9-]*)$",
+          "description": "質問の区分（AskUserQuestion の metadata.source と同じ値。ndf-ask:redline:<番号> か ndf-ask:<名前>）。承認ゲート（ndf-gate:）は受けない。マージとリリースの承認は ndf run <番号> --approve か --reject で行う"
+        },
+        "question": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "何を決めるか（質問の 1 文）"
+        },
+        "blocked": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "決めないと何が止まっているか"
+        },
+        "findings": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "確かめた事実 1 つ"
+          },
+          "description": "分かったこと（確かめた事実だけ）"
+        },
+        "evidence": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/reference"
+          },
+          "description": "根拠の場所。抜粋はコマンドが実物から取るので、抜粋を書いて渡せない"
+        },
+        "options": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 4,
+          "items": {
+            "$ref": "#/$defs/option"
+          },
+          "description": "選択肢（2〜4 個）と、選ぶと変わること"
+        },
+        "recommendation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "option",
+            "reason"
+          ],
+          "description": "推奨する選択肢と理由",
+          "properties": {
+            "option": {
+              "type": "string",
+              "pattern": "\\S",
+              "description": "推奨する選択肢の名前（options の label のどれか）"
+            },
+            "reason": {
+              "type": "string",
+              "pattern": "\\S",
+              "description": "推奨する理由"
+            }
+          }
+        },
+        "changes_if": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "何が分かれば推奨が変わるか"
+        },
+        "reversible": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "後から変更できるか。できるなら変え方と、かかる手間"
+        }
+      }
+    },
+    "answer": {
+      "type": "object",
+      "description": "回答。選択肢の名前か文のどちらかは null でない",
+      "additionalProperties": false,
+      "required": [
+        "option",
+        "note",
+        "by",
+        "at"
+      ],
+      "properties": {
+        "option": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "選んだ選択肢の名前。どれでもない回答は null"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "回答の文"
+        },
+        "by": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "回答した人の名前"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "回答を受けた時刻（UTC）"
+        }
+      }
+    },
+    "retraction": {
+      "type": "object",
+      "description": "取り下げ",
+      "additionalProperties": false,
+      "required": [
+        "reason",
+        "at"
+      ],
+      "properties": {
+        "reason": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "取り下げた理由"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "取り下げた時刻（UTC）"
+        }
+      }
+    },
+    "draft": {
+      "type": "object",
+      "description": "受け手が無いので状態の保存先に残さなかった質問（抜粋を付けた材料）",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "question",
+        "blocked",
+        "findings",
+        "evidence",
+        "options",
+        "recommendation"
+      ],
+      "properties": {
+        "source": {
+          "type": "string",
+          "pattern": "^ndf-ask:(redline:[A-Z][0-9]+|[a-z][a-z0-9-]*)$",
+          "description": "質問の区分（AskUserQuestion の metadata.source と同じ値。ndf-ask:redline:<番号> か ndf-ask:<名前>）。承認ゲート（ndf-gate:）は受けない。マージとリリースの承認は ndf run <番号> --approve か --reject で行う"
+        },
+        "question": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "何を決めるか（質問の 1 文）"
+        },
+        "blocked": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "決めないと何が止まっているか"
+        },
+        "findings": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "確かめた事実 1 つ"
+          },
+          "description": "分かったこと（確かめた事実だけ）"
+        },
+        "evidence": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/evidence"
+          },
+          "description": "根拠の場所と、実物から取った抜粋"
+        },
+        "options": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 4,
+          "items": {
+            "$ref": "#/$defs/option"
+          },
+          "description": "選択肢（2〜4 個）と、選ぶと変わること"
+        },
+        "recommendation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "option",
+            "reason"
+          ],
+          "description": "推奨する選択肢と理由",
+          "properties": {
+            "option": {
+              "type": "string",
+              "pattern": "\\S",
+              "description": "推奨する選択肢の名前（options の label のどれか）"
+            },
+            "reason": {
+              "type": "string",
+              "pattern": "\\S",
+              "description": "推奨する理由"
+            }
+          }
+        },
+        "changes_if": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "何が分かれば推奨が変わるか"
+        },
+        "reversible": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "後から変更できるか。できるなら変え方と、かかる手間"
+        }
+      }
+    },
+    "question": {
+      "type": "object",
+      "description": "状態の保存先に残した質問と、今の状態",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "id",
+        "source",
+        "question",
+        "blocked",
+        "findings",
+        "evidence",
+        "options",
+        "recommendation",
+        "repo",
+        "session",
+        "asked_at",
+        "state",
+        "answer",
+        "retracted",
+        "delivered_at"
+      ],
+      "properties": {
+        "version": {
+          "const": 1,
+          "description": "この形のバージョン"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$",
+          "description": "質問の ID"
+        },
+        "source": {
+          "type": "string",
+          "pattern": "^ndf-ask:(redline:[A-Z][0-9]+|[a-z][a-z0-9-]*)$",
+          "description": "質問の区分（AskUserQuestion の metadata.source と同じ値。ndf-ask:redline:<番号> か ndf-ask:<名前>）。承認ゲート（ndf-gate:）は受けない。マージとリリースの承認は ndf run <番号> --approve か --reject で行う"
+        },
+        "question": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "何を決めるか（質問の 1 文）"
+        },
+        "blocked": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "決めないと何が止まっているか"
+        },
+        "findings": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "確かめた事実 1 つ"
+          },
+          "description": "分かったこと（確かめた事実だけ）"
+        },
+        "evidence": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/evidence"
+          },
+          "description": "根拠の場所と、実物から取った抜粋"
+        },
+        "options": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 4,
+          "items": {
+            "$ref": "#/$defs/option"
+          },
+          "description": "選択肢（2〜4 個）と、選ぶと変わること"
+        },
+        "recommendation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "option",
+            "reason"
+          ],
+          "description": "推奨する選択肢と理由",
+          "properties": {
+            "option": {
+              "type": "string",
+              "pattern": "\\S",
+              "description": "推奨する選択肢の名前（options の label のどれか）"
+            },
+            "reason": {
+              "type": "string",
+              "pattern": "\\S",
+              "description": "推奨する理由"
+            }
+          }
+        },
+        "changes_if": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "何が分かれば推奨が変わるか"
+        },
+        "reversible": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "後から変更できるか。できるなら変え方と、かかる手間"
+        },
+        "repo": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "質問を出した所のリポジトリのメインディレクトリ"
+        },
+        "session": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "質問を出した会話のセッションの ID。分からなければ null"
+        },
+        "asked_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "質問を残した時刻（UTC）"
+        },
+        "state": {
+          "enum": [
+            "waiting",
+            "answered",
+            "retracted"
+          ],
+          "description": "回答を待っている・回答が来た・取り下げた"
+        },
+        "answer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/answer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "回答。無ければ null"
+        },
+        "retracted": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/retraction"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "取り下げ。していなければ null"
+        },
+        "delivered_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time",
+          "description": "待つ側（ndf ask wait）が回答を受け取った時刻（UTC）。まだなら null"
+        }
+      }
+    }
+  }
+}
