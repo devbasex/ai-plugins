@@ -104,8 +104,25 @@
         "exclude": {
           "type": "array",
           "items": {"type": "string", "minLength": 1},
-          "default": ["**/tests/**", "**/test_*", "**/*_test.*", "**/*.md", "docs/**"],
+          "default": ["**/tests/**", "**/test_*", "**/*_test.*", "**/__tests__/**", "**/*.test.*", "**/*.spec.*", "**/*Test.php", "**/*.md", "docs/**"],
           "description": "paths から外す形（git の glob の pathspec）。既定（テストと文書）へ足す。上書きで既定は外れない"
+        },
+        "max_complexity": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 15,
+          "description": "この複雑度（lizard が数える分岐の数）を超える関数を複雑な関数と数える（#6102）"
+        },
+        "max_new_complex": {
+          "type": "integer",
+          "default": 0,
+          "description": "複雑な関数の、前のバージョンからの増えの上限（#6102）"
+        },
+        "max_file_lines": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 800,
+          "description": "起票の本文で、分けてよい大きなファイルとして名指しする行数（空行を除く。#6102）"
         },
         "max_net_lines": {
           "type": "integer",

@@ -41,6 +41,8 @@ COMMAND = "ndf project branch-strategy"
 SCHEMA = contracts.schema_path("ndf-settings/project")
 DEF = "BranchStrategy"
 PR_KINDS = ("sprint", "doc", "release")
+# 承認の対象（`approval.target`）のうち、本番ブランチへ入れる変更の PR そのもの。ほかは版上げの PR
+PRODUCTION_PR = "production_pr"
 # リリースブランチの名前の書式の既定（設定 `release.branch` が無いとき。`{version}` を置き換える）。`domains/release` の名前の
 # 書式と、並列開発の耐久ワークフローが版上げの PR を見つける口（`progress/plan/release_ports.py`）が読む
 RELEASE_BRANCH_DEFAULT = "release/v{version}"
@@ -145,6 +147,10 @@ class Strategy:
     def merge_admin(self) -> Any:
         """`merge.admin` の値（真偽の判定は呼び手が `is True` で行う）。"""
         return self.section["merge"]["admin"]
+
+    @property
+    def approval_target(self) -> str:
+        return self.section["approval"]["target"]
 
     @property
     def approval_via(self) -> str:
@@ -444,7 +450,7 @@ def route_of(strategy: Strategy) -> Route:
     rs = sec["release_strategy"]
     prod, base = strategy.production, strategy.base
     versioned = sec["release"]["version_store"]["kind"] != "none"
-    if sec["approval"]["target"] == "production_pr":
+    if strategy.approval_target == PRODUCTION_PR:
         return Route(False, False, None, prod, False)
     if rs == "merge_base_branch":
         return Route(True, versioned, base, prod, True)

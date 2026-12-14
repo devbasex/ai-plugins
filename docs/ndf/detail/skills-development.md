@@ -25,7 +25,7 @@ AI が会話の中で読んで使う、開発の手順と観点の Skill を書�
 
 **仕事の種類ごとに、AI が自分で選んで読む手順と観点を持つ。** 利用者は Skill の名前を知らなくても、ふだんの言葉で頼めばよい。AI は各 Skill の `description` に並んだ語から、合うものを選ぶ。
 
-中身はほぼすべて Markdown で、Claude Code と Codex が Skill として読む。例外は `tdd-cycle` の `assets/` で、利用先のリポジトリへ写して使う CI のテストのテンプレートを持つ。NDF 自身はこのテンプレートを実行しない。`ndf run` が起動する AI は Skill を読まない（[設計書](../design.md#ai-には工程を伝えない)）。会話で設計や調査を進めるときに働く。
+中身はほぼすべて Markdown で、Claude Code と Codex が Skill として読む。例外は `tdd-cycle` の `assets/` で、利用先のリポジトリへ写して使う CI のテストのテンプレートを持つ。NDF 自身はこのテンプレートを実行しない。`ndf run` が起動する AI は Skill を読まない（[設計書](../design.md#ai-には工程を伝えない)）。例外は `refactoring` の `references/` で、リファクタリングの Issue の指示がパスを渡して読ませ、`vocabulary.md` の表は `ndf run` のコードも読む（[詳細](run-refactoring.md#リファクタリングの-issue-を流す)）。会話で設計や調査を進めるときに働く。
 
 ## 構成と責務
 

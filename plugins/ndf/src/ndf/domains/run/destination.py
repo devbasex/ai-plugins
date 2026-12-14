@@ -109,6 +109,24 @@ def verify_targets(job: Job) -> list[str]:
     return [] if found is None else [t["branch"] for t in found.verify_branches]
 
 
+def merges_by_human(job: Job) -> bool:
+    """PR を人がマージする設定（`merge.actor` が `human`）か。設定が無ければ偽。"""
+    found = base_strategy(job)
+    return found is not None and found.merge_actor == "human"
+
+
+def reviewed_on_github(job: Job) -> bool:
+    """承認を GitHub のレビューで取る設定（`approval.via` が `review`）か。設定が無ければ偽。"""
+    found = base_strategy(job)
+    return found is not None and found.approval_via == "review"
+
+
+def approved_at_release(job: Job) -> bool:
+    """本番へ入れる承認を版上げの PR で取る設定（`approval.target` が `release_pr`）か。設定が無ければ偽（Issue の PR で取る）。"""
+    found = base_strategy(job)
+    return found is not None and found.approval_target != branch_strategy.PRODUCTION_PR
+
+
 def merge_commit(job: Job) -> Optional[str]:
     """PR をマージする方式。宛て先のブランチのブランチ戦略の設定の `merge.commit`、設定が無ければ None（基底のブランチで許された方式から選ぶ）。"""
     found = base_strategy(job)

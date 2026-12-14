@@ -106,7 +106,7 @@ def test_初期開発のリポジトリでは止まらない(repo: Path) -> None
 
 @pytest.mark.parametrize("explicit", [True, None])
 def test_初期開発の_trunk_は_環境に承認の明示の設定があるときだけ_マージの前に止まる(repo: Path, explicit: bool | None) -> None:
-    strategy = section("plugin")
+    strategy = section("web-trunk")
     production = {"name": "production", "role": "production", "channel": "production"}
     strategy["deploy_environments"] = [production if explicit is None else {**production, "approval": explicit}]
     path = repo / ".ndf/project.json"

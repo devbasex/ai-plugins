@@ -28,7 +28,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import IO, Any, Optional, Union
 
 from ndf import child_command, contracts
 from ndf.adapters import ci, git, github, github_actions, notify
@@ -36,7 +36,7 @@ from ndf.contracts import limits
 from ndf.core import places
 from ndf.domains.backlog import issues_gh
 from ndf.domains.project import measure_ci
-from ndf.domains.queue import account_state, authors, base_span, judge_materials, ndf_bug, run_progress, trigger
+from ndf.domains.queue import account_state, authors, base_span, judge_materials, ndf_bug, release_run, run_progress, trigger
 from ndf.domains.queue.own_locks import tend_locks
 from ndf.domains.queue.priority import RANK
 from ndf.domains.queue.scope import AUTHORS, INSIDE, MILESTONE, SCOPE
@@ -48,12 +48,15 @@ from ndf.domains.queue.shape import (
     NEWER_VERSION,
     RELEASE_ASK,
     RELEASE_HELD,
+    RELEASE_RUN,
     REPEATED,
     UNBLOCK,
     VERIFYING,
 )
 from ndf.domains.release import ndf_settings
-from ndf.domains.run import children, debt, destination, flow, halt, issues, lock, order, report, stop, stops, upgrade
+from ndf.domains.run import (
+    children, debt, destination, flow, halt, issues, lock, on_github, order, release, report, stop, stops, upgrade,
+)  # fmt: skip
 from ndf.domains.run.outside import Failed, Outside
 
 PROMPT = "workflow/queue/judge.md"
@@ -76,6 +79,7 @@ PLAN_KEYS = (
     "release",
     RELEASE_HELD,
     RELEASE_ASK,
+    RELEASE_RUN,
     REPEATED,
     VERIFYING,
     APPROVALS,
@@ -349,11 +353,14 @@ class World:
         """止まりの記録 `fault` で確かめた NDF の不具合を NDF のリポジトリへ起票し、番号を返す（`ndf_bug.report_bug`）。"""
         return ndf_bug.report_bug(self._hub(main), self._ndf_hub(), main, source, ndf_bug.Bug(fault, title, text))
 
-    def _start(self, main: str, key: int, *args: str) -> None:
+    def _start(
+        self, main: str, key: int, *args: str,
+        out: Union[int, IO[bytes]] = subprocess.DEVNULL, err: Union[int, IO[bytes]] = subprocess.DEVNULL,
+    ) -> None:  # fmt: skip
         # AI のアカウントは ndf run が起動するたびに登録簿から選ぶ（#5857）
         self._procs[(main, key)] = subprocess.Popen(
             child_command.ndf_command("run", *args), cwd=main, start_new_session=True,
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL, stdout=out, stderr=err,
         )  # fmt: skip
 
     def launch(self, main: str, number: int) -> None:
@@ -363,12 +370,30 @@ class World:
         """承認を待つ `ndf run` の、何を承認するかと読む材料（記録の `approval`）。記録が無ければ空。"""
         return next((dict(row["approval"]) for row in self._rows(main, [number]) if "approval" in row), {})
 
+    def settled_on_github(self, main: str, note: Mapping[str, Any]) -> bool:
+        """`ndf run` が待つ、GitHub の上の承認かマージ（承認の材料の `on_github`）が済んだか（#6011）。"""
+        return on_github.settled(self._hub(main), dict(note))
+
     def answer(self, main: str, number: int, approved: bool, reason: Optional[str]) -> None:
         """人の回答を添えて `ndf run` の続きを起動する。却下には理由（`plan` が必ず添える）を渡す。"""
         self._start(main, number, str(number), *(["--approve"] if approved else ["--reject", str(reason)]))
 
-    def release(self, main: str, level: str) -> None:
-        self._start(main, RELEASE, "--release", level)
+    def release(self, main: str, level: str, approve: bool = False) -> None:
+        """版上げを起動する。`approve` なら、人が承認した版上げの PR の続きを進める。動いていれば 2 本目を起動しない。"""
+        if self.releasing(main):
+            return
+        folder = self._run_folder(main)
+        with release_run.outputs(folder) as (out, err):
+            self._start(main, RELEASE, "--release", level, *(["--approve"] if approve else []), out=out, err=err)
+        release_run.note_started(folder, self._procs[(main, RELEASE)].pid)
+
+    def release_result(self, main: str) -> dict[str, Any]:
+        """終わった版上げの結果（`release_run.ended_release`）。"""
+        return release_run.ended_release(self._run_folder(main))
+
+    def next_versions(self, main: str) -> dict[str, str]:
+        """バージョン種別ごとの、次に出るバージョン。"""
+        return release.next_versions(Path(main))
 
     def notify(self, main: str, kind: str, text: str) -> bool:
         """人へ 1 件知らせる。知らせの口（Slack）が設定されていなければ送らずに偽。送れなければ `PostError`。"""
@@ -381,4 +406,6 @@ class World:
         return True
 
     def releasing(self, main: str) -> bool:
-        return self._alive(main, RELEASE)
+        if (main, RELEASE) in self._procs:
+            return self._alive(main, RELEASE)
+        return release_run.still_releasing(self._run_folder(main))

@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ndf.domains.queue import observe, plan, settle, shape, status
+from ndf.domains.queue import observe, plan, settle, shape, starts, status
 from ndf.domains.run import record
 
 from .test_queue_plan import MAIN, Fake, answer
@@ -48,7 +48,8 @@ def test_間隔を測れない間と版上げが動いている間は自動の_P
         ({"release": "patch"}, False, ("patch", settle.UNMEASURED, False)),
         ({"release": "patch", "release_answered": True}, True, ("patch", None, False)),  # 人が今すぐ出すと求めた
         ({"release": None, "release_answered": True}, True, (None, None, False)),  # 人がまだ出さないと求めた
-        ({"release": "minor"}, False, (None, "間が無い", True)),  # 待たせた PATCH を質問に置き換える
+        ({"release": "minor"}, False, (None, None, True)),  # 待たせた PATCH を質問に置き換える
+        ({"release": "minor", "release_answered": True}, True, (None, None, True)),  # 問うていない MINOR は、回答と読まれても質問にする
     ],
 )
 def test_待たせている_PATCH_は人の要望ですぐ出すか取りやめ_MINOR_と決まれば質問に置き換える(
@@ -58,6 +59,18 @@ def test_待たせている_PATCH_は人の要望ですぐ出すか取りやめ_
     wishes = [{"text": "要望"}] if wished else []
     assert settle.settle_answer(Fake([]), MAIN, entry, {"answer": answer(**over)}, wishes) == []
     assert (entry["release"], entry["release_held"], entry["release_ask"] is not None) == expected
+
+
+def test_版上げの_PR_の承認は間隔を待たずに続きを起動し_待たせている_PATCH_は承認なしに続けない() -> None:
+    approval = {"pr": "https://github.com/o/r/pull/19", "version": "12.2.1", "head": "abc"}
+    waiting = shape.release_row("patch", shape.WAITING, approval=approval, reason="承認を待つ")
+    entry = {**shape.new_entry(), "release_run": waiting, "release_held": "間が無い"}
+    judged = {"answer": answer(release="patch", release_answered=True)}
+    assert settle.settle_answer(Fake([]), MAIN, entry, judged, [{"text": "今すぐ出す"}]) != []  # PR もバージョンも挙げていない
+    assert (entry["release"], entry["release_run"]) == (None, waiting)
+    assert settle.settle_answer(Fake([]), MAIN, entry, judged, [{"text": "#19 を承認する"}]) == []
+    state = {**shape.initial(), "repos": {MAIN: entry}}
+    assert starts.plan_starts(state, Fake([]), False) == [(MAIN, 0, starts.APPROVE_RELEASE)]
 
 
 def test_次のバージョンの見込みは判断の結果と理由を持つ(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

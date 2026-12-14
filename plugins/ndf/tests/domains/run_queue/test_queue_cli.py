@@ -106,7 +106,7 @@ def test_状態に次のバージョンの見込みが出る(repo: Path, capsys:
     assert queue_cli.main(["--status"]) == 0
     outlook = _last(capsys)["metrics"]["repos"][0]["next_release"]
     assert (outlook["state"], outlook["level"]) == ("asking", "minor")
-    assert "minor でバージョンを出すか" in outlook["reason"]
+    assert "minor でバージョン 12.3.0 を出すか" in outlook["reason"]
 
 
 def test_承認待ちの_Issue_は状態の_asking_に承認の材料を添えて出る(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:

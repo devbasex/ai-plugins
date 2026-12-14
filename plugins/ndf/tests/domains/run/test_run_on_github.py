@@ -1,0 +1,210 @@
+"""`ndf run` がブランチ戦略の設定の merge.actor・approval.via・approval.target に従ってマージと承認をする（#6011）。"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, Optional
+
+import pytest
+from ndf.adapters.github_merge import MergeOutcome
+from ndf.domains.run import flow, on_github
+from ndf.domains.run.outside import Failed, Outside
+from strategy_fixture import section
+
+from .conftest import git
+from .test_run import Fake, run_with_mode
+from .test_run_verify import VerifyFake, _with_verify
+
+LIGHT = {"title": "文言を直す", "body": "画面の文言だけを変える"}
+
+
+class OnGitHub(Fake):
+    """人の GitHub の上の操作を、`merged`（マージした）と `approved`（先頭を承認した）で表す。"""
+
+    def __init__(self, main: Path):
+        super().__init__(main)
+        self.issue_text = LIGHT
+        self.merged = self.approved = False
+
+    def merged_by_human(self, pr: int, head: str, checks: object, seconds: float, interval: float) -> bool:
+        self.calls.append("ci")
+        if self.merge_errors:
+            raise self.merge_errors.pop(0)
+        return self.merged
+
+    def reviewed(self, pr: int, head: str) -> bool:
+        return self.approved
+
+
+def _declare(main: Path, kind: str, phase: str = "production", **over: dict) -> None:
+    """種類 `kind` の設定へ `over` の値を足して、宛て先のブランチへ入れる。"""
+    strategy = section(kind)
+    for key, values in over.items():
+        strategy[key] |= values
+    path = main / ".ndf/project.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "branch_strategy": strategy, "phase": phase}))
+    git(main, "commit", "-qam", "設定")
+    git(main, "push", "-q", "origin", "HEAD:refs/heads/main")
+
+
+@pytest.mark.parametrize("phase", ["initial", "production"])
+def test_人がマージする設定では_NDF_はマージせず_人のマージを待って続く(repo: Path, phase: str) -> None:
+    _declare(repo, "web-trunk", phase, merge={"actor": "human"})
+    outside = OnGitHub(repo)
+    data = run_with_mode(repo, outside)
+    assert (data["status"], data["step"]) == ("waiting", "merge")
+    assert "マージするのを待っている" in data["reason"]
+    note = data["approval"]["on_github"]
+    assert (note["wait"], note["url"]) == ("merge", "https://github.com/o/r/pull/70")
+    assert data["approval"]["behavior_change"] and data["approval"]["risks"]  # 人が読む材料も添える
+    job = flow.Job.open(7, repo / ".ndf/run", repo, outside)
+    with pytest.raises(flow.NotWaiting):
+        flow.answer(job, True)  # 会話の承認の回答では進まない
+    assert run_with_mode(repo, outside)["status"] == "waiting"  # マージされるまで待ち続ける
+    outside.merged = True
+    data = run_with_mode(repo, outside)
+    assert (data["status"], "merge" in outside.calls, data["repairs"]) == ("done", False, 0)
+
+
+def test_人がマージする設定でも_CI_の落ちは_AI_が直してから待つ(repo: Path) -> None:
+    _declare(repo, "web-trunk", merge={"actor": "human"})
+    outside = OnGitHub(repo)
+    outside.merge_errors = [Failed("CI", "ログ")]
+    data = run_with_mode(repo, outside)
+    assert (data["status"], data["step"], data["repairs"]) == ("waiting", "merge", 1)
+
+
+def test_人がマージする設定では_検証ブランチへの_PR_も人のマージを待つ(repo: Path, tmp_path: Path) -> None:
+    origin = tmp_path / "origin.git"
+    _with_verify(repo, origin)
+    path = repo / ".ndf/project.json"
+    project = json.loads(path.read_text())
+    project["branch_strategy"]["merge"]["actor"] = "human"
+    path.write_text(json.dumps({**project, "phase": "production"}))
+    git(repo, "commit", "-qam", "人がマージする")
+    git(repo, "push", "-q", "origin", "HEAD:refs/heads/main")
+    git(repo, "push", "-q", "origin", "HEAD:refs/heads/qa/epsilon")
+
+    class Both(OnGitHub, VerifyFake):
+        def __init__(self) -> None:
+            VerifyFake.__init__(self, repo, origin)
+            self.issue_text = LIGHT
+            self.merged = self.approved = False
+
+    outside = Both()
+    data = run_with_mode(repo, outside)
+    assert (data["status"], data["step"]) == ("waiting", "verify"), data.get("reason")
+    assert data["approval"]["pulls"] == ["https://github.com/o/r/pull/80"]
+    outside.merged = True
+    assert run_with_mode(repo, outside)["status"] == "done"
+    assert not {"merge", "merge qa"} & set(outside.calls)
+
+
+def test_承認をレビューで取る設定では_回答でなく先頭のレビューの承認を待つ(repo: Path) -> None:
+    _declare(repo, "web-trunk", approval={"via": "review"})
+    outside = OnGitHub(repo)
+    data = run_with_mode(repo, outside)
+    assert (data["status"], data["step"], data["approval"]["on_github"]["wait"]) == ("waiting", "approve_merge", "review")
+    assert "merge" not in outside.calls
+    with pytest.raises(flow.NotWaiting):
+        flow.answer(flow.Job.open(7, repo / ".ndf/run", repo, outside), True)
+    outside.approved = True
+    data = run_with_mode(repo, outside)
+    assert (data["status"], outside.heads) == ("done", [data["merge_approved_head"]])
+
+
+def test_必須のレビューの承認が無くて止まったマージを_AI_に直させず_レビューを待つ(repo: Path) -> None:
+    _declare(repo, "web-trunk", "initial")
+    outside = OnGitHub(repo)
+    outside.merge_errors = [on_github.ReviewMissing("承認が無い")]
+    data = run_with_mode(repo, outside)
+    assert (data["status"], data["step"], data["repairs"]) == ("waiting", "merge", 0)
+    assert data["approval"]["on_github"]["wait"] == "review"
+    asked = outside.calls.count("ask")
+    assert run_with_mode(repo, outside)["status"] == "done"
+    assert outside.calls.count("ask") == asked
+
+
+@pytest.mark.parametrize(("kind", "target", "asks"), [("web-trunk", "production_pr", True), ("plugin", "release_pr", False)])
+def test_運用中の_trunk_は_approval_target_が示すときだけ_Issue_の_PR_で承認を取る(repo: Path, kind: str, target: str, asks: bool) -> None:
+    """release_pr の承認は版上げの PR で取る（test_run_release.py の test_trunk_asks_on_the_bump_pull_when_the_target_is_release_pr）。"""
+    _declare(repo, kind)
+    assert section(kind)["approval"]["target"] == target
+    data = run_with_mode(repo, OnGitHub(repo))
+    assert (data["status"], "approval" in data) == (("waiting", True) if asks else ("done", False))
+
+
+class Hub:
+    """マージを断る GitHub。`sent` は送ったマージの数。"""
+
+    repo = "o/r"
+
+    def __init__(self, decision: Optional[str], kind: str = "not_ci"):
+        self.decision, self.kind, self.sent = decision, kind, 0
+        self.row = SimpleNamespace(number=70, merged=False, state="open", head_sha="a" * 40, mergeable=True)
+        self.approvals: list[str] = []
+
+    def pull(self, number: int) -> Any:
+        return self.row
+
+    def in_merge_queue(self, number: int) -> bool:
+        return False
+
+    def repository(self, query: str, variables: dict) -> dict:
+        return {"pullRequest": {"reviewDecision": self.decision}}
+
+    def reviews(self, number: int) -> list[dict]:
+        return [{"state": "APPROVED", "user": {"login": "boss"}, "commit_id": c, "submitted_at": "t"} for c in self.approvals]
+
+    def permission(self, login: str) -> str:
+        return "write"
+
+    def merge(self, number: int, expect_head: str, method: Optional[str]) -> MergeOutcome:
+        self.sent += 1
+        return MergeOutcome(False, self.kind, "断られた", expect_head)
+
+
+@pytest.mark.parametrize(
+    ("decision", "error", "sent"),
+    [
+        ("REVIEW_REQUIRED", on_github.ReviewMissing, 0),  # 管理者の権限で保護を迂回しないよう、送らない
+        ("CHANGES_REQUESTED", on_github.ReviewMissing, 1),
+        ("APPROVED", Failed, 1),
+        (None, Failed, 1),
+    ],
+)
+def test_レビューの承認が足りないマージは_ほかの断りと分ける(
+    monkeypatch: pytest.MonkeyPatch, decision: Optional[str], error: type[Exception], sent: int
+) -> None:
+    hub, out = Hub(decision), Outside(Path("."), "o/r", "Read")
+    monkeypatch.setattr(out, "_hub", lambda: hub)
+    with pytest.raises(error):
+        out.merge(70, "a" * 40, [], 60, 1)
+    assert hub.sent == sent
+
+
+def test_人のマージを読み_閉じられた_PR_では止まる(monkeypatch: pytest.MonkeyPatch) -> None:
+    hub, out = Hub(None), Outside(Path("."), "o/r", "Read")
+    monkeypatch.setattr(out, "_hub", lambda: hub)
+    assert out.merged_by_human(70, "a" * 40, [], 60, 1) is False
+    hub.row.merged, hub.row.head_sha = True, "b" * 40  # 人が足したコミットごとマージした
+    assert out.merged_by_human(70, "a" * 40, [], 60, 1) is True
+    hub.row.merged, hub.row.state = False, "closed"
+    with pytest.raises(Failed, match="閉じられた"):
+        out.merged_by_human(70, "a" * 40, [], 60, 1)
+    assert hub.sent == 0
+
+
+def test_待ちが済んだかは_マージか閉じたか_先頭への承認で決まる() -> None:
+    hub = Hub("REVIEW_REQUIRED")
+    review, merge = (on_github.wait_note(w, "o/r", 70, "a" * 40) for w in (on_github.REVIEW, on_github.MERGE))
+    hub.approvals = ["a" * 40]
+    assert not on_github.settled(hub, review)  # 1 人の承認では足りない設定
+    hub.decision = "APPROVED"
+    assert on_github.settled(hub, review) and not on_github.settled(hub, merge)
+    hub.approvals = ["b" * 40]  # 前の先頭への承認
+    assert not on_github.settled(hub, review)
+    hub.row.merged = True
+    assert on_github.settled(hub, merge)
