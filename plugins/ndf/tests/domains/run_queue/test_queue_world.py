@@ -15,6 +15,7 @@ from strategy_fixture import section
 from ndf.contracts import facts
 from ndf.domains.queue import account_state, account_usage, judge_materials, ndf_bug, run_progress, shape
 from ndf.domains.queue import world as world_mod
+from ndf.domains.run import leftover
 
 
 class Hub:
@@ -406,3 +407,21 @@ def test_材料に起票元のラベルのある_Issue_と_開いた_blocked_by_
     assert got["foreign"] == [{"issue": 5, "from": "o/fac", "at": "2026-12-14T00:00:00Z"}]
     assert {i["number"]: i["blocked_by"] for i in got["issues"]} == {5: 0, 6: 1, 7: 0}
     assert {i["number"]: i["milestone"] for i in got["issues"]} == {5: None, 6: "03 今", 7: None}
+
+
+@pytest.mark.parametrize(
+    "code, body, waiting",
+    [
+        (False, "## 受け入れ条件\n\n- [x] 実機で動く\n", [{"issue": 5, "reason": "残り", "progress": None}]),
+        (True, "## 受け入れ条件\n\n- [ ] 実機で動く\n", []),
+        (False, "## 受け入れ条件\n\n- [ ] 実機で動く\n- [ ] 一覧にも出す\n", []),
+    ],
+    ids=["残りが確かめだけ", "残りがコードの作業", "条件が書き換えられた"],
+)
+def test_流し直せる_partial_は確かめ待ちに入れない(code: bool, body: str, waiting: list[Any]) -> None:
+    hub = Hub()
+    issue = {"number": 5, "title": "t", "labels": [], "body": body, "html_url": "https://github.com/o/r/issues/5", **BY}
+    hub.pages = lambda path, params: [issue]  # type: ignore[attr-defined]
+    conditions = leftover.conditions_hash("## 受け入れ条件\n\n- [ ] 実機で動く\n")
+    row = {"name": "#5", "result": "partial", "pr": 70, "unmet": ["残り"], "unmet_code": code, "conditions": conditions}
+    assert judge_materials.open_issues(hub, [row])[1] == waiting

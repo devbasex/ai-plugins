@@ -132,6 +132,7 @@ def _run_all(
 
 def _claim_and_run(job: flow.Job, main: Path, outside: Outside) -> None:
     """Issue 1 件を進める。ロックは流し始めるときに掛け、終わったらすぐ外す（順番を待つ Issue には掛けない。#5994）。"""
+    claims.reopen_partial(job, outside)
     if job.data.get("status") != flow.DONE and claims.lock_all([job], main, outside):
         return
     try:

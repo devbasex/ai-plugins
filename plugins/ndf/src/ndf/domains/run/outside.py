@@ -62,6 +62,7 @@ class Answer(NamedTuple):
     unmet: tuple[str, ...] = ()  # 満たせなかった受け入れ条件。空でなければ Issue を閉じない
     account: Optional[str] = None  # 起動したアカウント（登録簿から選ばなければ None）
     material: Optional[dict[str, Any]] = None  # 承認の材料（`approval_material`）。書かない工程では None
+    unmet_code: bool = False  # `unmet` に、コードを書けば満たせる条件があるか（#6059）
 
 
 class Mode(NamedTuple):
@@ -104,7 +105,8 @@ class Outside:
         answer, usd, used = self._call(prompt, worktree, seconds, ANSWER_SCHEMA, _Launch(self.tools, env=env))
         if answer["blocked"]:
             raise Failed(f"AI が進められないと返した: {answer['blocked']}")
-        return Answer(answer["summary"], answer["pr_title"], usd, tuple(answer["unmet"]), used, answer["approval_material"])
+        unmet, material = tuple(answer["unmet"]), answer["approval_material"]
+        return Answer(answer["summary"], answer["pr_title"], usd, unmet, used, material, answer["unmet_code"])
 
     def pick_mode(self, prompt: str, cwd: Path, step: Mapping[str, Any], schema: str) -> Mode:
         """モードを決める工程の定義 `step` の Tool と時間の上限、回答の形 `schema` で、AI にモードを 1 つ選ばせる。"""
@@ -228,6 +230,11 @@ class Outside:
     def pull_merged(self, pr: int) -> bool:
         """PR がマージされているか。"""
         return self._hub().pull(pr).merged
+
+    def merged_pull(self, branch: str) -> Optional[github.Pull]:
+        """このリポジトリのブランチ `branch` から最後に出たマージ済みの PR。無ければ None。"""
+        pulls = self._hub().pulls_by_head([branch])[branch]
+        return next((p for p in pulls if p.merged and not p.cross_repository), None)
 
     def close_issue(self, number: int) -> None:
         self._hub().close_issue(number)

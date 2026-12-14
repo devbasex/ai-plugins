@@ -1,0 +1,143 @@
+"""マージ済みの PR の残りが確かめだけの Issue は、どのマシンも流さない（#6059）。
+
+2 台のマシンは、同じ bare のリポジトリの clone と、マシンごとの記録で表す。マージした PR は 2 台で共有する。"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Optional
+
+import pytest
+from ndf.adapters import git as git_adapter
+from ndf.adapters.github import Pull
+from ndf.domains.queue import run_progress
+from ndf.domains.run import cli as run_cli
+from ndf.domains.run import flow, leftover, lock, report
+from ndf.domains.run.outside import NO_COMMENTS, Answer, Outside
+
+from .conftest import git
+from .test_run import Fake, _with_phase
+
+BODY = "表を出す\n\n## 受け入れ条件\n\n- [ ] 一覧に出る\n- [ ] 実機で見える\n"
+LEFT = "実機で見える"
+
+
+class Shared(Fake):
+    """マージした PR を 2 台で共有する GitHub。`code` は残りにコードの作業があるか。"""
+
+    code = False
+
+    def __init__(self, main: Path, merged: list[Pull], body: str = BODY):
+        super().__init__(main)
+        self.merged, self.unmet = merged, (LEFT,)
+        self.issue_text = {"title": "直す", "body": body}
+
+    def ask(self, prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
+        got = super().ask(prompt, worktree, seconds, env)
+        (worktree / "a.txt").write_text(f"{len(self.merged)} {prompt}\n")
+        return got._replace(unmet_code=self.code)
+
+    def merge(self, pr: int, head: str, checks: object, seconds: float, interval: float, method: Optional[str] = None) -> None:
+        super().merge(pr, head, checks, seconds, interval, method)
+        pull = Pull(70 + len(self.merged), "closed", True, head, "run/7", "main", self.bodies[-1], "", "u", "MEMBER")
+        self.merged.insert(0, pull)
+
+    def merged_pull(self, branch: str) -> Optional[Pull]:
+        return next((p for p in self.merged if p.head_ref == branch), None)
+
+
+@pytest.fixture
+def machines(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """マシンの名前と偽の GitHub を渡すと、そのマシンの clone で Issue 7 を流して記録を返す。"""
+    _with_phase(repo, "initial")
+    git(repo.parent, "clone", "-q", str(repo.parent / "origin.git"), str(repo.parent / "b"))
+    places = {"a": repo, "b": repo.parent / "b"}
+    monkeypatch.setattr(run_cli.git.Git, "remote_repo", lambda self: "o/r")
+
+    def go(who: str, outside: Fake) -> dict[str, Any]:
+        monkeypatch.setenv(lock.MACHINE_ENV, who)
+        monkeypatch.setattr(run_cli, "Outside", lambda main, name, tools, account=None: outside)
+        return run_cli._run_all([7], 1, places[who])[0].data
+
+    go.places = places  # type: ignore[attr-defined]
+    return go
+
+
+def _rows(main: Path) -> list[dict[str, Any]]:
+    return report.progress_rows(main / ".ndf/run", [7])
+
+
+def test_確かめ待ちになった_Issue_を_別のマシンも同じマシンも流さず_2_本目の_PR_を作らない(machines: Any) -> None:
+    merged: list[Pull] = []
+    assert machines("a", Shared(machines.places["a"], merged))["status"] == flow.DONE
+    for who in ("b", "a", "b"):
+        outside = Shared(machines.places[who], merged)
+        data = machines(who, outside)
+        assert (outside.calls, data["status"], data["pr"], data["unmet"]) == ([], flow.DONE, 70, [LEFT])
+    assert len(merged) == 1
+    rows = _rows(machines.places["b"])  # 流さなかったマシンの queue も、記録から確かめ待ちとして読む
+    assert run_progress.read_states(rows, [7], lambda n: False)[7] == (flow.PARTIAL, None, LEFT)
+    assert lock.read_locks(git_adapter.Git(machines.places["b"]), "origin") == {}
+
+
+@pytest.mark.parametrize("who", ["a", "b"])
+def test_残りがコードの作業なら_どのマシンでも_マージ済みの_PR_と残りを_AI_に渡して続きを流す(machines: Any, who: str) -> None:
+    merged: list[Pull] = []
+    first = Shared(machines.places["a"], merged)
+    first.code = True
+    machines("a", first)
+    outside = Shared(machines.places[who], merged)
+    outside.unmet = ()
+    data = machines(who, outside)
+    assert (data["status"], data["unmet"], len(merged)) == (flow.DONE, [], 2)
+    assert outside.calls.count("pr") == 1 and "close" in outside.calls
+    assert "PR #70 がマージ済みで" in outside.prompts[0] and f"- {LEFT}" in outside.prompts[0]
+
+
+@pytest.mark.parametrize("who", ["a", "b"])
+def test_受け入れ条件が書き換えられてコードの作業が増えたら_流し直せる(machines: Any, who: str) -> None:
+    merged: list[Pull] = []
+    machines("a", Shared(machines.places["a"], merged))
+    outside = Shared(machines.places[who], merged, f"{BODY}- [ ] CSV にも出す\n")
+    machines(who, outside)
+    assert "ask" in outside.calls and len(merged) == 2
+
+
+def test_マージ済みの_PR_を読めなければ_流さずに止まる(machines: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(self: Outside, branch: str) -> None:
+        raise RuntimeError("届かない")
+
+    monkeypatch.setattr(Shared, "merged_pull", broken)
+    outside = Shared(machines.places["b"], [])
+    data = machines("b", outside)
+    assert (data["status"], data["reason"], outside.calls) == (flow.STOPPED, "マージ済みの PR を確かめられないので進めない: 届かない", [])
+
+
+def test_マーカーは_チェックとほかの章の追記では外れず_条件か進行の書き換えで外れる() -> None:
+    left = leftover.read_note("要約\n\n" + leftover.pull_note({"unmet": ["a\nb", "c"], "conditions": leftover.conditions_hash(BODY)}))
+    assert left is not None and (left["unmet"], left["unmet_code"]) == (["a b", "c"], False)
+    same = [BODY, f"{BODY}\n\n{NO_COMMENTS}", BODY.replace("[ ]", "[x]"), f"{BODY}\n## ndf queue の追記\n\n補足\n"]
+    assert [leftover.waits(left, body) for body in same] == [True] * 4
+    changed = [BODY.replace("一覧", "帳票"), f"{BODY}\n## 進行\n\n実機で落ちた\n"]
+    assert [leftover.waits(left, body) for body in changed] == [False] * 2
+
+
+def test_マーカーの無い前のバージョンの_PR_は_一覧だけを読み_進行が書かれるまで待つ() -> None:
+    old = leftover.read_note("要約\r\n\r\n満たしていない受け入れ条件（Issue は開いたまま残す）:\r\n- 実機\r\n\r\nRefs #7\r\n")
+    assert old == {"unmet": ["実機"], "unmet_code": False, "conditions": None}
+    assert leftover.waits(old, BODY) and not leftover.waits(old, f"{BODY}\n## 進行\n\n確かめた\n")
+    assert leftover.read_note("要約\n\nCloses #7\n") is None
+
+
+def test_最後にマージした_PR_は_開いた_PR_とフォークの同名ブランチを除いて選ぶ(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def pull(number: int, merged: bool, fork: bool) -> Pull:
+        return Pull(number, "closed", merged, "h", "run/7", "main", "", "", "u", "NONE", cross_repository=fork)
+
+    class Reader:
+        def pulls_by_head(self, branches: list[str]) -> dict[str, list[Pull]]:
+            return {branches[0]: [pull(4, False, False), pull(3, True, True), pull(2, True, False), pull(1, True, False)]}
+
+    monkeypatch.undo()
+    monkeypatch.setattr(Outside, "_hub", lambda self: Reader())
+    found = Outside(tmp_path, "o/r", "").merged_pull("run/7")
+    assert found is not None and found.number == 2

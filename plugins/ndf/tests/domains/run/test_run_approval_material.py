@@ -73,7 +73,9 @@ def test_設計の承認の_status_に変わる動作から変更の量までが
     repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert (
-        contracts.schema_errors({"summary": "", "pr_title": "", "blocked": None, "unmet": [], "approval_material": TOLD}, ANSWER_SCHEMA)
+        contracts.schema_errors(
+            {"summary": "", "pr_title": "", "blocked": None, "unmet": [], "unmet_code": False, "approval_material": TOLD}, ANSWER_SCHEMA
+        )
         == []
     )
     got = _approval(repo, Told(repo, {**TOLD, "criteria": None}), "機能を足す", monkeypatch, capsys)
