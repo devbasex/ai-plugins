@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from strategy_fixture import section
 from ndf.domains.queue import plan
 from ndf.domains.queue import world as world_mod
 
@@ -51,16 +52,18 @@ def test_起動した_ndf_run_が動いている間は前の回の止まりの�
     world = world_mod.World(1)
     monkeypatch.setattr(world, "_run_folder", lambda main: tmp_path)
     monkeypatch.setattr(
-        world_mod.report, "progress_rows", lambda folder, numbers: [{"name": "#4", "result": "stopped", "reason": "前の回"}]
+        world_mod.report,
+        "progress_rows",
+        lambda folder, numbers: [{"name": "#4", "result": "stopped", "step": "check", "reason": "前の回"}],
     )
     proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
     world._procs[("/repo", 4)] = proc
     try:
-        assert world.run_states("/repo", [4]) == {4: ("running", None)}
+        assert world.run_states("/repo", [4]) == {4: ("running", None, None)}
     finally:
         proc.kill()
         proc.wait()
-    assert world.run_states("/repo", [4]) == {4: ("stopped", "前の回")}
+    assert world.run_states("/repo", [4]) == {4: ("stopped", "check", "前の回")}
 
 
 def test_動いている_ndf_run_の記録が決まった時間変わらなければ止まりとして返し_止めるのは_ndf_run_stop_の口(
@@ -84,9 +87,9 @@ def test_動いている_ndf_run_の記録が決まった時間変わらなけ�
     finally:
         proc.kill()
         proc.wait()
-    assert got[4][0] == plan.STALLED and "工程 build" in str(got[4][1])
-    assert got[5] == ("running", None)
-    assert got[6] == ("waiting", "承認待ち")  # 承認待ちは進まなくても止まりにしない
+    assert got[4][:2] == (plan.STALLED, "build") and "工程 build" in str(got[4][2])
+    assert got[5] == ("running", "check", None)
+    assert got[6] == ("waiting", "approve", "承認待ち")  # 承認待ちは進まなくても止まりにしない
     stopped: list[Any] = []
     monkeypatch.setattr(world_mod.stop, "stop_issues", lambda folder, numbers, environ: (stopped.append((folder, numbers)) or [], []))
     world.stop("/repo", [4])
@@ -103,6 +106,7 @@ def test_材料は_Issue_ごとの最後の_ndf_run_の結果と_partial_の残�
     world = world_mod.World(1)
     monkeypatch.setattr(world, "_hub", lambda main: hub)
     monkeypatch.setattr(world, "_run_folder", lambda main: tmp_path)
+    monkeypatch.setattr(world, "rules", lambda main: world_mod.repo_rules({}, "main"))
     rows = [
         {"name": "#5", "result": "partial", "reason": None, "pr": 70, "unmet": ["実機で確かめる"]},
         {"name": "#6", "result": "partial", "reason": None, "pr": 71, "unmet": ["a", "b"]},
@@ -117,7 +121,49 @@ def test_材料は_Issue_ごとの最後の_ndf_run_の結果と_partial_の残�
         {"issue": 5, "reason": "実機で確かめる", "progress": "実機で確かめた"},
         {"issue": 6, "reason": "a / b", "progress": None},
     ]
-    assert world.run_states("/repo", [6]) == {6: ("partial", "a / b")}
+    assert world.run_states("/repo", [6]) == {6: ("partial", None, "a / b")}
+
+
+def _material(world: world_mod.World, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, rules: dict[str, Any]) -> dict[str, Any]:
+    hub = Hub()
+    hub.pages = lambda path, params: []  # type: ignore[attr-defined]
+    monkeypatch.setattr(world, "_hub", lambda main: hub)
+    monkeypatch.setattr(world, "_run_folder", lambda main: tmp_path)
+    monkeypatch.setattr(world, "rules", lambda main: rules)
+    monkeypatch.setattr(world_mod.report, "progress_rows", lambda folder, numbers=(): [])
+    return world.materials("/repo", {"last": None}, {"reasons": [], "metrics": None}, [])
+
+
+def test_フェーズが_production_の設定からフェーズと承認の決まりと本番と宛て先と検証のブランチとリリースの形を読み_材料に載せる(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    strategy = section("web-develop")  # nd-factory のような Web アプリ: develop から main へ出す
+    strategy["branches"] = {**strategy["branches"], "verify": [{"branch": "staging"}]}
+    rules = world_mod.repo_rules({"phase": "production", "branch_strategy": strategy}, "develop")
+    assert rules["phase"] == "production"
+    assert rules["approval"]["production"] is True  # 本番へ入れる前に人の承認が必要
+    assert (rules["base"], rules["production"], rules["verify"]) == ("develop", "main", ["staging"])
+    assert rules["approval"] == {"production": True, "target": "release_pr", "via": "gate"}
+    assert rules["release"] == {"form": "service", "strategy": "merge_base_branch", "versioned": True, "release_pr": True}
+    got = _material(world_mod.World(1), monkeypatch, tmp_path, rules)
+    assert got["rules"] == rules
+
+
+def test_設定の無いリポジトリでも決まりと材料が作れ_宛て先のブランチがそのまま本番になる(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rules = world_mod.repo_rules({}, "main")
+    assert rules == {
+        "phase": None,
+        "base": "main",
+        "production": "main",
+        "verify": [],
+        "approval": {"production": False, "target": None, "via": None},
+        "release": None,
+    }
+    broken = world_mod.repo_rules({"phase": "early", "branch_strategy": {"kind": 1}}, "main")
+    assert broken["approval"]["production"] is True and "壊れている" in broken["error"]  # 壊れた設定でも止めない
+    assert _material(world_mod.World(1), monkeypatch, tmp_path, rules)["rules"] == rules
 
 
 def test_認証は_gh_の_401_と_claude_のログインの止まりを種類ごとに返し_届かない失敗は切れとみなさない(
