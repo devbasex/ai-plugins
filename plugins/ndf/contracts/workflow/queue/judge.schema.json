@@ -5,7 +5,7 @@
   "description": "1 つのリポジトリの状況を材料に、Issue のやる・やらない・まとめる・順番・バージョンを出すかを決めた回答（#5880）。作る・消すは ndf queue のスクリプトが行う",
   "type": "object",
   "additionalProperties": false,
-  "required": ["close", "merge", "append", "queue", "ask", "blocked_by", "release", "release_answered", "evidence"],
+  "required": ["close", "merge", "append", "queue", "ask", "approvals", "blocked_by", "release", "release_answered", "evidence"],
   "properties": {
     "close": {
       "type": "array",
@@ -62,6 +62,20 @@
           "issue": {"type": "integer"},
           "question": {"type": "string", "minLength": 1},
           "why": {"type": "string", "enum": ["information", "approval"]}
+        }
+      }
+    },
+    "approvals": {
+      "type": "array",
+      "description": "承認を待つ Issue（plan の approvals）への人の回答。wishes がその Issue を #番号 で挙げて承認・却下と回答したときだけ書く。回答が無ければ空。AI が回答を作らない",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["issue", "approved", "reason"],
+        "properties": {
+          "issue": {"type": "integer"},
+          "approved": {"type": "boolean", "description": "承認なら true、却下なら false"},
+          "reason": {"type": ["string", "null"], "description": "却下の理由（要望に書かれた理由）。承認なら null"}
         }
       }
     },
