@@ -83,7 +83,7 @@ flowchart LR
 
 | 工程 | すること |
 | --- | --- |
-| mode | フェーズ（[宛て先の設定](#宛て先のブランチの設定) の `phase`）が初期開発なら `prototype`。ほかは Issue を AI に渡し、変える見込みのファイルを挙げさせて `hotfix`・`light`・`standard`・`strict` から 1 つを選ばせる（指示は `mode.md`、選び方は [開発方法論](../methodology.md#区分とモード)）。選んだモード・理由・変える見込みのファイルを記録に残し、その名前の定義で後の工程を進める |
+| mode | フェーズ（[宛て先の設定](#宛て先のブランチの設定) の `phase`）が初期開発なら `prototype`。ほかは Issue を AI に渡し、変える見込みのファイルを挙げさせて `hotfix`・`light`・`standard`・`strict` から 1 つを選ばせる（指示は `mode.md`、選び方は [開発方法論](../methodology.md#5-つの軸)）。選んだモード・理由・変える見込みのファイルを記録に残し、その名前の定義で後の工程を進める |
 | prepare | 開発のブランチ（下記）を取得し、`.worktrees/run/<番号>` にブランチ `run/<番号>` の作業場所を作り、`.venv` を uv のキャッシュと共有して依存を用意する（[作業場所](worktree.md)）。作る前に、設定の `workflow.commit_tools` に挙げた commit の hook のコマンドが PATH にあるかと、作業場所と記録の保存先の空きを確かめる（[異常系](#異常系)） |
 | design | `standard`・`strict` だけ。コードの前に、AI に文書の一式（`docs/<対象>/`）を直させる（指示は `design.md`、何を直すかはモードの `rules`）。書き直す章は、mode で挙げた変える見込みのファイルを `covers:` で受け持つ詳細設計書と、その対象の要求定義書・設計書（受け持つものが無ければ、すべての対象の要求定義書・設計書）で、指示に載せる。Issue ごとの下書きは作らせない。回答の要約を記録の `design` に残し、承認の材料にする。却下された後なら理由も、設計のレビューの後なら直すべき指摘も渡す |
 | switch_design・switch_deploy | [モードの切り替え](#モードの切り替え)。switch_design は `standard`・`strict` の design の後、switch_deploy は `hotfix`・`light`・`standard` の pr の前に置く |
