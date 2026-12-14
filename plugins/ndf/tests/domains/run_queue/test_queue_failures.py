@@ -241,6 +241,7 @@ def test_スロットを待つ間の読み直しは_流し直しの回数に数�
     for _ in range(4):  # 回数（2）を超えて読み直す
         assert observe.observe_repo(world, MAIN, entry, None) == []
     assert (entry["again"], entry[shape.RETRIED], entry["stuck"]) == ([1], [1], [])
+    assert entry[shape.PATROL] == [1]  # 見回りで流し直す続きは、スロットの空きを待たない（#6098）
 
 
 def test_種類の違う_Issue_は流し続ける(tmp_path: Path) -> None:

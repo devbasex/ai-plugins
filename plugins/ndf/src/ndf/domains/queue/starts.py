@@ -30,6 +30,7 @@ from ndf.domains.queue.shape import (
     AGAIN,
     ANSWERS,
     BASE_RED,
+    PATROL,
     RELEASE_HELD,
     START,
     drop_row,
@@ -53,7 +54,9 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
     """これから起動するもの。止まった `ndf run` の続き・承認の回答を渡す続き・バージョンを出す・待ち行列の先頭の順。
     待ち行列は優先の高いリポジトリから取る（`priority.by_priority`）。中断の間（`resting`）と、すべてのアカウントが上限の間は空。
 
-    続きと承認の回答も 1 件ずつスロットを使い、空きが無ければ計画に残して次に空いたスロットで起動する（#5976）。
+    続きと承認の回答も 1 件ずつスロットを使う。承認・質問への回答を渡す続きと、見回りで流し直す続き（`patrol`）は、
+    人の手か見回りで復活したので、空きが無くても起動する（上限を一時的に超えてよい。#6098）。超えている間は新しい Issue を始めない。
+    起動し直し（バージョンの更新・再開を含む）で戻す続きは、空きが無ければ計画に残して次に空いたスロットで起動する（#5976）。
     デフォルトブランチを直す Issue だけは、流している `ndf run` がマージで待つので、スロットが空かなくても起動する。
 
     バージョンを出す `ndf run --release` は、流している Issue を待たずに起動する。版上げの PR は main から切って
@@ -67,12 +70,9 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
     ranked = priority.by_priority(state["repos"])
     ready = {main: entry for main, entry in ranked if not entry.get("auth")}  # 認証が切れたリポジトリは始めない
     for main, entry in ready.items():
-        resumed = [(n, AGAIN) for n in entry[AGAIN]]
-        resumed += [(a["issue"], APPROVE if a["approved"] else REJECT) for a in entry[ANSWERS]]
-        for number, kind in resumed:
-            if free > 0 or number == fix_of(entry):
-                out.append((main, number, kind))
-                free -= 1
+        resumed = _resumed_starts(entry, free)
+        out += [(main, number, kind) for number, kind in resumed]
+        free -= len(resumed)
         if entry["release"] and not entry.get(RELEASE_HELD) and not entry[BASE_RED] and not world.releasing(main):
             out.append((main, 0, str(entry["release"])))
     later: list[tuple[str, int, str]] = []
@@ -95,6 +95,20 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
             out.append((main, number, START))
             free -= 1
     return out + later[: max(free, 0)]  # ほかのリポジトリが起票した Issue は、流す Issue が尽きてスロットが空いたときだけ
+
+
+def _resumed_starts(entry: Mapping[str, Any], free: int) -> list[tuple[int, str]]:
+    """リポジトリ 1 つの、これから起動する続きと回答を渡す続き。回答と見回りで流し直す続きは空きを待たず（#6098）、
+    起動し直しで戻す続きは空いたスロットの数だけ（直す Issue は空きを待たない。#5976）。"""
+    patrol = set(entry[PATROL])
+    out = [(a["issue"], APPROVE if a["approved"] else REJECT) for a in entry[ANSWERS]]
+    out += [(n, AGAIN) for n in entry[AGAIN] if n in patrol]
+    free -= len(out)
+    for number in [n for n in entry[AGAIN] if n not in patrol]:
+        if free > 0 or number == fix_of(entry):
+            out.append((number, AGAIN))
+            free -= 1
+    return out
 
 
 def _foreign_split(entry: Mapping[str, Any], own: set[str]) -> tuple[set[int], set[int]]:
@@ -122,6 +136,7 @@ def settle_start(state: dict[str, Any], main: str, number: int, kind: str, faile
     entry = state["repos"][main]
     if kind == AGAIN:
         entry[AGAIN] = [n for n in entry[AGAIN] if n != number]
+        entry[PATROL] = [n for n in entry[PATROL] if n != number]
         if failed is not None:
             entry["running"] = [n for n in entry["running"] if n != number]
     elif kind == START:
