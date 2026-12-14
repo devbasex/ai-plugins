@@ -141,3 +141,4 @@
 | 回答の返送 | — | オーガナイザーが記録した回答を、計画を進める耐久ワークフローがレーンへ渡し、レーンが受け取った記録を見てリクエストを閉じること | — | — | `docs/specifications/ndf-parallel-unattended-progress.md` |
 | リリースの提示のリクエスト | `release_ready` | 計画を進める耐久ワークフローがまとめたリリースを承認の質問の用意まで組み立てた後に開く、オーガナイザーへ承認の質問を求めるリクエスト | — | — | `docs/specifications/ndf-parallel-unattended-progress.md` |
 | 確かめ待ち | `verifying` | ndf queue で、ndf run が partial（マージしたが満たしていない受け入れ条件が残った）で終わった Issue を、閉じず流し直さず待ち行列の外に置いた状態。Issue の本文の `## 進行` に確かめの結果が書かれると外れる | — | — | `plugins/ndf/src/ndf/domains/queue/plan.py` |
+| 起票元 | `from_label` | ndf queue が利用先のリポジトリで見つけた NDF の不具合を NDF のリポジトリへ起票したときの、起票したリポジトリ（owner/name）。本文の先頭とラベル `ndf: from <リポジトリ>` に残し、マシンの名前は使わない。起票元を計画に持つマシンはその Issue を先に流し、ほかのマシンは空いたときだけ流す | — | — | `plugins/ndf/src/ndf/domains/queue/world.py` |
