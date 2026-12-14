@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.domains.queue import account_usage, observe, plan, priority, shape, starts, status, trigger
+from ndf.domains.queue import account_usage, observe, plan, priority, settle, shape, starts, status, trigger
 from ndf.domains.queue.pause import PAUSE
 from ndf.domains.run import halt, record
 
@@ -418,6 +418,35 @@ def test_同じ工程_同じ理由の止まりが回数に達すると_その種
     assert len([c for c in world.calls if c[0] == "umbrella"]) == 1
     assert state["repos"][MAIN]["repeated"][0]["issues"] == [1, 2, 3]
     assert 3 not in state["repos"][MAIN]["queue"]
+
+
+def test_人が止めた_Issue_は何件でも同じ失敗として数えず_止まりとして判断に渡す(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1, 2, 3]), answer()], concurrency=3)
+    plan.turn(tmp_path, world, [MAIN])
+    world.calls.clear()
+    world.states = {n: ("stopped_by_user", "build", halt.REASON) for n in (1, 2, 3)}  # 回数（2）を超える
+    entry = plan.turn(tmp_path, world)["repos"][MAIN]
+    assert world.calls == [("judge", tuple(f"出来事: #{n} が止まった（stopped_by_user: {halt.REASON}）" for n in (1, 2, 3)))]
+    assert (entry["failures"], entry["repeated"]) == ({}, [])
+    assert [s["issue"] for s in entry["stuck"]] == [1, 2, 3]
+
+
+def test_計画に残る人の停止の数と流すのをやめた種類を外し_待ち行列へは判断が入れたときに流す() -> None:
+    kind, other = f"build: {halt.REASON}", "check: pytest が見つからない"
+    stuck = [{"issue": n, "state": "stopped_by_user", "step": "build", "reason": halt.REASON} for n in (1, 2)]
+    kept = {"kind": other, "step": "check", "reason": "pytest が見つからない", "issues": [3, 4], "cause": 901}
+    entry = {
+        **shape.new_entry(),
+        "stuck": stuck,
+        "failures": {f"review: {halt.REASON}": [5], "review: 落ちた": [6]},
+        "repeated": [{"kind": kind, "step": "build", "reason": halt.REASON, "issues": [1, 2], "cause": 900}, kept],
+    }
+    world = Fake([])
+    assert observe.observe_repo(world, MAIN, entry, None) == []
+    assert (entry["failures"], entry["repeated"]) == ({"review: 落ちた": [6]}, [kept])
+    assert (entry["queue"], entry["stuck"]) == ([], stuck)  # 外しただけでは流さない
+    settle.settle_answer(world, MAIN, entry, {"answer": answer(queue=[1, 3])}, [])
+    assert (entry["queue"], [s["issue"] for s in entry["stuck"]]) == ([1], [2])  # 人の停止でない 3 は流さないまま
 
 
 def test_種類の違う_Issue_は流し続ける(tmp_path: Path) -> None:
