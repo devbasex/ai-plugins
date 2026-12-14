@@ -3,6 +3,8 @@
 - Issue・PR の状態は写しを持たず、そのつど GitHub から読む。`ndf run` の状態は各リポジトリの `ndf run` の記録（`.ndf/run`）から読む
 - AI は読むだけの Tool でメインディレクトリへ閉じ込めて呼ぶ（`Outside.decide`）。指示は `workflow/queue/judge.md`
 - 閉じる・追記するときは、根拠の値を本文の末尾へ足してから行う
+- 材料にはリポジトリの決まり（フェーズ・本番と宛て先のブランチ・検証ブランチ・承認・リリースの形）を、`ndf run` と同じ読み方
+  （宛て先のブランチの `.ndf/project.json`。`destination`・`branch_strategy`）で載せる。設定が無ければ無いとわかる値で載せる（#5920）
 - `ndf run` は Issue ごとに新しいセッションの子プロセスで起動し、終わるのを待たない（このプロセスが落ちても `ndf run` は続く）
 - 中断の間は、流している Issue に `ndf run --stop` と同じ止める求め（`halt`）を書き、時間の上限を過ぎたら子の組を止める
 - マシン間のロック（`domains.run.lock`）は `git fetch` の 1 回で読み、このマシンが持つ Issue のロックを延ばす（#5926）
@@ -25,13 +27,13 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf import child_command, contracts
-from ndf.adapters import git, github
+from ndf.adapters import ci, git, github
 from ndf.contracts import limits
-from ndf.core import places
+from ndf.core import branch_strategy, places
 from ndf.domains.queue import trigger
 from ndf.domains.queue.plan import FINISHED, STALLED
 from ndf.domains.release import ndf_settings
-from ndf.domains.run import children, debt, flow, halt, lock, report, stop
+from ndf.domains.run import children, debt, destination, flow, gate, halt, lock, order, report, stop
 from ndf.domains.run.outside import Failed, Outside
 from ndf.progress import records
 
@@ -85,6 +87,43 @@ def unmet_text(row: Mapping[str, Any]) -> str:
     return " / ".join(row["unmet"])
 
 
+def repo_rules(project: Mapping[str, Any], base: str) -> dict[str, Any]:
+    """宛て先のブランチ `base` の `.ndf/project.json` の中身 `project` から、判断に使うリポジトリの決まり（#5920）。
+
+    `approval.production` は本番ブランチへ入れる前に人の承認が必要か（`ndf run` と同じく運用中のフェーズだけ。`gate.guarded`）。
+    ブランチ戦略の設定が無ければ、宛て先のブランチがそのまま本番へ届き、承認の形とリリースの形は None（設定が無い）。
+    設定が壊れていれば、その理由を `error` に書き、設定が無いときと同じ値にする（判断を止めない）。"""
+    phase = branch_strategy.project_phase(project)
+    rules: dict[str, Any] = {
+        "phase": phase,
+        "base": base,
+        "production": base,
+        "verify": [],
+        "approval": {"production": gate.guarded(phase), "target": None, "via": None},
+        "release": None,
+    }
+    if branch_strategy.SECTION not in project:
+        return rules
+    try:
+        strategy = branch_strategy.of_project(project)
+    except branch_strategy.StrategyError as exc:
+        return {**rules, "error": f"{branch_strategy.SECTION} の設定が壊れている: {exc.reason}"}
+    route = branch_strategy.route_of(strategy)
+    section = strategy.section
+    rules.update(
+        production=strategy.production,
+        verify=[t["branch"] for t in strategy.verify_branches],
+        approval={**rules["approval"], "target": section["approval"]["target"], "via": strategy.approval_via},
+        release={
+            "form": section["release"]["form"],
+            "strategy": strategy.release_strategy,
+            "versioned": route.bump,
+            "release_pr": route.release_pr,
+        },
+    )
+    return rules
+
+
 class World:
     """`concurrency` はマシン全体で同時に流す `ndf run` の数、`account` は AI を起動するアカウントの明示の名前。"""
 
@@ -124,6 +163,18 @@ class World:
         lines = trigger.changed_lines(repo_git, last["commit"], head, ndf_settings.load(Path(main)).debt)
         return trigger.Measured(head, lines, len(self._merged(main, base, last["at"])))
 
+    def base_ci(self, main: str) -> Optional[dict[str, Any]]:
+        """デフォルトブランチの最新のコミットの CI が落ちていれば、ブランチ・コミット・落ちたチェックの名前。落ちていなければ None。"""
+        _git, base, head = self._base(main)
+        failed = [c.name for c in ci.latest(self._hub(main).check_runs(head)) if c.failed]
+        return {"branch": base, "commit": head, "failed": failed} if failed else None
+
+    def hold_merges(self, main: str, fix: Optional[int], reason: str) -> None:
+        order.hold_merges(self._run_folder(main), fix, reason)
+
+    def lift_merges(self, main: str) -> None:
+        order.lift_merges(self._run_folder(main))
+
     def release_scope(self, main: str) -> dict[str, Any]:
         """前のバージョン（デフォルトブランチから届く最も新しいタグ。無ければ最初のコミット）からの変更の量と、入る PR。"""
         repo_git, base, head = self._base(main)
@@ -133,6 +184,19 @@ class World:
         lines = trigger.changed_lines(repo_git, since, head, ndf_settings.load(Path(main)).debt)
         pulls = [{"number": p["number"], "title": p["title"]} for p in self._merged(main, base, at)]
         return {"since": since, "lines": lines, "pulls": pulls}
+
+    def rules(self, main: str) -> dict[str, Any]:
+        """リポジトリの決まり（`repo_rules`）。宛て先のブランチは `ndf run` と同じく、メインディレクトリの設定の `branches.base`（無ければ既定ブランチ）。"""
+        repo_git = self._git(main)
+        remote = repo_git.remote()
+        error = None
+        try:
+            base = destination.main_base(Path(main), repo_git, remote)
+        except Failed as exc:  # 壊れた設定でも判断は止めず、既定ブランチで読んで理由を添える
+            error, base = str(exc), self._base(main)[1]
+        repo_git.fetch_branch_or_raise(remote, base)
+        rules = repo_rules(destination.project_at(Path(main), f"{remote}/{base}"), base)
+        return rules if error is None else {**rules, "error": error}
 
     def _run_folder(self, main: str) -> Path:
         return places.resolve("ndf-run", Path(main))
@@ -229,6 +293,7 @@ class World:
         runs = [r for r in report.progress_rows(self._run_folder(main)) if r["result"] not in FINISHED]
         return {
             "repo": hub.repo,
+            "rules": self.rules(main),
             "reasons": looked["reasons"],
             "metrics": looked["metrics"],
             "wishes": [w["text"] for w in wishes],

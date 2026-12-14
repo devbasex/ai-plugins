@@ -7,14 +7,17 @@
 3. リファクタリングを入れる: 負債の Issue（題が「リファクタリング:」で始まる）は、待ち行列に入れるだけ。新しく作らない
 4. 順番: 優先順位と意味の依存（ある Issue の結果を前提にする Issue を後ろへ）。直近の停止理由と衝突も見る
 5. 止まった Issue（`runs` の stuck）: 止まった工程と理由から、実行し直す（queue へ入れる）・本文を直して実行し直す（append と queue）・人に問う（ask）を選ぶ。`plan` の `repeated` にある Issue は、同じ失敗が続いたので ndf queue が流すのをやめ、原因の Issue（`cause`）を起票済み。queue に入れても流さない
-6. バージョンを出す: 前のバージョンからの変更の量とマージした PR の数（`measured`）
+6. バージョンを出す: 前のバージョンからの変更の量とマージした PR の数（`measured`）と、リポジトリの決まり（`rules`）
+   `rules.release` が null（ブランチ戦略の設定が無い）か `rules.release.release_pr` が false（スプリントの PR が本番の PR を兼ねる）なら release は null にする。
+   `rules.release.versioned` が false（版数を持たない）でも、出すときは patch を選ぶ
+   `rules.approval.production` が true（運用中のフェーズで、本番ブランチ `rules.production` へ入れる前に人の承認が必要）なら、patch も ndf queue が人に質問し、回答するまで出さない
    minor・major は ndf queue が人に質問し（`plan` の `release_ask`）、回答するまで出さない。`wishes` にその質問への回答（例「12.3.0 で出す」「PATCH で出す」「まだ出さない」）があれば、回答のバージョン種別を release に、`release_answered` を true にする（まだ出さないなら release は null）
 7. 人の要望（`wishes`）は必ず反映する（例「#123 を先に」「この Issue はやらない」）
 8. 確かめ待ち（`verifying`。`ndf run` が `partial` で終わり、満たしていない受け入れ条件 `run.unmet` が残った Issue）: 実装があっても close・queue に入れない（入れてもスクリプトが行わない）。本文の `## 進行`（`progress`）に確かめの結果が書かれていれば、それを根拠に閉じるか流し直すかを決める
 9. 意味の順序の共有: ある Issue が別の Issue の結果を前提にすると分かったら、blocked_by に足す（GitHub の Issue の依存になり、他のマシンの queue も読む）。`issues` の `blocked_by` は開いた blocked by の数で、0 でない Issue は流れない。依存の確かな根拠があるときだけ足し、優先順位だけの理由では足さない
 10. 他のマシンが流している Issue（`plan` の `locked`）: queue に入れても流れない。ロックが外れたら流れる
 
-人に問うのは、AI が持たない情報（業務の優先度・お金・外部との約束など）が必要なときと、フェーズとモードの決まりで承認が必要なときだけにする。材料から決められることは自分で決める。流している Issue（`running`）は止めない・queue に入れない。
+人に問うのは、AI が持たない情報（業務の優先度・お金・外部との約束など）が必要なときと、フェーズとモードの決まり（`rules` の `phase`・`approval`）で承認が必要なときだけにする。フェーズ・ブランチ・承認・リリースの形は `rules` を使い、`.ndf/project.json` を読み直さない（`rules` は宛て先のブランチ `rules.base` にコミットされた設定。`rules.error` があれば設定が壊れている）。材料から決められることは自分で決める。流している Issue（`running`）は止めない・queue に入れない。
 
 返すもの: close・merge・append・queue・ask・blocked_by・release・release_answered・evidence。根拠の値と文は、Issue と同じ言語で書く。
 
