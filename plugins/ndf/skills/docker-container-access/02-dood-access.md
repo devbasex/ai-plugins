@@ -121,6 +121,21 @@ docker cp ./local-file.txt my-container:/app/
 docker cp my-container:/app/output.txt ./
 ```
 
+#### 4. ホストのパスへ直して渡す
+
+開発コンテナのソースがホストのディレクトリかボリュームのマウントの下にあれば、そのマウントの元のパスでバインドできる。
+
+```bash
+# 開発コンテナのマウントの対応（ホストのパス -> 開発コンテナの中のパス）
+docker container inspect "$(hostname)" --format '{{range .Mounts}}{{.Source}} -> {{.Destination}}{{println}}{{end}}'
+```
+
+`/home/me/src -> /work` なら、`/work/app` は `/home/me/src/app` で渡す。どのマウントの下にも無いパス（開発コンテナの
+`/tmp` など）は、デーモンから見えない。
+
+worktree ごとのテスト環境（`ndf worktree testenv`）では、NDF がこの置き換えをして `NDF_WORKTREE` で渡す。
+マウントから探せないときは、環境変数 `NDF_HOST_PATHS=<中のパス>=<ホストのパス>` か設定の `testenv.host_paths` で渡す。
+
 ### docker-compose.yml での対応
 
 ```yaml

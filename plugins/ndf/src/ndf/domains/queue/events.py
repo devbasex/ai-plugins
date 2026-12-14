@@ -1,0 +1,99 @@
+"""`ndf queue` の計画の事象: 計画に起きた変化を番号の順に計画の `events` へ残す（#5980）。
+
+`ndf queue --wait` が、渡された番号より後の事象を読んで前の待ちからの変化を組む。待ちを終えるのは `WAKE` の事象だけで、
+ほか（終わった Issue・確かめ待ち・判断の費用）は次に戻るときの報告に載る。番号は 1 から増え、直近の `KEPT` 件だけを残す。
+計画の前と後を比べるだけの純粋な関数で、外の操作は持たない。耐久ワークフローの流し直しで変わらないよう、時刻は持たない。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from typing import Any, Optional
+
+from ndf.domains.queue.shape import APPROVALS, REPEATED, VERIFYING, slots_used
+
+EVENTS, VERSION, IDLE = "events", "version", "idle"
+KEPT = 500
+# 事象の種類。質問・止まり・同じ失敗・確かめ待ちは `ndf queue --status` の項目の result と同じ語
+ASKING, STUCK, DONE = "asking", "stuck", "done"
+RELEASED, NDF_BUG, PAUSED, JUDGED = "released", "ndf_bug", "paused", "judged"
+# 待ちを終える事象
+WAKE = frozenset({ASKING, STUCK, REPEATED, NDF_BUG, RELEASED, IDLE, PAUSED})
+# 人への知らせの種類（`notices`）→ 事象の種類
+_OF_NOTICE = {"question": ASKING, "approval": ASKING, "failure": REPEATED, "done": PAUSED}
+
+
+def events_of(state: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """計画に残る事象（番号の順）。前の形の計画には `events` が無いので空。"""
+    return list(state[EVENTS]) if EVENTS in state else []
+
+
+def last_number(state: Mapping[str, Any]) -> int:
+    """最後の事象の番号。まだ無ければ 0。"""
+    events = events_of(state)
+    return int(events[-1]["seq"]) if events else 0
+
+
+def add_event(state: dict[str, Any], kind: str, repo: Optional[str], name: str, reason: Optional[str] = None, usd: float = 0.0) -> None:
+    """事象を 1 件足す。`name` は Issue の番号（`#<番号>`）・バージョンなど。"""
+    event = {"seq": last_number(state) + 1, "kind": kind, "repo": repo, "name": name, "reason": reason, "usd": usd}
+    state[EVENTS] = [*events_of(state), event][-KEPT:]
+
+
+def note_ended(state: dict[str, Any], main: str, before: Sequence[int]) -> None:
+    """流していた Issue（`before`）のうち流し終えたものを、終わった・確かめ待ち・止まったに分けて足す。
+
+    承認待ちは人への知らせ（`note_notice`）が足し、取り合いに負けて待ち行列へ戻った Issue は変化としない。"""
+    entry = state["repos"][main]
+    reasons = {STUCK: {s["issue"]: s["reason"] for s in entry["stuck"]}, VERIFYING: {v["issue"]: v["reason"] for v in entry[VERIFYING]}}
+    elsewhere = {*entry["running"], *entry["queue"], *(a["issue"] for a in entry[APPROVALS])}
+    for number in before:
+        if number in elsewhere:
+            continue
+        kind = next((k for k, found in reasons.items() if number in found), DONE)
+        add_event(state, kind, main, f"#{number}", reasons[kind][number] if kind in reasons else None)
+
+
+def note_notice(state: dict[str, Any], main: str, kind: str, name: str, text: str) -> None:
+    """人への知らせ（質問・承認待ち・同じ失敗・中断の完了）を足す。"""
+    add_event(state, _OF_NOTICE[kind], main, name, text)
+
+
+def note_judged(state: dict[str, Any], main: str, judged: Mapping[str, Any]) -> None:
+    """判断 1 回の費用と、起票した NDF の不具合（起票できた止まりは計画の `blocked` に入る）を足す。"""
+    add_event(state, JUDGED, main, "judge", judged.get("error"), judged["usd"])
+    for bug in judged["answer"]["ndf_bugs"] if "answer" in judged else []:
+        if bug["issue"] in state["repos"][main]["blocked"]:
+            add_event(state, NDF_BUG, main, f"#{bug['issue']}", bug["title"])
+
+
+def note_start(state: dict[str, Any], main: str, name: str, failed: Optional[str]) -> None:
+    """起動の結果を写す。起動できれば流すものが無い状態を終え、できなければ止まりとして足す。"""
+    if failed is None:
+        state[IDLE] = False
+    else:
+        add_event(state, STUCK, main, name, failed)
+
+
+def idle_reason(state: Mapping[str, Any], releasing: bool) -> Optional[str]:
+    """休みに入る計画が何も流していなければ、その理由。流しているもの（バージョンを出すものを含む）があれば None。"""
+    if releasing or slots_used(state) > 0:
+        return None
+    queued = sum(len(e["queue"]) for e in state["repos"].values())
+    return f"何も流していない。待ち行列の {queued} 件を流せない" if queued else "何も流していない。待ち行列も空"
+
+
+def note_looked(state: dict[str, Any], looked: Mapping[str, Any]) -> None:
+    """測った値から、新しく出たバージョンと、流すものが無い状態に入ったことを足す。流せない間は 1 回だけ足す。"""
+    for main, seen in looked["repos"].items():
+        version = None if seen["metrics"] is None else seen["metrics"].get("version")
+        if version is None:  # 測れない・前の形の記録
+            continue
+        known = state["repos"][main].get(VERSION)
+        if known is not None and known != version:
+            add_event(state, RELEASED, main, version)
+        state["repos"][main][VERSION] = version
+    reason = looked.get(IDLE)
+    if reason is not None and not state.get(IDLE):
+        add_event(state, IDLE, None, "queue", reason)
+        state[IDLE] = True

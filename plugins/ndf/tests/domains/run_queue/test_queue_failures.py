@@ -1,0 +1,160 @@
+"""`ndf queue` の外の操作・起動の失敗と、状態の項目の並びの現状固定テスト（#5942）。"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+from ndf.domains.queue import cli as queue_cli
+from ndf.domains.queue import notices, plan
+from ndf.domains.queue.shape import initial, new_entry
+from ndf.domains.run import record
+
+from .test_queue_plan import MAIN, MATERIAL, Fake, answer
+
+
+@pytest.fixture(autouse=True)
+def _close() -> Any:
+    yield
+    record.stop_dbos()
+
+
+def _broken(*_args: Any, **_kw: Any) -> Any:
+    raise RuntimeError("届かない")
+
+
+def _breaks(world: Fake, monkeypatch: pytest.MonkeyPatch, *names: str) -> Fake:
+    for name in names:
+        monkeypatch.setattr(world, name, _broken, raising=False)
+    return world
+
+
+def test_判断の実行がすべて失敗しても理由を残し_残りの待ち行列を流す(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    got = answer(
+        close=[{"issue": 5, "why": "done", "evidence": "根拠"}],
+        merge=[{"issues": [1, 2], "title": "まとめ", "body": "原因", "evidence": "根拠"}],
+        append=[{"issue": 1, "text": "追記"}],
+        approvals=[{"issue": 8, "approved": True, "reason": None}],
+        ndf_bugs=[{"issue": 7, "title": "不具合", "body": "本文", "evidence": "根拠"}],
+        blocked_by=[{"issue": 2, "by": 1}],
+        queue=[1, 2, 5],
+        release="minor",
+    )
+    world = _breaks(
+        Fake([got]), monkeypatch, "close", "umbrella", "append", "report_ndf", "block", "release_scope", "locks", "blocked", "usage"
+    )
+    state = plan.turn(tmp_path, world, [MAIN])
+    assert state["judgments"][-1]["errors"] == [
+        "#5 を閉じられない: 届かない",
+        "#8 への承認の回答は、承認を待っていないか人の要望が #8 を挙げていないので記録しない",
+        "#7 の止まりを NDF の不具合として起票できない: 届かない",
+        "#1, #2 をまとめられない: 届かない",
+        "#1 の本文に追記できない: 届かない",
+        "前のバージョンからの変更の量を測れない: 届かない",
+        "#2 の blocked by に #1 を足せない: 届かない",
+    ]
+    entry = state["repos"][MAIN]
+    assert (entry["running"], entry["queue"], entry["blocked"]) == ([1, 2], [5], [])
+    assert entry["release_ask"]["since"] is None and entry["release"] is None
+
+
+def test_判断に失敗しても計画は止まらず理由が残る(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    state = plan.turn(tmp_path, _breaks(Fake([]), monkeypatch, "materials"), [MAIN])
+    assert state["judgments"][-1]["error"] == "RuntimeError: 届かない"
+    assert "answer" not in state["judgments"][-1]
+
+
+def test_起動に失敗した_Issue_は待ち行列から止まりへ移る(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    state = plan.turn(tmp_path, _breaks(Fake([answer(queue=[1])]), monkeypatch, "launch"), [MAIN])
+    entry = state["repos"][MAIN]
+    assert (entry["running"], entry["queue"]) == ([], [])
+    assert entry["stuck"] == [{"issue": 1, "state": "launch", "reason": "RuntimeError: 届かない"}]
+
+
+def test_CI_が落ちて起票もできない間は_直す_Issue_の無いままマージを止める(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    world = _breaks(Fake([answer(queue=[1])]), monkeypatch, "umbrella")
+    world.red = {"branch": "main", "commit": "c9", "failed": ["test"]}
+    entry = plan.turn(tmp_path, world, [MAIN])["repos"][MAIN]
+    assert entry["base_red"] == {"branch": "main", "commit": "c9", "failed": ["test"], "issue": None}
+    assert ("hold_merges", None) in world.calls and entry["running"] == [1]
+
+
+def test_状態は種類ごとに決まった順と理由で項目を出す(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    monkeypatch.chdir(tmp_path)
+    entry = {
+        "running": [1],
+        "queue": [2],
+        "stuck": [{"issue": 3, "reason": "検査が落ちた"}],
+        "asks": [{"issue": 4, "question": "どちらか"}],
+        "verifying": [{"issue": 5, "reason": "残り"}],
+        "repeated": [{"cause": 7, "kind": "check: 落ちた", "issues": [8, 9]}],
+        "answers": [{"issue": 10, "approved": True, "reason": None}, {"issue": 11, "approved": False, "reason": "危ない"}],
+        "approvals": [{"issue": 12, "question": "承認するか", "approval": MATERIAL}],
+        "release_ask": {"level": "minor", "question": "出すか", "since": "v1", "lines": 3, "pulls": [], "evidence": "値"},
+        "auth": {"gh": "切れた"},
+    }
+    state = {"cycle": 3, "repos": {str(tmp_path): entry}, "wishes": [], "judgments": [], "usd": 1.5}
+    monkeypatch.setattr(queue_cli.plan, "last_cycle", lambda _folder: plan.Cycle("queue-cycle-3", "SUCCESS", 3, state))
+    assert queue_cli.main(["--status"]) == 0
+    got = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert [(i["kind"], i["name"], i["result"], i["reason"]) for i in got["items"]] == [
+        ("issue", "#1", "running", None),
+        ("issue", "#2", "queued", None),
+        ("issue", "#3", "stuck", "検査が落ちた"),
+        ("issue", "#4", "asking", "どちらか"),
+        ("issue", "#5", "verifying", "残り"),
+        ("issue", "#7", "repeated", "同じ失敗（check: 落ちた）: #8 #9"),
+        ("issue", "#10", "answered", "承認した"),
+        ("issue", "#11", "answered", "却下した: 危ない"),
+        ("issue", "#12", "asking", "承認するか"),
+        ("release", "minor", "asking", "出すか"),
+        ("auth", "gh", "auth_stopped", "切れた"),
+    ]
+    assert got["items"][8]["approval"] == MATERIAL
+    assert {k: got["items"][9][k] for k in ("since", "lines", "pulls")} == {"since": "v1", "lines": 3, "pulls": []}
+    assert got["items"][10]["attach"] is None
+    outlook = {"level": "minor", "reason": "出すか", "judged_at": None, "state": "asking"}
+    repo = {"repo": str(tmp_path), "priority": None, "queue": [2], "running": [1], "leaving": False, "next_release": outlook}
+    assert got["metrics"]["repos"] == [repo]
+    assert (got["metrics"]["state"], got["metrics"]["stopping"], got["metrics"]["usage"]) == ("running", 0, None)
+
+
+def test_人への知らせは_リポジトリごとに質問_承認待ち_バージョン_繰り返しの順で_最後に中断の完了を並べる() -> None:
+    entry = {
+        **new_entry(),
+        "asks": [{"issue": 4, "question": "どちらか"}],
+        "approvals": [{"issue": 12, "question": "承認するか", "approval": MATERIAL}],
+        "release_ask": {"level": "minor", "question": "出すか"},
+        "repeated": [{"cause": 7, "kind": "check: 落ちた", "issues": [8, 9]}],
+    }
+    state = {**initial(), "repos": {MAIN: entry}}
+    assert notices._notices(state, {"at": 0, "until": None}) == [
+        (f"{MAIN}|ask|4", MAIN, "question", "#4", "#4: どちらか（ndf queue --ask で回答する）"),
+        (f"{MAIN}|approval|12", MAIN, "approval", "#12", "#12: 承認するか"),
+        (f"{MAIN}|release|minor", MAIN, "approval", "minor", "出すか"),
+        (
+            f"{MAIN}|repeated|check: 落ちた",
+            MAIN,
+            "failure",
+            "#7",
+            "同じ失敗（check: 落ちた）で #8 #9 を流すのをやめた。原因の Issue #7",
+        ),
+        ("paused", MAIN, "done", "queue", "中断が済んだ。流している ndf run はすべて止まった。ndf queue --resume で続ける"),
+    ]
+
+
+def test_判断の出力は材料のうち計画へ写す項目を持ち_材料に無い項目は持たない(monkeypatch: pytest.MonkeyPatch) -> None:
+    noted = {"verifying": [{"issue": 5, "reason": "残り"}], "rules": {"approval": {}}, "repo": "o/r", "foreign": [{"issue": 6}]}
+    for materials in ({}, noted):
+        world = Fake([answer()])
+        world.materials = lambda *_a, got=materials: {**got, "reasons": []}  # type: ignore[method-assign]
+        monkeypatch.setitem(plan._ctx, "world", world)
+        state = {**initial(), "repos": {MAIN: new_entry()}}
+        got = plan.queue_judge.__wrapped__(MAIN, state, {"reasons": [], "metrics": {}})  # type: ignore[attr-defined]
+        assert {k: v for k, v in got.items() if k not in ("answer", "usd")} == materials

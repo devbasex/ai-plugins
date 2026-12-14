@@ -116,7 +116,7 @@ worktree レジストリはメインディレクトリの `.ndf/var/worktree-reg
    | --- | --- |
    | `NDF_ENVIRONMENT` | 環境名（compose のプロジェクト名にも使う） |
    | `NDF_SLOT` | スロット番号 |
-   | `NDF_WORKTREE` | worktree の絶対パス |
+   | `NDF_WORKTREE` | worktree の絶対パス。DooD の開発コンテナではホストのパス（[`dood.md`](dood.md)） |
    | `NDF_SHARED_NETWORK` | 設定の `shared_network` |
    | `NDF_PORT_<役割名>` | 採番したポート。役割名は大文字にし、英数以外は `_` へ置き換える |
 
@@ -218,7 +218,7 @@ NDF は DB の種類とテストのコードを知らない。共用のモード
 
 接頭辞の DB とキーを消す条件は、ボリュームを消す条件と同じである。`testenv.discard_volumes` が無し・`true`、または `down --volumes` のときに消す。`false` のときは残り、手で消す。消すときも、同じ接頭辞の未解放の行がほかにあれば、その接頭辞は消さない（同じブランチの worktree を別のパスへ作り直した場合）。
 
-消せなかったとき（共用のストアが止まっている・`drop_command` が 0 以外で終わった）、`down` は終了コード 3 で止まり、スロットを解放しない。回収は `kept` を返し、行を残す。`store-up` で共用のストアを起動した後の、次のクリーンアップでやり直す。**共用のストアが止まっている間は、worktree を外せず、スロットも空かない。**
+消せなかったとき（共用のストアが止まっている・`drop_command` が 0 以外で終わった）、`down` は終了コード 3 で止まり、スロットを解放しない。回収は `kept` を返し、行を残す。`store-up` で共用のストアを起動した後の、次のクリーンアップでやり直す。**共用のストアが止まっている間は、worktree を外せず、スロットも空かない。**ただし `ndf run` の片付けは、消せなかったことを知らせて worktree を外す。行は残るので、次の回収が消し直す。
 
 共用のストアの設定が誤っているとき（必須の項目が無い・`project` が `<リポジトリ>-wt-` で始まる・compose のプロジェクト名に使えない文字を含む）は、`store-up`・`env`・`up`・`test`・`down`・回収が止まり、`summary` にどの項目がどう違うかが出る。
 
@@ -367,10 +367,8 @@ docker compose exec -T app cat .ndf-evidence/reach-<乱数>
 | 上限の超過 | サービス名と上限の秒 |
 | 起動しても届かない | 2 度目の到達の確認の理由 |
 
-テスト環境の compose の定義は `NDF_WORKTREE` をアプリのコードの位置へマウントしておく。ホストの Docker を共有する
-コンテナの中（DooD）では、バインド元をデーモンから見たパスにするのはプロジェクトの compose の定義の持ち物である。
-worktree をデーモンから見える場所へ置くのは NDF が行う（cross-review と cross-refactoring の worktree は、
-既定では `<メインディレクトリ>/.ndf/var/work/` の下に置く。環境変数 `NDF_WORKTREE_BASE` があればその保存先に置く）。
+テスト環境の compose の定義は `NDF_WORKTREE` をアプリのコードの位置へマウントしておく。ホストの Docker を使う開発コンテナでの
+振る舞いと直し方は [`dood.md`](dood.md) にある。
 
 **detached HEAD の worktree も同じに扱う。** 環境名は `<リポジトリ>-wt-detached-<worktree のディレクトリ名>-<worktree の
 パスの要約値 6 桁>` で、HEAD が動いても変わらない。worktree レジストリの行の `branch` は空である。

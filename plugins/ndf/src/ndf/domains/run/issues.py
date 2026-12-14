@@ -1,0 +1,24 @@
+"""Issue への書き込みのうち、`ndf run` と `ndf queue` が使う起票・追記・依存の追加。"""
+
+from __future__ import annotations
+
+from ndf.adapters import github
+
+
+def file_issue(hub: github.GitHub, title: str, text: str, after: str) -> str:
+    """`title` の Issue を作り、URL を返す。`after`（ISO 8601）より後に更新された Issue に同じ題があれば作らずにその URL。"""
+    for found in hub.pages(f"/repos/{hub.repo}/issues", {"state": "all", "since": after}):
+        if found.get("title") == title:
+            return str(found["html_url"])
+    return str(hub.rest("POST", f"/repos/{hub.repo}/issues", {"title": title, "body": text})["html_url"])
+
+
+def append_to_body(hub: github.GitHub, number: int, section: str) -> None:
+    """Issue の本文の末尾にセクションを足す。"""
+    body = hub.issue_body(number).body
+    hub.rest("PATCH", f"/repos/{hub.repo}/issues/{int(number)}", {"body": f"{body}\n\n{section}"})
+
+
+def add_blocker(hub: github.GitHub, number: int, blocker_id: int) -> None:
+    """Issue `number` の blocked by に、id が `blocker_id` の Issue を足す。"""
+    hub.rest("POST", f"/repos/{hub.repo}/issues/{int(number)}/dependencies/blocked_by", {"issue_id": int(blocker_id)})

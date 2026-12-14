@@ -17,13 +17,14 @@ from __future__ import annotations
 import os
 import subprocess
 from collections.abc import Callable, Sequence
+from functools import partial
 from pathlib import Path
 from typing import Optional
 from shutil import which
 
 from ndf.contracts import limits
 from ndf.core import disk_space, places
-from ndf.domains.run import stale
+from ndf.domains.run import report, stale
 from ndf.domains.run.flow import Job
 from ndf.domains.run.outside import Failed
 from ndf.domains.worktree import sweep
@@ -98,6 +99,6 @@ def ensure_room(job: Job, dirs: Sequence[Path]) -> list[str]:
 
 def _sweep_merged(job: Job) -> list[str]:
     try:
-        return sweep.kept_notes(sweep.sweep(job.main, job.outside.pull_reader(), job.main))
+        return sweep.kept_notes(sweep.sweep(job.main, job.outside.pull_reader(), partial(report.branch_in_use, job.folder), job.main))
     except Exception as exc:  # noqa: BLE001 外部コマンド: 片付けに失敗しても、次の手順で空きを作る
         return [f"空きを作る片付けに失敗した: {exc}"]

@@ -4,7 +4,7 @@
 
 | 起点 | 測り方 |
 | --- | --- |
-| 変更の量 | `git diff --numstat` の追加と削除の和（範囲は `debt` の `paths`・`exclude`。`domains.run.debt` と同じ） |
+| 変更の量 | `git diff --numstat` の追加と削除の和（範囲は `debt` の `paths`・`exclude`。`domains.run.debt.changed_lines`） |
 | マージした PR の数 | デフォルトブランチへ入った PR |
 | 経過の時間 | 前に判断した時刻から |
 | 出来事 | Issue が止まった・人の要望が来た・待ち行列が空いた（値を待たずにすぐ） |
@@ -18,26 +18,14 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any, NamedTuple, Optional
 
-from ndf.adapters import git
-from ndf.domains.run import debt
-
 
 class Measured(NamedTuple):
-    """前に判断した時点から測った値。`commit` は今のデフォルトブランチの先頭。"""
+    """前に判断した時点から測った値。`commit` は今のデフォルトブランチの先頭、`version` はそこから届く最も新しいバージョン（タグ）。"""
 
     commit: str
     lines: int
     merged: int
-
-
-def changed_lines(repo_git: git.Git, since: str, until: str, debt_settings: Mapping[str, Any]) -> int:
-    """`since` から `until` までの追加と削除の和（バイナリは数えない）。"""
-    total = 0
-    for row in repo_git.run("diff", "--numstat", since, until, "--", *debt.pathspecs(debt_settings)).splitlines():
-        plus, minus, _path = row.split("\t", 2)
-        if plus != "-":
-            total += int(plus) + int(minus)
-    return total
+    version: Optional[str] = None
 
 
 def judge_reasons(

@@ -17,6 +17,7 @@ worktree の設定・セッション開始 hook・テスト環境の割り当て
 | 依存の用意 | — | worktree を作った直後、または未用意の既存 worktree を使う前（使い回し・手で打つやり直し）に、設定に従って依存物を worktree で使える状態にすること。手段（コマンド・参照・複製）は問わない | — | — | `plugins/ndf/skills/worktree/SKILL.md` |
 | テスト環境 | — | 1 つの worktree に対応して立ち上げる、テスト実行に必要なサービスの一式。番号で識別され、他の worktree とポートとネットワークを共有しない。データ保存先も共有しないが、共用のストアを設定したリポジトリでは DB とキャッシュを共用し、データの接頭辞で分ける | — | — | `plugins/ndf/skills/worktree/references/test-execution.md` |
 | 共用のストア | `shared_store` | 全部の worktree のテスト環境が共用する DB とキャッシュ。テスト環境とは別の compose プロジェクト 1 つで動き、設定の testenv.shared_store が定める | — | — | `plugins/ndf/skills/worktree/references/test-execution.md` |
+| ホストのパスの対応表 | `host_paths` | 開発コンテナの中のパスからホストのパスへの対応。開発コンテナがホストの Docker を使う形（DooD）で、テスト環境の compose へ渡す worktree のパスを直すのに使う。設定の testenv.host_paths か環境変数 NDF_HOST_PATHS で明示する | — | — | `plugins/ndf/skills/worktree/references/dood.md` |
 | データの接頭辞 | `store_prefix` | 共用のストアの中で worktree のテストのデータを分ける、割り当ての環境名から決まる固定長の文字列。テストは DB の名前とキャッシュのキーの頭に付ける | — | — | `plugins/ndf/skills/worktree/references/test-execution.md` |
 | テスト環境の用意 | — | 到達の確認が通らないときに、テスト環境を起動して到達を確かめ直すこと | — | — | `plugins/ndf/skills/worktree/references/test-execution.md` |
 | テスト環境のスロット | — | テスト環境へ割り当てる 0〜63 の番号。worktree ごとのポートの計算に使う | — | — | `docs/specifications/ndf-testenv-reclaim.md` |

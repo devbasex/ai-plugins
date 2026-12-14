@@ -39,6 +39,7 @@ from ndf.adapters.git_parse import WorktreeEntry as WorktreeEntry
 from ndf.adapters.git_parse import decode_output as decode_output
 from ndf.adapters.git_parse import first_parent_lines as first_parent_lines
 from ndf.adapters.git_parse import github_target as github_target
+from ndf.adapters.git_parse import is_ref_race
 from ndf.adapters.git_parse import mask_urls as mask_urls
 from ndf.adapters.git_parse import nul_paths as nul_paths
 from ndf.adapters.git_parse import parse_name_status_log as parse_name_status_log
@@ -73,6 +74,8 @@ NO_LAZY_FETCH = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
 END_OF_OPTIONS = "--end-of-options"
 # `ls-tree` の pathspec を、作業場所の位置に依らずリポジトリの根から読む指定
 FULL_TREE = "--full-tree"
+# 参照の更新がぶつかった `fetch` を打つ回数の上限と、もう一度打つまでの秒
+FETCH_ATTEMPTS, FETCH_RETRY_SECONDS = 5, 0.2
 # 進行中のマージの相手を指す参照
 MERGE_HEAD = "MERGE_HEAD"
 # 差分の形を利用者とプロジェクトの Git の設定によらず同じにする `git diff` の引数（色・外部 diff・本文の変換を止め、前後の接頭辞を
@@ -957,8 +960,14 @@ class Git:
 
         既定の起動の関数は認証の入力を端末へ求めない。`FETCH_HEAD` を読まずに済むよう、マージする側は
         `refs/remotes/<remote>/<ブランチ>` を読む（ほかのセッションの fetch と `FETCH_HEAD` を取り合わない。#3317）。
+        別のプロセスの git と参照の更新がぶつかった失敗だけは、`FETCH_ATTEMPTS` 回まで繰り返す（#5956）。
         """
-        return self.attempt("fetch", "-q", "--no-tags", "--", remote, *refspecs)
+        for left in reversed(range(FETCH_ATTEMPTS)):
+            done = self.attempt("fetch", "-q", "--no-tags", "--", remote, *refspecs)
+            if done.returncode == 0 or not left or not is_ref_race(done.stderr):
+                break
+            time.sleep(FETCH_RETRY_SECONDS)
+        return done
 
     def fetch_reported(self, remote: str, *refspecs: str) -> Completed:
         """`fetch` と同じ取得を、`-q` の代わりに `--porcelain` で打つ（git 2.41〜）。取得先の無い refspec でも、標準出力に

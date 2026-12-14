@@ -7,11 +7,13 @@ import os
 import shutil
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -121,7 +123,7 @@ def test_承認待ちの_Issue_は状態の_asking_に承認の材料を添え�
         while not ((found := plan.last_cycle(folder)) and found.data and found.data["repos"][str(repo)]["approvals"]):
             assert time.monotonic() < end
             time.sleep(0.05)
-    assert queue_cli._show_state(folder) == 0
+    assert queue_cli.main(["--status"]) == 0
     asking = [i for i in _last(capsys)["items"] if i["result"] == "asking"]
     assert [(i["name"], i["approval"]) for i in asking] == [("#1", MATERIAL)]
 
@@ -161,11 +163,170 @@ def test_detach_の繰り返しは_kill_9_で落ちた_ndf_queue_を同じ引数
     shutil.rmtree(sockets, ignore_errors=True)
 
 
+def _empty_records(folder: Path) -> None:
+    """起動中の記録の DB（ファイルはあるが表が無い）を作る。"""
+    with closing(sqlite3.connect(folder / record.FILE)) as conn:
+        conn.execute("PRAGMA journal_mode=WAL")
+
+
+def _short_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = queue_cli.limits.seconds
+    monkeypatch.setattr(queue_cli.limits, "seconds", lambda name: 0.1 if name == queue_cli.START_LIMIT else real(name))
+    monkeypatch.setattr(plan.time, "sleep", lambda _s: None)
+
+
+@pytest.mark.parametrize(("starting", "why"), [(True, "まだ起動中"), (False, "回っている計画が無い")])
+@pytest.mark.parametrize("argv", [["--ask", "#3 を先に"], ["--leave"], ["--pause"]])
+def test_表の無い記録の_DB_でも例外にならず_起動中かどうかの理由を返す(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], argv: list[str], starting: bool, why: str
+) -> None:
+    folder = places.prepare("ndf-queue", repo)
+    _empty_records(folder)
+    _short_limit(monkeypatch)
+    monkeypatch.setattr(queue_cli, "_live_runner", lambda _folder: {"pid": 1, "host": "h"} if starting else None)
+    queue_cli.main(argv)
+    got = _last(capsys)
+    assert got["status"] == ("ok" if argv == ["--pause"] else "stopped")  # 中断の求めはファイルに残って届く
+    assert why in json.dumps(got, ensure_ascii=False)
+    assert queue_cli.main(["--status"]) == 0
+
+
+def test_起動中の計画へ別のリポジトリを足すと_最初の周ができるまで待って届く(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = places.prepare("ndf-queue", repo)
+    _empty_records(folder)
+    monkeypatch.setattr(queue_cli, "_live_runner", lambda _folder: {"pid": 1, "host": "h"})
+    found = iter([None, None, "queue-cycle-1"])  # send_message の待ちを 2 回使い切った後に周ができる
+    monkeypatch.setattr(plan, "send_message", lambda _folder, _message: next(found))
+    assert queue_cli.main([]) == 0
+    assert _last(capsys)["metrics"]["sent_to"] == "queue-cycle-1"
+
+
+# 偽の外の口で `ndf queue` を動かす、tmux の中の ndf。表の無い DB ができてから遅れて DBOS を起動する
+_SLOW_NDF = """#!{python}
+import sys, time
+sys.path[:0] = {path!r}
+from ndf.domains.queue import cli, plan, world
+from ndf.domains.run import record
+from tests.domains.run_queue.test_queue_plan import Fake, answer
+from tests.domains.run_queue.test_queue_cli import _empty_records
+class Slow(Fake):
+    def judge(self, *args):
+        time.sleep(3)  # 最初の周の判断の AI が動いている間に要望が届く
+        return super().judge(*args)
+world.World = lambda *_args: Slow([answer(), answer(queue=[3])], concurrency=0)
+real = record.launch_for
+def slow(folder):
+    if not (folder / record.FILE).exists():
+        _empty_records(folder)
+        time.sleep(7)  # send_message の待ち（5 秒）より長い
+    real(folder)
+record.launch_for = slow
+sys.exit(cli.main(sys.argv[2:]))
+"""
+
+
+@pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux が無い")
+def test_DB_の無い状態から_detach_と_ask_を続けて打つと_要望が最初の周に届く(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sockets = tempfile.mkdtemp(prefix="ndfq")  # tmux のソケットのパスの長さの上限に収める
+    monkeypatch.setenv("TMUX_TMPDIR", sockets)
+    monkeypatch.delenv("TMUX", raising=False)
+    exe = tmp_path / "slow-ndf"
+    exe.write_text(_SLOW_NDF.format(python=sys.executable, path=[str(Path(__file__).parents[3]), *sys.path]))
+    exe.chmod(0o755)
+    monkeypatch.setattr(identity, "entrypoint", lambda _root: exe)
+    folder = places.prepare("ndf-queue", repo)
+    assert not (folder / record.FILE).exists()
+    assert queue_cli.main(["--detach"]) == 0
+    name = _last(capsys)["items"][0]["name"]
+    try:
+        assert queue_cli.main(["--ask", "#3 を先に"]) == 0
+        assert _last(capsys)["metrics"]["sent_to"] == f"{plan.PREFIX}1"
+        _wait(
+            lambda: (got := plan.last_cycle(folder)) and got.data and any("#3 を先に" in str(j["reasons"]) for j in got.data["judgments"])
+        )
+    finally:
+        detach.server(os.environ, name).kill(name)
+        shutil.rmtree(sockets, ignore_errors=True)
+
+
 def _wait(check: Any) -> None:
     end = time.monotonic() + 30
     while not check():
         assert time.monotonic() < end, "待ちの上限を超えた"
         time.sleep(0.1)
+
+
+# 偽の外の口で `ndf queue` を動かす、tmux の中の ndf。最初の判断で 1・2 を流し、中断の求めが来たら 1 は中断で止まる
+_PAUSED_NDF = """#!{python}
+import sys
+from pathlib import Path
+sys.path[:0] = {path!r}
+from ndf.domains.queue import cli, world
+from ndf.domains.run import halt
+from tests.domains.run_queue.test_queue_plan import Fake, answer
+log = Path({log!r})
+class Logged(Fake):
+    def launch(self, main, number):
+        with log.open("a") as out:
+            print(number, file=out)
+    def judge(self, *args):
+        with log.open("a") as out:
+            print("judge", file=out)
+        return super().judge(*args)
+    def hold(self, main, numbers, overdue):
+        log.with_name("held").touch()
+    def run_states(self, main, numbers):
+        stopped = log.with_name("stopped").exists()
+        return {{n: ("stopped_by_user", "run", halt.PAUSE_REASON) if stopped else ("running", None, None) for n in numbers}}
+world.World = lambda *_args: Logged([answer(queue=[1, 2, 3])], concurrency=int(sys.argv[sys.argv.index("--concurrency") + 1]))
+sys.exit(cli.main(sys.argv[2:]))
+"""
+
+
+@pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux が無い")
+def test_中断してプロセスを終わらせた後の_resume_detach_で_休みの間隔を待たずに続きと空いたスロットの_Issue_を流す(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sockets = tempfile.mkdtemp(prefix="ndfq")  # tmux のソケットのパスの長さの上限に収める
+    monkeypatch.setenv("TMUX_TMPDIR", sockets)
+    monkeypatch.delenv("TMUX", raising=False)
+    exe, log = tmp_path / "paused-ndf", tmp_path / "log"
+    exe.write_text(_PAUSED_NDF.format(python=sys.executable, path=[str(Path(__file__).parents[3]), *sys.path], log=str(log)))
+    exe.chmod(0o755)
+    monkeypatch.setattr(identity, "entrypoint", lambda _root: exe)
+    folder = places.prepare("ndf-queue", repo)
+    names: list[str] = []
+
+    def start(*argv: str) -> None:
+        assert queue_cli.main([*argv, "--detach"]) == 0
+        names.append(_last(capsys)["items"][0]["name"])
+
+    def resting(cycle: str) -> bool:
+        """`cycle` の休み（`queue.rest` の間隔は本物の 300 秒）に入ったか。"""
+        found = plan.last_cycle(folder)
+        return found is not None and found.workflow_id == cycle and found.status in plan.durable.WAITING and bool(found.data)
+
+    try:
+        start("--concurrency", "2")
+        _wait(lambda: resting(f"{plan.PREFIX}2"))
+        assert queue_cli.main(["--pause"]) == 0
+        capsys.readouterr()
+        _wait((tmp_path / "held").exists)  # 中断のメッセージを読み終えて、もう一度休みに入る
+        time.sleep(1)
+        detach.server(os.environ, names[0]).kill(names[0])
+        _wait(lambda: queue_cli._live_runner(folder) is None)
+        (tmp_path / "stopped").touch()  # 計画が読まないうちに、中断で 1・2 が止まった
+        start("--resume", "--concurrency", "3")
+        _wait(lambda: len(log.read_text().split()) >= 6)
+        assert log.read_text().split()[:6] == ["judge", "1", "2", "1", "2", "3"]  # 判断（人への質問）を挟まずに流す
+    finally:
+        for name in names:
+            detach.server(os.environ, name).kill(name)
+        shutil.rmtree(sockets, ignore_errors=True)
 
 
 def test_状態に確かめ待ちの_Issue_と残りの条件が出る(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
