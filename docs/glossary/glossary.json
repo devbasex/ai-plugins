@@ -9275,6 +9275,24 @@
       "meaning": "ndf queue の計画にあるリポジトリの、空いたスロットを埋める順（1 以上の整数。小さいほど先）。`ndf queue --priority` でマシンごとに決め、ほかのマシンと共有しない。決めていないリポジトリは最後に置く。リポジトリの中の Issue の順は変えない",
       "source": "plugins/ndf/src/ndf/domains/queue/priority.py",
       "code": "priority"
+    },
+    {
+      "term": "アーキテクチャ設計書",
+      "context": "ndf-design",
+      "meaning": "プロジェクト全体の形を、目標から ADR までの 14 のセクションと読む順で残す文書。Issue ごとの設計文書の前に、触る領域に当たるセクションを読む",
+      "source": "plugins/ndf/skills/design/references/architecture-document.md"
+    },
+    {
+      "term": "ADR",
+      "context": "ndf-design",
+      "meaning": "アーキテクチャ設計書の形と違う形を選んだ決定か、未決の質問を決めた決定の記録。状況・決定・採らなかった案を末尾に追記し、設計 Pull Request に載せる。Issue の中だけの決定は設計の決定",
+      "source": "plugins/ndf/skills/design/references/architecture-document.md"
+    },
+    {
+      "term": "未決の質問",
+      "context": "ndf-design",
+      "meaning": "アーキテクチャ設計書のセクションの 1 つ。全体の形のうちまだ決めていないことと、決める時期。決めたら ADR に残す",
+      "source": "plugins/ndf/skills/design/references/architecture-document.md"
     }
   ]
 }
