@@ -2,6 +2,7 @@
 
     ndf queue [--concurrency <数>] [--account <名前>] [--detach]   # 打った所のリポジトリを計画に加え、計画を回し続ける
     ndf queue --priority <数>                                     # 打った所のリポジトリのこのマシンでの優先（小さいほど先）を決めて加える
+    ndf queue --scope milestone:<題>|label:<名前>|all               # 打った所のリポジトリの流してよい範囲を決めて（all は外して）加える
     ndf queue --status                                            # 計画の状態を結果 JSON で出す（何も進めない）
     ndf queue --wait [--after <番号>]                              # 知らせる事象が出るか約 30 分で戻り、前の待ちからの変化を返す（背景で打つ）
     ndf queue --ask "<要望>"                                       # 人の要望を送る（例「#123 を先に」「#45 はやらない」「#67 を承認する」）
@@ -13,6 +14,8 @@
 計画を回すプロセスはマシンに 1 つで、番号を `runner.json` に残す。別のプロセスが回していれば始めず、打った所のリポジトリを
 回っている周へメッセージで足す（`--resume` なら再開も伝える）。`--leave` は同じくメッセージで外す（#5917）。
 `--priority` はリポジトリの優先を `priority.json` に書く。別の値を渡せば変わり、流している Issue を止めずに次の起動から効く（#5947）。
+`--scope` は流してよい範囲を `scope.json` に書く。範囲の外の Issue は、判断の AI が選んでもスクリプトが流さず、閉じない。別の値を渡せば
+変わり、流している Issue を止めずに次の判断から効く（#5958）。
 起点（`.ndf/release.json` の `queue`。`trigger`）に当たったときだけ AI に判断させ、Issue を閉じる・まとめる・追記する・
 待ち行列を並べ替える・バージョンを出すをスクリプトが行い、スロットが空くたびに待ち行列の先頭から `ndf run` を流す。
 流した `ndf run` が NDF の新しいバージョンのために止まったら、終了コードの表の `relaunch` で終わる。`--detach` なら新しいバージョンで
@@ -46,7 +49,7 @@ from ndf import cli
 from ndf.contracts import limits, result
 from ndf.core import places
 from ndf.core.plan.files import write_json
-from ndf.domains.queue import plan, priority, status, wait
+from ndf.domains.queue import plan, priority, scope, status, wait
 from ndf.domains.queue.pause import PAUSE
 from ndf.domains.queue.shape import NEWER_VERSION
 from ndf.domains.relay import account_registry
@@ -66,6 +69,13 @@ def _parser() -> argparse.ArgumentParser:
         type=int,
         metavar="数",
         help="打った所のリポジトリの、このマシンでの優先（1 以上。小さいほど先に流す）。別の値を渡すと変わる",
+    )
+    p.add_argument(
+        "--scope",
+        type=scope.parse_scope,
+        default=argparse.SUPPRESS,  # all（None）と、渡さないことを分ける
+        metavar="範囲",
+        help="打った所のリポジトリの、流してよい Issue の範囲（milestone:<題>・label:<名前>）。all で外す。別の値を渡すと変わる",
     )
     p.add_argument("--account", metavar="名前", help="判断の AI を起動する中継の登録済みアカウント。省けば起動ごとに登録簿から選ぶ")
     p.add_argument("--detach", action="store_true", help="会話と分離した tmux のセッションの中で動かし、すぐに戻る")
@@ -93,11 +103,11 @@ def _check_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> No
         parser.error("--within は --pause と一緒に渡す")
     if args.after is not None and not args.wait:
         parser.error("--after は --wait と一緒に渡す")
-    if args.priority is not None:
-        if args.priority < 1:
-            parser.error("--priority は 1 以上の整数を渡す")
+    if args.priority is not None and args.priority < 1:
+        parser.error("--priority は 1 以上の整数を渡す")
+    if args.priority is not None or "scope" in args:
         if args.status or args.wait or args.ask is not None or args.pause or args.leave:
-            parser.error("--priority はリポジトリを計画へ加えるとき（--resume・--detach を含む）に渡す")
+            parser.error("--priority と --scope はリポジトリを計画へ加えるとき（--resume・--detach を含む）に渡す")
 
 
 def _live_runner(folder: Path) -> Optional[dict[str, Any]]:
@@ -261,6 +271,8 @@ def _dispatch(argv: list[str]) -> int:
         return _leave(folder, main_dir)
     if args.priority is not None and args.detached is None:  # tmux の中の起動し直しで、後から変えた優先を戻さない
         priority.set_priority(folder, str(main_dir), args.priority)
+    if "scope" in args and args.detached is None:  # 優先と同じく、起動し直しで戻さない
+        scope.set_scope(folder, str(main_dir), args.scope)
     if args.resume:
         _end_pause(folder)
     return _start_in_tmux(args, argv, folder, main_dir) if args.detach else _serve(args, folder, main_dir)

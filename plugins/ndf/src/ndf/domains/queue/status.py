@@ -8,7 +8,7 @@ from typing import Any, Optional
 
 from ndf.contracts import result
 from ndf.core import places
-from ndf.domains.queue import plan, priority
+from ndf.domains.queue import plan, priority, scope
 from ndf.domains.queue.account_usage import LIMITED, RESETS
 from ndf.domains.queue.pause import paused
 from ndf.domains.queue.shape import ANSWERS, APPROVALS, BASE_RED, NEWER_VERSION, RELEASE_ASK, REPEATED, VERIFYING, initial, new_entry
@@ -82,7 +82,7 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
     stopping = sum(_stopping(main, entry) for main, entry in entries.items())
     pause = paused(folder)
     phase = "running" if pause is None else "pausing" if stopping else "paused"
-    ranks = priority.priorities(folder)
+    ranks, allowed = priority.priorities(folder), scope.scopes(folder)
     metrics = {
         "status_version": STATE_FORMAT,
         "state": phase,
@@ -92,6 +92,7 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
             {
                 "repo": m,
                 priority.RANK: ranks.get(m),
+                scope.SCOPE: allowed.get(m),
                 "queue": e["queue"],
                 "running": e["running"],
                 "leaving": e["leaving"],

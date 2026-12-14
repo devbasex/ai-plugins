@@ -13,6 +13,8 @@ blocked by に足して待ち行列から外す（計画の `blocked` に入り�
 リポジトリの優先（`priority.json`。小さいほど先。`ndf queue --priority`）はマシンごとの値で、周の読み直しで計画の `priority` に写す。
 空いたスロットは優先の高いリポジトリの待ち行列から埋め、流せる Issue が尽きたら次のリポジトリで埋める。優先の無いリポジトリは最後に置く。
 優先はリポジトリの間の順だけを決め、ロック・blocked by・起票元の並べ方は変えない（#5947）。
+
+流してよい範囲（`scope.json`。`ndf queue --scope`）の外の Issue は待ち行列から飛ばす。流していた Issue の続きと承認の回答は止めない（#5958）。
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ from ndf.contracts import limits
 from ndf.domains.queue import priority
 from ndf.domains.queue.account_usage import LIMITED
 from ndf.domains.queue.port import World
-from ndf.domains.queue.shape import AGAIN, ANSWERS, BASE_RED, START, fix_of, locked_issues, slots_used
+from ndf.domains.queue.shape import AGAIN, ANSWERS, BASE_RED, START, fix_of, locked_issues, outside_scope, slots_used
 
 # ほかのリポジトリが起票した Issue を後ろに置く秒（#5897）
 FOREIGN = "queue.foreign"
@@ -67,6 +69,7 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
             continue
         skip = locked_issues(entry) | set(entry["blocked"])  # 他のマシンが流している・開いた blocked by が残る
         queue = entry["queue"]
+        skip |= outside_scope(entry, queue)
         fix = fix_of(entry)
         if fix is not None and queue[:1] == [fix] and fix not in skip:
             out.append((main, fix, START))

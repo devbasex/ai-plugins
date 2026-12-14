@@ -5,10 +5,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any, Optional
 
 from ndf.domains.queue import priority
+from ndf.domains.queue.scope import INSIDE, SCOPE
 from ndf.domains.run import flow, halt, report
 
 # `ndf run` の状態の語（`ndf run --status` の items の result）: 終わった（閉じていて流さなかったものを含む）・判断へ渡す止まり
@@ -45,11 +46,13 @@ def new_entry() -> dict[str, Any]:
     `verifying` は partial で終わった確かめ待ちの Issue、`approvals` は承認を待つ Issue と材料、`answers` は渡す前の人の回答、
     `locked` は他のマシンが流している Issue とマシンの名前、`blocked` は開いた blocked by が残る Issue（#5926）。
     `name` は GitHub のリポジトリ（owner/name）、`foreign` は起票元のラベルのある Issue（#5897）、
-    `priority` はこのマシンでのリポジトリの優先（小さいほど先。無ければ None で最後。#5947）、`version` は直近に測ったバージョン。"""
+    `priority` はこのマシンでのリポジトリの優先（小さいほど先。無ければ None で最後。#5947）、`version` は直近に測ったバージョン。
+    `scope` は流してよい範囲（無ければ None ですべて）、`in_scope` は範囲の中の開いている Issue（#5958）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
         FAILURES: {}, REPEATED: [], VERIFYING: [], APPROVALS: [], ANSWERS: [], BASE_RED: None, "leaving": False,
         "auth": {}, "locked": [], "blocked": [], "name": None, "foreign": [], priority.RANK: None, "version": None,
+        SCOPE: None, INSIDE: [],
     }  # fmt: skip
 
 
@@ -72,6 +75,15 @@ def held_here(entry: Mapping[str, Any]) -> list[int]:
 def fix_of(entry: Mapping[str, Any]) -> Optional[int]:
     """デフォルトブランチを直す Issue の番号。CI が通っている・まだ起票できていなければ None。"""
     return None if entry[BASE_RED] is None else entry[BASE_RED]["issue"]
+
+
+def outside_scope(entry: Mapping[str, Any], numbers: Iterable[int]) -> set[int]:
+    """`numbers` のうち、流してよい範囲の外の Issue。範囲を決めていなければ空。
+
+    デフォルトブランチを直す Issue は、ほかの Issue のマージを止めているので、範囲に関わらず流す。"""
+    if entry.get(SCOPE) is None:  # 前の形の計画の途中の周には項目が無い
+        return set()
+    return set(numbers) - {*entry[INSIDE], fix_of(entry)}
 
 
 def put_fix_first(entry: dict[str, Any]) -> None:

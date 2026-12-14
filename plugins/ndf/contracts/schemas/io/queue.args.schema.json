@@ -16,6 +16,10 @@
           "type": "integer",
           "description": "打った所のリポジトリの、このマシンでの優先（1 以上。小さいほど先に流す）。別の値を渡すと変わる"
         },
+        "--scope": {
+          "type": "string",
+          "description": "打った所のリポジトリの、流してよい Issue の範囲（milestone:<題>・label:<名前>）。all で外す。別の値を渡すと変わる"
+        },
         "--account": {
           "type": "string",
           "description": "判断の AI を起動する中継の登録済みアカウント。省けば起動ごとに登録簿から選ぶ"
