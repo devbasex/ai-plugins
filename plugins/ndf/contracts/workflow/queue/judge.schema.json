@@ -5,7 +5,7 @@
   "description": "1 つのリポジトリの状況を材料に、Issue のやる・やらない・まとめる・順番・バージョンを出すかを決めた回答（#5880）。作る・消すは ndf queue のスクリプトが行う",
   "type": "object",
   "additionalProperties": false,
-  "required": ["close", "merge", "append", "queue", "ask", "approvals", "blocked_by", "release", "release_answered", "release_until", "release_material", "ndf_bugs", "evidence"],
+  "required": ["close", "merge", "append", "queue", "ask", "approvals", "blocked_by", "remove_blocked_by", "release", "release_answered", "release_until", "release_material", "ndf_bugs", "evidence"],
   "properties": {
     "close": {
       "type": "array",
@@ -81,7 +81,7 @@
     },
     "blocked_by": {
       "type": "array",
-      "description": "見つけた意味の順序。issue は by の結果を前提にする。ndf queue が GitHub の Issue の依存（blocked by）へ足し、by が閉じるまでどのマシンの queue も issue を流さない。足すだけで、既にある依存は書かない",
+      "description": "見つけた意味の順序。issue は by の結果を前提にする。ndf queue が GitHub の Issue の依存（blocked by）へ足し、by が閉じるまでどのマシンの queue も issue を流さない。既にある依存は書かない。外すのは remove_blocked_by",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -90,6 +90,20 @@
           "issue": {"type": "integer"},
           "by": {"type": "integer"},
           "evidence": {"type": "string", "minLength": 1, "description": "issue が by の結果を前提にする根拠"}
+        }
+      }
+    },
+    "remove_blocked_by": {
+      "type": "array",
+      "description": "外す依存。ndf queue が GitHub の issue の blocked by から by を外し、evidence を issue の本文に残す。流すなら issue を queue にも入れる。外すものが無ければ空",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["issue", "by", "evidence"],
+        "properties": {
+          "issue": {"type": "integer"},
+          "by": {"type": "integer", "description": "同じリポジトリの、いま issue の blocked by にある Issue"},
+          "evidence": {"type": "string", "minLength": 1, "description": "外す理由（人の要望・by の結果を待たなくてよい根拠）"}
         }
       }
     },

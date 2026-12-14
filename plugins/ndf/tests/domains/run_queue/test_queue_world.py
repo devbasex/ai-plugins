@@ -151,7 +151,42 @@ def test_順序は_GitHub_の_blocked_by_へ足し_開いた_blocked_by_が残�
     monkeypatch.setattr(world, "_hub", lambda main: hub)
     world.block("/repo", 2, 1)
     assert hub.sent == [("GET", "/repos/o/r/issues/1", None), ("POST", "/repos/o/r/issues/2/dependencies/blocked_by", {"issue_id": 9001})]
-    assert world.blocked("/repo") == [2]
+    hub.aliased = lambda selections: {n: None for n in selections}  # type: ignore[attr-defined]
+    assert world.blocked("/repo") == [2]  # 相手を読めなければ待つ
+    hub.sent.clear()
+    world.unblock("/repo", 2, 1, "1 の確かめに 2 が必要")
+    assert hub.sent == [
+        ("GET", "/repos/o/r/issues/1", None),
+        ("DELETE", "/repos/o/r/issues/2/dependencies/blocked_by/9001", None),
+        ("PATCH", "/repos/o/r/issues/2", {"body": "元の本文\n\n## ndf queue が blocked by から #1 を外した理由\n\n1 の確かめに 2 が必要"}),
+    ]
+
+
+@pytest.mark.parametrize(
+    "row, body, blockers, blocked",
+    [
+        ({}, "x", ["o/r#1"], []),  # マージ済みで確かめだけが残る
+        ({}, "x\n\n## 進行\n\n確かめた\n", ["o/r#1"], []),  # 確かめが済み、閉じるのを待つ
+        ({"unmet_code": True}, "x", ["o/r#1"], [2]),  # 残りにコードの作業がある
+        ({"result": "running"}, "x", ["o/r#1"], [2]),
+        ({}, "x", ["o/r#1", "o/r#3"], [2]),  # ほかの相手が残る
+        ({}, "x", ["o/other#1"], [2]),  # 番号が同じ別のリポジトリの Issue
+    ],
+)
+def test_blocked_by_の相手がマージ済みで確かめだけ残る_Issue_なら待たない(
+    monkeypatch: pytest.MonkeyPatch, row: dict[str, Any], body: str, blockers: list[str], blocked: list[int]
+) -> None:
+    hub = Hub()
+    waiting = {"number": 2, "body": "y", "issue_dependencies_summary": {"blocked_by": len(blockers)}}
+    hub.pages = lambda path, params: [{"number": 1, "body": body}, waiting, {"number": 3, "body": "z"}]  # type: ignore[attr-defined]
+    pairs = [b.split("#") for b in blockers]
+    nodes = [{"number": int(n), "state": "OPEN", "html_url": f"https://github.com/{repo}/issues/{n}"} for repo, n in pairs]
+    hub.aliased = lambda selections: {"2": {"title": "t", "blockedBy": {"nodes": nodes}}}  # type: ignore[attr-defined]
+    world = world_mod.World(1)
+    monkeypatch.setattr(world, "_hub", lambda main: hub)
+    merged = {"name": "#1", "result": "partial", "pr": 70, "unmet": ["実機で確かめる"], **row}
+    monkeypatch.setattr(world, "_rows", lambda main, numbers: [merged] if 1 in numbers else [])
+    assert world.blocked("/repo") == blocked
 
 
 def test_利用先が待っている直しがマージ済みで未リリースなら判断の材料に入る(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
