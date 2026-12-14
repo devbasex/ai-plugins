@@ -33,6 +33,9 @@ APPROVALS, ANSWERS = "approvals", "answers"
 VERIFYING, REPEATED, FAILURES, RELEASE_ASK = "verifying", "repeated", "failures", "release_ask"
 # 自動の PATCH を前のバージョンから最短の間隔が過ぎるまで待たせている理由の項目。待たせていなければ None（#6076）
 RELEASE_HELD = "release_held"
+# 人が「まだ出さない」と回答したことと、添えた条件（閉じるのを待つ Issue の番号 `until`）の項目。人が「出す」と送るか条件が満ちるまで、
+# バージョンを出すかをもう一度問わず、出さない。残していなければ None（#6110）
+RELEASE_STOP = "release_stop"
 # 計画のリポジトリの、起動した版上げ（`ndf run --release`）の項目と、その状態: 動いている・版上げの PR の承認を待つ・承認を受けて続きの起動を待つ・
 # 失敗した。完了は計画に残さない（#6010）
 RELEASE_RUN = "release_run"
@@ -81,7 +84,7 @@ def new_entry() -> dict[str, Any]:
     `facts` は計画に出る Issue の題と開いた blocked by の相手、`facts_at` はそれを読んだ時刻（#5998）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
-        RELEASE_HELD: None, RELEASE_RUN: None,
+        RELEASE_HELD: None, RELEASE_STOP: None, RELEASE_RUN: None,
         FAILURES: {}, REPEATED: [], VERIFYING: [], APPROVALS: [], ANSWERS: [], BASE_RED: None, BASE_LOOSE: None, "leaving": False,
         "auth": {}, "locked": [], "blocked": [], UNBLOCK: [], "name": None, "foreign": [], priority.RANK: None, "version": None,
         SCOPE: None, AUTHORS: None, INSIDE: [], OUTSIDE: 0, FACTS: [], FACTS_AT: None, RETRIED: [],

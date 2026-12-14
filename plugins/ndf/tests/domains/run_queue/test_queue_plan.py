@@ -47,6 +47,7 @@ def answer(**over: Any) -> dict[str, Any]:
         "blocked_by": [],
         "release": None,
         "release_answered": False,
+        "release_until": None,
         "release_material": None,
         "ndf_bugs": [],
         "evidence": "値",
@@ -175,6 +176,9 @@ class Fake:
 
     def lift_merges(self, main: str) -> None:
         self.calls.append(("lift_merges",))
+
+    def issue_closed(self, main: str, number: int) -> bool:
+        return number in self.closed
 
     def reopen(self, main: str, number: int) -> bool:
         if number not in self.closed:

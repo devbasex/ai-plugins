@@ -26,6 +26,7 @@ from ndf.domains.queue.shape import (
     RELEASE_ASK,
     RELEASE_HELD,
     RELEASE_RUN,
+    RELEASE_STOP,
     REPEATED,
     RUNNING,
     VERIFYING,
@@ -50,6 +51,15 @@ SLOT, BLOCKED_BY, ACCOUNT_LIMIT, AUTH, PAUSED, OTHER_MACHINE = "slot", "blocked_
 BLOCKED, BLOCKED_SHOWN = "blocked", 20
 
 
+def stop_text(stop: Mapping[str, Any]) -> str:
+    """人の「まだ出さない」を残していることと、その解き方（#6110）。"""
+    until = f"か、#{stop['until']} が閉じると 1 回だけもう一度問う" if stop["until"] is not None else ""
+    return (
+        "人が「まだ出さない」と回答したので、バージョンを出すかをもう一度問わず、出さない。"
+        f"解くには ndf queue --ask で出すと回答する（例「minor で出す」「本番へ出す」）{until}"
+    )
+
+
 # 起動した版上げの状態 → 次のバージョンを出す見込みの種類と、項目の result。承認を受けたものの見込みは、ほかの出す前のバージョンと同じに決める
 _OF_RELEASE_RUN = {
     RUNNING: ("running", "running"),
@@ -63,7 +73,8 @@ def release_outlook(state: Mapping[str, Any], main: str) -> dict[str, Any]:
     """リポジトリ 1 つの次のバージョンを出す見込み（`ndf queue --status` で利用先の会話が読む。#5938）。
 
     `state` は見込みの種類: `asking`（人の回答を待つ。版上げの PR の承認を含む）・`running`（版上げが動いている）・`failed`（直近の版上げが失敗した）・`starting`（次に起動する）・`held`（デフォルトブランチの CI・認証・前のバージョンからの最短の間隔で止めている）・
-    `not_yet`（直近の判断は出さないと決めた）・`unjudged`（まだ判断していない）。`level` はバージョン種別、`reason` は判断の根拠の値。"""
+    `not_yet`（直近の判断は出さないと決めた）・`stopped`（人が「まだ出さない」と回答したのでもう一度問わない。#6110）・`unjudged`（まだ判断していない）。
+    `level` はバージョン種別、`reason` は判断の根拠の値。`stopped` では `reason` が止めの解き方で、`until` が添えた条件の Issue。"""
     entry = {**new_entry(), **state["repos"][main]}
     last = next((j for j in reversed(state["judgments"]) if j["repo"] == main and "answer" in j), None)
     out: dict[str, Any] = {
@@ -75,6 +86,8 @@ def release_outlook(state: Mapping[str, Any], main: str) -> dict[str, Any]:
         return {**out, "state": "asking", "level": ask["level"], "reason": ask["question"]}
     if (run := entry[RELEASE_RUN]) is not None and (kind := _OF_RELEASE_RUN[run["state"]][0]) is not None:
         return {**out, "state": kind, "level": run["level"], "reason": out["reason"] if run["reason"] is None else run["reason"]}
+    if (stop := entry[RELEASE_STOP]) is not None:
+        return {**out, "state": "stopped", "reason": stop_text(stop), "until": stop["until"]}
     if entry["release"]:
         held = [f"デフォルトブランチ {entry[BASE_RED]['branch']} の CI が落ちている"] if entry[BASE_RED] else []
         held += [f"認証が切れている（{kind}）" for kind in entry["auth"]]
