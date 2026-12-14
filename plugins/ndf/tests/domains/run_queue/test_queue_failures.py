@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from ndf.contracts import exit_codes
 from ndf.domains.queue import cli as queue_cli
-from ndf.domains.queue import notices, observe, plan
+from ndf.domains.queue import notices, observe, plan, shape
 from ndf.domains.queue.shape import initial, new_entry
 from ndf.domains.run import detach, record
 
@@ -205,3 +205,26 @@ def test_detach_は起動したセッションの行と次の待ちを返し_起
     assert queue_cli.main(["--detach"]) == exit_codes.code_of("precondition")
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert (out["cause"]["detail"], "next" in out) == ("作れない", False)
+
+
+def test_必須のチェックが現れない止まりは失敗に数えず_回数までは続きから流し直し_超えたら判断に渡す(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1]), answer()])
+    plan.turn(tmp_path, world, [MAIN])
+    world.states[1] = (shape.CHECK_MISSING, "merge", "#9 の必須のチェック e2e が現れない")
+    for tries in (1, 2):  # 回数は 2
+        world.calls.clear()
+        entry = plan.turn(tmp_path, world)["repos"][MAIN]
+        assert world.calls == [("launch", 1)]  # 判断を回さない
+        assert (entry["running"], entry["stuck"], entry[shape.RETRIED]) == ([1], [], [1] * tries)
+    entry = plan.turn(tmp_path, world)["repos"][MAIN]
+    assert ("judge" in [c[0] for c in world.calls], [s["issue"] for s in entry["stuck"]]) == (True, [1])
+    assert (entry["failures"], entry["repeated"], entry["running"], entry[shape.RETRIED]) == ({}, [], [], [])
+
+
+def test_スロットを待つ間の読み直しは_流し直しの回数に数えない() -> None:
+    world = Fake([])
+    world.states[1] = (shape.CHECK_MISSING, "merge", "現れない")
+    entry = {**new_entry(), "running": [1]}
+    for _ in range(4):  # 回数（2）を超えて読み直す
+        assert observe.observe_repo(world, MAIN, entry, None) == []
+    assert (entry["again"], entry[shape.RETRIED], entry["stuck"]) == ([1], [1], [])
