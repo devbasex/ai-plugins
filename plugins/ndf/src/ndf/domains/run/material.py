@@ -158,6 +158,17 @@ def merge_items(job: flow.Job, head: str, risks: Sequence[str]) -> dict[str, Ite
     )
 
 
+def pr_note(data: Mapping[str, Any]) -> str:
+    """PR の本文に載せる仕様の変化の説明（変わる前と後）と、設計を書いた回の判断（なぜ）。承認する人が既存の仕組みの上で読む（#6035）。
+
+    AI が説明を書かなかったときも、変化が無いと読ませないように、取れなかったと書く。"""
+    told = _told(data.get("approval_material")).behavior
+    found = f"- 変わる前: {told['before']}\n- 変わった後: {told['after']}" if told else f"取れなかった（{NOT_TOLD}）"
+    design = data.get("design_note")
+    why = f"\n\n判断（なぜ・決めたこと・捨てた案・前提）:\n\n{design['summary']}" if design else ""
+    return f"仕様の変化の説明:\n\n{found}{why}\n\n"
+
+
 def _included_pulls(ask: Mapping[str, Any]) -> Item:
     if ask.get("since") is None:
         return unavailable_item("前のバージョンからの変更を測れない")

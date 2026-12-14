@@ -31,10 +31,11 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf import child_command, contracts
-from ndf.adapters import ci, git, github, notify
+from ndf.adapters import ci, git, github, github_actions, notify
 from ndf.contracts import limits
 from ndf.core import places
 from ndf.domains.backlog import issues_gh
+from ndf.domains.project import measure_ci
 from ndf.domains.queue import account_state, authors, base_span, judge_materials, ndf_bug, run_progress, trigger
 from ndf.domains.queue.own_locks import tend_locks
 from ndf.domains.queue.priority import RANK
@@ -43,6 +44,7 @@ from ndf.domains.queue.shape import (
     ANSWERS,
     APPROVALS,
     FINISHED,
+    LOOSE,
     NEWER_VERSION,
     RELEASE_ASK,
     RELEASE_HELD,
@@ -57,6 +59,8 @@ from ndf.domains.run.outside import Failed, Outside
 PROMPT = "workflow/queue/judge.md"
 SCHEMA = "workflow/queue/judge.schema.json"
 LIMIT = "queue.judge"
+# 定期実行の起動のイベント。このイベントで動いたチェックの失敗では、デフォルトブランチのマージを止めない（#6094）
+SCHEDULE = "schedule"
 # バージョンを出す `ndf run --release` を起動したときの、このプロセスの起動の表のキー
 RELEASE = 0
 # 判断の材料に載せる、リポジトリの計画の項目
@@ -136,10 +140,25 @@ class World:
         return sum(debt.changed_lines(repo_git, since, until, ndf_settings.load(Path(main)).debt))
 
     def base_ci(self, main: str) -> Optional[dict[str, Any]]:
-        """デフォルトブランチの最新のコミットの CI が落ちていれば、ブランチ・コミット・落ちたチェックの名前。落ちていなければ None。"""
+        """デフォルトブランチの最新のコミットの CI が落ちていれば、ブランチ・コミット・マージを止める落ちたチェック（`failed`）と、
+        止めない落ちたチェック（`loose`。必須のチェックでないか、定期実行 `schedule` で動いたもの。#6094）の名前。落ちていなければ None。"""
         _git, branch, head = self._base(main)
-        failed = [c.name for c in ci.latest(self._hub(main).check_runs(head)) if c.failed]
-        return {"branch": branch, "commit": head, "failed": failed} if failed else None
+        hub = self._hub(main)
+        failed = [c for c in ci.latest(hub.check_runs(head)) if c.failed]
+        if not failed:
+            return None
+        required = set(measure_ci.required_contexts(hub.branch_rules(branch)))
+        scheduled = {r["check_suite_id"] for r in github_actions.commit_runs(hub, head) if r["event"] == SCHEDULE}
+        holding = [c.name for c in failed if c.name in required and c.suite not in scheduled]
+        return {"branch": branch, "commit": head, "failed": holding, LOOSE: [c.name for c in failed if c.name not in holding]}
+
+    def reopen(self, main: str, number: int) -> bool:
+        """Issue が閉じていれば開き直す。開き直したか（#6094）。"""
+        hub = self._hub(main)
+        if not issues.is_closed(hub, number):
+            return False
+        hub.rest("PATCH", f"/repos/{hub.repo}/issues/{int(number)}", {"state": "open"})
+        return True
 
     def hold_merges(self, main: str, fix: Optional[int], reason: str) -> None:
         order.hold_merges(self._run_folder(main), fix, reason)
@@ -272,7 +291,9 @@ class World:
         """判断の材料。Issue ごとに最後の `ndf run` の結果（`partial` なら満たしていない受け入れ条件）と本文の `## 進行` を添え、
         `partial` で終わった開いている Issue を `verifying`（確かめ待ち。`## 進行` があれば確かめが済んだ）に並べる（#5906）。"""
         hub = self._hub(main)
-        rows = report.progress_rows(self._run_folder(main))
+        folder = self._run_folder(main)
+        rows = report.progress_rows(folder)
+        faults = run_progress.confirmed_faults(rows, stops.read(folder))
         opened, verifying, foreign = judge_materials.open_issues(hub, rows)
         merged: list[dict[str, Any]] = []
         if entry["last"] is not None:
@@ -288,6 +309,7 @@ class World:
             "issues": opened,
             "merged_pulls": merged,
             "runs": [r for r in rows if r["result"] not in FINISHED],
+            "ndf_faults": [dict(note) for note in faults.values()],
             VERIFYING: verifying,
             "downstream": _read_or_error(lambda: self.downstream(main)),
             "unreleased": _read_or_error(lambda: self.release_scope(main)),
@@ -318,9 +340,14 @@ class World:
     def _ndf_hub(self) -> github.GitHub:
         return github.GitHub(ndf_bug.NDF_REPO, github.client())
 
-    def report_ndf(self, main: str, source: int, title: str, text: str) -> int:
-        """NDF の不具合を NDF のリポジトリへ起票し、番号を返す（`ndf_bug.report_bug`）。"""
-        return ndf_bug.report_bug(self._hub(main), self._ndf_hub(), main, source, title, text)
+    def ndf_fault(self, main: str, number: int) -> Optional[Mapping[str, Any]]:
+        """Issue の止まりの原因が NDF のコードにあると記録から確かめられれば、その止まりの記録。確かめられなければ None（#6075）。"""
+        notes = stops.read(self._run_folder(main), [number])
+        return run_progress.confirmed_faults(self._rows(main, [number]), notes).get(number)
+
+    def report_ndf(self, main: str, source: int, fault: Mapping[str, Any], title: str, text: str) -> int:
+        """止まりの記録 `fault` で確かめた NDF の不具合を NDF のリポジトリへ起票し、番号を返す（`ndf_bug.report_bug`）。"""
+        return ndf_bug.report_bug(self._hub(main), self._ndf_hub(), main, source, ndf_bug.Bug(fault, title, text))
 
     def _start(self, main: str, key: int, *args: str) -> None:
         # AI のアカウントは ndf run が起動するたびに登録簿から選ぶ（#5857）

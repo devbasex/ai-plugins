@@ -15,7 +15,7 @@ def test_デフォルトブランチの_CI_が落ちている間はマージを�
     world = Fake([answer(queue=[1, 2, 3]), answer(queue=[3, 2])], concurrency=1)
     plan.turn(tmp_path, world, [MAIN])  # 1 を流している
     world.calls.clear()
-    world.red = {"branch": "main", "commit": "c9", "failed": ["pytest"]}
+    world.red = {"branch": "main", "commit": "c9", "failed": ["pytest"], "loose": []}
     world.states[1] = ("stopped", "check", "検査が落ちた")  # 判断が回り、待ち行列を並べ替える
     state = plan.turn(tmp_path, world)
     entry = state["repos"][MAIN]
@@ -44,7 +44,7 @@ def test_デフォルトブランチの_CI_が落ちている間はマージを�
 def test_作業せずに終わった直す_Issue_を_同じコミットの間は続けて流し直さない(tmp_path: Path, ended: Any) -> None:
     world = Fake([answer(queue=[1, 2]), answer()], concurrency=1)
     plan.turn(tmp_path, world, [MAIN])  # 1 がスロットを埋め、2 が待つ
-    world.red = {"branch": "main", "commit": "c9", "failed": ["pytest"]}
+    world.red = {"branch": "main", "commit": "c9", "failed": ["pytest"], "loose": []}
     plan.turn(tmp_path, world)  # 直す Issue 900 を流す
     world.calls.clear()
     world.states[900] = ended
@@ -71,7 +71,7 @@ def test_直す_Issue_はスロットが埋まっていても起動する(tmp_pa
     world = Fake([answer(queue=[1, 2])], concurrency=1)
     plan.turn(tmp_path, world, [MAIN])  # 1 がスロットを埋める
     world.calls.clear()
-    world.red = {"branch": "main", "commit": "c9", "failed": ["pytest"]}
+    world.red = {"branch": "main", "commit": "c9", "failed": ["pytest"], "loose": []}
     state = plan.turn(tmp_path, world)
     assert [c for c in world.calls if c[0] == "launch"] == [("launch", 900)]  # 流している 1 はマージで待つので、詰まらせない
     assert state["repos"][MAIN]["running"] == [1, 900] and state["repos"][MAIN]["queue"] == [2]

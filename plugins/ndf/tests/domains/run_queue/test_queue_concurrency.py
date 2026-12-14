@@ -103,8 +103,8 @@ def test_承認待ちと止まったものは数えず_代わりに次を流す(
     assert ([a["issue"] for a in entry["approvals"]], [s["issue"] for s in entry["stuck"]]) == ([1], [2])
 
 
-def test_直す_Issue_の続きは上限を超えて起動し_ほかの続きと承認の回答は空きを待つ() -> None:
+def test_直す_Issue_の続きと承認の回答は上限を超えて起動し_ほかの続きは空きを待つ() -> None:
     given = [{"issue": 4, "approved": True, "reason": None}]
     entry = {**shape.new_entry(), "running": [1, 2, 3], "again": [2, 3], "answers": given, "base_red": {"branch": "main", "issue": 2}}
     state = {**shape.initial(), "repos": {MAIN: entry}, concurrency.LIMIT: 1}
-    assert starts.plan_starts(state, Fake([], concurrency=9), False) == [(MAIN, 2, "again")]
+    assert starts.plan_starts(state, Fake([], concurrency=9), False) == [(MAIN, 4, "approve"), (MAIN, 2, "again")]

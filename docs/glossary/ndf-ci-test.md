@@ -25,6 +25,7 @@
 | ジョブの識別子 | — | CI のジョブを指す `<ワークフローのファイルのパス>#<job id>`。`#<job id>` を省くとそのファイルのジョブすべてを指す。設定の suites[].ci_jobs と test.ci_exempt が使う | — | — | `docs/specifications/cross-refactoring-lint-suite-and-ci-coverage.md` |
 | 除外したジョブ | `ci_exempt` | 手元の検証で走らせないと定義したジョブ。設定の test.ci_exempt に理由と組で書く | — | — | `docs/specifications/cross-refactoring-lint-suite-and-ci-coverage.md` |
 | 必須のチェック | — | ブランチの ruleset の required_status_checks に context の名前で載ったチェック。落ちるか結果が無いとマージを塞ぐ | — | — | `docs/specifications/ci-required-checks-reconcile.md` |
+| 定期実行 | `schedule` | ワークフローの実行のうち、起動のイベントが schedule のもの。ndf queue はデフォルトブランチの先頭でこれと必須でないチェックが落ちても、Issue にするだけでマージを止めない（#6094） | — | — | — |
 | チェックの名前 | — | ジョブの結果が Pull Request に載るときの名前。ジョブの name:（無ければ job id）に matrix の値が付いたもの。必須のチェックはこの名前で検証する | — | — | `docs/specifications/ci-required-checks-reconcile.md` |
 | 必須にしないジョブ | — | 必須のチェックとの突き合わせで差に数えないと、理由と組で定義したジョブ | — | — | `docs/specifications/ci-required-checks-reconcile.md` |
 | 突き合わせのチェック | — | ワークフローのジョブから決まるチェックの名前と、マージ先のブランチの必須のチェックと、必須のチェックの設定を突き合わせ、差があれば落ちるチェック | — | — | `docs/specifications/ci-required-checks-reconcile.md` |

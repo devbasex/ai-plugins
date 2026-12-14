@@ -31,8 +31,8 @@ def _notices(state: Mapping[str, Any], pause: Any) -> list[tuple[str, str, str, 
             out.append((f"{main}|release|{ask['level']}", main, "approval", ask["level"], ask["question"]))
         for r in entry[REPEATED]:
             numbers = " ".join(f"#{n}" for n in r["issues"])
-            text = f"同じ失敗（{r['kind']}）で {numbers} を流すのをやめた。原因の Issue #{r['cause']}"
-            out.append((f"{main}|repeated|{r['kind']}", main, "failure", f"#{r['cause']}", text))
+            text = f"同じ失敗（{r['kind']}）で {numbers} を流すのをやめた"
+            out.append((f"{main}|repeated|{r['kind']}", main, "failure", f"#{r['issues'][0]}", text))
     if pause is not None and state["repos"] and slots_used(state) == 0:
         first = next(iter(state["repos"]))
         out.append(("paused", first, "done", "queue", "中断が済んだ。流している ndf run はすべて止まった。ndf queue --resume で続ける"))

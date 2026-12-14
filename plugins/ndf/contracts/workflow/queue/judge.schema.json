@@ -128,7 +128,7 @@
     },
     "ndf_bugs": {
       "type": "array",
-      "description": "止まりの理由が NDF（ndf run・ndf queue などの工程）の不具合と判断した止まった Issue。ndf queue が NDF のリポジトリ（公開）へ起票し（同じ題の開いた Issue があれば本文に追記）、止まった Issue の blocked by に足して、直しが閉じるまで流さない（#5897）。queue には入れない",
+      "description": "材料の ndf_faults にある止まりのうち、NDF の不具合と判断した Issue。ndf_faults に無い Issue は起票しない（#6075）。ndf queue が NDF のリポジトリ（公開）へ起票し（同じ題か同じ原因の開いた Issue があれば本文に追記）、止まった Issue の blocked by に足して、直しが閉じるまで流さない（#5897）。queue には入れない",
       "items": {
         "type": "object",
         "additionalProperties": false,

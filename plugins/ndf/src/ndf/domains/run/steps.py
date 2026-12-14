@@ -17,7 +17,7 @@ from ndf.adapters.git import MERGE_HEAD, Git
 from ndf.adapters.github_pulls import issue_link
 from ndf.adapters.secret_lines import redact
 from ndf.core import json_pointer, places, uv_share
-from ndf.domains.run import children, compose, deploys, destination, gate, leftover, order, regenerate, reviews, room, terms
+from ndf.domains.run import children, compose, deploys, destination, gate, leftover, material, order, regenerate, reviews, room, terms
 from ndf.domains.run import switch as mode_switch
 from ndf.domains.run.docs import docs
 from ndf.domains.run.flow import Action, Job, definition_file
@@ -180,7 +180,7 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     if "pr" not in data:
         note = f"Docs: {data['docs']}\n\n" if data.get("docs_asked") else ""
         mode = f"Mode: {data['mode']}（{data['mode_reason']}）\n\n" if "mode" in data else ""
-        body = f"{_issue_line(job)}{data['summary']}\n\n{mode}{reviews.review_note(data)}{note}{_close_line(job)}\n"
+        body = f"{_issue_line(job)}{data['summary']}\n\n{material.pr_note(data)}{mode}{reviews.review_note(data)}{note}{_close_line(job)}\n"
         job.save(pr=job.outside.create_pr(data["branch"], data["base"], data["title"], body))
         job.say(f"PR #{data['pr']} を出した")
 
@@ -266,16 +266,13 @@ def _verify_body(job: Job, target: str) -> str:
 
 
 def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """CI を待ってマージする。マージの前に、変えたファイルの重なる押さえ（`order`）と、デフォルトブランチの CI が落ちている間の止め
-    （`order.wait_base`）があれば待つ。
-
-    衝突を `order.HOLD_AFTER` 回解いた PR は、マージされるまで順番を押さえる（解く間も押さえ続ける）。"""
+    """CI を待ってマージする。CI を待つ前に、マージの順番（`order`）を押さえ、変えたファイルの重なる先の PR と、デフォルトブランチの
+    CI が落ちている間の止め（`order.wait_base`）があれば待つ。順番は、マージされるまで（衝突を解く間・失敗を直す間も）押さえ続ける。"""
     tree = job.tree
     while True:
         _push_checked(job, step, Git(tree))  # 前の実行が検査で止まり、push せずに残したマージも含む
         files = order.pr_files(job)
-        if job.data["conflicts"] >= order.HOLD_AFTER:
-            order.claim_turn(job, files)
+        order.claim_turn(job, files)
         order.wait_turn(job, files, step["seconds"], step["interval"])
         order.wait_base(job, step["interval"])
         try:
@@ -288,19 +285,8 @@ def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
             break
         except Behind as behind:
             job.say(f"{behind} → マージ先を作業場所へマージする")
-            _take_base_or_claim(job, Git(tree), files, step["seconds"])
-    if job.data.get("hold"):
-        order.drop_turn(job)
-
-
-def _take_base_or_claim(job: Job, git: Git, files: list[str], seconds: float) -> None:
-    """マージ先を作業場所へマージする。衝突して、これから解く衝突で押さえる回数に届くなら、解く前に順番を押さえる。"""
-    try:
-        _take_base(job, git, seconds)
-    except Conflict:
-        if job.data["conflicts"] + 1 >= order.HOLD_AFTER:
-            order.claim_turn(job, files)
-        raise
+            _take_base(job, Git(tree), step["seconds"])
+    order.drop_turn(job)
 
 
 def _push_checked(job: Job, step: Mapping[str, Any], git: Git) -> None:

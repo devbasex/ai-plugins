@@ -3488,6 +3488,12 @@
       "source": "docs/specifications/ci-required-checks-reconcile.md"
     },
     {
+      "term": "定期実行",
+      "context": "ndf-ci-test",
+      "meaning": "ワークフローの実行のうち、起動のイベントが schedule のもの。ndf queue はデフォルトブランチの先頭でこれと必須でないチェックが落ちても、Issue にするだけでマージを止めない（#6094）",
+      "code": "schedule"
+    },
+    {
       "term": "チェックの名前",
       "context": "ndf-ci-test",
       "meaning": "ジョブの結果が Pull Request に載るときの名前。ジョブの name:（無ければ job id）に matrix の値が付いたもの。必須のチェックはこの名前で検証する",
@@ -9121,7 +9127,7 @@
     {
       "term": "止まりの記録",
       "context": "ndf-durable",
-      "meaning": "ndf run が Issue ごとに残す、停止理由を文と別に表す種類（kind: login_missing・usage_limit・input_wait・relaunch_limit・check_missing）と種類ごとの値と理由の文。記録の保存先の stops/<番号>.json にあり、--status が items[].stop に添える。--detach で始める前に止まった Issue も、これで理由を後から読める",
+      "meaning": "ndf run が Issue ごとに残す、停止理由を文と別に表す種類（kind: login_missing・usage_limit・input_wait・relaunch_limit・check_missing・ndf_fault）と種類ごとの値と理由の文。記録の保存先の stops/<番号>.json にあり、--status が items[].stop に添える。--detach で始める前に止まった Issue も、これで理由を後から読める",
       "source": "docs/ndf/detail/run.md",
       "code": "stops"
     },
@@ -9145,6 +9151,13 @@
       "meaning": "ndf run が工程を始めるときに Issue に掛け、done・partial と、掛けた後に Issue が閉じていたときに外す、マシン間の期限つきのマーカー（git ref refs/ndf/lock/<番号>）。指すコミットにマシンの名前・掛けた時刻・期限を持つ。待ち行列に並べただけの Issue には掛けない。期限の切れたロックは別のマシンが取り直す",
       "source": "plugins/ndf/src/ndf/domains/run/lock.py",
       "code": "refs/ndf/lock"
+    },
+    {
+      "term": "マージの順番の押さえ",
+      "context": "ndf-parallel",
+      "meaning": "merge の工程に着いた ndf run の Issue が、マージされるまで記録と Issue のロックに書いておく、押さえた時刻と実際に変えたファイル。ファイルの重なる後の PR はこれが消えるまでマージを待つ",
+      "source": "plugins/ndf/src/ndf/domains/run/order.py",
+      "code": "hold"
     },
     {
       "term": "版上げのロック",
@@ -9290,6 +9303,13 @@
       "context": "ndf-design",
       "meaning": "新しい構成要素や機能を本番で使い始める前に満たすことと、その確かめ方を並べた、設計書の「運用」のセクションの表",
       "source": "plugins/ndf/skills/design/references/operations.md"
+    },
+    {
+      "term": "見回りで流し直す続き",
+      "context": "ndf-parallel",
+      "meaning": "`ndf queue` が休みの読み直しで見つけた、必須のチェックが現れずに止まった `ndf run` を、判断を待たずに止まった工程から起動する続き。承認の回答を渡す続きと同じく、スロットの空きを待たずに起動し、一時的に上限を超えてよい",
+      "code": "patrol",
+      "source": "docs/ndf/detail/queue.md"
     }
   ]
 }
