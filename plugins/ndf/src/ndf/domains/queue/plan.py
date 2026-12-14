@@ -58,7 +58,7 @@ STALLED = "no_progress"
 STUCK = frozenset({flow.STOPPED, flow.WAITING, halt.USER_STOP, STALLED})
 # 止まった `ndf run` の続きを起動する種類（ほかは新しく流す `start` と、バージョンの幅の `ndf run --release`）
 AGAIN, START = "again", "start"
-# 判断の AI が選べば自動で出すバージョン種別。ほかの種別は人に問う（#5904）
+# 判断の AI が選べば自動で出すバージョン種別。ほかの種別と、承認が必要なフェーズでは人に問う（#5904・#5920）
 AUTO_LEVEL = "patch"
 # 計画の `judgments` に残す直近の判断の数（すべての判断はステップの出力に残る）
 KEPT = 20
@@ -368,6 +368,8 @@ def queue_judge(main: str, state: Mapping[str, Any], seen: Mapping[str, Any]) ->
     out = {"answer": answer, "usd": usd}
     if "verifying" in materials:  # 開いている Issue のうち partial で終わったもの（材料を集めた時点の GitHub と ndf run の記録）
         out["verifying"] = list(materials["verifying"])
+    if "rules" in materials:  # リポジトリの決まり（フェーズ・承認・リリースの形。#5920）
+        out["rules"] = dict(materials["rules"])
     return out
 
 
@@ -445,21 +447,30 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
                 errors.append(f"#{item['issue']} の本文に追記できない: {exc}")
         entry["queue"], entry["asks"] = queue, answer["ask"]
         entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in set(queue) | closed]
-        _settle_release(world, main, entry, answer, answered=any(w["repo"] == main for w in wishes), errors=errors)
+        _settle_release(world, main, entry, judged, answered=any(w["repo"] == main for w in wishes), errors=errors)
     state["judgments"] = [*state["judgments"], judgment][-KEPT:]
     return state
 
 
-def _settle_release(world: World, main: str, entry: dict[str, Any], answer: Mapping[str, Any], answered: bool, errors: list[str]) -> None:
+def release_needs_approval(judged: Mapping[str, Any]) -> bool:
+    """判断の材料のリポジトリの決まり（`rules`）で、本番へ入れる前に人の承認が必要か。決まりが無ければ偽（#5920）。"""
+    if "rules" not in judged:
+        return False
+    return bool(judged["rules"]["approval"]["production"])
+
+
+def _settle_release(world: World, main: str, entry: dict[str, Any], judged: Mapping[str, Any], answered: bool, errors: list[str]) -> None:
     """バージョンを出す判断を計画へ写す。PATCH は出す。MINOR・MAJOR は質問（`release_ask`）にし、人の回答を受けたらそのバージョン種別で出す。
+    リポジトリの決まりで本番へ入れる前に承認が必要（`release_needs_approval`。運用中のフェーズ）なら、PATCH も質問にする（#5920）。
 
     人の回答は `--ask` の要望で届き、判断の AI が `release_answered` で示す。要望が無い判断の `release_answered` は回答とみなさない。"""
     entry.setdefault("release_ask", None)
-    level = answer["release"]
+    answer = judged["answer"]
+    level, approval = answer["release"], release_needs_approval(judged)
     if entry["release_ask"] is not None and answered and answer.get("release_answered"):
         entry["release_ask"], entry["release"] = None, level  # 「まだ出さない」は null
         return
-    if level is None or level == AUTO_LEVEL:
+    if level is None or (level == AUTO_LEVEL and not approval):
         entry["release"] = level or entry["release"]
         return
     try:
@@ -468,8 +479,9 @@ def _settle_release(world: World, main: str, entry: dict[str, Any], answer: Mapp
         errors.append(f"前のバージョンからの変更の量を測れない: {exc}")
         scope = {"since": None, "lines": None, "pulls": []}
     pulls = "".join(f" #{p['number']}" for p in scope["pulls"])
+    why = "本番へ入れる前に承認が必要なフェーズなので問う。" if approval else ""
     question = (
-        f"{level} でバージョンを出すか（前のバージョン {scope['since']} から {scope['lines']} 行・PR {len(scope['pulls'])} 本{pulls}）。"
+        f"{why}{level} でバージョンを出すか（前のバージョン {scope['since']} から {scope['lines']} 行・PR {len(scope['pulls'])} 本{pulls}）。"
         f"ndf queue --ask で回答する（例「{level} で出す」「PATCH で出す」「まだ出さない」）"
     )
     entry["release_ask"] = {"level": level, "question": question, "evidence": answer["evidence"], **scope}
