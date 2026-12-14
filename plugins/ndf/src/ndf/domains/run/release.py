@@ -18,8 +18,8 @@
 
 出した後に、前のバージョンから今のバージョンまでの負債を測り、決めた量を超えたらリファクタリングの Issue を 1 件起票する（`debt`。#5800）。
 
-初期開発でないリポジトリ（フェーズの設定が無いものを含む）で、版上げの PR が開発のブランチから本番ブランチへ入る設定（`merge_base_branch`・`release_branch`）では、CI の後・マージの前に
-人の承認を待つ（`ApprovalWaiting`。#5851）。承認を求めた PR と先頭を記録（`release-approval.json`）に残し、`approve` が渡されても
+フェーズによらず、版上げの PR が開発のブランチから本番ブランチへ入る設定（`merge_base_branch`・`release_branch`）では、CI の後・マージの前に
+人の承認を待つ（`ApprovalWaiting`。#5851・#6065）。承認を求めた PR と先頭を記録（`release-approval.json`）に残し、`approve` が渡されても
 先頭が変わっていれば承認にせず、もう一度承認を求める。マージは承認した先頭を `expect_head` にして送る。
 """
 
@@ -41,7 +41,7 @@ from ndf.core import branch_strategy, places
 from ndf.domains.project import measure_ci
 from ndf.domains.release import assemble, forms_decide, gather, included_decide, names_decide, ndf_settings, notes_decide, record_decide
 from ndf.domains.release import version_decide, version_store
-from ndf.domains.run import debt, deploys, destination, gate, issues, lock, report
+from ndf.domains.run import debt, deploys, gate, issues, lock, report
 from ndf.domains.worktree import repo as worktrees
 
 T = TypeVar("T")
@@ -241,11 +241,10 @@ def _remove_place(run: _Run, path: Path) -> None:
 
 
 def _hold_for_approval(run: _Run, pull: github.Pull, approve: bool) -> None:
-    """初期開発でないリポジトリで、開発のブランチから本番ブランチへ入る版上げの PR は、承認した先頭でなければ `ApprovalWaiting` で止まる。
+    """開発のブランチから本番ブランチへ入る版上げの PR は、承認した先頭でなければ `ApprovalWaiting` で止まる。
 
-    フェーズは `ndf run` の Issue・`ndf queue` と同じく、開発のブランチの先頭にコミットされた設定から読む。"""
-    phase = branch_strategy.project_phase(destination.project_at(run.git.workdir(), run.tip))
-    if run.source == run.target or not destination.guarded(phase):
+    ブランチが別の設定は承認の設定（`approval`）を必ず持つので、フェーズを見ない（`Strategy.production_approval`。#6065）。"""
+    if run.source == run.target:
         return
     folder = places.prepare("ndf-run", run.git.workdir())
     path = folder / APPROVAL_FILE

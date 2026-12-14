@@ -235,6 +235,35 @@ def test_設定の無いリポジトリでも決まりと材料が作れ_宛て�
     assert _material(world_mod.World(1), monkeypatch, tmp_path, rules)["rules"] == rules
 
 
+def _marked(kind: str, *envs: dict[str, Any]) -> dict[str, Any]:
+    """本番ブランチの環境 `envs`（承認の明示の設定など）を足したブランチ戦略の設定。"""
+    strategy = section(kind)
+    strategy["deploy_environments"] = [{"name": f"e{i}", "role": "production", "channel": "production", **e} for i, e in enumerate(envs)]
+    return strategy
+
+
+@pytest.mark.parametrize(
+    ("phase", "strategy", "asks"),
+    [
+        ("initial", section("web-develop"), True),
+        ("initial", section("mobile"), True),
+        ("initial", _marked("web-develop", {"approval": False}), True),  # 矛盾は問う側に倒す
+        ("initial", {"kind": 1}, True),  # 読めない設定も問う
+        ("initial", section("plugin"), False),
+        ("production", section("plugin"), True),
+        ("initial", _marked("plugin", {"approval": True}), True),
+        ("production", _marked("plugin", {"approval": False}), False),
+        ("production", _marked("plugin", {"approval": False}, {}), True),  # 書いていない環境があればフェーズで決める
+        ("initial", _marked("plugin", {"approval": False}, {"approval": True}), True),
+    ],
+)
+def test_本番へ入れる承認の要否は_明示の設定を先に見て_無いときだけフェーズで決める(
+    phase: str, strategy: dict[str, Any], asks: bool
+) -> None:
+    rules = judge_materials.repo_rules({"phase": phase, "branch_strategy": strategy}, "main")
+    assert rules["approval"]["production"] is asks
+
+
 def test_承認の材料は_ndf_run_の記録から読み_人の回答は_approve_か_reject_を付けて_ndf_run_を起動する(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

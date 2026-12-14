@@ -44,7 +44,7 @@ if TYPE_CHECKING:
 
 # 要望の中の Issue の番号
 _ISSUE = re.compile(r"#(\d+)")
-# 判断の AI が選べば自動で出すバージョン種別。ほかの種別と、承認が必要なフェーズでは人に問う（#5904・#5920）
+# 判断の AI が選べば自動で出すバージョン種別。ほかの種別と、承認が必要なリポジトリでは人に問う（#5904・#5920）
 AUTO_LEVEL = "patch"
 
 
@@ -178,7 +178,7 @@ def release_unversioned(judged: Mapping[str, Any]) -> bool:
 def _release_question(level: str, scope: Mapping[str, Any], approval: bool, unversioned: bool) -> str:
     """バージョンを出すかの質問の文。版数を持たないリポジトリでは幅を添えず、本番へ出すかだけを問う（#5919）。"""
     pulls = "".join(f" #{p['number']}" for p in scope["pulls"])
-    why = "本番へ入れる前に承認が必要なフェーズなので問う。" if approval else ""
+    why = "本番へ入れる前に承認が必要なリポジトリなので問う。" if approval else ""
     if unversioned:
         return (
             f"{why}本番へ出すか（{scope['since']} から {scope['lines']} 行・PR {len(scope['pulls'])} 本{pulls}）。"
@@ -192,7 +192,7 @@ def _release_question(level: str, scope: Mapping[str, Any], approval: bool, unve
 
 def _settle_release(world: World, main: str, entry: dict[str, Any], judged: Mapping[str, Any], answered: bool, errors: list[str]) -> None:
     """バージョンを出す判断を計画へ写す。PATCH は出す。MINOR・MAJOR は質問（`release_ask`）にし、人の回答を受けたらそのバージョン種別で出す。
-    リポジトリの決まりで本番へ入れる前に承認が必要（`release_needs_approval`。運用中のフェーズ）なら、PATCH も質問にする（#5920）。
+    リポジトリの決まりで本番へ入れる前に承認が必要（`release_needs_approval`）なら、PATCH も質問にする（#5920）。
     版数を持たないリポジトリ（`release_unversioned`）は幅を選ばず、出すかだけを決める。出すときは承認が必要なら質問にし、必要でなければ出す。
     `ndf run --release` は幅を求めるので PATCH で起動する（#5919）。
 

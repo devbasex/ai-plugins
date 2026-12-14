@@ -1,6 +1,6 @@
 """`ndf run` の本番へのマージの承認の材料と、承認の工程（#5851）。
 
-初期開発（`initial`）でないリポジトリだけで、本番ブランチへのマージの前に人の承認を取る（`destination.guarded`）。
+承認が必要なリポジトリだけで、本番ブランチへのマージの前に人の承認を取る（明示の設定が無ければフェーズで決める。`destination.production_guarded`）。
 材料は、含む PR・検証環境での確かめの結果（検証ブランチのデプロイの URL）・未検証の危険で、無い材料は「無し」でなく名前で書く。
 人が一度で判断でき、空の欄を「問題なし」と読まないようにするためである（11 系の `ndf-release-approval-materials.md` を継承）。
 承認の工程（`approve_merge`）は承認した先頭を記録の `merge_approved_head` に残し、マージの工程はその先頭でだけマージする。
@@ -117,10 +117,12 @@ def release_material(
 
 
 def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """初期開発でないリポジトリで本番ブランチへマージする前に、承認を待つ。承認した先頭（記録の `merge_approved_head`）がそのままなら、もう一度は求めない。
+    """承認が必要なリポジトリ（`destination.production_guarded`）で本番ブランチへマージする前に、承認を待つ。承認した先頭（記録の `merge_approved_head`）がそのままなら、もう一度は求めない。
 
-    回答の後に作業ブランチの先頭が、止まったときに見せた先頭（記録の `approval.head`）から進んでいれば、承認にせず、もう一度承認を求める。"""
-    if not destination.guarded(destination.base_phase(job)) or job.data["base"] != destination.production(job):
+    回答の後に作業ブランチの先頭が、止まったときに見せた先頭（記録の `approval.head`）から進んでいれば、承認にせず、もう一度承認を求める。
+    工程の `explicit` が真（初期開発のモード）なら、フェーズを見ず、承認の明示の設定があるときだけ待つ。"""
+    judge = destination.explicit_approval if step.get("explicit") else destination.production_guarded
+    if not judge(destination.project(job)) or job.data["base"] != destination.production(job):
         job.skip()
         return
     head = Git(job.tree).rev_parse("HEAD")

@@ -13,9 +13,10 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.domains.queue import account_usage, authors, observe, plan, priority, settle, shape, starts, status, trigger
+from ndf.domains.queue import account_usage, authors, judge_materials, observe, plan, priority, settle, shape, starts, status, trigger
 from ndf.domains.queue.pause import PAUSE
 from ndf.domains.run import halt, record
+from strategy_fixture import section
 
 MAIN = "/repo/a"
 MATERIAL = {"what": "本番へのマージ", "pulls": ["https://github.com/o/r/pull/9"], "head": "abc", "risks": ["無し"]}
@@ -323,17 +324,17 @@ def test_判断が_minor_major_なら版上げを起動せず質問にし_ほか
     assert state["repos"][MAIN]["release_ask"]["level"] == level  # 回答するまで質問は残る
 
 
-def test_承認が必要なフェーズでは_patch_でも版上げを起動せず本番へ出すことを人に問う(tmp_path: Path) -> None:
-    class Production(Fake):
+@pytest.mark.parametrize(("phase", "level"), [("production", "patch"), ("initial", "patch"), ("initial", "minor")])
+def test_承認が必要なリポジトリでは_patch_でも版上げを起動せず本番へ出すことを人に問う(tmp_path: Path, phase: str, level: str) -> None:
+    rules = judge_materials.repo_rules({"phase": phase, "branch_strategy": section("web-develop")}, "develop")
+
+    class Gated(Fake):
         def materials(self, main: str, entry: Any, looked: Any, wishes: Any) -> dict[str, Any]:
-            rules = {"phase": "production", "approval": {"production": True, "target": "release_pr", "via": "gate"}}
             return {**super().materials(main, entry, looked, wishes), "rules": rules}
 
-    world = Production([answer(release="patch")])
-    state = plan.turn(tmp_path, world, [MAIN])
-    ask = state["repos"][MAIN]["release_ask"]
-    assert (state["repos"][MAIN]["release"], ask["level"]) == (None, "patch")
-    assert "承認が必要" in ask["question"]
+    world = Gated([answer(release=level)])
+    entry = plan.turn(tmp_path, world, [MAIN])["repos"][MAIN]
+    assert (entry["release"], entry["release_ask"]["level"]) == (None, level) and "承認が必要" in entry["release_ask"]["question"]
     assert not any(c[0] == "release" for c in world.calls)
 
 

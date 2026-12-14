@@ -94,14 +94,14 @@ class Strategy:
         """環境（`deploy_environments`。無ければ空。書き換えない。#5465）。"""
         return self.section[ENVIRONMENTS] if ENVIRONMENTS in self.section else []
 
-    def environment_of(self, branch: str) -> Optional[tuple[int, dict]]:
-        """ブランチ `branch` へのマージが反映する環境の位置と 1 件。`channel` は `branches` の値へ置き換えて比べる。無ければ None。"""
+    def environments_of(self, branch: str) -> list[tuple[int, dict]]:
+        """ブランチ `branch` へのマージが反映する環境の位置と 1 件のすべて。`channel` は `branches` の値へ置き換えて比べる。"""
         names = {"production": self.production, "base": self.base}
-        for i, env in enumerate(self.environments):
-            target = env["branch"] if "branch" in env else names[env["channel"]]
-            if target == branch:
-                return i, env
-        return None
+        return [(i, e) for i, e in enumerate(self.environments) if (e["branch"] if "branch" in e else names[e["channel"]]) == branch]
+
+    def environment_of(self, branch: str) -> Optional[tuple[int, dict]]:
+        """ブランチ `branch` へのマージが反映する環境のうち、先頭の位置と 1 件。無ければ None。"""
+        return next(iter(self.environments_of(branch)), None)
 
     def merge_approval(self, branch: str) -> Optional[tuple[bool, str]]:
         """ブランチ `branch` へのマージを承認に数えるか（承認が必要か）と、その根拠の設定の位置（JSON Pointer）。
@@ -115,6 +115,19 @@ class Strategy:
         if "approval" in env:
             return env["approval"], f"/{ENVIRONMENTS}/{i}/approval"
         return env["role"] in APPROVED_ROLES, f"/{ENVIRONMENTS}/{i}/role"
+
+    def production_approval(self) -> Optional[bool]:
+        """本番ブランチへのマージに人の承認が必要かの明示の設定。フェーズで決めるときは None（#6065）。
+
+        ベースブランチと本番ブランチが別なら、本番へ入るのは版上げの PR で、必須の `approval` がその承認の設定なので、常に真
+        （環境の `approval: false` と矛盾しても問う側に倒す）。同じなら `approval` はどのリポジトリにもあり意思を表さないので、
+        本番ブランチの環境の `approval` だけを見る。1 つでも真なら真、すべてが偽なら偽、書いていない環境があれば None。"""
+        if self.base != self.production:
+            return True
+        marks = [env.get("approval") for _, env in self.environments_of(self.production)]
+        if True in marks:
+            return True
+        return False if marks and None not in marks else None
 
     @property
     def merge_actor(self) -> str:
