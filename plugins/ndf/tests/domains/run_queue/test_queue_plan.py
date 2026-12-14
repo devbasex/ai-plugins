@@ -15,7 +15,7 @@ from typing import Any, Optional
 import pytest
 from ndf.domains.queue import account_usage, plan, priority, shape, starts, status, trigger
 from ndf.domains.queue.pause import PAUSE
-from ndf.domains.run import record
+from ndf.domains.run import halt, record
 
 MAIN = "/repo/a"
 MATERIAL = {"what": "本番へのマージ", "pulls": ["https://github.com/o/r/pull/9"], "head": "abc", "risks": ["無し"]}
@@ -216,12 +216,14 @@ def test_工程が決まった時間進まない_ndf_run_は止めてから止�
     assert (entry["running"], entry["queue"]) == ([2, 3], [])
 
 
-def test_中断の間は判断も起動もせず_流している_ndf_run_に止まる求めを伝え_再開で人が止めた_Issue_の続きを起動する(tmp_path: Path) -> None:
+def test_中断の間は判断も起動もせず_流している_ndf_run_に止まる求めを伝え_再開で中断で止まった_Issue_の続きを起動する(
+    tmp_path: Path,
+) -> None:
     world = Fake([answer(queue=[1, 2, 3])], concurrency=2)
     plan.turn(tmp_path, world, [MAIN])
     world.calls.clear()
     (tmp_path / PAUSE).write_text(json.dumps({"at": 0, "until": None}))
-    world.states[1] = ("stopped_by_user", "run", "止めた")
+    world.states[1] = ("stopped_by_user", "run", halt.PAUSE_REASON)
     world.states[2] = ("done", None, None)
     rounds = iter(range(100))
     real = world.run_states
@@ -237,6 +239,18 @@ def test_中断の間は判断も起動もせず_流している_ndf_run_に止�
     assert not any(c[0] == "judge" for c in world.calls)
     assert [c for c in world.calls if c[0] == "launch"] == [("launch", 1), ("launch", 3)]  # 再開で 1 の続きを起動し、空いたスロットに 3
     assert state["repos"][MAIN]["running"] == [1, 3]
+
+
+def test_中断で止まった_ndf_run_は再開の後に読んでも続きを起動し_人が個別に止めたものは判断へ渡す(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1, 2]), answer()], concurrency=2)
+    plan.turn(tmp_path, world, [MAIN])
+    world.calls.clear()
+    world.states[1] = ("stopped_by_user", "run", halt.PAUSE_REASON)
+    world.states[2] = ("stopped_by_user", "run", halt.REASON)
+    state = plan.turn(tmp_path, world)  # 計画が中断の間に止まりを読まないまま再開した
+    assert world.calls == [("judge", (f"出来事: #2 が止まった（stopped_by_user: {halt.REASON}）",)), ("launch", 1)]
+    entry = state["repos"][MAIN]
+    assert (entry["running"], [s["issue"] for s in entry["stuck"]]) == ([1], [2])
 
 
 def test_流している_Issue_が_5_件あっても判断が_patch_を出すと決めた周で版上げを起動する(tmp_path: Path) -> None:
@@ -453,7 +467,7 @@ def test_同じ失敗の繰り返しと中断の完了を知らせる(tmp_path: 
     plan.turn(tmp_path, world)
     assert [k for k, _t in world.notices] == ["failure"]
     (tmp_path / PAUSE).write_text(json.dumps({"at": 0, "until": None}))
-    world.states[3] = ("stopped_by_user", "run", "止めた")  # 流していた 3 が工程の境目で止まり、中断が済む
+    world.states[3] = ("stopped_by_user", "run", halt.PAUSE_REASON)  # 流していた 3 が工程の境目で止まり、中断が済む
     rounds = iter(range(100))
     real = world.run_states
 

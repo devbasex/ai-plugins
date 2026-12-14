@@ -278,9 +278,10 @@ def _drive_from(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Act
 
 def _record_stop(job: Job, exc: Exception) -> None:
     if isinstance(exc, Halted) or halt.requested(job.folder, job.number):  # 止める求めで子が止まって工程が失敗したのも、人が止めたとする
-        job.save(status=USER_STOP, reason=halt.REASON)
+        reason = halt.reason_of(job.folder, job.number)
+        job.save(status=USER_STOP, reason=reason)
         halt.withdraw_request(job.folder, job.number)
-        job.say(f"止まった（{job.data.get('step')}）: {halt.REASON}")
+        job.say(f"止まった（{job.data.get('step')}）: {reason}")
         return
     if isinstance(exc, Unreadable):
         reason = (
