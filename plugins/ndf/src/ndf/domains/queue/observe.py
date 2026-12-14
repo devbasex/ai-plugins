@@ -45,26 +45,35 @@ from ndf.domains.queue.shape import (
     BASE_LOOSE,
     BASE_RED,
     CHECK_MISSING,
+    DONE,
     FACTS,
     FACTS_AT,
     FINISHED,
+    FIX_ENDED,
     LOOSE,
     NEWER_VERSION,
     PATROL,
     RELEASE_HELD,
+    RELEASE_RUN,
     RETRIED,
+    RUNNING,
     STALLED,
     STUCK,
     VERIFYING,
+    WAITING,
+    drop_number,
+    drop_row,
     fix_of,
     locked_issues,
     locks_to_renew,
     put_fix_first,
+    release_row,
+    release_state,
     replace_row,
     requeue_unblocked,
     shown_issues,
 )
-from ndf.domains.run import flow, halt, record, report
+from ndf.domains.run import flow, halt, on_github, record, report
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -81,8 +90,9 @@ def _sort_run(
     スロットを待つ続きは続きのまま残し、動き出したか終わったものは続きから外す（スロットの数を実際に合わせる。#5976）。
     見回りで流し直す続き（`CHECK_MISSING`）は `patrol` にも置き、スロットの空きを待たずに起動させる（#6098）。"""
     waited = number in entry[AGAIN]
-    entry[AGAIN] = [n for n in entry[AGAIN] if n != number]
-    entry[PATROL] = [n for n in entry.setdefault(PATROL, []) if n != number]  # 前の形の計画の途中の周には項目が無い
+    entry.setdefault(PATROL, [])  # 前の形の計画の途中の周には項目が無い
+    drop_number(entry, AGAIN, number)
+    drop_number(entry, PATROL, number)
     if got in STUCK and number in locked_issues(entry):
         if number not in entry["queue"]:
             entry["queue"].insert(0, number)
@@ -110,11 +120,35 @@ def _sort_run(
 def _hold_approval(world: World, main: str, entry: dict[str, Any], number: int, step: Optional[str]) -> None:
     """承認を待つ `ndf run` を、承認の材料（`ndf run` の記録の `approval`。差分・確かめの結果・PR）を添えて人に問う。"""
     material = world.approval(main, number)
+    note = material.get(on_github.KEY)
     question = (
-        "本番へのマージを承認するか（何を承認するかと材料は approval）。ndf queue --ask で回答する"
+        f"{note['how']}。済むと、回答なしで続きを流す"
+        if note is not None
+        else "本番へのマージを承認するか（何を承認するかと材料は approval）。ndf queue --ask で回答する"
         f"（例「#{number} を承認する」「#{number} を却下する。理由: …」）"
     )
     replace_row(entry, APPROVALS, {"issue": number, "step": step, "question": question, "approval": material})
+
+
+def _resume_settled(world: World, main: str, entry: dict[str, Any]) -> None:
+    """GitHub の上の承認かマージを待つ `ndf run` と版上げのうち、済んだものの続きを起動する（人の回答も判断も待たない。#6011）。
+
+    版上げの続きには `--approve` を付けない。GitHub の上の手続きが済んだことを、会話の承認の代わりにしないためである。"""
+    for row in list(entry[APPROVALS]):
+        note = row["approval"].get(on_github.KEY)
+        if note is None:
+            continue
+        with _keep_previous(f"#{row['issue']} の PR の承認とマージを読めない"):
+            if world.settled_on_github(main, note):
+                drop_row(entry, APPROVALS, row["issue"])
+                entry["running"].append(row["issue"])
+                entry[AGAIN].append(row["issue"])
+    run = entry[RELEASE_RUN]
+    if release_state(entry) != WAITING or on_github.KEY not in run["approval"]:
+        return
+    with _keep_previous(f"版上げが待つ {run['approval']['pr']} の承認とマージを読めない"):
+        if world.settled_on_github(main, run["approval"][on_github.KEY]):
+            entry[RELEASE_RUN], entry["release"], entry[RELEASE_HELD] = None, run["level"], None
 
 
 @contextmanager
@@ -164,19 +198,21 @@ def read_facts(world: World, main: str, entry: dict[str, Any]) -> None:
         entry[FACTS_AT] = record.now()
 
 
+def _failed_list(names: Sequence[str]) -> str:
+    return "\n".join(f"- {name}" for name in names)
+
+
 def _fix_body(red: Mapping[str, Any]) -> str:
-    failed = "\n".join(f"- {name}" for name in red["failed"])
     return (
         f"デフォルトブランチ {red['branch']} の最新のコミット {red['commit']} の CI が落ちている。直るまで ndf queue はほかの "
-        f"ndf run のマージを止めている。\n\n## 落ちたチェック\n\n{failed}\n"
+        f"ndf run のマージを止めている。\n\n## 落ちたチェック\n\n{_failed_list(red['failed'])}\n"
     )
 
 
 def _loose_body(red: Mapping[str, Any], loose: Sequence[str]) -> str:
-    failed = "\n".join(f"- {name}" for name in loose)
     return (
         f"デフォルトブランチ {red['branch']} の最新のコミット {red['commit']} で、必須でないか定期実行（schedule）で動いたチェックが"
-        f"落ちている。ndf queue はほかの ndf run のマージを止めない。\n\n## 落ちたチェック\n\n{failed}\n"
+        f"落ちている。ndf queue はほかの ndf run のマージを止めない。\n\n## 落ちたチェック\n\n{_failed_list(loose)}\n"
     )
 
 
@@ -227,11 +263,13 @@ def guard_repo(world: World, main: str, entry: dict[str, Any]) -> None:
             world.lift_merges(main)
             entry[BASE_RED] = None
         return
-    before = fix_of(entry)
+    before = entry[BASE_RED]
     fix = _open_fix(world, main, entry, red)
-    if before is not None and before != fix:  # 開けなかった・置き換えた直す Issue を待ち行列に残さない
-        entry["queue"] = [n for n in entry["queue"] if n != before]
+    if before is not None and before["issue"] not in (None, fix):  # 開けなかった・置き換えた直す Issue を待ち行列に残さない
+        drop_number(entry, "queue", before["issue"])
     entry[BASE_RED] = {**{k: v for k, v in red.items() if k != LOOSE}, "issue": fix}
+    if before is not None and before.get(FIX_ENDED) and (before["commit"], before["failed"]) == (red["commit"], red["failed"]):
+        entry[BASE_RED][FIX_ENDED] = True
     world.hold_merges(main, fix, f"デフォルトブランチ {red['branch']} の CI が落ちている（{', '.join(red['failed'])}）")
     put_fix_first(entry)
 
@@ -257,13 +295,37 @@ def _check_auth(world: World, main: str, entry: Mapping[str, Any]) -> Optional[d
     return expired
 
 
+def _observe_release(world: World, main: str, entry: dict[str, Any]) -> None:
+    """起動した版上げが終わっていれば結果を読み、承認待ちなら人への質問に、失敗なら理由つきで計画に残す。完了なら外す（#6010）。
+
+    承認待ちと失敗では、前の判断が残した次の版上げも捨てる（同じ所で止まるだけなので、次の判断が決め直す）。"""
+    if release_state(entry) != RUNNING or world.releasing(main):
+        return
+    got, level = world.release_result(main), entry[RELEASE_RUN]["level"]
+    if got["state"] == DONE:
+        entry[RELEASE_RUN] = None
+        return
+    entry["release"] = None
+    if got["state"] == WAITING and on_github.KEY in got["approval"]:
+        got["reason"] = f"{level} の版上げ: {got['approval'][on_github.KEY]['how']}。済むと、回答なしで続きを流す"
+    elif got["state"] == WAITING:  # 回答の照らし合わせに、材料の PR とバージョンを使う
+        pull = got["approval"]["pr"]
+        name = f"#{pull.rsplit('/', 1)[1]}"
+        got["reason"] = (
+            f"版上げの PR {pull} を本番へマージするか（バージョン {got['approval']['version']}。何を承認するかと材料は approval）。"
+            f"ndf queue --ask で回答する（例「{name} を承認する」「{name} はまだ出さない」）"
+        )
+    entry[RELEASE_RUN] = release_row(level, **got)
+
+
 def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional[Mapping[str, Any]]) -> list[str]:
     """1 つのリポジトリの流している `ndf run` の状態を読んで計画を直し、判断へ渡す出来事を返す。"""
     release_version_stops(entry)
     forget_user_stops(entry)
     _read_shared(world, main, entry)
-    read_release_hold(world, main, entry)
     world.sweep_scratch(main)
+    _observe_release(world, main, entry)
+    read_release_hold(world, main, entry)
     states = world.run_states(main, entry["running"])
     stalled = [n for n in entry["running"] if states[n][0] == STALLED]
     if stalled:  # 進まない `ndf run` は止めてから判断へ渡す。止まりの記録が残るので、判断で戻せば止まった工程から続く
@@ -271,6 +333,9 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     waiting = [n for n in entry["running"] if states[n][0] == flow.WAITING]
     for n in waiting:
         _hold_approval(world, main, entry, n, states[n][1])
+    fix = fix_of(entry)
+    if fix in entry["running"] and states[fix][0] in FINISHED:
+        entry[BASE_RED][FIX_ENDED] = True
     retries = int(world.limits(main)["same_failures"]) if any(states[n][0] == CHECK_MISSING for n in entry["running"]) else 0
     sorted_runs = [(n, *_sort_run(entry, n, *states[n], retries)) for n in entry["running"]]
     happened = [event for _n, _keep, event in sorted_runs if event is not None]
@@ -284,6 +349,7 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
         happened.append("待ち行列が空いた")
     entry["running"] = [n for n, keep, _event in sorted_runs if keep]
     entry[RETRIED] = [n for n in entry[RETRIED] if n in entry["running"]]
+    _resume_settled(world, main, entry)
     if pause is not None and entry["running"]:
         world.hold(main, entry["running"], overdue(pause))
     return happened

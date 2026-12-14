@@ -12,6 +12,7 @@
         {"const": "question", "title": "回答待ち"},
         {"const": "approval", "title": "承認待ち"},
         {"const": "done", "title": "完了"},
+        {"const": "release_failed", "title": "版上げの失敗"},
         {"const": "failure", "title": "同じ失敗の繰り返し"}
       ],
       "description": "知らせる事象。title は送り手が本文の先頭に付ける見出し（無ければ値を見出しにする）"

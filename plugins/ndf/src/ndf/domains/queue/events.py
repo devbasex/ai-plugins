@@ -20,7 +20,7 @@ RELEASED, NDF_BUG, PAUSED, JUDGED = "released", "ndf_bug", "paused", "judged"
 # 待ちを終える事象
 WAKE = frozenset({ASKING, STUCK, REPEATED, NDF_BUG, RELEASED, IDLE, PAUSED})
 # 人への知らせの種類（`notices`）→ 事象の種類
-_OF_NOTICE = {"question": ASKING, "approval": ASKING, "failure": REPEATED, "done": PAUSED}
+_OF_NOTICE = {"question": ASKING, "approval": ASKING, "failure": REPEATED, "release_failed": STUCK, "done": PAUSED}
 
 
 def events_of(state: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -83,16 +83,25 @@ def idle_reason(state: Mapping[str, Any], releasing: bool) -> Optional[str]:
     return f"何も流していない。待ち行列の {queued} 件を流せない" if queued else "何も流していない。待ち行列も空"
 
 
+def _measured_version(seen: Mapping[str, Any]) -> Optional[str]:
+    """測ったバージョン。測れない・前の形の記録なら None。"""
+    return None if seen["metrics"] is None else seen["metrics"].get("version")
+
+
+def new_version(entry: Mapping[str, Any], seen: Mapping[str, Any]) -> Optional[str]:
+    """前に測ってから新しく出たバージョン。出ていないか、初めて測ったなら None。"""
+    version, known = _measured_version(seen), entry.get(VERSION)
+    return None if version is None or known is None or known == version else version
+
+
 def note_looked(state: dict[str, Any], looked: Mapping[str, Any]) -> None:
     """測った値から、新しく出たバージョンと、流すものが無い状態に入ったことを足す。流せない間は 1 回だけ足す。"""
     for main, seen in looked["repos"].items():
-        version = None if seen["metrics"] is None else seen["metrics"].get("version")
-        if version is None:  # 測れない・前の形の記録
-            continue
-        known = state["repos"][main].get(VERSION)
-        if known is not None and known != version:
-            add_event(state, RELEASED, main, version)
-        state["repos"][main][VERSION] = version
+        entry, version = state["repos"][main], _measured_version(seen)
+        if new_version(entry, seen) is not None:
+            add_event(state, RELEASED, main, str(version))
+        if version is not None:
+            entry[VERSION] = version
     reason = looked.get(IDLE)
     if reason is not None and not state.get(IDLE):
         add_event(state, IDLE, None, "queue", reason)

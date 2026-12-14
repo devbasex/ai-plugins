@@ -14,13 +14,18 @@
 流してよい範囲の外の Issue は、判断の AI が回答しても閉じず、まとめず、待ち行列へ入れない。まとめ用の Issue は範囲へ入れる（#5958）。
 書き込み権限の無い人が作成した、流してよいラベルの無い Issue も範囲の外に入る（`authors`。#6000）。
 
+バージョンを出す回答も、人の要望が質問のバージョン（版上げの PR の承認待ちでは PR かバージョン）を挙げたときだけ受け取る。判断の AI が
+回答と読んでも、挙げていなければ出さない（#6010）。本番へ入れる前に承認が必要なリポジトリでは、版上げの PR が `ndf run --release` で
+承認を待つので、起動の前には PATCH を問わず、その PR の承認だけを問う（`shape.RELEASE_RUN`。#6011）。その PR が GitHub の上の
+レビューかマージを待つなら、会話の承認では進めない。
+
 運用中のフェーズでは、判断の AI が閉じると回答した Issue を、人の要望が `#番号` で挙げていなければ閉じず、根拠を添えて人に問う（#6013）。
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Optional
 
@@ -28,27 +33,36 @@ from ndf.domains.queue.scope import INSIDE, SCOPE
 from ndf.domains.queue.shape import (
     ANSWERS,
     APPROVALS,
+    APPROVED,
     RELEASE_ASK,
     RELEASE_HELD,
+    RELEASE_PR,
+    RELEASE_RUN,
     RELEASE_STOP,
     UNBLOCK,
     VERIFYING,
     VERSIONED,
+    WAITING,
     drop_row,
     outside_scope,
     put_fix_first,
+    release_row,
+    release_state,
     replace_row,
     repeated_issues,
 )
-from ndf.domains.run import destination, halt
+from ndf.domains.run import destination, halt, on_github
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
 
-# 要望の中の Issue の番号
+# 要望の中の Issue の番号・バージョン
 _ISSUE = re.compile(r"#(\d+)")
-# 判断の AI が選べば自動で出すバージョン種別。ほかの種別と、承認が必要なリポジトリでは人に問う（#5904・#5920）
+_VERSION = re.compile(r"(?<![\d.])\d+\.\d+\.\d+(?!\.?\d)")
+# 判断の AI が選べば自動で出すバージョン種別。ほかの種別は人に問う（#5904）
 AUTO_LEVEL = "patch"
+# バージョンを出す質問が持つ、バージョン種別ごとの次のバージョン（回答の照らし合わせに使う）
+NEXT_VERSIONS = "next_versions"
 # 自動の PATCH を決めた直後の、待たせる理由の初めの値。`observe.read_release_hold` が測って書き換えるか外す（#6076）
 UNMEASURED = "前のバージョンからの間隔をまだ測れていない（動いている版上げがあれば、終わってから測る）"
 
@@ -70,7 +84,7 @@ def _named(wishes: Sequence[Mapping[str, Any]]) -> set[int]:
 def _settle_approvals(entry: dict[str, Any], answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], errors: list[str]) -> None:
     """承認待ちへの回答を計画へ写す。回答とみなすのは、この判断に届いた人の要望が `#番号` で挙げた、承認を待つ Issue だけ。
     要望の無い判断で AI が回答しても、承認を書かない（AI が回答を作らない）。"""
-    waiting = {a["issue"] for a in entry[APPROVALS]}
+    waiting = {a["issue"] for a in entry[APPROVALS] if on_github.KEY not in a["approval"]}  # GitHub の上で待つものは回答で進まない
     named = _named(wishes)
     for item in answer[APPROVALS]:
         number = item["issue"]
@@ -172,31 +186,26 @@ def _add_blocked_by(world: World, main: str, entry: dict[str, Any], found: Seque
             entry["blocked"] = sorted({*entry["blocked"], item["issue"]})
 
 
-def release_needs_approval(judged: Mapping[str, Any]) -> bool:
-    """判断の材料のリポジトリの決まり（`rules`）で、本番へ入れる前に人の承認が必要か。決まりが無ければ偽（#5920）。"""
-    if "rules" not in judged:
-        return False
-    return bool(judged["rules"]["approval"]["production"])
-
-
 def release_unversioned(judged: Mapping[str, Any]) -> bool:
     """判断の材料のリポジトリの決まりで、版数を持たない（リリースの形の `versioned` が偽）か。決まりが無ければ偽（#5919）。"""
     form = judged["rules"].get("release") if "rules" in judged else None
     return form is not None and form[VERSIONED] is False
 
 
-def _release_question(level: str, scope: Mapping[str, Any], approval: bool, unversioned: bool) -> str:
-    """バージョンを出すかの質問の文。版数を持たないリポジトリでは幅を添えず、本番へ出すかだけを問う（#5919）。"""
+def release_disabled(judged: Mapping[str, Any]) -> bool:
+    """判断の材料のリポジトリの決まりで、版上げの PR を作らない（リリースの形が無い・`release_pr` が偽）か。決まりが無ければ偽（#6010）。"""
+    if "rules" not in judged:
+        return False
+    form = judged["rules"].get("release")
+    return form is None or not form[RELEASE_PR]
+
+
+def _release_question(level: str, version: str, scope: Mapping[str, Any]) -> str:
+    """バージョンを出すかの質問の文。"""
     pulls = "".join(f" #{p['number']}" for p in scope["pulls"])
-    why = "本番へ入れる前に承認が必要なリポジトリなので問う。" if approval else ""
-    if unversioned:
-        return (
-            f"{why}本番へ出すか（{scope['since']} から {scope['lines']} 行・PR {len(scope['pulls'])} 本{pulls}）。"
-            "ndf queue --ask で回答する（例「本番へ出す」「まだ出さない」）"
-        )
     return (
-        f"{why}{level} でバージョンを出すか（前のバージョン {scope['since']} から {scope['lines']} 行・PR {len(scope['pulls'])} 本{pulls}）。"
-        f"ndf queue --ask で回答する（例「{level} で出す」「PATCH で出す」「まだ出さない」）"
+        f"{level} でバージョン {version} を出すか（前のバージョン {scope['since']} から {scope['lines']} 行・PR {len(scope['pulls'])} 本{pulls}）。"
+        f"ndf queue --ask でバージョンを挙げて回答する（例「{version} で出す」「{version} はまだ出さない」）"
     )
 
 
@@ -216,43 +225,152 @@ def _stop(world: World, main: str, answer: Mapping[str, Any], errors: list[str])
     return {"until": None if _met(world, main, until, errors) else until, "evidence": answer["evidence"]}
 
 
-def _settle_release(world: World, main: str, entry: dict[str, Any], judged: Mapping[str, Any], answered: bool, errors: list[str]) -> None:
-    """バージョンを出す判断を計画へ写す。PATCH は出す。MINOR・MAJOR は質問（`release_ask`）にし、人の回答を受けたらそのバージョン種別で出す。
-    リポジトリの決まりで本番へ入れる前に承認が必要（`release_needs_approval`）なら、PATCH も質問にする（#5920）。
-    版数を持たないリポジトリ（`release_unversioned`）は幅を選ばず、出すかだけを決める。出すときは承認が必要なら質問にし、必要でなければ出す。
-    `ndf run --release` は幅を求めるので PATCH で起動する（#5919）。
+def _answers_release(wishes: Sequence[Mapping[str, Any]], versions: set[str], pull: str = "") -> bool:
+    """人の要望が、版上げの回答として `versions` のどれかか版上げの PR（URL `pull`）を挙げているか。"""
+    said = " ".join(str(w["text"]) for w in wishes)
+    if versions & set(_VERSION.findall(said)):
+        return True
+    return bool(pull) and (int(pull.rsplit("/", 1)[1]) in _named(wishes) or re.search(rf"{re.escape(pull)}(?!\d)", said) is not None)
 
-    自動の PATCH は、前のバージョンから最短の間隔が過ぎるまで待たせる（`RELEASE_HELD`）。人が出すと回答したものと、版数を持たないリポジトリは
+
+def _names_level(wishes: Sequence[Mapping[str, Any]], level: str) -> bool:
+    """人の要望がバージョン種別（例「minor で出す」）を挙げているか（#6110）。"""
+    return any(re.search(rf"(?<![A-Za-z]){level}(?![A-Za-z])", str(w["text"]), re.IGNORECASE) for w in wishes)
+
+
+def _settle_release_approval(
+    world: World, main: str, entry: dict[str, Any], answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], errors: list[str]
+) -> None:
+    """承認を待つ版上げの PR への回答を計画へ写す。承認なら `ndf run --release <幅> --approve` で続け、まだ出さないなら待つのをやめ、
+    止め（`RELEASE_STOP`）を残す（PR は開いたまま残り、止めが解けて出すと決めたときにもう一度承認を求める。#6110）。"""
+    if not answer.get("release_answered"):
+        return
+    run = entry[RELEASE_RUN]
+    pull, version = run["approval"]["pr"], run["approval"].get("version")  # 本番ブランチを戻す PR はバージョンを持たない
+    if not _answers_release(wishes, {version} - {None}, pull):
+        errors.append(f"版上げの PR への回答は、人の要望が {pull} かバージョン {version} を挙げていないので受け取らない")
+    elif answer["release"] is None:
+        entry[RELEASE_RUN], entry[RELEASE_STOP] = None, _stop(world, main, answer, errors)
+    elif on_github.KEY in run["approval"]:
+        errors.append(f"版上げの {pull} は GitHub の上の承認かマージを待つので、会話の承認では進めない")
+    else:
+        entry[RELEASE_RUN], entry["release"], entry[RELEASE_HELD] = release_row(run["level"], APPROVED), run["level"], None
+
+
+def _says_level(world: World, main: str, level: str, wishes: Sequence[Mapping[str, Any]], errors: list[str]) -> bool:
+    """質問の前に届いた人の要望が、出すバージョン種別（例「minor で出す」）か、その種別の次のバージョンを挙げているか（#6110）。"""
+    said = any(re.search(rf"(?<![A-Za-z]){level}(?![A-Za-z])", str(w["text"]), re.IGNORECASE) for w in wishes)
+    if not said:
+        with _collect_failure(errors, "次に出るバージョンを読めない"):
+            said = _answers_release(wishes, {world.next_versions(main)[level]})
+    return said
+
+
+def _take_unasked_answer(entry: dict[str, Any], level: Optional[str], says: Callable[[], bool]) -> bool:
+    """質問の無いときに届いた人の回答を計画へ写し、この判断での扱いが済んだかを返す。出すという回答は、自動の PATCH ならそのまま、
+    MINOR・MAJOR なら要望がバージョン種別か次のバージョンを挙げたとき（`says`）だけ受け取り、問わずにその種別で出す（#6110）。
+    挙げていなければ、この後の扱いで質問にする。"""
+    if level is not None and level != AUTO_LEVEL and not says():
+        return False
+    entry["release"], entry[RELEASE_HELD] = level, None  # 「まだ出さない」は、待たせている自動の PATCH を取りやめる
+    return True
+
+
+def _take_release_answer(
+    entry: dict[str, Any], level: Optional[str], wishes: Sequence[Mapping[str, Any]], errors: list[str], says: Callable[[], bool]
+) -> bool:
+    """判断の AI が示した人の回答を計画へ写し、受け取ったかを返す。「まだ出さない」は `level` が None。受け取れば止めを外す
+    （「まだ出さない」の止めは呼び手が残す。#6110）。"""
+    ask = entry[RELEASE_ASK]
+    if ask is None:
+        taken = _take_unasked_answer(entry, level, says)
+    else:
+        versions = ask[NEXT_VERSIONS] if NEXT_VERSIONS in ask else {}  # 前の形の計画の質問は持たない。読めなかった質問は空
+        asked = {v for kind, v in versions.items() if level in (None, kind)}  # 「まだ出さない」は、どの種別のバージョンを挙げてもよい
+        taken = _answers_release(wishes, asked)
+        if taken:
+            entry[RELEASE_ASK], entry["release"], entry[RELEASE_HELD] = None, level, None
+        else:
+            names = "・".join(sorted(asked)) or "読めなかった"
+            errors.append(f"バージョンを出す質問への回答は、人の要望が質問のバージョン（{names}）を挙げていないので受け取らない")
+            if versions:
+                return True  # 質問をそのまま残す。バージョンを持たない質問は、この後の扱いで作り直す
+    if taken:
+        entry[RELEASE_STOP] = None
+    return taken
+
+
+def _still_stopped(world: World, main: str, entry: dict[str, Any], errors: list[str]) -> bool:
+    """人の「まだ出さない」の止めが残っているか。残っていれば出さず問わない。添えた条件が満ちたら止めを外し、この判断で 1 回だけもう一度問う（#6110）。"""
+    if entry[RELEASE_STOP] is None:
+        return False
+    if _met(world, main, entry[RELEASE_STOP]["until"], errors):
+        entry[RELEASE_STOP] = None
+        return False
+    entry[RELEASE_ASK] = entry["release"] = entry[RELEASE_HELD] = None
+    return True
+
+
+def _drop_release(entry: dict[str, Any], level: Optional[str], errors: list[str]) -> None:
+    """版上げの PR を作らないリポジトリで、AI が出すと回答しても出さない（#6010）。"""
+    entry[RELEASE_ASK] = entry["release"] = entry[RELEASE_HELD] = None
+    if level is not None:
+        errors.append(f"このリポジトリの設定は版上げの PR を作らないので、{level} の版上げを起動しない")
+
+
+def _settle_release(
+    world: World, main: str, entry: dict[str, Any], judged: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], errors: list[str]
+) -> None:
+    """バージョンを出す判断を計画へ写す。PATCH は出す。MINOR・MAJOR は質問（`release_ask`）にし、人の回答を受けたらそのバージョン種別で出す。
+    本番へ入れる前に承認が必要なリポジトリでは、版上げの PR が承認を待つので、PATCH は質問にせず起動する（同じ承認を 2 回求めない。#6010・#6011）。
+    版数を持たないリポジトリ（`release_unversioned`）は幅を選ばず、出すかだけを決める。`ndf run --release` は幅を求めるので PATCH で起動する（#5919）。
+    版上げの PR を作らないリポジトリ（`release_disabled`）では、AI が出すと回答しても出さない（#6010）。
+
+    自動の PATCH は、前のバージョンから最短の間隔が過ぎるまで待たせる（`RELEASE_HELD`）。人が今すぐ出すと求めたものと、版数を持たないリポジトリは
     待たせない。待つ間に MINOR・MAJOR と決まったら、待たせた PATCH は質問に置き換える（#6076）。
 
-    人の回答は `--ask` の要望で届き、判断の AI が `release_answered` で示す。要望が無い判断の `release_answered` は回答とみなさない。
-    質問が出る前に届いた、バージョン種別まで決めた回答も回答として扱い、問わずに出す。「まだ出さない」は添えた条件（`release_until`）と一緒に
-    `RELEASE_STOP` へ残し、人が出すと回答するか条件の Issue が閉じるまで、もう一度問わず出さない（#6110）。"""
+    人の回答は `--ask` の要望で届き、判断の AI が `release_answered` で示し、要望が質問のバージョンを挙げていることをここで確かめる。
+    質問の無い自動の PATCH は承認が必要ないので、今すぐ出す・まだ出さないという要望はバージョンを挙げなくても受け取る。
+    質問が出る前に届いた MINOR・MAJOR の回答は、要望がバージョン種別か次のバージョンを挙げていれば受け取り、問わずに出す。
+    「まだ出さない」は添えた条件（`release_until`）と一緒に `RELEASE_STOP` へ残し、人が出すと回答するか条件の Issue が閉じるまで、
+    もう一度問わず出さない。条件が満ちた判断で 1 回だけもう一度問う（#6110）。"""
     entry.setdefault(RELEASE_ASK, None)
     entry.setdefault(RELEASE_STOP, None)
     answer = judged["answer"]
-    level, approval, unversioned = answer["release"], release_needs_approval(judged), release_unversioned(judged)
-    if unversioned and level is not None:
-        level = AUTO_LEVEL
-    if answered and answer.get("release_answered"):
-        stop = None if level is not None else _stop(world, main, answer, errors)
-        entry[RELEASE_ASK], entry["release"], entry[RELEASE_HELD], entry[RELEASE_STOP] = None, level, None, stop
+    level = answer["release"]
+    if release_disabled(judged):
+        return _drop_release(entry, level, errors)
+    if release_state(entry) == WAITING:
+        return _settle_release_approval(world, main, entry, answer, wishes, errors)
+    if release_state(entry) == APPROVED:
+        return  # 承認した版上げの続きを起動するまで、ほかの版上げに置き換えない
+    unversioned = release_unversioned(judged)
+    level = AUTO_LEVEL if level is not None and unversioned else level
+    replied = bool(wishes) and bool(answer.get("release_answered"))
+
+    def says() -> bool:  # 質問の前に届いた出すという回答のときだけ読む
+        return level is not None and _says_level(world, main, level, wishes, errors)
+
+    if replied and _take_release_answer(entry, level, wishes, errors, says):
+        if level is None and entry[RELEASE_ASK] is None:
+            entry[RELEASE_STOP] = _stop(world, main, answer, errors)
         return
-    if entry[RELEASE_STOP] is not None:
-        if not _met(world, main, entry[RELEASE_STOP]["until"], errors):
-            entry[RELEASE_ASK], entry["release"], entry[RELEASE_HELD] = None, None, None
-            return
-        entry[RELEASE_STOP] = None  # 条件が満ちたので、この判断で 1 回だけもう一度問う
-    if level is None or (level == AUTO_LEVEL and not approval):
+    if _still_stopped(world, main, entry, errors):
+        return
+    at_once = unversioned or (replied and entry[RELEASE_ASK] is None)  # 受け取らなかった質問への回答では、間隔の待ちを飛ばさない
+    if level is None or level == AUTO_LEVEL:
         if level is not None:
-            entry["release"], entry[RELEASE_HELD] = level, None if unversioned else UNMEASURED
+            entry["release"], entry[RELEASE_HELD] = level, None if at_once else UNMEASURED
         return
     scope: dict[str, Any] = {"since": None, "lines": None, "pulls": []}  # 量が測れなくても質問は出す
     with _collect_failure(errors, "前のバージョンからの変更の量を測れない"):
         scope = world.release_scope(main)
-    question = _release_question(level, scope, approval, unversioned)
-    told = {"evidence": answer["evidence"], "release_material": answer.get("release_material")}
-    entry["release"] = None
+    versions = {}  # 読めなければ回答を受け取れないので、次の判断が質問を作り直す
+    with _collect_failure(errors, "次に出るバージョンを読めない"):
+        versions = world.next_versions(main)
+    question = _release_question(level, versions[level] if versions else "（読めない）", scope)
+    told = {"evidence": answer["evidence"], "release_material": answer.get("release_material"), NEXT_VERSIONS: versions}
+    entry["release"] = entry[RELEASE_HELD] = None
     entry[RELEASE_ASK] = {"level": level, "question": question, **told, **scope}
 
 
@@ -304,7 +422,7 @@ def settle_answer(
     entry["queue"], entry["asks"] = queue, asks
     entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in set(queue) | closed | blocked]
     put_fix_first(entry)  # 判断の待ち行列でも、デフォルトブランチを直す Issue を先頭に保つ
-    _settle_release(world, main, entry, judged, answered=bool(wishes), errors=errors)
+    _settle_release(world, main, entry, judged, wishes, errors)
     _add_blocked_by(world, main, entry, answer["blocked_by"], errors)
     entry[UNBLOCK] = [n for n in candidates if n in entry["blocked"] and n not in never]
     return errors

@@ -42,9 +42,22 @@ from ndf.domains.queue.observe import guard_repo, look_repo, observe_repo, read_
 from ndf.domains.queue.pause import paused
 from ndf.domains.queue.scope import INSIDE, SCOPE, scopes
 from ndf.domains.queue.settle import settle_answer
-from ndf.domains.queue.shape import AGAIN, NEWER_VERSION, PATROL, START, UNBLOCK, VERIFYING, initial, new_entry
-from ndf.domains.queue.starts import APPROVE, REJECT, answer_reason, plan_starts, settle_start
-from ndf.domains.run import record
+from ndf.domains.queue.shape import (
+    AGAIN,
+    NEWER_VERSION,
+    PATROL,
+    RELEASE_ASK,
+    RELEASE_RUN,
+    START,
+    UNBLOCK,
+    VERIFYING,
+    WAITING,
+    initial,
+    new_entry,
+    release_state,
+)
+from ndf.domains.queue.starts import APPROVE, APPROVE_RELEASE, REJECT, answer_reason, plan_starts, settle_start
+from ndf.domains.run import on_github, record
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -134,7 +147,7 @@ def _absorb(state: dict[str, Any], message: Any) -> None:
     main = str(message["repo"])
     if message["kind"] == LEAVE:
         if main in state["repos"]:
-            state["repos"][main].update({"leaving": True, "queue": [], UNBLOCK: [], "release": None, "release_ask": None})
+            state["repos"][main].update({"leaving": True, "queue": [], UNBLOCK: [], "release": None, RELEASE_ASK: None, RELEASE_RUN: None})
             state["wishes"] = [w for w in state["wishes"] if w["repo"] != main]
         return
     entry = state["repos"].setdefault(main, new_entry())
@@ -168,10 +181,12 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
             state = queue_apply(main, state, seen, queue_judge(main, state, seen))
             _publish(state)
     for main, number, kind in queue_plan_starts(state):
-        reason = answer_reason(state["repos"][main], number) if kind == REJECT else None
-        failed = queue_start_run(main, number, kind, reason)
+        entry = state["repos"][main]
+        told = answer_reason(entry, number) if kind == REJECT else entry["release"] if kind == APPROVE_RELEASE else None
+        failed = queue_start_run(main, number, kind, told)
         state = settle_start(state, main, number, kind, failed)
-        events.note_start(state, main, f"#{number}" if number else f"release {kind}", failed)
+        if number or failed is None:  # 版上げを起動できなかったことは、人への知らせ（`notices`）が事象に足す
+            events.note_start(state, main, f"#{number}", failed)
         _publish(state)
     return _carry_over(state)
 
@@ -251,12 +266,19 @@ def queue_look(state: Mapping[str, Any], happened: Mapping[str, list[str]]) -> d
 
 
 def _with_looked(state: Mapping[str, Any], looked: Mapping[str, Any]) -> dict[str, Any]:
-    """測った認証（切れた種類と理由。通れば空）とアカウントの使用率で絞る値を計画へ写す。確かめられなかったリポジトリの認証は前の値のまま。"""
+    """測った認証（切れた種類と理由。通れば空）とアカウントの使用率で絞る値を計画へ写す。確かめられなかったリポジトリの認証は前の値のまま。
+    承認を待つ間に新しいバージョンが出ていれば、版上げの PR は人が直接マージしたので、待つのをやめる（#6010）。"""
     state = copy.deepcopy(dict(state))
     state["usage"] = looked["usage"]
     for main, seen in looked["repos"].items():
         if "auth" in seen:
             state["repos"][main]["auth"] = dict(seen["auth"])
+        entry = state["repos"][main]
+        waiting = (
+            release_state(entry) == WAITING and on_github.KEY not in entry[RELEASE_RUN]["approval"]
+        )  # GitHub の上の待ちは、済めば続ける
+        if waiting and events.new_version(entry, seen) is not None:
+            entry[RELEASE_RUN] = None
     return state
 
 
@@ -318,15 +340,17 @@ def queue_plan_starts(state: Mapping[str, Any]) -> list[tuple[str, int, str]]:
 
 
 @durable.step
-def queue_start_run(main: str, number: int, kind: str, reason: Optional[str] = None) -> Optional[str]:
+def queue_start_run(main: str, number: int, kind: str, told: Optional[str] = None) -> Optional[str]:
     """`ndf run` を 1 件起動する（`kind` がバージョンの幅なら `ndf run --release`、承認の回答なら `--approve`・`--reject <理由>`）。
-    起動できなければ理由。"""
+    `told` は却下の理由か、承認した版上げの幅。起動できなければ理由。"""
     world: World = _ctx["world"]
     try:
         if kind in (START, AGAIN):
             world.launch(main, number)
         elif kind in (APPROVE, REJECT):
-            world.answer(main, number, kind == APPROVE, reason)
+            world.answer(main, number, kind == APPROVE, told)
+        elif kind == APPROVE_RELEASE:
+            world.release(main, str(told), approve=True)
         else:
             world.release(main, kind)
     except Exception as exc:  # noqa: BLE001 外部コマンド: 起動の失敗はその Issue の止まりとして判断へ渡す
