@@ -437,9 +437,10 @@ def test_debt_over_the_limit_files_one_refactoring_issue(made: SimpleNamespace) 
     got = run_release.release("patch", made.work)["debt"]
     assert got["net_lines"] == 18 and got["duplicates"] > 0
     assert got["hot"] == [("src/a.py", 1)]
+    assert {"metric": "complexity", "language": "python", "reason": "tool_missing", "detail": "uvx（lizard）"} in got["unmeasured"]
     (issue,) = made.hub.issues
     assert got["issue"] == issue["html_url"]
-    assert issue["title"] == "リファクタリング: sample v1.2.4 までに溜まった量と集中を返す"
+    assert issue["title"] == "リファクタリング: sample v1.2.4 までに溜まった複雑さと重複を減らす"
     assert "+18" in issue["body"] and "`src/a.py`: 1 本の PR" in issue["body"] and "v1.2.4" in issue["body"]
     # 同じバージョンで 2 件は作らない
     assert run_release.issues.file_issue(made.hub, issue["title"], "", "") == issue["html_url"]
@@ -562,6 +563,22 @@ def test_head_moved_after_asking_is_not_approved(made: SimpleNamespace) -> None:
         run_release.release("patch", made.work, approve=True)
     assert "先頭が cccccccccccc に変わった" in again.value.approval["reask"]
     assert made.hub.merges == []
+
+
+def test_approval_names_the_version_and_merges_the_approved_head(made: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    """承認の材料はバージョンを持ち、`--approve` は承認したコミットを `expect_head` にしてマージする（#6010）。"""
+    _develop_to_main(made, "production")
+    assert run_release.next_versions(made.work) == {"patch": "1.2.4", "minor": "1.3.0", "major": "2.0.0"}
+    assert made.hub.created == []  # 読むだけで、版上げの PR を作らない
+    with pytest.raises(run_release.ApprovalWaiting) as waiting:
+        run_release.release("patch", made.work)
+    sent: list[tuple[int, str]] = []
+    merge = made.hub.merge
+    monkeypatch.setattr(made.hub, "merge", lambda n, expect_head, **kw: (sent.append((n, expect_head)), merge(n, expect_head, **kw))[1])
+    run_release.release("patch", made.work, approve=True)
+    approval = waiting.value.approval
+    assert approval["version"] == "1.2.4"
+    assert sent[0] == (9, approval["head"])
 
 
 def _other_machine_takes(made: SimpleNamespace, number: int, now: datetime | None = None) -> None:

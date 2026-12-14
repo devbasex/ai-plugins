@@ -66,7 +66,7 @@ class ApprovalWaiting(ReleaseError):
 
 @dataclass(frozen=True)
 class _Run:
-    """1 回のリリースで使うもの。`tip` は版上げの PR の元になるブランチの先頭、`source` はその元になるブランチ、`target` は PR の宛て先、`unit` はバージョンを上げるユニット、`held` は版上げのロック。
+    """1 回のリリースで使うもの。`tip` は版上げの PR の元になるブランチの先頭、`source` はその元になるブランチ、`target` は PR の宛て先、`unit` はバージョンを上げるユニット、`held` は版上げのロック（読むだけなら None）。
 
     元と宛て先はリリース方式（`release_strategy`）が決める（`branch_strategy.route_of`。`merge_base_branch` と `release_branch` は
     base → production、ほかは production → production）。`release_branch` の経路の元は、選んだスプリントを集める本番ブランチだが、
@@ -80,11 +80,11 @@ class _Run:
     target: str
     strategy: branch_strategy.Strategy
     unit: version_store.Unit
-    held: lock.Held
+    held: Optional[lock.Held]
 
     def keep_lock(self) -> None:
         """版上げのロックの期限を延ばす。別のマシンに取り直されていれば、続けずに止まる。"""
-        if not self.held.keep():
+        if self.held is not None and not self.held.keep():
             raise ReleaseError("版上げのロックを別のマシンが取り直した（期限が切れていた）。そのマシンが続きを進める")
 
     @property
@@ -127,8 +127,8 @@ def _release_locked(level: str, held: lock.Held, repo: Path, runs: Sequence[Mapp
         run.keep_lock()
         _await_ci(run, pull)
         run.keep_lock()
-        _hold_for_approval(run, pull, approve)
-        pull = _land_pull(run, pull)
+        _hold_for_approval(run, version, pull, approve)
+        pull = _land_pull(run, pull, version)
     run.keep_lock()
     released = _await_release(run, version, pull)
     run.keep_lock()
@@ -139,7 +139,14 @@ def _release_locked(level: str, held: lock.Held, repo: Path, runs: Sequence[Mapp
     return row
 
 
-def _start_run(repo: Path, held: lock.Held) -> _Run:
+def next_versions(repo: Path) -> dict[str, str]:
+    """バージョン種別ごとの、次に出るバージョン。何も書かず、版上げのロックも取らない。"""
+    run = _start_run(repo, None)
+    current = _current_version(run, run.store(run.git.workdir()))
+    return {level: version_decide.next_version(current, level, version_decide.PRODUCTION) for level in version_decide.LEVELS}
+
+
+def _start_run(repo: Path, held: Optional[lock.Held]) -> _Run:
     """版上げの PR の元と宛て先のブランチとタグを取得し、元の先頭の設定からバージョンを上げるユニット（`release.plugin`。無ければ先頭のユニット）を決める。"""
     main_dir, remote = git.Git(repo).main_and_remote()
     repo_git = git.Git(main_dir)
@@ -243,21 +250,23 @@ def _remove_place(run: _Run, path: Path) -> None:
         run.git.run("worktree", "remove", "--force", str(path))
 
 
-def _held_on_github(run: _Run, pull: github.Pull, wait: str) -> ApprovalWaiting:
-    """PR `pull` の、GitHub の上の承認かマージ（`wait`）を待つ。版上げの PR なら承認の材料も見せる。"""
+def _held_on_github(run: _Run, pull: github.Pull, wait: str, version: Optional[str]) -> ApprovalWaiting:
+    """PR `pull` の、GitHub の上の承認かマージ（`wait`）を待つ。`version` の版上げの PR なら承認の材料も見せる。None なら本番ブランチを戻す PR。"""
     note = on_github.wait_note(wait, run.hub.repo, pull.number, pull.head_sha)
-    if pull.base_ref != run.target:
-        return ApprovalWaiting({"what": f"{run.target} を {pull.base_ref} へ戻す PR のマージ", "pr": note["url"], on_github.KEY: note})
+    if version is None:
+        what = f"{run.target} を {pull.base_ref} へ戻す PR のマージ"
+        return ApprovalWaiting({"what": what, "pr": note["url"], "head": pull.head_sha, on_github.KEY: note})
     records = report.issue_records(places.resolve("ndf-run", run.git.workdir()))
-    return ApprovalWaiting({**_release_material(run, pull, records), on_github.KEY: note})
+    return ApprovalWaiting({**_release_material(run, version, pull, records), on_github.KEY: note})
 
 
-def _release_material(run: _Run, pull: github.Pull, records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+def _release_material(run: _Run, version: str, pull: github.Pull, records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """`version` の版上げの PR の承認の材料。`ndf queue` は、人の回答が挙げたバージョンを `version` と照らす。"""
     numbers = _pulls_since(run, run.store(run.git.workdir()))
-    return gate.release_material("本番へのリリース", pull, run.hub.repo, numbers, records)
+    return {"version": version, **gate.release_material("本番へのリリース", pull, run.hub.repo, numbers, records)}
 
 
-def _hold_for_approval(run: _Run, pull: github.Pull, approve: bool) -> None:
+def _hold_for_approval(run: _Run, version: str, pull: github.Pull, approve: bool) -> None:
     """承認が必要なリポジトリの版上げの PR は、承認した先頭でなければ `ApprovalWaiting` で止まる。
 
     ブランチが別の設定は承認の設定（`approval`）を必ず持つので、フェーズを見ない（`Strategy.production_approval`。#6065）。
@@ -267,7 +276,7 @@ def _hold_for_approval(run: _Run, pull: github.Pull, approve: bool) -> None:
         return
     if run.strategy.approval_via == "review":
         if not on_github.head_reviewed(run.hub, pull.number, pull.head_sha):
-            raise _held_on_github(run, pull, on_github.REVIEW)
+            raise _held_on_github(run, pull, on_github.REVIEW, version)
         return
     folder = places.prepare("ndf-run", run.git.workdir())
     path = folder / APPROVAL_FILE
@@ -276,7 +285,7 @@ def _hold_for_approval(run: _Run, pull: github.Pull, approve: bool) -> None:
     if same and (held.get("approved") or approve):
         path.write_text(json.dumps({**held, "approved": True}) + "\n", encoding="utf-8")
         return
-    material = _release_material(run, pull, report.issue_records(folder))
+    material = _release_material(run, version, pull, report.issue_records(folder))
     if held.get("pr") == pull.number and not same:
         material["reask"] = f"承認を求めた {str(held['head'])[:12]} の後に版上げの PR の先頭が {pull.head_sha[:12]} に変わった"
     path.write_text(json.dumps({"pr": pull.number, "head": pull.head_sha, "approved": False}) + "\n", encoding="utf-8")
@@ -295,16 +304,17 @@ def _await_ci(run: _Run, pull: github.Pull) -> None:
         raise ReleaseError(f"#{pull.number} の CI が通らない（{reading.verdict}）: {', '.join(names)}")
 
 
-def _land_pull(run: _Run, pull: github.Pull, method: Optional[str] = None) -> github.Pull:
-    """マージを送り、マージキューがあれば入るまで待って、マージ済みの PR を返す。`method` を省けば許された方式から選ぶ。
+def _land_pull(run: _Run, pull: github.Pull, version: Optional[str], method: Optional[str] = None) -> github.Pull:
+    """マージを送り、マージキューがあれば入るまで待って、マージ済みの PR を返す。`version` は版上げの PR のバージョン（本番ブランチを
+    戻す PR なら None）。`method` を省けば許された方式から選ぶ。
 
     人がマージする設定と、レビューの承認が足りない PR では、マージせずに `ApprovalWaiting`。"""
     if run.strategy.merge_actor == "human":
-        raise _held_on_github(run, pull, on_github.MERGE)
+        raise _held_on_github(run, pull, on_github.MERGE, version)
     try:
         outcome = on_github.send_merge(run.hub, pull, method)
     except on_github.ReviewMissing as short:
-        raise _held_on_github(run, pull, on_github.REVIEW) from short
+        raise _held_on_github(run, pull, on_github.REVIEW, version) from short
     if not outcome.merged and outcome.kind != github_merge.MERGE_QUEUE_PENDING:
         raise ReleaseError(f"#{pull.number} をマージできない: {outcome.detail}")
 
@@ -355,7 +365,7 @@ def _merge_sync(run: _Run, pull: github.Pull) -> None:
     """戻す PR の CI を待ち、ロックを延ばしてから merge commit でマージする。"""
     _await_ci(run, pull)
     run.keep_lock()
-    _land_pull(run, pull, github.MERGE_COMMIT)
+    _land_pull(run, pull, None, github.MERGE_COMMIT)
 
 
 def _sync_pull(run: _Run, base: str) -> github.Pull:
@@ -410,10 +420,19 @@ def _check_debt(run: _Run, version: str, pull: github.Pull) -> dict[str, Any]:
         settings = ndf_settings.load_at(run.git, until).debt
         measured = debt.measure_span(run.git, since, until, settings, run.strategy.production, run.formats)
         reasons = debt.exceeded(measured, settings)
-        out = {"net_lines": measured.net, "duplicates": measured.duplicates, "hot": measured.hot[:5], "exceeded": reasons, "issue": ""}
+        out = {
+            "net_lines": measured.net,
+            "complex": len(measured.after.complex_functions(settings["max_complexity"])),
+            "duplicates": len(measured.after.blocks),
+            "hot": measured.hot[:5],
+            "unmeasured": [g._asdict() for g in measured.after.gaps],
+            "exceeded": reasons,
+            "issue": "",
+        }
         if reasons:
             title = debt.TITLE.format(unit=run.unit.name, version=version)
-            text = debt.body(measured, reasons, f"{run.unit.name} の前のバージョン（{since[:12]}）から v{version}（{until[:12]}）")
+            span = f"{run.unit.name} の前のバージョン（{since[:12]}）から v{version}（{until[:12]}）"
+            text = debt.body(measured, reasons, span, settings, debt.refactoring_bugs(run.hub, measured.pulls))
             out["issue"] = issues.file_issue(run.hub, title, text, run.git.run("show", "-s", "--format=%cI", until).strip())
         return out
     except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、出したバージョンの結果は返す

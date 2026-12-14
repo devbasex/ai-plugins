@@ -127,9 +127,16 @@ def _relative_base(node: ast.ImportFrom, package: tuple[str, ...] | None) -> str
     return ".".join(parts)
 
 
+def code_language(path: str) -> Mapping[str, Any] | None:
+    """表 `languages` の `code` の言語のうち、ファイル名の末尾に最も長い拡張子が当たる行。コードでなければ None。"""
+    name = PurePosixPath(path).name
+    found = [(len(e), r) for r in facts.rows("languages", code=True) for e in r["extensions"] if name.endswith(e)]
+    return max(found, key=lambda f: f[0])[1] if found else None
+
+
 def _is_code(path: str) -> bool:
-    """拡張子が表 `languages` の `code` の言語のものか。テストの置く場所の文書やデータ（README.md など）を語幹の一致で選ばない（#5044）。"""
-    return PurePosixPath(path).name.endswith(tuple(e for r in facts.rows("languages", code=True) for e in r["extensions"]))
+    """コードの言語のファイルか。テストの置く場所の文書やデータ（README.md など）を語幹の一致で選ばない（#5044）。"""
+    return code_language(path) is not None
 
 
 def _stem(path: str) -> str:

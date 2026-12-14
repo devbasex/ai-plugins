@@ -1,0 +1,7 @@
+{
+  "summary": "ndf run が、負債の測定とリファクタリングの PR の指標で、1 つのコミットのコードを測るツール（lizard・jscpd・vulture）に使う合計の秒の上限（#6102）。超えた指標は tool_timeout と書いて進む",
+  "seconds": 300,
+  "read_by": [
+    "ndf.domains.run.codemetrics"
+  ]
+}
