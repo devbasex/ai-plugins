@@ -9326,6 +9326,13 @@
       "code": "priority"
     },
     {
+      "term": "流してよい範囲",
+      "context": "ndf-parallel",
+      "meaning": "ndf queue の計画にあるリポジトリで、流す・閉じる・まとめることを許す Issue の範囲（マイルストーン 1 つかラベル 1 つ）。`ndf queue --scope` で人がマシンごとに決め、外すまで残る。範囲の外の Issue は、判断の AI が選んでもスクリプトが流さない。決めていないリポジトリはすべての開いている Issue が範囲に入る",
+      "source": "plugins/ndf/src/ndf/domains/queue/scope.py",
+      "code": "scope"
+    },
+    {
       "term": "計画の事象",
       "context": "ndf-parallel",
       "meaning": "ndf queue の計画に起きた変化（Issue が終わった・止まった、人に問う、バージョンを出した、流しているものが無くなったなど）を、番号の順に計画の記録へ残したもの。ndf queue --wait が前の待ちの番号より後を読み、オーガナイザーの状況報告にする",

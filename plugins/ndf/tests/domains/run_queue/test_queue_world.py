@@ -375,12 +375,21 @@ def test_起票の本文に利用先の環境の値が載らない(monkeypatch: 
     assert "app.py で落ちた" in body  # 環境の値でない文は残る
 
 
-def test_材料に起票元のラベルのある_Issue_と_開いた_blocked_by_の数が載る(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_材料に起票元のラベルのある_Issue_と_開いた_blocked_by_の数と_マイルストーンが載る(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     hub = Hub()
     base = {"title": "t", "body": "x", "created_at": "2026-12-14T00:00:00Z"}
     issues = [
         {**base, "number": 5, "labels": [{"name": "ndf: from o/fac"}], "html_url": "https://github.com/o/r/issues/5"},
-        {**base, "number": 6, "labels": [], "html_url": "https://github.com/o/r/issues/6", "issue_dependencies_summary": {"blocked_by": 1}},
+        {
+            **base,
+            "number": 6,
+            "labels": [],
+            "milestone": {"title": "03 今"},
+            "html_url": "https://github.com/o/r/issues/6",
+            "issue_dependencies_summary": {"blocked_by": 1},
+        },
         {**base, "number": 7, "labels": [], "html_url": "https://github.com/o/r/issues/7", "issue_dependencies_summary": {"blocked_by": 0}},
     ]
     hub.pages = lambda path, params: issues  # type: ignore[attr-defined]
@@ -392,3 +401,4 @@ def test_材料に起票元のラベルのある_Issue_と_開いた_blocked_by_
     got = world.materials("/repo", {"last": None}, {"reasons": [], "metrics": None}, [])
     assert got["foreign"] == [{"issue": 5, "from": "o/fac", "at": "2026-12-14T00:00:00Z"}]
     assert {i["number"]: i["blocked_by"] for i in got["issues"]} == {5: 0, 6: 1, 7: 0}
+    assert {i["number"]: i["milestone"] for i in got["issues"]} == {5: None, 6: "03 今", 7: None}

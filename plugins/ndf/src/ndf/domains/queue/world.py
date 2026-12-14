@@ -9,6 +9,7 @@
 - マシン間のロック（`domains.run.lock`）は `git fetch` の 1 回で読み、このマシンが持つ Issue のロックを延ばす（#5926）
 - 意味の順序は GitHub の Issue の依存（REST の `/issues/{番号}/dependencies/blocked_by`）へ足す。開いた blocked by の数は
   Issue の一覧の `issue_dependencies_summary.blocked_by` で読む
+- 流してよい範囲の中の Issue も、開いている Issue の一覧のマイルストーンとラベルから読む（#5958）
 - 止まりとみなした `ndf run` を止めるのは `ndf run --stop` と同じ口（`stop.stop_issues`）で行う（#5892）
 - 人へ知らせるときは `ndf notify` と同じ Slack の口（`notify.slack_settings`・`notify.slack_call`）で 1 回送る。設定は
   環境変数とメインディレクトリから上の `.env` から読み、無ければ送らない（#5896）
@@ -33,8 +34,10 @@ from ndf import child_command, contracts
 from ndf.adapters import ci, git, github, notify
 from ndf.contracts import limits
 from ndf.core import places
+from ndf.domains.backlog import issues_gh
 from ndf.domains.queue import account_state, base_span, judge_materials, ndf_bug, run_progress, trigger
 from ndf.domains.queue.priority import RANK
+from ndf.domains.queue.scope import MILESTONE, SCOPE, scope_covers
 from ndf.domains.queue.shape import ANSWERS, APPROVALS, FINISHED, NEWER_VERSION, RELEASE_ASK, REPEATED, VERIFYING
 from ndf.domains.release import ndf_settings
 from ndf.domains.run import children, debt, destination, halt, issues, lock, order, report, stop, upgrade
@@ -46,7 +49,7 @@ LIMIT = "queue.judge"
 # バージョンを出す `ndf run --release` を起動したときの、このプロセスの起動の表のキー
 RELEASE = 0
 # 判断の材料に載せる、リポジトリの計画の項目
-PLAN_KEYS = (RANK, "queue", "running", "stuck", "asks", RELEASE_ASK, REPEATED, VERIFYING, APPROVALS, ANSWERS, "locked", "blocked")
+PLAN_KEYS = (RANK, SCOPE, "queue", "running", "stuck", "asks", RELEASE_ASK, REPEATED, VERIFYING, APPROVALS, ANSWERS, "locked", "blocked")
 
 
 class World:
@@ -158,9 +161,23 @@ class World:
 
     def blocked(self, main: str) -> list[int]:
         """開いた blocked by が残る、開いている Issue。"""
+        return [i["number"] for i in self._open_rows(main) if judge_materials.open_blockers(i) > 0]
+
+    def _open_rows(self, main: str) -> list[dict[str, Any]]:
         hub = self._hub(main)
-        rows = hub.pages(f"/repos/{hub.repo}/issues", {"state": "open", "per_page": 100})
-        return [i["number"] for i in rows if judge_materials.open_blockers(i) > 0]
+        return hub.pages(f"/repos/{hub.repo}/issues", {"state": "open", "per_page": 100})
+
+    def in_scope(self, main: str, scope: Mapping[str, str]) -> list[int]:
+        """流してよい範囲 `scope` の中の、開いている Issue。"""
+        return [i["number"] for i in self._open_rows(main) if scope_covers(scope, i)]
+
+    def put_in_scope(self, main: str, number: int, scope: Mapping[str, str]) -> None:
+        """Issue を流してよい範囲へ入れる（マイルストーンを付けるか、ラベルを足す）。"""
+        hub = self._hub(main)
+        if scope["kind"] == MILESTONE:
+            issues_gh.set_milestone(hub, number, issues_gh.milestones(hub)[scope["name"]])
+        else:
+            issues_gh.add_labels(hub, number, [scope["name"]])
 
     def block(self, main: str, issue: int, by: int) -> None:
         """`issue` の blocked by に `by` を足す（足すだけ。消さない）。"""
