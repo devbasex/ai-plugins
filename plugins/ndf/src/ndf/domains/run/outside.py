@@ -123,7 +123,7 @@ class Outside:
         picked = account.pick_account(environ, cwd, argv, self.account)
         if isinstance(picked, account.Unusable):
             raise Failed(picked.line, note=picked.note)
-        env: dict[str, Optional[str]] = dict(launch.env) if launch.env is not None else {}
+        env: dict[str, Optional[str]] = {**({} if launch.env is None else launch.env), **children.scratch_env()}
         if picked is not None:
             env.update(picked.env)
         # 新しい組で起動して組を Issue ごとに記録し、ndf run が止まる・落ちた後に残った AI を止められるようにする（#5882）
@@ -145,7 +145,7 @@ class Outside:
         with children.launches() as started:
             proc = subprocess.Popen(
                 command, shell=True, cwd=worktree, text=True, errors="replace", start_new_session=True,
-                env={**os.environ, **env} if env else None,
+                env={**os.environ, **({} if env is None else env), **children.scratch_env()},
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             )  # fmt: skip
             started(proc.pid)

@@ -120,3 +120,5 @@ def test_本体を_kill_しても_起動し直した後に前の回の子が残�
         assert _records(folder, 7) == []
     finally:
         process_group.stop_detached_group(child)
+        _wait_for(lambda: not process_group.group_alive(child))
+        children.sweep_scratch(folder)  # SIGKILL の本体が残した一時領域をテストの後に残さない
