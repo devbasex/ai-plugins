@@ -21,11 +21,11 @@ import time
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
+from ndf import process_start
 from ndf.adapters.write_gate import SHARED_TMP
 from ndf.contracts import limits
 from ndf.core import store_relocate
 from ndf.core.plan.files import write_json
-from ndf.domains.relay import account_registry
 from ndf.domains.run import halt
 from ndf.process_group import STOP_TREE
 
@@ -60,7 +60,7 @@ def create_scratch(folder: Path, number: int) -> Scratch:
         path = SHARED_TMP / name
     made = Scratch(path, folder / FOLDER / f"{name}.json", number)
     pid = os.getpid()
-    owner = {"pid": pid, "start": account_registry.proc_start(pid), "host": socket.gethostname()}
+    owner = {"pid": pid, "start": process_start.recorded_start(pid), "host": socket.gethostname()}
     write_json(made.record, {"path": str(path), "issue": number, **owner})  # 作る途中で落ちても見つけられるよう、先に書く
     _live.add(made)
     path.mkdir(mode=0o700)
@@ -107,7 +107,7 @@ def abandoned(folder: Path) -> list[Scratch]:
         data = _scratch_record(record)
         if data is None or data.get("host") != socket.gethostname():
             continue
-        if account_registry.proc_start(data["pid"]) != data["start"]:
+        if process_start.still_running(data["pid"], data["start"]) is False:
             found.append(Scratch(Path(data["path"]), record, data["issue"]))
     return found
 

@@ -665,6 +665,36 @@
             ],
             "description": "API キーの月の額（account add-api-key・api-key-monthly・list）"
           },
+          "grant_usd": {
+            "type": "number",
+            "description": "API キーの付与の額（account add-api-key・api-key-grant・list）"
+          },
+          "left_usd": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "付与の額から期間の消費を引いた残り。数えられなければ null（account add-api-key・api-key-grant・list）"
+          },
+          "grant_expires_at": {
+            "type": "string",
+            "description": "付与の有効期限（account add-api-key・api-key-grant・list）"
+          },
+          "org": {
+            "type": "string",
+            "description": "API キーの組織の名前（account add-api-key・api-key-admin）"
+          },
+          "profile": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "消費を読む ant のプロファイルの名前。Admin API キーを使うなら null（account add-api-key・api-key-admin）"
+          },
+          "api_key_id": {
+            "type": "string",
+            "description": "組織の中の API キーの ID（account add-api-key・api-key-admin）"
+          },
           "replaced": {
             "type": "boolean",
             "description": "前の登録を置き換えたか（account add-bedrock・add-api-key）"

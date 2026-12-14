@@ -60,6 +60,8 @@ CLAUDE_CLOUD_AUTH = tuple(
 )
 # claude のログインのアカウントの記録（設定の保存先の外のホーム、または CLAUDE_CONFIG_DIR の下）
 CLAUDE_STATE = ".claude.json"
+# NDF が従量の接続と API キーの子へ入れる、親の接続の識別
+PIN_ENV = str(facts.row("env", "NDF_RELAY_PIN")["id"])
 # claude の OAuth の認証情報（設定の保存先の下。macOS ではキーチェーンの保存先ごとの項目か既定の項目）
 CLAUDE_CREDENTIALS = ".credentials.json"
 # 項目の名前の規則は Keychain の読み書き（adapters/keychain.py）が持つ
@@ -189,11 +191,20 @@ def claude_oauth_entry(env: Mapping[str, str]) -> Optional[dict]:
     return entry if isinstance(entry, dict) else None
 
 
+def api_key_child(env: Mapping[str, str]) -> Optional[str]:
+    """NDF が登録簿の API キーで起動する子の環境なら、その接続の識別（`key:<名前>:<世代>`。`account_choice.key_child_env` が入れる）。"""
+    pin = env.get(PIN_ENV)
+    return pin if pin and pin.startswith("key:") and pin.startswith(f"{env.get('NDF_CLAUDE_ACCOUNT')}:") else None
+
+
 def _claude_context(env: Mapping[str, str]) -> dict[str, object]:
     """claude の文脈の材料。`.claude.json` のアカウントだけでは、確かめに使った認証情報（認証ファイル・キーチェーン）が
     同じアカウントのものか分からない（ログインの切り替えの途中で片方だけ書き換わる）。そこで、確かめに使うトークンも
     材料に入れ、記録をそのトークンにひも付ける（#3907）。`CLAUDE_CODE_OAUTH_TOKEN` があればそちらを使うので、
     認証ファイルのトークンは入れない（値は `env` の材料に入る）。"""
+    key = api_key_child(env)
+    if key is not None:  # 共有の設定ディレクトリのログインの記録と取り違えない
+        return {"api_key": key}
     conf = env.get("CLAUDE_CONFIG_DIR")
     state = _read_json(Path(conf) / CLAUDE_STATE if conf else _home(env) / CLAUDE_STATE) or {}  # noqa: NDF501 ファイル: 無いか壊れていればアカウントは無い
     account = state.get("oauthAccount")

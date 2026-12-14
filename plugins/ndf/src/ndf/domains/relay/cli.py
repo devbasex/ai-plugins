@@ -1,7 +1,7 @@
 """`ndf relay` のサブコマンド。
 
     ndf relay account use <名前> | show | clear               # 子の claude を起動するアカウントの指定（#2464）
-    ndf relay account add | add-bedrock | add-api-key | api-key-monthly | api-key-use | list | capacity | remove | check
+    ndf relay account add | add-bedrock | add-api-key | api-key-grant | api-key-admin | api-key-monthly | api-key-use | list | capacity | remove | check
                                                               # アカウントと従量の接続の登録（旧い保存先と同じ。#3569）
     ndf relay run --name <名前> [--prompt <1 行>] [-- <claude の引数>]   # ラッパーを今の端末で動かす
     ndf relay spawn [--name <名前>] [--replace --seat <席> [--seated] [--if-absent] [--held <名前>]... [--standby <名前>]...] [--cwd <dir>] [--role <役割>] [--plan <計画>] [-- <claude の引数>]

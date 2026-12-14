@@ -47,6 +47,7 @@ from ndf.adapters.training_cache import (
     Rewrite,
     _read_json,
     _stamp,
+    api_key_child,
     cache_path as cache_path,
     claude_oauth_entry,
     context,
@@ -81,10 +82,12 @@ def _unread(runtime: str, reason: str) -> Reading:
 
 
 def _claude_cloud(env: Mapping[str, str]) -> Optional[Reading]:
-    """クラウドの提供元の接続（`CLAUDE_CLOUD_AUTH`）が有効なら、学習に使わない接続としての結果。無ければ None。
+    """クラウドの提供元の接続（`CLAUDE_CLOUD_AUTH`）か、登録簿の API キーの接続（#5935）なら、学習に使わない接続としての結果。無ければ None。
 
     API キー・トークンの変数（`ANTHROPIC_API_KEY`・`ANTHROPIC_AUTH_TOKEN`）は中継の先が分からないため、今までどおり確かめられないとする。
     """
+    if api_key_child(env) is not None:
+        return Reading("claude", False, "登録簿の API キーの接続。商用の利用規約で入力を学習に使わない")
     names = [name for name in CLAUDE_CLOUD_AUTH if env.get(name)]
     return Reading("claude", False, f"クラウドの提供元の接続（{', '.join(names)}）。提供元の規約で入力を学習に使わない") if names else None
 

@@ -29,7 +29,7 @@ from typing import Any, Callable, Mapping, NamedTuple, Optional, Protocol, Seque
 
 from ndf import identity, process_group
 from ndf.adapters import claude_gate, claude_precheck, cli_floor, launch_slot, transcript
-from ndf.adapters.agents import ai_child_env, claude_body, claude_denials, usage_limit
+from ndf.adapters.agents import ai_child_env, claude_body, claude_denials, credit_low, usage_limit
 from ndf.adapters.run_log import child_process_env, record_cost
 from ndf.contracts import facts, limits
 from ndf.values import CLAUDE_COST_KEY
@@ -653,7 +653,9 @@ def _payload(stdout: str) -> dict | ClaudeReply:
 
 
 def _error_reply(payload: dict, text: str, cost: float) -> ClaudeReply:
-    """誤りで終えた回答。利用上限なら `Failure.USAGE_LIMIT`、モデルを理由にした拒否なら `Failure.MODEL_REFUSED` にする（打ち直しても直らない）。"""
+    """誤りで終えた回答。API キーの残高切れ（`CREDIT_LOW`）・利用上限（`USAGE_LIMIT`）・モデルを理由にした拒否（`MODEL_REFUSED`）は種類を付ける（実行し直しても直らない）。"""
+    if credit_low(text):
+        return ClaudeReply.failed(text, f"API キーの残高切れ: {text[:200]}", cost, Failure.CREDIT_LOW)
     if _limit_hit(payload, text):
         return ClaudeReply.failed(text, f"claude の利用上限: {text[:200]}", cost, Failure.USAGE_LIMIT)
     if model_refused(payload):
@@ -782,7 +784,9 @@ def _accounted(
     """
     where = _workdir(cwd).absolute()  # 作業ディレクトリの基準を Popen(cwd=…) と同じにする
     keys = launch_form(base.argv) in KEY_FORMS
-    got = checks.begin(base.argv, base.env, where, keys)
+    # 呼び手が登録簿から選んだキー（`ndf run`。#5935）は渡す。起動の直前の確かめ直し（`recheck`）は登録済みアカウントの起動と同じで、
+    # 残るのは確かめてから claude が設定を読むまでの短い間だけである。会話から継いだキーは今までどおり `KEY_FORMS` だけで決める
+    got = checks.begin(base.argv, base.env, where, keys or options.chosen)
     if isinstance(got, AccountRefused):
         return ClaudeReply.failed("", got.detail, failure=got.failure)
     reply = _prefaced(got, prompt, timeout, cwd, options)._replace(account=got.env.get("NDF_CLAUDE_ACCOUNT"))
@@ -945,7 +949,7 @@ def _read_answer(proc: subprocess.Popen, prompt: str, timeout: float) -> ClaudeR
         _stop(proc)
         raise
     if proc.returncode != 0 and not stdout.strip():
-        limit = Failure.USAGE_LIMIT if usage_limit(stderr) else None
+        limit = Failure.CREDIT_LOW if credit_low(stderr) else Failure.USAGE_LIMIT if usage_limit(stderr) else None
         return ClaudeReply.failed(stderr, f"claude が終了コード {proc.returncode} で終えた: {stderr[:200]}", failure=limit)
     record_cost(stdout)
     return parse_reply(stdout)
