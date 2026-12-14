@@ -7,8 +7,8 @@
   "lead_until": "merge",
   "steps": [
     {"id": "prepare", "label": "作業場所を作る", "run": "prepare"},
-    {"id": "write_tests", "label": "AI がテストを先に書く", "run": "write_tests", "prompt": "test.md", "seconds": 3600, "rules": "受け入れ条件と戻し方を確かめるテストを書く"},
-    {"id": "build", "label": "AI がコードを書く", "run": "ai", "prompt": "build.md", "seconds": 5400, "rules": "先に書いてある受け入れ条件のテストを通す。テストを弱めて通さない。テストの前提が誤っているときだけ直し、理由を summary に書く"},
+    {"id": "write_tests", "label": "AI がテストを先に書く", "run": "write_tests", "prompt": "test.md", "seconds": 3600, "rules": "受け入れ条件と戻し方を確かめるテストを書く", "refactoring": {"prompt": "refactoring_test.md"}},
+    {"id": "build", "label": "AI がコードを書く", "run": "ai", "prompt": "build.md", "seconds": 5400, "rules": "先に書いてある受け入れ条件のテストを通す。テストを弱めて通さない。テストの前提が誤っているときだけ直し、理由を summary に書く", "refactoring": {"rules_file": "refactoring_build.md", "commits": "項目ごとにコミットする。push・PR の作成・Issue への書き込みはしない"}},
     {"id": "switch_build", "label": "AI が実装の後にモードを切り替えるか決める", "run": "switch", "prompt": "switch.md", "schema": "switch.schema.json", "seconds": 600, "to": {"down": {"mode": "standard", "step": "write_design", "when": "秘密・権限・承認の経路、外部への公開、データの移行と保存の形、公開したコントラクト、内部統制に関係する所のどれにも触れない"}}},
     {"id": "write_design", "label": "AI が実物から設計と仕様の変化の説明を書く", "run": "docs", "prompt": "docs.md", "explain": "design.md", "seconds": 1800, "rules": "要求定義書・設計書・詳細設計書の該当する所へ、決めたこと・捨てた案・前提・危険・戻し方を書く"},
     {"id": "check", "label": "検査を流す", "run": "check", "seconds": 1200, "repair": "fix"},

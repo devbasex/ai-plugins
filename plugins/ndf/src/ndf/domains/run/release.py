@@ -378,10 +378,19 @@ def _check_debt(run: _Run, version: str, pull: github.Pull) -> dict[str, Any]:
         settings = ndf_settings.load_at(run.git, until).debt
         measured = debt.measure_span(run.git, since, until, settings, run.strategy.production, run.formats)
         reasons = debt.exceeded(measured, settings)
-        out = {"net_lines": measured.net, "duplicates": measured.duplicates, "hot": measured.hot[:5], "exceeded": reasons, "issue": ""}
+        out = {
+            "net_lines": measured.net,
+            "complex": len(measured.after.complex_functions(settings["max_complexity"])),
+            "duplicates": len(measured.after.blocks),
+            "hot": measured.hot[:5],
+            "unmeasured": [g._asdict() for g in measured.after.gaps],
+            "exceeded": reasons,
+            "issue": "",
+        }
         if reasons:
             title = debt.TITLE.format(unit=run.unit.name, version=version)
-            text = debt.body(measured, reasons, f"{run.unit.name} の前のバージョン（{since[:12]}）から v{version}（{until[:12]}）")
+            span = f"{run.unit.name} の前のバージョン（{since[:12]}）から v{version}（{until[:12]}）"
+            text = debt.body(measured, reasons, span, settings, debt.refactoring_bugs(run.hub, measured.pulls))
             out["issue"] = issues.file_issue(run.hub, title, text, run.git.run("show", "-s", "--format=%cI", until).strip())
         return out
     except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、出したバージョンの結果は返す

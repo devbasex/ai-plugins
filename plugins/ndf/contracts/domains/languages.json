@@ -4,15 +4,16 @@
   "columns": {
     "label": {"type": "string", "summary": "人へ見せる名前"},
     "extensions": {"type": "array", "summary": "この言語のファイルの拡張子（先頭の . を含む。小文字で比べる）"},
-    "code": {"type": "boolean", "summary": "プロダクションコードに数える。リファクタリングを飛ばしてよいか（プロダクションコードの差分が無いか）の判定が読む"}
+    "code": {"type": "boolean", "summary": "プロダクションコードに数える。リファクタリングを飛ばしてよいか（プロダクションコードの差分が無いか）の判定が読む"},
+    "lizard": {"type": "boolean", "summary": "lizard で関数の複雑度を測るか。省けば真。shell と svelte は lizard が読めず、sql はファイル全体を 1 つの関数と数えるので偽", "optional": true}
   },
   "rows": [
     {"id": "python", "label": "Python", "extensions": [".py"], "code": true},
-    {"id": "shell", "label": "Shell", "extensions": [".sh", ".bash"], "code": true},
+    {"id": "shell", "label": "Shell", "extensions": [".sh", ".bash"], "code": true, "lizard": false},
     {"id": "javascript", "label": "JavaScript", "extensions": [".js", ".mjs", ".cjs", ".jsx"], "code": true},
     {"id": "typescript", "label": "TypeScript", "extensions": [".ts", ".mts", ".cts", ".tsx"], "code": true},
     {"id": "vue", "label": "Vue", "extensions": [".vue"], "code": true},
-    {"id": "svelte", "label": "Svelte", "extensions": [".svelte"], "code": true},
+    {"id": "svelte", "label": "Svelte", "extensions": [".svelte"], "code": true, "lizard": false},
     {"id": "php", "label": "PHP", "extensions": [".php"], "code": true},
     {"id": "blade", "label": "Blade", "extensions": [".blade.php"], "code": true},
     {"id": "ruby", "label": "Ruby", "extensions": [".rb"], "code": true},
@@ -24,7 +25,7 @@
     {"id": "c", "label": "C", "extensions": [".c", ".h"], "code": true},
     {"id": "cpp", "label": "C++", "extensions": [".cc", ".cpp", ".cxx", ".hpp"], "code": true},
     {"id": "csharp", "label": "C#", "extensions": [".cs"], "code": true},
-    {"id": "sql", "label": "SQL", "extensions": [".sql"], "code": true},
+    {"id": "sql", "label": "SQL", "extensions": [".sql"], "code": true, "lizard": false},
     {"id": "css", "label": "CSS", "extensions": [".css", ".scss", ".sass", ".less"], "code": false},
     {"id": "html", "label": "HTML", "extensions": [".html", ".htm"], "code": false},
     {"id": "markdown", "label": "Markdown", "extensions": [".md"], "code": false}

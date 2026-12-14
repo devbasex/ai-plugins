@@ -419,9 +419,10 @@ def test_debt_over_the_limit_files_one_refactoring_issue(made: SimpleNamespace) 
     got = run_release.release("patch", made.work)["debt"]
     assert got["net_lines"] == 18 and got["duplicates"] > 0
     assert got["hot"] == [("src/a.py", 1)]
+    assert {"metric": "complexity", "language": "python", "reason": "tool_missing", "detail": "uvx（lizard）"} in got["unmeasured"]
     (issue,) = made.hub.issues
     assert got["issue"] == issue["html_url"]
-    assert issue["title"] == "リファクタリング: sample v1.2.4 までに溜まった量と集中を返す"
+    assert issue["title"] == "リファクタリング: sample v1.2.4 までに溜まった複雑さと重複を減らす"
     assert "+18" in issue["body"] and "`src/a.py`: 1 本の PR" in issue["body"] and "v1.2.4" in issue["body"]
     # 同じバージョンで 2 件は作らない
     assert run_release.issues.file_issue(made.hub, issue["title"], "", "") == issue["html_url"]

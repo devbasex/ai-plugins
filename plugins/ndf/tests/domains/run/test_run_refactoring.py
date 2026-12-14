@@ -1,0 +1,134 @@
+"""リファクタリングの Issue（#6102）: 起票の基準と本文・工程の指示・PR の本文の指標の表。"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from ndf import identity
+from ndf.domains.release import ndf_settings
+from ndf.domains.run import codemetrics as cm
+from ndf.domains.run import debt, flow, refactoring, steps
+
+from .conftest import git
+from .test_run import Fake, TestsFirst
+
+SETTINGS = ndf_settings.DEBT_DEFAULTS
+TITLE = debt.TITLE.format(unit="app", version="1.2.4")
+
+
+def _measured(before: cm.Snapshot, after: cm.Snapshot) -> debt.Measured:
+    return debt.Measured(5, 2, [("src/a.ts", 2)], before, after)
+
+
+def test_複雑な関数が増えたら_関数を名指しし_優先する種類と観点と重複の場所を載せる() -> None:
+    old = cm.Function("src/a.ts", "old", 3, 20, 30)
+    new = cm.Function("src/b.php", "B::grown", 8, 16, 25)
+    same = cm.Clone(9, (("src/a.ts", 10, 18), ("src/b.php", 40, 48)))
+    after = cm.Snapshot({"src/a.ts": 900, "src/b.php": 50}, (old, new), block_places=(same,))
+    measured = _measured(cm.Snapshot({"src/a.ts": 900}, (old,)), after)
+    reasons = debt.exceeded(measured, SETTINGS)
+    assert reasons == ["複雑度 15 超の関数が +1 個（上限 0 個）"]
+    text = debt.body(measured, reasons, "v1 から v2", SETTINGS, [(9, 7)])
+    assert "- `src/b.php:8` の `B::grown`: 複雑度 16・25 行（このバージョンで超えた）" in text
+    assert "- `src/a.ts:3` の `old`: 複雑度 20・30 行\n" in text
+    assert "- 9 行: `src/a.ts:10-18`・`src/b.php:40-48`" in text
+    order = [text.index(kind) for kind in ("使われないコードの削除", "重複の統合", "複雑度 15 超の関数を簡単に")]
+    assert order == sorted(order)
+    assert refactoring.viewpoints()[:3] == ["重複", "責務の混在", "分岐の表し方"] and len(refactoring.viewpoints()) == 8
+    assert "・".join(refactoring.viewpoints()) in text and "デッドコード・重複・設定の散在" in text
+    assert "`src/a.ts`: 900 行" in text and "`src/b.php`: 50 行" not in text  # 分けてよい大きなファイル
+    assert "#9 が直した不具合（原因は #7）" in text
+
+
+def test_片方のバージョンだけ測れなかった複雑度は比べず_増えたことにしない() -> None:
+    gap = cm.Gap("complexity", "php", cm.TOOL_TIMEOUT)
+    found = _measured(cm.Snapshot({"b.php": 9}, gaps=(gap,)), cm.Snapshot({"b.php": 9}, (cm.Function("b.php", "f", 1, 30, 9),)))
+    assert debt.exceeded(found, SETTINGS) == []
+
+
+def test_リファクタリングの_PR_を原因に書いた不具合だけを振り返る() -> None:
+    bodies = {3: "Caused-by: #1\nCaused-by: #2", 4: "", 1: f"{refactoring.PR_HEAD}\n", 2: "機能の追加"}
+    hub = SimpleNamespace(nodes=lambda numbers, node, fields: {n: {"body": bodies[n]} for n in numbers})
+    assert debt.refactoring_bugs(hub, (3, 4)) == [(3, 1)]
+
+
+class Refactorer(TestsFirst):
+    """リファクタリングの Issue の AI。テストの工程ではテストだけを書き、実装では項目をコミットする。"""
+
+    def __init__(self, main: Path):
+        super().__init__(main)
+        self.issue_text = {"title": TITLE, "body": "- `src/a.ts`: 4 本の PR"}
+
+    def ask(self, prompt: str, worktree: Path, seconds: float, env: dict | None = None):  # noqa: ANN201
+        self.prompts.append(prompt)
+        if "現状固定テストだけ" in prompt:
+            made = worktree / "tests/a.test.ts"
+            made.parent.mkdir()
+            made.write_text("test\n")
+        elif "項目ごとにコミットする" in prompt:
+            (worktree / "src/a.ts").write_text("function a() {}\n")
+            git(worktree, "commit", "-qam", "Refactor: inline — src/a.ts#a\n\nItem-Id: I-001")
+        return steps.Answer("要約", "題", 0.5, ())
+
+
+def _drive(repo: Path, outside: Fake, mode: str) -> dict:
+    (repo / "src").mkdir()
+    (repo / "src/a.ts").write_text("function a() {}\nfunction b() {}\n")
+    project = repo / ".ndf/project.json"
+    project.write_text(json.dumps({**json.loads(project.read_text()), "phase": "initial"}))  # 承認を待たずに進む
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "コード")
+    git(repo, "push", "-q")
+    folder = repo / ".ndf/run"
+    folder.mkdir()
+    job = flow.Job.open(7, folder, repo, outside)
+    flow.drive(job, flow.load(mode), steps.ACTIONS)
+    return job.data
+
+
+def test_リファクタリングの_Issue_は_今のコードで通るテストを先に書き_項目ごとにコミットし_PR_に指標の前後を載せる(repo: Path) -> None:
+    outside = Refactorer(repo)
+    data = _drive(repo, outside, "standard")
+    assert data["status"] == "done", data.get("reason")
+    first, build = outside.prompts[:2]
+    assert "今のコードで通ることを" in first and "既存のテストの期待値は変えない" in first
+    assert "落ちることを" not in first
+    assert "既存のテストの期待値は変えない" in build and "テストの前提が誤っているときだけ直し" not in build
+    # 文は写さず、あるファイルを指す。言語ごとの注意は作業場所にある言語のものだけ
+    root = identity.load().root
+    for rel in (f"{refactoring.REFERENCES}/{n}.md" for n in ("vocabulary", "code-smells", "test-changes", "characterization-tests")):
+        assert str(root / rel) in build and (root / rel).is_file()
+    for rel in (f"{refactoring.PROMPTS}/propose.md", f"{refactoring.PROMPTS}/implement.md"):
+        assert str(root / rel) in build and (root / rel).is_file()
+    assert "lang-typescript.md" in first and "lang-typescript.md" in build and "lang-python.md" not in build
+    assert data["test_commit"]["files"] == ["tests/a.test.ts"]
+    (body,) = outside.bodies
+    assert refactoring.PR_HEAD in body
+    assert "| 指標 | 触った範囲の前 | 触った範囲の後 | 全体の前 | 全体の後 |" in body
+    assert "| 最大のファイルの行数 | 2 | 1 | 2 | 1 |" in body
+    assert "| 複雑度 15 超の関数の数 | — | — | — | — |" in body and "複雑度 15 超の関数の数（typescript）: tool_missing" in body
+    assert "差し引きの行数（テストを除く）: -1（+0 / −1）" in body
+    assert "変更が集中していたもの: `src/a.ts`（4 本）" in body and "`tests/a.test.ts`" in body
+
+
+def test_初期開発の工程でも_現状固定テストを先に足す決まりを渡す(repo: Path) -> None:
+    outside = Refactorer(repo)
+    data = _drive(repo, outside, "prototype")
+    assert data["status"] == "done", data.get("reason")
+    assert "今のコードで通ることを確かめてコミットする" in outside.prompts[0] and "テストは後からでもよい" not in outside.prompts[0]
+
+
+def test_ほかの_Issue_の工程の指示と_PR_の本文は変わらない(repo: Path) -> None:
+    outside = TestsFirst(repo)
+    data = _drive(repo, outside, "standard")
+    assert data["status"] == "done", data.get("reason")
+    assert "足したテストが落ちることを" in outside.prompts[0] and steps.NO_COMMITS in outside.prompts[1]
+    assert refactoring.PR_HEAD not in outside.bodies[0] and refactoring.REFERENCES not in json.dumps(outside.prompts)
+
+
+@pytest.mark.parametrize("title, expected", [(TITLE, True), ("リファクタリング：全角", True), ("リファクタリングの測り方", False)])
+def test_題の頭で見分ける(title: str, expected: bool) -> None:
+    assert refactoring.is_refactoring(title) is expected
