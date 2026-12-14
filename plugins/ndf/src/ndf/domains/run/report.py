@@ -108,11 +108,9 @@ def branch_in_use(folder: Path, branch: str) -> bool:
 def status_row(data: Mapping[str, Any]) -> dict[str, Any]:
     """1 つの Issue の進み具合。状態の語は `ndf run` の結果の items の `result` と同じで、落ちたプロセスの記録は `lost`。
     最後に変わった時刻は記録の `updated_at`（記録を変えるたびに書く）。"""
-    state = data.get("status")
+    state = flow.issue_result(data)
     if state == flow.RUNNING and not _alive(data):
         state = LOST
-    if state == flow.DONE and data.get("unmet"):
-        state = flow.PARTIAL
     out = {
         "kind": "issue",
         "name": f"#{data['issue']}",

@@ -24,6 +24,7 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.chdir(main)
     monkeypatch.setenv("NDF_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("NDF_ASK_SCREEN", "1")
+    monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
     return main
 
 
@@ -206,6 +207,25 @@ def test_画面を持つ受け手が無ければ残さず_AskUserQuestion_の入
     assert _run(capsys, "list", "--all")["items"] == []
 
 
+def test_出した質問の待ちの知らせを送信待ちへ書き_書けなくても質問は残る(
+    repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SLACK_BOT_TOKEN", "x")
+    monkeypatch.setenv("SLACK_CHANNEL_ID", "C1")
+    sent: list[tuple[str, str]] = []
+    monkeypatch.setattr(cli.outbox, "enqueue", lambda state, kind, payload, env: sent.append((kind, payload["text"])))
+    monkeypatch.setattr(cli.outbox, "kick", lambda state, env: True)
+    _asked(capsys)
+    assert sent == [("question", "有料の環境を足すか")]
+
+    def full(*_args: Any) -> None:
+        raise OSError("保存先が一杯")
+
+    monkeypatch.setattr(cli.outbox, "enqueue", full)
+    ident = _asked(capsys)
+    assert _run(capsys, "show", ident)["items"][0]["state"] == "waiting"
+
+
 def test_返す質問の形がコントラクトのスキーマに合い_バージョンを持つ(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     option = {"changes": "x", "compare": {"費用": "0"}, "sample": "$ make"}
     options = [{"label": "足す", **option}, {"label": "足さない", **option}]
@@ -216,3 +236,29 @@ def test_返す質問の形がコントラクトのスキーマに合い_バー�
     assert contracts.schema_errors(question, shape.SCHEMA) == []
     assert question["version"] == 1
     assert contracts.schema_errors({**question, "state": "unknown"}, shape.SCHEMA) != []
+
+
+def test_結果の要約と_metrics_は口ごとに決まった形で返る(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """結果の組み方を 1 か所へ集める前の振る舞いを固定する（#6058）。"""
+    version = {"ask_version": shape.shape_version()}
+
+    def seen(*argv: str) -> tuple[Any, Any]:
+        got = _run(capsys, *argv)
+        return (got["summary"] if got["status"] == "ok" else got["cause"]["detail"]), got.get("metrics")
+
+    first, second = _asked(capsys), _asked(capsys)
+    assert seen("list") == ("回答を待つ質問 2 件", version)
+    assert seen("show", first) == ("有料の環境を足すか（waiting）", version)
+    assert seen("answer", first, "--option", "足す") == (f"質問 {first} に回答した", {**version, "applied": True})
+    assert seen("answer", first, "--option", "足す") == (
+        f"質問 {first} は先に同じ内容で回答した。何も変えていない",
+        {**version, "applied": False},
+    )
+    assert seen("retract", first, "--reason", "x")[0] == f"質問 {first} は回答済みなので受けない"
+    assert seen("retract", second, "--reason", "x") == (f"質問 {second} を取り下げた", {**version, "applied": True})
+    assert seen("retract", second, "--reason", "y") == (
+        f"質問 {second} は先に同じ内容で取り下げた。何も変えていない",
+        {**version, "applied": False},
+    )
+    assert seen("answer", second, "--note", "n")[0] == f"質問 {second} は取り下げ済みなので受けない"
+    assert seen("wait", first) == ("回答が来た。続きを始める: 足す", {**version, "woke_by": "answered", "delivered": True})

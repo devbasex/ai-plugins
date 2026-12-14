@@ -23,6 +23,7 @@ covers:
   - "plugins/ndf/src/ndf/core/places.py"
   - "plugins/ndf/src/ndf/place_paths.py"
   - "plugins/ndf/src/ndf/safe_read.py"
+  - "plugins/ndf/src/ndf/safe_write.py"
   - "plugins/ndf/src/ndf/values.py"
   - "plugins/ndf/skills/ndf-policies/**"
   - "plugins/ndf/tests/domains/settings/**"
@@ -75,7 +76,7 @@ covers:
 | 設定を作る・直す | `domains/project/`・`domains/settings/` | `ndf project` がリポジトリを測って設定を書き、`ndf settings migrate` が消した項目を外す |
 | 検査 | `src/ndf/checks/` | `ndf check`。兆候、層の向き、値の重複、禁止語、規約の生成物 |
 | 見本の照合 | `domains/samples/` | テストの見本が、相手の公開した記述と合うかを確かめる |
-| 小さな部品 | `safe_read.py`・`values.py`・`canonical_digest.py`・`json_pointer.py`・`store_relocate.py` | リンクをたどらない読み取り、値の形、正規化した JSON のハッシュ、`<git の共通ディレクトリ>/<名前>/` に置いた記録の `.ndf/var/` への移し替え |
+| 小さな部品 | `safe_read.py`・`safe_write.py`・`values.py`・`canonical_digest.py`・`json_pointer.py`・`store_relocate.py` | リンクをたどらない読み取り、書き終えてから名前を付ける書き込み、値の形、正規化した JSON のハッシュ、`<git の共通ディレクトリ>/<名前>/` に置いた記録の `.ndf/var/` への移し替え |
 | 表の組み立て | `core/mdtable.py` | 製品が書く Markdown の表。tabulate を呼ぶのはここだけで、列の幅をそろえない |
 | 方針の知識 | `skills/ndf-policies/` | ブランチの運用の原則。AI が判断に迷ったときに読む |
 
@@ -132,7 +133,7 @@ flowchart LR
 
 ### フェーズ
 
-`.ndf/project.json` の `phase` は `initial`（初期開発）・`early`（立ち上げ）・`production`（運用中）のどれかで、`branch_strategy.repo_phase`（作業ツリーのファイル）と `branch_strategy.project_phase`（読み込み済みの中身）が読む。無いか知らない値なら未設定として扱う。`ndf run` は中身を宛て先のブランチから読んで渡す（[宛て先のブランチの設定](run.md#宛て先のブランチの設定)）。フェーズごとの態度は [開発指針](../../development-guideline.md) にある。人へ聞く操作を、検証用の環境の外に残る戻せない操作だけに絞る原則は、`contracts/data/ndf-common-principles.md` にある。
+`.ndf/project.json` の `phase` は `initial`（初期開発）・`early`（立ち上げ）・`production`（運用中）のどれかで、`branch_strategy.project_phase`（読み込み済みの中身を受け取る）が読む。無いか知らない値なら未設定とし、`ndf run` と `ndf queue` は運用中と同じに扱う（[本番へのマージの承認](approval.md#本番へのマージの承認)）。どちらも中身を宛て先のブランチから読んで渡す（[宛て先のブランチの設定](run.md#宛て先のブランチの設定)）。フェーズごとの態度は [開発指針](../../development-guideline.md) にある。人へ聞く操作を、検証用の環境の外に残る戻せない操作だけに絞る原則は、`contracts/data/ndf-common-principles.md` にある。
 
 ### 検査
 

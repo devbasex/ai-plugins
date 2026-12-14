@@ -11,8 +11,7 @@ import pytest
 from ndf.adapters import git as git_adapter
 from ndf.adapters.github import Pull
 from ndf.domains.queue import run_progress
-from ndf.domains.run import cli as run_cli
-from ndf.domains.run import flow, leftover, lock, report
+from ndf.domains.run import advance, flow, leftover, lock, report
 from ndf.domains.run.outside import NO_COMMENTS, Answer, Outside
 
 from .conftest import git
@@ -52,12 +51,12 @@ def machines(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     _with_phase(repo, "initial")
     git(repo.parent, "clone", "-q", str(repo.parent / "origin.git"), str(repo.parent / "b"))
     places = {"a": repo, "b": repo.parent / "b"}
-    monkeypatch.setattr(run_cli.git.Git, "remote_repo", lambda self: "o/r")
+    monkeypatch.setattr(advance.git.Git, "remote_repo", lambda self: "o/r")
 
     def go(who: str, outside: Fake) -> dict[str, Any]:
         monkeypatch.setenv(lock.MACHINE_ENV, who)
-        monkeypatch.setattr(run_cli, "Outside", lambda main, name, tools, account=None: outside)
-        return run_cli._run_all([7], 1, places[who])[0].data
+        monkeypatch.setattr(advance, "Outside", lambda main, name, tools, account=None: outside)
+        return advance.run_all([7], 1, places[who])[0].data
 
     go.places = places  # type: ignore[attr-defined]
     return go

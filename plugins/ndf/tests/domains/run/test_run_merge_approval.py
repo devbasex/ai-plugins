@@ -80,10 +80,21 @@ def test_マージ先をマージして先頭が進めば_マージせずに承�
     assert (data["status"], outside.heads[-1]) == ("done", data["merge_approved_head"])
 
 
-@pytest.mark.parametrize("phase", ["initial", None])
-def test_初期開発とフェーズの無いリポジトリでは止まらない(repo: Path, phase: str | None) -> None:
+@pytest.mark.parametrize("phase", [None, "prod"])
+def test_フェーズが無いか選択肢の外なら_運用中と同じく_AI_がモードを選び_承認で止まる(repo: Path, phase: str | None) -> None:
+    """運用中の書き忘れと書き間違いを、初期開発と取り違えない（#6012）。"""
     if phase is not None:
         _with_phase(repo, phase)
+    outside = Fake(repo)
+    outside.issue_text = LIGHT
+    data = run_with_mode(repo, outside)
+    assert (outside.calls[0], data["mode"]) == ("mode", "light")
+    assert (data["status"], data["step"]) == ("waiting", "approve_merge")
+    assert "merge" not in outside.calls
+
+
+def test_初期開発のリポジトリでは止まらない(repo: Path) -> None:
+    _with_phase(repo, "initial")
     outside = Fake(repo)
     folder = repo / ".ndf/run"
     folder.mkdir()

@@ -10,9 +10,9 @@ AI は起動するたびに中継のアカウントの登録簿から起動先�
 始めに Issue ごとにモードを決め、その工程の定義で進める（初期開発のフェーズなら prototype、ほかは AI が hotfix・light・standard・strict から選ぶ）。
 途中で止まっても落ちても、同じコマンドをもう一度実行すれば続きから進む（記録は耐久ワークフロー。`record`）。
 AI が満たせなかった受け入れ条件を返すと、PR はマージしても Issue は閉じず、結果の `items` は `partial` で残りを `unmet` に出す（#5834）。
-承認の工程（standard・strict の設計の承認と、運用中のフェーズの本番へのマージの承認）では止まり、結果の `items` の `approval` に
+承認の工程（standard・strict の設計の承認と、初期開発でないリポジトリの本番へのマージの承認）では止まり、結果の `items` の `approval` に
 何を承認するかと読む材料を返す。利用者が回答した後にだけ `--approve`（却下なら `--reject <理由>`）を添えて実行し直すと、回答を記録に残して続きから進む。
-運用中のフェーズで `merge_base_branch`・`release_branch` の版上げの PR は、マージの前に承認で止まり、材料を結果の `metrics.release.approval` に返す。
+初期開発でないリポジトリ（フェーズの設定が無いものを含む）で `merge_base_branch`・`release_branch` の版上げの PR は、マージの前に承認で止まり、材料を結果の `metrics.release.approval` に返す。
 利用者が承認した後にだけ、Issue の番号を省いた `--release <幅> --approve` で続きから進む（#5851）。途中の進みは標準エラーに 1 行ずつ、結果は最後に結果 JSON で出す。
 始めに毎回、マージ・クローズの後に残ったブランチ・worktree・退避先を片付ける（`ndf worktree sweep` と同じ。残して知らせるものは `warnings`）。
 続けて、期間を過ぎて終わった Issue の記録を退避して消す（`retention`。`--report` の値は変わらない。#5889）。
@@ -41,8 +41,6 @@ from __future__ import annotations
 import argparse
 import functools
 import os
-import sys
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Optional
 
@@ -50,8 +48,7 @@ from ndf import cli, identity
 from ndf.adapters import git, github
 from ndf.contracts import result
 from ndf.core import places
-from ndf.domains.run import children, claims, detach, flow, halt, login, outcome, record, report, retention, steps, stop, stops
-from ndf.domains.run.outside import Outside
+from ndf.domains.run import advance, detach, flow, halt, login, outcome, record, report, retention, stop, stops
 from ndf.domains.worktree import sweep
 
 TOOL = cli.tool_of(__name__)
@@ -90,93 +87,14 @@ def _parser() -> argparse.ArgumentParser:
     return p
 
 
-def _say(text: str) -> str:
-    """途中の進みを標準エラーへ 1 行で出し、同じ文を返す。"""
-    print(text, file=sys.stderr, flush=True)
-    return text
-
-
-def _run_all(
-    numbers: list[int],
-    concurrency: Optional[int],
-    main: Path,
-    answer: Optional[tuple[bool, Optional[str]]] = None,
-    account: Optional[str] = None,
-) -> list[flow.Job]:
-    """Issue を進める。`answer`（承認か・却下の理由）を渡せば、先にどの Issue にも回答を記録する（待っていなければ `flow.NotWaiting`）。
-
-    `account` は AI を起動するアカウントの明示の名前（`--account`）。"""
-    workflow, folder = flow.load(outcome.WORKFLOW), places.prepare("ndf-run", main)
-    outside = Outside(main, git.Git(main).remote_repo(), workflow["tools"], account)
-    jobs = [flow.Job.open(n, folder, main, outside) for n in dict.fromkeys(numbers)]
-    if answer is not None:
-        waiting = [j for j in jobs if j.data.get("status") != flow.WAITING]
-        if waiting:
-            raise flow.NotWaiting(f"承認を待っていない Issue がある: {', '.join(f'#{j.number}' for j in waiting)}")
-        for job in jobs:
-            flow.answer(job, *answer)
-    busy = {j.number for j in jobs if report.busy_elsewhere(j.data)}
-    for job in (j for j in jobs if j.number in busy):  # 同じ Issue を 2 つのプロセスで進めない
-        job.data = {**job.data, "status": flow.STOPPED, "reason": f"別のプロセス（pid {job.data['pid']}）が進めている"}
-    busy |= _stop_previous_children([j for j in jobs if j.number not in busy], folder)
-    for left in children.sweep_scratch(folder):  # 前の回の子を止めた後に、落ちた回の一時領域を消す
-        _say(f"落ちた実行の一時領域 {left} を消せない")
-    for job in (j for j in jobs if j.number not in busy):  # もう一度実行した Issue は、前の --stop の求めと止まりの記録を残さない
-        halt.withdraw_request(folder, job.number)
-    stops.unset(folder, [j.number for j in jobs if j.number not in busy])
-    pool = ThreadPoolExecutor(max_workers=concurrency or workflow["concurrency"])
-    with children.handling_signals():  # SIGTERM・SIGHUP を受けたら、起動した子を止めてから終わる
-        _advance_all(pool, [j for j in jobs if j.number not in busy], main, outside)
-    return jobs
-
-
-def _claim_and_run(job: flow.Job, main: Path, outside: Outside) -> None:
-    """Issue 1 件を進める。ロックは流し始めるときに掛け、終わったらすぐ外す（順番を待つ Issue には掛けない。#5994）。"""
-    claims.reopen_partial(job, outside)
-    if job.data.get("status") != flow.DONE and claims.lock_all([job], main, outside):
-        return
-    try:
-        flow.run(job, steps.choose_mode, steps.ACTIONS)
-    finally:
-        claims.unlock_finished([job], outside)
-
-
-def _advance_all(pool: ThreadPoolExecutor, jobs: list[flow.Job], main: Path, outside: Outside) -> None:
-    """止まっていない Issue を並べて進め、すべて終わるまで待つ。Ctrl+C なら起動した子を止め、始めていない Issue へ進まない。"""
-    try:
-        futures = [pool.submit(_claim_and_run, job, main, outside) for job in jobs]
-        for future in futures:
-            future.result()
-    except KeyboardInterrupt:  # Ctrl+C は新しい組で動く子に届かないので、止めてから伝える
-        children.stop_live()
-        raise
-    finally:
-        pool.shutdown(cancel_futures=True)  # Ctrl+C なら、始めていない Issue へ進まない
-
-
-def _stop_previous_children(jobs: list[flow.Job], folder: Path) -> set[int]:
-    """前の回（kill されて落ちた回を含む）の子の組が残っていれば止める。別のホストの記録が残る Issue は止まりにして番号を返す。"""
-    refused: set[int] = set()
-    for job in jobs:
-        try:
-            stopped = children.stop_recorded(folder, job.number)
-        except children.Refused as exc:
-            job.data = {**job.data, "status": flow.STOPPED, "reason": str(exc)}
-            refused.add(job.number)
-            continue
-        if stopped:
-            job.say(f"前の回の子のプロセスの組 {', '.join(map(str, stopped))} が残っていたので止めた")
-    return refused
-
-
 def _sweep(main: Path) -> list[str]:
     """マージ・クローズの後に残ったものを片付け、消さずに残したものを知らせる文を返す。片付けに失敗しても Issue は進める。"""
     try:
         in_use = functools.partial(report.branch_in_use, places.resolve("ndf-run", main))
         rec = sweep.sweep(main, github.GitHub(git.Git(main).remote_repo(), github.client()), in_use, Path.cwd())
     except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、Issue の作業は止めずに知らせる
-        return [_say(f"片付けに失敗した: {exc}")]
-    _say(f"片付け: {len(rec.items)} 件（消さずに知らせるものは結果の warnings）")
+        return [advance.say(f"片付けに失敗した: {exc}")]
+    advance.say(f"片付け: {len(rec.items)} 件（消さずに知らせるものは結果の warnings）")
     return sweep.kept_notes(rec)
 
 
@@ -185,9 +103,9 @@ def _prune(main: Path) -> list[str]:
     try:
         gone = retention.prune(places.prepare("ndf-run", main))
     except Exception as exc:  # noqa: BLE001 ファイル: 記録の DB のどの失敗でも、Issue の作業は止めずに知らせる
-        return [_say(f"記録の退避に失敗した: {exc}")]
+        return [advance.say(f"記録の退避に失敗した: {exc}")]
     if gone:
-        _say(f"期間を過ぎた {len(gone)} 件の Issue の記録を退避した")
+        advance.say(f"期間を過ぎた {len(gone)} 件の Issue の記録を退避した")
     return []
 
 
@@ -298,7 +216,7 @@ def _main_body(argv: list[str]) -> int:
         return early
     notes = _sweep(main_dir) + _prune(main_dir)
     try:
-        jobs = _run_all(args.issues, args.concurrency, main_dir, answer, args.account) if args.issues else []
+        jobs = advance.run_all(args.issues, args.concurrency, main_dir, answer, args.account) if args.issues else []
     except flow.NotWaiting as exc:
         parser.error(str(exc))
     return outcome.conclude(jobs, notes, main_dir, args.release, args.approve, args.detached)

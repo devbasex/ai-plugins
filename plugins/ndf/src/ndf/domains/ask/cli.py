@@ -24,7 +24,8 @@ from typing import Any, Optional
 from ndf import cli, identity
 from ndf.contracts import result
 from ndf.core import places
-from ndf.domains.ask import shape, store
+from ndf.domains.ask import files, shape, store
+from ndf.domains.hooks import outbox
 
 TOOL = cli.tool_of(__name__)
 
@@ -49,9 +50,13 @@ def _parser() -> argparse.ArgumentParser:
     return p
 
 
-def _emit_question(question: dict[str, Any], summary: str, *, following: Optional[dict[str, Any]] = None, **metrics: Any) -> int:
+def _emit_questions(questions: list[dict[str, Any]], summary: str, *, following: Optional[dict[str, Any]] = None, **metrics: Any) -> int:
     metrics = {"ask_version": shape.shape_version(), **metrics}
-    return result.emit(result.result(TOOL, result.OK, summary, items=[question], metrics=metrics, next=following))
+    return result.emit(result.result(TOOL, result.OK, summary, items=questions, metrics=metrics, next=following))
+
+
+def _emit_question(question: dict[str, Any], summary: str, **rest: Any) -> int:
+    return _emit_questions([question], summary, **rest)
 
 
 def _read_input(path: Optional[str]) -> Any:
@@ -78,8 +83,18 @@ def _open_question(args: argparse.Namespace) -> int:
         return _emit_question(question, why, receiver="none", ask_user_question=shape.standard_question(question))
     session = os.environ.get("CLAUDE_CODE_SESSION_ID")
     kept = store.keep_question(places.prepare("ndf-ask", Path.cwd()), question, places.main_dir(Path.cwd()), session)
+    _notify_waiting(kept, session)
     why = f"質問 {kept['id']} を出した。next を Bash の run_in_background（timeout は 7200000）で打ち、回答が来たら続きを始める"
     return _emit_question(kept, why, following=_next_wait(kept["id"]), receiver="screen")
+
+
+def _notify_waiting(question: dict[str, Any], session: Optional[str]) -> None:
+    """AskUserQuestion の質問と同じ待ちの知らせを送信待ちへ書く。書けなくても、出した質問は取り消さない。"""
+    payload = {"text": question["question"], "cwd": str(Path.cwd()), "session_id": session}
+    try:
+        outbox.notify(identity.load().state_dir, "question", payload, os.environ)
+    except OSError:  # noqa: NDF401 ファイル: 知らせを書けなくても、質問は画面に並んでいる
+        return
 
 
 def _report_bad(bad: list[dict[str, str]]) -> int:
@@ -97,16 +112,14 @@ def _next_wait(ident: str) -> dict[str, Any]:
 def _list(folder: Path, every: bool) -> int:
     found = store.questions(folder, every)
     waiting = sum(q["state"] == store.WAITING for q in found)
-    return result.emit(
-        result.result(TOOL, result.OK, f"回答を待つ質問 {waiting} 件", items=found, metrics={"ask_version": shape.shape_version()})
-    )
+    return _emit_questions(found, f"回答を待つ質問 {waiting} 件")
 
 
 def _settle(folder: Path, ident: str, state: str, value: dict[str, Any]) -> int:
-    done = "回答した" if state == store.ANSWERED else "取り下げた"
+    particle, done = ("に", "回答した") if state == store.ANSWERED else ("を", "取り下げた")
     got = store.settle(folder, ident, state, value)
     if got.applied:
-        return _emit_question(got.question, f"質問 {ident} に{done}" if state == store.ANSWERED else f"質問 {ident} を{done}", applied=True)
+        return _emit_question(got.question, f"質問 {ident} {particle}{done}", applied=True)
     if got.same:
         return _emit_question(got.question, f"質問 {ident} は先に同じ内容で{done}。何も変えていない", applied=False)
     now = "回答済み" if got.question["state"] == store.ANSWERED else "取り下げ済み"
@@ -132,13 +145,12 @@ def _wait_reply(folder: Path, ident: str) -> int:
     if why == store.RETRACTED:
         return _emit_question(question, f"質問 {ident} は取り下げられた: {question['retracted']['reason']}", **metrics)
     answer = question["answer"]
-    said = " / ".join(v for v in (answer["option"], answer["note"]) if v is not None)
     head = (
         "回答が来た。続きを始める"
         if delivered
         else f"この回答は {question['delivered_at']} に受け取り済み。続きを始めていれば、繰り返さない"
     )
-    return _emit_question(question, f"{head}: {said}", **metrics)
+    return _emit_question(question, f"{head}: {files.said(answer)}", **metrics)
 
 
 def main(argv: list[str]) -> int:

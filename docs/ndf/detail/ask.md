@@ -31,7 +31,8 @@ covers:
 | `cli.py` | 引数を読み、結果 JSON を組む |
 | `shape.py` | 質問の欠けと誤りを調べ、`AskUserQuestion` の入力へ直す |
 | `evidence.py` | 根拠の場所から抜粋を取る |
-| `store.py` | 質問・回答・受け取りを残し、待つ |
+| `store.py` | 質問・回答を残し、待つ |
+| `files.py` | 質問のファイルを読み、受け取りを書く。待つ側と hook が共有する。hook は `jsonschema` を読めないので、スキーマを使う部分と分ける |
 
 ## 抜粋は実物から取る
 
@@ -55,7 +56,7 @@ covers:
 | --- | --- | --- |
 | `question.json` | `open` | 質問 |
 | `settled.json` | `answer` か `retract` | 先に書いた 1 つだけが効く。取り下げた質問への回答と、違う 2 つ目の回答は断る。回答が来た後の取り下げも断る。同じ回答は成功として返し、`applied` を偽にする |
-| `received.json` | `wait` | 書けた待ちだけが `delivered` を真で返す |
+| `received.json` | `wait` か、会話を再開したときの hook | 先に書いた側だけが回答を渡す。`wait` は書けたときだけ `delivered` を真で返す |
 
 保存先は本人だけが読める権限で作る。質問には、リポジトリの中身やコマンドの出力の抜粋が載るためである。
 
@@ -64,6 +65,23 @@ covers:
 ## 質問の受け手
 
 質問の受け手は、質問を読んで人の回答を返す画面である。会話を起動するときに環境変数 `NDF_ASK_SCREEN` を渡し、`ndf ask list`・`show` で質問を読み、`answer` で回答を返す。無ければ `open` は質問を残さず、抜粋を付けた材料と、`AskUserQuestion` へそのまま渡せる入力（`metrics.ask_user_question`）を返す。誰も読まない所へ質問を置いて、会話が待ち続けることを防ぐためである。
+
+## hook とのつながり
+
+`ndf ask` を用意しても、AI は使い慣れた `AskUserQuestion` を使い続ける。そこで hook が 3 か所で支える。
+
+| 事象 | guard | すること |
+| --- | --- | --- |
+| PreToolUse（`AskUserQuestion`） | `ask-redirect` | 受け手があり、区分が `ndf-ask:` の質問だけを止め、`ndf ask open` で出し直すよう返す |
+| Stop | `stop-wait` | この会話が出した質問の回答をまだ受け取っていなければ、本文で待つと書いた応答も通す |
+| SessionStart（再開） | `ask-unread` | 止まっている間に来た回答を会話へ渡し、`received.json` を書く。会話を起動し直さない圧縮などでは、待ちが動いているので渡さない |
+
+- **`ndf ask` で出せない質問は誘導しない。** 承認ゲート（`ndf-gate:`）と複数を選ぶ質問は、`ndf ask` が受けない
+- **起動の設定の承認の質問も誘導しない。** 回答を `AskUserQuestion` の後の hook が記録し、承認のコマンドがそれを照らすためである
+- **レーンの質問も誘導しない。** `ask-forward` がオーガナイザーへ写す経路を変えない
+- **同じ質問の拒否が上限（`contracts/limits/hook.deny-repeat.json`）を超えたら通す。** `ndf ask` が失敗する環境でも質問できるようにするためである
+- 中継の下では、背景の `ndf ask wait` を作業に数える。中継は標準の質問が開いているときと同じく、引き継ぎや見回りで会話を止めない
+- 待ちの知らせ（Slack）は、`open` が `AskUserQuestion` の質問と同じ送信待ちへ書く。書けなくても質問は画面に並んでいるので、取り消さない
 
 ## 承認の代わりにしない
 

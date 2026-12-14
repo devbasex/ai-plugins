@@ -33,6 +33,7 @@ STARTS = {
     "agent": AGENT,
     "agent-in-subagent": {**AGENT, "agent_id": "a1"},
     "bash": bash(QUEUE),
+    "ask-wait": bash("ndf ask wait " + "a" * 32),  # 回答を待つ質問がある会話を、中継が止めない（#6001）
     "monitor": monitor(TRAIN),
     "bash-without-command": {"tool_name": "Bash", "tool_input": {"run_in_background": True}},
     "bash-command-not-text": bash(3),

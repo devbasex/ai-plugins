@@ -41,6 +41,11 @@ def question_key(questions: Any) -> str:
     return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
 
 
+def has_multi_select(questions: Any) -> bool:
+    """`AskUserQuestion` の `questions` に、複数を選ぶ質問があるか。"""
+    return any(q.get("multiSelect") is True for q in _objects(questions))
+
+
 def _objects(value: Any) -> list[Mapping[str, Any]]:
     """配列の中のオブジェクト。配列でなければ空。"""
     return [x for x in value if isinstance(x, Mapping)] if isinstance(value, list) else []

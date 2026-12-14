@@ -75,14 +75,15 @@ def test_延ばすと期限が進み_外すと別のマシンが取り直しで�
 
 
 def _run_all(repo: Path, monkeypatch: pytest.MonkeyPatch, numbers: list[int], finish: Any) -> list[flow.Job]:
+    from ndf.domains.run import advance
     from ndf.domains.run import cli as run_cli
 
     from .test_run import Fake
 
-    monkeypatch.setattr(run_cli, "Outside", lambda main, name, tools, account=None: Fake(main))
+    monkeypatch.setattr(advance, "Outside", lambda main, name, tools, account=None: Fake(main))
     monkeypatch.setattr(run_cli.git.Git, "remote_repo", lambda self: "o/r")
     monkeypatch.setattr(run_cli.flow, "run", lambda job, *_: finish(job))
-    return run_cli._run_all(numbers, 2, repo)
+    return advance.run_all(numbers, 2, repo)
 
 
 def test_ndf_run_は工程の間だけロックを掛け_done_で外し_止まれば掛けたまま(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
