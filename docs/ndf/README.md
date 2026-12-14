@@ -13,11 +13,11 @@ NDF が何をし、どう作られているかを読むための一式である�
 
 ## 機能の一覧
 
-機能ごとの詳細設計書が、先頭の `covers:` で受け持つコードのパス（根からの glob）を持つ。テスト（`tests/`）・説明（`README.md`・`docs/`）・`uv.lock` を除くすべてのファイルが、ちょうど 1 つの機能に当たる。長くて分けた続きの文書（`detail/run-status.md`・`detail/run-report.md`・`detail/run-refactoring.md`）は `covers:` を持たず、元の文書が受け持つ。`ndf run` を使った例は[コマンドの見本](mock/ndf-run.md)にある。
+機能ごとの詳細設計書が、先頭の `covers:` で受け持つコードのパス（根からの glob）を持つ。テスト（`tests/`）・説明（`README.md`・`docs/`）・`uv.lock` を除くすべてのファイルが、ちょうど 1 つの機能に当たる。長くて分けた続きの文書（`detail/run-status.md`・`detail/run-report.md`・`detail/run-refactoring.md`・`detail/run-skills.md`）は `covers:` を持たず、元の文書が受け持つ。`ndf run` を使った例は[コマンドの見本](mock/ndf-run.md)にある。
 
 | # | 機能 | 詳細設計書 |
 | --- | --- | --- |
-| 1 | Issue からマージ・リリースまでの自動開発 | [detail/run.md](detail/run.md)（進み具合の読み方は [detail/run-status.md](detail/run-status.md)、時間と費用の集計は [detail/run-report.md](detail/run-report.md)、負債の測定とリファクタリングは [detail/run-refactoring.md](detail/run-refactoring.md)）・人の承認 [detail/approval.md](detail/approval.md)・並行開発の計画を回し続ける [detail/queue.md](detail/queue.md) |
+| 1 | Issue からマージ・リリースまでの自動開発 | [detail/run.md](detail/run.md)（進み具合の読み方は [detail/run-status.md](detail/run-status.md)、時間と費用の集計は [detail/run-report.md](detail/run-report.md)、負債の測定とリファクタリングは [detail/run-refactoring.md](detail/run-refactoring.md)、AI に読ませる Skill の基準は [detail/run-skills.md](detail/run-skills.md)）・人の承認 [detail/approval.md](detail/approval.md)・並行開発の計画を回し続ける [detail/queue.md](detail/queue.md) |
 | 2 | リリース | [detail/release.md](detail/release.md) |
 | 3 | テスト・CI・マージ | [detail/ci.md](detail/ci.md) |
 | 4 | 作業場所の用意と片付け | [detail/worktree.md](detail/worktree.md) |

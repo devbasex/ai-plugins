@@ -16,7 +16,7 @@ from ndf import process_group
 from ndf.adapters import ci, github, github_merge, publish
 from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.project import measure_ci
-from ndf.domains.run import children, issues, lock, on_github, record, stops
+from ndf.domains.run import children, issues, lock, on_github, record, skill_files, stops
 from ndf.domains.run.ai import Failed, Launch, call_ai
 from ndf.domains.worktree import container, ndf_settings, testenv_sweep
 
@@ -85,8 +85,10 @@ class Outside:
         """レビューの工程の定義 `step` の時間の上限と回答の形 `schema` で、AI に差分の指摘を返させる。
 
         Tool は読むだけのもの（`READ_TOOLS`）に限り、作業場所 `cwd` へ閉じ込めて許していない操作を断る（cross-review の相手役と同じ起動）。
+        指示が指す Skill の文書（`skill_files`）のディレクトリも読める場所にする。
         差分は指示に載せて渡すので、Bash は許さない。"""
-        answer, usd, used = call_ai(prompt, cwd, step["seconds"], schema, Launch(self.account, READ_TOOLS, (cwd,)))
+        readable = (cwd, *(p for p in (skill_files.root(),) if p.is_dir()))
+        answer, usd, used = call_ai(prompt, cwd, step["seconds"], schema, Launch(self.account, READ_TOOLS, readable))
         return Review(answer["findings"], usd, used)
 
     def decide(self, prompt: str, cwd: Path, seconds: float, schema: str) -> tuple[dict[str, Any], float, Optional[str]]:

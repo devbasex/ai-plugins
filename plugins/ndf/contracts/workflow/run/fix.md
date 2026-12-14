@@ -2,6 +2,10 @@
 
 - 作業場所: {worktree}（ここの外のファイルは変えない）
 - 衝突マーカー（<<<<<<< など）が残るファイルは、両方の変更の意図を残してマーカーを消す
+- {skills_rule}
+  - {skills}/fix/references/ci-failures.md: 検査か CI が落ちたとき
+  - {skills}/problem-solving/SKILL.md: 落ちた原因が実装にあるとき
+  - {skills}/tdd-cycle/references/test-quality.md: 落ちたテストを直すか、結果が揺れるテストを直すとき
 - {glossary}
 - 直した後、失敗した検査かテストを実行して、通ることを確かめる。検査やテストを弱めて通さない
 - コミット・push・マージ・PR や Issue への書き込みはしない。変えたファイルはそのまま残す

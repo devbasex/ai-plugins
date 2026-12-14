@@ -50,5 +50,5 @@ covers:
 ## 決めたことと理由
 
 - **新しい機能を足さない。** 費用の約 77% がレビューとその直しに使われ、設計レビューの 2 回目以降の指摘の 73% は前の直しが原因だった。仕組みを良くするより、レビューの回数を減らす方が効く
-- **置き換える先。** 12.0.0 の `ndf run` は別の AI のレビューを持たず、検査と CI の失敗を AI に直させる（[自動開発](run.md)）。危険な設計だけを 1 回レビューする工程は、12.1 の標準・厳格の工程にデータとして足す。代わりが動いた後の 12.x で、この文書の `covers:` のコードと Skill を消す（[実装計画](../plan.md)）。`cross-refactoring` の `prompts/` の `propose.md`・`implement.md` は `ndf run` も [リファクタリングの Issue](run-refactoring.md#リファクタリングの-issue-を流す) で読ませるので、消す前に移す
+- **置き換える先。** 12.0.0 の `ndf run` は別の AI のレビューを持たず、検査と CI の失敗を AI に直させる（[自動開発](run.md)）。危険な設計だけを 1 回レビューする工程は、12.1 の標準・厳格の工程にデータとして足す。代わりが動いた後の 12.x で、この文書の `covers:` のコードと Skill を消す（[実装計画](../plan.md)）。`cross-refactoring` の `prompts/` の `propose.md`・`implement.md` は `ndf run` も [リファクタリングの Issue](run-refactoring.md#リファクタリングの-issue-を流す) で読ませ、`fix` の `references/ci-failures.md`（失敗の種別ごとの直し方）は [失敗を直す指示](run-skills.md) が指すので、消す前に移す
 - **相手役を設定で絞り、呼ぶ側のコードは残す。** AI はいったん Claude Code だけを使う。`.ndf/runtimes.json` を消せば、ほかの AI を相手役に戻せる
