@@ -25,14 +25,14 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf import child_command, contracts
-from ndf.adapters import git, github
+from ndf.adapters import ci, git, github
 from ndf.contracts import limits
 from ndf.core import branch_strategy, places
 from ndf.domains.queue import trigger
 from ndf.domains.queue.plan import FINISHED, STALLED
 from ndf.domains.relay import account_metered
 from ndf.domains.release import ndf_settings
-from ndf.domains.run import children, debt, destination, detach, flow, gate, halt, report, stop
+from ndf.domains.run import children, debt, destination, detach, flow, gate, halt, order, report, stop
 from ndf.domains.run.outside import Failed, Outside
 from ndf.progress import records
 
@@ -180,6 +180,18 @@ class World:
             return trigger.Measured(head, 0, 0)
         lines = trigger.changed_lines(repo_git, last["commit"], head, ndf_settings.load(Path(main)).debt)
         return trigger.Measured(head, lines, len(self._merged(main, base, last["at"])))
+
+    def base_ci(self, main: str) -> Optional[dict[str, Any]]:
+        """デフォルトブランチの最新のコミットの CI が落ちていれば、ブランチ・コミット・落ちたチェックの名前。落ちていなければ None。"""
+        _git, base, head = self._base(main)
+        failed = [c.name for c in ci.latest(self._hub(main).check_runs(head)) if c.failed]
+        return {"branch": base, "commit": head, "failed": failed} if failed else None
+
+    def hold_merges(self, main: str, fix: Optional[int], reason: str) -> None:
+        order.hold_merges(self._run_folder(main), fix, reason)
+
+    def lift_merges(self, main: str) -> None:
+        order.lift_merges(self._run_folder(main))
 
     def release_scope(self, main: str) -> dict[str, Any]:
         """前のバージョン（デフォルトブランチから届く最も新しいタグ。無ければ最初のコミット）からの変更の量と、入る PR。"""
