@@ -66,6 +66,12 @@ _REF_RACE = re.compile(
     r"fetching ref .* failed: (?:incorrect old value provided|reference already exists)"
     r"|cannot lock ref .*(?:but expected|reference already exists|File exists)"
 )
+# 間を置いてもう一度打てば通りうる `git` の誤り: GitHub の 5xx・通信の切れ・別の git とのロックのファイルの取り合い（#6068）
+_PASSING = re.compile(
+    r"returned error: 5\d\d|RPC failed|early EOF|hung up unexpectedly|unexpected disconnect|Could not resolve host"
+    r"|Connection (?:timed out|reset|refused|closed)|Failed to connect|Operation timed out|Internal Server Error"
+    r"|(?:Unable to create|could not lock config file) .*File exists"
+)
 
 
 class GitError(Exception):
@@ -75,6 +81,11 @@ class GitError(Exception):
 def is_ref_race(stderr: str) -> bool:
     """`git fetch` の標準エラーが、別の git との参照の更新のぶつかりを表すか（もう一度打てば通る。#5956）。"""
     return _REF_RACE.search(stderr) is not None
+
+
+def is_passing(stderr: str) -> bool:
+    """git の誤りの文が、間を置いてもう一度打てば通りうる失敗（参照の更新のぶつかりを含む）を表すか（#6068）。"""
+    return is_ref_race(stderr) or _PASSING.search(stderr) is not None
 
 
 def mask_urls(text: str) -> str:

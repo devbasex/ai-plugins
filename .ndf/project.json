@@ -166,6 +166,56 @@
         "ci_jobs": [
           ".github/workflows/runtime-plugin-validate.yml#doc-line-limit-check"
         ]
+      },
+      {
+        "name": "glossary-render-check",
+        "runner": "ndf-records-glossary",
+        "kind": "lint",
+        "command": "plugins/ndf/bin/ndf records glossary render --check",
+        "needs": [],
+        "ci_jobs": [
+          ".github/workflows/glossary.yml"
+        ]
+      },
+      {
+        "name": "glossary-meanings-check",
+        "runner": "ndf-records-glossary",
+        "kind": "lint",
+        "command": "plugins/ndf/bin/ndf records glossary meanings",
+        "needs": [],
+        "ci_jobs": [
+          ".github/workflows/glossary.yml"
+        ]
+      },
+      {
+        "name": "plugin-refs-check",
+        "runner": "check-plugin-refs",
+        "kind": "lint",
+        "command": "python3 scripts/check-plugin-refs.py check --tree current",
+        "needs": [],
+        "ci_jobs": [
+          ".github/workflows/script-structure.yml"
+        ]
+      },
+      {
+        "name": "legacy-branch-decl-check",
+        "runner": "check-legacy-branch-decl",
+        "kind": "lint",
+        "command": "python3 scripts/check-legacy-branch-decl.py",
+        "needs": [],
+        "ci_jobs": [
+          ".github/workflows/script-structure.yml"
+        ]
+      },
+      {
+        "name": "ndf-choices-check",
+        "runner": "check-ndf-choices",
+        "kind": "lint",
+        "command": "python3 scripts/check-ndf-choices.py",
+        "needs": [],
+        "ci_jobs": [
+          ".github/workflows/script-structure.yml"
+        ]
       }
     ],
     "ci_exempt": [

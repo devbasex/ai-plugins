@@ -44,6 +44,7 @@ covers:
   - "scripts/check-pr-base.sh"
   - "scripts/tests/test_check_legacy_branch_decl.py"
   - "scripts/tests/test_pr_base_guard.py"
+  - "scripts/tests/test_light_checks_declared.py"
   - ".ndf/project.json"
   - ".ndf/pace.json"
 ---
@@ -146,7 +147,7 @@ flowchart LR
 
 禁止語の規則は、用語集の設定の禁止語と、用語集の項目が持つ廃止した語（単独でマッチする廃止した語を含む）を当てる。廃止した語の指摘には替える語を添える。同じ廃止した語を複数の項目が持つときは、その項目の語を全部挙げる。
 
-このリポジトリでは、`.ndf/project.json` の検査の組に `ndf-check`（静的解析）を置き、`plugins/ndf/bin/ndf check` で流す。`ndf run` の検査と手元の確かめが、CI と同じ規則で変更を落とすためである。エントリポイントは自分の隣の `src` を起動するので、worktree で打てば導入済みの版でなくその worktree のコードを検査する（[導入と起動](install.md#決めたことと理由)）。
+このリポジトリでは、`ndf check` と、CI の軽い検査（用語集の文書と元データの一致、プラグインの参照、文書の行数など）を、`.ndf/project.json` の `test.suites` に静的解析（`kind: lint`）として載せる。`ndf run` の検査と手元の確かめが、CI と同じ規則で push の前に変更を落とすためである（流し方は [自動開発](run.md#工程)）。CI のワークフローへ検査を足したときの載せ忘れは、`scripts/tests/test_light_checks_declared.py` が両方のコマンドを照らして落とす。PR の差分の範囲・宛て先・GitHub の読み取りが必要な検査は、push の前に流せないので CI だけに置く。`ndf check` のエントリポイントは自分の隣の `src` を起動するので、worktree で打てば導入済みの版でなくその worktree のコードを検査する（[導入と起動](install.md#決めたことと理由)）。
 
 ## 異常系の扱い
 

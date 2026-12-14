@@ -40,6 +40,7 @@ def _definition_checked_once(monkeypatch):
     monkeypatch.setattr(definition, "load_definition", _load_definition)
 
 
+@functools.cache
 def _definition_before_the_split(mode: str):
     """切り替え（#3702）の前の並びの定義。standard・legacy-refactor の設計承認ゲートが工程「設計」にある。
 
@@ -80,7 +81,7 @@ def _definition_before_the_split(mode: str):
 @pytest.fixture
 def design_gate_in_the_design_stage(monkeypatch, _definition_checked_once):
     """設計承認ゲートの仕組みを、切り替えの前の並び（工程「設計」にゲートがある）で確かめる。"""
-    monkeypatch.setattr(definition, "load_definition", functools.cache(_definition_before_the_split))
+    monkeypatch.setattr(definition, "load_definition", _definition_before_the_split)
 
 
 @pytest.fixture(scope="session")

@@ -74,8 +74,9 @@ jobs:
           --head "${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}"
 
   # ファイル単位で 6 つのジョブへ分けて回す（#882。2 から 6 へ増やした: 2026-11-17 の利用者の指示）。割り当ては根の conftest.py が
-  # SHARD_TOTAL / SHARD_INDEX から決める。各ジョブの中は -n auto で runner のコア数だけ
-  # 並列に回す（pytest-xdist は --project が指す pyproject.toml の依存に入っている）
+  # SHARD_TOTAL / SHARD_INDEX から決める。各ジョブの中は -n logical で runner の論理 CPU の数だけ
+  # 並列に回す（pytest-xdist は --project が指す pyproject.toml の依存に入っている）。-n auto は psutil があると物理コアの数になり、
+  # 4 vCPU の runner で 2 つしか動かない（#6066）
   #
   # NDF（plugins/ndf/）のテストは同じジョブの後の手順で、プラグインの根を起点にその依存の環境（plugins/ndf/pyproject.toml と
   # uv.lock。docs/specifications/ndf-rebuild.md の決定 78）で回す。根の pytest は plugins/ndf を収集しない（根の conftest.py）。ファイルの割り当ては
@@ -130,7 +131,7 @@ jobs:
         run: echo "${{ github.run_attempt }}" > shard-attempt-${{ matrix.shard }}.txt
       # 項目ごとの名前と結果を JUnit XML に残す（ログは -q で件数だけ。#2346）
       - name: 根のテスト
-        run: uv run --frozen --project . --all-extras pytest . -q -n auto --junitxml=pytest-junit-${{ matrix.shard }}.xml
+        run: uv run --frozen --project . --all-extras pytest . -q -n logical --junitxml=pytest-junit-${{ matrix.shard }}.xml
         env:
           SHARD_TOTAL: 6
           SHARD_INDEX: ${{ matrix.shard }}
@@ -144,7 +145,7 @@ jobs:
           overwrite: true
           if-no-files-found: warn
       # 根のテストが落ちても回す（どちらの失敗も 1 回の実行で見えるようにする）。
-      # ok の出力を確かめた副命令の名前を書き出し、pytest-ndf-ok-tools が 6 つを合わせて確かめる
+      # ok の出力を確かめた副命令の名前を書き出し、集約のジョブ pytest が 6 つを合わせて確かめる
       # （NDF_OK_TOOLS_OUT を渡された実行は記録を書くだけで、plugins/ndf/tests/conftest.py は自分では確かめない）。
       # JUnit XML はワークスペースの根に書き、成果物の中の配置を根の成果物とそろえる
       - name: NDF のテスト
@@ -155,7 +156,7 @@ jobs:
           SHARD_INDEX: ${{ matrix.shard }}
           NDF_OK_TOOLS_OUT: ${{ runner.temp }}/ok-tools-${{ matrix.shard }}.txt
           PYTHONPATH: ${{ github.workspace }}/scripts
-        run: uv run --frozen --project . pytest -q -n auto -p pytest_shard --junitxml=../../pytest-ndf-junit-${{ matrix.shard }}.xml
+        run: uv run --frozen --project . pytest -q -n logical -p pytest_shard --junitxml=../../pytest-ndf-junit-${{ matrix.shard }}.xml
       # 所要を測るためだけに上げる。転送が落ちても必須のチェックを落とさない
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
@@ -177,43 +178,13 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # NDF のテストの全体の実行の終わりの確かめ（ok の出力を 1 度も確かめなかった副命令で落とす。plugins/ndf/tests/conftest.py）を、
-  # 分けたジョブの記録を合わせて行う。結果は集約のジョブ pytest が返す
-  pytest-ndf-ok-tools:
-    name: pytest (NDF の ok の出力)
-    needs: pytest-shard
-    if: ${{ !cancelled() && needs.pytest-shard.result == 'success' }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          version: 0.13.7
-          enable-cache: true
-          cache-dependency-glob: plugins/ndf/uv.lock
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: ndf-ok-tools-*
-          path: ${{ runner.temp }}/ok-tools
-          merge-multiple: true
-      - name: ok の出力が確かめられない副命令が無いか
-        working-directory: plugins/ndf
-        run: |
-          cat "$RUNNER_TEMP"/ok-tools/ok-tools-*.txt | PYTHONPATH=src uv run --frozen --project . python -c '
-          import sys
-          from ndf import cli
-          missing = sorted(cli.RESULT_COMMANDS - {line.strip() for line in sys.stdin if line.strip()})
-          if missing:
-              sys.exit("ok の出力が確かめられない副命令: " + ", ".join(missing))
-          '
-
   # main への push で、テスト 1 件ごとの秒の合計（根と NDF）を集計に残し、直近の回の中央値を上限と比べる（#4331）。
   # 超えたら警告の注記とジョブの要約で知らせるだけで、ワークフローの結論に入れない（集約のジョブ pytest の needs に入れない）。
   # 回数と上限は scripts/ci-test-duration.json。uv も setup-python も置かず、実行機の python3 で打つ
   pytest-duration:
     name: pytest (所要)
-    needs: [pytest-shard, pytest-ndf-ok-tools]
-    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.pytest-shard.result == 'success' && needs.pytest-ndf-ok-tools.result == 'success' }}
+    needs: [pytest-shard, pytest]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.pytest-shard.result == 'success' && needs.pytest.result == 'success' }}
     continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 4
@@ -287,31 +258,56 @@ jobs:
             esac
           done
           if [ ${#root[@]} -gt 0 ]; then
-            uv run --frozen --project . --all-extras pytest "${root[@]}" -q -n auto
+            uv run --frozen --project . --all-extras pytest "${root[@]}" -q -n logical
           fi
           if [ ${#ndf[@]} -gt 0 ]; then
             cd plugins/ndf
-            uv run --frozen --project . pytest "${ndf[@]}" -q -n auto
+            uv run --frozen --project . pytest "${ndf[@]}" -q -n logical
           fi
 
   # ruleset の必須のチェックは `pytest` という名前の結果を 1 つ待つ。分けたジョブの結果を
   # ここで 1 つにまとめる。名前を変えると ruleset の変更が要る。
   # always() で分けたジョブが落ちても走らせ、失敗・取り消しを失敗として返す。
-  # 分けたジョブが通ったら、NDF の ok の出力の確かめ（pytest-ndf-ok-tools）の成功も求める。
   # 判定が省いたときは分けたジョブが skipped になり、文書のテストを出したならその成功を、出さなければ
-  # 文書のテストのジョブの skipped を求める
+  # 文書のテストのジョブの skipped を求める。
+  # 分けたジョブが通ったら、NDF のテストの全体の実行の終わりの確かめ（ok の出力を 1 度も確かめなかった副命令で落とす。
+  # plugins/ndf/tests/conftest.py）を、分けたジョブの記録を合わせて同じジョブで行う（別のジョブにすると runner の起動を 1 回余分に待つ。#6066）
   pytest:
-    needs: [ci-scope, pytest-shard, pytest-ndf-ok-tools, pytest-docs]
+    needs: [ci-scope, pytest-shard, pytest-docs]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - env:
           SHARD: ${{ needs.pytest-shard.result }}
-          OK_TOOLS: ${{ needs.pytest-ndf-ok-tools.result }}
           DOCS: ${{ needs.pytest-docs.result }}
           SKIP: ${{ needs.ci-scope.outputs.skip }}
           DOCS_TESTS: ${{ needs.ci-scope.outputs.docs_tests }}
         run: |
-          test "$SHARD" = success && { test "$OK_TOOLS" = success; exit; }
+          test "$SHARD" = success && exit
           test "$SKIP" = true && test "$SHARD" = skipped || exit 1
           if test -n "$DOCS_TESTS"; then test "$DOCS" = success; else test "$DOCS" = skipped; fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.pytest-shard.result == 'success'
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        if: needs.pytest-shard.result == 'success'
+        with:
+          version: 0.13.7
+          enable-cache: true
+          cache-dependency-glob: plugins/ndf/uv.lock
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.pytest-shard.result == 'success'
+        with:
+          pattern: ndf-ok-tools-*
+          path: ${{ runner.temp }}/ok-tools
+          merge-multiple: true
+      - name: ok の出力が確かめられない副命令が無いか
+        if: needs.pytest-shard.result == 'success'
+        working-directory: plugins/ndf
+        run: |
+          cat "$RUNNER_TEMP"/ok-tools/ok-tools-*.txt | PYTHONPATH=src uv run --frozen --project . python -c '
+          import sys
+          from ndf import cli
+          missing = sorted(cli.RESULT_COMMANDS - {line.strip() for line in sys.stdin if line.strip()})
+          if missing:
+              sys.exit("ok の出力が確かめられない副命令: " + ", ".join(missing))
+          '

@@ -9320,7 +9320,7 @@
     {
       "term": "マージの順番の押さえ",
       "context": "ndf-parallel",
-      "meaning": "merge の工程に着いた ndf run の Issue が、マージされるまで記録と Issue のロックに残す印。押さえた時刻と実際に変えたファイルを持ち、ファイルの重なる後の PR はこれが消えるまでマージを待つ",
+      "meaning": "merge の工程に着いた ndf run の Issue が、マージされるまで記録と Issue のロックに書いておく、押さえた時刻と実際に変えたファイル。ファイルの重なる後の PR はこれが消えるまでマージを待つ",
       "source": "plugins/ndf/src/ndf/domains/run/order.py",
       "code": "hold"
     },

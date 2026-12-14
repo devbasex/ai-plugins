@@ -394,12 +394,12 @@ def test_cli_writes_github_output(repo, tmp_path):
 # --- 必須のチェック pytest を返す集約のジョブ（#2925 の AC7） ---------------------------------
 
 
-def aggregate(shard: str, docs: str, skip: str, docs_tests: str, ok_tools: str = "success") -> bool:
+def aggregate(shard: str, docs: str, skip: str, docs_tests: str) -> bool:
     """pytest.yml の集約のジョブの run を、ジョブの結果の組で bash -e に打つ。成功なら真。"""
     from ruamel.yaml import YAML
 
     step = YAML(typ="safe").load((REPO / ".github" / "workflows" / "pytest.yml").read_text())["jobs"]["pytest"]["steps"][0]
-    env = {"PATH": "/usr/bin:/bin", "SHARD": shard, "OK_TOOLS": ok_tools, "DOCS": docs, "SKIP": skip, "DOCS_TESTS": docs_tests}
+    env = {"PATH": "/usr/bin:/bin", "SHARD": shard, "DOCS": docs, "SKIP": skip, "DOCS_TESTS": docs_tests}
     assert set(step["env"]) == set(env) - {"PATH"}
     return subprocess.run(["bash", "-e", "-c", step["run"]], env=env, capture_output=True).returncode == 0
 
@@ -421,10 +421,13 @@ def test_required_pytest_check_follows_the_job_results(shard, docs, skip, docs_t
     assert aggregate(shard, docs, skip, docs_tests) is ok
 
 
-@pytest.mark.parametrize("ok_tools, ok", [("success", True), ("failure", False), ("skipped", False), ("cancelled", False)])
-def test_required_pytest_check_needs_the_ndf_ok_tools_after_the_shards(ok_tools, ok):
-    """分けたジョブが通っても、NDF の ok の出力の確かめ（pytest-ndf-ok-tools）が通らなければ落とす。"""
-    assert aggregate("success", "skipped", "false", "", ok_tools) is ok
+def test_required_pytest_check_joins_the_ndf_ok_tools_only_after_the_shards_passed():
+    """分けたジョブが通ったら、NDF の ok の出力の確かめを同じジョブの手順で行う（省いた PR では打たない）。"""
+    from ruamel.yaml import YAML
+
+    steps = YAML(typ="safe").load((REPO / ".github" / "workflows" / "pytest.yml").read_text())["jobs"]["pytest"]["steps"]
+    assert "cli.RESULT_COMMANDS" in steps[-1]["run"]
+    assert {step.get("if") for step in steps[1:]} == {"needs.pytest-shard.result == 'success'"}
 
 
 # --- 3. 宛先の宣言が選んで集める取り込み方なら規則 3 を当てない（#3121 の決定 15） -----------------

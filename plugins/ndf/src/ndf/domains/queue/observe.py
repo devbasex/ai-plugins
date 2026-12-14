@@ -18,6 +18,7 @@ NDF の新しいバージョンのために止まった `ndf run`（`NEWER_VERSI
 止まって持ち続けている Issue のものはここで延ばし、待ち行列の Issue のものは延ばさず、閉じた Issue のものは外す（`own_locks`。#5994）。取り合いに負けた `ndf run` は止まりにせず待ち行列へ戻し、ロックが外れたら流す。
 意味の順序は GitHub の Issue の依存（blocked by）で共有する。判断の AI が見つけた順序（回答の `blocked_by`）を依存へ足し、
 開いた blocked by が残る Issue（計画の `blocked`）は流さない。依存は足すだけにする。
+流すと決めた・止まった Issue（計画の `unblock`）は、blocked by がすべて閉じたら、判断を待たずに待ち行列の先頭へ戻す（#6068）。
 
 認証（gh・`claude auth status`・クラウド）は休みの読み直しのたびに確かめる（#5895）。切れたリポジトリは判断と新しい `ndf run`（続きと
 バージョンを出すものを含む）を始めず、計画の `auth` に種類と理由を残す（状態には attach のコマンドと一緒に出る）。流している `ndf run` は
@@ -45,6 +46,7 @@ from ndf.domains.queue.shape import (
     FACTS_AT,
     FINISHED,
     NEWER_VERSION,
+    RELEASE_HELD,
     RETRIED,
     STALLED,
     STUCK,
@@ -54,6 +56,7 @@ from ndf.domains.queue.shape import (
     locks_to_renew,
     put_fix_first,
     replace_row,
+    requeue_unblocked,
     shown_issues,
 )
 from ndf.domains.run import flow, halt, record, report
@@ -123,6 +126,7 @@ def _read_shared(world: World, main: str, entry: dict[str, Any]) -> None:
         entry["locked"] = [{"issue": n, "machine": m} for n, m in sorted(others.items())]
     with _keep_previous("Issue の依存を読めない"):
         entry["blocked"] = sorted(world.blocked(main))
+        requeue_unblocked(entry)
     read_facts(world, main, entry)
     read_scope(world, main, entry)
 
@@ -131,6 +135,15 @@ def read_scope(world: World, main: str, entry: dict[str, Any]) -> None:
     """流してよい範囲の中の Issue を読んで計画へ写す。読めなければ前の値のまま続ける（前の値が無ければ何も流さない）。"""
     with _keep_previous("流してよい範囲の Issue を読めない"):
         entry[AUTHORS], entry[INSIDE], entry[OUTSIDE] = world.in_scope(main, entry[SCOPE])
+
+
+def read_release_hold(world: World, main: str, entry: dict[str, Any]) -> None:
+    """待たせている自動の PATCH を、まだ待たせるかを測り直して計画へ写す（#6076）。読めない間は待たせたままにする。
+    版上げが動いている間は、その前のバージョンから測ってしまうので測らない。"""
+    if not entry["release"] or not entry.get(RELEASE_HELD) or world.releasing(main):
+        return
+    with _keep_previous("前のバージョンからの間隔を測れない"):
+        entry[RELEASE_HELD] = world.release_hold(main)
 
 
 def read_facts(world: World, main: str, entry: dict[str, Any]) -> None:
@@ -199,6 +212,7 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     release_version_stops(entry)
     forget_user_stops(entry)
     _read_shared(world, main, entry)
+    read_release_hold(world, main, entry)
     world.sweep_scratch(main)
     states = world.run_states(main, entry["running"])
     stalled = [n for n in entry["running"] if states[n][0] == STALLED]

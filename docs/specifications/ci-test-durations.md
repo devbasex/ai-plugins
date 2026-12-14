@@ -51,7 +51,7 @@ graph TD
     subgraph J[テストのジョブ 6 つ pytest-shard]
         R[根のテスト<br/>pytest-junit-i] --> N[NDF のテスト<br/>pytest-ndf-junit-i]
     end
-    J --> O[pytest NDF の ok の出力]
+    J --> O[集約のジョブ pytest<br/>NDF の ok の出力も確かめる]
     J --> D[pytest 所要<br/>main の push のときだけ]
     D --> W[警告の注記と<br/>ジョブの要約]
     U[開発者] --> T[scripts/ci_test_durations.py run]
@@ -154,7 +154,7 @@ python3 scripts/ci_test_durations.py run <run の ID> [--top <件数>]
 
 | 項目 | 値 |
 | --- | --- |
-| 起動の条件 | `needs: [pytest-shard, pytest-ndf-ok-tools]`。`github.event_name == 'push'`・`github.ref == 'refs/heads/main'`・両方の `result == 'success'` のときだけ |
+| 起動の条件 | `needs: [pytest-shard, pytest]`。`github.event_name == 'push'`・`github.ref == 'refs/heads/main'`・両方の `result == 'success'` のときだけ |
 | 結論への影響 | `continue-on-error: true`。集約のジョブ `pytest` の `needs` に入らない。checkout・成果物の取得が失敗しても `main` のワークフローは失敗にならない |
 | 権限 | `actions: read`・`contents: read`。`trend` の手順に `GH_TOKEN: ${{ github.token }}` を渡す |
 | 手順 | 始めた時刻を `CI_TEST_DURATION_STARTED` に記録 → checkout → この回の `pytest-*junit-*` を `actions/download-artifact` で取る（`merge-multiple` を付けない） → `trend` → 集計を `ci-test-duration-total` に上げる（`if: always()`・`if-no-files-found: warn`） |
@@ -241,7 +241,7 @@ CI では `${{ github.run_id }}`・`${{ github.run_number }}`・`${{ github.run_
 NDF の各サブコマンドについて、正常終了の出力を検証したテストが少なくとも 1 件あることを確かめる仕組みは、6 つのテストのジョブの記録を合わせて行う。
 
 - `NDF_OK_TOOLS_OUT` が空でない実行は、検証済みのサブコマンドの名前を辞書順に 1 行ずつそのファイルへ書き、`exitstatus` を変えない
-- 後のジョブ `pytest (NDF の ok の出力)` が 6 つの記録を合わせ、`cli.COMMANDS` を網羅していなければ失敗にする。このジョブが失敗すると必須のチェック `pytest` も失敗する
+- 集約のジョブ `pytest` が、分けたジョブが通った後に 6 つの記録を合わせ、`cli.RESULT_COMMANDS` を網羅していなければ失敗にする（必須のチェック `pytest` が失敗する）
 - `NDF_OK_TOOLS_OUT` が無いか空の全体の実行は、自分で確かめ、検証済みでないサブコマンドがあれば落ちる。`NDF_OK_TOOLS_OUT` を渡して手元で全体を流すと、確かめは行われない
 
 NDF のテストは引数でファイルを渡さないので、各ジョブは全体の実行とみなされる。持ち分だけを流すジョブが自分で確かめると、ほかのジョブにしか

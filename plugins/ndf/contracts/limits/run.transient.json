@@ -1,0 +1,8 @@
+{
+  "summary": "ndf run が、一時的な失敗（参照の更新のぶつかり・GitHub の 5xx と通信の切れ・落ちた CI の無い merge queue からの外れ）で失敗した工程を行う回数の上限（1 回目を含む）と、リトライまでの間隔の秒（#6068）。超えたら、ほかの失敗と同じく直す工程へ回すか止まる",
+  "attempts": 4,
+  "interval": 30,
+  "read_by": [
+    "ndf.domains.run.flow"
+  ]
+}
