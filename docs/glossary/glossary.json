@@ -2024,6 +2024,13 @@
       "source": "plugins/ndf/skills/development-workflow/references/glossary.md"
     },
     {
+      "term": "モードの切り替え",
+      "context": "ndf-run",
+      "meaning": "ndf run の途中（設計の後とデプロイの前）に、AI が Issue と差分から後の工程のモードを strict へ上げるか軽い工程へ下げるかを決め、その工程の定義へ移ること。一度上げた後は下げない",
+      "code": "switch",
+      "source": "plugins/ndf/contracts/workflow/run/switch.md"
+    },
+    {
       "term": "pace",
       "context": "ndf-loop",
       "meaning": "モードとは別の軸で、工程をどう通すかを決める。ウォーターフォールで各工程を検証し人の承認を取る normal、normal の承認だけを MVV 判定にする auto、実践投入の中で検証しながら MVV で自動に進める fast の 3 つ",

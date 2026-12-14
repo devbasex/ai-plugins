@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/run/switch.schema.json",
+  "title": "ndf run がモードを途中で切り替える AI の回答",
+  "description": "ndf run の切り替えの工程（設計の後・デプロイの前）で、AI が差分と Issue から選ぶ向き。up と down は工程の定義の同じ名前の選択肢、stay は今のモードのまま進む",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["toward", "reason"],
+  "properties": {
+    "toward": {"type": "string", "enum": ["up", "down", "stay"], "description": "選んだ向き"},
+    "reason": {"type": "string", "description": "選んだ理由の 1 文。どの条件に当たったか"}
+  }
+}

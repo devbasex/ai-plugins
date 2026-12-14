@@ -19,6 +19,7 @@ from ndf.adapters.git import MERGE_HEAD, Git
 from ndf.adapters.github_pulls import pull_url
 from ndf.core import json_pointer, places, uv_share
 from ndf.domains.run import compose, destination, gate, order, reviews, room, terms
+from ndf.domains.run import switch as mode_switch
 from ndf.domains.run.docs import design_chapters, docs
 from ndf.domains.run.flow import Action, Job, Rejected, Waiting, definition_file
 from ndf.domains.run.gate import approve_merge
@@ -339,5 +340,20 @@ def wrap_up(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
 
 ACTIONS: dict[str, Action] = {
     f.__name__: f
-    for f in (prepare, design, reviews.design_review, approve, approve_merge, ai, check, reviews.review, docs, pr, verify, merge, wrap_up)
+    for f in (
+        prepare,
+        design,
+        reviews.design_review,
+        mode_switch.switch,
+        approve,
+        approve_merge,
+        ai,
+        check,
+        reviews.review,
+        docs,
+        pr,
+        verify,
+        merge,
+        wrap_up,
+    )
 }
