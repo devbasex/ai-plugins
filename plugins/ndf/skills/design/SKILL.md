@@ -62,11 +62,15 @@ issue のことではない。
 | 永続データを持つ、またはスキーマを変える | [references/data-structure.md](references/data-structure.md) |
 | 呼び出される約束（API・イベント・コマンド）を変える | [references/interface-api.md](references/interface-api.md) |
 | 画面を追加・変更する | [references/interface-ui.md](references/interface-ui.md)。`standard` では [references/screen-mock.md](references/screen-mock.md) も読み、画面モックを作って撮る |
+| クラウドのリソース・ネットワーク・権限・環境の設定か、IaC のコードを変える（インフラと IaC。別のリポジトリの IaC を含む） | [references/infrastructure.md](references/infrastructure.md) |
+| 認証・認可・個人情報・秘密情報のどれかを触るか、外部から呼べるエントリポイントを足す（セキュリティ） | [references/security.md](references/security.md) |
+| 新しい構成要素か、本番の振る舞いを足す（運用） | [references/operations.md](references/operations.md) |
 | 非機能の条件が仕様にある | [references/nonfunctional.md](references/nonfunctional.md) |
 | ドメインモデルのセクションを書く（集約・不変条件・ドメインイベントを変えるとき） | [references/domain-model.md](references/domain-model.md) |
 | **読み手へ渡す文書を作る**（`documentation`） | 共通の [references/layout-common.md](references/layout-common.md) と、出力の形に当たる参照 1 つ（[slide](references/layout-slide.md) / [document](references/layout-document.md) / [spreadsheet](references/layout-spreadsheet.md) / [page](references/layout-page.md)） |
 
-触らない領域の参照は読まない。
+触らない領域の参照は読まない。**インフラと IaC・セキュリティの行に当たる設計では、同じ名前のセクションを必ず書く。**
+運用の行に当たる設計では、参照を読み、当たる小見出しだけを書く。
 
 [references/design-writing.md](references/design-writing.md) は通読せず、次のセクションを当たるときに読む。
 
@@ -83,8 +87,8 @@ issue のことではない。
 
 **`light` / `operation` では、この表が起動の条件も決める。** 「すべての変更」以外の領域が
 1 つ以上該当するときにこの Skill を通し、1 つも当たらなければ通さない。「すべての変更」の行と
-「ドメインモデルのセクションを書く」の行は数に入れない。「すべての変更」の行は入れると常に該当し、条件が
-条件でなくなる。ドメインモデルの行は、入れるとこの 2 モードの起動が増える。
+「ドメインモデルのセクションを書く」の行と運用の行は数に入れない。「すべての変更」の行は入れると常に該当し、条件が
+条件でなくなる。ドメインモデルの行と運用の行は、入れるとこの 2 モードの起動が増える。
 
 ### 2. 外部の調査を通す
 
@@ -111,7 +115,7 @@ issue のことではない。
 
 1. 題（H1）と、見出しの無い要約の段落（4 文以内）
 2. 今の姿（要求仕様へのリンクと、変更の位置が分かる図）→ 文脈と制約 → 解き方の全体像
-3. ［ドメインモデル・機能一覧・構成要素・構造・データ構造・入出力のコントラクト・画面モック・処理の流れ・非機能の実現方式］（画面モックは `standard` の画面を変える変更で書き、PNG を `mock/` に置く。[references/screen-mock.md](references/screen-mock.md)）
+3. ［ドメインモデル・機能一覧・構成要素・構造・データ構造・入出力のコントラクト・画面モック・処理の流れ・インフラと IaC・セキュリティ・運用・非機能の実現方式］（画面モックは `standard` の画面を変える変更で書き、PNG を `mock/` に置く。[references/screen-mock.md](references/screen-mock.md)）
 4. 決定の記録 → 影響と危険 → ［用語］→ テスト設計 → ［どこを変えるか］→ 設計の結果 → ［人へ残す判断］→ ［未確認のまま残ること］
 5. 外部の調査（付録。手順 2 で調べた結果）
 

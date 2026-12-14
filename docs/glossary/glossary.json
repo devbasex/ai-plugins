@@ -9275,6 +9275,30 @@
       "meaning": "ndf queue の計画にあるリポジトリの、空いたスロットを埋める順（1 以上の整数。小さいほど先）。`ndf queue --priority` でマシンごとに決め、ほかのマシンと共有しない。決めていないリポジトリは最後に置く。リポジトリの中の Issue の順は変えない",
       "source": "plugins/ndf/src/ndf/domains/queue/priority.py",
       "code": "priority"
+    },
+    {
+      "term": "操作の記録",
+      "context": "ndf-design",
+      "meaning": "誰が・いつ・どの経路で・どの操作を・どの対象の ID に行ったかを、追記だけで残す記録。調査のためのログとは分け、個人情報と秘密情報の値は書かない。設計書の「セキュリティ」のセクションで決める",
+      "source": "plugins/ndf/skills/design/references/security.md"
+    },
+    {
+      "term": "IaC への申し送り",
+      "context": "ndf-design",
+      "meaning": "アプリの設計から、別のリポジトリにある IaC へ頼むこと・受け取る値・反映の順を渡す表。設計書の「インフラと IaC」のセクションに書く",
+      "source": "plugins/ndf/skills/design/references/infrastructure.md"
+    },
+    {
+      "term": "障害対応の手順書",
+      "context": "ndf-design",
+      "meaning": "監視の通知を受けた担当者が、確かめることと対応を引く文書（runbook）。保存先は設計書の「監視の項目」の表が指す",
+      "source": "plugins/ndf/skills/design/references/operations.md"
+    },
+    {
+      "term": "本番を使い始める条件",
+      "context": "ndf-design",
+      "meaning": "新しい系か機能を、本番で初めて利用者に使わせる前に満たす条件の表。結果をリリースの承認資料に載せ、承認の工程は増やさない",
+      "source": "plugins/ndf/skills/design/references/operations.md"
     }
   ]
 }

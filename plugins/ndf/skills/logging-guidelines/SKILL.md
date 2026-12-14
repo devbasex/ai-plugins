@@ -120,5 +120,7 @@ if errors:
 
 ## 関連スキル
 
+- `/ndf:design` の [operations.md](../design/references/operations.md) — 監視の項目と閾値・通知先・ログの書き先と保存期間を設計で決める
+- `/ndf:design` の [security.md](../design/references/security.md#操作の記録) — 誰が何をしたかを示す操作の記録（調査のためのログとは分ける）
 - `/ndf:problem-solving` — ログから根本原因を特定する手順
 - `/ndf:investigation-rules` — ログをエビデンスとして扱う際の注意点

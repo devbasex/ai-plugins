@@ -57,3 +57,7 @@
 | 触るシンボル | `touch_symbol` | 設計の結果の触るファイルのセルに `<パス>::<名前>` で書く、ファイルの中の関数・クラス・メソッドの名前。同じファイルでも触るシンボルが交わらない実装のプランは同時に流れる | — | — | `docs/specifications/ndf-touch-symbols-and-unit-conflict.md` |
 | 画面モック | — | 画面を変える設計の成果物。画面と状態ごとの静的な HTML と、それを画面の幅ごとに撮った PNG。Issue のディレクトリの mock/ に置き、設計書の「画面モック」のセクションが画像を指す | — | — | — |
 | 画面モックの検査 | `screen_mock` | 画面モックの不足を設計承認ゲートの前に調べて止める検査（ndf records design mock）。.ndf/design.json の screen_mock を置いたリポジトリでだけ働く | — | — | — |
+| 操作の記録 | — | 誰が・いつ・どの経路で・どの操作を・どの対象の ID に行ったかを、追記だけで残す記録。調査のためのログとは分け、個人情報と秘密情報の値は書かない。設計書の「セキュリティ」のセクションで決める | — | — | `plugins/ndf/skills/design/references/security.md` |
+| IaC への申し送り | — | アプリの設計から、別のリポジトリにある IaC へ頼むこと・受け取る値・反映の順を渡す表。設計書の「インフラと IaC」のセクションに書く | — | — | `plugins/ndf/skills/design/references/infrastructure.md` |
+| 障害対応の手順書 | — | 監視の通知を受けた担当者が、確かめることと対応を引く文書（runbook）。保存先は設計書の「監視の項目」の表が指す | — | — | `plugins/ndf/skills/design/references/operations.md` |
+| 本番を使い始める条件 | — | 新しい系か機能を、本番で初めて利用者に使わせる前に満たす条件の表。結果をリリースの承認資料に載せ、承認の工程は増やさない | — | — | `plugins/ndf/skills/design/references/operations.md` |
