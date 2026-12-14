@@ -9400,6 +9400,19 @@
       "code": "Scratch"
     },
     {
+      "term": "判断の材料",
+      "context": "ndf-workflow",
+      "meaning": "人に判断を求めるときに示す 5 つの項目。何を決めるか・分かったこと・根拠の場所・選択肢ごとに変わること・推奨と理由。ndf ask はどれかが欠けた質問を出さない",
+      "source": "docs/ndf/detail/ask.md"
+    },
+    {
+      "term": "質問の受け手",
+      "context": "ndf-workflow",
+      "meaning": "ndf ask の質問を別のプロセスから読み、人の回答を返す画面。会話を起動するときに環境変数 NDF_ASK_SCREEN で居ることを伝える。居なければ AskUserQuestion で聞く",
+      "source": "docs/ndf/detail/ask.md",
+      "code": "receiver"
+    },
+    {
       "term": "待っている理由",
       "context": "ndf-parallel",
       "meaning": "ndf queue --status が、待機中の Issue（待ち行列のものと、開いた blocked by が残って待ち行列に入らないもの）に種類の値で出す、まだ流し始めない理由。空き待ち（slot）・blocked by の完了待ち（blocked_by）・アカウントの上限（account_limit）・認証切れ（auth）・中断中（paused）・ほかのマシンが流している（other_machine）で、当たるものをすべて並べる",
