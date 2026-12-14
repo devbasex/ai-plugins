@@ -27,6 +27,7 @@ MANAGED_FILES = (Path("/etc/claude-code/managed-settings.json"),)
 MANAGED_DIR = Path("/etc/claude-code/managed-settings.d")
 # account-drop の認証の値の変数（ANTHROPIC_API_KEY・ANTHROPIC_AUTH_TOKEN・CLAUDE_CODE_OAUTH_TOKEN）
 AUTH_VALUE_ENV = tuple(r["id"] for r in facts.rows("env", child="account-drop") if r.get("secret"))
+PROFILE_DIR = "ANTHROPIC_CONFIG_DIR"  # Anthropic の設定ディレクトリの変数
 PROFILE_LABEL = "Anthropic のプロファイル"
 
 
@@ -208,7 +209,7 @@ def _profile(env: Mapping[str, str], cwd: Path, stamps: dict[str, Optional[tuple
     """Anthropic の設定ディレクトリの有効なプロファイル（`active_config`、無ければ `default`）の認証の形。
 
     相対パスの `ANTHROPIC_CONFIG_DIR` は子の作業ディレクトリ `cwd` から解く（NDF 自身の作業ディレクトリでなく）。"""
-    raw = env.get("ANTHROPIC_CONFIG_DIR")
+    raw = env.get(PROFILE_DIR)
     if raw and "\0" in raw:  # パスにならない（値は理由に入れない）。ファイルに触れる前に外す
         unresolved.append(PROFILE_LABEL)
         return None

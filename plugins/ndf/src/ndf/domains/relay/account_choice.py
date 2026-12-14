@@ -23,6 +23,7 @@ import re
 import secrets
 import shlex
 import sys
+import time
 from pathlib import Path
 from typing import Callable, Mapping, NamedTuple, Optional, Sequence, Union
 
@@ -31,8 +32,10 @@ import semver
 from ndf import identity
 from ndf.adapters import cli_floor
 from ndf.adapters.claude import CLAUDE
+from ndf.adapters.training_cache import PIN_ENV
 from ndf.contracts import limits
 from ndf.domains.relay import (
+    account_budget,
     account_decide,
     account_dir,
     account_effective,
@@ -282,7 +285,7 @@ class Made(NamedTuple):
 
 def _pinned(child: dict[str, str], pin: str) -> dict[str, str]:
     """子の環境に親の接続の識別を入れる（入れ子の `ndf plan` が読み直した設定と比べる）。"""
-    return {**child, "NDF_RELAY_PIN": pin}
+    return {**child, PIN_ENV: pin}
 
 
 def _metered_pin(child: Mapping[str, str], decl: Decl) -> str:
@@ -301,7 +304,7 @@ def _with_helper(child: dict[str, str], argv: Sequence[str], words: list[str], t
     """`--settings` に helper（`api-key-helper <words> <tail>`）と `config-gate` の hook を合成する。"""
     helper = shlex.join([NDF_EXE, "relay", "account", "api-key-helper", *words, *tail])
     got = _compose(argv, helper, shlex.join([NDF_EXE, "relay", "account", "config-gate", *tail]), src)
-    return got if isinstance(got, str) else Made(child, got[0], helper, got[1], pin=child.get("NDF_RELAY_PIN"))
+    return got if isinstance(got, str) else Made(child, got[0], helper, got[1], pin=child.get(PIN_ENV))
 
 
 def _with_model(argv: Sequence[str], model: Optional[str]) -> list[str]:
@@ -354,6 +357,11 @@ def _key_generation(book: Optional[dict], name: str) -> tuple[Optional[str], str
     return (None, gen) if gen is not None and reg.row_key(rows[name]) is not None else ("key_missing", "")
 
 
+def key_child_env(env: Mapping[str, str], name: str, generation: str) -> dict[str, str]:
+    """登録簿の API キーの子の環境（起動先の名前と親の接続の識別を持ち、キーの値は持たない）。"""
+    return _pinned(session_env.key_env(env, name), f"{KEY_PREFIX}{name}:{generation}")
+
+
 def _key_build(
     env: Mapping[str, str], name: str, book: Optional[dict], argv: Sequence[str], tail: list[str], src: Source
 ) -> Union[Made, str]:
@@ -363,7 +371,7 @@ def _key_build(
     why, gen = _key_generation(book, name)
     if why is not None:
         return why
-    child = _pinned(session_env.key_env(env, name), f"{KEY_PREFIX}{name}:{gen}")
+    child = key_child_env(env, name, gen)
     got = _with_helper(child, argv, [name, "--generation", gen], tail, src)
     return got if isinstance(got, str) else got._replace(generation=gen)
 
@@ -549,7 +557,8 @@ def fallbacks(
     path = str(reg.book_path(read.store))
     # 元の `--settings` と登録簿は 1 回だけ読み、名前ごとに違う helper の合成と確かめだけを当てる
     book = _book(read.store)
-    names = sorted(book["keys"]) if read.keys and book is not None and reg.use_on(book) else []
+    on = read.keys and book is not None and reg.use_on(book)
+    names = sorted(n for n, row in book["keys"].items() if not account_budget.is_spent(row, time.time())) if on else []
     gated = bool(names) or (metered is not None and _is_key(metered))
     src = _source(argv, cwd) if gated else ({}, False)
 

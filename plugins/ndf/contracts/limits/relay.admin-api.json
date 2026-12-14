@@ -1,0 +1,7 @@
+{
+  "summary": "Admin API・Analytics API の要求 1 回と、管理用のトークンを取り出す ant の 1 回の上限",
+  "seconds": 30,
+  "read_by": [
+    "ndf.domains.relay.account_admin"
+  ]
+}

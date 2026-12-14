@@ -4,8 +4,8 @@
 JSON（`list_rows` の行）にだけ置き、理由は理由のある行だけ表の下に `名前: 理由` で出す。時刻は利用者の時間帯で出す
 （5 時間の窓のリセットと取得時刻は時分、7 日の窓のリセットは月日時分）。
 
-行は起動に使う順（`account_decide.ranked`）に並べ、続けて上限のものを使えるようになる時刻（上限の窓のリセット）の早い順に置く。
-リセットの分からない行（使用率を取れなかったもの・従量の接続・API キー）は最後に元の順で置く。
+行は起動に使う順（`account_decide.ranked`。付与の残りに入りきる API キーを含む）に並べ、続けて上限のものを使えるようになる時刻
+（上限の窓のリセット）の早い順に置く。リセットの分からない行（使用率を取れなかったもの・従量の接続・並びに入らない API キー）は最後に元の順で置く。
 """
 
 from __future__ import annotations
@@ -39,13 +39,14 @@ def use_order(
     """一覧の行を起動に使う順に並べ、上限の行を使えるようになる早い順に続ける。ほかの行は後ろに元の順で置く。
     指定のアカウント（`pinned`）は明示として先に置く。"""
     names = [str(r["name"]) for r in rows if r.get("kind") == "oauth" and not r.get("error")]
+    names += [u.name for u in usages if account_decide.metered(u.name)]  # 付与の残りに入りきる API キー（#5935）
     pinned = [str(r["name"]) for r in rows if r.get("kind") == "oauth" and r.get("pinned")]
     order = account_decide.ranked(None, usages, names, need, pinned, busy)
     place = {n: i for i, n in enumerate(order)}
 
     def key(r: dict[str, Any]) -> tuple[int, float]:
-        name = str(r["name"])
-        if r.get("kind") == "oauth" and name in place:
+        name = (account_decide.KEY_PREFIX if r.get("kind") == "api_key" else "") + str(r["name"])
+        if r.get("kind") in ("oauth", "api_key") and name in place:
             return 0, float(place[name])
         back = _back_at(r)
         return (1, back) if back is not None else (2, 0.0)
@@ -68,6 +69,9 @@ def _percent(key: str) -> Any:
 
 
 def _monthly(row: dict[str, Any]) -> Optional[str]:
+    if row.get("grant_usd") is not None:  # 付与のあるキーは、残りと付与の額
+        left = "?" if row.get("left_usd") is None else f"{row['left_usd']:.0f}"
+        return f"${left}/{row['grant_usd']:g}"
     usd = row.get(account_registry.MONTHLY_USD)
     return f"${usd:g}" if usd is not None else None
 
@@ -87,7 +91,7 @@ LIST_COLUMNS: tuple[text_view.Column, ...] = (
     ("月の額", _monthly),
     ("状態", _state),
     ("5hリセット", lambda r: local_time(r.get(f"{_FIVE}_resets_at"), CLOCK_FORMAT)),
-    ("7dリセット", lambda r: local_time(r.get(f"{_SEVEN}_resets_at"))),
+    ("7dリセット", lambda r: local_time(r.get(f"{_SEVEN}_resets_at") or r.get("grant_expires_at"))),  # API キーは付与の有効期限
     ("取得", lambda r: local_time(r.get(account_registry.FETCHED_AT), CLOCK_FORMAT)),
 )
 

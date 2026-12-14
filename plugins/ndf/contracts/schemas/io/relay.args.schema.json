@@ -51,6 +51,30 @@
         "--monthly": {
           "type": "string",
           "description": "月の額（ドル）"
+        },
+        "--grant": {
+          "type": "string",
+          "description": "付与の額（ドル）。渡すと、続けて管理用のサインインまで行う"
+        },
+        "--granted-at": {
+          "type": "string",
+          "description": "付与の日時（ISO 8601。時間帯を省けば利用者の時間帯）"
+        },
+        "--expires-at": {
+          "type": "string",
+          "description": "付与の有効期限（ISO 8601。時間帯を省けば利用者の時間帯）"
+        },
+        "--org": {
+          "type": "string",
+          "description": "組織の名前（同じ組織のキーは同じ名前にし、サインインを使い回す。省けばキーの名前）"
+        },
+        "--admin-key": {
+          "type": "boolean",
+          "description": "ant でサインインせず、標準入力の 1 行で Admin API キーを渡す（API キーの値の次の行）"
+        },
+        "--install-ant": {
+          "type": "boolean",
+          "description": "ant CLI が無ければ入れる（利用者の同意）"
         }
       },
       "required": [
@@ -86,6 +110,74 @@
       },
       "required": [
         "subcommand"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "account api-key-admin",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--org": {
+          "type": "string",
+          "description": "組織の名前（同じ組織のキーは同じ名前にし、サインインを使い回す。省けばキーの名前）"
+        },
+        "--admin-key": {
+          "type": "boolean",
+          "description": "ant でサインインせず、標準入力の 1 行で Admin API キーを渡す（API キーの値の次の行）"
+        },
+        "--install-ant": {
+          "type": "boolean",
+          "description": "ant CLI が無ければ入れる（利用者の同意）"
+        },
+        "name": {
+          "type": "string",
+          "description": "API キーの名前",
+          "x-ndf-positional": true
+        }
+      },
+      "required": [
+        "subcommand",
+        "name"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "account api-key-grant",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "name": {
+          "type": "string",
+          "description": "API キーの名前",
+          "x-ndf-positional": true
+        },
+        "usd": {
+          "type": "string",
+          "description": "付与の額（ドル）",
+          "x-ndf-positional": true
+        },
+        "granted_at": {
+          "type": "string",
+          "description": "付与の日時（ISO 8601。時間帯を省けば利用者の時間帯）",
+          "x-ndf-positional": true
+        },
+        "expires_at": {
+          "type": "string",
+          "description": "付与の有効期限（同じ形）",
+          "x-ndf-positional": true
+        }
+      },
+      "required": [
+        "subcommand",
+        "name",
+        "usd",
+        "granted_at",
+        "expires_at"
       ]
     },
     {

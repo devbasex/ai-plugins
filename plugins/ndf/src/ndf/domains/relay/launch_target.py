@@ -15,7 +15,16 @@ from typing import Any, Callable, Mapping, NamedTuple, Optional
 
 from ndf import process_group
 from ndf.contracts import limits
-from ndf.domains.relay import account_choice, account_decide, account_dir, account_effective, child_reap, key_helper, made_files
+from ndf.domains.relay import (
+    account_budget,
+    account_choice,
+    account_decide,
+    account_dir,
+    account_effective,
+    child_reap,
+    key_helper,
+    made_files,
+)
 from ndf.domains.relay import account_registry as reg
 
 # 起動先を試す起動（#3604 #3864 の決定 3・7）。理由の文に値・メールアドレス・パスを入れない
@@ -215,6 +224,7 @@ def _declared_note(store: Path, environ: Mapping[str, str]) -> Optional[str]:
 
 def start_notes(store: Path, environ: Mapping[str, str], now: float, registered: Optional[Mapping[str, reg.Account]] = None) -> list[str]:
     """ラッパーの起動で出す知らせ。再登録が要るアカウントを 1 つにつき 1 行、従量の接続の設定が壊れていれば 1 行、
+    API キーの付与の期限切れ・サインインし直しを 1 本につき 1 行、
     環境変数の従量の接続の設定が読めないか提供元を 1 つに決められなければ 1 行（登録済みアカウントで起動しても、退避先が使えないことを先に伝える）。
 
     `registered` は再登録の判定を当てた登録済みアカウント。ラッパーは候補の作成と同じ判定（`launch_inputs.Reader.registered`）を
@@ -223,6 +233,7 @@ def start_notes(store: Path, environ: Mapping[str, str], now: float, registered:
     accs = account_choice.registered(store, now, environ) if registered is None else registered
     lines = [RELOGIN_LINE.format(name=n) for n, a in accs.items() if a.needs_relogin]
     lines += [METERED_BROKEN_LINE] if reg.load_metered(store)[1] is not None else []
+    lines += account_budget.local_notes(store, now)
     note = _declared_note(store, environ)
     return lines + ([note] if note is not None else [])
 

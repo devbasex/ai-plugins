@@ -2674,7 +2674,7 @@
     {
       "term": "従量の接続",
       "context": "ndf-relay",
-      "meaning": "利用上限の無い、使った分だけ費用が掛かる claude の接続（Bedrock か Anthropic API の API キー）。中身は利用者が定義し、登録済みアカウントがすべて上限か認証できないときに使う",
+      "meaning": "利用上限の無い、使った分だけ費用が掛かる claude の接続（Bedrock か Anthropic API の API キー）。中身は利用者が定義し、登録済みアカウントがすべて上限か認証できないときに使う。付与のある登録済み API キーだけは、ndf run がアカウントと同じ並びで先に使う",
       "source": "docs/specifications/ndf-relay-metered-and-api-keys.md"
     },
     {
@@ -6069,7 +6069,7 @@
     {
       "term": "登録済み API キー",
       "context": "ndf-relay",
-      "meaning": "利用者が預けた Anthropic の API キー。名前と、結び付いた登録済みアカウントを持つ。11 系は、API キーの使い方の設定が「使わない」でなければ、上限か認証の失敗の後の復帰先として子の起動に使う",
+      "meaning": "利用者が預けた Anthropic の API キー。名前と、結び付いた登録済みアカウントを持つ。11 系は、API キーの使い方の設定が「使わない」でなければ、上限か認証の失敗の後の復帰先として子の起動に使い、付与があれば ndf run の並びにも入れる",
       "source": "docs/specifications/ndf-relay-metered-and-api-keys.md"
     },
     {
@@ -9324,6 +9324,20 @@
       "meaning": "ndf queue が利用先のリポジトリで見つけた NDF の不具合を NDF のリポジトリへ起票したときの、起票したリポジトリ（owner/name）。本文の先頭とラベル `ndf: from <リポジトリ>` に残し、マシンの名前は使わない。起票元を計画に持つマシンはその Issue を先に流し、ほかのマシンは空いたときだけ流す",
       "source": "plugins/ndf/src/ndf/domains/queue/ndf_bug.py",
       "code": "from_label"
+    },
+    {
+      "term": "API キーの付与",
+      "context": "ndf-relay",
+      "meaning": "登録済み API キーの組織に配られた、有効期限のあるクレジット。額・付与の日時・有効期限を API キーの登録簿に持つ。ndf run は、有効期限を 7 日の窓のリセットの代わりに置いてアカウントと同じ並びに入れ、見込みの費用が残りに入る間だけ使う",
+      "source": "plugins/ndf/src/ndf/domains/relay/account_budget.py",
+      "code": "grants"
+    },
+    {
+      "term": "管理用のプロファイル",
+      "context": "ndf-relay",
+      "meaning": "組織の API キーの消費を読むための、ant CLI の org:admin のサインイン。名前は ndf-admin-<組織> で、同じ組織のキーが使い回す。ant を使えなければ Admin API キーを代わりに登録する",
+      "source": "plugins/ndf/src/ndf/domains/relay/account_admin.py",
+      "code": "ndf-admin-<組織>"
     },
     {
       "term": "リポジトリの優先",
