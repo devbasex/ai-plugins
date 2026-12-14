@@ -51,6 +51,16 @@
 リポジトリは別のディレクトリから回っている周へメッセージ（`join`）で足し、`leave` で外す（#5917）。外すと待ち行列を捨てて新しく
 判断も起動もせず、流している `ndf run` が終わってから計画から消える。同時に流す数（`World.concurrency`）はすべてのリポジトリで分け合う。
 
+アカウントの使用率（5 時間・7 日の窓。`World.usage`）は休みの読み直しのたびに読み、計画の `usage` に残す（#5891）。登録した
+すべてのアカウントが上限なら、新しい `ndf run`（続きとバージョンを出すものを含む）を始めず、いちばん早いリセットの時刻を
+`usage.reset_at` に出して休む。すべてが `ndf run` の呼び出しの見込みの量（中継の `relay.launch-need` の call）を残りに入れられないなら、同時に流す数を
+`NEAR_SLOTS` に減らす。リセットを過ぎると窓は 0% として読まれるので、次の読み直しで止めずに続きから流す。流している `ndf run` は止めない。
+
+止まりを判断の AI が NDF の不具合と回答したら（`ndf_bugs`）、NDF のリポジトリへ起票し（同じ題なら本文に追記）、止まった Issue の
+blocked by に足して待ち行列から外す（計画の `blocked` に入り、ほかの blocked by と同じく流さない）。起票元のラベルのある Issue（`foreign`）は、
+起票したリポジトリをこのマシンの計画が持てば待ち行列の先頭へ出し、持たなければ後ろに置いて、ほかに流す Issue が無くスロットが空いたときだけ
+流す。起票から `queue.foreign` の秒を過ぎても開いていれば、ほかの Issue と同じ順で流す（#5897）。
+
 外の操作（GitHub・AI・`ndf run` の起動）は `World` が持ち、テストは差し替える。
 """
 
@@ -75,6 +85,8 @@ TOPIC = "queue-message"
 PREFIX = "queue-cycle-"
 PAUSE = "pause.json"
 LIMIT = "queue.rest"
+# ほかのリポジトリが起票した Issue を後ろに置く秒（#5897）
+FOREIGN = "queue.foreign"
 _ID = re.compile(rf"^{PREFIX}(\d+)$")
 # `ndf run` の状態の語（`ndf run --status` の items の result）: 終わった・判断へ渡す止まり
 FINISHED = frozenset({flow.DONE, flow.PARTIAL})
@@ -95,6 +107,12 @@ JOIN, LEAVE = "join", "leave"
 AUTO_LEVEL = "patch"
 # 計画の `judgments` に残す直近の判断の数（すべての判断はステップの出力に残る）
 KEPT = 20
+# アカウントの使用率の計画の `usage.state`: すべてが上限（新しく始めない）・すべてが `ndf run` の呼び出しの見込みの量を残りに入れられない（同時に流す数を減らす）（#5891）
+LIMITED, NEAR = "limited", "near"
+# すべてのアカウントが見込みの量を残りに入れられないときに同時に流す数
+NEAR_SLOTS = 1
+# アカウントの使用率の行と計画の `usage` の、上限が戻る時刻のキー
+RESETS = "reset_at"
 
 
 class World(Protocol):
@@ -105,6 +123,8 @@ class World(Protocol):
     def limits(self, main: str) -> Mapping[str, Any]: ...
 
     def auth(self, main: str) -> dict[str, str]: ...
+
+    def usage(self) -> list[dict[str, Any]]: ...
 
     def measure(self, main: str, last: Optional[Mapping[str, Any]]) -> trigger.Measured: ...
 
@@ -129,6 +149,8 @@ class World(Protocol):
     def umbrella(self, main: str, title: str, body: str) -> int: ...
 
     def append(self, main: str, number: int, text: str) -> None: ...
+
+    def report_ndf(self, main: str, source: int, title: str, text: str) -> int: ...
 
     def launch(self, main: str, number: int) -> None: ...
 
@@ -162,8 +184,8 @@ _ctx: dict[str, Any] = {}
 
 
 def initial() -> dict[str, Any]:
-    """計画の全体。`notified` は人へ知らせ済みの知らせのキー（`_notices`）。"""
-    return {"cycle": 0, "repos": {}, "wishes": [], "judgments": [], "usd": 0.0, "notified": []}
+    """計画の全体。`notified` は人へ知らせ済みの知らせのキー（`_notices`）、`usage` はアカウントの使用率で絞っている間の値（`throttle`）。"""
+    return {"cycle": 0, "repos": {}, "wishes": [], "judgments": [], "usd": 0.0, "notified": [], "usage": None}
 
 
 def new_entry() -> dict[str, Any]:
@@ -171,11 +193,12 @@ def new_entry() -> dict[str, Any]:
 
     `failures` は失敗の種類ごとの止まった Issue、`repeated` は回数に達して流すのをやめた種類と原因の Issue、
     `verifying` は partial で終わった確かめ待ちの Issue、`approvals` は承認を待つ Issue と材料、`answers` は渡す前の人の回答、
-    `locked` は他のマシンが流している Issue とマシンの名前、`blocked` は開いた blocked by が残る Issue（#5926）。"""
+    `locked` は他のマシンが流している Issue とマシンの名前、`blocked` は開いた blocked by が残る Issue（#5926）。
+    `name` は GitHub のリポジトリ（owner/name）、`foreign` は起票元のラベルのある Issue（#5897）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, "release_ask": None,
         "failures": {}, "repeated": [], "verifying": [], APPROVALS: [], ANSWERS: [], "base_red": None, "leaving": False,
-        "auth": {}, "locked": [], "blocked": [],
+        "auth": {}, "locked": [], "blocked": [], "name": None, "foreign": [],
     }  # fmt: skip
 
 
@@ -283,7 +306,7 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
         state, events = queue_observe(state)
         state = queue_guard(state)
         looked = queue_look(state, events)
-        state = _with_auth(state, looked)
+        state = _with_looked(state, looked)
         _publish(state)
         if looked["wake"]:
             break
@@ -595,8 +618,34 @@ def queue_look(state: Mapping[str, Any], events: Mapping[str, list[str]]) -> dic
             [] if pause is not None else trigger.judge_reasons(measured, entry["last"], at, world.limits(main), [*events[main], *wished])
         )
         repos[main] = {"metrics": measured._asdict(), "reasons": reasons, **checked}
-    wake = any(r["reasons"] for r in repos.values()) or bool(_starts(_with_auth(state, {"repos": repos}), world))
-    return {"repos": repos, "wake": wake}
+    usage = throttle(_read_usage(world), world.concurrency)
+    wake = any(r["reasons"] for r in repos.values()) or bool(_starts(_with_looked(state, {"repos": repos, "usage": usage}), world))
+    return {"repos": repos, "usage": usage, "wake": wake}
+
+
+def _read_usage(world: World) -> list[dict[str, Any]]:
+    """アカウントごとの使用率の行。読めなければ空（絞らない）。"""
+    try:
+        return world.usage()
+    except Exception as exc:  # noqa: BLE001 ファイル: 使用率の記録が読めなくても計画は止めない
+        print(f"アカウントの使用率を読めない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+        return []
+
+
+def throttle(rows: Sequence[Mapping[str, Any]], concurrency: int) -> Optional[dict[str, Any]]:
+    """アカウントの使用率の行（`limited`・`near`・上限が戻る時刻 `reset_at` の Unix 秒）から、絞る値。絞らなければ None。
+
+    すべてが上限なら同時に流す数は 0 で、`reset_at` はいちばん早いリセットの時刻（分からなければ None）。
+    すべてが見込みの量を残りに入れられなければ `NEAR_SLOTS`（`concurrency` より大きくしない）。アカウントが無ければ絞らない。"""
+    if not rows:
+        return None
+    if all(r["limited"] for r in rows):
+        resets = [float(r[RESETS]) for r in rows if r[RESETS] is not None]
+        at = datetime.fromtimestamp(min(resets)).astimezone().isoformat(timespec="minutes") if resets else None
+        return {"state": LIMITED, "slots": 0, RESETS: at}
+    if all(r["limited"] or r["near"] for r in rows):
+        return {"state": NEAR, "slots": min(NEAR_SLOTS, concurrency), RESETS: None}
+    return None
 
 
 def _check_auth(world: World, main: str, entry: Mapping[str, Any]) -> Optional[dict[str, str]]:
@@ -611,9 +660,10 @@ def _check_auth(world: World, main: str, entry: Mapping[str, Any]) -> Optional[d
     return expired
 
 
-def _with_auth(state: Mapping[str, Any], looked: Mapping[str, Any]) -> dict[str, Any]:
-    """測った認証を計画へ写す（切れた種類と理由。通れば空）。確かめられなかったリポジトリは前の値のまま。"""
+def _with_looked(state: Mapping[str, Any], looked: Mapping[str, Any]) -> dict[str, Any]:
+    """測った認証（切れた種類と理由。通れば空）とアカウントの使用率で絞る値を計画へ写す。確かめられなかったリポジトリの認証は前の値のまま。"""
     state = copy.deepcopy(dict(state))
+    state["usage"] = looked["usage"]
     for main, seen in looked["repos"].items():
         if "auth" in seen:
             state["repos"][main]["auth"] = dict(seen["auth"])
@@ -635,6 +685,9 @@ def queue_judge(main: str, state: Mapping[str, Any], seen: Mapping[str, Any]) ->
         out["verifying"] = list(materials["verifying"])
     if "rules" in materials:  # リポジトリの決まり（フェーズ・承認・リリースの形。#5920）
         out["rules"] = dict(materials["rules"])
+    for key in ("repo", "foreign"):  # リポジトリの名前・起票元のラベルのある Issue（#5897）
+        if key in materials:
+            out[key] = copy.deepcopy(materials[key])
     return out
 
 
@@ -648,6 +701,33 @@ def _settle_verifying(entry: dict[str, Any], judged: Mapping[str, Any]) -> set[i
 def _umbrella_body(merge: Mapping[str, Any]) -> str:
     members = "\n".join(f"- #{n}" for n in merge["issues"])
     return f"{merge['body']}\n\n## まとめた Issue\n\n{members}\n\n## まとめた根拠（ndf queue）\n\n{merge['evidence']}\n"
+
+
+def _bug_text(bug: Mapping[str, Any]) -> str:
+    return f"{bug['body']}\n\n## NDF の不具合と判断した根拠（ndf queue）\n\n{bug['evidence']}"
+
+
+def _report_bugs(world: World, main: str, entry: dict[str, Any], answer: Mapping[str, Any], errors: list[str]) -> set[int]:
+    """NDF の不具合と判断した止まりを NDF のリポジトリへ起票し（同じ題なら追記）、起票できた止まりの Issue を計画の `blocked` に入れて
+    番号を返す。次の周に GitHub の blocked by を読み直すまで流さない。"""
+    reported: set[int] = set()
+    for bug in answer["ndf_bugs"]:
+        try:
+            world.report_ndf(main, bug["issue"], bug["title"], _bug_text(bug))
+        except Exception as exc:  # noqa: BLE001 外部コマンド: 1 件の失敗で残りの判断を止めない
+            errors.append(f"#{bug['issue']} の止まりを NDF の不具合として起票できない: {exc}")
+            continue
+        entry["blocked"] = sorted({*entry["blocked"], bug["issue"]})
+        reported.add(bug["issue"])
+    return reported
+
+
+def _settle_marks(entry: dict[str, Any], judged: Mapping[str, Any]) -> None:
+    """材料のリポジトリの名前・起票元のラベルのある Issue を計画へ写す。"""
+    if "repo" in judged:
+        entry["name"] = judged["repo"]
+    if "foreign" in judged:
+        entry["foreign"] = list(judged["foreign"])
 
 
 def _close_all(world: World, main: str, answer: Mapping[str, Any], kept: set[int], errors: list[str]) -> set[int]:
@@ -703,9 +783,11 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
         errors += [f"#{c['issue']} は partial で確かめ待ちなので閉じない" for c in answer["close"] if c["issue"] in verifying]
         closed = _close_all(world, main, answer, running | verifying, errors)
         asked = {a["issue"] for a in answer["ask"]}
+        _settle_marks(entry, judged)
         _settle_approvals(entry, answer, [w for w in wishes if w["repo"] == main], errors)
         approving = {a["issue"] for a in entry[APPROVALS]} | {a["issue"] for a in entry[ANSWERS]}
-        kept = running | closed | asked | verifying | repeated_issues(entry) | approving
+        blocked = set(entry["blocked"]) | _report_bugs(world, main, entry, answer, errors)
+        kept = running | closed | asked | verifying | repeated_issues(entry) | approving | blocked
         queue = _merge_all(world, main, answer, [n for n in dict.fromkeys(answer["queue"]) if n not in kept], errors)
         for item in answer["append"]:
             try:
@@ -713,7 +795,7 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
             except Exception as exc:  # noqa: BLE001 外部コマンド: 1 件の失敗で残りの判断を止めない
                 errors.append(f"#{item['issue']} の本文に追記できない: {exc}")
         entry["queue"], entry["asks"] = queue, answer["ask"]
-        entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in set(queue) | closed]
+        entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in set(queue) | closed | blocked]
         _put_fix_first(entry)  # 判断の待ち行列でも、デフォルトブランチを直す Issue を先頭に保つ
         _settle_release(world, main, entry, judged, answered=any(w["repo"] == main for w in wishes), errors=errors)
         _add_blocked_by(world, main, entry, answer["blocked_by"], errors)
@@ -816,15 +898,16 @@ def queue_plan_starts(state: Mapping[str, Any]) -> list[tuple[str, int, str]]:
 
 
 def _starts(state: Mapping[str, Any], world: World) -> list[tuple[str, int, str]]:
-    """これから起動するもの。止まった `ndf run` の続き・承認の回答を渡す続き・バージョンを出す・待ち行列の先頭の順。中断の間は空。
+    """これから起動するもの。止まった `ndf run` の続き・承認の回答を渡す続き・バージョンを出す・待ち行列の先頭の順。中断の間と、すべてのアカウントが上限の間は空。
 
     バージョンを出す `ndf run --release` は、流している Issue を待たずに起動する。版上げの PR は main から切って
     バージョンの数字だけを変えるので流している PR とぶつからず、流している PR は後からマージされて次のバージョンに入る（#5938）。
     版上げが動いている間は 2 本目を起動しない。"""
-    if paused(_ctx["folder"]) is not None:
+    usage = state.get("usage")
+    if paused(_ctx["folder"]) is not None or (usage is not None and usage["state"] == LIMITED):
         return []
     out: list[tuple[str, int, str]] = []
-    free = world.concurrency - _slots_used(state)
+    free = (world.concurrency if usage is None else usage["slots"]) - _slots_used(state)
     ready = {main: entry for main, entry in state["repos"].items() if not entry.get("auth")}  # 認証が切れたリポジトリは始めない
     for main, entry in ready.items():
         out += [(main, n, AGAIN) for n in entry[AGAIN]]
@@ -832,6 +915,8 @@ def _starts(state: Mapping[str, Any], world: World) -> list[tuple[str, int, str]
         free -= len(entry[ANSWERS])
         if entry["release"] and not entry["base_red"] and not world.releasing(main):
             out.append((main, 0, str(entry["release"])))
+    later: list[tuple[str, int, str]] = []
+    own = {e["name"] for e in state["repos"].values() if e["name"]}
     for main, entry in ready.items():
         if entry["leaving"] or world.releasing(main):
             continue
@@ -842,10 +927,28 @@ def _starts(state: Mapping[str, Any], world: World) -> list[tuple[str, int, str]
         if fix is not None and queue[:1] == [fix] and fix not in skip:
             out.append((main, fix, START))
             free, queue = free - 1, queue[1:]
-        for number in [n for n in queue if n not in skip][: max(free, 0)]:
+        queue = [n for n in queue if n not in skip]
+        mine, others = _foreign_split(entry, own)
+        later += [(main, n, START) for n in queue if n in others]
+        queue = [n for n in queue if n in mine] + [n for n in queue if n not in mine | others]
+        for number in queue[: max(free, 0)]:
             out.append((main, number, START))
             free -= 1
-    return out
+    return out + later[: max(free, 0)]  # ほかのリポジトリが起票した Issue は、流す Issue が尽きてスロットが空いたときだけ
+
+
+def _foreign_split(entry: Mapping[str, Any], own: set[str]) -> tuple[set[int], set[int]]:
+    """起票元のラベルのある Issue を、このマシンの計画のリポジトリが起票したもの（先頭へ出す）と、ほかのリポジトリが起票して
+    `queue.foreign` の秒を過ぎていないもの（後ろに置く）に分ける（#5897）。"""
+    mine: set[int] = set()
+    others: set[int] = set()
+    now = datetime.now(timezone.utc)
+    for item in entry["foreign"]:
+        if item["from"] in own:
+            mine.add(item["issue"])
+        elif (now - datetime.fromisoformat(str(item["at"]).replace("Z", "+00:00"))).total_seconds() < limits.seconds(FOREIGN):
+            others.add(item["issue"])
+    return mine, others
 
 
 def _answer_reason(entry: Mapping[str, Any], number: int) -> Optional[str]:

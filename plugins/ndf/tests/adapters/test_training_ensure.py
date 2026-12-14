@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 
 import pytest
@@ -14,6 +15,8 @@ from ndf.adapters import claude, training
 
 NOW = time.time()
 EXPIRED = "2000-01-01T00:00:00+00:00"
+# 記録の文脈を今の環境の文脈に置き換えるマーカー
+SAME = "same-as-now"
 
 
 def _reads(answer, seen: list | None = None):
@@ -37,11 +40,15 @@ def _backup(entry) -> None:
         (None, True),
         ({"training": False, "reason": "x", "checked_at": EXPIRED}, True),
         ({"training": True, "reason": "x", "checked_at": training._stamp(NOW)}, False),
-        ({"training": None, "reason": "HTTP 500", "checked_at": training._stamp(NOW)}, False),
+        ({"training": None, "reason": "HTTP 500", "checked_at": training._stamp(NOW), "context": SAME}, False),
+        ({"training": None, "reason": "HTTP 500", "checked_at": training._stamp(NOW), "context": "other"}, True),
         ({"training": None, "reason": "HTTP 500", "checked_at": None}, False),
     ],
 )
 def test_verdict_marks_only_a_missing_or_expired_backup_as_stale(entry, stale):
+    # 確かめられなかった記録は、認証の文脈が変わったときだけ確かめ直す（#5943）
+    if entry is not None and entry.get("context") == SAME:
+        entry = {**entry, "context": training.context("codex", os.environ)}
     _backup(entry)
 
     got = training.verdict("codex", NOW)

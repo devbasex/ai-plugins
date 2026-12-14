@@ -14,7 +14,7 @@ import httpx
 import pytest
 from jsonschema import Draft202012Validator
 
-from ndf.adapters import agents, run_log, training, training_cache
+from ndf.adapters import agents, keychain, run_log, training, training_cache
 
 TOKEN = "oauth-token-value-123456"
 ACCOUNT = "acct-secret-987"
@@ -714,3 +714,116 @@ def test_account_switched_during_the_check_is_not_recorded_as_off(tmp_path):
     kept = saved()["codex"]
     assert got["cause"]["kind"] == "precondition" and kept["training"] is None and "認証の文脈" in kept["reason"]
     assert training.refusal("codex", NOW, env) is not None
+
+
+# ---------------------------------------------------------------- macOS の設定の保存先ごとのキーチェーンの項目（#5943）
+
+
+class FakeKeychain:
+    """`keychain.read` と既定の項目の読み取り（`_keychain_oauth`）の偽物。`items` は設定の保存先 → 項目の値。"""
+
+    def __init__(self, items=None, default=None):
+        self.items, self.default = dict(items or {}), default
+        self.reads: list[str] = []
+        self.default_reads = 0
+
+    def read(self, config_dir, environ, seconds):
+        self.reads.append(config_dir)
+        if config_dir not in self.items:
+            return keychain.Result("not_found", code=44)
+        return keychain.Result("ok", value=json.dumps({"claudeAiOauth": {"accessToken": self.items[config_dir]}}), code=0)
+
+    def default_entry(self):
+        self.default_reads += 1
+        return {"accessToken": self.default} if self.default else None
+
+
+@pytest.fixture
+def mac(monkeypatch):
+    def use(platform="darwin", **kw):
+        fake = FakeKeychain(**kw)
+        monkeypatch.setattr(training_cache.sys, "platform", platform)
+        monkeypatch.setattr(training_cache.keychain, "read", fake.read)
+        monkeypatch.setattr(training_cache, "_keychain_oauth", fake.default_entry)
+        return fake
+
+    return use
+
+
+def registry_env(tmp_path: Path) -> dict[str, str]:
+    """登録簿のアカウントの設定の保存先（認証ファイルを持たない）。"""
+    conf = tmp_path / "registered"
+    conf.mkdir(exist_ok=True)
+    return {"CLAUDE_CONFIG_DIR": str(conf), "USER": "someone"}
+
+
+def test_5943_mac_reads_the_token_from_the_item_of_the_config_dir(tmp_path, mac):
+    env = registry_env(tmp_path)
+    fake = mac(items={env["CLAUDE_CONFIG_DIR"]: TOKEN})
+
+    assert training._claude_token(env, NOW) == (TOKEN, "")
+    assert fake.reads == [env["CLAUDE_CONFIG_DIR"]] and fake.default_reads == 0
+
+
+def test_5943_check_and_context_read_the_same_item(tmp_path, mac):
+    env = registry_env(tmp_path)
+    fake = mac(items={env["CLAUDE_CONFIG_DIR"]: TOKEN})
+    account = Account("claude", {"grove_enabled": False})
+
+    training.check(["claude"], env, account.client(), NOW)
+
+    assert account.requests[0].headers["authorization"] == f"Bearer {TOKEN}"
+    assert training.refusal("claude", NOW, env) is None
+    assert set(fake.reads) == {env["CLAUDE_CONFIG_DIR"]}
+    # 同じ項目のトークンが変われば文脈も変わる
+    fake.items[env["CLAUDE_CONFIG_DIR"]] = "token-renewed"
+    assert training.verdict("claude", NOW, env).stale
+
+
+def test_5943_unreadable_item_is_not_replaced_by_another_item(tmp_path, mac):
+    env = registry_env(tmp_path)
+    fake = mac(items={str(tmp_path / "other-account"): "token-of-other"}, default="token-of-default")
+    account = Account("claude", {"grove_enabled": False})
+
+    training.check(["claude"], env, account.client(), NOW)
+
+    assert account.requests == [] and fake.default_reads == 0
+    why = training.refusal("claude", NOW, env)
+    assert why is not None and "確かめられなかった" in why and training.CLAUDE_CREDENTIALS in why
+
+
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+def test_5943_linux_and_mac_without_config_dir_keep_their_reading(tmp_path, mac, platform):
+    fake = mac(platform=platform, default="token-of-default")
+    env = {"HOME": str(tmp_path)}
+
+    got = training._claude_token(env, NOW)
+
+    assert fake.reads == []
+    if platform == "darwin":
+        assert got == ("token-of-default", "") and fake.default_reads == 1
+    else:
+        assert got[0] is None and fake.default_reads == 0
+
+
+def test_5943_linux_with_config_dir_does_not_read_the_keychain(tmp_path, mac):
+    env = registry_env(tmp_path)
+    fake = mac(platform="linux", items={env["CLAUDE_CONFIG_DIR"]: TOKEN})
+
+    assert training._claude_token(env, NOW)[0] is None and fake.reads == []
+
+
+def test_5943_failed_record_is_checked_again_once_the_item_is_readable(tmp_path, mac, monkeypatch):
+    env = registry_env(tmp_path)
+    fake = mac()
+    account = Account("claude", {"grove_enabled": False})
+    training.check(["claude"], env, account.client(), NOW)
+    assert saved()["claude"]["training"] is None and not training.verdict("claude", NOW, env).stale
+
+    fake.items[env["CLAUDE_CONFIG_DIR"]] = TOKEN
+    client = account.client()
+    monkeypatch.setattr(training.httpx, "Client", lambda: client)
+
+    assert training.verdict("claude", NOW, env).stale
+    assert training.ensure("claude", env, NOW) is None
+    assert saved()["claude"]["training"] is False
