@@ -28,6 +28,8 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from typing import Any, NamedTuple, Optional
 
 from jsonschema import Draft202012Validator
+from referencing import Registry, Resource
+from referencing.jsonschema import DRAFT202012
 
 from ndf import contracts, identity
 from ndf.contracts import internal, result
@@ -87,25 +89,20 @@ def _schema_files() -> list[str]:
 
 
 @contracts.cached_reader
-def _schema_defs() -> Mapping[str, Any]:
-    """規約のファイルの束（絶対の `$id` を付けたもの）。1 プロセスに 1 回だけ読み、参照ごとの検証器が共有する（書き換えない）。"""
-    return {rel: {**contracts.load_schema(rel), "$id": URI_ROOT + rel} for rel in _schema_files()}
+def _schema_registry() -> Registry[Any]:
+    """規約のファイルの登録簿（絶対の `$id` で引く）。1 プロセスに 1 回だけ読み、参照ごとの検証器が共有する。"""
+    files = ({**contracts.load_schema(rel), "$id": URI_ROOT + rel} for rel in _schema_files())
+    return Registry().with_resources((f["$id"], Resource.from_contents(f, default_specification=DRAFT202012)) for f in files)
 
 
 @contracts.cached_reader
 def _io_validator(ref: str) -> Draft202012Validator:
-    """規約のファイルの束から、`ref` を引く検証器を作る。束は `_schema_defs` を共有し、参照ごとに読み直さない。"""
-    bundle = {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "$id": URI_ROOT + "bundle.json",
-        "$defs": _schema_defs(),
-        "$ref": ref,
-    }
-    return Draft202012Validator(bundle)
+    """`ref` を引く検証器。規約のファイルは `$id` で直に引ける登録簿で渡す（1 つのスキーマに埋め込むと、確かめるたびに全体をたどり直す。#6066）。"""
+    return Draft202012Validator({"$schema": "https://json-schema.org/draft/2020-12/schema", "$ref": ref}, registry=_schema_registry())
 
 
 def ref_target(ref: str) -> Any:
-    """規約の参照が指す値。指す先が無ければ None。ファイルは検証器の束（`_schema_defs`）と同じ `contracts.load_schema` の読み込みを使う。"""
+    """規約の参照が指す値。指す先が無ければ None。ファイルは検証器の登録簿（`_schema_registry`）と同じ `contracts.load_schema` の読み込みを使う。"""
     if not ref.startswith(URI_ROOT):
         return None
     rel, _, pointer = ref[len(URI_ROOT) :].partition("#")
@@ -565,8 +562,9 @@ def modes_with_stage(stage: str) -> frozenset[str]:
     return frozenset(m for m in modes() if any(s.name == name for s in load_definition(m).stages))
 
 
+@contracts.cached_reader
 def load_definition(mode: str) -> stages.Snapshot:
-    """モードの文書と、それが呼ぶ工程の文書を読み、検査を通したスナップショットを返す。"""
+    """モードの文書と、それが呼ぶ工程の文書を読み、検査を通したスナップショットを返す（1 プロセスに 1 回だけ検査する）。"""
     if mode not in modes():
         raise WorkflowDefError([f"モード {mode} の定義が無い（あるのは {', '.join(modes())}）"])
     return build(contracts.load_json(f"{MODES_DIR}/{mode}.json"), _stage_docs())

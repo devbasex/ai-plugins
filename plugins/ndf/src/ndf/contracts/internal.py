@@ -185,6 +185,19 @@ def read_record(kind: str, raw: Mapping[str, Any]) -> Row:
     return row
 
 
+def read_snapshot(saved: Mapping[str, Any]) -> Row:
+    """保存した定義（JSON の欄から読んだ `stage-snapshot`）を `read_record` と同じく読む。状態を見るたびに同じ改訂を読み直すので、
+    同じ中身の形の確かめは 1 プロセスに 1 回にする（#6066）。"""
+    row = migrate(STAGE_SNAPSHOT, saved)
+    _require_snapshot(json.dumps(row))
+    return row
+
+
+@contracts.cached_reader
+def _require_snapshot(text: str) -> None:
+    _require(STAGE_SNAPSHOT, json.loads(text))
+
+
 def read_line(kind: str, line: str) -> Row:
     """JSONL の 1 行を読む。JSON として読めない・辞書でない行も `InternalError`（`invalid`）。"""
     return read_record(kind, parse_line(line))
