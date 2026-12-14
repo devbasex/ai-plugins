@@ -223,6 +223,7 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     """1 つのリポジトリの流している `ndf run` の状態を読んで計画を直し、判断へ渡す出来事を返す。"""
     _release_version_stops(entry)
     _read_shared(world, main, entry)
+    world.sweep_scratch(main)
     states = world.run_states(main, entry["running"])
     stalled = [n for n in entry["running"] if states[n][0] == STALLED]
     if stalled:  # 進まない `ndf run` は止めてから判断へ渡す。止まりの記録が残るので、判断で戻せば止まった工程から続く

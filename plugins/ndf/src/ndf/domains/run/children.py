@@ -9,6 +9,8 @@
 - SIGTERM・SIGHUP を受けたら、このプロセスが起動して動いている組だけを止めてから、同じシグナルで終わる（`handling_signals`）。
   Ctrl+C（KeyboardInterrupt）は呼び手が `stop_live` を打つ。SIGKILL は次の起動の `stop_recorded` が拾う
 - 外から止める求め（`ndf run --stop`。`halt`）のある Issue の子は、起動した直後にその場で止める（#5874）
+- 工程を行うあいだだけ専用の一時領域（`scratch`）を持ち、子へ渡す値を `scratch_env` で返す。工程が終われば消し、落ちた本体が残した分は
+  `sweep_scratch` が、オーナーも子も動いていないことを確かめて消す（#5970）
 
 止めるのは、このプロセスが起動した組と、渡された Issue の記録の組だけで、同じマシンで別に流している `ndf run` の子は止めない。
 """
@@ -29,7 +31,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf import process_group
 from ndf.core.plan.files import write_json
-from ndf.domains.run import halt
+from ndf.domains.run import halt, scratch
 
 FOLDER = "children"
 SUFFIX = ".child.json"
@@ -44,6 +46,7 @@ class Refused(Exception):
 class _Owner(NamedTuple):
     folder: Path
     number: int
+    area: scratch.Scratch  # 工程の専用の一時領域
 
 
 _owner: ContextVar[Optional[_Owner]] = ContextVar("ndf_run_child_owner", default=None)
@@ -60,12 +63,32 @@ def issue_folder(folder: Path, number: int) -> Path:
 
 @contextmanager
 def owned_by_issue(folder: Path, number: int) -> Iterator[None]:
-    """この中で起動した子を、記録の保存先 `folder` の Issue `number` の子として記録する。"""
-    token = _owner.set(_Owner(folder, number))
+    """この中で起動した子を、記録の保存先 `folder` の Issue `number` の子として記録し、専用の一時領域を渡す。抜けるときに一時領域を消す。"""
+    made = scratch.create_scratch(folder, number)
+    token = _owner.set(_Owner(folder, number, made))
     try:
         yield
     finally:
         _owner.reset(token)
+        scratch.close_scratch(made)
+
+
+def scratch_env() -> dict[str, str]:
+    """今の工程の子の環境へ重ねる、専用の一時領域の値。Issue の工程の外なら空。"""
+    owner = _owner.get()
+    return {} if owner is None else owner.area.env()
+
+
+def sweep_scratch(folder: Path) -> list[Path]:
+    """落ちた本体が残した一時領域を消し、消せなかったパスを返す。その Issue の子がまだ動いていれば、使っているので残す。"""
+    unused = [made for made in scratch.abandoned(folder) if not _children_running(folder, made.number)]
+    return [made.path for made in unused if not scratch.remove_scratch(made)]
+
+
+def _children_running(folder: Path, number: int) -> bool:
+    """Issue `number` の記録に、動いている子の組があるか。"""
+    records = [_child_record(p) for p in issue_folder(folder, number).glob(f"*{SUFFIX}")]
+    return any(r is not None and r["host"] == socket.gethostname() and process_group.group_alive(r["pid"]) for r in records)
 
 
 @contextmanager
@@ -148,6 +171,7 @@ def handling_signals() -> Iterator[None]:
 
 def _on_signal(signum: int, _frame: Any) -> None:
     stop_live()
+    scratch.close_live()
     signal.signal(signum, signal.SIG_DFL)
     os.kill(os.getpid(), signum)
 

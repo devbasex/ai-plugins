@@ -363,11 +363,11 @@ def _remove(path: Path) -> None:
     if path.is_symlink() or not path.is_dir():
         path.unlink()
         return
-    _make_writable(path)
+    make_writable(path)
     shutil.rmtree(path)
 
 
-def _make_writable(root: Path) -> None:
+def make_writable(root: Path) -> None:
     """`root` とその下のディレクトリのうち、利用者の読み書きと実行の権限が欠けるものにだけ足す。"""
     _add_owner_bits(root)
     for base, directories, _files in os.walk(root, onerror=_raise):
