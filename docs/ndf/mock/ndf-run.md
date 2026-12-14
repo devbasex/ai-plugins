@@ -46,8 +46,10 @@ $ ndf run 101 102
 #101 PR を出す
 #101 PR #210 を出した
 #101 CI を待ってマージする
+#102 本番へのデプロイの結果を待つ
 #102 Issue を閉じて片付ける
 #102 終わった: PR #211 をマージした
+#101 本番へのデプロイの結果を待つ
 #101 Issue を閉じて片付ける
 #101 終わった: PR #210 をマージした
 2 件の Issue をマージした
@@ -108,6 +110,8 @@ issue  #103  stopped  -    2.6107  -                         check  3 回直し�
 
 止まった Issue の行は、止まった工程（`step`）・理由（`reason`）・途中のコードがある作業場所（`worktree`）を持つ。JSON では、止まった Issue が `gaps` にも並び、`cause.kind` が `incomplete` になる。
 
+マージの後に本番へのデプロイが落ちたときは、`step` が `deploy` になり、Issue は開いたまま残る。理由に、マージした PR と、通らなかった届け先・workflow・コミットが出る。GitHub で workflow を実行し直して通してから同じコマンドを打つと、デプロイの確かめから進む。設定に待つデプロイが無ければ、この工程は何もせずに次へ進む（[本番へのデプロイの見届け](../detail/release.md#本番へのデプロイの見届け)）。
+
 利用者は作業場所で原因を見て、Issue の本文か環境を直す。その後、同じコマンドを打つ。
 
 ```console
@@ -119,6 +123,7 @@ $ ndf run 101 103
 #103 PR を出す
 #103 PR #212 を出した
 #103 CI を待ってマージする
+#103 本番へのデプロイの結果を待つ
 #103 Issue を閉じて片付ける
 #103 終わった: PR #212 をマージした
 2 件の Issue をマージした
@@ -191,7 +196,7 @@ $ ndf run 106 --reject "書き出しの上限件数を決めていない"
 
 ## 4. `--release major` でバージョンを出す
 
-すべての Issue がマージされた後に、バージョンを上げる PR を作り、CI を待ってマージし、CD がタグと GitHub Release を作るまで待つ。バージョンを上げる工程は標準エラーに行を出さない。
+すべての Issue がマージされた後に、バージョンを上げる PR を作り、CI を待ってマージし、CD がタグと GitHub Release を作り、設定のデプロイが通るまで待つ。バージョンを上げる工程は標準エラーに行を出さない。
 
 ```console
 $ ndf --output-format=json run 104 --release major
@@ -203,6 +208,7 @@ $ ndf --output-format=json run 104 --release major
 #104 PR を出す
 #104 PR #213 を出した
 #104 CI を待ってマージする
+#104 本番へのデプロイの結果を待つ
 #104 Issue を閉じて片付ける
 #104 終わった: PR #213 をマージした
 {"tool": "run", "status": "ok", "summary": "1 件の Issue をマージした", "items": [{"kind": "issue", "name": "#104", "result": "done", "pr": 213, "usd": 0.7021, "docs": "docs/app/detail/login.md, docs/app/design.md"}], "metrics": {"done": 1, "stopped": 0, "usd": 0.7021, "release": {"version": "2.0.0", "pr": "https://github.com/example/app/pull/214", "release": "https://github.com/example/app/releases/tag/v2.0.0", "debt": {"net_lines": 412, "duplicates": 37, "hot": [["src/app/login.py", 4]], "exceeded": ["コードの行数が +412 行（上限 300 行）", "1 個のファイルを 3 本より多い PR が触った"], "issue": "https://github.com/example/app/issues/215"}}}}

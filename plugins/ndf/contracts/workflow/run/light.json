@@ -1,5 +1,5 @@
 {
-  "summary": "ndf run の工程の定義（軽微の light。振る舞いもプログラムの構造も変えない局所の変更）。項目の意味は prototype.json の summary と同じ。rules はモードで変わる書き方の決まりで、build の指示へ差し込む。approve_merge は運用中のフェーズ（early・production）で本番ブランチへマージする前に人の承認を待つ工程で、検証ブランチの工程の後に置く。merge の approve は、承認した先頭とマージする先頭が違うときに戻り、もう一度承認を求める工程",
+  "summary": "ndf run の工程の定義（軽微の light。振る舞いもプログラムの構造も変えない局所の変更）。項目の意味は prototype.json の summary と同じ。rules はモードで変わる書き方の決まりで、build の指示へ差し込む。approve_merge は運用中のフェーズ（early・production）で本番ブランチへマージする前に人の承認を待つ工程で、検証ブランチの工程（verify。ブランチ戦略の設定の検証ブランチへ PR を出してマージし、デプロイを待つ。設定が無ければ何もしない）の後に置く。merge の approve は、承認した先頭とマージする先頭が違うときに戻り、もう一度承認を求める工程",
   "concurrency": 5,
   "tools": "Read,Edit,Write,Bash,Grep,Glob",
   "repairs": 3,
@@ -13,8 +13,10 @@
     {"id": "review", "label": "AI が差分をレビューする", "run": "review", "prompt": "review.md", "schema": "review.schema.json", "seconds": 1800, "rounds": 1, "must": ["critical", "major"], "repair": "fix"},
     {"id": "switch_deploy", "label": "AI がデプロイの前にモードを切り替えるか決める", "run": "switch", "prompt": "switch.md", "schema": "switch.schema.json", "seconds": 600, "to": {"up": {"mode": "strict", "step": "design", "when": "秘密・権限・承認の経路、外部への公開、データの移行と保存の形、公開したコントラクト（今の使い方が動かなくなる変え方だけ）、内部統制に関係する所のどれかに触れる"}}},
     {"id": "pr", "label": "PR を出す", "run": "pr"},
+    {"id": "verify", "label": "検証ブランチへ出してデプロイを待つ", "run": "verify", "seconds": 5400, "interval": 30},
     {"id": "approve_merge", "label": "本番へのマージの承認を待つ", "run": "approve_merge", "what": "本番へのマージ"},
     {"id": "merge", "label": "CI を待ってマージする", "run": "merge", "seconds": 5400, "interval": 30, "repair": "fix", "conflict": "resolve", "approve": "approve_merge"},
+    {"id": "deploy", "label": "本番へのデプロイの結果を待つ", "run": "deploy"},
     {"id": "close", "label": "Issue を閉じて片付ける", "run": "wrap_up"}
   ],
   "repair": {

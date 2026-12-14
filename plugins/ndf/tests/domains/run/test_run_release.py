@@ -37,6 +37,7 @@ class Hub:
         self.merges: list[int] = []
         self.conclusion = "success"
         self.runs: list[dict] = []
+        self.deployed = {"status": "completed", "conclusion": "success"}  # 版上げの PR のマージで動いたデプロイ
         self.cd = True
         self.issues: list[dict] = []
         self.refusal: Callable[[], object] | None = None  # 戻す PR のマージを断るときに呼ぶ関数
@@ -126,8 +127,12 @@ class Hub:
     def in_merge_queue(self, _number: int) -> bool:
         return False
 
-    def workflow_runs(self, *_: object) -> list[dict]:
-        return self.runs
+    def workflow_runs(self, *_: object, timeout: float | None = None) -> list[dict]:
+        return self.runs if timeout is None else [self.deployed]
+
+    def branch_activity(self, branch: str) -> list[dict]:
+        after, *before = git_sandbox.sh(self.origin, "rev-list", "--first-parent", "-2", branch).split()
+        return [{"before": before[0], "after": after}]
 
 
 def _write(root: Path, rel: str, data: object) -> None:
@@ -309,6 +314,28 @@ def test_releases_new_changes_again(made: SimpleNamespace, strategy: str, first:
     # 新しい変更が無ければ、何も作らずに今のバージョンを返す
     assert run_release.release("patch", made.work)["version"] == second
     assert len(_bumps(made)) == 2
+
+
+@pytest.mark.parametrize("strategy", ["trunk", "merge_base_branch"])
+def test_failed_deploy_is_not_done(made: SimpleNamespace, strategy: str) -> None:
+    """版上げの PR を本番へ入れた後のデプロイが通るまで、Release があっても版数を持たなくても出し終えない。続きの実行でも同じ（#6014）。"""
+    if strategy == "trunk":
+        project = json.loads((made.work / ".ndf/project.json").read_text())
+        row = {"target": "本番", "kind": "auto", "trigger": "main", "versioned": True, "result": {"workflow": "deploy.yml"}}
+        project["branch_strategy"]["release"]["deliveries"] = [row]
+        _write(made.work, ".ndf/project.json", project)
+        git_sandbox.sh(made.work, "commit", "-qam", "Merge pull request #6 from o/faster")
+        git_sandbox.sh(made.work, "push", "-q", "origin", "main")
+    else:
+        _unversioned(made)
+        _develop_to_main(made)
+    made.hub.deployed["conclusion"] = "failure"
+    for _ in range(2):
+        with pytest.raises(run_release.ReleaseError, match="デプロイを確かめられない: .*失敗（failure）"):
+            run_release.release("patch", made.work)
+    assert len(_bumps(made)) == 1  # 落ちたデプロイの続きで新しい版上げを作らない
+    made.hub.deployed["conclusion"] = "success"
+    assert run_release.release("patch", made.work)["version"] == ("1.2.4" if strategy == "trunk" else "0.0.1")
 
 
 def test_stopped_sync_is_finished_by_the_next_run(made: SimpleNamespace) -> None:

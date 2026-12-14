@@ -59,9 +59,9 @@ def test_済みの_Issue_は工程の並びと状態と秒を返し_すること
     (item,) = _status(capsys, "7")
     assert _states(item) == {
         "mode": "done", "prepare": "done", "build": "done", "docs": "skipped", "check": "done", "fix": "done",
-        "pr": "done", "merge": "done", "close": "done",
+        "pr": "done", "merge": "done", "deploy": "skipped", "close": "done",
     }  # fmt: skip
-    assert list(_states(item)) == ["mode", "prepare", "build", "docs", "check", "fix", "pr", "merge", "close"]
+    assert list(_states(item)) == ["mode", "prepare", "build", "docs", "check", "fix", "pr", "merge", "deploy", "close"]
     rows = {s["id"]: s for s in item["step_progress"]}
     assert (rows["check"]["retries"], rows["build"]["retries"], rows["check"]["label"]) == (1, 0, "検査を流す")
     assert all(isinstance(s["seconds"], int) and s["started_at"] for s in rows.values())

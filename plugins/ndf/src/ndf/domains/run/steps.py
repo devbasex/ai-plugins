@@ -16,7 +16,7 @@ from typing import Any, Optional
 from ndf.adapters.git import MERGE_HEAD, Git
 from ndf.adapters.github_pulls import pull_url
 from ndf.core import json_pointer, places, uv_share
-from ndf.domains.run import children, compose, destination, gate, material, order, reviews, room, terms
+from ndf.domains.run import children, compose, deploys, destination, gate, material, order, reviews, room, terms
 from ndf.domains.run import switch as mode_switch
 from ndf.domains.run.docs import design_chapters, docs
 from ndf.domains.run.flow import Action, Job, Rejected, Waiting, definition_file
@@ -208,6 +208,8 @@ def _close_line(job: Job) -> str:
     """PR の本文の Issue への参照。満たせなかった受け入れ条件があれば、マージで閉じないように `Refs` にして残りを並べる。"""
     unmet = job.data.get("unmet")
     if not unmet:
+        if _deploy_rows(job):  # マージで閉じると、デプロイが落ちても Issue が完了に見える
+            return f"本番へのデプロイが通った後に Issue を閉じる。\n\nRefs #{job.number}"
         return f"Closes #{job.number}"
     lines = "\n".join(f"- {u}" for u in unmet)
     return f"満たしていない受け入れ条件（Issue は開いたまま残す）:\n{lines}\n\nRefs #{job.number}"
@@ -327,6 +329,29 @@ def _take_base(job: Job, git: Git) -> None:
     git.run("push", remote, job.data["branch"])
 
 
+def _deploy_rows(job: Job) -> list[Mapping[str, Any]]:
+    """この Issue のマージの後に結果を待つ本番の届け先。宛て先が本番ブランチでなければ空（本番へは版上げの PR が届ける）。"""
+    strategy = destination.base_strategy(job)
+    if strategy is None or job.data["base"] != strategy.production:
+        return []
+    return deploys.awaited(strategy, bumped=False)
+
+
+def deploy(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
+    """本番ブランチへマージした後、設定のデプロイの結果を待つ。通らなければ Issue を閉じずに止まり、もう一度実行すると待ちから続ける。"""
+    git, remote = Git(job.main), job.data["remote"]
+    with _SHARED:
+        git.fetch_branch_or_raise(remote, job.data["base"])  # この Issue が変えた設定も読む
+    rows = _deploy_rows(job)
+    if not rows:
+        job.skip()
+        return
+    hub = job.outside.pull_reader()
+    left = deploys.undelivered(hub, git, remote, hub.pull(job.data["pr"]), rows)
+    if left:
+        raise Failed(f"#{job.data['pr']} は {job.data['base']} へマージしたが、デプロイを確かめられない: {' / '.join(left)}")
+
+
 def wrap_up(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """Issue を閉じて片付ける。満たせなかった受け入れ条件があれば、Issue は閉じずに残す（結果は `partial`）。
 
@@ -361,6 +386,7 @@ ACTIONS: dict[str, Action] = {
         pr,
         verify,
         merge,
+        deploy,
         wrap_up,
     )
 }

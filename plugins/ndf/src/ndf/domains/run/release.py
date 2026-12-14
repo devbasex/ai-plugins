@@ -1,6 +1,7 @@
 """バージョンを上げて出す（`ndf run --release <幅>`。#5741）。
 
-バージョンアップの PR を作り、CI を待ってマージし、CD がタグと GitHub Release を作るまで待つ。AI も承認ゲートも通さない。
+バージョンアップの PR を作り、CI を待ってマージし、CD がタグと GitHub Release を作り、
+設定のデプロイが通るまで待つ（`deploys`。#6014）。AI も承認ゲートも通さない。
 
 版上げは 1 つのリポジトリに同時に 1 つだけ走る。始めにマシン間のロック（`lock.hold_release`）を取り、取れなければ何もせずに止まる（#6015）。
 
@@ -8,7 +9,7 @@
 
 1. 今のバージョンのバージョンアップの PR がマージ済みで Release がまだ無い → CD の待ちから
 2. 次のバージョンの PR が開いている → CI の待ちから
-3. 今のバージョンの Release の後に入った PR が無い → 何も作らず、今のバージョンの結果を返す
+3. 今のバージョンの Release の後に入った PR が無い → 何も作らず、今のバージョンのデプロイを確かめて結果を返す
 4. ほか → 作業場所を作り、バージョンを書くところから
 
 本番ブランチと開発のブランチが別のリリース方式（`merge_base_branch` など。`route_of` の `sync`）では、出した後に本番ブランチを
@@ -40,7 +41,7 @@ from ndf.core import branch_strategy, places
 from ndf.domains.project import measure_ci
 from ndf.domains.release import assemble, forms_decide, gather, included_decide, names_decide, ndf_settings, notes_decide, record_decide
 from ndf.domains.release import version_decide, version_store
-from ndf.domains.run import debt, gate, issues, lock, report
+from ndf.domains.run import debt, deploys, gate, issues, lock, report
 from ndf.domains.worktree import repo as worktrees
 
 T = TypeVar("T")
@@ -115,7 +116,9 @@ def _release_locked(level: str, held: lock.Held, repo: Path, runs: Sequence[Mapp
         if pull is None:
             numbers = _pulls_since(run, store)
             if not numbers and released is not None:
-                return _released_row(run, current, _pull(run, current), released)
+                last = _pull(run, current)
+                _await_deploys(run, last)  # デプロイが落ちて止まった実行の続きを、出し終えたことにしない
+                return _released_row(run, current, last, released)
             pull = _open_bump_pull(run, version, numbers, report.release_note(runs, numbers))
     if not pull.merged:
         run.keep_lock()
@@ -125,6 +128,9 @@ def _release_locked(level: str, held: lock.Held, repo: Path, runs: Sequence[Mapp
         pull = _land_pull(run, pull)
     run.keep_lock()
     released = _await_release(run, version, pull)
+    run.keep_lock()
+    _await_deploys(run, pull)
+    run.keep_lock()
     row = {**_released_row(run, version, pull, released), "debt": _check_debt(run, version, pull)}
     _sync_back(run)
     return row
@@ -346,6 +352,16 @@ def _await_release(run: _Run, version: str, pull: github.Pull) -> str:
         return found
 
     return _wait_until_made(made, limits.seconds("release-record.cd-wait"), f"{run.unit.name} v{version} の GitHub Release")
+
+
+def _await_deploys(run: _Run, pull: Optional[github.Pull]) -> None:
+    """版上げの PR のマージで動く、設定のデプロイの結果を待つ。通らなければ止まる。マージ済みの PR が無ければ何もしない。"""
+    rows = deploys.awaited(run.strategy, bumped=True)
+    if pull is None or not pull.merged or not rows:
+        return
+    left = deploys.undelivered(run.hub, run.git, run.remote, pull, rows)
+    if left:
+        raise ReleaseError(f"#{pull.number} は {pull.base_ref} へマージしたが、デプロイを確かめられない: {' / '.join(left)}")
 
 
 def _check_debt(run: _Run, version: str, pull: github.Pull) -> dict[str, Any]:

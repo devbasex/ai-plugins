@@ -33,3 +33,4 @@ NDF が何をし、どう作られているかを読むための一式である�
 | 14 | 複数の AI によるレビューとリファクタリング（置き換えて消す） | [detail/legacy-review.md](detail/legacy-review.md) |
 | 15 | E2E テストの計画・実装・証跡（別のプラグイン playwright-kit） | [detail/playwright-kit.md](detail/playwright-kit.md) |
 | 16 | 判断の材料を持つ質問 | [detail/ask.md](detail/ask.md) |
+| 17 | 設計書とコードを書く順序の比較（実験版。配らない） | [detail/order-experiment.md](detail/order-experiment.md) |
