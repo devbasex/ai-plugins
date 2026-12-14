@@ -74,6 +74,8 @@ def rows(folder: Path, until: str, numbers: Sequence[int] = ()) -> list[dict[str
 STATUS_VERSION = 1
 # 記録は進行中のままで、進めていたプロセスが無い（落ちた・Ctrl+C）
 LOST = "lost"
+# NDF の新しいバージョンのために止まった `ndf run` の、進み具合に添える値（動いていた・新しいバージョンと `bin/ndf`）のキー（#5966）
+NEWER_VERSION = "newer_version"
 
 
 def _alive(data: Mapping[str, Any]) -> bool:
@@ -127,6 +129,8 @@ def status_row(data: Mapping[str, Any]) -> dict[str, Any]:
         out["approval"] = data["approval"]
     if state == flow.PARTIAL:
         out["unmet"] = data["unmet"]
+    if (moved := detach.relaunching(data)) is not None:
+        out[NEWER_VERSION] = moved
     return out
 
 

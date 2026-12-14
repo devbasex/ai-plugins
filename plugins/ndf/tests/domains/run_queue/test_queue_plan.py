@@ -80,6 +80,9 @@ class Fake:
     def run_states(self, main: str, numbers: Any) -> dict[int, Any]:
         return {n: self.states.get(n, ("running", None, None)) for n in numbers}
 
+    def newer_version(self, main: str, numbers: Any) -> Optional[dict[str, Any]]:
+        return None
+
     def locks(self, main: str, mine: Any) -> dict[int, str]:
         return {}
 

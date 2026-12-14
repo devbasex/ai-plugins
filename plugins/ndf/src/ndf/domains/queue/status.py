@@ -11,7 +11,7 @@ from ndf.core import places
 from ndf.domains.queue import plan, priority
 from ndf.domains.queue.account_usage import LIMITED, RESETS
 from ndf.domains.queue.pause import paused
-from ndf.domains.queue.shape import ANSWERS, APPROVALS, BASE_RED, RELEASE_ASK, REPEATED, VERIFYING, initial, new_entry
+from ndf.domains.queue.shape import ANSWERS, APPROVALS, BASE_RED, NEWER_VERSION, RELEASE_ASK, REPEATED, VERIFYING, initial, new_entry
 from ndf.domains.run import report
 
 # 認証が切れて判断と新しい ndf run を止めている項目の result
@@ -104,8 +104,14 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
         "wishes": state["wishes"],
         "judgments": state["judgments"],
         "usage": state.get("usage"),
+        NEWER_VERSION: state.get(NEWER_VERSION),
     }
     summary = f"計画の状態は {phase}。{len(items)} 件の Issue が計画にある"
     if (usage := state.get("usage")) is not None and usage["state"] == LIMITED:
         summary += f"。すべてのアカウントが上限なので、リセット（{usage[RESETS] or '分からない時刻'}）まで新しい ndf run を始めない"
+    if (moved := state.get(NEWER_VERSION)) is not None and runner is None:
+        summary += (
+            f"。NDF の新しいバージョン {moved['to']} で起動し直すために止まっている（動いていたのは {moved['from']}）。"
+            f"動き出さなければ {moved['entrypoint']} queue --detach で続ける。実行できなければ NDF を入れ直す"
+        )
     return result.result(tool, result.OK, summary, items=items, metrics=metrics)

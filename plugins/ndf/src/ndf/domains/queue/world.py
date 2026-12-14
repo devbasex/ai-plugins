@@ -35,9 +35,9 @@ from ndf.contracts import limits
 from ndf.core import places
 from ndf.domains.queue import account_state, base_span, judge_materials, ndf_bug, run_progress, trigger
 from ndf.domains.queue.priority import RANK
-from ndf.domains.queue.shape import ANSWERS, APPROVALS, FINISHED, RELEASE_ASK, REPEATED, VERIFYING
+from ndf.domains.queue.shape import ANSWERS, APPROVALS, FINISHED, NEWER_VERSION, RELEASE_ASK, REPEATED, VERIFYING
 from ndf.domains.release import ndf_settings
-from ndf.domains.run import children, debt, destination, halt, issues, lock, order, report, stop
+from ndf.domains.run import children, debt, destination, halt, issues, lock, order, report, stop, upgrade
 from ndf.domains.run.outside import Failed, Outside
 
 PROMPT = "workflow/queue/judge.md"
@@ -135,6 +135,12 @@ class World:
     def run_states(self, main: str, numbers: Sequence[int]) -> dict[int, run_progress.State]:
         rows = report.progress_rows(self._run_folder(main), numbers) if numbers else []
         return run_progress.read_states(rows, numbers, lambda number: self._alive(main, number))
+
+    def newer_version(self, main: str, numbers: Sequence[int]) -> Optional[dict[str, Any]]:
+        """このプロセスと同じバージョンの `ndf run` が NDF の新しいバージョンのために止まっていれば、そのバージョンと `bin/ndf`
+        （記録の `relaunch`）。前のバージョンの止まりは、もう起動し直しているので数えない。"""
+        rows = report.progress_rows(self._run_folder(main), numbers) if numbers else []
+        return next((r[NEWER_VERSION] for r in rows if NEWER_VERSION in r and r[NEWER_VERSION]["from"] == upgrade.OWN_VERSION), None)
 
     def locks(self, main: str, mine: Sequence[int]) -> dict[int, str]:
         """他のマシンが流している Issue → マシンの名前。`mine`（この計画が持つ Issue）のうちこのマシンのロックは延ばす。"""

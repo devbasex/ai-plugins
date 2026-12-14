@@ -11,7 +11,7 @@ from typing import Any, Callable, Optional
 
 from ndf.contracts import limits
 from ndf.domains.queue.judge_materials import unmet_text
-from ndf.domains.queue.shape import STALLED
+from ndf.domains.queue.shape import NEWER_VERSION, STALLED
 from ndf.domains.run import flow
 
 # 動いている `ndf run` を止まりとして扱う、記録が変わらない秒
@@ -50,4 +50,6 @@ def _progress_state(row: Optional[Mapping[str, Any]], alive: bool, now: datetime
         return flow.STOPPED, None, "ndf run が記録を残さずに終わった"
     if row["result"] == flow.PARTIAL:
         return flow.PARTIAL, row.get("step"), unmet_text(row)
+    if NEWER_VERSION in row:
+        return NEWER_VERSION, row["step"], row["reason"]
     return row["result"], row["step"], row["reason"]

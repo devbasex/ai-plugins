@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, Mapping, NamedTuple, Optional, Sequence
 
 from ndf import identity
-from ndf.contracts import exit_codes, facts, limits
+from ndf.contracts import exit_codes, facts, limits, result
 from ndf.core.plan.files import write_json
 from ndf.domains.relay import session_env
 from ndf.domains.relay.tmux import Tmux
@@ -103,6 +103,13 @@ def relaunching(data: Mapping[str, Any]) -> Optional[dict[str, Any]]:
 def hand_over_entry(mark: Path, entry: str) -> None:
     """繰り返しが次に打つ新しいバージョンの `bin/ndf` を、マーカー `mark` の隣へ書く。"""
     Path(f"{mark}{NEXT}").write_text(entry, encoding="utf-8")
+
+
+def relaunch_result(tool: str, detail: str, entry: str, mark: Optional[str], **fields: Any) -> dict[str, Any]:
+    """新しいバージョンの `bin/ndf`（`entry`）で起動し直すために終える結果。`--detached` のマーカー `mark` があれば `entry` を繰り返しへ渡す。"""
+    if mark is not None:
+        hand_over_entry(Path(mark), entry)
+    return result.stopped(tool, "relaunch", detail, **fields)
 
 
 def _tmux(environ: Mapping[str, str], name: str) -> Tmux:

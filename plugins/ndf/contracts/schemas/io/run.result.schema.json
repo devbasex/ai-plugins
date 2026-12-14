@@ -47,6 +47,7 @@
           "usd": {"type": "number", "description": "AI の費用（USD）"},
           "mode": {"type": ["string", "null"], "description": "通したモード（工程の定義の名前）。モードを決める前なら null"},
           "docs": {"type": ["string", "null"], "description": "直した文書の一覧か、直さなかった・飛ばした理由。工程 docs の前なら null"},
+          "newer_version": {"type": "object", "description": "--status: result が stopped で、NDF の新しいバージョンのために止まったとき: from・to・entrypoint（metrics.relaunch と同じ形）"},
           "unmet": {"type": "array", "items": {"type": "string"}, "description": "result が partial のとき: AI が満たせなかったと返した受け入れ条件"},
           "step": {"type": ["string", "null"], "description": "止まった工程（--status では今の工程。モードを決めた直後なら null）"},
           "reason": {"type": ["string", "null"], "description": "停止理由（--status では止まっていなければ null）"},

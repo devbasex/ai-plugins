@@ -267,13 +267,12 @@ def _relaunch_stop(
     moved = next((m for j in jobs if (m := detach.relaunching(j.data)) is not None), None)
     if moved is None:
         return None
-    if mark is not None:
-        detach.hand_over_entry(Path(mark), moved["entrypoint"])
     detail = (
         f"NDF の新しいバージョン {moved['to']} がある（動いているのは {moved['from']}）。"
         f"{moved['entrypoint']} で同じ引数で実行すると、新しいバージョンで続きから進む"
     )
-    return result.emit(result.stopped(TOOL, "relaunch", detail, items=items, metrics={**metrics, "relaunch": moved}, warnings=notes))
+    fields = {"items": items, "metrics": dict(metrics, relaunch=moved), "warnings": notes}
+    return result.emit(detach.relaunch_result(TOOL, detail, moved["entrypoint"], mark, **fields))
 
 
 def _inside_detached(args: argparse.Namespace) -> Optional[int]:

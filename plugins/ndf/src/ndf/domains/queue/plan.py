@@ -14,6 +14,9 @@
 判断・実行・起動はそれぞれ耐久ステップなので、プロセスが落ちても同じコマンドで済んだステップを繰り返さずに続く。
 測った値と判断（根拠の値）はステップの出力と計画の `judgments` に残る。Issue・PR・リリースの状態は写しを持たず、そのつど GitHub から読む。
 
+流している `ndf run` が NDF の新しいバージョンのために止まったら、判断も起動もせずに周を終え、計画の `newer_version` に新しいバージョンを残す。
+呼んだ側（`cli`）が新しいバージョンで起動し直し、次の周が止まった工程から続ける（#5966）。
+
 リポジトリは別のディレクトリから回っている周へメッセージ（`join`）で足し、`leave` で外す（#5917）。外すと待ち行列を捨てて新しく
 判断も起動もせず、流している `ndf run` が終わってから計画から消える。同時に流す数（`World.concurrency`）はすべてのリポジトリで分け合う。
 
@@ -39,7 +42,7 @@ from ndf.domains.queue.observe import guard_repo, look_repo, observe_repo, read_
 from ndf.domains.queue.pause import paused
 from ndf.domains.queue.port import World
 from ndf.domains.queue.settle import settle_answer
-from ndf.domains.queue.shape import AGAIN, START, VERIFYING, initial, new_entry
+from ndf.domains.queue.shape import AGAIN, NEWER_VERSION, START, VERIFYING, initial, new_entry
 from ndf.domains.queue.starts import APPROVE, REJECT, answer_reason, plan_starts, settle_start
 from ndf.domains.run import record
 
@@ -145,6 +148,8 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
     _publish(state)
     while True:
         state, happened = queue_observe(state)
+        if state.get(NEWER_VERSION) is not None:
+            return _carry_over(state)
         state = queue_guard(state)
         looked = queue_look(state, happened)
         state = _with_looked(state, looked)
@@ -165,7 +170,12 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
         state = settle_start(state, main, number, kind, failed)
         events.note_start(state, main, f"#{number}" if number else f"release {kind}", failed)
         _publish(state)
-    while (got := durable.recv(TOPIC, 0)) is not None:  # 周の間に届いたメッセージを次の周へ持ち越す
+    return _carry_over(state)
+
+
+def _carry_over(state: dict[str, Any]) -> dict[str, Any]:
+    """周の間に届いたメッセージを次の周へ持ち越し、この周の最後の計画を返す。"""
+    while (got := durable.recv(TOPIC, 0)) is not None:
         _absorb(state, got)
     _publish(state)
     return state
@@ -173,10 +183,16 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
 
 @durable.step
 def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list[str]]]:
-    """流している `ndf run` の状態を読み、計画を直す。判断へ渡す出来事をリポジトリごとに返す。"""
+    """流している `ndf run` の状態を読み、計画を直す。判断へ渡す出来事をリポジトリごとに返す。
+
+    新しいバージョンで起動し直すときは計画に `newer_version` だけを残し、状態は起動し直した後の周が読む。"""
     world: World = _ctx["world"]
     pause = paused(_ctx["folder"])
     state = copy.deepcopy(state)
+    newer = (world.newer_version(main, entry["running"]) for main, entry in state["repos"].items())
+    state[NEWER_VERSION] = next((found for found in newer if found is not None), None)
+    if state[NEWER_VERSION] is not None:
+        return state, {}
     happened: dict[str, list[str]] = {}
     ranks = priority.priorities(_ctx["folder"])
     for main, entry in state["repos"].items():

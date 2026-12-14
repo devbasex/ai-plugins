@@ -9,6 +9,9 @@
 マージを止める求め（`order.hold_merges`）を書き、直す Issue（無ければ起票。題が同じなら作らない）を待ち行列の先頭に入れ、バージョンを出さない。
 直す Issue は計画の `base_red` に 1 件だけ持つ。CI が通ったら求めを消し、止めたマージが続く（#5894）。
 
+NDF の新しいバージョンのために止まった `ndf run`（`NEWER_VERSION`）は、どの工程でも止まりとして数えず、続きを起動する。前のバージョンの
+`ndf queue` が同じ失敗として数えた分は計画から外す（`_release_version_stops`。#5966）。
+
 動いているのに記録が決まった時間変わらない `ndf run`（`STALLED`）は、`ndf run --stop` と同じ口で止めてから止まりとして判断へ渡す（#5892）。
 
 マシン間の取り合いは GitHub だけで防ぐ（#5926）。周の初めに、リポジトリごとにマシン間のロック（`ndf run` が掛ける git ref。
@@ -24,6 +27,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from collections.abc import Mapping, Sequence
 from datetime import datetime
@@ -38,6 +42,7 @@ from ndf.domains.queue.shape import (
     BASE_RED,
     FAILURES,
     FINISHED,
+    NEWER_VERSION,
     REPEATED,
     STALLED,
     STUCK,
@@ -46,8 +51,12 @@ from ndf.domains.queue.shape import (
     held_here,
     locked_issues,
     put_fix_first,
+    repeated_issues,
 )
 from ndf.domains.run import flow, halt, report
+
+# 前のバージョンの `ndf queue` が失敗として計画に残した、新しいバージョンのための止まりの理由（`flow.Relaunch` の文）
+_VERSION_STOP = re.compile(r"NDF の新しいバージョン \S+ がある（動いているのは ")
 
 
 def _sort_run(
@@ -68,7 +77,7 @@ def _sort_run(
         return False, None
     if got in FINISHED or got == flow.WAITING:  # 承認待ちは人に問う（`_hold_approval`）。失敗として数えず、判断も回さない
         return False, None
-    if got == report.LOST or (got == halt.USER_STOP and reason == halt.PAUSE_REASON):
+    if got in (report.LOST, NEWER_VERSION) or (got == halt.USER_STOP and reason == halt.PAUSE_REASON):
         entry[AGAIN].append(number)
         return True, None
     if got in STUCK:
@@ -132,6 +141,19 @@ def _count_failure(world: World, main: str, entry: dict[str, Any], number: int, 
     message = f"同じ失敗（{kind}）が {limit} 回続いた。{numbers} を流すのをやめ、原因の Issue #{cause} を起票した"
     print(message, file=sys.stderr, flush=True)
     return [message]
+
+
+def _release_version_stops(entry: dict[str, Any]) -> None:
+    """新しいバージョンのための止まりを失敗の数と流すのをやめた種類から外し、止めていた Issue を待ち行列の先頭へ戻す（#5966）。"""
+    entry[FAILURES] = {kind: stops for kind, stops in entry[FAILURES].items() if not _VERSION_STOP.search(kind)}
+    freed = {n for r in entry[REPEATED] if _VERSION_STOP.search(r["kind"]) for n in r["issues"]}
+    freed |= {s["issue"] for s in entry["stuck"] if _VERSION_STOP.search(str(s["reason"]))}
+    if not freed:
+        return
+    entry[REPEATED] = [r for r in entry[REPEATED] if not _VERSION_STOP.search(r["kind"])]
+    entry["stuck"] = [s for s in entry["stuck"] if not _VERSION_STOP.search(str(s["reason"]))]
+    held = {*held_here(entry), *repeated_issues(entry), *(v["issue"] for v in entry[VERIFYING])}
+    entry["queue"] = [*sorted(freed - held), *entry["queue"]]
 
 
 def _cause_title(kind: str) -> str:
@@ -199,6 +221,7 @@ def _check_auth(world: World, main: str, entry: Mapping[str, Any]) -> Optional[d
 
 def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional[Mapping[str, Any]]) -> list[str]:
     """1 つのリポジトリの流している `ndf run` の状態を読んで計画を直し、判断へ渡す出来事を返す。"""
+    _release_version_stops(entry)
     _read_shared(world, main, entry)
     states = world.run_states(main, entry["running"])
     stalled = [n for n in entry["running"] if states[n][0] == STALLED]
