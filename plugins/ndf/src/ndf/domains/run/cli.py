@@ -118,20 +118,26 @@ def _run_all(
     for job in (j for j in jobs if j.number not in busy):  # もう一度実行した Issue は、前の --stop の求めと止まりの記録を残さない
         halt.withdraw_request(folder, job.number)
     stops.unset(folder, [j.number for j in jobs if j.number not in busy])
-    busy |= claims.lock_all([j for j in jobs if j.number not in busy and j.data.get("status") != flow.DONE], main, outside)
     pool = ThreadPoolExecutor(max_workers=concurrency or workflow["concurrency"])
-    try:
-        with children.handling_signals():  # SIGTERM・SIGHUP を受けたら、起動した子を止めてから終わる
-            _advance_all(pool, jobs, busy)
-    finally:
-        claims.unlock_finished(jobs, outside)
+    with children.handling_signals():  # SIGTERM・SIGHUP を受けたら、起動した子を止めてから終わる
+        _advance_all(pool, [j for j in jobs if j.number not in busy], main, outside)
     return jobs
 
 
-def _advance_all(pool: ThreadPoolExecutor, jobs: list[flow.Job], busy: set[int]) -> None:
+def _claim_and_run(job: flow.Job, main: Path, outside: Outside) -> None:
+    """Issue 1 件を進める。ロックは流し始めるときに掛け、終わったらすぐ外す（順番を待つ Issue には掛けない。#5994）。"""
+    if job.data.get("status") != flow.DONE and claims.lock_all([job], main, outside):
+        return
+    try:
+        flow.run(job, steps.choose_mode, steps.ACTIONS)
+    finally:
+        claims.unlock_finished([job], outside)
+
+
+def _advance_all(pool: ThreadPoolExecutor, jobs: list[flow.Job], main: Path, outside: Outside) -> None:
     """止まっていない Issue を並べて進め、すべて終わるまで待つ。Ctrl+C なら起動した子を止め、始めていない Issue へ進まない。"""
     try:
-        futures = [pool.submit(flow.run, job, steps.choose_mode, steps.ACTIONS) for job in jobs if job.number not in busy]
+        futures = [pool.submit(_claim_and_run, job, main, outside) for job in jobs]
         for future in futures:
             future.result()
     except KeyboardInterrupt:  # Ctrl+C は新しい組で動く子に届かないので、止めてから伝える

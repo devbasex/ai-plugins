@@ -6,7 +6,7 @@
 - `ndf run` は Issue ごとに新しいセッションの子プロセスで起動し、終わるのを待たない（このプロセスが落ちても `ndf run` は続く）
 - 承認を待つ `ndf run` の材料は記録の `approval` から読み、人の回答は `ndf run <番号> --approve`（却下なら `--reject <理由>`）で渡す（#5918）
 - 中断の間は、流している Issue に `ndf run --stop` と同じ止める求め（`halt`）を書き、時間の上限を過ぎたら子の組を止める
-- マシン間のロック（`domains.run.lock`）は `git fetch` の 1 回で読み、このマシンが持つ Issue のロックを延ばす（#5926）
+- マシン間のロック（`domains.run.lock`）は `git fetch` の 1 回で読み、このマシンのロックを延ばすか外す（`own_locks`。#5926）
 - 意味の順序は GitHub の Issue の依存（REST の `/issues/{番号}/dependencies/blocked_by`）へ足す。開いた blocked by の数は
   Issue の一覧の `issue_dependencies_summary.blocked_by` で読む
 - 止まりとみなした `ndf run` を止めるのは `ndf run --stop` と同じ口（`stop.stop_issues`）で行う（#5892）
@@ -33,11 +33,11 @@ from ndf import child_command, contracts
 from ndf.adapters import ci, git, github, notify
 from ndf.contracts import limits
 from ndf.core import places
-from ndf.domains.queue import account_state, base_span, judge_materials, ndf_bug, run_progress, trigger
+from ndf.domains.queue import account_state, base_span, judge_materials, ndf_bug, own_locks, run_progress, trigger
 from ndf.domains.queue.priority import RANK
 from ndf.domains.queue.shape import ANSWERS, APPROVALS, FINISHED, NEWER_VERSION, RELEASE_ASK, REPEATED, VERIFYING
 from ndf.domains.release import ndf_settings
-from ndf.domains.run import children, debt, destination, halt, issues, lock, order, report, stop, upgrade
+from ndf.domains.run import children, debt, destination, flow, halt, issues, lock, order, report, stop, upgrade
 from ndf.domains.run.outside import Failed, Outside
 
 PROMPT = "workflow/queue/judge.md"
@@ -143,13 +143,15 @@ class World:
         return next((r[NEWER_VERSION] for r in rows if NEWER_VERSION in r and r[NEWER_VERSION]["from"] == upgrade.OWN_VERSION), None)
 
     def locks(self, main: str, mine: Sequence[int]) -> dict[int, str]:
-        """他のマシンが流している Issue → マシンの名前。`mine`（この計画が持つ Issue）のうちこのマシンのロックは延ばす。"""
+        """他のマシンが流している Issue → マシンの名前。このマシンのロックは、`mine` の Issue のものを延ばし、閉じた Issue のものを外す。"""
         repo_git, who = self._git(main), lock.machine()
         remote = repo_git.remote()
         found = lock.read_locks(repo_git, remote)
-        for number in dict.fromkeys(mine):
-            if number in found and found[number].machine == who:
-                lock.renew(repo_git, remote, found[number])
+        own = {n: held for n, held in found.items() if held.machine == who}
+        if own:
+            rows = report.progress_rows(self._run_folder(main), list(own))
+            active = {int(r["name"][1:]) for r in rows if r["result"] == flow.RUNNING} | {n for n in own if self._alive(main, n)}
+            own_locks.tend_locks(repo_git, self._hub(main), remote, own, mine, active)
         return lock.running_elsewhere(found, who)
 
     def blocked(self, main: str) -> list[int]:

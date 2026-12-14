@@ -184,8 +184,7 @@ class Outside:
 
     def issue_closed(self, number: int) -> bool:
         """Issue が閉じているか。"""
-        hub = self._hub()
-        return bool(hub.rest("GET", f"/repos/{hub.repo}/issues/{int(number)}")["state"] == "closed")
+        return issues.is_closed(self._hub(), number)
 
     def pull_merged(self, pr: int) -> bool:
         """PR がマージされているか。"""

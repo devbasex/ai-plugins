@@ -7,12 +7,14 @@
 from __future__ import annotations
 
 import subprocess
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 import pytest
 from ndf.adapters import git as git_adapter
-from ndf.domains.queue import plan
+from ndf.domains.queue import plan, shape
+from ndf.domains.queue import world as world_mod
 from ndf.domains.run import lock
 
 from .test_queue_plan import MAIN, Fake, answer
@@ -115,3 +117,43 @@ def test_queue_が見つけた順序は_blocked_by_に入り_別のマシンの_
     b.blocked = lambda main: [2]  # type: ignore[method-assign]  # GitHub の開いた blocked by が残る Issue
     plan.turn(tmp_path / "qb", b, [MAIN])
     assert [c for c in b.calls if c[0] == "launch"] == [("launch", 4)]
+
+
+class Hub:
+    """`closed` の Issue が閉じている GitHub。`unread` の Issue は読めない。"""
+
+    repo = "o/r"
+
+    def __init__(self, closed: set[int], unread: set[int]):
+        self.closed, self.unread, self.unmarked = closed, unread, []  # type: ignore[var-annotated]
+
+    def rest(self, method: str, path: str, payload: Any = None) -> Any:
+        number = int(path.split("/")[5])
+        if method == "DELETE":
+            return self.unmarked.append(number)
+        if number in self.unread:
+            raise RuntimeError("届かない")
+        return {"state": "closed" if number in self.closed else "open"}
+
+
+def test_queue_は持ち続ける_Issue_のロックだけを延ばし_閉じた_Issue_のロックは外す(
+    tmp_path: Path, origin: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _git(tmp_path, "clone", "-q", str(origin), "a")
+    main, g = tmp_path / "a", git_adapter.Git(tmp_path / "a")
+    at = datetime.now(timezone.utc) - timedelta(hours=1)
+    before = {n: lock.take_lock(g, "origin", n, "a", at).lock for n in range(1, 9)}
+    before[9] = lock.take_lock(g, "origin", 9, "b", at).lock
+    monkeypatch.setenv(lock.MACHINE_ENV, "a")
+    hub, world = Hub(closed={2, 6, 7, 9}, unread={4}), world_mod.World(1)
+    monkeypatch.setattr(world, "_hub", lambda _main: hub)
+    monkeypatch.setattr(world, "_run_folder", lambda _main: tmp_path / "run")
+    rows = [{"name": "#7", "result": "running"}]
+    monkeypatch.setattr(world_mod.report, "progress_rows", lambda folder, numbers: rows)
+    entry = {**shape.new_entry(), "running": [1, 7], "again": [1], "queue": [5], "blocked": [5, 8]}
+    entry["stuck"] = [{"issue": n} for n in (2, 3, 4)]
+    assert world.locks(str(main), shape.locks_to_renew(entry)) == {9: "b"}
+    after = lock.read_locks(g, "origin")
+    assert set(after) == {1, 3, 4, 5, 7, 8, 9}  # 閉じた 2 と、計画に無い閉じた 6 は外れる。片付けの途中の 7 と他のマシンの 9 は残る
+    assert {n for n in after if after[n] != before[n]} == {1, 3, 4, 7, 8}  # 待ち行列の 5 は延ばさない
+    assert hub.unmarked == [2, 6]
