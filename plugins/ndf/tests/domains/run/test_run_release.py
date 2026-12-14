@@ -264,6 +264,25 @@ def test_report_steps_go_into_the_body_without_stopping(made: SimpleNamespace, m
     assert recorded and run_release.notes_decide.mismatched(body, recorded) == []
 
 
+def test_only_the_opted_in_report_reads_with_the_github_auth(made: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    """版上げの経路で、`github_auth` が真の報告だけが `GH_TOKEN` を受け取り、本番の組み立てとほかの報告は受け取らない（#6125）。"""
+    monkeypatch.setattr(run_release.time, "sleep", REAL_SLEEP)
+    monkeypatch.setenv("GH_TOKEN", "t1")
+    seen = "'認証あり' if 'GH_TOKEN' in os.environ else '認証なし'"
+    built = ["python3", "-c", f"import os; open('built.txt', 'w', encoding='utf-8').write({seen})"]
+    steps = [{"name": "組み立て", "stage": "production", "command": built, "writes": ["built.txt"]}]
+    for name, extra in (("非公開を読む", {"github_auth": True}), ("ほか", {})):
+        steps.append({"name": name, "stage": "report", "command": ["python3", "-c", f"import os; print('{name}:', {seen})"], **extra})
+    _write(made.work, ".ndf/release.json", {"version": 1, "steps": steps})
+    git_sandbox.sh(made.work, "add", "-A")
+    git_sandbox.sh(made.work, "commit", "-q", "-m", "リリースの設定")
+    git_sandbox.sh(made.work, "push", "-q", "origin", "main")
+    run_release.release("patch", made.work)
+    body = made.hub.created[0]["body"]
+    assert "非公開を読む: 認証あり" in body and "ほか: 認証なし" in body
+    assert git_sandbox.sh(made.origin, "show", "release/v1.2.4:built.txt", strip=True) == "認証なし"
+
+
 def _develop_to_main(made: SimpleNamespace, phase: str | None = "initial", strategy: str = "merge_base_branch") -> None:
     """開発のブランチが develop・本番ブランチが main のリリース方式 `strategy` の設定にし、develop へ #6 を入れる。"""
     project = json.loads((made.work / ".ndf/project.json").read_text())
