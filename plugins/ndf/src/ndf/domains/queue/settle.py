@@ -19,11 +19,23 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from ndf.domains.queue.port import World
 from ndf.domains.queue.scope import INSIDE, SCOPE
-from ndf.domains.queue.shape import ANSWERS, APPROVALS, RELEASE_ASK, VERIFYING, outside_scope, put_fix_first, repeated_issues
+from ndf.domains.queue.shape import (
+    ANSWERS,
+    APPROVALS,
+    RELEASE_ASK,
+    VERIFYING,
+    drop_row,
+    outside_scope,
+    put_fix_first,
+    replace_row,
+    repeated_issues,
+)
+
+if TYPE_CHECKING:
+    from ndf.domains.queue.world import World
 
 # 要望の中の Issue の番号
 _ISSUE = re.compile(r"#(\d+)")
@@ -50,9 +62,8 @@ def _settle_approvals(entry: dict[str, Any], answer: Mapping[str, Any], wishes: 
         if number not in waiting or number not in named:
             errors.append(f"#{number} への承認の回答は、承認を待っていないか人の要望が #{number} を挙げていないので記録しない")
             continue
-        given = {"issue": number, "approved": bool(item["approved"]), "reason": item["reason"]}
-        entry[ANSWERS] = [a for a in entry[ANSWERS] if a["issue"] != number] + [given]
-        entry[APPROVALS] = [a for a in entry[APPROVALS] if a["issue"] != number]
+        replace_row(entry, ANSWERS, {"issue": number, "approved": bool(item["approved"]), "reason": item["reason"]})
+        drop_row(entry, APPROVALS, number)
 
 
 def _settle_verifying(entry: dict[str, Any], judged: Mapping[str, Any]) -> set[int]:

@@ -167,11 +167,6 @@ def sprint_start(main_dir: Path) -> str:
     return strategy(main_dir).sprint_start_ref()
 
 
-def sprint_pr_target(main_dir: Path) -> str:
-    """ベースブランチ（スプリントの PR のマージ先。`Strategy.pr_target("sprint")`）。"""
-    return strategy(main_dir).pr_target("sprint")
-
-
 def snapshot_file(state_dir: Path) -> Path:
     return Path(state_dir) / SNAPSHOT_FILE
 

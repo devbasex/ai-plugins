@@ -1,4 +1,4 @@
-"""`ndf queue` の外の口（`port.World` の本物）: git・GitHub・AI・`ndf run` の起動（#5880）。
+"""`ndf queue` の外の口: git・GitHub・AI・`ndf run` の起動（#5880）。
 
 - Issue・PR の状態は写しを持たず、そのつど GitHub から読む。`ndf run` の状態は各リポジトリの `ndf run` の記録（`.ndf/run`）から読む
 - AI は読むだけの Tool でメインディレクトリへ閉じ込めて呼ぶ（`Outside.decide`）。指示は `workflow/queue/judge.md`
@@ -25,7 +25,7 @@ import os
 import subprocess
 import sys
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -69,8 +69,18 @@ PLAN_KEYS = (
 )
 
 
+def _read_or_error(read: Callable[[], Any]) -> Any:
+    """判断の材料 1 つ。読めなければ理由（`error`）を載せる。"""
+    try:
+        return read()
+    except Exception as exc:  # noqa: BLE001 外部コマンド: git・GitHub のどの失敗でも、ほかの材料で判断を続ける
+        return {"error": f"{type(exc).__name__}: {exc}"}
+
+
 class World:
-    """`concurrency` はマシン全体で同時に流す `ndf run` の数、`account` は AI を起動するアカウントの明示の名前。"""
+    """外の操作。`main` はリポジトリのメインディレクトリのパス（文字列）。テストは同じ名前の操作を持つ偽物に差し替える。
+
+    `concurrency` はマシン全体で同時に流す `ndf run` の数、`account` は AI を起動するアカウントの明示の名前。"""
 
     def __init__(self, concurrency: int, account: Optional[str] = None):
         self.concurrency, self.account = concurrency, account
@@ -105,8 +115,12 @@ class World:
         version = base_span.latest_version(found)
         if last is None:
             return trigger.Measured(head, 0, 0, version)
-        lines = sum(debt.changed_lines(repo_git, last["commit"], head, ndf_settings.load(Path(main)).debt))
+        lines = self._lines(main, repo_git, last["commit"], head)
         return trigger.Measured(head, lines, len(base_span.pulls_merged_after(self._hub(main), base, last["at"])), version)
+
+    def _lines(self, main: str, repo_git: git.Git, since: str, until: str) -> int:
+        """変更の量（追加した行数と削除した行数の和）。"""
+        return sum(debt.changed_lines(repo_git, since, until, ndf_settings.load(Path(main)).debt))
 
     def base_ci(self, main: str) -> Optional[dict[str, Any]]:
         """デフォルトブランチの最新のコミットの CI が落ちていれば、ブランチ・コミット・落ちたチェックの名前。落ちていなければ None。"""
@@ -123,9 +137,8 @@ class World:
     def release_scope(self, main: str) -> dict[str, Any]:
         """前のバージョンからの変更の量と、入る PR。"""
         repo_git, base, head, since, at = self._since(main)
-        lines = sum(debt.changed_lines(repo_git, since, head, ndf_settings.load(Path(main)).debt))
         pulls = [{"number": p["number"], "title": p["title"]} for p in base_span.pulls_merged_after(self._hub(main), base, at)]
-        return {"since": since, "lines": lines, "pulls": pulls}
+        return {"since": since, "lines": self._lines(main, repo_git, since, head), "pulls": pulls}
 
     def downstream(self, main: str) -> list[dict[str, Any]]:
         *_base, since, at = self._since(main)
@@ -152,9 +165,12 @@ class World:
         proc = self._procs.get((main, key))
         return proc is not None and proc.poll() is None
 
+    def _rows(self, main: str, numbers: Sequence[int]) -> list[dict[str, Any]]:
+        """`numbers` の `ndf run` の進み具合の行。`numbers` が空なら、すべての記録を読まずに空。"""
+        return report.progress_rows(self._run_folder(main), numbers) if numbers else []
+
     def run_states(self, main: str, numbers: Sequence[int]) -> dict[int, run_progress.State]:
-        rows = report.progress_rows(self._run_folder(main), numbers) if numbers else []
-        return run_progress.read_states(rows, numbers, lambda number: self._alive(main, number))
+        return run_progress.read_states(self._rows(main, numbers), numbers, lambda number: self._alive(main, number))
 
     def sweep_scratch(self, main: str) -> None:
         """落ちた `ndf run` が残した一時領域を消す（#5970）。消せなければ次の周で消し直す。"""
@@ -163,7 +179,7 @@ class World:
     def newer_version(self, main: str, numbers: Sequence[int]) -> Optional[dict[str, Any]]:
         """このプロセスと同じバージョンの `ndf run` が NDF の新しいバージョンのために止まっていれば、そのバージョンと `bin/ndf`
         （記録の `relaunch`）。前のバージョンの止まりは、もう起動し直しているので数えない。"""
-        rows = report.progress_rows(self._run_folder(main), numbers) if numbers else []
+        rows = self._rows(main, numbers)
         return next((r[NEWER_VERSION] for r in rows if NEWER_VERSION in r and r[NEWER_VERSION]["from"] == upgrade.OWN_VERSION), None)
 
     def locks(self, main: str, mine: Sequence[int]) -> dict[int, str]:
@@ -173,27 +189,24 @@ class World:
         found = lock.read_locks(repo_git, remote)
         own = {n: held for n, held in found.items() if held.machine == who}
         if own:
-            rows = report.progress_rows(self._run_folder(main), list(own))
-            active = {int(r["name"][1:]) for r in rows if r["result"] == flow.RUNNING} | {n for n in own if self._alive(main, n)}
+            running = {int(r["name"][1:]) for r in self._rows(main, list(own)) if r["result"] == flow.RUNNING}
+            active = running | {n for n in own if self._alive(main, n)}
             tend_locks(repo_git, self._hub(main), remote, own, mine, active)
         return lock.running_elsewhere(found, who)
 
     def blocked(self, main: str) -> list[int]:
         """開いた blocked by が残る、開いている Issue。"""
-        return [i["number"] for i in self._open_rows(main) if judge_materials.open_blockers(i) > 0]
+        return [i["number"] for i in judge_materials.open_rows(self._hub(main)) if judge_materials.open_blockers(i) > 0]
 
     def issue_facts(self, main: str, numbers: Sequence[int]) -> list[dict[str, Any]]:
         """Issue ごとの題と、開いた blocked by の相手（リポジトリと番号）。読めない番号は入らない。"""
         got = self._hub(main).aliased({str(n): judge_materials.facts_selection(n) for n in numbers})
         return [judge_materials.issue_fact(int(n), found) for n, found in got.items() if found is not None]
 
-    def _open_rows(self, main: str) -> list[dict[str, Any]]:
-        hub = self._hub(main)
-        return hub.pages(f"/repos/{hub.repo}/issues", {"state": "open", "per_page": 100})
-
     def in_scope(self, main: str, scope: Optional[Mapping[str, str]]) -> authors.Inside:
         """人が決めた範囲 `scope` と作成者（#6000）の両方で、流してよい範囲の中の開いている Issue。"""
-        return authors.read_inside(self._hub(main), lambda: self._open_rows(main), scope, self.limits(main))
+        hub = self._hub(main)
+        return authors.read_inside(hub, lambda: judge_materials.open_rows(hub), scope, self.limits(main))
 
     def put_in_scope(self, main: str, number: int, scope: Mapping[str, str]) -> None:
         """Issue を流してよい範囲へ入れる（マイルストーンを付けるか、ラベルを足す）。"""
@@ -229,20 +242,12 @@ class World:
         """判断の材料。Issue ごとに最後の `ndf run` の結果（`partial` なら満たしていない受け入れ条件）と本文の `## 進行` を添え、
         `partial` で終わった開いている Issue を `verifying`（確かめ待ち。`## 進行` があれば確かめが済んだ）に並べる（#5906）。"""
         hub = self._hub(main)
-        opened, verifying, foreign = judge_materials.open_issues(hub, report.progress_rows(self._run_folder(main)))
+        rows = report.progress_rows(self._run_folder(main))
+        opened, verifying, foreign = judge_materials.open_issues(hub, rows)
         merged: list[dict[str, Any]] = []
         if entry["last"] is not None:
             found = base_span.pulls_merged_after(hub, self._base(main).branch, entry["last"]["at"])
             merged = [{"number": p["number"], "title": p["title"], "body": judge_materials.head(p["body"])} for p in found]
-        runs = [r for r in report.progress_rows(self._run_folder(main)) if r["result"] not in FINISHED]
-        try:
-            downstream: Any = self.downstream(main)
-        except Exception as exc:  # noqa: BLE001 外部コマンド: git・GitHub のどの失敗でも、ほかの材料で判断を続ける
-            downstream = {"error": f"{type(exc).__name__}: {exc}"}
-        try:
-            unreleased: Any = self.release_scope(main)
-        except Exception as exc:  # noqa: BLE001 外部コマンド: git・GitHub のどの失敗でも、ほかの材料で判断を続ける
-            unreleased = {"error": f"{type(exc).__name__}: {exc}"}
         return {
             "repo": hub.repo,
             "rules": self.rules(main),
@@ -252,10 +257,10 @@ class World:
             "plan": {k: entry.get(k) for k in PLAN_KEYS},
             "issues": opened,
             "merged_pulls": merged,
-            "runs": runs,
+            "runs": [r for r in rows if r["result"] not in FINISHED],
             VERIFYING: verifying,
-            "downstream": downstream,
-            "unreleased": unreleased,
+            "downstream": _read_or_error(lambda: self.downstream(main)),
+            "unreleased": _read_or_error(lambda: self.release_scope(main)),
             "foreign": foreign,
         }
 
@@ -299,10 +304,7 @@ class World:
 
     def approval(self, main: str, number: int) -> dict[str, Any]:
         """承認を待つ `ndf run` の、何を承認するかと読む材料（記録の `approval`）。記録が無ければ空。"""
-        for row in report.progress_rows(self._run_folder(main), [number]):
-            if "approval" in row:
-                return dict(row["approval"])
-        return {}
+        return next((dict(row["approval"]) for row in self._rows(main, [number]) if "approval" in row), {})
 
     def answer(self, main: str, number: int, approved: bool, reason: Optional[str]) -> None:
         """人の回答を添えて `ndf run` の続きを起動する。却下には理由（`plan` が必ず添える）を渡す。"""

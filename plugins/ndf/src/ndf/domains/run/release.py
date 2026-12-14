@@ -218,8 +218,7 @@ def _open_bump_pull(run: _Run, version: str, numbers: list[int], measured: str) 
         _remove_place(run, path)
         run.git.attempt("branch", "-D", branch)
     body = f"{title}\n\n" + "\n\n".join([*(n.block for n in notes), *(r for r in reports if r), *([measured] if measured else [])])
-    asked = {"title": title, "head": branch, "base": run.target, "body": body}
-    return run.hub.pull(int(run.hub.rest("POST", f"/repos/{run.hub.repo}/pulls", asked)["number"]))
+    return run.hub.pull(run.hub.create_pull(branch, run.target, title, body))
 
 
 def _write_version(run: _Run, path: Path, version: str) -> None:
@@ -298,22 +297,25 @@ def _sync_back(run: _Run) -> bool:
     pull = _sync_pull(run, base)
     try:
         try:
-            _await_ci(run, pull)
-            run.keep_lock()
-            _land_pull(run, pull, github.MERGE_COMMIT)
+            _merge_sync(run, pull)
         except ReleaseError:
             # 並んだ別の実行が先にマージしたか、本番ブランチが進んで PR の先頭が動いたときだけ、1 度だけ続ける
             now = run.hub.pull(pull.number)
             if now.base_ref != base or (not now.merged and now.head_sha == pull.head_sha):
                 raise
             if not now.merged:
-                _await_ci(run, now)
-                run.keep_lock()
-                _land_pull(run, now, github.MERGE_COMMIT)
+                _merge_sync(run, now)
     except ReleaseError as exc:
         where = pull_url(run.hub.repo, pull.number)
         raise ReleaseError(f"{run.target} を {base} へ戻せない（{where}。直して同じコマンドを実行し直すと続きから進む）: {exc}") from exc
     return True
+
+
+def _merge_sync(run: _Run, pull: github.Pull) -> None:
+    """戻す PR の CI を待ち、ロックを延ばしてから merge commit でマージする。"""
+    _await_ci(run, pull)
+    run.keep_lock()
+    _land_pull(run, pull, github.MERGE_COMMIT)
 
 
 def _sync_pull(run: _Run, base: str) -> github.Pull:
@@ -322,9 +324,8 @@ def _sync_pull(run: _Run, base: str) -> github.Pull:
     if found:
         return found[0]
     title = included_decide.SYNC_TITLE.format(production=run.target, base=base)
-    asked = {"title": title, "head": run.target, "base": base, "body": ""}
     try:
-        return run.hub.pull(int(run.hub.rest("POST", f"/repos/{run.hub.repo}/pulls", asked)["number"]))
+        return run.hub.pull(run.hub.create_pull(run.target, base, title, ""))
     except github.GitHubError as exc:
         found = run.hub.open_pulls_of_head(run.target, 1, base) if exc.status == HTTPStatus.UNPROCESSABLE_ENTITY else []
         if not found:

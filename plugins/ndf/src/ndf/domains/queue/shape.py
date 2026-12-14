@@ -27,14 +27,14 @@ APPROVALS, ANSWERS = "approvals", "answers"
 VERIFYING, REPEATED, FAILURES, RELEASE_ASK = "verifying", "repeated", "failures", "release_ask"
 # 計画のリポジトリの、デフォルトブランチの CI が落ちている間の値（ブランチ・直す Issue など）の項目
 BASE_RED = "base_red"
-# 計画のリポジトリの、`--status` に出す Issue の題と開いた blocked by の相手（`port.World.issue_facts` の行）と、それを読んだ時刻の項目（#5998）
+# 計画のリポジトリの、`--status` に出す Issue の題と開いた blocked by の相手（`world.World.issue_facts` の行）と、それを読んだ時刻の項目（#5998）
 FACTS, FACTS_AT = "facts", "facts_at"
 
 
 def initial() -> dict[str, Any]:
     """計画の全体。`notified` は人へ知らせ済みの知らせのキー（`_notices`）、`usage` はアカウントの使用率で絞っている間の値（`account_usage.throttle`）、
     `events` は番号つきの事象、`idle` は流すものが無いことを事象に足した後か（`events`）、
-    `newer_version` は新しいバージョンで起動し直すために計画を終えたときの値（`port.World.newer_version`。#5966）。"""
+    `newer_version` は新しいバージョンで起動し直すために計画を終えたときの値（`world.World.newer_version`。#5966）。"""
     return {
         "cycle": 0, "repos": {}, "wishes": [], "judgments": [], "usd": 0.0, "notified": [], "usage": None,
         "events": [], "idle": False, NEWER_VERSION: None,
@@ -58,6 +58,17 @@ def new_entry() -> dict[str, Any]:
         "auth": {}, "locked": [], "blocked": [], "name": None, "foreign": [], priority.RANK: None, "version": None,
         SCOPE: None, AUTHORS: None, INSIDE: [], OUTSIDE: 0, FACTS: [], FACTS_AT: None,
     }  # fmt: skip
+
+
+def drop_row(entry: dict[str, Any], key: str, number: int) -> None:
+    """項目 `key` の行のうち、Issue `number` のものを外す。"""
+    entry[key] = [row for row in entry[key] if row["issue"] != number]
+
+
+def replace_row(entry: dict[str, Any], key: str, row: dict[str, Any]) -> None:
+    """項目 `key` の最後に `row` を置く（同じ Issue の前の行は外す）。"""
+    drop_row(entry, key, row["issue"])
+    entry[key].append(row)
 
 
 def locked_issues(entry: Mapping[str, Any]) -> set[int]:

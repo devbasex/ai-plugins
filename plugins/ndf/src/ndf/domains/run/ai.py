@@ -1,0 +1,91 @@
+"""`ndf run`・`ndf queue` が AI（`claude -p`）を 1 回呼ぶ: 起動先のアカウントの選び直しと、新しい組での実行。
+
+AI は起動するたびに中継のアカウントの登録簿から起動先を選び直し（`account`）、利用上限に当たれば替え先で 1 回だけ実行し直す（#5857）。
+替え先のアカウントが無ければ登録簿の API キーで、それも無ければ、上限が戻る時刻を添えた `Failed` で止まる（#5935）。使ったアカウントは回答の `account` で返し、工程ごとに記録へ残す。
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping, Sequence
+from contextlib import nullcontext
+from pathlib import Path
+from typing import Any, NamedTuple, Optional
+
+from ndf import contracts
+from ndf.adapters import claude
+from ndf.adapters.run_log import child_process_env
+from ndf.domains.relay import account_budget
+from ndf.domains.relay import account_registry as reg
+from ndf.domains.run import account, children
+
+SYSTEM = "あなたは、渡された作業場所の中だけでコードを書く開発者です。頼まれたことだけを行い、決められた JSON で返します。"
+
+
+class Failed(Exception):
+    """工程の失敗。`log` があれば AI に渡して直させる。無ければ、その Issue はここで止まる。
+
+    `note` は止まりの記録の種類と値（`stops`。利用上限・ログインが無いなど。#5875）。"""
+
+    def __init__(self, reason: str, log: Optional[str] = None, note: Optional[dict[str, Any]] = None):
+        super().__init__(reason)
+        self.reason, self.log, self.note = reason, log, note
+
+
+class Launch(NamedTuple):
+    """AI の起動の選び方。`account` は明示したアカウントの名前（None なら登録簿から選ぶ）、`tools` は許す Tool、`readable` は閉じ込める作業場所、`env` は AI の環境へ重ねる値。"""
+
+    account: Optional[str]
+    tools: str
+    readable: tuple[Path, ...] = ()
+    env: Optional[Mapping[str, str]] = None
+
+
+def call_ai(prompt: str, cwd: Path, seconds: float, schema_name: str, launch: Launch) -> tuple[dict[str, Any], float, Optional[str]]:
+    """AI を 1 回呼び、回答・費用・起動したアカウント（登録簿から選ばなければ None）を返す。"""
+    schema = dict(contracts.load_schema(schema_name))
+    call = claude.ClaudeCall(
+        system=SYSTEM, permission=claude.Permission.TOOLS, tools=launch.tools, json_schema=schema, readable=launch.readable
+    )
+    argv = claude.claude_args(call)
+    environ = child_process_env(launch.env)
+    skip: set[str] = set()  # この呼び出しで使えなかった起動先
+    stop: Optional[account.Unusable] = None  # アカウントの上限の停止理由（API キーで続けられなければこれで止まる）
+    lost = 0.0  # 使えなかった API キーの呼び出しの費用
+    while True:
+        picked = account.pick_account(environ, cwd, argv, launch.account, skip)
+        if stop is not None and not (isinstance(picked, account.Chosen) and picked.key):
+            raise Failed(stop.line, note=stop.note)
+        if isinstance(picked, account.Unusable):
+            raise Failed(picked.line, note=picked.note)
+        reply = _launch(argv, prompt, seconds, cwd, launch, picked)
+        used = reply.account if picked else None
+        if picked and picked.key:
+            if not account.settle_key(environ, picked.key, reply):
+                break
+            lost += reply.cost
+        elif picked and reply.failure is claude.Failure.USAGE_LIMIT:
+            stop = account.limited(environ, used or picked.name)
+            skip.add(used or picked.name)
+        else:
+            break
+        skip.add(picked.name)
+    if not reply.ok:
+        raise Failed(f"AI の呼び出しに失敗した: {reply.error}")
+    if contracts.schema_errors(reply.answer, schema_name):
+        raise Failed(f"AI の回答が決まった形でない: {reply.raw[-500:]}")
+    return reply.answer, reply.cost + lost, used
+
+
+def _launch(
+    argv: Sequence[str], prompt: str, seconds: float, cwd: Path, launch: Launch, picked: Optional[account.Chosen]
+) -> claude.ClaudeReply:
+    """選んだ起動先で AI を 1 回起動する。API キーなら、動いている間は使用の届けを置く。"""
+    env: dict[str, Optional[str]] = {**({} if launch.env is None else launch.env), **children.scratch_env()}
+    if picked is not None:
+        env.update(picked.env)
+    store = reg.store_dir(reg.with_shared(os.environ))
+    # 新しい組で起動して組を Issue ごとに記録し、ndf run が止まる・落ちた後に残った AI を止められるようにする（#5882）
+    with account_budget.holding_key(store, picked.key) if picked and picked.key else nullcontext(), children.launches() as started:
+        options = claude.LaunchOptions(env=env, chosen=picked is not None, started=started)
+        return claude.call_claude(argv, prompt, seconds, cwd, options)

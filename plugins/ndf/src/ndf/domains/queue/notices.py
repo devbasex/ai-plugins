@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ndf.domains.queue.events import note_notice
-from ndf.domains.queue.port import World
 from ndf.domains.queue.shape import APPROVALS, RELEASE_ASK, REPEATED, slots_used
+
+if TYPE_CHECKING:
+    from ndf.domains.queue.world import World
 
 
 def _notices(state: Mapping[str, Any], pause: Any) -> list[tuple[str, str, str, str, str]]:
