@@ -126,6 +126,7 @@ def test_材料には前に判断した後に入った_PR_と計画の決まっ�
         "stuck",
         "asks",
         "release_ask",
+        "release_run",
         "repeated",
         "verifying",
         "approvals",

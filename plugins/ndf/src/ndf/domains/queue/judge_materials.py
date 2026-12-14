@@ -14,7 +14,7 @@ from ndf.adapters.github import Authored
 from ndf.core import branch_strategy
 from ndf.domains.queue.ndf_bug import filed_from
 from ndf.domains.queue.scope import is_issue, milestone_title
-from ndf.domains.queue.shape import VERSIONED
+from ndf.domains.queue.shape import RELEASE_PR, VERSIONED
 from ndf.domains.run import destination, flow, leftover
 
 # 材料に載せる本文の文字数（1 件ごと）。全文は AI が読める
@@ -92,7 +92,7 @@ def repo_rules(project: Mapping[str, Any], base: str) -> dict[str, Any]:
             "form": section["release"]["form"],
             "strategy": strategy.release_strategy,
             VERSIONED: route.bump,
-            "release_pr": route.release_pr,
+            RELEASE_PR: route.release_pr,
         },
     )
     return rules

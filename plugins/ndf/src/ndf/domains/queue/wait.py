@@ -14,7 +14,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf.contracts import limits, result
 from ndf.domains.queue import events, plan
-from ndf.domains.queue.shape import APPROVALS, RELEASE_ASK, REPEATED, VERIFYING, initial
+from ndf.domains.queue.shape import APPROVALS, RELEASE_ASK, REPEATED, VERIFYING, WAITING, initial, release_state
 
 LIMIT = "queue.wait"
 # 戻った理由: 知らせる事象・上限の秒・計画を回すプロセスが居ない
@@ -77,7 +77,8 @@ def wait_events(folder: Path, after: Optional[int], alive: Callable[[], bool]) -
 
 
 def _item(event: Mapping[str, Any]) -> dict[str, Any]:
-    kind = "issue" if event["name"].startswith("#") else "release" if event["kind"] in (events.RELEASED, events.ASKING) else "queue"
+    released = event["kind"] in (events.RELEASED, events.ASKING, events.STUCK)
+    kind = "issue" if event["name"].startswith("#") else "release" if released else "queue"
     repo = {} if event["repo"] is None else {"repo": event["repo"]}
     return {"kind": kind, "name": event["name"], **repo, "result": event["kind"], "reason": event["reason"]}
 
@@ -105,7 +106,7 @@ def wait_result(tool: str, seen: Seen) -> dict[str, Any]:
         "last_seq": seen.last,
         "running": sum(len(e["running"]) for e in entries),
         "queued": sum(len(e["queue"]) for e in entries),
-        "asking": sum(len(e["asks"]) + len(e[APPROVALS]) + (e[RELEASE_ASK] is not None) for e in entries),
+        "asking": sum(len(e["asks"]) + len(e[APPROVALS]) + (e[RELEASE_ASK] is not None) + (release_state(e) == WAITING) for e in entries),
         "usd": round(sum(e["usd"] for e in seen.found), 4),
     }
     items = [_item(e) for e in seen.found if e["kind"] != events.JUDGED]

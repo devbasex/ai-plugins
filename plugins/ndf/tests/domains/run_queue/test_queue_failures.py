@@ -46,7 +46,18 @@ def test_判断の実行がすべて失敗しても理由を残し_残りの待�
         release="minor",
     )
     world = _breaks(
-        Fake([got]), monkeypatch, "close", "umbrella", "append", "report_ndf", "block", "release_scope", "locks", "blocked", "usage"
+        Fake([got]),
+        monkeypatch,
+        "close",
+        "umbrella",
+        "append",
+        "report_ndf",
+        "block",
+        "release_scope",
+        "next_versions",
+        "locks",
+        "blocked",
+        "usage",
     )
     state = plan.turn(tmp_path, world, [MAIN])
     assert state["judgments"][-1]["errors"] == [
@@ -56,6 +67,7 @@ def test_判断の実行がすべて失敗しても理由を残し_残りの待�
         "#1, #2 をまとめられない: 届かない",
         "#1 の本文に追記できない: 届かない",
         "前のバージョンからの変更の量を測れない: 届かない",
+        "次に出るバージョンを読めない: 届かない",
         "#2 の blocked by に #1 を足せない: 届かない",
     ]
     entry = state["repos"][MAIN]

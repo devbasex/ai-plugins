@@ -13,11 +13,12 @@
    `issues` の `milestone` は順番の材料にする
 5. 止まった Issue（`runs` の stuck）: 止まった工程と理由から、実行し直す（queue へ入れる）・本文を直して実行し直す（append と queue）・人に問う（ask）を選ぶ。`plan` の `repeated` にある Issue は、同じ失敗が続いたので ndf queue が流すのをやめ、原因の Issue（`cause`）を起票済み。queue に入れても流さない
 6. バージョンを出す: 前のバージョンからの変更の量とマージした PR の数（`measured`）と、リポジトリの決まり（`rules`）
-   `rules.release` が null（ブランチ戦略の設定が無い）か `rules.release.release_pr` が false（スプリントの PR が本番の PR を兼ねる）なら release は null にする。
+   `rules.release` が null（ブランチ戦略の設定が無い）か `rules.release.release_pr` が false（スプリントの PR が本番の PR を兼ねる）なら release は null にする（出すと回答しても、ndf queue は起動しない）。
    `rules.release.versioned` が false（版数を持たない）なら幅を選ばず、本番へ出すかだけを決める。出すなら patch、出さないなら null を返す（ndf queue はどの幅も「本番へ出す」と読む）
-   `rules.approval.production` が true（本番ブランチ `rules.production` へ入れる前に人の承認が必要。承認の明示の設定を先に見て、無ければ初期開発でないときに真。`phase` が initial でも true になる）なら、patch も ndf queue が人に質問し、回答するまで出さない
+   `rules.approval.production` が true（本番ブランチ `rules.production` へ入れる前に人の承認が必要。承認の明示の設定を先に見て、無ければ初期開発でないときに真。`phase` が initial でも true になる）なら、ndf queue が人に質問する。`rules.base` と `rules.production` が同じなら patch も `release_ask` で質問し、別なら版上げの PR を作ってから、その PR の承認を質問する（`plan` の `release_run`）。どちらも承認の要否を理由に release を null にしない
    `downstream` は、利用先のリポジトリの開いた Issue（`waiting`）が blocked by に持ち、前のバージョン（`since`）の後に閉じた Issue。リリース済みのバージョンに入っていない直しを利用先が待っているので、バージョンを出す理由にする（`error` があれば読めなかった）
-   minor・major は ndf queue が人に質問し（`plan` の `release_ask`）、回答するまで出さない。`wishes` にその質問への回答（例「12.3.0 で出す」「PATCH で出す」「まだ出さない」）があれば、回答のバージョン種別を release に、`release_answered` を true にする（まだ出さないなら release は null）
+   minor・major は ndf queue が人に質問し（`plan` の `release_ask`）、回答するまで出さない。`wishes` にその質問への回答（例「12.3.0 で出す」「12.3.0 はまだ出さない」。質問のバージョンは `next_versions`）があれば、回答のバージョン種別を release に、`release_answered` を true にする（まだ出さないなら release は null）。要望がそのバージョンを挙げていなければ、ndf queue は受け取らない
+   `plan` の `release_run` は ndf queue が起動した版上げ。`state` が waiting（版上げの PR の承認待ち）で、`wishes` がその PR（`approval` の `pr`）かバージョン（`approval` の `version`）を挙げて承認と回答していれば、release を `release_run` の `level`、`release_answered` を true にする。まだ出さないと回答していれば release を null、`release_answered` を true にする。関係の無い要望を回答と読まない。failed（失敗。理由は `reason`）なら、理由が直ったと確かめられたときだけ、もう一度出すと決める
    release を null にしないときは、人がその質問で読む release_material（利用者への影響・バージョン種別の理由・元に戻す方法）も書く。`unreleased` の `pulls` が、前のバージョン（`since`）の後に入った PR（`error` があれば読めなかった）。release が null なら release_material も null にする
 7. 人の要望（`wishes`）は必ず反映する（例「#123 を先に」「この Issue はやらない」）
 8. 確かめ待ち（`verifying`。`ndf run` が `partial` で終わり、満たしていない受け入れ条件 `run.unmet` が残った Issue）: 実装があっても close・queue に入れない（入れてもスクリプトが行わない）。本文の `## 進行`（`progress`）に確かめの結果が書かれていれば、それを根拠に閉じるか流し直すかを決める

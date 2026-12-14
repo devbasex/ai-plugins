@@ -29,8 +29,12 @@ RETRIED = "retried"
 APPROVALS, ANSWERS = "approvals", "answers"
 # 計画のリポジトリの、確かめ待ち・同じ失敗で流すのをやめた種類・失敗の種類ごとの止まった Issue・バージョンを出すかの質問の項目
 VERIFYING, REPEATED, FAILURES, RELEASE_ASK = "verifying", "repeated", "failures", "release_ask"
-# 判断の材料のリリースの形で、バージョンを持つか（`judge_materials` が書き、`settle` が読む）
-VERSIONED = "versioned"
+# 計画のリポジトリの、起動した版上げ（`ndf run --release`）の項目と、その状態: 動いている・版上げの PR の承認を待つ・承認を受けて続きの起動を待つ・
+# 失敗した。完了は計画に残さない（#6010）
+RELEASE_RUN = "release_run"
+RUNNING, WAITING, APPROVED, FAILED, DONE = "running", "waiting", "approved", "failed", "done"
+# 判断の材料のリリースの形で、バージョンを持つか・版上げの PR を作るか（`judge_materials` が書き、`settle` が読む）
+VERSIONED, RELEASE_PR = "versioned", "release_pr"
 # 計画のリポジトリの、デフォルトブランチの CI が落ちている間の値（ブランチ・直す Issue など）の項目
 BASE_RED = "base_red"
 # 計画のリポジトリの、`--status` に出す Issue の題と開いた blocked by の相手（`world.World.issue_facts` の行）と、それを読んだ時刻の項目（#5998）
@@ -60,10 +64,12 @@ def new_entry() -> dict[str, Any]:
     `priority` はこのマシンでのリポジトリの優先（小さいほど先。無ければ None で最後。#5947）、`version` は直近に測ったバージョン。
     `scope` は流してよい範囲（無ければ None ですべて）、`in_scope` は範囲の中の開いている Issue（#5958）。
     `authors` は作成者の絞り方（`write` か `all`。まだ読めていなければ None で、何も流さない）、`outside` は範囲の外の Issue の件数（#6000）。
+    `release_run` は起動した版上げ（`release_row`。無ければ None。#6010）。
     `retried` は必須のチェックが現れずに止まって流し直した Issue（1 回ごとに 1 つ。#6061）。
     `facts` は計画に出る Issue の題と開いた blocked by の相手、`facts_at` はそれを読んだ時刻（#5998）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
+        RELEASE_RUN: None,
         FAILURES: {}, REPEATED: [], VERIFYING: [], APPROVALS: [], ANSWERS: [], BASE_RED: None, "leaving": False,
         "auth": {}, "locked": [], "blocked": [], UNBLOCK: [], "name": None, "foreign": [], priority.RANK: None, "version": None,
         SCOPE: None, AUTHORS: None, INSIDE: [], OUTSIDE: 0, FACTS: [], FACTS_AT: None, RETRIED: [],
@@ -79,6 +85,17 @@ def replace_row(entry: dict[str, Any], key: str, row: dict[str, Any]) -> None:
     """項目 `key` の最後に `row` を置く（同じ Issue の前の行は外す）。"""
     drop_row(entry, key, row["issue"])
     entry[key].append(row)
+
+
+def release_row(level: str, state: str, reason: Optional[str] = None, **more: Any) -> dict[str, Any]:
+    """起動した版上げの項目の値。`reason` は失敗の理由か人への質問。承認待ちなら `approval` に承認の材料を添える。"""
+    return {"level": level, "state": state, "reason": reason, **more}
+
+
+def release_state(entry: Mapping[str, Any]) -> Optional[str]:
+    """起動した版上げの状態。無ければ None。"""
+    run = entry.get(RELEASE_RUN)  # 前の形の計画の途中の周には項目が無い
+    return None if run is None else str(run["state"])
 
 
 def locked_issues(entry: Mapping[str, Any]) -> set[int]:

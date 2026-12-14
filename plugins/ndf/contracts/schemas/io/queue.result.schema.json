@@ -40,13 +40,13 @@
     },
     "items": {
       "type": "array",
-      "description": "--status: 計画にある Issue と、人に問うているバージョンを出す判断（release）と、切れた認証（auth）。tmux で動かし始めたとき（--detach）はそのセッション。--wait: 前の待ちからの事象（番号の順）と、流している Issue",
+      "description": "--status: 計画にある Issue と、人に問うているバージョンを出す判断と起動した版上げ（release）と、切れた認証（auth）。tmux で動かし始めたとき（--detach）はそのセッション。--wait: 前の待ちからの事象（番号の順）と、流している Issue",
       "items": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
           "kind": {"enum": ["issue", "release", "session", "auth", "queue"]},
-          "name": {"type": "string", "description": "Issue の番号（#<番号>）・バージョン種別（minor・major）・セッションの名前・切れた認証の種類（gh・claude・cloud）・出したバージョンのタグ（--wait）・計画の全体の事象は queue（--wait）"},
+          "name": {"type": "string", "description": "Issue の番号（#<番号>）・バージョン種別（patch・minor・major）・セッションの名前・切れた認証の種類（gh・claude・cloud）・出したバージョンのタグ（--wait）・計画の全体の事象は queue（--wait）"},
           "repo": {"type": "string", "description": "リポジトリのメインディレクトリ"},
           "result": {"type": "string", "enum": ["running", "queued", "blocked", "locked", "stuck", "asking", "answered", "verifying", "repeated", "started", "auth_stopped", "done", "released", "ndf_bug", "idle", "paused"], "description": "流している・待ち行列にある・開いた blocked by が残って待ち行列に入らない（リポジトリごとに 20 件まで）・他のマシンが流している・止まって判断を待つ・人に問うている（承認待ちの Issue を含む）・人の承認の回答を ndf run へ渡す前・確かめ待ち（ndf run が partial で終わり、閉じず流し直さない）・同じ失敗が続いて流すのをやめた（name は原因の Issue）・tmux で動かし始めた・認証が切れてそのリポジトリの判断と新しい ndf run を止めている。--wait だけの語: 終わった・バージョンを出した・NDF の不具合を起票した・流しているものが無くなった・中断が済んだ"},
           "reason": {"type": ["string", "null"], "description": "停止理由か、人に問うている内容か、確かめ待ちの残りの受け入れ条件か、同じ失敗の種類と止まった Issue か、認証が切れた理由と直し方か、--wait の事象の内容"},
@@ -77,7 +77,7 @@
           "since": {"type": ["string", "null"], "description": "release: 前のバージョン（タグ。無ければ最初のコミット）。測れなければ null"},
           "lines": {"type": ["integer", "null"], "description": "release: 前のバージョンからの変更の量（行）。測れなければ null"},
           "pulls": {"type": "array", "description": "release: 前のバージョンから入る PR（number・title）"},
-          "approval": {"type": "object", "description": "issue の asking（承認待ち）: ndf run が出した承認の材料（何を承認するか・PR・先頭・検証環境での確かめ・未検証の危険）。ndf queue --ask で「#<番号> を承認する」か却下と理由を回答する", "properties": {
+          "approval": {"type": "object", "description": "asking（承認待ち）: ndf run が出した承認の材料（何を承認するか・PR・先頭・検証環境での確かめ・未検証の危険）。ndf queue --ask で「#<番号> を承認する」か却下と理由（release なら版上げの PR の番号かバージョンを挙げて、承認するか、まだ出さないか）を回答する", "properties": {
             "behavior_change": {"$ref": "../../schemas/approval-material.schema.json#/$defs/behavior_change"},
             "impact": {"$ref": "../../schemas/approval-material.schema.json#/$defs/impact"},
             "verification": {"$ref": "../../schemas/approval-material.schema.json#/$defs/verification"},

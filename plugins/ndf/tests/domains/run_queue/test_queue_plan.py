@@ -13,10 +13,9 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.domains.queue import account_usage, authors, judge_materials, observe, plan, priority, settle, shape, starts, status, trigger
+from ndf.domains.queue import account_usage, authors, observe, plan, priority, settle, shape, starts, status, trigger
 from ndf.domains.queue.pause import PAUSE
 from ndf.domains.run import halt, record
-from strategy_fixture import section
 
 MAIN = "/repo/a"
 MATERIAL = {"what": "本番へのマージ", "pulls": ["https://github.com/o/r/pull/9"], "head": "abc", "risks": ["無し"]}
@@ -137,8 +136,14 @@ class Fake:
     def answer(self, main: str, number: int, approved: bool, reason: Optional[str]) -> None:
         self.calls.append(("answer", number, approved, reason))
 
-    def release(self, main: str, level: str) -> None:
-        self.calls.append(("release", level))
+    def release(self, main: str, level: str, approve: bool = False) -> None:
+        self.calls.append(("release", level, "approve") if approve else ("release", level))
+
+    def release_result(self, main: str) -> dict[str, Any]:
+        return {"state": "done"}
+
+    def next_versions(self, main: str) -> dict[str, str]:
+        return {"patch": "12.2.1", "minor": "12.3.0", "major": "13.0.0"}
 
     def releasing(self, main: str) -> bool:
         return False
@@ -324,20 +329,6 @@ def test_判断が_minor_major_なら版上げを起動せず質問にし_ほか
     assert state["repos"][MAIN]["release_ask"]["level"] == level  # 回答するまで質問は残る
 
 
-@pytest.mark.parametrize(("phase", "level"), [("production", "patch"), ("initial", "patch"), ("initial", "minor")])
-def test_承認が必要なリポジトリでは_patch_でも版上げを起動せず本番へ出すことを人に問う(tmp_path: Path, phase: str, level: str) -> None:
-    rules = judge_materials.repo_rules({"phase": phase, "branch_strategy": section("web-develop")}, "develop")
-
-    class Gated(Fake):
-        def materials(self, main: str, entry: Any, looked: Any, wishes: Any) -> dict[str, Any]:
-            return {**super().materials(main, entry, looked, wishes), "rules": rules}
-
-    world = Gated([answer(release=level)])
-    entry = plan.turn(tmp_path, world, [MAIN])["repos"][MAIN]
-    assert (entry["release"], entry["release_ask"]["level"]) == (None, level) and "承認が必要" in entry["release_ask"]["question"]
-    assert not any(c[0] == "release" for c in world.calls)
-
-
 class Phased(Fake):
     """材料にフェーズの決まりを載せる。"""
 
@@ -390,44 +381,24 @@ def test_初期開発だけ_Issue_を問わずに閉じ_フェーズの無いリ
     assert [a["issue"] for a in state["repos"][MAIN]["asks"]] == asked
 
 
-class Unversioned(Fake):
-    """版数を持たない Web サービスのリポジトリ（`release.version_store.kind: none`）。`production` は本番へ入れる前に承認が必要か。"""
-
-    def __init__(self, answers: list[dict[str, Any]], production: bool):
-        super().__init__(answers)
-        self.production = production
-
-    def materials(self, main: str, entry: Any, looked: Any, wishes: Any) -> dict[str, Any]:
-        rules = {
-            "phase": "production" if self.production else "initial",
-            "approval": {"production": self.production, "target": "release_pr", "via": "gate"},
-            "release": {"form": "web", "strategy": "merge_base_branch", "versioned": False, "release_pr": True},
-        }
-        return {**super().materials(main, entry, looked, wishes), "rules": rules}
-
-
 @pytest.mark.parametrize("level", ["patch", "minor", "major"])
-def test_版数を持たないリポジトリは幅を選ばず_承認が必要でない決まりなら本番へ出す(tmp_path: Path, level: str) -> None:
-    world = Unversioned([answer(release=level)], production=False)
-    state = plan.turn(tmp_path, world, [MAIN])
-    assert state["repos"][MAIN]["release_ask"] is None  # minor・major を選んでも幅を問わない
-    assert ("release", "patch") in world.calls
+def test_版数を持たないリポジトリは_幅を選ばず_問わずに版上げを起動する(tmp_path: Path, level: str) -> None:
+    """版数を持たない設定は、開発のブランチと本番ブランチが別で、版上げの PR が本番の前の承認を待つ。"""
 
+    class Unversioned(Fake):
+        def materials(self, main: str, entry: Any, looked: Any, wishes: Any) -> dict[str, Any]:
+            rules = {
+                "phase": "production",
+                "base": "develop",
+                "production": "main",
+                "approval": {"production": True, "target": "release_pr", "via": "gate"},
+                "release": {"form": "web", "strategy": "merge_base_branch", "versioned": False, "release_pr": True},
+            }
+            return {**super().materials(main, entry, looked, wishes), "rules": rules}
 
-@pytest.mark.parametrize("level", ["patch", "minor"])
-def test_版数を持たないリポジトリで承認が必要な決まりなら本番へ出すかだけを人に質問し_回答で出す(tmp_path: Path, level: str) -> None:
-    world = Unversioned([answer(release=level), answer(release="patch", release_answered=True)], production=True)
+    world = Unversioned([answer(release=level)])
     state = plan.turn(tmp_path, world, [MAIN])
-    ask = state["repos"][MAIN]["release_ask"]
-    assert not any(c[0] == "release" for c in world.calls)
-    assert "本番へ出すか" in ask["question"] and "承認が必要" in ask["question"]
-    assert level not in ask["question"] and "バージョン" not in ask["question"]  # 幅もバージョンも問わない
-    done: list[dict[str, Any]] = []
-    resting = threading.Thread(target=lambda: done.append(plan.turn(tmp_path, world)))
-    resting.start()  # 流すものが無いので、回答が来るまで休む
-    assert plan.send_message(tmp_path, {"kind": "request", "repo": MAIN, "text": "本番へ出す"}) is not None
-    resting.join(60)
-    assert done[0]["repos"][MAIN]["release_ask"] is None
+    assert state["repos"][MAIN]["release_ask"] is None
     assert ("release", "patch") in world.calls
 
 
