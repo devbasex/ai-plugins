@@ -245,7 +245,7 @@ def test_report_steps_go_into_the_body_without_stopping(made: SimpleNamespace, m
     assert recorded and run_release.notes_decide.mismatched(body, recorded) == []
 
 
-def _develop_to_main(made: SimpleNamespace, phase: str | None = None, strategy: str = "merge_base_branch") -> None:
+def _develop_to_main(made: SimpleNamespace, phase: str | None = "initial", strategy: str = "merge_base_branch") -> None:
     """開発のブランチが develop・本番ブランチが main のリリース方式 `strategy` の設定にし、develop へ #6 を入れる。"""
     project = json.loads((made.work / ".ndf/project.json").read_text())
     branches = {"release_strategy": strategy, "branches": {"base": "develop", "production": "main"}}
@@ -408,6 +408,28 @@ def test_production_phase_waits_for_approval_before_merging_into_production(made
         run_release.release("patch", made.work)  # 回答が無ければ止まり続ける
     assert run_release.release("patch", made.work, approve=True)["version"] == "1.2.4"
     assert made.hub.merges == [9, 10]  # 10 は main を develop へ戻す PR
+
+
+def test_missing_phase_waits_for_approval_like_production(made: SimpleNamespace) -> None:
+    """フェーズの無いリポジトリの版上げの PR も、運用中と同じく承認で止まる（#6012）。"""
+    _develop_to_main(made, None)
+    with pytest.raises(run_release.ApprovalWaiting):
+        run_release.release("patch", made.work)
+    assert made.hub.merges == []
+
+
+@pytest.mark.parametrize(("committed", "local", "waits"), [("production", "initial", True), ("initial", "production", False)])
+def test_release_reads_phase_committed_on_base_not_the_local_file(made: SimpleNamespace, committed: str, local: str, waits: bool) -> None:
+    """フェーズは開発のブランチにコミットされた設定から読み、メインディレクトリの手元のファイルに従わない（#6012）。"""
+    _develop_to_main(made, committed)
+    path = made.work / ".ndf/project.json"
+    _write(made.work, ".ndf/project.json", {**json.loads(path.read_text()), "phase": local})
+    if waits:
+        with pytest.raises(run_release.ApprovalWaiting):
+            run_release.release("patch", made.work)
+    else:
+        run_release.release("patch", made.work)
+    assert made.hub.merges == ([] if waits else [9, 10])  # 10 は main を develop へ戻す PR
 
 
 def test_head_moved_after_asking_is_not_approved(made: SimpleNamespace) -> None:

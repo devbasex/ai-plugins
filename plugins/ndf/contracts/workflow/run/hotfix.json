@@ -1,5 +1,5 @@
 {
-  "summary": "ndf run の工程の定義（即時修正の hotfix。原因が分かっていて、約束と方針を変えず、revert 1 回で戻せる不具合の直し）。項目の意味は prototype.json の summary と同じ。rules はモードで変わる書き方の決まりで、build の指示へ差し込む。approve_merge は運用中のフェーズ（early・production）で本番ブランチへマージする前に人の承認を待つ工程で、検証ブランチの工程（verify。ブランチ戦略の設定の検証ブランチへ PR を出してマージし、デプロイを待つ。設定が無ければ何もしない）の後に置く。merge の approve は、承認した先頭とマージする先頭が違うときに戻り、もう一度承認を求める工程",
+  "summary": "ndf run の工程の定義（即時修正の hotfix。原因が分かっていて、約束と方針を変えず、revert 1 回で戻せる不具合の直し）。項目の意味は prototype.json の summary と同じ。rules はモードで変わる書き方の決まりで、build の指示へ差し込む。approve_merge は初期開発でないリポジトリ（phase が無いものを含む）で本番ブランチへマージする前に人の承認を待つ工程で、検証ブランチの工程（verify。ブランチ戦略の設定の検証ブランチへ PR を出してマージし、デプロイを待つ。設定が無ければ何もしない）の後に置く。merge の approve は、承認した先頭とマージする先頭が違うときに戻り、もう一度承認を求める工程",
   "concurrency": 5,
   "tools": "Read,Edit,Write,Bash,Grep,Glob",
   "repairs": 3,

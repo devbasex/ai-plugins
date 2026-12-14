@@ -1,6 +1,6 @@
-"""`ndf run` の本番へのマージの承認の材料と、承認を置くかの判定（#5851）。
+"""`ndf run` の本番へのマージの承認の材料と、承認の工程（#5851）。
 
-運用中のフェーズ（`early`・`production`）だけで、本番ブランチへのマージの前に人の承認を取る。初期開発（`initial`）では置かない。
+初期開発（`initial`）でないリポジトリだけで、本番ブランチへのマージの前に人の承認を取る（`destination.guarded`）。
 材料は、含む PR・検証環境での確かめの結果（検証ブランチのデプロイの URL）・未検証の危険で、無い材料は「無し」でなく名前で書く。
 人が一度で判断でき、空の欄を「問題なし」と読まないようにするためである（11 系の `ndf-release-approval-materials.md` を継承）。
 承認の工程（`approve_merge`）は承認した先頭を記録の `merge_approved_head` に残し、マージの工程はその先頭でだけマージする。
@@ -19,16 +19,9 @@ from ndf.domains.run import destination, material
 from ndf.domains.run.flow import Job, Rejected, Unapproved, Waiting
 from ndf.domains.run.reviews import review_line
 
-# 承認を置かないフェーズ（初期開発）。フェーズの無いリポジトリでも置かない
-INITIAL = "initial"
 # 危険が 1 つも無いときも、空の欄にせず何を確かめたかを書く
 NO_RISK = "未検証の危険: 残したレビューの指摘・満たしていない受け入れ条件・検証環境で確かめていない変更のどれも無い"
 NO_DEPLOY = "検証環境で確かめた結果は無い（理由は risks）"
-
-
-def guarded(phase: Optional[str]) -> bool:
-    """フェーズ `phase` が運用中（初期開発でない設定済みのフェーズ）なら真。"""
-    return phase is not None and phase != INITIAL
 
 
 def into(branch: str) -> str:
@@ -125,10 +118,10 @@ def release_material(
 
 
 def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """運用中のフェーズで本番ブランチへマージする前に、承認を待つ。承認した先頭（記録の `merge_approved_head`）がそのままなら、もう一度は求めない。
+    """初期開発でないリポジトリで本番ブランチへマージする前に、承認を待つ。承認した先頭（記録の `merge_approved_head`）がそのままなら、もう一度は求めない。
 
     回答の後に作業ブランチの先頭が、止まったときに見せた先頭（記録の `approval.head`）から進んでいれば、承認にせず、もう一度承認を求める。"""
-    if not guarded(destination.base_phase(job)) or job.data["base"] != destination.production(job):
+    if not destination.guarded(destination.base_phase(job)) or job.data["base"] != destination.production(job):
         job.skip()
         return
     head = Git(job.tree).rev_parse("HEAD")

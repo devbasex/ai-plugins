@@ -224,9 +224,11 @@ def test_設定の無いリポジトリでも決まりと材料が作れ_宛て�
         "base": "main",
         "production": "main",
         "verify": [],
-        "approval": {"production": False, "target": None, "via": None},
+        "approval": {"production": True, "target": None, "via": None},  # フェーズが無ければ運用中と同じに扱う（#6012）
         "release": None,
     }
+    assert judge_materials.repo_rules({"phase": "prod"}, "main") == rules  # 選択肢の外の値も、無いときと同じ
+    assert judge_materials.repo_rules({"phase": "initial"}, "main")["approval"]["production"] is False
     broken = judge_materials.repo_rules({"phase": "early", "branch_strategy": {"kind": 1}}, "main")
     assert broken["approval"]["production"] is True and "壊れている" in broken["error"]  # 壊れた設定でも止めない
     assert _material(world_mod.World(1), monkeypatch, tmp_path, rules)["rules"] == rules
