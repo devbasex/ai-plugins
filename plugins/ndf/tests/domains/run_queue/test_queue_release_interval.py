@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ndf.domains.queue import observe, plan, settle, shape, starts, status
+from ndf.domains.queue import observe, plan, settle, settle_release, shape, starts, status
 from ndf.domains.run import record
 
 from .test_queue_plan import MAIN, Fake, answer
@@ -32,20 +32,20 @@ def test_前のバージョンから間隔の内は自動の_PATCH_を出さず�
 
 
 def test_間隔を測れない間と版上げが動いている間は自動の_PATCH_を待たせたままにする(monkeypatch: pytest.MonkeyPatch) -> None:
-    world, entry = Fake([]), {**shape.new_entry(), "release": "patch", "release_held": settle.UNMEASURED}
+    world, entry = Fake([]), {**shape.new_entry(), "release": "patch", "release_held": settle_release.UNMEASURED}
     monkeypatch.setattr(world, "releasing", lambda main: True)
     observe.read_release_hold(world, MAIN, entry)
-    assert entry["release_held"] == settle.UNMEASURED
+    assert entry["release_held"] == settle_release.UNMEASURED
     monkeypatch.setattr(world, "releasing", lambda main: False)
     monkeypatch.setattr(world, "release_hold", lambda main: 1 / 0)
     observe.read_release_hold(world, MAIN, entry)
-    assert entry["release_held"] == settle.UNMEASURED
+    assert entry["release_held"] == settle_release.UNMEASURED
 
 
 @pytest.mark.parametrize(
     ("over", "wished", "expected"),
     [
-        ({"release": "patch"}, False, ("patch", settle.UNMEASURED, False)),
+        ({"release": "patch"}, False, ("patch", settle_release.UNMEASURED, False)),
         ({"release": "patch", "release_answered": True}, True, ("patch", None, False)),  # 人が今すぐ出すと求めた
         ({"release": None, "release_answered": True}, True, (None, None, False)),  # 人がまだ出さないと求めた
         ({"release": "minor"}, False, (None, None, True)),  # 待たせた PATCH を質問に置き換える
