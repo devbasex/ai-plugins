@@ -16,6 +16,7 @@
 5. 手順 0 の出力が `設定: あり。解析: 作成した（.ndf/project.json。不明 無し）` になる
 6. ブランチ戦略の設定（セクション `branch_strategy`）は `ndf project branch-strategy measure` で測り、質問に回答して書く（下の「ブランチ戦略の設定」）
 7. measure の結果の `release_candidates` は環境（`deploy_environments`）と配る対象（`release.deliveries`。種類 `type` は web・worker・daemon・batch・migration・iac）の候補である。
+   配る対象はワークフローのほかに compose のサービスからも拾う。compose から拾った行は配り方（`trigger`）を持たないので、回答で決める。
    検証環境（role `verify`）へのマージは承認に数えない。採る候補はブランチ戦略の設定へ書く
 
 ## 手順 0 での扱い
@@ -62,6 +63,9 @@ CI について測るのは、既定ブランチの必須のチェック（`ci.r
 質問のときは、suite を次の順で決めて回答する。
 指示書・README にテストの走らせ方が書かれていれば、その記述に従う。
 書かれていなければ、測定が候補に挙げたテストの実行器とコマンド（`candidates` の `runners`・`commands`）から決め、使った設定ファイルやコマンドの行を `evidence` に挙げる。
+コンテナ越しなら、`container.compose_files` は候補の `compose_files`（開発用と推したファイル）から選ぶ。根拠は `compose` の各行の点数（`score`）と理由（`reasons`）にある。
+候補の `compose_files` が空なら、測定は開発用と本番のビルド用を見分けられていない。`compose` の行と指示書を読んで決め、決められなければ利用者に問う。
+`needs` には、選んだファイルの `services` にあるサービスだけを書く。`services` の `kind` は DB・キャッシュの実体（Valkey など）・検索エンジン・メール・オブジェクトストレージと、キューワーカーなどの種類を示す。
 どちらからも走らせ方を確かめられなければ、`{"unknown": "<理由>"}` と回答する。`ci_jobs` は、どの場合もワークフローのファイルで確かめる。
 テストの実行器・テストを走らせるコマンド・指示書や README のテストの記述がどれも無いリポジトリでは、`test` は測った値（`status: measured`）の空の suite の一覧になるので、回答しない。
 
