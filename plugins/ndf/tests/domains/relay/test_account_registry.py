@@ -11,6 +11,7 @@ from pathlib import Path
 import psutil
 import pytest
 
+from ndf import process_start
 from ndf.contracts import causes, facts
 from ndf.domains.relay import account_decide, account_login, account_metered, cli, session_env
 from ndf.domains.relay import account_register
@@ -636,7 +637,7 @@ def fake_claude(tmp_path, monkeypatch):
 def _live_lease(store: Path, name: str) -> None:
     d = reg.lease_dir(store, name)
     d.mkdir(parents=True, exist_ok=True)
-    me = {"pid": os.getpid(), "start": reg.proc_start(os.getpid())}
+    me = {"pid": os.getpid(), "start": process_start.recorded_start(os.getpid())}
     (d / "l1.json").write_text(json.dumps({"generation": "g1", "state": "running", "owner": me, "child": None}))
 
 
@@ -653,7 +654,7 @@ def test_a_lease_whose_process_cannot_be_checked_is_kept_and_stops_changes(tmp_p
     def fails(pid):
         raise error(pid)
 
-    monkeypatch.setattr(reg.psutil, "Process", fails)
+    monkeypatch.setattr(psutil, "Process", fails)
     assert bool(reg.live_leases(store, "work1")) is kept
     assert (reg.lease_dir(store, "work1") / "l1.json").exists() is kept
     if kept:

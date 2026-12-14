@@ -100,6 +100,7 @@ sequenceDiagram
     W->>G: 版を上げる PR を出し、CI を待ってマージ
     G->>G: Release CD がタグと GitHub Release を作る
     W->>G: 負債を測り、量を超えたらリファクタリングの Issue を起票
+    W->>G: 本番ブランチと開発のブランチが別なら、本番ブランチを開発のブランチへ戻す PR をマージ
     W-->>U: 結果（PR・費用・版の URL）
 ```
 
