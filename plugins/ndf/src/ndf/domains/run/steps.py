@@ -268,7 +268,8 @@ def _verify_body(job: Job, target: str) -> str:
 
 
 def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """CI を待ってマージする。マージの前に、変えたファイルの重なる押さえ（`order`）があれば待つ。
+    """CI を待ってマージする。マージの前に、変えたファイルの重なる押さえ（`order`）と、デフォルトブランチの CI が落ちている間の止め
+    （`order.wait_base`）があれば待つ。
 
     衝突を `order.HOLD_AFTER` 回解いた PR は、マージされるまで順番を押さえる（解く間も押さえ続ける）。"""
     tree = job.tree
@@ -277,6 +278,7 @@ def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         if job.data["conflicts"] >= order.HOLD_AFTER:
             order.claim_turn(job, files)
         order.wait_turn(job, files, step["seconds"], step["interval"])
+        order.wait_base(job, step["interval"])
         try:
             head = Git(tree).run("rev-parse", "HEAD").strip()
             gate.hold_to_approved(job, head)  # 承認した先頭を expect_head にしてマージする

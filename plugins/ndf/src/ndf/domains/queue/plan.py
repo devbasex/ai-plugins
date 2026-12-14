@@ -24,11 +24,18 @@
 中断（`pause.json` がある）の間は、新しい判断と新しい `ndf run` を始めず、流している `ndf run` に工程の境目で止まる求め（`ndf run --stop` と
 同じ `halt`）を書く。時間の上限を過ぎたら今の工程の子を止める。人が止めた（`stopped_by_user`）`ndf run` は計画に残し、再開で続きを起動する。
 
+デフォルトブランチの最新のコミットの CI が落ちている間は（`queue_guard`。周の休みの間も読み直す）、直す Issue のほかの `ndf run` の
+マージを止める求め（`order.hold_merges`）を書き、直す Issue（無ければ起票。題が同じなら作らない）を待ち行列の先頭に入れ、バージョンを出さない。
+直す Issue は計画の `base_red` に 1 件だけ持つ。CI が通ったら求めを消し、止めたマージが続く（#5894）。
+
 動いているのに記録が決まった時間変わらない `ndf run`（`STALLED`）は、`ndf run --stop` と同じ口で止めてから止まりとして判断へ渡す（#5892）。
 
 人に問うもの（判断の `asks`・バージョンを出すかの `release_ask`。待ち通知）・同じ失敗の繰り返し（`repeated`）・中断の完了は、状態に出すのに加えて
 既存の知らせの口（`ndf notify` の Slack）で知らせる（#5896）。知らせたものは計画の `notified` にキーで残し、回答が来て消えるまで
 同じ知らせを繰り返さない。知らせの口が設定されていなければ、状態に出すだけで計画は止めない。
+
+リポジトリは別のディレクトリから回っている周へメッセージ（`join`）で足し、`leave` で外す（#5917）。外すと待ち行列を捨てて新しく
+判断も起動もせず、流している `ndf run` が終わってから計画から消える。同時に流す数（`World.concurrency`）はすべてのリポジトリで分け合う。
 
 外の操作（GitHub・AI・`ndf run` の起動）は `World` が持ち、テストは差し替える。
 """
@@ -62,6 +69,8 @@ STALLED = "no_progress"
 STUCK = frozenset({flow.STOPPED, flow.WAITING, halt.USER_STOP, STALLED})
 # 止まった `ndf run` の続きを起動する種類（ほかは新しく流す `start` と、バージョンの幅の `ndf run --release`）
 AGAIN, START = "again", "start"
+# リポジトリを計画へ足す・外すメッセージの種類（#5917）
+JOIN, LEAVE = "join", "leave"
 # 判断の AI が選べば自動で出すバージョン種別。ほかの種別と、承認が必要なフェーズでは人に問う（#5904・#5920）
 AUTO_LEVEL = "patch"
 # 計画の `judgments` に残す直近の判断の数（すべての判断はステップの出力に残る）
@@ -103,6 +112,12 @@ class World(Protocol):
 
     def notify(self, main: str, kind: str, text: str) -> bool: ...
 
+    def base_ci(self, main: str) -> Optional[dict[str, Any]]: ...
+
+    def hold_merges(self, main: str, fix: Optional[int], reason: str) -> None: ...
+
+    def lift_merges(self, main: str) -> None: ...
+
 
 class Cycle(NamedTuple):
     workflow_id: str
@@ -126,7 +141,7 @@ def new_entry() -> dict[str, Any]:
     `verifying` は partial で終わった確かめ待ちの Issue。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, "release_ask": None,
-        "failures": {}, "repeated": [], "verifying": [],
+        "failures": {}, "repeated": [], "verifying": [], "base_red": None, "leaving": False,
     }  # fmt: skip
 
 
@@ -207,8 +222,20 @@ def _publish(state: Mapping[str, Any]) -> None:
 
 
 def _absorb(state: dict[str, Any], message: Any) -> None:
-    """メッセージを計画へ入れる。要望は次の判断で反映し、ほか（中断・再開）は休みを終えるだけ。"""
-    if isinstance(message, dict) and message.get("kind") == "request":
+    """メッセージを計画へ入れる。リポジトリを足す・外す、要望は次の判断で反映し、ほか（中断・再開）は休みを終えるだけ。
+
+    要望と足すメッセージは、そのリポジトリが計画に無ければ足す（外している途中なら戻す）。"""
+    if not isinstance(message, dict) or message.get("kind") not in ("request", JOIN, LEAVE):
+        return
+    main = str(message["repo"])
+    if message["kind"] == LEAVE:
+        if main in state["repos"]:
+            state["repos"][main].update(leaving=True, queue=[], release=None, release_ask=None)
+            state["wishes"] = [w for w in state["wishes"] if w["repo"] != main]
+        return
+    entry = state["repos"].setdefault(main, new_entry())
+    entry["leaving"] = False
+    if message["kind"] == "request":
         state["wishes"].append(message)
 
 
@@ -220,6 +247,7 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
     _publish(state)
     while True:
         state, events = queue_observe(state)
+        state = queue_guard(state)
         looked = queue_look(state, events)
         _publish(state)
         if looked["wake"]:
@@ -284,6 +312,13 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
         if pause is not None and entry["running"]:
             world.hold(main, entry["running"], overdue(pause))
         events[main] = happened
+    for main in [m for m, e in state["repos"].items() if e["leaving"]]:  # 外すリポジトリは続きを起動せず、流し終えたら消す
+        entry = state["repos"][main]
+        entry["running"] = [n for n in entry["running"] if n not in entry[AGAIN]]
+        entry[AGAIN] = []
+        if not entry["running"]:
+            del state["repos"][main]
+            events.pop(main)
     _notify(world, state, pause)
     return state, events
 
@@ -328,6 +363,60 @@ def _notify(world: World, state: dict[str, Any], pause: Any) -> None:
         except Exception as exc:  # noqa: BLE001 外部コマンド: 知らせの失敗で計画を止めない
             print(f"知らせを送れない（{kind}）: {exc}", file=sys.stderr, flush=True)
     state["notified"] = [key for key, _main, _kind, _text in current]
+
+
+def _fix_body(red: Mapping[str, Any]) -> str:
+    failed = "\n".join(f"- {name}" for name in red["failed"])
+    return (
+        f"デフォルトブランチ {red['branch']} の最新のコミット {red['commit']} の CI が落ちている。直るまで ndf queue はほかの "
+        f"ndf run のマージを止めている。\n\n## 落ちたチェック\n\n{failed}\n"
+    )
+
+
+def _guard_repo(world: World, main: str, entry: dict[str, Any]) -> None:
+    """1 つのリポジトリのデフォルトブランチの CI を読み、マージの止めと直す Issue を計画へ写す。読めなければ前のまま。"""
+    try:
+        red = world.base_ci(main)
+    except Exception:  # noqa: BLE001, NDF401 外部コマンド: git・GitHub のどの失敗でも、前の止めを保って次の間隔で読み直す
+        return
+    if red is None:
+        if entry["base_red"] is not None:
+            world.lift_merges(main)
+            entry["base_red"] = None
+        return
+    fix = _fix_of(entry)
+    if fix is None:
+        try:
+            fix = world.umbrella(main, f"デフォルトブランチ {red['branch']} の CI が落ちている", _fix_body(red))
+        except Exception:  # noqa: BLE001 外部コマンド: 起票できなくてもマージは止め、次の間隔で起票し直す
+            fix = None
+    entry["base_red"] = {**red, "issue": fix}
+    world.hold_merges(main, fix, f"デフォルトブランチ {red['branch']} の CI が落ちている（{', '.join(red['failed'])}）")
+    _put_fix_first(entry)
+
+
+def _fix_of(entry: Mapping[str, Any]) -> Optional[int]:
+    """デフォルトブランチを直す Issue の番号。CI が通っている・まだ起票できていなければ None。"""
+    return None if entry["base_red"] is None else entry["base_red"]["issue"]
+
+
+def _put_fix_first(entry: dict[str, Any]) -> None:
+    """直す Issue を待ち行列の先頭に 1 件だけ置く（流しているなら置かない）。"""
+    fix = _fix_of(entry)
+    if fix is None:
+        return
+    rest = [n for n in entry["queue"] if n != fix]
+    entry["queue"] = rest if fix in entry["running"] else [fix, *rest]
+
+
+@durable.step
+def queue_guard(state: dict[str, Any]) -> dict[str, Any]:
+    """デフォルトブランチの CI が落ちていればマージを止めて直す Issue を先頭に入れ、通っていれば止めを外す（#5894）。"""
+    world: World = _ctx["world"]
+    state = copy.deepcopy(state)
+    for main, entry in state["repos"].items():
+        _guard_repo(world, main, entry)
+    return state
 
 
 def _same_failure_key(step: Optional[str], reason: Optional[str]) -> str:
@@ -391,6 +480,8 @@ def queue_look(state: Mapping[str, Any], events: Mapping[str, list[str]]) -> dic
     at = datetime.now(timezone.utc)
     repos: dict[str, Any] = {}
     for main, entry in state["repos"].items():
+        if entry["leaving"]:
+            continue
         try:
             measured = world.measure(main, entry["last"])
         except Exception as exc:  # noqa: BLE001 外部コマンド: git・GitHub のどの失敗でも、計画は止めずに次の間隔で測り直す
@@ -497,6 +588,7 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
                 errors.append(f"#{item['issue']} の本文に追記できない: {exc}")
         entry["queue"], entry["asks"] = queue, answer["ask"]
         entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in set(queue) | closed]
+        _put_fix_first(entry)  # 判断の待ち行列でも、デフォルトブランチを直す Issue を先頭に保つ
         _settle_release(world, main, entry, judged, answered=any(w["repo"] == main for w in wishes), errors=errors)
     state["judgments"] = [*state["judgments"], judgment][-KEPT:]
     _notify(world, state, paused(_ctx["folder"]))
@@ -552,12 +644,17 @@ def _starts(state: Mapping[str, Any], world: World) -> list[tuple[str, int, str]
     free = world.concurrency - _slots_used(state)
     for main, entry in state["repos"].items():
         out += [(main, n, AGAIN) for n in entry[AGAIN]]
-        if entry["release"] and not entry["running"] and not world.releasing(main):
+        if entry["release"] and not entry["running"] and not entry["base_red"] and not world.releasing(main):
             out.append((main, 0, str(entry["release"])))
     for main, entry in state["repos"].items():
-        if world.releasing(main):
+        if entry["leaving"] or world.releasing(main):
             continue
-        for number in entry["queue"][: max(free, 0)]:
+        queue = entry["queue"]
+        fix = _fix_of(entry)
+        if fix is not None and queue[:1] == [fix]:  # 流している ndf run はマージで待つので、スロットが空かなくても起動する
+            out.append((main, fix, START))
+            free, queue = free - 1, queue[1:]
+        for number in queue[: max(free, 0)]:
             out.append((main, number, START))
             free -= 1
     return out

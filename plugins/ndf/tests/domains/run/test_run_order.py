@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from ndf.domains.run import flow, order, record
@@ -95,3 +97,47 @@ def test_衝突が_1_回なら押さえない(repo: Path) -> None:
     _put(folder, 7, conflicts=1)
     data = drive(repo, outside)
     assert (data["status"], data.get("hold")) == ("done", None)
+
+
+def test_デフォルトブランチの_CI_が落ちている間は直す_Issue_のほかはマージを待ち_求めが消えたら続く(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    order.hold_merges(tmp_path, 900, "デフォルトブランチ main の CI が落ちている")
+    assert order.merges_held(tmp_path, 7) == "デフォルトブランチ main の CI が落ちている"
+    assert order.merges_held(tmp_path, 900) is None  # 直す Issue はマージする
+    sleeps: list[float] = []
+
+    def sleep(seconds: float) -> None:  # 1 回待つ間に直る
+        sleeps.append(seconds)
+        order.lift_merges(tmp_path)
+
+    monkeypatch.setattr(order.time, "sleep", sleep)
+    order.wait_base(_job(tmp_path), 5)
+    assert sleeps == [5]
+
+
+def test_止めを書いたプロセスが死んでいれば止めは効かない(tmp_path: Path) -> None:
+    order.hold_merges(tmp_path, 900, "落ちている")
+    (tmp_path / order.BASE_HOLD).write_text('{"pid": %d, "fix": 900, "reason": "落ちている"}' % DEAD)
+    assert order.merges_held(tmp_path, 7) is None
+
+
+def test_デフォルトブランチの_CI_が落ちている間は_ndf_run_がマージしない(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    outside = Fake(repo)
+    folder = repo / ".ndf/run"
+    order.hold_merges(folder, 900, "落ちている")
+    merged: list[int] = []
+    real = outside.merge
+
+    def merge(pr: int, *args: object, **kw: object) -> None:
+        merged.append(pr)
+        real(pr, *args, **kw)  # type: ignore[arg-type]
+
+    def sleep(seconds: float) -> None:  # 待つ間はマージしていない。直ったら止めが消える
+        assert merged == []
+        order.lift_merges(folder)
+
+    outside.merge = merge  # type: ignore[method-assign]
+    monkeypatch.setattr(order, "time", SimpleNamespace(sleep=sleep, monotonic=time.monotonic))  # 記録の DB のスレッドは差し替えない
+    data = drive(repo, outside)
+    assert data["status"] == "done" and len(merged) == 1
