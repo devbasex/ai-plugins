@@ -15,7 +15,7 @@ import pytest
 from ndf import identity
 from ndf.contracts import exit_codes
 from ndf.core import places
-from ndf.domains.run import detach, flow, report, stops
+from ndf.domains.run import detach, flow, login, report, stops
 
 
 def _fake(tmp_path: Path, body: str) -> Path:
@@ -76,18 +76,18 @@ def _auth(out: dict) -> object:
 
 def test_login_problem_accepts_login_in_expected_config_dir(tmp_path: Path) -> None:
     env = {"CLAUDE_CONFIG_DIR": str(tmp_path)}
-    assert detach.login_problem(env, _auth({"loggedIn": True, "configDirectory": str(tmp_path)})) is None
+    assert login.login_problem(env, _auth({"loggedIn": True, "configDirectory": str(tmp_path)})) is None
 
 
 def test_login_problem_reports_missing_login_with_config_dir(tmp_path: Path) -> None:
     env = {"CLAUDE_CONFIG_DIR": str(tmp_path)}
-    got = detach.login_problem(env, _auth({"loggedIn": False, "configDirectory": str(tmp_path)}))
+    got = login.login_problem(env, _auth({"loggedIn": False, "configDirectory": str(tmp_path)}))
     assert got is not None and "ログインしていない" in got and str(tmp_path) in got
 
 
 def test_login_problem_reports_other_config_dir(tmp_path: Path) -> None:
     env = {"CLAUDE_CONFIG_DIR": str(tmp_path / "a")}
-    got = detach.login_problem(env, _auth({"loggedIn": True, "configDirectory": str(tmp_path / "b")}))
+    got = login.login_problem(env, _auth({"loggedIn": True, "configDirectory": str(tmp_path / "b")}))
     assert got is not None and "別の設定のディレクトリ" in got
 
 
@@ -152,7 +152,7 @@ def test_cli_detached_stops_before_any_issue_without_login(
     from ndf.domains.run import cli as run_cli
 
     monkeypatch.chdir(repo)
-    monkeypatch.setattr(run_cli.detach, "account_login_problem", lambda environ, cwd, wanted: "ログインしていない")
+    monkeypatch.setattr(run_cli.login, "account_login_problem", lambda environ, cwd, wanted: "ログインしていない")
     monkeypatch.setattr(run_cli, "_sweep", lambda main: pytest.fail("ログインが無ければ始めない"))
     assert run_cli.main(["7", "--detached", str(repo / "mark.json")]) == exit_codes.code_of("precondition")
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
@@ -177,7 +177,7 @@ def test_cli_detached_without_login_leaves_login_missing_for_status(
 
     monkeypatch.chdir(repo)
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(repo / "conf"))
-    monkeypatch.setattr(run_cli.detach, "account_login_problem", lambda environ, cwd, wanted: "ログインしていない")
+    monkeypatch.setattr(run_cli.login, "account_login_problem", lambda environ, cwd, wanted: "ログインしていない")
     monkeypatch.setattr(run_cli, "_sweep", lambda main: pytest.fail("ログインが無ければ始めない"))
     assert run_cli.main(["7", "--detached", str(repo / "mark.json")]) == exit_codes.code_of("precondition")
 
@@ -242,7 +242,7 @@ def test_detach_without_login_is_readable_after_tmux_server_closes(
     monkeypatch.delenv("TMUX", raising=False)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    fake_claude = bin_dir / detach.claude.CLAUDE
+    fake_claude = bin_dir / login.claude.CLAUDE
     fake_claude.write_text("#!/bin/sh\necho '{\"loggedIn\": false}'\n")
     fake_claude.chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")

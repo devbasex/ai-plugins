@@ -18,7 +18,7 @@ from ndf.adapters import claude, launch_slot
 from ndf.contracts import facts
 from ndf.domains.relay import account_choice, account_decide, accounts, plan_claude
 from ndf.domains.relay import account_registry as reg
-from ndf.domains.run import detach, flow
+from ndf.domains.run import flow, login
 from ndf.domains.run.outside import Failed, Outside
 from relay_children import put_usage, put_usages, register
 
@@ -232,7 +232,7 @@ def test_detached_のログインの確かめは_登録簿のアカウントで�
     _service_home(tmp_path, monkeypatch)
     seen: list = []
 
-    got = detach.account_login_problem(dict(os.environ), tmp_path / "work", None, _auth_status(seen, store))
+    got = login.account_login_problem(dict(os.environ), tmp_path / "work", None, _auth_status(seen, store))
 
     assert got is None and [p.resolve() for p in seen] == [(store / "work1").resolve()]
 
@@ -246,9 +246,9 @@ def test_detached_のログインの確かめは_登録簿のどのアカウン�
     )
     _service_home(tmp_path, monkeypatch)
 
-    got = detach.account_login_problem(dict(os.environ), tmp_path / "work", None, _auth_status([], store))
+    got = login.account_login_problem(dict(os.environ), tmp_path / "work", None, _auth_status([], store))
 
-    assert got is not None and detach.NO_ACCOUNT in got and "ログインしていない" in got
+    assert got is not None and login.NO_ACCOUNT in got and "ログインしていない" in got
 
 
 def test_detached_のログインの確かめは_選んだアカウントがログインしていなければ名前を添えて止まる(
@@ -257,7 +257,7 @@ def test_detached_のログインの確かめは_選んだアカウントがロ�
     register(tmp_path, "work1")
     _service_home(tmp_path, monkeypatch)
 
-    got = detach.account_login_problem(dict(os.environ), tmp_path / "work", None, _auth_status([], tmp_path / "nowhere"))
+    got = login.account_login_problem(dict(os.environ), tmp_path / "work", None, _auth_status([], tmp_path / "nowhere"))
 
     assert got is not None and "work1" in got and "ログインしていない" in got
 
@@ -268,7 +268,7 @@ def test_detached_のログインの確かめは_登録簿が無ければ起動�
     home_claude = _service_home(tmp_path, monkeypatch)
     seen: list = []
 
-    assert detach.account_login_problem(dict(os.environ), tmp_path / "work", None, _auth_status(seen, home_claude)) is None
+    assert login.account_login_problem(dict(os.environ), tmp_path / "work", None, _auth_status(seen, home_claude)) is None
     assert seen == [home_claude]
-    stopped = detach.account_login_problem(dict(os.environ), tmp_path / "work", None, _auth_status([], tmp_path / "nowhere"))
-    assert stopped == detach.login_problem(dict(os.environ), _auth_status([], tmp_path / "nowhere"))
+    stopped = login.account_login_problem(dict(os.environ), tmp_path / "work", None, _auth_status([], tmp_path / "nowhere"))
+    assert stopped == login.login_problem(dict(os.environ), _auth_status([], tmp_path / "nowhere"))
