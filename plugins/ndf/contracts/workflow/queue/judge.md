@@ -9,7 +9,7 @@
 5. 止まった Issue（`runs` の stuck）: 止まった工程と理由から、実行し直す（queue へ入れる）・本文を直して実行し直す（append と queue）・人に問う（ask）を選ぶ。`plan` の `repeated` にある Issue は、同じ失敗が続いたので ndf queue が流すのをやめ、原因の Issue（`cause`）を起票済み。queue に入れても流さない
 6. バージョンを出す: 前のバージョンからの変更の量とマージした PR の数（`measured`）と、リポジトリの決まり（`rules`）
    `rules.release` が null（ブランチ戦略の設定が無い）か `rules.release.release_pr` が false（スプリントの PR が本番の PR を兼ねる）なら release は null にする。
-   `rules.release.versioned` が false（版数を持たない）でも、出すときは patch を選ぶ
+   `rules.release.versioned` が false（版数を持たない）なら幅を選ばず、本番へ出すかだけを決める。出すなら patch、出さないなら null を返す（ndf queue はどの幅も「本番へ出す」と読む）
    `rules.approval.production` が true（運用中のフェーズで、本番ブランチ `rules.production` へ入れる前に人の承認が必要）なら、patch も ndf queue が人に質問し、回答するまで出さない
    minor・major は ndf queue が人に質問し（`plan` の `release_ask`）、回答するまで出さない。`wishes` にその質問への回答（例「12.3.0 で出す」「PATCH で出す」「まだ出さない」）があれば、回答のバージョン種別を release に、`release_answered` を true にする（まだ出さないなら release は null）
 7. 人の要望（`wishes`）は必ず反映する（例「#123 を先に」「この Issue はやらない」）
