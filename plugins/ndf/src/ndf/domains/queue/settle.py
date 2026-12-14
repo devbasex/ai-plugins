@@ -11,6 +11,7 @@
 人か AI が確かめの結果を書くと、材料で分かり、確かめ待ちを外れる（#5906）。
 
 流してよい範囲の外の Issue は、判断の AI が回答しても閉じず、まとめず、待ち行列へ入れない。まとめ用の Issue は範囲へ入れる（#5958）。
+書き込み権限の無い人が作成した、流してよいラベルの無い Issue も範囲の外に入る（`authors`。#6000）。
 """
 
 from __future__ import annotations
@@ -107,7 +108,7 @@ def _merge_all(world: World, main: str, entry: dict[str, Any], answer: Mapping[s
             number = world.umbrella(main, merge["title"], _umbrella_body(merge))
             if entry.get(SCOPE) is not None:
                 world.put_in_scope(main, number, entry[SCOPE])
-                entry[INSIDE] = sorted({*entry[INSIDE], number})
+            entry[INSIDE] = sorted({*entry[INSIDE], number})
             spots = [queue.index(n) for n in merge["issues"] if n in queue]
             queue = [n for n in queue if n not in merge["issues"]]
             queue.insert(min(spots) if spots else len(queue), number)
@@ -172,7 +173,8 @@ def _settle_release(world: World, main: str, entry: dict[str, Any], judged: Mapp
     with _collect_failure(errors, "前のバージョンからの変更の量を測れない"):
         scope = world.release_scope(main)
     question = _release_question(level, scope, approval, unversioned)
-    entry[RELEASE_ASK] = {"level": level, "question": question, "evidence": answer["evidence"], **scope}
+    told = {"evidence": answer["evidence"], "release_material": answer.get("release_material")}
+    entry[RELEASE_ASK] = {"level": level, "question": question, **told, **scope}
 
 
 def _append_all(world: World, main: str, answer: Mapping[str, Any], errors: list[str]) -> None:

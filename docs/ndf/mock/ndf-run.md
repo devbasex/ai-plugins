@@ -165,6 +165,7 @@ $ ndf --output-format=json run 106
 
 - `approval` は、何を承認するか（`what`）と読む材料である。PR が無いうちは、AI が書いた設計の要約（`summary`）と作業場所の差分（`diff`）を持つ。PR があれば、その URL（`pr`）を持つ
 - 設計の承認では `design_review` も持つ。`strict` は設計のレビューの回数と残った指摘（`rounds`・`findings`）、`standard` はレビューを省いた理由（`skipped`）である
+- 変わる動作（`behavior_change`）・影響する範囲（`impact`）・確認結果（`verification`）・未確認のこと（`unverified`）・元に戻す方法（`rollback`）・変更の量（`change_size`）も持つ（上の例では省いた）。例: `"unverified": {"state": "none", "detail": "確かめていないことは無い"}`、`"rollback": {"state": "unavailable", "reason": "AI の回答に無い"}`
 - 回答しないまま同じコマンドを打っても、同じ所で止まる
 
 承認するなら `--approve` を添えて打つ。コードを書く工程から続く。

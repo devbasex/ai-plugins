@@ -1,0 +1,8 @@
+{
+  "summary": "ndf ask が根拠の 1 つから取る抜粋の上限（count は行、max_chars は字。#5995）。超えた分は切り、clipped を付ける",
+  "count": 48,
+  "max_chars": 4000,
+  "read_by": [
+    "ndf.domains.ask.evidence"
+  ]
+}

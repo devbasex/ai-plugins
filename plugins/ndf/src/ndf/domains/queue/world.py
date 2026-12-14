@@ -9,7 +9,7 @@
 - マシン間のロック（`domains.run.lock`）は `git fetch` の 1 回で読み、このマシンのロックを延ばすか外す（`own_locks`。#5926）
 - 意味の順序は GitHub の Issue の依存（REST の `/issues/{番号}/dependencies/blocked_by`）へ足す。開いた blocked by の数は
   Issue の一覧の `issue_dependencies_summary.blocked_by` で読む
-- 流してよい範囲の中の Issue も、開いている Issue の一覧のマイルストーンとラベルから読む（#5958）
+- 流してよい範囲の中の Issue も、開いている Issue の一覧のマイルストーン・ラベルと作成者から読む（#5958。作成者は `authors`。#6000）
 - 止まりとみなした `ndf run` を止めるのは `ndf run --stop` と同じ口（`stop.stop_issues`）で行う（#5892）
 - 人へ知らせるときは `ndf notify` と同じ Slack の口（`notify.slack_settings`・`notify.slack_call`）で 1 回送る。設定は
   環境変数とメインディレクトリから上の `.env` から読み、無ければ送らない（#5896）
@@ -35,10 +35,10 @@ from ndf.adapters import ci, git, github, notify
 from ndf.contracts import limits
 from ndf.core import places
 from ndf.domains.backlog import issues_gh
-from ndf.domains.queue import account_state, base_span, judge_materials, ndf_bug, run_progress, trigger
+from ndf.domains.queue import account_state, authors, base_span, judge_materials, ndf_bug, run_progress, trigger
 from ndf.domains.queue.own_locks import tend_locks
 from ndf.domains.queue.priority import RANK
-from ndf.domains.queue.scope import MILESTONE, SCOPE, scope_covers
+from ndf.domains.queue.scope import AUTHORS, INSIDE, MILESTONE, SCOPE
 from ndf.domains.queue.shape import ANSWERS, APPROVALS, FINISHED, NEWER_VERSION, RELEASE_ASK, REPEATED, VERIFYING
 from ndf.domains.release import ndf_settings
 from ndf.domains.run import children, debt, destination, flow, halt, issues, lock, order, report, stop, upgrade
@@ -50,7 +50,23 @@ LIMIT = "queue.judge"
 # バージョンを出す `ndf run --release` を起動したときの、このプロセスの起動の表のキー
 RELEASE = 0
 # 判断の材料に載せる、リポジトリの計画の項目
-PLAN_KEYS = (RANK, SCOPE, "queue", "running", "stuck", "asks", RELEASE_ASK, REPEATED, VERIFYING, APPROVALS, ANSWERS, "locked", "blocked")
+PLAN_KEYS = (
+    RANK,
+    SCOPE,
+    AUTHORS,
+    INSIDE,
+    "queue",
+    "running",
+    "stuck",
+    "asks",
+    RELEASE_ASK,
+    REPEATED,
+    VERIFYING,
+    APPROVALS,
+    ANSWERS,
+    "locked",
+    "blocked",
+)
 
 
 class World:
@@ -175,9 +191,9 @@ class World:
         hub = self._hub(main)
         return hub.pages(f"/repos/{hub.repo}/issues", {"state": "open", "per_page": 100})
 
-    def in_scope(self, main: str, scope: Mapping[str, str]) -> list[int]:
-        """流してよい範囲 `scope` の中の、開いている Issue。"""
-        return [i["number"] for i in self._open_rows(main) if scope_covers(scope, i)]
+    def in_scope(self, main: str, scope: Optional[Mapping[str, str]]) -> authors.Inside:
+        """人が決めた範囲 `scope` と作成者（#6000）の両方で、流してよい範囲の中の開いている Issue。"""
+        return authors.read_inside(self._hub(main), lambda: self._open_rows(main), scope, self.limits(main))
 
     def put_in_scope(self, main: str, number: int, scope: Mapping[str, str]) -> None:
         """Issue を流してよい範囲へ入れる（マイルストーンを付けるか、ラベルを足す）。"""
@@ -223,6 +239,10 @@ class World:
             downstream: Any = self.downstream(main)
         except Exception as exc:  # noqa: BLE001 外部コマンド: git・GitHub のどの失敗でも、ほかの材料で判断を続ける
             downstream = {"error": f"{type(exc).__name__}: {exc}"}
+        try:
+            unreleased: Any = self.release_scope(main)
+        except Exception as exc:  # noqa: BLE001 外部コマンド: git・GitHub のどの失敗でも、ほかの材料で判断を続ける
+            unreleased = {"error": f"{type(exc).__name__}: {exc}"}
         return {
             "repo": hub.repo,
             "rules": self.rules(main),
@@ -235,6 +255,7 @@ class World:
             "runs": runs,
             VERIFYING: verifying,
             "downstream": downstream,
+            "unreleased": unreleased,
             "foreign": foreign,
         }
 
@@ -250,7 +271,11 @@ class World:
 
     def umbrella(self, main: str, title: str, body: str) -> int:
         after = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(timespec="seconds")
-        return int(issues.file_issue(self._hub(main), title, body, after).rsplit("/", 1)[1])  # 同じ題を 2 度起票しない
+        hub = self._hub(main)
+        rule = authors.authors_rule(hub, self.limits(main))
+        # 同じ題を 2 度起票しない。作成者で絞るリポジトリでは、外の人が同じ題で作成した Issue を自分のものとして使わない（#6000）
+        url = issues.file_issue(hub, title, body, after, lambda row: rule != authors.WRITE or authors.written_by_writer(hub, row))
+        return int(url.rsplit("/", 1)[1])
 
     def append(self, main: str, number: int, text: str) -> None:
         issues.append_to_body(self._hub(main), number, f"## ndf queue の追記\n\n{text}")

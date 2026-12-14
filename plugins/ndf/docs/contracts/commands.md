@@ -14,6 +14,21 @@
 
 結果の `metrics`: `carried_row`（string か null）・`gate`（object か string）・`gate_id`（string）・`head`（string）・`machine_id`（string）・`move`（string）・`release_request`（object）・`replayed`（boolean）・`rev`（integer）・`seqs`（array of integer）・`stage`（string）・`state`（string か null）・`step`（string）。`items` の要素: `answer`（string）・`at`（string）・`base`（string か null）・`by`（string）・`gate`（string か null）・`gate_id`（string か null）・`head`（string か null）・`key`（string）・`kind`（string）・`notes`（string か null）・`pr`（integer か null）・`reason`（string か null）・`seq`（integer）・`source`（string）・`stage`（string か null）・`step`（string か null）
 
+## `ndf ask`
+
+公開。外の呼び手が頼ってよい呼び方は `ndf ask answer`・`ndf ask list`・`ndf ask retract`・`ndf ask show` だけで、ほかは内部（予告なく変えてよい）。[引数のスキーマ](../../contracts/schemas/io/ask.args.schema.json)・[結果のスキーマ](../../contracts/schemas/io/ask.result.schema.json)
+
+| 呼び方 | 引数 |
+| --- | --- |
+| `ndf ask answer` | `id`（string・必須・位置）: 質問の ID<br>`--option`（string・任意）: 選んだ選択肢の名前<br>`--note`（string・任意）: 回答の文。どの選択肢でもない回答は、これだけを渡す<br>`--by`（string・任意）: 回答した人の名前 |
+| `ndf ask list` | `--all`（boolean・任意）: 回答済みと取り下げたものも並べる |
+| `ndf ask open` | `--file`（string・任意）: 質問の JSON のファイル（形は schemas/ask.schema.json の input）。省けば標準入力 |
+| `ndf ask retract` | `id`（string・必須・位置）: 質問の ID<br>`--reason`（string・必須）: 取り下げる理由 |
+| `ndf ask show` | `id`（string・必須・位置）: 質問の ID |
+| `ndf ask wait` | `id`（string・必須・位置）: 質問の ID |
+
+結果の `metrics`: `applied`（boolean）・`ask_user_question`（object）・`ask_version`（integer）・`delivered`（boolean）・`missing`（array of string）・`receiver`（—）・`woke_by`（—）。`items` の要素: 決まった項目を持たない
+
 ## `ndf check`
 
 内部（予告なく変えてよい）。[引数のスキーマ](../../contracts/schemas/io/check.args.schema.json)・[結果のスキーマ](../../contracts/schemas/io/check.result.schema.json)
@@ -350,7 +365,7 @@
 | --- | --- |
 | `ndf queue` | `--concurrency`（integer・任意）: マシン全体で同時に流す ndf run の数。省けば ndf run の工程の定義の concurrency<br>`--priority`（integer・任意）: 打った所のリポジトリの、このマシンでの優先（1 以上。小さいほど先に流す）。別の値を渡すと変わる<br>`--scope`（string・任意）: 打った所のリポジトリの、流してよい Issue の範囲（milestone:<題>・label:<名前>）。all で外す。別の値を渡すと変わる<br>`--account`（string・任意）: 判断の AI を起動する中継の登録済みアカウント。省けば起動ごとに登録簿から選ぶ<br>`--detach`（boolean・任意）: 会話と分離した tmux のセッションの中で動かし、すぐに戻る<br>`--detached`（string・任意）<br>`--status`（boolean・任意）: 何も進めず、計画の状態を出す<br>`--wait`（boolean・任意）: 人に問う・止まった・バージョンを出したなどの事象が出るか上限の秒（約 30 分）で戻り、前の待ちからの変化と次の待ち（next）を返す。背景で打ち、戻るたびに利用者へ短く報告して next を実行する<br>`--ask`（string・任意）: 人の要望を送る。次の判断で反映する<br>`--pause`（boolean・任意）: 中断する。流している ndf run は工程の境目で止まる<br>`--resume`（boolean・任意）: 中断した所から続ける<br>`--leave`（boolean・任意）: 打った所のリポジトリを計画から外す。流している ndf run は終わるまで流す<br>`--within`（number・任意）: --pause の時間の上限。過ぎたら今の工程を捨てて止める<br>`--after`（integer・任意）: --wait の、前の待ちが返した最後の事象の番号。省けば今の最後の番号 |
 
-結果の `metrics`: `after`（integer）・`asking`（integer）・`cycle`（integer）・`judgments`（array）・`last_seq`（integer）・`newer_version`（object か null）・`queued`（integer）・`repos`（array）・`runner`（object か null）・`running`（integer）・`sent_to`（string）・`state`（string）・`status_version`（integer）・`stopping`（integer）・`usage`（object か null）・`usd`（number）・`wishes`（array）・`woke_by`（string）。`items` の要素: `approval`（object）・`attach`（string か null）・`kind`（—）・`lines`（integer か null）・`name`（string）・`position`（integer か null）・`pulls`（array）・`reason`（string か null）・`repo`（string）・`result`（string）・`server`（string）・`session`（string）・`since`（string か null）・`title`（string か null）・`waits`（array of object）
+結果の `metrics`: `after`（integer）・`asking`（integer）・`cycle`（integer）・`judgments`（array）・`last_seq`（integer）・`newer_version`（object か null）・`queued`（integer）・`repos`（array）・`runner`（object か null）・`running`（integer）・`sent_to`（string）・`state`（string）・`status_version`（integer）・`stopping`（integer）・`usage`（object か null）・`usd`（number）・`wishes`（array）・`woke_by`（string）。`items` の要素: `approval`（object）・`attach`（string か null）・`included_pulls`（object）・`kind`（—）・`level_reason`（object）・`lines`（integer か null）・`name`（string）・`position`（integer か null）・`pulls`（array）・`reason`（string か null）・`repo`（string）・`result`（string）・`rollback`（object）・`server`（string）・`session`（string）・`since`（string か null）・`title`（string か null）・`user_impact`（object）・`waits`（array of object）
 
 ## `ndf records`
 

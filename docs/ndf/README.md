@@ -17,7 +17,7 @@ NDF が何をし、どう作られているかを読むための一式である�
 
 | # | 機能 | 詳細設計書 |
 | --- | --- | --- |
-| 1 | Issue からマージ・リリースまでの自動開発 | [detail/run.md](detail/run.md)・並行開発の計画を回し続ける [detail/queue.md](detail/queue.md) |
+| 1 | Issue からマージ・リリースまでの自動開発 | [detail/run.md](detail/run.md)・人の承認 [detail/approval.md](detail/approval.md)・並行開発の計画を回し続ける [detail/queue.md](detail/queue.md) |
 | 2 | リリース | [detail/release.md](detail/release.md) |
 | 3 | テスト・CI・マージ | [detail/ci.md](detail/ci.md) |
 | 4 | 作業場所の用意と片付け | [detail/worktree.md](detail/worktree.md) |
@@ -32,3 +32,4 @@ NDF が何をし、どう作られているかを読むための一式である�
 | 13 | 会話で進める開発の工程（置き換えて消す） | [detail/legacy-workflow.md](detail/legacy-workflow.md) |
 | 14 | 複数の AI によるレビューとリファクタリング（置き換えて消す） | [detail/legacy-review.md](detail/legacy-review.md) |
 | 15 | E2E テストの計画・実装・証跡（別のプラグイン playwright-kit） | [detail/playwright-kit.md](detail/playwright-kit.md) |
+| 16 | 判断の材料を持つ質問 | [detail/ask.md](detail/ask.md) |

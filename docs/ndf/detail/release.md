@@ -90,7 +90,7 @@ sequenceDiagram
 
 同じファイルの `debt` は、`ndf run --release` が出した後に負債を測る範囲と上限である。測り方と起票は [自動開発](run.md#負債を測る) にある。ai-plugins は `plugins/ndf/src` だけを測り、検査の上限を並べた `ratchet.json` のような `.json` のデータを `exclude` で外す。コードではないデータの増減を負債と数えないためである。
 
-`queue` は、`ndf queue` が判断を回す起点の値である。意味と測り方は [並行開発の計画](queue.md#判断を回す起点) にある。
+`queue` は、`ndf queue` が判断を回す起点の値（[判断を回す起点](queue.md#判断を回す起点)）、同じ失敗で流すのをやめる回数（[同じ失敗が続いたとき](queue.md#同じ失敗が続いたとき)）、だれが作成した Issue を流してよいか（[作成者で絞る](queue.md#作成者で絞る)）である。
 
 ai-plugins は `report` に、ベンチマークのリポジトリ（[開発指針](../../development-guideline.md#ndf-を使うリポジトリベンチマーク)）との照合を置いている。`scripts/check-benchmark-repos.py` が、一覧（`scripts/benchmark-repos.json`）の各リポジトリの NDF の設定と文書を浅く取り、設定がスキーマに通るかと、文書が指す Skill・サブコマンドが NDF にあるかを表にする。食い違いと読めなかったリポジトリは載せるだけで、終了コードは 0 にする。機能を消す変更がベンチマークを壊していないかを、リリースのたびに人が見られるようにするためで、止める判断は人に残す。
 

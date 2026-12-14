@@ -5,11 +5,85 @@
   "description": "ndf run の AI の工程（コードを書く・失敗を直す）が返す JSON",
   "type": "object",
   "additionalProperties": false,
-  "required": ["summary", "pr_title", "blocked", "unmet"],
+  "required": ["summary", "pr_title", "blocked", "unmet", "approval_material"],
   "properties": {
     "summary": {"type": "string", "description": "変えた理由・変わること・確かめたこと。PR の本文になる"},
     "pr_title": {"type": "string", "description": "PR の題（1 行）"},
     "blocked": {"type": ["string", "null"], "description": "進められない理由。進められたら null"},
-    "unmet": {"type": "array", "items": {"type": "string"}, "description": "この作業で満たせなかった受け入れ条件（Issue の操作が必要なものなど）。すべて満たしたら空。空でなければ PR はマージしても Issue は閉じない"}
+    "unmet": {"type": "array", "items": {"type": "string"}, "description": "この作業で満たせなかった受け入れ条件（Issue の操作が必要なものなど）。すべて満たしたら空。空でなければ PR はマージしても Issue は閉じない"},
+    "approval_material": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["behavior", "impact", "criteria", "unverified", "rollback"],
+      "description": "人が承認で読む材料。設計とコードを書く工程だけが書き、失敗を直す工程と文書の工程は null。調べても分からない項目は、推測や空で埋めずに null にする",
+      "properties": {
+        "behavior": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["before", "after"],
+          "description": "変わる動作。利用者から見える言葉で書く（関数名やファイル名で書かない）。利用者から見える動作が変わらなければ、そう書く",
+          "properties": {"before": {"type": "string", "minLength": 1, "description": "変更前"}, "after": {"type": "string", "minLength": 1, "description": "変更後"}}
+        },
+        "impact": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["changed", "areas"],
+          "description": "影響する範囲",
+          "properties": {
+            "changed": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}, "description": "変わる所（画面・コマンド・処理など）"},
+            "areas": {
+              "type": "array",
+              "minItems": 3,
+              "description": "API・データ・設定の 3 つを 1 件ずつ",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["area", "result", "detail"],
+                "properties": {
+                  "area": {"enum": ["api", "data", "config"]},
+                  "result": {"enum": ["changed", "unchanged", "unchecked"], "description": "変わる・変わらないと確かめた・確かめていない"},
+                  "detail": {"type": "string", "minLength": 1, "description": "何が変わるか・どう確かめたか・なぜ確かめていないか"}
+                }
+              }
+            }
+          }
+        },
+        "criteria": {
+          "type": ["array", "null"],
+          "description": "Issue の受け入れ条件ごとの可否。受け入れ条件が無ければ空。設計の工程では null",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["criterion", "met", "test"],
+            "properties": {
+              "criterion": {"type": "string", "minLength": 1},
+              "met": {"type": "boolean"},
+              "test": {"type": "string", "minLength": 1, "description": "確かめたテストの名前。テストが無ければ確かめた方法、満たしていなければその理由"}
+            }
+          }
+        },
+        "unverified": {
+          "type": ["array", "null"],
+          "description": "確かめていないこと。無いと言い切れるときだけ空",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["what", "impact"],
+            "properties": {"what": {"type": "string", "minLength": 1}, "impact": {"type": "string", "minLength": 1, "description": "問題が起きたときの影響"}}
+          }
+        },
+        "rollback": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["steps", "minutes", "data_change"],
+          "description": "元に戻す方法",
+          "properties": {
+            "steps": {"type": "string", "minLength": 1, "description": "手順"},
+            "minutes": {"type": "integer", "minimum": 0, "description": "目安の時間（分）"},
+            "data_change": {"type": "boolean", "description": "データの変更があるか。あれば、データの戻し方も steps に書く"}
+          }
+        }
+      }
+    }
   }
 }
