@@ -126,9 +126,9 @@ def test_declared_columns_set_the_order_and_headings(tty):
     ]
     result.emit(result.result("relay", "ok", "登録", items=rows), columns=account_table.LIST_COLUMNS)
     head, _, row, relogin = tty.getvalue().splitlines()[2:6]
-    assert head.split() == ["名前", "5h", "7d", "月の額", "状態", "次のリセット", "取得時刻"]
+    assert head.split() == ["名前", "5h", "7d", "月の額", "状態", "5hリセット", "7dリセット", "取得"]
     assert row.split()[:6] == ["*", "main", "12%", "79%", "-", "使える"]
-    assert relogin.split() == ["sub", "-", "-", "-", "要再登録", "-", "-"]
+    assert relogin.split() == ["sub", "-", "-", "-", "要再登録", "-", "-", "-"]
 
 
 @pytest.mark.parametrize("given", [["--output-format=json"], ["--output-format", "json"]])

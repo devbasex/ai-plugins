@@ -6439,6 +6439,18 @@
       "source": "docs/specifications/ndf-relay-account-switching.md"
     },
     {
+      "term": "起動の見込みの量",
+      "context": "ndf-relay",
+      "meaning": "起動 1 つが 5 時間と 7 日の窓それぞれで使う見込みの使用率（百分率の点）。ndf run の 1 回の呼び出し（call）は小さく、直接対話の会話 1 本（talk）は大きい。値は contracts/limits/relay.launch-need.json の 1 か所に置く",
+      "source": "plugins/ndf/skills/development-workflow/references/relay-accounts.md"
+    },
+    {
+      "term": "入りきる",
+      "context": "ndf-relay",
+      "meaning": "起動の見込みの量と、同時に動いている起動（使用の届けで数える）の見込みの合計を、5 時間と 7 日のそれぞれの使用率に足して 100% を超えないこと。入りきるアカウントを先に、その中は 7 日の窓のリセットの早い順に選ぶ",
+      "source": "plugins/ndf/skills/development-workflow/references/relay-accounts.md"
+    },
+    {
       "term": "切り替えの余裕",
       "context": "ndf-relay",
       "meaning": "今のアカウントが最良の候補と同じ選ぶ順の組にあれば替えない、という切り替えを抑える条件",
@@ -9235,6 +9247,13 @@
       "meaning": "GitHub の Issue の依存の機能で、ある Issue が前提にする別の Issue を指すリンク。ndf queue は判断の AI が見つけた意味の依存をここへ足し（足すだけで消さない）、開いた blocked by が残る Issue をどのマシンでも流さない",
       "source": "plugins/ndf/src/ndf/domains/queue/plan.py",
       "code": "blocked_by"
+    },
+    {
+      "term": "起票元",
+      "context": "ndf-parallel",
+      "meaning": "ndf queue が利用先のリポジトリで見つけた NDF の不具合を NDF のリポジトリへ起票したときの、起票したリポジトリ（owner/name）。本文の先頭とラベル `ndf: from <リポジトリ>` に残し、マシンの名前は使わない。起票元を計画に持つマシンはその Issue を先に流し、ほかのマシンは空いたときだけ流す",
+      "source": "plugins/ndf/src/ndf/domains/queue/world.py",
+      "code": "from_label"
     }
   ]
 }

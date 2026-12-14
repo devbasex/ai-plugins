@@ -17,6 +17,8 @@ from ndf.domains.queue import plan, trigger
 from ndf.domains.run import record
 
 MAIN = "/repo/a"
+MATERIAL = {"what": "本番へのマージ", "pulls": ["https://github.com/o/r/pull/9"], "head": "abc", "risks": ["無し"]}
+WAITING = ("waiting", "approve_merge", "本番へのマージの承認を待っている")
 LIMITS = {"changed_lines": 1000, "merged_pulls": 10, "elapsed_hours": 24, "same_failures": 2}
 
 
@@ -39,9 +41,11 @@ def answer(**over: Any) -> dict[str, Any]:
         "append": [],
         "queue": [],
         "ask": [],
+        "approvals": [],
         "blocked_by": [],
         "release": None,
         "release_answered": False,
+        "ndf_bugs": [],
         "evidence": "値",
         **over,
     }
@@ -109,6 +113,12 @@ class Fake:
 
     def launch(self, main: str, number: int) -> None:
         self.calls.append(("launch", number))
+
+    def approval(self, main: str, number: int) -> dict[str, Any]:
+        return dict(MATERIAL)
+
+    def answer(self, main: str, number: int, approved: bool, reason: Optional[str]) -> None:
+        self.calls.append(("answer", number, approved, reason))
 
     def release(self, main: str, level: str) -> None:
         self.calls.append(("release", level))
@@ -593,7 +603,7 @@ def test_すべてのアカウントが上限の間は新しい_ndf_run_を始�
     assert (done[0]["repos"][MAIN]["running"], done[0]["repos"][MAIN]["queue"]) == ([2], [3])
 
 
-def test_すべてのアカウントが閾値の外なら同時に流す数を減らす(tmp_path: Path) -> None:
+def test_すべてのアカウントが見込みの量を残りに入れられなければ同時に流す数を減らす(tmp_path: Path) -> None:
     world = Fake([answer(queue=[1, 2, 3])], concurrency=3)
     world.accounts = [_account("a", near=True), _account("b", limited=True)]
     state = plan.turn(tmp_path, world, [MAIN])
@@ -601,7 +611,158 @@ def test_すべてのアカウントが閾値の外なら同時に流す数を�
     assert state["usage"] == {"state": plan.NEAR, "slots": plan.NEAR_SLOTS, plan.RESETS: None}
 
 
-def test_使用率で絞るのはすべてのアカウントが閾値の外か上限のときだけ() -> None:
+def test_使用率で絞るのはすべてのアカウントが見込みの量を残りに入れられないか上限のときだけ() -> None:
     assert plan.throttle([], 3) is None  # 登録簿にアカウントが無い
     assert plan.throttle([_account("a", near=True), _account("b")], 3) is None  # 1 つでも余裕があれば絞らない
     assert plan.throttle([_account("a", limited=True)], 3) == {"state": plan.LIMITED, "slots": 0, plan.RESETS: None}  # 時刻が分からない
+
+
+FAC, NDF = "/repo/fac", "/repo/ai"
+NAMES = {FAC: "o/fac", NDF: "devbasex/ai-plugins"}
+
+
+class Marked(Fake):
+    """リポジトリごとに回答・起票元のラベル・blocked by を持つ偽の外の口。NDF の不具合の起票は blocked by を足して 950 を返す（#5897）。"""
+
+    def __init__(self, answers: dict[str, list[dict[str, Any]]], concurrency: int = 1):
+        super().__init__([], concurrency)
+        self.by_main = {main: list(got) for main, got in answers.items()}
+        self.foreign: dict[str, list[dict[str, Any]]] = {}
+        self.blockers: dict[str, list[int]] = {}  # GitHub の開いた blocked by が残る Issue
+
+    def blocked(self, main: str) -> list[int]:
+        return list(self.blockers.get(main, []))
+
+    def materials(self, main: str, entry: Any, looked: Any, wishes: Any) -> dict[str, Any]:
+        got = super().materials(main, entry, looked, wishes)
+        return {**got, "repo": NAMES[main], "foreign": self.foreign.get(main, [])}
+
+    def judge(self, main: str, materials: Any) -> tuple[dict[str, Any], float]:
+        self.calls.append(("judge", main))
+        return self.by_main[main].pop(0), 0.5
+
+    def report_ndf(self, main: str, source: int, title: str, text: str) -> int:
+        self.calls.append(("report_ndf", main, source, title, text))
+        self.blockers.setdefault(main, []).append(source)  # 止まった Issue の blocked by に入る
+        return 950
+
+
+def _bug(issue: int) -> dict[str, Any]:
+    return {
+        "issue": issue,
+        "title": "ndf run: 検査が工程の外のファイルで落ちる",
+        "body": "検査の範囲が誤る",
+        "evidence": "工程 check の理由",
+    }
+
+
+def test_NDF_の不具合と判断した止まりは起票し_止まった_Issue_を_blocked_by_が外れるまで流さない(tmp_path: Path) -> None:
+    world = Marked({FAC: [answer(queue=[3, 4]), answer(queue=[3, 4], ndf_bugs=[_bug(3)]), answer(queue=[3])]})
+    plan.turn(tmp_path, world, [FAC])
+    world.calls.clear()
+    world.states[3] = ("stopped", "check", "検査が落ちた")
+    state = plan.turn(tmp_path, world)
+    report = [c for c in world.calls if c[0] == "report_ndf"]
+    assert len(report) == 1 and report[0][1:4] == (FAC, 3, "ndf run: 検査が工程の外のファイルで落ちる")
+    assert "工程 check の理由" in report[0][4]  # 判断の根拠も本文に載る
+    entry = state["repos"][FAC]
+    assert (entry["queue"], entry["running"], entry["stuck"]) == ([], [4], [])  # 判断が 3 を戻しても流さない
+    assert entry["blocked"] == [3]  # GitHub の blocked by を読み直す前から流さない
+    world.calls.clear()
+    world.states[4] = ("done", None, None)
+    state = plan.turn(tmp_path, world)  # 待ち行列が空いて判断し直す。blocked by が残る 3 は流さない
+    assert [c for c in world.calls if c[0] == "launch"] == []
+    assert (state["repos"][FAC]["queue"], state["repos"][FAC]["blocked"]) == ([], [3])
+
+
+def test_起票元を計画に持つマシンは起票した_NDF_の_Issue_を先に流す(tmp_path: Path) -> None:
+    world = Marked({FAC: [answer()], NDF: [answer(queue=[20, 950])]})
+    world.foreign[NDF] = [{"issue": 950, "from": "o/fac", "at": datetime.now(timezone.utc).isoformat()}]
+    state = plan.turn(tmp_path, world, [FAC, NDF])
+    assert [c for c in world.calls if c[0] == "launch"] == [("launch", 950)]
+    assert state["repos"][NDF]["queue"] == [20]
+
+
+def test_ほかのリポジトリが起票した_Issue_は後ろに置き_流す_Issue_が尽きてスロットが空いたときだけ流す(tmp_path: Path) -> None:
+    world = Marked({NDF: [answer(queue=[950, 20])]})
+    world.foreign[NDF] = [{"issue": 950, "from": "o/fac", "at": datetime.now(timezone.utc).isoformat()}]
+    plan.turn(tmp_path, world, [NDF])
+    assert [c for c in world.calls if c[0] == "launch"] == [("launch", 20)]
+    world.calls.clear()
+    world.states[20] = ("done", None, None)
+    state = plan.turn(tmp_path, world)
+    assert world.calls == [("launch", 950)]
+    assert state["repos"][NDF]["running"] == [950]
+
+
+def test_ほかのリポジトリが起票した_Issue_でも起票から長く開いていればほかと同じ順で流す(tmp_path: Path) -> None:
+    world = Marked({NDF: [answer(queue=[950, 20])]})
+    old = datetime.now(timezone.utc) - timedelta(seconds=plan.limits.seconds(plan.FOREIGN) + 60)
+    world.foreign[NDF] = [{"issue": 950, "from": "o/fac", "at": old.isoformat()}]
+    plan.turn(tmp_path, world, [NDF])
+    assert [c for c in world.calls if c[0] == "launch"] == [("launch", 950)]
+
+
+def _wait_for(folder: Path, done: Any) -> None:
+    end = time.monotonic() + 30
+    while not ((found := plan.last_cycle(folder)) and found.data and done(found.data)):
+        assert time.monotonic() < end
+        time.sleep(0.05)
+
+
+def test_承認待ちの_Issue_は材料を添えて人に質問し_要望で承認すると_approve_を付けて流し直しマージまで進む(tmp_path: Path) -> None:
+    import threading
+
+    approve = [{"issue": 1, "approved": True, "reason": None}]
+    world = Fake([answer(queue=[1, 2]), answer(approvals=approve)], concurrency=2)
+    plan.turn(tmp_path, world, [MAIN])
+    world.calls.clear()
+    world.states[1] = WAITING  # 運用中のフェーズで、本番へのマージの前に承認を待つ
+    done: list[dict[str, Any]] = []
+    resting = threading.Thread(target=lambda: done.append(plan.turn(tmp_path, world)))
+    resting.start()
+    _wait_for(tmp_path, lambda data: data["repos"][MAIN]["approvals"])
+    entry = plan.last_cycle(tmp_path).data["repos"][MAIN]
+    assert [(a["issue"], a["approval"]) for a in entry["approvals"]] == [(1, MATERIAL)]  # 承認の材料を添えて質問する
+    assert "#1 を承認する" in entry["approvals"][0]["question"]
+    assert (entry["running"], entry["failures"]) == ([2], {})  # 失敗として数えない
+    assert world.calls == []  # 人の回答が無い間は判断も流し直しもしない
+    assert plan.send_message(tmp_path, {"kind": "request", "repo": MAIN, "text": "#1 を承認する", "at": "t"}) is not None
+    resting.join(60)
+    assert world.calls == [("judge", ("出来事: 人の要望: #1 を承認する",)), ("answer", 1, True, None)]
+    entry = done[0]["repos"][MAIN]
+    assert (entry["approvals"], entry["answers"], entry["running"]) == ([], [], [2, 1])
+    world.states[1] = ("done", "merge", None)  # 承認を受けた ndf run がマージまで進んだ
+    state = plan.turn(tmp_path, world)
+    assert state["repos"][MAIN]["running"] == [2]
+
+
+def test_却下の回答は理由を添えて_reject_で流し直す(tmp_path: Path) -> None:
+    import threading
+
+    reject = [{"issue": 1, "approved": False, "reason": "文言を直す"}]
+    world = Fake([answer(queue=[1]), answer(approvals=reject)], concurrency=1)
+    plan.turn(tmp_path, world, [MAIN])
+    world.states[1] = WAITING
+    resting = threading.Thread(target=lambda: plan.turn(tmp_path, world))
+    resting.start()
+    _wait_for(tmp_path, lambda data: data["repos"][MAIN]["approvals"])
+    assert plan.send_message(tmp_path, {"kind": "request", "repo": MAIN, "text": "#1 は却下。文言を直す", "at": "t"}) is not None
+    resting.join(60)
+    assert world.calls[-1] == ("answer", 1, False, "文言を直す")
+
+
+def test_人の回答が無い間は_AI_が承認と回答しても承認を書かず_ほかの_Issue_は流し続ける(tmp_path: Path) -> None:
+    made_up = [{"issue": 1, "approved": True, "reason": None}]
+    world = Fake([answer(queue=[1, 2, 3]), answer(approvals=made_up, queue=[1, 3])], concurrency=2)
+    plan.turn(tmp_path, world, [MAIN])
+    world.calls.clear()
+    world.states[1] = WAITING
+    world.lines = 1200  # 要望は無いが、変更の量が起点を超えて判断が回る
+    state = plan.turn(tmp_path, world)
+    entry = state["repos"][MAIN]
+    assert not any(c[0] == "answer" for c in world.calls)
+    assert [a["issue"] for a in entry["approvals"]] == [1] and entry["answers"] == []
+    assert "#1 への承認の回答" in state["judgments"][-1]["errors"][0]
+    assert ("launch", 3) in world.calls  # 承認待ちの 1 は待ち行列へ戻さず、空いたスロットに 3 を流す
+    assert (entry["running"], entry["queue"]) == ([2, 3], [])

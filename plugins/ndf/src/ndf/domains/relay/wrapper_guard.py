@@ -7,7 +7,7 @@
   描き直しとして、このセグメントでは見ない。既定のログインと従量の接続と、使用率を取らないラッパー（`fetch` が None）は API の結果が無いので、画面の上限の行で決める
   （取得の記録が上限なら子が静かなときも上限とし、上限を見た後の取得が届くまでは今のアカウントを上限として判断する）。
   一度上限と判断したら `Section.limit_at` で引き継ぎ、解けた後も子が静かな間は再開先を判断する（解けたら同じアカウントで再開する）
-- 見回り（`_guard_pick`）: 今が閾値の外側か従量の接続のときに `choose` の `running` を呼ぶ
+- 見回り（`_guard_pick`）: 今が従量の接続のときに `choose` の `running` を呼ぶ（登録済みアカウントは上限まで替えない。#5933）
 - 止めてよい時点（`_safe_point`）: 静かな時間・回答待ちの質問が無い・会話の記録の最後が終わった応答で、最後の入力より後
 
 替えるときは、子を止める前に起動の要求（`Choice`）を確定して `Section.choice` に残す（`_confirm`）。子を止める経路
@@ -19,7 +19,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from ndf.domains.relay import account_decide, accounts, launch_inputs, observe, signals
+from ndf.domains.relay import account_choice, account_decide, accounts, launch_inputs, observe, signals
 from ndf.domains.relay.account_decide import Pick
 from ndf.domains.relay.launch_target import Choice
 
@@ -63,9 +63,9 @@ class GuardSteps:
                 rows += [] if any(r.name == sec.account for r in rows) else [mine]
             # 認証の失敗を確かめたセグメントでは、今のアカウントを候補から除く（解けても同じアカウントで再開しない）
             candidates = [n for n in inputs.candidates() if sec.auth_at is None or n != sec.account]
-            return account_decide.choose(
-                "limit", sec.account, rows, account_decide.Pool(candidates, inputs.fallbacks(), explicit=self._explicit()), self.s.guards
-            )
+            busy = account_choice.busy(self.store, candidates)
+            pool = account_decide.Pool(candidates, inputs.fallbacks(), explicit=self._explicit(), busy=busy)
+            return account_decide.choose("limit", sec.account, rows, pool, self.s.need)
 
         pick = self._confirm(sec, "limit", now, judge)
         # 認証に失敗したアカウントはリセットを待っても再開できない。替え先が無ければ認証の判断（stalled と直し方の 1 行）へ進める
@@ -128,16 +128,16 @@ class GuardSteps:
         return mine is not None and (mine.limited or t.account in usage.spent)
 
     def _guard_pick(self, sec: Section, now: float) -> Optional[Pick]:
-        """見回りの判断。今が閾値の外側か従量の接続のときだけ候補を読み、`choose` の `running` を呼ぶ。"""
-        usage = self._inputs(now, False).usage
-        mine = next((u for u in (usage.rows if usage is not None else []) if u.name == sec.account), None)
-        if sec.account is None or (not account_decide.metered(sec.account) and account_decide.inside(mine, self.s.guards)):
+        """見回りの判断。今が従量の接続のときだけ候補を読み、`choose` の `running` を呼ぶ。
+
+        登録済みアカウントの会話は、実際に上限に当たるまで替えない（上限の後は `_limit_pick`。#5933）。"""
+        if sec.account is None or not account_decide.metered(sec.account):
             return None
 
         def judge(inputs: launch_inputs.Inputs) -> Pick:
             rows = inputs.usage.rows if inputs.usage is not None else []
             return account_decide.choose(
-                "running", sec.account, rows, account_decide.Pool(inputs.candidates(), explicit=self._explicit()), self.s.guards
+                "running", sec.account, rows, account_decide.Pool(inputs.candidates(), explicit=self._explicit()), self.s.need
             )
 
         return self._confirm(sec, "guard", now, judge)

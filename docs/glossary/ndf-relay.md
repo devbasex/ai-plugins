@@ -90,6 +90,8 @@
 | 起動の前の用意 | — | 登録済みアカウントで子を起動する前に、そのアカウントが使えるかを確かめ、アカウントの設定ディレクトリの symlink を張り、共有する設定の部分を同期すること | — | — | `docs/specifications/ndf-relay-account-config-dir.md` |
 | 外した間 | — | 認証の失敗を見たアカウントを替え先と指定の候補から外す 1 時間。状態の保存先の relay/accounts/held.json が終わりの時刻を持つ | — | — | `docs/specifications/ndf-relay-account-switching.md` |
 | 選ぶ順の組 | — | 上限でない登録済みアカウントを使用率で分けた 4 つの組。余裕の組（5 時間が閾値 A より下で 7 日が閾値 B より下）・使用率の分からないもの・B 越えの組（7 日が B 以上 C より下）・使い切りの組（5 時間が A 以上か 7 日が C 以上）の順に選ぶ。同じ組では 7 日の窓のリセットの早いものが先 | — | — | `docs/specifications/ndf-relay-account-switching.md` |
+| 起動の見込みの量 | — | 起動 1 つが 5 時間と 7 日の窓それぞれで使う見込みの使用率（百分率の点）。ndf run の 1 回の呼び出し（call）は小さく、直接対話の会話 1 本（talk）は大きい。値は contracts/limits/relay.launch-need.json の 1 か所に置く | — | — | `plugins/ndf/skills/development-workflow/references/relay-accounts.md` |
+| 入りきる | — | 起動の見込みの量と、同時に動いている起動（使用の届けで数える）の見込みの合計を、5 時間と 7 日のそれぞれの使用率に足して 100% を超えないこと。入りきるアカウントを先に、その中は 7 日の窓のリセットの早い順に選ぶ | — | — | `plugins/ndf/skills/development-workflow/references/relay-accounts.md` |
 | 切り替えの余裕 | — | 今のアカウントが最良の候補と同じ選ぶ順の組にあれば替えない、という切り替えを抑える条件 | — | — | `docs/specifications/ndf-relay-account-switching.md` |
 | 止めてよい時点 | — | ラッパーがセグメントの途中で子を止めてアカウントを替えてよい時点。子の出力が静かな時間止まり、回答待ちの質問が無く、会話の記録の最後が終わった応答（結果を待つ Tool の呼び出しが無い）で、その応答がラッパーの最後の入力より後の時点 | — | — | `docs/specifications/ndf-relay-account-switching.md` |
 | 最後の砦 | — | 上限で停まった子を、上限でない登録済みアカウント・従量の接続（保存した設定・API キー）・最も早く上限が解けるアカウントの順に、人の入力無しで同じ会話へ戻すラッパーの振る舞い | — | — | `docs/specifications/ndf-relay-account-switching.md` |

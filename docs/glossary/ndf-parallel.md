@@ -143,3 +143,4 @@
 | 確かめ待ち | `verifying` | ndf queue で、ndf run が partial（マージしたが満たしていない受け入れ条件が残った）で終わった Issue を、閉じず流し直さず待ち行列の外に置いた状態。Issue の本文の `## 進行` に確かめの結果が書かれると外れる | — | — | `plugins/ndf/src/ndf/domains/queue/plan.py` |
 | Issue のロック | `refs/ndf/lock` | ndf run が工程を始めるときに Issue に掛け、done・partial で外す、マシン間の期限つきのマーカー（git ref refs/ndf/lock/<番号>）。指すコミットにマシンの名前・掛けた時刻・期限を持つ。待ち行列に並べただけの Issue には掛けない。期限の切れたロックは別のマシンが取り直す | — | — | `plugins/ndf/src/ndf/domains/run/lock.py` |
 | Issue の依存（blocked by） | `blocked_by` | GitHub の Issue の依存の機能で、ある Issue が前提にする別の Issue を指すリンク。ndf queue は判断の AI が見つけた意味の依存をここへ足し（足すだけで消さない）、開いた blocked by が残る Issue をどのマシンでも流さない | — | — | `plugins/ndf/src/ndf/domains/queue/plan.py` |
+| 起票元 | `from_label` | ndf queue が利用先のリポジトリで見つけた NDF の不具合を NDF のリポジトリへ起票したときの、起票したリポジトリ（owner/name）。本文の先頭とラベル `ndf: from <リポジトリ>` に残し、マシンの名前は使わない。起票元を計画に持つマシンはその Issue を先に流し、ほかのマシンは空いたときだけ流す | — | — | `plugins/ndf/src/ndf/domains/queue/world.py` |

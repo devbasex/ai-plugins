@@ -5,7 +5,7 @@
   "description": "1 つのリポジトリの状況を材料に、Issue のやる・やらない・まとめる・順番・バージョンを出すかを決めた回答（#5880）。作る・消すは ndf queue のスクリプトが行う",
   "type": "object",
   "additionalProperties": false,
-  "required": ["close", "merge", "append", "queue", "ask", "blocked_by", "release", "release_answered", "evidence"],
+  "required": ["close", "merge", "append", "queue", "ask", "approvals", "blocked_by", "release", "release_answered", "ndf_bugs", "evidence"],
   "properties": {
     "close": {
       "type": "array",
@@ -65,6 +65,20 @@
         }
       }
     },
+    "approvals": {
+      "type": "array",
+      "description": "承認を待つ Issue（plan の approvals）への人の回答。wishes がその Issue を #番号 で挙げて承認・却下と回答したときだけ書く。回答が無ければ空。AI が回答を作らない",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["issue", "approved", "reason"],
+        "properties": {
+          "issue": {"type": "integer"},
+          "approved": {"type": "boolean", "description": "承認なら true、却下なら false"},
+          "reason": {"type": ["string", "null"], "description": "却下の理由（要望に書かれた理由）。承認なら null"}
+        }
+      }
+    },
     "blocked_by": {
       "type": "array",
       "description": "見つけた意味の順序。issue は by の結果を前提にする。ndf queue が GitHub の Issue の依存（blocked by）へ足し、by が閉じるまでどのマシンの queue も issue を流さない。足すだけで、既にある依存は書かない",
@@ -81,6 +95,21 @@
     },
     "release": {"type": ["string", "null"], "enum": ["patch", "minor", "major", null], "description": "バージョンを出すならそのバージョン種別。出さなければ null。patch は ndf queue がそのまま出し、minor・major は人に問う（plan の release_ask）。版数を持たないリポジトリ（rules.release.versioned が false）は本番へ出すなら patch"},
     "release_answered": {"type": "boolean", "description": "plan の release_ask（バージョンを出すかの質問）への人の回答が wishes にあれば true。release はその回答のバージョン種別（まだ出さないなら null）。回答が無ければ false"},
+    "ndf_bugs": {
+      "type": "array",
+      "description": "止まりの理由が NDF（ndf run・ndf queue などの工程）の不具合と判断した止まった Issue。ndf queue が NDF のリポジトリ（公開）へ起票し（同じ題の開いた Issue があれば本文に追記）、止まった Issue の blocked by に足して、直しが閉じるまで流さない（#5897）。queue には入れない",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["issue", "title", "body", "evidence"],
+        "properties": {
+          "issue": {"type": "integer", "description": "止まった Issue"},
+          "title": {"type": "string", "minLength": 1, "description": "NDF の不具合の題。同じ形の不具合には同じ題を付ける（題で 2 回目を見分けて追記する）"},
+          "body": {"type": "string", "minLength": 1, "description": "NDF の何がどう誤ったか。利用先の業務の中身・組織名・環境の値（パス・ホスト名・アカウント）は書かない"},
+          "evidence": {"type": "string", "minLength": 1, "description": "NDF の不具合と判断した根拠の値（工程・止まりの理由・NDF のファイル）"}
+        }
+      }
+    },
     "evidence": {"type": "string", "minLength": 1, "description": "順番・バージョンを出すかを決めた根拠の値"}
   }
 }

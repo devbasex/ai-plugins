@@ -356,6 +356,11 @@ def live_leases(store: Path, name: str) -> list[dict[str, Any]]:
     return out
 
 
+def alive_leases(store: Path, name: str) -> list[dict[str, Any]]:
+    """生きている使用の届け（`_scan_leases`）。消さず、登録の排他を取らずに読む（選ぶときの同時に動いているものの数え。#5933）。"""
+    return [row for _, row in _scan_leases(store, name) if row is not None]
+
+
 def any_live_lease(store: Path, name: str) -> bool:
     """生きている使用の届けが 1 件でもあるか（`_scan_leases`）。最初の 1 件で打ち切り、残骸を消さない（消すのは `live_leases`）。
 

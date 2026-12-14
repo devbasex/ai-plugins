@@ -378,8 +378,10 @@ def test_i13_guard_comes_after_the_marker_question_and_limit_and_is_cut_by_the_s
         assert got.reason == switch_decide.ACTIVE
 
 
-G = account_decide.Guards(85.0, 90.0)  # 閾値 A・C（`contracts/limits/` の既定）
+G = account_decide.Need(5.0, 1.0)  # ndf run の 1 回の呼び出しの見込み（`relay.launch-need` の call の既定）
+TALK = account_decide.Need(40.0, 15.0)  # 直接対話の会話 1 本の見込み（talk の既定）
 R = 1_800_000_000.0  # 7 日の窓のリセットの時刻の基準
+H = 3600.0
 GONE = Usage("gone", None, None, None, None, True)  # 使用率は分からないが上限
 choose = account_decide.choose
 
@@ -389,22 +391,79 @@ def use(name, five=None, seven=None, resets=None, limited=False):
     return Usage(name, percent, five, seven, resets, limited)
 
 
-def test_4404_inside_reads_the_five_hour_and_weekly_windows_against_a_and_c():
-    assert account_decide.inside(None, G)  # 使用率の分からないものは内側
-    assert account_decide.inside(use("a", 84, 89), G)
-    assert not account_decide.inside(use("a", 85, 10), G)
-    assert not account_decide.inside(use("a", 10, 90), G)
-    assert not account_decide.inside(use("a", 10, 10, limited=True), G)
+def test_5933_fits_reads_the_need_and_the_busy_against_both_windows():
+    assert account_decide.fits(None, TALK)  # 使用率の分からないものは入る
+    assert account_decide.fits(use("a", 95, 99), G)
+    assert not account_decide.fits(use("a", 96, 10), G)  # 5 時間の残りに入らない
+    assert not account_decide.fits(use("a", 10, 90), TALK)  # 7 日の残りに入らない
+    assert not account_decide.fits(use("a", 10, 80), G, account_decide.Need(0.0, 20.0))  # 同時に動いているものを先に引く
+    assert not account_decide.fits(use("a", 10, 10, limited=True), G)
 
 
-def test_4404_ranked_puts_inside_then_explicit_then_headroom_and_drops_limited():
-    rows = [use("busy", 10, 79), use("calm", 5, 32), use("over", 86, 10), use("full", 10, 100, limited=True), GONE]
-    names = ["busy", "calm", "over", "full", "gone", "unknown"]
-    assert account_decide.ranked(None, rows, names, G) == ["calm", "busy", "unknown", "over"]
-    assert account_decide.ranked(None, rows, names, G, explicit=("", "busy")) == ["busy", "calm", "unknown", "over"]
-    assert account_decide.ranked(None, rows, names, G, explicit=("over",)) == ["calm", "busy", "unknown", "over"]  # 外側の明示は内側より後
-    assert account_decide.ranked("calm", rows, names, G) == ["busy", "unknown", "over"]
+def test_5933_ranked_puts_fitting_then_explicit_then_earliest_weekly_reset_and_drops_limited():
+    rows = [
+        use("late", 10, 10, R + 5 * 24 * H),
+        use("early", 10, 80, R + 3 * H),
+        use("over", 97, 10, R),
+        use("full", 10, 100, R, limited=True),
+        use("idle", 0, 0, None),  # 7 日の窓が始まっていない
+        GONE,
+    ]
+    names = ["late", "early", "over", "full", "idle", "gone", "unknown"]
+    assert account_decide.ranked(None, rows, names, G) == ["early", "late", "idle", "unknown", "over"]
+    assert account_decide.ranked(None, rows, names, G, explicit=("", "late")) == ["late", "early", "idle", "unknown", "over"]
+    assert account_decide.ranked(None, rows, names, G, explicit=("over",)) == [
+        "early",
+        "late",
+        "idle",
+        "unknown",
+        "over",
+    ]  # 入らない明示は後
+    assert account_decide.ranked("early", rows, names, G) == ["late", "idle", "unknown", "over"]
     assert account_decide.ranked(None, rows, [], G) == []  # 候補の外の行を返さない
+
+
+def test_5933_a_small_call_uses_up_the_account_whose_weekly_reset_comes_first():
+    # 受け入れ条件 1: 7 日 90%・3 時間後のリセットと、7 日 10%・5 日後のリセットでは、小さい呼び出しは前者で起動する
+    rows = [use("early", 0, 90, R + 3 * H), use("late", 0, 10, R + 5 * 24 * H)]
+    assert choose("start", None, rows, Pool(["late", "early"]), G).account == "early"
+
+
+def test_5933_a_talk_that_does_not_fit_the_weekly_rest_starts_on_the_other():
+    # 受け入れ条件 2: 見込みが前者の 7 日の残りに入らない起動（対話の会話）は後者で起動する
+    rows = [use("early", 0, 90, R + 3 * H), use("late", 0, 10, R + 5 * 24 * H)]
+    got = choose("start", None, rows, Pool(["late", "early"]), TALK)
+    assert (got.account, got.order) == ("late", ("late", "early"))  # 入らないものは後ろに残す
+
+
+def test_5933_a_five_hour_at_88_is_kept_in_order_and_not_switched_by_the_patrol():
+    # 受け入れ条件 3: 5 時間が 88% でも、見込みが 5 時間の残りに入れば並びの順で選ばれ、見回りで替わらない
+    rows = [use("hot", 88, 50, R + 3 * H), use("cool", 0, 10, R + 5 * 24 * H)]
+    assert choose("start", None, rows, Pool(["cool", "hot"]), G).account == "hot"
+    keep = choose("running", "hot", [use("hot", 99, 99, R + 3 * H), rows[1]], Pool(["cool", "hot"]), G)
+    assert (keep.kind, keep.account) == ("keep", "hot")
+
+
+def test_5933_five_starts_at_once_put_on_an_account_only_as_many_as_fit():
+    # 受け入れ条件 4: 同時に 5 本起動するとき、見込みの合計が残りを超えるアカウントには入りきる本数だけが割り当たる
+    need = account_decide.Need(5.0, 3.0)
+    rows = [use("early", 0, 90, R + 3 * H), use("late", 0, 10, R + 5 * 24 * H)]
+    busy: dict[str, list] = {}
+    got = []
+    for _ in range(5):
+        pick = choose("start", None, rows, Pool(["early", "late"], busy=busy), need)
+        busy.setdefault(pick.account, []).append(need)
+        got.append(pick.account)
+    assert got == ["early", "early", "early", "late", "late"]  # 7 日の残り 10 に 3 ずつは 3 本まで
+
+
+def test_5933_an_account_whose_weekly_window_has_not_started_waits_while_others_are_usable():
+    # 受け入れ条件 5: 7 日の窓が始まっていないアカウントは、ほかが使えるうちは選ばれない
+    rows = [use("idle", 0, 0, None), use("busy", 50, 70, R + 6 * 24 * H)]
+    assert choose("start", None, rows, Pool(["idle", "busy"]), G).account == "busy"
+    assert choose("start", None, rows, Pool(["idle", "busy"]), TALK).account == "busy"
+    spent = [rows[0], use("busy", 50, 100, R, limited=True)]
+    assert choose("start", None, spent, Pool(["idle", "busy"]), G).account == "idle"
 
 
 def test_4527_start_picks_the_longest_and_skips_a_limited_pin():
@@ -444,14 +503,14 @@ def test_5215_6_start_tries_only_the_explicit_names_when_nothing_was_fetched(exp
     assert got.order == order and got.kind == ("switch" if order else "keep") and got.account == (order[0] if order else None)
 
 
-def test_4404_running_keeps_inside_and_moves_only_when_it_cannot_continue():
+def test_5933_running_keeps_until_the_limit_and_moves_only_when_it_cannot_continue():
     rows = [use("main", None, 79), use("gmail", None, 32)]
     keep = choose("running", "main", rows, Pool(["main", "gmail"]), G)
     assert (keep.kind, keep.account, keep.order) == ("keep", "main", ("main", "gmail"))  # 区切りで替えない
-    over = [use("main", None, 91), use("gmail", None, 32)]
-    assert choose("running", "main", over, Pool(["main", "gmail"]), G).account == "gmail"
-    both = [use("main", None, 91), use("gmail", 86, 32)]
-    assert choose("running", "main", both, Pool(["main", "gmail"]), G).kind == "keep"  # 内側の候補が無ければ使い切る
+    over = [use("main", 99, 99), use("gmail", None, 32)]
+    assert choose("running", "main", over, Pool(["main", "gmail"]), G).kind == "keep"  # 閾値では替えない
+    full = [use("main", None, 100, limited=True), use("gmail", None, 32)]
+    assert choose("running", "main", full, Pool(["main", "gmail"]), G).account == "gmail"
     assert choose("running", None, rows, Pool(["gmail"]), G).kind == "keep"
     assert choose("running", "metered", over, Pool(["main", "gmail"]), G).account == "gmail"
     assert choose("running", "metered", [use("main", None, 91)], Pool(["main"]), G).account == "main"  # 従量より上限でない登録へ戻る
@@ -465,9 +524,9 @@ def test_4404_limit_keeps_an_account_the_api_does_not_report_limited():
     assert choose("limit", "work1", [], Pool(["work1"]), G).account == "work1"  # 記録の無いものは解けたとして扱う
 
 
-def test_4404_limit_moves_to_the_longest_then_fallbacks_then_waits():
+def test_5933_limit_moves_to_the_earliest_weekly_reset_then_fallbacks_then_waits():
     limited = use("work1", None, 100, limited=True)
-    rows = [limited, use("work2", 86, 10), use("work3", None, 50)]
+    rows = [limited, use("work2", 86, 10, R + 5 * 24 * H), use("work3", None, 50, R + 3 * H)]
     got = choose("limit", "work1", rows, Pool(["work1", "work2", "work3"], ["metered"]), G)
     assert got.order == ("work3", "work2", "metered")
     assert choose("limit", "work1", [limited], Pool(["work1"], ["metered", "key:k1"]), G).order == ("metered", "key:k1")
