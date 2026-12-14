@@ -5,6 +5,7 @@ NDF が何をし、どう作られているかを読むための一式である�
 | 知りたいこと | 文書 |
 | --- | --- |
 | なぜ作り、何ができるか | [要求定義書](requirements.md) |
+| 手続きの目的と、変更ごとに通す手続き | [開発方法論](methodology.md) |
 | 全体の組み立てと、その理由 | [設計書](design.md) |
 | 機能ごとの作りと、その理由 | [詳細設計書](detail/) |
 | コマンドの使い方の例 | [コマンドの見本](mock/ndf-run.md) |
@@ -16,7 +17,7 @@ NDF が何をし、どう作られているかを読むための一式である�
 
 | # | 機能 | 詳細設計書 |
 | --- | --- | --- |
-| 1 | Issue からマージ・リリースまでの自動開発 | [detail/run.md](detail/run.md)・並行開発の計画を回し続ける [detail/queue.md](detail/queue.md) |
+| 1 | Issue からマージ・リリースまでの自動開発 | [detail/run.md](detail/run.md)・人の承認 [detail/approval.md](detail/approval.md)・並行開発の計画を回し続ける [detail/queue.md](detail/queue.md) |
 | 2 | リリース | [detail/release.md](detail/release.md) |
 | 3 | テスト・CI・マージ | [detail/ci.md](detail/ci.md) |
 | 4 | 作業場所の用意と片付け | [detail/worktree.md](detail/worktree.md) |

@@ -30,7 +30,7 @@ from ndf.domains.queue.shape import (
     outside_scope,
     shown_issues,
 )
-from ndf.domains.run import report
+from ndf.domains.run import material, report
 
 # 認証が切れて判断と新しい ndf run を止めている項目の result
 AUTH_STOPPED = "auth_stopped"
@@ -104,7 +104,8 @@ def _repo_items(main: str, entry: Mapping[str, Any], common: list[str]) -> list[
             item["waits"] = _waiting_reasons(entry, number, common)
     if (ask := entry[RELEASE_ASK]) is not None:
         scope = {k: ask[k] for k in ("since", "lines", "pulls")}
-        items.append({"kind": "release", "name": ask["level"], "repo": main, "result": "asking", "reason": ask["question"], **scope})
+        asked = {"kind": "release", "name": ask["level"], "repo": main, "result": "asking", "reason": ask["question"]}
+        items.append({**asked, **scope, **material.release_items(ask)})
     return items
 
 
