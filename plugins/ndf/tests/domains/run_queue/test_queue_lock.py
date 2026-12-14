@@ -106,6 +106,24 @@ def test_並べただけの_Issue_にはロックが掛からない(tmp_path: Pa
     assert set(lock.read_locks(a.g, "origin")) == {1}  # 流している 1 だけ。待ち行列の 2・3 には掛けない
 
 
+def test_期限の切れたロックが多数あっても_queue_が取り直すのは空いたスロットの数まで(tmp_path: Path, origin: Path) -> None:
+    numbers = [1, 2, 3, 4, 5, 6]
+    a = Machine(origin, "a", [answer(queue=numbers)], concurrency=2)
+    for number in numbers:
+        assert lock.take_lock(a.g, "origin", number, "b", datetime(2020, 1, 1, tzinfo=timezone.utc)).lock is not None
+
+    def mine() -> set[int]:
+        return {n for n, held in lock.read_locks(a.g, "origin").items() if held.machine == "a"}
+
+    entry = plan.turn(tmp_path / "qa", a, [MAIN])["repos"][MAIN]
+    assert (entry["running"], entry["queue"], mine()) == ([1, 2], [3, 4, 5, 6], {1, 2})  # 取り直した Issue は流している
+    done = lock.read_locks(a.g, "origin")[1]
+    assert lock.unlock(a.g, "origin", done)  # 1 を流し終えた ndf run がロックを外した
+    a.states[1] = ("done", None, None)
+    entry = plan.turn(tmp_path / "qa", a)["repos"][MAIN]
+    assert (entry["running"], entry["queue"], mine()) == ([2, 3], [4, 5, 6], {2, 3})
+
+
 def test_queue_が見つけた順序は_blocked_by_に入り_別のマシンの_queue_も_blocked_な_Issue_を流さない(tmp_path: Path) -> None:
     found = [{"issue": 2, "by": 1, "evidence": "2 は 1 の関数を使う"}]
     a = Fake([answer(queue=[2, 3], blocked_by=found)], concurrency=2)
