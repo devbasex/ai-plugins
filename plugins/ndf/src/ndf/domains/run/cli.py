@@ -26,7 +26,7 @@ Issue の記録が無い（始める前に止まった）Issue も、止まり�
 別のプロセスが進めている Issue（記録が進行中で、進めていたプロセスが動いている）は進めず、止まりとして返す。
 工程を始める Issue にはマシン間のロック（`lock`。git ref `refs/ndf/lock/<番号>`）を掛け、他のマシンが流している Issue は進めず、
 その理由で止まりとして返す。期限の切れたロックは取り直し、push 済みのブランチがあればそこから続ける。done・partial で外し、止まった
-Issue は掛けたままにする（#5926）。
+Issue は掛けたままにする（#5926）。ロックを取った後に Issue が閉じていれば、流さずにロックを外して `skipped_closed` で返す（#5979）。
 工程の境目で NDF の導入に新しいバージョンがあれば、新しい工程を始めずに止まり、終了コードの表の `relaunch` で終わる（#5856）。
 結果は `stopped`（`cause.kind` が `relaunch`）で、バージョンと新しい `bin/ndf` を `metrics.relaunch` に返す。`--detach` の繰り返しは
 その `bin/ndf` で同じ引数で起動し直し、外から直接打った `ndf run` では、起動し直すかを呼んだ側が決める。
@@ -185,12 +185,22 @@ def _item(job: flow.Job) -> dict[str, Any]:
     row["docs"], row["mode"] = data.get("docs"), data.get("mode")
     if done and data.get("unmet"):
         return {**row, "result": flow.PARTIAL, "unmet": data["unmet"]}
-    if done:
+    if done or data["status"] == flow.CLOSED:
         return row
     stopped = {**row, "step": data["step"], "reason": data["reason"], "worktree": data.get("worktree")}
     if data["status"] == flow.WAITING:
         return {**stopped, "approval": data["approval"]}
     return {**stopped, "disk": data["disk"]} if "disk" in data else stopped
+
+
+def _finished_summary(merged: int, partial: int, closed: int) -> str:
+    """止まった Issue が無いときの要約の文。"""
+    summary = f"{merged} 件の Issue をマージした"
+    if partial:
+        summary += f"（うち {partial} 件は満たしていない受け入れ条件が残り、Issue を開いたまま残した。残りは items の unmet）"
+    if closed:
+        summary += f"（ほかに {closed} 件は Issue が閉じているので流していない）"
+    return summary
 
 
 def _release(level: str, main: Path, jobs: list[flow.Job], approve: bool = False) -> dict[str, Any]:
@@ -333,8 +343,11 @@ def _main_body(argv: list[str]) -> int:
     except flow.NotWaiting as exc:
         parser.error(str(exc))
     items = [_item(j) for j in jobs]
-    left = [i for i in items if i["result"] not in (flow.DONE, flow.PARTIAL)]
-    metrics: dict[str, Any] = {"done": len(items) - len(left), "stopped": len(left), "usd": round(sum(i["usd"] for i in items), 4)}
+    left = [i for i in items if i["result"] not in (flow.DONE, flow.PARTIAL, flow.CLOSED)]
+    closed = sum(1 for i in items if i["result"] == flow.CLOSED)
+    metrics: dict[str, Any] = {
+        "done": len(items) - len(left) - closed, "stopped": len(left), flow.CLOSED: closed, "usd": round(sum(i["usd"] for i in items), 4),
+    }  # fmt: skip
     relaunched = _relaunch_stop(jobs, items, metrics, notes, args.detached)
     if relaunched is not None:
         return relaunched
@@ -344,9 +357,7 @@ def _main_body(argv: list[str]) -> int:
         return result.emit(result.stopped(TOOL, "incomplete", detail, items=items, metrics=metrics, gaps=gaps, warnings=notes))
     partial = sum(1 for i in items if i["result"] == flow.PARTIAL)
     metrics["partial"] = partial
-    summary = f"{len(items)} 件の Issue をマージした" if items else "リリースした"
-    if partial:
-        summary += f"（うち {partial} 件は満たしていない受け入れ条件が残り、Issue を開いたまま残した。残りは items の unmet）"
+    summary = _finished_summary(len(items) - closed, partial, closed) if items else "リリースした"
     if args.release is not None and (not jobs or not all(j.data.get("released") for j in jobs)):
         try:
             metrics["release"] = _release(args.release, main_dir, jobs, args.approve and not args.issues)

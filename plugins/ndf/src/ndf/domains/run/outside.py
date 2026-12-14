@@ -182,6 +182,15 @@ class Outside:
         title, authored = self._hub().issue_text(number)
         return {"title": title, "body": authored.body}
 
+    def issue_closed(self, number: int) -> bool:
+        """Issue が閉じているか。"""
+        hub = self._hub()
+        return bool(hub.rest("GET", f"/repos/{hub.repo}/issues/{int(number)}")["state"] == "closed")
+
+    def pull_merged(self, pr: int) -> bool:
+        """PR がマージされているか。"""
+        return self._hub().pull(pr).merged
+
     def close_issue(self, number: int) -> None:
         self._hub().close_issue(number)
 
