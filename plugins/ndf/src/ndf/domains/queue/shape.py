@@ -87,6 +87,11 @@ def drop_row(entry: dict[str, Any], key: str, number: int) -> None:
     entry[key] = [row for row in entry[key] if row["issue"] != number]
 
 
+def drop_number(entry: dict[str, Any], key: str, number: int) -> None:
+    """項目 `key` の Issue の番号の並びから、`number` を外す。"""
+    entry[key] = [n for n in entry[key] if n != number]
+
+
 def replace_row(entry: dict[str, Any], key: str, row: dict[str, Any]) -> None:
     """項目 `key` の最後に `row` を置く（同じ Issue の前の行は外す）。"""
     drop_row(entry, key, row["issue"])
