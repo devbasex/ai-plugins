@@ -56,6 +56,15 @@ def enqueue(state_dir: Path, kind: str, payload: dict[str, Any], env: Mapping[st
     return final
 
 
+def notify(state_dir: Path, kind: str, payload: dict[str, Any], env: Mapping[str, str]) -> bool:
+    """知らせの送り先があれば、通知を送信待ちへ書いて送り手を起動する。書いたら真。"""
+    if not notify_configured(env):
+        return False
+    enqueue(state_dir, kind, payload, env)
+    kick(state_dir, env)
+    return True
+
+
 def _private_dir(box: Path) -> None:
     """送信先の保存先を所有者だけが開ける権限（0700）で用意する（umask によらず、前からあった保存先も直す）。"""
     box.parent.mkdir(parents=True, exist_ok=True)

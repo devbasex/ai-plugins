@@ -24,6 +24,7 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.chdir(main)
     monkeypatch.setenv("NDF_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("NDF_ASK_SCREEN", "1")
+    monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
     return main
 
 
@@ -204,6 +205,25 @@ def test_画面を持つ受け手が無ければ残さず_AskUserQuestion_の入
     assert [o["label"] for o in asked["questions"][0]["options"]] == ["足さない（推奨）", "足す"]
     assert got["items"][0]["evidence"][0]["excerpt"] == "two\nthree"
     assert _run(capsys, "list", "--all")["items"] == []
+
+
+def test_出した質問の待ちの知らせを送信待ちへ書き_書けなくても質問は残る(
+    repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SLACK_BOT_TOKEN", "x")
+    monkeypatch.setenv("SLACK_CHANNEL_ID", "C1")
+    sent: list[tuple[str, str]] = []
+    monkeypatch.setattr(cli.outbox, "enqueue", lambda state, kind, payload, env: sent.append((kind, payload["text"])))
+    monkeypatch.setattr(cli.outbox, "kick", lambda state, env: True)
+    _asked(capsys)
+    assert sent == [("question", "有料の環境を足すか")]
+
+    def full(*_args: Any) -> None:
+        raise OSError("保存先が一杯")
+
+    monkeypatch.setattr(cli.outbox, "enqueue", full)
+    ident = _asked(capsys)
+    assert _run(capsys, "show", ident)["items"][0]["state"] == "waiting"
 
 
 def test_返す質問の形がコントラクトのスキーマに合い_バージョンを持つ(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:

@@ -183,12 +183,8 @@ def _to_organizer(ctx, svc, wait: float) -> bool:
 
 def _to_notify(ctx, svc, wait: float) -> bool:
     """知らせの送り先があれば待ちの知らせを送信待ちへ書いたか。"""
-    if not outbox.notify_configured(ctx.env):
-        return False
     payload = {"text": _first_question(ctx.tool_input), "cwd": ctx.cwd, "session_id": ctx.session_id}
-    outbox.enqueue(svc.state_dir, "question", payload, ctx.env)
-    outbox.kick(svc.state_dir, ctx.env)
-    return True
+    return outbox.notify(svc.state_dir, "question", payload, ctx.env)
 
 
 def _write_relay(relay, ctx, wait: float) -> bool:

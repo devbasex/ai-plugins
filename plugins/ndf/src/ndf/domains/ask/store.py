@@ -1,19 +1,18 @@
 """質問・回答・受け取りを状態の保存先に残す（#5995）。
 
-1 つの質問に 3 つのファイルを持ち、どれも書き終えてから 1 回だけ名前を付け、上書きしない（`places.publish_new`）。
+1 つの質問に 3 つのファイルを持ち、どれも書き終えてから 1 回だけ名前を付け、上書きしない（`files.publish_record`）。
 
 | ファイル | 書く側 |
 | --- | --- |
 | `question.json` | 質問を出す側 |
 | `settled.json` | 回答する側か、取り下げる側。先に書いた 1 つだけが効く |
-| `received.json` | 待つ側。書けた 1 つの待ちだけが、回答を受け取ったことになる |
+| `received.json` | 待つ側か、会話を再開したときの hook。先に書いた 1 つだけが、回答を受け取ったことになる |
 
 待つ側は保存先を読み直すだけで、何も持たない。落ちても、起動し直して同じ質問を待てば続きになる。
 """
 
 from __future__ import annotations
 
-import json
 import os
 import time
 import uuid
@@ -21,14 +20,11 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-from ndf.contracts import facts, internal, limits
-from ndf.core import places
-from ndf.core.plan.files import read_json
-from ndf.domains.ask import shape
+from ndf.contracts import limits
+from ndf.domains.ask import files, shape
+from ndf.domains.ask.files import ANSWERED, QUESTION, RETRACTED, SETTLED, TIMEOUT, WAITING
 
 LIMIT = "ask.wait"
-WAITING, ANSWERED, RETRACTED, TIMEOUT = "waiting", "answered", "retracted", "timeout"
-QUESTION, SETTLED, RECEIVED = "ask-question", "ask-settled", "ask-received"
 
 
 class Settled(NamedTuple):
@@ -47,47 +43,19 @@ class Woke(NamedTuple):
     delivered: bool
 
 
-def _path(folder: Path, row: str, ident: str) -> Path:
-    return folder / str(facts.row("ndf-files", row)["path"]).replace("<id>", ident)
-
-
-def _publish(path: Path, value: Mapping[str, Any]) -> bool:
-    return places.publish_new(path, json.dumps(value, ensure_ascii=False).encode())
-
-
-def _read(path: Path) -> dict[str, Any]:
-    """ファイルの中身。まだ無ければ空。"""
-    found = read_json(path)
-    return {} if found is None else found
-
-
-def _now() -> str:
-    return internal.stamp(time.time())
-
-
 def keep_question(folder: Path, question: Mapping[str, Any], repo: Path, session: Optional[str]) -> dict[str, Any]:
     """質問を残して返す。"""
     ident = uuid.uuid4().hex
-    row = {"version": shape.shape_version(), "id": ident, **question, "repo": str(repo), "session": session, "asked_at": _now()}
-    path = _path(folder, QUESTION, ident)
+    row = {"version": shape.shape_version(), "id": ident, **question, "repo": str(repo), "session": session, "asked_at": files.now()}
+    path = files.question_file(folder, QUESTION, ident)
     path.parent.mkdir(mode=0o700)
-    _publish(path, row)
-    return _viewed(folder, row)
-
-
-def _viewed(folder: Path, row: Mapping[str, Any]) -> dict[str, Any]:
-    """残した質問に、今の状態（回答・取り下げ・受け取り）を足す。"""
-    settled = _read(_path(folder, SETTLED, row["id"]))
-    received = _read(_path(folder, RECEIVED, row["id"]))
-    state = next((s for s in (ANSWERED, RETRACTED) if s in settled), WAITING)
-    answer = settled.get(ANSWERED)
-    return {**row, "state": state, "answer": answer, "retracted": settled.get(RETRACTED), "delivered_at": received.get("at")}
+    files.publish_record(path, row)
+    return files.viewed(folder, row)
 
 
 def question_of(folder: Path, ident: str) -> Optional[dict[str, Any]]:
     """質問 1 つと今の状態。無ければ None。"""
-    row = read_json(_path(folder, QUESTION, ident)) if shape.is_id(ident) else None
-    return None if row is None else _viewed(folder, row)
+    return files.question_at(folder, ident) if shape.is_id(ident) else None
 
 
 def _present_question(folder: Path, ident: str) -> dict[str, Any]:
@@ -105,7 +73,7 @@ def questions(folder: Path, every: bool) -> list[dict[str, Any]]:
 
 def settle(folder: Path, ident: str, state: str, value: Mapping[str, Any]) -> Settled:
     """回答（`ANSWERED`）か取り下げ（`RETRACTED`）を書く。先に書かれていれば何も変えず、同じ中身かだけを返す。"""
-    applied = _publish(_path(folder, SETTLED, ident), {state: {**value, "at": _now()}})
+    applied = files.publish_record(files.question_file(folder, SETTLED, ident), {state: {**value, "at": files.now()}})
     question = _present_question(folder, ident)
     first = question["answer"] if state == ANSWERED else question["retracted"]
     # 取り下げの理由と回答した人は違ってもよい。回答は中身が同じときだけ同じとみなす
@@ -119,7 +87,7 @@ def wait_answer(folder: Path, ident: str) -> Woke:
     while True:
         question = _present_question(folder, ident)
         if question["state"] == ANSWERED:
-            delivered = _publish(_path(folder, RECEIVED, ident), {"at": _now()})
+            delivered = files.receive(folder, ident)
             return Woke(_present_question(folder, ident), ANSWERED, delivered)
         if question["state"] == RETRACTED:
             return Woke(question, RETRACTED, False)

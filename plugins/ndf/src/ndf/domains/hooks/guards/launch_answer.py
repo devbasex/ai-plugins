@@ -30,7 +30,7 @@ def check(ctx, svc) -> Verdict:
     label = answers.get(questions[0].get("question"))
     if not isinstance(label, str) or label not in records.option_labels(questions):
         return passing()
-    request = _request(svc.state_dir / _state_path("launch-questions"), records.canonical_sha(questions), ctx.session_id)
+    request = request_of(svc.state_dir, questions, ctx.session_id)
     if request is None:
         return passing()
     row = {
@@ -45,6 +45,11 @@ def check(ctx, svc) -> Verdict:
     except OSError:  # ほかのユーザーが読める記録・書けない記録には書かずに通す（hook は止めない）
         return passing()
     return passing(launch_answer="recorded")
+
+
+def request_of(state_dir: Path, questions: list, session: str) -> Optional[str]:
+    """質問が `ndf launch-config show --question approve` の残した承認の質問なら、リクエストの識別子。違えば None。"""
+    return _request(state_dir / _state_path("launch-questions"), records.canonical_sha(questions), session)
 
 
 def _state_path(file_id: str) -> str:

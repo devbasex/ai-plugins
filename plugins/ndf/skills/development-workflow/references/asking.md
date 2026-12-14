@@ -1,6 +1,6 @@
 # 人へ問うか、AI が決めるか（問い合わせの区分）
 
-この文書が、`AskUserQuestion` で人へ問ってよい場面と、質問に付ける区分の SSOT である。承認資料の中身は `approval-request.md`、判断を求めるときの材料の示し方は `decision-request` の Skill が持つ。どちらも区分の表を写さずにここを指す。
+この文書が、人へ問ってよい場面と、質問に付ける区分の SSOT である。承認資料の中身は `approval-request.md`、判断を求めるときの材料の示し方は `decision-request` の Skill が持つ。どちらも区分の表を写さずにここを指す。
 
 ## 例
 
@@ -26,7 +26,9 @@ AI が決める例:
 
 ## 区分
 
-`AskUserQuestion` の `metadata.source` に、質問の区分を 1 つ付ける。区分の無い質問は出さない。
+質問に区分を 1 つ付ける。`ndf ask` では JSON の `source`、`AskUserQuestion` では `metadata.source` に、同じ値を書く。区分の無い質問は出さない。
+
+**`ndf-ask:` の質問は `ndf ask`、`ndf-gate:` の質問は `AskUserQuestion` で出す。** 出し方と例外は `decision-request` の Skill の「質問の出し方」が持つ。
 
 | 区分（`metadata.source`） | 当たるもの | 設定で外せるか |
 | --- | --- | --- |
@@ -52,7 +54,7 @@ AI が決める例:
 | 区分 | hook がすること |
 | --- | --- |
 | `ndf-gate:` で始まる | 記録を調べずに通す。レーンでも拒否しない |
-| `ndf-ask:` で始まる | 記録を調べずに通す。レーンでも拒否しない |
+| `ndf-ask:` で始まる | 記録を調べずに通す。レーンでも拒否しない。レーンの外で、会話を起動した画面（環境変数 `NDF_ASK_SCREEN`）があるときだけ、guard `ask-redirect` が止めて `ndf ask` で出し直させる |
 | 区分なし | レーンでは拒否する（「並列開発計画のレーン」）。レーンの外では調べずに通す |
 
 ## 決めたことの記録
