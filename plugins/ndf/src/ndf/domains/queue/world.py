@@ -37,7 +37,9 @@ from ndf.adapters import ci, git, github, notify
 from ndf.contracts import limits
 from ndf.core import places
 from ndf.domains.queue import judge_materials, ndf_bug, trigger
-from ndf.domains.queue.shape import ANSWERS, APPROVALS, FINISHED, RELEASE_ASK, REPEATED, RESETS, STALLED, VERIFYING
+from ndf.domains.queue.account_usage import RESETS
+from ndf.domains.queue.priority import RANK
+from ndf.domains.queue.shape import ANSWERS, APPROVALS, FINISHED, RELEASE_ASK, REPEATED, STALLED, VERIFYING
 from ndf.domains.relay import account_choice, account_decide, account_lease, account_metered, accounts
 from ndf.domains.relay import account_registry as reg
 from ndf.domains.release import ndf_settings
@@ -295,6 +297,7 @@ class World:
             "plan": {
                 k: entry.get(k)
                 for k in (
+                    RANK,
                     "queue",
                     "running",
                     "stuck",

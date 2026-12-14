@@ -13,7 +13,7 @@ import pytest
 from relay_children import put_usage, register
 from strategy_fixture import section
 from ndf.contracts import facts
-from ndf.domains.queue import judge_materials, ndf_bug, shape
+from ndf.domains.queue import account_usage, judge_materials, ndf_bug, shape
 from ndf.domains.queue import world as world_mod
 
 
@@ -297,7 +297,7 @@ def test_アカウントの使用率は登録簿の取得の記録から上限�
     rows = {r["name"]: r for r in world_mod.World(1).usage()}
     assert (rows["work1"]["limited"], rows["work2"]["limited"], rows["work3"]["limited"]) == (True, False, False)
     assert (rows["work2"]["near"], rows["work3"]["near"]) == (True, False)
-    assert rows["work1"][shape.RESETS] is not None and rows["work2"][shape.RESETS] is None
+    assert rows["work1"][account_usage.RESETS] is not None and rows["work2"][account_usage.RESETS] is None
 
 
 class NdfHub(Hub):

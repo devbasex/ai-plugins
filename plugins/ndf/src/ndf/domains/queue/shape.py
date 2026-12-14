@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Optional
 
+from ndf.domains.queue import priority
 from ndf.domains.run import flow, halt
 
 # `ndf run` の状態の語（`ndf run --status` の items の result）: 終わった・判断へ渡す止まり
@@ -23,14 +24,10 @@ APPROVALS, ANSWERS = "approvals", "answers"
 VERIFYING, REPEATED, FAILURES, RELEASE_ASK = "verifying", "repeated", "failures", "release_ask"
 # 計画のリポジトリの、デフォルトブランチの CI が落ちている間の値（ブランチ・直す Issue など）の項目
 BASE_RED = "base_red"
-# アカウントの使用率の計画の `usage.state`: すべてが上限（新しく始めない）・すべてが `ndf run` の呼び出しの見込みの量を残りに入れられない（同時に流す数を減らす）（#5891）
-LIMITED, NEAR = "limited", "near"
-# アカウントの使用率の行と計画の `usage` の、上限が戻る時刻のキー
-RESETS = "reset_at"
 
 
 def initial() -> dict[str, Any]:
-    """計画の全体。`notified` は人へ知らせ済みの知らせのキー（`_notices`）、`usage` はアカウントの使用率で絞っている間の値（`throttle`）。"""
+    """計画の全体。`notified` は人へ知らせ済みの知らせのキー（`_notices`）、`usage` はアカウントの使用率で絞っている間の値（`account_usage.throttle`）。"""
     return {"cycle": 0, "repos": {}, "wishes": [], "judgments": [], "usd": 0.0, "notified": [], "usage": None}
 
 
@@ -40,11 +37,12 @@ def new_entry() -> dict[str, Any]:
     `failures` は失敗の種類ごとの止まった Issue、`repeated` は回数に達して流すのをやめた種類と原因の Issue、
     `verifying` は partial で終わった確かめ待ちの Issue、`approvals` は承認を待つ Issue と材料、`answers` は渡す前の人の回答、
     `locked` は他のマシンが流している Issue とマシンの名前、`blocked` は開いた blocked by が残る Issue（#5926）。
-    `name` は GitHub のリポジトリ（owner/name）、`foreign` は起票元のラベルのある Issue（#5897）。"""
+    `name` は GitHub のリポジトリ（owner/name）、`foreign` は起票元のラベルのある Issue（#5897）、
+    `priority` はこのマシンでのリポジトリの優先（小さいほど先。無ければ None で最後。#5947）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
         FAILURES: {}, REPEATED: [], VERIFYING: [], APPROVALS: [], ANSWERS: [], BASE_RED: None, "leaving": False,
-        "auth": {}, "locked": [], "blocked": [], "name": None, "foreign": [],
+        "auth": {}, "locked": [], "blocked": [], "name": None, "foreign": [], priority.RANK: None,
     }  # fmt: skip
 
 

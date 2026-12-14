@@ -15,7 +15,7 @@
         "state": {"type": "string", "enum": ["running", "pausing", "paused"], "description": "--status: 回している・中断を求めて流している ndf run が止まるのを待っている・中断済み"},
         "stopping": {"type": "integer", "description": "--status: 中断を求めた後、まだ止まっていない ndf run の数"},
         "cycle": {"type": "integer", "description": "--status: 最後の周の回"},
-        "repos": {"type": "array", "description": "--status: 計画にあるリポジトリごとの待ち行列（repo・queue・running・leaving。leaving は外している途中で、流している ndf run が終わると消える）"},
+        "repos": {"type": "array", "description": "--status: 計画にあるリポジトリごとの待ち行列（repo・priority・queue・running・leaving・next_release。priority はこのマシンでの優先で、小さいほど先、決めていなければ null。leaving は外している途中で、流している ndf run が終わると消える。next_release は次のバージョンを出す見込み）"},
         "runner": {"type": ["object", "null"], "description": "--status: 計画を回しているプロセス（pid・pid_start・host・attach）。無ければ null"},
         "usd": {"type": "number", "description": "--status: 判断の AI の費用の合計（USD）"},
         "wishes": {"type": "array", "description": "--status: 次の判断で反映する人の要望"},

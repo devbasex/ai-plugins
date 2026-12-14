@@ -1,6 +1,7 @@
 """サブコマンド `ndf queue`: マシンに 1 本の終わらない並行開発計画を保ち、状況を測って判断し、`ndf run` を流し続ける（#5880）。
 
     ndf queue [--concurrency <数>] [--account <名前>] [--detach]   # 打った所のリポジトリを計画に加え、計画を回し続ける
+    ndf queue --priority <数>                                     # 打った所のリポジトリのこのマシンでの優先（小さいほど先）を決めて加える
     ndf queue --status                                            # 計画の状態を結果 JSON で出す（何も進めない）
     ndf queue --ask "<要望>"                                       # 人の要望を送る（例「#123 を先に」「#45 はやらない」「#67 を承認する」）
     ndf queue --pause [--within <秒>]                              # 中断する。流している ndf run は工程の境目で止まる
@@ -10,6 +11,7 @@
 計画の SSOT は耐久ワークフロー（DBOS）の記録で、状態の保存先の `queue/` に 1 つ置く（マシンごとに 1 本。`plan`）。
 計画を回すプロセスはマシンに 1 つで、番号を `runner.json` に残す。別のプロセスが回していれば始めず、打った所のリポジトリを
 回っている周へメッセージで足す（`--resume` なら再開も伝える）。`--leave` は同じくメッセージで外す（#5917）。
+`--priority` はリポジトリの優先を `priority.json` に書く。別の値を渡せば変わり、流している Issue を止めずに次の起動から効く（#5947）。
 起点（`.ndf/release.json` の `queue`。`trigger`）に当たったときだけ AI に判断させ、Issue を閉じる・まとめる・追記する・
 待ち行列を並べ替える・バージョンを出すをスクリプトが行い、スロットが空くたびに待ち行列の先頭から `ndf run` を流す。
 `--detach` は `ndf run --detach` と同じく、専用の tmux のサーバーの中で動かしてすぐに戻る。
@@ -39,7 +41,7 @@ from ndf import cli
 from ndf.contracts import result
 from ndf.core import places
 from ndf.core.plan.files import write_json
-from ndf.domains.queue import plan, status
+from ndf.domains.queue import plan, priority, status
 from ndf.domains.queue.pause import PAUSE
 from ndf.domains.relay import account_registry
 from ndf.domains.run import detach, flow, record
@@ -51,6 +53,12 @@ RUNNER = "runner.json"
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog=f"ndf {TOOL}", description="マシンに 1 本の並行開発計画を保ち、判断して ndf run を流し続ける")
     p.add_argument("--concurrency", type=int, help="マシン全体で同時に流す ndf run の数。省けば ndf run の工程の定義の concurrency")
+    p.add_argument(
+        "--priority",
+        type=int,
+        metavar="数",
+        help="打った所のリポジトリの、このマシンでの優先（1 以上。小さいほど先に流す）。別の値を渡すと変わる",
+    )
     p.add_argument("--account", metavar="名前", help="判断の AI を起動する中継の登録済みアカウント。省けば起動ごとに登録簿から選ぶ")
     p.add_argument("--detach", action="store_true", help="会話と分離した tmux のセッションの中で動かし、すぐに戻る")
     p.add_argument("--detached", metavar="マーカー", help=argparse.SUPPRESS)
@@ -62,6 +70,17 @@ def _parser() -> argparse.ArgumentParser:
     one.add_argument("--leave", action="store_true", help="打った所のリポジトリを計画から外す。流している ndf run は終わるまで流す")
     p.add_argument("--within", type=float, metavar="秒", help="--pause の時間の上限。過ぎたら今の工程を捨てて止める")
     return p
+
+
+def _check_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """一緒に渡せない引数を断る。"""
+    if args.within is not None and not args.pause:
+        parser.error("--within は --pause と一緒に渡す")
+    if args.priority is not None:
+        if args.priority < 1:
+            parser.error("--priority は 1 以上の整数を渡す")
+        if args.status or args.ask is not None or args.pause or args.leave:
+            parser.error("--priority はリポジトリを計画へ加えるとき（--resume・--detach を含む）に渡す")
 
 
 def _live_runner(folder: Path) -> Optional[dict[str, Any]]:
@@ -164,8 +183,7 @@ def main(argv: list[str]) -> int:
 def _dispatch(argv: list[str]) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
-    if args.within is not None and not args.pause:
-        parser.error("--within は --pause と一緒に渡す")
+    _check_args(parser, args)
     main_dir = places.main_dir(Path.cwd())
     folder = places.prepare("ndf-queue", main_dir)
     if args.status:
@@ -176,6 +194,8 @@ def _dispatch(argv: list[str]) -> int:
         return _request_pause(folder, args.within)
     if args.leave:
         return _leave(folder, main_dir)
+    if args.priority is not None and args.detached is None:  # tmux の中の起動し直しで、後から変えた優先を戻さない
+        priority.set_priority(folder, str(main_dir), args.priority)
     if args.resume:
         (folder / PAUSE).unlink(missing_ok=True)
     return _start_in_tmux(args, argv, folder, main_dir) if args.detach else _serve(args, folder, main_dir)

@@ -8,9 +8,10 @@ from typing import Any, Optional
 
 from ndf.contracts import result
 from ndf.core import places
-from ndf.domains.queue import plan
+from ndf.domains.queue import plan, priority
+from ndf.domains.queue.account_usage import LIMITED, RESETS
 from ndf.domains.queue.pause import paused
-from ndf.domains.queue.shape import ANSWERS, APPROVALS, BASE_RED, LIMITED, RELEASE_ASK, REPEATED, RESETS, VERIFYING, initial, new_entry
+from ndf.domains.queue.shape import ANSWERS, APPROVALS, BASE_RED, RELEASE_ASK, REPEATED, VERIFYING, initial, new_entry
 from ndf.domains.run import report
 
 # 認証が切れて判断と新しい ndf run を止めている項目の result
@@ -81,13 +82,21 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
     stopping = sum(_stopping(main, entry) for main, entry in entries.items())
     pause = paused(folder)
     phase = "running" if pause is None else "pausing" if stopping else "paused"
+    ranks = priority.priorities(folder)
     metrics = {
         "status_version": STATE_FORMAT,
         "state": phase,
         "stopping": stopping if pause is not None else 0,
         "cycle": state["cycle"],
         "repos": [
-            {"repo": m, "queue": e["queue"], "running": e["running"], "leaving": e["leaving"], "next_release": release_outlook(state, m)}
+            {
+                "repo": m,
+                priority.RANK: ranks.get(m),
+                "queue": e["queue"],
+                "running": e["running"],
+                "leaving": e["leaving"],
+                "next_release": release_outlook(state, m),
+            }
             for m, e in entries.items()
         ],
         "runner": runner,

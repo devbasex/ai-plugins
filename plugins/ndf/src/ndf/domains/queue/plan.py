@@ -33,13 +33,14 @@ from typing import Any, NamedTuple, Optional
 
 from ndf.contracts import limits
 from ndf.core import durable, durable_calls
+from ndf.domains.queue import account_usage, priority
 from ndf.domains.queue.notices import notify_people
 from ndf.domains.queue.observe import guard_repo, look_repo, observe_repo, read_usage
 from ndf.domains.queue.pause import paused
 from ndf.domains.queue.port import World
 from ndf.domains.queue.settle import settle_answer
 from ndf.domains.queue.shape import AGAIN, START, VERIFYING, initial, new_entry
-from ndf.domains.queue.starts import APPROVE, REJECT, answer_reason, plan_starts, settle_start, throttle
+from ndf.domains.queue.starts import APPROVE, REJECT, answer_reason, plan_starts, settle_start
 from ndf.domains.run import record
 
 TOPIC = "queue-message"
@@ -174,7 +175,9 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
     pause = paused(_ctx["folder"])
     state = copy.deepcopy(state)
     events: dict[str, list[str]] = {}
+    ranks = priority.priorities(_ctx["folder"])
     for main, entry in state["repos"].items():
+        entry[priority.RANK] = ranks.get(main)
         events[main] = observe_repo(world, main, entry, pause)
     for main in [m for m, e in state["repos"].items() if e["leaving"]]:  # 外すリポジトリは続きを起動せず、流し終えたら消す
         entry = state["repos"][main]
@@ -209,7 +212,7 @@ def queue_look(state: Mapping[str, Any], events: Mapping[str, list[str]]) -> dic
             continue
         wished = [f"人の要望: {w['text']}" for w in state["wishes"] if w["repo"] == main]
         repos[main] = look_repo(world, main, entry, [*events[main], *wished], at, pause is not None)
-    usage = throttle(read_usage(world), world.concurrency)
+    usage = account_usage.throttle(read_usage(world), world.concurrency)
     wake = any(r["reasons"] for r in repos.values()) or bool(
         plan_starts(_with_looked(state, {"repos": repos, "usage": usage}), world, pause is not None)
     )
