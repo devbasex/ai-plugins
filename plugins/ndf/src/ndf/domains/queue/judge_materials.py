@@ -63,21 +63,22 @@ def unmet_text(row: Mapping[str, Any]) -> str:
 def repo_rules(project: Mapping[str, Any], base: str) -> dict[str, Any]:
     """宛て先のブランチ `base` の `.ndf/project.json` の中身 `project` から、判断に使うリポジトリの決まり（#5920）。
 
-    `approval.production` は本番ブランチへ入れる前に人の承認が必要か（`ndf run` と同じく初期開発でなければ真で、フェーズの設定が無いときも真。`destination.guarded`）。
+    `approval.production` は本番ブランチへ入れる前に人の承認が必要か（`ndf run` と同じ判定。明示の設定を先に見て、無いときだけフェーズで決める。`destination.production_guarded`）。
     ブランチ戦略の設定が無ければ、宛て先のブランチがそのまま本番へ届き、承認の形とリリースの形は None（設定が無い）。
-    設定が壊れていれば、その理由を `error` に書き、設定が無いときと同じ値にする（判断を止めない）。"""
+    設定が壊れていれば、その理由を `error` に書き、承認が必要とし、ほかは設定が無いときと同じ値にする（判断を止めない）。"""
     phase = branch_strategy.project_phase(project)
     rules: dict[str, Any] = {
         "phase": phase,
         "base": base,
         "production": base,
         "verify": [],
-        "approval": {"production": destination.guarded(phase), "target": None, "via": None},
+        "approval": {"production": True, "target": None, "via": None},
         "release": None,
     }
-    if branch_strategy.SECTION not in project:
-        return rules
     try:
+        rules["approval"]["production"] = destination.production_guarded(dict(project))
+        if branch_strategy.SECTION not in project:
+            return rules
         strategy = branch_strategy.of_project(project)
     except branch_strategy.StrategyError as exc:
         return {**rules, "error": f"{branch_strategy.SECTION} の設定が壊れている: {exc.reason}"}

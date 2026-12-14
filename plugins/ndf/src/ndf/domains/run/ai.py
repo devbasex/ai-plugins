@@ -27,11 +27,12 @@ KEPT_TAIL = 4000
 class Failed(Exception):
     """工程の失敗。`log` があれば AI に渡して直させる。無ければ、その Issue はここで止まる。
 
-    `note` は止まりの記録の種類と値（`stops`。利用上限・ログインが無いなど。#5875）。"""
+    `note` は止まりの記録の種類と値（`stops`。利用上限・ログインが無いなど。#5875）。
+    `transient` は一時的な失敗か（同じ工程を決まった回数までリトライする。`flow`。#6068）。"""
 
-    def __init__(self, reason: str, log: Optional[str] = None, note: Optional[dict[str, Any]] = None):
+    def __init__(self, reason: str, log: Optional[str] = None, note: Optional[dict[str, Any]] = None, transient: bool = False):
         super().__init__(reason)
-        self.reason, self.log, self.note = reason, log, note
+        self.reason, self.log, self.note, self.transient = reason, log, note, transient
 
     def kept_output(self) -> Optional[dict[str, Any]]:
         """記録に残す出力の末尾（`text`）と、上限で切ったか（`truncated`）。出力が無ければ None。切れ目で秘密の形が崩れないよう、伏せてから切る。"""

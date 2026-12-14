@@ -10,13 +10,13 @@ AI は起動するたびに中継のアカウントの登録簿から起動先�
 始めに Issue ごとにモードを決め、その工程の定義で進める（初期開発のフェーズなら prototype、ほかは AI が hotfix・light・standard・strict から選ぶ）。
 途中で止まっても落ちても、同じコマンドをもう一度実行すれば続きから進む（記録は耐久ワークフロー。`record`）。
 AI が満たせなかった受け入れ条件を返すと、PR はマージしても Issue は閉じず、結果の `items` は `partial` で残りを `unmet` に出す（#5834）。
-承認の工程（初期開発でないリポジトリの本番へのマージの承認）では止まり、結果の `items` の `approval` に
+承認の工程（承認が必要なリポジトリの本番へのマージの承認）では止まり、結果の `items` の `approval` に
 何を承認するかと読む材料を返す。利用者が回答した後にだけ `--approve`（却下なら `--reject <理由>`）を添えて実行し直すと、回答を記録に残して続きから進む。
-初期開発でないリポジトリ（フェーズの設定が無いものを含む）で `merge_base_branch`・`release_branch` の版上げの PR は、マージの前に承認で止まり、材料を結果の `metrics.release.approval` に返す。
+`merge_base_branch`・`release_branch` の版上げの PR は、フェーズによらず、マージの前に承認で止まり、材料を結果の `metrics.release.approval` に返す。
 利用者が承認した後にだけ、Issue の番号を省いた `--release <幅> --approve` で続きから進む（#5851）。途中の進みは標準エラーに 1 行ずつ、結果は最後に結果 JSON で出す。
 始めに毎回、マージ・クローズの後に残ったブランチ・worktree・退避先を片付ける（`ndf worktree sweep` と同じ。残して知らせるものは `warnings`）。
 続けて、期間を過ぎて終わった Issue の記録を退避して消す（`retention`。`--report` の値は変わらない。#5889）。
-`--report` は何も進めず、書き込みの排他を取らずに記録から Issue ごとの着手からマージまでの時間・工程ごとの時間・費用・直した回数と、手戻り率（マージした PR のうち原因の PR を書いたものの割合）を集計して出す（端末なら表）。
+`--report` は何も進めず、書き込みの排他を取らずに記録から Issue ごとの着手からマージまでの時間・工程ごとの時間・費用・直した回数・止まりから再開までの時間と、手戻り率（マージした PR のうち原因の PR を書いたものの割合）を集計して出す（端末なら表）。
 `--status` は何も進めず、AI も呼ばず、書き込みの排他も取らずに、記録から Issue ごとの進み具合（状態・今の工程・停止理由・PR・費用・時刻）を出す。流している途中に別のプロセスから打てる（#5864）。
 Issue を 1 件だけ指すと、工程ごとの経過（状態・始まり・秒・やり直した回数）と失敗した工程の出力の末尾も `step_progress` に添える（#5999）。
 `--detach` で動かしている Issue には、tmux のサーバー・セッションの名前と、つなぐコマンドを `tmux` に添える。
@@ -113,7 +113,7 @@ def _prune(main: Path) -> list[str]:
 
 def _report(numbers: list[int], main: Path) -> int:
     items = report.rows(places.prepare("ndf-run", main), flow.load(outcome.WORKFLOW)["lead_until"], numbers)
-    metrics = {**report.medians(items), "issues": len(items), "usd": round(sum(i["usd"] for i in items), 4)}
+    metrics = {**report.medians(items), **report.resume_medians(items), "issues": len(items), "usd": round(sum(i["usd"] for i in items), 4)}
     summary = f"{len(items)} 件の Issue の時間と費用と手戻り率を集計した"
     return result.emit(result.result(TOOL, result.OK, summary, items=items, metrics=metrics), columns=report.COLUMNS)
 

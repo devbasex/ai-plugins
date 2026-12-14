@@ -805,7 +805,19 @@ def test_工程の時刻を残し_2_件の時間と費用を集計して出す(
     first = Fake(repo)
     first.failing = 1  # 1 回直す
     data = drive(repo, first, 7)
-    assert [t["step"] for t in data["times"]] == ["prepare", "build", "docs", "check", "fix", "check", "pr", "merge", "deploy", "close"]
+    assert [t["step"] for t in data["times"]] == [
+        "prepare",
+        "build",
+        "docs",
+        "check",
+        "fix",
+        "check",
+        "pr",
+        "approve_merge",
+        "merge",
+        "deploy",
+        "close",
+    ]
     assert [t["ok"] for t in data["times"] if t["step"] == "check"] == [False, True]
     assert data["repairs"] == 1
     second = Fake(repo)

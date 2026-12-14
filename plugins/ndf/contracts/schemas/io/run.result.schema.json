@@ -30,6 +30,8 @@
         "usd_median": {"type": ["number", "null"], "description": "--report: マージまで通った Issue の費用（USD）の中央値"},
         "rework": {"type": "integer", "description": "--report: マージまで通った Issue のうち、PR の本文に原因の PR（Caused-by: #<番号>）を書いたものの数"},
         "rework_rate": {"type": ["number", "null"], "description": "--report: 手戻り率。rework を merged で割った値。マージまで通った Issue が無ければ null"},
+        "resumes": {"type": "integer", "description": "--report: 止まった後に再開した回数（承認待ちは含まない）"},
+        "resume_seconds_median": {"type": ["number", "null"], "description": "--report: 止まりから再開までの秒の中央値。再開が無ければ null"},
         "status_version": {"type": "integer", "description": "--status: 進み具合の形のバージョン。項目を消すか意味を変えるときに上げ、足すだけなら上げない"}
       }
     },
@@ -122,6 +124,7 @@
           "steps": {"type": "object", "additionalProperties": {"type": "integer"}, "description": "--report: 工程（直す工程も）の id ごとの秒の合計"},
           "repairs": {"type": "integer", "description": "--report: AI が失敗を直した回数（前の起動の分を含む）"},
           "children": {"type": "array", "items": {"type": "integer"}, "description": "--stop: 止めた子（AI と検査のコマンド）のプロセスの組の番号"},
+          "resume_seconds": {"type": "array", "items": {"type": "integer"}, "description": "--report: 止まりから再開までの秒（再開した順。承認待ちは含まない）"},
           "causes": {"type": "array", "items": {"type": "integer"}, "description": "--report: PR の本文に原因として書いた PR の番号（Caused-by: #<番号> の行）"}
         }
       }

@@ -39,7 +39,7 @@ from ndf.domains.queue import account_state, authors, base_span, judge_materials
 from ndf.domains.queue.own_locks import tend_locks
 from ndf.domains.queue.priority import RANK
 from ndf.domains.queue.scope import AUTHORS, INSIDE, MILESTONE, SCOPE
-from ndf.domains.queue.shape import ANSWERS, APPROVALS, FINISHED, NEWER_VERSION, RELEASE_ASK, REPEATED, VERIFYING
+from ndf.domains.queue.shape import ANSWERS, APPROVALS, FINISHED, NEWER_VERSION, RELEASE_ASK, REPEATED, UNBLOCK, VERIFYING
 from ndf.domains.release import ndf_settings
 from ndf.domains.run import children, debt, destination, flow, halt, issues, lock, order, report, stop, stops, upgrade
 from ndf.domains.run.outside import Failed, Outside
@@ -66,6 +66,7 @@ PLAN_KEYS = (
     ANSWERS,
     "locked",
     "blocked",
+    UNBLOCK,
 )
 
 
@@ -155,7 +156,10 @@ class World:
             error, base = str(exc), self._base(main).branch
         repo_git.fetch_branch_or_raise(remote, base)
         rules = judge_materials.repo_rules(destination.project_at(Path(main), f"{remote}/{base}"), base)
-        return rules if error is None else {**rules, "error": error}
+        if error is None:
+            return rules
+        # 宛て先が分からなければ問う側に倒す（#6065）
+        return {**rules, "error": error, "approval": {**rules["approval"], "production": True}}
 
     def _run_folder(self, main: str) -> Path:
         return places.resolve("ndf-run", Path(main))
