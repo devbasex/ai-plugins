@@ -37,7 +37,7 @@ from typing import Any, Optional
 from ndf.domains.queue import trigger
 from ndf.domains.queue.pause import overdue
 from ndf.domains.queue.port import World
-from ndf.domains.queue.scope import INSIDE, SCOPE
+from ndf.domains.queue.scope import AUTHORS, INSIDE, OUTSIDE, SCOPE
 from ndf.domains.queue.shape import (
     AGAIN,
     APPROVALS,
@@ -117,10 +117,13 @@ def _read_shared(world: World, main: str, entry: dict[str, Any]) -> None:
     except Exception as exc:  # noqa: BLE001 外部コマンド: GitHub のどの失敗でも、計画は止めずに次の周で読み直す
         print(f"Issue の依存を読めない: {exc}", file=sys.stderr, flush=True)
     read_facts(world, main, entry)
-    if entry[SCOPE] is None:
-        return
+    read_scope(world, main, entry)
+
+
+def read_scope(world: World, main: str, entry: dict[str, Any]) -> None:
+    """流してよい範囲の中の Issue を読んで計画へ写す。読めなければ前の値のまま続ける（前の値が無ければ何も流さない）。"""
     try:
-        entry[INSIDE] = sorted(world.in_scope(main, entry[SCOPE]))
+        entry[AUTHORS], entry[INSIDE], entry[OUTSIDE] = world.in_scope(main, entry[SCOPE])
     except Exception as exc:  # noqa: BLE001 外部コマンド: GitHub のどの失敗でも、計画は止めずに次の周で読み直す
         print(f"流してよい範囲の Issue を読めない: {exc}", file=sys.stderr, flush=True)
 

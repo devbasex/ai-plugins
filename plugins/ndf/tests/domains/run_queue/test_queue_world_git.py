@@ -113,10 +113,13 @@ def test_材料には前に判断した後に入った_PR_と計画の決まっ�
     got = world.materials(str(main), entry, {"reasons": ["r"], "metrics": {"m": 1}}, [{"text": "先に"}])
     assert got["merged_pulls"] == [{"number": 7, "title": "入った", "body": "本文"}]
     assert got["downstream"] == {"error": "RuntimeError: 届かない"}
+    assert got["unreleased"] == {"since": first, "lines": 3, "pulls": [{"number": 7, "title": "入った"}]}
     assert (got["runs"], got["wishes"]) == ([rows[0]], ["先に"])
     assert list(got["plan"]) == [
         "priority",
         "scope",
+        "authors",
+        "in_scope",
         "queue",
         "running",
         "stuck",

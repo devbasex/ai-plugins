@@ -11,9 +11,10 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
 from ndf.adapters import github
+from ndf.adapters.github import Authored
 from ndf.core import branch_strategy
 from ndf.domains.queue.ndf_bug import filed_from
-from ndf.domains.queue.scope import milestone_title
+from ndf.domains.queue.scope import is_issue, milestone_title
 from ndf.domains.run import flow, gate
 from ndf.progress import records
 
@@ -116,12 +117,15 @@ def open_issues(
     verifying: list[dict[str, Any]] = []
     foreign: list[dict[str, Any]] = []
     for i in hub.pages(f"/repos/{hub.repo}/issues", {"state": "open", "per_page": 100}):
-        if i["html_url"].rsplit("/", 2)[-2] != "issues":  # 一覧は PR も返す
+        if not is_issue(i):
             continue
         labels = [label["name"] for label in i["labels"]]
+        authored = Authored.from_rest(i)
         item = {
             "number": i["number"],
             "title": i["title"],
+            "author": authored.author,
+            "author_association": authored.association,
             "labels": labels,
             "milestone": milestone_title(i),
             "body": head(i["body"]),
