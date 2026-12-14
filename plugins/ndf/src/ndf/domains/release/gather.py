@@ -134,6 +134,11 @@ def pull_facts(hub: GitHub, numbers: Sequence[int]) -> list[materials_decide.Pul
     ]
 
 
+def subjects(repo_git: git_mod.Git, rev: str, *options: str) -> list[str]:
+    """`rev`（ref か範囲）のコミットの件名（新しい順）。`options` は件数などの `git log` の option。"""
+    return repo_git.log_of(rev, *options, "--format=%s").splitlines()
+
+
 def _first_parent_rows(repo_git: git_mod.Git, rev: str) -> list[list[str]]:
     """範囲 `rev` の first-parent の各コミットの (SHA, 親, 件名)。"""
     split = (line.split("\0") for line in repo_git.log_of(rev, "--first-parent", _LOG_FORMAT).splitlines() if line)

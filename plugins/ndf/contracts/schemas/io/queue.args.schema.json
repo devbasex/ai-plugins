@@ -16,6 +16,10 @@
           "type": "integer",
           "description": "打った所のリポジトリの、このマシンでの優先（1 以上。小さいほど先に流す）。別の値を渡すと変わる"
         },
+        "--scope": {
+          "type": "string",
+          "description": "打った所のリポジトリの、流してよい Issue の範囲（milestone:<題>・label:<名前>）。all で外す。別の値を渡すと変わる"
+        },
         "--account": {
           "type": "string",
           "description": "判断の AI を起動する中継の登録済みアカウント。省けば起動ごとに登録簿から選ぶ"
@@ -30,6 +34,10 @@
         "--status": {
           "type": "boolean",
           "description": "何も進めず、計画の状態を出す"
+        },
+        "--wait": {
+          "type": "boolean",
+          "description": "人に問う・止まった・バージョンを出したなどの事象が出るか上限の秒（約 30 分）で戻り、前の待ちからの変化と次の待ち（next）を返す。背景で打ち、戻るたびに利用者へ短く報告して next を実行する"
         },
         "--ask": {
           "type": "string",
@@ -50,6 +58,10 @@
         "--within": {
           "type": "number",
           "description": "--pause の時間の上限。過ぎたら今の工程を捨てて止める"
+        },
+        "--after": {
+          "type": "integer",
+          "description": "--wait の、前の待ちが返した最後の事象の番号。省けば今の最後の番号"
         }
       }
     }

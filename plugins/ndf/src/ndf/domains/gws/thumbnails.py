@@ -21,7 +21,7 @@ from typing import Any
 
 from ndf import contracts
 from ndf.contracts import exit_codes, limits, result
-from ndf.domains.gws import GwsStop, Outcome, call, unauthenticated_gate
+from ndf.domains.gws import GwsStop, Outcome, call, login_request, unauthenticated_gate
 from ndf.domains.gws import report_decide as rd
 from ndf.domains.records import gws as records_gws
 
@@ -71,7 +71,7 @@ def run(tool: str, presentation_id: str, out_dir: str, size: str) -> Outcome:
     except _NeedsLogin as login:
         return unauthenticated_gate(
             tool,
-            "gws が未認証。利用者に `gws auth login` を頼み、終えたら routes の retry を打つ",
+            "gws が未認証。" + login_request("routes の retry"),
             ("gws", "thumbnails", presentation_id, out_dir, "--size", size),
             items=[{"name": login.what, "result": Item.UNAUTHENTICATED, "detail": login.detail}],
         )

@@ -15,6 +15,7 @@ from typing import Any, Optional
 
 import pytest
 
+from ndf import process_start
 from ndf.core import route
 from ndf.core.route import lint, lint_pending, lint_secret, repeat
 from ndf.testing import scoped
@@ -879,7 +880,7 @@ def test_leader_start_tells_a_gone_process_from_one_it_cannot_read(tmp_path, mon
     (proc / "sys/kernel/random").mkdir(parents=True)
     (proc / "sys/kernel/random/boot_id").write_text("b0e1\n")
     (proc / "self").mkdir()
-    monkeypatch.setattr(lint, "_PROC", proc)
+    monkeypatch.setattr(process_start, "_PROC", proc)
     assert lint.leader_start(4242) is None  # 無い
     (proc / "4242").mkdir()
     (proc / "4242" / "stat").write_text("4242 (x) S " + " ".join(["0"] * 18) + " 777 0\n")
@@ -896,11 +897,16 @@ def test_linux_without_a_boot_id_cannot_be_identified(tmp_path, monkeypatch):
     proc = tmp_path / "proc"
     (proc / "self" / "ns").mkdir(parents=True)
     (proc / "self" / "ns" / "pid").symlink_to("pid:[4026531836]")
-    monkeypatch.setattr(lint, "_PROC", proc)
+    monkeypatch.setattr(process_start, "_PROC", proc)
     assert lint.machine_identity() is None
     (proc / "sys/kernel/random").mkdir(parents=True)
     (proc / "sys/kernel/random/boot_id").write_text("b0e1\n")
-    assert lint.machine_identity() == {"host": lint.socket.gethostname(), "boot": "b0e1", "pid_ns": "pid:[4026531836]", "clock": "ticks"}
+    assert lint.machine_identity() == {
+        "host": process_start.socket.gethostname(),
+        "boot": "b0e1",
+        "pid_ns": "pid:[4026531836]",
+        "clock": "ticks",
+    }
 
 
 def test_a_failed_publish_removes_only_the_files_this_run_made(work, monkeypatch, capsys, last_result):

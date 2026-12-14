@@ -13,7 +13,7 @@ import pytest
 from relay_children import put_usage, register
 from strategy_fixture import section
 from ndf.contracts import facts
-from ndf.domains.queue import account_usage, judge_materials, ndf_bug, shape
+from ndf.domains.queue import account_state, account_usage, judge_materials, ndf_bug, run_progress, shape
 from ndf.domains.queue import world as world_mod
 
 
@@ -31,6 +31,10 @@ class Hub:
 
     def close_issue(self, number: int) -> None:
         self.sent.append(("close", number))
+
+
+# Issue の一覧の 1 件の作成者
+BY = {"user": {"login": "w", "id": 1}, "author_association": "MEMBER"}
 
 
 def test_閉じる_Issue_は根拠の値を本文に残してから閉じる(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -71,7 +75,7 @@ def test_起動した_ndf_run_が動いている間は前の回の止まりの�
 def test_動いている_ndf_run_の記録が決まった時間変わらなければ止まりとして返し_止めるのは_ndf_run_stop_の口(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    limit = world_mod.limits.seconds(world_mod.STALL)
+    limit = world_mod.limits.seconds(run_progress.STALL)
     old = (datetime.now(timezone.utc) - timedelta(seconds=limit + 60)).isoformat(timespec="seconds")
     new = datetime.now(timezone.utc).isoformat(timespec="seconds")
     rows = [
@@ -103,7 +107,7 @@ def test_材料は_Issue_ごとの最後の_ndf_run_の結果と_partial_の残�
 ) -> None:
     hub = Hub()
     body = "やること\n\n## 進行\n\n実機で確かめた\n\n## 別\n"
-    issue = {"number": 5, "title": "t", "labels": [], "body": body, "html_url": "https://github.com/o/r/issues/5"}
+    issue = {"number": 5, "title": "t", "labels": [], "body": body, "html_url": "https://github.com/o/r/issues/5", **BY}
     hub.pages = lambda path, params: [issue, {**issue, "number": 6, "body": "x", "html_url": "https://github.com/o/r/issues/6"}]  # type: ignore[attr-defined]
     world = world_mod.World(1)
     monkeypatch.setattr(world, "_hub", lambda main: hub)
@@ -276,7 +280,7 @@ def test_認証は_gh_の_401_と_claude_のログインの止まりを種類ご
 
     monkeypatch.setattr(world, "_hub", lambda main: Failing())
     monkeypatch.delenv("CLAUDE_CODE_USE_BEDROCK", raising=False)
-    monkeypatch.setattr(world_mod.login, "account_login_problem", lambda environ, cwd, wanted: "ログインしていない")
+    monkeypatch.setattr(account_state.login, "account_login_problem", lambda environ, cwd, wanted: "ログインしていない")
     got = world.auth("/repo")
     assert set(got) == {"gh", "claude"} and "Bad credentials" in got["gh"]
     assert world.auth("/repo") == {"claude": "ログインしていない"}
@@ -375,12 +379,21 @@ def test_起票の本文に利用先の環境の値が載らない(monkeypatch: 
     assert "app.py で落ちた" in body  # 環境の値でない文は残る
 
 
-def test_材料に起票元のラベルのある_Issue_と_開いた_blocked_by_の数が載る(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_材料に起票元のラベルのある_Issue_と_開いた_blocked_by_の数と_マイルストーンが載る(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     hub = Hub()
-    base = {"title": "t", "body": "x", "created_at": "2026-12-14T00:00:00Z"}
+    base = {"title": "t", "body": "x", "created_at": "2026-12-14T00:00:00Z", **BY}
     issues = [
         {**base, "number": 5, "labels": [{"name": "ndf: from o/fac"}], "html_url": "https://github.com/o/r/issues/5"},
-        {**base, "number": 6, "labels": [], "html_url": "https://github.com/o/r/issues/6", "issue_dependencies_summary": {"blocked_by": 1}},
+        {
+            **base,
+            "number": 6,
+            "labels": [],
+            "milestone": {"title": "03 今"},
+            "html_url": "https://github.com/o/r/issues/6",
+            "issue_dependencies_summary": {"blocked_by": 1},
+        },
         {**base, "number": 7, "labels": [], "html_url": "https://github.com/o/r/issues/7", "issue_dependencies_summary": {"blocked_by": 0}},
     ]
     hub.pages = lambda path, params: issues  # type: ignore[attr-defined]
@@ -392,3 +405,4 @@ def test_材料に起票元のラベルのある_Issue_と_開いた_blocked_by_
     got = world.materials("/repo", {"last": None}, {"reasons": [], "metrics": None}, [])
     assert got["foreign"] == [{"issue": 5, "from": "o/fac", "at": "2026-12-14T00:00:00Z"}]
     assert {i["number"]: i["blocked_by"] for i in got["issues"]} == {5: 0, 6: 1, 7: 0}
+    assert {i["number"]: i["milestone"] for i in got["issues"]} == {5: None, 6: "03 今", 7: None}

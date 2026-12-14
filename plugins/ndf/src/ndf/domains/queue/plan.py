@@ -14,11 +14,14 @@
 判断・実行・起動はそれぞれ耐久ステップなので、プロセスが落ちても同じコマンドで済んだステップを繰り返さずに続く。
 測った値と判断（根拠の値）はステップの出力と計画の `judgments` に残る。Issue・PR・リリースの状態は写しを持たず、そのつど GitHub から読む。
 
+流している `ndf run` が NDF の新しいバージョンのために止まったら、判断も起動もせずに周を終え、計画の `newer_version` に新しいバージョンを残す。
+呼んだ側（`cli`）が新しいバージョンで起動し直し、次の周が止まった工程から続ける（#5966）。
+
 リポジトリは別のディレクトリから回っている周へメッセージ（`join`）で足し、`leave` で外す（#5917）。外すと待ち行列を捨てて新しく
 判断も起動もせず、流している `ndf run` が終わってから計画から消える。同時に流す数（`World.concurrency`）はすべてのリポジトリで分け合う。
 
 この周の手順のほかは、計画の形（`shape`）・中断の求め（`pause`）・休みの間の読み取り（`observe`）・回答の実行（`settle`）・流すものの
-選び方（`starts`）・人への知らせ（`notices`）に分ける。外の操作（GitHub・AI・`ndf run` の起動）は `port.World` が持ち、テストは差し替える。
+選び方（`starts`）・人への知らせ（`notices`）・番号つきの事象（`events`）に分ける。外の操作（GitHub・AI・`ndf run` の起動）は `port.World` が持ち、テストは差し替える。
 """
 
 from __future__ import annotations
@@ -33,13 +36,14 @@ from typing import Any, NamedTuple, Optional
 
 from ndf.contracts import limits
 from ndf.core import durable, durable_calls
-from ndf.domains.queue import account_usage, priority
+from ndf.domains.queue import account_usage, events, priority
 from ndf.domains.queue.notices import notify_people
-from ndf.domains.queue.observe import guard_repo, look_repo, observe_repo, read_usage
+from ndf.domains.queue.observe import guard_repo, look_repo, observe_repo, read_facts, read_scope, read_usage
 from ndf.domains.queue.pause import paused
 from ndf.domains.queue.port import World
+from ndf.domains.queue.scope import INSIDE, SCOPE, scopes
 from ndf.domains.queue.settle import settle_answer
-from ndf.domains.queue.shape import AGAIN, START, VERIFYING, initial, new_entry
+from ndf.domains.queue.shape import AGAIN, NEWER_VERSION, START, VERIFYING, initial, new_entry
 from ndf.domains.queue.starts import APPROVE, REJECT, answer_reason, plan_starts, settle_start
 from ndf.domains.run import record
 
@@ -67,8 +71,8 @@ _ctx: dict[str, Any] = {}
 
 
 def last_cycle(folder: Path) -> Optional[Cycle]:
-    """最後の周。記録の DB が無ければ None。DBOS を起動せず、書き込みの排他も取らない。"""
-    if not (folder / record.FILE).is_file():
+    """最後の周。記録の DB が無いか、起動中でまだ表が無ければ None。DBOS を起動せず、書き込みの排他も取らない。"""
+    if not durable.schema_of(folder / record.FILE):
         return None
     with durable.records_reader(record.database_url(folder)) as client:
         found: Optional[tuple[int, Any]] = None
@@ -144,10 +148,13 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
     state["cycle"] = n
     _publish(state)
     while True:
-        state, events = queue_observe(state)
+        state, happened = queue_observe(state)
+        if state.get(NEWER_VERSION) is not None:
+            return _carry_over(state)
         state = queue_guard(state)
-        looked = queue_look(state, events)
+        looked = queue_look(state, happened)
         state = _with_looked(state, looked)
+        events.note_looked(state, looked)
         _publish(state)
         if looked["wake"]:
             break
@@ -160,9 +167,16 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
             _publish(state)
     for main, number, kind in queue_plan_starts(state):
         reason = answer_reason(state["repos"][main], number) if kind == REJECT else None
-        state = settle_start(state, main, number, kind, queue_start_run(main, number, kind, reason))
+        failed = queue_start_run(main, number, kind, reason)
+        state = settle_start(state, main, number, kind, failed)
+        events.note_start(state, main, f"#{number}" if number else f"release {kind}", failed)
         _publish(state)
-    while (got := durable.recv(TOPIC, 0)) is not None:  # 周の間に届いたメッセージを次の周へ持ち越す
+    return _carry_over(state)
+
+
+def _carry_over(state: dict[str, Any]) -> dict[str, Any]:
+    """周の間に届いたメッセージを次の周へ持ち越し、この周の最後の計画を返す。"""
+    while (got := durable.recv(TOPIC, 0)) is not None:
         _absorb(state, got)
     _publish(state)
     return state
@@ -170,24 +184,34 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
 
 @durable.step
 def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list[str]]]:
-    """流している `ndf run` の状態を読み、計画を直す。判断へ渡す出来事をリポジトリごとに返す。"""
+    """流している `ndf run` の状態を読み、計画を直す。判断へ渡す出来事をリポジトリごとに返す。
+
+    新しいバージョンで起動し直すときは計画に `newer_version` だけを残し、状態は起動し直した後の周が読む。"""
     world: World = _ctx["world"]
     pause = paused(_ctx["folder"])
     state = copy.deepcopy(state)
-    events: dict[str, list[str]] = {}
-    ranks = priority.priorities(_ctx["folder"])
+    newer = (world.newer_version(main, entry["running"]) for main, entry in state["repos"].items())
+    state[NEWER_VERSION] = next((found for found in newer if found is not None), None)
+    if state[NEWER_VERSION] is not None:
+        return state, {}
+    happened: dict[str, list[str]] = {}
+    ranks, allowed = priority.priorities(_ctx["folder"]), scopes(_ctx["folder"])
     for main, entry in state["repos"].items():
         entry[priority.RANK] = ranks.get(main)
-        events[main] = observe_repo(world, main, entry, pause)
+        if entry.get(SCOPE) != allowed.get(main):  # 前の範囲の Issue を残さない（読めない間は何も流さない）
+            entry[SCOPE], entry[INSIDE] = allowed.get(main), []
+        before = list(entry["running"])
+        happened[main] = observe_repo(world, main, entry, pause)
+        events.note_ended(state, main, before)
     for main in [m for m, e in state["repos"].items() if e["leaving"]]:  # 外すリポジトリは続きを起動せず、流し終えたら消す
         entry = state["repos"][main]
         entry["running"] = [n for n in entry["running"] if n not in entry[AGAIN]]
         entry[AGAIN] = []
         if not entry["running"]:
             del state["repos"][main]
-            events.pop(main)
+            happened.pop(main)
     notify_people(world, state, pause)
-    return state, events
+    return state, happened
 
 
 @durable.step
@@ -201,7 +225,7 @@ def queue_guard(state: dict[str, Any]) -> dict[str, Any]:
 
 
 @durable.step
-def queue_look(state: Mapping[str, Any], events: Mapping[str, list[str]]) -> dict[str, Any]:
+def queue_look(state: Mapping[str, Any], happened: Mapping[str, list[str]]) -> dict[str, Any]:
     """認証を確かめ、起点を測る。中断の間は判断も起動もしない。測れない・認証が切れたリポジトリは、理由を残してこの回は判断しない。"""
     world: World = _ctx["world"]
     pause = paused(_ctx["folder"])
@@ -211,12 +235,16 @@ def queue_look(state: Mapping[str, Any], events: Mapping[str, list[str]]) -> dic
         if entry["leaving"]:
             continue
         wished = [f"人の要望: {w['text']}" for w in state["wishes"] if w["repo"] == main]
-        repos[main] = look_repo(world, main, entry, [*events[main], *wished], at, pause is not None)
+        if entry["last"] is not None and entry["last"].get(SCOPE) != entry.get(SCOPE):
+            wished.append("流してよい範囲が変わった")
+        repos[main] = look_repo(world, main, entry, [*happened[main], *wished], at, pause is not None)
     usage = account_usage.throttle(read_usage(world), world.concurrency)
     wake = any(r["reasons"] for r in repos.values()) or bool(
         plan_starts(_with_looked(state, {"repos": repos, "usage": usage}), world, pause is not None)
     )
-    return {"repos": repos, "usage": usage, "wake": wake}
+    resting = not wake and pause is None
+    idle = events.idle_reason(state, any(world.releasing(main) for main in repos)) if resting else None
+    return {"repos": repos, "usage": usage, "wake": wake, events.IDLE: idle}
 
 
 def _with_looked(state: Mapping[str, Any], looked: Mapping[str, Any]) -> dict[str, Any]:
@@ -240,13 +268,9 @@ def queue_judge(main: str, state: Mapping[str, Any], seen: Mapping[str, Any]) ->
     except Exception as exc:  # noqa: BLE001 外部コマンド: AI と GitHub のどの失敗でも、計画は止めずに次の起点で判断し直す
         return {"error": f"{type(exc).__name__}: {exc}", "usd": 0.0}
     out = {"answer": answer, "usd": usd}
-    if VERIFYING in materials:  # 開いている Issue のうち partial で終わったもの（材料を集めた時点の GitHub と ndf run の記録）
-        out[VERIFYING] = list(materials[VERIFYING])
-    if "rules" in materials:  # リポジトリの決まり（フェーズ・承認・リリースの形。#5920）
-        out["rules"] = dict(materials["rules"])
-    for key in ("repo", "foreign"):  # リポジトリの名前・起票元のラベルのある Issue（#5897）
-        if key in materials:
-            out[key] = copy.deepcopy(materials[key])
+    # 開いている Issue のうち partial で終わったもの（材料を集めた時点の GitHub と ndf run の記録）・リポジトリの決まり（#5920）・
+    # リポジトリの名前と起票元のラベルのある Issue（#5897）
+    out.update({key: copy.deepcopy(materials[key]) for key in (VERIFYING, "rules", "repo", "foreign") if key in materials})
     return out
 
 
@@ -256,7 +280,7 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
     world: World = _ctx["world"]
     state = copy.deepcopy(state)
     entry = state["repos"][main]
-    entry["last"] = {"commit": seen["metrics"]["commit"], "at": record.now()}
+    entry["last"] = {"commit": seen["metrics"]["commit"], "at": record.now(), SCOPE: entry.get(SCOPE)}
     wishes = [w for w in state["wishes"] if w["repo"] == main]
     state["wishes"] = [w for w in state["wishes"] if w["repo"] != main]
     judgment: dict[str, Any] = {
@@ -272,14 +296,20 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
     else:
         judgment["answer"] = judged["answer"]
         judgment["errors"] = settle_answer(world, main, entry, judged, wishes)
+        read_facts(world, main, entry)  # 待ち行列に入った Issue の題を、次の周を待たずに出す
     state["judgments"] = [*state["judgments"], judgment][-KEPT:]
+    events.note_judged(state, main, judged)
     notify_people(world, state, paused(_ctx["folder"]))
     return state
 
 
 @durable.step
 def queue_plan_starts(state: Mapping[str, Any]) -> list[tuple[str, int, str]]:
-    """これから起動するもの（リポジトリ・Issue の番号・種類）。"""
+    """これから起動するもの（リポジトリ・Issue の番号・種類）。判断の間に本文やラベルが変わった Issue を流さないよう、範囲を読み直して選ぶ（#6000）。"""
+    state = copy.deepcopy(dict(state))
+    for main, entry in state["repos"].items():
+        if entry["queue"]:
+            read_scope(_ctx["world"], main, entry)
     return plan_starts(state, _ctx["world"], paused(_ctx["folder"]) is not None)
 
 

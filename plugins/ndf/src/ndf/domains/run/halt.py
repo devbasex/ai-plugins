@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 from typing import Any, Mapping, Optional, Sequence
@@ -23,6 +24,8 @@ LIMIT = "run.stop"
 # 記録の状態と結果の items の result: 人が `--stop` で止めた
 USER_STOP = "stopped_by_user"
 REASON = "人が ndf run --stop で止めた。同じ番号でもう一度実行すると、止まった工程から続く"
+# `ndf queue --pause` の中断で止めた理由。計画はこの理由で個別の `--stop` と見分け、再開で続きを起動する（#5974）
+PAUSE_REASON = "ndf queue --pause の中断で止めた。ndf queue --resume で、止まった工程から続く"
 # `--stop` の結果の items の result（止めたものは USER_STOP）: 求めは書いたが待ちの上限までに止まりを確かめられない・動いていない・別のホストで止められない
 REQUESTED, NOT_RUNNING, REFUSED = "requested", "not_running", "refused"
 
@@ -31,9 +34,23 @@ def _path(folder: Path, number: int) -> Path:
     return folder / FOLDER / f"{number}.json"
 
 
-def request(folder: Path, number: int) -> None:
-    """Issue `number` を止める求めを書く。"""
-    write_json(_path(folder, number), {"issue": number, "at": time.time()})
+def request(folder: Path, number: int, reason: str = REASON) -> None:
+    """Issue `number` を止める求めを書く。`reason` は止まりの記録に残る理由。"""
+    write_json(_path(folder, number), {"issue": number, "at": time.time(), "reason": reason})
+
+
+def request_pause(folder: Path, number: int) -> None:
+    """中断で Issue `number` を止める求めを書く。先にある求め（人の `--stop`）は書き換えない。"""
+    if not requested(folder, number):
+        request(folder, number, PAUSE_REASON)
+
+
+def reason_of(folder: Path, number: int) -> str:
+    """Issue `number` を止める求めの理由。求めが消えた・理由の無い求めは、人の `--stop` とみなす。"""
+    try:
+        return str(json.loads(_path(folder, number).read_text(encoding="utf-8"))["reason"])
+    except (OSError, ValueError, KeyError):  # 読めない求めでも止まりは記録する
+        return REASON
 
 
 def requested(folder: Path, number: int) -> bool:

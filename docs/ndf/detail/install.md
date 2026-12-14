@@ -15,6 +15,7 @@ covers:
   - "plugins/ndf/src/ndf/identity.py"
   - "plugins/ndf/src/ndf/child_command.py"
   - "plugins/ndf/src/ndf/process_group.py"
+  - "plugins/ndf/src/ndf/process_start.py"
   - "plugins/ndf/src/ndf/domains/__init__.py"
   - "plugins/ndf/skills/statusline/**"
   - "plugins/ndf/skills/skill-stats/**"
@@ -22,6 +23,7 @@ covers:
   - "plugins/ndf/tests/bin/**"
   - "plugins/ndf/tests/cli/**"
   - "plugins/ndf/tests/identity/**"
+  - "plugins/ndf/tests/process_start/**"
   - "plugins/ndf/tests/domains/entry/**"
   - "plugins/ndf/tests/support/self_support.py"
 ---
@@ -51,6 +53,7 @@ NDF をランタイムへ入れ、`ndf` のコマンドを起動するまでの�
 | サブコマンドの表 | `src/ndf/cli.py` | 名前からモジュールを引き、呼ぶときだけ import する |
 | 自分の位置 | `src/ndf/identity.py` | プラグインの根・名前・状態の保存先を、ファイルの位置から求める |
 | 子の起動 | `child_command.py`・`process_group.py` | 自分のサブコマンドを子で打つ argv と、子のプロセスの組を止める処理 |
+| プロセスの見分け | `process_start.py` | pid と一緒に記録する開始時刻と、記録したプロセスが今も動いているかの判定（[記録したプロセスの見分け](#記録したプロセスの見分け)） |
 | 導入の操作 | `domains/entry/` | `ndf self`。ランチャーを入れ、古いバージョンのエントリポイントを片付ける |
 | 定義の生成 | `domains/manifests/` | Skill の表から Codex の定義と暗黙の起動の方針を作り、照らす |
 | statusline | `domains/statusline/`・`skills/statusline/` | `settings.json` の `statusLine` を排他の中で切り替え、戻す |
@@ -83,6 +86,17 @@ flowchart TB
 ### 端末のランチャー
 
 `ndf self install` が `uv tool install` でランチャーを入れ、PATH と `claude` 関数を書いた `ndf.sh` を置く。ランチャーは標準ライブラリだけで書き、Claude Code と Codex の設定を同じ規則で読んで、今の作業場所で有効な導入のうちバージョンの最も大きいものを選ぶ。ランチャーの中身が古ければ、本体がダイジェストの違いで気づいて入れ直しを案内する。
+
+### 記録したプロセスの見分け
+
+`ndf run` の記録と一時領域、`ndf queue` の計画、アカウントの使用の届けと待機中のログインは、動かしているプロセスの pid と開始時刻を残す。後から読む側は、両方が同じときだけ同じプロセスとみなす。pid だけでは、落ちた後に同じ番号を使い回した別のプロセスと区別できないためである。
+
+- **記録する値。** `/proc` があれば、OS の起動の識別値（boot_id）と起動からの clock tick を使う。時計の時刻で残すと、時計が補正されたときに動いているプロセスの値まで変わり、落ちたと取り違えるためである。`/proc` の無い OS（macOS）では時刻を使う
+- **時刻の形の記録の比べ方。** 同じなら動いている、違いが 1 時間以内なら時計の補正かもしれないので「確かめられない」、超えれば pid の使い回しとする。上限を置くのは、使い回しまで動いているとみなすと、落ちた `ndf queue` をいつまでも起動し直せないためである。識別値を使う前の形で残った記録も同じ比べ方で読む
+- **確かめられないとき。** 権限が無くて読めないときも含め、動いているものとして扱い、記録・届け・一時領域を消さず、同じ作業を始めない。シグナルを送る操作だけは逆で、動いていると確かめられたときにしか送らない。pid を使い回した別のプロセスを止めないためである
+- **ほかのホストの使用の届け。** アカウントの登録簿は複数のコンテナで共有できる。ほかのコンテナの pid は見えないか別のプロセスに当たるので、使用の届けにはホスト名も残し、ほかのホストの届けは pid を見ずに、更新の時刻から 5 分の内なら使用中とみなす。届けを書いたプロセスは、動いている間 30 秒ごとに更新の時刻を進める（値は `contracts/limits/relay.lease.json`）。落ちたコンテナの届けは期限の後に外れる。ホスト名の無い前の形の届けは、同じホストのものとして読む
+
+11 系の工程で検査のコマンドの組を後から止める処理（`core/route/lint.py`）は、ホスト名・OS の起動・PID の名前空間も一緒に記録して比べる。組の番号は、その中でしか意味を持たないためである。
 
 ## 異常系の扱い
 

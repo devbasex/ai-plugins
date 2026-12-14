@@ -9,21 +9,35 @@
 `partial`（マージしたが満たしていない受け入れ条件が残った）で終わった Issue は、閉じず、流し直さず、待ち行列の外の
 確かめ待ち（`verifying`）に置く。判断の AI が閉じる・待ち行列へ入れると回答しても、スクリプトが行わない。Issue の本文の `## 進行` に
 人か AI が確かめの結果を書くと、材料で分かり、確かめ待ちを外れる（#5906）。
+
+流してよい範囲の外の Issue は、判断の AI が回答しても閉じず、まとめず、待ち行列へ入れない。まとめ用の Issue は範囲へ入れる（#5958）。
+書き込み権限の無い人が作成した、流してよいラベルの無い Issue も範囲の外に入る（`authors`。#6000）。
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from typing import Any
 
 from ndf.domains.queue.port import World
-from ndf.domains.queue.shape import ANSWERS, APPROVALS, RELEASE_ASK, VERIFYING, put_fix_first, repeated_issues
+from ndf.domains.queue.scope import INSIDE, SCOPE
+from ndf.domains.queue.shape import ANSWERS, APPROVALS, RELEASE_ASK, VERIFYING, outside_scope, put_fix_first, repeated_issues
 
 # 要望の中の Issue の番号
 _ISSUE = re.compile(r"#(\d+)")
 # 判断の AI が選べば自動で出すバージョン種別。ほかの種別と、承認が必要なフェーズでは人に問う（#5904・#5920）
 AUTO_LEVEL = "patch"
+
+
+@contextmanager
+def _collect_failure(errors: list[str], failure: str) -> Iterator[None]:
+    """外の操作 1 件の失敗を `failure` と理由にして `errors` へ残し、残りの判断を続ける。"""
+    try:
+        yield
+    except Exception as exc:  # noqa: BLE001 外部コマンド: 1 件の失敗で残りの判断を止めない
+        errors.append(f"{failure}: {exc}")
 
 
 def _settle_approvals(entry: dict[str, Any], answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], errors: list[str]) -> None:
@@ -62,13 +76,10 @@ def _report_bugs(world: World, main: str, entry: dict[str, Any], answer: Mapping
     番号を返す。次の周に GitHub の blocked by を読み直すまで流さない。"""
     reported: set[int] = set()
     for bug in answer["ndf_bugs"]:
-        try:
+        with _collect_failure(errors, f"#{bug['issue']} の止まりを NDF の不具合として起票できない"):
             world.report_ndf(main, bug["issue"], bug["title"], _bug_text(bug))
-        except Exception as exc:  # noqa: BLE001 外部コマンド: 1 件の失敗で残りの判断を止めない
-            errors.append(f"#{bug['issue']} の止まりを NDF の不具合として起票できない: {exc}")
-            continue
-        entry["blocked"] = sorted({*entry["blocked"], bug["issue"]})
-        reported.add(bug["issue"])
+            reported.add(bug["issue"])
+    entry["blocked"] = sorted({*entry["blocked"], *reported})
     return reported
 
 
@@ -81,40 +92,35 @@ def _settle_marks(entry: dict[str, Any], judged: Mapping[str, Any]) -> None:
 
 
 def _close_all(world: World, main: str, answer: Mapping[str, Any], kept: set[int], errors: list[str]) -> set[int]:
-    """閉じると決めた Issue を閉じ、閉じた番号を返す。`kept`（流している・確かめ待ちの Issue）には触れない。"""
+    """閉じると決めた Issue を閉じ、閉じた番号を返す。`kept`（流している・確かめ待ち・流してよい範囲の外の Issue）には触れない。"""
     closed: set[int] = set()
     for item in (c for c in answer["close"] if c["issue"] not in kept):
-        try:
+        with _collect_failure(errors, f"#{item['issue']} を閉じられない"):
             world.close(main, item["issue"], item["why"], item["evidence"])
             closed.add(item["issue"])
-        except Exception as exc:  # noqa: BLE001 外部コマンド: 1 件の失敗で残りの判断を止めない
-            errors.append(f"#{item['issue']} を閉じられない: {exc}")
     return closed
 
 
-def _merge_all(world: World, main: str, answer: Mapping[str, Any], queue: list[int], errors: list[str]) -> list[int]:
-    """まとめ用の Issue を起票し、待ち行列の中の組をそれに置き換えた待ち行列を返す。"""
-    for merge in answer["merge"]:
-        try:
+def _merge_all(world: World, main: str, entry: dict[str, Any], answer: Mapping[str, Any], queue: list[int], errors: list[str]) -> list[int]:
+    """まとめ用の Issue を起票し、待ち行列の中の組をそれに置き換えた待ち行列を返す。流してよい範囲の外の Issue を含む組はまとめない。"""
+    for merge in (m for m in answer["merge"] if not outside_scope(entry, m["issues"])):
+        with _collect_failure(errors, f"{', '.join(f'#{n}' for n in merge['issues'])} をまとめられない"):
             number = world.umbrella(main, merge["title"], _umbrella_body(merge))
-        except Exception as exc:  # noqa: BLE001 外部コマンド: 1 件の失敗で残りの判断を止めない
-            errors.append(f"{', '.join(f'#{n}' for n in merge['issues'])} をまとめられない: {exc}")
-            continue
-        spots = [queue.index(n) for n in merge["issues"] if n in queue]
-        queue = [n for n in queue if n not in merge["issues"]]
-        queue.insert(min(spots) if spots else len(queue), number)
+            if entry.get(SCOPE) is not None:
+                world.put_in_scope(main, number, entry[SCOPE])
+            entry[INSIDE] = sorted({*entry[INSIDE], number})
+            spots = [queue.index(n) for n in merge["issues"] if n in queue]
+            queue = [n for n in queue if n not in merge["issues"]]
+            queue.insert(min(spots) if spots else len(queue), number)
     return queue
 
 
 def _add_blocked_by(world: World, main: str, entry: dict[str, Any], found: Sequence[Mapping[str, Any]], errors: list[str]) -> None:
     """判断の AI が見つけた順序（`issue` は `by` の結果を前提にする）を GitHub の blocked by へ足し、その Issue を流さない。"""
     for item in found:
-        try:
+        with _collect_failure(errors, f"#{item['issue']} の blocked by に #{item['by']} を足せない"):
             world.block(main, item["issue"], item["by"])
-        except Exception as exc:  # noqa: BLE001 外部コマンド: 1 件の失敗で残りの判断を止めない
-            errors.append(f"#{item['issue']} の blocked by に #{item['by']} を足せない: {exc}")
-            continue
-        entry["blocked"] = sorted({*entry["blocked"], item["issue"]})
+            entry["blocked"] = sorted({*entry["blocked"], item["issue"]})
 
 
 def release_needs_approval(judged: Mapping[str, Any]) -> bool:
@@ -163,22 +169,19 @@ def _settle_release(world: World, main: str, entry: dict[str, Any], judged: Mapp
     if level is None or (level == AUTO_LEVEL and not approval):
         entry["release"] = level or entry["release"]
         return
-    try:
+    scope: dict[str, Any] = {"since": None, "lines": None, "pulls": []}  # 量が測れなくても質問は出す
+    with _collect_failure(errors, "前のバージョンからの変更の量を測れない"):
         scope = world.release_scope(main)
-    except Exception as exc:  # noqa: BLE001 外部コマンド: 量が測れなくても質問は出す
-        errors.append(f"前のバージョンからの変更の量を測れない: {exc}")
-        scope = {"since": None, "lines": None, "pulls": []}
     question = _release_question(level, scope, approval, unversioned)
-    entry[RELEASE_ASK] = {"level": level, "question": question, "evidence": answer["evidence"], **scope}
+    told = {"evidence": answer["evidence"], "release_material": answer.get("release_material")}
+    entry[RELEASE_ASK] = {"level": level, "question": question, **told, **scope}
 
 
 def _append_all(world: World, main: str, answer: Mapping[str, Any], errors: list[str]) -> None:
     """判断の AI が返した補足を Issue の本文へ追記する。"""
     for item in answer["append"]:
-        try:
+        with _collect_failure(errors, f"#{item['issue']} の本文に追記できない"):
             world.append(main, item["issue"], item["text"])
-        except Exception as exc:  # noqa: BLE001 外部コマンド: 1 件の失敗で残りの判断を止めない
-            errors.append(f"#{item['issue']} の本文に追記できない: {exc}")
 
 
 def settle_answer(
@@ -190,14 +193,17 @@ def settle_answer(
     running = set(entry["running"])
     verifying = _settle_verifying(entry, judged)
     errors += [f"#{c['issue']} は partial で確かめ待ちなので閉じない" for c in answer["close"] if c["issue"] in verifying]
-    closed = _close_all(world, main, answer, running | verifying, errors)
+    chosen = [*answer["queue"], *(c["issue"] for c in answer["close"]), *(n for m in answer["merge"] for n in m["issues"])]
+    outside = outside_scope(entry, chosen)
+    errors += [f"#{n} は流してよい範囲の外なので、流さない・閉じない・まとめない" for n in sorted(outside)]
+    closed = _close_all(world, main, answer, running | verifying | outside, errors)
     asked = {a["issue"] for a in answer["ask"]}
     _settle_marks(entry, judged)
     _settle_approvals(entry, answer, wishes, errors)
     approving = {a["issue"] for a in entry[APPROVALS]} | {a["issue"] for a in entry[ANSWERS]}
     blocked = set(entry["blocked"]) | _report_bugs(world, main, entry, answer, errors)
-    kept = running | closed | asked | verifying | repeated_issues(entry) | approving | blocked
-    queue = _merge_all(world, main, answer, [n for n in dict.fromkeys(answer["queue"]) if n not in kept], errors)
+    kept = running | closed | asked | verifying | repeated_issues(entry) | approving | blocked | outside
+    queue = _merge_all(world, main, entry, answer, [n for n in dict.fromkeys(answer["queue"]) if n not in kept], errors)
     _append_all(world, main, answer, errors)
     entry["queue"], entry["asks"] = queue, answer["ask"]
     entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in set(queue) | closed | blocked]

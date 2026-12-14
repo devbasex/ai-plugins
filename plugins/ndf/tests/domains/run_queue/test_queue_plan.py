@@ -13,9 +13,9 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.domains.queue import account_usage, plan, priority, shape, starts, status, trigger
+from ndf.domains.queue import account_usage, authors, observe, plan, priority, settle, shape, starts, status, trigger
 from ndf.domains.queue.pause import PAUSE
-from ndf.domains.run import record
+from ndf.domains.run import halt, record
 
 MAIN = "/repo/a"
 MATERIAL = {"what": "本番へのマージ", "pulls": ["https://github.com/o/r/pull/9"], "head": "abc", "risks": ["無し"]}
@@ -46,6 +46,7 @@ def answer(**over: Any) -> dict[str, Any]:
         "blocked_by": [],
         "release": None,
         "release_answered": False,
+        "release_material": None,
         "ndf_bugs": [],
         "evidence": "値",
         **over,
@@ -63,6 +64,7 @@ class Fake:
         self.states: dict[int, tuple[Optional[str], Optional[str], Optional[str]]] = {}
         self.expired: dict[str, str] = {}  # 切れている認証の種類と理由
         self.red: Optional[dict[str, Any]] = None  # デフォルトブランチの CI が落ちていればその値
+        self.waiting_for: dict[int, list[dict[str, Any]]] = {}  # 開いた blocked by の相手
         self.accounts: list[dict[str, Any]] = []  # アカウントごとの使用率の行（空なら絞らない）
 
     def limits(self, main: str) -> dict[str, Any]:
@@ -80,11 +82,24 @@ class Fake:
     def run_states(self, main: str, numbers: Any) -> dict[int, Any]:
         return {n: self.states.get(n, ("running", None, None)) for n in numbers}
 
+    def sweep_scratch(self, main: str) -> None:
+        self.swept = main
+
+    def newer_version(self, main: str, numbers: Any) -> Optional[dict[str, Any]]:
+        return None
+
     def locks(self, main: str, mine: Any) -> dict[int, str]:
         return {}
 
     def blocked(self, main: str) -> list[int]:
-        return []
+        return sorted(self.waiting_for)
+
+    def issue_facts(self, main: str, numbers: Any) -> list[dict[str, Any]]:
+        return [{"issue": n, "title": f"題 {n}", "blocked_by": self.waiting_for.get(n, [])} for n in numbers]
+
+    def in_scope(self, main: str, scope: Any) -> authors.Inside:
+        """作成者でも範囲でも絞らないリポジトリ。"""
+        return authors.Inside("all", [], 0)
 
     def block(self, main: str, issue: int, by: int) -> None:
         self.calls.append(("block", issue, by))
@@ -164,6 +179,7 @@ def test_済んだ_Issue_を根拠つきで閉じ_まとめて_待ち行列の�
     world.calls.clear()
     world.states[1] = ("done", None, None)  # 1 が終わってスロットが空いた
     state = plan.turn(tmp_path, world)
+    assert world.swept == MAIN  # 周ごとに、落ちた ndf run の一時領域を消す（#5970）
     assert world.calls == [("launch", 900)]  # 起点に当たらないので判断せず、空いたスロットに次を流す
     assert state["repos"][MAIN]["running"] == [2, 900]
     assert plan.last_cycle(tmp_path).data["repos"][MAIN]["running"] == [2, 900]  # 状態は DBOS の記録から読める
@@ -216,12 +232,14 @@ def test_工程が決まった時間進まない_ndf_run_は止めてから止�
     assert (entry["running"], entry["queue"]) == ([2, 3], [])
 
 
-def test_中断の間は判断も起動もせず_流している_ndf_run_に止まる求めを伝え_再開で人が止めた_Issue_の続きを起動する(tmp_path: Path) -> None:
+def test_中断の間は判断も起動もせず_流している_ndf_run_に止まる求めを伝え_再開で中断で止まった_Issue_の続きを起動する(
+    tmp_path: Path,
+) -> None:
     world = Fake([answer(queue=[1, 2, 3])], concurrency=2)
     plan.turn(tmp_path, world, [MAIN])
     world.calls.clear()
     (tmp_path / PAUSE).write_text(json.dumps({"at": 0, "until": None}))
-    world.states[1] = ("stopped_by_user", "run", "止めた")
+    world.states[1] = ("stopped_by_user", "run", halt.PAUSE_REASON)
     world.states[2] = ("done", None, None)
     rounds = iter(range(100))
     real = world.run_states
@@ -237,6 +255,18 @@ def test_中断の間は判断も起動もせず_流している_ndf_run_に止�
     assert not any(c[0] == "judge" for c in world.calls)
     assert [c for c in world.calls if c[0] == "launch"] == [("launch", 1), ("launch", 3)]  # 再開で 1 の続きを起動し、空いたスロットに 3
     assert state["repos"][MAIN]["running"] == [1, 3]
+
+
+def test_中断で止まった_ndf_run_は再開の後に読んでも続きを起動し_人が個別に止めたものは判断へ渡す(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1, 2]), answer()], concurrency=2)
+    plan.turn(tmp_path, world, [MAIN])
+    world.calls.clear()
+    world.states[1] = ("stopped_by_user", "run", halt.PAUSE_REASON)
+    world.states[2] = ("stopped_by_user", "run", halt.REASON)
+    state = plan.turn(tmp_path, world)  # 計画が中断の間に止まりを読まないまま再開した
+    assert world.calls == [("judge", (f"出来事: #2 が止まった（stopped_by_user: {halt.REASON}）",)), ("launch", 1)]
+    entry = state["repos"][MAIN]
+    assert (entry["running"], [s["issue"] for s in entry["stuck"]]) == ([1], [2])
 
 
 def test_流している_Issue_が_5_件あっても判断が_patch_を出すと決めた周で版上げを起動する(tmp_path: Path) -> None:
@@ -399,6 +429,35 @@ def test_同じ工程_同じ理由の止まりが回数に達すると_その種
     assert 3 not in state["repos"][MAIN]["queue"]
 
 
+def test_人が止めた_Issue_は何件でも同じ失敗として数えず_止まりとして判断に渡す(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1, 2, 3]), answer()], concurrency=3)
+    plan.turn(tmp_path, world, [MAIN])
+    world.calls.clear()
+    world.states = {n: ("stopped_by_user", "build", halt.REASON) for n in (1, 2, 3)}  # 回数（2）を超える
+    entry = plan.turn(tmp_path, world)["repos"][MAIN]
+    assert world.calls == [("judge", tuple(f"出来事: #{n} が止まった（stopped_by_user: {halt.REASON}）" for n in (1, 2, 3)))]
+    assert (entry["failures"], entry["repeated"]) == ({}, [])
+    assert [s["issue"] for s in entry["stuck"]] == [1, 2, 3]
+
+
+def test_計画に残る人の停止の数と流すのをやめた種類を外し_待ち行列へは判断が入れたときに流す() -> None:
+    kind, other = f"build: {halt.REASON}", "check: pytest が見つからない"
+    stuck = [{"issue": n, "state": "stopped_by_user", "step": "build", "reason": halt.REASON} for n in (1, 2)]
+    kept = {"kind": other, "step": "check", "reason": "pytest が見つからない", "issues": [3, 4], "cause": 901}
+    entry = {
+        **shape.new_entry(),
+        "stuck": stuck,
+        "failures": {f"review: {halt.REASON}": [5], "review: 落ちた": [6]},
+        "repeated": [{"kind": kind, "step": "build", "reason": halt.REASON, "issues": [1, 2], "cause": 900}, kept],
+    }
+    world = Fake([])
+    assert observe.observe_repo(world, MAIN, entry, None) == []
+    assert (entry["failures"], entry["repeated"]) == ({"review: 落ちた": [6]}, [kept])
+    assert (entry["queue"], entry["stuck"]) == ([], stuck)  # 外しただけでは流さない
+    settle.settle_answer(world, MAIN, entry, {"answer": answer(queue=[1, 3])}, [])
+    assert (entry["queue"], [s["issue"] for s in entry["stuck"]]) == ([1], [2])  # 人の停止でない 3 は流さないまま
+
+
 def test_種類の違う_Issue_は流し続ける(tmp_path: Path) -> None:
     world = Fake([answer(queue=[1, 2, 3])] + [answer(queue=[1, 2, 3])] * 3, concurrency=2)
     plan.turn(tmp_path, world, [MAIN])
@@ -453,7 +512,7 @@ def test_同じ失敗の繰り返しと中断の完了を知らせる(tmp_path: 
     plan.turn(tmp_path, world)
     assert [k for k, _t in world.notices] == ["failure"]
     (tmp_path / PAUSE).write_text(json.dumps({"at": 0, "until": None}))
-    world.states[3] = ("stopped_by_user", "run", "止めた")  # 流していた 3 が工程の境目で止まり、中断が済む
+    world.states[3] = ("stopped_by_user", "run", halt.PAUSE_REASON)  # 流していた 3 が工程の境目で止まり、中断が済む
     rounds = iter(range(100))
     real = world.run_states
 
@@ -562,6 +621,42 @@ def test_2_つのリポジトリで流す_ndf_run_の合計は_concurrency_を�
     assert world.calls == [("launch", 12)]
     assert sum(len(e["running"]) for e in state["repos"].values()) == 3
     assert state["repos"][OTHER]["queue"] == [13]
+
+
+def test_再起動の後に続きを起動しても_2_つのリポジトリの合計は_concurrency_を超えない(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1]), answer(queue=[11, 12, 13, 14, 15, 16]), answer(queue=[15, 16])], concurrency=5)
+    plan.turn(tmp_path, world, [MAIN, OTHER])  # a の 1 件と b の 4 件で埋まる
+    record.stop_dbos()  # 計画のプロセスを再起動する
+    world.calls.clear()
+    world.states[1] = ("lost", "build", None)  # 続きを起動する
+    world.states[11] = ("stopped_by_user", "build", halt.REASON)  # 人が個別に止めた 1 件は止まりになる
+    state = plan.turn(tmp_path, world)
+    assert [c for c in world.calls if c[0] == "launch"] == [("launch", 1), ("launch", 15)]  # 続きもスロットを使う
+    assert sum(len(e["running"]) for e in state["repos"].values()) == 5
+    assert state["repos"][OTHER]["queue"] == [16]
+
+
+def _entry(**over: Any) -> dict[str, Any]:
+    return {**shape.new_entry(), **over}
+
+
+def test_続きと承認の回答は空いたスロットの数だけ起動し_直す_Issue_の続きだけは空きを待たない() -> None:
+    given = [{"issue": 3, "approved": True, "reason": None}]
+    repos = {MAIN: _entry(running=[1, 2], again=[1, 2], answers=given), OTHER: _entry(running=[11], queue=[12])}
+    state = {**shape.initial(), "repos": repos}
+    assert starts.plan_starts(state, Fake([], concurrency=1), False) == []  # 11 がスロットを埋めている
+    assert starts.plan_starts(state, Fake([], concurrency=3), False) == [(MAIN, 1, "again"), (MAIN, 2, "again")]
+    assert starts.plan_starts(state, Fake([], concurrency=4), False)[2:] == [(MAIN, 3, "approve")]
+    repos[MAIN]["base_red"] = {"branch": "main", "issue": 2}
+    assert starts.plan_starts(state, Fake([], concurrency=1), False) == [(MAIN, 2, "again")]
+
+
+def test_スロットを待つ続きは再開の後も残り_動き出したか終わると続きから外れる() -> None:
+    world, entry = Fake([]), _entry(running=[1, 2, 3], again=[1, 2, 3], queue=[4])
+    world.states = {1: ("stopped_by_user", "build", halt.PAUSE_REASON), 2: ("running", None, None), 3: ("done", None, None)}
+    assert observe.observe_repo(world, MAIN, entry, None) == []
+    assert (entry["running"], entry["again"], entry["stuck"]) == ([1, 2], [1], [])
+    assert shape.slots_used({"repos": {MAIN: entry}}) == 1
 
 
 def test_回っている周へ足したリポジトリは判断して流し_外すと流し終えてから計画から消える(tmp_path: Path) -> None:

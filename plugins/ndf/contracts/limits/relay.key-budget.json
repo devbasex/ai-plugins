@@ -1,0 +1,11 @@
+{
+  "summary": "API キーの付与の残りの数え方（#5935）。seconds は Analytics API の消費を読み直さずに使う間。ratios の reserve は反映の遅れの間に見えないほかのマシンの分として残す付与の額の割合、call.usd は ndf run の 1 回の呼び出しが使う見込みの費用（USD。2026-12 の実測で 99% の呼び出しが 3 ドル以下）",
+  "seconds": 300,
+  "ratios": {
+    "reserve": 0.1,
+    "call.usd": 5
+  },
+  "read_by": [
+    "ndf.domains.relay.account_budget"
+  ]
+}

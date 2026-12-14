@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "ndf-settings/design-settings.schema.json",
   "title": "設計の工程の設定（.ndf/design.json）",
-  "description": "設計の工程が使う設定。代表のリポジトリ（設計者が読む）と、画面モックの検査（screen_mock。無ければ検査は無効）を持つ。形が違えば画面モックのコマンドは precondition で止まる",
+  "description": "設計の工程が使う設定。代表のリポジトリと詳細設計の層の名前（どちらも設計者が読む）と、画面モックの検査（screen_mock。無ければ検査は無効）を持つ。形が違えば画面モックのコマンドは precondition で止まる",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -41,6 +41,16 @@
         }
       }
     },
+    "layers": {
+      "type": "array",
+      "description": "詳細設計のモジュールマップと関数の仕様の表の「層」の列に書く名前。無ければ API・アプリケーション・ドメイン・インフラ を使う。設計者が読み、NDF のコードは読まない",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
     "screen_mock": {
       "type": "object",
       "description": "画面モックの検査。あれば検査は有効で、画面のパターンに当たるファイルに触る設計は、画面モックが足りなければ設計承認ゲートの前で止まる。無ければ検査は無効",
@@ -71,6 +81,12 @@
   "examples": [
     {
       "version": 1,
+      "layers": [
+        "画面",
+        "ユースケース",
+        "ドメイン",
+        "ゲートウェイ"
+      ],
       "screen_mock": {
         "paths": [
           "src/pages/**/*",

@@ -1,0 +1,7 @@
+{
+  "path": "plugins/ndf/src/ndf/domains/relay/account_admin.py",
+  "name": "admin-merge",
+  "kind": "not-a-violation",
+  "reason": "ant CLI の管理用のサインイン（`ant auth login --admin`）と、Admin API キーを渡す引数 `--admin-key`。gh pr merge の管理者の迂回ではない",
+  "count": 2
+}

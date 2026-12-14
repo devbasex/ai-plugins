@@ -10,8 +10,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import tenacity
 from ndf.adapters import git as git_adapter
-from ndf.domains.run import flow, lock, steps
+from ndf.domains.queue import run_progress
+from ndf.domains.queue.shape import FINISHED
+from ndf.domains.run import flow, lock, report, steps
+from ndf.domains.run.outside import Outside
 
 from .conftest import git
 
@@ -84,14 +88,48 @@ def _run_all(repo: Path, monkeypatch: pytest.MonkeyPatch, numbers: list[int], fi
 def test_ndf_run_は工程の間だけロックを掛け_done_で外し_止まれば掛けたまま(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(lock.MACHINE_ENV, "a")
     seen: dict[int, set[int]] = {}
+    met = threading.Barrier(2, timeout=10)
 
     def finish(job: flow.Job) -> None:
+        met.wait()  # 2 件とも流し始めてから読む
         seen[job.number] = set(lock.read_locks(git_adapter.Git(repo), "origin"))
         job.data["status"] = flow.DONE if job.number == 7 else flow.STOPPED
 
     _run_all(repo, monkeypatch, [7, 8], finish)
     assert seen[7] >= {7, 8}  # 流している間は掛かっている
     assert set(lock.read_locks(git_adapter.Git(repo), "origin")) == {8}  # done の 7 は外れ、止まった 8 は掛けたまま
+
+
+def test_期限の切れたロックが多数あっても_空きの数だけ取り直し_取ったらすぐ流す(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    b, old = _clone(repo, "b"), datetime(2020, 1, 1, tzinfo=timezone.utc)
+    numbers = list(range(1, 7))
+    for number in numbers:
+        assert lock.take_lock(b, "origin", number, "b", old).lock is not None
+    monkeypatch.setenv(lock.MACHINE_ENV, "a")
+    seen: list[tuple[set[int], bool]] = []
+    guard = threading.Lock()
+
+    def finish(job: flow.Job) -> None:
+        with guard:
+            mine = {n for n, held in lock.read_locks(b, "origin").items() if held.machine == "a"}
+            seen.append((mine, job.number in mine))
+        job.data["status"] = flow.DONE
+
+    _run_all(repo, monkeypatch, numbers, finish)  # 同時に流す数は 2
+    assert len(seen) == 6 and all(len(mine) <= 2 and here for mine, here in seen)
+    assert lock.read_locks(b, "origin") == {}
+
+
+def test_閉じた_Issue_の期限の切れたロックは_取り直さない(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    b, old = _clone(repo, "b"), datetime(2020, 1, 1, tzinfo=timezone.utc)
+    theirs = lock.take_lock(b, "origin", 7, "b", old).lock
+    monkeypatch.setenv(lock.MACHINE_ENV, "a")
+    monkeypatch.setattr(Outside, "issue_closed", lambda self, number: True)
+    monkeypatch.setattr(lock, "take_lock", lambda *_: pytest.fail("閉じた Issue のロックを取った"))
+    ran: list[int] = []
+    jobs = _run_all(repo, monkeypatch, [7], lambda job: ran.append(job.number))
+    assert (ran, jobs[0].data["status"]) == ([], flow.CLOSED)
+    assert lock.read_locks(b, "origin") == {7: theirs}
 
 
 def test_ndf_run_は他のマシンが流している_Issue_を進めず_理由を残して止まる(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -101,6 +139,67 @@ def test_ndf_run_は他のマシンが流している_Issue_を進めず_理由�
     jobs = _run_all(repo, monkeypatch, [7], lambda job: ran.append(job.number))
     assert ran == []
     assert jobs[0].data["status"] == flow.STOPPED and "他のマシン b が流している" in jobs[0].data["reason"]
+
+
+def test_別のマシンが流し終えて閉じた_Issue_は_ロックが外れても流れず_ロックとラベルを残さない(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    b = _clone(repo, "b")
+    theirs = lock.take_lock(b, "origin", 7, "b").lock
+    assert theirs is not None
+    assert lock.unlock(b, "origin", theirs)  # 別のマシンが Issue を閉じてロックを外した
+    monkeypatch.setenv(lock.MACHINE_ENV, "a")
+    monkeypatch.setattr(Outside, "issue_closed", lambda self, number: number == 7)
+    marks: list[tuple[int, bool]] = []
+    monkeypatch.setattr(Outside, "mark_running", lambda self, number, who, on: marks.append((number, on)))
+    ran: list[int] = []
+
+    def finish(job: flow.Job) -> None:
+        ran.append(job.number)
+        job.data["status"] = flow.DONE
+
+    jobs = _run_all(repo, monkeypatch, [7, 8], finish)
+    assert ran == [8]
+    assert lock.read_locks(git_adapter.Git(repo), "origin") == {}
+    assert marks == [(8, True), (8, False)]  # 閉じた 7 にはラベルを付けない
+    assert jobs[0].data["status"] == flow.CLOSED
+    rows = report.progress_rows(repo / ".ndf/run", [7])
+    assert run_progress.read_states(rows, [7], lambda n: False)[7][0] in FINISHED  # queue は記録から終わったものとして読む
+
+
+def test_前に止まった_Issue_が閉じていれば_掛けたままのロックとラベルを外す(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(lock.MACHINE_ENV, "a")
+    marks: list[bool] = []
+    monkeypatch.setattr(Outside, "mark_running", lambda self, number, who, on: marks.append(on))
+
+    def stop(job: flow.Job) -> None:
+        job.save(status=flow.STOPPED, reason="検査が落ちた", step="check", pr=70)
+        flow.keep(job)
+
+    _run_all(repo, monkeypatch, [7], stop)
+    monkeypatch.setattr(Outside, "issue_closed", lambda self, number: True)
+    monkeypatch.setattr(Outside, "pull_merged", lambda self, pr: False)
+    ran: list[int] = []
+    _run_all(repo, monkeypatch, [7], lambda job: ran.append(job.number))
+    assert (ran, marks) == ([], [True, False])
+    assert lock.read_locks(git_adapter.Git(repo), "origin") == {}
+    monkeypatch.setattr(Outside, "pull_merged", lambda self, pr: True)  # 自分の PR のマージで閉じたなら、残りの片付けへ進む
+    _run_all(repo, monkeypatch, [7], lambda job: ran.append(job.number))
+    assert (ran, marks) == ([7], [True, False])
+
+
+def test_落ちたままの前の回があっても_閉じた_Issue_の記録は_skipped_closed_になる(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    job = flow.Job(7, repo / ".ndf/run", repo, None, flow.first_record(7))  # type: ignore[arg-type]
+    saved: list[str] = []
+
+    def keep(kept: flow.Job) -> None:  # 1 回目は前の回の記録で終わる
+        saved.append(kept.data["status"])
+        if len(saved) == 1:
+            kept.data = {**kept.data, "status": flow.RUNNING}
+
+    monkeypatch.setattr(flow, "keep", keep)
+    flow.skip_closed(job)
+    assert (saved, job.data["status"]) == ([flow.CLOSED, flow.CLOSED], flow.CLOSED)
 
 
 def test_ロックを取り直した_Issue_は_push_済みのブランチから作業場所を作る(repo: Path) -> None:
@@ -114,3 +213,47 @@ def test_ロックを取り直した_Issue_は_push_済みのブランチから�
     assert steps._start_point(git_adapter.Git(repo), job, "origin", "main", "run/7") == "origin/run/7"
     job.data = {}
     assert steps._start_point(git_adapter.Git(repo), job, "origin", "main", "run/7") == "origin/main"
+
+
+def test_ロックの保存先に届かなければ_Issue_を流さず_理由を記録に残す(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from ndf.domains.run import cli as run_cli
+
+    git(repo, "remote", "set-url", "origin", str(repo.parent / "無い.git"))
+    monkeypatch.setattr(lock.tenacity, "wait_fixed", lambda _seconds: tenacity.wait_none())
+    ran: list[int] = []
+    (job,) = _run_all(repo, monkeypatch, [7], lambda job: ran.append(job.number))
+    assert ran == []
+    item = run_cli._item(job)  # 工程を始める前の止まりも、結果の行にできる
+    assert (item["result"], item["step"]) == (flow.STOPPED, "claim") and "ロックを掛けられないので進めない" in item["reason"]
+    (row,) = report.progress_rows(repo / ".ndf/run", [7])
+    assert (row["result"], row["reason"]) == (flow.STOPPED, item["reason"])
+
+
+def test_ロックの一時的な失敗は_やり直して取る(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    real, failures = lock._fetch_locks, [lock.LockError("届かない")]
+
+    def flaky(g: git_adapter.Git, remote: str) -> dict[int, lock.Lock]:
+        if failures:
+            raise failures.pop()
+        return real(g, remote)
+
+    monkeypatch.setattr(lock, "_fetch_locks", flaky)
+    monkeypatch.setattr(lock.tenacity, "wait_fixed", lambda _seconds: tenacity.wait_none())
+    assert lock.take_lock(git_adapter.Git(repo), "origin", 7, "a", T0).lock is not None
+
+
+def test_版上げのロックは_マシンをまたいで_1_つだけ取れ_終わると外れる(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    b = _clone(repo, "b").workdir()
+    monkeypatch.setenv(lock.MACHINE_ENV, "a")
+    with lock.hold_release(repo) as held:
+        assert lock.read_locks(held.g, "origin") == {}  # Issue のロックには混ぜない
+        with pytest.raises(lock.LockError, match="このマシンの別のプロセス"), lock.hold_release(repo):
+            pytest.fail("同じマシンの 2 本目が走った")
+        monkeypatch.setenv(lock.MACHINE_ENV, "b")
+        with pytest.raises(lock.LockError, match="他のマシン a が版上げを進めている"), lock.hold_release(b):
+            pytest.fail("別のマシンの 2 本目が走った")
+        assert held.keep()
+    with lock.hold_release(b):
+        pass

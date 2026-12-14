@@ -9,7 +9,8 @@ from typing import Any
 
 import pytest
 from ndf.domains.queue import cli as queue_cli
-from ndf.domains.queue import plan
+from ndf.domains.queue import notices, plan
+from ndf.domains.queue.shape import initial, new_entry
 from ndf.domains.run import record
 
 from .test_queue_plan import MAIN, MATERIAL, Fake, answer
@@ -119,6 +120,42 @@ def test_状態は種類ごとに決まった順と理由で項目を出す(
     assert {k: got["items"][9][k] for k in ("since", "lines", "pulls")} == {"since": "v1", "lines": 3, "pulls": []}
     assert got["items"][10]["attach"] is None
     outlook = {"level": "minor", "reason": "出すか", "judged_at": None, "state": "asking"}
-    repo = {"repo": str(tmp_path), "priority": None, "queue": [2], "running": [1], "leaving": False, "next_release": outlook}
+    repo = {"repo": str(tmp_path), "priority": None, "scope": None, "authors": None, "outside": 0, "queue": [2], "running": [1]}
+    repo |= {"leaving": False, "blocked_total": 0, "facts_at": None, "next_release": outlook}
     assert got["metrics"]["repos"] == [repo]
     assert (got["metrics"]["state"], got["metrics"]["stopping"], got["metrics"]["usage"]) == ("running", 0, None)
+
+
+def test_人への知らせは_リポジトリごとに質問_承認待ち_バージョン_繰り返しの順で_最後に中断の完了を並べる() -> None:
+    entry = {
+        **new_entry(),
+        "asks": [{"issue": 4, "question": "どちらか"}],
+        "approvals": [{"issue": 12, "question": "承認するか", "approval": MATERIAL}],
+        "release_ask": {"level": "minor", "question": "出すか"},
+        "repeated": [{"cause": 7, "kind": "check: 落ちた", "issues": [8, 9]}],
+    }
+    state = {**initial(), "repos": {MAIN: entry}}
+    assert notices._notices(state, {"at": 0, "until": None}) == [
+        (f"{MAIN}|ask|4", MAIN, "question", "#4", "#4: どちらか（ndf queue --ask で回答する）"),
+        (f"{MAIN}|approval|12", MAIN, "approval", "#12", "#12: 承認するか"),
+        (f"{MAIN}|release|minor", MAIN, "approval", "minor", "出すか"),
+        (
+            f"{MAIN}|repeated|check: 落ちた",
+            MAIN,
+            "failure",
+            "#7",
+            "同じ失敗（check: 落ちた）で #8 #9 を流すのをやめた。原因の Issue #7",
+        ),
+        ("paused", MAIN, "done", "queue", "中断が済んだ。流している ndf run はすべて止まった。ndf queue --resume で続ける"),
+    ]
+
+
+def test_判断の出力は材料のうち計画へ写す項目を持ち_材料に無い項目は持たない(monkeypatch: pytest.MonkeyPatch) -> None:
+    noted = {"verifying": [{"issue": 5, "reason": "残り"}], "rules": {"approval": {}}, "repo": "o/r", "foreign": [{"issue": 6}]}
+    for materials in ({}, noted):
+        world = Fake([answer()])
+        world.materials = lambda *_a, got=materials: {**got, "reasons": []}  # type: ignore[method-assign]
+        monkeypatch.setitem(plan._ctx, "world", world)
+        state = {**initial(), "repos": {MAIN: new_entry()}}
+        got = plan.queue_judge.__wrapped__(MAIN, state, {"reasons": [], "metrics": {}})  # type: ignore[attr-defined]
+        assert {k: v for k, v in got.items() if k not in ("answer", "usd")} == materials

@@ -229,8 +229,13 @@ dotfiles への symlink を許すため、名前を 1 回 `realpath` で解き�
 
 | 状態 | 入る時点 | 生きているとみなす条件 | 出る時点 |
 | --- | --- | --- | --- |
-| `starting` | `prepare` が ok を返す直前か `acquire`（`owner` はラッパーか `ndf plan`） | `owner` の PID が生きており（ゾンビでない）、psutil で読んだ開始時刻（`create_time`）が記録と一致する。権限が無いなどで確かめられないプロセスは生きているとみなす（届けを消さない） | `attach` で子の pid を書けたら `running`。子の起動か `attach` に失敗したら、子を回収してから `release` で消す |
+| `starting` | `prepare` が ok を返す直前か `acquire`（`owner` はラッパーか `ndf plan`） | `owner` の PID が生きており（ゾンビでない）、開始時刻が記録と一致する（判定は `process_start.still_running`。#6006）。権限が無いなどで確かめられないプロセスは生きているとみなす（届けを消さない） | `attach` で子の pid を書けたら `running`。子の起動か `attach` に失敗したら、子を回収してから `release` で消す |
 | `running` | `attach` の後 | `owner` か `child` のどちらかが、`starting` と同じ条件で生きている | 子の終わりの `settle`（書き戻しの後に消す）か、`acquire` で取った届けなら `release` |
+
+届けの `host` は書いたホストの名前である。ほかのホスト（登録簿を共有する別のコンテナ）の届けは、状態によらず PID を見ず、
+ファイルの更新の時刻から `relay.lease` の期限（300 秒）の内なら生きているとみなす。`owner` は動いている間 30 秒ごとに更新の時刻を
+進める。`owner` だけが落ちて claude が残った届けは、同じホストでは `child` で生きているが、ほかのホストからは期限の後に外れる。
+`host` の無い前の形の届けは、同じホストのものとして PID で読む（#6029）。
 
 関所の手順は、ラッパーの対話の子と `ndf plan` の `claude -p` で同じである。`owner` が `os.pipe()` を 2 組作り、子を
 `gated(argv, r, sw)` の起動引数で起動する。子は 1 バイトを待ち、まだ claude ではない。`owner` が `attach` で子の pid を
@@ -281,7 +286,7 @@ macOS では `claude auth logout`（`release`）を打たない。logout はサ�
 | `<保存先>/<名前>/account.json`（0600） | `name`・`email`・`registered_at`・`needs_relogin`・`generation`・任意の `org_id`・`org_name`・`capacity`。`generation` を持たない旧い登録は `"legacy-"` ＋ `sha256(<登録簿の実パス>\0<名前>)` の先頭 32 字を世代とする（`legacy_generation`） | 登録のコマンド。`needs_relogin` だけは `prepare` と使用率の取得も立てる |
 | `<保存先>/<名前>/.ndf-shared-base.json`・`.ndf-shared-base.next.json`（0600） | 同期のバックアップ（`projects`・`mcpServers` の値と `userID`）と途中の記録（B・`userID`・回・一時ファイルのパス・側ごとの基準） | `sync_config` |
 | `<保存先>/<名前>/.ndf-oauth-pending.json`（0600） | 保留の更新（`generation`・POST に使った資格情報の組の SHA-256・`claudeAiOauth`） | 使用率の取得（[ndf-relay-account-switching.md](ndf-relay-account-switching.md) の「トークンの更新」） |
-| `<保存先>/.leases/<名前>/<届けの ID>.json` | `{"generation", "state", "owner": {"pid", "start"}, "child": {"pid", "start"} か null}`。ID は `secrets.token_hex(8)` で起動ごとに別 | `prepare`・`acquire`・`attach`。消すのは `settle`・`release` |
+| `<保存先>/.leases/<名前>/<届けの ID>.json` | `{"generation", "state", "host", "owner": {"pid", "start"}, "child": {"pid", "start"} か null}`。ID は `secrets.token_hex(8)` で起動ごとに別 | `prepare`・`acquire`・`attach`。消すのは `settle`・`release` |
 | `<保存先>/.locks/<名前>.lock` | 登録の排他（filelock） | 登録のコマンドとラッパー |
 
 アカウント固有の項目（symlink を張らない）: 前方一致の `.credentials.json`・`.claude.json`・`.oauth_refresh.lock`、名前の

@@ -57,11 +57,11 @@ kind   name  result  pr   usd     docs
 issue  #101  done    210  0.9412  docs/app/detail/login.md
 issue  #102  done    211  0.893   文書だけの変更
 
-計数: done=2, stopped=0, usd=1.8342
+計数: done=2, stopped=0, skipped_closed=0, usd=1.8342, partial=0
 警告: branch fix/typo を残した: どこにも push していないコミットが 2 件ある
 ```
 
-- 最初の行は、始めに毎回行う片付けである。マージした PR と、マージせずに閉じて 14 日たった PR のブランチ・作業場所、リリースに入った退避先を消す（[作業場所の片付け](../detail/worktree.md#片付けのスクリプトndf-worktree-sweep)）。片付けが失敗しても Issue は進み、失敗は警告に載る
+- 最初の行は、始めに毎回行う片付けである。マージした PR と、マージせずに閉じて 14 日たった PR のブランチ・作業場所、リリースに入った退避先を消す。実行中の `ndf run` のものは残す（[作業場所の片付け](../detail/worktree.md#片付けのスクリプトndf-worktree-sweep)）。片付けが失敗しても Issue は進み、失敗は警告に載る
 - `警告` は、消さずに残したものである。コミットして push するか捨てるかは利用者が決める。残したものが無ければ出ない
 
 - `モード` の行は、始めに AI が選んだモードと理由である。運用中のリポジトリで出る。初期開発のリポジトリは選ばずに `prototype` で進めるので、この行は出ない。選んだモードは JSON の `items` の `mode` と PR の本文の `Mode:` にも載る
@@ -69,6 +69,7 @@ issue  #102  done    211  0.893   文書だけの変更
 - `AI が差分をレビューする` は `light`・`standard`・`strict` で出る。`light` は 1 回、`standard`・`strict` は 2 回までレビューする。レビューの回数・直した回数と、どの回の指摘も（回の番号付き）は PR の本文の `Review:` に載る
 - `docs` は、工程 `docs` で直した文書か、直さなかった理由である。`#102` は文書だけを変えたので、書き直す文書が無い
 - AI が受け入れ条件の一部を満たせなかった Issue は、マージしても閉じず、`result` が `partial` になる。満たしていない条件は JSON の `items` の `unmet` と PR の本文に載り、要約の行に `（うち 1 件は満たしていない受け入れ条件が残り、Issue を開いたまま残した。残りは items の unmet）` が付く。計数の `done` は `partial` を含み、別に `partial=1` が出る
+- 始める前に Issue が閉じていれば流さず、`result` が `skipped_closed` になる。要約の行に `（ほかに 1 件は Issue が閉じているので流していない）` が付き、計数の `skipped_closed` に数える（`done` には含めない）。理由は [マシン間の Issue のロック](../detail/run.md#マシン間の-issue-のロック) にある
 - `usd` は AI の費用（USD）である
 
 ## 2. 途中で止まり、同じコマンドで続きから進む
@@ -99,7 +100,7 @@ kind   name  result   pr   usd     docs                      step   reason      
 issue  #101  done     210  0.9412  docs/app/detail/login.md  -      -                                        -
 issue  #103  stopped  -    2.6107  -                         check  3 回直しても通らない: 検査が 1 件落ちた  /home/dev/app/.worktrees/run/103
 
-計数: done=1, stopped=1, usd=3.5519
+計数: done=1, stopped=1, skipped_closed=0, usd=3.5519
 
 停止理由: incomplete
   2 件のうち 1 件が止まった。理由を直して同じコマンドをもう一度実行すると続きから進む
@@ -127,7 +128,7 @@ kind   name  result  pr   usd     docs
 issue  #101  done    210  0.9412  docs/app/detail/login.md
 issue  #103  done    212  3.1875  docs/app/detail/export.md
 
-計数: done=2, stopped=0, usd=4.1287
+計数: done=2, stopped=0, skipped_closed=0, usd=4.1287, partial=0
 ```
 
 - 終わった `#101` は何もせず、前の結果をそのまま返す
@@ -159,6 +160,7 @@ $ ndf --output-format=json run 106
 
 - `approval` は、何を承認するか（`what`）と読む材料である。PR が無いうちは、AI が書いた設計の要約（`summary`）と作業場所の差分（`diff`）を持つ。PR があれば、その URL（`pr`）を持つ
 - 設計の承認では `design_review` も持つ。`strict` は設計のレビューの回数と残った指摘（`rounds`・`findings`）、`standard` はレビューを省いた理由（`skipped`）である
+- 変わる動作（`behavior_change`）・影響する範囲（`impact`）・確認結果（`verification`）・未確認のこと（`unverified`）・元に戻す方法（`rollback`）・変更の量（`change_size`）も持つ（上の例では省いた）。例: `"unverified": {"state": "none", "detail": "確かめていないことは無い"}`、`"rollback": {"state": "unavailable", "reason": "AI の回答に無い"}`
 - 回答しないまま同じコマンドを打っても、同じ所で止まる
 
 承認するなら `--approve` を添えて打つ。コードを書く工程から続く。
@@ -218,7 +220,7 @@ $ ndf --output-format=json run --release patch
 
 この例は、前のリリースの後にマージされた PR が無い場合である。新しいバージョンを作らず、今のバージョンの情報を返す。
 
-リリースの途中で止まったとき（CI が通らない、CD が失敗したなど）は、`status` が `stopped`、`cause.kind` が `unknown` になり、終了コードは 1 である。原因を直して同じコマンドを打つと、GitHub の状態から続きの位置を決める。開いている PR があれば CI の待ちから、マージ済みなら CD の待ちから進み、同じバージョンを 2 度作らない。同じ Issue の番号で実行し直しても、出したバージョンを出し直さない。
+リリースの途中で止まったとき（CI が通らない、CD が失敗したなど）は、`status` が `stopped`、`cause.kind` が `unknown` になり、終了コードは 1 である。原因を直して同じコマンドを打つと、GitHub の状態から続きの位置を決める。開いている PR があれば CI の待ちから、マージ済みなら CD の待ちから進み、同じバージョンを 2 度作らない。本番ブランチを開発のブランチへ戻せずに止まったときは、理由に戻す PR の URL が出て、次の実行が始めに戻してから進む。同じ Issue の番号で実行し直しても、出したバージョンを出し直さない。
 
 ## 5. `--report` で時間と費用を集計する
 

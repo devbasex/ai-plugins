@@ -12,7 +12,7 @@ AI は起動するたびに中継のアカウントの登録簿から起動先�
 AI が満たせなかった受け入れ条件を返すと、PR はマージしても Issue は閉じず、結果の `items` は `partial` で残りを `unmet` に出す（#5834）。
 承認の工程（standard・strict の設計の承認と、運用中のフェーズの本番へのマージの承認）では止まり、結果の `items` の `approval` に
 何を承認するかと読む材料を返す。利用者が回答した後にだけ `--approve`（却下なら `--reject <理由>`）を添えて実行し直すと、回答を記録に残して続きから進む。
-運用中のフェーズで `merge_base_branch` の版上げの PR は、マージの前に承認で止まり、材料を結果の `metrics.release.approval` に返す。
+運用中のフェーズで `merge_base_branch`・`release_branch` の版上げの PR は、マージの前に承認で止まり、材料を結果の `metrics.release.approval` に返す。
 利用者が承認した後にだけ、Issue の番号を省いた `--release <幅> --approve` で続きから進む（#5851）。途中の進みは標準エラーに 1 行ずつ、結果は最後に結果 JSON で出す。
 始めに毎回、マージ・クローズの後に残ったブランチ・worktree・退避先を片付ける（`ndf worktree sweep` と同じ。残して知らせるものは `warnings`）。
 続けて、期間を過ぎて終わった Issue の記録を退避して消す（`retention`。`--report` の値は変わらない。#5889）。
@@ -26,7 +26,7 @@ Issue の記録が無い（始める前に止まった）Issue も、止まり�
 別のプロセスが進めている Issue（記録が進行中で、進めていたプロセスが動いている）は進めず、止まりとして返す。
 工程を始める Issue にはマシン間のロック（`lock`。git ref `refs/ndf/lock/<番号>`）を掛け、他のマシンが流している Issue は進めず、
 その理由で止まりとして返す。期限の切れたロックは取り直し、push 済みのブランチがあればそこから続ける。done・partial で外し、止まった
-Issue は掛けたままにする（#5926）。
+Issue は掛けたままにする（#5926）。ロックを取った後に Issue が閉じていれば、流さずにロックを外して `skipped_closed` で返す（#5979）。
 工程の境目で NDF の導入に新しいバージョンがあれば、新しい工程を始めずに止まり、終了コードの表の `relaunch` で終わる（#5856）。
 結果は `stopped`（`cause.kind` が `relaunch`）で、バージョンと新しい `bin/ndf` を `metrics.relaunch` に返す。`--detach` の繰り返しは
 その `bin/ndf` で同じ引数で起動し直し、外から直接打った `ndf run` では、起動し直すかを呼んだ側が決める。
@@ -38,6 +38,7 @@ Issue は掛けたままにする（#5926）。
 from __future__ import annotations
 
 import argparse
+import functools
 import importlib
 import os
 import sys
@@ -114,23 +115,31 @@ def _run_all(
     for job in (j for j in jobs if j.number in busy):  # 同じ Issue を 2 つのプロセスで進めない
         job.data = {**job.data, "status": flow.STOPPED, "reason": f"別のプロセス（pid {job.data['pid']}）が進めている"}
     busy |= _stop_previous_children([j for j in jobs if j.number not in busy], folder)
+    for left in children.sweep_scratch(folder):  # 前の回の子を止めた後に、落ちた回の一時領域を消す
+        print(f"落ちた実行の一時領域 {left} を消せない", file=sys.stderr, flush=True)
     for job in (j for j in jobs if j.number not in busy):  # もう一度実行した Issue は、前の --stop の求めと止まりの記録を残さない
         halt.withdraw_request(folder, job.number)
     stops.unset(folder, [j.number for j in jobs if j.number not in busy])
-    busy |= claims.lock_all([j for j in jobs if j.number not in busy and j.data.get("status") != flow.DONE], main, outside)
     pool = ThreadPoolExecutor(max_workers=concurrency or workflow["concurrency"])
-    try:
-        with children.handling_signals():  # SIGTERM・SIGHUP を受けたら、起動した子を止めてから終わる
-            _advance_all(pool, jobs, busy)
-    finally:
-        claims.unlock_finished(jobs, outside)
+    with children.handling_signals():  # SIGTERM・SIGHUP を受けたら、起動した子を止めてから終わる
+        _advance_all(pool, [j for j in jobs if j.number not in busy], main, outside)
     return jobs
 
 
-def _advance_all(pool: ThreadPoolExecutor, jobs: list[flow.Job], busy: set[int]) -> None:
+def _claim_and_run(job: flow.Job, main: Path, outside: Outside) -> None:
+    """Issue 1 件を進める。ロックは流し始めるときに掛け、終わったらすぐ外す（順番を待つ Issue には掛けない。#5994）。"""
+    if job.data.get("status") != flow.DONE and claims.lock_all([job], main, outside):
+        return
+    try:
+        flow.run(job, steps.choose_mode, steps.ACTIONS)
+    finally:
+        claims.unlock_finished([job], outside)
+
+
+def _advance_all(pool: ThreadPoolExecutor, jobs: list[flow.Job], main: Path, outside: Outside) -> None:
     """止まっていない Issue を並べて進め、すべて終わるまで待つ。Ctrl+C なら起動した子を止め、始めていない Issue へ進まない。"""
     try:
-        futures = [pool.submit(flow.run, job, steps.choose_mode, steps.ACTIONS) for job in jobs if job.number not in busy]
+        futures = [pool.submit(_claim_and_run, job, main, outside) for job in jobs]
         for future in futures:
             future.result()
     except KeyboardInterrupt:  # Ctrl+C は新しい組で動く子に届かないので、止めてから伝える
@@ -158,7 +167,8 @@ def _stop_previous_children(jobs: list[flow.Job], folder: Path) -> set[int]:
 def _sweep(main: Path) -> list[str]:
     """マージ・クローズの後に残ったものを片付け、消さずに残したものを知らせる文を返す。片付けに失敗しても Issue は進める。"""
     try:
-        rec = sweep.sweep(main, github.GitHub(git.Git(main).remote_repo(), github.client()), Path.cwd())
+        in_use = functools.partial(report.branch_in_use, places.resolve("ndf-run", main))
+        rec = sweep.sweep(main, github.GitHub(git.Git(main).remote_repo(), github.client()), in_use, Path.cwd())
     except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、Issue の作業は止めずに知らせる
         print(f"片付けに失敗した: {exc}", file=sys.stderr, flush=True)
         return [f"片付けに失敗した: {exc}"]
@@ -185,12 +195,22 @@ def _item(job: flow.Job) -> dict[str, Any]:
     row["docs"], row["mode"] = data.get("docs"), data.get("mode")
     if done and data.get("unmet"):
         return {**row, "result": flow.PARTIAL, "unmet": data["unmet"]}
-    if done:
+    if done or data["status"] == flow.CLOSED:
         return row
     stopped = {**row, "step": data["step"], "reason": data["reason"], "worktree": data.get("worktree")}
     if data["status"] == flow.WAITING:
         return {**stopped, "approval": data["approval"]}
     return {**stopped, "disk": data["disk"]} if "disk" in data else stopped
+
+
+def _finished_summary(merged: int, partial: int, closed: int) -> str:
+    """止まった Issue が無いときの要約の文。"""
+    summary = f"{merged} 件の Issue をマージした"
+    if partial:
+        summary += f"（うち {partial} 件は満たしていない受け入れ条件が残り、Issue を開いたまま残した。残りは items の unmet）"
+    if closed:
+        summary += f"（ほかに {closed} 件は Issue が閉じているので流していない）"
+    return summary
 
 
 def _release(level: str, main: Path, jobs: list[flow.Job], approve: bool = False) -> dict[str, Any]:
@@ -252,16 +272,15 @@ def _relaunch_stop(
     """NDF の新しいバージョンのために止まった Issue があれば、終了コードの表の `relaunch` で終える。無ければ None。
 
     `--detached` のマーカー `mark` があれば、繰り返しが次に打つ新しいバージョンの `bin/ndf` をその隣へ書く（#5856）。"""
-    moved = next((j.data["relaunch"] for j in jobs if j.data["status"] == flow.STOPPED and j.data.get("relaunch")), None)
+    moved = next((m for j in jobs if (m := detach.relaunching(j.data)) is not None), None)
     if moved is None:
         return None
-    if mark is not None:
-        detach.hand_over_entry(Path(mark), moved["entrypoint"])
     detail = (
         f"NDF の新しいバージョン {moved['to']} がある（動いているのは {moved['from']}）。"
         f"{moved['entrypoint']} で同じ引数で実行すると、新しいバージョンで続きから進む"
     )
-    return result.emit(result.stopped(TOOL, "relaunch", detail, items=items, metrics={**metrics, "relaunch": moved}, warnings=notes))
+    fields = {"items": items, "metrics": dict(metrics, relaunch=moved), "warnings": notes}
+    return result.emit(detach.relaunch_result(TOOL, detail, moved["entrypoint"], mark, **fields))
 
 
 def _inside_detached(args: argparse.Namespace) -> Optional[int]:
@@ -333,8 +352,11 @@ def _main_body(argv: list[str]) -> int:
     except flow.NotWaiting as exc:
         parser.error(str(exc))
     items = [_item(j) for j in jobs]
-    left = [i for i in items if i["result"] not in (flow.DONE, flow.PARTIAL)]
-    metrics: dict[str, Any] = {"done": len(items) - len(left), "stopped": len(left), "usd": round(sum(i["usd"] for i in items), 4)}
+    left = [i for i in items if i["result"] not in (flow.DONE, flow.PARTIAL, flow.CLOSED)]
+    closed = sum(1 for i in items if i["result"] == flow.CLOSED)
+    metrics: dict[str, Any] = {
+        "done": len(items) - len(left) - closed, "stopped": len(left), flow.CLOSED: closed, "usd": round(sum(i["usd"] for i in items), 4),
+    }  # fmt: skip
     relaunched = _relaunch_stop(jobs, items, metrics, notes, args.detached)
     if relaunched is not None:
         return relaunched
@@ -344,9 +366,7 @@ def _main_body(argv: list[str]) -> int:
         return result.emit(result.stopped(TOOL, "incomplete", detail, items=items, metrics=metrics, gaps=gaps, warnings=notes))
     partial = sum(1 for i in items if i["result"] == flow.PARTIAL)
     metrics["partial"] = partial
-    summary = f"{len(items)} 件の Issue をマージした" if items else "リリースした"
-    if partial:
-        summary += f"（うち {partial} 件は満たしていない受け入れ条件が残り、Issue を開いたまま残した。残りは items の unmet）"
+    summary = _finished_summary(len(items) - closed, partial, closed) if items else "リリースした"
     if args.release is not None and (not jobs or not all(j.data.get("released") for j in jobs)):
         try:
             metrics["release"] = _release(args.release, main_dir, jobs, args.approve and not args.issues)

@@ -44,6 +44,8 @@
 | サポートする選択肢 | — | 設定で選べる値（supported options）。リリース方式の値・delivery の種類・リリースの形など。汎用性の後退は、ある種類に必要なサポートする選択肢を代わりの形なしに無くすことで起きる | — | — | `docs/specifications/ndf-design-representative-repos.md` |
 | 代表のリポジトリの種類 | — | NDF が扱えることを保つリポジトリの種類。代表のリポジトリの設定の kinds に名前で書く（ai-plugins では Web サービス・モバイルアプリ・業務文書だけ） | — | — | `docs/specifications/ndf-design-representative-repos.md` |
 | 代表のリポジトリ | — | 代表のリポジトリの種類ごとに、設計の振る舞いを確かめるために選ぶ、このリポジトリの作るものを使う側のリポジトリ（実物か、設定を仮に置いたもの） | — | — | `docs/specifications/ndf-design-representative-repos.md` |
+| 横断の関心事 | — | どの機能の設計でも落としやすい、複数の構成要素にまたがる決めごと（国際化の基盤・アクセシビリティ・冪等と排他・失敗の応答の形・時刻帯と通貨・テストデータ）。設計書の同じ名前のセクションで 1 行ずつ確かめ、当たらない行は「当たらない」と理由を書く | — | — | `plugins/ndf/skills/design/references/design-writing.md` |
+| 層（詳細設計） | `layers` | 詳細設計の表で、ファイルと関数を役割で分ける区分。既定は API・アプリケーション・ドメイン・インフラで、.ndf/design.json の layers で名前を差し替える | — | — | `plugins/ndf/skills/design/references/detailed-design.md` |
 | 代表のリポジトリの設定 | — | .ndf/design.json の representative_repos。代表のリポジトリの種類の一覧・表を求めるパス・扱えなくなる種類があるときに名指すレッドラインの番号を持つ。置いたリポジトリで、触るファイルがそのパスに当たる設計だけに設計の検査が振る舞いの表を求める | — | — | `docs/specifications/ndf-design-representative-repos.md` |
 | このリポジトリだけの事情 | — | 設計を書くリポジトリの運用で決めた値。作るものの既定や振る舞いへ入れず、そのリポジトリの .ndf/ の設定に置く。ai-plugins では「ai-plugins だけの事情」と書く | — | — | `docs/specifications/ndf-design-representative-repos.md` |
 | ai-plugins だけの事情 | — | ai-plugins の運用で決めた値（ブランチの運用・リリースの形・マーケットプレイスの名前など）。NDF の既定や振る舞いへ入れず、ai-plugins の .ndf/ の設定に置く | — | — | `docs/specifications/ndf-design-representative-repos.md` |
@@ -57,7 +59,11 @@
 | 触るシンボル | `touch_symbol` | 設計の結果の触るファイルのセルに `<パス>::<名前>` で書く、ファイルの中の関数・クラス・メソッドの名前。同じファイルでも触るシンボルが交わらない実装のプランは同時に流れる | — | — | `docs/specifications/ndf-touch-symbols-and-unit-conflict.md` |
 | 画面モック | — | 画面を変える設計の成果物。画面と状態ごとの静的な HTML と、それを画面の幅ごとに撮った PNG。Issue のディレクトリの mock/ に置き、設計書の「画面モック」のセクションが画像を指す | — | — | — |
 | 画面モックの検査 | `screen_mock` | 画面モックの不足を設計承認ゲートの前に調べて止める検査（ndf records design mock）。.ndf/design.json の screen_mock を置いたリポジトリでだけ働く | — | — | — |
-| 操作の記録 | — | 誰が・いつ・どの経路で・どの操作を・どの対象の ID に行ったかを、追記だけで残す記録。調査のためのログとは分け、個人情報と秘密情報の値は書かない。設計書の「セキュリティ」のセクションで決める | — | — | `plugins/ndf/skills/design/references/security.md` |
-| IaC への申し送り | — | アプリの設計から、別のリポジトリにある IaC へ頼むこと・受け取る値・反映の順を渡す表。設計書の「インフラと IaC」のセクションに書く | — | — | `plugins/ndf/skills/design/references/infrastructure.md` |
-| 障害対応の手順書 | — | 監視の通知を受けた担当者が、確かめることと対応を引く文書（runbook）。保存先は設計書の「監視の項目」の表が指す | — | — | `plugins/ndf/skills/design/references/operations.md` |
-| 本番を使い始める条件 | — | 新しい系か機能を、本番で初めて利用者に使わせる前に満たす条件の表。結果をリリースの承認資料に載せ、承認の工程は増やさない | — | — | `plugins/ndf/skills/design/references/operations.md` |
+| アーキテクチャ設計書 | — | プロジェクト全体の形を、目標から ADR までの 14 のセクションと読む順で残す文書。Issue ごとの設計文書の前に、触る領域に当たるセクションを読む | — | — | `plugins/ndf/skills/design/references/architecture-document.md` |
+| ADR | — | アーキテクチャ設計書の形と違う形を選んだ決定か、未決の質問を決めた決定の記録。状況・決定・採らなかった案を末尾に追記し、設計 Pull Request に載せる。Issue の中だけの決定は設計の決定 | — | — | `plugins/ndf/skills/design/references/architecture-document.md` |
+| 未決の質問 | — | アーキテクチャ設計書のセクションの 1 つ。全体の形のうちまだ決めていないことと、決める時期。決めたら ADR に残す | — | — | `plugins/ndf/skills/design/references/architecture-document.md` |
+| IaC への申し送り | — | IaC が別のリポジトリにあるときに、アプリの設計書から IaC の側へ、足してほしい資源・値と条件・アプリが受け取る値・必要な時期を渡す表。行ごとに IaC のリポジトリの Issue か PR を結ぶ | — | — | `plugins/ndf/skills/design/references/infrastructure.md` |
+| 脅威の洗い出し | — | 設計書の「セキュリティ」のセクションの表。守る資産とエントリポイントの組ごとに、STRIDE の 6 区分のうち当たる脅威と対策を書く。cross-review の脅威の範囲とは別 | — | — | `plugins/ndf/skills/design/references/security.md` |
+| 操作の記録 | — | 誰が（委任を受けたエージェントを含む）・いつ・どの経路で・何を・どの対象に行ったかを残す、追記だけの記録。個人情報と秘密情報の値は書かない。調べるためのログとは分ける | — | — | `plugins/ndf/skills/design/references/security.md` |
+| 障害対応の手順書 | — | 監視の通知を受けた人が最初に開く、確かめ方と対応を書いた文書（runbook）。既定の保存先は docs/runbooks/ | — | — | `plugins/ndf/skills/design/references/operations.md` |
+| 本番を使い始める条件 | — | 新しい構成要素や機能を本番で使い始める前に満たすことと、その確かめ方を並べた、設計書の「運用」のセクションの表 | — | — | `plugins/ndf/skills/design/references/operations.md` |

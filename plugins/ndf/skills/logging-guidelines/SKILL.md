@@ -107,6 +107,9 @@ if errors:
 
 ループ件数カウントなどは、多くの場合メトリクスに寄せる。
 
+監視の項目と閾値・通知先・保存先と残す期間は、設計書の「運用」のセクションで決める（`design` の [operations.md](../design/references/operations.md)）。
+誰が何をしたかを残す操作の記録はログと分け、「セキュリティ」のセクションで決める（[security.md](../design/references/security.md)）。
+
 ## アンチパターン一覧
 
 | アンチパターン | 問題 |
@@ -120,7 +123,5 @@ if errors:
 
 ## 関連スキル
 
-- `/ndf:design` の [operations.md](../design/references/operations.md) — 監視の項目と閾値・通知先・ログの書き先と保存期間を設計で決める
-- `/ndf:design` の [security.md](../design/references/security.md#操作の記録) — 誰が何をしたかを示す操作の記録（調査のためのログとは分ける）
 - `/ndf:problem-solving` — ログから根本原因を特定する手順
 - `/ndf:investigation-rules` — ログをエビデンスとして扱う際の注意点

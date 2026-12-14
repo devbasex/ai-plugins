@@ -7,6 +7,7 @@
 - 延ばす: 前のコミットの子を作り、ref が前のコミットを指すことを条件に push する。取り直された後は断られ、他人のロックを上書きしない
 - 取り直す: 期限の切れたロックは、オーナーのマシンが落ちたものとして、ref がそのコミットを指すことを条件に置き換える
 - 外す: ref が自分のコミットを指すことを条件に消す
+- 版上げ: 1 つのリポジトリに 1 つの `refs/ndf/lock/release` を同じ手順で掛ける（`hold_release`。#6015）
 - 読む: `git fetch` の 1 回で全部の ref とメッセージを手元の同じ名前へ写して読む
 
 マシンの名前は環境変数 `NDF_MACHINE`、無ければホスト名。人が見て分かるように、Issue に `ndf: running (<マシン>)` のラベルを補助で付ける
@@ -18,19 +19,28 @@ from __future__ import annotations
 import json
 import os
 import socket
+import sys
 import urllib.parse
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Optional
+
+import tenacity
+from filelock import FileLock, Timeout
 
 from ndf import identity
 from ndf.adapters import git
 from ndf.contracts import limits
+from ndf.core import places
 
 _NS = identity.FIXED_WORDS["workflow_namespace"]
 PREFIX = f"refs/{_NS}/lock/"
 LIMIT = "run.lock"
+# 版上げのロックの番号（Issue の番号は 1 から）と、ref の末尾の名前
+RELEASE, RELEASE_NAME = 0, "release"
 MACHINE_ENV = identity.env_name("machine")
 LABEL = f"{_NS}: running"
 # ロックのコミットを作る名前（利用者の git の設定が無くても作れるようにする）
@@ -43,7 +53,7 @@ class LockError(Exception):
 
 @dataclass(frozen=True)
 class Lock:
-    """1 つの Issue のロック。`sha` は ref が指すコミット、`at`・`expires` は UTC の ISO 8601。"""
+    """1 つの Issue（`number` が `RELEASE` なら版上げ）のロック。`sha` は ref が指すコミット、`at`・`expires` は UTC の ISO 8601。"""
 
     number: int
     sha: str
@@ -74,7 +84,7 @@ def running_label(who: str) -> str:
 
 
 def lock_ref(number: int) -> str:
-    return f"{PREFIX}{int(number)}"
+    return f"{PREFIX}{RELEASE_NAME if number == RELEASE else int(number)}"
 
 
 def _utc_now() -> datetime:
@@ -106,7 +116,12 @@ def _push_lock(g: git.Git, remote: str, number: int, sha: str, expect: str) -> b
 
 
 def read_locks(g: git.Git, remote: str) -> dict[int, Lock]:
-    """リモートのすべてのロック（Issue の番号 → ロック）。期限の切れたものも返す。読めなければ `LockError`。"""
+    """リモートのすべての Issue のロック（Issue の番号 → ロック）。期限の切れたものも返す。読めなければ `LockError`。"""
+    return {number: found for number, found in _fetch_locks(g, remote).items() if number != RELEASE}
+
+
+def _fetch_locks(g: git.Git, remote: str) -> dict[int, Lock]:
+    """リモートのすべてのロック。版上げのロックは番号 `RELEASE` で返す。"""
     done = g.attempt("fetch", "--quiet", "--prune", "--no-write-fetch-head", remote, f"+{PREFIX}*:{PREFIX}*")
     if done.returncode != 0:
         raise LockError(f"ロックを読めない: {done.stderr.strip()}")
@@ -116,25 +131,36 @@ def read_locks(g: git.Git, remote: str) -> dict[int, Lock]:
     parts = rows.stdout.split("\0")
     out: dict[int, Lock] = {}
     for name, sha, text in zip(parts[0::3], parts[1::3], parts[2::3]):
-        number = name.strip().removeprefix(PREFIX)
-        if number.isdigit():
-            out[int(number)] = _parse_lock(int(number), sha.strip(), text.strip())
+        tail = name.strip().removeprefix(PREFIX)
+        if tail.isdigit() or tail == RELEASE_NAME:
+            number = RELEASE if tail == RELEASE_NAME else int(tail)
+            out[number] = _parse_lock(number, sha.strip(), text.strip())
     return out
 
 
 def take_lock(g: git.Git, remote: str, number: int, who: str, now: Optional[datetime] = None) -> Got:
-    """Issue にロックを掛ける。自分のロックなら延ばし、期限の切れた他人のロックは取り直す。取り合いに負けたらオーナーを返す。"""
-    now = now or _utc_now()
-    current = read_locks(g, remote).get(number)
+    """Issue にロックを掛ける。自分のロックなら延ばし、期限の切れた他人のロックは取り直す。取り合いに負けたらオーナーを返す。
+    保存先の読み書きの失敗は、上限の設定の回数までやり直す（一時的な失敗で止めない）。"""
+    again = tenacity.Retrying(
+        retry=tenacity.retry_if_exception_type((LockError, git.GitError)),
+        stop=tenacity.stop_after_attempt(int(limits.value(LIMIT, "attempts"))),
+        wait=tenacity.wait_fixed(limits.value(LIMIT, "interval")),
+        reraise=True,
+    )
+    return again(_try_lock, g, remote, number, who, now or _utc_now())
+
+
+def _try_lock(g: git.Git, remote: str, number: int, who: str, now: datetime) -> Got:
+    current = _fetch_locks(g, remote).get(number)
     if current is not None and current.machine != who and not current.expired(now):
         return Got(None, holder=current)
     mine = current is not None and current.machine == who
     new = _lock_commit(g, number, who, now, current.sha if mine else None)
     if _push_lock(g, remote, number, new.sha, current.sha if current is not None else ""):
         return Got(new, took_over=None if current is None or mine else current)
-    after = read_locks(g, remote).get(number)
+    after = _fetch_locks(g, remote).get(number)
     if after is None or after.machine == who:
-        raise LockError(f"#{number} のロックを書けない")
+        raise LockError(f"{lock_ref(number)} を書けない")
     return Got(None, holder=after)
 
 
@@ -145,7 +171,7 @@ def renew(g: git.Git, remote: str, lock: Lock, now: Optional[datetime] = None) -
     if _push_lock(g, remote, lock.number, new.sha, lock.sha):
         return new
     try:
-        after = read_locks(g, remote).get(lock.number)
+        after = _fetch_locks(g, remote).get(lock.number)
     except LockError:
         return lock
     if after is not None and after.machine == lock.machine:  # 同じマシンの別のプロセス（queue と ndf run）が先に延ばした
@@ -198,3 +224,37 @@ class Held:
             return False
         self.lock = got
         return True
+
+
+@contextmanager
+def hold_release(repo: Path) -> Iterator[Held]:
+    """版上げの間、リポジトリの版上げのロックを持つ。取れなければ `LockError` で、版上げを始めない（#6015）。
+
+    マシンの名前で見分けるロックは同じマシンの 2 本目を断らないので、手元の排他ファイルも持つ。
+    失敗・承認待ちで止まっても外す。続きの位置は GitHub から読むので、どのマシンからでも続けられる。"""
+    main, remote = git.Git(repo).main_and_remote()
+    main_git = git.Git(main)
+    local = FileLock(str(places.prepare_locks(main) / "ndf-run-release.lock"), timeout=0)
+    try:
+        local.acquire()
+    except Timeout as exc:
+        raise LockError("このマシンの別のプロセスが版上げを進めている") from exc
+    try:
+        got = take_lock(main_git, remote, RELEASE, machine())
+        if got.lock is None:
+            holder = got.holder
+            raise LockError(
+                f"他のマシン {holder.machine} が版上げを進めている（ロックの期限 {holder.expires}）"
+                if holder
+                else "他のマシンが版上げを進めている"
+            )
+        held = Held(main_git, remote, got.lock)
+        try:
+            yield held
+        finally:
+            try:
+                unlock(held.g, held.remote, held.lock)
+            except git.GitError as exc:
+                print(f"版上げのロックを外せない（期限で外れる）: {exc}", file=sys.stderr, flush=True)
+    finally:
+        local.release()

@@ -54,16 +54,17 @@ worktree・チーム・公開・[backlog.schema.json](../../contracts/schemas/nd
 
 worktree・チーム・内部（予告なく変えてよい）・[design-settings.schema.json](../../contracts/schemas/ndf-settings/design-settings.schema.json)。読む工程: `ndf records design mock`（設計承認ゲートの前に画面モックを確かめるとき（screen_mock））
 
-設計の工程が使う設定。代表のリポジトリ（設計者が読む）と、画面モックの検査（screen_mock。無ければ検査は無効）を持つ。形が違えば画面モックのコマンドは precondition で止まる
+設計の工程が使う設定。代表のリポジトリと詳細設計の層の名前（どちらも設計者が読む）と、画面モックの検査（screen_mock。無ければ検査は無効）を持つ。形が違えば画面モックのコマンドは precondition で止まる
 
 | キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
 | --- | --- | --- | --- | --- | --- |
 | `$schema` | string | — | — | 任意 | エディタが読むスキーマの場所 |
+| `layers` | array of string | — | — | 任意 | 詳細設計のモジュールマップと関数の仕様の表の「層」の列に書く名前。無ければ API・アプリケーション・ドメイン・インフラ を使う。設計者が読み、NDF のコードは読まない |
 | `representative_repos` | object | — | — | 任意 | NDF が扱えることを保つリポジトリの種類と、設計の振る舞いを代表のリポジトリで確かめる変更のパス。設計者が読み、NDF のコードは読まない |
 | `screen_mock` | object | — | — | 任意 | 画面モックの検査。あれば検査は有効で、画面のパターンに当たるファイルに触る設計は、画面モックが足りなければ設計承認ゲートの前で止まる。無ければ検査は無効 |
 | `version` | integer | — | `1` | 任意 | 設定の形のバージョン |
 
-例: `{"version": 1, "screen_mock": {"paths": ["src/pages/**/*", "src/**/*.vue"]}}`
+例: `{"version": 1, "layers": ["画面", "ユースケース", "ドメイン", "ゲートウェイ"], "screen_mock": {"paths": ["src/pages/**/*", "src/**/*.vue"]}}`
 
 ## `.ndf/estimate.json`（estimate）
 
@@ -233,7 +234,7 @@ worktree・チーム・公開・[release.schema.json](../../contracts/schemas/nd
 | `$schema` | string | — | — | 任意 | 編集のときの補完に使うスキーマの位置。読み手は参照しない |
 | `bump_undistributed` | boolean | `false` | — | 任意 | リリース対象に関わらない変化だけのバージョンの単位もバージョンを上げるか |
 | `debt` | object | — | — | 任意 | ndf run --release の最後に、前のバージョンのタグから今のバージョンまでの負債を測る範囲と量（#5800）。どれかの量を超えたらリファクタリングの Issue を 1 件起票する。量の既定は仮の値で、何回か回してから決め直す。書かないキーは default |
-| `queue` | object | — | — | 任意 | ndf queue が判断を回す起点（#5880）。前に判断した時点のデフォルトブランチのコミットから、どれかを超えたら回す。人の要望・Issue の止まり・待ち行列が空いたときは値を待たずに回す。same_failures だけは、同じ失敗の繰り返しを止める回数。既定は仮の値で、実績を見て決め直す。書かないキーは default |
+| `queue` | object | — | — | 任意 | ndf queue が判断を回す起点（#5880）。前に判断した時点のデフォルトブランチのコミットから、どれかを超えたら回す。人の要望・Issue の止まり・待ち行列が空いたときは値を待たずに回す。same_failures は同じ失敗の繰り返しを止める回数、authors と go_label は流してよい Issue の作成者（#6000）。既定は仮の値で、実績を見て決め直す。書かないキーは default |
 | `steps` | array of object | — | — | 任意 | コマンドの並び。書いた順に実行し、最初に落ちたコマンドで止める。無ければ手順なし |
 | `undistributed` | array of string | — | — | 任意 | リリース対象に関わらないファイルの形（バージョンの単位の根からの gitignore の形）。テストのファイルの表（contracts/domains/test-files.json）から作る既定へ足す |
 | `version` | integer | — | `1` | 必須 | 設定の形のバージョン。読み手は知らないバージョンを読まない |

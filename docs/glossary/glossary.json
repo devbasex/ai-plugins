@@ -2605,6 +2605,13 @@
       "source": "docs/specifications/ndf-testenv-reclaim.md"
     },
     {
+      "term": "割り当ての無い環境",
+      "context": "ndf-worktree",
+      "meaning": "作業場所の下を作業ディレクトリに持つ compose のプロジェクトのうち、割り当て表に有効な行が無いもの。docker compose run を直に打つと立つ。ndf worktree testenv sweep と ndf worktree merged が見回る",
+      "source": "plugins/ndf/skills/worktree/references/test-execution.md",
+      "code": "compose_sweep"
+    },
+    {
       "term": "残った割り当て",
       "context": "ndf-worktree",
       "meaning": "解放の時刻が空で、worktree のディレクトリが無く、git worktree lock もされていない割り当て",
@@ -2667,7 +2674,7 @@
     {
       "term": "従量の接続",
       "context": "ndf-relay",
-      "meaning": "利用上限の無い、使った分だけ費用が掛かる claude の接続（Bedrock か Anthropic API の API キー）。中身は利用者が定義し、登録済みアカウントがすべて上限か認証できないときに使う",
+      "meaning": "利用上限の無い、使った分だけ費用が掛かる claude の接続（Bedrock か Anthropic API の API キー）。中身は利用者が定義し、登録済みアカウントがすべて上限か認証できないときに使う。付与のある登録済み API キーだけは、ndf run がアカウントと同じ並びで先に使う",
       "source": "docs/specifications/ndf-relay-metered-and-api-keys.md"
     },
     {
@@ -5166,7 +5173,7 @@
     {
       "term": "オーガナイザー",
       "context": "ndf-parallel",
-      "meaning": "--parallel <計画名> で起動した conductor の役割。レーンの承認待ちをリクエストとして受けて問うか自分で決め、回答を送る（設計の承認ではレーンのリポジトリで設計 Pull Request をマージする）。レーンの起動・再起動・監視とリリースのまとめは耐久ワークフローが行う。人との窓口は計画ごとにオーガナイザー 1 つ。リレーハブとは別。並列開発計画のまとめ役はオーケストレーターと呼ばない。開発者ごとの手元のマシンでは手元で起動しない",
+      "meaning": "--parallel <計画名> で起動した conductor の役割。レーンの承認待ちをリクエストとして受けて問うか自分で決め、回答を送る（設計の承認ではレーンのリポジトリで設計 Pull Request をマージする）。レーンの起動・再起動・監視とリリースのまとめは耐久ワークフローが行う。人との窓口は計画ごとにオーガナイザー 1 つ。リレーハブとは別。並列開発計画のまとめ役はオーケストレーターと呼ばない。開発者ごとの手元のマシンでは手元で起動しない。ndf queue では、計画を見守り、ndf queue --wait が戻るたびに利用者へ報告する会話を指す",
       "source": "docs/specifications/ndf-parallel-durable-lane-launch.md"
     },
     {
@@ -6062,7 +6069,7 @@
     {
       "term": "登録済み API キー",
       "context": "ndf-relay",
-      "meaning": "利用者が預けた Anthropic の API キー。名前と、結び付いた登録済みアカウントを持つ。11 系は、API キーの使い方の設定が「使わない」でなければ、上限か認証の失敗の後の復帰先として子の起動に使う",
+      "meaning": "利用者が預けた Anthropic の API キー。名前と、結び付いた登録済みアカウントを持つ。11 系は、API キーの使い方の設定が「使わない」でなければ、上限か認証の失敗の後の復帰先として子の起動に使い、付与があれば ndf run の並びにも入れる",
       "source": "docs/specifications/ndf-relay-metered-and-api-keys.md"
     },
     {
@@ -7902,6 +7909,42 @@
       "source": "plugins/ndf/skills/tdd-cycle/references/external-dependencies.md"
     },
     {
+      "term": "シャード",
+      "context": "ndf-ci-test",
+      "meaning": "テストを並列に走らせるために分けた 1 つ分。CI では 1 つのジョブが 1 つのシャードを走らせ、割り当てはテストのファイルごとに行う",
+      "source": "plugins/ndf/skills/tdd-cycle/references/ci-testing.md"
+    },
+    {
+      "term": "集約ジョブ",
+      "context": "ndf-ci-test",
+      "meaning": "すべてのシャードの結果をまとめて 1 つの結論を出すジョブ。必須のチェックにはこのジョブの名前だけを登録する",
+      "source": "plugins/ndf/skills/tdd-cycle/references/ci-testing.md"
+    },
+    {
+      "term": "実測秒の表",
+      "context": "ndf-ci-test",
+      "meaning": "テストのファイルごとの実測の秒数を持つ表。シャードへの割り当ての重さに使い、JUnit XML から作る",
+      "source": "plugins/ndf/skills/tdd-cycle/references/ci-testing.md"
+    },
+    {
+      "term": "件数の突き合わせ",
+      "context": "ndf-ci-test",
+      "meaning": "収集したテストの件数と、全シャードが走らせた件数の合計を比べ、違えば止めること",
+      "source": "plugins/ndf/skills/tdd-cycle/references/ci-testing.md"
+    },
+    {
+      "term": "サービスコンテナ",
+      "context": "ndf-ci-test",
+      "meaning": "GitHub Actions のジョブが、ワークフローの `services:` で定義して立てるコンテナ",
+      "source": "plugins/ndf/skills/tdd-cycle/references/ci-testing.md"
+    },
+    {
+      "term": "移行済みイメージ",
+      "context": "ndf-ci-test",
+      "meaning": "マイグレーションを適用した DB を作り込んだコンテナのイメージ。タグは作り込みの手順のバージョン・DB のバージョン・移行ファイルの内容から決める",
+      "source": "plugins/ndf/skills/tdd-cycle/references/ci-testing.md"
+    },
+    {
       "term": "収集の確かめ",
       "context": "ndf-cross-refactoring",
       "meaning": "cross-refactoring が、足したテストを全体の実行が収集するかを suite の `collect_command` で確かめる工程。成功と読む終了コードは suite の設定から読み、設定が無ければ 0 だけ",
@@ -8034,6 +8077,19 @@
       "context": "ndf-design",
       "meaning": "代表のリポジトリの種類ごとに、設計の振る舞いを確かめるために選ぶ、このリポジトリの作るものを使う側のリポジトリ（実物か、設定を仮に置いたもの）",
       "source": "docs/specifications/ndf-design-representative-repos.md"
+    },
+    {
+      "term": "横断の関心事",
+      "context": "ndf-design",
+      "meaning": "どの機能の設計でも落としやすい、複数の構成要素にまたがる決めごと（国際化の基盤・アクセシビリティ・冪等と排他・失敗の応答の形・時刻帯と通貨・テストデータ）。設計書の同じ名前のセクションで 1 行ずつ確かめ、当たらない行は「当たらない」と理由を書く",
+      "source": "plugins/ndf/skills/design/references/design-writing.md"
+    },
+    {
+      "term": "層（詳細設計）",
+      "context": "ndf-design",
+      "meaning": "詳細設計の表で、ファイルと関数を役割で分ける区分。既定は API・アプリケーション・ドメイン・インフラで、.ndf/design.json の layers で名前を差し替える",
+      "source": "plugins/ndf/skills/design/references/detailed-design.md",
+      "code": "layers"
     },
     {
       "term": "代表のリポジトリの設定",
@@ -9251,9 +9307,16 @@
     {
       "term": "Issue のロック",
       "context": "ndf-parallel",
-      "meaning": "ndf run が工程を始めるときに Issue に掛け、done・partial で外す、マシン間の期限つきのマーカー（git ref refs/ndf/lock/<番号>）。指すコミットにマシンの名前・掛けた時刻・期限を持つ。待ち行列に並べただけの Issue には掛けない。期限の切れたロックは別のマシンが取り直す",
+      "meaning": "ndf run が工程を始めるときに Issue に掛け、done・partial と、掛けた後に Issue が閉じていたときに外す、マシン間の期限つきのマーカー（git ref refs/ndf/lock/<番号>）。指すコミットにマシンの名前・掛けた時刻・期限を持つ。待ち行列に並べただけの Issue には掛けない。期限の切れたロックは別のマシンが取り直す",
       "source": "plugins/ndf/src/ndf/domains/run/lock.py",
       "code": "refs/ndf/lock"
+    },
+    {
+      "term": "版上げのロック",
+      "context": "ndf-parallel",
+      "meaning": "ndf run --release が版上げの間だけリポジトリに 1 つ掛ける、マシン間の期限つきのマーカー（git ref refs/ndf/lock/release）。取れなければ版上げを始めない。成功・失敗・承認待ちのどれで終わっても外す",
+      "source": "plugins/ndf/src/ndf/domains/run/lock.py",
+      "code": "refs/ndf/lock/release"
     },
     {
       "term": "Issue の依存（blocked by）",
@@ -9270,6 +9333,20 @@
       "code": "from_label"
     },
     {
+      "term": "API キーの付与",
+      "context": "ndf-relay",
+      "meaning": "登録済み API キーの組織に配られた、有効期限のあるクレジット。額・付与の日時・有効期限を API キーの登録簿に持つ。ndf run は、有効期限を 7 日の窓のリセットの代わりに置いてアカウントと同じ並びに入れ、見込みの費用が残りに入る間だけ使う",
+      "source": "plugins/ndf/src/ndf/domains/relay/account_budget.py",
+      "code": "grants"
+    },
+    {
+      "term": "管理用のプロファイル",
+      "context": "ndf-relay",
+      "meaning": "組織の API キーの消費を読むための、ant CLI の org:admin のサインイン。名前は ndf-admin-<組織> で、同じ組織のキーが使い回す。ant を使えなければ Admin API キーを代わりに登録する",
+      "source": "plugins/ndf/src/ndf/domains/relay/account_admin.py",
+      "code": "ndf-admin-<組織>"
+    },
+    {
       "term": "リポジトリの優先",
       "context": "ndf-parallel",
       "meaning": "ndf queue の計画にあるリポジトリの、空いたスロットを埋める順（1 以上の整数。小さいほど先）。`ndf queue --priority` でマシンごとに決め、ほかのマシンと共有しない。決めていないリポジトリは最後に置く。リポジトリの中の Issue の順は変えない",
@@ -9277,27 +9354,99 @@
       "code": "priority"
     },
     {
-      "term": "操作の記録",
+      "term": "流してよい範囲",
+      "context": "ndf-parallel",
+      "meaning": "ndf queue の計画にあるリポジトリで、流す・閉じる・まとめることを許す Issue の範囲（マイルストーン 1 つかラベル 1 つ）。`ndf queue --scope` で人がマシンごとに決め、外すまで残る。範囲の外の Issue は、判断の AI が選んでもスクリプトが流さない。決めていないリポジトリはすべての開いている Issue が範囲に入る。設定 `queue.authors` で絞っている間（公開リポジトリの既定）は、書き込み権限のある人と ndf queue 自身が作成した Issue と、流してよいラベルの効く Issue だけが入る",
+      "source": "plugins/ndf/src/ndf/domains/queue/scope.py",
+      "code": "scope"
+    },
+    {
+      "term": "流してよいラベル",
+      "context": "ndf-parallel",
+      "meaning": "書き込み権限の無い人や bot が作成した Issue を流してよい範囲へ入れるラベル（設定 `queue.go_label`。既定 `ndf: go`）。書き込み権限のある人が付けたときだけ効き、付けた後に本文か題が変わると、付け直すまで効かない",
+      "source": "plugins/ndf/src/ndf/domains/queue/authors.py",
+      "code": "go_label"
+    },
+    {
+      "term": "計画の事象",
+      "context": "ndf-parallel",
+      "meaning": "ndf queue の計画に起きた変化（Issue が終わった・止まった、人に問う、バージョンを出した、流しているものが無くなったなど）を、番号の順に計画の記録へ残したもの。ndf queue --wait が前の待ちの番号より後を読み、オーガナイザーの状況報告にする",
+      "source": "plugins/ndf/src/ndf/domains/queue/events.py",
+      "code": "events"
+    },
+    {
+      "term": "アーキテクチャ設計書",
       "context": "ndf-design",
-      "meaning": "誰が・いつ・どの経路で・どの操作を・どの対象の ID に行ったかを、追記だけで残す記録。調査のためのログとは分け、個人情報と秘密情報の値は書かない。設計書の「セキュリティ」のセクションで決める",
-      "source": "plugins/ndf/skills/design/references/security.md"
+      "meaning": "プロジェクト全体の形を、目標から ADR までの 14 のセクションと読む順で残す文書。Issue ごとの設計文書の前に、触る領域に当たるセクションを読む",
+      "source": "plugins/ndf/skills/design/references/architecture-document.md"
+    },
+    {
+      "term": "ADR",
+      "context": "ndf-design",
+      "meaning": "アーキテクチャ設計書の形と違う形を選んだ決定か、未決の質問を決めた決定の記録。状況・決定・採らなかった案を末尾に追記し、設計 Pull Request に載せる。Issue の中だけの決定は設計の決定",
+      "source": "plugins/ndf/skills/design/references/architecture-document.md"
+    },
+    {
+      "term": "未決の質問",
+      "context": "ndf-design",
+      "meaning": "アーキテクチャ設計書のセクションの 1 つ。全体の形のうちまだ決めていないことと、決める時期。決めたら ADR に残す",
+      "source": "plugins/ndf/skills/design/references/architecture-document.md"
+    },
+    {
+      "term": "一時領域",
+      "context": "ndf-parallel",
+      "meaning": "一時ファイルを置くディレクトリ。OS の一時領域（/tmp など）と、ndf run が Issue の工程ごとに OS の一時領域の直下へ作り、工程の子へ TMPDIR で渡して、工程が終われば丸ごと消す専用の一時領域がある",
+      "source": "plugins/ndf/src/ndf/domains/run/scratch.py",
+      "code": "Scratch"
+    },
+    {
+      "term": "判断の材料",
+      "context": "ndf-workflow",
+      "meaning": "人に判断を求めるときに示す 5 つの項目。何を決めるか・分かったこと・根拠の場所・選択肢ごとに変わること・推奨と理由。ndf ask はどれかが欠けた質問を出さない",
+      "source": "docs/ndf/detail/ask.md"
+    },
+    {
+      "term": "質問の受け手",
+      "context": "ndf-workflow",
+      "meaning": "ndf ask の質問を別のプロセスから読み、人の回答を返す画面。会話を起動するときに環境変数 NDF_ASK_SCREEN で居ることを伝える。居なければ AskUserQuestion で聞く",
+      "source": "docs/ndf/detail/ask.md",
+      "code": "receiver"
+    },
+    {
+      "term": "待っている理由",
+      "context": "ndf-parallel",
+      "meaning": "ndf queue --status が、待機中の Issue（待ち行列のものと、開いた blocked by が残って待ち行列に入らないもの）に種類の値で出す、まだ流し始めない理由。空き待ち（slot）・blocked by の完了待ち（blocked_by）・アカウントの上限（account_limit）・認証切れ（auth）・中断中（paused）・ほかのマシンが流している（other_machine）で、当たるものをすべて並べる",
+      "source": "plugins/ndf/src/ndf/domains/queue/status.py",
+      "code": "waits"
     },
     {
       "term": "IaC への申し送り",
       "context": "ndf-design",
-      "meaning": "アプリの設計から、別のリポジトリにある IaC へ頼むこと・受け取る値・反映の順を渡す表。設計書の「インフラと IaC」のセクションに書く",
+      "meaning": "IaC が別のリポジトリにあるときに、アプリの設計書から IaC の側へ、足してほしい資源・値と条件・アプリが受け取る値・必要な時期を渡す表。行ごとに IaC のリポジトリの Issue か PR を結ぶ",
       "source": "plugins/ndf/skills/design/references/infrastructure.md"
+    },
+    {
+      "term": "脅威の洗い出し",
+      "context": "ndf-design",
+      "meaning": "設計書の「セキュリティ」のセクションの表。守る資産とエントリポイントの組ごとに、STRIDE の 6 区分のうち当たる脅威と対策を書く。cross-review の脅威の範囲とは別",
+      "source": "plugins/ndf/skills/design/references/security.md"
+    },
+    {
+      "term": "操作の記録",
+      "context": "ndf-design",
+      "meaning": "誰が（委任を受けたエージェントを含む）・いつ・どの経路で・何を・どの対象に行ったかを残す、追記だけの記録。個人情報と秘密情報の値は書かない。調べるためのログとは分ける",
+      "source": "plugins/ndf/skills/design/references/security.md"
     },
     {
       "term": "障害対応の手順書",
       "context": "ndf-design",
-      "meaning": "監視の通知を受けた担当者が、確かめることと対応を引く文書（runbook）。保存先は設計書の「監視の項目」の表が指す",
+      "meaning": "監視の通知を受けた人が最初に開く、確かめ方と対応を書いた文書（runbook）。既定の保存先は docs/runbooks/",
       "source": "plugins/ndf/skills/design/references/operations.md"
     },
     {
       "term": "本番を使い始める条件",
       "context": "ndf-design",
-      "meaning": "新しい系か機能を、本番で初めて利用者に使わせる前に満たす条件の表。結果をリリースの承認資料に載せ、承認の工程は増やさない",
+      "meaning": "新しい構成要素や機能を本番で使い始める前に満たすことと、その確かめ方を並べた、設計書の「運用」のセクションの表",
       "source": "plugins/ndf/skills/design/references/operations.md"
     }
   ]

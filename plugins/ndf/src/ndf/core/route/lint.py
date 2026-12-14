@@ -28,7 +28,6 @@ import json
 import os
 import shutil
 import signal
-import socket
 import subprocess
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -36,8 +35,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Optional
-
-import psutil
 
 from ndf import cli, identity, process_group
 from ndf.adapters.git import Git, GitError
@@ -52,6 +49,7 @@ from ndf.core.route.lint_pending import clear_causes
 from ndf.core.route.lint_pending import remove_quietly as _remove_quietly
 from ndf.core.route.lint_pending import replaceable as _replaceable
 from ndf.core.route.lint_secret import read_secret, stamp_digest, stamp_secret
+from ndf.process_start import EXACT, UNREADABLE, leader_start, machine_identity
 from ndf.testing import declared, means, scoped, slots
 
 TOOL = cli.tool_of(__package__)
@@ -564,74 +562,6 @@ def reused_result(got: Reused, key: Key) -> dict[str, Any]:
 
 def _running_file(log_dir: Path) -> Path:
     return log_dir / RUNNING_FILE
-
-
-# 識別値の種類。`ticks` は時計の補正で変わらない値（Linux の boot_id と `/proc/<pid>/stat` の起動からの clock tick）で、
-# 違えば別のものと決められる。`wall` は時計の補正で変わりうる値（psutil の boot_time と create_time。macOS など）で、
-# 同じなら同じものと見るが、違っても別のものとは決めない
-EXACT, WALL = "ticks", "wall"
-_PROC = Path("/proc")
-# 先頭の起動時刻を照会できなかった（アクセス拒否など）。プロセスが無い（None）とは分ける
-UNREADABLE = "start-not-readable"
-
-
-def _linux() -> bool:
-    """`/proc` で自分を見られる OS（Linux）か。`machine_identity` と `leader_start` が同じ見分け方を使う。"""
-    return (_PROC / "self").exists()
-
-
-def _proc_line(path: Path) -> Optional[str]:
-    try:
-        return path.read_text(encoding="utf-8").strip()
-    except OSError:  # noqa: NDF401 ファイル: 読めなければ、その値で確かめない
-        return None
-
-
-def _linux_start(pid: int) -> Optional[str]:
-    """`/proc/<pid>/stat` の 22 番目の欄（起動からの clock tick）。プロセスが無ければ None、読めないか形が違えば `UNREADABLE`。"""
-    try:
-        stat = (_PROC / str(pid) / "stat").read_text(encoding="utf-8").strip()
-    except (FileNotFoundError, ProcessLookupError):  # noqa: NDF401 ファイル: プロセスが無い
-        return None
-    except OSError:  # 照会できない（アクセス拒否など）。無いとは決めない
-        return UNREADABLE
-    fields = stat.rsplit(")", 1)[1].split() if ")" in stat else []
-    return fields[19] if len(fields) > 19 else UNREADABLE
-
-
-def machine_identity() -> Optional[dict[str, str]]:
-    """組の番号が意味を持つ範囲: ホスト名・OS の起動の識別値・PID の名前空間・識別値の種類（`clock`）。読めなければ None。
-
-    Linux は boot_id と PID の名前空間（`ticks`）。`/proc` の無い OS（macOS）は psutil の boot_time と名前空間 `-`（`wall`）。
-    Linux で boot_id か名前空間を読めなければ None（名前空間を調べずに `-` と比べると、別の名前空間の組を止めうる）。
-    """
-    host = socket.gethostname()
-    if _linux():
-        boot_id = _proc_line(_PROC / "sys/kernel/random/boot_id")
-        try:
-            namespace = os.readlink(_PROC / "self/ns/pid")
-        except OSError:  # noqa: NDF401 ファイル: 名前空間を読めなければ範囲を決められない
-            return None
-        return {"host": host, "boot": boot_id, "pid_ns": namespace, "clock": EXACT} if boot_id else None
-    try:
-        return {"host": host, "boot": f"{psutil.boot_time():.0f}", "pid_ns": "-", "clock": WALL}
-    except (OSError, psutil.Error):  # noqa: NDF401 外部コマンド: OS の起動時刻を読めなければ確かめられない
-        return None
-
-
-def leader_start(pid: int) -> Optional[str]:
-    """プロセス `pid` の起動時刻。`/proc` があれば clock tick、無ければ psutil の create_time。
-
-    プロセスが無ければ None、照会できなければ（アクセス拒否など）`UNREADABLE`。
-    """
-    if _linux():
-        return _linux_start(pid)
-    try:
-        return f"{psutil.Process(pid).create_time():.3f}"
-    except psutil.NoSuchProcess:  # noqa: NDF401 外部コマンド: プロセスが無い
-        return None
-    except (psutil.Error, OSError):  # 照会できない。無いとは決めない
-        return UNREADABLE
 
 
 def process_identity(pid: int) -> Optional[dict[str, str]]:

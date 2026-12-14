@@ -31,9 +31,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from ndf import contracts
+from ndf import contracts, process_start
 from ndf.core import durable_calls, durable_locks
-from ndf.domains.relay import account_registry
 from ndf.domains.run import children, halt, lock, record, stops, upgrade
 from ndf.domains.run.outside import Conflict, Failed, Outside
 
@@ -41,6 +40,8 @@ from ndf.domains.run.outside import Conflict, Failed, Outside
 ANSWER_HINT = "利用者が回答した後にだけ --approve（却下なら --reject <理由>）を添える"
 # 記録の状態と結果の items の result。PARTIAL は結果だけで使い、マージしたが満たしていない受け入れ条件が残り Issue を開いたまま残したもの
 DONE, STOPPED, RUNNING, WAITING, PARTIAL = "done", "stopped", "running", "waiting", "partial"
+# 工程を始める前に Issue が閉じていたので流さなかった（#5979）
+CLOSED = "skipped_closed"
 # 人が `ndf run --stop` で止めた（失敗・異常終了の `stopped`・`lost` と見分ける。#5874）
 USER_STOP = halt.USER_STOP
 Action = Callable[["Job", Mapping[str, Any], Optional[str]], None]
@@ -196,6 +197,16 @@ def keep(job: Job) -> None:
     record.run_turn(job, None)
 
 
+def skip_closed(job: Job) -> None:
+    """閉じている Issue を流さずに終え、記録に残す（`ndf queue` が待ち行列へ戻さない。#5979）。"""
+    for _ in range(2):  # 落ちたままの前の回があれば、1 回目の保存はその回を前の記録で終えるだけなので、もう一度残す
+        job.save(status=CLOSED, reason="Issue が閉じているので流さない")
+        keep(job)
+        if job.data["status"] == CLOSED:
+            break
+    job.say("は閉じているので流さない")
+
+
 now = record.now
 
 
@@ -230,7 +241,7 @@ def _run(job: Job, choose: Callable[[Job, Mapping[str, Any]], str], actions: Map
         job.say("は終わっている")
         return
     # 別のプロセスが、落ちて進んでいない記録を見分ける（`ndf run --status`）。開始時刻で pid の使い回しと区別する
-    job.save(pid=os.getpid(), pid_start=account_registry.proc_start(os.getpid()), host=socket.gethostname())
+    job.save(pid=os.getpid(), pid_start=process_start.recorded_start(os.getpid()), host=socket.gethostname())
     if "mode" not in job.data:
         step = load("mode")
         job.save(status=RUNNING, reason=None, step=step["id"])
@@ -278,9 +289,10 @@ def _drive_from(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Act
 
 def _record_stop(job: Job, exc: Exception) -> None:
     if isinstance(exc, Halted) or halt.requested(job.folder, job.number):  # 止める求めで子が止まって工程が失敗したのも、人が止めたとする
-        job.save(status=USER_STOP, reason=halt.REASON)
+        reason = halt.reason_of(job.folder, job.number)
+        job.save(status=USER_STOP, reason=reason)
         halt.withdraw_request(job.folder, job.number)
-        job.say(f"止まった（{job.data.get('step')}）: {halt.REASON}")
+        job.say(f"止まった（{job.data.get('step')}）: {reason}")
         return
     if isinstance(exc, Unreadable):
         reason = (

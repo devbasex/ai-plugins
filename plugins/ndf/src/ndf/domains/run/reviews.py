@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional, Sequence
 
 from ndf.adapters.git import Git
 from ndf.adapters.secret_lines import redact
@@ -93,6 +93,28 @@ def review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         job.say(f"{rounds} 回レビューしても直すべき指摘が {len(must)} 件残った → PR に残して進む")
         return
     raise Failed(f"{rounds} 回レビューしても直すべき指摘が {len(must)} 件残った。直すか、もう一度実行して PR に残して進める:\n{text}")
+
+
+class Reviewed(NamedTuple):
+    """済んだレビューの回数・直した回数・指摘（回の番号 `round` 付き）。承認の材料（`material`）が読む。"""
+
+    rounds: int
+    fixes: int
+    findings: list[dict[str, Any]]
+
+
+def design_reviewed(data: Mapping[str, Any], must: Sequence[str]) -> Optional[Reviewed]:
+    """設計のレビューの結果。していなければ None。直しへ渡すのは 1 回目の `must` の重要度だけで、記録には最後の回の指摘だけが残る。"""
+    record = data.get("design_review")
+    if record is None:
+        return None
+    fixes = 1 if record["rounds"] > 1 or any(f["severity"] in must for f in record["findings"]) else 0
+    return Reviewed(record["rounds"], fixes, [{**f, "round": record["rounds"]} for f in record["findings"]])
+
+
+def code_reviewed(data: Mapping[str, Any]) -> Optional[Reviewed]:
+    """差分のレビューの結果。していなければ None。"""
+    return Reviewed(data["reviews"], data["review_fixes"], data["review_findings"]) if data["reviews"] else None
 
 
 def _earlier_round(git: Git, data: Mapping[str, Any], past: list[dict[str, Any]]) -> str:

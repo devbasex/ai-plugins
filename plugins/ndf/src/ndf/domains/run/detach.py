@@ -27,11 +27,11 @@ from pathlib import Path
 from typing import Any, Mapping, NamedTuple, Optional, Sequence
 
 from ndf import identity
-from ndf.contracts import exit_codes, facts, limits
+from ndf.contracts import exit_codes, facts, limits, result
 from ndf.core.plan.files import write_json
 from ndf.domains.relay import session_env
 from ndf.domains.relay.tmux import Tmux
-from ndf.domains.run import halt, stops
+from ndf.domains.run import flow, halt, stops
 
 LIMIT = "run.detach"
 PREFIX = "ndf-run-"
@@ -95,9 +95,21 @@ def loop_script() -> str:
     )
 
 
+def relaunching(data: Mapping[str, Any]) -> Optional[dict[str, Any]]:
+    """Issue の記録 `data` が、新しいバージョンで起動し直すために止まったものなら、そのバージョン（記録の `relaunch`）。違えば None。"""
+    return data.get("relaunch") if data.get("status") == flow.STOPPED else None
+
+
 def hand_over_entry(mark: Path, entry: str) -> None:
     """繰り返しが次に打つ新しいバージョンの `bin/ndf` を、マーカー `mark` の隣へ書く。"""
     Path(f"{mark}{NEXT}").write_text(entry, encoding="utf-8")
+
+
+def relaunch_result(tool: str, detail: str, entry: str, mark: Optional[str], **fields: Any) -> dict[str, Any]:
+    """新しいバージョンの `bin/ndf`（`entry`）で起動し直すために終える結果。`--detached` のマーカー `mark` があれば `entry` を繰り返しへ渡す。"""
+    if mark is not None:
+        hand_over_entry(Path(mark), entry)
+    return result.stopped(tool, "relaunch", detail, **fields)
 
 
 def _tmux(environ: Mapping[str, str], name: str) -> Tmux:
@@ -127,6 +139,11 @@ def sessions(folder: Path, environ: Mapping[str, str]) -> list[Session]:
     """記録の保存先 `folder` に残した、サーバーが動いているセッション。"""
     found = [Session(path.stem, _issues(path)) for path in sorted((folder / FOLDER).glob(f"{PREFIX}*.json"))]
     return [s for s in found if s.issues and _tmux(environ, s.name).has(s.name)]
+
+
+def any_alive(folder: Path, environ: Mapping[str, str]) -> bool:
+    """記録の保存先 `folder` に残したセッションのどれかのサーバーが動いているか（Issue を持たない `ndf queue` のセッションも数える）。"""
+    return any(_tmux(environ, path.stem).has(path.stem) for path in (folder / FOLDER).glob(f"{PREFIX}*.json"))
 
 
 def listed_issues(folder: Path, name: str) -> list[int]:

@@ -1,0 +1,121 @@
+"""`ndf run` の工程の子へ `TMPDIR` で渡す、専用の一時領域を作って消す（#5970）。
+
+子は SIGKILL で止めるので、子が OS の一時領域に作ったファイルを子自身は消せない。そこで工程ごとに専用の一時領域を作り、工程が終われば丸ごと消す。
+
+- 保存先は OS の一時領域の直下。作業場所の深い所に置くと、その下の UNIX ドメインソケットのパスが長さの上限（100 文字ほど）を超える。
+  OS の一時領域のパスが長ければ（macOS の `/var/folders/...` など）`/tmp` に置く
+- 作る前に、記録の保存先の `scratch-dirs/<名前>.json` へパス・Issue の番号・オーナーのプロセスを書き、消したら記録も消す。
+  オーナーが SIGKILL で落ちても、記録から見つけて消せる（`children.sweep_scratch`）
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import shutil
+import socket
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any, NamedTuple, Optional
+
+from ndf import process_start
+from ndf.adapters.write_gate import SHARED_TMP
+from ndf.contracts import limits
+from ndf.core import store_relocate
+from ndf.core.plan.files import write_json
+from ndf.domains.run import halt
+from ndf.process_group import STOP_TREE
+
+FOLDER = "scratch-dirs"
+PREFIX = "ndf-"
+NAMES = ("TMPDIR", "TMP", "TEMP")
+# 一時領域のパスの長さの上限。UNIX ドメインソケットのパスの上限（Linux 108・macOS 104）まで、子が 40 文字ほど使えるように残す
+PATH_LIMIT = 60
+
+
+class Scratch(NamedTuple):
+    """一時領域 `path` と、その記録のファイル `record`。"""
+
+    path: Path
+    record: Path
+    number: int
+
+    def env(self) -> dict[str, str]:
+        """子の環境へ重ねる値。"""
+        return dict.fromkeys(NAMES, str(self.path))
+
+
+# このプロセスが使っている一時領域
+_live: set[Scratch] = set()
+
+
+def create_scratch(folder: Path, number: int) -> Scratch:
+    """Issue `number` の一時領域を作り、記録の保存先 `folder` に記録する。"""
+    name = f"{PREFIX}{number}-{secrets.token_hex(4)}"
+    path = Path(tempfile.gettempdir(), name)
+    if len(os.fsencode(path)) > PATH_LIMIT:
+        path = SHARED_TMP / name
+    made = Scratch(path, folder / FOLDER / f"{name}.json", number)
+    pid = os.getpid()
+    owner = {"pid": pid, "start": process_start.recorded_start(pid), "host": socket.gethostname()}
+    write_json(made.record, {"path": str(path), "issue": number, **owner})  # 作る途中で落ちても見つけられるよう、先に書く
+    _live.add(made)
+    path.mkdir(mode=0o700)
+    return made
+
+
+def close_scratch(made: Scratch) -> None:
+    """使い終わった一時領域を消す。止めた直後の子がまだ書いていることがあるので、猶予の間は消し直す。"""
+    if not remove_scratch(made, limits.seconds(STOP_TREE)):
+        print(f"#{made.number} の一時領域 {made.path} を消せない。次の起動で消し直す", file=sys.stderr, flush=True)
+    _live.discard(made)
+
+
+def close_live() -> None:
+    """このプロセスが使っている一時領域をすべて消す（シグナルで終わる前。子は先に止めておく）。"""
+    for made in list(_live):
+        close_scratch(made)
+
+
+def remove_scratch(made: Scratch, grace: float = 0.0) -> bool:
+    """一時領域を消し、消えたら記録も消して真を返す。消えなければ `grace` の秒まで消し直し、記録を残して偽を返す。"""
+
+    def gone() -> bool:
+        shutil.rmtree(made.path, ignore_errors=True)
+        if not os.path.lexists(made.path):
+            return True
+        try:  # 書けないディレクトリ（Go のモジュールのキャッシュなど）の中も消す
+            store_relocate.make_writable(made.path)
+        except OSError:  # noqa: S110 ファイル: 消えかけ・オーナーの違うものは、消せなければ残る
+            pass
+        shutil.rmtree(made.path, ignore_errors=True)
+        return not os.path.lexists(made.path)
+
+    if not halt.wait_until(gone, time.monotonic() + grace):
+        return False
+    made.record.unlink(missing_ok=True)
+    return True
+
+
+def abandoned(folder: Path) -> list[Scratch]:
+    """記録に残る一時領域のうち、オーナーのプロセスが動いていないもの。別のホストの記録は確かめられないので含めない。"""
+    found = []
+    for record in sorted((folder / FOLDER).glob(f"{PREFIX}*.json")):
+        data = _scratch_record(record)
+        if data is None or data.get("host") != socket.gethostname():
+            continue
+        if process_start.still_running(data["pid"], data["start"]) is False:
+            found.append(Scratch(Path(data["path"]), record, data["issue"]))
+    return found
+
+
+def _scratch_record(record: Path) -> Optional[dict[str, Any]]:
+    """一時領域の記録。読めない形と、記録の名前と違うパス（消してはいけないもの）なら None。"""
+    try:
+        data = json.loads(record.read_text(encoding="utf-8"))
+        return data if Path(data["path"]).name == record.stem and {"pid", "start", "issue"} <= data.keys() else None
+    except (OSError, ValueError, KeyError, TypeError):  # noqa: NDF401 ファイル: 消えかけの記録は読まない
+        return None

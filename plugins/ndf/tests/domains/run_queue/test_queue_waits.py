@@ -1,0 +1,119 @@
+"""`ndf queue --status` の待機中の Issue: 題と並び順と待っている理由を種類の値で出し、外の口を読まない（#5998）。"""
+
+from __future__ import annotations
+
+import json
+import socket
+from pathlib import Path
+from typing import Any
+
+import pytest
+from ndf.adapters import github
+from ndf.core import places
+from ndf.core.plan.files import write_json
+from ndf.domains.queue import cli as queue_cli
+from ndf.domains.queue import observe, plan, shape, status
+from ndf.domains.queue import world as world_mod
+from ndf.domains.queue.pause import PAUSE
+from ndf.domains.run import record
+
+from .test_queue_cli import repo  # noqa: F401 fixture
+from .test_queue_plan import MAIN, Fake, answer
+
+FAR, NEAR = {"repo": "o/other", "number": 7}, {"repo": "o/r", "number": 8}
+
+
+def _outside(*_args: Any, **_kw: Any) -> Any:
+    raise AssertionError("--status が外の口を読んだ")
+
+
+def test_計画を回した後の_status_は外の口を読まずに題と並び順と_blocked_by_の相手を出す(
+    repo: Path,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    folder = places.prepare("ndf-queue", repo)
+    world = Fake([answer(queue=[1, 2, 3])], concurrency=1)
+    world.waiting_for = {4: [FAR, NEAR]}
+    with capsys.disabled():
+        plan.turn(folder, world, [str(repo)])
+    record.stop_dbos()
+    for target, name in ((github, "client"), (world_mod, "World"), (socket.socket, "connect"), (socket, "getaddrinfo")):
+        monkeypatch.setattr(target, name, _outside)
+    assert queue_cli.main(["--status"]) == 0
+    got = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    slot = [{"kind": "slot"}]
+    assert [(i["name"], i["result"], i["title"], i.get("position"), i.get("waits")) for i in got["items"]] == [
+        ("#1", "running", "題 1", None, None),
+        ("#2", "queued", "題 2", 1, slot),
+        ("#3", "queued", "題 3", 2, slot),
+        ("#4", "blocked", "題 4", None, [{"kind": "blocked_by", "issues": [FAR, NEAR]}]),
+    ]
+    metrics = got["metrics"]["repos"][0]
+    assert metrics["blocked_total"] == 1 and metrics["facts_at"] is not None
+    assert metrics["queue"] == [2, 3]  # blocked by で流せない Issue は待ち行列に数えない
+
+
+def _items(folder: Path, monkeypatch: pytest.MonkeyPatch, usage: Any = None, **over: Any) -> dict[str, Any]:
+    state = {**shape.initial(), "usage": usage, "repos": {str(folder): {**shape.new_entry(), **over}}}
+    monkeypatch.setattr(status.plan, "last_cycle", lambda _folder: plan.Cycle("queue-cycle-1", "SUCCESS", 1, state))
+    monkeypatch.setattr(status, "_stopping", lambda _main, _entry: 0)
+    got = status.state_result("queue", folder, None)
+    assert queue_cli.result.emit(got) == 0  # 結果のスキーマに通る（`tests/conftest.py` の確かめ）
+    return got
+
+
+@pytest.mark.parametrize(
+    ("over", "kinds"),
+    [
+        ({}, ["slot"]),
+        ({"usage": {"state": "limited", "slots": 0, "reset_at": None}}, ["account_limit"]),
+        ({"usage": {"state": "near", "slots": 1, "reset_at": None}}, ["slot"]),
+        ({"auth": {"gh": "切れた"}}, ["auth"]),
+        ({"locked": [{"issue": 1, "machine": "b"}]}, ["other_machine"]),
+        ({"blocked": [1]}, ["blocked_by"]),
+        ({"auth": {"gh": "切れた"}, "blocked": [1]}, ["auth", "blocked_by"]),  # 当たる理由をすべて並べる
+    ],
+)
+def test_待っている理由を種類の値で出す(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, over: dict[str, Any], kinds: list[str]) -> None:
+    item = _items(tmp_path, monkeypatch, queue=[1], **over)["items"][0]
+    assert (item["name"], item["result"], item["title"]) == ("#1", "queued", None)
+    assert [w["kind"] for w in item["waits"]] == kinds
+
+
+def test_中断中は待っている理由が中断になる(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write_json(tmp_path / PAUSE, {"at": 0, "until": None})
+    assert _items(tmp_path, monkeypatch, queue=[1])["items"][0]["waits"] == [{"kind": "paused"}]
+
+
+def test_blocked_by_で流せない_Issue_は件数で切って全体の件数を出し_ほかの項目や範囲の外と重ねない(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    blocked = list(range(1, 31))
+    scope = {"kind": "label", "name": "go"}
+    got = _items(tmp_path, monkeypatch, running=[1], blocked=blocked, scope=scope, in_scope=list(range(1, 30)))
+    assert [i["name"] for i in got["items"] if i["result"] == "blocked"] == [f"#{n}" for n in range(2, 22)]
+    assert got["metrics"]["repos"][0]["blocked_total"] == 28
+    assert _items(tmp_path, monkeypatch, blocked=blocked, leaving=True)["items"] == []
+
+
+def test_題を読めなければ前の値と時刻を残す(monkeypatch: pytest.MonkeyPatch) -> None:
+    world, entry = Fake([]), {**shape.new_entry(), "queue": [1], "facts": ["前"], "facts_at": "前の時刻"}
+    monkeypatch.setattr(world, "issue_facts", _outside)
+    observe.read_facts(world, MAIN, entry)
+    assert (entry["facts"], entry["facts_at"]) == (["前"], "前の時刻")
+
+
+def test_題と開いた_blocked_by_の相手を_GraphQL_でまとめて読む(monkeypatch: pytest.MonkeyPatch) -> None:
+    def node(number: int, state: str, name: str) -> dict[str, Any]:
+        return {"number": number, "state": state, "html_url": f"https://github.com/{name}/issues/{number}"}
+
+    class Hub:
+        def aliased(self, selections: dict[str, str]) -> dict[str, Any]:
+            assert list(selections) == ["1", "2"]
+            nodes = [node(7, "OPEN", "o/other"), node(6, "CLOSED", "o/r"), None, node(8, "OPEN", "o/r")]
+            return {"1": {"title": "直す", "blockedBy": {"nodes": nodes}}, "2": None}
+
+    world = world_mod.World(1)
+    monkeypatch.setattr(world, "_hub", lambda main: Hub())
+    assert world.issue_facts("/repo", [1, 2]) == [{"issue": 1, "title": "直す", "blocked_by": [FAR, NEAR]}]
