@@ -16,7 +16,7 @@ from ndf.adapters import github
 from ndf.adapters.git import Git
 from ndf.adapters.github_pulls import pull_url
 from ndf.domains.run import destination, material
-from ndf.domains.run.flow import Job, Rejected, Unapproved, Waiting
+from ndf.domains.run.flow import Job, Unapproved, Waiting, take_answer
 from ndf.domains.run.reviews import review_line
 
 # 承認を置かないフェーズ（初期開発）。フェーズの無いリポジトリでも置かない
@@ -58,6 +58,11 @@ def _named(lines: list[str], absent: str) -> list[str]:
     return [absent]
 
 
+def _landing_items(head: str, base: str, deploys: list[str], risks: list[str]) -> dict[str, Any]:
+    """Issue の PR と版上げの PR に共通の材料: 承認する先頭・マージ先・確かめの結果・未検証の危険。"""
+    return {"head": head, "into": into(base), "deploys_checked": _named(deploys, NO_DEPLOY), "risks": _named(risks, NO_RISK)}
+
+
 def merge_material(job_data: Mapping[str, Any], repo: str, what: str, head: str, targets: Sequence[str]) -> dict[str, Any]:
     """Issue の PR を本番ブランチへマージする前に読む材料。`targets` は設定の検証ブランチ（設定が無ければ空）。"""
     data, mode = job_data, job_data.get("mode")
@@ -79,10 +84,7 @@ def merge_material(job_data: Mapping[str, Any], repo: str, what: str, head: str,
     out = {
         "what": what,
         "pulls": [pull_url(repo, data["pr"])],
-        "head": head,
-        "into": into(data["base"]),
-        "deploys_checked": _named(deploys, NO_DEPLOY),
-        "risks": _named(risks, NO_RISK),
+        **_landing_items(head, data["base"], deploys, risks),
     }
     if data.get("reask"):
         out["reask"] = data["reask"]
@@ -117,10 +119,7 @@ def release_material(
         "what": what,
         "pr": pull_url(repo, pull.number),
         "pulls": _named([pull_url(repo, n) for n in numbers], "含む PR は見つからなかった（版上げのコミットだけ）"),
-        "head": pull.head_sha,
-        "into": into(pull.base_ref),
-        "deploys_checked": _named(deploys, NO_DEPLOY),
-        "risks": _named(risks, NO_RISK),
+        **_landing_items(pull.head_sha, pull.base_ref, deploys, risks),
     }
 
 
@@ -135,12 +134,8 @@ def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
     if job.data.get("merge_approved_head") == head:
         return
     targets = destination.verify_targets(job)
-    given = job.data.get("answer")
-    if given is None or given["step"] != step["id"]:
+    if not take_answer(job, step):
         raise _merge_waiting(job, step["what"], head, targets)
-    job.save(answer=None)
-    if not given["approved"]:
-        raise Rejected(given["reason"] or "理由なし")
     shown = job.data["approval"]["head"]
     if shown != head:
         job.save(reask=f"承認した {shown[:12]} の後に作業ブランチへコミットが足された（今の先頭は {head[:12]}）")

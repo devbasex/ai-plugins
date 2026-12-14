@@ -19,7 +19,7 @@ from ndf.core import json_pointer, places, uv_share
 from ndf.domains.run import children, compose, deploys, destination, gate, material, order, reviews, room, terms
 from ndf.domains.run import switch as mode_switch
 from ndf.domains.run.docs import design_chapters, docs
-from ndf.domains.run.flow import Action, Job, Rejected, Waiting, definition_file
+from ndf.domains.run.flow import Action, Job, Waiting, definition_file, take_answer
 from ndf.domains.run.gate import approve_merge
 from ndf.domains.run.outside import Answer, Behind, Conflict, Failed
 from ndf.domains.worktree import deps
@@ -143,12 +143,8 @@ def design(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
 
 def approve(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """回答が無ければ、何を承認するか（工程の `what`）と読む材料を持って止まる。却下なら理由を持って `Rejected`。"""
-    given = job.data.get("answer")
-    if given is None or given["step"] != step["id"]:
+    if not take_answer(job, step):
         raise Waiting({"what": step["what"], **_approval_material(job), **_design_review_note(job, step), **material.design_items(job)})
-    job.save(answer=None)
-    if not given["approved"]:
-        raise Rejected(given["reason"] or "理由なし")
 
 
 def _design_review_note(job: Job, step: Mapping[str, Any]) -> dict[str, Any]:
@@ -167,9 +163,7 @@ def _approval_material(job: Job) -> dict[str, Any]:
     data = job.data
     if "pr" in data:
         return {"pr": pull_url(job.outside.repo, data["pr"])}
-    git = Git(job.tree)
-    git.run("add", "-A")  # 新しいファイルも差分に載せる
-    return {"summary": data.get("design"), "diff": git.run("diff", "HEAD")}
+    return {"summary": data.get("design"), "diff": job.worktree_diff()}
 
 
 def check(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:

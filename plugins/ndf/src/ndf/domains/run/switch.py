@@ -10,7 +10,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Optional
 
-from ndf.adapters.git import Git
 from ndf.domains.run.flow import Job, definition_file
 
 
@@ -26,8 +25,6 @@ def switch(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     if not offered:
         job.skip()
         return
-    git = Git(job.tree)
-    git.run("add", "-A")  # 新しいファイルも差分に載せる
     prompt = job.prompt(
         step,
         worktree=job.tree,
@@ -35,7 +32,7 @@ def switch(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         reason=job.data.get("mode_reason"),
         label=step["label"],
         options="\n".join(f"- {d}: {o['when']} → モード {o['mode']} へ切り替える" for d, o in offered.items()),
-        diff=git.run("diff", "HEAD"),
+        diff=job.worktree_diff(),
     )
     answer, usd, account = job.outside.decide(prompt, job.tree, step["seconds"], definition_file(step["schema"]))
     job.charge(usd, account)
