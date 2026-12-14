@@ -262,16 +262,15 @@ def _relaunch_stop(
     """NDF の新しいバージョンのために止まった Issue があれば、終了コードの表の `relaunch` で終える。無ければ None。
 
     `--detached` のマーカー `mark` があれば、繰り返しが次に打つ新しいバージョンの `bin/ndf` をその隣へ書く（#5856）。"""
-    moved = next((j.data["relaunch"] for j in jobs if j.data["status"] == flow.STOPPED and j.data.get("relaunch")), None)
+    moved = next((found for j in jobs if (found := report.newer_version(j.data))), None)
     if moved is None:
         return None
-    if mark is not None:
-        detach.hand_over_entry(Path(mark), moved["entrypoint"])
     detail = (
         f"NDF の新しいバージョン {moved['to']} がある（動いているのは {moved['from']}）。"
         f"{moved['entrypoint']} で同じ引数で実行すると、新しいバージョンで続きから進む"
     )
-    return result.emit(result.stopped(TOOL, "relaunch", detail, items=items, metrics={**metrics, "relaunch": moved}, warnings=notes))
+    fields = {"items": items, "metrics": dict(metrics, relaunch=moved), "warnings": notes}
+    return result.emit(detach.relaunch_result(TOOL, detail, moved["entrypoint"], mark, **fields))
 
 
 def _inside_detached(args: argparse.Namespace) -> Optional[int]:

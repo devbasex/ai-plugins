@@ -9,12 +9,14 @@ from collections.abc import Mapping
 from typing import Any, Optional
 
 from ndf.domains.queue import priority
-from ndf.domains.run import flow, halt
+from ndf.domains.run import flow, halt, report
 
 # `ndf run` の状態の語（`ndf run --status` の items の result）: 終わった（閉じていて流さなかったものを含む）・判断へ渡す止まり
 FINISHED = frozenset({flow.DONE, flow.PARTIAL, flow.CLOSED})
 # 動いているが、記録が決まった時間（`queue.stall`）変わっていない `ndf run`。`ndf run --stop` の口で止めて判断へ渡す（#5892）
 STALLED = "no_progress"
+# 新しいバージョンの NDF で起動し直すために止まった `ndf run` の状態と、計画を終えるときに残す項目。止まりとして数えず、続きを起動する（#5966）
+NEWER_VERSION = report.NEWER_VERSION
 STUCK = frozenset({flow.STOPPED, flow.WAITING, halt.USER_STOP, STALLED})
 # 止まった `ndf run` の続きを起動する種類（計画のリポジトリの、続きを待つ Issue の項目も同じ語）と、新しく流す種類
 AGAIN, START = "again", "start"
@@ -27,8 +29,9 @@ BASE_RED = "base_red"
 
 
 def initial() -> dict[str, Any]:
-    """計画の全体。`notified` は人へ知らせ済みの知らせのキー（`_notices`）、`usage` はアカウントの使用率で絞っている間の値（`account_usage.throttle`）。"""
-    return {"cycle": 0, "repos": {}, "wishes": [], "judgments": [], "usd": 0.0, "notified": [], "usage": None}
+    """計画の全体。`notified` は人へ知らせ済みの知らせのキー（`_notices`）、`usage` はアカウントの使用率で絞っている間の値（`account_usage.throttle`）、
+    `newer_version` は新しいバージョンで起動し直すために計画を終えたときの値（`port.World.newer_version`。#5966）。"""
+    return {"cycle": 0, "repos": {}, "wishes": [], "judgments": [], "usd": 0.0, "notified": [], "usage": None, NEWER_VERSION: None}
 
 
 def new_entry() -> dict[str, Any]:

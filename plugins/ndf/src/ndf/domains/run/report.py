@@ -72,6 +72,8 @@ def rows(folder: Path, until: str, numbers: Sequence[int] = ()) -> list[dict[str
 STATUS_VERSION = 1
 # 記録は進行中のままで、進めていたプロセスが無い（落ちた・Ctrl+C）
 LOST = "lost"
+# NDF の新しいバージョンのために止まった `ndf run` の、進み具合に添える値（動いていた・新しいバージョンと `bin/ndf`）のキー（#5966）
+NEWER_VERSION = "newer_version"
 
 
 def _alive(data: Mapping[str, Any]) -> bool:
@@ -88,6 +90,11 @@ def busy_elsewhere(data: Mapping[str, Any]) -> bool:
     """記録が進行中で、進めているのがこのプロセスでない動いているプロセスか（同じ Issue を 2 つのプロセスで進めない。#5855）。"""
     mine = data.get("pid") == os.getpid() and data.get("host") == socket.gethostname()
     return data.get("status") == flow.RUNNING and not mine and _alive(data)
+
+
+def newer_version(data: Mapping[str, Any]) -> Optional[dict[str, Any]]:
+    """NDF の新しいバージョンのために止まった記録なら、その値（記録の `relaunch`: `from`・`to`・`entrypoint`）。ほかは None。"""
+    return data.get("relaunch") if data.get("status") == flow.STOPPED else None
 
 
 def status_row(data: Mapping[str, Any]) -> dict[str, Any]:
@@ -114,6 +121,8 @@ def status_row(data: Mapping[str, Any]) -> dict[str, Any]:
         out["approval"] = data["approval"]
     if state == flow.PARTIAL:
         out["unmet"] = data["unmet"]
+    if (moved := newer_version(data)) is not None:
+        out[NEWER_VERSION] = moved
     return out
 
 

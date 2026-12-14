@@ -14,6 +14,8 @@
 `--priority` はリポジトリの優先を `priority.json` に書く。別の値を渡せば変わり、流している Issue を止めずに次の起動から効く（#5947）。
 起点（`.ndf/release.json` の `queue`。`trigger`）に当たったときだけ AI に判断させ、Issue を閉じる・まとめる・追記する・
 待ち行列を並べ替える・バージョンを出すをスクリプトが行い、スロットが空くたびに待ち行列の先頭から `ndf run` を流す。
+流した `ndf run` が NDF の新しいバージョンのために止まったら、終了コードの表の `relaunch` で終わる。`--detach` なら新しいバージョンで
+起動し直し、止まった工程から続ける。起動し直せなければ理由を返し、同じバージョンのまま流し直さない（#5966）。
 `--detach` は `ndf run --detach` と同じく、専用の tmux のサーバーの中で動かしてすぐに戻る。
 要望・中断・再開は回っている周へ DBOS のメッセージで届け、休んでいる計画を進める。
 `--pause` の間は新しい判断と新しい `ndf run` を始めず、流している `ndf run` には工程の境目で止まる求めを書く。
@@ -43,6 +45,7 @@ from ndf.core import places
 from ndf.core.plan.files import write_json
 from ndf.domains.queue import plan, priority, status
 from ndf.domains.queue.pause import PAUSE
+from ndf.domains.queue.shape import NEWER_VERSION
 from ndf.domains.relay import account_registry
 from ndf.domains.run import detach, flow, record
 
@@ -175,10 +178,25 @@ def _serve(args: argparse.Namespace, folder: Path, main: Path) -> int:
         args.concurrency or flow.load("prototype")["concurrency"], args.account
     )
     try:
-        while True:
-            plan.turn(folder, world, [str(main)])
+        while (moved := plan.turn(folder, world, [str(main)]).get(NEWER_VERSION)) is None:
+            pass
     finally:
         (folder / RUNNER).unlink(missing_ok=True)
+    return _hand_over(moved, args.detached)
+
+
+def _hand_over(moved: dict[str, Any], mark: Optional[str]) -> int:
+    """NDF の新しいバージョン `moved` で起動し直すために計画を終える。`--detached` のマーカー `mark` があれば、繰り返しが次に打つ
+    `bin/ndf` をその隣へ書く。新しい `bin/ndf` を実行できなければ起動し直さず、理由を返す（#5966）。"""
+    why, entry = f"NDF の新しいバージョン {moved['to']} がある（動いているのは {moved['from']}）。", moved["entrypoint"]
+    if not os.access(entry, os.X_OK):
+        why += f"{entry} を実行できないので起動し直せない。NDF を入れ直してから ndf queue をもう一度打つ"
+        return result.emit(result.stopped(TOOL, "precondition", why, metrics={NEWER_VERSION: moved}))
+    if mark is None:
+        why += f"--detach で動かしていないので自分では起動し直さない。{entry} で同じ引数で実行すると、止まった工程から続く"
+    else:
+        why += f"{entry} で起動し直して続ける"
+    return result.emit(detach.relaunch_result(TOOL, why, entry, mark, metrics={NEWER_VERSION: moved}))
 
 
 def _attach_command(args: argparse.Namespace) -> Optional[str]:
