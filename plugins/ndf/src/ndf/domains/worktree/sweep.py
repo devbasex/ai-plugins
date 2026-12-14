@@ -4,6 +4,7 @@
 
 1. ローカルブランチの head の PR を GitHub から 1 回のクエリで読み、消すかを決める（`sweep_decide.verdict`）。
    メインディレクトリが checkout しているブランチ・リモートの既定ブランチ・今の位置の worktree のブランチは見ない。
+   実行中の `ndf run` のブランチは、同じ名前のマージ済みの PR があっても残す（呼び手が渡す `in_use`。#5981）。
    ブランチ戦略の設定が読めれば、ベースブランチ・本番ブランチと、本番に含まれる前のスプリントブランチも残す（`merged.keep_reason`）
 2. どこにも push していないコミット（リモートのどの参照にも PR の head にも含まれないもの）があれば、消さずに結果で知らせる
 3. ブランチを checkout した worktree を外す（`merged.remove_worktree`。未コミットの変更があれば残して知らせる・locked は残す・
@@ -19,7 +20,7 @@ from __future__ import annotations
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterable, Optional, Protocol
+from typing import Callable, Iterable, Optional, Protocol
 
 from ndf.adapters.git import Git, GitError
 from ndf.adapters.github import Pull
@@ -117,8 +118,12 @@ def _release_ref(main: Git, strategy: Optional[Strategy], remote: str) -> Option
     return tag.stdout.strip() if tag.returncode == 0 and tag.stdout.strip() else ref
 
 
-def sweep(main_dir: Path, hub: PullReader, cwd: Optional[Path] = None, now: Optional[datetime] = None) -> merged.Record:
-    """片付けを行い、記録を返す。`items` の `kept` は、消さずに知らせるもの。"""
+def sweep(
+    main_dir: Path, hub: PullReader, in_use: Callable[[str], bool], cwd: Optional[Path] = None, now: Optional[datetime] = None
+) -> merged.Record:
+    """片付けを行い、記録を返す。`items` の `kept` は、消さずに知らせるもの。
+
+    `in_use` はブランチを実行中の `ndf run` が使っているか（`run.report.branch_in_use`）。途中で始まった実行も見るよう、消す直前に呼ぶ。"""
     main = Git(main_dir)
     when = now if now is not None else datetime.now(timezone.utc)
     remote, strategy, rec = main.remote(), _strategy_or_none(main_dir), merged.Record()
@@ -130,7 +135,7 @@ def sweep(main_dir: Path, hub: PullReader, cwd: Optional[Path] = None, now: Opti
         for branch in names:
             pulls = [p for p in found[branch] if not p.cross_repository]
             verdict = sweep_decide.verdict([sweep_decide.PullState(p.state, p.merged, p.closed_at) for p in pulls], when)
-            if verdict not in sweep_decide.REMOVES:
+            if verdict not in sweep_decide.REMOVES or in_use(branch):
                 continue
             keep = merged.keep_reason(main, main_dir, branch, strategy, remote) if strategy is not None else None
             if keep is not None:

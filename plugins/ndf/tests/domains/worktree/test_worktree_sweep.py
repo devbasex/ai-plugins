@@ -17,6 +17,11 @@ def _closed(days: int) -> str:
     return (NOW - timedelta(days=days)).isoformat().replace("+00:00", "Z")
 
 
+def _idle(branch: str) -> bool:
+    """どのブランチも、実行中の `ndf run` が使っていない。"""
+    return False
+
+
 class FakeHub:
     def __init__(self, pulls: dict[str, list[Pull]]) -> None:
         self.pulls = pulls
@@ -61,7 +66,7 @@ def test_マージと閉じて15日の_PR_を消し_変更の残るものは知�
         "feat/e": [_pull(5, "feat/e", local_head, True, _closed(1))],
     })  # fmt: skip
 
-    rec = sweep.sweep(main_repo, hub, now=NOW)
+    rec = sweep.sweep(main_repo, hub, _idle, now=NOW)
 
     branches = run_git(main_repo, "branch", "--list", "feat/*")
     assert not merged_wt.exists() and not closed_wt.exists() and "feat/a" not in branches and "feat/b" not in branches
@@ -81,12 +86,12 @@ def test_マージと閉じて15日の_PR_を消し_変更の残るものは知�
 def test_リリースに入った退避先を消す(main_repo: Path, run_git: Callable) -> None:
     wt, head = _pushed(main_repo, run_git, "feat/a")
     (wt / "notes.txt").write_text("keep me", encoding="utf-8")
-    sweep.sweep(main_repo, FakeHub({"feat/a": [_pull(1, "feat/a", head, True, _closed(1))]}), now=NOW)
+    sweep.sweep(main_repo, FakeHub({"feat/a": [_pull(1, "feat/a", head, True, _closed(1))]}), _idle, now=NOW)
     assert len(trash.candidates(Git(main_repo), "origin/develop")) == 1
     run_git(main_repo, "push", "-q", "origin", f"{head}:refs/heads/main")  # 本番ブランチ（main）へ届く
     run_git(main_repo, "fetch", "-q", "origin")
 
-    rec = sweep.sweep(main_repo, FakeHub({}), now=NOW)
+    rec = sweep.sweep(main_repo, FakeHub({}), _idle, now=NOW)
 
     assert [i["kind"] for i in rec.items] == [sweep.TRASH]
     assert trash.candidates(Git(main_repo), "origin/develop") == []

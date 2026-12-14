@@ -31,7 +31,7 @@ from ndf.contracts import exit_codes, facts, limits
 from ndf.core.plan.files import write_json
 from ndf.domains.relay import session_env
 from ndf.domains.relay.tmux import Tmux
-from ndf.domains.run import halt, stops
+from ndf.domains.run import flow, halt, stops
 
 LIMIT = "run.detach"
 PREFIX = "ndf-run-"
@@ -93,6 +93,11 @@ def loop_script() -> str:
     return LOOP.format(
         final=final, relaunch=exit_codes.code_of("relaunch"), limit=count, next=NEXT, stops=stops.FOLDER, kind=stops.RELAUNCH_LIMIT
     )
+
+
+def relaunching(data: Mapping[str, Any]) -> Optional[dict[str, Any]]:
+    """Issue の記録 `data` が、新しいバージョンで起動し直すために止まったものなら、そのバージョン（記録の `relaunch`）。違えば None。"""
+    return data.get("relaunch") if data.get("status") == flow.STOPPED else None
 
 
 def hand_over_entry(mark: Path, entry: str) -> None:
