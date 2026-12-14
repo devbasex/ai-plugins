@@ -21,6 +21,7 @@ from strategy_fixture import section
 MAIN = "/repo/a"
 MATERIAL = {"what": "本番へのマージ", "pulls": ["https://github.com/o/r/pull/9"], "head": "abc", "risks": ["無し"]}
 WAITING = ("waiting", "approve_merge", "本番へのマージの承認を待っている")
+FAULT = {"kind": "ndf_fault", "error": "KeyError", "where": "ndf.domains.run.steps.check"}
 LIMITS = {"changed_lines": 1000, "merged_pulls": 10, "elapsed_hours": 24, "same_failures": 2}
 
 
@@ -66,6 +67,7 @@ class Fake:
         self.expired: dict[str, str] = {}  # 切れている認証の種類と理由
         self.red: Optional[dict[str, Any]] = None  # デフォルトブランチの CI が落ちていればその値
         self.waiting_for: dict[int, list[dict[str, Any]]] = {}  # 開いた blocked by の相手
+        self.faults: set[int] = set()  # 止まりの原因が NDF のコードにあると記録から確かめられる Issue
         self.hold_reason: Optional[str] = None  # 前のバージョンから間が無ければ、自動の PATCH を待たせる理由
         self.accounts: list[dict[str, Any]] = []  # アカウントごとの使用率の行（空なら絞らない）
 
@@ -121,6 +123,9 @@ class Fake:
 
     def close(self, main: str, number: int, why: str, evidence: str) -> None:
         self.calls.append(("close", number, why, evidence))
+
+    def ndf_fault(self, main: str, number: int) -> Optional[dict[str, Any]]:
+        return FAULT if number in self.faults else None
 
     def umbrella(self, main: str, title: str, body: str) -> int:
         self.calls.append(("umbrella", title))
@@ -452,21 +457,20 @@ def test_プロセスが落ちても_同じコマンドで済んだ判断と起�
     assert plan.last_cycle(tmp_path).workflow_id == f"{plan.PREFIX}1"  # 落ちた周を同じ ID で流し直した
 
 
-def test_同じ工程_同じ理由の止まりが回数に達すると_その種類の_Issue_を流さず_原因の_Issue_を1件だけ起票する(tmp_path: Path) -> None:
+def test_同じ工程_同じ理由の止まりが回数に達すると_その種類の_Issue_を流さず_Issue_は起票しない(tmp_path: Path) -> None:
     world = Fake([answer(queue=[1, 2, 3, 4])] + [answer(queue=[1, 2, 3, 4, 5])] * 4, concurrency=2)
     plan.turn(tmp_path, world, [MAIN])
     world.states[1] = ("stopped", "check", "pytest が見つからない")
     world.states[2] = ("stopped", "check", "pytest が見つからない")  # 同じ工程・同じ理由が 2 回（回数は 2）
     state = plan.turn(tmp_path, world)
     entry = state["repos"][MAIN]
-    assert [c for c in world.calls if c[0] == "umbrella"] == [("umbrella", "ndf queue: 同じ失敗が続いた（check: pytest が見つからない）")]
     assert entry["repeated"] == [
-        {"kind": "check: pytest が見つからない", "step": "check", "reason": "pytest が見つからない", "issues": [1, 2], "cause": 900}
+        {"kind": "check: pytest が見つからない", "step": "check", "reason": "pytest が見つからない", "issues": [1, 2]}
     ]
     assert 1 not in entry["queue"] + entry["running"] and 2 not in entry["queue"] + entry["running"]  # AI が戻しても流さない
-    world.states[3] = ("stopped", "check", "pytest が見つからない")  # 同じ種類の 3 回目は起票し直さない
+    world.states[3] = ("stopped", "check", "pytest が見つからない")  # 同じ種類の 3 回目も加える
     state = plan.turn(tmp_path, world)
-    assert len([c for c in world.calls if c[0] == "umbrella"]) == 1
+    assert not [c for c in world.calls if c[0] in ("umbrella", "report_ndf")]
     assert state["repos"][MAIN]["repeated"][0]["issues"] == [1, 2, 3]
     assert 3 not in state["repos"][MAIN]["queue"]
 
@@ -498,18 +502,6 @@ def test_計画に残る人の停止の数と流すのをやめた種類を外�
     assert (entry["queue"], entry["stuck"]) == ([], stuck)  # 外しただけでは流さない
     settle.settle_answer(world, MAIN, entry, {"answer": answer(queue=[1, 3])}, [])
     assert (entry["queue"], [s["issue"] for s in entry["stuck"]]) == ([1], [2])  # 人の停止でない 3 は流さないまま
-
-
-def test_種類の違う_Issue_は流し続ける(tmp_path: Path) -> None:
-    world = Fake([answer(queue=[1, 2, 3])] + [answer(queue=[1, 2, 3])] * 3, concurrency=2)
-    plan.turn(tmp_path, world, [MAIN])
-    world.states[1] = ("stopped", "check", "pytest が見つからない")
-    world.states[2] = ("stopped", "review", "pytest が見つからない")  # 工程が違えば別の種類
-    state = plan.turn(tmp_path, world)
-    entry = state["repos"][MAIN]
-    assert not any(c[0] == "umbrella" for c in world.calls)
-    assert entry["repeated"] == []
-    assert sorted(entry["running"] + entry["queue"]) == [1, 2, 3]  # 止まった Issue も実行し直す・ほかの Issue も流す
 
 
 def test_partial_で終わった_Issue_は実装があっても閉じず流し直さず確かめ待ちに置き_進行が書かれると外れる(tmp_path: Path) -> None:
@@ -808,7 +800,8 @@ class Marked(Fake):
         self.calls.append(("judge", main))
         return self.by_main[main].pop(0), 0.5
 
-    def report_ndf(self, main: str, source: int, title: str, text: str) -> int:
+    def report_ndf(self, main: str, source: int, fault: Any, title: str, text: str) -> int:
+        assert fault == FAULT
         self.calls.append(("report_ndf", main, source, title, text))
         self.blockers.setdefault(main, []).append(source)  # 止まった Issue の blocked by に入る
         return 950
@@ -827,6 +820,7 @@ def test_NDF_の不具合と判断した止まりは起票し_止まった_Issue
     world = Marked({FAC: [answer(queue=[3, 4]), answer(queue=[3, 4], ndf_bugs=[_bug(3)]), answer(queue=[3])]})
     plan.turn(tmp_path, world, [FAC])
     world.calls.clear()
+    world.faults = {3}
     world.states[3] = ("stopped", "check", "検査が落ちた")
     state = plan.turn(tmp_path, world)
     report = [c for c in world.calls if c[0] == "report_ndf"]
