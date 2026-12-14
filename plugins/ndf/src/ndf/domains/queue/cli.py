@@ -19,6 +19,7 @@
 `running`・`pausing`（止まるのを待つ Issue の数は `metrics.stopping`）・`paused` のどれか。
 認証（gh・`claude auth status`・クラウド）が切れたリポジトリは、種類ごとに `kind` が `auth` の項目（`result` は `auth_stopped`）を出し、
 理由と、計画を回している tmux の画面へ入る `attach` のコマンドを添える（#5895。`--detach` で回していなければ null）。
+`metrics.repos` の `next_release` は次のバージョンを出す見込み（`plan.release_outlook`。判断の結果と理由）で、利用先の会話が読む（#5938）。
 """
 
 from __future__ import annotations
@@ -85,7 +86,10 @@ def _show_state(folder: Path) -> int:
     stopping = 0
     for main, stored in state["repos"].items():
         entry = {**plan.new_entry(), **stored}  # 前の形の計画に、後から足した項目を補う
-        repos.append({"repo": main, "queue": entry["queue"], "running": entry["running"], "leaving": entry["leaving"]})
+        repos.append({
+            "repo": main, "queue": entry["queue"], "running": entry["running"], "leaving": entry["leaving"],
+            "next_release": plan.release_outlook(state, main),
+        })  # fmt: skip
         records = {d["issue"]: d for d in report.issue_records(places.resolve("ndf-run", Path(main)), entry["running"])}
         stopping += sum(1 for n in entry["running"] if n in records and report.busy_elsewhere(records[n]))
         rows = [("running", n, None) for n in entry["running"]] + [("queued", n, None) for n in entry["queue"]]

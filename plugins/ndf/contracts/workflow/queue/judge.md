@@ -11,6 +11,7 @@
    `rules.release` が null（ブランチ戦略の設定が無い）か `rules.release.release_pr` が false（スプリントの PR が本番の PR を兼ねる）なら release は null にする。
    `rules.release.versioned` が false（版数を持たない）なら幅を選ばず、本番へ出すかだけを決める。出すなら patch、出さないなら null を返す（ndf queue はどの幅も「本番へ出す」と読む）
    `rules.approval.production` が true（運用中のフェーズで、本番ブランチ `rules.production` へ入れる前に人の承認が必要）なら、patch も ndf queue が人に質問し、回答するまで出さない
+   `downstream` は、利用先のリポジトリの開いた Issue（`waiting`）が blocked by に持ち、前のバージョン（`since`）の後に閉じた Issue。リリース済みのバージョンに入っていない直しを利用先が待っているので、バージョンを出す理由にする（`error` があれば読めなかった）
    minor・major は ndf queue が人に質問し（`plan` の `release_ask`）、回答するまで出さない。`wishes` にその質問への回答（例「12.3.0 で出す」「PATCH で出す」「まだ出さない」）があれば、回答のバージョン種別を release に、`release_answered` を true にする（まだ出さないなら release は null）
 7. 人の要望（`wishes`）は必ず反映する（例「#123 を先に」「この Issue はやらない」）
 8. 確かめ待ち（`verifying`。`ndf run` が `partial` で終わり、満たしていない受け入れ条件 `run.unmet` が残った Issue）: 実装があっても close・queue に入れない（入れてもスクリプトが行わない）。本文の `## 進行`（`progress`）に確かめの結果が書かれていれば、それを根拠に閉じるか流し直すかを決める
