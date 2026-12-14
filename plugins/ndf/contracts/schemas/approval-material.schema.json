@@ -22,8 +22,22 @@
       "required": ["result", "detail"],
       "properties": {"result": {"enum": ["changed", "unchanged", "unchecked"], "description": "変わる・変わらないと確かめた・確かめていない"}, "detail": {"type": "string"}}
     },
+    "design": {
+      "description": "実装の後に書いた設計。要約 summary（決めたこと・捨てた案・前提・危険）と、書き直した文書 files（diff で読める）",
+      "type": "object",
+      "required": ["state"],
+      "additionalProperties": false,
+      "properties": {
+        "state": {"$ref": "#/$defs/state"},
+        "summary": {"type": "string"},
+        "files": {"type": "array", "items": {"type": "string"}},
+        "detail": {"$ref": "#/$defs/detail"},
+        "reason": {"$ref": "#/$defs/reason"}
+      },
+      "allOf": [{"if": {"properties": {"state": {"const": "known"}}}, "then": {"required": ["summary", "files"]}}, {"$ref": "#/$defs/explained"}]
+    },
     "behavior_change": {
-      "description": "変わる動作（利用者から見える言葉）",
+      "description": "変わる動作（仕様の変化の説明。具体例を添えて、利用者から見える言葉で書く）",
       "type": "object",
       "required": ["state"],
       "additionalProperties": false,
@@ -56,11 +70,25 @@
       ]
     },
     "verification": {
-      "description": "確認結果。受け入れ条件ごとの可否・CI の結果・レビューで、state はそれぞれが持つ",
+      "description": "確認結果。受け入れ条件ごとの可否・CI の結果・レビュー・テストを先に入れたコミットで、state はそれぞれが持つ",
       "type": "object",
       "additionalProperties": false,
-      "required": ["criteria", "ci", "review"],
+      "required": ["criteria", "ci", "review", "test_commit"],
       "properties": {
+        "test_commit": {
+          "description": "受け入れ条件のテストを、実装より前に入れたコミット commit と、そのファイル files。順序を確かめられなければ unavailable",
+          "type": "object",
+          "required": ["state"],
+          "additionalProperties": false,
+          "properties": {
+            "state": {"$ref": "#/$defs/state"},
+            "commit": {"type": "string"},
+            "files": {"type": "array", "items": {"type": "string"}},
+            "detail": {"$ref": "#/$defs/detail"},
+            "reason": {"$ref": "#/$defs/reason"}
+          },
+          "allOf": [{"if": {"properties": {"state": {"const": "known"}}}, "then": {"required": ["commit", "files"]}}, {"$ref": "#/$defs/explained"}]
+        },
         "criteria": {
           "description": "受け入れ条件ごとの可否 met と、それを確かめたテスト test",
           "type": "object",
@@ -103,7 +131,7 @@
           ]
         },
         "review": {
-          "description": "レビューの回数 rounds・直した回数 fixes・指摘 findings。設計の承認では設計のレビュー（指摘は最後の回だけ）、本番へのマージの承認では差分のレビュー",
+          "description": "設計と差分をまとめたレビューの回数 rounds・直した回数 fixes・指摘 findings",
           "type": "object",
           "required": ["state"],
           "additionalProperties": false,

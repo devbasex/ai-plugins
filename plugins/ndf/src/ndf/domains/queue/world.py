@@ -41,7 +41,7 @@ from ndf.domains.queue.priority import RANK
 from ndf.domains.queue.scope import AUTHORS, INSIDE, MILESTONE, SCOPE
 from ndf.domains.queue.shape import ANSWERS, APPROVALS, FINISHED, NEWER_VERSION, RELEASE_ASK, REPEATED, VERIFYING
 from ndf.domains.release import ndf_settings
-from ndf.domains.run import children, debt, destination, flow, halt, issues, lock, order, report, stop, upgrade
+from ndf.domains.run import children, debt, destination, flow, halt, issues, lock, order, report, stop, stops, upgrade
 from ndf.domains.run.outside import Failed, Outside
 
 PROMPT = "workflow/queue/judge.md"
@@ -170,7 +170,11 @@ class World:
         return report.progress_rows(self._run_folder(main), numbers) if numbers else []
 
     def run_states(self, main: str, numbers: Sequence[int]) -> dict[int, run_progress.State]:
-        return run_progress.read_states(self._rows(main, numbers), numbers, lambda number: self._alive(main, number))
+        if not numbers:
+            return {}
+        notes = stops.read(self._run_folder(main), numbers)
+        unseen = {n for n, note in notes.items() if note["kind"] == stops.CHECK_MISSING}
+        return run_progress.read_states(self._rows(main, numbers), numbers, lambda number: self._alive(main, number), unseen)
 
     def sweep_scratch(self, main: str) -> None:
         """落ちた `ndf run` が残した一時領域を消す（#5970）。消せなければ次の周で消し直す。"""

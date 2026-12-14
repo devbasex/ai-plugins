@@ -1,4 +1,4 @@
-"""承認の材料のうち、変わる動作・影響する範囲・確認結果・未確認のこと・元に戻す方法・変更の量を組む（#5996）。
+"""承認の材料のうち、設計・変わる動作（仕様の変化の説明）・影響する範囲・確認結果・未確認のこと・元に戻す方法・変更の量を組む（#5996）。
 
 どの項目も `state` を持ち、値がある（`known`）・無いと確かめた（`none`。何が無いかは `detail`）・取れなかった（`unavailable`。理由は
 `reason`）を分ける。空の欄を「問題なし」と読ませないためである。文の材料は AI の回答の `approval_material`（`workflow/run/answer.schema.json`）から、
@@ -19,7 +19,6 @@ from ndf.domains.run.outside import ANSWER_SCHEMA
 
 KNOWN, NONE, UNAVAILABLE = "known", "none", "unavailable"
 NOT_TOLD = "AI の回答に無い"
-BEFORE_BUILD = "設計の承認の時点ではまだ実装していないので、確かめていない"
 # 影響する範囲で、変わるか・変わらないと確かめたかを必ず書く所（API・データ・設定）
 AREAS = contracts.schema_enum(
     ANSWER_SCHEMA, "/properties/approval_material/properties/impact/properties/areas/items/properties/area"
@@ -100,8 +99,8 @@ def _review_item(found: Optional[reviews.Reviewed], must: Sequence[str], absent:
     """レビューの回数と指摘。`handed_to_fix` は、直す工程へ渡した指摘か（直した回までの、重要度が `must` のもの）。"""
     if found is None:
         return none_item(absent)
-    rows = [{**f, "handed_to_fix": f["round"] <= found.fixes and f["severity"] in must} for f in found.findings]
-    return known_item(rounds=found.rounds, fixes=found.fixes, findings=rows)
+    rows = [{**f, "handed_to_fix": f["round"] in found.fixed and f["severity"] in must} for f in found.findings]
+    return known_item(rounds=found.rounds, fixes=len(found.fixed), findings=rows)
 
 
 def _ci(job: flow.Job, head: str) -> Item:
@@ -129,23 +128,18 @@ def _change_size(job: flow.Job, head: Optional[str] = None) -> Item:
     return known_item(files=len(rows), additions=sum(plus for plus, _ in rows), deletions=sum(minus for _, minus in rows))
 
 
-def _all_items(told: Told, verification: Item, size: Item, risks: Sequence[str]) -> dict[str, Item]:
-    return dict(
-        behavior_change=_told_item(told.behavior),
-        impact=_impact(told.impact),
-        verification=verification,
-        unverified=_unverified(told.unverified, risks),
-        rollback=_told_item(told.rollback),
-        change_size=size,
-    )
+def _test_commit(job: flow.Job) -> Item:
+    """受け入れ条件のテストを、実装より前に入れたコミット。"""
+    found = job.data.get("test_commit")
+    if found is None:
+        return none_item(f"テストを先にコミットする工程を通っていない（モード {job.data.get('mode')}）")
+    return unavailable_item(found["reason"]) if "reason" in found else known_item(**found)
 
 
-def design_items(job: flow.Job) -> dict[str, Item]:
-    """設計の承認の材料。変更の量は作業場所の今の中身から測るので、呼ぶ側が先に新しいファイルを index へ載せる。"""
-    told, before = _told(job.data.get("design_material")), unavailable_item(BEFORE_BUILD)
-    must = _must(job, "design_review")
-    review = _review_item(reviews.design_reviewed(job.data, must), must, f"モード {job.data.get('mode')} は設計のレビューをしない")
-    return _all_items(told, dict(criteria=before, ci=before, review=review), _change_size(job), ())
+def _design(job: flow.Job) -> Item:
+    """実装の後に書いた設計の要約（決めたこと・捨てた案・前提）と、書き直した文書。"""
+    found = job.data.get("design_note")
+    return none_item(f"設計を書く工程を通っていない（モード {job.data.get('mode')}）") if found is None else known_item(**found)
 
 
 def merge_items(job: flow.Job, head: str, risks: Sequence[str]) -> dict[str, Item]:
@@ -153,7 +147,15 @@ def merge_items(job: flow.Job, head: str, risks: Sequence[str]) -> dict[str, Ite
     told = _told(job.data.get("approval_material"))
     absent = f"差分のレビューをしていない（モード {job.data.get('mode')}）"
     review = _review_item(reviews.code_reviewed(job.data), _must(job, "review"), absent)
-    return _all_items(told, dict(criteria=_criteria(told.criteria), ci=_ci(job, head), review=review), _change_size(job, head), risks)
+    return dict(
+        design=_design(job),
+        behavior_change=_told_item(told.behavior),
+        impact=_impact(told.impact),
+        verification=dict(criteria=_criteria(told.criteria), ci=_ci(job, head), review=review, test_commit=_test_commit(job)),
+        unverified=_unverified(told.unverified, risks),
+        rollback=_told_item(told.rollback),
+        change_size=_change_size(job, head),
+    )
 
 
 def _included_pulls(ask: Mapping[str, Any]) -> Item:

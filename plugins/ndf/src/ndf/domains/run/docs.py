@@ -1,6 +1,7 @@
 """`ndf run` の工程 `docs`: 変えたファイルから書き直す詳細設計書を決め、AI に文書の一式（`docs/<対象>/`）を実物に合わせさせる。
 
-設計の工程（`design_chapters`）には、変える見込みのファイルから、実装の前に書き直す章を決めて渡す。
+工程が `explain`（指示に足す説明の指示）を持つモード（standard・strict）では、同じ回に、実物から設計の要約と仕様の変化の説明も書かせ、
+承認の材料に残す。文書の一式が無いリポジトリや文書だけの変更でも、説明は書かせる。
 
 Issue の下書き（`issues/<番号>/`・`issues/<番号1>-<番号2>/`）があれば AI へ材料として渡し、決まったことを一式へ写させてから、
 同じ PR で消す。用語集の確定前の出所（`pending_source`）が消す下書きを指す語は、出所を写し先の文書へ付け替える。
@@ -19,15 +20,12 @@ from ndf.core import issue_docs
 from ndf.domains.manifests import front_matter
 from ndf.domains.records import spec
 from ndf.domains.records import spec_decide as sd
-from ndf.domains.release.record_decide import glob_matches
 from ndf.domains.run import terms
 from ndf.domains.run.flow import Job, definition_file
-from ndf.domains.run.outside import Failed
+from ndf.domains.run.outside import Answer, Failed
 
 ROOT = "docs"
 SHARED = ("requirements.md", "design.md", "plan.md", "mock")
-# 設計の工程で、詳細設計書と一緒に渡す共通の文書（要求定義書・設計書）
-DESIGN_SHARED = SHARED[:2]
 
 
 class Match(NamedTuple):
@@ -102,14 +100,14 @@ def _bullets(rows: Iterable[str]) -> str:
     return "\n".join(f"- {r}" for r in rows) or "- 無い"
 
 
-def design_chapters(tree: Path, files: Sequence[str]) -> str:
-    """実装の前に書き直す章の一覧（指示に載せる箇条書き）。`files`（変える見込みのファイル）を `covers` で受け持つ詳細設計書と、
-    その対象の要求定義書・設計書。受け持つものが無ければ、すべての対象の要求定義書・設計書。"""
-    chapters = _chapters(tree)
-    owned = [c for c in chapters if any(glob_matches(g, f) for g in _globs_of(c) for f in files)]
-    targets = sorted({c.parents[1] for c in owned or chapters})
-    shared = [t / s for t in targets for s in DESIGN_SHARED if (t / s).exists()]
-    return _bullets(str(p.relative_to(tree)) for p in [*owned, *shared])
+def _explained(job: Job, answer: Answer, files: list[str]) -> dict[str, Any]:
+    """記録に残す設計（要約と書き直した文書）と承認の材料。設計の回答の項目を、実装の回答のものより優先する。設計の回答が null にした項目（受け入れ条件の可否など）は実装の回答を残す。"""
+    note: dict[str, Any] = {"design_note": {"summary": answer.summary, "files": files}}
+    if answer.material is None:
+        return note
+    later = {k: v for k, v in answer.material.items() if v is not None}
+    built = job.data.get("approval_material")
+    return {**note, "approval_material": later if built is None else {**built, **later}}
 
 
 def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
@@ -117,7 +115,8 @@ def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     tree = job.tree
     git = Git(tree)
     chapters = _chapters(tree)
-    if not chapters:
+    explain = step.get("explain")
+    if not chapters and not explain:
         job.skip()
         job.save(docs="文書の一式が無い")
         return
@@ -127,7 +126,7 @@ def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     since = git.run("rev-parse", MERGE_HEAD).strip() if git.has_ref(MERGE_HEAD) else git.merge_base(base, "HEAD")
     found = match_chapters(git, tree, chapters, since)
     drafts = draft_dirs(tree, job.number)
-    if not found.owned and not found.unowned and not drafts:
+    if not found.owned and not found.unowned and not drafts and not explain:
         job.skip()
         job.save(docs="文書だけの変更")
         return
@@ -141,17 +140,20 @@ def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         number=job.number,
         chapters=_bullets(f"{name}（変えたファイル: {', '.join(paths)}）" for name, paths in found.owned.items()),
         shared=_bullets(str((t / s).relative_to(tree)) for t in targets for s in SHARED if (t / s).exists()),
-        unowned=_bullets(found.unowned),
+        unowned=_bullets(found.unowned if chapters else []),  # 一式が無いリポジトリに一式を作らせない
         doubled=_bullets(f"{path}: {', '.join(names)}" for path, names in found.doubled.items()),
         drafts=_bullets(draft_files),
         glossary=terms.guide(tree),
     )
+    if explain:
+        prompt += "\n" + job.prompt({"prompt": explain}, rules=step["rules"])
     with terms.render_after(tree):
         answer = job.outside.ask(prompt, tree, step["seconds"])
     git.run("add", "-A")
-    written = _changed(git, since, [str(t.relative_to(tree)) for t in targets])
+    written = _changed(git, since, [str(t.relative_to(tree)) for t in targets]) if targets else []
+    explained = _explained(job, answer, list(written)) if explain else {}
     if drafts:
         _remove_drafts(git, tree, drafts, draft_files, written)
         git.run("add", "-A")
         written += [f"{d.relative_to(tree)}/ を消した" for d in drafts]
-    job.charge(answer.usd, answer.account, docs=", ".join(written) or answer.title, docs_asked=True)
+    job.charge(answer.usd, answer.account, docs=", ".join(written) or answer.title, docs_asked=True, **explained)

@@ -3,7 +3,7 @@
 作業場所と Git の操作はここが行い、AI・GitHub・検査のコマンドは `job.outside` を呼ぶ。
 作業場所を作る前に、設定の `workflow.commit_tools` の道具が PATH にあるかと、ディスクの空きを確かめて足りなければ空きを作り（`room.ensure_room`）、作った後は `.venv` を uv のキャッシュと共有する（`uv_share`）。
 作業場所で打つコマンド（依存の用意・検査）と AI には、リポジトリごとに違う `COMPOSE_PROJECT_NAME` を渡す（`compose`。#5862）。
-承認の工程（`approve`）は、記録に回答が無ければ、何を承認するかと読む材料（設計の要約と差分、PR があればその URL、設計のレビューの結果か省いた理由、変わる動作・影響する範囲などの項目 `material`）を持って止まる。
+受け入れ条件を写したテストは、実装より先に書かせてコミットする（`write_tests`。#6040）。設計は実装の後に `docs` の工程が書かせる。
 本番へのマージの承認（`approve_merge`）と、承認した先頭でだけマージする確かめは `gate` が持つ（#5851）。
 """
 
@@ -14,12 +14,12 @@ from collections.abc import Mapping
 from typing import Any, Optional
 
 from ndf.adapters.git import MERGE_HEAD, Git
-from ndf.adapters.github_pulls import pull_url
+from ndf.adapters.secret_lines import redact
 from ndf.core import json_pointer, places, uv_share
-from ndf.domains.run import children, compose, deploys, destination, gate, leftover, material, order, regenerate, reviews, room, terms
+from ndf.domains.run import children, compose, deploys, destination, gate, leftover, order, regenerate, reviews, room, terms
 from ndf.domains.run import switch as mode_switch
-from ndf.domains.run.docs import design_chapters, docs
-from ndf.domains.run.flow import Action, Job, Waiting, definition_file, take_answer
+from ndf.domains.run.docs import docs
+from ndf.domains.run.flow import Action, Job, definition_file
 from ndf.domains.run.gate import approve_merge
 from ndf.domains.run.outside import Answer, Behind, Conflict, Failed
 from ndf.domains.worktree import deps
@@ -107,7 +107,7 @@ def _ask(job: Job, step: Mapping[str, Any], failure: Optional[str], **extra: str
         worktree=tree,
         checks="\n".join(f"- {c}" for c in commands) or "- 決められたものは無い",
         failure=failure,
-        rules=step.get("rules"),  # build と design の工程（設計を直す工程も）だけが持ち、直す工程の指示は使わない
+        rules=step.get("rules"),  # テストと実装の工程だけが持ち、直す工程の指示は使わない
         glossary=terms.guide(tree),
         **extra,
     )
@@ -117,56 +117,39 @@ def _ask(job: Job, step: Mapping[str, Any], failure: Optional[str], **extra: str
     return answer
 
 
-def _feedback(job: Job, failure: Optional[str]) -> str:
-    """設計の指示へ渡す、却下の理由と設計のレビューの指摘（設計を直す工程の失敗の記録）。"""
-    rejected = f"前の設計は却下された。理由: {job.data['feedback']}" if job.data.get("feedback") else None
-    return "\n\n".join(text for text in (rejected, failure) if text)
+def write_tests(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
+    """受け入れ条件を写したテストを AI に書かせ、実装より前のコミットにする（テスト駆動の順序を git と記録で確かめられるように）。
+
+    記録の `test_commit` にコミットと足したファイルを残す。テストを足さなかったか、commit の hook が断ったら、hook を迂回せずに理由を残して進み、
+    テストは実装と同じコミットに入る（承認の材料で、順序を確かめられないことを見せる）。"""
+    answer = _ask(job, step, failure)
+    git = Git(job.tree)
+    git.run("add", "-A")
+    files = git.run("diff", "--name-only", "HEAD").splitlines()
+    if not files:
+        job.save(test_commit={"reason": f"先に書くテストが無かった: {answer.summary}"})
+        return
+    done = git.attempt("commit", "-m", f"{answer.title}\n\nRefs #{job.number}")
+    if done.returncode != 0:
+        said = redact((done.stdout + done.stderr).strip()[-500:])
+        job.save(test_commit={"reason": f"テストだけのコミットを commit の hook が断ったので、実装と同じコミットに入れた: {said}"})
+        return
+    job.save(test_commit={"commit": git.rev_parse("HEAD"), "files": files})
 
 
 def ai(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    first = "title" not in job.data
-    conditions = leftover.conditions_hash(job.outside.issue(job.number)["body"]) if first else None  # AI が読む時点の条件（#6059）
-    answer = _ask(job, step, failure)
+    """AI にコードを書かせるか、失敗（`failure`）を直させる。承認の却下から戻った回は理由を渡し、PR の材料も書き直させる。"""
+    rejected = job.data.get("feedback")
+    note = f"前の実装は本番へのマージの承認で却下された。この作業場所の実装を、理由に合わせて直す。理由: {rejected}" if rejected else ""
+    written = "title" not in job.data or rejected
+    conditions = leftover.conditions_hash(job.outside.issue(job.number)["body"]) if written else None  # AI が読む時点の条件（#6059）
+    answer = _ask(job, step, failure, feedback=note)
     job.save(commit=answer.title)
-    if first:
+    if written:
         left = {"unmet": list(answer.unmet), leftover.CODE: answer.unmet_code, leftover.CONDITIONS: conditions}
-        job.save(title=answer.title, summary=answer.summary, **left)
-    if answer.material is not None:  # 失敗を直す工程は書かないので、コードを書いた回答のものを残す
+        job.save(title=answer.title, summary=answer.summary, feedback=None, **left)
+    if answer.material is not None or rejected:  # 失敗を直す工程は書かないので、コードを書いた回答のものを残す
         job.save(approval_material=answer.material)
-
-
-def design(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """コードの前に文書の一式の書き直す章を AI に直させ、要約を承認の材料に残す。PR の題と本文には使わない（実装の回答から作る）。
-
-    書き直す章は、モードを決めたときの変える見込みのファイル（記録の `mode_files`）から決める。却下の理由と、設計のレビューの指摘（`failure`）を渡す。"""
-    chapters = design_chapters(job.tree, job.data["mode_files"])
-    answer = _ask(job, step, failure, chapters=chapters, feedback=_feedback(job, failure))
-    job.save(design=answer.summary, design_material=answer.material, feedback=None)
-
-
-def approve(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """回答が無ければ、何を承認するか（工程の `what`）と読む材料を持って止まる。却下なら理由を持って `Rejected`。"""
-    if not take_answer(job, step):
-        raise Waiting({"what": step["what"], **_approval_material(job), **_design_review_note(job, step), **material.design_items(job)})
-
-
-def _design_review_note(job: Job, step: Mapping[str, Any]) -> dict[str, Any]:
-    """設計のレビューの結果。レビューした設計はその記録、省いた設計は省いた理由（工程の `no_design_review` とモードを選んだ理由）。"""
-    if "design_review" in job.data:
-        record = job.data["design_review"]
-        return {"design_review": {"rounds": record["rounds"], "findings": record["findings"]}}
-    if "no_design_review" in step:
-        reason = f"{step['no_design_review']}（モード {job.data.get('mode')}: {job.data.get('mode_reason')}）"
-        return {"design_review": {"skipped": reason}}
-    return {}
-
-
-def _approval_material(job: Job) -> dict[str, Any]:
-    """承認で読む材料。PR があればその URL、無ければ設計の要約と作業場所の差分。"""
-    data = job.data
-    if "pr" in data:
-        return {"pr": pull_url(job.outside.repo, data["pr"])}
-    return {"summary": data.get("design"), "diff": job.worktree_diff()}
 
 
 def check(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
@@ -372,10 +355,8 @@ ACTIONS: dict[str, Action] = {
     f.__name__: f
     for f in (
         prepare,
-        design,
-        reviews.design_review,
+        write_tests,
         mode_switch.switch,
-        approve,
         approve_merge,
         ai,
         check,
