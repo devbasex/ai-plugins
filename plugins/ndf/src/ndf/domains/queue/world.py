@@ -54,7 +54,9 @@ from ndf.domains.queue.shape import (
     VERIFYING,
 )
 from ndf.domains.release import ndf_settings
-from ndf.domains.run import children, debt, destination, flow, halt, issues, lock, order, release, report, stop, stops, upgrade
+from ndf.domains.run import (
+    children, debt, destination, flow, halt, issues, lock, on_github, order, release, report, stop, stops, upgrade,
+)  # fmt: skip
 from ndf.domains.run.outside import Failed, Outside
 
 PROMPT = "workflow/queue/judge.md"
@@ -367,6 +369,10 @@ class World:
     def approval(self, main: str, number: int) -> dict[str, Any]:
         """承認を待つ `ndf run` の、何を承認するかと読む材料（記録の `approval`）。記録が無ければ空。"""
         return next((dict(row["approval"]) for row in self._rows(main, [number]) if "approval" in row), {})
+
+    def settled_on_github(self, main: str, note: Mapping[str, Any]) -> bool:
+        """`ndf run` が待つ、GitHub の上の承認かマージ（承認の材料の `on_github`）が済んだか（#6011）。"""
+        return on_github.settled(self._hub(main), dict(note))
 
     def answer(self, main: str, number: int, approved: bool, reason: Optional[str]) -> None:
         """人の回答を添えて `ndf run` の続きを起動する。却下には理由（`plan` が必ず添える）を渡す。"""

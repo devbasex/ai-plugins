@@ -60,6 +60,7 @@ from ndf.domains.queue.shape import (
     STUCK,
     VERIFYING,
     WAITING,
+    drop_row,
     fix_of,
     locked_issues,
     locks_to_renew,
@@ -70,7 +71,7 @@ from ndf.domains.queue.shape import (
     requeue_unblocked,
     shown_issues,
 )
-from ndf.domains.run import flow, halt, record, report
+from ndf.domains.run import flow, halt, on_github, record, report
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -116,11 +117,35 @@ def _sort_run(
 def _hold_approval(world: World, main: str, entry: dict[str, Any], number: int, step: Optional[str]) -> None:
     """承認を待つ `ndf run` を、承認の材料（`ndf run` の記録の `approval`。差分・確かめの結果・PR）を添えて人に問う。"""
     material = world.approval(main, number)
+    note = material.get(on_github.KEY)
     question = (
-        "本番へのマージを承認するか（何を承認するかと材料は approval）。ndf queue --ask で回答する"
+        f"{note['how']}。済むと、回答なしで続きを流す"
+        if note is not None
+        else "本番へのマージを承認するか（何を承認するかと材料は approval）。ndf queue --ask で回答する"
         f"（例「#{number} を承認する」「#{number} を却下する。理由: …」）"
     )
     replace_row(entry, APPROVALS, {"issue": number, "step": step, "question": question, "approval": material})
+
+
+def _resume_settled(world: World, main: str, entry: dict[str, Any]) -> None:
+    """GitHub の上の承認かマージを待つ `ndf run` と版上げのうち、済んだものの続きを起動する（人の回答も判断も待たない。#6011）。
+
+    版上げの続きには `--approve` を付けない。GitHub の上の手続きが済んだことを、会話の承認の代わりにしないためである。"""
+    for row in list(entry[APPROVALS]):
+        note = row["approval"].get(on_github.KEY)
+        if note is None:
+            continue
+        with _keep_previous(f"#{row['issue']} の PR の承認とマージを読めない"):
+            if world.settled_on_github(main, note):
+                drop_row(entry, APPROVALS, row["issue"])
+                entry["running"].append(row["issue"])
+                entry[AGAIN].append(row["issue"])
+    run = entry[RELEASE_RUN]
+    if release_state(entry) != WAITING or on_github.KEY not in run["approval"]:
+        return
+    with _keep_previous(f"版上げが待つ {run['approval']['pr']} の承認とマージを読めない"):
+        if world.settled_on_github(main, run["approval"][on_github.KEY]):
+            entry[RELEASE_RUN], entry["release"], entry[RELEASE_HELD] = None, run["level"], None
 
 
 @contextmanager
@@ -274,7 +299,9 @@ def _observe_release(world: World, main: str, entry: dict[str, Any]) -> None:
         entry[RELEASE_RUN] = None
         return
     entry["release"] = None
-    if got["state"] == WAITING:  # 回答の照らし合わせに、材料の PR とバージョンを使う
+    if got["state"] == WAITING and on_github.KEY in got["approval"]:
+        got["reason"] = f"{level} の版上げ: {got['approval'][on_github.KEY]['how']}。済むと、回答なしで続きを流す"
+    elif got["state"] == WAITING:  # 回答の照らし合わせに、材料の PR とバージョンを使う
         pull = got["approval"]["pr"]
         name = f"#{pull.rsplit('/', 1)[1]}"
         got["reason"] = (
@@ -312,6 +339,7 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
         happened.append("待ち行列が空いた")
     entry["running"] = [n for n, keep, _event in sorted_runs if keep]
     entry[RETRIED] = [n for n in entry[RETRIED] if n in entry["running"]]
+    _resume_settled(world, main, entry)
     if pause is not None and entry["running"]:
         world.hold(main, entry["running"], overdue(pause))
     return happened

@@ -40,6 +40,8 @@ class Hub:
         self.deployed = {"status": "completed", "conclusion": "success"}  # 版上げの PR のマージで動いたデプロイ
         self.cd = True
         self.issues: list[dict] = []
+        self.decision: str | None = None  # GitHub の reviewDecision
+        self.approvals: list[str] = []  # レビューで承認したコミット
         self.refusal: Callable[[], object] | None = None  # 戻す PR のマージを断るときに呼ぶ関数
 
     def add_pr(self, version: str, merged: bool) -> github.Pull:
@@ -124,6 +126,21 @@ class Hub:
             self.released.add(f"sample--v{pr.head_ref.removeprefix('release/v')}")
         return MergeOutcome(False, MERGE_QUEUE_PENDING, "", expect_head)
 
+    def repository(self, _query: str, _variables: dict) -> dict:
+        return {"pullRequest": {"reviewDecision": self.decision}}
+
+    def reviews(self, _number: int) -> list[dict]:
+        return [{"state": "APPROVED", "user": {"login": "boss"}, "commit_id": c, "submitted_at": "t"} for c in self.approvals]
+
+    def permission(self, _login: str) -> str:
+        return "write"
+
+    def merged_by_hand(self, number: int) -> None:
+        """人が GitHub でマージした。"""
+        sent = list(self.merges)
+        self.merge(number, "", "merge")
+        self.merges = sent
+
     def in_merge_queue(self, _number: int) -> bool:
         return False
 
@@ -152,7 +169,7 @@ def made(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     strategy = section("plugin")
     strategy["branches"] = {"base": "main", "production": "main"}
     strategy["release"] |= {"plugin": "sample", "tag": "{plugin}--v{version}", "github_release": True, "cd": {"workflow": "cd.yml"}}
-    _write(work, ".ndf/project.json", {"version": 1, "branch_strategy": strategy})
+    _write(work, ".ndf/project.json", {"version": 1, "phase": "initial", "branch_strategy": strategy})
     _write(work, ".claude-plugin/marketplace.json", {"plugins": [{"name": "sample", "source": "./plugins/sample"}]})
     _write(work, PLUGIN, {"name": "sample", "version": "1.2.3"})
     for message in ("最初", "Merge pull request #5 from o/fast"):
@@ -253,6 +270,7 @@ def _develop_to_main(made: SimpleNamespace, phase: str | None = "initial", strat
     branches = {"release_strategy": strategy, "branches": {"base": "develop", "production": "main"}}
     sprint = section("mobile" if strategy == "release_branch" else "web-develop")["sprint"]
     project["branch_strategy"] |= branches | {"sprint": sprint}
+    project.pop("phase")
     _write(made.work, ".ndf/project.json", project | ({"phase": phase} if phase else {}))
     git_sandbox.sh(made.work, "commit", "-qam", "Merge pull request #6 from o/faster")
     git_sandbox.sh(made.work, "push", "-q", "origin", "HEAD:refs/heads/develop")
@@ -464,12 +482,76 @@ def test_release_into_separate_production_waits_for_approval_in_any_phase(
 
 
 def test_initial_trunk_releases_without_asking(made: SimpleNamespace) -> None:
-    path = made.work / ".ndf/project.json"
-    _write(made.work, ".ndf/project.json", {**json.loads(path.read_text()), "phase": "initial"})
-    git_sandbox.sh(made.work, "commit", "-qam", "Merge pull request #6 from o/faster")
-    git_sandbox.sh(made.work, "push", "-q", "origin", "main")
     assert run_release.release("patch", made.work)["version"] == "1.2.4"
     assert made.hub.merges == [9]
+
+
+def _declare(made: SimpleNamespace, phase: str, **over: dict) -> None:
+    """main の設定のフェーズを変え、ブランチ戦略のセクションの項目 `over` へ値を足す。"""
+    project = json.loads((made.work / ".ndf/project.json").read_text())
+    for key, values in over.items():
+        project["branch_strategy"][key] |= values
+    _write(made.work, ".ndf/project.json", {**project, "phase": phase})
+    git_sandbox.sh(made.work, "commit", "-qam", "Merge pull request #6 from o/faster")
+    git_sandbox.sh(made.work, "push", "-q", "origin", "main")
+
+
+def test_trunk_asks_on_the_bump_pull_when_the_target_is_release_pr(made: SimpleNamespace) -> None:
+    """運用中の trunk で approval.target が release_pr なら、版上げの PR で承認を取る（#6011）。"""
+    _declare(made, "production")
+    with pytest.raises(run_release.ApprovalWaiting) as waiting:
+        run_release.release("patch", made.work)
+    assert made.hub.merges == [] and waiting.value.approval["pr"].endswith("/pull/9")
+    assert "on_github" not in waiting.value.approval
+    assert run_release.release("patch", made.work, approve=True)["version"] == "1.2.4"
+    assert made.hub.merges == [9]
+
+
+def test_human_merges_the_bump_pull(made: SimpleNamespace) -> None:
+    """merge.actor が human なら、承認の回答を添えても NDF はマージせず、人がマージした後の実行が続ける（#6011）。"""
+    _declare(made, "production", merge={"actor": "human"})
+    for approve in (False, True):
+        with pytest.raises(run_release.ApprovalWaiting, match="マージするのを待っている") as waiting:
+            run_release.release("patch", made.work, approve=approve)
+    assert waiting.value.approval["on_github"]["wait"] == "merge" and waiting.value.approval["pulls"]
+    made.hub.merged_by_hand(9)
+    assert run_release.release("patch", made.work)["version"] == "1.2.4"
+    assert made.hub.merges == []
+
+
+def test_human_merges_the_sync_pull(made: SimpleNamespace) -> None:
+    _develop_to_main(made)
+    project = json.loads((made.work / ".ndf/project.json").read_text())
+    project["branch_strategy"]["merge"]["actor"] = "human"
+    _write(made.work, ".ndf/project.json", project)
+    git_sandbox.sh(made.work, "commit", "-qam", "Merge pull request #7 from o/human")
+    git_sandbox.sh(made.work, "push", "-q", "origin", "HEAD:refs/heads/develop")
+    with pytest.raises(run_release.ApprovalWaiting):
+        run_release.release("patch", made.work)
+    made.hub.merged_by_hand(9)
+    with pytest.raises(run_release.ApprovalWaiting, match="pull/10 をマージするのを待っている"):  # main を develop へ戻す PR
+        run_release.release("patch", made.work)
+    made.hub.merged_by_hand(10)
+    assert run_release.release("patch", made.work)["version"] == "1.2.4"
+    assert made.hub.merges == []
+
+
+def test_bump_pull_is_approved_by_a_github_review(made: SimpleNamespace) -> None:
+    """approval.via が review なら、回答でなく、先頭を承認したレビューでだけ進む（#6011）。"""
+    _declare(made, "production", approval={"via": "review"})
+    made.hub.approvals = ["c" * 40]  # 前の先頭への承認
+    with pytest.raises(run_release.ApprovalWaiting, match="レビューで承認するのを待っている"):
+        run_release.release("patch", made.work, approve=True)
+    assert made.hub.merges == []
+    made.hub.approvals = ["a" * 40]
+    assert run_release.release("patch", made.work)["version"] == "1.2.4"
+
+
+def test_bump_pull_without_a_required_review_waits(made: SimpleNamespace) -> None:
+    made.hub.decision = "REVIEW_REQUIRED"
+    with pytest.raises(run_release.ApprovalWaiting) as waiting:
+        run_release.release("patch", made.work)
+    assert (waiting.value.approval["on_github"]["wait"], made.hub.merges) == ("review", [])
 
 
 def test_head_moved_after_asking_is_not_approved(made: SimpleNamespace) -> None:

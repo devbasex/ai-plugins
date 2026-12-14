@@ -67,6 +67,19 @@
             "properties": {
               "what": {"type": "string", "description": "何を承認するか（工程の定義の what）"},
               "diff": {"type": "string", "description": "実物の差分を読む URL（PR の変更のページ）"},
+              "on_github": {
+                "type": "object",
+                "description": "GitHub の上で人がすることを待つときだけある。--approve・--reject では進まず、済んだ後に同じコマンドを実行すると続く",
+                "additionalProperties": false,
+                "required": ["wait", "pr", "url", "head", "how"],
+                "properties": {
+                  "wait": {"enum": ["merge", "review"], "description": "待つもの: 人のマージ・GitHub のレビューの承認"},
+                  "pr": {"type": "integer", "description": "PR の番号"},
+                  "url": {"type": "string", "description": "PR の URL"},
+                  "head": {"type": "string", "description": "待ち始めたときの PR の先頭"},
+                  "how": {"type": "string", "description": "何を待っているかの文"}
+                }
+              },
               "design": {"$ref": "../../schemas/approval-material.schema.json#/$defs/design"},
               "behavior_change": {"$ref": "../../schemas/approval-material.schema.json#/$defs/behavior_change"},
               "impact": {"$ref": "../../schemas/approval-material.schema.json#/$defs/impact"},

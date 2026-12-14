@@ -9,6 +9,7 @@ from typing import Any, Optional
 import pytest
 from ndf.domains.queue import judge_materials, plan, release_run, status, wait
 from ndf.domains.queue import world as world_mod
+from ndf.domains.run import on_github
 from strategy_fixture import section
 
 from .test_queue_plan import MAIN, Fake, _close, _quick_rest, _turn_with_wish, answer  # noqa: F401 自動で使う fixture も持ち込む
@@ -131,18 +132,62 @@ def test_人が版上げの_PR_を直接マージして新しいバージョン�
     assert _turn_with_wish(tmp_path, world, "#1 を先に")["repos"][MAIN]["release_run"] is None
 
 
-@pytest.mark.parametrize(
-    ("phase", "level", "other", "wish"), [("production", "patch", "12.3.0", "12.2.1"), ("initial", "minor", "12.2.1", "12.3.0")]
-)
+@pytest.mark.parametrize("wait_for", [on_github.MERGE, on_github.REVIEW])
+def test_GitHub_の上の操作を待つ版上げは_会話の承認で進めず_済んだら_approve_なしで続ける(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wait_for: str
+) -> None:
+    note = on_github.wait_note(wait_for, "o/r", 19, "a" * 40)
+    done: list[bool] = []
+    world = Releasing(
+        [answer(release="patch"), answer(release="patch", release_answered=True)],
+        [{"state": "waiting", "approval": {**APPROVAL, on_github.KEY: note}}],
+    )
+    monkeypatch.setattr(world, "settled_on_github", lambda _main, got: got == note and bool(done), raising=False)
+    plan.turn(tmp_path, world, [MAIN])
+    state = _turn_with_wish(tmp_path, world, "#19 を承認する")
+    run = state["repos"][MAIN]["release_run"]
+    assert run["state"] == "waiting" and note["how"] in run["reason"] and "--ask" not in run["reason"]
+    assert "GitHub の上" in state["judgments"][-1]["errors"][-1] and world.released() == [("release", "patch")]
+    done.append(True)
+    state = plan.turn(tmp_path, world)  # 判断も要望も待たない
+    assert world.released() == [("release", "patch")] * 2
+    assert state["repos"][MAIN]["release_run"]["state"] == "running"
+
+
+def test_本番ブランチを戻す_PR_のマージを待つ版上げも_人に知らせ_まだ出さないで待つのをやめる(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    note = on_github.wait_note(on_github.MERGE, "o/r", 19, "a" * 40)
+    approval = {"what": "main を develop へ戻す PR のマージ", "pr": PULL, "head": "a" * 40, on_github.KEY: note}
+    world = Releasing([answer(release="patch"), answer(), answer(release_answered=True)], [{"state": "waiting", "approval": approval}])
+    monkeypatch.setattr(world, "settled_on_github", lambda _main, _note: False, raising=False)
+    plan.turn(tmp_path, world, [MAIN])
+    _turn_with_wish(tmp_path, world, "#1 を先に")
+    assert [kind for kind, text in world.notices if PULL in text] == ["approval"]
+    assert _turn_with_wish(tmp_path, world, "#19 はまだ出さない")["repos"][MAIN]["release_run"] is None
+
+
+def test_承認が必要な_trunk_でも_PATCH_は起動の前に問わず_版上げの_PR_で問う(tmp_path: Path) -> None:
+    rules = judge_materials.repo_rules({"phase": "production", "branch_strategy": section("plugin")}, "main")
+    assert rules["approval"]["production"] is True and rules["base"] == rules["production"]
+    world = Releasing([answer(release="patch"), answer()], [WAITING], rules)
+    assert plan.turn(tmp_path, world, [MAIN])["repos"][MAIN]["release_ask"] is None
+    assert world.released() == [("release", "patch")]
+    assert "#19 を承認する" in _turn_with_wish(tmp_path, world, "#1 を先に")["repos"][MAIN]["release_run"]["reason"]
+
+
+@pytest.mark.parametrize(("phase", "level", "other", "wish"), [
+    ("production", "minor", "12.2.1", "12.3.0"), ("initial", "minor", "12.2.1", "12.3.0"),
+])  # fmt: skip
 def test_バージョンを出す質問は_質問のバージョンを挙げた回答だけで通る(
     tmp_path: Path, phase: str, level: str, other: str, wish: str
 ) -> None:
-    """版上げの PR が承認を待たないリポジトリ（trunk）。運用中は PATCH も、初期開発は MINOR を問う。"""
+    """MINOR は、フェーズによらず起動の前に問う。"""
     rules = judge_materials.repo_rules({"phase": phase, "branch_strategy": section("plugin")}, "main")
     yes = answer(release=level, release_answered=True)
     world = Releasing([answer(release=level), yes, yes, yes], [], rules)
     ask = plan.turn(tmp_path, world, [MAIN])["repos"][MAIN]["release_ask"]
-    assert wish in ask["question"] and ("承認が必要" in ask["question"]) == (phase == "production")
+    assert wish in ask["question"]
     for text in ("#1 を先に", f"{other} で出す"):  # 関係の無い要望と、AI が返した種別と違うバージョン
         state = _turn_with_wish(tmp_path, world, text)
         assert state["repos"][MAIN]["release_ask"] == ask and world.released() == []

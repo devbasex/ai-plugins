@@ -207,6 +207,14 @@ $ ndf run 106 --reject "書き出しの上限件数を決めていない"
 
 承認を待っていない Issue を 1 つでも渡すと、どの Issue にも回答を書かず、引数の誤りで終わる。
 
+人が GitHub でマージする設定（`merge.actor: human`）のリポジトリでは、承認を求めず、マージの工程で止まる。
+
+```console
+#106 止まった（merge）: GitHub で人が https://github.com/example/app/pull/216 をマージするのを待っている（NDF はマージしない）。済んだ後に、同じコマンドで続きから進む
+```
+
+`items` の `approval` には、上と同じ材料に、何を待つか（`on_github`）が加わる。`--approve`・`--reject` は受けず、引数の誤りで終わる。マージした後に `ndf run 106` を打つと、続きから進む。レビューで承認する設定（`approval.via: review`）では、同じ形で承認の工程（`approve_merge`）で止まり、PR の先頭がレビューで承認されるのを待つ。
+
 ## 4. `--release major` でバージョンを出す
 
 すべての Issue がマージされた後に、バージョンを上げる PR を作り、CI を待ってマージし、CD がタグと GitHub Release を作り、設定のデプロイが通るまで待つ。バージョンを上げる工程は標準エラーに行を出さない。

@@ -13,7 +13,7 @@ from typing import Any, Optional
 from ndf import cli
 from ndf.contracts import result
 from ndf.core import places
-from ndf.domains.run import detach, flow, report
+from ndf.domains.run import detach, flow, on_github, report
 
 TOOL = cli.tool_of(f"{__package__}.cli")
 # 同時に進める数・AI に許す Tool・集計の最終工程を読む定義（どのモードの定義も同じ値を持つ）
@@ -97,7 +97,12 @@ def conclude(jobs: Sequence[flow.Job], notes: Sequence[str], main: Path, level: 
         except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、マージした Issue の結果を添えて止まる
             if hasattr(exc, "approval"):  # 版上げの PR の承認を待つ（release.ApprovalWaiting）
                 metrics["release"] = {"approval": exc.approval}
-                detail = f"{exc}。利用者が承認した後にだけ --release {level} --approve（Issue の番号は省く）を添えてもう一度実行すると続きから進む"
+                how = (
+                    f"済んだ後に --release {level}"
+                    if on_github.KEY in exc.approval
+                    else f"利用者が承認した後にだけ --release {level} --approve"
+                )
+                detail = f"{exc}。{how}（Issue の番号は省く）を添えてもう一度実行すると続きから進む"
                 gaps = [{"kind": "release", "name": exc.approval["pr"], "reason": str(exc)}]
                 return result.emit(result.stopped(TOOL, "incomplete", detail, gaps=gaps, **fields))
             detail = f"{summary}が、リリースに失敗した: {exc}" if items else f"リリースに失敗した: {exc}"
