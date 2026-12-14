@@ -51,6 +51,7 @@ from ndf.domains.queue.shape import (
     FINISHED,
     LOOSE,
     NEWER_VERSION,
+    PATROL,
     RELEASE_HELD,
     RELEASE_RUN,
     RETRIED,
@@ -83,9 +84,11 @@ def _sort_run(
     中断で止まったものは、再開の後に初めて読んでも止まりにせず続きを起動する（止まりの理由で個別の `--stop` と見分ける。#5974）。
     他のマシンがロックを持つ Issue で止まったのは取り合いに負けたので、止まりにせず待ち行列の先頭へ戻す（ロックが外れたら流す）。
     必須のチェックが現れずに止まったものは、`retries` 回までは続きを起動し、超えたら止まりにする（#6061）。
-    スロットを待つ続きは続きのまま残し、動き出したか終わったものは続きから外す（スロットの数を実際に合わせる。#5976）。"""
+    スロットを待つ続きは続きのまま残し、動き出したか終わったものは続きから外す（スロットの数を実際に合わせる。#5976）。
+    見回りで流し直す続き（`CHECK_MISSING`）は `patrol` にも置き、スロットの空きを待たずに起動させる（#6098）。"""
     waited = number in entry[AGAIN]
     entry[AGAIN] = [n for n in entry[AGAIN] if n != number]
+    entry[PATROL] = [n for n in entry.setdefault(PATROL, []) if n != number]  # 前の形の計画の途中の周には項目が無い
     if got in STUCK and number in locked_issues(entry):
         if number not in entry["queue"]:
             entry["queue"].insert(0, number)
@@ -102,6 +105,7 @@ def _sort_run(
         if not waited:  # スロットを待つ間に読み直しても、流し直した回数に数えない
             entry[RETRIED].append(number)
         entry[AGAIN].append(number)
+        entry[PATROL].append(number)
         return True, None
     if got in STUCK:
         replace_row(entry, "stuck", {"issue": number, "state": got, "step": step, "reason": reason})

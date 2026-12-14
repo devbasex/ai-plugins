@@ -45,6 +45,7 @@ from ndf.domains.queue.settle import settle_answer
 from ndf.domains.queue.shape import (
     AGAIN,
     NEWER_VERSION,
+    PATROL,
     RELEASE_ASK,
     RELEASE_RUN,
     START,
@@ -223,7 +224,7 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
     for main in [m for m, e in state["repos"].items() if e["leaving"]]:  # 外すリポジトリは続きを起動せず、流し終えたら消す
         entry = state["repos"][main]
         entry["running"] = [n for n in entry["running"] if n not in entry[AGAIN]]
-        entry[AGAIN] = []
+        entry[AGAIN], entry[PATROL] = [], []
         if not entry["running"]:
             del state["repos"][main]
             happened.pop(main)

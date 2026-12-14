@@ -9303,6 +9303,13 @@
       "context": "ndf-design",
       "meaning": "新しい構成要素や機能を本番で使い始める前に満たすことと、その確かめ方を並べた、設計書の「運用」のセクションの表",
       "source": "plugins/ndf/skills/design/references/operations.md"
+    },
+    {
+      "term": "見回りで流し直す続き",
+      "context": "ndf-parallel",
+      "meaning": "`ndf queue` が休みの読み直しで見つけた、必須のチェックが現れずに止まった `ndf run` を、判断を待たずに止まった工程から起動する続き。承認の回答を渡す続きと同じく、スロットの空きを待たずに起動し、一時的に上限を超えてよい",
+      "code": "patrol",
+      "source": "docs/ndf/detail/queue.md"
     }
   ]
 }
