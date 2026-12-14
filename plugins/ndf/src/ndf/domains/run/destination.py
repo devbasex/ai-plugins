@@ -17,7 +17,7 @@ from ndf.core import branch_strategy, places
 from ndf.domains.run.flow import Job
 from ndf.domains.run.outside import Failed
 
-# 人の承認を置かず、AI にモードを選ばせないフェーズ（初期開発）
+# 承認の明示の設定が無ければ人の承認を置かず、AI にモードを選ばせないフェーズ（初期開発）
 INITIAL = "initial"
 # 同じリポジトリの取得と worktree の増減は、同時に打つと Git のロックで落ちるので 1 つずつ行う
 SHARED = threading.Lock()
@@ -73,6 +73,21 @@ def base_phase(job: Job) -> Optional[str]:
 def guarded(phase: Optional[str]) -> bool:
     """フェーズ `phase` が初期開発でなければ真。無い（None）リポジトリは、運用中の書き忘れを初期開発と取り違えないよう、運用中と同じに扱う（#6012）。"""
     return phase != INITIAL
+
+
+def explicit_approval(project: dict[str, Any]) -> Optional[bool]:
+    """本番ブランチへのマージに人の承認が必要かの明示の設定（`Strategy.production_approval`）。無ければ None。ブランチ戦略の設定が壊れていれば `StrategyError`。"""
+    if branch_strategy.SECTION not in project:
+        return None
+    return branch_strategy.of_project(project).production_approval()
+
+
+def production_guarded(project: dict[str, Any]) -> bool:
+    """宛て先のブランチの `.ndf/project.json` の中身 `project` で、本番ブランチへのマージの前に人の承認が必要か。
+
+    明示の設定を先に見て、無いときだけフェーズで決める（#6065）。"""
+    explicit = explicit_approval(project)
+    return guarded(branch_strategy.project_phase(project)) if explicit is None else explicit
 
 
 def base_strategy(job: Job) -> Optional[branch_strategy.Strategy]:

@@ -155,7 +155,10 @@ class World:
             error, base = str(exc), self._base(main).branch
         repo_git.fetch_branch_or_raise(remote, base)
         rules = judge_materials.repo_rules(destination.project_at(Path(main), f"{remote}/{base}"), base)
-        return rules if error is None else {**rules, "error": error}
+        if error is None:
+            return rules
+        # 宛て先が分からなければ問う側に倒す（#6065）
+        return {**rules, "error": error, "approval": {**rules["approval"], "production": True}}
 
     def _run_folder(self, main: str) -> Path:
         return places.resolve("ndf-run", Path(main))

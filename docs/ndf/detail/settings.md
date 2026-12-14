@@ -123,6 +123,7 @@ flowchart LR
 
 - 配る対象の行（`release.deliveries`）は、種類（`type`。web・worker・daemon・batch・migration・iac）・属するアプリ（`app`）・配る環境（`environment`）・定義が別のリポジトリにあるときの参照（`repo`）を持てる。`ndf run` は、本番へ自動で届き、結果の読み方（`result`）を持つ行の結果を待つ（[本番へのデプロイの見届け](release.md#本番へのデプロイの見届け)）。1 つのアプリでも Web・ワーカー・定期バッチ・DB の移行は配り方と順序が違うので、対象ごとに行を分け、`app` で束ねる
 - あるブランチへのマージを承認に数えるかは、そのブランチに当たる環境の `approval`、無ければ役割で決め、本番だけを真にする。検証環境は確かめるための場所で、そこへのマージを承認に数えると本番の承認を経ずにリリースしたことになるためである。当たる環境が無いブランチと、環境を書かないリポジトリは、これまでの判定のまま動く
+- `ndf run` と `ndf queue` が本番の前に承認を待つかは、上の役割からは決めず、明示の設定（`Strategy.production_approval`）と、無ければフェーズで決める。役割は環境の種類を表すだけで、承認を求める意思を表さないためである。同じブランチに複数の環境が当たることがあるので、本番ブランチに当たる環境の `approval` をすべて見る。決め方は [本番へのマージの承認](approval.md#本番へのマージの承認) にある
 - 環境の名前が重複しないこと、`deliveries[].environment` が定義した環境を指すことは、JSON Schema で書けないので `validate` が確かめる
 
 ### リポジトリを測る
@@ -135,7 +136,7 @@ flowchart LR
 
 ### フェーズ
 
-`.ndf/project.json` の `phase` は `initial`（初期開発）・`early`（立ち上げ）・`production`（運用中）のどれかで、`branch_strategy.project_phase`（読み込み済みの中身を受け取る）が読む。無いか知らない値なら未設定とし、`ndf run` と `ndf queue` は運用中と同じに扱う（[本番へのマージの承認](approval.md#本番へのマージの承認)）。どちらも中身を宛て先のブランチから読んで渡す（[宛て先のブランチの設定](run.md#宛て先のブランチの設定)）。フェーズごとの態度は [開発指針](../../development-guideline.md) にある。人へ聞く操作を、検証用の環境の外に残る戻せない操作だけに絞る原則は、`contracts/data/ndf-common-principles.md` にある。
+`.ndf/project.json` の `phase` は `initial`（初期開発）・`early`（立ち上げ）・`production`（運用中）のどれかで、`branch_strategy.project_phase`（読み込み済みの中身を受け取る）が読む。無いか知らない値なら未設定とし、`ndf run` と `ndf queue` は運用中と同じに扱う。本番へのマージの承認では、フェーズより明示の設定を先に見る（[本番へのマージの承認](approval.md#本番へのマージの承認)）。どちらも中身を宛て先のブランチから読んで渡す（[宛て先のブランチの設定](run.md#宛て先のブランチの設定)）。フェーズごとの態度は [開発指針](../../development-guideline.md) にある。人へ聞く操作を、検証用の環境の外に残る戻せない操作だけに絞る原則は、`contracts/data/ndf-common-principles.md` にある。
 
 ### 検査
 

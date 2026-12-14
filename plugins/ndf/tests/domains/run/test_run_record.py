@@ -30,7 +30,7 @@ def test_工程の途中で落ちても_同じコマンドで済んだ工程を�
     again = Fake(repo)
     data = drive(repo, again)
     assert (data["status"], again.calls) == ("done", ["merge", "close"])  # 実装・検査・PR は繰り返さない
-    assert [t["step"] for t in data["times"]] == ["prepare", "build", "docs", "check", "pr", "merge", "deploy", "close"]
+    assert [t["step"] for t in data["times"]] == ["prepare", "build", "docs", "check", "pr", "approve_merge", "merge", "deploy", "close"]
     assert record._latest_runs(repo / ".ndf/run", [7])[7].workflow_id == f"{record.PREFIX}7-1"  # 落ちた実行を同じ ID で流し直した
 
 

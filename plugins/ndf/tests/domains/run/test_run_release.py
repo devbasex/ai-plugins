@@ -258,12 +258,20 @@ def _develop_to_main(made: SimpleNamespace, phase: str | None = "initial", strat
     git_sandbox.sh(made.work, "push", "-q", "origin", "HEAD:refs/heads/develop")
 
 
+def _approved(made: SimpleNamespace) -> dict:
+    """patch を出す。承認を待って止まれば、人が承認したとして続ける（develop から main へ出す設定は必ず待つ。#6065）。"""
+    try:
+        return run_release.release("patch", made.work)
+    except run_release.ApprovalWaiting:
+        return run_release.release("patch", made.work, approve=True)
+
+
 @pytest.mark.parametrize("strategy", ["merge_base_branch", "release_branch"])
 def test_bumps_on_base_and_targets_production(made: SimpleNamespace, strategy: str) -> None:
     """develop に入った変更を含むバージョンを main へ出す（release ブランチの型も同じ。#6009）。"""
     _develop_to_main(made, strategy=strategy)
     develop = git_sandbox.sh(made.origin, "rev-parse", "develop").strip()
-    assert run_release.release("patch", made.work)["version"] == "1.2.4"
+    assert _approved(made)["version"] == "1.2.4"
     asked = made.hub.created[0]
     assert asked["base"] == "main"
     assert "（#6）" in asked["body"] and "（#5）" not in asked["body"]  # main に入った #5 は出し済み
@@ -301,18 +309,18 @@ def test_releases_new_changes_again(made: SimpleNamespace, strategy: str, first:
     if first == "0.0.1":
         _unversioned(made)
     _develop_to_main(made, strategy=strategy)
-    one = run_release.release("patch", made.work)
+    one = _approved(made)
     assert made.hub.created[1]["title"] == "Sync: main を develop へ戻す"
     git_sandbox.sh(made.origin, "merge-base", "--is-ancestor", "main", "develop")
     _merge_into_develop(made, 7)
-    two = run_release.release("patch", made.work)
+    two = _approved(made)
     assert (one["version"], two["version"]) == (first, second)
     assert one["pr"] != two["pr"]
     body = _bumps(made)[1]["body"]
     assert "（#7）" in body and "（#6）" not in body and "（#10）" not in body  # 戻す PR（#10）も数えない
     assert git_sandbox.sh(made.origin, "show", "main:7.txt") == "x"
     # 新しい変更が無ければ、何も作らずに今のバージョンを返す
-    assert run_release.release("patch", made.work)["version"] == second
+    assert _approved(made)["version"] == second
     assert len(_bumps(made)) == 2
 
 
@@ -332,10 +340,10 @@ def test_failed_deploy_is_not_done(made: SimpleNamespace, strategy: str) -> None
     made.hub.deployed["conclusion"] = "failure"
     for _ in range(2):
         with pytest.raises(run_release.ReleaseError, match="デプロイを確かめられない: .*失敗（failure）"):
-            run_release.release("patch", made.work)
+            _approved(made)
     assert len(_bumps(made)) == 1  # 落ちたデプロイの続きで新しい版上げを作らない
     made.hub.deployed["conclusion"] = "success"
-    assert run_release.release("patch", made.work)["version"] == ("1.2.4" if strategy == "trunk" else "0.0.1")
+    assert _approved(made)["version"] == ("1.2.4" if strategy == "trunk" else "0.0.1")
 
 
 def test_stopped_sync_is_finished_by_the_next_run(made: SimpleNamespace) -> None:
@@ -343,10 +351,10 @@ def test_stopped_sync_is_finished_by_the_next_run(made: SimpleNamespace) -> None
     _develop_to_main(made)
     made.hub.refusal = lambda: None
     with pytest.raises(run_release.ReleaseError, match="main を develop へ戻せない.*/pull/10"):
-        run_release.release("patch", made.work)
+        _approved(made)
     made.hub.refusal = None
     _merge_into_develop(made, 7)
-    assert run_release.release("patch", made.work)["version"] == "1.2.5"
+    assert _approved(made)["version"] == "1.2.5"
     assert [c["base"] for c in made.hub.created] == ["main", "develop", "main", "develop"]
 
 
@@ -359,13 +367,13 @@ def test_sync_is_sent_again_when_production_moved(made: SimpleNamespace) -> None
         made.hub.prs[-1] = made.hub.prs[-1]._replace(head_sha="c" * 40)
 
     made.hub.refusal = move
-    assert run_release.release("patch", made.work)["version"] == "1.2.4"
+    assert _approved(made)["version"] == "1.2.4"
     assert made.hub.merges == [9, 10, 10]
 
 
 def test_pull_requests_are_asked_with_title_head_base_and_body(made: SimpleNamespace) -> None:
     _develop_to_main(made)
-    run_release.release("patch", made.work)
+    _approved(made)
     bump, sync = made.hub.created
     assert {k: v for k, v in bump.items() if k != "body"} == {"title": "Release: sample v1.2.4", "head": "release/v1.2.4", "base": "main"}
     assert sync == {"title": "Sync: main を develop へ戻す", "head": "main", "base": "develop", "body": ""}
@@ -385,9 +393,9 @@ def test_sync_pull_made_by_another_run_is_used(made: SimpleNamespace, monkeypatc
 
     monkeypatch.setattr(made.hub, "rest", taken)
     with pytest.raises(github.GitHubError):
-        run_release.release("patch", made.work)
+        _approved(made)
     status = 422
-    assert run_release.release("patch", made.work)["version"] == "1.2.4"
+    assert _approved(made)["version"] == "1.2.4"
     assert made.hub.merges == [9, 10]
 
 
@@ -440,26 +448,27 @@ def test_production_phase_waits_for_approval_before_merging_into_production(made
     assert made.hub.merges == [9, 10]  # 10 は main を develop へ戻す PR
 
 
-def test_missing_phase_waits_for_approval_like_production(made: SimpleNamespace) -> None:
-    """フェーズの無いリポジトリの版上げの PR も、運用中と同じく承認で止まる（#6012）。"""
-    _develop_to_main(made, None)
-    with pytest.raises(run_release.ApprovalWaiting):
-        run_release.release("patch", made.work)
+@pytest.mark.parametrize("strategy", ["merge_base_branch", "release_branch"])
+@pytest.mark.parametrize("phase", [None, "initial"])
+@pytest.mark.parametrize("level", ["patch", "minor"])
+def test_release_into_separate_production_waits_for_approval_in_any_phase(
+    made: SimpleNamespace, strategy: str, phase: str | None, level: str
+) -> None:
+    """承認の設定（approval）はバージョン種別とフェーズより先に見る。初期開発でも、フェーズが無くても止まる（#6012・#6065）。"""
+    _develop_to_main(made, phase, strategy)
+    for _ in range(2):  # 回答が無ければ止まり続ける
+        with pytest.raises(run_release.ApprovalWaiting):
+            run_release.release(level, made.work)
     assert made.hub.merges == []
 
 
-@pytest.mark.parametrize(("committed", "local", "waits"), [("production", "initial", True), ("initial", "production", False)])
-def test_release_reads_phase_committed_on_base_not_the_local_file(made: SimpleNamespace, committed: str, local: str, waits: bool) -> None:
-    """フェーズは開発のブランチにコミットされた設定から読み、メインディレクトリの手元のファイルに従わない（#6012）。"""
-    _develop_to_main(made, committed)
+def test_initial_trunk_releases_without_asking(made: SimpleNamespace) -> None:
     path = made.work / ".ndf/project.json"
-    _write(made.work, ".ndf/project.json", {**json.loads(path.read_text()), "phase": local})
-    if waits:
-        with pytest.raises(run_release.ApprovalWaiting):
-            run_release.release("patch", made.work)
-    else:
-        run_release.release("patch", made.work)
-    assert made.hub.merges == ([] if waits else [9, 10])  # 10 は main を develop へ戻す PR
+    _write(made.work, ".ndf/project.json", {**json.loads(path.read_text()), "phase": "initial"})
+    git_sandbox.sh(made.work, "commit", "-qam", "Merge pull request #6 from o/faster")
+    git_sandbox.sh(made.work, "push", "-q", "origin", "main")
+    assert run_release.release("patch", made.work)["version"] == "1.2.4"
+    assert made.hub.merges == [9]
 
 
 def test_head_moved_after_asking_is_not_approved(made: SimpleNamespace) -> None:

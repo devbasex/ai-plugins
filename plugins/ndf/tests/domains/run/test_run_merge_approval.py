@@ -104,6 +104,24 @@ def test_初期開発のリポジトリでは止まらない(repo: Path) -> None
     assert outside.calls[-2:] == ["merge", "close"]
 
 
+@pytest.mark.parametrize("explicit", [True, None])
+def test_初期開発の_trunk_は_環境に承認の明示の設定があるときだけ_マージの前に止まる(repo: Path, explicit: bool | None) -> None:
+    strategy = section("plugin")
+    production = {"name": "production", "role": "production", "channel": "production"}
+    strategy["deploy_environments"] = [production if explicit is None else {**production, "approval": explicit}]
+    path = repo / ".ndf/project.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "branch_strategy": strategy}))
+    _with_phase(repo, "initial")
+    outside = Fake(repo)
+    data = run_with_mode(repo, outside)
+    assert data["mode"] == "prototype"
+    if explicit is None:
+        assert (data["status"], "approval" in data, "merge" in outside.calls) == ("done", False, True)
+        return
+    assert (data["status"], data["step"], "merge" in outside.calls) == ("waiting", "approve_merge", False)
+    assert approved_at(repo, outside, "approve_merge")["status"] == "done"
+
+
 def test_本番でない開発のブランチへのマージでは止まらない(repo: Path) -> None:
     outside = _light(repo, "production")
     project = json.loads((repo / ".ndf/project.json").read_text())

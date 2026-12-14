@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -141,3 +142,16 @@ def test_ndf_run_が記録を残さずに終われば止まりとする(tmp_path
     monkeypatch.setattr(world_mod.report, "progress_rows", lambda folder, numbers: [])
     assert world.run_states("/repo", []) == {}
     assert world.run_states("/repo", [4]) == {4: ("stopped", None, "ndf run が記録を残さずに終わった")}
+
+
+def test_メインディレクトリの設定が壊れていれば_初期開発でも本番へ入れる前に問う(
+    repo: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    main, _first, _head = repo
+    world, _hub = _world(monkeypatch)
+    monkeypatch.setattr(world_mod.destination, "project_at", lambda main, at: {"phase": "initial"})
+    assert world.rules(str(main))["approval"]["production"] is False
+    (main / ".ndf").mkdir(exist_ok=True)
+    (main / ".ndf/project.json").write_text(json.dumps({"phase": "initial", "branch_strategy": {"kind": 1}}))
+    rules = world.rules(str(main))
+    assert rules["approval"]["production"] is True and "壊れている" in rules["error"]
