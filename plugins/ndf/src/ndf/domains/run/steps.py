@@ -14,6 +14,7 @@ from collections.abc import Mapping
 from typing import Any, Optional
 
 from ndf.adapters.git import MERGE_HEAD, Git
+from ndf.adapters.github_pulls import issue_link
 from ndf.adapters.secret_lines import redact
 from ndf.core import json_pointer, places, uv_share
 from ndf.domains.run import children, compose, deploys, destination, gate, leftover, order, regenerate, reviews, room, terms
@@ -179,9 +180,14 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     if "pr" not in data:
         note = f"Docs: {data['docs']}\n\n" if data.get("docs_asked") else ""
         mode = f"Mode: {data['mode']}（{data['mode_reason']}）\n\n" if "mode" in data else ""
-        body = f"{data['summary']}\n\n{mode}{reviews.review_note(data)}{note}{_close_line(job)}\n"
+        body = f"{_issue_line(job)}{data['summary']}\n\n{mode}{reviews.review_note(data)}{note}{_close_line(job)}\n"
         job.save(pr=job.outside.create_pr(data["branch"], data["base"], data["title"], body))
         job.say(f"PR #{data['pr']} を出した")
+
+
+def _issue_line(job: Job) -> str:
+    """PR の本文の先頭に置く、元の Issue へのリンク。`Closes`・`Refs` と違い、満たせなかった条件や宛て先のブランチによらず同じ形で載せる（#6034）。"""
+    return f"Issue: {issue_link(job.outside.repo, job.number)}\n\n"
 
 
 def _close_line(job: Job) -> str:
@@ -255,9 +261,8 @@ def _pick_onto(job: Job, target: str) -> dict[str, str]:
 
 
 def _verify_body(job: Job, target: str) -> str:
-    return (
-        f"{job.data['summary']}\n\n{job.data['branch']}（PR #{job.data['pr']}）のコミットを {target} の上へ移した。\n\nRefs #{job.number}\n"
-    )
+    moved = f"{job.data['branch']}（PR #{job.data['pr']}）のコミットを {target} の上へ移した。"
+    return f"{_issue_line(job)}{job.data['summary']}\n\n{moved}\n\nRefs #{job.number}\n"
 
 
 def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:

@@ -82,6 +82,7 @@ class Fake(Outside):
         self.bases.append(base)
         self.bodies.append(body)
         number = branch.removeprefix("run/")
+        assert body.startswith(f"Issue: https://github.com/o/r/issues/{number}\n\n{self.summary}")
         assert (f"Refs #{number}" if self.unmet else f"Closes #{number}") in body
         return 70
 
