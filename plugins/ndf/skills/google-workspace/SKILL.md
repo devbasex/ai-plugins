@@ -46,10 +46,27 @@ gws は Google の公式サポート外の CLI で、バージョンは 0.x で�
    - Claude Code: `! gws auth login`
    - ほかのランタイム: 別の端末で `gws auth login`
    - `metrics.client_config_exists` が `false` のときは、その前に `gws auth setup`（gcloud が要る）か OAuth クライアントの `client_secret.json` の用意を頼む（`summary` にも同じ案内がある）
+   - コンテナの中では、`gws auth login` を頼むときに「コンテナの中での認証」の手順も伝える。`ndf gws check` がコンテナの中と見分けると、`summary` に `curl` の案内が付く（Docker と Podman を見分ける。ほかのコンテナで付かなければ、エージェントが判断して伝える）
 
    トークンは gws が自分の設定ディレクトリに置く。エージェントはトークンと `client_secret.json` を読まない・書かない。
 
 4. **操作する**（`authenticated` のとき）: 下の対応表のコマンドを打つ。終了コードが 0 でなければ、gws の出力を示して止まる
+
+### コンテナの中での認証
+
+`gws auth login` は、コンテナの中の `127.0.0.1` の空いたポート（起動ごとに変わり、固定できない）でブラウザからの callback を待つ。コンテナの外のブラウザの `localhost` はコンテナではないため、承認しても callback が届かないことがある。利用者に次を頼む。
+
+1. コンテナの中で `gws auth login` を打ち、出た URL を手元のブラウザで開いて承認する。終わるまでコマンドを止めない
+2. ブラウザに「You may now close this window.」と出たら、callback は届いている（VS Code の Dev Container では、VS Code がポートを自動で転送すると、そのまま届く）。4. へ進む
+3. ブラウザが `http://localhost:<ポート>/?code=...` に接続できないときは、アドレス欄の URL の全体をコピーし、**同じコンテナの別の端末**で打つ。URL は `&` を含むので一重引用符で囲む
+
+   ```bash
+   curl '<コピーした URL>'
+   ```
+
+   - URL は 1 回だけ使える認可コードを含む。会話に貼らず、利用者が自分で打つ。エージェントは URL を受け取らない
+   - `gws auth login` をもう一度実行するとポートが変わり、前の URL は使えない。新しい URL で承認からやり直す
+4. `gws auth login` が終了コード 0 で終わったことを確かめる。ブラウザや `curl` の「Success」は callback が届いたことだけを示し、その後のトークンの取得は失敗することがある
 
 ## 操作の対応表
 

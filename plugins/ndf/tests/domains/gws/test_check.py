@@ -14,6 +14,7 @@ import pytest
 
 from ndf import cli
 from ndf.contracts import limits
+from ndf.domains import gws as gws_domain
 from ndf.domains.gws import report_decide as rd
 from ndf.domains.gws import thumbnails
 from ndf.domains.records import cli as records_cli
@@ -66,6 +67,24 @@ def test_unauthenticated_is_gate_11(fakes: Fakes, capsys, last_result, source: s
     assert_routes(got)
     assert got["routes"] == {"retry": {"argv": ["ndf", "gws", "check"]}, "cancel": None}
     assert ("gws auth setup" in got["summary"]) is (not client)
+
+
+@pytest.mark.parametrize("inside", [True, False])
+@pytest.mark.parametrize("argv", [("check",), ("thumbnails", "ID", "out")])
+def test_login_request_tells_the_callback_step_only_in_a_container(
+    fakes: Fakes, capsys, last_result, monkeypatch, tmp_path: Path, argv: tuple[str, ...], inside: bool
+) -> None:
+    """コンテナの中のときだけ、callback の URL をコンテナの中で打つ案内が付く（#2593）。"""
+    marker = tmp_path / "marker"
+    if inside:
+        marker.touch()
+    monkeypatch.setattr(gws_domain, "CONTAINER_MARKERS", (marker,))
+    monkeypatch.chdir(tmp_path)
+    fakes.add("gws", [status_rule("none"), {"prefix": ["slides"], "code": 2}])
+    fakes.add("curl", [])
+    code, got = run_gws(capsys, last_result, *argv)
+    assert code == 11 and "gws auth login" in got["summary"]
+    assert ("curl '<URL>'" in got["summary"]) is inside
 
 
 def test_client_secret_only_matches_records_gws_check(fakes: Fakes, capsys, last_result) -> None:
