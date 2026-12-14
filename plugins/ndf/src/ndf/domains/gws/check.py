@@ -34,8 +34,6 @@ INSTALL_ARGS = ("install", "-g", PACKAGE)
 # 上限の設定（contracts/limits/）の名前
 CALL_LIMIT = "google-workspace.call"
 INSTALL_LIMIT = "google-workspace.install"
-# 利用者に `gws auth login` を頼む案内の文
-_LOGIN = login_request("`ndf gws check`")
 
 
 def run(tool: str, install: bool) -> Outcome:
@@ -87,12 +85,13 @@ def _read_status() -> dict[str, Any]:
 
 def _unauthenticated_summary(keys: Mapping[str, Any]) -> str:
     """未認証の案内の文。OAuth クライアントが無ければ、その用意を先に案内する。"""
+    login = login_request("`ndf gws check`")
     if not keys["client_config_exists"]:
         return (
             "gws はあるが未認証で、OAuth クライアントが無い。先に `gws auth setup`（gcloud が要る）か、OAuth クライアントの "
-            "client_secret.json の用意を利用者に案内する。そのうえで " + _LOGIN
+            "client_secret.json の用意を利用者に案内する。そのうえで " + login
         )
-    return "gws はあるが未認証。" + _LOGIN
+    return "gws はあるが未認証。" + login
 
 
 def _present(tool: str, npm: str) -> Outcome:
