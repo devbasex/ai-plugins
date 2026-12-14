@@ -38,7 +38,14 @@ def _wait_for(check, seconds: float = 30.0) -> None:
 
 
 def _areas(folder: Path) -> list[Path]:
-    return [Path(json.loads(p.read_text())["path"]) for p in (folder / scratch.FOLDER).glob("*.json")]
+    """記録に残る一時領域。一覧の後に消えた記録（止めた `ndf run` が消す）は無いものとして数える（#6104）。"""
+    found = []
+    for record in (folder / scratch.FOLDER).glob("*.json"):
+        try:
+            found.append(Path(json.loads(record.read_text())["path"]))
+        except FileNotFoundError:
+            continue
+    return found
 
 
 def _written(folder: Path) -> Optional[Path]:
@@ -80,6 +87,23 @@ def _start_body(folder: Path) -> subprocess.Popen:
     )
     env = {**os.environ, "PYTHONPATH": str(Path(children.__file__).parents[3])}
     return subprocess.Popen([sys.executable, "-c", body, str(folder), WRITER], env=env)
+
+
+def test_一覧の後に消えた記録は無いものとして数える(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder = tmp_path / "run"
+    listed = Path.glob
+
+    def vanishing(self: Path, pattern: str) -> Iterator[Path]:
+        found = list(listed(self, pattern))
+        for record in found:  # 一覧と読みの間に、止めた側が記録を消す
+            record.unlink()
+        return iter(found)
+
+    with children.owned_by_issue(folder, 7):
+        assert len(_areas(folder)) == 1
+        with monkeypatch.context() as patched:
+            patched.setattr(Path, "glob", vanishing)
+            assert _areas(folder) == []
 
 
 def test_時間の上限で止めた子の一時領域が残らない(tmp_path: Path) -> None:
