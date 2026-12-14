@@ -27,6 +27,7 @@ from ndf.domains.run import (
     leftover,
     material,
     order,
+    pr_text,
     refactoring,
     regenerate,
     reviews,
@@ -38,6 +39,7 @@ from ndf.domains.run.docs import docs
 from ndf.domains.run.flow import Action, Job, definition_file
 from ndf.domains.run.gate import approve_merge
 from ndf.domains.run.outside import Answer, Behind, Conflict, Failed
+from ndf.domains.run.pr_text import Part
 from ndf.domains.worktree import deps
 from ndf.testing import means
 from ndf.testing.scoped import SCOPE_KEY
@@ -198,10 +200,11 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         raise Failed("AI が何も変えなかった")
     git.run("push", data["remote"], data["branch"])
     if "pr" not in data:
-        note = f"Docs: {data['docs']}\n\n" if data.get("docs_asked") else ""
+        note = f"Docs: {pr_text.docs_line(data['docs'])}\n\n" if data.get("docs_asked") else ""
         mode = f"Mode: {data['mode']}（{data['mode_reason']}）\n\n" if "mode" in data else ""
-        told = f"{data['summary']}\n\n{material.pr_note(data)}{debt.metrics_note(job)}"
-        body = f"{_issue_line(job)}{told}{mode}{reviews.review_note(data)}{note}{_close_line(job)}\n"
+        told = [Part(f"{data['summary']}\n\n"), Part(material.pr_note(data)), Part(debt.metrics_note(job))]
+        shown = [Part(mode), Part(reviews.review_note(data)), Part(note)]
+        body = pr_text.within_limit([Part(_issue_line(job), keep=True), *told, *shown, Part(f"{_close_line(job)}\n", keep=True)])
         job.save(pr=job.outside.create_pr(data["branch"], data["base"], data["title"], body))
         job.say(f"PR #{data['pr']} を出した")
 
@@ -283,7 +286,8 @@ def _pick_onto(job: Job, target: str) -> dict[str, str]:
 
 def _verify_body(job: Job, target: str) -> str:
     moved = f"{job.data['branch']}（PR #{job.data['pr']}）のコミットを {target} の上へ移した。"
-    return f"{_issue_line(job)}{job.data['summary']}\n\n{moved}\n\nRefs #{job.number}\n"
+    tail = Part(f"{moved}\n\nRefs #{job.number}\n", keep=True)
+    return pr_text.within_limit([Part(_issue_line(job), keep=True), Part(f"{job.data['summary']}\n\n"), tail])
 
 
 def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
