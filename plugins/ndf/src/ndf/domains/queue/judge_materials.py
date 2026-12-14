@@ -32,6 +32,12 @@ def open_blockers(issue: Mapping[str, Any]) -> int:
     return int(summary["blocked_by"]) if summary else 0
 
 
+def sub_issues(issue: Mapping[str, Any]) -> dict[str, int]:
+    """Issue の一覧の 1 件の、子の Issue の数（`total`）と、そのうち閉じた数（`completed`）。"""
+    summary = issue.get("sub_issues_summary")  # 集計を返さない GitHub では、子の Issue が無いとみなす
+    return {k: int(summary[k]) if summary else 0 for k in ("total", "completed")}
+
+
 def facts_selection(number: int) -> str:
     """Issue 1 件の題と blocked by の相手の、GraphQL の選択（`GitHub.aliased` へ渡す）。"""
     return f"issue(number: {number}) {{ title blockedBy(first: 50) {{ nodes {{ number state html_url: url }} }} }}"
@@ -164,6 +170,7 @@ def open_issues(
             "body": head(i["body"]),
             "progress": leftover.progress_of(i["body"]),
             "blocked_by": open_blockers(i),
+            "sub_issues": sub_issues(i),
         }
         if (filer := filed_from(labels)) is not None:  # ほかのリポジトリが NDF の不具合として起票した Issue（#5897）
             foreign.append({"issue": i["number"], "from": filer, "at": i["created_at"]})

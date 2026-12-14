@@ -49,7 +49,7 @@
     "queue": {
       "type": "array",
       "items": {"type": "integer"},
-      "description": "新しい待ち行列。先頭から ndf run で流す。流している Issue・閉じる Issue・人に問う Issue は入れない。止まった Issue を実行し直すならここへ入れる"
+      "description": "新しい待ち行列。先頭から ndf run で流す。流している Issue・閉じる Issue・人に問う Issue・ndf run で終えられない Issue（子の Issue を持つ・変える所が別のリポジトリだけにある）は入れない。止まった Issue を実行し直すならここへ入れる"
     },
     "ask": {
       "type": "array",

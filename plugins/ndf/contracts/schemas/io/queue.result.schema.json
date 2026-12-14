@@ -74,6 +74,13 @@
               }
             }
           },
+          "holder": {
+            "type": "object",
+            "description": "--status の locked: ロックを持つマシンの名前・今の工程・最後に進んだ時刻（ISO 8601）。工程と時刻は、前のバージョンの NDF が掛けたロックなら null",
+            "additionalProperties": false,
+            "required": ["machine", "step", "progressed_at"],
+            "properties": {"machine": {"type": "string"}, "step": {"type": ["string", "null"]}, "progressed_at": {"type": ["string", "null"]}}
+          },
           "since": {"type": ["string", "null"], "description": "release: 前のバージョン（タグ。無ければ最初のコミット）。測れなければ null"},
           "lines": {"type": ["integer", "null"], "description": "release: 前のバージョンからの変更の量（行）。測れなければ null"},
           "pulls": {"type": "array", "description": "release: 前のバージョンから入る PR（number・title）"},
