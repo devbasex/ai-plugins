@@ -27,8 +27,9 @@ BASE_RED = "base_red"
 
 
 def initial() -> dict[str, Any]:
-    """計画の全体。`notified` は人へ知らせ済みの知らせのキー（`_notices`）、`usage` はアカウントの使用率で絞っている間の値（`account_usage.throttle`）。"""
-    return {"cycle": 0, "repos": {}, "wishes": [], "judgments": [], "usd": 0.0, "notified": [], "usage": None}
+    """計画の全体。`notified` は人へ知らせ済みの知らせのキー（`_notices`）、`usage` はアカウントの使用率で絞っている間の値（`account_usage.throttle`）、
+    `events` は番号つきの事象、`idle` は流すものが無いことを事象に足した後か（`events`）。"""
+    return {"cycle": 0, "repos": {}, "wishes": [], "judgments": [], "usd": 0.0, "notified": [], "usage": None, "events": [], "idle": False}
 
 
 def new_entry() -> dict[str, Any]:
@@ -38,11 +39,11 @@ def new_entry() -> dict[str, Any]:
     `verifying` は partial で終わった確かめ待ちの Issue、`approvals` は承認を待つ Issue と材料、`answers` は渡す前の人の回答、
     `locked` は他のマシンが流している Issue とマシンの名前、`blocked` は開いた blocked by が残る Issue（#5926）。
     `name` は GitHub のリポジトリ（owner/name）、`foreign` は起票元のラベルのある Issue（#5897）、
-    `priority` はこのマシンでのリポジトリの優先（小さいほど先。無ければ None で最後。#5947）。"""
+    `priority` はこのマシンでのリポジトリの優先（小さいほど先。無ければ None で最後。#5947）、`version` は直近に測ったバージョン。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
         FAILURES: {}, REPEATED: [], VERIFYING: [], APPROVALS: [], ANSWERS: [], BASE_RED: None, "leaving": False,
-        "auth": {}, "locked": [], "blocked": [], "name": None, "foreign": [], priority.RANK: None,
+        "auth": {}, "locked": [], "blocked": [], "name": None, "foreign": [], priority.RANK: None, "version": None,
     }  # fmt: skip
 
 

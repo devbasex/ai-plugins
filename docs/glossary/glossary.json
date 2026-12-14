@@ -5166,7 +5166,7 @@
     {
       "term": "オーガナイザー",
       "context": "ndf-parallel",
-      "meaning": "--parallel <計画名> で起動した conductor の役割。レーンの承認待ちをリクエストとして受けて問うか自分で決め、回答を送る（設計の承認ではレーンのリポジトリで設計 Pull Request をマージする）。レーンの起動・再起動・監視とリリースのまとめは耐久ワークフローが行う。人との窓口は計画ごとにオーガナイザー 1 つ。リレーハブとは別。並列開発計画のまとめ役はオーケストレーターと呼ばない。開発者ごとの手元のマシンでは手元で起動しない",
+      "meaning": "--parallel <計画名> で起動した conductor の役割。レーンの承認待ちをリクエストとして受けて問うか自分で決め、回答を送る（設計の承認ではレーンのリポジトリで設計 Pull Request をマージする）。レーンの起動・再起動・監視とリリースのまとめは耐久ワークフローが行う。人との窓口は計画ごとにオーガナイザー 1 つ。リレーハブとは別。並列開発計画のまとめ役はオーケストレーターと呼ばない。開発者ごとの手元のマシンでは手元で起動しない。ndf queue では、計画を見守り、ndf queue --wait が戻るたびに利用者へ報告する会話を指す",
       "source": "docs/specifications/ndf-parallel-durable-lane-launch.md"
     },
     {
@@ -9288,6 +9288,13 @@
       "meaning": "ndf queue の計画にあるリポジトリの、空いたスロットを埋める順（1 以上の整数。小さいほど先）。`ndf queue --priority` でマシンごとに決め、ほかのマシンと共有しない。決めていないリポジトリは最後に置く。リポジトリの中の Issue の順は変えない",
       "source": "plugins/ndf/src/ndf/domains/queue/priority.py",
       "code": "priority"
+    },
+    {
+      "term": "計画の事象",
+      "context": "ndf-parallel",
+      "meaning": "ndf queue の計画に起きた変化（Issue が終わった・止まった、人に問う、バージョンを出した、流しているものが無くなったなど）を、番号の順に計画の記録へ残したもの。ndf queue --wait が前の待ちの番号より後を読み、オーガナイザーの状況報告にする",
+      "source": "plugins/ndf/src/ndf/domains/queue/events.py",
+      "code": "events"
     },
     {
       "term": "アーキテクチャ設計書",

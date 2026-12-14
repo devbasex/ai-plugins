@@ -1,0 +1,118 @@
+"""`ndf queue --wait`: 計画を見守る会話（オーガナイザー）が背景で打ち、知らせる事象か上限の秒で戻る待ち（#5980）。
+
+計画の記録を `queue.wait` の間隔で読み直し、番号 `--after` より後に待ちを終える事象（`events.WAKE`）が出るか、計画を回すプロセスが
+居なくなれば、すぐに戻る。何も起きなければ上限の秒で戻る。上限は、会話がプロンプトのキャッシュの寿命（1 時間）の内で報告するための値で、
+戻るたびに前の待ちからの変化（番号より後のすべての事象）と、次に打つ待ち（`next`）を返す。何も進めず、外の口も読まない。
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Any, NamedTuple, Optional
+
+from ndf.contracts import limits, result
+from ndf.domains.queue import events, plan
+from ndf.domains.queue.shape import APPROVALS, RELEASE_ASK, REPEATED, VERIFYING, initial
+
+LIMIT = "queue.wait"
+# 戻った理由: 知らせる事象・上限の秒・計画を回すプロセスが居ない
+EVENT, TIMEOUT, GONE = "event", "timeout", "gone"
+# 要約に並べる事象の種類と見出し
+_LABELS = (
+    (events.RELEASED, "出したバージョン"),
+    (events.DONE, "終わった"),
+    (VERIFYING, "マージしたが確かめ待ち"),
+    (events.STUCK, "止まった"),
+    (REPEATED, "同じ失敗が続いた（原因の Issue は reason）"),
+    (events.NDF_BUG, "NDF の不具合として起票した"),
+    (events.ASKING, "人に問う"),
+)
+
+
+class Seen(NamedTuple):
+    """待ちの終わりに読んだ計画。`found` は番号 `after` より後の事象、`last` は最後の番号。"""
+
+    state: dict[str, Any]
+    found: list[dict[str, Any]]
+    after: int
+    last: int
+    why: str
+
+
+def _read(folder: Path) -> dict[str, Any]:
+    found = plan.last_cycle(folder)
+    return found.data if found is not None and found.data else initial()
+
+
+def following_wait(after: int) -> dict[str, Any]:
+    """番号 `after` の後から待つコマンド。"""
+    return result.command("queue", "--wait", "--after", str(after))
+
+
+def first_wait(folder: Path) -> dict[str, Any]:
+    """今の計画の最後の事象の後から待つ、最初の待ちのコマンド。"""
+    return following_wait(events.last_number(_read(folder)))
+
+
+def wait_events(folder: Path, after: Optional[int], alive: Callable[[], bool]) -> Seen:
+    """知らせる事象が出る・計画を回すプロセスが居なくなる・上限の秒を過ぎるのどれかまで読み直す。
+
+    `after` を省けば今の最後の番号から待つ。計画の記録が作り直されて番号が戻っていれば、今の最後の番号から待つ。"""
+    end = time.monotonic() + limits.seconds(LIMIT)
+    while True:
+        running = alive()  # 先に確かめる。居なくなる直前に書いた事象を読み落とさない
+        state = _read(folder)
+        last = events.last_number(state)
+        after = last if after is None else min(after, last)
+        found = [e for e in events.events_of(state) if e["seq"] > after]
+        if not running:
+            return Seen(state, found, after, last, GONE)
+        if any(e["kind"] in events.WAKE for e in found):
+            return Seen(state, found, after, last, EVENT)
+        if (left := end - time.monotonic()) <= 0:
+            return Seen(state, found, after, last, TIMEOUT)
+        time.sleep(min(limits.value(LIMIT, "interval"), left))
+
+
+def _item(event: Mapping[str, Any]) -> dict[str, Any]:
+    kind = "issue" if event["name"].startswith("#") else "release" if event["kind"] in (events.RELEASED, events.ASKING) else "queue"
+    repo = {} if event["repo"] is None else {"repo": event["repo"]}
+    return {"kind": kind, "name": event["name"], **repo, "result": event["kind"], "reason": event["reason"]}
+
+
+def _summary(seen: Seen, metrics: Mapping[str, Any]) -> str:
+    """利用者への短い報告にそのまま使える要約。"""
+    parts = []
+    for kind, label in _LABELS:
+        names = [e["name"] for e in seen.found if e["kind"] == kind]
+        if names:
+            parts.append(f"{label}: {' '.join(dict.fromkeys(names))}")
+    parts += [e["reason"] for e in seen.found if e["kind"] in (events.IDLE, events.PAUSED)]
+    changed = "。".join(parts) if parts else "前の待ちから変化は無い"
+    now = f"流している {metrics['running']} 件・待ち行列 {metrics['queued']} 件・回答を待つ質問 {metrics['asking']} 件"
+    gone = "計画を回しているプロセスが居ない（ndf queue --detach で回し直す）。" if seen.why == GONE else ""
+    return f"{gone}{changed}。今は{now}。この間の判断の費用 ${metrics['usd']:.2f}"
+
+
+def wait_result(tool: str, seen: Seen) -> dict[str, Any]:
+    """状況報告の結果 JSON。計画を回すプロセスが居なければ、待っても何も起きないので `next` は null。"""
+    entries = list(seen.state["repos"].values())
+    metrics = {
+        "woke_by": seen.why,
+        "after": seen.after,
+        "last_seq": seen.last,
+        "running": sum(len(e["running"]) for e in entries),
+        "queued": sum(len(e["queue"]) for e in entries),
+        "asking": sum(len(e["asks"]) + len(e[APPROVALS]) + (e[RELEASE_ASK] is not None) for e in entries),
+        "usd": round(sum(e["usd"] for e in seen.found), 4),
+    }
+    items = [_item(e) for e in seen.found if e["kind"] != events.JUDGED]
+    items += [
+        {"kind": "issue", "name": f"#{n}", "repo": main, "result": "running", "reason": None}
+        for main, entry in seen.state["repos"].items()
+        for n in entry["running"]
+    ]
+    following = None if seen.why == GONE else following_wait(seen.last)
+    return result.result(tool, result.OK, _summary(seen, metrics), items=items, metrics=metrics, next=following)

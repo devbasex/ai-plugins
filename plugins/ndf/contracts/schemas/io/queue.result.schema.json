@@ -17,25 +17,31 @@
         "cycle": {"type": "integer", "description": "--status: 最後の周の回"},
         "repos": {"type": "array", "description": "--status: 計画にあるリポジトリごとの待ち行列（repo・priority・queue・running・leaving・next_release。priority はこのマシンでの優先で、小さいほど先、決めていなければ null。leaving は外している途中で、流している ndf run が終わると消える。next_release は次のバージョンを出す見込み）"},
         "runner": {"type": ["object", "null"], "description": "--status: 計画を回しているプロセス（pid・pid_start・host・attach）。無ければ null"},
-        "usd": {"type": "number", "description": "--status: 判断の AI の費用の合計（USD）"},
+        "usd": {"type": "number", "description": "--status: 判断の AI の費用の合計（USD）。--wait: 前の待ちからの判断の AI の費用（USD）"},
         "wishes": {"type": "array", "description": "--status: 次の判断で反映する人の要望"},
         "judgments": {"type": "array", "description": "--status: 直近の判断（理由・測った値・回答・実行の失敗）。すべての判断は DBOS のステップの出力に残る"},
         "usage": {"type": ["object", "null"], "description": "--status: アカウントの使用率で同時に流す数を絞っている間の値（state は limited＝すべてのアカウントが上限で新しい ndf run を始めない・near＝すべてが ndf run の呼び出しの見込みの量を残りに入れられず減らす、slots は同時に流す数、reset_at は limited のときのいちばん早いリセットの時刻（ISO 8601。分からなければ null））。絞っていなければ null"},
-        "sent_to": {"type": "string", "description": "--ask・--leave・回っている計画へリポジトリを足したとき: メッセージを送った周の実行の ID"}
+        "sent_to": {"type": "string", "description": "--ask・--leave・回っている計画へリポジトリを足したとき: メッセージを送った周の実行の ID"},
+        "woke_by": {"type": "string", "enum": ["event", "timeout", "gone"], "description": "--wait: 戻った理由。知らせる事象が出た・上限の秒を過ぎた・計画を回しているプロセスが居ない（このときだけ next が無い）"},
+        "after": {"type": "integer", "description": "--wait: この番号より後の事象を返した"},
+        "last_seq": {"type": "integer", "description": "--wait: 最後の事象の番号。next の --after と同じ"},
+        "running": {"type": "integer", "description": "--wait: 流している Issue の数"},
+        "queued": {"type": "integer", "description": "--wait: 待ち行列の Issue の数"},
+        "asking": {"type": "integer", "description": "--wait: 人の回答を待つ質問の数"}
       }
     },
     "items": {
       "type": "array",
-      "description": "--status: 計画にある Issue と、人に問うているバージョンを出す判断（release）と、切れた認証（auth）。tmux で動かし始めたとき（--detach）はそのセッション",
+      "description": "--status: 計画にある Issue と、人に問うているバージョンを出す判断（release）と、切れた認証（auth）。tmux で動かし始めたとき（--detach）はそのセッション。--wait: 前の待ちからの事象（番号の順）と、流している Issue",
       "items": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "kind": {"enum": ["issue", "release", "session", "auth"]},
-          "name": {"type": "string", "description": "Issue の番号（#<番号>）・バージョン種別（minor・major）・セッションの名前・切れた認証の種類（gh・claude・cloud）"},
+          "kind": {"enum": ["issue", "release", "session", "auth", "queue"]},
+          "name": {"type": "string", "description": "Issue の番号（#<番号>）・バージョン種別（minor・major）・セッションの名前・切れた認証の種類（gh・claude・cloud）・出したバージョンのタグ（--wait）・計画の全体の事象は queue（--wait）"},
           "repo": {"type": "string", "description": "リポジトリのメインディレクトリ"},
-          "result": {"type": "string", "enum": ["running", "queued", "stuck", "asking", "answered", "verifying", "repeated", "started", "auth_stopped"], "description": "流している・待ち行列にある・止まって判断を待つ・人に問うている（承認待ちの Issue を含む）・人の承認の回答を ndf run へ渡す前・確かめ待ち（ndf run が partial で終わり、閉じず流し直さない）・同じ失敗が続いて流すのをやめた（name は原因の Issue）・tmux で動かし始めた・認証が切れてそのリポジトリの判断と新しい ndf run を止めている"},
-          "reason": {"type": ["string", "null"], "description": "停止理由か、人に問うている内容か、確かめ待ちの残りの受け入れ条件か、同じ失敗の種類と止まった Issue か、認証が切れた理由と直し方"},
+          "result": {"type": "string", "enum": ["running", "queued", "stuck", "asking", "answered", "verifying", "repeated", "started", "auth_stopped", "done", "released", "ndf_bug", "idle", "paused"], "description": "流している・待ち行列にある・止まって判断を待つ・人に問うている（承認待ちの Issue を含む）・人の承認の回答を ndf run へ渡す前・確かめ待ち（ndf run が partial で終わり、閉じず流し直さない）・同じ失敗が続いて流すのをやめた（name は原因の Issue）・tmux で動かし始めた・認証が切れてそのリポジトリの判断と新しい ndf run を止めている。--wait だけの語: 終わった・バージョンを出した・NDF の不具合を起票した・流しているものが無くなった・中断が済んだ"},
+          "reason": {"type": ["string", "null"], "description": "停止理由か、人に問うている内容か、確かめ待ちの残りの受け入れ条件か、同じ失敗の種類と止まった Issue か、認証が切れた理由と直し方か、--wait の事象の内容"},
           "since": {"type": ["string", "null"], "description": "release: 前のバージョン（タグ。無ければ最初のコミット）。測れなければ null"},
           "lines": {"type": ["integer", "null"], "description": "release: 前のバージョンからの変更の量（行）。測れなければ null"},
           "pulls": {"type": "array", "description": "release: 前のバージョンから入る PR（number・title）"},

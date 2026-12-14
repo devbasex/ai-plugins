@@ -68,8 +68,9 @@ def test_測る値は取得し直したデフォルトブランチの先頭ま�
 ) -> None:
     main, first, head = repo
     world, hub = _world(monkeypatch)
-    assert tuple(world.measure(str(main), None)) == (head, 0, 0) and hub.asked == []  # 初めての判断では測らない
-    assert tuple(world.measure(str(main), {"commit": first, "at": AT})) == (head, 3, 1)
+    assert tuple(world.measure(str(main), None))[:3] == (head, 0, 0) and hub.asked == []  # 初めての判断では測らない
+    _git(main.parent / "writer", "tag", "demo--v1.2.3", head)  # CD がリモートにだけ付けたタグ
+    assert tuple(world.measure(str(main), {"commit": first, "at": AT})) == (head, 3, 1, "demo--v1.2.3")
     assert hub.asked == ["repo:o/r is:pr is:merged base:main merged:>2026-12-13T00:00:00Z"]
 
 
