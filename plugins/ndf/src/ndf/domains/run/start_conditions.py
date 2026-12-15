@@ -4,7 +4,8 @@
 `ndf queue` はラベルの付いた Issue の条件を読み、揃うまで流さず、揃ったらラベルを外して流す（`queue.start_waits`）。
 人もこの形で書き、ラベルを付ければ同じに扱われる。条件は 1 行に 1 つで、全部が揃ったら着手できる:
 
-- `closed: owner/repo#番号`（`#番号` なら同じリポジトリ。Issue の URL も可）: 名指しした Issue が閉じた
+- `after: owner/repo#番号`（`#番号` なら同じリポジトリ。Issue の URL も可）: 名指しした Issue が閉じた。種類の名前を `closed` にしないのは、
+  GitHub が PR の本文やコミットのメッセージの `closed: #番号` を Issue を閉じる指示（closing keywords）と読むため（#6229）
 - `count: \\`検索\\` >= 件数`: GitHub の Issue の検索の件数がしきい値に達した（`repo:` などの絞りが無ければこのリポジトリに絞る）
 - `human: 人がすること`: 人が行頭のチェックを付けた（`- [x] human: …`）か、本文の `## 進行` を書いた
 
@@ -25,7 +26,7 @@ HEADING = "## 着手の条件"
 # 条件待ちの目印のラベル。`ndf run` と人が付け、条件が揃ったら `ndf queue` が外す
 LABEL = f"{identity.FIXED_WORDS['workflow_namespace']}: waiting"
 # 条件の種類: 名指しした Issue が閉じた・検索の件数が達した・人の作業が済んだ
-CLOSED, COUNT, HUMAN = "closed", "count", "human"
+AFTER, COUNT, HUMAN = "after", "count", "human"
 # 件数の比べ方
 COMPARE: dict[str, Callable[[int, int], bool]] = {
     ">=": operator.ge,
@@ -38,7 +39,7 @@ COMPARE: dict[str, Callable[[int, int], bool]] = {
 _SCOPED = re.compile(r"(?:^|\s)(?:repo|org|user):")
 _SECTION = re.compile(rf"^{re.escape(HEADING)}[ \t]*\n(.*?)(?=^## |\Z)", re.MULTILINE | re.DOTALL)
 _LINE = re.compile(r"^\s*[-*]\s+(?:\[([ xX])\]\s+)?(.*\S)\s*$")
-_KIND = re.compile(rf"^({CLOSED}|{COUNT}|{HUMAN}):\s*(.*)$")
+_KIND = re.compile(rf"^({AFTER}|{COUNT}|{HUMAN}):\s*(.*)$")
 _REF = re.compile(r"^(?:https://github\.com/([\w.-]+/[\w.-]+)/issues/|([\w.-]+/[\w.-]+)#|#)(\d+)$")
 _COUNT = re.compile(rf"^`([^`]+)`\s*({'|'.join(re.escape(op) for op in sorted(COMPARE, key=len, reverse=True))})\s*(\d+)$")
 
@@ -59,13 +60,13 @@ def _search_count(rest: str) -> Optional[dict[str, Any]]:
     return None if found is None else {"query": found[1].strip(), "op": found[2], "threshold": int(found[3])}
 
 
-_READ: dict[str, Callable[[str], Optional[dict[str, Any]]]] = {CLOSED: _named_issue, COUNT: _search_count, HUMAN: lambda rest: {}}
+_READ: dict[str, Callable[[str], Optional[dict[str, Any]]]] = {AFTER: _named_issue, COUNT: _search_count, HUMAN: lambda rest: {}}
 
 
 def condition_of(line: str) -> Optional[dict[str, Any]]:
     """条件の 1 行（`- ` か `* ` で始まる）を条件にする。箇条でなければ None。形の読めない行は、その文の `human` にする。
 
-    どの条件も `kind`・`text`（チェックを除いた行の文）・`checked`（行頭のチェックが付いているか）を持ち、`closed` は `repo`
+    どの条件も `kind`・`text`（チェックを除いた行の文）・`checked`（行頭のチェックが付いているか）を持ち、`after` は `repo`
     （同じリポジトリなら None）と `number`、`count` は `query`・`op`・`threshold` を足す。"""
     found = _LINE.match(line)
     if found is None:

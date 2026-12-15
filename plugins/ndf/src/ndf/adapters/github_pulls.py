@@ -47,14 +47,17 @@ def closing_keyword_issues(body: str, repo: str) -> list[int]:
     """本文の closing keywords が指す、リポジトリ `repo`（`<所有者>/<リポジトリ>`）の課題の番号（出た順・重複なし）。"""
     out: list[int] = []
     for m in CLOSING.finditer(body):
-        ref = m.group(1)
-        where, _sep, number = ref.rpartition("/issues/") if "/issues/" in ref else ref.rpartition("#")
-        owner_repo = where.removeprefix(GITHUB_URL).removeprefix("http://github.com/")
-        if owner_repo and not same_repo(owner_repo, repo):
-            continue
-        if int(number) not in out:
-            out.append(int(number))
+        number = issue_number_in(m.group(1), repo)
+        if number is not None and number not in out:
+            out.append(number)
     return out
+
+
+def issue_number_in(ref: str, repo: str) -> Optional[int]:
+    """closing keywords の指し先 `ref`（`#番号`・`<所有者>/<リポジトリ>#番号`・Issue の URL）の番号。ほかのリポジトリを指すなら None。"""
+    where, _sep, number = ref.rpartition("/issues/") if "/issues/" in ref else ref.rpartition("#")
+    owner_repo = where.removeprefix(GITHUB_URL).removeprefix("http://github.com/")
+    return None if owner_repo and not same_repo(owner_repo, repo) else int(number)
 
 
 # 一覧の 1 ページの件数（REST と GraphQL の上限。ページ数の上限は contracts/limits/ の github.check-runs・github.list-pages）
