@@ -124,6 +124,17 @@ def test_create_warns_when_fetch_fails(main_repo: Path, run_git: Callable) -> No
     assert got.start_ref == "origin/develop" and len(got.warnings) == 1
 
 
+def test_create_fetches_past_a_stale_tracking_branch_under_the_same_name(main_repo: Path, run_git: Callable) -> None:
+    """origin で消えた docs/x の追跡参照が手元に残り、origin に docs ができても、取得が落ちず新しい docs を取る（#6141）。"""
+    run_git(main_repo, "push", "-q", "origin", "HEAD:refs/heads/docs/x")
+    origin = main_repo.parent / "origin.git"
+    run_git(origin, "branch", "-D", "docs/x")
+    run_git(origin, "branch", "docs", "develop")
+    assert run_git(main_repo, "for-each-ref", "refs/remotes/origin/docs/") != ""
+    got = create.create(main_repo, "feat/docs")
+    assert got.warnings == [] and run_git(main_repo, "rev-parse", "origin/docs").strip() == run_git(main_repo, "rev-parse", "HEAD").strip()
+
+
 def test_list_only_dev_worktrees(main_repo: Path) -> None:
     create.create(main_repo, "feat/a")
     items = repo.dev_worktrees(main_repo.resolve(), Git(main_repo).worktrees())
