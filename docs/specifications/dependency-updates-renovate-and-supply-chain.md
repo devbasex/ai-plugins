@@ -165,7 +165,7 @@ NDF は下限より古い外部 CLI（`gh`・`claude`・`codex`）を起動し�
 | 9 | （欠番） | mcp-serena が自分の lock を持たなくなり、`ruamel-yaml` を `plugins/ndf` とそろえる規則は要らなくなった。3 も同じ理由で欠番 |
 | 10 | `astral-sh/uv`（`UV_VERSION` の 2 か所） | `groupName: "uv のインストーラ"`。`postUpgradeTasks` に `python3 scripts/plugin-deps.py uv-pin`（`executionMode: "branch"`）を置き、インストーラの sha256 を 2 か所へ書き直す |
 | 11 | `matchUpdateTypes: ["lockFileMaintenance"]` | `prPriority: 0`。lock ごとに 1 本で、通常の更新と別の承認の行 |
-| 12（足すときだけ） | 脆弱性の例外 | 種類 `脆弱性の例外`・相手 `<勧告の ID>`・制約 `<パッケージ>==<バージョン>`・見直す日（外す日）、`enabled: false`。`age` がこの組だけを 7 日の外として通す |
+| 12（足すときだけ） | 脆弱性の例外（今は `image-size`。#6077） | 種類 `脆弱性の例外`・相手 `<勧告の ID>`・制約 `<パッケージ>==<バージョン>`・見直す日（外す日）、`enabled: false`。`age` がこの組だけを 7 日の外として通す |
 
 固定と対象の外の規則の `description` は次の 5 行の配列である（未知のキーは Renovate の検証で落ちるため、欄は行で持つ）。
 `見直す日` は ISO の日付で、`scripts/plugin-deps.py` の `read_holds` が読む。行の順が違うか欄が欠ければ `config_broken` で止まる。

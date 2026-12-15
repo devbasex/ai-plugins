@@ -12,7 +12,7 @@ version = "0"
 requires-python = ">=3.11"
 dependencies = [
     "dbos==3.4.0",
-    "filelock==4.2.10",
+    "filelock==4.3.3",
     "githubkit==0.17.1",
     "httpcore==1.0.9",  # 使用率の API の往復全体の期限を、httpcore の転送の層（network_backend）で縛る（#3864 の決定 4）
     "httpx==0.28.1",
@@ -27,7 +27,7 @@ dependencies = [
     "referencing==0.37.0",  # 見本の突き合わせ（samples）の参照の解決で、jsonschema の既定の外部取得を使わない registry を渡す（#3687）
     "ruamel-yaml==0.19.1",
     "ruff==0.17.5",  # 兆候の規則の一部を ruff で数える（docs/specifications/ndf-rebuild-data-and-smells.md の決定 36）
-    "semver==3.1.1",
+    "semver==3.2.1",
     "sqlalchemy==2.1.8",  # ジャーナル ndf_runs と DB 側のキーのロック（core/durable.py）。DBOS も同じバージョンを使う
     "tabulate==0.10.0",
     "tenacity==9.2.1",

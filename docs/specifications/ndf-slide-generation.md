@@ -113,7 +113,7 @@ NDF が持つ。
 | `lib/script-time.js` | `readScript` で台本を読み、ページごとと合計の字数・尺・配分秒数を表か JSON で出す |
 | `build-deck.js`（見本） | 表紙・章扉・本編（表と注）の 3 ページを作る。写した後に資料の中身へ書き換える出発点 |
 | `script.md`（見本） | 表紙と本編の 2 ページの台本。章扉の区切りを持たない |
-| `package.json`・`package-lock.json` | pptxgenjs `4.0.1`（MIT）を固定する。資料へ写して `npm ci` で入れる |
+| `package.json`・`package-lock.json` | pptxgenjs `4.0.1`（MIT）を固定する。pptxgenjs が求める image-size 1.x には直る版の無い脆弱性があるため、`overrides` で `2.1.0` に上げる（#6077）。資料へ写して `npm ci` で入れる |
 | `google-workspace/scripts/slides-thumbnails.py` | Google Slides の全ページの ID を取り、ページごとのサムネイルを PNG で保存し、結果 JSON で保存先を返す |
 | `google-workspace/scripts/gws_common.py` | gws の出力の末尾の切り出し（20 行）と、`stopped` の結果を出して終える関数 |
 

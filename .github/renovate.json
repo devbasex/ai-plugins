@@ -15,7 +15,7 @@
     "enabled": true,
     "title": "依存の一覧",
     "autoclose": true,
-    "header": "上げたい行にチェックを入れると、次の定時（月曜 09:00 JST）か手動の実行（Renovate のワークフローの workflow_dispatch）で PR になる。すぐにほしいときは手動の実行を打つ。\n\n固定と対象の外（.github/renovate.json の規則。遅れではない）:\n\n- 固定: httpx 0.28.1（相手の制約・相手 githubkit 0.17.1・見直す日 2027-02-19）\n- 固定: dbos（対象の外・相手 C1+ の続き（#3285 の追補）・見直す日 2027-02-19）\n"
+    "header": "上げたい行にチェックを入れると、次の定時（月曜 09:00 JST）か手動の実行（Renovate のワークフローの workflow_dispatch）で PR になる。すぐにほしいときは手動の実行を打つ。\n\n固定と対象の外（.github/renovate.json の規則。遅れではない）:\n\n- 固定: httpx 0.28.1（相手の制約・相手 githubkit 0.17.1・見直す日 2027-02-19）\n- 固定: dbos（対象の外・相手 C1+ の続き（#3285 の追補）・見直す日 2027-02-19）\n- 固定: image-size（脆弱性の例外・相手 GHSA-5p2g-fcmc-qvqq・GHSA-w3rx-r6r6-pgpr・見直す日 2027-02-19）\n"
   },
   "dependencyDashboardApproval": true,
   "pep621": {
@@ -123,6 +123,17 @@
         "理由: DBOS を上げるのは C1+ の続きの持ち分で、ここでは上げない（決定 7）"
       ],
       "matchPackageNames": ["dbos"],
+      "enabled": false
+    },
+    {
+      "description": [
+        "種類: 脆弱性の例外",
+        "相手: GHSA-5p2g-fcmc-qvqq・GHSA-w3rx-r6r6-pgpr",
+        "制約: image-size==2.1.0",
+        "見直す日: 2027-02-19",
+        "理由: pptxgenjs 4.0.1（最新）が image-size ^1.2.1 を求め、直った 2.0.3 以上へ上がらないため、スライドのテンプレートの overrides で上げる（#6077）。pptxgenjs が直った版を求めるようになったら overrides と一緒に外す"
+      ],
+      "matchPackageNames": ["image-size"],
       "enabled": false
     },
     {
