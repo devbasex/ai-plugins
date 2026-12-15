@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 from ndf.adapters import claude_usage
 from ndf.contracts import limits
-from ndf.domains.relay import accounts, wrapper_fetch
+from ndf.domains.relay import account_renewal, accounts, wrapper_fetch
 
 T0 = 1_795_000_000.0
 RETRY = limits.seconds("relay.usage-busy-retry")
@@ -112,3 +112,21 @@ def test_c8_the_first_forced_refetch_reuses_a_success_after_the_asked_time(tmp_p
     host.fetcher.put(accounts.FetchTarget(tmp_path, "work1", "g1"), T0, force=True)
     host.run_jobs()
     assert host.fetcher.results() == [("work1", None)]
+
+
+def test_6146_the_reason_a_token_cannot_be_renewed_is_told_once_until_it_recovers(tmp_path, monkeypatch):
+    error = account_renewal.Trouble("refresh_error", False)
+    results = iter([error, error, None, error])
+    monkeypatch.setattr(account_renewal, "keep_fresh", lambda target, gate: next(results))
+    host = _Host(tmp_path, _Fetch(), [])
+    said: list[str] = []
+    host._say = said.append
+    counts = []
+    for _ in range(4):
+        host.fetcher.put(accounts.FetchTarget(tmp_path, "work1", "g1"), T0)
+        host.run_jobs()
+        host._drain_fetch()
+        counts.append(len(said))
+    assert counts == [1, 1, 1, 2]
+    assert said[0] == wrapper_fetch.RENEWAL_LINE.format(name="work1", why=error.why("work1"))
+    assert host.logged[0] == {"kind": "token_renewal_failed", "account": "work1", "reason": "refresh_error"}

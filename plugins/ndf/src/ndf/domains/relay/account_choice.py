@@ -40,6 +40,7 @@ from ndf.domains.relay import (
     account_dir,
     account_effective,
     account_lease,
+    account_renewal,
     accounts,
     claude_args,
     key_helper,
@@ -885,6 +886,9 @@ def target_env(env: Mapping[str, str], target: str, store: Path, state_dir: Path
     acc = loaded(store).get(target)
     if acc is None:
         return "not_registered"
+    stale = account_renewal.before_launch(store, target, acc.generation)
+    if stale is not None:
+        return stale
     prepared = account_dir.prepare(store, target, env, launch_of(env, store, state_dir, acc, cwd, argv))
     if not prepared.ok:
         return str(prepared.reason)

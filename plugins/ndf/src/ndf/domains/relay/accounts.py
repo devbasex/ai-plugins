@@ -32,7 +32,7 @@ import httpx
 from ndf.adapters import claude_usage, http
 from ndf.contracts import facts, limits
 from ndf.core import places
-from ndf.domains.relay import account_decide, account_dir, account_files, account_registry, fetch_token, signals
+from ndf.domains.relay import account_decide, account_dir, account_files, account_registry, fetch_token, shared_lock, signals
 from ndf.domains.relay.fetch_gate import FetchGate as FetchGate
 
 NAME_RE = signals.NAME_RE
@@ -383,12 +383,12 @@ def due_at(fetch: Path, interval: float, tried: Optional[float]) -> float:
 # ---------------------------------------------------------------- 取得の本体とトークンの更新（決定 4・I16）
 
 NOT_LOCAL = account_dir.NOT_LOCAL
-_KEPT = "kept_in_pending"  # 更新の結果。成功の応答を項目へ書けず保留に残した（返った `claudeAiOauth` は保留のもの）
-_GO_ON = ("ok", "fresh", _KEPT)  # 更新の結果のうち、返った `claudeAiOauth` で続けるもの
+KEPT = "kept_in_pending"  # 更新の結果。成功の応答を項目へ書けず保留に残した（返った `claudeAiOauth` は保留のもの）
+_GO_ON = ("ok", "fresh", KEPT)  # 更新の結果のうち、返った `claudeAiOauth` で続けるもの
 _UNRECORDED = "unrecorded"  # 送る直前に `at` を書けず GET を送らなかった（取得の記録を書かない）
 # 更新は成功したが新しい資格情報を認証ファイルにも保留にも残せなかった。GET を送らず取得の記録の `error` に書く
 # （成功として記録しない。次の更新は旧い組で試し、取り消されていれば `needs_relogin` が立つ）
-_UNSAVED = "unsaved"
+UNSAVED = "unsaved"
 _HELD = ("unwritable", "untrusted")  # 保留を当てずに残し、同じ元の組で更新しない `apply_pending_read` の結果
 # 期限のあるゲートの開始の判定か `halt` が更新を拒み、POST も `needs_relogin` の記録もしなかった（#5215 の決定 6・10）。
 # `skipped` と違い、呼び手は元のトークンで GET へ進まない
@@ -664,7 +664,7 @@ def _stop_after_refresh(result: str) -> Optional[str]:
     """更新の結果のうち、GET を打たずに終える理由の符号。元のトークンか返ったトークンで続けるなら None。"""
     if result in ("changed", "rejected", "rejected_in_use"):
         return "token"
-    if result in ("reregistered", NOT_LOCAL, _UNSAVED):
+    if result in ("reregistered", NOT_LOCAL, UNSAVED):
         return result
     return None
 
@@ -672,7 +672,7 @@ def _stop_after_refresh(result: str) -> Optional[str]:
 def _refresh_or_stop(f: _Fetch, o: Mapping[str, Any]) -> Union[claude_usage.Usage, tuple[str, Optional[dict[str, Any]]], None]:
     """`o` のトークンを更新し、GET を打たずに終えるなら理由の `Usage` を、続けるなら更新の (結果, 返った `claudeAiOauth`) を返す。
     期限か中断で更新を始めなかったら None（元のトークンで GET へ進まない）。"""
-    result, new = _refresh(f.target, o["accessToken"], f.gate, f.options)
+    result, new = refresh_token(f.target, o["accessToken"], f.gate, f.options)
     if result == REFRESH_HALTED:
         return None  # 期限か中断で更新を始めなかった。`http-401` を記録しない
     stop = _stop_after_refresh(result)
@@ -681,10 +681,16 @@ def _refresh_or_stop(f: _Fetch, o: Mapping[str, Any]) -> Union[claude_usage.Usag
     return result, new
 
 
+def refresh_margin(target: FetchTarget) -> float:
+    """アクセストークンの残りがこの秒以下なら更新する。ファイルに置くアカウントは、claude が自分で更新するより前に始める（#6146）。"""
+    in_file = shared_lock.in_file(account_registry.account_dir(target.store, target.name))
+    return limits.seconds("relay.file-token-margin" if in_file else "relay.token-margin")
+
+
 def _get_with_refresh(f: _Fetch, o: dict[str, Any]) -> Optional[claude_usage.Usage]:
     """(4)・(5) 期限間近なら更新してから GET し、401 なら更新を 1 度だけ試して打ち直す。停止で送らなければ None。"""
     exp = fetch_token.expires(o)
-    if exp is None or exp - f.clock() <= limits.seconds("relay.token-margin"):
+    if exp is None or exp - f.clock() <= refresh_margin(f.target):
         refreshed = _refresh_or_stop(f, o)
         if not isinstance(refreshed, tuple):
             return refreshed
@@ -692,7 +698,7 @@ def _get_with_refresh(f: _Fetch, o: dict[str, Any]) -> Optional[claude_usage.Usa
         spare = None
         if result in _GO_ON and new is not None:
             # 保留に残した新しいトークンは、項目のトークンが使える間は先に送らず、項目のトークンが拒まれたときに送る
-            o, spare = ((fetch_token.token_to_send(o, new, f.clock()) or new), new) if result == _KEPT else (new, None)
+            o, spare = ((fetch_token.token_to_send(o, new, f.clock()) or new), new) if result == KEPT else (new, None)
         return _send_or_spare(f, o, spare)
     status, got = _send(f, o)
     if status != 401:
@@ -780,10 +786,11 @@ def _refresh_lock(config_dir: Path) -> Iterator[bool]:
         yield got
 
 
-def _refresh(
+def refresh_token(
     target: FetchTarget, seen: str, gate: FetchGate, options: FetchOptions = FetchOptions()
 ) -> tuple[str, Optional[dict[str, Any]]]:
-    """動いていないアカウントのトークンを 1 回更新する（I16）。取得の排他の中で、登録の排他の外から呼ぶ。
+    """動いていないアカウントか、資格情報をファイルに置くアカウントのトークンを 1 回更新する（I16、#6146）。取得の排他の中で、
+    登録の排他の外から呼ぶ。
 
     返りは `(結果, claudeAiOauth)` で、`claudeAiOauth` は `ok`・`fresh`・`kept_in_pending`（項目へ書けず保留に残した）のときだけ。`seen` は取得が読んだアクセストークン。
     更新の排他と「更新の途中」の予約は、POST の往復と (3) の書き込みの間も持ち、最後に放す。
@@ -821,8 +828,8 @@ def _refresh_begin(f: _Fetch, seen: str, held: ExitStack) -> Union[_Begun, tuple
 def _refresh_check(f: _Fetch, seen: str, held: ExitStack) -> Union[_Begun, tuple[str, Optional[dict[str, Any]]]]:
     if not _same_generation(f):
         return "reregistered", None
-    if account_dir.in_use(f.store, f.name):
-        return "skipped", None  # 動いている claude が自分で更新する
+    if account_dir.in_use(f.store, f.name) and not shared_lock.in_file(account_registry.account_dir(f.store, f.name)):
+        return "skipped", None  # 動いている claude が自分で更新する（ファイルに置くアカウントは NDF が更新する）
     ready = _ready(f)
     if ready is HELD_PENDING:
         return REFRESH_HALTED, None
@@ -851,6 +858,8 @@ def _refresh_due(f: _Fetch, local: account_dir.Local, seen: str) -> Union[_Begun
     if o.get("accessToken") != seen and fetch_token.live(o, at):
         return "fresh", o  # 読み直した別の期限内のトークン
     if account_dir.refresh_dead(o, at):
+        if account_dir.in_use(f.store, f.name):
+            return "rejected_in_use", None  # 動いている claude で `/login` し直せるので `needs_relogin` を立てない
         done = _relogin_gated(f)
         return done if done is not None else (REFRESH_HALTED, None)
     if not account_files.refresh_fits(_target(f), auth[0]):  # `fetch_token.oauth_in` が通ったので auth は組
@@ -939,8 +948,8 @@ def _keep(local: account_dir.Local, f: _Fetch, before: dict[str, Any], new: dict
     `write_pending` は `local` の実体の設定ディレクトリにだけ書き、元の `claudeAiOauth`（`before`）のハッシュを添える。
     保留も書けなければ `unsaved`。"""
     if account_dir.write_pending(local, f.generation, before, new):
-        return _KEPT, new
-    return _UNSAVED, None
+        return KEPT, new
+    return UNSAVED, None
 
 
 def _reread(f: _Fetch, before: dict[str, Any], new: dict[str, Any]) -> tuple[str, Optional[dict[str, Any]]]:
