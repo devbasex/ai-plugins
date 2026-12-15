@@ -15,7 +15,7 @@
 | `release` の [form-document.md](../../release/references/form-document.md)・[form-page.md](../../release/references/form-page.md)・[form-spreadsheet.md](../../release/references/form-spreadsheet.md) | 区切り（ページ・シートの単位） | 手順 1（文書形式が当たるとき） |
 | [decision-request](../../decision-request/SKILL.md) | 判断を求める前に示す 5 項目 | 手順 2（目的が決議リクエスト・議論） |
 | [document-sources](../../document-sources/SKILL.md) | 出典のセクションと区別の語 | 手順 2（出典のセクションを末尾に保つ）・手順 3（区別の語を消さない） |
-| [investigation-rules](../../investigation-rules/SKILL.md) | 否定の結論に探した跡を示す | 手順 3（目的が作業レポート） |
+| [problem-solving の negative-claims.md](../../problem-solving/references/negative-claims.md) | 否定の結論に探した跡を示す | 手順 3（目的が作業レポート） |
 | [document-systems](../../document-systems/SKILL.md)・[google-workspace](../../google-workspace/SKILL.md) | 保存先からの取得と投稿 | 手順 0 の前（ソースが保存先にあるとき、取得だけ）。投稿は読まない（組み直しの外） |
 | [notion-writing](../../notion-writing/SKILL.md) | Notion の記法と、子ページを消さない編集 | 手順 2・3（ソースが Notion の記法のとき）。投稿は読まない |
 | [layout-review](../../layout-review/SKILL.md) | 生成物の版面 | 読まない（生成の後の工程）。報告の「呼び出し先」に書く |

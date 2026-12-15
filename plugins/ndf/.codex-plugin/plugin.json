@@ -1,7 +1,7 @@
 {
   "name": "ndf",
   "version": "12.3.10",
-  "description": "Codex plugin (v12.3.10): 42 focused NDF skills for PR/review workflows, cross-review, Docker container access, external AI delegation (Codex/agy), and optional Slack completion notifications.",
+  "description": "Codex plugin (v12.3.10): 39 focused NDF skills for PR/review workflows, cross-review, Docker container access, external AI delegation (Codex/agy), and optional Slack completion notifications.",
   "skills": [
     "./skills/backlog-refinement",
     "./skills/cherry-pick-pr",
@@ -20,9 +20,7 @@
     "./skills/document-systems",
     "./skills/estimate",
     "./skills/external-ai",
-    "./skills/fix",
     "./skills/google-workspace",
-    "./skills/investigation-rules",
     "./skills/launch-config",
     "./skills/layout-review",
     "./skills/logging-guidelines",
@@ -33,7 +31,6 @@
     "./skills/out-of-scope",
     "./skills/pr",
     "./skills/pr-review",
-    "./skills/pr-tests",
     "./skills/problem-solving",
     "./skills/qa-security-scan",
     "./skills/quality-gates",

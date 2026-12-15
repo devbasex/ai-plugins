@@ -238,6 +238,6 @@ ndf cross-review run --pr <PR> --base <マージ先のブランチ> [--worktree 
 ## 関連
 
 - `/ndf:pr-review` — 単発レビュー
-- `/ndf:fix` — 指摘の振り分けと修正
+- `/ndf:pr-review --fix` — 指摘の振り分けと修正（基準は `pr-review` の `references/review-comments.md`）
 - `/ndf:external-ai` — codex / agy / kiro の CLI 呼び出し手順
 - `/ndf:out-of-scope` — 範囲外と判断した指摘の起票

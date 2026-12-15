@@ -1,11 +1,13 @@
 ---
 name: pr-review
-description: "Review a PR diff, or the branch diff with --branch, and post an approve or request-changes verdict. Use when reviewing a PR（PRレビュー・マージ前チェック・セルフレビュー）."
-argument-hint: "[PR番号 | --branch] [AIエージェント(codex|agy)] [--focus AREA]"
+description: "Review a PR or branch diff and post a verdict, or with --fix resolve its review comments. Use when reviewing a PR or responding to review feedback（PRレビュー・マージ前チェック・セルフレビュー・PRコメント対応・PRレビュー修正・Resolveして）."
+argument-hint: "[PR番号 | --branch] [AIエージェント(codex|agy)] [--focus AREA] | --fix [PR番号] [--classify-only] [--severity-min critical|major]"
 effort: high
 allowed-tools:
   - Bash
   - Read
+  - Edit
+  - Write
   - Glob
   - Grep
 ---
@@ -13,6 +15,10 @@ allowed-tools:
 # コードレビューコマンド
 
 PR 差分、または `--branch` 指定時は現在のブランチの差分を、専門家としてレビューする。
+
+**`--fix` を付けたとき（PR に付いたレビューの指摘に対応するとき）は、レビューをせず
+[references/review-comments.md](references/review-comments.md) の基準と手順で、指摘を振り分けて直し、返信して決着させる。**
+`--fix` の後の引数（PR 番号・`--classify-only`・`--severity-min`）はその文書の「引数」に従う。
 
 ## 引数
 
@@ -40,7 +46,7 @@ PR 差分、または `--branch` 指定時は現在のブランチの差分を�
 | 判定 | `APPROVE` / `REQUEST_CHANGES` / `COMMENT` | 判定を出さず改善提案を返す |
 | 用途 | PR 作成後のレビュー | PR 作成前のセルフレビュー |
 
-**どちらのモードでもコード修正は行わない**（分析と指摘のみ。修正は `/ndf:fix`）。
+**どちらのモードでもコード修正は行わない**（分析と指摘のみ。修正は `--fix`）。
 
 ## 観点
 
@@ -131,11 +137,11 @@ PR 差分、または `--branch` 指定時は現在のブランチの差分を�
 
 ### 重要度
 
-| 重要度 | 定義 | 後工程（`/ndf:fix`）の扱い |
+| 重要度 | 定義 | 指摘への対応（`--fix`）での扱い |
 |---|---|---|
 | `critical` | セキュリティ・データ破損・本番障害につながる | **必ず自動修正** |
 | `major` | 保守性・性能・仕様逸脱の重要問題 | **必ず自動修正** |
-| `minor` | 改善推奨（マージを止めない） | **直さず**、見送りの返信を付けて閉じる（`waived`）。中身が指摘の基準（`/ndf:fix` の「重要度の判定」）に当たれば `major` 以上として直す |
+| `minor` | 改善推奨（マージを止めない） | **直さず**、見送りの返信を付けて閉じる（`waived`）。中身が指摘の基準（[review-comments.md](references/review-comments.md) の「重要度の判定」）に当たれば `major` 以上として直す |
 | `nit` | 好み・スタイル | **直さず**、見送りの返信を付けて閉じる（`waived`） |
 
 過剰な nit 量産は避ける。critical / major で対応すべき真の問題に集中すること。
@@ -188,7 +194,8 @@ gh pr review <番号> --comment --body-file <本文のファイル>           # 
 
 ## 関連
 
-- `/ndf:fix` — レビュー指摘の分類と修正対応
+- [references/review-comments.md](references/review-comments.md) — レビューの指摘の分類と修正（`--fix`）
+- [references/ci-failures.md](references/ci-failures.md) — CI の失敗の種別ごとの直し方
 - `/ndf:cross-review` — codex + agy の収束レビュー
 - `/ndf:external-ai` — 外部 CLI の起動と上限つきの待ち
 - `/ndf:logging-guidelines` — ログ設計

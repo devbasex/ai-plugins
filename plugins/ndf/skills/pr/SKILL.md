@@ -225,7 +225,7 @@ URL は最終行に生のまま置く（Markdown リンクにすると利用者�
 
 - `/ndf:cherry-pick-pr` — 環境ブランチへのcherry-pick PR
 - `/ndf:deploy` — 環境ブランチへのデプロイPR（ブランチ全体）
-- `/ndf:pr-tests` — Test Plan 自動実行
+- `/ndf:quality-gates <PR番号>` — Test Plan 自動実行
 - `/ndf:pr-review` — PR単位レビュー
 - `/ndf:merged` — マージ後のブランチ整理 / 現ブランチにベースブランチをマージ
 - `/ndf:release` — リリース。**本番系へ届く操作の承認の規則を持つ**

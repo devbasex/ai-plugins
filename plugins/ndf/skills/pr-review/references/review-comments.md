@@ -1,20 +1,7 @@
----
-name: fix
-description: "Fix actionable PR review comments, then reply and resolve each thread. Use when responding to review feedback on a PR（PRコメント対応・PRレビュー修正・Resolveして）."
-argument-hint: "[PR番号] [--classify-only] [--severity-min critical|major]"
-allowed-tools:
-  - Bash
-  - Read
-  - Edit
-  - Write
-  - Glob
-  - Grep
----
-
-# PR コメント対応コマンド
+# レビューの指摘への対応
 
 指定 PR（省略時は直前 PR）のレビューコメントを **分類 → 修正 → 返信 → Resolve** まで
-一貫して処理する。取得と集計は `gh` と `git` で行い、LLM が持つのは **指摘の振り分けと修正** である。
+一貫して処理する。利用者が「PR コメント対応」「レビューの指摘を直して」「Resolve して」と頼んだときに、`pr-review` の Skill から読む。取得と集計は `gh` と `git` で行い、LLM が持つのは **指摘の振り分けと修正** である。
 
 ## 引数
 
@@ -26,7 +13,7 @@ allowed-tools:
 | `--defer-nit` | 廃止。`nit` は常に見送るため、受け取ったら「nit は常に見送るため無視する」と知らせて続ける | — |
 
 ```
-/ndf:fix 9352 --classify-only   # まず全体像を把握したいとき
+/ndf:pr-review --fix 9352 --classify-only   # まず全体像を把握したいとき
 ```
 
 ## 起動モード
@@ -45,7 +32,7 @@ allowed-tools:
 | 単独で呼んだ | 呼んだセッションが手順 6 で送り、返信・決着・まとめの投稿を行う |
 
 `/ndf:cross-review` からの起動では、`ndf cross-review run` が渡す指示（直す指摘の id の並びと結果ファイルのパス）が
-この Skill の手順 1・5・6 に優先する。指摘ごとに直すか見送るかを決めて直し、コミットし（送らない）、指示された
+この文書の手順 1・5・6 に優先する。指摘ごとに直すか見送るかを決めて直し、コミットし（送らない）、指示された
 結果ファイルへ `{"pr": <番号>, "commit": "<最後のコミット>", "findings": [{"id": "<指摘の id>", "outcome": "fixed|deferred", "reason": "<見送った理由>"}]}`
 を書く。すべての id を載せる。振り分けの基準は下の「重要度の判定」である。
 
@@ -67,10 +54,10 @@ NDF には PR のコメントを集めて振り分けのテンプレートを作
    失敗した check は `gh run view <RUN_ID> --log-failed` でログを読む。対応の対象の全量は、未解決のスレッドと、
    レビュー本文にだけ書かれスレッドを持たない指摘の和である（レビュー結果の投稿数は使わない）。
    振り分けの基準は下の「指摘の基準」で、プロジェクトのレビューの設定（`.ndf/review.json`。形は
-   [review.schema.json](../../contracts/schemas/ndf-settings/review.schema.json)）があれば、重点（基準 3）とプロファイル
+   [review.schema.json](../../../contracts/schemas/ndf-settings/review.schema.json)）があれば、重点（基準 3）とプロファイル
    （基準・書かないもの・見送りの種類・返信）をそこから読む。設定を読めなければ、基準 1・2・4・5・6 だけで続けたことを作業完了報告へ書く。
    基準 5 で使う MVV の本文と共通原則は、呼び出し元の指示にパスがあればそのファイルを、無ければ
-   [project-mvv.md の「工程での読み方」](../development-workflow/references/project-mvv.md#工程での読み方) のコマンドで保存したファイルを読む
+   [project-mvv.md の「工程での読み方」](../../development-workflow/references/project-mvv.md#工程での読み方) のコマンドで保存したファイルを読む
 2. **指摘を振り分ける**（「重要度の判定」）。指摘ごとに `severity` / `category` / `decision`（`fixed` / `waived` /
    `deferred` / `rejected` / `separate_pr`）/ `reason` を決め、`fixed` には当たった基準の番号を、`waived` には
    見送りの種類を添える。`separate_pr` は `/ndf:out-of-scope` で起票し、番号を残す。
@@ -106,7 +93,7 @@ NDF には PR のコメントを集めて振り分けのテンプレートを作
 | 3 | このプロジェクトのレビューの重点に当たる（`.ndf/review.json` の `focus` があるときだけ） |
 | 4 | 設計の文書で、実装する人が違うものを作ってしまう食い違い |
 | 5 | プロジェクト MVV の Mission・Vision・Value に反する。または、必ず人の承認が要る操作（MVV の `P<番号>`・共通原則の `C<番号>`）に当たる（マージ先のブランチに承認済みの MVV があるときだけ） |
-| 6 | 文書の、想定した読み手に通じない文（変更に Markdown のファイルがあるときだけ）。「判断や作業を誤らせる文」だけがこの基準に当たり、直す。読みにくいだけで判断や作業を誤らせない文は基準に当たらない `minor` とし、`wording` で見送る。見分け方と直し方は [文書の書き方・直し方の基準](../../contracts/data/writing-criteria.md) にあり、単語を置き換えずに文や段落を書き直す |
+| 6 | 文書の、想定した読み手に通じない文（変更に Markdown のファイルがあるときだけ）。「判断や作業を誤らせる文」だけがこの基準に当たり、直す。読みにくいだけで判断や作業を誤らせない文は基準に当たらない `minor` とし、`wording` で見送る。見分け方と直し方は [文書の書き方・直し方の基準](../../../contracts/data/writing-criteria.md) にあり、単語を置き換えずに文や段落を書き直す |
 
 ## 重要度の判定
 
@@ -176,7 +163,7 @@ NDF には PR のコメントを集めて振り分けのテンプレートを作
 修正対象で、review 指摘と **同じ PR で一緒に修正** する。同じファイル・機能に関するものは
 1 コミットにまとめ、独立しているなら別コミットに分ける。
 
-エラー種別ごとの対応方針は [references/ci-failures.md](references/ci-failures.md) にある。
+エラー種別ごとの対応方針は [ci-failures.md](ci-failures.md) にある。
 
 ## 送るもの
 
@@ -204,5 +191,5 @@ NDF には PR のコメントを集めて振り分けのテンプレートを作
 
 ## 関連
 
-- `/ndf:pr-review` — PR / ブランチのレビュー（Approve / Request Changes 判定）
-- `/ndf:cross-review` — codex + agy の収束レビュー。内部からこの Skill を呼ぶ
+- [`pr-review` の本文](../SKILL.md) — PR / ブランチのレビュー（Approve / Request Changes 判定）と、この文書が使う重要度
+- `/ndf:cross-review` — codex + agy の収束レビュー。修正担当にこの文書の基準を使う

@@ -26,7 +26,7 @@ allowed-tools:
 | 呼び出し元 | 呼ぶ場面 |
 | --- | --- |
 | `tdd-cycle` / `refactoring` | 対象・範囲の外で不具合や直したい兆候に気づいたとき |
-| `cross-review` / `pr-review` / `fix` | 指摘を範囲外と判断したとき |
+| `cross-review` / `pr-review` | 指摘を範囲外と判断したとき |
 | `quality-gates` | 完了報告の「範囲外と判断したもの」を書くとき |
 | `problem-solving` | 根本原因がこの変更の範囲の外にあったとき |
 
