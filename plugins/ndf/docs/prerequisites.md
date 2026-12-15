@@ -26,7 +26,7 @@ NDF を初めて入れるときに、マシンに用意しておくツールの�
 | tmux | Agent Wrapper（中継）の名前つきのラッパー、`ndf run --detach`・`ndf queue`（会話と分離して動かす） | 記載なし | 名前つきのラッパーは `tmux -L ndf-lanes`、`--detach` と queue は実行ごとの専用のサーバー（`tmux -L ndf-run-<名前>`）で動く |
 | codex（Codex CLI） | cross-review・cross-refactoring の既定のレビュー役、`external-ai` | 0.122.0 | `npm install -g @openai/codex` の後に `codex login` |
 | kiro-cli | cross-review・cross-refactoring の既定のレビュー役、`external-ai` | 記載なし（2.18.0・2.24.1 で確かめた） | 認証は `kiro-cli whoami` で確かめる |
-| agy（Antigravity CLI） | cross-review で名指ししたときのレビュー役（`--include agy`） | 記載なし | 認証は `agy models` で確かめる |
+| agy（Antigravity CLI） | cross-review・cross-refactoring で名指ししたときのレビュー役（`--reviewer agy`） | 記載なし | 認証は `agy models` で確かめる |
 | gws（Google Workspace CLI） | Google Drive・Docs・Slides への書き出しと読み込み（`document-systems` の Skill の `references/google-workspace.md`） | 記載なし | `npm install -g @googleworkspace/cli`。同意を取って NDF が入れることもある |
 | node・npm | gws と codex の導入、リリースの形「スライド」（pptx の生成） | 記載なし | — |
 | docker（compose を含む） | worktree ごとのテストの環境（`ndf worktree testenv`）、`ndf run` の検査がリポジトリの compose の環境を使うとき（Issue ごとに `COMPOSE_PROJECT_NAME` を分け、終わったら消す）、`chrome-cdp` の中継 | 記載なし | `NDF_DOCKER_COMMAND` で別のコマンドに替えられる |
