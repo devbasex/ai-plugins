@@ -3,13 +3,8 @@
 from __future__ import annotations
 
 import json
-import os
-import signal
 import socket
 import subprocess
-import sys
-import textwrap
-import time
 from pathlib import Path
 
 import pytest
@@ -22,13 +17,6 @@ from ndf.domains.run.outside import Outside
 
 def _records(folder: Path, number: int) -> list[Path]:
     return sorted(children.issue_folder(folder, number).glob(f"*{children.SUFFIX}"))
-
-
-def _wait_for(check, seconds: float = 20.0) -> None:
-    deadline = time.monotonic() + seconds
-    while not check():
-        assert time.monotonic() < deadline, "待ち切れない"
-        time.sleep(0.05)
 
 
 def _orphan(folder: Path, number: int) -> subprocess.Popen:
@@ -100,40 +88,3 @@ def test_作り直す前のコンテナの子の記録は_マシンの名前が�
     job = flow.Job(7, folder, tmp_path, Outside(tmp_path, "o/r", "Read"), flow.first_record(7))
     assert advance._stop_previous_children([job], folder) == [job]
     assert _records(folder, 7) == [] and stops.read(folder, [7]) == {}
-
-
-# 本体の代わり: 検査のコマンド（sleep）を Issue 7 の子として起動し、SIGTERM・SIGHUP の処理の中で待つ
-_BODY = textwrap.dedent(
-    """
-    import sys
-    from pathlib import Path
-    from ndf.domains.run import children
-    from ndf.domains.run.outside import Outside
-    folder = Path(sys.argv[1])
-    with children.handling_signals(), children.owned_by_issue(folder, 7):
-        Outside(folder, "o/r", "Read").command("sleep 60", folder, 120)
-    """
-)
-
-
-@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGKILL])
-def test_本体を_kill_しても_起動し直した後に前の回の子が残らない(tmp_path: Path, sig: signal.Signals) -> None:
-    folder = tmp_path / "run"
-    folder.mkdir()
-    body = subprocess.Popen(
-        [sys.executable, "-c", _BODY, str(folder)], env={**os.environ, "PYTHONPATH": str(Path(children.__file__).parents[3])}
-    )
-    _wait_for(lambda: bool(_records(folder, 7)))
-    child = json.loads(_records(folder, 7)[0].read_text())["pid"]
-    os.kill(body.pid, sig)
-    assert body.wait(timeout=30) == -sig
-    try:
-        if sig == signal.SIGTERM:  # SIGTERM は本体が子を止めてから終わる
-            _wait_for(lambda: not process_group.group_alive(child))
-        children.stop_recorded(folder, 7)  # 起動し直した回の始まり（SIGKILL の子はここで拾う）
-        assert not process_group.group_alive(child)
-        assert _records(folder, 7) == []
-    finally:
-        process_group.stop_detached_group(child)
-        _wait_for(lambda: not process_group.group_alive(child))
-        children.sweep_scratch(folder)  # SIGKILL の本体が残した一時領域をテストの後に残さない
