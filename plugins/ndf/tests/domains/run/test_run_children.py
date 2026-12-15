@@ -16,7 +16,7 @@ import pytest
 from ndf import process_group
 from ndf.adapters import claude
 from ndf.core.json_files import write_json
-from ndf.domains.run import advance, children, flow
+from ndf.domains.run import advance, children, flow, lock, report, stops
 from ndf.domains.run.outside import Outside
 
 
@@ -76,6 +76,30 @@ def test_別のホストの記録は止めずに断り_cli_は止まりにする
     job = flow.Job(7, folder, tmp_path, Outside(tmp_path, "o/r", "Read"), flow.first_record(7))
     assert advance._stop_previous_children([job], folder) == []
     assert job.data["status"] == flow.STOPPED and "elsewhere" in job.data["reason"]
+    # Issue の記録は落ちた（lost）のままでも、`ndf run --status` は止まりと理由を出す（#6184）
+    lost = {**flow.first_record(7), "status": flow.RUNNING, "pid": 1, "host": "elsewhere", "updated_at": "2026-12-14T23:55:00+00:00"}
+    notes = stops.read(folder, [7])
+    assert notes[7]["kind"] == stops.FOREIGN_CHILD and notes[7]["host"] == "elsewhere"
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(report, "issue_records", lambda _folder, numbers: [lost])
+        (row,) = report.progress_rows(folder, [7], notes)
+    assert (row["result"], row["reason"]) == (flow.STOPPED, job.data["reason"])
+
+
+def test_作り直す前のコンテナの子の記録は_マシンの名前が同じなら消して_Issue_を続ける(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "run"
+    monkeypatch.setenv(lock.MACHINE_ENV, "ai-plugins-dev-1")  # 作り直しの前後で同じ値に固定したマシンの名前（#6140）
+    monkeypatch.setattr(children.socket, "gethostname", lambda: "daa2909ab3a8")  # 作り直す前のコンテナ
+    with children.owned_by_issue(folder, 7), children.launches() as started:
+        started(3350648)
+        left = _records(folder, 7)[0].read_bytes()  # コンテナと一緒に本体が消え、記録だけが残る
+    children.issue_folder(folder, 7).joinpath(f"3350648{children.SUFFIX}").write_bytes(left)
+    monkeypatch.setattr(children.socket, "gethostname", lambda: "83ba146cf5f3")  # 作り直した後のコンテナ
+    job = flow.Job(7, folder, tmp_path, Outside(tmp_path, "o/r", "Read"), flow.first_record(7))
+    assert advance._stop_previous_children([job], folder) == [job]
+    assert _records(folder, 7) == [] and stops.read(folder, [7]) == {}
 
 
 # 本体の代わり: 検査のコマンド（sleep）を Issue 7 の子として起動し、SIGTERM・SIGHUP の処理の中で待つ

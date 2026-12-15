@@ -2,9 +2,10 @@
 
 子は新しいセッション（組の番号＝子の pid）で起動するので、本体への SIGTERM・SIGKILL・Ctrl+C は子に届かない。そこで:
 
-- 子を起動した直後に、記録の保存先の `children/<Issue の番号>/<pid>.child.json` へ pid・ホスト名・時刻を書き、子が終われば消す
+- 子を起動した直後に、記録の保存先の `children/<Issue の番号>/<pid>.child.json` へ pid・ホスト名・マシンの名前・時刻を書き、子が終われば消す
   （工程を行うあいだ `owned_by_issue` で Issue を決め、`launches` の中の起動を記録する）
-- 本体が始まるとき（起動し直しを含む）、`stop_recorded` で前の回の記録に残る組を止めてから工程を始める。別のホストの記録は断る
+- 本体が始まるとき（起動し直しを含む）、`stop_recorded` で前の回の記録に残る組を止めてから工程を始める。同じマシンの作り直す前の
+  コンテナの記録は消し、ほかのマシンの記録は断る
 - SIGTERM・SIGHUP を受けたら、このプロセスが起動して動いている組だけを止めてから、同じシグナルで終わる（`handling_signals`）。
   Ctrl+C（KeyboardInterrupt）は呼び手が `stop_live` を打つ。SIGKILL は次の起動の `stop_recorded` が拾う
 - 外から止める求め（`ndf run --stop`。`halt`）のある Issue の子は、起動した直後にその場で止める（#5874）
@@ -30,7 +31,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf import process_group
 from ndf.core.json_files import write_json
-from ndf.domains.run import halt, scratch
+from ndf.domains.run import halt, lock, scratch
 
 FOLDER = "children"
 SUFFIX = ".child.json"
@@ -39,7 +40,11 @@ SIGNALS = (signal.SIGTERM, signal.SIGHUP)
 
 
 class Refused(Exception):
-    """前の回の子の記録が別のホストのもので、止めたかを確かめられない。"""
+    """前の回の子の記録が別のホストのもので、止めたかを確かめられない。`host` は記録のホスト名。"""
+
+    def __init__(self, text: str, host: str) -> None:
+        super().__init__(text)
+        self.host = host
 
 
 class _Owner(NamedTuple):
@@ -104,7 +109,7 @@ def launches() -> Iterator[Callable[[int], None]]:
             return
         path = issue_folder(owner.folder, owner.number) / f"{pid}{SUFFIX}" if owner is not None else None
         if path is not None:
-            write_json(path, {"pid": pid, "host": socket.gethostname(), "started": time.time()})
+            write_json(path, {"pid": pid, "host": socket.gethostname(), "machine": lock.machine(), "started": time.time()})
         with _lock:
             _live[pid] = path
         seen.append(pid)
@@ -122,16 +127,19 @@ def launches() -> Iterator[Callable[[int], None]]:
 def stop_recorded(folder: Path, number: int) -> list[int]:
     """Issue `number` の前の回の記録に残る子の組を止めて記録を消し、止めた組の番号を返す。
 
-    別のホストの記録があれば止めずに `Refused`。読めない記録は消す（子を起動する前に終わった）。"""
+    別のホストの記録のうち、マシンの名前がこのマシンと同じものは作り直す前のコンテナの子で、コンテナと一緒に終わっているので
+    止めずに消す（マシンの名前は作り直しの前後で同じ値に固定する前提。#6140・#6184）。ほかの別のホストの記録があれば止めずに
+    `Refused`。読めない記録は消す（子を起動する前に終わった）。"""
     stopped: list[int] = []
     for path in sorted(issue_folder(folder, number).glob(f"*{SUFFIX}")):
         record = _child_record(path)
         if record is None:
             path.unlink(missing_ok=True)
             continue
-        if record["host"] != socket.gethostname():
-            raise Refused(f"#{number} の前の回の子（pid {record['pid']}）が別のホスト {record['host']} に残っている")
-        if process_group.group_alive(record["pid"]):
+        here = record["host"] == socket.gethostname()
+        if not here and record.get("machine") != lock.machine():
+            raise Refused(f"#{number} の前の回の子（pid {record['pid']}）が別のホスト {record['host']} に残っている", record["host"])
+        if here and process_group.group_alive(record["pid"]):
             process_group.stop_detached_group(record["pid"])
             stopped.append(record["pid"])
         path.unlink(missing_ok=True)

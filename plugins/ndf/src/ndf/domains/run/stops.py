@@ -12,6 +12,7 @@
 | `relaunch_limit` | `--detach` の繰り返しが、起動し直しの回数の上限に達して諦めた | `limit`・`exit_code` |
 | `check_missing` | CI の実行がすべて終わっても、必須のチェックが現れない | `checks` |
 | `ndf_fault` | NDF のコードの誤り（`CODE_ERRORS` の例外）で工程が落ちた | `error`・`where` |
+| `foreign_child` | 前の回の子の記録がほかのマシンのもので、止めたかを確かめられないので始めなかった（#6184） | `host` |
 
 `relaunch_limit` は tmux の中のシェルの繰り返し（`detach.LOOP`）が同じ形で書く。同じ番号で `ndf run` を始め直すと消す。
 """
@@ -30,8 +31,8 @@ FOLDER = "stops"
 # 利用上限は、AI の起動の失敗（`claude.Failure`）と同じ値
 USAGE_LIMIT = claude.Failure.USAGE_LIMIT.value
 LOGIN_MISSING, INPUT_WAIT, RELAUNCH_LIMIT, CHECK_MISSING = "login_missing", "input_wait", "relaunch_limit", "check_missing"
-NDF_FAULT = "ndf_fault"
-KINDS = (LOGIN_MISSING, USAGE_LIMIT, INPUT_WAIT, RELAUNCH_LIMIT, CHECK_MISSING, NDF_FAULT)
+NDF_FAULT, FOREIGN_CHILD = "ndf_fault", "foreign_child"
+KINDS = (LOGIN_MISSING, USAGE_LIMIT, INPUT_WAIT, RELAUNCH_LIMIT, CHECK_MISSING, NDF_FAULT, FOREIGN_CHILD)
 # コードの誤りでだけ起きる例外の型。外の失敗（`OSError`・`ValueError`・GitHub・git の例外など）と、これらを継いだ別の型は入れない（#6075）
 CODE_ERRORS = (TypeError, AttributeError, NameError, UnboundLocalError, KeyError, IndexError, AssertionError, NotImplementedError)
 
@@ -50,6 +51,10 @@ def input_note(attach: str) -> dict[str, Any]:
 
 def missing_note(checks: Sequence[str]) -> dict[str, Any]:
     return {"kind": CHECK_MISSING, "checks": list(checks)}
+
+
+def foreign_child_note(host: str) -> dict[str, Any]:
+    return {"kind": FOREIGN_CHILD, "host": host}
 
 
 def fault_note(exc: BaseException) -> Optional[dict[str, Any]]:
