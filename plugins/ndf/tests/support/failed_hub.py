@@ -1,6 +1,6 @@
 """落ちたテストの組み立て（`ndf.adapters.ci.failed_tests_of`）のポートの偽の GitHub と、JUnit の成果物の作り方。
 
-`tests/adapters/test_ci.py` と `tests/domains/crossrefactor/test_gate_and_probe.py` が使う。
+`tests/adapters/test_ci.py` が使う。
 """
 
 from __future__ import annotations

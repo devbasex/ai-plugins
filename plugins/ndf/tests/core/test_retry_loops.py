@@ -10,8 +10,6 @@ import pytest
 
 from ndf.contracts import limits
 from ndf.core import durable
-from ndf.domains.crossreview import store as cr_store
-from ndf.domains.crossreview import threads
 from ndf.domains.relay import account_files, account_login, account_sync
 
 
@@ -99,53 +97,6 @@ def test_prepare_store_does_not_retry_other_stops(monkeypatch: pytest.MonkeyPatc
 
 
 # --- progress/run.py の _work_lock -------------------------------------------------------------------
-
-
-# --- domains/crossreview/threads.py の patient ---------------------------------------------------------
-
-
-class _Limited(Exception):
-    def __init__(self) -> None:
-        super().__init__("secondary rate limit")
-        self.secondary, self.hinted, self.retry_after = True, True, 30.0
-
-
-def test_patient_tells_the_gate_then_expires_without_sleeping() -> None:
-    blocked: list[float] = []
-    sleeps: list[float] = []
-
-    def call() -> str:
-        raise _Limited()
-
-    with pytest.raises(threads.Expired) as err:
-        threads.patient(call, _Limited, sleeps.append, block=blocked.append, until=10.0, clock=lambda: 0.0)
-    assert isinstance(err.value.__cause__, _Limited)
-    assert (blocked, sleeps) == ([30.0], [])
-
-
-# --- domains/crossreview/store.py の状態のロック ---------------------------------------------------------
-
-
-def test_crossreview_lock_times_out_with_the_fd_closed(tmp_path: Path) -> None:
-    path = tmp_path / "state.lock"
-    held = cr_store._try_lock(path)
-    assert held is not None
-    fd = os.open(path, os.O_RDWR)
-    now = [0.0]
-    sleeps: list[float] = []
-
-    def sleep(seconds: float) -> None:
-        sleeps.append(seconds)
-        now[0] += seconds
-
-    try:
-        with pytest.raises(cr_store.LockTimeout):
-            cr_store._flock_until(fd, path, 7, 0.0 + cr_store.LOCK_POLL * 2, lambda: now[0], sleep)
-        with pytest.raises(OSError):
-            os.fstat(fd)
-        assert sleeps == [cr_store.LOCK_POLL, cr_store.LOCK_POLL]
-    finally:
-        cr_store._release(held)
 
 
 # --- domains/relay/account_files.py の更新の排他 ------------------------------------------------------------

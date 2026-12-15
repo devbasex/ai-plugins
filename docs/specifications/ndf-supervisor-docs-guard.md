@@ -193,5 +193,5 @@ hook の登録（`plugins/ndf/hooks/claude.json`）の PreToolUse の matcher �
 ## 関連リンク
 
 - [ndf-supervisor-worker-skills-guard.md](ndf-supervisor-worker-skills-guard.md): 読む Skill の guard（`SUPERVISORS` の持ち主）
-- [cross-review-reopen-and-hook-deadline.md](cross-review-reopen-and-hook-deadline.md): hook の締め切り
+- cross-review-reopen-and-hook-deadline.md（`docs/specifications/cross-review-reopen-and-hook-deadline.md`。#6129 で消した。git の履歴にある）: hook の締め切り
 - [agent-layers.md](../../plugins/ndf/skills/development-workflow/references/agent-layers.md): 3 層の起動指示の正本

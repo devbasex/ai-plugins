@@ -110,7 +110,7 @@ sequenceDiagram
 | 正本の節（`agent-layers.md` の「supervisor → worker」） | 「読む Skill」の行に、欄を `prompt` の本文に置くことと、hook が止める 2 つの起動を書く |
 
 hook の登録（`plugins/ndf/hooks/claude.json`）の PreToolUse の matcher は `Agent|Task` を含み、guard のために足したものは無い。
-締め切りの規則は [cross-review-reopen-and-hook-deadline.md](cross-review-reopen-and-hook-deadline.md) にある。
+締め切りの規則は cross-review-reopen-and-hook-deadline.md（`docs/specifications/cross-review-reopen-and-hook-deadline.md`。#6129 で消した。git の履歴にある） にある。
 
 ## 背景
 
@@ -155,5 +155,5 @@ hook の登録（`plugins/ndf/hooks/claude.json`）の PreToolUse の matcher �
 
 - [ndf-worker-stage-skills.md](ndf-worker-stage-skills.md): Skill の対応表と `stage-skills.py lookup`
 - [ndf-worker-agent-and-skill-excerpts.md](ndf-worker-agent-and-skill-excerpts.md): `ndf:worker` の起動指示の項目
-- [cross-review-reopen-and-hook-deadline.md](cross-review-reopen-and-hook-deadline.md): hook の締め切り
+- cross-review-reopen-and-hook-deadline.md（`docs/specifications/cross-review-reopen-and-hook-deadline.md`。#6129 で消した。git の履歴にある）: hook の締め切り
 - [agent-layers.md](../../plugins/ndf/skills/development-workflow/references/agent-layers.md): 起動指示の正本

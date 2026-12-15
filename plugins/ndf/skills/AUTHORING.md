@@ -1,7 +1,7 @@
 # Skill 執筆規約
 
 `plugins/ndf/skills/` は Claude Code と Codex へ配る Skill の編集元である。Kiro と agy へは配らないが、
-cross-refactoring が担当の worktree へ写す手順書（`refactoring` など）を相手役の Kiro・agy が Skill として読むため、
+cross-refactoring の相手役の Kiro・agy が手順書（`refactoring` の references など）を明示パスで読むため、
 下の表の Kiro・agy の列（可搬性の規則）は残す。ここでは frontmatter の書き方を規約として定める。本文の書き方は各 `SKILL.md`
 に委ねるが、**本文のうち、実行先のリポジトリに依存する部分は規約が扱う**（「対象リポジトリを
 仮定しない」）。手順の中身が正しいかと、その手順が ai-plugins でしか成立しないかは別の問題で、

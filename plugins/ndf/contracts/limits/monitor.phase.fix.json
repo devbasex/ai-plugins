@@ -1,7 +1,8 @@
 {
-  "summary": "cross-refactoring の修正の工程の監視の上限",
+  "summary": "cross 系で Claude Code が直す・適用する 1 回の上限（cross-review の指摘と検査の直し、cross-refactoring の実装）",
   "seconds": 3600,
   "read_by": [
-    "ndf.domains.crossrefactor.launch"
+    "ndf.domains.run.cross.refactor",
+    "ndf.domains.run.cross.work"
   ]
 }

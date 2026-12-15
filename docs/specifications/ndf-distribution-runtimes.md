@@ -149,6 +149,6 @@ Claude Code・Codex へ配る Skill の本文とスクリプトに残る、ホ�
 ## 関連リンク
 
 - [runtime-plugin-distribution.md](runtime-plugin-distribution.md): Claude Code・Codex のリリースの形
-- [cross-review-participants-and-seats.md](cross-review-participants-and-seats.md): 参加者プール
+- cross-review-participants-and-seats.md（`docs/specifications/cross-review-participants-and-seats.md`。#6129 で消した。git の履歴にある）: 参加者プール
 - [docs/versioning-and-distribution.md](../versioning-and-distribution.md): 版とリリースの正本
 - #2231

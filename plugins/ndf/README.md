@@ -189,8 +189,8 @@ NDF の記録のうち機械だけが読むものは、メインディレクト�
   Off にした後に打つ `ndf training check --runtime <担当>` が載ります
 
 NDF が claude・codex を起動するとき、確かめた記録が無いか期限切れなら、その場で同じ確認（書き換えを含む）をして記録します。
-書き換えられなかったか確かめられなかったときだけ起動を断り、`ndf refactor run`・`ndf cross-review run` は提案やレビューを流す前に
-`precondition` で止まります。
+書き換えられなかったか確かめられなかったときだけ起動を断ります。`ndf refactor run`・`ndf cross-review run` は、断られた相手役を
+起動せず、その席を Claude Code の読むだけの起動で埋めます。
 
 ## Slack 通知
 

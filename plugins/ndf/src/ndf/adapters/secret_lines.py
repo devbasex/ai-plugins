@@ -1,7 +1,6 @@
 """書かない値の形と、当たる行を丸ごと伏せる伏せ字（`ndf.domains.project.secret` から移した。#4566・#1959）。
 
-設定の解析（`ndf.domains.project`）と、cross-refactoring の手元の最終ゲートのログと指示文（`ndf.domains.crossrefactor.local_gate`）、
-起動の設定の検査（`adapters/launch_settings`・`ndf launch-config`）が同じ形を使う。下の層に置くのは、adapters が domains を
+設定の解析（`ndf.domains.project`）と、起動の設定の検査（`adapters/launch_settings`・`ndf launch-config`）が同じ形を使う。下の層に置くのは、adapters が domains を
 読めないためである。標準ライブラリだけで書く。
 """
 

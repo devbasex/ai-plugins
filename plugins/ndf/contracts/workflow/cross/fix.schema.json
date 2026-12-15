@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/cross/fix.schema.json",
+  "title": "cross-review の修正担当の回答",
+  "description": "指摘か検査の失敗を直した Claude Code が返す、指摘ごとの扱いと要約",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["results", "summary"],
+  "properties": {
+    "results": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "action", "reason"],
+        "properties": {
+          "id": {"type": "string", "description": "指摘の id"},
+          "action": {"type": "string", "enum": ["fixed", "declined"], "description": "直したか、見送ったか"},
+          "reason": {"type": "string", "description": "直した内容か、見送る根拠"}
+        }
+      }
+    },
+    "summary": {"type": "string", "description": "直したことの要約"}
+  }
+}

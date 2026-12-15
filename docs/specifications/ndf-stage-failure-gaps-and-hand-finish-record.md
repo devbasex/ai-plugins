@@ -12,7 +12,7 @@
 | --- | --- |
 | `wait`・`next`・`finish`・`retry` の打ち方と結果 | [`progress-tracking` の SKILL.md](../../plugins/ndf/skills/progress-tracking/SKILL.md) |
 | 手で終えた回答待ちの工程の状態の遷移・有効な承認 | [ndf-stage-reopen-and-approval-hold.md](ndf-stage-reopen-and-approval-hold.md) |
-| 止まった理由の元になるラウンドの上限 | [cross-review-round-pools.md](cross-review-round-pools.md) |
+| 止まった理由の元になるラウンドの上限 | cross-review-round-pools.md（`docs/specifications/cross-review-round-pools.md`。#6129 で消した。git の履歴にある） |
 
 ## 概要
 
@@ -149,4 +149,4 @@ flowchart TB
 
 - 要求仕様: [issue-4857-requirements.md](https://github.com/devbasex/ai-plugins/blob/af8a90fe984fe27f64ab9f6c7b35cd2e2dfee9dc/issues/issue-4857-requirements.md)・[issue-5039-requirements.md](https://github.com/devbasex/ai-plugins/blob/af8a90fe984fe27f64ab9f6c7b35cd2e2dfee9dc/issues/issue-5039-requirements.md)・[issue-5042-requirements.md](https://github.com/devbasex/ai-plugins/blob/af8a90fe984fe27f64ab9f6c7b35cd2e2dfee9dc/issues/issue-5042-requirements.md)
 - 回答待ちの状態の遷移・有効な承認: [ndf-stage-reopen-and-approval-hold.md](ndf-stage-reopen-and-approval-hold.md)
-- 工程が止まった元の原因（ラウンドの上限）: [cross-review-round-pools.md](cross-review-round-pools.md)
+- 工程が止まった元の原因（ラウンドの上限）: cross-review-round-pools.md（`docs/specifications/cross-review-round-pools.md`。#6129 で消した。git の履歴にある）

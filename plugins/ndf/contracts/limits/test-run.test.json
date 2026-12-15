@@ -3,8 +3,6 @@
   "seconds": 900,
   "factor": 3,
   "read_by": [
-    "ndf.domains.crossrefactor.verify",
-    "ndf.domains.crossrefactor.local_gate",
-    "ndf.domains.crossreview.round_tests"
+    "ndf.domains.run.cross.work"
   ]
 }

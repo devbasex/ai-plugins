@@ -25,7 +25,7 @@ conductor が足した行（補正）を順のまま残す。実装のプラン�
 ## 用語
 
 「補正」「整形」「一時的な失敗」「suite の種別」の定義は用語集（[docs/glossary.md](../glossary.md)）が正である。cross-review の文脈の
-「一時的な失敗」は投稿の失敗を指し（[cross-review-transient-post-failure.md](cross-review-transient-post-failure.md)）、この文書では
+「一時的な失敗」は投稿の失敗を指し（cross-review-transient-post-failure.md（`docs/specifications/cross-review-transient-post-failure.md`。#6129 で消した。git の履歴にある））、この文書では
 `gh` / `git` の読み取りの失敗を指す。
 
 工程（`ndf-workflow`）と cross-review（`ndf-cross-review`）の関係は**共有カーネル**で、共有するのは整形の宣言の形と、それを読んで当てる
@@ -265,5 +265,5 @@ cross-refactoring の送信は `push_fix` を通らず、整形しない。
 - [ndf-supervise-plan-limits-and-slow-watch.md](ndf-supervise-plan-limits-and-slow-watch.md) — 整形と範囲の静的解析のステップと修正のループを数える上限
 - [ndf-supervise-step-budgets.md](ndf-supervise-step-budgets.md) — `impl` の `timeout`。`design_stage.rewrite` は `prompt` だけを書き換えて `timeout` を残す
 - [ndf-sprint-acceptance-check-and-prepush-fix.md](ndf-sprint-acceptance-check-and-prepush-fix.md) — `sync_checks` と、`pr` の push 前の検査の不合格を受ける `fix-push`
-- [cross-review-transient-post-failure.md](cross-review-transient-post-failure.md) — cross-review の投稿の一時的な失敗（別の意味の同じ語）
+- cross-review-transient-post-failure.md（`docs/specifications/cross-review-transient-post-failure.md`。#6129 で消した。git の履歴にある） — cross-review の投稿の一時的な失敗（別の意味の同じ語）
 - [issue #1651](https://github.com/devbasex/ai-plugins/issues/1651)・[issue #1941](https://github.com/devbasex/ai-plugins/issues/1941)・[issue #1507](https://github.com/devbasex/ai-plugins/issues/1507)

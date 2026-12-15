@@ -1,6 +1,6 @@
 # 実装の上限・無進捗の許容時間とリファクタリングの想定最大時間: `supervise.py new` のプランの `impl` と `refactor` の時間の枠を、`.ndf/supervise.json` か引数の 1 か所で決める
 
-> **今は働かない記述:** この文書のうち、`refactor` の `timeout` を `with_margin(M × 60)` とする決まり（決定 3）は今は働かない。今は `with_margin(M × 60 ×（1 + 安全網の倍率）)` で、安全網の倍率は `contracts/limits/` の `cross-refactoring.safety-net` の `factor`（既定 2）である。駆動の終了コード 10（安全網で止めた）はプランの実行が承認ゲートとして扱う。今の決まり（予算は選ぶ件数にだけ使う・成立しないと判定した項目のコミットだけを `git revert` で打ち消す・無関係な失敗は比較の木で見分ける・安全網の上限で止めて人へ渡す）は [cross-refactoring-implementation-budget.md](cross-refactoring-implementation-budget.md) にある。
+> **今は働かない記述:** この文書のうち、`refactor` の `timeout` を `with_margin(M × 60)` とする決まり（決定 3）は今は働かない。今は `with_margin(M × 60 ×（1 + 安全網の倍率）)` で、安全網の倍率は `contracts/limits/` の `cross-refactoring.safety-net` の `factor`（既定 2）である。駆動の終了コード 10（安全網で止めた）はプランの実行が承認ゲートとして扱う。今の決まり（予算は選ぶ件数にだけ使う・成立しないと判定した項目のコミットだけを `git revert` で打ち消す・無関係な失敗は比較の木で見分ける・安全網の上限で止めて人へ渡す）は cross-refactoring-implementation-budget.md（`docs/specifications/cross-refactoring-implementation-budget.md`。#6129 で消した。git の履歴にある） にある。
 
 ## 概要
 
@@ -20,8 +20,8 @@ M は想定最大時間、無ければ cross-refactoring の既定の予算（`D
 | `.ndf/supervise.json` の `impl_timeout` / `impl_stall_seconds` / `refactor_budget_minutes` の形（型・単位・無いときの扱い） | [`supervise_lib/plan.py`](https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf/scripts/supervise_lib/plan.py) の docstring の「宣言」の節 |
 | `--impl-timeout`・`--impl-stall`（`impl` `sprint`）・`--refactor-budget-minutes`（`check` `sprint` `close`）と、`new <種別> --help` の「任意の設定」 | [`supervise_lib/new_args.py`](https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf/scripts/supervise_lib/new_args.py) の `NEW_ARGS`・`DECL_WORDS` |
 | 引数と宣言から値を決める順（`apply_decls`）と子のプランへの引き継ぎ（`decl_fields`） | [`supervise_lib/decl.py`](https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf/scripts/supervise_lib/decl.py) |
-| 想定最大時間の意味と cross-refactoring の中の配分 | [cross-refactoring-time-budget.md](cross-refactoring-time-budget.md) と `cross-refactoring` の Skill |
-| 最終ゲートの後の取り消しを含む所要と `refactor` の `timeout` の関係 | [cross-refactoring-verify-and-final-gate.md](cross-refactoring-verify-and-final-gate.md) の運用の「時間の上限」 |
+| 想定最大時間の意味と cross-refactoring の中の配分 | cross-refactoring-time-budget.md（`docs/specifications/cross-refactoring-time-budget.md`。#6129 で消した。git の履歴にある） と `cross-refactoring` の Skill |
+| 最終ゲートの後の取り消しを含む所要と `refactor` の `timeout` の関係 | cross-refactoring-verify-and-final-gate.md（`docs/specifications/cross-refactoring-verify-and-final-gate.md`。#6129 で消した。git の履歴にある） の運用の「時間の上限」 |
 
 決定の番号は #1916 の設計の番号である。
 
@@ -114,7 +114,7 @@ graph TD
 
 | 項目 | 内容 |
 | --- | --- |
-| 予算の後に残る処理 | cross-refactoring は子プロセス（CLI・テスト・CI の待ち）をすべて想定最大時間の終わりまでに止める。その後に動くのは git の操作・push・報告・プロセスの後始末だけで、`with_margin` の余裕（10%・最低 30 秒。既定の B = 30 分で 180 秒）が吸収する（[cross-refactoring-verify-and-final-gate.md](cross-refactoring-verify-and-final-gate.md) の運用の「時間の上限」）。リリース後テストで exit=124 が出れば、想定最大時間の後に動いた処理を調べる（余裕の割合は 10% のまま） |
+| 予算の後に残る処理 | cross-refactoring は子プロセス（CLI・テスト・CI の待ち）をすべて想定最大時間の終わりまでに止める。その後に動くのは git の操作・push・報告・プロセスの後始末だけで、`with_margin` の余裕（10%・最低 30 秒。既定の B = 30 分で 180 秒）が吸収する（cross-refactoring-verify-and-final-gate.md（`docs/specifications/cross-refactoring-verify-and-final-gate.md`。#6129 で消した。git の履歴にある） の運用の「時間の上限」）。リリース後テストで exit=124 が出れば、想定最大時間の後に動いた処理を調べる（余裕の割合は 10% のまま） |
 | ai-plugins の値 | ai-plugins の宣言には書かない（決定 7）。値が要るかは所要の実測が揃ってから決める |
 | 説明の置き場 | 宣言の形の正本は `plan.py` の docstring で、`.md` の文書を新設していない |
 
@@ -150,7 +150,7 @@ graph TD
 ## 関連リンク
 
 - [`supervise_lib/decl.py`](https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf/scripts/supervise_lib/decl.py)・[`new_args.py`](https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf/scripts/supervise_lib/new_args.py)・[`paths.py`](https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf/scripts/supervise_lib/paths.py)・[`plan.py`](https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf/scripts/supervise_lib/plan.py)・[`templates.py`](https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf/scripts/supervise_lib/templates.py)・[`verify_steps.py`](https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf/scripts/supervise_lib/verify_steps.py)（`with_margin`）
-- [cross-refactoring-time-budget.md](cross-refactoring-time-budget.md)・[cross-refactoring-verify-and-final-gate.md](cross-refactoring-verify-and-final-gate.md)
+- cross-refactoring-time-budget.md（`docs/specifications/cross-refactoring-time-budget.md`。#6129 で消した。git の履歴にある）・cross-refactoring-verify-and-final-gate.md（`docs/specifications/cross-refactoring-verify-and-final-gate.md`。#6129 で消した。git の履歴にある）
 - [ndf-supervise-plan-limits-and-slow-watch.md](ndf-supervise-plan-limits-and-slow-watch.md) — プランのステップの数の上限（`上限`）と遅れの見張り。時間の枠とは別
 - [ndf-supervise-impl-prompt-format-and-transient-failures.md](ndf-supervise-impl-prompt-format-and-transient-failures.md) — `design_stage.rewrite` が `impl` の `prompt` を組み直し、補正を残す形
 - [issue #1817](https://github.com/devbasex/ai-plugins/issues/1817) — 打ち切りでプロセスの木を止める待ちの `EINVAL`

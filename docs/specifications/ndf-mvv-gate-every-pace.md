@@ -27,7 +27,7 @@ MVV 判定（`ndf records mvv gate`）を打つ。判定は進め方（`pace`）
 | 承認資料の「MVV 判定」の欄の組み方・判定した PR と head の照らし方・`cite` の打ち方と誤りの直し方・「目指す姿の根拠」の欄の形 | [approval-request.md](../../plugins/ndf/skills/development-workflow/references/approval-request.md) |
 | supervisor が承認ゲートを返す前に守る規則 | [agent-layers.md](../../plugins/ndf/skills/development-workflow/references/agent-layers.md) |
 | 工程での MVV の読み方 | [project-mvv.md](../../plugins/ndf/skills/development-workflow/references/project-mvv.md) |
-| MVV のスナップショット（`current`）・根拠の行の確かめの関数・cross-review の MVV の記録（`mvv-review` の行） | [ndf-mvv-current-and-stage-inputs.md](./ndf-mvv-current-and-stage-inputs.md)・[cross-review-project-mvv.md](./cross-review-project-mvv.md) |
+| MVV のスナップショット（`current`）・根拠の行の確かめの関数・cross-review の MVV の記録（`mvv-review` の行） | [ndf-mvv-current-and-stage-inputs.md](./ndf-mvv-current-and-stage-inputs.md)・cross-review-project-mvv.md（`docs/specifications/cross-review-project-mvv.md`。#6129 で消した。git の履歴にある） |
 
 ## 用語
 
@@ -414,4 +414,4 @@ sequenceDiagram
 - 実装の PR: [#4488](https://github.com/devbasex/ai-plugins/pull/4488)
 - 設計の PR: [#4093](https://github.com/devbasex/ai-plugins/pull/4093) ・ [#4280](https://github.com/devbasex/ai-plugins/pull/4280) ・ [#4317](https://github.com/devbasex/ai-plugins/pull/4317)
 - 分けた課題: [#4104](https://github.com/devbasex/ai-plugins/issues/4104) ・ [#4105](https://github.com/devbasex/ai-plugins/issues/4105) ・ [#4106](https://github.com/devbasex/ai-plugins/issues/4106)
-- 関連する確定仕様: [ndf-mvv-current-and-stage-inputs.md](./ndf-mvv-current-and-stage-inputs.md) ・ [cross-review-project-mvv.md](./cross-review-project-mvv.md) ・ [ndf-design-ai-decisions-and-mvv-gate.md](./ndf-design-ai-decisions-and-mvv-gate.md)
+- 関連する確定仕様: [ndf-mvv-current-and-stage-inputs.md](./ndf-mvv-current-and-stage-inputs.md) ・ cross-review-project-mvv.md（`docs/specifications/cross-review-project-mvv.md`。#6129 で消した。git の履歴にある） ・ [ndf-design-ai-decisions-and-mvv-gate.md](./ndf-design-ai-decisions-and-mvv-gate.md)

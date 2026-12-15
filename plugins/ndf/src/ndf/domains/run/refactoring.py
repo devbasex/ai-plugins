@@ -43,7 +43,7 @@ def step_for(step: Mapping[str, Any], title: str, tree: Path) -> tuple[Mapping[s
     """Issue の題 `title` に合わせた工程の定義と、工程の指示へ足す値。リファクタリングの Issue なら `refactoring` の値を重ねる。"""
     if "refactoring" not in step or not is_refactoring(title):
         return step, {}
-    adapted, paths = {**step, **step["refactoring"]}, _paths_for(tree)
+    adapted, paths = {**step, **step["refactoring"]}, paths_for(tree)
     if "rules_file" in adapted:
         adapted["rules"] = contracts.load_text(definition_file(adapted["rules_file"])).rstrip("\n").format(**paths)
     return adapted, paths
@@ -64,7 +64,7 @@ def _read_names() -> str:
     return (identity.load().root / VOCABULARY).read_text(encoding="utf-8")
 
 
-def _paths_for(tree: Path) -> dict[str, str]:
+def paths_for(tree: Path) -> dict[str, str]:
     """工程の指示へ渡す、読ませる文書のパス。言語ごとの注意は、作業場所 `tree` にあるファイルの言語のものだけ。"""
     root = identity.load().root
     files = Git(tree).run("ls-files", "-z").split("\0")

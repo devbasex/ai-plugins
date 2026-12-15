@@ -496,5 +496,5 @@ GitHub の文書:
 - Issue: #4016（GitHub の二次レート制限: 書き込みをまとめ、マシン全体で間隔を空ける）。関連: #3939（cross-review が PR に記録を残す）・#3941・#3956
 - 決定 11 は、スプリントの PR（https://github.com/devbasex/ai-plugins/pull/4273 ）のリリース承認ゲートでの差し戻し（2026-11-23。「均等割りすべきではない」）で、7.2 秒の均等割りを置き換えた
 - [上限の設定と再試行の方針](ndf-limits-declaration-and-retry-policy.md)
-- [cross-review の投稿の一時的な失敗](cross-review-transient-post-failure.md)
+- cross-review の投稿の一時的な失敗（`docs/specifications/cross-review-transient-post-failure.md`。#6129 で消した。git の履歴にある）
 - [用語集: NDF の実行の基盤](../glossary/ndf-durable.md)

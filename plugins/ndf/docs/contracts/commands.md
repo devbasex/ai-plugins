@@ -59,22 +59,9 @@
 
 | 呼び方 | 引数 |
 | --- | --- |
-| `ndf cross-review check-worktree` | `worktree`（string・必須・位置） |
-| `ndf cross-review finish` | `--summary`（string・必須）<br>`--findings`（string・任意） |
-| `ndf cross-review fix-gate` | `--state-dir`（string・任意）: 状態の保存先。省くと保存先の表の行 cross-review-state（メインディレクトリの下）の <所有者>/<リポジトリ>/pr-<元の番号>/ に置き、対象のリポジトリは --repo か作業場所の origin から決める<br>`--pr`（integer・必須）<br>`--repo`（string・任意）: --state-dir を省いたときの対象のリポジトリ（<所有者>/<リポジトリ>）。作業場所の origin より優先する<br>`--findings`（string・任意） |
-| `ndf cross-review head` | `--pr`（integer・必須）<br>`--repo`（string・任意） |
-| `ndf cross-review lock` | `worktree`（string・必須・位置）<br>`--pr`（integer・必須）<br>`--tool`（string・任意・既定 `"cross-review"`） |
-| `ndf cross-review merge-fix` | `--state-dir`（string・任意）: 状態の保存先。省くと保存先の表の行 cross-review-state（メインディレクトリの下）の <所有者>/<リポジトリ>/pr-<元の番号>/ に置き、対象のリポジトリは --repo か作業場所の origin から決める<br>`--pr`（integer・必須）<br>`--repo`（string・任意）: --state-dir を省いたときの対象のリポジトリ（<所有者>/<リポジトリ>）。作業場所の origin より優先する<br>`--file`（string・必須）<br>`--findings`（string・任意） |
-| `ndf cross-review push-fix` | `worktree`（string・必須・位置）<br>`--branch`（string・必須）<br>`--commit`（string・任意） |
-| `ndf cross-review release` | `worktree`（string・必須・位置）<br>`--repo-dir`（string・必須） |
-| `ndf cross-review report` | `--state-dir`（string・任意）: 状態の保存先。省くと保存先の表の行 cross-review-state（メインディレクトリの下）の <所有者>/<リポジトリ>/pr-<元の番号>/ に置き、対象のリポジトリは --repo か作業場所の origin から決める<br>`--pr`（integer・必須）<br>`--repo`（string・任意）: --state-dir を省いたときの対象のリポジトリ（<所有者>/<リポジトリ>）。作業場所の origin より優先する |
-| `ndf cross-review review-scope` | `worktree`（string・必須・位置）<br>`--purpose`（string・必須）<br>`--base`（string・必須）<br>`--reviewer`（array of string・任意）<br>`--state-dir`（string・任意）: 状態の保存先。省くと保存先の表の行 cross-review-state（メインディレクトリの下）の <所有者>/<リポジトリ>/pr-<元の番号>/ に置き、対象のリポジトリは --repo か作業場所の origin から決める<br>`--pr`（integer・必須）<br>`--repo`（string・任意）: --state-dir を省いたときの対象のリポジトリ（<所有者>/<リポジトリ>）。作業場所の origin より優先する |
-| `ndf cross-review run` | `--pr`（integer・`--pr-base` とどちらか一方が必須）<br>`--pr-base`（string・`--pr` とどちらか一方が必須）: --pr の代わりに渡す。head が --branch（省くと作業場所のブランチ）でこのマージ先へ出した、対象のリポジトリの開いた PR を選ぶ。選べなければ相手役を起動せずに precondition で停止する<br>`--state-dir`（string・任意）: 状態の保存先。省くと保存先の表の行 cross-review-state（メインディレクトリの下）の <所有者>/<リポジトリ>/pr-<元の番号>/ に置き、対象のリポジトリは --repo か作業場所の origin から決める<br>`--base`（string・必須）<br>`--worktree`（string・任意）<br>`--branch`（string・任意）<br>`--purpose`（string・任意・既定 `"cross-review"`）<br>`--reviewer`（array of string・任意）<br>`--max-rounds`（integer・任意）<br>`--gate-rejections`（integer・任意・既定 `0`）: その PR の承認ゲートの変更要求の回数。予備延長枠（延長ラウンドの上限）に足す<br>`--round-pool`（string・任意）: ラウンドを数える区分の名前（半角英数字・`.`・`-`・`_` の 1〜64 文字）。通常ラウンドと延長ラウンドを指定した区分で数える。省略時は区分名が記録されていないラウンドを数える。判定待ちのラウンドを再開するときは、そのラウンドに記録された区分で数える。承認ゲートの変更要求の回数（--gate-rejections）は、実際に使う区分が既定の区分である場合にだけ、その予備延長枠に足す<br>`--findings`（string・任意）<br>`--reviewed-out`（string・任意）: 相手役の全員が読めた最後のラウンドの HEAD を指定ファイルに書く。前の起動が書いた出力は始めに空に戻す（書けなかった起動の後に前の値を残さない。ファイルと権限は残す）。空に戻すのは、出力の隣の記録（.<名前>.ndf-output.json。権限 0600）が指すのと同じファイルで、中身全体が記録と一致するものだけである。空のファイルはそのまま使う。中身が一部でも記録と違うファイル（途中まで書かれたファイルを含む）・同じ中身でも記録と別のファイル・記録の無い中身のあるファイル・シンボリックリンク・NDF の記録と読めない記録があるか、出力か記録を作れなければ、どの出力先も変えずに、レビューを始めずに precondition で停止する<br>`--repo`（string・任意）: 対象のリポジトリ（<所有者>/<リポジトリ>）。作業場所のリモートより優先する。保存済みの状態の対象と違えば始めずに止まる<br>`--stop-on-hold`（boolean・任意）: 人の判断を待つ指摘が残れば incomplete で終える<br>`--reviewed-pr-out`（string・任意）: --reviewed-out と併用する。対象 PR の HEAD（起動時の head か、同じ起動でその PR のブランチへ push した修正コミット）をレビューしたと確認できた場合、指定ファイルに <所有者>/<リポジトリ>#<番号> を書く。指定した実行は、起動時に対象 PR を確認できなければレビューを始めずに precondition で停止し、同じ PR を読んだ記録だけを差分の起点や収束結果の再利用に使う。前の起動が書いた出力は始めに空に戻す（書けなかった起動の後に前の値を残さない。ファイルと権限は残す）。空に戻すのは、出力の隣の記録（.<名前>.ndf-output.json。権限 0600）が指すのと同じファイルで、中身全体が記録と一致するものだけである。空のファイルはそのまま使う。中身が一部でも記録と違うファイル（途中まで書かれたファイルを含む）・同じ中身でも記録と別のファイル・記録の無い中身のあるファイル・シンボリックリンク・NDF の記録と読めない記録があるか、出力か記録を作れなければ、どの出力先も変えずに、レビューを始めずに precondition で停止する<br>`--follow-base`（boolean・任意）: --base でなく PR の今のマージ先を比較元にする。マージ先が前のラウンドと違えば、新しいマージ先との全差分を読ませる。すべての結果の outputs.reviewed に、相手役の全員が読んだ HEAD と比較元と PR（{repo, pr, head, base}）を載せ、決まらなければ null を載せる。--reviewed-pr-out と同じく、起動時に対象 PR の head がレビューするブランチの先頭と確認できないか、マージ先を取得するリモートが PR のベースリポジトリと一致すると確かめられなければ、レビューを始めずに precondition で停止する。 |
-| `ndf cross-review state-file` | `--state-dir`（string・任意）: 状態の保存先。省くと保存先の表の行 cross-review-state（メインディレクトリの下）の <所有者>/<リポジトリ>/pr-<元の番号>/ に置き、対象のリポジトリは --repo か作業場所の origin から決める<br>`--pr`（integer・必須）<br>`--repo`（string・任意）: --state-dir を省いたときの対象のリポジトリ（<所有者>/<リポジトリ>）。作業場所の origin より優先する<br>`--current`（integer・任意） |
-| `ndf cross-review sync` | `worktree`（string・必須・位置）<br>`--branch`（string・必須） |
-| `ndf cross-review target-repo` | `--repo`（string・任意）<br>`--state-dir`（string・任意）<br>`--pr`（integer・任意） |
+| `ndf cross-review run` | `--pr`（integer・必須）: レビューする PR の番号（今のリポジトリの PR）<br>`--reviewer`（array of string・任意）: 相手役のランタイム（省けばランタイムの表の既定の席）<br>`--max-rounds`（integer・任意）: ラウンドの上限（省けば上限の設定 cross-review.max-rounds） |
 
-結果の `metrics`: `findings`（integer）・`rounds`（integer）。`items` の要素: `after`（string）・`base`（string か null）・`before`（string）・`branch`（string）・`command`（string）・`conflicts`（array of string）・`current_pr`（integer）・`disposition`（string）・`head`（string か null）・`id`（string）・`kind`（string）・`locked`（string）・`number`（integer）・`ok`（boolean）・`origin_head`（string か null）・`origin_pr`（integer）・`outcome`（string）・`passed`（boolean）・`path`（string）・`points_to`（string）・`reason`（string か null）・`rebased`（boolean）・`remote`（string）・`replayed`（integer）・`scope`（string）・`slug`（string）・`source`（string）・`suite`（string）・`unreviewed`（array of string）・`url`（string）
+結果の `metrics`: `findings`（integer）・`rounds`（integer）・`usd`（number）。`items` の要素: 決まった項目を持たない
 
 ## `ndf delegate-run`
 
@@ -261,16 +248,9 @@
 
 | 呼び方 | 引数 |
 | --- | --- |
-| `ndf refactor collected` | `--paths`（array of string・必須）<br>`--timeout`（number・任意）<br>`--work`（string・任意・既定 `"."`） |
-| `ndf refactor follow` | `--pushed`（string・必須）<br>`--branch`（string・必須）<br>`--remote`（string・必須）<br>`--work`（string・任意・既定 `"."`） |
-| `ndf refactor release` | `--pr`（integer・必須）<br>`--work`（string・任意・既定 `"."`） |
-| `ndf refactor run` | `--pr`（integer・`--pr-base` とどちらか一方が必須）<br>`--pr-base`（string・`--pr` とどちらか一方が必須）<br>`--branch`（string・必須）<br>`--base`（string・必須）<br>`--scope`（array of string・必須）<br>`--required`（array of string・任意）<br>`--local-test`（boolean・任意）<br>`--pushed-out`（string・任意）<br>`--ci-test`（array of string・任意）<br>`--symbols`（array of string・任意）<br>`--participants`（array of string・任意）<br>`--max-fix`（integer・任意・既定 `2`）<br>`--budget-minutes`（integer・任意）<br>`--safety-net-minutes`（number・任意）<br>`--candidates`（string・任意）<br>`--work`（string・任意・既定 `"."`） |
-| `ndf refactor scope-args` | `--base`（string・必須）<br>`--tests`（array of string・任意）<br>`--scope`（array of string・任意）<br>`--work`（string・任意・既定 `"."`） |
-| `ndf refactor state` | `--pr`（integer・必須）<br>`--work`（string・任意・既定 `"."`） |
-| `ndf refactor tests` | `--changed`（array of string・必須）<br>`--work`（string・任意・既定 `"."`） |
-| `ndf refactor touched` | `--base`（string・必須）<br>`--head`（string・任意・既定 `"HEAD"`）<br>`--scope`（array of string・必須）<br>`--symbols`（array of string・任意）<br>`--work`（string・任意・既定 `"."`） |
+| `ndf refactor run` | `--base`（string・任意）: 起点とマージ先のブランチ（省けばリモートの既定ブランチ）<br>`--scope`（array of string・任意）: 提案の対象のパス（省けばリポジトリ全体）<br>`--reviewer`（array of string・任意）: 提案する相手役のランタイム（省けばランタイムの表の既定の席） |
 
-結果の `metrics`: `adopted`（integer）・`budget_minutes`（number）・`coding_minutes`（number）・`collected`（integer）・`deferred`（integer）・`files`（integer）・`fix_rounds`（integer）・`flaky_fixed`（integer）・`items`（integer）・`judged`（integer）・`kept`（integer）・`open`（integer）・`paths`（integer）・`plan_comment`（string）・`report`（string）・`reverted`（integer）・`safety_net_minutes`（number）・`scope_tests`（integer）・`skipped`（integer）・`swept`（integer）・`symbols`（integer）・`uncollected`（integer）・`undecided`（integer）・`unmapped`（integer）・`unreadable`（integer）・`whole_files`（integer）。`items` の要素: `by`（array of string）・`collected`（array of string）・`estimate`（object）・`feasibility`（array of object）・`files`（array of string）・`final`（object か null）・`head`（string）・`history`（array）・`id`（string）・`inherited`（array of string）・`kind`（string）・`outside_failures`（object）・`path`（string）・`paths`（array of string）・`phases`（object）・`reason`（string）・`rounds`（integer）・`start`（string）・`status`（string）・`symbol`（string）・`symbols`（object）・`tier`（string）・`title`（string）・`uncollected`（array of string）・`undecided`（array of string）・`unmapped`（array of string）・`unreadable`（array of string）・`whole_files`（array of string）
+結果の `metrics`: `proposals`（integer）・`usd`（number）。`items` の要素: 決まった項目を持たない
 
 ## `ndf relay`
 

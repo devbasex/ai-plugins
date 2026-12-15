@@ -26,7 +26,7 @@ from ndf.domains.records import files
 from ndf.domains.project.items import MEASURED, QUESTION, obj, seq, value_digest
 from ndf.domains.project.secret import has_secret, mask, redact
 
-# 解析が測る設定の項目（スキーマの並びの順）。外すのは人が書く項目（検査が読む toolchain・budget と、cross-review の起票が読む
+# 解析が測る設定の項目（スキーマの並びの順）。外すのは人が書く項目（検査が読む toolchain・budget と、課題の保存先を使う所が読む
 # 課題の保存先 issues（#3780）を含む）・解析の記録・形のバージョン・非推奨のキーと、ndf project branch-strategy だけが書くブランチ戦略の設定
 ITEM_KEYS = tuple(
     k

@@ -1,0 +1,7 @@
+{
+  "summary": "cross 系で、push の前の手元の検査が落ちたときに Claude Code に直させる回数の上限。使い切っても落ちれば test_failed で止まる（#6129）",
+  "count": 2,
+  "read_by": [
+    "ndf.domains.run.cross.work"
+  ]
+}

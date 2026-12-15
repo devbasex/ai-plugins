@@ -377,8 +377,8 @@ contracts/limits/
 ## 関連リンク
 
 - [ndf-development-loop-limits.md](ndf-development-loop-limits.md): 開発ループの各上限の値の意味と置き場
-- [cross-refactoring-time-budget.md](cross-refactoring-time-budget.md): cross-refactoring の時間予算と手順の監視の上限
-- [cross-review-transient-post-failure.md](cross-review-transient-post-failure.md): 投稿キューの一時的な失敗の流し直し（方針 [`post-queue.transient-reflush`](https://github.com/devbasex/ai-plugins/blob/86a28c3c08cda2f5ebdb3de18934c3951dcac2e8/plugins/ndf/contracts/limits/post-queue.transient-reflush.json)。NDF 11.x のコードはこの値を使わないため、このファイルは削除した。リンクは削除前のもの）
+- cross-refactoring-time-budget.md（`docs/specifications/cross-refactoring-time-budget.md`。#6129 で消した。git の履歴にある）: cross-refactoring の時間予算と手順の監視の上限
+- cross-review-transient-post-failure.md（`docs/specifications/cross-review-transient-post-failure.md`。#6129 で消した。git の履歴にある）: 投稿キューの一時的な失敗の流し直し（方針 [`post-queue.transient-reflush`](https://github.com/devbasex/ai-plugins/blob/86a28c3c08cda2f5ebdb3de18934c3951dcac2e8/plugins/ndf/contracts/limits/post-queue.transient-reflush.json)。NDF 11.x のコードはこの値を使わないため、このファイルは削除した。リンクは削除前のもの）
 - サービスの確定仕様 `ndf-factory-dev-loops.md`: NDF を呼び出す Web サービス（Factory）の開発ループが、利用上限の回復を待つ値（NDF 10.x の方針 [`supervise.limit-retry`](https://github.com/devbasex/ai-plugins/blob/86a28c3c08cda2f5ebdb3de18934c3951dcac2e8/plugins/ndf/contracts/limits/supervise.limit-retry.json) と同じ値にしていた。NDF 11.x はこの方針を使わないため削除した。リンクは削除前のもの）
 - [ndf-run-state-owner-and-sweep.md](ndf-run-state-owner-and-sweep.md): 期限で打ち切った実行の状態の持ち主と片付け
 - [用語集](../glossary.md)

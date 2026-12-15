@@ -15,7 +15,6 @@ from pathlib import Path
 
 from ndf.adapters import run_log
 from ndf.core import worker_append
-from ndf.domains.crossreview import store
 from ndf.domains.hooks import outbox
 from ndf.domains.relay import signals
 
@@ -63,17 +62,6 @@ def test_outbox_sender_lock_excludes_the_old_lock(tmp_path: Path) -> None:
     assert _taken_by_old(outbox.lock_path(box))
     outbox.release(fd)
     assert not _taken_by_old(outbox.lock_path(box))
-
-
-def test_crossreview_try_lock_excludes_the_old_lock(tmp_path: Path) -> None:
-    path = tmp_path / "state.lock"
-    with _old_lock(path):
-        assert store._try_lock(path) is None
-    fd = store._try_lock(path)
-    assert fd is not None
-    assert _taken_by_old(path)
-    store._release(fd)
-    assert not _taken_by_old(path)
 
 
 def test_worker_append_try_lock_excludes_the_old_lock(tmp_path: Path) -> None:

@@ -189,6 +189,6 @@ gh pr review <番号> --comment --body-file <本文のファイル>           # 
 ## 関連
 
 - `/ndf:fix` — レビュー指摘の分類と修正対応
-- `/ndf:cross-review` — codex + agy の収束レビュー
+- `/ndf:cross-review` — 複数の AI の収束レビュー
 - `/ndf:external-ai` — 外部 CLI の起動と上限つきの待ち
 - `/ndf:logging-guidelines` — ログ設計

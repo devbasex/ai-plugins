@@ -19,7 +19,6 @@ import pytest
 
 from ndf.adapters import git
 from ndf.contracts import causes
-from ndf.domains.crossreview import finish_decide
 from ndf.core import start_point
 from ndf.domains.docrebuild import cli, drive
 from ndf.domains.docrebuild.select_decide import Target
@@ -725,7 +724,7 @@ def _main(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, got: dict[str, Any]) 
 
 
 def test_main_writes_the_same_result_to_out_and_stdout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """条件 12: `--out` の `items` は `id` と `text` を持ち、設計のレビューの読み取り（`as_handed`）が読める。形の違う結果は差し替えを両方へ書く。"""
+    """条件 12: `--out` の `items` は `id` と `text` を持つ。形の違う結果は差し替えを両方へ書く。"""
     got = {
         "tool": "document-rebuild",
         "status": "ok",
@@ -735,7 +734,6 @@ def test_main_writes_the_same_result_to_out_and_stdout(tmp_path: Path, monkeypat
     }
     code, written, last = _main(tmp_path, monkeypatch, got)
     assert code == 0 and written == got and json.loads(last) == written
-    assert [(h.id, h.text) for h in finish_decide.as_handed(written["items"])] == [("add-1", "t")]
     bad = {"tool": "document-rebuild", "status": "ok", "summary": "s", "items": [{"id": "add-1", "text": "t"}], "metrics": {}}
     code, written, last = _main(tmp_path, monkeypatch, bad)
     assert code == causes.exit_code("invalid")

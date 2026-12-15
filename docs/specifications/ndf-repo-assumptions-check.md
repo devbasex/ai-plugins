@@ -298,6 +298,6 @@ python3 scripts/check-skill-repo-assumptions.py [--skills-dir D]... [--allow DIR
 - [`plugins/ndf/skills/AUTHORING.md`](../../plugins/ndf/skills/AUTHORING.md) の「対象リポジトリを仮定しない」（書き方の正）
 - [ndf-entrypoint-contracts.md](ndf-entrypoint-contracts.md)（例外リストの共通の規則）
 - [out-of-scope-issue-file.md](out-of-scope-issue-file.md)（`issue-file.py` の項目を違反でない当たりとする理由）
-- [cross-refactoring-lint-suite-and-ci-coverage.md](cross-refactoring-lint-suite-and-ci-coverage.md)（CI のチェックの一覧）
+- cross-refactoring-lint-suite-and-ci-coverage.md（`docs/specifications/cross-refactoring-lint-suite-and-ci-coverage.md`。#6129 で消した。git の履歴にある）（CI のチェックの一覧）
 - [PHPStan の baseline](https://phpstan.org/user-guide/baseline)
 - [ESLint の bulk suppressions](https://eslint.org/docs/latest/use/suppressions)
