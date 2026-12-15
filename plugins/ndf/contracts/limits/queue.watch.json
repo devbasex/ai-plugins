@@ -1,0 +1,7 @@
+{
+  "summary": "中継の下の窓口の会話の Stop の起床の hook が張った ndf queue --wait の終わりと、窓口が外れた・移ったかを確かめる間隔の秒（#6162）",
+  "seconds": 10,
+  "read_by": [
+    "ndf.domains.hooks.queue_watch"
+  ]
+}

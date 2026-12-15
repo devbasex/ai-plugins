@@ -3,6 +3,7 @@
 中継のラッパーが、確かめたバージョンの子にだけ `--settings` で Stop の `asyncRewake` の登録を渡す。Stop ごとに
 バックグラウンドで起動し、今回の応答を確かめて世代を書き、寿命 − 余白の時点まで眠って確かめ直し、起床させるなら
 起床の文を標準エラーへ書いて終了コード 2 で終わる。ほかはすべて 0 で、例外も 0 にする（Stop を壊さない）。
+会話が `ndf queue` の計画の窓口なら、同じ起動の中で `ndf queue --wait` も張り、先に起床させるほうの文を書く（`queue_watch`。#6162）。
 
 世代・状態・起床のフラグ・起床の記録の読み書きは、すべて子を止める排他（`signals.STOP_LOCK`）の中で行う。眠る間の世代の
 読み取りだけは排他を取らない（起床の直前に排他の中で突き合わせ直す）。
@@ -20,7 +21,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, NamedTuple, Optional, TextIO
 
 from ndf.adapters import transcript
-from ndf.domains.hooks import tables
+from ndf.domains.hooks import queue_watch, tables
 from ndf.domains.hooks.guards import relay_busy
 from ndf.domains.relay import keep_cache, signals
 from ndf.domains.relay.keep_cache import LastTurn, Ratios
@@ -78,7 +79,12 @@ def run(
         raw = stdin.read()
         payload = json.loads(raw) if raw.strip() else {}
         t = _target(payload, environ, started) if isinstance(payload, dict) else None
-        return 0 if t is None else _handle_stop(t, stderr, clock, sleep)
+        if t is None:
+            return 0
+        watch = _watch_of(t, payload.get("background_tasks"))
+        if watch is None:
+            return _handle_stop(t, stderr, clock, sleep)
+        return queue_watch.race(watch, lambda err: _handle_stop(t, err, clock, sleep), stderr)
     except Exception:  # noqa: BLE001, NDF401 外部コマンド: 起床の hook の失敗で Stop を壊さない（次の Stop で起動し直る）
         return 0
 
@@ -94,6 +100,14 @@ def _target(payload: Mapping[str, Any], environ: Mapping[str, str], started: flo
     works, monitors = relay_busy.work_count(tasks, relay_busy.table_params()) if isinstance(tasks, list) else (0, 0)
     last = payload.get("last_assistant_message")
     return Target(directory, launch, session, path, works, monitors, last if isinstance(last, str) else None, uuid.uuid4().hex, started)
+
+
+def _watch_of(t: Target, tasks: Any) -> Optional[queue_watch.Watch]:
+    """窓口の会話なら計画の見張り（#6162）。確かめられなければ見張らず、キャッシュの起床だけを今までどおり動かす。"""
+    try:
+        return queue_watch.watch_of(t.relay_dir, t.launch, t.session_id, tasks)
+    except Exception:  # noqa: BLE001, NDF401 ファイル: 窓口を読めない失敗でキャッシュの起床を止めない
+        return None
 
 
 def _q_for(model: str, ttl: str) -> Ratios:

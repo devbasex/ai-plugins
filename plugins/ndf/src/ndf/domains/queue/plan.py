@@ -59,6 +59,7 @@ from ndf.domains.queue.shape import (
     release_state,
 )
 from ndf.domains.queue.starts import APPROVE, APPROVE_RELEASE, REJECT, answer_reason, plan_starts, settle_start
+from ndf.domains.relay import queue_window
 from ndf.domains.run import on_github, record
 
 if TYPE_CHECKING:
@@ -128,6 +129,7 @@ def turn(folder: Path, world: World, repos: Sequence[str] = ()) -> dict[str, Any
     if found is not None and found.status in durable.WAITING:
         return dict(durable_calls.resume_unfinished(found.workflow_id))
     state = {**initial(), **copy.deepcopy(found.data)} if found is not None and found.data else initial()
+    state[queue_window.KEY] = queue_window.read_window(folder)  # 窓口の会話（#6162）を計画の記録に残す
     for main in repos:
         state["repos"].setdefault(main, new_entry())
     for main, entry in state["repos"].items():  # 前の形の計画に、後から足した項目を補う

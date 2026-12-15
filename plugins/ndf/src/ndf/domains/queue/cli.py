@@ -22,7 +22,8 @@
 待ち行列を並べ替える・バージョンを出すをスクリプトが行い、スロットが空くたびに待ち行列の先頭から `ndf run` を流す。
 流した `ndf run` が NDF の新しいバージョンのために止まったら、終了コードの表の `relaunch` で終わる。`--detach` なら新しいバージョンで
 起動し直し、止まった工程から続ける。起動し直せなければ理由を返し、同じバージョンのまま流し直さない（#5966）。
-`--wait` は、計画を見守る会話（オーガナイザー）が背景で打つ（`wait`。#5980）。戻るたびに結果の要約を利用者へ短く報告し、結果の `next`
+`ndf queue` を打った会話は計画の窓口になり（`relay.queue_window`。#6162）、中継の下では会話が止まるたびに Stop の起床の hook が `--wait` を張る。
+中継の外では、`--wait` は計画を見守る会話（オーガナイザー）が背景で打つ（`wait`。#5980）。戻るたびに結果の要約を利用者へ短く報告し、結果の `next`
 （次の `--wait`）を背景で実行する。`next` が無ければ計画を回すプロセスが居ないので、利用者へ伝える。最初の `--wait` は `--detach` の結果の `next` にある。
 `--detach` は `ndf run --detach` と同じく、専用の tmux のサーバーの中で動かしてすぐに戻る。
 要望・中断・再開は回っている周へ DBOS のメッセージで届け、休んでいる計画を進める。
@@ -54,6 +55,7 @@ from ndf.core.plan.files import write_json
 from ndf.domains.queue import concurrency, plan, priority, runner, scope, status, wait
 from ndf.domains.queue.pause import PAUSE
 from ndf.domains.queue.shape import NEWER_VERSION
+from ndf.domains.relay import queue_window
 from ndf.domains.run import detach, flow, record
 
 TOOL = cli.tool_of(__name__)
@@ -157,7 +159,23 @@ def _end_pause(folder: Path) -> None:
     plan.send_message(folder, {"kind": "resume"}, tries=1)
 
 
+def _wait_and_report(folder: Path, after: Optional[int]) -> int:
+    """知らせる事象か上限の秒まで待って返す。計画を回すプロセスが居なければ、窓口を外す（見張りを付けない。#6162）。"""
+    seen = wait.wait_events(folder, after, lambda: runner.starting(folder))
+    if seen.why == wait.GONE:
+        queue_window.close_window(folder)
+    return result.emit(wait.wait_result(TOOL, seen))
+
+
+def _claim_window(folder: Path, main: Path) -> None:
+    """打った会話を計画の窓口にする（#6162）。会話の外で打ったなら窓口を変えない。"""
+    session = queue_window.session_of(os.environ)
+    if session is not None:
+        queue_window.claim(folder, session, main, wait.newest_seq(folder))
+
+
 def _leave(folder: Path, main: Path) -> int:
+    queue_window.leave_window(folder, queue_window.session_of(os.environ))
     sent = runner.send_or_wait(folder, {"kind": plan.LEAVE, "repo": str(main)})
     if sent is None:
         return _report_unsent(folder, "外す")
@@ -246,7 +264,7 @@ def _dispatch(argv: list[str]) -> int:
     if args.status:
         return result.emit(status.state_result(TOOL, folder, runner.live_runner(folder)))
     if args.wait:
-        return result.emit(wait.wait_result(TOOL, wait.wait_events(folder, args.after, lambda: runner.starting(folder))))
+        return _wait_and_report(folder, args.after)
     if args.ask is not None:
         return _send_wish(folder, main_dir, args.ask)
     if args.pause:
@@ -254,6 +272,7 @@ def _dispatch(argv: list[str]) -> int:
     if args.leave:
         return _leave(folder, main_dir)
     if args.detached is None:  # tmux の中の起動し直しで、後から変えた値を戻さない
+        _claim_window(folder, main_dir)
         _save_settings(args, folder, main_dir)
     if args.resume:
         _end_pause(folder)

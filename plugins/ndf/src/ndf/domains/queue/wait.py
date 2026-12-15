@@ -51,9 +51,14 @@ def following_wait(after: int) -> dict[str, Any]:
     return result.command("queue", "--wait", "--after", str(after))
 
 
+def newest_seq(folder: Path) -> int:
+    """今の計画の最後の事象の番号。"""
+    return events.last_number(_read(folder))
+
+
 def first_wait(folder: Path) -> dict[str, Any]:
     """今の計画の最後の事象の後から待つ、最初の待ちのコマンド。"""
-    return following_wait(events.last_number(_read(folder)))
+    return following_wait(newest_seq(folder))
 
 
 def wait_events(folder: Path, after: Optional[int], alive: Callable[[], bool]) -> Seen:
