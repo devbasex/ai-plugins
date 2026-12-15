@@ -118,6 +118,26 @@ EC2 の再起動や `docker stop` → `start` では残るが、コンテナを�
 - `migrate` が台帳を時刻の順に足し合わせ、権限を保ち、旧を `.migrated` として残し、コンテナの状態を動かさず、打ち直しても足し直さないこと
 - 単体テストは [`scripts/tests/test_state_home.py`](https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf/scripts/tests/test_state_home.py) にある
 
+## 12 系での退行と環境の側での直し
+
+この仕様の 3 つの根は 11 系のもので、12 系の NDF（`plugins/ndf/src/ndf/`）は引き継いでいない。12 系の状態の保存先は 1 つで、
+`identity.py` の `_state_home` が `NDF_STATE_HOME`・`XDG_STATE_HOME`・`~/.local/state` の順に引いた根の下の `ndf/` である。
+`ndf queue` の計画の記録 `queue/dbos.sqlite` と `ndf run` の記録もここに置く。
+
+**起きたこと（#6140）。** 2026-12-15 09:38 JST に ai-plugins のコンテナを作り直した（ホスト名 `daa2909ab3a8` → `83ba146cf5f3`）。
+この仕様の背景と同じく `~/.local` は書き込み層にあり、`queue/dbos.sqlite` と `ndf run` の記録が消えて `ndf queue --status` は
+`0 件の Issue が計画にある` になった。さらに 12 系は Issue のロック（`refs/ndf/lock/<番号>`）の持ち主をマシンの名前
+（`NDF_MACHINE`、無ければホスト名）で見分けるため、前のホスト名のロック 6 件が期限まで残り、作り直したコンテナは同じ Issue を流せなかった。
+#2766 で一度直した問題が、12 系の作り直しで戻った退行である。
+
+| # | 決定（2026-12-15、利用者） | 理由 |
+| ---: | --- | --- |
+| 1 | 永続の保存先は環境の側（devbasex/devbase#574）で与える。NDF は既にある口 `NDF_STATE_HOME` と `NDF_MACHINE` を使わせ、保存先を自分で探さない | NDF はコンテナのどこが永続でどこが共有かを知れない。12 系の `ndf queue` はマシンに 1 本で複数のリポジトリを回すので、この仕様の「チェックアウトの根」のようにリポジトリへも置けない |
+| 2 | 永続化するのは `NDF_STATE_HOME` が指す場所だけで、マシン（コンテナ）ごとに別にする | `~/.local` を丸ごと永続化すると `bin`・`share` がイメージのバージョンとずれる。`XDG_STATE_HOME` 全体を広げると Claude Code のロックまで残る。共有の `~/.claude` へ向けると、この仕様の背景の混線が起きる |
+| 3 | マシンの名前は `NDF_MACHINE` で作り直しの前後に同じ値へ固定する | ホスト名が変わると、前の名前のロックを別のマシンのものとして扱い、期限まで待つ |
+
+利用者向けの手順は [NDF の README](../../plugins/ndf/README.md) の「コンテナで動かすとき」にある。
+
 ## 関連リンク
 
 - [#2766](https://github.com/devbasex/ai-plugins/issues/2766)（この仕様の起点）・[#2606](https://github.com/devbasex/ai-plugins/issues/2606)（置き場を寿命で分ける）
