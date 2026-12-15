@@ -96,23 +96,28 @@ _ctx: dict[str, Any] = {}
 
 
 def last_cycle(folder: Path) -> Optional[Cycle]:
-    """最後の周。記録の DB が無いか、起動中でまだ表が無ければ None。DBOS を起動せず、書き込みの排他も取らない。"""
+    """最後の周。記録の DB が無いか、起動中でまだ表が無ければ None。DBOS を起動せず、書き込みの排他も取らない。
+
+    周ができて最初の計画を書くまでの間は、計画（`data`）に前の周の最後の計画を返す（その周の入力と同じ。事象の番号を戻さない。#6235）。"""
     if not durable.schema_of(folder / record.FILE):
         return None
     with durable.records_reader(record.database_url(folder)) as client:
-        found: Optional[tuple[int, Any]] = None
-        for row in client.list_workflows(workflow_id_prefix=[PREFIX], load_input=False, load_output=False):
-            got = _ID.match(row.workflow_id)
-            if got and (found is None or int(got[1]) > found[0]):
-                found = (int(got[1]), row)
-        if found is None:
+        rows = client.list_workflows(workflow_id_prefix=[PREFIX], load_input=False, load_output=False)
+        cycles = sorted(((int(got[1]), row) for row in rows if (got := _ID.match(row.workflow_id))), key=lambda cycle: cycle[0])
+        if not cycles:
             return None
-        turn, row = found
-        return Cycle(row.workflow_id, row.status, turn, client.get_event(row.workflow_id, record.EVENT, timeout_seconds=0))
+        turn, row = cycles[-1]
+        data = None
+        for _n, newer in reversed(cycles[-2:]):
+            data = client.get_event(newer.workflow_id, record.EVENT, timeout_seconds=0)
+            if data:
+                break
+        return Cycle(row.workflow_id, row.status, turn, data)
 
 
 def send_message(folder: Path, message: dict[str, Any], tries: int = 10) -> Optional[str]:
-    """回っている周へメッセージを送り、送った周の ID を返す。回っている周が無ければ None（周の切り替えの間は少し待つ）。"""
+    """回っている周へメッセージを送り、送った周の ID を返す。回っている周が無ければ None（周の切り替えの間は少し待つ）。
+    周が最後に読んだ後に届いたメッセージは、次の周が始めに読む（`turn`）。"""
     for _ in range(tries):
         found = last_cycle(folder)
         if found is not None and found.status in durable.WAITING:
@@ -141,6 +146,9 @@ def turn(folder: Path, world: World, repos: Sequence[str] = ()) -> dict[str, Any
         state["repos"].setdefault(main, new_entry())
     for main, entry in state["repos"].items():  # 前の形の計画に、後から足した項目を補う
         state["repos"][main] = {**new_entry(), **entry}
+    if found is not None:  # 前の周が最後に読んだ後、終わるまでに届いたメッセージを捨てない（#6235）
+        for message in durable.unread_messages(record.database_url(folder), found.workflow_id, TOPIC):
+            _absorb(state, message)
     n = 1 if found is None else found.turn + 1
     forget_cycles(folder, n)
     return dict(durable.start(queue_cycle, f"{PREFIX}{n}", n, state))

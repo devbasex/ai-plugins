@@ -757,6 +757,30 @@ def records_reader(database_url: str) -> Iterator[DBOSClient]:
         client.destroy()
 
 
+def unread_messages(database_url: str, workflow_id: str, topic: str) -> list[Any]:
+    """耐久ワークフロー `workflow_id` へ送られ、読まれずに残った話題 `topic` のメッセージ（送った順）。DBOS を起動しない。
+
+    DBOS の公開の口に無いので、記録の DB のメッセージの表を DBOS の表の定義と復元の関数で読む。形が変わって読めなければ空にして
+    標準のログへ出す（読み落としは前と同じ）。"""
+    import sqlalchemy as sa
+    from dbos._serialization import deserialize_value
+
+    with records_reader(database_url) as client:
+        try:
+            system = client._sys_db
+            table = system.tables.notifications
+            query = (
+                sa.select(table.c.message, table.c.serialization)
+                .where(table.c.destination_uuid == workflow_id, table.c.topic == topic, table.c.consumed.is_(False))
+                .order_by(table.c.created_at_epoch_ms)
+            )
+            with system.engine.connect() as conn:
+                return [deserialize_value(message, form, system.serializer) for message, form in conn.execute(query)]
+        except AttributeError as exc:
+            log.warning("読まれずに残ったメッセージを読む DBOS の口が無い", extra={"workflow_id": workflow_id, "error": str(exc)})
+            return []
+
+
 def _records(
     database_url: str, names: list[str] | None, statuses: list[str] | None = None, ids: list[str] | None = None
 ) -> list[RunRecord]:
