@@ -158,7 +158,7 @@ class Fake:
         self.calls.append(("umbrella", title))
         return 900
 
-    def append(self, main: str, number: int, text: str) -> None:
+    def append(self, main: str, number: int, text: str, step: Optional[str] = None) -> None:
         self.calls.append(("append", number))
 
     def launch(self, main: str, number: int) -> None:

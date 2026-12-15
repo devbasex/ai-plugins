@@ -44,9 +44,13 @@ def wait_on(hub: github.GitHub, number: int, unmet: Sequence[str]) -> None:
     """満たせなかった受け入れ条件 `unmet` を本文の `## 着手の条件` に書き、条件待ちのラベルを付ける（#6154）。
     ラベルを先に付ける。本文だけが書かれた間に、条件が揃った後の Issue と読まれないためである（`start_conditions.conditions_settled`）。"""
     hub.rest("POST", f"/repos/{hub.repo}/issues/{int(number)}/labels", {"labels": [start_conditions.LABEL]})
+    put_in_body(hub, number, start_conditions.HEADING, start_conditions.conditions_section(unmet))
+
+
+def put_in_body(hub: github.GitHub, number: int, heading: str, section: str) -> None:
+    """Issue の本文の見出し `heading` の章を `section` に置き換える。無ければ末尾に足す（同じ章を積まない。#6245）。"""
     body = hub.issue_body(number).body
-    section = start_conditions.conditions_section(unmet)
-    hub.rest("PATCH", f"/repos/{hub.repo}/issues/{int(number)}", {"body": start_conditions.put_section(body, section)})
+    hub.rest("PATCH", f"/repos/{hub.repo}/issues/{int(number)}", {"body": start_conditions.put_section(body, section, heading)})
 
 
 def start_settled(hub: github.GitHub, number: int) -> bool:

@@ -339,3 +339,13 @@ def test_種類の違う_Issue_は流し続ける(tmp_path: Path) -> None:
     assert not any(c[0] == "umbrella" for c in world.calls)
     assert entry["repeated"] == []
     assert sorted(entry["running"] + entry["queue"]) == [1, 2, 3]  # 止まった Issue も実行し直す・ほかの Issue も流す
+
+
+def test_時刻と所要時間だけが違う理由の止まりは同じ失敗と数え_回数で流すのをやめる(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1, 2, 3])] + [answer(queue=[1, 2, 3])] * 2, concurrency=2)
+    plan.turn(tmp_path, world, [MAIN])
+    world.states[1] = ("stopped", "pr", "\x1b[90m11:00PM\x1b[0m INF scanned ~4597603 bytes (4.60 MB) in 94.4ms")
+    world.states[2] = ("stopped", "pr", "\x1b[90m11:07PM\x1b[0m INF scanned ~4597611 bytes (4.61 MB) in 101ms")  # 回数は 2
+    entry = plan.turn(tmp_path, world)["repos"][MAIN]
+    assert [r["issues"] for r in entry["repeated"]] == [[1, 2]]
+    assert 1 not in entry["queue"] + entry["running"] and 2 not in entry["queue"] + entry["running"]
