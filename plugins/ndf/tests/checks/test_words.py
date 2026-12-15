@@ -13,6 +13,16 @@ def glossary(plugin) -> None:
     (plugin.repo / "g.json").write_text(json.dumps({"terms": terms}, ensure_ascii=False))
 
 
+def test_deprecated_words_of_term_parts_are_found(plugin, rules):
+    glossary(plugin)
+    config = {"source": "g.json", "terms_dir": "words", "check": {}}
+    (plugin.repo / ".ndf" / "glossary.json").write_text(json.dumps(config))
+    (plugin.repo / "words").mkdir()
+    (plugin.repo / "words" / "断片.json").write_text(json.dumps({"term": "断片", "deprecated": ["かけら"]}, ensure_ascii=False))
+    plugin.write("skills/a/SKILL.md", "かけらと旧い語\n")
+    assert len(words.check(plugin.scope(), rules)) == 2
+
+
 def test_deprecated_and_banned_words_are_found(plugin, rules):
     glossary(plugin)
     plugin.write("skills/a/SKILL.md", "旧い語を書く\n旧名もある\n")

@@ -21,7 +21,7 @@ AI を起動したアカウントは工程と一緒に記録の `accounts` へ�
 `upgrades` に残す（#5856）。呼んだ側（`cli`）は終了コードの表の `relaunch` で終わり、`--detach` の繰り返しが新しいバージョンで起動し直す。
 この確かめは DBOS の patch（`PATCH`）の後ろに置き、確かめを入れる前の形で記録した実行の回復では行わない。
 記録の形を読めない（工程の定義に無い工程・読めないモード・値の型の違い）なら、続けずに理由を記録して止まる。
-工程の境目ごとに、マシン間のロック（`lock`）を掛けていれば期限を延ばし、別のマシンに取り直されていれば止まる（#5926）。
+工程の境目ごとに、マシン間のロック（`lock`）を掛けていれば期限を延ばして今の工程を書き、別のマシンに取り直されていれば止まる（#5926）。
 工程の境目・直す工程の前・工程が失敗したときに、外から止める求め（`ndf run --stop`。`halt`）を読み、あれば記録を `stopped_by_user` にして止まる（#5874）。
 """
 
@@ -354,6 +354,7 @@ def _run(job: Job, choose: Callable[[Job, Mapping[str, Any]], str], actions: Map
         step = load("mode")
         job.save(status=RUNNING, reason=None, step=step["id"])
         try:
+            _keep_lock(job)
             mode = _step_retrying(job, step["id"], lambda: choose(job, step))
         except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、止まるのはこの Issue だけにする
             _record_stop(job, exc)
@@ -440,8 +441,8 @@ def _check_halt(job: Job) -> None:
 
 
 def _keep_lock(job: Job) -> None:
-    """ロックの期限を延ばす。別のマシンに取り直されていれば、新しい工程を始めずに止まる。"""
-    if job.held is not None and not job.held.keep():
+    """ロックの期限を延ばし、これから行う工程を書く。別のマシンに取り直されていれば、新しい工程を始めずに止まる。"""
+    if job.held is not None and not job.held.keep(job.data.get("step")):
         job.held = None
         raise Failed(f"#{job.number} のロックを別のマシンが取り直した（期限が切れていた）。そのマシンが続きを流す")
 

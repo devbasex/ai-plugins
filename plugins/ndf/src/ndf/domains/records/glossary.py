@@ -2,13 +2,22 @@
 
 保存先は用語集の設定（表 ndf-files の glossary の行）から読む。設定の `document` は索引のパス、`document_dir` は
 コンテキストごとのファイルの保存先、`max_lines` は 1 ファイルの上限の行数。無ければ既定を使う。
+
+設定に `terms_dir` があれば、SSOT の `terms` の後に、そのディレクトリの語の断片（`*.json`。1 語 1 ファイル）を名前の順に足して読む。
+並行する Issue が同じファイルの末尾へ語を足して衝突しないようにするため（#6088）。
+
+生成した文書を追跡しないリポジトリ（git が無視するパスに置く。#6088）では、`render --check` はその文書を照らさず、
+上限の行数に収まるかだけを見る。追跡しない文書は CI が作り直すので、手元の写しの古さで落とさない。
 """
 
 from __future__ import annotations
 
+import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Optional
 
+from ndf.adapters.git import Git
 from ndf.contracts import limits
 from ndf.domains.records import files, jsonfile
 from ndf.domains.records import glossary_decide as gd
@@ -47,15 +56,36 @@ def layout_from_settings(raw: Any) -> gd.Layout:
     default_dir = str(Path(document).with_suffix(""))
     document_dir = raw["document_dir"] if isinstance(raw.get("document_dir"), str) else default_dir
     max_lines = raw["max_lines"] if isinstance(raw.get("max_lines"), int) else int(limits.value(MAX_LINES, "count"))
-    return gd.Layout(raw["source"], document, document_dir, max_lines)
+    terms_dir = raw["terms_dir"] if isinstance(raw.get("terms_dir"), str) else ""
+    return gd.Layout(raw["source"], document, document_dir, max_lines, terms_dir)
 
 
 def load(root: Path, lay: gd.Layout) -> dict[str, Any]:
-    """SSOT を読む。contexts と terms の配列が無ければ `GlossaryError`。"""
+    """SSOT と語の断片を読む。contexts と terms の配列が無い・断片が 1 つの語でなければ `GlossaryError`。"""
     g = _read_json(root / lay.source)
     if not isinstance(g, dict) or not isinstance(g.get("contexts"), list) or not isinstance(g.get("terms"), list):
         raise GlossaryError(f"{lay.source} に contexts と terms の配列が無い")
-    return g
+    parts = [(f, _read_json(f)) for f in term_files(root, lay)]
+    for f, term in parts:
+        if not isinstance(term, dict) or not isinstance(term.get("term"), str) or not isinstance(term.get("context"), str):
+            raise GlossaryError(f"{f} が 1 つの語（term と context を持つ object）でない")
+    return {**g, "terms": [*g["terms"], *(term for _, term in parts)]}
+
+
+def term_files(root: Path, lay: gd.Layout) -> list[Path]:
+    """語の断片のファイル（名前の順）。`terms_dir` を使わなければ空。"""
+    return sorted((root / lay.terms_dir).glob("*.json")) if lay.terms_dir else []
+
+
+def save(root: Path, lay: gd.Layout, g: Mapping[str, Any]) -> list[str]:
+    """`load` と同じ並びの語を持つ用語集を、SSOT と語の断片へ書き戻す。変わったファイルだけを書き、そのパスを返す。"""
+    parts = term_files(root, lay)
+    own = len(g["terms"]) - len(parts)
+    rows = [(root / lay.source, {**g, "terms": g["terms"][:own]}), *zip(parts, g["terms"][own:])]
+    changed = [(path, value) for path, value in rows if _read_json(path) != value]
+    for path, value in changed:
+        path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return [path.relative_to(root).as_posix() for path, _ in changed]
 
 
 def _current(root: Path, paths: list[str]) -> dict[str, Optional[str]]:
@@ -66,6 +96,12 @@ def _current(root: Path, paths: list[str]) -> dict[str, Optional[str]]:
     return out
 
 
+def git_ignored(root: Path, paths: list[str]) -> set[str]:
+    """`paths` のうち git が無視するもの（追跡しない生成物）。git のリポジトリでなければ空。"""
+    done = Git(root).attempt("check-ignore", "--", *paths) if paths else None
+    return set(done.stdout.splitlines()) if done is not None and done.returncode == 0 else set()
+
+
 def render(root: Path, check: bool) -> list[dict[str, str]]:
     """文書を作る。`check` なら書かずに、今と違うファイルを返す。書いたときは書いたファイルを返す。
 
@@ -74,7 +110,10 @@ def render(root: Path, check: bool) -> list[dict[str, str]]:
     lay = layout(root)
     rendered = gd.render_files(load(root, lay), lay)
     differ = gd.stale(rendered, _current(root, sorted(rendered)))
-    if not check:
+    if check:
+        ignored = git_ignored(root, differ)
+        differ = [p for p in differ if p not in ignored]
+    else:
         for p in differ:
             (root / p).parent.mkdir(parents=True, exist_ok=True)
             (root / p).write_text(rendered[p], encoding="utf-8")

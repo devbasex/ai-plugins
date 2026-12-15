@@ -161,13 +161,13 @@ ndf queue --status          # 今の状態と、回答を待っている質問�
 ndf queue --ask "#120 を承認する"   # 要望と承認を伝える
 ```
 
-仕組みの詳細は [docs/ndf/detail/queue.md](./docs/ndf/detail/queue.md) にあります。
+仕組みの詳細は [docs/ndf/detail/queue.md](https://github.com/devbasex/ai-plugins/blob/docs/docs/ndf/detail/queue.md) にあります。
 
 ## 何が入っているか
 
 | プラグイン名 | バージョン | できること | 詳細 |
 | --- | --- | --- | --- |
-| **ndf** | 12.3.2 | 開発の工程の Skill、専門のサブエージェント、hook、コマンド `ndf` | [README](./plugins/ndf/README.md) |
+| **ndf** | 12.3.3 | 開発の工程の Skill、専門のサブエージェント、hook、コマンド `ndf` | [README](./plugins/ndf/README.md) |
 | **playwright-kit** | 4.1.0 | Playwright による E2E テストの計画・スクリプトの作成・証跡のレポート | [README](./plugins/playwright-kit/README.md) |
 
 ndf に入るもの:
@@ -199,7 +199,7 @@ ndf に入るもの:
 
 ### NDF の Skill の一覧
 
-**NDFプラグイン v12.3.2** に入る Skill の数は、AI ツールごとに違います。
+**NDFプラグイン v12.3.3** に入る Skill の数は、AI ツールごとに違います。
 Claude Code向け core 49個、Codex向け core 45個です（配る先は [manifests/skills.json](./plugins/ndf/manifests/skills.json) が決めます）。
 元Skills（49個）の内訳は次のとおりです。
   - Pull Request とレビュー (7): pr, pr-tests, fix, pr-review, cherry-pick-pr, deploy, merged
@@ -216,6 +216,7 @@ Claude Code向け core 49個、Codex向け core 45個です（配る先は [mani
 | 知りたいこと | 文書 |
 | --- | --- |
 | NDF の使い方の詳細 | [plugins/ndf/README.md](./plugins/ndf/README.md)、[docs/ndf-plugin-reference.md](./docs/ndf-plugin-reference.md) |
+| NDF の設計の文書と用語集 | [NDF の文書](https://github.com/devbasex/ai-plugins/blob/docs/docs/ndf/README.md)・[用語集](https://github.com/devbasex/ai-plugins/blob/docs/docs/glossary.md)（CI が `docs/ndf/fragments/` の断片と用語集の元データから組み立て、`docs` のブランチに置く） |
 | バージョンごとの変更点 | [GitHub Releases の一覧](https://github.com/devbasex/ai-plugins/releases) |
 | 過去の版へ戻す | [docs/versioning-and-distribution.md の「利用者が過去の版へ戻る」](./docs/versioning-and-distribution.md#利用者が過去の版へ戻る) |
 | 質問・不具合の報告・要望 | [SUPPORT.md](./SUPPORT.md) |

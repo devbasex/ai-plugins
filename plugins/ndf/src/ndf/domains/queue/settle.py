@@ -14,6 +14,8 @@
 流してよい範囲の外の Issue は、判断の AI が回答しても閉じず、まとめず、待ち行列へ入れない。まとめ用の Issue は範囲へ入れる（#5958）。
 書き込み権限の無い人が作成した、流してよいラベルの無い Issue も範囲の外に入る（`authors`。#6000）。
 
+子の Issue を持つ Issue は、`ndf run` では終えられないので、判断の AI が回答しても待ち行列へ入れない（#6127）。
+
 バージョンを出す扱いは `settle_release` にある。
 
 運用中のフェーズでは、判断の AI が閉じると回答した Issue を、人の要望が `#番号` で挙げていなければ閉じず、根拠を添えて人に問う（#6013）。
@@ -31,6 +33,7 @@ from ndf.domains.queue.settle_release import settle_release_answer
 from ndf.domains.queue.shape import (
     ANSWERS,
     APPROVALS,
+    PARENTS,
     UNBLOCK,
     VERIFYING,
     drop_row,
@@ -209,7 +212,9 @@ def settle_answer(
     _settle_approvals(entry, answer, wishes, errors)
     approving = {a["issue"] for a in (*entry[APPROVALS], *entry[ANSWERS])}
     blocked = set(entry["blocked"]) | _report_bugs(world, main, entry, answer, errors)
-    never = running | closed | asked | verifying | repeated_issues(entry) | approving | outside
+    parents = set(entry.setdefault(PARENTS, []))  # 前の形の計画の途中の周には項目が無い
+    errors += [f"#{n} は子の Issue を持ち、ndf run では終えられないので流さない" for n in answer["queue"] if n in parents]
+    never = running | closed | asked | verifying | repeated_issues(entry) | approving | outside | parents
     kept = never | blocked
     queue = _merge_all(world, main, entry, answer, [n for n in dict.fromkeys(answer["queue"]) if n not in kept], errors)
     _append_all(world, main, answer, errors)

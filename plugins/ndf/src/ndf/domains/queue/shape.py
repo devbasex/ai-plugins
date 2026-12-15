@@ -57,6 +57,8 @@ LOOSE = "loose"
 FACTS, FACTS_AT = "facts", "facts_at"
 # 計画のリポジトリの、開いた blocked by が閉じたら判断を待たずに流し直す Issue の項目（#6068）
 UNBLOCK = "unblock"
+# 計画のリポジトリの、子の Issue を持つ開いている Issue の項目。作業は子の Issue にあり `ndf run` では終えられないので流さない（#6127）
+PARENTS = "parents"
 
 
 def initial() -> dict[str, Any]:
@@ -74,8 +76,8 @@ def new_entry() -> dict[str, Any]:
 
     `failures` は失敗の種類ごとの止まった Issue、`repeated` は回数に達して流すのをやめた種類と止まった Issue、
     `verifying` は partial で終わった確かめ待ちの Issue、`approvals` は承認を待つ Issue と材料、`answers` は渡す前の人の回答、
-    `locked` は他のマシンが流している Issue とマシンの名前、`blocked` は開いた blocked by を待つ Issue（#5926。確かめ待ちの相手だけなら入らない。#6117）。
-    `unblock` は、流すと決めた・止まった Issue のうち blocked by が閉じるのを待つもの（#6068）。
+    `locked` は他のマシンが流している Issue とマシンの名前・今の工程・最後に進んだ時刻、`blocked` は開いた blocked by を待つ Issue（#5926。確かめ待ちの相手だけなら入らない。#6117）。
+    `unblock` は、流すと決めた・止まった Issue のうち blocked by が閉じるのを待つもの（#6068）。`parents` は子の Issue を持つので流さない Issue（#6127）。
     `name` は GitHub のリポジトリ（owner/name）、`foreign` は起票元のラベルのある Issue（#5897）、
     `priority` はこのマシンでのリポジトリの優先（小さいほど先。無ければ None で最後。#5947）、`version` は直近に測ったバージョン。
     `scope` は流してよい範囲（無ければ None ですべて）、`in_scope` は範囲の中の開いている Issue（#5958）。
@@ -90,7 +92,7 @@ def new_entry() -> dict[str, Any]:
         FAILURES: {}, REPEATED: [], VERIFYING: [], APPROVALS: [], ANSWERS: [], BASE_RED: None, BASE_LOOSE: None, "leaving": False,
         "auth": {}, "locked": [], "blocked": [], UNBLOCK: [], "name": None, "foreign": [], priority.RANK: None, "version": None,
         SCOPE: None, AUTHORS: None, INSIDE: [], OUTSIDE: 0, FACTS: [], FACTS_AT: None, RETRIED: [],
-        PATROL: [],
+        PATROL: [], PARENTS: [],
     }  # fmt: skip
 
 
@@ -153,13 +155,6 @@ def requeue_unblocked(entry: dict[str, Any]) -> None:
     entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in freed]
     held = {*held_here(entry), *repeated_issues(entry), *(v["issue"] for v in entry[VERIFYING])}
     entry["queue"] = [*(n for n in freed if n not in held), *entry["queue"]]
-
-
-def locks_to_renew(entry: Mapping[str, Any]) -> list[int]:
-    """ロックを延ばす Issue: 流している・続きを待つ・止まった・人に問うものと、止まって blocked by を待つもの。
-    待ち行列の Issue は流していないので延ばさない（流し始める `ndf run` が掛け直す。#5994）。"""
-    queued = set(entry["queue"])
-    return [n for n in dict.fromkeys([*held_here(entry), *entry["blocked"]]) if n not in queued]
 
 
 def fix_of(entry: Mapping[str, Any]) -> Optional[int]:

@@ -67,11 +67,23 @@ def test_延ばすと期限が進み_外すと別のマシンが取り直しで�
     assert first is not None
     later = lock.renew(a, "origin", first, T0 + timedelta(hours=1))
     assert later is not None and later.expires > first.expires
-    assert lock.running_elsewhere(lock.read_locks(b, "origin"), "b", T0 + timedelta(hours=2, minutes=30)) == {7: "a"}  # 延ばした期限の中
+    assert set(lock.running_elsewhere(lock.read_locks(b, "origin"), "b", T0 + timedelta(hours=2, minutes=30))) == {7}  # 延ばした期限の中
     assert lock.unlock(a, "origin", later)
     assert lock.read_locks(b, "origin") == {}
     again = lock.take_lock(b, "origin", 7, "b", T0)
     assert again.lock is not None and again.took_over is None
+
+
+def test_工程の境目で今の工程と時刻をロックに書き_queue_が先に延ばしていても失わない(repo: Path) -> None:
+    g, b = git_adapter.Git(repo), _clone(repo, "b")
+    taken = lock.take_lock(g, "origin", 7, "a", T0).lock
+    assert taken is not None and taken.step is None
+    job = flow.Job(7, repo / ".ndf/run", repo, None, {"step": "check"}, lock.Held(g, "origin", taken))  # type: ignore[arg-type]
+    lock.renew(g, "origin", taken, T0 + timedelta(minutes=5))
+    flow._keep_lock(job)
+    seen = lock.read_locks(b, "origin")[7]
+    assert job.held is not None and seen == job.held.lock
+    assert seen.step == "check" and seen.progressed_at is not None and seen.progressed_at > T0.isoformat()
 
 
 def _run_all(repo: Path, monkeypatch: pytest.MonkeyPatch, numbers: list[int], finish: Any) -> list[flow.Job]:

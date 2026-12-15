@@ -229,7 +229,7 @@
 | --- | --- |
 | `ndf queue` | `--concurrency`（integer・任意）: マシン全体で同時に流す ndf run の数の上限（1 以上）。回っている計画にも別の値を渡すと、流しているものを止めずに変わる。省けば前に決めた値、無ければ ndf run の工程の定義の concurrency<br>`--priority`（integer・任意）: 打った所のリポジトリの、このマシンでの優先（1 以上。小さいほど先に流す）。別の値を渡すと変わる<br>`--scope`（string・任意）: 打った所のリポジトリの、流してよい Issue の範囲（milestone:<題>・label:<名前>）。all で外す。別の値を渡すと変わる<br>`--account`（string・任意）: 判断の AI を起動する中継の登録済みアカウント。省けば起動ごとに登録簿から選ぶ<br>`--detach`（boolean・任意）: 会話と分離した tmux のセッションの中で動かし、すぐに戻る<br>`--detached`（string・任意）<br>`--status`（boolean・任意）: 何も進めず、計画の状態を出す<br>`--wait`（boolean・任意）: 人に問う・止まった・バージョンを出したなどの事象が出るか上限の秒（約 30 分）で戻り、前の待ちからの変化と次の待ち（next）を返す。背景で打ち、戻るたびに利用者へ短く報告して next を実行する<br>`--ask`（string・任意）: 人の要望を送る。次の判断で反映する<br>`--pause`（boolean・任意）: 中断する。流している ndf run は工程の境目で止まる<br>`--resume`（boolean・任意）: 中断した所から続ける<br>`--leave`（boolean・任意）: 打った所のリポジトリを計画から外す。流している ndf run は終わるまで流す<br>`--within`（number・任意）: --pause の時間の上限。過ぎたら今の工程を捨てて止める<br>`--after`（integer・任意）: --wait の、前の待ちが返した最後の事象の番号。省けば今の最後の番号 |
 
-結果の `metrics`: `after`（integer）・`asking`（integer）・`concurrency`（integer か null）・`cycle`（integer）・`judgments`（array）・`last_seq`（integer）・`newer_version`（object か null）・`queued`（integer）・`repos`（array）・`runner`（object か null）・`running`（integer）・`sent_to`（string）・`state`（string）・`status_version`（integer）・`stopping`（integer）・`usage`（object か null）・`usd`（number）・`wishes`（array）・`woke_by`（string）。`items` の要素: `approval`（object）・`attach`（string か null）・`included_pulls`（object）・`kind`（—）・`level_reason`（object）・`lines`（integer か null）・`name`（string）・`position`（integer か null）・`pulls`（array）・`reason`（string か null）・`repo`（string）・`result`（string）・`rollback`（object）・`server`（string）・`session`（string）・`since`（string か null）・`title`（string か null）・`user_impact`（object）・`waits`（array of object）
+結果の `metrics`: `after`（integer）・`asking`（integer）・`concurrency`（integer か null）・`cycle`（integer）・`judgments`（array）・`last_seq`（integer）・`newer_version`（object か null）・`queued`（integer）・`repos`（array）・`runner`（object か null）・`running`（integer）・`sent_to`（string）・`state`（string）・`status_version`（integer）・`stopping`（integer）・`usage`（object か null）・`usd`（number）・`wishes`（array）・`woke_by`（string）。`items` の要素: `approval`（object）・`attach`（string か null）・`holder`（object）・`included_pulls`（object）・`kind`（—）・`level_reason`（object）・`lines`（integer か null）・`name`（string）・`position`（integer か null）・`pulls`（array）・`reason`（string か null）・`repo`（string）・`result`（string）・`rollback`（object）・`server`（string）・`session`（string）・`since`（string か null）・`title`（string か null）・`user_impact`（object）・`waits`（array of object）
 
 ## `ndf records`
 
@@ -238,6 +238,8 @@
 | 呼び方 | 引数 |
 | --- | --- |
 | `ndf records design check` | `--cwd`（string・任意）: 対象のリポジトリの中の位置（既定はカレントディレクトリ）<br>`files`（array of string・任意・位置）: 全行を検査するファイル（名前を問わない。--base とどちらか一方）<br>`--base`（string・任意）: マージ先のブランチ名。分岐点からの差分の設計成果物の、変えた行を検査する<br>`--remote`（string・任意）: 起点のリモート名（既定は .ndf/worktree.json の remote）<br>`--result`（string・任意）: 標準出力と同じ結果を書くファイル |
+| `ndf records docs build` | `--cwd`（string・任意）: 対象のリポジトリの中の位置（既定はカレントディレクトリ）<br>`--check`（boolean・任意）: 書かずに、組み立てられるかと断片の無いモジュール・工程を見る |
+| `ndf records docs split` | `--cwd`（string・任意）: 対象のリポジトリの中の位置（既定はカレントディレクトリ）<br>`documents`（array of string・必須・位置）: 分ける文書（docs/<対象>/<文書のパス>.md） |
 | `ndf records glossary meanings` | `--cwd`（string・任意）: 対象のリポジトリの中の位置（既定はカレントディレクトリ） |
 | `ndf records glossary render` | `--cwd`（string・任意）: 対象のリポジトリの中の位置（既定はカレントディレクトリ）<br>`--check`（boolean・任意）: 書かずに、今と違うファイルを出す |
 | `ndf records gws-check` | `--cwd`（string・任意）: 対象のリポジトリの中の位置（既定はカレントディレクトリ） |

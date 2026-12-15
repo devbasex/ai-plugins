@@ -95,6 +95,7 @@ worktree・チーム・公開・[glossary.schema.json](../../contracts/schemas/n
 | `format` | string | `"json"` | `"json"` | 任意 | SSOT の形 |
 | `max_lines` | integer | — | — | 任意 | 生成する文書 1 本の行数の上限 |
 | `source` | string | — | — | 任意 | 用語集の SSOT のパス（リポジトリの根から） |
+| `terms_dir` | string | — | — | 任意 | 語の断片（*.json。1 語 1 ファイルで、中身は SSOT の terms の 1 件と同じ形）の保存先。SSOT の語の後に名前の順で足して読む。省くと SSOT だけを読む |
 | `version` | integer | — | `1` | 必須 | 設定の形のバージョン。読み手は知らないバージョンを読まない |
 
 例: `{"version": 1, "format": "json", "source": "docs/glossary/glossary.json", "document": "docs/glossary.md"}`

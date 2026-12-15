@@ -46,6 +46,53 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "docs build",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        },
+        "--check": {
+          "type": "boolean",
+          "description": "書かずに、組み立てられるかと断片の無いモジュール・工程を見る"
+        }
+      },
+      "required": [
+        "subcommand"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "docs split",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        },
+        "documents": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "分ける文書（docs/<対象>/<文書のパス>.md）",
+          "x-ndf-positional": true
+        }
+      },
+      "required": [
+        "subcommand",
+        "documents"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "glossary meanings",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
