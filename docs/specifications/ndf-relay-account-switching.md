@@ -130,7 +130,7 @@ I1〜I5・I10 は [ndf-relay-account-config-dir.md](ndf-relay-account-config-dir
   `log.jsonl` に `{"kind": "usage_shape", "account", "items"}`（読めなかった項目の名前。値と本文は出さない）を出す。1 つの
   ラッパーで 1 回だけで、形が戻って取れたら次の変化でまた出す。取得の例外は `usage_fetch_failed` の 1 行にまとめる
 
-**トークンの更新（`_refresh`）**: アクセストークンの残りが `relay.token-margin` 以下のときと、GET が 401 を返したときだけ
+**トークンの更新（`refresh_token`）**: アクセストークンの残りが `relay.token-margin` 以下のときと、GET が 401 を返したときだけ
 更新する（1 回の取得で多くても 1 回。更新の後の 401 では更新し直さない）。更新するのは、使用の届けが無く（動いている claude が
 無い）、`<設定ディレクトリ>/.oauth_refresh.lock` を `os.mkdir` で待たずに取れたときだけである。排他の中で認証ファイルを
 読み直し、別の期限内のトークンに替わっていれば宛先を呼ばずにそれを使う（`fresh`）。宛先 `https://platform.claude.com/v1/oauth/token`
@@ -350,6 +350,8 @@ I1〜I5・I10 は [ndf-relay-account-config-dir.md](ndf-relay-account-config-dir
 | `relay.usage-http` | `seconds: 10` | 使用率の API と更新の宛先の 1 回の往復の上限 |
 | `relay.oauth-refresh` | `seconds: 3` | 更新の宛先の応答を更新の排他の中で待つ上限 |
 | `relay.token-margin` | `seconds: 60` | 残りがこの秒以下のアクセストークンを期限切れとみなす |
+| `relay.file-token-margin` | `seconds: 1800` | 資格情報をファイルに置くアカウントのトークンを、使用の届けがあっても更新し始める残りの秒（#6146） |
+| `relay.claude-token-margin` | `seconds: 600` | macOS で、ファイルに置くアカウントの残りがこれ以下のまま更新できなければ起動しない（#6146） |
 | `relay.tick`・`relay.quiet` | `0.5`・`5` 秒 | 見回りの間隔・静かな時間 |
 
 ## 外部連携

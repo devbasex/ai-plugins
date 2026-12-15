@@ -8,6 +8,8 @@
 上限を見た直後の取り直しが取得の排他を取れなければ（`accounts.LOCK_BUSY`）、取得のスレッドは `accounts.Busy` を返りの
 キューへ入れて次の仕事へ進む。見回りのスレッドだけが保留（`Fetcher.held`）を読み書きし、`relay.usage-busy-retry` を
 過ぎた見回りの 1 回で頼んだ時刻のまま入れ直す（#5215 の決定 7）。
+
+取得の前に、資格情報をファイルに置くアカウントのトークンを更新し（`account_renewal.keep_fresh`）、できなければ見回りが理由を画面に出す。
 """
 
 from __future__ import annotations
@@ -19,10 +21,12 @@ from typing import Any, Callable, Mapping, Optional, Union
 
 from ndf.adapters import claude_usage
 from ndf.contracts import limits
-from ndf.domains.relay import accounts, launch_inputs
+from ndf.domains.relay import account_renewal, accounts, launch_inputs
 
 # 使用率の API の応答の形が変わったときの 1 行（値と本文は出さない）
 SHAPE_LINE = "ndf-relay: 使用率の API の応答の形が変わった。最後に取れた値で続ける"
+# ファイルに置くアカウントのトークンを、claude より前に更新できなかったときの 1 行（#6146）
+RENEWAL_LINE = "ndf-relay: アカウント {name} のトークンを保てない（{why}）"
 
 Fetch = Callable[..., Union[claude_usage.Usage, accounts.LockBusy, None]]  # `accounts.fetch_usage` の形（テストは偽物を渡す）
 Result = Union[claude_usage.Usage, accounts.Busy, Exception, None]
@@ -43,6 +47,8 @@ class Fetcher:
         self.tried: dict[str, tuple[str, float]] = {}
         self.held: dict[str, tuple[accounts.Busy, float]] = {}
         self.shape_told = False
+        self.renewals: queue.SimpleQueue[tuple[str, Optional[account_renewal.Trouble]]] = queue.SimpleQueue()
+        self.trouble_told: dict[str, str] = {}  # 名前ごとに、画面へ出した更新できない理由の符号
         self.thread: Optional[threading.Thread] = None
         self.closed = False
 
@@ -70,6 +76,7 @@ class Fetcher:
             target, now, force, since = job
             got: Result
             try:
+                self.renewals.put((target.name, account_renewal.keep_fresh(target, self.gate)))
                 raw = self.fetch(target, now, force, self.gate) if since is None else self.fetch(target, now, force, self.gate, since=since)
                 got = accounts.Busy(target, now if since is None else since) if raw is accounts.LOCK_BUSY else raw
             except Exception as exc:  # noqa: BLE001 ネットワーク: スレッドを止めず、返りのキューで見回りへ渡す（見回りが記録する）
@@ -151,6 +158,7 @@ class FetchSteps:
         f = self.fetcher
         if f is None:
             return
+        self._tell_renewals(f)
         failed = []
         for name, got in f.results():
             if isinstance(got, Exception):
@@ -169,3 +177,14 @@ class FetchSteps:
                 f.shape_told = False
         if failed:
             self._log({"kind": "usage_fetch_failed", "count": len(failed), "sample": failed[:10]})
+
+    def _tell_renewals(self, f: Fetcher) -> None:
+        """トークンを更新できない理由を画面と記録に出す。同じ理由は 1 回だけで、更新できたら次の失敗でまた出す。"""
+        while not f.renewals.empty():
+            name, trouble = f.renewals.get_nowait()
+            if trouble is None:
+                f.trouble_told.pop(name, None)
+            elif f.trouble_told.get(name) != trouble.code:
+                f.trouble_told[name] = trouble.code
+                self._say(RENEWAL_LINE.format(name=name, why=trouble.why(name)))
+                self._log({"kind": "token_renewal_failed", "account": name, "reason": trouble.code})
