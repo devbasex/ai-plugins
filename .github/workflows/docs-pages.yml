@@ -3,9 +3,8 @@ name: Docs pages
 # main へのマージの後に、文書の断片（docs/<対象>/fragments/）と用語集から文書を組み立て、目次と図つきの HTML にして
 # GitHub Pages へ出す（#6172）。ブランチへ push しないので、ブランチを CI 以外から守る仕組み（#6150）は要らない。
 #
-# - Pages の中身: main の docs/ をそのまま（docs/.nojekyll があるので Jekyll を通さず、前の方式の Pages と同じ URL）と、
-#   組み立てた NDF の文書と用語集の HTML（ndf-docs/）。前の方式（main の /docs）からの切り替えは、リポジトリの設定の
-#   Pages の Source を「GitHub Actions」にする（設定の変更なので利用者の承認の後に行う）
+# - Pages の中身: 組み立てた NDF の文書と用語集の HTML だけを、サイトのルートに置く。前の方式（main の /docs をそのまま配信）の
+#   URL は残さない（2026-12-15 の利用者の判断）。リポジトリの設定の Pages の Source は「GitHub Actions」
 # - HTML は `ndf records docs html` が作る。mermaid の図は mermaid-cli が ubuntu の Chrome で SVG に描き、ページへ埋め込む
 #   （JavaScript を止めても読める）
 # - 組み立てた Markdown は docs-branch.yml が docs のブランチにも置く（AI が git show で読む）
@@ -42,11 +41,6 @@ jobs:
           version: 0.13.7
           enable-cache: true
           cache-dependency-glob: plugins/ndf/uv.lock
-      - name: Copy the tracked docs as they are (the URLs of the former Pages)
-        run: |
-          mkdir -p _site
-          git archive HEAD docs | tar -x -C "$RUNNER_TEMP"
-          cp -a "$RUNNER_TEMP/docs/." _site/
       - name: Build the documents from their fragments
         run: |
           plugins/ndf/bin/ndf records docs build > "$RUNNER_TEMP/build.json" || true
@@ -64,7 +58,7 @@ jobs:
             > "$RUNNER_TEMP/puppeteer.json"
       - name: Render the documents to HTML
         run: |
-          plugins/ndf/bin/ndf records docs html docs --out _site/ndf-docs \
+          plugins/ndf/bin/ndf records docs html docs --out _site \
             --include 'ndf/**/*.md' --include glossary.md --include 'glossary/*.md' \
             --title "ai-plugins の文書" --version "${GITHUB_SHA::12}" \
             --source-url "https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}" \
