@@ -274,11 +274,11 @@ PR の外の変更を拾わない。`affected` は lock を読むだけで `uv` 
 
 | 行 | `executable` | `min_version` | `version_pattern` の対象 |
 | --- | --- | --- | --- |
-| `gh` | `gh` | 2.17.0 | `gh version <バージョン>` |
+| `gh` | `gh` | 2.50.0 | `gh version <バージョン>` |
 | `claude` | `claude` | 2.1.268 | `<バージョン> (Claude Code)` |
 | `codex` | `codex` | 0.122.0 | `codex-cli <バージョン>` |
 
-下限は NDF が使う引数とサブコマンドがすべて入った最初のバージョンである。`help` の列は照らす見本 `{"args": [...], "flags": [...]}` の
+下限は NDF のコードと手順書（Skill）が使う引数とサブコマンドがすべて入った最初のバージョンである（gh の 2.50.0 は Skill の `gh pr checks --json`。#6165）。`help` の列は照らす見本 `{"args": [...], "flags": [...]}` の
 並びで、`claude` のトップレベルの `--help` は `{"table": "data/claude-cli.json"}` で今の引数の表を使う。`claude`・`codex` の `executable`
 は `domains/runtimes.json` と同じ値である。
 

@@ -122,10 +122,10 @@ EC2 の再起動や `docker stop` → `start` では残るが、コンテナを�
 
 この仕様の 3 つの根は 11 系のもので、12 系の NDF（`plugins/ndf/src/ndf/`）は引き継いでいない。12 系の状態の保存先は 1 つで、
 `identity.py` の `_state_home` が `NDF_STATE_HOME`・`XDG_STATE_HOME`・`~/.local/state` の順に引いた根の下の `ndf/` である。
-`ndf queue` の計画の記録 `queue/dbos.sqlite` と `ndf run` の記録もここに置く。
+`ndf queue` の計画の記録 `queue/dbos.sqlite` もここに置く。`ndf run` の記録はリポジトリの `.ndf/run/dbos.sqlite` にあり、ここには置かない。
 
 **起きたこと（#6140）。** 2026-12-15 09:38 JST に ai-plugins のコンテナを作り直した（ホスト名 `daa2909ab3a8` → `83ba146cf5f3`）。
-この仕様の背景と同じく `~/.local` は書き込み層にあり、`queue/dbos.sqlite` と `ndf run` の記録が消えて `ndf queue --status` は
+この仕様の背景と同じく `~/.local` は書き込み層にあり、`queue/dbos.sqlite` が消えて（`ndf run` の記録はリポジトリの中にあり残った） `ndf queue --status` は
 `0 件の Issue が計画にある` になった。さらに 12 系は Issue のロック（`refs/ndf/lock/<番号>`）の持ち主をマシンの名前
 （`NDF_MACHINE`、無ければホスト名）で見分けるため、前のホスト名のロック 6 件が期限まで残り、作り直したコンテナは同じ Issue を流せなかった。
 #2766 で一度直した問題が、12 系の作り直しで戻った退行である。
