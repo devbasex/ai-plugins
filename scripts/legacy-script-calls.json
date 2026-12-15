@@ -34,7 +34,7 @@
     },
     {
       "name": "order.py",
-      "reason": "implementation-plan の例（利用者のリポジトリのファイル）"
+      "reason": "プレリファクタリングの例（利用者のリポジトリのファイル）"
     },
     {
       "name": "comparison.py",

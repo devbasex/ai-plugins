@@ -177,6 +177,7 @@ Serena が使えるときは、ファイルを丸ごと読まずに `get_symbols
 - [references/test-changes.md](references/test-changes.md) — テストをどこまで変えてよいか。一次〜三次の判定と、段階の分け方
 - [references/vocabulary.md](references/vocabulary.md) — 兆候と手法の呼び名。**識別子を持つ唯一の場所**
 - [references/characterization-tests.md](references/characterization-tests.md) — 現状固定テストの作り方
+- [references/pre-refactoring.md](references/pre-refactoring.md) — 実装の前に、触る対象の構造を先に整えるか（プレリファクタリング）の判断
 - `/ndf:cross-refactoring` — 発見と検証を別のランタイムへ分ける形。**この Skill は
   「テストで守りながら 1 手ずつ直す」手順を持つが、何を直すかの発見と、直した結果の評価が
   どちらも作業した AI 自身に閉じる。** その 2 つを補うのが `cross-refactoring` で、

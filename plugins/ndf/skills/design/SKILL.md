@@ -15,13 +15,13 @@ description: "Write the design document before coding: data structures, interfac
 | どの工程が必要か（モード判定） | `development-workflow` |
 | 何を満たすか（受け入れ条件・仕様） | `requirements-design` |
 | **どう作るか（データ構造・入出力のコントラクト・処理の流れ・決定の理由）と、詳細設計（ファイル配置・関数の責務・異常系の処理）** | この Skill |
-| どう分解するか（タスク・順序・対象ファイル） | `implementation-plan` |
-| 完了後に何を残すか | `plan-to-spec` |
+| どう分解するか（タスク・順序・対象ファイル） | 実装計画。書き方は `requirements-design` の [文書の役割の表](../requirements-design/references/document-roles.md#実装計画のタスクの分け方) |
+| 完了後に何を残すか | `ndf run` の工程「文書」が文書の一式へ写す |
 
 **モードの判定はしない。** どのモードに当たるかの基準は `development-workflow` が持つ。
 この Skill は判定結果を受け取る側に徹する。
 
-この文書で「タスク」と書くのは、`implementation-plan` が並べる作業の単位を指す。課題管理の
+この文書で「タスク」と書くのは、実装計画が並べる作業の単位を指す。課題管理の
 issue のことではない。
 
 ## 受け取るもの
@@ -263,7 +263,7 @@ issue のことではない。
 
 | 項目 | 設計 Pull Request |
 | --- | --- |
-| 載せるもの | 要求仕様と設計文書（詳細設計を別ファイルにしたときはその文書を含む）。`standard`・`legacy-refactor` は実装計画と単位のファイルも載せる（`implementation-plan`）。アーキテクチャ設計書の ADR を追記したときは、その差分も載せる。実装を含めない |
+| 載せるもの | 要求仕様と設計文書（詳細設計を別ファイルにしたときはその文書を含む）。`standard`・`legacy-refactor` は実装計画と単位のファイルも載せる。アーキテクチャ設計書の ADR を追記したときは、その差分も載せる。実装を含めない |
 | 本文 | 形は `/ndf:pr` の「設計 Pull Request の本文」に従う（決定の中身を写さない）。GitHub の closing keywords（`Closes` / `Fixes` / `Resolves` の後に課題の番号を書くと、マージ時にその課題を自動で閉じる機能）を書かない |
 
 **closing keywords を書かないのは、実装が終わっていない段階でマージするためである。** 書くと、
@@ -301,7 +301,7 @@ API の記述を求めない。
 
 ## 設計から実装計画へ
 
-設計文書の各節は、`implementation-plan` のタスクの単位になる。各節が実装計画のどこへ
+設計文書の各節は、実装計画のタスクの単位になる。各節が実装計画のどこへ
 つながるか（書く内容と使われ方の対応）は、
 [references/design-writing.md](references/design-writing.md) の「各節が実装計画のどこへつながるか」を
 唯一の定義として読む。
@@ -323,7 +323,7 @@ API の記述を求めない。
 ## 関連
 
 - `/ndf:requirements-design` — 何を満たすか（この工程の入力）
-- `/ndf:implementation-plan` — どう分解するか（この工程の出力を受け取る。`standard`・`legacy-refactor` は設計のフェーズで詳細設計の後に書く）
+- `requirements-design` の [文書の役割の表](../requirements-design/references/document-roles.md#実装計画のタスクの分け方) — どう分解するか（実装計画の書き方）
 - `/ndf:cross-review` — 設計 Pull Request のレビュー
 - `/ndf:document-rebuild` — 書き上げた設計文書を章立てから組み直す（ドキュメントレビューの前の工程）
 - `document-style` — 文書と図の書き方

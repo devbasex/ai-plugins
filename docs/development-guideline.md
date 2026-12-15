@@ -257,7 +257,7 @@ NDF の一式の入り口は [docs/ndf/README.md](https://github.com/devbasex/ai
 | 用語集の文書を作る | `ndf records glossary render` | 動いている |
 | マージせずに終わったブランチ・手作業の worktree・退避先を片付ける | 片付けのスクリプト `ndf worktree sweep`（`ndf run` の始めに毎回呼ぶ） | 動いている |
 | E2E のときだけ `report.md` を作り、古い結果を消す | playwright-kit | [#5765](https://github.com/devbasex/ai-plugins/issues/5765) で直す |
-| Issue の下書きを一式へ写して消す | `ndf run` の工程「文書」 | [#5763](https://github.com/devbasex/ai-plugins/issues/5763) で直す。それまでは `/ndf:plan-to-spec` |
+| Issue の下書きを一式へ写して消す | `ndf run` の工程「文書」 | 動いている |
 
 ## モード
 
