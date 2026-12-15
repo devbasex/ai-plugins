@@ -542,7 +542,7 @@ def _readers_by_name(report: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
 
 
 def _written_gaps(run: Run, plan: Plan) -> list[dict[str, str]]:
-    """worker が状態の置き場へ書いたもの（material.md・題の案）の欠け。material.md は目印を変更点のブロックへ戻してから確かめる。"""
+    """worker が状態の保存先へ書いたもの（material.md・題の案）の欠け。material.md は目印を変更点のブロックへ戻してから確かめる。"""
     # ハッシュは目印の形で照らし終えた。ここから先は変更点のブロックを戻した形で確かめる
     problems = ["変更点の目印を変えた"] if _unmask_material(run, plan) is None else []
     final = _file_text(plan.material)
