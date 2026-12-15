@@ -229,6 +229,8 @@ claude plugin update ndf@<マーケットプレイス> -y --json --scope <スコ
 | 同上で、2 つ目からの会話 | `resume:<ID>` | その会話を `--resume` で開く。最初の入力・会話の指定・最初の会話だけの引数を外す |
 | 引継ぎを頼む途中（文脈の量が上限を超えた）で、登録済みのアカウントで動いていた | 上の 3 つの値の後ろに `+handover:<アカウントの名前>` | 前の値と同じ。開いた claude が同じアカウントで動くときだけ、引継ぎを頼む固定の文を最初の入力に付ける。別の送り先でラッパーを起動した場合は、ラッパーが文脈の量を見て引継ぎが必要かを判断する。`NDF_RELAY=0` の場合はラッパーを通さずに Claude Code を直接開くので、引継ぎが必要なら利用者が入力欄から頼む |
 
+同じ会話を開く値（`first:<ID>`・`first`・`resume:<ID>`）では、外した最初の入力の代わりに、続きを頼む固定の 1 文（`wrapper_again.CONTINUE_PROMPT`）を最初の入力として送る。開き直した会話が人の入力を待たずに応答し、応答の終わりで起床の hook と計画の見張りが動くためである。`+handover:` が付けば、代わりに引継ぎを頼む固定の文を送る。
+
 例（`<ID>` は 1 行に出た UUID）。どれも先頭に値を付けただけで、引数は履歴のままである。
 
 - `claude` で起動した: `NDF_RELAY_AGAIN=resume:<ID> claude --disallowedTools 'Bash(rm:*)' --settings ~/s.json -n 作業 '最初の入力'` は `--resume <ID> --disallowedTools 'Bash(rm:*)' --settings ~/s.json` で開く。`first:<ID>` なら `-n 作業` も残り、`new` なら `--disallowedTools`・`--settings` だけで新しい会話を始める

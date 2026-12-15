@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Optional
 
+from ndf import identity
 from ndf.domains.relay import accounts, again, plugin_update
 from ndf.domains.relay.wrapper_launch import Ended
 
@@ -32,6 +33,15 @@ MAJOR_AGAIN_PASTE = (
 # `new` の値で起動したラッパーが、最初の子を起動する前に端末へ出す 1 行。止まった側が修正前のバージョンで古い案内を出していても、
 # 貼る前に新しい案内を読めるようにする（#5282）
 NEW_PASTE_LINE = f"ndf-relay: {again.NAME}=new で新しい会話を開く" + MAJOR_AGAIN_PASTE
+# 同じ会話を開く値（`first`・`first:`・`resume`）で実行し直した中継が、最初の子へ最初の入力として送る続きの 1 文（#6203）。元の最初の入力は
+# 外すので、送らなければ開き直した会話は 1 回も応答せず、Stop も起床の hook も動かない。引継ぎ文書の場所は HANDOVER_PROMPT と同じ
+CONTINUE_PROMPT = (
+    "中継を実行し直して、この会話を開き直した。前の中継が動かしていたバックグラウンドの監視（ndf queue --wait・ndf ci watch・Monitor）は"
+    "終わっている。この会話の引継ぎ文書（メインディレクトリの "
+    f"{identity.FIXED_WORDS['ndf_settings_dir']}/handoff の下）があれば、その「次に実行するコマンド」（ndf-next の中身）を読み、"
+    "会話の記録で中断したところを確かめてから続ける。計画の窓口の会話なら、ndf queue --status で今の状態を読み、"
+    "処理していない変化を利用者へ報告してから続ける"
+)
 # 再起動ループの検出に当たり、子が動いている間に一度だけ端末へ出す 1 行（#3864 の決定 13）
 # `again` は端末のラッパーなら AGAIN_RUN、名前つきのラッパー（NDF_RELAY_SPAWNED）なら AGAIN_SPIN_NAMED と MAJOR_AGAIN_NAMED
 # （起動引数の中身は出さない。#5250）

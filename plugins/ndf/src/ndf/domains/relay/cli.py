@@ -437,6 +437,11 @@ def _again_args(rest: list[str], got: again.Again) -> list[str]:
     return ["--resume", session, *carried, *first]
 
 
+def _again_prompt(got: again.Again) -> Optional[str]:
+    """`start` 以外の値で最初の子へ送る入力。同じ会話を開くなら続きの 1 文（`+handover:` はラッパーが引継ぎの文を送る）、`new` は無し（#6203）。"""
+    return wrapper_again.CONTINUE_PROMPT if got.kind != "new" and got.handover is None else None
+
+
 def _default_name(state_dir: Path) -> str:
     """まだ使われていない状態ディレクトリを排他的に作り、その名前を返す（`w<pid>`、あれば `w<pid>-2`・`w<pid>-3` …。#5250）。"""
     number = 1
@@ -470,7 +475,7 @@ def _run(args: argparse.Namespace) -> int:
     # 打ち直しではラッパーの名前を使わず、まだ使われていない状態ディレクトリを使う（停止済みの別の起動を上書きしない。#5250）
     named = None if got is not None else args.name or os.environ.get("NDF_RELAY_NAME")
     name = named or _default_name(identity.load().state_dir)
-    prompt = (args.prompt or parsed.prompt) if got is None or got.kind == "start" else None
+    prompt = (args.prompt or parsed.prompt) if got is None or got.kind == "start" else _again_prompt(got)
     tty_in = sys.stdin.isatty()
     saved = termios.tcgetattr(sys.stdin.fileno()) if tty_in else None
     if tty_in:

@@ -163,7 +163,7 @@ def test_new_keeps_only_the_permission_settings(monkeypatch, argv):
 def test_first_with_an_id_resumes_it_and_keeps_the_display_name(monkeypatch, argv):
     # 受け入れ条件 9: first:<ID> は払い出した最初の会話を --resume で開き、最初の入力だけを外す
     code, s, prompt, _, _ = _launch(monkeypatch, argv, {NAME: again.format("first:", U1)})
-    assert code == 0 and prompt == ""
+    assert code == 0 and prompt == wrapper_again.CONTINUE_PROMPT
     assert (s.args, s.first_args, s.first_session, s.first_resume) == (tuple(CARRIED), ("--name", "display-a"), U1, True)
     assert s.name.startswith("w")
 
@@ -172,7 +172,7 @@ def test_first_with_an_id_resumes_it_and_keeps_the_display_name(monkeypatch, arg
 def test_first_uses_the_users_own_conversation(monkeypatch, argv, user):
     # 受け入れ条件 9: first は利用者の --resume か --session-id の値の会話を --resume で開く（--session-id は --resume に替える）
     code, s, prompt, _, _ = _launch(monkeypatch, argv, {NAME: again.format("first")})
-    assert code == 0 and prompt == ""
+    assert code == 0 and prompt == wrapper_again.CONTINUE_PROMPT
     assert (s.args, s.first_args, s.first_session, s.first_resume) == (tuple(CARRIED), ("-n", "display-a"), user, True)
 
 
@@ -180,7 +180,7 @@ def test_first_uses_the_users_own_conversation(monkeypatch, argv, user):
 def test_resume_opens_the_id_and_drops_the_first_only_arguments(monkeypatch, argv):
     # 受け入れ条件 9: resume:<ID> は最初の入力・会話の指定・表示名を外す。display-a はラッパーの名前にならない
     code, s, prompt, _, environ = _launch(monkeypatch, argv, {NAME: again.format("resume", U1)})
-    assert code == 0 and prompt == ""
+    assert code == 0 and prompt == wrapper_again.CONTINUE_PROMPT
     assert (s.args, s.first_args, s.first_session, s.first_resume) == (tuple(CARRIED), (), U1, True)
     assert s.name not in ("relay-a", "display-a")
     # 受け入れ条件 11: 読んだ値は自分の環境から消し、子の環境へも渡さない
