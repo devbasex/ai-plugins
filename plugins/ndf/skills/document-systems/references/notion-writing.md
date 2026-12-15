@@ -1,14 +1,9 @@
----
-name: notion-writing
-description: "Write Notion pages in Notion-flavored Markdown: XML tables with fixed column widths, and edits that never delete child pages. Use when creating or editing a Notion page（Notionページ作成・Notionテーブル・Notionに書き出す・子ページ）."
----
-
 # Notion のページを書く
 
 Notion のページ本文は**標準 Markdown と記法が異なる**。テーブルの記法が違い、空行が消え、ある
 タグを落とすと**子ページが削除される**。いずれも知らなければ必ず踏む。
 
-**この Skill が扱うのは「どう出力するか」である。** 何を書くか（第三者が読める文章、識別子を
+**この文書が扱うのは「どう出力するか」である。** 何を書くか（第三者が読める文章、識別子を
 持ち込まない、検討過程を残さない）は `document-style` が扱う。両方を通す。
 
 ## 0. 記法を推測で書かない

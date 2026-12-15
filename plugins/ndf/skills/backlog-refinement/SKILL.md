@@ -1,6 +1,6 @@
 ---
 name: backlog-refinement
-description: "Bring the issue list back in line with reality: fix stale bodies, set milestones, close what is not worth doing, rank what to start. Use when a change is finished and the issue list has drifted（課題の棚卸しをするとき・issueの整理・やらないと決める・着手の順位を決める）."
+description: "Tidy the issue list, rank what to start, estimate a task from past runs, and look back on a released change. Use when the issue list has drifted, when sizing a task, or after a release（課題の棚卸し・issueの整理・やらないと決める・着手の順位を決める・工数を見積もる・振り返り）."
 argument-hint: "[--depth diff|review|overhaul] [--repo owner/repo]"
 allowed-tools:
   - Bash
@@ -23,6 +23,15 @@ allowed-tools:
 
 リリースの後か、Issue が溜まったときに通す。`ndf queue` は、開いている Issue を待ち行列へ入れるときに、着手してよいかと順番を自分で決める。
 1 回に区分を決める件数は候補の上限で切る（手順 1）。
+
+## 棚卸しの外で読む参照
+
+棚卸しと同じ材料（閉じた課題と PR の実績・起票した課題の一覧）を使う 2 つの作業は、この Skill の参照が持つ。
+
+| 頼まれたこと | 読む参照 |
+| --- | --- |
+| 課題 1 件か作業の説明の工数を見積もる | [references/estimate.md](references/estimate.md)（規約は [references/estimate-rules.md](references/estimate-rules.md)） |
+| 出した変更の進め方を振り返り、起票の取りこぼしを拾う | [references/retrospective.md](references/retrospective.md) |
 
 ## 深さ
 
@@ -279,7 +288,7 @@ ndf issues rank --scores scores.json [--sizes sizes.json] [--capacity N] [--mile
 （`rank.json`）→ マイルストーンの説明の `### 順位` の表の順に採る。後ろの 2 つから戻した見積は根拠を持たず、`metrics.restored`
 に番号が載る（扱いは [references/ranking.md](references/ranking.md) の「採れない見積と戻した見積」）。着手の順のマイルストーンは
 `--milestones` で渡す（無ければ名前の先頭の連番の昇順）。設定（尺度・余白・容量など）は引数 → `.ndf/backlog.json` → 既定値の順に採る。
-Size は、課題の最新の見積もりの記録（手順 2B で `estimate` の手順から決め、`--sizes` で渡す）の A を尺度へ丸めた値が先に効き、
+Size は、課題の最新の見積もりの記録（手順 2B で [見積もりの手順](references/estimate.md)から決め、`--sizes` で渡す）の A を尺度へ丸めた値が先に効き、
 行の `size_source` が `見積もり` になる。A・H・L・C と比べた課題（`size_basis`）は別の列に出る。比が尺度の最大を
 超えた課題は Size が `尺度を超える` になり、マイルストーンの `over_scale` に並び、切り出しの境界に入らない。
 
@@ -420,7 +429,7 @@ ndf issues apply --plan plan.json [--run-id <id>]
 | Skill | 扱うもの |
 | --- | --- |
 | `out-of-scope` | 範囲外の課題を、**見つけたその場で**起票する |
-| `retrospective` | **その変更の進め方**を見直し、起票の取りこぼしを拾う |
+| 振り返り（[references/retrospective.md](references/retrospective.md)） | **その変更の進め方**を見直し、起票の取りこぼしを拾う |
 | `backlog-refinement` | **蓄積した既存の課題**を棚卸しする |
 
 **課題に対する判断は 2 種類ある。** やるかどうかを決める価値の判断と、どこを直すかを決める
@@ -466,5 +475,5 @@ git diff "$(git describe --tags --abbrev=0)" HEAD -- "$(jq -r .source .ndf/gloss
 ## 関連
 
 - `/ndf:out-of-scope` — 範囲外の課題を、見つけたその場で起票する
-- `/ndf:retrospective` — その変更の進め方を見直す
+- [references/retrospective.md](references/retrospective.md) — その変更の進め方を見直す
 - `/ndf:problem-solving` — 「無い」と言うときに示す検索（`references/negative-claims.md`）

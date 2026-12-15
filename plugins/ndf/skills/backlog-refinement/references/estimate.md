@@ -1,25 +1,15 @@
----
-name: estimate
-description: "Estimate how much a task costs when AI agents do it, from similar past runs instead of human-era effort. Use when sizing an issue or task before starting it（工数を見積もる・工数算出・作業の大きさを見積もる）."
-argument-hint: "[課題番号 | 作業の説明]"
-allowed-tools:
-  - Bash
-  - Read
-  - Grep
----
-
 # AI エージェントが実施する前提で工数を見積もる
 
 課題番号か作業の説明を受け取り、近い条件の実績から A（AI の実行量）・H（人の作業時間）・L（完了までの時間）・
 C（利用費用）の見込みを、値ごとに根拠を付けて返す。**人の工数の基準で見積もらない。人日や AI の倍率から換算しない。**
-4 つの値を足して 1 つの「工数」にしない。定義と規則の SSOT は [references/rules.md](references/rules.md) にあり、
+4 つの値を足して 1 つの「工数」にしない。定義と規則の SSOT は [estimate-rules.md](estimate-rules.md) にあり、
 この手順は写さずにそれを指す。
 
 ## 例: 課題 #1856 を実装の完了まで見積もる
 
 AI が本文を読んで着手前の 6 項目を判定し、同じ種類の変更をした閉じた課題（例: #1601・#1631）の実績を読む。
 初めに、閉じた課題のチケットごとに、作成と完了の時刻を読み、実装の Pull Request を引く
-（どちらのコマンドも [課題管理ツールごとの事情の「3 チケットを読む」](../development-workflow/references/issue-trackers.md#3-チケットを読む)）。続けて、引いた Pull Request を読む。
+（どちらのコマンドも [課題管理ツールごとの事情の「3 チケットを読む」](../../development-workflow/references/issue-trackers.md#3-チケットを読む)）。続けて、引いた Pull Request を読む。
 
 ```bash
 gh pr view <引いた PR の番号> --json number,createdAt,mergedAt,commits,reviews,additions,deletions \
@@ -31,13 +21,13 @@ gh pr view <引いた PR の番号> --json number,createdAt,mergedAt,commits,rev
 
 ## 手順
 
-1. **対象を読む。** 課題番号ならチケットを読む（コマンドは [課題管理ツールごとの事情の「3 チケットを読む」](../development-workflow/references/issue-trackers.md#3-チケットを読む)）。作業の説明なら、その文と、触るファイルの
+1. **対象を読む。** 課題番号ならチケットを読む（コマンドは [課題管理ツールごとの事情の「3 チケットを読む」](../../development-workflow/references/issue-trackers.md#3-チケットを読む)）。作業の説明なら、その文と、触るファイルの
    見当を手元のリポジトリで確かめる
 2. **完了条件を決める。** `設計`・`実装`・`検査`・`開発版のデプロイ`・`リリース` のどこまでを見積もるか
    （規約の「見積もりの完了条件」）。利用者が言わなければ `実装` にし、そう決めたことを回答に書く
 3. **着手前の 6 項目を判定する。** 規約の「着手前の 6 項目」の表で `軽`・`重`・`判定できない` を付ける。
    着手前に分かることだけで判定し、分からない項目は `判定できない` のままにする
-4. **近い課題を選ぶ。** チケットを探し（コマンドは [課題管理ツールごとの事情の「4 探す・起票する」](../development-workflow/references/issue-trackers.md#4-探す起票する)）、同じ種類の変更をした閉じた課題のうち
+4. **近い課題を選ぶ。** チケットを探し（コマンドは [課題管理ツールごとの事情の「4 探す・起票する」](../../development-workflow/references/issue-trackers.md#4-探す起票する)）、同じ種類の変更をした閉じた課題のうち
    6 項目の判定が近いものを選ぶ（規約の「類似の実績の選び方」）
 5. **実績を読む。** 選んだ課題と、それを閉じた PR を上の例の形で読む。L は課題の作成から完了条件に届いた時点
    （PR のマージなど）までの経過、手戻りの材料は PR のコミット数とレビューの回数である。C の材料は、その課題の
@@ -51,4 +41,4 @@ gh pr view <引いた PR の番号> --json number,createdAt,mergedAt,commits,rev
 
 ## 関連
 
-- 棚卸しの Size は `backlog-refinement` が同じ規約の見込みから決める（`references/ranking.md` の「大きさ」）
+- 棚卸しの Size は同じ規約の見込みから決める（[ranking.md](ranking.md) の「大きさ」）

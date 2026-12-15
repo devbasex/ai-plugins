@@ -1,5 +1,5 @@
 {
   "version": 1,
   "boundary_paths": ["plugins/ndf/src/ndf/adapters/github.py", "plugins/ndf/src/ndf/adapters/git.py",
-                     "plugins/ndf/skills/google-workspace/**", ".github/workflows/**", "**/.env*"]
+                     "plugins/ndf/skills/document-systems/references/google-workspace.md", ".github/workflows/**", "**/.env*"]
 }

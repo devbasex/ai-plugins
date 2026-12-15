@@ -57,19 +57,18 @@ NDF の Skill 実装は `plugins/ndf/skills/` にあります。公開セット�
 主な Skill 領域:
 
 - PR / review workflow: `pr`, `pr-review`, `cross-review`, `cross-refactoring`
-- branch / release workflow: `worktree`, `deploy`, `cherry-pick-pr`, `merged`, `release`,
+- branch / release workflow: `worktree`（マージ後の片付けを含む）, `release`,
   `release-verification`
 - planning / documentation: `document-style`
 - development methodology: `development-workflow`, `requirements-design`, `tdd-cycle`,
-  `refactoring`, `quality-gates`, `retrospective`, `out-of-scope`
+  `refactoring`, `quality-gates`, `out-of-scope`, `backlog-refinement`（見積もりと振り返りを含む）
 - quality / execution: `docker-container-access`, `qa-security-scan`
   （Playwright による E2E テストは v7.0.0 で `playwright-kit` プラグインへ分離）
 - external services: `external-ai`, `official-skills-autoloader`（Claude Code のみ）
 - runtime 設定: `statusline`（Claude Code のみ）、`install-wrapper` / `restart`（カットポイントで claude を起動し直すラッパー。Claude Code のみ）
-- policy: `ndf-policies`, `problem-solving`, `logging-guidelines`
+- policy: `ndf-policies`（環境ブランチへの cherry-pick・deploy の手順を含む）, `problem-solving`, `logging-guidelines`
 
-- 外部サービスと測定: `google-workspace`, `skill-stats`, `ml-model-structure`,
-  `notion-writing`（v10.5.0 でデプロイへ回しました。#116 / #144）
+- 外部サービスと測定: `document-systems`（gws と Notion の書き方を含む）, `skill-stats`, `ml-model-structure`
 
 ## MCP Plugins
 

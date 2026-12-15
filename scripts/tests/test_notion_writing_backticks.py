@@ -1,8 +1,8 @@
-"""`notion-writing` のコード表記が対になっていることを固定する（#417 の 5）。
+"""Notion の書き方（`document-systems` の `references/notion-writing.md`）のコード表記が対になっていることを固定する（#417 の 5）。
 
 **対象はこの 1 本に限る。** 引用の中のフェンスや、行をまたぐコード表記があるため、
 リポジトリ全体へ同じ規則を掛けると偽の指摘が出る（実測で 23 件）。バッククォートを
-**含む文字**を並べる文はこの Skill の本文にしかなく、そこだけが二重の囲みを要する。
+**含む文字**を並べる文はこの文書にしかなく、そこだけが二重の囲みを要する。
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-TARGET = REPO / "plugins" / "ndf" / "skills" / "notion-writing" / "SKILL.md"
+TARGET = REPO / "plugins" / "ndf" / "skills" / "document-systems" / "references" / "notion-writing.md"
 
 
 def unbalanced_lines() -> list[tuple[int, str]]:

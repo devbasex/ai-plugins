@@ -648,7 +648,7 @@
   },
   {
    "id": "D33-4",
-   "path": "plugins/ndf/skills/cherry-pick-pr/SKILL.md",
+   "path": "plugins/ndf/skills/ndf-policies/references/cherry-pick.md",
    "words": [
     "branch_flow",
     "production_merge",
@@ -688,7 +688,7 @@
   },
   {
    "id": "D33-7",
-   "path": "plugins/ndf/skills/deploy/SKILL.md",
+   "path": "plugins/ndf/skills/ndf-policies/references/deploy.md",
    "words": [
     "branch_flow",
     "production_merge",
@@ -870,7 +870,7 @@
   },
   {
    "id": "D33-25",
-   "path": "plugins/ndf/skills/retrospective/SKILL.md",
+   "path": "plugins/ndf/skills/backlog-refinement/references/retrospective.md",
    "words": [
     "branch_flow",
     "production_merge",

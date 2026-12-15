@@ -122,7 +122,7 @@
 
 | 組 | 課題 | 触る場所の見込み | 依存 |
 | --- | --- | --- | --- |
-| 1 | #561 #623 | `plugins/ndf/skills/merged/` / `plugins/ndf/skills/release/` | なし |
+| 1 | #561 #623 | `plugins/ndf/skills/worktree/` / `plugins/ndf/skills/release/` | なし |
 | 2 | #540 #541 #621 | `plugins/ndf/skills/requirements-design/` | なし |
 | 3 | #550 #657 | `plugins/ndf/skills/development-workflow/`（工程の窓） / `plugins/ndf/skills/skill-stats/` | 1（#561 の後） |
 ```

@@ -59,7 +59,7 @@ gh pr view --json number,url,baseRefName,state                 # 既存 PR（無
 - 今のブランチがベースブランチ（ブランチ戦略の設定の `branches.base`）か既定ブランチ: `/ndf:worktree` で worktree を用意し、
   そこへ移ってから打ち直す（入れ子の worktree は作らない）
 - 宛て先が既定ブランチでも設定のブランチでもない検証ブランチ（`qa/*` 等）: 警告を出して
-  `/ndf:cherry-pick-pr <base>` へ誘導し、利用者が明示的に継続を指示したときだけ進める
+  `ndf-policies` の [references/cherry-pick.md](../ndf-policies/references/cherry-pick.md) の手順へ誘導し、利用者が明示的に継続を指示したときだけ進める
 - ツールのパス（既定は `.serena/project.yml`・`.serena/serena_config.yml`。`.ndf/worktree.json` の `tool_paths` で足し引きする。
   `worktree` の [ndf-settings.md](../worktree/references/ndf-settings.md) の「ツールが書き換えるファイルを追跡しているリポジトリ」）は
   コミット対象から外す
@@ -205,7 +205,7 @@ URL は最終行に生のまま置く（Markdown リンクにすると利用者�
 ## 命名と検証ブランチ
 
 ブランチは英語（github flow）、コミット・PR は日本語（prefix 例: `feat:` / `fix:` / `docs:` / `chore:`）。
-検証ブランチ（`qa/*` 等）へは feature ブランチから直接 PR を出さず、`/ndf:cherry-pick-pr <base>` を使う
+検証ブランチ（`qa/*` 等）へは feature ブランチから直接 PR を出さず、`ndf-policies` の [references/cherry-pick.md](../ndf-policies/references/cherry-pick.md) の手順を使う
 （マージで main の変更が混ざる）。
 
 ## マージに人手の承認が要るか
@@ -223,9 +223,9 @@ URL は最終行に生のまま置く（Markdown リンクにすると利用者�
 
 ## 関連
 
-- `/ndf:cherry-pick-pr` — 環境ブランチへのcherry-pick PR
-- `/ndf:deploy` — 環境ブランチへのデプロイPR（ブランチ全体）
+- `ndf-policies` の [references/cherry-pick.md](../ndf-policies/references/cherry-pick.md) — 環境ブランチへのcherry-pick PR
+- `ndf-policies` の [references/deploy.md](../ndf-policies/references/deploy.md) — 環境ブランチへのデプロイPR（ブランチ全体）
 - `/ndf:quality-gates <PR番号>` — Test Plan 自動実行
 - `/ndf:pr-review` — PR単位レビュー
-- `/ndf:merged` — マージ後のブランチ整理 / 現ブランチにベースブランチをマージ
+- `/ndf:worktree` — マージ後のブランチ整理（`ndf worktree sweep`）/ 現ブランチにベースブランチをマージ
 - `/ndf:release` — リリース。**本番系へ届く操作の承認の規則を持つ**

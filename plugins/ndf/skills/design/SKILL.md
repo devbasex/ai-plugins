@@ -270,7 +270,7 @@ issue のことではない。
 マージした時点で課題が閉じ、実装の工程が残っていることが課題の一覧から見えなくなる。課題は
 [課題管理ツールごとの事情の「2 チケットを指す書き方」](../development-workflow/references/issue-trackers.md#2-チケットを指す書き方)の形で指す。
 
-**マージした後、実装は新しい worktree で行う。** `merged` が設計のブランチと worktree を消す
+**マージした後、実装は新しい worktree で行う。** マージ後の片付け（`ndf worktree sweep`）が設計のブランチと worktree を消す
 ため、そのまま実装を続けられない。`worktree` を実装用のブランチ名で呼び直す。
 
 ## 設計で重視する 4 点

@@ -425,7 +425,7 @@
       },
       {
         "paths": [
-          "plugins/ndf/skills/notion-writing/SKILL.md"
+          "plugins/ndf/skills/document-systems/references/notion-writing.md"
         ],
         "tests": [
           "scripts/tests/test_notion_writing_backticks.py"

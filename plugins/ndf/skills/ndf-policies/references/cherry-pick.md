@@ -1,24 +1,6 @@
----
-name: cherry-pick-pr
-description: "Cherry-pick a merged fix onto an environment branch (qa/staging, release) as a new PR. 明示指示のみで実行する。Use when the same fix must reach qa or staging（qaにも同じ修正を適用・stagingにも反映・cherry-pick）."
-argument-hint: "環境ブランチ名 (例: qa/staging, release/v2)"
-disable-model-invocation: true
-allowed-tools:
-  - Bash
-  - Read
-  - Grep
----
+# 環境ブランチへ cherry-pick の PR を出す
 
-# cherry-pick PR 作成コマンド
-
-featureブランチから指定した環境ブランチ（`qa/*`, `staging/*`, `release/*` 等）へ、短命ブランチ経由で cherry-pick PR を作成する。同じ修正を複数ブランチへ並行適用する場面全般で、この原則と手順に従う。
-
-## 使用方法
-
-```
-/ndf:cherry-pick-pr qa/staging
-/ndf:cherry-pick-pr release/v2
-```
+**利用者が明示して頼んだときだけ行う**（例: 「qa/staging にも同じ修正を入れて」）。featureブランチから指定した環境ブランチ（`qa/*`, `staging/*`, `release/*` 等）へ、短命ブランチ経由で cherry-pick PR を作成する。同じ修正を複数ブランチへ並行適用する場面全般で、この原則と手順に従う。
 
 ## なぜ必要か
 
@@ -32,7 +14,7 @@ featureブランチに環境ブランチ(`qa/staging`等)を merge して confli
 
 ## 核心ルール
 
-原則は `ndf-policies`「ブランチ運用の原則」に定義されている。本 Skill の処理フローはその原則を手順へ落としたもので、対応は次のとおり。
+原則は `ndf-policies` の本文の「ブランチ運用の原則」に定義されている。この手順はその原則を手順へ落としたもので、対応は次のとおり。
 
 | 原則 | 対応する処理フロー |
 |------|------------------|
@@ -44,7 +26,7 @@ featureブランチに環境ブランチ(`qa/staging`等)を merge して confli
 ## 処理フロー
 
 ### 1. 引数・現状確認
-- 引数から環境ブランチ名を取得（必須。未指定なら確認）
+- 頼まれた文から環境ブランチ名を取る（必須。分からなければ確認）
 - `git branch --show-current` で現在ブランチを取得
 - 開発のベースブランチを決める。以降の手順はこの値を使う
 
@@ -163,11 +145,10 @@ git checkout <original-branch>
 
 - 短命ブランチは PR マージ後に削除してよい
 - `feature → ベースブランチ` の PR には影響しない
-- revert の扱いは `ndf-policies`「ブランチ運用の原則」5 に従う
+- revert の扱いは `ndf-policies` の本文の「ブランチ運用の原則」5 に従う
 
 ## 関連
 
-- `ndf-policies` — 環境ブランチへの適用原則とブランチ汚染の回避（本 Skill の前提）
-- `/ndf:pr` — 通常のPR作成（マージ先はベースブランチ）。環境ブランチ宛は本 Skill に誘導される
-- `/ndf:merged` — マージ後のブランチ整理と、現ブランチへのベースブランチのマージ
-- `/ndf:deploy` — ブランチ全体を環境へデプロイ（cherry-pickとは別用途）
+- `/ndf:pr` — 通常のPR作成（マージ先はベースブランチ）。環境ブランチ宛はこの手順に誘導される
+- `worktree` の「マージの後に片付ける」 — マージ後のブランチ整理と、現ブランチへのベースブランチのマージ
+- [deploy.md](deploy.md) — ブランチ全体を環境へ届ける（cherry-pickとは別用途）
