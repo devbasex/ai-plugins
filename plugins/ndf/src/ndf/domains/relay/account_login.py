@@ -467,14 +467,7 @@ def _register(store: Path, name: str, config_dir: Path, environ: Mapping[str, st
     if account_files.keeps_in_keychain():
         body = _read_pending_item(store, name, config_dir, environ)
     in_file = body is not None and shared_lock.in_file(reg.account_dir(store, name))
-    ident = _identity(_claude(), config_dir, environ)
-    if ident is None or (body is None and not (config_dir / reg.CRED_FILE).is_file()):
-        raise LoginError("refused", "ログインが通らなかった。登録しない")
-    if not ident.org_id:  # 重複の判定と登録の両方に、補った組織の ID を使う
-        ident = ident._replace(org_id=account_relogin.login_org(config_dir, ident.email))
-    owner = owner_of(store, ident.email, ident.org_id, other_than=name)
-    if owner:
-        raise LoginError("refused", f"同じメールアドレスと組織で登録済み: {owner}")
+    ident = _logged_in(store, name, config_dir, environ, has_item=body is not None)
     try:
         old = reg.load(store, name)
     except reg.AccountError:  # 壊れた登録は本人を比べられない。今までどおり置き換える（register_held が扱う）
@@ -493,6 +486,31 @@ def _register(store: Path, name: str, config_dir: Path, environ: Mapping[str, st
     return Added.done(name, ident.email, ident.org_name)
 
 
+def _logged_in(store: Path, name: str, config_dir: Path, environ: Mapping[str, str], has_item: bool) -> reg.Identity:
+    """ログインした本人（組織の ID を補ったもの）。ログインしていない・資格情報が無い・同じ本人が別名で登録済みなら止める。"""
+    ident = _identity(_claude(), config_dir, environ)
+    if ident is None:
+        raise _code_rejected(name)
+    if not has_item and not (config_dir / reg.CRED_FILE).is_file():
+        raise LoginError("refused", "ログインが通らなかった。登録しない")
+    if not ident.org_id:  # 重複の判定と登録の両方に、補った組織の ID を使う
+        ident = ident._replace(org_id=account_relogin.login_org(config_dir, ident.email))
+    owner = owner_of(store, ident.email, ident.org_id, other_than=name)
+    if owner:
+        raise LoginError("refused", f"同じメールアドレスと組織で登録済み: {owner}")
+    return ident
+
+
+def _code_rejected(name: str) -> LoginError:
+    """認可コードが通らず `claude auth login` がログインしないまま終わった（#6224）。コードの値は文に入れない。"""
+    return LoginError(
+        "refused",
+        f"認可コードが通らなかった（claude auth login がログインしないまま終わった）。登録していない。"
+        f"ndf relay account add {name} を --code なしで実行し直し、新しい URL で認可したコードの全体を --code で渡す"
+        f"（貼るときに前後へ余分な文字を入れない）",
+    )
+
+
 def _read_pending_item(store: Path, name: str, config_dir: Path, environ: Mapping[str, str]) -> dict[str, Any]:
     """macOS: ログインした資格情報の入った途中の項目を読む。読めない・項目が無い・1 行に収まらないときは決定 8 の文で止まる。"""
     got = account_files.item_read(_target(store, name, environ, pending=True))
@@ -503,6 +521,9 @@ def _read_pending_item(store: Path, name: str, config_dir: Path, environ: Mappin
             locked = account_files.keychain_locked()
             if locked is not None:
                 raise keychain_failure(keychain.Result("locked"), name, keychain_file=locked)
+        # 項目も予備のファイルも無く、claude がログインしていなければ、認可コードが通らずに終わった（#6224）
+        if not fallback and account_files.item_missing(got) and _identity(_claude(), config_dir, environ) is None:
+            raise _code_rejected(name)
         raise keychain_failure(got, name, fallback=fallback)
     body = account_files.parse_body(got.value)
     if body is None:
