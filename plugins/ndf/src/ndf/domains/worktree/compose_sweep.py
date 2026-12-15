@@ -83,7 +83,7 @@ def _place(workdir: str, root: str) -> Optional[str]:
 
 
 def _outside(mine: tuple[_Row, ...], workdirs: set[str], root: str, scratch: str) -> bool:
-    """作業場所の置き場（`root`）の外か NDF の退避先の下にあるか、devcontainer の環境か。"""
+    """worktree の保存先（`root`）の外か NDF の退避先の下にあるか、devcontainer の環境か。"""
     if not all(w.startswith(root + os.sep) and not (w + os.sep).startswith(scratch + os.sep) for w in workdirs):
         return True
     return any(r.devcontainer for r in mine) or any(DEVCONTAINER_DIR in Path(w).parts for w in workdirs)
@@ -94,7 +94,7 @@ def _under_locked(workdirs: set[str], trees: dict[str, WorktreeEntry]) -> bool:
     return any(t.locked and w.is_relative_to(p) for p, t in trees.items() for w in map(Path, workdirs))
 
 
-def _env(name: str, mine: tuple[_Row, ...], place: Optional[str], workdirs: set[str], trees: dict[str, WorktreeEntry]) -> _Env:
+def _target_env(name: str, mine: tuple[_Row, ...], place: Optional[str], workdirs: set[str], trees: dict[str, WorktreeEntry]) -> _Env:
     """作業場所 `place`（見つからなければ `None`）の環境 1 つ。位置は作業場所か、無ければ最小の作業ディレクトリ。"""
     tree = trees.get(place) if place is not None else None
     return _Env(name, mine, Path(place) if place is not None else None, place or min(workdirs), tree.branch if tree else None)
@@ -118,7 +118,7 @@ def _envs(main: Git, main_dir: Path, rows: list[_Row]) -> list[_Env]:
         [place] = found
         if place is None and _under_locked(workdirs, trees):
             continue  # locked の worktree は保存先が見えないだけのことがある
-        out.append(_env(name, mine, place, workdirs, trees))
+        out.append(_target_env(name, mine, place, workdirs, trees))
     return out
 
 
