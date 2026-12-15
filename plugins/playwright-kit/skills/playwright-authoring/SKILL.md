@@ -276,7 +276,7 @@ Chrome DevTools MCP の利用可能な方を自動選択する。どちらも使
 
 - `/ndf:docker-container-access` — Docker コンテナアクセス一般
 - `/ndf:pr-review --branch` — 変更差分のコードレビュー
-- `/ndf:pr-tests` — PR Test Plan の自動実行
+- `/ndf:quality-gates <PR番号>` — PR Test Plan の自動実行
 
 > `playwright-planning` / `playwright-evidence` / `playwright-kit-ops` は v5.0.0 から
 > Claude Code / Codex / Kiro CLI の 3 ランタイムすべてに同梱される。工程の前段・後段が

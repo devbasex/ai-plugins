@@ -146,5 +146,5 @@ JSON
 
 ## 関連
 
-- `investigation-rules` — 「無い」と言うときに検索を示す（材料の 2 と 3 に効く）
+- `problem-solving` の `references/negative-claims.md` — 「無い」と言うときに検索を示す（材料の 2 と 3 に効く）
 - `development-workflow` — 承認ゲートで出す承認資料の項目（この形に加えて求めるもの）

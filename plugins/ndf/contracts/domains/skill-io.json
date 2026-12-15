@@ -215,19 +215,6 @@
       "meaning": "外部の AI ランタイム（codex・agy・kiro）を呼ぶ手順"
     },
     {
-      "id": "fix",
-      "args": [
-        "",
-        ".*"
-      ],
-      "ndf_settings": [
-        "review"
-      ],
-      "env": [],
-      "result": "none",
-      "meaning": "Pull Request のレビューの指摘を振り分けて直し、戻り値ファイルを書く"
-    },
-    {
       "id": "google-workspace",
       "args": [],
       "ndf_settings": [],
@@ -246,14 +233,6 @@
       "env": [],
       "result": "none",
       "meaning": "Claude Code の中継（ラッパー）を入れる・外す・状態を見る"
-    },
-    {
-      "id": "investigation-rules",
-      "args": [],
-      "ndf_settings": [],
-      "env": [],
-      "result": "none",
-      "meaning": "調べた手段を示さずに「無い」と書かないための規則"
     },
     {
       "id": "launch-config",
@@ -357,21 +336,12 @@
         "",
         ".*"
       ],
-      "ndf_settings": [],
+      "ndf_settings": [
+        "review"
+      ],
       "env": [],
       "result": "report",
-      "meaning": "Pull Request かブランチをレビューし、承認か変更の要求を判定する"
-    },
-    {
-      "id": "pr-tests",
-      "args": [
-        "",
-        "[1-9][0-9]*"
-      ],
-      "ndf_settings": [],
-      "env": [],
-      "result": "none",
-      "meaning": "Pull Request の本文のテストの計画を流し、結果を Pull Request のコメントに書く。引数は Pull Request の番号（無ければ今のブランチの Pull Request）"
+      "meaning": "Pull Request かブランチをレビューし、承認か変更の要求を判定する。`--fix` では Pull Request のレビューの指摘を振り分けて直し、返信して決着させる"
     },
     {
       "id": "problem-solving",
@@ -379,7 +349,7 @@
       "ndf_settings": [],
       "env": [],
       "result": "none",
-      "meaning": "不具合の根本原因を切り分ける手順"
+      "meaning": "不具合の根本原因を切り分ける手順と、調べた手段を示さずに「無い」と書かないための規則"
     },
     {
       "id": "qa-security-scan",
@@ -391,19 +361,21 @@
     },
     {
       "id": "quality-gates",
-      "args": [],
+      "args": [
+        "",
+        "[1-9][0-9]*"
+      ],
       "ndf_settings": [
         "project"
       ],
       "env": [],
       "result": "none",
-      "meaning": "テスト・静的解析・型の検査をまとめて流す"
+      "meaning": "テスト・静的解析・型の検査をまとめて流す。引数に Pull Request の番号を受けたとき（無ければ今のブランチの Pull Request）は、その本文のテストの計画を流し、結果を Pull Request のコメントに書く"
     },
     {
       "id": "refactoring",
       "args": [],
-      "ndf_settings": [
-      ],
+      "ndf_settings": [],
       "env": [],
       "result": "none",
       "meaning": "言語ごとのリファクタリングの手順"

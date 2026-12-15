@@ -124,4 +124,4 @@ if errors:
 ## 関連スキル
 
 - `problem-solving` — ログから根本原因を特定する手順
-- `investigation-rules` — ログをエビデンスとして扱う際の注意点
+- `problem-solving` の `references/negative-claims.md` — ログを証跡として扱う際の注意点

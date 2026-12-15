@@ -18,7 +18,7 @@
 | 4 | 未確認・残リスク | まだ分かっていないことは何か |
 | 5 | 次の打ち手 | 次に何をするか |
 
-**否定の結論（無かった・起きない）には、探した跡を添える。** SSOT は `investigation-rules` の「否定的結論にはエビデンス必須」である。
+**否定の結論（無かった・起きない）には、探した跡を添える。** SSOT は `problem-solving` の [negative-claims.md](../../problem-solving/references/negative-claims.md) の「否定的な結論には証跡を添える」である。
 
 ## 文章量
 

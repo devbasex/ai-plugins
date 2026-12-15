@@ -214,7 +214,7 @@ Skill 名は、自動発動（トリガ語）とは別に **明示起動の入�
 除いた Skill 名である。
 
 `review` は v6.0.0 で **`pr-review`** へ改名して解消した。`/pr-rev` まで打てば一意に決まり、
-`pr` / `pr-tests` / `pr-review` と接頭辞も揃う。
+`pr` / `pr-review` と接頭辞も揃う。
 
 逆に、外部名を**末尾に含む**のは問題ない。`cross-review` は `code-review` の末尾要素では
 ないため、`/cross` の時点で一意に決まる。

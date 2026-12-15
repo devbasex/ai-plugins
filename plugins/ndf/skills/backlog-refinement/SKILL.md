@@ -203,7 +203,7 @@ open の全件へ広げる（`--depth review`）。
 | **ルートコーズ** | **修正レイヤーが現象レイヤーと違う。現れている場所では直さない**（[references/grouping.md](references/grouping.md)） | **修正レイヤーと修正方針を記録する。同じ修正レイヤーを指すものが 2 件以上なら親 issue をつくって結び付ける** |
 | **要判断** | **自動で決められない** | **人へ返す。反映しない** |
 
-**「閉じてよい」と「書き直しが要る」には実行結果を添える**（`investigation-rules`）。読んだ
+**「閉じてよい」と「書き直しが要る」には実行結果を添える**（`problem-solving` の `references/negative-claims.md`）。読んだ
 だけで直っていると判断しない。
 
 **本文の記載項目の欠けは、手順 2A を始める前に一度に読む**（課題管理ツールを読むだけで、書き込まない。検査の
@@ -467,4 +467,4 @@ git diff "$(git describe --tags --abbrev=0)" HEAD -- "$(jq -r .source .ndf/gloss
 
 - `/ndf:out-of-scope` — 範囲外の課題を、見つけたその場で起票する
 - `/ndf:retrospective` — その変更の進め方を見直す
-- `/ndf:investigation-rules` — 「無い」と言うときに示す検索
+- `/ndf:problem-solving` — 「無い」と言うときに示す検索（`references/negative-claims.md`）

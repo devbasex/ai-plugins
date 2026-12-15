@@ -1,6 +1,6 @@
 ---
 name: problem-solving
-description: "Fix bugs and data inconsistencies upstream at the root cause. Use when a bug or outage needs a fix decision（バグの根本原因・データ不整合・障害対応）."
+description: "Fix bugs and data inconsistencies upstream at the root cause, and never claim something is absent without showing the search behind it. Use when a bug or outage needs a fix decision, or when writing an investigation report（バグの根本原因・データ不整合・障害対応・調査レポートを書く・カラムがない）."
 ---
 
 # 問題解決ガイドライン
@@ -192,9 +192,12 @@ Layer 4: 出力時検証（結果の妥当性チェック）
 
 SQLクエリ結果をそのまま貼り、「コードを読んだ推測」と「DBで確認した事実」を明確に区別する。
 
+「無い」「影響しない」と否定的な結論を書くときに添える証跡と、調査結果のテンプレートは
+[references/negative-claims.md](references/negative-claims.md) にある。
+
 ## 関連スキル
 
-- `investigation-rules` — 調査レポート作成時のエビデンス主義
+- [references/negative-claims.md](references/negative-claims.md) — 否定的な結論に添える証跡と、調査結果のテンプレート
 - `cherry-pick-pr` — 複数ブランチへの修正適用戦略
 - `logging-guidelines` — ログ設計（原因特定を容易にする）
 - `out-of-scope` — 根本原因が今回の範囲の外にあったときの起票と、起票先のリポジトリの判断
