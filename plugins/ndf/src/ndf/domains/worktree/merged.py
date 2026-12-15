@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Optional, Protocol
 
 from ndf import identity
-from ndf.adapters.git import Git, picked_marker, same_worktree
+from ndf.adapters.git import Git, WorktreeEntry, picked_marker, same_worktree
 from ndf.adapters.github import Pull
 from ndf.contracts import facts
 from ndf.core import places
@@ -189,15 +189,29 @@ def _redo_refusal(main: Git, redo: Mapping[str, Any], taken_over: bool) -> Optio
     path, branch = os.path.realpath(redo["workspace"]["path"]), redo["workspace"]["branch"]
     trees = main.worktrees()
     item = next((i for i in trees if os.path.realpath(i.path) == path), None)
-    if (item is None and os.path.lexists(path)) or (item is not None and item.branch != branch):
-        return f"記録のパス {path} がブランチ {branch} の worktree でない"
     present = item is not None and os.path.lexists(path)
-    if present and not same_worktree(Path(path), redo.get("identity")):
-        return f"記録のパス {path} の worktree は、NDF が作ったものと確かめられない（外した後に作り直されたか、識別の値を読めない）"
+    refused = _workspace_refusal(path, branch, item, present, redo.get("identity"))
+    if refused is not None:
+        return refused
     if not main.has_ref(f"refs/heads/{branch}"):
         return None if item is None else f"ブランチ {branch} が無いのに worktree {path} がある"
     if not present:
         return f"worktree {path} が無く、ブランチ {branch} が NDF の作ったものと確かめられない。要らなければ中身を確かめて git branch -d {branch}"
+    return _commits_refusal(main, redo, trees, branch)
+
+
+def _workspace_refusal(path: str, branch: str, item: Optional[WorktreeEntry], present: bool, made: Optional[str]) -> Optional[str]:
+    """記録のパス `path` の worktree（`item`。無ければ None）がブランチ `branch` のもので、NDF が作ったもの（識別の値 `made`）で
+    なければ、その理由。"""
+    if (item is None and os.path.lexists(path)) or (item is not None and item.branch != branch):
+        return f"記録のパス {path} がブランチ {branch} の worktree でない"
+    if present and not same_worktree(Path(path), made):
+        return f"記録のパス {path} の worktree は、NDF が作ったものと確かめられない（外した後に作り直されたか、識別の値を読めない）"
+    return None
+
+
+def _commits_refusal(main: Git, redo: Mapping[str, Any], trees: list[WorktreeEntry], branch: str) -> Optional[str]:
+    """移す先の作業場所が記録のブランチを checkout していないか、ブランチ `branch` にマージも cherry-pick もしていないコミットがあれば、その理由。"""
     target, into = os.path.realpath(redo["worktree"]), redo["branch"]
     if not any(os.path.realpath(i.path) == target and i.branch == into for i in trees):
         return f"マージする先の作業場所 {target} がブランチ {into} を checkout していない。戻してから打ち直す"
