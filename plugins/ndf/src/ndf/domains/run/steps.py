@@ -36,6 +36,7 @@ from ndf.domains.run import (
     terms,
 )
 from ndf.domains.run import switch as mode_switch
+from ndf.domains.run.claims import call_or_say
 from ndf.domains.run.docs import docs
 from ndf.domains.run.flow import Action, Job, definition_file
 from ndf.domains.run.gate import approve_merge
@@ -366,9 +367,14 @@ def wrap_up(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """Issue を閉じて片付ける。満たせなかった受け入れ条件があれば、Issue は閉じずに残す（結果は `partial`）。
 
     作業場所を消す前に、検査がそこで立てた compose の環境（コンテナ・ネットワーク・ボリューム・イメージ）を消す（#5859）。
-    途中で止まった Issue の環境は、再開に使うので消さない。"""
+    途中で止まった Issue の環境は、再開に使うので消さない。
+
+    残りが確かめだけ（コードの作業が無い）なら、残りを本文の `## 着手の条件` に書いて条件待ちのラベルを付け、`ndf queue` が
+    条件の揃った周で流す（#6154）。書けなくても片付けは続ける（`ndf queue` は確かめ待ちとして残す）。"""
     if job.data.get("unmet"):
         job.say(f"満たしていない受け入れ条件が {len(job.data['unmet'])} 件あるので Issue を閉じない")
+        if not job.data.get(leftover.CODE):
+            _wait_on(job)
     else:
         job.outside.close_issue(job.number)
     for said in job.outside.drop_compose(job.tree):
@@ -378,6 +384,11 @@ def wrap_up(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         git.attempt("worktree", "remove", "--force", job.data["worktree"])
         git.attempt("branch", "-D", branch)
         git.attempt("push", job.data["remote"], "--delete", branch)  # GitHub がマージの後に消していれば失敗する
+
+
+def _wait_on(job: Job) -> None:
+    """残りの確かめを本文の `## 着手の条件` に書き、条件待ちのラベルを付ける（#6154）。書けなければ知らせて続ける。"""
+    call_or_say(job, "満たしていない受け入れ条件を本文の着手の条件に書けない", lambda: job.outside.wait_on(job.number, job.data["unmet"]))
 
 
 ACTIONS: dict[str, Action] = {

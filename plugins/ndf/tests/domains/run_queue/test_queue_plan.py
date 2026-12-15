@@ -73,6 +73,9 @@ class Fake:
         self.faults: set[int] = set()  # 止まりの原因が NDF のコードにあると記録から確かめられる Issue
         self.hold_reason: Optional[str] = None  # 前のバージョンから間が無ければ、自動の PATCH を待たせる理由
         self.accounts: list[dict[str, Any]] = []  # アカウントごとの使用率の行（空なら絞らない）
+        self.waiting: dict[int, dict[str, Any]] = {}  # 条件待ちのラベルの付いた Issue の本文の更新時刻と本文（#6154）
+        self.closed_refs: set[tuple[Optional[str], int]] = set()  # 着手の条件で名指しした Issue のうち閉じたもの
+        self.counts: dict[str, int] = {}  # 着手の条件の検索の件数
 
     def limits(self, main: str) -> dict[str, Any]:
         return LIMITS
@@ -103,6 +106,17 @@ class Fake:
 
     def blocked(self, main: str) -> list[int]:
         return sorted(self.waiting_for)
+
+    def waiting_rows(self, main: str) -> list[dict[str, Any]]:
+        return [{"number": n, **row} for n, row in self.waiting.items()]
+
+    def condition_states(self, main: str, refs: Any, queries: Any) -> tuple[dict[Any, bool], dict[str, int]]:
+        self.calls.append(("condition_states", tuple(refs), tuple(queries)))
+        return {r: r in self.closed_refs for r in refs}, {q: self.counts.get(q, 0) for q in queries}
+
+    def unlabel_waiting(self, main: str, number: int) -> None:
+        self.calls.append(("unlabel", number))
+        self.waiting.pop(number)
 
     def issue_facts(self, main: str, numbers: Any) -> list[dict[str, Any]]:
         return [{"issue": n, "title": f"題 {n}", "blocked_by": self.waiting_for.get(n, [])} for n in numbers]

@@ -11,6 +11,8 @@
   Issue の一覧の `issue_dependencies_summary.blocked_by` で読む
 - 流してよい範囲の中の Issue も、開いている Issue の一覧のマイルストーン・ラベルと作成者から読む（#5958。作成者は `authors`。#6000）
 - 止まりとみなした `ndf run` を止めるのは `ndf run --stop` と同じ口（`stop.stop_issues`）で行う（#5892）
+- 本文の `## 着手の条件` が揃うのを待つ Issue はラベル `ndf: waiting` で絞った一覧で読み、名指しした Issue の状態と検索の件数は 1 回の
+  GraphQL で読む。揃ったらラベルを外す（`start_waits`。#6154）
 - 人へ知らせるときは `ndf notify` と同じ Slack の口（`notify.slack_settings`・`notify.slack_call`）で 1 回送る。設定は
   環境変数とメインディレクトリから上の `.env` から読み、無ければ送らない（#5896）
 
@@ -36,10 +38,10 @@ from ndf.contracts import limits
 from ndf.core import places
 from ndf.domains.backlog import issues_gh
 from ndf.domains.project import measure_ci
-from ndf.domains.queue import account_state, authors, base_span, judge_materials, ndf_bug, release_run, run_progress, trigger
+from ndf.domains.queue import account_state, authors, base_span, judge_materials, ndf_bug, release_run, run_progress, start_waits, trigger
 from ndf.domains.queue.own_locks import tend_locks
 from ndf.domains.queue.priority import RANK
-from ndf.domains.queue.scope import AUTHORS, INSIDE, MILESTONE, SCOPE
+from ndf.domains.queue.scope import AUTHORS, INSIDE, MILESTONE, SCOPE, is_issue
 from ndf.domains.queue.shape import (
     ANSWERS,
     APPROVALS,
@@ -55,12 +57,14 @@ from ndf.domains.queue.shape import (
     REPEATED,
     UNBLOCK,
     VERIFYING,
+    WAITS,
 )
 from ndf.domains.release import ndf_settings
 from ndf.domains.run import (
     children, debt, destination, flow, halt, issues, lock, on_github, order, release, report, stop, stops, upgrade,
 )  # fmt: skip
 from ndf.domains.run.outside import Failed, Outside
+from ndf.domains.run.start_conditions import LABEL as WAITING_LABEL
 
 PROMPT = "workflow/queue/judge.md"
 SCHEMA = "workflow/queue/judge.schema.json"
@@ -92,6 +96,7 @@ PLAN_KEYS = (
     "locked",
     "blocked",
     UNBLOCK,
+    WAITS,
     FACTS,
 )
 
@@ -268,6 +273,24 @@ class World:
     def parents(self, main: str) -> list[int]:
         """子の Issue を持つ、開いている Issue。"""
         return [row["number"] for row in judge_materials.open_rows(self._hub(main)) if judge_materials.sub_issues(row)["total"]]
+
+    def waiting_rows(self, main: str) -> list[dict[str, Any]]:
+        """ラベル `ndf: waiting` の付いた開いている Issue の番号・本文の更新時刻・本文（#6154）。"""
+        hub = self._hub(main)
+        rows = hub.pages(f"/repos/{hub.repo}/issues", {"state": "open", "labels": WAITING_LABEL, "per_page": 100})
+        return [{"number": r["number"], "updated_at": r["updated_at"], "body": r["body"]} for r in rows if is_issue(r)]
+
+    def condition_states(
+        self, main: str, refs: Sequence[start_waits.Ref], queries: Sequence[str]
+    ) -> tuple[dict[start_waits.Ref, bool], dict[str, int]]:
+        """名指しした Issue が閉じたかと、検索の件数を 1 回の GraphQL で読む（`start_waits.condition_query`）。"""
+        hub = self._hub(main)
+        query, variables = start_waits.condition_query(refs, queries, hub.repo)
+        return start_waits.condition_answer(hub.graphql(query, variables), refs, queries)
+
+    def unlabel_waiting(self, main: str, number: int) -> None:
+        """条件が揃った Issue から、ラベル `ndf: waiting` を外す。"""
+        issues_gh.remove_label(self._hub(main), number, WAITING_LABEL)
 
     def issue_facts(self, main: str, numbers: Sequence[int]) -> list[dict[str, Any]]:
         """Issue ごとの題と、開いた blocked by の相手（リポジトリと番号）。読めない番号は入らない。"""

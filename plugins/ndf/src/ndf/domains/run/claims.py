@@ -62,16 +62,17 @@ def _claim_issue(job: flow.Job, repo_git: git.Git, remote: str, who: str, outsid
     if not closed and not _work_left(job, outside):
         return False
     if not closed:
-        _call_or_say(job, "ラベルを付けられない", lambda: outside.mark_running(job.number, who, True))
+        call_or_say(job, "ラベルを付けられない", lambda: outside.mark_running(job.number, who, True))
     if (old := got.took_over) is not None:
         job.data = {**job.data, "took_over": {"machine": old.machine, "at": old.at, "expires": old.expires}}
         job.say(f"期限の切れた {old.machine} のロックを取り直した")
-        _call_or_say(job, "取り直したことを本文に書けない", lambda: outside.append_to_issue(job.number, lock.took_over_text(old, who)))
+        call_or_say(job, "取り直したことを本文に書けない", lambda: outside.append_to_issue(job.number, lock.took_over_text(old, who)))
     return True
 
 
 def _work_left(job: flow.Job, outside: Outside) -> bool:
     """マージ済みの PR を読み、この Issue にまだ流す作業があるかを返す。残りが確かめだけなら、ロックを外して流さずに終える（#6059）。
+    本文の `## 着手の条件` が揃った後なら、残りの確かめを行うので流す（#6154）。
 
     PR を出した後の続きは、自分の PR なので読まない。残りを作る続きなら、PR と残りを記録の `before` に残して AI へ渡す。
     PR を読めなければ、同じ内容の PR を出さないように止まりにする。"""
@@ -82,7 +83,7 @@ def _work_left(job: flow.Job, outside: Outside) -> bool:
         found = None if pull is None else leftover.read_note(pull.body)
         if pull is None or found is None:
             return True
-        waits = leftover.waits(found, outside.issue(job.number)["body"])
+        waits = leftover.waits(found, outside.issue(job.number)["body"]) and not outside.start_settled(job.number)
     except Exception as exc:  # noqa: BLE001 外部コマンド: GitHub のどの失敗でも、止まるのはこの Issue だけにする
         _stop_unlocked(job, f"マージ済みの PR を確かめられないので進めない: {exc}")
         return False
@@ -102,13 +103,17 @@ def reopen_finished(job: flow.Job, outside: Outside) -> None:
     if job.data.get("status") != flow.DONE:
         return
     failure = "Issue を読めないので、終わったままにする"
-    if _call_or_say(job, failure, lambda: not outside.issue_closed(job.number) and not _still_waits(job, outside)):
+    if call_or_say(job, failure, lambda: not outside.issue_closed(job.number) and not _still_waits(job, outside)):
         flow.reset_record(job)
 
 
 def _still_waits(job: flow.Job, outside: Outside) -> bool:
     """このマシンの記録の残りが確かめだけか。残りが無ければ偽。"""
-    return bool(job.data.get("unmet")) and leftover.waits(job.data, outside.issue(job.number)["body"])
+    return (
+        bool(job.data.get("unmet"))
+        and leftover.waits(job.data, outside.issue(job.number)["body"])
+        and not outside.start_settled(job.number)
+    )
 
 
 def _stop_unlocked(job: flow.Job, reason: str) -> None:
@@ -123,7 +128,7 @@ def _stop_unlocked(job: flow.Job, reason: str) -> None:
 
 def _issue_closed(job: flow.Job, outside: Outside) -> bool:
     failure = "Issue の状態を読めないので、開いているとみなして進める"
-    return bool(_call_or_say(job, failure, lambda: outside.issue_closed(job.number), otherwise=False))
+    return bool(call_or_say(job, failure, lambda: outside.issue_closed(job.number), otherwise=False))
 
 
 def _hold_own_lock(job: flow.Job, repo_git: git.Git, remote: str, who: str) -> None:
@@ -166,16 +171,16 @@ def _release_lock(job: flow.Job, outside: Outside, marked: bool = True) -> None:
         job.say(f"ロックを外せない（期限で外れる）: {exc}")
     job.held = None
     if marked:
-        _call_or_say(job, "ラベルを外せない", lambda: outside.mark_running(job.number, held.lock.machine, False))
+        call_or_say(job, "ラベルを外せない", lambda: outside.mark_running(job.number, held.lock.machine, False))
 
 
 def _own_pull_merged(job: flow.Job, outside: Outside) -> bool:
     """このマシンの記録の PR がマージされているか。読めなければ偽（閉じた Issue は流さない）。"""
     pr = job.data.get("pr")
-    return bool(pr) and _call_or_say(job, f"PR #{pr} の状態を読めない", lambda: outside.pull_merged(pr), otherwise=False)
+    return bool(pr) and call_or_say(job, f"PR #{pr} の状態を読めない", lambda: outside.pull_merged(pr), otherwise=False)
 
 
-def _call_or_say(job: flow.Job, failure: str, call: Callable[[], Any], otherwise: Any = None) -> Any:
+def call_or_say(job: flow.Job, failure: str, call: Callable[[], Any], otherwise: Any = None) -> Any:
     """GitHub の操作 1 件の結果。失敗したら Issue の作業を止めず、`failure` と理由を知らせて `otherwise` を返す。"""
     try:
         return call()
