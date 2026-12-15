@@ -171,7 +171,7 @@ Pull Request のマージだけを通す設定なら、`git push <正式版の r
 ```bash
 # 直接 push が拒まれる構成では、開発版のチャネルから正式版のチャネルへ Pull Request を出す
 gh pr create --base <正式版の ref> --head <開発版の ref> --title "Release: v<バージョン>"
-gh pr merge <番号> --merge --admin      # 承認が必須で、承認できる人が自分だけのとき
+ndf ci merge --branch <開発版の ref>   # マージ先が merge queue を持てばキューへ入れる
 git fetch origin
 git diff --stat origin/<開発版の ref> origin/<正式版の ref>   # 空であること
 ```
@@ -180,9 +180,10 @@ git diff --stat origin/<開発版の ref> origin/<正式版の ref>   # 空で�
 正式版は開発版から fast-forward できない位置になる。**リリースしたバージョンを指すのは正式版の ref の HEAD であり、
 両者のコミットの一致は問わない**。一致は差分で確かめる。
 
-**`--admin` を既定にしない。** 承認できる人が複数いる構成では通常の承認を経てマージする。
-自分の Pull Request を自分で承認できないため、承認が必須でメンテナーが 1 人の間だけ、これが
-唯一の経路になる。
+**管理者の迂回でマージしない。** 自分の Pull Request は自分で承認できないため、承認できる人が
+自分だけのときの扱いは、ruleset が求める承認の数（0 にしたリポジトリなら承認なしで通る）か、ブランチ戦略の設定の値
+（`branch_strategy.approval` と `branch_strategy.merge`）で決める。必須のチェックやレビューが
+足りなければ GitHub が拒むので、設定か ruleset を直す。
 
 ### 隔離した設定ディレクトリで取得の経路を確かめる
 

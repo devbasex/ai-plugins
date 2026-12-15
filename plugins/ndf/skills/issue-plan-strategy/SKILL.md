@@ -344,11 +344,11 @@ release PR が APPROVE されたら:
 ```bash
 # Draft 解除
 gh pr ready <release-pr-number>
-# merge: 個別 PR が既に squash 済みで release ブランチに並んでいるため、
-# main 側でも個別 PR 単位の commit を追跡できる `--merge` (merge commit 保持)
-# が既定として推奨。プロジェクト規約で線形履歴必須なら `--rebase`、
-# それ以外で commit 数を 1 本にしたい場合のみ `--squash`。
-gh pr merge <release-pr-number> --merge --delete-branch
+# merge: リリースの PR は手でマージしない。`ndf run --release` が版上げの PR を出し、
+# merge queue を通してマージする。承認は `ndf run --release <幅> --approve` で渡す。
+# マージの方式（merge commit・rebase・squash）はブランチ戦略の設定の
+# `branch_strategy.merge` で決まる。
+ndf run --release <patch|minor|major>
 ```
 
 merge 後は plan ファイル末尾に「完了サマリ」(マージ済み PR 番号 / 検証結果) を追記してクローズ化する。
