@@ -19,6 +19,7 @@ ndf relay account use work1   # 次のセグメントの起動から使うアカ
 ndf relay account show        # 今選ばれるアカウント（環境変数 NDF_CLAUDE_ACCOUNT → 指定）を出す
 ndf relay account clear       # 指定を消す
 ndf relay account remove work2
+ndf relay account to-file work1   # macOS で、資格情報を Keychain からファイルへ移す（下の「macOS の登録簿をコンテナと共有する」）
 ```
 
 **`account` のサブコマンドはどれも結果 JSON を 1 行で返し、入力を待たない。** 値（名前・プロファイル・地域・モデル・確認）は
@@ -110,7 +111,7 @@ ISO 8601、UTC。窓が無い・過ぎた・取れなければ null）・`capaci
 | OS | アカウントの資格情報の保存先 | 共有の設定ディレクトリの資格情報（NDF は読み書きしない） |
 | --- | --- | --- |
 | Linux（コンテナを含む） | アカウントの設定ディレクトリの `.credentials.json` | `~/.claude/.credentials.json` |
-| macOS | 既定の Keychain の汎用パスワードの項目（claude が使うのと同じ項目。下の「macOS の項目の名前」）。設定ディレクトリに `.credentials.json` は無いのが正常 | 共有の設定ディレクトリで動く claude が使う項目（下の「macOS の項目の名前」） |
+| macOS | 既定の Keychain の汎用パスワードの項目（claude が使うのと同じ項目。下の「macOS の項目の名前」）。設定ディレクトリに `.credentials.json` は無いのが正常（`to-file` で移したアカウントだけは Linux と同じ） | 共有の設定ディレクトリで動く claude が使う項目（下の「macOS の項目の名前」） |
 
 **macOS の項目の名前は、claude と同じ規則で、サービス名とアカウント名の組から決まる。** Keychain で項目を探すときは、
 次の規則で求めた 2 つの名前の両方が一致する項目を見る。
@@ -186,6 +187,31 @@ symlink と、claude がアカウント側に作った項目（`plans` など）
 共有側に無くアカウント側にだけある項目は、アカウントを替えた先から
 見えない（ラッパーは名前だけを `log.jsonl` の `account_dir` の行の `local_only` に残す）。共有したいものは共有の `~/.claude/` へ移す
 （次の起動で symlink になる）。登録を外しても（`account remove`）共有側は消えない。
+
+## macOS の登録簿をコンテナと共有する
+
+**macOS の Keychain はコンテナから読めないので、共有するアカウントだけ資格情報をファイルへ移す。** 既定は Keychain のままで、移すのは
+選んだアカウントだけである。ログインし直さずに移せる。新しいアカウントは、`account add` で登録した後に移す。
+
+```bash
+ndf relay account to-file work1         # 守りがどう弱くなるかを出して止まる（終了コード 3）。何も変えない
+ndf relay account to-file work1 --yes   # 了承して移す
+```
+
+- **守りは Keychain より弱くなる。** 資格情報は暗号化していない `.credentials.json`（本人だけが読める 0600）に入る。アプリごとの許可と
+  画面のロックの守りが無く、本人の権限で動くほかのプログラム・バックアップ・登録簿を共有したコンテナから読める
+- 移すと Keychain の項目は消える。項目が残ると macOS の claude がそちらを更新し、コンテナの側のログインが切れるためである。項目を
+  消せなければ移さずに止まる。使用中のアカウントも `refused` で止まる
+- 登録し直し（`account add`）の後もファイルのままである。途中で止まったとき・claude が項目を作り直したときは、同じコマンドを
+  もう一度実行すると、後に更新された方の資格情報で移し直す
+- **共有の設定ディレクトリ（`~/.claude`）を、ホストと同じ絶対パスでコンテナへマウントし、`CLAUDE_CONFIG_DIR` も同じ値にする。**
+  アカウントの設定ディレクトリの symlink は絶対パスで、パスが違うと一方の起動の用意がもう一方の参照先を付け替える
+- 更新の排他は、Docker Desktop の共有ディレクトリでも効く `mkdir` で取る（`flock` はホストとコンテナの間で効かない）。止まったプロセスの
+  残した排他は、20 秒（`relay.shared-lock`）更新が無ければ外す
+
+**macOS の画面のあるセッションで動く claude がトークンを更新すると、資格情報は Keychain へ戻り、`.credentials.json` は消える**
+（Claude Code 2.1.347 の実機で確かめた。Keychain を使えない SSH のセッションでは、ファイルのまま更新される）。NDF は自動では書き戻さない。
+消えている間は、ホストでもコンテナでもそのアカウントを使えない。そのアカウントの会話を終えてから、`to-file` をもう一度実行する。
 
 ## 使用率の記録
 

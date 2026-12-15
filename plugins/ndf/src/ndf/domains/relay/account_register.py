@@ -37,14 +37,20 @@ class LoginError(Exception):
 
 
 def keychain_failure(
-    got: Union[keychain.Result, str], name: str, fallback: bool = False, remove: bool = False, keychain_file: Optional[Path] = None
+    got: Union[keychain.Result, str],
+    name: str,
+    fallback: bool = False,
+    remove: bool = False,
+    keychain_file: Optional[Path] = None,
+    retry: Optional[str] = None,
 ) -> LoginError:
     """`security` の失敗を、原因の種類と利用者への文にする（決定 8 の表）。値と標準エラーは文に入れない。
 
     `got` が文字列のときは、対象がアカウント専用のディレクトリでない（`not_account_local`）。`fallback` は、項目が無いときに
     予備のファイルがあったことを添える。`remove` は削除の失敗で、実行し直す案内を `account remove` にする。
-    `keychain_file` はロックを確かめた Keychain のパスで、`locked` の文でそのパスの解除を案内する（#5331 の決定 4）。"""
-    retry = f"ndf relay account {'remove' if remove else 'add'} {name} をやり直す"
+    `keychain_file` はロックを確かめた Keychain のパスで、`locked` の文でそのパスの解除を案内する（#5331 の決定 4）。
+    `retry` は実行し直す案内の文（省けば登録か削除をやり直す案内）。"""
+    retry = retry or f"ndf relay account {'remove' if remove else 'add'} {name} をやり直す"
     if isinstance(got, str):
         if remove:
             return LoginError(

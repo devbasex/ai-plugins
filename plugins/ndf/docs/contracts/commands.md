@@ -273,6 +273,7 @@
 | `ndf relay account list` | 引数を受けない |
 | `ndf relay account remove` | `target`（string・必須・位置）: アカウントの名前・metered・API キーの名前 |
 | `ndf relay account show` | 引数を受けない |
+| `ndf relay account to-file` | `name`（string・必須・位置）: アカウントの名前<br>`--yes`（boolean・任意）: 守りが Keychain より弱くなることを了承して移す（省けば説明を出して止まる） |
 | `ndf relay account use` | `name`（string・必須・位置） |
 | `ndf relay answer` | `name`（string・必須・位置）: 回答を渡す名前つきのラッパー<br>`--tool-use-id`（string・必須）: 開いている質問の ID（AskUserQuestion の tool_use_id）<br>`--line`（string・`--withdraw` とどちらか一方が必須）: 会話へ入力する回答の 1 行（- で始まる行は断る）<br>`--withdraw`（string・`--line` とどちらか一方が必須）: 結果が未確定（pending）の回答の要求を、その試行の ID で取り下げる<br>`--require-cache`（boolean・任意）: 会話のキャッシュが生きていると確かめられたときだけ渡す（失効か不明なら子を止めない） |
 | `ndf relay cache report` | `--since`（string・任意）: この日時（ISO 8601）以後に始まった待ちと、以後の Stop の行だけを集計する |

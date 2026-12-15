@@ -1,0 +1,8 @@
+{
+  "summary": "資格情報をファイルに置くアカウントの、ホストとコンテナの間で効く排他（mkdir）を、最後の更新から持たれているとみなす秒（seconds）と、オーナーが更新の時刻を進める間隔（interval。claude が更新の排他を古いとみなす 10 秒より短くする。#6146）",
+  "seconds": 20,
+  "interval": 3,
+  "read_by": [
+    "ndf.domains.relay.shared_lock"
+  ]
+}

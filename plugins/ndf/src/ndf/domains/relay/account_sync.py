@@ -76,15 +76,7 @@ class _Sides:
 
 def _stale(lock: Path) -> bool:
     """10 秒より古い錠を消したら真（消えていても真で取り直す）。"""
-    try:
-        if time.time() - os.stat(lock).st_mtime <= LOCK_STALE:
-            return False
-        os.rmdir(lock)
-    except FileNotFoundError:  # noqa: NDF401 ファイル: 待つ間にオーナーが返した
-        return True
-    except OSError:  # noqa: NDF401 ファイル: 調べられない錠は持たれているとみなして待つ
-        return False
-    return True
+    return dir_lock.drop_stale(lock, LOCK_STALE)
 
 
 @contextmanager

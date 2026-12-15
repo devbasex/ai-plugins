@@ -30,7 +30,7 @@ from typing import Any, Mapping, NamedTuple, Optional, Protocol, Sequence, Union
 
 from ndf.adapters import keychain
 from ndf.contracts import limits
-from ndf.domains.relay import account_files
+from ndf.domains.relay import account_files, shared_lock
 from ndf.domains.relay import account_registry as reg
 from ndf.domains.relay.account_effective import REMOTE_SETTINGS, Resolved, _judge, _of, effective_env, stat_stamp
 
@@ -71,6 +71,7 @@ LOCAL_NAMES = (
     reg.BASE_FILE,
     reg.BASE_NEXT_FILE,
     reg.PENDING_FILE,
+    shared_lock.FILE_MARK,
 )
 
 NOT_LOCAL = account_files.NOT_LOCAL
@@ -384,7 +385,7 @@ def _check_credentials(local: Local, target: account_files.Target, ends: Optiona
     seen = got[0].get("claudeAiOauth") if isinstance(got, tuple) else None
     if ends is not None and isinstance(seen, dict) and local.ids.get(reg.PENDING_FILE) is None:
         ends.append(refresh_end(seen))
-    if got == NOT_LOCAL and not account_files.keeps_in_keychain() and local.ids.get(reg.CRED_FILE) is None:
+    if got == NOT_LOCAL and not target.in_keychain and local.ids.get(reg.CRED_FILE) is None:
         return "no_credentials"  # 確かめの時点で認証ファイルが無かった（置き換えられたのではない）
     if isinstance(got, str):
         return got
@@ -520,7 +521,7 @@ def credential_stamps(account: Path, keychain_file: KeychainFile = NOW_KNOWN) ->
     macOS のパスは引けている値だけを使い、ここでは `security` を打たない。引くのは `look_up_keychain_path` で、
     `launch_inputs.Reader` が候補の判定と並べて打つ（判定の中で引くと、パスの待ちと項目の読み取りの待ちが重なる）。
     `keychain_file` を渡せば、その値を使う。見回りは始めに 1 回だけ読んだ値を全候補へ渡し、途中で引けたパスは次の判定から使う。"""
-    if not account_files.keeps_in_keychain():
+    if not account_files.in_keychain(account):
         cred = account / reg.CRED_FILE
         return {str(cred): stat_stamp(cred)}
     path = keychain.known_default_keychain_path() if isinstance(keychain_file, _NowKnown) else keychain_file

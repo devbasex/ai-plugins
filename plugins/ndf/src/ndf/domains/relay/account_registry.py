@@ -31,7 +31,7 @@ from ndf import identity, process_start
 from ndf.adapters import training, training_cache
 from ndf.contracts import facts, internal, limits
 from ndf.contracts.provider_flag import AUTH_KEEPER, checked_rows, declared_pairs, metered_checked, provider_on
-from ndf.domains.relay import signals
+from ndf.domains.relay import shared_lock, signals
 
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
 # 登録の世代の形（使用率の記録のファイル名と記録のキーになる。`.`・`/` を含まない 1 つのパスの要素）。
@@ -275,17 +275,24 @@ def secure(store: Path, name: str) -> None:
 
 @contextmanager
 def locked(store: Path, name: str, wait: Optional[float] = None) -> Iterator[None]:
-    """アカウントごとの排他（`<保存先>/.locks/<名前>.lock`。旧い書き手と同じパス）。取れなければ `AccountLockTimeout`。"""
+    """アカウントごとの排他（`<保存先>/.locks/<名前>.lock`。旧い書き手と同じパス）。取れなければ `AccountLockTimeout`。
+
+    資格情報をファイルに置くアカウントは、ホストとコンテナの間で効く排他（`<名前>.shared`）も続けて持つ（`shared_lock`）。"""
     d = make_store(store) / LOCKS_DIR
     d.mkdir(mode=0o700, exist_ok=True)
     lock = FileLock(str(d / f"{name}.lock"))
     timeout = limits.seconds("claude-accounts.lock") if wait is None else wait
+    deadline = time.monotonic() + timeout
+    busy = AccountLockTimeout(f"{d / name}.lock の排他を {timeout:g} 秒で取れない（別のセッションが書いている）")
     try:
         lock.acquire(timeout=timeout)
     except Timeout:
-        raise AccountLockTimeout(f"{d / name}.lock の排他を {timeout:g} 秒で取れない（別のセッションが書いている）") from None
+        raise busy from None
     try:
-        yield
+        with shared_lock.across_hosts(account_dir(store, name), d / f"{name}.shared", deadline) as got:
+            if not got:
+                raise busy
+            yield
     finally:
         lock.release()
 

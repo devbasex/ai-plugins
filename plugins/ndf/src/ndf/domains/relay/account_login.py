@@ -31,7 +31,7 @@ from ndf import identity, process_start
 from ndf.adapters import claude as claude_adapter
 from ndf.adapters import cli_floor, keychain
 from ndf.contracts import facts, limits
-from ndf.domains.relay import account_dir, account_files, account_register, account_relogin
+from ndf.domains.relay import account_dir, account_files, account_register, account_relogin, shared_lock
 from ndf.domains.relay.account_register import COMMIT_FILE, LoginError, keychain_failure, require_absent  # noqa: F401
 from ndf.domains.relay import account_registry as reg
 
@@ -189,7 +189,7 @@ def _admit(store: Path, name: str, environ: Mapping[str, str], now: float, basel
             f"登録済み: {name}。置き直すなら先に ndf relay account remove {name}（アカウントのディレクトリを会話の履歴ごと消す）",
         )
     _known_person(store, old, environ)  # 本人を確かめられない登録は、ブラウザの認可の前に止める（コード側でも排他の中で確かめ直す）
-    if old.needs_relogin or not account_files.keeps_in_keychain():
+    if old.needs_relogin or not _target(store, name, environ).in_keychain:
         return None
     return _item_state(admission.auth) if admission.auth is not None else _baseline_item(store, name, environ, baseline)
 
@@ -211,7 +211,7 @@ def _broken_on_mac(store: Path, name: str) -> bool:
 
     受けるのは macOS だけである。macOS の確定は壊れた記録を途中のディレクトリへ退避し、確定を捨てるときは元へ戻すが、
     Linux の登録し直しは退避せずに消す。ファイルを読めない（一時的な失敗かもしれない）ときも受けない。"""
-    if not account_files.keeps_in_keychain():
+    if not account_files.in_keychain(reg.account_dir(store, name)):
         return False
     try:
         (reg.account_dir(store, name) / reg.ACCOUNT_FILE).read_bytes()
@@ -466,6 +466,7 @@ def _register(store: Path, name: str, config_dir: Path, environ: Mapping[str, st
     body: Optional[dict[str, Any]] = None
     if account_files.keeps_in_keychain():
         body = _read_pending_item(store, name, config_dir, environ)
+    in_file = body is not None and shared_lock.in_file(reg.account_dir(store, name))
     ident = _identity(_claude(), config_dir, environ)
     if ident is None or (body is None and not (config_dir / reg.CRED_FILE).is_file()):
         raise LoginError("refused", "ログインが通らなかった。登録しない")
@@ -481,21 +482,15 @@ def _register(store: Path, name: str, config_dir: Path, environ: Mapping[str, st
     if old is not None:
         _same_owner(store, old, ident, environ)
     with _replacing(store, name, old, environ, now, step.admitted):
-        if body is None:
+        if in_file:  # ファイルに置くアカウントの登録し直し。ログインの項目をファイルへ移し、Linux と同じ形で置く（#6146）
+            reg.write(config_dir / reg.CRED_FILE, body)
+            account_register.require_ok(account_files.item_delete(_target(store, name, environ, pending=True)), name)
+        if body is None or in_file:
             account_register.register_held(store, name, config_dir, ident, now, step.settle)
         else:
             mac = account_register.MacCommit(environ, body, step.settle)
             account_register.register_mac(store, name, config_dir, ident, now, mac)
     return Added.done(name, ident.email, ident.org_name)
-
-
-def _parse_body(text: str) -> Optional[dict[str, Any]]:
-    """途中の項目の中身。JSON のオブジェクトでなければ None（呼び手がログインが通らなかった・続きに使えないとみなす）。"""
-    try:
-        body = json.loads(text)
-    except json.JSONDecodeError:  # noqa: NDF401 外部コマンド: Keychain の項目の中身が JSON でない
-        return None
-    return body if isinstance(body, dict) else None
 
 
 def _read_pending_item(store: Path, name: str, config_dir: Path, environ: Mapping[str, str]) -> dict[str, Any]:
@@ -509,7 +504,7 @@ def _read_pending_item(store: Path, name: str, config_dir: Path, environ: Mappin
             if locked is not None:
                 raise keychain_failure(keychain.Result("locked"), name, keychain_file=locked)
         raise keychain_failure(got, name, fallback=fallback)
-    body = _parse_body(got.value)
+    body = account_files.parse_body(got.value)
     if body is None:
         raise LoginError("refused", "ログインが通らなかった。登録しない")
     if not account_files.fits(_target(store, name, environ), body):
@@ -644,10 +639,10 @@ def _relogin_moot(
         return True  # 実体を確かめ直せなければ置き換えない
     if local.ids.get(reg.PENDING_FILE) != admitted.local.ids.get(reg.PENDING_FILE):
         return True
-    if not account_files.keeps_in_keychain() and local.ids.get(reg.CRED_FILE) == admitted.local.ids.get(reg.CRED_FILE):
+    if not target.in_keychain and local.ids.get(reg.CRED_FILE) == admitted.local.ids.get(reg.CRED_FILE):
         return False
     auth = account_dir.read_auth(local, target)
-    if account_files.keeps_in_keychain() and admitted.item is not None and _item_state(auth) == admitted.item:
+    if target.in_keychain and admitted.item is not None and _item_state(auth) == admitted.item:
         return False
     if isinstance(auth, str) or account_dir.login_usable(auth, now):
         return True
@@ -792,7 +787,7 @@ def _resume_body(
     if account_files.item_missing(got):
         return None, _start_over(name, "途中の資格情報が無くなっていた")
     account_register.require_ok(got, name)
-    body = _parse_body(got.value)
+    body = account_files.parse_body(got.value)
     if body is None or account_files.body_digest(body) != rec["pending_digest"]:
         return None, LoginError(
             "refused",
