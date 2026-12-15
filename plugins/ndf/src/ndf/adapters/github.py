@@ -521,6 +521,10 @@ class GitHub:
         """PR を作り、番号を返す。"""
         return int(self.rest("POST", f"/repos/{self.repo}/pulls", {"head": head, "base": base, "title": title, "body": body})["number"])
 
+    def edit_pull(self, number: int, title: str, body: str) -> None:
+        """PR `number` の題と本文を書き換える。"""
+        self.rest("PATCH", f"/repos/{self.repo}/pulls/{int(number)}", {"title": title, "body": body})
+
     def _limited_to(self, timeout: Optional[float]) -> GitHub:
         """時間の上限を `timeout` 秒にした同じリポジトリの読み書き（None なら自分）。"""
         if timeout is None:

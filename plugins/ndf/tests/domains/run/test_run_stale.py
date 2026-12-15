@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 
 import pytest
+from ndf.core import places
 from ndf.domains.relay.tmux import Done
 from ndf.domains.run import detach, stale
 
@@ -61,3 +62,32 @@ def test_Issue_を流していない_ndf_run_の_tmux_のサーバーだけを�
     monkeypatch.setattr(detach, "server", lambda environ, name: Fake(name))
     assert stale.close_idle_servers(main, folder, {"TMUX_TMPDIR": str(tmp_path / "tmux")}) == []
     assert killed == ["ndf-run-ai-plugins-2", "ndf-run-ai-plugins-3"]
+
+
+def test_queue_のサーバーとほかのリポジトリのサーバーは閉じない(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`ndf queue --detach` のサーバーは queue の記録の保存先にマーカーがあり、`ndf run` の記録に Issue が無くても閉じない。
+    リポジトリ `ai` の前置き `ndf-run-ai-` は、リポジトリ `ai-plugins` のサーバーに当たらない（#6236）。"""
+    sockets = tmp_path / "tmux" / f"tmux-{os.getuid()}"
+    sockets.mkdir(parents=True)
+    for name in ("ndf-run-ai-plugins-1", "ndf-run-ai-plugins-2", "ndf-run-ai-1"):
+        (sockets / name).touch()
+    queue = places.resolve("ndf-queue", tmp_path) / detach.FOLDER
+    queue.mkdir(parents=True)
+    (queue / "ndf-run-ai-plugins-1.json").write_text(json.dumps({"issues": []}))
+    killed: list[str] = []
+
+    class Fake:
+        def has(self, name: str) -> bool:
+            return True
+
+        def kill(self, name: str) -> Done:
+            killed.append(name)
+            return Done(True, "")
+
+    monkeypatch.setattr(detach, "server", lambda environ, name: Fake())
+    environ = {"TMUX_TMPDIR": str(tmp_path / "tmux")}
+    assert stale.close_idle_servers(tmp_path / "ai-plugins", tmp_path / "run", environ) == []
+    assert killed == ["ndf-run-ai-plugins-2"]
+    killed.clear()
+    assert stale.close_idle_servers(tmp_path / "ai", tmp_path / "run", environ) == []
+    assert killed == ["ndf-run-ai-1"]

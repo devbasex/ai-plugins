@@ -195,14 +195,22 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         raise Failed("AI が何も変えなかった")
     while not prior.push(job, git):  # リモートの続きをマージした。合わせた結果は PR の CI が確かめる
         pass
-    if "pr" not in data:
-        note = f"Docs: {pr_text.docs_line(data['docs'])}\n\n" if data.get("docs_asked") else ""
-        mode = f"Mode: {data['mode']}（{data['mode_reason']}）\n\n" if "mode" in data else ""
-        told = [Part(f"{data['summary']}\n\n"), Part(material.pr_note(data)), Part(debt.metrics_note(job))]
-        shown = [Part(mode), Part(reviews.review_note(data)), Part(note)]
-        body = pr_text.within_limit([Part(_issue_line(job), keep=True), *told, *shown, Part(f"{_close_line(job)}\n", keep=True)])
-        job.save(pr=job.outside.create_pr(data["branch"], data["base"], _harmless(job, data["title"]), _harmless(job, body)))
-        job.say(f"PR #{data['pr']} を出した")
+    note = f"Docs: {pr_text.docs_line(data['docs'])}\n\n" if data.get("docs_asked") else ""
+    mode = f"Mode: {data['mode']}（{data['mode_reason']}）\n\n" if "mode" in data else ""
+    told = [Part(f"{_redacted(data['summary'])}\n\n"), Part(material.pr_note(data)), Part(debt.metrics_note(job))]
+    shown = [Part(mode), Part(reviews.review_note(data)), Part(note)]
+    body = pr_text.within_limit([Part(_issue_line(job), keep=True), *told, *shown, Part(f"{_close_line(job)}\n", keep=True)])
+    title, body = _harmless(job, data["title"]), _harmless(job, body)
+    if "pr" in data:  # 却下の後の作り直しと満たせなかった条件を、出した PR にも映す（`Closes` のまま閉じさせない。#6236）
+        job.outside.update_pr(data["pr"], title, body)
+        return
+    job.save(pr=job.outside.create_pr(data["branch"], data["base"], title, body))
+    job.say(f"PR #{data['pr']} を出した")
+
+
+def _redacted(text: str) -> str:
+    """AI の文を PR の本文へ載せる前に、秘密の形に当たる行を伏せる（`reviews.review_note` と同じ伏せ字。#6236）。"""
+    return "\n".join(redact(line) for line in text.splitlines())
 
 
 def _harmless(job: Job, text: str) -> str:
@@ -290,7 +298,7 @@ def _pick_onto(job: Job, target: str) -> dict[str, str]:
 def _verify_body(job: Job, target: str) -> str:
     moved = f"{job.data['branch']}（PR #{job.data['pr']}）のコミットを {target} の上へ移した。"
     tail = Part(f"{moved}\n\nRefs #{job.number}\n", keep=True)
-    return _harmless(job, pr_text.within_limit([Part(_issue_line(job), keep=True), Part(f"{job.data['summary']}\n\n"), tail]))
+    return _harmless(job, pr_text.within_limit([Part(_issue_line(job), keep=True), Part(f"{_redacted(job.data['summary'])}\n\n"), tail]))
 
 
 def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
