@@ -15,11 +15,11 @@ from ndf.domains.queue import world as world_mod
 from ndf.domains.release import ndf_settings
 from ndf.domains.run import issues, record
 
-from .test_queue_plan import MAIN, Fake, answer
+from .test_queue_plan import MAIN, Fake, _turn_with_wish, answer
 
 ME = 42  # ndf queue の GitHub の token の利用者
 T1, T2, T3 = "2026-12-14T01:00:00Z", "2026-12-14T02:00:00Z", "2026-12-14T03:00:00Z"
-LIMITS = {"authors": "auto", "go_label": "ndf: go"}
+LIMITS = {"authors": "auto", "go_label": "ndf: go", "trusted_authors": []}
 
 
 @pytest.fixture(autouse=True)
@@ -94,7 +94,7 @@ ROWS = [
 ]
 
 
-def world_of(monkeypatch: pytest.MonkeyPatch, hub: Hub, **limits: str) -> world_mod.World:
+def world_of(monkeypatch: pytest.MonkeyPatch, hub: Hub, **limits: Any) -> world_mod.World:
     world = world_mod.World(1)
     monkeypatch.setattr(world, "_hub", lambda main: hub)
     monkeypatch.setattr(world, "limits", lambda main: {**LIMITS, **limits})
@@ -117,6 +117,12 @@ def test_非公開リポジトリは作成者で絞らず_一覧も読まない(
 def test_設定で公開リポジトリをだれでもに_非公開リポジトリを書き込み権限のある人に変えられる(monkeypatch: pytest.MonkeyPatch) -> None:
     assert world_of(monkeypatch, Hub(ROWS), authors="all").in_scope(MAIN, None) == ("all", [], 0)
     assert world_of(monkeypatch, Hub(ROWS, "PRIVATE"), authors="write").in_scope(MAIN, None).numbers == [1, 2, 6]
+
+
+def test_信頼する作成者の一覧にある作成者の_Issue_だけがラベル無しで範囲に入る(monkeypatch: pytest.MonkeyPatch) -> None:
+    rows = [row(4, "outsider", "NONE"), row(5, "github-actions[bot]", "NONE"), row(7, "dependabot[bot]", "NONE")]
+    assert world_of(monkeypatch, Hub(rows), trusted_authors=["github-actions[bot]"]).in_scope(MAIN, None) == ("write", [5], 2)
+    assert world_of(monkeypatch, Hub(rows)).in_scope(MAIN, None) == ("write", [], 3)
 
 
 def test_人が決めた範囲と作成者の両方を満たす_Issue_だけが範囲に入る(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -155,9 +161,14 @@ class Public(Fake):
     def __init__(self, answers: list[dict[str, Any]], hub: Hub):
         super().__init__(answers, concurrency=5)
         self.hub = hub
+        self.named: list[list[int]] = []  # 判断の材料に載った、人が名指しした Issue
 
     def in_scope(self, main: str, scope: Any) -> authors.Inside:
         return authors.read_inside(self.hub, lambda: self.hub.rows, scope, LIMITS)
+
+    def materials(self, main: str, entry: Any, looked: Any, wishes: Any) -> dict[str, Any]:
+        self.named.append(entry["named"])
+        return super().materials(main, entry, looked, wishes)
 
     def launched(self) -> list[int]:
         return [c[1] for c in self.calls if c[0] == "launch"]
@@ -180,6 +191,33 @@ def test_外の人の_Issue_は判断の_AI_が選んでも流さず閉じず_�
     world.states[1] = ("done", None, None)
     plan.turn(tmp_path, world)
     assert world.launched() == [1, 4]
+
+
+def test_要望で名指しした範囲の外の_Issue_は次の判断で待ち行列に入り_本文が変わっても止まっても流れる(tmp_path: Path) -> None:
+    hub = Hub([row(1, "writer", "MEMBER"), row(4, "github-actions[bot]", "NONE"), row(5, "outsider", "NONE")])
+    world = Public([answer(queue=[1]), answer(queue=[4, 5]), answer(queue=[4])], hub)
+    plan.turn(tmp_path, world, [MAIN])
+    world.concurrency = 1  # スロットが埋まっている
+    entry = _turn_with_wish(tmp_path, world, "#4 を計画へ加えて流す")["repos"][MAIN]
+    assert (entry["queue"], entry["named"]) == ([4], [4])  # 名指ししていない 5 は入らない
+    assert world.launched() == [1]
+    hub.rows[1]["body"] = "書き直した"
+    world.states[1] = ("done", None, None)  # 要望の無い次の周で、空いたスロットに流れる
+    entry = plan.turn(tmp_path, world)["repos"][MAIN]
+    assert (world.launched(), entry["outside"]) == ([1, 4], 1)
+    world.states[4] = ("stopped", "implement", "落ちた")
+    plan.turn(tmp_path, world)
+    assert world.launched() == [1, 4, 4]
+    assert world.named == [[], [4], [4]]
+
+
+def test_要望に挙がっても流すと決めなかった範囲の外の_Issue_は_次の判断では範囲の外に戻る(tmp_path: Path) -> None:
+    world = Public([answer(), answer(), answer(queue=[4])], Hub([row(4, "outsider", "NONE")]))
+    plan.turn(tmp_path, world, [MAIN])
+    assert _turn_with_wish(tmp_path, world, "#4 はやらない")["repos"][MAIN]["named"] == []
+    state = _turn_with_wish(tmp_path, world, "急いで進める")
+    assert world.launched() == []
+    assert "#4" in state["judgments"][-1]["errors"][0]
 
 
 def test_判断の間に本文が変わった_Issue_は起動の直前の読み直しで流さない(tmp_path: Path) -> None:
@@ -211,13 +249,24 @@ def test_起票は使い回せるかを渡さなければ同じ題の_Issue_を�
 
 
 def test_判断の材料に作成者とリポジトリとの関係が載る() -> None:
-    (item,), _verifying, _foreign = world_mod.judge_materials.open_issues(Hub([row(4, "outsider", "NONE")]), [])
+    (item,), _verifying, _foreign = world_mod.judge_materials.open_issues([row(4, "outsider", "NONE")], [])
     assert (item["author"], item["author_association"]) == ("outsider", "NONE")
 
 
-@pytest.mark.parametrize("bad", [{"authors": "だれか"}, {"authors": []}, {"go_label": ""}, {"go_label": 1}, {"changed_lines": "1"}])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"authors": "だれか"},
+        {"authors": []},
+        {"go_label": ""},
+        {"go_label": 1},
+        {"trusted_authors": "bot"},
+        {"trusted_authors": [""]},
+        {"changed_lines": "1"},
+    ],
+)
 def test_設定は作成者の絞り方とラベルの名前を読み_違う値を断る(tmp_path: Path, bad: dict[str, Any]) -> None:
     good = ndf_settings._parse({"version": ndf_settings.READABLE_VERSION, "queue": {"authors": "all"}}, tmp_path).queue
-    assert (good["authors"], good["go_label"]) == ("all", "ndf: go")
+    assert (good["authors"], good["go_label"], good["trusted_authors"]) == ("all", "ndf: go", [])
     with pytest.raises(ndf_settings.NdfSettingsError):
         ndf_settings._parse(json.loads(json.dumps({"version": ndf_settings.READABLE_VERSION, "queue": bad})), tmp_path)

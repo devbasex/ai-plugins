@@ -1,11 +1,12 @@
-"""Issue の操作のうち、`ndf run` と `ndf queue` が使う起票・追記・依存の追加と削除と、閉じているかの読み取り。"""
+"""Issue の操作のうち、`ndf run` と `ndf queue` が使う起票・追記・依存の追加と削除と、閉じているかの読み取り、着手の条件の書き込みと読み取り。"""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from ndf.adapters import github
+from ndf.domains.run import start_conditions
 
 
 def file_issue(
@@ -37,3 +38,18 @@ def remove_blocker(hub: github.GitHub, number: int, blocker_id: int) -> None:
 def is_closed(hub: github.GitHub, number: int) -> bool:
     """Issue が閉じているか。"""
     return bool(hub.rest("GET", f"/repos/{hub.repo}/issues/{int(number)}")["state"] == "closed")
+
+
+def wait_on(hub: github.GitHub, number: int, unmet: Sequence[str]) -> None:
+    """満たせなかった受け入れ条件 `unmet` を本文の `## 着手の条件` に書き、条件待ちのラベルを付ける（#6154）。
+    ラベルを先に付ける。本文だけが書かれた間に、条件が揃った後の Issue と読まれないためである（`start_conditions.conditions_settled`）。"""
+    hub.rest("POST", f"/repos/{hub.repo}/issues/{int(number)}/labels", {"labels": [start_conditions.LABEL]})
+    body = hub.issue_body(number).body
+    section = start_conditions.conditions_section(unmet)
+    hub.rest("PATCH", f"/repos/{hub.repo}/issues/{int(number)}", {"body": start_conditions.put_section(body, section)})
+
+
+def start_settled(hub: github.GitHub, number: int) -> bool:
+    """本文の `## 着手の条件` が揃った後か（条件があり、条件待ちのラベルが外れている。#6154）。"""
+    raw = hub.rest("GET", f"/repos/{hub.repo}/issues/{int(number)}")
+    return start_conditions.conditions_settled(raw["body"], (label["name"] for label in raw["labels"]))

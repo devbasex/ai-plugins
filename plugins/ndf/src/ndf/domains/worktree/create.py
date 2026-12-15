@@ -129,7 +129,8 @@ def _target(main_dir: Path, branch: str) -> Path:
 
 
 def _fetch(git: Git, remote: str) -> list[str]:
-    done = git.attempt("fetch", "-q", "--", remote)
+    # --prune: リモートで消えたブランチの追跡参照（docs/x）が、新しいブランチ（docs）と名前でぶつかって落ちないようにする（#6141）
+    done = git.attempt("fetch", "-q", "--prune", "--", remote)
     return [] if done.returncode == 0 else [f"git fetch {remote} が失敗した（取得済みの参照で続けた）: {done.stderr.strip()}"]
 
 

@@ -1,6 +1,6 @@
 """`ndf queue` が人へ知らせるもの（質問・承認待ち・版上げの失敗・同じ失敗の繰り返し・中断の完了）を計画から選び、1 回だけ知らせる（#5896）。
 
-人に問うもの（判断の `asks`・バージョンを出すかの `release_ask`・版上げの PR の承認 `release_run`・回答と違うバージョン種別で出たバージョン `release_mismatch`。待ち通知）・版上げの失敗・同じ失敗の繰り返し（`repeated`）・中断の完了は、状態に出すのに加えて
+人に問うもの（判断の `asks`・バージョンを出すかの `release_ask`・版上げの PR の承認 `release_run`・回答と違うバージョン種別で出たバージョン `release_mismatch`。待ち通知）・版上げの失敗・同じ失敗の繰り返し（`repeated`）・中断の完了・本文の着手の条件に残る人の作業（#6154）は、状態に出すのに加えて
 既存の知らせの口（`ndf notify` の Slack）で知らせる（#5896）。知らせたものは計画の `notified` にキーで残し、回答が来て消えるまで
 同じ知らせを繰り返さない。知らせの口が設定されていなければ、状態に出すだけで計画は止めない。知らせるものは計画の事象にも足す（`events`）。
 """
@@ -11,6 +11,7 @@ import sys
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
+from ndf.domains.queue import start_waits
 from ndf.domains.queue.events import note_notice
 from ndf.domains.queue.shape import (
     APPROVALS,
@@ -20,6 +21,7 @@ from ndf.domains.queue.shape import (
     RELEASE_RUN,
     REPEATED,
     WAITING,
+    WAITS,
     release_state,
     slots_used,
 )
@@ -28,31 +30,41 @@ if TYPE_CHECKING:
     from ndf.domains.queue.world import World
 
 
+def _repo_notices(main: str, entry: Mapping[str, Any]) -> list[tuple[str, str, str, str, str]]:
+    """リポジトリ `main` の計画 `entry` で人へ知らせるもの（形は `_notices` と同じ）。"""
+    out: list[tuple[str, str, str, str, str]] = []
+    for key, kind, rows, how in (
+        ("ask", "question", entry["asks"], "（ndf queue --ask で回答する）"),
+        ("approval", "approval", entry[APPROVALS], ""),
+    ):
+        out += [(f"{main}|{key}|{a['issue']}", main, kind, f"#{a['issue']}", f"#{a['issue']}: {a['question']}{how}") for a in rows]
+    if (ask := entry.get(RELEASE_ASK)) is not None:
+        out.append((f"{main}|release|{ask['level']}", main, "approval", ask["level"], ask["question"]))
+    if (gap := entry.get(RELEASE_MISMATCH)) is not None:
+        out.append((f"{main}|release-mismatch|{gap['version']}", main, "question", gap["version"], gap["text"]))
+    if release_state(entry) == WAITING:
+        run = entry[RELEASE_RUN]  # 承認の後に先頭が変わってもう一度質問するときも知らせるよう、キーに先頭を入れる
+        key = f"{main}|release_approval|{run['approval']['pr']}|{run['approval']['head']}"
+        out.append((key, main, "approval", run["level"], run["reason"]))
+    if release_state(entry) == FAILED:
+        run = entry[RELEASE_RUN]
+        text = f"{run['level']} の版上げ（ndf run --release）が失敗した: {run['reason']}"
+        out.append((f"{main}|release_failed|{run['reason']}", main, "release_failed", run["level"], text))
+    for w in (w for w in entry[WAITS] if start_waits.human_work_of(w)):  # 人の作業が変われば、もう一度知らせる
+        what = start_waits.human_work_text(w)
+        out.append((f"{main}|human|{w['issue']}|{what}", main, "question", f"#{w['issue']}", f"#{w['issue']} の人の作業待ち: {what}"))
+    for r in entry[REPEATED]:
+        numbers = " ".join(f"#{n}" for n in r["issues"])
+        text = f"同じ失敗（{r['kind']}）で {numbers} を流すのをやめた"
+        out.append((f"{main}|repeated|{r['kind']}", main, "failure", f"#{r['issues'][0]}", text))
+    return out
+
+
 def _notices(state: Mapping[str, Any], pause: Any) -> list[tuple[str, str, str, str, str]]:
     """今の計画で人へ知らせるもの（キー・リポジトリ・知らせの種類・Issue の番号などの名前・本文）。キーは回答が来て消えるまで変わらない。"""
     out: list[tuple[str, str, str, str, str]] = []
     for main, entry in state["repos"].items():
-        for key, kind, rows, how in (
-            ("ask", "question", entry["asks"], "（ndf queue --ask で回答する）"),
-            ("approval", "approval", entry[APPROVALS], ""),
-        ):
-            out += [(f"{main}|{key}|{a['issue']}", main, kind, f"#{a['issue']}", f"#{a['issue']}: {a['question']}{how}") for a in rows]
-        if (ask := entry.get(RELEASE_ASK)) is not None:
-            out.append((f"{main}|release|{ask['level']}", main, "approval", ask["level"], ask["question"]))
-        if (gap := entry.get(RELEASE_MISMATCH)) is not None:
-            out.append((f"{main}|release-mismatch|{gap['version']}", main, "question", gap["version"], gap["text"]))
-        if release_state(entry) == WAITING:
-            run = entry[RELEASE_RUN]  # 承認の後に先頭が変わってもう一度質問するときも知らせるよう、キーに先頭を入れる
-            key = f"{main}|release_approval|{run['approval']['pr']}|{run['approval']['head']}"
-            out.append((key, main, "approval", run["level"], run["reason"]))
-        if release_state(entry) == FAILED:
-            run = entry[RELEASE_RUN]
-            text = f"{run['level']} の版上げ（ndf run --release）が失敗した: {run['reason']}"
-            out.append((f"{main}|release_failed|{run['reason']}", main, "release_failed", run["level"], text))
-        for r in entry[REPEATED]:
-            numbers = " ".join(f"#{n}" for n in r["issues"])
-            text = f"同じ失敗（{r['kind']}）で {numbers} を流すのをやめた"
-            out.append((f"{main}|repeated|{r['kind']}", main, "failure", f"#{r['issues'][0]}", text))
+        out += _repo_notices(main, entry)
     if pause is not None and state["repos"] and slots_used(state) == 0:
         first = next(iter(state["repos"]))
         out.append(("paused", first, "done", "queue", "中断が済んだ。流している ndf run はすべて止まった。ndf queue --resume で続ける"))

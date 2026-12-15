@@ -46,6 +46,7 @@ from ndf.domains.queue.shape import (
     release_row,
     release_state,
     slots_used,
+    waiting_issues,
 )
 
 if TYPE_CHECKING:
@@ -117,7 +118,8 @@ def _first_in_queue(entry: Mapping[str, Any], own: set[str], free: int) -> tuple
     """リポジトリ 1 つの待ち行列から、`free` 本の空きで今起動する Issue と、空きが余ったときだけ起動する Issue（ほかのリポジトリが起票したもの）。
     先頭のデフォルトブランチを直す Issue は空きを待たない。"""
     queue = entry["queue"]
-    skip = locked_issues(entry) | set(entry["blocked"]) | outside_scope(entry, queue)  # 他のマシンが流している・開いた blocked by が残る
+    # 他のマシンが流している・開いた blocked by が残る・本文の着手の条件が揃っていない（#6154）
+    skip = locked_issues(entry) | set(entry["blocked"]) | outside_scope(entry, queue) | waiting_issues(entry)
     started: list[int] = []
     fix = fix_of(entry)
     if fix is not None and queue[:1] == [fix] and fix not in skip:

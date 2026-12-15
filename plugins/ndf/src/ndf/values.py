@@ -62,6 +62,8 @@ class LastOne(Generic[_Key, _Value]):
 
 # GitHub Actions の、手で起動した実行の出来事の名前（実行の一覧の絞り込み）
 DISPATCH_EVENT = "workflow_dispatch"
+# GitHub Actions の workflow を置くディレクトリ（`ndf project protect` が docs のブランチを守る workflow を探す）
+WORKFLOWS_DIR = ".github/workflows"
 # GitHub Actions の中で動いていることを示す環境変数（値は `true`）
 ACTIONS_ENV = "GITHUB_ACTIONS"
 # CD の組み立て（`ndf release-steps assemble`）が、作った PR の番号・ブランチ・HEAD を実行の結果へ残す注記（annotation）の文の頭。

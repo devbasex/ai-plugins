@@ -163,6 +163,14 @@ class Outside:
         """Issue のラベル `ndf: running (<マシン>)` を付ける・外す（ロックの補助。#5926）。"""
         lock.mark_issue(self._hub(), number, who, on)
 
+    def wait_on(self, number: int, unmet: Sequence[str]) -> None:
+        """満たせなかった受け入れ条件を本文の `## 着手の条件` に書き、条件待ちのラベルを付ける（#6154）。"""
+        issues.wait_on(self._hub(), number, unmet)
+
+    def start_settled(self, number: int) -> bool:
+        """本文の `## 着手の条件` が揃った後か（#6154）。"""
+        return issues.start_settled(self._hub(), number)
+
     def append_to_issue(self, number: int, section: str) -> None:
         """Issue の本文の末尾にセクションを足す。"""
         issues.append_to_body(self._hub(), number, section)

@@ -13,7 +13,7 @@ from ndf.contracts import exit_codes
 from ndf.domains.queue import cli as queue_cli
 from ndf.domains.queue import notices, observe, plan, shape
 from ndf.domains.queue.shape import initial, new_entry
-from ndf.domains.run import detach, record
+from ndf.domains.run import detach, record, start_conditions
 
 from .test_queue_plan import FAC, MAIN, MATERIAL, Fake, Marked, _bug, answer
 
@@ -174,6 +174,27 @@ def test_人への知らせは_リポジトリごとに質問_承認待ち_バ�
             "同じ失敗（check: 落ちた）で #8 #9 を流すのをやめた",
         ),
         ("paused", MAIN, "done", "queue", "中断が済んだ。流している ndf run はすべて止まった。ndf queue --resume で続ける"),
+    ]
+
+
+def test_人への知らせは_バージョン種別の食い違い_版上げの承認待ちと失敗_人の作業待ちも_リポジトリごとに並べる() -> None:
+    # 現状固定（#6171）: 構造を直す前の出力をそのまま期待値にした
+    human = {"kind": start_conditions.HUMAN, "text": "実機で確かめる", "met": False}
+    waits = [{"issue": 7, "awaiting": [human, {**human, "text": "済んだ", "met": True}]}, {"issue": 9, "awaiting": []}]
+    first = {
+        **new_entry(),
+        "release_mismatch": {"version": "v2.0.0", "text": "種別が違う"},
+        "release_run": shape.release_row("minor", shape.WAITING, "承認するか", approval={"pr": "https://x/pull/3", "head": "abc"}),
+        "waits": waits,
+    }
+    second = {**new_entry(), "release_run": shape.release_row("patch", shape.FAILED, "落ちた")}
+    state = {**initial(), "repos": {"/a": first, "/b": second}}
+    what = "実機で確かめる。済んだら、その行の先頭を `- [x]` にするか、本文の `## 進行` に結果を書く"
+    assert notices._notices(state, None) == [
+        ("/a|release-mismatch|v2.0.0", "/a", "question", "v2.0.0", "種別が違う"),
+        ("/a|release_approval|https://x/pull/3|abc", "/a", "approval", "minor", "承認するか"),
+        (f"/a|human|7|{what}", "/a", "question", "#7", f"#7 の人の作業待ち: {what}"),
+        ("/b|release_failed|落ちた", "/b", "release_failed", "patch", "patch の版上げ（ndf run --release）が失敗した: 落ちた"),
     ]
 
 

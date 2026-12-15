@@ -167,6 +167,7 @@ def test_順序は_GitHub_の_blocked_by_へ足し_開いた_blocked_by_が残�
     [
         ({}, "x", ["o/r#1"], []),  # マージ済みで確かめだけが残る
         ({}, "x\n\n## 進行\n\n確かめた\n", ["o/r#1"], []),  # 確かめが済み、閉じるのを待つ
+        ({}, "x\n\n## 着手の条件\n\n- closed: #9\n", ["o/r#1"], [2]),  # 着手の条件が揃い、確かめを流す（#6154）
         ({"unmet_code": True}, "x", ["o/r#1"], [2]),  # 残りにコードの作業がある
         ({"result": "running"}, "x", ["o/r#1"], [2]),
         ({}, "x", ["o/r#1", "o/r#3"], [2]),  # ほかの相手が残る
@@ -177,8 +178,9 @@ def test_blocked_by_の相手がマージ済みで確かめだけ残る_Issue_�
     monkeypatch: pytest.MonkeyPatch, row: dict[str, Any], body: str, blockers: list[str], blocked: list[int]
 ) -> None:
     hub = Hub()
-    waiting = {"number": 2, "body": "y", "issue_dependencies_summary": {"blocked_by": len(blockers)}}
-    hub.pages = lambda path, params: [{"number": 1, "body": body}, waiting, {"number": 3, "body": "z"}]  # type: ignore[attr-defined]
+    waiting = {"number": 2, "body": "y", "labels": [], "issue_dependencies_summary": {"blocked_by": len(blockers)}}
+    opened = [{"number": 1, "body": body, "labels": []}, waiting, {"number": 3, "body": "z", "labels": []}]
+    hub.pages = lambda path, params: opened  # type: ignore[attr-defined]
     pairs = [b.split("#") for b in blockers]
     nodes = [{"number": int(n), "state": "OPEN", "html_url": f"https://github.com/{repo}/issues/{n}"} for repo, n in pairs]
     hub.aliased = lambda selections: {"2": {"title": "t", "blockedBy": {"nodes": nodes}}}  # type: ignore[attr-defined]
@@ -500,9 +502,7 @@ def test_材料に起票元のラベルのある_Issue_と_開いた_blocked_by_
     ids=["残りが確かめだけ", "残りがコードの作業", "条件が書き換えられた"],
 )
 def test_流し直せる_partial_は確かめ待ちに入れない(code: bool, body: str, waiting: list[Any]) -> None:
-    hub = Hub()
     issue = {"number": 5, "title": "t", "labels": [], "body": body, "html_url": "https://github.com/o/r/issues/5", **BY}
-    hub.pages = lambda path, params: [issue]  # type: ignore[attr-defined]
     conditions = leftover.conditions_hash("## 受け入れ条件\n\n- [ ] 実機で動く\n")
     row = {"name": "#5", "result": "partial", "pr": 70, "unmet": ["残り"], "unmet_code": code, "conditions": conditions}
-    assert judge_materials.open_issues(hub, [row])[1] == waiting
+    assert judge_materials.open_issues([issue], [row])[1] == waiting

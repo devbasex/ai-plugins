@@ -233,7 +233,7 @@ worktree・チーム・公開・[release.schema.json](../../contracts/schemas/nd
 | `$schema` | string | — | — | 任意 | 編集のときの補完に使うスキーマの位置。読み手は参照しない |
 | `bump_undistributed` | boolean | `false` | — | 任意 | リリース対象に関わらない変化だけのバージョンの単位もバージョンを上げるか |
 | `debt` | object | — | — | 任意 | ndf run --release の最後に、前のバージョンのタグから今のバージョンまでの負債を測る範囲と量（#5800）。どれかの量を超えたらリファクタリングの Issue を 1 件起票する。量の既定は仮の値で、何回か回してから決め直す。書かないキーは default |
-| `queue` | object | — | — | 任意 | ndf queue が判断を回す起点（#5880）。前に判断した時点のデフォルトブランチのコミットから、どれかを超えたら回す。人の要望・Issue の止まり・待ち行列が空いたときは値を待たずに回す。same_failures は同じ失敗の繰り返しを止める回数、patch_interval_hours は自動の PATCH の最短の間隔（#6076）、authors と go_label は流してよい Issue の作成者（#6000）。既定は仮の値で、実績を見て決め直す。書かないキーは default |
+| `queue` | object | — | — | 任意 | ndf queue が判断を回す起点（#5880）。前に判断した時点のデフォルトブランチのコミットから、どれかを超えたら回す。人の要望・Issue の止まり・待ち行列が空いたときは値を待たずに回す。same_failures は同じ失敗の繰り返しを止める回数、patch_interval_hours は自動の PATCH の最短の間隔（#6076）、authors と go_label と trusted_authors は流してよい Issue の作成者（#6000・#6134）。既定は仮の値で、実績を見て決め直す。書かないキーは default |
 | `steps` | array of object | — | — | 任意 | コマンドの並び。書いた順に実行し、最初に落ちたコマンドで止める。無ければ手順なし |
 | `undistributed` | array of string | — | — | 任意 | リリース対象に関わらないファイルの形（バージョンの単位の根からの gitignore の形）。テストのファイルの表（contracts/domains/test-files.json）から作る既定へ足す |
 | `version` | integer | — | `1` | 必須 | 設定の形のバージョン。読み手は知らないバージョンを読まない |

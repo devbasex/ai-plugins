@@ -61,6 +61,7 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `queue-record` | `ndf-queue` state:queue | `dbos.sqlite` | record | — | ndf queue（RN2。マシンに 1 本の並行開発計画の判断と起動の耐久ワークフローの記録。#5880） | kept | 内部（予告なく変えてよい） |
 | `queue-runner` | `ndf-queue` state:queue | `runner.json` | exchange | — | ndf queue（RN2。計画を回しているプロセスの番号・開始時刻・ホスト名。#5880） | run | 内部（予告なく変えてよい） |
 | `queue-scope` | `ndf-queue` state:queue | `scope.json` | exchange | — | ndf queue --scope（RN2。このマシンでのリポジトリの流してよい範囲。#5958） | kept | 内部（予告なく変えてよい） |
+| `queue-window` | `ndf-queue` state:queue | `window.json` | exchange | — | ndf queue（RN2。計画の窓口の会話の ID・打った所・見張りが次に待つ事象の番号。中継の下の Stop の起床の hook が読み、番号を進める。#6162） | kept | 内部（予告なく変えてよい） |
 | `reading-checks` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `reading-checks.jsonl` | record | — | 読み手役が確認した記録（#4285） | kept | 内部（予告なく変えてよい） |
 | `reading-docs` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `reading-docs.jsonl` | record | — | 読み手役に読ませたものの記録（#4446） | kept | 内部（予告なく変えてよい） |
 | `reading-materials` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `reading-materials/<repo>/<gate>-<n>.md` | record | — | 読み手役に読ませた承認資料のコピー（#4446。PR ごとに最後の 1 つ） | cleanup | 内部（予告なく変えてよい） |
@@ -77,6 +78,7 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `relay-next` | `relay-wrappers` state:relay/wrappers | `<名前>/next.json` | exchange | — | Stop の hook（M3a） | run | 内部（予告なく変えてよい） |
 | `relay-pinned-account` | `relay-accounts` state:relay/accounts | `pinned.json` | ndf_settings | — | 人（ndf relay account use） | replaced | 内部（予告なく変えてよい） |
 | `relay-question` | `relay-wrappers` state:relay/wrappers | `<名前>/question.json` | exchange | — | PreToolUse の hook（M3a） | run | 内部（予告なく変えてよい） |
+| `relay-queue-watch-lock` | `relay-wrappers` state:relay/wrappers | `<名前>/queue-watch-<会話>.lock` | exchange | — | 窓口の会話の Stop の起床の hook（同じ会話の計画の見張りを 1 つにする排他。#6162） | cleanup | 内部（予告なく変えてよい） |
 | `relay-shells-ended` | `relay-wrappers` state:relay/wrappers | `<名前>/shells-ended.json` | exchange | — | ndf relay ls --activity（M3b） | replaced | 内部（予告なく変えてよい） |
 | `relay-stop` | `relay-wrappers` state:relay/wrappers | `<名前>/stop` | exchange | — | ndf relay stop（M3b）と人（touch） | run | 内部（予告なく変えてよい） |
 | `relay-usage-fetch` | `relay-account-store` config:ndf/accounts（NDF_ACCOUNTS_DIR で差し替え） | `.usage-fetch/<名前>/<世代>.json` | measured | — | 中継のラッパー（使用率の API の取得） | replaced | 内部（予告なく変えてよい） |

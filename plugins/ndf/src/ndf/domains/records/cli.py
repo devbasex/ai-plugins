@@ -4,6 +4,8 @@
     ndf records glossary meanings                  # 意味の説明に残った廃止した語
     ndf records docs build [--check]               # 文書の断片（docs/<対象>/fragments/）から文書を組み立て、断片の無いモジュール・工程を知らせる
     ndf records docs split <文書>...                # 組み立てた形の文書を断片へ分ける（断片の形へ移すとき）
+    ndf records docs html <ディレクトリ> --out <出力> [--include <パターン>]... [--title <題>] [--version <値>]
+                          [--source-url <URL>] [--mermaid <コマンド>]   # 文書を目次と図つきの HTML のサイトにする（#6172）
     ndf records spec finalize --spec <F>... [--remove <設計>...] [--source-of <語>=<F>...] [-m <件名>]
     ndf records handoff check <文書> [--trim --history <退避先>]
     ndf records usage stop                         # SubagentStop の hook の入力（標準入力）を使用量ログへ 1 行書く
@@ -33,6 +35,7 @@ import errno
 import json
 import os
 import secrets
+import shlex
 import sys
 from datetime import date
 from pathlib import Path
@@ -47,6 +50,7 @@ from ndf.contracts import result
 from ndf.domains.records import (
     design_check,
     doc_parts,
+    doc_site,
     glossary,
     gws,
     handoff,
@@ -60,6 +64,7 @@ from ndf.domains.records import (
 )
 from ndf.core import start_point
 from ndf.domains.records import doc_parts_decide as dpd
+from ndf.domains.records import doc_site_decide
 from ndf.domains.records import glossary_decide as gd
 from ndf.domains.records import spec_decide as sd
 from ndf.domains.records.mvv_decide import State
@@ -121,6 +126,17 @@ def _docs_build(args: argparse.Namespace, root: Path) -> dict[str, Any]:
 def _docs_split(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     written = [row for doc in args.documents for row in doc_parts.split_doc(root, doc)]
     return result.result(TOOL, result.OK, f"文書を断片へ分けた: {len(written)} 個", written)
+
+
+def _docs_html(args: argparse.Namespace, root: Path) -> dict[str, Any]:
+    source = doc_site.Source(
+        args.src if args.src.is_absolute() else Path.cwd() / args.src,
+        tuple(args.include) if args.include else doc_site.DEFAULT_INCLUDE,
+        tuple(shlex.split(args.mermaid)),
+    )
+    stamp = doc_site_decide.Stamp(args.title, args.version, args.source_url)
+    written = doc_site.build_site(root, source, args.out, stamp)
+    return result.result(TOOL, result.OK, f"文書の HTML: {len(written)} ページを {args.out} へ書いた", written)
 
 
 def _spec(args: argparse.Namespace, root: Path) -> dict[str, Any]:
@@ -591,6 +607,19 @@ def _parser() -> argparse.ArgumentParser:
     split = d.add_parser("split")
     split.add_argument("documents", nargs="+", metavar="文書", help="分ける文書（docs/<対象>/<文書のパス>.md）")
     split.set_defaults(handler=_docs_split)
+    html = d.add_parser("html")
+    html.add_argument("src", type=Path, metavar="ディレクトリ", help="文書（.md）を置いたディレクトリ")
+    html.add_argument("--out", type=Path, required=True, help="HTML を書くディレクトリ")
+    html.add_argument("--include", action="append", default=[], help="変換する文書の gitignore の形のパターン（何度でも。既定は **/*.md）")
+    html.add_argument("--title", default="文書", help="サイトの題")
+    html.add_argument("--version", default="", help="見出しの帯に出すバージョン（コミットなど）")
+    html.add_argument(
+        "--source-url",
+        default="",
+        help="SSOT のパスと入力の外へのリンクの前に付ける URL（例 https://github.com/<所有者>/<名前>/blob/<コミット>）",
+    )
+    html.add_argument("--mermaid", default="", help="mermaid の図を SVG に描くコマンド（-i・-o・-I を足して打つ。省けば図の元を残す）")
+    html.set_defaults(handler=_docs_html)
     _add_spec(sub)
     _add_handoff(sub)
     _add_usage(sub)
@@ -612,6 +641,8 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
     except glossary.GlossaryError as exc:
         return result.stopped(TOOL, "precondition", str(exc))
     except dpd.PartsError as exc:
+        return result.stopped(TOOL, "precondition", str(exc))
+    except doc_site.SiteError as exc:
         return result.stopped(TOOL, "precondition", str(exc))
     except github_mod.GitHubError as exc:
         return result.stopped(TOOL, "transient", f"GitHub を読めない: {exc}")

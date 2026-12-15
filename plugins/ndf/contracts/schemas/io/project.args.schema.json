@@ -115,6 +115,28 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "protect",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--digest": {
+          "type": "string",
+          "description": "示した差分のハッシュ。合うときだけ GitHub の設定を変える"
+        },
+        "--root": {
+          "type": "string",
+          "default": ".",
+          "description": "リポジトリの作業場所"
+        }
+      },
+      "required": [
+        "subcommand"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "schema",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },

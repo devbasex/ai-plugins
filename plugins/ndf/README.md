@@ -57,6 +57,12 @@ codex plugin marketplace add https://github.com/devbasex/ai-plugins
 codex plugin add ndf@ai-plugins
 ```
 
+### コンテナで動かすとき（再起動の後も `ndf queue`・`ndf run` を続ける）
+
+コンテナを作り直した後も止まった工程から続けるには、状態の保存先（`NDF_STATE_HOME`）を永続化し、マシンの名前（`NDF_MACHINE`）を
+固定します。何をどう扱うかと、GitHub の側で用意する保護（`ndf project protect`）は [NDF の前提](docs/prerequisites.md) の
+「マシン（コンテナ）の前提」と「GitHub の側の前提」にあります。
+
 ## 更新情報
 
 バージョンごとの変更と移行の手順は [GitHub Releases の一覧](https://github.com/devbasex/ai-plugins/releases) の `ndf v<バージョン>` にあります。
@@ -101,6 +107,7 @@ Codex では `"${CODEX_HOME:-$HOME/.codex}"/plugins/cache/*/ndf/` の下の、�
 | `hooks` | hook の計測（`stats`）・予算の検査（`check-budget`）・登録の生成（`render`） |
 | `contracts` | 設定と入出力の表の検査（`check`）・結果 JSON の出力（`emit`） |
 | `settings` | 利用先の設定を新しいキーへ書き換える（`migrate`） |
+| `project` | プロジェクトの設定（`.ndf/project.json`）とブランチ戦略の作成。導入の後に `protect` で GitHub の保護（ruleset）を作る（手順は [project-analysis.md](skills/development-workflow/references/project-analysis.md) の「GitHub の保護を作る」） |
 
 ## Hooks
 
@@ -241,14 +248,14 @@ agy models   # 認証確認
 ```text
 $CODEX_HOME/plugins/cache/<marketplace>/<plugin>/<version>/skills/<skill>/SKILL.md
 # 既定 ($CODEX_HOME=~/.codex) の例:
-# ~/.codex/plugins/cache/ai-plugins/ndf/12.3.3/skills/deploy/SKILL.md
+# ~/.codex/plugins/cache/ai-plugins/ndf/12.3.8/skills/deploy/SKILL.md
 ```
 
 実体のパスは `codex plugin list` で確かめます。
 
 ```bash
 codex plugin list | grep 'ndf@ai-plugins'
-# => ndf@ai-plugins  installed, enabled  12.3.3  <path>
+# => ndf@ai-plugins  installed, enabled  12.3.8  <path>
 ```
 
 Claude Code では `disable-model-invocation: true` と `/ndf:deploy` のスラッシュコマンドで同じ役割を果たします。

@@ -147,8 +147,6 @@ def _stop_issues(numbers: list[int], main: Path) -> int:
     done = sum(1 for i in items if i["result"] == halt.USER_STOP)
     summary = f"{len(items)} 件のうち {done} 件を止めた"
     metrics = {"issues": len(items), halt.USER_STOP: done}
-    if any(i["result"] == halt.REFUSED for i in items):
-        return result.emit(result.stopped(TOOL, "precondition", summary, items=items, metrics=metrics, warnings=notes))
     return result.emit(result.result(TOOL, result.OK, summary, items=items, metrics=metrics, warnings=notes))
 
 
