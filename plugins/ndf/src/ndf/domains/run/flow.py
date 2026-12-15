@@ -22,6 +22,7 @@ AI を起動したアカウントは工程と一緒に記録の `accounts` へ�
 この確かめは DBOS の patch（`PATCH`）の後ろに置き、確かめを入れる前の形で記録した実行の回復では行わない。
 記録の形を読めない（工程の定義に無い工程・読めないモード・値の型の違い）なら、続けずに理由を記録して止まる。
 工程の境目ごとに、マシン間のロック（`lock`）を掛けていれば期限を延ばして今の工程を書き、別のマシンに取り直されていれば止まる（#5926）。
+工程の中でも、子の AI の会話の記録が伸びた・CI と merge queue の状態が変わったら（`pulse`）、記録の `updated_at` を進めてロックを延ばす（#6211）。
 工程の境目・直す工程の前・工程が失敗したときに、外から止める求め（`ndf run --stop`。`halt`）を読み、あれば記録を `stopped_by_user` にして止まる（#5874）。
 """
 
@@ -42,7 +43,7 @@ from ndf.adapters.git_parse import is_passing
 from ndf.adapters.github_limits import GitHubError
 from ndf.contracts import limits
 from ndf.core import durable_calls, durable_locks
-from ndf.domains.run import children, halt, leftover, lock, on_github, record, skill_files, stops, upgrade
+from ndf.domains.run import children, halt, leftover, lock, on_github, pulse, record, skill_files, stops, upgrade
 from ndf.domains.run.outside import Conflict, Failed, Outside
 
 # 止まった結果の文で承認の打ち方を示すときに添える。会話の AI がうっかり承認を書かないため（#5851）
@@ -298,7 +299,8 @@ def _step(job: Job, name: str, call: Callable[[], Any]) -> Any:
         outputs = job.data.setdefault("outputs", {})  # この項目を持たない前のバージョンの記録も続ける
         outputs.pop(name, None)
         try:
-            with children.owned_by_issue(job.folder, job.number):  # 工程が起動した子を、この Issue の子として記録する（#5882）
+            # 工程が起動した子を、この Issue の子として記録する（#5882）。工程の中の動きを記録の時刻とロックへ映す（#6211）
+            with children.owned_by_issue(job.folder, job.number), pulse.watch_step(lambda: _record_progress(job)):
                 return call()
         except (Waiting, Rejected, Unapproved):
             job.data["times"][-1]["held"] = True  # 工程の失敗でなく、人の承認のために進まなかった
@@ -320,6 +322,17 @@ def _step(job: Job, name: str, call: Callable[[], Any]) -> Any:
     if out["error"] is not None:
         raise out["error"]
     return out["value"]
+
+
+def _record_progress(job: Job) -> None:
+    """工程の中で動きがあった。記録の最後に変わった時刻を進め、ロックを延ばす（#6211）。
+
+    記録の DB の混雑・ロックの書き込みの失敗では工程を止めず、次の動きで書き直す。"""
+    try:
+        job.save()
+        keep_lock(job)
+    except (durable_locks.StoreBusy, GitError) as exc:
+        job.say(f"工程の進みを記録できない（次の動きで書き直す）: {exc}")
 
 
 def _is_transient(exc: Exception) -> bool:

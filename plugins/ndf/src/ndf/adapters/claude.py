@@ -720,6 +720,8 @@ class LaunchOptions:
       中継の確かめ（`begin`・`retry`）を当てる（`ndf run` が起動ごとに選び直す。#5857）
     - `started`: 子を起動した直後に、その pid（`new_group` が真なら組の番号と同じ）を渡す先。呼び手が子の組を記録し、
       自分が落ちた後に残った組を止められるようにする（`ndf run`。#5882）。省けば渡さない
+    - `beat`: 子の回答を待つ間に、決まった秒（`Beat.every`）ごとに打つ処理（`Beat.call`）。呼び手が子の動き（会話の記録の伸び）を
+      読み、自分の記録へ映す（`ndf run`。#6211）。None なら待つ間に何も打たない
     """
 
     slot_wait: Optional[float] = None
@@ -734,6 +736,14 @@ class LaunchOptions:
     env: Optional[Mapping[str, Optional[str]]] = None
     chosen: bool = False
     started: Callable[[int], None] = lambda pid: None
+    beat: Optional["Beat"] = None
+
+
+class Beat(NamedTuple):
+    """子の回答を待つ間に `every` 秒ごとに打つ処理 `call`（`LaunchOptions.beat`）。"""
+
+    every: float
+    call: Callable[[], None]
 
 
 Left = Optional[Callable[[], float]]  # 起動の期限の残りの秒を返す関数（`LaunchOptions.left`）
@@ -831,7 +841,7 @@ def _launch_once(run: AccountRun, prompt: str, timeout: float, cwd: Optional[Pat
             if isinstance(proc, ClaudeReply):
                 return proc
             launched = True
-            return _timed(_talk(proc, prompt, claude_precheck.time_left(options.left, timeout)), at, started)
+            return _timed(_talk(proc, prompt, claude_precheck.time_left(options.left, timeout), options.beat), at, started)
     except launch_slot.NotLaunched as exc:
         return ClaudeReply.failed("", exc.detail, failure=Failure(claude_precheck.slot_failure(options.left, exc.kind)))
     finally:
@@ -927,27 +937,48 @@ def _run_claude(
     except OSError as exc:
         return _launch_failed(exc)
     options.started(proc.pid)
-    return _talk(proc, prompt, claude_precheck.time_left(options.left, timeout))  # 起動の後に残りを測り直す
+    return _talk(proc, prompt, claude_precheck.time_left(options.left, timeout), options.beat)  # 起動の後に残りを測り直す
 
 
 def _launch_failed(exc: OSError) -> ClaudeReply:  # 子を起動できなかったときの回答
     return ClaudeReply.failed("", f"claude を起動できない: {exc}", failure=Failure.LAUNCH)
 
 
-def _talk(proc: subprocess.Popen, prompt: str, timeout: float) -> ClaudeReply:  # 起動した子の回答（`launched` が真）にする
-    return _read_answer(proc, prompt, timeout)._replace(launched=True)
+def _talk(
+    proc: subprocess.Popen, prompt: str, timeout: float, beat: Optional[Beat] = None
+) -> ClaudeReply:  # 起動した子の回答（`launched` が真）にする
+    return _read_answer(proc, prompt, timeout, beat)._replace(launched=True)
 
 
-def _read_answer(proc: subprocess.Popen, prompt: str, timeout: float) -> ClaudeReply:
-    """質問を標準入力で渡して回答を読む。期限を超えたら組ごと止めて回収する。"""
+def _wait_answer(proc: subprocess.Popen, prompt: str, timeout: float, beat: Optional[Beat]) -> Optional[tuple[str, str]]:
+    """質問を渡して子の終わりを待ち、標準出力と標準エラーを返す。期限を超えたら None。`beat` があれば、待つ間にその秒ごとに打つ。
+
+    2 回目からの読み直しは質問を送り直さない（`communicate` は読みかけの出力を失わない）。"""
+    deadline, left = time.monotonic() + timeout, timeout
+    sent: Optional[str] = prompt
+    while True:
+        try:
+            return proc.communicate(sent, timeout=left if beat is None else min(left, beat.every))
+        except subprocess.TimeoutExpired:
+            if beat is None or time.monotonic() >= deadline:
+                return None
+        sent = None
+        if beat is not None:  # 期限の前に待ちが切れるのは、打つ処理があるときだけ
+            beat.call()
+        left = max(0.0, deadline - time.monotonic())
+
+
+def _read_answer(proc: subprocess.Popen, prompt: str, timeout: float, beat: Optional[Beat] = None) -> ClaudeReply:
+    """質問を標準入力で渡して回答を読む。期限を超えたら組ごと止めて回収する。`beat` があれば、待つ間にその秒ごとに打つ。"""
     try:
-        stdout, stderr = proc.communicate(prompt, timeout=timeout)
-    except subprocess.TimeoutExpired as exc:
-        _stop(proc)
-        return ClaudeReply.failed("", f"claude が期限を超えた: {exc}", failure=Failure.TIMEOUT)
+        got = _wait_answer(proc, prompt, timeout, beat)
     except BaseException:  # 中断・入出力の例外でも組を止めて回収してから送り直す（届けは呼び出し元が回収の後に消す）
         _stop(proc)
         raise
+    if got is None:
+        _stop(proc)
+        return ClaudeReply.failed("", f"claude が期限 {timeout:g} 秒を超えた", failure=Failure.TIMEOUT)
+    stdout, stderr = got
     if proc.returncode != 0 and not stdout.strip():
         limit = Failure.CREDIT_LOW if credit_low(stderr) else Failure.USAGE_LIMIT if usage_limit(stderr) else None
         return ClaudeReply.failed(stderr, f"claude が終了コード {proc.returncode} で終えた: {stderr[:200]}", failure=limit)

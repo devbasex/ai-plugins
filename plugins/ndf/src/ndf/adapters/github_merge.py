@@ -171,7 +171,7 @@ def versions_of(repo: dict, count: int) -> tuple[Optional[str], ...]:
 # キューから外す前の照会（#4795）。マージ済み・キューに無い・項目が入れ替わったを見分け、外す項目の追加時刻を確かめる
 IN_MERGE_QUEUE_QUERY = (
     "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {"
-    " pullRequest(number: $number) { id isInMergeQueue merged mergeCommit { oid } mergeQueueEntry { enqueuedAt } baseRefName headRefOid } } }"
+    " pullRequest(number: $number) { id isInMergeQueue merged mergeCommit { oid } mergeQueueEntry { enqueuedAt position state } baseRefName headRefOid } } }"
 )
 # `jump` は版上げの PR をキューの先頭へ入れる指定（#3672 の決定 18。承認の範囲を版上げの PR の head に固定する）
 ENQUEUE_MUTATION = (
