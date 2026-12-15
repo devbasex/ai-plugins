@@ -92,6 +92,34 @@ def test_5138_mac_register_stops_with_the_reason_when_the_item_cannot_be_read(ma
     assert reg.names(mac.store) == [] and not reg.pending_dir(mac.store, "work1").exists()
 
 
+CODE = "secret-code-6224"
+
+
+def test_6224_mac_a_rejected_code_guides_to_authorize_again_without_the_code(mac, monkeypatch, caplog):
+    """#6224: コードが通らず claude がログインしないまま終わったら、コードが通らなかったこととやり直し方を出し、
+    claude の更新を案内しない。案内とログに認可コードの値を出さない。"""
+    _mac_start(mac)
+    monkeypatch.setattr(account_login, "_identity", lambda claude, config_dir, environ: None)
+    with caplog.at_level("DEBUG"), pytest.raises(account_login.LoginError) as exc:
+        account_login.add(mac.store, "work1", CODE, mac.env, now=1001.0)
+    text = str(exc.value)
+    assert exc.value.kind == "refused" and "認可コードが通らなかった" in text
+    assert "新しい URL" in text and "ndf relay account add work1 を --code なしで" in text
+    assert "claude を更新" not in text
+    assert CODE not in text and CODE not in caplog.text
+    assert reg.names(mac.store) == [] and not reg.pending_dir(mac.store, "work1").exists()
+
+
+def test_6224_mac_a_login_without_the_item_still_guides_to_update_claude(mac):
+    """#6224: claude はログインしたが Keychain へ書かなかったときは、今までの案内のまま。"""
+    _mac_start(mac)
+    with pytest.raises(account_login.LoginError) as exc:
+        account_login.add(mac.store, "work1", CODE, mac.env, now=1001.0)
+    text = str(exc.value)
+    assert "資格情報を Keychain に置かなかった" in text and "claude を更新してから" in text
+    assert "認可コードが通らなかった" not in text and CODE not in text
+
+
 def test_5138_mac_register_mentions_the_fallback_file_when_the_item_is_missing(mac):
     _mac_start(mac)
     (reg.pending_dir(mac.store, "work1") / "config" / reg.CRED_FILE).write_text("{}")

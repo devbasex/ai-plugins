@@ -21,6 +21,13 @@ from ndf.domains.relay import account_registry as reg
 FAILED_KINDS = ("locked", "denied", "not_found", "duplicate", "unavailable", "timeout", "failed", "too_long")
 
 
+@pytest.fixture(autouse=True)
+def _logged_in(monkeypatch):
+    """claude はログインした（項目が無いのは claude が Keychain に書かなかったため。#6224 のコードが通らない経路と分ける）。"""
+    monkeypatch.setattr(account_login, "_claude", lambda: "claude")
+    monkeypatch.setattr(account_login, "_identity", lambda claude, config_dir, environ: reg.Identity("a@example.com", "o1", "Org"))
+
+
 def _failures():
     return [keychain.Result(k) for k in FAILED_KINDS] + [keychain.Result("failed", code=3), "refused", "not_account_local"]
 
