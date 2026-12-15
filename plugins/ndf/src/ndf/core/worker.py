@@ -13,7 +13,6 @@ worker（`claude -p` の full の起動）へ渡す規則文を組み、作業�
 - CI の修正（`ci-fix`）には、変えた定義を期待値に直書きしたテストを探して一緒に直す手順（`KIND_RULES`）を足し、
   済んだ（status が ok の）結果ファイルに探した語と見つけたテストのファイル（`search_record`）が無ければ再起動する。
   判断が要る・できなかった結果と、変えた定義が無く語を空で書いた記録は再起動しない。記録は結果 JSON に載せる（#3188）
-- 起動の設定の作業種別の指定を `launch_settings.prepared` で解き、壊れているか未承認なら起動しない（`precondition`。#1959）
 - 起動の間は子へ作業種別を環境変数 `identity.WORKER_KIND_ENV` で渡す。hook の guard はこれで worker の中の
   全体テストを止める（#3112）
 - モデルと effort は会話の最初に選び、再開でも同じ引数と環境で起動する。拒まれたら基準の組と新しい会話で 1 回だけ起動し直し、
@@ -53,18 +52,18 @@ import shlex
 import sys
 import uuid
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 from typing import Any, Optional
 
 from ndf import cli, contracts, identity
-from ndf.adapters import claude, claude_choice, launch_settings, run_log
+from ndf.adapters import claude, claude_choice, run_log
 from ndf.contracts import causes, exit_codes, facts, limits, result, worker_paths
 from ndf.contracts.exit_codes import OK
 from ndf.core import durable_locks, worker_append, worker_choice, worker_closing, worker_write
 from ndf.core.worker_guard import WorkerError, check_held
-from ndf.core.worker_outcome import FreshResult, Uncleared, checked_outcome, require_outputs
+from ndf.core.worker_outcome import checked_outcome, require_outputs
 
 log = logging.getLogger(__name__)
 
@@ -324,9 +323,9 @@ def _reply_failed(reply: claude.ClaudeReply, out: Delivery) -> bool:  # 再起�
     return True
 
 
-def _args_for(system: str, root: Optional[Path], grant: Optional[launch_settings.Grant] = None) -> list[str]:
-    """worker の起動の引数（会話の指定を除く）。`grant` は起動の設定の指定。`delegate` の頭で 1 回組み、会話の引数（`--session-id`・`--resume`）だけを足す。"""
-    return claude.claude_args(claude.ClaudeCall(system, claude.Permission.FULL, grant=grant), root)
+def _args_for(system: str, root: Optional[Path]) -> list[str]:
+    """worker の起動の引数（会話の指定を除く）。`delegate` の頭で 1 回組み、会話の引数（`--session-id`・`--resume`）だけを足す。"""
+    return claude.claude_args(claude.ClaudeCall(system, claude.Permission.FULL), root)
 
 
 def _stopped_detail(handoff: Handoff, wd: worker_paths.WorkDir) -> str:
@@ -346,32 +345,33 @@ def delegate(
 ) -> Delivery:
     """worker を起動し、結果ファイルが書かれるまで同じ会話を `RESUMES` 回まで再起動する。
 
-    結果ファイルは開いた結果の保存先 `wd` の中の名前としてリンクをたどらずに扱う。前の試行の結果ファイルを消す時点は `FreshResult` が
-    決める。承認の再確認が要る起動では、起動の設定の検査・承認の確認・起動の前の確かめのどれで止まっても残す。消せない（リンクなど）なら
-    起動せずに `invalid` にする。結果ファイルがあれば `cause` が None、再起動しても無ければ `work_stopped`、起動が打ち直しても直らない失敗で終えればその種類を `cause` に置く。委譲中に結果ファイルが
+    結果ファイルは開いた結果の保存先 `wd` の中の名前としてリンクをたどらずに扱う。前の試行の結果ファイルは、
+    最初の子を起動する前に消す。消せない（リンクなど）なら起動せずに `invalid` にする。結果ファイルがあれば `cause` が None、再起動しても無ければ `work_stopped`、起動が打ち直しても直らない失敗で終えればその種類を `cause` に置く。委譲中に結果ファイルが
     リンクになったか読めなければ、再起動せずに `bad_report` にする。指定の停止は `InternalError` で上げる（`ndf.cli` が結果 JSON にする）。
     """
     out = Delivery(session=session or str(uuid.uuid4()))
     run = worker_choice.choose_values(handoff)  # 誤りは起動せずに止まる
-    with launch_settings.prepared(handoff.kind, handoff.cwd) as grant:  # 起動できない指定なら、前の結果ファイルを消す前に止まる
-        base = _args_for(system, root, grant)
-        try:
-            _resume_until_written(handoff, out, base, call, FreshResult(wd, handoff.result_file.name, grant.verifier), run)
-        except Uncleared as exc:
-            out.cause, out.detail = "invalid", f"結果ファイル {handoff.result_file} を起動の前に消せない: {exc}"
-        except worker_paths.EntryError as exc:
-            out.cause, out.detail = "bad_report", f"結果ファイル {handoff.result_file} を読めない: {exc}"
+    base = _args_for(system, root)
+    try:
+        worker_paths.remove_file(wd, handoff.result_file.name)
+    except worker_paths.EntryError as exc:
+        out.cause, out.detail = "invalid", f"結果ファイル {handoff.result_file} を起動の前に消せない: {exc}"
+        return out
+    try:
+        _resume_until_written(handoff, out, base, call, wd, run)
+    except worker_paths.EntryError as exc:
+        out.cause, out.detail = "bad_report", f"結果ファイル {handoff.result_file} を読めない: {exc}"
     return out
 
 
 def _resume_until_written(
-    handoff: Handoff, out: Delivery, base: list[str], call: Caller, fresh: FreshResult, run: claude_choice.ChoiceRun
+    handoff: Handoff, out: Delivery, base: list[str], call: Caller, wd: worker_paths.WorkDir, run: claude_choice.ChoiceRun
 ) -> None:
-    """`delegate` の起動と再起動（子ごとに `fresh.options` の照らし直しが起動の直前に打たれる）。結果ファイルが読めなければ `EntryError` を上げる。
+    """`delegate` の起動と再起動。結果ファイルが読めなければ `EntryError` を上げる。
     起動した子が終わるたびに使用量ログへ値と終わり方の 1 行を渡す（会話ごとの `claude.LaunchLog` が番号を進める。#1959 の決定 6）。
     再開は最初の起動と同じ引数と環境で打ち、リクエストの番号（`request_try`）を 1 つ進める。拒否で基準の組へ切り替えれば `RESUMES` に数えず、
     新しい会話で 1 回だけ、最初の起動の前から単調時計で持つ期限の残りで起動し直す（`ChoiceRun.fall_back_until`）。残りが無ければ `interrupted`、2 回目の拒否は `_reply_failed` が止める（#2944）。"""
-    wd, first = fresh.wd, f"{handoff.prompt}\n\n" + RESULT_FILE_LINE.format(result_file=handoff.result_file)
+    first = f"{handoff.prompt}\n\n" + RESULT_FILE_LINE.format(result_file=handoff.result_file)
     prompt, timeout, resumes, opening, deadline = first, handoff.timeout, 0, True, claude_choice.deadline_after(handoff.timeout)
     bound: Optional[Callable[[], float]] = None  # 切り替えた起動だけが持つ期限の残り
     read = partial(_read_result, wd, handoff.result_file.name, owned=handoff.owned)  # 子が起動した後は前の結果を消してある
@@ -379,17 +379,17 @@ def _resume_until_written(
         if opening:  # 会話の最初の起動: 引数・環境・行の書き手をここで決め、再開でも使う
             (argv, env, log), opening = worker_choice.first_launch(handoff.kind, out.session, base, wd, run, read), False
         with run_log.overlay_env(env):
-            reply = call(argv, prompt, timeout, handoff.cwd, replace(fresh.options, log=log, left=bound))
+            reply = call(argv, prompt, timeout, handoff.cwd, claude.LaunchOptions(log=log, left=bound))
         run.seen(reply)
         out.attempts, out.cost, out.launch = out.attempts + 1, out.cost + reply.cost, worker_choice.launch_metrics(out.launch, run, reply)
         out.replies.append(reply.raw[:200])
-        if (left := run.fall_back_until(reply, deadline, fresh.options.verify) if resumes == 0 else None) is not None:
+        if (left := run.fall_back_until(reply, deadline) if resumes == 0 else None) is not None:
             if left <= 0:
                 out.cause, out.detail = "interrupted", f"作業 {handoff.kind} の worker を基準の組で起動し直す期限が残っていない"
                 return
             out.session, prompt, timeout, opening, bound = str(uuid.uuid4()), first, left, True, partial(claude_choice.left_until, deadline)
             continue
-        written = fresh.cleared and _written(wd, handoff.result_file.name)  # 前の結果を消す前は、残った前の結果を数えない
+        written = _written(wd, handoff.result_file.name)
         if (written and not _missing_record(handoff, wd)) or _reply_failed(reply, out):
             return
         argv = base + run.cli_args() + claude.session_args(claude.Session(out.session, resume=True))

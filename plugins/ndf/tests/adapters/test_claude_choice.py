@@ -50,7 +50,7 @@ def _parsed(payload: dict) -> claude.ClaudeReply:
 
 def test_the_measured_refusal_is_a_model_refusal_that_names_where_to_fix() -> None:
     got = _parsed(REFUSED)
-    assert got.failure is claude.Failure.MODEL_REFUSED and "launch.json" in got.error
+    assert got.failure is claude.Failure.MODEL_REFUSED and "NDF_LAUNCH" in got.error
 
 
 @pytest.mark.parametrize(
@@ -171,11 +171,11 @@ GOOD = {"decision": "fix", "reason": "r", "basis": []}
 
 def _repo_digest(root: Path) -> str:
     """行に書くのはパスを含まない識別子。"""
-    return model_choice.launch_approval.repo_digest(model_choice.launch_approval.repo_key(root))
+    return model_choice.repo_ident.repo_digest(model_choice.repo_ident.repo_key(root))
 
 
 def _experiments(store: Path, kind: str) -> list[dict]:
-    rows = [r for p in sorted(store.glob("launch-experiments-*.jsonl")) for r in model_choice.launch_records.whole_rows(p)]
+    rows = [r for p in sorted(store.glob("launch-experiments-*.jsonl")) for r in model_choice.private_rows.whole_rows(p)]
     return [r for r in rows if r["kind"] == kind]
 
 

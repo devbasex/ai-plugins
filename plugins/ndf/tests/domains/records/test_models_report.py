@@ -300,12 +300,10 @@ def test_an_arm_without_units_says_no_records():
 
 @pytest.fixture
 def repo(tmp_path: Path, monkeypatch) -> Path:
-    monkeypatch.setattr(mc.launch_approval, "repo_key", lambda root: os.path.realpath(root))
+    monkeypatch.setattr(mc.repo_ident, "repo_key", lambda root: os.path.realpath(root))
     monkeypatch.delenv("NDF_USAGE_DIR", raising=False)
     root = tmp_path / "repo"
     (root / ".git").mkdir(parents=True)
-    (root / ".ndf").mkdir()
-    (root / ".ndf" / "launch.json").write_text(json.dumps({"version": 1, "experiments": {}}), encoding="utf-8")
     monkeypatch.chdir(root)
     return root
 

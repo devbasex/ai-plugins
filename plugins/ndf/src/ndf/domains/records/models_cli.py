@@ -9,8 +9,7 @@ items に載せる。`--args` を付けると、CLI に渡す引数を 1 行に 
 
 `report` は使用量ログと実験の記録を、呼ばれた時点で集計し直す（出現率のファイルは読まず、書き換えない）。期間は JST の日付で、
 両端の日を含む（最後の日の翌日 0 時を含まない上限にする）。集計の区分は確定仕様 ndf-launch-model-experiment.md の「入出力のコントラクト」に
-ある。実験の組の集計は、割り付けの値（`.ndf/launch.json` の `experiments.allocation`）を読んだ作業ディレクトリの
-リポジトリの割り付けだけを対象にする。
+ある。実験の組の集計は、作業ディレクトリのリポジトリの割り付けだけを対象にする。
 """
 
 from __future__ import annotations
@@ -27,7 +26,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf import cli
-from ndf.adapters import launch_approval, launch_settings, model_choice
+from ndf.adapters import model_choice, repo_ident
 from ndf.contracts import causes, internal, result
 from ndf.domains.records import allocation_decide as ad
 from ndf.domains.records import experiments, jsonl, usage
@@ -253,7 +252,7 @@ def _arm_item(where: model_choice.Where, arm: Mapping[str, str], s: ad.Stats, ba
     item = {
         "kind": "arm",
         **where.fields(),
-        "repo": launch_approval.repo_digest(where.repo),
+        "repo": repo_ident.repo_digest(where.repo),
         "key": where.key,
         **dict(arm),
         "units": s.units,
@@ -404,8 +403,7 @@ def _report(a: argparse.Namespace) -> int:
     if a.since > a.until:
         raise internal.InternalError("invalid", f"--since（{a.since}）が --until（{a.until}）より後。開始日を終了日以前にして指定し直す")
     since, end = jst_span(a.since, a.until)
-    root = launch_settings.launch_root(Path.cwd())
-    allocation = model_choice.table(root).allocation
+    allocation = model_choice.table().allocation
     try:
         store = model_choice.records_dir()
         usage_rows, broken = jsonl.read_rows(usage.usage_log_path(), kind="usage")
@@ -414,12 +412,12 @@ def _report(a: argparse.Namespace) -> int:
         kept = model_choice.oldest_kept(store)
     except model_choice.STORE_ERRORS as exc:
         raise internal.InternalError("precondition", f"使用量ログか実験の記録を読めない: {exc}") from exc
-    repo = launch_approval.repo_key(root)
+    repo = repo_ident.repo_key(Path.cwd())
     items = report_rows(usage_rows, rows, Scope(since, end, a.stage, allocation, repo))
     period = f"{a.since}..{a.until}"
     summary = f"{period} の集計 {len(items)} 件" if items else f"{period}: {NO_RECORDS}"
     metrics: dict[str, Any] = {"usage_rows": len(usage_rows), "experiment_rows": len(rows), "broken_rows": len(broken)}
-    metrics |= {"broken_experiment_rows": broken_experiments, "repo": launch_approval.repo_digest(repo)}  # どの区分が今のリポジトリかを引く
+    metrics |= {"broken_experiment_rows": broken_experiments, "repo": repo_ident.repo_digest(repo)}  # どの区分が今のリポジトリかを引く
     # 月の掃除が消した月は戻らない。--since が残っている最も古い月より前なら、実験の組はその月からの記録だけだと添える
     if kept is not None and since < kept:
         metrics["kept_since"] = kept.date().isoformat()

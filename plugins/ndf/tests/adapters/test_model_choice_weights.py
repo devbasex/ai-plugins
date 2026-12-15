@@ -18,7 +18,7 @@ NOW = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
 
 @pytest.fixture(autouse=True)
 def _no_git(monkeypatch):
-    monkeypatch.setattr(mc.launch_approval, "repo_key", lambda root: os.path.realpath(root))
+    monkeypatch.setattr(mc.repo_ident, "repo_key", lambda root: os.path.realpath(root))
 
 
 @pytest.fixture
@@ -35,8 +35,6 @@ def clock(monkeypatch):
 def _repo(tmp_path: Path) -> Path:
     root = tmp_path / "repo"
     (root / ".git").mkdir(parents=True, exist_ok=True)
-    (root / ".ndf").mkdir(exist_ok=True)
-    (root / ".ndf" / "launch.json").write_text(json.dumps({"version": 1, "experiments": {}}), encoding="utf-8")
     return root
 
 
@@ -45,16 +43,16 @@ def _at(when: datetime) -> str:
 
 
 def _entry(root: Path, **change) -> dict:
-    arms = list(mc.table(root).arms["impl"]["claude"])
+    arms = list(mc.table().arms["impl"]["claude"])
     base = {
-        "repo": mc.launch_approval.repo_key(root),
+        "repo": mc.repo_ident.repo_key(root),
         "stage": "impl",
         "runtime": "claude",
         "key": mc.compatibility_key(arms, mc.metric_of("impl")),
         "at": _at(NOW - timedelta(hours=1)),
         "phase": "adaptive",
         "candidates": [0, 1, 2],
-        "allocation": dict(mc.table(root).allocation),
+        "allocation": dict(mc.table().allocation),
         "probs": [0.1, 0.1, 0.8],
         "models": {},
         "cutoffs": [],

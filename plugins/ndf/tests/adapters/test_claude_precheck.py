@@ -44,7 +44,6 @@ class Seen:
         self.popen: list[list[str]] = []
         self.ended: list[bool] = []
         self.too_old: Optional[cli_floor.TooOld] = None
-        self.waited = True  # 下限の確かめが `claude --version` の終わりを待ったか（偽なら記録を再利用した）
 
 
 @pytest.fixture
@@ -61,7 +60,6 @@ def seen(monkeypatch) -> Seen:
         got.floor.append((name, argv0, dict(env or {}), cwd))
         if got.too_old is not None:
             raise got.too_old
-        return got.waited
 
     def popen(argv, **kwargs):
         got.order.append("launch")
@@ -172,61 +170,22 @@ def test_i010_require_claude_too_old_returns_refused_reply(seen, tmp_path):
     assert got == claude_precheck.Stop(claude_precheck.Check.FLOOR, str(seen.too_old))
 
 
-def _verify_logged(seen: Seen, reason: Optional[str] = None) -> claude.LaunchOptions:
-    def verify() -> Optional[str]:
-        seen.order.append("verify")
-        return reason
+def test_the_floor_is_checked_after_the_recheck_and_before_the_launch(seen, tmp_path):
+    got = claude._prefaced(_run(seen, lambda: None), "q", 30, tmp_path, claude.LaunchOptions())
 
-    return claude.LaunchOptions(verify=verify, ready=lambda: seen.order.append("ready"))
+    assert got.ok and seen.order == ["slot", "recheck", "floor", "launch"]
 
 
-def test_issue_1959_verify_runs_before_the_floor_and_ready_after_every_check(seen, tmp_path):
-    """照らし直し（`verify`）は確かめ直しの後・下限の前と、下限の後・本体の起動の直前に打ち、起動の準備（`ready`）は確かめをすべて通った後に打つ。"""
-    got = claude._prefaced(_run(seen, lambda: None), "q", 30, tmp_path, _verify_logged(seen))
-
-    assert got.ok and seen.order == ["slot", "recheck", "verify", "floor", "verify", "ready", "launch"]
-
-
-def test_issue_1959_a_floor_from_the_record_verifies_only_once(seen, tmp_path):
-    """下限の確かめが記録を再利用して待たなかった起動は、照らし直しを 1 回で済ませる。"""
-    seen.waited = False
-    got = claude._prefaced(_run(seen, lambda: None), "q", 30, tmp_path, _verify_logged(seen))
-
-    assert got.ok and seen.order == ["slot", "recheck", "verify", "floor", "ready", "launch"]
-
-
-def test_issue_1959_a_revoke_during_the_floor_check_stops_the_launch(seen, tmp_path):
-    """下限の確かめ（`claude --version` の終了を待つ）の間に承認が取り消されたら、本体を起動せず、起動の準備も打たない。"""
-    answers = iter([None, "取り消された"])
-
-    def verify() -> Optional[str]:
-        seen.order.append("verify")
-        return next(answers)
-
-    options = claude.LaunchOptions(verify=verify, ready=lambda: seen.order.append("ready"))
-    got = claude._prefaced(_run(seen, lambda: None), "q", 30, tmp_path, options)
-
-    assert got.failure is claude.Failure.LAUNCH and seen.order == ["slot", "recheck", "verify", "floor", "verify"] and seen.popen == []
-
-
-def test_issue_1959_a_refused_verify_stops_before_the_floor(seen, tmp_path):
-    """照らし直しで止まる起動は、下限（`claude --version`）を確かめず、起動の準備も打たない。"""
-    got = claude._prefaced(_run(seen, lambda: None), "q", 30, tmp_path, _verify_logged(seen, "取り消された"))
-
-    assert got.failure is claude.Failure.LAUNCH and seen.order == ["slot", "recheck", "verify"] and seen.floor == []
-
-
-def test_issue_1959_a_too_old_cli_stops_before_ready(seen, tmp_path):
-    """下限より古ければ起動の準備を打たない（worker は前の結果ファイルを消さない）。"""
+def test_a_too_old_cli_stops_before_the_launch(seen, tmp_path):
     seen.too_old = cli_floor.TooOld("claude", "/opt/claude", "1.0.0", "2.0.0")
-    got = claude._prefaced(_run(seen, lambda: None), "q", 30, tmp_path, _verify_logged(seen))
+    got = claude._prefaced(_run(seen, lambda: None), "q", 30, tmp_path, claude.LaunchOptions())
 
-    assert got.failure is claude.Failure.REFUSED and seen.order == ["slot", "recheck", "verify", "floor"] and seen.popen == []
+    assert got.failure is claude.Failure.REFUSED and seen.order == ["slot", "recheck", "floor"] and seen.popen == []
 
 
 def test_issue_2944_a_deadline_used_up_while_waiting_stops_the_launch(seen, tmp_path):
-    """期限の残り（`left`）はスロットと確かめの後に測る。残りが無ければ起動も準備もせず `Failure.TIMEOUT`、あれば子の期限を残りにする。"""
-    spent = claude.LaunchOptions(left=lambda: 0.0, ready=lambda: seen.order.append("ready"))
+    """期限の残り（`left`）はスロットと確かめの後に測る。残りが無ければ起動せず `Failure.TIMEOUT`、あれば子の期限を残りにする。"""
+    spent = claude.LaunchOptions(left=lambda: 0.0)
     got = claude._prefaced(_run(seen), "q", 30, tmp_path, spent)
 
     assert got.failure is claude.Failure.TIMEOUT and seen.order == ["slot"] and seen.ended == [False]
@@ -287,16 +246,12 @@ def test_issue_2944_the_wait_after_the_start_uses_the_time_left(seen, tmp_path, 
         assert given == [3.0] and got.ok
 
 
-@pytest.mark.parametrize("at", ["ready", "attach"])
-def test_issue_2944_a_deadline_ending_just_before_the_launch_stops_it(seen, tmp_path, monkeypatch, at):
-    """起動の準備の間か、中継の関所を開ける前に期限が切れたら、claude を実行させない。"""
+def test_issue_2944_a_deadline_ending_just_before_the_launch_stops_it(seen, tmp_path, monkeypatch):
+    """中継の関所を開ける前に期限が切れたら、claude を実行させない。"""
     remaining = [7.0]
     monkeypatch.setattr(claude, "_stop", lambda proc: None)  # 偽の子（pid 0）の組へ信号を送らない
-    run = _run(seen)
-    if at == "attach":
-        run = run._replace(gate=lambda argv, r, w: list(argv), attach=lambda pid: remaining.__setitem__(0, 0.0))
-    ready = (lambda: remaining.__setitem__(0, 0.0)) if at == "ready" else None
-    got = claude._prefaced(run, "q", 30, tmp_path, claude.LaunchOptions(left=lambda: remaining[0], ready=ready))
+    run = _run(seen)._replace(gate=lambda argv, r, w: list(argv), attach=lambda pid: remaining.__setitem__(0, 0.0))
+    got = claude._prefaced(run, "q", 30, tmp_path, claude.LaunchOptions(left=lambda: remaining[0]))
 
     assert got.failure is claude.Failure.TIMEOUT and not got.launched and seen.ended == [False]
 

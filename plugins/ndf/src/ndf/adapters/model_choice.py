@@ -1,9 +1,7 @@
 """起動のモデルと effort を選ぶ（#2944 の「値を選ぶ処理」）。
 
 起動する所は、層（`worker`・`skill`・`judge`・`seat`）・作業の名前・ランタイムを渡し、値と出所（`Choice`）を受け取る。
-選択肢は同梱の表（`contracts/domains/launch-experiments.json`）に、リポジトリの起動の設定（`.ndf/launch.json`）の
-`experiments` を重ねたもの（`table`）。重ねた後の値が形や制約に合わなければ、使わない値でも `precondition` で止める
-（黙って別の値で起動しない。受け入れ条件 14）。
+選択肢は同梱の表（`contracts/domains/launch-experiments.json`）が持つ（`table`）。
 
 モデルと effort は別々に、上から最初に値があるものを使う（設計書の「値の優先」）。
 
@@ -41,7 +39,7 @@ from typing import Any, Mapping, Optional
 from filelock import FileLock, Timeout
 
 from ndf import contracts, identity, place_paths
-from ndf.adapters import launch_approval, launch_records, launch_settings
+from ndf.adapters import launch_safety, private_rows, repo_ident
 from ndf.adapters.experiment_rows import TABLE as TABLE
 from ndf.adapters.experiment_rows import Where as Where
 from ndf.adapters.experiment_rows import arm_text as _arm_text
@@ -65,7 +63,7 @@ ARGS_COLUMN = "choice_args"
 _PLACE = re.compile(r"\{(model|effort)\}")
 # 改行（モデル名に含むと引数の 1 行 1 語の形が壊れる）
 _NEWLINE = re.compile(r"[\r\n]")
-# 選択の計算に使う期間（window_days）の上限（日。起動の設定のスキーマの説明と同じ値）
+# 選択の計算に使う期間（window_days）の上限（日）
 LONGEST_WINDOW = 365
 
 
@@ -100,7 +98,7 @@ def _order_env(order: Mapping[str, Any], column: str) -> Optional[str]:  # 順�
 
 @dataclass(frozen=True)
 class Table:
-    """同梱の表にリポジトリの `experiments` を重ね、検証した後の値。`arms` は工程 → ランタイム → 選択肢（先頭が基準の組）。"""
+    """同梱の表の値。`arms` は工程 → ランタイム → 選択肢（先頭が基準の組）。"""
 
     enabled: bool
     allocation: Mapping[str, Any]
@@ -114,7 +112,7 @@ class Choice:
     `inherited_effort` は、ランタイム自身の effort の環境変数を子へ引き継ぐときの値（そのとき `effort` は None で、
     `--effort` を足さない）。`retry` は引き上げを求めた理由（引数か環境変数の指定の起動は None）で、`raised` は値が実際に
     変わったか。`store` は選んだときの実験の記録の保存先で、`base_fallback` が同じ保存先へ書くために持つ。`repo` は割り付けと停止の
-    判定で解決したリポジトリの識別子（`launch_approval.repo_digest`。解決しない起動は None）で、使用量ログの行に書く呼び手が読む。
+    判定で解決したリポジトリの識別子（`repo_ident.repo_digest`。解決しない起動は None）で、使用量ログの行に書く呼び手が読む。
     """
 
     layer: str
@@ -142,7 +140,7 @@ class Choice:
 
     def cli_args(self) -> list[str]:
         """CLI に渡す引数（表 runtimes の `choice_args` の形。値の無い側は足さない）。"""
-        row = facts.row(launch_settings.RUNTIMES, self.runtime)
+        row = facts.row(launch_safety.RUNTIMES, self.runtime)
         words = row[ARGS_COLUMN] if ARGS_COLUMN in row else []
         values = {"model": self.model, "effort": self.effort}
         out: list[str] = []
@@ -215,40 +213,6 @@ def _retries() -> set[str]:
     return {reason for r in _stage_rows() if "retries" in r for reason in r["retries"]}
 
 
-def _bundled() -> dict[str, Any]:  # 同梱の値を起動の設定の `experiments` と同じ形で返す
-    defaults = facts.rows(TABLE, kind="defaults")
-    if len(defaults) != 1:
-        raise _fail(f"{_bundled_path()} の defaults の行が {len(defaults)} 行ある（1 行だけ要る）")
-    stages = {r["id"]: {"arms": r["arms"]} for r in _stage_rows()}
-    return {"enabled": defaults[0]["enabled"], "stages": stages, "allocation": defaults[0]["allocation"]}
-
-
-def _given(given: Mapping[str, Any], key: str) -> Mapping[str, Any]:  # リポジトリが書いたオブジェクトのキー。無ければ空（同梱の値を使う）
-    return given[key] if key in given else {}
-
-
-def _given_keys(given: Mapping[str, Any], bundled: Mapping[str, Any], where: Path) -> None:
-    """リポジトリが同梱に無い工程・ランタイムを書いていないか。"""
-    for stage, spec in _given(given, "stages").items():
-        if stage not in bundled["stages"]:
-            raise _fail(f"{where} の experiments/stages/{stage} は無い工程（工程は {'・'.join(bundled['stages'])}）")
-        known = bundled["stages"][stage]["arms"]
-        for runtime in spec["arms"]:
-            if runtime not in known:
-                raise _fail(f"{where} の experiments/stages/{stage}/arms/{runtime} は、この工程に無いランタイム（{'・'.join(known)}）")
-
-
-def _overlaid(bundled: Mapping[str, Any], given: Mapping[str, Any]) -> dict[str, Any]:
-    arms = {stage: dict(spec["arms"]) for stage, spec in bundled["stages"].items()}
-    for stage, spec in _given(given, "stages").items():
-        arms[stage].update(spec["arms"])
-    return {
-        "enabled": given["enabled"] if "enabled" in given else bundled["enabled"],
-        "allocation": {**bundled["allocation"], **_given(given, "allocation")},
-        "arms": arms,
-    }
-
-
 def _arms_errors(stage: str, runtime: str, arms: list[Any]) -> list[str]:
     """選択肢の並びの値の制約の誤り（`<キーの位置>: <理由>`）。"""
     at = f"experiments/stages/{stage}/arms/{runtime}"
@@ -283,28 +247,17 @@ def _allocation_errors(allocation: Mapping[str, Any], widest: int) -> list[str]:
 
 
 def bundled_errors() -> list[str]:
-    """同梱の値が起動の設定の形（スキーマ）に合わない箇所。同梱の値はリリースの後に変わらないので、起動のたびには照らさず CI のテストが呼ぶ。"""
-    return contracts.broken_places({"version": 1, "experiments": _bundled()}, launch_settings.SCHEMA)
+    """同梱の値が制約に合わない箇所。同梱の値はリリースの後に変わらないので、起動のたびには照らさず CI のテストが呼ぶ。"""
+    got = table()
+    errs = [e for stage, by in got.arms.items() for runtime, arms in by.items() for e in _arms_errors(stage, runtime, list(arms))]
+    return errs + _allocation_errors(got.allocation, max(len(arms) for by in got.arms.values() for arms in by.values()))
 
 
-def table(root: Path, settings: Optional[launch_settings.Settings] = None) -> Table:
-    """同梱の表とリポジトリ `root` の `experiments` を重ね、値の制約を確かめる。外れれば直す場所を載せて `precondition`。
-
-    `settings`（`root` の起動の設定を読んだもの）を渡されれば読み直さずに使う。
-    """
-    if settings is None:
-        settings = launch_settings.load(root)
-    given = settings.experiments
-    bundled = _bundled()
-    _given_keys(given, bundled, settings.path)
-    merged = _overlaid(bundled, given)
-    errs = [e for stage, by in merged["arms"].items() for runtime, arms in by.items() for e in _arms_errors(stage, runtime, arms)]
-    widest = max(len(arms) for by in merged["arms"].values() for arms in by.values())
-    errs += _allocation_errors(merged["allocation"], widest)
-    if errs:
-        raise _fail(f"モデルと effort の選択肢の値が制約に合わない（{settings.path} か同梱の {_bundled_path()}）: {'; '.join(errs)}")
-    arms = {stage: {runtime: tuple(a) for runtime, a in by.items()} for stage, by in merged["arms"].items()}
-    return Table(merged["enabled"], merged["allocation"], arms)
+def table() -> Table:
+    """同梱の表の値。"""
+    defaults = facts.rows(TABLE, kind="defaults")[0]
+    arms = {r["id"]: {runtime: tuple(a) for runtime, a in r["arms"].items()} for r in _stage_rows()}
+    return Table(defaults["enabled"], defaults["allocation"], arms)
 
 
 def raised(runtime: str, model: Optional[str], effort: Optional[str]) -> tuple[Optional[str], Optional[str]]:
@@ -407,7 +360,7 @@ class Request:
     argument: tuple[Optional[str], Optional[str]] = (None, None)
     # 起動の引数を誤りの文で指す言い方（モデル・effort の順）。CLI ごとに引数の名前が違う起動（codex の委譲は `-c`）が変える
     argument_at: tuple[str, str] = ("引数 --model", "引数 --effort")
-    # 呼び手が解決済みのリポジトリのキー（`launch_approval.repo_key` の値）。None ならここで git を起動して解決する
+    # 呼び手が解決済みのリポジトリのキー（`repo_ident.repo_key` の値）。None ならここで git を起動して解決する
     repo_key: Optional[str] = None
 
 
@@ -497,7 +450,7 @@ def _lock(path: Path) -> FileLock:
 def read_experiments(since: datetime, root: Optional[Path] = None) -> list[dict[str, Any]]:
     """`since` の月から今月までの実験の記録（ロックを取らない）。壊れた行と書きかけの行は飛ばす。"""
     root = records_dir() if root is None else root
-    return [r for m in _months(_month(since), _month(utc_now())) for r in launch_records.whole_rows(_month_file(root, m))]
+    return [r for m in _months(_month(since), _month(utc_now())) for r in private_rows.whole_rows(_month_file(root, m))]
 
 
 @dataclass
@@ -511,7 +464,7 @@ class Ledger:
     def append(self, row: Mapping[str, Any]) -> dict[str, Any]:
         """行の形を確かめて、行の日時の月のファイルへ足す（書きかけの末尾は閉じてから足す）。形が違えば `InternalError`。"""
         out = internal.write_record("experiment", row)
-        launch_records.write_row(_month_file(self.root, out["at"][:7]), out)
+        private_rows.write_row(_month_file(self.root, out["at"][:7]), out)
         self.rows.append(out)
         return out
 
@@ -528,16 +481,16 @@ def ledger(
     """
     root = records_dir() if root is None else root
     months = _months(_month(since), _month(utc_now()))
-    rows = [r for m in months[:-1] for r in launch_records.rows_after(_month_file(root, m), 0)[0]]
-    last, offset = launch_records.rows_after(_month_file(root, months[-1]), 0)
+    rows = [r for m in months[:-1] for r in private_rows.rows_after(_month_file(root, m), 0)[0]]
+    last, offset = private_rows.rows_after(_month_file(root, months[-1]), 0)
     rows += last
     if older is not None and (start := older(rows)) is not None and _month(start) < months[0]:
-        rows[:0] = [r for m in _months(_month(start), months[0])[:-1] for r in launch_records.rows_after(_month_file(root, m), 0)[0]]
+        rows[:0] = [r for m in _months(_month(start), months[0])[:-1] for r in private_rows.rows_after(_month_file(root, m), 0)[0]]
         since = start
     with _lock(_store_file(root, LEDGER_LOCK)):
-        rows += launch_records.rows_after(_month_file(root, months[-1]), offset)[0]
+        rows += private_rows.rows_after(_month_file(root, months[-1]), offset)[0]
         for m in _months(months[-1], _month(utc_now()))[1:]:
-            rows += launch_records.rows_after(_month_file(root, m), 0)[0]
+            rows += private_rows.rows_after(_month_file(root, m), 0)[0]
         yield Ledger(root, rows, since)
 
 
@@ -600,7 +553,7 @@ def prune(now: datetime, window_days: int, root: Optional[Path] = None) -> None:
     if done.is_file() and done.read_text(encoding="utf-8").strip() == month:
         return
     found = _month_files(root)
-    rows = [r for p in found.values() for r in launch_records.whole_rows(p)]  # 読めない月は割り付けにも使われないので飛ばす
+    rows = [r for p in found.values() for r in private_rows.whole_rows(p)]  # 読めない月は割り付けにも使われないので飛ばす
     days = max([window_days] + [r["window_days"] for r in rows if r["kind"] == "assign" and "window_days" in r])
     edge = now - timedelta(days=days + records_rule()["kept_extra_days"])
     for name, path in found.items():
@@ -653,7 +606,7 @@ def update_weights(store: Path, now: datetime, entry: Optional[Mapping[str, Any]
 
 def compatibility_key(arms: Sequence[Mapping[str, str]], metric: Optional[str]) -> str:
     """互換性のキー: 選択肢の並び（先頭が基準）と指標の名前とバージョンの、キーの順にそろえた JSON の SHA-256。"""
-    return launch_records.canonical_sha({"arms": [dict(a) for a in arms], "metric": metric})
+    return private_rows.canonical_sha({"arms": [dict(a) for a in arms], "metric": metric})
 
 
 def metric_of(stage: str) -> Optional[str]:
@@ -854,17 +807,14 @@ def _raised_once(choice: Choice) -> Choice:
     return replace(choice, model=up[0], effort=up[1], raised=True) if up != (choice.model, choice.effort) else choice
 
 
-def _checked(
-    runtime: str, cwd: Path, req: Request, env: Mapping[str, str], settings: Optional[launch_settings.Settings]
-) -> tuple[Path, Table, _Manual]:
+def _checked(runtime: str, req: Request, env: Mapping[str, str]) -> tuple[Table, _Manual]:
     """起動の前に止まる値の誤り（引き上げの理由・選択肢の表・引数と環境変数の指定）を確かめる。記録を読み書きせず、git も起動しない。
 
     表に無い引き上げの理由は、誤りの文に値を出さない（環境変数から秘密が入りうる）。"""
     if req.retry is not None and req.retry not in _retries():
         name, reasons = identity.env_name("retry-cause"), "・".join(sorted(_retries()))
         raise _fail(f"引き上げの理由（{name}）が表 {TABLE} の retries に無い（値は出さない。使える理由: {reasons}）")
-    root = launch_settings.launch_root(cwd)
-    return root, table(root, settings), _manual(runtime, req.argument, env, req.argument_at)
+    return table(), _manual(runtime, req.argument, env, req.argument_at)
 
 
 def launch_choice(
@@ -874,15 +824,14 @@ def launch_choice(
     *,
     cwd: Path,
     environ: Optional[Mapping[str, str]] = None,
-    settings: Optional[launch_settings.Settings] = None,
     **request: Any,
 ) -> Choice:
-    """優先の順で値を決め、要れば割り付け、`retry` があれば引き上げる。値の誤り・壊れた設定は `precondition`。
+    """優先の順で値を決め、要れば割り付け、`retry` があれば引き上げる。値の誤りは `precondition`。
 
     `mode`（工程のモード。記録に残すだけで値は変えない）が無ければ、プランの実行が渡す環境変数から読む。
 
     `request` は `Request` の欄（`unit`・`charge_to`・`retry`・`mode`・`argument`・`argument_at`・`repo_key`）。起動のたびに最初に月の掃除をする。
-    `unit` の無い起動と工程の無い起動は、実験の記録を読み書きしない。`settings` は `table` へ渡す（渡されれば起動の設定を読み直さない）。
+    `unit` の無い起動と工程の無い起動は、実験の記録を読み書きしない。
     """
     req = Request(**request)
     env = os.environ if environ is None else environ
@@ -890,7 +839,7 @@ def launch_choice(
     if req.mode is None and held in env and env[held] != "":
         req = replace(req, mode=env[held])
     stage = stage_of(layer, name)
-    root, got, manual = _checked(runtime, cwd, req, env, settings)
+    got, manual = _checked(runtime, req, env)
     arms = got.arms[stage][runtime] if stage is not None and runtime in got.arms[stage] else ()
     base = arms[0] if arms else None
     now = utc_now()
@@ -907,10 +856,10 @@ def launch_choice(
     if stage is None or store is None or (req.unit is None and req.charge_to is None):
         return choice if manual.given or req.retry is None or stage is None else _raised_once(choice)
     metric = metric_of(stage)
-    key = req.repo_key if req.repo_key is not None else launch_approval.repo_key(root)
+    key = req.repo_key if req.repo_key is not None else repo_ident.repo_key(cwd)
     where = Where(key, stage, runtime, compatibility_key(arms, metric))
     experiment = got.enabled and len(arms) > 1 and metric is not None
-    choice = replace(choice, repo=launch_approval.repo_digest(where.repo))  # 割り付けの無い起動と基準への切り替えでも、行に書けるように持つ
+    choice = replace(choice, repo=repo_ident.repo_digest(where.repo))  # 割り付けの無い起動と基準への切り替えでも、行に書けるように持つ
     u = _Unit(req.unit, req.mode, tuple(arms), got.allocation, experiment, got.enabled, where, now, store)
     if manual.given:
         _halt_manual(u, req.charge_to)

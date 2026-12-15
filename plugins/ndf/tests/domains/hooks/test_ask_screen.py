@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-from ndf.adapters import launch_approval
 from ndf.domains.ask import store
 from ndf.domains.hooks.guards import ask_redirect
 
@@ -55,13 +54,6 @@ def test_受け手が無ければ区分つきの質問も通る(tmp_path, monkey
 
 def test_複数を選ぶ質問は通る(tmp_path):
     assert _call(tmp_path, questions=[{**QUESTIONS[0], "multiSelect": True}]) is None
-
-
-def test_起動の設定の承認の質問は_回答を記録する標準の質問のまま通る(tmp_path):
-    session = sample("claude", "PreToolUse", tmp_path)["session_id"]
-    asked = {"request_id": "q1", "repo": "/r", "sha256": "a" * 64, "target": str(tmp_path / "launch.json"), "session": session}
-    launch_approval.put_question(asked, lambda: {"questions": QUESTIONS})
-    assert _call(tmp_path, "ndf-ask:human-action") is None
 
 
 def test_ndf_ask_で出せず同じ質問を呼び続ければ_上限の後は通る(tmp_path):

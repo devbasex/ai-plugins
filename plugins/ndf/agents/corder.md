@@ -48,11 +48,11 @@ description: |
 実装などの書き込みを伴う作業だけを既定の用途（delegate）で起動し、結果ファイル `$FINAL` に書かせる。
 
 `--use review` を付けても、書き込みが必ず止まるわけではない。サンドボックスを利用できる場合は、`ndf delegate-run` が `-s read-only` を付けて起動するので、Codex は worktree に書き込めない。
-サンドボックスを利用できない環境では、利用者が `/ndf:launch-config` でサンドボックスなしの起動を承認していれば、`ndf delegate-run` はサンドボックスなしで起動し、Codex はファイルを変更できる。
-そのため、どちらの場合もレビューのプロンプトに「ファイルを変更しないこと」と書く。
+サンドボックスを利用できない環境では、`ndf delegate-run` は起動せずに止まる。
+レビューのプロンプトには、どの場合も「ファイルを変更しないこと」と書く。
 
 どちらの用途も、対象のディレクトリに移れた場合だけ起動する（`cd` と `timeout` を `&&` でつなぐ）。移れないまま起動すると、元のディレクトリの承認で別の worktree を Codex に処理させてしまう。
-モデルと effort・安全装置の引数・作業ディレクトリの指定（`-C <今のディレクトリ>`）は `ndf delegate-run` が `'{args}'` に入れるので、自分では書かない（モデルと effort は起動の設定の `experiments`、無ければ同梱の表から選ばれる）。
+モデルと effort・安全装置の引数・作業ディレクトリの指定（`-C <今のディレクトリ>`）は `ndf delegate-run` が `'{args}'` に入れるので、自分では書かない（モデルと effort は同梱の表から選ばれる）。
 
 起動の前に一時ディレクトリを作り、その絶対パスを決めてからプロンプトを書く。プロンプトに書く出力先は、変数名ではなく絶対パスにする。
 プロンプトのファイルの中の `$TMP` や `$FINAL` はシェルが展開しないので、変数名のまま書くと、Codex は呼び出し元が回収する場所に結果を書けない。
@@ -89,7 +89,7 @@ cd "<対象のディレクトリ>" && timeout 3720 ndf delegate-run --runtime co
 - 読むだけのレビューは `$TMP/codex-stdout.log` を、書き込みを伴う作業は `$FINAL` を先に読み、無ければ `$TMP/codex-stdout.log` を読む。
   どちらも空なら、`/ndf:external-ai` skill の `references/cli-codex.md` の「最終出力をファイル経由で保証する」の表で、終了コードと `$TMP/codex-err.log` から次の手を決める
 - CLI の有無と認証は先に `command -v codex` と `codex login status` で確かめる
-- サンドボックスが使えず起動の設定で codex を承認していなければ、`ndf delegate-run` は起動せずに理由を標準エラーへ出して止まる（終了コード 3）。承認は人が `/ndf:launch-config` で行うので、止まったことと理由を呼び出し元へ返す
+- サンドボックスが使えなければ、`ndf delegate-run` は起動せずに理由を標準エラーへ出して止まる（終了コード 3）。止まったことと理由を呼び出し元へ返す
 
 ### Serena MCP
 - `mcp__plugin_mcp-serena_serena__*`（Claude Code。Codex では `mcp__serena__*`）- シンボル検索、リファレンス検索、コード編集。最初に `initial_instructions` を呼び、操作は `serena_repl` に Python を渡す（使い方は `s.info("lsp")`）

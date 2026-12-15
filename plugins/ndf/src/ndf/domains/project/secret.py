@@ -6,7 +6,7 @@ import fnmatch
 import json
 from typing import Any
 
-# 書かない値の形と行ごとの伏せ字は、起動の設定の検査も使うので下の層に置く（#4566）
+# 書かない値の形と行ごとの伏せ字は、実行のログ（`adapters/run_log`）も使うので下の層に置く（#4566）
 from ndf.adapters.secret_lines import ASSIGNED_SECRET, MASK, SECRET_VALUE, redact  # noqa: F401
 
 # 秘密の 2 ステップの表: 開かないファイルの名前と、書かない値の形。`.env.example` も開かない（テンプレートに実際の値が入っている例がある）

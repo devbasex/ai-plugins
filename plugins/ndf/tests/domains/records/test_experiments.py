@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import contextlib
-import json
 import logging
 import os
 from datetime import UTC, datetime, timedelta
@@ -14,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from ndf.adapters import launch_records
+from ndf.adapters import private_rows
 from ndf.adapters import model_choice as mc
 from ndf.contracts import internal
 from ndf.domains.records import experiments as ex
@@ -29,7 +28,7 @@ WHERE = mc.Where("/r", "impl", "claude", KEY)
 
 @pytest.fixture(autouse=True)
 def _no_git(monkeypatch):
-    monkeypatch.setattr(mc.launch_approval, "repo_key", lambda root: os.path.realpath(root))
+    monkeypatch.setattr(mc.repo_ident, "repo_key", lambda root: os.path.realpath(root))
 
 
 @pytest.fixture
@@ -50,8 +49,6 @@ def root(tmp_path, monkeypatch) -> Path:
     """出現率を計算するリポジトリ（作業ディレクトリ）。"""
     found = tmp_path / "repo"
     (found / ".git").mkdir(parents=True)
-    (found / ".ndf").mkdir()
-    (found / ".ndf" / "launch.json").write_text(json.dumps({"version": 1, "experiments": {}}), encoding="utf-8")
     monkeypatch.chdir(found)
     return found
 
@@ -275,7 +272,7 @@ def test_write_outcome_sees_the_row_written_while_it_waited_for_the_lock(store, 
     _ledger(store, _assign("a", 1))
 
     def rival(path: Path) -> contextlib.AbstractContextManager:
-        launch_records.write_row(mc._month_file(store, "2026-11"), _outcome("a", 1.0))
+        private_rows.write_row(mc._month_file(store, "2026-11"), _outcome("a", 1.0))
         return contextlib.nullcontext()
 
     monkeypatch.setattr(mc, "_lock", rival)
@@ -294,7 +291,7 @@ def test_write_outcome_without_the_assignment_warns_and_returns_false(store, clo
 
 def _fill(store: Path, root: Path, per_arm: int, *, costs=(4.0, 1.0, 4.0)) -> dict:
     """組ごとに `per_arm` 件の評価した単位を書き、最後の割り付けの行を返す。"""
-    repo, rows, usage = mc.launch_approval.repo_key(root), [], []
+    repo, rows, usage = mc.repo_ident.repo_key(root), [], []
     for arm in range(3):
         for i in range(per_arm):
             aid, when = f"{arm}-{i}", NOW - timedelta(hours=arm * per_arm + i + 1)
@@ -316,7 +313,7 @@ def test_refresh_writes_a_burn_in_entry_while_units_are_few(store, clock, root):
     assert ex.refresh(last)
     (entry,) = _entries(store)
     assert entry["phase"] == "burn_in" and "probs" not in entry and entry["counts"] == [3, 3, 3]
-    assert entry["candidates"] == [0, 1, 2] and entry["allocation"] == dict(mc.table(root).allocation)
+    assert entry["candidates"] == [0, 1, 2] and entry["allocation"] == dict(mc.table().allocation)
     assert entry["at"] == _at(NOW) and entry["models"] == {"default": "claude-x"}
 
 
@@ -372,7 +369,7 @@ def test_write_outcome_uses_the_rows_it_read_and_skips_git_while_the_entry_is_fr
         raise AssertionError("呼ばれない")
 
     monkeypatch.setattr(mc, "read_experiments", unexpected)
-    monkeypatch.setattr(mc.launch_approval, "repo_key", unexpected)
+    monkeypatch.setattr(mc.repo_ident, "repo_key", unexpected)
     assert ex.write_outcome("z", 1.0, {})
     assert _entries(store)[0]["at"] == _at(NOW)
 
@@ -394,9 +391,13 @@ def test_refresh_of_an_assignment_made_under_other_settings_does_nothing(store, 
     assert not (store / "launch-weights.json").exists()
 
 
-def test_refresh_keeps_the_previous_entry_when_it_cannot_compute(store, clock, root, caplog):
+def test_refresh_keeps_the_previous_entry_when_it_cannot_compute(store, clock, root, caplog, monkeypatch):
     last = _fill(store, root, 3)
-    (root / ".ndf" / "launch.json").write_text("{broken", encoding="utf-8")
+
+    def broken():
+        raise internal.InternalError("precondition", "表が読めない")
+
+    monkeypatch.setattr(mc, "table", broken)
     with caplog.at_level(logging.WARNING):
         assert not ex.refresh(last)
     assert "出現率" in caplog.text

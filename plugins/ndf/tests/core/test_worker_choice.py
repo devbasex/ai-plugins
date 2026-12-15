@@ -216,7 +216,7 @@ def test_time_spent_outside_the_child_counts_against_the_switch(tmp_path, rows, 
 def test_a_second_refusal_stops_with_the_place_to_fix(tmp_path) -> None:
     h = _handoff(tmp_path, unit="run-1:impl")
     done = _delegate(h, Fake(h, [_refused(), _refused()]), tmp_path)
-    assert done.cause == "precondition" and "launch.json" in done.detail
+    assert done.cause == "precondition" and "NDF_LAUNCH" in done.detail
 
 
 def test_a_refused_base_stops_without_switching(tmp_path) -> None:
@@ -234,20 +234,11 @@ def test_no_time_left_after_a_refusal_stops_as_interrupted_without_the_switch_ro
     assert not any(r["kind"] == "launch_error" for r in _ledger())
 
 
-def test_a_changed_approval_stops_the_switch_without_the_switch_row(tmp_path, clock) -> None:
-    # PR 4694 の r2-4: 承認の対象が変わった・取り消された拒否は、記録せず候補から外す件数に入れない
-    run = worker_choice.choose_values(_handoff(tmp_path, unit="run-1:impl"))
-    with pytest.raises(internal.InternalError) as got:
-        run.fall_back_until(_refused(), clock.now + 30, lambda: "承認が取り消された")
-    assert got.value.kind == "precondition" and not run.switched
-    assert not any(r["kind"] == "launch_error" for r in _ledger())
-
-
 def test_a_refusal_that_cannot_switch_stays_a_refusal_after_the_deadline(tmp_path, clock) -> None:
     # PR 4694 の r4-4: 割り付けの無い起動の拒否は、期限が切れていても期限切れに置き換えない
     h = _handoff(tmp_path, timeout=5)
     done = _delegate(h, Fake(h, [_refused(seconds=5.0)], clock=clock), tmp_path)
-    assert done.cause == "precondition" and "launch.json" in done.detail
+    assert done.cause == "precondition" and "NDF_LAUNCH" in done.detail
 
 
 def test_a_broken_effort_stops_before_any_launch(tmp_path, monkeypatch) -> None:
