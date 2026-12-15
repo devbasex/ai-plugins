@@ -211,6 +211,61 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "docs html",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        },
+        "src": {
+          "type": "string",
+          "description": "文書（.md）を置いたディレクトリ",
+          "x-ndf-positional": true
+        },
+        "--out": {
+          "type": "string",
+          "description": "HTML を書くディレクトリ"
+        },
+        "--include": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "変換する文書の gitignore の形のパターン（何度でも。既定は **/*.md）"
+        },
+        "--title": {
+          "type": "string",
+          "default": "文書",
+          "description": "サイトの題"
+        },
+        "--version": {
+          "type": "string",
+          "default": "",
+          "description": "見出しの帯に出すバージョン（コミットなど）"
+        },
+        "--source-url": {
+          "type": "string",
+          "default": "",
+          "description": "SSOT のパスと入力の外へのリンクの前に付ける URL（例 https://github.com/<所有者>/<名前>/blob/<コミット>）"
+        },
+        "--mermaid": {
+          "type": "string",
+          "default": "",
+          "description": "mermaid の図を SVG に描くコマンド（-i・-o・-I を足して打つ。省けば図の元を残す）"
+        }
+      },
+      "required": [
+        "subcommand",
+        "src",
+        "--out"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "docs split",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
