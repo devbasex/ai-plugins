@@ -264,7 +264,9 @@ class World:
             return {}
         notes = stops.read(self._run_folder(main), numbers)
         unseen = {n for n, note in notes.items() if note["kind"] == stops.CHECK_MISSING}
-        return run_progress.read_states(self._rows(main, numbers), numbers, lambda number: self._alive(main, number), unseen)
+        # ほかのマシンの子の記録で始めなかった Issue は、落ちた（lost）でなく止まりと読む（#6184）
+        rows = [report.with_stop(r, notes[n]) if (n := int(r["name"][1:])) in notes else r for r in self._rows(main, numbers)]
+        return run_progress.read_states(rows, numbers, lambda number: self._alive(main, number), unseen)
 
     def sweep_scratch(self, main: str) -> None:
         """落ちた `ndf run` が残した一時領域を消す（#5970）。消せなければ次の周で消し直す。"""

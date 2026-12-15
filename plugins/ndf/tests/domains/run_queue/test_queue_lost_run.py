@@ -11,9 +11,11 @@ from typing import Any
 
 import pytest
 from ndf import process_start
-from ndf.domains.queue import plan
+from ndf.core.json_files import write_json
+from ndf.domains.queue import plan, status
 from ndf.domains.queue import world as world_mod
-from ndf.domains.run import record, report
+from ndf.domains.run import advance, children, flow, record, report
+from ndf.domains.run.outside import Outside
 
 from .test_queue_plan import MAIN, Fake, answer
 
@@ -85,3 +87,30 @@ def test_別のホストの記録は_同じ番号のプロセスがこのホス�
     assert world.run_states(MAIN, [4, 5]) == {4: (report.LOST, "merge", None), 5: (report.LOST, "merge", None)}
     assert not any(report.busy_elsewhere(r) for r in rows)  # 同じ Issue を流し直してよい
     assert report.busy_elsewhere(_running(4, live_pid, socket.gethostname()))  # このホストの同じ記録なら動いている
+
+
+def test_ほかのマシンの子の記録で始めなかった_Issue_は起動し直さず_止まりと理由が_status_に出る(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 作り直す前のコンテナの記録で、マシンの名前を固定していなかった（#6184 の 9 時間の止まり）
+    rows = [_running(4, _dead_pid(), "daa2909ab3a8")]
+    real = _states(tmp_path, monkeypatch, rows)
+    write_json(children.issue_folder(tmp_path, 4) / f"3350648{children.SUFFIX}", {"pid": 3350648, "host": "daa2909ab3a8", "started": 0})
+    world = Fake([answer(queue=[4]), answer(queue=[])], concurrency=5)  # 判断は止まりを流し直さない
+    plan.turn(tmp_path, world, [MAIN])
+    world.calls.clear()
+    monkeypatch.setattr(world, "run_states", real.run_states)
+    plan.turn(tmp_path, world)
+    assert [c for c in world.calls if c[0] == "launch"] == [("launch", 4)]  # 落ちた記録なので続きを起動する
+    job = flow.Job(4, tmp_path, tmp_path, Outside(tmp_path, "o/r", "Read"), flow.first_record(4))
+    assert advance._stop_previous_children([job], tmp_path) == []  # 起動された ndf run は始めずに止まる
+    world.calls.clear()
+    state = plan.turn(tmp_path, world)  # 前は、この周で落ちた（lost）と読んで続きを起動し直していた
+    assert [c for c in world.calls if c[0] == "launch"] == []
+    assert [c[1] for c in world.calls if c[0] == "judge"] == [(f"出来事: #4 が止まった（stopped: {job.data['reason']}）",)]
+    (stuck,) = state["repos"][MAIN]["stuck"]
+    assert (stuck["issue"], stuck["state"]) == (4, flow.STOPPED) and "daa2909ab3a8" in stuck["reason"]
+    monkeypatch.setattr(status.plan, "last_cycle", lambda _folder: plan.Cycle("queue-cycle-1", "SUCCESS", 1, state))
+    monkeypatch.setattr(status, "_stopping", lambda _main, _entry: 0)
+    (item,) = [i for i in status.state_result("queue", tmp_path, None)["items"] if i.get("name") == "#4"]
+    assert item["result"] == "stuck" and "daa2909ab3a8" in item["reason"]

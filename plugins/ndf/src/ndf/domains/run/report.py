@@ -27,7 +27,7 @@ from types import MappingProxyType
 from typing import Any, Optional
 
 from ndf import process_start
-from ndf.domains.run import detach, flow, leftover, record, step_progress
+from ndf.domains.run import detach, flow, leftover, record, step_progress, stops
 
 
 # `ndf run` が Issue ごとに作るブランチ（作業ブランチと、検証ブランチへの PR の短命ブランチ `run/<番号>-for-<検証ブランチ>`）
@@ -242,8 +242,17 @@ def progress_rows(
         if with_steps:
             got["step_progress"] = step_progress.step_rows(data, got["result"])
     for number, note in notes.items():
-        rows[number] = {**rows[number], "stop": dict(note)} if number in rows else _stop_only_row(number, note)
+        rows[number] = with_stop(rows[number], note) if number in rows else _stop_only_row(number, note)
     return [rows[n] for n in sorted(rows)]
+
+
+def with_stop(row: Mapping[str, Any], note: Mapping[str, Any]) -> dict[str, Any]:
+    """進み具合の行に止まりの記録を添える。ほかのマシンの子の記録で始めなかった Issue は、記録が落ちた（`lost`）ままなので、
+    止まりと理由に替える（`ndf queue` が続きを起動し直し続けない。#6184）。"""
+    out = {**row, "stop": dict(note)}
+    if row["result"] == LOST and note.get("kind") == stops.FOREIGN_CHILD:
+        out.update(result=flow.STOPPED, reason=note.get("detail"))
+    return out
 
 
 def _stop_only_row(number: int, note: Mapping[str, Any]) -> dict[str, Any]:
