@@ -5,8 +5,7 @@
 
 マージ先が自動反映の本番チャネルなら、PR に残ったマージの承認の証跡（`core.merge_approval` の `MERGE_MARK`）を
 確かめたときだけマージする（#4409）。判定の規則は `core.production_merge` が持つ。証跡が無いときの終え方は
-`--production-gate`（`stop`・`defer`・`stale`）で選ぶ。単発のプランの承認待ちは `ask` が質問し、回答の後に `answer` が
-プランの実行の回答の記録から証跡を書く。工程（`ndf.progress`）は読まない。
+`--production-gate`（`stop`・`defer`・`stale`）で選ぶ。
 """
 
 from __future__ import annotations
@@ -38,7 +37,7 @@ from ndf.adapters.ci import (
 )
 from ndf.adapters.github import GitHub, MergeExpect, MergeOutcome, Pull
 from ndf.contracts import result
-from ndf.core import actors, approval_words, merge_approval, production_merge, release_config
+from ndf.core import approval_words, merge_approval, production_merge, release_config
 from ndf.core.production_merge import Verdict
 from ndf.domains.release import merge_rejudge, trail
 from ndf.values import REQUIRE_METHOD_FLAG
@@ -56,7 +55,6 @@ PROJECT_FILE = merge_rejudge.PROJECT_FILE
 _REJUDGED = merge_rejudge.REJUDGED
 # 承認資料の、本番へ反映され得ることを示す行
 PRODUCTION_LINE = merge_approval.PRODUCTION_MATERIAL_LINE
-
 
 # `--match-head-commit` の形（7〜40 桁の 16 進）
 _SHA_FORM = re.compile(r"[0-9a-fA-F]{7,40}")
@@ -102,17 +100,6 @@ def _parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="command", required=True)
     _watch_parser(sub)
     _add_merge(sub)
-    a = sub.add_parser("ask", help="ブランチの PR の承認の対象を承認資料に載せ、承認の回答を待つ（終了コード 10）")
-    a.add_argument("--branch", required=True, help="PR の head のブランチ")
-    a.add_argument("--repo", help="<所有者>/<リポジトリ>。省けば作業場所の origin")
-    a.add_argument("--presented-out", required=True, help="承認の対象を書くファイル（ndf ci answer が読む）")
-    a.set_defaults(run=_ask_approval)
-    w2 = sub.add_parser("answer", help="プランの実行の回答の記録を、提示した承認の対象と照らしてマージの承認の証跡に書く")
-    w2.add_argument("--branch", required=True, help="PR の head のブランチ")
-    w2.add_argument("--repo", help="<所有者>/<リポジトリ>。省けば作業場所の origin")
-    w2.add_argument("--answer-record", required=True, help="ndf plan next --answer が書いた回答の記録")
-    w2.add_argument("--presented", required=True, help="承認待ちのステップが書いた承認の対象のファイル")
-    w2.set_defaults(run=_answer)
     return p
 
 
@@ -178,7 +165,7 @@ def _add_merge_options(m: argparse.ArgumentParser) -> None:
     )
     m.add_argument("--approved-head", help="工程の承認ゲートで承認した HEAD（--approved-base と組で渡す）")
     m.add_argument("--approved-base", help="工程の承認ゲートで承認したマージ先")
-    m.add_argument("--presented-out", help="stop で止まるときに承認の対象を書くファイル（ndf ci answer が読む）")
+    m.add_argument("--presented-out", help="stop で止まるときに承認の対象を書くファイル")
     m.add_argument(
         "--verify-merged",
         action="store_true",
@@ -428,12 +415,6 @@ def _no_open_pull(branch: str) -> dict:
 def _pr_target(hub: GitHub, pull: Pull) -> merge_approval.MergeTarget:
     """読んだ PR の承認の対象（ベースリポジトリ・番号・マージ先・HEAD）。"""
     return merge_approval.MergeTarget(hub.repo, pull.number, pull.base_ref, pull.head_sha)
-
-
-def _judge_pr(hub: GitHub, pull: Pull) -> Verdict:
-    """PR のベースリポジトリのマージ先から設定を読み（作業場所・リモートを読まない。#4409 の決定 3）、判定を返す。"""
-    found = hub.branch_file(pull.base_ref, PROJECT_FILE)
-    return merge_rejudge.verdict_of(hub, pull.base_ref, found.text, found.repo)
 
 
 # 承認の対象のファイルの隣の承認資料のパス（テストと `ndf ci answer` の読み手が使う）
@@ -879,93 +860,6 @@ class _Reading(NamedTuple):
     def merged(self, args: argparse.Namespace, outcome: MergeOutcome, rejudge: "merge_rejudge.Rejudge") -> dict:
         """`GitHub.merge` の結果から、判定し直した値と担い手を引き継いで結果 JSON を組む（`_merged`）。"""
         return _merged(args, self.target, outcome, rejudge.verdict, rejudge.approved_by)
-
-
-def _ask_approval(args: argparse.Namespace) -> dict:
-    """`--branch` の PR の承認の対象を承認資料と提示のファイルに書き、承認の回答を待つ（プランの中の承認ゲート `{{gate}}`）。"""
-    hub = _hub(args)
-    pull = _open_pull(hub, args.branch)
-    if pull is None:
-        return _no_open_pull(args.branch)
-    verdict = _judge_pr(hub, pull)
-    target = _pr_target(hub, pull)
-    return _asking(target, verdict, args.presented_out, f"#{pull.number} のマージの承認の回答を待つ")
-
-
-def _refused_answer(detail: str, number: Optional[int] = None) -> dict:
-    return result.stopped(TOOL, "refused", detail, items=_pr_item_list(number) if number is not None else [])
-
-
-def _answer_with_shown(args: argparse.Namespace) -> tuple[Optional[tuple[dict, dict]], Optional[dict]]:
-    """回答の記録と、その回答先の提示（承認の対象のファイルの中身）。利用者の今の提示への回答でなければ、断る結果。"""
-    record = _read_json(args.answer_record)
-    if record is None:
-        return None, _refused_answer(f"回答の記録 {args.answer_record} が無い（ndf plan next --answer <回答> --by human で回答する）")
-    if record.get("by") != actors.HUMAN:
-        detail = f"回答した者 {record.get('by')} は利用者（{actors.HUMAN}）でないので、マージの承認の証跡を書かない"
-        return None, _refused_answer(detail)
-    answer = record.get("answer")
-    if answer not in approval_words.ANSWERS:
-        return None, _refused_answer(f"回答 {answer} は {' / '.join(approval_words.ANSWERS)} のどれでもない")
-    shown = _read_json(args.presented)
-    presented_id = record.get("presented_id")
-    if shown is None or not presented_id or shown.get("presented_id") != presented_id:
-        return None, _refused_answer("回答の記録が今の提示（承認の対象のファイル）への回答でない（プランを流し直して回答し直す）")
-    return (record, shown), None
-
-
-def _unchanged_target(args: argparse.Namespace, hub: GitHub, shown: dict) -> tuple[Optional[merge_approval.MergeTarget], Optional[dict]]:
-    """今の PR の承認の対象。提示した承認の対象か「本番へ反映されるか」が今の PR と違えば、止まる結果。"""
-    pull = _open_pull(hub, args.branch)
-    if pull is None:
-        return None, _no_open_pull(args.branch)
-    now = _pr_target(hub, pull)
-    held = ci_presented.shown_target(shown)
-    if held is None:
-        return None, _refused_answer(f"承認の対象のファイル {args.presented} の形が違う", pull.number)
-    if not held.same(now):
-        detail = f"#{pull.number} の承認の対象が質問の後に変わった（今は {now.base} 宛て、HEAD {now.head[:12]}）"
-        return None, _refused_answer(detail, pull.number)
-    # 本番へ反映されるかも提示から変わっていないかを照らす（工程の承認ゲートと同じ。設定の読み取りは利用者も同じ要求で読む）
-    verdict = _judge_pr(hub, pull)
-    production = production_merge.reaches_production(verdict)
-    if shown.get("production") is not production:
-        reach = "反映される" if production else "反映されない"
-        return None, _refused_answer(
-            f"#{pull.number} は質問の後にマージ先の設定が変わり、このマージは本番へ{reach}ようになった"
-            "（プランを流し直し、出し直した資料で回答し直す）",
-            pull.number,
-        )
-    return now, None
-
-
-def _answer(args: argparse.Namespace) -> dict:
-    """プランの実行が書いた回答の記録を、提示した承認の対象と今の PR に照らしてから、マージの承認の証跡に書く
-    （本番へ反映されないマージの承認は、照らすだけで書かない）。
-
-    書くのは、回答した者が利用者（`human`）で、記録の提示の識別子が提示のファイルの識別子と同じで、提示した承認の対象と
-    「本番へ反映されるか」が今の PR と同じときだけで、担い手はいつも `user` である。端末から直に打っても、回答の記録が無ければ書かない（決定 7）。
-    """
-    answered, refused = _answer_with_shown(args)
-    if answered is None:
-        return refused
-    record, shown = answered
-    hub = _hub(args)
-    target, stopped = _unchanged_target(args, hub, shown)
-    if target is None:
-        return stopped
-    answer, production = str(record.get("answer")), shown.get("production") is True
-    record_id = f"{record.get('run')}:{record.get('step')}:{record.get('presented_id')}"
-    row = merge_approval.MergeRow(answer, merge_approval.USER_BY, target, production, record_id)
-    # 書くかの規則（本番へ反映されない承認は書かない・却下は書く・同じ記録は重ねない）は write_answer_row が持つ（決定 3）
-    written = merge_approval.write_answer_row(hub, row, hub.viewer(), production)
-    summaries = {
-        merge_approval.WRITTEN: f"#{target.number} へ回答 {answer} のマージの承認の証跡を書いた",
-        merge_approval.ALREADY: f"#{target.number} へ回答 {answer} のマージの承認の証跡を既に書いてあった",
-        merge_approval.NOT_REQUIRED: f"#{target.number} は本番へ反映されないので、回答 {answer} の証跡は書かない",
-    }
-    metrics = {"answer": answer, "written": written == merge_approval.WRITTEN}
-    return result.result(TOOL, result.OK, summaries[written], items=_pr_item_list(target.number), metrics=metrics)
 
 
 def _github_stopped(exc: github_mod.GitHubError) -> dict:

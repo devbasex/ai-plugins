@@ -1,6 +1,6 @@
 ---
 name: issue-plan-strategy
-description: "Turn an issue into a plan, write the sprint plan for several issues, and run them through a release branch and multiple PRs. Use when designing or executing a plan, or when several issues are handed over at once（issueのplanを作って・planを実行・multi-PRで進めて・スプリント実行計画を作って・複数の課題をまとめて進めて）."
+description: "Turn an issue into a plan and run it through a release branch and multiple PRs. Use when designing or executing a plan for one issue（issueのplanを作って・planを実行・multi-PRで進めて）."
 argument-hint: "[issue-path-or-url] (例: issues/i16.md, https://github.com/org/repo/issues/123)"
 allowed-tools:
   - Bash
@@ -32,27 +32,8 @@ allowed-tools:
 - チケットの URL / チケットを指す書き方（[課題管理ツールごとの事情の「2 チケットを指す書き方」](../development-workflow/references/issue-trackers.md#2-チケットを指す書き方)）/ 番号: チケットの題と本文を読む（コマンドは [課題管理ツールごとの事情の「3 チケットを読む」](../development-workflow/references/issue-trackers.md#3-チケットを読む)）
 - それ以外の文字列: そのまま issue 本文として扱う
 
-## スプリント実行計画
-
-**複数の課題のまとまりを渡されたら、最初のスプリントを始める前にスプリント実行計画を書く。** 作業（課題のまとまり 1 つを
-流すスプリント 1 つ）ごとの課題・触る場所・依存を JSON に並べ、`ndf lanes start <スプリント実行計画>` で始める。
-作業はレーンの行に展開され、耐久ワークフローが 1 つずつ起動する。**課題のまとまりが 1 つなら書かない**（課題 1 件を
-複数の Pull Request に分けるときも、`ndf progress new` で始める）。
-
-同時に流せる作業は別のスプリント実行計画にして並列開発計画の別のレーンから指すこと・置く場所（メインディレクトリの
-`.ndf/parallel/<計画名>/`、コミットしない）・始め方・見直し方・閉じ方・Markdown の表から移す手順は
-[references/sprint-plan.md](references/sprint-plan.md) が持つ。
-
-**並行の可否そのものはこの Skill が決めない。** 依存と本数の必須ルール・変更重複の目安（別のセクション / 足すだけ /
-書き換え）は
-[parallel-work.md](../development-workflow/references/parallel-work.md) にある。
-
-## 並列開発計画
-
-1 つのリポジトリで複数の開発ループかスプリントを tmux のレーンとして同時に進めるときは、並列開発計画を 1 度書く。
-レーンごとの名前・最初の入力（`input`・`rows` か、スプリント実行計画を指す `sprint_plan`）・触る場所・依存を JSON の
-ファイル 1 つに置き、計画とレーンのステートマシンを作る（`ndf lanes init <並列開発計画> [<スプリント実行計画>...]`）。
-2 つの計画は同じ JSON の形で、共通の項目の書き方が同じである。形と検査は [references/parallel-plan.md](references/parallel-plan.md) にある。
+**複数の Issue をまとめて渡されたら、この Skill でなく `ndf run <番号> <番号> …` か `ndf queue` で進める**（`development-workflow`）。
+並列の本数・順番・同じファイルを触る Issue の扱いは、どちらも自分で決める。
 
 ## Step 0: 作成フェーズか実行フェーズか判定
 
@@ -127,9 +108,8 @@ base branch: <ベースブランチ>
 ```
 
 **依存は工程の対で書く。** 「B の設計が A の決定を読む」（`A:収束`）と「B の実装が A の実装を
-前提にする」（`A:マージ`）は別の依存で、**後者は B の設計を止めない**。NDF のスプリントでは、PR の単位と順序は
-実装計画のレビューの単位の表が持ち、スプリント実行計画には書かない（[references/sprint-plan.md](references/sprint-plan.md) の
-「書く時点と、書かないとき」）。
+前提にする」（`A:マージ`）は別の依存で、**後者は B の設計を止めない**。PR の単位と順序は
+実装計画の「レビューの単位」に書く。
 
 ## Step 2: 単一 PR で足りるか判定
 
@@ -260,8 +240,7 @@ git worktree add "$main_dir/.worktrees/feature/<PLAN-ID>-ui"     feature/<PLAN-I
 
 - **依存は工程の対で見る。** PR2 の実装が PR1 のマージを待つ場合でも、PR2 の**設計は待たない**
 - **同じファイルを触っても、変更重複が「別のセクション」か「足すだけ」なら並行してよい。** 同じセクションを
-  書き換える・移す・消す組だけ、後の PR の実装を先の PR のマージまで待つ（区分は
-  [parallel-work.md](../development-workflow/references/parallel-work.md) の「変更重複の目安」）
+  書き換える・移す・消す組だけ、後の PR の実装を先の PR のマージまで待つ
 - **競合は後からマージする側が解き、解いた後の head でレビューを収束させてからマージする**
 - 終わった worktree は `git worktree remove <path>` で片付ける。マージ後のクリーンアップは
   `/ndf:merged` が扱う
@@ -344,11 +323,11 @@ release PR が APPROVE されたら:
 ```bash
 # Draft 解除
 gh pr ready <release-pr-number>
-# merge: 個別 PR が既に squash 済みで release ブランチに並んでいるため、
-# main 側でも個別 PR 単位の commit を追跡できる `--merge` (merge commit 保持)
-# が既定として推奨。プロジェクト規約で線形履歴必須なら `--rebase`、
-# それ以外で commit 数を 1 本にしたい場合のみ `--squash`。
-gh pr merge <release-pr-number> --merge --delete-branch
+# merge: リリースの PR は手でマージしない。`ndf run --release` が版上げの PR を出し、
+# merge queue を通してマージする。承認は `ndf run --release <幅> --approve` で渡す。
+# マージの方式（merge commit・rebase・squash）はブランチ戦略の設定の
+# `branch_strategy.merge` で決まる。
+ndf run --release <patch|minor|major>
 ```
 
 merge 後は plan ファイル末尾に「完了サマリ」(マージ済み PR 番号 / 検証結果) を追記してクローズ化する。
@@ -396,8 +375,8 @@ git checkout release/<PLAN-ID>
 ## 関連 skill
 
 - `/ndf:implementation-plan` — plan ファイルのフォーマット (本 skill が依存)
-- `/ndf:development-workflow` — 並行の必須ルールと変更重複の目安（`references/parallel-work.md`）
-- `/ndf:backlog-refinement` — マイルストーンの説明へ書く課題グループ（スプリント実行計画の作業の初期値）
+- `/ndf:development-workflow` — 複数の Issue をまとめて進めるとき（`ndf run`・`ndf queue`）
+- `/ndf:backlog-refinement` — マイルストーンの説明へ書く課題グループ
 - `/ndf:pr` — 通常の PR 作成 / 更新
 - `/ndf:cherry-pick-pr` — 検証ブランチへの cherry-pick PR とブランチ汚染を避ける原則
 - `/ndf:pr-review` / `/ndf:cross-review` — レビュー（`--branch` で PR 前のセルフレビュー）
@@ -406,6 +385,4 @@ git checkout release/<PLAN-ID>
 
 ボードを使うリポジトリでは、**1 つの issue に対してボードのアイテムを 1 つ**持つ。複数の
 Pull Request を出しても、アイテムは分けない。Pull Request はボードの `Linked pull requests` に
-並ぶため、対応付けを新しく作らずに済む。進行は最も進んでいない Pull Request の工程に合わせる
-（詳細は [references/projects-tracking.md](../development-workflow/references/projects-tracking.md)）。
-
+並ぶため、対応付けを新しく作らずに済む。進行は最も進んでいない Pull Request の工程に合わせる。

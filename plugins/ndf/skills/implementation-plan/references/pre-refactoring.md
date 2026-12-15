@@ -80,10 +80,6 @@
 **同じ変更が両方に当たることはない。** `legacy-refactor` は「この変更はリファクタリングである」と
 判定した状態で、こちらは「この変更は実装だが、その前に整える別の変更を挟む」判断である。
 
-モードの定義は
-[development-workflow の workflow-modes.md](../../development-workflow/references/workflow-modes.md)
-が持つ。
-
 ## 整えないと決めたときも理由を残す
 
 **残っていないと、後から指摘されたときに「判断した」のか「気づかなかった」のかを区別

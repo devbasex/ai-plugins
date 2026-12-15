@@ -301,20 +301,22 @@ def _reason(t: Thresholds, under_relay: bool, main: str, handoff_dir: str) -> st
     end = "応答の最後に次のセグメントのブロックを書いて終える" if under_relay else "ndf-next のブロックを出して新しいセッションで続ける"
     doc = shlex.quote(f"{handoff_dir.strip('/')}/<文書>.md")
     return (
-        f"文脈の量が運用上限（{t.limit} token）を超えた。この会話の引継ぎ文書を書き継ぎ、"
+        f"文脈の量が運用上限（{t.limit} token）を超えた。引継ぎ文書を書き継ぎ、"
         f"前景で ndf records --cwd {shlex.quote(main)} handoff check {doc} で確かめ、保存と検査が通れば{end}。"
         "通らなければ理由を伝え、ブロックを出さない。"
         "文書は --cwd の下へ絶対パスで書き、頭書きを付け、"
-        "run・queue の状態は写さず ndf queue --status・ndf run --status で読むと書く。"
-        "書く前に背景の ndf queue --wait・Monitor を TaskStop で止め、張り直す ndf queue --wait --after <番号> の行を文書に残す。"
+        "状態は写さず ndf queue --status・ndf run --status で読むと書く。"
+        "背景の待ち・Monitor は TaskStop で止めて完了通知で確かめ、張り直す ndf queue --wait --after <番号> を書く。"
+        "ndf run とサブエージェントは止めずに終わりを待つ。"
     )
 
 
 def _notice(tokens: int, t: Thresholds) -> str:
-    """判断開始の値を超えたことと、役ごとの切りどころを書いた案内の文。"""
+    """判断開始の値を超えたことと、切りどころを書いた案内の文。"""
     return (
         f"文脈の量が判断開始の値（{t.decide_from} token）を超えた（今 {tokens} token。運用上限は {t.limit} token）。"
         "工程の途中の Tool は止めないので、次の切りどころで引継ぎ文書を書いて切り替える。"
+        "切ってよいのは、打ったコマンドが終わり、待っている作業が無い時点である。"
         "オーガナイザーは ndf queue --wait の結果を報告し終えた時点か、待ちを TaskStop で止めた時点で切る"
         "（待ちは監視なので、張ったままでも切り替えは止まらない）。run・queue の状態は文書に写さない。"
         "運用上限に達すると、引継ぎに要る呼び出しのほかは止まる。"

@@ -122,7 +122,7 @@
     },
     "workflow": {
       "type": "object",
-      "description": "工程の有効・無効の設定（stages）と、プランのテンプレートの起動（launch）と、レビューの単位の行数の目安と上限（review_units）と、課題を閉じる条件の要否（close）と、重なってもマージで解くファイルの一覧（merge_files）と、マージで作り直すファイル（regenerate）と、commit の hook に要る道具（commit_tools）",
+      "description": "工程の設定。マージで作り直すファイル（regenerate）と、commit の hook に要る道具（commit_tools）",
       "properties": {
         "commit_tools": {
           "type": "array",
@@ -132,32 +132,6 @@
             "minLength": 1
           },
           "uniqueItems": true
-        },
-        "stages": {
-          "type": "object",
-          "description": "工程の名前 → 有効か・無効にする理由",
-          "additionalProperties": {
-            "$ref": "#/$defs/StageToggle"
-          }
-        },
-        "review_units": {
-          "$ref": "#/$defs/ReviewUnits"
-        },
-        "close": {
-          "type": "object",
-          "description": "課題を閉じる条件の要否。省いた条件は求める。外すときは reason が要る。外せるのはリリース後テストの記録（release_verification）と「振り返り:」の行（retrospective_line）だけ",
-          "properties": {
-            "release_verification": {
-              "$ref": "#/$defs/CloseRule"
-            },
-            "retrospective_line": {
-              "$ref": "#/$defs/CloseRule"
-            }
-          },
-          "additionalProperties": false
-        },
-        "merge_files": {
-          "$ref": "#/$defs/MergeFiles"
         },
         "regenerate": {
           "type": "array",
@@ -186,40 +160,6 @@
             ],
             "additionalProperties": false
           }
-        },
-        "launch": {
-          "type": "object",
-          "description": "工程から呼ぶプランのテンプレートの起動。値は語の並びで、テンプレートの差し込みの同じ名前の値になる",
-          "properties": {
-            "review": {
-              "type": "array",
-              "description": "差し込み review の起動のコマンド（語の並び）",
-              "minItems": 1,
-              "items": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            "rebuild": {
-              "type": "array",
-              "description": "差し込み rebuild の起動のコマンド（語の並び）",
-              "minItems": 1,
-              "items": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            "refactor": {
-              "type": "array",
-              "description": "差し込み refactor の起動のコマンド（語の並び）",
-              "minItems": 1,
-              "items": {
-                "type": "string",
-                "minLength": 1
-              }
-            }
-          },
-          "additionalProperties": false
         }
       },
       "additionalProperties": false
@@ -236,10 +176,6 @@
   "x-ndf-location": "worktree",
   "x-ndf-read-by": [
     {
-      "by": "ndf records preflight",
-      "when": "工程の前の確かめで、知らないキーを数える"
-    },
-    {
       "by": "ndf release-steps",
       "when": "本番のマージで branch_strategy（マージの主体・方式・迂回）をメインディレクトリから読む"
     },
@@ -248,20 +184,8 @@
       "when": "リファクタリングで test.suites の収集のコマンドを読む"
     },
     {
-      "by": "ndf progress",
-      "when": "ステートマシンを作るときに workflow.stages の工程の有効・無効を読む"
-    },
-    {
-      "by": "ndf records close-check",
-      "when": "課題を閉じてよいかを決めるときに workflow.close の条件の要否を読む"
-    },
-    {
       "by": "ndf cross-review run",
       "when": "残した指摘を起票するかを決めるときに issues.primary をメインディレクトリから読む（ndf cross-review report も同じ。#3780）"
-    },
-    {
-      "by": "ndf lanes",
-      "when": "並列開発計画の検査と順序付けで、workflow.merge_files（重なってもマージで解くファイルの一覧）を計画のリポジトリの主の作業ディレクトリの設定ファイルから読む（#5298）"
     }
   ],
   "examples": [
@@ -1317,38 +1241,6 @@
       "title": "CiExempt",
       "type": "object"
     },
-    "CloseRule": {
-      "type": "object",
-      "description": "課題を閉じる条件 1 つの要否。外すときは理由が要る",
-      "properties": {
-        "required": {
-          "type": "boolean",
-          "description": "条件を求めるか"
-        },
-        "reason": {
-          "type": "string",
-          "minLength": 1,
-          "description": "条件を外す理由"
-        }
-      },
-      "required": [
-        "required"
-      ],
-      "additionalProperties": false,
-      "if": {
-        "properties": {
-          "required": {
-            "const": false
-          }
-        }
-      },
-      "then": {
-        "required": [
-          "reason"
-        ]
-      },
-      "title": "CloseRule"
-    },
     "CodeMeasure": {
       "additionalProperties": false,
       "properties": {
@@ -2096,63 +1988,6 @@
       "title": "Seeds",
       "type": "object"
     },
-    "MergeFiles": {
-      "type": "array",
-      "description": "重なってもマージで解くファイルの一覧（gitignore の書式の行の並び。先頭が ! の行は除外）。並列開発計画（ndf lanes）が、触る場所の重なりがすべてこの一覧のファイルなら、前後の順序を求めない。計画のリポジトリの主の作業ディレクトリの設定を読む。製品の既定は空。# で始まる行はコメントで、計画に記録しない。資格情報に見える行（トークン・認証ヘッダー・資格情報を含む URL・--token=<値> などのコマンドの引数・行の先頭から書いた password= などの代入）が 1 行でもあれば、一覧全体を使わず、その位置だけを警告する。/ を含むパスの中の = と : はファイル名の一部として扱う。ルートのファイル名が token=expired.json や authorization:example.json のように代入やヘッダーに見えるときは、先頭に / を付けて /token=expired.json と書く",
-      "items": {
-        "type": "string",
-        "minLength": 1
-      }
-    },
-    "ReviewUnits": {
-      "type": "object",
-      "description": "レビューの単位の見込みの行数の目安と上限。片方だけ書けば、もう片方は上限の設定 review-units.target-lines・review-units.max-lines の既定を使う。目安が上限以上なら設定の誤りとして止まる",
-      "properties": {
-        "target_lines": {
-          "type": "integer",
-          "description": "目安の行数。超えると警告し、分け方の案を返す",
-          "minimum": 1
-        },
-        "max_lines": {
-          "type": "integer",
-          "description": "上限の行数。超えると止め、分け方の案を返す",
-          "minimum": 1
-        }
-      },
-      "additionalProperties": false,
-      "title": "ReviewUnits"
-    },
-    "StageToggle": {
-      "type": "object",
-      "description": "工程 1 つの有効・無効。無効にするときは理由が要る",
-      "properties": {
-        "enabled": {
-          "type": "boolean",
-          "description": "工程を行うか"
-        },
-        "reason": {
-          "type": "string",
-          "minLength": 1,
-          "description": "無効にする理由"
-        }
-      },
-      "required": [
-        "enabled"
-      ],
-      "if": {
-        "properties": {
-          "enabled": {
-            "const": false
-          }
-        }
-      },
-      "then": {
-        "required": [
-          "reason"
-        ]
-      },
-      "title": "StageToggle"
-    },
     "Suite": {
       "additionalProperties": false,
       "description": "テストの 1 まとまり。`scope_command` の `{paths}`（引用の外の、空白で区切った 1 語）に、シェルの引用で守った範囲の\nパスの並びが入る。入るパスの種類は場所で違う: cross-refactoring の改修の範囲テストではテストのファイルのパス\n（計画の `test_targets` の `::` より前）、全体テストを CI に任せる戦略の着手前のテストでは `--scope` のテストの置く場所\n（ディレクトリかファイル）、静的解析（`kind: lint`）では変更したファイルのパス。テストの `scope_command` はテストの\nファイルのパスを受けるコマンドで書く（unittest なら `discover -s {paths}` ではなく `python3 -m unittest {paths}`）。\nファイルを受けない `scope_command` は、cross-refactoring の `init` がテストのファイルを入れた試走で見分け、改修の前に\n止める。`command` と `scope_command` はシェルで走らせる。\n`junit` はコマンドが JUnit XML を書く作業ディレクトリからの相対パス（無ければ落ちたテストの見分けは走らせ直しへ落ちる）。\n`kind` は種別で、`test`（テスト）か `lint`（静的解析。整形の検査を含む）。書かなければ `test`。静的解析の suite の範囲は\n変更したファイルのうち `paths` に当たるもの。`paths` の要素は接頭辞（ディレクトリ）か glob（`*.sh` など）で、空ならすべて。\n`ci_jobs` はこの suite が同じ検査を手元で走らせるCIのジョブの識別子で、cross-refactoring の `init` が\n設定に無いジョブを知らせるときと、`ndf ci watch` が落ちたテストのチェックに当たる suite（ワークフローのファイルの検証。`#` より後は見ない）を決めるときに見る。\n`runner` は CI のログから落ちたテストを読むパーサーを選ぶ（登録の無い `runner` のログは読まない）。\n`collect_command` は cross-refactoring が足したテストを全体の実行が収集するかを確かめるコマンドで、収集したテストを 1 行ずつ出す。\n`collect_exit_codes` は収集の確かめで成功と読む終了コード（書かなければ 0 だけ。pytest の「収集が 0 件」を受けるなら `[0, 5]`）。書くには `collect_command` が要る。",
@@ -2342,42 +2177,6 @@
           "default": null,
           "description": "手元の経路のリファクタリングの最終ゲートで、テスト全体の実行の累計の上限（分。#4566）。書けば suite 1 つの上限も累計の残りだけになる",
           "title": "Local Total Minutes"
-        },
-        "lint_suite_seconds": {
-          "anyOf": [
-            {
-              "minimum": 1,
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "静的解析の suite 1 本ごとの手元の上限（秒。#5007）。書かなければ NDF の既定（route.lint）",
-          "title": "Lint Suite Seconds"
-        },
-        "lint_advisory_suites": {
-          "default": [],
-          "description": "落ちても push を止めない静的解析の suite の名前（#5007）。CI で必須のチェックにしていない静的解析を挙げる",
-          "items": {
-            "minLength": 1,
-            "type": "string"
-          },
-          "title": "Lint Advisory Suites",
-          "type": "array",
-          "uniqueItems": true
-        },
-        "lint_ci_only_suites": {
-          "default": [],
-          "description": "push の前に手元で打たず、CI だけで確かめる静的解析の suite の名前（#5007）。手元で打つと CI の結果より遅い suite を挙げる。挙げる前に、同じコマンドを打つ CI のジョブとステップが、ブランチやパスの絞り込みによらずどの PR でも動くことを確かめる。動かない PR があると、その PR ではこの検査が手元でも CI でも走らない。認証情報や公開してはいけない情報を見つける検査は、push の後では間に合わないので挙げない。`kind` は `lint` のままで、cross-refactoring の検証は変わらない",
-          "items": {
-            "minLength": 1,
-            "type": "string"
-          },
-          "title": "Lint Ci Only Suites",
-          "type": "array",
-          "uniqueItems": true
         }
       },
       "required": [

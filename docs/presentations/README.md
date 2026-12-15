@@ -3,9 +3,7 @@
 発表用のスライド資料を置きます。新しい資料は、NDF の `release` Skill の
 [form-slide.md](../../plugins/ndf/skills/release/references/form-slide.md) の生成スクリプトの経路（pptxgenjs）で作ります。
 
-公開先: **https://devbasex.github.io/ai-plugins/presentations/**
-
-`main` にマージすると GitHub Pages が更新されます。Pages は `main` ブランチの `docs/` を配信するよう設定されています。Jekyll は無効（`docs/.nojekyll`）で、ファイルはそのまま配信されます。サイトのルート（`docs/index.html`）は資料一覧へ転送します。
+資料はリポジトリにだけ置き、GitHub Pages では出しません（2026-12-15 に Pages を NDF の文書の HTML へ切り替えた）。
 
 ## この資料の位置づけ
 

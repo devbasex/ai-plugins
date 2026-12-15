@@ -17,12 +17,12 @@ from ndf.adapters.github_pulls import closing_keyword_issues
 from ndf.domains.release import acceptance_record_decide, record_decide
 
 
-# `records` の outputs の、最後のリリース記録の投稿時刻のキー（`records close-release` が振り返りの行と比べる。#4735）
+# `records` の outputs の、最後のリリース記録の投稿時刻のキー（#4735）
 RELEASED_AT = "released_at"
 
 
 def add_selection(p: argparse.ArgumentParser, version_required: bool = False) -> None:
-    """`--version`・`--release`・`--unit`（`Selection` の欄）を登録する（`release-steps records` と `records close-release`）。"""
+    """`--version`・`--release`・`--unit`（`Selection` の欄）を登録する（`release-steps records`）。"""
     p.add_argument(
         "--version",
         required=version_required,
@@ -222,8 +222,7 @@ def read_with_map(
 
     代表の値と単位の対応の記録（#4735）があれば、対象の Issue を記録から `issues` で、確認対象のハッシュ値を `acceptance_targets`
     で返す。このときは PR の本文と書き手の権限を読まず（`bodies` は null）、`to_test` は `issues` と同じ一覧から常に作る。
-    `released_at` は代表の値と単位の最後のリリース記録の投稿時刻。2 つ目の値は選んだ対応の記録（無ければ None。
-    `records close-release` が表の整理に使い、記録の PR のコメントを読み直さない）。"""
+    `released_at` は代表の値と単位の最後のリリース記録の投稿時刻。2 つ目の値は選んだ対応の記録（無ければ None）。"""
     comments = hub.comments(number)
     got, rep = representative_of(hub, number, select, comments)
     version = _selected_version(select, got)

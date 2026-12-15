@@ -85,10 +85,6 @@
     {
       "by": "ndf records mvv",
       "when": "MVV 判定で本文を読むとき"
-    },
-    {
-      "by": "ndf records preflight",
-      "when": "工程の前に本文があるかを確かめるとき"
     }
   ]
 }

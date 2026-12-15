@@ -85,9 +85,9 @@ class Outside:
         """レビューの工程の定義 `step` の時間の上限と回答の形 `schema` で、AI に差分の指摘を返させる。
 
         Tool は読むだけのもの（`READ_TOOLS`）に限り、作業場所 `cwd` へ閉じ込めて許していない操作を断る（cross-review の相手役と同じ起動）。
-        指示が指す Skill の文書（`skill_files`）のディレクトリも読める場所にする。
+        指示が指す文書（`skill_files`）のディレクトリも読める場所にする。
         差分は指示に載せて渡すので、Bash は許さない。"""
-        readable = (cwd, *(p for p in (skill_files.root(),) if p.is_dir()))
+        readable = (cwd, *(p for p in skill_files.roots().values() if p.is_dir()))
         answer, usd, used = call_ai(prompt, cwd, step["seconds"], schema, Launch(self.account, READ_TOOLS, readable))
         return Review(answer["findings"], usd, used)
 
@@ -162,6 +162,14 @@ class Outside:
     def mark_running(self, number: int, who: str, on: bool) -> None:
         """Issue のラベル `ndf: running (<マシン>)` を付ける・外す（ロックの補助。#5926）。"""
         lock.mark_issue(self._hub(), number, who, on)
+
+    def wait_on(self, number: int, unmet: Sequence[str]) -> None:
+        """満たせなかった受け入れ条件を本文の `## 着手の条件` に書き、条件待ちのラベルを付ける（#6154）。"""
+        issues.wait_on(self._hub(), number, unmet)
+
+    def start_settled(self, number: int) -> bool:
+        """本文の `## 着手の条件` が揃った後か（#6154）。"""
+        return issues.start_settled(self._hub(), number)
 
     def append_to_issue(self, number: int, section: str) -> None:
         """Issue の本文の末尾にセクションを足す。"""

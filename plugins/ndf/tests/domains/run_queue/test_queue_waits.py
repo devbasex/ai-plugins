@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from ndf.adapters import github
 from ndf.core import places
-from ndf.core.plan.files import write_json
+from ndf.core.json_files import write_json
 from ndf.domains.queue import cli as queue_cli
 from ndf.domains.queue import observe, plan, shape, status
 from ndf.domains.queue import world as world_mod

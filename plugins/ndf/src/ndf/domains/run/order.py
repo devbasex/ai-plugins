@@ -24,7 +24,7 @@ from typing import Any, Optional
 import psutil
 
 from ndf.adapters.git import Git, GitError
-from ndf.core.plan.files import write_json
+from ndf.core.json_files import write_json
 from ndf.domains.run import halt, lock, record, regenerate
 from ndf.domains.run.flow import RUNNING, Halted, Job, now
 

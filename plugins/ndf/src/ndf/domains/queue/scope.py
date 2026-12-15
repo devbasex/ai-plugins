@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf.core.plan.files import read_json, write_json
+from ndf.core.json_files import read_json, write_json
 
 # リポジトリのメインディレクトリごとの流してよい範囲（`kind` は MILESTONE か LABEL、`name` は題か名前）
 FILE = "scope.json"
@@ -16,6 +16,8 @@ MILESTONE, LABEL = "milestone", "label"
 ALL = "all"
 # 計画のリポジトリの、人が決めた範囲・作成者の絞り方（`authors.Inside`。#6000）・直近に読んだ範囲の中の開いている Issue・外の件数の項目
 SCOPE, AUTHORS, INSIDE, OUTSIDE = "scope", "authors", "in_scope", "outside"
+# 計画のリポジトリの、人が要望で名指しして流すと決めた Issue の項目。範囲の外でも範囲に入れる（#6134）
+NAMED = "named"
 
 
 def parse_scope(text: str) -> Optional[dict[str, str]]:

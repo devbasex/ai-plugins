@@ -2,9 +2,9 @@
 
 - 結果ファイルの status をコピーする（ok・gate・stopped。#1682）。gate は承認ゲートの結果、stopped と欠け（gaps）の付いた ok は
   欠けを付けた incomplete にする
-- `--require-output` の名前（作業の定義の outputs。#3908）は、結果ファイルの `outputs` にあり、値が結果 JSON の
+- `--require-output` の名前（#3908）は、結果ファイルの `outputs` にあり、値が結果 JSON の
   `outputs` の形（`contracts/schemas/result.schema.json` の `$defs/outputs`）に合うかを確かめる。無いか形が違えば
-  欠け（`kind` が `output`）にし、そろえば ok の結果の `outputs` に載せる（プランのステップが標準出力から読み、後の工程へ渡す）
+  欠け（`kind` が `output`）にし、そろえば ok の結果の `outputs` に載せる
 - 前の試行の結果ファイルは、最初の子の起動の直前に消す（`FreshResult`。#1959）。起動の前の確かめ（スロット・アカウントの
   確かめ直し・CLI の下限・承認の照らし直し）のどれかで止まると、子は起動しない。先に消すと一度も動かないまま前の結果を
   失うので、最後に打たれる照らし直し（`claude_precheck.precheck_claude`）が通った最初の 1 回で消す
@@ -21,8 +21,8 @@ from typing import Any, NamedTuple, Optional
 
 from ndf import cli, contracts
 from ndf.adapters import claude
-from ndf.contracts import internal, result, worker_paths
-from ndf.contracts.worker_kinds import PRODUCT_VERSION, work_kinds
+from ndf.contracts import result, worker_paths
+from ndf.contracts.worker_kinds import PRODUCT_VERSION
 from ndf.contracts.exit_codes import GATE, OK, STOPPED
 
 # 結果 JSON の tool（このモジュールは `ndf worker run` の部品なので、サブコマンド `worker` の名前を使う）
@@ -53,13 +53,13 @@ def gaps_of(report: Mapping[str, Any]) -> list[dict[str, str]]:
 def _output_gap(report: Mapping[str, Any], name: str, version_number: bool = False) -> Optional[dict[str, str]]:
     """必須の名前 `name` の欠け。結果ファイルの `outputs` に無いか、値が形に合わなければ欠け、合えば None。
 
-    形は結果 JSON の `$defs/outputs` に加えて、工程の文脈の形（`contracts.internal.CONTEXT`。後の工程が読む形）でも確かめる。
+    形は結果 JSON の `$defs/outputs` で確かめる。
     `version_number` が真なら `product_version` を `$defs/version_number`（バージョン番号の形）でも確かめる（#4513）。
     """
     have = result.outputs_of(report)
     if name not in have:
         return {"kind": "output", "name": name, "reason": "作業の結果ファイルの outputs に無い"}
-    errs = contracts.schema_errors({name: have[name]}, OUTPUTS_SCHEMA) or contracts.schema_errors({name: have[name]}, internal.CONTEXT)
+    errs = contracts.schema_errors({name: have[name]}, OUTPUTS_SCHEMA)
     if not errs and version_number and name == PRODUCT_VERSION:
         errs = [f"バージョン番号（例 1.2.3）でない: {e}" for e in contracts.schema_errors(have[name], VERSION_NUMBER_SCHEMA)]
     if not errs:
@@ -90,25 +90,15 @@ def _gate_outputs(report: dict[str, Any], required: Sequence[str], version_numbe
     return Checked(report, _passed_outputs(report, passed), missing)
 
 
-def optional_outputs(kind: str) -> tuple[str, ...]:
-    """作業の定義の `optional_outputs`（無くても欠けにしない outputs のキー）。定義に無い種類と、欄の無い作業は空。"""
-    spec = work_kinds()[kind] if kind in work_kinds() else {}
-    return tuple(spec["optional_outputs"]) if "optional_outputs" in spec else ()
-
-
-def require_outputs(report: Any, required: Sequence[str], *, version_number: bool = False, optional: Sequence[str] = ()) -> Checked:
+def require_outputs(report: Any, required: Sequence[str], *, version_number: bool = False) -> Checked:
     """ok の結果ファイルの `outputs` を `required`（`--require-output`）の名前で確かめる（#3908）。
 
     欠け（無い・形の違う値）があれば欠けを `gaps` に足したコピーと None と欠けた名前、無ければ `report` と確かめた名前の値だけの
     outputs。gate（判断を求めた）なら `report` のまま、確かめを通った値（無ければ None）と通らなかった名前を返す。
     ok・gate でないか `required` が空なら `report` と None。欠けの付いた ok は `outcome_of` が incomplete にする。
-    `version_number` が真なら `product_version` をバージョン番号の形でも確かめる（`ndf answer work` が決める。#4513）。
-    `optional`（`optional_outputs`）の名前は、結果ファイルの `outputs` にあるものだけを `required` と同じに確かめる（無くても欠けにしない。#5418）。
+    `version_number` が真なら `product_version` をバージョン番号の形でも確かめる（呼び出し元が決める。#4513）。
     確かめた outputs を結果ファイルの中へ戻さないのは、worker が同じキーを結果ファイルに書いて確かめを迂回できないためである。
     """
-    if isinstance(report, dict):
-        have = result.outputs_of(report)
-        required = [*required, *(n for n in optional if n in have and n not in required)]
     if not (isinstance(report, dict) and required):
         return Checked(report, None, ())
     if report.get("status") == GATE:

@@ -2436,7 +2436,6 @@ DYNAMIC_TAILS = {
     # 判断の入力（`launch_inputs.Reader`）が起動できるかを確かめる起動引数。`_start` と同じ `args` の並び
     ("domains/relay/wrapper.py", "__init__"): None,
     ("domains/relay/cli.py", "_passthrough"): None,
-    ("progress/plan/touches.py", "gh_api"): [("progress/plan/touches.py", "_gh_call", 2)],
 }
 # claude のトップレベルの引数を組み立てるモジュール（語の並びの頭に実行ファイルを置かない引数の字面）
 CLAUDE_TOP_MODULES = ("adapters/claude.py", "domains/relay/wrapper.py")
@@ -2576,12 +2575,12 @@ def test_i12_adding_an_unsampled_argument_fails():
     """I12: 見本に無いサブコマンドかフラグを渡す起動を src に足すと、照らすテストが落ちる。"""
     added = {
         **ndf_sources(),
-        "x/new_gh.py": 'import subprocess\n\ndef prs():\n    return subprocess.run(["gh", "pr", "list", "--json", "number"])\n',
+        "x/new_gh.py": 'import subprocess\n\ndef prs():\n    return subprocess.run(["gh", "release", "list", "--json", "name"])\n',
         "x/new_claude.py": 'from ndf.adapters.claude import CLAUDE\n\ndef st():\n    return [CLAUDE, "auth", "status", "--text"]\n',
     }
     found, _ = src_invocations(added)
     bad = {(w.split(":")[0], gaps) for w, _, _, gaps in uncovered(found)}
-    assert bad == {("x/new_gh.py", ("pr", "list", "--json")), ("x/new_claude.py", ("--text",))}
+    assert bad == {("x/new_gh.py", ("release", "list", "--json")), ("x/new_claude.py", ("--text",))}
 
 
 # runtime-plugin-smoke-latest.yml の照らし合わせのステップ（詳細設計書の「--help の照らし合わせの置き場」）

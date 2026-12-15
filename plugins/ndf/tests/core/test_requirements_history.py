@@ -420,7 +420,7 @@ class _Release:
 
 
 def _bodies(docs) -> dict:
-    return {d.issue: (d.source, d.commit, d.body) for d in docs}
+    return {d.issue: (d.commit, d.body) for d in docs}
 
 
 def test_release_docs_reads_the_released_version_after_squash_and_spec(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -428,7 +428,7 @@ def test_release_docs_reads_the_released_version_after_squash_and_spec(tmp_path:
     rel = _Release(tmp_path)
     docs = history.release_docs(git.Git(rel.clone), "origin", rel.mapping(), frozenset({7, 8}), REPO, rel.base)
     # #7 は消える直前に PR の head の側で直した内容、#8 は本番の直前に直した内容（後で main が進んでも同じ）
-    assert _bodies(docs) == {7: ("release", rel.fixed, _doc(7, "v2\n")), 8: ("release", rel.commit, _doc(8, "v2\n"))}
+    assert _bodies(docs) == {7: (rel.fixed, _doc(7, "v2\n")), 8: (rel.commit, _doc(8, "v2\n"))}
     # 取得した後は手元にあるので、打ち直しても同じ内容を返す
     assert _bodies(history.release_docs(git.Git(rel.clone), "origin", rel.mapping(), frozenset({7, 8}), REPO, rel.base)) == _bodies(docs)
 

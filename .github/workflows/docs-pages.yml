@@ -1,0 +1,73 @@
+name: Docs pages
+
+# main へのマージの後に、文書の断片（docs/<対象>/fragments/）と用語集から文書を組み立て、目次と図つきの HTML にして
+# GitHub Pages へ出す（#6172）。ブランチへ push しないので、ブランチを CI 以外から守る仕組み（#6150）は要らない。
+#
+# - Pages の中身: 組み立てた NDF の文書と用語集の HTML だけを、サイトのルートに置く。前の方式（main の /docs をそのまま配信）の
+#   URL は残さない（2026-12-15 の利用者の判断）。リポジトリの設定の Pages の Source は「GitHub Actions」
+# - HTML は `ndf records docs html` が作る。mermaid の図は mermaid-cli が ubuntu の Chrome で SVG に描き、ページへ埋め込む
+#   （JavaScript を止めても読める）
+# - 組み立てた Markdown は docs-branch.yml が docs のブランチにも置く（AI が git show で読む）
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  MERMAID_CLI_VERSION: 12.2.0
+
+jobs:
+  # 組み立てと公開を 1 つのジョブにする（CI のジョブの数はリポジトリの設定の budget が上限を持つ）
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: 0.13.7
+          enable-cache: true
+          cache-dependency-glob: plugins/ndf/uv.lock
+      - name: Build the documents from their fragments
+        run: |
+          plugins/ndf/bin/ndf records docs build > "$RUNNER_TEMP/build.json" || true
+          jq . "$RUNNER_TEMP/build.json"
+          # 組み立てられなかったとき（ok でも check_failed でもない）は、欠けた文書で Pages を置き換えずに落ちる
+          jq -e '.status == "ok" or .cause.kind == "check_failed"' "$RUNNER_TEMP/build.json" > /dev/null
+          plugins/ndf/bin/ndf records glossary render
+      - name: Install mermaid-cli
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: "true"
+        run: |
+          npm install --no-save --prefix "$RUNNER_TEMP/mermaid" "@mermaid-js/mermaid-cli@${MERMAID_CLI_VERSION}"
+          # ubuntu の runner は AppArmor が Chrome のサンドボックスを止めるので、--no-sandbox で起動する
+          jq -n --arg chrome "$(command -v google-chrome)" '{executablePath: $chrome, args: ["--no-sandbox"]}' \
+            > "$RUNNER_TEMP/puppeteer.json"
+      - name: Render the documents to HTML
+        run: |
+          plugins/ndf/bin/ndf records docs html docs --out _site \
+            --include 'ndf/**/*.md' --include glossary.md --include 'glossary/*.md' \
+            --title "ai-plugins の文書" --version "${GITHUB_SHA::12}" \
+            --source-url "https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}" \
+            --mermaid "$RUNNER_TEMP/mermaid/node_modules/.bin/mmdc -p $RUNNER_TEMP/puppeteer.json" \
+            > "$RUNNER_TEMP/html.json" || true
+          jq '{status, summary}' "$RUNNER_TEMP/html.json"
+          jq -e '.status == "ok"' "$RUNNER_TEMP/html.json" > /dev/null
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

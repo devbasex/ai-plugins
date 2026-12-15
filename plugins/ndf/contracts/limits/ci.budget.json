@@ -1,0 +1,8 @@
+{
+  "summary": "CI の待ちの合計の秒の既定（ndf ci watch・ndf ci merge の --budget）",
+  "seconds": 3600,
+  "read_by": [
+    "ndf.ci_queue",
+    "ndf.domains.docrebuild.cli"
+  ]
+}

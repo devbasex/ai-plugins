@@ -8,7 +8,6 @@ import pytest
 
 from ndf.core import issue_docs, tracker
 from ndf.core.requirements_decide import Doc
-from ndf.progress import issue_values
 
 
 @pytest.mark.parametrize(
@@ -39,22 +38,6 @@ def test_plan_file_formats_the_issue_number() -> None:
 
 
 @pytest.mark.parametrize(
-    ("path", "numbers"),
-    [
-        ("issues/7-8/plan.md", {7, 8}),
-        ("issues/78/plan.md", {78}),
-        ("issues/7/design.md", set()),
-        ("issues/7/sub/plan.md", set()),
-        ("issues/7/plan-detail.md", set()),
-        ("issues/issue-7-plan.md", set()),
-        ("issues/7-8/plan.md\n", set()),
-    ],
-)
-def test_plan_issues_reads_the_numbers_in_the_directory(path: str, numbers: set[int]) -> None:
-    assert issue_docs.plan_issues(path) == frozenset(numbers)
-
-
-@pytest.mark.parametrize(
     ("path", "number"),
     [
         ("issues/75/requirements.md", 75),
@@ -78,28 +61,6 @@ def test_requirements_issue_reads_the_single_number_in_the_directory(path: str, 
 def test_requirements_path_is_read_back_as_the_same_number() -> None:
     assert issue_docs.requirements_path(12) == "issues/12/requirements.md"
     assert issue_docs.requirements_issue(issue_docs.requirements_path(12)) == 12
-
-
-@pytest.mark.parametrize(
-    ("path", "numbers"),
-    [
-        ("issues/7-8/plan.units.json", {7, 8}),
-        ("issues/7-8/plan.md", {7, 8}),
-        ("issues/7-8/design-detail.md", {7, 8}),
-        ("issues/7/requirements.md", {7}),
-        ("issues/7/telemetry.md", set()),
-        ("issues/issue-7-plan.md", set()),
-    ],
-)
-def test_document_issues_reads_the_numbers_of_a_known_document_in_the_directory(path: str, numbers: set[int]) -> None:
-    assert issue_docs.document_issues(path) == frozenset(numbers)
-
-
-def test_units_issues_and_design_only_issues_read_the_directory() -> None:
-    assert issue_docs.units_issues("issues/7-8/plan.units.json") == frozenset({7, 8})
-    assert issue_docs.units_issues("issues/issue-7-8-plan.units.json") == frozenset()
-    assert issue_docs.design_only_issues("issues/7/design.md") == frozenset({7})
-    assert issue_docs.design_only_issues("issues/7/design-detail.md") == frozenset()
 
 
 def test_is_design_or_detail_reads_the_directory() -> None:
@@ -349,25 +310,8 @@ def test_origin_issues_does_not_take_mismatched_or_bare_forms(line: str) -> None
 
 
 def _doc(issue: int) -> Doc:
-    return Doc(f"issues/{issue}/requirements.md", "head", "c" * 40, issue, "", (), "")
+    return Doc(f"issues/{issue}/requirements.md", "c" * 40, issue, "", (), "")
 
 
 def _cfg(url: Optional[str]) -> tracker.RedmineConfig:
     return tracker.RedmineConfig(url, url is not None, None, "ndf", {"done": 5, "rejected": 6, "reopen": 2}, "feature/")
-
-
-def test_requirements_refs_of_github_keep_the_bare_refs() -> None:
-    assert issue_values.requirements_refs([_doc(7)], [7], "o/r").splitlines()[-1] == "Refs #7"
-
-
-def test_requirements_refs_of_redmine_write_the_ticket_ref_and_the_url_when_public() -> None:
-    text = issue_values.requirements_refs([_doc(123)], [123], "o/r", _cfg("https://redmine.example.com/redmine"))
-    assert "Refs redmine#123" in text.splitlines()
-    assert "https://redmine.example.com/redmine/issues/123" in text
-    assert not tracker.bare_refs(text, [123])
-
-
-def test_requirements_refs_of_redmine_without_a_public_url_write_no_url() -> None:
-    text = issue_values.requirements_refs([_doc(123)], [123], "o/r", _cfg(None))
-    assert "Refs redmine#123" in text.splitlines()
-    assert "redmine" not in text.replace("Refs redmine#123", "") and not tracker.bare_refs(text, [123])

@@ -1,4 +1,4 @@
-"""`ndf plan` の `claude -p` の起動の前の確かめと、上限での打ち直しの替え先（#3604 の 2・11、決定 1・8・9・12）。
+"""NDF が起動する `claude -p` の起動の前の確かめと、上限での打ち直しの替え先（#3604 の 2・11、決定 1・8・9・12）。
 
 `adapters/claude.call_claude` は、中継のマーカー（`NDF_RELAY_DIR`）のある環境の `NDF_CLAUDE_ACCOUNT`（中継の子から継いだ起動先）があるときだけ、`ndf` の
 エントリポイントが入れたこのモジュールの `begin`・`retry` を呼ぶ（下の層の `adapters` は中継の部品を読めないため）。
@@ -28,7 +28,7 @@ from ndf.domains.relay.account_decide import KEY_PREFIX
 AUTH_LINE = "アカウント {name} の claude -p を起動しない: 認証を上書きする設定がある（{items}）。その設定から項目を外す"
 LEASE_LINE = "アカウント {name} の claude -p を起動しない: 使用の届けを取れない（{why}）"
 TARGET_LINE = "{name} の claude -p を起動しない（{code}: {why}）"
-RETRY_LINE = "ndf plan: アカウント {name} が利用上限に当たった。{target} で打ち直す"
+RETRY_LINE = "アカウント {name} が利用上限に当たった。{target} で打ち直す"
 # 親の接続の識別が読み直した設定と食い違うときの理由（launch_target.SKIP_WHY に無い符号）
 CHANGED_WHY = {
     "key_changed": "親が起動した後に、同じ名前の API キーが登録し直されたか消された",

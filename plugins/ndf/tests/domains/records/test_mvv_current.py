@@ -17,7 +17,6 @@ from ndf import contracts
 from ndf.adapters import git
 from ndf.domains.records import mvv
 from ndf.domains.records import mvv_decide as md
-from ndf.domains.records import preflight
 
 # 作業場所に作る MVV の本文のパス（このリポジトリ自身の MVV の文書は読まない）
 NDF_DIR = ".ndf"
@@ -159,32 +158,6 @@ def test_snapshots_are_readable_only_by_the_owner(repo: Path) -> None:
 
 
 LF, CRLF = BODY.replace("\r\n", "\n"), BODY
-
-
-@pytest.mark.parametrize("approved", [LF, CRLF])
-@pytest.mark.parametrize("committed", [LF, CRLF])
-@pytest.mark.parametrize("checked_out", [LF, CRLF])
-def test_line_ending_conversion_does_not_split_preflight_and_current(repo: Path, approved: str, committed: str, checked_out: str) -> None:
-    """`core.autocrlf`・`eol=crlf` で作業場所と blob の改行が違っても、どちらで承認した記録も両方が承認済みにする。"""
-    _commit(repo, _decl(approved), committed)
-    (repo / BODY_AT).write_bytes(checked_out.encode("utf-8"))
-    got = mvv.current(repo, "main")
-    assert (preflight.mvv_state(repo), got.state, got.sha256) == ("approved", "approved", _sha(approved))
-    assert got.path is not None and got.path.read_bytes() == approved.encode("utf-8")
-    assert got.blobs[BODY_AT] == _blob_id(committed.encode("utf-8"))
-
-
-def test_a_record_of_the_lf_body_covers_mixed_line_endings(repo: Path) -> None:
-    """LF にそろえた sha256 の記録は、LF と CRLF が混ざった作業場所と、Git が LF にそろえた blob の両方を承認済みにする。"""
-    _commit(repo, _decl(LF), LF)
-    (repo / BODY_AT).write_bytes(CRLF.replace("\r\n", "\n", 3).encode("utf-8"))
-    assert (preflight.mvv_state(repo), mvv.current(repo, "main").state) == ("approved", "approved")
-
-
-def test_a_change_other_than_line_endings_is_a_mismatch_for_both(repo: Path) -> None:
-    _commit(repo, _decl(LF), CRLF.replace("使命", "別の使命"))
-    assert preflight.mvv_state(repo) == "mismatch"
-    assert mvv.current(repo, "main", allow_mismatch=True).state == "mismatch"
 
 
 def test_snapshots_are_not_written_where_another_user_can_replace_them(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

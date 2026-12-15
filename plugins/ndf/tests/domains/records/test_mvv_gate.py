@@ -15,6 +15,7 @@ from typing import Any, Optional
 
 import git_sandbox
 import pytest
+from jsonschema import Draft202012Validator
 
 from ndf import contracts, identity
 from ndf.adapters.github import Authored, FileAt, Viewer
@@ -23,10 +24,10 @@ from ndf.contracts import causes
 from ndf.contracts.internal import InternalError
 from ndf.core import merge_approval
 from ndf.domains.records import jsonl, mvv, mvv_gate
-from ndf.progress import definition, invoke, model
 from ndf.domains.records import mvv_decide as md
 from ndf.domains.records import mvv_material_decide as mm
-from ndf.progress.gate.checks import MvvFacts
+from ndf.domains.records.mvv_checks import MvvFacts
+from ndf.contracts import internal
 
 from ._mvv_gate_records import HOST
 from ._mvv_gate_records import failures as _failures
@@ -251,12 +252,10 @@ def test_normal_pace_judges_and_keeps_the_gate(repo: Path, gate_name: str, notes
 def test_fast_skips_only_the_design_gate(repo: Path) -> None:
     out = mvv_gate.gate(repo, "design", _inputs(), _hub(5, DOCS), Ask(FOLLOW))
     assert (out["skip"], out["why"], out["holds"]) == (True, [], [])
-    assert model.mvv_skip({"step": {"outputs": {model.MVV_KEY: out}}}, "step", "design")
-    # 保留を確かめていない判定（holds が null か保留がある）は、進行の側（model.mvv_skip）と同じく省けると書かず、理由を why に載せる
+    # 保留を確かめていない判定（holds が null か保留がある）は省けると書かず、理由を why に載せる
     for holds in (None, ["保留"]):
         unchecked = mm.gate_outcome("design", FOLLOW, True, [], holds, pull=(5, HEAD))
         assert (unchecked["skip"], unchecked["why"]) == (False, [mm.HOLDS_UNCHECKED])
-        assert not model.mvv_skip({"step": {"outputs": {model.MVV_KEY: unchecked}}}, "step", "design")
     # 決定 3: リリース承認ゲートは fast でも省かず、#4105 の理由を why に載せる
     out = mvv_gate.gate(repo, "release", _inputs(pr=5), _hub(5, DOCS), Ask(FOLLOW))
     assert (out["skip"], out["why"], out["verdict"]) == (False, [mvv_gate.RELEASE_KEPT], FOLLOW)
@@ -635,8 +634,9 @@ def test_the_outcome_fits_the_context_schema(repo: Path) -> None:
         mvv_gate.gate(repo, "design", _inputs(), _hub(5, {**DOCS, "reads": [{"head": "b" * 40}]}), Ask(FOLLOW)),
         mvv_gate.gate(repo, "design", _inputs(mode="light"), _no_hub, Ask(FOLLOW)),
     ]
+    judged = Draft202012Validator({"$ref": "#/$defs/mvv_gate", "$defs": contracts.load_json(internal.CONTEXT)["$defs"]})
     for out in outs:
-        assert contracts.schema_errors({"mvv_gate": out}, model.CONTEXT) == []
+        assert contracts.validator_errors(judged, out) == []
 
 
 # --- 手元の git の差分を、GitHub の比較の files の行の形にする（diff_rows・unquote_path） ---
@@ -697,8 +697,7 @@ def test_a_repository_without_an_approved_mvv_keeps_a_null_verdict(repo: Path, n
     # Task 1・前提 2: 承認済みの MVV が無いリポジトリでは verdict: null のまま人へ質問し、PR へも書かない
     _base(repo, {".ndf/mvv.json": None, ".ndf/mvv.md": None})
     ask = Ask(FOLLOW)
-    full = {"issues": [3959], "worktree": str(repo), "mode": "standard", "pace": "fast", "mvv_ref": None, "design_pr": 9}
-    inputs = invoke.resolve_inputs(definition.load_definition("standard").stage("設計"), full)
+    inputs = {"issues": [3959], "worktree": str(repo), "mode": "standard", "pace": "fast", "mvv_ref": None, "design_pr": 9}
     out = mvv_gate.gate(repo, "design", inputs, _hub(5, DOCS), ask)
     assert out["skip"] is False and out["verdict"] is None and ask.calls == [] and notes == []
 

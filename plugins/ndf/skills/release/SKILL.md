@@ -170,7 +170,7 @@ Pull Request が最後かどうかを判断できない。
 | リリース種別 | 提示の後 |
 | --- | --- |
 | 開発版のデプロイ | 提示して進めてよい。記録のために残す |
-| 本番リリース | **承認を得るまで進めない。** 得られなければ開発版のデプロイまでで止める。`pace: fast` と `pace: auto` では MVV 判定の記録（「従う」でレッドラインなし）も承認として扱う（条件は `AGENTS.md` と [pace.md](../development-workflow/references/pace.md)） |
+| 本番リリース | **承認を得るまで進めない。** 得られなければ開発版のデプロイまでで止める。 |
 
 **承認を求めるときに提示するものは
 [references/approval-request.md](../development-workflow/references/approval-request.md) が
@@ -239,9 +239,7 @@ Pull Request が最後かどうかを判断できない。
 **版数を持たないリリースもある。** サービスでリビジョンだけで運用している場合がこれにあたる。
 その場合は何が出ているかを一意に指せる値（リビジョン・ビルド番号）を記録の対象にする。
 設定の `release.version_store.kind` が `none` のリポジトリでは、デプロイの工程の `product_version` は出したものを指す
-空白だけでない 1 行の値（例: `main abc1234`）にする。バージョン番号を作らない。値の形は worker の起動指示の 1 行が示す。
-まとめたリリースの後は、デプロイの工程が worker を起動せず、オーガナイザーが `ndf lanes release --version` で記録した値と、
-承認と一緒に記録した届け先で終わる（届け先が記録から決まらなければ `precondition` で止まり、`ndf progress finish` で手で終える）。
+空白だけでない 1 行の値（例: `main abc1234`）にする。バージョン番号を作らない。
 
 ### 3. バージョンと説明文書を更新する
 
@@ -319,8 +317,7 @@ Pull Request が最後かどうかを判断できない。
   | `release.version_store.kind` が `none` | `record` に `--version` と `--environment` を付け、反映を確かめた届け先ごとに打つ（[バージョン番号を持たないリポジトリで届け先ごとに記録する](references/release-steps.md#バージョン番号を持たないリポジトリで届け先ごとに記録する)） |
   | 上のどちらでもない（`approval.target` が `production_pr` で、バージョンの保存先がある） | `record` は打たない（版上げの PR が無く止まる）。下の「出力物」の `## リリース記録` を、本番の PR へコメントで足し、続けて `ndf release-steps record-acceptance --pr <本番の PR> --version <値> --commit <本番ブランチへ入ったコミット> --release-pr <本番の PR> --included <含めた PR>...` で対応の記録を足す |
 
-  表の 3 行目の設定では、機械が読むリリース記録を書けない。リリース後テストと課題を閉じる工程も進め方が変わるので、
-  [機械が読むリリース記録を書けない設定](../progress-tracking/SKILL.md#機械が読むリリース記録を書けない設定)に従う。
+  表の 3 行目の設定では、機械が読むリリース記録を書けない。リリース後テストの記録も、`release-verification` の「出力物」のとおり本番の PR へコメントで足す。
 
 1. 組み立て: `gh workflow run <workflow> -f step=assemble -f level=<patch|minor|major>`（開発版は `-f channel=dev`）
 2. 承認: 「公開前の提示と承認」のとおり `present` で見せ、承認を得てから `answer` を打つ
@@ -433,20 +430,6 @@ CD の形のバージョンは `main 1a2b3c4 → main 5d6e7f8` のようにリ�
 そのことと根拠のコマンドを残す。書かずに省くと、リリースし忘れたのか、リリースが不要だったのかを
 後から区別できない。**飛ばしたときも同じブロックを残す。** `段階: デプロイなし（<飛ばした理由>）` と
 `スプリント:` の 2 行だけを書き（`バージョン:` は書かない）、置く場所は Pull Request を作らない形と同じにする。
-**この記録が無いと、スプリント課題が閉じられない**（閉じる条件と読み方は `progress-tracking` の
-「スプリントを閉じる」が持つ）。
-
-**デプロイの工程を `ndf progress finish` で手で終えるときは、`finish` がこの記録と CD の実行を読む。** 記録と CD の条件は
-[references/release-steps.md の「手で終えるデプロイの工程」](references/release-steps.md#手で終えるデプロイの工程) にある。
-`finish` を打つのは conductor で、supervisor はフェーズレポートの `終えた工程` のデプロイの行で次の 2 つを伝える
-（`development-workflow` の `references/agent-layers.md` の supervisor が守る規則 15）。
-
-- 記録を置いた PR が文脈の既定（`release_pr`、無ければ `pr`）と異なる場合は、その行に ` --record-pr <番号>` を書く。conductor はその番号を `finish --record-pr` に渡す
-- デプロイなしで終える場合は、その行に ` --no-release` を書く。conductor は `finish --no-release` を打つ
-
-リリースの承認をステートマシンへ記録する手順（問う前に承認の対象を照らす条件を含む）は、`development-workflow` の
-`references/approval-answer.md` の「supervisor の承認ゲートの回答」に従う。`finish --no-release` が回答待ちを返したら、
-同じファイルの「デプロイなしで終える承認」に従う。
 
 ## モードごとの要否
 
@@ -454,15 +437,6 @@ CD の形のバージョンは `main 1a2b3c4 → main 5d6e7f8` のようにリ�
 呼ばれた時点で、この工程が要ると判定されている。
 
 範囲外の課題が見つかったときは `/ndf:out-of-scope` で起票する。
-
-## スプリントを閉じる
-
-**後にリリース後テストも振り返りも続かない変更（`light`、どちらも通らない `operation`）では、
-この工程がその実行の最終工程である。** デプロイを終えた後に、
-`progress-tracking` の「スプリントを閉じる」を `--final-stage デプロイ` で行う。**手順と、閉じた後の順序（棚卸しへ進む）はそこが SSOT で、ここにはコピーしない。**
-続く工程があるなら呼ばない（`release-verification` か `retrospective` が行う）。
-**開発版のデプロイで止めた実行でも呼ぶ。** 課題は閉じる条件に当たらず `開いたまま` になり、
-閉じるのは後で本番リリースを行った実行の最終工程である。
 
 ## 関連
 
@@ -480,6 +454,5 @@ CD の形のバージョンは `main 1a2b3c4 → main 5d6e7f8` のようにリ�
   書き方・リリース種別の値・終了コード
 - `/ndf:merged` — この工程の前に行うマージ後のクリーンアップ
 - `/ndf:release-verification` — この工程の後に行うリリース後テスト
-- `/ndf:progress-tracking` — 「スプリントを閉じる」の SSOT と、`## リリース記録` のブロックの読み方
 - `/ndf:deploy` — 環境ブランチへ反映する Pull Request を作る
 - `/ndf:out-of-scope` — リリースで見つけた範囲外の課題の起票

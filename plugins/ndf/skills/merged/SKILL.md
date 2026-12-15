@@ -115,9 +115,8 @@ ndf worktree --cwd <メインディレクトリ> sweep
 
 ## スプリント課題を報告する
 
-**この Skill は課題を閉じない。** スプリント課題が閉じるのは、スプリントの最終工程を
-通った時点である（手順は `progress-tracking` の「スプリントを閉じる」が持つ）。**マージした
-時点で閉じると、リリースで問題が出ても課題の一覧に出ない。**
+**この Skill は課題を閉じない。** 課題を閉じる時点は [課題管理ツールごとの事情の「6 状態と閉じる」](../development-workflow/references/issue-trackers.md#6-状態と閉じる) にある。`ndf run` で進めた
+Issue は `ndf run` が閉じる。
 
 クリーンアップで行うのは、**スプリント課題のうち OPEN のものをメモして報告へ載せること**だけである。
 
@@ -145,21 +144,6 @@ gh pr view <PR番号> --json body -q .body | grep -oiE '(close[sd]?|fix(e[sd])?|
    - コンフリクト時は `git diff --name-only --diff-filter=U` で一覧を表示し、AI が解消して作業を続け、解消の内容（ファイルと採った側）を報告に書く
 5. **後処理**: stash していれば `git stash pop`。コンフリクトがなければ `git push` で反映し、マージ済みコミット数と変更ファイル数を報告
 
-## 通過工程を報告に載せる
-
-**記憶から書かない。** 工程を通ったかどうかは会話の中にしか残らず、セッションが変わると
-引き継がれない。ステートマシンの出力をそのまま完了報告へ貼る。
-
-```bash
-ndf progress show <ステートマシンの ID>   # ID は ndf progress new の結果にある
-```
-
-- 記録が無ければ 1 行だけ返る。**すべての工程を欠落として並べない**
-- 記録の無い必須の工程があれば、その名前と、記録するコマンドが出力に載る
-- 実施済みであれば記録してから先へ進む。実施していなければ、その工程へ戻る
-- 通過記録の読み方と、記録が無いときの扱いは
-  [references/stage-completeness.md](../development-workflow/references/stage-completeness.md) にある
-
 ## 作業完了報告（必須）
 
 **`ndf worktree sweep` の結果を戻し方つきで残す。** 報告に載らない削除を作らない。
@@ -168,13 +152,12 @@ ndf progress show <ステートマシンの ID>   # ID は ndf progress new の�
 | --- | --- |
 | 消したもの | `items` のうち `result` が `removed`・`deleted` の行。ブランチは `restore`（`git branch <名前> <ハッシュ>`・Restore branch）を、worktree は退避先のパスを添える |
 | 残したもの | `warnings` の行（未コミットの変更・push していないコミットなど）。コミットして push するか捨てるかを利用者に任せる |
-| スプリント課題 | このマージの Pull Request の本文の参照（「スプリント課題を報告する」で拾ったもの）が指す課題のうち OPEN のもの。「閉じるのはスプリントの最終工程（`progress-tracking` の「スプリントを閉じる」）」と添える |
+| スプリント課題 | このマージの Pull Request の本文の参照（「スプリント課題を報告する」で拾ったもの）が指す課題のうち OPEN のもの |
 | スプリントの最後か | 最後 / 残りあり / **判断できない** |
 
 あわせて次も載せる。
 
 - 実行サマリー（PR タイトル、マージコミット、現在のブランチ）
-- **通過工程の報告**（前節の `ndf progress show` の結果の工程の並びをそのまま貼る）
 - ベースブランチの状態
 - 復元していない stash が残っている場合はその旨と `git stash list` の該当エントリ
 - PR URL

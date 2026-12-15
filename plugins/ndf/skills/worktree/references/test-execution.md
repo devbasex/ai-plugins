@@ -315,7 +315,7 @@ worktree を見ているかを確かめ（到達の確認）、見ていなけ�
 
 | 書く場所 | 何を書くか | 確かめる経路 |
 | --- | --- | --- |
-| `.ndf/project.json` の `test.suites[].container` | `service`（とテスト環境が無いときの `compose_files`） | cross-refactoring の範囲テストと全体テスト（`ndf route test` はまだ読まない。下の「`ndf route test` で打つとき」） |
+| `.ndf/project.json` の `test.suites[].container` | `service`（とテスト環境が無いときの `compose_files`） | cross-refactoring の範囲テストと全体テスト |
 | `.ndf/worktree.json` の `testenv.test_kinds.<種類>.service` | サービス名 | `ndf worktree testenv test` |
 
 確かめ方: worktree に探りのマーカー（`.ndf-evidence/reach-<乱数>`）を置き、`ndf worktree testenv compose-env` が出す
@@ -337,13 +337,6 @@ docker compose exec -T app cat .ndf-evidence/reach-<乱数>
 | 落ちたテストの見分け（着手前の HEAD の一時の worktree） | 見分けられないとして扱う（既存失敗とみなさない） |
 | `ndf worktree testenv test` | 起動しない。走らせずに `precondition`（3）で止まり、`summary` に届かないサービスか、実行系が無いことが出る。起動は `ndf worktree testenv up <worktree>` |
 
-**`ndf route test` で打つとき。** `ndf route test` は渡したコマンドを `test-slot run` へそのまま渡し、設定の
-`container` を読まない。到達の確認もテスト環境の用意もしないため、コンテナが止まっていればテストが落ち、
-メインディレクトリをマウントしたコンテナが動いていれば変更前のコードで通る。コンテナで走る suite を打つ前に、
-上の確かめ方（`compose-env` の値とマーカー）で届くことを確かめる。届かなければ
-`ndf worktree testenv up <worktree> --wait-service <サービス>` で起動して確かめ直し、それでも届かなければ打たない。
-打つときは `compose-env` の値を付ける。
-
 **テスト環境の用意の決まり。** cross-refactoring は、テストを走らせる前に設定のすべてのサービスを
 確かめる。コンテナが動いていない・別のディレクトリを見ている・回答しないサービスが 1 つでもあれば、次を 1 度だけ行い、
 全部を確かめ直す。既に届く worktree では起動のコマンドを打たない。
@@ -354,8 +347,7 @@ docker compose exec -T app cat .ndf-evidence/reach-<乱数>
    その依存だけが準備できるのを待つ。依存の準備を待てるのは、依存が healthcheck を持つときである
 
 コンテナの実行系が無い・テスト環境の値を読めない・探りのマーカーを置けないときは、起動しても直らないため起動しない。
-用意の秒はテストの上限へ数えず、プランのステップの `timeout` へ 300 秒足す。起動した結果（環境名・結果
-`woken` / `failed`・秒・理由）を結果の `items[].testenv` へ載せる働きは `ndf route test` の結果にまだ無く、M8 #3408 が `ndf` のサブコマンドに足す。新しいプラグインだけではまだ打てない。
+用意の秒はテストの上限へ数えない。
 
 起動できないときの `summary`:
 

@@ -39,8 +39,14 @@ allowed-tools:
 
 ### 2. 3 択で決める
 
-**不具合が即時修正の 4 条件（`development-workflow` の SKILL.md の「即時修正」）をすべて満たすなら、起票せずに
-即時修正する。** この 3 択は、満たさないものと不具合でないものに使う。**迷ったら起票する側へ倒す。** 後で閉じるほうが、
+**次の 4 つをすべて満たす不具合は、起票せずに即時修正する。** 行数では決めない。
+
+1. 原因が特定できている。再現するテストを先に書く（書けなければ再現の手順を Pull Request の本文に書く）
+2. 既存のコントラクト（引数と出力の形・設定・hook の入出力）を壊さない。後方互換の追加はよい
+3. 既存の方針の範囲に収まる。方針・既定値・閾値そのものを変えるなら Issue にする
+4. revert 1 回で戻せる
+
+この 3 択は、満たさないものと不具合でないものに使う。**迷ったら起票する側へ倒す。** 後で閉じるほうが、
 拾い直すより安い。
 
 **判断の基準はプロジェクト MVV の本文（`.ndf/mvv.md`。保存先は `.ndf/mvv.json` の `body`）を読んで決める。** 根拠にした項目の
@@ -64,7 +70,6 @@ gh repo view --json nameWithOwner --jq .nameWithOwner   # 開発対象リポジ�
 開発対象リポジトリと上流リポジトリ（[references/issue-target.md](references/issue-target.md) の「上流リポジトリの名前」）から、
 同じファイルの判断表で起票先を選ぶ。上流リポジトリを 1 つに決められなければ推測せず、候補を示して利用者に聞く（候補に他の
 リポジトリが入るため、`AskUserQuestion` の `metadata.source` は `ndf-ask:redline:C5`）。
-起票先が別のリポジトリで、並列開発計画のレーンなら、手順 4 へ進む前に [development-workflow の parallel-cross-repo.md](../development-workflow/references/parallel-cross-repo.md) の「別のリポジトリの改修が要るとき」を読む。
 
 ### 4. 重複を確かめる
 

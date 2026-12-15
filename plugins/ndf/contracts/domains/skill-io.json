@@ -135,8 +135,6 @@
         "handoff",
         "mvv",
         "mvv-body",
-        "pace",
-        "parallel",
         "project",
         "release",
         "worktree",
@@ -272,8 +270,7 @@
         ".*"
       ],
       "ndf_settings": [
-        "handoff",
-        "parallel"
+        "handoff"
       ],
       "env": [],
       "result": "none",
@@ -414,17 +411,6 @@
       "env": [],
       "result": "none",
       "meaning": "不具合の根本原因を切り分ける手順"
-    },
-    {
-      "id": "progress-tracking",
-      "args": [
-        "",
-        ".*"
-      ],
-      "ndf_settings": [],
-      "env": [],
-      "result": "none",
-      "meaning": "スプリントのステートマシンから工程の進み具合を読み、スプリントを閉じる"
     },
     {
       "id": "qa-security-scan",

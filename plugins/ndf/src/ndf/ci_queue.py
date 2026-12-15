@@ -26,7 +26,6 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, NamedTuple, Optional
 
-from ndf import contracts
 from ndf.adapters import github_merge, github_queue, http
 from ndf.adapters.ci import check_wait_interval, poll
 from ndf.adapters.github import Authored, GitHub, GitHubError, MergeOutcome, Pull, Viewer
@@ -79,17 +78,13 @@ def config_version(oid: Optional[str]) -> str:
     return oid[:12] if oid else "（無い）"
 
 
-# キューの待ちの既定の秒（工程の `ci_budget` の既定）を持つ表
-CI_BUDGET_PARAMS = "templates/params.json"
-
-
 def default_budget() -> str:
-    """工程の `ci_budget` の既定の秒（`--budget` に渡す形）。"""
-    return str(contracts.load_json(CI_BUDGET_PARAMS)["params"]["ci_budget"]["default"])
+    """CI の待ちの合計の既定の秒（`--budget` に渡す形）。"""
+    return str(int(limits.seconds("ci.budget")))
 
 
 def wait_seconds(args: argparse.Namespace) -> float:
-    """キューの待ちの通算の秒（`--budget`。無ければ工程の `ci_budget` の既定）。"""
+    """キューの待ちの通算の秒（`--budget`。無ければ上限の設定 `ci.budget`）。"""
     if args.budget is not None:
         return float(args.budget)
     return float(default_budget())

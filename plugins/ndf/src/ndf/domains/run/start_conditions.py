@@ -1,0 +1,124 @@
+"""Issue の本文の `## 着手の条件` と、条件待ちの目印のラベル `ndf: waiting`（#6154）。
+
+`ndf run` が `partial` で終え、残りが確かめだけのとき、満たせなかった受け入れ条件をこの形で本文に書き、ラベルを付ける。
+`ndf queue` はラベルの付いた Issue の条件を読み、揃うまで流さず、揃ったらラベルを外して流す（`queue.start_waits`）。
+人もこの形で書き、ラベルを付ければ同じに扱われる。条件は 1 行に 1 つで、全部が揃ったら着手できる:
+
+- `closed: owner/repo#番号`（`#番号` なら同じリポジトリ。Issue の URL も可）: 名指しした Issue が閉じた
+- `count: \\`検索\\` >= 件数`: GitHub の Issue の検索の件数がしきい値に達した（`repo:` などの絞りが無ければこのリポジトリに絞る）
+- `human: 人がすること`: 人が行頭のチェックを付けた（`- [x] human: …`）か、本文の `## 進行` を書いた
+
+形の読めない行は、人がすることの文として `human` にする。本文に条件があってラベルの無い Issue は、条件が揃った後なので、
+残りが確かめだけの `partial` でも流す（`conditions_settled`）。
+"""
+
+from __future__ import annotations
+
+import operator
+import re
+from collections.abc import Callable, Iterable, Mapping
+from typing import Any, Optional
+
+from ndf import identity
+
+HEADING = "## 着手の条件"
+# 条件待ちの目印のラベル。`ndf run` と人が付け、条件が揃ったら `ndf queue` が外す
+LABEL = f"{identity.FIXED_WORDS['workflow_namespace']}: waiting"
+# 条件の種類: 名指しした Issue が閉じた・検索の件数が達した・人の作業が済んだ
+CLOSED, COUNT, HUMAN = "closed", "count", "human"
+# 件数の比べ方
+COMPARE: dict[str, Callable[[int, int], bool]] = {
+    ">=": operator.ge,
+    ">": operator.gt,
+    "<=": operator.le,
+    "<": operator.lt,
+    "==": operator.eq,
+}
+# 検索の範囲をすでに絞っている修飾子。どれも無ければこのリポジトリに絞る
+_SCOPED = re.compile(r"(?:^|\s)(?:repo|org|user):")
+_SECTION = re.compile(rf"^{re.escape(HEADING)}[ \t]*\n(.*?)(?=^## |\Z)", re.MULTILINE | re.DOTALL)
+_LINE = re.compile(r"^\s*[-*]\s+(?:\[([ xX])\]\s+)?(.*\S)\s*$")
+_KIND = re.compile(rf"^({CLOSED}|{COUNT}|{HUMAN}):\s*(.*)$")
+_REF = re.compile(r"^(?:https://github\.com/([\w.-]+/[\w.-]+)/issues/|([\w.-]+/[\w.-]+)#|#)(\d+)$")
+_COUNT = re.compile(rf"^`([^`]+)`\s*({'|'.join(re.escape(op) for op in sorted(COMPARE, key=len, reverse=True))})\s*(\d+)$")
+
+
+def conditions_text(body: Optional[str]) -> Optional[str]:
+    """本文の `## 着手の条件` の中身（次の `## ` の見出しまで）。見出しが無ければ None。"""
+    found = _SECTION.search(body) if body else None
+    return None if found is None else found[1].strip()
+
+
+def _named_issue(rest: str) -> Optional[dict[str, Any]]:
+    found = _REF.match(rest)
+    return None if found is None else {"repo": found[1] or found[2], "number": int(found[3])}
+
+
+def _search_count(rest: str) -> Optional[dict[str, Any]]:
+    found = _COUNT.match(rest)
+    return None if found is None else {"query": found[1].strip(), "op": found[2], "threshold": int(found[3])}
+
+
+_READ: dict[str, Callable[[str], Optional[dict[str, Any]]]] = {CLOSED: _named_issue, COUNT: _search_count, HUMAN: lambda rest: {}}
+
+
+def condition_of(line: str) -> Optional[dict[str, Any]]:
+    """条件の 1 行（`- ` か `* ` で始まる）を条件にする。箇条でなければ None。形の読めない行は、その文の `human` にする。
+
+    どの条件も `kind`・`text`（チェックを除いた行の文）・`checked`（行頭のチェックが付いているか）を持ち、`closed` は `repo`
+    （同じリポジトリなら None）と `number`、`count` は `query`・`op`・`threshold` を足す。"""
+    found = _LINE.match(line)
+    if found is None:
+        return None
+    text, checked = found[2], found[1] in ("x", "X")
+    kind = _KIND.match(text)
+    read = None if kind is None else _READ[kind[1]](kind[2].strip())
+    if kind is None or read is None:
+        return {"kind": HUMAN, "text": text, "checked": checked}
+    return {"kind": kind[1], "text": text, "checked": checked, **read}
+
+
+def read_conditions(body: Optional[str]) -> list[dict[str, Any]]:
+    """本文の `## 着手の条件` の条件（`parse_line`）。見出しが無ければ空。"""
+    section = conditions_text(body)
+    if section is None:
+        return []
+    return [c for c in (condition_of(line) for line in section.splitlines()) if c is not None]
+
+
+def conditions_settled(body: Optional[str], labels: Iterable[str]) -> bool:
+    """本文に `## 着手の条件` があり、条件待ちのラベルが外れているか（`ndf queue` が揃ったと確かめた後）。"""
+    return conditions_text(body) is not None and LABEL not in set(labels)
+
+
+def conditions_section(unmet: Iterable[str]) -> str:
+    """満たせなかった受け入れ条件 `unmet` を `## 着手の条件` の章にする。条件の形で書かれていない行は `human` にする。"""
+    return f"{HEADING}\n\n" + "\n".join(_rendered(item) for item in unmet) + "\n"
+
+
+def _rendered(item: str) -> str:
+    """条件の 1 行。種類の読めた行はそのまま、ほかは `human` の行にする。"""
+    text = " ".join(item.split())
+    parsed = condition_of(f"- {text}")
+    if parsed is not None and text.startswith(f"{parsed['kind']}:"):
+        return f"- {text}"
+    return f"- {HUMAN}: {text}"
+
+
+def put_section(body: str, section: str) -> str:
+    """本文 `body` の `## 着手の条件` を `section` に置き換える。無ければ末尾に足す。"""
+    found = _SECTION.search(body)
+    if found is None:
+        return f"{body.rstrip()}\n\n{section}" if body.strip() else section
+    tail = body[found.end() :]
+    return body[: found.start()] + section + (f"\n{tail}" if tail else "")
+
+
+def with_repo(query: str, repo: str) -> str:
+    """検索 `query` を、範囲の絞りが無ければリポジトリ `repo`（owner/name）に絞る。"""
+    return query if _SCOPED.search(query) else f"repo:{repo} {query}"
+
+
+def reached(condition: Mapping[str, Any], found: int) -> bool:
+    """`count` の条件が、検索の件数 `found` で揃ったか。"""
+    return COMPARE[condition["op"]](found, condition["threshold"])

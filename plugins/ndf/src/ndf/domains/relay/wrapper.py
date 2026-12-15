@@ -13,7 +13,7 @@
 - 起動の回数は数えない。起動から間もないセグメントが続いたら（再起動ループ）次のセグメントを起動せず、子が動いていれば
   中継を続ける（`relay.spin`。#3864 の決定 13）
 - 計画のレーンの中継（設定の `ask_plan` がある）は、hook が書いた質問を計画のステートマシンのリクエストとして載せる
-  （`lane_question`。#3035）。載せられなければ理由を状態と `log.jsonl` に書く
+（#3035）。載せられなければ理由を状態と `log.jsonl` に書く
 - 載せられない質問は間隔を倍々に広げて打ち直し、上限に達するか拒否が上限を越えたら子を止めて質問の止まりにし、
   ラッパーは終わらずに保持する（`wrapper_ask`。#4304 の I4）
 - 質問のファイルは質問が閉じるまで残し（消すのは hook）、1 つの質問は 1 回だけ転送する。ラッパーが消すのは、子が終わった
@@ -55,7 +55,6 @@ from ndf.domains.relay import (
     wrapper_fetch,
     wrapper_winsize,
 )
-from ndf.domains.relay.lane_question import AskPlan
 from ndf.domains.relay.launch_target import Choice, Target
 from ndf.domains.relay.wrapper_again import AT_HANDOVER, AT_SAME, AT_START, AT_SWITCH, AgainSteps
 from ndf.domains.relay.wrapper_answer import AnswerSteps
@@ -65,7 +64,6 @@ from ndf.domains.relay.wrapper_busy import _BUSY_ALLOW, BusySteps
 from ndf.domains.relay.wrapper_fetch import FetchSteps
 from ndf.domains.relay.wrapper_guard import GuardSteps
 from ndf.domains.relay.wrapper_launch import LAUNCH_FAILED, SPUN, STOP_REASON, Ended, FreshFetch, Halt, Launched, LaunchSteps
-from ndf.domains.relay import wrapper_notice
 from ndf.domains.relay.wrapper_stop import StopSteps
 from ndf.domains.relay.wrapper_update import NO_UPDATE_REASON, UpdateSteps  # noqa: F401 NO_UPDATE_REASON は今の名前で引ける
 
@@ -102,7 +100,7 @@ class Settings:
 
     `args` はすべてのセッションに付ける引数、`first_args` は最初のセグメントだけに付ける引数（`claude_args`）。
     `first_session` は最初のセグメントのセッション ID（`first_resume` が真なら `--resume` で続ける。無ければ新しい ID）。
-    `ask_plan` は計画のレーンの質問を計画のリクエストとして載せる手（`lane_question.plan_asker`。計画のレーンでなければ None）。
+    `ask_plan` は計画のレーンの質問を計画のリクエストとして載せる手（質問のファイル → 載せられなかった理由。載せたら空。None なら載せない）。
     `update` は新しいセッションで始める前にプラグインを更新する手、`confirm` は同じ会話を続ける前に起動先を確かめる手
     （`plugin_update.Updater`。None なら呼ばない。#3812）。
     `cwd_lost` は設定を作るときに作業ディレクトリを読めなかったときの表示の文字列（None でなければ起動しない。#3842）。
@@ -124,7 +122,7 @@ class Settings:
     context_limit: int
     need: account_decide.Need  # 直接対話の会話 1 本の見込みの量（`relay.launch-need` の talk。#5933）
     transcript_bytes: int
-    ask_plan: Optional[AskPlan] = None
+    ask_plan: Optional[Callable[[Path], str]] = None
     first_args: tuple[str, ...] = ()
     first_session: Optional[str] = None
     first_resume: bool = False
@@ -881,9 +879,8 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
             raise RuntimeError("セグメントがまだ始まっていない")
         return self.section
 
-    def _write_state(self, state: str, reason: str, stall: Optional[str] = None, *, notify: bool = True) -> None:
-        """`wrapper.json` に状態と理由を書く。`stall` は止まりの原因（質問の止まりは `ask`。#4304）。
-        `notify` が偽なら、止まりの知らせを送らない（要求を取ったことだけを書き足すとき）。"""
+    def _write_state(self, state: str, reason: str, stall: Optional[str] = None) -> None:
+        """`wrapper.json` に状態と理由を書く。`stall` は止まりの原因（質問の止まりは `ask`。#4304）。"""
         sec = self.section
         # 回答を入力すると同じセグメントのまま子を起動し直すので、子の pid も書き直しの判定に含める（#5151）
         grand = getattr(sec.child, "pid", None) if sec else None
@@ -915,8 +912,6 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
                 "transcript": self._recorded_transcript(sec) if sec else None,
             },
         )
-        if notify and state == "stalled" and (failed := wrapper_notice.stall(self.s.environ, self.s.version, reason)):
-            self._log({"kind": "organizer_notice", "ok": False, "reason": failed})
 
     def _note_taking(self, tool_use_id: str, attempt: str) -> None:
         """要求を取った回答の質問と試行の ID を、今の状態と理由のまま `wrapper.json` の `taking` に書く（排他の中で呼ぶ。#5151）。
@@ -925,7 +920,7 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
         self.taking = {"tool_use_id": tool_use_id, "attempt": attempt}
         state, reason, stall = (last[0], last[1], last[3]) if last else ("running", "", None)
         try:
-            self._write_state(state, reason, stall, notify=False)
+            self._write_state(state, reason, stall)
         except OSError:
             self.taking, self.last_state = before, None
             raise

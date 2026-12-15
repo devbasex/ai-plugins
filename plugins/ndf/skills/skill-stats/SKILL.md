@@ -8,8 +8,7 @@ allowed-tools:
 
 # Skill 利用統計スキル
 
-Claude Code の会話の記録（`~/.claude/projects/<プロジェクト>/*.jsonl`）を AI が `jq` で読み、NDF の Skill の利用統計と、
-3 層（conductor / supervisor / worker）の context window の使い方を数える。11 系にこの集計のサブコマンドは無い。
+Claude Code の会話の記録（`~/.claude/projects/<プロジェクト>/*.jsonl`）を AI が `jq` で読み、NDF の Skill の利用統計を数える。
 **ローカルの記録を読むだけで、外へ送らない。** 出すのは数値と Skill の名前だけで、プロンプト・応答の本文・ファイルのパスを出さない。
 
 ## 用途
@@ -17,7 +16,6 @@ Claude Code の会話の記録（`~/.claude/projects/<プロジェクト>/*.json
 - どの Skill がよく呼び出されているか把握する
 - 呼び出されるべきだったのに呼ばれなかった Skill を見つける
 - Skill の description と triggers の網羅性を直す材料にする
-- 振り返りで、層ごとの固定費と実作業を測る（`retrospective` の「context window」）
 
 ## 引数
 
@@ -26,13 +24,10 @@ Claude Code の会話の記録（`~/.claude/projects/<プロジェクト>/*.json
 | 期間（`--days N` / `--from <日付>` / `--to <日付>`） | 数える記録の `timestamp` の範囲 | 直近 90 日 |
 | `--skill <語>` | Skill の名前の部分一致で絞る | なし |
 | `--project <語>` | プロジェクトのディレクトリ名の部分一致で絞る | すべて |
-| `--agents --session <ID>` | 3 層の context window を測る（繰り返すと 1 つの表にまとめる） | なし |
-| `--window-limit <トークン>` | `--agents` の `割る候補` の上限 | 200000 |
 
 ```
 /ndf:skill-stats                                    # 直近 90 日の全プロジェクト
 /ndf:skill-stats --days 30 --project <プロジェクト>
-/ndf:skill-stats --agents --session <conductor のセッション>
 ```
 
 ## 呼び出しを数える
@@ -82,43 +77,6 @@ jq -r --arg w '<語>' '
 - **高い (80%+)**: description と triggers が適切で、該当文脈で正しく起動できている
 - **低い (< 30%)**: 語が広すぎて関係ない話題にマッチしているか、モデルが Skill を起動しにくい description になっている
 - **triggers が 0**: 語が利用者の入力に出ていない。使われていないか、語の見直しが要る
-
-## 3 層の context window の測定
-
-`--agents` は、conductor の `<セッション>.jsonl` と `<セッション>/subagents/agent-<識別子>.jsonl` を記録ごとに読む。
-層は同じ名前の `.meta.json` の `agentType`（`ndf:supervisor` / `ndf:worker`）で決め、`.meta.json` の無い記録は conductor とする。
-
-```bash
-cd ~/.claude/projects/<プロジェクト>
-S=<セッション>
-for f in "$S.jsonl" "$S"/subagents/agent-*.jsonl; do
-  m="${f%.jsonl}.meta.json"
-  layer=$( [ -f "$m" ] && jq -r '.agentType' "$m" || echo conductor )
-  jq -s -c --arg layer "$layer" '
-    [.[] | select(.type == "assistant" and .message.model != "<synthetic>" and .message.usage != null)
-         | {id: .message.id, t: (.message.usage | .input_tokens + .cache_read_input_tokens + .cache_creation_input_tokens)}]
-    | if length == 0 then empty else
-      {layer: $layer, fixed: .[0].t, peak: (map(.t) | max), work: ((map(.t) | max) - .[0].t), responses: (map(.id) | unique | length)} end' "$f"
-done
-```
-
-| 語 | 意味 |
-| --- | --- |
-| 固定費（`fixed`） | 作業を始める前に既に埋まっている量。合成でない最初の応答の入力トークン（`input_tokens` + `cache_read_input_tokens` + `cache_creation_input_tokens`） |
-| ピーク使用量（`peak`） | 応答ごとの同じ合計の最大 |
-| 実作業（`work`） | ピーク使用量 − 固定費 |
-| 応答数（`responses`） | 合成でない応答の `message.id` の異なる数 |
-
-記録ごとの行から、AI が層ごとの件数・固定費と実作業の合計と中央値をまとめ、次の目印を付ける。
-
-| 目印 | 条件 |
-| --- | --- |
-| `束ねる候補` | **supervisor にだけ付く。** 実作業が同じ記録の固定費を下回った記録が過半数。フェーズ（`.meta.json` の `description`）が `設計` のものには付けない |
-| `割る候補` | ピーク使用量が上限を超えた。上限は `--window-limit` で渡せばその値、無ければ 200000 |
-| `worker を使いすぎ` | supervisor と配下の worker の固定費の合計が、その supervisor の実作業を上回った |
-
-**判定は記録ごとの比で行う。** 中央値どうしを比べないため、固定費の水準が違うセッションをまとめても判定の意味は変わらない。
-応答が 3 に満たない記録は目印の判定から外し、合計には含める。
 
 ## 前提条件
 

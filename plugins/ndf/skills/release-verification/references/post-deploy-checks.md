@@ -140,18 +140,3 @@ echo "確かめた $checked 件 / 失敗 $failed 件"
 5. キューとワーカーを持つアプリでは、Web とワーカーのイメージのタグ、キューの滞留、失敗したジョブと DLQ の件数を基盤の
    コマンドで読む
 6. 1 項目も確かめられなければ、合格と書かず不合格にする
-
-## `pace.json` の `auto.verify` から呼ぶ
-
-進め方 `auto`（`fast` も同じ）で導入の確認を打つコマンドは、`.ndf/pace.json` の `<進め方>.verify` に書く。
-サービスのリポジトリでは、写したテンプレートを指す。
-
-```json
-{
-  "version": 1,
-  "auto": {"verify": "bash scripts/post-deploy-check.sh"},
-  "fast": {"verify": "bash scripts/post-deploy-check.sh"}
-}
-```
-
-終了コードが 0 でなければ導入の確認は通らず、リリース後テストは不合格になる。確かめる対象が 0 件のテンプレートも通らない。

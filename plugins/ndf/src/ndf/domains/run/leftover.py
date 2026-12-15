@@ -12,9 +12,8 @@ import re
 from collections.abc import Mapping
 from typing import Any, Optional
 
-from ndf.core.plan import inputs_decide
+from ndf.core import issue_sections
 from ndf.domains.run.outside import NO_COMMENTS
-from ndf.progress import records
 
 # 記録と進み具合の行の項目の名前: 残りにコードの作業があるか・PR を書いた時点の Issue の条件のハッシュ値
 CODE, CONDITIONS = "unmet_code", "conditions"
@@ -22,8 +21,10 @@ CODE, CONDITIONS = "unmet_code", "conditions"
 _HEAD = "満たしていない受け入れ条件（Issue は開いたまま残す）:"
 _LIST = re.compile(rf"^{re.escape(_HEAD)}\n((?:- .*(?:\n|\Z))+)", re.MULTILINE)
 _MARK = re.compile(r"<!-- ndf-run: code=(yes|no) conditions=([0-9a-f]+) -->")
+# 進み具合を書く Issue の本文の見出し
+PROGRESS_SECTION = "## 進行"
 # 残りの確かめが済んだことを人か AI が書く、Issue の本文の見出し `## 進行` の中身（#5906）
-_PROGRESS = re.compile(rf"^{re.escape(records.ISSUE_SECTION)}[ \t]*\n(.*?)(?=^## |\Z)", re.MULTILINE | re.DOTALL)
+_PROGRESS = re.compile(rf"^{re.escape(PROGRESS_SECTION)}[ \t]*\n(.*?)(?=^## |\Z)", re.MULTILINE | re.DOTALL)
 
 
 def progress_of(body: Optional[str]) -> Optional[str]:
@@ -35,7 +36,7 @@ def progress_of(body: Optional[str]) -> Optional[str]:
 def conditions_hash(body: str) -> str:
     """Issue の本文の受け入れ条件と `## 進行` のハッシュ値。チェックの有無とほかの章の追記では変わらない。"""
     text = body.removesuffix(NO_COMMENTS)  # `Outside.issue` が足した決まりは Issue に書かれた文でない
-    blocks = [" ".join(block.split()) for block in inputs_decide.criteria_blocks(text)]
+    blocks = [" ".join(block.split()) for block in issue_sections.criteria_blocks(text)]
     return hashlib.sha256(json.dumps([blocks, progress_of(text)], ensure_ascii=False).encode()).hexdigest()[:16]
 
 

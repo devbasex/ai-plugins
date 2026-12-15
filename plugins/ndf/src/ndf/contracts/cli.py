@@ -42,7 +42,7 @@ def _collect_errors(errs: list[str], fn: Callable[[], list[str]]) -> None:
 def check_all() -> list[str]:
     """コントラクトの表（事実の表・停止理由の表・上限の設定・スキーマ・コントラクトのバージョン）の誤りを並べる。空なら通る。"""
     errs: list[str] = []
-    for name in ("result", "causes", "limits", "release-verification", "route-chosen", "version", "project-workflow"):
+    for name in ("result", "causes", "limits", "release-verification", "version"):
         _collect(errs, lambda name=name: contracts.schema_errors({}, contracts.schema_path(name)))
     policies = _collect(errs, limits.table)
     policy_names = set(policies) if policies is not None else None

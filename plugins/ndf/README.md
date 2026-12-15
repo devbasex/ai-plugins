@@ -9,8 +9,8 @@ Codex の 2 つです。Kiro CLI と agy へは配らず、cross-review / cross-
 
 | ランタイム | 公開 Skill | マニフェスト |
 | --- | --- | --- |
-| Claude Code | 50 個 | `.claude-plugin/plugin.json` |
-| Codex | 46 個 | `.codex-plugin/plugin.json` |
+| Claude Code | 49 個 | `.claude-plugin/plugin.json` |
+| Codex | 45 個 | `.codex-plugin/plugin.json` |
 
 Skill と hook が呼ぶ処理は、すべて 1 つのエントリポイント `bin/ndf` のサブコマンドです（下の「ndf コマンド」）。
 
@@ -22,10 +22,10 @@ plugins/ndf/
 ├── .codex-plugin/plugin.json    # Codex のマニフェスト（manifests/skills.json から作る）
 ├── bin/ndf                      # サブコマンドのエントリポイント（ndf <サブコマンド>）
 ├── bin/ndf-claude               # NDF を読み込んだ claude の起動
-├── skills/                      # 配る Skill の唯一の実体（50 個）
+├── skills/                      # 配る Skill の唯一の実体（49 個）
 ├── skills/AUTHORING.md          # Skill 執筆の規約
 ├── manifests/skills.json        # Skill ごとの配るランタイムの表
-├── agents/                      # Claude Code のサブエージェント定義（専門 8 個と、3 層の定義 3 個（supervisor 2・worker 1））
+├── agents/                      # Claude Code のサブエージェント定義（専門 8 個）
 ├── hooks/claude.json            # Claude Code の hook の登録
 ├── hooks/codex.json             # Codex の hook の登録
 ├── contracts/                   # 設定と入出力のスキーマ・guard と上限の表
@@ -56,6 +56,12 @@ plugins/ndf/
 codex plugin marketplace add https://github.com/devbasex/ai-plugins
 codex plugin add ndf@ai-plugins
 ```
+
+### コンテナで動かすとき（再起動の後も `ndf queue`・`ndf run` を続ける）
+
+コンテナを作り直した後も止まった工程から続けるには、状態の保存先（`NDF_STATE_HOME`）を永続化し、マシンの名前（`NDF_MACHINE`）を
+固定します。何をどう扱うかと、GitHub の側で用意する保護（`ndf project protect`）は [NDF の前提](docs/prerequisites.md) の
+「マシン（コンテナ）の前提」と「GitHub の側の前提」にあります。
 
 ## 更新情報
 
@@ -101,6 +107,7 @@ Codex では `"${CODEX_HOME:-$HOME/.codex}"/plugins/cache/*/ndf/` の下の、�
 | `hooks` | hook の計測（`stats`）・予算の検査（`check-budget`）・登録の生成（`render`） |
 | `contracts` | 設定と入出力の表の検査（`check`）・結果 JSON の出力（`emit`） |
 | `settings` | 利用先の設定を新しいキーへ書き換える（`migrate`） |
+| `project` | プロジェクトの設定（`.ndf/project.json`）とブランチ戦略の作成。導入の後に `protect` で GitHub の保護（ruleset）を作る（手順は [project-analysis.md](skills/development-workflow/references/project-analysis.md) の「GitHub の保護を作る」） |
 
 ## Hooks
 
@@ -154,7 +161,7 @@ NDF の記録のうち機械だけが読むものは、メインディレクト�
 - 追跡しないフォルダは、NDF が用意するときに `*` だけの `.gitignore` を中に置いて無視させます。根の `.gitignore` と
   `info/exclude` への登録は不要です
 - **`.ndf/` の下の追跡しないディレクトリ（`.ndf/var/`・`.ndf/notes/` など）は、`git clean -fdx` で消えます。**
-  消えるのは NDF の進行中のスプリントの記録だけではありません。`.ndf/var/worktree-trash/` に退避した利用者のファイル
+  消えるのは NDF の進行中の作業の記録だけではありません。`.ndf/var/worktree-trash/` に退避した利用者のファイル
   （`.env` や未追跡のメモ。Git に無いので戻せません）と、`.ndf/var/testenv-env/` に置いた資格情報も消えます。
   打つ前に、必要なものを別の場所へ写してください
 - `.gitignore` の `*` は git にしか効きません。リポジトリのディレクトリを丸ごと読むツール（`docker build .`・
@@ -241,14 +248,14 @@ agy models   # 認証確認
 ```text
 $CODEX_HOME/plugins/cache/<marketplace>/<plugin>/<version>/skills/<skill>/SKILL.md
 # 既定 ($CODEX_HOME=~/.codex) の例:
-# ~/.codex/plugins/cache/ai-plugins/ndf/12.3.3/skills/deploy/SKILL.md
+# ~/.codex/plugins/cache/ai-plugins/ndf/12.3.8/skills/deploy/SKILL.md
 ```
 
 実体のパスは `codex plugin list` で確かめます。
 
 ```bash
 codex plugin list | grep 'ndf@ai-plugins'
-# => ndf@ai-plugins  installed, enabled  12.3.3  <path>
+# => ndf@ai-plugins  installed, enabled  12.3.8  <path>
 ```
 
 Claude Code では `disable-model-invocation: true` と `/ndf:deploy` のスラッシュコマンドで同じ役割を果たします。

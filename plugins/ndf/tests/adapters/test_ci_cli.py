@@ -363,7 +363,7 @@ def _cli_merge_refuses_a_head_other_than_the_reviewed_one(monkeypatch, capsys, l
     assert merged == []
 
 
-# --- ndf ci merge・ask・answer の本番チャネルの判定と承認の証跡（#4409） ---
+# --- ndf ci merge の本番チャネルの判定と承認の証跡（#4409） ---
 
 from ndf.core import merge_approval  # noqa: E402
 
@@ -580,102 +580,6 @@ def _merge_reads_no_checks_for_a_merged_or_moved_pr(monkeypatch, capsys, last_re
     assert hub.checked == [] and hub.merged == []
 
 
-def _ask_writes_the_presented_target_and_material(monkeypatch, capsys, last_result, tmp_path, text, production):
-    """受け入れ条件 6: ndf ci ask の承認資料は、判定が automatic・unset・unknown のときだけ本番へ反映され得る行を持つ。"""
-    _use(monkeypatch, merge_hub.MergeHub(files={"main": (text, "c1")}))
-    out_file = tmp_path / "presented-merge-gate.json"
-    assert ci_cli.main(["ask", "--branch", "sprint/x", "--presented-out", str(out_file)]) == 10
-    found = _out(capsys, last_result)
-    assert json.loads(out_file.read_text(encoding="utf-8"))["presented_id"] == found["metrics"]["presented_id"]
-    assert (ci_cli.PRODUCTION_LINE in out_file.with_suffix(".md").read_text(encoding="utf-8")) is production
-
-
-def _ask_with_a_md_out_keeps_the_target_apart_from_the_material(monkeypatch, capsys, last_result, tmp_path):
-    """r1-6: `--presented-out` が `.md` でも、承認の対象を資料で上書きせず、資料のシンボリックリンクの参照先も書き換えない。"""
-    _use(monkeypatch, merge_hub.MergeHub())
-    out_file = tmp_path / "approval.md"
-    kept = tmp_path / "kept.md"
-    kept.write_text("残す\n", encoding="utf-8")
-    ci_cli.material_beside(out_file).symlink_to(kept)
-    assert ci_cli.main(["ask", "--branch", "sprint/x", "--presented-out", str(out_file)]) == 10
-    found = _out(capsys, last_result)
-    assert json.loads(out_file.read_text(encoding="utf-8"))["presented_id"] == found["metrics"]["presented_id"]
-    assert found["presentation_path"] == str(ci_cli.material_beside(out_file)) != str(out_file)
-    assert ci_cli.PRODUCTION_LINE in ci_cli.material_beside(out_file).read_text(encoding="utf-8")
-    assert kept.read_text(encoding="utf-8") == "残す\n"
-
-
-def _ask_stops_when_the_presented_file_cannot_be_written(monkeypatch, capsys, last_result, tmp_path):
-    _use(monkeypatch, merge_hub.MergeHub())
-    blocker = tmp_path / "file"
-    blocker.write_text("x", encoding="utf-8")
-    assert ci_cli.main(["ask", "--branch", "sprint/x", "--presented-out", str(blocker / "p.json")]) == causes.exit_code("precondition")
-
-
-def _asked(monkeypatch, capsys, last_result, tmp_path, hub: merge_hub.MergeHub) -> tuple[Path, str]:
-    out_file = tmp_path / "presented-merge.json"
-    assert ci_cli.main(["merge", "--branch", "sprint/x", "--presented-out", str(out_file)]) == 10
-    return out_file, _out(capsys, last_result)["metrics"]["presented_id"]
-
-
-def _record(tmp_path: Path, presented_id: str | None, by: str = "human", answer: str = "approved") -> Path:
-    path = tmp_path / "answer-records" / "merge.json"
-    path.parent.mkdir(exist_ok=True)
-    body = {"step": "merge", "answer": answer, "by": by, "at": "t", "run": "run-1", "presented_id": presented_id}
-    path.write_text(json.dumps(body), encoding="utf-8")
-    return path
-
-
-def _answer_args(record: Path, presented: Path) -> list[str]:
-    return ["answer", "--branch", "sprint/x", "--answer-record", str(record), "--presented", str(presented)]
-
-
-def _answer_writes_the_trail_once_and_merge_follows_it(monkeypatch, capsys, last_result, tmp_path, answer):
-    """受け入れ条件 4・5: 承認待ちの後の回答の記録から証跡を書き、承認なら続く merge がマージする。2 回打っても投稿は 1 回。"""
-    hub = _use(monkeypatch, merge_hub.MergeHub())
-    presented, presented_id = _asked(monkeypatch, capsys, last_result, tmp_path, hub)
-    record = _record(tmp_path, presented_id, answer=answer)
-    assert ci_cli.main(_answer_args(record, presented)) == 0
-    assert ci_cli.main(_answer_args(record, presented)) == 0
-    assert hub.calls.count("post_comment") == 1
-    capsys.readouterr()
-    code = ci_cli.main(["merge", "--branch", "sprint/x", "--presented-out", str(presented)])
-    assert (hub.merged == [7]) is (answer == "approved")
-    assert code == (0 if answer == "approved" else 10)
-
-
-def _answer_refuses_without_writing(monkeypatch, capsys, last_result, tmp_path, case):
-    """受け入れ条件 5: 回答の記録を経ない・利用者でない・提示と結び付かない・質問の後に変わった回答は、証跡を書かずに refused。"""
-    hub = _use(monkeypatch, merge_hub.MergeHub())
-    presented, presented_id = _asked(monkeypatch, capsys, last_result, tmp_path, hub)
-    by = {"conductor": "conductor", "organizer": "organizer", "no-by": None}.get(case, "human")
-    pid = {"other-id": "x" * 32, "no-id": None}.get(case, presented_id)
-    record = _record(tmp_path, pid, by=by)  # type: ignore[arg-type]
-    if case == "no-record":
-        record.unlink()
-    if case == "moved-head":
-        hub.pulls_of[7] = merge_hub.pull(head=merge_hub.OTHER)
-    if case == "moved-base":
-        hub.pulls_of[7] = merge_hub.pull(base="release")
-    if case == "moved-production":
-        # r3-3: 質問の後にマージ先の設定が手で反映する形へ変わり、本番へ反映されるかが提示と違う
-        hub.files["main"] = (merge_hub.project_text(merge_hub.strategy(deliveries="manual")), "c2")
-    assert ci_cli.main(_answer_args(record, presented)) == causes.exit_code("refused")
-    assert "post_comment" not in hub.calls
-
-
-def _a_new_presentation_refuses_the_answer_to_the_old_one(monkeypatch, capsys, last_result, tmp_path):
-    """受け入れ条件 5（提示と回答の結び付き）: 流し直しで提示が置き換わると、前の提示への回答では書かない。"""
-    hub = _use(monkeypatch, merge_hub.MergeHub())
-    presented, first = _asked(monkeypatch, capsys, last_result, tmp_path, hub)
-    record = _record(tmp_path, first)
-    hub.pulls_of[7] = merge_hub.pull(head=merge_hub.OTHER)
-    _use(monkeypatch, hub, head=merge_hub.OTHER)
-    _asked(monkeypatch, capsys, last_result, tmp_path, hub)
-    assert ci_cli.main(_answer_args(record, presented)) == causes.exit_code("refused")
-    assert "post_comment" not in hub.calls
-
-
 @pytest.mark.parametrize(
     scenes.ARGS,
     [
@@ -789,47 +693,10 @@ def _a_new_presentation_refuses_the_answer_to_the_old_one(monkeypatch, capsys, l
             scenes.scene(_merge_reads_no_checks_for_a_merged_or_moved_pr, id=f"merge_reads_no_checks-{label}", merged=v)
             for label, v in (("merged", True), ("moved", False))
         ],
-        *[
-            scenes.scene(
-                _ask_writes_the_presented_target_and_material,
-                id=f"ask_writes_the_presented_target_and_material-{label}",
-                **dict(zip(("text", "production"), v)),
-            )
-            for label, v in zip(
-                ["automatic", "unset", "no-config-file", "manual"],
-                [
-                    (merge_hub.project_text(merge_hub.strategy(deliveries="auto")), True),
-                    (merge_hub.project_text(merge_hub.strategy(deliveries=None, cd=None)), True),
-                    (None, True),
-                    (merge_hub.project_text(merge_hub.strategy(deliveries="manual")), False),
-                ],
-                strict=True,
-            )
-        ],
-        scenes.scene(
-            _ask_with_a_md_out_keeps_the_target_apart_from_the_material,
-            id="ask_with_a_md_out_keeps_the_target_apart_from_the_material",
-        ),
-        scenes.scene(_ask_stops_when_the_presented_file_cannot_be_written, id="ask_stops_when_the_presented_file_cannot_be_written"),
-        *[
-            scenes.scene(
-                _answer_writes_the_trail_once_and_merge_follows_it,
-                id=scenes.label("answer_writes_the_trail_once_and_merge_follows_it", i, (v,)),
-                answer=v,
-            )
-            for i, v in enumerate(["approved", "rejected"])
-        ],
-        *[
-            scenes.scene(_answer_refuses_without_writing, id=scenes.label("answer_refuses_without_writing", i, (v,)), case=v)
-            for i, v in enumerate(
-                ["no-record", "conductor", "organizer", "no-by", "other-id", "no-id", "moved-head", "moved-base", "moved-production"]
-            )
-        ],
-        scenes.scene(_a_new_presentation_refuses_the_answer_to_the_old_one, id="a_new_presentation_refuses_the_answer_to_the_old_one"),
     ],
 )
 def test_production_merge_scenes(request, scene, values):
-    """ndf ci merge・ask・answer の本番チャネルの判定と承認の証跡の場面（#4409）。"""
+    """ndf ci merge の本番チャネルの判定と承認の証跡の場面（#4409）。"""
     scenes.play(request, scene, values)
 
 

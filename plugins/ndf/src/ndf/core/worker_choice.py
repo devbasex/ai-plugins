@@ -2,7 +2,7 @@
 
 - 値は会話の最初に、差し込まれた値を選ぶ処理（`claude_choice.pick_values`）で選ぶ。差し込みが無ければ値を選ばずに起動する
 - 単位は `--unit` か `NDF_UNIT_ID`、引き上げの理由は `NDF_RETRY_CAUSE`、費用を負う割り付け ID は手戻りの作業
-  （`model.CHECK_FIXES`）だけが `NDF_CHARGE_TO` から受ける。ほかは子の環境から外す。空の値は無いとみなす
+  （`CHECK_FIXES`）だけが `NDF_CHARGE_TO` から受ける。ほかは子の環境から外す。空の値は無いとみなす
 - 子の環境の `CLAUDE_CODE_EFFORT_LEVEL` は会話の最初の起動の扱いに固定する（引き継いだなら最初の値、ほかは外す）。中断の間に
   利用者が変数を変えても、再開は最初の起動と同じ値で動く（設計書の「同じ会話を続ける起動」）
 - 子ごとの終わり方（`outcome`）は結果ファイルの status、無ければ `no_result`、起動の失敗と読めない結果ファイルは `unknown`
@@ -19,7 +19,9 @@ from ndf import identity
 from ndf.adapters import claude, claude_choice
 from ndf.contracts import worker_paths
 from ndf.contracts.exit_codes import STATUSES
-from ndf.core.plan import model
+
+# テストと CI の失敗を直す作業。費用を実装の割り付けに手戻りとして負わせる（#2944）
+CHECK_FIXES = frozenset({"fix", "ci-fix", "lint-fix"})
 
 
 def _nonempty(name: str, environ: Mapping[str, str]) -> Optional[str]:
@@ -33,8 +35,8 @@ def choice_inputs(
 ) -> dict[str, Optional[str]]:
     """値を選ぶ手がかり（`Handoff` の `unit`・`mode`・`retry`・`charge_to`）。引数の単位が環境変数より先に効く。"""
     env = os.environ if environ is None else environ
-    charge = _nonempty(identity.env_name("charge-to"), env) if kind in model.CHECK_FIXES else None
-    held, retry = _nonempty(identity.env_name("unit-id"), env), _nonempty(model.retry_cause_env(), env)
+    charge = _nonempty(identity.env_name("charge-to"), env) if kind in CHECK_FIXES else None
+    held, retry = _nonempty(identity.env_name("unit-id"), env), _nonempty(identity.env_name("retry-cause"), env)
     return {"unit": held if unit is None or unit == "" else unit, "mode": mode, "retry": retry, "charge_to": charge}
 
 

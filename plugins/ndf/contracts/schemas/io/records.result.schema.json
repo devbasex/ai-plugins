@@ -42,31 +42,20 @@
           "additionalProperties": false,
           "required": ["head", "base", "title_sha256", "body_sha256"],
           "properties": {
-            "head": {"type": "string"},
-            "base": {"type": "string"},
-            "title_sha256": {"type": "string"},
-            "body_sha256": {"type": "string"}
+            "head": {
+              "type": "string"
+            },
+            "base": {
+              "type": "string"
+            },
+            "title_sha256": {
+              "type": "string"
+            },
+            "body_sha256": {
+              "type": "string"
+            }
           },
           "description": "記録と照らした PR の HEAD・マージ先・題と本文の sha256（本文が無い PR は空文字で計算する）。同じ 1 回の取得の値（reading check）"
-        },
-        "list": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{32}$",
-          "description": "人に聞く一覧の識別子（issues propose・answer）。回答を記録するときに --list で渡す"
-        },
-        "sha256": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$",
-          "description": "一覧のファイルの SHA-256（issues propose・answer）。質問に添え、回答を記録するときに --sha256 で渡す"
-        },
-        "seqs": {
-          "type": "array",
-          "items": {"type": "integer"},
-          "description": "記録した回答の事象の番号（issues answer）。同じ回答の再送なら前に記録した番号"
-        },
-        "machine_id": {
-          "type": "string",
-          "description": "完全な削除が止まった一覧のスプリント（issues cleanup --purge が止まったとき）。もう一度実行するコマンドはこのスプリントを指す"
         }
       }
     },
@@ -90,10 +79,7 @@
             "description": "意味の説明に残った廃止した語（glossary meanings）"
           },
           "lines": {
-            "type": [
-              "integer",
-              "array"
-            ],
+            "type": ["integer", "array"],
             "items": {
               "type": "integer"
             },
@@ -101,36 +87,11 @@
           },
           "path": {
             "type": "string",
-            "description": "書いた・今と違うファイルか、コミットに入れるパス（glossary render・spec）か、読めない行のある記録のパス（usage stop・mvv signals・mvv gate）か、要求仕様書のパス（requirements show・stamp）"
+            "description": "書いた・今と違うファイルか、コミットに入れるパス（glossary render・spec）か、読めない行のある記録のパス（usage stop・mvv signals・mvv gate）か、残っている文書・参照のパス（issues check）"
           },
           "reason": {
             "type": "string",
-            "description": "語を決められない理由（spec）か、記録・判定の理由（cleanup-stage・close-check・close-release）か、旧い形の glob を拾った理由（issues check）か、移さずに残した理由（issues migrate。conflict・undetermined・awaiting_approval・symlink・noreplace_unsupported。別のファイルシステムで移せないときも、移行を戻して noreplace_unsupported にする。参照を書き換えたファイルに利用者の変更があって手元へ反映しなかったときは user_changed、設定の書き換えに今の承認が無いときは settings_unapproved、承認があるのに --with-settings が無いときは with_settings、承認した後にバージョンごとの本文かリンクを直した後の本文が変わったときは rewrite_changed、用語集の参照の旧いパスを同じ文書だと確かめられないときは unrecorded）か、退避せずに残した・退避先に残した理由（issues cleanup）"
-          },
-          "source": {
-            "type": "string",
-            "enum": ["worktree", "history", "tree", "release"],
-            "description": "要求仕様書を読んだ先（requirements show）。作業場所・このブランチで消した要求仕様書の最後の内容・起点コミットのツリー・リリースしたバージョンの順"
-          },
-          "commit": {
-            "type": ["string", "null"],
-            "description": "要求仕様書を読んだコミット。作業場所のファイルなら null（requirements show）"
-          },
-          "criteria_digest": {
-            "type": "string",
-            "description": "要求仕様書の条件一覧のハッシュ値（requirements show・stamp）"
-          },
-          "body": {
-            "type": "string",
-            "description": "要求仕様書の本文（requirements show。--out を渡さないとき）"
-          },
-          "body_path": {
-            "type": "string",
-            "description": "本文を書いたファイルのパス（requirements show --out）"
-          },
-          "number": {
-            "type": "integer",
-            "description": "受け入れ条件の番号（requirements stamp）"
+            "description": "語を決められない理由（spec）か、記録・判定の理由（mvv）か、旧い形の glob を拾った理由（issues check）"
           },
           "files": {
             "type": "array",
@@ -168,10 +129,7 @@
             "description": "会話の記録のパス（usage stop）"
           },
           "usage": {
-            "type": [
-              "object",
-              "string"
-            ],
+            "type": ["object", "string"],
             "description": "使用量（読めなければ unknown）（usage stop・usage report）"
           },
           "since": {
@@ -195,10 +153,7 @@
             "description": "期間に閉じた課題の数（usage report）"
           },
           "mvv_version": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "description": "MVV の設定のバージョン（mvv signals・mvv answer）"
           },
           "version": {
@@ -232,35 +187,23 @@
             "description": "承認ゲートの回答の gate（mvv answer。回答の値のまま）"
           },
           "pr": {
-            "description": "PR の番号（cleanup-stage）か承認ゲートの回答の pr（mvv answer。回答の値のまま）"
-          },
-          "issue": {
-            "type": "integer",
-            "description": "課題の番号（cleanup-stage・close-check・close-release）か、要求仕様書の Issue の番号（requirements show・stamp）"
-          },
-          "result": {
-            "type": "string",
-            "description": "工程の記録の結果（cleanup-stage）か、Issue ごとの結果（close-release: closed・already_closed・not_closed・gate・reopened・failed）"
-          },
-          "closable": {
-            "type": "boolean",
-            "description": "閉じてよいか（close-check）"
+            "description": "承認ゲートの回答の pr（mvv answer。回答の値のまま）"
           },
           "name": {
             "type": "string",
-            "description": "確かめの名前（preflight）か、引継ぎ文書のファイル名（handoff list）か、指摘した行の「パス:行」（design check）か、不足したもの（design mock。ディレクトリ・PNG のパス・指した先）"
+            "description": "引継ぎ文書のファイル名（handoff list）か、指摘した行の「パス:行」（design check）"
           },
           "rule": {
             "type": "string",
-            "description": "指摘の規則（design check の unnamed_redline、design mock の screen_design_missing・screen_mock_missing・screen_mock_incomplete・screen_mock_unreferenced・screen_mock_broken）"
+            "description": "指摘の規則（design check の unnamed_redline）"
           },
           "text": {
             "type": "string",
-            "description": "指摘した行の文（design check）か、受け入れ条件の文（requirements stamp）"
+            "description": "指摘した行の文（design check）"
           },
           "status": {
             "type": ["string", "null"],
-            "description": "確かめの結果の status（preflight）か、引継ぎ文書の頭書きの状態（handoff list。頭書きに無ければ null）"
+            "description": "引継ぎ文書の頭書きの状態（handoff list。頭書きに無ければ null）"
           },
           "purpose": {
             "type": ["string", "null"],
@@ -277,21 +220,6 @@
           "issues": {
             "type": ["array", "null"],
             "description": "引継ぎ文書の頭書きの関係する Issue（handoff list。無いか並びでなければ null）"
-          },
-          "summary": {
-            "type": "string",
-            "description": "確かめの結果の要約（preflight）"
-          },
-          "warnings": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "確かめの警告（preflight）"
-          },
-          "cause": {
-            "type": "object",
-            "description": "確かめが停止理由（preflight）"
           },
           "question_key": {
             "type": "string",
@@ -325,13 +253,15 @@
           },
           "category": {
             "type": "string",
-            "enum": ["old_layout", "old_reference", "stale_docs", "unreadable", "moved", "left", "quarantined", "restoring", "restored", "preserved", "held", "missing", "skipped", "purged"],
-            "description": "issues check・migrate・cleanup の行の種類。旧い形のファイル・用語集か対象パスの旧い形の参照・閉じた Issue の文書・開閉を読めなかった Issue の文書・移したファイル・移さずに残したファイル（check・migrate）。退避して確認した・元へ戻す途中で止まった・元へ戻した・どちらも消さずに保全した・条件が崩れて保留にした・見つからないか消したか確かめられない・退避せずに残した・完全に削除した（cleanup）"
+            "enum": ["old_layout", "old_reference", "stale_docs", "unreadable"],
+            "description": "issues check の行の種類。旧い形のファイル・用語集か対象パスの旧い形の参照・閉じた Issue の文書・開閉を読めなかった Issue の文書"
           },
           "numbers": {
             "type": "array",
-            "items": {"type": "integer"},
-            "description": "Issue の番号（issues check・migrate。ディレクトリの名前か旧い形のファイル名の番号）か、まとめ用のチケットの 1 行目にある元のチケットの番号（close-release。閉じていないので、直ったかを確かめてから閉じる）"
+            "items": {
+              "type": "integer"
+            },
+            "description": "Issue の番号（issues check。ディレクトリの名前か旧い形のファイル名の番号）"
           },
           "entries": {
             "type": "array",
@@ -340,11 +270,18 @@
               "additionalProperties": false,
               "required": ["path", "tracked", "glossary_terms"],
               "properties": {
-                "path": {"type": "string"},
-                "tracked": {"type": "boolean", "description": "Git が追跡しているか"},
+                "path": {
+                  "type": "string"
+                },
+                "tracked": {
+                  "type": "boolean",
+                  "description": "Git が追跡しているか"
+                },
                 "glossary_terms": {
                   "type": "array",
-                  "items": {"type": "string"},
+                  "items": {
+                    "type": "string"
+                  },
                   "description": "そのファイルを pending_source に持つ用語集の語"
                 }
               }
@@ -353,69 +290,7 @@
           },
           "root": {
             "type": "string",
-            "description": "行を見つけた作業場所（issues check・migrate・cleanup）"
-          },
-          "target": {
-            "type": "string",
-            "description": "移した先のパス（issues migrate）か、移す先・退避先のパス（issues propose・cleanup）"
-          },
-          "sha256": {
-            "type": "string",
-            "description": "一覧を作った時点のファイルの本文の SHA-256（issues propose）"
-          },
-          "before": {
-            "type": "string",
-            "description": "一覧の行のworktreeのバージョン（設定は書き換えるバージョン）の、書き換える前の本文の SHA-256（issues propose。worktreeに無いバージョンは省く）"
-          },
-          "after": {
-            "type": "string",
-            "description": "一覧の行のworktreeのバージョン（設定は書き換えるバージョン）の、相対リンク・対象パスを直した後の本文の SHA-256（issues propose）"
-          },
-          "index_before": {
-            "type": "string",
-            "description": "ステージした追加のインデックスのバージョンの、元の本文の SHA-256（issues propose。ステージしていなければ省く）"
-          },
-          "index_after": {
-            "type": "string",
-            "description": "ステージした追加のインデックスのバージョンの、相対リンクを直した後の本文の SHA-256（issues propose）"
-          },
-          "changes": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["before", "after"],
-              "properties": {
-                "line": {"type": "integer", "description": "変わるリンク先のある行の番号（1 始まり。移す文書）"},
-                "term": {"type": ["string", "null"], "description": "pending_source が変わる語（用語集の SSOT）"},
-                "before": {"description": "書き換える前のリンク先のパス・glob・pending_source（リンク先のクエリとアンカー、行のほかの本文は載せない）"},
-                "after": {"description": "書き換えた後のリンク先のパス・glob・pending_source"}
-              }
-            },
-            "description": "承認する人に見せる、書き換えで変わる箇所（issues propose）。移す文書はworktreeのバージョンのリンク先のパス、設定は対象パスの glob、用語集の SSOT は語ごとの pending_source"
-          },
-          "index_changes": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["line", "before", "after"],
-              "properties": {
-                "line": {"type": "integer"},
-                "before": {"type": "string"},
-                "after": {"type": "string"}
-              }
-            },
-            "description": "ステージした追加のインデックスのバージョンで変わるリンク先のパス（issues propose。ステージしていなければ省く）"
-          },
-          "condition": {
-            "type": "string",
-            "enum": ["closed_with_destination", "destination_only"],
-            "description": "片付けの行の候補の条件（issues propose）。パスから決まる。Issue の番号を持つ文書は Issue が閉じていて中身を移した先があること、持たない文書は中身を移した先があることだけ"
-          },
-          "restore": {"type": "string", "description": "退避先に残した文書を元のパスへ戻す手順（issues cleanup）"}, "detail": {"type": "string", "description": "チケットの開閉を読めずに残した行の、読めなかった理由と直し方（issues cleanup --purge）"}, "destination": {
-            "type": "string",
-            "description": "AI が確かめた、中身を移した先（issues propose）。確定仕様のパスか、このリポジトリの Issue・PR の URL"
+            "description": "行を見つけた作業場所（issues check）"
           }
         }
       }

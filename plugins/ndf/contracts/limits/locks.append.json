@@ -3,7 +3,6 @@
   "seconds": 5,
   "read_by": [
     "ndf.core.issue_body",
-    "ndf.domains.records.jsonl",
-    "ndf.progress.gate.asking"
+    "ndf.domains.records.jsonl"
   ]
 }

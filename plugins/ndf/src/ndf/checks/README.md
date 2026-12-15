@@ -80,7 +80,7 @@ data = os.environ.get("X", "")  # noqa: NDF502 利用者の入力: 未設定は�
 | 規則 | 違反と数えるもの |
 | --- | --- |
 | `lines` | 1,000 行を超えるコードのファイル（`.py` と `bin/`・`hooks/` のスクリプト）。ファイルは責務で分け、この上限は分け忘れを拾う安全網として使う。上限に合わせて切らない |
-| `layer` | 下の層が上の層を読む import。層は下から `ndf.contracts`・`ndf.adapters`・`ndf.core`・`ndf.progress`・`ndf.domains` |
+| `layer` | 下の層が上の層を読む import。層は下から `ndf.contracts`・`ndf.adapters`・`ndf.core`・`ndf.domains` |
 | `durable-boundary` | `ndf.core.durable` の外で `dbos` を読む import |
 | `decide-pure` | 名前が `_decide.py` で終わる判断のモジュールが、副作用のある部品（`os`・`subprocess`・`time`・`ndf.adapters` など）を読む import と、ファイルを触る呼び出し（`open`・`read_text`・`exists` など） |
 | `cycle` | import の輪。`src/` の下のモジュールを点、import を辺とする有向グラフの、2 つ以上のモジュールからなる強連結成分を 1 つの輪と数える。関数の中の import（遅延の import）も辺に入れる。輪ごとに 1 件で、辞書順の先頭のファイルに付ける |

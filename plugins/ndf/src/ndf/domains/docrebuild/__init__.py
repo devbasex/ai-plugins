@@ -8,5 +8,5 @@
 | `drive` | 殻: 起点を決め、差分を読み、worker を 1 回起動し、結果を確かめて結果 JSON を組む |
 | `cli` | サブコマンド `document-rebuild` |
 
-工程とモードから文書の種類を決める対応は呼ぶ側（`ndf.progress.rebuild_values`）が持ち、ここは `ndf.progress` を読まない。
+工程とモードから文書の種類を決める対応は呼ぶ側が持つ。
 """

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, NamedTuple, Optional
 
+from ndf.adapters.github_rules import PULL_REQUEST_RULE, QUEUE_RULE, REQUIRED_RULE
 from ndf.domains.project.items import obj
 
 Api = Callable[[str], tuple[Any, str]]
@@ -52,16 +53,14 @@ def _ruleset_facts(rules: list) -> RuleFacts:
     approvals = [
         obj(r.get("parameters")).get("required_approving_review_count")
         for r in rules
-        if isinstance(r, dict) and r.get("type") == "pull_request"
+        if isinstance(r, dict) and r.get("type") == PULL_REQUEST_RULE
     ]
     up_to_date = any(
-        isinstance(r, dict)
-        and r.get("type") == "required_status_checks"
-        and obj(r.get("parameters")).get("strict_required_status_checks_policy")
+        isinstance(r, dict) and r.get("type") == REQUIRED_RULE and obj(r.get("parameters")).get("strict_required_status_checks_policy")
         for r in rules
     )
     count = max((a for a in approvals if isinstance(a, int)), default=0)
-    return RuleFacts(True, count, "merge_queue" in kinds, bool(up_to_date))
+    return RuleFacts(True, count, QUEUE_RULE in kinds, bool(up_to_date))
 
 
 def _classic_facts(api: Api, branch: str) -> Optional[RuleFacts]:
@@ -74,7 +73,7 @@ def _classic_facts(api: Api, branch: str) -> Optional[RuleFacts]:
     if not isinstance(protection, dict):
         return None
     count = obj(protection.get("required_pull_request_reviews")).get("required_approving_review_count")
-    up_to_date = bool(obj(protection.get("required_status_checks")).get("strict"))
+    up_to_date = bool(obj(protection.get(REQUIRED_RULE)).get("strict"))
     return RuleFacts(True, count if isinstance(count, int) else 0, False, up_to_date)
 
 

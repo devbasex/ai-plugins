@@ -18,7 +18,7 @@ from typing import Iterator, Optional
 import pytest
 from ndf import process_group
 from ndf.adapters import claude
-from ndf.core.plan.files import write_json
+from ndf.core.json_files import write_json
 from ndf.domains.queue import world as world_mod
 from ndf.domains.run import advance, children, flow, halt, scratch
 from ndf.domains.run import cli as run_cli

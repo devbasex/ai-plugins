@@ -367,20 +367,6 @@
    ]
   },
   {
-   "id": "D10",
-   "path": "plugins/ndf/contracts/templates/params.json",
-   "words": [
-    "branch_flow",
-    "production_merge",
-    "base_branch",
-    "production_branch",
-    "promotion",
-    "dev_workflow",
-    "delivery",
-    "version_files"
-   ]
-  },
-  {
    "id": "D22",
    "path": "plugins/ndf/src/ndf/domains/worktree/ndf_settings.py",
    "words": [
@@ -605,34 +591,6 @@
    ]
   },
   {
-   "id": "D26",
-   "path": "plugins/ndf/src/ndf/core/route/__init__.py",
-   "words": [
-    "branch_flow",
-    "production_merge",
-    "base_branch",
-    "production_branch",
-    "promotion",
-    "dev_workflow",
-    "delivery",
-    "version_files"
-   ]
-  },
-  {
-   "id": "D26",
-   "path": "plugins/ndf/src/ndf/progress/command.py",
-   "words": [
-    "branch_flow",
-    "production_merge",
-    "base_branch",
-    "production_branch",
-    "promotion",
-    "dev_workflow",
-    "delivery",
-    "version_files"
-   ]
-  },
-  {
    "id": "D31",
    "path": "plugins/ndf/skills/worktree/references/ndf-settings.md",
    "words": [
@@ -743,20 +701,6 @@
    ]
   },
   {
-   "id": "D33-8",
-   "path": "plugins/ndf/skills/development-workflow/references/agent-layers.md",
-   "words": [
-    "branch_flow",
-    "production_merge",
-    "base_branch",
-    "production_branch",
-    "promotion",
-    "dev_workflow",
-    "delivery",
-    "version_files"
-   ]
-  },
-  {
    "id": "D33-9",
    "path": "plugins/ndf/skills/development-workflow/references/document-destinations.md",
    "words": [
@@ -773,62 +717,6 @@
   {
    "id": "D33-10",
    "path": "plugins/ndf/skills/development-workflow/references/glossary.md",
-   "words": [
-    "branch_flow",
-    "production_merge",
-    "base_branch",
-    "production_branch",
-    "promotion",
-    "dev_workflow",
-    "delivery",
-    "version_files"
-   ]
-  },
-  {
-   "id": "D33-11",
-   "path": "plugins/ndf/skills/development-workflow/references/loop.md",
-   "words": [
-    "branch_flow",
-    "production_merge",
-    "base_branch",
-    "production_branch",
-    "promotion",
-    "dev_workflow",
-    "delivery",
-    "version_files"
-   ]
-  },
-  {
-   "id": "D33-12",
-   "path": "plugins/ndf/skills/development-workflow/references/pace.md",
-   "words": [
-    "branch_flow",
-    "production_merge",
-    "base_branch",
-    "production_branch",
-    "promotion",
-    "dev_workflow",
-    "delivery",
-    "version_files"
-   ]
-  },
-  {
-   "id": "D33-13",
-   "path": "plugins/ndf/skills/development-workflow/references/parallel.md",
-   "words": [
-    "branch_flow",
-    "production_merge",
-    "base_branch",
-    "production_branch",
-    "promotion",
-    "dev_workflow",
-    "delivery",
-    "version_files"
-   ]
-  },
-  {
-   "id": "D33-14",
-   "path": "plugins/ndf/skills/development-workflow/references/parallel-work.md",
    "words": [
     "branch_flow",
     "production_merge",
@@ -1235,84 +1123,6 @@
     "branch_flow",
     "production_merge",
     "base_branch",
-    "promotion",
-    "dev_workflow",
-    "delivery",
-    "version_files"
-   ]
-  },
-  {
-   "id": "D37c-17",
-   "path": "plugins/ndf/tests/progress/lanes.py",
-   "words": [
-    "branch_flow",
-    "production_merge",
-    "base_branch",
-    "production_branch",
-    "promotion",
-    "dev_workflow",
-    "version_files"
-   ]
-  },
-  {
-   "id": "D37c-18",
-   "path": "plugins/ndf/tests/progress/test_definition.py",
-   "words": [
-    "branch_flow",
-    "production_merge",
-    "base_branch",
-    "production_branch",
-    "promotion",
-    "dev_workflow",
-    "version_files"
-   ]
-  },
-  {
-   "id": "D37c-19",
-   "path": "plugins/ndf/tests/progress/test_invoke.py",
-   "words": [
-    "branch_flow",
-    "production_merge",
-    "base_branch",
-    "production_branch",
-    "promotion",
-    "dev_workflow",
-    "version_files"
-   ]
-  },
-  {
-   "id": "D37c-20",
-   "path": "plugins/ndf/tests/progress/test_run.py",
-   "words": [
-    "branch_flow",
-    "production_merge",
-    "base_branch",
-    "promotion",
-    "dev_workflow",
-    "delivery",
-    "version_files"
-   ]
-  },
-  {
-   "id": "D37c-21",
-   "path": "plugins/ndf/tests/progress/test_sprint_templates.py",
-   "words": [
-    "branch_flow",
-    "production_merge",
-    "base_branch",
-    "production_branch",
-    "promotion",
-    "dev_workflow",
-    "version_files"
-   ]
-  },
-  {
-   "id": "D37c-22",
-   "path": "plugins/ndf/tests/route/test_cli.py",
-   "words": [
-    "branch_flow",
-    "production_merge",
-    "production_branch",
     "promotion",
     "dev_workflow",
     "delivery",

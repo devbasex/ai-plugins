@@ -6,25 +6,8 @@ Issue の記録の移行（`issues_migrate`・`issues_refs`）と承認した文
 
 from __future__ import annotations
 
-import os
-import tempfile
-from pathlib import Path
 
 from ndf.adapters.git import Git, GitError, mask_urls, nul_paths
-from ndf.adapters.git_isolated import scratch_index
-
-
-def index_entries(git: Git, *pathspecs: str) -> list[tuple[str, str, str, str]]:
-    """インデックスの `pathspecs` に当たるエントリの（モード・blob・ステージ・パス）を `git ls-files -s -z` の順に返す。git の起動は 1 回。
-
-    パスは `os.fsdecode` で読む。`pathspecs` は git へそのまま渡す（空ならインデックスの全体）。"""
-    out = []
-    for rec in git.run_bytes("ls-files", "-s", "-z", "--", *pathspecs).split(b"\0"):
-        if b"\t" in rec:
-            meta, path = rec.split(b"\t", 1)
-            mode, sha, stage = meta.decode().split(" ")
-            out.append((mode, sha, stage, os.fsdecode(path)))
-    return out
 
 
 def unmerged_entries(git: Git) -> dict[tuple[str, str], tuple[str, str]]:
@@ -36,18 +19,6 @@ def unmerged_entries(git: Git) -> dict[tuple[str, str], tuple[str, str]]:
             mode, oid, stage = meta.split()
             found[name, stage] = (mode, oid)
     return found
-
-
-def scratch_tree(git: Git, base: str, info: bytes, *options: str) -> str:
-    """一時のインデックスに `base` のツリーを読み、`info`（`update-index <options> --index-info` の入力）を当てた木の id。
-
-    `info` が空なら `update-index` を打たない。利用者のインデックスと作業場所には触れない。"""
-    with tempfile.TemporaryDirectory() as td:
-        scratch = scratch_index(git, Path(td) / "index")
-        scratch.run_bytes("read-tree", base)
-        if info:
-            scratch.run_bytes("update-index", *options, "--index-info", stdin=info)
-        return scratch.run_bytes("write-tree").decode().strip()
 
 
 def commit_tree(git: Git, tree: str, *parents: str, message: str) -> str:

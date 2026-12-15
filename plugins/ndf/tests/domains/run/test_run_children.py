@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 from ndf import process_group
 from ndf.adapters import claude
-from ndf.core.plan.files import write_json
+from ndf.core.json_files import write_json
 from ndf.domains.run import advance, children, flow
 from ndf.domains.run.outside import Outside
 
@@ -39,14 +39,6 @@ def _orphan(folder: Path, number: int) -> subprocess.Popen:
         {"pid": proc.pid, "host": socket.gethostname(), "started": 0},
     )
     return proc
-
-
-def test_検査のコマンドは動いている間だけ_Issue_の子として記録される(tmp_path: Path) -> None:
-    folder = tmp_path / "run"
-    with children.owned_by_issue(folder, 7):
-        out = Outside(tmp_path, "o/r", "Read").command(f"ls {children.issue_folder(folder, 7)}; exit 3", tmp_path, 30)
-    assert out is not None and children.SUFFIX in out
-    assert _records(folder, 7) == []
 
 
 def test_AI_は新しい組で起動し_組は呼び出しの間だけ記録される(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

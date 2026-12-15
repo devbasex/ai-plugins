@@ -86,9 +86,16 @@ class RemoteTags:
         return self._names
 
 
+TAGS_REFSPEC = "refs/tags/*:refs/tags/*"
+
+
 def fetch_tags(repo_git: git_mod.Git, remote: str) -> None:
-    """リモートのタグを手元へ取得する（強制しない。手元の同じ名前の別のタグとぶつかれば `GitError`）。"""
-    done = repo_git.attempt("fetch", "--quiet", "--tags", "--", remote)
+    """リモートのタグだけを手元へ取得する（強制しない。手元の同じ名前の別のタグとぶつかれば `GitError`）。
+
+    ブランチの追跡参照は更新しない。手元に残った古い追跡参照（`refs/remotes/<remote>/docs/x`）とリモートの
+    ブランチ（`docs`）の名前がぶつかっても、タグの取得は落ちない（#6141）。
+    """
+    done = repo_git.attempt("fetch", "--quiet", "--", remote, TAGS_REFSPEC)
     if done.returncode != 0:
         raise git_mod.GitError(f"{remote} のタグを取得できない（手元の同じ名前のタグを消すか合わせる）: {done.stderr.strip()}")
 

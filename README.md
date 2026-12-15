@@ -167,7 +167,7 @@ ndf queue --ask "#120 を承認する"   # 要望と承認を伝える
 
 | プラグイン名 | バージョン | できること | 詳細 |
 | --- | --- | --- | --- |
-| **ndf** | 12.3.3 | 開発の工程の Skill、専門のサブエージェントと実行主体（supervisor・worker）、hook、コマンド `ndf` | [README](./plugins/ndf/README.md) |
+| **ndf** | 12.3.8 | 開発の工程の Skill、専門のサブエージェント、hook、コマンド `ndf` | [README](./plugins/ndf/README.md) |
 | **playwright-kit** | 4.1.0 | Playwright による E2E テストの計画・スクリプトの作成・証跡のレポート | [README](./plugins/playwright-kit/README.md) |
 
 ndf に入るもの:
@@ -175,9 +175,9 @@ ndf に入るもの:
 | 部品 | 中身 |
 | --- | --- |
 | Skill | 下の「NDF の Skill の一覧」 |
-| サブエージェント（Claude Code） | 調査・データ分析・デバッグ・コードレビュー・CI/CD などの専門のエージェントと、工程を進める supervisor・worker（[agents/](./plugins/ndf/agents/)） |
+| サブエージェント（Claude Code） | 調査・データ分析・デバッグ・コードレビュー・CI/CD などの専門のエージェント（[agents/](./plugins/ndf/agents/)） |
 | hook | 本番への直接のマージを止める、文脈の上限で引継ぎへ切り替える、本文で承認を待つ応答を質問へ戻す、待ちを Slack へ知らせる、など（[plugins/ndf/README.md の「Hooks」](./plugins/ndf/README.md#hooks)） |
-| コマンド `ndf` | Skill と hook が呼ぶ処理のエントリポイント（`bin/ndf`）。プランの実行・待ち・マージ・リリースなどのサブコマンドを持つ |
+| コマンド `ndf` | Skill と hook が呼ぶ処理のエントリポイント（`bin/ndf`）。Issue を通す実行・待ち・マージ・リリースなどのサブコマンドを持つ |
 
 外部サービスへつなぐ MCP サーバーの設定のプラグインもあります（Claude Code / Codex 向け）。
 使うものだけを Install します（Claude Code なら `/plugin install <プラグイン名>@ai-plugins`）。
@@ -199,11 +199,11 @@ ndf に入るもの:
 
 ### NDF の Skill の一覧
 
-**NDFプラグイン v12.3.3** に入る Skill の数は、AI ツールごとに違います。
-Claude Code向け core 50個、Codex向け core 46個です（配る先は [manifests/skills.json](./plugins/ndf/manifests/skills.json) が決めます）。
-元Skills（50個）の内訳は次のとおりです。
+**NDFプラグイン v12.3.8** に入る Skill の数は、AI ツールごとに違います。
+Claude Code向け core 49個、Codex向け core 45個です（配る先は [manifests/skills.json](./plugins/ndf/manifests/skills.json) が決めます）。
+元Skills（49個）の内訳は次のとおりです。
   - Pull Request とレビュー (7): pr, pr-tests, fix, pr-review, cherry-pick-pr, deploy, merged
-  - 開発の進め方 (17): development-workflow, requirements-design, design, document-rebuild, document-sources, document-drafting, tdd-cycle, refactoring, quality-gates, release, release-verification, retrospective, out-of-scope, progress-tracking, backlog-refinement, layout-review, estimate
+  - 開発の進め方 (16): development-workflow, requirements-design, design, document-rebuild, document-sources, document-drafting, tdd-cycle, refactoring, quality-gates, release, release-verification, retrospective, out-of-scope, backlog-refinement, layout-review, estimate
   - 原則と書き方 (11): ndf-policies, implementation-plan, plan-to-spec, investigation-rules, decision-request, problem-solving, logging-guidelines, document-style, notion-writing, issue-plan-strategy, ml-model-structure
   - 品質と実行環境 (4): qa-security-scan, docker-container-access, chrome-cdp, official-skills-autoloader
   - 外部サービス (2): google-workspace, document-systems
@@ -216,7 +216,6 @@ Claude Code向け core 50個、Codex向け core 46個です（配る先は [mani
 | 知りたいこと | 文書 |
 | --- | --- |
 | NDF の使い方の詳細 | [plugins/ndf/README.md](./plugins/ndf/README.md)、[docs/ndf-plugin-reference.md](./docs/ndf-plugin-reference.md) |
-| 並行開発の役割と用語 | [docs/ndf-parallel-model.md](./docs/ndf-parallel-model.md) |
 | NDF の設計の文書と用語集 | [NDF の文書](https://github.com/devbasex/ai-plugins/blob/docs/docs/ndf/README.md)・[用語集](https://github.com/devbasex/ai-plugins/blob/docs/docs/glossary.md)（CI が `docs/ndf/fragments/` の断片と用語集の元データから組み立て、`docs` のブランチに置く） |
 | バージョンごとの変更点 | [GitHub Releases の一覧](https://github.com/devbasex/ai-plugins/releases) |
 | 過去の版へ戻す | [docs/versioning-and-distribution.md の「利用者が過去の版へ戻る」](./docs/versioning-and-distribution.md#利用者が過去の版へ戻る) |

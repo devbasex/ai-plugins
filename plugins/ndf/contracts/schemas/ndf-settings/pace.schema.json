@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "ndf-settings/pace.schema.json",
   "title": "進め方の設定（.ndf/pace.json）",
-  "description": "承認ゲートで照らすレッドラインのパスと、検査のトリガーの行数の閾値",
+  "description": "MVV 判定が照らすレッドラインのパス",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -26,28 +26,13 @@
       "items": {
         "type": "string"
       }
-    },
-    "triggers": {
-      "type": "object",
-      "description": "検査のトリガーの閾値",
-      "properties": {
-        "lines": {
-          "type": "integer",
-          "description": "変更の行数の閾値"
-        }
-      },
-      "additionalProperties": false
     }
   },
   "x-ndf-location": "worktree",
   "x-ndf-read-by": [
     {
-      "by": "ndf answer",
-      "when": "承認ゲートでレッドラインのパスを照らすとき"
-    },
-    {
-      "by": "ndf loop check-trigger",
-      "when": "検査のトリガーの行数の閾値を読むとき"
+      "by": "ndf records mvv gate",
+      "when": "MVV 判定でレッドラインのパスを照らすとき"
     }
   ],
   "examples": [
@@ -55,10 +40,7 @@
       "version": 1,
       "boundary_paths": [
         ".github/workflows/**"
-      ],
-      "triggers": {
-        "lines": 3000
-      }
+      ]
     }
   ]
 }

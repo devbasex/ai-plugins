@@ -40,8 +40,8 @@ from ndf.domains.queue import account_usage, concurrency, events, priority, rele
 from ndf.domains.queue.notices import notify_people
 from ndf.domains.queue.observe import guard_repo, look_repo, observe_repo, read_facts, read_release_hold, read_scope, read_usage
 from ndf.domains.queue.pause import paused
-from ndf.domains.queue.scope import INSIDE, SCOPE, scopes
-from ndf.domains.queue.settle import settle_answer
+from ndf.domains.queue.scope import INSIDE, NAMED, SCOPE, scopes
+from ndf.domains.queue.settle import named_with, settle_answer
 from ndf.domains.queue.shape import (
     AGAIN,
     NEWER_VERSION,
@@ -50,6 +50,7 @@ from ndf.domains.queue.shape import (
     RELEASE_ASK,
     RELEASE_RUN,
     START,
+    STOCKTAKE_AT,
     UNBLOCK,
     VERIFYING,
     WAITING,
@@ -58,6 +59,7 @@ from ndf.domains.queue.shape import (
     release_state,
 )
 from ndf.domains.queue.starts import APPROVE, APPROVE_RELEASE, REJECT, answer_reason, plan_starts, settle_start
+from ndf.domains.relay import queue_window
 from ndf.domains.run import on_github, record
 
 if TYPE_CHECKING:
@@ -127,6 +129,7 @@ def turn(folder: Path, world: World, repos: Sequence[str] = ()) -> dict[str, Any
     if found is not None and found.status in durable.WAITING:
         return dict(durable_calls.resume_unfinished(found.workflow_id))
     state = {**initial(), **copy.deepcopy(found.data)} if found is not None and found.data else initial()
+    state[queue_window.KEY] = queue_window.read_window(folder)  # 窓口の会話（#6162）を計画の記録に残す
     for main in repos:
         state["repos"].setdefault(main, new_entry())
     for main, entry in state["repos"].items():  # 前の形の計画に、後から足した項目を補う
@@ -208,6 +211,7 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
 
     新しいバージョンで起動し直すときは計画に `newer_version` だけを残し、状態は起動し直した後の周が読む。"""
     world: World = _ctx["world"]
+    world.fresh_issues()  # 開いている Issue の一覧は、周の中で 1 回だけ GitHub と合わせる（#6155）
     pause = paused(_ctx["folder"])
     state = copy.deepcopy(state)
     newer = (world.newer_version(main, entry["running"]) for main, entry in state["repos"].items())
@@ -290,15 +294,17 @@ def queue_judge(main: str, state: Mapping[str, Any], seen: Mapping[str, Any]) ->
     """材料を集めて AI に判断させる。出力は回答と費用。失敗は理由を返す（次の起点で判断し直す）。"""
     world: World = _ctx["world"]
     wishes = [w for w in state["wishes"] if w["repo"] == main]
+    entry = {**state["repos"][main], NAMED: named_with(state["repos"][main], wishes)}
     try:
-        materials = world.materials(main, state["repos"][main], seen, wishes)
+        materials = world.materials(main, entry, seen, wishes)
         answer, usd = world.judge(main, materials)
     except Exception as exc:  # noqa: BLE001 外部コマンド: AI と GitHub のどの失敗でも、計画は止めずに次の起点で判断し直す
         return {"error": f"{type(exc).__name__}: {exc}", "usd": 0.0}
     out = {"answer": answer, "usd": usd}
     # 開いている Issue のうち partial で終わったもの（材料を集めた時点の GitHub と ndf run の記録）・リポジトリの決まり（#5920）・
     # リポジトリの名前と起票元のラベルのある Issue（#5897）
-    out.update({key: copy.deepcopy(materials[key]) for key in (VERIFYING, "rules", "repo", "foreign") if key in materials})
+    # 棚卸しの周か（#6155）
+    out.update({key: copy.deepcopy(materials[key]) for key in (VERIFYING, "rules", "repo", "foreign", "stocktake") if key in materials})
     return out
 
 
@@ -323,6 +329,8 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
         judgment["error"] = judged["error"]
     else:
         judgment["answer"] = judged["answer"]
+        if judged.get("stocktake"):
+            entry[STOCKTAKE_AT] = record.now()
         judgment["errors"] = settle_answer(world, main, entry, judged, wishes)
         read_release_hold(world, main, entry)
         read_facts(world, main, entry)  # 待ち行列に入った Issue の題を、次の周を待たずに出す
@@ -336,6 +344,7 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
 def queue_plan_starts(state: Mapping[str, Any]) -> list[tuple[str, int, str]]:
     """これから起動するもの（リポジトリ・Issue の番号・種類）。判断の間に本文やラベルが変わった Issue を流さないよう、範囲を読み直して選ぶ（#6000）。"""
     state = copy.deepcopy(dict(state))
+    _ctx["world"].fresh_issues()  # 判断の間に変わった Issue を流さない（差分だけを読む）
     for main, entry in state["repos"].items():
         if entry["queue"]:
             read_scope(_ctx["world"], main, entry)

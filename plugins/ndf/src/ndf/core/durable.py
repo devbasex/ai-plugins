@@ -1,7 +1,6 @@
 """DBOS の殻。DBOS を import するのはこのモジュールだけである。
 
-耐久ワークフローと耐久ステップを使う層は、DBOS の型と関数をここから受ける。判断の規則はここに置かず、
-`ndf.core.loop` の判断の関数に置く。
+耐久ワークフローと耐久ステップを使う層は、DBOS の型と関数をここから受ける。判断の規則はここに置かず、呼ぶ側の判断の関数に置く。
 
 DBOS は起動するか記録を読むときに初めて import する（`_load`。約 0.3 秒の CPU を DBOS を開かない呼び出しで使わない。B3）。
 先に付けた `workflow`・`step` は `_Deferred` が覚え、`launch` の前の `_load` が DBOS のデコレータを当てる。
@@ -33,10 +32,10 @@ DBOS のバージョンと表のバージョン（SQLite の `dbos_migrations.ve
 表のバージョンが古いキーのファイルは、DBOS が一方向に移す前に `dbos/backup/<キーの名前>-schema<バージョン>.sqlite` へバックアップを取る。
 バックアップは `KEEP` の日数で消える。DBOS のバージョンを戻す手順:
 
-1. 戻すキーを使うプロセス（`ndf plan next`・`queue`）を止める。`ndf plan pending` で待ちを抱えたキーを確かめる
+1. 戻すキーを使うプロセス（`ndf run`・`ndf queue`）を止める
 2. `pyproject.toml` と `uv.lock` の DBOS を前のバージョンへ戻す
 3. 戻すキーのファイル `dbos/<キーの名前>.sqlite` と `-wal`・`-shm` を消し、バックアップを `dbos/<キーの名前>.sqlite` の名前で置く
-4. 次の `ndf plan next` が前のバージョンでバックアップの時点から回復する。バックアップの後に進んだステップは流し直しになる
+4. 次の起動が前のバージョンでバックアップの時点から回復する。バックアップの後に進んだステップは流し直しになる
 5. PostgreSQL の URL ではバックアップを取らない。DBOS のバージョンを上げる前に `pg_dump` で DB のバックアップを取り、戻すときは `pg_restore` で戻す
 """
 
@@ -53,7 +52,7 @@ import os
 import sqlite3
 import time
 from collections import defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -83,7 +82,7 @@ from ndf.core.durable_locks import (
     StoreBroken,
     StoreConfigBroken as StoreConfigBroken,
     StoreFormatNewer,
-    StoreInUse,
+    StoreInUse as StoreInUse,
     StoreRetireBusy as StoreRetireBusy,
     StoreRetireTargetExists as StoreRetireTargetExists,
     StoreStopped as StoreStopped,
@@ -182,7 +181,6 @@ class RunRecord:
 # 保存先のロックを共有で持ち続けるファイル（プロセスが終わるまで放さない）
 _held_stores: dict[Path, IO[str]] = {}
 
-
 # --- 耐久ワークフローと耐久ステップ -------------------------------------------------------
 
 
@@ -217,7 +215,6 @@ _REDACTORS: tuple[tuple[type, Callable[[Any, list[str]], Any]], ...] = (
     (tuple, _redact_tuple),
     (BaseException, _redact_exception),
 )
-
 
 # 耐久の記録の読み出しで使う、旧位置のパスの読み替えの組（`session` の間だけ持つ。#4244）
 _relocation: store_relocate.Pair | None = None
@@ -440,11 +437,13 @@ def failure(workflow_id: str) -> Failure | None:
     return retry_parts.summarize_failure(workflow_id, last, found.error)
 
 
-def fork(workflow_id: str, start_step: int, new_id: str) -> Any:
-    """実行 `workflow_id` を `start_step` から ID `new_id` の新しい実行へ流し直して結果を返す（前のステップは写され、元の記録は変わらない）。"""
+def fork(workflow_id: str, start_step: int, new_id: str, queue_name: str | None = None) -> Any:
+    """実行 `workflow_id` を `start_step` から ID `new_id` の新しい実行へ流し直して結果を返す（前のステップは写され、元の記録は変わらない）。
+
+    新しい実行はキュー `queue_name`（None なら DBOS の内部のキュー。同じキーのどのプロセスも取り出す）へ入り、そこを聞くプロセスが流す。"""
     _load()
     with SetWorkflowID(new_id):
-        handle = DBOS.fork_workflow(workflow_id, start_step)
+        handle = DBOS.fork_workflow(workflow_id, start_step, queue_name=queue_name)
     return handle.get_result()
 
 
@@ -592,16 +591,11 @@ def _retire_store(root: Path, found: int, now: datetime) -> Path:
     return target
 
 
-def _hold_shared(root: Path, wait: bool = True) -> IO[str]:
-    """保存先のロックを共有で取る。`wait` が偽なら待たずに試し、取れなければ `StoreInUse`。"""
+def _hold_shared(root: Path) -> IO[str]:
+    """保存先のロックを、待って共有で取る。"""
     path = locks.store_lock_path(root)
     handle = locks.open_lock_file(path)
-    try:
-        if not locks.lock(handle, fcntl.LOCK_SH, wait, path):
-            raise StoreInUse(f"保存先をほかのプロセスが使っている: {path}", (path,))
-    except StoreInUse:
-        handle.close()
-        raise
+    locks.lock(handle, fcntl.LOCK_SH, True, path)
     return handle
 
 
@@ -643,32 +637,6 @@ def prepare_store(root: Path, now: datetime | None = None) -> StoreReady:
     message = f"保存先の形の番号をそろえられない（ほかのプロセスが使っている）: {root}"
     attempts = int(limits.value(PREPARE, "attempts"))
     return locks.retry_in_use(lambda: seen if _hold_if_current(root) else None, align, attempts, message, (locks.store_lock_path(root),))
-
-
-def hold_existing_store(root: Path, keep: bool = True, wait: bool = True) -> bool | IO[str]:
-    """保存先が既に今の形なら、何も書かずに共有のロックを持って（プロセスが終わるまで）真を返す（読むだけの経路。#3959）。
-
-    無い・空・形が古い保存先は、作成も退避もせずに偽。新しすぎれば `StoreFormatNewer`。`prepare_store` と違い、
-    `format.json` の DBOS の記録もそろえない。`keep` が偽で、このプロセスがまだロックを持っていなければ、取ったロックを
-    持ち続けずに返し、呼び手が閉じて放す（ほかの計画を一度読むだけの経路。#4295）。`wait` が偽ならロックを待たずに取り、
-    取れなければ `StoreInUse`。
-    """
-    if root in _held_stores:
-        return True
-    found = _read_format(root)
-    _refuse_newer(root, found)
-    if found != STORE_FORMAT:
-        return False
-    shared = _hold_shared(root, wait)
-    found = _read_format(root)  # 共有を取る間に退避されていないか読み直す
-    if found == STORE_FORMAT:
-        if not keep:
-            return shared
-        _held_stores[root] = shared
-        return True
-    shared.close()
-    _refuse_newer(root, found)
-    return False
 
 
 def _hold_if_current(root: Path) -> bool:
@@ -876,7 +844,7 @@ def pending(root_or_url: Path | str) -> list[RunRecord]:
 # --- 起動と停止 -------------------------------------------------------------------------
 
 
-def launch(database_url: str, run_key: str, revision: int = 0, executor: str | None = None) -> None:
+def launch(database_url: str, run_key: str, revision: int = 0, executor: str | None = None, listen: Sequence[str] | None = None) -> None:
     """DBOS を実行のキーの名前と形の番号のバージョンで起動し、
     同じキーの途中の耐久ワークフローを回復する（docs/specifications/ndf-rebuild.md の決定 81・84）。
 
@@ -887,6 +855,7 @@ def launch(database_url: str, run_key: str, revision: int = 0, executor: str | N
     記録へ書く値は `_RedactingSerializer` が秘密を伏せてから書く（B8）。
     耐久ワークフローと耐久ステップの関数は、呼ぶ前に定義しておく（回復が名前で引くため）。
     `executor` は DBOS の実行者の名前（起動のときの回復は同じ実行者の実行だけを拾う）。
+    `listen` を渡すと、記録の DB のキューのうち取り出すのはその名前のキューだけにし、起動の後に登録する（None なら全部）。
     """
     _load()
     now = datetime.now(UTC)
@@ -913,7 +882,12 @@ def launch(database_url: str, run_key: str, revision: int = 0, executor: str | N
         config["db_engine_kwargs"] = {"connect_args": {"application_name": name, **locks.PG_KEEPALIVE}}
     DBOS(config=config)
     _quiet_dbos_log()
+    if listen is not None:
+        DBOS.listen_queues(list(listen))
     DBOS.launch()
+    if listen is not None:
+        for queue_name in listen:
+            DBOS.register_queue(queue_name)
 
 
 def _quiet_dbos_log() -> None:

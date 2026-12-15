@@ -205,7 +205,7 @@ def redact_output(text: str) -> str:
     トークンの形に当たらない値も、オプション（`--token 値`）・JSON のキー（`"token": "値"`）・環境変数の代入（`GH_TOKEN=値`）の
     名前が資格情報を表せば値を伏せる（`STRUCTURED_SECRETS`）。
 
-    cross-refactoring の手元の最終ゲートと `ndf route lint` が、ログ・結果・状態のファイルへ書く前に使う。
+    cross-refactoring の手元の最終ゲートが、ログ・結果・状態のファイルへ書く前に使う。
     """
     lines = text.split("\n")
     out: list[str] = []

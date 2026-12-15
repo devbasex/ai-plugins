@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Mapping, Optional, Sequence
 
 from ndf.contracts import limits
-from ndf.core.plan.files import write_json
+from ndf.core.json_files import write_json
 
 FOLDER = "halts"
 LIMIT = "run.stop"
@@ -26,8 +26,8 @@ USER_STOP = "stopped_by_user"
 REASON = "人が ndf run --stop で止めた。同じ番号でもう一度実行すると、止まった工程から続く"
 # `ndf queue --pause` の中断で止めた理由。計画はこの理由で個別の `--stop` と見分け、再開で続きを起動する（#5974）
 PAUSE_REASON = "ndf queue --pause の中断で止めた。ndf queue --resume で、止まった工程から続く"
-# `--stop` の結果の items の result（止めたものは USER_STOP）: 求めは書いたが待ちの上限までに止まりを確かめられない・動いていない・別のホストで止められない
-REQUESTED, NOT_RUNNING, REFUSED = "requested", "not_running", "refused"
+# `--stop` の結果の items の result（止めたものは USER_STOP）: 求めは書いたが待ちの上限までに止まりを確かめられない・動いていない
+REQUESTED, NOT_RUNNING = "requested", "not_running"
 
 
 def _path(folder: Path, number: int) -> Path:

@@ -21,7 +21,6 @@ from typing import Any, Optional
 from ndf import contracts
 from ndf.contracts import limits
 from ndf.core import places
-from ndf.core.durable_locks import sqlite_path
 
 GIB = 2**30
 # 設定の値を確かめるスキーマの定義の並び（後ろへ定義の名前を足す）
@@ -126,12 +125,6 @@ def check(dirs: Sequence[Optional[Path]], cwd: Path) -> Checked:
         seen.add(dev)
         readings.append(Reading(given, usage.free / GIB, floor_gib(usage.total, configured)))
     return Checked(tuple(readings), tuple(unreadable))
-
-
-def db_dir(url: str) -> Optional[Path]:
-    """ステートマシンの DB の URL `url` のファイルを置くディレクトリ。ローカルの SQLite でなければ None。"""
-    found = sqlite_path(url)
-    return None if found is None else found.parent
 
 
 def stop_reason(low: Sequence[Reading], what: str) -> str:

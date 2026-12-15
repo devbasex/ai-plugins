@@ -28,9 +28,9 @@ def task(kind: str, command: str | None = None) -> dict:
 
 
 SUBAGENT = task("subagent")
-LANES = task("shell", "ndf lanes wait p.json --after 3")  # 監視を張り続けるオーガナイザーの形
-WATCHES = [task("monitor", "ndf lanes wait p.json"), task("shell", "ndf plan wait p.json")]
-QUEUE = task("shell", "ndf plan queue p.json")
+WAIT = task("shell", "ndf queue --wait --after 3")  # 監視を張り続けるオーガナイザーの形
+WATCHES = [task("monitor", "ndf queue --wait"), task("shell", "ndf ci watch")]
+RUN = task("shell", "ndf run 12")
 TRAIN = task("monitor", "python train.py | grep loss")
 
 
@@ -86,7 +86,7 @@ def child(patrol, tmp_path, monkeypatch):
 
 SHAPES = pytest.mark.parametrize(
     "tasks, waits",
-    [(WATCHES, False), ([LANES], False), ([SUBAGENT], True), ([TRAIN], True), ([LANES, QUEUE], True)],
+    [(WATCHES, False), ([WAIT], False), ([SUBAGENT], True), ([TRAIN], True), ([WAIT, RUN], True)],
     ids=["watches", "organizer", "work", "work-monitor", "mixed"],
 )
 
@@ -138,7 +138,7 @@ def test_4_a_fresh_child_has_no_works_only_when_its_hook_says_so(child, start, s
     "call",
     [
         AGENT,
-        {"tool_name": "Bash", "tool_input": {"command": QUEUE["command"], "run_in_background": True}},
+        {"tool_name": "Bash", "tool_input": {"command": RUN["command"], "run_in_background": True}},
         {"tool_name": "Monitor", "tool_input": {"command": TRAIN["command"]}},
     ],
     ids=["agent", "bash", "monitor"],
@@ -155,7 +155,7 @@ def test_3_a_work_started_after_the_last_stop_is_waited_for(child, call):
 def test_3_a_watch_started_after_the_last_stop_does_not_hold_the_handover(child):
     p, hooks = child()
     hooks.stop()
-    assert not hooks.denied({"tool_name": "Monitor", "tool_input": {"command": LANES["command"]}})
+    assert not hooks.denied({"tool_name": "Monitor", "tool_input": {"command": WAIT["command"]}})
     assert p.later(10.0).kind == "handover"
 
 
@@ -163,7 +163,7 @@ def test_2_a_watch_started_after_the_last_stop_is_not_lost_by_the_stall(child):
     # 監視を張った応答を Esc で中断して次の Stop が来ない子は、止まりの秒でも起動し直さない
     p, hooks = child(tokens=FULL - 1)
     hooks.stop()
-    assert not hooks.denied({"tool_name": "Monitor", "tool_input": {"command": LANES["command"]}})
+    assert not hooks.denied({"tool_name": "Monitor", "tool_input": {"command": WAIT["command"]}})
     assert p.later(1000.0).kind == "wait_background" and len(p.spawn.calls) == 1
 
 
@@ -171,7 +171,7 @@ def test_2_a_watch_started_between_the_stall_decision_and_the_stop_keeps_the_chi
     p, hooks = child(tokens=FULL - 1)
     hooks.stop()
     p.now += 1000.0
-    watch = {"tool_name": "Monitor", "tool_input": {"command": LANES["command"]}}
+    watch = {"tool_name": "Monitor", "tool_input": {"command": WAIT["command"]}}
     assert p.look(lambda: hooks.denied(watch)).kind == "restart"
     assert p.sec.child.alive and p.look().kind == "wait_background"
 
@@ -200,7 +200,7 @@ def test_7_a_work_whose_start_cannot_be_recorded_is_refused_and_does_not_hold_th
     with monkeypatch.context() as m:
         m.setattr(signals, "write_busy", lambda *a, **kw: False)
         assert hooks.denied()
-        assert not hooks.denied({"tool_name": "Monitor", "tool_input": {"command": LANES["command"]}})
+        assert not hooks.denied({"tool_name": "Monitor", "tool_input": {"command": WAIT["command"]}})
         assert hooks.stop(SUBAGENT) is None  # 書けない Stop は変更要求しない
     assert hooks.record()[:2] == (0, "stop") and p.later(10.0).kind == "handover"
 
@@ -255,10 +255,10 @@ def test_12_the_guard_moves_an_organizer_and_tells_to_rearm_its_watch(patrol, tm
     hooks = Hooks(p, tmp_path, monkeypatch)
     p.w._guard_pick = lambda sec, now: Pick("switch", "work2", "閾値を越えた")
     p.w._safe_point = lambda sec, idle: True
-    hooks.stop(LANES, QUEUE)
+    hooks.stop(WAIT, RUN)
     assert p.later(10.0).kind == "wait_background"
-    hooks.stop(LANES)
+    hooks.stop(WAIT)
     assert p.look().kind == "account"
     argv, env = p.spawn.calls[1]
     assert argv[1] == "--resume" and env["NDF_CLAUDE_ACCOUNT"] == "work2"
-    assert argv[-1] == f"{switch_decide.GUARD_RESUME_PROMPT}。{switch_decide.MONITOR_RESUME}" and "--after" in argv[-1]
+    assert argv[-1] == f"{switch_decide.GUARD_RESUME_PROMPT}。{switch_decide.MONITOR_RESUME}"

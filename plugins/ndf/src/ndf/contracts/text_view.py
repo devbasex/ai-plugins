@@ -68,7 +68,7 @@ def _cell_source(value: Any) -> str:
 def command_line(value: dict[str, Any]) -> str:
     """`next`・`routes` の値をそのまま打てる 1 行にする（打つ側が埋めるキーは `<キー>`）。
 
-    引数は 1 つずつシェル用に引用する。空白やシェルの特殊文字を含む値（回答の文・ステートマシンの ID など）を貼り付けても、
+    引数は 1 つずつシェル用に引用する。空白やシェルの特殊文字を含む値（回答の文など）を貼り付けても、
     元の引数の並びに戻り、別の操作として実行されない。"""
     words = shlex.join(str(w) for w in value["argv"])
     asked = [f"<{k}>" for k in value["ask"]] if "ask" in value else []

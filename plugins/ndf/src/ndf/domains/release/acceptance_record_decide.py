@@ -21,7 +21,7 @@ from typing import Any, NamedTuple, Optional, Protocol, TypeVar
 
 from ndf import cli, contracts, identity
 from ndf.contracts import result
-from ndf.core.plan.inputs_decide import TableRow
+from ndf.core.issue_sections import TableRow
 from ndf.core.requirements_decide import DIGEST_CHARS
 from ndf.domains.release import record_decide
 
@@ -97,7 +97,7 @@ class TableCopy(NamedTuple):
 
 
 def table_copy(path: str, rows: Sequence[TableRow]) -> dict[str, Any]:
-    """要求仕様書 `path` の確認の表の行（`inputs_decide.read_tables` が読んだもの）のコピーの JSON。"""
+    """要求仕様書 `path` の確認の表の行（`issue_sections.read_tables` が読んだもの）のコピーの JSON。"""
     return TableCopy(path, tuple(RowCopy(r.version, r.kind, r.means) for r in rows)).as_json()
 
 
@@ -184,15 +184,6 @@ def oldest_base(m: AcceptanceMap) -> Optional[str]:
     if not m.runs:
         return None
     return min(m.runs, key=lambda r: (r.merged_at == "", r.merged_at)).base
-
-
-def copy_rows(run: RunEntry, path: str) -> tuple[RowCopy, ...]:
-    """実行 `run` の、要求仕様書 `path` の確認の表のコピーの行。表が無ければ行の無い並び。"""
-    for table in run.tables:
-        got = TableCopy(**table)
-        if got.requirements == path:
-            return tuple(RowCopy(**row) for row in got.rows)
-    return ()
 
 
 def map_issues(m: AcceptanceMap) -> list[int]:

@@ -47,7 +47,6 @@ DRY_RUN = "--dry-run"
 
 # サブコマンドの名前 → モジュールのパス
 COMMANDS: dict[str, str] = {
-    "answer": "ndf.progress.gate",
     "ask": "ndf.domains.ask.cli",
     "check": "ndf.checks.run",
     "ci": "ndf.ci_cli",
@@ -58,24 +57,18 @@ COMMANDS: dict[str, str] = {
     "gws": "ndf.domains.gws.cli",
     "hooks": "ndf.domains.hooks.cli",
     "issues": "ndf.domains.backlog.cli",
-    "lanes": "ndf.progress.plan.cli",
     "manifests": "ndf.domains.manifests.cli",
-    "materials": "ndf.domains.materials.cli",
     "models": "ndf.domains.records.models_cli",
     "launch-args": "ndf.adapters.cli",
     "launch-config": "ndf.domains.settings.launch_config_cli",
-    "loop": "ndf.domains.loop.cli",
     "notify": "ndf.adapters.notify",
     "places": "ndf.domains.places.cli",
-    "plan": "ndf.core.plan.cli",
-    "progress": "ndf.progress.gate.progress_cli",
     "project": "ndf.domains.project.cli",
     "queue": "ndf.domains.queue.cli",
     "records": "ndf.domains.records.cli",
     "refactor": "ndf.domains.crossrefactor.cli",
     "relay": "ndf.domains.relay.cli",
     "release-steps": "ndf.domains.release.cli",
-    "route": "ndf.core.route",
     "run": "ndf.domains.run.cli",
     "samples": "ndf.domains.samples.cli",
     "self": "ndf.domains.entry.cli",
@@ -86,12 +79,6 @@ COMMANDS: dict[str, str] = {
     "training": "ndf.adapters.training",
     "worker": "ndf.core.worker",
     "worktree": "ndf.domains.worktree.cli",
-}
-# サブコマンドの `main` へキーワードで渡す、上の層の部品（引数の名前 → `<モジュール>:<属性>`）。サブコマンドのモジュールが
-# 依存の向き（`checks/children.json`）で直に読めないものを、すべてのサブコマンドを振り分けるここで組む
-PARTS: dict[str, dict[str, str]] = {
-    "lanes": {"relay_probe": "ndf.domains.relay.leave_probe:PROBE"},
-    "plan": {"requirement_counts": "ndf.progress.units_criteria:requirement_counts"},
 }
 # NDF 自身の開発のサブコマンド（使い方の表示に出さない。名前で呼べば動く。#3617 の決定 11）
 DEVELOPER_COMMANDS = frozenset({"check", "manifests", "samples"})
@@ -210,16 +197,10 @@ def _run(args: list[str]) -> int:
     return _call(args[0], module, args[1:])
 
 
-def _wired_parts(name: str) -> dict[str, object]:
-    """`PARTS` の、サブコマンド `name` へ渡す部品。"""
-    found = {key: path.partition(":") for key, path in (PARTS[name] if name in PARTS else {}).items()}
-    return {key: getattr(importlib.import_module(module), attr) for key, (module, _, attr) in found.items()}
-
-
 def _call(name: str, module: str, argv: list[str]) -> int:
     """サブコマンドの `main` を呼ぶ。結果 JSON を出さずに抜けた例外と使い方の誤りも、結果 JSON にして返す。"""
     try:
-        return importlib.import_module(module).main(argv, **_wired_parts(name))
+        return importlib.import_module(module).main(argv)
     except SystemExit as exc:
         if exc.code != ARGPARSE_USAGE_EXIT:
             raise

@@ -14,10 +14,6 @@ from typing import Optional
 from ndf import identity
 from ndf.core import tracker
 from ndf.domains.release import names_decide
-from ndf.progress import model
-
-# 工程の head の接頭辞の種類（進行の表 `branch_prefixes` のキー）
-_PREFIX_KINDS = ("sprint", "design")
 
 
 class Kind(Enum):
@@ -26,11 +22,6 @@ class Kind(Enum):
     PROCESS = auto()
     OUTSIDE = auto()
     UNDECIDED = auto()
-
-
-def prefixes() -> tuple[str, ...]:
-    """工程の PR の head の接頭辞。"""
-    return tuple(model.branch_prefix(k) for k in _PREFIX_KINDS)
 
 
 def _parsed_config(text: Optional[str]) -> object:
@@ -84,7 +75,7 @@ def _fits_one(section: object, head: str) -> Optional[bool]:
 
 def classify(head: str, sections: Sequence[object]) -> Kind:
     """設定のバージョンの並びのどれかで head が決まりに合うかの 3 値。"""
-    if head.startswith(prefixes()):
+    if head.startswith(tracker.PROCESS_PREFIXES):
         return Kind.PROCESS
     results = [_fits_one(s, head) for s in sections]
     if any(r is True for r in results):

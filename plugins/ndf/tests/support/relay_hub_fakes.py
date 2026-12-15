@@ -61,7 +61,7 @@ class Clock:
 
 
 def hub_context(tmp_path: Path, hold_lock) -> hub.Context:
-    """偽の tmux と時計を持つハブの文脈（上限 2 本、待ちの一覧は 1 件）。閉じるのは呼んだ側（`ctx.tmux.close()`）。"""
+    """偽の tmux と時計を持つハブの文脈（上限 2 本）。閉じるのは呼んだ側（`ctx.tmux.close()`）。"""
     root = tmp_path / "plugin"
     (root / "bin").mkdir(parents=True)
     (root / "bin" / "ndf").write_text("#!/bin/sh\n", encoding="utf-8")
@@ -75,7 +75,6 @@ def hub_context(tmp_path: Path, hold_lock) -> hub.Context:
         started=hub.Wait(1.0, 0.1),
         stop_wait=hub.Wait(1.0, 0.1),
         hub_wait=hub.Wait(5.0, 0.1),
-        pending=lambda: {"runs": [{"id": "r1"}], "note": ""},
         sleep=clock.sleep,
         monotonic=clock,
     )

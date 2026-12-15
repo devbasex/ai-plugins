@@ -22,6 +22,8 @@ from ndf.domains.records import jsonl, mvv, pull_view
 from ndf.domains.records import reading_decide as rd
 from ndf.domains.release import forms_decide, notes_decide
 
+# 承認の質問の種類
+DESIGN, RELEASE = "design", "release"
 # 読み手の説明の 3 点（入力のキーと、指示に書く見出し）
 READER = {
     "position": "立場（何をする人か。読んだ後に何を判断するか、どんな作業をするか）",

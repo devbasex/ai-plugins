@@ -147,7 +147,7 @@ ndf launch-config show --question approve --candidate <候補のパス>
 
 1. **読み手役に読ませる。** 手順 3 の結果の `items` の `question` にある `input.questions[0].question`（質問の文）と、手順 3 で利用者に示した説明を、
    1 つのファイルに書く。`ndf records reading prompt --file <JSON>` で読み手役への指示を作り、指示の文だけを渡して読み手役を起動する
-   （Claude Code では新しい `ndf:worker`、`description` は `検証: 読み手役（起動の承認・利用者）`）。直してよいのは手順 3 の説明だけで、質問の文は直さない。
+   （Claude Code では新しいサブエージェント（`general-purpose`）、`description` は `検証: 読み手役（起動の承認・利用者）`）。直してよいのは手順 3 の説明だけで、質問の文は直さない。
    JSON には次の 3 つのキーだけを入れる。
    - `files`: 書いたファイルのパスを 1 要素にした配列
    - `reader`: `position`・`words`・`knowledge` の 3 つの空でない文字列を持つオブジェクト。読み手は起動の設定を承認する利用者
@@ -167,7 +167,7 @@ ndf launch-config show --question approve --candidate <候補のパス>
 
 次の場合がここに当たる。
 
-- NDF が起動した AI・人のいない実行・計画のレーン・外のオーガナイザーのレーン
+- NDF が起動した AI・人のいない実行
 - `AskUserQuestion` の無いランタイム（Codex など）
 - GitHub のリモートの `<所有者>/<リポジトリ>` を求められない作業場所（リモートが無い・GitHub のリモートでないなど）。質問の前の確認（`ndf records reading add`）は、その `<所有者>/<リポジトリ>` で記録するため、記録を作れない
 
@@ -226,7 +226,7 @@ ndf launch-config show --question approve --candidate <候補のパス>
 ndf launch-config revoke --sha256 <ハッシュ>
 ```
 
-取り消すと、その内容を使う起動は止まる（許可は広がらない）。回答を記録しない会話（NDF が起動した AI・人のいない実行・計画のレーン・外のオーガナイザーのレーン）では拒まれる。利用者が端末で打つ。
+取り消すと、その内容を使う起動は止まる（許可は広がらない）。回答を記録しない会話（NDF が起動した AI・人のいない実行）では拒まれる。利用者が端末で打つ。
 
 ## 完了の報告
 

@@ -11,12 +11,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import PurePath
 
+from ndf import identity
 from ndf.contracts import facts
-from ndf.core import places, route
+from ndf.core import places
 
 PHASES = "loop-phases"
-# Skill の名前（工程のプランのテンプレートの名前と同じ）
-SKILL = route.REFACTOR_TEMPLATE
+# Skill の名前
+SKILL = (identity.ROOT / "skills" / "cross-refactoring").name
 RESULT_DIR = places.relpath("cross-refactoring")
 IGNORE_ENTRY = f"{RESULT_DIR}/"
 # 追跡された作業ファイルを外すコミットの件名（`workspace.reset_results`）

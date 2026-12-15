@@ -43,7 +43,7 @@ from typing import Any, Callable, ContextManager, NamedTuple, Optional, TypeVar
 from ndf import cli, identity
 from ndf.adapters import agents, git, run_log
 from ndf.contracts import result, writing
-from ndf.core import places, route
+from ndf.core import places
 from ndf.core.converge import participants, sprint_pr, worktree
 from ndf.domains.crossreview import (
     cli_args,
@@ -424,7 +424,7 @@ def cmd_ingest(args: argparse.Namespace) -> int:
 
 def _every_section(purpose: str) -> bool:
     """セクションを詳細レビューへ必ず通す PR か（設計のプランのテンプレートの purpose。#3181）。"""
-    return purpose == route.templates()["design"].purpose
+    return purpose == "design"
 
 
 def cmd_scope(args: argparse.Namespace) -> int:

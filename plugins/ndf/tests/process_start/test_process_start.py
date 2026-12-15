@@ -14,7 +14,7 @@ import psutil
 import pytest
 
 from ndf import process_start
-from ndf.core.plan.files import write_json
+from ndf.core.json_files import write_json
 from ndf.domains.queue import cli as queue_cli
 from ndf.domains.relay import account_choice, account_lease, account_login, account_registry
 from ndf.domains.run import flow, report, scratch

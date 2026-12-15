@@ -24,7 +24,6 @@ def test_plugin_contracts_match_the_last_version():
         ("causes/new_kind.json", lambda _: contracts.load_json("causes/unknown.json")),
         ("facts/answers.json", lambda t: {**t, "rows": [*t["rows"], {"id": "hold", "label": "保留する"}]}),
         ("schemas/result.schema.json", lambda s: {**s, "required": [*s["required"], "run_id"]}),
-        ("schemas/route-chosen.schema.json", lambda s: {**s, "required": [*s["required"], "cause"]}),
     ],
 )
 def test_contract_change_needs_a_version_bump(contracts_copy, rel, change):

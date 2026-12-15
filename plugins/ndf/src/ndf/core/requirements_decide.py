@@ -11,11 +11,11 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Iterable, Sequence
-from typing import Any, NamedTuple, Optional
+from collections.abc import Sequence
+from typing import NamedTuple, Optional
 
 from ndf.core import issue_docs, tracker
-from ndf.core.plan import inputs_decide
+from ndf.core import issue_sections
 
 # 条件と条件一覧のハッシュ値・実行を指す値・確認対象を指す値の桁数。ほかのモジュールはここを読む
 DIGEST_CHARS = 12
@@ -35,16 +35,10 @@ class Criterion(NamedTuple):
     digest: str
 
 
-def missing_gaps(numbers: Iterable[int], reason: str) -> list[dict[str, Any]]:
-    """要求仕様書が無い番号ごとの欠け（結果 JSON の gaps の 1 件）。"""
-    return [{"kind": "requirements", "name": f"#{n}", "reason": reason} for n in numbers]
-
-
 class Doc(NamedTuple):
-    """読んだ要求仕様書 1 本。`source` は読み先、`commit` は読んだコミット（作業場所なら None）。"""
+    """読んだ要求仕様書 1 本。`commit` は読んだコミット（作業場所なら None）。"""
 
     path: str
-    source: str
     commit: Optional[str]
     issue: int
     body: str
@@ -81,10 +75,10 @@ def _sentence(text: str) -> str:
     HTML コメントを除き、各行の前後の空白と空行を落とし、先頭の番号を除く。コードブロックの中の行は、
     リストに属する字下げだけを除いて残す。
     """
-    first, *rest = inputs_decide.physical_lines(text) or [""]
+    first, *rest = issue_sections.physical_lines(text) or [""]
     # 先頭の行は記号を除いてあるので、同じ字下げになるリスト項目の行にして、続きの行のコードブロックを読む
     marker = "- x "
-    (head, _), *body = inputs_decide.uncommented([marker + first, *rest])
+    (head, _), *body = issue_sections.uncommented([marker + first, *rest])
     head = head[len(marker) :].strip()
     lines = [head] if head else []
     for line, is_code in body:
@@ -109,7 +103,7 @@ def criterion_digest(block: str) -> str:
 
 def criteria_of(body: str) -> tuple[Criterion, ...]:
     """`## 受け入れ条件` のチェックボックスを上から番号を振って読む。同じ文の条件が 2 つあれば `RequirementsError`。"""
-    sentences = [_sentence(c) for c in inputs_decide.criteria_blocks(body)]
+    sentences = [_sentence(c) for c in issue_sections.criteria_blocks(body)]
     found = tuple(Criterion(n, text, _digest(text)) for n, text in enumerate(sentences, 1))
     numbers: dict[str, list[int]] = {}
     for c in found:
@@ -136,7 +130,7 @@ def _issue_of(path: str) -> Optional[int]:
     return next(iter(numbers)) if named and len(numbers) == 1 else None
 
 
-def parse_doc(path: str, raw: bytes, *, source: str, commit: Optional[str], repo: str) -> Doc:
+def parse_doc(path: str, raw: bytes, *, commit: Optional[str], repo: str) -> Doc:
     """バイト列を UTF-8 で読み、「元の Issue」の行と受け入れ条件を確かめて `Doc` にする。
 
     同じリポジトリの「元の Issue」の行は、ファイル名の番号 1 件だけと等しくなければならない（要求仕様書と Issue は 1 対 1。
@@ -162,7 +156,7 @@ def parse_doc(path: str, raw: bytes, *, source: str, commit: Optional[str], repo
         gaps = [{"kind": "origin_issue", "name": f"#{n}", "reason": reason} for n in others]
         raise RequirementsError("check_failed", f"{reason}（#{'・#'.join(str(n) for n in others)}）", gaps)
     criteria = criteria_of(text)
-    return Doc(path, source, commit, issue, text, criteria, criteria_list_digest(criteria))
+    return Doc(path, commit, issue, text, criteria, criteria_list_digest(criteria))
 
 
 def needs_requirements(mode: str) -> bool:
