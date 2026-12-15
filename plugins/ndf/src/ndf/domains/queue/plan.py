@@ -5,9 +5,11 @@
 
 1 つの周:
 
-1. 休む: 流している `ndf run` の状態を読み（`queue_observe`）、起点を測る（`queue_look`。`trigger`）。起点に当たる・空いたスロットと
-   流せる Issue があれば進む。無ければメッセージ（人の要望・中断・再開）を `queue.rest` の間隔まで待って読み直す
-2. 判断する: 起点に当たったリポジトリごとに、材料を集めて AI に判断させる（`queue_judge`。回答の形は `workflow/queue/judge.schema.json`）
+1. 休む（確かめのサイクル。AI を使わない）: 流している `ndf run` の状態を読み（`queue_observe`）、起点を測る（`queue_look`。`trigger`）。
+   判断の時期が来た・空いたスロットと流せる Issue があれば進む。無ければメッセージ（人の要望・中断・再開）を `queue.rest` の間隔まで待って読み直す
+2. 判断する（判断のサイクル。AI を使う）: 起点に当たり、前の判断から `queue.judge-interval` の秒が経った（人の要望・範囲の変化・初めての判断は
+   待たない）リポジトリごとに、材料を集めて AI に判断させる（`queue_judge`。回答の形は `workflow/queue/judge.schema.json`）。
+   間隔を待つ間の出来事は計画の `unjudged` に貯めて次の判断へまとめて渡すので、確かめを短い間隔で回しても判断の回数は増えない（#6185）
 3. 実行する: Issue を閉じる・まとめ用の Issue を起票する・本文に追記する・待ち行列を並べ替える（`queue_apply`）。流している Issue は止めない
 4. 流す: スロットが空いていれば、止まった `ndf run` の続きと待ち行列の先頭から `ndf run` を 1 件ずつ起動する（`queue_start_run`）
 
@@ -36,7 +38,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
 from ndf.contracts import limits
 from ndf.core import durable, durable_calls
-from ndf.domains.queue import account_usage, concurrency, events, priority, release_answer
+from ndf.domains.queue import account_usage, concurrency, events, priority, release_answer, trigger
 from ndf.domains.queue.notices import notify_people
 from ndf.domains.queue.observe import guard_repo, look_repo, observe_repo, read_facts, read_release_hold, read_scope, read_usage
 from ndf.domains.queue.pause import paused
@@ -52,6 +54,7 @@ from ndf.domains.queue.shape import (
     START,
     STOCKTAKE_AT,
     UNBLOCK,
+    UNJUDGED,
     VERIFYING,
     WAITING,
     initial,
@@ -68,6 +71,8 @@ if TYPE_CHECKING:
 TOPIC = "queue-message"
 PREFIX = "queue-cycle-"
 LIMIT = "queue.rest"
+# AI の判断の最短の間隔（#6185）
+JUDGE_INTERVAL = "queue.judge-interval"
 _ID = re.compile(rf"^{PREFIX}(\d+)$")
 # リポジトリを計画へ足す・外すメッセージの種類（#5917）
 JOIN, LEAVE = "join", "leave"
@@ -174,6 +179,7 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
         state = queue_guard(state)
         looked = queue_look(state, happened)
         state = _with_looked(state, looked)
+        _hold_unjudged(state, happened)
         release_answer.follow_releases(state, looked)
         events.note_looked(state, looked)
         _publish(state)
@@ -183,7 +189,7 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
         if got is not None:
             _absorb(state, got)
     for main, seen in looked["repos"].items():
-        if seen["reasons"]:
+        if seen["due"]:
             state = queue_apply(main, state, seen, queue_judge(main, state, seen))
             _publish(state)
     for main, number, kind in queue_plan_starts(state):
@@ -195,6 +201,14 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
             events.note_start(state, main, f"#{number}", failed)
         _publish(state)
     return _carry_over(state)
+
+
+def _hold_unjudged(state: dict[str, Any], happened: Mapping[str, list[str]]) -> None:
+    """確かめのサイクルが見つけた出来事を、判断へ渡すまで計画に貯める（同じ出来事は 1 回だけ）。判断すると `queue_apply` が空にする。"""
+    for main, found in happened.items():
+        if main in state["repos"]:
+            entry = state["repos"][main]
+            entry[UNJUDGED] = [*entry[UNJUDGED], *(e for e in found if e not in entry[UNJUDGED])]
 
 
 def _carry_over(state: dict[str, Any]) -> dict[str, Any]:
@@ -255,6 +269,7 @@ def queue_look(state: Mapping[str, Any], happened: Mapping[str, list[str]]) -> d
     world: World = _ctx["world"]
     pause = paused(_ctx["folder"])
     at = datetime.now(timezone.utc)
+    gap = limits.seconds(JUDGE_INTERVAL)
     repos: dict[str, Any] = {}
     for main, entry in state["repos"].items():
         if entry["leaving"]:
@@ -262,9 +277,13 @@ def queue_look(state: Mapping[str, Any], happened: Mapping[str, list[str]]) -> d
         wished = [f"人の要望: {w['text']}" for w in state["wishes"] if w["repo"] == main]
         if entry["last"] is not None and entry["last"].get(SCOPE) != entry.get(SCOPE):
             wished.append("流してよい範囲が変わった")
-        repos[main] = look_repo(world, main, entry, [*happened[main], *wished], at, pause is not None)
+        earlier = [e for e in entry[UNJUDGED] if e not in happened[main]]
+        seen = look_repo(world, main, entry, [*earlier, *happened[main], *wished], at, pause is not None)
+        # 判断は最短の間隔を待つ。人の要望・範囲の変化は待たない（#6185）
+        seen["due"] = bool(seen["reasons"]) and (bool(wished) or trigger.judge_due(entry["last"], at, gap))
+        repos[main] = seen
     usage = account_usage.throttle(read_usage(world), concurrency.effective_limit(state, world))
-    wake = any(r["reasons"] for r in repos.values()) or bool(
+    wake = any(r["due"] for r in repos.values()) or bool(
         plan_starts(_with_looked(state, {"repos": repos, "usage": usage}), world, pause is not None)
     )
     resting = not wake and pause is None
@@ -317,6 +336,7 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
     entry["last"] = {"commit": seen["metrics"]["commit"], "at": record.now(), SCOPE: entry.get(SCOPE)}
     wishes = [w for w in state["wishes"] if w["repo"] == main]
     state["wishes"] = [w for w in state["wishes"] if w["repo"] != main]
+    entry[UNJUDGED] = []  # 貯めた出来事は、この判断へ渡した
     judgment: dict[str, Any] = {
         "at": record.now(),
         "repo": main,

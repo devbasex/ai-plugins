@@ -306,7 +306,7 @@ def test_中断してプロセスを終わらせた後の_resume_detach_で_休�
         names.append(_last(capsys)["items"][0]["name"])
 
     def resting(cycle: str) -> bool:
-        """`cycle` の休み（`queue.rest` の間隔は本物の 300 秒）に入ったか。"""
+        """`cycle` の休み（`queue.rest` の間隔は本物の値）に入ったか。"""
         found = plan.last_cycle(folder)
         return found is not None and found.workflow_id == cycle and found.status in plan.durable.WAITING and bool(found.data)
 
