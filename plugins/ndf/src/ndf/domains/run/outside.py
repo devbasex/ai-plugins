@@ -181,6 +181,10 @@ class Outside:
         found = hub.open_pulls_of_head(branch, 1)
         return found[0].number if found else hub.create_pull(branch, base, title, body)
 
+    def update_pr(self, pr: int, title: str, body: str) -> None:
+        """出した PR の題と本文を、今の記録から作り直したものへ書き換える（#6236）。"""
+        self._hub().edit_pull(pr, title, body)
+
     def merge(
         self, pr: int, head: str, checks: Sequence[str], seconds: float, interval: float, method: Optional[str] = None
     ) -> Optional[str]:

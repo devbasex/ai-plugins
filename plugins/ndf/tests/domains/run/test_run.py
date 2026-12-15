@@ -9,11 +9,17 @@ from typing import Iterable, Optional, Sequence
 
 import pytest
 from ndf.adapters.github import Pull
+from ndf.adapters.secret_lines import redact
 from ndf.domains.run import flow, steps
 from ndf.domains.run.outside import Answer, Failed, Mode, Outside, Review
 from strategy_fixture import section
 
 from .conftest import git
+
+
+def masked(text: str) -> str:
+    """PR の本文へ載せる形の要約（行ごとに伏せ字の処理を通す）。"""
+    return "\n".join(redact(line) for line in text.splitlines())
 
 
 class Fake(Outside):
@@ -39,6 +45,7 @@ class Fake(Outside):
         self.decided: list[str] = []  # 切り替えの工程へ渡した指示
         self.waited: list[tuple[int, list[str]]] = []  # 本文の着手の条件に書いた Issue と残り（#6154）
         self.settled = False  # 本文の着手の条件が揃った後か（条件待ちのラベルが外れた）
+        self.updated: list[tuple[int, str, str]] = []  # 出した PR へ書き直した題と本文（#6236）
 
     def ask(self, prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
         self.calls.append("ask")
@@ -90,9 +97,12 @@ class Fake(Outside):
         self.bases.append(base)
         self.bodies.append(body)
         number = branch.removeprefix("run/")
-        assert body.startswith(f"Issue: https://github.com/o/r/issues/{number}\n\n{self.summary}")
+        assert body.startswith(f"Issue: https://github.com/o/r/issues/{number}\n\n{masked(self.summary)}")
         assert (f"Refs #{number}" if self.unmet else f"Closes #{number}") in body
         return 70
+
+    def update_pr(self, pr: int, title: str, body: str) -> None:
+        self.updated.append((pr, title, body))
 
     def merge(self, pr: int, head: str, checks: object, seconds: float, interval: float, method: Optional[str] = None) -> None:
         self.calls.append("merge")
@@ -310,6 +320,14 @@ def test_commit_の_hook_がテストだけのコミットを断ったら_迂回
     assert any(r.startswith("テストの順序: ") for r in data["approval"]["risks"])
 
 
+def test_AI_の要約の秘密の形の行は伏せて_PR_の本文へ載せる(repo: Path) -> None:
+    outside = Fake(repo)
+    outside.summary = "直した\ntoken = abcdefghijklmnop"  # 作り物の値
+    drive(repo, outside)
+    [body] = outside.bodies
+    assert "abcdefghijklmnop" not in body and "直した\n（伏せた）" in body
+
+
 def test_却下すると理由を渡して実装からやり直し_設計とレビューもやり直して承認で止まる(repo: Path) -> None:
     _with_phase(repo, "early")
     outside = Fake(repo)
@@ -324,6 +342,8 @@ def test_却下すると理由を渡して実装からやり直し_設計とレ�
     assert "却下された" in outside.prompts[0] and "危険が書かれていない" in outside.prompts[0]
     assert "無し（1 回目のレビュー）" in outside.prompts[2] and "1 回目の指摘" not in outside.prompts[2]
     assert (data["approvals"][0]["reason"], data["feedback"], data["unmet"]) == ("危険が書かれていない", None, [])
+    [(pr, _, body)] = outside.updated  # 最初は Refs で出した PR を、作り直した後の条件（満たした）で Closes に書き直す（#6236）
+    assert pr == 70 and body.rstrip().endswith("Closes #7") and "上限" not in body
     review = data["approval"]["verification"]["review"]
     assert (review["rounds"], review["fixes"], review["findings"][0]["handed_to_fix"]) == (3, 1, True)
 

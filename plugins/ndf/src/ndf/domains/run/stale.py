@@ -4,7 +4,7 @@
   バージョンごとに作る venv（`<キャッシュのホーム>/ndf/venv/<バージョン>`）を消す。残すのは今のバージョン・1 つ前・今より新しいものと、
   動いているプロセスの引数・実行ファイル・環境変数がその下を指すもの。名前がバージョンの形（`X.Y.Z…`）でないディレクトリは触らない
   （hook の lock の hash の venv は `hooks.env.prune` が持つ）
-- `ndf-run-<リポジトリ>-*` の tmux のサーバーのうち、記録（`detached-runs/<名前>.json`）が無いか Issue を持たないものを閉じる
+- `ndf-run-<リポジトリ>-<連番>` の tmux のサーバーのうち、記録（`detached-runs/<名前>.json`）が無いか Issue を持たないものを閉じる。`ndf queue --detach` のものは除く
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ import psutil
 from packaging.version import VERSION_PATTERN, Version
 
 from ndf import identity
+from ndf.core import places
 from ndf.domains.hooks import env as hook_env
 from ndf.domains.run import detach
 
@@ -98,15 +99,21 @@ def _socket_dir(environ: Mapping[str, str]) -> Path:
 
 
 def close_idle_servers(main: Path, folder: Path, environ: Mapping[str, str] = os.environ) -> list[str]:
-    """このリポジトリの `ndf-run-*` の tmux のサーバーのうち、記録上どの Issue も流していないものを閉じる。返すのは閉じられなかった文。"""
+    """このリポジトリの `ndf-run-*` の tmux のサーバーのうち、記録上どの Issue も流していないものを閉じる。返すのは閉じられなかった文。
+
+    名前は `<前置き><連番>` に限る（リポジトリ `foo` の前置きで `ndf-run-foo-bar-1` を閉じない）。`ndf queue --detach` のサーバーは
+    queue の記録の保存先にマーカーがあるので閉じない（#6236）。"""
     sockets = _socket_dir(environ)
     if not sockets.is_dir():
         return []
     head = detach.server_prefix(main)
+    queue = places.resolve("ndf-queue", main) / detach.FOLDER
     notes = []
     for sock in sorted(sockets.iterdir()):
         name = sock.name
-        if not name.startswith(head) or detach.listed_issues(folder, name):
+        if not (name.startswith(head) and name[len(head) :].isdigit()):
+            continue
+        if detach.listed_issues(folder, name) or (queue / f"{name}.json").exists():
             continue
         tmux = detach.server(environ, name)
         if tmux.has(name) and not tmux.kill(name).ok:
