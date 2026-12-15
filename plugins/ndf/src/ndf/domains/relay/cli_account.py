@@ -31,6 +31,7 @@ from ndf.domains.relay import (
     account_lease,
     account_login,
     account_table,
+    account_to_file,
     account_metered,
     account_registry,
     accounts,
@@ -544,6 +545,19 @@ def _acc_remove(store: Path, a: argparse.Namespace) -> int:
     return result.emit(result.result(TOOL, result.OK, f"外した: {name}", items=[item], warnings=warnings))
 
 
+def _acc_to_file(store: Path, a: argparse.Namespace) -> int:
+    account_registry.check_name(a.name)
+    if not a.yes:
+        detail = f"{account_to_file.WEAKER}。よければ ndf relay account to-file {a.name} --yes を実行する"
+        return result.emit(result.stopped(TOOL, "input_missing", detail, items=[{"name": a.name, "kind": "oauth"}]))
+    with _fetching(store, a.name):
+        account_to_file.move(store, a.name, os.environ)
+    item = {"name": a.name, "kind": "oauth"}
+    return result.emit(
+        result.result(TOOL, result.OK, f"資格情報をファイルへ移した: {a.name}", items=[item], warnings=[account_to_file.WEAKER])
+    )
+
+
 def _acc_check(store: Path, a: argparse.Namespace) -> int:
     row = account_metered.check(store, os.environ, a.target)
     return result.emit(result.result(TOOL, result.OK, f"呼べる: {a.target}", items=[row]))
@@ -570,6 +584,7 @@ ACCOUNT_REGISTRY = (
     AccountSub("api-key-use", "API キーへ切り替える使い方と閾値を読む・書く", _acc_use),
     AccountSub("list", "登録したアカウント・従量の接続・API キーの一覧", _acc_list),
     AccountSub("capacity", "アカウントの 5 時間と週のクォータの大きさを定義する（- で外す）", _acc_capacity),
+    AccountSub("to-file", "macOS で、アカウントの資格情報を Keychain からファイルへ移す（コンテナと登録簿を共有するとき）", _acc_to_file),
     AccountSub("remove", "アカウント・従量の接続（metered）・API キーの登録を外す", _acc_remove),
     AccountSub("check", "従量の接続（metered）か API キーが呼べるかを確かめる（状態は記録しない）", _acc_check),
 )
@@ -641,5 +656,9 @@ def parser(sub: Any, help_text: str) -> None:
     p["capacity"].add_argument("name", help="アカウントの名前")
     p["capacity"].add_argument("five", help="5 時間のクォータ（USD か -）")
     p["capacity"].add_argument("seven", help="週のクォータ（USD か -）")
+    p["to-file"].add_argument("name", help="アカウントの名前")
+    p["to-file"].add_argument(
+        "--yes", action="store_true", help="守りが Keychain より弱くなることを了承して移す（省けば説明を出して止まる）"
+    )
     p["remove"].add_argument("target", help="アカウントの名前・metered・API キーの名前")
     p["check"].add_argument("target", help="metered か API キーの名前")

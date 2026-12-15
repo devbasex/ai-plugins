@@ -1,7 +1,8 @@
 """登録済みアカウントの資格情報と保留の更新の読み書き（`account_dir` の部品。#3604 #3864 #5138）。
 
 資格情報の保存先は OS で選ぶ（`keeps_in_keychain`）。Linux は設定ディレクトリの認証ファイル、macOS は claude と同じ
-Keychain の項目だけを読み書きし、認証ファイルは読まない（#5138 の決定 4・5）。項目に触れる前に、対象がアカウント専用の
+Keychain の項目だけを読み書きし、認証ファイルは読まない（#5138 の決定 4・5）。ただし macOS でも、ファイルに置くと選んだ
+アカウント（`shared_lock.in_file`）は Linux と同じに扱う（`in_keychain`。#6146）。項目に触れる前に、対象がアカウント専用の
 ディレクトリで共有の設定と別であることを `check_target` で確かめる（I1）。保留の更新は OS によらずファイルに置く。
 
 - `pin_dir` で設定ディレクトリを記述子に固定し、以後はその記述子からの相対で開く・置き換える・消す（名前を辿らない）
@@ -15,7 +16,6 @@ from __future__ import annotations
 
 import enum
 import hashlib
-import hmac
 import json
 import os
 import secrets
@@ -29,7 +29,8 @@ from typing import Any, Iterator, Mapping, NamedTuple, Optional, Protocol, Union
 from ndf.adapters import claude_usage, keychain
 from ndf.contracts import limits
 from ndf.domains.relay import account_registry as reg, dir_lock
-from ndf.domains.relay import signals
+from ndf.domains.relay import shared_lock, signals
+from ndf.domains.relay.pending_seal import pending_seal, seal_body as seal_body, seal_key as seal_key, seal_matches
 from ndf.safe_read import StatError, open_regular_stat
 from ndf.values import EXPIRES_AT, SHA256_HEX, filled
 
@@ -107,6 +108,7 @@ def refresh_wait(config_dir: Path, store: Path, name: str, found: Optional[float
     - NDF の取得の排他（`flock`）が持たれているか、生きている使用の届けがある: マーカーを持たない更新（マーカーを足す前のバージョンのラッパーと、
       そのアカウントで動く claude）でありうる。GET だけの取得と見分けられないので、更新の途中とみなして、見つけてから
       `refresh_hold` まで待ち、過ぎれば残骸として続ける（マーカーを足す前のバージョンの確定仕様と同じ扱い）
+    - ファイルに置くアカウントの更新の排他の更新の時刻が進んでいる: ほかのホストが更新の途中なので、マーカーと同じに扱う（#6146）
     - どれも無い: オーナーのいない残骸として、見つけた初回から待たずに続ける
 
     `fetch_held` は呼び手自身がその名前の取得の排他を持つこと（`account add`）。自分の持つ排他は更新の証拠にしない。
@@ -114,7 +116,7 @@ def refresh_wait(config_dir: Path, store: Path, name: str, found: Optional[float
     if not os.path.lexists(Path(config_dir) / REFRESH_LOCK):
         return RefreshWait.GO
     waited = 0.0 if found is None else time.monotonic() - found
-    if _held_by_other(_refreshing_path(store, name)):
+    if _held_by_other(_refreshing_path(store, name)) or shared_lock.held_anywhere(Path(config_dir), REFRESH_LOCK):
         return RefreshWait.WAIT if waited < refresh_hold() else RefreshWait.GIVE_UP
     if waited >= refresh_hold():
         return RefreshWait.GO
@@ -146,10 +148,19 @@ class Target(NamedTuple):
     def config_dir(self) -> str:
         return str(reg.child_config_dir(self.store, self.name, self.pending))
 
+    @property
+    def in_keychain(self) -> bool:
+        return in_keychain(Path(self.config_dir))
+
 
 def keeps_in_keychain() -> bool:
     """資格情報を Keychain に置く OS か（macOS）。呼び手は OS を直に見ない。"""
     return sys.platform == "darwin"
+
+
+def in_keychain(account: Path) -> bool:
+    """設定ディレクトリ `account` のアカウントの資格情報を Keychain に置くか（macOS で、ファイルに置くと選んでいない）。"""
+    return keeps_in_keychain() and not shared_lock.in_file(account)
 
 
 def _real_dir(path: Path) -> bool:
@@ -356,11 +367,14 @@ def _read_item(target: Target) -> Union[tuple[dict[str, Any], str], str]:
         return "no_credentials"
     if got.kind != "ok":
         return KEYCHAIN_UNAVAILABLE
-    try:
-        body = json.loads(got.value)
-    except ValueError:  # noqa: NDF401 ファイル: 壊れた項目は資格情報が無いとして呼び手が理由にする
-        return "no_credentials"
-    return (body, _oauth_hash_of(body)) if isinstance(body, dict) else "no_credentials"
+    body = parse_body(got.value)
+    return (body, _oauth_hash_of(body)) if body is not None else "no_credentials"
+
+
+def parse_body(text: str) -> Optional[dict[str, Any]]:
+    """項目の中身。JSON のオブジェクトでなければ None（呼び手が理由にする）。"""
+    body = _parse(text.encode("utf-8"))
+    return body if isinstance(body, dict) else None
 
 
 def _replace_item(target: Target, seen: Seen, oauth: dict[str, Any]) -> bool:
@@ -376,7 +390,7 @@ def write_fits(target: Target, body: dict[str, Any], room: str = "") -> bool:
     """中身 `body` を書き込みの 1 行にしたとき、`security` の 1 行の上限に収まるか。Linux は常に真（行の上限が無い）。
 
     `room` は、後で伸びうる分として `body` に足して測る文字列（`refresh_fits`）。"""
-    return not keeps_in_keychain() or keychain.line_fits(target.config_dir, target.environ, _dumps(body) + room)
+    return not target.in_keychain or keychain.line_fits(target.config_dir, target.environ, _dumps(body) + room)
 
 
 def refresh_fits(target: Target, body: dict[str, Any]) -> bool:
@@ -454,8 +468,11 @@ def read_auth(local: Fixed, target: Target) -> Union[tuple[dict[str, Any], Seen]
     """資格情報を読む唯一の手順。(中身, `Seen`) か理由の符号（`not_account_local`・`no_credentials`・`keychain_unavailable`）。
 
     Linux は `local` の認証ファイルを、macOS は `target` の項目を読む。"""
-    if keeps_in_keychain():
-        return _read_item(target)
+    return _read_item(target) if target.in_keychain else read_auth_file(local)
+
+
+def read_auth_file(local: Fixed) -> Union[tuple[dict[str, Any], Seen], str]:
+    """`local` の認証ファイルを読む（返りは `read_auth` と同じ）。"""
     d = pin_dir(local)
     if isinstance(d, str):
         return d
@@ -511,7 +528,7 @@ def replace_auth(local: Fixed, target: Target, seen: Seen, oauth: dict[str, Any]
 
     呼ぶ側が登録の排他を持つ。比べて違えば（読んだ後に誰かが書いた）書かずに偽。書けないときも偽。
     macOS は書く直前に項目を読み直し、読み直した中身の `claudeAiOauth` だけを替える（`body` は使わない）。"""
-    if keeps_in_keychain():
+    if target.in_keychain:
         return _replace_item(target, seen, oauth)
     if not isinstance(seen, os.stat_result):
         return False
@@ -526,6 +543,17 @@ def replace_auth(local: Fixed, target: Target, seen: Seen, oauth: dict[str, Any]
         os.close(d)
 
 
+def write_auth_file(local: Fixed, body: dict[str, Any]) -> None:
+    """認証ファイルを `body` で置く（0600）。呼ぶ側が登録と更新の排他を持つ。"""
+    d = pin_dir(local)
+    if isinstance(d, str):
+        raise reg.AccountError(f"{local.account} が確かめた設定ディレクトリでない")
+    try:
+        _commit(d, _put(d, "auth", body), reg.CRED_FILE)
+    finally:
+        os.close(d)
+
+
 def oauth_hash(oauth: Any) -> str:
     """`claudeAiOauth` の全体（トークン・期限・スコープなど）の SHA-256。macOS の `Seen` と保留の `before`。値を残さない。
 
@@ -535,45 +563,9 @@ def oauth_hash(oauth: Any) -> str:
     return hashlib.sha256(json.dumps(oauth, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-_SEAL_LABEL = b"ndf-relay-pending-seal\0"  # キーを導く前置き。組のハッシュ（`base`）と別の値にする
-_SEAL_HEX = 64  # `seal` の長さ（SHA-256 の 16 進）
-
-
-def seal_key(base: Mapping[str, Any]) -> bytes:
-    """`seal` のキー。元の組を前置き付きで SHA-256 にした 32 バイト。
-
-    組をそのままキーにすると、64 バイトを超える組は HMAC が SHA-256 で縮めた値をキーに使い、それは保留の `base`
-    （`pair_hash`）と同じ値になる。前置きを付けて導いたキーは 64 バイト以下なので縮められず、`base` からは求められない。"""
-    pair = f"{base.get('accessToken') or ''}\0{base.get('refreshToken') or ''}".encode()  # noqa: NDF501 ファイル: 欠けたトークンは空としてキーにする
-    return hashlib.sha256(_SEAL_LABEL + pair).digest()
-
-
-def seal_body(pending: Mapping[str, Any]) -> bytes:
-    """`seal` が覆う中身（保留の世代・`base`・`before`・`claudeAiOauth` を並べた JSON）。欠けた欄は None として覆う。"""
-    fields = {k: pending.get(k) for k in ("generation", "base", "before", "claudeAiOauth")}
-    return json.dumps(fields, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
-
-
-def pending_seal(base: Mapping[str, Any], pending: Mapping[str, Any]) -> str:
-    """macOS の保留の `seal`。元の組（Keychain の項目のアクセストークンとリフレッシュトークン）から導いたキー（`seal_key`）で、
-    保留の世代・`base`・`before`・新しい `claudeAiOauth` を覆う HMAC-SHA256。
-
-    キーは Keychain の中のトークンからしか作れないので、保留のファイルを書き換えられた別の利用者は合う値を作れない。保存先の
-    権限を後から締め直しても、中身が NDF の書いたままかをこれで確かめる。`before` も覆うのは、欄を消すと旧版の保留の判定へ
-    進み、同じ組の古い値で後の更新を上書きしうるためである。"""
-    return hmac.new(seal_key(base), seal_body(pending), hashlib.sha256).hexdigest()
-
-
-def _sealed(pending: Mapping[str, Any], cur: Mapping[str, Any]) -> bool:
-    """macOS で、保留の `seal` が今の組（元の組と同じと確かめた後）で作り直した値と合うか。Linux は確かめずに真。
-
-    16 進の 64 文字でない `seal`（欠けた・型の違う・ASCII でない値）は合わないとして扱う（比べると例外になりうるため）。"""
-    if not keeps_in_keychain():
-        return True
-    got = pending.get(SEAL)
-    if not isinstance(got, str) or len(got) != _SEAL_HEX or any(c not in "0123456789abcdef" for c in got):
-        return False
-    return hmac.compare_digest(got, pending_seal(cur, pending))
+def _sealed(target: Target, pending: Mapping[str, Any], cur: Mapping[str, Any]) -> bool:
+    """Keychain に置くアカウントで、保留の `seal` が今の組（元の組と同じと確かめた後）と合うか。ファイルに置くなら確かめずに真。"""
+    return not target.in_keychain or seal_matches(pending.get(SEAL), cur, pending)
 
 
 def encodable(value: Any) -> bool:
@@ -623,10 +615,10 @@ def write_pending(local: Fixed, generation: str, before: dict[str, Any], oauth: 
     if isinstance(d, str):
         return False
     pending = {"generation": generation, "base": _pair_hash_of(before), "before": oauth_hash(before), "claudeAiOauth": oauth}
-    if keeps_in_keychain():
+    if in_keychain(local.account):
         pending[SEAL] = pending_seal(before, pending)
     try:
-        if not _pending_safe(d):
+        if not _pending_safe(d, local):
             return False  # Keychain の外に平文のトークンを置くので、本人だけが読めるディレクトリでなければ書かない
         return _commit(d, _put(d, "pending", pending), reg.PENDING_FILE)
     except OSError:  # noqa: NDF401 ファイル: 書けなかった保留は呼び手が `unsaved` として知らせる
@@ -635,14 +627,14 @@ def write_pending(local: Fixed, generation: str, before: dict[str, Any], oauth: 
         os.close(d)
 
 
-def _pending_safe(fd: int) -> bool:
+def _pending_safe(fd: int, local: Fixed) -> bool:
     """記述子 `fd`（設定ディレクトリか保留のファイル）を、保留の平文のトークンの保存先として信じてよいか。
 
     macOS では保留が Keychain の外の唯一の平文の保存先なので、`procinfo.owner_only`（オーナー・モード・拡張 ACL・
     所有権を無視するボリューム。掃除の `shuts_out_others` と同じ確かめ）を通ったときだけ真。ディレクトリを締め直す前に
     置かれたファイルを他人が書き換ええたかは、ディレクトリだけでは分からないので、読む保留のファイルにも掛ける。
     Linux は認証ファイルが同じ場所に平文で置かれるので確かめない。"""
-    if not keeps_in_keychain():
+    if not in_keychain(local.account):
         return True
     from ndf.domains.relay import procinfo  # noqa: PLC0415 psutil を読むので、macOS で保留を扱うときだけ読み込む
 
@@ -654,13 +646,13 @@ def pending_safe(local: Fixed) -> bool:
 
     macOS のトークンの更新は、POST の前にこれを確かめる。更新の API は元のリフレッシュトークンを無効にしうるので、
     応答を Keychain に書けなかったときの保存先が無いと分かっていれば、更新を claude 自身に任せる。"""
-    if not keeps_in_keychain():
+    if not in_keychain(local.account):
         return True  # Linux は確かめないので、設定ディレクトリを開き直さない
     d = pin_dir(local)
     if isinstance(d, str):
         return False
     try:
-        return _pending_safe(d)
+        return _pending_safe(d, local)
     finally:
         os.close(d)
 
@@ -770,10 +762,15 @@ def held_refresh_lock(local: Fixed, wait: float) -> Iterator[Optional[str]]:
 def _lock_in(d: int, wait: float) -> Iterator[Optional[str]]:
     """記述子 `d` の下に更新の排他を作り（ほかが持てば `wait` 秒まで待つ）、抜けるときに同じ記述子の下で放す。作り方と放し方の 1 か所。
 
-    取れれば None、待ち切れなければ `BUSY`、作れなければ原因の文を流す（取れなかったときは放さない）。"""
+    取れれば None、待ち切れなければ `BUSY`、作れなければ原因の文を流す（取れなかったときは放さない）。ファイルに置くアカウントは、
+    ほかのホストの claude と NDF が古い排他とみなさないよう、持つ間は更新の時刻を進める（`shared_lock.keep_renewing`）。"""
     why = _take_lock_at(d, wait)
     if why is not None:
         yield why
+        return
+    if shared_lock.in_file(d):
+        with shared_lock.keep_renewing(REFRESH_LOCK, d):
+            yield None
         return
     try:
         yield None
@@ -783,8 +780,13 @@ def _lock_in(d: int, wait: float) -> Iterator[Optional[str]]:
 
 
 def _take_lock_at(d: int, wait: float) -> Optional[str]:
+    def stale() -> bool:  # 止まったホストの残した排他を外すのは、オーナーが更新の時刻を進めるアカウントだけ
+        return shared_lock.in_file(d) and shared_lock.evict_abandoned(REFRESH_LOCK, d)
+
     try:
-        got = dir_lock.wait(lambda: os.mkdir(REFRESH_LOCK, 0o700, dir_fd=d), time.monotonic() + wait, 0.1, time.monotonic, time.sleep)
+        got = dir_lock.wait(
+            lambda: os.mkdir(REFRESH_LOCK, 0o700, dir_fd=d), time.monotonic() + wait, 0.1, time.monotonic, time.sleep, stale
+        )
     except OSError as exc:
         return exc.strerror or type(exc).__name__
     return None if got else BUSY
@@ -842,7 +844,7 @@ def _unread_verdict(d: int, local: Fixed, why: str) -> str:
     Linux は、確かめた後に実体が変わったなら `kept`、確かめた実体のまま読めない（無いまま・開けない・中身が読めない）なら `stuck`。
     macOS は、項目が無い・壊れている（`no_credentials`）ときだけ `stuck` で、Keychain のロック・拒否・応答なし（`keychain_unavailable`）は
     待てば読めうるので `kept`。"""
-    if keeps_in_keychain():
+    if in_keychain(local.account):
         return "stuck" if why == "no_credentials" else "kept"
     return "stuck" if why != NOT_LOCAL or _cred_in_place(d, local) else "kept"
 
@@ -889,11 +891,11 @@ def _open_pending(d: int, local: Fixed) -> Union[tuple[int, os.stat_result], str
     macOS では開く前にファイルのオーナーとモードも見る。別のオーナーのファイル（バックアップからの復元など）は開けずに
     終わることがあり、開けないことと実体の違いを分けるためである。オーナーとモードが合っていても、拡張 ACL が読むことを
     拒めば開けないので、確かめた実体で読む権限が無いときも `untrusted` にする。"""
-    if not _pending_safe(d):
+    if not _pending_safe(d, local):
         return "untrusted"
     want = local.ids.get(reg.PENDING_FILE)
     denied: Optional[str] = None
-    if keeps_in_keychain():
+    if in_keychain(local.account):
         try:
             st = os.stat(reg.PENDING_FILE, dir_fd=d, follow_symlinks=False)
         except OSError:  # noqa: NDF401 ファイル: 無いか見えない保留は確かめた実体でない（呼び手が `kept` にする）
@@ -903,7 +905,7 @@ def _open_pending(d: int, local: Fixed) -> Union[tuple[int, os.stat_result], str
                 return "untrusted"
             denied = "untrusted"
     opened = _open_fixed(d, reg.PENDING_FILE, want, denied)
-    if isinstance(opened, tuple) and not _pending_safe(opened[0]):
+    if isinstance(opened, tuple) and not _pending_safe(opened[0], local):
         os.close(opened[0])
         return "untrusted"
     return opened
@@ -934,7 +936,7 @@ def _judge(d: int, generation: str, local: Fixed, target: Target) -> _Verdict:
     pending = _parse(raw)
     if not encodable(pending):
         # ハッシュと HMAC を計算できない。macOS は確かめられない保留（`untrusted`）、Linux は検証できない保留（`stuck`）として残す
-        return _Verdict("untrusted" if keeps_in_keychain() else "stuck")
+        return _Verdict("untrusted" if target.in_keychain else "stuck")
     if not _checkable(pending):
         return _Verdict("stuck")  # 確かめられない保留は消さず、今の資格情報も使わない（登録し直しで backups/ へ移る）
     if pending["generation"] != generation:
@@ -947,7 +949,7 @@ def _judge(d: int, generation: str, local: Fixed, target: Target) -> _Verdict:
         # 資格情報のトークンの組を読めなければ検証できない。保留に有効なトークンがありうるので今の資格情報も使わない
         return _Verdict("stuck")
     action = _pending_action(pending, auth[0])
-    if action == "apply" and not _sealed(pending, _oauth_of(auth[0])):
+    if action == "apply" and not _sealed(target, pending, _oauth_of(auth[0])):
         return _Verdict("untrusted", pending, pst, auth)  # 中身が NDF の書いたままと確かめられないので、当てず・使わずに残す
     return _Verdict(action, pending, pst, auth)
 

@@ -6,7 +6,7 @@
 セグメントの終わりに書き戻す。そのため、アカウントを替えても同じ会話を `--resume` で開ける。使えないアカウントは
 起動の前に確かめて飛ばし、次の候補で起動する。Claude Code だけが対象で、Linux でも macOS でも動く（資格情報は Linux が
 設定ディレクトリの `.credentials.json`、macOS が Keychain の項目に置く。どちらも保存先の関数
-`account_files.py` が読み書きする）。
+`account_files.py` が読み書きする。macOS でも `ndf relay account to-file` で移したアカウントは Linux と同じファイルに置く。#6146）。
 
 例: 登録済みアカウントが `work1` と `work2` で、`ndf relay account use work2` で指定した利用者のとき。
 

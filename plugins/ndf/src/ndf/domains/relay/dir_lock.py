@@ -5,8 +5,11 @@
 
 from __future__ import annotations
 
+import os
+import time
 from collections.abc import Callable
-from typing import Optional
+from pathlib import Path
+from typing import Optional, Union
 
 import tenacity
 
@@ -37,3 +40,16 @@ def wait(
         sleep=lambda seconds: sleep(seconds) if seconds else None,
         retry_error_callback=lambda state: False,
     )(take)
+
+
+def drop_stale(lock: Union[str, Path], seconds: float, dir_fd: Optional[int] = None) -> bool:
+    """更新の時刻が `seconds` 秒より古い錠を消したら真（消えていても真で取り直す）。"""
+    try:
+        if time.time() - os.stat(lock, dir_fd=dir_fd).st_mtime <= seconds:
+            return False
+        os.rmdir(lock, dir_fd=dir_fd)
+    except FileNotFoundError:  # noqa: NDF401 ファイル: 待つ間にオーナーが返した
+        return True
+    except OSError:  # noqa: NDF401 ファイル: 調べられない錠は持たれているとみなして待つ
+        return False
+    return True

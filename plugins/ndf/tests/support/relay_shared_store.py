@@ -1,6 +1,7 @@
 """1 つの登録簿を共有するホスト（コンテナ）1 つ分の動き（#6029）。起動の用意・届け・終わりの書き戻しと、token の更新を繰り返す。
 
-`python relay_shared_store.py <保存先の親> <回数> [<ホスト名>]` で起動する。テストは 2 つのプロセスを別のホスト名で、実機の確かめは
+`python relay_shared_store.py <保存先の親> <回数> [<ホスト名> [no-flock]]` で起動する。`no-flock` は、`flock` がホストの間で効かない
+共有ディレクトリ（macOS の Docker Desktop。#6146）の代わりに、錠のファイルをホストごとに分ける。テストは 2 つのプロセスを別のホスト名で、実機の確かめは
 ボリュームを共有する 2 つのコンテナで同時に起動する。最後の行に、用意できた回数と断られた理由を JSON で出す。
 """
 
@@ -18,21 +19,23 @@ from pathlib import Path
 import httpx
 from ndf.domains.relay import account_dir as ad
 from ndf.domains.relay import account_registry as reg
-from ndf.domains.relay import accounts
+from ndf.domains.relay import accounts, shared_lock, signals
 from relay_usage_world import ACCESS, REFRESH, SCOPES, _oauth, _usage_body, _write_json
 
 NAME, GENERATION = "work2", "g2"
 SERVER = "token-server.json"
 
 
-def make(root: Path) -> None:
-    """期限の切れた token を持つアカウント 1 つの登録簿と、token を払い出すサーバーの状態を作る。"""
+def make(root: Path, in_file: bool = False) -> None:
+    """期限の切れた token を持つアカウント 1 つの登録簿と、token を払い出すサーバーの状態を作る。`in_file` はファイルへ移したアカウント。"""
     shared = root / "shared"
     _write_json(shared / ".claude.json", {"projects": {}})
     acc = reg.account_dir(_store(root), NAME)
     _write_json(acc / reg.ACCOUNT_FILE, {"name": NAME, "email": "w@example.com", "needs_relogin": False, "generation": GENERATION})
     _write_json(acc / reg.CONFIG_FILE, {"oauthAccount": {"emailAddress": "w@example.com"}})
     _write_json(acc / reg.CRED_FILE, {"claudeAiOauth": _oauth(ACCESS, REFRESH, time.time() - 10)})
+    if in_file:
+        (acc / shared_lock.FILE_MARK).touch()
     _write_json(root / SERVER, {"valid": REFRESH, "posts": 0, "rejected": 0})
 
 
@@ -76,6 +79,13 @@ def _serve(root: Path, request: httpx.Request) -> httpx.Response:
     return httpx.Response(200, json=body)
 
 
+def split_flock(host: str) -> None:
+    """登録簿の `flock` の錠のファイルをホストごとに分け、ほかのホストから見えなくする。"""
+    file_lock, held = reg.FileLock, signals.held
+    reg.FileLock = lambda path: file_lock(f"{path}.{host}")
+    signals.held = lambda path, wait: held(path.with_name(f"{path.name}.{host}"), wait)
+
+
 def run(root: Path, rounds: int) -> dict:
     """起動と token の更新を `rounds` 回ずつ試した結果。"""
     store, shared = _store(root), root / "shared"
@@ -101,4 +111,6 @@ def run(root: Path, rounds: int) -> dict:
 if __name__ == "__main__":
     if len(sys.argv) > 3:
         socket.gethostname = lambda: sys.argv[3]
+    if "no-flock" in sys.argv[4:]:
+        split_flock(sys.argv[3])
     print(json.dumps(run(Path(sys.argv[1]), int(sys.argv[2]))))
