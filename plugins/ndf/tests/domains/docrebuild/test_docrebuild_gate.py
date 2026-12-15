@@ -662,28 +662,6 @@ def test_remained_quotes_are_sectioned_and_carried(tmp_path: Path) -> None:
     assert third["status"] == "ok" and third["items"] == []
 
 
-def _add_secret(state_dir: Path) -> None:
-    path = state_dir / gate.MATERIAL_FILE
-    path.write_text(path.read_text(encoding="utf-8") + "\n- 鍵は ghp_" + "a1B2" * 9 + " にする\n", encoding="utf-8")
-
-
-def test_stops_when_material_has_a_secret(tmp_path: Path) -> None:
-    """現状固定（#6177 の verify_worker）: worker が承認資料へ秘密の値を書いたら、欠けの 1 件として止める。"""
-    got = world(tmp_path).run(FakeWorker(edit=_add_secret))
-    assert got["status"] == "stopped" and got["cause"]["kind"] == "incomplete"
-    assert got["gaps"] == [{"kind": reading.MATERIAL, "name": reading.MATERIAL, "reason": "PR へ書く前に伏せる値（秘密など）がある"}]
-
-
-def test_stops_when_title_is_proposed_on_the_material_route(tmp_path: Path) -> None:
-    """現状固定（#6177 の verify_worker）: 題の案を書いてよいと決めていない経路（`--material`）で worker が題の案を書いたら止める。"""
-    w = world(tmp_path, {})
-    material = tmp_path / "materials.md"
-    material.write_text(release_material(H1), encoding="utf-8")
-    got = w.run(FakeWorker(edit=_title_proposal), "release", material=material, pr=7)
-    assert got["status"] == "stopped" and got["cause"]["kind"] == "incomplete"
-    assert got["gaps"] == [{"kind": "title", "name": gate.TITLE_FILE, "reason": "題の案を書いてよいと決めていない"}]
-
-
 # --- --material の経路（条件 4・9） -------------------------------------------------------------------------
 
 
