@@ -63,7 +63,9 @@ def test_a_path_that_is_not_the_branch_worktree_is_refused(world: dict[str, Any]
     real = str(plain.resolve())
     assert _stopped(world, workspace={"path": str(plain), "branch": WS}) == f"記録のパス {real} がブランチ {WS} の worktree でない"
     ws = str(Path(world["ws"]).resolve())
-    assert _stopped(world, workspace={"path": str(world["ws"]), "branch": "other"}) == f"記録のパス {ws} がブランチ other の worktree でない"
+    assert (
+        _stopped(world, workspace={"path": str(world["ws"]), "branch": "other"}) == f"記録のパス {ws} がブランチ other の worktree でない"
+    )
 
 
 def test_a_worktree_made_again_is_refused(world: dict[str, Any]) -> None:
