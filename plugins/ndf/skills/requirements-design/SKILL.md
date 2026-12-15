@@ -37,13 +37,13 @@ description: "Turn a vague request into verifiable acceptance criteria before im
 
 ## 手順
 
-**手順 0・3a・3b は `standard` のときだけ通す。** `light` / `operation` / `documentation` では飛ばす
-（この 3 モードの工程と所要を変えない）。
+**手順 0・3a・3b は `ndf run` のモードが `standard`・`strict` のときだけ通す。** `prototype`・`hotfix`・`light` と、
+運用の作業（プロダクションコードを触らない）・文書そのものを届ける作業では飛ばす（工程と所要を変えない）。
 
 要求仕様の読み手は [文書の書き方・直し方の基準](../../contracts/data/writing-criteria.md) の「1. 読み手を想定する」の表が、読み手が下す判断・セクションの順序と、変更の種類ごとの中心のセクションは
 [references/document-roles.md](references/document-roles.md)（文書の役割の表）が決める。手順で書いたものは、その順で仕様に並べる（手順 7）。
 
-### 0. 用語集を用意する（`standard`）
+### 0. 用語集を用意する（`standard`・`strict`）
 
 プロジェクトのユビキタス言語を、要求と設計より先に用意する。用語集の設定と用語集の形は
 [references/glossary-format.md](references/glossary-format.md) にある。
@@ -154,7 +154,7 @@ description: "Turn a vague request into verifiable acceptance criteria before im
 
 未決を空欄で放置しない。決まっていないこと自体を仕様の「未決」に書き、誰が決めるかを添える。
 
-### 3a. ドメインイベントを時間の順に書き出す（`standard`）
+### 3a. ドメインイベントを時間の順に書き出す（`standard`・`strict`）
 
 変更で起きることを過去形で時間の順に並べ、要求の抜けを探す（イベントストーミング）。書き出したイベントが無ければ
 「ドメインイベント」のセクションは置かない（当たるときだけのセクション）。
@@ -166,7 +166,7 @@ description: "Turn a vague request into verifiable acceptance criteria before im
    - ほかのイベントの順序を仮定しているイベント
 3. 一覧は仕様の「ドメインイベント」のセクション（共通の後半の、用語の後ろ）に残す。設計のドメインモデルのセクションが同じ番号を引き継ぐ
 
-### 3b. 語を用語集と突き合わせる（`standard`）
+### 3b. 語を用語集と突き合わせる（`standard`・`strict`）
 
 受け入れ条件を書く前に、下書きの語を用語集と突き合わせる。
 

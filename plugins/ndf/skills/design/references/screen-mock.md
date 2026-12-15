@@ -1,6 +1,6 @@
 # 画面モック
 
-**`standard` で画面を追加・変更する変更でだけ読む。** ほかのモードには求めない（[deliverables.md](deliverables.md) の要否表）。
+**`standard`・`strict` で画面を追加・変更する変更でだけ読む。** ほかの変更には求めない（[deliverables.md](deliverables.md) の要否表）。
 
 画面モックは、承認する人が画面の見た目を画像で判断するための、静的な HTML と、それを撮った PNG である。
 画面の一覧・遷移・状態の表は [interface-ui.md](interface-ui.md) が持ち、この文書は画像の作り方・撮り方・見せ方だけを持つ。

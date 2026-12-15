@@ -10,7 +10,7 @@
 | --- | --- | --- | --- |
 | K1 | 読み手が問う順に並べる。構成は目的別ガイドが決める | [SKILL.md の手順 2](../SKILL.md#手順-2-組み直す) | — |
 | K2 | 内容を足さない。足すべき内容はメモして報告に残す | [SKILL.md の手順 2](../SKILL.md#手順-2-組み直す) | — |
-| K3 | 別の Skill が固定した章（設計文書の承認する人が読む欄（題・要約の段落・今の姿・解き方の全体像・決定の見出し・影響と危険。`legacy-refactor` の設計文書は目的・適用範囲・目指す姿・目指す姿の根拠）・要求のテンプレート・Pull Request の本文の形・`type-*.md` の必ず書くセクション・出典のセクション）を動かさず、消さない | 各 Skill。一覧は [related-skills.md](related-skills.md) | — |
+| K3 | 別の Skill が固定した章（設計文書の承認する人が読む欄（題・要約の段落・今の姿・解き方の全体像・決定の見出し・影響と危険。リファクタリングの設計文書は目的・適用範囲・目指す姿・目指す姿の根拠）・要求のテンプレート・Pull Request の本文の形・`type-*.md` の必ず書くセクション・出典のセクション）を動かさず、消さない | 各 Skill。一覧は [related-skills.md](related-skills.md) | — |
 | K4 | 読み手が抽象の説明を実物で確かめられる。例: 抽象の説明に実物の例を添え、最初の例を目的別の構成の 1 番目の章に置く | このファイル（この行） | 小説 |
 | K5 | [文書の書き方・直し方の基準](../../../contracts/data/writing-criteria.md) の「1. 読み手を想定する」の表で決めた読み手が、書き手の文脈を持たずに読める | [基準](../../../contracts/data/writing-criteria.md)、[document-style のルール 1・3・4](../../document-style/SKILL.md#重要ルール) | 小説 |
 | K6 | [文書の書き方・直し方の基準](../../../contracts/data/writing-criteria.md) の「2. 言葉を選ぶ」のとおりに、読み手に通じる言葉で書かれている。キーワードは [keyword-check.md](keyword-check.md) で確かめる | [基準](../../../contracts/data/writing-criteria.md)、[document-style のルール 2・11](../../document-style/SKILL.md#重要ルール)、[keyword-check.md](keyword-check.md) | — |

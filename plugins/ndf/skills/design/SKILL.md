@@ -12,14 +12,14 @@ description: "Write the design document before coding: data structures, interfac
 
 | 質問 | 担当 |
 | --- | --- |
-| どの工程が必要か（モード判定） | `development-workflow` |
+| どの工程が必要か（モード） | `ndf run`（選び方は `contracts/workflow/run/mode.md`） |
 | 何を満たすか（受け入れ条件・仕様） | `requirements-design` |
 | **どう作るか（データ構造・入出力のコントラクト・処理の流れ・決定の理由）と、詳細設計（ファイル配置・関数の責務・異常系の処理）** | この Skill |
 | どう分解するか（タスク・順序・対象ファイル） | 実装計画。書き方は `requirements-design` の [文書の役割の表](../requirements-design/references/document-roles.md#実装計画のタスクの分け方) |
 | 完了後に何を残すか | `ndf run` の工程「文書」が文書の一式へ写す |
 
-**モードの判定はしない。** どのモードに当たるかの基準は `development-workflow` が持つ。
-この Skill は判定結果を受け取る側に徹する。
+**モードは選ばない。** どのモードに当たるかは `ndf run` が Issue から選ぶ。
+この Skill は、モードと作業の中身から決まる変更の種類（[references/deliverables.md](references/deliverables.md) の「変更の種類」）を受け取る側に徹する。
 
 この文書で「タスク」と書くのは、実装計画が並べる作業の単位を指す。課題管理の
 issue のことではない。
@@ -28,26 +28,26 @@ issue のことではない。
 
 | 入力 | 出所 | 無いときの扱い |
 | --- | --- | --- |
-| モード | `development-workflow` の判定結果 | 判定を先に通す |
-| 受け入れ条件 | `requirements-design` が書いた仕様 | 仕様を先に書く（`legacy-refactor` を除く） |
+| 変更の種類 | `ndf run` が選んだモードと、Issue が運用の作業・リファクタリングか（[references/deliverables.md](references/deliverables.md) の「変更の種類」） | Issue と変える所から決めて、理由を報告に書く |
+| 受け入れ条件 | `requirements-design` が書いた仕様 | 仕様を先に書く（リファクタリングを除く） |
 | 触る領域 | 受け入れ条件と対象範囲から読む | 設計の時点では実装の差分がないため、差分からは判断しない |
 
-**`legacy-refactor` は仕様を入力に取らない。** 工程表でも要求と受け入れ条件を通らないためである。
-このモードでは、直す対象の現状の構造から触る領域を読む。
+**リファクタリング（振る舞いを変えずに構造を組み替える変更）は仕様を入力に取らない。** 振る舞いを変えないので、要求と受け入れ条件を持たないためである。
+リファクタリングでは、直す対象の現状の構造から触る領域を読む。
 
-## モードごとの成果物
+## 変更の種類ごとの成果物
 
-**何を書くかはモードと領域の 2 つで決まる。** モードが水準を決め、領域が該当を決める。
+**何を書くかは変更の種類と領域の 2 つで決まる。** 変更の種類が水準を決め、領域が該当を決める。
 成果物の要否、水準、設計の書き先、省いた理由の書き先は
 [references/deliverables.md](references/deliverables.md) を唯一の定義として読む。
 
 ## 手順
 
-### 0. 用語集が揃っているかを確かめる（`standard` / `legacy-refactor`）
+### 0. 用語集が揃っているかを確かめる（標準の変更・リファクタリング）
 
 `ndf records glossary render --check` を打つ。**`ok` でなければ設計へ進まない。** 用語集の設定（`.ndf/glossary.json`）か
 用語集が無い（`cause.kind` が `precondition`）なら、`requirements-design` の手順 0 を示して止まる。読めない・人が読む文書が
-用語集と食い違うなら、`summary` を示して止まる（上書きすると採った語が消える）。ほかのモードはこの手順を通らない。
+用語集と食い違うなら、`summary` を示して止まる（上書きすると採った語が消える）。ほかの変更の種類はこの手順を通らない。
 
 ### 1. 触る領域を決める
 
@@ -61,13 +61,13 @@ issue のことではない。
 | 型・クラスを追加または変更する、または型を変えずに状態遷移か処理の順序を変える | [references/structure-behavior.md](references/structure-behavior.md) |
 | 永続データを持つ、またはスキーマを変える | [references/data-structure.md](references/data-structure.md) |
 | 呼び出される約束（API・イベント・コマンド）を変える | [references/interface-api.md](references/interface-api.md) |
-| 画面を追加・変更する | [references/interface-ui.md](references/interface-ui.md)。`standard` では [references/screen-mock.md](references/screen-mock.md) も読み、画面モックを作って撮る |
+| 画面を追加・変更する | [references/interface-ui.md](references/interface-ui.md)。`standard`・`strict` では [references/screen-mock.md](references/screen-mock.md) も読み、画面モックを作って撮る |
 | インフラ・IaC を変える（クラウドの資源・ネットワーク・権限か、それを定義する IaC） | [references/infrastructure.md](references/infrastructure.md) |
 | セキュリティに関わる（認証・認可・個人情報・秘密情報のどれかを触る） | [references/security.md](references/security.md) |
 | 運用が変わる（新しい構成要素か、止まると人の対応が必要な本番の振る舞いを足す） | [references/operations.md](references/operations.md) |
 | 非機能の条件が仕様にある | [references/nonfunctional.md](references/nonfunctional.md) |
 | ドメインモデルのセクションを書く（集約・不変条件・ドメインイベントを変えるとき） | [references/domain-model.md](references/domain-model.md) |
-| **読み手へ渡す文書を作る**（`documentation`） | 共通の [references/layout-common.md](references/layout-common.md) と、出力の形に当たる参照 1 つ（[slide](references/layout-slide.md) / [document](references/layout-document.md) / [spreadsheet](references/layout-spreadsheet.md) / [page](references/layout-page.md)） |
+| **読み手へ渡す文書を作る**（文書そのものを届ける作業） | 共通の [references/layout-common.md](references/layout-common.md) と、出力の形に当たる参照 1 つ（[slide](references/layout-slide.md) / [document](references/layout-document.md) / [spreadsheet](references/layout-spreadsheet.md) / [page](references/layout-page.md)） |
 
 触らない領域の参照は読まない。
 
@@ -75,20 +75,20 @@ issue のことではない。
 
 | 当たるとき | 読むセクション |
 | --- | --- |
-| 承認する人が読む設計を書く（`legacy-refactor` 以外） | 「承認する人が読む欄」 |
-| 承認する人が読む設計を書く `legacy-refactor` | 「`legacy-refactor` の書き方」（そこから指す「承認する人が読む欄」の行を含む） |
-| 設計文書の各節を書く（全モード） | 「各節が実装計画のどこへつながるか」 |
+| 承認する人が読む設計を書く（リファクタリング以外） | 「承認する人が読む欄」 |
+| 承認する人が読む設計を書く（リファクタリング） | 「リファクタリングの書き方」（そこから指す「承認する人が読む欄」の行を含む） |
+| 設計文書の各節を書く（どの変更でも） | 「各節が実装計画のどこへつながるか」 |
 | テスト設計を書く | 「テスト設計に書く粒度」 |
 | 「横断の関心事」を書く | 「横断の関心事の書き方」 |
 | 「設計の結果」を書く | 「設計の結果の書き方」 |
-| 手順 5（全モード） | 「進む前に突き合わせる対」 |
+| 手順 5（どの変更でも） | 「進む前に突き合わせる対」 |
 
-**`documentation` で形態固有の参照を決めるのは、触る領域ではなく出力の形である。**
+**文書そのものを届ける作業で形態固有の参照を決めるのは、触る領域ではなく出力の形である。**
 
-**`light` / `operation` では、この表が起動の条件も決める。** 「すべての変更」以外の領域が
+**軽い変更と運用の作業では、この表が起動の条件も決める。** 「すべての変更」以外の領域が
 1 つ以上該当するときにこの Skill を通し、1 つも当たらなければ通さない。「すべての変更」の行と
 「ドメインモデルのセクションを書く」の行は数に入れない。「すべての変更」の行は入れると常に該当し、条件が
-条件でなくなる。ドメインモデルの行は、入れるとこの 2 モードの起動が増える。
+条件でなくなる。ドメインモデルの行は、入れるとこの 2 つの変更の種類の起動が増える。
 
 **アーキテクチャ設計書（プロジェクト全体の設計）があるリポジトリでは、触る領域に当たるセクションを読んでから手順 2 へ進む。**
 場所の見つけ方・セクションの選び方・読む順は
@@ -120,7 +120,7 @@ issue のことではない。
 
 1. 題（H1）と、見出しの無い要約の段落（4 文以内）
 2. 今の姿（要求仕様へのリンクと、変更の位置が分かる図）→ 文脈と制約 → 解き方の全体像
-3. ［ドメインモデル・機能一覧・構成要素・構造・データ構造・入出力のコントラクト・画面モック・処理の流れ・インフラと IaC・セキュリティ・運用・非機能の実現方式］（画面モックは `standard` の画面を変える変更で書き、PNG を `mock/` に置く。[references/screen-mock.md](references/screen-mock.md)）
+3. ［ドメインモデル・機能一覧・構成要素・構造・データ構造・入出力のコントラクト・画面モック・処理の流れ・インフラと IaC・セキュリティ・運用・非機能の実現方式］（画面モックは `standard`・`strict` の画面を変える変更で書き、PNG を `mock/` に置く。[references/screen-mock.md](references/screen-mock.md)）
 4. 決定の記録 → 影響と危険 → ［用語］→ テスト設計 → 横断の関心事 → ［どこを変えるか］→ 設計の結果 → ［人へ残す判断］→ ［未確認のまま残ること］
 5. 外部の調査（付録。手順 2 で調べた結果）
 
@@ -128,8 +128,8 @@ issue のことではない。
 [design-writing.md の「承認する人が読む欄」](references/design-writing.md#承認する人が読む欄) にある。
 目的と受け入れ条件は要求仕様が持つので、設計文書には写さずにリンクで指す。
 チケットの内容を設計文書（手順 6 の詳細設計を含む）に載せるときは [課題管理ツールごとの事情の「9 GitHub に載せる内容」](../backlog-refinement/references/issue-trackers.md#9-github-に載せる内容)に従い、チケットは [課題管理ツールごとの事情の「2 チケットを指す書き方」](../backlog-refinement/references/issue-trackers.md#2-チケットを指す書き方)の形で指す。
-`legacy-refactor` は要求仕様を通らないので、欄を design-writing.md の「`legacy-refactor` の書き方」（目的・適用範囲・目指す姿・目指す姿の根拠）で書く。
-`light`・`operation` は承認資料に載せないため、欄を書かない（モードごとの要否は
+リファクタリングは要求仕様を通らないので、欄を design-writing.md の「リファクタリングの書き方」（目的・適用範囲・目指す姿・目指す姿の根拠）で書く。
+軽い変更と運用の作業は承認資料に載せないため、欄を書かない（変更の種類ごとの要否は
 [deliverables.md の「設計の書き先」](references/deliverables.md#設計の書き先)）。
 
 **1 本の設計文書は 1 つの問題を扱う。** 関係の薄い課題を 1 本にまとめると、承認する人が何が課題で何をしようとしているのかを
@@ -202,19 +202,19 @@ issue のことではない。
   （[references/decisions.md](references/decisions.md)）。`ndf records design check --base <マージ先のブランチ名>` を打って確かめる。
   マージ先との分岐点から作業場所までに足した・変えた設計文書の、変えた行を見る（未コミットと未追跡を含む）。設計文書の名前でないファイルは、
   `--base` の代わりにパスを引数に渡す。パスを渡すと、対象の三つの見出しの配下を、変更の有無にかかわらず検査する。これらの
-  見出しがない受け入れ条件（`light`）や実行の記録（`operation`）は、判断を人に任せる記述がないかを読んで確かめる。
+  見出しがない受け入れ条件（軽い変更）や実行の記録（運用の作業）は、判断を人に任せる記述がないかを読んで確かめる。
   終了コード 1 で指摘された行は、設計者が決めて決定の記録へ書き直すか、レッドラインに当たるなら `## 人へ残す判断` の表へ
   番号となぜ当たるかを添えて移す
 
-### 6. 詳細設計を書く（`standard` / `legacy-refactor`）
+### 6. 詳細設計を書く（標準の変更・リファクタリング）
 
-**工程表の「詳細設計」が必須のモードだけが通る**（`light`・`operation`・`documentation` は通らない）。手順 5 の後に、
+**標準の変更（`standard`・`strict`）とリファクタリングだけが通る**（軽い変更・運用の作業・文書の提出は通らない）。手順 5 の後に、
 設計文書の構成要素と構造を、ファイル・関数の粒度へ下ろす。ファイル配置・関数の責務・異常系の処理を決め、
 設計と一緒にレビューと承認で見せる。
 
-**`standard` では、別ファイル（`issues/<番号の並び>/design-detail.md`）にするのは、新設する関数が 2 つ以上あるか、既存の関数のシグネチャを変えるときだけである。**
+**標準の変更では、別ファイル（`issues/<番号の並び>/design-detail.md`）にするのは、新設する関数が 2 つ以上あるか、既存の関数のシグネチャを変えるときだけである。**
 それ以外は設計文書の「どこを変えるか」のセクションに畳む。判定はこの 2 つの数だけで決め、書き手の判断を挟まない。
-関数 1 つの仕様は表の 1 行に収まり、別ファイルにすると 1 つの関数のために別の文書を開かせるためである。`legacy-refactor` は別ファイルに書く。
+関数 1 つの仕様は表の 1 行に収まり、別ファイルにすると 1 つの関数のために別の文書を開かせるためである。リファクタリングは別ファイルに書く。
 
 - 数えた結果は、「どこを変えるか」の頭の 1 行（畳んだとき）か、詳細設計書へのリンク（別ファイルのとき）で示す。どちらも無ければこの手順を終えていない
 - 畳んだときの書き方は [references/detailed-design.md の「畳んだときの書き方」](references/detailed-design.md#畳んだときの書き方)、別ファイルのテンプレートは
