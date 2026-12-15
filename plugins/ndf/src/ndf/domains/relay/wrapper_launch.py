@@ -481,17 +481,8 @@ class LaunchSteps:
         壊れた指定で止めずに環境変数の名前だけを明示にする。環境変数で明示した従量の接続（`metered`）は並びに入れず、名前が
         尽きたときの替え先（`Choice.fallback`）にする。取得が返った後に `raw_done` を 1 回だけ呼ぶ。
         """
-        env = self.s.environ.get("NDF_CLAUDE_ACCOUNT")
-        env = env if env and accounts.NAME_RE.match(env) else None
         inputs = self._inputs(now, True)
-        try:
-            pin = accounts.pinned(self.s.state_dir)
-        except accounts.AccountError:
-            if env is None or inputs.excluded(env) is not None:
-                raise
-            pin = None
-        metered = env is not None and account_decide.metered(env)
-        explicit = tuple(n for n in (None if metered else env, pin) if n is not None)
+        env, metered, explicit = self._start_explicit(inputs)
         candidates = inputs.candidates()
         # 使用率を取る最初のセグメントで、登録済みの OAuth の起動の候補があるか、利用者が登録済みの OAuth のアカウントを明示したなら、
         # 既定のログインへ替わったときに起動時のプロンプトと先行入力を送らない（送り先を確かめていない。#5215 の決定 4・C3）。
@@ -508,6 +499,34 @@ class LaunchSteps:
         pool = account_decide.Pool(candidates, explicit=explicit, unknown=unknown, busy=account_choice.busy(self.store, candidates))
         pick = account_decide.choose("start", None, recorded if rows is None else rows, pool, self.s.need)
         fallback = env if metered else None
+        self._tell_start(pick, fallback, candidates, got, unknown)
+        return Choice(pick.order, fallback, rows=None if rows is None else tuple(rows), hold=hold)
+
+    def _start_explicit(self, inputs: launch_inputs.Inputs) -> tuple[Optional[str], bool, tuple[str, ...]]:
+        """最初のセグメントの明示: 環境変数の名前（形の合わないものは None）・それが従量の接続か・明示の名前（環境変数 → 指定）。
+
+        指定が壊れていれば `AccountError` で止める。ただし環境変数の名前が使えるときは止めず、環境変数の名前だけを明示にする。
+        従量の接続は明示に入れない（呼び手が替え先にする）。"""
+        env = self.s.environ.get("NDF_CLAUDE_ACCOUNT")
+        env = env if env and accounts.NAME_RE.match(env) else None
+        try:
+            pin = accounts.pinned(self.s.state_dir)
+        except accounts.AccountError:
+            if env is None or inputs.excluded(env) is not None:
+                raise
+            pin = None
+        metered = env is not None and account_decide.metered(env)
+        return env, metered, tuple(n for n in (None if metered else env, pin) if n is not None)
+
+    def _tell_start(
+        self,
+        pick: account_decide.Pick,
+        fallback: Optional[str],
+        candidates: list[str],
+        got: Optional[Mapping[str, account_fresh.Fresh]],
+        unknown: frozenset[str],
+    ) -> None:
+        """最初のセグメントの選択を記録し、使用率を取れなかった起動の候補があれば 1 行で知らせる（どれも取れなければ起動先を添える）。"""
         asked = [n for n in candidates if got and n in got]  # 使用率を取りにいった起動の候補
         missed = sorted(n for n in asked if n in unknown)
         unverified = bool(asked) and len(missed) == len(asked)
@@ -517,7 +536,6 @@ class LaunchSteps:
             self._say(FRESH_NONE_LINE.format(target=next(iter(pick.order), fallback or account_decide.DEFAULT_LOGIN)))
         elif missed and got is not None:
             self._say(FRESH_PARTIAL_LINE.format(names="、".join(f"{n}（{got[n].error}）" for n in missed)))
-        return Choice(pick.order, fallback, rows=None if rows is None else tuple(rows), hold=hold)
 
     def _fresh_usage(self, now: float, targets: Mapping[str, str]) -> Optional[Mapping[str, account_fresh.Fresh]]:
         """`targets`（名前 → 世代。候補を読んだ回の登録から作る）の打った時点の使用率（取る手が無ければ None、名前が無ければ
