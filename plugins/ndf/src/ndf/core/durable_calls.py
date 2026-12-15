@@ -30,8 +30,8 @@ def set_event(key: str, value: Any) -> None:
         raise
 
 
-def resume_unfinished(workflow_id: str) -> Any:
+def resume_unfinished(workflow_id: str, queue_name: str | None = None) -> Any:
     """途中で落ちた（終わっていない）実行 `workflow_id` を、記録した入力で流し直して結果を返す。済んだステップは流さない。
 
-    同じ ID で呼び直しても、ほかの実行者が持つ実行は流し直されない。DBOS の resume でキューへ戻し、このプロセスが取り出して流す。"""
-    return durable.DBOS.resume_workflow(workflow_id).get_result()
+    DBOS の resume でキュー `queue_name`（None なら DBOS の内部のキュー）へ戻し、そのキューを聞くプロセスが取り出して流す。"""
+    return durable.DBOS.resume_workflow(workflow_id, queue_name=queue_name).get_result()
