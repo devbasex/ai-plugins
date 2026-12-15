@@ -247,8 +247,41 @@ def test_meta_lines_are_inputs_only_when_is_wake_input_decides(monkeypatch):
     assert keep_cache.wake_opening(notice, "m1") == Opening("normal", T0 + 3, 8)
 
 
-def test_is_wake_input_is_always_none_in_the_implementation_pr():
-    assert keep_cache.is_wake_input(json.loads(said(WAKE))) is None
+# Claude Code 2.1.347 の会話の記録から写した入力の行（#6180 の実測。ID とパスは短くした）
+NOTICE = {"kind": "task-notification", "producer": "session-task"}
+MEASURED_WAKE = (
+    "<task-notification>\n<summary>Stop hook feedback</summary>\n</task-notification>\n<system-reminder>\n"
+    'Stop hook blocking error from command "Stop": ' + keep_cache.WAKE_TEXT.format(k=1, n_max=3) + "\n\n</system-reminder>"
+)
+MEASURED_TASK_DONE = (
+    "<task-notification>\n<task-id>bdcr2673k</task-id>\n<status>completed</status>\n"
+    '<summary>Background command "CI を待って merge queue でマージする" completed (exit code 0)</summary>\n</task-notification>'
+)
+QUEUE_WAKE = MEASURED_WAKE.replace(keep_cache.WAKE_HEAD, "【ndf-queue】")
+
+
+@pytest.mark.parametrize(
+    ("content", "origin", "expected"),
+    [
+        (MEASURED_WAKE, NOTICE, True),  # Stop の hook の終了コード 2 の起床
+        (MEASURED_TASK_DONE, NOTICE, False),  # 背景の作業の知らせ
+        (QUEUE_WAKE, NOTICE, False),  # 計画の見張りの起床は作業の知らせとして待ちを終える
+        ("「了解」とだけ返して", {"kind": "human"}, False),  # 利用者が打った入力
+        (MEASURED_WAKE, {"kind": "human"}, False),  # 利用者が貼り付けた起床の文
+        (MEASURED_WAKE, None, None),  # 出どころの無い行は決めない
+        ([{"type": "text", "text": MEASURED_WAKE}], NOTICE, None),  # 本文が文字列でない
+    ],
+)
+def test_is_wake_input_tells_the_measured_wake_from_normal_inputs(content, origin, expected):
+    extra = {} if origin is None else {"origin": origin, "promptSource": "system"}
+    assert keep_cache.is_wake_input(json.loads(said(content, **extra))) is expected
+
+
+def test_measured_wake_is_counted_as_the_wake_reply_without_substitution():
+    rows = tail(said("x"), call("m0"), said(MEASURED_WAKE, origin=NOTICE), call("w1", usage=use(read=4)))
+    assert keep_cache.wake_reply(rows, "m0").kind == "wake"
+    done = tail(said("x"), call("m0"), said(MEASURED_TASK_DONE, at=T0 + 3, origin=NOTICE), call("m1", usage=use(read=8)))
+    assert keep_cache.wake_opening(done, "m1") == Opening("normal", T0 + 3, 8)
 
 
 # ---------------------------------------------------------------- ratios・n_max・wake_at・hit・next_step

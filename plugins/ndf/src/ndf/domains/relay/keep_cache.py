@@ -5,13 +5,14 @@
 - `last_turn` は今回の Stop の応答を末尾から読む（`adapters.transcript.last_context` を 1 回だけ呼ぶ）
 - `wake_reply` は起床の後の応答（起床の呼び出し）を、`wake_opening` は応答を始めた入力を読む
 - `ratios`・`wake_at`・`wake_cost`・`rewrite_cost`・`n_max`・`wake_step`・`cache_hit` は起床の時点・回数の上限・次の手・当たりを決める
-- `is_wake_input` は起床の文の入力の行の形だけを知る。形はまだ測っていないので、実装の PR では常に None を返す
+- `is_wake_input`・`is_wake_text` は起床の文の入力の行の形だけを知る（Claude Code 2.1.347 の実測の形。#6180）
 - `reusable_cache` は返送の直前に、会話の記録だけからキャッシュが生きているかを判定する（#5151 の決定 2。状態の `ttl` は読まない）
 """
 
 from __future__ import annotations
 
 import math
+import re
 from typing import Any, Callable, Mapping, NamedTuple, Optional
 
 from ndf import values
@@ -26,6 +27,14 @@ MAX_CHECKS = 300
 WAKE_HEAD = "【ndf-relay】"
 # 起床の文（`k`・`n_max` を埋める）
 WAKE_TEXT = WAKE_HEAD + "キャッシュを保つための起床（{k}/{n_max}）。Tool を呼ばずに「待機を続ける」の 1 行だけで応答を終える。"
+# 終了コード 2 の起床の文が届いた入力の形（Claude Code 2.1.347 の実測。会話の記録の入力の行の本文と UserPromptSubmit の `prompt` が
+# 同じ文で、`WAKE_TEXT` は Stop の hook の知らせの中に載り、頭には来ない。#6180）
+_WAKE_FORM = re.compile(
+    r"<task-notification>\n<summary>Stop hook feedback</summary>\n</task-notification>\n<system-reminder>\n"
+    r'Stop hook blocking error from command "[^"\n]*": ' + re.escape(WAKE_HEAD)
+)
+# 入力の行の出どころ（`origin.kind`）: 人の入力と、作業の知らせ・hook の起床（本文の形で分ける）
+_HUMAN, _NOTICE = "human", "task-notification"
 # 寿命別の書き込みの項目（`usage.cache_creation` の中）
 WRITE_KEYS = {"1h": "ephemeral_1h_input_tokens", "5m": "ephemeral_5m_input_tokens"}
 _READ, _WRITE = transcript.USAGE_KEYS[1:]
@@ -209,13 +218,24 @@ def reusable_cache(tail: str, now: float, margin: float) -> CacheLeft:
     return CacheLeft(ttl == "1h" and now < at + TTL_SECONDS["1h"] - margin, ttl)
 
 
+def is_wake_text(text: Any) -> bool:
+    """入力の本文（会話の記録の入力の行の本文・UserPromptSubmit の `prompt`）が起床の文の届いた形か。"""
+    return isinstance(text, str) and _WAKE_FORM.match(text) is not None
+
+
 def is_wake_input(line: Mapping[str, Any]) -> Optional[bool]:
     """入力の行 1 つが起床の文なら真、通常の入力なら偽、決められなければ None。
 
-    起床の文が会話の記録の入力の行にどう載るかは、まだ測っていない（設計の決定 7 の実測 8）。実装の PR では常に None を返し、
-    バージョンの一覧（`cache.rewake` の `versions`）も空のままにする。有効化の PR で、測った形でこの関数を直す。
+    Claude Code 2.1.347 の実測（#6180）では、起床の文は出どころ（`origin.kind`）が `task-notification` の行に
+    `is_wake_text` の形で載る。同じ出どころの作業の知らせ（背景の作業の終わり）と、`human` の利用者の入力は通常の入力とする。
+    出どころの無い行・知らない出どころ・本文が文字列でない行は決めない（`isMeta` の行の扱いは呼び手が決める）。
     """
-    return None
+    origin = line.get("origin")
+    kind = origin.get("kind") if isinstance(origin, dict) else None
+    content = line["message"].get("content") if isinstance(line.get("message"), dict) else None
+    if kind not in (_HUMAN, _NOTICE) or not isinstance(content, str):
+        return None
+    return kind == _NOTICE and is_wake_text(content)
 
 
 # ---------------------------------------------------------------- 行の数え方（`wake_reply`・`wake_opening`）

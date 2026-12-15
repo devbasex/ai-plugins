@@ -211,3 +211,17 @@ def test_claim_from_queue_command(monkeypatch, tmp_path):
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID")
     cli._claim_window(tmp_path, Path("/other"))
     assert window.read_window(tmp_path)["cwd"] == "/repo"
+
+
+def test_claim_without_the_registration_warns_that_no_watch_attaches(monkeypatch, tmp_path):
+    """起床の hook の登録の無い会話（一覧に無いバージョンの子）を窓口にすると、見張りが付かないと返す（#6180）。"""
+    from ndf.domains.queue import cli
+
+    monkeypatch.setattr(cli.wait, "newest_seq", lambda _folder: 0)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", SID)
+    monkeypatch.delenv("NDF_RELAY_REWAKE", raising=False)
+    assert cli._claim_window(tmp_path, Path("/repo")) == [cli.NO_WATCH]
+    monkeypatch.setenv("NDF_RELAY_REWAKE", "1")
+    assert cli._claim_window(tmp_path, Path("/repo")) == []
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID")
+    assert cli._claim_window(tmp_path, Path("/repo")) == []

@@ -6,8 +6,8 @@
 
 起床の hook の登録を渡した中継の子では、子を止める排他の中で起床の状態の世代を入力の時刻に書き換え、眠る hook の
 予約を失効させる（#4068 の詳細設計の「UserPromptSubmit の guard」）。登録を渡していない子（`NDF_RELAY_REWAKE` が無い）は、
-排他を取らず今の起動の記録も読まずに抜ける。登録を渡した子だけが、排他の中で今の起動の記録と起動の ID を照らし合わせる。起床のフラグが在る間の、頭が `WAKE_HEAD` の
-入力は中継が送った起床の文として数え直さない（設計の決定 10）。
+排他を取らず今の起動の記録も読まずに抜ける。登録を渡した子だけが、排他の中で今の起動の記録と起動の ID を照らし合わせる。起床のフラグが在る間の、起床の文の届いた形
+（`keep_cache.is_wake_text`。#6180）の入力は中継が送った起床の文として数え直さない（設計の決定 10）。
 """
 
 from __future__ import annotations
@@ -47,8 +47,7 @@ def _keep_turn(ctx) -> bool:
         if not got or not signals.rewake_on(directory, launch):
             return False
         before = signals.read_keep(directory, ctx.session_id)
-        prompt = ctx.payload.get("prompt")
-        woke = before is not None and bool(before.get("pending")) and isinstance(prompt, str) and prompt.startswith(keep_cache.WAKE_HEAD)
+        woke = before is not None and bool(before.get("pending")) and keep_cache.is_wake_text(ctx.payload.get("prompt"))
         now = clock()
         _, keep = signals.bump_generation(directory, launch, ctx.session_id, signals.Generation(now, signals.BY_TURN))
         if "wait_id" in keep and not woke and "opened" not in keep:
