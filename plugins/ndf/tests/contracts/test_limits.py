@@ -177,7 +177,7 @@ def test_table_keeps_representative_values():
 
 def test_cache_policies_are_read_and_text_lists_come_only_from_texts():
     # #4068 の受け入れ条件 13: 値は上限の設定に置き、バージョンの一覧は `texts`、数は `value` で引く
-    assert limits.texts("cache.rewake", "versions") == ()
+    assert all(isinstance(v, str) for v in limits.texts("cache.rewake", "versions"))
     assert limits.value("cache.wake", "seconds") == 600 and limits.value("cache.wake", "interval") == 60
     assert limits.value("cache.hit", "ratio") == 0.9 and limits.value("cache.wake-cost", "count") == 2000
     assert limits.policy("cache.read-ratio").ratios["claude-opus-5-5"] == 0.05

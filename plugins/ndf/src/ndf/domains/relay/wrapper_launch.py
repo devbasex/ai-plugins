@@ -189,7 +189,11 @@ class LaunchSteps:
             return RewakePlan()
         versions = limits.texts("cache.rewake", *limits.TEXT_KEYS)
         root = getattr(self, "launched_root", None) or tables.PLUGIN_ROOT
-        settings = json.dumps(registration.rewake_settings(root)) if versions else None
+        try:
+            settings = json.dumps(registration.rewake_settings(root)) if versions else None
+        except (OSError, ValueError, KeyError) as e:  # 起動先の根の登録を作れなければ登録せずに起動する
+            self._log({"kind": "rewake_off", "reason": f"起動先の根（{root}）から登録を作れない: {type(e).__name__}"})
+            return RewakePlan()
         return RewakePlan(True, versions, settings, cli_floor.resolve(CLAUDE, env, self.s.cwd))
 
     def _gate_before(self, name: Optional[str], req: Launch, env: Mapping[str, str], decl: Any) -> Gate:

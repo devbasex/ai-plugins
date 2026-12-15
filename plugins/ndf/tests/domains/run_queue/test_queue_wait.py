@@ -129,6 +129,23 @@ def test_detach_の結果に最初の待ちのコマンドが載る(
     assert _last(capsys)["next"]["argv"][1:] == ["queue", "--wait", "--after", "0"]
 
 
+def test_登録の無い会話で_detach_すると見張りが付かないことが結果に載る(
+    repo: Path,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """一覧に無いバージョンの子は `NDF_RELAY_REWAKE` を持たない。その会話を窓口にした結果は見張りが付かないと知らせる（#6180）。"""
+    monkeypatch.setattr(detach, "tmux_missing", lambda _env: None)
+    monkeypatch.setattr(detach, "start_detached", lambda *_a, **_k: detach.Launched("起動した", detach.Session("ndf-run-main-1", [])))
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "0f0e0d0c-0b0a-4908-8706-050403020100")
+    monkeypatch.delenv("NDF_RELAY_REWAKE", raising=False)
+    assert queue_cli.main(["--detach"]) == 0
+    assert _last(capsys)["warnings"] == [queue_cli.NO_WATCH]
+    monkeypatch.setenv("NDF_RELAY_REWAKE", "1")
+    assert queue_cli.main(["--detach"]) == 0
+    assert "warnings" not in _last(capsys)
+
+
 def test_人に問う_承認待ち_同じ失敗_流すものが無い_中断の完了が_1_回ずつ事象に残る(tmp_path: Path) -> None:
     ask = [{"issue": 9, "question": "どちらにするか"}]
     world = Fake([answer(queue=[1, 2, 3], ask=ask, release="minor"), answer(ask=ask), answer(ask=ask)], concurrency=3)

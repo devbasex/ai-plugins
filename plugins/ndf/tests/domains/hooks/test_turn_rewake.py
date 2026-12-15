@@ -48,7 +48,11 @@ from ._hooks import LAUNCH  # noqa: E402
 
 SID = "0f0e0d0c-0b0a-4908-8706-050403020100"
 NOW = 1_795_000_000.0
-WAKE = keep_cache.WAKE_HEAD + "キャッシュを保つための起床（1/33）"
+# Claude Code 2.1.347 で起きた応答の UserPromptSubmit の `prompt`（#6180 の実測。起床の文は頭に来ない）
+WAKE = (
+    "<task-notification>\n<summary>Stop hook feedback</summary>\n</task-notification>\n<system-reminder>\n"
+    'Stop hook blocking error from command "Stop": ' + keep_cache.WAKE_TEXT.format(k=1, n_max=33) + "\n\n</system-reminder>"
+)
 
 
 @pytest.fixture
@@ -111,7 +115,7 @@ def test_opened_is_written_for_a_normal_input_during_a_wait(tmp_path, rewake_chi
     assert signals.read_keep(rewake_child, SID)["opened"] == NOW
 
 
-@pytest.mark.parametrize(("text", "opened"), [(WAKE, False), ("割り込み", True)])
+@pytest.mark.parametrize(("text", "opened"), [(WAKE, False), ("割り込み", True), (keep_cache.WAKE_TEXT.format(k=1, n_max=33), True)])
 def test_pending_wake_input_is_relay_and_writes_no_opened(tmp_path, rewake_child, text, opened):
     keep = {"generation": {"at": NOW - 9, "by": "h1"}, "wait_id": NOW - 99, "k": 1, "pending": {"wake_id": "w1"}}
     signals.update_keep(rewake_child, SID, keep)

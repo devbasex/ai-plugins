@@ -56,7 +56,7 @@ from ndf.core.json_files import write_json
 from ndf.domains.queue import concurrency, plan, priority, runner, scope, status, wait
 from ndf.domains.queue.pause import PAUSE
 from ndf.domains.queue.shape import NEWER_VERSION
-from ndf.domains.relay import queue_window
+from ndf.domains.relay import queue_window, signals
 from ndf.domains.run import detach, flow, record
 
 TOOL = cli.tool_of(__name__)
@@ -160,6 +160,13 @@ def _end_pause(folder: Path) -> None:
     plan.send_message(folder, {"kind": "resume"}, tries=1)
 
 
+# 窓口にした会話に起床の hook の登録が無い（中継の外か、Claude Code のバージョンが `cache.rewake` の `versions` に無い。#6180）
+NO_WATCH = (
+    "この会話には起床の hook の登録が無い（中継の外か、Claude Code のバージョンが cache.rewake の versions に無い）ので、"
+    "会話が止まっても計画の見張りは付かない。next の ndf queue --wait を自分で背景で打つ"
+)
+
+
 def _wait_and_report(folder: Path, after: Optional[int]) -> int:
     """知らせる事象か上限の秒まで待って返す。計画を回すプロセスが居なければ、窓口を外す（見張りを付けない。#6162）。"""
     seen = wait.wait_events(folder, after, lambda: runner.starting(folder))
@@ -168,11 +175,15 @@ def _wait_and_report(folder: Path, after: Optional[int]) -> int:
     return result.emit(wait.wait_result(TOOL, seen))
 
 
-def _claim_window(folder: Path, main: Path) -> None:
-    """打った会話を計画の窓口にする（#6162）。会話の外で打ったなら窓口を変えない。"""
+def _claim_window(folder: Path, main: Path) -> list[str]:
+    """打った会話を計画の窓口にする（#6162）。会話の外で打ったなら窓口を変えない。
+
+    窓口にした会話に起床の hook の登録が無ければ、見張りが付かないことを結果の `warnings` に載せる文を返す（#6180）。"""
     session = queue_window.session_of(os.environ)
-    if session is not None:
-        queue_window.claim(folder, session, main, wait.newest_seq(folder))
+    if session is None:
+        return []
+    queue_window.claim(folder, session, main, wait.newest_seq(folder))
+    return [] if signals.rewake_registered(os.environ) else [NO_WATCH]
 
 
 def _leave(folder: Path, main: Path) -> int:
@@ -185,7 +196,7 @@ def _leave(folder: Path, main: Path) -> int:
     )
 
 
-def _join(folder: Path, main: Path, other: dict[str, Any], resume: bool) -> int:
+def _join(folder: Path, main: Path, other: dict[str, Any], resume: bool, warnings: list[str]) -> int:
     """回っている計画へ、打った所のリポジトリを足す（再開は `_end_pause` が伝えてある）。"""
     following = wait.first_wait(folder)
     sent = runner.send_or_wait(folder, {"kind": plan.JOIN, "repo": str(main)})
@@ -197,14 +208,14 @@ def _join(folder: Path, main: Path, other: dict[str, Any], resume: bool) -> int:
         )
     done = "再開し、" if resume else ""
     summary = f"{done}{main} を計画へ足した（計画は pid {other['pid']} が回している）"
-    return result.emit(result.result(TOOL, result.OK, summary, metrics={"sent_to": sent}, next=following))
+    return result.emit(result.result(TOOL, result.OK, summary, metrics={"sent_to": sent}, next=following, warnings=warnings))
 
 
-def _serve(args: argparse.Namespace, folder: Path, main: Path) -> int:
-    """計画を回し続ける。別のプロセスが回していれば、打った所のリポジトリを足して戻る。"""
+def _serve(args: argparse.Namespace, folder: Path, main: Path, warnings: list[str]) -> int:
+    """計画を回し続ける。別のプロセスが回していれば、打った所のリポジトリを足して戻る（結果に `warnings` を載せる）。"""
     other = runner.live_runner(folder)
     if other is not None:
-        return _join(folder, main, other, args.resume)
+        return _join(folder, main, other, args.resume, warnings)
     runner.write(folder, _attach_command(args))
     # 外の口（GitHub・AI の依存）は、状態を読むだけの口では読まない
     world = importlib.import_module("ndf.domains.queue.world").World(
@@ -237,16 +248,16 @@ def _attach_command(args: argparse.Namespace) -> Optional[str]:
     return detach.Session(Path(args.detached).stem, []).attach if args.detached else None
 
 
-def _start_in_tmux(args: argparse.Namespace, argv: list[str], folder: Path, main: Path) -> int:
+def _start_in_tmux(args: argparse.Namespace, argv: list[str], folder: Path, main: Path, warnings: list[str]) -> int:
     missing = detach.tmux_missing(os.environ)
     if missing is not None:
         return result.emit(result.deps_missing(TOOL, missing))
     if runner.live_runner(folder) is not None:
-        return _serve(args, folder, main)  # 回っている計画へリポジトリを足す
+        return _serve(args, folder, main, warnings)  # 回っている計画へリポジトリを足す
     rest = [a for a in argv if a not in ("--detach", "--resume")]
     following = wait.first_wait(folder)  # 起動の後の事象を読み落とさないよう、起動の前の番号から待つ
     got = detach.start_detached(rest, [], main, folder, os.environ, sub=TOOL)
-    return result.emit(detach.launched_result(TOOL, got, next=following))
+    return result.emit(detach.launched_result(TOOL, got, next=following, warnings=warnings))
 
 
 def main(argv: list[str]) -> int:
@@ -272,9 +283,10 @@ def _dispatch(argv: list[str]) -> int:
         return _request_pause(folder, args.within)
     if args.leave:
         return _leave(folder, main_dir)
+    warnings: list[str] = []
     if args.detached is None:  # tmux の中の起動し直しで、後から変えた値を戻さない
-        _claim_window(folder, main_dir)
+        warnings = _claim_window(folder, main_dir)
         _save_settings(args, folder, main_dir)
     if args.resume:
         _end_pause(folder)
-    return _start_in_tmux(args, argv, folder, main_dir) if args.detach else _serve(args, folder, main_dir)
+    return _start_in_tmux(args, argv, folder, main_dir, warnings) if args.detach else _serve(args, folder, main_dir, warnings)
