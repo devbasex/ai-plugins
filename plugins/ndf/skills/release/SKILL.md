@@ -114,7 +114,7 @@ Pull Request が最後かどうかを判断できない。
 
 | | 何を扱うか |
 | --- | --- |
-| `merged` | マージ後のクリーンアップ。worktree とブランチの削除。その退避先は本番へ出した後にこの工程が回収の候補として挙げ、人の承認（`ndf-ask:redline:C4`）を得てから消す（[references/release-steps.md](references/release-steps.md)「退避先の回収」） |
+| `ndf worktree sweep`（`worktree` の「5. マージの後に片付ける」） | マージ後のクリーンアップ。worktree とブランチの削除。その退避先は本番へ出した後にこの工程が回収の候補として挙げ、人の承認（`ndf-ask:redline:C4`）を得てから消す（[references/release-steps.md](references/release-steps.md)「退避先の回収」） |
 | **この Skill** | 利用者が受け取れる状態にする |
 | `release-verification` | リリースされた成果物を、利用者の環境で確かめる |
 
@@ -123,7 +123,7 @@ Pull Request が最後かどうかを判断できない。
 ## 開始条件
 
 - **スプリントのすべての Pull Request がマージされている。** どこまでがスプリントかを確かめるのは
-  この工程である（`merged` は判断できなくても待たない）。状態ファイル（スプリントの状態・目録）から AI が決め、決まらなければ止めて報告する
+  この工程である。状態ファイル（スプリントの状態・目録）から AI が決め、決まらなければ止めて報告する
 - リリース対象に差分がある（手順 1）
 - そのスプリントが、リリースそのものを目的としない
 
@@ -421,7 +421,7 @@ CD の形のバージョンは `main 1a2b3c4 → main 5d6e7f8` のようにリ�
   失敗したときの止め方と戻し方・破壊的な移行を人の承認へ回す設定
 - [references/release-steps.md](references/release-steps.md) — リポジトリが設定するリリースコマンドの
   書き方・リリース種別の値・終了コード
-- `/ndf:merged` — この工程の前に行うマージ後のクリーンアップ
+- `/ndf:worktree` — この工程の前に行うマージ後のクリーンアップ（`ndf worktree sweep`）
 - `/ndf:release-verification` — この工程の後に行うリリース後テスト
-- `/ndf:deploy` — 環境ブランチへ反映する Pull Request を作る
+- `ndf-policies` の [references/deploy.md](../ndf-policies/references/deploy.md) — 環境ブランチへ反映する Pull Request を作る
 - `/ndf:out-of-scope` — リリースで見つけた範囲外の課題の起票

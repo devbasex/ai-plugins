@@ -166,8 +166,8 @@ gh pr comment <PR番号> --body "範囲外と判断し、<起票したチケッ�
 
 ## 起票した課題の辿り方
 
-由来は**本文とコメントの参照だけ**で辿り、label は増やさない。`retrospective` は
-由来の文字列で、開発対象の課題管理ツールと上流リポジトリの両方のチケットを本文とコメントから探し（手順は `retrospective` の手順 1）、
+由来は**本文とコメントの参照だけ**で辿り、label は増やさない。振り返り（`backlog-refinement` の [references/retrospective.md](../backlog-refinement/references/retrospective.md)）は
+由来の文字列で、開発対象の課題管理ツールと上流リポジトリの両方のチケットを本文とコメントから探し（手順は振り返りの「1. 起票の取りこぼしを拾う」）、
 その変更から出た課題の一覧を作る。
 
 ## この手順が扱わないこと
@@ -177,5 +177,5 @@ gh pr comment <PR番号> --body "範囲外と判断し、<起票したチケッ�
 | この変更の範囲に含まれる不具合 | `tdd-cycle`（再現テストから直す） |
 | 手を付ける範囲そのものの決め方 | `refactoring` |
 | 受け入れ条件の作り方 | `requirements-design` |
-| 起票の取りこぼしを拾うこと | `retrospective` |
+| 起票の取りこぼしを拾うこと | 振り返り（`backlog-refinement` の [references/retrospective.md](../backlog-refinement/references/retrospective.md)） |
 | 蓄積した既存の課題への判断（ここの 3 択は発見の瞬間だけに効く） | `backlog-refinement`（「既存の Skill との境界」） |

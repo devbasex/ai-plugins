@@ -1,7 +1,6 @@
 ---
 name: ndf-policies
-description: "Core NDF project policies. 知識として参照するだけで、手順として実行しない。判断に迷ったときの基準として使う: ブランチ戦略、環境ブランチ (qa/staging/release) へ同じ修正を適用する原則、feature ブランチを汚さない運用、PR 運用ルール。"
-user-invocable: false
+description: "Branch policy and the steps for a cherry-pick or deploy PR to an environment branch (qa/staging/release). Use when a fix must reach qa or staging; run the steps only on explicit request（qaにも同じ修正を適用・stagingへデプロイ・cherry-pick・ブランチ運用の原則）."
 ---
 
 # NDFポリシー
@@ -10,7 +9,14 @@ user-invocable: false
 
 ## ブランチ運用の原則
 
-環境ブランチ（`qa/*`, `staging/*`, `release/*`）へ同じ修正を適用する場面全般に適用する。実行手順は `/ndf:cherry-pick-pr` にある。
+環境ブランチ（`qa/*`, `staging/*`, `release/*`）へ同じ修正を適用する場面全般に適用する。
+
+**手順は利用者が明示して頼んだときだけ行う。** どちらも環境ブランチへ PR を出す。
+
+| 頼まれたこと | 読む参照 |
+| --- | --- |
+| 一部のコミットだけを環境ブランチへ届ける（「qa にも同じ修正を」） | [references/cherry-pick.md](references/cherry-pick.md) |
+| feature ブランチ全体を環境ブランチへ届ける（「staging へ上げて」） | [references/deploy.md](references/deploy.md) |
 
 1. **修正は feature ブランチに先に commit し、cherry-pick で環境ブランチへ届ける。** 短命ブランチに先に commit して feature へ再実装すると、二重作業と不整合の原因になる
 2. **環境ブランチを feature ブランチに merge しない。** conflict 解消目的でも禁止。`feature → main` の PR へ環境固有コードが混入する（ブランチ汚染）

@@ -1,12 +1,3 @@
----
-name: google-workspace
-description: "Export, download, and upload Google Drive and Docs files with the gws CLI, installing it with consent and guiding login. Use when a file must be fetched from or published to Drive（Google Drive・Google Docs・Google Workspace・共有リンク・gws）."
-allowed-tools:
-  - Read
-  - Bash(ndf *)
-  - Bash(gws *)
----
-
 # Google Workspace（gws）
 
 Google Workspace の操作は、すべて gws（Google Workspace CLI、npm の `@googleworkspace/cli`）で行う。

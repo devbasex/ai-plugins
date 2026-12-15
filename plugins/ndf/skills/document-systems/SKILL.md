@@ -1,6 +1,6 @@
 ---
 name: document-systems
-description: "Hold the per-system steps for reading, posting and rendering documents in Google Drive, Notion, Confluence, SharePoint or the repository itself. Use when a document must be fetched from or published to one of them（ドキュメンテーションシステム・Confluenceへ投稿・SharePointからマージする・システムごとの手順。工程と AI から呼ぶ）."
+description: "Per-system steps to read, post and render documents in Google Drive (gws), Notion, Confluence, SharePoint or the repo. Use when a document goes to or comes from one of them（Google Drive・gws・Notionページ作成・Confluenceへ投稿・SharePoint。工程と AI から呼ぶ）."
 user-invocable: false
 allowed-tools:
   - Read
@@ -99,14 +99,14 @@ allowed-tools:
 **何をマージできるかはシステムで違うが、マージした後の扱いは共通である。**
 用途・向き・時期・正規化・格納先は [references/import.md](references/import.md) にある。
 
-## 既にある Skill は指すだけにする
+## 道具の手順は 1 か所に置く
 
-**内容をコピーしない。** Google Drive の取得と Notion の記法は既に Skill がある。
+**システムの参照に道具の手順をコピーしない。** Google Drive の操作と Notion の記法は次の参照が持ち、`system-*.md` はそこを指す。
 
-| 既存の Skill | 持っているもの |
+| 参照 | 持っているもの |
 | --- | --- |
-| `google-workspace` | gws の導入・認証の案内と、Google Drive / Docs の取得・アップロード・共有 |
-| `notion-writing` | Notion のページの書き方（表・子ページの扱い） |
+| [references/google-workspace.md](references/google-workspace.md) | gws の導入・認証の案内と、Google Drive / Docs の取得・アップロード・共有 |
+| [references/notion-writing.md](references/notion-writing.md) | Notion のページの書き方（表・子ページの扱い） |
 
 ## 実測していないシステムがある
 
@@ -117,6 +117,4 @@ SharePoint は別のリポジトリにある実装の知識から書いており
 ## 関連
 
 - `/ndf:release` — 生成と提出（形ごとの手順は `form-<出力の形>.md`）
-- `/ndf:google-workspace` — gws での Google Drive / Docs の取得とアップロード
-- `/ndf:notion-writing` — Notion のページの書き方
 - `/ndf:development-workflow` — 提出先の設定（`references/document-destinations.md`）

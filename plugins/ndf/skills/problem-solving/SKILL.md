@@ -198,7 +198,7 @@ SQLクエリ結果をそのまま貼り、「コードを読んだ推測」と�
 ## 関連スキル
 
 - [references/negative-claims.md](references/negative-claims.md) — 否定的な結論に添える証跡と、調査結果のテンプレート
-- `cherry-pick-pr` — 複数ブランチへの修正適用戦略
+- `ndf-policies` — 複数ブランチへの修正適用戦略（ブランチ運用の原則と [references/cherry-pick.md](../ndf-policies/references/cherry-pick.md)）
 - `logging-guidelines` — ログ設計（原因特定を容易にする）
 - `out-of-scope` — 根本原因が今回の範囲の外にあったときの起票と、起票先のリポジトリの判断
 - `backlog-refinement` — 溜まった課題を、根本原因の場所で直すと決める（ルートコーズ）

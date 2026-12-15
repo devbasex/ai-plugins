@@ -108,7 +108,7 @@ grep -n "環境" "$FILE" | grep -v "環境変数"
 
 ```text
 plugins/ndf/skills/docker-container-access/SKILL.md → 環境:16 コンテナ:9
-plugins/ndf/skills/deploy/SKILL.md                  → 環境:12
+plugins/ndf/skills/ndf-policies/references/deploy.md → 環境:12
 plugins/ndf/skills/external-ai/SKILL.md             → モデル:8 タスク:13
 ```
 
