@@ -156,7 +156,7 @@
     "queue": {
       "type": "object",
       "additionalProperties": false,
-      "description": "ndf queue が判断を回す起点（#5880）。前に判断した時点のデフォルトブランチのコミットから、どれかを超えたら回す。人の要望・Issue の止まり・待ち行列が空いたときは値を待たずに回す。same_failures は同じ失敗の繰り返しを止める回数、patch_interval_hours は自動の PATCH の最短の間隔（#6076）、authors と go_label は流してよい Issue の作成者（#6000）。既定は仮の値で、実績を見て決め直す。書かないキーは default",
+      "description": "ndf queue が判断を回す起点（#5880）。前に判断した時点のデフォルトブランチのコミットから、どれかを超えたら回す。人の要望・Issue の止まり・待ち行列が空いたときは値を待たずに回す。same_failures は同じ失敗の繰り返しを止める回数、patch_interval_hours は自動の PATCH の最短の間隔（#6076）、authors と go_label と trusted_authors は流してよい Issue の作成者（#6000・#6134）。既定は仮の値で、実績を見て決め直す。書かないキーは default",
       "properties": {
         "changed_lines": {
           "type": "integer",
@@ -196,13 +196,22 @@
             "all"
           ],
           "default": "auto",
-          "description": "だれが作成した Issue を流してよいか（#6000）。write は書き込み権限のある人と ndf queue 自身だけ、all はだれでも、auto は公開リポジトリなら write でほかは all。write では、ほかの人（bot を含む）の Issue は go_label のラベルを付けたときだけ流す"
+          "description": "だれが作成した Issue を流してよいか（#6000）。write は書き込み権限のある人と ndf queue 自身だけ、all はだれでも、auto は公開リポジトリなら write でほかは all。write では、ほかの人（bot を含む）の Issue は、trusted_authors の一覧にあるか、go_label のラベルを付けたときだけ流す"
         },
         "go_label": {
           "type": "string",
           "minLength": 1,
           "default": "ndf: go",
           "description": "流してよいラベルの名前（#6000）。書き込み権限のある人が付けたときだけ効き、付けた後に本文か題が変わると、付け直すまで効かない"
+        },
+        "trusted_authors": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "default": [],
+          "description": "信頼する作成者の GitHub のログイン名の一覧（#6134。例 github-actions[bot]）。authors が write でも、この作成者の Issue はラベル無しで流す。本文に外の人の文が入りうる bot を入れるかは、リポジトリごとに決める"
         }
       }
     }

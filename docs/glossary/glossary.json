@@ -9211,7 +9211,7 @@
     {
       "term": "流してよい範囲",
       "context": "ndf-parallel",
-      "meaning": "ndf queue の計画にあるリポジトリで、流す・閉じる・まとめることを許す Issue の範囲（マイルストーン 1 つかラベル 1 つ）。`ndf queue --scope` で人がマシンごとに決め、外すまで残る。範囲の外の Issue は、判断の AI が選んでもスクリプトが流さない。決めていないリポジトリはすべての開いている Issue が範囲に入る。設定 `queue.authors` で絞っている間（公開リポジトリの既定）は、書き込み権限のある人と ndf queue 自身が作成した Issue と、流してよいラベルの効く Issue だけが入る",
+      "meaning": "ndf queue の計画にあるリポジトリで、流す・閉じる・まとめることを許す Issue の範囲（マイルストーン 1 つかラベル 1 つ）。`ndf queue --scope` で人がマシンごとに決め、外すまで残る。範囲の外の Issue は、判断の AI が選んでもスクリプトが流さない。決めていないリポジトリはすべての開いている Issue が範囲に入る。設定 `queue.authors` で絞っている間（公開リポジトリの既定）は、書き込み権限のある人と ndf queue 自身が作成した Issue と、信頼する作成者（設定 `queue.trusted_authors`）の Issue と、流してよいラベルの効く Issue だけが入る。人が要望（`ndf queue --ask`）で名指しして流すと決めた Issue は、どちらの範囲の外でも入る",
       "source": "plugins/ndf/src/ndf/domains/queue/scope.py",
       "code": "scope"
     },
@@ -9221,6 +9221,13 @@
       "meaning": "書き込み権限の無い人や bot が作成した Issue を流してよい範囲へ入れるラベル（設定 `queue.go_label`。既定 `ndf: go`）。書き込み権限のある人が付けたときだけ効き、付けた後に本文か題が変わると、付け直すまで効かない",
       "source": "plugins/ndf/src/ndf/domains/queue/authors.py",
       "code": "go_label"
+    },
+    {
+      "term": "信頼する作成者",
+      "context": "ndf-parallel",
+      "meaning": "書き込み権限が無くても、作成した Issue を流してよいラベル無しで流してよい範囲へ入れる GitHub のログイン名（設定 `queue.trusted_authors` の一覧。既定は空）。リポジトリのワークフローが作成する Issue のために、bot をリポジトリごとに選んで入れる",
+      "source": "plugins/ndf/src/ndf/domains/queue/authors.py",
+      "code": "trusted_authors"
     },
     {
       "term": "計画の事象",

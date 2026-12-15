@@ -154,7 +154,7 @@ def test_材料には前に判断した後に入った_PR_と計画の決まっ�
         raise RuntimeError("届かない")
 
     monkeypatch.setattr(world, "downstream", broken)
-    entry = {"last": {"commit": first, "at": AT}, "queue": [4], "leaving": False}
+    entry = {"last": {"commit": first, "at": AT}, "queue": [4], "named": [4], "leaving": False}
     got = world.materials(str(main), entry, {"reasons": ["r"], "metrics": {"m": 1}}, [{"text": "先に"}])
     assert got["merged_pulls"] == [{"number": 7, "title": "入った", "body": "本文"}]
     assert got["downstream"] == {"error": "RuntimeError: 届かない"}
@@ -165,6 +165,7 @@ def test_材料には前に判断した後に入った_PR_と計画の決まっ�
         "scope",
         "authors",
         "in_scope",
+        "named",
         "queue",
         "running",
         "stuck",
@@ -185,7 +186,7 @@ def test_材料には前に判断した後に入った_PR_と計画の決まっ�
         "waits",
         "facts",
     ]
-    assert got["plan"]["queue"] == [4] and got["plan"]["running"] is None
+    assert got["plan"]["queue"] == got["plan"]["named"] == [4] and got["plan"]["running"] is None
 
 
 def test_ndf_run_が記録を残さずに終われば止まりとする(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

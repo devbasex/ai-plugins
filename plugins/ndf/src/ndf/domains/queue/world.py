@@ -45,7 +45,7 @@ from ndf.domains.queue import (
 )  # fmt: skip
 from ndf.domains.queue.own_locks import tend_locks
 from ndf.domains.queue.priority import RANK
-from ndf.domains.queue.scope import AUTHORS, INSIDE, MILESTONE, SCOPE, is_issue
+from ndf.domains.queue.scope import AUTHORS, INSIDE, MILESTONE, NAMED, SCOPE, is_issue
 from ndf.domains.queue.shape import (
     ANSWERS,
     APPROVALS,
@@ -86,6 +86,7 @@ PLAN_KEYS = (
     SCOPE,
     AUTHORS,
     INSIDE,
+    NAMED,
     "queue",
     "running",
     "stuck",
@@ -418,9 +419,12 @@ class World:
     def umbrella(self, main: str, title: str, body: str) -> int:
         after = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(timespec="seconds")
         hub = self._hub(main)
-        rule = authors.authors_rule(hub, self.limits(main))
+        limits_now = self.limits(main)
+        rule = authors.authors_rule(hub, limits_now)
         # 同じ題を 2 度起票しない。作成者で絞るリポジトリでは、外の人が同じ題で作成した Issue を自分のものとして使わない（#6000）
-        url = issues.file_issue(hub, title, body, after, lambda row: rule != authors.WRITE or authors.written_by_writer(hub, row))
+        url = issues.file_issue(
+            hub, title, body, after, lambda row: rule != authors.WRITE or authors.written_by_trusted(hub, row, limits_now)
+        )
         return int(url.rsplit("/", 1)[1])
 
     def append(self, main: str, number: int, text: str) -> None:
