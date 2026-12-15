@@ -12,7 +12,7 @@ from typing import Optional
 
 import pytest
 from ndf import process_group, process_start
-from ndf.domains.run import advance, children, detach, flow, halt
+from ndf.domains.run import advance, children, detach, flow, halt, scratch
 from ndf.domains.run import cli as run_cli
 from ndf.domains.run.outside import Outside
 
@@ -40,6 +40,12 @@ class Slow(Fake):
         return super().command(command, worktree, seconds, env)
 
 
+def _areas(folder: Path, number: int) -> list[Path]:
+    """Issue `number` の一時領域（記録から読む）。"""
+    records = (json.loads(r.read_text()) for r in (folder / scratch.FOLDER).glob("*.json"))
+    return [Path(r["path"]) for r in records if r["issue"] == number]
+
+
 def _results(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
     """出した結果 JSON を順に溜める。DBOS は最初に起動したときの標準エラーへログを書くので、テストごとに閉じる capsys を使わない。"""
     seen: list[dict] = []
@@ -64,6 +70,7 @@ def test_2_件のうち_1_件を止めると子が残らず_もう_1_件は最�
         _wait_for(lambda: any(children.issue_folder(folder, 7).glob(f"*{children.SUFFIX}")))
         [record] = children.issue_folder(folder, 7).glob(f"*{children.SUFFIX}")
         child = json.loads(record.read_text())["pid"]
+        [area] = _areas(folder, 7)
         # 本番では --stop は別のプロセスから打つ。テストは同じプロセスなので、動いている記録を別のプロセスのものとみなす
         with monkeypatch.context() as patched:
             patched.setattr(run_cli.report, "busy_elsewhere", lambda data: data.get("status") == flow.RUNNING)
@@ -71,7 +78,7 @@ def test_2_件のうち_1_件を止めると子が残らず_もう_1_件は最�
         out = results[-1]
         [item] = out["items"]
         assert (out["status"], item["result"], item["children"]) == ("ok", halt.USER_STOP, [child])
-        assert not process_group.group_alive(child)
+        assert not process_group.group_alive(child) and not area.exists()  # 止めた Issue の一時領域も残らない（#5970）
         assert run_cli._progress([], repo) == 0  # 人が止めたことが種類の値で分かる
         status = {i["name"]: i for i in results[-1]["items"]}
         assert (status["#7"]["result"], status["#7"]["step"], status["#8"]["result"]) == (halt.USER_STOP, "check", flow.RUNNING)

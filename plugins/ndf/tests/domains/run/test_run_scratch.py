@@ -10,7 +10,6 @@ import subprocess
 import sys
 import tempfile
 import textwrap
-import threading
 import time
 from pathlib import Path
 from typing import Iterator, Optional
@@ -20,7 +19,7 @@ from ndf import process_group
 from ndf.adapters import claude
 from ndf.core.json_files import write_json
 from ndf.domains.queue import world as world_mod
-from ndf.domains.run import advance, children, flow, halt, scratch
+from ndf.domains.run import advance, children, flow, scratch
 from ndf.domains.run import cli as run_cli
 from ndf.domains.run.outside import Outside
 
@@ -115,42 +114,18 @@ def test_時間の上限で止めた子の一時領域が残らない(tmp_path: 
     assert not area.exists() and _areas(folder) == []
 
 
-def test_stop_で止めた_Issue_の一時領域が残らない(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    class Writing(Fake):
-        def command(self, command: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Optional[str]:
-            return Outside.command(self, WRITER, worktree, 120, env)
-
-    _with_phase(repo, "initial")
-    monkeypatch.chdir(repo)
-    monkeypatch.setattr(advance, "Outside", lambda main, name, tools, account=None: Writing(main))
-    monkeypatch.setattr(run_cli.git.Git, "remote_repo", lambda self: "o/r")
-    folder = repo / ".ndf/run"
-    got: list[flow.Job] = []
-    runner = threading.Thread(target=lambda: got.extend(advance.run_all([7], 1, repo)))
-    runner.start()
-    try:
-        _wait_for(lambda: _written(folder) is not None)
-        area = _written(folder)
-        with monkeypatch.context() as patched:  # 本番では --stop は別のプロセスから打つ
-            patched.setattr(run_cli.report, "busy_elsewhere", lambda data: data.get("status") == flow.RUNNING)
-            assert run_cli._stop_issues([7], repo) == 0
-        assert area is not None and not area.exists()
-    finally:
-        halt.request(folder, 7)
-        children.stop_recorded(folder, 7)
-        runner.join(timeout=60)
-    assert got[0].data["status"] == halt.USER_STOP and _areas(folder) == []
-
-
 def test_SIGTERM_で終わる本体は一時領域を消してから終わる(tmp_path: Path) -> None:
     folder = tmp_path / "run"
     folder.mkdir()
     body = _start_body(folder)
     _wait_for(lambda: _written(folder) is not None)
     area = _written(folder)
+    [record] = children.issue_folder(folder, 7).glob(f"*{children.SUFFIX}")
+    child = json.loads(record.read_text())["pid"]
     body.terminate()
     assert body.wait(timeout=30) == -signal.SIGTERM
     assert area is not None and not area.exists() and _areas(folder) == []
+    assert not process_group.group_alive(child)  # SIGTERM を無視する子も、本体が止めてから終わる
 
 
 def test_SIGKILL_で落ちた本体の一時領域は次の起動で消える(
