@@ -1,6 +1,6 @@
 {
-  "summary": "ndf queue が状況を集めて AI に判断させる 1 回の呼び出しの上限の秒（#5880）",
-  "seconds": 1800,
+  "summary": "ndf queue が状況を集めて AI に判断させる 1 回の呼び出しの上限の秒（#5880・#6211）。2026-12-15 の実測（168 回）で中央値 25 秒・p95 29 秒・最大 36 秒。最大の約 8 倍",
+  "seconds": 300,
   "read_by": [
     "ndf.domains.queue.world"
   ]

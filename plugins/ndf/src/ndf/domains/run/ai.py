@@ -15,9 +15,10 @@ from typing import Any, NamedTuple, Optional
 from ndf import contracts
 from ndf.adapters import claude
 from ndf.adapters.run_log import child_process_env, redact_output
-from ndf.domains.relay import account_budget
+from ndf.contracts import limits
+from ndf.domains.relay import account_budget, observe
 from ndf.domains.relay import account_registry as reg
-from ndf.domains.run import account, children
+from ndf.domains.run import account, children, pulse
 
 SYSTEM = "あなたは、渡された作業場所の中だけでコードを書く開発者です。頼まれたことだけを行い、決められた JSON で返します。"
 # 記録に残し `ndf run --status <番号>` で返す、失敗した工程の出力の末尾の文字数（工程 1 つごと。#5999）
@@ -120,5 +121,28 @@ def _launch(
     store = reg.store_dir(reg.with_shared(os.environ))
     # 新しい組で起動して組を Issue ごとに記録し、ndf run が止まる・落ちた後に残った AI を止められるようにする（#5882）
     with account_budget.holding_key(store, picked.key) if picked and picked.key else nullcontext(), children.launches() as started:
-        options = claude.LaunchOptions(env=env, chosen=picked is not None, started=started)
+        options = claude.LaunchOptions(env=env, chosen=picked is not None, started=started, beat=_talk_beat(env, cwd))
         return claude.call_claude(argv, prompt, seconds, cwd, options)
+
+
+def _talk_beat(env: Mapping[str, Optional[str]], cwd: Path) -> Optional[claude.Beat]:
+    """子の回答を待つ間に、子の会話の記録の大きさを読んで `pulse` へ渡す処理（伸びていれば動いている。#6211）。
+
+    `ndf run` の工程の外（`ndf queue` の判断など）では None。"""
+    if not pulse.watched():
+        return None
+    folder = observe.transcripts_dir(child_process_env(env), cwd.resolve())
+    return claude.Beat(limits.value(pulse.LIMIT, "interval"), lambda: pulse.seen(("ai", _talk_size(folder))))
+
+
+def _talk_size(folder: Path) -> int:
+    """`folder` の下の会話の記録（サブエージェントのものも）の大きさの合計。"""
+    return sum(_size(path) for path in folder.rglob("*.jsonl"))
+
+
+def _size(path: Path) -> int:
+    """ファイルの大きさ。読む間に消えていれば 0（動きに数えないだけでよい）。"""
+    try:
+        return path.stat().st_size
+    except FileNotFoundError:  # noqa: NDF401 ファイル: 読む間に消えた会話の記録は、動きに数えないだけでよい
+        return 0

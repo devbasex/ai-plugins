@@ -53,10 +53,11 @@ def test_期限の切れたロックは別のマシンが取り直し_前のオ�
     a, b = git_adapter.Git(repo), _clone(repo, "b")
     mine = lock.take_lock(a, "origin", 7, "a", T0).lock
     assert mine is not None
-    assert lock.take_lock(b, "origin", 7, "b", T0 + timedelta(hours=1)).lock is None  # 期限の中は取れない
-    taken = lock.take_lock(b, "origin", 7, "b", T0 + timedelta(hours=3))
+    life = timedelta(seconds=lock.limits.seconds(lock.LIMIT))
+    assert lock.take_lock(b, "origin", 7, "b", T0 + life / 2).lock is None  # 期限の中は取れない
+    taken = lock.take_lock(b, "origin", 7, "b", T0 + life * 2)
     assert taken.lock is not None and taken.took_over is not None and taken.took_over.machine == "a"
-    assert lock.renew(a, "origin", mine, T0 + timedelta(hours=3)) is None  # 上書きしない
+    assert lock.renew(a, "origin", mine, T0 + life * 2) is None  # 上書きしない
     assert lock.read_locks(a, "origin")[7].machine == "b"
     assert "前のオーナー: a" in lock.took_over_text(taken.took_over, "b")
 
@@ -65,9 +66,10 @@ def test_延ばすと期限が進み_外すと別のマシンが取り直しで�
     a, b = git_adapter.Git(repo), _clone(repo, "b")
     first = lock.take_lock(a, "origin", 7, "a", T0).lock
     assert first is not None
-    later = lock.renew(a, "origin", first, T0 + timedelta(hours=1))
+    life = timedelta(seconds=lock.limits.seconds(lock.LIMIT))
+    later = lock.renew(a, "origin", first, T0 + life / 2)
     assert later is not None and later.expires > first.expires
-    assert set(lock.running_elsewhere(lock.read_locks(b, "origin"), "b", T0 + timedelta(hours=2, minutes=30))) == {7}  # 延ばした期限の中
+    assert set(lock.running_elsewhere(lock.read_locks(b, "origin"), "b", T0 + life * 1.25)) == {7}  # 元の期限の後でも、延ばした期限の中
     assert lock.unlock(a, "origin", later)
     assert lock.read_locks(b, "origin") == {}
     again = lock.take_lock(b, "origin", 7, "b", T0)

@@ -16,7 +16,7 @@ from ndf import process_group
 from ndf.adapters import ci, github, github_merge, publish
 from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.project import measure_ci
-from ndf.domains.run import children, issues, lock, on_github, record, skill_files, stops
+from ndf.domains.run import children, issues, lock, on_github, pulse, record, skill_files, stops
 from ndf.domains.run.ai import Failed, Launch, call_ai
 from ndf.domains.worktree import container, ndf_settings, testenv_sweep
 
@@ -261,6 +261,7 @@ class Outside:
 
     def _await_checks(self, hub: github.GitHub, pull: github.Pull, checks: Sequence[str], seconds: float) -> None:
         def on_round(reading: ci.Reading, elapsed: float) -> None:
+            pulse.seen(("ci", *(tuple(names) for names in (reading.running, reading.queued, reading.stale, reading.missing))))
             if hub.pull(pull.number).mergeable is False:  # 衝突した PR では CI が始まらない
                 raise Behind(f"#{pull.number} がマージ先と衝突している")
 
@@ -290,6 +291,7 @@ class Outside:
                 urls = self._queue_failures(hub, pr)  # 落ちた実行が無ければ、コードの失敗ではないので積み直す（#6068）
                 log = "\n".join([f"merge queue の CI の後に #{pr} が外れた。落ちた実行（gh run view <URL> --log-failed で読める）:", *urls])
                 raise Failed(f"#{pr} が merge queue から外れた", log, transient=not urls)
+            pulse.seen(("queue", hub.merge_queue_place(pr)))  # キューの中の位置と状態が変われば動いている（#6211）
             time.sleep(interval)
         raise Failed(f"#{pr} が merge queue で {seconds:g} 秒のうちにマージされない")
 

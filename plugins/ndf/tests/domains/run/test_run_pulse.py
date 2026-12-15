@@ -1,0 +1,183 @@
+"""工程の中の動きを記録へ映す（#6211）: 子の AI の会話の記録が伸びる・CI と merge queue の状態が変わる間は、工程が長くても
+`ndf queue` が止まりとみなさず、ロックも切れない。何も変わらなければ `queue.stall` の秒の後に止まりになる。
+
+時刻は偽の時計で進める（本物の時間を待たない）。`pulse.clock` が経過、`flow.now` が記録の時刻、`lock._utc_now` がロックの時刻。"""
+
+from __future__ import annotations
+
+import subprocess
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, Optional
+
+import pytest
+from ndf.adapters import claude
+from ndf.adapters import git as git_adapter
+from ndf.contracts import limits
+from ndf.domains.queue import run_progress
+from ndf.domains.relay import observe
+from ndf.domains.run import ai, flow, lock, pulse, report, steps
+from ndf.domains.run.outside import Answer, Outside
+
+from .test_run import Fake, _with_phase
+
+T0 = datetime(2026, 12, 15, tzinfo=timezone.utc)
+# 待つ口が状態を読み直す間隔（子の AI の待ちの `run.pulse` の interval・merge の工程の interval と同じ 30 秒）
+TICK = 30
+
+
+class Clock:
+    """偽の時計。`elapsed` は T0 からの秒。"""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.elapsed = 0.0
+        monkeypatch.setattr(pulse, "clock", lambda: self.elapsed)
+        monkeypatch.setattr(flow, "now", lambda: self.at().isoformat(timespec="seconds"))
+        monkeypatch.setattr(lock, "_utc_now", self.at)
+
+    def at(self) -> datetime:
+        return T0 + timedelta(seconds=self.elapsed)
+
+
+class Watched(Fake):
+    """build（`ask`）と merge の工程が `minutes` 分かかり、その間 `TICK` 秒ごとに待つ口が読んだ値を `pulse` へ渡す偽物。
+
+    `moving` が真なら値が毎回変わり（子の AI が書き続ける・CI が進む）、偽なら同じ値のまま。`seen` は値を渡すたびの、
+    `ndf queue` から見た止まりの理由（`run_progress.stalled_reason`）と経過の秒、`expires` はそのときのロックの期限。"""
+
+    def __init__(self, main: Path, clock: Clock, minutes: int, moving: bool, slow: str) -> None:
+        super().__init__(main)
+        self.clock, self.minutes, self.moving, self.slow = clock, minutes, moving, slow
+        self.seen: list[tuple[float, Optional[str]]] = []
+        self.expires: list[tuple[datetime, datetime]] = []
+        self.watch_lock = False
+
+    def _pass(self, kind: str) -> None:
+        self.slow = ""  # 長いのは最初の 1 回だけ
+        for tick in range(self.minutes * 60 // TICK):
+            self.clock.elapsed += TICK
+            pulse.seen((kind, tick if self.moving else 0))
+            row = report.progress_rows(self.main / ".ndf/run", [7])[0]
+            assert row["result"] == flow.RUNNING
+            self.seen.append((self.clock.elapsed, run_progress.stalled_reason(row, self.clock.at())))
+            found = lock.read_locks(git_adapter.Git(self.main), "origin").get(7) if self.watch_lock else None
+            if found is not None:
+                self.expires.append((self.clock.at(), datetime.fromisoformat(found.expires)))
+
+    def ask(self, prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
+        if self.slow == "build":
+            self._pass("ai")
+        return super().ask(prompt, worktree, seconds, env)
+
+    def merge(self, pr: int, head: str, checks: object, seconds: float, interval: float, method: Optional[str] = None) -> None:
+        if self.slow == "merge":
+            self._pass("ci")
+        super().merge(pr, head, checks, seconds, interval, method)
+
+
+def _drive(repo: Path, outside: Fake, held: Optional[lock.Held] = None) -> dict[str, Any]:
+    """初期開発のフェーズ（prototype のモード）で最後まで流す。"""
+    _with_phase(repo, "initial")
+    folder = repo / ".ndf/run"
+    folder.mkdir(exist_ok=True)
+    job = flow.Job.open(7, folder, repo, outside)
+    job.held = held
+    flow.run(job, steps.choose_mode, steps.ACTIONS)
+    return job.data
+
+
+@pytest.mark.parametrize("slow", ["build", "merge"])
+def test_子の_AI_が書き続け_CI_が進む工程は_20_分を超えても止まりにならない(repo: Path, monkeypatch: pytest.MonkeyPatch, slow: str) -> None:
+    outside = Watched(repo, Clock(monkeypatch), 70, True, slow)
+    assert _drive(repo, outside)["status"] == "done"
+    assert outside.seen[-1][0] > limits.seconds(run_progress.STALL)  # 工程は止まりの上限より長い
+    assert [at for at, why in outside.seen if why is not None] == []
+
+
+@pytest.mark.parametrize("slow", ["build", "merge"])
+def test_子の_AI_も_CI_の状態も_20_分変わらなければ止まりとして扱う(repo: Path, monkeypatch: pytest.MonkeyPatch, slow: str) -> None:
+    outside = Watched(repo, Clock(monkeypatch), 30, False, slow)
+    _drive(repo, outside)
+    stall = limits.seconds(run_progress.STALL)
+    assert [why for at, why in outside.seen if at < stall] == [None] * len([at for at, _ in outside.seen if at < stall])
+    late = [why for at, why in outside.seen if at > stall + TICK]
+    assert late and all(why is not None and f"工程 {slow}" in why for why in late)
+
+
+def test_ロックの期限が_30_分でも_60_分を超える工程の間は切れない(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = Clock(monkeypatch)
+    g = git_adapter.Git(repo)
+    taken = lock.take_lock(g, "origin", 7, "a", T0).lock
+    assert taken is not None
+    outside = Watched(repo, clock, 70, True, "build")
+    outside.watch_lock = True
+    data = _drive(repo, outside, lock.Held(g, "origin", taken))
+    assert data["status"] == "done"
+    assert outside.expires[-1][0] - T0 > timedelta(minutes=60)
+    assert all(now < expires for now, expires in outside.expires)  # 工程の間ずっと期限の中
+
+
+def test_子の_AI_の会話の記録が伸びたら動きとして映し_秒の上限より短い間は書かない(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = Clock(monkeypatch)
+    work, config = tmp_path / "work", tmp_path / "config"
+    work.mkdir()
+    moved: list[float] = []
+    with pulse.watch_step(lambda: moved.append(clock.elapsed)):
+        beat = ai._talk_beat({"CLAUDE_CONFIG_DIR": str(config)}, work)
+        assert beat is not None
+        talk = observe.transcripts_dir({"CLAUDE_CONFIG_DIR": str(config)}, work.resolve()) / "s.jsonl"
+        talk.parent.mkdir(parents=True)
+        beat.call()  # 比べる元
+        for second in (10, 70, 80, 200):
+            clock.elapsed = second
+            with talk.open("a") as out:
+                out.write("{}\n")
+            beat.call()
+        clock.elapsed = 400
+        beat.call()  # 伸びていない
+    assert limits.seconds(pulse.LIMIT) == 60
+    assert moved == [70, 200]  # 10 秒と 80 秒の伸びは、前に映してから 60 秒経っていないので書かない（次の伸びでまとめて映す）
+    assert ai._talk_beat({}, work) is None  # 工程の外（`ndf queue` の判断など）では読まない
+
+
+def test_子の回答を待つ間は決まった秒ごとに打ち_期限を超えたら止める(monkeypatch: pytest.MonkeyPatch) -> None:
+    beats: list[int] = []
+
+    class Proc:
+        def __init__(self, waits: int) -> None:
+            self.waits, self.returncode, self.sent = waits, 0, []
+
+        def communicate(self, sent: Optional[str] = None, timeout: float = 0) -> tuple[str, str]:
+            self.sent.append(sent)
+            if self.waits:
+                self.waits -= 1
+                raise subprocess.TimeoutExpired("claude", timeout)
+            return '{"type": "result", "subtype": "success", "is_error": false, "result": "{}", "total_cost_usd": 0}', ""
+
+    monkeypatch.setattr(claude, "_stop", lambda proc: None)
+    proc = Proc(3)
+    got = claude._read_answer(proc, "q", 600, claude.Beat(30, lambda: beats.append(1)))  # type: ignore[arg-type]
+    assert got.ok and len(beats) == 3 and proc.sent == ["q", None, None, None]  # 質問は 1 回だけ送る
+    late = claude._read_answer(Proc(1), "q", 600)  # type: ignore[arg-type]  # 打つ処理が無ければ、期限で止める
+    assert late.failure is claude.Failure.TIMEOUT
+
+
+def test_merge_queue_の位置か状態が変わると動きとして映す(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ndf.domains.run import outside as outside_mod
+
+    clock = Clock(monkeypatch)
+    places = iter([(3, "QUEUED"), (3, "QUEUED"), (2, "QUEUED"), (1, "AWAITING_CHECKS"), (1, "AWAITING_CHECKS")])
+    reads = iter([False] * 6 + [True])
+    hub = SimpleNamespace(
+        pull=lambda pr: SimpleNamespace(number=pr, merged=next(reads), head_sha="h"),
+        in_merge_queue=lambda pr: True,
+        merge_queue_place=lambda pr: next(places),
+    )
+    out = Outside(Path("."), "o/r", "Read")
+    monkeypatch.setattr(out, "_hub", lambda: hub)
+    monkeypatch.setattr(outside_mod.time, "sleep", lambda s: setattr(clock, "elapsed", clock.elapsed + 100))
+    moved: list[float] = []
+    with pulse.watch_step(lambda: moved.append(clock.elapsed)):
+        out.merge(70, "h", [], 5400, 100, "merge")
+    assert moved == [200, 300]  # 3 → 2 と 2 → 1 の変化。同じ位置と状態のままの読み直しは数えない

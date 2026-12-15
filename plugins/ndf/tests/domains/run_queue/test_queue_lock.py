@@ -170,8 +170,9 @@ def test_queue_は動いている_ndf_run_のロックだけを延ばし_閉じ�
 ) -> None:
     _git(tmp_path, "clone", "-q", str(origin), "a")
     g, now = git_adapter.Git(tmp_path / "a"), datetime.now(timezone.utc)
-    before = {n: lock.take_lock(g, "origin", n, "a", now - timedelta(hours=1)).lock for n in range(1, 8)}
-    before[9] = lock.take_lock(g, "origin", 9, "b", now - timedelta(hours=1)).lock
+    taken = now - timedelta(seconds=lock.limits.seconds(lock.LIMIT) / 2)  # 期限の中
+    before = {n: lock.take_lock(g, "origin", n, "a", taken).lock for n in range(1, 8)}
+    before[9] = lock.take_lock(g, "origin", 9, "b", taken).lock
     hub, moved = Hub(closed={2, 6, 7, 9}, unread={4}), (now - timedelta(minutes=3)).isoformat()
     rows = [
         {"name": "#1", "result": "running", "step": "build", "updated_at": moved, "reason": None},

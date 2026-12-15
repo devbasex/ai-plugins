@@ -1,6 +1,7 @@
 """マージキューと参照の書き込み（`ndf.adapters.github.GitHub` から分けた。#4795）。
 
 - `in_queue`: PR が今キューに入っているか
+- `queue_place`: キューの項目の追加時刻・位置・状態
 - `enqueue`・`put_in_queue`: キューへの追加と、その送信
 - `contents_text`: ある時点のファイルの本文を内容の API で読む（版数の確かめと Latest の書式の解決が共有する）
 - `entries_selection`・`read_page`: merge queue の項目を 1 ページ読む選択と、読み切れたかの解釈（版上げの衝突の確かめが使う）
@@ -117,6 +118,13 @@ def leave_unverified(hub: GitHub, exc: GitHubError) -> None:
 def in_queue(hub: GitHub, number: int) -> bool:
     """PR `number` が今キューに入っているか（キューが外したら偽）。"""
     return github_merge.dequeue_decision(_queue_node(hub, number), None) is None
+
+
+def queue_place(hub: GitHub, number: int) -> Optional[tuple[tuple[str, Any], ...]]:
+    """PR `number` のキューの項目（追加時刻・位置・状態の名前と値の組）。キューに無ければ None（`ndf run` が待つ間に動きを見る値。#6211）。"""
+    node = _queue_node(hub, number)
+    entry = node.get("mergeQueueEntry") if isinstance(node, dict) else None
+    return tuple(sorted(entry.items())) if isinstance(entry, dict) else None
 
 
 def enqueue(hub: GitHub, pull: Pull, method: Optional[str], jump: bool, expect: Optional[MergeExpect]) -> Optional[MergeOutcome]:

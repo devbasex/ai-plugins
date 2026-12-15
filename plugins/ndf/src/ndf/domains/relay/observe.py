@@ -66,8 +66,13 @@ def _cwd_key(cwd: Path) -> str:
     return re.sub(r"[^A-Za-z0-9]", "-", str(cwd))
 
 
+def transcripts_dir(environ: Mapping[str, str], cwd: Path) -> Path:
+    """作業ディレクトリ `cwd` で動いた会話の記録を置くディレクトリ。"""
+    return identity.claude_config_root(environ) / "projects" / _cwd_key(cwd)
+
+
 def transcript_path(environ: Mapping[str, str], cwd: Path, session_id: str) -> Path:
-    return identity.claude_config_root(environ) / "projects" / _cwd_key(cwd) / f"{session_id}.jsonl"
+    return transcripts_dir(environ, cwd) / f"{session_id}.jsonl"
 
 
 def subagent_transcript_path(transcript: Path, agent_id: str) -> Optional[Path]:

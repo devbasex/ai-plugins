@@ -1,0 +1,9 @@
+{
+  "summary": "ndf run が工程の中の動き（子の AI の会話の記録が伸びた・CI と merge queue の状態が変わった）を記録の最後に変わった時刻へ映し、ロックを延ばす間隔（#6211）。seconds は前に映してから次に映すまでの最短の秒（動くたびに書かない）、interval は子の AI の会話の記録を読み直す秒。queue.stall の秒より十分に短くする",
+  "seconds": 60,
+  "interval": 30,
+  "read_by": [
+    "ndf.domains.run.ai",
+    "ndf.domains.run.pulse"
+  ]
+}
