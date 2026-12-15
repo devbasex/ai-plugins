@@ -14,6 +14,7 @@ NDF の新しいバージョンのために止まった `ndf run`（`NEWER_VERSI
 止まりは種類ごとに数え、同じ失敗が続いたらその種類を流すのをやめる（`failures`。#5893）。
 
 動いているのに記録が決まった時間変わらない `ndf run`（`STALLED`）は、`ndf run --stop` と同じ口で止めてから止まりとして判断へ渡す（#5892）。
+同じ Issue・同じ工程の止まりは一度だけ事象にして判断へ渡し、止まりでない状態を読むまでは事象にも判断の出来事にもしない（`noticed`。#6157）。
 
 マシン間の取り合いは GitHub だけで防ぐ（#5926）。周の初めに、リポジトリごとにマシン間のロック（`ndf run` が掛ける git ref。
 `domains.run.lock`）を 1 回で読み、他のマシンが流している Issue（計画の `locked`）を流さない。このマシンのロックのうち、`ndf run` が
@@ -22,6 +23,9 @@ NDF の新しいバージョンのために止まった `ndf run`（`NEWER_VERSI
 開いた blocked by が残る Issue（計画の `blocked`）は流さない。判断の AI が外すと決めた依存（回答の `remove_blocked_by`）は外す。
 相手がすべて、マージ済みで確かめだけが残る Issue なら待たない（#6117）。
 流すと決めた・止まった Issue（計画の `unblock`）は、blocked by がすべて閉じたら、判断を待たずに待ち行列の先頭へ戻す（#6068）。
+
+本文の `## 着手の条件` が揃うのを待つ Issue（ラベル `ndf: waiting`）は、周ごとに読む量を抑えて条件を確かめ、揃うまで流さず、
+揃ったらラベルを外して判断を待たずに待ち行列の先頭へ入れる（`start_waits`。#6154）。
 
 認証（gh・`claude auth status`・クラウド）は休みの読み直しのたびに確かめる（#5895）。切れたリポジトリは判断と新しい `ndf run`（続きと
 バージョンを出すものを含む）を始めず、計画の `auth` に種類と理由を残す（状態には attach のコマンドと一緒に出る）。流している `ndf run` は
@@ -33,10 +37,11 @@ from __future__ import annotations
 import sys
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Optional
 
-from ndf.domains.queue import trigger
+from ndf.contracts import limits
+from ndf.domains.queue import start_waits, trigger
 from ndf.domains.queue.failures import count_failure, forget_user_stops, release_version_stops
 from ndf.domains.queue.pause import overdue
 from ndf.domains.queue.scope import AUTHORS, INSIDE, OUTSIDE, SCOPE
@@ -51,8 +56,10 @@ from ndf.domains.queue.shape import (
     FACTS_AT,
     FINISHED,
     FIX_ENDED,
+    KNOWN,
     LOOSE,
     NEWER_VERSION,
+    NOTICED,
     PARENTS,
     PATROL,
     RELEASE_HELD,
@@ -63,6 +70,7 @@ from ndf.domains.queue.shape import (
     STUCK,
     VERIFYING,
     WAITING,
+    WAITS,
     drop_number,
     drop_row,
     fix_of,
@@ -93,6 +101,7 @@ def _sort_run(
     見回りで流し直す続き（`CHECK_MISSING`）は `patrol` にも置き、スロットの空きを待たずに起動させる（#6098）。"""
     waited = number in entry[AGAIN]
     entry.setdefault(PATROL, [])  # 前の形の計画の途中の周には項目が無い
+    known = _known_stall(entry, number, got, step)
     drop_number(entry, AGAIN, number)
     drop_number(entry, PATROL, number)
     if got in STUCK and number in locked_issues(entry):
@@ -114,9 +123,30 @@ def _sort_run(
         entry[PATROL].append(number)
         return True, None
     if got in STUCK:
-        replace_row(entry, "stuck", {"issue": number, "state": got, "step": step, "reason": reason})
-        return False, f"#{number} が止まった（{got}: {reason}）"
+        return _put_stuck(entry, {"issue": number, "state": got, "step": step, "reason": reason}, known)
     return True, None
+
+
+def _known_stall(entry: dict[str, Any], number: int, got: Optional[str], step: Optional[str]) -> bool:
+    """読んだ状態が、前に事象にした記録の変わらない止まり（`STALLED`）と同じ Issue・種類・工程か（#6157）。
+    理由の文は経過の分で毎周変わるので比べない。違えば前の止まりを外す（次の止まりは新しい事象になる）。"""
+    seen = {"issue": number, "state": got, "step": step}
+    if seen in entry.setdefault(NOTICED, []):  # 前の形の計画の途中の周には項目が無い
+        return True
+    drop_row(entry, NOTICED, number)
+    return False
+
+
+def _put_stuck(entry: dict[str, Any], row: dict[str, Any], known: bool) -> tuple[bool, Optional[str]]:
+    """止まった Issue を計画の `stuck` へ置き、判断へ渡す出来事を返す。記録の変わらない止まりは覚え、知らせた止まりと同じなら
+    フラグ `known` を付けて、判断が扱いを決めるまで事象にも判断の出来事にもしない（#6157）。"""
+    if known:
+        replace_row(entry, "stuck", {**row, KNOWN: True})
+        return False, None
+    if row["state"] == STALLED:
+        entry[NOTICED].append({k: row[k] for k in ("issue", "state", "step")})
+    replace_row(entry, "stuck", row)
+    return False, f"#{row['issue']} が止まった（{row['state']}: {row['reason']}）"
 
 
 def _hold_approval(world: World, main: str, entry: dict[str, Any], number: int, step: Optional[str]) -> None:
@@ -174,8 +204,26 @@ def _read_shared(world: World, main: str, entry: dict[str, Any]) -> None:
     with _keep_previous("子の Issue を持つ Issue を読めない"):
         entry[PARENTS] = sorted(world.parents(main))
         entry["queue"] = [n for n in entry["queue"] if n not in entry[PARENTS]]
+    read_waits(world, main, entry)
     read_facts(world, main, entry)
     read_scope(world, main, entry)
+
+
+def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
+    """本文の `## 着手の条件` が揃うのを待つ Issue を読み、揃ったものをラベルを外して待ち行列の先頭へ入れる（#6154）。
+    読めなければ前の値のまま続け、ラベルを外せなかった Issue は次の周で外し直す。"""
+    with _keep_previous("条件待ちの Issue を読めない"):
+        waits = start_waits.refreshed_waits(world.waiting_rows(main), entry[WAITS])
+        refs, queries = start_waits.due_reads(waits, datetime.now(timezone.utc), limits.seconds(start_waits.COUNT_EVERY))
+        if refs or queries:
+            start_waits.mark_reads(waits, *world.condition_states(main, refs, queries), record.now())
+        entry[WAITS] = waits
+    freed: list[int] = []
+    for row in [w for w in entry[WAITS] if not start_waits.unmet_of(w)]:
+        with _keep_previous(f"#{row['issue']} の条件待ちのラベルを外せない"):
+            world.unlabel_waiting(main, row["issue"])
+            freed.append(row["issue"])
+    start_waits.free_waits(entry, freed)
 
 
 def read_scope(world: World, main: str, entry: dict[str, Any]) -> None:
@@ -337,7 +385,8 @@ def _settle_runs(world: World, main: str, entry: dict[str, Any], states: Mapping
             happened += count_failure(world, main, entry, n, step, reason)
     entry["running"] = [n for n in running if sorted_runs[n][0]]
     entry[RETRIED] = [n for n in entry[RETRIED] if n in entry["running"]]
-    ended = set(running) - {*entry["running"], *failed}
+    known = {s["issue"] for s in entry["stuck"] if s.get(KNOWN)}  # 知らせた止まりと同じ止まりは、待ち行列が空いたことにも数えない
+    ended = set(running) - {*entry["running"], *failed, *known}
     if any(states[n][0] != flow.WAITING for n in ended) and not entry["queue"]:
         happened.append("待ち行列が空いた")
     return happened

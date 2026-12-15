@@ -1,0 +1,6 @@
+{
+  "term": "デプロイキー",
+  "context": "ndf-release",
+  "meaning": "GitHub のリポジトリ 1 つにだけ効く SSH の公開キー。書き込み権限を付けると、その秘密キーで push できる。ruleset の迂回の対象に指定できるので、GITHUB_TOKEN では迂回できない保護を CI だけ越えさせるのに使う（`docs` ブランチの push）",
+  "source": "plugins/ndf/src/ndf/domains/project/protect.py"
+}

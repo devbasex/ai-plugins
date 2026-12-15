@@ -57,6 +57,25 @@ codex plugin marketplace add https://github.com/devbasex/ai-plugins
 codex plugin add ndf@ai-plugins
 ```
 
+### コンテナで動かすとき（再起動の後も `ndf queue`・`ndf run` を続ける）
+
+**コンテナを作り直した後も `ndf queue --resume` と `ndf run` で止まった工程から続けるには、次の 2 つが作り直しで変わらないようにします。**
+
+| 何を | 既定 | 必要な扱い | 変わると起きること |
+| --- | --- | --- | --- |
+| 状態の保存先（`NDF_STATE_HOME`、無ければ `XDG_STATE_HOME`、どちらも無ければ `~/.local/state`。その下の `ndf/`） | `~/.local/state/ndf` | 永続する volume へ向ける。マシン（コンテナ）ごとに別にし、ほかのコンテナと共有しない | `ndf queue` の計画の記録 `queue/dbos.sqlite` と `ndf run` の記録が消え、`ndf queue --status` が `0 件の Issue が計画にある` になる。計画は最初から作り直しになる |
+| マシンの名前（`NDF_MACHINE`） | ホスト名 | 作り直しでも同じ値に固定する | Issue のロック（`refs/ndf/lock/<番号>`）が前の名前のまま残り、別のマシンが流しているものとして、期限（上限の設定 `run.lock`、7200 秒）まで同じ Issue を流せない |
+
+- 状態の保存先は、マシンに 1 本の `ndf queue` が複数のリポジトリを回すため、リポジトリの中ではなくマシンごとの場所に置きます。
+  複数のコンテナで共有する場所（例: devbase の `~/.claude`）に向けると、別のマシンの計画と記録が混ざります
+- 永続化するのは `NDF_STATE_HOME` が指す場所だけにします。`~/.local` を丸ごと永続化すると `bin`・`share` がイメージのバージョンとずれ、
+  `XDG_STATE_HOME` を永続の場所へ向けると Claude Code などほかのツールのロックまで残ります
+- 例（devbase。devbasex/devbase#574）: インスタンスごとの volume を `/persistent/state` に付け、`NDF_STATE_HOME=/persistent/state`・
+  `NDF_MACHINE=ai-plugins-dev-1` をコンテナの環境変数に書く
+- 固定する前に作り直したときは、前の名前で残った Issue のロックを期限を待たずに消してから流し直します
+  （`git fetch origin '+refs/ndf/lock/*:refs/ndf/lock/*'` で写し、`git log -1 --format=%B refs/ndf/lock/<番号>` でマシンの名前が
+  前のホスト名であることを確かめてから `git push origin --delete refs/ndf/lock/<番号>`）
+
 ## 更新情報
 
 バージョンごとの変更と移行の手順は [GitHub Releases の一覧](https://github.com/devbasex/ai-plugins/releases) の `ndf v<バージョン>` にあります。
@@ -101,6 +120,7 @@ Codex では `"${CODEX_HOME:-$HOME/.codex}"/plugins/cache/*/ndf/` の下の、�
 | `hooks` | hook の計測（`stats`）・予算の検査（`check-budget`）・登録の生成（`render`） |
 | `contracts` | 設定と入出力の表の検査（`check`）・結果 JSON の出力（`emit`） |
 | `settings` | 利用先の設定を新しいキーへ書き換える（`migrate`） |
+| `project` | プロジェクトの設定（`.ndf/project.json`）とブランチ戦略の作成。導入の後に `protect` で GitHub の保護（ruleset）を作る（手順は [project-analysis.md](skills/development-workflow/references/project-analysis.md) の「GitHub の保護を作る」） |
 
 ## Hooks
 
@@ -241,14 +261,14 @@ agy models   # 認証確認
 ```text
 $CODEX_HOME/plugins/cache/<marketplace>/<plugin>/<version>/skills/<skill>/SKILL.md
 # 既定 ($CODEX_HOME=~/.codex) の例:
-# ~/.codex/plugins/cache/ai-plugins/ndf/12.3.3/skills/deploy/SKILL.md
+# ~/.codex/plugins/cache/ai-plugins/ndf/12.3.6/skills/deploy/SKILL.md
 ```
 
 実体のパスは `codex plugin list` で確かめます。
 
 ```bash
 codex plugin list | grep 'ndf@ai-plugins'
-# => ndf@ai-plugins  installed, enabled  12.3.3  <path>
+# => ndf@ai-plugins  installed, enabled  12.3.6  <path>
 ```
 
 Claude Code では `disable-model-invocation: true` と `/ndf:deploy` のスラッシュコマンドで同じ役割を果たします。

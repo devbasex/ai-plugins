@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
-from ndf.domains.queue.shape import APPROVALS, REPEATED, VERIFYING, slots_used
+from ndf.domains.queue.shape import APPROVALS, KNOWN, REPEATED, VERIFYING, slots_used
 
 EVENTS, VERSION, IDLE = "events", "version", "idle"
 KEPT = 500
@@ -43,10 +43,11 @@ def add_event(state: dict[str, Any], kind: str, repo: Optional[str], name: str, 
 def note_ended(state: dict[str, Any], main: str, before: Sequence[int]) -> None:
     """流していた Issue（`before`）のうち流し終えたものを、終わった・確かめ待ち・止まったに分けて足す。
 
-    承認待ちは人への知らせ（`note_notice`）が足し、取り合いに負けて待ち行列へ戻った Issue は変化としない。"""
+    承認待ちは人への知らせ（`note_notice`）が足し、取り合いに負けて待ち行列へ戻った Issue と、前に足した止まりと同じ止まり（#6157）は変化としない。"""
     entry = state["repos"][main]
     reasons = {STUCK: {s["issue"]: s["reason"] for s in entry["stuck"]}, VERIFYING: {v["issue"]: v["reason"] for v in entry[VERIFYING]}}
-    elsewhere = {*entry["running"], *entry["queue"], *(a["issue"] for a in entry[APPROVALS])}
+    known = {s["issue"] for s in entry["stuck"] if s.get(KNOWN)}
+    elsewhere = {*entry["running"], *entry["queue"], *(a["issue"] for a in entry[APPROVALS]), *known}
     for number in before:
         if number in elsewhere:
             continue

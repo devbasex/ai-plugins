@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import socket
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -25,8 +24,6 @@ def stop_issues(folder: Path, numbers: list[int], environ: Mapping[str, str]) ->
         emptied |= {s.name for s in left if not s.issues}
         if data is None or not report.busy_elsewhere(data):
             items.append(halt.stop_item(number, halt.NOT_RUNNING, f"動いていない（状態: {halt.state_of(data)}）ので何もしていない"))
-        elif data.get("host") != socket.gethostname():
-            items.append(halt.stop_item(number, halt.REFUSED, f"別のホスト {data.get('host')} で動いていて、ここからは止められない"))
         else:
             halt.request(folder, number)
             asked.append(number)

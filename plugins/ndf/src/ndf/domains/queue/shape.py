@@ -59,6 +59,14 @@ FACTS, FACTS_AT = "facts", "facts_at"
 UNBLOCK = "unblock"
 # 計画のリポジトリの、子の Issue を持つ開いている Issue の項目。作業は子の Issue にあり `ndf run` では終えられないので流さない（#6127）
 PARENTS = "parents"
+# 計画のリポジトリの、本文の `## 着手の条件` が揃うのを待つ Issue（ラベル `ndf: waiting`）の項目。読み取った条件・前回の評価の結果と時刻・
+# 本文の更新時刻を持ち、本文が変わらない間は読み直さない（`start_waits`。#6154）
+WAITS = "waits"
+# 計画のリポジトリの、事象にして判断へ渡した `STALLED` の止まり（Issue・種類・工程）の項目と、同じ止まりをもう一度読んだ止まりの行のフラグ。
+# 同じ止まりは事象にも判断の出来事にもしない。止まりでない状態を読んだら外す（#6157）
+NOTICED, KNOWN = "noticed", "known"
+# 計画のリポジトリの、判断の AI へ開いている Issue のすべてを渡した棚卸しの時刻の項目（#6155）
+STOCKTAKE_AT = "stocktake_at"
 
 
 def initial() -> dict[str, Any]:
@@ -86,14 +94,17 @@ def new_entry() -> dict[str, Any]:
     `release_run` は起動した版上げ（`release_row`。無ければ None。#6010）。
     `retried` は必須のチェックが現れずに止まって流し直した Issue（1 回ごとに 1 つ。#6061）。
     `patrol` は続きのうち、見回りで流し直すもの（スロットの空きを待たない。#6098）。
-    `facts` は計画に出る Issue の題と開いた blocked by の相手、`facts_at` はそれを読んだ時刻（#5998）。"""
+    `facts` は計画に出る Issue の題と開いた blocked by の相手、`facts_at` はそれを読んだ時刻（#5998）。
+    `waits` は本文の `## 着手の条件` が揃うのを待つ Issue（#6154）。
+    `noticed` は事象にして判断へ渡した、記録が変わらない止まり（#6157）。
+    `stocktake_at` は開いている Issue のすべてを判断へ渡した棚卸しの時刻（無ければ None で、次の判断が棚卸し。#6155）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
         RELEASE_HELD: None, RELEASE_STOP: None, RELEASE_RUN: None, RELEASE_ANSWER: None, RELEASE_MISMATCH: None,
         FAILURES: {}, REPEATED: [], VERIFYING: [], APPROVALS: [], ANSWERS: [], BASE_RED: None, BASE_LOOSE: None, "leaving": False,
         "auth": {}, "locked": [], "blocked": [], UNBLOCK: [], "name": None, "foreign": [], priority.RANK: None, "version": None,
         SCOPE: None, AUTHORS: None, INSIDE: [], OUTSIDE: 0, FACTS: [], FACTS_AT: None, RETRIED: [],
-        PATROL: [], PARENTS: [], NAMED: [],
+        PATROL: [], PARENTS: [], NAMED: [], WAITS: [], NOTICED: [], STOCKTAKE_AT: None,
     }  # fmt: skip
 
 
@@ -134,6 +145,11 @@ def repeated_issues(entry: Mapping[str, Any]) -> set[int]:
     return {n for r in entry[REPEATED] for n in r["issues"]}
 
 
+def waiting_issues(entry: Mapping[str, Any]) -> set[int]:
+    """本文の `## 着手の条件` が揃うのを待つ Issue（#6154）。"""
+    return {w["issue"] for w in entry[WAITS]}
+
+
 def held_here(entry: Mapping[str, Any]) -> list[int]:
     """このマシンの計画が持つ Issue。"""
     asked = [*entry["asks"], *entry[APPROVALS], *entry[ANSWERS]]  # 承認を待つ・回答を渡す前の Issue も、このマシンが流し直す
@@ -142,7 +158,7 @@ def held_here(entry: Mapping[str, Any]) -> list[int]:
 
 def shown_issues(entry: Mapping[str, Any]) -> list[int]:
     """`--status` に出る Issue（題を読むもの）。"""
-    others = [*(v["issue"] for v in entry[VERIFYING]), *locked_issues(entry), *repeated_issues(entry)]
+    others = [*(v["issue"] for v in entry[VERIFYING]), *locked_issues(entry), *repeated_issues(entry), *waiting_issues(entry)]
     return list(dict.fromkeys([*held_here(entry), *entry["blocked"], *others]))
 
 
@@ -154,7 +170,7 @@ def requeue_unblocked(entry: dict[str, Any]) -> None:
         return
     entry[UNBLOCK] = [n for n in waiting if n in blocked]
     entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in freed]
-    held = {*held_here(entry), *repeated_issues(entry), *(v["issue"] for v in entry[VERIFYING])}
+    held = {*held_here(entry), *repeated_issues(entry), *(v["issue"] for v in entry[VERIFYING]), *waiting_issues(entry)}
     entry["queue"] = [*(n for n in freed if n not in held), *entry["queue"]]
 
 

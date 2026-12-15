@@ -171,12 +171,11 @@ NEWER_VERSION = "newer_version"
 
 
 def _alive(data: Mapping[str, Any]) -> bool:
-    """記録を進めていたプロセスが動いているか。開始時刻も同じかで、pid の使い回しと区別する。
-    別のマシンの記録と、生存を確かめられない記録は動いているとみなす。番号の無い記録は前のバージョンのもので、落ちたとみなす。"""
-    if "pid" not in data:
+    """記録を進めていたプロセスが動いているか。開始時刻も同じかで、pid の使い回しと区別する。生存を確かめられない記録は動いているとみなす。
+    番号の無い記録は前のバージョンのもので、落ちたとみなす。記録はリポジトリの中にあり、別のホストの記録は作り直す前のコンテナのもの
+    なので落ちたとみなす（そのホストの pid をこのホストで確かめない。#6151）。"""
+    if "pid" not in data or data.get("host") != socket.gethostname():
         return False
-    if data.get("host") != socket.gethostname():
-        return True
     return process_start.still_running(data["pid"], data.get("pid_start")) is not False
 
 

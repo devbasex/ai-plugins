@@ -6,6 +6,7 @@
     ndf project branch-strategy <init|measure|write|remove> [--kind <種類>] [--answers <ファイル>] [--result <ファイル>]
                         [--digest <ハッシュ>] [--dry-run] [--root <ディレクトリ>]          # ブランチ戦略の設定を作る・測る・書く・消す
     ndf project schema  [--out <ファイル>]                                                # 設定の JSON Schema を出す
+    ndf project protect [--digest <ハッシュ>] [--root <ディレクトリ>]                   # 設定から GitHub の ruleset を作る・直す
 
 `check` の終了コード: 0 = 新しい / 3 = 無い・古い（`--force` なら新しくても 3。種類 `not_applicable`）/ 2 = 壊れている
 （種類 `invalid`）/ 1 = 判定できない（git の外。種類 `unknown`）。LLM も GitHub も呼ばず、ファイルを書かない。
@@ -17,6 +18,9 @@
 を 1 行の JSON で出す。終了コードは ok 0・ask 3・stopped 1・読めない 2。
 書く動詞（init・write・remove）は `--digest` を渡すと示した差分のハッシュが合うときだけ書き、渡さなければ差分と
 ハッシュを示すだけにする（init は `--dry-run` が無ければ書く）。
+
+`protect` は設定から NDF が前提にする GitHub の ruleset（本番ブランチ・リリースのタグ・docs ブランチ）を組み、`--digest` が無ければ
+差分とハッシュを示すだけ、合えば変える（`protect_cli`）。
 """
 
 from __future__ import annotations
@@ -36,7 +40,18 @@ from ndf.contracts import limits, result
 from ndf.core import branch_strategy as bs
 from ndf.core import places
 from ndf.core.production_merge import DELIVERIES
-from ndf.domains.project import analysis_record, check, compose, measure_ci, measure_repo, release_targets, secret, strategy_cli, write
+from ndf.domains.project import (
+    analysis_record,
+    check,
+    compose,
+    measure_ci,
+    measure_repo,
+    protect_cli,
+    release_targets,
+    secret,
+    strategy_cli,
+    write,
+)
 from ndf.domains.project import strategy_write as bw
 from ndf.domains.project.items import STATUSES, unknown
 from ndf.domains.records import files, jsonfile
@@ -320,6 +335,10 @@ def _parser() -> argparse.ArgumentParser:
     b.add_argument("--dry-run", action="store_true", help="init で書かずに差分とハッシュだけを示す")
     b.add_argument("--root", default=".", help="リポジトリの作業場所")
     b.set_defaults(handler=strategy_cli.handle)
+    g = sub.add_parser("protect", help="設定から GitHub の ruleset を作り、ずれていれば直す（--digest が無ければ差分だけ）")
+    g.add_argument("--digest", help="示した差分のハッシュ。合うときだけ GitHub の設定を変える")
+    g.add_argument("--root", default=".", help="リポジトリの作業場所")
+    g.set_defaults(handler=protect_cli.run_protect)
     s = sub.add_parser("schema", help="設定の JSON Schema を出す")
     s.add_argument("--out", help="書く先。省けば標準出力")
     s.set_defaults(handler=_schema)

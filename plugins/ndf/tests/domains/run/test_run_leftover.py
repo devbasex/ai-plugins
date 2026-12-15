@@ -173,3 +173,23 @@ def test_最後にマージした_PR_は_開いた_PR_とフォークの同名�
     monkeypatch.setattr(Outside, "_hub", lambda self: Reader())
     found = Outside(tmp_path, "o/r", "").merged_pull("run/7")
     assert found is not None and found.number == 2
+
+
+@pytest.mark.parametrize(("code", "written"), [(False, [(7, [LEFT])]), (True, [])])
+def test_残りが確かめだけの_partial_は残りを本文の着手の条件に書き_コードの作業が残れば書かない(
+    machines: Any, code: bool, written: list[tuple[int, list[str]]]
+) -> None:
+    outside = Shared(machines.places["a"], [])
+    outside.code = code
+    machines("a", outside)
+    assert outside.waited == written  # コードの作業が残れば ndf queue が続きを流すので、条件待ちにしない（#6154）
+
+
+def test_着手の条件が揃った後の確かめだけの_Issue_は_マージ済みの_PR_と残りを_AI_に渡して流す(machines: Any) -> None:
+    merged: list[Pull] = []
+    machines("a", Shared(machines.places["a"], merged))
+    outside = Shared(machines.places["b"], merged)
+    outside.settled, outside.unmet = True, ()  # ndf queue が条件待ちのラベルを外した（#6154）
+    data = machines("b", outside)
+    assert (data["status"], data["unmet"], len(merged)) == (flow.DONE, [], 2)
+    assert "close" in outside.calls and "PR #70 がマージ済みで" in outside.prompts[0]
