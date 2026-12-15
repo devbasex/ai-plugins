@@ -1,0 +1,7 @@
+{
+  "summary": "claude が自分でトークンを更新し始めうるとみなす残りの秒。macOS では、資格情報をファイルに置くアカウントの残りがこれ以下で、NDF が更新できなければ起動しない（#6146）",
+  "seconds": 600,
+  "read_by": [
+    "ndf.domains.relay.account_renewal"
+  ]
+}

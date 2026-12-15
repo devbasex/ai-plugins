@@ -1,0 +1,7 @@
+{
+  "summary": "資格情報をファイルに置くアカウントのトークンを、NDF が更新し始める残りの秒。macOS の claude が自分で更新するとファイルが消えるので、それより十分に前に始める（#6146）",
+  "seconds": 1800,
+  "read_by": [
+    "ndf.domains.relay.accounts"
+  ]
+}

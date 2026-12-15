@@ -99,6 +99,11 @@ REASONS = {
     "lock_busy": ".claude.json の排他を取れない。次の同期でそろえる",
     "write_failed": ".claude.json を書けない。次の同期でそろえる",
     "lease_lost": "使用の届けが無い（消された）。子を起動しない",
+    "refresh_error": "トークンを更新できない（通信の失敗か、更新の API の一時の失敗）。今の認証ファイルは変えていない。通信を確かめる",
+    "refresh_rejected": "トークンの更新が断られた。今の認証ファイルは変えていない。ndf relay account add {name} で登録し直す",
+    "refresh_unsaved": "更新した資格情報を書けない（空き容量か権限）。それを直し、ndf relay account add {name} で登録し直す",
+    "refresh_stale": "トークンの期限が近いのに、更新の排他をほかが持つか保留の更新を当てられず、更新できない",
+    "file_gone": "ファイルへ移した認証ファイルが無い（claude が自分で更新すると Keychain へ戻る）。会話を終えてから ndf relay account to-file {name} --yes で移し直す",
     "child_unknown": "子のプロセスの開始時刻を読めない。子を起動しない",
 }
 

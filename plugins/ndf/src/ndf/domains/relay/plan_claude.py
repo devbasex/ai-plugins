@@ -21,7 +21,7 @@ from typing import Callable, Mapping, Optional, Union
 
 from ndf import identity
 from ndf.adapters.claude import AccountRefused, AccountRun, Failure
-from ndf.domains.relay import account_choice, account_dir, account_effective, launch_target, made_files, session_env
+from ndf.domains.relay import account_choice, account_dir, account_effective, account_renewal, launch_target, made_files, session_env
 from ndf.domains.relay import account_registry as reg
 from ndf.domains.relay.account_decide import KEY_PREFIX
 
@@ -80,6 +80,9 @@ def _account(argv: list[str], env: Mapping[str, str], cwd: Path) -> Union[Accoun
     refused = _overridden(name, env, where, cwd, argv)
     if refused is not None:
         return AccountRefused(Failure.REFUSED, refused)
+    stale = account_renewal.before_launch(store, name, gen)
+    if stale is not None:
+        return _refused(name, stale)
     try:
         lease = account_dir.acquire(store, name, where, gen)
     except reg.AccountError as exc:
