@@ -144,6 +144,18 @@ def test_unreachable_wake_adds_nothing_and_logs_why(tmp_path, gate, monkeypatch)
     assert rows_of(w, "rewake_off")[0]["reason"] == "届かない"
 
 
+def test_unreadable_plugin_root_starts_without_the_registration(tmp_path, gate, monkeypatch):
+    """起動先の根の `plugin.json` が読めなくても、子を登録なしで起動し、理由を残す（#6180）。"""
+
+    def unreadable(root):
+        raise FileNotFoundError(root)
+
+    monkeypatch.setattr(registration, "rewake_settings", unreadable)
+    argv, env, w = _first(tmp_path)
+    assert _settings_of(argv) == [] and "NDF_RELAY_REWAKE" not in env
+    assert "FileNotFoundError" in rows_of(w, "rewake_off")[0]["reason"]
+
+
 def test_merged_settings_keep_one_settings_with_the_key_hooks():
     key = json.dumps({"apiKeyHelper": "h", "hooks": {"ConfigChange": [{"hooks": []}]}})
     got = account_choice.merged_settings(["claude", "--settings", key, "--session-id", "s"], json.dumps(registration.rewake_settings()))

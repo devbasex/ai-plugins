@@ -127,7 +127,7 @@ def test_ls_of_an_older_registry_entry_has_no_starts(capsys, last_result):
     # 決定 13: hub ls の項目は starts を持たない。前のバージョンの登録簿に starts が残っていても、結果の形の誤りにしない
     path = hub.hub_dir(identity.load().state_dir) / registry.REGISTRY_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
-    entry = {"cwd": None, "args": [], "role": None, "plan": None, "version": "1", "starts": {"date": "2026-11-21", "count": 3}}
+    entry = {"cwd": None, "args": [], "role": None, "version": "1", "starts": {"date": "2026-11-21", "count": 3}}
     path.write_text(json.dumps({"version": 1, "entries": {"t1": entry}}), encoding="utf-8")
     assert cli.main(["ls"]) == 0
     rows = last_result(capsys.readouterr().out)["items"]
@@ -802,8 +802,6 @@ def test_i10_add_and_remove_stop_while_the_account_is_in_use(tmp_path, monkeypat
 @pytest.fixture
 def answering(monkeypatch, hold_lock):
     """動いているラッパー（錠を持つ）と、そこで開いている質問 Q。レーンの環境変数は外す（中継の中で走らせても断られない）。"""
-    monkeypatch.delenv("NDF_RELAY_PLAN", raising=False)
-    monkeypatch.delenv("NDF_ORGANIZER_DIR", raising=False)
     d = registry.wrapper_dir(identity.load().state_dir, "lane-1")
     fd = hold_lock(d / registry.LOCK_FILE)
     payload = {"tool_use_id": "Q", "tool_input": {"questions": [{"question": "Q"}]}}
@@ -817,14 +815,6 @@ ANSWER = ["answer", "lane-1", "--tool-use-id", "Q", "--line", "回答: 青"]
 
 def _no_wait(monkeypatch) -> None:
     monkeypatch.setattr(limits, "value", lambda name, key, real=limits.value: 0.0 if key == "answer_seconds" else real(name, key))
-
-
-@pytest.mark.parametrize("env", ["NDF_RELAY_PLAN", "NDF_ORGANIZER_DIR"])
-def test_answer_from_a_lane_is_refused_without_writing(answering, monkeypatch, capsys, last_result, env):
-    monkeypatch.setenv(env, "p")
-    assert cli.main(ANSWER) != 0
-    assert last_result(capsys.readouterr().out)["cause"]["kind"] == "refused"
-    assert not (answering / signals.ANSWER_FILE).exists()
 
 
 def test_answer_line_starting_with_a_dash_is_refused_without_writing(answering, capsys, last_result):
@@ -875,7 +865,5 @@ def test_answer_without_the_same_open_question_is_no_question(answering, capsys,
 
 
 def test_answer_to_a_wrapper_that_is_not_running_is_no_question(monkeypatch, capsys, last_result):
-    monkeypatch.delenv("NDF_RELAY_PLAN", raising=False)
-    monkeypatch.delenv("NDF_ORGANIZER_DIR", raising=False)
     assert cli.main(ANSWER) != 0
     assert last_result(capsys.readouterr().out)["cause"]["kind"] == "no_question"

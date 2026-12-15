@@ -84,8 +84,6 @@ _SCHEMA_VALUE_KEYS = (
     "interval",
     "factor",
     "max_interval",
-    "max_seconds",
-    "stable_seconds",
     "budget",
     "per_call",
     "attempts",
@@ -112,11 +110,6 @@ _SCHEMA_VALUE_KEYS = (
     "max_chars",
     "rest_seconds",
     "lock_seconds",
-    "answer_seconds",
-    "retry_seconds",
-    "retry_max_seconds",
-    "denials",
-    "denials_total",
     "rounds",
     "retries",
     "max_bytes",
@@ -124,10 +117,7 @@ _SCHEMA_VALUE_KEYS = (
     "ratio",
     "calls",
     "start",
-    "fetches",
     "pages",
-    "skew",
-    "peer_wait",
 )
 # 数でない値（`hook.stop-wait.judge` の model・runtimes・auth_markers・rest_failures・endpoint と `samples.fetch` の peers と `cache.*` の ratios・versions）。
 # `limits.value` では引かない
@@ -187,7 +177,7 @@ def test_table_keeps_representative_values():
 
 def test_cache_policies_are_read_and_text_lists_come_only_from_texts():
     # #4068 の受け入れ条件 13: 値は上限の設定に置き、バージョンの一覧は `texts`、数は `value` で引く
-    assert limits.texts("cache.rewake", "versions") == ()
+    assert all(isinstance(v, str) for v in limits.texts("cache.rewake", "versions"))
     assert limits.value("cache.wake", "seconds") == 600 and limits.value("cache.wake", "interval") == 60
     assert limits.value("cache.hit", "ratio") == 0.9 and limits.value("cache.wake-cost", "count") == 2000
     assert limits.policy("cache.read-ratio").ratios["claude-opus-5-5"] == 0.05

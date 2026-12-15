@@ -161,8 +161,6 @@ def test_the_wrapper_state_names_the_answer_features(patrol):
 @pytest.fixture
 def asked_wrapper(monkeypatch, hold_lock):
     """動いているラッパー `lane-1`（錠を持つ）と、そこで開いている質問 Q。"""
-    monkeypatch.delenv("NDF_RELAY_PLAN", raising=False)
-    monkeypatch.delenv("NDF_ORGANIZER_DIR", raising=False)
     d = registry.wrapper_dir(identity.load().state_dir, "lane-1")
     fd = hold_lock(d / registry.LOCK_FILE)
     payload = {"tool_use_id": "Q", "tool_input": {"questions": [{"question": "Q"}]}}

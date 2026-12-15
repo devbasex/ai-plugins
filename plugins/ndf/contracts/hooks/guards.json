@@ -122,7 +122,7 @@
     },
     {
       "name": "ask-redirect",
-      "summary": "会話を起動した画面（NDF_ASK_SCREEN）があるとき、判断の区分（ndf-ask:）の付いた AskUserQuestion を止め、ndf ask open で出し直すよう返す。区分の無い質問・承認ゲートの質問・複数を選ぶ質問・起動の設定の承認の質問・レーンの質問は通す。同じ質問の拒否が上限を超えたら通し、ndf ask を使えないときも質問できるようにする（#6001）",
+      "summary": "会話を起動した画面（NDF_ASK_SCREEN）があるとき、判断の区分（ndf-ask:）の付いた AskUserQuestion を止め、ndf ask open で出し直すよう返す。区分の無い質問・承認ゲートの質問・複数を選ぶ質問・起動の設定の承認の質問は通す。同じ質問の拒否が上限を超えたら通し、ndf ask を使えないときも質問できるようにする（#6001）",
       "module": "ndf.domains.hooks.guards.ask_redirect",
       "events": ["PreToolUse"],
       "tools": ["AskUserQuestion"],
@@ -150,7 +150,7 @@
     },
     {
       "name": "ask-forward",
-      "summary": "AskUserQuestion を中継とオーガナイザーへのシグナルファイルに書き、待ちの知らせを送信待ちへ書く。転送は待たない（docs/specifications/ndf-rebuild.md の決定 93・#3035）。中継の下で書けなければ質問を拒否する（#3814）。前の guard が止めた質問は書かない（#4285）。計画のレーンと外のオーガナイザーのレーンでは、区分の無い質問を拒否し、起動ごとに数えて上限を越えたら denied.json に書く。区分つきの質問は記録を調べずに通す（#4304・#5132）。区分の接頭辞を params に持つ",
+      "summary": "AskUserQuestion を中継へのシグナルファイルに書き、待ちの知らせを送信待ちへ書く。転送は待たない（docs/specifications/ndf-rebuild.md の決定 93・#3035）。中継の下で書けなければ質問を拒否する（#3814）。前の guard が止めた質問は書かない（#4285）。区分の接頭辞を params に持つ",
       "module": "ndf.domains.hooks.guards.ask",
       "events": ["PreToolUse"],
       "tools": ["AskUserQuestion"],
@@ -192,7 +192,7 @@
     },
     {
       "name": "launch-answer",
-      "summary": "ndf launch-config show --question approve が残したリクエストと質問の中身と会話の id が一致する AskUserQuestion の回答を、launch-answers.jsonl へ追記する。NDF_AI_CHILD・NDF_FACTORY_RUN・NDF_RELAY_PLAN・NDF_ORGANIZER_DIR のある会話では書かない。止めない（#1959）",
+      "summary": "ndf launch-config show --question approve が残したリクエストと質問の中身と会話の id が一致する AskUserQuestion の回答を、launch-answers.jsonl へ追記する。NDF_AI_CHILD・NDF_FACTORY_RUN のある会話では書かない。止めない（#1959）",
       "module": "ndf.domains.hooks.guards.launch_answer",
       "events": ["PostToolUse"],
       "tools": ["AskUserQuestion"],

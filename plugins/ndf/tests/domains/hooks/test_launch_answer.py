@@ -27,7 +27,7 @@ def _answered(cwd, questions=QUESTION["questions"], label=LABEL, session="s1"):
 
 
 # 回答を記録しない会話を表す環境変数。テストを打つ会話がこれらの中で動いていても、記録する場合の期待が変わらないように外す
-UNATTENDED = ("NDF_AI_CHILD", "NDF_FACTORY_RUN", "NDF_RELAY_PLAN", "NDF_ORGANIZER_DIR")
+UNATTENDED = ("NDF_AI_CHILD", "NDF_FACTORY_RUN")
 
 
 @pytest.fixture

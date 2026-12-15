@@ -57,12 +57,6 @@ def test_複数を選ぶ質問は通る(tmp_path):
     assert _call(tmp_path, questions=[{**QUESTIONS[0], "multiSelect": True}]) is None
 
 
-@pytest.mark.parametrize("name", ["NDF_RELAY_PLAN", "NDF_ORGANIZER_DIR"])
-def test_レーンの質問はオーガナイザーへ写すので通る(tmp_path, monkeypatch, name):
-    monkeypatch.setenv(name, str(tmp_path / "lane"))
-    assert deny_reason(_call(tmp_path)) is None
-
-
 def test_起動の設定の承認の質問は_回答を記録する標準の質問のまま通る(tmp_path):
     session = sample("claude", "PreToolUse", tmp_path)["session_id"]
     asked = {"request_id": "q1", "repo": "/r", "sha256": "a" * 64, "target": str(tmp_path / "launch.json"), "session": session}

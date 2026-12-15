@@ -504,9 +504,7 @@ def _draft(a: argparse.Namespace) -> dict[str, Any]:
 
 def _revoke(a: argparse.Namespace) -> dict[str, Any]:
     if launch_records.unattended(os.environ):
-        return _refused_config(
-            "回答を記録しない会話（NDF が起動した AI・人のいない実行・計画や外のオーガナイザーのレーン）では取り消せない。利用者が端末で打つ"
-        )
+        return _refused_config("回答を記録しない会話（NDF が起動した AI・人のいない実行）では取り消せない。利用者が端末で打つ")
     la.append(la.repo_key(_worktree_root()), a.sha256, la.Action.REVOKE)
     return result.result(TOOL, result.OK, "承認を取り消した", metrics={"sha256": a.sha256})
 

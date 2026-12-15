@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 import pytest
+from ndf.contracts import limits
 from ndf.domains.relay import account_effective, accounts, made_files, wrapper
 from relay_children import Patrol
 from relay_hub_fakes import hub_context
@@ -101,6 +102,15 @@ def no_managed_settings(tmp_path, monkeypatch):
     etc = tmp_path / "etc" / "claude-code"
     monkeypatch.setattr(account_effective, "MANAGED_FILES", (etc / "managed-settings.json",))
     monkeypatch.setattr(account_effective, "MANAGED_DIR", etc / "managed-settings.d")
+
+
+@pytest.fixture(autouse=True)
+def no_rewake_versions(monkeypatch):
+    """起床の hook を登録するバージョンの一覧を空にする（手元の claude のバージョンで起動の引数を変えない）。
+
+    一覧を使うテストは、自分で `limits.texts` を差し替える（`test_relay_wrapper_rewake.py` の `gate`）。"""
+    real = limits.texts
+    monkeypatch.setattr(limits, "texts", lambda name, *keys: () if name == "cache.rewake" else real(name, *keys))
 
 
 @pytest.fixture

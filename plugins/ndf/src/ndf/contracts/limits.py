@@ -34,9 +34,6 @@ class Policy(NamedTuple):
     interval: Optional[float] = None
     factor: Optional[float] = None
     max_interval: Optional[float] = None
-    # 起動し直しの間隔の頭打ちと、失敗の回数を戻すまで動き続ける秒（`parallel-run.keep`）
-    max_seconds: Optional[float] = None
-    stable_seconds: Optional[float] = None
     per_call: Optional[float] = None
     # 最初の 1 回からの実経過の上限の秒（`cross-review.pr-head-catch-up`。#4754）
     budget: Optional[float] = None
@@ -62,14 +59,6 @@ class Policy(NamedTuple):
     max_chars: Optional[int] = None
     rest_seconds: Optional[float] = None
     lock_seconds: Optional[float] = None
-    # ndf relay answer が入力の結果を待つ秒（`relay.lanes-ask`。#4304）
-    answer_seconds: Optional[float] = None
-    # レーンの質問を載せられなかったときの打ち直しの最初の秒と頭打ちの秒（`relay.lanes-ask`。#4304）
-    retry_seconds: Optional[float] = None
-    retry_max_seconds: Optional[float] = None
-    # レーンの質問の拒否が上限を越えたとみなす、同じ理由の回数と区分の無い質問の通算（`relay.lanes-ask`。#4304）
-    denials: Optional[int] = None
-    denials_total: Optional[int] = None
     rounds: Optional[int] = None
     model: Optional[str] = None
     runtimes: Optional[list[str]] = None
@@ -87,11 +76,8 @@ class Policy(NamedTuple):
     versions: Optional[tuple[str, ...]] = None
     calls: Optional[int] = None
     start: Optional[int] = None
-    # レーンの触る場所の観測（`parallel-run.touches`。#4295）だけが持つ値
-    fetches: Optional[int] = None
+    # 一覧のページ数の上限（`redmine.request`）
     pages: Optional[int] = None
-    skew: Optional[float] = None
-    peer_wait: Optional[float] = None
     # 提示に結び付いたマージのキュー（`release.dispatch-retry`。#4795）だけが持つ値
     requeue: Optional[int] = None
     binding_seconds: Optional[float] = None

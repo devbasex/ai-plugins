@@ -12,10 +12,6 @@
   （認証の失敗で `/goal` が外れたレーンを running のまま扱わない。#3243）
 - 起動の回数は数えない。起動から間もないセグメントが続いたら（再起動ループ）次のセグメントを起動せず、子が動いていれば
   中継を続ける（`relay.spin`。#3864 の決定 13）
-- 計画のレーンの中継（設定の `ask_plan` がある）は、hook が書いた質問を計画のステートマシンのリクエストとして載せる
-（#3035）。載せられなければ理由を状態と `log.jsonl` に書く
-- 載せられない質問は間隔を倍々に広げて打ち直し、上限に達するか拒否が上限を越えたら子を止めて質問の止まりにし、
-  ラッパーは終わらずに保持する（`wrapper_ask`。#4304 の I4）
 - 質問のファイルは質問が閉じるまで残し（消すのは hook）、1 つの質問は 1 回だけ転送する。ラッパーが消すのは、子が終わった
   ときと、質問が今の子のものでないときだけである（#3814）
 """
@@ -58,7 +54,6 @@ from ndf.domains.relay import (
 from ndf.domains.relay.launch_target import Choice, Target
 from ndf.domains.relay.wrapper_again import AT_HANDOVER, AT_SAME, AT_START, AT_SWITCH, AgainSteps
 from ndf.domains.relay.wrapper_answer import AnswerSteps
-from ndf.domains.relay.wrapper_ask import Asking, AskRetry, AskSteps
 from ndf.domains.relay.wrapper_auth import AuthSteps
 from ndf.domains.relay.wrapper_busy import _BUSY_ALLOW, BusySteps
 from ndf.domains.relay.wrapper_fetch import FetchSteps
@@ -85,8 +80,6 @@ HALT_LINE = f"ndf-relay: 次のセグメントを起動しない（{STOP_REASON}
 NO_CWD = "作業ディレクトリ {cwd} が無い"
 NOT_FOUND = "子の PATH に {exe} が無い"
 NO_ENTER = "作業ディレクトリ {cwd} に入れない: {why}"
-# 計画のリクエストへ渡す質問のコピー（質問のファイルは hook が消すまで残すので、渡すのはこの写し。#3814）
-FORWARD_FILE = ".question.forward.json"
 # 再起動ループで子が動いている間の状態の理由（子が入力を待ったまま終わらないことがあるので running にしない。PR 5266 の r1-9）
 SPIN_STALLED = "{reason}。次のセグメントを起動せず、子が /exit で終わるのを待つ"
 SPIN_RELEASED = "セグメント {number} が再起動ループの閾値の秒に達した。次のセグメントの起動を再び許す"
@@ -100,13 +93,11 @@ class Settings:
 
     `args` はすべてのセッションに付ける引数、`first_args` は最初のセグメントだけに付ける引数（`claude_args`）。
     `first_session` は最初のセグメントのセッション ID（`first_resume` が真なら `--resume` で続ける。無ければ新しい ID）。
-    `ask_plan` は計画のレーンの質問を計画のリクエストとして載せる手（質問のファイル → 載せられなかった理由。載せたら空。None なら載せない）。
     `update` は新しいセッションで始める前にプラグインを更新する手、`confirm` は同じ会話を続ける前に起動先を確かめる手
     （`plugin_update.Updater`。None なら呼ばない。#3812）。
     `cwd_lost` は設定を作るときに作業ディレクトリを読めなかったときの表示の文字列（None でなければ起動しない。#3842）。
     `spin` は再起動ループの検出の閾値（`relay.spin`。#3864 の決定 13）。
     `fetch` は使用率の API の取得の手（`accounts.fetch_usage`。None なら取らない。#3864 の決定 4）、`fresh` は最初の選択の前の手（#5215）。
-    `ask_retry` は載せられない質問の打ち直しの値（`relay.lanes-ask`。既定は数えない。#4304 の I4）。
     """
 
     state_dir: Path
@@ -122,7 +113,6 @@ class Settings:
     context_limit: int
     need: account_decide.Need  # 直接対話の会話 1 本の見込みの量（`relay.launch-need` の talk。#5933）
     transcript_bytes: int
-    ask_plan: Optional[Callable[[Path], str]] = None
     first_args: tuple[str, ...] = ()
     first_session: Optional[str] = None
     first_resume: bool = False
@@ -130,7 +120,6 @@ class Settings:
     confirm: Optional[Callable[[], plugin_update.Target]] = None
     cwd_lost: Optional[str] = None
     fetch: Optional[wrapper_fetch.Fetch] = None
-    ask_retry: AskRetry = AskRetry()
     fresh: Optional[FreshFetch] = None
     # 打ち直しの環境変数の値の種類と、`+handover:` の後のアカウントの名前（`again`。#5250）
     again: Optional[str] = None
@@ -215,8 +204,6 @@ class Section:
     answer: Optional[dict[str, Any]] = None
     answering: Optional[str] = None
     answering_attempt: Optional[str] = None  # その回答の試行の ID（結果に同じ ID を書く。#5151）
-    # この見回りで読んだ、拒否が上限を越えた今の子の質問（`denied.json`。#4304 の I4）
-    refused: Optional[dict[str, Any]] = None
 
 
 @dataclass(frozen=True)
@@ -266,7 +253,7 @@ def exit_code(child: PtyProcess) -> Optional[int]:
     return None
 
 
-class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySteps, AnswerSteps, AskSteps, UpdateSteps):
+class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySteps, AnswerSteps, UpdateSteps):
     """`spawn`・`clock`・`out`・`stdin_fd`・`wall`（壁時計）はテストで差し替える。"""
 
     def __init__(
@@ -310,7 +297,6 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
         self.tried: set[str] = set()
         self.reader.tried = self.tried
         self.key_memo: Optional[tuple] = None
-        self.asking = Asking()  # 載せられない質問の打ち直しと質問の止まりの保持（#4304 の I4）
 
     def run(self, prompt: str) -> Ended:
         """錠を取り、バージョンの混ざりを確かめてからセグメントを回す。"""
@@ -353,13 +339,9 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
             return self._end(ended)
         while True:
             self._pump(self.s.tick)
-            if self.asking.held is not None and stop_signal.has_stop(self.dir):
-                # 質問の止まりの保持は、子が居なくても停止シグナルファイルで終わる（#4304 の I4）
-                stop_signal.drop_stop(self.dir)
-                return self._end(Ended("", STOP_REASON))
             try:
-                # (2)〜(3) キーの子は替え先を読む前に止める（#3864 の決定 12）。質問の止まりの保持の間は子が居ないので打たない
-                ended, stopped = self._key_step() if self.asking.held is None else (None, False)
+                # (2)〜(3) キーの子は替え先を読む前に止める（#3864 の決定 12）
+                ended, stopped = self._key_step()
                 if ended is not None:
                     return self._end(ended)
                 step = switch_decide.decide(self._state(stopped))  # (4)
@@ -447,7 +429,6 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
             drift_pick=self._revoked_pick(sec, self.wall.now()) if stopped else None,
             metered=account_decide.metered(sec.account),
             answer_line=answer_line,
-            **self._ask_state(sec, question),
         )
         return self._with_background(sec, state)
 
@@ -550,31 +531,11 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
         return action(self, step, sec) if action is not None else None
 
     def _on_wait_like(self, step: switch_decide.Step, sec: Section) -> Optional[Ended]:
-        reason = step.reason
         if step.kind == "forward" and sec.pending is not None:
-            # 質問のファイルは消さない（質問が閉じたら hook が消す）。載せた質問は転送し直さないよう ID を残す（I2）。
-            # 載せられなかった質問は転送したとせず、回数を数えて次の打ち直しの時刻を決める（#4304 の I4）
-            note = self._ask_plan(sec.pending)
-            if note:
-                self._ask_failed(sec.pending)
-                reason = f"{reason}。計画のリクエストへ載せられない: {note}"
-            else:
-                sec.forwarded_question = self._forward_key(sec.pending)
-        self._write_state("stalled" if step.kind == "stalled" else "waiting", reason)
+            # 質問のファイルは消さない（質問が閉じたら hook が消す）。転送した質問は転送し直さないよう ID を残す（I2）
+            sec.forwarded_question = self._forward_key(sec.pending)
+        self._write_state("stalled" if step.kind == "stalled" else "waiting", step.reason)
         return None
-
-    def _ask_plan(self, question: Mapping[str, Any]) -> str:
-        """計画のレーンなら質問の写しを計画のリクエストとして載せ、載せられなかった理由を返す（載せた・計画のレーンでなければ空）。"""
-        if self.s.ask_plan is None:
-            return ""
-        copy = self.dir / FORWARD_FILE
-        signals.replace_json(copy, question)
-        try:
-            note = self.s.ask_plan(copy)
-        finally:
-            copy.unlink(missing_ok=True)
-        self._log({"kind": "plan_question", "ok": not note, "reason": note or "質問を計画のリクエストへ載せた"})
-        return note
 
     def _on_switch(self, step: switch_decide.Step, sec: Section) -> Optional[Ended]:
         # 起動先は止める前に選び、マーカーの削除は止めた後にする（止めなければ何も変えない。#3814）
@@ -665,7 +626,7 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
             self.spin_told = True
             self._say(self._spin_line())
             self._log({"kind": "stop", "cause": "spin", "reason": step.reason})
-            # 計画側（レーンの生死の判定・外のオーガナイザーの知らせ）が再開待ちと読めるよう、止まりとして書く（r1-9）
+            # 一覧が再開待ちと読めるよう、止まりとして書く（r1-9）
             self._write_state("stalled", SPIN_STALLED.format(reason=step.reason))
         return None
 
@@ -684,8 +645,6 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
         "spin": _on_spin,
         "revoked": StopSteps._on_revoked,
         "answer": AnswerSteps._on_answer,
-        "ask_stalled": AskSteps._on_ask_stalled,
-        "repost": AskSteps._on_ask_repost,
     }
 
     def _start(self, req: Launch, made: Optional[tuple[str, dict[str, str]]] = None) -> Optional[Ended]:
@@ -879,14 +838,14 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
             raise RuntimeError("セグメントがまだ始まっていない")
         return self.section
 
-    def _write_state(self, state: str, reason: str, stall: Optional[str] = None) -> None:
-        """`wrapper.json` に状態と理由を書く。`stall` は止まりの原因（質問の止まりは `ask`。#4304）。"""
+    def _write_state(self, state: str, reason: str) -> None:
+        """`wrapper.json` に状態と理由を書く。"""
         sec = self.section
         # 回答を入力すると同じセグメントのまま子を起動し直すので、子の pid も書き直しの判定に含める（#5151）
         grand = getattr(sec.child, "pid", None) if sec else None
         child_pid = grand if isinstance(grand, int) else None
         taking = tuple(sorted(self.taking.items())) if self.taking else None
-        key = (state, reason, sec.number if sec else 0, stall, child_pid, taking)
+        key = (state, reason, sec.number if sec else 0, child_pid, taking)
         if key == self.last_state:
             return
         self.last_state = key
@@ -899,7 +858,6 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
                 "cwd": str(self.s.cwd),
                 "state": state,
                 "reason": reason,
-                "stall": stall,
                 "answer_features": list(
                     signals_attempts.ANSWER_FEATURES
                 ),  # 回答の要求の項目への対応（`ndf relay answer --require-cache` が書く前に読む。#5151）
@@ -918,9 +876,9 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
         書けなければ `taking` を戻して `OSError` を送出する（呼び出し元は要求を取らない）。"""
         before, last = self.taking, self.last_state
         self.taking = {"tool_use_id": tool_use_id, "attempt": attempt}
-        state, reason, stall = (last[0], last[1], last[3]) if last else ("running", "", None)
+        state, reason = (last[0], last[1]) if last else ("running", "")
         try:
-            self._write_state(state, reason, stall)
+            self._write_state(state, reason)
         except OSError:
             self.taking, self.last_state = before, None
             raise

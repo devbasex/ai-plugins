@@ -133,8 +133,8 @@ def test_state_config_and_env_rows(tmp_path, monkeypatch):
     assert places.resolve("usage-log", main, {}) == tmp_path / "home" / "ndf" / "usage"
     assert places.resolve("state-root", main, {}) == tmp_path / "home" / "ndf"
     assert places.resolve("relay-copy", main, {"CLAUDE_CONFIG_DIR": str(tmp_path / "cfg")}) == tmp_path / "cfg" / "ndf"
-    assert places.resolve("organizer", main, {"NDF_ORGANIZER_DIR": str(tmp_path / "org")}) == tmp_path / "org"
-    assert "NDF_ORGANIZER_DIR" in _stops("precondition", lambda: places.resolve("organizer", main, {})).detail
+    assert places.resolve("issue-request", main, {"NDF_ISSUE_REQUEST_FILE": str(tmp_path / "req")}) == tmp_path / "req"
+    assert "NDF_ISSUE_REQUEST_FILE" in _stops("precondition", lambda: places.resolve("issue-request", main, {})).detail
 
 
 @pytest.mark.parametrize("name,env", [("backlog-state", "NDF_UPKEEP_STATE_DIR"), ("cross-work", "NDF_WORKTREE_BASE")])

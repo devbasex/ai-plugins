@@ -23,7 +23,7 @@ NDF を初めて入れるときに、マシンに用意しておくツールの�
 
 | ツール | 必要とする機能 | 最低のバージョン | 備考 |
 | --- | --- | --- | --- |
-| tmux | Agent Wrapper（中継）、並列開発計画のレーン、`ndf run --detach`・`ndf queue`（会話と分離して動かす） | 記載なし | レーンは `tmux -L ndf-lanes`、`--detach` と queue は実行ごとの専用のサーバー（`tmux -L ndf-run-<名前>`）で動く |
+| tmux | Agent Wrapper（中継）の名前つきのラッパー、`ndf run --detach`・`ndf queue`（会話と分離して動かす） | 記載なし | 名前つきのラッパーは `tmux -L ndf-lanes`、`--detach` と queue は実行ごとの専用のサーバー（`tmux -L ndf-run-<名前>`）で動く |
 | codex（Codex CLI） | cross-review・cross-refactoring の既定のレビュー役、`external-ai` | 0.122.0 | `npm install -g @openai/codex` の後に `codex login` |
 | kiro-cli | cross-review・cross-refactoring の既定のレビュー役、`external-ai` | 記載なし（2.18.0・2.24.1 で確かめた） | 認証は `kiro-cli whoami` で確かめる |
 | agy（Antigravity CLI） | cross-review で名指ししたときのレビュー役（`--include agy`） | 記載なし | 認証は `agy models` で確かめる |

@@ -14,7 +14,7 @@
 - 本数の上限は判定のたびにマシンの設定 → 頼む側が要求に載せた値（頼む側の環境変数 → 上限の設定）の順で読む（#3989 の決定 4）。
   上限で断った結果の `items` に `{"refusal": "max-named", "running", "cap"}` の項目を載せる
 - 置き換えの起動（`spawn --replace --seat <席>`。要求の種別は `replace`）は、止める前に対象を除いた本数で判定する。続きの起動（`--seated`）は、行を始める起動が
-  登録簿に書いた席と同じ席なら本数を判定しない。席を書く前のバージョンが書いた行（`seat` のキーが無い）は、役と計画が同じなら初回の
+  登録簿に書いた席と同じ席なら本数を判定しない。席を書く前のバージョンが書いた行（`seat` のキーが無い）は、役が同じなら初回の
   続きの起動で席を書く（#3989 の決定 3・7）
 - 置き換えの種別（と通常の起動の種別 `spawn-held`）を知らない旧版のハブが処理すると「知らないリクエスト」で返るので、頼む側は同じ中身を新しい要求 ID で書き直し（旧版は結果を
   書いてから要求を消すので、同じパスへの書き直しはその削除に消される）、対応版のハブが
@@ -25,7 +25,7 @@
 - バージョンの違うラッパーが動いていれば起動しない（3341-2。`hub_decide.mixed`）。バージョンが未記録の今のバージョンの保存先のラッパーは
   起動の途中のこともあるので、記録を短く待ってから判定する（`registry.for_mix`。#4575 の決定 7）
 - 登録簿に行が無いか席が空の続きの起動は、`items` に `{"refusal": "no-seat", "name"}` を載せて断る。頼む側は起動の許可を通して
-  `--seated` を外し、許可が数えた `--held` を渡して打ち直す（#4575 の決定 6）。席が空でも役か計画が要求と違う行は項目なしで断る
+  `--seated` を外し、許可が数えた `--held` を渡して打ち直す（#4575 の決定 6）。席が空でも役が要求と違う行は項目なしで断る
 - リクエストには頼んだ側の導入（プラグインの根とバージョン）を載せ、起動・再起動はリレーハブ自身ではなくその導入の
   `bin/ndf` とバージョンで行う（#3909。更新前に起動したコマンドがリレーハブでも、新しい導入を選んだ頼みを旧版で起動しない）。
   受付箱は導入を読まない旧版の `requests/` と分け（`REQUESTS_DIR`）、旧版のリレーハブには新しいリクエストを見せない
@@ -292,7 +292,7 @@ def spawn(ctx: Context, req: Mapping[str, Any]) -> Outcome:
     if isinstance(admitted, Outcome):
         return admitted
     name, target = admitted
-    entry: dict[str, Any] = {k: req.get(k) for k in ("cwd", "args", "role", "plan")}
+    entry: dict[str, Any] = {k: req.get(k) for k in ("cwd", "args", "role")}
     # 席を持たない起動も `seat` のキーを書く（キーの無い行は席を書く前のバージョンの行として扱う。_seated_ok）
     entry["seat"] = seat if replacing else None
     env = _checked_env(ctx, name, entry)
@@ -405,38 +405,36 @@ def _cap_refusal(reason: str, running: int, limit: int) -> Outcome:
 def _seated_ok(entries: Mapping[str, Mapping[str, Any]], name: str, seat: str, req: Mapping[str, Any]) -> Optional[Outcome]:
     """続きの起動の席を確かめる。登録簿の `name` の行の席が要求と同じなら None（本数を判定しない）。ラッパーの生死は見ない。
 
-    席を書く前のバージョンが書いた行（`seat` のキーが無い）は、役と計画が要求と同じなら通し、起動の後に席を書く。更新の前から実行中の行の
+    席を書く前のバージョンが書いた行（`seat` のキーが無い）は、役が要求と同じなら通し、起動の後に席を書く。更新の前から実行中の行の
     続き（回答の後の next・/goal の入れ直し・中止）を断らないためである。頼む側は実行中の行を読んでから続きの起動を打つ。
 
     行が無いか席が空で断るときは `items` に `no-seat` の項目を載せ、頼む側に起動の許可を通した打ち直しを促す。別の席を持つ行と、
-    役か計画が違う `seat` のキーの無い行は、項目なしで断る（後者は今と同じ扱い。別の作業の行を打ち直しで置き換えさせない。#4575 の決定 6）。
-    席が空の行でも、登録の役か計画が値を持ち要求と違えば、別の作業の行として項目なしで断る（席も役も計画も無い手で起動した行だけを
+    役が違う `seat` のキーの無い行は、項目なしで断る（後者は今と同じ扱い。別の作業の行を打ち直しで置き換えさせない。#4575 の決定 6）。
+    席が空の行でも、登録の役が値を持ち要求と違えば、別の作業の行として項目なしで断る（席も役も無い手で起動した行だけを
     `no-seat` にする）。項目なしの断りでは不一致の中身と確かめる先（`ndf relay ls`）を書く。`no-seat` の理由には、上限の判定を伴う打ち直しを
     計画の起動の経路に任せることだけを書き、`--seated` を外す指示は書かない（それは頼む側が守る取り決めで、外すときは起動の許可が数えた `--held`
     も渡す。利用者が直接外すと実行中の作業を持つレーンが数に入らず上限を超える）。
     """
     entry = entries.get(name)
     legacy = entry is not None and "seat" not in entry
-    if legacy and all(entry.get(k) == req.get(k) for k in ("role", "plan")):
+    if legacy and all(entry.get(k) == req.get(k) for k in ("role",)):
         return None
     if entry is not None and entry.get("seat") == seat:
         return None
     # 別の作業の行を持つ名前では、打ち直すと上限に空きがあればその作業のラッパーを止めて置き換えるので、不一致の中身と確かめる先だけを示す
-    check = f"`ndf relay ls` で {name} の登録（role・plan・seat）を確かめる。別の作業のレーンなら止めずに残す"
+    check = f"`ndf relay ls` で {name} の登録（role・seat）を確かめる。別の作業のレーンなら止めずに残す"
     if legacy:
-        got = {k: entry.get(k) for k in ("role", "plan")}
-        asked = {k: req.get(k) for k in ("role", "plan")}
-        return Outcome(False, f"{name} の登録は席を書く前のバージョンのもので、役割・計画 {got} が要求 {asked} と違う。{check}", "refused")
+        got = {k: entry.get(k) for k in ("role",)}
+        asked = {k: req.get(k) for k in ("role",)}
+        return Outcome(False, f"{name} の登録は席を書く前のバージョンのもので、役割 {got} が要求 {asked} と違う。{check}", "refused")
     held = None if entry is None else entry.get("seat")
     if held:
         return Outcome(False, f"{name} の登録の席は {held} で、要求の席 {seat} と違う。{check}", "refused")
-    # 席が空でも、登録の役か計画が値を持ち要求と違えば別の作業の行である。`no-seat` を返すと頼む側の打ち直しが置き換えるので、項目なしで断る
-    differs = (
-        {} if entry is None else {k: entry.get(k) for k in ("role", "plan") if entry.get(k) is not None and entry.get(k) != req.get(k)}
-    )
+    # 席が空でも、登録の役が値を持ち要求と違えば別の作業の行である。`no-seat` を返すと頼む側の打ち直しが置き換えるので、項目なしで断る
+    differs = {} if entry is None else {k: entry.get(k) for k in ("role",) if entry.get(k) is not None and entry.get(k) != req.get(k)}
     if differs:
         asked = {k: req.get(k) for k in differs}
-        return Outcome(False, f"{name} の登録は席が空で、役割・計画 {differs} が要求 {asked} と違う。{check}", "refused")
+        return Outcome(False, f"{name} の登録は席が空で、役割 {differs} が要求 {asked} と違う。{check}", "refused")
     items = [{"refusal": named_cap.NO_SEAT, "name": name}]
     why = f"{name} の登録に席 {seat} が無い（登録が無いか席が空）。`ndf relay spawn` で起動し直す"
     return Outcome(False, why, "refused", items)
@@ -533,14 +531,13 @@ def stop(ctx: Context, name: str) -> Outcome:
 
 
 def spawn_env(environ: Mapping[str, str], state_dir: Path, name: str, entry: Mapping[str, Any]) -> dict[str, str]:
-    """名前つきのラッパーへ渡す環境（子のセッションの環境に、名前・役割・計画の名前を足す）。
+    """名前つきのラッパーへ渡す環境（子のセッションの環境に、名前・役割を足す）。
 
-    計画の名前（`NDF_RELAY_PLAN`）があれば、ラッパーは子の質問を計画のリクエストとして載せる（#3035）。
     `NDF_RELAY_SPIN` は無くても空文字で入れる。tmux の `new-session` は渡した名前だけを `-e` で上書きするので、
     落とすと既存の tmux サーバーのグローバル環境に残る値を後継が読み、事前の確かめと食い違う（#3864 の決定 13）。
     """
     env = session_env.child_env(environ, state_dir)
-    extra = {"NDF_RELAY_NAME": name, "NDF_RELAY_SPAWNED": "1", "NDF_RELAY_ROLE": entry.get("role"), "NDF_RELAY_PLAN": entry.get("plan")}
+    extra = {"NDF_RELAY_NAME": name, "NDF_RELAY_SPAWNED": "1", "NDF_RELAY_ROLE": entry.get("role")}
     env.update({k: str(v) for k, v in extra.items() if v})
     spin = environ.get("NDF_RELAY_SPIN")
     env["NDF_RELAY_SPIN"] = spin if spin is not None else ""
@@ -592,8 +589,7 @@ def _confirm(ctx: Context, name: str) -> Outcome:
 
 
 def listing(ctx: Context, activity: bool = False) -> list[dict[str, Any]]:
-    """登録簿の各行に、動いているか・ラッパーの状態（`stalled` など。#3243）と理由・止まりの原因（`stall`。質問の止まりは `ask`。
-    #4304）を足す。止まっているラッパーの行の `stall` は None。
+    """登録簿の各行に、動いているか・ラッパーの状態（`stalled` など。#3243）と理由を足す。
 
     `activity` が真（`ndf relay ls --activity`）なら、動いている行に conductor の活動（`turn_done`・`moved`・`background`。
     #4036）も載せる。偽なら活動を読まず 3 つとも None。/proc の親の一覧はシェルの生死を確かめる行まで進んだときに 1 度だけ読み、
@@ -608,7 +604,6 @@ def listing(ctx: Context, activity: bool = False) -> list[dict[str, Any]]:
         state = registry.read_state(registry.wrapper_dir(ctx.state_dir, name))
         status = (state or {}).get("state") if name in running else "stopped"  # noqa: NDF501 ファイル: 状態が無ければ起動の途中
         row = {"name": name, "running": name in running, "state": status, "reason": (state or {}).get("reason")}  # noqa: NDF501 ファイル: 状態が無ければ理由も無い
-        row["stall"] = (state or {}).get("stall") if name in running else None  # noqa: NDF501 ファイル: 状態が無ければ止まりの原因も無い
         listed = {**row, **_current(entries[name]), "registered": True} if name in entries else {**row, "registered": False}
         session = _session(state, listed.get("cwd"))
         wrapper = registry.wrapper_dir(ctx.state_dir, name)
