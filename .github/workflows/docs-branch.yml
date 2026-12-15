@@ -5,7 +5,8 @@ name: Docs branch
 # AI は git fetch の後に git show origin/docs:<パス> で読む。閲覧の権限はリポジトリと同じで、GitHub Pages は使わない。
 #
 # - docs のブランチへ書くのはこの workflow だけ。concurrency で書き込みを 1 本ずつにし、毎回 main の先頭から作り直した
-#   1 つのコミットで置き換える（前の中身と衝突しない）。CI 以外の push は ruleset で禁じる
+#   1 つのコミットで置き換える（前の中身と衝突しない）。手の push は禁じない。次の main への push で CI が置き換える
+#   （GITHUB_TOKEN の push は ruleset の迂回の対象に指定できず、禁じると CI も止まる。#6088）
 # - GITHUB_TOKEN の push は workflow を起動しない（docs のブランチで CI は走らない）
 # - 断片の無いモジュール・工程があっても組み立てた文書は置き、警告で知らせる（Pull Request では glossary.yml が止める）
 on:
