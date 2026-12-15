@@ -747,13 +747,6 @@ class GitHub:
         body = self.rest("GET", f"/repos/{self.repo}/check-runs/{int(check_run_id)}/annotations", params={"per_page": PER_PAGE})
         return [r["message"] for r in (body if isinstance(body, list) else []) if isinstance(r, dict) and isinstance(r.get("message"), str)]
 
-    def commit_workflow_runs(self, workflow: str, *, branch: str, head_sha: str) -> list[dict]:
-        """workflow のファイル名 `workflow` の、ブランチ `branch` のコミット `head_sha` に対する、起動のイベントを問わない実行の
-        一覧を読み切る（#4520。push の実行だけを 1 ページ読むのは `workflow_runs`）。"""
-        path = f"/repos/{self.repo}/actions/workflows/{quote(workflow, safe='')}/runs"
-        spec = _Counted("workflow_runs", "total_count", "github.list-pages", f"{workflow} の実行が")
-        return self._counted_pages(path, spec, {"branch": branch, "head_sha": head_sha})
-
     def run_artifacts(self, run_id: int) -> list[dict]:
         """ワークフローの実行の成果物の一覧を `total_count` に届くまで読む（`github.list-pages` ページまで）。"""
         path = f"/repos/{self.repo}/actions/runs/{int(run_id)}/artifacts"

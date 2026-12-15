@@ -1,4 +1,4 @@
-"""`ndf records` のサブコマンド（記録: 確定仕様化・引継ぎ・用語集・使用量・MVV・手順 0 の確かめ・工程の終わり）。
+"""`ndf records` のサブコマンド（記録: 確定仕様化・引継ぎ・用語集・使用量・MVV・承認の前の確認）。
 
     ndf records glossary render [--check]          # 用語集の文書をコンテキストごとのファイルと索引に作る
     ndf records glossary meanings                  # 意味の説明に残った廃止した語
@@ -13,15 +13,10 @@
     ndf records mvv current --base <ブランチ> [--allow-mismatch]   # ベースブランチの承認済みの MVV を読み、本文をファイルに書く
     ndf records mvv signals --base <ブランチ>       # ベースブランチの MVV のバージョンで改訂の兆候を数える
     ndf records mvv answer [--version <バージョン>]         # 承認ゲートの回答（標準入力の JSON）を覆しの記録へ写す
-    ndf records mvv gate --gate design|release [--machine <ID>] [--expect-pr <番号>] [--ask-human]   # 承認ゲートの直前の MVV 判定（工程の入力は環境変数 NDF_STAGE_INPUT か --machine）
+    ndf records mvv gate --gate design|release [--expect-pr <番号>] [--ask-human]   # 承認ゲートの直前の MVV 判定（工程の入力は環境変数 NDF_STAGE_INPUT）
     ndf records mvv cite --gate design|release --base <ブランチ> <ファイル>...   # 承認資料の根拠の行を承認済みの MVV で確かめる
     ndf records design check [--result <F>] (<ファイル>... | --base <ブランチ> [--remote <名前>])
                                                    # 番号の無い「人へ残す判断」の行を止める設計の検査（#2912）
-    ndf records preflight                          # 手順 0 の 3 つの確かめ（worktree の設定・設定・MVV）
-    ndf records cleanup-stage <PR番号>...           # クリーンアップを終えた PR が閉じる課題に工程の記録を付ける
-    ndf records close-check <課題> [--verification <JSON> --skipped-deploy <ID> | --records <records の出力>] [--require]   # 課題を閉じてよいか（流れの設定の close を読む）
-    ndf records close-release --pr <記録の PR> --version <値> [--unit <単位>] [--release <本番の PR>] --stage <最終工程> [--require]
-                                                   # 対応の記録があるリリースの課題を閉じ、閉じた後に確かめ直し、確認の表を整理する（#4735）
     ndf records gws-check                          # gws の認証を確かめる
     ndf records reading prompt|add --file <JSON>   # 読み手役への指示・確認の記録
     ndf records reading check --gate <design|release> --pr <番号> [--material <ファイル>] --questions-out <ファイル>
@@ -42,22 +37,17 @@ import os
 import secrets
 import shlex
 import sys
-from collections.abc import Mapping, Sequence
 from datetime import date
 from pathlib import Path
 from typing import Any, Callable
 
-import sqlalchemy as sa
 
-from ndf import cli, contracts
+from ndf import cli
 from ndf.adapters import github as github_mod
 from ndf.adapters import publish
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import result
 from ndf.domains.records import (
-    cleanup_stage,
-    close_decide,
-    close_release,
     design_check,
     doc_parts,
     doc_site,
@@ -66,18 +56,13 @@ from ndf.domains.records import (
     handoff,
     issues_cmd,
     mvv,
+    mvv_checks,
     mvv_gate,
-    preflight,
     reading,
-    requirements_cmd,
-    screen_mock,
     spec,
     usage,
 )
-from ndf.core import acceptance_port, branch_strategy, durable, issue_body, start_point
-from ndf.core.plan import runner as plan_runner
-from ndf.progress import command, definition, flow, invoke, model, stage_inputs, store
-from ndf.progress.invoke import INPUT_ENV
+from ndf.core import start_point
 from ndf.domains.records import doc_parts_decide as dpd
 from ndf.domains.records import doc_site_decide
 from ndf.domains.records import glossary_decide as gd
@@ -86,10 +71,6 @@ from ndf.domains.records.mvv_decide import State
 from ndf.safe_read import open_regular
 
 TOOL = cli.tool_of(__name__)
-# リリース後テストの記録のスキーマ（contracts/schemas/release-verification.schema.json）
-VERIFICATION = "release-verification"
-# `release-steps records` の outputs の形（書き手の `cmd_records` と同じ定義。#4580）
-RECORDS_OUTPUTS = "schemas/io/release-steps.result.schema.json#/$defs/records_outputs"
 
 
 def _root(args: argparse.Namespace) -> Path:
@@ -264,73 +245,31 @@ def _mvv_answer(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     return result.result(TOOL, result.OK, f"覆しの記録: {kinds}" if rows else "覆しではないので書かなかった", rows)
 
 
-class _InputError(Exception):
-    """判定の入力を決められない。`kind` は停止理由の語（`invalid`・`input_missing`・`refused`）。
-
-    `stopped` があれば、その止まった結果をそのまま返す（保存先・DB の例外を `ndf progress` と同じ形に変えたもの）。
-    """
-
-    def __init__(self, kind: str, summary: str, stopped: dict[str, Any] | None = None) -> None:
-        super().__init__(summary)
-        self.kind, self.summary, self.stopped = kind, summary, stopped
-
-
-def _env_inputs(stages: Sequence[str], inputs: Any) -> dict[str, Any]:
-    """`NDF_STAGE_INPUT` の値を、プランが組むのと同じ規則（工程の入力の規約 `stage-in` と工程の入力のキー）で確かめて返す。
-
-    工程の入力の規則はモードに依らないので、`stages` の工程（判定のステップを持ちうる工程や、画面モックを確かめる工程）の文書から
-    `mode` を読まずに定義を作る。どれかの工程の
-    規則に合えば受ける。どれにも合わないとき、規約の誤りが無くキーだけが足りない工程があれば `input_missing`、無ければ
-    最初の工程の規約の誤りを `invalid` にする（`{"context": {...}}` の形もここで落ちる）。
-    """
-    checked = [definition.stage_input_errors(definition.stage_io(name), inputs) for name in stages]
-    if any(not got.schema and not got.missing for got in checked):
-        return dict(inputs)
-    got = next((got for got in checked if not got.schema), checked[0])
-    if got.schema:
-        raise _InputError("invalid", f"工程の入力（環境変数 {INPUT_ENV}）の形が合わない: " + "; ".join(got.schema))
-    raise _InputError("input_missing", f"工程の入力（環境変数 {INPUT_ENV}）にキーが足りない: " + "; ".join(got.missing))
-
-
-def _parsed_env_input(raw: str) -> Any:
-    """`NDF_STAGE_INPUT` の値を JSON として読む。読めなければ `invalid` で止める。"""
-    try:
-        return json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise _InputError("invalid", f"工程の入力（環境変数 {INPUT_ENV}）を JSON として読めない") from exc
-
-
-def _mvv_inputs(args: argparse.Namespace, root: Path) -> dict[str, Any]:
-    """判定の入力。`NDF_STAGE_INPUT`（プランの経路）か `--machine`（ステートマシンの ID）のどちらか一方から決める。"""
-    raw = os.environ.get(INPUT_ENV)
-    if raw is not None and args.machine is not None:
-        raise _InputError("invalid", f"判定の入力の出所が 2 つある（環境変数 {INPUT_ENV} と --machine）。どちらか一方にする")
-    if args.machine is not None:
-        try:
-            return stage_inputs.stage_inputs_of(root, args.machine, mvv_gate.GATE_STEPS[args.gate])
-        except model.Refused as exc:
-            raise _InputError("refused", str(exc)) from exc
-        except invoke.StageInputError as exc:
-            raise _InputError(exc.kind, str(exc)) from exc
-        except sa.exc.SQLAlchemyError as exc:
-            # 本文は SQL・バインド値・接続先を含みうるので、ndf progress と同じく種類の名前だけを出す
-            raise _InputError("", "", command.stopped_db(TOOL, exc)) from exc
-        except durable.StoreStopped as exc:
-            raise _InputError("", "", exc.stopped(TOOL)) from exc
-    if raw is None:
-        raise _InputError("invalid", f"工程の入力（環境変数 {INPUT_ENV} の JSON object か --machine <ステートマシンの ID>）が無い")
-    return _env_inputs(mvv_gate.GATE_STAGES[args.gate], _parsed_env_input(raw))
-
-
+# MVV 判定の入力（モード・進め方・PR など）の JSON object を渡す環境変数
+INPUT_ENV = "NDF_STAGE_INPUT"
 # --expect-pr の番号が判定する PR と違うときの要約。どちらの PR の番号も載せない（結果は承認資料へ写されうる）
 OTHER_PR = "判定する PR が承認する PR と違うので判定しない"
 
 
+def _mvv_inputs() -> dict[str, Any]:
+    """判定の入力（環境変数 `NDF_STAGE_INPUT` の JSON object）。無いか読めなければ `ValueError`。"""
+    raw = os.environ.get(INPUT_ENV)
+    if raw is None:
+        raise ValueError(f"判定の入力（環境変数 {INPUT_ENV} の JSON object）が無い")
+    try:
+        got = json.loads(raw)
+    except json.JSONDecodeError:
+        raise ValueError(f"判定の入力（環境変数 {INPUT_ENV}）を JSON として読めない") from None
+    if not isinstance(got, dict) or not isinstance(got.get("mode"), str):
+        raise ValueError(f"判定の入力（環境変数 {INPUT_ENV}）が mode を持つ JSON object でない")
+    return got
+
+
 def _mvv_gate(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     try:
-        inputs = _mvv_inputs(args, root)
-    except _InputError as exc:
-        return exc.stopped if exc.stopped is not None else result.stopped(TOOL, exc.kind, exc.summary)
+        inputs = _mvv_inputs()
+    except ValueError as exc:
+        return result.stopped(TOOL, "invalid", str(exc))
     if args.expect_pr is not None and args.gate == mvv_gate.RELEASE:
         # 判定に使う入力そのものと比べる（gate の中は変えない）。比べるだけなので GitHub へつながない
         try:
@@ -343,7 +282,7 @@ def _mvv_gate(args: argparse.Namespace, root: Path) -> dict[str, Any]:
         inputs = {**inputs, mvv_gate.ASK_HUMAN: True}
     warnings: list[dict[str, Any]] = []
     if args.no_skip:
-        inputs = {**inputs, mvv_gate.NO_SKIP: True}
+        inputs = {**inputs, mvv_checks.NO_SKIP: True}
     if args.expect_pr is not None:
         # 設計の判定する PR は作業場所のブランチで決まるので、gate の中で PR の中身を読む前に比べる
         inputs = {**inputs, mvv_gate.EXPECT_PR: args.expect_pr}
@@ -352,9 +291,9 @@ def _mvv_gate(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     except mvv_gate.OtherPull:
         return result.stopped(TOOL, "not_applicable", OTHER_PR)
     except mvv_gate.StaleReview as exc:
-        return result.stopped(TOOL, plan_runner.APPROVAL_STALE, str(exc))
+        return result.stopped(TOOL, "approval_stale", str(exc))
     summary = "MVV 判定で承認ゲートを省く" if out["skip"] else "承認ゲートを人へ問う: " + " / ".join(out["why"])
-    return result.result(TOOL, result.OK, summary, warnings, outputs={model.MVV_KEY: out})
+    return result.result(TOOL, result.OK, summary, warnings, outputs={mvv_checks.MVV_KEY: out})
 
 
 # 根拠の行の誤りの自由記述を伏せられなかったときの注意の頭（後ろに failure_text の定型文と診断の記録の識別子）
@@ -397,158 +336,6 @@ def _mvv_cite(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     first = items[0]
     summary = f"根拠の行の誤り {len(items)} 件（最初: {first['path']}:{first['line']} {first['cited']}）"
     return result.stopped(TOOL, "refused", summary, items=items, metrics=metrics, warnings=warnings)
-
-
-def _cleanup_stage(args: argparse.Namespace, root: Path) -> dict[str, Any]:
-    overwritten: cleanup_stage.Overwritten = []
-    warnings: list[str] = []
-    items = cleanup_stage.record_cleanup_stage(_hub(root), args.prs, root, overwritten, warnings)
-    extra = issue_body.overwrite_extra(overwritten, warnings)
-    failed = [i for i in items if i["result"] == cleanup_stage.FAILED]
-    recorded = sum(1 for i in items if i["result"] == cleanup_stage.RECORDED)
-    if failed:
-        detail = f"クリーンアップの工程の記録が {len(failed)} 件失敗した（クリーンアップの本体は戻さない）"
-        gaps = [{"kind": "stage_record", "name": cleanup_stage.item_name(i), "reason": i["reason"]} for i in failed]
-        return result.stopped(TOOL, "incomplete", detail, items=items, gaps=gaps, **extra)
-    return result.result(TOOL, result.OK, f"クリーンアップの工程を {recorded} 件の Issue に記録した", items, **extra)
-
-
-def _verification_record(path: Path) -> tuple[Any, str | None]:
-    """リリース後テストの記録を読んで形を確かめ、(記録, 止める理由) を返す。"""
-    try:
-        record = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        return None, f"リリース後テストの記録を読めない: {exc}"
-    errs = contracts.schema_errors(record, contracts.schema_path(VERIFICATION))
-    if errs:
-        return None, "リリース後テストの記録の形が違う: " + "; ".join(errs)
-    return record, None
-
-
-# デプロイの工程（定義の stage の名前）と、工程を飛ばした行の状態（`progress.json` の `skipped` と `disable` の状態）
-DEPLOY_STAGE = "デプロイ"
-SKIPPED_STATE = command.TOGGLE_KINDS["disable"]
-
-
-def _skipped_deploy(root: Path, machine_id: str, issue: int, record: Mapping[str, Any]) -> str | None:
-    """`machine_id` の実行がデプロイの工程を飛ばし、課題がその入力にあり、記録の `state_machine` が同じ ID かを確かめる（#4735 の決定 2）。
-
-    確かめられなければ止める理由を返す。確認対象のハッシュ値を照らさない判定（`--verification`）を、リリースのある課題と前の実行の記録に使わないため。"""
-    try:
-        store_root = command.store_root_of(root)
-        with store.open_existing(store.default_url(store_root), store_root) as st, store.transaction(st) as conn:
-            meta = store.read_machine(conn, machine_id)
-            if meta is None or meta["repo"] != command.repo_id(root):
-                return f"ステートマシン {machine_id} はこのリポジトリに無い"
-            current = command.read_current(conn, machine_id)
-    except (model.Refused, store.StoreNotReady) as exc:
-        return f"ステートマシン {machine_id} を読めない: {exc}"
-    row = model.fold(current.events, current.rev).get(DEPLOY_STAGE)
-    if row is None or row.state != SKIPPED_STATE:
-        return f"ステートマシン {machine_id} はデプロイの工程を飛ばした実行でない。リリースのある実行は --records を渡す"
-    if issue not in command.machine_context(current)["issues"]:
-        return f"#{issue} はステートマシン {machine_id} の入力の課題に無い"
-    if record.get("state_machine") != machine_id:
-        return f"リリース後テストの記録の state_machine が {machine_id} でない（前の実行の記録で閉じない）"
-    return None
-
-
-def _records_view(path: Path) -> tuple[dict[str, Any] | None, str | None]:
-    """`release-steps records --version` の結果 JSON（標準出力を保存したファイルの最後の行）を確かめ、(outputs, 止める理由) を返す。
-
-    通すのは、結果のコントラクトに合う `release-steps` の `ok` の結果か、対応の記録が無い値で止まった `records close-release` の
-    `not_applicable` の結果で、`outputs` が `$defs.records_outputs` に合うものだけ（#4735）。"""
-    try:
-        got = result.last_line(path.read_text(encoding="utf-8"))
-    except OSError as exc:
-        return None, f"records の出力を読めない: {exc}"
-    if got is None or not (_records_ok(got) or _close_release_skipped(got)):
-        return None, "records の出力が release-steps records の成功の結果 JSON でも、records close-release の not_applicable の結果でもない"
-    outputs = result.outputs_of(got)
-    errs = contracts.schema_errors(outputs, RECORDS_OUTPUTS)
-    if errs:
-        return None, "records の出力の outputs の形が違う（release-steps records に --version を渡して打つ）: " + "; ".join(errs)
-    return outputs, None
-
-
-def _records_ok(got: Mapping[str, Any]) -> bool:
-    return got.get("tool") == "release-steps" and got.get("status") == result.OK
-
-
-def _close_release_skipped(got: Mapping[str, Any]) -> bool:
-    """対応の記録が無い値で何も書かずに止まった `records close-release` の結果か（`outputs` に読み出し結果を載せる）。"""
-    cause = got.get("cause")
-    return (
-        got.get("tool") == TOOL
-        and got.get("status") == result.STOPPED
-        and isinstance(cause, dict)
-        and cause.get("kind") == "not_applicable"
-    )
-
-
-def _without_versions(root: Path) -> bool:
-    """バージョン番号を持たないリポジトリ（`branch_strategy.release.version_store.kind` が none）か。設定が無いか読めなければ偽。"""
-    return branch_strategy.without_version_number(lambda: branch_strategy.load(root))
-
-
-def _pair_error(args: argparse.Namespace, root: Path) -> str | None:
-    """引数の組の誤り（両方の記録・バージョンの無いリポジトリでの --verification）。"""
-    if args.records is not None and args.verification is not None:
-        return "--records と --verification は一緒に渡さない"
-    if (args.verification is None) != (args.skipped_deploy is None):
-        return "--verification と --skipped-deploy <ステートマシンの ID> は一緒に渡す（デプロイを飛ばした実行だけが --verification を使う）"
-    if args.verification is not None and _without_versions(root):
-        return (
-            "バージョンの保存先が none のリポジトリでは --verification を受けない。"
-            "release-steps records --version <値> --bodies の出力を保存し、--records に渡す"
-        )
-    return None
-
-
-def _judged(args: argparse.Namespace, root: Path, condition: close_decide.Condition) -> tuple[close_decide.Verdict | None, str | None]:
-    """渡した記録で判定する（`--records` なら `records_verdict`、ほかは `verdict`）。読めなければ (None, 止める理由)。"""
-    enforced = condition.enforced
-    if args.records is not None:
-        view, err = _records_view(args.records)
-        if view is None:
-            return None, err
-        return close_decide.records_verdict(args.issue, view, enforced, condition.excluded), None
-    rows = None
-    if args.verification is not None:
-        record, err = _verification_record(args.verification)
-        if err is None:
-            err = _skipped_deploy(root, args.skipped_deploy, args.issue, record)
-        if err is not None:
-            return None, err
-        rows = record["issues"]
-    return close_decide.verdict(args.issue, rows, enforced), None
-
-
-def _close_check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
-    try:
-        rules = flow.close_rules(flow.read_flow(root))
-    except contracts.ContractError as exc:
-        return result.stopped(TOOL, "precondition", f"流れの設定を読めない: {exc}")
-    conditions = close_decide.conditions_of(rules, args.require)
-    err = _pair_error(args, root)
-    if err is not None:
-        return result.stopped(TOOL, "precondition", err)
-    got, err = _judged(args, root, conditions[flow.require_flag_condition()])
-    if got is None:
-        return result.stopped(TOOL, "precondition", err or "記録を読めない")
-    item = {"issue": args.issue, "closable": got.decided == close_decide.CLOSE, "reason": got.reason}
-    outputs: dict[str, Any] = {"conditions": {name: c._asdict() for name, c in conditions.items()}, "verified": got.verified}
-    if args.records is not None:
-        outputs["release"] = got.release
-    note = close_decide.excluded_note(conditions)
-    if got.decided == close_decide.KEEP:
-        return result.stopped(TOOL, "refused", f"#{args.issue} を閉じない: {got.reason}{note}", items=[item], outputs=outputs)
-    if got.decided == close_decide.ASK:
-        # 閉じる操作は gh issue close で、ndf のコマンドを持たない
-        routes = {"approved": None, "rejected": None}
-        summary = f"#{args.issue} を閉じるかは人が決める: {got.reason}{note}"
-        return result.result(TOOL, result.GATE, summary, [item], routes=routes, outputs=outputs)
-    return result.result(TOOL, result.OK, f"#{args.issue} を閉じてよい: {got.reason}{note}", [item], outputs=outputs)
 
 
 def _gws_check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
@@ -619,10 +406,6 @@ def _reading_check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
 _READING: dict[str, Callable[[Any, Path], dict[str, Any]]] = {"prompt": _reading_prompt, "add": _reading_add}
 
 
-def _preflight(args: argparse.Namespace, root: Path) -> dict[str, Any]:
-    return preflight.check(root)
-
-
 def _add_spec(sub: Any) -> None:
     s = sub.add_parser("spec").add_subparsers(dest="action", required=True).add_parser("finalize")
     s.add_argument("--spec", action="append", default=[], required=True, help="溶かした先の確定仕様（複数可）")
@@ -666,12 +449,6 @@ def _add_mvv(sub: Any) -> None:
     gate = m.add_parser("gate")
     gate.add_argument("--gate", required=True, choices=(mvv_gate.DESIGN, mvv_gate.RELEASE), help="承認ゲートの区分")
     gate.add_argument(
-        model.MACHINE_FLAG,
-        default=None,
-        help="ステートマシンの ID（プランの外で打つとき。環境変数 NDF_STAGE_INPUT の代わりに文脈から入力を組み、両方は渡せない）。"
-        "NDF_STAGE_INPUT は工程の入力の規約 stage-in の平らな形で、外れれば invalid、キーが足りなければ input_missing で止まる",
-    )
-    gate.add_argument(
         "--expect-pr",
         type=int,
         default=None,
@@ -680,7 +457,7 @@ def _add_mvv(sub: Any) -> None:
         "not_applicable で止まる",
     )
     gate.add_argument(
-        model.ASK_HUMAN_FLAG,
+        "--ask-human",
         action="store_true",
         help="承認ゲートが人の回答を待つと決まっているときに渡す。判定は打つが省かず、PR にマージの承認の証跡を書かない",
     )
@@ -786,22 +563,6 @@ def _design_check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     return out
 
 
-def _design_mock(args: argparse.Namespace, root: Path) -> dict[str, Any]:
-    """`--design-gate` なら `NDF_STAGE_INPUT`（工程「ドキュメントレビュー」の入力）から、`--pr` なら PR の今の head から画面モックを確かめる。"""
-    if not args.design_gate:
-        if not args.issue:
-            return result.stopped(TOOL, "invalid", "--pr には確かめる Issue の番号 --issue を 1 つ以上渡す")
-        return screen_mock.by_pr(root, args.pr, args.issue, _hub(root))
-    raw = os.environ.get(INPUT_ENV)
-    if raw is None:
-        return result.stopped(TOOL, "invalid", f"工程の入力（環境変数 {INPUT_ENV} の JSON object）が無い")
-    try:
-        checked = _env_inputs((screen_mock.STAGE,), _parsed_env_input(raw))
-    except _InputError as exc:
-        return result.stopped(TOOL, exc.kind, exc.summary)
-    return screen_mock.by_review(checked, _repo_hub)
-
-
 def _add_design(sub: Any) -> None:
     d = sub.add_parser("design").add_subparsers(dest="action", required=True)
     c = d.add_parser("check")
@@ -810,12 +571,6 @@ def _add_design(sub: Any) -> None:
     c.add_argument(start_point.REMOTE_OPTION, default=None, help=f"起点のリモート名（既定は {start_point.WORKTREE_REMOTE}）")
     c.add_argument("--result", type=Path, default=None, help="標準出力と同じ結果を書くファイル")
     c.set_defaults(handler=_design_check)
-    m = d.add_parser("mock", help="画面モックの画像を設計 PR の本文へ載せ、足りないものがあれば止まる")
-    which = m.add_mutually_exclusive_group(required=True)
-    which.add_argument("--design-gate", action="store_true", help=f"工程の入力（環境変数 {INPUT_ENV}）のレビューした HEAD を読む")
-    which.add_argument("--pr", type=int, default=None, help="PR の番号。PR の今の head を読む（--issue が必要）")
-    m.add_argument("--issue", type=int, action="append", default=None, help="--pr で確かめる Issue の番号（何度でも）")
-    m.set_defaults(handler=_design_mock)
 
 
 def _add_reading(sub: Any) -> None:
@@ -825,7 +580,7 @@ def _add_reading(sub: Any) -> None:
         a.add_argument("--file", type=Path, required=True, help="入力の JSON のファイル")
         a.set_defaults(handler=_reading)
     c = r.add_parser("check")
-    c.add_argument("--gate", required=True, choices=(mvv_gate.DESIGN, mvv_gate.RELEASE), help="承認ゲートの種類")
+    c.add_argument("--gate", required=True, choices=(reading.DESIGN, reading.RELEASE), help="承認ゲートの種類")
     c.add_argument("--pr", type=int, required=True, help="承認する PR の番号")
     c.add_argument("--material", type=Path, help="会話のセッションのリリースで present に渡す承認資料のファイル")
     c.add_argument("--questions-out", type=Path, required=True, help="作り直した承認の質問（questions）を書くファイル")
@@ -834,25 +589,6 @@ def _add_reading(sub: Any) -> None:
     c.add_argument("--title-sha256", help="承認資料で見た PR の題の sha256（違えば止まる）")
     c.add_argument("--body-sha256", help="承認資料で見た PR の本文の sha256（違えば止まる）")
     c.set_defaults(handler=_reading_check)
-
-
-def _add_close_check(sub: Any) -> None:
-    k = sub.add_parser("close-check")
-    k.add_argument("issue", type=int)
-    k.add_argument("--verification", type=Path, default=None, help="リリース後テストの記録（release-verification のスキーマの JSON）")
-    k.add_argument(
-        "--records",
-        type=Path,
-        default=None,
-        help="release-steps records --version の出力（結果 JSON）を保存したファイル。届け先ごとに判定する",
-    )
-    k.add_argument(
-        "--skipped-deploy",
-        default=None,
-        help="デプロイを飛ばした実行のステートマシンの ID（--verification と一緒に必須。記録の state_machine と同じ値）",
-    )
-    k.add_argument("--require", action="store_true", help="記録が無ければ閉じない")
-    k.set_defaults(handler=_close_check)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -889,15 +625,8 @@ def _parser() -> argparse.ArgumentParser:
     _add_usage(sub)
     _add_mvv(sub)
     _add_design(sub)
-    c = sub.add_parser("cleanup-stage")
-    c.add_argument("prs", nargs="+", type=int, metavar="PR番号")
-    c.set_defaults(handler=_cleanup_stage)
-    _add_close_check(sub)
-    close_release.add_close_release(sub)
-    requirements_cmd.add_parsers(sub)
     issues_cmd.add_parsers(sub)
     _add_reading(sub)
-    sub.add_parser("preflight").set_defaults(handler=_preflight)
     sub.add_parser("gws-check").set_defaults(handler=_gws_check)
     return p
 
@@ -920,4 +649,4 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def main(argv: list[str]) -> int:
-    return result.emit(acceptance_port.with_overwrites(_run(_parser().parse_args(argv))))
+    return result.emit(_run(_parser().parse_args(argv)))

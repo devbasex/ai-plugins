@@ -7,6 +7,7 @@
 - 書き直す詳細設計書が無ければ、文書は作らず、下の返すものだけを書く
 - {skills_rule}
   - {skills}/design/references/decision-criteria.md: 決めたことと捨てた案を書くとき（いつも）
+  - {skills}/design/references/deliverables.md: 変更の中身に応じて何を説明するかを決めるとき（書き先と文書の作り方は当たらない）
   - {skills}/design/references/data-structure.md: 永続データかスキーマを変えたとき
   - {skills}/design/references/interface-api.md: API・イベント・コマンドの約束を変えたとき
   - {skills}/design/references/security.md: 認証・認可・個人情報・秘密情報に触れたとき

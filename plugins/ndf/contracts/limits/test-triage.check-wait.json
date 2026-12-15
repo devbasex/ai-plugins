@@ -5,7 +5,6 @@
   "max_interval": 120,
   "read_by": [
     "ndf.adapters.ci",
-    "ndf.domains.crossrefactor.final_gate",
-    "ndf.progress.units_queue"
+    "ndf.domains.crossrefactor.final_gate"
   ]
 }

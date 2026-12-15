@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 import pytest
+from ndf.contracts import contracts_dir
 from ndf.domains.run import flow, skill_files
 from ndf.domains.run.outside import Outside
 
@@ -26,9 +27,15 @@ PROMPTS = {
 def test_工程の指示は_その工程の_Skill_の実在する文書をパスで指す(name: str) -> None:
     said: list[str] = []
     text = skill_files.load_prompt(flow.definition_file(name), said.append)
-    assert said == [] and skill_files.RULE in text and "{skills" not in text
+    assert said == [] and skill_files.RULE in text and "{skills" not in text and "{contracts" not in text
     paths = re.findall(rf"^  - {re.escape(str(skill_files.root()))}/(\S+\.md): ", text, re.MULTILINE)
     assert {p.split("/")[0] for p in paths} >= set(PROMPTS[name])
+
+
+def test_文書を書き直す指示は_Skill_の外にある書き方の基準も実在するパスで指す() -> None:
+    text = skill_files.load_prompt(flow.definition_file("docs.md"), print)
+    paths = re.findall(rf"^  - ({re.escape(str(contracts_dir()))}/\S+\.md): ", text, re.MULTILINE)
+    assert paths and all(Path(p).is_file() for p in paths)
 
 
 def test_文書が無ければ_あるものだけを指し_省いたことを知らせる(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -44,7 +51,7 @@ def test_文書が無ければ_あるものだけを指し_省いたことを知
 def test_文書が_1_つも無くても_工程は止まらずにマージまで進む(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(skill_files, "root", lambda: tmp_path / "無い")
+    monkeypatch.setattr(skill_files, "roots", lambda: dict.fromkeys(("skills", "contracts"), tmp_path / "無い"))
     outside = Fake(repo)
     data = run_with_mode(repo, outside)
     assert data["step"] == "approve_merge", data.get("reason")  # 承認を待つ所まで、失敗せずに進んだ
@@ -63,4 +70,4 @@ def test_レビューの_AI_は_Skill_の文書も読める(tmp_path: Path, monk
 
     monkeypatch.setattr(module, "call_ai", fake_call)
     Outside(tmp_path, "o/r", "Read").review("p", tmp_path, {"seconds": 1}, "workflow/run/review.schema.json")
-    assert seen[0].readable == (tmp_path, skill_files.root())
+    assert seen[0].readable == (tmp_path, skill_files.root(), contracts_dir())

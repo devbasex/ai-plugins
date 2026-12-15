@@ -11,7 +11,7 @@ from ._hooks import SAMPLES, boom, busy, call_entry, read_sample, records, stop
 
 FENCE = "```ndf-next\n/goal 次のセグメント\n```"
 SUBAGENT = {"id": "a1", "type": "subagent", "status": "running", "description": "d", "agent_type": "x"}
-WATCH = {"id": "b1", "type": "shell", "status": "running", "description": "d", "command": "ndf plan wait p.json"}
+WATCH = {"id": "b1", "type": "shell", "status": "running", "description": "d", "command": "ndf ci watch"}
 
 
 def ended(cwd, tasks, reply=FENCE, **override):
@@ -29,7 +29,7 @@ def test_the_stop_of_the_child_writes_its_counts(relay_child, tmp_path, reply, t
     assert records()[-1]["notes"]["relay_busy"] is True
 
 
-@pytest.mark.parametrize("command, counts", [(None, (2, 0, "stop")), ("ndf lanes wait p", (0, 2, "stop"))], ids=["as-captured", "waits"])
+@pytest.mark.parametrize("command, counts", [(None, (2, 0, "stop")), ("ndf queue --wait", (0, 2, "stop"))], ids=["as-captured", "waits"])
 def test_a_captured_stop_with_a_monitor_and_a_background_shell_is_counted(relay_child, tmp_path, command, counts):
     # 実物（Claude Code 2.1.331）の `background_tasks` は、Monitor もバックグラウンドの Bash も `type` と `command` を持つ
     payload = read_sample(SAMPLES / "claude" / "2.1.331" / "Stop.json", tmp_path, session_id="s1")

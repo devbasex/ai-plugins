@@ -1,7 +1,6 @@
 """PR の本文の部品の表（`contracts/domains/pr-body.json`）から、セクションを終える行の頭を読む。
 
-版上げの PR の変更点（`domains/release/notes_decide`）と画面モックの判定（`domains/records/screen_mock_rules`）の両方が読むので、
-最下層の contracts に置く。
+版上げの PR の変更点（`domains/release/notes_decide`）が読む。
 """
 
 from __future__ import annotations

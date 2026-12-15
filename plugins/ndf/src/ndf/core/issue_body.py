@@ -1,6 +1,6 @@
 """Issue（か PR）の本文の書き換え: 番号ごとのロックの中で読み、自分のセクションだけを差し替える（#4735）。
 
-確認の記録（`ndf loop acceptance`）・進捗記録（`ndf.progress.records`）・クリーンアップの記録
+確認の記録・進捗記録・クリーンアップの記録
 （`ndf.domains.records.cleanup_stage`）が同じ本文を PATCH で丸ごと書き換えるので、3 つともここを通す。ロックの外で読んだ
 本文は PATCH しない。画面の編集と別のマシンの書き込みはロックの外にあり、本文の更新には「読んだ後に変わっていなければ書く」という指定が
 無いので防げない（消えた内容は GitHub の編集履歴から戻す）。
@@ -18,7 +18,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
-from typing import Any, NamedTuple, Optional, Protocol
+from typing import NamedTuple, Optional, Protocol
 
 from filelock import FileLock, Timeout
 
@@ -100,37 +100,6 @@ def merged_overwrites(old: Optional[tuple[Overwrite, ...]], new: Optional[tuple[
 def body_lock_wait() -> float:
     """本文のロックと、本文へ書く前の手元の記録のロックを待つ秒。"""
     return limits.seconds("locks.append")
-
-
-def overwrite_extra(found: Iterable[tuple[int, Optional[tuple[Overwrite, ...]]]], more: Iterable[str] = ()) -> dict[str, Any]:
-    """番号ごとの上書きの報告（`Rewritten.overwritten`）を、工程の結果に足す項目（`outputs`・`warnings`）にする。上書きが無ければ空。
-
-    `more` は、同じ `warnings` の後ろに足すほかの警告。"""
-    rows: list[dict[str, Any]] = []
-    warnings: list[str] = []
-    for issue, overwritten in found:
-        if overwritten is None:
-            warnings.append(f"チケット #{issue}: 本文を書く間のほかの人の編集を上書きしたかを確かめられない")
-            continue
-        for o in overwritten:
-            rows.append({"issue": issue, **o._asdict()})
-            warnings.append(
-                f"チケット #{issue}: 本文を書く間の編集（履歴 {o.journal_id}・利用者 {o.user_id}・{o.created_on}）を上書きした。"
-                "必要なら Redmine の履歴から戻す"
-            )
-    warnings.extend(more)
-    return {**({"outputs": dict(overwritten=rows)} if rows else {}), **({"warnings": warnings} if warnings else {})}
-
-
-def add_overwrites(out: dict[str, Any], found: Iterable[tuple[int, Optional[tuple[Overwrite, ...]]]]) -> dict[str, Any]:
-    """組み終えた結果 `out` に、番号ごとの上書きの報告を足して返す。前から載っている報告と警告は残す。"""
-    extra = overwrite_extra(found)
-    if "warnings" in extra:
-        out["warnings"] = [*(out["warnings"] if "warnings" in out else ()), *extra["warnings"]]
-    if "outputs" in extra:
-        outputs = out["outputs"] if "outputs" in out else {}
-        out["outputs"] = {**outputs, **{k: [*(outputs[k] if k in outputs else ()), *rows] for k, rows in extra["outputs"].items()}}
-    return out
 
 
 class LockError(OSError):

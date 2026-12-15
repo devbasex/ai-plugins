@@ -212,7 +212,7 @@
         },
         "--pin": {
           "type": "string",
-          "description": "確かめた設定への固定のファイル（ラッパーと ndf plan が作る）"
+          "description": "確かめた設定への固定のファイル（ラッパーと、NDF が起動する claude -p の確かめが作る）"
         }
       },
       "required": [
@@ -693,19 +693,6 @@
       "properties": {
         "subcommand": {
           "const": "notice",
-          "description": "下位の命令（入れ子は空白でつなぐ）"
-        }
-      },
-      "required": [
-        "subcommand"
-      ]
-    },
-    {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "subcommand": {
-          "const": "pending",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         }
       },

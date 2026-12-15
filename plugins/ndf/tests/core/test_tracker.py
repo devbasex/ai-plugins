@@ -178,11 +178,6 @@ def test_parse_ref_falls_back_to_the_endpoint_without_a_public_url(tmp_path: Pat
     assert tracker.parse_ref("https://redmine.example.com/redmine/issues/7", cfg) == 7
 
 
-def test_ticket_url_and_github_ref(cfg: tracker.RedmineConfig) -> None:
-    assert tracker.ticket_url(cfg, 123) == "https://redmine.example.com/redmine/issues/123"
-    assert tracker.github_ref(123) == "redmine#123"
-
-
 def test_bare_refs_return_only_bare_and_closing_forms() -> None:
     text = "Fixes #123\nsee #123 and redmine#123 and #9\nCloses: #124"
     assert tracker.bare_refs(text, {123}) == ("Fixes #123", "#123")

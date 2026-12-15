@@ -23,17 +23,14 @@ from ndf.adapters.github import Authored, GitHub, Pull, text_of
 from ndf.adapters.github_pulls import PULL_FIELDS, closing_keyword_issues
 from ndf.adapters.publish import Publisher
 from ndf.core import run_trailer_decide
-from ndf.core.plan import inputs_decide
-from ndf.adapters.git import Git
-from ndf.core import requirements_history
-from ndf.core.requirements_decide import Doc, RequirementsError, missing_gaps, needs_requirements
-from ndf.domains.release import record_decide, record_read
+from ndf.core import issue_sections
+from ndf.core.requirements_decide import Doc, needs_requirements
+from ndf.domains.release import record_decide
 from ndf.domains.release.acceptance_record_decide import (
     AcceptanceError,
     AcceptanceMap,
     RunEntry,
     chosen_run,
-    oldest_base,
     corrected_targets,
     first_targets,
     map_issues,
@@ -127,7 +124,7 @@ def _run_entry(
         return RunEntry(n, facts.head, facts.base, facts.merged_at, referenced_issues(facts.body, repo, prefix), "", "", ())
     tables = []
     for issue, path in trailer.tables:
-        table = inputs_decide.read_tables(bodies[issue] if issue in bodies else "").get((trailer.run, path))
+        table = issue_sections.read_tables(bodies[issue] if issue in bodies else "").get((trailer.run, path))
         tables.append(table_copy(path, table.rows if table is not None else ()))
     return RunEntry(n, facts.head, facts.base, facts.merged_at, trailer.issues, trailer.run, trailer.mode, tuple(tables))
 
@@ -199,23 +196,6 @@ def held_map(hub: GitHub, pr: int, version: str, unit: Optional[str]) -> Optiona
     return valid_map(trusted_comments(hub, pr), version, unit)
 
 
-def read_map(hub: GitHub, pr: int, version: str, unit: Optional[str], ensure: Optional[record_read.Ensure] = None) -> AcceptanceMap:
-    """記録の PR `pr` のコメントを 1 回読み、値 `version`・ユニット `unit` の有効な対応の記録を返す。無ければ `AcceptanceError`。
-
-    `ensure` があれば、`record_read.read_with_map` と同じ代表のリリース記録（信用する書き手だけ）を選んで渡し、足した対応の記録を返す。
-    選べる記録が無ければ `ensure` を呼ばない（#5418）。"""
-    comments = hub.comments(pr)
-    found = valid_map([(c, hub.trusts(c)) for c in comments], version, unit)
-    if found is None and ensure is not None:
-        rep = record_read.representative_of(hub, pr, record_read.Selection(version, None, unit), comments)[1]
-        if rep is not None:
-            return ensure(pr, rep)
-    if found is None:
-        where = f"値 {version}" + (f"・単位 {unit}" if unit is not None else "")
-        raise AcceptanceError(f"#{pr} に{where}の対応の記録が無い。release-steps record-acceptance を打つ")
-    return found
-
-
 class Given(NamedTuple):
     """`record-acceptance` の引数。`reason` は訂正の理由（訂正でなければ None）。"""
 
@@ -239,25 +219,6 @@ ReadDocs = Callable[[AcceptanceMap, frozenset[int]], Sequence[Doc]]
 def with_requirements(m: AcceptanceMap) -> frozenset[int]:
     """要求仕様書を持つ Issue（その Issue を含む実行のどれかが、要求仕様書を求めるモードか、モードが空）。"""
     return frozenset(n for n in map_issues(m) if any(needs_requirements(r.mode) for r in m.runs if n in r.issues))
-
-
-def released_docs(
-    git: Git, remote: str, m: AcceptanceMap, numbers: Sequence[int], repo: str, warnings: Optional[list[str]] = None
-) -> list[Doc]:
-    """対応の記録 `m` の本番へ入れた要求仕様書を、`numbers` の順に返す（同じ番号は 1 回）。無い番号があれば `incomplete` で止まる。
-
-    新旧の形が並んで残っていて新しい形を採ったなどの注意は、`warnings` を渡せばそこへ足す。"""
-    wanted = list(dict.fromkeys(numbers))
-    docs = requirements_history.release_docs(git, remote, m.as_json(), frozenset(wanted), repo, oldest_base(m))
-    if warnings is not None:
-        warnings.extend(docs.warnings)
-    found = {d.issue: d for d in docs}
-    missing = [n for n in wanted if n not in found]
-    if missing:
-        reason = "本番へ入れたコミットにも PR の履歴にも要求仕様書が無い"
-        gaps = missing_gaps(missing, reason)
-        raise RequirementsError("incomplete", f"{reason}（{'・'.join(f'#{n}' for n in missing)}）", gaps)
-    return [found[n] for n in wanted]
 
 
 def readings(m: AcceptanceMap, read_docs: ReadDocs) -> dict[int, Any]:

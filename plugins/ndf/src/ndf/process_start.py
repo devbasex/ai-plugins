@@ -7,17 +7,11 @@ Linux で `/proc/stat` の `btime` を足した値で、時計が補正される
 
 from __future__ import annotations
 
-import os
-import socket
 from pathlib import Path
 from typing import Any, Optional, Union
 
 import psutil
 
-# 識別値の種類。`ticks` は時計の補正で変わらない値（Linux の boot_id と `/proc/<pid>/stat` の起動からの clock tick）で、
-# 違えば別のものと決められる。`wall` は時計の補正で変わりうる値（psutil の boot_time と create_time。macOS など）で、
-# 同じなら同じものと見るが、違っても別のものとは決めない
-EXACT, WALL = "ticks", "wall"
 _PROC = Path("/proc")
 # 先頭の起動時刻を照会できなかった（アクセス拒否など）。プロセスが無い（None）とは分ける
 UNREADABLE = "start-not-readable"
@@ -52,41 +46,6 @@ def _linux_start(pid: int) -> Optional[str]:
         return UNREADABLE
     fields = stat.rsplit(")", 1)[1].split() if ")" in stat else []
     return fields[19] if len(fields) > 19 else UNREADABLE
-
-
-def machine_identity() -> Optional[dict[str, str]]:
-    """組の番号が意味を持つ範囲: ホスト名・OS の起動の識別値・PID の名前空間・識別値の種類（`clock`）。読めなければ None。
-
-    Linux は boot_id と PID の名前空間（`ticks`）。`/proc` の無い OS（macOS）は psutil の boot_time と名前空間 `-`（`wall`）。
-    Linux で boot_id か名前空間を読めなければ None（名前空間を調べずに `-` と比べると、別の名前空間の組を止めうる）。
-    """
-    host = socket.gethostname()
-    if _linux():
-        boot_id = _boot_id()
-        try:
-            namespace = os.readlink(_PROC / "self/ns/pid")
-        except OSError:  # noqa: NDF401 ファイル: 名前空間を読めなければ範囲を決められない
-            return None
-        return {"host": host, "boot": boot_id, "pid_ns": namespace, "clock": EXACT} if boot_id else None
-    try:
-        return {"host": host, "boot": f"{psutil.boot_time():.0f}", "pid_ns": "-", "clock": WALL}
-    except (OSError, psutil.Error):  # noqa: NDF401 外部コマンド: OS の起動時刻を読めなければ確かめられない
-        return None
-
-
-def leader_start(pid: int) -> Optional[str]:
-    """プロセス `pid` の起動時刻。`/proc` があれば clock tick、無ければ psutil の create_time。
-
-    プロセスが無ければ None、照会できなければ（アクセス拒否など）`UNREADABLE`。
-    """
-    if _linux():
-        return _linux_start(pid)
-    try:
-        return f"{psutil.Process(pid).create_time():.3f}"
-    except psutil.NoSuchProcess:  # noqa: NDF401 外部コマンド: プロセスが無い
-        return None
-    except (psutil.Error, OSError):  # 照会できない。無いとは決めない
-        return UNREADABLE
 
 
 def wall_start(p: psutil.Process) -> float:

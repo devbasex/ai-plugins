@@ -15,7 +15,6 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 from urllib.parse import urlsplit
 
-from ndf import contracts
 from ndf.contracts.closing import CLOSING
 from ndf.core import places
 
@@ -83,8 +82,10 @@ def _https(value: Any, field: str) -> str:
     return value.rstrip("/")
 
 
-def _ndf_prefixes() -> tuple[str, ...]:
-    return tuple(contracts.load_json("workflow/progress.json")["branch_prefixes"].values())
+# 設計とスプリントの PR の head の接頭辞
+PROCESS_PREFIXES = ("sprint/", "design/")
+# NDF が作るブランチの接頭辞（チケットのブランチの接頭辞はこれと重ねられない）
+NDF_PREFIXES = (*PROCESS_PREFIXES, "feat/", "release/")
 
 
 def redmine_config(main: Path, env: Mapping[str, str]) -> RedmineConfig:
@@ -110,7 +111,7 @@ def redmine_config(main: Path, env: Mapping[str, str]) -> RedmineConfig:
     prefix = raw.get("branch_prefix")
     if not isinstance(prefix, str) or not _PREFIX_FORM.fullmatch(prefix):
         raise ConfigError(f"issues.redmine.branch_prefix は英小文字・数字・ハイフン・/ で書き、/ で終える: {prefix!r}")
-    for own in _ndf_prefixes():
+    for own in NDF_PREFIXES:
         if prefix.startswith(own) or own.startswith(prefix):
             raise ConfigError(f"issues.redmine.branch_prefix {prefix!r} は NDF の接頭辞 {own!r} と重なる")
     include = raw["include_subprojects"] if "include_subprojects" in raw else False
@@ -160,10 +161,6 @@ def parse_ref(text: str, cfg: RedmineConfig) -> int:
     if not (found and same and found.group(1) == mine.path.rstrip("/")):
         raise RefError(f"チケットを指す参照として読めない: {text!r}（{hint}）")
     return int(found.group(2))
-
-
-def ticket_url(cfg: RedmineConfig, number: int) -> str:
-    return f"{_ticket_base(cfg)}/issues/{int(number)}"
 
 
 def github_ref(number: int) -> str:

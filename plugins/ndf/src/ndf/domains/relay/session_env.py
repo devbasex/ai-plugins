@@ -136,7 +136,7 @@ def account_env(env: Mapping[str, str], config_dir: Path, generation: str) -> di
     `account-only-drop` の変数を外す（資格情報の保存先を上書きさせず、アカウントの設定ディレクトリの項目を使わせる）。
 
     `config_dir` は用意の済んだアカウントの設定ディレクトリ（`account_dir.prepare` が ok を返したパス）、`generation` は
-    起動を確かめた登録の世代（子の `ndf plan` がリースと替え先の判断に使う）。`NDF_SHARED_CONFIG_DIR` は親にあれば親の値、無ければ親の
+    起動を確かめた登録の世代（子が起動する `claude -p` がリースと替え先の判断に使う）。`NDF_SHARED_CONFIG_DIR` は親にあれば親の値、無ければ親の
     `CLAUDE_CONFIG_DIR`（無ければ空文字）。`CLAUDE_CODE_PLUGIN_CACHE_DIR` は親にあれば親の値、無ければ
     `<共有の設定ディレクトリ>/plugins`。表の `account-set` に値の無い名前があれば `KeyError`（表とコードの食い違い）。
     """

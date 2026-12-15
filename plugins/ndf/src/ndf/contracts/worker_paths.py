@@ -89,18 +89,13 @@ __all__ = [
     "write_file",
 ]
 
-
 NAME_RE = re.compile(r"[A-Za-z0-9._-]{1,64}\Z")
-
 
 PROMPT_SUFFIX = ".prompt.md"
 
-
 REPORT_SUFFIX = ".report.md"
 
-
 DONE_SUFFIX = ".done"
-
 
 RESULT_SUFFIX = ".result.json"
 
@@ -150,7 +145,7 @@ def report_paths(directory: Path, name: str, *, resolve: bool = True) -> ReportP
     `resolve` が真ならリンクを解くのは `directory` だけで、名前を足した後のパスには当てない（`prepare` が利用者の入力を受けるとき）。
     解くのは存在する要素までで、参照先の無いリンクは解かずに `EntryUnsafe`（`symlink`）で拒む（`resolve_existing`）。
     偽なら `directory` も解かずに絶対パスにするだけである（`prepare` が返した解決済みのパスを受ける `append`・`collect`、
-    supervise.py が選んだ状態の保存先を受ける `ndf answer work`）。
+    呼び出し元が選んだ状態の保存先）。
     """
     if not resolve:
         _check_worker_name(name)
@@ -892,7 +887,7 @@ def _remove_if_same(wd: WorkDir, name: str, opened: os.stat_result) -> bool:
 
 
 def reset_report(wd: WorkDir, paths: ReportPaths, write: Iterable[tuple[str, str]] = ()) -> tuple[str, str]:
-    """報告・完了マーカー・結果ファイルを初期化する（`ndf worker prepare` と `ndf answer work` が共有する）。
+    """報告・完了マーカー・結果ファイルを初期化する（`ndf worker prepare` が使う）。
 
     3 つの名前を先に確かめてから、完了マーカー → 結果ファイルを退け、報告を空にしてから退けたものを消す。
     前の報告が消えるのは完了マーカーと結果ファイルを退けた後だけなので、「前の完了マーカーが残るのに報告が空」の組は
@@ -901,7 +896,7 @@ def reset_report(wd: WorkDir, paths: ReportPaths, write: Iterable[tuple[str, str
     報告の一時ファイルは退ける前に作り、アクセス権（モードのビットとグループ）の設定まで済ませる（`staged_write`）。
     置き換えを拒む条件（報告を書き込めない・所有者を保てない・前の報告が拡張 ACL を持つなど）では何も退けずに止まり、
     退けるか報告の公開が落ちたとき（sticky bit の所有者の制約など）は退けた完了マーカーと結果ファイルを元へ戻して止まる。
-    `write` の名前と中身の組（`ndf answer work` の起動指示）は、何かを変える前に書けるかを確かめ（`check_writable`）、完了マーカーと
+    `write` の名前と中身の組は、何かを変える前に書けるかを確かめ（`check_writable`）、完了マーカーと
     結果ファイルを退けた後・空の報告を公開する前に `write_file(private=True)` で書く（前のファイルのグループ書き込み権限を継がない）。確かめに無い理由（拡張 ACL・所有者を保てないなど）で
     書けない・公開できないときも、報告はまだ置き換えておらず、退けた完了マーカーと結果ファイルは元へ戻る（前の報告一式を残す）。
     書けた後に報告の公開が落ちたときは、`write` の名前だけが新しく、前の報告一式は戻る。

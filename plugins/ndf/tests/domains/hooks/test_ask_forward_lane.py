@@ -102,10 +102,6 @@ def test_a_question_without_a_source_is_denied_in_a_lane(repo, relay_child, tmp_
 
     assert reason is not None and reason.startswith(LEAD)
     assert 'ndf relay denials-reset "$NDF_RELAY_NAME"' in reason
-    if lane == "plan":
-        assert "ndf lanes decided" in reason
-    else:
-        assert "ndf lanes decided" not in reason
     assert not signals.question_present(relay_child) and not list(organizer.rglob("*.json"))
 
 

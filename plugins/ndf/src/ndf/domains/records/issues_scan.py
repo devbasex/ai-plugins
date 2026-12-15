@@ -16,11 +16,14 @@ from typing import Optional
 from ndf import cli
 from ndf.adapters.git import Git
 from ndf.core import issue_docs
-from ndf.core.plan.units_files import _SYMLINK_MODE as _LINK_MODE  # noqa: PLC2701  # git のシンボリックリンクのモード
 from ndf.domains.records import glossary, jsonfile
 from ndf.domains.records.issues_decide import FileSeen, GlossaryRef
 
 TOOL = cli.tool_of(f"{__package__}.cli")
+
+
+# git のシンボリックリンクのモード
+_LINK_MODE = "120000"
 
 
 class ScanError(Exception):

@@ -28,7 +28,7 @@ from ndf.domains.records import reading_decide as rd
 from ndf.domains.relay import signals, signals_denial
 from ndf.domains.hooks.verdict import Verdict, deny, passing
 
-# 区分の接頭辞は guard の表の `params` が持つ（回答の記録 `ndf.progress.plan` も同じ表から読む）
+# 区分の接頭辞は guard の表の `params` が持つ
 _PARAMS = next(g for g in tables.guards() if g["name"] == "ask-forward")["params"]
 GATE = _PARAMS["gate_prefix"]
 ASK = _PARAMS["ask_prefix"]
@@ -47,9 +47,7 @@ _RESUBMIT = (
 )
 _REPORT = '決めたことと理由を今の工程の報告に書き、その後で `ndf relay denials-reset "$NDF_RELAY_NAME"` を打つ。'
 _NO_SOURCE = {
-    "plan": _RESUBMIT
-    + "推奨の選択肢で決め、`ndf lanes decided <スプリントのステートマシンの ID> --questions <JSON のファイル> --choice <選んだ選択肢> "
-    "--reason <理由>` で記録する。レーンの作業が無くて記録できないときは、" + _REPORT,
+    "plan": _RESUBMIT + "推奨の選択肢で決め、" + _REPORT,
     "organizer": _RESUBMIT + _REPORT,
 }
 

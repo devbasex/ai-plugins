@@ -1,4 +1,4 @@
-"""DBOS を import する場所の決まりと、判断のループの依存の向き（AST だけで確かめる）。"""
+"""DBOS を import する場所の決まり（AST だけで確かめる）。"""
 
 from __future__ import annotations
 
@@ -63,14 +63,3 @@ def test_only_durable_imports_dbos():
     importers = _dbos_importers(PLUGIN_ROOT / "src", PLUGIN_ROOT) | _dbos_importers(PLUGIN_ROOT / "tests", PLUGIN_ROOT)
     # 見本を作るスクリプトは、前のバージョンの DBOS だけで動かす（今の殻の API を持たないバージョンで打つ）ため殻を通さない
     assert importers == {"src/ndf/core/durable.py", "tests/core/_durable_old_make.py"}
-
-
-def test_loop_reads_neither_durable_nor_dbos():
-    tree = ast.parse((SRC / "ndf" / "core" / "loop.py").read_text())
-    modules = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            modules |= {alias.name for alias in node.names}
-        elif isinstance(node, ast.ImportFrom):
-            modules.add(node.module or "")
-    assert not any(m.startswith(("dbos", "ndf")) for m in modules), modules

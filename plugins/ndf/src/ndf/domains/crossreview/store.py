@@ -252,18 +252,19 @@ class Candidate(NamedTuple):
         return StateRef(origin if type(origin) is int else 0, current if type(current) is int else 0, self.path)
 
 
+# 11.0.54 までの、プランの作業場所の根の名前（状態の保存先の下）
+PLAN_WORK_DIR = "progress-work"
+
+
 def plan_work_dirs(layout: Layout) -> Optional[Path]:
     """11.0.54 までの状態を探すディレクトリ（プランの作業場所の根）。`--state-dir` の配置か、git の外か、無ければ None。"""
     if layout.explicit or layout.main is None:
         return None
-    # 進行の読み込みは重いので、移す元を探すときだけ読む
-    from ndf.progress import run_view
-
     try:
         root = places.resolve(places.STATE, layout.main)
     except (OSError, places.PlaceError):  # noqa: NDF401 外部コマンド: git の外には移す元が無い
         return None
-    found = run_view.work_root(root, "").parent
+    found = root / PLAN_WORK_DIR
     return found if found.is_dir() else None
 
 

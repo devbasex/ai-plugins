@@ -22,52 +22,8 @@ import subprocess
 from collections.abc import Callable
 from typing import Literal, Optional
 
-from ndf.adapters.git import END_OF_OPTIONS, REGULAR_MODES, Git, GitError, RemoteSource, github_target, mask_urls
+from ndf.adapters.git import END_OF_OPTIONS, REGULAR_MODES, Git, GitError, RemoteSource, mask_urls
 from ndf.adapters.git_parse import NO_REDIRECTS, SURROGATE
-
-
-def push_url(g: Git, repo: str, url: Optional[str] = None) -> tuple[Optional[str], list[str]]:
-    """`repo` へ送る URL を確かめる。通れば（URL, []）、違えば（None, 理由）。URL を使う通信はしない。
-
-    `url` を渡せば設定を読み直さず、同じ値を確かめる。
-    """
-    if url is None:
-        urls = g.push_urls(g.remote())
-        if len(urls) != 1:
-            return None, [f"push の URL が {len(urls)} 件ある（1 件にする）"]
-        url = urls[0]
-    target = github_target(url)
-    if target is None:
-        return None, ["push の URL が GitHub の受ける形（https・ssh・scp）でない"]
-    if target.secret:
-        fix = "認証情報の無い URL を git remote set-url --push で設定し、認証は credential helper に任せる"
-        return None, [f"push の URL（{target.repo}）が認証情報を含む。{fix}"]
-    if target.repo.casefold() != repo.casefold():
-        return None, [f"push の URL のリポジトリが違う（承認 {repo}、今 {target.repo}）"]
-    if rewrites_again(g, url):
-        detail = "insteadOf・pushInsteadOf の設定か、URL と同じ名前のリモートがある"
-        return None, [f"push の URL（{target.repo}）を git がもう一度読み替える（{detail}）"]
-    return url, []
-
-
-# git が URL の先頭を置き換える設定のキー（git はキーのセクション名と変数名を小文字で出す）
-_REWRITE_KEYS = r"^url\..*\.(insteadof|pushinsteadof)$"
-
-
-def rewrites_again(g: Git, url: str) -> bool:
-    """`url` を `git fetch`・`git push` の引数に渡すと、git が別の値に読み替えうるか（`push_url` の確かめ。`Git` から移した）。
-
-    `insteadOf`・`pushInsteadOf` の置き換え元が URL の先頭に一致するか、URL と同じ名前のリモートがあれば真。
-    """
-    args = ("config", "--null", "--get-regexp", _REWRITE_KEYS)
-    done = g.attempt(*args)
-    if done.returncode not in (0, 1):  # 1 は一致する設定が無い
-        raise GitError(mask_urls(f"git {' '.join(args)} が失敗（終了コード {done.returncode}）: {done.stderr.strip()}"))
-    for entry in done.stdout.split("\0"):
-        _, has_value, prefix = entry.partition("\n")
-        if has_value and url.startswith(prefix):
-            return True
-    return url in g.run("remote").splitlines()
 
 
 # `git fetch --porcelain` を知らない Git（2.41 未満）が未知のオプションで返す終了コード（parse-options の使い方の誤り）

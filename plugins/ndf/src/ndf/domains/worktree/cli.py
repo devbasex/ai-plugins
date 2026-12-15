@@ -6,7 +6,6 @@
     ndf worktree cleanup [--dry-run]                # マージ済みのブランチの worktree を片付ける
     ndf worktree session                            # メインディレクトリの逸脱を伝え、設定で有効ならブランチを追従する
     ndf worktree merged <PR番号>... [--snapshot <JSON>]   # マージの後のクリーンアップ（worktree・ブランチ・マージ）
-    ndf worktree remove --machine <ID> --redo <redo_recorded の payload.redo>   # 開き直した設計の作り直し用の作業場所を外す
     ndf worktree trash --ref <コミット> [--yes --only <退避先>...]   # 本番に出た退避先を挙げる（承認した名前だけ消す）
     ndf worktree sweep                              # マージ・クローズの後に残ったブランチ・worktree・退避先を片付ける（ndf run の始めに毎回呼ぶ）
     ndf worktree init [--force] | check             # 設定を作る・設定の状態を出す
@@ -30,7 +29,7 @@ from ndf import cli, identity
 from ndf.adapters import github as github_mod
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import result
-from ndf.core import durable, places
+from ndf.core import places
 from ndf.domains.worktree import (
     cleanup,
     cleanup_decide,
@@ -52,21 +51,19 @@ from ndf.domains.worktree import (
     trash,
 )
 from ndf.testing.command import parse_period
-from ndf.progress import command, model, stages, store
 
 TOOL = cli.tool_of(__name__)
-COMMANDS = {
-    "create": "作業場所（ブランチの worktree）を用意する",
-    "list": "保存先の下の worktree の一覧",
-    "cleanup": "マージ済みのブランチの worktree を片付ける",
-    "session": "メインディレクトリの逸脱（未コミットの変更）を伝える文を出す",
-    "merged": "マージ済みの PR のブランチの worktree とブランチを外し、メインディレクトリをマージする",
-    cleanup_decide.REMOVE: "開き直した設計の作り直し用の作業場所とブランチを外す（対象はステートマシンの記録から引く）",
-    "trash": "本番に出たブランチの退避先を挙げる。承認した名前だけを消す",
-    "sweep": "マージした PR と、閉じて 14 日たった PR のブランチ・worktree と、リリースに入った退避先を片付ける",
-    "init": f"設定（{identity.FIXED_WORDS['ndf_settings_dir']}/worktree.json）を作る",
-    "check": "設定の状態とベースブランチ・本番ブランチを出す",
-}
+COMMANDS = dict(
+    create="作業場所（ブランチの worktree）を用意する",
+    list="保存先の下の worktree の一覧",
+    cleanup="マージ済みのブランチの worktree を片付ける",
+    session="メインディレクトリの逸脱（未コミットの変更）を伝える文を出す",
+    merged="マージ済みの PR のブランチの worktree とブランチを外し、メインディレクトリをマージする",
+    trash="本番に出たブランチの退避先を挙げる。承認した名前だけを消す",
+    sweep="マージした PR と、閉じて 14 日たった PR のブランチ・worktree と、リリースに入った退避先を片付ける",
+    init=f"設定（{identity.FIXED_WORDS['ndf_settings_dir']}/worktree.json）を作る",
+    check="設定の状態とベースブランチ・本番ブランチを出す",
+)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -99,10 +96,6 @@ def _parser() -> argparse.ArgumentParser:
         default=None,
         help="スプリントの開始時のブランチ戦略のスナップショット（create --state-dir が書いたファイル）",
     )
-    r = sub.add_parser(cleanup_decide.REMOVE, help=COMMANDS[cleanup_decide.REMOVE])
-    r.add_argument(model.MACHINE_FLAG, required=True, help="作り直しを記録したステートマシンの ID")
-    r.add_argument("--redo", required=True, type=int, help="`ndf progress show <ID>` の履歴にある `redo_recorded` の `payload.redo` の値")
-    r.add_argument("--no-wait", action="store_true", help="メインディレクトリの排他を待たず、取れなければすぐに止まる")
     t = sub.add_parser("trash", help=COMMANDS["trash"])
     t.add_argument("--ref", required=True, help="本番に出たコミット（タグ・本番チャネル）")
     t.add_argument("--yes", action="store_true", help="--only の退避先を消す。人が候補を見て承認したときだけ付ける")
@@ -180,51 +173,6 @@ def _merged(args: argparse.Namespace, where: repo.Location) -> dict[str, Any]:
     if rec.stopped is not None:
         return result.stopped(TOOL, "refused", rec.stopped, items=rec.items)
     return result.result(TOOL, result.OK, summary, rec.items, metrics)
-
-
-def _redos_of(cwd: Path, machine_id: str) -> dict[int, dict[str, Any]]:
-    """ステートマシンの作り直しの記録（番号 → 最新の値）。無いか、別のリポジトリのステートマシンなら空。
-
-    DB は読むだけで開き（`store.open_existing`）、今の定義の改訂の作り直しの事象だけを読む。用意か移行が要れば `StoreStopped`。"""
-    root = command.store_root_of(cwd)
-    with store.open_existing(store.default_url(root), root) as st, store.transaction(st) as conn:
-        meta = store.read_machine(conn, machine_id)
-        if meta is None or meta["repo"] != command.repo_id(cwd):
-            return {}
-        rev, _ = store.read_definition(conn, machine_id)
-        found = [ev.draft.payload for ev in store.read_kind(conn, machine_id, stages.REDO_EVENT, rev)]
-    return {p["redo"]: dict(p) for p in found if p is not None}
-
-
-def _redo_read(cwd: Path, machine_id: str, number: int) -> merged.RedoRead:
-    """番号 `number` の作り直しの記録と、後の記録がその作業場所を引き継いでいるかを、1 回の読み取りから求める。"""
-    records = _redos_of(cwd, machine_id)
-    found = records.get(number)
-    return None if found is None else (found, stages.taken_over(records, found))
-
-
-def _remove(args: argparse.Namespace, where: repo.Location) -> dict[str, Any]:
-    try:
-        read = functools.partial(_redo_read, args.cwd, args.machine, args.redo)
-        rec, found = merged.remove_redo(Git(where.main_dir), read, not args.no_wait)
-    except durable.StoreStopped as exc:
-        return result.stopped(TOOL, exc.kind, f"ステートマシンの記録を読めない: {exc}")
-    except Timeout as exc:
-        return result.stopped(TOOL, "transient", f"ほかの処理が排他を持っていて取れないので片付けない（打ち直す）: {exc}")
-    if found is None:
-        return result.stopped(TOOL, "refused", f"このリポジトリのステートマシン {args.machine} に作り直し {args.redo} の記録が無い")
-    if rec.stopped is not None:
-        return result.stopped(TOOL, "refused", f"何も消さない: {rec.stopped}")
-    numbers = "・".join(f"#{m['pr']}" for m in found["merged"])
-    where_is = f"マージ済みの PR {numbers} か {found['branch']}" if numbers else str(found["branch"])
-    warnings = []
-    for item in rec.items:
-        if item["result"] != outcomes.KEPT:
-            continue
-        hint = f"。内容は {where_is} にある。消すなら確かめて git branch -D {item['name']}" if item["kind"] == "branch" else ""
-        why = item["reason"] if "reason" in item else ""
-        warnings.append(f"作り直し用の {item['kind']} {item['name']} が残った: {why}{hint}")
-    return result.result(TOOL, result.OK, "作り直し用の作業場所を片付けた", rec.items, warnings=warnings)
 
 
 def _trash(args: argparse.Namespace, where: repo.Location) -> dict[str, Any]:
@@ -321,7 +269,6 @@ HANDLERS: dict[str, Callable[[argparse.Namespace, repo.Location], dict[str, Any]
     "cleanup": _cleanup,
     "session": _session,
     "merged": _merged,
-    cleanup_decide.REMOVE: _remove,
     "trash": _trash,
     "sweep": _sweep,
     "init": _init,

@@ -361,7 +361,7 @@ def _plain_plan(args: argparse.Namespace, pull: Pull, plan: Plan, facts: MethodF
 
 def _fast_forward_plan(args: argparse.Namespace, pull: Pull, commit: str, tip: str) -> tuple[Plan, Optional[dict]]:
     """規則の無い `strict` の早送り。`--require-method` の `--method` が設定の `merge.commit` と違えば `refused`（#5133）。
-    `--require-method` の無い `--method`（`ndf route` が許された方式の先頭から補った値など）は、設定の `merge.commit` で進める。"""
+    `--require-method` の無い `--method`は、設定の `merge.commit` で進める。"""
     if args.require_method and args.method != commit:
         return Plan(), _refused(pull, f"指定した方式 {args.method} では早送りできない。設定の方式は {commit}")
     return Plan(tip, pull.base_ref, commit), None

@@ -116,7 +116,7 @@ def release(store: Path, name: str, lease: str) -> None:
 
 
 def acquire(store: Path, name: str, config_dir: Path, generation: str) -> str:
-    """用意をせずに届けを取る（`ndf plan` の `claude -p`）。設定ディレクトリと世代が今の登録と同じときだけ書く。
+    """用意をせずに届けを取る（NDF が起動する `claude -p`）。設定ディレクトリと世代が今の登録と同じときだけ書く。
 
     名前が無い・パスが違う（`config_mismatch`）・世代が違う（`reregistered`）・排他の待ち切れ・書けないときは `AccountError`。"""
     try:

@@ -17,7 +17,7 @@
 
 ### Git運用ルール
 - **`main` への直接コミット・プッシュ禁止。** 開発は `main` だけで行い（ブランチ戦略 `trunk`）、
-  スプリントの Pull Request は `main` から切って `main` へ出す。正式版は `main` から切った
+  開発の Pull Request は `main` から切って `main` へ出す。正式版は `main` から切った
   版上げの Pull Request で出す（「版とリリースの方針」）
   - **ブランチ戦略は `.ndf/project.json` の `branch_strategy` に書く。** worktree の起点・Pull Request の
     宛先・リリースの形・承認とマージの方式を、NDF はこのセクションから読む
@@ -27,7 +27,6 @@
 - 必ずfeatureブランチを作成して作業
 - Pull Requestを通じてレビュー・マージ
 - ユーザーの許可なくPRを承認しない
-  - `pace: fast` と `pace: auto` は MVV の承認・ハッシュの一致・判定の記録がそろった設計承認ゲート・リリース承認ゲートだけ、MVV の承認を許可として扱う（レッドラインは除く。条件は `plugins/ndf/skills/development-workflow/references/pace.md`）。approve はしない
 
 ### 版とリリースの方針
 
@@ -43,11 +42,11 @@
 版上げの PR の作成から CI・マージ・CD によるタグと GitHub Release までを人の承認なしで出す。
 `main` の ruleset はレビューの承認を求めない。マージは NDF が merge queue で行い、管理者の迂回を使わない。
 
-**版を上げるのはスプリント単位のマージの後を基本とし、安定版の直しは正式版の PATCH として早く出してよい。**
+**版を上げるのは、まとめて出す Pull Request のマージの後を基本とし、安定版の直しは正式版の PATCH として早く出してよい。**
 リリース前の直しを利用者へ届ける手段は、開発版ではなく直しを含む正式版の PATCH である。
 Pull Request ごとには上げない。担い手と時期の決まりは `release` にある（`/ndf:release`）。
 
-**マイルストーンの名前は版数を持たない。** 版数を決めるのはスプリントの中身であり、名前を
+**マイルストーンの名前は版数を持たない。** 版数を決めるのは、まとめて出す変更の中身であり、名前を
 付ける時点では決まっていない。
 
 | 状態 | 名前の形 | 何を表すか |
@@ -58,7 +57,7 @@ Pull Request ごとには上げない。担い手と時期の決まりは `relea
 **閉じるときに改名する。** リリースで版が決まった時点が、名前を版数へ変えられる最初の時点である。
 
 **連番は再利用しない。** `01` を閉じて版数へ改名しても、次に作るのは番号の続きである。詰め直すと、
-記録に残った番号が別のスプリントを指す。
+記録に残った番号が別の作業を指す。
 
 **名前を版数にすると 2 つが壊れる。** 名前は着手の前に付き、版の大小は中身が固まるまで決まらない
 ため、見積が外れると名前とリリース済み版が食い違う。**食い違いを直そうとしても、その版数を着手待ちの
@@ -80,16 +79,16 @@ Pull Request ごとには上げない。担い手と時期の決まりは `relea
 
 | | 安定版 | 実験版 |
 | --- | --- | --- |
-| 何が当たるか | 既定で働くもの。hook・Skill 本文の手順・結果 JSON の契約・リリースと版・承認ゲート | 呼んだときだけ働くもの。補助のスクリプト・プランの新しい選択肢・閾値・conductor の手順の工夫 |
+| 何が当たるか | 既定で働くもの。hook・Skill 本文の手順・結果 JSON の契約・リリースと版・承認ゲート | 呼んだときだけ働くもの。補助のスクリプト・新しい選択肢・閾値・手順の工夫 |
 | 保存先 | 今の場所 | リポジトリの根の `experimental/ndf/`（`plugins/ndf/` の外） |
-| 経路 | `development-workflow` のモードどおり | その場で実装し、手元で 1 回使ってから PR → CI → マージ。モードは `light` として扱い、課題は起票しない |
+| 経路 | `ndf run` が選ぶモードどおり | その場で実装し、手元で 1 回使ってから PR → CI → マージ。課題は起票しない |
 | 記録 | 課題と Pull Request | 11.x の台帳は未定。10 系の台帳は [docs/archive/ndf-experiments.md](docs/archive/ndf-experiments.md) にある |
 
 - **実験版の保存先は、保存先の表（`plugins/ndf/contracts/domains/locations.json` の項目 `experimental`）が持つ。** Claude Code も Codex も `plugins/ndf/` を丸ごと配るため、その外に置く。呼ぶときは `python3 experimental/ndf/<名前>.py` と打ち、`bin/` にエントリポイントを置かない
 - **実験版は、マージの前から worktree のパスで呼んでよい。** リリースを待たずに実践で使うためである
 - **既定で動くもの（コード・hook・設定と、Skill とエージェントの本文）から実験版を参照しない。** 参照すると既定の振る舞いに実験版が漏れる。参照は `ndf check` の規則 `experimental` が落とす。README は利用者向けの説明なので、実験版の保存先を紹介してよい
 - **効いた実験版は安定版の経路で本体へ移す。** 使われなかった実験版は消す。どちらも台帳の「行き先」に書く
-- 実験版を足すと決めるのは conductor でよい。既定の振る舞いを変えたくなった時点で安定版の経路へ移る
+- 実験版を足すと決めるのは AI でよい。既定の振る舞いを変えたくなった時点で安定版の経路へ移る
 - **安定版の直しは正式版の PATCH で届ける。** 実験版は既定で動くものの直しを載せられないため、実験版の経路は変えない
 
 ### セキュリティ要件
@@ -138,7 +137,6 @@ ai-plugins/
 | [docs/plugin-development-guide.md](docs/plugin-development-guide.md) | プラグイン開発ガイド（構造、plugin.json、検証） |
 | [docs/versioning-and-distribution.md](docs/versioning-and-distribution.md) | 版とリリース（チャネル、版の付け方、ランタイムごとの取得と導入、版数を持つ箇所、過去の版へ戻る）。版数の扱いの正本 |
 | [docs/ndf-plugin-reference.md](docs/ndf-plugin-reference.md) | NDFプラグイン詳細リファレンス |
-| [docs/ndf-parallel-model.md](docs/ndf-parallel-model.md) | NDF の並行開発の役割と用語（レーン・オーガナイザー・conductor などの関係を図と表で示す） |
 | [docs/archive/ndf-experiments.md](docs/archive/ndf-experiments.md) | 10 系の NDF の実験版の台帳（試した仕組み・使った結果・行き先）。11.0.0 で archive へ移した |
 | [docs/specifications/](docs/specifications/) | 完了済みplan/issue由来の確定仕様 |
 | [docs/presentations/](docs/presentations/) | 勉強会などで使うスライド資料。生成スクリプト（pptxgenjs）・台本・構成メモを資料ごとのディレクトリに置く（作り方は `release` の `form-slide.md`）。**発表日時点の記録で、以後の構成変更には追随しない** |
@@ -152,7 +150,7 @@ ai-plugins/
 
 **NDFプラグイン**は、このマーケットプレイスの主要プラグインです。plugin 名は Claude Code・Codex のどちらでも `ndf` を維持し、リリース対象は `plugins/ndf/` の1ディレクトリにまとまっています。
 - Skill の実体は `plugins/ndf/skills/` の1箇所。導入先のランタイムは Claude Code と Codex の 2 つで、配る Skill は `plugins/ndf/manifests/skills.json` が決める
-- Claude Code版は専門サブエージェントと実行主体（supervisor・worker）の定義（`plugins/ndf/agents/`）、公開Skills、PreToolUse/SessionStart/Stopフックを提供
+- Claude Code版は専門サブエージェントの定義（`plugins/ndf/agents/`）、公開Skills、PreToolUse/SessionStart/Stopフックを提供
 - Codex版は Codex向け公開Skillsと任意Slack通知hookを提供
 - Kiro CLI と agy へは何も配らない。cross-review のレビュー担当、cross-refactoring の提案・実装の担当（相手役）として、ホスト（Claude Code・Codex）から CLI プロセスで起動する。相手役が読む手順書はホストの導入先から担当の worktree へ写す（起動の形の正本は `plugins/ndf/skills/external-ai/references/cli-kiro.md`・`cli-agy.md`）
 - 外部AI委譲は `/ndf:external-ai` skill と `corder` エージェント経由で Codex / agy を呼び出す
@@ -184,7 +182,7 @@ ai-plugins/
 ### DON'T（非推奨）
 - ファイル全体を無闇に読み込む
 - `main` に直接コミット
-- Pull Request ごとに版数を上げる（版を上げるのはスプリント単位のマージの後か、安定版の直しの PATCH。「版とリリースの方針」）
+- Pull Request ごとに版数を上げる（版を上げるのは、まとめて出す Pull Request のマージの後か、安定版の直しの PATCH。「版とリリースの方針」）
 - ドキュメントをスキップ
 - 機密情報をコミット
 - テストをスキップ

@@ -101,7 +101,7 @@ description: "Turn a vague request into verifiable acceptance criteria before im
 | 書き手 | 当たる文 |
 | --- | --- |
 | 利用者 | 利用者が会話で書いた文、利用者が自分で書いた課題の本文 |
-| AI の起動指示 | conductor などが worker・supervisor を起動するときに書いた指示 |
+| AI の起動指示 | AI が別の AI（サブエージェント・`claude -p`）を起動するときに書いた指示 |
 | 起票者 | 課題を書いた AI が、起票や振り返りの記録として書いた本文 |
 | 不明 | 書き手を確かめられない文 |
 
@@ -248,9 +248,8 @@ Issue は報告で、要求仕様書はその報告をもとに今の姿と根�
 3. 不具合では、「今の姿」に根本原因（なぜ起きるか）まで書く。直す場所は書かない（`design` の担当）
 4. 概要に当たるセクション（「何が起きたか」と「目的」）は[文書の書き方の基準の「現状と改善の案の書き分け」](../../contracts/data/writing-criteria.md#現状と改善の案の書き分け)に従って書く。
    「今の姿」と「何を足すか・変えるか」も、同じ小見出しに従う
-5. 要求の工程では、メインディレクトリ（clone したディレクトリ）の `issues/<番号>/requirements.md` に書く。作業場所の用意（`ndf progress move-requirements`。
-   `worktree` の SKILL.md）が記録と照らして worktree へ移し、設計 PR の差分に載せる。書き終えたら、書いたパスの並びを結果の
-   `outputs.requirements_docs` に入れる（SHA-256 は書かない。工程の出力を照らすコマンドがファイルを読んで添える）
+5. 要求の工程では、メインディレクトリ（clone したディレクトリ）の `issues/<番号>/requirements.md` に書き、作業場所を作ったら
+   worktree の同じパスへ移して、設計 PR の差分に載せる（`worktree` の SKILL.md）
 6. 前の試行のファイルやベースブランチの旧版があっても、それを理由に工程を飛ばさない。読んで今の報告に合わせて書き直す
 7. 要求仕様書への指摘は、要求仕様書のファイルの差分として直す。Issue の本文の書き替えは要らない
 
@@ -272,12 +271,7 @@ Issue は報告で、要求仕様書はその報告をもとに今の姿と根�
 | 別の要求だと分かった | その番号を 1 行目の一覧から外す。まとめる相手が 1 件以下になったら、まとめ用の Issue を閉じ、要求仕様書を残った 1 件の番号の要求仕様書へ移して古いファイルを同じコミットで消す |
 | 元の Issue の工程が先に始まっていた | その作業を止める。要求仕様書の内容をまとめ用の番号の要求仕様書へ移し、元のファイルを同じコミットで消す。ベースブランチに入っていない設計書とコードは使える分をまとめ用の番号の作業へ持ち込み、元の Pull Request と工程の記録は理由を書いて閉じる。承認済みの設計があっても、まとめ用の番号の設計として承認を受け直す |
 
-元の Issue を閉じるのは、まとめ用の Issue を閉じた後の conductor である（`progress-tracking` の「まとめ用の Issue を閉じた後」）。
-
-### 7b. NDF の更新より前に始めた作業
-
-要求を Issue の本文に置いていたバージョンの NDF で始めたスプリントは、更新の後で最初に要求仕様書を読む工程の担当が、
-[references/in-progress-work.md](references/in-progress-work.md) の表のうち当たる行を 1 回だけ行ってから再開する。
+元の Issue は、まとめ用の Issue を閉じた後に閉じる。
 
 ## 曖昧なまま実装しない
 
@@ -315,5 +309,3 @@ Issue は報告で、要求仕様書はその報告をもとに今の姿と根�
 - [references/document-roles.md](references/document-roles.md) — 文書の役割の表（5 つの文書の読み手・判断・順序、変更の種類ごとの中心、省いてよい文書と条件）
 - [references/glossary-format.md](references/glossary-format.md) — 用語集の設定・用語集・人が読む文書の形と、用語チェックの規則
 - [references/document-requirements.md](references/document-requirements.md) — 読み手へ渡す文書の受け入れ条件
-- [references/in-progress-work.md](references/in-progress-work.md) — NDF の更新より前に始めた作業の続け方
-

@@ -253,7 +253,6 @@ class World:
             kw.pop("no_doc_fix", False),
             self.cwd / "state",
             self.cwd,
-            kw.pop("inputs", {}),
         )
         return gate.drive_gate(
             args,
@@ -311,7 +310,7 @@ def test_design_gate_reads_records_and_comments_once(tmp_path: Path) -> None:
     assert {r["name"] for r in row["reads"]} == {reading.QUESTION, reading.MATERIAL, DESIGN} and row["prs"][0]["head"] == H1
     assert reading.comment_has(w.hub.comments, got["outputs"]["material"]["file_sha256"])
     facts = json.loads((tmp_path / "state" / gate.FACTS_FILE).read_text(encoding="utf-8"))
-    assert facts["head"] == H1 and facts["mvv_gate"] == "MVV なし"
+    assert facts["head"] == H1
     again = w.run(worker)
     assert again["status"] == "ok" and worker.calls == 1 and len(w.hub.posted) == 1 and w.hub.fetches == 3
     assert len(checks_rows()) == 2 and checks_rows()[-1]["reads"] == row["reads"]
@@ -584,7 +583,7 @@ def test_stops_when_the_pr_or_the_tree_does_not_match(tmp_path: Path) -> None:
     assert w.run(FakeWorker())["cause"]["kind"] == "precondition"
     got = w.run(FakeWorker(), "release", material=tmp_path / "m.md")
     assert got["cause"]["kind"] == "precondition" and "--pr" in got["cause"]["detail"]
-    assert w.run(FakeWorker(), "release")["cause"]["detail"].startswith("工程の入力にスプリントの PR")
+    assert w.run(FakeWorker(), "release")["cause"]["detail"].startswith("リリースのゲートには")
     # material があって PR の番号が決まらなければ、どのゲートでもチェックアウト中のブランチから引かない
     w.hub.fetches = 0
     got = w.run(FakeWorker(), "design", material=tmp_path / "m.md")
@@ -682,14 +681,11 @@ def test_release_material_route(tmp_path: Path, line_head: str, edit: Any, kind:
     material = tmp_path / "materials.md"
     material.write_text(release_material(line_head), encoding="utf-8")
     worker = FakeWorker(edit=edit)
-    # PR の番号は引数でなく工程の入力でも渡せ、直前の MVV 判定は素材のファイルに載る
-    mvv = {"gate": "release", "skip": False, "verdict": None, "why": ["進め方 normal"]}
-    got = w.run(worker, "release", material=material, inputs={"pr": 7, "mvv_gate": mvv})
+    got = w.run(worker, "release", material=material, pr=7)
     if kind is not None:
         assert got["status"] == "stopped" and got["cause"]["kind"] == kind
         return
     assert got["status"] == "ok" and w.hub.posted == [] and w.hub.fetches == 2
-    assert json.loads((w.cwd / "state" / gate.FACTS_FILE).read_text(encoding="utf-8"))["mvv_gate"] == mvv
     questions = json.loads(Path(got["outputs"]["questions"]).read_text(encoding="utf-8"))["questions"]
     # 質問は渡した承認の事実から組む（手動の届け先が無いモバイルアプリはマージだけを問う。#4795）
     assert questions[0]["question"].endswith("main へマージしてよいですか")

@@ -9,65 +9,6 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
-          "const": "answer",
-          "description": "下位の命令（入れ子は空白でつなぐ）"
-        },
-        "--branch": {
-          "type": "string",
-          "description": "PR の head のブランチ"
-        },
-        "--repo": {
-          "type": "string",
-          "description": "<所有者>/<リポジトリ>。省けば作業場所の origin"
-        },
-        "--answer-record": {
-          "type": "string",
-          "description": "ndf plan next --answer が書いた回答の記録"
-        },
-        "--presented": {
-          "type": "string",
-          "description": "承認待ちのステップが書いた承認の対象のファイル"
-        }
-      },
-      "required": [
-        "subcommand",
-        "--branch",
-        "--answer-record",
-        "--presented"
-      ]
-    },
-    {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "subcommand": {
-          "const": "ask",
-          "description": "下位の命令（入れ子は空白でつなぐ）"
-        },
-        "--branch": {
-          "type": "string",
-          "description": "PR の head のブランチ"
-        },
-        "--repo": {
-          "type": "string",
-          "description": "<所有者>/<リポジトリ>。省けば作業場所の origin"
-        },
-        "--presented-out": {
-          "type": "string",
-          "description": "承認の対象を書くファイル（ndf ci answer が読む）"
-        }
-      },
-      "required": [
-        "subcommand",
-        "--branch",
-        "--presented-out"
-      ]
-    },
-    {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "subcommand": {
           "const": "merge",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
@@ -127,7 +68,7 @@
         },
         "--presented-out": {
           "type": "string",
-          "description": "stop で止まるときに承認の対象を書くファイル（ndf ci answer が読む）"
+          "description": "stop で止まるときに承認の対象を書くファイル"
         },
         "--verify-merged": {
           "type": "boolean",

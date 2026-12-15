@@ -115,8 +115,8 @@ def test_errors(value, count):
 
 
 def test_table_keeps_every_kind_and_representative_row():
-    # #3687: 表を停止理由ごとのファイルへ分けても、読みの結果は分ける前と同じ件数（と、その後に足した samples_mismatch・mvv_record_failed・approval_stale・no_question・not_entered、#4882 の github・limit、#5007 の check_timeout、#5230 の no_checks、#5151 の cache_expired・unsupported・pending・admit_busy、#5550 の workflow_failed、#5856 の relaunch）と項目を返す
-    assert len(causes.table()) == 52
+    # #3687: 表を停止理由ごとのファイルへ分けても、読みの結果は分ける前と同じ件数（と、その後に足した samples_mismatch・mvv_record_failed・approval_stale・no_question・not_entered、#4882 の github・limit、#5230 の no_checks、#5151 の cache_expired・unsupported・pending、#5773 で消した 6 件、#5856 の relaunch）と項目を返す
+    assert len(causes.table()) == 46
     row = causes.row("ci_pending")
     assert (row.kind, row.std_type, row.exit_id, row.route, row.retry, row.exhausted) == (
         "ci_pending",

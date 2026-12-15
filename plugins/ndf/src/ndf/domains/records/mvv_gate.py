@@ -1,10 +1,9 @@
 """承認ゲートの直前の MVV 判定（`ndf records mvv gate`。#3745・#3017・#3959）。
 
-工程の定義で承認ゲート（設計・リリース）の直前に置く判定のステップの本体。進め方によらず、判定する PR のベースブランチの
+承認ゲート（設計・リリース）の直前の判定の本体。進め方によらず、判定する PR のベースブランチの
 承認済みの MVV があれば LLM のアダプター（`ndf.adapters.llm`）で判定を打ち（`mvv.mvv_validate_sprint`。同じ材料の「従う」は
-記録を再利用する）、承認ゲートを省けるか（`ndf.progress.gate.checks.may_skip`）を出力の `mvv_gate` に書く。進め方（pace）と
+記録を再利用する）、承認ゲートを省けるか（`mvv_checks.may_skip`）を出力の `mvv_gate` に書く。進め方（pace）と
 承認ゲートの区分は省くかだけを決め、省けるのは fast・auto の設計承認ゲートだけである（リリース承認ゲートは #4105 まで省かない）。
-承認ゲートのステップ（`ndf.progress.run`）はその結果だけを読み、省けるなら回答した者 `service:mvv` の承認で通す。
 
 MVV とレッドラインのパスは PR のベースのコミットから 1 度だけ読み（worktree のファイルは読まない）、差分も同じコミットと head の組から読む。
 差分を読んだ後の結果は、PR のコメントへ書く直前に PR を読み直し、head かマージ先が変わっていれば書かずに止める。コメントには判定した head を載せる。
@@ -35,9 +34,7 @@ from ndf.core import issue_docs, merge_approval, places, production_merge
 from ndf.domains.records import design_check_rules, files, jsonfile, jsonl, mvv
 from ndf.domains.records import mvv_decide as md
 from ndf.domains.records import mvv_material_decide as mm
-from ndf.progress import definition, stages
-from ndf.progress.gate.checks import MvvFacts, judgeable, may_skip, note, refusals
-from ndf.progress.model import MVV_GATE_STEPS, MVV_PACES, MVV_SKIP_GATES, NO_SKIP
+from ndf.domains.records.mvv_checks import MVV_PACES, MVV_SKIP_GATES, NO_SKIP, MvvFacts, judgeable, may_skip, note, refusals
 
 # 承認する PR の番号を持つ入力のキー（設計の判定の `--expect-pr`。判定する PR は作業場所のブランチで決まる）
 EXPECT_PR = "expect_pr"
@@ -47,13 +44,16 @@ VERDICT_SCHEMA = "mvv-verdict"
 JUDGE_LIMIT = "supervise.judge-step"
 # 承認ゲートの区分（設計は作業場所のブランチの PR、リリースは文脈の pr を判定する）
 DESIGN, RELEASE = "design", "release"
-# 区分 → 判定のステップの id（`progress.model` の 1 か所の表）と、そのステップを持ちうる工程の文書の名前（`stages/<名前>.json`。
-# 設計はモードによって工程「設計」か「ドキュメントレビュー」が持つ）
-GATE_STEPS = MVV_GATE_STEPS
+# 区分 → その承認ゲートを持つモード
+GATE_MODES = {
+    DESIGN: ("documentation", "legacy-refactor", "standard"),
+    RELEASE: ("documentation", "legacy-refactor", "light", "operation", "standard"),
+}
+# 設計の PR のレビューした対象を持つ入力のキー
+REVIEWED_KEY = "reviewed"
 # 承認ゲートが人の回答を待つと決まった判定の入力のキー（`--ask-human`）と、省かない理由
 ASK_HUMAN = "ask_human"
 ASKED = "この承認ゲートは人の回答を待つと決まっているので、MVV 判定で省かない"
-GATE_STAGES = {DESIGN: ("design", "document-review"), RELEASE: ("deploy",)}
 # 省けない区分（リリース）の判定が why に足す理由（#3959 の決定 3）
 OBJECTION_KEPT = "承認でない回答（変更要求か却下）が残るので、MVV 判定で省かない"
 RELEASE_KEPT = "リリース承認ゲートは、保留を読む PR の範囲が決まるまで（#4105）MVV 判定で省かない"
@@ -230,7 +230,7 @@ def pr_number(root: Path, gate: str, inputs: Mapping[str, Any], hub: GitHub) -> 
     """判定する PR の番号。無い・決められなければ `GateError`。
 
     設計の入力に `reviewed` があれば、その番号（`hub` はそのリポジトリ）。リリースは文脈の `pr`。設計は作業場所（入力の `worktree`。無ければ `root`）のブランチの開いた PR で、文脈の `design_pr` は
-    読まない（プランの経路の入力に無いので、`NDF_STAGE_INPUT` と `--machine` の両方で同じ PR を選ぶため。#3959 の決定 5）。
+    読まない（作業場所と違うブランチの PR を判定しないため。#3959 の決定 5）。
     作業場所が判定するリポジトリの worktree でなければ、そのブランチ名で PR を探さない。マージ先が判定するリポジトリで、head も
     同じリポジトリのもの（フォークの同名ブランチを除く）を数え、1 件に決まらなければ止める（どれにもコメントを書かない）。
     """
@@ -253,7 +253,7 @@ def pr_number(root: Path, gate: str, inputs: Mapping[str, Any], hub: GitHub) -> 
 
 def _reviewed_input(gate_name: str, inputs: Mapping[str, Any]) -> Optional[Mapping[str, Any]]:
     """設計の判定の入力 `reviewed`（レビューした `repo`・`pr`・`head`・`base`）。無ければ None。"""
-    held = inputs.get(stages.REVIEWED_KEY) if gate_name == DESIGN else None
+    held = inputs.get(REVIEWED_KEY) if gate_name == DESIGN else None
     return held if isinstance(held, Mapping) else None
 
 
@@ -653,7 +653,7 @@ def _recorded(hub: GitHub, number: int, outcome: dict[str, Any], where: Mapping[
     本文に識別子（`_note_key`）を入れ、同じ書き手の編集されていないコメントに同じ識別子があれば、投稿せずにそれを判定の
     記録にする（打ち直しでコメントを増やさない）。
     マージに使える承認の証跡は、省くと決めた判定でもここでは書かない。判定は回答と排他できないので、変更要求・却下の後に
-    承認が並びうる。書くのは、`service:mvv` の承認を確定する `next` である（`progress.gate.mvv_trail`。#4520 の決定 7）。
+    承認が並びうる。書くのは、`service:mvv` の承認を確定する処理である（`mvv_trail`。#4520 の決定 7）。
     書けなければ判定を保ったまま省かない側へ倒し、`noted` を偽にする（原因は `failure_text` の定型文と識別子だけ）。
     """
     text = note(outcome["gate"], outcome["verdict"], outcome["why"], outcome["holds"], outcome.get("head"))
@@ -691,10 +691,8 @@ def _posted_note(hub: GitHub, number: int, marker: str) -> Optional[str]:
 
 
 def has_gate(mode: Any, gate_name: str) -> bool:
-    """モード `mode` の定義が承認ゲート `gate_name` のステップを持つか（定義の無いモードは持たない）。"""
-    if mode not in definition.modes():
-        return False
-    return any(st.kind == "gate" and st.gate == gate_name for st in definition.load_definition(str(mode)).steps())
+    """モード `mode` が承認ゲート `gate_name` を持つか（知らないモードは持たない）。"""
+    return mode in GATE_MODES[gate_name]
 
 
 def gate(

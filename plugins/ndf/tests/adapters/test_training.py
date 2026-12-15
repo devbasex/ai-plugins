@@ -258,7 +258,7 @@ def test_run_agent_refuses_codex_without_cache(marker_launch, monkeypatch):
     assert not marker.exists()
 
 
-@pytest.mark.parametrize("column", ["judge_cause", "work_cause", "skill_cause"])
+@pytest.mark.parametrize("column", ["judge_cause", "work_cause"])
 def test_every_failure_has_a_cause_in_the_causes_table(column):
     assert set(facts.column(claude.FAILURES, column).values()) <= set(causes.table())
 

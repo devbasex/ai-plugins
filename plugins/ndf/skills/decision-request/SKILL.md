@@ -21,7 +21,7 @@ description: "Before asking the user to decide or approve, lay out the findings,
 | 承認ゲート | 設計のマージ・リリースの前（`ndf-gate:1` / `ndf-gate:2`） |
 | レッドラインの操作 | 強制 push・他のリポジトリへの起票・`.ndf/` の書き換え（`ndf-ask:redline:<番号>`） |
 | 区分に当たる質問 | 有料の資源の起動（`ndf-ask:cost`）・対話のログイン（`ndf-ask:human-action`） |
-| 下位の担当が「判断が要る」で止まった | 実装の担当が、設計に無い前提に当たって止まった。conductor が区分に当たるかを見て、当たらなければ決める |
+| 下位の担当が「判断が要る」で止まった | 実装の担当が、設計に無い前提に当たって止まった。会話が区分に当たるかを見て、当たらなければ決める |
 
 **材料から 1 つに決まるなら聞かない。** 慣例の既定があるもの、コードや記録を読めば決まるものは、
 決めて進み、決めたことを報告に書く。
@@ -33,7 +33,7 @@ description: "Before asking the user to decide or approve, lay out the findings,
 変更を要求する。
 
 - **区分 `ndf-ask:` の付く質問は、`ndf ask` で出す。** 下の「`ndf ask` で聞く」に従う。画面を持つ利用先が起動した会話（環境変数 `NDF_ASK_SCREEN` がある）では画面に並び、無ければ AskUserQuestion へそのまま渡せる入力が返る
-- **次の質問は、画面があっても AskUserQuestion で聞く。** 承認ゲート（`ndf-gate:<番号>`）・複数を選ぶ質問・`ndf launch-config show --question approve` が作る質問・並列開発計画のレーンの質問
+- **次の質問は、画面があっても AskUserQuestion で聞く。** 承認ゲート（`ndf-gate:<番号>`）・複数を選ぶ質問・`ndf launch-config show --question approve` が作る質問
 - 画面のある会話で、`ndf ask` で出す質問を AskUserQuestion で呼ぶと、hook の guard `ask-redirect` が止めて出し直しを求める。`ndf ask` が失敗して出せないときだけ、同じ質問を AskUserQuestion で呼び直す（同じ拒否が続くと通る）
 - **推奨を 1 番目の選択肢にする。** 承認ゲートでも並びだけを入れ替える
 - **例外は認可コードの入力の待ちだけ。** 認可の URL を本文に出して、貼られるコードを待つ（AskUserQuestion を通さない）

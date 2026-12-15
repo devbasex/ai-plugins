@@ -5,7 +5,6 @@
 - 子を起動した直後に、記録の保存先の `children/<Issue の番号>/<pid>.child.json` へ pid・ホスト名・時刻を書き、子が終われば消す
   （工程を行うあいだ `owned_by_issue` で Issue を決め、`launches` の中の起動を記録する）
 - 本体が始まるとき（起動し直しを含む）、`stop_recorded` で前の回の記録に残る組を止めてから工程を始める。別のホストの記録は断る
-  （手本は `core/plan/steps.py` の `ensure_previous_stopped`）
 - SIGTERM・SIGHUP を受けたら、このプロセスが起動して動いている組だけを止めてから、同じシグナルで終わる（`handling_signals`）。
   Ctrl+C（KeyboardInterrupt）は呼び手が `stop_live` を打つ。SIGKILL は次の起動の `stop_recorded` が拾う
 - 外から止める求め（`ndf run --stop`。`halt`）のある Issue の子は、起動した直後にその場で止める（#5874）
@@ -30,7 +29,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf import process_group
-from ndf.core.plan.files import write_json
+from ndf.core.json_files import write_json
 from ndf.domains.run import halt, scratch
 
 FOLDER = "children"

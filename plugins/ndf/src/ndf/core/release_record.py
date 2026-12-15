@@ -1,7 +1,6 @@
 """リリース記録のコメントの本文を読む（純粋な関数。#3487）。
 
-記録を組むのは `ndf.domains.release.record_decide` で、読むのはリリースのドメインと、手で終えるデプロイの工程の
-確かめ（`ndf.progress`。#4520）の両方なので、読む側はここに置く。
+記録を組むのは `ndf.domains.release.record_decide` で、読む側だけをここに置く。
 """
 
 from __future__ import annotations

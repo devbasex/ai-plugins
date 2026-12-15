@@ -153,21 +153,6 @@ def test_assemble_and_publish_stop_on_the_changelog_heading(tmp_path: Path, caps
     assert "changelog_heading" in out["summary"] and "ndf settings migrate" in out["summary"]
 
 
-def test_issue_5119_bundle_branch_round_trips_in_ascending_order() -> None:
-    """#5119: まとめの PR のブランチ名は、番号を小さい順につなぎ、同じ番号の並びへ読み戻せる。"""
-    assert names_decide.bundle_branch([34, 12]) == "release/bundle-12-34"
-    assert names_decide.bundle_branch([7]) == "release/bundle-7"
-    assert names_decide.bundle_numbers("release/bundle-12-34") == (12, 34)
-    assert names_decide.bundle_numbers(names_decide.bundle_branch([9, 3, 5])) == (3, 5, 9)
-
-
-@pytest.mark.parametrize(
-    "name", ["", "release/v1.2.3", "release/bundle-", "release/bundle-a", "release/bundle-0", "release/bundle-1-", "x/release/bundle-1"]
-)
-def test_issue_5119_bundle_numbers_reads_only_the_bundle_form(name: str) -> None:
-    assert names_decide.bundle_numbers(name) is None
-
-
 def test_issue_5119_bundle_branch_needs_a_number() -> None:
     with pytest.raises(ValueError):
         names_decide.bundle_branch([])

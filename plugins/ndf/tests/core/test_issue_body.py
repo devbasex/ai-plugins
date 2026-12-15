@@ -1,12 +1,10 @@
-"""Issue の本文の書き換え: 進捗記録・クリーンアップの記録・確認の記録が共に通る関数（#4735 の受け入れ条件 10）。"""
+"""Issue の本文の書き換え: Issue の本文を書き換える処理が共に通る関数（#4735 の受け入れ条件 10）。"""
 
 from __future__ import annotations
 
 import json
 import subprocess
-from contextlib import nullcontext
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -18,20 +16,13 @@ from filelock import FileLock, Timeout
 
 from ndf.adapters import redmine, run_log
 from ndf.adapters.github import Authored, GitHubError
-from ndf.core import issue_body, requirements_docs, run_trailer_decide
-from ndf.core.requirements_decide import Lookup, RequirementsError, parse_doc
+from ndf.core import issue_body
 from ndf.core.tracker import CopyUnavailable, Overwrite, Ticket, WriteError, WriteResult
 from ndf.domains import tickets
-from ndf.domains.loop import acceptance
-from ndf.domains.records import cleanup_stage
 from ndf.domains.tickets import read as tickets_read
-from ndf.progress import records
 
 RUN = "5d1c9e0a44b7"
 REQUIREMENTS = "元の Issue: https://github.com/o/r/issues/1\n\n## 受け入れ条件\n\n- [ ] 条件\n".encode()
-# 差し替える前の確認の表の読み出し（`no_tables` が差し替える）
-PR_TABLES = records.pr_tables
-PROGRESS = f"本文\n\n{records.ISSUE_SECTION}\n\n- [ ] クリーンアップ\n{records.SECTION_END}\n"
 
 
 @dataclass
@@ -86,70 +77,7 @@ def _view(issues: list[int], pr: int | None = None, mode: str = "standard", stag
     return SimpleNamespace(rows={}, snap=snap, context=lambda: ctx, input_context=lambda: {**ctx, "run": RUN}, last_pr=lambda: None)
 
 
-@pytest.fixture(autouse=True)
-def no_tables(monkeypatch: pytest.MonkeyPatch) -> None:
-    """PR の書き先の確認の表を空にする（要求仕様書の読み出しは `test_pr_tables_*` が確かめる）。"""
-    monkeypatch.setattr(records, "pr_tables", lambda v, cwd: [])
-
-
 # --- 進捗記録とクリーンアップの記録の振る舞い（退行テスト） ---
-
-
-def test_progress_records_read_once_and_write_only_a_changed_body(cwd: Path) -> None:
-    store = Store()
-    items, errors = records.sync_records(_view([1]), cwd, lambda _: lambda _kind: store)
-    assert (items, errors) == ([{"kind": "issue", "number": 1, "changed": True}], [])
-    assert store.calls == [("read", 1), ("write", 1)]
-    store.calls.clear()
-    items, errors = records.sync_records(_view([1]), cwd, lambda _: lambda _kind: store)
-    assert (items, errors) == ([{"kind": "issue", "number": 1, "changed": False}], [])
-    assert store.calls == [("read", 1)]
-
-
-@pytest.mark.parametrize("broken", ["broken_read", "broken_write"])
-def test_progress_records_report_a_failed_target_and_continue(cwd: Path, broken: str) -> None:
-    store = Store(**{broken: {1}})
-    items, errors = records.sync_records(_view([1, 2], pr=3), cwd, lambda _: lambda _kind: store)
-    assert [(i["kind"], i["number"]) for i in items] == [("issue", 2), ("pr", 3)]
-    assert len(errors) == 1 and str(errors[0]).startswith("issue #1 の進捗記録を書けない: ")
-
-
-def test_progress_records_report_a_store_that_cannot_be_made(cwd: Path) -> None:
-    def make(_: Path) -> Store:
-        raise GitHubError("認証が無い")
-
-    items, errors = records.sync_records(_view([1]), cwd, make)
-    assert (items, [str(e) for e in errors]) == ([], ["進捗記録を書けない: 認証が無い"])
-
-
-def test_cleanup_record_reports_a_failed_write(cwd: Path) -> None:
-    store = Store(bodies={1: PROGRESS}, broken_write={1})
-    got = cleanup_stage.record_cleanup_stage(Hub(store), [10], cwd)  # type: ignore[arg-type]
-    assert [(i["issue"], i["result"]) for i in got] == [(1, "failed")]
-    assert store.calls == [("read", 1), ("write", 1)]
-
-
-def test_a_batch_resolves_the_lock_folder_once(cwd: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # 番号ごとに求めると、対象の件数だけ保存先の用意が増える
-    resolved: list[Path] = []
-    original = issue_body.places.prepare_locks
-
-    def prepare_locks(where: Path) -> Path:
-        resolved.append(where)
-        return original(where)
-
-    monkeypatch.setattr(issue_body.places, "prepare_locks", prepare_locks)
-    store = Store()
-    assert records.sync_records(_view([1, 2], pr=3), cwd, lambda _: lambda _kind: store)[1] == []
-    assert len(resolved) == 1
-
-    class TwoIssues(Hub):
-        def nodes(self, numbers: Any, node: str, fields: str) -> dict[int, dict]:
-            return {n: {"closingIssuesReferences": {"nodes": [{"number": 1}, {"number": 2}]}} for n in numbers}
-
-    resolved.clear()
-    assert len(cleanup_stage.record_cleanup_stage(TwoIssues(store), [10], cwd)) == 2  # type: ignore[arg-type]
-    assert len(resolved) == 1
 
 
 # --- 共通の書き換え ---
@@ -265,113 +193,7 @@ def test_rewrite_leaves_a_busy_lock_to_the_caller(cwd: Path, monkeypatch: pytest
     assert store.calls == []
 
 
-def test_the_three_writers_take_the_same_lock_and_keep_each_others_sections(
-    cwd: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    # 確認の記録・進捗記録・クリーンアップの記録が同じ本文を書き換えても、どの内容も残る
-    store = Watched(bodies={1: "## 受け入れ条件\n\n- [ ] 条件\n"}, cwd=cwd)
-    monkeypatch.setattr(acceptance, "read_body", lambda _cwd, n: store.read(n))
-    monkeypatch.setattr(acceptance, "write_body", lambda _cwd, n, body: store.write(n, body))
-    stages = [SimpleNamespace(name="クリーンアップ")]
-    view: Any = SimpleNamespace(
-        rows={}, snap=SimpleNamespace(mode="standard", stages=stages), context=lambda: {"issues": [1]}, last_pr=lambda: None
-    )
-    assert records.sync_records(view, cwd, lambda _: lambda _kind: store)[1] == []
-    doc = parse_doc("issues/1/requirements.md", REQUIREMENTS, source="worktree", commit=None, repo="o/r")
-    monkeypatch.setattr(acceptance, "find_docs", lambda _cwd, ns, base: {1: doc})
-    record = SimpleNamespace(
-        cwd=cwd, issue=1, run=RUN, criteria_digest=doc.criteria_digest, base=None, pre_merge=["1=pytest"], post_release=[]
-    )
-    assert acceptance._record(record)["status"] == "ok"  # type: ignore[arg-type]
-    assert cleanup_stage.record_cleanup_stage(Hub(store), [10], cwd)[0]["result"] == "recorded"  # type: ignore[arg-type]
-    assert store.unlocked == []
-    assert [kind for kind, _ in store.calls].count("write") == 3
-    for kept in (
-        "## 受け入れ条件\n",
-        records.ISSUE_SECTION,
-        "- [x] クリーンアップ",
-        f"| 1 | マージ前 | pytest | {doc.criteria[0].digest} |",
-    ):
-        assert kept in store.bodies[1]
-
-
-@pytest.mark.parametrize("cause", ["busy", "unusable"])
-@pytest.mark.parametrize("writer", ["progress", "cleanup"])
-def test_an_unavailable_lock_is_reported_per_target_without_touching_the_body(
-    cwd: Path, monkeypatch: pytest.MonkeyPatch, writer: str, cause: str
-) -> None:
-    monkeypatch.setattr(issue_body.limits, "seconds", lambda name: 0)
-    store = Store(bodies={1: PROGRESS})
-    if cause == "busy":
-        held: Any = FileLock(str(_lock_path(cwd, 1)))
-    else:
-        (cwd / ".ndf").write_text("ディレクトリを作れない")
-        held = nullcontext()
-    with held:
-        if writer == "progress":
-            errors = records.sync_records(_view([1]), cwd, lambda _: lambda _kind: store)[1]
-            assert len(errors) == 1 and str(errors[0]).startswith("issue #1 の進捗記録を書けない: ")
-        else:
-            got = cleanup_stage.record_cleanup_stage(Hub(store), [10], cwd)  # type: ignore[arg-type]
-            assert got[0]["result"] == "failed"
-    assert store.calls == []
-
-
 # --- スプリント PR の「通した工程」の実行の行（#4735 の Task 13） ---
-
-
-def test_the_pr_section_puts_the_run_lines_before_the_stage_lines(cwd: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    tables = [(1, "issues/1/requirements.md"), (2, "issues/2/requirements.md")]
-    monkeypatch.setattr(records, "pr_tables", lambda v, cwd: tables)
-    finished = records.model.RowState(records.FINISHED, 1, datetime(2026, 11, 29, 1, 0, tzinfo=timezone.utc))
-    view = _view([1, 2], pr=3, stages=[SimpleNamespace(name="要求")])
-    view.rows = {"要求": finished}
-    store = Store()
-    assert records.sync_records(view, cwd, lambda _: lambda _kind: store)[1] == []
-    body = store.bodies[3]
-    assert f"{records.PR_SECTION}\n\n{run_trailer_decide.run_lines([1, 2], tables, RUN, 'standard')}\n\n- 要求 — 2026-11-29 10:00\n" in body
-    assert run_trailer_decide.parse_trailer(body) == run_trailer_decide.Trailer((1, 2), tuple(tables), RUN, "standard")
-    # 工程の表を書く課題の本文には、実行の行を書かない
-    assert run_trailer_decide.parse_trailer(store.bodies[1]) is None
-
-
-def test_a_pr_without_tables_writes_the_run_lines(cwd: Path) -> None:
-    store = Store()
-    assert records.sync_records(_view([1], pr=3, mode="legacy-refactor"), cwd, lambda _: lambda _kind: store)[1] == []
-    assert run_trailer_decide.parse_trailer(store.bodies[3]) == run_trailer_decide.Trailer((1,), (), RUN, "legacy-refactor")
-
-
-def test_tables_that_cannot_be_read_stop_only_the_pr_target(cwd: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    def broken(v: Any, cwd: Path) -> list[tuple[int, str]]:
-        raise RequirementsError("precondition", "起点が無い")
-
-    monkeypatch.setattr(records, "pr_tables", broken)
-    store = Store()
-    items, errors = records.sync_records(_view([1], pr=3), cwd, lambda _: lambda _kind: store)
-    assert [(i["kind"], i["number"]) for i in items] == [("issue", 1)]
-    assert [str(e) for e in errors] == ["pr #3 の進捗記録を書けない: 起点が無い"]
-    assert ("read", 3) not in store.calls
-
-
-def test_pr_tables_read_the_requirements_once_for_the_issues(cwd: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    doc = parse_doc("issues/1/requirements.md", REQUIREMENTS, source="worktree", commit=None, repo="o/r")
-    calls: list[tuple[list[int], dict[str, Any]]] = []
-
-    def lookup(numbers: Any, **place: Any) -> Lookup:
-        calls.append((list(numbers), place))
-        return Lookup({1: doc}, (2,))
-
-    monkeypatch.setattr(requirements_docs, "lookup", lookup)
-    monkeypatch.setattr(records, "_place", lambda cwd: {"root": cwd, "repo": "o/r", "base": "main", "remote": "origin"})
-    # 要求仕様書の無い Issue は確認の表を持たない
-    assert PR_TABLES(_view([2, 1], pr=3), cwd) == [(1, "issues/1/requirements.md")]
-    assert [numbers for numbers, _ in calls] == [[1, 2]]
-
-
-def test_pr_tables_of_old_refactor_read_nothing(cwd: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(requirements_docs, "lookup", lambda *a, **k: pytest.fail("要求仕様書を読んだ"))
-    monkeypatch.setattr(records, "_place", lambda cwd: pytest.fail("読む場所を求めた"))
-    assert PR_TABLES(_view([1], pr=3, mode="legacy-refactor"), cwd) == []
 
 
 # --- Redmine の本文の NDF のまとまり（#5418）---
@@ -461,6 +283,19 @@ def test_github_bodies_read_and_patch_the_issue_whatever_the_primary_is(cwd: Pat
 # --- Redmine の本文の保存先（#5418 の Task 5。受け入れ条件 4）---
 
 
+# 本文の中の、終わりのマーカーを持つセクションの見出しと、そのマーカー
+SECTION, SECTION_END = "## 進行", "<!-- ndf:section-end -->"
+
+
+def _replace_section(body: str, heading: str, content: str) -> str:
+    """セクションを書き直す。無ければ末尾へ足す。"""
+    block = f"{heading}\n\n{content}\n{SECTION_END}\n"
+    start = body.find(f"{heading}\n")
+    if start >= 0:
+        return body[:start] + block + body[body.index(SECTION_END, start) + len(SECTION_END) + 1 :]
+    return f"{body.rstrip()}\n\n{block}" if body.strip() else block
+
+
 @dataclass
 class Tracker:
     """偽の Redmine と、その本文の保存先。"""
@@ -470,7 +305,7 @@ class Tracker:
     locks: issue_body.BodyLocks
 
     def record(self, number: int, content: str) -> issue_body.Rewritten:
-        """進捗記録の書き方で `## 進行` を差し替える。"""
+        """終わりのマーカーを持つセクションの書き方で `## 進行` を差し替える。"""
         return issue_body.rewrite(self.bodies, self.locks, number, _progress(content))
 
     def stored(self, number: int) -> issue_body.SplitBody:
@@ -478,7 +313,7 @@ class Tracker:
 
 
 def _progress(content: str) -> Any:
-    return lambda body: records.replace_section(body, records.ISSUE_SECTION, content)
+    return lambda body: _replace_section(body, SECTION, content)
 
 
 @pytest.fixture
@@ -503,9 +338,9 @@ def test_a_first_record_is_appended_and_a_second_replaces_only_the_section(track
     tracker.fake.add(5, description=HUMAN)
     first = tracker.record(5, "- [ ] 要求")
     assert (first.wrote, first.settled, first.overwritten) == (True, True, ())
-    assert tracker.stored(5) == (HUMAN, f"{records.ISSUE_SECTION}\n\n- [ ] 要求\n{records.SECTION_END}\n", "")
+    assert tracker.stored(5) == (HUMAN, f"{SECTION}\n\n- [ ] 要求\n{SECTION_END}\n", "")
     tracker.record(5, "- [x] 要求")
-    assert tracker.stored(5) == (HUMAN, f"{records.ISSUE_SECTION}\n\n- [x] 要求\n{records.SECTION_END}\n", "")
+    assert tracker.stored(5) == (HUMAN, f"{SECTION}\n\n- [x] 要求\n{SECTION_END}\n", "")
     # 同じ中身なら書かない
     assert tracker.record(5, "- [x] 要求").wrote is False
     assert tracker.fake.count("PUT", "/issues/5.json") == 2
@@ -519,7 +354,7 @@ def test_the_first_record_starts_the_block_on_its_own_line(tracker: Tracker, hum
     tracker.record(5, "- [ ] 要求")
     split = tracker.stored(5)
     assert (split.before, split.after) == (kept, "")
-    assert split.sections.startswith(records.ISSUE_SECTION)
+    assert split.sections.startswith(SECTION)
 
 
 def test_a_human_addition_after_the_block_stays_and_the_block_stays_single(tracker: Tracker) -> None:
@@ -535,7 +370,7 @@ def test_a_human_addition_after_the_block_stays_and_the_block_stays_single(track
 
 
 def test_only_the_last_of_two_blocks_is_replaced(tracker: Tracker) -> None:
-    section = records.replace_section("", records.ISSUE_SECTION, "- [ ] 要求")
+    section = _replace_section("", SECTION, "- [ ] 要求")
     old, new = issue_body.encode_block(section), issue_body.encode_block(section)
     tracker.fake.add(5, description=f"前\n{old}\n間\n{new}\n後")
     tracker.record(5, "- [x] 要求")
@@ -590,7 +425,7 @@ def test_an_edit_between_the_read_and_the_write_is_reported_as_overwritten(track
 
     def change(body: str) -> str:
         tracker.fake.human_edit(5, "人が画面で直した", user=8)
-        return records.replace_section(body, records.ISSUE_SECTION, "- [x] 要求")
+        return _replace_section(body, SECTION, "- [x] 要求")
 
     got = issue_body.rewrite(tracker.bodies, tracker.locks, 5, change)
     assert got.overwritten == (Overwrite(1, 8, fake_redmine.STAMP),)

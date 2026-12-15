@@ -7,13 +7,12 @@ import re
 from collections.abc import Callable, Mapping
 from typing import Any, Generic, Optional, TypeVar
 
-
 _Key = TypeVar("_Key")
 _Value = TypeVar("_Value")
 
 # `claude -p` の結果の行が持つ、その起動の費用（米ドル）の項目
 CLAUDE_COST_KEY = "total_cost_usd"
-# `ndf ci merge` に足すと、merge queue でも `--method` の方式でのマージを求めるフラグ（`ndf route` が組むプランと hook の案内が同じ値を使う）
+# `ndf ci merge` に足すと、merge queue でも `--method` の方式でのマージを求めるフラグ（hook の案内が同じ値を使う）
 REQUIRE_METHOD_FLAG = "--require-method"
 # URL の userinfo（`user:pass@`）を探すパターン。誤りの文とバックアップで伏せる側と、値を保存しない側が同じ定義を使う。
 # `://` の直後の userinfo と `@`。1 つ目は `/`・`?`・`#` の手前の最後の `@` まで。2 つ目は `?`・`#` を符号化せずに持つ
@@ -63,14 +62,13 @@ class LastOne(Generic[_Key, _Value]):
 
 # GitHub Actions の、手で起動した実行の出来事の名前（実行の一覧の絞り込み）
 DISPATCH_EVENT = "workflow_dispatch"
-# GitHub Actions の workflow を置くディレクトリ（設定の `release.cd.workflow` はこの下のファイル名。GitHub の workflow の識別子と同じ）
+# GitHub Actions の workflow を置くディレクトリ（`ndf project protect` が docs のブランチを守る workflow を探す）
 WORKFLOWS_DIR = ".github/workflows"
 # GitHub Actions の中で動いていることを示す環境変数（値は `true`）
 ACTIONS_ENV = "GITHUB_ACTIONS"
 # CD の組み立て（`ndf release-steps assemble`）が、作った PR の番号・ブランチ・HEAD を実行の結果へ残す注記（annotation）の文の頭。
 # 耐久ワークフローは、成功した実行のこの注記と一致する PR だけを自分の成果として使い、片付ける（#5119）
 ASSEMBLED_NOTICE = "ndf-assembled"
-
 
 # 設定のキーの改名表（コントラクトの保存先からの相対パス）
 SETTINGS_RENAMES_TABLE = "data/ndf-settings-renames.json"

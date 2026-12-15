@@ -30,7 +30,7 @@ Pull Request・レビュー・マージ・リリースは、どちらの課題�
 | 設定 | `issues.primary` が `github` か未設定 | `issues.primary` が `redmine`。`issues.redmine` に下の例の項目を書く |
 | 認証 | `gh` のログイン | [redmine-cli](https://github.com/aarondpn/redmine-cli) のログイン（`redmine auth login`）か、環境変数 `REDMINE_SERVER`（接続先の URL）と `REDMINE_API_KEY`（API キー） |
 | チケットを読み書きするコマンド | `gh issue` | `ndf tickets`。中で `redmine` を呼ぶ。書き込みは送った後に読み直して確かめる。書き込みごとの承認は求めない |
-| 工程を進められる会話 | 制限なし | 制限なし（`redmine` を使える利用者の会話・レーン・人のいない実行） |
+| 作業を進められる会話 | 制限なし | 制限なし（`redmine` を使える利用者の会話・人のいない実行） |
 
 Redmine の設定の例（メインディレクトリの `.ndf/project.json`）:
 
@@ -55,8 +55,8 @@ Redmine の設定の例（メインディレクトリの `.ndf/project.json`）:
 redmine auth login          # 資格情報を CLI に保存する。または環境変数 REDMINE_SERVER・REDMINE_API_KEY を入れる
 ```
 
-- NDF は起動する子のプロセス（ラッパーの会話・並列開発計画のレーン・Factory の人のいない実行）へ親の環境をそのまま渡す。CLI を使える
-  利用者の会話から始めれば、どのプロセスでも工程を進められる
+- NDF は起動する子のプロセス（ラッパーの会話・Factory の人のいない実行）へ親の環境をそのまま渡す。CLI を使える
+  利用者の会話から始めれば、どのプロセスでも作業を進められる
 - `redmine` が無いと、チケットの読み書きが要る所で導入の案内を出して止まる
 - API キーをリポジトリのファイルや、リポジトリの設定（`.claude/settings.json` など）に置かない。`ndf` はキーを読まないので、ログ・結果の
   JSON・計画の記録にも出ない
@@ -137,6 +137,9 @@ Redmine の本文を直すときは次のとおりにする。
 
 ## 6 状態と閉じる
 
+**`ndf run` で進めた Issue は、確かめまで終えた `ndf run` が閉じる。** 会話で直接進めた Issue は、受け入れ条件をすべて確かめてから閉じる。
+リリースして確かめる条件が残るなら、Pull Request の本文では `Closes` でなく `Refs` で参照し、確かめた後に閉じる。
+
 | すること | GitHub Issues | Redmine |
 | --- | --- | --- |
 | 閉じる | `gh issue close <番号> --comment "<理由>"` | `ndf tickets status <番号> done --key <由来のキー> --note-file <理由のファイル>` |
@@ -184,7 +187,7 @@ ndf tickets status <閉じる側> rejected --key duplicate-<残す側の番号> 
 | 親子を結ぶ | 下のコマンド | `ndf tickets parent <子> <親>`（外すときは `<親>` の代わりに `--none`） |
 | 親の子を読む | `gh api "repos/<所有者>/<リポジトリ>/issues/<親>/sub_issues" --jq '.[].number'` | `ndf tickets list --parent <親>`（開いた子だけ。閉じた子も読むなら `--state all` を付ける） |
 | 子の親を読む | 下のコマンド | `ndf tickets show <子>` の `metrics.parent` |
-| マイルストーンの説明を読む | `gh api "repos/<所有者>/<リポジトリ>/milestones" --jq '.[] \| {title,description}'` | 当たるものが無い。「並列の組」の表が無いときの手順（[sprint-plan.md](../../issue-plan-strategy/references/sprint-plan.md)）で進める |
+| マイルストーンの説明を読む | `gh api "repos/<所有者>/<リポジトリ>/milestones" --jq '.[] \| {title,description}'` | 当たるものが無い |
 
 GitHub Issues で親子を結ぶときに渡すのは、子の番号ではなくデータベースの ID である。
 
@@ -201,20 +204,16 @@ gh api graphql -f query='{repository(owner:"<所有者>",name:"<リポジトリ>
 
 | すること | GitHub Issues | Redmine |
 | --- | --- | --- |
-| 全文を置く | 起点が 1 件なら Issue のコメント。スプリントと、起点の Issue が無い変更では記録の Pull Request のコメント 1 件 | いつも記録の Pull Request のコメント 1 件（`gh pr comment <番号> --body-file <ファイル>`） |
+| 全文を置く | 起点が 1 件なら Issue のコメント。起点が複数か、起点の Issue が無い変更では記録の Pull Request のコメント 1 件 | いつも記録の Pull Request のコメント 1 件（`gh pr comment <番号> --body-file <ファイル>`） |
 | 振り返りへ辿る経路を作る | 対象の Issue ごとに、本文の末尾へ `振り返り: <コメントの URL>` の行を足す（セクション 5） | 対象のチケットごとに、種類 `retro` の注記でコメントの URL を指す。本文には行を足さない |
 | 手で閉じるときに、振り返りへ辿る記録を確かめる | 本文に `振り返り: https://github.com/…` の行があり、指すコメントが最後のリリース記録より後である | `ndf tickets show <番号>` の `items` に、`kind` が `retro` で、`created_on` が最後のリリース記録より後の注記がある |
 
-Redmine の注記を書く者は、振り返りの進め方で変わる。
+Redmine の注記は、全文を投稿した後、AI がチケットごとに次のコマンドで書く。ファイルの中身は `振り返り: <コメントの URL>` の 1 行、
+`<コメントの識別子>` は URL の `#issuecomment-` の後の数字である
 
-- **工程 `振り返り` で進めるとき**: worker は、入力の `pr` の Pull Request へ全文を 1 件投稿し、そのコメントの URL を結果の `outputs` の
-  `retro_url` で返す。worker は Redmine へ書かない。注記は工程のコマンドが書く
-- **工程を通さずに進めるとき**: 全文を投稿した後、AI がチケットごとに次のコマンドで書く。ファイルの中身は `振り返り: <コメントの URL>` の 1 行、
-  `<コメントの識別子>` は URL の `#issuecomment-` の後の数字である
-
-  ```bash
-  ndf tickets note <番号> --kind retro --key <コメントの識別子> --file <URL のファイル>
-  ```
+```bash
+ndf tickets note <番号> --kind retro --key <コメントの識別子> --file <URL のファイル>
+```
 
 全文に書いてよい内容は、次のセクション 9 に従う。
 
@@ -224,22 +223,21 @@ Redmine の注記を書く者は、振り返りの進め方で変わる。
 | --- | --- | --- |
 | 要求仕様書の「リクエスト（原文）」の欄 | Issue の原文を引用してよい | 原文を書かず、チケットの参照と読んだ日付を書く。例: `redmine#123（2026-12-09 に読んだ）` |
 | 要求・受け入れ条件・「起票者の推定」・設計書・詳細設計書・実装計画 | Issue の原文を引用してよい | 作業に必要な事実を書き直して載せる |
-| Pull Request の題と本文・コミットのメッセージ・振り返りのコメント | Issue の題と原文を使ってよい | 書き直した事実と参照だけを載せる。題を載せるときも書き直す。工程が作る Pull Request の題は、書き直した題を `ndf progress new` の `--pr-title` で渡す（無ければ止まる） |
+| Pull Request の題と本文・コミットのメッセージ・振り返りのコメント | Issue の題と原文を使ってよい | 書き直した事実と参照だけを載せる。題を載せるときも書き直す |
 | チケットの URL | 書いてよい | 設定に `url` があるときだけ書く。無ければ `redmine#123` だけを書く |
 
 **Redmine の題・本文・注記の原文は、GitHub に置くどの文書にも載せない。** Redmine と GitHub のリポジトリでは読める人の範囲が違いうるためである。
-原文を確かめる人は Redmine を開く。書き直した内容は、設計承認ゲートと Pull Request のレビューで人が読む。追加の承認は求めない。
+原文を確かめる人は Redmine を開く。書き直した内容は、Pull Request のレビューで人が読む。追加の承認は求めない。
 
 ## 10 作業の全体のブランチ
 
-作業の全体のブランチとは、1 回のスプリントの作業を集め、承認ゲートを通ってベースブランチへ入るブランチである。
+作業の全体のブランチとは、複数の Issue の作業を集め、ベースブランチへ入れるブランチである。`ndf run` は Issue ごとのブランチから直接 Pull Request を作るので使わない。
 
 | 項目 | GitHub Issues | Redmine |
 | --- | --- | --- |
 | 作る | `ndf worktree create sprint/<名前>` | `ndf worktree create --ticket <番号> --summary <要約>` |
 | 名前 | `sprint/<名前>` | `<branch_prefix><番号>-<要約>`。例: `feature/123-csv-encoding` |
-| 複数のチケットを扱うスプリント | 名前で決める | スプリント実行計画の先頭のチケット番号を使う |
-| 進め方 `fast`（実装の Pull Request がベースブランチへ直接入る） | 実装のブランチの名前のまま | 実装の Pull Request のブランチをこの形にする |
+| 複数のチケットを扱う | 名前で決める | 先頭のチケット番号を使う |
 
 - 要約は AI がチケットの題から作る。英小文字と数字を `-` でつないだ形だけを受ける
 - 設計のブランチ（`design/…`）とチケットごとの実装のブランチ（`feat/issue-<番号>-<名前>`）の名前は、どちらの課題管理ツールでも同じである

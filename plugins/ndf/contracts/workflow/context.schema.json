@@ -1,147 +1,324 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "context.schema.json",
-  "title": "スプリントの文脈",
-  "description": "工程の定義の inputs・outputs に書けるキーと値の形（閉じた語彙）。工程の出力が文脈へ書き、後の工程の入力がそこから読む",
-  "type": "object",
-  "additionalProperties": false,
-  "properties": {
-    "version": {"type": "integer", "minimum": 1, "description": "文脈の形のバージョン。ステートマシンの作成が書く。工程の出力は持たない"},
-    "issues": {"type": "array", "items": {"type": "integer", "minimum": 1}, "uniqueItems": true, "description": "スプリントの課題の番号。ステートマシンの作成が書く"},
-    "mode": {"anyOf": [{"$ref": "#/$defs/mvv_mode"}, {"$ref": "#/$defs/gated_mode"}], "description": "モード。モード判定が書く"},
-    "pace": {"anyOf": [{"$ref": "#/$defs/plain_pace"}, {"$ref": "#/$defs/mvv_pace"}], "description": "進め方。モード判定が書く"},
-    "mvv_ref": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$", "description": "スプリントが参照する承認済みプロジェクト MVV の sha256（.ndf/mvv.json の versions の最後）。ステートマシンの作成が書き、承認が無ければ null。MVV 判定の前の検査 2 が承認の記録と照らす"},
-    "mvv_gate": {"$ref": "#/$defs/mvv_gate", "description": "承認ゲートの直前の MVV 判定の結果。判定のステップが書き、承認ゲートのステップが読む", "x-source": "ステートマシンの MVV 判定のステップ（設計は design-mvv、デプロイは release-mvv）の outputs"},
-    "checkout_id": {"type": "string", "pattern": "^[0-9a-f]{32}$", "minLength": 32, "maxLength": 32, "description": "スプリントを作ったチェックアウト（メインディレクトリ）の無作為な識別（.ndf/var/checkout-id）。ステートマシンの作成が書く。人に聞く一覧（ndf records issues propose）が、このチェックアウトのスプリントかを照らす（#5300 の決定 5）"},
-    "worktree": {"type": "string", "pattern": "^/[^\\u0000]*$", "description": "作業場所の絶対パス。作業場所の用意が書く。git と作業へ渡す前にこの形で確かめる（3364-7）"},
-    "branch": {"type": "string", "pattern": "^(?!.*\\.\\.)(?!.*//)[A-Za-z0-9_][A-Za-z0-9._/-]*(?<![./])$", "description": "スプリントのブランチ。作業場所の用意が書く。先頭の - と .. を断る形で確かめてから渡す（3364-7）"},
-    "design_pr": {"type": "integer", "minimum": 1, "description": "設計の Pull Request の番号"},
-    "plan_omitted": {"type": "array", "items": {"type": "integer", "minimum": 1}, "uniqueItems": true, "description": "実装計画を省いた課題の番号。工程「計画」が書き、無ければ空の配列", "x-source": "工程「計画」の worker の結果の outputs"},
-    "reviewed": {"type": ["object", "null"], "description": "工程「ドキュメントレビュー」がレビューした設計の PR の対象（repo・pr・head・base）。ステップ design-pr-review が書く"},
-    "design_units": {"type": ["object", "null"], "description": "レビューした HEAD の単位の確かめの結果。承認の記録の材料で、ステップ units-check が書く"},
-    "pr": {"type": "integer", "minimum": 1, "description": "スプリントの Pull Request の番号"},
-    "delivery": {"$ref": "#/$defs/delivery", "description": ".ndf/project.json の delivery の 1 行。デプロイが書く。デプロイの経路になる値なので、キーの型と kind・channel の取りうる値を確かめてから渡す（3364-7）", "x-source": ".ndf/project.json の branch_strategy.release.deliveries の 1 行に result を足す"},
-    "product_version": {"$ref": "#/$defs/distribution_id", "description": "出したバージョン。デプロイが書く。バージョン番号を持たないリポジトリ（branch_strategy.release.version_store.kind が none）では、出したものを指す値（例: main abc1234。まとめたリリースでは ndf lanes release --version の値）", "x-source": "ステートマシンの release のステップの outputs の product_version。手でリリースしたら、記録の Pull Request（リリースの Pull Request、Pull Request を作らない形ではスプリントの最後にマージした Pull Request）の本文とコメントにある `## リリース記録` のうち、最後の本番の記録（release Skill の references/release-steps.md の「デプロイの後にリリース記録を置く」でデプロイの後にコメントで足したもの。`ndf release-steps records --pr <PR>` で読む）の `バージョン:` の行の → の後の値から、括弧内の根拠（例: `（MINOR: 機能追加）`）を除いた新しいバージョン"},
-    "release_pr": {"type": "string", "minLength": 1, "description": "出したバージョンのリリース記録を書いた Pull Request。まとめたリリースの回答をリリース承認ゲートが書き、閉じとリリース後テストはここから読む"},
-    "release_bundle": {"type": "string", "allOf": [{"pattern": "^[1-9][0-9]*$"}, {"not": {"pattern": "[\\r\\n]"}}], "description": "本番へ入れたまとめの PR（上げるユニットが無いまとめ。#5119）の番号（正の整数の 10 進の文字列。正規表現の $ は末尾の改行の直前にも一致するので、改行を別に断る）。まとめの PR はリリース記録を持たないので release_pr の代わりに、まとめたリリースの回答をリリース承認ゲートが書く。デプロイの工程を手で終える確かめは、これがあって release_pr が無ければリリース記録を探さない"},
-    "run": {"$ref": "#/$defs/run", "description": "1 回の作業を指す 12 桁の値。ステートマシンの作成が書く。新しいステートマシンは ID の SHA-256 の先頭 12 桁、--carry は引き継ぎ元の値。値を持たない旧いステートマシンは ID から導く（ndf.progress.requirements_stage.context_run）"},
-    "requirements_docs": {"type": "array", "items": {"$ref": "#/$defs/requirements_doc"}, "description": "要求と受け入れ条件の工程が書いた要求仕様書のパスと内容の SHA-256 の組。作業（worker）の結果はパスの一覧（schemas/result.schema.json）で、工程の出力を照らすところ（工程を流すプラン・ndf progress new --requirements・finish・check）が、規約で照らす前にファイルを読んでこの組にする（ndf.progress.requirements_stage.checked_output）。作業場所の用意が移す対象を照らすのに読む"},
-    "gathered": {"type": "string", "pattern": "^[0-9a-f]{40}$", "description": "すべての単位の PR をスプリントブランチへマージした時点のスプリントブランチのコミット。実装が書き、コードレビューはここから後のコミット（つなぎ目）だけを読む"},
-    "pr_title": {"type": "string", "pattern": "\\S", "not": {"pattern": "[\\r\\n]"}, "description": "工程が作る PR の題。ステートマシンの作成が引数 --pr-title から書く。チケットの題を GitHub に写せない管理先のとき、Issue の題の代わりに使う（#5418）"},
-    "retro_url": {"$ref": "#/$defs/retro_url", "description": "振り返りの全文を投稿した PR のコメントの URL。振り返りが書き、対象のチケットを指す注記に使う（#5418）"}
-  },
+  "title": "リリースと MVV 判定の値の定義",
+  "description": "リリース後テストの記録・結果 JSON・MVV 判定が共有する値の定義（$defs）。値を写さず、ここを $ref で指す",
   "$defs": {
-    "retro_url": {"type": "string", "allOf": [{"pattern": "^https://github\\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[1-9][0-9]*#issuecomment-[0-9]+$"}, {"not": {"pattern": "[\\r\\n]"}}], "description": "PR のコメントの URL の形（https://github.com/<所有者>/<リポジトリ>/pull/<番号>#issuecomment-<識別子>）。正規表現の $ は末尾の改行の直前にも一致するので、改行を別に断る"},
-    "run": {"type": "string", "minLength": 12, "maxLength": 12, "pattern": "^[0-9a-f]{12}$", "description": "1 回の作業を指す 12 桁の値の形（文脈の run と ndf progress show の metrics.run が参照する）。Python の正規表現の $ は末尾の改行の直前にも一致するので、長さも 12 文字に限る"},
-    "requirements_path": {"type": "string", "pattern": "^issues/[1-9][0-9]*/requirements\\.md$", "description": "要求仕様書のリポジトリの根からのパス（ndf.core.issue_docs.requirements_path）"},
-    "requirements_doc": {
-      "type": "object",
-      "description": "記録した要求仕様書 1 つ。担当はハッシュを書かず、出力を文脈へ書くコマンドが読んだ内容から計算する",
-      "additionalProperties": false,
-      "required": ["path", "sha256"],
-      "properties": {
-        "path": {"$ref": "#/$defs/requirements_path"},
-        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "記録した時点の内容の SHA-256"}
-      }
-    },
-    "screen_mock": {
-      "type": "object",
-      "description": "ステップ design-mock が確かめた画面モックの載せ方（ndf records design mock --design-gate の outputs.screen_mock）。承認資料の「画面モック」の欄が読む。画像は head のコミットのファイルを指す",
-      "additionalProperties": false,
-      "required": ["enabled", "repo", "head", "images", "notes"],
-      "properties": {
-        "enabled": {"type": "boolean", "description": "画面モックの検査が有効か（.ndf/design.json に screen_mock があるか）"},
-        "repo": {"type": "string", "minLength": 1, "description": "設計 PR のリポジトリ（<所有者>/<リポジトリ>）"},
-        "head": {"type": "string", "minLength": 1, "description": "確かめたコミット。画像はこのコミットのファイルを指す"},
-        "images": {
-          "type": "array",
-          "description": "本文に載せた画像",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["alt", "path"],
-            "properties": {
-              "alt": {"type": "string", "description": "画像の代替テキスト"},
-              "path": {"type": "string", "minLength": 1, "description": "リポジトリの根からの PNG のパス"}
-            }
-          }
+    "retro_url": {
+      "type": "string",
+      "allOf": [
+        {
+          "pattern": "^https://github\\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[1-9][0-9]*#issuecomment-[0-9]+$"
         },
-        "notes": {"type": "array", "items": {"type": "string"}, "description": "設計書の「画面モック」のセクションの理由の行（測定の外れ・画面を変えない・撮れない）"}
-      }
+        {
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
+        }
+      ],
+      "description": "PR のコメントの URL の形（https://github.com/<所有者>/<リポジトリ>/pull/<番号>#issuecomment-<識別子>）。正規表現の $ は末尾の改行の直前にも一致するので、改行を別に断る"
     },
-    "distribution_id": {"type": "string", "allOf": [{"pattern": "\\S"}, {"not": {"pattern": "[\\r\\n]"}}], "description": "リリースの識別子（出したものを指す値）の唯一の定義。改行を含まない、空白だけでない 1 行。リリース後テストの記録の version もここを参照する（#4513）"},
-    "plain_pace": {"enum": ["normal"], "description": "利用者の承認でゲートを通る進め方"},
-    "mvv_pace": {"enum": ["fast", "auto"], "description": "承認ゲートを MVV 判定で省ける進め方"},
-    "mvv_mode": {"enum": ["light", "legacy-refactor", "standard"], "description": "MVV 判定で承認ゲートを省けるモード"},
-    "gated_mode": {"enum": ["operation", "documentation"], "description": "MVV 判定があっても承認ゲートを省かないモード"},
+    "run": {
+      "type": "string",
+      "minLength": 12,
+      "maxLength": 12,
+      "pattern": "^[0-9a-f]{12}$",
+      "description": "1 回の作業を指す 12 桁の値の形。Python の正規表現の $ は末尾の改行の直前にも一致するので、長さも 12 文字に限る"
+    },
+    "distribution_id": {
+      "type": "string",
+      "allOf": [
+        {
+          "pattern": "\\S"
+        },
+        {
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
+        }
+      ],
+      "description": "リリースの識別子（出したものを指す値）の唯一の定義。改行を含まない、空白だけでない 1 行。リリース後テストの記録の version もここを参照する（#4513）"
+    },
+    "mvv_pace": {
+      "enum": [
+        "fast",
+        "auto"
+      ],
+      "description": "承認ゲートを MVV 判定で省ける進め方"
+    },
+    "mvv_mode": {
+      "enum": [
+        "light",
+        "legacy-refactor",
+        "standard"
+      ],
+      "description": "MVV 判定で承認ゲートを省けるモード"
+    },
+    "gated_mode": {
+      "enum": [
+        "operation",
+        "documentation"
+      ],
+      "description": "MVV 判定があっても承認ゲートを省かないモード"
+    },
     "mvv_gate": {
       "type": "object",
       "description": "MVV 判定の結果。skip が真なら承認ゲートを人へ問わずに通す（回答した者 service:mvv）",
       "additionalProperties": false,
-      "required": ["gate", "skip", "why"],
+      "required": [
+        "gate",
+        "skip",
+        "why"
+      ],
       "properties": {
-        "gate": {"enum": ["design", "release"], "description": "判定した承認ゲートの区分（workflow/progress.json の gates のキー）"},
-        "skip": {"type": "boolean", "description": "承認ゲートを省けるか（ndf.progress.gate.checks.may_skip）"},
-        "verdict": {"type": ["object", "null"], "description": "LLM の判定の応答（verdict・reasons・boundary・basis）。判定を打たなかったら null"},
-        "why": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "省かない理由。省けるなら空"},
-        "pr": {"type": "integer", "minimum": 1, "description": "判定した PR の番号。承認資料が質問の PR と照らし、違えば判定を載せない（#3959）。PR を特定する前に止めたら無い"},
-        "head": {"type": "string", "minLength": 1, "description": "判定した PR の head の SHA。省いた回答が見た対象（seen）に持ち、後に進んだ head は回答の検証とマージが断る。PR を読む前に止めたら無い"},
-        "base": {"type": "string", "minLength": 1, "description": "判定した PR のマージ先。承認の後に対象が変わって止まった工程で、残っている判定が今の対象のものかを照らす（#4795）。PR を読む前に止めたら無い"},
+        "gate": {
+          "enum": [
+            "design",
+            "release"
+          ],
+          "description": "判定した承認ゲートの区分（workflow/progress.json の gates のキー）"
+        },
+        "skip": {
+          "type": "boolean",
+          "description": "承認ゲートを省けるか（ndf.domains.records.mvv_checks）"
+        },
+        "verdict": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "LLM の判定の応答（verdict・reasons・boundary・basis）。判定を打たなかったら null"
+        },
+        "why": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "省かない理由。省けるなら空"
+        },
+        "pr": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "判定した PR の番号。承認資料が質問の PR と照らし、違えば判定を載せない（#3959）。PR を特定する前に止めたら無い"
+        },
+        "head": {
+          "type": "string",
+          "minLength": 1,
+          "description": "判定した PR の head の SHA。省いた回答が見た対象（seen）に持ち、後に進んだ head は回答の検証とマージが断る。PR を読む前に止めたら無い"
+        },
+        "base": {
+          "type": "string",
+          "minLength": 1,
+          "description": "判定した PR のマージ先。承認の後に対象が変わって止まった工程で、残っている判定が今の対象のものかを照らす（#4795）。PR を読む前に止めたら無い"
+        },
         "target": {
           "type": "object",
           "description": "判定した PR の承認の対象（#4409 の決定 7）。省いた回答が見た対象（seen）へ写し、デプロイのマージ（release-merge）が承認した HEAD とマージ先として読む。PR を読む前に止めたら無い",
           "additionalProperties": false,
-          "required": ["repo", "pr", "base", "head", "production"],
+          "required": [
+            "repo",
+            "pr",
+            "base",
+            "head",
+            "production"
+          ],
           "properties": {
-            "repo": {"type": "string", "minLength": 1, "description": "PR のベースリポジトリ（<所有者>/<リポジトリ>）"},
-            "pr": {"type": "integer", "minimum": 1, "description": "PR の番号"},
-            "base": {"type": "string", "minLength": 1, "description": "PR のマージ先"},
-            "head": {"type": "string", "minLength": 1, "description": "判定した PR の head の SHA"},
-            "production": {"type": "boolean", "description": "承認でマージが本番へ反映され得るか（判定の部品の reaches_production）"}
+            "repo": {
+              "type": "string",
+              "minLength": 1,
+              "description": "PR のベースリポジトリ（<所有者>/<リポジトリ>）"
+            },
+            "pr": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "PR の番号"
+            },
+            "base": {
+              "type": "string",
+              "minLength": 1,
+              "description": "PR のマージ先"
+            },
+            "head": {
+              "type": "string",
+              "minLength": 1,
+              "description": "判定した PR の head の SHA"
+            },
+            "production": {
+              "type": "boolean",
+              "description": "承認でマージが本番へ反映され得るか（判定の部品の reaches_production）"
+            }
           }
         },
-        "holds": {"type": ["array", "null"], "items": {"type": "string", "minLength": 1}, "description": "レビューの保留。読んで無ければ空の配列、保留を読まなかったら null。空の配列のときだけ承認ゲートを省ける（ndf.progress.model.hold_checked。#3959）"},
-        "noted": {"type": "boolean", "description": "今回の判定を PR のコメントに書いたか（書かなかった・書けなかったら偽）"},
-        "note_url": {"type": "string", "minLength": 1, "description": "今回書いた判定のコメントの URL。noted が真のときだけ"},
+        "holds": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "レビューの保留。読んで無ければ空の配列、保留を読まなかったら null。空の配列のときだけ承認ゲートを省ける（#3959）"
+        },
+        "noted": {
+          "type": "boolean",
+          "description": "今回の判定を PR のコメントに書いたか（書かなかった・書けなかったら偽）"
+        },
+        "note_url": {
+          "type": "string",
+          "minLength": 1,
+          "description": "今回書いた判定のコメントの URL。noted が真のときだけ"
+        },
         "stopped_by": {
           "type": "object",
           "description": "verdict が null のときだけ置く、判定できなかった理由の種類と定型文（ndf.domains.records.mvv_material_decide.STOP_REASONS）",
           "additionalProperties": false,
-          "required": ["kind", "text"],
+          "required": [
+            "kind",
+            "text"
+          ],
           "properties": {
-            "kind": {"enum": ["no_gate", "no_pr", "mvv_unapproved", "base_unreadable", "diff_unreadable", "pr_moved", "pr_reread_failed", "incomplete_patches", "llm_no_answer"], "description": "判定できなかった理由の種類"},
-            "text": {"type": "string", "minLength": 1, "description": "承認する人が次に確かめることを書いた定型文（PR から取った値と例外の文を含めない）"}
+            "kind": {
+              "enum": [
+                "no_gate",
+                "no_pr",
+                "mvv_unapproved",
+                "base_unreadable",
+                "diff_unreadable",
+                "pr_moved",
+                "pr_reread_failed",
+                "incomplete_patches",
+                "llm_no_answer"
+              ],
+              "description": "判定できなかった理由の種類"
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "description": "承認する人が次に確かめることを書いた定型文（PR から取った値と例外の文を含めない）"
+            }
           }
         }
       }
     },
     "delivery": {
       "type": "object",
-      "description": "delivery の 1 行の形。キーと型は人と解析（M7）が書く設定（.ndf/project.json の delivery）の行に合わせ、知らないキーは断る。省けるキーは null も受ける",
+      "description": "本番の届け先の 1 行の形。キーと型は人と解析が書く設定（.ndf/project.json の branch_strategy.release.deliveries）の行に合わせ、知らないキーは断る。省けるキーは null も受ける",
       "additionalProperties": false,
-      "required": ["target", "kind", "trigger", "versioned"],
+      "required": [
+        "target",
+        "kind",
+        "trigger",
+        "versioned"
+      ],
       "properties": {
-        "target": {"type": "string", "minLength": 1, "description": "届ける先"},
-        "kind": {"enum": ["auto", "manual"], "description": "マージで自動で届くか、手で届けるか"},
-        "trigger": {"type": "string", "minLength": 1, "description": "届ける契機"},
-        "channel": {"enum": ["production", "base", null], "description": "動くマージ先（本番のブランチ・ベースブランチ）"},
-        "branch": {"anyOf": [{"$ref": "#/properties/branch"}, {"type": "null"}], "description": "channel でないブランチで動く行のブランチ"},
-        "versioned": {"type": "boolean"},
-        "production": {"type": ["boolean", "null"]},
-        "manual_reason": {"type": ["string", "null"]},
-        "publishes_release": {"type": ["boolean", "null"]},
-        "type": {"enum": ["web", "worker", "daemon", "batch", "migration", "iac", null], "description": "配る対象の種類（#5465）"},
-        "app": {"type": ["string", "null"], "description": "配る対象が属するアプリ"},
-        "environment": {"type": ["string", "null"], "description": "配る環境の名前（branch_strategy.deploy_environments[].name）"},
+        "target": {
+          "type": "string",
+          "minLength": 1,
+          "description": "届ける先"
+        },
+        "kind": {
+          "enum": [
+            "auto",
+            "manual"
+          ],
+          "description": "マージで自動で届くか、手で届けるか"
+        },
+        "trigger": {
+          "type": "string",
+          "minLength": 1,
+          "description": "届ける契機"
+        },
+        "channel": {
+          "enum": [
+            "production",
+            "base",
+            null
+          ],
+          "description": "動くマージ先（本番のブランチ・ベースブランチ）"
+        },
+        "branch": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(?!.*\\.\\.)(?!.*//)[A-Za-z0-9_][A-Za-z0-9._/-]*(?<![./])$"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "channel でないブランチで動く行のブランチ"
+        },
+        "versioned": {
+          "type": "boolean"
+        },
+        "production": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "manual_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "publishes_release": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "type": {
+          "enum": [
+            "web",
+            "worker",
+            "daemon",
+            "batch",
+            "migration",
+            "iac",
+            null
+          ],
+          "description": "配る対象の種類（#5465）"
+        },
+        "app": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "配る対象が属するアプリ"
+        },
+        "environment": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "配る環境の名前（branch_strategy.deploy_environments[].name）"
+        },
         "repo": {
           "anyOf": [
             {
               "type": "object",
               "additionalProperties": false,
-              "required": ["name"],
-              "properties": {"name": {"type": "string", "minLength": 1}, "path": {"type": "string", "minLength": 1}}
+              "required": [
+                "name"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "path": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
             },
-            {"type": "null"}
+            {
+              "type": "null"
+            }
           ],
           "description": "定義（IaC など）が別のリポジトリにあるときの参照"
         },
@@ -151,12 +328,34 @@
               "type": "object",
               "additionalProperties": false,
               "properties": {
-                "workflow": {"type": ["string", "null"]},
-                "command": {"type": ["string", "null"]},
-                "timeout_seconds": {"anyOf": [{"type": "integer", "exclusiveMinimum": 0}, {"type": "null"}]}
+                "workflow": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "command": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "timeout_seconds": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "exclusiveMinimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
               }
             },
-            {"type": "null"}
+            {
+              "type": "null"
+            }
           ],
           "description": "CD の結果の読み方"
         }

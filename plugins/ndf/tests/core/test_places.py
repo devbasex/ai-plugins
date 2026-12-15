@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import json
 import functools
 import os
-import re
 import stat
 import subprocess
 from pathlib import Path, PurePosixPath
@@ -17,20 +15,8 @@ from ndf import cli, identity
 from ndf.adapters import git
 from ndf.checks import spec_model
 from ndf.contracts import facts
-from ndf.core import durable, places
-from ndf.core.converge import location
-from ndf.core.plan import queue_run
-from ndf.domains.backlog import depth
-from ndf.domains.backlog import state as backlog_state
-from ndf.domains.crossrefactor import workspace
+from ndf.core import places
 from ndf.domains.hooks import maindir
-from ndf.domains.project import check
-from ndf.domains.records import mvv
-from ndf.domains.worktree import allocations, mainlock
-from ndf.domains.worktree import create as worktree_create
-from ndf.domains.worktree import repo as worktree_repo
-from ndf.progress import command
-from ndf.progress.gate import finishing
 
 LOCATIONS = "locations"
 FILES = "ndf-files"
@@ -100,10 +86,10 @@ def test_repo_row_is_under_the_worktree_it_is_asked_from(tmp_path):
     assert not (main / ".ndf").exists() and not (linked / ".ndf").exists()
 
 
-def test_notes_are_shared_in_the_main_directory_and_tmp_stays_in_each_worktree(tmp_path):
+def test_run_records_are_shared_in_the_main_directory_and_tmp_stays_in_each_worktree(tmp_path):
     main = _repo(tmp_path / "main")
     linked = _linked(main, tmp_path / "linked")
-    assert places.resolve("ndf-notes", _sub(linked)) == main / ".ndf" / "notes"
+    assert places.resolve("ndf-run", _sub(linked)) == main / ".ndf" / "run"
     assert places.resolve("ndf-tmp", linked) == linked / ".ndf" / "tmp"
 
 
@@ -233,10 +219,10 @@ def test_prepared_untracked_folders_are_not_added_in_the_main_directory_nor_a_li
 
 def test_prepare_does_not_rewrite_an_existing_gitignore(tmp_path):
     main = _repo(tmp_path / "main")
-    folder = main / ".ndf" / "notes"
+    folder = main / ".ndf" / "run"
     folder.mkdir(parents=True)
     (folder / ".gitignore").write_text("*.log\n", encoding="utf-8")
-    places.prepare("ndf-notes", main)
+    places.prepare("ndf-run", main)
     assert (folder / ".gitignore").read_text(encoding="utf-8") == "*.log\n"
     fresh = places.prepare("ndf-tmp", main)
     assert (fresh / ".gitignore").read_text(encoding="utf-8") == "*\n"
@@ -276,15 +262,15 @@ def test_a_folder_that_cannot_ignore_itself_is_not_left_behind(tmp_path, monkeyp
         raise PermissionError("書けない")
 
     monkeypatch.setattr(os, "replace", refuse)
-    stopped = _stops("precondition", lambda: places.prepare("ndf-notes", main))
-    assert stopped.paths == (main / ".ndf" / "notes",)
-    assert not (main / ".ndf" / "notes").exists()
+    stopped = _stops("precondition", lambda: places.prepare("ndf-run", main))
+    assert stopped.paths == (main / ".ndf" / "run",)
+    assert not (main / ".ndf" / "run").exists()
 
 
 def test_a_folder_that_cannot_be_made_stops(tmp_path):
     main = _repo(tmp_path / "main")
     (main / ".ndf").write_text("ファイル", encoding="utf-8")
-    _stops("precondition", lambda: places.prepare("ndf-notes", main))
+    _stops("precondition", lambda: places.prepare("ndf-run", main))
 
 
 @pytest.mark.parametrize("before", [None, "sprints/\nloop/\n", "sprints/"])
@@ -358,8 +344,7 @@ def test_new_rows_are_found_where_the_design_puts_them():
     rows = _rows()
     expected = {
         "ndf-main": ("main", ".ndf"),
-        "ndf-notes": ("main", ".ndf/notes"),
-        "ndf-parallel": ("main", ".ndf/parallel"),
+        "ndf-run": ("main", ".ndf/run"),
         "worktrees": ("main", ".worktrees"),
         "ndf-var": ("main", ".ndf/var"),
         "ndf-state": ("main", ".ndf/var/state"),
@@ -400,7 +385,7 @@ def test_every_file_row_points_to_a_location():
     files = {r["id"]: (r["location"], r["path"]) for r in facts.rows(FILES)}
     assert files["worktree-local"] == ("ndf-main", "worktree.local.json")
     assert files["worktree-registry"] == ("ndf-var", "worktree-registry.json")
-    assert files["notes"][0] == "ndf-notes"
+    assert files["run-record"][0] == "ndf-run"
     assert "sprint" not in files
 
 
@@ -441,19 +426,6 @@ def _layouts(tmp_path: Path) -> list[tuple[Path, Path]]:
     ]
 
 
-def test_callers_find_the_same_main_directory_in_every_layout(tmp_path):
-    for cwd, main in _layouts(tmp_path):
-        assert maindir.main_dir_of(cwd) == main, cwd
-        assert mvv.repo_key(cwd) == str(main), cwd
-        assert queue_run.stable_dir(cwd) == main, cwd
-        assert location.work_root(git.Git(cwd), "rf1") == main / ".ndf" / "var" / "work" / "rf1", cwd
-        assert backlog_state.state_dir(cwd, "o/r") == main / ".ndf" / "backlog" / "state" / "o__r", cwd
-        assert depth.ndf_settings_path(cwd) == cwd / ".ndf" / "backlog.json", cwd
-        found = worktree_repo.locate(git.Git(cwd))
-        assert (found.main_dir, found.top, found.in_worktree) == (main, cwd, cwd != main), cwd
-        assert check.repo_dirs(cwd)[1:] == (main, places.common_dir(cwd)), cwd
-
-
 def test_callers_read_the_remote_name_of_the_main_directory_in_every_layout(tmp_path):
     for index, (cwd, main) in enumerate(_layouts(tmp_path)):
         name = f"up{index}"
@@ -471,39 +443,6 @@ def test_the_hook_reads_core_worktree_as_git_writes_it(tmp_path, name):
     assert maindir.main_dir_of(_linked(main, tmp_path / "linked")) == main
 
 
-def test_callers_do_not_guess_when_the_main_directory_cannot_be_found(tmp_path):
-    separate = _repo(tmp_path / "separate", f"--separate-git-dir={tmp_path / 'separate.git'}")
-    linked = _linked(separate, tmp_path / "linked")
-    assert maindir.main_dir_of(linked) is None
-    with pytest.raises(git.GitError):
-        git.Git(linked).remote()
-    with pytest.raises(git.GitError):
-        worktree_repo.locate(git.Git(linked))
-    with pytest.raises(mvv.MvvError):
-        mvv.repo_key(linked)
-    with pytest.raises(check.CheckError):
-        check.repo_dirs(linked)
-    _stops("precondition", lambda: location.work_root(git.Git(linked), "rf1"))
-    # リモートがあっても、識別をパスへ代えずに止まる
-    git_sandbox.sh(separate, "remote", "add", "origin", "https://example.invalid/o/r.git")
-    assert "git config core.worktree" in _stops("precondition", lambda: command.repo_id(linked)).detail
-    with pytest.raises(backlog_state.StateError):
-        backlog_state.state_dir(linked, "o/r")
-
-
-def test_repo_id_without_a_remote_is_the_parent_of_the_common_directory(tmp_path):
-    (tmp_path / "store").mkdir()
-    separate = _repo(tmp_path / "separate", f"--separate-git-dir={tmp_path / 'store' / 'separate.git'}")
-    plain = _repo(tmp_path / "plain")
-    assert command.repo_id(_sub(separate)) == str(tmp_path.resolve() / "store")
-    assert command.repo_id(_linked(plain, tmp_path / "linked")) == str(plain)
-    git_sandbox.sh(plain, "remote", "add", "origin", "https://user:secret@example.invalid/o/r.git")
-    assert command.repo_id(plain) == "https://example.invalid/o/r.git"
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    _stops("precondition", lambda: command.repo_id(outside))
-
-
 def _places_path(capsys, last_result, *args: str) -> tuple[int, dict]:
     """`ndf places path` を打ち、終了コードと結果 JSON を返す。"""
     code = cli.main(["places", "path", *args])
@@ -513,19 +452,19 @@ def _places_path(capsys, last_result, *args: str) -> tuple[int, dict]:
 def test_places_path_returns_the_absolute_path_without_making_the_folder(tmp_path, capsys, last_result):
     main = _repo(tmp_path / "main")
     linked = _linked(main, tmp_path / "linked")
-    code, report = _places_path(capsys, last_result, "ndf-notes", "--cwd", str(_sub(linked)))
+    code, report = _places_path(capsys, last_result, "ndf-run", "--cwd", str(_sub(linked)))
     assert (code, report["tool"], report["status"]) == (0, "places", "ok")
-    assert report["outputs"] == {"id": "ndf-notes", "path": str(main / ".ndf" / "notes")}
+    assert report["outputs"] == {"id": "ndf-run", "path": str(main / ".ndf" / "run")}
     assert not (main / ".ndf").exists()
 
 
 def test_places_path_prepare_ignores_the_folder_before_returning_it(tmp_path, monkeypatch, capsys, last_result):
     main = _repo(tmp_path / "main")
     monkeypatch.chdir(main)
-    code, report = _places_path(capsys, last_result, "ndf-notes", "--prepare")
+    code, report = _places_path(capsys, last_result, "ndf-run", "--prepare")
     assert (code, report["status"]) == (0, "ok")
-    assert report["outputs"]["path"] == str(main / ".ndf" / "notes")
-    assert (main / ".ndf" / "notes" / ".gitignore").read_text(encoding="utf-8") == "*\n"
+    assert report["outputs"]["path"] == str(main / ".ndf" / "run")
+    assert (main / ".ndf" / "run" / ".gitignore").read_text(encoding="utf-8") == "*\n"
 
 
 def test_places_path_of_an_unknown_name_exits_with_2(tmp_path, capsys, last_result):
@@ -589,14 +528,14 @@ def test_the_first_lookup_under_var_moves_the_records_of_the_previous_version(tm
 def test_a_repository_without_old_records_gets_nothing_from_a_lookup(tmp_path):
     main = _repo(tmp_path / "main")
     places.resolve("ndf-state", main)
-    places.resolve("ndf-notes", main)
+    places.resolve("ndf-run", main)
     assert not (main / ".ndf").exists() and places.read_pair(main) is None
 
 
 def test_a_row_outside_var_does_not_move_the_old_records(tmp_path):
     main = _repo(tmp_path / "main")
     legacy = _old_records(main)
-    places.resolve("ndf-notes", main)
+    places.resolve("ndf-run", main)
     assert (legacy / "state" / "note").is_file() and not (main / ".ndf" / "var").exists()
 
 
@@ -633,56 +572,6 @@ def test_a_stopped_move_is_a_precondition_with_both_paths(tmp_path):
 # --- `.git/` の下に何も作らないことの通し（#4244） --------------------------------------------------
 
 
-def _ndf_named_under_git(main: Path) -> list[str]:
-    """`.git/` の下の、名前が `ndf` か `.ndf` で始まるもの（`.git/ndf`・`.git/ndf-*.lock`・git ディレクトリのマーカー）。"""
-    return sorted(p.relative_to(main).as_posix() for p in (main / ".git").rglob("*") if p.name.startswith(("ndf", ".ndf")))
-
-
-def _exclude_text(main: Path) -> str:
-    exclude = main / ".git" / "info" / "exclude"
-    return exclude.read_text(encoding="utf-8") if exclude.is_file() else ""
-
-
-@pytest.mark.parametrize("from_linked", [False, True])
-def test_a_sprint_a_worktree_and_a_work_place_create_nothing_under_git(tmp_path, monkeypatch, capsys, last_result, from_linked):
-    monkeypatch.delenv("NDF_PROGRESS_DB", raising=False)
-    main = _repo(tmp_path / "main")
-    cwd = _linked(main, tmp_path / "linked") if from_linked else main
-    excluded = _exclude_text(main)
-    monkeypatch.chdir(cwd)
-
-    assert finishing.main(["new", "s1", "--mode", "standard", "--issues", "9999"]) == 0
-    sprint = last_result(capsys.readouterr().out)["metrics"]["machine_id"]
-    output = tmp_path / "plan.json"
-    # 要求と受け入れ条件の工程の出力は、メインディレクトリの要求仕様書のパスを持つ（#4735）
-    doc = "issues/9999/requirements.md"
-    (main / doc).parent.mkdir(parents=True)
-    (main / doc).write_text("# 要求仕様書\n\n元の Issue: https://github.com/o/r/issues/9999\n", encoding="utf-8")
-    output.write_text(json.dumps({"steps": [], "summary": "手で行った", "outputs": {"requirements_docs": [doc]}}), encoding="utf-8")
-    assert finishing.main(["finish", sprint, "要求と受け入れ条件", "--output", str(output), "--reason", "通し"]) == 0
-    (main / doc).unlink()  # テストが置いた入力。後の「未追跡のファイルが無い」の確かめに数えない
-    (main / doc).parent.rmdir()
-    (main / "issues").rmdir()
-    worktree_create.create(main, "topic", start="main", git=git.Git(cwd))
-    head = git.Git(cwd).rev_parse("HEAD")
-    work = workspace.prepare(git.Git(cwd), 7, head, ["codex"])
-    with mainlock.held(git.Git(cwd), timeout=0):
-        pass
-    registry = allocations.Allocations.of(git.Git(cwd))
-    assert registry.acquire(str(cwd), "topic", "e1") is not None
-    durable.release_store(command.store_root_of(cwd))
-
-    assert _ndf_named_under_git(main) == []
-    assert _exclude_text(main) == excluded
-    var = main / ".ndf" / "var"
-    records = [var / "state" / "progress.sqlite", var / "locks" / "main.lock", var / "worktree-registry.json"]
-    assert [path for path in records if not path.is_file()] == []
-    assert work.root.is_relative_to(var / "work")
-    assert (main / ".worktrees" / "topic").is_dir()
-    for top in (main, cwd):
-        assert git_sandbox.sh(top, "status", "--porcelain", "--untracked-files=all") == ""
-
-
 @pytest.mark.parametrize(
     "call",
     [
@@ -709,15 +598,6 @@ def test_an_unreadable_identity_stops_as_a_precondition_with_its_message(tmp_pat
 @pytest.mark.parametrize("url", ["git@example.invalid:o/r.git", "https://example.invalid/o/r.git", "/srv/o/r"])
 def test_without_userinfo_keeps_urls_without_credentials(url):
     assert places._without_userinfo(url) == url
-
-
-def test_checkout_id_is_published_whole_and_a_partial_file_is_not_an_id(tmp_path):
-    main = _repo(tmp_path / "r")
-    made = places.checkout_id(main)
-    assert re.fullmatch(r"[0-9a-f]{32}", made) and places.read_checkout_id(main) == made
-    assert [p.name for p in places.file_path(places.CHECKOUT_ID, main).parent.glob(".checkout-id.*")] == []
-    places.file_path(places.CHECKOUT_ID, main).write_text("", encoding="utf-8")  # 作りかけの空のファイル
-    _stops("precondition", lambda: places.read_checkout_id(main))
 
 
 def test_repo_ids_reads_the_remote_once_for_the_identity_and_the_github_repository(tmp_path):

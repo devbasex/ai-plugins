@@ -130,11 +130,9 @@ gh pr create --base <宛て先> --head "$(git branch --show-current)" --title "<
 gh pr edit <番号> --body-file /tmp/pr-body.md [--title "<タイトル>"]
 ```
 
-- 本文に `モード: <モード>` の 1 行を書く。モードは `development-workflow` が判定した値である。スプリントの Pull Request の
-  「## 通した工程」はステートマシン（`ndf progress`）が書き直すため、手で書かない
+- 本文に `モード: <モード>` の 1 行を書く。`ndf run` が作る Pull Request では `ndf run` が書く
 - **要求を本文へ写さない。** 設計と実装の Pull Request の本文は、要求仕様書（`issues/<番号>/requirements.md`）へのリンクと
-  `Refs <チケットを指す書き方>` だけで要求を指す。工程を流すプランでは、PR を作る直前に `ndf records requirements pr-body` が push した head の
-  要求仕様書から本文を置き換えるので、手で写さない。要求を直すときは要求仕様書の差分にし、本文は書き替えない
+  `Refs <チケットを指す書き方>` だけで要求を指す。要求を直すときは要求仕様書の差分にし、本文は書き替えない
 - `gh pr edit` が GraphQL の上限で断られたら、REST で打ち直す: `gh api -X PATCH repos/<所有者>/<リポジトリ>/pulls/<番号> -F body=@/tmp/pr-body.md`
 
 **Test plan には実行したコマンドと終了コードを書く。証跡は `exit=0` にする**（「通った」という語を
@@ -160,8 +158,7 @@ URL は最終行に生のまま置く（Markdown リンクにすると利用者�
 | 宛て先 | 何の Pull Request か | コードレビュー |
 | --- | --- | --- |
 | `sprint/<名前>` | 課題の Pull Request。課題の worktree からスプリントブランチへ集める | 通さない。緑になったらスプリントブランチへマージする |
-| `sprint/<名前>`（並列開発計画のレーンで、課題のまとまりの記録があるスプリント） | まとまりの Pull Request。まとまり 1 つにつき 1 本で、代表の課題の番号のブランチから出す | 通す（そのまとまりの差分だけを範囲にした `cross-review`）。収束してからスプリントブランチへマージする |
-| ベースブランチ（ブランチ戦略の設定の `branches.base`） | スプリントの Pull Request（スプリントで 1 本）か、スプリントブランチを経ない単独の Pull Request | 通す（リファクタリング・`cross-review`・完了判定を 1 回）。まとまりの記録があるスプリントの Pull Request は `cross-review` を回さず、リファクタリングと完了判定だけを通す |
+| ベースブランチ（ブランチ戦略の設定の `branches.base`） | スプリントの Pull Request（スプリントで 1 本）か、スプリントブランチを経ない単独の Pull Request | 通す（リファクタリング・`cross-review`・完了判定を 1 回）。 |
 
 課題の Pull Request は `--base sprint/<名前>` で出す。スプリントの Pull Request は、
 スプリントブランチの worktree からベースブランチ宛てに出し、本文にスプリントが閉じる課題を番号ごとに書く。
@@ -172,13 +169,13 @@ URL は最終行に生のまま置く（Markdown リンクにすると利用者�
 
 **closing keywords（`Closes` / `Fixes` / `Resolves` の後に番号を書く記法）は Pull Request の本文だけに、番号ごとに書く。** コミット
 メッセージに書くと、マージでそのコミットが指す課題だけが先に閉じ、スプリントが割れる。**本文の closing keywords は
-外さない**（`stage-completeness.md` と `progress-tracking` の「スプリントを閉じる」が本文を入力にする）。
+外さない**（リリースの後に閉じる課題を、本文から読むため）。
 本文に closing keywords を書くか `Refs` で参照するかは、マージ先と課題管理ツールで決まる（[課題管理ツールごとの事情の「2 チケットを指す書き方」](../development-workflow/references/issue-trackers.md#2-チケットを指す書き方)の
 「Pull Request の本文」の行）。
 
 **マージ先が既定ブランチの Pull Request では、本文に closing keywords を書かず、`Refs <チケットを指す書き方>` で参照する。** GitHub は
-既定ブランチへのマージの時点に closing keywords の課題を閉じ、最終工程より先に閉じてしまう。課題を閉じる時点と参照の形は
-`progress-tracking` の「スプリントを閉じる」が SSOT である。
+既定ブランチへのマージの時点に closing keywords の課題を閉じ、最終工程より先に閉じてしまう。課題を閉じる時点は
+[課題管理ツールごとの事情の「6 状態と閉じる」](../development-workflow/references/issue-trackers.md#6-状態と閉じる) にある。
 
 ## 設計 Pull Request の本文
 
@@ -191,12 +188,11 @@ URL は最終行に生のまま置く（Markdown リンクにすると利用者�
 | --- | --- |
 | `## Summary` | 何を設計したかと、設計文書へのリンク。**解き方と決定を言い換えて書かない**（解き方は設計文書の `## 解き方の全体像`、決定は `## 決定の記録` を読む。`legacy-refactor` の設計文書は `## 目指す姿` を読む） |
 | `## Test plan` | 設計の段階で確かめたこと |
-| `## 画面モック` | 手で書かない。画面を変える設計では `ndf records design mock` が設計文書の「画面モック」のセクションから作り、PNG を画像で載せる |
+| `## 画面モック` | 画面を変える設計だけに置く。設計文書の「画面モック」のセクションの PNG を画像で載せる |
 
-**画面を変える設計 PR では、承認を求める前に `ndf records design mock --pr <番号> --issue <番号>` を打つ**（工程のプランで
-進めるときはステップ `design-mock` が打つ）。PR の本文の `## 画面モック` のセクションだけを、PR の今の head のコミットの
-PNG を指す画像で置き換え、ほかのセクションは変えない。push で head が変わるたびに実行する。結果が `check_failed` なら
-不足を直して push し直す。画面モックの作り方は `design` の [screen-mock.md](../design/references/screen-mock.md) にある。
+**画面を変える設計 PR では、承認を求める前に `## 画面モック` のセクションを書く。** 画像は、PR の今の head のコミットの PNG
+（`../blob/<head の sha>/<パス>?raw=true`）を指す。push で head が変わったら指し直す。画面モックの作り方は `design` の
+[screen-mock.md](../design/references/screen-mock.md) にある。
 
 **設計文書が 2 本以上あるときは、Summary に設計文書を、ディレクトリ名の最初の課題番号の昇順に並べる。** 根本原因が共通で
 複数の課題を 1 本にまとめた設計文書（`issues/<番号1>-<番号2>/design.md`）は、ディレクトリ名の最初の番号で並べる。同じ Pull Request を

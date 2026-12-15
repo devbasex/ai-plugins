@@ -104,19 +104,6 @@ def test_a_version_number_passes_when_the_version_number_is_required():
     assert checked.outputs == {"delivery": DELIVERY, "product_version": "11.0.0"} and checked.missing == ()
 
 
-@pytest.mark.parametrize("value", ["main\nabc1234", "a\r", "", "  "])
-def test_a_multi_line_or_blank_distribution_id_is_a_gap_even_without_the_version_number(value):
-    checked = worker_outcome.require_outputs(_release(value), RELEASE)
-    assert checked.outputs is None and checked.missing == ("product_version",)
-
-
-def test_a_delivery_that_does_not_fit_the_context_is_a_gap():
-    # 結果 JSON の $defs/outputs は delivery をオブジェクトとしか見ない。後の工程が読む文脈の形（versioned が要る）でも確かめる
-    report = {"status": "ok", "outputs": {"delivery": {"kind": "manual"}, "product_version": "1.0.0"}}
-    checked = worker_outcome.require_outputs(report, RELEASE)
-    assert checked.outputs is None and checked.missing == ("delivery",)
-
-
 # --- #4513 の U3: 判断を求めた結果は、確かめを通った値を渡し、通らなかった名前を metrics.missing_outputs に載せる ---------------
 
 
@@ -137,7 +124,7 @@ def test_a_gate_report_with_every_value_hands_them_on_without_missing_names(tmp_
     [
         ({"delivery": DELIVERY}, False, {"delivery": DELIVERY}, ("product_version",)),
         ({"delivery": DELIVERY, "product_version": "ndf v11.0.0"}, True, {"delivery": DELIVERY}, ("product_version",)),
-        ({"delivery": {"kind": "manual"}, "product_version": "1.2.3"}, True, {"product_version": "1.2.3"}, ("delivery",)),
+        ({"delivery": "manual", "product_version": "1.2.3"}, True, {"product_version": "1.2.3"}, ("delivery",)),
         (None, False, None, ("delivery", "product_version")),
     ],
 )
@@ -146,24 +133,3 @@ def test_a_gate_report_stays_gate_and_names_the_values_that_did_not_pass(tmp_pat
     assert "gaps" not in checked.report and checked.outputs == kept and checked.missing == missing
     got = worker_outcome.checked_outcome("release", tmp_path / "r.json", checked, [], {"attempts": 1})
     assert got["status"] == "gate" and got["metrics"]["missing_outputs"] == list(missing) and result.errors(got) == []
-
-
-# --- 無くても欠けにしない outputs（#5418） ---
-
-RETRO = "https://github.com/o/r/pull/8#issuecomment-11"
-
-
-@pytest.mark.parametrize("kind", ["impl", "document-rebuild"])
-def test_a_work_without_the_field_and_an_unknown_work_have_no_optional_outputs(kind):
-    assert worker_outcome.optional_outputs(kind) == ()
-
-
-def test_an_optional_output_is_handed_on_when_written_and_is_no_gap_when_absent():
-    optional = worker_outcome.optional_outputs("retrospective")
-    assert optional == ("retro_url",)
-    absent, outputs, _ = worker_outcome.require_outputs({"status": "ok", "summary": "済んだ"}, [], optional=optional)
-    assert "gaps" not in absent and outputs is None
-    _, outputs, _ = worker_outcome.require_outputs({"status": "ok", "outputs": {"retro_url": RETRO}}, [], optional=optional)
-    assert outputs == {"retro_url": RETRO}
-    checked, outputs, _ = worker_outcome.require_outputs({"status": "ok", "outputs": {"retro_url": "x y"}}, [], optional=optional)
-    assert outputs is None and [g["name"] for g in checked["gaps"]] == ["retro_url"]

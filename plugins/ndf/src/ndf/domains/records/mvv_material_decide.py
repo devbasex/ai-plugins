@@ -19,8 +19,7 @@ from typing import Any, Optional
 import unidiff
 
 from ndf import contracts
-from ndf.progress.gate.checks import Changed, MvvFacts, sections
-from ndf.progress.model import hold_checked
+from ndf.domains.records.mvv_checks import Changed, MvvFacts, hold_checked, sections
 
 # ステップの結果の区分（「テスト」のセクションの列）
 PASSED, FAILED, BRANCHED = "通った", "落ちた", "分岐した"
@@ -32,7 +31,7 @@ OUTPUT_LINES = 20
 # 失敗の種類 → PR のコメントと承認資料へ載せてよい定型文（contracts/data/mvv-stop-reasons.json。#3959）。例外の全文は手元の
 # 診断の記録（mvv-gate-failures.jsonl）にだけ残し、文には記録の識別子を添える（mvv_gate.failure_text）
 STOP_REASONS: dict[str, str] = contracts.load_json("data/mvv-stop-reasons.json")["reasons"]
-# 保留を確かめていない判定（`holds` が null か保留がある）が省けると書かないときに why へ足す理由（`model.hold_checked`）
+# 保留を確かめていない判定（`holds` が null か保留がある）が省けると書かないときに why へ足す理由（`mvv_checks.hold_checked`）
 HOLDS_UNCHECKED = "レビューの保留を確かめていないため、承認ゲートを省かない"
 
 
@@ -203,7 +202,7 @@ def gate_outcome(
 
     `holds` はレビューの保留（読まなかったら None）で、キーは常に置く。`noted` は今回のコメントを書いたか（既定は偽。書けたら
     `mvv_gate._recorded` が置き換える）。
-    `skip` は、進行の側（`model.mvv_skip`）と同じく `hold_checked` が真のときだけ立てる。保留を確かめずに省けると渡されたら、
+    `skip` は、`hold_checked` が真のときだけ立てる。保留を確かめずに省けると渡されたら、
     偽にして `HOLDS_UNCHECKED` を why に足す（出力の skip と、進行が承認ゲートを省くかを一致させる。#3959）。
     """
     held = verdict if isinstance(verdict, dict) else None

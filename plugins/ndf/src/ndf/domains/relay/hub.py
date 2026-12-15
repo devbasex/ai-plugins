@@ -26,7 +26,6 @@
   起動の途中のこともあるので、記録を短く待ってから判定する（`registry.for_mix`。#4575 の決定 7）
 - 登録簿に行が無いか席が空の続きの起動は、`items` に `{"refusal": "no-seat", "name"}` を載せて断る。頼む側は起動の許可を通して
   `--seated` を外し、許可が数えた `--held` を渡して打ち直す（#4575 の決定 6）。席が空でも役か計画が要求と違う行は項目なしで断る
-- 再起動の結果に、待ちを抱えた実行の一覧（`ndf plan pending`）を載せる（docs/specifications/ndf-rebuild.md の決定 86）
 - リクエストには頼んだ側の導入（プラグインの根とバージョン）を載せ、起動・再起動はリレーハブ自身ではなくその導入の
   `bin/ndf` とバージョンで行う（#3909。更新前に起動したコマンドがリレーハブでも、新しい導入を選んだ頼みを旧版で起動しない）。
   受付箱は導入を読まない旧版の `requests/` と分け（`REQUESTS_DIR`）、旧版のリレーハブには新しいリクエストを見せない
@@ -40,7 +39,7 @@ import json
 import os
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, NamedTuple, Optional, Union
 
@@ -115,7 +114,6 @@ class Context:
     # 止めたラッパーが使用率の取得の途中なら、始めた認証の保存（POST の応答と登録の排他の待ち）を終えてから終わる。
     # `stop` はその最長（`account_files.refresh_hold`）を `stop_wait` に足して待つ（#5215）
     save_wait: float = 0.0
-    pending: Callable[[], Mapping[str, Any]] = field(default=lambda: {"runs": [], "note": ""})
     sleep: Callable[[float], None] = time.sleep
     monotonic: Callable[[], float] = time.monotonic
     # 要求に載った頼む側の上限（マシンの設定が無いときに使う。`requester` が載せる）
@@ -348,7 +346,7 @@ def _spawn_admitted(
     if not replacing and req.get("held_unknown") is True and name in entries:
         # 断った後に耐久ワークフローがレーンを起動し直しうるので、restart だけを案内しない（PR 5137 の r5-6）
         why = (
-            f"{name} は登録簿にあり、実行中の行を持つレーンか確かめられない。作業を続けるなら計画の再開の手順（`ndf lanes`）を使う。"
+            f"{name} は登録簿にあり、実行中の行を持つレーンか確かめられない。"
             f"登録時の引数で起動し直すなら、対象を確かめて `ndf relay restart {name}`。動いている作業を打ち切るなら、先に利用者の承認を得る"
         )
         return Outcome(False, why, "refused")
@@ -440,7 +438,7 @@ def _seated_ok(entries: Mapping[str, Mapping[str, Any]], name: str, seat: str, r
         asked = {k: req.get(k) for k in differs}
         return Outcome(False, f"{name} の登録は席が空で、役割・計画 {differs} が要求 {asked} と違う。{check}", "refused")
     items = [{"refusal": named_cap.NO_SEAT, "name": name}]
-    why = f"{name} の登録に席 {seat} が無い（登録が無いか席が空）。上限の判定を伴う続きの起動は、計画の起動の経路（`ndf lanes run`）が打ち直す"
+    why = f"{name} の登録に席 {seat} が無い（登録が無いか席が空）。`ndf relay spawn` で起動し直す"
     return Outcome(False, why, "refused", items)
 
 
@@ -480,7 +478,6 @@ def restart(ctx: Context, req: Mapping[str, Any]) -> Outcome:
     env = _checked_env(ctx, name, entry)
     if isinstance(env, Outcome):
         return env
-    pending = ctx.pending()
     unstopped = _await_exit(ctx, name, target)
     if unstopped is not None:
         return unstopped
@@ -488,7 +485,7 @@ def restart(ctx: Context, req: Mapping[str, Any]) -> Outcome:
     got = _launch(ctx, name, entry, env)
     entries[name] = entry
     registry.save_registry(hub_dir(ctx.state_dir), entries)
-    return _with_pending(got, pending)
+    return got
 
 
 def _checked_env(ctx: Context, name: str, entry: Mapping[str, Any]) -> "dict[str, str] | Outcome":
@@ -523,16 +520,6 @@ def _refused(d: hub_decide.Decision, cause: str) -> Optional[Outcome]:
     return None if d.ok else Outcome(False, d.reason, cause)
 
 
-def _with_pending(got: Outcome, pending: Mapping[str, Any]) -> Outcome:
-    """再起動の結果へ、待ちを抱えた実行の件数（読めなければその理由）と一覧を足す。"""
-    note = pending.get("note")
-    if note:
-        summary = f"{got.summary}。待ちの一覧を読めない: {note}"
-    else:
-        summary = f"{got.summary}。待ちを抱えた実行 {len(pending.get('runs') or [])} 件"  # noqa: NDF501 外部コマンド: 読めなかった一覧は空
-    return Outcome(got.ok, summary, got.cause, [*got.items, {"pending": pending.get("runs")}])
-
-
 def stop(ctx: Context, name: str) -> Outcome:
     """tmux のセッションを止め、ラッパーの錠が空くまで待つ（上限は `stop_wait` と認証の保存の最長 `save_wait` の和）。"""
     lock = registry.wrapper_dir(ctx.state_dir, name) / registry.LOCK_FILE
@@ -548,7 +535,7 @@ def stop(ctx: Context, name: str) -> Outcome:
 def spawn_env(environ: Mapping[str, str], state_dir: Path, name: str, entry: Mapping[str, Any]) -> dict[str, str]:
     """名前つきのラッパーへ渡す環境（子のセッションの環境に、名前・役割・計画の名前を足す）。
 
-    計画の名前（`NDF_RELAY_PLAN`）があれば、ラッパーは子の質問を計画のリクエストとして載せる（`lane_question`。#3035）。
+    計画の名前（`NDF_RELAY_PLAN`）があれば、ラッパーは子の質問を計画のリクエストとして載せる（#3035）。
     `NDF_RELAY_SPIN` は無くても空文字で入れる。tmux の `new-session` は渡した名前だけを `-e` で上書きするので、
     落とすと既存の tmux サーバーのグローバル環境に残る値を後継が読み、事前の確かめと食い違う（#3864 の決定 13）。
     """

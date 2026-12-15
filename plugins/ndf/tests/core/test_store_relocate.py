@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import fcntl
-import json
 import os
 import shutil
 import sqlite3
@@ -12,9 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from ndf.core import durable, store_relocate
+from ndf.core import store_relocate
 from ndf.core import durable_locks as locks
-from ndf.progress import model, store
 
 SPRINT = ("sprint", "devbasex/ai-plugins", "4244-r1")
 
@@ -32,17 +30,6 @@ def dirs(tmp_path):
     var_dir.mkdir(parents=True)
     (var_dir / ".gitignore").write_text("*\n")
     return legacy, var_dir
-
-
-@durable.workflow
-def _old_move_waiting() -> None:
-    """移し替えの前に待ちのまま残る耐久ワークフロー（遅らせてキューへ入れるので、テストの間は流れない）。"""
-
-
-def _leave_a_pending_run(state: Path) -> None:
-    with durable.session(state, "sprint-4244"):
-        durable.enqueue(durable.queue("legacy-move"), _old_move_waiting, "wf-sprint-4244", delay_seconds=3600)
-    durable.release_store(state)
 
 
 def _write(path: Path, text: str) -> Path:
@@ -77,53 +64,6 @@ def _old_state(legacy: Path) -> Path:
     _db(state / "dbos" / "run-1.sqlite", ["c"])
     _write(state / "progress-work" / "x" / "values.json", '{"n": 1}')
     return state
-
-
-def _read_machine(state: Path) -> tuple:
-    durable.prepare_store(state)
-    try:
-        with store.open_store(store.default_url(state), state) as opened, store.transaction(opened) as conn:
-            tid = model.machine_id(*SPRINT)
-            return store.read_machine(conn, tid)["name"], store.read_events(conn, tid)
-    finally:
-        durable.release_store(state)
-
-
-def _pending_runs(state: Path) -> list[tuple]:
-    return [(r.workflow_id, r.status, r.run_name) for r in durable.pending(state)]
-
-
-def test_a_running_sprint_reads_the_same_after_the_move_and_can_go_on(dirs):
-    legacy, var_dir = dirs
-    state = legacy / "state"
-    durable.prepare_store(state)
-    with store.open_store(store.default_url(state), state) as opened, store.transaction(opened) as conn:
-        store.create_machine(conn, SPRINT, None, {"stages": []}, [])
-    durable.release_store(state)
-    _leave_a_pending_run(state)
-    before = _read_machine(state), _pending_runs(state)
-    assert before[1]  # 途中の耐久ワークフローがある
-    assert store_relocate.pending(legacy)
-
-    assert store_relocate.migrate(legacy, var_dir) == ("state",)
-
-    new = var_dir / "state"
-    assert (_read_machine(new), _pending_runs(new)) == before
-    assert store_relocate.moved(legacy) and not store_relocate.pending(legacy)
-    marker = json.loads((state / "format.json").read_text())
-    assert marker == {"format": 100, "moved_to": str(new.resolve())}
-    assert os.listdir(state) == ["format.json"]
-    assert not list(legacy.glob("*.removing")) and not list(var_dir.glob("*.migrating"))
-    # 前のバージョンは目印の番号で止まり、旧位置に保存先を作り直せない
-    with pytest.raises(durable.StoreFormatNewer):
-        durable.prepare_store(state)
-    # 次の工程へ進められる（移した先へ書ける）
-    durable.prepare_store(new)
-    try:
-        with store.open_store(store.default_url(new), new) as opened, store.transaction(opened) as conn:
-            store.create_machine(conn, ("sprint", SPRINT[1], "next"), None, None, [])
-    finally:
-        durable.release_store(new)
 
 
 def test_all_four_targets_move_with_the_same_contents_and_report_one_line(dirs, capsys):

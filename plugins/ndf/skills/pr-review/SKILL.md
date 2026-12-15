@@ -158,7 +158,7 @@ Claude 自身がレビューする（第二引数なし）:
 
 1. **対象と差分を読む。** PR モードは `gh pr view <番号> --json number,title,body,baseRefName,headRefName,author,files` と
    `gh pr diff <番号>`、既存のレビューとコメントは `gh pr view <番号> --comments` で読む。`--branch` は
-   `git diff origin/<ベースブランチ>...HEAD` を読む。受け入れ条件は、本文の課題の番号から `ndf records requirements show --issue <番号>` で要求仕様書を読む（Issue の本文は報告で、受け入れ条件を持たない。要求仕様書を持たない `legacy-refactor` だけは PR の本文から読む）
+   `git diff origin/<ベースブランチ>...HEAD` を読む。受け入れ条件は、本文の課題の番号から要求仕様書 `issues/<番号>/requirements.md` を読む（Issue の本文は報告で、受け入れ条件を持たない。要求仕様書を持たない `legacy-refactor` だけは PR の本文から読む）
 2. **「観点」で第 1 ステップ → 第 2 ステップの順に見る。** 第 1 ステップで満たさない項目が出たら、第 2 ステップは同じ箇所を
    直すときに一緒に直すものだけに絞る。未解決のスレッドと同じ趣旨の指摘は出さない。指摘は「指摘の振り分け」の形で
    重要度の高いものから並べ、良い点は列挙しない

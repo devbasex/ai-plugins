@@ -81,7 +81,6 @@ class GateArgs:
     no_doc_fix: bool
     state_dir: Path
     cwd: Path
-    inputs: Mapping[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -241,13 +240,10 @@ def fix_head(run: Run) -> None:
 
 
 def _input_pr(args: GateArgs) -> Optional[int]:
-    """リリースのゲートは工程の入力の `pr`（スプリントの PR）。設計は作業場所のブランチの PR（None を返す）。"""
+    """`--pr` を省いたときの PR。設計は作業場所のブランチの PR（None を返す）。リリースは止める。"""
     if args.gate != RELEASE:
         return None
-    pr = args.inputs["pr"] if "pr" in args.inputs else None
-    if not isinstance(pr, int):
-        raise Precondition("工程の入力にスプリントの PR の番号（pr）が無い。--pr で渡す")
-    return pr
+    raise Precondition("リリースのゲートには、承認する PR の番号を --pr で渡す")
 
 
 def same_tree(run: Run) -> None:
@@ -451,16 +447,14 @@ def _plan_doc(run: Run, plan: Plan, rows: Sequence[Mapping[str, Any]], path: str
 
 
 def write_facts(run: Run) -> Path:
-    """素材のファイル（PR の URL・題・ベースと head・変更量・直前の MVV 判定）を書く（設計書の「承認資料を書く」）。"""
+    """素材のファイル（PR の URL・題・ベースと head・変更量）を書く（設計書の「承認資料を書く」）。"""
     pr = run.pr
-    mvv = run.args.inputs["mvv_gate"] if "mvv_gate" in run.args.inputs else None
     facts = {
         "url": pr.url,
         "title": pr.title,
         "base": pr.base_ref,
         "head": pr.head_sha,
         "changes": {"commits": pr.commits, "files": pr.files, "additions": pr.additions, "deletions": pr.deletions},
-        "mvv_gate": mvv if isinstance(mvv, Mapping) else "MVV なし",
     }
     return _put_file(run.state(FACTS_FILE), json.dumps(facts, ensure_ascii=False, indent=2) + "\n")
 

@@ -37,7 +37,7 @@ from ndf.identity import FORMAT_FILE
 T = TypeVar("T")
 
 # 旧位置の名前。定数 1 つずつの代入にしないのは、検査 const-fact が同じ文字列の別の語彙（`state` など）と同じ事実に数えるため。
-# DB の名前は上の層（`progress.store`）が持ち、core からは読めない。`state/` の直下の、NDF が開いて使うステートマシンの DB である
+# DB は `state/` の直下の、前のバージョンの NDF が使ったステートマシンの DB である
 STATE, REGISTRY, TRASH, PROGRESS_DB = "state", "worktree-registry.json", "worktree-trash", "progress.sqlite"
 # 移す対象（旧位置の直下の名前。移し先でも同じ名前）
 TARGETS = (STATE, REGISTRY, TRASH, "release-record")

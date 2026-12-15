@@ -40,7 +40,7 @@
 - `scope.aggregate_only` が `true` の行だけを読む。`false` の行と、`scope` の無い行は読まず、`skipped_aspects` に理由を書く
 - 設定が無ければ利用の記録を何も読まない
 - コマンドは調べる側が打ち（期間 `scope.days` は環境変数 `NDF_USAGE_DAYS` で渡す）、`scope.mask`（正規表現。当たった所を
-  `***` にする）と秘密の伏せ字（`secret_redact`）を通した出力だけを調査へ渡す。調査の supervisor は読み先へ自分でつながず、
+  `***` にする）と秘密の伏せ字（`secret_redact`）を通した出力だけを調査へ渡す。調査の担当は読み先へ自分でつながず、
   手元を読む項目には Web の Tool を、Web を読む項目には手元を読む Tool を渡さない
 - 読み先の認証は人が済ませる。NDF は認証の設定をしない
 

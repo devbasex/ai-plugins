@@ -51,17 +51,6 @@ def pick_values(layer: str, name: str, *, cwd: Path, **request: Any) -> Optional
     return None if launch_chooser is None else launch_chooser.launch_choice(layer, name, cwd=cwd, **request)
 
 
-def pick_stage(layer: str, name: str) -> Optional[str]:
-    """差し込まれた処理で、層と作業の名前の工程を引く。差し込みが無いか工程の無い作業なら None。"""
-    return None if launch_chooser is None else launch_chooser.stage_of(layer, name)
-
-
-def precheck_values(*, cwd: Path, **given: Any) -> None:
-    """差し込まれた処理で、起動の前に止まる値の誤りだけを確かめる（記録を読み書きしない）。差し込みが無ければ何もしない。"""
-    if launch_chooser is not None:
-        launch_chooser.precheck(cwd=cwd, **given)
-
-
 def report_outcome(assign_id: str, quality: Optional[float], detail: dict[str, Any]) -> None:
     """差し込まれた処理の `record_outcome` で効果指標を書く。受け口が無い・書けなければ警告を出して続ける（単位は数えない）。"""
     recorder = claude.launch_recorder

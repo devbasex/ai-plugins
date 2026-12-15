@@ -12,7 +12,6 @@ import pytest
 from lock_probe import taken_by_another
 
 from ndf.core import durable
-from ndf.progress import command
 
 NOW = datetime(2026, 11, 14, 12, 0, tzinfo=UTC)
 
@@ -204,21 +203,6 @@ def test_maint_lock_without_wait_yields_none_while_held(root):
         assert first is not None
         with durable.maint_lock(root, wait=False) as second:
             assert second is None
-
-
-def test_store_root_is_shared_by_worktrees(tmp_path):
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
-    subprocess.run([*git, "init", "-q", str(repo)], check=True)
-    subprocess.run([*git, "-C", str(repo), "commit", "-q", "--allow-empty", "-m", "init"], check=True)
-    subprocess.run([*git, "-C", str(repo), "worktree", "add", "-q", str(tmp_path / "wt")], check=True)
-    (repo / "sub").mkdir()
-
-    expected = repo.resolve() / ".ndf" / "var" / "state"
-    assert command.store_root_of(repo) == expected
-    assert command.store_root_of(repo / "sub") == expected
-    assert command.store_root_of(tmp_path / "wt") == expected
 
 
 def test_a_record_read_inside_a_session_has_the_new_paths(tmp_path):

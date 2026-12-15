@@ -6,24 +6,19 @@ worker（`claude -p` の full の起動）へ渡す規則文を組み、作業�
   保存先（`pr_body_draft`。#1742）、GitHub の closing keywords を書いてよい範囲（#2005・#3129）を持つ
 - 作業種別に手順の Skill があれば（`PAUSE_SKILLS`）、SKILL.md の本文を規則文へ載せて届ける。読めなければ worker を
   起動しない（#1958）
-- copy-dup の関数の指摘を改名で通さない指示は、worker の定義 `agents/worker.md` の目印の間を起動のたびに読んで規則文へ足す
-  （`copy_dup_rule`。文のSSOTは定義の 1 か所。#5233）
+- copy-dup の関数の指摘を改名で通さない指示は、規約のファイル（`COPY_DUP_RULE`）を読んで規則文へ足す（#5233）
 - 書き手の付いた本文（Issue・PR・コメント）は、write 以上の権限を持つ書き手と確かめた本文だけをそのまま渡し、
   ほかは信用されない入力として囲って渡す。信用の区分の無い本文は信用されない側に倒す（#3364 の 3364-1）
 - 結果ファイルを書かずに応答を終えた worker は、同じ会話を `RESUMES` 回まで再起動する（`delegate`。#1734）
 - CI の修正（`ci-fix`）には、変えた定義を期待値に直書きしたテストを探して一緒に直す手順（`KIND_RULES`）を足し、
   済んだ（status が ok の）結果ファイルに探した語と見つけたテストのファイル（`search_record`）が無ければ再起動する。
   判断が要る・できなかった結果と、変えた定義が無く語を空で書いた記録は再起動しない。記録は結果 JSON に載せる（#3188）
-- 受け入れ条件の区分の記録と「確かめられなかった条件があれば ok にしない」は、条件を確かめる作業種別（`ACCEPTANCE_KINDS`）
-  にだけ手順（`ACCEPTANCE_RULES`）として渡す。リリース後と記録した条件は確かめられなかった条件に数えない（#1682）
 - 起動の設定の作業種別の指定を `launch_settings.prepared` で解き、壊れているか未承認なら起動しない（`precondition`。#1959）
 - 起動の間は子へ作業種別を環境変数 `identity.WORKER_KIND_ENV` で渡す。hook の guard はこれで worker の中の
   全体テストを止める（#3112）
 - モデルと effort は会話の最初に選び、再開でも同じ引数と環境で起動する。拒まれたら基準の組と新しい会話で 1 回だけ起動し直し、
   子ごとに値と終わり方を使用量ログの行にし、結果の `metrics.launch` に値と実際のモデルを載せる（`worker_choice`。#2944）
 - push の前に、コミットの件名と本文の closing keywords を照らし、当たれば push させない（`worker_closing`。#3129）
-- conductor がプランを書き換えるときは、前の中身をバックアップ、差分と理由をプランの進捗記録へ残す（`edit_plan`。#3111）
-- 進捗ログの注意は `state` の値だけで決め、本文の語（「止まった」など）では決めない（`needs_attention`。#1984）
 
 サブコマンド `worker`（結果 JSON を標準出力へ 1 行で出す）:
 
@@ -44,45 +39,32 @@ ndf worker collect --report <保存先>
 ndf worker closing-check --base <参照> [--cwd <作業場所>] [--ticket <番号>]... [--title <題>] [--body-file <本文>]
     `<参照>..HEAD` のコミットに closing keywords があれば refused で止める（push の前に打つ）。--ticket の番号を
     `#<番号>` だけの形で書いたコミットと PR の題・本文も止める。Redmine のリポジトリでは --ticket が必須（#5418）
-ndf worker plan-edit <plan.json> --new <新しい中身> --reason <理由> [--state-dir <保存先>]
-    プランを書き換え、バックアップ・差分・理由を残す
-ndf worker plan-edits <plan.json>... [--state-dir <保存先>]
-    プランの書き換えの記録を時刻の順に並べる
-ndf worker attention <progress.jsonl>
-    進捗ログのうち、注意の要る state の行を並べる
 """
 
 from __future__ import annotations
 
 import argparse
 import contextlib
-import difflib
 import hashlib
 import json
 import logging
-import os
 import re
 import shlex
-import shutil
 import sys
-import tempfile
 import uuid
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf import cli, identity
+from ndf import cli, contracts, identity
 from ndf.adapters import claude, claude_choice, launch_settings, run_log
-from ndf.contracts import causes, exit_codes, facts, limits, result, worker_kinds, worker_paths, writing
+from ndf.contracts import causes, exit_codes, facts, limits, result, worker_paths
 from ndf.contracts.exit_codes import OK
 from ndf.core import durable_locks, worker_append, worker_choice, worker_closing, worker_write
-from ndf.core.plan import model, runner
-from ndf.core.plan.records import PROGRESS_FILE
 from ndf.core.worker_guard import WorkerError, check_held
-from ndf.core.worker_outcome import FreshResult, Uncleared, checked_outcome, optional_outputs, require_outputs
+from ndf.core.worker_outcome import FreshResult, Uncleared, checked_outcome, require_outputs
 
 log = logging.getLogger(__name__)
 
@@ -99,25 +81,12 @@ RESULT_FILE_LINE = "結果ファイル（応答を終える前にここへ書く
 PR_BODY_DRAFT = Path("work") / "pr_body.md"
 # 作業種別 → 届ける手順の Skill（plugin の skills/<名前>/SKILL.md）
 PAUSE_SKILLS: dict[str, tuple[str, ...]] = {"fix": ("fix",), "sweep": ("fix",)}
-# 文書を書く作業が読む Skill（この作業にだけ文書の基準の本文を渡す。#4285）
-WRITING_SKILL = "document-style"
 SKILLS_DIR = "skills"
 SKILL_FILE = "SKILL.md"
-# copy-dup の関数の指摘の直し方の指示を持つ worker の定義（プラグインの根から）と、その文を囲む目印の 2 行（#5233 の決定 7）
-AGENT_FILE = Path("agents") / "worker.md"
-COPY_DUP_BEGIN = "<!-- ndf-copy-dup-worker-begin -->"
-COPY_DUP_END = "<!-- ndf-copy-dup-worker-end -->"
+# copy-dup の関数の指摘の直し方の指示（#5233 の決定 7）
+COPY_DUP_RULE = "worker/copy-dup.md"
 # 書き手の付いた本文の JSON が持つ文字列のキー（`Source` の並びの順）
 SOURCE_KEYS = ("label", "author", "association", "body")
-# プランの書き換えの記録の種類（進捗記録の event）
-PLAN_EDIT_EVENT = "plan_edit"
-# 書き換えの前のバックアップの接尾辞（`<プラン>.bak-<時刻>`）
-BACKUP_SUFFIX = ".bak-"
-# 置き換えの一時ファイルの接尾辞（`<プラン>.<一意な文字列>.tmp`）
-TMP_SUFFIX = ".tmp"
-# 進捗ログで、conductor の注意が要る state
-ATTENTION_STATES = ("failing", "stopped", "gate")
-
 
 WORK_RULES = (
     "## worker の規則",
@@ -138,24 +107,10 @@ WORK_RULES = (
     "gaps は残した作業ごとに `kind`・`name`・`reason` を空でない文字列で持つオブジェクトの配列で書く（形の違う gap は残した作業として扱われる）",
 )
 
-# 受け入れ条件を確かめる作業種別へ足す手順（#1682）。ほかの作業種別は条件を確かめるステップでないため渡さない
-ACCEPTANCE_RULES = (
-    "## 受け入れ条件の確認の手順",
-    "- 課題の受け入れ条件は要求仕様書から読む（`ndf records requirements show --issue <番号>` が条件の文と条件一覧のハッシュ値"
-    " `criteria_digest` を返す）。確かめたら、条件ごとに `ndf loop acceptance record --issue <番号> --run <実行を指す値>"
-    " --criteria-digest <条件一覧のハッシュ値>` で区分を記録する。実行を指す値は入力 `acceptance` の `--run` の値を使う。マージ前に"
-    "確かめた条件は `--pre-merge '<番号>=<テスト名か打ったコマンド>'`、リリースの後でしか確かめられない条件は `--post-release <番号>`。"
-    "要求の手動確認（マージ前）を行えなかった条件は記録せずに残し、結果ファイルの gaps に理由を書く（実装のプランは記録の無い条件が残れば完了で返さない）",
-    "- 結果ファイルの status は、確かめられなかった受け入れ条件があれば ok にしない。`--post-release` で記録した条件は"
-    "確かめられなかった条件に数えない",
-)
-# 受け入れ条件を確かめる作業種別（実装と完了判定）
-ACCEPTANCE_KINDS = ("impl", "quality-gates")
 # 期待値の直書きを探した記録のキー（結果ファイルの metrics の下。#3188）
 SEARCH_RECORD = "expectation_search"
 # 作業種別 → 規則文へ足す手順。CI の修正は、変えた定義を期待値に直書きしたテストを探して一緒に直す（#3188）
 KIND_RULES: dict[str, tuple[str, ...]] = {
-    **dict.fromkeys(ACCEPTANCE_KINDS, ACCEPTANCE_RULES),
     "ci-fix": (
         "## CI の修正の手順",
         "- 落ちたテストが期待値に持つ定義（工程の並び・定数・語の一覧など）のうち、この変更で変えたものを、作業の前のコミットとの差分から特定する",
@@ -173,10 +128,8 @@ RECORD_PROMPT = (
     "探して結果ファイルを書き直してから応答を終える"
 )
 
-
 # 報告の見出し。`collect` は行全体がこの見出しの最後の行から末尾までを返す（`## 作業の報告の補足` は選ばない）
 REPORT_HEADING = re.compile(r"^## 作業の報告[ \t]*\r?$", re.MULTILINE)
-
 
 # --- 規則文 -----------------------------------------------------------------------------------
 
@@ -237,33 +190,6 @@ def skills_section(kind: str, skills_dir: Path) -> str:
     return "\n\n".join(parts)
 
 
-def copy_dup_rule(skills_dir: Path) -> str:
-    """worker の定義（`skills_dir` の親の `agents/worker.md`）の目印の 2 行の間の文。文のSSOTは定義の 1 か所だけに置き、ここは
-    持たない（#5233 の決定 7）。読めないか目印が 1 組でなければ `WorkerError`（precondition。指示の欠けた worker を起動しない）。"""
-    path = skills_dir.parent / AGENT_FILE
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError as exc:  # ファイル: リリースの欠けは worker を起動せずに止める
-        raise WorkerError("precondition", f"worker の定義 {path} を読めない: {exc.strerror or exc}") from None
-    begins = [n for n, line in enumerate(lines) if line.strip() == COPY_DUP_BEGIN]
-    ends = [n for n, line in enumerate(lines) if line.strip() == COPY_DUP_END]
-    if len(begins) != 1 or len(ends) != 1 or ends[0] < begins[0]:
-        raise WorkerError("precondition", f"worker の定義 {path} の目印 {COPY_DUP_BEGIN}・{COPY_DUP_END} が 1 組でない")
-    return "\n".join(lines[begins[0] + 1 : ends[0]])
-
-
-def writing_section(kind: str) -> str:
-    """文書の基準のセクション。文書を書かない作業種別は空。基準が壊れていれば `WorkerError`（precondition）。"""
-    row = worker_kinds.work_kinds().get(kind, {})  # noqa: NDF502 利用者の入力: 定義に無い作業種別（sweep など）は文書を書かない
-    if WRITING_SKILL not in row.get("skills", ()):  # noqa: NDF502 利用者の入力: 定義に無い作業種別は上で空にした
-        return ""
-    try:
-        text = writing.criteria()
-        return text if row.get("distinction") else writing.without_distinction(text)  # noqa: NDF502 省けば偽の任意のキー
-    except writing.CriteriaBroken as exc:
-        raise WorkerError("precondition", str(exc)) from None
-
-
 def system_prompt(kind: str, state_dir: Path, skills_dir: Path, sources: Sequence[Source] = (), ref_prefix: str = "") -> str:
     """worker へ渡す規則文（規則・手順書・書き手の付いた本文）。
 
@@ -271,9 +197,9 @@ def system_prompt(kind: str, state_dir: Path, skills_dir: Path, sources: Sequenc
     rules = "\n".join(WORK_RULES).format(
         pr_body_draft=pr_body_draft(state_dir), state_dir=shlex.quote(str(state_dir)), ref_prefix=ref_prefix
     )
-    rules += "\n" + copy_dup_rule(skills_dir)
+    rules += "\n" + contracts.load_text(COPY_DUP_RULE).strip()
     procedure = "\n".join(KIND_RULES.get(kind, ()))  # noqa: NDF502 利用者の入力: 手順を足さない作業種別は空
-    parts = [rules, procedure, skills_section(kind, skills_dir), writing_section(kind)]
+    parts = [rules, procedure, skills_section(kind, skills_dir)]
     if sources:
         parts.append("## 書き手の付いた本文\n" + "\n\n".join(quote_source(s) for s in sources))
     return "\n\n".join(p for p in parts if p)
@@ -297,7 +223,6 @@ def sources_of(raw: Any) -> list[Source]:
 
 # --- 受け渡し ---------------------------------------------------------------------------------
 
-
 Caller = Callable[[list[str], str, float, Optional[Path], claude.LaunchOptions], claude.ClaudeReply]
 
 
@@ -311,7 +236,7 @@ class Handoff:
     """worker へ渡す作業 1 つ。`prompt` は作業の本文、`result_file` は worker が書く結果ファイル。
 
     `result_file` と `state_dir` は絶対パスで渡す（worker は `cwd` で動き、相対パスは親と別の場所を指す）。
-    `owned` は `ndf answer work` から委譲された（`--result-dir-id` がある）とき真にする。共有の保存先に別の利用者が置いた
+    `owned` は 呼び出し元が保存先を検証して渡した（`--result-dir-id` がある）とき真にする。共有の保存先に別の利用者が置いた
     結果ファイルを、worker が完了した結果として受けないためである（worker の `ndf contracts emit --out` は私有で書く）。
     """
 
@@ -474,123 +399,6 @@ def _resume_until_written(
     out.detail = _stopped_detail(handoff, wd)
 
 
-# --- プランの書き換え -------------------------------------------------------------------------
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
-def _plan_state_dir(plan: Path, state_dir: Optional[str]) -> Path:
-    """プランの状態の保存先（`ndf plan next` と同じ決め方）。"""
-    return runner.state_dir_of(plan, state_dir, Path.cwd())
-
-
-def _new_text(new: Path) -> str:
-    try:
-        model.load(new)
-        return new.read_text(encoding="utf-8")
-    except model.PlanError as exc:
-        raise WorkerError("invalid", f"新しいプランを使えない: {exc}") from None
-
-
-def _backup_path(plan: Path, at: str) -> Path:
-    """バックアップの保存先 `<プラン>.bak-<時刻>`。同じ時刻のバックアップが既にあれば `-<番号>` を足して上書きしない。
-
-    呼び手はプランのロックを持つ（ロックの中で採番とバックアップの書き込みを続けて行う）。
-    """
-    stem = plan.name + BACKUP_SUFFIX + re.sub(r"[^0-9A-Za-z]", "", at)
-    backup, number = plan.with_name(stem), 1
-    while backup.exists():
-        backup, number = plan.with_name(f"{stem}-{number}"), number + 1
-    return backup
-
-
-def _replace_plan(plan: Path, text: str, at: str) -> Path:
-    """前の中身をバックアップ（`_backup_path`）、一時ファイルを経てプランを `text` へ置き換える。バックアップのパスを返す。
-
-    一時ファイルは同じディレクトリに一意な名前で排他的に作る（`tempfile.mkstemp`）。既存の同名のファイルや
-    シンボリックリンクの先を書き換えない。
-    """
-    backup = _backup_path(plan, at)
-    shutil.copy2(plan, backup)
-    fd, name = tempfile.mkstemp(dir=plan.parent, prefix=plan.name + ".", suffix=TMP_SUFFIX)
-    tmp = Path(name)
-    with os.fdopen(fd, "w", encoding="utf-8") as out:
-        out.write(text)
-    shutil.copymode(plan, tmp)
-    os.replace(tmp, plan)
-    return backup
-
-
-def _append_plan_edit(state_dir: Path, row: Mapping[str, Any]) -> None:
-    """プランの書き換えの記録を進捗記録へ 1 行足す。"""
-    state_dir.mkdir(parents=True, exist_ok=True)
-    with (state_dir / PROGRESS_FILE).open("a", encoding="utf-8") as fh:
-        fh.write(result.dumps_line(row) + "\n")
-
-
-def edit_plan(plan: Path, new: Path, reason: str, state_dir: Path, now: Optional[str] = None) -> Optional[dict[str, Any]]:
-    """プランを `new` の中身へ置き換え、前の中身をバックアップ、差分と理由と時刻を進捗記録へ 1 行足す。
-
-    理由が空・新しい中身がプランの形を通らなければ何も書かずに `WorkerError`（invalid）。同じプランを別の書き換えが
-    持っていれば `durable_locks.StoreInUse`。差分が無ければ何も書かずに None を返す。
-    """
-    if not reason.strip():
-        raise WorkerError("invalid", "プランを書き換える理由が空")
-    text = _new_text(new)
-    at = now or _now()
-    with durable_locks.exclusive_lock(plan.with_name(plan.name + ".lock")):
-        try:
-            old = plan.read_text(encoding="utf-8")
-        except OSError as exc:  # ファイル: 書き換える元が無ければ呼び出しの誤り
-            raise WorkerError("invalid", f"プラン {plan} を読めない: {exc.strerror or exc}") from None
-        diff = "".join(difflib.unified_diff(old.splitlines(True), text.splitlines(True), str(plan), str(new)))
-        if not diff:
-            return None
-        backup = _replace_plan(plan, text, at)
-        row = {"event": PLAN_EDIT_EVENT, "at": at, "plan": str(plan), "reason": reason, "diff": diff, "backup": str(backup)}
-        _append_plan_edit(state_dir, row)
-    return row
-
-
-def _rows(path: Path) -> list[dict[str, Any]]:
-    """進捗記録の行。無ければ空。壊れた行は読み飛ばさず `WorkerError`（invalid）。"""
-    try:
-        text = path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return []
-    rows = []
-    for number, line in enumerate(text.splitlines(), 1):
-        if not line.strip():
-            continue
-        try:
-            row = json.loads(line)
-        except json.JSONDecodeError as exc:
-            raise WorkerError("invalid", f"{path} の {number} 行目が JSON でない: {exc}") from None
-        if not isinstance(row, dict):
-            raise WorkerError("invalid", f"{path} の {number} 行目が JSON のオブジェクトでない")
-        rows.append(row)
-    return rows
-
-
-def list_edits(progress_files: Iterable[Path]) -> list[dict[str, Any]]:
-    """進捗記録の各ファイルから、プランの書き換えの記録を時刻の順に集める。"""
-    found = [r for path in progress_files for r in _rows(path) if r.get("event") == PLAN_EDIT_EVENT]
-    untimed = [r for r in found if not isinstance(r.get("at"), str)]
-    if untimed:
-        raise WorkerError("invalid", f"時刻（at）の無いプランの書き換えの記録がある: {untimed[0]!r}")
-    return sorted(found, key=lambda r: r["at"])
-
-
-# --- 進捗ログ -------------------------------------------------------------------------------
-
-
-def needs_attention(row: Mapping[str, Any]) -> bool:
-    """進捗ログの 1 行が conductor の注意を要るか。`state` の値だけで決め、本文（text）の語は見ない（#1984）。"""
-    return row.get("state") in ATTENTION_STATES
-
-
 # --- サブコマンド -----------------------------------------------------------------------------------
 
 
@@ -634,7 +442,7 @@ def _result_dir(raw: str, held: Optional[str] = None) -> Iterator[tuple[worker_p
     生の引数がディレクトリを指す形（末尾の `/`・`/.`・`/..`。`Path` はこれを落とす）か、保存先を開けなければ、
     起動せずに `WorkerError`（invalid）。解くときに開いた記述子をそのまま使うので（`worker_paths.open_resolved`）、
     解いてから起動前の削除までに保存先を別の実ディレクトリへ差し替えられても、差し替え先の同名のファイルを消さない。
-    `held`（`--result-dir-id` の `<st_dev>:<st_ino>`。`ndf answer work` が開いた保存先）があれば、開いた保存先と突き合わせ、
+    `held`（`--result-dir-id` の `<st_dev>:<st_ino>`。呼び出し元が開いた保存先）があれば、開いた保存先と突き合わせ、
     違えば起動せずに `WorkerError`（precondition）。起動指示を書いた保存先と別の場所の結果ファイルを扱わない。
     """
     if worker_paths.names_a_directory(raw):
@@ -659,7 +467,7 @@ def _result_dir(raw: str, held: Optional[str] = None) -> Iterator[tuple[worker_p
 def _state_dir(raw: str, held: Optional[str]) -> Path:
     """規則文に載せる保存先（PR 本文の下書きを書く場所の親）。
 
-    `held`（`--result-dir-id`。`ndf answer work` が検証した保存先）が無ければ従来どおり `Path.resolve()` で解く。あれば、
+    `held`（`--result-dir-id`。呼び出し元が検証した保存先）が無ければ従来どおり `Path.resolve()` で解く。あれば、
     `_result_dir` と同じく信頼できる祖先のリンクだけを解きながら 1 回だけ開き（`open_resolved`）、検証した保存先と同じ
     ディレクトリかを突き合わせ、開いて解いた場所を返す。名前を解き直さないので、突き合わせの後に名前を差し替えられても
     下書きは検証した保存先に書かれ、共有の領域のリンクを経ない（違えば起動せずに `WorkerError`（precondition））。
@@ -712,46 +520,9 @@ def _cmd_run(a: argparse.Namespace) -> int:
     if done.cause is not None:
         out = result.stopped(TOOL, done.cause, done.detail, items=items, metrics=metrics)
     else:
-        optional = optional_outputs(handoff.kind)
-        checked = require_outputs(report, a.require_output, version_number=a.require_version_number, optional=optional)
+        checked = require_outputs(report, a.require_output, version_number=a.require_version_number)
         out = checked_outcome(handoff.kind, handoff.result_file, checked, items, metrics)
     return result.emit(out)
-
-
-def _plan_unusable(exc: model.PlanError) -> int:
-    """プランの形を通らないことを invalid の結果 JSON にする。"""
-    return result.emit(result.stopped(TOOL, "invalid", f"プランを使えない: {exc}"))
-
-
-def _cmd_plan_edit(a: argparse.Namespace) -> int:
-    plan = Path(a.plan)
-    try:
-        state_dir = _plan_state_dir(plan, a.state_dir)
-        row = edit_plan(plan, Path(a.new), a.reason, state_dir)
-    except model.PlanError as exc:
-        return _plan_unusable(exc)
-    except durable_locks.StoreInUse as exc:
-        return result.emit(result.stopped(TOOL, exc.kind, f"プラン {plan} をほかの書き換えが持っている: {exc}"))
-    if row is None:
-        return result.emit(result.result(TOOL, OK, f"プラン {plan} は新しい中身と同じで、書き換えなかった"))
-    item = {"kind": PLAN_EDIT_EVENT, "plan": row["plan"], "at": row["at"], "backup": row["backup"]}
-    return result.emit(result.result(TOOL, OK, f"プラン {plan} を書き換えた（理由: {a.reason}）", [item]))
-
-
-def _cmd_plan_edits(a: argparse.Namespace) -> int:
-    try:
-        files = [_plan_state_dir(Path(p), a.state_dir) / PROGRESS_FILE for p in a.plans]
-    except model.PlanError as exc:
-        return _plan_unusable(exc)
-    edits = list_edits(files)
-    items = [{"kind": PLAN_EDIT_EVENT, **{k: r.get(k) for k in ("plan", "at", "reason", "diff")}} for r in edits]
-    return result.emit(result.result(TOOL, OK, f"プランの書き換えが {len(items)} 件ある", items, {"edits": len(items)}))
-
-
-def _cmd_attention(a: argparse.Namespace) -> int:
-    rows = [r for r in _rows(Path(a.progress)) if needs_attention(r)]
-    items = [{"kind": "attention", "state": r.get("state"), "at": r.get("at"), "text": r.get("text")} for r in rows]
-    return result.emit(result.result(TOOL, OK, f"注意の要る報告が {len(items)} 件ある", items, {"attention": len(items)}))
 
 
 def _paths_of(directory: str, name: str, *, resolve: bool = True) -> tuple[worker_paths.ReportPaths, Optional[worker_paths.Origin]]:
@@ -872,38 +643,16 @@ def _add_run(sub: Any) -> None:
     for name in ("--sources", "--unit", "--mode"):  # --unit は値を選ぶ割り付けの単位（省けば NDF_UNIT_ID）、--mode は工程のモード（#2944）
         rn.add_argument(name)
     rn.add_argument("--timeout", type=float)
-    # 結果ファイルの保存先の <st_dev>:<st_ino>（`ndf answer work` が開いた保存先。開き直した保存先と突き合わせる）
+    # 結果ファイルの保存先の <st_dev>:<st_ino>（呼び出し元が開いた保存先。開き直した保存先と突き合わせる）
     rn.add_argument("--result-dir-id")
-    # 結果ファイルの outputs に必ず入れる名前（`ndf answer work` が作業の定義の outputs から渡す。#3908）
+    # 結果ファイルの outputs に必ず入れる名前（呼び出し元が渡す。#3908）
     rn.add_argument("--require-output", action="append", default=[])
-    rn.add_argument("--require-version-number", action="store_true")  # product_version の形（`ndf answer work` が決める。#4513）
+    rn.add_argument("--require-version-number", action="store_true")  # product_version の形（呼び出し元が決める。#4513）
     rn.set_defaults(fn=_cmd_run)
 
 
 def _add_closing(sub: Any) -> None:
     worker_closing.add_closing(sub, partial(worker_closing.cmd_closing, tool=TOOL))
-
-
-def _add_plan_edit(sub: Any) -> None:
-    pe = sub.add_parser("plan-edit", help="プランを書き換え、バックアップ・差分・理由を残す")
-    pe.add_argument("plan")
-    pe.add_argument("--new", required=True)
-    pe.add_argument("--reason", required=True)
-    pe.add_argument("--state-dir")
-    pe.set_defaults(fn=_cmd_plan_edit)
-
-
-def _add_plan_edits(sub: Any) -> None:
-    pl = sub.add_parser("plan-edits", help="プランの書き換えの記録を並べる")
-    pl.add_argument("plans", nargs="+")
-    pl.add_argument("--state-dir")
-    pl.set_defaults(fn=_cmd_plan_edits)
-
-
-def _add_attention(sub: Any) -> None:
-    at = sub.add_parser("attention", help="進捗ログのうち注意の要る行を並べる")
-    at.add_argument("progress")
-    at.set_defaults(fn=_cmd_attention)
 
 
 def _add_prepare(sub: Any) -> None:
@@ -934,7 +683,7 @@ def _add_collect(sub: Any) -> None:
 
 
 # サブコマンドの解析器を足す関数（`ndf worker <サブコマンド>` の並び）
-ADDERS = (_add_run, _add_prepare, _add_append, _add_draft, _add_collect, _add_closing, _add_plan_edit, _add_plan_edits, _add_attention)
+ADDERS = (_add_run, _add_prepare, _add_append, _add_draft, _add_collect, _add_closing)
 
 
 def _parser() -> argparse.ArgumentParser:

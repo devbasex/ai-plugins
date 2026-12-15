@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import os
-import types
 from collections.abc import Callable
-from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
@@ -15,8 +13,6 @@ from ndf.core import durable
 from ndf.domains.crossreview import store as cr_store
 from ndf.domains.crossreview import threads
 from ndf.domains.relay import account_files, account_login, account_sync
-from ndf.progress import model
-from ndf.progress import run as progress_run
 
 
 class FakeTime:
@@ -103,39 +99,6 @@ def test_prepare_store_does_not_retry_other_stops(monkeypatch: pytest.MonkeyPatc
 
 
 # --- progress/run.py の _work_lock -------------------------------------------------------------------
-
-
-def _work_lock_with(monkeypatch: pytest.MonkeyPatch, refusals: int) -> tuple[bool, list[float], int]:
-    calls = []
-
-    def run_lock(st: object, machine_id: str) -> object:
-        calls.append(machine_id)
-        if len(calls) <= refusals:
-            raise model.Refused("busy")
-        return nullcontext()
-
-    monkeypatch.setattr(progress_run.store, "run_lock", run_lock)
-    sleeps: list[float] = []
-    with progress_run.ExitStack() as stack:
-        got = progress_run._work_lock(stack, types.SimpleNamespace(), "m1", sleeps.append)
-    return got, sleeps, len(calls)
-
-
-def _work_lock_tries() -> tuple[float, int]:
-    interval = limits.value(progress_run.LOCK_POLL, "interval")
-    return interval, max(1, int(limits.value(progress_run.WAIT_POLL, "interval") / interval))
-
-
-def test_work_lock_retries_at_the_poll_interval(monkeypatch: pytest.MonkeyPatch) -> None:
-    interval, _ = _work_lock_tries()
-    assert _work_lock_with(monkeypatch, 2) == (True, [interval, interval], 3)
-
-
-def test_work_lock_gives_up_after_the_tries(monkeypatch: pytest.MonkeyPatch) -> None:
-    interval, tries = _work_lock_tries()
-    got, sleeps, calls = _work_lock_with(monkeypatch, tries)
-    assert (got, calls) == (False, tries)
-    assert set(sleeps) <= {interval} and len(sleeps) >= tries - 1
 
 
 # --- domains/crossreview/threads.py の patient ---------------------------------------------------------

@@ -7,13 +7,9 @@
     ndf relay spawn [--name <名前>] [--replace --seat <席> [--seated] [--if-absent] [--held <名前>]... [--standby <名前>]...] [--cwd <dir>] [--role <役割>] [--plan <計画>] [-- <claude の引数>]
     ndf relay cap [--named <数> | --clear]                    # 同時に動かす数の上限（マシンの設定。#3989）
     ndf relay restart <名前> | stop <名前> | stop --all | ls   # リレーハブへのリクエストと一覧
-                                                              # （spawn は --replace なしのとき、restart は常に、実行中の行を
-                                                              # 持つレーンの名前を ndf lanes seats で読んで held に載せる。#4044）
     ndf relay notice                                          # カットポイントのアナウンス（ラッパーの直接の子か）
     ndf relay context resolve | record | calibrate | report   # 文脈の切り替えの 2 つの値・判定の記録・見込み・作業ごとの集計
     ndf relay cache report [--since <日時>]                   # 起床の記録の集計（#4068）
-    ndf relay pending                                         # 再起動の前に載せる、待ちを抱えた実行の一覧
-                                                              # （docs/specifications/ndf-rebuild.md の決定 86）
     ndf relay mark <session_id>                               # 子へ入力を送る前に中継のマーカーを立てる
                                                               # （docs/specifications/ndf-rebuild.md の決定 92）
     ndf relay decide < セグメントの状態の JSON                       # セグメントを切り替えるかの判断（#2962）
@@ -37,14 +33,13 @@ import time
 import tty
 import uuid
 from pathlib import Path
-from typing import Any, Callable, Mapping, Optional, Sequence
+from typing import Any, Callable, Mapping, Optional
 
 from ndf import cli, identity
 from ndf.adapters import cli_floor
 from ndf.adapters.claude import CLAUDE
 from ndf.contracts import causes, limits, named_cap, result
 from ndf.core import actors, places
-from ndf.core import durable_locks
 from ndf.domains.relay import (
     account_choice,
     account_decide,
@@ -56,13 +51,10 @@ from ndf.domains.relay import (
     claude_args,
     context_thresholds,
     hub,
-    lane_question,
     markers,
     notice,
-    pending,
     plugin_update,
     registry,
-    seats,
     session_env,
     signals,
     signals_attempts,
@@ -88,7 +80,6 @@ COMMANDS = {
     "stop": "名前つきのラッパーを止める（--all ですべて）",
     "ls": "名前つきのラッパーの一覧と状態",
     "cap": "同時に動かすラッパーとレーンの数の上限（マシンの設定）を出す・書く（--named）・消す（--clear）",
-    "pending": "再起動の前に、待ちを抱えた実行の一覧を出す",
     "answer": "名前つきのラッパーで開いている質問へ回答の 1 行を渡し、ラッパーが会話へ入力するのを待つ",
     "denials-reset": "名前つきのラッパーで、レーンが自分で決めた区分の無い質問の拒否の通算を 0 に戻す",
     "mark": "子へ入力を送る前に中継のマーカーを立てる",
@@ -106,17 +97,6 @@ AGAIN_INVALID = (
 
 def plugin_version(root: Path) -> str:
     return str(identity.read_manifest(root)["version"])
-
-
-def _pending_read(root: Path) -> pending.Pending:
-    return pending.read(root, limits.seconds("relay.pending"))
-
-
-def _pending() -> int:
-    got = _pending_read(identity.load().root)
-    summary = f"待ちを抱えた実行: {len(got.runs)} 件" if got.runs is not None else got.note
-    warnings = [got.note] if got.note else None
-    return result.emit(result.result(TOOL, result.OK, summary, items=got.runs or [], warnings=warnings))  # noqa: NDF501 外部コマンド: 読めなかった一覧は空
 
 
 def _mark(session_id: str) -> int:
@@ -291,71 +271,13 @@ def hub_context(environ: Mapping[str, str]) -> hub.Context:
             limits.from_env(environ, "NDF_RELAY_HUB_WAIT", "relay.hub-wait", "seconds"), limits.value("relay.hub-poll", "interval")
         ),
         save_wait=account_files.refresh_hold(),
-        pending=lambda: _pending_read(ident.root)._asdict(),
     )
 
 
-def _outcome(got: hub.Outcome, warnings: Sequence[str] = ()) -> int:
+def _outcome(got: hub.Outcome) -> int:
     if got.ok:
-        return result.emit(result.result(TOOL, result.OK, got.summary, items=got.items, warnings=list(warnings)))
-    return result.emit(result.stopped(TOOL, got.cause, got.summary, items=got.items, warnings=list(warnings)))
-
-
-def _lane_seats(ctx: hub.Context) -> tuple[Optional[list[str]], bool, list[str], list[str]]:
-    """通常の起動と再起動の要求に載せる `held`（実行中の行を持つレーンのラッパーの名前）・`held_unknown`・結果に載せる警告・`standby`
-    （そのうち待機レーンの名前。#5151）を返す（#4044）。
-
-    登録簿の一覧を `ndf lanes seats` へ渡して名前を読む。登録簿か名前を読めなければ `held` は None で、`held_unknown` は真。
-    名前を読めても、読めない計画（`metrics.unreadable`。PostgreSQL の接続先を確かめられず開かなかった計画とバージョン 1 の索引の
-    計画を含む）が残るか、その有無を読めなければ、読めた名前を `held` にし、`held_unknown` も真にする（PR 5137 の r5-1）。ハブは `held` を
-    本数に数え、`held_unknown` なら登録簿にある名前への通常の起動を断る。読めなかった理由と読めない計画は警告にする。
-    """
-    try:
-        listed = hub.listing(ctx)
-    except (registry.RegistryError, OSError) as exc:  # 停止済みのラッパーの状態ファイルが読めなくても、起動の要求は送る
-        return None, True, [f"登録簿を読めないので、実行中の行を持つレーンを数えずに判定する: {exc}"], []
-    got = seats.read(limits.seconds("relay.seats"), listed)
-    if got.names is None:
-        return None, True, [got.note], []
-    warnings = []
-    if got.legacy is None:
-        warnings.append("サブコマンド lanes seats の metrics.legacy を読めない（バージョン 1 の索引の計画を数えたか分からない）")
-    elif got.legacy:
-        warnings.append(f"バージョン 1 の索引の計画 {got.legacy} 件を数えていない（その計画の次の起動の許可で書き直される）")
-    if got.unreadable is None:
-        warnings.append(
-            "サブコマンド lanes seats の metrics.unreadable を読めない（読めない計画があるか分からないので、登録簿にある名前の spawn を断る）"
-        )
-    elif got.unreadable:
-        warnings.append(
-            f"読めない計画の実行中の行を持つレーンを数えていない（登録簿にある名前の spawn を断る）: {'・'.join(got.unreadable)}"
-        )
-    return list(got.names), got.unreadable != (), warnings, list(got.standby)
-
-
-def _under_admit_lock(ctx: hub.Context, body: Callable[[], hub.Outcome]) -> hub.Outcome:
-    """マシンの起動の排他を `relay.hub-wait` の秒まで待って取り、`body` を呼んで放す（#5151 の決定 4）。
-
-    計画の起動の許可と同じ排他の中で `ndf lanes seats` を読んでハブの結果を受けるので、待機を出る手と通常の起動が同じ最後の空きを
-    両方で使わない。取れなければ要求を送らずに断る（何も送っていないので、もう一度実行してよい）。"""
-    try:
-        with durable_locks.admit_lock(durable_locks.admit_lock_path(ctx.state_dir), ctx.hub_wait.seconds):
-            return body()
-    except durable_locks.AdmitBusy as exc:
-        return hub.Outcome(False, f"起動の要求をリレーハブへ送っていない（もう一度実行してよい）: {exc}", "admit_busy")
-
-
-def _seated_submit(ctx: hub.Context, req: dict[str, Any], warnings: list[str]) -> hub.Outcome:
-    """通常の起動と再起動の要求に、`ndf lanes seats` で読んだ `held`・`standby`・`held_unknown` を載せて頼む（#4044・#5151）。"""
-    held, unknown, found, standby = _lane_seats(ctx)
-    warnings.extend(found)
-    if held is not None:
-        # 待機レーンの名前（held の部分集合）はハブが本数から引く（#5151 の I7）
-        req.update({"held": held, "standby": standby})
-    if unknown:
-        # 読めない計画が残ることを伝え、ハブに登録簿にある名前への通常の起動を断らせる（席を置き換えない。PR 5137 の r1-1・r5-1）
-        req["held_unknown"] = True
-    return hub.submit(ctx, req)
+        return result.emit(result.result(TOOL, result.OK, got.summary, items=got.items))
+    return result.emit(result.stopped(TOOL, got.cause, got.summary, items=got.items))
 
 
 def _hub(args: argparse.Namespace) -> int:
@@ -379,12 +301,7 @@ def _hub(args: argparse.Namespace) -> int:
         return _stop_all(ctx)
     else:
         req = {"kind": args.action, "name": args.name}
-    warnings: list[str] = []
-    # 通常の起動と再起動も、ラッパーの落ちたレーンを本数に数える（置き換え・続きの起動は今のまま。#4044）。seats を読む前から
-    # 結果を受けるまで起動の排他を持つ（#5151 の決定 4）
-    if args.action == "restart" or args.action == "spawn" and not args.replace:
-        return _outcome(_under_admit_lock(ctx, lambda: _seated_submit(ctx, req, warnings)), warnings)
-    return _outcome(hub.submit(ctx, req), warnings)
+    return _outcome(hub.submit(ctx, req))
 
 
 def _cap(args: argparse.Namespace) -> int:
@@ -501,7 +418,6 @@ def wrapper_settings(
         context_limit=context_thresholds.thresholds(environ, limits.value).limit,
         need=account_choice.need(account_lease.TALK),
         transcript_bytes=int(limits.value("relay.transcript-tail", "count")),
-        ask_plan=lane_question.plan_asker(environ, name, cwd, ident.root, limits.seconds("relay.lanes-ask")),
         ask_retry=_ask_retry(),
         update=updater,
         confirm=updater.confirm,
@@ -758,7 +674,6 @@ HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "stop": _hub,
     "ls": _hub,
     "cap": _cap,
-    "pending": lambda a: _pending(),
     "mark": lambda a: _mark(a.session_id),
     "decide": lambda a: _decide(),
     "answer": _answer,

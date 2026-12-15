@@ -93,7 +93,7 @@ def drop_open(dir_fd: int, name: str, fd: int) -> None:
 def in_place(settings_file: Optional[Path], pin_file: Optional[Path], owned: Optional[Owned]) -> bool:
     """子へ渡す一時ファイルと固定のファイルのパスが、今も `key_target` の作ったファイルを指すか（作っていなければ真）。
 
-    起動の直前に、入れ子の `ndf plan`（`reverify`）とラッパー（`_spawn_target`）が確かめる。`key_target` は両方を同じ親に置くので、
+    起動の直前に、入れ子の `claude -p`（`reverify`）とラッパー（`_spawn_target`）が確かめる。`key_target` は両方を同じ親に置くので、
     親を 1 回だけ開き、それが作ったディレクトリ（`Owned.dir_fd`）と同じかを照らしてから、その記述子を基準に各ファイルを照らす
     （親とファイルを別々にパスで引き直すと、間に親が差し替わって別のディレクトリのハードリンクを通しうる）。
     """
@@ -121,7 +121,7 @@ def drop_made(owned: Optional[Owned]) -> None:
 
     作ったときに開いたディレクトリの記述子で、作ったときに開いたファイルと同じファイルだけを消す（`_drop_open`）。保存先のパスを開き直さない
     ので、保存先を移しても作ったファイルを回収し、移した後に同じパスへ置かれた同名のファイルには触れない。払い出しのマーク（`.pin.ok`）は
-    別のプロセス（入れ子の `ndf plan` の helper）が作り、作ったものと確かめられないので触れない（作り手の終わった後の掃除が消す）。
+    別のプロセス（入れ子の `claude -p` の helper）が作り、作ったものと確かめられないので触れない（作り手の終わった後の掃除が消す）。
     何度呼んでもよい。
     """
     if owned is None or owned.dir_fd is None:

@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
@@ -110,28 +109,6 @@ def test_state_inside_a_git_worktree_creates_nothing(world: World) -> None:
     with pytest.raises(Exception, match="worktreeの中"):
         read.ticket(ctx, 5)
     assert not (world.main / "state").exists()
-
-
-def test_ensure_copies_reuses_copies_read_after_the_start(world: World) -> None:
-    world.fake.add(5)
-    since = datetime.now(UTC) - timedelta(seconds=5)
-    read.ensure_copies(world.ctx, [5], since)
-    for _ in range(3):
-        read.ensure_copies(world.ctx, [5], since)
-    assert world.fake.count("GET", r"/issues/5\.json") == 1
-
-
-def test_ensure_copies_rereads_copies_older_than_the_start_and_after_404(world: World) -> None:
-    world.fake.add(5)
-    read.ensure_copies(world.ctx, [5], datetime.now(UTC) - timedelta(seconds=5))
-    read.ensure_copies(world.ctx, [5], datetime.now(UTC) + timedelta(seconds=5))
-    assert world.fake.count("GET", r"/issues/5\.json") == 2
-    saved = world.fake.issues.pop(5)
-    with pytest.raises(RedmineError):
-        read.ticket(world.ctx, 5)
-    world.fake.issues[5] = saved
-    read.ensure_copies(world.ctx, [5], datetime.now(UTC) - timedelta(seconds=5))
-    assert world.fake.count("GET", r"/issues/5\.json") == 4
 
 
 def test_closed_states_reads_in_one_query_and_leaves_copies_alone(world: World) -> None:

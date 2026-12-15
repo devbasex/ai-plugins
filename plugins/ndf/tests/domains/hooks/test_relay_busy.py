@@ -16,7 +16,7 @@ from ndf.domains.relay import signals
 
 from ._hooks import LAUNCH, boom, busy, call_entry, deny_reason, records, sample, usage_transcript
 
-QUEUE, WAIT, TRAIN = "ndf plan queue p.json", "ndf lanes wait p", "python train.py | grep loss"
+QUEUE, WAIT, TRAIN = "ndf run 12", "ndf queue --wait", "python train.py | grep loss"
 
 
 def bash(command, background=True):

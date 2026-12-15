@@ -48,8 +48,3 @@ def git_with_env(git: G, env: Mapping[str, str]) -> G:
     """`git` の環境変数に `env` を重ねた `Git`（環境変数を渡せるのは `run_bytes` などの起動だけ）。"""
     held = git.env
     return dataclasses.replace(git, env=dict(env) if held is None else {**held, **env})
-
-
-def scratch_index(git: G, index: Path) -> G:
-    """利用者のインデックスの代わりに `index` を読み書きする `Git`。"""
-    return git_with_env(git, {"GIT_INDEX_FILE": str(index)})

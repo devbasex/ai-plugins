@@ -1,7 +1,8 @@
 # 自動反映の本番チャネルへのマージ（リリース承認ゲート）
 
-`SKILL.md` の「本番系へ届く操作」のうち、Pull Request のマージがリリース承認ゲートに当たる場面の細部。
-**承認を求めるのは、開発の工程（`/ndf:development-workflow`）が扱う PR だけである。** `ndf ci merge` が head のブランチ名を今と過去のマージ先の設定に照らし、
+本番チャネルへの Pull Request のマージで、利用者の承認を求める場面の細部。`ndf run` が作る PR のマージと承認は `ndf run` が受け持つので、この文書の手順を打たない。
+この文書は、`release` の Skill と `ndf ci merge` で直接マージするときに使う。
+**承認を求めるのは、NDF の決まった名前のブランチの PR だけである。** `ndf ci merge` が head のブランチ名を今と過去のマージ先の設定に照らし、
 工程の PR に当たらないと判定した PR は、承認を求めずにマージする（下の「工程の外の PR と、判定できないとき」）。工程の PR で、次の場合は、承認を得てからマージする。
 詳しい判定は下の「マージ先ごとの判定」の表にある。
 
@@ -17,12 +18,11 @@
 
 1. 実装の Pull Request（`develop` 宛て）は、`develop` が本番チャネルでないため止まらずにマージする
 2. リリースの Pull Request（`develop` → `main`）は止まる。マージ先の `main` が `branches.production` に設定され、`release.deliveries` に
-   `channel: production` の自動反映の行があるためである。マージのステップ（`ndf ci merge`）は承認の証跡を見つけられずに承認待ち（終了コード 10）で止まり、承認資料を書く
-3. 利用者が承認したら、返された経路（`--answer approved --by human`）で回答し、証跡を書いてからマージのステップを実行し直す
+   `channel: production` の自動反映の行があるためである。マージのステップ（`ndf ci merge`）は承認の証跡を見つけられずに承認待ち（終了コード 10）で止まる
+3. 利用者が承認したら、下の「承認からマージまでの手順」で回答を記録し（証跡が書かれる）、マージのステップを実行し直す
 
 **設計 Pull Request のマージ先が自動反映の本番チャネルなら、そのマージは本番への反映も起動する。** 設計承認ゲートの承認資料に
-「このマージで本番へ出る」ことを書き、1 回の承認（`AskUserQuestion` の `metadata.source` は `ndf-gate:1`）で両方を通す。承認を得たら conductor が
-回答を記録し（`ndf answer --by human`。記録の前に証跡を書く）、工程の `design-merge` がその証跡でマージする。1 回のマージに 2 回の承認を求めない。
+「このマージで本番へ出る」ことを書き、1 回の承認（`AskUserQuestion` の `metadata.source` は `ndf-gate:1`）で両方を通す。1 回のマージに 2 回の承認を求めない。
 
 ## 承認する場所とマージする主体
 
@@ -57,7 +57,7 @@ GitHub Release を作る（CD のある場合は workflow が作り、会話の�
 
 ## 承認からマージまでの手順
 
-会話のセッションがリリース承認を取ってマージまで進めるときは、次の順に打つ。**単発のプランを手で組まない。**
+会話のセッションがリリース承認を取ってマージまで進めるときは、次の順に打つ。
 マージのコマンドは `present`・`answer` が結果の `next` に組んで返すので、**`next` をそのまま打ち、引数を足したり削ったりしない。**
 
 1. **提示する。** `ndf document-rebuild gate --gate release --pr <番号> --material <承認資料> --state-dir <保存先> --out <結果>` で質問を組み、
@@ -108,7 +108,7 @@ GitHub Release を作る（CD のある場合は workflow が作り、会話の�
    | `dispatch-merge` が `ci_pending` で `next` が無い | 自動では実行し直さず、理由の URL を利用者に伝える。後で確かめるときは、同じ `--approval` で `--recheck` を 1 回打つ |
    | `dispatch-merge` が `outputs.dispatch: cancelled` で `next` が無い | 実行の URL を利用者に伝え、起動し直さない。利用者が続けるよう指示したときだけ `--after-cancel <実行の ID>` を 1 回打つ |
    | `dispatch-merge` が起動し直しの上限で `next` が無い | 実行の URL を利用者に伝える。原因を直した後に、同じ `--approval` で `--reopen` を 1 回打つ |
-   | 工程の外で起動した CD が `outputs.stale: mvv` で承認待ち | 資料を作り直して `present` から利用者の回答（`--by user`）を取る |
+   | CD が `outputs.stale: mvv` で承認待ち | 資料を作り直して `present` から利用者の回答（`--by user`）を取る |
 
    却下でキューから外せず `next` が無いときは、`outputs.dequeue_cause`（失敗の種類）で分ける。理由の文の
    `answer --resume` に `--by user` を足して打つのは、次の 1 回だけである。結果に `cause.retry_after`（秒）があれば、失敗は
@@ -146,45 +146,23 @@ GitHub の規則が無い `merge.method: strict` で `merge.commit: squash` の�
 | 本番チャネルで、`release.deliveries` に本番に適用される自動反映の行がある（`kind` が `manual` でなく、`channel` が `production`・省略・`null`） | 当たる | 承認を得るまで進めない |
 | 本番チャネルで、`release.deliveries` が無く、`release.cd` がオブジェクト（自動で反映する）か `null`（未設定） | 当たる | 承認を得るまで進めない。`release.deliveries` を設定すれば次から判定できる |
 | 設定を読めない・形が違うなど、判定できない（設定のファイルが無い・JSON として読めない・`branches.production` が無い・`release.deliveries` があるが配列でない・`release.deliveries` が無く `release.cd` も無いか、オブジェクトでも `null` でもない） | 当たらない。承認の要否を判定できないので、NDF が無いときと同じに扱う | 承認を求めずに進む（下の「判定できないとき」） |
-| 本番チャネルで、`release.deliveries` が配列で、本番に適用される自動反映の行が無い（手で反映・リリースしない。本番以外のチャネルの行だけの場合も含む） | 当たらない | そのまま進む。本番への反映は `release` の工程で承認を取る |
+| 本番チャネルで、`release.deliveries` が配列で、本番に適用される自動反映の行が無い（手で反映・リリースしない。本番以外のチャネルの行だけの場合も含む） | 当たらない | そのまま進む。本番への反映は `release` の手順で承認を取る |
 
 表の「当たる」は、工程の PR のときである。`ndf ci merge` が工程の PR に当たらないと判定した PR は、「当たる」行でも承認を求めない（下の「工程の外の PR と、判定できないとき」）。
 
 **`ndf ci merge` の判定は、PR のベースリポジトリのマージ先のブランチにある `branch_strategy` とマージ先で決める。** 判定の規則は
-`ndf.core.production_merge` の 1 か所にあり、プランのマージのステップが打つ `ndf ci merge` が使う。
+`ndf.core.production_merge` の 1 か所にある。
 `ndf ci merge` は GitHub から今の設定を読む（マージする PR 自身が設定を書き換えても判定を外せない）。
 
 **当たるマージは、PR に残ったマージの承認の証跡（マーカー `ndf:merge-approval`）があるときだけ `ndf ci merge` がマージする。**
 証跡は承認した PR・HEAD・マージ先に結び付き、承認の後に HEAD かマージ先が変われば使わない。本番へ反映されないマージの承認は証跡を書かない（却下は書き、同じ対象への先の承認を取り消す）。
-証跡を書くのは次の 3 つの経路だけで、エージェントが `gh pr comment`・`gh api` で書いてはならない。
-
-| 回答の取り方 | 証跡を書く側 | 担い手 |
-| --- | --- | --- |
-| 工程の承認ゲート（設計承認ゲート・リリース承認ゲート）への `ndf answer --by human`（オーガナイザーが利用者の回答を中継したときを含む） | 回答を記録する前の `ndf answer` | `user` |
-| `pace: fast` / `auto` の MVV 判定が承認ゲートを通した | MVV 判定の承認を確定する前の、工程を進める操作（判定の記録へのリンクを添える） | `mvv` |
-| 単発のプランの承認待ちへの `ndf plan next <プラン> --answer <回答> --by human` | ステップ `approve-*`・`reject-*` の `ndf ci answer` | `user` |
-
-**証跡が無いときの終え方は、プランを組んだ所で決まる**（`ndf ci merge --production-gate`）。
-
-| プラン | 終え方 | 承認を取る所 |
-| --- | --- | --- |
-| 工程の Pull Request（`pr-merge`）・ドキュメントレビュー（`docs-merge`）・確定仕様化・承認ゲートの無い設計（light） | `defer`: マージせずに `ok`（`metrics.merge: deferred`）で工程を先へ進める。PR は開いたまま | デプロイのリリース承認ゲート。承認の後、テンプレート `release` の最初のステップ `release-merge` が、承認した HEAD の必須のチェック（`ci.required_checks`。無ければ待たない）を確かめて同じ PR をマージする |
-| 工程の設計 PR のマージ（`design-merge`）・デプロイの `release-merge` | `stale`: 承認の後に対象が変わった・証跡が無いときは `approval_stale` で止まる | 工程の結果の `routes.retry`（工程を最初から流し直す記録）と `next`（工程を流す）のコマンドを順に打ち、同じ工程の承認ゲートが今の対象で質問し直す。設計 PR の回答を会話で受けるときは、打つ前に下の「設計 PR の回答を会話で受けたとき」に従う |
-| 単発のプラン（`ndf route run` の `fix`・`close`・`merge`） | `stop`: 承認待ち（終了コード 10、`metrics.gate: production-merge`）で止まる | 結果の `routes` の `ndf plan next ... --answer approved --by human` を打つと、`approve-merge` が証跡を書いて `merge` を実行し直す |
-
-承認ゲートを既に持つ単発のプラン（`check`・`design-merge`）は、`merge-gate`（`ndf ci ask`）への回答の後に `approve-gate` が証跡を書くので、
-`merge` でもう一度止まらない。どの承認資料も、承認でマージが本番へ反映され得るときは「この承認で PR がマージされ、本番へ反映され得る」と書く。
-
-**ベースブランチと本番チャネルが同じリポジトリでは、リリース承認ゲートはスプリントで 1 回になる。** スプリントの PR は工程の中では
-マージされず、デプロイのリリース承認ゲートの承認の後にデプロイの工程がマージする。工程の順はデプロイ → クリーンアップで、
-クリーンアップの時点で PR はマージ済みである。スプリントを通さない `fix`・`close` は Pull Request ごとに止まる
-（1 本のマージが 1 回の本番への反映である）。
+証跡を書くのは、利用者の回答を記録する `ndf release-steps answer`（上の「承認からマージまでの手順」の手順 2）だけで、エージェントが `gh pr comment`・`gh api` で書いてはならない。
 
 ## 工程の外の PR と、判定できないとき
 
 **承認の証跡を求めるのは、工程が扱う PR だけである。** 工程の外で人や AI が自由に作った PR は、本番へ自動で届くリポジトリでも、
 `ndf ci merge` が承認を求めずにマージへ進む。承認を求めるかは、`ndf ci merge` が GitHub から読んだ値だけで決める。
-手元のステートマシンの記録や PR の本文は使わない（別の端末で作った工程の PR も同じ結果にするため）。
+PR の本文は使わない（別の端末で作った工程の PR も同じ結果にするため）。
 
 `ndf ci merge` は、PR の head のブランチ名を、PR を開いてからマージ先が持った設定のどれかで、工程の付ける名前の決まりに照らす。
 決まり（`sprint/`・`design/` の接頭辞、リリースブランチの書式、本番と別のベースブランチの名前）と履歴の読み方は、
@@ -236,45 +214,12 @@ NDF の確定仕様「自動反映の本番チャネルへのマージ」の見�
   方式を変えて実行し直さない。PR と設定を読み直し、同じ `ndf ci merge` を実行し直して承認の要否からやり直す。承認が要れば承認待ち（終了コード 10）で止まるので、
   「承認からマージまでの手順」の手順 4 の表の最初の行で進める。HEAD が動いたときは、`--match-head-commit` の SHA を変える前に、足されたコミットを確かめる
 
-## 設計 PR の回答を会話で受けたとき
-
-工程の `design-merge` が `approval_stale` で止まった結果に `outputs.carry_path` があれば、会話で受けた回答を工程へ引き継げる。
-引き継ぐと、流し直した承認ゲートは同じ質問を繰り返さない。
-回答のファイルを書いた工程では、回答を使えなくなっても、MVV 判定で承認ゲートを省かずに質問する。`outputs.carry_path` が無い結果では、ファイルを書かずに `routes.retry` と `next` を打つ。
-たとえば、残っている MVV 判定が今の HEAD やマージ先のものでないときは、この項目が無い。流し直しで判定を実行し直し、実行し直した判定で承認ゲートを省けなければ、承認ゲートが質問する。
-
-次の 2 つの場合は、この引き継ぎを使わない。
-
-- `approval_stale` で止まる前で、設計承認ゲートが回答を待っている: 利用者に示した結果の `routes` にある、回答に対応するコマンドを
-  [approval-answer.md](approval-answer.md) のとおりに打つ
-- 工程の外で作った設計 PR: 工程を流し直し、設計承認ゲートで回答する
-
-引き継ぐ手順は次のとおりである。
-
-1. 利用者へ `outputs.carry_question` の文と、`outputs.carry_material_path` の承認資料を見せる
-2. 回答を受けたら、ほかの操作より先に、下の JSON を `outputs.carry_path` へ書く。親ディレクトリが無ければ作る。同じディレクトリの
-   一時ファイルに書いてから名前を変え、書きかけのファイルを残さない
-3. 結果の `routes.retry` をそのまま打つ（`--carry` を削らない）。続けて `next` を打つ
-
-| キー | 値 |
-| --- | --- |
-| `repo`・`pr`・`base`・`head`・`question`・`material_sha256` | 結果の `metrics.carry` の同じキーの値を、そのまま写す（`pr` は整数） |
-| `answer` | 利用者の回答。承認は `approved`、却下は `rejected` |
-| `actor` | 回答した人の GitHub の login。token のアカウントから推定しない。分からなければ空の文字列にする（引き継がれず、承認ゲートが質問し直す） |
-| `public_actor` | 環境変数 `NDF_PUBLIC_ACTOR` の値。無ければ空の文字列（PR の証跡には `非公開` と載る） |
-| `route` | `human` |
-| `text` | 利用者が書いた回答の原文 |
-| `received_at` | 回答を受け取った時刻。ISO 8601 の日時（例: `2026-11-30T14:05:00+09:00`） |
-
-`actor`・`public_actor`・`route`・`received_at` は改行を含めない。読み込めなかった理由は `retry` の結果の `warnings` に出る。
-
 ## 選んで集めるリリース方式のリリース
 
-ブランチ戦略の設定の `release_strategy` が `release_branch` のスプリントは、ベースブランチを本番チャネルへ入れない。
-スプリントの開始時に目録へ書いたスナップショットで、リリースのプランが次の順に組む。
+ブランチ戦略の設定の `release_strategy` が `release_branch` なら、ベースブランチを本番チャネルへ入れず、次の順に組む。
 
 1. 開発版のデプロイ（ベースブランチ）の後、承認資料の前にリリースのワークフロー（`ndf release-steps assemble`）がリリースブランチ `release/v<バージョン>` を
-   `origin/<本番チャネル>` から切り、そのスプリントのブランチだけを `--no-ff` でマージして push する。衝突すれば止まり、承認資料を出さない
+   `origin/<本番チャネル>` から切り、選んだブランチだけを `--no-ff` でマージして push する。衝突すれば止まり、承認資料を出さない
 2. 承認資料（`ndf release-steps materials`）の範囲は前のリリースの起点（タグがあれば前の本番のタグ）からリリースブランチの先頭までで、承認したコミットはその先頭である。
    ベースブランチへ入れた検査の Pull Request は範囲に入らない
 3. リリースのワークフローはリリースブランチから worktree を作り、バージョンを上げ、`release --release-strategy release_branch` が `release/v<バージョン>` → 本番チャネルの
@@ -286,6 +231,3 @@ NDF の確定仕様「自動反映の本番チャネルへのマージ」の見�
    本番のバージョンを取る）、`release/v<バージョン>-sync` → ベースブランチの Pull Request で
    戻す。戻すマージで止まっても本番は出ており、結果は `stopped` で戻すマージの項目だけを失敗として出す。実行し直すと本番のマージと
    公開は済みとして飛ばし、戻すマージからやり直す
-
-`pace: fast` はスプリントブランチを作らないため、このリリース方式と組めない（`new sprint` が計画を書かずに止まる）。まとめたリリースも
-このリリース方式では組めない（`parallel.md` の「リリースの組み方」）。

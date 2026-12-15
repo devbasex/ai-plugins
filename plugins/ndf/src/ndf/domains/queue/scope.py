@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf.core.plan.files import read_json, write_json
+from ndf.core.json_files import read_json, write_json
 
 # リポジトリのメインディレクトリごとの流してよい範囲（`kind` は MILESTONE か LABEL、`name` は題か名前）
 FILE = "scope.json"

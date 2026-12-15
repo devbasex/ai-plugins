@@ -20,7 +20,7 @@ from typing import Any
 import pytest
 from ndf import identity, process_start
 from ndf.core import places
-from ndf.core.plan.files import write_json
+from ndf.core.json_files import write_json
 from ndf.domains.queue import cli as queue_cli
 from ndf.domains.queue import plan, priority
 from ndf.domains.run import detach, record

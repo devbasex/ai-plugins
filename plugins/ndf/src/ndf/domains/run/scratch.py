@@ -25,7 +25,7 @@ from ndf import process_start
 from ndf.adapters.write_gate import SHARED_TMP
 from ndf.contracts import limits
 from ndf.core import store_relocate
-from ndf.core.plan.files import write_json
+from ndf.core.json_files import write_json
 from ndf.domains.run import halt
 from ndf.process_group import STOP_TREE
 

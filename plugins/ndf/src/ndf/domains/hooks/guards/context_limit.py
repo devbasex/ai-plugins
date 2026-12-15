@@ -304,21 +304,18 @@ def _reason(t: Thresholds, under_relay: bool, main: str, handoff_dir: str) -> st
         f"文脈の量が運用上限（{t.limit} token）を超えた。引継ぎ文書を書き、"
         f"前景で ndf records --cwd {shlex.quote(main)} handoff check {doc} で確かめ、保存と検査が通れば{end}。"
         "通らなければ理由を伝え、ブロックを出さない。"
-        "文書は --cwd の下へ絶対パスで書く（オーガナイザーは <文書> を parallel-<計画>）。"
-        "書く前に背景の監視（ndf lanes wait・Monitor）を TaskStop で止め、完了通知で確かめる。"
-        "supervisor・ndf plan queue は止めずに報告を待つ。止める前に wait が戻ったら結果を処理せず、"
-        "「現在地」の wait の行を残す。"
+        "文書は --cwd の下へ絶対パスで書く。"
+        "書く前に背景の監視（ndf queue --wait・Monitor）を TaskStop で止め、完了通知で確かめる。"
+        "ndf run とサブエージェントは止めずに終わりを待つ。"
     )
 
 
 def _notice(tokens: int, t: Thresholds) -> str:
-    """判断開始の値を超えたことと、役ごとの切りどころを書いた案内の文。"""
+    """判断開始の値を超えたことと、切りどころを書いた案内の文。"""
     return (
         f"文脈の量が判断開始の値（{t.decide_from} token）を超えた（今 {tokens} token。運用上限は {t.limit} token）。"
         "工程の途中の Tool は止めないので、次の切りどころで引継ぎ文書を書いて切り替える。"
-        "レーンの conductor は次のカットポイント（ドキュメントレビューのマージの後・リファクタリングとコードレビューの前後・"
-        "スプリントの Pull Request を出した後・マージのフェーズを終えた後）で、"
-        "オーガナイザーはこの知らせを処理し終えて次の wait を張る前か、利用者への報告を終えた時点で切る。"
+        "切ってよいのは、打ったコマンドが終わり、待っている作業が無い時点である。"
         "運用上限に達すると、引継ぎに要る呼び出しのほかは止まる。"
     )
 

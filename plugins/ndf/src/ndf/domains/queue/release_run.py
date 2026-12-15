@@ -14,7 +14,7 @@ from typing import IO, Any
 
 from ndf import process_start
 from ndf.contracts import result
-from ndf.core.plan.files import write_json
+from ndf.core.json_files import write_json
 from ndf.domains.queue.shape import DONE, FAILED, WAITING
 
 STARTED, OUT, ERR = "release-run.json", "release-run.out", "release-run.err"

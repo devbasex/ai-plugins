@@ -171,10 +171,6 @@ class MergeHub:
         self.calls.append("compare_commits")
         return list(self.commits_of.get(head, []))
 
-    def commit_workflow_runs(self, workflow: str, *, branch: str, head_sha: str) -> list[dict]:
-        self.calls.append("commit_workflow_runs")
-        return list(self.runs_of.get((workflow, head_sha), []))
-
     def repository(self, query: str, variables: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         if query == github_queue.HISTORY_QUERY:
             return self._commit_history(variables or {})

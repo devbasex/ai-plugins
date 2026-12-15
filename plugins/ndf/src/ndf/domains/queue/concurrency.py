@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
-from ndf.core.plan.files import read_json, write_json
+from ndf.core.json_files import read_json, write_json
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World

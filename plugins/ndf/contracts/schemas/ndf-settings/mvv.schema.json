@@ -45,14 +45,6 @@
     {
       "by": "ndf records mvv",
       "when": "MVV 判定と改訂の提案のとき"
-    },
-    {
-      "by": "ndf records preflight",
-      "when": "工程の前の確かめで本文の保存先を読むとき"
-    },
-    {
-      "by": "ndf answer",
-      "when": "承認ゲートで MVV のバージョンを照らすとき"
     }
   ],
   "examples": [

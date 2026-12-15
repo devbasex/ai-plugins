@@ -1,5 +1,5 @@
 {
-  "summary": "保存されるデータが写し持つコントラクト（結果 JSON・選択の記録の形・停止理由の種類・回答の語彙）のバージョン。表ごとにバージョンを持たず、この 1 つだけを持つ。コントラクトを変えた PR はバージョンを 1 つ上げ、今の指紋の行を末尾へ足す",
+  "summary": "保存されるデータが写し持つコントラクト（結果 JSON・停止理由の種類・回答の語彙）のバージョン。表ごとにバージョンを持たず、この 1 つだけを持つ。コントラクトを変えた PR はバージョンを 1 つ上げ、今の指紋の行を末尾へ足す",
   "owner": "D1+（#3284 の追補。ndf.contracts）。D1 を閉じた後のコントラクト（contracts/ と src/ndf/contracts/）の変更は、#3284 の追補の PR（Refs #3284）で出す",
   "history": [
     {"version": 1, "sha256": "4da2b11aa67bdcbb807185bc5a4a0d3a21df4918e62f3a4715054d221399464e"},
@@ -55,6 +55,7 @@
     {"version": 51, "sha256": "8c83a26baa3176ec0c9876ffbb43459e03cfbe495766858e44f388f2f8057bf4"},
     {"version": 52, "sha256": "4b489c4b56288bc4bfb68ad6cf059f9c888a4cc2bbf9a067da6e5b755bdc81b8"},
     {"version": 53, "sha256": "755392ab0f0e44e4e84904728f86b5d951332133cd6d9cdba70ffb4bccfb70f8"},
-    {"version": 54, "sha256": "27b16344fea4d0c682d1780fbfc0dc9894914db9d459a1b4587ef8bde3e060af"}
+    {"version": 54, "sha256": "27b16344fea4d0c682d1780fbfc0dc9894914db9d459a1b4587ef8bde3e060af"},
+    {"version": 55, "sha256": "fc20bef8d45069606ed104a06787c7c2317cec0e936b7234258141a2b6058fda"}
   ]
 }

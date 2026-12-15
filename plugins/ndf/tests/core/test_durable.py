@@ -1,4 +1,4 @@
-"""DBOS の殻を通した判断のループ（耐久を通す代表）と、キーの名前・アプリのバージョン
+"""DBOS の殻を通した耐久のワークフローと、キーの名前・アプリのバージョン
 （docs/specifications/ndf-rebuild.md の決定 81・84）。
 """
 
@@ -9,14 +9,16 @@ from contextlib import contextmanager
 
 import pytest
 
-from ndf.core import durable, loop
-from ndf.progress.store import StoreBusy, StoreUnreachable
-
-from ._counting_loader import _load_counting
+from ndf.core import durable
+from ndf.core.durable_locks import StoreBusy, StoreStopped
 
 performed: list[int] = []
 
-decide = _load_counting().decide
+
+class StoreUnreachable(StoreStopped):
+    """つながらなかった例外の作り物。"""
+
+    kind = "store_unreachable"
 
 
 @durable.step
@@ -28,7 +30,7 @@ def perform(act: int) -> int:
 @durable.workflow
 def flow(start: list[int]) -> list[int]:
     assert durable.current_id() is not None
-    return loop.run(decide, perform, start)
+    return [*start, *(perform(act) for act in (1, 2, 3))]
 
 
 @pytest.fixture

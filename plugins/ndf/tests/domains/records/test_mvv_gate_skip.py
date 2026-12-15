@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from ndf.domains.records import mvv_gate
-from ndf.progress.gate.checks import MvvFacts
+from ndf.domains.records.mvv_checks import MvvFacts
 
 SHA = "a" * 64
 FACTS = MvvFacts(status="approved", current=SHA, approved=SHA, referenced=SHA, mode="standard")

@@ -226,11 +226,8 @@ def test_write_creates_then_keeps_hand_values(repo, tmp_path, capsys, last_resul
 
 
 def test_issue_4580_write_keeps_the_flow(repo, tmp_path, capsys, last_result):
-    """受け入れ条件 13・I3: project write は利用者の流れの設定（workflow の stages・close）を書き換えない。"""
-    flow = {
-        "stages": {"確定仕様化": {"enabled": False, "reason": "別の場所で管理する"}},
-        "close": {"release_verification": {"required": False, "reason": "監視で確かめる"}},
-    }
+    """受け入れ条件 13・I3: project write は利用者の流れの設定（workflow）を書き換えない。"""
+    flow = {"commit_tools": ["gitleaks"], "regenerate": [{"paths": ["uv.lock"], "command": "uv lock"}]}
     (repo / ".ndf").mkdir()
     (repo / ".ndf" / "project.json").write_text(json.dumps({"version": 1, "workflow": flow}, ensure_ascii=False), encoding="utf-8")
     measured = _checks_file(tmp_path, repo)

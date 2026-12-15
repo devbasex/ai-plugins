@@ -9,8 +9,6 @@
 
 from __future__ import annotations
 
-import functools
-import re
 from collections.abc import Iterable, Sequence
 from typing import Any, NamedTuple, Optional
 from urllib.parse import quote
@@ -123,41 +121,6 @@ def method_facts_of(rules: Sequence[dict], classic_strict: bool, classic_present
 
 
 # --- GitHub のルールセットのパターン（画面モックの規則と共有する） ---------------------------------------------------------
-
-
-@functools.lru_cache(maxsize=256)
-def _glob(pattern: str) -> re.Pattern[str]:
-    """GitHub のルールセットのパターン（Ruby の `File.fnmatch` に `FNM_PATHNAME` を付けた一致の判定）を正規表現にする。
-    `*`・`?`・`[...]` は `/` をまたがず、`**/` だけが 0 個以上の階層に当たる（`release/*` は `release/team/v1` に当たらない）。"""
-    out, i = [], 0
-    while i < len(pattern):
-        ch = pattern[i]
-        if pattern.startswith("**/", i):
-            out.append("(?:[^/]*/)*")
-            i += 3
-            continue
-        if ch == "*":
-            out.append("[^/]*")
-        elif ch == "?":
-            out.append("[^/]")
-        elif ch == "\\" and i + 1 < len(pattern):
-            i += 1
-            out.append(re.escape(pattern[i]))
-        elif ch == "[" and (end := pattern.find("]", i + 2)) != -1:
-            body = pattern[i + 1 : end]
-            negate = body[:1] in ("!", "^")
-            inner = re.sub(r"([\\\[\]^])", r"\\\1", body[1:] if negate else body)
-            out.append(f"[^/{inner}]" if negate else f"(?!/)[{inner}]")
-            i = end
-        else:
-            out.append(re.escape(ch))
-        i += 1
-    return re.compile("".join(out))
-
-
-def glob_match(name: str, pattern: str) -> bool:
-    """`name` が GitHub のルールセットのパターン `pattern` に当たるか（大文字と小文字を区別する。`_glob`）。"""
-    return _glob(pattern).fullmatch(name) is not None
 
 
 # GraphQL の別名で欄を読む（応答のキーをこのモジュールの語にそろえる）。REST で読んだコメントの `node_id` で、編集の情報だけを読む

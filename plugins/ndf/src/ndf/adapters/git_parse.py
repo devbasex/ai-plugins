@@ -26,17 +26,6 @@ _SCP_URL = re.compile(r"^(?:[^@/:]+@)?(?P<host>[^/:]+):(?P<path>.+)$")
 GITHUB_HOST = "github.com"
 _SSH_HOSTS = frozenset({GITHUB_HOST, f"ssh.{GITHUB_HOST}"})
 _GITHUB_HOSTS = {"https": frozenset({GITHUB_HOST}), "http": frozenset({GITHUB_HOST}), "git": frozenset({GITHUB_HOST}), "ssh": _SSH_HOSTS}
-# git の引数に渡してよい GitHub の URL の 3 つの形（全体一致で使う）。方式は小文字だけを受け（git は `HTTPS://` を `remote-HTTPS` という
-# 別の helper で読もうとして失敗する）、ホスト名だけ大文字小文字を区別しない。`re.ASCII` は `ı` などの別の文字が大文字小文字の同一視で一致するのを防ぐ。クエリ・`#`・空白・`%`・余分なパスの要素はどの形にも合わない
-_TARGET_REPO_PATH = r"(?P<owner>[A-Za-z0-9_.-]+)/(?P<name>[A-Za-z0-9_.-]+)/?"
-_TARGET_URLS = tuple(
-    re.compile(head + _TARGET_REPO_PATH, re.ASCII)
-    for head in (
-        r"https://(?:(?P<secret>[^\s/?#@%\\]*)@)?(?i:github\.com)(?::443)?/",
-        r"ssh://git(?P<secret>:[^\s/?#@%\\]*)?@(?i:github\.com)(?::22)?/",
-        r"git@(?i:github\.com):",
-    )
-)
 
 # GitHub のリポジトリのパス。所有者と名前に使える文字だけを受け、クエリ・フラグメント・余分な階層を含むパスは受けない
 _REPO_PATH = re.compile(r"^/?(?P<owner>[A-Za-z0-9-]+)/(?P<name>[A-Za-z0-9._-]+?)(?:\.git)?/?$")
@@ -188,27 +177,6 @@ def repo_of_url(url: str) -> Optional[str]:
         return None
     found = _REPO_PATH.match(path)
     return f"{found.group('owner')}/{found.group('name')}" if found else None
-
-
-class GitHubTarget(NamedTuple):
-    """引数に渡す GitHub の URL の中身。URL そのものは認証情報を含み得るので持たない。"""
-
-    repo: str
-    secret: bool
-
-
-def github_target(url: str) -> Optional[GitHubTarget]:
-    """URL の全体が 3 つの形（https・ssh・scp）に合えばリポジトリと認証情報の有無。合わなければ None。
-
-    送り先を確かめる側が使う。`repo_of_url` と違い、前後の空白も、GitHub の別の接続先（`ssh.github.com`）も受けない。
-    """
-    m = next((m for m in (pattern.fullmatch(url) for pattern in _TARGET_URLS) if m), None)
-    if m is None:
-        return None
-    owner, name = m["owner"], m["name"].removesuffix(".git")
-    if owner in (".", "..") or name in ("", ".", ".."):
-        return None
-    return GitHubTarget(f"{owner}/{name}", m.groupdict().get("secret") is not None)
 
 
 # 取得元の確かめ（`source_of_url`）が受ける GitHub の SSH の接続先（ホストと URL のポート。None は URL にポートが無い）

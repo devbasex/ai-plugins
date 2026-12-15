@@ -867,11 +867,6 @@ def _checked(
     return root, table(root, settings), _manual(runtime, req.argument, env, req.argument_at)
 
 
-def precheck(runtime: str = "claude", *, cwd: Path, environ: Optional[Mapping[str, str]] = None, **request: Any) -> None:
-    """`launch_choice` が起動の前に止まる値の誤りだけを確かめる（`_checked`）。前の成果を初期化する前に呼ぶ（#2944）。"""
-    _checked(runtime, cwd, Request(**request), os.environ if environ is None else environ, None)
-
-
 def launch_choice(
     layer: str,
     name: str,

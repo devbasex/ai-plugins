@@ -5,7 +5,6 @@ from __future__ import annotations
 import io
 import json
 import os
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -19,7 +18,6 @@ from ndf.domains.relay import (
     cli_account,
     hub,
     markers,
-    pending,
     procinfo,
     registry,
     signals,
@@ -190,26 +188,6 @@ def test_spawn_replace_options_must_come_together(argv):
 class _Done:
     def __init__(self, stdout: str, code: int = 0, stderr: str = "") -> None:
         self.stdout, self.returncode, self.stderr = stdout, code, stderr
-
-
-def test_pending_reads_the_plan_command_result(tmp_path):
-    ok = json.dumps({"tool": "plan", "status": "ok", "summary": "2 件", "items": [{"run": "a"}, {"run": "b"}]})
-    got = pending.read(tmp_path, 5, runner=lambda *a, **k: _Done("log\n" + ok + "\n"))
-    assert got == pending.Pending([{"run": "a"}, {"run": "b"}], "")
-
-
-@pytest.mark.parametrize(
-    "runner",
-    [
-        lambda *a, **k: _Done("", 2, "知らないサブコマンド: plan"),
-        lambda *a, **k: _Done(json.dumps({"status": "stopped", "summary": "壊れた"})),
-        lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError("bin/ndf")),
-        lambda *a, **k: (_ for _ in ()).throw(subprocess.TimeoutExpired("ndf", 5)),
-    ],
-)
-def test_pending_reports_why_the_list_could_not_be_read(tmp_path, runner):
-    got = pending.read(tmp_path, 5, runner=runner)
-    assert got.runs is None and got.note
 
 
 @pytest.mark.parametrize("action", ["install", "uninstall", "status"])

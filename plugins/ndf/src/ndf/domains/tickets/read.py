@@ -11,12 +11,12 @@ from __future__ import annotations
 import json
 import os
 import uuid
-from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-from ndf.adapters import launch_records, redmine
+from ndf.adapters import redmine
 from ndf.adapters.redmine import Client, Kind, RedmineError, SearchResult
 from ndf.contracts import limits
 from ndf.core import places
@@ -169,12 +169,6 @@ def drop_copy(ctx: TicketsContext, number: int) -> None:
         path.unlink(missing_ok=True)
 
 
-def prune_copies(ctx: TicketsContext, numbers: Collection[int]) -> None:
-    """クリーンアップで、そのチケットのコピーを消す。"""
-    for n in numbers:
-        drop_copy(ctx, n)
-
-
 def ticket(ctx: TicketsContext, number: int) -> Ticket:
     """キーがあれば Redmine を読んでコピーを置き換え、無ければコピーを返す。401・403・404 ではコピーを消して `RedmineError`。"""
     if not redmine.available():
@@ -189,30 +183,6 @@ def ticket(ctx: TicketsContext, number: int) -> Ticket:
     found = Ticket.of(with_closed(ctx, raw), _read_clock().isoformat())
     save_copy(ctx, found)
     return found
-
-
-# --- 受け入れ条件の確認の手元の記録（キーを持たない worker が残す。書くのと読むのは `domains/loop/acceptance.py`） ---
-
-
-def pending_path(ctx: TicketsContext, number: int) -> Optional[Path]:
-    """チケットの、まだ本文へ書いていない確認の記録のファイル。接続先が決まらなければ `None`。"""
-    endpoint = ctx.endpoint_id
-    return None if endpoint is None else ctx.state / f"acceptance/{endpoint}/{int(number)}.jsonl"
-
-
-def has_pending(ctx: TicketsContext, number: int) -> bool:
-    """まだ本文へ書いていない確認の記録があるか。"""
-    path = pending_path(ctx, number)
-    return path is not None and bool(launch_records.whole_rows(path))
-
-
-def ensure_copies(ctx: TicketsContext, numbers: Collection[int], since: datetime) -> None:
-    """子を起動する前に、対象のチケットのコピーをそろえる。`since`（工程の開始）より後に読んだコピーは読み直さない。"""
-    for n in sorted({int(x) for x in numbers}):
-        found = _load_copy_doc(ctx, n)
-        if found is not None and found[1] and datetime.fromisoformat(found[0].read_at) > since:
-            continue
-        ticket(ctx, n)
 
 
 # --- 一覧・検索・バージョン ---

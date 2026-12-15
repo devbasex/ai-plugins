@@ -16,16 +16,9 @@ import functools
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from typing import Any, NamedTuple, Optional, TypeVar
 
-from ndf import contracts
 from ndf.adapters.git import REGULAR_MODES, Git, GitError, LogEntry, mask_urls
 from ndf.core import issue_docs
 from ndf.core.requirements_decide import Doc, RequirementsError, parse_doc
-
-# 結果 JSON の `source` の値。並びはスキーマの列挙のとおりで、最後の `release` はリリースで本番へ入れた内容の読み出しが使う
-SOURCES: tuple[str, ...] = tuple(
-    contracts.load_json("schemas/io/records.result.schema.json")["properties"]["items"]["items"]["properties"]["source"]["enum"]
-)
-RELEASE = SOURCES[-1]
 
 # `git ls-tree` の、ディレクトリのエントリのモード
 _TREE_MODE = "040000"
@@ -573,8 +566,8 @@ def _release_found(
             got = read.get(object_id)
             if got is None or got[0] != "blob":
                 raise RequirementsError("precondition", f"コミット {commit} の {path} の内容が手元に無い。`git fetch` の後で打ち直す")
-            out.append(parse_doc(path, got[1], source=RELEASE, commit=commit, repo=repo))
+            out.append(parse_doc(path, got[1], commit=commit, repo=repo))
         elif number in deleted:
             gone = deleted[number]
-            out.append(parse_doc(gone.path, gone.raw, source=RELEASE, commit=gone.commit, repo=repo))
+            out.append(parse_doc(gone.path, gone.raw, commit=gone.commit, repo=repo))
     return out
