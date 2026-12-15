@@ -79,7 +79,7 @@ jobs:
   # 4 vCPU の runner で 2 つしか動かない（#6066）
   #
   # NDF（plugins/ndf/）のテストは同じジョブの後の手順で、プラグインの根を起点にその依存の環境（plugins/ndf/pyproject.toml と
-  # uv.lock。docs/specifications/ndf-rebuild.md の決定 78）で回す。根の pytest は plugins/ndf を収集しない（根の conftest.py）。ファイルの割り当ては
+  # uv.lock。docs/ndf/detail/install.md の「決めたことと理由」）で回す。根の pytest は plugins/ndf を収集しない（根の conftest.py）。ファイルの割り当ては
   # 同じ scripts/pytest_shard.py を pytest のプラグイン（-p pytest_shard）として読み込み、収集の前に実測秒で決める（#4331 の決定 6）
   #
   # 根と NDF の JUnit XML（テスト 1 件ごとの秒）を成果物に残し、main の push では中央値のジョブ pytest (所要) が読む。
@@ -113,7 +113,7 @@ jobs:
           cache-dependency-glob: |
             uv.lock
             plugins/ndf/uv.lock
-      # 起点はリポジトリの根に置く。環境は根の pyproject.toml と uv.lock が固定する（docs/specifications/ndf-rebuild-libraries.md の決定 22）。
+      # 起点はリポジトリの根に置く。環境は根の pyproject.toml と uv.lock が固定する（docs/ndf/detail/ci.md の「決めたことと理由」）。
       # playwright_kit・plugins/ndf の全グループ（--all-extras）・pytest と pytest-xdist が入り、
       # 包みを呼ぶ側のテストも同じプロセスで外部パッケージを import できる。
       #

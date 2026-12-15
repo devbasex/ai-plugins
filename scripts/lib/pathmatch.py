@@ -1,4 +1,4 @@
-"""パスのパターン照合の包み（docs/specifications/ndf-rebuild-libraries.md の決定 19・「採ったライブラリと置き場」）。pathspec を呼ぶのはこのモジュールだけである。
+"""パスのパターン照合の包み（docs/plugin-development-guide.md の「根の scripts/ の依存」）。pathspec を呼ぶのはこのモジュールだけである。
 
 11.0.0 の入れ替え（#3304）で 10 系のプラグインから根へ移した。差分の分類（`lib/diff_kinds.py`）と根のテストが使う。
 

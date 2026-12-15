@@ -28,9 +28,7 @@ python3 scripts/check-skill-repo-assumptions.py --report  # 走査の規模と�
 判定が本質的に近似になる項目（`description` 先頭のトリガ語、`when_to_use` の追加トリガ、
 既知の外部 Skill 名との衝突）は警告にとどまり、`--strict` を付けたときだけ失敗する。
 
-利用実績と維持・統合・削除の判定は
-[docs/specifications/ndf-skill-inventory/](../../../docs/specifications/ndf-skill-inventory/01-ledger-and-criteria.md)
-に記録する。
+10 系までの利用実績と維持・統合・削除の判定は、NDF のリポジトリの `docs/archive/ndf-skill-inventory/` に残っている（書き足さない）。
 
 ## `description` を単一の真実とする
 
@@ -85,9 +83,8 @@ description: "Delete merged branches and worktrees, stopping only where git refu
 `description` 末尾の列挙は暗黙起動へ届きにくかった（1 Skill あたり 50〜100 文字の差、
 `merged` 241 → 144 文字）。
 
-書式を変えても暗黙起動は落ちない。実測は
-[docs/specifications/ndf-skill-inventory/](../../../docs/specifications/ndf-skill-inventory/02-frontmatter-and-triggers.md)
-「トリガ書式の変更の実測」に記録している。
+書式を変えても暗黙起動は落ちない。実測は NDF のリポジトリの
+`docs/archive/ndf-skill-inventory/02-frontmatter-and-triggers.md` の「トリガ書式の変更の実測」に記録している。
 
 規則:
 
@@ -177,7 +174,7 @@ description: "Delete merged branches and worktrees, stopping only where git refu
 | 自動発動 + 事後の報告 | **3 つとも「いいえ」** | 実行前確認を置かない。**止まる条件（git やサービスの拒否）だけを本文へ書き、消した対象と戻し方を完了報告の必須項目にする** |
 
 前 2 つの選び分けの材料は
-[棚卸ジャーナル](../../../docs/specifications/ndf-skill-inventory/01-ledger-and-criteria.md)の実測起動数と、そのうち明示起動が占める割合である。
+棚卸ジャーナル（NDF のリポジトリの `docs/archive/ndf-skill-inventory/01-ledger-and-criteria.md`）の実測起動数と、そのうち明示起動が占める割合である。
 明示起動がほぼ全数なら前者、自然文のリクエストが多い、あるいは Skill を使わず独自手順で実行された形跡があるなら後者を選ぶ。
 **実行前確認を置く Skill では、安全性の担保を frontmatter ではなく本文の手順と `description` に置く**（Codex と Kiro は `disable-model-invocation` を解釈せず、Claude Code でもそれは発動制御であって実行前確認ではない）。提示するのは**何を消すか / 何を外部へ書き込むか**の一覧で、対象を示さない「実行してよいですか」は同意になっていない。
 

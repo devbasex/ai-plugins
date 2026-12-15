@@ -1,4 +1,4 @@
-"""AskUserQuestion の guard（docs/specifications/ndf-rebuild.md の決定 88・93・#3035）。
+"""AskUserQuestion の guard（docs/ndf/detail/hooks.md の「決めたことと理由」・#3035）。
 
 質問を中継のシグナルファイル（中継の下）へ書き、待ちの知らせを送信待ちへ書く。転送を待つのは中継で、hook は待たない。
 

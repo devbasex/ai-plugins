@@ -1,5 +1,5 @@
 """DBOS の殻を通した耐久のワークフローと、キーの名前・アプリのバージョン
-（docs/specifications/ndf-rebuild.md の決定 81・84）。
+（docs/ndf/detail/relay.md の「決めたことと理由」）。
 """
 
 from __future__ import annotations

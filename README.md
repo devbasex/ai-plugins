@@ -215,7 +215,7 @@ Claude Code向け core 35個、Codex向け core 31個です（配る先は [mani
 
 | 知りたいこと | 文書 |
 | --- | --- |
-| NDF の使い方の詳細 | [plugins/ndf/README.md](./plugins/ndf/README.md)、[docs/ndf-plugin-reference.md](./docs/ndf-plugin-reference.md) |
+| NDF の使い方の詳細 | [plugins/ndf/README.md](./plugins/ndf/README.md) |
 | NDF の設計の文書と用語集 | [NDF の文書](https://github.com/devbasex/ai-plugins/blob/docs/docs/ndf/README.md)・[用語集](https://github.com/devbasex/ai-plugins/blob/docs/docs/glossary.md)（CI が `docs/ndf/fragments/` の断片と用語集の元データから組み立て、`docs` のブランチに置く） |
 | バージョンごとの変更点 | [GitHub Releases の一覧](https://github.com/devbasex/ai-plugins/releases) |
 | 過去の版へ戻す | [docs/versioning-and-distribution.md の「利用者が過去の版へ戻る」](./docs/versioning-and-distribution.md#利用者が過去の版へ戻る) |

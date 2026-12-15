@@ -136,9 +136,7 @@ ai-plugins/
 | [docs/development-guideline.md](docs/development-guideline.md) | NDF の開発指針（優先すること・検査を掛ける範囲・Issue の棚卸しの基準）。手続きの 6 つの目的と、変更を分ける 5 つの軸は [docs/ndf/methodology.md](https://github.com/devbasex/ai-plugins/blob/docs/docs/ndf/methodology.md) |
 | [docs/plugin-development-guide.md](docs/plugin-development-guide.md) | プラグイン開発ガイド（構造、plugin.json、検証） |
 | [docs/versioning-and-distribution.md](docs/versioning-and-distribution.md) | 版とリリース（チャネル、版の付け方、ランタイムごとの取得と導入、版数を持つ箇所、過去の版へ戻る）。版数の扱いの正本 |
-| [docs/ndf-plugin-reference.md](docs/ndf-plugin-reference.md) | NDFプラグイン詳細リファレンス |
 | [docs/archive/ndf-experiments.md](docs/archive/ndf-experiments.md) | 10 系の NDF の実験版の台帳（試した仕組み・使った結果・行き先）。11.0.0 で archive へ移した |
-| [docs/specifications/](docs/specifications/) | 完了済みplan/issue由来の確定仕様 |
 | [docs/presentations/](docs/presentations/) | 勉強会などで使うスライド資料。生成スクリプト（pptxgenjs）・台本・構成メモを資料ごとのディレクトリに置く（作り方は `release` の `form-slide.md`）。**発表日時点の記録で、以後の構成変更には追随しない** |
 | [docs/articles/](docs/articles/README.md) | 社外ブログへ載せる記事の正本。**書いた日時点の記録で、以後の構成変更には追随しない** |
 | [docs/claude-code-skills-survey/](docs/claude-code-skills-survey/01-findings.md) | Claude Code Skills調査レポート（3 本） |
@@ -155,7 +153,7 @@ ai-plugins/
 - Kiro CLI と agy へは何も配らない。cross-review のレビュー担当、cross-refactoring の提案・実装の担当（相手役）として、ホスト（Claude Code・Codex）から CLI プロセスで起動する。相手役が読む手順書はホストの導入先から担当の worktree へ写す（起動の形の正本は `plugins/ndf/skills/external-ai/references/cli-kiro.md`・`cli-agy.md`）
 - 外部AI委譲は `/ndf:external-ai` skill と `corder` エージェント経由で Codex / agy を呼び出す
 
-詳細は各 runtime README と `docs/ndf-plugin-reference.md` を参照。
+詳細は [plugins/ndf/README.md](plugins/ndf/README.md) と、文書の一式（[docs/ndf/fragments/](docs/ndf/fragments/)）を参照。
 
 ## ベストプラクティス
 

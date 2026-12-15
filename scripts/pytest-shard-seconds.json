@@ -112,7 +112,6 @@
   "plugins/ndf/tests/checks/test_old_entry.py": 0.1,
   "plugins/ndf/tests/checks/test_places.py": 22.7,
   "plugins/ndf/tests/checks/test_ratchet.py": 6.4,
-  "plugins/ndf/tests/checks/test_review_items.py": 97.9,
   "plugins/ndf/tests/checks/test_run.py": 3.1,
   "plugins/ndf/tests/checks/test_smells.py": 0.0,
   "plugins/ndf/tests/checks/test_spec_args.py": 0.2,

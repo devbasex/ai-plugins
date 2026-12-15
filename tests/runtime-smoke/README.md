@@ -67,7 +67,8 @@ The authenticated GitHub workflow passes only `ANTHROPIC_API_KEY` and `OPENAI_AP
 
 `assertions/assert-hook-definitions.sh <claude|codex>` は、hooks 定義をランタイム自身に読ませ、
 読み込みの報告（警告・誤り）が 1 件でもあれば落とす。受け取るキーの一覧はこちらで持たない。
-決定の理由は [Runtime Plugin Container Smoke Test 仕様](../../docs/specifications/runtime-plugin-container-smoke.md#hooks-定義のチェック) にある。
+`claude plugin validate`・`validate-runtime-plugins.sh` がすべて通った定義が、利用者の起動時にランタイムの警告として
+見つかったことが 2 回ある（Codex と Claude Code）ためである。
 
 | ランタイム | 読ませ方 | 報告として扱うもの | 「読まれた」の判定 |
 | --- | --- | --- | --- |

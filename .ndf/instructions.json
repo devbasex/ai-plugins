@@ -8,7 +8,7 @@
     "source": "tags",
     "pattern": "^ndf--v(?P<version>\\d+\\.\\d+\\.\\d+)$"
   },
-  "decisions": "docs/specifications/ の主題の確定仕様",
+  "decisions": "文書の一式（docs/ndf/fragments/）の主題の断片の「決めたことと理由」",
   "pending_marker": "の次の版で",
   "budget": {"bytes": 24000}
 }

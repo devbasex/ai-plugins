@@ -37,7 +37,7 @@ import sys
 from typing import NamedTuple
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
-from ndf_wrappers import require  # noqa: E402  根の lock で包みの依存を解決する（docs/specifications/ndf-rebuild-libraries.md の決定 19）
+from ndf_wrappers import require  # noqa: E402  根の lock で包みの依存を解決する（docs/plugin-development-guide.md の「根の scripts/ の依存」）
 
 require("yamlio")
 import yamlio  # noqa: E402  frontmatter は lib/yamlio.py（ruamel.yaml）で読む
@@ -203,7 +203,7 @@ NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 DOUBLE_QUOTED_DESC_RE = re.compile(r'^description:[ \t]*"', re.MULTILINE)
 # 廃止した旧書式（`Triggers: 'a', 'b'`）。残っていたら失敗させる。ラベルと引用符の分だけ
 # 長いうえ、実測では description 末尾の列挙は暗黙起動へ届きにくかった
-# （docs/specifications/ndf-skill-inventory/02-frontmatter-and-triggers.md）。
+# （docs/archive/ndf-skill-inventory/02-frontmatter-and-triggers.md）。
 LEGACY_TRIGGER_RE = re.compile(
     # ラベルの直後に引用符付きの語が続くものだけを旧書式と見なす。
     # 「This will trigger: ...」のような一般名詞としての用法で失敗させないため。

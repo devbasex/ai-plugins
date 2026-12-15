@@ -448,7 +448,7 @@ cat "$state"/relay/wrappers/*/log.jsonl | jq -c 'select(.kind == "plugin_update"
 cat "$state"/relay/wrappers/*/log.jsonl | jq -c 'select(.kind == "plugin_update" and .outside == null) | {at, result, wrapper, from, to, launched}'
 ```
 
-入出力のコントラクトと決定の理由は、NDF のリポジトリの確定仕様 `docs/specifications/ndf-relay-segment-restart.md` にある。
+決定の理由は、NDF のリポジトリの文書の一式の `docs/ndf/detail/relay.md` にある。
 
 ## 付則: `/goal` を付けた場合
 

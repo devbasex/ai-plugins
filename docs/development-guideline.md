@@ -122,7 +122,7 @@ Issue ごとに書き足してきた結果を、2026-12-12 に測った。
 
 | 測ったこと | 値 |
 | --- | --- |
-| `docs/specifications/` の仕様書 | 275 本・425 万字。1 分に 500 字で読むと 142 時間 |
+| `docs/specifications/` の仕様書（#5780 で消した） | 275 本・425 万字。1 分に 500 字で読むと 142 時間 |
 | `issues/` に残る Issue ごとの要求・設計・計画 | 370 本・18.8 MB |
 | 直近 3 週間の仕様書の増減 | 追加 97 本・削除 5 本 |
 | 仕様書が指すコードのファイルのうち、実在しないもの | 5,217 か所のうち 2,412 か所（46%） |
@@ -191,8 +191,8 @@ docs/<対象>/
 NDF の一式の入り口は [docs/ndf/README.md](https://github.com/devbasex/ai-plugins/blob/docs/docs/ndf/README.md) である。一式は `docs/ndf/fragments/` の断片から CI が組み立て、`docs` のブランチに置く（組み立てた文書は追跡しない）。
 
 1. 12.0.0 で、NDF の一式（`docs/ndf/`）を、新しいワークフローを中心に作る。`ndf run` に、文書を書き直す工程を入れる
-2. `docs/specifications/` と `issues/` の古い文書は、まとめて書き直さない。古い仕組みを消すときに、残す決定だけを一式へ移して一緒に消す
-3. 新しい仕様書を `docs/specifications/` に足さない
+2. `issues/` の古い文書は、まとめて書き直さない。古い仕組みを消すときに、残す決定だけを一式へ移して一緒に消す
+3. 11 系までの仕様書（`docs/specifications/`）と、11 系の仕組みを説明する単独の文書は、残す決定を一式へ移して #5780 で消した。仕様書の置き場を作り直さない
 
 ## 置き場所・名前・片付けの決まり
 
@@ -244,7 +244,6 @@ NDF の一式の入り口は [docs/ndf/README.md](https://github.com/devbasex/ai
 | 指針と手引き | `docs/development-guideline.md`・`docs/versioning-and-distribution.md`・`docs/plugin-development-guide.md`・`docs/project-overview.md` | 決まりを変える PR で直す | 一式か別の指針へ移したら消す |
 | 生成物 | 用語集の文書（`docs` のブランチの `docs/glossary.md`・`docs/glossary/*.md`。追跡しない）・`docs/metrics/` | 生成のスクリプトだけが書く。手で直さない | 元のデータと一緒に |
 | 日付の記録 | `docs/presentations/`・`docs/articles/`・`docs/ndf-12-survey/`・`docs/claude-code-skills-survey/`・`docs/claude-code-skills-official-reference/`・`docs/development-history/`・`docs/archive/` | 書いた日の内容のまま直さない | 消さない |
-| 消していく文書 | `docs/specifications/`・`docs/ndf-parallel-model.md`・`docs/ndf-plugin-reference.md`・`docs/ndf-swap-doc-destinations.md` | 足さない・直さない | 書いてある仕組みを消す PR で、工程「文書」が一緒に消す |
 
 - 新しい文書は、上の種類のどれかに置く。どの種類にも当たらない文書は作らず、一式の章にする
 

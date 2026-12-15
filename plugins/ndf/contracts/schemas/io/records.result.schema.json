@@ -72,7 +72,7 @@
           },
           "term": {
             "type": "string",
-            "description": "用語（glossary meanings・spec）か、旧い形の参照を持つ用語集の語（issues check）か、断片の無いモジュール・工程の名前（docs build）"
+            "description": "用語（glossary meanings・glossary sources・spec）か、旧い形の参照を持つ用語集の語（issues check）か、断片の無いモジュール・工程の名前（docs build）"
           },
           "word": {
             "type": "string",
@@ -87,7 +87,7 @@
           },
           "path": {
             "type": "string",
-            "description": "書いた・今と違うファイルか、コミットに入れるパス（glossary render・spec）か、読めない行のある記録のパス（usage stop・mvv signals・mvv gate）か、残っている文書・参照のパス（issues check）"
+            "description": "書いた・今と違うファイルか、コミットに入れるパス（glossary render・spec）か、無いファイルを指す語の出所（glossary sources）か、読めない行のある記録のパス（usage stop・mvv signals・mvv gate）か、残っている文書・参照のパス（issues check）"
           },
           "reason": {
             "type": "string",

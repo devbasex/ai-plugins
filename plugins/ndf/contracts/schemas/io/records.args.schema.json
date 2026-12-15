@@ -186,6 +186,23 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "glossary sources",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        }
+      },
+      "required": [
+        "subcommand"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "gws-check",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },

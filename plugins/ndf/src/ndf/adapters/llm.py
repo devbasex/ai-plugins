@@ -4,7 +4,7 @@
 - 任意の JSON のモード（`schema`）: 回答は渡したスキーマだけに合えばよい。`decision` は求めない（IS6b）
 
 質問を `claude -p --json-schema` で渡し、回答を `jsonschema` で確かめ直す。合わなければ 1 回だけ打ち直し、
-なお合わなければ `needs_human` で人へ戻す（docs/specifications/ndf-rebuild-scripted-flow.md の決定 60）。回答の文から近い選択肢を拾わない。
+なお合わなければ `needs_human` で人へ戻す（docs/ndf/detail/ai-launch.md の「決めたことと理由」）。回答の文から近い選択肢を拾わない。
 起動は判断の権限（`claude.Permission.JUDGE`。Tool を使わせない）で行う（#3364）。
 
 モデルと effort は質問 1 件を単位に差し込まれた処理（`claude_choice.pick_values`）で選び、2 回目は 1 つ上げる（`invalid_answer`）。モデルを理由に
@@ -32,7 +32,7 @@ from ndf.contracts import causes, facts
 from ndf.contracts.internal import InternalError
 from ndf.values import LastOne
 
-# 打つ回数（最初の 1 回を含む）。上限の設定ではなく docs/specifications/ndf-rebuild-scripted-flow.md の決定 60 で固定した回数
+# 打つ回数（最初の 1 回を含む）。上限の設定ではなく docs/ndf/detail/ai-launch.md の「決めたことと理由」で固定した回数
 ATTEMPTS = 2
 # needs_human の説明に載せる、回答の先頭の字数
 ANSWER_HEAD = 200

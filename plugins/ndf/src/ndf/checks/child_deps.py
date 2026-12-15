@@ -1,6 +1,6 @@
 """規則 `child-deps`: 子の表（`children.json`）と、import の向き・順番・レーン・表の書き手を照らす。
 
-docs/specifications/ndf-rebuild.md の決定 97（先に要るものを import のオーナーから引く）・不変条件 IG1・IG2 と、
+docs/ndf/detail/settings.md の「決めたことと理由」（先に要るものを import のオーナーから引く）・不変条件 IG1・IG2 と、
 #3378 の 3378-6（1 つの表へ複数の子が並行で書く）を CI で縛る。
 
 - オーナー: `src/` のモジュールのオーナーは、`packages` が最も長く一致する子である。オーナーの無いモジュール（パッケージの
@@ -29,7 +29,7 @@ from ndf.checks.model import CheckError, Finding, Scope, Source, contained, modu
 RULE = "child-deps"
 # 子の表の保存先（プラグインの根からの相対パス）
 CHILDREN_REL = module_rel(__name__.rpartition(".")[0], "/children.json")
-# 追補の単位の記号は、元の子の記号の後ろにこの文字を付ける（docs/specifications/ndf-rebuild-review-scope.md の決定 110）
+# 追補の単位の記号は、元の子の記号の後ろにこの文字を付ける（docs/ndf/detail/settings.md の「決めたことと理由」）
 ADDENDUM_MARK = "+"
 
 

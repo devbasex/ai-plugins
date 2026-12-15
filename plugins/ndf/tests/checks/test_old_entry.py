@@ -181,7 +181,7 @@ def test_collect_uses_the_given_walk(repo, monkeypatch):
     assert [s.path for s in given] == [s.path for s in plain]
 
 
-@pytest.mark.parametrize(("only", "calls"), [([old_entry.RULE], 1), (["toolchain"], 0), (["review-items"], 0)])
+@pytest.mark.parametrize(("only", "calls"), [([old_entry.RULE], 1), (["toolchain"], 0)])
 def test_select_walks_the_plugin_at_most_once(repo, monkeypatch, only, calls):
     counted = []
     real = run.walk

@@ -99,7 +99,7 @@ grep -n "環境" "$FILE" | grep -v "環境変数"
 
 語の有無だけで拾うと 7 割が候補になり、書き手は出力を読まなくなる。閾値 5 で 2 割へ絞れる。
 
-候補 30 件には複合語による分が含まれる。`docs/specifications/runtime-plugin-container-smoke.md`
+候補 30 件には複合語による分が含まれる。当時の確定仕様 `runtime-plugin-container-smoke.md`
 は「環境」5 回で候補になるが、うち 4 回は「環境変数」であり、内訳を確認すれば対象外と判断
 できる。
 

@@ -6,7 +6,7 @@ Issue の文書は `issues/<番号の並び>/` に置く。`ndf records issues c
 ## 片付ける前に、中身の移し先を確かめる
 
 **閉じたこと・取りやめたことだけを理由に片付けない。** `stale_docs` の行の `entries` の 1 ファイルずつに、中身を移した
-確定仕様（`docs/specifications/`）か、中身が残る Issue・Pull Request を確かめる。確かめられないファイルは残して報告する。
+文書の一式か、中身が残る Issue・Pull Request を確かめる。確かめられないファイルは残して報告する。
 
 ## ファイルごとの片付け方
 

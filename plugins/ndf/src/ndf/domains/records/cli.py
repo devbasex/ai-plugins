@@ -2,6 +2,7 @@
 
     ndf records glossary render [--check]          # 用語集の文書をコンテキストごとのファイルと索引に作る
     ndf records glossary meanings                  # 意味の説明に残った廃止した語
+    ndf records glossary sources                   # 出所が無いファイルを指す語
     ndf records docs build [--check]               # 文書の断片（docs/<対象>/fragments/）から文書を組み立て、断片の無いモジュール・工程を知らせる
     ndf records docs split <文書>...                # 組み立てた形の文書を断片へ分ける（断片の形へ移すとき）
     ndf records docs html <ディレクトリ> --out <出力> [--include <パターン>]... [--title <題>] [--version <値>]
@@ -90,6 +91,13 @@ def _glossary_meanings(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     if found:
         return result.stopped(TOOL, "check_failed", f"意味の説明に廃止した語が {len(found)} 件ある", items=found)
     return result.result(TOOL, result.OK, "意味の説明に廃止した語は無い")
+
+
+def _glossary_sources(args: argparse.Namespace, root: Path) -> dict[str, Any]:
+    found = glossary.check_sources(root)
+    if found:
+        return result.stopped(TOOL, "check_failed", f"出所が無いファイルを指す語が {len(found)} 件ある", items=found)
+    return result.result(TOOL, result.OK, "出所が無いファイルを指す語は無い")
 
 
 def _glossary_render(args: argparse.Namespace, root: Path) -> dict[str, Any]:
@@ -395,6 +403,7 @@ def _parser() -> argparse.ArgumentParser:
     render.add_argument("--check", action="store_true", help="書かずに、今と違うファイルを出す")
     render.set_defaults(handler=_glossary_render)
     g.add_parser("meanings").set_defaults(handler=_glossary_meanings)
+    g.add_parser("sources").set_defaults(handler=_glossary_sources)
     d = sub.add_parser("docs").add_subparsers(dest="action", required=True)
     build = d.add_parser("build")
     build.add_argument("--check", action="store_true", help="書かずに、組み立てられるかと断片の無いモジュール・工程を見る")

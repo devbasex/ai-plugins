@@ -1,5 +1,5 @@
 # 残す関数の一覧（vulture の許可リスト）。棚卸しのコマンドの対象の後ろに渡す。
-# 棚卸しのコマンドと決まりの正本: docs/specifications/ndf-entrypoint-contracts.md の「呼び手の無いもの」
+# 棚卸しは `uvx vulture <対象> scripts/ndf-vulture-keep.txt --min-confidence 60` を 1 回だけ打つ。動的な呼び出しの誤検出が多いので、CI の常設の検査にしない
 # 行の形: <名前の式>  # <理由の種類>: <理由の本文>（<定義のあるファイル>）
 # 理由の種類: 名前で呼ばれる / 枠組みが呼ぶ / 範囲の外から呼ばれる / テストの基盤が呼ぶ / 利用者が手で打つ / 呼び手を確かめられない
 # 10 系（plugins/ndf/scripts/・skills/*/scripts/）の行は 11.0.0 の入れ替え（#3304）で消した。新しいプラグイン（plugins/ndf/src/）の許可は新しいプラグインの検査（plugins/ndf/bin/ndf check）が持つ

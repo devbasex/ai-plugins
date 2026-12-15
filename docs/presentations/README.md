@@ -16,7 +16,6 @@
 |---|---|
 | 配布構成と導入手順 | [README.md](../../README.md) |
 | プラグインの詳細 | [plugins/ndf/README.md](../../plugins/ndf/README.md) / [plugins/playwright-kit/README.md](../../plugins/playwright-kit/README.md) |
-| 配布の仕様 | [docs/specifications/runtime-plugin-distribution.md](../specifications/runtime-plugin-distribution.md) |
 
 たとえば `2026-08-06-ai-plugins-intro` は NDF v5.0.0 時点のもので、当時の
 `plugins/ndf-shared/` や `plugins/ndf-kiro/install.sh` といったパス、当時の Skill 数を含みます。

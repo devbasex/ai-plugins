@@ -5,7 +5,7 @@
 DBOS は起動するか記録を読むときに初めて import する（`_load`。約 0.3 秒の CPU を DBOS を開かない呼び出しで使わない。B3）。
 先に付けた `workflow`・`step` は `_Deferred` が覚え、`launch` の前の `_load` が DBOS のデコレータを当てる。
 
-記録の保存先（docs/specifications/ndf-rebuild.md の決定 81・82・83・84・85・86）:
+記録の保存先（docs/ndf/detail/relay.md の「決めたことと理由」）:
 
 - チェックアウトの保存先（保存先の表の `ndf-state`。メインディレクトリの下）は、先頭に形の番号 `format.json` を持つ。
   使うプロセスは隣の `state.lock` を共有で持ち、番号が古い保存先は排他の下で名前を変えて退避する（`prepare_store`）
@@ -128,11 +128,11 @@ log = logging.getLogger(__name__)
 LOG_LEVEL = "WARNING"
 
 # 耐久ワークフローの中の DBOS の呼び出しの順の番号。
-# アプリのバージョンは `format-<FORMAT>-<キーの名前>`（docs/specifications/ndf-rebuild.md の決定 84）
+# アプリのバージョンは `format-<FORMAT>-<キーの名前>`（docs/ndf/detail/relay.md の「決めたことと理由」）
 FORMAT = 1
 # 耐久ワークフローの関数（`@durable.workflow` を付けた src の関数）を変えたら、FORMAT を上げるか、呼び出しの順が変わらないと判断してから、
 # 関数のソースの sha256（tests/core/format_source_hash.txt）を tests/core/test_durable_format.py をスクリプトとして実行して作り直す
-# チェックアウトの保存先の `format.json` の番号（docs/specifications/ndf-rebuild.md の決定 85）
+# チェックアウトの保存先の `format.json` の番号（docs/ndf/detail/relay.md の「決めたことと理由」）
 STORE_FORMAT = 2
 # キーの名前の接頭辞。名前の形を決めるだけで、URL の片付けの絞り込みには使わない（絞るのは実行の一覧）
 RUN_PREFIX = "run-"
@@ -489,7 +489,7 @@ def run_name(run_key: str) -> str:
 def app_version(run_key: str, revision: int = 0) -> str:
     """実行のキーのアプリのバージョン。
 
-    キーごとに 1 つで、NDF のバージョンを上げても変わらない（docs/specifications/ndf-rebuild.md の決定 84）。
+    キーごとに 1 つで、NDF のバージョンを上げても変わらない（docs/ndf/detail/relay.md の「決めたことと理由」）。
 
     DBOS の `application_versions.version_name` は DB 全体で一意なので、キーの名前を入れて 1 つの DB のキーどうしで分ける。
 
@@ -523,7 +523,7 @@ def run_lock(root: Path, run_key: str, database_url: str | None = None, wait: bo
             yield held
 
 
-# --- チェックアウトの保存先（docs/specifications/ndf-rebuild.md の決定 85） ---------------------------------------------------
+# --- チェックアウトの保存先（docs/ndf/detail/relay.md の「決めたことと理由」） ---------------------------------------------------
 
 
 def _read_format(root: Path) -> int | None:
@@ -621,7 +621,7 @@ def prepare_store(root: Path, now: datetime | None = None) -> StoreReady:
     """保存先の形の番号を確かめて用意し、保存先のロックを共有で持ったまま返す（プロセスが終わるまで放さない）。
 
     番号が無い・古い保存先は、共有を放して排他を待たずに取り、排他の下で番号を読み直してから退避する。
-    共有で取り直して番号をもう一度確かめ、違えばやり直す（docs/specifications/ndf-rebuild.md の決定 85・I10・I11）。
+    共有で取り直して番号をもう一度確かめ、違えばやり直す（docs/ndf/detail/relay.md の「決めたことと理由」）。
     保存先を使うプロセスが錠を持つ（`StoreRetireBusy`）・退避先が既にある（`StoreRetireTargetExists`）ときはやり直さずに止まる。
     """
     now = now or datetime.now(UTC)
@@ -669,7 +669,7 @@ def release_store(root: Path) -> None:
         handle.close()
 
 
-# --- キーごとのファイルの検査と退避（docs/specifications/ndf-rebuild.md の決定 82・83） -----------------------------------------
+# --- キーごとのファイルの検査と退避（docs/ndf/detail/relay.md の「決めたことと理由」） -----------------------------------------
 
 
 def check_file(path: Path) -> bool:
@@ -815,7 +815,7 @@ def sweep_url(root: Path, database_url: str, now: datetime | None = None) -> Swe
     return sweeping.sweep_url(root, database_url, _RECORDS, now)
 
 
-# --- 待ちを抱えた実行の一覧（docs/specifications/ndf-rebuild.md の決定 86） ---------------------------------------------------
+# --- 待ちを抱えた実行の一覧（docs/ndf/detail/relay.md の「決めたことと理由」） ---------------------------------------------------
 
 
 def _pending_in(root: Path) -> list[RunRecord]:
@@ -846,7 +846,7 @@ def pending(root_or_url: Path | str) -> list[RunRecord]:
 
 def launch(database_url: str, run_key: str, revision: int = 0, executor: str | None = None, listen: Sequence[str] | None = None) -> None:
     """DBOS を実行のキーの名前と形の番号のバージョンで起動し、
-    同じキーの途中の耐久ワークフローを回復する（docs/specifications/ndf-rebuild.md の決定 81・84）。
+    同じキーの途中の耐久ワークフローを回復する（docs/ndf/detail/relay.md の「決めたことと理由」）。
 
     呼び手は `run_lock(root, run_key, database_url)` を持った状態で呼び、DBOS を閉じるまで持つ。
     SQLite のときはキーごとの目印が古ければ先に `quick_check` を打ち、壊れていれば broken/ へ移して `StoreBroken`。
