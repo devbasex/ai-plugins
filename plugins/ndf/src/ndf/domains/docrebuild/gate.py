@@ -528,9 +528,7 @@ def verify_worker(run: Run, plan: Plan, report: Mapping[str, Any], before: Mappi
         raise Precondition(drive.not_run_detail("対象", not_run))
     gaps = [g for g in (_target_gap(run, plan, t, found) for t in plan.targets) if g is not None]
     gaps.extend(_outside_fixable(run, plan, before))
-    gaps.extend({"kind": reading.MATERIAL, "name": reading.MATERIAL, "reason": r} for r in _material_problems(run, plan))
-    if plan.title_file is None and run.state(TITLE_FILE).exists():
-        gaps.append({"kind": "title", "name": TITLE_FILE, "reason": "題の案を書いてよいと決めていない"})
+    gaps.extend(_written_gaps(run, plan))
     if gaps:
         raise Incomplete(gaps)
     return {t.name: found[t.name] for t in plan.targets}
@@ -543,8 +541,8 @@ def _readers_by_name(report: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
     return {r["name"]: r for r in raw if isinstance(r, Mapping) and isinstance(r.get("name"), str)}
 
 
-def _material_problems(run: Run, plan: Plan) -> list[str]:
-    """worker が書いた material.md の欠けの理由。目印を変更点のブロックへ戻してから確かめる。"""
+def _written_gaps(run: Run, plan: Plan) -> list[dict[str, str]]:
+    """worker が状態の置き場へ書いたもの（material.md・題の案）の欠け。material.md は目印を変更点のブロックへ戻してから確かめる。"""
     # ハッシュは目印の形で照らし終えた。ここから先は変更点のブロックを戻した形で確かめる
     problems = ["変更点の目印を変えた"] if _unmask_material(run, plan) is None else []
     final = _file_text(plan.material)
@@ -554,7 +552,10 @@ def _material_problems(run: Run, plan: Plan) -> list[str]:
         problems.append(f"行 {approval_decide.HEAD_LINE} が変わった")
     if plan.frozen_body is not None and gd.body_edited(plan.frozen_body, final):
         problems.append("PR の本文から写した行を変えた（変更要求は 1 回まで）")
-    return problems
+    gaps = [{"kind": reading.MATERIAL, "name": reading.MATERIAL, "reason": r} for r in problems]
+    if plan.title_file is None and run.state(TITLE_FILE).exists():
+        gaps.append({"kind": "title", "name": TITLE_FILE, "reason": "題の案を書いてよいと決めていない"})
+    return gaps
 
 
 def _unmask_material(run: Run, plan: Plan) -> Optional[str]:
