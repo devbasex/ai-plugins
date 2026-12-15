@@ -429,8 +429,13 @@ class World:
         )
         return int(url.rsplit("/", 1)[1])
 
-    def append(self, main: str, number: int, text: str) -> None:
-        issues.append_to_body(self._hub(main), number, f"## ndf queue の追記\n\n{text}")
+    def append(self, main: str, number: int, text: str, step: Optional[str] = None) -> None:
+        """補足 `text` を本文へ追記する。止まった工程 `step` があれば、同じ工程への前の追記を置き換える（本文に積まない。#6245）。"""
+        if step is None:
+            issues.append_to_body(self._hub(main), number, f"## ndf queue の追記\n\n{text}")
+            return
+        heading = f"## ndf queue の追記（工程 {step} の止まり）"
+        issues.put_in_body(self._hub(main), number, heading, f"{heading}\n\n{text}\n")
 
     def _ndf_hub(self) -> github.GitHub:
         return github.GitHub(ndf_bug.NDF_REPO, github.client())

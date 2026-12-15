@@ -13,11 +13,11 @@ import pytest
 from relay_children import put_usage, register
 from strategy_fixture import section
 from ndf.contracts import facts
-from ndf.domains.queue import account_state, account_usage, judge_materials, ndf_bug, run_progress, shape
+from ndf.domains.queue import account_state, account_usage, judge_materials, ndf_bug, run_progress, settle, shape
 from ndf.domains.queue import world as world_mod
 from ndf.domains.run import leftover
 
-from .test_queue_plan import FAULT
+from .test_queue_plan import FAULT, answer
 
 
 class Hub:
@@ -506,3 +506,29 @@ def test_流し直せる_partial_は確かめ待ちに入れない(code: bool, b
     conditions = leftover.conditions_hash("## 受け入れ条件\n\n- [ ] 実機で動く\n")
     row = {"name": "#5", "result": "partial", "pr": 70, "unmet": ["残り"], "unmet_code": code, "conditions": conditions}
     assert judge_materials.open_issues([issue], [row])[1] == waiting
+
+
+def test_同じ_Issue_の同じ工程の止まりへ判断が補足を_2_回書いても_本文の追記は_1_件のまま(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Body(Hub):
+        """本文を書き換える GitHub。"""
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.body = "元の本文\n\n## 着手の条件\n\n- human: 確かめる\n"
+
+        def issue_body(self, number: int) -> Any:
+            return type("Authored", (), {"body": self.body})()
+
+        def rest(self, method: str, path: str, payload: Any = None, params: Any = None) -> None:
+            super().rest(method, path, payload, params)
+            self.body = payload["body"]
+
+    hub = Body()
+    world = world_mod.World(1)
+    monkeypatch.setattr(world, "_hub", lambda m: hub)
+    for text in ("1 回目の補足", "2 回目の補足"):
+        entry = {**shape.new_entry(), "stuck": [{"issue": 5, "state": "stopped", "step": "pr", "reason": "commit の hook が断った"}]}
+        assert settle.settle_answer(world, "/repo", entry, {"answer": answer(append=[{"issue": 5, "text": text}])}, []) == []
+    assert hub.body.count("## ndf queue の追記") == 1 and "1 回目の補足" not in hub.body
+    assert hub.body.startswith("元の本文\n\n## 着手の条件\n\n- human: 確かめる\n")
+    assert hub.body.endswith("## ndf queue の追記（工程 pr の止まり）\n\n2 回目の補足\n")

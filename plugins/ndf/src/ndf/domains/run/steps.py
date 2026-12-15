@@ -190,7 +190,9 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     git, data = Git(job.tree), job.data
     git.run("add", "-A")
     if git.run("status", "--porcelain") or git.has_ref(MERGE_HEAD):
-        git.run("commit", "-m", _harmless(job, f"{data['commit']}\n\nRefs #{job.number}"))
+        done = git.attempt("commit", "-m", _harmless(job, f"{data['commit']}\n\nRefs #{job.number}"))
+        if done.returncode != 0:  # hook の出力を直す工程へ渡す。理由は毎回変わる出力を含めず、同じ失敗と数えられる形にする（#6245）
+            raise Failed("commit の hook が断った", f"## git commit の hook\n{(done.stdout + done.stderr).strip()}")
     if git.run("rev-list", "--count", f"{data['remote']}/{data['base']}..HEAD").strip() == "0":
         raise Failed("AI が何も変えなかった")
     while not prior.push(job, git):  # リモートの続きをマージした。合わせた結果は PR の CI が確かめる

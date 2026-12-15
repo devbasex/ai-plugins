@@ -37,11 +37,18 @@ COMPARE: dict[str, Callable[[int, int], bool]] = {
 }
 # 検索の範囲をすでに絞っている修飾子。どれも無ければこのリポジトリに絞る
 _SCOPED = re.compile(r"(?:^|\s)(?:repo|org|user):")
-_SECTION = re.compile(rf"^{re.escape(HEADING)}[ \t]*\n(.*?)(?=^## |\Z)", re.MULTILINE | re.DOTALL)
 _LINE = re.compile(r"^\s*[-*]\s+(?:\[([ xX])\]\s+)?(.*\S)\s*$")
 _KIND = re.compile(rf"^({AFTER}|{COUNT}|{HUMAN}):\s*(.*)$")
 _REF = re.compile(r"^(?:https://github\.com/([\w.-]+/[\w.-]+)/issues/|([\w.-]+/[\w.-]+)#|#)(\d+)$")
 _COUNT = re.compile(rf"^`([^`]+)`\s*({'|'.join(re.escape(op) for op in sorted(COMPARE, key=len, reverse=True))})\s*(\d+)$")
+
+
+def _section_pattern(heading: str) -> re.Pattern[str]:
+    """本文の見出し `heading` の章（次の `## ` の見出しまで）に当たる形。"""
+    return re.compile(rf"^{re.escape(heading)}[ \t]*\n(.*?)(?=^## |\Z)", re.MULTILINE | re.DOTALL)
+
+
+_SECTION = _section_pattern(HEADING)
 
 
 def conditions_text(body: Optional[str]) -> Optional[str]:
@@ -106,9 +113,9 @@ def _rendered(item: str) -> str:
     return f"- {HUMAN}: {text}"
 
 
-def put_section(body: str, section: str) -> str:
-    """本文 `body` の `## 着手の条件` を `section` に置き換える。無ければ末尾に足す。"""
-    found = _SECTION.search(body)
+def put_section(body: str, section: str, heading: str = HEADING) -> str:
+    """本文 `body` の見出し `heading`（既定は `## 着手の条件`）の章を `section` に置き換える。無ければ末尾に足す。"""
+    found = _section_pattern(heading).search(body)
     if found is None:
         return f"{body.rstrip()}\n\n{section}" if body.strip() else section
     tail = body[found.end() :]

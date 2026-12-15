@@ -167,11 +167,12 @@ def _remove_blocked_by(world: World, main: str, found: Sequence[Mapping[str, Any
             world.unblock(main, item["issue"], item["by"], item["evidence"])
 
 
-def _append_all(world: World, main: str, answer: Mapping[str, Any], errors: list[str]) -> None:
-    """判断の AI が返した補足を Issue の本文へ追記する。"""
+def _append_all(world: World, main: str, entry: Mapping[str, Any], answer: Mapping[str, Any], errors: list[str]) -> None:
+    """判断の AI が返した補足を Issue の本文へ追記する。止まった Issue へは、止まった工程を添えて前の補足を置き換えさせる（#6245）。"""
+    steps = {s["issue"]: s.get("step") for s in entry["stuck"]}
     for item in answer["append"]:
         with _collect_failure(errors, f"#{item['issue']} の本文に追記できない"):
-            world.append(main, item["issue"], item["text"])
+            world.append(main, item["issue"], item["text"], steps.get(item["issue"]))
 
 
 def _unblock_candidates(entry: Mapping[str, Any], answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]]) -> list[int]:
@@ -240,7 +241,7 @@ def settle_answer(
     never = running | closed | asked | verifying | repeated_issues(entry) | approving | outside | parents | waiting
     kept = never | blocked
     queue = _merge_all(world, main, entry, answer, [n for n in dict.fromkeys(answer["queue"]) if n not in kept], errors)
-    _append_all(world, main, answer, errors)
+    _append_all(world, main, entry, answer, errors)
     entry["queue"], entry["asks"] = queue, asks
     entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in set(queue) | closed | blocked]
     put_fix_first(entry)  # 判断の待ち行列でも、デフォルトブランチを直す Issue を先頭に保つ

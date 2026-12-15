@@ -517,6 +517,33 @@ def test_検査の失敗は_AI_が直し_上限で止まる(repo: Path) -> None:
     assert outside.dropped == []  # 途中で止まった Issue の環境は再開に使うので残す
 
 
+def _commit_hook(repo: Path, fails: str) -> None:
+    """作業場所の commit で動く hook。`fails` が真の間だけ、実行ごとに時刻と所要時間の変わる出力で断る。"""
+    hook = repo / ".git/hooks/pre-commit"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(f'#!/bin/sh\nif {fails}; then echo "$(date +%H:%M:%S) leaks found in 94.4ms"; exit 1; fi\n')
+    hook.chmod(0o755)
+
+
+def test_commit_の_hook_に_1_回落ちると_AI_が出力を読んで直し_commit_から続けて_PR_まで進む(repo: Path, tmp_path: Path) -> None:
+    seen = tmp_path / "seen"
+    _commit_hook(repo, f"[ ! -e {seen} ] && touch {seen}")
+    outside = Fake(repo)
+    data = drive(repo, outside)
+    assert (data["status"], data["pr"], data["repairs"]) == ("done", 70, 1)
+    assert outside.calls == ["ask", "check", "ask", "pr", "merge", "close"]  # 直した後は検査へ戻らず commit から続ける
+    assert "## git commit の hook\n" in outside.prompts[1] and "leaks found in 94.4ms" in outside.prompts[1]
+
+
+def test_commit_の_hook_に落ち続けると_直す回数の上限で止まる(repo: Path) -> None:
+    _commit_hook(repo, "true")
+    outside = Fake(repo)
+    data = drive(repo, outside)
+    assert (data["status"], data["step"], data["repairs"]) == ("stopped", "pr", 3)
+    assert data["reason"] == "3 回直しても通らない: commit の hook が断った"
+    assert outside.calls == ["ask", "check", "ask", "ask", "ask"]
+
+
 def test_もう一度実行すると続きから進む(repo: Path) -> None:
     outside = Fake(repo)
     outside.merge_errors = [Failed("CI が終わらない")]
