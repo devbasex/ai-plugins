@@ -18,11 +18,11 @@ TORN_END = b"\xff\n"
 
 
 def unattended(env: Mapping[str, str]) -> bool:
-    """回答を人でなく AI が返しうる会話か（NDF が起動した AI・人のいない実行・計画のレーン・外のオーガナイザーのレーン）。
+    """回答を人でなく AI が返しうる会話か（NDF が起動した AI・人のいない実行）。
 
     hook `launch-answer` はこの会話の回答を記録せず、`ndf launch-config show` は質問を作らない。
     """
-    return any(env.get(name) for name in ("NDF_AI_CHILD", "NDF_FACTORY_RUN", "NDF_RELAY_PLAN", "NDF_ORGANIZER_DIR"))
+    return any(env.get(name) for name in ("NDF_AI_CHILD", "NDF_FACTORY_RUN"))
 
 
 def canonical_sha(value: Any) -> str:

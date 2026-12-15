@@ -124,7 +124,7 @@ Kiro CLI と agy は cross-review のレビュー担当と cross-refactoring の
 
 **hook は、読み手役が確認した記録の有無で質問を止めません。** 区分が `ndf-gate:` か `ndf-ask:` で始まる質問は、`reading-checks.jsonl` の記録を調べずに通します
 （以前の guard `reading-check` は外しました。理由は [`ndf-reading-check-before-approval-gate.md`](specifications/ndf-reading-check-before-approval-gate.md) にあります）。
-計画のレーンとオーガナイザーのレーンでは、区分の無い質問だけを拒否します。読み手役の確認は、承認資料と質問の文を読み手に通じる文にする手順として残り、記録を作る手順は
+読み手役の確認は、承認資料と質問の文を読み手に通じる文にする手順として残り、記録を作る手順は
 [`approval-request.md` の「読み手役の確認」](../plugins/ndf/skills/development-workflow/references/approval-request.md#読み手役の確認) にあります。
 環境変数 `NDF_HOOK_OFF` に `reading-check` と書いても何も起きません。
 
@@ -132,7 +132,7 @@ Kiro CLI と agy は cross-review のレビュー担当と cross-refactoring の
 
 | ランタイム | 問い合わせの Tool | hook で止められるか | 扱い |
 |---|---|---|---|
-| Claude Code 2.1.314 | `AskUserQuestion`（`metadata.source` を持つ） | 止められる（PreToolUse の `deny`） | レーンの区分の無い質問を止める（`ask-forward`）。会話を起動した画面があるときは、区分 `ndf-ask:` の質問を `ndf ask` へ誘導する（`ask-redirect`） |
+| Claude Code 2.1.314 | `AskUserQuestion`（`metadata.source` を持つ） | 止められる（PreToolUse の `deny`） | 会話を起動した画面があるときは、区分 `ndf-ask:` の質問を `ndf ask` へ誘導する（`ask-redirect`） |
 | Codex CLI 0.164.0 | `request_user_input`（`codex features list` で `default_mode_request_user_input` が `under development`・`false`。exec では使えない） | 確かめていない（PreToolUse が発火するか、区分の欄があるか） | 対象外。Skill の手順の規則（`asking.md`）だけで守る |
 
 hook の無いランタイムでは、区分に当たる問いを本文か各ランタイムの問い合わせの Tool で出し、区分の名前を問いの先頭に書きます。

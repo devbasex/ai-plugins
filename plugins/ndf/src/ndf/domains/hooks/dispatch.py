@@ -10,7 +10,7 @@
 - 表の列 `fail_closed` が真の guard は、上の 3 つから外す。締め切りを過ぎても呼び、例外は拒否にし、拒否を数えず下げない
   （#3814 の I7）
 - 複数の判定は `deny` > `pushback` > `halt` > `advise` > `pass` の順で 1 つにまとめる。`halt`（会話を止める）は変更要求に数えず、
-  上限で通すときも残す。最終の判定がターンを終え、notes に `lane_wait` があればレーンの待ちのマーカーを置く（#5350 の決定 7）
+  上限で通すときも残す
 """
 
 from __future__ import annotations
@@ -157,16 +157,12 @@ def run(
 
 
 def _settle(outcome: Outcome, verdicts: list[Verdict], counter: Counter) -> None:
-    """まとめた判定へ変更要求の上限を当て、ターンが終わるときはレーンの待ちのマーカーを置く。"""
+    """まとめた判定へ変更要求の上限を当てる。"""
     if outcome.verdict.kind == "pushback" and not counter.allow_pushback():
         outcome.limited = True
         outcome.notes["limited_reason"] = outcome.verdict.recorded[:200]
         # 上限の後も、同じ待ちの読み落としは続けさせない（#5350 の決定 7）
         outcome.verdict = combine([v for v in verdicts if v.kind == "halt"])
-    lane_wait = outcome.notes.get("lane_wait")
-    if outcome.verdict.kind in ("pass", "advise") and isinstance(lane_wait, str):
-        # ターンが終わるときだけ待ちのマーカーを置く（別の guard が変更を求めた回は 2 回目に数えない。#5350 の決定 7）
-        counter.mark_lane_wait(lane_wait)
 
 
 def _counted(spec: GuardSpec) -> bool:

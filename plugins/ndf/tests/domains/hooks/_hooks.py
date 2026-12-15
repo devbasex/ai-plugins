@@ -15,14 +15,11 @@ from ndf.domains.relay import signals
 
 SAMPLES = Path(__file__).resolve().parent / "samples"
 SRC = tables.PLUGIN_ROOT / "src"
-# 中継・オーガナイザー・通知・止め方・文脈の運用上限の変数と、Claude Code の起動の変数（テストを流す人の値を読まない）
+# 中継・通知・止め方・文脈の運用上限の変数と、Claude Code の起動の変数（テストを流す人の値を読まない）
 ENV_NAMES = (
     "NDF_RELAY_DIR",
     "NDF_RELAY_LAUNCH",
     "NDF_RELAY_SESSION",
-    "NDF_RELAY_PLAN",
-    "NDF_ORGANIZER_DIR",
-    "NDF_ORGANIZER_LANE",
     "NDF_FACTORY_RUN",
     "NDF_AI_CHILD",
     "NDF_ASK_SCREEN",

@@ -65,8 +65,6 @@ def test_question_and_locations_from_the_environment(tmp_path):
     assert json.loads((tmp_path / signals.QUESTION_FILE).read_text(encoding="utf-8"))["questions"] == [{"question": "q"}]
     assert signals.relay_dir({}) is None and signals.relay_dir({"NDF_RELAY_DIR": str(tmp_path / "none")}) is None
     assert signals.relay_dir(signals.launch_env(tmp_path, "L1", "s1")) == tmp_path
-    assert signals.organizer_question_path({"NDF_ORGANIZER_DIR": "/o", "NDF_ORGANIZER_LANE": "l1"}) == Path("/o/questions/l1.json")
-    assert signals.organizer_question_path({"NDF_ORGANIZER_DIR": "/o", "NDF_ORGANIZER_LANE": "../x"}) is None
 
 
 def test_launch_env_passes_the_launch_id_and_the_hook_reads_it(tmp_path):
@@ -114,7 +112,7 @@ def test_i7_question_is_not_written_for_another_launch_or_without_a_launch(tmp_p
 
 
 def test_question_outside_the_relay_is_written_without_the_launch_check(tmp_path):
-    # launch を渡さない書き手（オーガナイザーの質問の保存先）は今と同じく照らさずに書く
+    # 今の起動の記録（launch.json）が無い保存先へは、起動の ID を照らさずに書く
     assert signals.write_question(tmp_path / "l1.json", "s1", QUESTION, 0.1)
     assert "launch" not in json.loads((tmp_path / "l1.json").read_text(encoding="utf-8"))
 

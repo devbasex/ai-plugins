@@ -462,16 +462,6 @@ def test_listing_shows_a_wrapper_outside_the_registry(ctx, hold_lock):
     assert rows["t1"]["registered"] is True and rows["t1"]["version"] == VERSION
 
 
-def test_listing_carries_the_stall_of_a_running_wrapper(ctx):
-    # 質問の止まり（stall: "ask"）を一覧の行に載せる（#4304）。止まっているラッパーの行には載せない
-    spawned(ctx, "t1")
-    d = registry.wrapper_dir(ctx.state_dir, "t1")
-    registry.write_state(d, {**registry.read_state(d), "state": "stalled", "stall": "ask"})
-    assert [(r["state"], r["stall"]) for r in hub.listing(ctx)] == [("stalled", "ask")]
-    registry.write_state(d, {**registry.read_state(d), "state": "waiting", "stall": None})
-    assert [r["stall"] for r in hub.listing(ctx)] == [None]
-
-
 # 現状固定（I-002）: 上限の断りの項目の running は対象を除いた本数。対象が止まっていれば除かない
 def test_a_restart_refused_by_the_cap_names_the_count_without_the_running_target(ctx):
     named_cap.write(ctx.state_dir, 3)
@@ -542,27 +532,27 @@ def test_a_replacing_start_counts_the_seats_the_admission_held(ctx):
 
 
 def test_a_running_row_from_before_the_seats_continues_and_gets_its_seat(ctx):
-    """席を書く前のバージョンが書いた行（seat のキーが無い）は、役と計画が同じ続きの起動を通して席を書く。役か計画が違えば、
+    """席を書く前のバージョンが書いた行（seat のキーが無い）は、役が同じ続きの起動を通して席を書く。役が違えば、
     `no-seat` の項目なしで断る（頼む側に打ち直しで別の作業の行を置き換えさせない。#4575 の決定 6）。"""
-    assert hub.submit(ctx, {"kind": "spawn", "name": "t1", "role": "lane", "plan": "p6"}).ok
+    assert hub.submit(ctx, {"kind": "spawn", "name": "t1", "role": "lane"}).ok
     entries = registry.read_registry(hub.hub_dir(ctx.state_dir))
     assert entries["t1"]["seat"] is None
     entries["t1"].pop("seat")
     registry.save_registry(hub.hub_dir(ctx.state_dir), entries)
-    for other in ({"role": "lane", "plan": "other"}, {"role": "other", "plan": "p6"}):
+    for other in ({"role": "other"},):
         got = hub.submit(ctx, replace_request("t1", seated=True, **other))
         assert (got.cause, got.items) == ("refused", [])
         # 別の作業の行では `--seated` を外す案内を出さない（外すと上限に空きがあれば別の作業を置き換える）
         assert "--seated" not in got.summary and "ndf relay ls" in got.summary
-    assert hub.submit(ctx, replace_request("t1", seated=True, role="lane", plan="p6")).ok
+    assert hub.submit(ctx, replace_request("t1", seated=True, role="lane")).ok
     assert registry.read_registry(hub.hub_dir(ctx.state_dir))["t1"]["seat"] == "lane:x:r1"
     # 席を持たずに今のバージョンが起動した行（seat が null）は、続きの起動に使えない
-    assert hub.submit(ctx, {"kind": "spawn", "name": "t2", "role": "lane", "plan": "p6"}).ok
-    assert hub.submit(ctx, replace_request("t2", seated=True, role="lane", plan="p6")).cause == "refused"
+    assert hub.submit(ctx, {"kind": "spawn", "name": "t2", "role": "lane"}).ok
+    assert hub.submit(ctx, replace_request("t2", seated=True, role="lane")).cause == "refused"
     # 断られた頼む側は、上限の判定を受ける置き換え（--seated なし）で席を書き、その後の続きの起動が通る（#4836）
-    assert hub.submit(ctx, replace_request("t2", role="lane", plan="p6")).ok
+    assert hub.submit(ctx, replace_request("t2", role="lane")).ok
     assert registry.read_registry(hub.hub_dir(ctx.state_dir))["t2"]["seat"] == "lane:x:r1"
-    assert hub.submit(ctx, replace_request("t2", seated=True, role="lane", plan="p6")).ok
+    assert hub.submit(ctx, replace_request("t2", seated=True, role="lane")).ok
 
 
 def test_a_replace_answered_by_an_older_hub_is_written_again_until_this_hub_handles_it(ctx, monkeypatch):

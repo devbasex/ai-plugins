@@ -10,7 +10,7 @@ import os
 import time
 from pathlib import Path
 
-from ndf.domains.relay import account_decide, accounts, registry, session_env, signals, switch_decide, wrapper, wrapper_ask
+from ndf.domains.relay import account_decide, accounts, registry, session_env, signals, switch_decide, wrapper
 from ndf.domains.relay import account_registry as reg
 
 VERSION = "11.0.0-dev.4"
@@ -172,7 +172,6 @@ def make_settings(tmp_path: Path, **changes) -> wrapper.Settings:
         context_limit=800_000,
         need=account_decide.Need(40.0, 15.0),  # 会話 1 本の見込み（`relay.launch-need` の talk の既定）
         transcript_bytes=4096,
-        ask_retry=wrapper_ask.AskRetry(5, 5.0, 300.0),
     )
     values.update(changes)
     return wrapper.Settings(**values)

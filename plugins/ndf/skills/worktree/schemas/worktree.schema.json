@@ -12,7 +12,7 @@
     "disk": {
       "type": "object",
       "additionalProperties": false,
-      "description": "ディスクの空きの下限（#5008）。worktree の作成と行を始めるレーンの起動の前に、worktree の保存先とステートマシンの DB の保存先のファイルシステムごとに確かめ、下回れば止める（レーンは待たせる）",
+      "description": "ディスクの空きの下限（#5008）。worktree の作成の前に、worktree の保存先とステートマシンの DB の保存先のファイルシステムごとに確かめ、下回れば止める",
       "properties": {
         "free_floor_gib": {
           "$ref": "#/$defs/free_floor_gib"
@@ -72,7 +72,7 @@
     },
     "disk": {
       "$ref": "#/$defs/disk",
-      "description": "ディスクの空きの下限（#5008）。worktree の作成と行を始めるレーンの起動の前に確かめ、下回れば止める（レーンは待たせる）"
+      "description": "ディスクの空きの下限（#5008）。worktree の作成の前に確かめ、下回れば止める"
     },
     "deps": {
       "type": "object",

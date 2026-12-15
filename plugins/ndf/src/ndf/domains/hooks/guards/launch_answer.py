@@ -3,7 +3,7 @@
 `AskUserQuestion` の PostToolUse で、質問の中身（`questions`）のハッシュと会話の id が `ndf launch-config show --question approve` の
 残したリクエストと一致し、回答が質問の示した選択肢のどれかと同じときだけ、リクエストの識別子・選んだラベル・質問の id を
 `launch-answers.jsonl` へ追記する。選択肢に無い回答（自由入力の補足や訂正）は記録しない。回答を人でなく AI が返しうる会話
-（NDF が起動した AI・人のいない実行・オーガナイザーが質問を受けうる会話）でも書かない。回答の照らし合わせと承認の行は
+（NDF が起動した AI・人のいない実行）でも書かない。回答の照らし合わせと承認の行は
 `ndf.adapters.launch_approval` が持つ。記録の読み書き（所有者だけの普通のファイルの確かめ・書きかけの末尾の閉じ方）と
 質問のハッシュは、承認のコマンドと共有する `ndf.adapters.launch_records` を使う（hook の import の表に収まる）。
 """

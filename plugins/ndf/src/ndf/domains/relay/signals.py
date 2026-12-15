@@ -6,7 +6,7 @@
 | ファイル | 書き手 | 中身 |
 | --- | --- | --- |
 | `next.json` | Stop の hook（`relay-marker`） | 次のセグメントのブロック。中継が読んで次のセグメントを始める |
-| `question.json` | PreToolUse の hook（`ask-forward`） | AskUserQuestion の質問。中継が人かオーガナイザーへ回す |
+| `question.json` | PreToolUse の hook（`ask-forward`） | AskUserQuestion の質問。中継が人へ回す |
 | `launch.json` | 中継のラッパー | 今の子の起動の ID（子へは `NDF_RELAY_LAUNCH` で渡す）。止めた子の hook に質問を書かせない（#3814） |
 | `busy-<起動の ID>.json` | 子の会話の hook（SessionStart・PreToolUse の `relay-busy` と Stop の `relay-marker`） | その起動のバックグラウンドの作業の件数。ラッパーは書かず、ほかの起動のものを消すだけである（#4049） |
 | `keep-<会話の ID>.json` | 起床の hook（Stop のバックグラウンド）と UserPromptSubmit の guard（`turn`） | 会話ごとのキャッシュの起床の状態（世代・待ち・起床のフラグ）。子を止める排他の中で書く（#4068） |
@@ -16,11 +16,8 @@
 | `answer-attempts/<試行の ID>.json` | `ndf relay answer --withdraw` と中継のラッパー | 試行ごとの SSOT。質問の ID と、試行の状態（`withdrawn`・`taken`・`entered`・`failed`・`cache-expired`）を 1 つのファイルに上書きする。取り下げとラッパーの確定は、どちらも要求を消す前にここへ書く。ラッパーの再起動の後も消さないので、同じ取り下げをもう一度実行しても同じ結果を返す。取り下げの記録だけは、次の試行の要求を書くときに消す（#5151） |
 | `wrapper.json` の `taking` | 中継のラッパー | ラッパーがこの実行で要求を取った回答の質問と試行の ID。要求を取るとき、試行の SSOT へ `taken` を書く前に書く。ラッパーの状態の一部なので、起動のたびに書き直され、別のファイルを置かない。待機を出る手が、試行の SSOT をすべて読まずに処理中の回答を見つけるために置く（採用の根拠の実測は #5151 の設計にある） |
 | `answer-withdrawals/<試行の ID>` | `ndf relay answer --withdraw` | 取り下げた試行の目印（中身は空）。取り下げを SSOT に書く前に置く。次の試行の要求を書くとき、試行の SSOT をすべて読まずに取り下げの記録だけを見つけて消すために置く（採用の根拠の実測は #5151 の設計にある） |
-| `denials-<起動の ID>.json` | PreToolUse の hook（`ask-forward`） | レーンで拒否した質問の、理由ごとの回数と区分の無い質問の通算。通した質問と `ndf relay denials-reset` が戻す（#4304） |
-| `denied.json` | 同上 | 拒否が上限を越えた質問と理由。ラッパーが読んで子を止める（#4304） |
 
-オーガナイザーのレーン（`NDF_ORGANIZER_DIR` と `NDF_ORGANIZER_LANE`）では、質問を `questions/<レーン>.json` へも書く
-（#3035）。どれも一時の名前で書いて名前を変える。
+どれも一時の名前で書いて名前を変える。
 
 `next.json` は Stop のたびに書き直されても、最初に書いた時刻 `first_written_at` を保つ。`/goal` の目標が未達で
 Stop が続いても、中継は最初のマーカーから数えた静かな時間で切り替える（#2438）。
@@ -39,7 +36,7 @@ import time
 from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterator, Mapping, NamedTuple, Optional, Union
+from typing import Any, Callable, Iterator, Mapping, NamedTuple, Optional
 
 from filelock import lock_descriptor, unlock_descriptor
 
@@ -54,8 +51,6 @@ ACTIVITY_FILE = "activity.json"
 ANSWER_FILE = "answer.json"
 ANSWER_RESULT_FILE = "answer-result.json"
 ANSWER_RESULTS = ("entered", "failed", "cache-expired")
-# レーンで拒否した質問の起動ごとの記録の名前の頭と、上限を越えた拒否のファイル。区分の無い質問の理由のキーの頭（#4304）
-NO_SOURCE = "no_source:"
 BUSY_PREFIX = "busy-"
 BUSY_SOURCES = ("session", "start", "stop")
 # 起動の ID の形（ラッパーが作る `uuid.uuid4().hex`）
@@ -71,7 +66,7 @@ SESSION_ID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0
 BY_TURN, BY_CONTESTED, BY_ARRIVAL = "turn", "contested", "arrival"
 # 待ちの項目（待ちを終えるか取り消すときにまとめて消す）
 WAIT_KEYS = ("wait_id", "k", "n_max", "spent", "wait_stop", "opened")
-# レーン・ラッパー・アカウントの名前の形（中継の名前はどれもこの形）
+# ラッパー・アカウントの名前の形（中継の名前はどれもこの形）
 NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 
@@ -193,14 +188,6 @@ def current_launch(directory: Path) -> Optional[str]:
         return None
     value = data.get("launch") if data else None
     return value if isinstance(value, str) else None
-
-
-def organizer_question_path(env: Mapping[str, str]) -> Optional[Path]:
-    """オーガナイザーのレーンなら、質問を書く保存先。"""
-    root, lane = env.get("NDF_ORGANIZER_DIR"), env.get("NDF_ORGANIZER_LANE")
-    if not root or not lane or not NAME_RE.match(lane):
-        return None
-    return Path(root) / "questions" / f"{lane}.json"
 
 
 def now_iso() -> str:
@@ -365,13 +352,6 @@ def read_next(directory: Path) -> Optional[dict[str, Any]]:
     return data
 
 
-class _Unchecked:
-    """`write_question` の `launch` を渡さないこと（起動の ID を照らさない書き手。オーガナイザーの質問の保存先）。"""
-
-
-UNCHECKED = _Unchecked()
-
-
 def question_source(tool_input: Any) -> Optional[str]:
     """AskUserQuestion の入力が運ぶ質問の区分（`metadata.source`）。文字列で無ければ None。"""
     metadata = tool_input.get("metadata") if isinstance(tool_input, dict) else None
@@ -391,7 +371,7 @@ def write_question(
     session_id: str,
     payload: Mapping[str, Any],
     wait: float,
-    launch: Union[str, None, _Unchecked] = UNCHECKED,
+    launch: Optional[str] = None,
 ) -> bool:
     """AskUserQuestion の質問。転送は中継が待つ。
 
@@ -412,8 +392,6 @@ def write_question(
     }
     if source is not None:
         data["source"] = source
-    if isinstance(launch, _Unchecked):
-        return write_json(path, data, wait)
     if launch is None:
         return write_json(path, data, wait, allow=lambda: not (path.parent / LAUNCH_FILE).exists())
     return write_json(path, {**data, "launch": launch}, wait, allow=lambda: current_launch(path.parent) == launch)
