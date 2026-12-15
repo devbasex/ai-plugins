@@ -67,6 +67,8 @@ WAITS = "waits"
 NOTICED, KNOWN = "noticed", "known"
 # 計画のリポジトリの、判断の AI へ開いている Issue のすべてを渡した棚卸しの時刻の項目（#6155）
 STOCKTAKE_AT = "stocktake_at"
+# 計画のリポジトリの、判断の最短の間隔を待つ間に確かめのサイクルが見つけた出来事の項目。次の判断へまとめて渡し、判断したら空にする（#6185）
+UNJUDGED = "unjudged"
 
 
 def initial() -> dict[str, Any]:
@@ -97,14 +99,15 @@ def new_entry() -> dict[str, Any]:
     `facts` は計画に出る Issue の題と開いた blocked by の相手、`facts_at` はそれを読んだ時刻（#5998）。
     `waits` は本文の `## 着手の条件` が揃うのを待つ Issue（#6154）。
     `noticed` は事象にして判断へ渡した、記録が変わらない止まり（#6157）。
-    `stocktake_at` は開いている Issue のすべてを判断へ渡した棚卸しの時刻（無ければ None で、次の判断が棚卸し。#6155）。"""
+    `stocktake_at` は開いている Issue のすべてを判断へ渡した棚卸しの時刻（無ければ None で、次の判断が棚卸し。#6155）。
+    `unjudged` は判断の最短の間隔を待つ間に見つけた、まだ判断へ渡していない出来事（#6185）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
         RELEASE_HELD: None, RELEASE_STOP: None, RELEASE_RUN: None, RELEASE_ANSWER: None, RELEASE_MISMATCH: None,
         FAILURES: {}, REPEATED: [], VERIFYING: [], APPROVALS: [], ANSWERS: [], BASE_RED: None, BASE_LOOSE: None, "leaving": False,
         "auth": {}, "locked": [], "blocked": [], UNBLOCK: [], "name": None, "foreign": [], priority.RANK: None, "version": None,
         SCOPE: None, AUTHORS: None, INSIDE: [], OUTSIDE: 0, FACTS: [], FACTS_AT: None, RETRIED: [],
-        PATROL: [], PARENTS: [], NAMED: [], WAITS: [], NOTICED: [], STOCKTAKE_AT: None,
+        PATROL: [], PARENTS: [], NAMED: [], WAITS: [], NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
     }  # fmt: skip
 
 

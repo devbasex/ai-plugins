@@ -47,3 +47,8 @@ def judge_reasons(
     if hours >= limits["elapsed_hours"]:
         reasons.append(f"経過 {hours:.1f} 時間（起点 {limits['elapsed_hours']} 時間）")
     return reasons
+
+
+def judge_due(last: Optional[Mapping[str, Any]], now: datetime, gap: float) -> bool:
+    """前の判断から判断の最短の間隔 `gap`（秒）が経ったか。初めての判断なら真（#6185）。"""
+    return last is None or (now - datetime.fromisoformat(last["at"])).total_seconds() >= gap
