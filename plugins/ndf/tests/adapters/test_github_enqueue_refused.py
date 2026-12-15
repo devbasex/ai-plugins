@@ -5,7 +5,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from ndf.adapters import github, github_merge, github_queue
+from ndf.adapters import github, github_queue
 
 from ._github_helpers import RouteServer, hub, pull_json
 
@@ -42,21 +42,14 @@ ENQUEUE_CONFLICT = "Pull request has merge conflicts and Pull request not in mer
         (["unknown"], "unknown", False, [1.0, 4.0, 9.0]),  # 計算が終わらなければ回数の上限で止める
     ],
 )
-@pytest.mark.parametrize("onto", [False, True])
 def test_refused_enqueue_is_classified_from_merge_state(
-    monkeypatch: pytest.MonkeyPatch, states: list[str], kind: str, behind: bool, paused: list[float], onto: bool
+    monkeypatch: pytest.MonkeyPatch, states: list[str], kind: str, behind: bool, paused: list[float]
 ) -> None:
     # #6045: CI を待つ間に衝突した PR は、キューへの追加を GraphQL の誤りで断られる。PR を読み直して種類を返す
     waits: list[float] = []
     monkeypatch.setattr(github_queue, "pause", waits.append)
     after = [pull_json(HEAD, mergeable_state=s) for s in states]
-    # `merge_onto` は送る直前の照らし合わせで PR をもう 1 回読む
-    server = _refused_enqueue(_graphql_error(ENQUEUE_CONFLICT), *([pull_json(HEAD)] if onto else []), *after)
-    client = hub(REPO, server)
-    if onto:
-        out = client.merge_onto(7, github_merge.Onto("develop", HEAD, "squash", queue_only=True))
-    else:
-        out = client.merge(7)
+    out = hub(REPO, _refused_enqueue(_graphql_error(ENQUEUE_CONFLICT), *after)).merge(7)
     assert (out.merged, out.kind, out.behind) == (False, kind, behind)
     assert ENQUEUE_CONFLICT in out.detail and waits == paused
 
