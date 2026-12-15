@@ -317,5 +317,5 @@ gh pr comment <PR番号> --repo "$RECORD_REPO" --body-file <記録のファイ�
 
 - `/ndf:release-verification` — この工程の前に行うリリース後テスト
 - `/ndf:out-of-scope` — 取りこぼしを見つけたときの起票
-- `/ndf:plan-to-spec` — 決まった仕様の永続化（振り返りとは別の出力物）
+- `ndf run` の工程「文書」 — 決まった仕様の永続化（振り返りとは別の出力物）
 - `/ndf:backlog-refinement` — 蓄積した課題の棚卸し（工程表で次の工程）

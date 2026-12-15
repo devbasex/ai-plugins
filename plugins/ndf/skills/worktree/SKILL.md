@@ -402,4 +402,3 @@ worktree レジストリはメインディレクトリの `.ndf/var/worktree-reg
 
 - `/ndf:merged` — マージ後の worktree とブランチの削除
 - `/ndf:pr` — worktree からの Pull Request 作成
-- `/ndf:issue-plan-strategy` — 複数 Pull Request での並行開発

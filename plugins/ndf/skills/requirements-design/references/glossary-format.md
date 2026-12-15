@@ -81,7 +81,7 @@ NDF（`ndf records glossary`・`ndf records spec`）はこの形でだけ読み�
 | `terms[].deprecated` | 文字列の配列 | 許す | 廃止した語（旧称）。2 文字以上 |
 | `terms[].deprecated_standalone` | 文字列の配列 | 許す | 単独でマッチする廃止した語。1 文字でよい。各語の先頭か末尾が漢字である。先頭が漢字なら直前が漢字の出現に、末尾が漢字なら直後が漢字の出現に当てない（`札` は `改札`・`札束` に、`型で持` は `原型で持つ` に当たらない） |
 | `terms[].source` | 文字列 | 許す | SSOT（その語の意味を決めている確定した文書のパスか URL）。空は「用語集そのものが SSOT」 |
-| `terms[].pending_source` | 文字列 | 許す | 確定前の出所（語を決めた設計文書のパス）。`plan-to-spec` の `spec-finalize` がその設計を消すときに、`source` を確定仕様へ移してこの項目を消す。指す文書が無ければ `check` の `schema` に当たる |
+| `terms[].pending_source` | 文字列 | 許す | 確定前の出所（語を決めた設計文書のパス）。`ndf records spec finalize` がその設計を消すときに、`source` を確定仕様へ移してこの項目を消す。指す文書が無ければ `check` の `schema` に当たる |
 | `terms[].code` | 文字列 | 許す | コードで使う識別子の基本形。英小文字の snake_case（例: `approval_gate`）。コードに現れない語は項目を書かない |
 | `terms[].deprecated_code` | 文字列の配列 | 許す | 廃止した識別子の基本形（例: `gate`）。形は `code` と同じ |
 

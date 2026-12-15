@@ -236,14 +236,6 @@
       "meaning": "Google Workspace（Drive・Docs・Sheets）を読み書きする手順"
     },
     {
-      "id": "implementation-plan",
-      "args": [],
-      "ndf_settings": [],
-      "env": [],
-      "result": "none",
-      "meaning": "設計から実装のプランを作る手順"
-    },
-    {
       "id": "install-wrapper",
       "args": [
         "install",
@@ -262,19 +254,6 @@
       "env": [],
       "result": "none",
       "meaning": "調べた手段を示さずに「無い」と書かないための規則"
-    },
-    {
-      "id": "issue-plan-strategy",
-      "args": [
-        "",
-        ".*"
-      ],
-      "ndf_settings": [
-        "handoff"
-      ],
-      "env": [],
-      "result": "none",
-      "meaning": "課題を読み、並べて進める実装のプランを立てる"
     },
     {
       "id": "launch-config",
@@ -358,16 +337,6 @@
       "env": [],
       "result": "none",
       "meaning": "範囲外の指摘を課題として起票する"
-    },
-    {
-      "id": "plan-to-spec",
-      "args": [],
-      "ndf_settings": [
-        "glossary"
-      ],
-      "env": [],
-      "result": "none",
-      "meaning": "終えた Issue の下書きを文書の一式（`docs/<対象>/`）へ写して消す"
     },
     {
       "id": "pr",

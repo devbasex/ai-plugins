@@ -58,10 +58,6 @@ codex plugin add playwright-kit@ai-plugins
 | E2E テストの計画・実装・証跡 | **playwright-kit**（このプラグイン） |
 | PR 運用・レビュー・実装計画・開発方法論 | ndf |
 
-NDF の `issue-plan-strategy` は release ブランチでの E2E 結合テストでこのプラグインの
-`playwright-planning` を参照します。導入していない場合は、対象プロジェクトの既存手順に従って
-ください。
-
 ## 分離した理由
 
 Skill の `name` と `description` は起動時の一覧としてコンテキストへ常時注入され、予算は

@@ -232,7 +232,7 @@ INJECT_ONLY_RE = re.compile(r"知識として|参照する|実行しない|refer
 # 機械的に判定する。判定材料は、実際の Skill が引数を表現している次の 3 通り。
 #
 #   1. frontmatter の `arguments` … Claude Code の名前付き引数を宣言している
-#   2. 本文の `$ARGUMENTS`        … 引数をそのまま展開する（deploy / fix / plan-to-spec）
+#   2. 本文の `$ARGUMENTS`        … 引数をそのまま展開する（deploy / fix）
 #   3. 本文が引数を説明している    … 「## 引数」節（review / pr-tests / cross-review）、
 #                                    「### 1. 引数・現状確認」（cherry-pick-pr）、
 #                                    「引数に応じて…」（statusline）など表記は揺れる

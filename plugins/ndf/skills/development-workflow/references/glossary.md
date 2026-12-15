@@ -95,8 +95,8 @@
 | 安定版と実験版 | NDF の変更の 2 つの経路。既定で働くもの（安定版）は工程どおりに、呼んだときだけ働くもの（実験版）はその場で実装して使ってから入れる | stable / experimental、ジャーナル `docs/ndf-experiments.md` | NDF のリポジトリの `AGENTS.md` の「安定版と実験版」 |
 | 範囲外の課題 | この変更の受け入れ条件にも直す対象にも入らない課題。見つけたその場で issue にする | `/ndf:out-of-scope` | [out-of-scope](../../out-of-scope/SKILL.md) |
 | 棚卸し | 既存の課題の本文・マイルストーン・ラベルを現状に合わせ、着手の順位を決め直すこと。スクラムのバックログリファインメントに当たる | `/ndf:backlog-refinement`、`ndf issues` | [backlog-refinement](../../backlog-refinement/SKILL.md) の「用語」 |
-| 実装計画 | `implementation-plan` が `issues/` に書く、実装の前の計画 | `issues/<番号>/plan.md`（Issue の番号が無ければ `issues/{feature-name}.md`。タスク ID があれば `issues/TASK-1234_<説明>.md`） | [implementation-plan](../../implementation-plan/SKILL.md) |
-| 確定仕様化 | 完了した実装計画を `docs/` の確定仕様へ書き直す工程 | `/ndf:plan-to-spec` | [plan-to-spec](../../plan-to-spec/SKILL.md) |
+| 実装計画 | どの順で、どのタスクに分けて作るかと、その理由を書く文書 | 文書の一式の `plan.md` | [文書の役割の表](../../requirements-design/references/document-roles.md) |
+| 確定仕様化 | 終えた Issue の下書きから決まったことを文書の一式へ写し、下書きを消す工程 | `ndf run` の工程「文書」、`ndf records spec finalize` | [ndf run の工程「文書」の指示](../../../contracts/workflow/run/docs.md) |
 | 用語集の設定 | プロジェクトの用語集の保存先・形式・チェックの対象を持つファイル | `.ndf/glossary.json` | [glossary-format.md](../../requirements-design/references/glossary-format.md) |
 | 要求仕様書 | Issue の報告をもとに今の姿と根本原因を調べ、要求と受け入れ条件を書く要求の正のファイル。Issue と 1 対 1 で、Issue の本文へは写さない | `issues/<番号>/requirements.md` | [requirements-design](../../requirements-design/SKILL.md) の手順 7 |
 | まとめ用の Issue | 同じ要求仕様書で扱う Issue が複数あるときに起票し、本文の 1 行目 `まとめ: #<番号> …` で元の Issue を結ぶ Issue。要求仕様書はこの Issue にだけ作る | `まとめ:` の行 | [requirements-design](../../requirements-design/SKILL.md) の手順 7a |

@@ -103,7 +103,7 @@
 ## 課題グループを説明へ書く
 
 **課題をマイルストーンへ入れるときに、その課題の課題グループを説明へ書く。** 課題グループは、触る場所の見込みと
-依存で分けた課題の集合で、複数の課題を渡す順を決める者（`issue-plan-strategy`・`ndf queue` へ入れる人）が**初期値**として読む。
+依存で分けた課題の集合で、複数の課題を渡す順を決める者（`ndf queue` へ入れる人）が**初期値**として読む。
 書かないと、複数の課題を渡されたAI が、何本を並列にできるかを本文から読み直すことになる。
 
 **課題グループの間は並列にできる見込み、課題グループの中は同じ Pull Request へまとめるか順に進める見込みである。**
@@ -123,7 +123,7 @@
 | 組 | 課題 | 触る場所の見込み | 依存 |
 | --- | --- | --- | --- |
 | 1 | #561 #623 | `plugins/ndf/skills/merged/` / `plugins/ndf/skills/release/` | なし |
-| 2 | #540 #541 #621 | `plugins/ndf/skills/issue-plan-strategy/` | なし |
+| 2 | #540 #541 #621 | `plugins/ndf/skills/requirements-design/` | なし |
 | 3 | #550 #657 | `plugins/ndf/skills/development-workflow/`（工程の窓） / `plugins/ndf/skills/skill-stats/` | 1（#561 の後） |
 ```
 

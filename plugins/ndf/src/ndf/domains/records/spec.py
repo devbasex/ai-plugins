@@ -117,7 +117,7 @@ def _remove_empty_dirs(dirs: Mapping[tuple[str, ...], worker_paths.WorkDir], rem
 def relink_glossary(root: Path, removed: set[str], texts: Mapping[str, str], overrides: Mapping[str, str]) -> list[str]:
     """用語集の SSOT を付け替えて文書を作り直し、書いたパス（SSOT と文書）を返す。`ndf run` の工程「文書」も下書きを消すときに使う。
 
-    用語集の設定が無いプロジェクトは、用語集の処理だけを省いて空を返す（plan-to-spec と同じ）。
+    用語集の設定が無いプロジェクトは、用語集の処理だけを省いて空を返す（ndf run の工程「文書」と同じ）。
     """
     if not files.path(root, "glossary").is_file():
         return []

@@ -27,10 +27,8 @@
 | `external-ai` | 内部（予告なく変えてよい） | 引数を受けない | — | `runtime-policy` | — | none | 外部の AI ランタイム（codex・agy・kiro）を呼ぶ手順 |
 | `fix` | 内部（予告なく変えてよい） | （引数なし）<br>`.*` | — | `review` | — | none | Pull Request のレビューの指摘を振り分けて直し、戻り値ファイルを書く |
 | `google-workspace` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | Google Workspace（Drive・Docs・Sheets）を読み書きする手順 |
-| `implementation-plan` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | 設計から実装のプランを作る手順 |
 | `install-wrapper` | 内部（予告なく変えてよい） | `install`<br>`uninstall`<br>`status` | — | — | — | none | Claude Code の中継（ラッパー）を入れる・外す・状態を見る |
 | `investigation-rules` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | 調べた手段を示さずに「無い」と書かないための規則 |
-| `issue-plan-strategy` | 内部（予告なく変えてよい） | （引数なし）<br>`.*` | — | `handoff` | — | none | 課題を読み、並べて進める実装のプランを立てる |
 | `launch-config` | 内部（予告なく変えてよい） | 引数を受けない | — | `launch` | — | none | 起動の設定（.ndf/launch.json）の候補を作り、利用者の承認を取ってから反映する（#1959） |
 | `layout-review` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | 画面の配置をレビューする手順 |
 | `logging-guidelines` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | ログのレベルの選び方と、秘密と個人の情報をログに出さない規則 |
@@ -40,7 +38,6 @@
 | `notion-writing` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | Notion のページの書き方 |
 | `official-skills-autoloader` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | 公式の Skill を必要なときに読み込む |
 | `out-of-scope` | 内部（予告なく変えてよい） | 引数を受けない | — | `issue-items` | — | none | 範囲外の指摘を課題として起票する |
-| `plan-to-spec` | 内部（予告なく変えてよい） | 引数を受けない | — | `glossary` | — | none | 終えた Issue の下書きを文書の一式（`docs/<対象>/`）へ写して消す |
 | `pr` | 内部（予告なく変えてよい） | （引数なし）<br>`.*` | — | `worktree` | — | none | 今のブランチから Pull Request を作る |
 | `pr-review` | 内部（予告なく変えてよい） | （引数なし）<br>`.*` | — | — | — | report | Pull Request かブランチをレビューし、承認か変更の要求を判定する |
 | `pr-tests` | 内部（予告なく変えてよい） | （引数なし）<br>`[1-9][0-9]*` | — | — | — | none | Pull Request の本文のテストの計画を流し、結果を Pull Request のコメントに書く。引数は Pull Request の番号（無ければ今のブランチの Pull Request） |
