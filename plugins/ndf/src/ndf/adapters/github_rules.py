@@ -31,6 +31,8 @@ REVIEW_COUNT = "required_approving_review_count"
 PROTECTION = "protection"
 # ルールセットの必須チェックの送り手の GitHub App の項目（`parameters.required_status_checks` の要素）
 INTEGRATION_ID = "integration_id"
+# 規則のパラメータの項目・merge queue の規則の種類・merge queue のマージの方式の項目
+PARAMETERS, QUEUE_RULE, QUEUE_METHOD = "parameters", "merge_queue", "merge_method"
 
 
 class RuleFacts(NamedTuple):
@@ -72,11 +74,11 @@ def rule_facts_of(rules: Sequence[dict], bypasses: Sequence[Optional[str]]) -> R
     """`rules/branches/<branch>` の規則の配列と、当たった ruleset ごとの迂回の可否から事実を組む。"""
     if not rules:
         return NO_RULES
-    params = [(r.get("type"), r.get("parameters") if isinstance(r.get("parameters"), dict) else {}) for r in rules]
+    params = [(r.get("type"), r.get(PARAMETERS) if isinstance(r.get(PARAMETERS), dict) else {}) for r in rules]
     reviews = [_review_count(p) for kind, p in params if kind == PULL_REQUEST_RULE]
     up_to_date = any(kind == REQUIRED_RULE and p.get("strict_required_status_checks_policy") for kind, p in params)
-    queues = [p for kind, p in params if kind == "merge_queue"]
-    queue_method = queues[0].get("merge_method") if queues else None
+    queues = [p for kind, p in params if kind == QUEUE_RULE]
+    queue_method = queues[0].get(QUEUE_METHOD) if queues else None
     grouping = queues[0].get("grouping_strategy") if queues else None
     queue = bool(queues)
     return RuleFacts(True, max(reviews) if reviews else 0, queue, bool(up_to_date), _weakest(bypasses), queue_method, grouping)

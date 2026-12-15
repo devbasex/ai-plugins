@@ -120,6 +120,7 @@ Codex では `"${CODEX_HOME:-$HOME/.codex}"/plugins/cache/*/ndf/` の下の、�
 | `hooks` | hook の計測（`stats`）・予算の検査（`check-budget`）・登録の生成（`render`） |
 | `contracts` | 設定と入出力の表の検査（`check`）・結果 JSON の出力（`emit`） |
 | `settings` | 利用先の設定を新しいキーへ書き換える（`migrate`） |
+| `project` | プロジェクトの設定（`.ndf/project.json`）とブランチ戦略の作成。導入の後に `protect` で GitHub の保護（ruleset）を作る（手順は [project-analysis.md](skills/development-workflow/references/project-analysis.md) の「GitHub の保護を作る」） |
 
 ## Hooks
 

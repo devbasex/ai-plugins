@@ -15,6 +15,7 @@
 4. `ndf project write` が `.ndf/project.json` を作る。書いた差分と、項目ごとの出所（測った / 判断した / 不明 / 手の値を保った）が出る
 5. 手順 0 の出力が `設定: あり。解析: 作成した（.ndf/project.json。不明 無し）` になる
 6. ブランチ戦略の設定（セクション `branch_strategy`）は `ndf project branch-strategy measure` で測り、質問に回答して書く（下の「ブランチ戦略の設定」）
+   書いた後に `ndf project protect` を打ち、NDF が前提にする GitHub の保護（ruleset）を作る（下の「GitHub の保護を作る」）
 7. measure の結果の `release_candidates` は環境（`deploy_environments`）と配る対象（`release.deliveries`。種類 `type` は web・worker・daemon・batch・migration・iac）の候補である。
    配る対象はワークフローのほかに compose のサービスからも拾う。compose から拾った行は配り方（`trigger`）を持たないので、回答で決める。
    検証環境（role `verify`）へのマージは承認に数えない。採る候補はブランチ戦略の設定へ書く
@@ -296,6 +297,30 @@ ndf project branch-strategy remove --digest <ハッシュ>
 
 設定と実際の使い方のずれは、`measure` の `values` と今のセクションを比べて見る。設定を変える・外すときは、
 ほかの変更と同じく実装の中でコミットし、承認ゲートで人が見る。変えた設定はそれから始めるスプリントにだけ効く。
+
+## GitHub の保護を作る
+
+**NDF が前提にする GitHub の保護は、ブランチ戦略の設定から `ndf project protect` が作り、ずれていれば直す。** 人もエージェントも
+`gh api` で ruleset を手で組まない。初回の導入のとき（ブランチ戦略の設定を書いた後）と、設定を変えた後や任意の時に打つ。
+
+```bash
+# GitHub を読み、差分とハッシュを示す（何も変えない）
+ndf project protect
+# 差分を利用者に示して承認を取ってから、ハッシュを渡して変える
+ndf project protect --digest <ハッシュ>
+```
+
+| ruleset の名前 | 作る条件 | 中身 |
+| --- | --- | --- |
+| `protect <本番ブランチ>` | いつも | 削除と強制 push の禁止・PR 必須（承認の数は `approval.via`、マージの方式は `merge.commit`）・必須のチェック・`merge.method` が `merge-queue` なら merge queue、`strict` なら最新の要求。迂回は管理者の PR の形だけ |
+| `protect release tags` | `release.tag` があるとき | その形のタグの更新と削除の禁止（作るのは CD） |
+| `protect docs` | `.github/workflows/docs-branch.yml` があるとき | `docs` ブランチの push の禁止。書き込み権限のデプロイキーを作り、秘密キーを secret `DOCS_DEPLOY_KEY` へ置き、ruleset はデプロイキーだけを迂回させる |
+
+- 必須のチェックは `ci.required_checks` を使い、無ければ Pull Request で動く workflow のジョブの名前から決める
+- 既にある ruleset は名前で見分け、足りない規則・対象・迂回と、設定と食い違う値だけを直す。人が足した規則と ruleset は消さない。
+  二度目に打つと「設定との差が無い」と出て、何も変えない
+- `docs` の保護は、workflow が secret `DOCS_DEPLOY_KEY` のキーで push するときだけ作る（そうでなければ CI の push が止まるので `refused` を返す）。
+  秘密キーはその場で作って secret へ渡すだけで、リポジトリにも記録にも残さない
 
 ## 再解析
 
