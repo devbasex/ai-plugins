@@ -8,7 +8,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from ndf import process_group
+from ndf import process_group, process_start
 from ndf.adapters import claude
 from ndf.core.json_files import write_json
 from ndf.domains.run import advance, children, flow, lock, report, stops
@@ -24,7 +24,7 @@ def _orphan(folder: Path, number: int) -> subprocess.Popen:
     proc = subprocess.Popen(["sleep", "60"], start_new_session=True)
     write_json(
         children.issue_folder(folder, number) / f"{proc.pid}{children.SUFFIX}",
-        {"pid": proc.pid, "host": socket.gethostname(), "started": 0},
+        {"pid": proc.pid, "start": process_start.recorded_start(proc.pid), "host": socket.gethostname(), "started": 0},
     )
     return proc
 
@@ -53,6 +53,20 @@ def test_前の回の記録に残る組を止め_ほかの_Issue_の子は止め
         mine.wait(timeout=10)  # テストでは自分の子なので回収する（本番では前の回の親が落ちて引き取られている）
         assert not process_group.group_alive(mine.pid) and _records(folder, 7) == []
         assert other.poll() is None and len(_records(folder, 8)) == 1
+    finally:
+        process_group.stop_detached_group(other.pid)
+        other.wait(timeout=10)
+
+
+def test_組の先頭の_pid_が別のプロセスに使い回されていれば止めずに記録だけ消す(tmp_path: Path) -> None:
+    folder = tmp_path / "run"
+    other = _orphan(folder, 7)  # 前の回の子が終わった後に、同じ番号で別の組が起動した
+    path = _records(folder, 7)[0]
+    path.write_text(json.dumps({**json.loads(path.read_text()), "start": "1"}))  # 記録の開始時刻は前の回の子のもの
+    try:
+        assert not children._children_running(folder, 7)
+        assert children.stop_recorded(folder, 7) == []
+        assert other.poll() is None and _records(folder, 7) == []
     finally:
         process_group.stop_detached_group(other.pid)
         other.wait(timeout=10)

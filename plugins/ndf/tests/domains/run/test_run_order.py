@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from typing import Optional
 
 import pytest
+from ndf import process_start
 from ndf.adapters import git as git_adapter
 from ndf.domains.queue import own_locks
 from ndf.domains.run import claims, flow, lock, order, record
@@ -34,7 +35,8 @@ def _put(folder: Path, number: int, **values: object) -> None:
 def _record(
     folder: Path, number: int, files: list[str], *, since: str = "2026-12-13T00:00:00+00:00", pid: int = 0, status: str = "running"
 ) -> None:
-    _put(folder, number, status=status, hold={"pid": pid or os.getpid(), "files": files, "since": since})
+    who = pid or os.getpid()
+    _put(folder, number, status=status, hold={"pid": who, "start": process_start.recorded_start(who), "files": files, "since": since})
 
 
 def _job(folder: Path, number: int = 7) -> flow.Job:
@@ -245,8 +247,28 @@ def test_デフォルトブランチの_CI_が落ちている間は直す_Issue_
 
 def test_止めを書いたプロセスが死んでいれば止めは効かない(tmp_path: Path) -> None:
     order.hold_merges(tmp_path, 900, "落ちている")
-    (tmp_path / order.BASE_HOLD).write_text('{"pid": %d, "fix": 900, "reason": "落ちている"}' % DEAD)
+    held = json.loads((tmp_path / order.BASE_HOLD).read_text())
+    (tmp_path / order.BASE_HOLD).write_text(json.dumps({**held, "pid": DEAD}))
     assert order.merges_held(tmp_path, 7) is None
+
+
+def test_pid_が別のプロセスに使い回されていれば_止めも押さえも効かない(tmp_path: Path) -> None:
+    order.hold_merges(tmp_path, 900, "落ちている")
+    held = json.loads((tmp_path / order.BASE_HOLD).read_text())
+    assert order.merges_held(tmp_path, 7) == "落ちている"  # 書いたプロセスのままなら効く
+    (tmp_path / order.BASE_HOLD).write_text(json.dumps({**held, "start": "1"}))  # 同じ pid で開始時刻が違う
+    assert order.merges_held(tmp_path, 7) is None
+    _put(tmp_path, 509, status="running", hold={"pid": os.getpid(), "start": "1", "files": ["a.txt"], "since": "2026-12-13T00:00:00+00:00"})
+    assert order.ahead(_job(tmp_path), ["a.txt"]) == []
+
+
+def test_別のホストの止めは_同じマシンなら作り直す前のコンテナとして効かず_ほかのマシンなら効く(tmp_path: Path) -> None:
+    order.hold_merges(tmp_path, 900, "落ちている")
+    held = json.loads((tmp_path / order.BASE_HOLD).read_text())
+    (tmp_path / order.BASE_HOLD).write_text(json.dumps({**held, "host": "old-container"}))
+    assert order.merges_held(tmp_path, 7) is None
+    (tmp_path / order.BASE_HOLD).write_text(json.dumps({**held, "host": "elsewhere", "machine": "other-machine"}))
+    assert order.merges_held(tmp_path, 7) == "落ちている"
 
 
 def test_デフォルトブランチの_CI_が落ちている間は_ndf_run_がマージしない(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -2,7 +2,7 @@
 
 子は新しいセッション（組の番号＝子の pid）で起動するので、本体への SIGTERM・SIGKILL・Ctrl+C は子に届かない。そこで:
 
-- 子を起動した直後に、記録の保存先の `children/<Issue の番号>/<pid>.child.json` へ pid・ホスト名・マシンの名前・時刻を書き、子が終われば消す
+- 子を起動した直後に、記録の保存先の `children/<Issue の番号>/<pid>.child.json` へ pid・開始時刻・ホスト名・マシンの名前・時刻を書き、子が終われば消す
   （工程を行うあいだ `owned_by_issue` で Issue を決め、`launches` の中の起動を記録する）
 - 本体が始まるとき（起動し直しを含む）、`stop_recorded` で前の回の記録に残る組を止めてから工程を始める。同じマシンの作り直す前の
   コンテナの記録は消し、ほかのマシンの記録は断る
@@ -29,7 +29,7 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-from ndf import process_group
+from ndf import process_group, process_start
 from ndf.core.json_files import write_json
 from ndf.domains.run import halt, lock, scratch
 
@@ -92,7 +92,20 @@ def sweep_scratch(folder: Path) -> list[Path]:
 def _children_running(folder: Path, number: int) -> bool:
     """Issue `number` の記録に、動いている子の組があるか。"""
     records = [_child_record(p) for p in issue_folder(folder, number).glob(f"*{SUFFIX}")]
-    return any(r is not None and r["host"] == socket.gethostname() and process_group.group_alive(r["pid"]) for r in records)
+    return any(r is not None and r["host"] == socket.gethostname() and _recorded_group_alive(r) for r in records)
+
+
+def _recorded_group_alive(record: dict[str, Any]) -> bool:
+    """このホストの記録の組が、記録したときの組のまま動いているか（#6233）。
+
+    組の先頭が記録の開始時刻のまま動いていれば真。先頭の pid を別のプロセスが使っていれば、記録の組ではないので偽。
+    先頭が終わっていても組が残っていれば真（組が残る間は、その番号を別のプロセスに使い回さない）。"""
+    pid = record["pid"]
+    if not process_group.group_alive(pid):
+        return False
+    if process_start.still_running(pid, record.get("start")) is not False:
+        return True
+    return process_start.recorded_start(pid) is None
 
 
 @contextmanager
@@ -109,7 +122,8 @@ def launches() -> Iterator[Callable[[int], None]]:
             return
         path = issue_folder(owner.folder, owner.number) / f"{pid}{SUFFIX}" if owner is not None else None
         if path is not None:
-            write_json(path, {"pid": pid, "host": socket.gethostname(), "machine": lock.machine(), "started": time.time()})
+            start = process_start.recorded_start(pid)
+            write_json(path, {"pid": pid, "start": start, "host": socket.gethostname(), "machine": lock.machine(), "started": time.time()})
         with _lock:
             _live[pid] = path
         seen.append(pid)
@@ -129,7 +143,7 @@ def stop_recorded(folder: Path, number: int) -> list[int]:
 
     別のホストの記録のうち、マシンの名前がこのマシンと同じものは作り直す前のコンテナの子で、コンテナと一緒に終わっているので
     止めずに消す（マシンの名前は作り直しの前後で同じ値に固定する前提。#6140・#6184）。ほかの別のホストの記録があれば止めずに
-    `Refused`。読めない記録は消す（子を起動する前に終わった）。"""
+    `Refused`。読めない記録は消す（子を起動する前に終わった）。組の先頭の pid が別のプロセスに使い回されていれば止めずに消す。"""
     stopped: list[int] = []
     for path in sorted(issue_folder(folder, number).glob(f"*{SUFFIX}")):
         record = _child_record(path)
@@ -139,7 +153,7 @@ def stop_recorded(folder: Path, number: int) -> list[int]:
         here = record["host"] == socket.gethostname()
         if not here and record.get("machine") != lock.machine():
             raise Refused(f"#{number} の前の回の子（pid {record['pid']}）が別のホスト {record['host']} に残っている", record["host"])
-        if here and process_group.group_alive(record["pid"]):
+        if here and _recorded_group_alive(record):
             process_group.stop_detached_group(record["pid"])
             stopped.append(record["pid"])
         path.unlink(missing_ok=True)
