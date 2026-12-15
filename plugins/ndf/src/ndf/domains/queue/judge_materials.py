@@ -16,7 +16,7 @@ from ndf.core import branch_strategy
 from ndf.domains.queue.ndf_bug import filed_from
 from ndf.domains.queue.scope import ALL, AUTHORS, INSIDE, SCOPE, is_issue, milestone_title
 from ndf.domains.queue.shape import RELEASE_PR, VERSIONED
-from ndf.domains.run import destination, flow, leftover
+from ndf.domains.run import destination, flow, leftover, start_conditions
 
 # 材料に載せる本文の文字数（1 件ごと）。全文は AI が読める
 BODY = 300
@@ -133,8 +133,10 @@ def open_rows(hub: github.GitHub) -> list[dict[str, Any]]:
 
 
 def _verifying_row(issue: Mapping[str, Any], row: Mapping[str, Any]) -> Optional[dict[str, Any]]:
-    """`ndf run` の進み具合の行 `row` から、Issue の確かめ待ちの行。確かめ待ちでなければ None。`progress` は確かめが済んだときの `## 進行`。"""
-    if row["result"] != flow.PARTIAL:
+    """`ndf run` の進み具合の行 `row` から、Issue の確かめ待ちの行。確かめ待ちでなければ None。`progress` は確かめが済んだときの `## 進行`。
+
+    本文の `## 着手の条件` が揃った Issue（ラベル `ndf: waiting` が外れた）は、確かめを行う `ndf run` で流すので確かめ待ちにしない（#6154）。"""
+    if row["result"] != flow.PARTIAL or start_conditions.conditions_settled(issue["body"], (label["name"] for label in issue["labels"])):
         return None
     progress = leftover.progress_of(issue["body"])
     waits = leftover.waits(row, issue["body"])

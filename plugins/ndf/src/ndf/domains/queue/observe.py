@@ -24,6 +24,9 @@ NDF の新しいバージョンのために止まった `ndf run`（`NEWER_VERSI
 相手がすべて、マージ済みで確かめだけが残る Issue なら待たない（#6117）。
 流すと決めた・止まった Issue（計画の `unblock`）は、blocked by がすべて閉じたら、判断を待たずに待ち行列の先頭へ戻す（#6068）。
 
+本文の `## 着手の条件` が揃うのを待つ Issue（ラベル `ndf: waiting`）は、周ごとに読む量を抑えて条件を確かめ、揃うまで流さず、
+揃ったらラベルを外して判断を待たずに待ち行列の先頭へ入れる（`start_waits`。#6154）。
+
 認証（gh・`claude auth status`・クラウド）は休みの読み直しのたびに確かめる（#5895）。切れたリポジトリは判断と新しい `ndf run`（続きと
 バージョンを出すものを含む）を始めず、計画の `auth` に種類と理由を残す（状態には attach のコマンドと一緒に出る）。流している `ndf run` は
 止めず、ほかのリポジトリは流し続ける。認証を直すと、次の読み直しで止めた所（待ち行列・続き）から進む。
@@ -34,10 +37,11 @@ from __future__ import annotations
 import sys
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Optional
 
-from ndf.domains.queue import trigger
+from ndf.contracts import limits
+from ndf.domains.queue import start_waits, trigger
 from ndf.domains.queue.failures import count_failure, forget_user_stops, release_version_stops
 from ndf.domains.queue.pause import overdue
 from ndf.domains.queue.scope import AUTHORS, INSIDE, OUTSIDE, SCOPE
@@ -66,6 +70,7 @@ from ndf.domains.queue.shape import (
     STUCK,
     VERIFYING,
     WAITING,
+    WAITS,
     drop_number,
     drop_row,
     fix_of,
@@ -198,8 +203,26 @@ def _read_shared(world: World, main: str, entry: dict[str, Any]) -> None:
     with _keep_previous("子の Issue を持つ Issue を読めない"):
         entry[PARENTS] = sorted(world.parents(main))
         entry["queue"] = [n for n in entry["queue"] if n not in entry[PARENTS]]
+    read_waits(world, main, entry)
     read_facts(world, main, entry)
     read_scope(world, main, entry)
+
+
+def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
+    """本文の `## 着手の条件` が揃うのを待つ Issue を読み、揃ったものをラベルを外して待ち行列の先頭へ入れる（#6154）。
+    読めなければ前の値のまま続け、ラベルを外せなかった Issue は次の周で外し直す。"""
+    with _keep_previous("条件待ちの Issue を読めない"):
+        waits = start_waits.refreshed_waits(world.waiting_rows(main), entry[WAITS])
+        refs, queries = start_waits.due_reads(waits, datetime.now(timezone.utc), limits.seconds(start_waits.COUNT_EVERY))
+        if refs or queries:
+            start_waits.mark_reads(waits, *world.condition_states(main, refs, queries), record.now())
+        entry[WAITS] = waits
+    freed: list[int] = []
+    for row in [w for w in entry[WAITS] if not start_waits.unmet_of(w)]:
+        with _keep_previous(f"#{row['issue']} の条件待ちのラベルを外せない"):
+            world.unlabel_waiting(main, row["issue"])
+            freed.append(row["issue"])
+    start_waits.free_waits(entry, freed)
 
 
 def read_scope(world: World, main: str, entry: dict[str, Any]) -> None:

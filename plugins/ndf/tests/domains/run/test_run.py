@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Iterable, Optional, Sequence
 
 import pytest
 from ndf.adapters.github import Pull
@@ -37,6 +37,8 @@ class Fake(Outside):
         self.dropped: list[tuple[Path, bool]] = []  # compose の環境を消した作業場所と、そのとき作業場所が残っていたか
         self.switches: list[str] = []  # 切り替えの工程で選ぶ向き。尽きたら stay
         self.decided: list[str] = []  # 切り替えの工程へ渡した指示
+        self.waited: list[tuple[int, list[str]]] = []  # 本文の着手の条件に書いた Issue と残り（#6154）
+        self.settled = False  # 本文の着手の条件が揃った後か（条件待ちのラベルが外れた）
 
     def ask(self, prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
         self.calls.append("ask")
@@ -72,6 +74,12 @@ class Fake(Outside):
 
     def close_issue(self, number: int) -> None:
         self.calls.append("close")
+
+    def wait_on(self, number: int, unmet: Sequence[str]) -> None:
+        self.waited.append((number, list(unmet)))
+
+    def start_settled(self, number: int) -> bool:
+        return self.settled
 
     def drop_compose(self, worktree: Path) -> list[str]:
         self.dropped.append((worktree, worktree.exists()))

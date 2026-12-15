@@ -1,6 +1,8 @@
 """`ndf queue --status` の結果: 計画の記録と中断の求めから、項目と数を組む。何も進めず、外の口（GitHub・AI）も読まない。
 
 待機中の Issue（待ち行列のものと、開いた blocked by が残って待ち行列に入らないもの）には、待っている理由を種類の値で `waits` に並べる。
+本文の `## 着手の条件` が揃うのを待つ Issue は、人の作業が残れば人の作業待ち（`human_work`。reason は人がすることと済んだことの書き方）、
+ほかは条件待ち（`waiting_on`。reason は揃っていない条件）として出す（#6154）。
 題と blocked by の相手は周が計画に残した値（`shape.FACTS`）で、読んだ時刻を `metrics.repos` の `facts_at` に出す（#5998）。"""
 
 from __future__ import annotations
@@ -11,7 +13,7 @@ from typing import Any, Optional
 
 from ndf.contracts import result
 from ndf.core import places
-from ndf.domains.queue import concurrency, plan, priority, scope
+from ndf.domains.queue import concurrency, plan, priority, scope, start_waits
 from ndf.domains.queue.account_usage import LIMITED, RESETS
 from ndf.domains.queue.pause import paused
 from ndf.domains.queue.shape import (
@@ -31,6 +33,7 @@ from ndf.domains.queue.shape import (
     RUNNING,
     VERIFYING,
     WAITING,
+    WAITS,
     initial,
     locked_issues,
     new_entry,
@@ -38,6 +41,7 @@ from ndf.domains.queue.shape import (
     repeated_issues,
     shown_issues,
     slots_used,
+    waiting_issues,
 )
 from ndf.domains.run import material, report
 
@@ -47,6 +51,8 @@ AUTH_STOPPED = "auth_stopped"
 STATE_FORMAT = 1
 # 待っている理由の種類: 空き待ち（ほかの理由が無い）・blocked by の完了待ち・アカウントの上限・認証切れ・中断中・ほかのマシンが流している
 SLOT, BLOCKED_BY, ACCOUNT_LIMIT, AUTH, PAUSED, OTHER_MACHINE = "slot", "blocked_by", "account_limit", "auth", "paused", "other_machine"
+# 本文の着手の条件が揃うのを待つ Issue の項目の result: 人の作業が残る・ほかの条件だけが残る（#6154）
+HUMAN_WORK, WAITING_ON = "human_work", "waiting_on"
 # blocked by で待ち行列に入らない Issue の項目の result と、リポジトリごとに出す件数の上限（全体の件数は `blocked_total`）
 BLOCKED, BLOCKED_SHOWN = "blocked", 20
 
@@ -132,11 +138,20 @@ def _issue_rows(entry: Mapping[str, Any]) -> list[tuple[str, int, Optional[str]]
     repeated = repeated_issues(entry)  # 流すのをやめた Issue は、判断を待つ止まりと重ねて出さない
     rows += [("stuck", s["issue"], s["reason"]) for s in entry["stuck"] if s["issue"] not in repeated]
     rows += [("asking", a["issue"], a["question"]) for a in entry["asks"]]
-    rows += [(VERIFYING, v["issue"], v["reason"]) for v in entry[VERIFYING]]  # 確かめ待ち: reason は残りの条件
+    waiting = waiting_issues(entry)  # 条件待ちの Issue は、確かめ待ちと重ねて出さない
+    rows += [(VERIFYING, v["issue"], v["reason"]) for v in entry[VERIFYING] if v["issue"] not in waiting]  # 確かめ待ち: reason は残りの条件
+    rows += [_waiting_item(w) for w in entry[WAITS]]
     rows += [("locked", lk["issue"], _holder_text(lk)) for lk in entry["locked"]]
     rows += [(REPEATED, n, f"同じ失敗: {r['kind']}") for r in entry[REPEATED] for n in r["issues"]]
     rows += [("answered", a["issue"], "承認した" if a["approved"] else f"却下した: {a['reason']}") for a in entry[ANSWERS]]
     return rows
+
+
+def _waiting_item(row: Mapping[str, Any]) -> tuple[str, int, str]:
+    """本文の着手の条件が揃うのを待つ Issue 1 件の（項目の result・番号・理由）。人の作業が残れば人がすることを理由にする。"""
+    if start_waits.human_work_of(row):
+        return HUMAN_WORK, row["issue"], start_waits.human_work_text(row)
+    return WAITING_ON, row["issue"], f"着手の条件が揃うのを待つ: {start_waits.wait_text(row)}"
 
 
 def _release_items(main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
