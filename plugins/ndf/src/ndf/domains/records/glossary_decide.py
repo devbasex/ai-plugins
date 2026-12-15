@@ -1,4 +1,4 @@
-"""用語集の文書の組み立てと、意味の説明に残った廃止した語の検出（純粋な関数。N8a・#1616・fix:3190）。
+"""用語集の文書の組み立てと、意味の説明に残った廃止した語・無いファイルを指す出所の検出（純粋な関数。N8a・#1616・fix:3190・#5780）。
 
 用語集の SSOT（JSON）から、コンテキストごとのファイル（`<document_dir>/<コンテキストの id>.md`）と、各ファイルへの
 索引（`document`）を作る。1 つの文書に全コンテキストを並べると上限の行数を超え続けるため、コンテキストで分ける。
@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -171,4 +171,20 @@ def deprecated_in_meanings(g: Mapping[str, Any]) -> list[dict[str, str]]:
     for t in g["terms"]:
         text = _masked(str(t["meaning"]), live)
         found += [{"context": t["context"], "term": t["term"], "word": w} for w, alone in words if _hits(text, w, alone)]
+    return found
+
+
+def missing_sources(g: Mapping[str, Any], present: Callable[[str], bool]) -> list[dict[str, str]]:
+    """出所（`source`）が無いファイルを指す語。`present` はリポジトリの根からのパスがあるか。
+
+    `#` の後ろ（見出し）は見ない。URL（`://` を含む。消した文書を固定のコミットで指す出所）は確かめない。空の出所は無いファイルとして返す。
+    """
+    found: list[dict[str, str]] = []
+    for t in g["terms"]:
+        source = t["source"] if "source" in t else None
+        if not isinstance(source, str) or "://" in source:
+            continue
+        path = source.split("#", 1)[0]
+        if not path or not present(path):
+            found.append({"context": t["context"], "term": t["term"], "path": source})
     return found

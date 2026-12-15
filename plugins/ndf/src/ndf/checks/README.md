@@ -31,7 +31,6 @@ plugins/ndf/bin/ndf check
 | `bin/`・`hooks/` のスクリプト | 行数の上限・I1・禁止語 |
 | そのほかの文字のファイル（`.md`・`.json` など。`uv.lock` を除く） | 禁止語。`skills/`・`agents/` の `.md` は書かれた呼び出し（spec-skill） |
 | コントラクトの表・スキーマ・生成物・`bin/` | 規約の規則（spec-docs・spec-decl・spec-io・spec-skill・spec-public）・内部データの名前（種類のスキーマ） |
-| 設計レビューの項目の表（リポジトリの根からのパスは `rules.json` の `spec.review_items_source`）と 11.x の対応表 | review-items |
 | 分ける表の一覧（`contracts/domains/split-tables.json`）が挙げる表のディレクトリ `contracts/<表>/` と項目のスキーマ `contracts/schemas/<表>.schema.json`、分ける前の 1 ファイル `contracts/<表>.json` | `contracts-split`（表が 1 項目 1 ファイルのままで、分ける前の 1 ファイルが残っていないか。一覧を持たないプラグインでは何も見ない） |
 | リポジトリの設定（`.ndf/project.json` の `toolchain`）が挙げるワークフロー・`pyproject.toml`・ランチャー（プラグインの外も見る） | `toolchain`（Python と uv の指定が配る構成の設定 `contracts/data/toolchain.json` と合うか。設定に `toolchain` が無ければ何も見ない） |
 | テストのファイル・製品のコード・リポジトリの設定（`.ndf/project.json` の `toolchain`）が挙げるワークフローと `pyproject.toml`（プラグインの外も見る） | `budget`（テストの関数・CI のジョブ・使われない依存・置き換えの規則 `contracts/replaceable/` に当たる箇所を数え、設定の `budget` の上限と比べる。件数は違反の有無にかかわらず `metrics.budget` に出す。上限のキーが無い項目は比べない）。`--only budget-ci-jobs` は、プラグインのファイルを読まずに CI のジョブの上限だけを比べる |
@@ -59,7 +58,7 @@ plugins/ndf/bin/ndf check
 
 入れ子の関数・クラス・`lambda` は、外の関数の長さ以外では外の関数に数えず、それぞれ 1 つの関数として数える。
 
-**`S110`・`S112`・`BLE001`・`E722`・`PLR0912`・`PLR1702`・`PLR0913` は ruff が数える**（docs/specifications/ndf-rebuild-data-and-smells.md の決定 36。既存の規則で見られるものは自作しない）。`rules.json` で `by` が `ruff` の規則で、しきい値は `ruff.config` にある。見るファイルすべてへ ruff を 1 回だけ起動する（`lint.py`）。ruff には `# noqa` を読ませず（`--ignore-noqa`）、下の抑制コメントは NDF の規則として `suppressions` が当てる。ruff が `except` の兆候を型の式の行へ置いても（複数行の `except (` など）、`lint` が構文木の `except` の行へ揃えてから抑制コメントを当てる。
+**`S110`・`S112`・`BLE001`・`E722`・`PLR0912`・`PLR1702`・`PLR0913` は ruff が数える**（docs/ndf/detail/settings.md の「決めたことと理由」。既存の規則で見られるものは自作しない）。`rules.json` で `by` が `ruff` の規則で、しきい値は `ruff.config` にある。見るファイルすべてへ ruff を 1 回だけ起動する（`lint.py`）。ruff には `# noqa` を読ませず（`--ignore-noqa`）、下の抑制コメントは NDF の規則として `suppressions` が当てる。ruff が `except` の兆候を型の式の行へ置いても（複数行の `except (` など）、`lint` が構文木の `except` の行へ揃えてから抑制コメントを当てる。
 
 ### 抑制コメント
 
@@ -178,13 +177,13 @@ data = os.environ.get("X", "")  # noqa: NDF502 利用者の入力: 未設定は�
 
 ## 子の表の規則
 
-`child-deps` は、作り直しの子の表 `children.json` と、コードの import・子の順番とレーンを照らす（docs/specifications/ndf-rebuild.md の決定 97・IG1・IG2）。表は子ごとに持つサブパッケージ `packages`・先に要る子 `needs`・流す順番 `order`・レーン `lane`・閉じたか `closed` を持ち、共有の表の書き手を `tables` に持つ。
+`child-deps` は、作り直しの子の表 `children.json` と、コードの import・子の順番とレーンを照らす（IG1・IG2。理由は文書の一式の `docs/ndf/detail/settings.md` の「決めたことと理由」）。表は子ごとに持つサブパッケージ `packages`・先に要る子 `needs`・流す順番 `order`・レーン `lane`・閉じたか `closed` を持ち、共有の表の書き手を `tables` に持つ。
 
-**子の表の SSOT は `children.json` である。** docs/specifications/ndf-rebuild.md の「子の記号」は、読み手のために記号・Issue・中身だけを持ち、先に要る子・順番・レーン・サブパッケージ・書き込み元を写さない。規則 `child-deps` は入れ替え（S2）の後も使う。表は次の順で変える。
+**子の表の SSOT は `children.json` である。** 規則 `child-deps` は入れ替え（S2）の後も使う。表は次の順で変える。
 
 1. 設計 PR が、その変更の設計書 `issues/<番号>/design.md` の「子の表の変更」のセクションに、変える行を書く。列は「記号か表・項目・変更の前・変更の後」で、足す子と消す子は全項目を書く。`children.json` はまだ変えない
-2. 設計の承認の後、実装の PR が `children.json` をその行のとおりに直し、PR の本文からそのセクションへリンクする。記号・Issue・中身が変わるときだけ、「子の記号」の表も同じ PR で直す
-3. レビューが、`children.json` の `children` と `tables` の差分をセクションの行と 1 行ずつ突き合わせる。行に無い差分があれば変更を求める。`review_items` は設計レビューの項目の表から `ndf check --write-spec` が生成するので、セクションと突き合わせず、生成し直した中身との一致を確かめる（規則 `review-items` が違いを落とす）
+2. 設計の承認の後、実装の PR が `children.json` をその行のとおりに直し、PR の本文からそのセクションへリンクする
+3. レビューが、`children.json` の `children` と `tables` の差分をセクションの行と 1 行ずつ突き合わせる。行に無い差分があれば変更を求める
 
 **例外として、`needs` の追加だけは、設計の承認を取り直さずに実装の Pull Request の中で行ってよい。** 共通の関数を読むために `needs` を 1 つ足すだけの変更で承認を待つと、実装する側が共通にせずにコピーを残す直し方を選ぶためである（#5233）。次の 4 つの条件をすべて満たす変更だけが当たる。
 
@@ -223,7 +222,6 @@ plugins/ndf/bin/ndf check                     # 書かずに検査する（CI �
 | `spec-io` | サブコマンドが結果のスキーマ（`contracts/schemas/io/<サブコマンド>.result.schema.json`）を持たない。引数の出所が argparse の取り出しと手書きの引数の表（`contracts/domains/manual-args.json`）の両方か、どちらでもない。`src/` のコードが名前の文字列で読む環境変数が環境変数の表に無い。`bin/` のファイルが起動スクリプトの表（`contracts/domains/launchers.json`）に無い |
 | `spec-skill` | 実体のある配る Skill が Skill の入出力の表（`contracts/domains/skill-io.json`）に行を持たない。公開する Skill の行が `args`・`env` を持つ。`skills/`・`agents/` の `.md` に書かれた `ndf <サブコマンド>` の呼び出しが、サブコマンド・下位の命令・引数の名前で規約に当たらない（値の型は見ない） |
 | `spec-public` | 公開する面の表（`contracts/domains/entrypoints.json`）の行が規約の項目に当たらない（順番が `caller-first` の行と種類 `spec` の行を除く）。規約の保存先 3 つ（`docs/contracts`・`contracts/schemas/ndf-settings`・`contracts/schemas/io`）を指す種類 `spec` の行がちょうど 1 行ずつでないか、ディレクトリが無い |
-| `review-items` | 設計レビューの項目の表に、ルートの空の項目がある。11.x へ回した項目が、ルートの指す対応表に無いか、対応表のルートが `spec.correspondence_routes` の形に当たらない（空・仮の `—` を含む）。子の表 `children.json` の `review_items` が、表から生成し直した中身と違う（`text_sha` の原文は表の要旨）。表が無い・列が足りない・数の列が読めない・表か `children.json` がリポジトリの外かシンボリックリンクを通るときは検査を止める（`config_broken`）。見出しは `rules.json` の `spec.review_items_columns`・`spec.correspondence_columns` が持つ。`ndf check --only review-items` はこの規則の入力だけを読む |
 
 サブコマンドの引数は、サブコマンドの `main` を argparse が引数を読む呼び出しで止めて取り出す（`spec_args`）。結果の形は、テストの間に出たすべての結果 JSON を `tests/conftest.py` が結果のコントラクトと結果のスキーマで確かめる。
 

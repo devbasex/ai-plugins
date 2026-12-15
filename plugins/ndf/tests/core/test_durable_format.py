@@ -1,4 +1,4 @@
-"""形の番号の上げ忘れを落とす（docs/specifications/ndf-rebuild.md の決定 84）。
+"""形の番号の上げ忘れを落とす（docs/ndf/detail/relay.md の「決めたことと理由」）。
 
 耐久ワークフローの関数のソースの hash を format_source_hash.txt と比べる。このファイルをスクリプトとして実行すると hash を作り直す。
 """

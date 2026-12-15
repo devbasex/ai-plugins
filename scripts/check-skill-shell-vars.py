@@ -38,7 +38,7 @@ import sys
 from typing import Iterable, Optional
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
-from ndf_wrappers import require  # noqa: E402  根の lock で包みの依存を解決する（docs/specifications/ndf-rebuild-libraries.md の決定 19）
+from ndf_wrappers import require  # noqa: E402  根の lock で包みの依存を解決する（docs/plugin-development-guide.md の「根の scripts/ の依存」）
 
 require("md", "shparse")
 import md  # noqa: E402

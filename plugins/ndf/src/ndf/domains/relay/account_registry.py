@@ -174,7 +174,7 @@ def with_shared(environ: Mapping[str, str]) -> Mapping[str, str]:
 def store_dir(environ: Mapping[str, str]) -> Path:
     """保存先。`NDF_ACCOUNTS_DIR` → `<共有の設定ディレクトリ>/ndf/accounts`。
 
-    `ndf` は入れ替えの後の名前 `identity.FINAL_NAME`（docs/specifications/ndf-rebuild.md の決定 73）で、今のプラグイン名
+    `ndf` は入れ替えの後の名前 `identity.FINAL_NAME`（docs/ndf/detail/install.md の「決めたことと理由」）で、今のプラグイン名
     （`plugin.json` の `name`）から求めない。開発の名前で動かしても、同じ共有の設定ディレクトリの登録・API キー・排他を使うためである。
     """
     forced = environ.get("NDF_ACCOUNTS_DIR")

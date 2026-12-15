@@ -11,7 +11,7 @@
     ndf relay context resolve | record | calibrate | report   # 文脈の切り替えの 2 つの値・判定の記録・見込み・作業ごとの集計
     ndf relay cache report [--since <日時>]                   # 起床の記録の集計（#4068）
     ndf relay mark <session_id>                               # 子へ入力を送る前に中継のマーカーを立てる
-                                                              # （docs/specifications/ndf-rebuild.md の決定 92）
+                                                              # （docs/ndf/detail/hooks.md の「決めたことと理由」）
     ndf relay decide < セグメントの状態の JSON                       # セグメントを切り替えるかの判断（#2962）
     ndf relay answer <名前> --tool-use-id <ID> --line <1 行> [--require-cache]   # 開いている質問へ回答の 1 行を渡す（#4304・#5151）
     ndf relay answer <名前> --tool-use-id <ID> --withdraw <試行の ID>           # 結果が未確定の回答の要求を取り下げる（#5151）

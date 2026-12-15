@@ -1,4 +1,4 @@
-"""このプラグインだけを読む claude の起動の引数（`ndf launch-args`。#3409・docs/specifications/ndf-rebuild.md の決定 74・S1-H4）。"""
+"""このプラグインだけを読む claude の起動の引数（`ndf launch-args`。#3409・docs/ndf/detail/install.md の「決めたことと理由」）。"""
 
 from __future__ import annotations
 

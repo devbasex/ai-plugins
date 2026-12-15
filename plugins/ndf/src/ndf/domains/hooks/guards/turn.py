@@ -1,4 +1,4 @@
-"""利用者の入力で数え手を数え直す guard（docs/specifications/ndf-rebuild.md の決定 92）。
+"""利用者の入力で数え手を数え直す guard（docs/ndf/detail/hooks.md の「決めたことと理由」）。
 中継が送った入力（マーカーがある）では数え直さない。
 
 中継は入力を送る前に `relay.markers.mark` で `<状態の保存先>/relay/markers/<セッション>.json` を書く。ここで

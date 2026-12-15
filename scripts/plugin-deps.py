@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""依存の検査のサブコマンド（#3370 #3691。仕様は docs/specifications/dependency-updates-renovate-and-supply-chain.md）。
+"""依存の検査のサブコマンド（#3370 #3691。決まりは docs/plugin-development-guide.md の「依存の更新」）。
 
     python3 scripts/plugin-deps.py targets [--root <リポジトリ>]
     python3 scripts/plugin-deps.py holds   [--root <リポジトリ>]

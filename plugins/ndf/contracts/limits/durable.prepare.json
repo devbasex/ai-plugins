@@ -1,5 +1,5 @@
 {
-  "summary": "保存先の退避で形の番号を読み直す回数の上限（docs/specifications/ndf-rebuild.md の決定 85）",
+  "summary": "保存先の退避で形の番号を読み直す回数の上限（docs/ndf/detail/relay.md の「決めたことと理由」）",
   "attempts": 3,
   "read_by": [
     "ndf.core.durable"

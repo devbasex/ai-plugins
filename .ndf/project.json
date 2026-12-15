@@ -188,6 +188,16 @@
         ]
       },
       {
+        "name": "glossary-sources-check",
+        "runner": "ndf-records-glossary",
+        "kind": "lint",
+        "command": "plugins/ndf/bin/ndf records glossary sources",
+        "needs": [],
+        "ci_jobs": [
+          ".github/workflows/glossary.yml"
+        ]
+      },
+      {
         "name": "docs-build-check",
         "runner": "ndf-records-docs",
         "kind": "lint",

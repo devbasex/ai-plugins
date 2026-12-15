@@ -74,8 +74,6 @@ SELECTED_RULES: dict[str, Rule] = {
 RAW_RULES = frozenset({old_entry.RULE})
 # 規則の一部だけを当てる名前。全体の規則が同じ違反を出すので、`--only` に名前があるときだけ当てる
 PARTIAL_RULES: dict[str, Rule] = {budget.JOBS_RULE: budget.check_jobs}
-# 全体の検査では `spec_docs.check` が同じ名前の違反を出し、単独では要る入力（項目の表・対応表・`children.json`）だけを読む規則
-SPEC_RULES: dict[str, Rule] = {spec_docs.REVIEW_ITEMS: spec_docs.check_review_items}
 # ラチェットを当てる規則（件数が基準と同じなら違反にしない）: 規則の名前 → 規則。ほかの規則は 0 件を保つ。`--only` に名前が
 # 無ければ当てない（基準を読まず、下げない）
 RATCHETED: dict[str, Rule] = {
@@ -312,11 +310,11 @@ def select(
 ) -> list[Finding]:
     """`only` の規則の指摘だけを返す（無ければすべての規則）。計測値は `metrics` へ入れる（`check` と同じ）。途中の規則が止まれば `Halted`。
 
-    `only` がほかの規則なしで当てられる規則（`CONTRACT_RULES`・`SETTINGS_RULES`・`PARTIAL_RULES`・`SPEC_RULES`・`SELECTED_RULES`）だけ
+    `only` がほかの規則なしで当てられる規則（`CONTRACT_RULES`・`SETTINGS_RULES`・`PARTIAL_RULES`・`SELECTED_RULES`）だけ
     なら、ほかの規則を当てない。そのうち集めたファイルを読まない規則（`SELECTED_RULES` のほか）だけなら、ファイルも集めない
     （ワークフローか項目の表だけを変えた Pull Request の `--only` を、その規則の分の読み取りで終える）。
     """
-    alone = {**CONTRACT_RULES, **SETTINGS_RULES, **PARTIAL_RULES, **SPEC_RULES, **SELECTED_RULES}
+    alone = {**CONTRACT_RULES, **SETTINGS_RULES, **PARTIAL_RULES, **SELECTED_RULES}
     if only and written is None:
         named = set(only)
         if named <= alone.keys():

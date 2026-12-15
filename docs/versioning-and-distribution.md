@@ -2,7 +2,7 @@
 
 NDF プラグインの版数の付け方と、正式版のリリースの手順・実測・一覧を持つ。**この主題の正本である。**
 判断の基準（何を選ぶか）は [AGENTS.md](../AGENTS.md) の「版とリリースの方針」にあり、この文書は
-どう動くかとどう確かめるかを扱う。リリース済み版ごとの判断は確定仕様（[specifications/](specifications/)）にある（v10.17.51 までは [archive/version-decisions/](archive/version-decisions/)）。
+どう動くかとどう確かめるかを扱う。リリース済み版ごとの判断は文書の一式（[ndf/fragments/](ndf/fragments/)）の「決めたことと理由」にある（v10.17.51 までは [archive/version-decisions/](archive/version-decisions/)）。
 
 ## チャネルと ref
 
@@ -324,12 +324,12 @@ Pull Request で上限に収まった指示書の読み込み量が版上げの�
 2. 変更内容をドキュメント化
 3. 版上げの PR の本文の変更点を読む。直すのは含む PR の本文の `## 利用者向けの変化` と `## 移行の手順` で、
    ブロックは手で直さない（`release` の `references/release-steps.md` の「版上げの PR の変更点」）。判断の理由は
-   確定仕様（`docs/specifications/`）が持つ
+   文書の一式（`docs/ndf/fragments/`）の「決めたことと理由」が持つ
 4. Skill の数が増減した場合は、`README.md` と `plugins/ndf/README.md` に書かれた数を書き直す
 5. `python3 scripts/check-doc-staleness.py --root .` を実行し、説明文書に残った古い版数を
    出力の行番号のとおりに直す
 6. `python3 plugins/ndf/scripts/instructions-check.py --root .` を実行し、リリース済み版の段落が
-   指示書に残っていないかを見る。落ちた段落はその主題の確定仕様（`docs/specifications/`）へ移す
+   指示書に残っていないかを見る。落ちた段落はその主題の文書の一式の断片へ移す
 7. 破壊的変更がある場合は明示
 8. テストを実行
 9. **正式版として `main` を進めた後、CD がリリースタグと GitHub Release を作ったことを確かめる**（手で打たない。上の「正式版を出す」）

@@ -1,4 +1,4 @@
-"""用語集の文書を書く口（`render`・`render --check`）と、意味の説明の検査の口（N8a・#1616・fix:3190）。
+"""用語集の文書を書く口（`render`・`render --check`）と、意味の説明・出所の検査の口（N8a・#1616・fix:3190・#5780）。
 
 保存先は用語集の設定（表 ndf-files の glossary の行）から読む。設定の `document` は索引のパス、`document_dir` は
 コンテキストごとのファイルの保存先、`max_lines` は 1 ファイルの上限の行数。無ければ既定を使う。
@@ -19,7 +19,7 @@ from typing import Any, Optional
 
 from ndf.adapters.git import Git
 from ndf.contracts import limits
-from ndf.domains.records import files, jsonfile
+from ndf.domains.records import doc_parts, files, jsonfile
 from ndf.domains.records import glossary_decide as gd
 
 # 設定に max_lines が無いときの 1 ファイルの上限の行数の方針（contracts/limits/）
@@ -124,3 +124,9 @@ def check_meanings(root: Path) -> list[dict[str, str]]:
     """意味の説明に残った廃止した語。"""
     lay = layout(root)
     return gd.deprecated_in_meanings(load(root, lay))
+
+
+def check_sources(root: Path) -> list[dict[str, str]]:
+    """出所が無いファイルを指す語。断片から組み立てる文書（追跡しない。`ndf records docs build`）はあるとみなす。"""
+    built = {row["path"] for row in doc_parts.build_docs(root, check=True)}
+    return gd.missing_sources(load(root, layout(root)), lambda path: path in built or (root / path).exists())

@@ -205,3 +205,22 @@ def test_two_branches_adding_terms_merge_without_conflict(tmp_path: Path) -> Non
         commit(name)
     git("merge", "-q", "--no-edit", "語A")  # 衝突すれば失敗する
     assert {"語A", "語B"} <= {t["term"] for t in glossary.load(root, glossary.layout(root))["terms"]}
+
+
+def test_check_sources_reports_only_terms_whose_source_file_is_gone(tmp_path: Path) -> None:
+    """#5780: 確定仕様を消した後に、消したファイルを指す語だけが残る。組み立てる文書と固定の URL は指してよい。"""
+    g = _g()
+    g["terms"] = [
+        {"context": "flow", "term": "ある", "meaning": "m", "source": "docs/kept.md#見出し"},
+        {"context": "flow", "term": "組み立てる", "meaning": "m", "source": "docs/sample/detail/run.md"},
+        {"context": "flow", "term": "固定", "meaning": "m", "source": "https://example.com/blob/0/docs/specifications/a.md"},
+        {"context": "flow", "term": "出所なし", "meaning": "m"},
+        {"context": "flow", "term": "消えた", "meaning": "m", "source": "docs/specifications/a.md"},
+        {"context": "flow", "term": "空", "meaning": "m", "source": ""},
+    ]
+    root = _root(tmp_path, g)
+    (root / "docs").mkdir()
+    (root / "docs" / "kept.md").write_text("# kept\n", encoding="utf-8")
+    (root / "docs" / "sample" / "fragments" / "detail" / "run").mkdir(parents=True)
+    (root / "docs" / "sample" / "fragments" / "detail" / "run" / "00100.md").write_text("# 自動開発\n", encoding="utf-8")
+    assert [(r["term"], r["path"]) for r in glossary.check_sources(root)] == [("消えた", "docs/specifications/a.md"), ("空", "")]

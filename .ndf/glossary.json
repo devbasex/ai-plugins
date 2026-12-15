@@ -15,7 +15,6 @@
       "用語"
     ],
     "source_paths": [
-      "docs/specifications/*.md",
       "plugins/*/skills/**/*.md",
       "docs/*/requirements.md",
       "docs/*/design.md",

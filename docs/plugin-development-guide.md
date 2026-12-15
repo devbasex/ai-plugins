@@ -72,8 +72,7 @@ plugins/{plugin-name}/
 優先して読み、`skills/` の実体を全件配ってしまいます（`plugins/ndf` で実測）。
 
 ルートの `plugin.json`（Agent Plugins 形式）は、`skills/` を全件公開してよく hook も持たない
-プラグインにだけ置きます。判断の基準は
-[Runtime Plugin Distribution 仕様](specifications/runtime-plugin-distribution.md) を参照してください。
+プラグインにだけ置きます。ルートの `plugin.json` を読むランタイムは、`skills/` のすべてを公開し、hook の定義を読まないためです。
 
 ## plugin.json の作成
 
@@ -104,6 +103,34 @@ plugins/{plugin-name}/
 版数の付け方（セマンティックバージョニングと接尾辞）、正式版のリリースと開発版のデプロイ、版を上げるときの手順、
 版数を書いた箇所は [versioning-and-distribution.md](versioning-and-distribution.md) にあります
 （版数の扱いの正本）。
+
+## 根の scripts/ の依存
+
+リポジトリの根の `scripts/`（検査と CI の道具）は、配るプラグインと別の依存を持ちます。
+
+- **依存は根の `pyproject.toml`（`[project.optional-dependencies]` のグループ）と `uv.lock` の 1 組で固定し、`require` が根の環境へ起動し直す。**
+  パッケージをプラグインへ同梱する案と、スクリプトごとに PEP 723 で宣言する案は採りません。同梱はバイナリをアーキテクチャと Python の版ごとに要し、
+  PEP 723 はライブラリのモジュールを読むエントリポイントのすべてに同じ宣言が要り、版が食い違うためです
+- **汎用の処理は自作せず、外部ライブラリを `scripts/lib/` の包みの 1 か所から呼ぶ。** 包みはライブラリの振る舞いとこのリポジトリの約束の差
+  （日本語のエラーの文・表の `\|` の逃がし・版の形）を吸収します。包みとライブラリは `md.py`（markdown-it-py）・`mdtable.py`（tabulate）・
+  `schema.py`（pydantic）・`procs.py`（psutil）・`shparse.py`（tree-sitter-bash）・`versions.py`（semver）・`pathmatch.py`（pathspec）・
+  `yamlio.py`（ruamel.yaml）です
+- **`require()` は複数のグループを 1 回で入れる（`require("md", "versions")`）。** 1 回の起動し直しで 1 つのグループしか入らないと、2 つ目の
+  `require` が起動し直した後なのに import できないとみなして止まるためです。`scripts/check-script-structure.py` の `require-groups` が、
+  エントリポイントから届く依存のグループを `require` が並べているかを見ます
+
+## 依存の更新
+
+このリポジトリの依存（すべての lock・GitHub Actions・外部 CLI）は、公開から 7 日たった最新の安定版に保ちます。規則・7 日・固定の理由の値の正本は
+[.github/renovate.json](../.github/renovate.json) です。
+
+- **lock の遅れは Renovate が 1 件の Issue（依存の一覧）に知らせ、人がチェックを入れた更新だけを lock ごとに 1 本の PR で上げる。**
+  Renovate は `.github/workflows/renovate.yml` が週 1 回と手動でだけ動かし、PR では走りません。Renovate の版も公開から 7 日たったものに限ります
+- **Renovate の PR は、`renovate-gate.yml` が既定ブランチの検証器（`scripts/plugin-deps.py renovate-gate`）で、lock の作り直しの成否
+  （`renovate/artifacts`）を Renovate の App が書いたかまで確かめ、commit status `ndf/renovate-gate` を付けてから merge queue に入れる。**
+  PR の中で動く検査に置くと、関門の条件も検証器も PR の中で書き換えられるためです
+- **既知の脆弱性と解いてよくなった固定は、週 1 回の `deps-weekly.yml`（`plugin-deps.py report`）が別の 1 件の Issue に知らせる。**
+  知らせが 0 行なら Issue を閉じます
 
 ## ドキュメント要件
 
@@ -183,7 +210,6 @@ frontmatter と命名の書き方は [AUTHORING.md](../plugins/ndf/skills/AUTHOR
 | 10 | `plugin.json` 2 本（claude・codex）の `description` | `45 focused NDF skills` の形 | `validate-runtime-plugins.sh` |
 | 11 | `.claude-plugin/marketplace.json` の `ndf` の `description` | 10 と同じ形（Claude Code の数） | `validate-runtime-plugins.sh` |
 | 12 | `plugins/ndf/README.md` の「Codex の暗黙起動抑止」の数と表 | `disable-model-invocation: true` のときだけ | **拾わない** |
-| 13 | `docs/ndf-plugin-reference.md` の数 | 2 ランタイムの数と実体の数 | **拾わない** |
 
 **数の形は 3 通りあります。** `README.md` は `core 45個`（空白なし）、`plugins/ndf/README.md` は
 `45 個`、`plugin.json` は `45 focused NDF skills` です。数だけを機械的に置き換えると、どれかに
