@@ -1,7 +1,7 @@
 """`ndf project protect`（設定から GitHub の ruleset を作り、ずれていれば直す。#6150）のテスト。
 
 設定の形は `tests/fixtures/branch_strategy/` の trunk の plugin と、develop と main を持つ Web アプリを使う。
-GitHub は名前 → ruleset・デプロイキー・secret を持つ偽物に差し替え、打った後の GitHub の状態で確かめる。
+GitHub は名前 → ruleset を持つ偽物に差し替え、打った後の GitHub の状態で確かめる。
 """
 
 from __future__ import annotations
@@ -12,7 +12,6 @@ from pathlib import Path
 
 import pytest
 
-from ndf.adapters.github_limits import GitHubError
 from ndf.core import branch_strategy as bs
 from ndf.domains.project import cli, protect, protect_cli
 
@@ -20,7 +19,6 @@ from ._branch_strategy import C, git, make_repo
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "branch_strategy"
 AI_PLUGINS_CHECKS = ["guard", "lint", "pytest", "runtime-smoke (claude)"]
-DOCS_WORKFLOW = "on:\n  push:\n    branches: [main]\njobs:\n  publish:\n    steps:\n      - run: echo ${{ secrets.DOCS_DEPLOY_KEY }}\n"
 PR_WORKFLOW = """on:
   pull_request:
 jobs:
@@ -110,57 +108,26 @@ AI_PLUGINS_TAGS = {
 
 
 class FakeHub:
-    """ruleset・デプロイキー・secret を持つ GitHub の偽物。書き込みは `writes` に残す。"""
+    """ruleset を持つ GitHub の偽物。書き込みは `writes` に残す。"""
 
     repo = "o/r"
 
-    def __init__(self, rulesets=(), keys=(), secrets=()):
+    def __init__(self, rulesets=()):
         self.rulesets = {r["id"]: copy.deepcopy(r) for r in rulesets}
-        self.keys = [dict(k) for k in keys]
-        self.secrets = dict.fromkeys(secrets, "")
         self.writes: list[tuple[str, str]] = []
 
     def pages(self, path, query=None):
-        if path.endswith("/rulesets"):
-            return [{"id": i, "name": r["name"]} for i, r in self.rulesets.items()]
-        assert path.endswith("/keys")
-        return [dict(k) for k in self.keys]
+        assert path.endswith("/rulesets")
+        return [{"id": i, "name": r["name"]} for i, r in self.rulesets.items()]
 
     def rest(self, method, path, payload=None):
         tail = path.rsplit("/", 1)[-1]
-        if method == "GET" and "/actions/secrets/" in path:
-            if tail not in self.secrets:
-                raise GitHubError("Not Found", 404)
-            return {"name": tail}
         if method == "GET":
             return copy.deepcopy(self.rulesets[int(tail)])
         self.writes.append((method, path))
-        if path.endswith("/rulesets"):
-            new_id = max(self.rulesets, default=0) + 1
-            self.rulesets[new_id] = {**copy.deepcopy(payload), "id": new_id}
-            return self.rulesets[new_id]
-        if "/rulesets/" in path:
-            self.rulesets[int(tail)] = {**copy.deepcopy(payload), "id": int(tail)}
-            return self.rulesets[int(tail)]
-        if path.endswith("/keys"):
-            key = {"id": 100 + len(self.writes), "title": payload["title"], "read_only": payload["read_only"]}
-            self.keys.append(key)
-            return key
-        self.keys = [k for k in self.keys if k["id"] != int(tail)]
-        return None
-
-
-@pytest.fixture
-def fake_secrets(monkeypatch):
-    """キーの作成と secret の保存先を差し替える。置いた値を返す。"""
-    placed: dict[str, str] = {}
-
-    def put(repo, name, value):
-        placed[name] = value
-
-    monkeypatch.setattr(protect_cli, "key_pair", lambda title: ("ssh-ed25519 AAAA public", "PRIVATE-KEY-BODY"))
-    monkeypatch.setattr(protect_cli, "put_secret", put)
-    return placed
+        new_id = max(self.rulesets, default=0) + 1 if path.endswith("/rulesets") else int(tail)
+        self.rulesets[new_id] = {**copy.deepcopy(payload), "id": new_id}
+        return self.rulesets[new_id]
 
 
 def _repo(tmp_path: Path, project: dict, workflows: dict[str, str]) -> Path:
@@ -184,16 +151,13 @@ def _run(capsys, monkeypatch, root: Path, hub: FakeHub, *args: str) -> tuple[int
     return code, out, text
 
 
-def _wanted(project: dict, workflows: dict[str, str] | None = None, docs: bool = False) -> list[protect.Want]:
-    return protect.wanted(bs.of_project(project), project, workflows or {}, docs)
+def _wanted(project: dict, workflows: dict[str, str] | None = None) -> list[protect.Want]:
+    return protect.wanted(bs.of_project(project), project, workflows or {})
 
 
 def _plan(hub: FakeHub, project: dict, workflows: dict[str, str]) -> list[protect.Step]:
-    docs = workflows.get(protect.DOCS_WORKFLOW)
-    wants = _wanted(project, workflows, docs is not None)
-    existing = protect_cli.rulesets_named(hub, {w.name for w in wants})
-    state = protect_cli.docs_state(hub, docs) if docs is not None else None
-    return protect.protect_steps(wants, existing, state)
+    wants = _wanted(project, workflows)
+    return protect.protect_steps(wants, protect_cli.rulesets_named(hub, {w.name for w in wants}))
 
 
 # ── 設定の形ごとの中身 ──
@@ -282,24 +246,19 @@ def test_missing_rules_are_added_and_human_rules_and_rulesets_are_kept(tmp_path,
 # ── 打つ・二度打つ ──
 
 
-def test_new_repo_gets_all_rulesets_with_a_deploy_key_and_second_run_changes_nothing(tmp_path, capsys, monkeypatch, fake_secrets):
-    """何も無いリポジトリへ打つと、本番・タグ・docs の ruleset とデプロイキー・secret を作る。二度目は何も変えない。"""
+def test_new_repo_gets_production_and_tag_rulesets_and_second_run_changes_nothing(tmp_path, capsys, monkeypatch):
+    """何も無いリポジトリへ打つと本番とタグの ruleset を作る。docs-branch.yml があっても docs は扱わない。二度目は何も変えない。"""
     hub = FakeHub()
-    root = _repo(tmp_path, _project("plugin.json", ["pytest"]), {"docs-branch.yml": DOCS_WORKFLOW})
+    docs_workflow = "on:\n  push:\n    branches: [main]\njobs:\n  publish:\n    runs-on: ubuntu-latest\n"
+    root = _repo(tmp_path, _project("plugin.json", ["pytest"]), {"docs-branch.yml": docs_workflow})
     code, shown, _ = _run(capsys, monkeypatch, root, hub)
     assert code == 0 and hub.writes == [] and shown["metrics"]["applied"] is False
-    assert [i["kind"] for i in shown["items"]] == ["create", "create", "deploy_key", "create"]
+    assert [(i["kind"], i["name"]) for i in shown["items"]] == [("create", "protect main"), ("create", "protect release tags")]
 
-    code, out, text = _run(capsys, monkeypatch, root, hub, "--digest", shown["metrics"]["digest"])
+    code, out, _ = _run(capsys, monkeypatch, root, hub, "--digest", shown["metrics"]["digest"])
     assert code == 0 and out["metrics"]["applied"] is True
-    assert {r["name"] for r in hub.rulesets.values()} == {"protect main", "protect release tags", "protect docs"}
-    docs = next(r for r in hub.rulesets.values() if r["name"] == "protect docs")
-    assert docs["bypass_actors"] == [{"actor_id": None, "actor_type": "DeployKey", "bypass_mode": "always"}]
-    assert [(k["title"], k["read_only"]) for k in hub.keys] == [(protect.DOCS_KEY_TITLE, False)]
-    assert fake_secrets == {protect.DOCS_SECRET: "PRIVATE-KEY-BODY"}
-    assert "PRIVATE-KEY-BODY" not in text
+    assert {r["name"] for r in hub.rulesets.values()} == {"protect main", "protect release tags"}
 
-    hub.secrets[protect.DOCS_SECRET] = ""
     before = list(hub.writes)
     code, again, _ = _run(capsys, monkeypatch, root, hub, "--digest", shown["metrics"]["digest"])
     assert code == 0 and {i["kind"] for i in again["items"]} == {"no_change"} and hub.writes == before
@@ -310,11 +269,3 @@ def test_stale_digest_changes_nothing(tmp_path, capsys, monkeypatch):
     root = _repo(tmp_path, _project("web-develop.json", ["unit-test"]), {})
     code, out, _ = _run(capsys, monkeypatch, root, hub, "--digest", "0" * 16)
     assert code != 0 and out["status"] == "stopped" and hub.writes == []
-
-
-def test_docs_ruleset_is_not_made_when_the_workflow_does_not_push_with_the_key():
-    """docs-branch.yml がキーの secret を使わなければ、CI の push を止めないよう docs の ruleset とキーを作らない。"""
-    workflows = {protect.DOCS_WORKFLOW: "on: push\njobs: {}\n"}
-    steps = _plan(FakeHub(), _project("plugin.json", ["pytest"]), workflows)
-    assert [(s.kind, s.name) for s in steps][-1] == (protect.Act.REFUSED, protect.DOCS_RULESET)
-    assert "deploy_key" not in {s.kind for s in steps} and protect.steps_digest(steps) == protect.steps_digest(steps[:-1])

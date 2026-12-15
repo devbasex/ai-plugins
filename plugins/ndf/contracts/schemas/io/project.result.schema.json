@@ -45,12 +45,12 @@
               "fresh", "missing", "stale", "broken", "schema",
               "measured", "question", "unknown",
               "written", "kept", "mismatch", "secret", "ignored", "note",
-              "create", "update", "no_change", "deploy_key", "refused"
+              "create", "update", "no_change", "refused"
             ],
             "description": "判定の種類（check）・測定の状態（measure）・出所の種類（write）・schema・GitHub の保護の手（protect）"
           },
           "reason": {"type": "string", "description": "判定の理由（check）・不明の理由（measure・write）・書いたパス（schema）・変える中身（protect）"},
-          "name": {"type": "string", "description": "測った項目（measure）・除外されたファイル（write の gitignore）・ruleset かデプロイキーの名前（protect）"},
+          "name": {"type": "string", "description": "測った項目（measure）・除外されたファイル（write の gitignore）・ruleset の名前（protect）"},
           "key": {"type": "string", "description": "設定のキー（write）"},
           "origin": {"type": "string", "description": "書いた値の出所（write: 測った・判断した・不明）"},
           "declared": {"description": "設定の値（write の mismatch）"},

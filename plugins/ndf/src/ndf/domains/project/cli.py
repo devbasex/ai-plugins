@@ -19,7 +19,7 @@
 書く動詞（init・write・remove）は `--digest` を渡すと示した差分のハッシュが合うときだけ書き、渡さなければ差分と
 ハッシュを示すだけにする（init は `--dry-run` が無ければ書く）。
 
-`protect` は設定から NDF が前提にする GitHub の ruleset（本番ブランチ・リリースのタグ・docs ブランチ）を組み、`--digest` が無ければ
+`protect` は設定から NDF が前提にする GitHub の ruleset（本番ブランチ・リリースのタグ）を組み、`--digest` が無ければ
 差分とハッシュを示すだけ、合えば変える（`protect_cli`）。
 """
 
