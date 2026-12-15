@@ -88,6 +88,22 @@
       "fail_closed": false
     },
     {
+      "name": "env-dump",
+      "summary": "環境変数を値ごと並べる呼び出し（引数の無い env・printenv・export -p・declare -x、書式なしか .Config.Env を出す docker inspect、docker compose config、/proc/<pid>/environ。ssh・bash -c・docker exec の中も見る）を止め、名前だけを出す形を勧める。cut -d= -f1 で値を落とす形と、変数を付けてコマンドを起動する env は通す。止めた文に呼び出しの字面を入れない（#6219）",
+      "module": "ndf.domains.hooks.guards.env_dump",
+      "events": ["PreToolUse"],
+      "tools": ["Bash"],
+      "order": 27,
+      "strict": false,
+      "suggests": [
+        {"tool": "Bash", "input": {"command": "compgen -e"}}
+      ],
+      "deny_key": "none",
+      "limits": [],
+      "params": {},
+      "fail_closed": false
+    },
+    {
       "name": "sleep",
       "summary": "前景の while / until のループの本体の sleep（秒によらない）と、前景で hook.sleep の秒を超えて待つ sleep と、sleep の後に打つ NDF のコマンドを止め、Monitor か背景の起動を勧める。bash -c 系・eval の中身とラッパーのコマンドの後ろの sleep も見る（#3851）",
       "module": "ndf.domains.hooks.guards.sleep",
