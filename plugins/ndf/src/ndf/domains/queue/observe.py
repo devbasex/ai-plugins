@@ -35,7 +35,7 @@ NDF の新しいバージョンのために止まった `ndf run`（`NEWER_VERSI
 from __future__ import annotations
 
 import sys
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Optional
@@ -385,11 +385,16 @@ def _settle_runs(world: World, main: str, entry: dict[str, Any], states: Mapping
             happened += count_failure(world, main, entry, n, step, reason)
     entry["running"] = [n for n in running if sorted_runs[n][0]]
     entry[RETRIED] = [n for n in entry[RETRIED] if n in entry["running"]]
-    known = {s["issue"] for s in entry["stuck"] if s.get(KNOWN)}  # 知らせた止まりと同じ止まりは、待ち行列が空いたことにも数えない
-    ended = set(running) - {*entry["running"], *failed, *known}
-    if any(states[n][0] != flow.WAITING for n in ended) and not entry["queue"]:
+    if _queue_freed(entry, running, failed, states):
         happened.append("待ち行列が空いた")
     return happened
+
+
+def _queue_freed(entry: Mapping[str, Any], running: Sequence[int], failed: Iterable[int], states: Mapping[int, tuple[Any, ...]]) -> bool:
+    """前に流していた `running` のうち、止まり `failed` でも承認待ちでもないものが終わり、待ち行列が空になったか。"""
+    known = {s["issue"] for s in entry["stuck"] if s.get(KNOWN)}  # 知らせた止まりと同じ止まりは、待ち行列が空いたことにも数えない
+    ended = set(running) - {*entry["running"], *failed, *known}
+    return any(states[n][0] != flow.WAITING for n in ended) and not entry["queue"]
 
 
 def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional[Mapping[str, Any]]) -> list[str]:

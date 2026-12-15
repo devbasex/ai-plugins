@@ -111,3 +111,20 @@ def test_起点と前のバージョンからの変更の量は_追加と削除�
     assert world.measure(str(tmp_path), {"commit": "c1", "at": "前"}) == ("c9", 7, 1, "v1")
     assert world.release_scope(str(tmp_path)) == {"since": "v1", "lines": 7, "pulls": [{"number": 7, "title": "時刻"}]}
     assert spans == [("git", "c1", "c9"), ("git", "v1", "c9")]
+
+
+@pytest.mark.parametrize(
+    ("states", "queue", "expected"),
+    [
+        ({1: WAITING}, [], []),  # 承認待ちだけが終わったのは、待ち行列が空いたことに数えない
+        ({1: ("done", None, None)}, [5], []),  # 待ち行列が残る
+        ({1: ("done", None, None), 2: WAITING}, [], ["待ち行列が空いた"]),
+    ],
+)
+def test_待ち行列が空いた出来事は_承認待ち以外が終わり_待ち行列が空のときだけ出る(
+    states: dict[int, tuple[Any, ...]], queue: list[int], expected: list[str]
+) -> None:
+    # 現状固定（#6171）: 構造を直す前の出力をそのまま期待値にした
+    world = Fake([])
+    world.states = states
+    assert observe.observe_repo(world, MAIN, _entry(running=sorted(states), queue=queue), None) == expected
