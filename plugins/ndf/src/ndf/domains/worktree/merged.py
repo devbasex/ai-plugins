@@ -211,7 +211,7 @@ def _workspace_refusal(path: str, branch: str, item: Optional[WorktreeEntry], pr
 
 
 def _commits_refusal(main: Git, redo: Mapping[str, Any], trees: list[WorktreeEntry], branch: str) -> Optional[str]:
-    """移す先の作業場所が記録のブランチを checkout していないか、ブランチ `branch` に取り込んでいないコミットがあれば、その理由。"""
+    """移す先の作業場所が記録のブランチを checkout していないか、ブランチ `branch` にマージも cherry-pick もしていないコミットがあれば、その理由。"""
     target, into = os.path.realpath(redo["worktree"]), redo["branch"]
     if not any(os.path.realpath(i.path) == target and i.branch == into for i in trees):
         return f"マージする先の作業場所 {target} がブランチ {into} を checkout していない。戻してから打ち直す"
