@@ -13,12 +13,12 @@ description: "Before asking the user to decide or approve, lay out the findings,
 
 **判断・承認・選択を利用者に求める場面**に当たる。利用者へ問ってよいのは、質問の区分（承認ゲート `ndf-gate:<番号>`・
 レッドライン `ndf-ask:redline:<番号>`・`.ndf/ask.json` が許す `ndf-ask:<名前>`）に当たるときだけである。区分の表と付け方の SSOT は
-`development-workflow` の `references/asking.md` にあり、ここには写さない。**区分の無い判断は問わない。** 下の「示すもの」と同じ材料を
-`ask.py decide --question`（理由の欄）へ残し、自分で決めて進む。
+`development-workflow` の `references/asking.md` にあり、ここには写さない。**区分の無い判断は問わない。** 下の「示すもの」と同じ材料から
+自分で決めて進み、決めたことと理由を報告に 1 行で書く（形は `asking.md` の「例」）。
 
 | 場面 | 例 |
 | --- | --- |
-| 承認ゲート | 設計のマージ・リリースの前（`ndf-gate:1` / `ndf-gate:2`） |
+| 承認ゲート | 設計の承認・リリースの前（`ndf-gate:1` / `ndf-gate:2`） |
 | レッドラインの操作 | 強制 push・他のリポジトリへの起票・`.ndf/` の書き換え（`ndf-ask:redline:<番号>`） |
 | 区分に当たる質問 | 有料の資源の起動（`ndf-ask:cost`）・対話のログイン（`ndf-ask:human-action`） |
 | 下位の担当が「判断が要る」で止まった | 実装の担当が、設計に無い前提に当たって止まった。会話が区分に当たるかを見て、当たらなければ決める |
