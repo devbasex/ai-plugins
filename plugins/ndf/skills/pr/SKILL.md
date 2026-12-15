@@ -18,7 +18,7 @@ allowed-tools:
 ## 引数
 
 `/ndf:pr [--draft] [base] ["メッセージ"]`。`--draft` はドラフト PR、既知のベース名（既定ブランチ・ブランチ戦略の設定の `branches.base` /
-`qa/*` / `release/*` / `staging/*` 等）はベース、それ以外はコミットメッセージ。既定のマージ先はブランチ戦略の設定のスプリントの PR のマージ先（`branches.base`）で、非ドラフト。
+`qa/*` / `release/*` / `staging/*` 等）はベース、それ以外はコミットメッセージ。既定のマージ先はブランチ戦略の設定のベースブランチ（`branches.base`）で、非ドラフト。
 
 ## push / PR 作成前の同意取得（必須）
 
@@ -151,24 +151,10 @@ gh pr view <番号> --json number,title,url,baseRefName,headRefName,isDraft
 URL は最終行に生のまま置く（Markdown リンクにすると利用者の画面では番号しか表示されない）。
 コミット履歴は報告に含めない。
 
-## スプリントブランチ宛てとベースブランチ宛て
-
-**宛て先で、Pull Request の役割が変わる。**
-
-| 宛て先 | 何の Pull Request か | コードレビュー |
-| --- | --- | --- |
-| `sprint/<名前>` | 課題の Pull Request。課題の worktree からスプリントブランチへ集める | 通さない。緑になったらスプリントブランチへマージする |
-| ベースブランチ（ブランチ戦略の設定の `branches.base`） | スプリントの Pull Request（スプリントで 1 本）か、スプリントブランチを経ない単独の Pull Request | 通す（リファクタリング・`cross-review`・完了判定を 1 回）。 |
-
-課題の Pull Request は `--base sprint/<名前>` で出す。スプリントの Pull Request は、
-スプリントブランチの worktree からベースブランチ宛てに出し、本文にスプリントが閉じる課題を番号ごとに書く。
-ベースブランチ（ブランチ戦略の設定の `branches.base`）が既定ブランチと同じリポジトリでは、上のベースブランチの行の Pull Request が既定ブランチ宛になる。
-そのときの本文の扱いは次のセクションにある。
-
 ## closing keywords は本文だけに書く
 
 **closing keywords（`Closes` / `Fixes` / `Resolves` の後に番号を書く記法）は Pull Request の本文だけに、番号ごとに書く。** コミット
-メッセージに書くと、マージでそのコミットが指す課題だけが先に閉じ、スプリントが割れる。**本文の closing keywords は
+メッセージに書くと、マージでそのコミットが指す課題だけが先に閉じ、同じ Pull Request の課題の閉じる時点が割れる。**本文の closing keywords は
 外さない**（リリースの後に閉じる課題を、本文から読むため）。
 本文に closing keywords を書くか `Refs` で参照するかは、マージ先と課題管理ツールで決まる（[課題管理ツールごとの事情の「2 チケットを指す書き方」](../backlog-refinement/references/issue-trackers.md#2-チケットを指す書き方)の
 「Pull Request の本文」の行）。
@@ -176,31 +162,6 @@ URL は最終行に生のまま置く（Markdown リンクにすると利用者�
 **マージ先が既定ブランチの Pull Request では、本文に closing keywords を書かず、`Refs <チケットを指す書き方>` で参照する。** GitHub は
 既定ブランチへのマージの時点に closing keywords の課題を閉じ、最終工程より先に閉じてしまう。課題を閉じる時点は
 [課題管理ツールごとの事情の「6 状態と閉じる」](../backlog-refinement/references/issue-trackers.md#6-状態と閉じる) にある。
-
-## 設計 Pull Request の本文
-
-**head のブランチ名が `design/` で始まる Pull Request の本文は、決定の中身を持たない**（決定は設計文書だけが持つ）。
-
-**設計 Pull Request の題は、設計文書の H1 と同じ文にして `--title` に渡す。** 題の形は `design` の
-[design-writing.md の「承認する人が読む欄」](../design/references/design-writing.md#承認する人が読む欄) にある。
-
-| セクション | 何を書くか |
-| --- | --- |
-| `## Summary` | 何を設計したかと、設計文書へのリンク。**解き方と決定を言い換えて書かない**（解き方は設計文書の `## 解き方の全体像`、決定は `## 決定の記録` を読む。`legacy-refactor` の設計文書は `## 目指す姿` を読む） |
-| `## Test plan` | 設計の段階で確かめたこと |
-| `## 画面モック` | 画面を変える設計だけに置く。設計文書の「画面モック」のセクションの PNG を画像で載せる |
-
-**画面を変える設計 PR では、承認を求める前に `## 画面モック` のセクションを書く。** 画像は、PR の今の head のコミットの PNG
-（`../blob/<head の sha>/<パス>?raw=true`）を指す。push で head が変わったら指し直す。画面モックの作り方は `design` の
-[screen-mock.md](../design/references/screen-mock.md) にある。
-
-**設計文書が 2 本以上あるときは、Summary に設計文書を、ディレクトリ名の最初の課題番号の昇順に並べる。** 根本原因が共通で
-複数の課題を 1 本にまとめた設計文書（`issues/<番号1>-<番号2>/design.md`）は、ディレクトリ名の最初の番号で並べる。同じ Pull Request を
-何度組んでも同じ順にするためで、承認資料（`development-workflow` の `approval-request.md` の「設計文書が 2 本以上の
-設計 Pull Request」）も同じ順で設計文書ごとのまとまりを並べる。
-
-**設計文書の中身（決定の記録・出し直しの指摘への対応）を本文へ写さない。** 写すと設計文書と本文が食い違ったときに
-どちらが正か分からなくなる。出し直しの設計では、Summary に設計文書の `## 出し直しの指摘への対応` へのリンクを添える。
 
 ## 命名と検証ブランチ
 
@@ -215,11 +176,10 @@ URL は最終行に生のまま置く（Markdown リンクにすると利用者�
 | マージ先 | 承認 |
 | --- | --- |
 | 開発版・検証環境のチャネル | 要らない |
-| **本番チャネル** | **要る** |
-| head のブランチ名が `design/` で始まる Pull Request | **どのチャネルでも要る**（ドキュメントレビューの承認ゲート） |
+| **本番チャネル** | 承認が必要なリポジトリ（初期開発でないか、承認の明示の設定があるとき）では**要る** |
 
 **規則は `/ndf:release` が持つ。** 本番チャネルは ブランチ戦略の設定の `branches.production`、
-設定が無ければ既定ブランチ。全体像は `/ndf:development-workflow` の「人手の承認を求める承認ゲート」。
+設定が無ければ既定ブランチ。
 
 ## 関連
 

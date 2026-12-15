@@ -10,7 +10,7 @@
 - 決めたこと: ライブラリ A と B のどちらを使うか → A（既存の依存に入っていて、B は保守が止まっている）
 ```
 
-設計 Pull Request のマージの承認は設計承認ゲートである。`AskUserQuestion` の入力に `"metadata": {"source": "ndf-gate:1"}` を付けて問う。
+本番系へ届く操作の承認はリリース承認ゲートである。`AskUserQuestion` の入力に `"metadata": {"source": "ndf-gate:2"}` を付けて問う。
 
 ## 原則: AI が自分で決める
 

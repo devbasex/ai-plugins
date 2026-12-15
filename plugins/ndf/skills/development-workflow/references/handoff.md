@@ -3,7 +3,7 @@
 会話を切って新しいセッションで続けるための引継ぎ文書の、保存先・名・頭書き・セクションの形・作る／読む／更新する／消す規則の SSOT。
 `restart`・[context-window.md](context-window.md)・[relay.md](relay.md)・用語集はここを指す。
 
-例: worktree `.worktrees/design/issue-1560` の中で `/goal マイルストーン 26 を進める` の
+例: worktree `.worktrees/run/1560` の中で `/goal マイルストーン 26 を進める` の
 会話で、利用者が `/ndf:restart` を打った。
 
 1. 引継ぎの対象を「マイルストーン 26」と決め、

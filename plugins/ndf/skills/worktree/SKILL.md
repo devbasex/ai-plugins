@@ -150,13 +150,12 @@ cd "$main_dir/.worktrees/$branch"
 
 ブランチが既にあれば、`create` はそのブランチを checkout した worktree を作る（新しいブランチを切らない）。
 
-**スプリントの中では、課題の worktree をスプリントブランチから切る。** スプリント
-ブランチ（作業の全体のブランチ）そのものはスプリントの起点（ブランチ戦略の設定の `sprint.start` が指すブランチ）から切り、
-課題の worktree は `--from` にスプリントブランチを渡す。設定は変えない。
-先に作業の全体のブランチを作る（コマンドと名前の形は [課題管理ツールごとの事情の「10 作業の全体のブランチ」](../backlog-refinement/references/issue-trackers.md#10-作業の全体のブランチ)）。続けて課題の worktree を作る。
+**複数の課題を 1 本のブランチ（作業の全体のブランチ）に集めるときは、課題の worktree をそのブランチから切る。** 作業の全体のブランチ
+そのものはブランチ戦略の設定の `sprint.start` が指すブランチから切り、課題の worktree は `--from` にそのブランチを渡す。設定は変えない。
+コマンドと名前の形は [課題管理ツールごとの事情の「10 作業の全体のブランチ」](../backlog-refinement/references/issue-trackers.md#10-作業の全体のブランチ) にある。
 
 ```bash
-# 課題の worktree。起点はスプリントブランチ
+# 課題の worktree。起点は作業の全体のブランチ
 ndf worktree create feat/issue-<番号>-<名前> --from <作業の全体のブランチ>
 ```
 
