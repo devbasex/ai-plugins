@@ -2576,12 +2576,12 @@ def test_i12_adding_an_unsampled_argument_fails():
     """I12: 見本に無いサブコマンドかフラグを渡す起動を src に足すと、照らすテストが落ちる。"""
     added = {
         **ndf_sources(),
-        "x/new_gh.py": 'import subprocess\n\ndef prs():\n    return subprocess.run(["gh", "pr", "list", "--json", "number"])\n',
+        "x/new_gh.py": 'import subprocess\n\ndef prs():\n    return subprocess.run(["gh", "release", "list", "--json", "name"])\n',
         "x/new_claude.py": 'from ndf.adapters.claude import CLAUDE\n\ndef st():\n    return [CLAUDE, "auth", "status", "--text"]\n',
     }
     found, _ = src_invocations(added)
     bad = {(w.split(":")[0], gaps) for w, _, _, gaps in uncovered(found)}
-    assert bad == {("x/new_gh.py", ("pr", "list", "--json")), ("x/new_claude.py", ("--text",))}
+    assert bad == {("x/new_gh.py", ("release", "list", "--json")), ("x/new_claude.py", ("--text",))}
 
 
 # runtime-plugin-smoke-latest.yml の照らし合わせのステップ（詳細設計書の「--help の照らし合わせの置き場」）
