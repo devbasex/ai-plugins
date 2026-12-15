@@ -8,6 +8,8 @@
 - 同じコマンドを打つと、途中で落ちた（`PENDING`）実行は同じ ID と記録した入力で流し直す（DBOS が済んだステップを飛ばす）。
   止まり・承認待ちで終えた実行の後は、最後の記録を入力に次の回を始める。`ERROR` で終えた実行は失敗したステップから fork で流し直す
 - DBOS の実行者はプロセスごとに分け、起動のときに別のプロセスの途中の実行を拾わない（拾うのは同じコマンドを打ったとき）
+- 流し直し（resume・fork）は、プロセスごとのキュー（名前は実行者と同じ）へ入れ、プロセスは自分のキューだけを聞く。
+  DBOS の内部のキューはどのプロセスも取り出すため、並行する別の Issue の run が実行を拾い、本体が無く `KeyError` で失敗させていた（#6186）
 - 記録の DB の混雑（`StoreBusy`）だけは、耐久ステップの中でリトライする
 - 読むだけの操作は DBOS を起動せず、書き込みの排他も取らない（WAL の読み手は書き手を待たない）
 - 期間を過ぎて実行を消した Issue（`retention`）は、同じ DB の退避の表 `ARCHIVE` に最後の記録を残し、読み出しはそこから読む
@@ -20,6 +22,7 @@ import json
 import os
 import re
 import sqlite3
+import sys
 import threading
 import uuid
 from collections.abc import Callable, Iterable
@@ -55,6 +58,8 @@ Body = Callable[[Any], None]
 # 流れている実行の ID → 作業と流す本体（耐久ワークフローの中で引く。入力に載せられない外の操作を持つため）
 _bodies: dict[str, tuple[Job, Optional[Body]]] = {}
 _opened: Optional[Path] = None
+# このプロセスが聞く記録の DB のキュー（実行者と同じ名前）。流し直す実行はここへ入れ、ほかのプロセスに拾わせない
+_queue: Optional[str] = None
 _lock = threading.Lock()
 
 
@@ -76,8 +81,10 @@ def database_url(folder: Path) -> str:
 
 
 def launch_for(folder: Path) -> None:
-    """このプロセスで DBOS を `folder` の記録の DB で起動する（起動済みなら何もしない。別の DB なら閉じて起動し直す）。"""
-    global _opened
+    """このプロセスで DBOS を `folder` の記録の DB で起動する（起動済みなら何もしない。別の DB なら閉じて起動し直す）。
+
+    記録の DB のキューは、このプロセスのもの（名前は実行者と同じ）だけを聞く。"""
+    global _opened, _queue
     with _lock:
         if _opened == folder:
             return
@@ -86,15 +93,21 @@ def launch_for(folder: Path) -> None:
         with closing(sqlite3.connect(folder / FILE)) as conn:
             conn.execute("PRAGMA journal_mode=WAL")  # 読み手が書き手を待たない
         executor = f"{durable.run_name(RUN_KEY)}-{os.getpid()}-{uuid.uuid4().hex[:8]}"
-        durable.launch(database_url(folder), RUN_KEY, executor=executor)
-        _opened = folder
+        durable.launch(database_url(folder), RUN_KEY, executor=executor, listen=[executor])
+        _opened, _queue = folder, executor
 
 
 def stop_dbos() -> None:
-    """起動した DBOS を閉じる（走っている実行が記録を終えるのを待つ）。起動していなければ何もしない。"""
-    global _opened
+    """起動した DBOS を閉じる（走っている実行が記録を終えるのを待つ）。起動していなければ何もしない。
+
+    このプロセスのキューの行は消す（残った実行は、次の起動が自分のキューへ入れ直す）。"""
+    global _opened, _queue
     if _opened is not None:
-        _opened = None
+        queue, _opened, _queue = _queue, None, None
+        try:
+            durable.DBOS.delete_queue(queue)
+        except Exception as exc:  # noqa: BLE001 ファイル: 記録の DB のキューの行は誰も聞かないだけで、閉じるのを止めない
+            print(f"記録の DB のキュー {queue} を消せない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
         durable.shutdown()
 
 
@@ -165,6 +178,7 @@ def run_turn(job: Job, body: Optional[Body]) -> None:
     """`job` の続きを耐久ワークフローで流し、終えた記録を `job.data` に戻す。`body` が None なら今の記録を残すだけ。
 
     途中で落ちた実行は同じ ID と記録した入力で流し直し、`ERROR` で終えた実行は失敗したステップから fork で流し直す。
+    どちらもこのプロセスのキューへ入れ、このプロセスが流す。
     ほかは最後の記録（`job.data`）を入力に次の回を始める。実行が例外で終われば、記録を止まりにして返る（例外を上げない）。"""
     launch_for(job.folder)
     last = _latest_runs(job.folder, [job.number]).get(job.number)
@@ -173,9 +187,9 @@ def run_turn(job: Job, body: Optional[Body]) -> None:
     _bodies[target] = (job, body)
     try:
         if target != workflow_id:
-            job.data = durable_calls.resume_unfinished(target)
+            job.data = durable_calls.resume_unfinished(target, _queue)
         elif last is not None and last.status == "ERROR" and (failed := durable.failure(last.workflow_id)) is not None:
-            job.data = durable.fork(last.workflow_id, failed.function_id or 1, workflow_id)
+            job.data = durable.fork(last.workflow_id, failed.function_id or 1, workflow_id, _queue)
         else:
             job.data = durable.start(issue_workflow, workflow_id, job.number, job.data)
     except Exception as exc:  # noqa: BLE001 ファイル: 記録の DB と DBOS のどの失敗でも、止まるのはこの Issue だけにする。次の実行が fork で流し直す

@@ -52,7 +52,7 @@ import os
 import sqlite3
 import time
 from collections import defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -437,11 +437,13 @@ def failure(workflow_id: str) -> Failure | None:
     return retry_parts.summarize_failure(workflow_id, last, found.error)
 
 
-def fork(workflow_id: str, start_step: int, new_id: str) -> Any:
-    """実行 `workflow_id` を `start_step` から ID `new_id` の新しい実行へ流し直して結果を返す（前のステップは写され、元の記録は変わらない）。"""
+def fork(workflow_id: str, start_step: int, new_id: str, queue_name: str | None = None) -> Any:
+    """実行 `workflow_id` を `start_step` から ID `new_id` の新しい実行へ流し直して結果を返す（前のステップは写され、元の記録は変わらない）。
+
+    新しい実行はキュー `queue_name`（None なら DBOS の内部のキュー。同じキーのどのプロセスも取り出す）へ入り、そこを聞くプロセスが流す。"""
     _load()
     with SetWorkflowID(new_id):
-        handle = DBOS.fork_workflow(workflow_id, start_step)
+        handle = DBOS.fork_workflow(workflow_id, start_step, queue_name=queue_name)
     return handle.get_result()
 
 
@@ -842,7 +844,7 @@ def pending(root_or_url: Path | str) -> list[RunRecord]:
 # --- 起動と停止 -------------------------------------------------------------------------
 
 
-def launch(database_url: str, run_key: str, revision: int = 0, executor: str | None = None) -> None:
+def launch(database_url: str, run_key: str, revision: int = 0, executor: str | None = None, listen: Sequence[str] | None = None) -> None:
     """DBOS を実行のキーの名前と形の番号のバージョンで起動し、
     同じキーの途中の耐久ワークフローを回復する（docs/specifications/ndf-rebuild.md の決定 81・84）。
 
@@ -853,6 +855,7 @@ def launch(database_url: str, run_key: str, revision: int = 0, executor: str | N
     記録へ書く値は `_RedactingSerializer` が秘密を伏せてから書く（B8）。
     耐久ワークフローと耐久ステップの関数は、呼ぶ前に定義しておく（回復が名前で引くため）。
     `executor` は DBOS の実行者の名前（起動のときの回復は同じ実行者の実行だけを拾う）。
+    `listen` を渡すと、記録の DB のキューのうち取り出すのはその名前のキューだけにし、起動の後に登録する（None なら全部）。
     """
     _load()
     now = datetime.now(UTC)
@@ -879,7 +882,12 @@ def launch(database_url: str, run_key: str, revision: int = 0, executor: str | N
         config["db_engine_kwargs"] = {"connect_args": {"application_name": name, **locks.PG_KEEPALIVE}}
     DBOS(config=config)
     _quiet_dbos_log()
+    if listen is not None:
+        DBOS.listen_queues(list(listen))
     DBOS.launch()
+    if listen is not None:
+        for queue_name in listen:
+            DBOS.register_queue(queue_name)
 
 
 def _quiet_dbos_log() -> None:
