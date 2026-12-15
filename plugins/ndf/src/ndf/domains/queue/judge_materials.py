@@ -121,10 +121,11 @@ def held_issues(entry: Mapping[str, Any], numbers: Sequence[int]) -> dict[str, l
 
 
 def changed_after(row: Mapping[str, Any], since: Optional[str]) -> bool:
-    """Issue の一覧の 1 件が時刻 `since`（ISO 8601）の後に変わったか。`since` か `updated_at` が無ければ変わったとみなす。"""
+    """Issue の一覧の 1 件が時刻 `since`（ISO 8601）以後に変わったか。`since` か `updated_at` が無ければ変わったとみなす。
+    どちらも秒までなので、`since` と同じ秒に変わったものも含める（判断を始めた秒に作られた Issue を落とさない。#6231）。"""
     if since is None or not row.get("updated_at"):
         return True
-    return datetime.fromisoformat(str(row["updated_at"])) > datetime.fromisoformat(since)
+    return datetime.fromisoformat(str(row["updated_at"])) >= datetime.fromisoformat(since)
 
 
 def open_rows(hub: github.GitHub) -> list[dict[str, Any]]:
