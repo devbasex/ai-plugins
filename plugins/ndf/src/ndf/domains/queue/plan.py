@@ -50,6 +50,7 @@ from ndf.domains.queue.shape import (
     RELEASE_ASK,
     RELEASE_RUN,
     START,
+    STOCKTAKE_AT,
     UNBLOCK,
     VERIFYING,
     WAITING,
@@ -208,6 +209,7 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
 
     新しいバージョンで起動し直すときは計画に `newer_version` だけを残し、状態は起動し直した後の周が読む。"""
     world: World = _ctx["world"]
+    world.fresh_issues()  # 開いている Issue の一覧は、周の中で 1 回だけ GitHub と合わせる（#6155）
     pause = paused(_ctx["folder"])
     state = copy.deepcopy(state)
     newer = (world.newer_version(main, entry["running"]) for main, entry in state["repos"].items())
@@ -298,7 +300,8 @@ def queue_judge(main: str, state: Mapping[str, Any], seen: Mapping[str, Any]) ->
     out = {"answer": answer, "usd": usd}
     # 開いている Issue のうち partial で終わったもの（材料を集めた時点の GitHub と ndf run の記録）・リポジトリの決まり（#5920）・
     # リポジトリの名前と起票元のラベルのある Issue（#5897）
-    out.update({key: copy.deepcopy(materials[key]) for key in (VERIFYING, "rules", "repo", "foreign") if key in materials})
+    # 棚卸しの周か（#6155）
+    out.update({key: copy.deepcopy(materials[key]) for key in (VERIFYING, "rules", "repo", "foreign", "stocktake") if key in materials})
     return out
 
 
@@ -323,6 +326,8 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
         judgment["error"] = judged["error"]
     else:
         judgment["answer"] = judged["answer"]
+        if judged.get("stocktake"):
+            entry[STOCKTAKE_AT] = record.now()
         judgment["errors"] = settle_answer(world, main, entry, judged, wishes)
         read_release_hold(world, main, entry)
         read_facts(world, main, entry)  # 待ち行列に入った Issue の題を、次の周を待たずに出す
@@ -336,6 +341,7 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
 def queue_plan_starts(state: Mapping[str, Any]) -> list[tuple[str, int, str]]:
     """これから起動するもの（リポジトリ・Issue の番号・種類）。判断の間に本文やラベルが変わった Issue を流さないよう、範囲を読み直して選ぶ（#6000）。"""
     state = copy.deepcopy(dict(state))
+    _ctx["world"].fresh_issues()  # 判断の間に変わった Issue を流さない（差分だけを読む）
     for main, entry in state["repos"].items():
         if entry["queue"]:
             read_scope(_ctx["world"], main, entry)

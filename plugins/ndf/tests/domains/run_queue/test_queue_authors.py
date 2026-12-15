@@ -211,7 +211,7 @@ def test_起票は使い回せるかを渡さなければ同じ題の_Issue_を�
 
 
 def test_判断の材料に作成者とリポジトリとの関係が載る() -> None:
-    (item,), _verifying, _foreign = world_mod.judge_materials.open_issues(Hub([row(4, "outsider", "NONE")]), [])
+    (item,), _verifying, _foreign = world_mod.judge_materials.open_issues([row(4, "outsider", "NONE")], [])
     assert (item["author"], item["author_association"]) == ("outsider", "NONE")
 
 

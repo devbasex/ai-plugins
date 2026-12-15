@@ -6,14 +6,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
+from datetime import datetime
 from typing import Any, Optional
 
 from ndf.adapters import github
 from ndf.adapters.github import Authored
 from ndf.core import branch_strategy
 from ndf.domains.queue.ndf_bug import filed_from
-from ndf.domains.queue.scope import is_issue, milestone_title
+from ndf.domains.queue.scope import ALL, AUTHORS, INSIDE, SCOPE, is_issue, milestone_title
 from ndf.domains.queue.shape import RELEASE_PR, VERSIONED
 from ndf.domains.run import destination, flow, leftover
 
@@ -104,6 +105,28 @@ def repo_rules(project: Mapping[str, Any], base: str) -> dict[str, Any]:
     return rules
 
 
+def held_issues(entry: Mapping[str, Any], numbers: Sequence[int]) -> dict[str, list[int]]:
+    """開いている Issue `numbers` のうち流せないものを、理由ごと（範囲の外・ほかのマシンのロック・blocked by）に分ける（#6155）。
+
+    1 つの Issue は最初に当たった理由にだけ入る。範囲と作成者で絞っていなければ（`scope` が無く `authors` が ALL）、範囲の外は無い。"""
+    narrowed = entry[SCOPE] is not None or entry[AUTHORS] != ALL
+    inside, locked, blocked = set(entry[INSIDE]), {lk["issue"] for lk in entry["locked"]}, set(entry["blocked"])
+    tests = {"outside": lambda n: narrowed and n not in inside, "locked": locked.__contains__, "blocked": blocked.__contains__}
+    held: dict[str, list[int]] = {reason: [] for reason in tests}
+    for n in numbers:
+        reason = next((r for r, test in tests.items() if test(n)), None)
+        if reason is not None:
+            held[reason].append(n)
+    return held
+
+
+def changed_after(row: Mapping[str, Any], since: Optional[str]) -> bool:
+    """Issue の一覧の 1 件が時刻 `since`（ISO 8601）の後に変わったか。`since` か `updated_at` が無ければ変わったとみなす。"""
+    if since is None or not row.get("updated_at"):
+        return True
+    return datetime.fromisoformat(str(row["updated_at"])) > datetime.fromisoformat(since)
+
+
 def open_rows(hub: github.GitHub) -> list[dict[str, Any]]:
     """開いている Issue と PR の一覧（REST の行）。"""
     return hub.pages(f"/repos/{hub.repo}/issues", {"state": "open", "per_page": 100})
@@ -145,17 +168,21 @@ def blocked_issues(
 
 
 def open_issues(
-    hub: github.GitHub, progress: Sequence[Mapping[str, Any]]
+    opened: Sequence[Mapping[str, Any]],
+    progress: Sequence[Mapping[str, Any]],
+    held: Collection[int] = (),
+    since: Optional[str] = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
-    """開いている Issue の材料・確かめ待ち（`verifying`）・ほかのリポジトリが起票した Issue（`foreign`）。
+    """開いている Issue の一覧 `opened` から、Issue の材料・確かめ待ち（`verifying`）・ほかのリポジトリが起票した Issue（`foreign`）。
 
+    材料には流せない Issue `held` を入れず、本文の先頭は時刻 `since`（前の判断）の後に変わった Issue だけに付ける（#6155）。
     `progress` はリポジトリの `ndf run` の進み具合の行（`report.progress_rows`）。残りにコードの作業がある `partial` と、マージの後に
     受け入れ条件が書き換えられた `partial` は、流し直せるので確かめ待ちに入れない（`leftover.waits`。#6059）。"""
     rows = {int(r["name"][1:]): r for r in progress}
     issues: list[dict[str, Any]] = []
     verifying: list[dict[str, Any]] = []
     foreign: list[dict[str, Any]] = []
-    for i in open_rows(hub):
+    for i in opened:
         if not is_issue(i):
             continue
         labels = [label["name"] for label in i["labels"]]
@@ -167,7 +194,7 @@ def open_issues(
             "author_association": authored.association,
             "labels": labels,
             "milestone": milestone_title(i),
-            "body": head(i["body"]),
+            "body": head(i["body"]) if changed_after(i, since) else None,
             "progress": leftover.progress_of(i["body"]),
             "blocked_by": open_blockers(i),
             "sub_issues": sub_issues(i),
@@ -179,5 +206,6 @@ def open_issues(
             item["run"] = {"result": row["result"], "pr": row["pr"], **{k: row[k] for k in ("unmet", leftover.CODE) if k in row}}
             if (found := _verifying_row(i, row)) is not None:
                 verifying.append(found)
-        issues.append(item)
+        if i["number"] not in held:
+            issues.append(item)
     return issues, verifying, foreign
