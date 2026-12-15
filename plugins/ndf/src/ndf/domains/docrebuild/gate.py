@@ -521,30 +521,40 @@ def _digest(path: Path) -> Optional[str]:
 
 def verify_worker(run: Run, plan: Plan, report: Mapping[str, Any], before: Mapping[str, Optional[str]]) -> dict[str, Mapping[str, Any]]:
     """設計書の手順 5 の確かめ。対象の名前から記録を返す。`not_run` は `Precondition`、欠けは `Incomplete`。"""
-    metrics = report["metrics"] if isinstance(report.get("metrics"), Mapping) else {}
-    raw = metrics["readers"] if isinstance(metrics.get("readers"), list) else []
-    found = {r["name"]: r for r in raw if isinstance(r, Mapping) and isinstance(r.get("name"), str)}
+    found = _readers_by_name(report)
     found.update({t.name: _as_whole(run, plan, t, found[t.name]) for t in plan.targets if t.partial and t.name in found})
     not_run = [t.name for t in plan.targets if t.name in found and found[t.name].get("verdict") == gd.NOT_RUN]
     if not_run:
         raise Precondition(drive.not_run_detail("対象", not_run))
     gaps = [g for g in (_target_gap(run, plan, t, found) for t in plan.targets) if g is not None]
     gaps.extend(_outside_fixable(run, plan, before))
-    # ハッシュは目印の形で照らし終えた。ここから先は変更点のブロックを戻した形で確かめる
-    if _unmask_material(run, plan) is None:
-        gaps.append({"kind": reading.MATERIAL, "name": reading.MATERIAL, "reason": "変更点の目印を変えた"})
-    final = _file_text(plan.material)
-    if run.publishable(final) != final:
-        gaps.append({"kind": reading.MATERIAL, "name": reading.MATERIAL, "reason": "PR へ書く前に伏せる値（秘密など）がある"})
-    if not run.body_route and approval_decide.material_head(final) != run.pr.head_sha:
-        gaps.append({"kind": reading.MATERIAL, "name": reading.MATERIAL, "reason": f"行 {approval_decide.HEAD_LINE} が変わった"})
-    if plan.frozen_body is not None and gd.body_edited(plan.frozen_body, final):
-        gaps.append({"kind": reading.MATERIAL, "name": reading.MATERIAL, "reason": "PR の本文から写した行を変えた（変更要求は 1 回まで）"})
+    gaps.extend({"kind": reading.MATERIAL, "name": reading.MATERIAL, "reason": r} for r in _material_problems(run, plan))
     if plan.title_file is None and run.state(TITLE_FILE).exists():
         gaps.append({"kind": "title", "name": TITLE_FILE, "reason": "題の案を書いてよいと決めていない"})
     if gaps:
         raise Incomplete(gaps)
     return {t.name: found[t.name] for t in plan.targets}
+
+
+def _readers_by_name(report: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
+    """worker の報告の `metrics.readers` を対象の名前で引く表。形の合わない記録は数えない。"""
+    metrics = report["metrics"] if isinstance(report.get("metrics"), Mapping) else {}
+    raw = metrics["readers"] if isinstance(metrics.get("readers"), list) else []
+    return {r["name"]: r for r in raw if isinstance(r, Mapping) and isinstance(r.get("name"), str)}
+
+
+def _material_problems(run: Run, plan: Plan) -> list[str]:
+    """worker が書いた material.md の欠けの理由。目印を変更点のブロックへ戻してから確かめる。"""
+    # ハッシュは目印の形で照らし終えた。ここから先は変更点のブロックを戻した形で確かめる
+    problems = ["変更点の目印を変えた"] if _unmask_material(run, plan) is None else []
+    final = _file_text(plan.material)
+    if run.publishable(final) != final:
+        problems.append("PR へ書く前に伏せる値（秘密など）がある")
+    if not run.body_route and approval_decide.material_head(final) != run.pr.head_sha:
+        problems.append(f"行 {approval_decide.HEAD_LINE} が変わった")
+    if plan.frozen_body is not None and gd.body_edited(plan.frozen_body, final):
+        problems.append("PR の本文から写した行を変えた（変更要求は 1 回まで）")
+    return problems
 
 
 def _unmask_material(run: Run, plan: Plan) -> Optional[str]:
