@@ -269,7 +269,7 @@ claude plugin update ndf@<マーケットプレイス> -y --json --scope <スコ
 動いているラッパーのバージョンは、`<状態の保存先>/relay/wrappers/<名前>/wrapper.json` の `version` で見られる
 （保存先は「[記録の読み方](#記録の読み方)」）。
 
-**自動更新を止めて、ラッパーが自分で上げる経路を確かめる手順は [relay-auto-update.md](relay-auto-update.md) にある。** Claude Code の自動更新が先にプラグインを上げると、ラッパーが自分で上げる行（`result` が `updated`）は残らないため、確かめるときは自動更新を止めてから戻す。
+**自動更新を止めて、ラッパーが自分で上げる経路を確かめる手順は [relay-auto-update.md](relay-auto-update.md) にある。** Claude Code の自動更新が先にプラグインを上げると、ラッパーが自分で上げる行（`result` が `written_at`）は残らないため、確かめるときは自動更新を止めてから戻す。
 
 ## 承認ゲートを越えない守り
 
@@ -355,7 +355,7 @@ claude のアカウントを 2 つ以上登録しておくと、利用上限で�
 
 ## カットポイントの引継ぎ文書と ndf-next
 
-**カットポイントでは、conductor が引継ぎ文書の「現在地」と「次にやること」を書き直し、`ndf records handoff check <本体> --trim --history <履歴>`
+**カットポイントでは、conductor が引継ぎ文書の「次にやること」と頭書きの `written_at` を書き直し、`ndf records handoff check <本体> --trim --history <履歴>`
 で形と行数を確かめてから、再開コマンドを `ndf-next` のブロックで出して応答を終える。** 引継ぎ文書の保存先・名・セクションの形・
 規則は [handoff.md](handoff.md) が SSOT である。スプリントの進み具合は文書へ写さず、課題と Pull Request の URL と、スプリントの
 ステートマシン（`ndf progress show <ID>`）を指す。
@@ -431,7 +431,7 @@ claude のアカウントを 2 つ以上登録しておくと、利用上限で�
 | `kind` | いつ | ほかのキー |
 | --- | --- | --- |
 | `section` | セグメントの claude を起動した | `session_id`・`account`（起動したアカウント。指定が無ければ null）・`resume`（同じ会話を `--resume` で続けたら真） |
-| `plugin_update` | プラグインを更新した・更新しない手で起動先を確かめた（「[プラグインの更新とラッパーのバージョン](#プラグインの更新とラッパーのバージョン)」） | `result`（`updated` / `up_to_date` / `skipped` / `failed`）・`from`・`to`（更新の前と後のバージョン。分からなければ null）・`launched`（次の子が読む起動先のバージョン。確かめられなければ null）・`reason`（1 行の理由。導入先のパスを含めない）・`seconds`（錠を待ち始めてから起動先を確かめ終わるまでの秒）・`wrapper`（ラッパー自身のバージョン）・`outside`（ラッパーの外で上がっていたか。下の「外で上がったかの読み方」） |
+| `plugin_update` | プラグインを更新した・更新しない手で起動先を確かめた（「[プラグインの更新とラッパーのバージョン](#プラグインの更新とラッパーのバージョン)」） | `result`（`written_at` / `up_to_date` / `skipped` / `failed`）・`from`・`to`（更新の前と後のバージョン。分からなければ null）・`launched`（次の子が読む起動先のバージョン。確かめられなければ null）・`reason`（1 行の理由。導入先のパスを含めない）・`seconds`（錠を待ち始めてから起動先を確かめ終わるまでの秒）・`wrapper`（ラッパー自身のバージョン）・`outside`（ラッパーの外で上がっていたか。下の「外で上がったかの読み方」） |
 | `wait`・`active`（子が動いている）・`forward`・`wait_reset`・`wait_background`（作業の終わりを待つ。判定の表の 7 では監視の終わりも待つ）・`stalled`・`switch`・`account`・`restart`・`handover`・`finish`・`stop` | 切り替えの判定の結果（手の種類）。理由が前の見回りと変わったときだけ書く | `reason` |
 | `account` | カットポイントで使用率を見てアカウントを替えた（上の判定の行と同じ種類の名前） | `reason` |
 | `halt` | 停止シグナルファイルがあり、次のセグメントを保留した | `reason` |
@@ -453,7 +453,7 @@ cat "$state"/relay/wrappers/*/log.jsonl | jq -c 'select(.kind == "plugin_update"
 | `outside` | 読み方 |
 | --- | --- |
 | 真 | ラッパーの外（Claude Code の自動更新・手で打った更新など）で導入が上がっていた |
-| 偽 | 外では上がっていない。`result` が `updated` なら、ラッパーが自分で上げた。ラッパーが自分で上げた後の次の行も偽になる |
+| 偽 | 外では上がっていない。`result` が `written_at` なら、ラッパーが自分で上げた。ラッパーが自分で上げた後の次の行も偽になる |
 | null | 判定できない（比べる値が無い・更新のコマンドが失敗した行でバージョンが変わった）。「外で上がっていない」とは読まない。キーの無い行（このキーを書く前のラッパーの行）も、`jq` では null として読まれる |
 
 外で上がった行は 1 行目の `jq` で出す（`outside` が真の行だけが返る）。判定できない行は 2 行目で並べて見る。

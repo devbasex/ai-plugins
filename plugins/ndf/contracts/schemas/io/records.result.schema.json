@@ -248,7 +248,7 @@
           },
           "name": {
             "type": "string",
-            "description": "確かめの名前（preflight）か、指摘した行の「パス:行」（design check）か、不足したもの（design mock。ディレクトリ・PNG のパス・指した先）"
+            "description": "確かめの名前（preflight）か、引継ぎ文書のファイル名（handoff list）か、指摘した行の「パス:行」（design check）か、不足したもの（design mock。ディレクトリ・PNG のパス・指した先）"
           },
           "rule": {
             "type": "string",
@@ -259,8 +259,24 @@
             "description": "指摘した行の文（design check）か、受け入れ条件の文（requirements stamp）"
           },
           "status": {
-            "type": "string",
-            "description": "確かめの結果の status（preflight）"
+            "type": ["string", "null"],
+            "description": "確かめの結果の status（preflight）か、引継ぎ文書の頭書きの状態（handoff list。頭書きに無ければ null）"
+          },
+          "purpose": {
+            "type": ["string", "null"],
+            "description": "引継ぎ文書の頭書きの目的（handoff list。無ければ null）"
+          },
+          "written_at": {
+            "type": ["string", "null"],
+            "description": "引継ぎ文書の頭書きの最後に書いた時刻（handoff list。無ければ null）"
+          },
+          "wrapper": {
+            "type": ["string", "null"],
+            "description": "引継ぎ文書の頭書きの中継の wrapper（handoff list。無ければ null）"
+          },
+          "issues": {
+            "type": ["array", "null"],
+            "description": "引継ぎ文書の頭書きの関係する Issue（handoff list。無いか並びでなければ null）"
           },
           "summary": {
             "type": "string",

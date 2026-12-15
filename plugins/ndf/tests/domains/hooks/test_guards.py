@@ -617,14 +617,14 @@ def test_hook_off_context_limit_neither_judges_nor_notifies(tmp_path, monkeypatc
 
 
 def test_context_limit_reason_tells_how_to_stop_the_watches_and_hand_over():
-    # #3995 の 3995:8・テスト設計の 8: 監視を TaskStop で止め、supervisor を待ち、wait の行を残し、引継ぎ文書を書いて終える
+    # #3995 の 3995:8・#6136: 監視を TaskStop で止め、queue の待ちを張り直す行を残し、状態はコマンドで読むと書いて終える
     t = thresholds({}, tables.policy_value)
     for under, end in ((True, "次のセグメントのブロック"), (False, "ndf-next")):
         text = context_limit._reason(t, under, "/work/repo", ".ndf/handoff/")
-        parts = ("parallel-<計画>", "ndf records --cwd /work/repo handoff check '.ndf/handoff/<文書>.md' ")
-        for part in ("TaskStop", "supervisor", "wait の行", *parts, end):
+        parts = ("ndf queue --status", "ndf run --status", "ndf queue --wait --after <番号>", "頭書き")
+        for part in ("TaskStop", "ndf records --cwd /work/repo handoff check '.ndf/handoff/<文書>.md' ", *parts, end):
             assert part in text
-        assert len(text) <= 600
+        assert "ndf lanes" not in text and len(text) <= 600
 
 
 def test_context_limit_reason_quotes_a_main_directory_with_spaces():
@@ -646,7 +646,7 @@ def test_context_limit_reason_fits_the_budget_with_a_long_main_directory(tmp_pat
     reason = deny_reason(call_entry("claude", "PreToolUse", bash(main, "ls")))
     assert "全文:" not in reason and len(reason) <= 600
     assert f"ndf records --cwd {os.path.realpath(main)} handoff check '.ndf/handoff/<文書>.md' " in reason
-    assert ("次のセグメントのブロック" if under else "ndf-next") in reason and "wait の行" in reason
+    assert ("次のセグメントのブロック" if under else "ndf-next") in reason and "ndf queue --wait --after" in reason
 
 
 def test_context_limit_reason_comes_alone_with_a_long_main_directory(tmp_path):
@@ -655,7 +655,7 @@ def test_context_limit_reason_comes_alone_with_a_long_main_directory(tmp_path):
     usage_transcript(main, 900000)
     command = "ndf lanes status p1 && ndf records handoff check .ndf/handoff/next.md"
     reason = deny_reason(call_entry("claude", "PreToolUse", bash(main, command)))
-    assert "全文:" not in reason and len(reason) <= 600 and reason.endswith("wait の行を残す。")
+    assert "全文:" not in reason and len(reason) <= 600 and reason.endswith("ndf queue --wait --after <番号> の行を文書に残す。")
 
 
 def test_context_limit_reason_reaches_the_end_with_a_quoted_main_directory_outside_the_relay(tmp_path):
@@ -666,7 +666,7 @@ def test_context_limit_reason_reaches_the_end_with_a_quoted_main_directory_outsi
     usage_transcript(main, 900000)
     reason = deny_reason(call_entry("claude", "PreToolUse", bash(main, "ls")))
     assert f"--cwd '{os.path.realpath(main)}' " in reason and "ndf-next" in reason
-    assert "全文:" not in reason and len(reason) <= 600 and reason.endswith("wait の行を残す。")
+    assert "全文:" not in reason and len(reason) <= 600 and reason.endswith("ndf queue --wait --after <番号> の行を文書に残す。")
 
 
 def test_context_limit_reason_does_not_carry_the_context_size(tmp_path):

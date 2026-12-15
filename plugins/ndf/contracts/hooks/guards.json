@@ -49,6 +49,7 @@
         "pass_tools": ["TaskStop"],
         "pass_ndf": {
           "records handoff check": {"positional": 1, "flags": ["--trim"], "options": ["--history"], "paths": ["positional", "--history"]},
+          "records handoff list": {"positional": 0, "flags": [], "options": [], "paths": []},
           "relay context record": {"positional": 0, "flags": [], "options": ["--work", "--event", "--verdict", "--reason"], "paths": []}
         }
       },
@@ -172,7 +173,7 @@
       "suggests": [],
       "deny_key": "none",
       "limits": ["hook.counter-lock"],
-      "params": {"wait_commands": ["ndf lanes wait", "ndf plan wait", "ndf ci watch"]},
+      "params": {"wait_commands": ["ndf queue --wait", "ndf lanes wait", "ndf plan wait", "ndf ci watch"]},
       "fail_closed": true
     },
     {
