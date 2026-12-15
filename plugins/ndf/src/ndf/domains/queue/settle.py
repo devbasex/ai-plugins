@@ -11,7 +11,8 @@
 人か AI が確かめの結果を書くと、材料で分かり、確かめ待ちを外れる（#5906）。残りにコードの作業があるか、マージの後に受け入れ条件が書き換えられた Issue は、
 材料が確かめ待ちに載せないので流し直せる（`leftover.waits`。#6059）。
 
-流してよい範囲の外の Issue は、判断の AI が回答しても閉じず、まとめず、待ち行列へ入れない。まとめ用の Issue は範囲へ入れる（#5958）。
+流してよい範囲の外の Issue は、判断の AI が回答しても閉じず、まとめず、待ち行列へ入れない。流している Issue はまとめず、
+承認・回答を待つ Issue は閉じない（#6235）。まとめ用の Issue は範囲へ入れる（#5958）。
 書き込み権限の無い人が作成した、流してよいラベルの無い Issue も範囲の外に入る（`authors`。#6000）。
 人の要望が `#番号` で名指しした Issue は範囲に入れ、判断が流すと決めれば、計画が持つ間は範囲の外でも流す（`named`。#6134）。
 
@@ -128,7 +129,8 @@ def _close_questions(judged: Mapping[str, Any], wishes: Sequence[Mapping[str, An
 
 
 def _close_all(world: World, main: str, answer: Mapping[str, Any], kept: set[int], errors: list[str]) -> set[int]:
-    """閉じると決めた Issue を閉じ、閉じた番号を返す。`kept`（流している・確かめ待ち・流してよい範囲の外・閉じる前に人に問う Issue）には触れない。"""
+    """閉じると決めた Issue を閉じ、閉じた番号を返す。`kept`（流している・確かめ待ち・承認か回答を待つ・流してよい範囲の外・
+    閉じる前に人に問う Issue）には触れない。"""
     closed: set[int] = set()
     for item in (c for c in answer["close"] if c["issue"] not in kept):
         with _collect_failure(errors, f"#{item['issue']} を閉じられない"):
@@ -138,8 +140,16 @@ def _close_all(world: World, main: str, answer: Mapping[str, Any], kept: set[int
 
 
 def _merge_all(world: World, main: str, entry: dict[str, Any], answer: Mapping[str, Any], queue: list[int], errors: list[str]) -> list[int]:
-    """まとめ用の Issue を起票し、待ち行列の中の組をそれに置き換えた待ち行列を返す。流してよい範囲の外の Issue を含む組はまとめない。"""
-    for merge in (m for m in answer["merge"] if not outside_scope(entry, m["issues"])):
+    """まとめ用の Issue を起票し、待ち行列の中の組をそれに置き換えた待ち行列を返す。流してよい範囲の外の Issue を含む組はまとめない。
+    流している Issue を含む組もまとめない（元の Issue が流れ続け、同じ中身を 2 本流すことになる。#6235）。"""
+    running = set(entry["running"])
+    for merge in answer["merge"]:
+        flowing = sorted(running.intersection(merge["issues"]))
+        if flowing:
+            errors.append(f"{', '.join(f'#{n}' for n in flowing)} は流しているのでまとめない")
+            continue
+        if outside_scope(entry, merge["issues"]):
+            continue
         with _collect_failure(errors, f"{', '.join(f'#{n}' for n in merge['issues'])} をまとめられない"):
             number = world.umbrella(main, merge["title"], _umbrella_body(merge))
             if entry.get(SCOPE) is not None:
@@ -223,7 +233,9 @@ def settle_answer(
     errors += [f"#{c['issue']} は partial で確かめ待ちなので閉じない" for c in answer["close"] if c["issue"] in verifying]
     removals = answer["remove_blocked_by"] if "remove_blocked_by" in answer else []  # 前のバージョンの判断の回答は持たない
     outside = _outside_chosen(entry, answer, removals, errors)
-    untouched = running | verifying | outside
+    approving = {a["issue"] for a in (*entry[APPROVALS], *entry[ANSWERS])}  # 承認・回答を待つ Issue も閉じない（#6235）
+    errors += [f"#{c['issue']} は承認か回答を待つので閉じない" for c in answer["close"] if c["issue"] in approving]
+    untouched = running | verifying | outside | approving
     questions = _close_questions(judged, wishes, untouched)
     unclosed = {q["issue"] for q in questions}
     asks = [*(a for a in answer["ask"] if a["issue"] not in unclosed), *questions]
@@ -231,7 +243,6 @@ def settle_answer(
     asked = {a["issue"] for a in asks}
     _settle_marks(entry, judged)
     _settle_approvals(entry, answer, wishes, errors)
-    approving = {a["issue"] for a in (*entry[APPROVALS], *entry[ANSWERS])}
     blocked = set(entry["blocked"]) | _report_bugs(world, main, entry, answer, errors)
     parents = set(entry.setdefault(PARENTS, []))  # 前の形の計画の途中の周には項目が無い
     errors += [f"#{n} は子の Issue を持ち、ndf run では終えられないので流さない" for n in answer["queue"] if n in parents]

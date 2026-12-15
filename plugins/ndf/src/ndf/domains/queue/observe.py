@@ -287,13 +287,15 @@ def _open_fix(world: World, main: str, entry: Mapping[str, Any], red: Mapping[st
 
 
 def _note_loose(world: World, main: str, entry: dict[str, Any], red: Optional[Mapping[str, Any]]) -> None:
-    """マージを止めない落ちたチェック（必須でない・定期実行）を、開いた Issue にするだけにする。同じコミットの同じ失敗は起票し直さない（#6094）。"""
+    """マージを止めない落ちたチェック（必須でない・定期実行）を、開いた Issue にするだけにする。同じコミットの同じ失敗は起票し直さない（#6094）。
+
+    失敗が一度消えても知らせた失敗を覚え、同じコミットで知らせた失敗がまた見えても開き直さない。判断が閉じた Issue を、
+    定期実行の成否の行き来のたびに開き直さないためである（#6235）。"""
     loose = [] if red is None else list(red[LOOSE])
     seen = entry.get(BASE_LOOSE)
     if not loose:
-        entry[BASE_LOOSE] = None
         return
-    if seen is not None and (seen["commit"], seen["failed"]) == (red["commit"], loose):
+    if seen is not None and seen["commit"] == red["commit"] and set(loose) <= set(seen["failed"]):
         return
     try:
         number = world.umbrella(main, f"デフォルトブランチ {red['branch']} の必須でないチェックが落ちている", _loose_body(red, loose))
