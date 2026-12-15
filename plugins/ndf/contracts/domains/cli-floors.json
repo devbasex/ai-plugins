@@ -17,12 +17,14 @@
       "version_pattern": "gh version (\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?)",
       "min_version": "2.17.0",
       "help": [
-        {"args": ["--help"], "flags": ["api", "auth", "repo"]},
+        {"args": ["--help"], "flags": ["api", "auth", "repo", "secret"]},
         {"args": ["api", "--help"], "flags": ["--method", "-i", "--paginate", "--jq"]},
         {"args": ["auth", "--help"], "flags": ["token"]},
         {"args": ["auth", "token", "--help"], "flags": ["--hostname"]},
         {"args": ["repo", "--help"], "flags": ["view"]},
-        {"args": ["repo", "view", "--help"], "flags": ["--json", "--jq"]}
+        {"args": ["repo", "view", "--help"], "flags": ["--json", "--jq"]},
+        {"args": ["secret", "--help"], "flags": ["set"]},
+        {"args": ["secret", "set", "--help"], "flags": ["--repo"]}
       ]
     },
     {
