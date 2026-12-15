@@ -32,10 +32,10 @@ import httpx
 from githubkit import GitHub as Client
 from githubkit.exception import GraphQLFailed, PrimaryRateLimitExceeded, RateLimitExceeded, RequestError, RequestFailed
 
-from ndf.adapters import cli_floor, git_parse, github_guarded_merge, github_limits, github_merge, github_pulls, github_queue, write_gate
+from ndf.adapters import cli_floor, git_parse, github_limits, github_merge, github_pulls, github_queue, write_gate
 from ndf.adapters.github_limits import GRAPHQL, REST, RetryWithin
 from ndf.adapters.github_limits import GitHubError as GitHubError
-from ndf.adapters.github_merge import Dequeued, FileAt, MergeExpect, MergeOutcome
+from ndf.adapters.github_merge import FileAt, MergeExpect, MergeOutcome
 from ndf.adapters.github_merge import MERGE_COMMIT as MERGE_COMMIT
 from ndf.adapters.github_merge import MERGE_QUEUE_PENDING as MERGE_QUEUE_PENDING
 from ndf.adapters.github_merge import landed as landed
@@ -211,10 +211,6 @@ class GitHub:
         with _translating(f"{method} {path}", detail_body=True, gate=self.gate):
             resp = self.api.request(method, path, json=payload, params=params, headers=headers)
         return _response_body(resp)
-
-    def sending_once(self, before_send: Callable[[], None]) -> GitHub:
-        """同じ接続で、書き込みの順番を取った後・送る直前に `before_send` を呼び、失敗を送り直さない GitHub（`github_limits.once_client`）。"""
-        return dataclasses.replace(self, api=github_limits.once_client(self.api, before_send), gate=self.gate)
 
     def within(self, remaining: Callable[[], float]) -> GitHub:
         """残りの秒 `remaining` がある間だけ送る GitHub（`github_limits.deadline_client`）。過ぎた後の呼び出しは `github_limits.Expired`。
@@ -836,42 +832,10 @@ class GitHub:
         違えばキューへ入れずに断る。偽なら（プランの merge ステップ。方式は自動で決めた既定値）キューの方式に従う。
         `jump` はキューへ入れるときに先頭へ入れる（版上げの PR。#3672 の決定 18）。
         `expect`（`ndf ci merge` の判定の値）があれば、PR を読み直さずに `expect.pull` で先の確認をし、要求を送る直前に
-        マージ先・HEAD・設定の oid を照らす（#4409 の決定 8）。`expect.queue_only` なら REST のマージを送らず、キューへの追加だけを
-        送る（キューの無いマージ先は `refused`。#4795）。`expect.guard` があれば保護を確かめてから送り、キューへ切り替えない（#4990）。"""
+        マージ先・HEAD・設定の oid を照らす（#4409 の決定 8）。"""
         refused = lambda exc: exc.status in github_merge.MERGE_REFUSED_STATUS  # noqa: E731
-        queue_only = expect is not None and expect.queue_only
-        no_queue = expect is not None and expect.guard is not None
-        route = github_merge.MergeRoute(self._send_rest_merge, refused, "", require_method, jump, queue_only, no_queue=no_queue)
+        route = github_merge.MergeRoute(self._send_rest_merge, refused, "", require_method, jump)
         return self._merge_with(number, expect_head, method, route, expect)
-
-    def merge_onto(self, number: int, onto: github_merge.Onto) -> MergeOutcome:
-        """`merge`（`onto.queue_only` なら `enqueue`）と同じ手順で、方式を必須にして送る。PR のマージ先が `onto.base` でなければ
-        送らずに断る（`release-steps merge` が、承認した PR と戻す PR を、決めたマージ先へだけ入れる）。REST のマージとキューへの
-        追加は、書き込みの順番を取った後・送る直前に PR を読み直して照らす（`github_queue.send_guarded`）。"""
-        refused = lambda exc: exc.status in github_merge.MERGE_REFUSED_STATUS  # noqa: E731
-        base, head = onto.base, onto.expect_head
-
-        def send(n: int, held: Pull, chosen: str) -> str:
-            merged = github_queue.merged_onto(self, n, base, head)
-            sent = lambda hub: hub._send_rest_merge(n, held, chosen)  # noqa: E731
-            return github_queue.send_guarded(self, n, github_queue.Destination(base, onto.recheck), head, sent, merged)
-
-        # 呼び手が読んだ PR で先の確認をする（キューへの追加も、送る直前の照らし合わせが順番を取った後に PR を読み直すので、
-        # ここで読み直さない）
-        route = github_merge.MergeRoute(send, refused, "", True, onto.jump, onto.queue_only, base, onto.pull, onto.recheck)
-        try:
-            return self._merge_with(number, head, onto.method, route)
-        except github_merge.NotSent as stopped:
-            return stopped.outcome
-
-    def enqueue(
-        self, number: int, expect_head: Optional[str] = None, method: Optional[str] = None, require_method: bool = False, jump: bool = False
-    ) -> MergeOutcome:
-        """`merge` と同じ先の確認と方式の選択を通り、REST のマージを送らずにキューへの追加だけを送る（`release-steps merge` の本番の
-        PR と、ベースブランチにキューがあるときの戻す PR。キューの無いマージ先は `refused`。#4795）。"""
-        refused = lambda exc: exc.status in github_merge.MERGE_REFUSED_STATUS  # noqa: E731
-        route = github_merge.MergeRoute(self._send_rest_merge, refused, "", require_method, jump, True)
-        return self._merge_with(number, expect_head, method, route)
 
     def merge_as_admin(self, number: int, expect_head: str, method: Optional[str] = None) -> MergeOutcome:
         """PR を管理者の迂回でマージする（#3506 の決定 5）。`merge` と同じ先の確認を通り、GraphQL の `mergePullRequest` を
@@ -903,80 +867,61 @@ class GitHub:
     ) -> MergeOutcome:
         """`merge`・`merge_as_admin` の共通の手順。先の確認と方式の選択を通り、`route.send` で要求を打つ。`route.refused` が
         真とみなした誤りは PR を読み直して種類を返し、ほかは投げ直す（`route` の各項目は `github_merge.MergeRoute`）。
-        `expect` か `route.held`（`merge_onto` の呼び手が読んだ PR）があれば最初の読み直しをやめる。"""
-        dest = github_queue.Destination(route.base, route.recheck) if route.base is not None else None
-        pull = expect.pull if expect is not None else route.held if route.held is not None else self.pull(number)
-        # 照らすだけで終わる経路では方式を読まない。承認に結び付いた送り方は承認と呼び手の HEAD の両方で照らす（方式は送る直前に確かめる）
-        guarded = expect if route.no_queue else None
-        early = github_guarded_merge.first_stop(pull, number, expect_head, route.base, guarded)
+        `expect` があれば最初の読み直しをやめる。"""
+        pull = expect.pull if expect is not None else self.pull(number)
+        early = github_merge.preflight(pull, number, expect_head)
         if early is not None:
             return early
-        if guarded is not None:
-            return github_guarded_merge.send(self, pull, method, route, guarded)
         allowed = self.allowed_merge_methods(pull.base_ref)
         chosen = github_merge.pick_merge_method(method, allowed)
         if chosen is None:
             return github_merge.method_refusal(pull, number, method, allowed)
         if expect is not None:
             variables = {"number": int(number), **github_merge.config_variables(expect.base, expect.config_path)}
-            state, versions = self._verify_read(github_merge.verify_query, variables, expect)
-            stop = self._verify_before_send(number, state, versions, expect)
+            stop = self._verify_before_send(number, self._verify_read(github_merge.VERIFY_QUERY, variables), expect)
             if stop is not None:
                 return stop
-        if route.queue_only:
-            required = chosen if route.require_method else None
-            return github_queue.enqueue_only(self, pull, required, route.jump, expect, dest)
         try:
             landed = route.send(number, pull, chosen)
         except GitHubError as exc:
             if not route.refused(exc):
                 raise
             required = chosen if route.require_method else None
-            queued = (
-                self._enqueue(pull, required, route.jump, expect, dest) if exc.status == github_merge.MERGE_QUEUE_REFUSED_STATUS else None
-            )
+            queued = self._enqueue(pull, required, route.jump, expect) if exc.status == github_merge.MERGE_QUEUE_REFUSED_STATUS else None
             if queued is not None:
                 return queued
             return github_merge.refused_outcome(pull, self.pull(number), str(exc))
         return MergeOutcome(True, None, f"#{number} を {chosen} で{route.how}マージした", pull.head_sha, landed)
 
     def _enqueue(
-        self,
-        pull: Pull,
-        method: Optional[str],
-        jump: bool = False,
-        expect: Optional[MergeExpect] = None,
-        onto: Optional[github_queue.Destination] = None,
+        self, pull: Pull, method: Optional[str], jump: bool = False, expect: Optional[MergeExpect] = None
     ) -> Optional[MergeOutcome]:
         """直接のマージを 405 で断られたときだけ読む、キューへの追加（`github_queue.enqueue`。キューの無い基底は None）。"""
-        return github_queue.enqueue(self, pull, method, jump, expect, onto)
+        return github_queue.enqueue(self, pull, method, jump, expect)
 
-    def _queue_state(self, pull: Pull, expect: Optional[MergeExpect]) -> tuple[dict[str, Any], int]:
-        """マージキューの状態の問い合わせ。`expect` があれば確かめの項目を足して同じ 1 回で読む。並べたバージョンの件数を添えて返す（無ければ 0）。"""
+    def _queue_state(self, pull: Pull, expect: Optional[MergeExpect]) -> dict[str, Any]:
+        """マージキューの状態の問い合わせ。`expect` があれば確かめの項目を足して同じ 1 回で読む。"""
         variables: dict[str, Any] = {"number": int(pull.number), "branch": pull.base_ref}
         if expect is None:
-            return self.repository(github_merge.MERGE_QUEUE_STATE_QUERY, variables), 0
+            return self.repository(github_merge.MERGE_QUEUE_STATE_QUERY, variables)
         variables.update(github_merge.config_variables(expect.base, expect.config_path))
-        return self._verify_read(github_merge.queue_verify_query, variables, expect)
+        return self._verify_read(github_merge.MERGE_QUEUE_VERIFY_QUERY, variables)
 
-    def _verify_read(self, query_of: Callable[[str], str], variables: dict[str, Any], expect: MergeExpect) -> tuple[dict[str, Any], int]:
-        """確かめの照会。`expect.before_verify` が返したコミットの設定の本文を同じ照会に並べる。並べたバージョンの本文だけに誤りが返り、確認に要る項目が
-        同じ応答にそろっていれば、その応答を使う（読めないバージョンは None。打ち直さない）。それ以外の誤りは送出する（`github_queue.verified_or_leave`）。
-        応答と並べたバージョンの件数を返す（`_verify_before_send` が同じ件数で照らす）。"""
-        commits = expect.before_verify()
-        count = len(commits)
+    def _verify_read(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
+        """確かめの照会。読めなければ、PR がキューにあると分かれば外してから誤りを送出する（`github_queue.leave_unverified`）。"""
         try:
-            return self.repository(query_of(github_merge.versions_body(commits, expect.config_path)), variables, every_error=True), count
+            return self.repository(query, variables, every_error=True)
         except GitHubError as exc:
-            return github_queue.verified_or_leave(self, exc, count, expect.release), count
+            github_queue.leave_unverified(self, exc)
+            raise
 
-    def _verify_before_send(self, number: int, repo: dict[str, Any], versions: int, expect: MergeExpect) -> Optional[MergeOutcome]:
-        """確かめの応答 `repo`（並べたバージョンは `versions` 件。`_verify_read` の件数）を `github_merge.verify` で照らす。止めるとき（設定が変わり承認が要るようになった等）は、PR が
-        マージキューにあれば外す（止めた PR をキューがマージしない。`github_queue.release_stopped`）。"""
-        stop = github_merge.verify(number, github_merge.verified_of(repo, versions), expect, self.repo)
+    def _verify_before_send(self, number: int, repo: dict[str, Any], expect: MergeExpect) -> Optional[MergeOutcome]:
+        """確かめの応答 `repo` を `github_merge.verify` で照らす。止めるときは、PR がマージキューにあれば外す（止めた PR を
+        キューがマージしない）。"""
+        stop = github_merge.verify(number, github_merge.verified_of(repo), expect, self.repo)
         node = repo.get("pullRequest")
         if stop is not None and github_merge.queued_node(node):
-            github_queue.release_stopped(self, number, node, stop, expect.release)
+            github_queue.leave(self, node["id"])
         return stop
 
     def update_ref(self, branch: str, before: str, after: str) -> Optional[str]:
@@ -986,8 +931,3 @@ class GitHub:
     def in_merge_queue(self, number: int) -> bool:
         """PR `number` が今マージキューに入っているか（キューが外したら偽）。"""
         return github_queue.in_queue(self, number)
-
-    def dequeue(self, number: int, entry_at: Optional[str] = None, keep: Optional[Callable[[str, str], bool]] = None) -> Dequeued:
-        """PR `number` をマージキューから外し、結果を返す（`github_queue.dequeue`。#4795）。`keep` があれば、外す前の照会で読んだ
-        今のマージ先と HEAD を渡し、真なら外さない（`superseded`）。"""
-        return github_queue.dequeue(self, number, entry_at, keep)

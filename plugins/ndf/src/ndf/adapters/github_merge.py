@@ -88,37 +88,26 @@ MERGE_QUEUE_STATE_QUERY = (
 
 # 確かめの項目（PR のマージ先・HEAD・ベースリポジトリと、マージ先の HEAD と設定の blob の oid と本文。#4409 の決定 8・#5133）。
 # キューの項目（外す要求に使うノード ID・キューにあるか・追加時刻）も PR の節点へ並べる。
-# `queue_enabled` はキューが有効かも足すか。`body` は確かめの照会に並べる、送信の直前の差分のバージョンの本文の選択（`versions_body`）
-def _verify_fields(body: str, *, queue_enabled: bool = False) -> str:
+# `queue_enabled` はキューが有効かも足すか
+def _verify_fields(*, queue_enabled: bool = False) -> str:
     enabled = " isMergeQueueEnabled" if queue_enabled else ""
     queue = f" id{enabled} isInMergeQueue mergeQueueEntry {{ enqueuedAt }}"
-    return f"nameWithOwner pullRequest(number: $number) {{ baseRefName headRefOid{queue} }} {CONFIG_AT_TIP}{(' ' + body) if body else ''}"
+    return f"nameWithOwner pullRequest(number: $number) {{ baseRefName headRefOid{queue} }} {CONFIG_AT_TIP}"
 
 
-def verify_query(body: str = "") -> str:
-    """マージの直前の確かめの問い合わせ文。`body` は同じ照会に並べる選択（`versions_body`）。"""
-    return (
-        "query($owner: String!, $name: String!, $number: Int!, $ref: String!, $path: String!) { repository(owner: $owner, name: $name) { "
-        + _verify_fields(body)
-        + " } }"
-    )
-
-
-def queue_verify_query(body: str = "") -> str:
-    """キューの状態の問い合わせに確かめの項目を足したもの（要求を増やさずに照らす）。"""
-    return (
-        "query($owner: String!, $name: String!, $number: Int!, $branch: String!, $ref: String!, $path: String!) { repository(owner: $owner, name: $name) { "
-        + _verify_fields(body, queue_enabled=True)
-        + " mergeQueue(branch: $branch) { configuration { mergeMethod } } } }"
-    )
-
-
-VERIFY_QUERY = verify_query()
-MERGE_QUEUE_VERIFY_QUERY = queue_verify_query()
+# マージの直前の確かめの問い合わせ文と、キューの状態の問い合わせに確かめの項目を足したもの（要求を増やさずに照らす）
+VERIFY_QUERY = (
+    "query($owner: String!, $name: String!, $number: Int!, $ref: String!, $path: String!) { repository(owner: $owner, name: $name) { "
+    + _verify_fields()
+    + " } }"
+)
+MERGE_QUEUE_VERIFY_QUERY = (
+    "query($owner: String!, $name: String!, $number: Int!, $branch: String!, $ref: String!, $path: String!) { repository(owner: $owner, name: $name) { "
+    + _verify_fields(queue_enabled=True)
+    + " mergeQueue(branch: $branch) { configuration { mergeMethod } } } }"
+)
 # 確かめの照会に並べるバージョンの本文の別名の接頭辞（`v0`・`v1`…。`GitHubError.paths` が指す別名の見分けに使う）
 VERSION_ALIAS = "v"
-# `partial_repo` が応答に足す、誤りが指した別名の並びのキー（`__` で始まる名前は GraphQL が予約するので、別名とぶつからない）
-UNREAD_KEY = "__unread"
 
 
 def version_alias(i: int) -> str:
@@ -128,11 +117,6 @@ def version_alias(i: int) -> str:
 def version_selection(sha: str, path: str) -> str:
     """コミット `sha` の `path` の本文を読む選択（`repository` の下に別名を付けて並べる）。"""
     return files_at_selections([sha], path)[sha]
-
-
-def versions_body(commits: Sequence[str], path: str) -> str:
-    """コミットごとの `path` の本文を、確かめの照会に並べる選択（別名 `v0`・`v1`…。ファイルが無いコミットは `file` が null）。"""
-    return " ".join(f"{version_alias(i)}: {version_selection(sha, path)}" for i, sha in enumerate(commits))
 
 
 def _config_target(repo: dict) -> Optional[dict]:
@@ -168,9 +152,7 @@ def partial_repo(exc: Failure, aliases: Iterable[str], required: Iterable[str] =
         return None
     if not isinstance(repo.get("nameWithOwner"), str) or not _config_complete(repo) or any(k not in repo for k in required):
         return None
-    # 誤りが指した選択の別名を残す（節点が返っても、`file` や本文の取得に失敗したバージョンを読めたものと取り違えない）
-    # `points_only_at` が真なので、path はすべて `repository` の下の別名を指す（`named_aliases` で漏れが無い）
-    return {**repo, UNREAD_KEY: tuple(github_pulls.named_aliases(exc))}
+    return repo
 
 
 def partial_or_raise(exc: Failure, aliases: Iterable[str], required: Iterable[str] = ()) -> dict:
@@ -181,20 +163,8 @@ def partial_or_raise(exc: Failure, aliases: Iterable[str], required: Iterable[st
     return repo
 
 
-def unread_of(repo: dict, count: int) -> tuple[int, ...]:
-    """確かめの応答 `repo` で、並べた `count` 件のバージョンのうち読めなかった位置。誤りが指した別名（`partial_repo` が残す `UNREAD_KEY`）と、
-    節点が返らなかった別名を数える。誤りの無い `file: null`（ファイルが無いバージョン）は読めたものとする。"""
-    return tuple(i for i in range(count) if _errored(repo, version_alias(i)) or not isinstance(repo.get(version_alias(i)), dict))
-
-
-def _errored(repo: dict, alias: str) -> bool:
-    """`partial_repo` が残した、誤りが指した別名の並びに `alias` があるか。"""
-    found = repo.get(UNREAD_KEY)
-    return isinstance(found, tuple) and alias in found
-
-
 def versions_of(repo: dict, count: int) -> tuple[Optional[str], ...]:
-    """確かめの応答 `repo` から、`versions_body` で並べた `count` 件のバージョンの本文を並べた順に返す。読めない・ファイルが無いバージョンは None。"""
+    """確かめの応答 `repo` から、別名 `v0`・`v1`… で並べた `count` 件のバージョンの本文を並べた順に返す。読めない・ファイルが無いバージョンは None。"""
     return tuple(blob_text(repo.get(version_alias(i))) for i in range(count))
 
 
@@ -262,18 +232,8 @@ class MergeOutcome(NamedTuple):
     behind: bool = False
     # キューへ入れた・既にあった項目の追加時刻（`mergeQueueEntry { enqueuedAt }`。キューの待ちだけが持つ。#4795）
     entry_at: Optional[str] = None
-    # 送信の直前の確かめで止めたとき、キューにある項目（引数は確かめの照会で読んだ追加時刻）を残してよいかを確かめる関数（真なら外さない）。
-    # キューに PR があるときだけ呼ぶ（#5133）
-    keep_queue: Optional[Callable[[Optional[str]], bool]] = None
     # `entry_at` の項目が、この要求の前からキューにあったか（偽ならこの要求が入れた項目。外すときの根拠が違う）
     queued_before: bool = False
-    # 空でなければ、この実行の要求がマージしたと決められないマージ済みで、値はマージ済みを見つけた経路（`ALREADY_*`。#4990）
-    already: str = ""
-
-
-# `MergeOutcome.already` の値（#4990）。書き込みの順番の中の照会で見つけた（送っていない）・結果の分からない要求の後に見つけた
-# （送ったが結果が分からない）・GitHub が要求を断った後に見つけた（この要求はマージしていない）
-ALREADY_IN_TURN, ALREADY_SETTLED, ALREADY_REJECTED = "in_turn", "settled", "rejected"
 
 
 class FileAt(NamedTuple):
@@ -294,16 +254,10 @@ class Verified(NamedTuple):
     head: str
     repo: str
     config: FileAt
-    # 確かめの照会に並べて読んだバージョンの本文（`MergeExpect.before_verify` が返した順。読めないバージョンは None）
-    versions: tuple[Optional[str], ...] = ()
-    # `versions` のうち誤りで読めなかった位置（節点が null。ファイルが無いバージョンは節点があり `file` が null なので含めない）
-    unread: tuple[int, ...] = ()
 
 
-# キューから外した結果（`GitHub.dequeue`・`outputs.dequeue`。#4795）。`superseded` は外す側の判定が外さないと決めた結果
-REMOVED, NOT_QUEUED, DEQUEUE_FAILED, DEQUEUE_MERGED, SUPERSEDED, ENTRY_CHANGED = (
-    "removed", "not_queued", "failed", "merged", "superseded", "entry_changed",
-)  # fmt: skip
+# 外す前の照会の結果（`dequeue_decision`。#4795）
+NOT_QUEUED, DEQUEUE_FAILED, DEQUEUE_MERGED, ENTRY_CHANGED = "not_queued", "failed", "merged", "entry_changed"
 
 
 # 外せなかった失敗の種類（`outputs.dequeue_cause`。#4795）。`transient` は通信の失敗・5xx・上限・一時的な GraphQL の誤り、
@@ -398,20 +352,12 @@ def queue_merge_method(queue: Any) -> Optional[str]:
     return got.lower() if isinstance(got, str) else None
 
 
-def preflight(pull: PullFacts, number: int, expect_head: Optional[str], expect_base: Optional[str] = None) -> Optional[MergeOutcome]:
-    """マージの要求を送らずに返す結果（マージ済み・HEAD かマージ先の食い違い・決めていない残リスク）。送ってよければ None。
-    マージ先 `expect_base` を決めた呼び手（`merge_onto`）には、マージ済みの PR も、マージ先と HEAD が決めたものと同じときだけ
-    マージ済みと返す（別のブランチか別の HEAD のマージを、決めたマージの完了としない）。"""
+def preflight(pull: PullFacts, number: int, expect_head: Optional[str]) -> Optional[MergeOutcome]:
+    """マージの要求を送らずに返す結果（マージ済み・HEAD の食い違い・決めていない残リスク）。送ってよければ None。"""
     if pull.merged:
-        moved = expect_head is not None and not git.sha_matches(expect_head, pull.head_sha)
-        if expect_base is not None and (pull.base_ref != expect_base or moved):
-            detail = f"#{number} は {pull.base_ref} へ HEAD {pull.head_sha[:12]} でマージ済みで、決めたマージ先 {expect_base}・HEAD {expect_head} のマージでない"
-            return MergeOutcome(False, "refused", detail, pull.head_sha)
         return MergeOutcome(True, None, already_merged(number), pull.head_sha, pull.merge_sha)
     if expect_head and not git.sha_matches(expect_head, pull.head_sha):
         return MergeOutcome(False, "refused", f"#{number} の HEAD が {expect_head} でない（今は {pull.head_sha}）", pull.head_sha)
-    if expect_base is not None and pull.base_ref != expect_base:
-        return MergeOutcome(False, "refused", f"#{number} のマージ先が {expect_base} でない（今は {pull.base_ref}）", pull.head_sha)
     risks = premerge_risks(pull.body)
     if risks:
         return MergeOutcome(False, "refused", f"#{number} の本文にマージの前に決める残リスクがある: {' / '.join(risks)}", pull.head_sha)
@@ -450,7 +396,7 @@ _REFUSAL_KINDS = {"dirty": "base_conflict", "blocked": "not_ci", "behind": "not_
 class MergeExpect(NamedTuple):
     """`ndf ci merge` が判定に使った値（#4409 の決定 8）。`pull` は判定の前に読んだ PR で、先の確認と方式の選択に使う。
 
-    `rejudge` は確かめの応答の設定（`FileAt`）と、並べて読んだバージョンの本文で判定をやり直し、送ってよければ None、止めるなら結果を返す。
+    `rejudge` は確かめの応答の設定（`FileAt`）で判定をやり直し、送ってよければ None、止めるなら結果を返す。
     """
 
     pull: "Pull"
@@ -459,22 +405,6 @@ class MergeExpect(NamedTuple):
     config_path: str
     config_oid: Optional[str]
     rejudge: Callable[..., Optional["MergeOutcome"]]
-    # 真なら設定の oid が同じでも `rejudge` を呼ぶ（`--approval` を受けた `ndf ci merge` が送る直前に回答を照らし直す。#4795）
-    always: bool = False
-    # キューへの追加の要求の直前（確かめの後）に呼ぶ。止めるなら結果を返す（追加の記録を書き、追加を 1 回に確定する。#4795）
-    before_enqueue: Optional[Callable[[], Optional["MergeOutcome"]]] = None
-    # 真なら REST のマージを送らず、キューへの追加だけを送る（提示に結び付いたマージ。#4795）
-    queue_only: bool = False
-    # 確かめの照会の前に呼び、返ったコミットの設定の本文を同じ照会に並べて読む（承認を省く送信の直前の履歴の差分。#5133）
-    before_verify: Callable[[], tuple[str, ...]] = lambda: ()
-    # 送る直前の確かめで止まり、PR がキューにあるときに、停止を決めた照会で読んだ項目の追加時刻（読めなければ None）を渡して呼ぶ
-    # （その項目だけを承認と追加時刻で確かめて外す。NDF だけで照らす経路。#5099）。無ければ PR の ID で外す
-    release: Optional[Callable[[Optional[str]], Any]] = None
-    # 承認に結び付いた通常のマージの、保護の判定に使う値（`github_guard.Guard`。#4990）。あれば保護つきの照会で確かめてから送り、
-    # キューへ切り替えない
-    guard: Optional[Any] = None
-    # `guard` がある送り方で、送る直前の照会の前に 1 回呼ぶ（送信の記録を書く。止める結果を返せば照会も要求も送らない）
-    record_send: Optional[Callable[[], Optional["MergeOutcome"]]] = None
 
 
 def landed(pull: Pull, method: str, base_ref: str, repo: git.Git) -> bool:
@@ -511,15 +441,6 @@ class Failure(Protocol):
     quota: Optional[str]
 
 
-class NotSent(Exception):
-    """送る直前の照らし合わせ（`github_queue.send_guard`）で、読み直した PR がマージ済みか、HEAD かマージ先が決めたものから
-    変わっていた。`outcome` は送らずに返す結果（`preflight`）。"""
-
-    def __init__(self, outcome: "MergeOutcome") -> None:
-        super().__init__(outcome.detail)
-        self.outcome = outcome
-
-
 @dataclass(frozen=True)
 class MergeRoute:
     """マージの要求の打ち方。`send` が要求を打ってマージコミット（応答に無ければ空）を返し、`refused` が真とみなした誤りは断られたとして扱う。`how` は成功の文に
@@ -530,31 +451,6 @@ class MergeRoute:
     how: str
     require_method: bool = False
     jump: bool = False
-    # 真なら `send` を打たず、キューへの追加だけを送る（`GitHub.merge` の `queue_only`。#4795）
-    queue_only: bool = False
-    # 決めたマージ先（`merge_onto`。マージ先が違えば送らない）と、呼び手が読んだ PR（あれば最初の読み直しをやめる）
-    base: Optional[str] = None
-    held: Optional["Pull"] = None
-    # 書き込みを送り直す前に、今の設定と承認を照らす（`Onto.recheck`）
-    recheck: Optional[Callable[[Any], Optional["MergeOutcome"]]] = None
-    # 真なら断り（405）を受けてもキューへ入れない（承認に結び付いた通常のマージ。#4990）
-    no_queue: bool = False
-
-
-class Onto(NamedTuple):
-    """`GitHub.merge_onto` の送り方。マージ先 `base` へ、HEAD `expect_head` のまま方式 `method` で入れる。`jump` はキューの
-    先頭へ、`queue_only` はキューへの追加だけを送る。`pull` は呼び手が読んだ PR（あれば最初の読み直しをやめる。送る直前の照らし
-    合わせが、書き込みの順番を取った後に読み直す）。`recheck` は、書き込みを送り直すときに、書き込みの順番を取る前に、渡した
-    送り直さない接続で今の設定と承認を照らし、送らずに返す結果を返す（`github_queue.send_guarded`。その後のマージ先と HEAD の
-    変化は、順番を取った後の照らし合わせが PR を読み直して照らす）。"""
-
-    base: str
-    expect_head: str
-    method: str
-    jump: bool = False
-    queue_only: bool = False
-    pull: Optional["Pull"] = None
-    recheck: Optional[Callable[[Any], Optional["MergeOutcome"]]] = None
 
 
 def refused_by_graphql(exc: Failure) -> bool:
@@ -591,15 +487,15 @@ def file_in(name: str, node: object) -> FileAt:
     return _blob_at(name, node, None)
 
 
-def verified_of(repo: dict, versions: int = 0) -> Verified:
+def verified_of(repo: dict) -> Verified:
     node = repo.get("pullRequest") if isinstance(repo.get("pullRequest"), dict) else {}
     config = file_at(repo)
-    return Verified(*target_of(node), config.repo, config, versions_of(repo, versions), unread_of(repo, versions))
+    return Verified(*target_of(node), config.repo, config)
 
 
 def verify(number: int, fresh: Verified, expect: MergeExpect, repo: str) -> Optional[MergeOutcome]:
     """確かめの応答 `fresh` と判定に使った値を比べる。マージ先・HEAD が違えば `TARGET_MOVED`、
-    ベースリポジトリが違えば `refused`。設定の oid だけが違えば（`expect.always` なら同じでも）、同じ応答の本文で判定をやり直す
+    ベースリポジトリが違えば `refused`。設定の oid だけが違えば、同じ応答の本文で判定をやり直す
     （設定を読み直す要求を足さない）。送ってよければ None。"""
     moved = TARGET_MOVED
     if fresh.base != expect.base:
@@ -610,9 +506,6 @@ def verify(number: int, fresh: Verified, expect: MergeExpect, repo: str) -> Opti
         return MergeOutcome(False, moved, f"#{number} の HEAD が判定した {expect.head[:12]} から {fresh.head[:12]} へ動いた", fresh.head)
     if not same_repo(fresh.repo, repo):
         return MergeOutcome(False, "refused", f"#{number} のベースリポジトリ {fresh.repo} が {repo} と違う", fresh.head)
-    if fresh.config.oid != expect.config_oid or expect.always:
-        # 読めなかったバージョンがあるときだけ位置を渡す（判定し直しが、キューへ切り替えた 2 回目の照会にそのバージョンを並べ直す）
-        if fresh.unread:
-            return expect.rejudge(fresh.config, fresh.versions, unread=fresh.unread)
-        return expect.rejudge(fresh.config, fresh.versions)
+    if fresh.config.oid != expect.config_oid:
+        return expect.rejudge(fresh.config)
     return None

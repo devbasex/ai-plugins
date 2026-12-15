@@ -8,13 +8,11 @@ from __future__ import annotations
 
 import pytest
 
-from ndf.adapters import github_merge
 from ndf.core.branch_strategy import Strategy
 from ndf.domains.release import route_decide
 
-from ._fakes import KINDS, pull, section, strategy
+from ._fakes import KINDS, section, strategy
 
-H1, H2, TIP = "1" * 40, "2" * 40, "c" * 40
 
 # 種類: (スプリントの PR のマージ先, 版上げの PR の起点（None は無し）, マージ先, 同期の PR, 主体, 方式)。10 系の test_branch_strategy.EXPECT と同じ
 EXPECT = {
@@ -84,15 +82,3 @@ def test_admin_only_with_direct() -> None:
     """I6: 迂回は `method: direct` で `admin: true` のときだけ。"""
     assert route_decide.landing_of(strategy("web-develop", admin=True)).admin
     assert not route_decide.landing_of(strategy("plugin", admin=True)).admin
-
-
-# --- 本番ブランチの ruleset とセクションの食い違い（I10）と、方式ごとの確かめ（I7） ----------------------------
-
-
-# --- 承認済みのコミットだけを入れる（#3661。テスト設計の 17・19） -----------------------------------------------
-
-
-def test_a_pull_merged_into_another_branch_is_not_reported_as_merged_onto_the_chosen_base() -> None:
-    """マージ先を決めた送り（`merge_onto` の `preflight`）は、別のブランチへマージ済みの PR をマージ済みとしない（r6-2）。"""
-    got = github_merge.preflight(pull(number=9, head=H1, base="feature", merged=True), 9, H1, "develop")
-    assert got is not None and not got.merged and got.kind == "refused"

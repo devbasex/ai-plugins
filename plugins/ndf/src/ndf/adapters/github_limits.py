@@ -314,7 +314,7 @@ def client_options(gate: Optional[WriteGate], remaining: Optional[Callable[[], f
 
 
 class _ThenCall(BaseThrottler):
-    """順番を `inner` で取った後、送る直前に `call` を呼ぶ throttler（`once_client`）。`call` が例外を出せば、要求を送らずに出る。
+    """順番を `inner` で取った後、送る直前に `call` を呼ぶ throttler（`deadline_client`）。`call` が例外を出せば、要求を送らずに出る。
     そのときは順番に `write_gate.Unsent` で知らせて予約を取り消させ（送らなかった試行で次の書き込みの間隔を延ばさない）、
     呼び手へは `call` の出した例外をそのまま返す。"""
 
@@ -344,13 +344,6 @@ class _ThenCall(BaseThrottler):
                 yield
         except write_gate.Unsent as unsent:
             raise unsent.cause from None
-
-
-def once_client(api: Client, before_send: Callable[[], None]) -> Client:
-    """`api` と同じ設定で、失敗（5xx・上限）を再試行で送り直さず、書き込みの順番（throttler）を取った後・送る直前に `before_send` を
-    呼ぶクライアント。結果の分からない書き込みを、呼び手が今の状態を読み直して確かめるときに使う（#5099 の r2-3）。"""
-    config = dataclasses.replace(api.config, throttler=_ThenCall(api.config.throttler, before_send), auto_retry=None)
-    return type(api)(api.auth, config=config)
 
 
 def deadline_client(api: Client, remaining: Callable[[], float]) -> Client:

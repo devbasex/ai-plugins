@@ -12,9 +12,7 @@ from typing import Any
 import git_sandbox
 from strategy_fixture import KINDS, section  # noqa: F401 代表の 5 種の設定（10 系のテストも同じファイルを読む）
 
-from ndf.adapters import github_merge
 from ndf.adapters.github import Authored, FileAt, GitHubError, MergeOutcome, PermissionUnknown, Pull, Viewer
-from ndf.adapters.github_merge import Dequeued
 from ndf.adapters.github_rules import RuleFacts, rule_facts_of
 from ndf.core.branch_strategy import Strategy
 
@@ -74,11 +72,8 @@ class FakeHub:
     # compare で読むコミット（HEAD の SHA ごと）と、読んだ (base, head)
     commits_of: dict[str, list[dict]] = field(default_factory=dict)
     compared: list[tuple[str, str]] = field(default_factory=list)
-    # マージキューに入っている PR と、キューから外した PR
+    # マージキューに入っている PR
     queued: set[int] = field(default_factory=set)
-    dequeued: list[int] = field(default_factory=list)
-    # `dequeue` が外さずに返す結果（外せなかった失敗など。None なら外す）
-    dequeue_result: Dequeued | None = None
     # キューへ入れるときの先頭への指定（`merge` の jump）
     merge_jumps: list[bool] = field(default_factory=list)
     # 当たった ruleset の迂回の可否（規則があるときだけ使う）と、ruleset を読めないことにするフラグ
@@ -120,8 +115,6 @@ class FakeHub:
     pull_override: dict[str, Any] = field(default_factory=dict)
     # `origin` の代わりに設定の照会が返すマージ先ごとの設定（ブランチ → (本文, blob の oid)）。HEAD の設定はマージ先と同じとみなす
     files: dict[str, tuple[str, str]] = field(default_factory=dict)
-    # キューへの追加だけを求めた PR（`enqueue`）
-    enqueued_prs: list[int] = field(default_factory=list)
 
     def pages(self, path: str, query: dict | None = None) -> list[dict]:
         head = (query or {}).get("head", "")
@@ -350,33 +343,8 @@ class FakeHub:
         self.merge_jumps.append(jump)
         return MergeOutcome(True, None, f"#{number} をマージした", self.pulls[number].head_sha)
 
-    def enqueue(
-        self, number: int, expect_head: str | None = None, method: str | None = None, require_method: bool = False, jump: bool = False
-    ) -> MergeOutcome:
-        """`GitHub.enqueue` の代わり。キューへの追加だけを求めた PR を残し、マージは `merge` と同じに扱う。"""
-        self.enqueued_prs.append(number)
-        return self.merge(number, expect_head=expect_head, method=method, require_method=require_method, jump=jump)
-
-    def merge_onto(self, number: int, onto: Any) -> MergeOutcome:
-        """`GitHub.merge_onto` の代わり。マージ先が `onto.base` でなければ送らずに断り、ほかは `enqueue`・`merge` と同じに扱う。"""
-        if self.pulls[number].base_ref != onto.base:
-            return MergeOutcome(False, "refused", f"#{number} のマージ先が {onto.base} でない", self.pulls[number].head_sha)
-        send = self.enqueue if onto.queue_only else self.merge
-        return send(number, expect_head=onto.expect_head, method=onto.method, require_method=True, jump=onto.jump)
-
     def in_merge_queue(self, number: int) -> bool:
         return number in self.queued
-
-    def dequeue(self, number: int, entry_at: str | None = None, keep: Any = None) -> Dequeued:
-        """`GitHub.dequeue` の代わり。`dequeue_result` があればそれを返し（外さない）、`keep` が今のマージ先と HEAD で真なら外さない。"""
-        self.dequeued.append(number)
-        if self.dequeue_result is not None:
-            return self.dequeue_result
-        now = self.pulls[number]
-        if keep is not None and keep(now.base_ref, now.head_sha):
-            return Dequeued(github_merge.SUPERSEDED)
-        self.queued.discard(number)
-        return Dequeued(github_merge.REMOVED, None, entry_at)
 
 
 def not_found() -> GitHubError:
