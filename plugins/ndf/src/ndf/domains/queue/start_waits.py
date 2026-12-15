@@ -4,7 +4,7 @@
 条件の SSOT は本文で、計画（DBOS）には読み取った条件・前回の評価の結果と時刻・本文の更新時刻を残す。読む量を抑えるため:
 
 - 本文はラベルで絞った開いている Issue の一覧（REST 1 回）で読み、更新時刻（`updated_at`）が前の周と同じ Issue は読み直さない
-- `closed` の名指しした Issue の状態と `count` の検索の件数は、1 回の GraphQL にまとめて読む。`count` は条件ごとに `queue.count` の秒に 1 回まで
+- `after` の名指しした Issue の状態と `count` の検索の件数は、1 回の GraphQL にまとめて読む。`count` は条件ごとに `queue.count` の秒に 1 回まで
 - `human` は本文だけで決まる。行頭のチェックか、条件を初めて読んだ後に書かれた `## 進行` で揃う
 
 揃ったらラベルを外し、判断を待たずに待ち行列の先頭へ入れる（blocked by が閉じたときと同じ。#6068）。判断の AI は使わない。
@@ -18,7 +18,7 @@ from typing import Any, Optional
 
 from ndf.domains.queue.shape import VERIFYING, WAITS, held_here, repeated_issues, waiting_issues
 from ndf.domains.run import leftover
-from ndf.domains.run.start_conditions import CLOSED, COUNT, HEADING, HUMAN, LABEL, reached, read_conditions, with_repo
+from ndf.domains.run.start_conditions import AFTER, COUNT, HEADING, HUMAN, LABEL, reached, read_conditions, with_repo
 
 # `count` の検索を読み直す最短の秒の設定
 COUNT_EVERY = "queue.count"
@@ -62,7 +62,7 @@ def _open_of_kind(waits: Iterable[Mapping[str, Any]], kind: str) -> list[dict[st
 
 def due_reads(waits: Sequence[Mapping[str, Any]], now: datetime, every: float) -> tuple[list[Ref], list[str]]:
     """これから読む、名指しした Issue と検索。`count` は前に読んでから `every` 秒を過ぎたものだけ。"""
-    refs = list(dict.fromkeys((c["repo"], c["number"]) for c in _open_of_kind(waits, CLOSED)))
+    refs = list(dict.fromkeys((c["repo"], c["number"]) for c in _open_of_kind(waits, AFTER)))
     late = [
         c
         for c in _open_of_kind(waits, COUNT)
@@ -99,7 +99,7 @@ def condition_answer(data: Mapping[str, Any], refs: Sequence[Ref], queries: Sequ
 
 def mark_reads(waits: Sequence[Mapping[str, Any]], closed: Mapping[Ref, bool], counts: Mapping[str, int], at: str) -> None:
     """読んだ結果を条件へ写す。`at` は読んだ時刻。"""
-    for c in _open_of_kind(waits, CLOSED):
+    for c in _open_of_kind(waits, AFTER):
         if (ref := (c["repo"], c["number"])) in closed:
             c.update(met=closed[ref], checked_at=at)
     for c in _open_of_kind(waits, COUNT):

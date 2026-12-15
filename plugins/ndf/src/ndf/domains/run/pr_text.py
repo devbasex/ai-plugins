@@ -2,12 +2,20 @@
 
 本文はセクション（`Part`）の並びで組む。上限を超えたら、落とせないセクション（`Issue:`・`Refs`/`Closes`・満たしていない受け入れ条件・
 `ndf-run:` の記録）を残し、長いセクションから縮めて、縮めたことを本文に書く。変えた文書が多いときは `Docs:` の行をディレクトリと数だけにする。
+
+PR の題・本文とコミットのメッセージは `harmless` を通す（#6229）。AI の要約や写した条件に、その PR の Issue でない Issue を閉じる
+closing keywords（`closed: #5778`）や、push と pull_request の workflow を起動しない、CI を飛ばすマーカー（`[skip ci]`）が入ると、
+マージで未実装の Issue が閉じるか、必須チェックが来ないまま PR が止まるため。
 """
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from dataclasses import dataclass
+
+from ndf.adapters.github_pulls import issue_number_in
+from ndf.contracts.closing import defuse
 
 # GitHub の PR の本文の上限は 65,536 文字。数え方の差で断られないよう余裕を取る
 LIMIT = 60_000
@@ -17,6 +25,10 @@ DOCS_LISTED = 50
 CUT = "\n…（PR の本文の上限に収めるため、ここから後を省いた）\n\n"
 # 縮めたときに本文へ足す注記
 SHRUNK = "PR の本文が GitHub の上限を超えるので、長いセクションを縮めた。\n\n"
+# GitHub Actions が CI を飛ばすマーカー（https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-workflow-runs/skipping-workflow-runs）。
+# 角かっこで囲んだ 5 通りと、メッセージの末尾の trailer の `skip-checks: true`
+_SKIP_MARK = re.compile(r"\[((?:skip|no) ci|ci skip|skip actions|actions skip)\]", re.IGNORECASE)
+_SKIP_TRAILER = re.compile(r"^[ \t]*skip-checks[ \t]*:[ \t]*true[ \t]*$\n?", re.IGNORECASE | re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -53,3 +65,10 @@ def within_limit(parts: list[Part], limit: int = LIMIT) -> str:
         over -= before - len(texts[i])
     at = max((i + 1 for i, p in enumerate(parts) if not p.keep), default=0)
     return "".join([*texts[:at], SHRUNK, *texts[at:]])
+
+
+def harmless(text: str, repo: str, number: int) -> str:
+    """`ndf run` が書く PR の題・本文・コミットのメッセージ `text` から、リポジトリ `repo` の Issue `number` のほかを閉じる closing keywords の語と、
+    CI を飛ばすマーカーを外す（`closed: #5778` → `#5778`、`[skip ci]` → `skip ci`。`skip-checks: true` の行は消す）。"""
+    kept = defuse(text, lambda ref: issue_number_in(ref, repo) == number)
+    return _SKIP_TRAILER.sub("", _SKIP_MARK.sub(lambda m: m.group(1), kept))

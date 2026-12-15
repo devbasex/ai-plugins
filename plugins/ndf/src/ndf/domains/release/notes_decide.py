@@ -30,7 +30,7 @@ from typing import Any, NamedTuple
 
 from ndf import identity
 from ndf.contracts import facts, limits, pr_body
-from ndf.contracts.closing import CLOSING
+from ndf.contracts.closing import CLOSING, defuse
 from ndf.domains.release import record_decide
 
 _NS = identity.FIXED_WORDS["workflow_namespace"]
@@ -158,20 +158,13 @@ def _change_section_lines(body: str) -> dict[str, list[_Line]]:
             fence, fence_pad = opener.group(1), not line[:1].isspace()
         if current is not None:
             code = in_code or opener is not None
-            out[current].append(_Line(line if code else _defuse(line), code, fence_pad if code else not line[:1].isspace()))
+            out[current].append(_Line(line if code else defuse(line), code, fence_pad if code else not line[:1].isspace()))
     return out
 
 
 def _closing_only(line: str) -> bool:
     rest = CLOSING.sub("", line)
     return rest != line and not rest.strip(_CLOSING_REST)
-
-
-def _defuse(text: str) -> str:
-    """closing keywords の語を外して参照だけを残す。外した後に新しく語と参照が並ぶこと（`fix Fixes #1`）があるので、変わらなくなるまで繰り返す。"""
-    while (got := CLOSING.sub(lambda m: m.group(1), text)) != text:
-        text = got
-    return text
 
 
 def _split_items(lines: Iterable[_Line]) -> tuple[str, ...]:
@@ -228,7 +221,7 @@ def _with_refs(items: Sequence[str], pull: PullBody) -> list[str]:
 
 
 def _title_line(pull: PullBody) -> str:
-    return f"{_ITEM}{_defuse(pull.title)}（#{pull.number}）"
+    return f"{_ITEM}{defuse(pull.title)}（#{pull.number}）"
 
 
 def _change_items(pull: PullBody, got: Sections) -> list[str]:
@@ -237,7 +230,7 @@ def _change_items(pull: PullBody, got: Sections) -> list[str]:
 
 def _item_key(text: str) -> str:
     """置き換える箇条と項目を比べるキー（closing keywords の語・行末の PR の参照・先頭の `- `・空白の違いを数えない）。"""
-    return " ".join(_TAIL_REFS.sub("", _defuse(text).removeprefix(_ITEM)).split())
+    return " ".join(_TAIL_REFS.sub("", defuse(text).removeprefix(_ITEM)).split())
 
 
 def _apply_replaces(changes: dict[int, list[str]], replaces: Iterable[Replace]) -> list[Replace]:

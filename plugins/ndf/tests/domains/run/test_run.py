@@ -604,6 +604,35 @@ def test_文書を_2000_件以上変えても_PR_を作れ_Docs_の行はディ�
     assert bodies[0].startswith("Issue: ") and bodies[0].endswith("Closes #7\n")
 
 
+def test_PR_の本文と題とコミットは_その_Issue_のほかを閉じず_CI_を飛ばさない(repo: Path) -> None:
+    """要約と残りの条件に別の Issue を閉じる closing keywords と、CI を飛ばすマーカーがあっても、GitHub が閉じるのはその PR の Issue だけ（#6229）。"""
+    from ndf.contracts.closing import CLOSING
+
+    outside = Fake(repo)
+    outside.summary = "closed: #5778 と Fixes o/other#3 の後に直す。[skip ci]\n\nskip-checks: true"
+    outside.unmet = ("after: #5779",)
+    folder = repo / ".ndf/run"
+    folder.mkdir(exist_ok=True)
+    job = flow.Job.open(7, folder, repo, outside)
+    shown: dict[str, str] = {}
+
+    def ask(prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
+        return Fake.ask(outside, prompt, worktree, seconds)._replace(title="題 [ci skip] closes #5778")
+
+    def create_pr(branch: str, base: str, title: str, body: str) -> int:
+        shown.update(title=title, body=body, log=git(Path(job.data["worktree"]), "log", "--format=%B", "origin/main..HEAD"))
+        return 70
+
+    outside.ask, outside.create_pr = ask, create_pr  # type: ignore[method-assign]
+    flow.drive(job, flow.load("prototype"), steps.ACTIONS)
+    assert job.data["status"] == "done", job.data.get("reason")
+    for text in shown.values():
+        assert [m.group(1) for m in CLOSING.finditer(text)] in ([], ["#7"]), text
+        assert "[skip ci]" not in text and "[ci skip]" not in text and "skip-checks" not in text, text
+    assert "- after: #5779" in shown["body"] and "#5778" in shown["body"] and "o/other#3" in shown["body"]
+    assert shown["log"].strip()
+
+
 def test_上限を超える本文は長いセクションから縮め_Issue_と残りの条件と記録を残す(repo: Path) -> None:
     outside = Fake(repo)
     outside.summary = "要約\n" + "長い説明。" * 30_000

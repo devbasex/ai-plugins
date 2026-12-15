@@ -147,7 +147,7 @@ def write_tests(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> No
     if not files:
         job.save(test_commit={"reason": f"先に書くテストが無かった: {answer.summary}"})
         return
-    done = git.attempt("commit", "-m", f"{answer.title}\n\nRefs #{job.number}")
+    done = git.attempt("commit", "-m", _harmless(job, f"{answer.title}\n\nRefs #{job.number}"))
     if done.returncode != 0:
         said = redact((done.stdout + done.stderr).strip()[-500:])
         job.save(test_commit={"reason": f"テストだけのコミットを commit の hook が断ったので、実装と同じコミットに入れた: {said}"})
@@ -190,7 +190,7 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     git, data = Git(job.tree), job.data
     git.run("add", "-A")
     if git.run("status", "--porcelain") or git.has_ref(MERGE_HEAD):
-        git.run("commit", "-m", f"{data['commit']}\n\nRefs #{job.number}")
+        git.run("commit", "-m", _harmless(job, f"{data['commit']}\n\nRefs #{job.number}"))
     if git.run("rev-list", "--count", f"{data['remote']}/{data['base']}..HEAD").strip() == "0":
         raise Failed("AI が何も変えなかった")
     while not prior.push(job, git):  # リモートの続きをマージした。合わせた結果は PR の CI が確かめる
@@ -201,8 +201,13 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         told = [Part(f"{data['summary']}\n\n"), Part(material.pr_note(data)), Part(debt.metrics_note(job))]
         shown = [Part(mode), Part(reviews.review_note(data)), Part(note)]
         body = pr_text.within_limit([Part(_issue_line(job), keep=True), *told, *shown, Part(f"{_close_line(job)}\n", keep=True)])
-        job.save(pr=job.outside.create_pr(data["branch"], data["base"], data["title"], body))
+        job.save(pr=job.outside.create_pr(data["branch"], data["base"], _harmless(job, data["title"]), _harmless(job, body)))
         job.say(f"PR #{data['pr']} を出した")
+
+
+def _harmless(job: Job, text: str) -> str:
+    """PR の題・本文とコミットのメッセージから、この Issue のほかを閉じる closing keywords と、CI を飛ばすマーカーを外す（`pr_text.harmless`）。"""
+    return pr_text.harmless(text, job.outside.repo, job.number)
 
 
 def _issue_line(job: Job) -> str:
@@ -233,7 +238,9 @@ def verify(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         row = done.setdefault(name, {})
         if "pr" not in row:
             row.update(_pick_onto(job, name))
-            row["pr"] = job.outside.create_pr(row["branch"], name, f"{job.data['title']}（{name}）", _verify_body(job, name))
+            row["pr"] = job.outside.create_pr(
+                row["branch"], name, _harmless(job, f"{job.data['title']}（{name}）"), _verify_body(job, name)
+            )
             job.save(verify=done)
             job.say(f"{name} へ PR #{row['pr']} を出した")
         if not row.get("merged"):
@@ -283,7 +290,7 @@ def _pick_onto(job: Job, target: str) -> dict[str, str]:
 def _verify_body(job: Job, target: str) -> str:
     moved = f"{job.data['branch']}（PR #{job.data['pr']}）のコミットを {target} の上へ移した。"
     tail = Part(f"{moved}\n\nRefs #{job.number}\n", keep=True)
-    return pr_text.within_limit([Part(_issue_line(job), keep=True), Part(f"{job.data['summary']}\n\n"), tail])
+    return _harmless(job, pr_text.within_limit([Part(_issue_line(job), keep=True), Part(f"{job.data['summary']}\n\n"), tail]))
 
 
 def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:

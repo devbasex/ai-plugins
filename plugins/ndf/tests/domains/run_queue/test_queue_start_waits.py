@@ -13,7 +13,7 @@ from ndf.domains.run import record
 
 from .test_queue_plan import MAIN, Fake, _quick_rest, answer  # noqa: F401 周の休みを短くする
 
-CLOSED = "## 着手の条件\n\n- closed: o/x#3\n"
+CLOSED = "## 着手の条件\n\n- after: o/x#3\n"
 COUNT = "## 着手の条件\n\n- count: `is:closed` >= 2\n"
 HUMAN = "## 着手の条件\n\n- [ ] human: macOS の実機で手順を行う\n"
 
@@ -26,7 +26,7 @@ def _close() -> Any:
 
 def _meet(world: Fake, kind: str) -> None:
     """条件を揃える。人の作業は行頭のチェックを付けて本文を書き換える。"""
-    if kind == "closed":
+    if kind == "after":
         world.closed_refs.add(("o/x", 3))
     elif kind == "count":
         world.counts["is:closed"] = 2
@@ -34,7 +34,7 @@ def _meet(world: Fake, kind: str) -> None:
         world.waiting[5] = {"updated_at": "t2", "body": HUMAN.replace("[ ]", "[x]")}
 
 
-@pytest.mark.parametrize(("body", "kind"), [(CLOSED, "closed"), (COUNT, "count"), (HUMAN, "human")])
+@pytest.mark.parametrize(("body", "kind"), [(CLOSED, "after"), (COUNT, "count"), (HUMAN, "human")])
 def test_揃う前は判断が流すと回答しても流さず_揃った周で判断を待たずにラベルを外して流す(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str, kind: str
 ) -> None:
@@ -61,7 +61,7 @@ def _waiting(world: Fake) -> dict[str, Any]:
 def test_本文の変わらない条件待ちは_周ごとに検索せず_名指しした_Issue_は_1_回にまとめて読む() -> None:
     world = Fake([])
     world.waiting = {
-        5: {"updated_at": "t1", "body": "## 着手の条件\n\n- closed: o/x#3\n- closed: #4\n- count: `is:closed` >= 2\n"},
+        5: {"updated_at": "t1", "body": "## 着手の条件\n\n- after: o/x#3\n- after: #4\n- count: `is:closed` >= 2\n"},
         6: {"updated_at": "t1", "body": HUMAN},
     }
     entry = _waiting(world)
@@ -118,7 +118,7 @@ def test_status_は人の作業が残る_Issue_を何をするかと一緒に_�
     items = {i["name"]: i for i in _status(tmp_path, monkeypatch, entry)}
     assert sorted(items) == ["#5", "#6"]
     assert items["#5"]["result"] == status.HUMAN_WORK and "macOS の実機で手順を行う" in items["#5"]["reason"]
-    assert items["#6"]["result"] == status.WAITING_ON and "closed: o/x#3" in items["#6"]["reason"]
+    assert items["#6"]["result"] == status.WAITING_ON and "after: o/x#3" in items["#6"]["reason"]
 
 
 def test_人の作業待ちは_1_回だけ知らせ_済むまで繰り返さない() -> None:
