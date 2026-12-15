@@ -57,14 +57,15 @@
     },
     {
       "name": "heredoc",
-      "summary": "区切りを引用符で囲まないヒアドキュメント（<<EOF・<<-EOF）の本文にバッククォートか $( があれば止め、<<'EOF' と囲んで打ち直すよう勧める（#3699）",
+      "summary": "区切りを引用符で囲まないヒアドキュメント（<<EOF・<<-EOF）の本文にバッククォートか $( があれば止め、<<'EOF' と囲んで打ち直すよう勧める（#3699）。文書の引数（--body・--title・git の -m など）の二重引用符の中のバッククォートも止め、ファイルか囲んだヒアドキュメントで渡すよう勧める（#6218）",
       "module": "ndf.domains.hooks.guards.heredoc",
       "events": ["PreToolUse"],
       "tools": ["Bash"],
       "order": 25,
       "strict": false,
       "suggests": [
-        {"tool": "Bash", "input": {"command": "NAME=value python3 - <<'EOF'\nimport os\nprint(os.environ[\"NAME\"])\nEOF"}}
+        {"tool": "Bash", "input": {"command": "NAME=value python3 - <<'EOF'\nimport os\nprint(os.environ[\"NAME\"])\nEOF"}},
+        {"tool": "Bash", "input": {"command": "gh issue create --title '題' --body-file body.md"}}
       ],
       "deny_key": "command",
       "limits": [],

@@ -63,6 +63,10 @@ class Word(str):
     scripts: Tuple[str, ...] = ()
 
 
+class QuotedBackquote(str):
+    """`scripts` のうち、二重引用符の中に直に書いたバッククォートの置換（`"$(...)"` の中のものは含まない）。"""
+
+
 class Redirect(Word):
     """リダイレクトの転送先の語（ヒアドキュメントは終わりの語）。コマンドの引数ではないが、中の置換は実行されるので検査には渡す。
 
@@ -293,7 +297,10 @@ class _Lexer:
                 out.append("" if text[i + 1] == "\n" else text[i + 1])
                 i += 2
             else:
+                backquote = text[i] == "`"
                 i = self._expansion_into(i, out, scripts)
+                if backquote:
+                    scripts[-1] = QuotedBackquote(scripts[-1])
         if i >= n:
             raise ValueError("閉じない引用")
         return i + 1
