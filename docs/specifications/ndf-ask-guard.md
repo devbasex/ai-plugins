@@ -409,7 +409,7 @@ Factory のランナーのエージェントは実行ジョブの中で同じパ
 | 名前 | 置き場所 | 値・形 |
 | --- | --- | --- |
 | `NDF_MVV_STATE_DIR` | 環境変数 | 記録のディレクトリ。無ければ `~/.local/state/ndf` |
-| `DEADLINE_SECONDS` | `plugins/ndf/scripts/hook_lib/deadline.py` | `3.5`。問い合わせの guard も worktree の guard・token の guard と同じ締め切りの中で打つ（[cross-review-reopen-and-hook-deadline.md](cross-review-reopen-and-hook-deadline.md) の「hook の締め切り」） |
+| `DEADLINE_SECONDS` | `plugins/ndf/scripts/hook_lib/deadline.py` | `3.5`。問い合わせの guard も worktree の guard・token の guard と同じ締め切りの中で打つ（cross-review-reopen-and-hook-deadline.md（`docs/specifications/cross-review-reopen-and-hook-deadline.md`。#6129 で消した。git の履歴にある） の「hook の締め切り」） |
 | `LIB_FILES` | `plugins/ndf/scripts/relay_lib/version_dir.py` | `lib/ask_policy.py` を含む |
 
 ## 運用
@@ -494,7 +494,7 @@ hook の判定は PreToolUse の入力 JSON を `hook.py` へ標準入力で渡�
 - [`development-workflow` の `references/asking.md`](../../plugins/ndf/skills/development-workflow/references/asking.md) — 区分と手順の正本
 - [docs/ndf-plugin-reference.md の「承認ゲートの外の問い合わせ」](../ndf-plugin-reference.md#承認ゲートの外の問い合わせ)
 - サービスの確定仕様 `ndf-factory-service-boundary.md` — Factory の実行ジョブ（I8）と `decision.delegated` の事象
-- [cross-review-reopen-and-hook-deadline.md](cross-review-reopen-and-hook-deadline.md) — hook の締め切り
+- cross-review-reopen-and-hook-deadline.md（`docs/specifications/cross-review-reopen-and-hook-deadline.md`。#6129 で消した。git の履歴にある） — hook の締め切り
 - [ndf-relay-goal-skill-and-prose-wait.md](ndf-relay-goal-skill-and-prose-wait.md) — 本文で承認を待って終えた応答の差し戻し（`WAIT_REASON`）
 - [ndf-gate-rejections-and-filer-assumptions.md](ndf-gate-rejections-and-filer-assumptions.md) — 同じ置き場の差し戻しの記録
 - [`lib/ask_policy.py`](https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf/scripts/lib/ask_policy.py) / [`lib/ask_ledger.py`](https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf/scripts/lib/ask_ledger.py) / [`hook_lib/ask_guard.py`](https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf/scripts/hook_lib/ask_guard.py) / [`ask.py`](https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf/scripts/ask.py) / [`relay_lib/mark.py`](https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf/scripts/relay_lib/mark.py)

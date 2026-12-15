@@ -212,7 +212,7 @@ flowchart TD
 2. 必須のチェックが無く、実行できる手元のテスト（`command` を持つテストの suite）があれば、`--local-test` を付ける。CI テストの設定 `test.ci.only` が真なら、手元のテストは使わない
 3. どちらも無ければ、既定の起動を組まない（工程は理由を記録して飛ぶ）
 
-差分は前の工程（実装の push）が終わるまで決まらないので、`bash -c` の包み（`launch_scripts.REFACTOR_WITH_SCOPE`）が打つ時点に読んで足す。差分を読めない・差分が空のときは `ndf refactor run` を打たず、`stopped`（`precondition`）の結果 JSON を出して終える。Pull Request は包みの中で引かず、`ndf refactor run` が `--pr-base` で開いている Pull Request を選ぶ（[ndf-default-launch-sprint-pr.md](ndf-default-launch-sprint-pr.md)）。起点の決め方と再開の判定は [cross-refactoring-scope-base-and-resume.md](cross-refactoring-scope-base-and-resume.md) にある。差分のパスは NUL 区切りで読んで 1 ファイル 1 引数で渡し、先頭がハイフンのパスを引数と取り違えないよう `./` を前置する。
+差分は前の工程（実装の push）が終わるまで決まらないので、`bash -c` の包み（`launch_scripts.REFACTOR_WITH_SCOPE`）が打つ時点に読んで足す。差分を読めない・差分が空のときは `ndf refactor run` を打たず、`stopped`（`precondition`）の結果 JSON を出して終える。Pull Request は包みの中で引かず、`ndf refactor run` が `--pr-base` で開いている Pull Request を選ぶ（[ndf-default-launch-sprint-pr.md](ndf-default-launch-sprint-pr.md)）。起点の決め方と再開の判定は cross-refactoring-scope-base-and-resume.md（`docs/specifications/cross-refactoring-scope-base-and-resume.md`。#6129 で消した。git の履歴にある） にある。差分のパスは NUL 区切りで読んで 1 ファイル 1 引数で渡し、先頭がハイフンのパスを引数と取り違えないよう `./` を前置する。
 
 起点は 1 つの参照として、差分の列挙には完全な名前（`refs/remotes/<リモート名>/<ベースブランチ>` か `refs/heads/<ベースブランチ>`）、`--base` には短い表記で渡す。工程の条件・差分の列挙・リファクタリングの内部が別の起点に解決されることはない。行を始める処理は `progress.command.base_refs_once` の中で走り、同じ作業場所とマージ先の起点を 1 回だけ求める。
 

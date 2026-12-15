@@ -23,13 +23,13 @@ description: "Delegate coding, review, or research to the codex, agy, kiro-cli, 
 
 **同じランタイムをホストにしていても、CLI として起動すればホストの作業文脈からは
 切り離される。** Claude Code から `claude -p` を別プロセスで起動する経路が実際に使われて
-いる（`/ndf:cross-refactoring` の適用フェーズ）。
+いる（`/ndf:cross-review` の直しと `/ndf:cross-refactoring` の適用）。
 
 ## NDF との関係
 
 - Claude Code バージョンの `corder` エージェントは Codex CLI を呼び出す
 - `/ndf:pr-review <PR番号> codex` / `agy` は本スキルの手順でレビューを委ねる。外部 AI は指摘ファイルを書くだけで、投稿は `pr-review` が行う
-- `/ndf:cross-review` は codex / agy を**並列に起動**して両者の APPROVE 収束を待つ
+- `/ndf:cross-review` は相手役（既定の席は codex・kiro）を**並列に起動**し、指摘が無くなるまで Claude Code に直させる
 - v4.0.0 で Codex MCP サーバは廃止。`mcp__codex__*` ツールは存在しない
 - agy 専用エージェントは未整備。委譲時はメインエージェントから本スキルを参照して直接 CLI を起動する
 
@@ -245,8 +245,8 @@ CLI 固有の症状（サンドボックス失敗、承認モードによるハ�
 - [references/cli-agy.md](references/cli-agy.md) — agy CLI 固有の手順
 - [references/cli-kiro.md](references/cli-kiro.md) — Kiro CLI 固有の手順
 - [references/cli-claude.md](references/cli-claude.md) — `claude -p` 固有の手順
-- `/ndf:cross-review` — codex / agy 両方を並列起動して APPROVE 収束まで回す
-- `/ndf:cross-refactoring` — 4 CLI を役割ごとに分担させ、リファクタリングを収束させる
+- `/ndf:cross-review` — 相手役を並列に起動し、指摘が無くなるまで回す
+- `/ndf:cross-refactoring` — 相手役に提案させ、Claude Code が適用して PR を出す
 - `/ndf:pr-review` — 第二引数に `codex` / `agy` を指定すると、本スキルの手順でレビューを委ねる
 - Claude Code バージョン `corder` エージェント — 本スキルの手順で Codex CLI を呼び出す独立レビュー担当
 - 他の AI CLI（`claude`, `ollama` 等）も同じパターンで利用できる

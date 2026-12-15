@@ -275,4 +275,4 @@ graph LR
 - [#3868](https://github.com/devbasex/ai-plugins/issues/3868) — 開発の文書の書き方。実装計画の欄と省いてよい文書の条件を持つ（[ndf-development-document-roles.md](ndf-development-document-roles.md)）
 - [#3881](https://github.com/devbasex/ai-plugins/issues/3881) — ブランチ戦略の宣言の `reviews`（旧い意味のレビューの単位）の扱い
 - [#3905](https://github.com/devbasex/ai-plugins/issues/3905) — 自動の経路（`ndf progress run`）が単位の展開とマージを持たない
-- 関係する確定仕様: [cross-review-review-scope.md](cross-review-review-scope.md)（cross-review のレビュー範囲）・[ndf-parallel-issue-bundles.md](ndf-parallel-issue-bundles.md)（10 系の課題のまとまりの記録）
+- 関係する確定仕様: cross-review-review-scope.md（`docs/specifications/cross-review-review-scope.md`。#6129 で消した。git の履歴にある）（cross-review のレビュー範囲）・[ndf-parallel-issue-bundles.md](ndf-parallel-issue-bundles.md)（10 系の課題のまとまりの記録）

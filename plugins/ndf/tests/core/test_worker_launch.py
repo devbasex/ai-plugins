@@ -224,20 +224,3 @@ def test_worker_launches_and_resumes_without_model_or_effort(tmp_path: Path, kin
         worker.delegate(h, "規則", root=tmp_path, wd=wd, call=fake, session="s-1")
 
     assert len(calls) == 2 and not any(_has_choice(argv) for argv in calls)
-
-
-def test_cross_refactoring_launches_are_unchanged(tmp_path: Path, monkeypatch) -> None:
-    """cross-refactoring の担当の起動（読むだけの codex・claude と、コードを書く claude）の引数を固定する。"""
-    from ndf.domains.crossrefactor import launch, launch_decide
-
-    monkeypatch.setattr(agents, "user_namespaces", lambda: True)
-    codex = launch._read_only(launch.Request("propose", "codex", "質問", "pr1", "proposals", 30.0), tmp_path, tmp_path / "s")
-    reader = launch._read_only(launch.Request("propose", participants.FIXER, "質問", "pr1", "proposals", 30.0), tmp_path, tmp_path / "s")
-    where = launch_decide.result_location("implement", participants.FIXER, "i1", (tmp_path / "read", tmp_path, tmp_path / "logs"))
-    coder = launch._coding(launch.Request("implement", participants.FIXER, "直す", "i1", timeout=30.0), tmp_path, tmp_path / "s", where)
-
-    assert list(codex.argv) == ["codex", "exec", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "-C", str(tmp_path), "質問"]
-    system = f"{launch_decide.SKILL} の propose の担当"
-    want = participants.read_only_launch(system, tmp_path, "質問", tmp_path / "s", 30.0).argv
-    assert reader.argv == want
-    assert not any(_has_choice(x.argv) for x in (codex, reader, coder))

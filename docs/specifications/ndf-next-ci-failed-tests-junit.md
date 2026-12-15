@@ -260,6 +260,6 @@ testcase の `classname`・`name` を書き、成果物の転送先の URL（署
 ## 関連リンク
 
 - [ndf-next-declarations-and-io-contracts.md](ndf-next-declarations-and-io-contracts.md) — 宣言と入出力の規約・`ndf check` の規則
-- [cross-refactoring-verify-and-final-gate.md](cross-refactoring-verify-and-final-gate.md) — cross-refactoring の最後の確かめ
+- cross-refactoring-verify-and-final-gate.md（`docs/specifications/cross-refactoring-verify-and-final-gate.md`。#6129 で消した。git の履歴にある） — cross-refactoring の最後の確かめ
 - [JUnit XML の共通の形（testmoapp/junitxml）](https://github.com/testmoapp/junitxml)
 - [GitHub REST API: Artifacts](https://docs.github.com/en/rest/actions/artifacts)

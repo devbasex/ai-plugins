@@ -437,5 +437,5 @@ action へ渡って `uv-pin` が打たれること、Dependabot が SHA の参�
 
 - 課題: #3370（依存の更新の仕組み）・#3691（対象と確かめを広げる）・#3380（設計レビュー P の依存の更新と供給網の指摘）
 - 設計の元: #3347（決定 106「公開から 7 日たった最新の安定版」・決定 107・決定 108）
-- [テストを CI に寄せる](ndf-ci-only-tests.md)・[継続的統合のジョブの宣言](cross-refactoring-lint-suite-and-ci-coverage.md)
+- [テストを CI に寄せる](ndf-ci-only-tests.md)・継続的統合のジョブの宣言（`docs/specifications/cross-refactoring-lint-suite-and-ci-coverage.md`。#6129 で消した。git の履歴にある）
 - [最新の CLI のスモーク](runtime-smoke-cli-versions.md)・[カットポイントで claude を起動し直すラッパー](ndf-relay-segment-restart.md)

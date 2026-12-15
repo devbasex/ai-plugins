@@ -168,5 +168,5 @@ NDF_DEPS_REEXEC="$PWD/plugins/ndf/skills/cross-refactoring/scripts/refactor.py" 
 - [`plugins/ndf/scripts/lib/README.md`](../archive/scripts-lib/README.md)（共通の終了コードの表）
 - [`plugins/ndf/scripts/lib/deps.py`](https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf/scripts/lib/deps.py)
 - [`cross-refactoring` の SKILL.md](../../plugins/ndf/skills/cross-refactoring/SKILL.md)
-- [cross-refactoring-round-tests-and-assess.md](cross-refactoring-round-tests-and-assess.md)（assess と飛ばした記録）
+- cross-refactoring-round-tests-and-assess.md（`docs/specifications/cross-refactoring-round-tests-and-assess.md`。#6129 で消した。git の履歴にある）（assess と飛ばした記録）
 - 課題: #1654（由来 #725）・#2988

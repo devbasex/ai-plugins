@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/cross/implement.schema.json",
+  "title": "cross-refactoring の実装担当の回答",
+  "description": "提案を選んで適用した Claude Code が返す、提案ごとの扱いと PR の題・本文",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["items", "title", "summary"],
+  "properties": {
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "status", "reason"],
+        "properties": {
+          "id": {"type": "string", "description": "提案の id"},
+          "status": {"type": "string", "enum": ["done", "skipped"], "description": "適用したか、見送ったか"},
+          "reason": {"type": "string", "description": "直した内容か、見送った理由"}
+        }
+      }
+    },
+    "title": {"type": "string", "description": "PR の題"},
+    "summary": {"type": "string", "description": "PR の本文にする要約"}
+  }
+}

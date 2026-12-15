@@ -145,7 +145,7 @@ PR を選ぶ照会は、既定の起動 1 回につき 1 回である。通常�
 組み直し方:
 
 - 最初に組むときと同じ関数で組み直す（`review` は `route.launch_values` と `_fill_review`、`refactor` は `refactor_values.fill`）
-- ブランチと `--round-pool <区分>` は保存した値を引き継ぐ。差分の起点とマージ先は今の規則で求め直す（リファクタリングの起点は [cross-refactoring-scope-base-and-resume.md](cross-refactoring-scope-base-and-resume.md) の規則）
+- ブランチと `--round-pool <区分>` は保存した値を引き継ぐ。差分の起点とマージ先は今の規則で求め直す（リファクタリングの起点は cross-refactoring-scope-base-and-resume.md（`docs/specifications/cross-refactoring-scope-base-and-resume.md`。#6129 で消した。git の履歴にある） の規則）
 - 組み直した値を `values.json` へ書き直す。止まった工程の進捗の記録とほかの差し込みは残す
 - 標準エラーへ、組み直したことと、前の実行と別の PR になれば前の PR の作業の記録を引き継がないことを 1 行で出す
 
@@ -193,7 +193,7 @@ PR を選ぶ照会は、既定の起動 1 回につき 1 回である。通常�
 ## 関連リンク
 
 - [#4716](https://github.com/devbasex/ai-plugins/issues/4716)（この仕組みを決めた課題）・PR [#5547](https://github.com/devbasex/ai-plugins/pull/5547)（スプリントの PR）
-- [cross-refactoring-scope-base-and-resume.md](cross-refactoring-scope-base-and-resume.md)（リファクタリングの起点と再開の判定）
-- [cross-refactoring-final-gate-rerun.md](cross-refactoring-final-gate-rerun.md)（最終ゲートで止まった実行の再開）
+- cross-refactoring-scope-base-and-resume.md（`docs/specifications/cross-refactoring-scope-base-and-resume.md`。#6129 で消した。git の履歴にある）（リファクタリングの起点と再開の判定）
+- cross-refactoring-final-gate-rerun.md（`docs/specifications/cross-refactoring-final-gate-rerun.md`。#6129 で消した。git の履歴にある）（最終ゲートで止まった実行の再開）
 - [ndf-stage-plan-work-prompts.md](ndf-stage-plan-work-prompts.md)（工程のプランの差し込みと、リファクタリングの既定の起動）
 - [#3653](https://github.com/devbasex/ai-plugins/issues/3653)・[#4167](https://github.com/devbasex/ai-plugins/issues/4167)（PR の作成先と `gh` の照会先のずれ。やらないと決めて閉じた）

@@ -36,7 +36,7 @@
 | 規則 `bundle-overlap` の読み方 | `plugins/ndf/skills/development-workflow/references/parallel-checks.md` |
 | スプリントブランチ宛ての Pull Request のレビューの区分 | `plugins/ndf/skills/pr/SKILL.md` |
 | 見込みの出し方と規則 `I21` | [ndf-loop-selection-touch-estimate.md](ndf-loop-selection-touch-estimate.md) |
-| cross-review のレビュー範囲 | [cross-review-review-scope.md](cross-review-review-scope.md) |
+| cross-review のレビュー範囲 | cross-review-review-scope.md（`docs/specifications/cross-review-review-scope.md`。#6129 で消した。git の履歴にある） |
 
 ## 用語
 
@@ -251,7 +251,7 @@ merge base にする。取得できない・求められないときは、REST �
 まとまりの Pull Request は、実装のプランの取り込み（base-sync）でスプリントブランチを何度も取り込む。merge base を取ると、
 Pull Request の差分の画面（three-dot。GitHub Docs「About comparing branches in pull requests」
 https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/proposing-changes-to-your-work-with-pull-requests/about-comparing-branches-in-pull-requests ）
-と同じ範囲になり、取り込んだ他のまとまりのファイルは範囲に入らない。詳細は [cross-review-review-scope.md](cross-review-review-scope.md) にある。
+と同じ範囲になり、取り込んだ他のまとまりのファイルは範囲に入らない。詳細は cross-review-review-scope.md（`docs/specifications/cross-review-review-scope.md`。#6129 で消した。git の履歴にある） にある。
 
 ## 運用
 
@@ -287,6 +287,6 @@ https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/propos
 ## 関連リンク
 
 - [ndf-loop-selection-touch-estimate.md](ndf-loop-selection-touch-estimate.md): 見込みの出し方と規則 `I21`
-- [cross-review-review-scope.md](cross-review-review-scope.md): レビュー範囲
+- cross-review-review-scope.md（`docs/specifications/cross-review-review-scope.md`。#6129 で消した。git の履歴にある）: レビュー範囲
 - [ndf-supervise-base-sync.md](ndf-supervise-base-sync.md): スプリントの検査のプランと base-sync
 - [ndf-execution-plan-and-parallel-capacity.md](ndf-execution-plan-and-parallel-capacity.md): スプリント実行計画（当時は Markdown の表）と並列の容量

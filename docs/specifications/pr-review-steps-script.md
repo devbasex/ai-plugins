@@ -32,7 +32,7 @@
 取得・外部 AI へのプロンプトの組み立て（約 5.8 KB）・payload の組み立てと投稿・自分の PR の格下げ・投稿の失敗の
 手当てを bash と文章で持っていた。LLM は毎回それを読んで打ち、外部 AI は自分で `gh api -X POST .../reviews` を呼んで
 投稿し、外部 AI の待ちには上限が無かった。`cross-review` では、担当は投稿せず指摘ファイルを書き、投稿は回す側が
-行う形が既に動いていた（[cross-review-writes-to-conductor.md](cross-review-writes-to-conductor.md)）。
+行う形が既に動いていた（cross-review-writes-to-conductor.md（`docs/specifications/cross-review-writes-to-conductor.md`。#6129 で消した。git の履歴にある））。
 
 置き換えた後の SKILL.md は 10,213 B（上限 10,240 B。ndf 10.17.67）で、観点（第 1 段・第 2 段・重要度）は残している。
 
@@ -131,6 +131,6 @@ graph LR
 
 - [`pr-review` の SKILL.md](../../plugins/ndf/skills/pr-review/SKILL.md)（手順・観点・報告の正）
 - [`external-ai` の SKILL.md](../../plugins/ndf/skills/external-ai/SKILL.md)（外部 CLI の起動と上限つきの待ち）
-- [cross-review-writes-to-conductor.md](cross-review-writes-to-conductor.md)（担当は投稿せずファイルを書き、回す側が投稿する形と `review-post`）
+- cross-review-writes-to-conductor.md（`docs/specifications/cross-review-writes-to-conductor.md`。#6129 で消した。git の履歴にある）（担当は投稿せずファイルを書き、回す側が投稿する形と `review-post`）
 - [`plugins/ndf/scripts/lib/README.md`](../archive/scripts-lib/README.md)（`gh_parts`・`repo`・結果 JSON の形）
 - #860（この形を決めた課題）、#345（外部 AI の待ちの上限）、#845（トークン消費の削減の親）

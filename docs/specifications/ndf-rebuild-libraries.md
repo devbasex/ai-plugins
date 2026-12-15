@@ -197,7 +197,7 @@ NDF の `ndf check` は例外リストを持たず、境界の兆候だけを行
 - その head・比較基点・`.ndf/review.json` の重点が、今と同じである
 - ベースブランチのプロジェクト MVV が、今と同じである（承認の状態・本文・共通原則から作る識別子で比べる）。承認済みの MVV があるときは、
   文書の根拠の行をその head で確かめ終えていること（`mvv_checked`）も要る。理由は
-  [cross-review-project-mvv.md](cross-review-project-mvv.md) にある
+  cross-review-project-mvv.md（`docs/specifications/cross-review-project-mvv.md`。#6129 で消した。git の履歴にある） にある
 - 今回の相手役の全員が、そのラウンドを読んでいる
 - 修正担当に渡す未解決の指摘と、組み直しが残した足すべき内容のうち、まだ決めていないものが無い（`Journal.pending`）。
   修正担当に渡さない指摘、つまり収束を止めない軽い指摘と、必ず人の承認が要る操作に当たり人の承認を待つ指摘は、未解決のまま残って

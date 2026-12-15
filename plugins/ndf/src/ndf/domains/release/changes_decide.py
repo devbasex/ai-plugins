@@ -40,7 +40,7 @@ def default_undistributed() -> tuple[str, ...]:
 
     保存先の行（`dir`）は `<名前>/`（どの深さのそのディレクトリの下も当たる）、名前の行は fnmatch の形のまま（どの深さの
     そのファイル名にも当たる）。"""
-    # 表の名前の定数は `crossrefactor.tests_decide.TABLE`。領域をまたいで読まず、最上位の定数として写さない（const-fact）
+    # 表の名前を最上位の定数として写さない（const-fact）
     return tuple(f"{r['pattern']}/" if r["where"] == "dir" else r["pattern"] for r in facts.rows("test-files"))
 
 

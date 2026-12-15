@@ -74,21 +74,16 @@
       {"words": ["DAYS"], "keys": ["count"]}
     ],
     "limit_constants": [
-      {"name": "ndf.adapters.git_remote._SSH_SECONDS", "kind": "implementation", "reason": "取得元の通信の確かめ（#5233）で打つ ssh -G の時間の上限。ssh -G は設定を読むだけで接続しないので、止まったときの安全網で、待ちや運用の方針ではない"},
       {"name": "ndf.adapters.launch_records.WRITE_ATTEMPTS", "kind": "implementation", "reason": "起動の承認の記録へ 1 行を書ききれなかったときに、同じ行を 1 回の write で書き直す回数（#1959）。書ききれないのは空きが無いときなどで、待ちや運用の方針ではなく、hook の import の表の都合で上限の設定を読まない"},
       {"name": "ndf.adapters.launch_settings.OWNER_ATTEMPTS", "kind": "implementation", "reason": "MCP の定義のコピーの管理ファイルの錠を、作った直後に別の起動の掃除と取り合って取り損ねたときに、別の <id> で取り直す回数（初回を含む）。待ちの上限ではなく取り合いの回避で、#1959 の詳細設計で 3 回に固定した値。運用で変えない"},
       {"name": "ndf.adapters.llm.ATTEMPTS", "kind": "implementation", "reason": "判断の呼び出しの、初回を含む試行回数の上限（回答の形が合わないときの打ち直しは 1 回まで）。形の確かめの設計（docs/specifications/ndf-rebuild-scripted-flow.md の決定 60）で 2 回に固定した値で、運用で変えない"},
-      {"name": "ndf.domains.crossreview.store.RELOCK_ATTEMPTS", "kind": "implementation", "reason": "状態のロックを取った後に元の番号が変わっていたときに取り直す回数（#4850 の詳細設計で 3 回に固定した値）。待ちの上限は cross-review.state-lock が持ち、取り合いの回避の回数で運用で変えない"},
       {"name": "ndf.contracts.named_cap.CAP_FILE_VERSION", "kind": "implementation", "reason": "マシンの設定ファイルの形の版。上限の値ではなく、読み手の形を変えるときだけ変える"},
       {"name": "ndf.core.durable_locks.PG_HEARTBEAT_SECONDS", "kind": "implementation", "reason": "ロックを持つ接続が idle_session_timeout（PG_IDLE_SESSION_MS）に切られないよう打つ問い合わせの間隔。接続の設定と組で決まる"},
       {"name": "ndf.domains.records.doc_site.DIAGRAM_TIMEOUT", "kind": "implementation", "reason": "mermaid の図を 1 枚描くコマンド（ブラウザを起動する mermaid-cli）が止まったときに CI を待たせ続けない安全網（#6172）。待ちや運用の方針ではない"},
-      {"name": "ndf.domains.project.items.MAX_EVIDENCE", "kind": "implementation", "reason": "プロジェクトの測定の質問に添える根拠の件数。表示の量の都合で決めた値で、上限の設定の数と同じなのは偶然"},
-      {"name": "ndf.domains.project.measure_repo.MAX_LIBRARIES", "kind": "implementation", "reason": "プロジェクトの測定が素材の候補として拾う依存の件数。表示の量の都合で決めた値で、延長ラウンドの数（cross-review.extension-rounds）と同じなのは偶然（#2315）"},
       {"name": "ndf.domains.queue.ndf_bug.LABEL_MAX", "kind": "external", "reason": "GitHub のラベルの名前の長さの上限の字数（GitHub の仕様）。起票元のラベル（#5897）を切り詰める"},
       {"name": "ndf.domains.relay.account_login.POLL_INTERVAL", "kind": "implementation", "reason": "ログインの締め切りまで条件を見直す間隔。プロセスを止める猶予の方針とは別の事実で、値が同じなのは偶然"},
       {"name": "ndf.domains.relay.keep_cache.MAX_CHECKS", "kind": "implementation", "reason": "眠る hook 1 つが 1 回の眠りで世代を確かめる回数の守り（#4068）。利用者が設定した間隔の値を拒む境で、上限の設定の値ではない"},
       {"name": "ndf.domains.relay.wrapper.SCREEN_KEEP", "kind": "implementation", "reason": "画面の末尾として残すバイト数（上限と認証の失敗の行を探す範囲）。読み取りの都合で決めた値で、GitHub の本文の長さの上限（github.body-chars）と同じなのは偶然"},
-      {"name": "ndf.domains.worktree.session_decide.MAX_LISTED", "kind": "implementation", "reason": "セッションの始めの案内に並べる変更の件数。表示の都合で決めた"},
       {"name": "ndf.testing.records.SECONDS_PER_DAY", "kind": "external", "reason": "1 日の秒数（単位の換算）"},
       {"name": "ndf.testing.slots.POLL_SECONDS", "kind": "implementation", "reason": "スロットとメモリを確かめる間隔。待ちの上限は方針 test-slots.wait が持つ"}
     ]
@@ -205,7 +200,6 @@
       {"at": "ndf.contracts.causes._policy_errors", "expr": "row.retry", "template": "{}", "vocabulary": "causes#/*/retry", "reason": "停止理由の表の行が指す再試行の方針を引く"},
       {"at": "ndf.contracts.causes.policy_of", "expr": "row(kind).retry", "template": "{}", "vocabulary": "causes#/*/retry", "reason": "停止理由の表の行が指す再試行の方針を引く"},
       {"at": "ndf.core.durable._retry_values", "expr": "causes.row(kind).retry", "template": "{}", "vocabulary": "causes#/store_busy/retry", "reason": "耐久ステップのリトライの値を、リトライする止まりの種類の再試行の方針から引く。retrying_step を付ける種類は store_busy だけ（#5550 の決定 3）"},
-      {"at": "ndf.domains.crossrefactor.launch.phase_limit", "expr": "f\"monitor.phase.{phase}\"", "template": "monitor.phase.{}", "vocabulary": "domains/loop-phases.json#/rows/*/id", "reason": "工程の監視の上限を、工程の名前から引く"},
       {"at": "ndf.domains.hooks.budget._budget_policy", "expr": "f\"hook.budget.{spec['budget']}\"", "template": "hook.budget.{}", "vocabulary": "hooks/runtimes.json#/runtimes/*/events/*/budget", "reason": "事象の予算を、ランタイムのコントラクト表の予算のキーから引く"},
       {"at": "ndf.domains.hooks.budget.rewake_budget", "expr": "f\"hook.budget.{spec['async_rewake']['budget']}\"", "template": "hook.budget.{}", "vocabulary": "hooks/runtimes.json#/runtimes/claude/events/Stop/async_rewake/budget", "reason": "バックグラウンドの登録の予算を、ランタイムのコントラクト表の async_rewake の予算のキーから引く"},
       {"at": "ndf.domains.hooks.budget._pair_errors", "expr": "guard['limits']", "template": "{}", "vocabulary": "hooks/guards.json#/guards/*/limits/*", "reason": "guard の部品の上限を予算と比べる"}
@@ -241,8 +235,7 @@
         "ndf.adapters.git",
         "ndf.core.places",
         "ndf.core.store_relocate",
-        "ndf.adapters.launch_approval",
-        "ndf.domains.crossrefactor.workspace"
+        "ndf.adapters.launch_approval"
       ],
       "path_exempt": [
         "ndf.core.places",

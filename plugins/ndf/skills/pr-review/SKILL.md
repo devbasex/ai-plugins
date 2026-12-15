@@ -196,6 +196,6 @@ gh pr review <番号> --comment --body-file <本文のファイル>           # 
 
 - [references/review-comments.md](references/review-comments.md) — レビューの指摘の分類と修正（`--fix`）
 - [references/ci-failures.md](references/ci-failures.md) — CI の失敗の種別ごとの直し方
-- `/ndf:cross-review` — codex + agy の収束レビュー
+- `/ndf:cross-review` — 複数の AI の収束レビュー
 - `/ndf:external-ai` — 外部 CLI の起動と上限つきの待ち
 - `/ndf:logging-guidelines` — ログ設計
