@@ -7,7 +7,7 @@ import pytest
 from ndf.domains.hooks.guards import relay_busy
 from ndf.domains.relay import signals
 
-from ._hooks import SAMPLES, boom, busy, call_entry, read_sample, records, stop
+from ._hooks import LAUNCH, SAMPLES, boom, busy, call_entry, read_sample, records, stop
 
 FENCE = "```ndf-next\n/goal 次のセグメント\n```"
 SUBAGENT = {"id": "a1", "type": "subagent", "status": "running", "description": "d", "agent_type": "x"}
@@ -127,3 +127,10 @@ def test_a_stop_without_the_place_or_the_launch_still_writes_the_marker(relay_ch
     monkeypatch.delenv("NDF_RELAY_LAUNCH")
     assert ended(tmp_path, []) is None
     assert signals.read_next(relay_child) is not None and records()[-1]["notes"]["relay_busy"] is False
+
+
+def test_the_marker_and_the_activity_carry_the_launch_even_when_the_session_moved(relay_child, tmp_path):
+    # 自動要約で会話の ID が変わった Stop（`s2`）でも、マーカーと活動の記録に起動の ID を書く（#6212）
+    assert ended(tmp_path, [], session_id="s2") is None
+    assert signals.read_next(relay_child)["launch"] == LAUNCH
+    assert signals.read_activity(relay_child)["launch"] == LAUNCH
