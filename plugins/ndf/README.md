@@ -120,7 +120,7 @@ guard の一覧と順序は `contracts/hooks/guards.json`、閾値は `contracts
 | `heredoc` | PreToolUse（Bash） | 区切りを引用符で囲まないヒアドキュメントの本文にコマンド置換があれば止める |
 | `sleep` | PreToolUse（Bash） | 前景のループの中の `sleep` と前景の長い `sleep` の待ちを止め、Monitor か背景の起動を勧める |
 | `process-wait` | PreToolUse（Bash） | `pgrep -f` / `pkill -f` をループで繰り返す待ちを止め、完了マーカーのファイルか Monitor で待つよう勧める |
-| `ask-forward` | PreToolUse（AskUserQuestion） | 質問を中継とオーガナイザーへ渡し、待ちの知らせを送信待ちへ書く |
+| `ask-forward` | PreToolUse（AskUserQuestion） | 質問を中継へ渡し、待ちの知らせを送信待ちへ書く |
 | `ask-redirect` | PreToolUse（AskUserQuestion） | 会話を起動した画面（`NDF_ASK_SCREEN`）があるとき、区分 `ndf-ask:` の付いた質問を止め、`ndf ask` で出し直すよう返す |
 | `ask-unread` | SessionStart | 会話を再開したとき、止まっている間に届いた `ndf ask` の回答を 1 回だけ渡す |
 | `stop-wait` | Stop | 最後の応答が AskUserQuestion を使わずに本文で回答を待つなら書き直しを求める。`ndf ask` の回答待ちは通す。NDF が非対話で起動した子の会話は見ない |

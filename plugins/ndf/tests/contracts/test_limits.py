@@ -84,8 +84,6 @@ _SCHEMA_VALUE_KEYS = (
     "interval",
     "factor",
     "max_interval",
-    "max_seconds",
-    "stable_seconds",
     "budget",
     "per_call",
     "attempts",
@@ -112,11 +110,6 @@ _SCHEMA_VALUE_KEYS = (
     "max_chars",
     "rest_seconds",
     "lock_seconds",
-    "answer_seconds",
-    "retry_seconds",
-    "retry_max_seconds",
-    "denials",
-    "denials_total",
     "rounds",
     "retries",
     "max_bytes",
@@ -124,10 +117,7 @@ _SCHEMA_VALUE_KEYS = (
     "ratio",
     "calls",
     "start",
-    "fetches",
     "pages",
-    "skew",
-    "peer_wait",
 )
 # 数でない値（`hook.stop-wait.judge` の model・runtimes・auth_markers・rest_failures・endpoint と `samples.fetch` の peers と `cache.*` の ratios・versions）。
 # `limits.value` では引かない

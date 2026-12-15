@@ -4,7 +4,7 @@
     ndf relay account add | add-bedrock | add-api-key | api-key-grant | api-key-admin | api-key-monthly | api-key-use | list | capacity | remove | check
                                                               # アカウントと従量の接続の登録（旧い保存先と同じ。#3569）
     ndf relay run --name <名前> [--prompt <1 行>] [-- <claude の引数>]   # ラッパーを今の端末で動かす
-    ndf relay spawn [--name <名前>] [--replace --seat <席> [--seated] [--if-absent] [--held <名前>]... [--standby <名前>]...] [--cwd <dir>] [--role <役割>] [--plan <計画>] [-- <claude の引数>]
+    ndf relay spawn [--name <名前>] [--replace --seat <席> [--seated] [--if-absent] [--held <名前>]... [--standby <名前>]...] [--cwd <dir>] [--role <役割>] [-- <claude の引数>]
     ndf relay cap [--named <数> | --clear]                    # 同時に動かす数の上限（マシンの設定。#3989）
     ndf relay restart <名前> | stop <名前> | stop --all | ls   # リレーハブへのリクエストと一覧
     ndf relay notice                                          # カットポイントのアナウンス（ラッパーの直接の子か）
@@ -15,7 +15,6 @@
     ndf relay decide < セグメントの状態の JSON                       # セグメントを切り替えるかの判断（#2962）
     ndf relay answer <名前> --tool-use-id <ID> --line <1 行> [--require-cache]   # 開いている質問へ回答の 1 行を渡す（#4304・#5151）
     ndf relay answer <名前> --tool-use-id <ID> --withdraw <試行の ID>           # 結果が未確定の回答の要求を取り下げる（#5151）
-    ndf relay denials-reset <名前>                            # レーンの区分の無い質問の拒否の通算を 0 に戻す（#4304）
 
 サブコマンドの説明は `COMMANDS` と `cli_account` の `ACCOUNT_COMMANDS`・`ACCOUNT_REGISTRY`、`cli_context` の `CONTEXT_COMMANDS`・`cli_cache` の `CACHE_COMMANDS` の表から作り、`--help` の一覧と実装が食い違わない（#2898）。
 """
@@ -39,7 +38,7 @@ from ndf import cli, identity
 from ndf.adapters import cli_floor
 from ndf.adapters.claude import CLAUDE
 from ndf.contracts import causes, limits, named_cap, result
-from ndf.core import actors, places
+from ndf.core import places
 from ndf.domains.relay import (
     account_choice,
     account_decide,
@@ -58,12 +57,10 @@ from ndf.domains.relay import (
     session_env,
     signals,
     signals_attempts,
-    signals_denial,
     stop_signal,
     switch_decide,
     wrapper,
     wrapper_again,
-    wrapper_ask,
 )
 from ndf.domains.relay import account_registry, cli_account, cli_cache, cli_context, procinfo
 from ndf.domains.relay.tmux import Tmux
@@ -79,9 +76,8 @@ COMMANDS = {
     "restart": "名前つきのラッパーを再起動する（止める前に上限を判定する）",
     "stop": "名前つきのラッパーを止める（--all ですべて）",
     "ls": "名前つきのラッパーの一覧と状態",
-    "cap": "同時に動かすラッパーとレーンの数の上限（マシンの設定）を出す・書く（--named）・消す（--clear）",
+    "cap": "同時に動かすラッパーの数の上限（マシンの設定）を出す・書く（--named）・消す（--clear）",
     "answer": "名前つきのラッパーで開いている質問へ回答の 1 行を渡し、ラッパーが会話へ入力するのを待つ",
-    "denials-reset": "名前つきのラッパーで、レーンが自分で決めた区分の無い質問の拒否の通算を 0 に戻す",
     "mark": "子へ入力を送る前に中継のマーカーを立てる",
     "decide": "セグメントの状態の JSON（標準入力）から次の手を出す",
     "notice": "カットポイントのアナウンスの 1 文を出す（呼び手がラッパーの直接の子か）",
@@ -124,20 +120,13 @@ def _decide() -> int:
 def _answer(args: argparse.Namespace) -> int:
     """`ndf relay answer`: 開いている質問へ回答の 1 行を渡し、ラッパーが同じ会話へ入力した結果を待つ（#4304）。
 
-    レーンの環境（`NDF_RELAY_PLAN` か `NDF_ORGANIZER_DIR` がある）からは何も書かずに断る。この拒否は、レーンの AI が回答のつもりで
-    打ってしまう取り違えを防ぐものである。わざと変数を外して打つ（`env -u`）のは防がない。利用者のアカウントで動く AI による
-    偽装は脅威の対象に入れない、という前提（設計の決定 5 の「残る危険」）による。`-` で始まる行は、claude がオプションとして
-    読むので断る（`signals.dashed_line`）。同じ ID を入力済みなら打ち直しは成功で返す。
-    結果は `relay.lanes-ask` の `answer_seconds` まで待つ。要求ごとに試行の ID（`attempt`）を作り、同じ ID の結果だけを読む。
+    `-` で始まる行は、claude がオプションとして読むので断る（`signals.dashed_line`）。同じ ID を入力済みなら打ち直しは成功で返す。
+    結果は `relay.answer` の秒まで待つ。要求ごとに試行の ID（`attempt`）を作り、同じ ID の結果だけを読む。
     `entered` なら成功、`cache-expired` は `cache_expired`、ラッパーが書いた `failed` は `not_entered` で断る。待ち時間を過ぎたら
     未確定の `pending`（試行の ID 付き）で断り、`--withdraw <試行の ID>` で要求を取り下げられる。`--require-cache` は、ラッパーが
     子を止める直前に会話のキャッシュを確かめて、失効か不明なら子を止めずに断らせる（#5151）。要求を書く前にラッパーの状態の
     `answer_features` を読み、対応しなければ要求を書かずに `unsupported` で断る（旧いラッパーはキャッシュを確かめずに子を止めるため）。
     """
-    if actors.relay_plan(os.environ) or os.environ.get("NDF_ORGANIZER_DIR"):
-        return result.emit(
-            result.stopped(TOOL, "refused", "レーンからは回答を渡せない（環境変数 NDF_RELAY_PLAN か NDF_ORGANIZER_DIR がある）")
-        )
     if args.line is not None and signals.dashed_line(args.line):
         return result.emit(result.stopped(TOOL, "invalid", "回答の 1 行が - で始まる（claude の起動の引数でオプションとして読まれる）"))
     directory = registry.wrapper_dir(identity.load().state_dir, args.name)
@@ -154,7 +143,7 @@ def _answer(args: argparse.Namespace) -> int:
             result.stopped(TOOL, result.UNSUPPORTED, f"ラッパー {args.name} は --require-cache に対応していない（要求を書いていない）")
         )
     attempt = uuid.uuid4().hex
-    deadline = time.monotonic() + limits.value("relay.lanes-ask", "answer_seconds")
+    deadline = time.monotonic() + limits.seconds("relay.answer")
     written = signals_attempts.write_answer(directory, tid, args.line, max(0.0, deadline - time.monotonic()), attempt, args.require_cache)
     if written == "no_question":
         return result.emit(result.stopped(TOOL, "no_question", f"ラッパー {args.name} で質問 {tid} が開いていない"))
@@ -203,7 +192,7 @@ def _withdraw_request(directory: Path, tool_use_id: str, attempt: str) -> int:
                 TOOL, result.UNSUPPORTED, f"ラッパーが取り下げに対応していない。試行 {attempt} の要求は消しておらず、入力されたかは未確定"
             )
         )
-    wait = limits.value("relay.lanes-ask", "answer_seconds")
+    wait = limits.seconds("relay.answer")
     got = signals_attempts.withdraw_answer(directory, tool_use_id, attempt, wait)
     if got == "busy":
         return result.emit(
@@ -214,19 +203,6 @@ def _withdraw_request(directory: Path, tool_use_id: str, attempt: str) -> int:
             )
         )
     return result.emit(result.result(TOOL, result.OK, f"試行 {attempt} の取り下げ: {got}", metrics={signals_attempts.WITHDRAW: got}))
-
-
-def _denials_reset(args: argparse.Namespace) -> int:
-    """`ndf relay denials-reset`: レーンが区分の無い質問を自分で決めて報告に書いた後、拒否の通算を 0 に戻す（#4304）。
-
-    ラッパーが動いていなければ戻す記録も無いので、何もせずに成功で返す。
-    """
-    directory = registry.wrapper_dir(identity.load().state_dir, args.name)
-    if not identity.lock_held(directory / registry.LOCK_FILE):
-        return result.emit(result.result(TOOL, result.OK, f"ラッパー {args.name} が動いていないので、戻す記録は無い"))
-    if not signals_denial.reset_denials(directory, float(limits.value("hook.ask-forward", "seconds")), total_only=True):
-        return result.emit(result.stopped(TOOL, "transient", f"ラッパー {args.name} の質問のファイルの排他を取れなかった。打ち直す"))
-    return result.emit(result.result(TOOL, result.OK, f"ラッパー {args.name} の区分の無い質問の拒否の通算を 0 に戻した"))
 
 
 def _already_entered(directory: Path, tool_use_id: str) -> bool:
@@ -290,7 +266,7 @@ def _hub(args: argparse.Namespace) -> int:
         # 置き換えと通常の起動は、旧版のハブが処理できない種別で頼む（旧版は断り、頼む側が対応版のハブへ送り直す。hub.submit）。
         # 通常の起動の `held`・`held_unknown` を読まない旧版が、登録簿にある席と起動引数を上書きしないためである（PR 5137 の r5-2）
         kind = hub.REPLACE if args.replace else hub.HELD_SPAWN
-        req = {"kind": kind, "name": args.name, "cwd": cwd, "role": args.role, "plan": args.plan}
+        req = {"kind": kind, "name": args.name, "cwd": cwd, "role": args.role}
         req["args"] = args.rest
         if args.replace:
             # 待機レーンの名前（held の部分集合）はハブが本数から引く（#5151 の I6）
@@ -418,7 +394,6 @@ def wrapper_settings(
         context_limit=context_thresholds.thresholds(environ, limits.value).limit,
         need=account_choice.need(account_lease.TALK),
         transcript_bytes=int(limits.value("relay.transcript-tail", "count")),
-        ask_retry=_ask_retry(),
         update=updater,
         confirm=updater.confirm,
         fetch=accounts.fetch_usage,
@@ -426,12 +401,6 @@ def wrapper_settings(
         again=got.kind if got is not None else None,
         handover=got.handover if got is not None else None,
     )
-
-
-def _ask_retry() -> wrapper_ask.AskRetry:
-    """載せられない質問の打ち直しの値（`relay.lanes-ask`。#4304 の I4）。"""
-    attempts, first, cap = (limits.value("relay.lanes-ask", key) for key in ("attempts", "retry_seconds", "retry_max_seconds"))
-    return wrapper_ask.AskRetry(int(attempts), first, cap)
 
 
 def _passthrough(rest: list[str], parsed: claude_args.Parsed) -> int:
@@ -573,7 +542,7 @@ def _parser() -> argparse.ArgumentParser:
         p[name].add_argument("--name")
         p[name].add_argument("rest", nargs=argparse.REMAINDER)
     p["run"].add_argument("--prompt")
-    for opt in ("--cwd", "--role", "--plan", "--seat"):
+    for opt in ("--cwd", "--role", "--seat"):
         p["spawn"].add_argument(opt)
     p["spawn"].add_argument(
         "--held",
@@ -610,11 +579,10 @@ def _parser() -> argparse.ArgumentParser:
     p["answer"].add_argument(
         "--require-cache", action="store_true", help="会話のキャッシュが生きていると確かめられたときだけ渡す（失効か不明なら子を止めない）"
     )
-    p["denials-reset"].add_argument("name", help='拒否の通算を戻す名前つきのラッパー（レーンでは "$NDF_RELAY_NAME"）')
     return parser
 
 
-OWN_OPTIONS = {"run": ("--name", "--prompt"), "spawn": ("--name", "--cwd", "--role", "--plan", "--seat", "--held", "--standby")}
+OWN_OPTIONS = {"run": ("--name", "--prompt"), "spawn": ("--name", "--cwd", "--role", "--seat", "--held", "--standby")}
 # 値を取らない spawn のオプション（claude の引数との区切りを読むときに 1 語として飛ばす）
 OWN_FLAGS = {"run": (), "spawn": ("--replace", "--seated", "--if-absent")}
 
@@ -677,7 +645,6 @@ HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "mark": lambda a: _mark(a.session_id),
     "decide": lambda a: _decide(),
     "answer": _answer,
-    "denials-reset": _denials_reset,
     "notice": lambda a: _notice(),
     "context": lambda a: cli_context.CONTEXT_HANDLERS[a.context_action](a),
     "cache": lambda a: cli_cache.CACHE_HANDLERS[a.cache_action](a),

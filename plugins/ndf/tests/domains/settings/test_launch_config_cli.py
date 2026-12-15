@@ -28,7 +28,7 @@ def repo(tmp_path, monkeypatch):
     monkeypatch.setattr(lc, "_approver_name", lambda _root: "人")
     monkeypatch.setattr(lc, "_reading_recordable", lambda _repo: True)
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
-    for name in ("NDF_AI_CHILD", "NDF_FACTORY_RUN", "NDF_RELAY_PLAN", "NDF_ORGANIZER_DIR"):
+    for name in ("NDF_AI_CHILD", "NDF_FACTORY_RUN"):
         monkeypatch.delenv(name, raising=False)
     return root
 
@@ -219,7 +219,7 @@ def test_a_target_changed_after_the_draft_is_not_overwritten(repo, capsys):
     assert json.loads(target.read_text()) == {"version": 1}
 
 
-@pytest.mark.parametrize("name", ["NDF_AI_CHILD", "NDF_FACTORY_RUN", "NDF_RELAY_PLAN", "NDF_ORGANIZER_DIR", "CLAUDE_CODE_SESSION_ID"])
+@pytest.mark.parametrize("name", ["NDF_AI_CHILD", "NDF_FACTORY_RUN", "CLAUDE_CODE_SESSION_ID"])
 def test_where_answers_are_not_recorded_show_gives_the_terminal_command(repo, capsys, monkeypatch, name):
     candidate = _draft(capsys)
     if name == "CLAUDE_CODE_SESSION_ID":
@@ -361,7 +361,7 @@ def test_inside_an_ai_started_by_ndf_draft_approve_and_revoke_are_refused(repo, 
     assert not la.state_file(la.APPROVALS).exists()
 
 
-@pytest.mark.parametrize("name", ["NDF_FACTORY_RUN", "NDF_RELAY_PLAN", "NDF_ORGANIZER_DIR"])
+@pytest.mark.parametrize("name", ["NDF_FACTORY_RUN"])
 def test_revoke_is_refused_where_answers_are_not_recorded(repo, capsys, monkeypatch, name):
     _run(capsys, "show")  # 最初のコマンドが状態の保存先を用意する（それより前に書いた記録は退避される）
     la.append("/r", "a" * 64, la.Action.APPROVE, approver="人")

@@ -13,7 +13,6 @@ from ndf.domains.relay import signals
 
 from ._hooks import call_entry, deny_reason, records, sample, usage_transcript
 
-# オーガナイザーのレーンの区分の無い質問は拒否する（#4304 の I3）ので、区分つきの質問で確かめる
 ASK = {
     "tool_name": "AskUserQuestion",
     "tool_input": {"questions": [{"question": "q"}], "metadata": {"source": "ndf-ask:x"}},
@@ -23,16 +22,14 @@ ASK = {
 
 @pytest.fixture(params=["relay-dir", "relay-session"])
 def broken(request, relay, tmp_path, monkeypatch):
-    """子の会話の環境のまま、キーを 1 つ欠いたコントラクトを置く。返すのはオーガナイザーの保存先と、送った知らせの並び。"""
+    """子の会話の環境のまま、キーを 1 つ欠いたコントラクトを置く。返すのは送った知らせの並び。"""
     monkeypatch.setenv("NDF_RELAY_SESSION", "s1")
-    monkeypatch.setenv("NDF_ORGANIZER_DIR", str(tmp_path / "org"))
-    monkeypatch.setenv("NDF_ORGANIZER_LANE", "l1")
     sent = []
     monkeypatch.setattr(ask.outbox, "notify_configured", lambda env: True)
     monkeypatch.setattr(ask.outbox, "enqueue", lambda *args: sent.append(args))
     monkeypatch.setattr(ask.outbox, "kick", lambda *args: None)
     use_env_contract(monkeypatch, tmp_path / "root", without_key(request.param))
-    return tmp_path / "org", sent
+    return sent
 
 
 def _pre(cwd, **override):
@@ -40,8 +37,7 @@ def _pre(cwd, **override):
 
 
 def _assert_nothing_written(relay, broken):
-    organizer, sent = broken
-    assert not signals.question_present(relay) and not organizer.exists() and sent == []
+    assert not signals.question_present(relay) and broken == []
 
 
 def test_ask_passes_without_writing_anywhere(relay, broken, tmp_path):

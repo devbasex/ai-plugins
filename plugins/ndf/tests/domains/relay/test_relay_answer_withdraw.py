@@ -13,10 +13,17 @@ import pytest
 from ndf.domains.relay import signals, signals_attempts
 
 
-def _question(d: Path, qid: str, session_id: str = "s", launch=signals.UNCHECKED) -> None:
+def _question(d: Path, qid: str, session_id: str = "s", launch=None) -> None:
+    """質問のファイルを置く。`launch` が無ければ、今の起動の記録があっても起動の ID を照らさずに置く（前の子の質問）。"""
     signals.drop(d, signals.QUESTION_FILE)
     payload = {"tool_use_id": qid, "tool_input": {"questions": [{"question": qid}]}}
-    assert signals.write_question(d / signals.QUESTION_FILE, session_id, payload, 0.1, launch=launch)
+    if launch is not None:
+        assert signals.write_question(d / signals.QUESTION_FILE, session_id, payload, 0.1, launch=launch)
+        return
+    staged = d.parent / f"{d.name}-staged"
+    staged.mkdir(exist_ok=True)
+    assert signals.write_question(staged / signals.QUESTION_FILE, session_id, payload, 0.1)
+    (staged / signals.QUESTION_FILE).replace(d / signals.QUESTION_FILE)
 
 
 def _asked(d: Path, qid: str, attempt: str) -> None:

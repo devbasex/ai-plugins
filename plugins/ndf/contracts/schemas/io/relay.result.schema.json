@@ -64,7 +64,7 @@
         },
         "value": {
           "type": "integer",
-          "description": "同時に動かすラッパーとレーンの数の上限（cap）"
+          "description": "同時に動かすラッパーの数の上限（cap）"
         },
         "source": {
           "type": "string",

@@ -38,14 +38,13 @@ def test_4575_a_continuing_start_on_an_empty_seat_is_refused_with_no_seat(ctx):
     assert len(ctx.tmux.started) == 1
 
 
-@pytest.mark.parametrize("other", [{"role": "lane", "plan": "other"}, {"role": "other", "plan": "p6"}])
-def test_4575_an_empty_seat_of_another_work_is_refused_without_no_seat(ctx, other):
-    """席が空でも、登録の役か計画が要求と違う行は別の作業の行なので、`no-seat` の項目なしで断る（打ち直しで置き換えさせない。決定 6）。"""
-    assert hub.submit(ctx, {"kind": "spawn", "name": "t1", "role": "lane", "plan": "p6"}).ok
-    got = hub.submit(ctx, replace_request("t1", seated=True, **other))
+def test_4575_an_empty_seat_of_another_work_is_refused_without_no_seat(ctx):
+    """席が空でも、登録の役が要求と違う行は別の作業の行なので、`no-seat` の項目なしで断る（打ち直しで置き換えさせない。決定 6）。"""
+    assert hub.submit(ctx, {"kind": "spawn", "name": "t1", "role": "lane"}).ok
+    got = hub.submit(ctx, replace_request("t1", seated=True, role="other"))
     assert (got.cause, got.items) == ("refused", []) and "ndf relay ls" in got.summary
     assert ctx.tmux.has("t1") and len(ctx.tmux.started) == 1
-    got = hub.submit(ctx, replace_request("t1", seated=True, role="lane", plan="p6"))
+    got = hub.submit(ctx, replace_request("t1", seated=True, role="lane"))
     assert got.items == [{"refusal": named_cap.NO_SEAT, "name": "t1"}]
 
 
