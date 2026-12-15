@@ -23,8 +23,8 @@ from ndf import identity, process_start
 from ndf.core import places
 from ndf.core.json_files import write_json
 from ndf.domains.queue import cli as queue_cli
-from ndf.domains.queue import plan, priority
-from ndf.domains.run import detach, record
+from ndf.domains.queue import plan, priority, wait
+from ndf.domains.run import detach, lock, record
 
 from .test_queue_plan import Fake, answer
 
@@ -139,6 +139,48 @@ def test_kill_9_で落ちた計画のプロセスの記録は_起動し直しを
     os.kill(dead.pid, signal.SIGKILL)
     dead.wait()
     assert queue_cli.runner.live_runner(folder) is None  # 落ちた後に残った記録では断らず、同じコマンドで DBOS の記録から続く
+
+
+def _old_container_runner(folder: Path, monkeypatch: pytest.MonkeyPatch, machine: str) -> None:
+    """作り直す前のコンテナ（ホスト名だけが違う）の `ndf queue` が、`runner.json` を消す前にコンテナごと終わった跡を残す。"""
+    monkeypatch.setenv(lock.MACHINE_ENV, "machine-a")
+    write_json(
+        folder / queue_cli.runner.RUNNER,
+        {"pid": os.getppid(), "pid_start": None, "host": f"{socket.gethostname()}-old", "machine": machine, "attach": None},
+    )
+
+
+def test_作り直す前のコンテナの記録が残っていても_ndf_queue_は計画を回し始める(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = places.prepare("ndf-queue", repo)
+    _old_container_runner(folder, monkeypatch, "machine-a")
+    _short_limit(monkeypatch)  # 前のコンテナへ足しに行く退行では、起動の待ちを短く切って落とす
+    turned: list[int] = []
+
+    def turn(_folder: Path, _world: object, _repos: object = None) -> dict[str, Any]:
+        turned.append(json.loads((folder / queue_cli.runner.RUNNER).read_text())["pid"])
+        return {queue_cli.NEWER_VERSION: {"from": "1", "to": "2", "entrypoint": "/nonexistent/ndf"}}  # 1 周で計画を終える
+
+    monkeypatch.setattr(plan, "turn", turn)
+    queue_cli.main([])
+    assert turned == [os.getpid()]  # 前のコンテナの記録へ足しに行かず、このプロセスが回し手になって周を回した
+
+
+def test_作り直す前のコンテナの記録だけが残っていれば_ndf_queue_wait_は待たずに戻る(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = places.prepare("ndf-queue", repo)
+    _old_container_runner(folder, monkeypatch, "machine-a")
+    monkeypatch.setattr(wait.limits, "seconds", lambda _name: 0.1)  # 待ち続ける退行では、上限で timeout として返って落ちる
+    assert queue_cli.main(["--wait"]) == 0
+    assert _last(capsys)["metrics"]["woke_by"] == "gone"
+
+
+def test_別のマシンの計画の記録は_生死を確かめられないので回し手とみなす(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder = places.prepare("ndf-queue", repo)
+    _old_container_runner(folder, monkeypatch, "machine-b")
+    assert queue_cli.runner.live_runner(folder) is not None
 
 
 def test_detach_は_tmux_の中の繰り返しで_ndf_queue_を同じ引数で動かす(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
