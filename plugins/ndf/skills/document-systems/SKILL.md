@@ -44,7 +44,7 @@ allowed-tools:
 
 | 用途 | 選ぶシステム | 何が決めるか |
 | --- | --- | --- |
-| 投稿 | 文書を置く先 | `.ndf/document.json` の `destinations[].system`。**設定が無ければ投稿へ進まない**（形と書き方は `development-workflow` の `references/document-destinations.md`） |
+| 投稿 | 文書を置く先 | `.ndf/document.json` の `destinations[].system`。**設定が無ければ投稿へ進まない**（形と書き方は [references/document-destinations.md](references/document-destinations.md)） |
 | 取得 | **素材や既存の文書がある側** | 呼び出し側が渡したシステム名。渡されないときは取得元の URL から見分ける |
 | 描画 | 生成物が載っている先 | 生成した先。本番の提出先と対になる下書き先を指す |
 
@@ -117,4 +117,3 @@ SharePoint は別のリポジトリにある実装の知識から書いており
 ## 関連
 
 - `/ndf:release` — 生成と提出（形ごとの手順は `form-<出力の形>.md`）
-- `/ndf:development-workflow` — 提出先の設定（`references/document-destinations.md`）

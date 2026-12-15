@@ -41,7 +41,7 @@ allowed-tools:
 
 ## タイプを受け取り、その参照だけを読む
 
-タイプの判定は `development-workflow` の `references/document-types.md` が持つ。
+タイプの判定は [references/document-types.md](references/document-types.md) が持つ。
 **ここでは判定しない。**
 
 | タイプ | 読む参照 |
@@ -124,4 +124,4 @@ allowed-tools:
 - `document-sources` — 数値と引用の出所
 - `/ndf:document-rebuild` — 書き上げた後の章立ての組み直し
 - `/ndf:design` — 構成案と体裁設計
-- `/ndf:development-workflow` — タイプの判定（`references/document-types.md`）
+

@@ -157,7 +157,7 @@ gh pr view <番号> --json body --jq .body > <作業ディレクトリ>/pr-body.
 リリースしたバージョンが利用者の側の操作でしか戻せないのと違い、読まれた文書は戻せない。
 
 **下書き先への提出は承認を求めない。** `production` が偽の提出先は、開発側の「開発版のデプロイ」
-に当たる。設定の形は [document-destinations.md](document-destinations.md) にある。
+に当たる。設定の形は [document-destinations.md](../../document-systems/references/document-destinations.md) にある。
 
 #### 運用モードの実行（`operation`）
 
@@ -168,7 +168,7 @@ gh pr view <番号> --json body --jq .body > <作業ディレクトリ>/pr-body.
 
 **取り消せない単位は、承認を求める時点で示す。** 承認はその前提で行われる。実行してから
 戻せなかったと報告する形にはしない。範囲と記録の決まりは
-[operation-run.md](operation-run.md) が持つ。
+[operation-run.md](../../release/references/operation-run.md) が持つ。
 
 ## 対象が複数あるとき
 

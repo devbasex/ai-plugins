@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | [document-style](../../document-style/SKILL.md) | 書き方の規則 1〜12・セルフチェック | 手順 3（すべての文書形式。ソースが Markdown のとき） |
 | [document-drafting](../../document-drafting/SKILL.md) と `references/type-*.md` | 必ず書くセクション・読み手が最初に問うこと | 手順 0（目的との対応）・手順 2（セクションを消さない） |
-| `development-workflow` の [document-types.md](../../development-workflow/references/document-types.md) | 文書タイプの判定 | 手順 0 |
+| `document-drafting` の [document-types.md](../../document-drafting/references/document-types.md) | 文書タイプの判定 | 手順 0 |
 | `design` の [design-writing.md](../../design/references/design-writing.md) | 承認する人が読む欄（題・要約の段落・今の姿・解き方の全体像・決定の見出し・影響と危険）。`legacy-refactor` の設計文書は「`legacy-refactor` の書き方」の欄（目的・適用範囲・目指す姿・目指す姿の根拠） | 手順 2（動かさない） |
 | `design` の [layout-common.md](../../design/references/layout-common.md)・`layout-<形>.md` | 版面で決める項目（見出しの階層・1 ページの情報量） | 手順 1（形式別ガイドから指される） |
 | `release` の [form-slide.md](../../release/references/form-slide.md) | ページの文言・章扉・台本の尺 | 手順 1・3（文書形式がスライド） |
@@ -16,8 +16,8 @@
 | [decision-request](../../decision-request/SKILL.md) | 判断を求める前に示す 5 項目 | 手順 2（目的が決議リクエスト・議論） |
 | [document-sources](../../document-sources/SKILL.md) | 出典のセクションと区別の語 | 手順 2（出典のセクションを末尾に保つ）・手順 3（区別の語を消さない） |
 | [problem-solving の negative-claims.md](../../problem-solving/references/negative-claims.md) | 否定の結論に探した跡を示す | 手順 3（目的が作業レポート） |
-| [document-systems](../../document-systems/SKILL.md)・[google-workspace](../../google-workspace/SKILL.md) | 保存先からの取得と投稿 | 手順 0 の前（ソースが保存先にあるとき、取得だけ）。投稿は読まない（組み直しの外） |
-| [notion-writing](../../notion-writing/SKILL.md) | Notion の記法と、子ページを消さない編集 | 手順 2・3（ソースが Notion の記法のとき）。投稿は読まない |
+| [document-systems](../../document-systems/SKILL.md)・[google-workspace.md](../../document-systems/references/google-workspace.md) | 保存先からの取得と投稿 | 手順 0 の前（ソースが保存先にあるとき、取得だけ）。投稿は読まない（組み直しの外） |
+| [document-systems の notion-writing.md](../../document-systems/references/notion-writing.md) | Notion の記法と、子ページを消さない編集 | 手順 2・3（ソースが Notion の記法のとき）。投稿は読まない |
 | [layout-review](../../layout-review/SKILL.md) | 生成物の版面 | 読まない（生成の後の工程）。報告の「呼び出し先」に書く |
 | [official-skills-autoloader](../../official-skills-autoloader/SKILL.md) | Office と PDF の生成 | 読まない（生成の手段） |
 

@@ -7,8 +7,8 @@
 下の本体を要求仕様書のファイル `issues/<番号>/requirements.md` に書く。要求の正はこのファイルで、Issue の本文は報告のまま書き換えない（`SKILL.md` の手順 7）。題の次の `元の Issue:` の行は省かない。実装計画は `issues/<番号>/plan.md` に分ける。
 
 - 書き方: [SKILL.md](../SKILL.md) の「手順」。受け入れ条件は [acceptance-criteria.md](acceptance-criteria.md)
-- 題と「元の Issue:」の行のチケットを指す書き方: [課題管理ツールごとの事情の「2 チケットを指す書き方」](../../development-workflow/references/issue-trackers.md#2-チケットを指す書き方)
-- チケットの内容を載せる形（「リクエスト（原文）」に原文を引用してよいか、引用できないときに何を書くかを含む）: [課題管理ツールごとの事情の「9 GitHub に載せる内容」](../../development-workflow/references/issue-trackers.md#9-github-に載せる内容)
+- 題と「元の Issue:」の行のチケットを指す書き方: [課題管理ツールごとの事情の「2 チケットを指す書き方」](../../backlog-refinement/references/issue-trackers.md#2-チケットを指す書き方)
+- チケットの内容を載せる形（「リクエスト（原文）」に原文を引用してよいか、引用できないときに何を書くかを含む）: [課題管理ツールごとの事情の「9 GitHub に載せる内容」](../../backlog-refinement/references/issue-trackers.md#9-github-に載せる内容)
 - どの文書にも当たる決まり（記入欄の読み方・当たらない欄の扱いなど）と、見出しの順: [document-roles.md](document-roles.md)
 
 ```markdown

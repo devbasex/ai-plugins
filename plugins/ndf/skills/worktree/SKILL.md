@@ -153,7 +153,7 @@ cd "$main_dir/.worktrees/$branch"
 **スプリントの中では、課題の worktree をスプリントブランチから切る。** スプリント
 ブランチ（作業の全体のブランチ）そのものはスプリントの起点（ブランチ戦略の設定の `sprint.start` が指すブランチ）から切り、
 課題の worktree は `--from` にスプリントブランチを渡す。設定は変えない。
-先に作業の全体のブランチを作る（コマンドと名前の形は [課題管理ツールごとの事情の「10 作業の全体のブランチ」](../development-workflow/references/issue-trackers.md#10-作業の全体のブランチ)）。続けて課題の worktree を作る。
+先に作業の全体のブランチを作る（コマンドと名前の形は [課題管理ツールごとの事情の「10 作業の全体のブランチ」](../backlog-refinement/references/issue-trackers.md#10-作業の全体のブランチ)）。続けて課題の worktree を作る。
 
 ```bash
 # 課題の worktree。起点はスプリントブランチ

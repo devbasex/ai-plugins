@@ -105,7 +105,7 @@ ndf release-steps config-check --before <スナップショットのファイル
 - 対象の Issue は `ndf release-steps records` の出力の `outputs.issues` で決める。キーがあれば空の配列でもその一覧を使い、PR の本文からは
   集めない（PR は `Refs` で Issue を指すことがあり、closing keywords だけでは落ちる）。キーが無いのは対応の記録が無いリリースで、
   信用する本文から集める
-- 要求仕様書は `git show <本番へ入れたコミット>:issues/<番号の並び>/requirements.md` で読む。確定仕様化でツリーから消えていれば、
+- 要求仕様書は `git show <本番へ入れたコミット>:issues/<番号の並び>/requirements.md` で読む。ツリーから消えていれば、
   `git log --full-history --diff-filter=D --format=%H --name-only -- 'issues/*<番号>*'` で消したコミットを探し、その 1 つ前のコミットから読む
 - 更新より前の workflow が書いたリリース記録で対応の記録が無ければ、`ndf release-steps record-acceptance`
   （単位が複数なら `--unit`）で対応の記録を書く
