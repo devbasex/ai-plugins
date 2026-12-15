@@ -173,10 +173,7 @@ def scan(root: Path, *, digests: bool = False, head: Optional[str] = None) -> Sc
     indexed = frozenset(p for _, _, p, _ in index_rows)
     in_head = frozenset(p for _, _, p, _ in head_rows)
     refs, globs = glossary_settings(root)
-    terms: dict[str, list[str]] = {p: [] for p in paths}
-    for ref in refs:
-        if ref.path in terms:
-            terms[ref.path].append(ref.term)
+    terms = _terms_by_path(paths, refs)
     seen = [
         FileSeen(
             path=p,
@@ -188,13 +185,7 @@ def scan(root: Path, *, digests: bool = False, head: Optional[str] = None) -> Sc
         )
         for p in paths
     ]
-    # `HEAD` にだけある旧い形のファイル（worktreeから消した・ステージした削除）。移行は `HEAD` のコミットで名前を変える
-    gone = sorted(p for p in in_head if p not in terms and issue_docs.old_parts(p) is not None)
-    seen += [FileSeen(path=p, in_head=True, in_index=p in indexed, in_worktree=False) for p in gone]
-    # `HEAD` に無く、インデックスにだけある旧い形のファイル（`git add` の後に worktree から消したステージした追加）。
-    # `HEAD` を読まない走査（`check`）では、`HEAD` にあるかを決められないので拾わない
-    staged_only = sorted(p for p in indexed if head and p not in terms and p not in in_head and issue_docs.old_parts(p) is not None)
-    seen += [FileSeen(path=p, in_head=False, in_index=True, in_worktree=False) for p in staged_only]
+    seen += _missing_old_files(frozenset(paths), indexed, in_head, read_head=bool(head))
     links = frozenset(tree.links) | {p for mode, _, p, _ in (*index_rows, *head_rows) if mode == _LINK_MODE}
     unmerged = frozenset(p for _, stage, p, _ in index_rows if stage != "0")
     return Scan(
@@ -207,6 +198,26 @@ def scan(root: Path, *, digests: bool = False, head: Optional[str] = None) -> Sc
         irregular=frozenset(tree.irregular),
         staged={p: (mode, sha) for mode, stage, p, sha in index_rows if stage == "0"},
     )
+
+
+def _terms_by_path(paths: Sequence[str], refs: Sequence[GlossaryRef]) -> dict[str, list[str]]:
+    """worktree の各ファイルが用語集の参照に残る語（参照の順）。参照の無いファイルは空。"""
+    terms: dict[str, list[str]] = {p: [] for p in paths}
+    for ref in refs:
+        if ref.path in terms:
+            terms[ref.path].append(ref.term)
+    return terms
+
+
+def _missing_old_files(present: frozenset[str], indexed: frozenset[str], in_head: frozenset[str], *, read_head: bool) -> list[FileSeen]:
+    """worktree に無い旧い形のファイル（`present` は worktree にあるもの）。`HEAD` のもの・ステージした追加の順に並べる。"""
+    missing = [p for p in in_head | indexed if p not in present and issue_docs.old_parts(p) is not None]
+    # `HEAD` にだけある旧い形のファイル（worktreeから消した・ステージした削除）。移行は `HEAD` のコミットで名前を変える
+    gone = [FileSeen(path=p, in_head=True, in_index=p in indexed, in_worktree=False) for p in sorted(missing) if p in in_head]
+    # `HEAD` に無く、インデックスにだけある旧い形のファイル（`git add` の後に worktree から消したステージした追加）。
+    # `HEAD` を読まない走査（`check`）では、`HEAD` にあるかを決められないので拾わない
+    staged_only = [FileSeen(path=p, in_head=False, in_index=True, in_worktree=False) for p in sorted(missing) if p not in in_head]
+    return gone + (staged_only if read_head else [])
 
 
 def _digest(path: Path) -> str:
