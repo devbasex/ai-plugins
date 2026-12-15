@@ -9,7 +9,7 @@
   "properties": {
     "impact": {"type": "string", "enum": ["critical", "normal", "local", "trivial"], "description": "影響"},
     "spec_change": {"type": "string", "enum": ["decision", "behavior", "none"], "description": "仕様の変化"},
-    "routine": {"type": ["string", "null"], "description": "当たった定型の変更の名前。一覧に当たらないか一覧が無ければ null"},
+    "routine": {"type": ["string", "null"], "description": "当たると言い切れる定型の変更の名前。一覧に当たらない・迷う・一覧が無ければ null"},
     "files": {"type": "array", "items": {"type": "string"}, "description": "変える見込みのファイル（リポジトリの根からのパス）"},
     "reason": {"type": "string", "description": "選んだ理由の 1 文。影響と仕様の変化のどの条件に当たったか"}
   }

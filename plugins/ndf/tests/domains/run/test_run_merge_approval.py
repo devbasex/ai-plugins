@@ -113,6 +113,9 @@ def test_承認を受け取るのはサービスの責任者が渡したもの�
     with pytest.raises(flow.NotApprover, match="サービスの責任者（Owner）だけ"):
         run_cli._run_all([7], 1, repo, (True, None))
     assert "merge" not in outside.calls
+    # ndf queue が代わりに打った承認でも人へ届くよう、受け取らなかった理由を承認の材料に残して待ち続ける
+    waiting = flow.Job.open(7, repo / ".ndf/run", repo, outside).data
+    assert waiting["status"] == "waiting" and "someone は当たらない" in waiting["approval"]["refused"]
     outside.who = "owner"  # GitHub の login は大文字と小文字を区別しない
     (job,) = run_cli._run_all([7], 1, repo, (True, None))
     assert job.data["status"] == "done" and job.data["approvals"][0]["by"] == "owner"

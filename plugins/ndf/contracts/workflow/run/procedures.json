@@ -1,5 +1,5 @@
 {
-  "summary": "ndf run の手続きの表（docs/ndf/methodology.md の 5 つの軸と 6 つの目的）。モードは軸ごとに 1 つの値を持つ組で、axes の values が取り得る値（影響・説明責任・仕様の変化は重い順）、unknown が分からないときの値。values の when は AI が値を選ぶ条件で、上から順に見て最初に当たった値を採る。purposes の procedures の cases は上から順に見て、when の軸の値がすべて当たった最初の行を採り、do が手続きの中身になる（どれにも当たらないか do が null なら、その手続きは掛けない）。steps は、その手続きのために流す工程（steps.json の id）と、工程の項目へ重ねる値。left が true なら ndf run が行わず人に残す手続きで、本番へのマージの承認の材料に載せる。names は、モードを 1 つの名前で持っていたバージョンの記録を読み替える値の組",
+  "summary": "ndf run の手続きの表（docs/ndf/methodology.md の 5 つの軸と 6 つの目的）。モードは軸ごとに 1 つの値を持つ組で、axes の values が取り得る値（影響・説明責任・仕様の変化は重い順）、unknown が分からないときの値。values の when は AI が値を選ぶ条件で、上から順に見て最初に当たった値を採る。purposes の procedures の cases は上から順に見て、when の軸の値がすべて当たった最初の行を採り、do が手続きの中身になる（どれにも当たらないか do が null なら、その手続きは掛けない）。steps は、その手続きのために流す工程（steps.json の id）と、工程の項目へ重ねる値。left が true なら ndf run が行わず人に残す手続きで、本番へのマージの承認の材料に載せる。names は、モードを 1 つの名前で持っていたバージョンの記録を読み替える値の組（利用者を持たない名前は、宛て先のフェーズで埋める）",
   "axes": {
     "users": {
       "label": "利用者",

@@ -107,6 +107,18 @@ def _parser() -> argparse.ArgumentParser:
     return p
 
 
+def _approver(job: flow.Job, outside: Outside) -> Optional[str]:
+    """承認を渡した GitHub の利用者を、設定したサービスの責任者と照らす（`gate.check_approver`）。
+
+    当たらなければ、理由を記録の承認の材料に残してから `flow.NotApprover` を上げる。`ndf queue` が代わりに打った承認は
+    queue のプロセスの token で照らすので、責任者でなければ弾かれ、材料に載った理由で人へ届く（責任者が自分で実行する）。"""
+    try:
+        return gate.check_approver(destination.project(job), outside.login)
+    except flow.NotApprover as exc:
+        flow.refuse_approval(job, f"{exc}。サービスの責任者が自分の GitHub の token で `ndf run {job.number} --approve` を打つ")
+        raise
+
+
 def _run_all(
     numbers: list[int],
     concurrency: Optional[int],
@@ -125,8 +137,7 @@ def _run_all(
         waiting = [j for j in jobs if j.data.get("status") != flow.WAITING]
         if waiting:
             raise flow.NotWaiting(f"承認を待っていない Issue がある: {', '.join(f'#{j.number}' for j in waiting)}")
-        approved = answer[0]
-        by = [gate.check_approver(destination.project(j), outside.login) if approved else None for j in jobs]
+        by = [_approver(j, outside) if answer[0] else None for j in jobs]
         for job, who in zip(jobs, by):
             flow.answer(job, *answer, who)
     busy = {j.number for j in jobs if report.busy_elsewhere(j.data)}
@@ -149,7 +160,7 @@ def _claim_and_run(job: flow.Job, main: Path, outside: Outside) -> None:
     if job.data.get("status") != flow.DONE and claims.lock_all([job], main, outside):
         return
     try:
-        flow.run(job, switch.choose_mode, steps.ACTIONS)
+        flow.run(job, switch.choose_mode, steps.ACTIONS, destination.base_phase)
     finally:
         claims.unlock_finished([job], outside)
 

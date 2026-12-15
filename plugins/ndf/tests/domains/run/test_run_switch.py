@@ -118,5 +118,20 @@ def test_モードを_1_つの名前で持っていた記録は値の組に読�
     job.data.update(mode=name, step=step, status="stopped")
     flow.keep(job)
     data = run_with_mode(repo, outside)
-    assert data["mode"] == procedures.of_record(name)
+    # 名前は利用者を持たないので、宛て先のフェーズ（early）で埋める。分からないときの値（production）にしない
+    assert data["mode"] == procedures.of_record(name, "early") and data["mode"]["users"] == ("initial" if name == "prototype" else "early")
     assert (data["step"], data["status"]) == (("approve_merge", "waiting") if name == "standard" else ("close", "done"))
+
+
+def test_実装の後の見直しでは軽い方へ変えず_検証ブランチの工程を残す(repo: Path) -> None:
+    outside = _early(repo, FEATURE, STANDARD, LIGHT)  # 設計の後は通常のまま、実装の後に AI が軽微を返す
+    run_with_mode(repo, outside)
+    data = approved_at(repo, outside, "approve_design")
+    assert (data["step"], data["mode"], data["mode_switches"]) == ("approve_merge", STANDARD, [])
+    assert len(outside.decided) == 2 and "verify" in [t["step"] for t in data["times"]]
+
+
+def test_設計の後の見直しなら軽い方へ変える(repo: Path) -> None:
+    outside = _early(repo, FEATURE, LIGHT)
+    data = run_with_mode(repo, outside)
+    assert data["mode"] == LIGHT and data["mode_switches"][0]["after"] == "switch_design"

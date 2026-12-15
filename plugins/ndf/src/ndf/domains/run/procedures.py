@@ -52,11 +52,13 @@ def decided(**values: Optional[str]) -> Mode:
     return mode
 
 
-def of_record(mode: Any) -> Mode:
-    """記録の `mode`。モードを 1 つの名前で持っていたバージョンの記録は値の組に読み替える。読めなければ ValueError。"""
+def of_record(mode: Any, users: Optional[str] = None) -> Mode:
+    """記録の `mode`。モードを 1 つの名前で持っていたバージョンの記録は値の組に読み替える。読めなければ ValueError。
+
+    名前は利用者を持たない（prototype のほかは）ので、`users`（宛て先のフェーズ）で埋める。無ければ分からないときの値になる。"""
     data = procedure_table()
     if isinstance(mode, str) and mode in data["names"]:
-        return decided(**data["names"][mode])
+        return decided(**{USERS: users, **data["names"][mode]})
     if isinstance(mode, dict) and all(mode.get(name) in axis["values"] for name, axis in data["axes"].items()):
         return mode
     raise ValueError(f"モード {mode} を読めない")
@@ -70,6 +72,12 @@ def mode_text(mode: Mapping[str, str]) -> str:
 def axis_choices(axis: str) -> str:
     """AI の指示に載せる、軸の値と選ぶ条件の箇条書き（重い順）。"""
     return "\n".join(f"- {name}（{v['label']}）: {v['when']}" for name, v in procedure_table()["axes"][axis]["values"].items())
+
+
+def heavier_on_axis(axis: str, now: str, given: str) -> str:
+    """軸 `axis` の 2 つの値のうち重い方（`values` は重い順に並ぶ）。"""
+    order = list(procedure_table()["axes"][axis]["values"])
+    return min(now, given, key=order.index)
 
 
 def _matches_axes(when: Mapping[str, Sequence[str]], mode: Mapping[str, str]) -> bool:

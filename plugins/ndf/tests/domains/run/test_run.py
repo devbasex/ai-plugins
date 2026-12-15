@@ -10,7 +10,7 @@ from typing import Iterable, Optional
 
 import pytest
 from ndf.adapters.github import Pull
-from ndf.domains.run import flow, procedures, steps, switch
+from ndf.domains.run import destination, flow, procedures, steps, switch
 from ndf.domains.run.outside import Answer, Behind, Conflict, Failed, Mode, Outside, Review
 from strategy_fixture import section
 
@@ -209,7 +209,7 @@ def run_with_mode(main: Path, outside: Fake, number: int = 7) -> dict:
     folder = main / ".ndf/run"
     folder.mkdir(exist_ok=True)
     job = flow.Job.open(number, folder, main, outside)
-    flow.run(job, switch.choose_mode, steps.ACTIONS)
+    flow.run(job, switch.choose_mode, steps.ACTIONS, destination.base_phase)
     return job.data
 
 

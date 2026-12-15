@@ -4,6 +4,8 @@
 設定に当たると判定したら定型、ほかは事前にする。分からない値は `procedures.decided` が「分からないとき」の値にする。
 見直すのは、差分で変わり得る影響・説明責任・仕様の変化の 3 つで、設計の後・実装の後・本番へのマージの前に AI が差分を読む。前の見直しから
 差分が変わっていなければ AI を呼ばない。説明責任を「ある」から「ない」へ変えるのは人が決めるので、ここでは外さない。
+影響と仕様の変化を軽い方へ変えるのは、工程の定義に `lower` のある見直し（設計の後）だけにする。実装の後に AI 1 回の判定で下げると、
+検証ブランチでの確かめや人に残る手続きが本番の前に消えるためである。ほかの見直しでは、軽い値が返っても今の値を残す。
 AI は読むだけの Tool で作業場所へ閉じ込めて起動する（`Outside.decide`）。
 """
 
@@ -54,6 +56,11 @@ def choose_mode(job: Job, step: Mapping[str, Any]) -> procedures.Mode:
     return mode
 
 
+def _reviewed_value(step: Mapping[str, Any], axis: str, now: str, given: str) -> str:
+    """見直しで採る値。軽い方へ変えてよい見直し（`lower`）でなければ、今より軽い値は採らずに今の値を残す。"""
+    return given if step.get("lower") else procedures.heavier_on_axis(axis, now, given)
+
+
 def switch(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """宛て先からの差分で影響・説明責任・仕様の変化を決め直し、変わったら記録の `switch` に新しいモードと理由を残す。"""
     git = Git(job.tree)
@@ -80,7 +87,9 @@ def switch(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     found = procedures.touched_controls(destination.project(job), staged_files(git, since))
     controls = list(dict.fromkeys([*job.data["controls"], *found]))
     reason = answer["reason"]
-    new = {**mode, procedures.IMPACT: answer["impact"], procedures.SPEC_CHANGE: answer["spec_change"]}
+    new = {**mode, **{axis: _reviewed_value(step, axis, mode[axis], answer[axis]) for axis in (procedures.IMPACT, procedures.SPEC_CHANGE)}}
+    if any(new[axis] != answer[axis] for axis in (procedures.IMPACT, procedures.SPEC_CHANGE)):
+        reason = f"{reason}。設計の後の見直しでないので、軽い方へは変えない"
     if found and mode[procedures.ACCOUNTABILITY] != procedures.APPLIES:
         new[procedures.ACCOUNTABILITY] = procedures.APPLIES
         reason = f"{reason}。説明責任のある所（{'、'.join(found)}）を変える"

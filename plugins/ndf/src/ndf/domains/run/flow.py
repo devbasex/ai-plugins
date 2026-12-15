@@ -181,6 +181,15 @@ def answer(job: Job, approved: bool, reason: Optional[str] = None, by: Optional[
     job.say(f"{job.data['approval']['what']}を{'承認した' if approved else '却下した'}")
 
 
+def refuse_approval(job: Job, text: str) -> None:
+    """受け取らなかった承認の理由 `text` を記録の `approval` の `refused` に残し、承認を待ったままにする。
+
+    `ndf queue` が代わりに打った承認は、プロセスの結果を誰も読まないので、承認の材料に載せて人へ届ける（#6033）。"""
+    job.save(approval={**job.data["approval"], "refused": text})
+    keep(job)
+    job.say(f"の承認を受け取らなかった: {text}")
+
+
 def first_record(number: int) -> dict[str, Any]:
     """まだ実行の無い Issue の記録。"""
     return {
@@ -239,12 +248,25 @@ def _step(job: Job, name: str, call: Callable[[], Any]) -> Any:
     return out["value"]
 
 
-def run(job: Job, choose: Callable[[Job, Mapping[str, Any]], procedures.Mode], actions: Mapping[str, Action]) -> None:
-    """モードが記録に無ければ `choose` で決めて残し、そのモードの工程の定義で最後まで進める。止まったら理由を記録して返る。流れは耐久ワークフローで流す。"""
-    record.run_turn(job, lambda j: _run(j, choose, actions))
+# 宛て先のフェーズを読む関数。モードを 1 つの名前で持っていたバージョンの記録の、利用者を埋めるのに使う
+Phase = Callable[["Job"], Optional[str]]
 
 
-def _run(job: Job, choose: Callable[[Job, Mapping[str, Any]], procedures.Mode], actions: Mapping[str, Action]) -> None:
+def run(
+    job: Job,
+    choose: Callable[[Job, Mapping[str, Any]], procedures.Mode],
+    actions: Mapping[str, Action],
+    phase: Optional[Phase] = None,
+) -> None:
+    """モードが記録に無ければ `choose` で決めて残し、そのモードの工程の定義で最後まで進める。止まったら理由を記録して返る。流れは耐久ワークフローで流す。
+
+    `phase` は宛て先のフェーズを読む関数で、前のバージョンの記録の利用者を埋める（無ければ分からないときの値）。"""
+    record.run_turn(job, lambda j: _run(j, choose, actions, phase))
+
+
+def _run(
+    job: Job, choose: Callable[[Job, Mapping[str, Any]], procedures.Mode], actions: Mapping[str, Action], phase: Optional[Phase]
+) -> None:
     if job.data.get("status") == DONE:
         job.say("は終わっている")
         return
@@ -263,9 +285,13 @@ def _run(job: Job, choose: Callable[[Job, Mapping[str, Any]], procedures.Mode], 
             _record_stop(job, Halted())
             return
     try:
-        mode = procedures.of_record(job.data["mode"])
+        old = isinstance(job.data["mode"], str)  # モードを 1 つの名前で持っていたバージョンの記録
+        mode = procedures.of_record(job.data["mode"], phase(job) if old and phase is not None else None)
     except ValueError as exc:
         _record_stop(job, Unreadable(str(exc)))
+        return
+    except Exception as exc:  # noqa: BLE001 外部コマンド: 宛て先のフェーズを読めなくても、止まるのはこの Issue だけにする
+        _record_stop(job, exc)
         return
     if mode != job.data["mode"]:  # モードを 1 つの名前で持っていたバージョンの記録
         job.save(mode=mode)
