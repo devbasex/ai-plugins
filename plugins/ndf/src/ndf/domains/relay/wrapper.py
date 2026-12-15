@@ -42,6 +42,7 @@ from ndf.domains.relay import (
     markers,
     observe,
     plugin_update,
+    queue_window,
     registry,
     session_env,
     signals,
@@ -700,12 +701,17 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
         wrapper_winsize.fit(child)  # 起動の途中で端末の大きさが変わった分を取りこぼさない
         self._advance(prev, req.kind, target.account, started)
         self._write_state("running", f"セグメント {req.number} を始めた")
-        log = {"kind": "section", "section": req.number, "session_id": req.session_id, "account": target.account, "resume": req.resume}
-        self._log(log)
+        self._section_started(req, target.account)
         prev_account = prev.account if prev is not None else None
         row = {"kind": "account", "from": prev_account, "account": target.account, "reason": target.reason, "skipped": list(target.skipped)}
         self._log({**row, **self.rewake_used})
         return None
+
+    def _section_started(self, req: Launch, account: Optional[str]) -> None:
+        """起動したセグメントを記録し、窓口の会話を同じ中継で引き継いだ会話なら窓口を移す（ndf queue を実行し直さなくても見張りが付く。#6203）。"""
+        self._log({"kind": "section", "section": req.number, "session_id": req.session_id, "account": account, "resume": req.resume})
+        state = self.s.state_dir
+        queue_window.take_over(queue_window.folder_of(state), req.session_id, lambda: registry.sessions_before(state, req.session_id))
 
     def _env_for(self, account: Optional[str], launch: str, session_id: str) -> dict[str, str]:
         """起動先を確定した子の環境の基になる環境（`child_env(decided=True)`・起動先の NDF の `PATH`・起動の ID・会話の ID）。"""

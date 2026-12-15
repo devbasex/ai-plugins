@@ -24,7 +24,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, NamedTuple, Optional, TextIO
 
-from ndf import identity, place_paths
+from ndf import identity
 from ndf.contracts import limits, result
 from ndf.domains.hooks import tables
 from ndf.domains.relay import queue_window, signals
@@ -54,10 +54,8 @@ class Watch(NamedTuple):
 
 
 def queue_folder() -> Path:
-    """計画の保存先（表 `locations` の行 `ndf-queue`。起点は状態の保存先でマシンに 1 つ）。
-
-    `places.resolve` と同じ場所を、計画の記録の口（DBOS）を読み込まずに求める（窓口でない会話の Stop を軽く抜ける）。"""
-    return identity.load().state_dir.absolute() / place_paths.rel("ndf-queue")
+    """計画の保存先。`places.resolve` と同じ場所を、計画の記録の口（DBOS）を読み込まずに求める（窓口でない会話の Stop を軽く抜ける）。"""
+    return queue_window.folder_of(identity.load().state_dir)
 
 
 def watch_of(relay_dir: Path, launch: str, session: str, tasks: Any) -> Optional[Watch]:

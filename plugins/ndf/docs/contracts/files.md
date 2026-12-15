@@ -59,7 +59,7 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `queue-record` | `ndf-queue` state:queue | `dbos.sqlite` | record | — | ndf queue（RN2。マシンに 1 本の並行開発計画の判断と起動の耐久ワークフローの記録。#5880） | kept | 内部（予告なく変えてよい） |
 | `queue-runner` | `ndf-queue` state:queue | `runner.json` | exchange | — | ndf queue（RN2。計画を回しているプロセスの番号・開始時刻・ホスト名。#5880） | run | 内部（予告なく変えてよい） |
 | `queue-scope` | `ndf-queue` state:queue | `scope.json` | exchange | — | ndf queue --scope（RN2。このマシンでのリポジトリの流してよい範囲。#5958） | kept | 内部（予告なく変えてよい） |
-| `queue-window` | `ndf-queue` state:queue | `window.json` | exchange | — | ndf queue（RN2。計画の窓口の会話の ID・打った所・見張りが次に待つ事象の番号。中継の下の Stop の起床の hook が読み、番号を進める。#6162） | kept | 内部（予告なく変えてよい） |
+| `queue-window` | `ndf-queue` state:queue | `window.json` | exchange | — | ndf queue（RN2。計画の窓口の会話の ID・打った所・見張りが次に待つ事象の番号。中継の下の Stop の起床の hook が読み、番号を進める。中継のラッパーは、窓口の会話を同じ中継で引き継いだ会話を起動したとき窓口をその会話へ移す。#6162・#6203） | kept | 内部（予告なく変えてよい） |
 | `relay-auth-held` | `relay-accounts` state:relay/accounts | `held.json` | measured | — | 中継のラッパー（M3b） | replaced | 内部（予告なく変えてよい） |
 | `relay-busy` | `relay-wrappers` state:relay/wrappers | `<名前>/busy-<起動>.json` | exchange | — | 子の会話の SessionStart・PreToolUse・Stop の hook（M3a）。中継のラッパーはほかの起動のものを消す | run | 内部（予告なく変えてよい） |
 | `relay-cache-log` | `relay-wrappers` state:relay/wrappers | `<名前>/cache-log.jsonl` | record | — | 子の会話の Stop の起床の hook と UserPromptSubmit の guard（#4068） | cleanup | 内部（予告なく変えてよい） |

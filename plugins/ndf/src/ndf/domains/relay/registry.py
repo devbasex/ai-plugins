@@ -125,6 +125,39 @@ def append_log(directory: Path, row: Mapping[str, Any]) -> bool:
     return True
 
 
+def sessions_before(state_dir: Path, session: str) -> set[str]:
+    """`session` を起動したラッパーの記録（`log.jsonl` の `section` の行）で、それより前に起動した会話の ID（#6203）。
+
+    同じ中継で `session` へ引き継がれた会話（同じラッパーの前の会話と、実行し直す前のラッパーの会話）を、すべてのラッパーの記録から
+    集める。読めない記録と壊れた行は飛ばす（診断の記録なので、窓口を移さないだけにする）。"""
+    found: set[str] = set()
+    for log in wrappers_dir(state_dir).glob(f"*/{LOG_FILE}"):
+        order = _sections(log)
+        if session in order:
+            found.update(order[: len(order) - order[::-1].index(session) - 1])
+    found.discard(session)
+    return found
+
+
+def _sections(log: Path) -> list[str]:
+    """記録 `log` の `section` の行の会話の ID を、起動の順に並べる。消えた・読めない記録は空。"""
+    try:
+        lines = log.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    return [got for got in map(_section_session, lines) if got is not None]
+
+
+def _section_session(line: str) -> Optional[str]:
+    """`section` の行の会話の ID。ほかの行と書きかけの行は None。"""
+    try:
+        row = json.loads(line)
+    except ValueError:  # noqa: NDF401 ファイル: 書きかけの行は、引き継ぎの手がかりにしない
+        return None
+    session = row.get("session_id") if isinstance(row, dict) and row.get("kind") == "section" else None
+    return session if isinstance(session, str) else None
+
+
 def read_registry(hub: Path) -> dict[str, dict[str, Any]]:
     """リレーハブの保存先 `hub` の登録簿の行。無ければ空、読めない・形が違えば `RegistryError`。"""
     path = hub / REGISTRY_FILE
