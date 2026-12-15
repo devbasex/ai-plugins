@@ -4,11 +4,11 @@
 記録（`record`）の `hold` へ実際に変えたファイル・pid・時刻を書いて順番を押さえ、マージされるまで押さえ続ける。
 先に押さえた PR と変えたファイルが重なれば待つ。重ならない PR は待たない。マージで作り直すファイル（`regenerate`）は、AI を呼ばずに
 解けるので重なりに数えない。待つのは順番を付けるためだけで、止めない・失敗にしない（上限の時間を過ぎたら知らせて進む）。
-押さえは、その Issue が進行中（`running`）でプロセスが生きているときだけ効く。
+押さえは、その Issue が進行中（`running`）でプロセスが生きているときだけ効く。生死は pid と開始時刻で見る（pid の使い回しを生きているとみなさない。#6233）。
 記録はマシンごとにあるので、押さえは Issue のロック（`lock`）にも書き、ほかのマシンの押さえはロックから読む。
 
-デフォルトブランチの CI が落ちている間は、`ndf queue` が記録の保存先の `merge-hold.json` に止める求め（pid・直す Issue・理由）を書く（#5894）。
-直す Issue のほかの `ndf run` は、マージの前にこれを読み、求めが消えるまで待つ（上限で進まない）。求めは書いたプロセスが生きているときだけ効く。
+デフォルトブランチの CI が落ちている間は、`ndf queue` が記録の保存先の `merge-hold.json` に止める求め（pid・開始時刻・ホスト・マシン・直す Issue・理由）を書く（#5894）。
+直す Issue のほかの `ndf run` は、マージの前にこれを読み、求めが消えるまで待つ（上限で進まない）。求めは書いたプロセスが生きているときだけ効く（ほかのマシンの求めは確かめられないので効くとみなし、同じマシンの作り直す前のコンテナの求めは効かない）。
 直す Issue は順番も待たない（先の PR が、直すのを待っているため）。
 """
 
@@ -16,13 +16,13 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Optional
 
-import psutil
-
+from ndf import process_start
 from ndf.adapters.git import Git, GitError
 from ndf.core.json_files import write_json
 from ndf.domains.run import halt, lock, record, regenerate
@@ -43,7 +43,8 @@ def claim_turn(job: Job, files: Sequence[str]) -> None:
     別のプロセスが書いた押さえは、止まっていた間に後の PR が進んでいるので、列の最後に付け直す。"""
     held = job.data.get("hold")
     since = held["since"] if held and held["pid"] == os.getpid() else now()
-    job.save(hold={"pid": os.getpid(), "files": sorted(files), "since": since})
+    pid = os.getpid()
+    job.save(hold={"pid": pid, "start": process_start.recorded_start(pid), "files": sorted(files), "since": since})
     share_turn(job, {"since": since, "files": sorted(files)})
 
 
@@ -66,9 +67,7 @@ def _live_claims(job: Job) -> dict[int, dict[str, Any]]:
     """ほかの Issue の効いている押さえ（Issue の番号 → 押さえ）。このマシンの記録にある Issue は記録で、ほかはロックで見る。"""
     rows = record.read_all(job.folder)
     found = {
-        number: data["hold"]
-        for number, data in rows.items()
-        if data.get("hold") and data.get("status") == RUNNING and psutil.pid_exists(data["hold"]["pid"])
+        number: data["hold"] for number, data in rows.items() if data.get("hold") and data.get("status") == RUNNING and _alive(data["hold"])
     }
     if job.held is not None:
         try:
@@ -115,7 +114,9 @@ def _issue_list(numbers: Sequence[int]) -> str:
 
 def hold_merges(folder: Path, fix: Optional[int], reason: str) -> None:
     """直す Issue `fix` のほかのマージを止める求めを書く（書いたこのプロセスが生きている間だけ効く）。"""
-    write_json(folder / BASE_HOLD, {"pid": os.getpid(), "fix": fix, "reason": reason})
+    pid = os.getpid()
+    owner = {"pid": pid, "start": process_start.recorded_start(pid), "host": socket.gethostname(), "machine": lock.machine()}
+    write_json(folder / BASE_HOLD, {**owner, "fix": fix, "reason": reason})
 
 
 def lift_merges(folder: Path) -> None:
@@ -126,7 +127,16 @@ def _base_hold(folder: Path) -> Optional[dict[str, Any]]:
     """効いている止める求め。無いか、書いたプロセスが死んでいれば None（求めは置き換えで書くので、書きかけを読まない）。"""
     path = folder / BASE_HOLD
     held = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
-    return held if held is not None and psutil.pid_exists(int(held["pid"])) else None
+    if held is None:
+        return None
+    if held.get("host") != socket.gethostname():  # 同じマシンの別のホストは作り直す前のコンテナで、書いたプロセスはもう無い
+        return held if held.get("machine") != lock.machine() else None
+    return held if _alive(held) else None
+
+
+def _alive(owner: dict[str, Any]) -> bool:
+    """記録の pid と開始時刻のプロセスが動いているかもしれないか。pid が別のプロセスに使い回されていれば偽。"""
+    return process_start.still_running(int(owner["pid"]), owner.get("start")) is not False
 
 
 def _fixes_base(job: Job) -> bool:
