@@ -77,6 +77,9 @@ class Fake:
     def limits(self, main: str) -> dict[str, Any]:
         return LIMITS
 
+    def fresh_issues(self) -> None:
+        """開いている Issue の一覧を読まない偽物では、合わせるものが無い。"""
+
     def auth(self, main: str) -> dict[str, str]:
         return dict(self.expired)
 
