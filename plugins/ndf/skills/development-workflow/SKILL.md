@@ -25,9 +25,9 @@ ndf queue --detach                  # 開いている Issue から選んで、�
 
 | 作業 | 進め方 |
 | --- | --- |
-| コードも文書も変えず、外部の系の状態だけを変える（権限や保護の規則の設定・データの投入など） | [references/operation-run.md](references/operation-run.md)。実行の前に承認を得る |
-| リポジトリの外にいる人へ渡すビジネス文書（提案資料・稟議書など） | [references/document-types.md](references/document-types.md) でタイプを決め、`document-drafting` で書く |
-| GitHub Issues でない課題管理ツール（Redmine など） | [references/issue-trackers.md](references/issue-trackers.md) |
+| コードも文書も変えず、外部の系の状態だけを変える（権限や保護の規則の設定・データの投入など） | `release` の [operation-run.md](../release/references/operation-run.md)。実行の前に承認を得る |
+| リポジトリの外にいる人へ渡すビジネス文書（提案資料・稟議書など） | `document-drafting` の [document-types.md](../document-drafting/references/document-types.md) でタイプを決めて書く |
+| GitHub Issues でない課題管理ツール（Redmine など） | `backlog-refinement` の [issue-trackers.md](../backlog-refinement/references/issue-trackers.md) |
 
 ## 参照
 

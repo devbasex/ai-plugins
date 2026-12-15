@@ -200,7 +200,7 @@ NDF の一式の入り口は [docs/ndf/README.md](https://github.com/devbasex/ai
 
 **例外は、取り返しのつかない削除だけである。** 未コミットの変更と、どこにも push していないコミットは、スクリプトが消さずに知らせる（MVV の「直前に人へ聞くこと」）。
 
-**片付けのスクリプトは `ndf worktree sweep` である。** `ndf run` が始めに毎回呼び、消さずに残したものを結果の `warnings` で知らせる。`ndf run` を使わずにマージしたときは、人か AI が同じコマンドを打つ（`/ndf:merged` はこれを呼ぶだけ）。
+**片付けのスクリプトは `ndf worktree sweep` である。** `ndf run` が始めに毎回呼び、消さずに残したものを結果の `warnings` で知らせる。`ndf run` を使わずにマージしたときは、人か AI が同じコマンドを打つ（`worktree` の Skill の「マージの後に片付ける」はこれを呼ぶだけ）。
 
 ### ブランチ
 

@@ -30,14 +30,14 @@
 
 ## 投稿の手段
 
-**`notion-writing` が持つ。** 内容をここへコピーしない。要点だけを挙げる。
+**[notion-writing.md](notion-writing.md) が持つ。** 内容をここへコピーしない。要点だけを挙げる。
 
 - 本文は Notion 向けの Markdown で書く。**表は XML で、列幅を固定する**
 - **更新は子ページを消さない形で行う**
 
 ## 本文の表現
 
-Notion 向けの Markdown（`notion-writing` が定める）。**記法は GitHub の Markdown と異なる。**
+Notion 向けの Markdown（[notion-writing.md](notion-writing.md) が定める）。**記法は GitHub の Markdown と異なる。**
 
 ## バージョンの扱い
 
@@ -56,5 +56,5 @@ Mermaid のコードブロックを描画する。**画像へ変換しなくて�
 
 | 事象 | 対処 |
 | --- | --- |
-| 更新で子ページが消える | `notion-writing` の更新の手順に従う |
+| 更新で子ページが消える | [notion-writing.md](notion-writing.md) の更新の手順に従う |
 | 表の列幅が崩れる | 同上（XML で幅を固定する） |

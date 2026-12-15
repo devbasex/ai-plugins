@@ -127,7 +127,7 @@ issue のことではない。
 承認する人が読む欄（題・要約の段落・今の姿・解き方の全体像・決定の見出し・影響と危険）の書き方は
 [design-writing.md の「承認する人が読む欄」](references/design-writing.md#承認する人が読む欄) にある。
 目的と受け入れ条件は要求仕様が持つので、設計文書には写さずにリンクで指す。
-チケットの内容を設計文書（手順 6 の詳細設計を含む）に載せるときは [課題管理ツールごとの事情の「9 GitHub に載せる内容」](../development-workflow/references/issue-trackers.md#9-github-に載せる内容)に従い、チケットは [課題管理ツールごとの事情の「2 チケットを指す書き方」](../development-workflow/references/issue-trackers.md#2-チケットを指す書き方)の形で指す。
+チケットの内容を設計文書（手順 6 の詳細設計を含む）に載せるときは [課題管理ツールごとの事情の「9 GitHub に載せる内容」](../backlog-refinement/references/issue-trackers.md#9-github-に載せる内容)に従い、チケットは [課題管理ツールごとの事情の「2 チケットを指す書き方」](../backlog-refinement/references/issue-trackers.md#2-チケットを指す書き方)の形で指す。
 設計 Pull Request を分ける `legacy-refactor` は要求仕様を通らないので、欄を design-writing.md の「`legacy-refactor` の書き方」（目的・適用範囲・目指す姿・目指す姿の根拠）で書く。
 設計 Pull Request を出さない `light`・`operation` は承認資料に載せないため、欄を書かない（モードごとの要否は
 [deliverables.md の「設計の書き先」](references/deliverables.md#設計の書き先)）。
@@ -268,9 +268,9 @@ issue のことではない。
 
 **closing keywords を書かないのは、実装が終わっていない段階でマージするためである。** 書くと、
 マージした時点で課題が閉じ、実装の工程が残っていることが課題の一覧から見えなくなる。課題は
-[課題管理ツールごとの事情の「2 チケットを指す書き方」](../development-workflow/references/issue-trackers.md#2-チケットを指す書き方)の形で指す。
+[課題管理ツールごとの事情の「2 チケットを指す書き方」](../backlog-refinement/references/issue-trackers.md#2-チケットを指す書き方)の形で指す。
 
-**マージした後、実装は新しい worktree で行う。** `merged` が設計のブランチと worktree を消す
+**マージした後、実装は新しい worktree で行う。** マージ後の片付け（`ndf worktree sweep`）が設計のブランチと worktree を消す
 ため、そのまま実装を続けられない。`worktree` を実装用のブランチ名で呼び直す。
 
 ## 設計で重視する 4 点

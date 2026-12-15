@@ -1,6 +1,6 @@
 ---
 name: backlog-refinement
-description: "Bring the issue list back in line with reality: fix stale bodies, set milestones, close what is not worth doing, rank what to start. Use when a change is finished and the issue list has drifted（課題の棚卸しをするとき・issueの整理・やらないと決める・着手の順位を決める）."
+description: "Tidy the issue list, rank what to start, estimate a task from past runs, and look back on a released change. Use when the issue list has drifted, when sizing a task, or after a release（課題の棚卸し・issueの整理・やらないと決める・着手の順位を決める・工数を見積もる・振り返り）."
 argument-hint: "[--depth diff|review|overhaul] [--repo owner/repo]"
 allowed-tools:
   - Bash
@@ -23,6 +23,15 @@ allowed-tools:
 
 リリースの後か、Issue が溜まったときに通す。`ndf queue` は、開いている Issue を待ち行列へ入れるときに、着手してよいかと順番を自分で決める。
 1 回に区分を決める件数は候補の上限で切る（手順 1）。
+
+## 棚卸しの外で読む参照
+
+棚卸しと同じ材料（閉じた課題と PR の実績・起票した課題の一覧）を使う 2 つの作業は、この Skill の参照が持つ。
+
+| 頼まれたこと | 読む参照 |
+| --- | --- |
+| 課題 1 件か作業の説明の工数を見積もる | [references/estimate.md](references/estimate.md)（規約は [references/estimate-rules.md](references/estimate-rules.md)） |
+| 出した変更の進め方を振り返り、起票の取りこぼしを拾う | [references/retrospective.md](references/retrospective.md) |
 
 ## 深さ
 
@@ -47,7 +56,7 @@ allowed-tools:
 | 語 | この文書での意味 |
 | --- | --- |
 | スプリント | 1 つのバージョンとして出す課題と Pull Request のセット。リリースがバージョンを上げる単位 |
-| マイルストーン | 着手の時期を表す単位。課題管理ツールでの対応先は、sub-issue・ラベルとともに [課題管理ツールごとの事情の「7 GitHub だけの概念の対応先」](../development-workflow/references/issue-trackers.md#7-github-だけの概念の対応先) にある |
+| マイルストーン | 着手の時期を表す単位。課題管理ツールでの対応先は、sub-issue・ラベルとともに [課題管理ツールごとの事情の「7 GitHub だけの概念の対応先」](references/issue-trackers.md#7-github-だけの概念の対応先) にある |
 | 棚卸し | 既存の課題の本文・マイルストーン・ラベルを現状に合わせ、着手の順位を決め直すこと。起票は親 issue に限って含む。スクラムのバックログリファインメントに当たる |
 | 区分 | 課題ごとに決める 8 つの値 |
 | やらない | 課題そのものは成り立つが、抱える費用が直す費用を下回ると決めること |
@@ -138,8 +147,8 @@ allowed-tools:
 | 機械の候補 | 前のリリースから今までの差分のファイルのパスと、削除された行に現れる識別子を検索語にする | 消えたパス・改名された識別子を指す課題 |
 | 担当が足す | 差分に現れない前提の変化（運用の開始、外部の状態、バージョンが上がった外部コマンド） | 実在するようになったブランチのような、差分に出ないもの |
 | マイルストーン | このスプリントで閉じた課題が属するマイルストーンと、**マイルストーンの付いていない open の課題すべて** | 完了したマイルストーン、どのマイルストーンへも割り当てられていない課題 |
-| 親 issue | このスプリントで閉じた親 issue の子 issue（親の子を読む。コマンドは [課題管理ツールごとの事情の「7 GitHub だけの概念の対応先」](../development-workflow/references/issue-trackers.md#7-github-だけの概念の対応先)。本文で親 issue を指す課題も含める） | 原因が直った後も open のまま残る子 issue |
-| コミットの件名 | 前のリリースから今までのコミットの件名が、チケットを指す書き方（[課題管理ツールごとの事情の「2 チケットを指す書き方」](../development-workflow/references/issue-trackers.md#2-チケットを指す書き方)）で指す課題 | 直してリリースしたのに閉じ忘れた課題。差分のパスに現れない課題も拾う |
+| 親 issue | このスプリントで閉じた親 issue の子 issue（親の子を読む。コマンドは [課題管理ツールごとの事情の「7 GitHub だけの概念の対応先」](references/issue-trackers.md#7-github-だけの概念の対応先)。本文で親 issue を指す課題も含める） | 原因が直った後も open のまま残る子 issue |
+| コミットの件名 | 前のリリースから今までのコミットの件名が、チケットを指す書き方（[課題管理ツールごとの事情の「2 チケットを指す書き方」](references/issue-trackers.md#2-チケットを指す書き方)）で指す課題 | 直してリリースしたのに閉じ忘れた課題。差分のパスに現れない課題も拾う |
 
 **子 issue は閉じないため、親 issue が閉じた後も open のまま残る。** 子 issue は親と別の
 マイルストーンにいることがあり、ほかの 3 経路では拾えない。拾った後は既存の「閉じてよい」が
@@ -203,11 +212,11 @@ open の全件へ広げる（`--depth review`）。
 | **ルートコーズ** | **修正レイヤーが現象レイヤーと違う。現れている場所では直さない**（[references/grouping.md](references/grouping.md)） | **修正レイヤーと修正方針を記録する。同じ修正レイヤーを指すものが 2 件以上なら親 issue をつくって結び付ける** |
 | **要判断** | **自動で決められない** | **人へ返す。反映しない** |
 
-**「閉じてよい」と「書き直しが要る」には実行結果を添える**（`investigation-rules`）。読んだ
+**「閉じてよい」と「書き直しが要る」には実行結果を添える**（`problem-solving` の `references/negative-claims.md`）。読んだ
 だけで直っていると判断しない。
 
 **本文の記載項目の欠けは、手順 2A を始める前に一度に読む**（課題管理ツールを読むだけで、書き込まない。検査の
-サブコマンドは無い）。開いたチケットの全件を、本文つきで読む（コマンドは [課題管理ツールごとの事情の「3 チケットを読む」](../development-workflow/references/issue-trackers.md#3-チケットを読む)）。
+サブコマンドは無い）。開いたチケットの全件を、本文つきで読む（コマンドは [課題管理ツールごとの事情の「3 チケットを読む」](references/issue-trackers.md#3-チケットを読む)）。
 
 課題ごとに、種類のラベルと本文の見出しを、記載項目の定義（プロジェクトに `.ndf/issue-items.json` があればそちら、無ければ
 `requirements-design` の [spec-template.md](../requirements-design/references/spec-template.md) のセクション）に照らし、その種類で
@@ -279,7 +288,7 @@ ndf issues rank --scores scores.json [--sizes sizes.json] [--capacity N] [--mile
 （`rank.json`）→ マイルストーンの説明の `### 順位` の表の順に採る。後ろの 2 つから戻した見積は根拠を持たず、`metrics.restored`
 に番号が載る（扱いは [references/ranking.md](references/ranking.md) の「採れない見積と戻した見積」）。着手の順のマイルストーンは
 `--milestones` で渡す（無ければ名前の先頭の連番の昇順）。設定（尺度・余白・容量など）は引数 → `.ndf/backlog.json` → 既定値の順に採る。
-Size は、課題の最新の見積もりの記録（手順 2B で `estimate` の手順から決め、`--sizes` で渡す）の A を尺度へ丸めた値が先に効き、
+Size は、課題の最新の見積もりの記録（手順 2B で [見積もりの手順](references/estimate.md)から決め、`--sizes` で渡す）の A を尺度へ丸めた値が先に効き、
 行の `size_source` が `見積もり` になる。A・H・L・C と比べた課題（`size_basis`）は別の列に出る。比が尺度の最大を
 超えた課題は Size が `尺度を超える` になり、マイルストーンの `over_scale` に並び、切り出しの境界に入らない。
 
@@ -420,7 +429,7 @@ ndf issues apply --plan plan.json [--run-id <id>]
 | Skill | 扱うもの |
 | --- | --- |
 | `out-of-scope` | 範囲外の課題を、**見つけたその場で**起票する |
-| `retrospective` | **その変更の進め方**を見直し、起票の取りこぼしを拾う |
+| 振り返り（[references/retrospective.md](references/retrospective.md)） | **その変更の進め方**を見直し、起票の取りこぼしを拾う |
 | `backlog-refinement` | **蓄積した既存の課題**を棚卸しする |
 
 **課題に対する判断は 2 種類ある。** やるかどうかを決める価値の判断と、どこを直すかを決める
@@ -466,5 +475,5 @@ git diff "$(git describe --tags --abbrev=0)" HEAD -- "$(jq -r .source .ndf/gloss
 ## 関連
 
 - `/ndf:out-of-scope` — 範囲外の課題を、見つけたその場で起票する
-- `/ndf:retrospective` — その変更の進め方を見直す
-- `/ndf:investigation-rules` — 「無い」と言うときに示す検索
+- [references/retrospective.md](references/retrospective.md) — その変更の進め方を見直す
+- `/ndf:problem-solving` — 「無い」と言うときに示す検索（`references/negative-claims.md`）

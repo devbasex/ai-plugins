@@ -9,8 +9,8 @@ Codex の 2 つです。Kiro CLI と agy へは配らず、cross-review / cross-
 
 | ランタイム | 公開 Skill | マニフェスト |
 | --- | --- | --- |
-| Claude Code | 46 個 | `.claude-plugin/plugin.json` |
-| Codex | 42 個 | `.codex-plugin/plugin.json` |
+| Claude Code | 36 個 | `.claude-plugin/plugin.json` |
+| Codex | 32 個 | `.codex-plugin/plugin.json` |
 
 Skill と hook が呼ぶ処理は、すべて 1 つのエントリポイント `bin/ndf` のサブコマンドです（下の「ndf コマンド」）。
 
@@ -22,7 +22,7 @@ plugins/ndf/
 ├── .codex-plugin/plugin.json    # Codex のマニフェスト（manifests/skills.json から作る）
 ├── bin/ndf                      # サブコマンドのエントリポイント（ndf <サブコマンド>）
 ├── bin/ndf-claude               # NDF を読み込んだ claude の起動
-├── skills/                      # 配る Skill の唯一の実体（46 個）
+├── skills/                      # 配る Skill の唯一の実体（36 個）
 ├── skills/AUTHORING.md          # Skill 執筆の規約
 ├── manifests/skills.json        # Skill ごとの配るランタイムの表
 ├── agents/                      # Claude Code のサブエージェント定義（専門 8 個）
@@ -235,12 +235,10 @@ agy models   # 認証確認
 
 ## Codex の暗黙起動抑止
 
-取り消しが難しい以下 2 個の Skill は、`skills/<name>/agents/openai.yaml` の `policy.allow_implicit_invocation: false` によって **Codex の暗黙起動 (モデルが自分で選んで起動する経路) を抑止**しています。対象は Codex へ配る Skill のうち frontmatter が `disable-model-invocation: true` のもので、`ndf manifests render` が `manifests/skills.json` から作ります。
-
-| Skill | 内容 |
-|-------|------|
-| `cherry-pick-pr` | 環境ブランチへの cherry-pick PR 作成 |
-| `deploy` | 環境ブランチ (qa/staging, release/v2 等) への deploy PR 作成 |
+Codex へ配る Skill のうち frontmatter が `disable-model-invocation: true` のものは、`ndf manifests render` が
+`skills/<name>/agents/openai.yaml` に `policy.allow_implicit_invocation: false` を書き、**Codex の暗黙起動 (モデルが自分で選んで起動する経路) を抑止**します。
+今は Codex へ配る Skill に該当するものはありません。環境ブランチへ PR を出す手順（cherry-pick・deploy）は `ndf-policies` の
+`references/` にあり、本文で「利用者が明示して頼んだときだけ行う」と定めています。
 
 **プラグイン Skill では、抑止すると `$<skill 名>` による明示起動も効かなくなります。** 起動する手段は SKILL.md の
 絶対パスを示して読ませることだけです。実体は Codex のプラグインキャッシュ（ワークスペースの外）にあります。
@@ -248,7 +246,7 @@ agy models   # 認証確認
 ```text
 $CODEX_HOME/plugins/cache/<marketplace>/<plugin>/<version>/skills/<skill>/SKILL.md
 # 既定 ($CODEX_HOME=~/.codex) の例:
-# ~/.codex/plugins/cache/ai-plugins/ndf/12.3.10/skills/deploy/SKILL.md
+# ~/.codex/plugins/cache/ai-plugins/ndf/12.3.10/skills/statusline/SKILL.md
 ```
 
 実体のパスは `codex plugin list` で確かめます。
@@ -258,7 +256,7 @@ codex plugin list | grep 'ndf@ai-plugins'
 # => ndf@ai-plugins  installed, enabled  12.3.10  <path>
 ```
 
-Claude Code では `disable-model-invocation: true` と `/ndf:deploy` のスラッシュコマンドで同じ役割を果たします。
+Claude Code では `disable-model-invocation: true` とスラッシュコマンドで同じ役割を果たします。
 
 ## 実機検証の記録
 

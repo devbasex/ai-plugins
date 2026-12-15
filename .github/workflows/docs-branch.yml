@@ -7,9 +7,7 @@ name: Docs branch
 #
 # - docs のブランチへ書くのはこの workflow だけ。concurrency で書き込みを 1 本ずつにし、毎回 main の先頭から作り直した
 #   1 つのコミットで置き換える（前の中身と衝突しない）
-# - GITHUB_TOKEN の push は ruleset の迂回の対象に指定できないので、secret DOCS_DEPLOY_KEY（書き込み権限のデプロイキーの
-#   秘密鍵）があればその鍵で push する。ruleset はデプロイキーだけを迂回させ、手の push を禁じる。鍵・secret・ruleset は
-#   `ndf project protect` が作る（#6150）。secret が無ければ GITHUB_TOKEN で push する（ruleset を足す前）
+# - docs のブランチは ruleset で守らない。main から作り直す生成物の保存先で、SSOT の断片は main の保護で守られている（#6150）
 # - GITHUB_TOKEN の push は workflow を起動しない（docs のブランチで CI は走らない）
 # - 断片の無いモジュール・工程があっても組み立てた文書は置き、警告で知らせる（Pull Request では glossary.yml が止める）
 on:
@@ -46,7 +44,6 @@ jobs:
       - name: Push the built documents to the docs branch
         env:
           GH_TOKEN: ${{ github.token }}
-          DOCS_DEPLOY_KEY: ${{ secrets.DOCS_DEPLOY_KEY }}
         run: |
           out="$(mktemp -d)"
           mkdir -p "$out/docs"
@@ -69,12 +66,4 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           git commit -q -m "docs: ${GITHUB_SHA} から組み立てた文書"
-          if [ -z "$DOCS_DEPLOY_KEY" ]; then
-            git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:docs
-            exit 0
-          fi
-          key="$RUNNER_TEMP/docs-deploy-key"
-          (umask 077 && printf '%s\n' "$DOCS_DEPLOY_KEY" > "$key")
-          trap 'rm -f "$key"' EXIT
-          GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
-            git push --force "git@github.com:${GITHUB_REPOSITORY}.git" HEAD:docs
+          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:docs

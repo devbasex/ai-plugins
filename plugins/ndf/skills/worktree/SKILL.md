@@ -1,6 +1,6 @@
 ---
 name: worktree
-description: "Prepare a git worktree under .worktrees/ and move stray changes out of the cloned directory. Use when development work starts（worktreeを用意・worktreeで作業・メインディレクトリの変更を移す）."
+description: "Prepare a git worktree under .worktrees/ and clean up after a merge with ndf worktree sweep. Use when development work starts or a PR was merged（worktreeを用意・worktreeで作業・メインディレクトリの変更を移す・マージ後のクリーンアップ・ブランチを整理）."
 allowed-tools:
   - Bash
   - Read
@@ -153,7 +153,7 @@ cd "$main_dir/.worktrees/$branch"
 **スプリントの中では、課題の worktree をスプリントブランチから切る。** スプリント
 ブランチ（作業の全体のブランチ）そのものはスプリントの起点（ブランチ戦略の設定の `sprint.start` が指すブランチ）から切り、
 課題の worktree は `--from` にスプリントブランチを渡す。設定は変えない。
-先に作業の全体のブランチを作る（コマンドと名前の形は [課題管理ツールごとの事情の「10 作業の全体のブランチ」](../development-workflow/references/issue-trackers.md#10-作業の全体のブランチ)）。続けて課題の worktree を作る。
+先に作業の全体のブランチを作る（コマンドと名前の形は [課題管理ツールごとの事情の「10 作業の全体のブランチ」](../backlog-refinement/references/issue-trackers.md#10-作業の全体のブランチ)）。続けて課題の worktree を作る。
 
 ```bash
 # 課題の worktree。起点はスプリントブランチ
@@ -282,7 +282,53 @@ ndf worktree list   # 開発 worktree（`.worktrees/` 配下）だけを並べ�
 `git -C "$main_dir" worktree list` に出て `.worktrees/` 配下に無いものは、レビュー用の一時的な worktree である。この Skill の
 対象ではない。
 
-Pull Request がマージされた後の削除は `/ndf:merged` が行う。
+Pull Request がマージされた後の削除は手順 5 の `ndf worktree sweep` が行う。
+
+## 5. マージの後に片付ける
+
+**消すのはスクリプト（`ndf worktree sweep`）だけで、この Skill は消す手順を持たない。** `ndf run` は始めに毎回同じ片付けを
+行うので、手で打つのは `ndf run` を使わずにマージしたときだけでよい。
+
+```bash
+ndf worktree --cwd "$main_dir" sweep
+```
+
+何を・いつ消すかは `ndf worktree sweep` が決める（決まりの SSOT は `docs/development-guideline.md` の片付けの決まり）。
+
+| 対象 | 消す時点 |
+| --- | --- |
+| head のブランチの PR がマージされた worktree とローカルブランチ | すぐ |
+| head のブランチの PR がマージされずに閉じた worktree とローカルブランチ・リモートのブランチ | 閉じて 14 日たったら（リモートは GitHub の Restore branch で戻せる） |
+| 外した worktree の追跡していないファイル | 退避先（`.ndf/var/worktree-trash/`）へ移す。作り直せる生成物（`.venv`・`node_modules`・キャッシュ）は捨てる |
+| 退避先 | 退避元のブランチがリリースに入ったら |
+
+**未コミットの変更か、どこにも push していないコミットがある worktree とブランチは消さない。** 結果の `warnings` に載るので、
+報告へそのまま写し、コミットして push するか捨てるかを利用者に任せる。`git branch -D`・`git worktree remove --force`・
+`git push --delete` を手で打たない。
+
+出力は 1 行の JSON（`status` と終了コードの区分は [exit-codes.md](../../docs/contracts/exit-codes.md)）。
+
+| 終了コード | 次にすること |
+| --- | --- |
+| 0 | `items` と `warnings` を報告へ載せる |
+| 3 / 75 | 前提が無い（設定・認証）か、一時的な失敗。`summary` を報告して止まる（75 は時間をおいてもう一度打つ） |
+
+- `items[]` の `kind` は `worktree` / `branch` / `remote_branch` / `trash`、`result` は `removed`（worktree・退避先を外した）/
+  `deleted`（ブランチを消した。`restore` が戻し方）/ `kept`（消さずに残した。`reason` に理由）を取る
+- 外した worktree の行の `reason` に、退避先のパスと捨てた生成物が載る
+- **報告に載らない削除を作らない。** 消したもの（ブランチは `restore`、worktree は退避先のパスを添える）と残したもの（`warnings`）を
+  戻し方つきで報告する
+
+### 作業中のブランチへベースブランチをマージする
+
+PR のマージの有無に関わらず、作業中のブランチへ最新のベースブランチ（ブランチ戦略の設定の `branches.base`。既定ブランチとは限らない）を
+マージするときの手順である。
+
+1. `git branch --show-current` がベースブランチ自身なら `git pull` だけを打って終わる
+2. 未コミットの変更があれば `git stash` で退避する
+3. `git fetch origin <ベースブランチ>` → `git merge origin/<ベースブランチ> --no-edit`
+4. 衝突したら `git diff --name-only --diff-filter=U` で一覧を出して解消し、解消の内容（ファイルと採った側）を報告に書く
+5. 退避していれば `git stash pop` で戻す。`git push` で反映し、マージしたコミット数と変更ファイル数を報告する
 
 ## メインディレクトリのブランチ
 
@@ -387,7 +433,7 @@ ndf worktree testenv down "$WT"                  # 破棄し、割り当てを�
 
 **`testenv test` は止まっているテスト環境を起動しない。** 種類の設定に `service` があれば、そのコンテナが worktree を
 見ているかを先に確かめ、届かなければテストを走らせずに `precondition`（3）で止まる。先に `up "$WT"` で起動してから打ち直す。
-`/ndf:merged` のクリーンアップは worktree を外す前に破棄する。
+`ndf worktree sweep` は worktree を外す前に破棄する。
 手で worktree を消すときは先に `down "$WT"` を打つ。worktree が消えた割り当ては、クリーンアップとスロットの枯渇のときに
 NDF が回収する（`reclaim`）。
 ボリュームを残すのは `.ndf/worktree.json` の `testenv.discard_volumes` に `false` を定義したときだけで、設定より優先して
@@ -400,5 +446,4 @@ worktree レジストリはメインディレクトリの `.ndf/var/worktree-reg
 
 ## 関連
 
-- `/ndf:merged` — マージ後の worktree とブランチの削除
 - `/ndf:pr` — worktree からの Pull Request 作成

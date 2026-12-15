@@ -15,10 +15,10 @@ from .test_run import Fake, run_with_mode
 # 工程の指示と、その工程で必ず指す Skill
 PROMPTS = {
     "test.md": ("requirements-design", "tdd-cycle"),
-    "build.md": ("refactoring", "problem-solving", "investigation-rules", "logging-guidelines", "quality-gates"),
+    "build.md": ("refactoring", "problem-solving", "logging-guidelines", "quality-gates"),
     "design.md": ("design", "ml-model-structure", "logging-guidelines"),
     "docs.md": ("document-style",),
-    "fix.md": ("problem-solving", "fix"),
+    "fix.md": ("problem-solving", "pr-review"),
     "review.md": ("qa-security-scan",),
 }
 
@@ -39,12 +39,12 @@ def test_文書を書き直す指示は_Skill_の外にある書き方の基準�
 
 
 def test_文書が無ければ_あるものだけを指し_省いたことを知らせる(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    (tmp_path / "fix/references").mkdir(parents=True)
-    (tmp_path / "fix/references/ci-failures.md").write_text("基準\n")
+    (tmp_path / "pr-review/references").mkdir(parents=True)
+    (tmp_path / "pr-review/references/ci-failures.md").write_text("基準\n")
     monkeypatch.setattr(skill_files, "root", lambda: tmp_path)
     said: list[str] = []
     text = skill_files.load_prompt(flow.definition_file("fix.md"), said.append)
-    assert f"{tmp_path}/fix/references/ci-failures.md: " in text and "problem-solving" not in text
+    assert f"{tmp_path}/pr-review/references/ci-failures.md: " in text and "problem-solving" not in text
     assert len(said) == 1 and "problem-solving/SKILL.md" in said[0] and "ci-failures" not in said[0]
 
 

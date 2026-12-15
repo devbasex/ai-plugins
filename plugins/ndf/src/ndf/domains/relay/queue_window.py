@@ -1,7 +1,8 @@
 """計画の窓口: 人への報告と人の質問を受け持つ会話（オーガナイザー）の記録（#6162）。
 
 `ndf queue` のコマンドが、打った会話のセッション ID（`CLAUDE_CODE_SESSION_ID`）を計画ごとに 1 つだけ `window.json` に書く。
-別の会話が `ndf queue` を打てば窓口はその会話へ移り、`--leave` は打った会話が窓口なら外し、計画を回すプロセスが居なくなったと
+別の会話が `ndf queue` を打てば窓口はその会話へ移り、中継のラッパーが会話を起動したとき、その会話が窓口の会話を
+同じ中継で引き継ぐ（同じラッパーの次の会話・実行し直した中継で開き直した会話）なら、ラッパーが窓口を移す（`take_over`。#6203）。`--leave` は打った会話が窓口なら外し、計画を回すプロセスが居なくなったと
 `--wait` が知らせたら外す。hook や AI は窓口を推して決めない。
 
 中継の下の会話の Stop の起床の hook（`hooks.queue_watch`）は、このファイルだけを読んで、自分の会話が窓口かを見分ける。
@@ -12,16 +13,21 @@ from __future__ import annotations
 
 import json
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf import identity
+from ndf import identity, place_paths
 from ndf.domains.relay import signals
 
 WINDOW = "window.json"
 # 計画（DBOS の記録）に写す窓口の項目
 KEY = "window"
+
+
+def folder_of(state_dir: Path) -> Path:
+    """計画の保存先（表 `locations` の行 `ndf-queue`。起点は状態の保存先でマシンに 1 つ）。DBOS を読み込まずに求める。"""
+    return state_dir.absolute() / place_paths.rel("ndf-queue")
 
 
 def session_of(environ: Mapping[str, str]) -> Optional[str]:
@@ -68,3 +74,15 @@ def move_after(folder: Path, session: str, after: int) -> None:
     found = read_window(folder)
     if found is not None and found["session"] == session:
         signals.replace_json(folder / WINDOW, {**found, "after": after})
+
+
+def take_over(folder: Path, session: str, earlier: Callable[[], Collection[str]]) -> bool:
+    """窓口の会話が `session` より前の会話（`earlier` が返す、同じ中継で `session` に引き継がれた会話）なら、窓口を `session` へ移す。
+
+    打った所と見張りが次に待つ番号は残す（前の会話へ渡していない事象を新しい会話へ渡す）。移したら真。窓口が無い・既に `session`・
+    関係の無い会話なら変えない（`earlier` は窓口が別の会話のときだけ呼ぶ）。"""
+    found = read_window(folder)
+    if found is None or found["session"] == session or found["session"] not in earlier():
+        return False
+    signals.replace_json(folder / WINDOW, {**found, "session": session, "at": time.time()})
+    return True

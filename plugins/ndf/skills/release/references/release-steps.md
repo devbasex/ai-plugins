@@ -372,7 +372,7 @@ GitHub でマージした直後は、そのコミットが手元に無く、手�
 ## 退避先の回収
 
 **本番へ出したら、そのバージョンに入ったブランチの退避先を回収の候補として挙げ、人の承認を得てから消す。**
-`merged` が worktree を外すときに退避したファイル（`<メインディレクトリ>/.ndf/var/worktree-trash/`）は、
+`ndf worktree sweep` が worktree を外すときに退避したファイル（`<メインディレクトリ>/.ndf/var/worktree-trash/`）は、
 戻す必要が出るのが本番の前だけだからである。ただし退避先は Git にも本番のコミットにも無い利用者のファイル
 （手で直した `.env`・未追跡のメモ）を含み、消すと戻せない。**本番の承認はこの削除の承認を兼ねない**
 （共通原則の C3・C4）。候補（退避先のパスと `du -sh <退避先>` の容量）を人へ示し、`AskUserQuestion`（`metadata.source` は `ndf-ask:redline:C4`）で承認を得たときだけ、承認した退避先の名前を
@@ -385,7 +385,7 @@ ndf worktree trash --ref <本番に出たコミット> --yes --only <承認し�
 ```
 
 候補の件数（`metrics.candidates`）・消した退避先の件数（`metrics.removed`）を完了報告に書く。
-退避先とジャーナルの形は `merged` の SKILL.md にある。
+退避先の扱いは `worktree` の SKILL.md の「5. マージの後に片付ける」にある。
 
 ## 設定したリリースの形で組むサブコマンド
 

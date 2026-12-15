@@ -185,8 +185,9 @@ description: "Delete merged branches and worktrees, stopping only where git refu
 
 | Skill | 守り方 | 対象の操作 | 当たる質問 |
 | --- | --- | --- | --- |
-| `deploy` / `cherry-pick-pr` / `statusline` | 明示指示専用 | 本番デプロイ / 環境ブランチへの push / 利用者の設定ファイルの書き換え | 1（いずれも明示起動の運用が定着） |
-| `merged` | 自動発動 + 事後の報告 | worktree・ローカルブランチ・Pull Request の head のリモートブランチの削除 | なし（拒まれた対象だけ 1 に当たり、そこで止まる） |
+| `statusline` | 明示指示専用 | 利用者の設定ファイルの書き換え | 1（明示起動の運用が定着） |
+| `ndf-policies` の `references/deploy.md` / `references/cherry-pick.md` | 本文で明示のリクエストだけに限る | 環境ブランチへの push と PR の作成 | 1 |
+| `worktree` の「5. マージの後に片付ける」 | 自動発動 + 事後の報告 | worktree・ローカルブランチ・Pull Request の head のリモートブランチの削除（`ndf worktree sweep`） | なし（拒まれた対象だけ 1 に当たり、そこで止まる） |
 | `pr` | 自動発動 + 実行前確認 | push / Pull Request の作成 | 2 |
 | `release` | 自動発動 + 実行前確認 | 本番へのリリース（リリース承認ゲート） | 1・2 |
 | `out-of-scope` | 自動発動 + 実行前確認 | 起票 | 2・3 |
@@ -214,7 +215,7 @@ Skill 名は、自動発動（トリガ語）とは別に **明示起動の入�
 除いた Skill 名である。
 
 `review` は v6.0.0 で **`pr-review`** へ改名して解消した。`/pr-rev` まで打てば一意に決まり、
-`pr` / `pr-tests` / `pr-review` と接頭辞も揃う。
+`pr` / `pr-review` と接頭辞も揃う。
 
 逆に、外部名を**末尾に含む**のは問題ない。`cross-review` は `code-review` の末尾要素では
 ないため、`/cross` の時点で一意に決まる。

@@ -27,5 +27,5 @@
 | --- | --- |
 | 版面（見出しの階層・1 画面の情報量） | `design` の `layout-page.md` |
 | 生成と区切り | `release` の `form-page.md` |
-| Notion の記法と、子ページを消さない編集 | `notion-writing` |
+| Notion の記法と、子ページを消さない編集 | `document-systems` の [references/notion-writing.md](../../document-systems/references/notion-writing.md) |
 | 保存先からの取得と投稿 | `document-systems` |

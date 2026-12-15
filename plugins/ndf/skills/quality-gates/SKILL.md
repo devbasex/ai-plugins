@@ -1,6 +1,7 @@
 ---
 name: quality-gates
-description: "Require command evidence before declaring work complete. Use when about to report a change as done（完了判定・完了の定義・検証証跡）."
+description: "Require command evidence before declaring work complete, and run the test plan written in a PR body. Use when about to report a change as done, or when a PR test plan has to be executed（完了判定・完了の定義・検証証跡・PRのテストを実行・テストプランを実行）."
+argument-hint: "[PR番号]"
 ---
 
 # 完了判定と検証の証跡
@@ -9,6 +10,9 @@ description: "Require command evidence before declaring work complete. Use when 
 ものとして扱う。
 
 証跡として必要なもの・禁止すること・失敗したときの扱いは [references/evidence.md](references/evidence.md) にある。
+
+PR の本文の Test Plan を流して結果を PR に書くよう頼まれたとき（引数は PR の番号。無ければ今のブランチの PR）は、
+[references/pr-test-plan.md](references/pr-test-plan.md) の手順で行う。
 
 ## 検証の段階
 
@@ -183,5 +187,6 @@ Skill 側に既定値を持たせると、プロジェクトの方針と食い�
 - [references/evidence.md](references/evidence.md) — 証跡として必要なもの・禁止すること・失敗したときの扱い
 - [references/definition-of-done.md](references/definition-of-done.md) — モード別の完了の定義
 - [references/design-match.md](references/design-match.md) — `standard` の設計との突き合わせと「設計と違う点」のセクション
+- [references/pr-test-plan.md](references/pr-test-plan.md) — PR の本文の Test Plan を流し、結果を PR に書く手順
 - `/ndf:release-verification` — リリースされた成果物を利用者の環境で確かめる工程
 - `/ndf:out-of-scope` — 範囲外と判断したものの起票と、起票先のリポジトリの判断

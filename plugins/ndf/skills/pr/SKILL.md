@@ -59,7 +59,7 @@ gh pr view --json number,url,baseRefName,state                 # 既存 PR（無
 - 今のブランチがベースブランチ（ブランチ戦略の設定の `branches.base`）か既定ブランチ: `/ndf:worktree` で worktree を用意し、
   そこへ移ってから打ち直す（入れ子の worktree は作らない）
 - 宛て先が既定ブランチでも設定のブランチでもない検証ブランチ（`qa/*` 等）: 警告を出して
-  `/ndf:cherry-pick-pr <base>` へ誘導し、利用者が明示的に継続を指示したときだけ進める
+  `ndf-policies` の [references/cherry-pick.md](../ndf-policies/references/cherry-pick.md) の手順へ誘導し、利用者が明示的に継続を指示したときだけ進める
 - ツールのパス（既定は `.serena/project.yml`・`.serena/serena_config.yml`。`.ndf/worktree.json` の `tool_paths` で足し引きする。
   `worktree` の [ndf-settings.md](../worktree/references/ndf-settings.md) の「ツールが書き換えるファイルを追跡しているリポジトリ」）は
   コミット対象から外す
@@ -70,7 +70,7 @@ gh pr view --json number,url,baseRefName,state                 # 既存 PR（無
 メッセージは日本語。引数で指定されたものがあればそれを使い、なければ差分から書く。
 **メッセージに GitHub の closing keywords（PR 本文に `Closes #123` のように書くと、マージ時にその課題を自動で閉じる機能）を
 書かない**（「closing keywords は本文だけに書く」）。課題に触れるなら、チケットを指す書き方で
-`件名 （<チケットを指す書き方>）` と書く（[課題管理ツールごとの事情の「2 チケットを指す書き方」](../development-workflow/references/issue-trackers.md#2-チケットを指す書き方)の「コミットのメッセージ」の行）。
+`件名 （<チケットを指す書き方>）` と書く（[課題管理ツールごとの事情の「2 チケットを指す書き方」](../backlog-refinement/references/issue-trackers.md#2-チケットを指す書き方)の「コミットのメッセージ」の行）。
 
 ```bash
 git add -A                                       # 上位階層を含むすべての変更
@@ -96,7 +96,7 @@ credential helper が応答しない環境では、`gh auth setup-git` で gh �
 
 本文は `document-style` の規則で日本語で書き、ファイル（例: `/tmp/pr-body.md`）に置く。`.github/pull_request_template.md` が
 あればその構造に従い、`## Summary`・`## 利用者向けの変化`・`## 移行の手順`・`## Test plan` を持ち、機密情報を含めない。
-チケットの内容を載せるときは [課題管理ツールごとの事情の「9 GitHub に載せる内容」](../development-workflow/references/issue-trackers.md#9-github-に載せる内容)に従う。
+チケットの内容を載せるときは [課題管理ツールごとの事情の「9 GitHub に載せる内容」](../backlog-refinement/references/issue-trackers.md#9-github-に載せる内容)に従う。
 更新のときはブランチの全コミット（`git log origin/<base>..HEAD`）を反映し、既存の関連リンクを保つ。
 本文の末尾には `<!-- I want to review in Japanese. -->` の 1 行を置く。
 
@@ -121,7 +121,7 @@ credential helper が応答しない環境では、`gh auth setup-git` で gh �
 この PR が前の PR の振る舞いを変えたときに、`- #<前の PR の番号>: <外す項目の 1 行目>` を 1 行に 1 つ書く。前の PR の本文は直さない。
 比べ方と当たらない場合は `release` の `references/release-steps.md` の「置き換える箇条」にある。
 
-打つ前に、[課題管理ツールごとの事情の「2 チケットを指す書き方」](../development-workflow/references/issue-trackers.md#2-チケットを指す書き方)の「Pull Request を作る・直す前の検査」の行を見て、検査があれば先に打つ。
+打つ前に、[課題管理ツールごとの事情の「2 チケットを指す書き方」](../backlog-refinement/references/issue-trackers.md#2-チケットを指す書き方)の「Pull Request を作る・直す前の検査」の行を見て、検査があれば先に打つ。
 
 ```bash
 # 新規作成
@@ -170,12 +170,12 @@ URL は最終行に生のまま置く（Markdown リンクにすると利用者�
 **closing keywords（`Closes` / `Fixes` / `Resolves` の後に番号を書く記法）は Pull Request の本文だけに、番号ごとに書く。** コミット
 メッセージに書くと、マージでそのコミットが指す課題だけが先に閉じ、スプリントが割れる。**本文の closing keywords は
 外さない**（リリースの後に閉じる課題を、本文から読むため）。
-本文に closing keywords を書くか `Refs` で参照するかは、マージ先と課題管理ツールで決まる（[課題管理ツールごとの事情の「2 チケットを指す書き方」](../development-workflow/references/issue-trackers.md#2-チケットを指す書き方)の
+本文に closing keywords を書くか `Refs` で参照するかは、マージ先と課題管理ツールで決まる（[課題管理ツールごとの事情の「2 チケットを指す書き方」](../backlog-refinement/references/issue-trackers.md#2-チケットを指す書き方)の
 「Pull Request の本文」の行）。
 
 **マージ先が既定ブランチの Pull Request では、本文に closing keywords を書かず、`Refs <チケットを指す書き方>` で参照する。** GitHub は
 既定ブランチへのマージの時点に closing keywords の課題を閉じ、最終工程より先に閉じてしまう。課題を閉じる時点は
-[課題管理ツールごとの事情の「6 状態と閉じる」](../development-workflow/references/issue-trackers.md#6-状態と閉じる) にある。
+[課題管理ツールごとの事情の「6 状態と閉じる」](../backlog-refinement/references/issue-trackers.md#6-状態と閉じる) にある。
 
 ## 設計 Pull Request の本文
 
@@ -205,7 +205,7 @@ URL は最終行に生のまま置く（Markdown リンクにすると利用者�
 ## 命名と検証ブランチ
 
 ブランチは英語（github flow）、コミット・PR は日本語（prefix 例: `feat:` / `fix:` / `docs:` / `chore:`）。
-検証ブランチ（`qa/*` 等）へは feature ブランチから直接 PR を出さず、`/ndf:cherry-pick-pr <base>` を使う
+検証ブランチ（`qa/*` 等）へは feature ブランチから直接 PR を出さず、`ndf-policies` の [references/cherry-pick.md](../ndf-policies/references/cherry-pick.md) の手順を使う
 （マージで main の変更が混ざる）。
 
 ## マージに人手の承認が要るか
@@ -223,9 +223,9 @@ URL は最終行に生のまま置く（Markdown リンクにすると利用者�
 
 ## 関連
 
-- `/ndf:cherry-pick-pr` — 環境ブランチへのcherry-pick PR
-- `/ndf:deploy` — 環境ブランチへのデプロイPR（ブランチ全体）
-- `/ndf:pr-tests` — Test Plan 自動実行
+- `ndf-policies` の [references/cherry-pick.md](../ndf-policies/references/cherry-pick.md) — 環境ブランチへのcherry-pick PR
+- `ndf-policies` の [references/deploy.md](../ndf-policies/references/deploy.md) — 環境ブランチへのデプロイPR（ブランチ全体）
+- `/ndf:quality-gates <PR番号>` — Test Plan 自動実行
 - `/ndf:pr-review` — PR単位レビュー
-- `/ndf:merged` — マージ後のブランチ整理 / 現ブランチにベースブランチをマージ
+- `/ndf:worktree` — マージ後のブランチ整理（`ndf worktree sweep`）/ 現ブランチにベースブランチをマージ
 - `/ndf:release` — リリース。**本番系へ届く操作の承認の規則を持つ**

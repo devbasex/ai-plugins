@@ -1,17 +1,7 @@
----
-name: pr-tests
-description: "Run the test plan written in a PR body and post the results as a PR comment. Use when a PR test plan has to be executed（PRのテストを実行・テストプランを実行・テスト結果をPRにコメント）."
-argument-hint: "[PR番号]"
-allowed-tools:
-  - Bash
-  - Read
-  - Glob
-  - Grep
----
+# PR の Test Plan の実行
 
-# PR Test Plan実行
-
-`/ndf:pr`で作成されたPRのTest Plan（チェックリスト形式）を読み取り、各テスト項目を自動実行する。
+PR の本文の Test Plan（チェックリスト形式）を読み取り、各テスト項目を自動実行する。利用者が「PR のテストを実行」
+「テストプランを実行」「テスト結果を PR にコメント」と頼んだときに、`quality-gates` の Skill から読む。
 
 **制約**: テスト実行と結果報告のみ。コード修正・git操作・ファイル編集は行わない。
 
@@ -39,8 +29,7 @@ Test Plan の項目を実行したことは、**全体が通ったことを意�
 | 全体テスト | 変更範囲外を含む全実行 | 実行したなら結果を、していないなら**未実行と明記** |
 
 Test Plan に全体テストの項目がない場合、勝手に「全体も通った」と書かない。実行していない
-なら未実行と書く。完了判定の段階分けは `quality-gates`（未導入なら対象プロジェクトの
-手順）に従う。
+なら未実行と書く。完了判定の段階分けは [SKILL.md](../SKILL.md) の「検証の段階」に従う。
 
 ## 証跡として残すもの
 

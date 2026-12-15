@@ -5,10 +5,9 @@
 | --- | --- | --- | --- |
 | `protect <本番>` | 本番ブランチ | 削除と強制 push の禁止・PR 必須・必須のチェック・merge queue か最新の要求（`merge.method`） | 管理者の PR の形だけ（`merge.admin` なら常に） |
 | `protect release tags` | `release.tag` の形のタグ | 更新と削除の禁止（作るのは CD） | 無し |
-| `protect docs` | `docs` ブランチ（`.github/workflows/docs-branch.yml` があるとき） | 作成・更新・削除・強制 push の禁止 | デプロイキー |
 
 既にある ruleset は名前で見分け、足りない規則・条件・迂回と、設定と食い違う値だけを直す。人が足した規則・迂回・ruleset は消さない。
-`docs` の ruleset の前に、書き込み権限のデプロイキーを作り、秘密キーを Actions の secret へ置く手順を挟む（CI がそのキーで push する）。
+組み立てた文書の `docs` ブランチは扱わない。main から CI が作り直す生成物の保存先で、SSOT は本番ブランチの保護で守られている。
 """
 
 from __future__ import annotations
@@ -29,15 +28,8 @@ from ndf.core import merge_method as mm
 from ndf.core.branch_strategy import PLUGIN_SLOT, VERSION_SLOT, Strategy
 from ndf.domains.project.items import obj, seq
 from ndf.testing.means import REQUIRED_CHECKS_KEYS
-from ndf.values import WORKFLOWS_DIR
 
 TAG_RULESET = "protect release tags"
-DOCS_RULESET = "protect docs"
-DOCS_REF = HEADS + "docs"
-DOCS_WORKFLOW = f"{WORKFLOWS_DIR}/docs-branch.yml"
-# docs-branch.yml が push に使う秘密キーの secret の名前と、デプロイキーの題（同じ題のキーを作り直しの対象にする）
-DOCS_SECRET = "DOCS_DEPLOY_KEY"
-DOCS_KEY_TITLE = "ndf docs branch"
 # リポジトリの役割 admin の actor_id（GitHub の固定の値）
 ADMIN_ROLE_ID = 5
 ACTIVE = "active"
@@ -73,7 +65,6 @@ class Act(StrEnum):
     CREATE = "create"
     UPDATE = "update"
     NO_CHANGE = "no_change"
-    DEPLOY_KEY = "deploy_key"
     REFUSED = "refused"
 
 
@@ -114,16 +105,6 @@ class Step:
     ruleset_id: Optional[int] = None
 
 
-@dataclass(frozen=True)
-class DocsState:
-    """docs ブランチの保護の前提。`workflow` は docs-branch.yml の本文（無ければ None）。`key_ids` は同じ題のデプロイキーの id。"""
-
-    workflow: Optional[str]
-    key_ids: tuple[int, ...] = ()
-    key_writable: bool = False
-    secret: bool = False
-
-
 # ── 設定 → 欲しい ruleset ──
 
 
@@ -161,12 +142,6 @@ def tag_pattern(strategy: Strategy) -> Optional[str]:
     while "**" in shape:
         shape = shape.replace("**", "*")
     return TAGS + shape
-
-
-def docs_ruleset() -> Want:
-    rules = ({"type": "creation"}, {"type": "update"}, {"type": "deletion"}, {"type": "non_fast_forward"})
-    bypass = ({"actor_id": None, "actor_type": "DeployKey", "bypass_mode": "always"},)
-    return Want(DOCS_RULESET, "branch", (DOCS_REF,), rules, bypass)
 
 
 # ── 必須のチェック ──
@@ -209,14 +184,12 @@ def required_checks(project: Mapping[str, Any], workflows: Mapping[str, str]) ->
     return declared if declared else workflow_checks(workflows)
 
 
-def wanted(strategy: Strategy, project: Mapping[str, Any], workflows: Mapping[str, str], docs: bool) -> list[Want]:
-    """設定から組んだ ruleset の並び（本番・タグ・docs）。"""
+def wanted(strategy: Strategy, project: Mapping[str, Any], workflows: Mapping[str, str]) -> list[Want]:
+    """設定から組んだ ruleset の並び（本番・タグ）。"""
     out = [production_ruleset(strategy, required_checks(project, workflows))]
     pattern = tag_pattern(strategy)
     if pattern is not None:
         out.append(Want(TAG_RULESET, "tag", (pattern,), ({"type": "update"}, {"type": "deletion"})))
-    if docs:
-        out.append(docs_ruleset())
     return out
 
 
@@ -302,29 +275,9 @@ def _ruleset_step(want: Want, have: Optional[Mapping[str, Any]]) -> Step:
     return ruleset_fix(want, have)
 
 
-def _docs_steps(state: DocsState, have: Optional[Mapping[str, Any]], want: Want) -> list[Step]:
-    """docs の ruleset の前に、デプロイキーと secret をそろえる手を置く。workflow がキーで push しなければ止める。"""
-    if state.workflow is None or DOCS_SECRET not in state.workflow:
-        reason = f"{DOCS_WORKFLOW} が secret {DOCS_SECRET} のキーで push しない。CI が push できなくなるので ruleset を作らない"
-        return [Step(Act.REFUSED, DOCS_RULESET, (reason,))]
-    steps = []
-    if not (state.key_ids and state.key_writable and state.secret):
-        made = f"書き込み権限のデプロイキー「{DOCS_KEY_TITLE}」を作り、秘密キーを secret {DOCS_SECRET} へ置く"
-        dropped = [f"同じ題の古いデプロイキー {i} を消す" for i in state.key_ids]
-        steps.append(Step(Act.DEPLOY_KEY, DOCS_KEY_TITLE, (made, *dropped), {"title": DOCS_KEY_TITLE, "drop": list(state.key_ids)}))
-    steps.append(_ruleset_step(want, have))
-    return steps
-
-
-def protect_steps(wants: list[Want], existing: Mapping[str, Mapping[str, Any]], docs: Optional[DocsState] = None) -> list[Step]:
+def protect_steps(wants: list[Want], existing: Mapping[str, Mapping[str, Any]]) -> list[Step]:
     """欲しい ruleset と、名前 → 今の ruleset（GET の応答）から計画を組む。名前の合わない今の ruleset には触れない。"""
-    steps: list[Step] = []
-    for want in wants:
-        if want.name == DOCS_RULESET:
-            steps += _docs_steps(docs if docs is not None else DocsState(None), existing.get(want.name), want)
-        else:
-            steps.append(_ruleset_step(want, existing.get(want.name)))
-    return steps
+    return [_ruleset_step(want, existing.get(want.name)) for want in wants]
 
 
 def steps_digest(steps: list[Step]) -> str:

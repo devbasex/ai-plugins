@@ -27,7 +27,7 @@ NDF を初めて入れるときに、マシンに用意しておくツールの�
 | codex（Codex CLI） | cross-review・cross-refactoring の既定のレビュー役、`external-ai` | 0.122.0 | `npm install -g @openai/codex` の後に `codex login` |
 | kiro-cli | cross-review・cross-refactoring の既定のレビュー役、`external-ai` | 記載なし（2.18.0・2.24.1 で確かめた） | 認証は `kiro-cli whoami` で確かめる |
 | agy（Antigravity CLI） | cross-review で名指ししたときのレビュー役（`--include agy`） | 記載なし | 認証は `agy models` で確かめる |
-| gws（Google Workspace CLI） | Google Drive・Docs・Slides への書き出しと読み込み（`/ndf:google-workspace`） | 記載なし | `npm install -g @googleworkspace/cli`。同意を取って NDF が入れることもある |
+| gws（Google Workspace CLI） | Google Drive・Docs・Slides への書き出しと読み込み（`document-systems` の Skill の `references/google-workspace.md`） | 記載なし | `npm install -g @googleworkspace/cli`。同意を取って NDF が入れることもある |
 | node・npm | gws と codex の導入、リリースの形「スライド」（pptx の生成） | 記載なし | — |
 | docker（compose を含む） | worktree ごとのテストの環境（`ndf worktree testenv`）、`ndf run` の検査がリポジトリの compose の環境を使うとき（Issue ごとに `COMPOSE_PROJECT_NAME` を分け、終わったら消す）、`chrome-cdp` の中継 | 記載なし | `NDF_DOCKER_COMMAND` で別のコマンドに替えられる |
 | aws（AWS CLI） | Agent Wrapper のアカウントを Bedrock で使うとき | 記載なし | — |
@@ -81,14 +81,9 @@ ndf project protect --digest <ハッシュ>  # 差分を見て承認したら、
 | --- | --- | --- |
 | `protect <本番ブランチ>` | いつも | 削除と強制 push の禁止・PR 必須・必須のチェック・`merge.method` が `merge-queue` なら merge queue（`strict` なら最新の要求） |
 | `protect release tags` | `release.tag` があるとき | その形のタグの更新と削除の禁止 |
-| `protect docs` | `.github/workflows/docs-branch.yml` があるとき | `docs` ブランチの push の禁止。書き込み権限のデプロイキーを作り、秘密キーを Actions の secret `DOCS_DEPLOY_KEY` へ置く |
 
-- 打つ人（`gh auth login` のアカウント）は、リポジトリの admin の権限を持っている必要がある（ruleset とデプロイキーを作るため）
-- **組織の設定で断られうるもの: デプロイキー。** 組織がリポジトリのデプロイキーを許していない（組織の設定
-  `deploy_keys_enabled_for_repositories` が `false`）と、`protect docs` の手でキーの作成が 422 で断られて止まる（devbasex がこの設定）。
-  本番ブランチとタグの ruleset はその前に作られている。確かめ方は `gh api orgs/<組織> --jq .deploy_keys_enabled_for_repositories`
-- そのときの代わり: 組織の owner に、組織の設定でデプロイキーを許してもらってから `ndf project protect` をもう一度実行する。許せない間は
-  `docs` ブランチの保護だけが無い状態になる。secret `DOCS_DEPLOY_KEY` が無いので、CI は `GITHUB_TOKEN` で `docs` へ push を続ける
+- 打つ人（`gh auth login` のアカウント）は、リポジトリの admin の権限を持っている必要がある（ruleset を作るため）
+- 組み立てた文書の `docs` ブランチは守らない。main から CI が作り直す生成物の保存先で、SSOT の断片は本番ブランチの保護で守られている
 
 ## ant の入れ方
 

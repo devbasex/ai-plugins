@@ -1,27 +1,16 @@
----
-name: deploy
-description: "Create a deploy PR to an environment branch such as qa/staging. 明示指示のみで実行する。Use when deploying to an environment branch（qaに上げる・stagingへデプロイ）."
-argument-hint: "環境ブランチ名 (例: qa/staging, release/v2)"
-disable-model-invocation: true
-allowed-tools:
-  - Bash
-  - Read
----
+# 環境ブランチへデプロイの PR を出す
 
-# 環境デプロイPR作成コマンド
+**利用者が明示して頼んだときだけ行う**（例: 「qa/staging へ上げて」）。現在のfeatureブランチを指定した環境ブランチへデプロイするためのPRを作成する。`{feature}_to_{env}` という命名のdeployブランチを作成し、最新のベースブランチをマージしてから環境ブランチへPRを出す。
 
-現在のfeatureブランチを指定した環境ブランチへデプロイするためのPRを作成する。`{feature}_to_{env}` という命名のdeployブランチを作成し、最新のベースブランチをマージしてから環境ブランチへPRを出す。
+以降の `ENV_BRANCH` は、頼まれた文から取った環境ブランチ名（例: `qa/staging`）である。
 
-## 使用方法
-
-```
-/ndf:deploy qa/staging
-/ndf:deploy release/v2
+```bash
+ENV_BRANCH="<環境ブランチ名>"
 ```
 
-## cherry-pick-pr との使い分け
+## cherry-pick との使い分け
 
-| 観点 | cherry-pick-pr | deploy |
+| 観点 | cherry-pick（[cherry-pick.md](cherry-pick.md)） | deploy |
 |---|---|---|
 | 適用範囲 | featureブランチの**一部コミット**を選択 | featureブランチ**全体**を適用 |
 | ブランチ戦略 | 環境ブランチから短命ブランチ派生 | featureブランチから deploy ブランチ派生 |
@@ -67,14 +56,14 @@ CURRENT_BRANCH=$(git branch --show-current)
 ```bash
 FEATURE_BRANCH=$(git branch --show-current)
 # 環境名を抽出: "qa/staging" → "staging", "release/v2" → "v2"
-ENV_SUFFIX=$(echo "$ARGUMENTS" | sed 's|.*/||')
+ENV_SUFFIX=$(echo "$ENV_BRANCH" | sed 's|.*/||')
 DEPLOY_BRANCH="${FEATURE_BRANCH}_to_${ENV_SUFFIX}"
 ```
 
 ### 3. 既存PRチェック
 
 ```bash
-EXISTING_PR=$(gh pr list --head "$DEPLOY_BRANCH" --base "$ARGUMENTS" \
+EXISTING_PR=$(gh pr list --head "$DEPLOY_BRANCH" --base "$ENV_BRANCH" \
   --json number,url --jq '.[0].url // empty')
 if [[ -n "$EXISTING_PR" ]]; then
   # 再デプロイ: PR は作り直さず、featureブランチと起点ブランチを deployブランチへマージして push する
@@ -129,8 +118,8 @@ git merge "origin/$dev_base" --no-edit || {
 
 ```bash
 git push -u origin "$DEPLOY_BRANCH"
-gh pr create --base "$ARGUMENTS" --head "$DEPLOY_BRANCH" \
-  --title "$DEPLOY_BRANCH → $ARGUMENTS" \
+gh pr create --base "$ENV_BRANCH" --head "$DEPLOY_BRANCH" \
+  --title "$DEPLOY_BRANCH → $ENV_BRANCH" \
   --body "$(cat <<EOF
 ## Summary
 - 環境デプロイ用PR
@@ -138,7 +127,7 @@ gh pr create --base "$ARGUMENTS" --head "$DEPLOY_BRANCH" \
 - ベースブランチマージ済み
 
 ## Test plan
-- [ ] $ARGUMENTS 環境で動作確認
+- [ ] $ENV_BRANCH 環境で動作確認
 
 <!-- I want to review in Japanese. -->
 EOF
@@ -156,9 +145,9 @@ git checkout "$FEATURE_BRANCH"
 - ベースブランチからの実行は禁止
 - ベースブランチのマージで conflict が出た場合、deployブランチを削除して戻る（featureブランチ側を先に同期すべき）
 - deployブランチは PR マージ後に削除してよい
-- 環境ブランチへの再デプロイは、この Skill を呼び直すと同じ deployブランチへ push され、PRが更新される（手順 3）
+- 環境ブランチへの再デプロイは、この手順をもう一度行うと同じ deployブランチへ push され、PRが更新される（手順 3）
 
 ## 関連
 
-- `/ndf:cherry-pick-pr` — 一部コミットだけを環境に届ける場合とブランチ運用戦略の原則
-- `/ndf:merged` — featureブランチにベースブランチをマージする / マージ後のブランチ整理
+- [cherry-pick.md](cherry-pick.md) — 一部コミットだけを環境に届ける場合
+- `worktree` の「マージの後に片付ける」 — featureブランチにベースブランチをマージする / マージ後のブランチ整理

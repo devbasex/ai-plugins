@@ -100,7 +100,7 @@
 | 用語集の設定 | プロジェクトの用語集の保存先・形式・チェックの対象を持つファイル | `.ndf/glossary.json` | [glossary-format.md](../../requirements-design/references/glossary-format.md) |
 | 要求仕様書 | Issue の報告をもとに今の姿と根本原因を調べ、要求と受け入れ条件を書く要求の正のファイル。Issue と 1 対 1 で、Issue の本文へは写さない | `issues/<番号>/requirements.md` | [requirements-design](../../requirements-design/SKILL.md) の手順 7 |
 | まとめ用の Issue | 同じ要求仕様書で扱う Issue が複数あるときに起票し、本文の 1 行目 `まとめ: #<番号> …` で元の Issue を結ぶ Issue。要求仕様書はこの Issue にだけ作る | `まとめ:` の行 | [requirements-design](../../requirements-design/SKILL.md) の手順 7a |
-| 振り返り | 進め方で変えることを記録し、起票の取りこぼしを拾う工程 | `/ndf:retrospective` | [retrospective](../../retrospective/SKILL.md) |
+| 振り返り | 進め方で変えることを記録し、起票の取りこぼしを拾う工程 | `/ndf:backlog-refinement`（振り返りの参照） | [backlog-refinement の retrospective.md](../../backlog-refinement/references/retrospective.md) |
 
 ## 語を足すときの規則
 
