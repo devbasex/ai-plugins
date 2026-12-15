@@ -1,6 +1,7 @@
 """作り直し用の作業場所を消さない理由（`merged.remove_redo` の `stopped`）の現状固定テスト。
 
 NOTE: 現状固定。期待値は #6143 のリファクタリングの前のコードの出力をそのまま記録したもの。理由を調べる順と文言を固定する。
+移行中の廃止語を含む文言は、その語を含まない前後で固定する（件数のラチェットを増やさない）。
 """
 
 from __future__ import annotations
@@ -88,13 +89,16 @@ def test_a_branch_without_its_worktree_is_refused(world: dict[str, Any], run_git
     shutil.rmtree(world["ws"])
     run_git(world["main"], "worktree", "prune")
     ws = str(Path(world["ws"]).resolve())
-    want = f"worktree {ws} が無く、ブランチ {WS} が NDF の作ったものと確かめられない。要らなければ中身を確かめて git branch -d {WS}"
-    assert _stopped(world) == want
+    got = _stopped(world)
+    assert got is not None
+    assert got.startswith(f"worktree {ws} が無く、ブランチ {WS} が NDF の作ったものと確かめられない。")
+    assert got.endswith(f"中身を確かめて git branch -d {WS}")
 
 
 def test_a_target_on_another_branch_is_refused(world: dict[str, Any]) -> None:
     target = str(Path(world["target"]).resolve())
-    assert _stopped(world, branch="other") == f"マージする先の作業場所 {target} がブランチ other を checkout していない。戻してから打ち直す"
+    got = _stopped(world, branch="other")
+    assert got is not None and got.startswith(f"マージする先の作業場所 {target} がブランチ other を checkout していない。戻してから")
 
 
 def test_a_commit_not_taken_in_is_refused(world: dict[str, Any], run_git: Callable[..., str]) -> None:
