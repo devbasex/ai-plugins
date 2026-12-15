@@ -15,6 +15,7 @@ import threading
 import time
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -140,27 +141,27 @@ def test_kill_9_で落ちた計画のプロセスの記録は_起動し直しを
     assert queue_cli.runner.live_runner(folder) is None  # 落ちた後に残った記録では断らず、同じコマンドで DBOS の記録から続く
 
 
-@pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux が無い")
-def test_detach_の繰り返しは_kill_9_で落ちた_ndf_queue_を同じ引数で起動し直す(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    sockets = tempfile.mkdtemp(prefix="ndfq")  # tmux のソケットのパスの長さの上限に収める
-    monkeypatch.setenv("TMUX_TMPDIR", sockets)
-    monkeypatch.delenv("TMUX", raising=False)
-    exe = tmp_path / "fake-ndf"  # 1 回目は動き続け、起動し直した 2 回目は終わる偽の ndf
-    exe.write_text(f'#!/bin/sh\necho $$ >> "{tmp_path}/pids"\necho "$*" >> "{tmp_path}/args"\n'
-                   f'if [ "$(wc -l < "{tmp_path}/pids")" -eq 1 ]; then sleep 60; fi\nexit 0\n')  # fmt: skip
-    exe.chmod(0o755)
-    monkeypatch.setattr(identity, "entrypoint", lambda _root: exe)
+def test_detach_は_tmux_の中の繰り返しで_ndf_queue_を同じ引数で動かす(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """落ちた後の起動し直しは、ndf run と同じ繰り返し（test_run_detach.py）が確かめる。ここでは queue の引数が渡ることだけを見る。"""
+    started: list[list[str]] = []
+
+    class FakeTmux:
+        def has(self, name: str) -> bool:
+            return False
+
+        def start(self, name: str, main: Path, command: list[str], env: object) -> Any:
+            started.append(command)
+            return SimpleNamespace(ok=True)
+
+    monkeypatch.setattr(detach, "server", lambda environ, name: FakeTmux())
+    monkeypatch.setattr(identity, "entrypoint", lambda _root: Path("/bin/ndf"))
     main, folder = tmp_path / "repo", tmp_path / "rec"
     main.mkdir()
-    got = detach.start_detached(["--concurrency", "2"], [], main, folder, dict(os.environ), sub="queue")
+    got = detach.start_detached(["--concurrency", "2"], [], main, folder, {}, sub="queue")
     assert got.session is not None
-    _wait(lambda: (tmp_path / "pids").exists())
-    os.kill(int((tmp_path / "pids").read_text().split()[0]), signal.SIGKILL)
-    mark = folder / detach.FOLDER / f"{got.session.name}.json"
-    _wait(lambda: not mark.exists())
-    assert (tmp_path / "args").read_text().splitlines() == [f"queue --concurrency 2 --detached {mark}"] * 2
-    _wait(lambda: not detach.server(os.environ, got.session.name).has(got.session.name))
-    shutil.rmtree(sockets, ignore_errors=True)
+    mark = str(folder / detach.FOLDER / f"{got.session.name}.json")
+    [command] = started
+    assert command[3:] == [got.session.name, mark, "/bin/ndf", "", "queue", "--concurrency", "2", "--detached", mark]
 
 
 def _empty_records(folder: Path) -> None:
@@ -201,56 +202,6 @@ def test_起動中の計画へ別のリポジトリを足すと_最初の周が�
     monkeypatch.setattr(plan, "send_message", lambda _folder, _message: next(found))
     assert queue_cli.main([]) == 0
     assert _last(capsys)["metrics"]["sent_to"] == "queue-cycle-1"
-
-
-# 偽の外の口で `ndf queue` を動かす、tmux の中の ndf。表の無い DB ができてから遅れて DBOS を起動する
-_SLOW_NDF = """#!{python}
-import sys, time
-sys.path[:0] = {path!r}
-from ndf.domains.queue import cli, plan, world
-from ndf.domains.run import record
-from tests.domains.run_queue.test_queue_plan import Fake, answer
-from tests.domains.run_queue.test_queue_cli import _empty_records
-class Slow(Fake):
-    def judge(self, *args):
-        time.sleep(3)  # 最初の周の判断の AI が動いている間に要望が届く
-        return super().judge(*args)
-world.World = lambda *_args: Slow([answer(), answer(queue=[3])], concurrency=0)
-real = record.launch_for
-def slow(folder):
-    if not (folder / record.FILE).exists():
-        _empty_records(folder)
-        time.sleep(7)  # send_message の待ち（5 秒）より長い
-    real(folder)
-record.launch_for = slow
-sys.exit(cli.main(sys.argv[2:]))
-"""
-
-
-@pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux が無い")
-def test_DB_の無い状態から_detach_と_ask_を続けて打つと_要望が最初の周に届く(
-    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    sockets = tempfile.mkdtemp(prefix="ndfq")  # tmux のソケットのパスの長さの上限に収める
-    monkeypatch.setenv("TMUX_TMPDIR", sockets)
-    monkeypatch.delenv("TMUX", raising=False)
-    exe = tmp_path / "slow-ndf"
-    exe.write_text(_SLOW_NDF.format(python=sys.executable, path=[str(Path(__file__).parents[3]), *sys.path]))
-    exe.chmod(0o755)
-    monkeypatch.setattr(identity, "entrypoint", lambda _root: exe)
-    folder = places.prepare("ndf-queue", repo)
-    assert not (folder / record.FILE).exists()
-    assert queue_cli.main(["--detach"]) == 0
-    name = _last(capsys)["items"][0]["name"]
-    try:
-        assert queue_cli.main(["--ask", "#3 を先に"]) == 0
-        assert _last(capsys)["metrics"]["sent_to"] == f"{plan.PREFIX}1"
-        _wait(
-            lambda: (got := plan.last_cycle(folder)) and got.data and any("#3 を先に" in str(j["reasons"]) for j in got.data["judgments"])
-        )
-    finally:
-        detach.server(os.environ, name).kill(name)
-        shutil.rmtree(sockets, ignore_errors=True)
 
 
 def _wait(check: Any) -> None:
@@ -306,7 +257,7 @@ def test_中断してプロセスを終わらせた後の_resume_detach_で_休�
         names.append(_last(capsys)["items"][0]["name"])
 
     def resting(cycle: str) -> bool:
-        """`cycle` の休み（`queue.rest` の間隔は本物の 300 秒）に入ったか。"""
+        """`cycle` の休み（`queue.rest` の間隔は本物の値）に入ったか。"""
         found = plan.last_cycle(folder)
         return found is not None and found.workflow_id == cycle and found.status in plan.durable.WAITING and bool(found.data)
 

@@ -76,6 +76,20 @@ def test_a_failure_of_the_parser_is_work(monkeypatch):
     assert relay_busy.task_kind("shell", "ndf lanes wait p", PARAMS) == "work"
 
 
+@pytest.mark.parametrize(
+    "command, expected",
+    [
+        ("ndf queue --wait --after 12", "monitor"),
+        ("ndf queue --wait", "monitor"),
+        ("ndf queue 6136", "work"),
+        ("ndf queue --status", "work"),
+    ],
+)
+def test_the_queue_wait_of_the_contract_is_a_monitor(command, expected):
+    # #6136: オーガナイザーが張る queue の待ちは監視なので、張ったままでも切りどころで切り替えられる
+    assert relay_busy.task_kind("shell", command, relay_busy.table_params()) == expected
+
+
 def _task(kind: str, command: str) -> dict:
     return {"type": kind, "command": command}
 

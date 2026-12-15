@@ -352,6 +352,28 @@ def test_5215_6_nothing_fetched_tries_the_environment_name_before_the_pin(tmp_pa
     assert shown.count(wrapper_launch.FRESH_NONE_LINE.format(target="work1")) == 1
 
 
+def _broken_pin(state: Path) -> None:
+    accounts.pin_path(state).parent.mkdir(parents=True, exist_ok=True)
+    accounts.pin_path(state).write_text("{", encoding="utf-8")
+
+
+def test_6177_a_broken_pin_with_a_usable_environment_name_starts_only_that_name(tmp_path):
+    """現状固定（#6177 の _initial）: 指定が壊れていても環境変数の名前が使えれば止めず、その名前だけを明示にする。"""
+    register(tmp_path, "work1", "work2")
+    ended, spawn, w, shown = _run(tmp_path, [FakeChild([], 0)], FakeFresh(), {"NDF_CLAUDE_ACCOUNT": "work1"}, prepare=_broken_pin)
+    assert _envs(spawn) == ["work1"] and ended.cause == ""
+    row = _choice(w)
+    assert (row["order"], row["unknown"], row["fallback"]) == (["work1"], ["work1", "work2"], None)
+    assert shown.count(wrapper_launch.FRESH_NONE_LINE.format(target="work1")) == 1
+
+
+def test_6177_a_broken_pin_without_an_environment_name_stops(tmp_path):
+    """現状固定（#6177 の _initial）: 指定が壊れていて環境変数の名前も無ければ、指定の読めなさで止める。"""
+    register(tmp_path, "work1", "work2")
+    with pytest.raises(accounts.AccountError, match="アカウントの指定を読めない"):
+        _run(tmp_path, [FakeChild([], 0)], FakeFresh(), prepare=_broken_pin)
+
+
 def test_5215_6_10_nothing_fetched_with_metered_env_tries_the_pinned_oauth_first(tmp_path):
     register(tmp_path, "work1", "work2")
     environ = {"NDF_SUPERVISE_CLAUDE_FALLBACK": BEDROCK_DECL, "NDF_CLAUDE_ACCOUNT": reg.METERED}

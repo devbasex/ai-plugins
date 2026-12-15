@@ -1,4 +1,4 @@
-"""引継ぎ文書を確かめる口と、テンプレートに無いセクションを退避する口（N8a・#1785・#1835）。
+"""引継ぎ文書を確かめる口・一覧する口と、テンプレートに無いセクションを退避する口（N8a・#1785・#1835・#6136）。
 
 本文に書いたパスは、リポジトリの根からの相対パス（絶対パスはそのまま）で実在を確かめる。退避は退避先を先に
 書き、書けてから本体を書き換える（退避先を書けなければ本体を変えない）。
@@ -7,9 +7,13 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from ndf.contracts import limits as limits_mod
 from ndf.domains.records import handoff_decide as hd
+
+# 退避先（`<名>-history.md`）の名の末尾。一覧に出さない
+HISTORY_SUFFIX = "-history.md"
 
 
 def body_limits() -> hd.Limits:
@@ -26,6 +30,32 @@ def check_file(path: Path, root: Path, limits: hd.Limits) -> hd.CheckReport:
         return (target if target.is_absolute() else root / target).exists()
 
     return hd.check_body(text, present, limits)
+
+
+def list_memos(folder: Path) -> list[dict[str, Any]]:
+    """保存先の直下の生きている文書の名・目的・最後の更新・状態・関係する Issue・中継の wrapper。
+
+    直下の `*.md` だけを読む（終わった文書を移す `done/` の下は読まない）。退避先（`<名>-history.md`）と、頭書きの状態が
+    終わった（`done`）文書は出さない。頭書きの無い文書も名だけで並べ、欠けた値は None にする（`check` が欠けを指摘する）。名の順に並べる。
+    """
+    if not folder.is_dir():
+        return []
+    out: list[dict[str, Any]] = []
+    for path in sorted(folder.glob("*.md")):
+        if not path.is_file() or path.name.endswith(HISTORY_SUFFIX):
+            continue
+        head = hd.parse_head(path.read_text(encoding="utf-8")).values
+        if head.get("status") == hd.DONE:
+            continue
+        out.append({"name": path.name} | {key: _value(key, head.get(key)) for key in hd.HEAD_KEYS})
+    return out
+
+
+def _value(key: str, value: Any) -> Any:
+    """一覧に載せる頭書きの値。並びの項目（`issues`）は並びだけを、ほかは文字にする（YAML が時刻として読んだ値も文字に戻す）。無ければ None。"""
+    if hd.HEAD_KEYS[key] is list:
+        return value if isinstance(value, list) else None
+    return None if value is None or value == "" else str(value)
 
 
 def trim_file(path: Path, history: Path) -> list[str]:

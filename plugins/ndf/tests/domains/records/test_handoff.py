@@ -1,4 +1,4 @@
-"""引継ぎ文書の大きさ（#1785）と、書いたパスの実在（#1835）と、見出しの頭・必須・順（#3843）。"""
+"""引継ぎ文書の大きさ（#1785）と、書いたパスの実在（#1835）と、見出しの頭・必須・順（#3843）と、頭書き・状態の写し・一覧（#6136）。"""
 
 from __future__ import annotations
 
@@ -10,13 +10,17 @@ from ndf.domains.records import handoff
 from ndf.domains.records import handoff_decide as hd
 
 LIMITS = hd.Limits(max_lines=40, max_bytes=2000)
+FRONT = (
+    "---\npurpose: ai-plugins の queue を見守るオーガナイザー\nwrapper: ndf relay organizer\n"
+    "written_at: 2026-12-15T10:00+09:00\nstatus: active\nissues: [6136]\n---\n"
+)
 BODY = (
-    "# 引継ぎ\n\n## 進め方（利用者の指示）\n\n- pace: auto\n\n## 課題の順\n\n- #1\n\n"
-    "## 現在地\n\n`docs/a.md` を作成済み。\n\n## 次にやること\n\n- 続ける\n\n## 次に実行するコマンド\n\n- 続きから\n"
+    "# 引継ぎ\n\n## 利用者の指示と決定の経緯\n\n- pace: auto\n\n"
+    "## 次にやること\n\n`docs/a.md` を作成済み。続ける\n\n## 次に実行するコマンド\n\n- 続きから\n"
 )
 FULL = (
-    "## 進め方（利用者の指示）\n\n- a\n\n## 課題の順\n\n- b\n\n## 現在地\n\n- c\n\n## 次にやること\n\n- d\n\n"
-    "## 今の会話の進み\n\n- e\n\n## 運用の知見\n\n- f\n\n## 次に実行するコマンド\n\n- g\n"
+    "## 利用者の指示と決定の経緯\n\n- a\n\n## 次にやること\n\n- d\n\n## 会話の中の約束\n\n- b\n\n"
+    "## 運用の知見\n\n- f\n\n## 状態の読み方\n\n- ndf queue --status を読む\n\n## 次に実行するコマンド\n\n- g\n"
 )
 
 
@@ -30,18 +34,20 @@ def _swap(text: str, a: str, b: str) -> str:
 
 
 def _dated(text: str) -> str:
-    """`## 現在地` と `## 次にやること` の見出しへ日付を付けた本文。"""
-    return text.replace("## 現在地\n", "## 現在地（2026-11-19）\n").replace("## 次にやること\n", "## 次にやること 2026-11-19\n")
+    """`## 利用者の指示と決定の経緯` と `## 次にやること` の見出しへ日付を付けた本文。"""
+    return text.replace("## 利用者の指示と決定の経緯\n", "## 利用者の指示と決定の経緯（2026-11-19）\n").replace(
+        "## 次にやること\n", "## 次にやること 2026-11-19\n"
+    )
 
 
 def test_check_body_passes_template_sections_with_existing_paths() -> None:
-    got = hd.check_body(BODY, lambda p: True, LIMITS)
-    assert got.passed and got.lines == len(BODY.splitlines())
+    got = hd.check_body(FRONT + BODY, lambda p: True, LIMITS)
+    assert got.passed and got.lines == len((FRONT + BODY).splitlines())
 
 
 def test_check_body_reports_missing_paths_and_unknown_sections() -> None:
     text = BODY + "\n## セッション 95 の記録\n\n- 古い\n"
-    got = hd.check_body(text, lambda p: False, LIMITS)
+    got = hd.check_body(FRONT + text, lambda p: False, LIMITS)
     assert not got.passed
     assert got.missing_paths == ["docs/a.md"]
     assert got.violations == ["テンプレートに無いセクション: セッション 95 の記録"]
@@ -49,7 +55,7 @@ def test_check_body_reports_missing_paths_and_unknown_sections() -> None:
 
 def test_check_body_reports_lines_and_bytes_over_the_limits() -> None:
     text = BODY + "\n".join("x" * 200 for _ in range(40)) + "\n"
-    got = hd.check_body(text, lambda p: True, LIMITS)
+    got = hd.check_body(FRONT + text, lambda p: True, LIMITS)
     assert any("行数" in v for v in got.violations) and any("バイト数" in v for v in got.violations)
 
 
@@ -66,8 +72,8 @@ def test_path_candidates_come_only_from_lines_that_say_created() -> None:
 def test_absolute_paths_are_candidates_and_missing_ones_fail(tmp_path: Path) -> None:
     gone = tmp_path / "none.md"
     assert hd.path_candidates(f"`{gone}` `/` を作成済み") == [str(gone)]
-    report = handoff.check_file(_write(tmp_path / "h.md", f"## 現在地\n\n`{gone}` を作成済み。\n"), tmp_path, LIMITS)
-    assert "必須のセクションが無い: 課題の順" in report.violations
+    report = handoff.check_file(_write(tmp_path / "h.md", f"## 次にやること\n\n`{gone}` を作成済み。\n"), tmp_path, LIMITS)
+    assert "必須のセクションが無い: 利用者の指示と決定の経緯" in report.violations
     assert report.missing_paths == [str(gone)]
 
 
@@ -86,13 +92,13 @@ def test_trim_keeps_only_template_sections_and_ignores_fenced_headings() -> None
 @pytest.mark.parametrize(
     ("heading", "name"),
     [
-        ("現在地", "現在地"),
-        ("現在地（2026-11-19）", "現在地"),
+        ("次にやること", "次にやること"),
+        ("次にやること（2026-11-19）", "次にやること"),
         ("次にやること 2026-11-19", "次にやること"),
-        ("進め方（利用者の指示）（11-19）", "進め方（利用者の指示）"),
-        ("現在地\u3000（全角の空白）", "現在地"),
-        ("現在地(x)", "現在地"),
-        ("現在地メモ", None),
+        ("利用者の指示と決定の経緯（11-19）", "利用者の指示と決定の経緯"),
+        ("次にやること\u3000（全角の空白）", "次にやること"),
+        ("次にやること(x)", "次にやること"),
+        ("次にやることメモ", None),
         ("前の会話の進み", None),
         ("セッション 95 の記録", None),
     ],
@@ -110,18 +116,18 @@ def test_section_of_maps_every_template_name_to_itself(name: str) -> None:
     ("heading", "name"),
     [
         ("", None),
-        ("現在", None),
+        ("次にやる", None),
         ("次に", None),
-        ("進め方", None),
-        ("現在地 ", "現在地"),
-        ("現在地\t", "現在地"),
-        ("現在地（", "現在地"),
-        ("現在地(", "現在地"),
-        ("現在地）", None),
-        ("現在地-x", None),
-        ("現在地:", None),
+        ("利用者の指示", None),
+        ("次にやること ", "次にやること"),
+        ("次にやること\t", "次にやること"),
+        ("次にやること（", "次にやること"),
+        ("次にやること(", "次にやること"),
+        ("次にやること）", None),
+        ("次にやること-x", None),
+        ("次にやること:", None),
         ("次に実行するコマンド（続き）", "次に実行するコマンド"),
-        (" 現在地", None),
+        (" 次にやること", None),
     ],
 )
 def test_section_of_boundaries_of_the_exact_and_head_match(heading: str, name: str | None) -> None:
@@ -133,39 +139,39 @@ def test_required_sections_are_a_template_subsequence() -> None:
 
 
 def test_check_body_passes_the_full_template_and_dated_headings_without_the_optional_ones() -> None:
-    assert hd.check_body(FULL, lambda p: True, LIMITS).passed
-    lean = _without(_without(FULL, "今の会話の進み"), "運用の知見")
-    dated = lean.replace("## 現在地\n", "## 現在地（2026-11-19）\n").replace("## 次にやること\n", "## 次にやること 2026-11-19\n")
-    got = hd.check_body(dated, lambda p: True, LIMITS)
+    assert hd.check_body(FRONT + FULL, lambda p: True, LIMITS).passed
+    lean = _without(_without(_without(FULL, "会話の中の約束"), "運用の知見"), "状態の読み方")
+    dated = _dated(lean)
+    got = hd.check_body(FRONT + dated, lambda p: True, LIMITS)
     assert got.passed, got.violations
 
 
 @pytest.mark.parametrize("name", hd.REQUIRED_SECTIONS)
 def test_check_body_reports_each_missing_required_section(name: str) -> None:
-    got = hd.check_body(_without(FULL, name), lambda p: True, LIMITS)
+    got = hd.check_body(FRONT + _without(FULL, name), lambda p: True, LIMITS)
     assert got.violations == [f"必須のセクションが無い: {name}"]
 
 
 def test_check_body_reports_reversed_order_and_overlap_by_the_head() -> None:
-    got = hd.check_body(_swap(FULL, "課題の順", "現在地"), lambda p: True, LIMITS)
-    assert got.violations == ["セクションの順が逆: 課題の順 が 現在地 より前にある"]
-    twice = FULL.replace("## 次にやること\n", "## 現在地（2026-11-19）\n\n- 2 つ目\n\n## 次にやること\n")
-    assert hd.check_body(twice, lambda p: True, LIMITS).violations == ["セクションが重なる: 現在地"]
+    got = hd.check_body(FRONT + _swap(FULL, "利用者の指示と決定の経緯", "次にやること"), lambda p: True, LIMITS)
+    assert got.violations == ["セクションの順が逆: 利用者の指示と決定の経緯 が 次にやること より前にある"]
+    twice = FULL.replace("## 会話の中の約束\n", "## 次にやること（2026-11-19）\n\n- 2 つ目\n\n## 会話の中の約束\n")
+    assert hd.check_body(FRONT + twice, lambda p: True, LIMITS).violations == ["セクションが重なる: 次にやること"]
 
 
 def test_trim_keeps_dated_headings_and_moves_lookalikes() -> None:
     text = _dated(FULL)
     assert hd.trim(text) == (text, [])
-    kept, moved = hd.trim(text + "\n## 現在地メモ\n\n- x\n\n## 前の会話の進み\n\n- y\n")
-    assert [m.splitlines()[0] for m in moved] == ["## 現在地メモ", "## 前の会話の進み"]
-    assert hd.check_body(kept, lambda p: True, LIMITS).passed
+    kept, moved = hd.trim(text + "\n## 次にやることメモ\n\n- x\n\n## 前の会話の進み\n\n- y\n\n## 現在地\n\n- z\n")
+    assert [m.splitlines()[0] for m in moved] == ["## 次にやることメモ", "## 前の会話の進み", "## 現在地"]
+    assert hd.check_body(FRONT + kept, lambda p: True, LIMITS).passed
 
 
 def test_trim_file_writes_history_first_and_check_file_resolves_from_root(tmp_path: Path) -> None:
     (tmp_path / "docs").mkdir()
     (tmp_path / "docs" / "a.md").write_text("x", encoding="utf-8")
     doc = tmp_path / "handoff.md"
-    doc.write_text(BODY + "\n## 前の会話の進み\n\n- 退避する行\n", encoding="utf-8")
+    doc.write_text(FRONT + BODY + "\n## 前の会話の進み\n\n- 退避する行\n", encoding="utf-8")
     history = tmp_path / "hist" / "handoff-history.md"
     assert handoff.trim_file(doc, history) == ["## 前の会話の進み"]
     assert "退避する行" in history.read_text(encoding="utf-8") and "退避する行" not in doc.read_text(encoding="utf-8")
@@ -193,3 +199,47 @@ def test_trim_file_keeps_the_body_when_history_cannot_be_written(tmp_path: Path)
     with pytest.raises(OSError):
         handoff.trim_file(doc, blocker / "history.md")
     assert doc.read_text(encoding="utf-8") == text
+
+
+@pytest.mark.parametrize(
+    "heading", ["現在地", "課題の順", "流している Issue", "確かめ待ちの Issue", "バージョンの予定", "費用（12-15）", "待ち行列"]
+)
+def test_check_body_reports_a_section_that_copies_the_run_and_queue_state(heading: str) -> None:
+    # #6136: run・queue の状態は DBOS の記録と Issue の本文が持つ。写しのセクションは読むコマンドを添えて指摘する
+    got = hd.check_body(FRONT + FULL + f"\n## {heading}\n\n- #6088 実装中\n", lambda p: True, LIMITS)
+    assert len(got.violations) == 1
+    assert got.violations[0].startswith(f"run・queue の状態の写し: {heading}") and "ndf queue --status" in got.violations[0]
+
+
+def test_check_body_reports_a_missing_or_incomplete_head() -> None:
+    # #6136: 頭書きは目的・中継の wrapper・最後に書いた時刻・状態・関係する Issue を持つ
+    assert hd.check_body(FULL, lambda p: True, LIMITS).violations[0].startswith("頭書きが無いか読めない")
+    partial = "---\npurpose: ''\nwritten_at: 2026-12-15\nstatus: running\nissues: []\n---\n"
+    got = hd.check_body(partial + FULL, lambda p: True, LIMITS).violations
+    assert got == ["頭書きの項目が無い: purpose", "頭書きの項目が無い: wrapper", "頭書きの status が running: active か done にする"]
+
+
+def test_check_file_reads_the_head_from_the_front_matter(tmp_path: Path) -> None:
+    assert handoff.check_file(_write(tmp_path / "h.md", FRONT + FULL), tmp_path, LIMITS).passed
+    broken = handoff.check_file(_write(tmp_path / "b.md", "---\npurpose: [\n---\n" + FULL), tmp_path, LIMITS)
+    assert broken.violations[0].startswith("頭書きが無いか読めない")
+
+
+def test_list_memos_shows_live_memos_with_the_purpose_and_the_last_update(tmp_path: Path) -> None:
+    # #6136: 生きている文書だけを、目的・最後の更新とともに並べる。終わった文書・done/ の下・退避先は出さない
+    _write(tmp_path / "organizer-ai-plugins.md", FRONT + FULL)
+    _write(tmp_path / "organizer-ai-plugins-history.md", "## 前の会話の進み\n")
+    _write(tmp_path / "investigate-6088.md", FRONT.replace("status: active", "status: done") + FULL)
+    (tmp_path / "done").mkdir()
+    _write(tmp_path / "done" / "old.md", FRONT + FULL)
+    _write(tmp_path / "bare.md", FULL)
+    got = handoff.list_memos(tmp_path)
+    assert [m["name"] for m in got] == ["bare.md", "organizer-ai-plugins.md"]
+    assert got[0]["purpose"] is None and got[0]["written_at"] is None
+    live = got[1]
+    assert live["purpose"] == "ai-plugins の queue を見守るオーガナイザー" and live["status"] == "active"
+    assert live["written_at"].startswith("2026-12-15") and live["issues"] == [6136]
+
+
+def test_list_memos_without_the_folder_is_empty(tmp_path: Path) -> None:
+    assert handoff.list_memos(tmp_path / "none") == []

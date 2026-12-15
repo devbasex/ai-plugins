@@ -193,6 +193,26 @@ def test_scan_reads_index_head_and_digests(root: Path) -> None:
     assert plain["issues/issue-5-design.md"].sha256 is None and not plain["issues/issue-5-design.md"].in_head
 
 
+def test_scan_lists_old_files_missing_from_the_worktree(root: Path) -> None:
+    """現状固定（#6177 の scan）: worktree に無い旧い形のファイルは、HEAD のもの・ステージした追加の順に後ろへ並ぶ。
+    ステージした追加は `head` を渡したときだけ拾う。"""
+    _write(root, "issues/issue-5-design.md", "old\n")
+    _write(root, "issues/issue-7-design.md", "kept\n")
+    git_sandbox.sh(root, "add", "-A")
+    git_sandbox.sh(root, "commit", "-qm", "doc", identity=True)
+    (root / "issues/issue-5-design.md").unlink()
+    _write(root, "issues/issue-6-design.md", "staged\n")
+    git_sandbox.sh(root, "add", "issues/issue-6-design.md")
+    (root / "issues/issue-6-design.md").unlink()
+    got = issues_cmd.scan(root, head=_git(root, "rev-parse", "HEAD")).files
+    assert [(f.path, f.in_head, f.in_index, f.in_worktree) for f in got] == [
+        ("issues/issue-7-design.md", True, True, True),
+        ("issues/issue-5-design.md", True, True, False),
+        ("issues/issue-6-design.md", False, True, False),
+    ]
+    assert [f.path for f in issues_cmd.scan(root).files] == ["issues/issue-7-design.md"]
+
+
 def test_records_issues_check_runs_through_the_command(root: Path, monkeypatch: pytest.MonkeyPatch, capsys, last_result) -> None:
     _write(root, "issues/7/design.md")
     monkeypatch.setattr(issues_cmd, "repo_hub", lambda r: FakeHub("o/r", {7: "CLOSED"}))

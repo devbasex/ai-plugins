@@ -7,7 +7,8 @@
     ndf records docs html <ディレクトリ> --out <出力> [--include <パターン>]... [--title <題>] [--version <値>]
                           [--source-url <URL>] [--mermaid <コマンド>]   # 文書を目次と図つきの HTML のサイトにする（#6172）
     ndf records spec finalize --spec <F>... [--remove <設計>...] [--source-of <語>=<F>...] [-m <件名>]
-    ndf records handoff check <文書> [--trim --history <退避先>]
+    ndf records handoff check <文書> [--trim --history <退避先>]   # 頭書き・セクションの形・run と queue の状態の写し・大きさを確かめる
+    ndf records handoff list                       # 生きている引継ぎ文書（.ndf/handoff/ の直下）の目的・最後の更新を並べる
     ndf records usage stop                         # SubagentStop の hook の入力（標準入力）を使用量ログへ 1 行書く
     ndf records usage report --since <日付> --until <日付>   # JST の日付の期間の合計と閉じた課題の数
     ndf records mvv current --base <ブランチ> [--allow-mismatch]   # ベースブランチの承認済みの MVV を読み、本文をファイルに書く
@@ -51,7 +52,7 @@ from ndf.domains.records import (
     spec,
     usage,
 )
-from ndf.core import start_point
+from ndf.core import places, start_point
 from ndf.domains.records import doc_parts_decide as dpd
 from ndf.domains.records import doc_site_decide
 from ndf.domains.records import glossary_decide as gd
@@ -168,6 +169,15 @@ def _handoff(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     return result.result(TOOL, result.OK, "引継ぎ文書は通った", items, metrics)
 
 
+def _handoff_list(args: argparse.Namespace, root: Path) -> dict[str, Any]:
+    folder = root / places.relpath("ndf-handoff")
+    try:
+        memos = handoff.list_memos(folder)
+    except OSError as exc:
+        return result.stopped(TOOL, "precondition", f"引継ぎ文書を読めない: {exc}")
+    return result.result(TOOL, result.OK, f"生きている引継ぎ文書: {len(memos)} 本（{folder}）", memos)
+
+
 def _usage_stop(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     payload = _stdin_json()
     warnings: list[dict[str, Any]] = []
@@ -250,11 +260,13 @@ def _add_spec(sub: Any) -> None:
 
 
 def _add_handoff(sub: Any) -> None:
-    h = sub.add_parser("handoff").add_subparsers(dest="action", required=True).add_parser("check")
+    actions = sub.add_parser("handoff").add_subparsers(dest="action", required=True)
+    h = actions.add_parser("check")
     h.add_argument("path", type=Path)
     h.add_argument("--trim", action="store_true", help="テンプレートに無いセクションを退避先へ移してから確かめる")
     h.add_argument("--history", type=Path, default=None, help="退避先（--trim のとき要る）")
-    sub.choices["handoff"].set_defaults(handler=_handoff)
+    h.set_defaults(handler=_handoff)
+    actions.add_parser("list", help="生きている引継ぎ文書の目的・最後の更新を並べる").set_defaults(handler=_handoff_list)
 
 
 def _add_usage(sub: Any) -> None:

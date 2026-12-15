@@ -14,10 +14,15 @@ from ndf import identity
 from ndf.domains.relay.account_decide import Pick
 from ndf.domains.relay.signals import Background
 
-# 文脈の量が上限を超えたときに中継が子へ送る 1 行（#2595。hook の外でも判定の機会を作る）
+# 文脈の量が上限を超えたときに中継が子へ送る 1 行（#2595。hook の外でも判定の機会を作る）。引継ぎ文書は会話が持つものだけを書き、
+# run・queue の状態は写さず読むコマンドを書く（#6136）
 HANDOVER_PROMPT = (
-    "文脈の量が運用上限を超えたので、ラッパーが子を止めて起動し直した。"
-    f"引継ぎ文書をメインディレクトリの {identity.FIXED_WORDS['ndf_settings_dir']}/handoff の下に絶対パスで更新し、"
+    "文脈の量が運用上限を超えたので、ラッパーが子を止めて起動し直した。この会話の引継ぎ文書（会話ごとに 1 本。"
+    f"メインディレクトリの {identity.FIXED_WORDS['ndf_settings_dir']}/handoff の下）を絶対パスで書き継ぐ。"
+    "頭書きに目的・中継の wrapper・最後に書いた時刻・状態・関係する Issue を書き、"
+    "本文には利用者の指示と決定の経緯・次の段取り・会話の中の約束・運用の知見だけを書く。"
+    "run・queue の状態（流している Issue・バージョン・費用など）は写さず、ndf queue --status・ndf run --status で読むことと、"
+    "張り直す ndf queue --wait --after <番号> の行を書く。"
     "ndf records --cwd <メインディレクトリの絶対パス> handoff check <文書の絶対パス> で確かめ、"
     "保存と検査が通ったときだけ次のセグメントのブロック（ndf-next）を出してセグメントを終える。"
     "通らなければブロックを出さずに理由を伝える"
@@ -33,7 +38,10 @@ AUTH_RESUME_PROMPT = "認証の失敗でアカウントを替えた。中断し�
 # 見回りで替えた先の最初の入力に足す 1 行（子を止めると監視も終わるが、起動し直した会話はそれを知らない。#4049 の決定 9）
 MONITOR_RESUME = (
     "バックグラウンドの監視（ndf queue --wait・ndf ci watch・Monitor）は、アカウントの切り替えで終了した。"
-    "動かしていた監視を、打ったときと同じコマンドで始め直す"
+    "動かしていた監視を始め直す。ndf queue --wait は、最後に受け取った結果のどこまでを処理したかを会話の記録で確かめ、"
+    "処理していない変化だけを利用者へ報告してから、その結果の next を打つ（next が無ければ計画を回すプロセスが居ない）。"
+    "結果を受け取っていないか読めなければ、ndf queue --status で今の状態を読み、打ったときと同じコマンド（--after も同じ値）を打つ。"
+    "ほかの監視は、打ったときと同じコマンドを打つ"
 )
 # 止めるものも待つものも無い見回りの理由
 ACTIVE = "子が動いている"

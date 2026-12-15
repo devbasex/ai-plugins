@@ -1,0 +1,7 @@
+{
+  "path": "plugins/ndf/src/ndf/domains/relay/keep_cache.py",
+  "name": "remote-origin",
+  "kind": "not-a-violation",
+  "reason": "会話の記録の入力の行の鍵の名前 origin（入力の出どころ。#6180 の実測）。リモート名でない",
+  "count": 1
+}
