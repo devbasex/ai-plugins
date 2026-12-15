@@ -290,4 +290,4 @@ supervise の結果 `完了` は `成功`、`関門` は `承認ゲート`、そ
 
 - 課題: [#1856](https://github.com/devbasex/ai-plugins/issues/1856)
 - 設計 Pull Request: [#2021](https://github.com/devbasex/ai-plugins/pull/2021)、実装: [#2023](https://github.com/devbasex/ai-plugins/pull/2023)・[#2024](https://github.com/devbasex/ai-plugins/pull/2024)
-- [ndf-backlog-refinement-stage.md](ndf-backlog-refinement-stage.md)（棚卸しの工程）・[ndf-supervise-step-budgets.md](ndf-supervise-step-budgets.md)（ステップの上限の宣言）・[cross-refactoring-time-budget.md](cross-refactoring-time-budget.md)（配分テーブル）
+- [ndf-backlog-refinement-stage.md](ndf-backlog-refinement-stage.md)（棚卸しの工程）・[ndf-supervise-step-budgets.md](ndf-supervise-step-budgets.md)（ステップの上限の宣言）・cross-refactoring-time-budget.md（`docs/specifications/cross-refactoring-time-budget.md`。#6129 で消した。git の履歴にある）（配分テーブル）

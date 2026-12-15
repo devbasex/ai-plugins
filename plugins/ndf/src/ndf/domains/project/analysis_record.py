@@ -3,8 +3,8 @@
 記録は、判定（`check.judge`）が読む値だけを持つ: 形のバージョン・解析器のバージョン・入力のファイルのハッシュ・ブランチの構成・
 記録に対応する設定の指紋（`written_digest`）・書き出しの途中のマーカー（`pending`）。記録のディレクトリは、用意するとき（`core.places`）に中へ置く
 `.gitignore` で git から外す。旧い形のキーは、`analysis` の `written` 以外・`test_duration`・読み手の無い 5 項目（`UNREAD_ITEMS`。#4521）・
-`ci.workflows`・`ci.provider` である。課題の保存先の設定（`issues`）は、cross-review が残した指摘を起票するかを決めるのに読む
-（`crossreview.leftover.primary_of`。#3780）ので、解析は書かないが取り除かず、人の書いた値を残す。
+`ci.workflows`・`ci.provider` である。課題の保存先の設定（`issues`）は、課題の保存先を使う所（`core.tracker`）が読む
+ので、解析は書かないが取り除かず、人の書いた値を残す。
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ RECORD_VERSION = 1
 SCHEMA = contracts.schema_path("internal/project-analysis")
 # 項目の中の旧い形のキー（`<項目>.<キー>`）
 _OLD_IN_ITEMS = ("ci.workflows", "ci.provider")
-# 読み手が無いので解析が書くのをやめた項目（#4521）。`issues` は cross-review の起票が読むので含めない（#3780）
+# 読み手が無いので解析が書くのをやめた項目（#4521）。`issues` は課題の保存先を使う所が読むので含めない（#3780）
 UNREAD_ITEMS = ("languages", "services", "checks", "ndf_policies", "instructions")
 # 項目ごと消す旧い形のキー
 OLD_ITEMS = ("test_duration", *UNREAD_ITEMS)

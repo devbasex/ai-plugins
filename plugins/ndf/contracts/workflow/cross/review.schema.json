@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/cross/review.schema.json",
+  "title": "cross-review の相手役の回答",
+  "description": "PR の差分を読んだ相手役が返す指摘。指摘が無ければ findings は空",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["findings"],
+  "properties": {
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["severity", "path", "line", "body"],
+        "properties": {
+          "severity": {"type": "string", "enum": ["critical", "major", "minor"], "description": "重要度"},
+          "path": {"type": "string", "description": "場所のファイル（リポジトリの根からのパス）"},
+          "line": {"type": ["integer", "null"], "description": "場所の行。ファイル全体なら null"},
+          "body": {"type": "string", "description": "何が起きるか・どう直すか"}
+        }
+      }
+    }
+  }
+}

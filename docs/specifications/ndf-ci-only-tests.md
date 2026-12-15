@@ -333,9 +333,9 @@ GitHub Actions は、条件で飛ばしたジョブを成功として報告し�
 
 ## 関連リンク
 
-- [cross-refactoring-verify-and-final-gate.md](cross-refactoring-verify-and-final-gate.md): 最終ゲートと最終ゲート修正、CI の JUnit での見分け
+- cross-refactoring-verify-and-final-gate.md（`docs/specifications/cross-refactoring-verify-and-final-gate.md`。#6129 で消した。git の履歴にある）: 最終ゲートと最終ゲート修正、CI の JUnit での見分け
 - [ndf-ci-wait-superseded-failures-and-infra-wait.md](ndf-ci-wait-superseded-failures-and-infra-wait.md): マージの待ちのチェックの数え方と基盤待ち
-- [cross-review-no-test-declaration-sweep.md](cross-review-no-test-declaration-sweep.md): cross-review の最終スイープの指示
+- cross-review-no-test-declaration-sweep.md（`docs/specifications/cross-review-no-test-declaration-sweep.md`。#6129 で消した。git の履歴にある）: cross-review の最終スイープの指示
 - GitHub Docs: [Control jobs with conditions](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions) / [Events that trigger workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)
 - 課題: https://github.com/devbasex/ai-plugins/issues/3056
 - 課題: https://github.com/devbasex/ai-plugins/issues/4030（cross-review の修正担当。Pull Request https://github.com/devbasex/ai-plugins/pull/4033 ）

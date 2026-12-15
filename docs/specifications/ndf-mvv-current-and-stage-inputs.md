@@ -27,7 +27,7 @@ NDF は、プロジェクトの使命・目指す姿・判断で大切にする�
 | 担当への指示の項目 | [agent-layers.md](../../plugins/ndf/skills/development-workflow/references/agent-layers.md) |
 | リファクタリングでの使い方 | [cross-refactoring の SKILL.md](../../plugins/ndf/skills/cross-refactoring/SKILL.md) |
 | 根拠にした項目の書き方 | [decisions.md](../../plugins/ndf/skills/design/references/decisions.md) |
-| cross-review の中での MVV の扱い（指摘の基準・分類・根拠の記述の確認・終わり方・PR のコメント） | [cross-review-project-mvv.md](./cross-review-project-mvv.md) |
+| cross-review の中での MVV の扱い（指摘の基準・分類・根拠の記述の確認・終わり方・PR のコメント） | cross-review-project-mvv.md（`docs/specifications/cross-review-project-mvv.md`。#6129 で消した。git の履歴にある） |
 
 ## 用語
 
@@ -57,7 +57,7 @@ NDF は、プロジェクトの使命・目指す姿・判断で大切にする�
 
 含まないもの:
 
-- cross-review の中での MVV の扱い（[cross-review-project-mvv.md](./cross-review-project-mvv.md) ）
+- cross-review の中での MVV の扱い（cross-review-project-mvv.md（`docs/specifications/cross-review-project-mvv.md`。#6129 で消した。git の履歴にある） ）
 - 承認ゲートの直前の判定（`ndf records mvv gate`）。[ndf-design-ai-decisions-and-mvv-gate.md](./ndf-design-ai-decisions-and-mvv-gate.md) にある
 - 作業を始める前の確かめ（`ndf records preflight`）の状態の表。作業場所のファイルを見るもので、project-mvv.md にある
 
@@ -196,7 +196,7 @@ PR のブランチと MVV を読むブランチは、同じ 1 回の `git fetch`
 | 手順書に従って起動される担当（フェーズを受け持つ supervisor と、1 つの作業を行う worker） | 起動の指示の「MVV」の項目に 1 行で書く。supervisor は受け取った 1 行をそのまま worker へ渡す | コマンドが `stopped` なら指示を書かず、人へ戻す |
 | `ndf refactor run` の提案と計画の担当 | バージョンと 2 つのパス、全体を読んで判断の基準にする指示を、`run` が指示文に足す | 担当を起動せずに `precondition` で止まる |
 | `ndf refactor run` を使わず、担当を起動する AI がテンプレートから指示を作るリファクタリングの、提案と計画の担当 | テンプレートの `$RF_MVV` に、コマンドの結果から作った文を入れる | 指示を作らず、理由を報告する |
-| cross-review のレビュー担当と修正担当 | [cross-review-project-mvv.md](./cross-review-project-mvv.md) | 同左 |
+| cross-review のレビュー担当と修正担当 | cross-review-project-mvv.md（`docs/specifications/cross-review-project-mvv.md`。#6129 で消した。git の履歴にある） | 同左 |
 
 承認済みの MVV が無いとき、手順書に従う担当には `MVV: 無し（<状態>）` と書き、`ndf refactor run` は指示文に何も足さない。
 本文そのものは指示に書き写さず、パスだけを渡す。
@@ -301,7 +301,7 @@ PR のブランチと MVV を読むブランチは、同じ 1 回の `git fetch`
 `--allow-mismatch` が許すのは本文の不一致だけで、ほかの失敗では同じように止まる。
 
 `record_review` は、書けなければ `OSError`・`MvvError`・`InternalError` を呼び出し元へ返す。cross-review は、記録を書けなくても
-レビューの結果を変えない（[cross-review-project-mvv.md](./cross-review-project-mvv.md) ）。
+レビューの結果を変えない（cross-review-project-mvv.md（`docs/specifications/cross-review-project-mvv.md`。#6129 で消した。git の履歴にある） ）。
 
 ## セキュリティ
 
@@ -350,7 +350,7 @@ PR のブランチと MVV を読むブランチは、同じ 1 回の `git fetch`
 
 ## 関連リンク
 
-- cross-review の中での MVV の扱い: [cross-review-project-mvv.md](./cross-review-project-mvv.md)
+- cross-review の中での MVV の扱い: cross-review-project-mvv.md（`docs/specifications/cross-review-project-mvv.md`。#6129 で消した。git の履歴にある）
 - 承認ゲートの判定と、設計の判断の記録: [ndf-design-ai-decisions-and-mvv-gate.md](./ndf-design-ai-decisions-and-mvv-gate.md)
 - 内部の記録の形式のバージョン: [ndf-internal-data-versions.md](./ndf-internal-data-versions.md)
 - 要求（各工程が MVV に従って動き、従ったかを確かめ、反していれば修正担当に直させる）: https://github.com/devbasex/ai-plugins/issues/4076

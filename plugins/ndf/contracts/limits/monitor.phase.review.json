@@ -1,9 +1,8 @@
 {
-  "summary": "レビューの工程の監視の上限",
+  "summary": "相手役（読むだけの AI）1 回の監視の上限。cross-review のレビューと cross-refactoring の提案が使う",
   "seconds": 1200,
   "read_by": [
     "ndf.core.converge.participants",
-    "ndf.domains.crossrefactor.launch",
-    "ndf.domains.crossreview.fixer"
+    "ndf.domains.run.cross.seats"
   ]
 }

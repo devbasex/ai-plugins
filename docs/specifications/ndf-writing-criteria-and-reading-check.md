@@ -107,7 +107,7 @@ NDF は、AI が書いた文書（要求仕様書・設計書など）と質問�
 
 ### cross-review の指摘の基準 6
 
-指摘の基準 6 は「文書の想定した読み手に通じない文」である。重要度は、「判断や作業を誤らせる文」なら major、「読みにくいだけの文」なら minor とする。このうち、レビューの終了を妨げ、直す AI に渡るのは major だけである。直さないと何が起きるかを書いた 1 文（`impact`）の無い major の指摘を minor に下げる規則（[cross-review-impact-severity.md](cross-review-impact-severity.md)）も、ほかの基準と同じように働く。
+指摘の基準 6 は「文書の想定した読み手に通じない文」である。重要度は、「判断や作業を誤らせる文」なら major、「読みにくいだけの文」なら minor とする。このうち、レビューの終了を妨げ、直す AI に渡るのは major だけである。直さないと何が起きるかを書いた 1 文（`impact`）の無い major の指摘を minor に下げる規則（cross-review-impact-severity.md（`docs/specifications/cross-review-impact-severity.md`。#6129 で消した。git の履歴にある））も、ほかの基準と同じように働く。
 
 **2 ラウンド目以降で、比較元のラウンド（後述）があるときは、指摘の基準 6 を major にしてよい文を 2 つに限る。** 1 つは、前のラウンドまでに一度も全文がレビューされていないセクションの文である。もう 1 つは、比較元のラウンドの後に書き換わった文である。全文をレビューしたセクションは、cross-review が状態ファイルの `reviewed_sections` に記録している。
 
@@ -258,6 +258,6 @@ Codex のほうが重い重要度を付けた。この違いがほかの PR で�
 - [ndf-reading-check-before-approval-gate.md](ndf-reading-check-before-approval-gate.md) — 承認ゲートの承認資料と質問の文を、工程のステップで確かめる
 - [ndf-document-rebuild.md](ndf-document-rebuild.md) — 文書の組み直し（読み手役に読ませる手順を持つ Skill）
 - [ndf-development-document-roles.md](ndf-development-document-roles.md) — 開発の文書の役割と、読み手役に要点を言い直させるための質問
-- [cross-review-impact-severity.md](cross-review-impact-severity.md) — 指摘の重要度と `impact`
+- cross-review-impact-severity.md（`docs/specifications/cross-review-impact-severity.md`。#6129 で消した。git の履歴にある） — 指摘の重要度と `impact`
 - [ndf-relay-pending-question-guard.md](ndf-relay-pending-question-guard.md) — 質問を中継へ転送する hook `ask-forward`
 - [ndf-internal-data-versions.md](ndf-internal-data-versions.md) — 記録の行のバージョンと、新しい形を読んだときの扱い

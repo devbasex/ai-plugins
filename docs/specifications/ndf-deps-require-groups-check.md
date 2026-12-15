@@ -201,5 +201,5 @@ NDF_SUPERVISE_CLAUDE=/bin/true <psutil の無い python> plugins/ndf/scripts/pro
 - [`plugins/ndf/scripts/lib/deps.py`](https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf/scripts/lib/deps.py)
 - [`plugins/ndf/scripts/project_lib/mvv_llm.py`](https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf/scripts/project_lib/mvv_llm.py)
 - [ndf-deps-missing-exit-code.md](ndf-deps-missing-exit-code.md)（依存の欠けの終了コード 69）
-- [cross-refactoring-culprit-and-stop-revert.md](cross-refactoring-culprit-and-stop-revert.md)（構造チェックのファイル指定と、範囲テストで拾えない `require-groups` の違反）
+- cross-refactoring-culprit-and-stop-revert.md（`docs/specifications/cross-refactoring-culprit-and-stop-revert.md`。#6129 で消した。git の履歴にある）（構造チェックのファイル指定と、範囲テストで拾えない `require-groups` の違反）
 - 課題: #1455（関連 #1330・後続 #2235）

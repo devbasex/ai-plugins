@@ -134,7 +134,7 @@ class Limit(NamedTuple):
 def backoff(attempt: int) -> float:
     """GitHub が待ちの秒を示さないときの、`attempt` 回目（0 から）の待ちの秒（`interval × factor^attempt`、頭打ちあり）。
 
-    方針は cross-review の打ち直し（`throttle_decide.wait_before_retry`）と共有する `cross-review.secondary-rate-limit`。
+    方針は `cross-review.secondary-rate-limit`（11 系の cross-review の打ち直しと共有していた名前のまま）。
     """
     return routing.backoff(limits.policy("cross-review.secondary-rate-limit"), attempt, None, None)
 

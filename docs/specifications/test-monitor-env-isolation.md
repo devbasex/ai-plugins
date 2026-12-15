@@ -68,6 +68,6 @@
 
 - [issue #678](https://github.com/devbasex/ai-plugins/issues/678) — 上限を延ばしたシェルでテストが落ちる
 - [PR #797](https://github.com/devbasex/ai-plugins/pull/797) — 実装
-- [起動結果](cross-review-launch-outcome.md) — 監視の上限と起動結果の語彙
+- 起動結果（`docs/specifications/cross-review-launch-outcome.md`。#6129 で消した。git の履歴にある） — 監視の上限と起動結果の語彙
 - [共通の前提](../../conftest.py)
 - [根の設定ファイル](../../pytest.ini)

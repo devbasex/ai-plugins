@@ -96,17 +96,11 @@ ndf records mvv current --base <マージ先のブランチ>
 承認済みの MVV が無ければ、MVV と突き合わせずに作業を進める。設計の決定の根拠の行には `（MVV なし）` と書く。
 共通原則の「必ず人の承認が要る操作」は、MVV が無くても人の承認が要る。
 
-### レビューでの確かめ
-
-`ndf cross-review run` は起動の始めに自分で同じスナップショットを保存し、相手役と修正担当へパスを渡す。呼ぶ側が MVV の欄を渡す必要は
-ない。MVV に反する指摘と、根拠の行の誤りの扱いは、[cross-review の SKILL.md](../../cross-review/SKILL.md) にある。
-
 ## 改訂の兆候
 
-cross-review で MVV に反するとされた指摘を修正担当が「反しない」として見送ったことは、MVV の記録の保存先の `mvv-signals.jsonl`
-（`review_disputed`）に、MVV に反するとされた指摘の終わり方（直した・見送った・未解決）は同じ保存先の `mvv-validation.jsonl`（`mvv-review`）に
-`ndf cross-review run` が書く。見送りが続くなら、振り返りなどで利用者へ改訂を問う材料にする。記録の保存先は状態の保存先の下で、
-`NDF_MVV_STATE_DIR` で変えられる。
+MVV に反するとされた変更・指摘と、それを「反しない」として見送った理由は、PR の本文と、`ndf cross-review run` が PR に書く記録の
+コメント（見送った指摘と理由）に残る。見送りが続くなら、振り返りなどで利用者へ改訂を問う材料にする。11 系の `ndf cross-review run` が
+書いていた `mvv-signals.jsonl`・`mvv-validation.jsonl` の記録は、#6129 で作り直したときに書かなくなった。
 
 ## 人へ示す文面のテンプレート（MVV の提示・改訂の提案）
 

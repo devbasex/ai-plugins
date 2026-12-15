@@ -308,15 +308,6 @@ def _the_hold_candidates_skip_rereading_until_another_state_dir_adds_a_hold(root
     assert _held() == set()
 
 
-def _the_check_time_and_the_candidates_are_kept_per_pr(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from ndf.domains.crossreview import fix_check, store
-
-    state = {store.MVV_FIXES_CHECKED: {"pr": PR, "at": EARLIER, "size": 10, "keys": ["k"]}}
-    assert fix_check.read_fix_check(state, PR) == (EARLIER, mvv.HoldIndex(PR, 10, {"k"}))
-    # 巻き直した後の別の PR では、前の PR の時刻と候補を使わない
-    assert fix_check.read_fix_check(state, PR + 1) == (None, mvv.HoldIndex(PR + 1))
-
-
 def test_broken_shape_is_refused(root: Path) -> None:
     """種類ごとに要る欄の無い記録は書けない。"""
     common = {"at": "2026-11-24T00:00:00+00:00", "key": "k", "repo": "/m"}
@@ -602,7 +593,6 @@ CASES = {
     "hold-added-after-the-check": _a_hold_added_by_another_state_dir_after_the_last_check_is_cleared_by_a_later_fix,
     "fix-in-the-same-second": _a_fix_in_the_same_second_as_the_deferral_or_the_last_check_is_told_apart,
     "hold-candidates": _the_hold_candidates_skip_rereading_until_another_state_dir_adds_a_hold,
-    "check-time-per-pr": _the_check_time_and_the_candidates_are_kept_per_pr,
     "retry-writes-the-missing": _a_retry_writes_only_the_rows_left_missing,
 }
 

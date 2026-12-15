@@ -152,5 +152,5 @@ graph TD
 
 - [quality-gates-design-match.md](quality-gates-design-match.md): 完了判定で設計と実装を突き合わせる検査（`lib/design_docs.py` を共有する）
 - [ndf-design-phase.md](ndf-design-phase.md): 設計工程を置いた経緯と決定
-- [cross-review-review-profile.md](cross-review-review-profile.md): `cross-review` のレビューのプロファイルと自動レビュー観点
+- cross-review-review-profile.md（`docs/specifications/cross-review-review-profile.md`。#6129 で消した。git の履歴にある）: `cross-review` のレビューのプロファイルと自動レビュー観点
 - 外部の一次情報: MADR 4.0.0（ https://adr.github.io/madr/ ）、OpenSSF Scorecard の checks（ https://github.com/ossf/scorecard/blob/main/docs/checks.md ）、Zimmermann「How to review Architectural Decision Records」（ https://ozimmer.ch/practices/2023/04/05/ADRReview.html ）

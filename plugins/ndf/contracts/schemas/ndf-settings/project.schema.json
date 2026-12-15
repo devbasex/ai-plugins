@@ -76,7 +76,7 @@
         }
       ],
       "default": null,
-      "description": "課題の保存先（primary と others）。人が書き、解析（M7）は書かない。ndf cross-review run と ndf cross-review report は、メインディレクトリの primary が github のときだけ、残した指摘を起票する（#3780）"
+      "description": "課題の保存先（primary と others）。人が書き、解析（M7）は書かない"
     },
     "materials": {
       "anyOf": [
@@ -181,11 +181,11 @@
     },
     {
       "by": "ndf refactor",
-      "when": "リファクタリングで test.suites の収集のコマンドを読む"
+      "when": "push の前の手元の検査で test.suites を作業場所から読む（ndf run の検査の工程と同じコマンド）"
     },
     {
       "by": "ndf cross-review run",
-      "when": "残した指摘を起票するかを決めるときに issues.primary をメインディレクトリから読む（ndf cross-review report も同じ。#3780）"
+      "when": "push の前の手元の検査で test.suites を作業場所から読む（ndf run の検査の工程と同じコマンド）"
     }
   ],
   "examples": [

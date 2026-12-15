@@ -47,4 +47,4 @@ v10.17.51 までは [docs/archive/version-decisions/](docs/archive/version-decis
 
 ## cross-refactoring・cross-review
 
-使い方と仕様は `plugins/ndf/skills/cross-refactoring/SKILL.md`・`plugins/ndf/skills/cross-review/SKILL.md` と、確定仕様の `docs/specifications/cross-refactoring-*.md`・`docs/specifications/cross-review-*.md` にある。
+使い方は `plugins/ndf/skills/cross-refactoring/SKILL.md`・`plugins/ndf/skills/cross-review/SKILL.md` に、設計は文書の一式の `docs/ndf/detail/cross.md`（断片は `docs/ndf/fragments/detail/cross/`）にある。11 系の確定仕様（`docs/specifications/cross-*.md`）は #6129 で作り直したときに消した。

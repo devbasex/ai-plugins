@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/cross/propose.schema.json",
+  "title": "cross-refactoring の相手役の提案",
+  "description": "作業場所のコードを読んだ相手役が返すリファクタリングの提案。項目の意味は skills/cross-refactoring/prompts/propose.md の「提出形式」",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["items"],
+  "properties": {
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "symbol", "smell", "technique", "rationale", "plan", "test_gap", "estimated_diff_lines"],
+        "properties": {
+          "path": {"type": "string"},
+          "symbol": {"type": "string"},
+          "smell": {"type": "string"},
+          "technique": {"type": "string"},
+          "rationale": {"type": "string"},
+          "plan": {"type": "string"},
+          "test_gap": {"type": "boolean"},
+          "estimated_diff_lines": {"type": "integer", "minimum": 0}
+        }
+      }
+    }
+  }
+}

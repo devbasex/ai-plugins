@@ -5,7 +5,6 @@
   "factor": 2,
   "max_interval": 600,
   "read_by": [
-    "ndf.adapters.github_limits",
-    "ndf.domains.crossreview.throttle_decide"
+    "ndf.adapters.github_limits"
   ]
 }

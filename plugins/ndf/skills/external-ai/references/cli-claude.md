@@ -4,7 +4,7 @@
 
 claude 2.1.233 の実機で確認した内容である。ホストが Claude Code のときでも、
 **別プロセスの `claude -p` として起動すればホストの作業文脈から切り離せる**。
-`/ndf:cross-refactoring` はこの性質を使って、ホストと同じランタイムを適用担当にしている。
+`/ndf:cross-review`・`/ndf:cross-refactoring` はこの性質を使って、ホストと同じランタイムを直す担当と適用担当にしている。
 
 ## インストールと確認
 
@@ -67,7 +67,7 @@ jq -r '.is_error, (.permission_denials | length), .subtype' /tmp/claude-stdout.j
 ## Skill を読ませる
 
 claude は配置した Skill を**自動で読む**（実測）。それでも
-`/ndf:cross-refactoring` は明示パスを書く。3 ランタイムで同じプロンプトを使うためで、
+`/ndf:cross-refactoring` の提案の指示は明示パスを書く。どのランタイムにも同じ指示を使うためで、
 claude には冗長だが害はない。
 
 対象リポジトリに NDF が入っている保証がないときは `/ndf:*` を呼ばず、
