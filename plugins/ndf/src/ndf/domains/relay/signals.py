@@ -335,10 +335,16 @@ def read_signal(path: Path) -> Optional[dict[str, Any]]:
     return data
 
 
-def write_next(directory: Path, session_id: str, block: str, goal_active: bool, wait: float) -> bool:
-    """次のセグメントのマーカー。`/goal` の続き（`stop_hook_active`）でも同じに書き、最初に書いた時刻を保つ（#2438）。"""
+def write_next(directory: Path, session_id: str, block: str, goal_active: bool, wait: float, launch: Optional[str] = None) -> bool:
+    """次のセグメントのマーカー。`/goal` の続き（`stop_hook_active`）でも同じに書き、最初に書いた時刻を保つ（#2438）。
+
+    `launch`（hook の環境の起動の ID）があれば書き、ラッパーはそれで今の子のマーカーかを照らす。自動要約で会話の ID が
+    変わっても、起動の ID は変わらない（#6212）。
+    """
     at = now_iso()
     data = {"session_id": session_id, "block": block, "goal_active": goal_active, "first_written_at": at, "written_at": at}
+    if launch is not None:
+        data["launch"] = launch
     return write_json(directory / NEXT_FILE, data, wait, keep=("first_written_at",))
 
 
@@ -509,16 +515,20 @@ def drop(directory: Path, name: str) -> None:
     (directory / name).unlink(missing_ok=True)
 
 
-def write_activity(directory: Path, tasks: Any, session_id: Optional[str], reply: Optional[str] = None) -> bool:
+def write_activity(
+    directory: Path, tasks: Any, session_id: Optional[str], reply: Optional[str] = None, launch: Optional[str] = None
+) -> bool:
     """`activity.json` に時刻・セッション・応答・バックグラウンドの作業の一覧を書く。書けなければ偽（診断の記録なので conductor の応答を止めない）。
 
     `tasks` は Stop の hook の入力の生の値。リストでなければ、観測できなかったことを表す `null` を書く（空のリストと分ける）。
     `reply` はこの Stop が終えた応答（会話の記録の最後の `assistant` の `uuid`。`observe.reply_id`）。読む側はこの値で
     今の応答の記録かを確かめる（時刻で比べると、同じ秒に入った前の Stop の記録と区別できない）。読めなければ `null`。
+    `launch` は hook の環境の起動の ID。ラッパーは同じ起動の記録の `session_id` で、自動要約の後の会話の ID を追う（#6212）。
     """
     rows = [_task(t) for t in tasks] if isinstance(tasks, list) else None
+    data = {"at": now_iso(), "session_id": session_id, "reply": reply, "tasks": rows, "launch": launch}
     try:
-        replace_json(directory / ACTIVITY_FILE, {"at": now_iso(), "session_id": session_id, "reply": reply, "tasks": rows})
+        replace_json(directory / ACTIVITY_FILE, data)
     except OSError:  # noqa: NDF401 ファイル: 活動の記録が書けなくても、次の Stop が書き直す
         return False
     return True

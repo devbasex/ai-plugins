@@ -41,7 +41,7 @@ def _write_stop(ctx, directory: Path, tasks) -> tuple[tuple[int, int] | None, di
     """活動と起動ごとの記録を書く。起動ごとの記録へ書いた（作業の件数, 監視の件数）（書かない Stop は None）と、判定へ添える記録。"""
     # 一覧を観測できない（`tasks: null`）記録は読む側が使わないので、会話の記録を開いて uuid を読まない
     reply = ctx.last_reply_id if isinstance(tasks, list) else None
-    signals.write_activity(directory, tasks, ctx.payload.get("session_id"), reply)
+    signals.write_activity(directory, tasks, ctx.payload.get("session_id"), reply, signals.relay_launch(ctx.env))
     if not _counts(ctx, tasks):
         return None, {}
     work, monitors = _remaining(ctx, directory, tasks)
@@ -58,7 +58,7 @@ def _mark(ctx, directory: Path, block: str, counted: tuple[int, int], notes: dic
             notes,
         )
     wait = float(tables.policy_value("hook.counter-lock", "seconds"))
-    written = signals.write_next(directory, ctx.session_id, block, ctx.stop_hook_active, wait)
+    written = signals.write_next(directory, ctx.session_id, block, ctx.stop_hook_active, wait, signals.relay_launch(ctx.env))
     return passing(relay_next=written, goal_active=ctx.stop_hook_active, **notes)
 
 

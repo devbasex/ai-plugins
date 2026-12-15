@@ -70,6 +70,7 @@ DEFAULT_DIMS = (40, 120)
 # 停止シグナルファイル（`ndf relay stop --all`）があるときに打たない手（セグメントを替える・再起動する・引継ぎを頼む）
 STOP_HELD = frozenset({"switch", "account", "restart", "handover", "answer"})
 # プラグインの更新（#3812）。端末の 1 行は子が居ない間に出す
+STALE_NEXT_LINE = "ndf-relay: 次のセグメントのマーカーを捨てた（{reason}）。次のセグメントへは切り替えない"
 UPDATE_FAILED_LINE = "ndf-relay: プラグインを更新できなかった（{reason}）。{launched} で次のセグメントを起動する"
 UNKNOWN_VERSION = "不明なバージョン"
 # 錠を取った直後に書く状態の理由（セグメントはまだ無い。#4575 の決定 7）
@@ -387,6 +388,7 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
         sec.choice = None
         self._drain_fetch()
         self._queue_fetch(self.wall.now())
+        self._follow_activity(sec)
         nxt = self._next_mark(sec)
         alive = sec.child.isalive()
         self._note_answer(sec, alive)
@@ -496,22 +498,51 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
         return "" if qid is None else qid
 
     @staticmethod
-    def _stale(sec: Section, question: Mapping[str, Any]) -> Optional[str]:
-        """質問が今の子のものでなければ理由、今の子のものなら None。起動の ID が無ければセッションで比べる。"""
-        launch = question.get("launch")
+    def _stale(sec: Section, signal: Mapping[str, Any], what: str = "質問") -> Optional[str]:
+        """質問かマーカーが今の子のものでなければ理由、今の子のものなら None。起動の ID が無ければセッションで比べる。"""
+        launch = signal.get("launch")
         if isinstance(launch, str):
-            return None if launch == sec.launch else f"起動 {launch} の質問は今の子のものでない"
-        session = question.get("session_id")
-        return None if session == sec.session_id else f"セッション {session} の質問は今の子のものでない"
+            return None if launch == sec.launch else f"起動 {launch} の{what}は今の子のものでない"
+        session = signal.get("session_id")
+        return None if session == sec.session_id else f"セッション {session} の{what}は今の子のものでない"
 
     def _next_mark(self, sec: Section) -> Optional[dict[str, Any]]:
-        """今のセグメントのセッションが書いた次のセグメントのマーカー。前の実行のマーカー（セッションが違う）は消して読まない。"""
+        """今の子が書いた次のセグメントのマーカー。前の起動のマーカーは消して読まず、理由と照らした ID を残す（#6212）。
+
+        起動の ID で照らすので、自動要約で会話の ID が変わった子のマーカーも通し、その会話の ID を追う。
+        """
         nxt = signals.read_next(self.dir)
-        if nxt is not None and nxt.get("session_id") != sec.session_id:
-            signals.drop(self.dir, signals.NEXT_FILE)
-            self._log({"kind": "stale_next", "reason": f"セッション {nxt.get('session_id')} のマーカーは今のセグメントのものでない"})
+        if nxt is None:
             return None
+        stale = self._stale(sec, nxt, "マーカー")
+        if stale is not None:
+            signals.drop(self.dir, signals.NEXT_FILE)
+            self._log(
+                {
+                    "kind": "stale_next",
+                    "reason": stale,
+                    "mark_launch": nxt.get("launch"),
+                    "mark_session_id": nxt.get("session_id"),
+                    "launch": sec.launch,
+                    "session_id": sec.session_id,
+                }
+            )
+            self._say(STALE_NEXT_LINE.format(reason=stale))
+            return None
+        self._follow_session(sec, nxt.get("session_id"))
         return nxt
+
+    def _follow_activity(self, sec: Section) -> None:
+        """今の起動の Stop が書いた活動の記録から、自動要約の後の会話の ID を追う（#6212）。"""
+        record = signals.read_activity(self.dir)
+        if record is not None and record.get("launch") == sec.launch:
+            self._follow_session(sec, record.get("session_id"))
+
+    def _follow_session(self, sec: Section, session: Any) -> None:
+        """今の子の会話の ID が変わっていれば追う。会話の記録・再開（`--resume`）・`wrapper.json` はこの ID を使う。"""
+        if isinstance(session, str) and session != sec.session_id and signals.SESSION_ID_RE.fullmatch(session):
+            self._log({"kind": "session_moved", "from": sec.session_id, "to": session})
+            sec.session_id = session
 
     def _age(self, written_at: str) -> float:
         """ISO の時刻から今（壁時計）までの秒。読めない時刻は `SignalError`（今の時刻へ倒さない）。"""
@@ -851,7 +882,7 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
         grand = getattr(sec.child, "pid", None) if sec else None
         child_pid = grand if isinstance(grand, int) else None
         taking = tuple(sorted(self.taking.items())) if self.taking else None
-        key = (state, reason, sec.number if sec else 0, child_pid, taking)
+        key = (state, reason, sec.number if sec else 0, child_pid, taking, sec.session_id if sec else None)
         if key == self.last_state:
             return
         self.last_state = key
