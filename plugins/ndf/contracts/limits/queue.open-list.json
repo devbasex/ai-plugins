@@ -1,0 +1,7 @@
+{
+  "summary": "ndf queue が開いている Issue の一覧を全部読み直す間隔の秒（#6155）。間は前回からの差分（REST の since）だけを読む。差分に現れない変化（別のリポジトリの blocked by が閉じたなど）を写しに長く残さないため",
+  "seconds": 3600,
+  "read_by": [
+    "ndf.domains.queue.open_list"
+  ]
+}
