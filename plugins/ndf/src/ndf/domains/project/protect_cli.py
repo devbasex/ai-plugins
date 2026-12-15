@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from ndf import cli
-from ndf.adapters import git, github
+from ndf.adapters import cli_floor, git, github
 from ndf.adapters.github_limits import GitHubError
 from ndf.contracts import result
 from ndf.core import branch_strategy as bs
@@ -50,6 +50,7 @@ def key_pair(title: str) -> tuple[str, str]:
 
 def put_secret(repo: str, name: str, value: str) -> None:
     """Actions の secret を置く（暗号化は gh が行う。値は標準入力で渡し、引数に載せない。テストが差し替える）。"""
+    cli_floor.refuse_old("gh", "gh", ProtectError)
     try:
         done = subprocess.run(["gh", "secret", "set", name, "--repo", repo], input=value, text=True, capture_output=True)
     except OSError as exc:
