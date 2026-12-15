@@ -92,7 +92,7 @@ class Choice(NamedTuple):
 class Target:
     """確定した起動先（`account` が None なら既定のログイン）。`env`・`argv` は子に渡す最終の環境と起動引数。
 
-    `config_dir`・`generation`・`lease` は登録済みアカウントの用意の済んだ設定ディレクトリ・登録の世代（`key:<名前>` は登録簿のキーの世代）・使用の届けの ID、
+    `config_dir`・`generation`・`lease` は登録済みアカウントの用意の済んだ設定ディレクトリ・登録の世代・使用の届けの ID、
     `reason` は起動の理由（`first`・`cut`・`limit`）、`skipped` は飛ばした名前、`resolved` はその組の実効値。
     `helper` はキーの子の払い出しの記録（キーの子でなければ None。#3864 の決定 12）。`settings_file`・`pin_file` は
     `--settings` の合成の一時ファイルと確かめた設定への固定のファイル（子の終わりに消す）、`held` は最初の払い出しを見届けてから

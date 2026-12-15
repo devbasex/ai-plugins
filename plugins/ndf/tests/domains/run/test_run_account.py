@@ -23,7 +23,7 @@ from ndf.domains.run.outside import Failed, Outside
 from relay_children import put_book, put_usage, put_usages, register
 
 # 偽の claude: 呼ばれたアカウントと設定のディレクトリを `FAKE_OUT` へ足し、`FAKE_LIMITED` のアカウントでは上限で、`FAKE_NO_CREDIT` のキーでは
-# 残高切れで終える
+# 残高切れ、`FAKE_SPEND_LIMIT` のキーでは費用が掛かった後に組織の支出の上限で終える
 FAKE = """#!{python}
 import json, os, pathlib, sys
 if sys.argv[1:] == ["--version"]:
@@ -37,6 +37,9 @@ calls.append({{"account": account, "config": os.environ.get("CLAUDE_CONFIG_DIR")
 out.write_text(json.dumps(calls))
 if account in os.environ.get("FAKE_NO_CREDIT", "").split(","):
     print(json.dumps({{"is_error": True, "api_error_status": 400, "result": "Credit balance is too low"}}))
+elif account in os.environ.get("FAKE_SPEND_LIMIT", "").split(","):
+    text = "API Error: 400 You have reached your specified API usage limits. You will regain access on 2027-01-01 at 00:00 UTC."
+    print(json.dumps({{"is_error": True, "api_error_status": 400, "result": text, "total_cost_usd": 0.3}}))
 elif account in os.environ.get("FAKE_LIMITED", "").split(","):
     print(json.dumps({{"is_error": True, "api_error_status": 429, "result": "You've hit your limit"}}))
 else:
@@ -333,6 +336,17 @@ def test_残高切れのエラーでキーを有効期限まで外し_アカウ�
     assert [c["account"] for c in _calls(fake)] == ["key:key-main", "work1", "work1"]
     row = reg.read_book(store)["keys"]["key-main"]
     assert row["spent_until"] == row["grants"][0]["expires_at"]
+
+
+def test_費用が掛かった後に組織の支出の上限に当たったキーの呼び出しは_アカウントで実行し直す(
+    tmp_path: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = _with_key(tmp_path, left=90.0)
+    monkeypatch.setenv("FAKE_SPEND_LIMIT", "key:key-main")
+
+    assert _review(tmp_path, Outside(tmp_path, "o/r", "Read")).account == "work1"
+    assert [c["account"] for c in _calls(fake)] == ["key:key-main", "work1"]
+    assert json.loads((store / account_budget.COSTS_DIR / "key-main.jsonl").read_text())["usd"] == 0.3
 
 
 def test_アカウントが上限に当たり替え先が無ければ_APIキーで続ける(tmp_path: Path, fake: Path, monkeypatch: pytest.MonkeyPatch) -> None:

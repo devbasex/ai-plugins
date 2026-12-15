@@ -1,10 +1,9 @@
-"""API キーの復帰先と設定の変更の検出（U11b。#3604 #3864 の決定 12）。
+"""登録簿の API キーの起動先と、API キーの子の設定の変更の検出（U11b。#3604 #3864 の決定 12）。
 
-- 登録簿の API キー（`key:<名前>`）を、従量の接続の後の復帰先にする（使い方が `off` でないキーだけ）。キーは子の環境へ入れず、
-  `--settings` の `apiKeyHelper`（`api-key-helper <名前> --generation <世代>`）で渡す
+- 登録簿の API キー（`key:<名前>`）を `claude -p` の起動先にする（使い方が `off` でないキーだけ）。対話の会話（ラッパー）は選ばない
+  （API クレジットは `claude -p` にしか使えない。#6230）。キーは子の環境へ入れず、`--settings` の `apiKeyHelper`（`api-key-helper <名前> --generation <世代>`）で渡す
 - helper は登録簿の世代が起動のときと同じで、使い方が `off` でないときだけキーを出す
-- 動いているキーの子で、登録簿のキーの削除・登録し直し・`off` は止めてよい時点を待って止め、接続先・資格情報・helper の
-  変更は検出した見回りで止める（別冊の「設定の変更でキーの子を止める範囲」）
+- 動いているキーの子（API キーの設定の従量の接続）で、接続先・資格情報・helper の変更は検出した見回りで止める（別冊の「設定の変更でキーの子を止める範囲」）
 値はすべて偽の値で、実のキー・アカウント・ネットワークを使わない。
 """
 
@@ -18,13 +17,11 @@ import shlex
 
 import pytest
 
-from types import SimpleNamespace
 
 from ndf import process_start
 from ndf.domains.relay import (
     account_choice,
     account_effective,
-    account_decide,
     cli,
     key_helper,
     launch_inputs,
@@ -34,14 +31,15 @@ from ndf.domains.relay import (
     session_env,
     wrapper,
 )
-from ndf.domains.relay import wrapper_guard, wrapper_stop
+from ndf.domains.relay import wrapper_stop
 from ndf.domains.relay import account_registry as reg
-from relay_children import KEY_MAIN, LIMIT_LINE, FakeChild, Spawner, clock_ticks, child_env, key_src, make_settings, put_book, register
+from relay_children import KEY_MAIN, FakeChild, Spawner, clock_ticks, child_env, key_src, make_settings, put_book, register
 
 
 KEY_NEW = "sk-ant-api03-fake-key-new-not-real"
 KEY_TWO = "sk-ant-api03-fake-key-two-not-real"
 GATEWAY = "https://gateway.example.com"
+KEY_DECL = {"NDF_SUPERVISE_CLAUDE_FALLBACK": f"ANTHROPIC_API_KEY={KEY_MAIN}"}  # 環境変数で明示した API キーの設定（従量の接続）
 
 
 @pytest.fixture(autouse=True)
@@ -178,7 +176,7 @@ def _launched(tmp_path, monkeypatch):
     rec = key_helper.create(d)
     got = account_choice.key_target(env, store, s.state_dir, account_choice.LaunchArgs(tmp_path, ["claude"]), (rec.path, rec.helper_id))
     assert isinstance(got, account_choice.Built), got
-    assert got.generation == "gen-1" and got.pin_file is not None and got.pin_file.is_file()
+    assert got.pin == "key:key-main:gen-1" and got.pin_file is not None and got.pin_file.is_file()
     for k, v in got.env.items():
         monkeypatch.setenv(k, v)
     monkeypatch.chdir(tmp_path)
@@ -234,28 +232,14 @@ def test_r1_1_the_helper_reads_the_key_inside_the_record_lock(tmp_path, monkeypa
     assert capsys.readouterr().out == KEY_MAIN and seen == [True]
 
 
-def test_r1_5_off_after_the_choice_is_caught_before_the_old_child_stops(tmp_path):
-    store = register(tmp_path)
-    put_book(store)
-    s, environ, _ = child_env(tmp_path)
-    reader = launch_inputs.Reader(store, s.state_dir, environ, tmp_path, ["claude"])
-    assert "key:key-main" in reader.read(0.0, True).fallbacks()
-    assert reader.recheck_fallback("key:key-main") is None
-    put_book(store, use="off")
-    assert reader.recheck_fallback("key:key-main") == "key_missing"
-    assert "key:key-main" not in reader.inputs.fallbacks()
-
-
 @pytest.mark.parametrize("use", ["sometimes", 1, True, ""])
 def test_r2_2_an_unknown_use_gives_no_recovery_key(tmp_path, monkeypatch, capsys, use):
-    # 使い方は always・near-limit だけを許す。手編集の誤った値では候補にも払い出しにも出さず、動いている子は止める時点を待つ
+    # 使い方は always・near-limit だけを許す。手編集の誤った値では候補にも払い出しにも出さない
     store = register(tmp_path)
     put_book(store, use=use)
     assert reg.recovery_keys(store) == []
-    s, environ, child = child_env(tmp_path)
+    _, environ, _ = child_env(tmp_path)
     assert account_choice.fallbacks(account_choice.read_before(store), environ, None, tmp_path, ["claude"], frozenset()) == []
-    wait, _, _ = account_choice.drift("key:key-main", child, ["claude"], tmp_path, store, account_choice.Started("gen-1", None))
-    assert wait == "key_off"
     with pytest.raises(reg.AccountError):
         reg.key_value(store, "key-main", "gen-1")
 
@@ -279,19 +263,18 @@ def test_r2_1_a_claude_link_moved_to_another_file_is_judged_again(tmp_path, monk
         lambda env, cwd, exe_of=None: versions.get((exe_of() if exe_of else cli_floor.resolve(CLAUDE, env, cwd)) or ""),
     )
     store = register(tmp_path)
-    put_book(store)
-    s, environ, _ = child_env(tmp_path, PATH=str(bin_dir))
+    s, environ, _ = child_env(tmp_path, PATH=str(bin_dir), **KEY_DECL)
     reader = launch_inputs.Reader(store, s.state_dir, environ, tmp_path, ["claude"])
-    assert "key:key-main" not in reader.read(0.0, True).fallbacks()  # 未検出
+    assert reg.METERED not in reader.read(0.0, True).fallbacks()  # 未検出
     link = bin_dir / "claude"
     link.symlink_to(bin_dir / "claude-new")
-    assert reader.recheck_fallback("key:key-main") is None
+    assert reader.recheck_fallback(reg.METERED) is None
     link.unlink()
     link.symlink_to(bin_dir / "claude-old")
-    assert reader.recheck_fallback("key:key-main") == "key_gate"
+    assert reader.recheck_fallback(reg.METERED) == "key_gate"
     link.unlink()
     link.symlink_to(bin_dir / "claude-new")
-    assert reader.recheck_fallback("key:key-main") is None
+    assert reader.recheck_fallback(reg.METERED) is None
 
 
 def _versions_by_exe(monkeypatch, tmp_path):
@@ -316,7 +299,7 @@ def _versions_by_exe(monkeypatch, tmp_path):
 
 
 def test_r3_1_claude_is_looked_up_only_when_a_candidate_depends_on_the_gate(tmp_path, monkeypatch):
-    # キーの子の候補が無ければ `PATH` を探さない。キーの候補があれば 1 回の判定で 1 回だけ探し、キャッシュが効けば探し直さない
+    # キーの子の候補が無ければ `PATH` を探さない。キーの候補があれば 1 回の判定で 1 回だけ探す
     from ndf.adapters import cli_floor
 
     calls = []
@@ -327,10 +310,10 @@ def test_r3_1_claude_is_looked_up_only_when_a_candidate_depends_on_the_gate(tmp_
     reader = launch_inputs.Reader(store, s.state_dir, environ, tmp_path, ["claude"])
     reader.read(0.0, True)
     reader.read(1.0, True)
-    assert reader.recheck_fallback("key:key-main") == "key_missing"
+    assert reader.recheck_fallback(reg.METERED) == "metered_unavailable"
     assert calls == []
-    put_book(store)
-    assert "key:key-main" in reader.read(2.0, True).fallbacks()
+    reader = launch_inputs.Reader(store, s.state_dir, {**environ, **KEY_DECL}, tmp_path, ["claude"])
+    assert reg.METERED in reader.read(2.0, True).fallbacks()
     assert len(calls) == 1
 
 
@@ -338,17 +321,16 @@ def test_r3_2_the_fallback_is_judged_with_the_child_path(tmp_path, monkeypatch):
     # 候補選定と止める直前の確かめは、実際の子と同じく起動先の NDF にそろえた `PATH` で `claude` を解決する
     dirs = _versions_by_exe(monkeypatch, tmp_path)
     store = register(tmp_path)
-    put_book(store)
-    s, environ, _ = child_env(tmp_path, PATH=str(dirs["new"]))
+    s, environ, _ = child_env(tmp_path, PATH=str(dirs["new"]), **KEY_DECL)
     root = tmp_path / "ndf-root"
     monkeypatch.setattr(
         session_env, "with_launched_ndf", lambda env, keep: {**env, "PATH": str(dirs["old"])} if keep == root else dict(env)
     )
     reader = launch_inputs.Reader(store, s.state_dir, environ, tmp_path, ["claude"])
-    assert "key:key-main" in reader.read(0.0, True).fallbacks()
+    assert reg.METERED in reader.read(0.0, True).fallbacks()
     reader.launched_root = root
-    assert reader.recheck_fallback("key:key-main") == "key_gate"
-    assert "key:key-main" not in reader.read(1.0, True).fallbacks()
+    assert reader.recheck_fallback(reg.METERED) == "key_gate"
+    assert reg.METERED not in reader.read(1.0, True).fallbacks()
 
 
 def test_r4_6_a_cache_hit_without_a_key_candidate_does_not_rebuild_the_child_path(tmp_path, monkeypatch):
@@ -363,13 +345,13 @@ def test_r4_6_a_cache_hit_without_a_key_candidate_does_not_rebuild_the_child_pat
     reader.read(0.0, True)
     first = len(calls)
     reader.read(1.0, True)
-    assert reader.recheck_fallback("key:key-main") == "key_missing"
+    assert reader.recheck_fallback(reg.METERED) == "metered_unavailable"
     assert len(calls) == first
 
 
 @pytest.mark.parametrize("value", [None, "", 123], ids=["missing", "empty", "not-a-string"])
 def test_r4_5_a_row_without_a_usable_key_is_not_a_candidate(tmp_path, value):
-    # 世代が有効でもキーの値が使えない行は、払い出しと同じ検証で候補から外す（旧子を止める前に外れる）
+    # 世代が有効でもキーの値が使えない行は、払い出しと同じ検証で候補から外す
     store = register(tmp_path)
     put_book(store)
     book = reg.read_book(store)
@@ -385,20 +367,8 @@ def test_r4_5_a_row_without_a_usable_key_is_not_a_candidate(tmp_path, value):
         account_choice.target_env(child, "key:key-main", store, s.state_dir, account_choice.LaunchArgs(tmp_path, ["claude"]))
         == "key_missing"
     )
-    reader = launch_inputs.Reader(store, s.state_dir, environ, tmp_path, ["claude"])
-    assert "key:key-main" not in reader.read(0.0, True).fallbacks()
     with pytest.raises(reg.AccountError):
         reg.key_value(store, "key-main", "gen-1")
-
-
-def test_r4_4_a_reregistered_key_stays_in_the_order_behind_another_first(tmp_path):
-    # 同じ名前の登録し直しで止めたキーの子は、別の候補が先頭に立っても新しい世代のその名前を起動順に残す（先頭の用意が落ちても続ける）
-    g = wrapper_guard.GuardSteps()
-    pick = account_decide.Pick("switch", "key:k2", "", ("key:k2",))
-    sec = SimpleNamespace(account="key:k1", limit_at=None, target=None, auth_at=None, rekeyed=True)
-    assert g._names(sec, pick, "revoked") == ["key:k2", "key:k1"]
-    sec.rekeyed = False
-    assert g._names(sec, pick, "revoked") == ["key:k2"]
 
 
 def test_r5_2_a_metered_key_declaration_with_its_own_path_is_judged_with_that_path(tmp_path, monkeypatch):
@@ -420,52 +390,21 @@ def test_r5_2_a_metered_key_declaration_with_its_own_path_is_judged_with_that_pa
     assert reg.METERED in reader.read(1.0, True).fallbacks()
 
 
-def test_r5_3_a_key_value_removed_while_the_child_runs_is_a_removed_key(tmp_path):
-    # 世代を残したまま値だけが消えた行は、払い出しと同じ検証で消されたキー（止めてよい時点を待つ当たり）として扱う
-    store = register(tmp_path)
-    put_book(store)
-    book = reg.read_book(store)
-    del book["keys"]["key-main"]["key"]
-    reg.write(reg.book_path(store), book)
-    _, _, child = child_env(tmp_path)
-    wait, _, _ = account_choice.drift("key:key-main", child, ["claude"], tmp_path, store, account_choice.Started("gen-1", None))
-    assert wait == "key_removed"
-
-
-def test_r6_1_a_base_path_changed_to_the_metered_path_judges_the_keys_again(tmp_path, monkeypatch):
-    # 子の基本の `PATH` が従量の接続の設定の `PATH` と同じ値に変わっても、登録簿のキーの前の関所の判定を使い回さない
-    dirs = _versions_by_exe(monkeypatch, tmp_path)
-    store = register(tmp_path)
-    put_book(store)
-    decl = f"ANTHROPIC_API_KEY={KEY_MAIN} PATH={dirs['new']}"
-    s, environ, _ = child_env(tmp_path, PATH=str(dirs["old"]), NDF_SUPERVISE_CLAUDE_FALLBACK=decl)
-    root = tmp_path / "ndf-root"
-    monkeypatch.setattr(
-        session_env, "with_launched_ndf", lambda env, keep: {**env, "PATH": str(dirs["new"])} if keep == root else dict(env)
-    )
-    reader = launch_inputs.Reader(store, s.state_dir, environ, tmp_path, ["claude"])
-    assert reader.read(0.0, True).fallbacks() == [reg.METERED]
-    reader.launched_root = root
-    assert reader.recheck_fallback("key:key-main") is None
-
-
 def test_r6_3_the_watch_reads_the_version_checked_at_launch(tmp_path, monkeypatch):
     # 動いているキーの子の見回りは起動のときに確かめたバージョンを使い、`claude` の更新や削除だけで関所の当たりにしない
     store = register(tmp_path)
-    put_book(store)
-    s, _, child = child_env(tmp_path)
-    built = account_choice.target_env(child, "key:key-main", store, s.state_dir, account_choice.LaunchArgs(tmp_path, ["claude"]))
+    s, environ, _ = child_env(tmp_path, **KEY_DECL)
+    child = session_env.child_env(environ, s.state_dir, reg.METERED, decided=True)
+    built = account_choice.target_env(child, reg.METERED, store, s.state_dir, account_choice.LaunchArgs(tmp_path, ["claude"]))
     monkeypatch.setattr(account_choice, "claude_version", lambda env, cwd, exe_of=None: None)
-    started = account_choice.Started("gen-1", built.resolved.helper, "2.1.330")
-    assert account_choice.drift("key:key-main", built.env, built.argv, tmp_path, store, started)[:2] == (None, None)
-    unknown = started._replace(version=None)
-    assert account_choice.drift("key:key-main", built.env, built.argv, tmp_path, store, unknown)[1] == "key_gate"
+    started = account_choice.Started(built.resolved.helper, "2.1.330")
+    assert account_choice.drift(built.env, built.argv, tmp_path, started)[0] is None
+    assert account_choice.drift(built.env, built.argv, tmp_path, started._replace(version=None))[0] == "key_gate"
 
 
 def test_r6_2_a_metered_target_without_claude_on_its_path_moves_to_the_next(tmp_path):
-    # 従量の接続の設定の `PATH` に claude が無くても、復帰全体を打ち切らずに次の候補（登録簿のキー）を試す
-    store = register(tmp_path)
-    put_book(store)
+    # 従量の接続の設定の `PATH` に claude が無くても、復帰全体を打ち切らずに次の候補を試す
+    register(tmp_path, "work1")
     environ = {**make_settings(tmp_path).environ, "NDF_SUPERVISE_CLAUDE_FALLBACK": "CLAUDE_CODE_USE_BEDROCK=1 AWS_REGION=us-east-1"}
     s = make_settings(tmp_path, environ=environ)
     missed = []
@@ -479,13 +418,13 @@ def test_r6_2_a_metered_target_without_claude_on_its_path_moves_to_the_next(tmp_
 
     spawn = Missing([FakeChild([], 0)])
     w = wrapper.Wrapper(s, spawn=spawn, clock=clock_ticks(), out=io.BytesIO())
-    w._initial = lambda now: wrapper.Choice((reg.METERED, "key:key-main"))
+    w._initial = lambda now: wrapper.Choice((reg.METERED, "work1"))
     try:
         w.run("最初の 1 行")
     finally:
         for c in spawn.made + spawn.children:
             c.close()
-    assert missed == [1] and [e["NDF_CLAUDE_ACCOUNT"] for _, e in spawn.calls] == ["key:key-main"]
+    assert missed == [1] and [e["NDF_CLAUDE_ACCOUNT"] for _, e in spawn.calls] == ["work1"]
 
 
 def test_r1_7_the_sweep_reads_proc_only_when_a_leftover_can_go(tmp_path, monkeypatch):
@@ -688,7 +627,7 @@ def test_5138_key_target_keeps_a_leftover_when_the_dir_opens_to_others_during_th
 def test_5138_the_wrapper_does_not_launch_when_the_files_are_no_longer_in_place(tmp_path, monkeypatch):
     """r4-1: ラッパーも起動の直前に一時ファイルと固定用ファイルを照らし、差し替わっていれば key_record で起動しない。"""
     monkeypatch.setattr(made_files, "in_place", lambda settings_file, pin_file, owned: pin_file is None)
-    ended, spawn, _, _ = _run(tmp_path, [FakeChild([], 0)], wrapper.Choice(("key:key-main",), fixed=True))
+    ended, spawn, _, _ = _run(tmp_path, [FakeChild([], 0)], wrapper.Choice((reg.METERED,), fixed=True), environ=KEY_DECL)
     assert spawn.calls == [] and ended.cause == "account_unavailable"
 
 
@@ -746,13 +685,12 @@ def test_5138_the_sweep_keeps_a_candidate_whose_name_is_on_a_command_line(tmp_pa
 
 
 class KeyChild(FakeChild):
-    """見回りの回（isalive を呼ばれた回数）で `script[回](wrapper)` を打つ偽のキーの子。止めたときの `end_now` を残す。"""
+    """見回りの回（isalive を呼ばれた回数）で `script[回](wrapper)` を打つ偽のキーの子。"""
 
     def __init__(self, script, outputs=(b"working\r\n",)):
         super().__init__(list(outputs), None)
         self.script, self.polls, self.w = dict(script), 0, None
         self.events: list = []
-        self.stopped_with: list = []
 
     def isalive(self):
         if self.alive:
@@ -764,14 +702,11 @@ class KeyChild(FakeChild):
 
     def terminate(self, force=False):
         self.events.append("stop")
-        self.stopped_with.append(self.w.section.end_now)
         return super().terminate(force)
 
 
-def _run(tmp_path, children, initial, environ=None, book=True, names=(), args=None):
-    store = register(tmp_path, *names)
-    if book:
-        put_book(store)
+def _run(tmp_path, children, initial, environ=None, args=None):
+    register(tmp_path)
     more = {} if args is None else {"args": args}
     s = make_settings(tmp_path, environ={**make_settings(tmp_path).environ, **(environ or {})}, **more)
     spawn = Spawner(children)
@@ -798,34 +733,6 @@ def _run(tmp_path, children, initial, environ=None, book=True, names=(), args=No
     return ended, spawn, w, out.getvalue().decode("utf-8", errors="replace")
 
 
-def _helper_words(argv):
-    return shlex.split(_settings_of(argv)["apiKeyHelper"])
-
-
-def test_d12_a_limit_without_any_other_target_resumes_on_the_api_key(tmp_path):
-    # 登録済みアカウントがすべて上限で従量の接続が無く、使い方が near-limit のキーがあれば、そのキーで同じ会話を続ける
-    ended, spawn, w, _ = _run(tmp_path, [FakeChild([LIMIT_LINE], None), FakeChild([], 0)], wrapper.Choice(("work1",)), names=("work1",))
-    (one, _), (two, env2) = spawn.calls
-    assert env2["NDF_CLAUDE_ACCOUNT"] == "key:key-main" and "ANTHROPIC_API_KEY" not in env2
-    assert two[two.index("--resume") + 1] == one[2]
-    words = _helper_words(two)
-    assert words[3:7] == ["api-key-helper", "key-main", "--generation", "gen-1"] and "--record" in words
-    assert KEY_MAIN not in json.dumps(two) and KEY_MAIN not in json.dumps(env2)
-
-
-def test_d12_off_while_the_key_child_runs_waits_for_the_end_point(tmp_path):
-    # `off` は止めてよい時点か relay.end-wait まで待つ（end_now を立てない）。替え先が無ければ account_unavailable
-    def off(w):
-        put_book(w.store, use="off")
-
-    first = KeyChild({3: off})
-    ended, spawn, w, out = _run(tmp_path, [first], wrapper.Choice(("key:key-main",), fixed=True))
-    assert ended.cause == "account_unavailable" and len(spawn.calls) == 1
-    assert first.stopped_with == [False]
-    assert w.section.end_cause == "drift" and "key:key-main" not in w.tried
-    assert json.loads((w.dir / "wrapper.json").read_text())["state"] != "stalled"
-
-
 @pytest.mark.parametrize(
     "settings",
     [{"env": {"ANTHROPIC_BASE_URL": GATEWAY}}, {"env": {"CLAUDE_CODE_USE_BEDROCK": "1"}}, {"env": {"ANTHROPIC_AUTH_TOKEN": "fake-token"}}],
@@ -836,25 +743,11 @@ def test_d12_an_endpoint_or_credential_change_stops_the_key_child_in_the_same_ti
         _user_settings(tmp_path, settings)
 
     first = KeyChild({3: change})
-    ended, spawn, w, out = _run(tmp_path, [first], wrapper.Choice(("key:key-main",), fixed=True))
+    ended, spawn, w, out = _run(tmp_path, [first], wrapper.Choice((reg.METERED,), fixed=True), environ=KEY_DECL)
     assert ended.cause == "account_unavailable" and len(spawn.calls) == 1
-    assert first.stopped_with == [True]
     after = first.events[first.events.index("hit") + 1 :]
     assert after[:1] == ["stop"]
-    assert "key:key-main" not in w.tried and GATEWAY not in out and "fake-token" not in out
-
-
-def test_d12_a_reregistered_key_stops_and_resumes_on_its_new_generation(tmp_path):
-    # 同じ名前の登録し直しは止めてよい時点を待って止め、新しい世代のその名前を替え先の候補に残す
-    def rekey(w):
-        put_book(w.store, keys={"key-main": (KEY_NEW, "gen-2")})
-
-    first = KeyChild({3: rekey})
-    ended, spawn, w, _ = _run(tmp_path, [first, FakeChild([], 0)], wrapper.Choice(("key:key-main",), fixed=True))
-    assert first.stopped_with == [False]
-    (one, _), (two, env2) = spawn.calls
-    assert env2["NDF_CLAUDE_ACCOUNT"] == "key:key-main" and two[two.index("--resume") + 1] == one[one.index("--session-id") + 1]
-    assert _helper_words(two)[5:7] == ["--generation", "gen-2"]
+    assert reg.METERED not in w.tried and GATEWAY not in out and "fake-token" not in out
 
 
 @pytest.mark.parametrize("replaced", ["https://gw-b.example.com", ""], ids=["replaced", "emptied"])
@@ -866,9 +759,9 @@ def test_d12_a_metered_key_child_stops_when_its_declared_endpoint_is_replaced(tm
 
     first = KeyChild({3: change})
     ended, spawn, w, out = _run(
-        tmp_path, [first], wrapper.Choice((reg.METERED,), fixed=True), environ={"NDF_SUPERVISE_CLAUDE_FALLBACK": decl}, book=False
+        tmp_path, [first], wrapper.Choice((reg.METERED,), fixed=True), environ={"NDF_SUPERVISE_CLAUDE_FALLBACK": decl}
     )
-    assert ended.cause == "account_unavailable" and first.stopped_with == [True]
+    assert ended.cause == "account_unavailable"
     assert first.events[first.events.index("hit") + 1 :][:1] == ["stop"]
     assert wrapper_stop.DRIFT_LINE.split("（")[0] in out and "gw-b" not in out
 
@@ -889,17 +782,15 @@ def _managed(data, dropin=False):
     ],
     ids=["managed-helper", "managed-base-url", "dropin-helper"],
 )
-@pytest.mark.parametrize("target", ["key:key-main", reg.METERED])
-def test_d12_a_managed_settings_change_stops_the_key_child_in_the_same_tick(tmp_path, data, dropin, target):
+def test_d12_a_managed_settings_change_stops_the_key_child_in_the_same_tick(tmp_path, data, dropin):
     # 別冊の「設定の変更でキーの子を止める範囲」の 2 行目: 管理の設定が helper より上に別の apiKeyHelper を置く・接続先を足すと、
     # 検出した見回りで止める（config-gate は管理の設定を拒めないので、見回りの検出が受け持つ）
     def change(w):
         _managed(data, dropin)
 
     first = KeyChild({3: change})
-    environ = {"NDF_SUPERVISE_CLAUDE_FALLBACK": f"ANTHROPIC_API_KEY={KEY_MAIN}"} if target == reg.METERED else None
-    ended, spawn, w, out = _run(tmp_path, [first], wrapper.Choice((target,), fixed=True), environ=environ)
-    assert ended.cause == "account_unavailable" and first.stopped_with == [True]
+    ended, spawn, w, out = _run(tmp_path, [first], wrapper.Choice((reg.METERED,), fixed=True), environ=KEY_DECL)
+    assert ended.cause == "account_unavailable"
     assert first.events[first.events.index("hit") + 1 :][:1] == ["stop"]
     assert GATEWAY not in out and "/bin/echo" not in out
 
@@ -915,9 +806,11 @@ def test_r4_3_a_helper_replaced_in_the_settings_file_stops_the_keychild_env(tmp_
         path.write_text(json.dumps({**data, "apiKeyHelper": "/bin/echo fake"}), encoding="utf-8")
 
     first = KeyChild({3: swap})
-    ended, spawn, w, out = _run(tmp_path, [first], wrapper.Choice(("key:key-main",), fixed=True), args=("--settings", str(src)))
+    ended, spawn, w, out = _run(
+        tmp_path, [first], wrapper.Choice((reg.METERED,), fixed=True), environ=KEY_DECL, args=("--settings", str(src))
+    )
     ((one, _),) = spawn.calls
     assert one[one.index("--settings") + 1] != str(src)  # 合成の一時ファイルで渡した
-    assert ended.cause == "account_unavailable" and first.stopped_with == [True]
+    assert ended.cause == "account_unavailable"
     assert first.events[first.events.index("hit") + 1 :][:1] == ["stop"]
     assert "/bin/echo" not in out

@@ -3,10 +3,9 @@
 `Wrapper` の基底クラス `StopSteps` が持つ。
 
 - 子を止める手順（`_stop_if_clear`・`_stop_child`・`_halt_broken` など）は、質問の hook と同じロックの中で子を止める（I4）
-- キーの子（`Target.helper` のある子）は、見回りの `_loop` の (2) で `_drift` が起動の後の設定の変更を確かめ（登録簿のキーの
-  削除・登録し直し・`off` は止めてよい時点を待ち、接続先・資格情報・helper の変更は待たない）、`_key_auth` が helper の拒み・記録の異常・失敗のマーク・
-  401・設定の当たりを確かめると `Section.must_end`・`end_now` を立て、(3) で `_end_point` が真なら `_stop_revoked` が
-  替え先の候補を読む前に旧子を止める。止めた見回りの `_state` で `_revoked_pick` だけが替え先を読む（別冊の「止める時点」）
+- キーの子（`Target.helper` のある子。API キーの設定の従量の接続）は、見回りの `_loop` の (2) で `_drift` が起動の後の設定の変更
+  （接続先・資格情報・helper）を確かめ、`_key_auth` が helper の拒み・記録の異常・失敗のマーク・401・設定の当たりを確かめると
+  `Section.must_end` を立て、(3) で `_stop_revoked` が替え先の候補を読む前に旧子を止める。止めた見回りの `_state` で `_revoked_pick` だけが替え先を読む（別冊の「止める時点」）
 - 替え先が無ければ `_on_revoked` が直し方の 1 行（認証の失敗）か設定の当たりの 1 行を出し、`account_unavailable` で終える。
   子を残したまま待つ経路は無い（`stalled` にしない）
 """
@@ -30,7 +29,7 @@ from ndf.domains.relay import (
 )
 from ndf.domains.relay.account_decide import Pick
 from ndf.domains.relay.account_registry import METERED
-from ndf.domains.relay.wrapper_auth import AUTH_FIX_METERED
+from ndf.domains.relay.wrapper_auth import auth_fix
 from ndf.domains.relay.wrapper_busy import Busy
 from ndf.domains.relay.wrapper_launch import CHILD_ALIVE, Ended
 
@@ -41,21 +40,10 @@ LAUNCH_STUCK = "止めた子の起動の記録（{dir}/launch.json）か質問�
 # 止める必要が立った見回りで 1 回出す（以後の入力は子へ送らず捨てる）
 DROP_LINE = "ndf-relay: API キーの設定が変わったので入力を子へ送らない。子が止まるのを待つ（入力は替えた後に打ち直す）"
 DRIFT_LINE = "ndf-relay: API キーの子の送信先・認証の設定（{source}）が起動のときと変わったので止めた。設定を戻すか、ndf relay で起動し直す"
-REGISTRY_SOURCE = "API キーの登録簿"  # `_drift` が登録簿のキーの削除・登録し直し・off を当てたときの設定の当たりの出所
-REKEYED_REASON = "{name} を登録し直した。新しいキーで再開する"
-REVOKED_FIX_LINE = "ndf-relay: {names} の認証に失敗し、替える先が無い。{fixes}"
-AUTH_FIX_KEY = "ndf relay account add-api-key {name} で登録し直す"
 REVOKED_END = "{reason}。会話を送らずに止めた。直してから ndf relay で続ける"
 # 最初の払い出しを見届けた後、保留した入力を送る前に子の画面が静かであるべき秒。Claude Code 2.1.330 は入力欄を描く前（起動から
 # 約 0.2 秒）に helper を呼び、入力欄を描く前に打った入力は捨てる（2026-11-22 に実の子で確かめた。描いた後の約 0.5 秒なら届く）
 TYPE_QUIET = 1.0
-
-
-def revoked_fix(tried: set[str]) -> str:
-    """この続きで認証に失敗した接続先を名前の順にすべて並べ、名前ごとの直し方を添えた 1 行。"""
-    names = sorted(tried)
-    fixes = "。".join(f"{n}: {AUTH_FIX_METERED if n == METERED else AUTH_FIX_KEY.format(name=n.removeprefix('key:'))}" for n in names)
-    return REVOKED_FIX_LINE.format(names="・".join(names), fixes=fixes)
 
 
 class StopSteps:
@@ -74,7 +62,6 @@ class StopSteps:
     _write_state: Callable[[str, str], None]
     _current: Callable[[], Section]
     _auth_seen: Callable[[Section, str], bool]
-    _safe_point: Callable[[Section, float], bool]
     _recheck_choice: Callable[[Section], Optional[str]]
     _confirm: Callable[[Section, str, float, Callable[[launch_inputs.Inputs], Pick]], Pick]
 
@@ -137,44 +124,41 @@ class StopSteps:
 
     # ---------------------------------------------------------------- キーの子の停止（決定 12）
 
-    def _must_end(self, sec: Section, cause: str, now: bool, at: Optional[float] = None) -> None:
-        """止める必要を立てる。`end_cause` は最初に書いた側のまま、`end_now` は一度立てば下ろさない。初めて立てた見回りで 1 行出す。
+    def _must_end(self, sec: Section, cause: str, at: Optional[float] = None) -> None:
+        """止める必要を立てる（同じ見回りの `_key_step` が子を止める）。`end_cause` は最初に書いた側のまま。初めて立てたときに 1 行出す。
 
-        `end_now` を初めて立てたとき、旧子の終わりの期限 `stop_by` を `at`（当たりを確かめた時刻。既定は今）+ `relay.child-exit` に
-        決める（前の見回りの拒否のマークの待ちの期限を使い回さない。同じ見回りの拒否のマークの待ちはこの期限の中に入る）。
+        旧子の終わりの期限 `stop_by` を `at`（当たりを確かめた時刻。既定は今）+ `relay.child-exit` に決める（同じ見回りの拒否の
+        マークの待ちはこの期限の中に入る）。
         """
-        if not sec.must_end:
-            sec.must_end, sec.must_end_at = True, self.clock()
-            sec.held = None  # 保留した入力も送らずに捨てる（後継にも渡さない）
-            self._say(DROP_LINE)
-        sec.end_cause = sec.end_cause or cause
-        if now and not sec.end_now:
-            sec.stop_by = (self.clock() if at is None else at) + limits.seconds("relay.child-exit")
-        sec.end_now = sec.end_now or now
+        if sec.must_end:
+            return
+        sec.must_end, sec.end_cause = True, cause
+        sec.stop_by = (self.clock() if at is None else at) + limits.seconds("relay.child-exit")
+        sec.held = None  # 保留した入力も送らずに捨てる（後継にも渡さない）
+        self._say(DROP_LINE)
 
     def _drift(self, sec: Section) -> None:
         """キーの子の起動の後の設定の変更を確かめる（詳細設計書の「起動の後の設定の変更」）。源のスタンプが変わった見回りだけ確かめ直す。
 
-        登録簿のキーの削除・登録し直し・`off` は `must_end` だけを立て（止めてよい時点を待つ）、接続先・資格情報・helper の変更
-        （`verify` の外れ）は `end_now` も立てる。候補・`choose` を読まず、`tried` に入れない（別冊の「設定の変更でキーの子を止める範囲」）。
+        接続先・資格情報・helper の変更（`verify` の外れ）で `must_end` を立てる。候補・`choose` を読まず、`tried` に入れない
+        （別冊の「設定の変更でキーの子を止める範囲」）。
         """
         t = sec.target
-        if sec.end_now or (sec.drift_stamps is not None and launch_inputs.unchanged(sec.drift_stamps)):
+        if sec.drift_stamps is not None and launch_inputs.unchanged(sec.drift_stamps):
             return
-        started = account_choice.Started(t.generation, t.resolved.helper if t.resolved is not None else None, t.version)
-        wait, now, sec.drift_stamps = account_choice.drift(str(t.account), t.env, t.argv, self.s.cwd, self.store, started)
-        if wait is None and now is None:
+        started = account_choice.Started(t.resolved.helper if t.resolved is not None else None, t.version)
+        code, sec.drift_stamps = account_choice.drift(t.env, t.argv, self.s.cwd, started)
+        if code is None:
             return
-        self._log({"kind": "auth_drift", "account": t.account, "items": [c for c in (wait, now) if c is not None]})
-        sec.rekeyed = sec.rekeyed or wait == "key_rekeyed"
-        sec.end_source = sec.end_source or (key_helper.SETTINGS_FILE if now is not None else REGISTRY_SOURCE)
-        self._must_end(sec, "drift", now=now is not None)
+        self._log({"kind": "auth_drift", "account": t.account, "items": [code]})
+        sec.end_source = key_helper.SETTINGS_FILE
+        self._must_end(sec, "drift")
 
     def _key_auth(self, sec: Section, screen: str) -> None:
         """キーの子の helper の拒み・記録の異常・失敗のマークと 401 を認証の失敗、`gate` の行などを設定の当たりとして確かめ、フラグだけを立てる。
 
-        候補・`choose` を読まず、`hold` もしない。`must_end` が既に `drift` で立っていれば、認証の失敗では `end_now` を
-        立てない（設定の当たりは立てる）。401 では止める前に拒否のマークを記録へ足す（別冊の「同時の当たり」）。
+        候補・`choose` を読まず、`hold` もしない。設定の当たりと同時なら、認証の失敗として扱わない。401 では止める前に拒否のマークを
+        記録へ足す（別冊の「同時の当たり」）。
         """
         rec = sec.target.helper
         stamp = (sec.launch, key_helper.stamp(self.dir, rec))
@@ -186,43 +170,23 @@ class StopSteps:
             sec.paid = True
         refused = self._auth_seen(sec, screen)
         at = self.clock()  # 確かめた時刻（この見回りで止めへ移るなら、旧子の終わりの期限の起点）
-        if refused and not sec.denied:  # 書けた後は打たない。書けなければ次の見回りで期限の残りの中で打ち直す
-            wait = self._deny_wait(sec, at)
-            if wait is not None:
-                sec.denied = key_helper.deny(rec, wait)
+        if refused:  # 錠を待つのも旧子の終わりの期限の中（待った分だけ終わりを待つ時間が減る）。書けなくても同じ見回りで子を止める
+            key_helper.deny(rec, min(limits.value(key_helper.POLICY, "lock"), limits.seconds("relay.child-exit")))
         if seen.source is not None:
             sec.end_source = sec.end_source or seen.source
-            self._must_end(sec, "drift", now=True, at=at)
-        if (seen.auth or refused) and not (sec.must_end and sec.end_cause == "drift"):
+            self._must_end(sec, "drift", at=at)
+        if (seen.auth or refused) and not sec.must_end:
             self.tried.add(switch_decide.target_key(sec.account))
-            self._must_end(sec, "auth", now=True, at=at)
+            self._must_end(sec, "auth", at=at)
 
-    def _deny_wait(self, sec: Section, at: float) -> Optional[float]:
-        """401 の拒否のマークの錠を待つ秒。期限を過ぎていれば None（打たない）。
-
-        錠を待つのも、この見回りで止めへ移るときの期限の中（待った分だけ旧子の終わりを待つ時間が減る）。打ち直しは、止めへ移った
-        後なら旧子の終わりの期限 `stop_by`、止める時点を待つ間なら `must_end_at` + `relay.end-wait` の残りに収める。
-        """
-        wait = min(limits.value(key_helper.POLICY, "lock"), limits.seconds("relay.child-exit"))
-        if sec.end_now and sec.stop_by is not None:
-            until: Optional[float] = sec.stop_by
-        elif sec.must_end and sec.must_end_at is not None:
-            until = sec.must_end_at + limits.seconds("relay.end-wait")
-        else:
-            return wait
-        left = until - at
-        return None if left <= 0 else min(wait, left)
-
-    def _key_step(self) -> tuple[Optional[Ended], bool]:
-        """`_loop` の (2)〜(3)。キーの子なら `_key_auth` を打ち、止める時点なら旧子を止める。返りは（終わり、止めたか）。"""
+    def _key_step(self) -> Optional[Ended]:
+        """`_loop` の (2)〜(3)。キーの子なら `_key_auth` などを打ち、止める必要が立てば旧子を止める。止められなければ終わりを返す。"""
         sec = self._current()
         if sec.target is not None and sec.target.helper is not None:
             self._drift(sec)
             self._key_auth(sec, observe.plain(bytes(sec.screen)))
             self._first_payout(sec)
-        if not (sec.must_end and self._end_point(sec)):
-            return None, False
-        return self._stop_revoked(sec), True
+        return self._stop_revoked(sec) if sec.must_end else None
 
     @staticmethod
     def typed(prompt: str) -> bytes:
@@ -245,7 +209,7 @@ class StopSteps:
                 sec.screen.clear()
         elif self.clock() - sec.started_at >= limits.value(key_helper.POLICY, "first"):
             sec.end_source = sec.end_source or key_helper.SETTINGS_FILE
-            self._must_end(sec, "drift", now=True)
+            self._must_end(sec, "drift")
 
     def _forget_tried(self, sec: Section) -> None:
         """替えた子が応答を 1 つ返したら、この続きで認証に失敗した接続先の記録（`tried`）を空にする（決定 6）。"""
@@ -255,19 +219,6 @@ class StopSteps:
         if got is not None and got[0] and got[1] is not None and got[1] > sec.wall_started:
             sec.replied = True
             self.tried.clear()
-
-    def _end_point(self, sec: Section) -> bool:
-        """キーの子を止める時点か。`end_now`・子の終わり・止めてよい時点・`relay.end-wait` の経過・静かな間の質問か API の失敗の記録。"""
-        if sec.end_now or not sec.child.isalive():
-            return True
-        now = self.clock()
-        idle = now - sec.last_output
-        if self._safe_point(sec, idle) or now - sec.must_end_at >= limits.seconds("relay.end-wait"):
-            return True
-        if idle < self.s.quiet:
-            return False
-        transcript = observe.transcript_path(self.s.environ, self.s.cwd, sec.session_id)
-        return signals.question_present(self.dir) or observe.api_error_since(transcript, self.s.transcript_bytes, sec.input_at)
 
     def _clear_launch(self) -> bool:
         """（ロックの中で）今の起動を外して質問を消し、どちらも確かめたら真。書けない・消せない・確かめが外れれば偽。"""
@@ -307,13 +258,8 @@ class StopSteps:
 
         def judge(inputs: launch_inputs.Inputs) -> Pick:
             rows = inputs.usage.rows if inputs.usage is not None else []
-            fallbacks = inputs.fallbacks()
-            pick = account_decide.choose(
-                "auth", sec.account, rows, account_decide.Pool(inputs.candidates(), fallbacks, explicit=self._explicit()), self.s.need
-            )
-            if pick.kind != "switch" and sec.rekeyed and sec.account in fallbacks:  # 登録し直した名前は新しい世代の候補に残す
-                return Pick("switch", sec.account, REKEYED_REASON.format(name=sec.account), (str(sec.account),))
-            return pick
+            pool = account_decide.Pool(inputs.candidates(), inputs.fallbacks(), explicit=self._explicit())
+            return account_decide.choose("auth", sec.account, rows, pool, self.s.need)
 
         try:
             while True:
@@ -328,7 +274,7 @@ class StopSteps:
     def _on_revoked(self, step: switch_decide.Step, sec: Section) -> Optional[Ended]:
         """替え先の無いキーの子の停止。旧子は `_stop_revoked` が止めてある。直し方か設定の当たりの 1 行を出して終える。"""
         if sec.end_cause == "auth":
-            self._say(revoked_fix(self.tried))
+            self._say(auth_fix(METERED))
         else:
             self._say(DRIFT_LINE.format(source=sec.end_source or key_helper.SETTINGS_FILE))
         return Ended("account_unavailable", REVOKED_END.format(reason=step.reason))

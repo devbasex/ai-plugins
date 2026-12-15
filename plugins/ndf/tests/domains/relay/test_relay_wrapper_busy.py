@@ -196,9 +196,8 @@ def test_the_next_section_marker_switches_without_reading_the_works(patrol, read
 def test_a_key_child_that_must_end_is_stopped_without_reading_the_works(patrol, reads):
     p = patrol()
     p.busy(1)
-    p.sec.must_end = p.sec.end_now = True
-    ended, stopped = p.w._key_step()
-    assert (ended, stopped) == (None, True) and not p.sec.child.alive and reads == []
+    p.sec.must_end = True
+    assert p.w._key_step() is None and not p.sec.child.alive and reads == []
 
 
 def test_a_broken_config_stops_the_child_without_reading_the_works(patrol, reads):

@@ -429,7 +429,7 @@ def test_an_answer_dropped_by_a_child_that_must_end_is_failed(patrol):
     p = patrol()
     p.sec.answering, p.sec.held = "Q", [b"held"]
     p.busy(0)
-    p.w._must_end(p.sec, "drift", now=True)
+    p.w._must_end(p.sec, "drift")
     p.w._note_answer(p.sec, True)
     got = signals.read_answer_result(p.w.dir)
     assert (got["tool_use_id"], got["result"]) == ("Q", "failed") and p.sec.answering is None

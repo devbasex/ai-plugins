@@ -168,7 +168,7 @@ class GuardSteps:
         if pick.kind != "switch":
             self.memo = (key, pick, None, reason)
             return pick
-        names = self._names(sec, pick, reason)
+        names = list(pick.order) or [str(pick.account)]
         live = [n for n in names if not self._spins("account", n)]  # 再起動ループの検出で当たる名前を除く
         # 認証の失敗を確かめたセグメントとキーの子の停止（`revoked`）では、尽きたときに今のアカウントへ落とさない（既定のログインも起動しない）
         held = sec.auth_at is not None or reason == "revoked"
@@ -181,8 +181,8 @@ class GuardSteps:
     def _recheck_choice(self, sec: Section) -> Optional[str]:
         """子を止める直前に、確定した起動順の先頭を確かめ直す。外れたら理由の符号、通れば None。
 
-        登録済みアカウントは `ready` を打ち直し、従量の接続と API キー（`key:<名前>`）は替え先の判定のキャッシュを設定・登録簿の
-        スタンプで確かめ直す（候補を読んだ後の設定の変更や `off` を、旧子を止める前に拾う）。外れたらキャッシュがその名前を
+        登録済みアカウントは `ready` を打ち直し、従量の接続は替え先の判定のキャッシュを設定のスタンプで確かめ直す
+        （候補を読んだ後の設定の変更を、旧子を止める前に拾う）。外れたらキャッシュがその名前を
         候補から外し、前の判断を捨てる（次の見回りで子を止めずに選び直す）。
         """
         first = sec.choice.names[0] if sec.choice is not None and sec.choice.names else None
@@ -197,13 +197,6 @@ class GuardSteps:
         if why is not None:
             self.memo = None
         return why
-
-    def _names(self, sec: Section, pick: Pick, reason: str) -> list[str]:
-        """起動の順（`choose` の `order`）。上限・認証の失敗・キーの子の停止で今の名前を入れるのは、判断がそれを選んだときだけ。"""
-        names = list(pick.order) or [str(pick.account)]
-        if reason == "revoked" and sec.rekeyed and sec.account is not None and sec.account not in names:
-            names.append(sec.account)  # 同じ名前の登録し直しで止めたキーの子は、新しい世代のその名前を残す（別冊の「止める時点」）
-        return names
 
 
 def _stamp(inputs: launch_inputs.Inputs) -> tuple:

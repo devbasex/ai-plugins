@@ -264,6 +264,11 @@ def credit_low(text: str) -> bool:
     return "credit balance" in low and "too low" in low
 
 
+def spend_limit(text: str) -> bool:
+    """API キーの組織の支出の上限（「You have reached your specified API usage limits.」）を告げる文か（#6230）。"""
+    return "reached your specified api usage limits" in text.lower()
+
+
 def claude_body(payload: Mapping[str, Any], stdout: str) -> str:
     """claude の外側の JSON のオブジェクトの、結果を探す本文: `result` の文字列。無ければ出力のまま。本文の JSON は解析しない。"""
     body = payload.get("result")

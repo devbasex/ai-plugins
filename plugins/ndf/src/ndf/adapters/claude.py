@@ -29,7 +29,7 @@ from typing import Any, Callable, Mapping, NamedTuple, Optional, Protocol, Seque
 
 from ndf import identity, process_group
 from ndf.adapters import claude_gate, claude_precheck, cli_floor, launch_slot, transcript
-from ndf.adapters.agents import ai_child_env, claude_body, claude_denials, credit_low, usage_limit
+from ndf.adapters.agents import ai_child_env, claude_body, claude_denials, credit_low, spend_limit, usage_limit
 from ndf.adapters.run_log import child_process_env, record_cost
 from ndf.contracts import facts, limits
 from ndf.values import CLAUDE_COST_KEY
@@ -500,8 +500,12 @@ def conversation_missing(out_text: str, err_text: str) -> bool:
 
 
 def _limit_hit(payload: dict, text: str) -> bool:
-    """claude の結果の JSON が利用上限（`api_error_status` 429 か、上限の行）を告げているか。"""
-    return payload.get("api_error_status") == 429 or usage_limit(text) is not None
+    """claude の結果の JSON が利用上限（`api_error_status` 429 か、上限の行か、API キーの組織の支出の上限）を告げているか。"""
+    return payload.get("api_error_status") == 429 or _limit_text(text)
+
+
+def _limit_text(text: str) -> bool:
+    return usage_limit(text) is not None or spend_limit(text)
 
 
 def _total_cost(payload: Mapping[str, Any]) -> Optional[float]:  # 結果の `total_cost_usd` が真偽値でない数値ならその値、ほかは None
@@ -938,7 +942,7 @@ def _read_answer(proc: subprocess.Popen, prompt: str, timeout: float, beat: Opti
         return ClaudeReply.failed("", f"claude が期限 {timeout:g} 秒を超えた", failure=Failure.TIMEOUT)
     stdout, stderr = got
     if proc.returncode != 0 and not stdout.strip():
-        limit = Failure.CREDIT_LOW if credit_low(stderr) else Failure.USAGE_LIMIT if usage_limit(stderr) else None
+        limit = Failure.CREDIT_LOW if credit_low(stderr) else Failure.USAGE_LIMIT if _limit_text(stderr) else None
         return ClaudeReply.failed(stderr, f"claude が終了コード {proc.returncode} で終えた: {stderr[:200]}", failure=limit)
     record_cost(stdout)
     return parse_reply(stdout)
