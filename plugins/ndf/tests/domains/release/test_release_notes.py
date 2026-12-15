@@ -10,11 +10,10 @@ from typing import Any
 import pytest
 
 from ndf.adapters import publish
-from ndf.adapters.github import Authored, GitHubError
+from ndf.adapters.github import GitHubError
 from ndf.contracts import facts, limits
-from ndf.core import release_approval
 from ndf.core.branch_strategy import Strategy
-from ndf.domains.release import approval_decide, assemble, cli, land, notes, trail
+from ndf.domains.release import assemble, cli, notes
 from ndf.domains.release import notes_decide as nd
 
 from ._fakes import HEAD, FakeHub, pull, section
@@ -180,12 +179,10 @@ def test_digest_normalizes_newlines_and_trailing_spaces():
 # --- excess・pull_chars ---
 
 
-def test_excess_counts_presentation_comment_form():
+def test_excess_counts_the_chars_over_the_body_limit():
     limit = int(limits.value("github.body-chars", "count"))
-    wrap = len(approval_decide.render_request("", "0" * 40, "0" * 64))
     assert nd.excess("x") <= 0
-    fits_body = "x" * (limit - 10)
-    assert len(fits_body) <= limit and nd.excess(fits_body) == len(fits_body) + wrap - limit > 0
+    assert nd.excess("x" * limit) == 0 and nd.excess("x" * (limit + 3)) == 3
 
 
 def test_pull_chars_largest_first():
@@ -410,7 +407,6 @@ def _message(got: nd.Composed) -> str:
 
 
 def _hub(monkeypatch: pytest.MonkeyPatch, approved: bool = False) -> _GitHub:
-    monkeypatch.setattr(trail, "_RECORDED", {})
     got = _composed(_bodies())
     hub = _GitHub(pulls={BUMP: pull(BUMP, body=_bump_body(got))})
     hub.node_data.update({n: {"title": f"題名 {n}", "body": b} for n, b in _bodies().items()})
@@ -451,7 +447,7 @@ def test_rebuild_after_editing_an_included_pull_replaces_only_that_block_and_add
     hub.node_data[10]["body"] = _pull_body("- a を直した（手順を足した）")
     got = _rebuild(hub)
     after = hub.pulls[BUMP]
-    assert got.changed and not got.approval_reset and got.head == after.head_sha != HEAD
+    assert got.changed and got.head == after.head_sha != HEAD
     assert "- a を直した（手順を足した）（#10）" in after.body
     old_ndf, old_kit = (b.text for b in nd.blocks(before))
     new_ndf, new_kit = (b.text for b in nd.blocks(after.body))
@@ -520,30 +516,6 @@ def test_rebuild_stops_without_writing_unless_the_head_is_a_bump_branch_of_this_
     assert hub.writes() == []
 
 
-@pytest.mark.parametrize("via", ["review", "trail"])
-def test_rebuild_posts_the_notice_when_the_approved_body_block_was_edited_by_hand(monkeypatch, via):
-    hub = _hub(monkeypatch, approved=via == "review")
-    strategy = _strategy()
-    if via == "trail":
-        strategy = Strategy(section("web-develop"))
-        _set_merge_target(hub, strategy)
-        # 承認は、提示が固定したマージ先・設定のバージョン・マージする主体が今と同じときだけ有効（#4795）。今の値で提示を作る
-        pair, _ = land.config_of(hub, hub.pulls[BUMP])
-        fixed = trail.now_of(hub, hub.pulls[BUMP], pair, strategy).fixed
-        material = trail.material_digest("資料")
-        answering = release_approval.Answering(0, 0)
-        hub.comments_of[BUMP] = [
-            Authored("octocat", "OWNER", release_approval.render_request("資料", HEAD, material, fixed, hub.repo, BUMP)),
-            Authored("octocat", "OWNER", release_approval.render_trail(approval_decide.APPROVED, HEAD, trail.USER_BY, material, answering)),
-        ]
-    current = hub.pulls[BUMP]
-    hub.pulls[BUMP] = current._replace(body=current.body.replace("a を直した", "a を書き換えた"))
-    hub.node_data[10]["body"] = _pull_body("- a を直し直した")
-    got = notes.rebuild(hub, strategy, BUMP, publish.Publisher(hub, frozenset()))
-    assert got.approval_reset and got.approved == HEAD
-    assert any(nd.RESET_MARK in c.body for c in hub.comments(BUMP))
-
-
 def test_rebuild_stops_without_writing_when_an_included_pull_is_unreadable(monkeypatch):
     """受け入れ条件 6・I2: 含む PR の本文を読めなければ、何も書かない。"""
     hub = _hub(monkeypatch)
@@ -573,41 +545,16 @@ def test_rebuild_stops_before_notice_and_commit_on_a_secret_value(monkeypatch):
     assert hub.writes() == []
 
 
-def test_rebuild_on_an_approved_head_posts_one_notice_before_the_commit(monkeypatch):
-    hub = _hub(monkeypatch, approved=True)
-    hub.node_data[10]["body"] = _pull_body("- a を直し直した")
-    hub.fail[("PATCH", "/git/refs/heads/release/v1.2.4")] = GitHubError("早送りできない", 422)
-    with pytest.raises(GitHubError):
-        _rebuild(hub)
-    (notice,) = hub.comments(BUMP)
-    assert nd.RESET_MARK in notice.body and f"`{HEAD}`" in notice.body
-    assert hub.writes()[0] == ("POST", f"/repos/o/r/issues/{BUMP}/comments")
-    assert hub.pulls[BUMP].head_sha == HEAD
-    # 打ち直しでは同じ head を指す知らせを足さない
-    got = _rebuild(hub)
-    assert got.approval_reset and got.changed and len(hub.comments(BUMP)) == 1
-    assert _consistent(hub)
-
-
-def test_rebuild_does_not_add_a_commit_when_the_notice_cannot_be_posted(monkeypatch):
-    hub = _hub(monkeypatch, approved=True)
-    hub.node_data[10]["body"] = _pull_body("- a を直し直した")
-    hub.fail[("POST", f"/issues/{BUMP}/comments")] = GitHubError("書けない", 502)
-    with pytest.raises(GitHubError):
-        _rebuild(hub)
-    assert hub.made_commits == [] and hub.pulls[BUMP].head_sha == HEAD
-
-
 def test_rebuild_writes_only_the_body_when_retried_after_the_body_write_failed(monkeypatch):
     hub = _hub(monkeypatch, approved=True)
     hub.node_data[10]["body"] = _pull_body("- a を直し直した")
     hub.fail[("PATCH", f"/issues/{BUMP}")] = GitHubError("書けない", 502)
     with pytest.raises(notes.BodyUnwritten) as caught:
         _rebuild(hub)
-    assert caught.value.approval_reset and caught.value.head == hub.pulls[BUMP].head_sha != HEAD
+    assert caught.value.head == hub.pulls[BUMP].head_sha != HEAD
     assert len(hub.made_commits) == 1
     got = _rebuild(hub)
-    assert got.changed and not got.approval_reset and len(hub.made_commits) == 1
+    assert got.changed and len(hub.made_commits) == 1
     assert _consistent(hub)
 
 
@@ -623,8 +570,7 @@ def test_cmd_notes_outputs(monkeypatch, capsys):
     assert cli.main(_cli_args(hub, monkeypatch)) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["status"] == "ok"
-    assert out["outputs"] == {"changed": True, "head": hub.pulls[BUMP].head_sha, "approval_reset": True}
-    assert f"`{HEAD}`" in out["summary"]
+    assert out["outputs"] == {"changed": True, "head": hub.pulls[BUMP].head_sha}
     assert [(i["kind"], i["name"], i["version"], i["pulls"]) for i in out["items"]] == [
         ("unit", "ndf", "11.0.60", [10, 11]),
         ("unit", "playwright-kit", "1.0.1", [12]),
@@ -646,7 +592,7 @@ def test_cmd_notes_stops_by_kind(monkeypatch, capsys):
     hub.fail[("PATCH", f"/issues/{BUMP}")] = GitHubError("書けない", 502)
     cli.main(_cli_args(hub, monkeypatch))
     out = json.loads(capsys.readouterr().out)
-    assert out["cause"]["kind"] == "github" and out["outputs"]["approval_reset"] is True and f"`{HEAD}`" in out["summary"]
+    assert out["cause"]["kind"] == "github" and out["outputs"]["changed"] is True
     hub = _hub(monkeypatch)
     hub.node_data[11]["body"] = _pull_body("- " + "長" * int(limits.value("github.body-chars", "count")))
     cli.main(_cli_args(hub, monkeypatch))

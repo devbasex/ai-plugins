@@ -8,17 +8,14 @@ name: ndf release
 # - main: 本番ブランチの名前（設定 .ndf/project.json の branch_strategy.branches.production）
 # - YOUR_RELEASE_TOKEN: リリースのトークンを入れた秘密の名前（利用者が決める。省けば github.token で動く）
 
-# merge の実行の名前は PR・承認・起動の要求を持つ（ndf release-steps dispatch-merge が同じ承認の実行を見分ける。#4795）
-run-name: ${{ inputs.step == 'merge' && format('ndf merge pr={0} approval={1} dispatch={2}', inputs.pr, inputs.approval, inputs.dispatch) || 'ndf release' }}
-
 on:
   workflow_dispatch:
     inputs:
       step:
-        description: assemble（組み立て）・merge（マージ）・publish（タグと GitHub Release）
+        description: assemble（組み立て）・publish（タグと GitHub Release）
         required: true
         type: choice
-        options: [assemble, merge, publish]
+        options: [assemble, publish]
       channel:
         description: assemble のチャネル
         required: false
@@ -39,18 +36,6 @@ on:
         description: assemble で、本番ブランチの最新コミットを起点に一時の作業場所へマージするスプリントの PR（<番号>@<HEAD の SHA> を空白か改行で区切る。本番ブランチは変えず、承認用のリリースの PR を作る）
         required: false
         default: ""
-      pr:
-        description: merge するリリースの PR の番号
-        required: false
-        default: ""
-      approval:
-        description: merge で、この承認の SSOT のコメントの ID の承認でだけマージする（ndf release-steps dispatch-merge が渡す）
-        required: false
-        default: ""
-      dispatch:
-        description: 起動の要求の記録のコメントの ID（実行の名前にだけ使う）
-        required: false
-        default: ""
   push:
     branches: [main]
 
@@ -63,8 +48,7 @@ jobs:
       contents: write
       pull-requests: write
       checks: read
-      statuses: write
-      actions: read
+      statuses: read
     uses: devbasex/ai-plugins/.github/workflows/ndf-release-reusable.yml@NDF_TAG
     with:
       step: ${{ github.event_name == 'push' && 'publish' || inputs.step }}
@@ -73,8 +57,6 @@ jobs:
       level: ${{ inputs.level || 'patch' }}
       units: ${{ inputs.units || '' }}
       prs: ${{ inputs.prs || '' }}
-      pr: ${{ inputs.pr || '' }}
-      approval: ${{ inputs.approval || '' }}
       since: ${{ github.event_name == 'push' && github.event.before || '' }}
     secrets:
       release_token: ${{ secrets.YOUR_RELEASE_TOKEN }}

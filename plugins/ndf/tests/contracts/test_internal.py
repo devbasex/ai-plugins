@@ -10,7 +10,6 @@ from jsonschema import Draft202012Validator
 from ndf import contracts
 from ndf.contracts import internal
 from ndf.domains.records import usage, usage_decide
-from ndf.domains.records import mvv_decide as md
 from ndf.domains.relay import context_records as cr
 from ndf.domains.relay.context_thresholds import Thresholds
 
@@ -18,16 +17,19 @@ AT = "2026-11-23T01:00:00+00:00"
 TOKENS = usage_decide.Usage(1, 2, 3, 4).as_dict()
 APPLIED = Thresholds(250_000, 500_000, {"decide_from": "default", "limit": "default"})
 USAGE = {"at": AT, "caller": usage.SUBAGENT, "agent_id": "a", "transcript": "/t.jsonl", "usage": TOKENS}
-SIGNAL = {"at": AT, "kind": md.OVERRIDE_PASS, "repo": "/m", "state": "s", "gate": "g", "pr": 1}
-VALIDATION = md.judged_row("k", md.FOLLOW, AT, "/m", {"usd": None, "reasons": ["r"], "boundary": [], "basis": ["Value 1"]})
-DECISION = {**cr.record_row("s1", "#1", APPLIED, cr.MARK_HANDOFF, None), "at": AT}
-READING = {
+SIGNAL = {"at": AT, "kind": "override_pass", "repo": "/m", "state": "s", "gate": "g", "pr": 1}
+VALIDATION = {
     "at": AT,
-    "repo": "o/r",
-    "question_key": "a" * 64,
-    "prs": [{"number": 1, "branch": "design/x", "head": "b" * 40}],
-    "reads": [{"name": "question", "reader": "承認する人", "round": 1, "result": "passed"}],
+    "kind": "sprint-mvv",
+    "key": "k",
+    "verdict": "follow",
+    "repo": "/m",
+    "usd": None,
+    "reasons": ["r"],
+    "boundary": [],
+    "basis": ["Value 1"],
 }
+DECISION = {**cr.record_row("s1", "#1", APPLIED, cr.MARK_HANDOFF, None), "at": AT}
 # 旧いプラグインの hook が書いた行（バージョン 0）
 OLD_DECISION = {
     **DECISION,
@@ -89,11 +91,8 @@ def test_read_moves_a_version_zero_row_to_the_current_version(kind, old, new):
                    "repo": "o/r", "session_id": "x", "model_usage": {"m": TOKENS}, "usage": TOKENS}),
         ("mvv-signals", {**SIGNAL, "mvv_version": 3}),
         ("mvv-validation", VALIDATION),
-        ("mvv-validation", md.reuse_row(VALIDATION, AT, "/m")),
         ("context-records", DECISION),
         ("context-records", cr.record_row(None, "", APPLIED, None, "手動")),
-        ("reading-check", READING),
-        ("reading-check", {**READING, "prs": []}),
     ],
 )  # fmt: skip
 def test_a_row_of_each_writer_is_written_and_read_back_unchanged(kind, row):
@@ -164,26 +163,6 @@ def test_migrate_runs_the_steps_from_the_version_of_the_row(contracts_copy, monk
 def test_write_refuses_a_row_that_does_not_fit(row):
     with pytest.raises(internal.InternalError) as exc:
         internal.write_record("usage", row)
-    assert kind_of(exc) == "invalid"
-
-
-@pytest.mark.parametrize(
-    "change",
-    [
-        {"reads": []},
-        {"reads": [{**READING["reads"][0], "name": "material"}]},
-        {"reads": [{**READING["reads"][0], "round": 3}]},
-        {"reads": [{**READING["reads"][0], "result": "failed"}]},
-        # 承認資料は直せるので、残るのは 2 回目だけ（#4599 で文書だけ、#4621 で質問の文も 1 回目の remained を許した）
-        {"reads": [{**READING["reads"][0], "name": "material", "result": "remained"}]},
-        {"reads": [{**READING["reads"][0], "quote": "x"}]},
-        {"prs": [{"number": 1, "branch": "design/x"}]},
-        {"question_key": "a"},
-    ],
-)
-def test_issue_4285_a_reading_check_row_that_does_not_fit_is_refused(change):
-    with pytest.raises(internal.InternalError) as exc:
-        internal.write_record("reading-check", {**READING, **change})
     assert kind_of(exc) == "invalid"
 
 

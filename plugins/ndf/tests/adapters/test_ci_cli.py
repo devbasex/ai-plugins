@@ -16,7 +16,6 @@ from ndf.adapters import github
 from ndf.contracts import causes
 
 import merge_hub
-import scenes
 
 from ._ci_helpers import LOG, run
 from ._github_helpers import offline_client
@@ -336,7 +335,8 @@ def _merge_with(monkeypatch: pytest.MonkeyPatch, head: str, merged: list[tuple[i
     monkeypatch.setattr(github, "client", lambda **_: None)
 
 
-def _cli_merge_at_the_reviewed_head_or_without_it_merges_as_before(monkeypatch, capsys, last_result, reviewed):
+@pytest.mark.parametrize("reviewed", [[], ["--reviewed", REVIEWED]], ids=["without-reviewed", "at-reviewed-head"])
+def test_cli_merge_at_the_reviewed_head_or_without_it_merges(monkeypatch, capsys, last_result, reviewed) -> None:
     merged: list[tuple[int, str]] = []
     _merge_with(monkeypatch, REVIEWED, merged)
     assert ci_cli.main(["merge", "--branch", "x", *reviewed]) == 0
@@ -344,17 +344,7 @@ def _cli_merge_at_the_reviewed_head_or_without_it_merges_as_before(monkeypatch, 
     assert merged == [(7, REVIEWED)]
 
 
-@pytest.mark.parametrize(("behind", "metrics"), [(True, {"behind": True}), (False, {})])
-def test_cli_merge_tells_a_refusal_for_a_stale_head_from_other_refusals(behind, metrics):
-    target = ci_cli.merge_approval.MergeTarget("o/r", 7, "main", HEAD)
-    outcome = github.MergeOutcome(False, "not_ci", "断った", HEAD, behind=behind)
-
-    got = ci_cli._merged(None, target, outcome, None, None)
-
-    assert got["cause"]["kind"] == "not_ci" and got["metrics"] == metrics
-
-
-def _cli_merge_refuses_a_head_other_than_the_reviewed_one(monkeypatch, capsys, last_result):
+def test_cli_merge_refuses_a_head_other_than_the_reviewed_one(monkeypatch, capsys, last_result) -> None:
     merged: list[tuple[int, str]] = []
     _merge_with(monkeypatch, HEAD, merged)
     assert ci_cli.main(["merge", "--branch", "x", "--reviewed", REVIEWED]) == causes.exit_code("refused")
@@ -363,9 +353,16 @@ def _cli_merge_refuses_a_head_other_than_the_reviewed_one(monkeypatch, capsys, l
     assert merged == []
 
 
-# --- ndf ci merge の本番チャネルの判定と承認の証跡（#4409） ---
+@pytest.mark.parametrize(("behind", "metrics"), [(True, {"behind": True}), (False, {})])
+def test_cli_merge_tells_a_refusal_for_a_stale_head_from_other_refusals(behind, metrics) -> None:
+    outcome = github.MergeOutcome(False, "not_ci", "断った", HEAD, behind=behind)
 
-from ndf.core import merge_approval  # noqa: E402
+    got = ci_cli._merged(merge_hub.pull(), outcome)
+
+    assert got["cause"]["kind"] == "not_ci" and got["metrics"] == metrics
+
+
+# --- ndf ci merge は承認の記録を求めない（#5775。承認は ndf run の承認の工程が持つ） ---
 
 
 def _use(monkeypatch: pytest.MonkeyPatch, hub: merge_hub.MergeHub, head: str = merge_hub.HEAD) -> merge_hub.MergeHub:
@@ -389,25 +386,27 @@ def _use(monkeypatch: pytest.MonkeyPatch, hub: merge_hub.MergeHub, head: str = m
     return hub
 
 
-def _approve(
-    hub: merge_hub.MergeHub,
-    answer: str = "approved",
-    head: str = merge_hub.HEAD,
-    base: str = "main",
-    production: bool = True,
-    by: str = "user",
-) -> None:
-    target = merge_approval.MergeTarget(merge_hub.REPO, 7, base, head)
-    body = merge_approval.render_merge_row(merge_approval.MergeRow(answer, by, target, production, f"r{len(hub.comments_of.get(7, []))}"))
-    hub.comments_of.setdefault(7, []).append(github.Authored(hub.login, "OWNER", body, author_id=hub.account_id))
-
-
 def _out(capsys, last_result) -> dict:
     return last_result(capsys.readouterr().out)
 
 
-def _merge_to_a_non_production_base_merges_whatever_the_gate(monkeypatch, capsys, last_result, gate):
-    """受け入れ条件 7: develop 宛て（本番チャネルは main）の PR は止まらずにマージする。"""
+@pytest.mark.parametrize("deliveries", ["auto", None, "manual", []], ids=["automatic", "unset", "manual", "no-delivery"])
+def test_merge_to_production_without_an_approval_record_merges(monkeypatch, capsys, last_result, deliveries) -> None:
+    """工程の外の PR（sprint/x → 本番の main）を、本番へ自動で反映される設定でも承認の記録なしでマージする。"""
+    text = merge_hub.project_text(merge_hub.strategy(deliveries=deliveries))
+    hub = _use(monkeypatch, merge_hub.MergeHub(files={"main": (text, "c1")}))
+    assert ci_cli.main(["merge", "--branch", "sprint/x"]) == 0
+    assert hub.merged == [7] and _out(capsys, last_result)["metrics"]["merge"] == "merged"
+    assert "comments" not in hub.calls
+
+
+def test_merge_by_pr_to_production_without_an_approval_record_merges(monkeypatch, capsys, last_result) -> None:
+    hub = _use(monkeypatch, merge_hub.MergeHub())
+    assert ci_cli.main(["merge", "--pr", "7"]) == 0
+    assert hub.merged == [7] and _out(capsys, last_result)["status"] == "ok"
+
+
+def test_merge_to_a_non_production_base_merges(monkeypatch, capsys, last_result) -> None:
     hub = _use(
         monkeypatch,
         merge_hub.MergeHub(
@@ -415,327 +414,37 @@ def _merge_to_a_non_production_base_merges_whatever_the_gate(monkeypatch, capsys
             files={"develop": (merge_hub.project_text(merge_hub.strategy(base="develop")), "c1")},
         ),
     )
-    assert ci_cli.main(["merge", "--branch", "sprint/x", "--production-gate", gate]) == 0
-    assert hub.merged == [7] and "comments" not in hub.calls
-    assert _out(capsys, last_result)["metrics"]["verdict"] == "not_production"
-
-
-def _merge_to_production_without_automatic_rows_merges(monkeypatch, capsys, last_result, deliveries):
-    """受け入れ条件 8: 自動反映の行が無い本番チャネルへの PR はマージする。"""
-    hub = _use(monkeypatch, merge_hub.MergeHub(files={"main": (merge_hub.project_text(merge_hub.strategy(deliveries=deliveries)), "c1")}))
     assert ci_cli.main(["merge", "--branch", "sprint/x"]) == 0
     assert hub.merged == [7]
 
 
-def _merge_without_approval_merges_when_the_config_is_unreadable(monkeypatch, capsys, last_result, text):
-    """#5133 の決定 5: 設定を読めない（`unknown`）ときは承認を求めず、NDF が無いときと同じくマージへ進む。"""
-    hub = _use(monkeypatch, merge_hub.MergeHub(files={"main": (text, "c1")}))
-    assert ci_cli.main(["merge", "--branch", "sprint/x"]) == 0
-    assert hub.merged == [7] and _out(capsys, last_result)["metrics"]["verdict"] == "unknown"
-
-
-def _merge_without_approval_stops_for_automatic_and_unset(monkeypatch, capsys, last_result, tmp_path, text):
-    """受け入れ条件 4・9: 自動反映・設定が無いときは、工程の PR なら証跡が無ければマージせず承認待ちで止まる。"""
-    hub = _use(monkeypatch, merge_hub.MergeHub(files={"main": (text, "c1")}))
-    out_file = tmp_path / "presented-merge.json"
-    code = ci_cli.main(["merge", "--branch", "sprint/x", "--presented-out", str(out_file)])
-    found = _out(capsys, last_result)
-    assert code == 10 and found["status"] == "gate" and hub.merged == []
-    held = json.loads(out_file.read_text(encoding="utf-8"))
-    assert held["presented_id"] == found["metrics"]["presented_id"]
-    assert (held["repo"], held["number"], held["base"], held["head"], held["production"]) == (
-        merge_hub.REPO,
-        7,
-        "main",
-        merge_hub.HEAD,
-        True,
-    )
-    assert ci_cli.PRODUCTION_LINE in out_file.with_suffix(".md").read_text(encoding="utf-8")
-
-
-def _merge_defers_and_stales_without_approval(monkeypatch, capsys, last_result):
-    """受け入れ条件 1〜3: 工程の中は先送りで ok（マージしない）、design-merge・release-merge は approval_stale。"""
-    hub = _use(monkeypatch, merge_hub.MergeHub())
-    assert ci_cli.main(["merge", "--branch", "sprint/x", "--production-gate", "defer"]) == 0
-    found = _out(capsys, last_result)
-    assert found["metrics"]["merge"] == "deferred" and found["items"] == [{"kind": "pr", "number": 7}]
-    assert ci_cli.main(["merge", "--branch", "sprint/x", "--production-gate", "stale"]) == causes.exit_code("approval_stale")
-    found = _out(capsys, last_result)
-    assert found["cause"]["kind"] == "approval_stale" and "routes" not in found
-    assert hub.merged == []
-
-
-def _merge_with_a_valid_trail_merges(monkeypatch, capsys, last_result):
-    hub = _use(monkeypatch, merge_hub.MergeHub())
-    _approve(hub)
-    assert ci_cli.main(["merge", "--branch", "sprint/x"]) == 0
-    assert hub.merged == [7] and _out(capsys, last_result)["metrics"]["approved_by"] == "user"
-
-
-def _merge_ignores_stale_rejected_or_not_production_trails(monkeypatch, capsys, last_result, trail_kwargs):
-    """受け入れ条件 5・決定 7: 承認の後の HEAD・マージ先の変更、却下、「本番へ反映される: いいえ」ではマージしない。"""
-    hub = _use(monkeypatch, merge_hub.MergeHub())
-    _approve(hub)
-    if trail_kwargs.get("answer") == "rejected":
-        _approve(hub, answer="rejected")
-    else:
-        hub.comments_of[7] = []
-        _approve(hub, **trail_kwargs)
-    assert ci_cli.main(["merge", "--branch", "sprint/x", "--production-gate", "defer"]) == 0
-    assert hub.merged == [] and _out(capsys, last_result)["metrics"]["merge"] == "deferred"
-
-
-def _merge_does_not_count_trails_of_another_login(monkeypatch, capsys, last_result):
-    hub = _use(monkeypatch, merge_hub.MergeHub())
-    _approve(hub)
-    # 同じ名前でも、アカウントが違えば数えない
-    hub.account_id = 2
-    assert ci_cli.main(["merge", "--branch", "sprint/x", "--production-gate", "defer"]) == 0
-    assert hub.merged == []
-
-
-def _merge_without_a_login_stops_apart_from_approval_stale(monkeypatch, capsys, last_result):
-    """r1-10: token の利用者のアカウント ID を読めなければ、approval_stale でなく precondition で止まり、キューから外す。"""
-    hub = _use(monkeypatch, merge_hub.MergeHub(pulls_of={7: merge_hub.pull(queued=True)}, entries={7: merge_hub.QUEUED_AT}))
-    _approve(hub)
-    hub.login, hub.account_id = "", 0
-    assert ci_cli.main(["merge", "--branch", "sprint/x", "--production-gate", "stale"]) == causes.exit_code("precondition")
-    assert hub.merged == [] and hub.dequeued == [7] and "アカウント ID" in _out(capsys, last_result)["cause"]["detail"]
-
-
-def _merge_moved_right_before_sending_is_approval_stale(monkeypatch, capsys, last_result, gate, code):
-    """r1-6: マージの直前の確かめで HEAD が動いたら、承認の対象を持つ呼び手は approval_stale、持たない呼び手は refused で止まる。"""
-    hub = _use(monkeypatch, merge_hub.MergeHub(pull_at_merge=merge_hub.pull(head="f" * 40)))
-    _approve(hub)
-    approved = ["--approved-head", merge_hub.HEAD, "--approved-base", "main"] if gate == "stale" else []
-    assert ci_cli.main(["merge", "--pr", "7", "--production-gate", gate, *approved]) == causes.exit_code(code)
-    assert hub.merged == []
-
-
-def _merge_reads_the_base_branch_of_the_pr_repository(monkeypatch, capsys, last_result):
-    """決定 3: 別のリポジトリから読んだ設定（自動反映の行が無くても）は unknown として扱い、承認を求めない（#5133 の決定 5）。"""
-    hub = _use(monkeypatch, merge_hub.MergeHub(files={"main": (merge_hub.project_text(merge_hub.strategy(deliveries="manual")), "c1")}))
-    hub.file_repo = "o/other"
-    assert ci_cli.main(["merge", "--branch", "sprint/x", "--production-gate", "defer"]) == 0
-    assert hub.merged == [7] and _out(capsys, last_result)["metrics"]["verdict"] == "unknown"
-
-
-def _merge_by_pr_does_nothing_for_a_merged_pr(monkeypatch, capsys, last_result):
-    """決定 5: --pr の PR がマージ済みなら、設定の読み取りもマージもしない。"""
+def test_merge_by_pr_does_nothing_for_a_merged_pr(monkeypatch, capsys, last_result) -> None:
     hub = _use(monkeypatch, merge_hub.MergeHub(pulls_of={7: merge_hub.pull(merged=True)}))
-    assert (
-        ci_cli.main(["merge", "--pr", "7", "--production-gate", "stale", "--approved-head", merge_hub.HEAD, "--approved-base", "main"]) == 0
-    )
-    assert _out(capsys, last_result)["metrics"]["merge"] == "already"
-    assert hub.calls == ["pulls"]
+    assert ci_cli.main(["merge", "--pr", "7"]) == 0
+    assert _out(capsys, last_result)["metrics"]["merge"] == "already" and hub.merged == []
 
 
-def _merge_by_pr_checks_the_approved_target_before_the_verdict(monkeypatch, capsys, last_result, head, base, files):
-    """受け入れ条件 5・決定 5: 承認の時点と HEAD かマージ先が違えば、判定で承認が要らなくても approval_stale で止まる。"""
-    hub = _use(monkeypatch, merge_hub.MergeHub(files=files) if files else merge_hub.MergeHub())
-    _approve(hub)
-    args = ["merge", "--pr", "7", "--production-gate", "stale", "--approved-head", head, "--approved-base", base]
-    assert ci_cli.main(args) == causes.exit_code("approval_stale")
-    assert hub.merged == [] and "branch_file" not in hub.calls
-
-
-def _merge_by_pr_with_the_approved_target_merges(monkeypatch, capsys, last_result):
-    hub = _use(monkeypatch, merge_hub.MergeHub())
-    _approve(hub)
-    args = ["merge", "--pr", "7", "--production-gate", "stale", "--approved-head", merge_hub.HEAD, "--approved-base", "main"]
-    assert ci_cli.main(args) == 0
-    assert hub.merged == [7]
-
-
-def _merge_dequeues_a_queued_pr_that_now_needs_approval(monkeypatch, capsys, last_result):
-    """決定 8: キューの待ちの打ち直しで承認が要るのに証跡が無ければ、キューから外す。"""
-    hub = _use(monkeypatch, merge_hub.MergeHub(pulls_of={7: merge_hub.pull(queued=True)}, entries={7: merge_hub.QUEUED_AT}))
-    assert ci_cli.main(["merge", "--branch", "sprint/x", "--production-gate", "defer"]) == 0
-    assert hub.dequeued == [7]
-
-
-def _merge_dequeues_a_queued_pr_whose_approved_target_moved(monkeypatch, capsys, last_result):
-    """承認した HEAD と違って approval_stale で止まるときも、キューに入っている PR は外す。"""
-    hub = _use(monkeypatch, merge_hub.MergeHub(pulls_of={7: merge_hub.pull(queued=True)}, entries={7: merge_hub.QUEUED_AT}))
-    args = ["merge", "--pr", "7", "--production-gate", "stale", "--approved-head", merge_hub.OTHER, "--approved-base", "main"]
-    assert ci_cli.main(args) == causes.exit_code("approval_stale")
-    assert hub.merged == [] and hub.dequeued == [7]
-
-
-def _merge_waits_for_the_checks_of_the_approved_head(monkeypatch, capsys, last_result, conclusion):
-    """--required があれば、承認した HEAD のチェックが通ったときだけマージする。"""
+@pytest.mark.parametrize("conclusion", ["success", "failure"])
+def test_merge_waits_for_the_checks_of_the_head(monkeypatch, capsys, last_result, conclusion) -> None:
+    """--required があれば、PR の HEAD のチェックが通ったときだけマージする。"""
     hub = _use(monkeypatch, merge_hub.MergeHub(conclusions={merge_hub.HEAD: conclusion}))
-    _approve(hub)
-    args = ["merge", "--pr", "7", "--production-gate", "stale", "--approved-head", merge_hub.HEAD, "--approved-base", "main"]
-    code = ci_cli.main([*args, "--required", "pytest", "--budget", "60"])
-    assert hub.checked == [merge_hub.HEAD]
+    code = ci_cli.main(["merge", "--pr", "7", "--required", "pytest", "--budget", "60"])
     assert (code == 0) is (conclusion == "success") and (hub.merged == [7]) is (conclusion == "success")
 
 
-def _merge_reads_no_checks_for_a_merged_or_moved_pr(monkeypatch, capsys, last_result, merged):
-    """マージ済みの PR と、承認した HEAD と違う PR は、チェックを読まない。"""
-    hub = _use(monkeypatch, merge_hub.MergeHub(pulls_of={7: merge_hub.pull(merged=merged)}))
-    args = ["merge", "--pr", "7", "--production-gate", "stale", "--approved-head", merge_hub.OTHER, "--approved-base", "main"]
-    ci_cli.main([*args, "--required", "pytest", "--budget", "60"])
-    assert hub.checked == [] and hub.merged == []
+def test_merge_moved_right_before_sending_is_refused(monkeypatch, capsys, last_result) -> None:
+    """マージの直前の確かめで HEAD が動いたら、マージせずに refused で止まる。"""
+    hub = _use(monkeypatch, merge_hub.MergeHub(pull_at_merge=merge_hub.pull(head="f" * 40)))
+    assert ci_cli.main(["merge", "--pr", "7"]) == causes.exit_code("refused")
+    assert hub.merged == []
 
 
-@pytest.mark.parametrize(
-    scenes.ARGS,
-    [
-        *[
-            scenes.scene(
-                _cli_merge_at_the_reviewed_head_or_without_it_merges_as_before,
-                id=f"cli_merge_at_the_reviewed_head_or_without_it_merges_as_before-{label}",
-                reviewed=v,
-            )
-            for label, v in zip(["without-reviewed", "at-reviewed-head"], [[], ["--reviewed", REVIEWED]], strict=True)
-        ],
-        scenes.scene(_cli_merge_refuses_a_head_other_than_the_reviewed_one, id="cli_merge_refuses_a_head_other_than_the_reviewed_one"),
-        *[
-            scenes.scene(
-                _merge_to_a_non_production_base_merges_whatever_the_gate,
-                id=scenes.label("merge_to_a_non_production_base_merges_whatever_the_gate", i, (v,)),
-                gate=v,
-            )
-            for i, v in enumerate(["stop", "defer", "stale"])
-        ],
-        *[
-            scenes.scene(
-                _merge_to_production_without_automatic_rows_merges,
-                id=f"merge_to_production_without_automatic_rows_merges-{label}",
-                deliveries=v,
-            )
-            for label, v in zip(["manual-delivery", "no-delivery"], ["manual", []], strict=True)
-        ],
-        *[
-            scenes.scene(
-                _merge_without_approval_stops_for_automatic_and_unset,
-                id=f"merge_without_approval_stops_for_automatic_and_unset-{label}",
-                text=v,
-            )
-            for label, v in zip(
-                ["automatic", "unset"],
-                [
-                    merge_hub.project_text(merge_hub.strategy(deliveries="auto")),
-                    merge_hub.project_text(merge_hub.strategy(deliveries=None, cd=None)),
-                ],
-                strict=True,
-            )
-        ],
-        *[
-            scenes.scene(
-                _merge_without_approval_merges_when_the_config_is_unreadable, id=f"merge_without_approval_merges_unreadable-{label}", text=v
-            )
-            for label, v in zip(
-                ["no-config-file", "not-json", "no-strategy-section", "broken-deliveries"],
-                [None, "not json", merge_hub.project_text(None), merge_hub.project_text(merge_hub.strategy(deliveries="x"))],
-                strict=True,
-            )
-        ],
-        scenes.scene(_merge_defers_and_stales_without_approval, id="merge_defers_and_stales_without_approval"),
-        scenes.scene(_merge_with_a_valid_trail_merges, id="merge_with_a_valid_trail_merges"),
-        *[
-            scenes.scene(
-                _merge_ignores_stale_rejected_or_not_production_trails,
-                id=f"merge_ignores_stale_rejected_or_not_production_trails-{label}",
-                trail_kwargs=v,
-            )
-            for label, v in zip(
-                ["head-moved", "base-moved", "not-production", "rejected-later"],
-                [
-                    {"head": merge_hub.OTHER},
-                    {"base": "release"},
-                    {"production": False},
-                    {"by": "user", "answer": "rejected"},
-                ],
-                strict=True,
-            )
-        ],
-        scenes.scene(_merge_does_not_count_trails_of_another_login, id="merge_does_not_count_trails_of_another_login"),
-        *[
-            scenes.scene(
-                _merge_moved_right_before_sending_is_approval_stale,
-                id=scenes.label("merge_moved_right_before_sending_is_approval_stale", i, (g,)),
-                gate=g,
-                code=c,
-            )
-            for i, (g, c) in enumerate([("stale", "approval_stale"), ("defer", "refused")])
-        ],
-        scenes.scene(_merge_without_a_login_stops_apart_from_approval_stale, id="merge_without_a_login_stops_apart_from_approval_stale"),
-        scenes.scene(_merge_reads_the_base_branch_of_the_pr_repository, id="merge_reads_the_base_branch_of_the_pr_repository"),
-        scenes.scene(_merge_by_pr_does_nothing_for_a_merged_pr, id="merge_by_pr_does_nothing_for_a_merged_pr"),
-        *[
-            scenes.scene(
-                _merge_by_pr_checks_the_approved_target_before_the_verdict,
-                id=f"merge_by_pr_checks_the_approved_target_before_the_verdict-{label}",
-                **dict(zip(("head", "base", "files"), v)),
-            )
-            for label, v in zip(
-                ["other-head", "empty-base", "other-base", "other-head-manual-base"],
-                [
-                    (merge_hub.OTHER, "main", None),
-                    (merge_hub.HEAD, "", None),
-                    (merge_hub.HEAD, "develop", None),
-                    (merge_hub.OTHER, "main", {"main": (merge_hub.project_text(merge_hub.strategy(deliveries="manual")), "c1")}),
-                ],
-                strict=True,
-            )
-        ],
-        scenes.scene(_merge_by_pr_with_the_approved_target_merges, id="merge_by_pr_with_the_approved_target_merges"),
-        scenes.scene(_merge_dequeues_a_queued_pr_that_now_needs_approval, id="merge_dequeues_a_queued_pr_that_now_needs_approval"),
-        scenes.scene(_merge_dequeues_a_queued_pr_whose_approved_target_moved, id="merge_dequeues_a_queued_pr_whose_approved_target_moved"),
-        *[
-            scenes.scene(_merge_waits_for_the_checks_of_the_approved_head, id=f"merge_waits_for_the_checks-{v}", conclusion=v)
-            for v in ("success", "failure")
-        ],
-        *[
-            scenes.scene(_merge_reads_no_checks_for_a_merged_or_moved_pr, id=f"merge_reads_no_checks-{label}", merged=v)
-            for label, v in (("merged", True), ("moved", False))
-        ],
-    ],
-)
-def test_production_merge_scenes(request, scene, values):
-    """ndf ci merge の本番チャネルの判定と承認の証跡の場面（#4409）。"""
-    scenes.play(request, scene, values)
-
-
-# --- マージ済みの PR を承認と照らす `--verify-merged` と、HEAD を固定して待つ `watch --head`（#3702） ---
-
-APPROVED = ["--approved-head", merge_hub.HEAD, "--approved-base", "main"]
-
-
-@pytest.mark.parametrize(("head", "base"), [(merge_hub.OTHER, "main"), (merge_hub.HEAD, "develop")])
-def test_issue_3702_verify_merged_refuses_a_merged_pr_other_than_the_approved_one(
-    monkeypatch, capsys, last_result, head: str, base: str
-) -> None:
-    """`--verify-merged` があれば、マージ済みの PR の HEAD かマージ先が承認の値と違うと refused で止まる。"""
-    hub = _use(monkeypatch, merge_hub.MergeHub(pulls_of={7: merge_hub.pull(merged=True, head=head, base=base)}))
-    assert ci_cli.main(["merge", "--pr", "7", "--production-gate", "stale", *APPROVED, "--verify-merged"]) == causes.exit_code("refused")
-    assert _out(capsys, last_result)["cause"]["kind"] == "refused" and hub.merged == []
-
-
-def test_issue_3702_verify_merged_accepts_the_approved_merged_pr(monkeypatch, capsys, last_result) -> None:
-    hub = _use(monkeypatch, merge_hub.MergeHub(pulls_of={7: merge_hub.pull(merged=True)}))
-    assert ci_cli.main(["merge", "--pr", "7", "--production-gate", "stale", *APPROVED, "--verify-merged"]) == 0
-    assert _out(capsys, last_result)["metrics"]["merge"] == "already" and hub.calls == ["pulls"]
-
-
-def test_issue_3702_without_verify_merged_a_merged_pr_is_ok_as_before(monkeypatch, capsys, last_result) -> None:
-    """引数が無ければ、承認と違うマージ済みの PR も今のまま ok。"""
-    _use(monkeypatch, merge_hub.MergeHub(pulls_of={7: merge_hub.pull(merged=True, head=merge_hub.OTHER)}))
-    assert ci_cli.main(["merge", "--pr", "7", "--production-gate", "stale", *APPROVED]) == 0
-    assert _out(capsys, last_result)["metrics"]["merge"] == "already"
-
-
-@pytest.mark.parametrize(
-    "argv", [["--pr", "7", "--verify-merged"], ["--branch", "feature", *APPROVED, "--verify-merged"]], ids=["no-approved", "no-pr"]
-)
-def test_issue_3702_verify_merged_needs_the_pr_and_the_approved_target(monkeypatch, capsys, last_result, argv: list[str]) -> None:
-    """番号を渡さない経路は開いている PR しか探さないので、`--pr` も承認の値も無ければ GitHub を読まずに invalid。"""
-    hub = _use(monkeypatch, merge_hub.MergeHub(pulls_of={7: merge_hub.pull(merged=True)}))
-    assert ci_cli.main(["merge", *argv]) == causes.exit_code("invalid")
-    assert hub.calls == []
+@pytest.mark.parametrize("removed", [["--production-gate", "stale"], ["--approved-head", merge_hub.HEAD], ["--verify-merged"]])
+def test_merge_no_longer_takes_the_approval_arguments(monkeypatch, capsys, removed) -> None:
+    hub = _use(monkeypatch, merge_hub.MergeHub())
+    with pytest.raises(SystemExit):
+        ci_cli.main(["merge", "--pr", "7", *removed])
+    assert hub.merged == []
 
 
 def _serve_heads(monkeypatch: pytest.MonkeyPatch, heads: list[str], runs: list[dict]) -> list[str]:

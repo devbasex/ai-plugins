@@ -3,16 +3,10 @@
 | サブコマンド | 打つもの | 段階のモジュール |
 | --- | --- | --- |
 | `assemble` | workflow | `assemble`（ブランチの組み立てと PR） |
-| `materials` | 会話のセッション・workflow | `assemble.collect`（ブランチを作らずに承認資料を組む） |
-| `present` | 会話のセッション | `trail.present`（承認資料の提示。承認ゲート） |
-| `answer` | 会話のセッション | `trail.answer`（回答を証跡に書き、届いたかを確かめる） |
-| `approval-check` | workflow | `trail.check`（証跡の判定を commit status へ） |
-| `approval-state` | 会話のセッション | `land.approval_state`（`merge` と同じ承認の条件の判定を読むだけ） |
+| `materials` | 会話のセッション・workflow | `assemble.collect`（ブランチを作らずに版上げの PR の本文を組む） |
 | `notes` | 会話のセッション | `notes.rebuild`（版上げの PR を閉じずに、本文の変更点を含む PR の本文から組み直す。#4882） |
-| `pull-checks` | 会話のセッション | `record.pinned_included` と `gather.pull_facts`（版上げの PR に含まれる各 PR の最新の CI の結果を取得し、対象の PR と検査の結果を承認資料に貼れる形で出力する） |
-| `merge` | workflow | `land`（証跡の後に、ブランチ戦略の設定の主体と方式で入れ、要ればベースブランチへ戻す PR） |
-| `dispatch-merge` | 会話のセッション | `dispatch.run`（`merge_on: dispatch` で、承認の後に CD の workflow を 1 回だけ起動し、実行とキューを待つ。#4795） |
-| `record` | workflow | `record.write`（含めた PR の各々へリリース記録を書く。本番ブランチへのマージの後）。`--version` は `record_unversioned.write_unversioned`（バージョンの無いリリース記録を届け先ごとに確かめて書く）、`--correct-targets` は `record_unversioned.correct_targets` |
+| `pull-checks` | 会話のセッション | `record.pinned_included` と `gather.pull_facts`（版上げの PR に含まれる各 PR の最新の CI の結果を取得し、対象の PR と検査の結果を PR の本文に貼れる形で出力する） |
+| `record` | 会話のセッション | `record.write`（含めた PR の各々へリリース記録を書く。本番ブランチへのマージの後）。`--version` は `record_unversioned.write_unversioned`（バージョンの無いリリース記録を届け先ごとに確かめて書く）、`--correct-targets` は `record_unversioned.correct_targets` |
 | `record-acceptance` | 会話のセッション | `acceptance_record.record_acceptance`（手で置いたリリース記録に、リリースの対応の記録を記録の PR へ 1 回足す。#4735） |
 | `verification-record` | 会話のセッション | `record.write_verification`（リリース後テストの記録を、リリース記録と同じ PR へ書く。リリースの PR なら記録を持つ PR を示して止まる） |
 | `records` | 会話のセッション | `record.read`（PR のリリース記録とリリース後テストの記録を読む）。`--version` などを渡すと `record_read.read_release`（閉じる手順の読み取り）、`--pr-body-only` は `record_read.pr_body_only`、`--landed` は `record.release_holders` |
@@ -32,37 +26,29 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
-import os
-import re
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, NamedTuple, Optional
+from typing import Any, Optional
 
-from ndf import ci_queue, cli
-from ndf.values import REQUIRE_METHOD_FLAG
+from ndf import cli
 from ndf.adapters import git as git_mod
 from ndf.adapters import github as github_mod
 from ndf.adapters import publish as publish_mod
-from ndf.adapters import ci, github_merge
 from ndf.adapters.github import GitHub
 from ndf.contracts import result, worker_kinds
-from ndf.core import branch_strategy, json_pointer, merge_approval, places, release_approval, release_config, requirements_history
-from ndf.core.production_merge import PROJECT_FILE
+from ndf.core import branch_strategy, places, release_config, requirements_history
 from ndf.core.requirements_decide import RequirementsError
 from ndf.domains.release import (
     acceptance_ensure,
     acceptance_record,
     acceptance_record_decide,
-    approval_decide,
     assemble,
     assemble_notice,
     bundle_landed,
     cleanup,
     cli_args,
-    dispatch,
     forms_decide,
     gather,
-    land,
     materials_decide,
     names_decide,
     notes,
@@ -73,16 +59,13 @@ from ndf.domains.release import (
     record_decide,
     record_read,
     record_unversioned,
-    route_decide,
     sync_decide,
     tagging,
-    trail,
     units,
     user_config_decide,
     verify,
     version_decide,
 )
-from ndf.domains.release import dispatch_decide as dd
 from ndf.domains.release import ndf_settings as decl_mod
 from ndf.domains.release import plugins as plugins_mod, version_store as store_mod
 
@@ -183,234 +166,7 @@ def cmd_materials(args: argparse.Namespace) -> dict:
         Path(args.out).write_text(text, encoding="utf-8")
     else:
         print(text)
-    return result.result(TOOL, result.OK, "承認資料を組んだ", materials_decide.items(facts), presentation_path=args.out)
-
-
-def cmd_present(args: argparse.Namespace) -> dict:
-    strategy = _strategy(args)
-    writer = trail.trail_writer(strategy, merged_by_human=False)
-    if writer != trail.WRITER_ANSWER:
-        # 証跡の書き手が回答の手順でなければ問わない（GitHub のレビューか人のマージが承認を持つ。#3671）
-        merger = route_decide.Merger.REVIEW if strategy.approval_via == "review" else route_decide.Merger.HUMAN
-        return result.result(
-            TOOL,
-            result.OK,
-            f"#{args.pr} の承認の証跡の書き手は {writer} で、承認ゲートで問わない",
-            outputs={"writer": writer, "merger": merger.value},
-        )
-    hub = _hub(args)
-    material = Path(args.material).read_text(encoding="utf-8") if args.material else hub.pull(args.pr).body
-    shown = trail.present(hub, args.pr, material, strategy, reask=args.reask)
-    head, sha = shown.head, trail.material_digest(material)
-    outputs = {"head": head, "writer": writer, "merger": str(shown.merger), "repo": hub.repo}
-    # 回答のコマンドを打つ側が組み直せるよう、routes に固定する値は出力にも置く（#4304）
-    outputs.update(presentation=shown.presentation, after=shown.after)
-    if not shown.asked:
-        detail = f"#{args.pr}（{head[:12]}）には今の HEAD への回答が既にあり、質問を送らない: {shown.judgment.detail}"
-        outputs["state"] = shown.judgment.state
-        answered = shown.judgment.trail
-        if shown.copy_missing and answered is not None:
-            detail = f"{detail}。マージの承認の証跡の写しが欠けているので、写しを補う"
-            return result.result(TOOL, result.OK, detail, outputs=outputs, next=resume_command(hub.repo, args.pr, answered.comment_id))
-        upcoming = None
-        if shown.judgment.approved:
-            upcoming = merge_next(hub.repo, args.pr, Approved(head, shown.base, shown.terms), shown.merger, strategy, answered)
-        return result.result(TOOL, result.OK, detail, outputs=outputs, next=upcoming)
-    verb = "の回答を質問し直す" if shown.after else "を提示した。回答を待つ"
-    return result.result(
-        TOOL,
-        result.GATE,
-        f"#{args.pr}（{head[:12]}）の承認資料{verb}",
-        routes=present_routes(hub.repo, args.pr, trail.Shown(head, sha, shown.presentation, shown.after)),
-        outputs=outputs,
-    )
-
-
-def present_routes(repo: str, pr: int, shown: trail.Shown) -> dict:
-    """回答ごとに打つ `answer`。担い手（`by`）は打つ側が埋める（`ask` はキーの名前で、打つ側が `--by <値>` を足す）。
-    提示した HEAD・資料の SHA-256・提示のコメントの ID・問うた時点の有効な最新の回答（`--after`。無ければ `none`）と、提示した
-    ベースリポジトリ（`--repo`）を固定する（#4446・#4795）。"""
-    fixed = merge_approval.release_flags(shown.head, str(shown.material_sha256), shown.presentation, shown.after)
-    return {
-        answer: result.command(TOOL, "answer", "--repo", repo, "--pr", str(pr), "--answer", answer, *fixed, ask=("by",))
-        for answer in approval_decide.ANSWERS
-    }
-
-
-def resume_command(repo: str, pr: int, origin: int) -> dict:
-    """SSOT `origin` から写しだけを補う `answer --resume`（担い手は打つ側が埋める）。"""
-    return result.command(TOOL, "answer", "--repo", repo, "--pr", str(pr), "--resume", str(origin), ask=("by",))
-
-
-class Approved(NamedTuple):
-    """承認した対象（HEAD とマージ先）と、`ndf ci merge` に入れる値。"""
-
-    head: str
-    base: str
-    terms: trail.MergeTerms = trail.MergeTerms()
-
-
-def _merge_settings(text: Optional[str]) -> tuple[Optional[str], list[str], float]:
-    """マージ先の `.ndf/project.json` の本文の `merge.commit`・`ci.required_checks` と、`ci.no_checks_seconds` から解いた
-    チェックの一覧が空のまま待つ上限の秒（項目が無ければ上限の設定 `ci.no-checks` の既定値）。読めない・無い値は空（設定の検査は `ndf ci merge` が行う）。"""
-    try:
-        project = json.loads(text) if text is not None else None
-    except ValueError:  # 壊れた設定は値が無いとして扱う（`ndf ci merge` が止める）
-        return None, [], ci.no_checks_from(None)
-    commit = json_pointer.value_of(project, f"/{branch_strategy.SECTION}/merge/commit")
-    checks = json_pointer.value_of(project, "/ci/required_checks")
-    required = [c for c in checks if isinstance(c, str) and c] if isinstance(checks, list) else []
-    return (commit if isinstance(commit, str) and commit else None), required, ci.no_checks_from(project)
-
-
-def merge_command(repo: str, pr: int, approved: Approved) -> dict:
-    """主体が `ndf_ci_merge` のときに次に打つ `ndf ci merge`（打つ側は引数を足さない）。承認した HEAD とマージ先を固定し、
-    提示を指す利用者の回答なら設定のバージョン・提示・回答に結び付ける。方式と必須のチェックはマージ先の設定の値で、
-    必須のチェックがあれば工程の CI の待ちと同じ秒（`ci_budget` の既定）と、マージ先の設定から解いたチェックの一覧が空のまま
-    待つ上限の秒を常に添える（打つ場所の設定によって打ち切りの時刻が変わらない）。設定の方式には `--require-method` を添え、
-    投入の直前のキューの方式が設定と違えばマージせずに止める。"""
-    head, base, terms = approved
-    argv = ["merge", "--repo", repo, "--pr", str(pr), "--approved-head", head, "--approved-base", base]
-    if terms.config is not None:
-        argv += ["--approved-config", terms.config, "--presentation", str(terms.presentation), "--approval", str(terms.approval)]
-    commit, required, no_checks = _merge_settings(terms.project)
-    if commit is not None:  # 設定の方式は、投入の直前に読んだキューの方式とも照らす（違えば入れずに止める）
-        argv += ["--method", commit, REQUIRE_METHOD_FLAG]
-    if required:
-        for name in required:
-            argv += ["--required", name]
-        argv += ["--budget", ci_queue.default_budget()]
-        # チェックの一覧が空のまま待つ上限も、マージ先の設定の値で待つ（打つ場所の作業場所の設定を読ませない）
-        argv += ["--no-checks", repr(no_checks)]
-    return result.command("ci", *argv)
-
-
-def merge_next(
-    repo: str, pr: int, target: tuple, merger: Optional[route_decide.Merger], strategy: branch_strategy.Strategy,
-    trail_: Optional[approval_decide.Trail],
-) -> Optional[dict]:  # fmt: skip
-    """承認の後にマージする主体ごとのコマンド。`ndf_ci_merge` は承認した対象（`target` は `Approved` の値の並び）の `ndf ci merge`
-    （`merge_command`）、`merge_on: dispatch` の `workflow_dispatch` は承認の SSOT `trail_` の ID を渡す `dispatch-merge`。ほか
-    （workflow が承認のコメントで起動する・`merge_on` を書かない従来のテンプレート・人やレビュー）は None。"""
-    if merger == route_decide.Merger.NDF_CI_MERGE:
-        return merge_command(repo, pr, Approved(*target))
-    if not _dispatching(merger, strategy) or trail_ is None or trail_.comment_id <= 0:
-        return None
-    return result.command(TOOL, "dispatch-merge", "--repo", repo, "--pr", str(pr), "--approval", str(trail_.comment_id))
-
-
-def _dispatching(merger: Optional[route_decide.Merger], strategy: branch_strategy.Strategy) -> bool:
-    """承認の後に、承認の SSOT の ID を渡して CD の workflow を起動する設定（`merge_on: dispatch` の `workflow_dispatch`）か。"""
-    cd = strategy.section["release"].get("cd")
-    return merger == route_decide.Merger.WORKFLOW_DISPATCH and isinstance(cd, dict) and cd.get("merge_on") == route_decide.MERGE_ON_DISPATCH
-
-
-def _after_arg(value: Optional[str]) -> Optional[int]:
-    """`--after` の値（`none` は 0）。無ければ None、形が違えば -1。"""
-    if value is None:
-        return None
-    if value == "none":
-        return 0
-    return int(value) if value.isdigit() and int(value) > 0 else -1
-
-
-def _shown_of(args: argparse.Namespace) -> trail.Shown | str:
-    """回答のコマンドが運ぶ値。引数がそろわなければ理由の文。"""
-    if args.answer is None or args.presented is None:
-        return "--resume が無いときは --answer と --presented を渡す"
-    after = _after_arg(args.after)
-    if args.by == merge_approval.USER_BY and (args.presentation is None or after is None or after < 0):
-        return "--by user は present の routes が固定する --presentation と --after（コメントの ID か none）を渡す"
-    if (args.judged_base is None) != (args.judged_config is None):
-        return "--judged-base と --judged-config は MVV 判定が読んだ資料の 2 行で、両方を渡す"
-    judged = release_approval.Fixed(args.judged_base, False, args.judged_config, "") if args.judged_base is not None else None
-    return trail.Shown(args.presented, args.material_sha256, args.presentation, after, judged)
-
-
-def _dequeue_outputs(got: Optional[github_merge.Dequeued]) -> dict[str, str]:
-    """却下で PR をキューから外した結果の `outputs`（外せなければ失敗の種類も）。外さない回答は空。"""
-    if got is None:
-        return {}
-    return {"dequeue": got.result, **({"dequeue_cause": got.cause} if got.cause is not None else {})}
-
-
-def cmd_answer(args: argparse.Namespace) -> dict:
-    strategy = _strategy(args)
-    shown = _shown_of(args) if args.resume is None else None
-    if isinstance(shown, str):
-        return result.stopped(TOOL, "invalid", shown)
-    hub = _hub(args)
-    try:
-        if shown is None:
-            got = trail.resume(hub, args.pr, args.resume, args.by, strategy)
-        else:
-            got = trail.answer(hub, args.pr, args.answer, args.by, shown, strategy)
-    except trail.CopyFailed as exc:
-        # SSOT は残っている。写しだけを補う打ち直しは最初の answer だけが返す（--resume の失敗からは繰り返さない）
-        upcoming = None if exc.resumed else resume_command(hub.repo, args.pr, exc.origin)
-        outputs = {"merge_approval": exc.copied, "repo": hub.repo}
-        if exc.merger is not None:
-            outputs["merger"] = exc.merger.value
-        outputs.update(_dequeue_outputs(exc.dequeue))
-        wait = exc.dequeue.retry_after if exc.dequeue is not None else None  # キューから外せない理由が上限なら解除までの秒
-        return result.stopped(TOOL, "refused", str(exc), retry_after=wait, outputs=outputs, next=upcoming)
-    outputs = {"state": got.judgment.state, "merge_approval": got.merge_approval, "repo": hub.repo}
-    if got.merger is not None:
-        outputs["merger"] = got.merger.value
-    outputs.update(_dequeue_outputs(got.dequeue))
-    answered = got.judgment.trail
-    upcoming = None
-    if got.approved and answered:
-        upcoming = merge_next(hub.repo, args.pr, Approved(answered.sha, got.base, got.terms), got.merger, strategy, answered)
-        if _dispatching(got.merger, strategy) and answered.comment_id > 0:
-            # `merge_on: dispatch` の CD は承認の ID を必須にする。耐久ワークフローが回答の記録へ写し、起動と再試行へ渡す（PR 5319 の r1-2）
-            outputs["approval"] = answered.comment_id
-    summary = f"#{args.pr} の回答が証跡に届いた: {got.judgment.detail}（マージの承認の証跡の写し: {got.merge_approval}）"
-    if got.merger is not None and got.merger != route_decide.Merger.NDF_CI_MERGE:
-        # この設定では ndf ci merge がマージしないので、写しを書かずに断る（条件 8。届いたと返してマージが止まらない）
-        summary = f"{summary}。この設定ではマージする主体が {got.merger.value} で、ndf ci merge の承認には使わない"
-    return result.result(TOOL, result.OK, summary, outputs=outputs, next=upcoming)
-
-
-def _judged_outputs(got: trail.Read) -> dict[str, Any]:
-    """CD の判定の `outputs`（判定・HEAD と、古い判定の種類 `stale`）。"""
-    outputs: dict[str, Any] = {"state": got.judgment.state, "head": got.pull.head_sha}
-    if got.judgment.stale is not None:
-        outputs["stale"] = got.judgment.stale
-    return outputs
-
-
-def cmd_approval_check(args: argparse.Namespace) -> dict:
-    hub = _hub(args)
-    pull = hub.pull(args.pr)
-    # 判定はマージ先の設定で行う（手元の設定を読まない。#4795 の I2）。扱わない PR は証跡を読まず commit status も付けない
-    # （規則は `present` の主体の決定と共有する）。本番宛てでなければ設定も読まない
-    if pull.base_ref != args.production:
-        return result.stopped(TOOL, "not_applicable", f"#{args.pr} は本番ブランチ {args.production} 宛てでない（{pull.base_ref}）")
-    config = land.config_of(hub, pull)
-    reason = route_decide.unhandled_reason(config[1], args.production, pull.base_ref, pull.head_ref)
-    if reason is not None:
-        return result.stopped(TOOL, "not_applicable", f"#{args.pr} は{reason}")
-    got = land.gauge(hub, pull, config).read
-    trail.post_status(hub, got.pull.head_sha, got.judgment)
-    return result.result(TOOL, result.OK, f"#{args.pr} の承認の判定: {got.judgment.detail}", outputs=_judged_outputs(got))
-
-
-def cmd_approval_state(args: argparse.Namespace) -> dict:
-    got = land.approval_state(_hub(args), args.pr).read
-    return result.result(TOOL, result.OK, f"#{args.pr} の承認の判定: {got.judgment.detail}", outputs=_judged_outputs(got))
-
-
-_APPROVAL_ID = re.compile(r"^[0-9]+$")
-
-
-def _run_of_env() -> Optional[tuple[int, str]]:
-    """GitHub Actions の実行の ID と URL（実行の外なら None）。"""
-    run = os.environ.get("GITHUB_RUN_ID", "")
-    if not _APPROVAL_ID.fullmatch(run):
-        return None
-    url = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{os.environ.get('GITHUB_REPOSITORY', '')}/actions/runs/{run}"
-    return int(run), url
+    return result.result(TOOL, result.OK, "版上げの PR の本文を組んだ", materials_decide.items(facts), presentation_path=args.out)
 
 
 def cmd_notes(args: argparse.Namespace) -> dict:
@@ -433,70 +189,6 @@ def cmd_pull_checks(args: argparse.Namespace) -> dict:
         return result.stopped(TOOL, "precondition", f"CI の結果を読めない PR がある: {', '.join(f'#{n}' for n in missing)}")
     print("\n".join(materials_decide.pull_sections(pulls)))
     return result.result(TOOL, result.OK, f"#{args.pr} の含む PR {len(pulls)} 件の CI の結果を読んだ", materials_decide.pull_items(pulls))
-
-
-def cmd_merge(args: argparse.Namespace) -> dict:
-    if args.approval is not None and (not _APPROVAL_ID.fullmatch(args.approval) or int(args.approval) <= 0):
-        return result.stopped(TOOL, "invalid", f"--approval は承認の SSOT のコメントの ID（1 以上の数字だけ）: {args.approval!r}")
-    approval = int(args.approval) if args.approval is not None else None
-    hub = _hub(args)
-    # 本番のブランチ・承認とマージの方式は、判定で読むマージ先の設定で決める（手元の設定を読まない。#4795）
-    pull = hub.pull(args.pr)
-    pair, project = land.read_release_settings(hub, pull)
-    strategy = branch_strategy.of_project(project)
-    cd = strategy.section["release"].get("cd")
-    # 人がマージした後の打ち直しは本番へ何も入れず、承認の ID も無いので通す（ベースブランチへ戻すために打つ）
-    human_merged = strategy.merge_actor == "human" and pull.merged
-    # `approval.via: review` は承認の回答のコメントが無く `dispatch-merge` も使えないので、ID なしで通す（`Lander` がレビューの承認で判定する）
-    needs_id = not human_merged and strategy.approval_via != "review"
-    if isinstance(cd, dict) and cd.get("merge_on") == route_decide.MERGE_ON_DISPATCH and approval is None and needs_id:
-        return result.stopped(
-            TOOL, "invalid", f"#{args.pr}: この設定では承認の ID を指定して起動する。ndf release-steps dispatch-merge で起動する"
-        )
-    output = os.environ.get("GITHUB_OUTPUT")
-    written = Path(output) if output is not None else None
-    lander = land.Lander(
-        hub,
-        strategy,
-        args.budget,
-        no_checks=ci.no_checks_of(pull.base_ref, project, lambda b: hub.branch_file(b, PROJECT_FILE).text),
-        config_oid=str(pair.base.oid),
-        approval=approval,
-        output=written,
-        run=_run_of_env(),
-        default_branch=pair.default_branch,
-        source=acceptance_ensure.issue_source_of(_main_dir(args), hub),
-    )
-    done = lander.land(args.pr)
-    route = route_decide.route_of(strategy)
-    # 版上げの PR を作る設定だけが、本番へ入った後にリリース記録（record）を書く。workflow は `production_sha` があり
-    # `records` が真のときだけ record を打つ（戻す PR で止まっても、本番へ入っていれば記録を書く）
-    # まとめの PR（#5119）は版数を上げないので書かない。入れた後の実行し直しでは入れた時点の設定が今と違いうるので、ブランチ名で
-    # 決める（まとめの書式の名前からは版数を読めず、記録はどの設定でも書けない。PR 5197 の r1-20）
-    bundle = names_decide.is_bundle_branch(pull.head_ref)
-    outputs: dict[str, Any] = {"records": route.release_pr and route.bump and not bundle}
-    if done.sync_pr is not None:
-        outputs["sync_pr"] = done.sync_pr
-    if done.production_sha is not None:
-        outputs["production_sha"] = done.production_sha
-    outputs["admin"] = done.admin
-    if done.admin_record is not None:
-        outputs["admin_record"] = done.admin_record
-    if done.stale is not None:
-        outputs["stale"] = done.stale
-    detail = done.detail
-    if done.record_error is not None:  # 本番は出ている。記録だけを打ち直しで書く（#3506 の決定 7）
-        detail = f"{detail}。迂回の記録を書けなかった（本番は出ている）: {done.record_error}"
-    if done.merged and done.kind is None and done.record_error is None:
-        return result.result(TOOL, result.OK, detail, outputs=outputs)
-    return result.stopped(TOOL, done.kind if done.kind else "unknown", detail, retry_after=done.retry_after, outputs=outputs)
-
-
-def cmd_dispatch_merge(args: argparse.Namespace) -> dict:
-    mode = next((m for m in _DISPATCH_MODES if getattr(args, m) not in (None, False)), dd.PLAIN)
-    run_id = args.wait_run if mode == dd.WAIT_RUN else args.after_cancel if mode == dd.AFTER_CANCEL else None
-    flags = dd.Flags(mode, run_id, args.deadline)
-    return dispatch.run(_hub(args), dispatch.DispatchArgs(args.pr, args.approval, flags))
 
 
 def _record_args(args: argparse.Namespace, strategy: branch_strategy.Strategy) -> record_unversioned.Unversioned | None:
@@ -772,46 +464,8 @@ def _pr(p: argparse.ArgumentParser) -> None:
     p.add_argument("--pr", type=int, required=True)
 
 
-def _material(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--material", help="承認資料のファイル（省けば PR の本文）")
-
-
-def _reask(p: argparse.ArgumentParser) -> None:
-    p.add_argument(
-        "--reask",
-        action="store_true",
-        help="回答済みでも新しく提示せず、最新の提示への回答を質問し直す（利用者が会話で回答を改めたとき。#4795）",
-    )
-
-
-def _answer_args(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--answer", choices=approval_decide.ANSWERS, help="回答（--resume が無いときは必須）")
-    p.add_argument(merge_approval.PRESENTED_FLAG, help="提示した HEAD の SHA（present の outputs.head。--resume が無いときは必須）")
-    p.add_argument(
-        "--resume",
-        type=int,
-        help="写しだけを補う元の回答のコメントの ID（answer か present の next が返す。SSOT は書かない。#4795）",
-    )
-    p.add_argument(
-        merge_approval.MATERIAL_FLAG,
-        help="回答した承認資料のファイル全体の SHA-256（--by user で必須。present の routes が固定する。#4446）",
-    )
-    p.add_argument("--presentation", type=int, help="回答する提示のコメントの ID（--by user で必須。present の routes が固定する。#4795）")
-    p.add_argument(
-        "--after", help="回答を問うた時点の有効な最新の回答のコメントの ID か none（--by user で必須。present の routes が固定する。#4795）"
-    )
-    p.add_argument("--judged-base", help="MVV 判定が読んだ資料の「マージ先:」の値（--by mvv。--judged-config と一緒に。#4795）")
-    p.add_argument("--judged-config", help="MVV 判定が読んだ資料の「設定のバージョン:」の値（--by mvv。--judged-base と一緒に。#4795）")
-    p.add_argument(
-        "--by",
-        required=True,
-        choices=merge_approval.BY_CHOICES,
-        help="回答した担い手（利用者 user / MVV 判定 mvv。迂回は user だけを数える）",
-    )
-
-
 def _materials_out(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--out", help="承認資料を書くファイル（省けば標準出力）")
+    p.add_argument("--out", help="本文を書くファイル（省けば標準出力）")
 
 
 def _production(p: argparse.ArgumentParser) -> None:
@@ -820,35 +474,6 @@ def _production(p: argparse.ArgumentParser) -> None:
 
 def _production_sha(p: argparse.ArgumentParser) -> None:
     p.add_argument("--production-sha", help="本番へ入れたコミット（strict の squash で閉じた PR の記録に要る）")
-
-
-def _budget(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--budget", type=float, required=True, help="必須のチェックを待つ秒")
-
-
-def _approval_id_arg(p: argparse.ArgumentParser) -> None:
-    p.add_argument(
-        "--approval", help="承認の SSOT のコメントの ID（数字だけ）。この承認でだけマージし、後処理を終えたら完了の記録を書く（#4795）"
-    )
-
-
-# `dispatch-merge` の互いに排他のフラグ（argparse の属性の名前で、`dispatch_decide` の待ちのフラグの値と同じ）
-_DISPATCH_MODES = (dd.WAIT_RUN, dd.WAIT_LISTED, dd.WAIT_QUEUE, dd.RECHECK, dd.REDISPATCH, dd.REOPEN, dd.AFTER_CANCEL)
-
-
-def _dispatch_args(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--approval", type=int, required=True, help="承認の SSOT のコメントの ID（present・answer の next が渡す）")
-    p.add_argument("--deadline", help="待ちの期限（ISO 8601。前の dispatch-merge の next が渡す。受けたら決め直さない）")
-    group = p.add_mutually_exclusive_group()
-    group.add_argument("--wait-run", type=int, help="この ID の実行の完了を待つ（起動の要求を送らない）")
-    group.add_argument("--wait-listed", action="store_true", help="最新の起動の要求の実行が一覧に載るまで待つ（起動の要求を送らない）")
-    group.add_argument("--wait-queue", action="store_true", help="PR がマージキューを出るまで待つ（起動の要求を送らない）")
-    group.add_argument("--recheck", action="store_true", help="今の状態を確かめ直す（起動の要求を送らない）")
-    group.add_argument(
-        "--redispatch", action="store_true", help="実行が一覧に載らなかった起動の要求を、受け付けられなかったとして起動し直す"
-    )
-    group.add_argument("--reopen", action="store_true", help="起動の上限で止まった後に、同じ承認のまま上限を 1 回だけ数え直す")
-    group.add_argument("--after-cancel", type=int, help="利用者が続けると指示した、取り消された実行の ID（その後に 1 回だけ起動する）")
 
 
 def _revision(p: argparse.ArgumentParser) -> None:
@@ -896,14 +521,8 @@ def _records_selection(p: argparse.ArgumentParser) -> None:
 ARGS: dict[Callable[[argparse.Namespace], dict], tuple[Callable[[argparse.ArgumentParser], None], ...]] = {
     cmd_assemble: (cli_args.target_args, cli_args.prs_arg),
     cmd_materials: (cli_args.target_args, _materials_out),
-    cmd_present: (_pr, _material, _reask),
-    cmd_answer: (_pr, _answer_args),
-    cmd_approval_check: (_pr, _production),
-    cmd_approval_state: (_pr,),
     cmd_notes: (_pr,),
     cmd_pull_checks: (_pr,),
-    cmd_merge: (_pr, _budget, _approval_id_arg),
-    cmd_dispatch_merge: (_pr, _dispatch_args),
     cmd_record: (_pr, _production, _production_sha, _unversioned),
     cmd_record_acceptance: (_pr, acceptance_record.add_record_acceptance),
     cmd_verification_record: (_pr, _verification),
@@ -944,8 +563,7 @@ _ERRORS: tuple[tuple[type[Exception], str], ...] = (
     (publish_mod.SteadySecret, "precondition"),
     (assemble.AssembleError, "precondition"),
     (assemble.ReleaseOpen, "refused"),
-    (merge_approval.JudgmentStale, merge_approval.STALE_KIND),
-    (trail.TrailError, "refused"),
+    (assemble.PullUnsettled, "refused"),
     (branch_strategy.StrategyError, "precondition"),
     (record.NotReleased, "not_applicable"),
     (record.RecordError, "precondition"),

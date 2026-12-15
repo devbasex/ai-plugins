@@ -407,11 +407,10 @@ BRANCH_STRATEGY_SCHEMA = "plugins/ndf/contracts/schemas/ndf-settings/project.sch
 BRANCH_STRATEGY_PRESETS = "plugins/ndf/contracts/data/branch-strategy-presets.json"
 BRANCH_STRATEGY_DEF = "BranchStrategy"
 # 宣言を読んで振る舞いを決める部品（リポジトリの根からの相対）。ブランチ名を決め打たず、セクションの値だけを読む。
-# 10 系の lib/branch_strategy.py・release_lib/strategy_route.py・release_lib/land.py の行き先（#3341 の R101〜R103）
+# 10 系の lib/branch_strategy.py・release_lib/strategy_route.py の行き先（#3341 の R101〜R103。release_lib/land.py の行き先は #5775 で消した）
 BRANCH_STRATEGY_CODE = (
     "plugins/ndf/src/ndf/domains/project/strategy_rules.py",
     "plugins/ndf/src/ndf/domains/release/route_decide.py",
-    "plugins/ndf/src/ndf/domains/release/land.py",
     "plugins/ndf/src/ndf/domains/project/strategy_measure.py",
     "plugins/ndf/src/ndf/domains/project/strategy_write.py",
     "plugins/ndf/src/ndf/domains/project/strategy_cli.py",

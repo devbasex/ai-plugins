@@ -339,14 +339,6 @@
       },
       {
         "paths": [
-          ".ndf/mvv.md"
-        ],
-        "tests": [
-          "plugins/ndf/tests/domains/records/test_mvv_gate.py"
-        ]
-      },
-      {
-        "paths": [
           "AGENTS.md",
           "CLAUDE.md",
           "plugins/ndf/**"

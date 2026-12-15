@@ -26,7 +26,6 @@ def repo(tmp_path, monkeypatch):
     monkeypatch.chdir(root)
     monkeypatch.setattr(la, "repo_key", lambda _root: "/r")
     monkeypatch.setattr(lc, "_approver_name", lambda _root: "人")
-    monkeypatch.setattr(lc, "_reading_recordable", lambda _repo: True)
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
     for name in ("NDF_AI_CHILD", "NDF_FACTORY_RUN"):
         monkeypatch.delenv(name, raising=False)

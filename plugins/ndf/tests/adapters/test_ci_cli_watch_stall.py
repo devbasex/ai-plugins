@@ -206,8 +206,8 @@ def test_the_merge_wait_stops_with_no_checks_before_the_budget(monkeypatch, tmp_
 
     gh = hub(REPO, handler)
     pull = gh.pull(7)
-    args = argparse.Namespace(required=["pytest"], test=["pytest"], budget=CAP * 10, no_checks=None, approved_head=None)
-    got = ci_cli._failed_checks(args, gh, pull, ci_cli._pr_target(gh, pull))
+    args = argparse.Namespace(required=["pytest"], test=["pytest"], budget=CAP * 10, no_checks=None)
+    got = ci_cli._failed_checks(args, gh, pull)
     assert got is not None and got["cause"]["kind"] == "no_checks"
     assert got["metrics"]["elapsed"] == pytest.approx(CAP, abs=0.1)
 

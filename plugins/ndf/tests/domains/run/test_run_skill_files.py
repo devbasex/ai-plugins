@@ -71,3 +71,37 @@ def test_レビューの_AI_は_Skill_の文書も読める(tmp_path: Path, monk
     monkeypatch.setattr(module, "call_ai", fake_call)
     Outside(tmp_path, "o/r", "Read").review("p", tmp_path, {"seconds": 1}, "workflow/run/review.schema.json")
     assert seen[0].readable == (tmp_path, skill_files.root(), contracts_dir())
+
+
+# --- プロジェクトの MVV（#5775。MVV で承認を通さず、判断を MVV に沿わせる） ----------------------------------
+
+
+@pytest.mark.parametrize("name", ["design.md", "build.md", "review.md"])
+def test_issue_5775_作業場所に_MVV_があれば_設計_実装_レビューの指示が_MVV_を指して読ませる(name: str, tmp_path: Path) -> None:
+    mvv = tmp_path / skill_files.mvv_file()
+    mvv.parent.mkdir(parents=True)
+    mvv.write_text("# p のプロジェクト MVV\n")
+    text = skill_files.load_prompt(flow.definition_file(name), print, tmp_path)
+    assert "{mvv_rule}" not in text
+    assert f"- {skill_files.MVV_RULE.format(path=mvv)}\n" in text
+
+
+@pytest.mark.parametrize("tree", [None, "空"])
+@pytest.mark.parametrize("name", ["design.md", "build.md", "review.md"])
+def test_issue_5775_MVV_が無ければ_MVV_の行を省く(name: str, tree: object, tmp_path: Path) -> None:
+    text = skill_files.load_prompt(flow.definition_file(name), print, tmp_path if tree else None)
+    assert "{mvv_rule}" not in text and str(skill_files.mvv_file()) not in text and "Mission と Vision" not in text
+
+
+def test_issue_5775_MVV_のあるリポジトリでは_工程の_AI_に_MVV_のパスが渡る(repo: Path) -> None:
+    from .conftest import git
+
+    (repo / skill_files.mvv_file()).write_text("# r のプロジェクト MVV\n\n## Value\n\n1. 待たせない\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-m", "MVV")
+    git(repo, "push", "origin", "main")
+    outside = Fake(repo)
+    data = run_with_mode(repo, outside)
+    assert data["step"] == "approve_merge", data.get("reason")
+    told = [p for p in outside.prompts if f"/{skill_files.mvv_file()}（このプロジェクトの MVV）" in p]
+    assert len(told) >= 2  # 実装の工程とレビューの工程

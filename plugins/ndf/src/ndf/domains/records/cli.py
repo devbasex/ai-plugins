@@ -1,4 +1,4 @@
-"""`ndf records` のサブコマンド（記録: 確定仕様化・引継ぎ・用語集・使用量・MVV・承認の前の確認）。
+"""`ndf records` のサブコマンド（記録: 確定仕様化・引継ぎ・用語集・使用量・MVV）。
 
     ndf records glossary render [--check]          # 用語集の文書をコンテキストごとのファイルと索引に作る
     ndf records glossary meanings                  # 意味の説明に残った廃止した語
@@ -12,17 +12,10 @@
     ndf records usage stop                         # SubagentStop の hook の入力（標準入力）を使用量ログへ 1 行書く
     ndf records usage report --since <日付> --until <日付>   # JST の日付の期間の合計と閉じた課題の数
     ndf records mvv current --base <ブランチ> [--allow-mismatch]   # ベースブランチの承認済みの MVV を読み、本文をファイルに書く
-    ndf records mvv signals --base <ブランチ>       # ベースブランチの MVV のバージョンで改訂の兆候を数える
-    ndf records mvv answer [--version <バージョン>]         # 承認ゲートの回答（標準入力の JSON）を覆しの記録へ写す
-    ndf records mvv gate --gate design|release [--expect-pr <番号>] [--ask-human]   # 承認ゲートの直前の MVV 判定（工程の入力は環境変数 NDF_STAGE_INPUT）
-    ndf records mvv cite --gate design|release --base <ブランチ> <ファイル>...   # 承認資料の根拠の行を承認済みの MVV で確かめる
     ndf records design check [--result <F>] (<ファイル>... | --base <ブランチ> [--remote <名前>])
                                                    # 番号の無い「人へ残す判断」の行を止める設計の検査（#2912）
     ndf records gws-check                          # gws の認証を確かめる
-    ndf records reading prompt|add --file <JSON>   # 読み手役への指示・確認の記録
-    ndf records reading check --gate <design|release> --pr <番号> [--material <ファイル>] --questions-out <ファイル>
-                                   [--head <sha>] [--base <ブランチ>] [--title-sha256 <値>] [--body-sha256 <値>]
-                                                   # 承認の質問を作り直し、出す前に足りないもの（#4446）
+    ndf records reading prompt --file <JSON>       # 読み手役への指示
 
 どのサブコマンドも今の位置（`--cwd`。既定はカレントディレクトリ）のリポジトリを対象にする。
 """
@@ -31,7 +24,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import dataclasses
 import errno
 import json
 import os
@@ -45,7 +37,6 @@ from typing import Any, Callable
 
 from ndf import cli
 from ndf.adapters import github as github_mod
-from ndf.adapters import publish
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import result
 from ndf.domains.records import (
@@ -57,8 +48,6 @@ from ndf.domains.records import (
     handoff,
     issues_cmd,
     mvv,
-    mvv_checks,
-    mvv_gate,
     reading,
     spec,
     usage,
@@ -232,122 +221,6 @@ def _mvv_current(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     return result.result(TOOL, result.OK, f"{args.base} の MVV: {snap.state}", outputs={"mvv": out}, warnings=warnings)
 
 
-def _mvv_signals(args: argparse.Namespace, root: Path) -> dict[str, Any]:
-    warnings: list[dict[str, Any]] = []
-    try:
-        s = mvv.signals(root, args.base, warnings=warnings)
-    except (mvv.MvvError, OSError) as exc:
-        return result.stopped(TOOL, "precondition", str(exc))
-    item = {k: v for k, v in dataclasses.asdict(s).items() if k != "revision_due"}
-    summary = "MVV の改訂を提案する兆候がある" if s.revision_due else "MVV の改訂の兆候は閾値に届かない"
-    return result.result(TOOL, result.OK, summary, [item, *warnings], {"revision_due": s.revision_due})
-
-
-def _mvv_answer(args: argparse.Namespace, root: Path) -> dict[str, Any]:
-    try:
-        answer = _stdin_json()
-        if not isinstance(answer, dict):
-            return result.stopped(TOOL, "invalid", "承認ゲートの回答（標準入力の JSON object）が無い")
-        rows = mvv.record_answer(root, answer, args.version)
-    except (mvv.MvvError, OSError) as exc:
-        return result.stopped(TOOL, "precondition", str(exc))
-    kinds = "・".join(r["kind"] for r in rows)
-    return result.result(TOOL, result.OK, f"覆しの記録: {kinds}" if rows else "覆しではないので書かなかった", rows)
-
-
-# MVV 判定の入力（モード・進め方・PR など）の JSON object を渡す環境変数
-INPUT_ENV = "NDF_STAGE_INPUT"
-# --expect-pr の番号が判定する PR と違うときの要約。どちらの PR の番号も載せない（結果は承認資料へ写されうる）
-OTHER_PR = "判定する PR が承認する PR と違うので判定しない"
-
-
-def _mvv_inputs() -> dict[str, Any]:
-    """判定の入力（環境変数 `NDF_STAGE_INPUT` の JSON object）。無いか読めなければ `ValueError`。"""
-    raw = os.environ.get(INPUT_ENV)
-    if raw is None:
-        raise ValueError(f"判定の入力（環境変数 {INPUT_ENV} の JSON object）が無い")
-    try:
-        got = json.loads(raw)
-    except json.JSONDecodeError:
-        raise ValueError(f"判定の入力（環境変数 {INPUT_ENV}）を JSON として読めない") from None
-    if not isinstance(got, dict) or not isinstance(got.get("mode"), str):
-        raise ValueError(f"判定の入力（環境変数 {INPUT_ENV}）が mode を持つ JSON object でない")
-    return got
-
-
-def _mvv_gate(args: argparse.Namespace, root: Path) -> dict[str, Any]:
-    try:
-        inputs = _mvv_inputs()
-    except ValueError as exc:
-        return result.stopped(TOOL, "invalid", str(exc))
-    if args.expect_pr is not None and args.gate == mvv_gate.RELEASE:
-        # 判定に使う入力そのものと比べる（gate の中は変えない）。比べるだけなので GitHub へつながない
-        try:
-            judged: int | None = mvv_gate.release_pr(inputs)
-        except mvv_gate.GateError:
-            judged = None  # 判定する PR を決められなければ、今どおり gate が停止理由を返す
-        if judged is not None and judged != args.expect_pr:
-            return result.stopped(TOOL, "not_applicable", OTHER_PR)
-    if args.ask_human:
-        inputs = {**inputs, mvv_gate.ASK_HUMAN: True}
-    warnings: list[dict[str, Any]] = []
-    if args.no_skip:
-        inputs = {**inputs, mvv_checks.NO_SKIP: True}
-    if args.expect_pr is not None:
-        # 設計の判定する PR は作業場所のブランチで決まるので、gate の中で PR の中身を読む前に比べる
-        inputs = {**inputs, mvv_gate.EXPECT_PR: args.expect_pr}
-    try:
-        out = mvv_gate.gate(root, args.gate, inputs, _hub, warnings=warnings)
-    except mvv_gate.OtherPull:
-        return result.stopped(TOOL, "not_applicable", OTHER_PR)
-    except mvv_gate.StaleReview as exc:
-        return result.stopped(TOOL, "approval_stale", str(exc))
-    summary = "MVV 判定で承認ゲートを省く" if out["skip"] else "承認ゲートを人へ問う: " + " / ".join(out["why"])
-    return result.result(TOOL, result.OK, summary, warnings, outputs={mvv_checks.MVV_KEY: out})
-
-
-# 根拠の行の誤りの自由記述を伏せられなかったときの注意の頭（後ろに failure_text の定型文と診断の記録の識別子）
-CITE_WITHHELD = "根拠の行の誤りの自由記述を伏せた（参照先の公開範囲を照会できない）: "
-
-
-def _cite_shown(root: Path, errors: list[dict[str, Any]], where: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
-    """根拠の行の誤りの自由記述（`path`・`cited`・`unknown` の要素）を 1 回の伏せる処理に通した誤りと、注意。
-
-    伏せ方は判定するリポジトリの公開範囲を照会せず、公開の書き先と同じにする（結果の受け手はその閲覧者と限らない。#3959）。
-    照会に失敗したら各欄を `WITHHELD` にし、注意の原因は `failure_text` の定型文と診断の記録の識別子にする。
-    """
-    seen = publish.Once(lambda texts: publish.Publisher(_hub(root)).guarded(*texts, assume_public=True)[0])
-    shown = iter(seen([t for e in errors for t in (e["path"], e["cited"], *e["unknown"])]))
-    items = [{**e, "path": next(shown), "cited": next(shown), "unknown": [next(shown) for _ in e["unknown"]]} for e in errors]
-    if seen.failure is None:
-        return items, []
-    cause = seen.error if seen.error is not None else seen.failure
-    return items, [CITE_WITHHELD + mvv_gate.failure_text("cite_lookup_failed", cause, where)]
-
-
-def _mvv_cite(args: argparse.Namespace, root: Path) -> dict[str, Any]:
-    where = {"gate": args.gate}
-    # 相対パスは対象のリポジトリ（--cwd）の根から解く（引継ぎ文書と同じ）
-    files = [root / f.expanduser() for f in args.files]
-    try:
-        snap = _base_mvv(root, args.base)
-        got = mvv.cite(snap, files, require_basis=args.gate == mvv_gate.DESIGN)
-    except (GitError, mvv.MvvError, OSError, UnicodeDecodeError) as exc:
-        # 例外の文は認証情報の付いた URL・社内のホスト名・手元のパスを含みうるので、定型文と診断の記録の識別子だけを出す
-        return result.stopped(TOOL, "precondition", mvv_gate.failure_text("cite_precondition", exc, where))
-    if snap.state != State.APPROVED:
-        return result.result(TOOL, result.OK, "承認済みの MVV が無いので確かめていない")
-    metrics = got.metrics(snap)
-    if not got.errors:
-        return result.result(
-            TOOL, result.OK, f"根拠の行の誤り 0 件（MVV バージョン {snap.version}・{len(files)} ファイル）", metrics=metrics
-        )
-    items, warnings = _cite_shown(root, got.errors, where)
-    first = items[0]
-    summary = f"根拠の行の誤り {len(items)} 件（最初: {first['path']}:{first['line']} {first['cited']}）"
-    return result.stopped(TOOL, "refused", summary, items=items, metrics=metrics, warnings=warnings)
-
-
 def _gws_check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     try:
         status = gws.auth_status()
@@ -358,62 +231,23 @@ def _gws_check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     return result.result(TOOL, result.OK, "gws は認証済み")
 
 
-def _reading(args: argparse.Namespace, root: Path) -> dict[str, Any]:
+def _reading_prompt(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     try:
         # 相対パスは対象のリポジトリ（--cwd）の根から解く（引継ぎ文書と同じ）
         entry = json.loads((root / args.file.expanduser()).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         return result.stopped(TOOL, "precondition", f"入力の JSON を読めない: {exc}")
     try:
-        return _READING[args.action](entry, root)
+        return result.result(TOOL, result.OK, "読み手役への指示を作った", metrics={"prompt": reading.prompt(entry)})
     except reading.ReadingInvalid as exc:
         return result.stopped(TOOL, "invalid", f"入力の形が違う: {exc}", items=[{"error": str(exc)}])
-    except OSError as exc:
-        return result.stopped(TOOL, "precondition", f"読み手役が確認した記録を読み書きできない: {exc}")
-    except (github_mod.GitHubError, reading.HeadUnknown) as exc:
-        return result.stopped(TOOL, "unknown", f"承認する PR の今の head を GitHub から読めない: {exc}")
 
 
-def _reading_prompt(entry: Any, root: Path) -> dict[str, Any]:
-    return result.result(TOOL, result.OK, "読み手役への指示を作った", metrics={"prompt": reading.prompt(entry)})
-
-
-def _reading_add(entry: Any, root: Path) -> dict[str, Any]:
-    return result.result(TOOL, result.OK, "読み手役が確認した記録を 1 行足した", [reading.add(entry, root)])
-
-
-def _reading_check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
-    """承認の質問を作り直して `--questions-out` へ書き、記録と突き合わせる（#4446 の「承認を問う側の手順」の 1）。"""
-    material = (root / args.material.expanduser()) if args.material is not None else None
-    try:
-        expected = {k: getattr(args, k) for k in reading.TARGET_KEYS}
-        missing, questions, target, changed = reading.check(args.gate, args.pr, material, root, _repo_hub, expected)
-        (root / args.questions_out.expanduser()).write_text(
-            json.dumps({"questions": questions}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-        )
-    except reading.ReadingInvalid as exc:
-        return result.stopped(TOOL, "precondition", f"承認の質問を作れない: {exc}")
-    except OSError as exc:
-        return result.stopped(TOOL, "precondition", f"記録か承認資料か質問のファイルを読み書きできない: {exc}")
-    except (github_mod.GitHubError, reading.HeadUnknown) as exc:
-        return result.stopped(TOOL, "unknown", f"承認する PR を GitHub から読めない: {exc}")
-    shown = {"target": target}
-    if changed:  # 承認資料が古い。記録の有無より先に知らせる（資料と回答のコマンドを取り直してから打ち直す）
-        detail = "承認資料で見た対象と今の PR が違う: " + "・".join(changed)
-        return result.stopped(TOOL, "precondition", detail, items=[{"changed": key} for key in changed], metrics=shown)
-    if missing:
-        detail = "読み手役が確認した記録が足りない: " + "・".join(missing)
-        return result.stopped(TOOL, "precondition", detail, items=[{"missing": word} for word in missing], metrics=shown)
-    return result.result(
-        TOOL,
-        result.OK,
-        "読み手役が確認した記録は、質問・承認する PR・承認資料に合う",
-        outputs={"questions": str(args.questions_out)},
-        metrics=shown,
-    )
-
-
-_READING: dict[str, Callable[[Any, Path], dict[str, Any]]] = {"prompt": _reading_prompt, "add": _reading_add}
+def _add_reading(sub: Any) -> None:
+    r = sub.add_parser("reading").add_subparsers(dest="action", required=True)
+    a = r.add_parser("prompt")
+    a.add_argument("--file", type=Path, required=True, help="入力の JSON のファイル")
+    a.set_defaults(handler=_reading_prompt)
 
 
 def _add_spec(sub: Any) -> None:
@@ -450,39 +284,6 @@ def _add_mvv(sub: Any) -> None:
     current.add_argument("--base", required=True, help="ベースブランチ")
     current.add_argument("--allow-mismatch", action="store_true", help="本文が承認の記録と合わなくても止まらず、警告を付けて状態だけを返す")
     current.set_defaults(handler=_mvv_current)
-    signals = m.add_parser("signals")
-    signals.add_argument("--base", required=True, help="ベースブランチ")
-    signals.set_defaults(handler=_mvv_signals)
-    answer = m.add_parser("answer")
-    answer.add_argument(
-        "--version", type=int, default=None, help="回答したときの MVV のバージョン（無ければ worktree の設定の現行のバージョン）"
-    )
-    answer.set_defaults(handler=_mvv_answer)
-    gate = m.add_parser("gate")
-    gate.add_argument("--gate", required=True, choices=(mvv_gate.DESIGN, mvv_gate.RELEASE), help="承認ゲートの区分")
-    gate.add_argument(
-        "--expect-pr",
-        type=int,
-        default=None,
-        help="承認する PR の番号。判定に使う PR（release は入力の pr。design は入力の worktree のブランチの開いた PR で、"
-        "worktree が無ければ対象のリポジトリのルートのブランチの開いた PR）と違えば、PR の中身を読まず判定もコメントもせずに "
-        "not_applicable で止まる",
-    )
-    gate.add_argument(
-        "--ask-human",
-        action="store_true",
-        help="承認ゲートが人の回答を待つと決まっているときに渡す。判定は打つが省かず、PR にマージの承認の証跡を書かない",
-    )
-    gate.add_argument("--no-skip", action="store_true", help="承認ゲートを省かない（承認でない回答が残るとき）")
-    gate.set_defaults(handler=_mvv_gate)
-    cite = m.add_parser("cite")
-    cite.add_argument(
-        "--gate", required=True, choices=(mvv_gate.DESIGN, mvv_gate.RELEASE),
-        help="資料を返す承認ゲートの区分（design なら「目指す姿の根拠」のセクションと、決定ごとの根拠の行の有無も確かめる）",
-    )  # fmt: skip
-    cite.add_argument("--base", required=True, help="ベースブランチ（取得して承認済みの MVV を読む）")
-    cite.add_argument("files", nargs="+", type=Path, metavar="ファイル", help="確かめる承認資料")
-    cite.set_defaults(handler=_mvv_cite)
 
 
 def _write_result(dest: Path, root: Path, inputs: list[str], text: str) -> str | None:
@@ -585,24 +386,6 @@ def _add_design(sub: Any) -> None:
     c.set_defaults(handler=_design_check)
 
 
-def _add_reading(sub: Any) -> None:
-    r = sub.add_parser("reading").add_subparsers(dest="action", required=True)
-    for action in _READING:
-        a = r.add_parser(action)
-        a.add_argument("--file", type=Path, required=True, help="入力の JSON のファイル")
-        a.set_defaults(handler=_reading)
-    c = r.add_parser("check")
-    c.add_argument("--gate", required=True, choices=(reading.DESIGN, reading.RELEASE), help="承認ゲートの種類")
-    c.add_argument("--pr", type=int, required=True, help="承認する PR の番号")
-    c.add_argument("--material", type=Path, help="会話のセッションのリリースで present に渡す承認資料のファイル")
-    c.add_argument("--questions-out", type=Path, required=True, help="作り直した承認の質問（questions）を書くファイル")
-    c.add_argument("--head", help="承認資料で見た PR の HEAD（違えば止まる）")
-    c.add_argument("--base", help="承認資料で見た PR のマージ先（違えば止まる）")
-    c.add_argument("--title-sha256", help="承認資料で見た PR の題の sha256（違えば止まる）")
-    c.add_argument("--body-sha256", help="承認資料で見た PR の本文の sha256（違えば止まる）")
-    c.set_defaults(handler=_reading_check)
-
-
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog=f"ndf {TOOL}")
     p.add_argument("--cwd", type=Path, default=None, help="対象のリポジトリの中の位置（既定はカレントディレクトリ）")
@@ -637,8 +420,8 @@ def _parser() -> argparse.ArgumentParser:
     _add_usage(sub)
     _add_mvv(sub)
     _add_design(sub)
-    issues_cmd.add_parsers(sub)
     _add_reading(sub)
+    issues_cmd.add_parsers(sub)
     sub.add_parser("gws-check").set_defaults(handler=_gws_check)
     return p
 

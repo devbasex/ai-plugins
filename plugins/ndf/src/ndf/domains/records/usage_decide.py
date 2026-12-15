@@ -16,10 +16,9 @@ from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-# 数える応答が無い・会話の記録を読めないときの値（判定の「判定できない」と同じ綴り）
-from ndf.domains.records.mvv_decide import UNKNOWN
-
 JST = timezone(timedelta(hours=9))
+# 数える応答が無い・会話の記録を読めないときの値
+UNKNOWN = "unknown"
 
 
 class Usage(NamedTuple):

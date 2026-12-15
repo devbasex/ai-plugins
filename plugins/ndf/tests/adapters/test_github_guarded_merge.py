@@ -682,20 +682,6 @@ def test_4990_a_5xx_while_rereading_the_approval_releases_the_turn_and_reads_aga
     assert len(calls) == 2 and len(server.sent) == 1
 
 
-def test_4990_reading_gives_a_rejudge_that_reads_through_the_reader_and_keeps_the_verdict() -> None:
-    from ndf.core import merge_approval
-    from ndf.domains.release import merge_rejudge
-
-    first, reader = _hub(Server()), _hub(Server())
-    target = merge_approval.MergeTarget("o/r", 7, "main", HEAD)
-    rejudge = merge_rejudge.Rejudge(first, _pull(), target, merge_rejudge.Verdict.UNKNOWN, "alice")
-    other = rejudge.reading(reader)
-    assert other is not rejudge and other._hub is reader and rejudge._hub is first
-    # 承認を求めない設定へ変わった判定し直しは、写しで呼んでも元の `verdict` に残る
-    assert other(github_merge.FileAt("o/r", None, None)) is None
-    assert rejudge.verdict == other.verdict and rejudge.approved_by == "alice"
-
-
 def test_4990_a_client_with_the_http_cache_reads_the_rules_in_parallel_and_sends() -> None:
     """製品のクライアントは ETag のキャッシュを使う。並行の 2 本の読み取りがキャッシュを通っても送れる。"""
     server = Server()

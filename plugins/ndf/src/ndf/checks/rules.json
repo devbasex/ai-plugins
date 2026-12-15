@@ -85,11 +85,9 @@
       {"name": "ndf.domains.project.items.MAX_EVIDENCE", "kind": "implementation", "reason": "プロジェクトの測定の質問に添える根拠の件数。表示の量の都合で決めた値で、上限の設定の数と同じなのは偶然"},
       {"name": "ndf.domains.project.measure_repo.MAX_LIBRARIES", "kind": "implementation", "reason": "プロジェクトの測定が素材の候補として拾う依存の件数。表示の量の都合で決めた値で、延長ラウンドの数（cross-review.extension-rounds）と同じなのは偶然（#2315）"},
       {"name": "ndf.domains.queue.ndf_bug.LABEL_MAX", "kind": "external", "reason": "GitHub のラベルの名前の長さの上限の字数（GitHub の仕様）。起票元のラベル（#5897）を切り詰める"},
-      {"name": "ndf.domains.records.mvv.COMPARE_FILES_CAP", "kind": "external", "reason": "GitHub の比較の API が files を返す上限の件数（GitHub REST API の仕様）"},
       {"name": "ndf.domains.relay.account_login.POLL_INTERVAL", "kind": "implementation", "reason": "ログインの締め切りまで条件を見直す間隔。プロセスを止める猶予の方針とは別の事実で、値が同じなのは偶然"},
       {"name": "ndf.domains.relay.keep_cache.MAX_CHECKS", "kind": "implementation", "reason": "眠る hook 1 つが 1 回の眠りで世代を確かめる回数の守り（#4068）。利用者が設定した間隔の値を拒む境で、上限の設定の値ではない"},
       {"name": "ndf.domains.relay.wrapper.SCREEN_KEEP", "kind": "implementation", "reason": "画面の末尾として残すバイト数（上限と認証の失敗の行を探す範囲）。読み取りの都合で決めた値で、GitHub の本文の長さの上限（github.body-chars）と同じなのは偶然"},
-      {"name": "ndf.domains.release.land.QUEUE_POLL_SECONDS", "kind": "implementation", "reason": "マージキューの PR を読み直す間隔。待ちの上限は別に持ち、間隔は問い合わせの都合で決めた"},
       {"name": "ndf.domains.worktree.session_decide.MAX_LISTED", "kind": "implementation", "reason": "セッションの始めの案内に並べる変更の件数。表示の都合で決めた"},
       {"name": "ndf.testing.records.SECONDS_PER_DAY", "kind": "external", "reason": "1 日の秒数（単位の換算）"},
       {"name": "ndf.testing.slots.POLL_SECONDS", "kind": "implementation", "reason": "スロットとメモリを確かめる間隔。待ちの上限は方針 test-slots.wait が持つ"}

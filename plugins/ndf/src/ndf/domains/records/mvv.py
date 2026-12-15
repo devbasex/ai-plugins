@@ -1,7 +1,7 @@
 """MVV の記録を読み書きする口（N8b・#2603・#2614・#2777・#2970・#2853）。
 
 記録は状態の保存先の mvv-state（表 locations）の下の JSONL で、追記だけで持つ。記録の `repo` はメインディレクトリの
-パスにする（worktree から書いても同じキー）。改訂の兆候は、ベースブランチの設定を読んで数える。
+パスにする（worktree から書いても同じキー）。
 """
 
 from __future__ import annotations
@@ -10,10 +10,9 @@ import hashlib
 import json
 import os
 import re
-import secrets
 import stat
 import tempfile
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
@@ -22,20 +21,12 @@ from typing import Any, NamedTuple, Optional
 from ndf import contracts, identity
 from ndf.adapters import git as git_mod
 from ndf.adapters import markdown, publish, run_log
-from ndf.adapters.github import GitHub, GitHubError, Pull
-from ndf.adapters.github_pulls import previous_name
 from ndf.contracts import facts, internal, worker_paths
 from ndf.core import places
 from ndf.core.converge import oscillation
 from ndf.domains.records import files, jsonl
 from ndf.domains.records import mvv_decide as md
-from ndf.domains.records import mvv_material_decide as mm
 from ndf.domains.records.mvv_decide import MvvError
-from ndf.domains.records.mvv_checks import Changed, MvvFacts
-
-# LLM の判定の関数: MVV 判定の入力を受け、判定の語と費用・秒の実測値を返す
-Judge = Callable[[Mapping[str, str]], tuple[str, Mapping[str, Any]]]
-
 
 # 共通原則の本文（コントラクトの保存先からの相対）
 PRINCIPLES = "data/ndf-common-principles.md"
@@ -333,146 +324,6 @@ def decision_lines(text: str) -> frozenset[int]:
     return frozenset(got)
 
 
-class Cited(NamedTuple):
-    """`cite` の結果。`errors` は根拠の行の誤り（`citation_errors` の形）、`checked` は確かめた根拠の行の数（誤りが 0 件でも数える）。"""
-
-    errors: list[dict[str, Any]]
-    checked: int
-
-    def metrics(self, snap: Snapshot) -> dict[str, Any]:
-        """結果 JSON の `metrics`: 確かめた MVV のバージョンとベースのコミット、確かめた根拠の行の数。"""
-        return {"mvv_version": snap.version, "commit": snap.commit, "checked": self.checked}
-
-
-def _material_lines(text: str) -> list[str]:
-    """本文の行（Markdown の解析と同じく `\\r\\n`・`\\r`・`\\n` で区切る）。並びの n 番目が n 行目。"""
-    return text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-
-
-def cite(snap: Snapshot, files: Sequence[Path], require_basis: bool = False) -> Cited:
-    """承認資料 `files` の全体の根拠の行を、承認済みの MVV `snap` で確かめる（cross-review の `_citations` と同じ関数・同じ規則。#3959）。
-
-    先に `files` のすべてを UTF-8 で読み（読めなければ `OSError`・`UnicodeDecodeError`）、MVV が承認済みでなければ確かめずに
-    `Cited([], 0)`。
-    """
-    texts = [(str(path), path.read_bytes().decode("utf-8")) for path in files]
-    if snap.state != md.State.APPROVED or snap.version is None:
-        return Cited([], 0)
-    errors: list[dict[str, Any]] = []
-    checked = 0
-    for path, text in texts:
-        material = _Material(path, text)
-        lines = [(path, no, line, no in material.decisions) for no, line in enumerate(material.rows, 1) if no not in material.code]
-        checked += sum(1 for _, _, line, decision in lines if md.parse_citation(line, decision) is not None)
-        found = md.citation_errors(lines, {snap.version: snap.items}) + material.errors(require_basis)
-        errors += sorted(found, key=lambda e: int(e["line"]))
-    return Cited(errors, checked)
-
-
-class _Material:
-    """承認資料 1 つの見出しのコントラクト（「目指す姿の根拠」のセクション・決定の見出し・設計文書ごとのまとまり）の確かめ。行の番号は 1 始まり。"""
-
-    def __init__(self, path: str, text: str) -> None:
-        self.path, self.rows = path, _material_lines(text)
-        self.code, self.decisions = fenced_lines(text), decision_lines(text)
-        self.heads = markdown.atx_headings(text)
-        self.total = len(markdown.code_lines(text))
-
-    def _end(self, at: int, closes: Callable[[markdown.Heading], bool]) -> int:
-        """`at` 番目の見出しの範囲の最後の行（`closes` に当たる次の見出しの前の行。無ければ文書の最後の行）。"""
-        return next((h.line for h in self.heads[at + 1 :] if closes(h)), self.total)
-
-    def _basis(self, no: int) -> bool:
-        """`no` 行目が、コードブロックの外の根拠の行の形（`parse_citation` が決定の根拠の行として候補を返す行）か。"""
-        return no not in self.code and md.parse_citation(self.rows[no - 1], True) is not None
-
-    def _error(self, no: int) -> dict[str, Any]:
-        return {
-            "path": self.path,
-            "line": no,
-            "cited": self.rows[no - 1].strip(),
-            "kind": md.CITATION_HEADING,
-            "version": None,
-            "unknown": [],
-        }
-
-    def _sections(self) -> list[tuple[int, int]]:
-        """「目指す姿の根拠」のセクション（見出しの行・最後の行）。同じ深さか上位の次の見出しで閉じる。"""
-        return [
-            (h.line + 1, self._end(i, lambda g, h=h: g.level <= h.level))
-            for i, h in enumerate(self.heads)
-            if h.level <= _BASIS_LEVEL and h.title.strip() == BASIS_TITLE
-        ]
-
-    def _decisions(self, start: int, end: int) -> list[tuple[int, int]]:
-        """行 `start`〜`end` の決定の見出し（見出しの行・その下の最後の行）。"""
-        return [
-            (h.line + 1, self._end(i, lambda g: True))
-            for i, h in enumerate(self.heads)
-            if start <= h.line + 1 <= end and h.level == _DECISION_LEVEL and _DECISION.match(h.title)
-        ]
-
-    def _blocks(self) -> list[tuple[int, int]]:
-        """設計文書ごとのまとまり（見出しの行・最後の行）。まとまりの見出しが無ければ文書の全体を 1 つにする。"""
-        at = [i for i, h in enumerate(self.heads) if h.level == 1 and _BLOCK.match(h.title.strip())]
-        if not at:
-            return [(1, self.total)]
-        return [(self.heads[i].line + 1, self._end(i, lambda g: g.level == 1 and _BLOCK.match(g.title.strip()) is not None)) for i in at]
-
-    def errors(self, require_basis: bool) -> list[dict[str, Any]]:
-        """見出しのコントラクトの誤り。`require_basis`（設計承認ゲート）なら、セクションの無いまとまりと根拠の行の無い決定も誤りにする。"""
-        out: list[dict[str, Any]] = []
-        sections = self._sections()
-        for start, end in sections:
-            decisions = self._decisions(start, end)
-            out += [] if decisions else [self._error(start)]
-            out += [self._error(no) for no in range(start + 1, end + 1) if no not in self.decisions and self._basis(no)]
-            if require_basis:
-                out += [self._error(head) for head, last in decisions if not any(self._basis(no) for no in range(head + 1, last + 1))]
-        if require_basis:
-            out += [self._error(first) for first, last in self._blocks() if not any(first <= s <= last for s, _ in sections)]
-        return out
-
-
-def signals(root: Path, base_branch: str, *, warnings: list[dict[str, Any]]) -> md.Signals:
-    """ベースブランチの設定の現行のバージョンで、改訂の兆候を数える（本番のブランチの古いバージョンで数えない）。
-
-    記録に読めない行があれば `warnings` へ足す。
-    """
-    decl = decl_at(root, md.signals_ref(base_branch, git_mod.Git(root).remote()))
-    rows, _ = jsonl.read_rows_warned(record_path("mvv-signals"), kind="mvv-signals", warnings=warnings)
-    return md.count_signals(rows, decl, repo_key(root))
-
-
-def worktree_version(root: Path) -> Optional[int]:
-    """worktree の MVV の設定の現行のバージョン。設定を読めなければ `MvvError`。"""
-    try:
-        raw = json.loads((root / decl_path()).read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise MvvError(f"worktree の MVV の設定を読めない: {exc}") from exc
-    if not isinstance(raw, dict):
-        raise MvvError("worktree の MVV の設定が object でない")
-    return md.current_version(raw)
-
-
-def record_answer(root: Path, answer: Mapping[str, Any], version: Optional[int]) -> list[dict[str, Any]]:
-    """承認ゲートの回答（`verdict`・`approved`・`state`・`gate`・`pr`）を改訂の兆候の記録へ写し、書いた行を返す。
-
-    「判定できない」なら人の回答によらず `unknown` の行を書き、覆し（と「判定できない」を人が通したもの）なら
-    その種類の行を書く。どちらでもなければ書かない。`version` が無ければ worktree の設定の現行のバージョンで埋める
-    （バージョンの無い行は兆候に数えられないため）。
-    """
-    kinds = md.signal_kinds(answer.get("verdict"), bool(answer.get("approved")))
-    if not kinds:
-        return []
-    at, repo = jsonl.now(), repo_key(root)
-    got = version if version is not None else worktree_version(root)
-    pair = {k: answer[k] for k in ("state", "gate", "pr") if k in answer}
-    rows = [{"at": at, "kind": kind, "mvv_version": got, "repo": repo, **pair} for kind in kinds]
-    path = record_path("mvv-signals")
-    return [jsonl.append_locked(path, row, kind="mvv-signals") for row in rows]
-
-
 # 診断の記録を開くフラグ。リンクをたどらず、読み手の無い FIFO を置かれても待たない（ENXIO で失敗する）
 _PRIVATE_APPEND = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
 
@@ -510,27 +361,6 @@ def _private_lock(path: Path) -> Any:
     """`path` の親を無ければ 0700 で作り（既にあれば権限を変えない）、記録の錠を返す。"""
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     return jsonl.lock(path)
-
-
-def append_private(path: Path, row: Mapping[str, Any], kind: str) -> dict[str, Any]:
-    """錠を取り、種類 `kind` の 1 行を所有者だけが読めるファイル（0600）へ足して、書いた行を返す。"""
-    with _private_lock(path):
-        return _append_record(path, row, kind)
-
-
-def record_failure(row: Mapping[str, Any]) -> str:
-    """失敗の診断の記録（表 ndf-files の mvv-gate-failures）へ 1 行足し、行の識別子を返す。書けなければ例外をそのまま投げる。
-
-    識別子は乱数で、PR の値も例外の文も含まない（PR のコメントと承認資料はこの識別子で記録を指す。#3959）。行の `cause` は
-    社内のホスト名や手元のパスを含むので、判定を打った OS の利用者だけが読めるファイル（0600）にだけ書く。親のディレクトリは
-    無ければ 0700 で作り、既にあるディレクトリの権限は変えない。
-    """
-    ident = secrets.token_hex(8)
-    out = internal.write_record("mvv-gate-failure", {**row, "id": ident})
-    path = record_path("mvv-gate-failures")
-    with _private_lock(path):
-        _append_private(path, (json.dumps(out, ensure_ascii=False) + "\n").encode("utf-8"))
-    return ident
 
 
 def record_key(text: str) -> str:
@@ -750,122 +580,3 @@ def _append_disputed(entries: list[dict[str, Any]]) -> tuple[int, list[dict[str,
         return [e for e in entries if (e["key"], e["mvv_version"], e["sha256"]) not in known]
 
     return _append_missing("mvv-signals", entries, missing)
-
-
-def review_rows(rows: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """`validation_rows` の行のうち、cross-review の指摘の記録（種類 `mvv-review`）だけ（#3959）。"""
-    return [dict(r) for r in rows if r.get("kind") == md.MVV_REVIEW]
-
-
-def validation_rows(root: Path) -> tuple[list[dict[str, Any]], list[jsonl.Broken]]:
-    """記録 `mvv-validation.jsonl` のすべての種類の行と、読めずに除いた行（判定 1 回につき 1 回だけ読む。#3959）。
-
-    記録がまだ作られていない（保存先のパスに何も無い）ときだけ空を返す。パスに通常のファイルでないものがあれば `OSError`。
-    読めなければ `OSError`・`UnicodeDecodeError`・`internal.InternalError`（新しい形式のバージョンの行）をそのまま投げる。
-    `root` は判定するリポジトリ（記録の保存先はリポジトリによらない）。
-    """
-    del root
-    path = record_path("mvv-validation")
-    if not os.path.lexists(path):
-        return [], []
-    if not path.is_file():
-        raise OSError(f"MVV の記録の保存先がファイルでない: {path}")
-    return jsonl.read_rows(path, kind="mvv-validation")
-
-
-def mvv_validate_sprint(
-    root: Path,
-    inputs: Mapping[str, str],
-    judge: Judge,
-    reuse: bool = True,
-    rows: Optional[Sequence[Mapping[str, Any]]] = None,
-    broken: Sequence[jsonl.Broken] = (),
-) -> tuple[dict[str, Any], Optional[str]]:
-    """スプリント MVV を MVV 判定し、記録に足した行と、足せなかったときの原因（足せたら None）を返す。
-
-    `reuse` なら、同じ MVV 判定の入力の最新の判定が「従う」の記録を再利用して LLM を呼ばない。再利用の候補は読み済みの行 `rows`
-    （同じ読み取りで除いた行 `broken` も渡す）から選び、`rows` が None のときだけ記録を読む。
-    同じ入力の判定かもしれない読めない行が後にある判定は再利用しない。`reuse` が偽なら記録を読まない。
-    `project-mvv vet` に当たる呼び手は `reuse=False` で毎回 LLM を呼ぶ。追記の `OSError` は外へ出さず、原因として返す。
-    """
-    key = md.mvv_validation_key(inputs)
-    path = record_path("mvv-validation")
-    repo = repo_key(root)
-    origin = None
-    if reuse:
-        if rows is None:
-            rows, broken = jsonl.read_rows(path, kind="mvv-validation")
-        origin = md.reusable(list(rows), key, [(b.before, b.raw) for b in broken])
-    if origin is not None:
-        row = md.reuse_row(origin, jsonl.now(), repo)
-    else:
-        verdict, cost = judge(inputs)
-        row = md.judged_row(key, verdict, jsonl.now(), repo, cost)
-    try:
-        with _private_lock(path):
-            return _append_record(path, row, "mvv-validation"), None
-    except OSError as exc:
-        return row, str(exc)
-
-
-# 比較の API が `files` を返す上限の件数（GitHub REST API の「Working with large comparisons」）
-COMPARE_FILES_CAP = 300
-# 比較の API を読む権限が無いときの HTTP の状態。非公開のリポジトリで権限が無いと 404、明示の拒否は 403（手元の git で読む）
-COMPARE_DENIED = (403, 404)
-# 手元の git で比較を読み直すときの差分の形（手元の Git の設定で出力の形が変わらないよう固定する。#3959）
-LOCAL_DIFF = ("--merge-base", "--patch", "--ignore-submodules=none", "--submodule=short", "-M", *git_mod.FIXED_DIFF)
-
-
-def compare_files(hub: GitHub, g: git_mod.Git, remote: str, base: str, head: str) -> list[dict[str, Any]]:
-    """コミット `base` と `head`（どちらも SHA）の 3 点の比較で変えたファイル（GitHub の files の行の形）。
-
-    比較の REST を 1 回打つ。ページを指定すると `files` は 1 ページ目に比較の全体の分（`COMPARE_FILES_CAP` 件まで）が載り、
-    コミットの一覧だけがページで区切られるので、`page=1&per_page=1` で使わないコミットの一覧を 1 件に抑える。
-    `files` が `COMPARE_FILES_CAP` 件に届いたときと、比較の API の認証情報に権限が無い（`COMPARE_DENIED`。非公開のリポジトリで
-    Contents の読み取りを持たない API の認証情報。`compare_denied`）ときは、head を取得して同じ組を手元の git（`--merge-base`）で読み直す。
-    基点を SHA で固定するので、読む間にマージ先が進んでも差分は変わらない。
-    比較を読めなければ `GitHubError`、手元で読めなければ `GitError`・`mvv_material_decide.DiffError`。
-    """
-    try:
-        got = hub.rest("GET", f"/repos/{hub.repo}/compare/{base}...{head}", params={"page": 1, "per_page": 1})
-    except GitHubError as exc:
-        if not compare_denied(exc):
-            raise
-        return _local_files(g, remote, base, head)
-    files = got.get("files") if isinstance(got, dict) else None
-    if not isinstance(files, list):
-        raise GitHubError(f"比較 {base}...{head} の応答に files が無い")
-    if len(files) < COMPARE_FILES_CAP:
-        return files
-    return _local_files(g, remote, base, head)
-
-
-def compare_denied(exc: GitHubError) -> bool:
-    """比較の API の失敗が、権限が無いことによる拒否か（手元の git で読み直してよいか）。
-
-    状態が `COMPARE_DENIED` でも、GitHub のアダプターがレート制限と識別した失敗（`quota`・`secondary`・`retry_after` のどれかを
-    持つ）は拒否でない。手元の git へ切り替えると、上限に当たるたびに `git fetch` と `git diff` が増えるので、そのまま投げる。
-    """
-    limited = exc.quota is not None or exc.secondary or exc.retry_after is not None
-    return exc.status in COMPARE_DENIED and not limited
-
-
-def _local_files(g: git_mod.Git, remote: str, base: str, head: str) -> list[dict[str, Any]]:
-    """head を取得し、`base` と `head` の組を手元の git で読む（`compare_files` の手元の経路）。"""
-    done = g.fetch(remote, head)
-    if done.returncode != 0:
-        raise git_mod.GitError(f"{remote} から {head} を取得できない: {done.stderr.strip()}")
-    return mm.diff_rows(g.diff_between(base, head, *LOCAL_DIFF))
-
-
-def changed_of(rows: list[dict[str, Any]]) -> list[Changed]:
-    """GitHub の files の行 → 機械の検査の変えたファイル（名前を変えた前のパスを持つ）。"""
-    return [Changed(str(f["filename"]), previous_name(f), f["status"] == "renamed") for f in rows]  # fmt: skip
-
-
-def pr_facts(hub: GitHub, number: int, base: MvvFacts, rows: list[dict[str, Any]], pull: Optional[Pull] = None) -> MvvFacts:
-    """PR の本文と変えたファイルを読み、機械の検査の事実を埋める（検査 6 の `body`・`claimed`）。
-
-    `rows` は読み済みの変えたファイル（`compare_files` の結果）、`pull` は読み済みの PR（無ければここで読む）。"""
-    body = (pull if pull is not None else hub.pull(number)).body
-    return mm.facts_from_pr(base, body, changed_of(rows))

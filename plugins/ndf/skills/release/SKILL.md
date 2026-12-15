@@ -27,34 +27,15 @@ CD はブランチへのマージを起点に環境へ反映する、NDF の工�
 
 ### リリースの場合
 
-**リリース承認を取る場所・承認の証跡を書く者・マージする主体は、ブランチ戦略の設定（`.ndf/project.json` の `branch_strategy`）の
-`approval` と `merge` で決まる。** 読むのは workflow の `ndf release-steps merge` で、会話のセッションは設定に合わせて承認を取るだけである。
-
-| 設定 | リリース承認を取る場所 | 証跡を書く者 | マージする主体 |
-| --- | --- | --- | --- |
-| `approval.via: gate`・`merge.actor: ndf` | リリースの PR へ承認資料を `present` で置き、回答を `answer` で書く | `answer` | workflow の `merge`。証跡と HEAD の一致と必須のチェックの通過の後だけ |
-| `approval.via: gate`・`merge.actor: human` | 同上 | `merge` が人のマージの記録を書く | 人 |
-| `approval.via: review` | リリースの PR のレビューの承認。証跡は書かない | GitHub | workflow の `merge`。write 以上の人の最新の承認のレビューのコミットが HEAD と一致したときだけ |
-
-**上の表の「workflow の `merge`」は、`release.cd` があり、PR を CD の workflow が扱うときである。** 会話のセッションがだれの
-マージを待つかは、`present`・`answer` の結果の `outputs.merger` で分ける（表と手順は
-[承認する場所とマージする主体](../development-workflow/references/production-merge.md#承認する場所とマージする主体)）。
-
-- `workflow`・`workflow_dispatch`: 会話のセッションは `ndf ci merge` を打たない（workflow と取り合う）。マージの記録の名前は
-  workflow が使う token のオーナーになる
-- `ndf_ci_merge`（`release.cd` が `null`、または workflow が扱わない PR）: 会話のセッションが結果の `next` の
-  `ndf ci merge` を打つ
+**リリース承認は、リリースの PR を GitHub でレビューして承認するか、`ndf run` の承認の工程で受ける。** NDF は承認の記録を
+PR へ書かず、マージの前に承認の記録を確かめない（承認ゲートは #5775 で取り除いた）。マージは GitHub の画面か `ndf ci merge` で行う。
+`ndf ci merge` はマージの進め方（`merge.method`）を GitHub の規則と照らし、`--required` のチェックの通過を待ってからマージする。
 
 マージの後は、PR がマージされたことを確かめる。`release.tag` に書式があればタグを、`release.github_release` が真なら
 GitHub Release も確かめ（`gh release view <タグ>`）、`ndf worktree merged <リリースの PR>` でクリーンアップする。
 
-承認の対象の PR は `approval.target` が決める（`release_pr` は版上げのリリースの PR、`production_pr` は本番の PR）。マージの方式は
-`merge.method`（`merge-queue`・`strict`・`direct`）で、管理者の迂回は `merge.method: direct` で `merge.admin: true` のときだけ使う。
-迂回でマージするときは利用者の証跡（`--by user`）だけを数え、MVV 判定はこの承認を代えない。
-
-承認したコミットとリリースの PR の HEAD が違えば（承認の後のコミット・スプリントの組み直し）マージされず、承認を取り直す。
-CD の workflow がある設定では、マージの後のタグと GitHub Release（`release.tag`・`release.github_release` が決める）は workflow の
-`publish` が作り、会話の中でタグを打たない。
+マージの方式は `merge.method`（`merge-queue`・`strict`・`direct`）で決まる。CD の workflow がある設定では、マージの後のタグと
+GitHub Release（`release.tag`・`release.github_release` が決める）は workflow の `publish` が作り、会話の中でタグを打たない。
 
 ## リリースの形
 
@@ -177,20 +158,11 @@ Pull Request が最後かどうかを判断できない。
 定める。** 本番リリース・制作物承認・公開の同意の質問は `AskUserQuestion` の `metadata.source` に `ndf-gate:2` を付ける（区分の SSOT は [asking.md](../development-workflow/references/asking.md)）。ドキュメントレビューの承認と同じ定義を使い、リリースでは対象がバージョンになる分だけ項目が変わる
 （バージョンの比較の URL・リリース対象の差分・**取り消しの手段とその限界**）。
 
-**承認資料の機械で作れる部分は `ndf release-steps materials` が組む。** 打ち方と `status` の読み方は
-[references/release-steps.md](references/release-steps.md) にある。判断の要る部分の書き足しと読み手役の確認は
-`ndf document-rebuild gate --gate release --pr <リリースの PR> --material <承認資料> --state-dir <保存先> --out <結果のファイル>` が行う
-（工程では読み手役のステップが打つ）。提示と質問には結果の `outputs.material` の資料を使い、会話のセッションは読み手役を起動しない
-（[approval-request.md の「読み手役の確認」](../development-workflow/references/approval-request.md#読み手役の確認)）。
+**リリースの PR の本文の機械で作れる部分は `ndf release-steps materials` が組む。** 打ち方と `status` の読み方は
+[references/release-steps.md](references/release-steps.md) にある。
 
-**承認の対象はリリースの PR の HEAD（40 桁）である。** 置き方は「リリースの場合」で変わる。
-
-- 証跡で承認する設定（`approval.via: gate`）: `ndf release-steps present --pr <リリースの PR> --material <承認資料>` で資料を PR へ置き、
-  承認を得たら `present` の routes の `answer`（提示した HEAD と資料の SHA-256 などを固定する）に `--by user` を足して証跡を書き、
-  [承認からマージまでの手順](../development-workflow/references/production-merge.md#承認からマージまでの手順)で進む。
-  承認の後に再開するときは、`present` の前に今の判定を読む（[release-steps.md](references/release-steps.md) の「承認を得たリリースを再開するとき」）。
-  MVV 判定で通したときは `--by mvv` で書く（`--material-sha256` は渡さない）。誰がいつ承認したかは証跡のコメントの作成者と作成時刻で読む
-- レビューで承認する設定（`approval.via: review`）: リリースの PR のレビューの承認がリリース承認である
+**承認の対象はリリースの PR の HEAD（40 桁）である。** リリースの PR を GitHub のレビューで承認するか、`ndf run` の承認の工程で
+承認を受けてからマージする。
 変更の要求を受けたら、その場で変更要求の記録へ 1 行書く（[approval-request.md](../development-workflow/references/approval-request.md) の「回答を記録する」）。
 
 **本番リリースの承認は、この工程の中で必ず求める。** 前の工程（コードレビュー・完了判定）を通ったことは
@@ -305,9 +277,7 @@ Pull Request が最後かどうかを判断できない。
 
 - 組み立て（下の 1 の代わり）: `ndf release-steps assemble --root . --channel production --level <patch|minor|major> --base <ベースブランチ> --production <本番ブランチ>`
   （開発版とリリース方式ごとの引数は [references/release-workflow.md](references/release-workflow.md) の「ほかの CI から呼ぶ」）
-- 承認とマージ（下の 2・3）: マージは `outputs.merger` に従う
-- ベースブランチへ戻す: 本番ブランチへのマージの後に、版上げをベースブランチへ戻す設定がある。当たる設定と打つコマンドは
-  [ベースブランチへ戻す](../development-workflow/references/production-merge.md#ベースブランチへ戻す)にある
+- 承認とマージ（下の 2・3）: 承認を受けてから GitHub の画面か `ndf ci merge` でマージする
 - 公開（下の 4 の代わり）: マージの後にリリース記録を置く。置き方は設定で分かれる。`release.tag` に書式があれば、続けて
   `ndf release-steps publish --root . --revision <本番ブランチへ入ったコミット>` を打つ
 
@@ -320,9 +290,8 @@ Pull Request が最後かどうかを判断できない。
   表の 3 行目の設定では、機械が読むリリース記録を書けない。リリース後テストの記録も、`release-verification` の「出力物」のとおり本番の PR へコメントで足す。
 
 1. 組み立て: `gh workflow run <workflow> -f step=assemble -f level=<patch|minor|major>`（開発版は `-f channel=dev`）
-2. 承認: 「公開前の提示と承認」のとおり `present` で見せ、承認を得てから `answer` を打つ
-3. マージ: `outputs.merger` で分ける（[承認からマージまでの手順](../development-workflow/references/production-merge.md#承認からマージまでの手順)）。
-   承認と HEAD が一致しなければマージされず、承認を取り直す
+2. 承認: 「公開前の提示と承認」のとおり、リリースの PR を見せて承認を受ける
+3. マージ: GitHub の画面か `ndf ci merge --pr <リリースの PR> --required <必須のチェック>` でマージする
 4. 公開: 本番ブランチへの push で workflow の `publish` が `release.tag` のタグと、`release.github_release` が真なら GitHub Release を
    作り、`record` がリリース記録を書く。`tag` が `null` ならタグも GitHub Release も作らず、`release.deliveries` の届け先を確かめる
 

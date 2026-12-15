@@ -255,7 +255,7 @@ issue のことではない。
 
 | 形 | 流れ |
 | --- | --- |
-| 設計 Pull Request を出す | 設計書・詳細設計書・実装計画を同じブランチに書いて push → `cross-review` → CI → 承認の前の確認 → 利用者の承認 → 承認した HEAD のマージ |
+| 設計 Pull Request を出す | 設計書・詳細設計書・実装計画を同じブランチに書いて push → `cross-review` → CI → 利用者の承認 → 承認した HEAD のマージ |
 | 読み手へ渡す文書 | `pr → cross-review → merged → worktree（実装用に作り直す）` |
 
 実装計画も同じ Pull Request に載せるのは、承認する人が分け方と順序を設計と一緒に見るためである。新しい Skill は使わない。実装の Pull Request と違うのは

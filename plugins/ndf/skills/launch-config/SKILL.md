@@ -152,16 +152,10 @@ ndf launch-config show --question approve --candidate <候補のパス>
    - `files`: 書いたファイルのパスを 1 要素にした配列
    - `reader`: `position`・`words`・`knowledge` の 3 つの空でない文字列を持つオブジェクト。読み手は起動の設定を承認する利用者
    - `questions_kind`: `none`
-2. **確認を記録する。** `ndf records reading add --file <JSON>` を打つ。記録は、読み手役が確かめた質問の記録として残す。hook は記録が無くても質問を止めない。
-   JSON には次の 3 つのキーだけを入れる。
-   - `questions`: `input` の `questions` をそのまま
-   - `prs`: 空の配列
-   - `reads`: 2 要素の配列。各要素に `name`（質問の文は `question`、手順 3 の説明は `material`）、`reader`（`承認する人`）、
-     `round`（1 か 2）、`result`（合格なら `passed`、2 回目にも残ったなら `remained`）を入れる
-3. **質問を出す。** `input` を 1 字も変えずに `AskUserQuestion` へ渡す。区分は `input.metadata.source` の `ndf-ask:human-action`（AI へ起動時の許可を与える、人にしかできない権限の付与）である
-4. 利用者が「承認する」を選んだら、`routes.approved.argv` のコマンドをそのまま打つ（`approve --sha256 <値> --request <リクエスト> --candidate <候補>`）。
+2. **質問を出す。** `input` を 1 字も変えずに `AskUserQuestion` へ渡す。区分は `input.metadata.source` の `ndf-ask:human-action`（AI へ起動時の許可を与える、人にしかできない権限の付与）である
+3. 利用者が「承認する」を選んだら、`routes.approved.argv` のコマンドをそのまま打つ（`approve --sha256 <値> --request <リクエスト> --candidate <候補>`）。
    承認の対象が空か承認済みでも、この回答が無いと反映しない。回答した質問と別の候補・別の作業場所の候補には使えない。`ok` なら反映が済んだ。「承認しない」を選んだら何も打たず、記録も反映もしていないこと、`.ndf/launch.json` は変わっていないことを伝える
-5. 選択肢の承認者の名前は `git config user.name` から作る。利用者が名前が違うと回答したら、利用者に直してもらってから手順 3 をやり直す
+4. 選択肢の承認者の名前は `git config user.name` から作る。利用者が名前が違うと回答したら、利用者に直してもらってから手順 3 をやり直す
 
 **`items` に `question` が無く、`metrics.terminal` がある（回答を記録できない会話）**
 
@@ -169,7 +163,6 @@ ndf launch-config show --question approve --candidate <候補のパス>
 
 - NDF が起動した AI・人のいない実行
 - `AskUserQuestion` の無いランタイム（Codex など）
-- GitHub のリモートの `<所有者>/<リポジトリ>` を求められない作業場所（リモートが無い・GitHub のリモートでないなど）。質問の前の確認（`ndf records reading add`）は、その `<所有者>/<リポジトリ>` で記録するため、記録を作れない
 
 `metrics.terminal` は、候補の内容で `.ndf/launch.json` の置き換えを試みるコマンドである。コマンドは、置き換える反映先のパスと承認の対象を表示し、
 承認者の名前とハッシュの先頭 8 文字の入力を求める。承認の対象が空か承認済みでも、書き換えには毎回この入力が要る。打ち間違えると何も変えずに止まる。

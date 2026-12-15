@@ -162,7 +162,7 @@ def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     # 受け持ちの無いファイルと下書きは、どの対象のものか分からないので、すべての対象を渡す
     every = found.unowned or drafts
     targets = sorted({_target(c) for c in chapters if every or str(c.relative_to(tree)) in found.owned})
-    prompt = skill_files.load_prompt(definition_file(step["prompt"]), job.say).format(
+    prompt = skill_files.load_prompt(definition_file(step["prompt"]), job.say, tree).format(
         worktree=tree,
         since=since,
         number=job.number,

@@ -33,7 +33,6 @@ ndf queue --detach                  # 開いている Issue から選んで、�
 
 - [references/asking.md](references/asking.md) — 人へ聞くことと AI が決めることの分け方、人のいない実行
 - [references/approval-request.md](references/approval-request.md) — 承認を求めるときに見せるもの
-- [references/production-merge.md](references/production-merge.md) — 本番へ届く Pull Request を手で扱うときの承認とマージ
 - [references/waiting.md](references/waiting.md) — バックグラウンドの待ち方
 - [references/handoff.md](references/handoff.md)・[references/context-window.md](references/context-window.md) — 会話を切って引き継ぐとき
 - [references/relay.md](references/relay.md) — 会話とアカウントの切り替えを任せるラッパー（中継）

@@ -9,133 +9,6 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
-          "const": "answer",
-          "description": "下位の命令（入れ子は空白でつなぐ）"
-        },
-        "--root": {
-          "type": "string",
-          "default": ".",
-          "description": "リポジトリの根"
-        },
-        "--repo": {
-          "type": "string",
-          "description": "<所有者>/<リポジトリ>。省けば origin"
-        },
-        "--pr": {
-          "type": "integer"
-        },
-        "--answer": {
-          "type": "string",
-          "enum": [
-            "approved",
-            "rejected"
-          ],
-          "description": "回答（--resume が無いときは必須）"
-        },
-        "--presented": {
-          "type": "string",
-          "description": "提示した HEAD の SHA（present の outputs.head。--resume が無いときは必須）"
-        },
-        "--resume": {
-          "type": "integer",
-          "description": "写しだけを補う元の回答のコメントの ID（answer か present の next が返す。SSOT は書かない。#4795）"
-        },
-        "--material-sha256": {
-          "type": "string",
-          "description": "回答した承認資料のファイル全体の SHA-256（--by user で必須。present の routes が固定する。#4446）"
-        },
-        "--presentation": {
-          "type": "integer",
-          "description": "回答する提示のコメントの ID（--by user で必須。present の routes が固定する。#4795）"
-        },
-        "--after": {
-          "type": "string",
-          "description": "回答を問うた時点の有効な最新の回答のコメントの ID か none（--by user で必須。present の routes が固定する。#4795）"
-        },
-        "--judged-base": {
-          "type": "string",
-          "description": "MVV 判定が読んだ資料の「マージ先:」の値（--by mvv。--judged-config と一緒に。#4795）"
-        },
-        "--judged-config": {
-          "type": "string",
-          "description": "MVV 判定が読んだ資料の「設定のバージョン:」の値（--by mvv。--judged-base と一緒に。#4795）"
-        },
-        "--by": {
-          "type": "string",
-          "enum": [
-            "user",
-            "mvv"
-          ],
-          "description": "回答した担い手（利用者 user / MVV 判定 mvv。迂回は user だけを数える）"
-        }
-      },
-      "required": [
-        "subcommand",
-        "--pr",
-        "--by"
-      ]
-    },
-    {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "subcommand": {
-          "const": "approval-check",
-          "description": "下位の命令（入れ子は空白でつなぐ）"
-        },
-        "--root": {
-          "type": "string",
-          "default": ".",
-          "description": "リポジトリの根"
-        },
-        "--repo": {
-          "type": "string",
-          "description": "<所有者>/<リポジトリ>。省けば origin"
-        },
-        "--pr": {
-          "type": "integer"
-        },
-        "--production": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "subcommand",
-        "--pr",
-        "--production"
-      ]
-    },
-    {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "subcommand": {
-          "const": "approval-state",
-          "description": "下位の命令（入れ子は空白でつなぐ）"
-        },
-        "--root": {
-          "type": "string",
-          "default": ".",
-          "description": "リポジトリの根"
-        },
-        "--repo": {
-          "type": "string",
-          "description": "<所有者>/<リポジトリ>。省けば origin"
-        },
-        "--pr": {
-          "type": "integer"
-        }
-      },
-      "required": [
-        "subcommand",
-        "--pr"
-      ]
-    },
-    {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "subcommand": {
           "const": "assemble",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
@@ -288,69 +161,6 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
-          "const": "dispatch-merge",
-          "description": "下位の命令（入れ子は空白でつなぐ）"
-        },
-        "--root": {
-          "type": "string",
-          "default": ".",
-          "description": "リポジトリの根"
-        },
-        "--repo": {
-          "type": "string",
-          "description": "<所有者>/<リポジトリ>。省けば origin"
-        },
-        "--pr": {
-          "type": "integer"
-        },
-        "--approval": {
-          "type": "integer",
-          "description": "承認の SSOT のコメントの ID（present・answer の next が渡す）"
-        },
-        "--deadline": {
-          "type": "string",
-          "description": "待ちの期限（ISO 8601。前の dispatch-merge の next が渡す。受けたら決め直さない）"
-        },
-        "--wait-run": {
-          "type": "integer",
-          "description": "この ID の実行の完了を待つ（起動の要求を送らない）"
-        },
-        "--wait-listed": {
-          "type": "boolean",
-          "description": "最新の起動の要求の実行が一覧に載るまで待つ（起動の要求を送らない）"
-        },
-        "--wait-queue": {
-          "type": "boolean",
-          "description": "PR がマージキューを出るまで待つ（起動の要求を送らない）"
-        },
-        "--recheck": {
-          "type": "boolean",
-          "description": "今の状態を確かめ直す（起動の要求を送らない）"
-        },
-        "--redispatch": {
-          "type": "boolean",
-          "description": "実行が一覧に載らなかった起動の要求を、受け付けられなかったとして起動し直す"
-        },
-        "--reopen": {
-          "type": "boolean",
-          "description": "起動の上限で止まった後に、同じ承認のまま上限を 1 回だけ数え直す"
-        },
-        "--after-cancel": {
-          "type": "integer",
-          "description": "利用者が続けると指示した、取り消された実行の ID（その後に 1 回だけ起動する）"
-        }
-      },
-      "required": [
-        "subcommand",
-        "--pr",
-        "--approval"
-      ]
-    },
-    {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "subcommand": {
           "const": "materials",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
@@ -404,7 +214,7 @@
         },
         "--out": {
           "type": "string",
-          "description": "承認資料を書くファイル（省けば標準出力）"
+          "description": "本文を書くファイル（省けば標準出力）"
         }
       },
       "required": [
@@ -412,41 +222,6 @@
         "--base",
         "--production",
         "--channel"
-      ]
-    },
-    {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "subcommand": {
-          "const": "merge",
-          "description": "下位の命令（入れ子は空白でつなぐ）"
-        },
-        "--root": {
-          "type": "string",
-          "default": ".",
-          "description": "リポジトリの根"
-        },
-        "--repo": {
-          "type": "string",
-          "description": "<所有者>/<リポジトリ>。省けば origin"
-        },
-        "--pr": {
-          "type": "integer"
-        },
-        "--budget": {
-          "type": "number",
-          "description": "必須のチェックを待つ秒"
-        },
-        "--approval": {
-          "type": "string",
-          "description": "承認の SSOT のコメントの ID（数字だけ）。この承認でだけマージし、後処理を終えたら完了の記録を書く（#4795）"
-        }
-      },
-      "required": [
-        "subcommand",
-        "--pr",
-        "--budget"
       ]
     },
     {
@@ -500,40 +275,6 @@
       "required": [
         "subcommand",
         "--file"
-      ]
-    },
-    {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "subcommand": {
-          "const": "present",
-          "description": "下位の命令（入れ子は空白でつなぐ）"
-        },
-        "--root": {
-          "type": "string",
-          "default": ".",
-          "description": "リポジトリの根"
-        },
-        "--repo": {
-          "type": "string",
-          "description": "<所有者>/<リポジトリ>。省けば origin"
-        },
-        "--pr": {
-          "type": "integer"
-        },
-        "--material": {
-          "type": "string",
-          "description": "承認資料のファイル（省けば PR の本文）"
-        },
-        "--reask": {
-          "type": "boolean",
-          "description": "回答済みでも新しく提示せず、最新の提示への回答を質問し直す（利用者が会話で回答を改めたとき。#4795）"
-        }
-      },
-      "required": [
-        "subcommand",
-        "--pr"
       ]
     },
     {

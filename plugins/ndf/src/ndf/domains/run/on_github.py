@@ -10,8 +10,8 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from ndf.adapters import github, github_merge
+from ndf.adapters.github import WRITE_PERMISSIONS, text_of
 from ndf.adapters.github_pulls import pull_url
-from ndf.domains.release import trail
 
 # 待つもの: 人のマージ・GitHub のレビューの承認
 MERGE, REVIEW = "merge", "review"
@@ -27,6 +27,8 @@ _DECISION = (
 )
 # GitHub の `reviewDecision`: 必須のレビューの承認が足りない・変更の要求が残っている
 _REQUIRED, _CHANGES = "REVIEW_REQUIRED", "CHANGES_REQUESTED"
+# 人ごとの最後の判定として数えるレビューの状態（コメントだけのレビューは判定に数えない）
+REVIEW_VERDICTS = frozenset({"APPROVED", "CHANGES_REQUESTED", "DISMISSED"})
 
 
 class ReviewMissing(Exception):
@@ -44,9 +46,29 @@ def _decision(hub: github.GitHub, pr: int) -> Optional[str]:
     return None if found is None else str(found)
 
 
+def review_commit(hub: github.GitHub, number: int) -> str | None:
+    """`approval.via: review` の承認: write 以上の権限を持つ人の最新の承認のレビューのコミット（無ければ None）。
+
+    人ごとに最後の判定（`REVIEW_VERDICTS`）だけを数え、承認の後に同じ人が変更要求していれば前の承認を使わない（GitHub の
+    レビューの判定と同じ数え方）。"""
+    last: dict[str, dict] = {}
+    for r in sorted((r for r in hub.reviews(number) if isinstance(r, dict)), key=lambda r: text_of(r.get("submitted_at"))):
+        if r.get("state") in REVIEW_VERDICTS:
+            user = r.get("user")
+            last[text_of(user.get("login")) if isinstance(user, dict) else ""] = r
+    got = [
+        r
+        for login, r in last.items()
+        if r.get("state") == "APPROVED" and text_of(r.get("commit_id")) and login and hub.permission(login) in WRITE_PERMISSIONS
+    ]
+    if not got:
+        return None
+    return text_of(max(got, key=lambda r: text_of(r.get("submitted_at")))["commit_id"]).lower()
+
+
 def head_reviewed(hub: github.GitHub, pr: int, head: str) -> bool:
     """write 以上の権限を持つ人の最新の承認が先頭 `head` を指し、GitHub の求めるレビューも足りているか。"""
-    return trail.review_commit(hub, pr) == head.lower() and _decision(hub, pr) not in (_REQUIRED, _CHANGES)
+    return review_commit(hub, pr) == head.lower() and _decision(hub, pr) not in (_REQUIRED, _CHANGES)
 
 
 def settled(hub: github.GitHub, note: dict[str, Any]) -> bool:

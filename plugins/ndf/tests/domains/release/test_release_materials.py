@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from ndf.core import release_approval
 from ndf.domains.release import changes_decide, checks_decide, forms_decide, materials_decide, user_config_decide, version_decide
 
 
@@ -112,15 +111,9 @@ def test_4795_r1_1_materials_of_a_tagged_plugin_keep_the_tag_and_release() -> No
 
 
 def test_4795_materials_fix_the_head_the_base_and_the_setting_version() -> None:
-    """#4795: 資料は対象のコミットに並べて「マージ先:」「設定のバージョン:」の行を書き、3 行は `material_fixed` で読める。"""
+    """#4795: 資料は対象のコミットに並べて「マージ先:」「設定のバージョン:」の行を書く。"""
     text = materials_decide.render(_facts((), ()))
-    assert "\n".join(release_approval.material_lines("c" * 40, "main", CONFIG)) in text
-    assert release_approval.material_fixed(text) == release_approval.MaterialFixed("c" * 40, "main", CONFIG)
-    # 設計 PR の資料のように 2 行が無ければ None、対象のコミットの行が無ければ全体が None
-    assert release_approval.material_fixed("提示したコミット: `" + "c" * 40 + "`（注記）\n") == release_approval.MaterialFixed(
-        "c" * 40, None, None
-    )
-    assert release_approval.material_fixed("# 資料\n") is None
+    assert "\n".join(materials_decide.material_lines("c" * 40, "main", CONFIG)) in text
 
 
 def test_4795_materials_show_the_change_of_the_release_setting_only_when_it_changes() -> None:
