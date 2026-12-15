@@ -31,7 +31,13 @@
       "type": "array",
       "description": "提案ごとの扱い（id・status・reason）",
       "items": {
-        "type": "object"
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "description": "提案の id（P-<番号>）"},
+          "status": {"type": "string", "description": "適用したか（done）、見送ったか（skipped）"},
+          "reason": {"type": "string", "description": "直した内容か、見送った理由"}
+        }
       }
     },
     "outputs": {

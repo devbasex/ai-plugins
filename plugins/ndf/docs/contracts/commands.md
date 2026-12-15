@@ -61,7 +61,7 @@
 | --- | --- |
 | `ndf cross-review run` | `--pr`（integer・必須）: レビューする PR の番号（今のリポジトリの PR）<br>`--reviewer`（array of string・任意）: 相手役のランタイム（省けばランタイムの表の既定の席）<br>`--max-rounds`（integer・任意）: ラウンドの上限（省けば上限の設定 cross-review.max-rounds） |
 
-結果の `metrics`: `findings`（integer）・`rounds`（integer）・`usd`（number）。`items` の要素: 決まった項目を持たない
+結果の `metrics`: `findings`（integer）・`rounds`（integer）・`usd`（number）。`items` の要素: `action`（string）・`body`（string）・`id`（string）・`line`（integer か null）・`path`（string）・`reason`（string）・`seats`（array of string）・`severity`（string）
 
 ## `ndf delegate-run`
 
@@ -250,7 +250,7 @@
 | --- | --- |
 | `ndf refactor run` | `--base`（string・任意）: 起点とマージ先のブランチ（省けばリモートの既定ブランチ）<br>`--scope`（array of string・任意）: 提案の対象のパス（省けばリポジトリ全体）<br>`--reviewer`（array of string・任意）: 提案する相手役のランタイム（省けばランタイムの表の既定の席） |
 
-結果の `metrics`: `proposals`（integer）・`usd`（number）。`items` の要素: 決まった項目を持たない
+結果の `metrics`: `proposals`（integer）・`usd`（number）。`items` の要素: `id`（string）・`reason`（string）・`status`（string）
 
 ## `ndf relay`
 

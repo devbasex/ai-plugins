@@ -35,7 +35,18 @@
       "type": "array",
       "description": "指摘と扱い（id・severity・path・line・body・seats・action・reason）。ラウンドを回し終えたとき（ok と fix_limit）だけ",
       "items": {
-        "type": "object"
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "description": "指摘の id（r<ラウンド>-<番号>）"},
+          "severity": {"type": "string", "description": "重要度"},
+          "path": {"type": "string", "description": "場所のファイル"},
+          "line": {"type": ["integer", "null"], "description": "場所の行。ファイル全体なら null"},
+          "body": {"type": "string", "description": "指摘の本文"},
+          "seats": {"type": "array", "items": {"type": "string"}, "description": "指摘を出した相手役"},
+          "action": {"type": "string", "description": "直したか（fixed）、見送ったか（declined）"},
+          "reason": {"type": "string", "description": "直した内容か、見送る根拠"}
+        }
       }
     },
     "outputs": {
