@@ -310,8 +310,10 @@ def _with_looked(state: Mapping[str, Any], looked: Mapping[str, Any]) -> dict[st
 
 @durable.step
 def queue_judge(main: str, state: Mapping[str, Any], seen: Mapping[str, Any]) -> dict[str, Any]:
-    """材料を集めて AI に判断させる。出力は回答と費用。失敗は理由を返す（次の起点で判断し直す）。"""
+    """材料を集めて AI に判断させる。出力は回答と費用と、材料を読み始めた時刻（`began`。次の判断の基準点）。
+    失敗は理由を返す（要望・溜めた出来事・基準点は残し、次の起点で判断し直す。#6231）。"""
     world: World = _ctx["world"]
+    began = record.now()  # 判断の間に作られた Issue を次の判断で拾う
     wishes = [w for w in state["wishes"] if w["repo"] == main]
     entry = {**state["repos"][main], NAMED: named_with(state["repos"][main], wishes)}
     try:
@@ -319,7 +321,7 @@ def queue_judge(main: str, state: Mapping[str, Any], seen: Mapping[str, Any]) ->
         answer, usd = world.judge(main, materials)
     except Exception as exc:  # noqa: BLE001 外部コマンド: AI と GitHub のどの失敗でも、計画は止めずに次の起点で判断し直す
         return {"error": f"{type(exc).__name__}: {exc}", "usd": 0.0}
-    out = {"answer": answer, "usd": usd}
+    out = {"answer": answer, "usd": usd, "began": began}
     # 開いている Issue のうち partial で終わったもの（材料を集めた時点の GitHub と ndf run の記録）・リポジトリの決まり（#5920）・
     # リポジトリの名前と起票元のラベルのある Issue（#5897）
     # 棚卸しの周か（#6155）
@@ -329,14 +331,11 @@ def queue_judge(main: str, state: Mapping[str, Any], seen: Mapping[str, Any]) ->
 
 @durable.step
 def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judged: Mapping[str, Any]) -> dict[str, Any]:
-    """判断を実行する。流している Issue には触れない。実行の失敗は判断の記録の `errors` に残して続ける。"""
+    """判断を実行する。流している Issue には触れない。実行の失敗は判断の記録の `errors` に残して続ける。
+    判断の失敗は記録に `error` を残すだけで、要望・溜めた出来事・基準点は次の判断へ渡すため変えない（#6231）。"""
     world: World = _ctx["world"]
     state = copy.deepcopy(state)
     entry = state["repos"][main]
-    entry["last"] = {"commit": seen["metrics"]["commit"], "at": record.now(), SCOPE: entry.get(SCOPE)}
-    wishes = [w for w in state["wishes"] if w["repo"] == main]
-    state["wishes"] = [w for w in state["wishes"] if w["repo"] != main]
-    entry[UNJUDGED] = []  # 貯めた出来事は、この判断へ渡した
     judgment: dict[str, Any] = {
         "at": record.now(),
         "repo": main,
@@ -348,6 +347,10 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
     if "error" in judged:
         judgment["error"] = judged["error"]
     else:
+        entry["last"] = {"commit": seen["metrics"]["commit"], "at": judged["began"], SCOPE: entry.get(SCOPE)}
+        wishes = [w for w in state["wishes"] if w["repo"] == main]
+        state["wishes"] = [w for w in state["wishes"] if w["repo"] != main]
+        entry[UNJUDGED] = []  # 貯めた出来事は、この判断へ渡した
         judgment["answer"] = judged["answer"]
         if judged.get("stocktake"):
             entry[STOCKTAKE_AT] = record.now()

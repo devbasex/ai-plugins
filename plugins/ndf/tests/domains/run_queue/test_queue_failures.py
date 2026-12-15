@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from ndf.contracts import exit_codes
 from ndf.domains.queue import cli as queue_cli
-from ndf.domains.queue import notices, observe, plan, shape
+from ndf.domains.queue import judge_materials, notices, observe, plan, shape
 from ndf.domains.queue.shape import initial, new_entry
 from ndf.domains.run import detach, record, start_conditions
 
@@ -91,6 +91,58 @@ def test_判断に失敗しても計画は止まらず理由が残る(tmp_path: 
     state = plan.turn(tmp_path, _breaks(Fake([]), monkeypatch, "materials"), [MAIN])
     assert state["judgments"][-1]["error"] == "RuntimeError: 届かない"
     assert "answer" not in state["judgments"][-1]
+
+
+def test_判断が失敗したサイクルの後も_要望_溜めた出来事_基準点は失敗の前のまま(monkeypatch: pytest.MonkeyPatch) -> None:
+    world = _breaks(Fake([]), monkeypatch, "judge")
+    monkeypatch.setitem(plan._ctx, "world", world)
+    monkeypatch.setattr(plan, "paused", lambda _folder: None)
+    monkeypatch.setitem(plan._ctx, "folder", Path("/nonexistent"))
+    entry = {
+        **new_entry(),
+        "last": {"commit": "c1", "at": "2026-12-16T00:00:00+00:00", "scope": None},
+        shape.UNJUDGED: ["PR 9 がマージされた"],
+    }
+    wishes = [{"repo": MAIN, "text": "#3 を先に"}]
+    state = {**initial(), "repos": {MAIN: entry}, "wishes": wishes}
+    seen = {"reasons": ["r"], "metrics": {"commit": "c2"}}
+    judged = plan.queue_judge.__wrapped__(MAIN, state, seen)  # type: ignore[attr-defined]
+    got = plan.queue_apply.__wrapped__(MAIN, copy.deepcopy(state), seen, judged)  # type: ignore[attr-defined]
+    assert got["judgments"][-1]["error"] == "RuntimeError: 届かない"
+    assert (got["wishes"], got["repos"][MAIN]["last"], got["repos"][MAIN][shape.UNJUDGED]) == (
+        wishes,
+        entry["last"],
+        ["PR 9 がマージされた"],
+    )
+    # 失敗の直前に作られた Issue は、次の判断の材料に本文つきで入る
+    made = {"updated_at": "2026-12-16T00:05:00Z"}
+    assert judge_materials.changed_after(made, got["repos"][MAIN]["last"]["at"])
+
+
+def test_判断が済めば基準点は材料を読み始めた時刻で_その後に作られた_Issue_は次の判断で本文つき(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    world = Fake([answer()])
+    created: list[str] = []
+    judge = world.judge
+
+    def judging(main: str, materials: Any) -> Any:
+        created.append(record.now())  # 判断の間に Issue が作られた
+        return judge(main, materials)
+
+    monkeypatch.setattr(world, "judge", judging)
+    monkeypatch.setitem(plan._ctx, "world", world)
+    monkeypatch.setattr(plan, "paused", lambda _folder: None)
+    monkeypatch.setitem(plan._ctx, "folder", Path("/nonexistent"))
+    monkeypatch.setattr(plan, "read_release_hold", lambda *_a: None)
+    monkeypatch.setattr(plan, "read_facts", lambda *_a: None)
+    state = {**initial(), "repos": {MAIN: new_entry()}}
+    seen = {"reasons": ["r"], "metrics": {"commit": "c2"}}
+    judged = plan.queue_judge.__wrapped__(MAIN, state, seen)  # type: ignore[attr-defined]
+    got = plan.queue_apply.__wrapped__(MAIN, state, seen, judged)  # type: ignore[attr-defined]
+    since = got["repos"][MAIN]["last"]["at"]
+    assert since == judged["began"] <= created[0]
+    assert judge_materials.changed_after({"updated_at": created[0]}, since)
 
 
 def test_起動に失敗した_Issue_は待ち行列から止まりへ移る(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -206,7 +258,7 @@ def test_判断の出力は材料のうち計画へ写す項目を持ち_材料�
         monkeypatch.setitem(plan._ctx, "world", world)
         state = {**initial(), "repos": {MAIN: new_entry()}}
         got = plan.queue_judge.__wrapped__(MAIN, state, {"reasons": [], "metrics": {}})  # type: ignore[attr-defined]
-        assert {k: v for k, v in got.items() if k not in ("answer", "usd")} == materials
+        assert {k: v for k, v in got.items() if k not in ("answer", "usd", "began")} == materials
 
 
 def test_共有するものを読めなければ_理由を標準エラーに出し_前の値のまま続ける(
