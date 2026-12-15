@@ -10,7 +10,8 @@
   （中継の従量の接続と API キーの確定仕様の「環境変数の設定の API キー」「確かめた設定への固定」「反映の前に拒む」）
 - 返す理由は値を含まない符号だけである。トークン・キー・接続先の値を返りと理由に入れない（I5）
 
-- 登録簿の API キーの子（`key:<名前>`）は、`key_env` の環境と `api-key-helper <名前> --generation <世代>` の helper で起動し、
+- 登録簿の API キーは `claude -p` だけで使う（API クレジットは対話の会話に使えない。中継のラッパーは `read_before(store, registry=False)` で
+  候補から外す。#6230）。子（`key:<名前>`）は、`key_env` の環境と `api-key-helper <名前> --generation <世代>` の helper で起動し、
   `verify` で既定の接続先だけを許す（詳細設計書の「起動の前の実効値の確かめ」）。`drift` は動いている間の設定の変更を確かめ直す
 """
 
@@ -64,8 +65,6 @@ PIN_OK_SUFFIX = ".pin.ok"
 _STEM_RE = re.compile(r"(\d+)-(?:(\d+\.\d{2})|([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.\d+))-[0-9a-f]{16}")
 # 登録簿のキーの子で、提供元の選択・認証の値・接続先・ヘッダーのほかに、実効値が期待値と同じであるべき変数
 _KEY_SAME = tuple(k for k in _CHECKED_VALUES if k not in (*reg.AUTH_ENV, "ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS"))
-# 動いているキーの子の設定の当たりのうち、止めてよい時点を待つもの（キーが変更前の接続先にしか送られない。別冊の「設定の変更でキーの子を止める範囲」）
-WAIT_DRIFTS = ("key_removed", "key_rekeyed", "key_off")
 # 関所の働かない起動引数と、実効の値で真なら関所の働かない変数
 _GATE_OFF_FLAGS = ("--bare", "--safe-mode")
 _GATE_OFF_ENV = ("CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE")
@@ -75,8 +74,7 @@ class Built(NamedTuple):
     """確定した替え先の、子に渡す最終の環境・最終の起動引数・用意の結果（登録済みのとき）・その組の実効値。
 
     `settings_file` は `--settings <ファイル>` を合成して書いた一時ファイル、`pin_file` は確かめた設定への固定のファイル
-    （キーの子のとき。どちらも子が終わるまで残し、起動した側が消す）。`generation` は登録簿のキーの子の
-    起動のときの世代（helper の `--generation`。ほかは空）。`pin` は親の接続の識別（`metered`・`key:<名前>` のとき。ほかは
+    （キーの子のとき。どちらも子が終わるまで残し、起動した側が消す）。`pin` は親の接続の識別（`metered`・`key:<名前>` のとき。ほかは
     None）で、`env` の `NDF_RELAY_PIN` にも入れてある（詳細設計書の「親の接続の識別」）。`owned` は `settings_file`・`pin_file` を
     作ったディレクトリとファイルの識別子で、起動の直前の確かめ（`in_place`）と後始末（`drop_made`）がパスの差し替えに触れないよう使う。
     """
@@ -87,7 +85,6 @@ class Built(NamedTuple):
     resolved: Optional[account_effective.Resolved]
     settings_file: Optional[Path] = None
     pin_file: Optional[Path] = None
-    generation: str = ""
     pin: Optional[str] = None
     owned: Optional[made_files.Owned] = None
 
@@ -274,14 +271,12 @@ def _compose(argv: Sequence[str], helper: str, gate: str, src: Source) -> Union[
 
 
 class Made(NamedTuple):
-    """子の環境・起動引数・合成した helper の文字列（キーの子でなければ None）・元の `--settings` がファイルか・登録簿のキーの世代・
-    親の接続の識別。"""
+    """子の環境・起動引数・合成した helper の文字列（キーの子でなければ None）・元の `--settings` がファイルか・親の接続の識別。"""
 
     child: dict[str, str]
     argv: list[str]
     helper: Optional[str]
     from_file: bool
-    generation: str = ""
     pin: Optional[str] = None
 
 
@@ -373,9 +368,7 @@ def _key_build(
     why, gen = _key_generation(book, name)
     if why is not None:
         return why
-    child = key_child_env(env, name, gen)
-    got = _with_helper(child, argv, [name, "--generation", gen], tail, src)
-    return got if isinstance(got, str) else got._replace(generation=gen)
+    return _with_helper(key_child_env(env, name, gen), argv, [name, "--generation", gen], tail, src)
 
 
 def metered_of(store: Path, env: Mapping[str, str]) -> Union[Decl, str]:
@@ -530,11 +523,14 @@ class Read(NamedTuple):
     exe_for: Optional[Callable[[Mapping[str, str]], Optional[str]]] = None
     # 偽なら替え先の確かめでキーの子（API キーの設定の従量の接続と登録簿の API キー）を合成も確かめもしない（キーを渡せない起動の形）
     keys: bool = True
+    # 偽なら登録簿の API キーを候補に入れず、登録簿も読まない（対話の会話。API クレジットは `claude -p` にしか使えない。#6230）
+    registry: bool = True
 
 
-def read_before(store: Path) -> Read:
-    """`metered.json` と `api-keys.json` のスタンプを、設定と登録簿を読む前に取る。"""
-    return Read(store, {str(p): account_effective.stat_stamp(p) for p in (reg.metered_path(store), reg.book_path(store))})
+def read_before(store: Path, registry: bool = True) -> Read:
+    """`metered.json` と、`registry` が真なら `api-keys.json` のスタンプを、設定と登録簿を読む前に取る。"""
+    paths = [reg.metered_path(store), *([reg.book_path(store)] if registry else [])]
+    return Read(store, {str(p): account_effective.stat_stamp(p) for p in paths}, registry=registry)
 
 
 def fallbacks(
@@ -550,7 +546,8 @@ def fallbacks(
     読む前のスタンプを上書きすると、古い設定の判定が残る）。
     `claude` の実パスは関所のバージョンに依る候補（キーの子）があるときだけ、候補の最終の環境の `PATH` で `read.exe_for` が解決する
     （登録簿のキーの子は `environ` の `PATH` で 1 回。従量の接続の API キーの設定が `PATH` を持てば、その `PATH` でも 1 回）。
-    `read.keys` が偽（起動の形がキーを渡せない）なら、キーの子を合成と確かめの前に候補から外す（#4136）。
+    `read.keys` が偽（起動の形がキーを渡せない）なら、キーの子を合成と確かめの前に候補から外す（#4136）。`read.registry` が偽なら
+    登録簿の API キーを並べない（#6230）。
     """
     if not read.keys and metered is not None and _is_key(metered):
         metered = None
@@ -558,7 +555,7 @@ def fallbacks(
     extra = {str(source): account_effective.stat_stamp(source)} if source is not None else {}  # 通ったか外れたかによらず依存先に入れる
     path = str(reg.book_path(read.store))
     # 元の `--settings` と登録簿は 1 回だけ読み、名前ごとに違う helper の合成と確かめだけを当てる
-    book = _book(read.store)
+    book = _book(read.store) if read.registry else None
     on = read.keys and book is not None and reg.use_on(book)
     names = sorted(n for n, row in book["keys"].items() if not account_budget.is_spent(row, time.time())) if on else []
     gated = bool(names) or (metered is not None and _is_key(metered))
@@ -606,38 +603,24 @@ def _probe(
 
 
 class Started(NamedTuple):
-    """起動したキーの子の、登録簿のキーの世代（ほかは空）と、起動の前の確かめで通った helper の文字列（`Resolved.helper`）と、
+    """起動したキーの子の、起動の前の確かめで通った helper の文字列（`Resolved.helper`）と、
     起動のときに確かめた Claude Code のバージョン（見回りで `claude` を解き直さない。None なら解く）。"""
 
-    generation: str
     helper: Optional[str]
     version: Optional[str] = None
 
 
-def drift(
-    target: str, env: Mapping[str, str], argv: list[str], cwd: Path, store: Path, started: Started
-) -> tuple[Optional[str], Optional[str], dict[str, Optional[tuple]]]:
-    """動いているキーの子の設定を確かめ直す（詳細設計書の「起動の後の設定の変更」）。`env`・`argv` は起動した子の最終の値。
+def drift(env: Mapping[str, str], argv: list[str], cwd: Path, started: Started) -> tuple[Optional[str], dict[str, Optional[tuple]]]:
+    """動いているキーの子（API キーの設定の従量の接続）の設定を確かめ直す（詳細設計書の「起動の後の設定の変更」）。
 
-    返りは（止めてよい時点を待つ当たり `WAIT_DRIFTS`、待たない当たり（`verify` の符号）、次に比べるスタンプ）。
-    登録簿のキーの子は、登録簿にキーが無い（`key_removed`）・世代が起動のときと違う（`key_rekeyed`）・使い方が `off`
-    （`key_off`）を確かめ、どの子も同じ起動引数で `verify` を打ち直す。helper の期待値は起動のときの `started.helper` で、
-    `--settings` のファイルを読み直した値にしない（ファイルの helper の置き換えを当てる）。
+    `env`・`argv` は起動した子の最終の値。返りは（`verify` の符号。変わっていなければ None、次に比べるスタンプ）。同じ起動引数で
+    `verify` を打ち直す。helper の期待値は起動のときの `started.helper` で、`--settings` のファイルを読み直した値にしない（ファイルの
+    helper の置き換えを当てる）。
     """
-    stamps = {str(reg.book_path(store)): account_effective.stat_stamp(reg.book_path(store))}
-    wait = None
-    if target.startswith(KEY_PREFIX):
-        book = _book(store)  # 無いか読めない登録簿のキーは消されたとして扱う。世代と使い方は同じ読み取りから照らす
-        row = book["keys"].get(target[len(KEY_PREFIX) :]) if book is not None else None
-        gen = (
-            reg.row_generation(row) if reg.row_key(row) is not None else None
-        )  # 値だけが消えた行も消されたとして扱う（払い出しと同じ検証）
-        wait = "key_removed" if gen is None else "key_rekeyed" if gen != started.generation else None
-        wait = wait or ("key_off" if not reg.use_on(book) else None)
     if started.helper is None:
-        return wait, "key_unresolved", stamps
+        return "key_unresolved", {}
     reason, r = verify(env, argv, cwd, reg.shared_config_dir(env), env, Helper(started.helper, version=started.version))
-    return wait, reason, {**stamps, **r.stamps}
+    return reason, r.stamps
 
 
 def _owner_ended(stem: str) -> bool:
@@ -837,7 +820,7 @@ def _key_write(
     got = _launch_made(env, store, args, _tail(pin_file, record))
     if isinstance(got, str):
         return got
-    child, final, helper, from_file, gen, pin = got
+    child, final, helper, from_file, pin = got
     temp = f"{stem}.json" if from_file else None
     made: dict[str, int] = {}
     try:
@@ -849,7 +832,7 @@ def _key_write(
             made[pin_file.name] = made_files.write_new(fd, pin_file.name, key_helper.pin_text(resolved.pins, resolved.dirs))
             if _same_dir(d, fd):
                 owned = made_files.Owned(os.dup(fd), made)
-                return Built(child, final, None, resolved, d / temp if temp is not None else None, pin_file, gen, pin, owned)
+                return Built(child, final, None, resolved, d / temp if temp is not None else None, pin_file, pin, owned)
             reason = "key_record"
     except OSError:  # ファイル: 一時ファイルか固定のファイルを書けなければ起動しない
         reason = "key_record"

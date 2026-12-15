@@ -335,7 +335,7 @@ def _acc_api_key(store: Path, a: argparse.Namespace) -> int:
     warnings = [note]
     if grant is None:
         warnings.append(
-            f"付与の額と期間が無いので復帰先にだけ使う。ndf run の並びに入れるなら ndf relay account api-key-grant {a.name} で付与を登録する"
+            f"対話の会話では使えない。使うのは claude -p（ndf run など）だけで、付与の額と期間が無いので復帰先にだけ使う。ndf run の並びに入れるなら ndf relay account api-key-grant {a.name} で付与を登録する"
         )
     else:
         warnings += _use_warning(str(account_registry.read_book(store).get("use")))
@@ -345,7 +345,7 @@ def _acc_api_key(store: Path, a: argparse.Namespace) -> int:
             row.update(account_admin.link(store, os.environ, a.name, ask))
         except account_metered.MeteredError as exc:  # キーの登録は済んでいる。残りの手順だけを案内する
             warnings.append(
-                f"{exc}。キーは登録した（復帰先にだけ使う）。端末で ndf relay account api-key-admin {a.name} を打つと続きから進む"
+                f"{exc}。キーは登録した（ndf run の復帰先にだけ使う）。端末で ndf relay account api-key-admin {a.name} を打つと続きから進む"
             )
     return result.emit(result.result(TOOL, result.OK, f"登録した: {a.name}（アカウント {a.account}）", items=[row], warnings=warnings))
 
@@ -581,7 +581,7 @@ ACCOUNT_REGISTRY = (
         "api-key-admin", "API キーの消費を読む管理用の資格情報を用意する（ant の org:admin のサインインか Admin API キー）", _acc_admin
     ),
     AccountSub("api-key-monthly", "API キーの月の額を定義する（0 で外す）", _acc_monthly),
-    AccountSub("api-key-use", "API キーへ切り替える使い方と閾値を読む・書く", _acc_use),
+    AccountSub("api-key-use", "API キーの使い方（claude -p だけが使う）と閾値を読む・書く", _acc_use),
     AccountSub("list", "登録したアカウント・従量の接続・API キーの一覧", _acc_list),
     AccountSub("capacity", "アカウントの 5 時間と週のクォータの大きさを定義する（- で外す）", _acc_capacity),
     AccountSub("to-file", "macOS で、アカウントの資格情報を Keychain からファイルへ移す（コンテナと登録簿を共有するとき）", _acc_to_file),

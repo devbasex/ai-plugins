@@ -383,7 +383,7 @@ def _use_now(book: Mapping[str, Any]) -> tuple[str, float]:
 
 
 def set_use(store: Path, mode: Optional[str], at: Optional[float]) -> dict[str, Any]:
-    """API キーへ切り替える使い方と閾値を書く。どちらも無ければ今の値を返す。"""
+    """API キーの使い方と閾値を書く。どちらも無ければ今の値を返す。"""
     if mode is None and at is None:
         try:
             use, cur = _use_now(reg.read_book(store))

@@ -19,7 +19,7 @@ import pytest
 from ndf.contracts import limits
 from ndf.domains.relay import account_choice, account_decide, key_helper, observe, switch_decide, wrapper
 from ndf.domains.relay import account_registry as reg
-from relay_children import LIMIT_LINE, FakeChild, Spawner, clock_ticks, make_settings, no_work, put_usage, register
+from relay_children import LIMIT_LINE, FakeChild, Spawner, clock_ticks, make_settings, no_work, put_book, put_usage, register
 
 FAKE_KEY = "sk-ant-api03-fake-test-key-not-real"
 BEDROCK_DECL = "CLAUDE_CODE_USE_BEDROCK=1 AWS_REGION=us-east-1"
@@ -117,6 +117,38 @@ def test_3864_9_d8_an_auth_failure_without_a_registered_target_resumes_on_metere
     monkeypatch.setattr(wrapper.Wrapper, "_auth_seen", lambda self, sec, screen: sec.account == "work1")
     ended, spawn, w, _ = _run(tmp_path, [FakeChild([b"x"], None), FakeChild([], 0)], environ, initial=wrapper.Choice(("work1",)))
     assert _envs(spawn) == ["work1", reg.METERED] and spawn.calls[1][0][-1] == switch_decide.AUTH_RESUME_PROMPT
+
+
+def test_6230_an_api_key_in_the_registry_is_never_a_target_of_the_conversation(tmp_path, monkeypatch):
+    # 起動・上限・認証の失敗のどれも登録簿の API キーを選ばない（API クレジットは `claude -p` にしか使えず、対話は必ず断られる）
+    store = register(tmp_path, "work1")
+    put_book(store, use="always")
+    monkeypatch.setattr(wrapper.Wrapper, "_auth_seen", lambda self, sec, screen: True)
+    ended, spawn, w, out = _run(tmp_path, [FakeChild([b"x"], 0)])  # 起動は登録済みアカウント。認証に失敗しても替え先が無い
+    assert _envs(spawn) == ["work1"] and w._fallbacks(time.time()) == [] and "key:key-main" not in out
+    assert w._auth_pick(w.section).kind == "stalled"
+    assert w.reader.inputs.excluded("key:key-main") is not None
+
+
+def test_6230_a_start_without_a_usable_account_does_not_pick_the_registry_key(tmp_path):
+    put_book(register(tmp_path), use="always")
+    _, spawn, _, _ = _run(tmp_path, [FakeChild([], 0)])
+    assert _envs(spawn) == [None]  # 既定のログイン
+
+
+def test_6230_a_limit_waits_for_the_reset_and_resumes_on_the_same_account_despite_a_registry_key(patrol, tmp_path):
+    # 登録済みアカウントがすべて上限でも、キーで起動せずに待ち、上限が戻ったアカウントで同じ会話を続ける
+    put_book(register(tmp_path, "work1", "work2"), use="always")
+    p = patrol(children=2)
+    here = p.sec.account
+    for name in ("work1", "work2"):
+        put_usage(tmp_path, name, 100.0)
+    assert p.later(3.0).kind == "wait_reset" and p.later(60.0).kind == "wait_reset"
+    assert _envs(p.spawn) == [here]
+    put_usage(tmp_path, here, 5.0)
+    assert p.later(3.0).kind == "account" and _envs(p.spawn) == [here, here]
+    (one, _), (two, _) = p.spawn.calls
+    assert two[1:3] == ["--resume", one[2]]
 
 
 def test_3864_9_d8_a_designated_metered_connection_is_launched(tmp_path):

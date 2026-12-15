@@ -208,7 +208,7 @@ class Patrol:
     def look(self, between=None) -> switch_decide.Step:
         """見回り 1 回。`between` は手を決めてから打つまでの間に呼ぶ。"""
         self.w._pump(0.0)
-        step = switch_decide.decide(self.w._state(False))
+        step = switch_decide.decide(self.w._state())
         self.w._note(step)
         if between is not None:
             between()

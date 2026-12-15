@@ -185,23 +185,19 @@ class Section:
     wall_started: float = 0.0
     auth_at: Optional[float] = None
     auth_told: bool = False
-    # キーの子の停止（#3864 の決定 12）: 止める必要・待たずに止める・立てた時刻・立てた側（drift か auth）・設定の当たりの出所
+    # キーの子の停止（#3864 の決定 12）: 止める必要・立てた側（drift か auth）・設定の当たりの出所
     must_end: bool = False
-    end_now: bool = False
-    must_end_at: Optional[float] = None
     end_cause: Optional[str] = None
     end_source: Optional[str] = None
     stop_by: Optional[float] = (
-        None  # `end_now` を立てた見回りで当たりを確かめた時刻 + `relay.child-exit`（その見回りの拒否のマークと旧子の停止が分け合う期限。`clock`）
+        None  # `must_end` を立てた見回りで当たりを確かめた時刻 + `relay.child-exit`（その見回りの拒否のマークと旧子の停止が分け合う期限。`clock`）
     )
-    denied: bool = False  # この子の起動で 401 の拒否のマークを記録へ書けたか（書けた後は見回りごとに書き足さず、錠も待たない。r3-3）
     # キーの子の最初の払い出しを見届けるまで子の端末へ送らずに保留する入力（None は保留しない）と、見届けたか（別冊の「最初の払い出しまで送らない」）
     held: Optional[list[bytes]] = None
     paid: bool = False
     replied: bool = False  # この子が応答を 1 つ返したか（返したら `Wrapper.tried` を空にする。決定 6）
-    # キーの子の起動の後の設定の変更の検出（`_drift`）: 次に比べるスタンプ（None は未確かめ）と、同じ名前の登録し直しで止めたか
+    # キーの子の起動の後の設定の変更の検出（`_drift`）で次に比べるスタンプ（None は未確かめ）
     drift_stamps: Optional[dict[str, Optional[tuple]]] = None
-    rekeyed: bool = False
     # この見回りで読んだ、開いている質問と同じ ID の回答（`answer.json`）と、回答の 1 行で続けた子の結果を待つ回答の ID（#4304）
     answer: Optional[dict[str, Any]] = None
     answering: Optional[str] = None
@@ -295,7 +291,7 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
         self.fetcher = None if settings.fetch is None else wrapper_fetch.Fetcher(settings.fetch)
         # 取得の判定の結果の再利用（名前 → (世代・取得の記録のスタンプ・tried, 取り直してよい最初の時刻)）
         self.due_memo: dict[str, tuple[tuple, float]] = {}
-        # この続きで認証に失敗した従量の接続と API キー（ラッパーの終わりで消える）と、キーの子の記録の読みの結果（決定 12）
+        # この続きで認証に失敗した従量の接続（ラッパーの終わりで消える）と、キーの子の記録の読みの結果（決定 12）
         self.tried: set[str] = set()
         self.reader.tried = self.tried
         self.key_memo: Optional[tuple] = None
@@ -343,10 +339,10 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
             self._pump(self.s.tick)
             try:
                 # (2)〜(3) キーの子は替え先を読む前に止める（#3864 の決定 12）
-                ended, stopped = self._key_step()
+                ended = self._key_step()
                 if ended is not None:
                     return self._end(ended)
-                step = switch_decide.decide(self._state(stopped))  # (4)
+                step = switch_decide.decide(self._state())  # (4)
             except (signals.SignalError, accounts.AccountError) as exc:
                 return self._end(self._halt_broken(exc))
             self._note(step)
@@ -382,7 +378,7 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
             sec.handover_asked = sec.target is not None and not sec.target.dropped
         return ended
 
-    def _state(self, stopped: bool) -> switch_decide.SectionState:
+    def _state(self) -> switch_decide.SectionState:
         """見回り 1 回の状態。止める必要の立った子では上限・認証・見回りの替え先を読まず、止めた見回りでだけ替え先を取り直す。"""
         sec = self._current()
         sec.choice = None
@@ -428,8 +424,7 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
             guard_pick=guard,
             safe=safe,
             must_end=sec.must_end,
-            end_ready=stopped,
-            drift_pick=self._revoked_pick(sec, self.wall.now()) if stopped else None,
+            drift_pick=self._revoked_pick(sec, self.wall.now()) if sec.must_end else None,
             metered=account_decide.metered(sec.account),
             answer_line=answer_line,
         )

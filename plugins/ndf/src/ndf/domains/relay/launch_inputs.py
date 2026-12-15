@@ -77,12 +77,11 @@ class Inputs:
         `rows` を渡せば、上限をその行（今回の取得の結果。#5215）で判定し、行に無い名前は上限として外さない。
 
         従量の接続は、設定が無いか検証に外れれば `metered_unavailable`、`tried` にあれば `tried`（上限の観測は当てない）。
-        API キー（`key:<名前>`）は、復帰先に無い（登録簿に無い・使い方が `off`）なら `key_missing`、ほかは従量の接続と同じ。
         """
-        if name == reg.METERED or name.startswith(account_decide.KEY_PREFIX):
+        if name == reg.METERED:
             cached = self.fallback.get(name)
             if cached is None:
-                return "metered_unavailable" if name == reg.METERED else "key_missing"
+                return "metered_unavailable"
             return cached.result or ("tried" if name in self.tried else None)
         if name not in self.candidates():
             cached = self.launch.get(name)
@@ -164,7 +163,7 @@ class Reader:
         self._now = -math.inf  # 最後に候補を読んだ時刻（`recheck` が外した間の終わりと比べる）
         # 従量の接続の設定のスタンプ（保存した設定の `metered.json`。環境変数の設定は起動の間に変わらないので空）と、そのときの判定と、
         # 判定のときに `claude` を解決した `PATH` と実パスの組（未検出は None。関所のバージョンに依る候補が無く解決しなければ空）と、
-        # そのときの子の基本の `PATH`（登録簿のキーの子の `PATH`。従量の接続の設定の `PATH` と同じ値に変わっても判定し直す）
+        # そのときの子の基本の `PATH`（設定が `PATH` を持たない従量の接続の子の `PATH`）
         self._fallback: Optional[
             tuple[dict[str, Optional[tuple]], dict[str, LaunchCache], dict[Optional[str], Optional[str]], Optional[str]]
         ] = None
@@ -239,7 +238,7 @@ class Reader:
         return got.result
 
     def recheck_fallback(self, name: str) -> Optional[str]:
-        """従量の接続か API キーの替え先の判定を、設定・登録簿のスタンプが変わっていれば打ち直してキャッシュを置き換え、外す理由の符号
+        """従量の接続の替え先の判定を、設定のスタンプが変わっていれば打ち直してキャッシュを置き換え、外す理由の符号
         （起動できれば None）を返す（子を止める直前の確かめ）。"""
         self.inputs.fallback = self._fallbacks(self.inputs.fallback)
         return self.inputs.excluded(name)
@@ -289,7 +288,8 @@ class Reader:
         return self.inputs
 
     def _fallbacks(self, old: dict[str, LaunchCache]) -> dict[str, LaunchCache]:
-        """従量の接続と API キーの判定。設定・登録簿・記録のスタンプが同じなら打ち直さない（`tried` は判定の後に `Inputs` が当てる）。
+        """従量の接続の判定。設定・記録のスタンプが同じなら打ち直さない（`tried` は判定の後に `Inputs` が当てる）。
+        登録簿の API キーは候補にしない（API クレジットは `claude -p` にしか使えず、対話の会話は必ず断られる。#6230）。
 
         設定が無い・壊れている（判定が空）ときも結果を残し、保存した設定のスタンプが変わったときだけ読み直す。保存した設定と
         候補の依存先を 1 つの表にまとめて持ち、同じファイル（`metered.json` など）は見回りごとに 1 回だけ `stat` する。
@@ -317,10 +317,9 @@ class Reader:
         # `PATH` が変われば（起動先の NDF の根の変化）判定し直す。関所に依る候補が無ければ `PATH` を探さない
         if cached is not None and cached[1] is old and unchanged(cached[0]) and self._same_exes(cached[2], cached[3], environ_of):
             return old
-        read = account_choice.read_before(self.store)._replace(exe_for=exe_for)
-        path, book = str(reg.metered_path(self.store)), str(reg.book_path(self.store))
-        # 環境変数の設定なら保存した設定に依らない。登録簿は API キーの替え先の有無を決めるので、判定が空でも依存先に入れる
-        base = {k: read.stamps[k] for k in ((book,) if reg.declared_env(self.environ) is not None else (path, book))}
+        read = account_choice.read_before(self.store, registry=False)._replace(exe_for=exe_for)
+        # 環境変数の設定なら保存した設定に依らない。保存した設定は、判定が空でも依存先に入れる（後から設定したら読み直す）
+        base = {} if reg.declared_env(self.environ) is not None else dict(read.stamps)
         decl = account_choice.metered_decl(self.store, self.environ)
         metered = decl if isinstance(decl, tuple) else None
         probes = account_choice.fallbacks(read, environ_of(), metered, self.cwd, self.argv, frozenset())

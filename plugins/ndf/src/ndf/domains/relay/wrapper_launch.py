@@ -406,10 +406,9 @@ class LaunchSteps:
         final = built if held is not None or not req.prompt or dropped else [*built, req.prompt]
         p = got.prepared
         if p is None:
-            gen = got.generation
             floor = account_choice.claude_version(got.env, self.s.cwd) if helper is not None else None  # `cli_floor` の記録から読む
             files = (got.settings_file, got.pin_file)
-            target = Target(name, None, gen, reason, (), None, child, final, got.resolved, helper, *files, held, floor, got.owned, dropped)
+            target = Target(name, None, "", reason, (), None, child, final, got.resolved, helper, *files, held, floor, got.owned, dropped)
         else:
             links = p.links
             row = {"kind": "account_dir", "account": name, "reason": p.sync, "local_only": links.local_only, "skipped": links.skipped}

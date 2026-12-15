@@ -701,7 +701,7 @@
           },
           "use": {
             "type": "string",
-            "description": "API キーへ切り替える使い方（account api-key-use）"
+            "description": "API キーの使い方（claude -p だけが使う。account api-key-use）"
           },
           "weekly_at": {
             "type": "number",

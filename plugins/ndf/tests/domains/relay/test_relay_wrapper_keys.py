@@ -17,8 +17,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from ndf.contracts import limits
-from ndf.domains.relay import account_choice, key_helper, observe, switch_decide, wrapper, wrapper_auth, wrapper_stop
+from ndf.domains.relay import account_choice, key_helper, observe, switch_decide, wrapper, wrapper_auth
 from ndf.domains.relay.launch_target import Choice
 from relay_children import FakeChild, Spawner, clock_ticks, make_settings, register
 
@@ -179,29 +178,8 @@ def test_d12_a_settings_hit_stops_without_trying_the_key_out(tmp_path):
 def _bare(tmp_path, **sec):
     w = wrapper.Wrapper(make_settings(tmp_path), spawn=Spawner([]), clock=lambda: 100.0)
     w.dir.mkdir(parents=True, exist_ok=True)
-    w._safe_point = lambda s, idle: False
-    base = dict(must_end=True, end_now=False, must_end_at=100.0, child=FakeChild([b"x"], None), last_output=100.0, held=None)
+    base = dict(must_end=True, child=FakeChild([b"x"], None), last_output=100.0, held=None)
     return w, types.SimpleNamespace(**{**base, **sec})
-
-
-def test_d12_end_point_waits_until_end_wait_unless_told_to_end_now(tmp_path):
-    w, sec = _bare(tmp_path)
-    try:
-        assert not w._end_point(sec)
-        sec.end_now = True
-        assert w._end_point(sec)
-        sec.end_now, sec.must_end_at = False, 100.0 - limits.seconds("relay.end-wait")
-        assert w._end_point(sec)
-    finally:
-        sec.child.close()
-
-
-def test_d12_end_point_is_true_once_the_child_has_ended(tmp_path):
-    w, sec = _bare(tmp_path, child=FakeChild([], 1))
-    try:
-        assert w._end_point(sec)
-    finally:
-        sec.child.close()
 
 
 def test_d12_input_is_not_sent_to_the_child_while_it_must_end(tmp_path):
@@ -217,50 +195,3 @@ def test_d12_input_is_not_sent_to_the_child_while_it_must_end(tmp_path):
         os.close(r)
         os.close(wfd)
         sec.child.close()
-
-
-def test_revoked_fix_names_every_tried_connection():
-    line = wrapper_stop.revoked_fix({"metered", "key:k1"})
-    assert line.index("key:k1") < line.index("metered")
-    assert wrapper_auth.AUTH_FIX_METERED in line and "ndf relay account add-api-key k1" in line
-
-
-def test_d12_end_point_after_quiet_with_a_question_or_an_api_error(tmp_path):
-    # 静かな時間の後、回答待ちの質問があるか、最後の入力より後の API の失敗の記録で入力待ちに戻っていれば止める
-    w, sec = _bare(tmp_path, last_output=100.0 - w_quiet(tmp_path), session_id="s-1", input_at=None)
-    try:
-        assert not w._end_point(sec)
-        put_failure(tmp_path, "s-1", time.time())
-        assert w._end_point(sec)
-        sec.input_at = time.time() + 60
-        assert not w._end_point(sec)
-        (w.dir / wrapper.signals.QUESTION_FILE).write_text("{}")
-        assert w._end_point(sec)
-    finally:
-        sec.child.close()
-
-
-def w_quiet(tmp_path) -> float:
-    return make_settings(tmp_path).quiet
-
-
-def test_d12_a_stop_after_an_earlier_deny_gets_its_own_deadline(tmp_path):
-    # 止めずに待つ間の拒否のマークの期限を、後で止めへ移ったときの旧子の終わりの期限に使い回さない（r2-4）
-    now = [100.0]
-    w = wrapper.Wrapper(make_settings(tmp_path), spawn=Spawner([]), out=io.BytesIO(), clock=lambda: now[0])
-    w.dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    rec = key_helper.create(w.dir)
-    w._auth_seen = lambda sec, screen: now[0] == 100.0
-    fields = dict(must_end=True, end_now=False, must_end_at=90.0, end_cause="drift", end_source=None, stop_by=None, denied=False)
-    sec = types.SimpleNamespace(
-        launch="l-1", account="metered", child=FakeChild([], None), target=types.SimpleNamespace(helper=rec), **fields
-    )
-    w._key_auth(sec, "")
-    assert not sec.end_now and sec.stop_by is None
-    assert {"id": rec.helper_id, "deny": True} in [json.loads(x) for x in rec.path.read_text().splitlines()]
-    now[0] = 200.0
-    with open(rec.path, "a", encoding="utf-8") as f:
-        f.write(json.dumps({"id": rec.helper_id, "gate": "利用者の設定"}) + "\n")
-    w._key_auth(sec, "")
-    assert sec.end_now and sec.stop_by == 200.0 + limits.seconds("relay.child-exit")
-    sec.child.close()
