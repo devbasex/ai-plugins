@@ -39,9 +39,9 @@ CLAUDE = facts.value("runtimes", "claude", "executable")
 PLUGIN_LIST = "claude-plugins.list"
 # full の起動で許す Tool
 FULL_TOOLS = "Read,Edit,Write,Bash,Grep,Glob,Skill,Agent,Monitor,SendMessage,ToolSearch,WebFetch,WebSearch"
-# full の起動で読み込む組み込みの Tool。許す 13 個に、工程の中で使う 3 個を足す（#1959 の決定 5）。起動の設定の `load` を後ろに足す
+# full の起動で読み込む組み込みの Tool。許す 13 個に、工程の中で使う 3 個を足す（#1959 の決定 5）
 LOAD_TOOLS = FULL_TOOLS + ",TaskStop,NotebookEdit,ListAgents"
-# MCP を起動の設定で指定したものだけ読む引数（指定の無い工程は環境の MCP を読まない。#1959 の決定 1）
+# 環境の MCP を読まない引数（#1959 の決定 1）
 STRICT_MCP = "--strict-mcp-config"
 # 起動の頭（質問を 1 回渡し、回答を JSON で受ける）
 PRINT_JSON = ["-p", "--output-format", "json"]
@@ -76,7 +76,7 @@ class Permission(StrEnum):
     - `judge`: 判断の呼び出し。最小構成で Tool を使わせない
     - `tools`: 最小構成で、渡した Tool だけを許して編集を受ける（acceptEdits）
     - `full`: Skill を回す起動。設定・プラグイン・hook をそのまま読み、`LOAD_TOOLS` の組み込みの Tool だけを読み込み、`FULL_TOOLS` を
-      許して編集を受ける。MCP は起動の設定が指定した工程だけが読む（#1959）
+      許して編集を受ける。環境の MCP は読まない（#1959）
     """
 
     JUDGE = "judge"
@@ -88,23 +88,6 @@ class Permission(StrEnum):
 # （members の名前は id の大文字）
 FAILURES = "claude-failures"
 Failure = StrEnum("Failure", [(i.upper(), i) for i in facts.ids(FAILURES)])
-
-
-class LaunchGrant(Protocol):
-    """full の起動 1 回の指定（`launch_settings.Grant` が満たす）。`load` は読み込みに足す Tool、`allow` は尋ねずに使ってよい指定、
-    `inherit` は環境の MCP をすべて読むか、`mcp_files` は読む MCP の定義（確かめた中身のコピー）。"""
-
-    @property
-    def load(self) -> tuple[str, ...]: ...
-
-    @property
-    def allow(self) -> tuple[str, ...]: ...
-
-    @property
-    def inherit(self) -> bool: ...
-
-    @property
-    def mcp_files(self) -> tuple[Path, ...]: ...
 
 
 class Session(NamedTuple):
@@ -122,7 +105,6 @@ class ClaudeCall:
     `session` は会話の指定（None なら最小構成は会話を残さない。#4013）。`json_schema` は回答を縛るスキーマ。`stream` は標準出力を 1 歩ごとの
     行にする（結果をファイルで受け、標準出力を読まない担当だけが使う。無進捗の監視が作業中の担当を止まりと誤らない。#3945）。
     `readable` は作業ディレクトリのほかに読める場所で、`tools` の権限でだけ渡す。渡すと読める場所を限った起動になる（#3955）。
-    `grant` は起動の設定から解いた指定（`LaunchGrant`）で、`full` の権限でだけ渡す。None なら指定なしと同じ（#1959）。
     `model`・`effort` は選んだ値で、None なら引数を足さない（#2944）。
     """
 
@@ -135,15 +117,12 @@ class ClaudeCall:
     effort: Optional[str] = None
     stream: bool = False
     readable: tuple[Path, ...] = ()
-    grant: Optional[LaunchGrant] = None
 
     def __post_init__(self) -> None:
         if (self.permission is Permission.TOOLS) != bool(self.tools):
             raise ValueError(f"tools は権限 {Permission.TOOLS} のときだけ、空でなく渡す（権限 {self.permission}）")
         if self.readable and self.permission is not Permission.TOOLS:
             raise ValueError(f"readable は権限 {Permission.TOOLS} のときだけ渡す（権限 {self.permission}）")
-        if self.grant is not None and self.permission is not Permission.FULL:
-            raise ValueError(f"grant は権限 {Permission.FULL} のときだけ渡す（権限 {self.permission}）")
 
 
 class Ran(NamedTuple):
@@ -277,16 +256,14 @@ def minimal_args(system: str, stream: bool = False, session: Optional[Session] =
     return head + ["--disable-slash-commands", "--system-prompt", system, *session_args(session)]
 
 
-def permission_args(
-    permission: Permission, tools: Optional[str] = None, readable: Sequence[Path] = (), grant: Optional[LaunchGrant] = None
-) -> list[str]:
+def permission_args(permission: Permission, tools: Optional[str] = None, readable: Sequence[Path] = ()) -> list[str]:
     """権限ごとの、使える Tool と許可のモードの引数。権限の引数はここだけが持つ。
 
     `readable` が空でなければ、Tool をその場所と作業ディレクトリへ閉じ込め（`--restricted`・`--add-dir`）、許していない操作を
     断る（`dontAsk`）。値を 1 つだけ取る `--permission-mode` を最後に置き、後ろのリクエストを `--add-dir` の値と読ませない（#3955）。
-    `full` の引数は `_full_permission`（`grant` は full でだけ使う）。"""
+    `full` の引数は `_full_permission`。"""
     if permission is Permission.FULL:
-        return _full_permission(grant)
+        return _full_permission()
     if permission is Permission.TOOLS:
         if not tools:
             raise ValueError(f"権限 {Permission.TOOLS} は許す Tool を要る")
@@ -297,21 +274,10 @@ def permission_args(
     return ["--tools", ""]
 
 
-def _full_permission(grant: Optional[LaunchGrant]) -> list[str]:
-    """full の起動の Tool と MCP の引数（#1959）。
-
-    読み込む Tool（`--tools`）は `LOAD_TOOLS` に `grant.load` を足し、尋ねずに使ってよい指定（`--allowed-tools`）は `FULL_TOOLS` に
-    `grant.allow` を足す。`load` の名前は許可に入れない。許可の指定は空白を含みうるので 1 件を 1 つの引数にする（値を複数取る引数）。
-    `inherit` でなければ `--strict-mcp-config` で環境の MCP を読まず、定義のコピーがあれば `--mcp-config` で渡す。後ろには必ず
-    `--` で始まる引数（プラグインの引数か `--append-system-prompt`）が続き、値を複数取る引数の終わりになる。
-    """
-    load = (*LOAD_TOOLS.split(","), *(grant.load if grant is not None else ()))
-    allow = (*FULL_TOOLS.split(","), *(grant.allow if grant is not None else ()))
-    args = [*ACCEPT_EDITS, "--tools", ",".join(dict.fromkeys(load)), "--allowed-tools", *dict.fromkeys(allow)]
-    if grant is not None and grant.inherit:
-        return args
-    files = [str(p) for p in grant.mcp_files] if grant is not None else []
-    return [*args, STRICT_MCP, *(["--mcp-config", *files] if files else [])]
+def _full_permission() -> list[str]:
+    """full の起動の Tool と MCP の引数（#1959）。読み込む Tool（`--tools`）は `LOAD_TOOLS`、尋ねずに使ってよい指定
+    （`--allowed-tools`）は `FULL_TOOLS`。`--strict-mcp-config` で環境の MCP を読まない。"""
+    return [*ACCEPT_EDITS, "--tools", LOAD_TOOLS, "--allowed-tools", *FULL_TOOLS.split(","), STRICT_MCP]
 
 
 def _print_head(stream: bool) -> list[str]:
@@ -320,7 +286,7 @@ def _print_head(stream: bool) -> list[str]:
 
 
 def _full_args(call: ClaudeCall, root: Path) -> list[str]:
-    args = [*_print_head(call.stream), *permission_args(Permission.FULL, grant=call.grant)]
+    args = [*_print_head(call.stream), *permission_args(Permission.FULL)]
     args += plugin_args(root) + ["--append-system-prompt", call.system]
     return args + session_args(call.session)
 
@@ -422,7 +388,7 @@ class ClaudeReply(NamedTuple):
     使用量ログの行の元（#1959 の決定 6）: `session_id`・`usage`・`model_usage`（結果の `modelUsage`）・`session_cost_usd`
     （結果の `total_cost_usd`）は結果の JSON の値で、読めなければ None。`usage` は起動 1 回分、`model_usage` と
     `session_cost_usd` は会話の累計である（2026-11-27 に Claude Code 2.1.332 で同じ会話を 2 回再開して測った）。
-    `launched` は子プロセスを起動できたか（スロット・下限・照らし直しで止まった起動と、起動に失敗した起動は偽）、
+    `launched` は子プロセスを起動できたか（スロット・下限で止まった起動と、起動に失敗した起動は偽）、
     `launched_at`・`seconds` は起動した時刻（UTC）とかかった秒。`denials` は結果の `permission_denials` の要素（辞書だけ）。
     `account` は中継の確かめを当てた起動の起動先の名前（替え先で実行し直したら替え先。確かめを当てない起動は None。#5857）。
     """
@@ -567,7 +533,7 @@ def _with_usage(reply: ClaudeReply, payload: Mapping[str, Any]) -> ClaudeReply:
 
 
 def launch_meta(name: str, repo: Optional[str] = None) -> dict[str, Any]:
-    """使用量ログの行の工程の欄。`name` は工程の名前（作業種別か Skill の名前）、`repo` は呼び出し元が解決済みのリポジトリの識別子（`launch_approval.repo_digest` の値）。
+    """使用量ログの行の工程の欄。`name` は工程の名前（作業種別か Skill の名前）、`repo` は呼び出し元が解決済みのリポジトリの識別子（`repo_ident.repo_digest` の値）。
 
     `repo` を得るためだけに git を起動しない（起動 1 回ごとに git のプロセスが増えるため）。解決済みの値が無ければ欄を省く。
     プランの実行の子なら、プランの実行の id・ステップの id・何回目かを環境変数から足す（#1959 の「子へ渡す環境変数」）。
@@ -660,7 +626,7 @@ def _error_reply(payload: dict, text: str, cost: float) -> ClaudeReply:
         return ClaudeReply.failed(text, f"claude の利用上限: {text[:200]}", cost, Failure.USAGE_LIMIT)
     if model_refused(payload):
         names = f"{identity.env_name('launch-model')}・{identity.env_name('launch-effort')}"
-        detail = f"claude がモデルか effort の指定を拒んだ: {text[:200]}。起動の設定（launch.json）の experiments か環境変数 {names} を直す"
+        detail = f"claude がモデルか effort の指定を拒んだ: {text[:200]}。環境変数 {names} か、表 launch-experiments の選択肢を直す"
         return ClaudeReply.failed(text, detail, cost, Failure.MODEL_REFUSED)
     return ClaudeReply.failed(text, f"claude が誤りで終えた: {text[:200]}", cost)
 
@@ -708,11 +674,6 @@ class LaunchOptions:
       偽なら確かめ直さずに `Failure.REFUSED`（アカウントの設定の API を呼ばず、設定も変えない）
     - `switch_account`: 中継の起動先を継いだ起動が利用上限に当たったとき、替え先のアカウントで 1 回だけ打ち直すか。
       偽なら打ち直さずに `Failure.USAGE_LIMIT` を返す（1 回の判定で 1 回だけ起動すると決めた呼び手）
-    - `verify`: 子を起動する直前（スロット・アカウントの確かめ直しの後、CLI の下限の前）に打つ照らし直し。理由の 1 行を返せば起動せず `Failure.LAUNCH`。
-      承認を確かめた起動の設定が、確かめた後に変わったか取り消されたかを見る（`launch_settings.Grant.verify`。#1959）。
-      子プロセスを起動しない確かめなので、`claude --version` を打つ CLI の下限より前に打つ（止まる起動に `--version` を打たない）
-    - `ready`: 起動の前の確かめをすべて通った後、子を起動する直前に 1 回打つ準備（worker が前の結果ファイルを消すなど）。
-      どの確かめで止まった起動でも打たない
     - `log`: 起動した子が終わるたびに使用量ログの行を渡す先（`LaunchLog`。#1959 の決定 6）。None なら渡さない
     - `left`: 起動の期限の残りの秒を返す。スロット待ちと子の期限を残りに収め、残りが無ければ起動せず `Failure.TIMEOUT`（#2944）
     - `env`: 子の環境へ重ねる値（`ndf run` の作業場所の `COMPOSE_PROJECT_NAME` など。#5862）。None なら重ねない
@@ -729,8 +690,6 @@ class LaunchOptions:
     cli_floor: bool = True
     ensure_training: bool = True
     switch_account: bool = True
-    verify: Optional[Callable[[], Optional[str]]] = None
-    ready: Optional[Callable[[], None]] = None
     log: Optional[LaunchLog] = None
     left: Optional[Callable[[], float]] = None
     env: Optional[Mapping[str, Optional[str]]] = None
@@ -753,7 +712,6 @@ DEFAULT_LAUNCH = LaunchOptions()
 # 起動の直前の確かめ（`claude_precheck.precheck_claude`）で止まった起動の失敗の理由。止めた確かめごとに決まる
 PRECHECK_FAILURES = {
     claude_precheck.Check.RECHECK: Failure.REFUSED,
-    claude_precheck.Check.VERIFY: Failure.LAUNCH,
     claude_precheck.Check.FLOOR: Failure.REFUSED,
     claude_precheck.Check.DEADLINE: Failure.TIMEOUT,
 }
@@ -768,7 +726,7 @@ def call_claude(
     `Failure.NO_SLOT` を返す。2 つを通った後、claude が下限より古ければ起動せず `Failure.REFUSED`（`cli_floor`）。期限を超えたら組ごと止めて回収する
     （claude が動かした Tool の子孫を残さない）。中継の起動先を継いだ起動は、確かめ（`begin`・`retry`）で確定した起動ごとの
     環境と起動引数でこの前置きを打つ。NDF が起動した AI のマーカー（`NDF_AI_CHILD`）は前置き（`_prefaced`）が子の最終の環境へ足す
-    （#1959。子は起動の承認を書けない）。中継の確かめは `child: drop` の指定でマーカーを除くため、確かめより前には足さない。
+    （#1959）。中継の確かめは `child: drop` の指定でマーカーを除くため、確かめより前には足さない。
 
     `options`（`LaunchOptions`）は前置きの選び方で、スロットを待つ上限・プロセスの組・下限の確かめの有無を決める。
     """

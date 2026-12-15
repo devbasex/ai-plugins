@@ -1,7 +1,6 @@
-"""起動の承認の記録（JSONL）の読み書きと、質問の中身のハッシュ（#1959）。
+"""所有者だけが読める追記だけの記録（JSONL）の読み書きと、JSON の値のハッシュ。
 
-承認のコマンド（`launch_approval`）と hook `launch-answer` が同じ規則で読み書きするための共通の処理である。hook の import の表に
-収めるため、標準ライブラリと依存の `filelock` だけを読み込み、`ndf.contracts` を読まない（錠の待ちの上限は呼び手が渡す）。
+モデルと effort の実験の記録（`model_choice`）と、GitHub への書き込みの記録（`domains/tickets/write`）が使う。
 """
 
 from __future__ import annotations
@@ -17,25 +16,10 @@ from typing import Any, Mapping, Optional
 TORN_END = b"\xff\n"
 
 
-def unattended(env: Mapping[str, str]) -> bool:
-    """回答を人でなく AI が返しうる会話か（NDF が起動した AI・人のいない実行）。
-
-    hook `launch-answer` はこの会話の回答を記録せず、`ndf launch-config show` は質問を作らない。
-    """
-    return any(env.get(name) for name in ("NDF_AI_CHILD", "NDF_FACTORY_RUN"))
-
-
 def canonical_sha(value: Any) -> str:
     """キーの順にそろえた JSON の SHA-256。字下げとキーの順の違いでは変わらない。"""
     text = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def option_labels(questions: Any) -> list[str]:
-    """最初の質問が示した選択肢のラベル。hook はこれと同じラベルの回答だけを記録し、承認のコマンドはリクエストに残したこのラベルと照らす。"""
-    first = questions[0] if isinstance(questions, list) and questions and isinstance(questions[0], dict) else {}
-    options = first.get("options")
-    return [o["label"] for o in options if isinstance(o, dict) and isinstance(o.get("label"), str)] if isinstance(options, list) else []
 
 
 def private_to_me(fd: int) -> bool:
@@ -48,7 +32,7 @@ def private_to_me(fd: int) -> bool:
 
 
 def whole_rows(path: Path) -> list[dict[str, Any]]:
-    """改行で終わる行だけを読み、壊れた行を飛ばす。読めないか所有者だけの形でなければ空（承認していないと扱う）。
+    """改行で終わる行だけを読み、壊れた行を飛ばす。読めないか所有者だけの形でなければ空。
 
     バイト列のまま改行で区切り、行ごとに復号する。1 行の書きかけ（多バイト文字の途中で切れた行など）でほかの行を捨てないためである。
     """
@@ -95,7 +79,7 @@ def _parsed_row(line: bytes) -> Optional[dict[str, Any]]:
 
 
 def file_lock(path: Path, timeout: float) -> Any:
-    """記録のファイルの錠（`<ファイル>.lock`）。読んでから書く操作（承認の行・リクエスト・候補の作成と掃除）が取る。"""
+    """記録のファイルの錠（`<ファイル>.lock`）。読んでから書く操作が取る。"""
     from filelock import FileLock
 
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -106,16 +90,12 @@ def file_lock(path: Path, timeout: float) -> Any:
 WRITE_ATTEMPTS = 3
 
 
-def write_row(path: Path, row: Mapping[str, Any], locked: bool = True) -> None:
-    """1 行を追記する。ファイルは所有者だけが読める（0600）。どの書き込みも、1 行分を 1 回の `write` で書く。
+def write_row(path: Path, row: Mapping[str, Any]) -> None:
+    """1 行を追記する。呼び手が錠（`file_lock`）を持つ。ファイルは所有者だけが読める（0600）。どの書き込みも、1 行分を 1 回の `write` で書く。
 
-    既存のファイルが所有者だけの形でなければ書かずに `PermissionError` を投げる（承認者名とリポジトリのパスをほかのユーザーへ見せない）。
-    書きかけの行（中断か書ききれなかった追記）は、次の追記が先頭に付ける `TORN_END` で閉じる。つなげると読み手が両方を捨て、打ち直した
+    既存のファイルが所有者だけの形でなければ書かずに `PermissionError` を投げる（リポジトリのパスをほかのユーザーへ見せない）。
+    末尾が改行で終わらない書きかけの行（中断か書ききれなかった追記）は、先頭に付ける `TORN_END` で閉じる。つなげると読み手が両方を捨て、打ち直した
     操作が反映されない。改行だけで閉じると、JSON を書き終えたところで中断した行が、次の無関係な追記で有効になる。
-
-    - `locked` が真（呼び手が錠を持つ。承認の行とリクエスト）: 末尾が改行で終わらないときだけ `TORN_END` を付ける
-    - `locked` が偽（錠を取らない hook の回答）: 末尾を見ずに毎回 `TORN_END` を付ける。末尾を見てから書くまでの間に別の hook の
-      書きかけが入っても、その行と自分の行がつながらない。増えるのは読まれない `TORN_END` の行だけである
 
     `O_APPEND` が追記を分ける単位は 1 回の `write` なので、書ききれなかった残りを続けて書かない（間に別の追記が入りうる）。
     書きかけを残したまま、同じ行を先頭から新しい 1 回の `write` で書き直す。`WRITE_ATTEMPTS` 回で書ききれなければ `OSError`。
@@ -128,7 +108,7 @@ def write_row(path: Path, row: Mapping[str, Any], locked: bool = True) -> None:
             raise PermissionError(f"{path} が所有者だけの読み書きでない。所有者を自分にし、`chmod 600` にしてから打ち直す")
         for _ in range(WRITE_ATTEMPTS):
             size = os.fstat(fd).st_size
-            torn = not locked or (size > 0 and os.pread(fd, 1, size - 1) != b"\n")
+            torn = size > 0 and os.pread(fd, 1, size - 1) != b"\n"
             data = (TORN_END if torn else b"") + line
             if os.write(fd, data) == len(data):
                 return

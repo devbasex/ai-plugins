@@ -190,9 +190,7 @@ def test_a_child_that_never_started_has_no_seconds(tmp_path, monkeypatch):
 
 @pytest.fixture
 def no_sandbox_check(monkeypatch):
-    from ndf.adapters import launch_settings
-
-    monkeypatch.setattr(participants, "_sandbox_args", lambda a, w: launch_settings.SafetyArgs(["-s", "read-only"]))
+    monkeypatch.setattr(agents, "user_namespaces", lambda: True)
 
 
 def _choice(runtime: str, model=None, effort=None) -> model_choice.Choice:

@@ -55,7 +55,7 @@ description: "Delegate coding, review, or research to the codex, agy, kiro-cli, 
 | 観点 | Codex | agy | Kiro | Claude |
 |---|---|---|---|---|
 | stdout の信頼性 | 最終 message が落ちることがある（ファイル書き出し必須） | stdout に response が直接出る | ANSI エスケープが必ず混ざる | `--output-format json` で構造化される |
-| 安全装置の引数 | `ndf delegate-run` が入れる。サンドボックスが使えれば `-s workspace-write`、使えず承認があれば `--dangerously-bypass-approvals-and-sandbox` | `ndf delegate-run` が承認のあるときだけ `--dangerously-skip-permissions` を入れる（**作業領域の外への書き込みは止まらない**） | `ndf delegate-run` が承認のあるときだけ `--trust-all-tools` を入れる（**絞り込みは防御にならない**） | `--permission-mode acceptEdits` + `--allowed-tools` |
+| 安全装置の引数 | `ndf delegate-run` が入れる。サンドボックスが使えれば `-s workspace-write`、使えなければ起動せずに止まる | サンドボックスが無いので `ndf delegate-run` は起動せずに止まる | 読むだけの委譲（`--use review`）に `--trust-tools=fs_read` を入れる。書き込みを伴う委譲はサンドボックスが無いので起動せずに止まる | `--permission-mode acceptEdits` + `--allowed-tools` |
 | 非対話実行 | `codex exec` で完結。プロンプトは**標準入力必須** | `-p=<本文>` で渡す。**標準入力は受け取らない** | `chat --no-interactive` | `-p` |
 | 完了判定 | stderr の `^tokens used$` sentinel | プロセス終了（`kill -0` / `wait`） | **終了コードは使えない。** 結果ファイルと stderr の検証 | JSON の `is_error` / `subtype` |
 | 実測モデルの取得 | セッションの記録（`$CODEX_HOME/sessions`）から取れる | できない | **できない**（`auto` が選んだモデルは返らない） | `modelUsage` から取れる |
@@ -98,7 +98,7 @@ NDF には 4 つの CLI をまとめて起動するサブコマンドが無い�
    codex・agy・kiro は、対象のディレクトリへ移ってから `ndf delegate-run --runtime <名前> -- <CLI のコマンド>` で打つ。安全装置の引数と作業ディレクトリの
    指定は書かず、`'{args}'` を 1 つ置く。`'{args}'` の位置は決まっていて、codex は `codex exec` の、kiro は `kiro-cli chat --no-interactive` の、
    agy は `agy` のすぐ後に置く（ほかの位置は拒まれる）。codex の作業ディレクトリは、`ndf delegate-run` が今のディレクトリを `-C` で入れる。
-   codex のモデルと effort も書かない。`ndf delegate-run` が起動の設定（`.ndf/launch.json` の `experiments`、無ければ同梱の表）から選んで
+   codex のモデルと effort も書かない。`ndf delegate-run` が同梱の表から選んで
    `'{args}'` に入れる。kiro と agy には入れないので、モデルは `--model` で自分で書く
 
    次の例は、読むだけのレビューを codex に頼む起動である。対象のディレクトリへ移れた場合だけ起動するよう、`cd` と `timeout` を `&&` でつなぐ。
@@ -109,14 +109,11 @@ NDF には 4 つの CLI をまとめて起動するサブコマンドが無い�
      < "$TMP/review-prompt.md" > "$TMP/codex-stdout.log" 2> "$TMP/codex-err.log"
    ```
 
-   - `ndf delegate-run` は、サンドボックスが使えればその中で起動し、使えなければ起動の設定（`.ndf/launch.json` の `permissions.unsandboxed`）で
-     そのランタイムを承認したときだけ安全装置を外す。Kiro と agy の作業委譲は、起動の設定でそのランタイムの承認が有効な場合に実行できる。
-     同じ設定であれば、起動ごとに承認し直す必要はない
-   - 承認が無いと CLI を起動せず、理由と承認の手順を標準エラーに出して止まる（終了コード 3）。`/ndf:launch-config` で承認してから打ち直す
+   - `ndf delegate-run` は、サンドボックスが使えればその中で起動し、使えなければ CLI を起動せず、
+     理由を標準エラーに出して止まる（終了コード 3）。Kiro と agy の書き込みを伴う委譲は、サンドボックスが無いので止まる
    - 読むだけの委譲は `--use review` を付け、プロンプトで結果を最終応答に返すよう指示し、標準出力を回収する。
      codex はサンドボックスが使える場合に `-s read-only` で起動する。kiro はサンドボックスの有無によらず読むだけの指定で起動し、agy は止まる。
-     サンドボックスが使えず、codex のサンドボックスなしの起動を承認している場合は、`--use review` でも codex はファイルを変更できる。
-     そのため、どちらの場合もプロンプトに「ファイルを変更しないこと」と書く
+     どの場合もプロンプトに「ファイルを変更しないこと」と書く
    - コマンドが安全装置の引数（`-s`・`--sandbox`・`--dangerously-bypass-approvals-and-sandbox`・`--trust-all-tools`・`--trust-tools`・
      `--dangerously-skip-permissions` など）や作業ディレクトリの指定（codex の `-C`・`--cd`）を自分で持つと拒まれる
 
@@ -235,9 +232,8 @@ CLI 固有の症状（サンドボックス失敗、承認モードによるハ�
 4. **機密情報**: コードが外部 API へ送信される。社外秘コードの扱いは組織ポリシーに従う
 5. **モデル選択**: 既定モデルは時期により変動する。安定性が要るときは明示指定する
 6. **安全装置を外す引数**: Codex の `--dangerously-bypass-approvals-and-sandbox`、agy の `--dangerously-skip-permissions`、
-   Kiro の `--trust-all-tools` は、任意のシェル実行とファイル編集を無確認で許可する。`ndf delegate-run` は、起動の設定で承認した
-   ランタイムにだけこれらを入れる。承認する人は、**Docker / devcontainer / VM / CI ランナーなどの外部隔離環境の中**であることを
-   確かめる。ホスト直接実行や本番リポジトリでは承認しない
+   Kiro の `--trust-all-tools` は、任意のシェル実行とファイル編集を無確認で許可する。`ndf delegate-run` は
+   これらを入れず、コマンドが自分で持っても拒む
 
 ## 関連
 

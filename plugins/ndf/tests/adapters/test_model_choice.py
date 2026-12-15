@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
@@ -11,18 +10,24 @@ from ndf import identity
 from ndf.adapters import model_choice as mc
 from ndf.contracts import internal
 
+from model_tables import overlaid
+
 MODEL_ENV = identity.env_name("launch-model")
 EFFORT_ENV = identity.env_name("launch-effort")
 CODEX_EFFORT_ENV = identity.env_name("launch-codex-effort")
 INHERITED_ENV = identity.env_name("claude-effort-level")
 
 
+@pytest.fixture(autouse=True)
+def _restored_table(monkeypatch):
+    """`_repo` が差し替える選択肢の表を、テストの後に戻す。"""
+    monkeypatch.setattr(mc, "table", mc.table)
+
+
 def _repo(tmp_path: Path, experiments: dict | None = None) -> Path:
     root = tmp_path / "repo"
     (root / ".git").mkdir(parents=True)
-    if experiments is not None:
-        (root / ".ndf").mkdir()
-        (root / ".ndf" / "launch.json").write_text(json.dumps({"version": 1, "experiments": experiments}), encoding="utf-8")
+    mc.table = lambda: overlaid(experiments or {})
     return root
 
 
@@ -41,23 +46,15 @@ def _stopped(call) -> str:
 # --- table ---
 
 
-def test_the_bundled_choices_fit_the_settings_schema():
-    """同梱の値は起動のたびに照らさないので、形が起動の設定のスキーマに合うことをここで確かめる。"""
+def test_the_bundled_choices_fit_the_constraints():
+    """同梱の値は起動のたびに照らさないので、値の制約に合うことをここで確かめる。"""
     assert mc.bundled_errors() == []
 
 
-def test_table_without_settings_is_the_bundled_choices(tmp_path):
-    got = mc.table(_repo(tmp_path))
+def test_table_is_the_bundled_choices():
+    got = mc.table()
     assert got.enabled and got.arms["impl"]["claude"][0] == {} and len(got.arms["impl"]["claude"]) == 3
     assert got.allocation["window_days"] == 60
-
-
-def test_table_replaces_only_the_written_stage_and_runtime(tmp_path):
-    root = _repo(tmp_path, {"stages": {"review": {"arms": {"claude": [{"model": "opus"}]}}}, "allocation": {"window_days": 30}})
-    got = mc.table(root)
-    assert got.arms["review"]["claude"] == ({"model": "opus"},)
-    assert len(got.arms["review"]["codex"]) == 3  # 書いていないランタイムは同梱のまま
-    assert got.allocation["window_days"] == 30 and got.allocation["min_units"] == 10
 
 
 @pytest.mark.parametrize(
@@ -67,8 +64,6 @@ def test_table_replaces_only_the_written_stage_and_runtime(tmp_path):
         ({"stages": {"impl": {"arms": {"claude": [{}, {}]}}}}, "arms/claude/1"),
         ({"stages": {"impl": {"arms": {"claude": [{"effort": "turbo"}]}}}}, "arms/claude/0/effort"),
         ({"stages": {"impl": {"arms": {"claude": [{"model": "a\nb"}]}}}}, "arms/claude/0/model"),
-        ({"stages": {"nope": {"arms": {"claude": [{}]}}}}, "stages/nope"),
-        ({"stages": {"impl": {"arms": {"codex": [{}]}}}}, "arms/codex"),
         ({"allocation": {"floor": 0.5}}, "allocation/floor"),
         ({"allocation": {"floor": 0}}, "allocation/floor"),
         ({"allocation": {"min_units": 1}}, "allocation/min_units"),
@@ -76,30 +71,10 @@ def test_table_replaces_only_the_written_stage_and_runtime(tmp_path):
         ({"allocation": {"margin": 1.5}}, "allocation/margin"),
     ],
 )
-def test_table_stops_on_a_broken_value_with_where_to_fix(tmp_path, experiments, where):
-    root = _repo(tmp_path, experiments)
-    detail = _stopped(lambda: mc.table(root))
-    assert where in detail and str(root / ".ndf" / "launch.json") in detail
-    assert "turbo" not in detail  # 誤った値は載せない（誤って入れた秘密を標準エラーへ漏らさない）
-
-
-def test_given_settings_are_used_without_reading_the_file_again(tmp_path, monkeypatch):
-    root = _repo(tmp_path, {"stages": {"delegate": {"arms": {"codex": [{"effort": "high"}]}}}})
-    settings = mc.launch_settings.load(root)
-    monkeypatch.setattr(mc.launch_settings, "load", lambda *a, **kw: pytest.fail("読み直した"))
-    assert mc.table(root, settings=settings).arms["delegate"]["codex"] == ({"effort": "high"},)
-    assert _pick(root, "seat", "delegate", "codex", settings=settings).cli_args() == ["-c", "model_reasoning_effort=high"]
-
-
-def test_a_broken_unused_value_still_stops_the_launch(tmp_path):
-    """上位の指定で使わない工程の誤りでも止まる（I7）。"""
-    root = _repo(tmp_path, {"stages": {"design": {"arms": {"claude": [{"effort": "turbo"}]}}}})
-    _stopped(lambda: _pick(root, argument=("opus", "high")))
-
-
-def test_a_settings_file_of_the_wrong_shape_stops(tmp_path):
-    root = _repo(tmp_path, {"stages": {"impl": {"arms": {"claude": [{"speed": 1}]}}}})
-    _stopped(lambda: mc.table(root))
+def test_a_broken_bundled_value_is_reported_with_where_to_fix(tmp_path, experiments, where):
+    _repo(tmp_path, experiments)
+    (error,) = mc.bundled_errors()
+    assert where in error and "turbo" not in error
 
 
 # --- stage_of ---
@@ -254,7 +229,7 @@ def test_a_wrong_value_stops_before_the_launch(tmp_path, kw):
 
 def test_row_fields_hold_only_present_values(tmp_path, monkeypatch):
     """割り付けを受けていない起動は、単位を渡されても使用量ログの欄に unit を置かない。"""
-    monkeypatch.setattr(mc.launch_approval, "repo_key", str)  # 単位のある起動はリポジトリのキーを求める。git を起動しない
+    monkeypatch.setattr(mc.repo_ident, "repo_key", str)  # 単位のある起動はリポジトリのキーを求める。git を起動しない
     got = _pick(_repo(tmp_path, {"enabled": False}), mode="light", unit="run-1:impl")
     assert got.row_fields() == {
         "layer": "worker",

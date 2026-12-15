@@ -22,7 +22,7 @@ import time
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Callable, Iterator, Mapping, NamedTuple, Optional, Sequence
+from typing import Any, Iterator, Mapping, NamedTuple, Optional, Sequence
 
 from ndf import identity, process_group
 from ndf.adapters import cli_floor, launch_slot
@@ -321,9 +321,8 @@ class Warned:
 
 @dataclass(frozen=True)
 class Launch:
-    """外部 CLI の 1 回の起動。`timeout` は監視の上限の秒。`env` は足す環境変数（値が None の名前は子の環境から外す）。`verify` は起動の直前に打つ照らし直しで、
-    理由の 1 行を返せば起動しない（安全装置を外す起動の承認の読み直し。#1959）。`private` は標準エラーが非公開の内容を
-    含みうる起動で、監視の早期の警告は種類だけを知らせ、行は標準エラーのログにだけ残す。"""
+    """外部 CLI の 1 回の起動。`timeout` は監視の上限の秒。`env` は足す環境変数（値が None の名前は子の環境から外す）。
+    `private` は標準エラーが非公開の内容を含みうる起動で、監視の早期の警告は種類だけを知らせ、行は標準エラーのログにだけ残す。"""
 
     agent: str
     argv: tuple[str, ...]
@@ -331,7 +330,6 @@ class Launch:
     paths: AgentPaths
     timeout: float
     env: Optional[Mapping[str, Optional[str]]] = None
-    verify: Optional[Callable[[], Optional[str]]] = None
     private: bool = False
 
 
@@ -352,7 +350,7 @@ class AgentState(StrEnum):
     USAGE_LIMIT = "usage_limit"
     STALLED = "stalled"
     TIMEOUT = "timeout"
-    # 起動しなかった: 学習に使わない設定と確かめられていない（`ndf training check` で直る）か、CLI が下限より古いか、起動の直前の照らし直しが理由を返した
+    # 起動しなかった: 学習に使わない設定と確かめられていない（`ndf training check` で直る）か、CLI が下限より古い
     REFUSED = "refused"
     # 起動しなかった: 重い起動のスロットが待ちの上限までに空かなかった
     NO_SLOT = "no_slot"
@@ -506,10 +504,6 @@ def _os_error_public(exc: OSError) -> str:
     return why if exc.filename is None else f"{why}: {Path(os.fsdecode(exc.filename)).name}"
 
 
-# 照らし直しで起動を止めたときの公開用の文面（理由は設定のパスと承認のコマンドを含むので、PR などへはこちらを載せる。#1959）
-VERIFY_REFUSED_PUBLIC = "起動の直前に読み直した起動の設定が、承認を確かめた後に変わったか取り消されていたので起動しなかった。launch-config で承認してから打ち直す"
-
-
 def _not_started(spec: Launch, state: AgentState, detail: str, public: Optional[str] = None) -> AgentStatus:
     record("agent", agent=spec.agent, state=state, exit=None, warnings=[])
     return AgentStatus(spec.agent, state, None, detail, (), public=public)
@@ -519,7 +513,7 @@ def run_agent(spec: Launch, poll: Optional[float] = None) -> AgentStatus:
     """外部 CLI を起動して見る。kiro はworktree の `.amazonq/cli-agents` を起動の前後で守る。
 
     学習に使わない設定と確かめられていなければ起動せず `AgentState.REFUSED`、重い起動のスロットが空かなければ
-    `AgentState.NO_SLOT` を返す。2 つを通った後、CLI が下限より古いか、起動の直前の照らし直し（`Launch.verify`）が理由を返せば起動せず `AgentState.REFUSED`。
+    `AgentState.NO_SLOT` を返す。2 つを通った後、CLI が下限より古ければ起動せず `AgentState.REFUSED`。
     """
     try:
         with launch_slot.gate(spec.agent, cwd=spec.cwd, env=child_process_env(spec.env)) as slot_env:
@@ -533,10 +527,6 @@ def _guarded_run(spec: Launch, poll: Optional[float]) -> AgentStatus:
         cli_floor.require(spec.agent, spec.argv[0], child_process_env(spec.env), spec.cwd, args=spec.argv[1:])
     except cli_floor.TooOld as exc:
         return _not_started(spec, AgentState.REFUSED, str(exc), exc.public)
-    # スロットと CLI の確かめで待った間の取り消しも見るため、子を起動する直前に照らし直す（#1959）
-    why = spec.verify() if spec.verify is not None else None
-    if why is not None:
-        return _not_started(spec, AgentState.REFUSED, why, VERIFY_REFUSED_PUBLIC)
     guard = kiro_guard(spec.cwd, spec.paths) if spec.agent == "kiro" else contextlib.nullcontext({})
     with guard as kept:
         status = _start_and_watch(spec, poll)

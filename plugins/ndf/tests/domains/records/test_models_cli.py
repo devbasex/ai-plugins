@@ -2,22 +2,23 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
 
 from ndf import cli, identity
+from ndf.adapters import model_choice
 from ndf.contracts import causes
+
+from model_tables import overlaid
 
 
 @pytest.fixture
 def repo(tmp_path: Path, monkeypatch) -> Path:
     root = tmp_path / "repo"
     (root / ".git").mkdir(parents=True)
-    (root / ".ndf").mkdir()
     arms = {"design": {"arms": {"claude": [{"model": "opus", "effort": "high"}]}}}
-    (root / ".ndf" / "launch.json").write_text(json.dumps({"version": 1, "experiments": {"stages": arms}}), encoding="utf-8")
+    monkeypatch.setattr(model_choice, "table", lambda: overlaid({"stages": arms}))
     monkeypatch.chdir(root)
     for key in ("launch-model", "launch-effort", "launch-codex-model", "launch-codex-effort", "claude-effort-level"):
         monkeypatch.delenv(identity.env_name(key), raising=False)
@@ -51,11 +52,11 @@ def test_pick_as_args_without_a_choice_prints_nothing(repo, capsys):
     assert capsys.readouterr().out == ""
 
 
-def test_a_failure_as_args_writes_only_to_stderr(repo, capsys):
-    (repo / ".ndf" / "launch.json").write_text(json.dumps({"version": 1, "experiments": {"allocation": {"min_units": 1}}}))
+def test_a_failure_as_args_writes_only_to_stderr(repo, capsys, monkeypatch):
+    monkeypatch.setenv(identity.env_name("launch-effort"), "turbo")
     code = cli.main(["models", "pick", "--layer", "worker", "--name", "impl", "--args"])
     out = capsys.readouterr()
-    assert code == causes.exit_code("precondition") and out.out == "" and "min_units" in out.err
+    assert code == causes.exit_code("precondition") and out.out == "" and identity.env_name("launch-effort") in out.err
 
 
 def test_a_failure_as_json_is_a_stopped_result(repo, capsys, last_result):

@@ -1,10 +1,12 @@
 # 起動の許可: 非対話の起動が読み込む Tool と MCP、安全装置を外す指定の承認
 
+> **起動の設定（`.ndf/launch.json`）とその承認は #5777 で消した。** Skill `launch-config`・コマンド `ndf launch-config`・hook `launch-answer` も無い。full の起動は環境の MCP を読まず、読み込む Tool を足せない。サンドボックスを使えない起動は止まる。下の承認と反映の記述は、消す前の仕組みの記録である。読み込む Tool の一覧と使用量の行は今も使う
+
 ## 概要
 
 NDF が非対話で起動する `claude -p` のうち、利用者の設定・プラグイン・hook をそのまま読み込み、Skill とサブエージェントが使える起動（以下「full の起動」。worker と Skill を回す起動）は、読み込む組み込みの Tool を一覧に絞り、MCP を読み込まない。Tool と MCP を足す指定と、安全装置を外す指定は、利用先が起動の設定（`.ndf/launch.json`）に書き、利用者がそのマシンで承認する。承認した内容と一致する起動は、起動のたびの承認なしで動く。起動した子ごとの使用量と費用は、使用量ログに 1 行ずつ残る。
 
-起動の設定のキーと承認の手順は Skill [launch-config](../../plugins/ndf/skills/launch-config/SKILL.md)、委譲の起動の打ち方は [external-ai](../../plugins/ndf/skills/external-ai/SKILL.md)、コマンドの引数は [コマンドの規約](../../plugins/ndf/docs/contracts/commands.md) が正である。この文書は、仕組みと、その形にした理由を持つ。
+委譲の起動の打ち方は [external-ai](../../plugins/ndf/skills/external-ai/SKILL.md)、コマンドの引数は [コマンドの規約](../../plugins/ndf/docs/contracts/commands.md) が正である。この文書は、仕組みと、その形にした理由を持つ。
 
 同じ起動の設定の `experiments`（モデルと effort の実験）は承認の対象ではなく、[モデルと effort の実験](ndf-launch-model-experiment.md) にある。
 

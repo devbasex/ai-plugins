@@ -13,6 +13,7 @@ import pytest
 
 from ndf import identity
 from ndf.adapters import model_choice as mc
+from model_tables import overlaid
 
 NOW = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
 MODEL_ENV = identity.env_name("launch-model")
@@ -23,7 +24,7 @@ SCOPE = {"repo": "/r", "stage": "impl", "runtime": "claude"}
 @pytest.fixture(autouse=True)
 def _no_git(monkeypatch):
     """リポジトリのキーは git を起動せず、作業場所の実体にする（テストで子プロセスを起動しない）。"""
-    monkeypatch.setattr(mc.launch_approval, "repo_key", lambda root: os.path.realpath(root))
+    monkeypatch.setattr(mc.repo_ident, "repo_key", lambda root: os.path.realpath(root))
 
 
 @pytest.fixture
@@ -47,11 +48,16 @@ def draw(monkeypatch):
     return value
 
 
+@pytest.fixture(autouse=True)
+def _restored_table(monkeypatch):
+    """`_repo` が差し替える選択肢の表を、テストの後に戻す。"""
+    monkeypatch.setattr(mc, "table", mc.table)
+
+
 def _repo(tmp_path: Path, experiments: dict | None = None) -> Path:
     root = tmp_path / "repo"
     (root / ".git").mkdir(parents=True, exist_ok=True)
-    (root / ".ndf").mkdir(exist_ok=True)
-    (root / ".ndf" / "launch.json").write_text(json.dumps({"version": 1, "experiments": experiments or {}}), encoding="utf-8")
+    mc.table = lambda: overlaid(experiments or {})
     return root
 
 
@@ -80,7 +86,7 @@ def _write(store: Path, row: dict) -> None:
 def _assign(
     store: Path, root: Path, unit: str, chosen: int, when: datetime = NOW, *, arms=None, stage="impl", aid=None, repo=None, window=60
 ) -> dict:
-    arms = arms if arms is not None else list(mc.table(root).arms[stage]["claude"])
+    arms = arms if arms is not None else list(mc.table().arms[stage]["claude"])
     row = {
         "kind": "assign",
         "at": _at(when),
@@ -88,7 +94,7 @@ def _assign(
         "unit": unit,
         "stage": stage,
         "runtime": "claude",
-        "repo": repo or mc.launch_approval.repo_key(root),
+        "repo": repo or mc.repo_ident.repo_key(root),
         "arms": arms,
         "probs": [1 / len(arms)] * len(arms),
         "chosen": chosen,
@@ -113,14 +119,14 @@ def test_the_first_launch_of_a_unit_draws_and_the_next_takes_the_same_arm(tmp_pa
     assert (first.model, first.effort, first.model_source) == ("sonnet", "medium", mc.Source.EXPERIMENT)
     assert first.arm == again.arm == {"model": "sonnet", "effort": "medium"}
     assert row["chosen"] == 1 and row["phase"] == "burn_in" and row["probs"] == pytest.approx([1 / 3] * 3)
-    assert row["repo"] == mc.launch_approval.repo_key(root) and row["mode"] == "standard" and row["unit"] == "r1:impl"
+    assert row["repo"] == mc.repo_ident.repo_key(root) and row["mode"] == "standard" and row["unit"] == "r1:impl"
     assert row["key"] == mc.compatibility_key(row["arms"], mc.metric_of("impl"))
     assert (store / "launch-experiments-2026-11.jsonl").is_file()
 
 
 def test_parallel_launches_of_one_unit_write_one_assignment(tmp_path, store, clock, draw):
     root = _repo(tmp_path)
-    mc.table(root)  # 表の読み込みのキャッシュを先に作る
+    mc.table()  # 表の読み込みのキャッシュを先に作る
     got: list[mc.Choice] = []
     threads = [threading.Thread(target=lambda: got.append(_pick(root, unit="r1:impl"))) for _ in range(8)]
     for t in threads:
@@ -234,10 +240,10 @@ def _refusal(store: Path, assign: dict, when: datetime) -> None:
 
 
 def _candidates(root: Path, store: Path, entry=None, now: datetime = NOW, repo=None) -> list[int]:
-    arms = list(mc.table(root).arms["impl"]["claude"])
+    arms = list(mc.table().arms["impl"]["claude"])
     rows = mc.read_experiments(now - timedelta(days=60), store)
     key = mc.compatibility_key(arms, mc.metric_of("impl"))
-    return mc.candidates(arms, rows, entry, now, mc.Where(repo or mc.launch_approval.repo_key(root), "impl", "claude", key))
+    return mc.candidates(arms, rows, entry, now, mc.Where(repo or mc.repo_ident.repo_key(root), "impl", "claude", key))
 
 
 def test_two_refusals_in_seven_days_drop_the_arm_until_they_age(tmp_path, store, clock):
@@ -277,16 +283,16 @@ def test_a_refused_arm_is_not_drawn(tmp_path, store, clock, draw):
 
 
 def _weights(store: Path, root: Path, **entry) -> dict:
-    arms = list(mc.table(root).arms["impl"]["claude"])
+    arms = list(mc.table().arms["impl"]["claude"])
     base = {
-        "repo": mc.launch_approval.repo_key(root),
+        "repo": mc.repo_ident.repo_key(root),
         "stage": "impl",
         "runtime": "claude",
         "key": mc.compatibility_key(arms, mc.metric_of("impl")),
         "at": _at(NOW - timedelta(hours=1)),
         "phase": "adaptive",
         "candidates": [0, 1, 2],
-        "allocation": dict(mc.table(root).allocation),
+        "allocation": dict(mc.table().allocation),
         "probs": [0.1, 0.1, 0.8],
         "models": {},
         "cutoffs": [],

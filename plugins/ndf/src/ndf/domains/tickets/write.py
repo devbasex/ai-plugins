@@ -24,7 +24,7 @@ from typing import Any, NamedTuple, Optional
 
 from filelock import FileLock, Timeout
 
-from ndf.adapters import http, launch_records
+from ndf.adapters import http, private_rows
 from ndf.adapters.redmine import Client, Kind, RedmineError, lf
 from ndf.contracts import limits
 from ndf.core import issue_body
@@ -167,7 +167,7 @@ def _writes_path(ctx: TicketsContext) -> Path:
 
 def last_row(ctx: TicketsContext, ident: str) -> Optional[WriteRow]:
     """同じ識別子の最後の行（今の値）。無ければ `None`。"""
-    rows = [r for r in launch_records.whole_rows(_writes_path(ctx)) if r.get("ident") == ident]
+    rows = [r for r in private_rows.whole_rows(_writes_path(ctx)) if r.get("ident") == ident]
     return WriteRow(**{f: rows[-1].get(f) for f in WriteRow._fields}) if rows else None  # type: ignore[arg-type]
 
 
@@ -176,8 +176,8 @@ def _log_write_row(ctx: TicketsContext, job: Job, phase: Phase, number: Optional
     endpoint = "" if ctx.endpoint_id is None else ctx.endpoint_id
     row = WriteRow(job.ident, job.op, endpoint, job.target, job.digest, str(phase), job.user, _clock_now().isoformat(), number)
     path = _writes_path(ctx)
-    with launch_records.file_lock(path, limits.seconds(LOCK_LIMIT)):
-        launch_records.write_row(path, row._asdict(), locked=True)
+    with private_rows.file_lock(path, limits.seconds(LOCK_LIMIT)):
+        private_rows.write_row(path, row._asdict())
 
 
 def save_draft(ctx: TicketsContext, ident: str, fields: Mapping[str, Any]) -> None:

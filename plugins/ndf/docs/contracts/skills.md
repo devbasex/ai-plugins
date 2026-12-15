@@ -23,7 +23,6 @@
 | `document-systems` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | 文書の保存先（Google Drive・Notion・Confluence・SharePoint・リポジトリ）ごとの読み書きの手順を持つ。gws での Google Drive の操作と Notion のページの書き方も持つ |
 | `external-ai` | 内部（予告なく変えてよい） | 引数を受けない | — | `runtime-policy` | — | none | 外部の AI ランタイム（codex・agy・kiro）を呼ぶ手順 |
 | `install-wrapper` | 内部（予告なく変えてよい） | `install`<br>`uninstall`<br>`status` | — | — | — | none | Claude Code の中継（ラッパー）を入れる・外す・状態を見る |
-| `launch-config` | 内部（予告なく変えてよい） | 引数を受けない | — | `launch` | — | none | 起動の設定（.ndf/launch.json）の候補を作り、利用者の承認を取ってから反映する（#1959） |
 | `layout-review` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | 画面の配置をレビューする手順 |
 | `logging-guidelines` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | ログのレベルの選び方と、秘密と個人の情報をログに出さない規則 |
 | `ml-model-structure` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | 機械学習の学習と推論のコードの置き方 |

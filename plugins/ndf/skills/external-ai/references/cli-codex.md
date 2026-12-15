@@ -23,12 +23,8 @@ Codex の既定サンドボックスは `bubblewrap (bwrap)` に依存する。�
 - **一部の devcontainer / Docker 環境**（user namespace 非対応）
 
 安全装置の引数は自分で書かず、`ndf delegate-run` に入れさせる。`ndf delegate-run` は名前空間を作れるか（`unshare -Ur true` が通るか）を
-確かめ、作れれば `-s workspace-write`（`--use review` なら `-s read-only`）で起動する。作れない環境では、起動の設定
-（`.ndf/launch.json` の `permissions.unsandboxed`）で codex を承認したときだけ `--dangerously-bypass-approvals-and-sandbox` で起動し、
-承認が無ければ起動せずに止まる。
-
-**判断基準**: 承認するのは、Docker / devcontainer / VM / CI ランナー等で外部的に隔離済みの環境に限る。
-ホスト直接実行でコードを全書き換えされたくない場合は承認せず、下記の bwrap 代替で名前空間を作れるようにする。
+確かめ、作れれば `-s workspace-write`（`--use review` なら `-s read-only`）で起動する。作れない環境では起動せずに止まる。
+下記の bwrap 代替で名前空間を作れるようにする。
 
 ### bwrap 代替の有効化（ホスト直接実行時）
 
@@ -54,12 +50,12 @@ ndf delegate-run --runtime codex -- codex exec '{args}' \
 | オプション | 用途 |
 |---|---|
 | `'{args}'` | `ndf delegate-run` が、モデルと effort の指定・安全装置の引数・作業ディレクトリの指定（`-C <今のディレクトリ>`）をこの順に入れる位置。`codex exec` のすぐ後でないと拒まれる。`-s` や `-C` を自分で書いても拒まれる |
-| （モデルと effort） | 通常は書かない（明示する方法は下の表）。`ndf delegate-run` が起動の設定（`.ndf/launch.json` の `experiments`、無ければ同梱の表）から選んで `'{args}'` に入れる（`-c model_reasoning_effort=<値>`） |
+| （モデルと effort） | 通常は書かない（明示する方法は下の表）。`ndf delegate-run` が同梱の表から選んで `'{args}'` に入れる（`-c model_reasoning_effort=<値>`） |
 | `-o <file>` | 最終 message を、呼び出した側が決めたファイルへ書かせる。プロンプトに出力先を書けないときに使う。最終 message が無ければ中身は得られない |
 | `--json` | JSON Lines でイベントを出力。`event.type=assistant_message` を grep すれば確実に本文を取れる |
 | `codex resume` | 長時間ジョブで親エージェントが再起動した場合にセッションを再開する |
 
-通常はモデルと effort を省略し、リポジトリの起動の設定に従わせる。明示が必要な場合だけ、設定より優先する次の方法を使う。
+通常はモデルと effort を省略し、同梱の表に従わせる。明示が必要な場合だけ、表より優先する次の方法を使う。
 
 `ndf delegate-run` は、モデルと effort を別々に、次の表の上の行から最初に指定があるもので選ぶ。上の行で指定した側は、下の行の値を確かめない。たとえば effort をコマンドに書けば、環境変数 `NDF_LAUNCH_CODEX_EFFORT` に無効な値が残っていても起動は止まらない。
 
@@ -67,7 +63,7 @@ ndf delegate-run --runtime codex -- codex exec '{args}' \
 |---:|---|---|
 | 1 | コマンドの `'{args}'` より後に `--model M`（`-m M`）を書く。`ndf delegate-run` はこの値で選び、自分ではモデルを足さない | コマンドの `'{args}'` より後に `--config model_reasoning_effort=<値>`（`-c` でもよい）を書く。`ndf delegate-run` はこの値で選び、自分では effort を足さない。値が同梱の表 `launch-experiments.json` の codex の順位に無ければ、起動する前に止まる |
 | 2 | 環境変数 `NDF_LAUNCH_CODEX_MODEL`（その起動の間だけの上書き） | 環境変数 `NDF_LAUNCH_CODEX_EFFORT`（同梱の表 `launch-experiments.json` の codex の順位にある値だけ。ほかの値では起動しない） |
-| 3 | 起動の設定（`.ndf/launch.json` の `experiments`、無ければ同梱の表） | 同じ |
+| 3 | 同梱の表 | 同じ |
 
 ## 実際に動いたモデル
 
@@ -113,7 +109,7 @@ Codex は最終 message を返さなくても `apply_patch` でファイルを�
 
 読むだけの用途（`--use review`）では、結果ファイルに頼らず、プロンプトで結果を最終応答に返すよう指示し、呼び出し元で stdout を回収する。
 サンドボックスを利用できる場合は `ndf delegate-run` が `-s read-only` で起動するので、Codex は結果ファイルも worktree も書けない。
-サンドボックスを利用できない環境では、利用者がサンドボックスなしの起動を承認していれば、`--use review` でもサンドボックスなしで起動し、Codex はファイルを変更できる。
+サンドボックスを利用できない環境では、`--use review` でも起動せずに止まる。
 そのため、どちらの場合もレビューのプロンプトに「ファイルを変更しないこと」と書く。
 
 結果ファイルにも stdout にも本文が無ければ、渡し直すかどうかを、終了コードと stderr から次の表で決める。
@@ -122,7 +118,7 @@ Codex は最終 message を返さなくても `apply_patch` でファイルを�
 
 | 順 | 終了コードと stderr | 原因 | 渡し直すか | 次の手 |
 |---|---|---|---|---|
-| 1 | 終了コード 3 で、stderr に `ndf delegate-run` の理由がある | Codex を起動していない | 渡し直さない | 理由に従う（承認が要るなら呼び出し元へ返す） |
+| 1 | 終了コード 3 で、stderr に `ndf delegate-run` の理由がある | Codex を起動していない | 渡し直さない | 理由に従う（サンドボックスを使えないなら呼び出し元へ返す） |
 | 2 | stderr に認証・利用上限・サンドボックスの失敗がある | Codex では解けない | 渡し直さない | SKILL.md の「共通の実行手順」の表と、下の Q2・Q4 に従う |
 | 3 | 終了コード 124 | 上限に当たった | プロンプトを変えて 1 回だけ | 読むファイルを絞るか観点を分けたプロンプトにして渡し直す。同じプロンプトでは同じく止まる。最初に頼まれたファイルや観点の一部を省いたら、下の「範囲を絞って渡し直したとき」に従う |
 | 4 | stderr に `^tokens used$` がある（セッションは最後まで進んだ） | 最終応答を返さずにセッションが終わった（上の現象） | 同じ内容で 1 回だけ | 上の補助策を足して渡し直す。CLI の引数で effort を下げる指定（`--config model_reasoning_effort=<値>`）を `'{args}'` より後に置き、プロンプトの末尾に「tool 呼び出しのみで終了しないこと」を追記する。書き込みを伴う作業なら出力先の指示もプロンプトに足す。読むだけのレビューは `--use review` のまま渡し直し、書き込みできる用途に変えない。サンドボックスを利用できない環境では書き込みが止まらないので、プロンプトの「ファイルを変更しないこと」も残す |
@@ -167,8 +163,7 @@ cd /workspace && timeout 1320 ndf delegate-run --runtime codex --use review -- c
 
 **原因**: `ndf delegate-run` を通さずに codex を起動し、かつ環境が user namespace 非対応。
 
-**対処**: `ndf delegate-run` で打ち直す。止まったら、外部隔離環境であることを確かめて `/ndf:launch-config` で codex を承認するか、
-ホストで名前空間を有効化する（「サンドボックス制約」セクション）。
+**対処**: `ndf delegate-run` で打ち直す。止まったら、ホストで名前空間を有効化する（「サンドボックス制約」セクション）。
 
 ### Q3. 「ファイルを読めません」と返ってくる
 

@@ -4,7 +4,8 @@ import json
 
 import pytest
 
-from ndf.adapters import claude, llm, run_log
+from model_tables import overlaid
+from ndf.adapters import claude, llm, model_choice, run_log
 
 
 class FakeClaude:
@@ -165,8 +166,7 @@ def test_ask_stops_at_once_on_failures_retrying_cannot_fix(failure, kind):
 def test_ask_launches_both_tries_with_the_same_arguments_and_no_model_or_effort(tmp_path, monkeypatch, launch_chooser):
     """実験が止まっている（enabled が偽）と、判定は 1 回目と打ち直しの 2 回目を同じ引数で起動し、モデルと effort を指定しない。"""
     (tmp_path / ".git").mkdir()
-    (tmp_path / ".ndf").mkdir()
-    (tmp_path / ".ndf" / "launch.json").write_text(json.dumps({"version": 1, "experiments": {"enabled": False}}))
+    monkeypatch.setattr(model_choice, "table", lambda: overlaid({"enabled": False}))
     monkeypatch.chdir(tmp_path)
     fake = FakeClaude(reply(good("wait")), reply(good()))
 

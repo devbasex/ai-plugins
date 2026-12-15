@@ -4,16 +4,15 @@
 
 CLI のコマンドは、そのランタイムの実行ファイルと決まった語（ランタイムの表の `delegate_prefix`。codex は `exec`）で始め、
 そのすぐ後に NDF の引数を入れる位置 `{args}` を単独の引数として 1 つだけ持つ。`{args}` には、codex なら選んだモデルと
-effort の引数（`model_choice.launch_choice` の層 `seat`・作業 `delegate`。#2944）、安全装置の引数（`launch_settings.safety_args`）、
+effort の引数（`model_choice.launch_choice` の層 `seat`・作業 `delegate`。#2944）、安全装置の引数（`launch_safety.safety_args`）、
 作業ディレクトリを今のディレクトリにする引数（codex は `-C <今のディレクトリ>`）をこの順に入れる。コマンドが `--model` でモデルを、
 `-c model_reasoning_effort=<値>` で effort を明示すれば、その値を起動の引数として値の選択に渡し（下位の環境変数を読まない）、その側の引数は足さない。kiro と agy は値を選ばない
-（モデルは手順書が `--model` で書く）。codex は起動の設定（`.ndf/launch.json`）を 1 回だけ読み、値の選択と安全装置の判定に渡す。外す引数なら起動の直前に承認の対象を読み直してから、子の環境に
+（モデルは手順書が `--model` で書く）。サンドボックスを使えない起動は止める。使えれば、子の環境に
 `NDF_AI_CHILD=1` を足してこのプロセスを CLI に置き換える（`exec`）。標準入力・標準出力・終了コードは CLI のものになる。
 
-コマンドの始まりが違う・安全装置か作業ディレクトリの引数を自分で持つ・値の選択肢の誤り・起動できない状況・読み直しの食い違いは、
+コマンドの始まりが違う・安全装置か作業ディレクトリの引数を自分で持つ・値の選択肢の誤り・起動できない状況は、
 CLI を起動せず、理由を標準エラーだけに書いて停止理由 `precondition` の終了コードで終える。結果 JSON は出さない
-（標準出力は CLI に渡すため。`cli.NO_RESULT_COMMANDS`）。安全装置の引数だけを返すコマンドは作らない（取得の後の取り消しを
-確かめられないため。設計書の「安全装置を外す指定」）。
+（標準出力は CLI に渡すため。`cli.NO_RESULT_COMMANDS`）。
 """
 
 from __future__ import annotations
@@ -29,7 +28,7 @@ from pathlib import Path
 from typing import Optional
 
 from ndf import cli
-from ndf.adapters import agents, launch_settings as ls, model_choice
+from ndf.adapters import agents, launch_safety as ls, model_choice
 from ndf.contracts import causes, facts, internal
 
 TOOL = cli.tool_of(__name__)
@@ -171,13 +170,11 @@ def _given_value(runtime: str, command: Sequence[str], key: str) -> tuple[Option
     return found, at
 
 
-def _choice_args(runtime: str, command: Sequence[str], cwd: Path, settings: ls.Settings) -> list[str]:
+def _choice_args(runtime: str, command: Sequence[str], cwd: Path) -> list[str]:
     """選んだモデルと effort の引数。コマンドが明示した値は起動の引数として選択に渡し（設計書の「値の優先」の順 1。下位の環境変数を
     確かめない）、その側の引数は足さない（コマンドがすでに持つ）。誤りの文は、コマンドで使う引数の名前で指す。"""
     (model, model_at), (effort, effort_at) = _given_value(runtime, command, "model"), _given_value(runtime, command, "effort")
-    choice = model_choice.launch_choice(
-        *CHOICE_LAUNCH, runtime, cwd=cwd, settings=settings, argument=(model, effort), argument_at=(model_at, effort_at)
-    )
+    choice = model_choice.launch_choice(*CHOICE_LAUNCH, runtime, cwd=cwd, argument=(model, effort), argument_at=(model_at, effort_at))
     return replace(
         choice, model=None if model is not None else choice.model, effort=None if effort is not None else choice.effort
     ).cli_args()
@@ -195,17 +192,12 @@ def _parser() -> argparse.ArgumentParser:
 def _launch(a: argparse.Namespace) -> None:
     command = a.command[1:] if a.command[:1] == [OPTIONS_END] else a.command
     cwd = Path.cwd()
-    build_command(a.runtime, command, [])  # 使い方の誤り（安全装置の引数の競合を含む）は、承認の案内より先に示す
+    build_command(a.runtime, command, [])  # 使い方の誤り（安全装置の引数の競合を含む）は、サンドボックスの案内より先に示す
     choice: list[str] = []
-    settings = None
     if a.runtime in CHOOSES:
-        settings = ls.load(ls.launch_root(cwd))
-        choice = _choice_args(a.runtime, command, cwd, settings)
-    safety = ls.safety_args(a.runtime, a.use, cwd, settings=settings)
-    argv = build_command(a.runtime, command, [*choice, *safety.args, *_workdir_args(a.runtime, cwd)])
-    why = safety.verify() if safety.verify is not None else None
-    if why is not None:
-        raise _fail(why)
+        choice = _choice_args(a.runtime, command, cwd)
+    safety = ls.safety_args(a.runtime, a.use)
+    argv = build_command(a.runtime, command, [*choice, *safety, *_workdir_args(a.runtime, cwd)])
     env = {**os.environ, **agents.ai_child_env()}
     try:
         os.execvpe(argv[0], argv, env)

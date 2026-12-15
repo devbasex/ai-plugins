@@ -4,7 +4,7 @@
 
 NDF は、工程ごとのモデルと effort の組（起動の選択肢）から、作業の単位ごとに 1 つを割り付けて AI を起動する。単位の成果（効果指標）と費用を記録し、組ごとの ROI から、組が選ばれる確率（出現率）を自動で調整する。起動する場所ごとの固定の値の対応表は持たない。指定が無い作業は引数を足さず、CLI の既定で動く。
 
-利用先の設定の書き方（`.ndf/launch.json` の `experiments`）と一時的な上書きは Skill [launch-config](../../plugins/ndf/skills/launch-config/SKILL.md)、`ndf models pick`・`report` の引数は [コマンドの規約](../../plugins/ndf/docs/contracts/commands.md)、同梱の選択肢と指標の値は [launch-experiments.json](../../plugins/ndf/contracts/domains/launch-experiments.json) が正である。この文書は、仕組みと、その形にした理由を持つ。
+選択肢は同梱の表（`contracts/domains/launch-experiments.json`）だけが持つ。利用先が `.ndf/launch.json` の `experiments` で置き換える形は #5777 で消し、下の記述に残る起動の設定は消す前の仕組みの記録である。一時的な上書きは環境変数 `NDF_LAUNCH_*`、`ndf models pick`・`report` の引数は [コマンドの規約](../../plugins/ndf/docs/contracts/commands.md)、同梱の選択肢と指標の値は [launch-experiments.json](../../plugins/ndf/contracts/domains/launch-experiments.json) が正である。この文書は、仕組みと、その形にした理由を持つ。
 
 起動の権限と承認は [起動の許可](ndf-launch-permissions-and-approval.md) にある。モデルと effort は承認の対象ではない。
 

@@ -5,30 +5,24 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
 
 from ndf import cli, identity
-from ndf.adapters import agents
-from ndf.adapters import launch_settings as ls
-from ndf.adapters import model_choice
+from ndf.adapters import agents, model_choice
 from ndf.contracts import causes, internal
 from ndf.domains.settings import delegate_run_cli as drc
 
 PRECONDITION = causes.exit_code("precondition")
 # 同梱の表の委譲（工程 delegate）の codex の基準の組
 EFFORT = ["-c", "model_reasoning_effort=medium"]
-# 値の制約に外れる（スキーマには合う）選択肢。値を選ぶ起動だけが止まる
-BROKEN_EXPERIMENTS = {"stages": {"delegate": {"arms": {"codex": []}}}}
 
 
 @pytest.fixture
 def repo(tmp_path: Path, monkeypatch) -> Path:
     root = tmp_path / "repo"
     (root / ".git").mkdir(parents=True)
-    monkeypatch.setattr(ls.launch_approval, "repo_key", lambda r: str(r))
     monkeypatch.chdir(root)
     monkeypatch.delenv("NDF_AI_CHILD", raising=False)
     for key in ("launch-codex-model", "launch-codex-effort"):
@@ -42,16 +36,6 @@ def execs(monkeypatch) -> list[tuple[str, list[str], dict[str, str]]]:
     seen: list[tuple[str, list[str], dict[str, str]]] = []
     monkeypatch.setattr(drc.os, "execvpe", lambda file, argv, env: seen.append((file, list(argv), dict(env))))
     return seen
-
-
-def _approve_unsandboxed(root: Path, runtimes: list[str], experiments: dict | None = None) -> str:
-    path = root / ".ndf" / "launch.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    raw = {"version": 1, "permissions": {"unsandboxed": runtimes}, **({"experiments": experiments} if experiments else {})}
-    path.write_text(json.dumps(raw), encoding="utf-8")
-    sha = ls.approval_target(ls.load(root)).sha256
-    ls.launch_approval.append(str(root), sha, ls.launch_approval.Action.APPROVE, approver="人")
-    return sha
 
 
 # ---------------------------------------------------------------- build_command
@@ -127,50 +111,34 @@ def test_a_read_only_delegate_takes_the_review_row(repo: Path, monkeypatch, exec
     assert execs[0][1] == ["codex", "exec", *EFFORT, "-s", "read-only", "-C", str(repo)]
 
 
-def test_without_namespaces_and_an_approval_it_stops_before_the_cli(repo: Path, monkeypatch, execs, capsys) -> None:
+def test_without_namespaces_it_stops_before_the_cli(repo: Path, monkeypatch, execs, capsys) -> None:
     monkeypatch.setattr(agents, "user_namespaces", lambda: False)
     assert drc.main(["--runtime", "codex", "--", "codex", "exec", "{args}"]) == PRECONDITION
     out = capsys.readouterr()
-    assert execs == [] and out.out == "" and "launch-config" in out.err
-
-
-def test_an_approved_delegate_without_namespaces_takes_the_unsandboxed_arguments(repo: Path, monkeypatch, execs) -> None:
-    monkeypatch.setattr(agents, "user_namespaces", lambda: False)
-    _approve_unsandboxed(repo, ["codex"])
-    drc.main(["--runtime", "codex", "--", "codex", "exec", "{args}"])
-    assert execs[0][1] == ["codex", "exec", *EFFORT, "--dangerously-bypass-approvals-and-sandbox", "-C", str(repo)]
-
-
-def test_a_revoke_between_the_arguments_and_the_launch_stops_it(repo: Path, monkeypatch, execs, capsys) -> None:
-    """読み直しが理由を返せば、CLI に置き換わらない。"""
-    monkeypatch.setattr(agents, "user_namespaces", lambda: False)
-    sha = _approve_unsandboxed(repo, ["codex"])
-    real = ls.safety_args
-
-    def then_revoke(*a, **kw):
-        got = real(*a, **kw)
-        ls.launch_approval.append(str(repo), sha, ls.launch_approval.Action.REVOKE)
-        return got
-
-    monkeypatch.setattr(drc.ls, "safety_args", then_revoke)
-    assert drc.main(["--runtime", "codex", "--", "codex", "exec", "{args}"]) == PRECONDITION
-    assert execs == [] and "launch-config" in capsys.readouterr().err
+    assert execs == [] and out.out == "" and "名前空間" in out.err
 
 
 @pytest.mark.parametrize(
     "flag", [["-C", "."], ["-C", "/elsewhere"], ["-C/elsewhere"], ["-C=/elsewhere"], ["--cd", "/elsewhere"], ["--cd=/elsewhere"]]
 )
 def test_a_working_directory_given_by_the_command_itself_is_refused(repo: Path, monkeypatch, execs, capsys, flag) -> None:
-    """承認と名前空間は今のディレクトリで確かめるので、作業場所は NDF が今のディレクトリで入れ、コマンドの指定は形によらず拒む。"""
+    """名前空間は今のディレクトリで確かめるので、作業場所は NDF が今のディレクトリで入れ、コマンドの指定は形によらず拒む。"""
     monkeypatch.setattr(agents, "user_namespaces", lambda: True)
     assert drc.main(["--runtime", "codex", "--", "codex", "exec", "{args}", *flag]) == PRECONDITION
     assert execs == [] and "-C" in capsys.readouterr().err
 
 
-def test_kiro_takes_the_safety_arguments_after_its_non_interactive_chat(repo: Path, execs) -> None:
-    _approve_unsandboxed(repo, ["kiro"])
-    drc.main(["--runtime", "kiro", "--", "kiro-cli", "chat", "--no-interactive", "{args}", "--model", "m"])
-    assert execs[0][1] == ["kiro-cli", "chat", "--no-interactive", "--trust-all-tools", "--model", "m"]
+def test_kiro_takes_the_read_only_arguments_after_its_non_interactive_chat(repo: Path, monkeypatch, execs) -> None:
+    """kiro は値を選ばない（モデルは手順書が `--model` で書く）。"""
+    monkeypatch.setattr(model_choice, "launch_choice", lambda *a, **kw: pytest.fail("launch_choice を呼んだ"))
+    drc.main(["--runtime", "kiro", "--use", "review", "--", "kiro-cli", "chat", "--no-interactive", "{args}", "--model", "m"])
+    assert execs[0][1] == ["kiro-cli", "chat", "--no-interactive", "--trust-tools=fs_read", "--model", "m"]
+
+
+@pytest.mark.parametrize(("runtime", "head"), [("kiro", ["kiro-cli", "chat", "--no-interactive"]), ("agy", ["agy"])])
+def test_a_writing_delegate_without_a_sandbox_stops_before_the_cli(repo: Path, execs, capsys, runtime, head) -> None:
+    assert drc.main(["--runtime", runtime, "--", *head, "{args}", "x"]) == PRECONDITION
+    assert execs == [] and "サンドボックス" in capsys.readouterr().err
 
 
 def test_values_given_in_the_command_win_over_the_variables(repo: Path, monkeypatch, execs) -> None:
@@ -234,48 +202,6 @@ def test_a_wrong_effort_in_the_command_names_the_codex_option(repo: Path, monkey
     assert drc.main(["--runtime", "codex", "--", "codex", "exec", "{args}", "-c", "model_reasoning_effort=turbo"]) == PRECONDITION
     err = capsys.readouterr().err
     assert execs == [] and "-c・--config の model_reasoning_effort=" in err and "--effort" not in err
-
-
-@pytest.mark.parametrize(("can", "reads"), [(True, 1), (False, 2)])
-def test_codex_reads_the_launch_settings_once_to_build_the_arguments(repo: Path, monkeypatch, execs, can: bool, reads: int) -> None:
-    """引数の組み立てで読むのは 1 回。サンドボックスなしの経路だけ、起動の直前の照らし直しがもう 1 回読む。"""
-    monkeypatch.setattr(agents, "user_namespaces", lambda: can)
-    _approve_unsandboxed(repo, ["codex"])
-    real = ls.load
-    seen: list[Path] = []
-
-    def counted(*a, **kw):
-        seen.append(a[0])
-        return real(*a, **kw)
-
-    monkeypatch.setattr(ls, "load", counted)
-    drc.main(["--runtime", "codex", "--", "codex", "exec", "{args}"])
-    assert len(execs) == 1 and len(seen) == reads
-
-
-@pytest.mark.parametrize("can", [True, False])
-def test_a_broken_choice_stops_the_codex_delegate_before_the_cli(repo: Path, monkeypatch, execs, capsys, can: bool) -> None:
-    monkeypatch.setattr(agents, "user_namespaces", lambda: can)
-    _approve_unsandboxed(repo, ["codex"], BROKEN_EXPERIMENTS)
-    assert drc.main(["--runtime", "codex", "--", "codex", "exec", "{args}"]) == PRECONDITION
-    out = capsys.readouterr()
-    assert execs == [] and out.out == "" and "experiments" in out.err
-
-
-@pytest.mark.parametrize(
-    ("runtime", "head", "args"),
-    [("kiro", ["kiro-cli", "chat", "--no-interactive"], ["--trust-all-tools"]), ("agy", ["agy"], ["--dangerously-skip-permissions"])],
-)
-def test_kiro_and_agy_take_only_the_safety_arguments_even_with_a_broken_choice(repo: Path, monkeypatch, execs, runtime, head, args) -> None:
-    """kiro と agy は値を選ばない（モデルは手順書が `--model` で書く）。選択肢の誤りでは止まらない。"""
-    _approve_unsandboxed(repo, [runtime], BROKEN_EXPERIMENTS)
-
-    def never(*a, **kw):
-        raise AssertionError("launch_choice を呼んだ")
-
-    monkeypatch.setattr(model_choice, "launch_choice", never)
-    drc.main(["--runtime", runtime, "--", *head, "{args}", "x"])
-    assert execs[0][1] == [*head, *args, "x"]
 
 
 @pytest.mark.parametrize("argv", [["--runtime", "codex"], ["--runtime", "nobody", "--", "x", "{args}"], ["--", "codex", "{args}"]])

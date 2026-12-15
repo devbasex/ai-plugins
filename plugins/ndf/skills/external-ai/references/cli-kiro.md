@@ -19,14 +19,13 @@ kiro-cli chat --list-models        # 利用できるモデル一覧（JSON 出�
 
 ```bash
 cd <workdir>
-ndf delegate-run --runtime kiro -- kiro-cli chat --no-interactive '{args}' \
+ndf delegate-run --runtime kiro --use review -- kiro-cli chat --no-interactive '{args}' \
   < prompt.md > /tmp/kiro-stdout.log 2> /tmp/kiro-err.log
 ```
 
-- 安全装置の引数は書かず、`ndf delegate-run` が `'{args}'` の位置へ入れる。`'{args}'` は `kiro-cli chat --no-interactive` のすぐ後に置く。kiro の委譲にはサンドボックスが無いので、
-  起動の設定（`.ndf/launch.json` の `permissions.unsandboxed`）で kiro を承認したときだけ `--trust-all-tools` で起動し、
-  承認が無ければ起動せずに止まる（`/ndf:launch-config` で承認する）。読むだけの委譲は `--use review` で、承認の有無に関わらず
-  `--trust-tools=fs_read` で起動する
+- 安全装置の引数は書かず、`ndf delegate-run` が `'{args}'` の位置へ入れる。`'{args}'` は `kiro-cli chat --no-interactive` のすぐ後に置く。
+  読むだけの委譲は `--use review` を付けると `--trust-tools=fs_read` で起動する。書き込みを伴う委譲は、kiro にサンドボックスが
+  無いので起動せずに止まる
 - `--no-interactive` は**標準入力からプロンプトを受け取る**（26KB で実測）。
   コマンド引数でも渡せるが、長いプロンプトのエスケープを避けるため標準入力に統一する
 - Kiro に作業を委譲する場合は、ホストのファイルや認証情報へのアクセスを制限した**コンテナまたは仮想マシン**を使用する。
@@ -72,9 +71,8 @@ sed -r 's/\x1b\[[0-9;?]*[ -\/]*[@-~]//g' /tmp/kiro-err.log
 何も信頼しない状態で全ツールが拒否されるため、「モデルが何もせず正常終了した」ように
 見えてしまう。
 
-防御力を持たないまま事故のリスクだけが残るので、委譲では `--trust-all-tools` を使い、
-**セキュリティ境界は外側の隔離に一本化する**。`ndf delegate-run` は承認のあるときだけこれを入れる。codex の
-`--dangerously-bypass-approvals-and-sandbox` / agy の `--dangerously-skip-permissions` と同じ整理である。
+防御力を持たないまま事故のリスクだけが残るので、書き込みを伴う委譲では Tool を絞って渡す形を作らない。
+`ndf delegate-run` は `--trust-all-tools` を入れず、書き込みを伴う委譲を起動せずに止める。
 
 ツール名は内部名（`execute_bash` / `fs_read` / `fs_write`）と表示名（`shell` / `write`）の
 どちらでも受け付けるが、上記の理由で使わない。
@@ -112,7 +110,7 @@ sed -r 's/\x1b\[[0-9;?]*[ -\/]*[@-~]//g' /tmp/kiro-err.log
 ## モデル指定
 
 ```bash
-ndf delegate-run --runtime kiro -- kiro-cli chat --no-interactive '{args}' --model claude-opus-5 < prompt.md
+ndf delegate-run --runtime kiro --use review -- kiro-cli chat --no-interactive '{args}' --model claude-opus-5 < prompt.md
 ```
 
 kiro-cli は claude 系と gpt 系の**両方**を提供する。つまり実行環境（ハーネス）と

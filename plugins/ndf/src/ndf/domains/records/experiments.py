@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf import contracts
-from ndf.adapters import launch_approval, launch_records, launch_settings
+from ndf.adapters import private_rows, repo_ident
 from ndf.adapters import model_choice as mc
 from ndf.contracts import facts, internal
 from ndf.domains.records import allocation_decide as ad
@@ -237,7 +237,7 @@ def seed_of(where: mc.Where, allocation: Mapping[str, Any], units: Sequence[Unit
     """
     shown = sorted((u.assign_id, u.quality, u.cost) for u in units)
     value = {"stage": where.stage, "runtime": where.runtime, "key": where.key, "allocation": dict(allocation), "units": shown}
-    return int(launch_records.canonical_sha(value)[:16], 16)
+    return int(private_rows.canonical_sha(value)[:16], 16)
 
 
 # --- 効果指標の記録 ----------------------------------------------------------------------------------
@@ -277,7 +277,7 @@ def _rows_for(known: Optional[_Known], since: datetime, store: Path) -> Sequence
 def _table_here(cwd: Path) -> Optional[mc.Table]:
     """作業ディレクトリのリポジトリの今の設定。読めないか値が制約に合わなければ None（効果指標の記録は止めない）。"""
     try:
-        return mc.table(launch_settings.launch_root(cwd))
+        return mc.table()
     except (OSError, ValueError, internal.InternalError, contracts.ContractError):  # noqa: NDF401 ファイル: 読めない設定は出現率の計算が読み直して警告する
         return None
 
@@ -399,8 +399,7 @@ def _computed(
 
 
 def _recomputed(assign: Mapping[str, Any], now: datetime, cwd: Path, got: Optional[mc.Table], known: Optional[_Known]) -> bool:
-    root = launch_settings.launch_root(cwd)
-    s = _scope(assign, now, mc.table(root) if got is None else got)
+    s = _scope(assign, now, mc.table() if got is None else got)
     if s is None:
         return False
     window = s.allocation["window_days"]
@@ -412,7 +411,7 @@ def _recomputed(assign: Mapping[str, Any], now: datetime, cwd: Path, got: Option
         entry = None  # 割り付けの値・選択肢の数・実際のモデルが合わない項目は、打ち切りも引き継がない
     if _fresh(entry, rows, s):
         return False
-    if launch_approval.repo_key(root) != s.where.repo:
+    if repo_ident.repo_key(cwd) != s.where.repo:
         return False  # 作業ディレクトリが割り付けと別のリポジトリなので、その設定では計算しない
     usage_rows, _ = jsonl.read_rows(s.store / facts.value("ndf-files", USAGE_LOG, "path"), kind="usage")
     units = unit_values(rows, usage_index(usage_rows), where=s.where, now=now, window_days=window, observed=observed)
