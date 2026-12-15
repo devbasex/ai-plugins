@@ -191,7 +191,7 @@
           },
           "name": {
             "type": "string",
-            "description": "指摘した行の「パス:行」（design check）"
+            "description": "引継ぎ文書のファイル名（handoff list）か、指摘した行の「パス:行」（design check）"
           },
           "rule": {
             "type": "string",
@@ -200,6 +200,26 @@
           "text": {
             "type": "string",
             "description": "指摘した行の文（design check）"
+          },
+          "status": {
+            "type": ["string", "null"],
+            "description": "引継ぎ文書の頭書きの状態（handoff list。頭書きに無ければ null）"
+          },
+          "purpose": {
+            "type": ["string", "null"],
+            "description": "引継ぎ文書の頭書きの目的（handoff list。無ければ null）"
+          },
+          "written_at": {
+            "type": ["string", "null"],
+            "description": "引継ぎ文書の頭書きの最後に書いた時刻（handoff list。無ければ null）"
+          },
+          "wrapper": {
+            "type": ["string", "null"],
+            "description": "引継ぎ文書の頭書きの中継の wrapper（handoff list。無ければ null）"
+          },
+          "issues": {
+            "type": ["array", "null"],
+            "description": "引継ぎ文書の頭書きの関係する Issue（handoff list。無いか並びでなければ null）"
           },
           "question_key": {
             "type": "string",

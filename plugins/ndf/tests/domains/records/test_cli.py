@@ -36,11 +36,13 @@ def test_records_is_in_the_command_table() -> None:
     assert cli.tool_of(records_cli.__name__) == "records"
 
 
+_HANDOFF_HEAD = "---\npurpose: 調べもの\nwrapper: ndf relay\nwritten_at: 2026-12-15T10:00+09:00\nstatus: active\nissues: []\n---\n"
+
+
 def _handoff_body(now: str) -> str:
-    """必須の 5 セクションを持つ引継ぎ文書の本体。`now` は「現在地」の本文。"""
+    """頭書きと必須の 3 セクションを持つ引継ぎ文書。`now` は「次にやること」の本文。"""
     return (
-        "## 進め方（利用者の指示）\n\n- pace: auto\n\n## 課題の順\n\n- #1\n\n"
-        f"## 現在地\n\n{now}\n\n## 次にやること\n\n1. 続ける\n\n## 次に実行するコマンド\n\n- 続きから\n"
+        f"{_HANDOFF_HEAD}## 利用者の指示と決定の経緯\n\n- pace: auto\n\n## 次にやること\n\n{now}\n\n## 次に実行するコマンド\n\n- 続きから\n"
     )
 
 
@@ -58,18 +60,39 @@ def test_handoff_check_reports_missing_paths(repo: Path, capsys, last_result) ->
 
 def test_handoff_check_keeps_a_dated_heading_and_reports_missing_and_reversed_sections(repo: Path, capsys, last_result) -> None:
     doc = repo / "handoff.md"
-    doc.write_text(_handoff_body("- 本番").replace("## 現在地", "## 現在地（2026-11-19）"), encoding="utf-8")
+    doc.write_text(_handoff_body("- 本番").replace("## 次にやること", "## 次にやること（2026-11-19）"), encoding="utf-8")
     code, got = _run(capsys, last_result, "--cwd", str(repo), "handoff", "check", "handoff.md", "--trim", "--history", "h.md")
     assert code == 0 and got["items"] == [] and not (repo / "h.md").exists()
-    doc.write_text("## 次にやること\n\n1. 続ける\n\n## 現在地\n\n- 本番\n", encoding="utf-8")
+    doc.write_text(_HANDOFF_HEAD + "## 次にやること\n\n1. 続ける\n\n## 利用者の指示と決定の経緯\n\n- 本番\n", encoding="utf-8")
     code, got = _run(capsys, last_result, "--cwd", str(repo), "handoff", "check", "handoff.md")
     assert code == 1 and got["cause"]["kind"] == "check_failed"
     assert got["items"] == [
-        {"violation": "必須のセクションが無い: 進め方（利用者の指示）"},
-        {"violation": "必須のセクションが無い: 課題の順"},
         {"violation": "必須のセクションが無い: 次に実行するコマンド"},
-        {"violation": "セクションの順が逆: 現在地 が 次にやること より前にある"},
+        {"violation": "セクションの順が逆: 利用者の指示と決定の経緯 が 次にやること より前にある"},
     ]
+
+
+def test_handoff_check_reports_a_missing_head_and_a_copy_of_the_queue_state(repo: Path, capsys, last_result) -> None:
+    # #6136: 頭書きの欠けと、run・queue の状態の写し（流している Issue の一覧など）を指摘する
+    text = _handoff_body("- 続ける").removeprefix(_HANDOFF_HEAD) + "\n## 流している Issue\n\n- #6088 実装中\n"
+    (repo / "handoff.md").write_text(text, encoding="utf-8")
+    code, got = _run(capsys, last_result, "--cwd", str(repo), "handoff", "check", "handoff.md")
+    assert code == 1 and got["cause"]["kind"] == "check_failed"
+    found = [item["violation"] for item in got["items"]]
+    assert found[0].startswith("頭書きが無いか読めない") and found[1].startswith("run・queue の状態の写し: 流している Issue")
+
+
+def test_handoff_list_shows_the_live_memos_of_the_target_repo(repo: Path, capsys, last_result) -> None:
+    # #6136: 対象のリポジトリの .ndf/handoff/ の生きている文書を、目的・最後の更新とともに並べる
+    folder = repo / ".ndf" / "handoff"
+    code, got = _run(capsys, last_result, "--cwd", str(repo), "handoff", "list")
+    assert code == 0 and got["items"] == []
+    folder.mkdir(parents=True)
+    (folder / "investigate-6088.md").write_text(_handoff_body("- 調べる"), encoding="utf-8")
+    (folder / "old.md").write_text(_handoff_body("- 済み").replace("status: active", "status: done"), encoding="utf-8")
+    code, got = _run(capsys, last_result, "--cwd", str(repo), "handoff", "list")
+    assert code == 0 and [(i["name"], i["purpose"]) for i in got["items"]] == [("investigate-6088.md", "調べもの")]
+    assert got["items"][0]["written_at"].startswith("2026-12-15")
 
 
 def test_handoff_check_reads_relative_paths_from_the_target_repo(

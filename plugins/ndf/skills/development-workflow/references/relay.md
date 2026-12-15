@@ -339,7 +339,7 @@ claude のアカウントを 2 つ以上登録しておくと、利用上限で�
 
 ## カットポイントの引継ぎ文書と ndf-next
 
-**カットポイントでは、会話が引継ぎ文書の「現在地」と「次にやること」を書き直し、`ndf records handoff check <本体> --trim --history <履歴>`
+**カットポイントでは、会話が引継ぎ文書の「次にやること」と頭書きの `written_at` を書き直し、`ndf records handoff check <本体> --trim --history <履歴>`
 で形と行数を確かめてから、再開コマンドを `ndf-next` のブロックで出して応答を終える。** 引継ぎ文書の保存先・名・セクションの形・
 規則は [handoff.md](handoff.md) が SSOT である。進み具合は文書へ写さず、課題と Pull Request の URL を指す。
 
