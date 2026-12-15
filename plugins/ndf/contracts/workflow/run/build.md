@@ -4,6 +4,7 @@
 - 根に AGENTS.md か CLAUDE.md があれば、コードの書き方の決まりだけに従う
 - Issue に書かれたことだけを、最小のコードで作る
 - {rules}
+- {mvv_rule}
 - {skills_rule}
   - {skills}/problem-solving/SKILL.md: 不具合を直すとき
   - {skills}/investigation-rules/SKILL.md: 「無い」「影響しない」と結論するとき

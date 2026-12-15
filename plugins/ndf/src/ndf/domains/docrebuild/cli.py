@@ -6,20 +6,12 @@
 - `run`: 起点（リモート追跡ブランチ、無ければ手元のベースブランチ）から `HEAD` までの差分と課題の番号から組み直す文書を
   選び、`ndf worker run` を 1 回打って作業場所で組み直させ、worker の結果を確かめる。対象が 0 件なら worker を起動しない
 
-    ndf document-rebuild gate --gate <design|release> [--pr <番号>] [--material <ファイル>] [--reviewed <コミット>]
-                              [--no-doc-fix] --state-dir <保存先> --out <ファイル>
-
-- `gate`: 承認ゲートの 1 つ前に打つ（#4446）。決まった形の質問・承認資料・前に読ませた後で変わった文書の部分を読み手役に
-  読ませ、質問を止める hook が見る記録へ残す。PR の題と本文は書き換えない
-
 結果 JSON を `--out` と標準出力の最後の 1 行へ同じ形で書く。形が違えば両方とも `stopped`（invalid）に差し替える。
 """
 
 from __future__ import annotations
 
 import argparse
-import json
-import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -27,20 +19,13 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from ndf import cli, contracts, identity
-from ndf.contracts import causes, limits, result
-from ndf.core import json_files, release_config, start_point
-from ndf.adapters import github
-from ndf.adapters.git import Git
-from ndf.domains.docrebuild import drive, gate, select_decide
-from ndf.domains.records import reading
-from ndf.domains.records.pull_view import PullView
-from ndf.domains.release import forms_decide
-from ndf.testing import declared
+from ndf.contracts import causes, result
+from ndf.core import json_files, start_point
+from ndf.domains.docrebuild import drive, select_decide
 
 TOOL = cli.tool_of(__name__)
 RESULT_SCHEMA = drive.RESULT_SCHEMA
 ENTRY = result.ENTRY
-PROJECT_FILE = f"{identity.FIXED_WORDS['ndf_settings_dir']}/{declared.PROJECT_FILE}"
 
 
 @contracts.cached_reader
@@ -60,17 +45,6 @@ def _parser() -> argparse.ArgumentParser:
     r.add_argument("--kind", choices=select_decide.KINDS, action="append", required=True, help="選ぶ文書の種類（1 回以上）")
     r.add_argument("--state-dir", required=True, help="起動指示と worker の結果ファイルの保存先")
     r.add_argument("--out", required=True, help="結果 JSON を書くファイル")
-    g = sub.add_parser("gate", help="承認ゲートの前に、質問・承認資料・変わった文書を読み手役に読ませて記録する")
-    g.add_argument("--gate", required=True, choices=(gate.DESIGN, gate.RELEASE), help="承認ゲートの種類")
-    g.add_argument("--pr", type=int, help="承認する PR の番号（設計で省けば、作業場所のブランチの PR）")
-    g.add_argument("--material", help="リリースの承認資料のファイル（ndf release-steps materials の出力。--gate release だけ）")
-    g.add_argument(
-        "--reviewed",
-        help="設計の再レビューが終わったら、前の `gate` が返した `outputs.review_again.commit` を渡す。この実行では設計 PR の文書を修正せず、指摘を承認資料に載せる。",
-    )
-    g.add_argument("--no-doc-fix", action="store_true", help="文書を直させず、残った文として承認資料に書かせる")
-    g.add_argument("--state-dir", required=True, help="起動指示・承認資料の作業用のコピー・worker の結果ファイルの保存先")
-    g.add_argument("--out", required=True, help="結果 JSON を書くファイル")
     return p
 
 
@@ -99,59 +73,8 @@ def _run_args(a: argparse.Namespace) -> drive.RunArgs:
     )
 
 
-def _gate_args(a: argparse.Namespace) -> gate.GateArgs:
-    cwd = Path.cwd()
-    if a.material is not None and a.gate != gate.RELEASE:
-        raise gate.Precondition("--material は --gate release だけで受ける")
-    return gate.GateArgs(
-        a.gate, a.pr, (cwd / a.material).resolve() if a.material else None, a.reviewed, a.no_doc_fix,
-        (cwd / a.state_dir).resolve(), cwd,
-    )  # fmt: skip
-
-
-def _github_of(repo: str) -> github.GitHub:
-    return github.GitHub(repo, github.client())
-
-
-def _ci_watch(number: int, cwd: Path) -> dict[str, Any]:
-    """`ndf ci watch` を、設定の必須のチェック（`ci.required_checks`）で打つ。"""
-    project = json_files.read_json(Git(cwd).toplevel() / PROJECT_FILE)
-    ci = project.get("ci") if project is not None else None
-    required = ci.get("required_checks") if isinstance(ci, dict) else None
-    argv = [
-        str(identity.entrypoint(identity.load().root)),
-        "ci",
-        "watch",
-        "--pr",
-        str(number),
-        f"--budget={int(limits.seconds('ci.budget'))}",
-    ]
-    argv += [f"--required={r}" for r in (required if isinstance(required, list) else [])]
-    done = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, encoding="utf-8", check=False)
-    got = result.last_line(done.stdout)
-    return (
-        got if got is not None else result.stopped(TOOL, "check_failed", f"ndf ci watch の結果 JSON が無い（終了コード {done.returncode}）")
-    )
-
-
-def _pr_release_facts(hub: github.GitHub, view: PullView) -> tuple[forms_decide.ApprovalFacts, release_config.ConfigPair]:
-    """PR のマージ先と HEAD の設定を 1 回の照会で読み、HEAD の設定の承認の事実と照会の応答を返す。読めなければ `Precondition`。"""
-    try:
-        return reading.pull_release_facts(hub, view)
-    except reading.FormMissing as exc:
-        raise gate.Precondition(str(exc)) from None
-    except github.GitHubError as exc:
-        raise gate.Precondition(f"PR のマージ先と HEAD の設定を読めない: {exc}") from None
-
-
 def _act(a: argparse.Namespace) -> dict[str, Any]:
-    if a.action == "run":
-        return drive.drive(_run_args(a))
-    try:
-        args = _gate_args(a)
-    except (gate.Stop, json.JSONDecodeError) as exc:
-        return result.stopped(TOOL, "precondition", str(exc))
-    return gate.drive_gate(args, hub_of=_github_of, ci_watch=_ci_watch, facts_of=_pr_release_facts)
+    return drive.drive(_run_args(a))
 
 
 def main(argv: list[str]) -> int:

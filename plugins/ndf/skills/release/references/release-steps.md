@@ -1,10 +1,9 @@
 # リリースの手順とサブコマンド
 
-**CD の workflow があるリポジトリでは、リリースの書く操作（リリースブランチの組み立て・マージ・リリース記録・タグと
-GitHub Release）を workflow が `ndf release-steps` で打つ。** タグと GitHub Release を作るかは `release.tag`・
-`release.github_release` が決める。会話のセッションが打つのは、承認資料を組む・見せる・回答を書く 3 つと、リリースの後の
-確かめである。マージを会話のセッションが打つのは、`present`・`answer` の `outputs.merger` が `ndf_ci_merge` のときである
-（[承認からマージまでの手順](../../development-workflow/references/production-merge.md#承認からマージまでの手順)）。workflow の置き方と、会話のセッションとの分け方は [release-workflow.md](release-workflow.md) にある。
+**CD の workflow があるリポジトリでは、リリースの書く操作（リリースブランチの組み立て・タグと GitHub Release）を workflow が
+`ndf release-steps` で打つ。** タグと GitHub Release を作るかは `release.tag`・`release.github_release` が決める。
+リリースの PR の承認は GitHub のレビューか `ndf run` の承認の工程で受け、マージは GitHub の画面か `ndf ci merge` で行う
+（NDF は承認の記録を書かず、マージの前に確かめない。#5775）。workflow の置き方は [release-workflow.md](release-workflow.md) にある。
 
 この文書は 5 つを持つ。リポジトリに固有のリリースの手順（`.ndf/release.json`）の書き方・サブコマンドの読み方・
 版上げの PR の変更点・リリース記録・退避先の回収である。
@@ -34,7 +33,7 @@ workflow の `assemble`（`ndf release-steps assemble --channel production`）�
 リリースの Pull Request を作る。**会話のセッションでは手順を走らせない。**
 
 `assemble` は `guide` を読まない。リリースの Pull Request ができたら、エージェントが `docs/metrics/README.md` を読み、
-判断の要る部分だけを `release/v2.4.0` へ書き足してコミットする。書き足すと HEAD が動くため、承認資料の提示（`present`）の前に行う。
+判断の要る部分だけを `release/v2.4.0` へ書き足してコミットする。書き足すと HEAD が動くため、承認を求める前に行う。
 
 ## 段階の値
 
@@ -86,54 +85,30 @@ workflow の `assemble`（`ndf release-steps assemble --channel production`）�
 | 場 | サブコマンド | すること |
 | --- | --- | --- |
 | 会話のセッション | `materials` | ブランチを作らずに承認資料を組む（含む PR・上げるバージョン・指示書の変更・届き方） |
-| 会話のセッション | `present` | 承認資料を、提示した HEAD の SHA を添えてリリースの PR へコメントする。資料の対象のコミットが今の HEAD でなければ提示しない |
-| 会話のセッション | `answer` | 回答を証跡のコメントに書き、PR を読み直して今の HEAD への判定として届いたかを確かめる |
 | 会話のセッション | `records` | PR のリリース記録とリリース後テストの記録を読む |
 | 会話のセッション | `notes` | 版上げの PR を閉じずに、本文の変更点を含む PR の本文から組み直す |
 | 会話のセッション | `notes-check` | 本文へ書き写す文を、公開と同じ伏せ字の規則で確かめる（何も書かない） |
 | 会話のセッション | `verification-record` | リリース後テストの記録をリリース記録と同じ PR へ書く（`release-verification`） |
 | workflow | `assemble` | リリースブランチを組み立て（版上げ・変更点・設定の手順）、リリースの PR を作る |
-| workflow | `approval-check` | 証跡を読んで判定し、PR の HEAD へ commit status `ndf/release-approval` を付ける |
-| 会話のセッション | `approval-state` | `merge` と同じ承認の条件で判定する（`approval.via: review` では GitHub のレビューの承認を読む）。何も書かない |
 | 会話のセッション | `pull-checks` | 版上げの PR に含まれる各 PR の最新の CI の結果を取得し、対象の PR と検査の結果を承認資料に貼れる形で出力する |
-| workflow | `merge` | 証跡と必須のチェックの後に、ブランチ戦略の設定の `merge` の主体と方式で入れる。要ればベースブランチへ戻す PR も |
 | workflow | `record` | 本番ブランチへのマージの後に、含めた PR の各々へリリース記録を書く |
 | workflow | `publish` | 本番ブランチへ入ったコミットのバージョンで、タグと GitHub Release のうち足りないものを作る（本文は版上げの PR の変更点。`release.tag` が `null` なら何も作らない。GitHub Release は `release.github_release` が真のときだけ） |
-| 会話のセッション | `dispatch-merge` | `release.cd.merge_on: dispatch` の設定で、承認の後に CD の workflow を起動して待つ |
 
 ```bash
 ndf release-steps materials --base <ベースブランチ> --production <本番ブランチ> --channel production --out <承認資料>   # 版上げの PR では使わない（「承認資料の対象のコミットを合わせる」）
-ndf document-rebuild gate --gate release --pr <リリースの PR> --material <承認資料> --state-dir <保存先> --out <結果のファイル>   # 以後は outputs.material の資料を使う
-ndf release-steps present --pr <リリースの PR> --material <承認資料>   # 承認を得たら、結果の routes の answer に --by user を足して打つ
 ndf release-steps records --pr <リリース記録の PR>
 ndf release-steps notes --pr <版上げの PR>             # 含む PR の本文を直したときだけ（「版上げの PR の変更点」）
 ```
 
-**`answer` は承認を得てから打つ。** `--by` は回答した担い手で、利用者が `user`、MVV 判定で通したときが `mvv` である。
-**利用者の回答は `present` の routes のコマンドで打つ。** routes は提示した HEAD・資料の SHA-256・提示のコメントの ID
-（`--presentation`）・問うた時点の回答（`--after`）・ベースリポジトリを固定し、`--by user` はこれらがそろわなければ止まる。
-最新の提示と違えば書かれない（資料を差し替えて提示し直したら、新しい資料に回答を取り直す）。`mvv` の回答には
-`--material-sha256` を渡さない。管理者の迂回でマージする設定では、
-`user` の証跡だけを数える。却下は `--answer rejected` で書く。
+**承認の後に HEAD が動いたら、リリースの PR の本文を今の HEAD に合わせて直し、承認を取り直す。** 直し方は下の
+「承認資料の対象のコミットを合わせる」にある。
 
-**承認を得たリリースを再開するときは、`present` の前に今の判定を読む。** `ndf release-steps approval-state --pr <リリースの PR>` は、`merge` と
-同じ承認の条件で判定し、何も書かない（管理者の迂回でマージする場合は、MVV 判定の承認を数えない）。
-`outputs.state` が `approved` なら、`gate` と `present` を打たず、承認を取り直さずに続きへ進む。旧いバージョンで得た承認（提示に行 `提示した資料:` が無い）は、
-同じ資料を渡しても `present` が新しい形式で提示し直し、その時点で承認が数えられなくなる。
-承認者に見せる内容を差し替える必要があるときと、`approved` でないときだけ、承認資料を用意し、`gate` で確かめた資料を `present` で提示して、回答を取り直す。
-
-承認の後のマージまでの進め方と、止まったときの再開は
-[承認からマージまでの手順](../../development-workflow/references/production-merge.md#承認からマージまでの手順)にある。
-
-**承認の後に HEAD が動けば、マージされない。** `merge` は証跡を読み直し、今の HEAD が承認されていることを確かめてから入れる。
-承認の後にリリースブランチへコミットを足したら、下の手順で承認資料を作り直し、`gate`・`present` で見せ直して、承認を取り直す。
-
-workflow を置かないリポジトリ（ほかの CI・手元）では、workflow の 4 つを同じ並びで手で打つ（[release-workflow.md](release-workflow.md) の
+workflow を置かないリポジトリ（ほかの CI・手元）では、workflow の手順を同じ並びで手で打つ（[release-workflow.md](release-workflow.md) の
 「ほかの CI から呼ぶ」）。
 
 ### 承認資料の対象のコミットを合わせる
 
-**承認資料の行 `提示したコミット:` は、承認するリリースの PR の今の HEAD にする。** 違うと `gate` と `present` が止まる。
+**承認資料の行 `提示したコミット:` は、承認するリリースの PR の今の HEAD にする。**
 承認資料の用意の仕方は、リリースの PR の種類で違う。
 
 | リリースの PR | 承認資料の用意の仕方 |
@@ -205,9 +180,7 @@ workflow を置かないリポジトリ（ほかの CI・手元）では、workf
 | 伏せ字 | ブロックの中は秘密の形・非公開の参照などを置き換える。打つ環境の秘密の環境変数の値があれば、何も書かずに止まる |
 
 **変更点の質は含む PR の本文で決まる**（`pr` の Skill）。版上げのコミットは単位ごとの SHA-256 の行
-`Ndf-Notes: <単位> <バージョン> <64 桁>` を持つ。本文のブロックがこの値と違うと、`present` と `answer` は止まり、承認は数えられず、
-`publish` は Release を作らない。**ブロックを手で直さない。**
-`ndf document-rebuild gate --gate release` は、ブロックを読み手役に読ませず、直させない。
+`Ndf-Notes: <単位> <バージョン> <64 桁>` を持つ。本文のブロックがこの値と違うと、`publish` は Release を作らない。**ブロックを手で直さない。**
 
 ### 変更点を組み直す
 
@@ -219,9 +192,7 @@ ndf release-steps notes --pr <版上げの PR>
 
 - 含む PR から組んだ値がコミットの値と違えば、版上げのブランチに空のコミットを足し（contents の書き込みが要る）、本文のブロックを
   置き換える。値が同じならコミットは足さず、本文のブロックが違うときだけ書き戻す。本文も同じなら何も変えない
-- 打った後は、承認資料を本文から作り直して（「承認資料の対象のコミットを合わせる」の 4 手順）`gate`・`present` で見せ直す
-- 承認済みの HEAD から値が変わると `outputs.approval_reset` が真になり、PR に承認し直しを求めるコメントが付く。
-  人が GitHub の画面からマージする設定では、承認し直してからマージする
+- 打った後は、承認資料を本文から作り直して（「承認資料の対象のコミットを合わせる」の 4 手順）見せ直す。承認済みの HEAD から値が変われば、承認し直してからマージする
 - 含む PR の一覧と単位への振り分けは変えない。変えるときは版上げの PR を閉じて組み立て直す（ブランチの削除は人の承認を得る）
 
 ### 置き換える箇条
@@ -248,7 +219,6 @@ ndf release-steps notes --pr <版上げの PR>
 1. `chars` の大きい PR から、超えた分が収まるまで本文の `## 利用者向けの変化` と `## 移行の手順` を短くする。細かい説明は子の箇条ごと削り、利用者が行う操作は残す
 2. 組み立てを打ち直す（`notes` で超えた場合は `notes` を打ち直す）
 
-組み立ての後に承認資料が伸びて `present` が同じ上限で止まったときは、ブロックの外を縮める。
 
 ### 公開が止まったとき
 
@@ -274,7 +244,7 @@ ndf release-steps notes --pr <版上げの PR>
 3. `ndf release-steps notes-check --file <ファイル>` で当たりが無くなるまで直す（手で編集する PR の本文には伏せ字の検査がかからない）。
    CD の環境にだけある秘密の値は調べられないので、停止の出力の行番号で確かめる
 4. 秘密や非公開の情報なら、値が残るすべての場所から値を取り除く（PR とコメントそのものは消さない）。版上げの PR と
-   含む PR の本文、版上げの PR の `present` と `gate` が投稿したコメント（何度か打ったならすべて）。
+   含む PR の本文、版上げの PR へ投稿したコメント（何度か打ったならすべて）。
    - 本文とコメントは、値を取り除くように編集する。値を含む編集履歴の削除は戻せないので、消す対象の一覧を示し、
      人の承認を得てから行う
    - マージのコミットのメッセージに PR の本文を入れる設定なら、そこにも残る。履歴の書き換えと強制 push は戻せないので

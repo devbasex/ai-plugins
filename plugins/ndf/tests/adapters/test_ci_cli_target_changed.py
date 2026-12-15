@@ -32,7 +32,7 @@ def _stopped(kind: str, detail: str, sha: str = HEAD) -> dict:
     return result.stopped(ci_cli.TOOL, kind, detail, instance=sha, items=[{"kind": "pr", "number": 7}])
 
 
-STALE = "（承認ゲートから質問し直す）"
+STALE = "（待つ対象を確かめ直す）"
 
 
 @pytest.mark.parametrize(

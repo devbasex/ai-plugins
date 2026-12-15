@@ -1,11 +1,10 @@
-"""設計の検査の判定（`ndf records design check` と MVV 判定の表の確かめ。#2912 の決定 1・7）。
+"""設計の検査の判定（`ndf records design check`。#2912 の決定 1・7）。
 
 詳細設計書は名前を `design_check_decide` としたが、Markdown の解析（`ndf.adapters.markdown`）を読むため、判断のモジュールの
 規則（`decide-pure`。名前が `_decide` で終わるモジュールは `ndf.adapters` を読まない）に合わせて名前を変えた。中身は副作用の無い判定である。
 
 文書の本文から、レッドラインの番号を示さずに判断を人に任せる行（番号の無い委ね方）と、「人へ残す判断」の表の行を判定する。
-ファイル・git・GitHub を読まない。委ねる語・番号・見る範囲の定数はこの 1 か所にだけ置き、MVV 判定（`mvv_gate`）も
-`redline_rows` を呼んで同じ定数を使う。
+ファイル・git・GitHub を読まない。委ねる語・番号・見る範囲の定数はこの 1 か所にだけ置く。
 """
 
 from __future__ import annotations
@@ -121,16 +120,6 @@ def decision_rows(text: str) -> list[DecisionRow]:
             decision, number, reason = (row.cells[i] if i is not None and i < len(row.cells) else "" for i in index)
             rows.append(DecisionRow(row.line + 1, decision, numbers_in(number, negatable=False), reason))
     return rows
-
-
-def redline_rows(text: str) -> list[DecisionRow]:
-    """`decision_rows` のうち、番号の欄にレッドラインの番号を 1 つ以上持つ行（MVV 判定の表の確かめが使う）。"""
-    return [r for r in decision_rows(text) if r.numbers]
-
-
-def redline_numbers(text: str) -> tuple[str, ...]:
-    """`redline_rows` の行が持つレッドラインの番号を、出てくる順に重複なく返す。"""
-    return tuple(dict.fromkeys(n for r in redline_rows(text) for n in r.numbers))
 
 
 def _anchors(rows: Sequence[DecisionRow]) -> list[DecisionRow]:

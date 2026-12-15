@@ -14,7 +14,6 @@ from ndf import contracts
 from ndf.adapters import notify
 from ndf.contracts import internal
 from ndf.domains.gws import thumbnails
-from ndf.domains.records import mvv_checks
 
 
 def _only(root: Path, rel: str, change: Callable[[dict[str, Any]], None]) -> None:
@@ -46,7 +45,6 @@ SIZES = "schemas/io/gws.result.schema.json"
 @pytest.mark.parametrize(
     ("module", "name", "rel", "keys", "added", "want"),
     [
-        (mvv_checks, "MVV_PACES", internal.CONTEXT, ("$defs", "mvv_pace"), "later", ("fast", "auto", "later")),
         (
             thumbnails,
             "SIZES",
@@ -56,7 +54,7 @@ SIZES = "schemas/io/gws.result.schema.json"
             ("SMALL", "MEDIUM", "LARGE", "HUGE"),
         ),
     ],
-    ids=["MVV_PACES", "SIZES"],
+    ids=["SIZES"],
 )
 def test_a_value_added_to_the_schema_reaches_the_constant(tmp_path, module, name, rel, keys, added, want):
     _only(tmp_path, rel, lambda schema: _node(schema, *keys)["enum"].append(added))
@@ -79,7 +77,7 @@ def test_a_schema_is_parsed_once_for_the_constant_and_the_validator(monkeypatch)
     load = contracts.read_json
     monkeypatch.setattr(contracts, "read_json", lambda path: read.append(path) or load(path))
     contracts.use_dir(None)  # 読み手のキャッシュを捨てる
-    contracts.schema_enum(internal.CONTEXT, "/$defs/mvv_pace")
+    contracts.schema_enum(internal.CONTEXT, "/$defs/delivery/properties/kind")
     contracts.schema_errors({}, internal.CONTEXT)
     assert read == [contracts.contracts_dir() / internal.CONTEXT]
 

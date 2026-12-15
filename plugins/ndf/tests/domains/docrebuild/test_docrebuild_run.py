@@ -22,7 +22,6 @@ from ndf.contracts import causes
 from ndf.domains.crossreview import finish_decide
 from ndf.core import start_point
 from ndf.domains.docrebuild import cli, drive
-from ndf.domains.records import reading
 from ndf.domains.docrebuild.select_decide import Target
 
 HEAD = "a" * 40
@@ -756,44 +755,3 @@ def test_main_rejects_bad_arguments(capsys: pytest.CaptureFixture[str]) -> None:
 # --- 読ませた文書の記録（#4446 の Task 3。受け入れ条件 1・5） ---
 
 TWICE = [FAIL_THEN_PASS[0], {"verdict": "fail", "restatements": ["z"], "reason": "質問 2 が誤読された"}]
-
-
-@pytest.mark.parametrize(
-    ("readers", "kinds", "wanted"),
-    [
-        ([_reader(DESIGN, "pass", FAIL_THEN_PASS)], ("design",), [(1, "failed", None), (2, "passed", None)]),
-        (
-            [_reader(DESIGN, "fail", TWICE)],
-            ("design",),
-            [(1, "failed", None), (2, "remained", [{"quote": "質問 2 が誤読された", "why": ""}])],
-        ),
-        # worker 自身が読み直した実装計画は書かない
-        ([_reader(DESIGN), _reader(PLAN, "self", reason="実装計画")], ("design", "plan"), [(1, "passed", None)]),
-        # 条件 5: 読み手役を立てられなければ ok に進まず、記録も書かない
-        ([_reader(DESIGN, "not_run", reason="Tool が無い")], ("design",), "precondition"),
-    ],
-)
-def test_drive_records_each_read_document_by_its_blob(tmp_path: Path, readers: list, kinds: tuple, wanted: Any) -> None:
-    """条件 1: 読み手役が読んだ文書を、確認の id・ブランチ・パス・blob・立場・回・合否で追記し、完了の行を書く。"""
-    _write(tmp_path, DESIGN)
-    _write(tmp_path, PLAN, OMITTED_PLAN)
-    fake = FakeGit({"HEAD": HEAD, "refs/remotes/origin/main": BASE_SHA}, diff=[DESIGN, PLAN])
-    got = _run(tmp_path, fake, FakeWorker(_report(readers=readers)), kinds=kinds)
-    rows = reading.doc_rows()
-    if wanted == "precondition":
-        assert got["status"] == "stopped" and got["cause"]["kind"] == "precondition" and DESIGN in got["cause"]["detail"], got
-        assert rows == []
-        return
-    assert got["status"] == "ok", got
-    reads = [r for r in rows if r["kind"] == "read"]
-    assert [(r["round"], r["verdict"], r.get("quotes")) for r in reads] == wanted
-    assert {(r["repo"], r["branch"], r["gate"], r["pr"], r["name"], r["hash"], r["reader"]) for r in reads} == {
-        ("o/r", "design/x", None, None, DESIGN, blob_of(DESIGN), reading.ENGINEER)
-    }
-    (done,) = [r for r in rows if r["kind"] == "done"]
-    assert done["check"] == reads[0]["check"] and done["question_key"] is None and done["fingerprint"] is None
-    # 記録を書けなければ ok にしない
-    (tmp_path / "mvv-state").rename(tmp_path / "moved")
-    (tmp_path / "mvv-state").write_text("ディレクトリにできない", encoding="utf-8")
-    again = _run(tmp_path, fake, FakeWorker(_report(readers=readers)), kinds=kinds)
-    assert again["status"] == "stopped" and again["cause"]["kind"] == "precondition", again

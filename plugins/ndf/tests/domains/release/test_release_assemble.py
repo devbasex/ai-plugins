@@ -777,20 +777,18 @@ def test_4795_head_behind_the_merge_target_with_a_changed_release_stops(tmp_path
     facts = assemble.collect(work, _hub(tmp_path), _target("production", "patch"), STRATEGY)
     assert facts.before is None and facts.config_oid == _base_oid(work)
     _commit_head_setting(work, _new_delivery())
-    with pytest.raises(assemble.TrailError, match="HEAD を含まない"):
+    with pytest.raises(assemble.PullUnsettled, match="HEAD を含まない"):
         assemble.collect(work, _hub(tmp_path), _target("production", "patch"), STRATEGY)
-    assert release_cli._stopped_of(assemble.TrailError("x"))["cause"]["kind"] == "refused"
+    assert release_cli._stopped_of(assemble.PullUnsettled("x"))["cause"]["kind"] == "refused"
 
 
 def test_4795_assemble_body_fixes_the_lines_read_from_the_created_pull(tmp_path: Path) -> None:
     """版上げ PR の資料（`assemble`）: 本文は「マージ先:」「設定のバージョン:」の行を持ち、PR を作った後の照会の値で組む。"""
-    from ndf.core import release_approval
-
     work = _origin_with_change(tmp_path, test_only=False)
     hub = _hub(tmp_path)
     built = assemble.assemble(work, hub, _target("production", "patch"), STRATEGY)
     body = next(p for m, path, p in hub.requests if m == "PATCH")["body"]
-    assert release_approval.material_fixed(body) == release_approval.MaterialFixed(built.facts.head, "main", _base_oid(work))
+    assert "\n".join(materials_decide.material_lines(built.facts.head, "main", _base_oid(work))) in body
     assert hub.file_reads == ["main", "main"]  # push の前の read_base と、PR を作った後の read_pair
 
 
@@ -809,7 +807,7 @@ def test_4795_assemble_stops_before_push_when_the_release_commit_is_behind(tmp_p
         lambda root, _step, _version: write_json(root / ".ndf" / "project.json", {"version": 1, "branch_strategy": _new_delivery()}),
     )
     hub = _hub(tmp_path)
-    with pytest.raises(assemble.TrailError, match="HEAD を含まない"):
+    with pytest.raises(assemble.PullUnsettled, match="HEAD を含まない"):
         assemble.assemble(work, hub, _target("production", "patch"), STRATEGY)
     assert not [r for r in hub.requests if r[0] == "POST"]
     assert git_sandbox.sh(work, "ls-remote", "--heads", "origin", "release/v1.2.4").strip() == ""
@@ -870,7 +868,7 @@ def test_4795_materials_with_pr_rebuild_the_existing_release_pull(tmp_path: Path
     # 照会の PR の状態は前の HEAD のまま、origin の PR の HEAD だけが進むと、資料を作らずに止まる
     git_sandbox.sh(work, "push", "-q", "-f", "origin", f"{built.facts.head}:refs/pull/9/head")
     hub.pulls[9] = _fakes_pull(9, head=fixed, base="main", ref="release/v1.2.4")
-    with pytest.raises(assemble.TrailError, match="照会と取得の間に PR の HEAD が進んだ"):
+    with pytest.raises(assemble.PullUnsettled, match="照会と取得の間に PR の HEAD が進んだ"):
         assemble.collect(work, hub, dataclasses.replace(_target("production", "patch"), pr=9), STRATEGY)
 
 

@@ -50,8 +50,6 @@ RELEASE_BRANCH_DEFAULT = "release/v{version}"
 VERSION_SLOT, PLUGIN_SLOT = "{version}", "{plugin}"
 # 停止理由の区分（`contracts/facts/exit-codes.json` の id）
 PRECONDITION, UNREADABLE, VIOLATION = "precondition", "unreadable", "failed"
-# 環境の役割（`deploy_environments[].role`）のうち、承認の要否（`approval`）を省いたときに承認が必要なもの（#5465）
-APPROVED_ROLES = ("production",)
 # 環境の定義を持つキー（#5465）
 ENVIRONMENTS = "deploy_environments"
 # 早送りのマージのコミットの trailer（書く側は release の land、読む側は project の測定）
@@ -104,19 +102,6 @@ class Strategy:
     def environment_of(self, branch: str) -> Optional[tuple[int, dict]]:
         """ブランチ `branch` へのマージが反映する環境のうち、先頭の位置と 1 件。無ければ None。"""
         return next(iter(self.environments_of(branch)), None)
-
-    def merge_approval(self, branch: str) -> Optional[tuple[bool, str]]:
-        """ブランチ `branch` へのマージを承認に数えるか（承認が必要か）と、その根拠の設定の位置（JSON Pointer）。
-
-        環境の `approval` があればその値、無ければ役割が本番（`APPROVED_ROLES`）のときだけ真（検証環境へのマージは承認に数えない）。
-        `branch` に当たる環境が無ければ None（環境を定義しないリポジトリは呼び手の従来の判定のまま。#5465）。"""
-        found = self.environment_of(branch)
-        if found is None:
-            return None
-        i, env = found
-        if "approval" in env:
-            return env["approval"], f"/{ENVIRONMENTS}/{i}/approval"
-        return env["role"] in APPROVED_ROLES, f"/{ENVIRONMENTS}/{i}/role"
 
     def production_approval(self) -> Optional[bool]:
         """本番ブランチへのマージに人の承認が必要かの明示の設定。フェーズで決めるときは None（#6065）。

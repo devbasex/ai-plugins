@@ -54,8 +54,6 @@ PASSING = frozenset(facts.ids(facts.CI_OUTCOMES, outcome="passed"))
 FAILING = frozenset(facts.ids(facts.CI_OUTCOMES, outcome="failed"))
 # ランナーの割り当てを待つ状態（ランナーの待ちは呼ぶ側の待ちの予算に数えない。#2719）。待つ状態のうち実行中と結果の届いていない状態を除く
 QUEUED_STATES = frozenset(facts.ids(facts.CI_OUTCOMES, outcome="pending")) - {"in_progress", "expected"}
-# 取り消しの結論（`facts.ci_cancelled`）。承認の後のマージ（#5119）が、取り消された実行を分けるのに使う
-CANCELLED = facts.ci_cancelled()
 # ファイルを決められない testcase の理由を、理由の文に並べる件数（残りは「ほか N 件」）
 UNRESOLVED_SHOWN = 3
 # 分割ジョブの名前の末尾（`pytest (0/2)`）
@@ -816,26 +814,6 @@ def read_head_checks(github: GitHub, sha: str, required: Iterable[str], tests: S
 def watch_head(github: GitHub, sha: str, required: list[str], tests: list[str]) -> Callable[[], Reading]:
     """コミット `sha` の必須のチェックを読む関数（`Watch.reader` に渡す）。読めなければ `GitHubError`。"""
     return lambda: read_head_checks(github, sha, required, tests)
-
-
-def job_notes(hub: GitHub, run_id: int, conclusion: str) -> list[str]:
-    """実行 `run_id` のジョブのうち、結論が `conclusion` のジョブの注記をジョブの順に並べる。
-
-    ジョブを結論で絞ってから id を整数にし、その後で注記を読む（絞った外のジョブの id の形は問わない）。
-    読めなければ `GitHubError`、ジョブの id の形が違えば `KeyError`・`TypeError`・`ValueError` をそのまま上げる。"""
-    ids = [int(j["id"]) for j in hub.run_jobs(run_id) if j.get("conclusion") == conclusion]
-    return [n for job in ids for n in hub.check_annotations(job)]
-
-
-def cancelled_notes(hub: GitHub, run_id: int) -> Optional[list[str]]:
-    """取り消された実行 `run_id` のジョブのうち、結論が取り消し（`CANCELLED`）のジョブの注記。読めなければ None。
-
-    取り消した主体の判定（`release_approval.cancel_cause_of`）は呼び手が行う。`release-steps dispatch-merge` と、耐久ワークフローの
-    承認の後のマージ（#5119）が同じ集め方を使う。"""
-    try:
-        return job_notes(hub, run_id, CANCELLED)
-    except (GitHubError, KeyError, TypeError, ValueError):  # noqa: NDF401 ネットワーク: 読めない注記は主体の決まらない取り消しにする
-        return None
 
 
 # チェックの一覧が空のまま待つ上限の秒の方針（`contracts/limits/`）。プロジェクトの設定 `ci.no_checks_seconds` があればそちらを使う

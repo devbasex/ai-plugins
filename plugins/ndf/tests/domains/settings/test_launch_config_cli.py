@@ -26,7 +26,6 @@ def repo(tmp_path, monkeypatch):
     monkeypatch.chdir(root)
     monkeypatch.setattr(la, "repo_key", lambda _root: "/r")
     monkeypatch.setattr(lc, "_approver_name", lambda _root: "人")
-    monkeypatch.setattr(lc, "_reading_recordable", lambda _repo: True)
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
     for name in ("NDF_AI_CHILD", "NDF_FACTORY_RUN"):
         monkeypatch.delenv(name, raising=False)
@@ -233,11 +232,11 @@ def test_where_answers_are_not_recorded_show_gives_the_terminal_command(repo, ca
     assert not la.state_file(la.QUESTIONS).exists()
 
 
-def test_without_a_github_remote_show_gives_the_terminal_command(repo, capsys, monkeypatch):
+def test_issue_5775_without_a_github_remote_show_still_gives_the_question(repo, capsys):
+    """読み手役の確認の記録（GitHub のリモートで記録していた）が無くなったので、リモートの無い作業場所でも質問を返す。"""
     candidate = _draft(capsys)
-    monkeypatch.setattr(lc, "_reading_recordable", lambda _repo: False)  # 読み手役の確認を記録できない
     got = _run(capsys, "show", "--candidate", str(candidate), "--question", "approve")
-    assert "terminal" in got["metrics"] and not la.state_file(la.QUESTIONS).exists()
+    assert "terminal" not in got["metrics"] and any(i["kind"] == "question" for i in got["items"])
 
 
 def test_the_terminal_route_with_a_candidate_can_be_confirmed_after_the_reflection(repo, capsys, monkeypatch):

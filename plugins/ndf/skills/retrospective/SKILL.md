@@ -102,19 +102,16 @@ Pull Request と違う場所へ記録が残り得る。`gh repo view` が別の�
 | 工程 | 実際に通った工程 | 飛ばした工程と、その結果 |
 | 用語集 | `git diff <起点> <終点> -- <用語集の SSOT>`（SSOT は `.ndf/glossary.json` の `source`） | その変更で足された語・廃止された語・意味の変わった語（コンテキストごと） |
 | 承認ゲートの変更要求 | Pull Request のレビュー（`gh pr view <番号> --json reviews`）と、`ndf run` の結果の停止理由 | 設計承認ゲート・リリース承認ゲートで利用者が変更を要求した件数と、何を変更を要求したか。読めなければ件数を 0 でなく「不明」と書く |
-| MVV を見直すか | `ndf records mvv signals --base <ベースブランチ>` | 現行のバージョンのもとで、人が AI の判断を覆した回数・「判定できない」の回数。`metrics.revision_due` が改訂を提案する兆候があるか |
+| MVV を見直すか | PR の本文に残った「MVV に反する」理由と、cross-review の見送りの記録（[project-mvv.md の「改訂の兆候」](../development-workflow/references/project-mvv.md#改訂の兆候)） | MVV に反するとされた変更・指摘の件数と中身。MVV の文が実際の判断に合わなくなった兆候があるか |
 
 **用語集の変化は、その変更の起点と終点の 2 つのバージョンの用語集の SSOT を比べて取る。** 起点と終点は
 「Pull Request の番号を特定する」で決めた Pull Request の base と merge のコミットである。差分から、コンテキストごとに
 足した語・廃止した語・意味を変えた語を AI が差分から拾う。用語集の設定（`.ndf/glossary.json`）の無いプロジェクトでは
 投稿に何も載せない。
 
-**承認ゲートの変更要求は覆しと別の数である。** 覆しは直前の MVV 判定と食い違った回答だけを数え、変更要求は MVV 判定の
-有無を問わず利用者が変更を要求した 1 回を 1 件と数える。
-
-**「MVV を見直すか」は AI が `ndf records mvv signals` から決める。** その集計（件数・超えた兆候）を報告に載せ、閾値を超えた兆候が
+**「MVV を見直すか」は AI が上の材料から決める。** その件数と中身を報告に載せ、MVV の文が判断に合わなくなった兆候が
 無ければ見直さないと決め、理由を振り返りの記録の「MVV を見直すか」に書く（問わずに決める質問の扱いは [asking.md](../development-workflow/references/asking.md)）。
-閾値を超えた兆候があれば改訂の案を作り、別の質問で問わずに Pull Request で届け、承認ゲートで人が見る。
+兆候があれば改訂の案を作り、別の質問で問わずに Pull Request で届け、人がその PR を見る。
 資料の文面は `development-workflow` の `references/project-mvv.md` の「人へ示す文面のテンプレート」（経緯・前提・根拠・選択肢）に従う。
 プロジェクト MVV が無ければ、定める案を同じく Pull Request で届ける。
 
@@ -264,7 +261,7 @@ gh api "/repos/$RECORD_REPO/commits/$(git rev-parse "origin/$record_base")/pulls
 
 ## MVV を見直すか
 
-（`ndf records mvv signals` の集計: バージョン・覆し・判定できない。利用者の回答: 改訂する / しない とその理由）
+（MVV に反するとされた変更・指摘の件数と中身。改訂する / しない とその理由）
 
 ## 次に変えること
 

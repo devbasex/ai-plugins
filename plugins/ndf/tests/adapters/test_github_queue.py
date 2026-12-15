@@ -9,8 +9,7 @@ import httpx
 import pytest
 from githubkit.exception import GraphQLFailed
 
-from ndf import ci_queue
-from ndf.adapters import github, github_merge, github_queue, http
+from ndf.adapters import github, github_merge, github_queue
 from ndf.adapters.github import GitHubError, MergeExpect, MergeOutcome, Pull
 
 REPO = "o/r"
@@ -204,21 +203,6 @@ def test_verify_queries_have_balanced_single_braces(query: str) -> None:
         depth += {"{": 1, "}": -1}.get(ch, 0)
         assert depth >= 0
     assert depth == 0
-
-
-@pytest.mark.parametrize(
-    ("base_url", "answer", "want"),
-    [
-        ("https://api.github.com/", (200, {"components": [{"name": "Actions", "status": "major_outage"}]}), "major_outage"),
-        ("https://api.github.com/", (0, None), None),
-        ("https://ghe.example.invalid/api/v3/", (200, {"components": [{"name": "Actions", "status": "operational"}]}), None),
-    ],
-)
-def test_actions_status_reads_only_github_com(monkeypatch, base_url, answer, want) -> None:
-    asked: list[str] = []
-    monkeypatch.setattr(http, "request_json", lambda method, url, headers, timeout, options=None: asked.append(url) or answer)
-    assert ci_queue.actions_status(base_url) == want
-    assert asked == ([ci_queue.STATUS_URL] if "api.github.com" in base_url else [])
 
 
 def test_the_send_guard_stops_a_send_to_a_moved_base() -> None:

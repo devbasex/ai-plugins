@@ -18,7 +18,6 @@ from ndf.core import issue_body
 from ndf.domains.release import (
     acceptance_ensure,
     acceptance_record,
-    approval_decide,
     record,
     record_decide,
     record_unversioned,
@@ -26,10 +25,8 @@ from ndf.domains.release import (
 from ndf.domains.release import cli as release_cli
 from ndf.domains.release.acceptance_record_decide import AcceptanceError
 
-from ._fakes import HEAD, FakeHub, merged_node, pull, section
+from ._fakes import FakeHub, merged_node, pull, section
 from .test_acceptance_record import CR1, CR2, CR3, COMMITS, MERGE, RELEASE, RUN, VERSION, _commit, _table
-from .test_release_cd import _hub as cd_hub
-from .test_release_cd import _lander, _shown, _user
 
 TICKET_7 = "## 受け入れ条件の確認\n\n" + _table(
     "issues/7/requirements.md", f"| 1 | マージ前 | test_a | `{CR1}` |", f"| 2 | マージ前 | test_b | `{CR2}` |"
@@ -170,27 +167,6 @@ def test_unversioned_result_lists_the_command_of_the_put_off_record(world, monke
     assert "next" not in out
     assert [i["number"] for i in out["items"] if i.get("acceptance_deferred")] == [11]
     assert out["items"][0]["acceptance_command"]["argv"][7:9] == ["--commit", MERGE]
-
-
-def test_the_approved_merge_finishes_and_names_the_put_off_unit(world, monkeypatch, tmp_path) -> None:
-    without_key(monkeypatch)
-    hub = cd_hub([_shown(), _user()])
-    hub.responses[("POST", "/repos/o/r/pulls")] = {"number": 8}
-    rec = record_decide.Record(VERSION, 7, (11,))
-    from ndf.domains.release.acceptance_record_decide import Deferred
-
-    sources = []
-
-    def write(hub: Any, number: int, production: str, source: Any, formats: Any, sha: Any) -> Any:
-        sources.append(source)
-        return (rec, [record.Written(11, record.WRITTEN)], [Deferred(11, VERSION, None, MERGE, 7, (11,))])
-
-    monkeypatch.setattr(record, "write", write)
-    lander = _lander(hub, approval=2, output=tmp_path / "out", run=(42, "u"), source=acceptance_ensure.issue_source_of(world.main, hub))
-    done = lander.land(7)
-    assert done.merged and done.kind is None and sources[0].defer
-    assert f"#11 の値 {VERSION}" in done.detail and acceptance_ensure.DEFERRED_NOTE in done.detail
-    assert len(approval_decide.merge_done_candidates(hub.comments(7), 7, HEAD, 2)) == 1
 
 
 # --- 読む側（会話） ---

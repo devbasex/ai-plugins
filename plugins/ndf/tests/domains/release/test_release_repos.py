@@ -20,7 +20,7 @@ import pytest
 
 from ndf.contracts import result
 from ndf.core.branch_strategy import Strategy
-from ndf.domains.release import assemble, names_decide, notes_decide, record, record_decide, trail
+from ndf.domains.release import assemble, names_decide, notes_decide, record, record_decide
 from ndf.adapters import git as git_mod
 from ndf.domains.release import cli as release_cli
 from ndf.domains.release import units as units_mod
@@ -497,32 +497,14 @@ def test_assemble_runs_steps_from_the_release_settings_and_writes_no_changelog(t
 @pytest.mark.parametrize(
     "outputs",
     [
-        {"writer": "answer"},
-        {"head": "a" * 40, "state": "approved", "writer": "answer"},
-        {"state": "approved", "head": "b" * 40},
-        {"records": True, "production_sha": "c" * 40, "admin": False, "sync_pr": 12, "admin_record": "https://example.test/c"},
         {"product_version": "11.0.1", "included": [3798, 3800]},
         {"release": None, "verifications": []},
         {"action": "fast-forward"},
     ],
 )
 def test_release_steps_outputs_fit_the_result_contract(outputs: dict) -> None:
-    # 11.0.0 の release-steps は、コントラクトに無い outputs のキーで結果を出せず終了コード 2 になった（approval-check の state を
-    # workflow が読めず、証跡を書いてもマージへ進まない）
+    # 11.0.0 の release-steps は、コントラクトに無い outputs のキーで結果を出せず終了コード 2 になった
     assert result.errors(result.result("release-steps", result.OK, "x", outputs=outputs)) == []
-
-
-def test_present_routes_fit_the_result_contract() -> None:
-    # 11.0.1 の present は ask に "--by" を渡し、結果の形の誤りで終了コード 2 になった（#3804）
-    got = result.result(
-        "release-steps",
-        result.GATE,
-        "x",
-        routes=release_cli.present_routes("o/r", 3803, trail.Shown("a" * 40, "b" * 64, 5, 0)),
-        outputs={"head": "a" * 40},
-    )
-    assert result.errors(got) == []
-    assert all(route["ask"] == ["by"] for route in got["routes"].values())
 
 
 # 版上げの PR の探し方（`record.bump_pull`。#4882）: 公開するコミットと、出した単位とバージョン

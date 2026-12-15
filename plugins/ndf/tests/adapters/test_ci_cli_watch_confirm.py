@@ -113,7 +113,7 @@ def test_a_head_moved_after_the_checks_passed_is_approval_stale_with_the_wait_me
     assert ci_cli.main(_argv("--head", HEAD)) == causes.exit_code("approval_stale")
     out = last_result(capsys.readouterr().out)
     assert out["status"] == "stopped" and out["cause"]["kind"] == "approval_stale"
-    assert out["cause"]["detail"] == f"#7 の HEAD {OTHER[:12]} が待つ HEAD {HEAD[:12]} と違う（承認ゲートから質問し直す）"
+    assert out["cause"]["detail"] == f"#7 の HEAD {OTHER[:12]} が待つ HEAD {HEAD[:12]} と違う（待つ対象を確かめ直す）"
     assert out["cause"]["instance"] == OTHER and out["items"] == [{"kind": "pr", "number": 7}]
     assert out["metrics"] == {"rounds": 1, "elapsed": 0.0, "queued_for": 0.0}
     assert _pull_reads(paths) == 2

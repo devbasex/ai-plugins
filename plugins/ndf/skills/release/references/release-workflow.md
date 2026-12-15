@@ -1,8 +1,9 @@
 # リリースを利用者のリポジトリから起動する
 
-NDF（ndf-next）の workflow を置くリポジトリでは、リリースの書く操作（リリースブランチの組み立て・マージ・タグ）を利用者の
-リポジトリの GitHub Actions の workflow が行う。会話のセッションは承認資料を組んで見せ、回答を書き、設定によっては
-workflow を起動する。タグと GitHub Release を作るかは `release.tag`・`release.github_release` が決める。
+NDF（ndf-next）の workflow を置くリポジトリでは、リリースの書く操作（リリースブランチの組み立て・タグ）を利用者の
+リポジトリの GitHub Actions の workflow が行う。リリースの PR の承認は GitHub のレビューか `ndf run` の承認の工程で受け、
+マージは GitHub の画面か `ndf ci merge` で行う（workflow はマージしない。#5775）。タグと GitHub Release を作るかは
+`release.tag`・`release.github_release` が決める。
 
 ## 例: Web サービスのリポジトリで 1.2.3 を出す
 
@@ -24,22 +25,9 @@ workflow を起動する。タグと GitHub Release を作るかは `release.tag
 2. 会話のセッションで承認資料を組む: `ndf release-steps materials --base dev --production prod --channel production --out materials.md`
 3. Actions の画面か `gh workflow run ndf-release.yml -f step=assemble` で組み立てる。`release/v1.2.3` のブランチと `prod` 宛ての
    リリースの PR ができ、`package.json` の `version` が 1.2.3 になる
-4. 承認の後にマージする。起動のしかたは `release.cd.merge_on` で決まる（下の表）。この例は書いていないので、
-   `gh workflow run ndf-release.yml -f step=merge -f pr=<リリースの PR の番号>` を打つ
+4. リリースの PR の承認を受けてから、GitHub の画面か `ndf ci merge --pr <リリースの PR の番号>` でマージする
 5. `prod` への push でテンプレートが `publish` を流す。この例は `tag` が `v{version}`・`github_release` が真なので、
    タグ `v1.2.3` と GitHub Release を作る（`tag` が `null` ならどちらも作らない）
-
-| `release.cd.merge_on` | 承認の後の起動 |
-| --- | --- |
-| `approval_comment` | 承認の証跡のコメントで workflow が起動する形。会話のセッションは何も打たない。workflow に `issue_comment` で起動する定義を持つリポジトリだけが書く |
-| `dispatch` | 会話のセッションが `answer` の結果の `next`（`ndf release-steps dispatch-merge`）を打つ。テンプレートの `approval` の入力で、その承認だけをマージする |
-| 書かない | 会話のセッションが `gh workflow run <workflow> -f step=merge -f pr=<番号>` を打つ（更新の前のテンプレートでも動く） |
-
-**写し済みのテンプレートを `dispatch` へ移すときは、次の順に行う。** 逆にすると、1 が済むまで `dispatch-merge` の起動が拒まれる。
-
-1. `.github/workflows/ndf-release.yml` を今のテンプレートで置き換える（`approval`・`dispatch` の入力、`run-name`、ジョブの
-   `actions: read`、`NDF_TAG`）
-2. `.ndf/project.json` の `release.cd` に `merge_on: dispatch` を書く
 
 ### 入力 prs が無い写し
 
@@ -51,40 +39,9 @@ workflow を起動する。タグと GitHub Release を作るかは `release.tag
 1. 写しの `workflow_dispatch` に入力 `prs` を、ジョブの `with` に `prs` を足す（今のテンプレートと同じ定義）
 2. `uses:` の `@` の後と `with.ndf_ref` の両方を、再利用可能なワークフローが `prs` を受けるバージョンの NDF の同じタグに書き換える。
    古いタグのまま `with.prs` を足すと、呼び出し先に無い入力を渡すことになる。GitHub Actions はその workflow を無効と判定し、
-   組み立て・マージ・公開のどれも動かなくなる
+   組み立て・公開のどちらも動かなくなる
 3. ファイル全体をテンプレートで置き換える場合は、写しに書いてあった本番ブランチの名前（`on.push.branches`）と秘密の名前を
    引き継ぐ（「テンプレートの置き方」の表）
-
-### 入力 dispatch が無い写し
-
-**入力 `dispatch` が無い写しは、その workflow に入力 `dispatch` と `run-name` の 2 か所だけを足す。** 起動の条件（`on:`）、
-ジョブ、`.ndf/project.json` の `release.cd.merge_on` は変えない。まとめたリリースでは、承認の後に NDF がマージの CD を起動する。
-NDF は起動ごとに識別子を入力 `dispatch` で渡し、実行の名前（`run-name`）に載った PR の番号と識別子で、その起動の実行を見分ける。
-入力が無い写しでは実行を見分けられないので、NDF は承認を求める前にリリースを止め、この手順を案内する。
-
-足す先は、`.ndf/project.json` の `release.cd.workflow` が指す本番ブランチの workflow である。
-
-1. `on.workflow_dispatch.inputs` に次の入力を足す。値は実行の名前にだけ使い、ジョブへは渡さない
-
-   ```yaml
-         dispatch:
-           description: NDF が起動ごとに渡す識別子（実行の名前にだけ使う）
-           required: false
-           default: ""
-   ```
-
-2. ファイルの先頭の階層に `run-name` を置く。`step` が `merge` の実行の名前を、次の形にする。写しに入力 `approval` が無ければ、
-   `approval={1}` を `approval=` に変え、`inputs.approval` を引数から消して番号を詰める。それ以外の実行の名前は `||` の後ろの値に
-   なるので、写しの元の名前を残すときはそこへ書く
-
-   ```yaml
-   run-name: ${{ inputs.step == 'merge' && format('ndf merge pr={0} approval={1} dispatch={2}', inputs.pr, inputs.approval, inputs.dispatch) || 'ndf release' }}
-   ```
-
-3. 本番へ入っていない PR をまとめるリリースで、写しに入力 `prs` も無い場合は、上の「入力 prs が無い写し」の手順で `prs` も足す。
-   止まっているリリースの知らせには、足りない入力がすべて載っている
-4. 必要な変更をすべて本番ブランチへ入れてから、止まっているリリースの知らせを閉じる。`dispatch` だけを足す場合、`uses:` の参照の
-   NDF のタグは上げなくてよい（入力 `dispatch` は再利用可能なワークフローへ渡さない）
 
 ## テンプレートの置き方
 
@@ -102,13 +59,10 @@ NDF は起動ごとに識別子を入力 `dispatch` で渡し、実行の名前�
 
 | 入力 | 使うステップ | 意味 |
 | --- | --- | --- |
-| `step` | すべて | `assemble`・`merge`・`publish` |
+| `step` | すべて | `assemble`・`publish` |
 | `channel`・`level` | `assemble` | チャネル（`production`・`dev`）と上げる幅（`patch`・`minor`・`major`） |
 | `units` | `assemble` | `release_branch` の設定で集めるスプリントブランチ（空白か改行の区切り） |
 | `prs` | `assemble` | 本番ブランチの最新コミットを起点に、一時の作業場所へマージするスプリントの PR（`<番号>@<HEAD の SHA>` を空白か改行で区切る）。本番ブランチそのものは変えず、組み立てでは承認用のリリースの PR を作る。空ならマージせずに組む。使える構成は表の後の段落にある |
-| `pr` | `merge` | マージするリリースの PR の番号 |
-| `approval` | `merge` | この承認でだけマージする承認のコメントの ID（`dispatch-merge` が渡す） |
-| `dispatch` | `merge` | 起動の記録のコメントの ID（実行の名前にだけ使う。`dispatch-merge` が渡す） |
 
 **`prs` を使えるのは、本番ブランチの先頭を起点に版上げの PR を作る構成（組み立ての範囲の種類 `trunk`）だけである。**
 ほかの構成では、`prs` に PR が 1 つでもあると、マージ済みの PR だけでも組み立てが止まる。構成ごとに、`prs` の代わりに
@@ -130,7 +84,6 @@ NDF は起動ごとに識別子を入力 `dispatch` で渡し、実行の名前�
 | ステップ | 権限 |
 | --- | --- |
 | `assemble` | `contents: write`（リリースブランチを送る）・`pull-requests: write`（リリースの PR）・`checks: read`・`statuses: read` |
-| `merge` | `contents: write`・`pull-requests: write`・`checks: read`・`statuses: write`（承認の判定を書く）・`actions: read`（前の実行の記録を読む） |
 | `publish` | `contents: write`（`release.tag`・`release.github_release` が決めるタグと GitHub Release）・`pull-requests: read`（版上げの PR の本文の変更点と、保存先 `tag` で公開するバージョンを読む） |
 
 `release_token` を渡さず `github.token` で `assemble` を流すときは、リポジトリの Settings → Actions → General の
@@ -151,134 +104,21 @@ Workflow permissions で **Allow GitHub Actions to create and approve pull reque
 ```
 
 - 名前はリポジトリの決まりで決めてよい（組織の秘密を使うなら組織の名前の規則に合わせる）
-- 渡すトークンは、リポジトリに write 以上の権限を持つ利用者に紐づくもの（その利用者の Fine-grained token など）にする。
-  `assemble` と `merge` を同じ `release_token` で通すため、`merge` が本番ブランチへ入れる前に確かめる書き手（write 以上の
-  権限を持つ利用者）に当たらない GitHub App のインストールトークンは使えない
+- 渡すトークンは、リポジトリに write 以上の権限を持つ利用者に紐づくもの（その利用者の Fine-grained token など）にする
 - 渡さないと、`assemble`・`publish` は `github.token` で動く。`github.token` が作ったリリースの PR の CI は承認待ちで止まり、
   実行の記録に警告が出る。リポジトリに書き込み権限のある人が、PR の画面の **Approve workflows to run** で起動する
 - タグの push や GitHub Release の作成で別のワークフロー（デプロイ・ストアへの提出など）を起動する構成では、`publish` にも
   `release_token` を渡す。`github.token` が作ったタグと GitHub Release のイベントは、新しいワークフローの実行を作らない
   （`workflow_dispatch` と `repository_dispatch` を除く。[GitHub の説明](https://docs.github.com/en/actions/concepts/security/github_token#when-github_token-triggers-workflow-runs)）。
   渡さないと、タグと Release だけが作られて後のデプロイが起動しない
-- `merge` は秘密が無いと本番ブランチへ入れる前に止まる。`github.token` が書いたリリース記録は、読む側が信用しないためである
 - `assemble` が流す `.ndf/release.json` の手順へは、このトークンを渡さない（環境から消し、作業場所の `.git/config` にも残さない）
-
-## `direct` と `strict` の承認の後のマージ
-
-このセクションは、`merge.method` が `direct` か `strict` で、承認した本番ブランチ宛ての PR を会話のセッションの
-`ndf ci merge --approved-config` がマージする設定（`outputs.merger` が `ndf_ci_merge`）に当たる。`merge-queue` は
-下の「merge queue でのマージ」を読む。
-
-**`release-steps answer` が返した `ndf ci merge` を、引数を変えずに実行する。** 本番ブランチにブランチ保護かルールセットがあっても、
-NDF が通常のマージの要求を送る。GitHub の画面での手のマージ、保護の解除、管理者の迂回は使わない。保護もルールセットも無い
-`strict` は早送りで入れ、下の値は返らない。
-
-NDF は送る直前に、承認した条件と本番ブランチの保護（必須チェック・必須レビュー・下書きとマージの状態）を確かめ、満たしたと
-確かめられなければ送らない。最後の確かめからマージの確定までに起きた変更は、送る前には防げない。
-
-マージの後に NDF が突き合わせるのは、マージ先、設定、承認の取り消し、`strict` での本番ブランチの先頭の 4 つだけである。違いは下の
-「マージの後に知らせる値」の `outputs` に載るので、利用者へ知らせる。必須チェック、必須レビュー、保護の規則が最後の確かめの後に
-変わっても、マージの後の突き合わせでは検出しない。`outputs` に違いが無くても、これらをマージの確定の時点で満たしていたとは報告しない。
-
-### 送らずに止まったとき
-
-どの場合も、結果の理由の文を利用者へ伝える。
-
-| 結果 | 主な場面 | 次にすること |
-| --- | --- | --- |
-| `approval_stale` | 承認の後に HEAD・マージ先・設定・回答・マージする主体が変わった。`strict` で本番ブランチが進んだ。確かめる間に PR かマージ先が動いた | 資料を作り直して承認を取り直す。`strict` で PR が本番ブランチの最新を含まなければ、先に PR のブランチを最新化する |
-| 承認待ち（終了コード 10） | 数える承認が無い | `release-steps present` から承認を取る |
-| `refused` | `merge.method` と GitHub の規則が食い違う。PR が最新を含まない。NDF が満たしたと確かめられない規則やレビューの条件がある。マージ先に merge queue がある | 理由の文の直し方に従う。同じコマンドを実行し直すだけでは進まない。PR か設定を変えたら承認を取り直す |
-| `not_ci` | 必須チェックが失敗・実行中・未報告・期限切れ。承認が足りない・変更の要求がある。下書き | 満たしてから同じコマンドを実行する |
-| `base_conflict` | マージ先と競合している | 競合を解き、承認を取り直す |
-| `unknown` | GitHub が計算中。規則や PR の値を読めない。送信の記録を書けない | 時間を置いて同じコマンドを実行する。同じ理由が続けば、理由の原因を直す |
-
-### マージの後に知らせる値
-
-**`ok` の `outputs` に次のキーが載ったら、値と意味を利用者へ知らせる。** 違いの無い項目は載らない。マージは済んでいる。
-取り消し（revert）は本番を変える操作なので、利用者の指示なしに行わない。
-
-| `outputs` のキー | 意味 |
-| --- | --- |
-| `base_drift` | マージされた先が承認したマージ先と違う（`drift`）か、確かめられない（`unknown`） |
-| `config_drift` | マージ直前の設定が承認時と違う（`drift`）か、確かめられない（`unknown`） |
-| `approval_revoked` | マージより前に承認が取り消されていた（`true`）か、確かめられない（`unknown`） |
-| `stale_base` | `strict` で、マージ直前の本番ブランチの最新を PR が含んでいなかった（`true`）か、確かめられない（`unknown`） |
-| `later_confirmed` | 最初の記録の後に違いが確かめられた（たとえば承認の取り消し）。上の 4 つの違いと同じく知らせる |
-| `check_unsaved` | この実行の記録を PR に書けなかった（GitHub が拒んだ場合と、NDF が記録を送らなかった場合がある。どちらかは応答で確かめられたときだけ書く）。`later_confirmed` の違いを知らせたうえで、その違いは記録に保存されておらず、実行し直しても返らないことがあると知らせる |
-| `check_save_unconfirmed` | この実行の記録を保存できたかを確かめられなかった。`later_confirmed` の違いを知らせたうえでそのことを知らせる。保存されなかったとは書かない |
-| `record_edited` | 監査の記録が編集されたので、最初に返した結果と違う場合がある |
-| `later_unconfirmed` | 後から保存された監査の記録の一部を確かめられず、後から確かめた違い（`later_confirmed`）とマージの主体の確認が欠けている場合がある |
-
-`pending` の応答に `check_unsaved` か `check_save_unconfirmed` があり `later_confirmed` が無いときは、この実行がマージした事実の記録を
-保存できなかった（確かめられなかった）ことを知らせる。
-
-### 値が `pending` のとき
-
-マージは済んだが、監査の結果は未確定である。未確定であることを知らせ、`provisional` の値は未確定の値として示す。**実行し直す前に
-`pending_cause` を見る。** 監査の記録を書けなかった（`write_failed`）ときは、原因が残る間は実行し直しても同じ結果になるので、
-実行し直さない。`write_failed` には、GitHub が書き込みを拒んだ場合と、公開範囲の検査や秘密の値の検査のために NDF が記録を
-送らなかった場合の両方が含まれる。
-
-| `pending_cause` | 実行し直すか | 知らせること |
-| --- | --- | --- |
-| `write_failed` | 実行し直さずに報告を終える。利用者が原因を取り除いたと伝えたら、同じコマンドを 1 回実行する | 監査の記録を PR に保存できなかった。GitHub が拒んだとは書かない。応答の理由の文で GitHub の拒否と、その理由（権限・PR のロック・API の利用上限など）を確認できたときだけ、それを書き、対応を案内する。確認できなければ、誰が拒んだかも原因も推測して書かない。原因を取り除いて同じコマンドを実行すると、記録を保存して確認できれば確定した値が返る |
-| `save_unconfirmed` | 同じコマンドを実行し直す | 記録を保存できたかを確かめられなかった。保存されているかもしれないので、保存できなかったとは書かず、書き込み権限の確認も案内しない。実行し直すと PR の記録を探し、同じ承認とマージのコミットの、実行アカウントが書いた未編集の記録があれば確定した値を返す。無ければ再び `pending` になることがある |
-| `unverified` | 時間を置いて同じコマンドを実行し直す | PR の監査の記録が編集されていないことを確かめられなかった。書き込み権限の案内はしない。実行し直すと、確定した値が返ることがある |
-| 無し | 同じコマンドを実行し直す | 原因や直し方を推測して書かない |
-
-**実行し直すのは 1 回の報告につき 2 回までとする。** 2 回目も `pending` なら、それ以上実行せずに未確定のまま報告を終える。実行し直した
-結果の `pending_cause` が `write_failed` に変わったら、その時点で実行し直すのをやめる。報告を終えるときは、監査が未確定である
-ことと `provisional` の値に加えて、最後の応答の `pending_cause` の行の「知らせること」を知らせる。
-
-確定した値として扱ってよいのは、`pending` でない応答だけである。実行し直した結果は、PR の記録を見つけるか、判定し直した値を記録に
-保存できたときに確定した値を返す。記録の書き込みに失敗した場合や画面の操作でマージされた場合は、保存された記録が無いことがある。
-そのときに実行し直すと、その時点の情報で判定し直す（NDF の送信の記録も無い PR は、突き合わせずに `ok` を返す）。記録のコメントを
-消すと実行し直した結果が変わりうるが、削除は検知できない。
-
-## merge queue でのマージ
-
-このセクションは、`merge.method` が `merge-queue` で、承認した PR を会話のセッションの `ndf ci merge --approved-config` が
-キューへ入れる設定のリポジトリに当たる。CD の workflow がマージする設定と、人がマージする設定（`merge.actor: human`）は対象外である。
-
-**承認した PR は、NDF のコマンドだけで出せる。** `release-steps answer` が返した `ndf ci merge` を打つと、NDF がキューへ入れる前・
-入れた後・待つ間に承認と設定のバージョンを照らす（結果の `outputs.queue_check` は `self`）。キューの中に置く検査は使わない。
-
-この設定で `--approved-config` を受けた `ndf ci merge` が `refused` で止まるのは、`--presentation` と `--approval` がそろわないとき、
-マージ先の規則か設定を読めないとき、merge queue が無いときなどである。
-
-### NDF だけで照らす経路の結果
-
-先に並ぶ PR が `.ndf/project.json` を変えうる間は、入れずに待つ。待つ上限は `ci_budget`（既定 3,600 秒）で長くなりうるので、
-`ndf ci merge` は背景で起動して完了の通知を受ける。
-
-| 結果 | 次にすること |
-| --- | --- |
-| `ci_pending`（キューへ入れる前に待つ上限に当たった） | PR はキューの外で、承認は有効のまま。先に並ぶ PR がキューを出てから、`next` のコマンドを打つ |
-| `ci_pending`（キューへ入れた後、検査が待つ上限までに終わらなかった）で、`next` に `--requeue` 付きのコマンドがある | PR の項目はもうキューに無く、再投入の回数が残っている。取り外しの結果（`outputs.dequeue`）が `removed` なら NDF が外し、`not_queued` なら外す時点ですでにキューに無かった。`next` のコマンドを打って入れ直す |
-| 同じ期限切れで、`outputs.dequeue` が `merged` | 外す前に PR がマージされた。PR はもうキューに無い。マージの結果を確かめ、利用者に知らせる |
-| 同じ期限切れで、`outputs.dequeue` が `superseded` | キューの項目は別の承認に結び付いているので、NDF は外していない。今の承認と、キューに PR が残っているかを確かめる |
-| 同じ期限切れで、`outputs.dequeue` が `failed` か、`outputs.dequeue` が無い（承認と結び付いた項目が無いので、NDF は外す要求を送っていない） | PR はキューに残り得て、承認を確かめないままマージされ得る。キューの画面で PR の状態を確かめ、外すなら GitHub で外す |
-| `ci_pending` で `next` が無く、理由が先行 PR を避けた入れ直しの上限（NDF が自分の PR を 3 回外した） | 先に並ぶ PR がキューを出てから、同じコマンドを打つ |
-| `ci_pending` で `next` が無く、理由が再投入の上限（NDF 以外の理由で外れた PR の入れ直しと、検査の期限切れでキューから無くなった PR の入れ直しの両方を数える） | 外れた理由を確かめて、承認を取り直す |
-| `approval_stale`（承認の後に設定が変わった・承認が取り消された） | 承認を取り直す |
-| `transient`（GitHub の読み書きの失敗） | `next` のコマンドを打つ（無ければ結果の文の理由を直す）。PR がキューに残っているかは結果の文にある |
-
-マージの後の読み取りで次の値が返ったら、利用者に知らせる。先頭へ入れる指定（`jump`）で入った PR や、確認の直後に入ってすぐ
-マージされた PR などは、NDF の読み直しでは止められないためである。
-
-| `outputs` のキー | 意味 |
-| --- | --- |
-| `config_drift` | マージ直前の設定が承認時と違う（`drift`）か、確かめられない（`unknown`） |
-| `approval_revoked` | マージより前に承認が取り消されていた（`true`）か、確かめられない（`unknown`） |
-| `entry_unbound` | マージされた項目に承認の結び付けが無い |
 
 ## 会話のセッションとの分け方
 
 | 場 | 持つサブコマンド |
 | --- | --- |
-| 会話のセッション | `materials`（承認資料を組む）・`present`（承認資料を見せる）・`answer`（回答を書く）・`notes`（変更点を組み直す）・`dispatch-merge`（`merge_on: dispatch` の設定） |
-| workflow | `assemble`・`merge`（と `record`）・`publish` |
+| 会話のセッション | `materials`（リリースの PR の本文を組む）・`notes`（変更点を組み直す）・`record`（マージの後のリリース記録） |
+| workflow | `assemble`・`publish` |
 
 ## ほかの CI から呼ぶ
 
@@ -286,7 +126,7 @@ GitHub Actions 以外の CI のテンプレートは無い。同じ並びのサ�
 
 ```bash
 ndf release-steps assemble --root . --channel production --level patch --base dev --production prod
-ndf release-steps merge --root . --pr <リリースの PR の番号> --budget 3600
+ndf ci merge --pr <リリースの PR の番号> --required <必須のチェック>   # リリースの PR の承認を受けてから
 ndf release-steps record --root . --pr <リリースの PR の番号> --production prod --production-sha <本番へ入れたコミット>
 ndf release-steps publish --root . --revision <本番ブランチへ入ったコミット>   # release.tag が null の設定では打たない
 ```

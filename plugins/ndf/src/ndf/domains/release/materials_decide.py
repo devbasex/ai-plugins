@@ -8,8 +8,7 @@
   読まない（#2601）。その後に、単位の振り分けの 3 行と、単位ごとの `### <単位> <バージョン>` と変更点のブロック（含む PR の本文から
   組んだもの。`notes_decide`）を出す。ブロックは組んだものだけで、組まなかった材料（バージョンを上げない設定など）では出さない（#4882）
 - 「指示書と設定の変化」は指示書と `.ndf/` の下の変化を並べる（設定の変更を人が見られる。#3110）
-- 対象のコミットの行に並べて「マージ先:」「設定のバージョン:」の行を書く（`release_approval.material_lines`。#4795）。読み手役の確かめと
-  提示は、この 3 行を今の値と照らす
+- 対象のコミットの行に並べて「マージ先:」「設定のバージョン:」の行を書く（`material_lines`。#4795）
 - 「届き方」は承認の質問と同じ操作（`forms_decide.reach_line`。#4795）と、設定の届け先（`release.deliveries`）のうち
   そのチャネルの行（ストアの提出・業務文書の提出先など）を出す。バージョンを持たない保存先（`none`）では
   「バージョン」のセクションを出さない（#3615）
@@ -20,8 +19,16 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import NamedTuple, Optional
 
-from ndf.core import release_approval
 from ndf.domains.release import changes_decide, checks_decide, forms_decide, notes_decide, version_decide
+
+
+# 資料の、対象のコミット・マージ先・設定のバージョンの行の頭
+HEAD_LINE, BASE_LINE, CONFIG_LINE = "提示したコミット:", "マージ先:", "設定のバージョン:"
+
+
+def material_lines(head: str, base: str, config: str) -> list[str]:
+    """資料の、対象のコミット・マージ先・設定のバージョンの 3 行。"""
+    return [f"{HEAD_LINE} `{head}`", f"{BASE_LINE} `{base}`", f"{CONFIG_LINE} `{config}`"]
 
 
 class PullFact(NamedTuple):
@@ -140,7 +147,7 @@ def render(facts: Facts) -> str:
     lines = [
         f"# リリースの承認資料（{facts.channel}）",
         "",
-        *release_approval.material_lines(facts.head, facts.base, facts.config_oid),
+        *material_lines(facts.head, facts.base, facts.config_oid),
         "",
         "## 届き方",
         forms_decide.reach_line(facts.approval),

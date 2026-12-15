@@ -1,6 +1,6 @@
 """マージの進め方（`merge.method`）を GitHub の規則と照らし、規則の無い `strict` を早送りで入れる（#4795）。
 
-`ndf ci merge`（`ci_cli`）と `release-steps merge`（`domains/release/land.py`）が同じ規則と同じ早送りを使う。
+`ndf ci merge`（`ci_cli`）が使う。
 進め方を GitHub の規則が受けないときは、マージの要求を送る前に止める。`--method`（`merge.commit`）は方式を守るだけで、
 キューを経るか・最新のマージを求めるかは守れないためである。
 
@@ -16,15 +16,11 @@ from __future__ import annotations
 
 from typing import Optional
 
-from ndf import contracts
 from ndf.adapters.github import GitHub, MergeOutcome, Pull, text_of
 from ndf.adapters.github_rules import MethodFacts
 from ndf.adapters.publish import Publisher
 
 DIRECT, STRICT, QUEUE = "direct", "strict", "merge-queue"
-# `merge-queue` の承認と設定を NDF だけで照らす経路（#5099）。追加の記録の「経路:」の値と結果の `outputs.queue_check` の値で、
-# 結果のスキーマの `enum` から読む。組織のルールセットに置くキューの検査で照らす経路（`checked`）は、利用者がいないので取り除いた（#5664）
-(SELF,) = contracts.schema_enum(contracts.schema_path("result"), "/$defs/outputs/properties/queue_check")
 # 早送りの `merge.commit` の値（`rebase` はマージのコミットを作らずに head そのものへ進める）
 REBASE, SQUASH, MERGE = "rebase", "squash", "merge"
 
@@ -33,7 +29,7 @@ def rule_refusal(method: str, commit: str, facts: MethodFacts, contains_tip: Opt
     """`merge.method` の値 `method` が GitHub の規則 `facts` で守れなければ、送らずに止まるときの停止理由。守れれば None。
 
     `commit` は設定の `merge.commit`、`contains_tip` は head がマージ先の HEAD を含むか（`strict` のときだけ読む。読めなければ None）。
-    キューのマージの方式を読めないときは、`land.ruleset_mismatch` と同じく食い違いにしない。"""
+    キューのマージの方式を読めないときは、食い違いにしない。"""
     if method == QUEUE:
         if not facts.queue:
             return "設定の merge.method が merge-queue なのに、マージ先に merge queue が無い。キューを経ずに直接マージしない"
@@ -52,7 +48,7 @@ def rule_refusal(method: str, commit: str, facts: MethodFacts, contains_tip: Opt
 
 
 def fast_forward(hub: GitHub, branch: str, tip: str, pull: Pull, commit: str, message: str) -> MergeOutcome:
-    """規則の無い `strict`: ブランチ `branch` を、確かめた HEAD `tip` から動いていないときだけ、承認したコミットまで進める。
+    """規則の無い `strict`: ブランチ `branch` を、確かめた HEAD `tip` から動いていないときだけ、PR の head まで進める。
 
     `merge`・`squash` は `message` のマージのコミットを作り（`merge` は親に `tip` と head、`squash` は `tip` だけ）、`rebase` は head へ
     進める。参照の更新は `beforeOid: tip` を付けて送るので、確かめた後に HEAD が動けば、動いた先が head の祖先でも GitHub が拒む。

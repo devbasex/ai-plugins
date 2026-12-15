@@ -15,7 +15,6 @@ from ndf.adapters.git import Completed, Git
 from ndf.adapters.github import Pull
 from ndf.core import branch_strategy as bs
 from ndf.core import places
-from ndf.domains.records import reading
 from ndf.domains.worktree import allocations, create, ndf_settings, follow, merged, removal, setup, testenv, trash
 
 
@@ -58,13 +57,6 @@ def test_after_merge_removes_worktree_and_branch_then_fast_forwards(main_repo: P
         main_repo, "update-ref", "refs/remotes/origin/develop", "develop"
     )  # 取得済みの参照を古くし、マージが fetch を読むことを確かめる
 
-    # 承認資料のコピーは、渡していない PR でも閉じていれば消し、開いている PR のコピーは残す
-    closed, still_open = reading.materials_path("o/r", "design", 5), reading.materials_path("o/r", "release", 6)
-    closed.parent.mkdir(parents=True, exist_ok=True)
-    closed.write_text("x", encoding="utf-8")
-    still_open.write_text("x", encoding="utf-8")
-    other = closed.parent / "notes-5.md"  # 承認資料のコピーの名前でないファイルは、番号が閉じた PR でも消さない
-    other.write_text("x", encoding="utf-8")
     hub = FakeHub(
         {
             5: _pull(5, "feat/z", False),
@@ -75,8 +67,6 @@ def test_after_merge_removes_worktree_and_branch_then_fast_forwards(main_repo: P
     )
 
     rec = merged.after_merge(main_repo, [7, 8, 9], hub)
-
-    assert not closed.exists() and still_open.exists() and other.exists()
 
     assert not wt.exists() and not run_git(main_repo, "branch", "--list", "feat/a").strip()
     got = {(i["kind"], i["name"]): i for i in rec.items}

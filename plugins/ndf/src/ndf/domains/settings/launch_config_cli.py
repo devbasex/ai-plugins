@@ -94,16 +94,6 @@ def _approver_name(root: Path) -> str:
     return name if name else getpass.getuser()
 
 
-def _reading_recordable(root: Path) -> bool:
-    """読み手役の確認を記録できるか。`ndf records reading add` は GitHub のリモートの `<所有者>/<リポジトリ>`
-    （`Git.remote_repo`）で記録するため、それを求められない作業場所では質問の前の記録を作れない（質問ではなく端末のコマンドを返す）。"""
-    try:
-        git.Git(root).remote_repo()
-    except (git.GitError, OSError):  # noqa: NDF401 外部コマンド: 識別子を求められなければ質問の前の記録を作れない
-        return False
-    return True
-
-
 def _widens(t: ls.Target) -> bool:
     """承認の対象が許可を広げるか（空でなければ人の承認が要る）。"""
     return bool(t.listing["unsandboxed"]) or any(t.listing["steps"].values())
@@ -298,8 +288,6 @@ def _launch_approval_question(
 def _show_result(a: argparse.Namespace, root: Path, cand: Optional[Path], repo: str, target: Path, extra: dict[str, Any]) -> dict[str, Any]:
     """`show` の結果（続きのコマンド `extra` を添える）。設定を読めなければ `InternalError`。"""
     session = _answer_session() if a.question else None
-    if session is not None and not _reading_recordable(root):
-        session = None
     if a.question is None or session is None:
         return _status_or_terminal(a, root, cand, repo, target, extra)
     request = uuid.uuid4().hex

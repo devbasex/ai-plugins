@@ -101,12 +101,6 @@ def test_a_table_without_the_column_headers_is_found_as_missing_cells() -> None:
     assert dc.decision_rows(text) == [dc.DecisionRow(5, "", (), "")]
 
 
-def test_redline_rows_returns_only_rows_with_numbers() -> None:
-    text = TABLE + "\n| 表示順 | | 理由 |\n| 削除 | C4・`P1` | 戻せない |\n"
-    assert [(r.decision, r.numbers) for r in dc.redline_rows(text)] == [("認可の役割を足す", ("C5",)), ("削除", ("C4", "P1"))]
-    assert dc.redline_rows("# 題\n\n| 判断 | 当たるレッドライン | なぜ当たるか |\n| - | - | - |\n| a | C5 | b |\n") == []
-
-
 def test_lines_outside_the_sections_and_inside_code_are_not_found() -> None:
     text = "\n".join(
         ["# 設計", "", "## 処理の流れ", "", "利用者が決める", "", "## 未確認のまま残ること", "", "```", "利用者が決める", "```", ""]

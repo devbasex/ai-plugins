@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ndf.contracts import result
-from ndf.domains.release import notes, notes_decide, tagging
+from ndf.domains.release import notes, tagging
 
 
 def created_count(made: list[tagging.Made]) -> int:
@@ -28,21 +28,18 @@ def publish_stopped(tool: str, exc: tagging.PublishStopped) -> dict:
 
 
 def rebuilt(tool: str, number: int, got: notes.Rebuilt) -> dict:
-    """組み直しの結果（単位ごとの項目と、承認し直しの知らせ）。"""
+    """組み直しの結果（単位ごとの項目）。"""
     items = [{"kind": "unit", "name": n.unit, "version": n.version, "pulls": list(n.pulls), "notes_sha256": n.sha256} for n in got.notes]
-    outputs = {"changed": got.changed, "head": got.head, "approval_reset": got.approval_reset}
+    outputs = {"changed": got.changed, "head": got.head}
     detail = (
         f"#{number} の変更点を組み直した（{got.head[:12]}）" if got.changed else f"#{number} の変更点は含む PR の本文と同じで、何も変えない"
     )
-    if got.approved:
-        detail = f"{detail}。{notes_decide.reset_notice(got.approved)}"
     return result.result(tool, result.OK, detail, items, outputs=outputs)
 
 
 def body_unwritten(tool: str, exc: notes.BodyUnwritten) -> dict:
     """組み直しでコミットを足した後に本文を書けなかった停止（`outputs` は成功したときと同じ値を持つ）。"""
-    detail = f"{exc}。{notes_decide.reset_notice(exc.approved)}" if exc.approved else str(exc)
-    return result.stopped(tool, "github", detail, outputs={"changed": True, "head": exc.head, "approval_reset": exc.approval_reset})
+    return result.stopped(tool, "github", str(exc), outputs={"changed": True, "head": exc.head})
 
 
 def redaction_checked(tool: str, hits: list[tuple[int, str]]) -> dict:

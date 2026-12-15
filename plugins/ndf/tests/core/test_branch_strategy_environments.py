@@ -56,25 +56,10 @@ def test_environment_names_are_unique():
     assert {"rule": "R11", "pointer": "/deploy_environments/1/name"} in bs.validate(s)
 
 
-def test_a_merge_to_the_verify_environment_is_not_counted_as_approval():
-    st = bs.Strategy(_with_environments())
-    assert st.merge_approval("develop") == (False, "/deploy_environments/1/role")
-    assert st.merge_approval("dev") == (False, "/deploy_environments/0/role")
-    assert st.merge_approval("main") == (True, "/deploy_environments/2/role")
-
-
-def test_an_explicit_approval_overrides_the_role():
-    s = _with_environments()
-    s["deploy_environments"][1]["approval"] = True
-    assert bs.Strategy(s).merge_approval("develop") == (True, "/deploy_environments/1/approval")
-
-
 def test_without_environments_nothing_changes():
     for kind in KINDS:
         st = bs.Strategy(section(kind))
         assert st.environments == []
-        assert st.merge_approval(st.base) is None
-        assert st.merge_approval(st.production) is None
 
 
 def test_typed_rows_still_fit_the_workflow_context():

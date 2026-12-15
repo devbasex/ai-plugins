@@ -84,7 +84,18 @@ def _signals() -> list[dict[str, Any]]:
 
 
 def _unknowns(root: Path, version: int = 11) -> int:
-    return md.count_signals(_signals(), {"versions": [{"version": version, "sha256": "s"}]}, str(root)).unknown
+    """見送りの兆候の数（同じ PR の同じ指摘のキーは 1 件）。"""
+    rows = _signals()
+    return len({(r["pr"], r["key"]) for r in rows if r["repo"] == str(root) and r["mvv_version"] == version})
+
+
+def _held(target: str = TARGET) -> set[str]:
+    """リポジトリ `target` の記録で、利用者の判断に委ねた見送りが最後の記録になっている指摘のキー（`md.holding_keys`）。"""
+    seqs: dict[str, list[dict[str, Any]]] = {}
+    for r in _reviews():
+        if r.get("github_repo") == target:
+            seqs.setdefault(r["key"], []).append(r)
+    return md.holding_keys(seqs)
 
 
 # --- 記録の形 -------------------------------------------------------------------------------
@@ -117,9 +128,7 @@ def test_another_repository_with_the_same_pr_number_neither_clears_nor_adds_a_ho
     mvv.record_review(mvv.ReviewTarget(str(root), PR, HEAD, "O/R"), snap, [PLAIN], list)
     fixed = {**PLAIN, "outcome": "fixed", "reason": None, md.REVIEW_FIXED_AT: jsonl.now_exact()}
     assert mvv.record_review(mvv.ReviewTarget(str(root), PR, NEXT_HEAD, "o/other"), snap, [fixed], list).written == 0
-    mine = (snap.version, snap.sha256)
-    assert len(md.review_holds(_reviews(), 0, (str(root), TARGET), [PR], mine, hidden="-")) == 1
-    assert md.review_holds(_reviews(), 0, (str(root), "o/other"), [PR], mine, hidden="-") == []
+    assert len(_held()) == 1 and _held("o/other") == set()
 
 
 def test_a_fix_is_not_recorded_against_a_hold_that_has_no_github_repo(root: Path) -> None:
@@ -128,18 +137,7 @@ def test_a_fix_is_not_recorded_against_a_hold_that_has_no_github_repo(root: Path
     mvv.record_review(mvv.ReviewTarget(str(root), PR, HEAD, None), snap, [PLAIN], list)
     fixed = {**PLAIN, "outcome": "fixed", "reason": None, md.REVIEW_FIXED_AT: jsonl.now_exact()}
     assert mvv.record_review(mvv.ReviewTarget(str(root), PR, HEAD, TARGET), snap, [fixed], list).written == 0
-    mine = (snap.version, snap.sha256)
-    assert len(md.review_holds(_reviews(), 0, (str(root), TARGET), [PR], mine, hidden="-")) == 1
-
-
-def test_a_deferred_handed_finding_keeps_its_body_in_the_hold(root: Path) -> None:
-    """見送った足すべき内容（変更要求）は PR のスレッドが無いので、伏せた本文を保留の文へ載せる。"""
-    asked = {"id": "change-request", "text": f"表を足す\n{SECRET}", "by": md.BY_HANDED, "outcome": "deferred"}
-    snap = _snapshot()
-    row = {**asked, "reason": "方針が要る", "defer": "needs_user"}
-    assert mvv.record_review(mvv.ReviewTarget(str(root), PR, HEAD, TARGET), snap, [row], Clean()).written == 1
-    [hold] = md.review_holds(_reviews(), 0, (str(root), TARGET), [PR], (snap.version, snap.sha256), hidden="-")
-    assert hold == f"PR #{PR} の 指摘 change-request（deferred・needs_user）: 方針が要る（指摘の本文: 表を足す [伏せた]）"
+    assert len(_held(None)) == 1  # type: ignore[arg-type]
 
 
 def test_every_judged_finding_is_recorded_and_only_deferred_ones_are_signs(root: Path) -> None:
@@ -183,7 +181,6 @@ def _a_plain_finding_left_to_the_user_holds_the_design_gate_until_it_is_fixed(ro
     """MVV の項目の無い通常の指摘でも、利用者の判断に委ねた見送り（区分 needs_user・区分なし）は承認ゲートの保留にする（#3959）。"""
     plain = {"id": "r1-9", "text": "普通の指摘", "by": "codex", "outcome": "deferred", "reason": "利用者が決める", **defer}
     snap = _snapshot()
-    mine = (snap.version, snap.sha256)
     got = mvv.record_review(mvv.ReviewTarget(str(root), PR, HEAD, TARGET), snap, [plain], list)
     assert (got.written, got.missing, got.cause) == (1, (), None)
     [review] = _reviews()
@@ -195,14 +192,11 @@ def _a_plain_finding_left_to_the_user_holds_the_design_gate_until_it_is_fixed(ro
     )
     # 通常の指摘の見送りは、MVV の改訂の兆候に数えない
     assert _signals() == []
-    kind = defer.get("defer", "区分なし")
-    assert md.review_holds(_reviews(), 0, (str(root), TARGET), [PR], mine, hidden="-") == [
-        f"PR #{PR} の 指摘 r1-9（deferred・{kind}）: 利用者が決める"
-    ]
+    assert _held() == {mvv.record_key(plain["text"])}
     # 後の起動で直せば、見送りを記録した後に直した（修正担当の結果を読むときに直した時刻が付く）ので、直した記録を書き、保留が外れる
     fixed = {**plain, "id": "r2-1", "outcome": "fixed", "reason": None, md.REVIEW_FIXED_AT: LATER}
     assert mvv.record_review(mvv.ReviewTarget(str(root), PR, NEXT_HEAD, TARGET), snap, [fixed], list).written == 1
-    assert md.review_holds(_reviews(), 0, (str(root), TARGET), [PR], mine, hidden="-") == []
+    assert _held() == set()
     # 記録を書く前に止まったら、通常の指摘の見送りも欠けた必須の行に数える
     assert [e["outcome"] for e in mvv.unwritable(snap, [plain], "止まった").missing] == ["deferred"]
 
@@ -212,12 +206,9 @@ EARLIER, LATER = "2000-01-01T00:00:00+00:00", "2099-01-01T00:00:00+00:00"
 PLAIN = {"id": "r1-9", "text": "普通の指摘", "by": "codex", "outcome": "deferred", "reason": "利用者が決める"}
 
 
-def _plain_holds(root: Path, *ids: str) -> list[str]:
-    """指摘 `ids`（既定は `PLAIN` の r1-9）の名前で出た保留。伏せた行の保留は、その行の指摘の名前で出る。"""
-    snap = _snapshot()
-    named = [f"指摘 {i}（" for i in ids or ("r1-9",)]
-    holds = md.review_holds(_reviews(), 0, (str(root), TARGET), [PR], (snap.version, snap.sha256), hidden="-")
-    return [h for h in holds if any(n in h for n in named)]
+def _plain_holds(root: Path) -> set[str]:
+    """`PLAIN` の指摘が保留のままか（保留ならその指摘のキーを返す）。"""
+    return _held() & {mvv.record_key(PLAIN["text"])}
 
 
 def _a_plain_fix_is_not_withheld_and_an_old_withheld_fix_is_completed(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -228,7 +219,7 @@ def _a_plain_fix_is_not_withheld_and_an_old_withheld_fix_is_completed(root: Path
     other = {**_deferred(), "judged_mvv": snap.identity}
     assert mvv.record_review(mvv.ReviewTarget(str(root), PR, NEXT_HEAD, TARGET), snap, [fixed, other], None).cause is None
     assert [r.get("withheld") for r in _reviews() if r["outcome"] == "fixed"] == [None]
-    assert _plain_holds(root) == []
+    assert _plain_holds(root) == set()
 
 
 def _a_fix_withheld_by_an_earlier_version_is_written_again(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -242,11 +233,11 @@ def _a_fix_withheld_by_an_earlier_version_is_written_again(root: Path, monkeypat
         mvv.record_path("mvv-validation"), {k: v for k, v in later.items() if k not in ("reason", "version")}, kind="mvv-validation"
     )
     # 伏せた行がキーの最後の行なので、その行（r2-1）の名前で保留が出る
-    assert _plain_holds(root, "r2-1") != []
+    assert _plain_holds(root) != set()
     fixed = {**PLAIN, "id": "r2-1", "outcome": "fixed", "reason": None, md.REVIEW_FIXED_AT: LATER}
     assert mvv.record_review(mvv.ReviewTarget(str(root), PR, NEXT_HEAD, TARGET), snap, [fixed], list).written == 1
     assert _reviews()[-1].get("withheld") is None
-    assert _plain_holds(root, "r1-9", "r2-1") == []
+    assert _plain_holds(root) == set()
 
 
 def _a_fix_made_before_another_state_dir_deferred_it_does_not_clear_the_hold(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -255,7 +246,7 @@ def _a_fix_made_before_another_state_dir_deferred_it_does_not_clear_the_hold(roo
     mvv.record_review(mvv.ReviewTarget(str(root), PR, HEAD, TARGET), snap, [PLAIN], list)
     before = {**PLAIN, "id": "r1-1", "outcome": "fixed", "reason": None, md.REVIEW_FIXED_AT: EARLIER}
     assert mvv.record_review(mvv.ReviewTarget(str(root), PR, NEXT_HEAD, TARGET), snap, [before], list).written == 0
-    assert _plain_holds(root) != []
+    assert _plain_holds(root) != set()
 
 
 def _a_hold_added_by_another_state_dir_after_the_last_check_is_cleared_by_a_later_fix(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -278,7 +269,7 @@ def _a_hold_added_by_another_state_dir_after_the_last_check_is_cleared_by_a_late
     # A: 再掲された指摘を直せば、追記の前の 1 回の読み取りで最新の保留と照らして解く
     fixed = {**PLAIN, "id": "r2-1", "outcome": "fixed", "reason": None, md.REVIEW_FIXED_AT: LATER}
     assert mvv.record_review(mvv.ReviewTarget(str(root), PR, NEXT_HEAD, TARGET), snap, [other, fixed], list, since).written == 1
-    assert len(reads) == 1 and _plain_holds(root) == []
+    assert len(reads) == 1 and _plain_holds(root) == set()
 
 
 def _a_fix_in_the_same_second_as_the_deferral_or_the_last_check_is_told_apart(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -289,7 +280,7 @@ def _a_fix_in_the_same_second_as_the_deferral_or_the_last_check_is_told_apart(ro
     fixed = {**PLAIN, "id": "r2-1", "outcome": "fixed", "reason": None, md.REVIEW_FIXED_AT: jsonl.now_exact()}
     assert [f.row["id"] for f in md.judged_findings([fixed], snap.identity, holds=True, since=since)] == ["r2-1"]
     assert mvv.record_review(mvv.ReviewTarget(str(root), PR, NEXT_HEAD, TARGET), snap, [fixed], list, since).written == 1
-    assert _plain_holds(root) == []
+    assert _plain_holds(root) == set()
 
 
 def _the_hold_candidates_skip_rereading_until_another_state_dir_adds_a_hold(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -314,7 +305,7 @@ def _the_hold_candidates_skip_rereading_until_another_state_dir_adds_a_hold(root
     third = {**first, "id": "r3-1", "text": "三つ目"}
     assert mvv.record_review(mvv.ReviewTarget(str(root), PR, NEXT_HEAD, TARGET), snap, [third], list, None, index).written == 1
     assert len(locks) == 2 and mvv.record_key("三つ目") not in index.keys
-    assert md.review_holds(_reviews(), 0, (str(root), TARGET), [PR], (snap.version, snap.sha256), hidden="-") == []
+    assert _held() == set()
 
 
 def _the_check_time_and_the_candidates_are_kept_per_pr(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -330,8 +321,8 @@ def test_broken_shape_is_refused(root: Path) -> None:
     """種類ごとに要る欄の無い記録は書けない。"""
     common = {"at": "2026-11-24T00:00:00+00:00", "key": "k", "repo": "/m"}
     for kind, row in (
-        ("mvv-validation", {**common, "kind": "mvv-review", "verdict": md.FOLLOW}),
-        ("mvv-validation", {**common, "kind": md.MVV_VALIDATION_SPRINT}),
+        ("mvv-validation", {**common, "kind": "mvv-review", "verdict": "follow"}),
+        ("mvv-validation", {**common, "kind": "sprint-mvv"}),
         ("mvv-signals", {**common, "kind": md.REVIEW_DISPUTED, "mvv_version": 11}),
     ):
         with pytest.raises(internal.InternalError):
@@ -492,15 +483,10 @@ def _issue_4090_7_withheld_record_is_completed_and_does_not_replace_a_complete_o
 # --- 見送りの区分と、承認ゲートの判定に要る行の欠け（#3959） ------------------------------------------------
 
 
-def _holds(root: Path) -> list[str]:
-    rows, broken = mvv.validation_rows(root)
-    return md.review_holds(mvv.review_rows(rows), len(broken), (str(root), TARGET), [PR], (11, "a" * 64), hidden="（伏せた）")
-
-
 @pytest.mark.parametrize(
     ("steps", "outcomes"),
     [
-        # 区分だけが変わった見送りは、通常の行も伏せた行も書き、利用者の判断が要る区分なら保留になる
+        # 区分だけが変わった見送りは、通常の行も伏せた行も書く
         ([("filed", list), ("needs_user", list)], [("filed", None), ("needs_user", None)]),
         ([("filed", None), ("needs_user", None)], [("filed", True), ("needs_user", True)]),
         # 伏せずに書いた後の同じ区分の伏せた行は書かず、伏せた行の後の伏せない行は書く（記録の復旧）
@@ -513,11 +499,7 @@ def _holds(root: Path) -> list[str]:
 def test_defer_is_written_on_deferred_rows_and_read_back(root: Path, steps: list[tuple[str, Any]], outcomes: list[tuple]) -> None:
     for defer, clean in steps:
         _record(root, _deferred(defer=defer) if defer in md.DEFERS else _deferred(), clean=clean)
-    rows, broken = mvv.validation_rows(root)
-    assert broken == [] and [(r.get("defer"), r.get("withheld")) for r in mvv.review_rows(rows)] == outcomes
-    last, held = outcomes[-1], _holds(root)
-    expected = last[0] in (None, "needs_user")
-    assert len(held) == int(expected) and (not held or ("記録の自由記述が未完了" in held[0]) is bool(last[1]))
+    assert [(r.get("defer"), r.get("withheld")) for r in _reviews()] == outcomes
 
 
 class Fail:

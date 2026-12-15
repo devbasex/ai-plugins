@@ -48,7 +48,6 @@ from ndf.adapters.github import FileAt, GitHub, GitHubError
 from ndf.adapters.publish import Publisher
 from ndf.core import branch_strategy, release_config
 from ndf.core.branch_strategy import Strategy
-from ndf.core.merge_approval import TrailError
 from ndf.domains.release import (
     assembled_pulls,
     changes_decide,
@@ -75,6 +74,10 @@ from ndf.domains.release.pull_pins import PullPin
 from ndf.domains.release.workspace import AssembleError
 
 
+class PullUnsettled(Exception):
+    """照会と取得の間に PR の HEAD が動いた・マージした後の設定が決まらない（作った PR の本文を組めない）。"""
+
+
 class NothingToRelease(Exception):
     """バージョンを上げる単位が無い。"""
 
@@ -88,12 +91,12 @@ class ReleaseOpen(Exception):
 
 
 class TooLong(AssembleError):
-    """変更点を載せた承認資料を提示のコメントの形にすると、長さの上限を超える。`excess` は超えた文字数、`items` は PR ごとに
+    """変更点を載せた PR の本文が、長さの上限を超える。`excess` は超えた文字数、`items` は PR ごとに
     変更点へ入る文字数（`{"kind": "pull", "number", "chars"}`。大きい順）で、直す先を示す。"""
 
     def __init__(self, excess: int, items: list[dict]) -> None:
         super().__init__(
-            f"変更点を載せた承認資料が提示のコメントの上限を {excess} 文字超える"
+            f"変更点を載せた PR の本文が上限を {excess} 文字超える"
             "（items の chars の大きい PR から、本文の利用者向けの変化と移行の手順を縮めて打ち直す）"
         )
         self.excess = excess
@@ -253,7 +256,7 @@ def _pull_span(repo_git: git_mod.Git, target: Target, kind: SpanKind, pull: rele
     """既にある PR（`--pr`）の範囲。終点は、照会で固定した PR の HEAD（`pull.head_sha`）を手元へ取得したコミットである。
 
     取得は `refs/pull/<番号>/head` の 1 回で、参照を作らない（`pull_pins.fetch_pull`。利用者のリモート追跡の参照
-    `refs/remotes/<remote>/pull/<番号>` を書き換えない。PR 5177 の r2-2）。取得した SHA が照会の値と違えば `TrailError`（照会と取得の間に PR の HEAD が
+    `refs/remotes/<remote>/pull/<番号>` を書き換えない。PR 5177 の r2-2）。取得した SHA が照会の値と違えば `PullUnsettled`（照会と取得の間に PR の HEAD が
     進んだか、リモートが `--repo` と別のリポジトリを指している）。取得の失敗は `GitError`。分岐点は、本番の PR（`pr`）と
     `merge_base_branch`（`base`）で本番ブランチと HEAD から求める。"""
     want = target.production if kind == SpanKind.PR else target.pr_base
@@ -264,7 +267,7 @@ def _pull_span(repo_git: git_mod.Git, target: Target, kind: SpanKind, pull: rele
         gather.fetch(repo_git, target.remote, pull.base_ref)
     sha = pull_pins.fetch_pull(repo_git, target.remote, pull.number)
     if sha != pull.head_sha:
-        raise TrailError(
+        raise PullUnsettled(
             f"#{pull.number} の照会で読んだ HEAD {pull.head_sha[:12]} と、{target.remote} から取得した HEAD {sha[:12]} が違う"
             f"（照会と取得の間に PR の HEAD が進んだか、{target.remote} が PR のリポジトリと別のリポジトリを指している）。打ち直す"
         )
@@ -564,13 +567,13 @@ def _reached(head_section: Mapping, merge: _Merge, head: str, target: Target) ->
     変更は使わない。`assemble` は版上げのコミットが設定を変えたときだけ、そのコミットの設定から組み直す（r3-1）。
 
     2 つのリリースの設定が違えば、マージ先の設定での操作を変更前として持つ。違ううえに HEAD がマージ先の HEAD を含まなければ、
-    マージした後の設定が決まらないので `TrailError`。マージ先の設定が無い・壊れていれば `branch_strategy.StrategyError`。"""
+    マージした後の設定が決まらないので `PullUnsettled`。マージ先の設定が無い・壊れていれば `branch_strategy.StrategyError`。"""
     approval, deliveries = _reach(head_section, target)
     base_section, oid = _merge_section(merge)
     before = None
     if release_config.release_differs(base_section, head_section):
         if not merge.contains(head):
-            raise TrailError(
+            raise PullUnsettled(
                 f"HEAD {head[:12]} はリリースの設定を変えるが、マージ先 {merge.base_ref} の HEAD を含まないので、マージした後の設定が"
                 f"決まらない。{merge.base_ref} に追いつかせてから打ち直す"
             )
@@ -723,7 +726,7 @@ def compose_notes(units: Sequence[notes_decide.UnitInput], publisher: Publisher)
 
 
 def check_length(material: str, units: Sequence[notes_decide.UnitInput]) -> None:
-    """承認資料 `material` を提示のコメントの形にした長さが上限を超えれば `TooLong`（書く前に確かめ、何も書かない）。"""
+    """PR の本文 `material` の長さが上限を超えれば `TooLong`（書く前に確かめ、何も書かない）。"""
     over = notes_decide.excess(material)
     if over > 0:
         items = [{"kind": "pull", "number": n, "chars": c} for n, c in notes_decide.pull_chars(units)]
@@ -886,7 +889,7 @@ def _published_facts(
         raise BodyUnwritten(str(exc), number, refused=True) from None
     except GitHubError as exc:
         raise BodyUnwritten(f"#{number} の HEAD とマージ先の設定を読めない（{exc}）", number, refused=False) from None
-    except (TrailError, branch_strategy.StrategyError, forms_decide.FormUnsupported) as exc:
+    except (PullUnsettled, branch_strategy.StrategyError, forms_decide.FormUnsupported) as exc:
         raise BodyUnwritten(str(exc), number, refused=True) from None
     return facts._replace(**reached._asdict())
 

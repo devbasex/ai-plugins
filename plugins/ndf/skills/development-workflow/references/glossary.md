@@ -39,7 +39,7 @@
 | 語 | 意味 | 英語や識別子 | SSOT |
 | --- | --- | --- | --- |
 | 開発版 | ベースブランチに載るチャネルと、そこへ出す接尾辞付きのバージョン。マージされた変更がそのまま載る。手動反映の本番系の形では、`production: false` の行（検証の環境）へ届くことも開発版に当たる | `<バージョン>-dev.<n>` | [release](../../release/SKILL.md) の「リリース種別」 |
-| 本番 | 利用者が現に使っているチャネル・環境・外部サービス（本番系）。プラグインのリリースでは本番のブランチ | ブランチ戦略の設定の `branches.production`、`--channel prod` | [production-merge.md](production-merge.md) |
+| 本番 | 利用者が現に使っているチャネル・環境・外部サービス（本番系）。プラグインのリリースでは本番のブランチ | ブランチ戦略の設定の `branches.production`、`--channel prod` | [release の Skill](../../release/SKILL.md) |
 | 正式版 | 本番チャネルへ出す、接尾辞の無いバージョン。出したらリリースタグを打つ | タグ `<plugin>--v<バージョン>` | [release](../../release/SKILL.md) の「リリース種別」 |
 | 開発版のデプロイ | 開発版と分かる版数での公開か、検証環境への反映。提示して進めてよい | — | [release](../../release/SKILL.md) の「リリース種別」 |
 | リリース完了の確認 | 公開が済んだことを、リリース先の状態から読み取れる値 | `release` の結果 JSON の `items[]` | [completion-check.md](../../release/references/completion-check.md) の「用語」 |
@@ -52,7 +52,7 @@
 
 | 語 | 意味 | 英語や識別子 | SSOT |
 | --- | --- | --- | --- |
-| チェック | 機械が合否を返すもの。CI のジョブと、`ndf` のサブコマンド（`ndf records mvv gate` など） | CI の checks、結果 JSON の `status` | [merged](../../merged/SKILL.md) の `merge-when-green`、[commands.md](../../../docs/contracts/commands.md) |
+| チェック | 機械が合否を返すもの。CI のジョブと、`ndf` のサブコマンド（`ndf check` など） | CI の checks、結果 JSON の `status` | [merged](../../merged/SKILL.md) の `merge-when-green`、[commands.md](../../../docs/contracts/commands.md) |
 | 収束ループ | 新しい指摘が出なくなるまで回すレビューと修正。リファクタリング・コードレビュー・ドキュメントレビューが持つ | — | [cross-review](../../cross-review/SKILL.md)、[cross-refactoring](../../cross-refactoring/SKILL.md) |
 | 手順 | 1 つの Skill の中で順に通す作業の単位。`cross-refactoring` の提案・リファクタリング計画・テスト追加・実装・検証/修正、`document-rebuild` の決める（文書形式・文書の目的・言語）・測る・組み直す・整える・測り直す | — | [cross-refactoring](../../cross-refactoring/SKILL.md)、[document-rebuild](../../document-rebuild/SKILL.md) |
 | リファクタリング計画 | `cross-refactoring` が採る改善項目を決め、見送った提案と理由を残す出力 | — | [cross-refactoring](../../cross-refactoring/SKILL.md) の「この Skill で使う語」 |

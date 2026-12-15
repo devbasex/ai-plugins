@@ -26,24 +26,21 @@ import hashlib
 import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from typing import Any, NamedTuple, Optional
+from typing import Any, NamedTuple
 
 from ndf import identity
 from ndf.contracts import facts, limits, pr_body
 from ndf.contracts.closing import CLOSING
-from ndf.core import release_approval
-from ndf.domains.release import approval_decide, record_decide
+from ndf.domains.release import record_decide
 
 _NS = identity.FIXED_WORDS["workflow_namespace"]
 START_MARK = f"<!-- {_NS}:release-notes"
 END_MARK = f"<!-- {_NS}:release-notes-end -->"
 # 版上げのコミットに書く、単位ごとの変更点の SHA-256 の行の名前
 TRAILER = "Ndf-Notes"
-# 承認済みの head から組み直すときの知らせのコメントの目印（目印と head の SHA で、同じ知らせを足さない）
-RESET_MARK = f"<!-- {_NS}:release-notes-reset -->"
 # 変更点に使う、PR の本文の部品の表（`pr_body.PR_BODY`）のセクションの行
 CHANGES, MIGRATION, REPLACES = "changes", "migration", "replaces"
-# 提示のコメントの長さの上限の方針
+# PR の本文の長さの上限の方針
 BODY_LIMIT = "github.body-chars"
 # 中身が無いことを表す語（これだけのセクションは無いのと同じ）
 _NONE_WORDS = frozenset({"無し", "なし"})
@@ -63,8 +60,6 @@ _END_LINE = re.compile(rf"^{re.escape(END_MARK)}(?=[ \t\r]*$)", re.MULTILINE)
 _NOTES_LINE = re.compile(rf"^{TRAILER}: (?P<unit>\S+) (?P<version>\S+) (?P<sha256>[0-9a-f]{{64}})[ \t\r]*$", re.MULTILINE)
 # 承認資料の行「当たらなかった置き換える箇条: …」の見出しの部分
 _UNMATCHED_LABEL = "当たらなかった置き換える箇条: "
-# 提示のコメントの形の長さを求めるときの、提示したコミットと資料の SHA-256 の仮の値
-_HEAD_PLACEHOLDER, _SHA256_PLACEHOLDER = "0" * 40, "0" * 64
 
 
 class NotesError(ValueError):
@@ -302,10 +297,9 @@ def digest(block: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def excess(material: str, fixed: Optional[release_approval.Fixed] = None, repo: str = "", number: int = 0) -> int:
-    """本文を提示のコメントの形にした長さが上限を超えた文字数（0 以下は収まる）。"""
-    shaped = approval_decide.render_request(material, _HEAD_PLACEHOLDER, _SHA256_PLACEHOLDER, fixed, repo, number)
-    return len(shaped) - int(limits.value("github.body-chars", "count"))
+def excess(material: str) -> int:
+    """本文の長さが上限を超えた文字数（0 以下は収まる）。"""
+    return len(material) - int(limits.value(BODY_LIMIT, "count"))
 
 
 def pull_chars(units: Sequence[UnitInput]) -> list[tuple[int, int]]:
@@ -411,13 +405,3 @@ def mismatched(body: str, recorded: Mapping[tuple[str, str], str]) -> list[str]:
     for b in blocks(body):
         found[(b.unit, b.version)].append(digest(b.text))
     return [f"{u} {v}" for (u, v), sha in recorded.items() if not found[(u, v)] or any(d != sha for d in found[(u, v)])]
-
-
-def reset_notice(head: str) -> str:
-    """承認済みの head `head` から変更点を組み直すときの知らせの 1 文（コメントと結果の要約に使う）。"""
-    return f"変更点を組み直す。`{head}` への承認は組み直す前の内容へのものなので、承認し直してからマージする"
-
-
-def reset_comment(head: str) -> str:
-    """知らせのコメントの本文（目印の行と知らせの 1 文）。"""
-    return f"{RESET_MARK}\n{reset_notice(head)}\n"

@@ -1,11 +1,7 @@
-"""MVV の記録の判断（純粋な関数。N8b・#2603・#2614・#2777・#2970）。
+"""MVV の記録の判断（純粋な関数。N8b・#2603）。
 
-- 記録の `repo` はメインディレクトリのパスにする（worktree で打った判定も同じキーで数える。#2603）
-- 承認ゲートの回答から覆しの種類を決める。「判定できない」を人が通したものは覆しに数えず、別の数にする
-  （AI が決められないときに人へ戻したのは MVV どおりである。#2777）。同じスプリント状態・承認ゲート・PR の組は 1 件
-- スプリント MVV 判定は、MVV 判定の入力の全体（スプリント MVV・プロジェクト MVV・共通原則・指示文）が同じで最新の
-  判定が「従う」なら、その判定を再利用する（判定の揺れで開発ループを止めない。#2614）
-- 改訂の兆候は、ベースブランチの設定（現行のバージョン）で数える（#2970）
+- 記録の `repo` はメインディレクトリのパスにする（worktree で打った記録も同じキーで数える。#2603）
+- MVV の設定と本文から状態（承認済み・未承認・食い違い）と項目の一覧を決める
 - cross-review の指摘のうち、プロジェクト MVV に反するとした指摘と根拠の記述の誤りを記録する形を決める。見送った指摘は
   改訂の兆候にも数える（#4076）
 """
@@ -13,10 +9,8 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any, NamedTuple, Optional
 
@@ -25,18 +19,9 @@ from ndf.contracts import facts, internal
 from ndf.domains.records import files
 from ndf.domains.records import mvv_material_decide as mm
 
-# 判定の語は承認ゲートの判定（`mvv_checks`）の綴りを使う
-from ndf.domains.records.mvv_checks import FOLLOW, NOT_FOLLOW, UNKNOWN
 
-# 覆しの種類: 「従う」を人が退けた・「反する疑い」を人が通した・「判定できない」を人が通した（覆しに数えない）
-OVERRIDE_REJECT = "override_reject"
-OVERRIDE_PASS = "override_pass"
-OVERRIDE_UNKNOWN_PASS = "unknown_pass"
-OVERRIDES = (OVERRIDE_REJECT, OVERRIDE_PASS)
 # cross-review の修正担当が、MVV の項目に反する指摘を見送った（「判定できない」と合わせて数える）
 REVIEW_DISPUTED = "review_disputed"
-# MVV 判定の記録の種類（スプリント MVV 判定）
-MVV_VALIDATION_SPRINT = "sprint-mvv"
 # cross-review の指摘の記録の種類
 MVV_REVIEW = "mvv-review"
 # cross-review の指摘（ジャーナルの行）の欄: 反する項目・判定したときの MVV を見分ける値
@@ -67,12 +52,6 @@ _REVIEW_NOTES = {REVIEW_DEFERRED: "reason"}
 # 前の記録と比べる欄（最初の組は MVV と指摘の状態、次の組は記録の中身）
 _REVIEW_STATE = ("head", "outcome", "mvv_version", "sha256", REVIEW_DEFER)
 _REVIEW_CONTENT = ("item", "reason", "text", "withheld")
-# 判定の行が持つ、判定の中身（承認ゲートの判定が読む。再利用の行へも写す）
-VERDICT_DETAILS = ("reasons", "boundary", "basis")
-# 改訂の設定（mvv.json の settings.revise_after）のキーと、無いときの閾値
-REVISE_AFTER = "revise_after"
-OVERRIDE_LIMIT_KEY, UNKNOWN_LIMIT_KEY = "overrides", "unknowns"
-DEFAULT_LIMITS = {OVERRIDE_LIMIT_KEY: 3, UNKNOWN_LIMIT_KEY: 5}
 # 本文の `## <名前>` の見出しと、Value のセクションの行頭の番号
 _H2 = re.compile(r"^##[ \t]+(.+?)[ \t\r]*$", re.MULTILINE)
 _NUMBERED = re.compile(r"^([0-9]+)\.[ \t]", re.MULTILINE)
@@ -92,47 +71,6 @@ CITATION_VERSION, CITATION_UNKNOWN, CITATION_FORMAT, CITATION_HEADING = "version
 
 class MvvError(ValueError):
     """MVV の設定・本文が読めないか壊れている・メインディレクトリを解けない。"""
-
-
-def override_kind(verdict: Optional[str], approved: bool) -> Optional[str]:
-    """MVV 判定と人の回答から覆しの種類を決める。覆しでなければ None。"""
-    if verdict == FOLLOW and not approved:
-        return OVERRIDE_REJECT
-    if verdict == NOT_FOLLOW and approved:
-        return OVERRIDE_PASS
-    if verdict == UNKNOWN and approved:
-        return OVERRIDE_UNKNOWN_PASS
-    return None
-
-
-def signal_kinds(verdict: Optional[str], approved: bool) -> list[str]:
-    """承認ゲートの回答 1 件から書く兆候の種類。「判定できない」は人の回答によらず `unknown` を数える。"""
-    kind = override_kind(verdict, approved)
-    return ([UNKNOWN] if verdict == UNKNOWN else []) + ([kind] if kind is not None else [])
-
-
-@dataclass(frozen=True)
-class Signals:
-    """改訂の兆候。`overrides` は覆し、`unknown_pass` は「判定できない」を人が通した数（覆しに数えない）。"""
-
-    mvv_version: Optional[int]
-    overrides: int
-    unknown_pass: int
-    unknown: int
-    revision_due: bool
-
-
-def _pair(row: Mapping[str, Any]) -> tuple[Any, Any, Any]:
-    return row.get("state"), row.get("gate"), row.get("pr")
-
-
-def _settings(decl: Mapping[str, Any]) -> dict[str, int]:
-    settings = decl.get("settings")
-    raw = settings.get(REVISE_AFTER) if isinstance(settings, Mapping) else None
-    got = dict(DEFAULT_LIMITS)
-    if isinstance(raw, Mapping):
-        got.update({k: int(raw[k]) for k in DEFAULT_LIMITS if isinstance(raw.get(k), int)})
-    return got
 
 
 def latest(decl: Mapping[str, Any]) -> Optional[Mapping[str, Any]]:
@@ -292,26 +230,6 @@ def citation_errors(lines: Sequence[tuple[str, int, str, bool]], catalog: Mappin
     return [error for error in found if error is not None]
 
 
-def count_signals(rows: Iterable[Mapping[str, Any]], decl: Mapping[str, Any], repo: str) -> Signals:
-    """設定の現行のバージョンで兆候を数える。覆しは同じ（スプリント状態・承認ゲート・PR）の組を 1 件にまとめる。
-
-    cross-review の指摘の見送りは、同じ（PR・指摘のキー）を 1 件にまとめて「判定できない」に足す（指摘の id は起動ごとに変わる）。
-    `repo` はメインディレクトリのパスで、記録の `repo` がこれと同じ行だけを数える。
-    """
-    version = current_version(decl)
-    mine = [r for r in rows if r.get("repo") == repo and r.get("mvv_version") == version]
-    pairs: dict[str, set[tuple[Any, ...]]] = {k: set() for k in (*OVERRIDES, OVERRIDE_UNKNOWN_PASS, UNKNOWN, REVIEW_DISPUTED)}
-    for r in mine:
-        kind = r.get("kind")
-        if kind in pairs:
-            pairs[kind].add((r.get("pr"), r.get("key")) if kind == REVIEW_DISPUTED else _pair(r))
-    limits = _settings(decl)
-    overrides = len(pairs[OVERRIDE_REJECT]) + len(pairs[OVERRIDE_PASS])
-    unknown = len(pairs[UNKNOWN]) + len(pairs[REVIEW_DISPUTED])
-    revision_due = overrides >= limits[OVERRIDE_LIMIT_KEY] or unknown >= limits[UNKNOWN_LIMIT_KEY]
-    return Signals(version, overrides, len(pairs[OVERRIDE_UNKNOWN_PASS]), unknown, revision_due)
-
-
 class Judged(NamedTuple):
     """今の MVV で判定した cross-review の指摘 1 件。`row` はジャーナルの行、`outcome` は記録する終わり方、`item` は反する MVV の項目
     （根拠の記述の誤りは None）。"""
@@ -458,118 +376,3 @@ def review_recorded(last: Optional[Mapping[str, Any]], entry: Mapping[str, Any])
 def review_target(slug: str) -> str:
     """記録の `github_repo` の値（GitHub の `<所有者>/<リポジトリ>`。大文字と小文字を区別しない名前なので小文字にそろえる）。"""
     return slug.casefold()
-
-
-# `github_repo` の無い行の保留の書き出し
-_UNNAMED_HOLD = "所属を確認できない旧記録（どのリポジトリの PR #{pr} の指摘か分からないため、人の判断が必要）: "
-
-
-def review_holds(
-    rows: Iterable[Mapping[str, Any]], broken: int, repos: tuple[str, str], prs: Iterable[int], mvv: tuple[int, str], *, hidden: str
-) -> list[str]:
-    """PR `prs` のレビューの記録 `rows`（`mvv-review` の行）のうち、承認ゲートを省かない保留（#3959 の決定 2・11）。
-
-    指摘のキーごとに記録の順（時刻の順。同じ時刻なら追記の順）で、多くても 1 件を次の優先順で返す。head で行を選ばない。
-    終わり方が `fixed`・`unresolved`・`deferred` の行だけを読む（旧版が書いた `redline` の行は、伏せた行も読まない）。
-    (1) 最後の行が今の MVV（`mvv` の（バージョン, sha256）の組）の伏せた行。(2) 今の MVV の `deferred` のうち区分が
-    `needs_user`・無い・知らない値のものがあり、その後に今の MVV の `fixed` が無い。伏せた行の本文・理由の代わりに `hidden` を載せる。`broken` は読めなかった行の数。
-
-    `repos` は（メインディレクトリ, GitHub の `<所有者>/<リポジトリ>`）の組で、読むのはそのメインディレクトリの行のうち、その
-    GitHub のリポジトリの行と、`github_repo` の無い行である（同じ clone から別のリポジトリの同じ番号の PR もレビューするため）。
-    `github_repo` の無い行はどのリポジトリの記録か分からないので、そのリポジトリの行と分けて並べる。その保留は、`github_repo` の
-    無い行の `fixed` でも、そのリポジトリの行の `fixed` でも解かず、承認ゲートで人が判断する。`head` が判定する PR のコミットでも
-    そのリポジトリの行にしない（本家とフォークは PR の番号とコミットを共有しうるので、所属の証明にならない。行はほかに
-    所属を確かめられる欄を持たない）。その保留の文は、判定する PR の指摘と読めないよう、所属を確認できないため人の判断が
-    要ることを先に示す（`_UNNAMED_HOLD`）。
-    """
-    repo, wanted, ours = repos[0], set(prs), review_target(repos[1])
-    # 旧版が書いた outcome: redline の行（必ず人の承認が要る操作の指摘）は、伏せた行も含めて保留にも解除にも使わない
-    mine = [
-        r
-        for r in rows
-        if r.get("kind") == MVV_REVIEW and r.get("repo") == repo and r.get("pr") in wanted and r.get("outcome") in _REVIEW_ORDER
-    ]
-    keyed: dict[tuple[Any, Any, Any], list[Mapping[str, Any]]] = {}
-    for r in sorted(mine, key=lambda r: internal.epoch(str(r.get("at")))):
-        named = r.get(REVIEW_TARGET)
-        if named == ours or (named is None and r.get("outcome") != REVIEW_FIXED):
-            keyed.setdefault((r.get("pr"), named, r.get("key")), []).append(r)
-    out = [f"mvv-validation.jsonl に読めない行が {broken} 件ある"] if broken else []
-    for (pr, named, _), seq in keyed.items():
-        hold = _key_hold(seq, mvv, hidden)
-        if hold is not None:
-            head = _UNNAMED_HOLD.format(pr=pr) if named is None else f"PR #{pr} の "
-            out.append(f"{head}{hold}")
-    return out
-
-
-def _note(row: Mapping[str, Any], name: str) -> str:
-    """記録の自由記述の欄（無ければ空の文字列）。"""
-    return str(row[name]) if name in row else ""
-
-
-def _named(row: Mapping[str, Any]) -> str:
-    return str(row["item"]) if isinstance(row.get("item"), str) else f"指摘 {row.get('id')}"
-
-
-def _key_hold(seq: Sequence[Mapping[str, Any]], mvv: tuple[int, str], hidden: str) -> Optional[str]:
-    """1 つのキーの記録の並びの保留（無ければ None）。優先順は伏せた行・見送り。"""
-    current = [r for r in seq if (r.get("mvv_version"), r.get("sha256")) == mvv]
-    if seq[-1].get("withheld") and current and current[-1] is seq[-1]:
-        return f"{_named(seq[-1])}（記録の自由記述が未完了）"
-    held: Optional[Mapping[str, Any]] = None
-    for r in current:
-        if r.get("outcome") == REVIEW_DEFERRED and defer_holds(r.get(REVIEW_DEFER)):
-            held = r
-        elif r.get("outcome") == REVIEW_FIXED:
-            held = None
-    if held is None:
-        return None
-    kind = held[REVIEW_DEFER] if isinstance(held.get(REVIEW_DEFER), str) else "区分なし"
-    body = " ".join(_note(held, "text").split())  # 足すべき内容の本文（PR のスレッドが無いので、承認資料へ本文も載せる）
-    shown = _note(held, "reason") + (f"（指摘の本文: {body}）" if body else "")
-    return f"{_named(held)}（deferred・{kind}）: {hidden if held.get('withheld') else shown}"
-
-
-def signals_ref(base_branch: str, remote: str) -> str:
-    """改訂の兆候を数える設定を読む参照（ベースブランチ。本番のブランチの古いバージョンを読まない）。"""
-    return f"{remote}/{base_branch}"
-
-
-def mvv_validation_key(inputs: Mapping[str, str]) -> str:
-    """MVV 判定の入力の全体を見分ける値（sha256）。どれか 1 字でも変われば別の値になる。"""
-    blob = json.dumps(dict(sorted(inputs.items())), ensure_ascii=False, sort_keys=True)
-    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
-
-
-def reusable(
-    rows: Iterable[Mapping[str, Any]], key: str, excluded: Iterable[tuple[int, Optional[Mapping[str, Any]]]] = ()
-) -> Optional[Mapping[str, Any]]:
-    """同じ MVV 判定の入力の最新の判定が「従う」なら、その行（再利用の元）。無いか最新が「従う」でなければ None。
-
-    `repo` は見ない（メインディレクトリと worktree のどちらから打っても同じ）。壊れた行（辞書でない・形が違う）は呼び手が除き、
-    `excluded`（それより前の読めた行の数と、辞書として読めた中身）で渡す。最新の判定より後に、同じ入力の判定かもしれない除いた行
-    （キーが同じか、キーを文字列として読めない）があれば、それが最新の判定かもしれないので None（古い「従う」へさかのぼらない）。
-    """
-    last_mvv_validation: Optional[Mapping[str, Any]] = None
-    seen = 0
-    for n, r in enumerate(rows, 1):
-        if r.get("kind") == MVV_VALIDATION_SPRINT and r.get("key") == key:
-            last_mvv_validation, seen = r, n
-    if any(before >= seen and (raw is None or not isinstance(raw.get("key"), str) or raw["key"] == key) for before, raw in excluded):
-        return None
-    if last_mvv_validation is None or last_mvv_validation.get("verdict") != FOLLOW:
-        return None
-    return last_mvv_validation
-
-
-def reuse_row(origin: Mapping[str, Any], at: str, repo: str) -> dict[str, Any]:
-    """再利用したときに足す行。元の判定の時刻と、判定の理由・レッドライン（元の行にあれば）を持ち、費用と秒の実測値を持たない。"""
-    first = origin["reused_from"] if "reused_from" in origin else origin.get("at")
-    held = {k: origin[k] for k in VERDICT_DETAILS if k in origin}
-    return {"at": at, "kind": MVV_VALIDATION_SPRINT, "key": origin["key"], "verdict": FOLLOW, "repo": repo, "reused_from": first, **held}
-
-
-def judged_row(key: str, verdict: str, at: str, repo: str, cost: Mapping[str, Any]) -> dict[str, Any]:
-    """LLM が判定したときに足す行（MVV 判定の入力を見分ける値を持ち、次の MVV 判定が再利用できる）。"""
-    return {"at": at, "kind": MVV_VALIDATION_SPRINT, "key": key, "verdict": verdict, "repo": repo, **cost}

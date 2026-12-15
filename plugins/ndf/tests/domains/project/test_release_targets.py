@@ -43,4 +43,3 @@ def test_environments_from_the_declared_branches_and_their_approval():
     s = section("web-develop")
     s["deploy_environments"] = got
     assert bs.validate(s) == []
-    assert bs.Strategy(s).merge_approval("develop") == (False, "/deploy_environments/1/role")
