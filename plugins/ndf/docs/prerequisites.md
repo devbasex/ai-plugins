@@ -81,14 +81,9 @@ ndf project protect --digest <ハッシュ>  # 差分を見て承認したら、
 | --- | --- | --- |
 | `protect <本番ブランチ>` | いつも | 削除と強制 push の禁止・PR 必須・必須のチェック・`merge.method` が `merge-queue` なら merge queue（`strict` なら最新の要求） |
 | `protect release tags` | `release.tag` があるとき | その形のタグの更新と削除の禁止 |
-| `protect docs` | `.github/workflows/docs-branch.yml` があるとき | `docs` ブランチの push の禁止。書き込み権限のデプロイキーを作り、秘密キーを Actions の secret `DOCS_DEPLOY_KEY` へ置く |
 
-- 打つ人（`gh auth login` のアカウント）は、リポジトリの admin の権限を持っている必要がある（ruleset とデプロイキーを作るため）
-- **組織の設定で断られうるもの: デプロイキー。** 組織がリポジトリのデプロイキーを許していない（組織の設定
-  `deploy_keys_enabled_for_repositories` が `false`）と、`protect docs` の手でキーの作成が 422 で断られて止まる（devbasex がこの設定）。
-  本番ブランチとタグの ruleset はその前に作られている。確かめ方は `gh api orgs/<組織> --jq .deploy_keys_enabled_for_repositories`
-- そのときの代わり: 組織の owner に、組織の設定でデプロイキーを許してもらってから `ndf project protect` をもう一度実行する。許せない間は
-  `docs` ブランチの保護だけが無い状態になる。secret `DOCS_DEPLOY_KEY` が無いので、CI は `GITHUB_TOKEN` で `docs` へ push を続ける
+- 打つ人（`gh auth login` のアカウント）は、リポジトリの admin の権限を持っている必要がある（ruleset を作るため）
+- 組み立てた文書の `docs` ブランチは守らない。main から CI が作り直す生成物の保存先で、SSOT の断片は本番ブランチの保護で守られている
 
 ## ant の入れ方
 

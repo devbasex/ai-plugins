@@ -313,13 +313,11 @@ ndf project protect --digest <ハッシュ>
 | --- | --- | --- |
 | `protect <本番ブランチ>` | いつも | 削除と強制 push の禁止・PR 必須（承認の数は `approval.via`、マージの方式は `merge.commit`）・必須のチェック・`merge.method` が `merge-queue` なら merge queue、`strict` なら最新の要求。迂回は管理者の PR の形だけ |
 | `protect release tags` | `release.tag` があるとき | その形のタグの更新と削除の禁止（作るのは CD） |
-| `protect docs` | `.github/workflows/docs-branch.yml` があるとき | `docs` ブランチの push の禁止。書き込み権限のデプロイキーを作り、秘密キーを secret `DOCS_DEPLOY_KEY` へ置き、ruleset はデプロイキーだけを迂回させる |
 
 - 必須のチェックは `ci.required_checks` を使い、無ければ Pull Request で動く workflow のジョブの名前から決める
 - 既にある ruleset は名前で見分け、足りない規則・対象・迂回と、設定と食い違う値だけを直す。人が足した規則と ruleset は消さない。
   二度目に打つと「設定との差が無い」と出て、何も変えない
-- `docs` の保護は、workflow が secret `DOCS_DEPLOY_KEY` のキーで push するときだけ作る（そうでなければ CI の push が止まるので `refused` を返す）。
-  秘密キーはその場で作って secret へ渡すだけで、リポジトリにも記録にも残さない
+- 組み立てた文書の `docs` ブランチは扱わない。main から CI が作り直す生成物の保存先で、SSOT の断片は本番ブランチの保護で守られている
 
 ## 再解析
 
