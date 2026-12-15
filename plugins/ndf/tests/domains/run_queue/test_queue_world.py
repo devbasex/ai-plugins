@@ -502,9 +502,7 @@ def test_材料に起票元のラベルのある_Issue_と_開いた_blocked_by_
     ids=["残りが確かめだけ", "残りがコードの作業", "条件が書き換えられた"],
 )
 def test_流し直せる_partial_は確かめ待ちに入れない(code: bool, body: str, waiting: list[Any]) -> None:
-    hub = Hub()
     issue = {"number": 5, "title": "t", "labels": [], "body": body, "html_url": "https://github.com/o/r/issues/5", **BY}
-    hub.pages = lambda path, params: [issue]  # type: ignore[attr-defined]
     conditions = leftover.conditions_hash("## 受け入れ条件\n\n- [ ] 実機で動く\n")
     row = {"name": "#5", "result": "partial", "pr": 70, "unmet": ["残り"], "unmet_code": code, "conditions": conditions}
-    assert judge_materials.open_issues(hub, [row])[1] == waiting
+    assert judge_materials.open_issues([issue], [row])[1] == waiting

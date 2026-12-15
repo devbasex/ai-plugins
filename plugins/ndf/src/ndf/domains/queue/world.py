@@ -1,7 +1,9 @@
 """`ndf queue` の外の口: git・GitHub・AI・`ndf run` の起動（#5880）。
 
-- Issue・PR の状態は写しを持たず、そのつど GitHub から読む。`ndf run` の状態は各リポジトリの `ndf run` の記録（`.ndf/run`）から読む
-- AI は読むだけの Tool でメインディレクトリへ閉じ込めて呼ぶ（`Outside.decide`）。指示は `workflow/queue/judge.md`
+- Issue・PR の状態は写しを持たず、そのつど GitHub から読む。ただし開いている Issue の一覧は、周の中で 1 回だけ読んで使い回し、2 周目からは
+  差分だけを読む（`open_list`。SSOT は GitHub のまま、読みの写しだけを持つ。#6155）。`ndf run` の状態は各リポジトリの `ndf run` の記録（`.ndf/run`）から読む
+- AI は読むだけの Tool でメインディレクトリへ閉じ込めて呼ぶ（`Outside.decide`）。指示は `workflow/queue/judge.md`。材料の Issue は流せる候補だけにし、
+  流せないものは番号と件数だけを載せる。すべての Issue は `queue.stocktake` の秒ごとの棚卸しの周に渡す（#6155）
 - 閉じる・追記するときは、根拠の値を本文の末尾へ足してから行う
 - `ndf run` は Issue ごとに新しいセッションの子プロセスで起動し、終わるのを待たない（このプロセスが落ちても `ndf run` は続く）
 - 承認を待つ `ndf run` の材料は記録の `approval` から読み、人の回答は `ndf run <番号> --approve`（却下なら `--reject <理由>`）で渡す（#5918）
@@ -38,7 +40,9 @@ from ndf.contracts import limits
 from ndf.core import places
 from ndf.domains.backlog import issues_gh
 from ndf.domains.project import measure_ci
-from ndf.domains.queue import account_state, authors, base_span, judge_materials, ndf_bug, release_run, run_progress, start_waits, trigger
+from ndf.domains.queue import (
+    account_state, authors, base_span, judge_materials, ndf_bug, open_list, release_run, run_progress, start_waits, trigger,
+)  # fmt: skip
 from ndf.domains.queue.own_locks import tend_locks
 from ndf.domains.queue.priority import RANK
 from ndf.domains.queue.scope import AUTHORS, INSIDE, MILESTONE, SCOPE, is_issue
@@ -55,6 +59,7 @@ from ndf.domains.queue.shape import (
     RELEASE_RUN,
     RELEASE_STOP,
     REPEATED,
+    STOCKTAKE_AT,
     UNBLOCK,
     VERIFYING,
     WAITS,
@@ -69,6 +74,8 @@ from ndf.domains.run.start_conditions import LABEL as WAITING_LABEL
 PROMPT = "workflow/queue/judge.md"
 SCHEMA = "workflow/queue/judge.schema.json"
 LIMIT = "queue.judge"
+# 判断の AI へ開いている Issue のすべてを渡す棚卸しの間隔の秒の方針（#6155）
+STOCKTAKE = "queue.stocktake"
 # 定期実行の起動のイベント。このイベントで動いたチェックの失敗では、デフォルトブランチのマージを止めない（#6094）
 SCHEDULE = "schedule"
 # バージョンを出す `ndf run --release` を起動したときの、このプロセスの起動の表のキー
@@ -109,6 +116,14 @@ def _read_or_error(read: Callable[[], Any]) -> Any:
         return {"error": f"{type(exc).__name__}: {exc}"}
 
 
+def _stocktake_due(entry: Mapping[str, Any]) -> bool:
+    """棚卸しの周か: まだ棚卸しをしていないか、前の棚卸しから `queue.stocktake` の秒が過ぎた（#6155）。"""
+    at = entry.get(STOCKTAKE_AT)
+    if at is None:
+        return True
+    return (datetime.now(timezone.utc) - datetime.fromisoformat(at)).total_seconds() >= limits.seconds(STOCKTAKE)
+
+
 class World:
     """外の操作。`main` はリポジトリのメインディレクトリのパス（文字列）。テストは同じ名前の操作を持つ偽物に差し替える。
 
@@ -117,12 +132,22 @@ class World:
     def __init__(self, concurrency: int, account: Optional[str] = None):
         self.concurrency, self.account = concurrency, account
         self._procs: dict[tuple[str, int], subprocess.Popen[bytes]] = {}
+        self._lists: dict[str, open_list.OpenList] = {}
 
     def _git(self, main: str) -> git.Git:
         return git.Git(Path(main))
 
     def _hub(self, main: str) -> github.GitHub:
         return github.GitHub(self._git(main).remote_repo(), github.client())
+
+    def fresh_issues(self) -> None:
+        """次に読む開いている Issue の一覧を、GitHub と合わせてから使う（周の始めと、流す前の読み直しで呼ぶ）。"""
+        for found in self._lists.values():
+            found.stale()
+
+    def _open_rows(self, main: str, hub: github.GitHub) -> list[dict[str, Any]]:
+        """開いている Issue と PR の一覧（`open_list.OpenList`）。周の中では同じ写しを使い回す。"""
+        return self._lists.setdefault(main, open_list.OpenList()).rows(hub)
 
     def limits(self, main: str) -> Mapping[str, Any]:
         return ndf_settings.load(Path(main)).queue
@@ -268,11 +293,11 @@ class World:
     def blocked(self, main: str) -> list[int]:
         """開いた blocked by を待つ、開いている Issue（`judge_materials.blocked_issues`）。"""
         hub = self._hub(main)
-        return judge_materials.blocked_issues(hub, judge_materials.open_rows(hub), lambda numbers: self._rows(main, numbers))
+        return judge_materials.blocked_issues(hub, self._open_rows(main, hub), lambda numbers: self._rows(main, numbers))
 
     def parents(self, main: str) -> list[int]:
         """子の Issue を持つ、開いている Issue。"""
-        return [row["number"] for row in judge_materials.open_rows(self._hub(main)) if judge_materials.sub_issues(row)["total"]]
+        return [row["number"] for row in self._open_rows(main, self._hub(main)) if judge_materials.sub_issues(row)["total"]]
 
     def waiting_rows(self, main: str) -> list[dict[str, Any]]:
         """ラベル `ndf: waiting` の付いた開いている Issue の番号・本文の更新時刻・本文（#6154）。"""
@@ -300,7 +325,7 @@ class World:
     def in_scope(self, main: str, scope: Optional[Mapping[str, str]]) -> authors.Inside:
         """人が決めた範囲 `scope` と作成者（#6000）の両方で、流してよい範囲の中の開いている Issue。"""
         hub = self._hub(main)
-        return authors.read_inside(hub, lambda: judge_materials.open_rows(hub), scope, self.limits(main))
+        return authors.read_inside(hub, lambda: self._open_rows(main, hub), scope, self.limits(main))
 
     def put_in_scope(self, main: str, number: int, scope: Mapping[str, str]) -> None:
         """Issue を流してよい範囲へ入れる（マイルストーンを付けるか、ラベルを足す）。"""
@@ -343,12 +368,20 @@ class World:
 
     def materials(self, main: str, entry: Mapping[str, Any], looked: Mapping[str, Any], wishes: Sequence[Any]) -> dict[str, Any]:
         """判断の材料。Issue ごとに最後の `ndf run` の結果（`partial` なら満たしていない受け入れ条件）と本文の `## 進行` を添え、
-        `partial` で終わった開いている Issue を `verifying`（確かめ待ち。`## 進行` があれば確かめが済んだ）に並べる（#5906）。"""
+        `partial` で終わった開いている Issue を `verifying`（確かめ待ち。`## 進行` があれば確かめが済んだ）に並べる（#5906）。
+
+        棚卸しの周（`stocktake`）でなければ、`issues` には流せる候補だけを載せ、流せない Issue は `held` に理由ごとの番号と件数だけを
+        載せる。本文の先頭は、前の判断（`last`）の後に変わった Issue だけに付ける（#6155）。"""
         hub = self._hub(main)
         folder = self._run_folder(main)
         rows = report.progress_rows(folder)
         faults = run_progress.confirmed_faults(rows, stops.read(folder))
-        opened, verifying, foreign = judge_materials.open_issues(hub, rows)
+        listed = self._open_rows(main, hub)
+        stocktake = _stocktake_due(entry)
+        held = {} if stocktake else judge_materials.held_issues(entry, [r["number"] for r in listed if is_issue(r)])
+        since = None if stocktake or entry["last"] is None else entry["last"]["at"]
+        kept = {n for numbers in held.values() for n in numbers}
+        opened, verifying, foreign = judge_materials.open_issues(listed, rows, kept, since)
         merged: list[dict[str, Any]] = []
         if entry["last"] is not None:
             found = base_span.pulls_merged_after(hub, self._base(main).branch, entry["last"]["at"])
@@ -360,7 +393,9 @@ class World:
             "metrics": looked["metrics"],
             "wishes": [w["text"] for w in wishes],
             "plan": {k: entry.get(k) for k in PLAN_KEYS},
+            "stocktake": stocktake,
             "issues": opened,
+            "held": {**held, "count": len(kept)},
             "merged_pulls": merged,
             "runs": [r for r in rows if r["result"] not in FINISHED],
             "ndf_faults": [dict(note) for note in faults.values()],

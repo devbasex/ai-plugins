@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.domains.queue import account_usage, authors, observe, plan, priority, settle, shape, starts, trigger
+from ndf.domains.queue import account_usage, authors, events, observe, plan, settle, shape, starts, trigger
 from ndf.domains.queue.pause import PAUSE
 from ndf.domains.run import halt, lock, record
 
@@ -79,6 +79,9 @@ class Fake:
 
     def limits(self, main: str) -> dict[str, Any]:
         return LIMITS
+
+    def fresh_issues(self) -> None:
+        """開いている Issue の一覧を読まない偽物では、合わせるものが無い。"""
 
     def auth(self, main: str) -> dict[str, str]:
         return dict(self.expired)
@@ -280,6 +283,56 @@ def test_工程が決まった時間進まない_ndf_run_は止めてから止�
     assert world.calls[2:] == [("launch", 3)]  # 止めた 1 の代わりに空いたスロットへ待ち行列の先頭を流す
     entry = state["repos"][MAIN]
     assert (entry["running"], entry["queue"]) == ([2, 3], [])
+
+
+def _observe_stall(world: Fake, state: dict[str, Any], number: int) -> list[str]:
+    """`number` を流し直した周 1 つ分の読み取り。判断へ渡す出来事を返し、事象は `state` に残る。"""
+    entry = state["repos"][MAIN]
+    entry["running"] = [number]
+    happened = observe.observe_repo(world, MAIN, entry, None)
+    events.note_ended(state, MAIN, [number])
+    return happened
+
+
+def _stuck_events(state: dict[str, Any]) -> list[str]:
+    return [e["reason"] for e in state["events"] if e["kind"] == events.STUCK]
+
+
+def test_同じ_Issue_同じ工程の進まない止まりは_10_周続いても事象は_1_件で_判断の出来事も_1_回() -> None:
+    world, state = Fake([]), {**shape.initial(), "repos": {MAIN: shape.new_entry()}}
+    happened = []
+    for minutes in range(130, 140):  # 流し直しても記録が変わらず、経過の分だけが増える
+        world.states[1] = (shape.STALLED, "merge", f"工程 merge が {minutes} 分進んでいない")
+        happened.append(_observe_stall(world, state, 1))
+    assert len(_stuck_events(state)) == 1
+    assert [h for h in happened if h] == [["#1 が止まった（no_progress: 工程 merge が 130 分進んでいない）"]]
+
+
+def test_工程か種類が変わった止まりと_動き出した後の止まりは新しい事象として出る() -> None:
+    world, state = Fake([]), {**shape.initial(), "repos": {MAIN: shape.new_entry()}}
+    changes = [
+        (shape.STALLED, "merge", "工程 merge が 130 分進んでいない"),
+        (shape.STALLED, "check", "工程 check が 130 分進んでいない"),  # 別の工程
+        ("stopped", "check", "検査が落ちた"),  # 別の種類
+        ("running", None, None),  # 動き出した
+        (shape.STALLED, "check", "工程 check が 130 分進んでいない"),
+    ]
+    for got in changes:
+        world.states[1] = got
+        _observe_stall(world, state, 1)
+    assert _stuck_events(state) == [r for s, _step, r in changes if s != "running"]
+
+
+def test_判断が流し直した_Issue_が同じ工程でまた進まなければ判断を起動せず_空いたスロットに次を流す(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1, 2]), answer(queue=[1, 2])], concurrency=1)
+    plan.turn(tmp_path, world, [MAIN])
+    world.states[1] = (shape.STALLED, "merge", "工程 merge が 130 分進んでいない")
+    plan.turn(tmp_path, world)  # 止めて判断へ渡し、判断が 1 を流し直す
+    world.calls.clear()
+    world.states[1] = (shape.STALLED, "merge", "工程 merge が 131 分進んでいない")
+    state = plan.turn(tmp_path, world)
+    assert world.calls == [("stop", (1,)), ("launch", 2)]
+    assert state["repos"][MAIN]["stuck"][0]["issue"] == 1  # 扱いは次の判断が決める
 
 
 def test_中断の間は判断も起動もせず_流している_ndf_run_に止まる求めを伝え_再開で中断で止まった_Issue_の続きを起動する(
@@ -897,57 +950,3 @@ def test_人の回答が無い間は_AI_が承認と回答しても承認を書�
     assert "#1 への承認の回答" in state["judgments"][-1]["errors"][0]
     assert ("launch", 3) in world.calls  # 承認待ちの 1 は待ち行列へ戻さず、空いたスロットに 3 を流す
     assert (entry["running"], entry["queue"]) == ([2, 3], [])
-
-
-class ByRepo(Marked):
-    """起動したリポジトリも残す偽の外の口。"""
-
-    def launch(self, main: str, number: int) -> None:
-        self.calls.append(("launch", main, number))
-
-    def launched(self) -> list[tuple[str, int]]:
-        return [(c[1], c[2]) for c in self.calls if c[0] == "launch"]
-
-
-def test_優先の高いリポジトリに流せる_Issue_がある間は先に流し_無くなると低いリポジトリでスロットを埋める(tmp_path: Path) -> None:
-    world = ByRepo({FAC: [answer(queue=[1, 2, 3]), answer()], NDF: [answer(queue=[20, 21])]}, concurrency=1)
-    world.blockers[FAC] = [2]  # 優先が高くても、開いた blocked by が残る Issue は飛ばす
-    priority.set_priority(tmp_path, FAC, 1)
-    priority.set_priority(tmp_path, NDF, 2)
-    plan.turn(tmp_path, world, [NDF, FAC])  # 加えた順は優先の低い方が先
-    assert world.launched() == [(FAC, 1)]
-    world.states[1] = ("done", None, None)
-    plan.turn(tmp_path, world)
-    assert world.launched() == [(FAC, 1), (FAC, 3)]
-    world.states[3] = ("done", None, None)
-    state = plan.turn(tmp_path, world)
-    assert world.launched() == [(FAC, 1), (FAC, 3), (NDF, 20)]  # スロットを空けたままにしない
-    assert state["repos"][NDF]["queue"] == [21]
-
-
-def test_優先を変えると流している_Issue_を止めずに次から並びが変わる(tmp_path: Path) -> None:
-    world = ByRepo({FAC: [answer(queue=[1, 2])], NDF: [answer(queue=[20, 21])]}, concurrency=2)
-    priority.set_priority(tmp_path, FAC, 1)  # 優先を決めていない NDF は後ろ
-    plan.turn(tmp_path, world, [NDF, FAC])
-    assert world.launched() == [(FAC, 1), (FAC, 2)]
-    world.calls.clear()
-    priority.set_priority(tmp_path, FAC, 3)
-    priority.set_priority(tmp_path, NDF, 2)
-    world.by_main[FAC] = [answer(queue=[4])]
-    world.lines = 1200  # 変更の量が起点を超えて、両方の判断が回る
-    world.by_main[NDF] = [answer(queue=[21, 20])]
-    world.states[1] = ("done", None, None)
-    state = plan.turn(tmp_path, world)
-    assert world.launched() == [(NDF, 21)]
-    assert not any(c[0] in ("stop", "hold") for c in world.calls)
-    assert (state["repos"][FAC]["running"], state["repos"][FAC]["queue"]) == ([2], [4])
-
-
-def test_起票元の並べ方は優先の中で保ち_後ろに置く_Issue_はほかの_Issue_が尽きてから流す(tmp_path: Path) -> None:
-    world = ByRepo({FAC: [answer(queue=[1])], NDF: [answer(queue=[20, 950, 960])]}, concurrency=4)
-    now = datetime.now(timezone.utc).isoformat()
-    world.foreign[NDF] = [{"issue": 950, "from": "o/else", "at": now}, {"issue": 960, "from": "o/fac", "at": now}]
-    priority.set_priority(tmp_path, NDF, 1)
-    priority.set_priority(tmp_path, FAC, 2)
-    plan.turn(tmp_path, world, [FAC, NDF])
-    assert world.launched() == [(NDF, 960), (NDF, 20), (FAC, 1), (NDF, 950)]
