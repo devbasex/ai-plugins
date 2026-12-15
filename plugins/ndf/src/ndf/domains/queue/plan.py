@@ -73,6 +73,8 @@ PREFIX = "queue-cycle-"
 LIMIT = "queue.rest"
 # AI の判断の最短の間隔（#6185）
 JUDGE_INTERVAL = "queue.judge-interval"
+# 記録の DB に残す終わった周の数（#6234）
+KEEP = "queue.keep-cycles"
 _ID = re.compile(rf"^{PREFIX}(\d+)$")
 # リポジトリを計画へ足す・外すメッセージの種類（#5917）
 JOIN, LEAVE = "join", "leave"
@@ -140,7 +142,24 @@ def turn(folder: Path, world: World, repos: Sequence[str] = ()) -> dict[str, Any
     for main, entry in state["repos"].items():  # 前の形の計画に、後から足した項目を補う
         state["repos"][main] = {**new_entry(), **entry}
     n = 1 if found is None else found.turn + 1
+    forget_cycles(folder, n)
     return dict(durable.start(queue_cycle, f"{PREFIX}{n}", n, state))
+
+
+def forget_cycles(folder: Path, n: int) -> list[str]:
+    """周 `n` を始める前に、終わった周のうち直近の `queue.keep-cycles` 件より前を記録の DB から消し、消した ID を返す（#6234）。
+
+    周は 1 回ごとに計画の全体を入力・出力・イベントとその履歴・ステップの出力へ書くので、消さないと DB が周の数に比例して太る。
+    次の周は前の周の最後の計画だけを入力に始めるので、古い周を消しても計画は続く。"""
+    kept = int(limits.value(KEEP, "count"))
+    with durable.records_reader(record.database_url(folder)) as client:
+        rows = client.list_workflows(workflow_id_prefix=[PREFIX], load_input=False, load_output=False)
+        gone = [
+            r.workflow_id for r in rows if (got := _ID.match(r.workflow_id)) and int(got[1]) < n - kept and r.status not in durable.WAITING
+        ]
+        if gone:
+            client.delete_workflows(gone, delete_children=False)
+    return gone
 
 
 def _publish(state: Mapping[str, Any]) -> None:
