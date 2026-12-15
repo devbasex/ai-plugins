@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Optional
 
 import pytest
-from ndf import process_group
+from ndf import process_group, process_start
 from ndf.domains.run import advance, children, detach, flow, halt
 from ndf.domains.run import cli as run_cli
 from ndf.domains.run.outside import Outside
@@ -107,19 +107,16 @@ def test_動いていない番号を渡しても何もせず_not_running_で知�
         run_cli.main(["--stop"])
 
 
-def test_別のホストで動いている_Issue_は止めず_refused_の止まりで知らせる(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_別のホストの記録は落ちたものとみなし_止めず_not_running_で知らせる(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     folder, results = repo / ".ndf/run", _results(monkeypatch)
     folder.mkdir(parents=True)
     busy = flow.Job.open(7, folder, repo, Fake(repo))
-    busy.data.update(status=flow.RUNNING, step="build", host="other-host", pid=1)
+    busy.data.update(status=flow.RUNNING, step="build", host="other-host", pid=1, pid_start=process_start.recorded_start(1))
     flow.keep(busy)
-    monkeypatch.setattr(run_cli.report, "busy_elsewhere", lambda data: data.get("status") == flow.RUNNING)
     monkeypatch.chdir(repo)
-    assert run_cli.main(["--stop", "7"]) != 0
+    assert run_cli.main(["--stop", "7"]) == 0
     out = results[-1]
-    assert out["cause"]["kind"] == "precondition"
-    assert [(i["name"], i["result"]) for i in out["items"]] == [("#7", halt.REFUSED)]
-    assert "other-host" in out["items"][0]["reason"]
+    assert [(i["name"], i["result"]) for i in out["items"]] == [("#7", halt.NOT_RUNNING)]
     assert out["metrics"] == {"issues": 1, halt.USER_STOP: 0}
     assert not halt.requested(folder, 7)  # 求めを書かない
 
