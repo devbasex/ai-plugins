@@ -59,6 +59,9 @@ FACTS, FACTS_AT = "facts", "facts_at"
 UNBLOCK = "unblock"
 # 計画のリポジトリの、子の Issue を持つ開いている Issue の項目。作業は子の Issue にあり `ndf run` では終えられないので流さない（#6127）
 PARENTS = "parents"
+# 計画のリポジトリの、事象にして判断へ渡した `STALLED` の止まり（Issue・種類・工程）の項目と、同じ止まりをもう一度読んだ止まりの行のフラグ。
+# 同じ止まりは事象にも判断の出来事にもしない。止まりでない状態を読んだら外す（#6157）
+NOTICED, KNOWN = "noticed", "known"
 
 
 def initial() -> dict[str, Any]:
@@ -85,14 +88,15 @@ def new_entry() -> dict[str, Any]:
     `release_run` は起動した版上げ（`release_row`。無ければ None。#6010）。
     `retried` は必須のチェックが現れずに止まって流し直した Issue（1 回ごとに 1 つ。#6061）。
     `patrol` は続きのうち、見回りで流し直すもの（スロットの空きを待たない。#6098）。
-    `facts` は計画に出る Issue の題と開いた blocked by の相手、`facts_at` はそれを読んだ時刻（#5998）。"""
+    `facts` は計画に出る Issue の題と開いた blocked by の相手、`facts_at` はそれを読んだ時刻（#5998）。
+    `noticed` は事象にして判断へ渡した、記録が変わらない止まり（#6157）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
         RELEASE_HELD: None, RELEASE_STOP: None, RELEASE_RUN: None, RELEASE_ANSWER: None, RELEASE_MISMATCH: None,
         FAILURES: {}, REPEATED: [], VERIFYING: [], APPROVALS: [], ANSWERS: [], BASE_RED: None, BASE_LOOSE: None, "leaving": False,
         "auth": {}, "locked": [], "blocked": [], UNBLOCK: [], "name": None, "foreign": [], priority.RANK: None, "version": None,
         SCOPE: None, AUTHORS: None, INSIDE: [], OUTSIDE: 0, FACTS: [], FACTS_AT: None, RETRIED: [],
-        PATROL: [], PARENTS: [],
+        PATROL: [], PARENTS: [], NOTICED: [],
     }  # fmt: skip
 
 

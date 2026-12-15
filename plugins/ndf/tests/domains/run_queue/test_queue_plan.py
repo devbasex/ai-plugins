@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.domains.queue import account_usage, authors, observe, plan, priority, settle, shape, starts, trigger
+from ndf.domains.queue import account_usage, authors, events, observe, plan, priority, settle, shape, starts, trigger
 from ndf.domains.queue.pause import PAUSE
 from ndf.domains.run import halt, lock, record
 
@@ -266,6 +266,56 @@ def test_工程が決まった時間進まない_ndf_run_は止めてから止�
     assert world.calls[2:] == [("launch", 3)]  # 止めた 1 の代わりに空いたスロットへ待ち行列の先頭を流す
     entry = state["repos"][MAIN]
     assert (entry["running"], entry["queue"]) == ([2, 3], [])
+
+
+def _observe_stall(world: Fake, state: dict[str, Any], number: int) -> list[str]:
+    """`number` を流し直した周 1 つ分の読み取り。判断へ渡す出来事を返し、事象は `state` に残る。"""
+    entry = state["repos"][MAIN]
+    entry["running"] = [number]
+    happened = observe.observe_repo(world, MAIN, entry, None)
+    events.note_ended(state, MAIN, [number])
+    return happened
+
+
+def _stuck_events(state: dict[str, Any]) -> list[str]:
+    return [e["reason"] for e in state["events"] if e["kind"] == events.STUCK]
+
+
+def test_同じ_Issue_同じ工程の進まない止まりは_10_周続いても事象は_1_件で_判断の出来事も_1_回() -> None:
+    world, state = Fake([]), {**shape.initial(), "repos": {MAIN: shape.new_entry()}}
+    happened = []
+    for minutes in range(130, 140):  # 流し直しても記録が変わらず、経過の分だけが増える
+        world.states[1] = (shape.STALLED, "merge", f"工程 merge が {minutes} 分進んでいない")
+        happened.append(_observe_stall(world, state, 1))
+    assert len(_stuck_events(state)) == 1
+    assert [h for h in happened if h] == [["#1 が止まった（no_progress: 工程 merge が 130 分進んでいない）"]]
+
+
+def test_工程か種類が変わった止まりと_動き出した後の止まりは新しい事象として出る() -> None:
+    world, state = Fake([]), {**shape.initial(), "repos": {MAIN: shape.new_entry()}}
+    changes = [
+        (shape.STALLED, "merge", "工程 merge が 130 分進んでいない"),
+        (shape.STALLED, "check", "工程 check が 130 分進んでいない"),  # 別の工程
+        ("stopped", "check", "検査が落ちた"),  # 別の種類
+        ("running", None, None),  # 動き出した
+        (shape.STALLED, "check", "工程 check が 130 分進んでいない"),
+    ]
+    for got in changes:
+        world.states[1] = got
+        _observe_stall(world, state, 1)
+    assert _stuck_events(state) == [r for s, _step, r in changes if s != "running"]
+
+
+def test_判断が流し直した_Issue_が同じ工程でまた進まなければ判断を起動せず_空いたスロットに次を流す(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1, 2]), answer(queue=[1, 2])], concurrency=1)
+    plan.turn(tmp_path, world, [MAIN])
+    world.states[1] = (shape.STALLED, "merge", "工程 merge が 130 分進んでいない")
+    plan.turn(tmp_path, world)  # 止めて判断へ渡し、判断が 1 を流し直す
+    world.calls.clear()
+    world.states[1] = (shape.STALLED, "merge", "工程 merge が 131 分進んでいない")
+    state = plan.turn(tmp_path, world)
+    assert world.calls == [("stop", (1,)), ("launch", 2)]
+    assert state["repos"][MAIN]["stuck"][0]["issue"] == 1  # 扱いは次の判断が決める
 
 
 def test_中断の間は判断も起動もせず_流している_ndf_run_に止まる求めを伝え_再開で中断で止まった_Issue_の続きを起動する(
