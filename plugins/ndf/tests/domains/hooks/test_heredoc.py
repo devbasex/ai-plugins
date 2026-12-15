@@ -58,3 +58,61 @@ def test_refusals_are_recorded_as_deny(tmp_path):
     for command in (BACKTICK, SUBST):
         assert deny_reason(call_entry("claude", "PreToolUse", bash(tmp_path, command))) is not None
     assert metrics.stats(records())["guards"]["heredoc"]["denies"] == 2
+
+
+@pytest.mark.parametrize(
+    ("command", "denied"),
+    [
+        ("cat <<1E\n$(date)\n1E", True),
+        ("cat <<E-O.F\n`date`\nE-O.F", True),
+        ('bash -c "cat <<1E\n\\$(date)\n1E"', True),
+        ("cat <<-EOF\n\t`date`\n\tEOF", True),
+        ('echo "$(cat <<EOF\n`date`\nEOF\n)"', True),
+        ("cat <<\\EOF\n$(date)\nEOF", False),
+        ("cat <<'1E'\n$(date)\n1E", False),
+        ("cat <<E'O'F\n$(date)\nEOF", False),
+        ("cat <<1E\n$HOME\n1E", False),
+        # 終わりの行が無い数字はビットシフト。その後の開きは探す
+        ("echo $((1<<3))\necho $(date)", False),
+        ("echo $((1<<3))\ncat <<EOF\n$(date)\nEOF", True),
+    ],
+)
+def test_delimiter_words_the_shell_accepts(tmp_path, command, denied):
+    reason = deny_reason(call_entry("claude", "PreToolUse", bash(tmp_path, command)))
+    assert (reason is not None) is denied
+
+
+@pytest.mark.parametrize(
+    ("command", "option"),
+    [
+        ('gh issue create --body "a `id`"', "--body"),
+        ('cd x && gh issue create --title "`--flag=<x>` を直す" --body-file b.md', "--title"),
+        ('gh release create v1 --notes="`foo()`"', "--notes"),
+        ('gh pr create -b "`a|b`"', "-b"),
+        ('git -C x commit -am "`a.py` を直す"', "-am"),
+        ('git commit -m"`a.py`"', "-m"),
+        ("bash -c 'gh issue create --body \"`id`\"'", "--body"),
+        ('url=$(gh issue create --body "`id`")', "--body"),
+    ],
+)
+def test_backquotes_in_double_quoted_text_options_are_denied(tmp_path, command, option):
+    reason = deny_reason(call_entry("claude", "PreToolUse", bash(tmp_path, command)))
+    assert reason is not None
+    assert f"（{option}）" in reason and "--body-file" in reason and "<<'EOF'" in reason
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'git commit -m "$(git rev-parse HEAD)"',
+        "gh issue create --body 'a `id`'",
+        'gh issue create --body "a \\`id\\`"',
+        "git commit -m \"$(cat <<'EOF'\n`a.py` を直す (it's)\nEOF\n)\"",
+        "gh issue create --body-file - <<'EOF'\n--body \"`id`\"\nEOF",
+        'echo "`date`"',
+        'python3 -m "`cat name`"',
+        'gh pr create --body x --head "`git branch --show-current`"',
+    ],
+)
+def test_other_substitutions_and_quoted_texts_pass(tmp_path, command):
+    assert call_entry("claude", "PreToolUse", bash(tmp_path, command)) is None
