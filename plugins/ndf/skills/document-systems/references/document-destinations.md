@@ -1,10 +1,10 @@
 # 文書の提出先の設定
 
 **文書の提出先は git の外にある。** ブランチ戦略の設定の本番ブランチ（`branches.production`）は git の
-ブランチしか指せないため、**制作物承認（リリース承認ゲート）はこの設定を読む**。
+ブランチしか指せないため、**本番の提出先へ出す前の承認（リリース承認）はこの設定を読む**。
 
 **設定が無ければ何も起きない。** `worktree.json` と `projects.json` に続く 3 つ目の設定
-ファイルで、無いリポジトリでは提出の工程が「提出先が設定されていない」と伝えて止まる。
+ファイルで、無いリポジトリでは提出が「提出先が設定されていない」と伝えて止まる。
 承認を求める対象そのものが無いためである。
 
 ## 置く場所と形
@@ -45,7 +45,7 @@
 | `destinations[].system` | `gdrive` / `notion` / `confluence` / `sharepoint` / `repo` |
 | `destinations[].location` | 提出先の場所（フォルダ・データベース・空間の URL） |
 | `destinations[].visibility` | 期待する公開範囲。提出の後にこの値と突き合わせる |
-| `destinations[].production` | **真なら本番系。** 届く操作が制作物承認（リリース承認ゲート）になる |
+| `destinations[].production` | **真なら本番系。** 届く操作の前にリリース承認を得る |
 | `destinations[].draft` | 本番の提出先が指す、対になる下書き先の `name` |
 | `destinations[].auth` | 認証の**出所**。環境変数の名前や秘密情報の管理系の識別子 |
 | `index` | 索引への登録先。無ければ索引への登録を飛ばす |
@@ -72,7 +72,7 @@
 | `draft` が指す先の `production` が真 | 同上 |
 | `draft` が指す先の `system` が違う | 同上 |
 
-**いずれも提出の工程で止める。** 本番へ出してから戻す形は採らない。取り消しても、その状態を
+**いずれも提出の前に止める。** 本番へ出してから戻す形は採らない。取り消しても、その状態を
 見た人は戻らない。
 
 ## 検証への提出にあたるもの
@@ -81,5 +81,5 @@
 
 ## 関連
 
-- [approval-request.md](approval-request.md) — 承認を求めるときに提示するもの
-- `document-systems` — システムごとの認証・取得・投稿・描画の手順
+- `development-workflow` の [approval-request.md](../../development-workflow/references/approval-request.md) — 承認を求めるときに提示するもの
+- [../SKILL.md](../SKILL.md) — システムごとの認証・取得・投稿・描画の手順

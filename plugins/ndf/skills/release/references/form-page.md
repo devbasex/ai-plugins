@@ -36,7 +36,7 @@
 ## 開発版のデプロイ
 
 **対になる下書き先へ生成する。** 本番の提出先へは、承認した生成物だけが届く。
-下書き先は `.ndf/document.json` の `draft` が指す（`development-workflow` の
+下書き先は `.ndf/document.json` の `draft` が指す（`document-systems` の
 `references/document-destinations.md`）。
 
 ## 本番リリース

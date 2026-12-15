@@ -30,7 +30,7 @@
 - [ ] 静的解析・型検査・ビルドが通る（プロダクションコードを触っていない場合は「該当なし」と書く）
 
 全体テストは必須にしない。プロダクションコードを触らないためである。**触る作業は `operation` の外で扱う。**
-手順は `development-workflow` の `references/operation-run.md` にある。
+手順は `release` の `references/operation-run.md` にある。
 
 ## `standard`
 

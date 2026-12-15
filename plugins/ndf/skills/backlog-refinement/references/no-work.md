@@ -83,7 +83,7 @@
 - 再び考える条件: <観測できる形で>
 ```
 
-そのうえで `wontfix` を付け、やらないとして閉じる（コマンドは [課題管理ツールごとの事情の「6 状態と閉じる」](../../development-workflow/references/issue-trackers.md#6-状態と閉じる)、`wontfix` の
-対応先は [「7 GitHub だけの概念の対応先」](../../development-workflow/references/issue-trackers.md#7-github-だけの概念の対応先)）。
+そのうえで `wontfix` を付け、やらないとして閉じる（コマンドは [課題管理ツールごとの事情の「6 状態と閉じる」](issue-trackers.md#6-状態と閉じる)、`wontfix` の
+対応先は [「7 GitHub だけの概念の対応先」](issue-trackers.md#7-github-だけの概念の対応先)）。
 
 **閉じた課題を棚卸しの対象へ戻さない。** 戻すと対象の件数が下がらず、棚卸しの費用が減らない。
