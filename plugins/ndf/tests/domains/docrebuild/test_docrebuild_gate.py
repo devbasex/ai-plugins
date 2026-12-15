@@ -674,6 +674,16 @@ def test_stops_when_material_has_a_secret(tmp_path: Path) -> None:
     assert got["gaps"] == [{"kind": reading.MATERIAL, "name": reading.MATERIAL, "reason": "PR へ書く前に伏せる値（秘密など）がある"}]
 
 
+def test_stops_when_title_is_proposed_on_the_material_route(tmp_path: Path) -> None:
+    """現状固定（#6177 の verify_worker）: 題の案を書いてよいと決めていない経路（`--material`）で worker が題の案を書いたら止める。"""
+    w = world(tmp_path, {})
+    material = tmp_path / "materials.md"
+    material.write_text(release_material(H1), encoding="utf-8")
+    got = w.run(FakeWorker(edit=_title_proposal), "release", material=material, pr=7)
+    assert got["status"] == "stopped" and got["cause"]["kind"] == "incomplete"
+    assert got["gaps"] == [{"kind": "title", "name": gate.TITLE_FILE, "reason": "題の案を書いてよいと決めていない"}]
+
+
 # --- --material の経路（条件 4・9） -------------------------------------------------------------------------
 
 
