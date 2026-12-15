@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.adapters import cli_floor
+from ndf.adapters.github_rules import PARAMETERS, REQUIRED_RULE
 from ndf.domains.project.items import measured, obj, seq, unknown
 from ndf.domains.project.measure_repo import Tree, call_limit
 
@@ -75,8 +76,8 @@ def required_contexts(rules: Any) -> list[str]:
     out = {
         c["context"]
         for r in seq(rules)
-        if isinstance(r, dict) and r.get("type") == "required_status_checks"
-        for c in seq(obj(r.get("parameters")).get("required_status_checks"))
+        if isinstance(r, dict) and r.get("type") == REQUIRED_RULE
+        for c in seq(obj(r.get(PARAMETERS)).get(REQUIRED_RULE))
         if isinstance(c, dict) and c.get("context")
     }
     return sorted(out)
