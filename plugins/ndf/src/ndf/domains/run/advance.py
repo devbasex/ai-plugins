@@ -13,7 +13,7 @@ from typing import Optional
 
 from ndf.adapters import git
 from ndf.core import places
-from ndf.domains.run import children, claims, flow, halt, outcome, report, steps, stops
+from ndf.domains.run import children, claims, flow, halt, outcome, queued, report, steps, stops
 from ndf.domains.run.outside import Outside
 
 
@@ -44,6 +44,7 @@ def run_all(
     for job in ready:  # もう一度実行した Issue は、前の --stop の求めと止まりの記録を残さない
         halt.withdraw_request(folder, job.number)
     stops.unset(folder, [j.number for j in ready])
+    queued.write(folder, [j.number for j in ready])  # スロットが空くまで始めない Issue も `--status` に待機で出す（#6343）
     pool = ThreadPoolExecutor(max_workers=concurrency or workflow["concurrency"])
     with children.handling_signals():  # SIGTERM・SIGHUP を受けたら、起動した子を止めてから終わる
         _advance_all(pool, ready, main, outside)
@@ -100,6 +101,7 @@ def _stop_previous_children(jobs: Sequence[flow.Job], folder: Path) -> list[flow
 
 def _claim_and_run(job: flow.Job, main: Path, outside: Outside) -> None:
     """Issue 1 件を進める。ロックは流し始めるときに掛け、終わったらすぐ外す（順番を待つ Issue には掛けない。#5994）。"""
+    queued.dequeue(job.folder, [job.number])  # 流し始めたので待機から外す
     claims.reopen_finished(job, outside)
     if job.data.get("status") != flow.DONE and claims.lock_all([job], main, outside):
         return
@@ -111,7 +113,9 @@ def _claim_and_run(job: flow.Job, main: Path, outside: Outside) -> None:
 
 
 def _advance_all(pool: ThreadPoolExecutor, jobs: list[flow.Job], main: Path, outside: Outside) -> None:
-    """止まっていない Issue を並べて進め、すべて終わるまで待つ。Ctrl+C なら起動した子を止め、始めていない Issue へ進まない。"""
+    """止まっていない Issue を並べて進め、すべて終わるまで待つ。Ctrl+C なら起動した子を止め、始めていない Issue へ進まない。
+
+    途中で終わっても、始めなかった Issue を待機のまま残さない。"""
     try:
         futures = [pool.submit(_claim_and_run, job, main, outside) for job in jobs]
         for future in futures:
@@ -121,3 +125,5 @@ def _advance_all(pool: ThreadPoolExecutor, jobs: list[flow.Job], main: Path, out
         raise
     finally:
         pool.shutdown(cancel_futures=True)  # Ctrl+C なら、始めていない Issue へ進まない
+        for job in jobs:
+            queued.dequeue(job.folder, [job.number])
