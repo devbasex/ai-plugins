@@ -519,8 +519,15 @@ def _check_halt(job: Job) -> None:
 
 
 def keep_lock(job: Job) -> None:
-    """ロックの期限を延ばし、これから行う工程を書く。別のマシンに取り直されていれば、新しい工程を始めずに止まる。"""
-    if job.held is not None and not job.held.keep(job.data.get("step")):
+    """ロックの期限を延ばし、これから行う工程を書く。別のマシンに取り直されていれば、新しい工程を始めずに止まる。
+    延ばせなければ、期限の後に別のマシンが同じ Issue を流さないよう、新しい工程を始めずに理由を添えて止まる。"""
+    if job.held is None:
+        return
+    try:
+        kept = job.held.keep(job.data.get("step"))
+    except (lock.LockError, GitError) as exc:
+        raise Failed(f"#{job.number} のロックを延ばせないので進めない: {exc}") from exc
+    if not kept:
         job.held = None
         raise Failed(f"#{job.number} のロックを別のマシンが取り直した（期限が切れていた）。そのマシンが続きを流す")
 

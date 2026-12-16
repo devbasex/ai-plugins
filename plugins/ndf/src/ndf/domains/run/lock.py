@@ -69,7 +69,7 @@ class Lock:
     progressed_at: Optional[str] = None
 
     def expired(self, now: datetime) -> bool:
-        return now >= datetime.fromisoformat(self.expires)
+        return now >= _instant(self.expires)
 
 
 @dataclass(frozen=True)
@@ -98,14 +98,24 @@ def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _instant(text: str) -> datetime:
+    """ISO 8601 の時刻。タイムゾーンの無い値は、UTC の時刻と比べられないので `ValueError`。"""
+    at = datetime.fromisoformat(text)
+    if at.tzinfo is None:
+        raise ValueError(f"タイムゾーンの無い時刻: {text}")
+    return at
+
+
 def _parse_lock(number: int, sha: str, text: str) -> Lock:
     body = text.split("\n", 1)[1] if "\n" in text else "{}"
     try:
         got = json.loads(body)
+        _instant(str(got["expires"]))
         return Lock(
             number, sha, str(got["machine"]), str(got["at"]), str(got["expires"]), *(got.get(k) for k in ("turn", "step", "progressed_at"))
         )
-    except (ValueError, KeyError, TypeError):  # 読めないロックは期限の切れたものとして扱い、取り直せるようにする
+    # 読めないロック（期限の形が違うものも）は期限の切れたものとして扱い、取り直せるようにする
+    except (ValueError, KeyError, TypeError, AttributeError):
         return Lock(number, sha, "?", "1970-01-01T00:00:00+00:00", "1970-01-01T00:00:00+00:00")
 
 
@@ -128,10 +138,20 @@ def _lock_commit(g: git.Git, lock: Lock, parent: Optional[str]) -> Lock:
     return replace(lock, sha=sha)
 
 
-def _push_lock(g: git.Git, remote: str, number: int, sha: str, expect: str) -> bool:
-    """ref が `expect`（空なら無いこと）のときだけ `sha`（空なら消す）にする。断られたら False。"""
+def _push(g: git.Git, remote: str, number: int, sha: str, expect: str) -> git.Completed:
+    """ref が `expect`（空なら無いこと）のときだけ `sha`（空なら消す）にする。git の結果をそのまま返す（断られた理由は標準エラーにある）。"""
     target = f"{sha}:{lock_ref(number)}" if sha else f":{lock_ref(number)}"
-    return g.attempt("push", "--quiet", "--no-verify", f"--force-with-lease={lock_ref(number)}:{expect}", remote, target).returncode == 0
+    return g.attempt("push", "--quiet", "--no-verify", f"--force-with-lease={lock_ref(number)}:{expect}", remote, target)
+
+
+def _push_lock(g: git.Git, remote: str, number: int, sha: str, expect: str) -> bool:
+    """`_push` が通れば True、断られたら False。"""
+    return _push(g, remote, number, sha, expect).returncode == 0
+
+
+def _cannot_write(number: int, done: git.Completed) -> LockError:
+    """ref を書けなかったことを、git の出力（権限・衝突・ネットワークの区別）を添えて知らせる。"""
+    return LockError(f"{lock_ref(number)} を書けない（{(done.stderr or done.stdout).strip() or f'終了コード {done.returncode}'}）")
 
 
 def read_locks(g: git.Git, remote: str) -> dict[int, Lock]:
@@ -185,27 +205,31 @@ def _try_lock(g: git.Git, remote: str, number: int, who: str, now: datetime) -> 
     mine = current is not None and current.machine == who
     fresh = Lock(number, "", who, "", "", progressed_at=_iso(now))
     new = _lock_commit(g, _lasting(fresh, now), current.sha if mine else None)
-    if _push_lock(g, remote, number, new.sha, current.sha if current is not None else ""):
+    pushed = _push(g, remote, number, new.sha, current.sha if current is not None else "")
+    if pushed.returncode == 0:
         return Got(new, took_over=None if current is None or mine else current)
     after = _fetch_locks(g, remote).get(number)
     if after is None or after.machine == who:
-        raise LockError(f"{lock_ref(number)} を書けない")
+        raise _cannot_write(number, pushed)
     return Got(None, holder=after)
 
 
 def renew(g: git.Git, remote: str, lock: Lock, now: Optional[datetime] = None) -> Optional[Lock]:
-    """ロックの期限を延ばす（`lock` の押さえ・工程・最後に進んだ時刻も書く）。別のマシンに取り直されていれば None。同じマシンが先に延ばしていればそのロックを、
-    保存先に届かなければ前のロックのまま返す。"""
+    """ロックの期限を延ばす（`lock` の押さえ・工程・最後に進んだ時刻も書く）。別のマシンに取り直されていれば None。同じマシンが先に延ばしていればそのロックを返す。
+    保存先に届かない・ref が変わらないのに書けなければ、延びていないので `LockError`（git の出力を添える）。"""
     new = _lock_commit(g, _lasting(lock, now or _utc_now()), lock.sha)
-    if _push_lock(g, remote, lock.number, new.sha, lock.sha):
+    pushed = _push(g, remote, lock.number, new.sha, lock.sha)
+    if pushed.returncode == 0:
         return new
     try:
         after = _fetch_locks(g, remote).get(lock.number)
-    except LockError:
-        return lock
+    except LockError as exc:
+        raise LockError(f"{_cannot_write(lock.number, pushed)}（{exc}）") from exc
+    if after is not None and after.sha == lock.sha:
+        raise _cannot_write(lock.number, pushed)
     if after is not None and after.machine == lock.machine:  # 同じマシンの別のプロセス（queue と ndf run）が先に延ばした
         return after
-    return None if after is None or after.sha != lock.sha else lock
+    return None
 
 
 def clear_turn(g: git.Git, remote: str, lock: Lock) -> bool:
@@ -252,10 +276,11 @@ class Held:
     lock: Lock
 
     def keep(self, step: Optional[str] = None) -> bool:
-        """期限を延ばす。`step` を渡せば、その工程へ今進んだことも書く。別のマシンに取り直されていれば False。"""
+        """期限を延ばす。`step` を渡せば、その工程へ今進んだことも書く。別のマシンに取り直されていれば False。
+        延ばせなければ上限の設定の回数まで延ばし直し、それでも延ばせなければ `LockError`。"""
         moved = {} if step is None else {"step": step, "progressed_at": _iso(_utc_now())}
         for _ in range(2):  # 同じマシンの queue が先に延ばしていれば、そのロックへもう一度書く
-            got = renew(self.g, self.remote, replace(self.lock, **moved))
+            got = _retrying_store()(renew, self.g, self.remote, replace(self.lock, **moved))
             if got is None:
                 return False
             self.lock = got
@@ -272,8 +297,6 @@ class Held:
         got = renew(self.g, self.remote, replace(before, turn=turn))
         if got is None:
             raise LockError(f"#{before.number} のロックを別のマシンが取り直した")
-        if got.sha == before.sha:
-            raise LockError(f"{lock_ref(before.number)} を書けない")
         self.lock = got
         if got.turn != turn:  # 同じマシンの queue が先に延ばした。そのロックへ書き直す
             raise LockError(f"{lock_ref(before.number)} を先に延ばされた")

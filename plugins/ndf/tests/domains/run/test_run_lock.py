@@ -88,6 +88,47 @@ def test_工程の境目で今の工程と時刻をロックに書き_queue_が�
     assert seen.step == "check" and seen.progressed_at is not None and seen.progressed_at > T0.isoformat()
 
 
+def test_期限の形が壊れたロックは期限切れとして扱い_ほかのロックの読み書きを止めない(repo: Path) -> None:
+    a, b = git_adapter.Git(repo), _clone(repo, "b")
+    for number, expires in ((5, "2999-01-01T00:00:00"), (6, "あした")):  # タイムゾーンが無い・ISO でない
+        broken = lock._lock_commit(a, lock.Lock(number, "", "x", T0.isoformat(), expires), None)
+        assert lock._push_lock(a, "origin", number, broken.sha, "")
+    assert lock.take_lock(a, "origin", 7, "a", T0).lock is not None
+    found = lock.read_locks(b, "origin")
+    assert set(lock.running_elsewhere(found, "b", T0)) == {7}
+    assert lock.read_turns(b, "origin") == {}
+    assert lock.take_lock(b, "origin", 5, "b", T0).took_over is not None  # 壊れたロックは取り直せる
+
+
+def _reject_pushes(repo: Path) -> None:
+    hook = repo.parent / "origin.git/hooks/pre-receive"
+    hook.write_text("#!/bin/sh\necho 'ロックの書き込みを断った理由' >&2\nexit 1\n")
+    hook.chmod(0o755)
+
+
+def test_ロックの_push_が断られたら_git_の出力を止まりの理由に残す(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(lock.tenacity, "wait_fixed", lambda _seconds: tenacity.wait_none())
+    _reject_pushes(repo)
+    with pytest.raises(lock.LockError, match="ロックの書き込みを断った理由"):
+        lock.take_lock(git_adapter.Git(repo), "origin", 7, "a", T0)
+
+
+def test_ロックを延ばせなければ成功にせず_工程を始めずに理由を添えて止まる(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(lock.tenacity, "wait_fixed", lambda _seconds: tenacity.wait_none())
+    g = git_adapter.Git(repo)
+    taken = lock.take_lock(g, "origin", 7, "a", T0).lock
+    assert taken is not None
+    _reject_pushes(repo)
+    with pytest.raises(lock.LockError, match="ロックの書き込みを断った理由"):
+        lock.renew(g, "origin", taken, T0 + timedelta(minutes=5))
+    job = flow.Job(7, repo / ".ndf/run", repo, None, {"step": "check"}, lock.Held(g, "origin", taken))  # type: ignore[arg-type]
+    with pytest.raises(flow.Failed, match="ロックを延ばせない"):
+        flow.keep_lock(job)
+    git(repo, "remote", "set-url", "origin", str(repo.parent / "無い.git"))  # 保存先に届かないときも同じ
+    with pytest.raises(flow.Failed, match="ロックを延ばせない"):
+        flow.keep_lock(job)
+
+
 def _run_all(repo: Path, monkeypatch: pytest.MonkeyPatch, numbers: list[int], finish: Any) -> list[flow.Job]:
     from ndf.domains.run import advance
     from ndf.domains.run import cli as run_cli
