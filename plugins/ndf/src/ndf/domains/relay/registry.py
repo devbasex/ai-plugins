@@ -22,6 +22,7 @@ from typing import Any, Callable, Mapping, NamedTuple, Optional
 from ndf import identity
 from ndf.contracts import limits
 from ndf.core import places
+from ndf.domains.hooks.tables import json_object
 from ndf.domains.relay import hub_decide, signals
 
 NAME_RE = signals.NAME_RE
@@ -141,21 +142,48 @@ def sessions_before(state_dir: Path, session: str) -> set[str]:
 
 def _sections(log: Path) -> list[str]:
     """記録 `log` の `section` の行の会話の ID を、起動の順に並べる。消えた・読めない記録は空。"""
+    sessions = (row.get("session_id") for row in _rows(log) if row.get("kind") == "section")
+    return [got for got in sessions if isinstance(got, str)]
+
+
+def _rows(log: Path) -> list[dict[str, Any]]:
+    """記録 `log` の行。消えた・読めない記録は空で、書きかけの行は飛ばす。"""
     try:
         lines = log.read_text(encoding="utf-8").splitlines()
     except OSError:
         return []
-    return [got for got in map(_section_session, lines) if got is not None]
+    return [row for row in map(json_object, lines) if row is not None]
 
 
-def _section_session(line: str) -> Optional[str]:
-    """`section` の行の会話の ID。ほかの行と書きかけの行は None。"""
-    try:
-        row = json.loads(line)
-    except ValueError:  # noqa: NDF401 ファイル: 書きかけの行は、引き継ぎの手がかりにしない
-        return None
-    session = row.get("session_id") if isinstance(row, dict) and row.get("kind") == "section" else None
-    return session if isinstance(session, str) else None
+class LastRun(NamedTuple):
+    """会話を最後に動かした起動。`at` は記録の時刻、`account` はアカウント（既定のログインは None）。"""
+
+    at: str
+    account: Optional[str]
+
+
+def last_run(state_dir: Path, session: str) -> Optional[LastRun]:
+    """会話 `session` を最後に動かした起動を、すべてのラッパーの `log.jsonl` から探す（#6360）。記録から分からなければ None。"""
+    runs = [run for log in wrappers_dir(state_dir).glob(f"*/{LOG_FILE}") for run in _runs_of(log, session)]
+    return sorted(runs, key=lambda run: run.at)[-1] if runs else None  # 時刻は秒までなので、同じ秒は記録の後の行を採る
+
+
+def _runs_of(log: Path, session: str) -> list[LastRun]:
+    """記録 `log` で `session` を動かした起動。自動要約で会話の ID が変わった行（`session_moved`）は、直前のセグメントのアカウントで読む。
+
+    時刻かアカウントを書いていない行は飛ばす（分からないとして扱う）。"""
+    runs: list[LastRun] = []
+    current: Optional[LastRun] = None
+    for row in _rows(log):
+        at, kind = row.get("at"), row.get("kind")
+        if not isinstance(at, str) or kind not in ("section", "session_moved"):
+            continue
+        if kind == "section":
+            current = LastRun(at, row["account"]) if "account" in row else None
+        opened = row.get("session_id" if kind == "section" else "to")
+        if opened == session and current is not None:
+            runs.append(current._replace(at=at))
+    return runs
 
 
 def read_registry(hub: Path) -> dict[str, dict[str, Any]]:

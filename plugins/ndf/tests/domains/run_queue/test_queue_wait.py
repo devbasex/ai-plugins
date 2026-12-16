@@ -9,14 +9,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from jsonschema import Draft202012Validator
-from ndf import contracts
+from ndf.checks import spec_model
 from ndf.contracts import limits
 from ndf.core import places
 from ndf.domains.queue import cli as queue_cli
 from ndf.domains.queue import events, plan, shape, trigger, wait
 from ndf.domains.queue.pause import PAUSE
 from ndf.domains.run import detach, record
+from ndf.domains.run.spend import Spend
 
 from .test_queue_cli import _last, repo  # noqa: F401 フィクスチャ
 from .test_queue_plan import WAITING, Fake, _quick_rest, answer  # noqa: F401 フィクスチャ
@@ -40,9 +40,7 @@ def _limit(monkeypatch: pytest.MonkeyPatch, seconds: float) -> None:
 def _wait(capsys: pytest.CaptureFixture[str], *argv: str) -> dict[str, Any]:
     assert queue_cli.main(["--wait", *argv]) == 0
     got = _last(capsys)
-    schema = contracts.load_json(contracts.schema_path("io/supervisor.result"))
-    Draft202012Validator(schema["properties"]["metrics"]).validate(got["metrics"])
-    Draft202012Validator(schema["properties"]["items"]).validate(got["items"])
+    spec_model.result_validator("supervisor").validate(got)  # 共有の形（usage.schema.json）への参照も解く
     return got
 
 
@@ -69,7 +67,8 @@ def test_事象が無ければ上限の秒で戻り_終わった_Issue_だけで
     assert time.monotonic() - started >= 0.3
     assert (got["metrics"]["woke_by"], got["metrics"]["running"], got["metrics"]["queued"], got["metrics"]["usd"]) == ("timeout", 1, 0, 0.5)
     assert [(i["name"], i["result"]) for i in got["items"]] == [("#1", "done"), ("#2", "running")]
-    assert "終わった: #1" in got["summary"] and "$0.50" in got["summary"]
+    assert "終わった: #1" in got["summary"] and "判断の使用量 0 トークン" in got["summary"]
+    assert "$" not in got["summary"]  # サブスクリプションのアカウントだけの判断は、API の単価で換算したドルを出さない（#6351）
     last = got["metrics"]["last_seq"]
     assert got["next"]["argv"][1:] == ["supervisor", "--wait", "--after", str(last)]
     again = _wait(capsys, *got["next"]["argv"][3:])
@@ -194,7 +193,7 @@ def test_タグが変わるとバージョンを出した事象を足し_初め�
 def test_起票できた_NDF_の不具合だけを事象に足す() -> None:
     state = _state(blocked=[1])
     bugs = [{"issue": 1, "title": "落ちる"}, {"issue": 2, "title": "起票できなかった"}]
-    events.note_judged(state, MAIN, {"usd": 0.1, "answer": answer(ndf_bugs=bugs)})
+    events.note_judged(state, MAIN, {**Spend(0.1).fields(), "answer": answer(ndf_bugs=bugs)})
     assert _kinds(state) == [("ndf_bug", "#1")]
 
 

@@ -16,7 +16,7 @@ import pytest
 from ndf.domains.queue import account_usage, authors, events, observe, plan, priority, settle, shape, starts, trigger
 from ndf.domains.queue import scope as scope_mod
 from ndf.domains.queue.pause import PAUSE
-from ndf.domains.run import halt, lock, record, upgrade
+from ndf.domains.run import halt, lock, record, spend, upgrade
 
 MAIN = "/repo/a"
 MATERIAL = {"what": "本番へのマージ", "pulls": ["https://github.com/o/r/pull/9"], "head": "abc", "risks": ["無し"]}
@@ -165,9 +165,9 @@ class Fake:
     def materials(self, main: str, entry: Any, looked: Any, wishes: Any) -> dict[str, Any]:
         return {"reasons": looked["reasons"], "requests": [w["text"] for w in wishes]}
 
-    def judge(self, main: str, materials: Any) -> tuple[dict[str, Any], float]:
+    def judge(self, main: str, materials: Any) -> tuple[dict[str, Any], spend.Spend]:
         self.calls.append(("judge", tuple(materials["reasons"])))
-        return self.answers.pop(0), 0.5
+        return self.answers.pop(0), spend.Spend(0.5)
 
     def close(self, main: str, number: int, why: str, evidence: str) -> None:
         self.calls.append(("close", number, why, evidence))
@@ -867,9 +867,9 @@ class Marked(Fake):
         got = super().materials(main, entry, looked, wishes)
         return {**got, "repo": NAMES[main], "foreign": self.foreign.get(main, [])}
 
-    def judge(self, main: str, materials: Any) -> tuple[dict[str, Any], float]:
+    def judge(self, main: str, materials: Any) -> tuple[dict[str, Any], spend.Spend]:
         self.calls.append(("judge", main))
-        return self.by_main[main].pop(0), 0.5
+        return self.by_main[main].pop(0), spend.Spend(0.5)
 
     def report_ndf(self, main: str, source: int, fault: Any, title: str, text: str) -> int:
         assert fault == FAULT

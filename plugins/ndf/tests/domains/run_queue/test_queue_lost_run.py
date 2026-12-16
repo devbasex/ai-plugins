@@ -35,7 +35,7 @@ def _quick_rest(monkeypatch: pytest.MonkeyPatch) -> None:
 def _running(issue: int, pid: int, host: str) -> dict[str, Any]:
     """工程 merge を進めている記録。最後の更新は今で、見張りの上限（`queue.stall`）には当たらない。"""
     return {
-        "issue": issue, "status": "running", "step": "merge", "reason": None, "usd": 0, "times": [], "updated_at": record.now(),
+        **flow.first_record(issue), "issue": issue, "status": "running", "step": "merge", "reason": None, "times": [], "updated_at": record.now(),
         "pid": pid, "pid_start": process_start.recorded_start(pid), "host": host,
     }  # fmt: skip
 

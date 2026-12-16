@@ -35,6 +35,43 @@ def test_工程の途中で落ちても_同じコマンドで済んだ工程を�
     assert record._latest_runs(repo / ".ndf/run", [7])[7].workflow_id == f"{record.PREFIX}7-1"  # 落ちた実行を同じ ID で流し直した
 
 
+def test_落ちた実行の続きを流している間は_status_が_running_で_別のプロセスは同じ_Issue_を流さない(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import multiprocessing
+    import signal
+
+    from ndf.domains.run import report, steps
+
+    def run_issue(outside: Fake) -> dict:  # `ndf run 7` と同じエントリポイント（進めるプロセスを記録に書く）
+        (repo / ".ndf/run").mkdir(exist_ok=True)
+        job = flow.Job.open(7, repo / ".ndf/run", repo, outside)
+        job.data.setdefault("mode", "prototype")  # モードを決める工程を飛ばす
+        job.data.setdefault("mode_reason", "フェーズが初期開発")
+        flow.run(job, steps.choose_mode, steps.ACTIONS)
+        return job.data
+
+    class Killed(Fake):
+        def merge(self, pr: int, head: str, checks: object, seconds: float, interval: float, method: object = None) -> None:
+            os.kill(os.getpid(), signal.SIGKILL)  # マージの工程の途中でプロセスが落ちる（TaskStop で止めた）
+
+    child = multiprocessing.get_context("fork").Process(target=run_issue, args=(Killed(repo),))
+    child.start()
+    child.join(60)
+    assert child.exitcode == -signal.SIGKILL
+    seen: list[dict[str, object]] = []
+
+    class Watched(Fake):
+        def merge(self, pr: int, head: str, checks: object, seconds: float, interval: float, method: object = None) -> None:
+            seen.append(record.read(repo / ".ndf/run", 7))  # 続きを流している途中に、別のプロセスが読む記録
+            super().merge(pr, head, checks, seconds, interval, method)
+
+    assert run_issue(Watched(repo))["status"] == "done"
+    assert report.status_row(seen[0])["result"] == "running"  # 落ちたプロセスの pid のままだと lost になっていた（#6353）
+    monkeypatch.setattr(report.os, "getpid", lambda: child.pid)  # 別のプロセスから見る
+    assert report.busy_elsewhere(seen[0])  # もう一度 ndf run を打っても、進めているプロセスがあるので流さない
+
+
 def test_記録の_DB_が混んでいても_report_と_status_と状態の読み出しは止まらない(
     repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

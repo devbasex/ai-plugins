@@ -20,6 +20,7 @@ from ndf.domains.relay import account_budget, account_choice, account_decide, ac
 from ndf.domains.relay import account_registry as reg
 from ndf.domains.run import ai, flow, login
 from ndf.domains.run.outside import Failed, Outside
+from ndf.domains.run.spend import Spend
 from relay_children import put_book, put_usage, put_usages, register
 
 # 偽の claude: 呼ばれたアカウントと設定のディレクトリを `FAKE_OUT` へ足し、`FAKE_LIMITED` のアカウントでは上限で、`FAKE_NO_CREDIT` のキーでは
@@ -46,6 +47,8 @@ else:
     print(json.dumps({{"result": json.dumps({{"findings": []}}), "total_cost_usd": 0.1}}))
 """
 SCHEMA = "workflow/run/review.schema.json"
+# 止めた AI（起動したが結果を読めずに終わった）
+KILLED = claude.ClaudeReply.failed("", "claude が終了コード -15 で終えた")._replace(launched=True)
 
 
 @pytest.fixture
@@ -86,6 +89,7 @@ def test_中継の外では登録簿から選ばず_起動したときの環境�
 
     assert got.account is None and [c["account"] for c in _calls(fake)] == [None]
     assert _calls(fake)[0]["config"] == str(tmp_path / "claude")
+    assert (got.spent.usd, got.spent.metered_usd) == (0.1, 0.0)  # ログインで起動した呼び出しは、従量で払った額に数えない（#6351）
 
 
 def test_途中で中継がアカウントを切り替えると_次の起動から新しいアカウントを使う(tmp_path: Path, fake: Path) -> None:
@@ -163,8 +167,8 @@ def test_替え先が無ければ_上限が戻る時刻を添えて止まる(tmp
 def test_使ったアカウントを工程と一緒に記録に残す(tmp_path: Path) -> None:
     job = flow.Job(1, tmp_path, tmp_path, Outside(tmp_path, "o/r", "Read"), {**flow.first_record(1), "step": "implement"})
 
-    job.charge(0.5, "work2")
-    job.charge(0.25)
+    job.charge(Spend(0.5), "work2")
+    job.charge(Spend(0.25))
 
     assert job.data["accounts"] == [{"step": "implement", "account": "work2"}] and job.data["usd"] == 0.75
 
@@ -369,6 +373,8 @@ def test_どのアカウントも上限なら_残りを数えられない_APIキ
     [
         (claude.ClaudeReply(False, None, "", 0.2, error="落ちた"), "AI の呼び出しに失敗した: 落ちた", (0.2, 0.0, None)),
         (claude.ClaudeReply(True, {"x": 1}, "x", 0.2), "AI の回答が決まった形でない: x", (0.2, 0.0, None)),
+        # 止めて結果を読めなかった呼び出しは、方針の 1 回の見込みの額で数え、トークンは読めなかった呼び出しに数える
+        (KILLED, "AI の呼び出しに失敗した: claude が終了コード -15 で終えた", (5.0, 5.0, None)),
     ],
 )
 def test_AI_の失敗と形の違う回答は_費用を添えて止まる(
@@ -378,4 +384,20 @@ def test_AI_の失敗と形の違う回答は_費用を添えて止まる(
     with pytest.raises(Failed) as caught:
         _review(tmp_path, Outside(tmp_path, "o/r", "Read"))
     failed = caught.value
-    assert (str(failed), (failed.usd, failed.estimated, failed.account)) == (detail, spent)
+    assert (str(failed), (failed.spent.usd, failed.spent.estimated_usd, failed.account)) == (detail, spent)
+    assert failed.spent.unread == (reply is KILLED)
+
+
+@pytest.mark.parametrize(("name", "paid"), [("key:key-main", 0.2), (reg.METERED, 0.2), ("work1", 0.0)])
+def test_API_キーか_Bedrock_で流した分だけ_従量で払った額としてドルを残す(
+    tmp_path: Path, fake: Path, monkeypatch: pytest.MonkeyPatch, name: str, paid: float
+) -> None:
+    """API キー（`key:<名前>`）と従量の接続（Bedrock の `metered`）の呼び出しは、払った額をドルで残す。サブスクリプションのアカウントは 0（#6351）。"""
+    reply = claude.ClaudeReply(True, {"findings": []}, "", 0.2, launched=True, account=name)
+    monkeypatch.setattr(ai.account, "pick_account", lambda *_args: ai.account.Chosen(name, {}))
+    monkeypatch.setattr(ai.account, "settle_key", lambda *_args: False)
+    monkeypatch.setattr(ai, "_launch", lambda *_args: reply)
+
+    got = _review(tmp_path, Outside(tmp_path, "o/r", "Read"))
+
+    assert (got.spent.usd, got.spent.metered_usd) == (0.2, paid)

@@ -21,6 +21,7 @@ from ndf.domains.project import measure_ci
 from ndf.domains.run import children, on_github, pulse, record, skill_files, stops, trackers
 from ndf.domains.run.ai import Failed, Launch, call_ai
 from ndf.domains.run.issues import NO_COMMENTS as NO_COMMENTS  # テストと前の呼び手が読む
+from ndf.domains.run.spend import Spend
 from ndf.domains.worktree import container, ndf_settings, testenv_sweep
 
 ANSWER_SCHEMA = "workflow/run/answer.schema.json"
@@ -35,29 +36,35 @@ class Conflict(Failed):
 class Answer(NamedTuple):
     summary: str
     title: str
-    usd: float
+    spent: Spend
     unmet: tuple[str, ...] = ()  # 満たせなかった受け入れ条件。空でなければ Issue を閉じない
     account: Optional[str] = None  # 起動したアカウント（登録簿から選ばなければ None）
     material: Optional[dict[str, Any]] = None  # 承認の材料（`approval_material`）。書かない工程では None
     unmet_code: bool = False  # `unmet` に、コードを書けば満たせる条件があるか（#6059）
+    ci_rerun: Optional[str] = None  # 直す工程が、コードでなく CI の再実行で直る失敗と見分けた理由（#6362）
 
 
 class Mode(NamedTuple):
     mode: str
     files: list[str]
     reason: str
-    usd: float
+    spent: Spend
     account: Optional[str] = None
 
 
 class Review(NamedTuple):
     findings: list[dict[str, Any]]
-    usd: float
+    spent: Spend
     account: Optional[str] = None
 
 
 class Behind(Exception):
     """PR がマージ先と衝突しているか、マージ先より遅れている。"""
+
+
+def check_heading(check: ci.Check) -> str:
+    """失敗の記録で、落ちたチェック 1 件のログの前に置く見出し。"""
+    return f"## {check.name}: {check.conclusion}\n"
 
 
 class Outside:
@@ -78,18 +85,23 @@ class Outside:
     def ask(self, prompt: str, worktree: Path, step: Mapping[str, Any], env: Optional[Mapping[str, str]] = None) -> Answer:
         """工程の定義 `step` の時間の上限・モデル・考える深さで AI を 1 回呼ぶ。`env` は AI の環境へ重ねる値。進められないと返したら `Failed`。
 
-        `blocked` が空白だけ（改行など）なら理由が無いので、進められたと扱う（#6339）。"""
-        answer, usd, used = call_ai(prompt, worktree, step["seconds"], ANSWER_SCHEMA, self._launch(step, self.tools, env=env))
+        `blocked` が空白だけ（改行など）なら理由が無いので、進められたと扱う（#6339）。
+        直す工程（定義に `then` を持つ）が `ci_rerun` を返したら、`blocked` にも理由があっても止まらない（#6362）。"""
+        answer, spent, used = call_ai(prompt, worktree, step["seconds"], ANSWER_SCHEMA, self._launch(step, self.tools, env=env))
         blocked = answer["blocked"]  # 回答の形で文字列か null
-        if blocked is not None and blocked.strip():
-            raise Failed(f"AI が進められないと返した: {blocked.strip()}", spent=(usd, 0.0, used))
+        rerun = answer.get("ci_rerun") if "then" in step else None
+        wants_rerun = rerun is not None and bool(rerun.strip())
+        if blocked is not None and blocked.strip() and not wants_rerun:
+            raise Failed(f"AI が進められないと返した: {blocked.strip()}", spent=spent, account=used)
         unmet, material = tuple(answer["unmet"]), answer["approval_material"]
-        return Answer(answer["summary"], answer["pr_title"], usd, unmet, used, material, answer["unmet_code"])
+        return Answer(
+            answer["summary"], answer["pr_title"], spent, unmet, used, material, answer["unmet_code"], rerun if wants_rerun else None
+        )
 
     def pick_mode(self, prompt: str, cwd: Path, step: Mapping[str, Any], schema: str) -> Mode:
         """モードを決める工程の定義 `step` の Tool と時間の上限、回答の形 `schema` で、AI にモードを 1 つ選ばせる。"""
-        answer, usd, used = call_ai(prompt, cwd, step["seconds"], schema, self._launch(step, step["tools"]))
-        return Mode(answer["mode"], answer["files"], answer["reason"], usd, used)
+        answer, spent, used = call_ai(prompt, cwd, step["seconds"], schema, self._launch(step, step["tools"]))
+        return Mode(answer["mode"], answer["files"], answer["reason"], spent, used)
 
     def review(self, prompt: str, cwd: Path, step: Mapping[str, Any], schema: str) -> Review:
         """レビューの工程の定義 `step` の時間の上限と回答の形 `schema` で、AI に差分の指摘を返させる。
@@ -98,14 +110,14 @@ class Outside:
         指示が指す文書（`skill_files`）のディレクトリも読める場所にする。
         差分は指示に載せて渡すので、Bash は許さない。"""
         readable = (cwd, *(p for p in skill_files.roots().values() if p.is_dir()))
-        answer, usd, used = call_ai(prompt, cwd, step["seconds"], schema, self._launch(step, READ_TOOLS, readable))
-        return Review(answer["findings"], usd, used)
+        answer, spent, used = call_ai(prompt, cwd, step["seconds"], schema, self._launch(step, READ_TOOLS, readable))
+        return Review(answer["findings"], spent, used)
 
-    def decide(self, prompt: str, cwd: Path, step: Mapping[str, Any], schema: str) -> tuple[dict[str, Any], float, Optional[str]]:
+    def decide(self, prompt: str, cwd: Path, step: Mapping[str, Any], schema: str) -> tuple[dict[str, Any], Spend, Optional[str]]:
         """読むだけの Tool で作業場所 `cwd` へ閉じ込めた AI に、工程の定義 `step` の時間の上限・モデル・考える深さで、
         回答の形 `schema` の判断を返させる（切り替えの工程と `ndf supervisor`。#5880）。
 
-        回答・費用・起動したアカウントを返す。"""
+        回答・使用量・起動したアカウントを返す。"""
         return call_ai(prompt, cwd, step["seconds"], schema, self._launch(step, READ_TOOLS, (cwd,)))
 
     def command(self, command: str, worktree: Path, seconds: float, env: Optional[Mapping[str, str]] = None) -> Optional[str]:
@@ -308,7 +320,7 @@ class Outside:
         reading = ci.Watch(ci.watch_head(hub, pull.head_sha, list(checks), []), seconds, on_round=on_round).run().reading
         failed = [*reading.failed_tests, *reading.failed_other]
         if failed:
-            logs = [f"## {c.name}: {c.conclusion}\n{hub.job_log(c.job)[-TAIL:] if c.job else ''}" for c in failed]
+            logs = [f"{check_heading(c)}{hub.job_log(c.job)[-TAIL:] if c.job else ''}" for c in failed]
             raise Failed(f"#{pull.number} の CI が {len(failed)} 件落ちた", "\n\n".join(logs))
         if reading.verdict == ci.Verdict.MISSING:
             raise Failed(

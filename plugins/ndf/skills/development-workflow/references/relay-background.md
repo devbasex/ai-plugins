@@ -29,7 +29,13 @@ NDF はこれを、止めると成果を失う**作業**と、待つだけなの
 | 種類 | 当てはまるもの | 例 |
 | --- | --- | --- |
 | 監視 | 実行するコマンドが、待つだけのコマンド（`ndf supervisor --wait`・`ndf ci watch`）だけの、Monitor とバックグラウンドの Bash。待つだけのコマンドどうしを `;`・`&&`・`\|\|` でつないでもよい。`timeout` を前に置くことと、出力をファイルへリダイレクトすることもできる | `ndf supervisor --wait`、`timeout 590 ndf ci watch --pr 12 --required check > wait.log 2>&1` |
-| 作業 | 監視に当てはまらないものすべて | Agent、`ndf run 12`、`cd <場所> && ndf supervisor --wait`、`ndf supervisor --wait \| tail -1`、`until` や `for` のループ、`npm run build \| grep warn` を実行する Monitor |
+| 作業 | 監視に当てはまらないものすべて | Agent、`npm run build`、`cd <場所> && ndf supervisor --wait`、`ndf supervisor --wait \| tail -1`、`until` や `for` のループ、`npm run build \| grep warn` を実行する Monitor |
+
+**中継の下では、`ndf run` を背景で打たない。** 前景で `--detach` を付けて打つ（例: `ndf run 12 --detach`）。`ndf run` は数時間かかる
+ことがあり、背景に残ると、文脈の量が運用上限を超えた会話をラッパーが待ち続け、その間、会話は引継ぎのほかに何もできない（#6349）。
+`--detach` なら会話と別の tmux で動いてすぐに戻るので、会話が切り替わっても止まらず、進みは `ndf run --status` で読める。
+hook の `relay-busy` は、`--detach` の無い `ndf run` を始める背景の Bash と Monitor を、記録せずに拒否し、前景で `--detach` を
+付けて打つよう伝える（会話と分離して動かすコマンドの一覧は `contracts/hooks/guards.json` の `relay-busy` の `params` の `detach_commands`）。
 
 **監視だと確かめられないものは作業として扱う。** 作業を監視と取り違えると成果を失うが、監視を作業と取り違えても、待つ時間が延びるだけで済むためである。
 会話は、待つだけのコマンドを、ほかのコマンドとつながず、パイプにも渡さずに実行する（`timeout` は付けてよい）。

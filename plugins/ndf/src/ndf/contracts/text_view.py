@@ -26,6 +26,13 @@ ELLIPSIS = "…"
 COLUMN_GAP = "  "
 # 表示の幅が 2 になる East Asian Width
 _WIDE = ("W", "F")
+# 機械が読むための使用量の項目（名前の語に usd を含む額と、トークンの内訳 tokens）。文には出さず、人が読む 1 行（`used`）か
+# 要約に任せる。API の単価で換算したドルは、サブスクリプションのアカウントの実態と合わないため（#6351）
+_MONEY_WORD, _TOKENS = "usd", "tokens"
+
+
+def _for_people(key: str) -> bool:
+    return _MONEY_WORD not in key.split("_") and key != _TOKENS
 
 
 def display_width(text: str) -> int:
@@ -78,7 +85,7 @@ def command_line(value: dict[str, Any]) -> str:
 def _columns_of(rows: list[dict[str, Any]], given: Sequence[Column] | None) -> list[Column]:
     if given:
         return list(given)
-    keys = dict.fromkeys(k for row in rows for k in row)
+    keys = dict.fromkeys(k for row in rows for k in row if _for_people(k))
     return [(k, k) for k in keys]
 
 
@@ -128,5 +135,5 @@ def render_text(obj: dict[str, Any], columns: Sequence[Column] | None = None) ->
     if obj["items"]:
         lines += ["", *_item_lines(obj["items"], columns)]
     if obj["metrics"]:
-        lines += ["", "計数: " + ", ".join(f"{k}={cell_text(v)}" for k, v in obj["metrics"].items())]
+        lines += ["", "計数: " + ", ".join(f"{k}={cell_text(v)}" for k, v in obj["metrics"].items() if _for_people(k))]
     return "\n".join(lines + _tail_lines(obj))

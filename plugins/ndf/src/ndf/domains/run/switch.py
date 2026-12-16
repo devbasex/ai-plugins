@@ -34,8 +34,8 @@ def switch(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         options="\n".join(f"- {d}: {o['when']} → モード {o['mode']} へ切り替える" for d, o in offered.items()),
         diff=job.worktree_diff(),
     )
-    answer, usd, account = job.outside.decide(prompt, job.tree, step, definition_file(step["schema"]))
-    job.charge(usd, account)
+    answer, spent, account = job.outside.decide(prompt, job.tree, step, definition_file(step["schema"]))
+    job.charge(spent, account)
     picked = offered.get(answer["toward"])
     if picked is None:  # stay か、この工程で選べない向き
         job.say(f"モード {job.data.get('mode')} のまま進む: {answer['reason']}")

@@ -10,7 +10,7 @@ from ndf.adapters import git, github
 from ndf.domains.queue import judge_materials
 from ndf.domains.queue.ndf_bug import filed_from
 from ndf.domains.release import gather
-from ndf.domains.run.issues import issue_repo
+from ndf.domains.run.issues import GitHubIssues, issue_repo
 from ndf.domains.run.outside import Failed
 
 
@@ -54,7 +54,7 @@ def _search(hub: github.GitHub, terms: str, event: str, at: str) -> list[dict[st
     """`event`（`merged`・`closed`）が `at` より後の、`terms` に合う Issue か PR（GitHub の検索の先頭の 100 件）。"""
     after = datetime.fromisoformat(at).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     query = f"repo:{hub.repo} {terms} {event}:>{after}"
-    return list(hub.rest("GET", "/search/issues", params={"q": query, "per_page": 100})["items"])
+    return GitHubIssues.of(hub).search(query)
 
 
 def pulls_merged_after(hub: github.GitHub, branch: str, at: str) -> list[dict[str, Any]]:
@@ -72,7 +72,7 @@ def downstream(hub: github.GitHub, since: str, at: str) -> list[dict[str, Any]]:
             continue
         waiting = [
             {"repo": issue_repo(w), "number": w["number"], "title": w["title"]}
-            for w in hub.pages(f"/repos/{hub.repo}/issues/{int(i['number'])}/dependencies/blocking", {"per_page": 100})
+            for w in GitHubIssues.of(hub).blocking_rows(int(i["number"]))
             if w["state"] == "open" and issue_repo(w) != hub.repo
         ]
         if waiting:

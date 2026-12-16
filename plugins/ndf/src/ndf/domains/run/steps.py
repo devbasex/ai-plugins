@@ -19,6 +19,7 @@ from ndf.adapters.secret_lines import redact
 from ndf.core import json_pointer, places, uv_share
 from ndf.domains.run import (
     children,
+    ci_rerun,
     compose,
     debt,
     deploys,
@@ -40,7 +41,7 @@ from ndf.domains.run import (
 from ndf.domains.run import switch as mode_switch
 from ndf.domains.run.claims import call_or_say
 from ndf.domains.run.docs import docs
-from ndf.domains.run.flow import Action, Job, definition_file
+from ndf.domains.run.flow import RERUN_REASON, Action, Job, definition_file
 from ndf.domains.run.gate import approve_merge
 from ndf.domains.run.outside import Answer, Behind, Conflict, Failed
 from ndf.domains.run.pr_text import Part
@@ -70,7 +71,7 @@ def choose_mode(job: Job, step: Mapping[str, Any]) -> str:
         job.save(mode_reason="フェーズが初期開発")
         return step["initial"]
     picked = job.outside.pick_mode(job.prompt(step), job.main, step, definition_file(step["schema"]))
-    job.charge(picked.usd, picked.account, mode_reason=picked.reason, mode_files=picked.files)
+    job.charge(picked.spent, picked.account, mode_reason=picked.reason, mode_files=picked.files)
     job.say(f"モード {picked.mode}: {picked.reason}")
     return picked.mode
 
@@ -134,7 +135,7 @@ def _ask(job: Job, step: Mapping[str, Any], failure: Optional[str], **extra: str
         prompt += prior.prompt_note(job.data)
     with terms.render_after(tree):
         answer = job.outside.ask(prompt, tree, step, env=_compose_env(job))
-    job.charge(answer.usd, answer.account)
+    job.charge(answer.spent, answer.account)
     return answer
 
 
@@ -173,7 +174,9 @@ def ai(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     if failure is None:
         job.save(**{leftover.AUTHORED: leftover.authored_hash(body)})
     answer = _ask(job, step, failure, feedback=note)
-    job.save(commit=answer.title)
+    # 作業場所を変えていれば、CI の再実行でなく直しとして進める（push すれば CI は新しい先頭で始めから走る）
+    untouched = failure is not None and not Git(job.tree).run("status", "--porcelain")
+    job.save(commit=answer.title, ci_rerun=answer.ci_rerun if untouched else None)
     if written:
         left = {"unmet": list(answer.unmet), leftover.CODE: answer.unmet_code, leftover.CONDITIONS: conditions}
         job.save(title=answer.title, summary=answer.summary, feedback=None, **left)
@@ -208,12 +211,7 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         raise Failed(stops.NO_CHANGE)
     while not prior.push(job, git):  # リモートの続きをマージした。合わせた結果は PR の CI が確かめる
         pass
-    note = f"Docs: {pr_text.docs_line(data['docs'])}\n\n" if data.get("docs_asked") else ""
-    mode = f"Mode: {data['mode']}（{data['mode_reason']}）\n\n" if "mode" in data else ""
-    told = [Part(f"{_redacted(data['summary'])}\n\n"), Part(material.pr_note(data)), Part(debt.metrics_note(job))]
-    shown = [Part(mode), Part(reviews.review_note(data)), Part(note)]
-    body = pr_text.within_limit([Part(_issue_line(job), keep=True), *told, *shown, Part(f"{_close_line(job)}\n", keep=True)])
-    title, body = _harmless(job, data["title"]), _harmless(job, body)
+    title, body = _pull_text(job)
     if "pr" in data:
         # 却下の後の作り直しと満たせなかった条件を、出した PR にも映す（`Closes` のまま閉じさせない。#6236）
         if job.outside.pull_open(data["pr"]):
@@ -224,6 +222,24 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     if job.outside.approval_required(job.number):  # 承認の前にマージしない指定の Issue は下書きで出す。外すのは承認の工程（#6300）
         job.outside.set_draft(data["pr"], True)
     job.say(f"PR #{data['pr']} を出した")
+
+
+def _pull_text(job: Job) -> tuple[str, str]:
+    """今の記録から組む、PR の題と本文。"""
+    data = job.data
+    note = f"Docs: {pr_text.docs_line(data['docs'])}\n\n" if data.get("docs_asked") else ""
+    mode = f"Mode: {data['mode']}（{data['mode_reason']}）\n\n" if "mode" in data else ""
+    told = [Part(f"{_redacted(data['summary'])}\n\n"), Part(material.pr_note(data)), Part(debt.metrics_note(job))]
+    shown = [Part(mode), Part(reviews.review_note(data)), Part(ci_rerun.note(data)), Part(note)]
+    body = pr_text.within_limit([Part(_issue_line(job), keep=True), *told, *shown, Part(f"{_close_line(job)}\n", keep=True)])
+    return _harmless(job, data["title"]), _harmless(job, body)
+
+
+def rerun_ci(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
+    """CI の落ちたジョブを再実行して待ち、再実行した事実と理由を PR の本文へ映す（`ci_rerun`。#6362）。"""
+    if "pr" not in job.data or failure is None:  # 直す工程の後にだけ入るので、失敗の記録は必ずある
+        raise Failed(f"AI が CI の再実行で直ると返したが、PR がまだ無い: {job.data[RERUN_REASON]}")
+    ci_rerun.rerun_fallen(job, step, failure, lambda j: j.outside.update_pr(j.data["pr"], *_pull_text(j)))
 
 
 def _redacted(text: str) -> str:
@@ -457,6 +473,7 @@ ACTIONS: dict[str, Action] = {
         pr,
         verify,
         merge,
+        rerun_ci,
         deploy,
         wrap_up,
     )

@@ -57,10 +57,10 @@ def ndf_bug_body(repo: str, source: int, cause: str, text: str) -> str:
     return f"起票元: {repo}（{repo}#{source} がこの不具合で止まった。直すまで blocked by で待たせる）\n{cause}\n\n{text}\n"
 
 
-def _same_bug(hub: github.GitHub, title: str, cause: str) -> Optional[dict[str, Any]]:
+def _same_bug(ndf: GitHubIssues, title: str, cause: str) -> Optional[dict[str, Any]]:
     """NDF のリポジトリの開いた Issue のうち、原因の行が同じもの、無ければ題が同じもの。どちらも無ければ None。
     検索は起票したばかりの Issue をまだ返さないことがあるので、一覧を読む。"""
-    found = [i for i in hub.pages(f"/repos/{hub.repo}/issues", {"state": "open", "per_page": 100}) if is_issue(i)]
+    found = [i for i in ndf.open_rows() if is_issue(i)]
     same_cause = (i for i in found if i["body"] is not None and cause in i["body"].splitlines())
     return next(same_cause, None) or next((i for i in found if i["title"] == title), None)
 
@@ -84,14 +84,15 @@ def report_bug(source_issues: Tracker, hub: github.GitHub, main: str, source: in
     safe_title, safe_text = _publishable(hub, main, bug.title, bug.text)
     cause = cause_line(bug.fault)
     body = ndf_bug_body(repo, source, cause, safe_text)
-    found = _same_bug(hub, safe_title, cause)
+    ndf = GitHubIssues.of(hub)
+    found = _same_bug(ndf, safe_title, cause)
     if found is None:
-        found = hub.rest("POST", f"/repos/{hub.repo}/issues", {"title": safe_title, "body": body, "labels": [from_label(repo)]})
+        found = ndf.create(safe_title, body, [from_label(repo)])
     else:
         number = int(found["number"])
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        GitHubIssues.of(hub).append(number, f"## 再発（{now}）\n\n{body}")
-        hub.rest("POST", f"/repos/{hub.repo}/issues/{number}/labels", {"labels": [from_label(repo)]})
+        ndf.append(number, f"## 再発（{now}）\n\n{body}")
+        ndf.add_label(number, from_label(repo))
     try:
         source_issues.add_blocker(source, found["id"])
     except github.GitHubError as exc:  # 依存が足せなくても起票は残す。止まった Issue はこの判断ではキューへ戻さない

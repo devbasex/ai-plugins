@@ -18,7 +18,9 @@ from ndf.adapters import github
 from ndf.adapters.github_merge import MERGE_QUEUE_PENDING, MergeOutcome
 from ndf.domains.run import lock
 from ndf.domains.run import release as run_release
+from ndf.domains.records.usage_decide import Usage
 from ndf.domains.run.issues import GitHubIssues
+from ndf.domains.run.spend import Spend
 
 PLUGIN = "plugins/sample/.claude-plugin/plugin.json"
 # 手順のプロセスの終わりを待つ subprocess も time.sleep を使うので、手順を流すテストは本物へ戻す
@@ -204,13 +206,14 @@ def test_version_is_written_and_released(made: SimpleNamespace) -> None:
 
 def test_release_body_carries_medians_of_included_issues(made: SimpleNamespace) -> None:
     runs = [
-        {"pr": 5, "lead_seconds": 600, "usd": 1.0},
-        {"pr": 5, "lead_seconds": 1800, "usd": 3.0},
-        {"pr": 99, "lead_seconds": 60000, "usd": 50.0},  # このリリースに入っていない
+        {"pr": 5, "lead_seconds": 600, "usd": 1.0, "usd_metered": 0.0, "tokens": Spend(tokens=Usage(1_000_000)).tokens_record()},
+        {"pr": 5, "lead_seconds": 1800, "usd": 3.0, "usd_metered": 0.0, "tokens": Spend(tokens=Usage(0, 3_000_000)).tokens_record()},
+        {"pr": 99, "lead_seconds": 60000, "usd": 50.0, "usd_metered": 0.0, "tokens": Spend().tokens_record()},  # このリリースに入っていない
     ]
     run_release.release("patch", made.work, runs)
     body = made.hub.created[0]["body"]
-    assert "2 件の Issue: 着手からマージまでの中央値 20.0 分、費用の中央値 $2.0" in body
+    assert "2 件の Issue: 着手からマージまでの中央値 20.0 分、トークンの量の中央値 2.0M（キャッシュの読み取りを除く）" in body
+    assert "$" not in body  # サブスクリプションのアカウントだけなら、API の単価で換算したドルを書かない（#6351）
     recorded = run_release.notes_decide.notes_of_message(git_sandbox.sh(made.origin, "log", "-1", "--format=%B", "release/v1.2.4"))
     assert run_release.notes_decide.mismatched(body, recorded) == []
 

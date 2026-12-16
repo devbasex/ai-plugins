@@ -17,7 +17,7 @@ from ndf.domains.queue import observe, plan, shape, status
 from ndf.domains.queue import world as world_mod
 from ndf.domains.queue.pause import PAUSE
 from ndf import process_start
-from ndf.domains.run import record, report
+from ndf.domains.run import flow, record, report
 
 from .test_queue_cli import repo  # noqa: F401 fixture
 from .test_queue_plan import MAIN, Fake, answer
@@ -88,7 +88,7 @@ def test_マージの順番を待っている_ndf_run_は_待っている_Issue_
     def running(issue: int, waiting: Any = None) -> dict[str, Any]:
         pid = os.getpid()
         return {
-            "issue": issue, "status": "running", "step": "merge", "reason": None, "usd": 0, "times": [], "updated_at": record.now(),
+            **flow.first_record(issue), "issue": issue, "status": "running", "step": "merge", "reason": None, "times": [], "updated_at": record.now(),
             "pid": pid, "pid_start": process_start.recorded_start(pid), "host": socket.gethostname(), "waiting": waiting,
         }  # fmt: skip
 

@@ -7,6 +7,8 @@ run・queue の各所はこのアダプターの口だけを呼び、GitHub の 
 - 着手の条件の書き込みと読み取り（本文の `## 着手の条件` とラベル `ndf: waiting`。#6154）
 - 承認の前にマージしない指定（ラベル `ndf: approve-before-merge` か本文の文。#6300・#6334）
 - 開いている Issue の一覧・条件待ちの一覧・名指しした Issue と検索の件数・題と blocked by の相手・マイルストーンとラベルの付与
+- GitHub だけの操作（NDF のリポジトリへの不具合の起票・Issue と PR の検索・利用先の blocking の相手）も、`GitHubIssues.of(hub)` で
+  この口を通す。run・queue の各所は GitHub の Issue の API を直接呼ばない
 """
 
 from __future__ import annotations
@@ -153,7 +155,12 @@ class GitHubIssues:
         for found in self.hub.pages(f"/repos/{self.hub.repo}/issues", {"state": "all", "since": after}):
             if found.get("title") == title and reusable(found):
                 return str(found["html_url"])
-        return str(self.hub.rest("POST", f"/repos/{self.hub.repo}/issues", {"title": title, "body": text})["html_url"])
+        return str(self.create(title, text)["html_url"])
+
+    def create(self, title: str, text: str, labels: Sequence[str] = ()) -> dict[str, Any]:
+        """Issue を作り、REST の行を返す。`labels` があれば作るときに付ける。"""
+        payload = {"title": title, "body": text} | ({"labels": list(labels)} if labels else {})
+        return dict(self.hub.rest("POST", f"/repos/{self.hub.repo}/issues", payload))
 
     def append(self, number: int, section: str) -> None:
         """Issue の本文の末尾にセクションを足す。"""
@@ -224,6 +231,14 @@ class GitHubIssues:
         """ラベル `ndf: waiting` の付いた、開いている Issue と PR の一覧（REST の行。#6154）。"""
         query = {"state": "open", "labels": start_conditions.LABEL, "per_page": 100}
         return self.hub.pages(f"/repos/{self.hub.repo}/issues", query)
+
+    def search(self, query: str) -> list[dict[str, Any]]:
+        """GitHub の Issue と PR の検索 `query` に合うもの（先頭の 100 件）。"""
+        return list(self.hub.rest("GET", "/search/issues", params={"q": query, "per_page": 100})["items"])
+
+    def blocking_rows(self, number: int) -> list[dict[str, Any]]:
+        """Issue `number` を blocked by に持つ Issue（ほかのリポジトリのものも含む。REST の行）。"""
+        return self.hub.pages(self._path(number, "/dependencies/blocking"), {"per_page": 100})
 
     def condition_states(self, refs: Sequence[Ref], queries: Sequence[str]) -> tuple[dict[Ref, bool], dict[str, int]]:
         """名指しした Issue が閉じたかと、検索の件数を 1 回の GraphQL で読む。"""

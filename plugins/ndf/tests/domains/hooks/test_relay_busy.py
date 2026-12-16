@@ -16,7 +16,7 @@ from ndf.domains.relay import signals
 
 from ._hooks import LAUNCH, boom, busy, call_entry, deny_reason, records, sample, usage_transcript
 
-QUEUE, WAIT, TRAIN = "ndf run 12", "ndf supervisor --wait", "python train.py | grep loss"
+QUEUE, WAIT, TRAIN = "ndf run 12 --detach", "ndf supervisor --wait", "python train.py | grep loss"
 
 
 def bash(command, background=True):
@@ -130,10 +130,13 @@ def test_a_conversation_whose_start_cannot_be_recorded_is_left_unknown(relay_chi
     assert busy(relay_child) is None
 
 
-@pytest.mark.parametrize("call", [AGENT, bash(QUEUE), monitor(TRAIN)], ids=["agent", "bash", "monitor"])
+UNDETACHED = "ndf run 12"
+
+
+@pytest.mark.parametrize("call", [AGENT, bash(QUEUE), bash(UNDETACHED), monitor(TRAIN)], ids=["agent", "bash", "undetached-run", "monitor"])
 def test_other_conversations_pass_before_anything_that_can_fail(not_child, tmp_path, monkeypatch, call):
     # 対象の会話かを分類より先に確かめる。fail_closed なので、ここで例外が出れば拒否になる
-    for name in ("task_kind", "table_params", "only_commands"):
+    for name in ("task_kind", "table_params", "only_commands", "parse_shell"):
         monkeypatch.setattr(relay_busy, name, boom)
     for name in ("record_start", "write_busy", "relay_launch"):
         monkeypatch.setattr(signals, name, boom)
@@ -264,3 +267,29 @@ def test_a_broken_env_contract_stops_nothing_and_writes_nothing(relay_child, tmp
     no_room(monkeypatch, deadline=0.0)
     assert pre(tmp_path, call) is None and records()[-1]["error"] == "deadline"
     assert list(relay_child.glob("busy-*")) == []
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        bash(UNDETACHED),
+        bash("cd /work/repo && ndf run 12 13 --concurrency 2"),
+        bash("timeout 3600 /opt/ndf/bin/ndf run 12"),
+        bash("bash -c 'ndf run 12'"),
+        monitor(UNDETACHED),
+    ],
+    ids=["bash", "chained", "wrapped-path", "bash-c", "monitor"],
+)
+def test_an_undetached_run_in_the_background_is_denied_and_not_recorded(relay_child, tmp_path, call):
+    # #6349: 背景の ndf run が残ると、運用上限を超えた会話をラッパーが待ち続けて切り替えない。前景の --detach へ向ける
+    session_start(tmp_path, "startup")
+    reason = pre(tmp_path, call)
+    assert reason == relay_busy.RUN_IN_BACKGROUND and "ndf run 12 --detach" in reason
+    assert busy(relay_child) == ZERO
+
+
+@pytest.mark.parametrize(
+    "call", [bash(UNDETACHED, False), bash("ndf run 12 --detach"), bash("ndf runner 12")], ids=["foreground", "detached", "other"]
+)
+def test_a_detached_or_foreground_run_is_not_denied(relay_child, tmp_path, call):
+    assert pre(tmp_path, call) is None
