@@ -163,3 +163,33 @@ def test_デプロイの待ちはマージのコミットの実行が終わる�
     monkeypatch.setattr(out, "_hub", lambda: hub_of([{**done, "conclusion": "failure", "html_url": "https://ng"}]))
     with pytest.raises(Failed, match="通らない（failure）: https://ng"):
         out.await_deploy("deploy-qa.yml", "qa/epsilon", 80, 60, 1)
+
+
+def test_検証ブランチのデプロイを待つ間に落ちても_再開でマージ済みの_PR_を作り直さずデプロイの待ちから続ける(
+    repo: Path, tmp_path: Path
+) -> None:
+    import multiprocessing
+    import os
+    import signal
+
+    from ndf.domains.run import record
+
+    origin = tmp_path / "origin.git"
+    _with_verify(repo, origin)
+
+    class Killed(VerifyFake):
+        def await_deploy(self, workflow: str, branch: str, pr: int, seconds: float, interval: float) -> str:
+            os.kill(os.getpid(), signal.SIGKILL)  # 検証ブランチへの PR をマージした後、デプロイを待つ間にプロセスが落ちる
+            raise AssertionError
+
+    child = multiprocessing.get_context("fork").Process(target=drive_standard, args=(repo, Killed(repo, origin)))
+    child.start()
+    child.join(60)
+    assert child.exitcode == -signal.SIGKILL
+    left = record.read(repo / ".ndf/run", 7)
+    assert (left["step"], left["verify"]["qa/epsilon"]["merged"]) == ("verify", True)
+    again = VerifyFake(repo, origin)
+    data = drive_standard(repo, again)
+    assert data["status"] == "done", data.get("reason")
+    assert again.calls == ["deploy deploy-qa.yml", "merge", "close"]  # 検証ブランチへの PR を作り直さず、マージもし直さない
+    assert data["verify"]["qa/epsilon"]["pr"] == 80

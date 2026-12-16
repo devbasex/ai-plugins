@@ -29,6 +29,7 @@ from ndf.domains.run import (
     order,
     pr_text,
     prior,
+    record,
     refactoring,
     regenerate,
     reviews,
@@ -246,11 +247,15 @@ def _close_line(job: Job) -> str:
 def verify(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """ブランチ戦略の設定の検証ブランチ（`branches.verify`）ごとに、作業ブランチのコミットを cherry-pick した PR を出してマージし、デプロイを待つ。
 
-    進みは記録の `verify`（検証ブランチ → `pr`・`merged`・`deploy`）に残し、もう一度実行すると終わった所を飛ばす。設定が無ければ何もしない。"""
+    進みは記録の `verify`（検証ブランチ → `pr`・`merged`・`deploy`）に残し、もう一度実行すると終わった所を飛ばす。設定が無ければ何もしない。
+    工程の途中で落ちた実行の回復では、落ちる前に書いた進みから続ける（マージ済みの PR を作り直さない。#6293）。"""
     strategy = destination.base_strategy(job)
     if strategy is None or not strategy.verify_branches:
         job.skip()
         return
+    before = record.interrupted()
+    if before is not None and "verify" in before:
+        job.data["verify"] = before["verify"]
     done: dict[str, dict[str, Any]] = job.data.setdefault("verify", {})
     for target in strategy.verify_branches:
         name = target["branch"]
