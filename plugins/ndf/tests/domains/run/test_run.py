@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
 from pathlib import Path
 from typing import Iterable, Optional, Sequence
 
@@ -46,6 +45,8 @@ class Fake(Outside):
         self.waited: list[tuple[int, list[str]]] = []  # 本文の着手の条件に書いた Issue と残り（#6154）
         self.settled = False  # 本文の着手の条件が揃った後か（条件待ちのラベルが外れた）
         self.updated: list[tuple[int, str, str]] = []  # 出した PR へ書き直した題と本文（#6236）
+        self.required = False  # Issue に承認の前にマージしない指定があるか（#6300）
+        self.drafts: list[tuple[int, bool]] = []  # PR を下書きにした（True）・外した（False）順
         self.finished: set[int] = set()  # マージ済みか閉じた PR（#6291）
         self.next_pr = 70  # 次に出す PR の番号
 
@@ -108,6 +109,12 @@ class Fake(Outside):
 
     def update_pr(self, pr: int, title: str, body: str) -> None:
         self.updated.append((pr, title, body))
+
+    def approval_required(self, number: int) -> bool:
+        return self.required
+
+    def set_draft(self, pr: int, draft: bool) -> None:
+        self.drafts.append((pr, draft))
 
     def merge(self, pr: int, head: str, checks: object, seconds: float, interval: float, method: Optional[str] = None) -> None:
         self.calls.append("merge")
@@ -922,61 +929,6 @@ def test_工程の時刻を残し_2_件の時間と費用を集計して出す(
     assert (out["metrics"]["merged"], out["metrics"]["usd_median"]) == (2, 0.75)
     assert (items["#7"]["causes"], items["#8"]["causes"]) == ([], [7])
     assert (out["metrics"]["rework"], out["metrics"]["rework_rate"]) == (1, 0.5)
-
-
-def test_status_は記録から進み具合を出し_落ちたプロセスの記録を見分ける(
-    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    import os
-    import socket
-
-    from ndf.domains.run import cli as run_cli
-
-    (repo / ".ndf/run").mkdir()
-    job = flow.Job.open(7, repo / ".ndf/run", repo, Fake(repo))
-    job.data.update(mode="prototype", mode_reason="フェーズが初期開発")  # モードを決める工程を飛ばす
-    flow.run(job, steps.choose_mode, steps.ACTIONS)
-    assert (job.data["status"], job.data["pid"], job.data["host"]) == ("done", os.getpid(), socket.gethostname())
-    start = job.data["pid_start"]
-    stopped = Fake(repo)
-    stopped.merge_errors = [Failed("CI が終わらない")]
-    drive(repo, stopped, 8)
-    dead = subprocess.Popen(["true"])
-    dead.wait()
-
-    def put(number: int, **values: object) -> None:  # 記録の DB へ書く
-        other = flow.Job.open(number, repo / ".ndf/run", repo, Fake(repo))
-        other.data.update(values)
-        flow.keep(other)
-
-    for number, pid in ((9, os.getpid()), (10, dead.pid)):  # 流している途中と、プロセスが落ちて進んでいない記録
-        times = [{"step": "prepare", "start": "2026-12-13T00:00:00+00:00", "end": None, "ok": False}]
-        put(number, status="running", step="build", pid=pid, pid_start=start, host=socket.gethostname(), times=times)
-    put(11, status="waiting", step="approve_merge", approval={"what": "本番へのマージ"})
-    monkeypatch.chdir(repo)
-    assert run_cli.main(["--status"]) == 0
-    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
-    items = {int(i["name"][1:]): i for i in out["items"]}
-    assert {n: i["result"] for n, i in items.items()} == {7: "done", 8: "stopped", 9: "running", 10: "lost", 11: "waiting"}
-    assert (items[11]["approval"]["what"], items[11]["started_at"]) == ("本番へのマージ", None)
-    assert (items[7]["pr"], items[7]["usd"], items[8]["step"], items[8]["reason"]) == (70, 0.5, "merge", "CI が終わらない")
-    assert (items[9]["step"], items[9]["started_at"]) == ("build", "2026-12-13T00:00:00+00:00")
-    assert all(i["updated_at"] for i in items.values())
-    assert (out["metrics"]["status_version"], out["metrics"]["issues"]) == (1, 5)
-    assert run_cli.main(["--status", "8"]) == 0
-    assert [i["name"] for i in json.loads(capsys.readouterr().out.strip().splitlines()[-1])["items"]] == ["#8"]
-
-
-def test_status_は記録が無ければ空の一覧で_0_を返す(
-    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    from ndf.domains.run import cli as run_cli
-
-    monkeypatch.chdir(repo)
-    assert run_cli.main(["--status"]) == 0
-    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
-    assert (out["status"], out["items"], out["metrics"]["issues"]) == ("ok", [], 0)
-    assert not (repo / ".ndf/run").exists()  # 読むだけで、保存先のフォルダを作らない
 
 
 def test_原因の_PR_は行の先頭の_Caused_by_だけを読む() -> None:

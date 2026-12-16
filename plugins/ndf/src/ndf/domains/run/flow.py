@@ -17,6 +17,7 @@ AI を起動したアカウントは工程と一緒に記録の `accounts` へ�
 解いた衝突の回数は、再実行をまたいで `conflicts` へ数える（解き直しの多さを比べる材料）。
 承認の工程は、回答が無ければ `Waiting` を上げ、記録を `waiting` にして止まる（何を承認するかと読む材料は記録の `approval`）。
 回答（`answer`）は記録の `approvals` に残し、承認なら次の工程へ、却下なら工程の `reject` の工程（実装）へ理由（記録の `feedback`）を持って戻る。`reject` の無い工程なら止まる。
+ただし Issue の承認の前にマージしない指定で求めた承認の却下は、`reject` が無くても実装の工程へ戻る（#6300）。
 承認を待っていない止まった Issue も、理由を渡して実装の工程へ戻せる（`redo_build`。`--reject` と、本文が人の手で変わった続き。#6252）。
 工程が `Unapproved`（承認した先頭とマージする先頭が違う）を上げたら、工程の `approve` の承認の工程へ戻り、もう一度承認を求める（#5851）。
 工程を始める前ごとに、今有効な NDF の導入のバージョンを読み（`upgrade`）、新しければ新しい工程を始めずに止まり、記録の `relaunch` と
@@ -84,14 +85,15 @@ class Waiting(Exception):
 
 
 class Rejected(Exception):
-    """承認の工程で却下された。`reason` は却下の理由。"""
+    """承認の工程で却下された。`reason` は却下の理由。`required` は Issue の承認の前にマージしない指定で求めた承認か（#6300）。"""
 
-    def __init__(self, reason: str):
+    def __init__(self, reason: str, required: bool = False):
         super().__init__(f"却下された: {reason}")
         self.reason = reason
+        self.required = required
 
     def __reduce__(self) -> tuple[Any, ...]:
-        return (Rejected, (self.reason,))  # 工程の失敗として記録へ書き、回復で読み戻す
+        return (Rejected, (self.reason, self.required))  # 工程の失敗として記録へ書き、回復で読み戻す
 
 
 class Unapproved(Exception):
@@ -583,6 +585,13 @@ def _go_back(job: Job, steps: Mapping[str, Mapping[str, Any]], to: Optional[str]
     job.save(step=to, **saved)
 
 
+def _rejected_to(workflow: Mapping[str, Any], step: Mapping[str, Any], rejected: Rejected) -> Optional[str]:
+    """却下で戻る工程。工程の `reject` が無くても、Issue の指定で求めた承認の却下なら実装の工程へ戻す（#6300）。"""
+    if "reject" in step or not rejected.required:
+        return step.get("reject")
+    return next((s["id"] for s in workflow["steps"] if s["run"] == BUILD), None)
+
+
 def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) -> None:
     # 落ちたプロセスが残したマージの待ち（`order` の `waiting`）は消す。残ると、固まっても止まりと見分けられない
     job.save(
@@ -610,7 +619,7 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
         except Rejected as rejected:
             # 作り直すので、レビューと検証ブランチでの確かめも、直した後の実装でやり直す
             again = {"feedback": f"承認で却下された: {rejected.reason}", "verify": {}, **restart_review(job.data)}
-            _go_back(job, steps, step.get("reject"), rejected, **again)
+            _go_back(job, steps, _rejected_to(workflow, step, rejected), rejected, **again)
             continue
         except Unapproved as stale:
             _go_back(job, steps, step.get("approve"), stale)

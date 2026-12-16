@@ -370,6 +370,10 @@ class World:
         issues.remove_blocker(hub, issue, self._issue_id(hub, by))
         issues.append_to_body(hub, issue, f"## ndf queue が blocked by から #{by} を外した理由\n\n{evidence}")
 
+    def require_approval(self, main: str, number: int) -> None:
+        """Issue に承認の前にマージしない指定（ラベル `ndf: approve-before-merge`）を付ける（#6300）。"""
+        issues.require_approval(self._hub(main), number)
+
     def _issue_id(self, hub: github.GitHub, number: int) -> int:
         """Issue の依存の REST が受け取る id。"""
         return int(hub.rest("GET", f"/repos/{hub.repo}/issues/{int(number)}")["id"])

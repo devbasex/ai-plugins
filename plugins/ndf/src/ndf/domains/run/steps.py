@@ -221,6 +221,8 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
             return
         job.say(f"PR #{data['pr']} はマージ済みか閉じているので書き換えず、新しい PR を出す")  # 続きの作業を別の PR にする（#6291）
     job.save(pr=job.outside.create_pr(data["branch"], data["base"], title, body))
+    if job.outside.approval_required(job.number):  # 承認の前にマージしない指定の Issue は下書きで出す。外すのは承認の工程（#6300）
+        job.outside.set_draft(data["pr"], True)
     job.say(f"PR #{data['pr']} を出した")
 
 

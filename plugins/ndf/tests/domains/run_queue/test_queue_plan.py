@@ -46,6 +46,7 @@ def answer(**over: Any) -> dict[str, Any]:
         "drop": [],
         "ask": [],
         "approvals": [],
+        "require_approval": [],
         "blocked_by": [],
         "remove_blocked_by": [],
         "release": None,
@@ -143,6 +144,9 @@ class Fake:
 
     def block(self, main: str, issue: int, by: int) -> None:
         self.calls.append(("block", issue, by))
+
+    def require_approval(self, main: str, number: int) -> None:
+        self.calls.append(("require_approval", number))
 
     def unblock(self, main: str, issue: int, by: int, evidence: str) -> None:
         self.calls.append(("unblock", issue, by, evidence))

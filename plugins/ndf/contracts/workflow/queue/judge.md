@@ -32,6 +32,7 @@
    着手の条件待ち（`plan` の `waits`。本文の `## 着手の条件` が揃うのを待ち、ラベル `ndf: waiting` の付いた Issue）: queue に入れない（入れてもスクリプトが行わない）。条件が揃うと ndf queue が判断を待たずに流す。閉じるのは、閉じる根拠が条件と別にあるときだけ
    `partial` でも `verifying` に無い Issue は、残りにコードの作業がある（`run.unmet_code`）か、マージの後に受け入れ条件が書き換えられた Issue。閉じずに queue に入れる（ndf run が残りの続きだけを流す）
 9. 承認待ち（`plan` の `approvals`。承認が必要なリポジトリで `ndf run` が本番へのマージの前に人の承認を待っている Issue）: queue に入れない。`wishes` がその Issue を `#番号` で挙げて承認・却下と回答していれば、approvals にその回答（却下なら要望に書かれた理由）を書く。回答が無ければ approvals は空にし、承認を推測で書かない
+   承認の前にマージしない指定: `wishes` がある Issue を `#番号` で挙げて、承認の前にマージしない・PR を下書きで出す・承認を待って止めると求めていれば、その番号を require_approval に入れる（ndf queue がラベル `ndf: approve-before-merge` を付け、ndf run が PR を下書きで出してマージの前に承認を待つ）。流すかは 4 のとおりに決める。要望が無ければ空にする
 10. 意味の順序の共有: ある Issue が別の Issue の結果を前提にすると分かったら、blocked_by に足す（GitHub の Issue の依存になり、他のマシンの queue も読む）。`issues` の `blocked_by` は開いた blocked by の数。流れないのは `plan` の `blocked` の Issue で、相手のリポジトリと番号は `plan` の `facts` にある。相手がすべて確かめ待ち（`verifying`）の Issue なら待たずに流れる（`blocked` に入らない）。依存の確かな根拠があるときだけ足し、優先順位だけの理由では足さない
    人の要望が外すと求めたか、相手の結果を前提にしないか、待ち合って進まないと確かめた依存は、理由を添えて remove_blocked_by に入れて外す。`wishes` か根拠の無い依存は外さない。流すなら queue にも入れる（依存が外れたら、ndf queue が次の周で流す）
    `plan` の `unblock` は、流すと決めた・止まった Issue のうち、開いた blocked by が閉じるのを待つもの。閉じると、ndf queue が判断を待たずに待ち行列の先頭へ戻して流す
@@ -40,7 +41,7 @@
 
 人に問うのは、AI が持たない情報（業務の優先度・お金・外部との約束など）が必要なときと、フェーズとモードの決まり（`rules` の `phase`・`approval`）で承認が必要なときだけにする。フェーズ・ブランチ・承認・リリースの形は `rules` を使い、`.ndf/project.json` を読み直さない（`rules` は宛て先のブランチ `rules.base` にコミットされた設定。`rules.error` があれば設定が壊れている）。材料から決められることは自分で決める。流している Issue（`running`）は止めない・queue に入れない。
 
-返すもの: close・merge・append・queue・drop・ask・approvals・blocked_by・remove_blocked_by・release・release_answered・release_material・ndf_bugs・evidence。根拠の値と文は、Issue と同じ言語で書く。
+返すもの: close・merge・append・queue・drop・ask・approvals・require_approval・blocked_by・remove_blocked_by・release・release_answered・release_material・ndf_bugs・evidence。根拠の値と文は、Issue と同じ言語で書く。
 
 # 材料
 
