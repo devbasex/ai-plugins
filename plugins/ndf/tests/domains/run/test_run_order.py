@@ -65,6 +65,26 @@ def test_止まった_Issue_と死んだプロセスの押さえは効かない(
     assert order.ahead(_job(tmp_path), ["a.txt"]) == []
 
 
+APPROVED = [{"step": "approve_merge", "approved": True, "reason": None, "at": "2026-12-16T13:00:00+00:00"}]
+
+
+def test_承認が済んでマージを待つ_PR_の押さえは_プロセスが終わっていても効き_却下の後の待ちは効かない(tmp_path: Path) -> None:
+    """承認の後に止まって聞き直しかマージを待つ間に、同じファイルの PR を先にマージさせない（#6350）。"""
+    _record(tmp_path, 509, ["a.txt"], pid=DEAD, status="waiting")
+    _put(tmp_path, 509, approvals=APPROVED)
+    _record(tmp_path, 510, ["a.txt"], pid=DEAD, status="waiting")
+    _put(tmp_path, 510, approvals=[*APPROVED, {**APPROVED[0], "approved": False}])
+    assert order.ahead(_job(tmp_path), ["a.txt"]) == [509]
+
+
+def test_承認が済んだ_PR_は再実行しても列の位置を保つ(tmp_path: Path) -> None:
+    job = _job(tmp_path)
+    old = "2026-12-13T00:00:00+00:00"
+    job.save(hold={"pid": DEAD, "files": ["a.txt"], "since": old}, merge_approved_head="a" * 40)
+    order.claim_turn(job, ["a.txt"])
+    assert job.data["hold"]["since"] == old
+
+
 def test_押さえた_PR_どうしは先に押さえた方を先にする(tmp_path: Path) -> None:
     _record(tmp_path, 509, ["a.txt"], since="2026-12-13T00:00:00+00:00")
     _record(tmp_path, 511, ["a.txt"], since="2026-12-13T02:00:00+00:00")

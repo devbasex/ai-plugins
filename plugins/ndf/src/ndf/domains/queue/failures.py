@@ -10,6 +10,8 @@ NDF の新しいバージョンのための止まりも失敗ではない。前�
 
 流すのをやめた種類には、数えた NDF のバージョンを残す。NDF のバージョンが変われば直った見込みがあるので、人の操作無しで
 その種類を外し、止めていた Issue をキューの先頭へ戻す（`release_older_repeated`。#6292）。
+原因が環境（認証・ネットワーク・ディスク）ならバージョンを待っても直らないので、人の要望が `#番号` で挙げ、判断が流すと決めた Issue の種類も
+同じく外して数え直す（`release_named_repeated`。#6364）。閉じた Issue はキューへ戻さない。
 AI が何も変えなかったなど、原因が Issue ごとに違う理由（`_PER_ISSUE`）は種類に束ねず、止まりとして判断へ渡すだけにする。
 流すのをやめた種類に後から加わった Issue も、判断へ渡す出来事にする（知らせは `notices` が Issue の並びごとに出す）。
 """
@@ -95,12 +97,23 @@ def release_version_stops(entry: dict[str, Any]) -> None:
 def release_older_repeated(entry: dict[str, Any]) -> None:
     """ほかの NDF のバージョンが数えた、流すのをやめた種類を外し、止めていた Issue をキューの先頭へ戻す（#6292）。"""
     older = [r for r in entry[REPEATED] if r.get("version") != upgrade.OWN_VERSION]  # 前の形の計画の種類はバージョンを持たない
-    if not older:
+    _release(entry, older, set())
+
+
+def release_named_repeated(entry: dict[str, Any], wanted: set[int], closed: set[int]) -> None:
+    """流し直すと人が頼んだ Issue（`wanted`）を持つ、流すのをやめた種類を外し、止めていた Issue のうち閉じていない（`closed` に無い）ものを
+    キューの先頭へ戻す（#6364）。外した種類の数は 0 から数え直すので、同じ失敗がまた続けば同じ回数でやめる。"""
+    _release(entry, [r for r in entry[REPEATED] if wanted.intersection(r["issues"])], closed)
+
+
+def _release(entry: dict[str, Any], kinds: list[dict[str, Any]], closed: set[int]) -> None:
+    """流すのをやめた種類 `kinds` を外し、止めていた Issue のうち `closed` に無いものをキューの先頭へ戻す。"""
+    if not kinds:
         return
-    freed = {n for r in older for n in r["issues"]}
-    entry[REPEATED] = [r for r in entry[REPEATED] if r not in older]
+    freed = {n for r in kinds for n in r["issues"]}
+    entry[REPEATED] = [r for r in entry[REPEATED] if r not in kinds]
     entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in freed]
-    _requeue(entry, freed)
+    _requeue(entry, freed - closed)
 
 
 def _requeue(entry: dict[str, Any], freed: set[int]) -> None:

@@ -60,7 +60,18 @@ from ndf.domains.relay.wrapper_auth import AuthSteps
 from ndf.domains.relay.wrapper_busy import _BUSY_ALLOW, BusySteps
 from ndf.domains.relay.wrapper_fetch import FetchSteps
 from ndf.domains.relay.wrapper_guard import GuardSteps
-from ndf.domains.relay.wrapper_launch import LAUNCH_FAILED, SPUN, STOP_REASON, Ended, FreshFetch, Halt, Launched, LaunchSteps
+from ndf.domains.relay.wrapper_launch import (
+    LAUNCH_FAILED,
+    SPUN,
+    STOP_REASON,
+    TAKEOVER,
+    TAKEOVER_LINE,
+    Ended,
+    FreshFetch,
+    Halt,
+    Launched,
+    LaunchSteps,
+)
 from ndf.domains.relay.wrapper_stop import StopSteps
 from ndf.domains.relay.wrapper_update import NO_UPDATE_REASON, UpdateSteps  # noqa: F401 NO_UPDATE_REASON は今の名前で引ける
 
@@ -373,11 +384,21 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
         # 引継ぎを頼む直前に止まった打ち直しは、止まる前と同じアカウントで起動できたときだけ引継ぎを頼む（#5250 の決定 6）
         handover = self.s.handover
         text = self._handover_prompt() if handover else prompt
-        ended = self._start(Launch(1, first, self._initial(at), text, self.s.first_resume, handover_to=handover), (launch, env))
+        choice = self._initial(at)
+        ended = self._start(Launch(1, first, choice, text, self.s.first_resume, handover_to=handover), (launch, env))
+        if ended is not None and ended.cause == "account_unavailable" and choice.takeover is not None:
+            return self._take_over(first, choice.names[0], choice.takeover, prompt)
         if ended is None and handover:
             sec = self._current()
             sec.handover_asked = sec.target is not None and not sec.target.dropped
         return ended
+
+    def _take_over(self, session: str, name: str, choice: Choice, prompt: str) -> Optional[Ended]:
+        """会話 `session` を最後に動かしたアカウント `name` で開けないとき、新しい会話へ引き継いで起動する（#6360）。"""
+        new = str(uuid.uuid4())
+        self._say(TAKEOVER_LINE.format(session=session, name=name, why=self.last_skip))
+        self._log({"kind": TAKEOVER, "from": session, "to": new, "account": name, "reason": self.last_skip})
+        return self._start(Launch(1, new, choice, self._takeover_prompt(session, prompt), resume=False, reason=TAKEOVER))
 
     def _state(self) -> switch_decide.SectionState:
         """見回り 1 回の状態。止める必要の立った子では上限・認証・見回りの替え先を読まず、止めた見回りでだけ替え先を取り直す。"""

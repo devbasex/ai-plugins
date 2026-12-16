@@ -35,6 +35,8 @@ from ndf.domains.relay import (
     launch_target,
     made_files,
     markers,
+    observe,
+    registry,
     session_env,
     signals,
     stop_signal,
@@ -67,6 +69,16 @@ RESUME_HELD = (
     "登録済みのアカウントを使えるようにしてから同じコマンドを打ち直す。既定のログインで開くと決めたら、"
     "打ったコマンドの前に NDF_RELAY=0 を足して打ち直し、ラッパーを挟まずに claude を起動する"
 )
+# 利用者が `--resume` で渡した会話を最後に動かしたアカウントを使えないときの引継ぎ（#6360）。別のアカウントで `--resume` すると
+# Claude Code が確認画面で止まるので、新しい会話を始めて前の会話の記録を読ませる
+TAKEOVER = "takeover"  # 引継ぎの起動の理由（`Launch.reason`）
+TAKEOVER_LINE = "ndf-relay: 会話 {session} を最後に動かしたアカウント {name} で続けられない（{why}）。新しい会話へ引き継ぐ"
+TAKEOVER_PROMPT = (
+    "前の会話 {session} を動かしていたアカウントを使えないので、新しい会話へ引き継いだ。前の会話の記録は {transcript} にある。"
+    "記録は大きいことがあるので全体は読まず、末尾から必要な分だけを読んで、目的・利用者の指示・途中の作業をつかむ。{then}"
+)
+TAKEOVER_WAIT = "つかんだことを短く伝え、作業は始めずに利用者の入力を待つ"
+TAKEOVER_SAID = "その続きとして、次の入力に応える:\n{prompt}"
 # 送り先を確かめていない既定のログインの起動の前に、端末の先行入力を捨てられなかったときの停止理由（子へ渡さないため起動しない）
 TYPEAHEAD_KEPT = "使用率の取得の間に端末へ打った入力を捨てられず、確かめていない送り先へ渡しうる"
 # 使用率の取得の間に、停止（`ndf relay stop`・`restart` の tmux の終了の SIGHUP、SIGTERM）を中断として受ける信号（#5215）
@@ -331,7 +343,8 @@ class LaunchSteps:
                 return Launched(dataclasses.replace(got.target, skipped=skipped), got.child)
             if req.reason in ("limit", "guard", "auth"):  # 同じ会話を別の認証で続けない
                 return SPUN if spun else None
-        if req.choice.hold and req.resume:  # 送り先を確かめていない既定のログインで既存の会話を開かない（#5250 の決定 3）
+        # 送り先を確かめていない既定のログインで既存の会話を開かない（#5250 の決定 3）。引き継いだ会話の中身も渡さない
+        if req.choice.hold and (req.resume or req.reason == TAKEOVER):
             raise Halt(Ended("account_unavailable", RESUME_HELD.format(why=self.last_skip)))
         if self._spins(req.kind, None):
             return SPUN
@@ -488,6 +501,7 @@ class LaunchSteps:
         取れた名前の後に回し、どれも取れなければ明示（環境変数 `NDF_CLAUDE_ACCOUNT` → 指定）だけを試す。環境変数の名前が使えるときは、
         壊れた指定で止めずに環境変数の名前だけを明示にする。環境変数で明示した従量の接続（`metered`）は並びに入れず、名前が
         尽きたときの替え先（`Choice.fallback`）にする。取得が返った後に `raw_done` を 1 回だけ呼ぶ。
+        利用者が `--resume` で渡した会話は、最後に動かしたアカウントを並びと明示より優先する（`_resumed`。#6360）。
         """
         inputs = self._inputs(now, True)
         env, metered, explicit = self._start_explicit(inputs)
@@ -507,8 +521,42 @@ class LaunchSteps:
         pool = account_decide.Pool(candidates, explicit=explicit, unknown=unknown, busy=account_choice.busy(self.store, candidates))
         pick = account_decide.choose("start", None, recorded if rows is None else rows, pool, self.s.need)
         fallback = env if metered else None
-        self._tell_start(pick, fallback, candidates, got, unknown)
-        return Choice(pick.order, fallback, rows=None if rows is None else tuple(rows), hold=hold)
+        choice = Choice(pick.order, fallback, rows=None if rows is None else tuple(rows), hold=hold)
+        if self.s.first_resume and self.s.first_session is not None:
+            pick, choice = self._resumed(self.s.first_session, inputs, pick, choice)
+        self._tell_start(pick, choice.fallback, candidates, got, unknown)
+        return choice
+
+    def _resumed(
+        self, session: str, inputs: launch_inputs.Inputs, pick: account_decide.Pick, others: Choice
+    ) -> tuple[account_decide.Pick, Choice]:
+        """`--resume` で渡された会話 `session` の起動の要求（#6360）。`pick`・`others` は空きの順の選択と要求。
+
+        別のアカウントで開くと Claude Code が確認画面で止まるので、最後に動かしたアカウントだけで開く。使えなければ `others` を
+        引継ぎの要求（`Choice.takeover`）にする。上限で、ほかに起動先が無ければ、同じアカウントで開いて上限の待ちに任せる。
+        記録から分からなければ `others` のまま。"""
+        last = registry.last_run(self.s.state_dir, session)
+        if last is None:
+            reason = f"{pick.reason}。会話 {session} を最後に動かしたアカウントは記録から分からない"
+            return pick._replace(reason=reason), others
+        name = last.account
+        head = f"会話 {session} を最後に動かした{account_decide.DEFAULT_LOGIN if name is None else f'アカウント {name} '}"
+        if name is None:
+            return account_decide.Pick("keep", None, f"{head}で再開する"), Choice(())
+        code = inputs.excluded(name, rows=others.rows)
+        alone = code == "limited" and not others.names and others.fallback is None
+        if code is not None and not alone:
+            reason = f"{head}で再開しない（{why_of(code, name)}）。新しい会話へ引き継ぐ。{pick.reason}"
+            return pick._replace(reason=reason), Choice((name,), last=True, rows=others.rows, takeover=others)
+        note = f"（{why_of(code, name)}が、ほかに起動できるアカウントが無い）" if code is not None else ""
+        pinned = Choice((name,), fixed=alone, last=True, rows=others.rows, takeover=others)
+        return account_decide.Pick("switch", name, f"{head}で再開する{note}", (name,)), pinned
+
+    def _takeover_prompt(self, session: str, prompt: str) -> str:
+        """引継ぎの新しい会話へ送る最初の入力。前の会話の記録の場所と、利用者の起動時のプロンプト（無ければ入力を待つ指示）を渡す。"""
+        transcript = self.s.cwd / observe.transcript_path(self.s.environ, self.s.cwd, session)
+        then = TAKEOVER_SAID.format(prompt=prompt) if prompt else TAKEOVER_WAIT
+        return TAKEOVER_PROMPT.format(session=session, transcript=transcript, then=then)
 
     def _start_explicit(self, inputs: launch_inputs.Inputs) -> tuple[Optional[str], bool, tuple[str, ...]]:
         """最初のセグメントの明示: 環境変数の名前（形の合わないものは None）・それが従量の接続か・明示の名前（環境変数 → 指定）。

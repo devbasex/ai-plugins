@@ -124,11 +124,20 @@ class RelayWorld:
 
         return wait_for(ready)
 
-    def sections(self, name: str) -> list[tuple[str, bool]]:
-        """起動した子ごとの（会話の ID, `--resume` で続けたか）。"""
+    def sections(self, name: str, count: int) -> list[tuple[str, bool]]:
+        """起動した子ごとの（会話の ID, `--resume` で続けたか）。`count` 件以上になるまで待つ。
+
+        ラッパーは状態（`wrapper.json`）を書いた後に記録（`log.jsonl`）を足すので、`running` が返った時点では行がまだ無いことがある。
+        """
         path = registry.wrapper_dir(self.state_dir, name) / registry.LOG_FILE
-        rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
-        return [(r["session_id"], r["resume"]) for r in rows if r.get("kind") == "section"]
+
+        def enough() -> Optional[list[tuple[str, bool]]]:
+            # 書きかけの行は改行がまだ無いので、改行で終わる行だけを読む
+            lines = path.read_text(encoding="utf-8").split("\n")[:-1] if path.exists() else []
+            got = [(r["session_id"], r["resume"]) for r in map(json.loads, lines) if r.get("kind") == "section"]
+            return got if len(got) >= count else None
+
+        return wait_for(enough)
 
     def prompts(self, state: Mapping[str, Any]) -> list[str]:
         """状態が指す会話の記録の、利用者の入力の本文。"""
