@@ -535,6 +535,10 @@ class GitHub:
             return
         self.graphql(DRAFT_MUTATION if draft else READY_MUTATION, {"id": raw["node_id"]})
 
+    def is_draft(self, number: int) -> bool:
+        """PR `number` が下書き（draft）か。"""
+        return bool(self.rest("GET", f"/repos/{self.repo}/pulls/{int(number)}")["draft"])
+
     def _limited_to(self, timeout: Optional[float]) -> GitHub:
         """時間の上限を `timeout` 秒にした同じリポジトリの読み書き（None なら自分）。"""
         if timeout is None:

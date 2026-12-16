@@ -18,6 +18,7 @@ from ndf.adapters import github
 from ndf.adapters.git import Git
 from ndf.adapters.github_pulls import pull_url
 from ndf.domains.run import destination, material, on_github
+from ndf.domains.run.ai import Failed
 from ndf.domains.run.flow import Job, Rejected, Unapproved, Waiting, take_answer
 from ndf.domains.run.reviews import review_line
 
@@ -122,6 +123,36 @@ def release_material(
     }
 
 
+def hold_draft(job: Job) -> None:
+    """PR を下書きにし、`ndf run` が下書きにした PR の番号を記録の `drafted` に残す。もう下書きなら何もしない（人が下書きにしたものを自分のものと数えない。#6361）。
+
+    下書きにする前に記録する。操作の後に通信が失敗してリトライしても、自分が下書きにしたことを失わないためである。"""
+    pr = job.data["pr"]
+    if job.outside.is_draft(pr):
+        return
+    job.save(drafted=pr)
+    job.outside.set_draft(pr, True)
+
+
+def _release_draft(job: Job) -> None:
+    """`ndf run` が下書きにした PR（記録の `drafted`）なら、下書きを外す。人が下書きにした PR は外さない（#6361）。"""
+    pr = job.data["pr"]
+    if job.data.get("drafted") == pr:
+        job.outside.set_draft(pr, False)
+        job.save(drafted=None)
+
+
+def refuse_draft(job: Job) -> None:
+    """下書きの PR は、マージの順番と CI を待つ前に理由を示して止める。人がマージする設定では、下書きを外すのもその人なので止めない（#6361）。"""
+    pr = job.data["pr"]
+    if destination.merges_by_human(job) or not job.outside.is_draft(pr):
+        return
+    raise Failed(
+        f"PR #{pr} は下書きなのでマージしない（ndf run が下書きにした記録が無いので、自動では外さない）。"
+        f"マージしてよければ、下書きを外して（gh pr ready {pr}）ndf run {job.number} を実行し直す"
+    )
+
+
 def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """承認が必要なリポジトリ（`destination.production_guarded`）で本番ブランチへマージする前に、承認を待つ。承認した先頭（記録の `merge_approved_head`）がそのままなら、もう一度は求めない。
 
@@ -130,8 +161,10 @@ def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
     承認を版上げの PR で取る設定と、人がマージする設定（マージが承認を兼ね、材料はマージの工程が見せる）では待たない。
     承認を GitHub のレビューで取る設定では、回答でなく、先頭を承認したレビューを待つ。
     Issue に承認の前にマージしない指定（ラベル `ndf: approve-before-merge` か本文の文）があれば、フェーズ・モード・設定・マージ先によらず、
-    PR を下書きにして回答（`ndf run <番号> --approve`）を待ち、承認で下書きを外す（#6300）。"""
+    PR を下書きにして回答（`ndf run <番号> --approve`）を待ち、承認で下書きを外す（#6300）。待つ間に指定が外れたら、回答を待たずに外す（#6361）。"""
     held = job.outside.approval_required(job.number)
+    if not held:
+        _release_draft(job)
     if not held and not _approval_needed(job, step):
         job.skip()
         return
@@ -145,7 +178,7 @@ def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
         job.save(merge_approved_head=head, reask=None)
         return
     if held:  # 指定が PR を出した後に付いたときも、待つ間は下書きにしておく
-        job.outside.set_draft(job.data["pr"], True)
+        hold_draft(job)
     try:
         answered = take_answer(job, step)
     except Rejected as rejected:  # 指定で求めた承認の却下は、工程の `reject` が無くても実装の工程へ戻す
@@ -156,8 +189,7 @@ def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
     if shown != head:
         job.save(reask=f"承認した {shown[:12]} の後に作業ブランチへコミットが足された（今の先頭は {head[:12]}）")
         raise _merge_waiting(job, step["what"], head, targets)
-    if held:
-        job.outside.set_draft(job.data["pr"], False)
+    _release_draft(job)
     job.save(merge_approved_head=head, reask=None)
 
 

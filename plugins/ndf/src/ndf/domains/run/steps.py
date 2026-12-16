@@ -220,7 +220,7 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         job.say(f"PR #{data['pr']} はマージ済みか閉じているので書き換えず、新しい PR を出す")  # 続きの作業を別の PR にする（#6291）
     job.save(pr=job.outside.create_pr(data["branch"], data["base"], title, body))
     if job.outside.approval_required(job.number):  # 承認の前にマージしない指定の Issue は下書きで出す。外すのは承認の工程（#6300）
-        job.outside.set_draft(data["pr"], True)
+        gate.hold_draft(job)
     job.say(f"PR #{data['pr']} を出した")
 
 
@@ -340,10 +340,11 @@ def _verify_body(job: Job, target: str) -> str:
 
 
 def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """CI を待ってマージする（人がマージする設定なら、人のマージを待つ。`gate.land`）。CI を待つ前に、マージの順番（`order`）を押さえ、
+    """CI を待ってマージする（人がマージする設定なら、人のマージを待つ。`gate.land`）。人が下書きにした PR なら、何も待たずに止まる（`gate.refuse_draft`）。CI を待つ前に、マージの順番（`order`）を押さえ、
     変えたファイルの重なる先の PR と、デフォルトブランチの CI が落ちている間の止め（`order.wait_base`）があれば待つ。
     順番は、マージされるまで（衝突を解く間・失敗を直す間も）押さえ続ける。CI・検査の失敗を直す間だけは順番を譲る（`order.step_aside`。#6271）。"""
     try:
+        gate.refuse_draft(job)
         _merge_in_turn(job, step)
     except Conflict:
         raise
