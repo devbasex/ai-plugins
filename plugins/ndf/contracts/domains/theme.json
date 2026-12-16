@@ -1,0 +1,23 @@
+{
+  "summary": "テーマの文書（theme.md）の形の SSOT（#6296）。考えごとのテーマ 1 つを、フォルダに置いた theme.md 1 本で続ける。先頭の --- で囲んだ YAML に頭書き（field）、最初の H1 に名前（title）、H2 にセクション（section）を order の昇順に書く。セクションは見出しを言語ごとの対応表（headings）で読み、言語を足すときは各 section の行の headings にその言語のキーを足す。欠けたセクション・表に無いセクションがあっても読むのを止めず、欠けと知らない見出しを返す。読み手は ndf records theme check",
+  "owner": "D2（contracts/domains）",
+  "columns": {
+    "kind": {"type": "string", "summary": "部品の種類。file はファイル名、field は頭書きのキー、title は最初の H1、section は H2 のセクション"},
+    "order": {"type": "integer", "summary": "文書の中の並び（小さいほど前）。部品をまたいで重ならない"},
+    "name": {"type": "string", "summary": "file のファイル名と、field の頭書きのキー", "optional": true},
+    "values": {"type": "array", "summary": "field の取りうる値。省けば空でない文字", "optional": true},
+    "headings": {"type": "object", "summary": "section の見出しの字。言語のコード（BCP 47）→ 見出し。どの言語の見出しでも同じセクションと読む", "optional": true},
+    "content": {"type": "string", "summary": "書く中身と決まり"}
+  },
+  "rows": [
+    {"id": "file", "kind": "file", "order": 0, "name": "theme.md", "content": "このファイルのあるフォルダを 1 つのテーマにする。深さは問わない"},
+    {"id": "id", "kind": "field", "order": 10, "name": "id", "content": "テーマの ID（例 thm_ に UUIDv7 を続ける）。フォルダの名前や URL から作らない。同じ ID が 2 つあれば、パスの順で先のものを使い、後のものを重なりとして返す"},
+    {"id": "status", "kind": "field", "order": 20, "name": "status", "values": ["active", "paused", "done"], "content": "テーマの状態。終わりの無いテーマは active のままでよい"},
+    {"id": "title", "kind": "title", "order": 30, "content": "テーマの名前。最初の H1 に書く"},
+    {"id": "aim", "kind": "section", "order": 40, "headings": {"ja": "ねらい"}, "content": "何のために考えるか"},
+    {"id": "decisions", "kind": "section", "order": 50, "headings": {"ja": "決めたことと理由"}, "content": "決めた日付と決めたこと、その下に理由を箇条で書く。新しい決定は上に足し、一番上を前回決めたこととして読む"},
+    {"id": "undecided", "kind": "section", "order": 60, "headings": {"ja": "まだ決めていないこと"}, "content": "まだ決めていないことを箇条で書く"},
+    {"id": "next", "kind": "section", "order": 70, "headings": {"ja": "次に考えること"}, "content": "続きを始めるときに最初に考えること"},
+    {"id": "handed_off", "kind": "section", "order": 80, "headings": {"ja": "渡したもの"}, "content": "テーマから外へ渡したもの（Issue など）を、渡した日付と URL で箇条に書く"}
+  ]
+}

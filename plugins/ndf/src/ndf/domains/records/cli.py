@@ -10,6 +10,7 @@
     ndf records spec finalize --spec <F>... [--remove <設計>...] [--source-of <語>=<F>...] [-m <件名>]
     ndf records handoff check <文書> [--trim --history <退避先>]   # 頭書き・セクションの形・run と queue の状態の写し・大きさを確かめる
     ndf records handoff list                       # 生きている引継ぎ文書（.ndf/handoff/ の直下）の目的・最後の更新を並べる
+    ndf records theme check <パス>...              # テーマの文書（theme.md）を読み、欠けた部品・知らない見出し・重なった ID を返す（止めない）
     ndf records usage stop                         # SubagentStop の hook の入力（標準入力）を使用量ログへ 1 行書く
     ndf records usage report --since <日付> --until <日付>   # JST の日付の期間の合計と閉じた課題の数
     ndf records mvv current --base <ブランチ> [--allow-mismatch]   # ベースブランチの承認済みの MVV を読み、本文をファイルに書く
@@ -51,6 +52,7 @@ from ndf.domains.records import (
     mvv,
     reading,
     spec,
+    theme,
     usage,
 )
 from ndf.core import places, start_point
@@ -186,6 +188,18 @@ def _handoff_list(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     return result.result(TOOL, result.OK, f"生きている引継ぎ文書: {len(memos)} 本（{folder}）", memos)
 
 
+def _theme_check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
+    # 相対パスは対象のリポジトリ（--cwd）の根から解く（引継ぎ文書と同じ）
+    try:
+        themes = theme.check(root, [root / p.expanduser() for p in args.paths])
+    except (OSError, UnicodeDecodeError) as exc:
+        return result.stopped(TOOL, "precondition", f"テーマの文書を読めない: {exc}")
+    gaps = sum(1 for t in themes if t.missing or t.unknown or t.invalid)
+    dups = sum(1 for t in themes if t.duplicate_of is not None)
+    detail = f"テーマ {len(themes)} 件: 形の違う文書 {gaps} 件・重なった ID {dups} 件"
+    return result.result(TOOL, result.OK, detail, [t.as_item() for t in themes])
+
+
 def _usage_stop(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     payload = _stdin_json()
     warnings: list[dict[str, Any]] = []
@@ -275,6 +289,12 @@ def _add_handoff(sub: Any) -> None:
     h.add_argument("--history", type=Path, default=None, help="退避先（--trim のとき要る）")
     h.set_defaults(handler=_handoff)
     actions.add_parser("list", help="生きている引継ぎ文書の目的・最後の更新を並べる").set_defaults(handler=_handoff_list)
+
+
+def _add_theme(sub: Any) -> None:
+    t = sub.add_parser("theme").add_subparsers(dest="action", required=True).add_parser("check")
+    t.add_argument("paths", nargs="+", type=Path, metavar="パス", help="theme.md かその上のディレクトリ（下の theme.md をすべて読む）")
+    t.set_defaults(handler=_theme_check)
 
 
 def _add_usage(sub: Any) -> None:
@@ -426,6 +446,7 @@ def _parser() -> argparse.ArgumentParser:
     html.set_defaults(handler=_docs_html)
     _add_spec(sub)
     _add_handoff(sub)
+    _add_theme(sub)
     _add_usage(sub)
     _add_mvv(sub)
     _add_design(sub)
