@@ -529,7 +529,11 @@ class _Run(NamedTuple):
     acceptance: Optional[Mapping[str, Any]] = None
 
 
-def _confirm_and_write(run: _Run, environment: str) -> tuple[str, record_decide.Confirmation, WroteOne]:
+# 届け先 1 つの結果（環境・届いたかの確かめ・書いた記録）
+_Result = tuple[str, record_decide.Confirmation, WroteOne]
+
+
+def _confirm_and_write(run: _Run, environment: str) -> _Result:
     """届け先 1 つの確かめ 8 と書き込み。"""
     shape, args = run.shape, run.args
     at = run.prefix.deliveries
@@ -567,7 +571,7 @@ def write_unversioned(hub: GitHub, hands: Hands, number: int, production: str, r
     rep = record_decide.Record(args.version, number, shape.included, None, (), shape.targets, shape.commit)
     # 書く前に読んだ記録だけでは、並べて打った別の呼び出しが後に書いた届け先を見落とす。手順 2 で自分の記録を書いた後に
     # 読み直した記録の PR の記録も数える（最後に書いた呼び出しの読み直しには、ほかの呼び出しの記録がすべて載る）
-    reread = [r for _e, _g, wrote in results for r in wrote.reread]
+    reread = _reread_records(results)
     covered = [*shape.state.valid, *reread, *(rep._replace(environments=(e,)) for e in (*kept, *recorded))]
     complete, missing = record_decide.complete_of(covered, rep, shape.targets)
     if complete and prefix.push is not None:
@@ -576,13 +580,28 @@ def write_unversioned(hub: GitHub, hands: Hands, number: int, production: str, r
         rep,
         recorded,
         kept,
-        {e: str(got.reason) for e, got, _w in results if got.state == "failed"},
-        {e: str(got.reason) for e, got, _w in results if got.state == "pending"},
+        _reasons_in_state(results, "failed"),
+        _reasons_in_state(results, "pending"),
         complete,
         missing,
-        [w for _e, _g, wrote in results for w in wrote.written] + [Written(n, KEPT) for e in kept for n in shape.included],
+        _written_and_kept(results, kept, shape.included),
         _deferred(shape, args.version) if put_off and recorded else None,
     )
+
+
+def _reasons_in_state(results: Sequence[_Result], state: str) -> dict[str, str]:
+    """届け先の確かめが `state` で終わった環境 → 理由。"""
+    return {e: str(got.reason) for e, got, _w in results if got.state == state}
+
+
+def _reread_records(results: Sequence[_Result]) -> list[record_decide.Record]:
+    """手順 2 で読み直した記録の PR の有効な記録（すべての環境の分）。"""
+    return [r for _e, _g, wrote in results for r in wrote.reread]
+
+
+def _written_and_kept(results: Sequence[_Result], kept: Sequence[str], included: Sequence[int]) -> list[Written]:
+    """書いた記録と、記録が既にあって残した環境の PR（`KEPT`）。"""
+    return [w for _e, _g, wrote in results for w in wrote.written] + [Written(n, KEPT) for _e in kept for n in included]
 
 
 def _deferred(shape: _Shape, version: str) -> acceptance_record_decide.Deferred:
