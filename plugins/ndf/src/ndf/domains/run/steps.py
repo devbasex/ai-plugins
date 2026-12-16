@@ -156,11 +156,19 @@ def write_tests(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> No
 
 
 def ai(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """AI にコードを書かせるか、失敗（`failure`）を直させる。承認の却下から戻った回は理由を渡し、PR の材料も書き直させる。"""
+    """AI にコードを書かせるか、失敗（`failure`）を直させる。実装からやり直す回（承認の却下・`--reject`・本文の書き換え）は理由を渡し、
+    PR の材料も書き直させる。コードを書く回は、読んだ本文の人が書いた所のハッシュ値を記録の `authored` に残す（#6252）。"""
     rejected = job.data.get("feedback")
-    note = f"前の実装は本番へのマージの承認で却下された。この作業場所の実装を、理由に合わせて直す。理由: {rejected}" if rejected else ""
+    note = (
+        f"前の実装をやり直す。この作業場所に残る変更を読み、理由と今の Issue の本文に合わせて直すか捨てるかを決める。理由: {rejected}"
+        if rejected
+        else ""
+    )
     written = "title" not in job.data or rejected
-    conditions = leftover.conditions_hash(job.outside.issue(job.number)["body"]) if written else None  # AI が読む時点の条件（#6059）
+    body = job.outside.issue(job.number)["body"] if written or failure is None else ""
+    conditions = leftover.conditions_hash(body) if written else None  # AI が読む時点の条件（#6059）
+    if failure is None:
+        job.save(**{leftover.AUTHORED: leftover.authored_hash(body)})
     answer = _ask(job, step, failure, feedback=note)
     job.save(commit=answer.title)
     if written:

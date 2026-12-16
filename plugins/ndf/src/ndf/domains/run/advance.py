@@ -51,12 +51,17 @@ def run_all(
 
 
 def _answer_all(jobs: Sequence[flow.Job], approved: bool, reason: Optional[str]) -> None:
-    """どの Issue にも承認の回答を記録する。待っていない Issue が 1 つでもあれば、どれにも書かずに `flow.NotWaiting`。"""
-    others = [j for j in jobs if not flow.takes_answer(j)]
+    """どの Issue にも承認の回答を記録する。却下（`--reject`）なら、承認を待っていない止まった Issue は理由を持って実装の工程へ戻す（#6252）。
+    回答も戻しもできない Issue が 1 つでもあれば、どれにも書かずに `flow.NotWaiting`。"""
+    rebuilt = [j for j in jobs if not approved and not flow.takes_answer(j) and flow.build_step(j) is not None]
+    others = [j for j in jobs if not flow.takes_answer(j) and j not in rebuilt]
     if others:
         raise flow.NotWaiting(f"回答で進む承認を待っていない Issue がある: {', '.join(f'#{j.number}' for j in others)}")
     for job in jobs:
-        flow.answer(job, approved, reason)
+        if job in rebuilt:
+            flow.redo_build(job, f"利用者がやり直しを求めた: {reason}")
+        else:
+            flow.answer(job, approved, reason)
 
 
 def _skip_this_time(job: flow.Job, reason: str) -> None:
@@ -98,6 +103,7 @@ def _claim_and_run(job: flow.Job, main: Path, outside: Outside) -> None:
     claims.reopen_finished(job, outside)
     if job.data.get("status") != flow.DONE and claims.lock_all([job], main, outside):
         return
+    claims.redo_if_edited(job, outside)
     try:
         flow.run(job, steps.choose_mode, steps.ACTIONS)
     finally:

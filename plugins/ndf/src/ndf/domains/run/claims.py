@@ -107,6 +107,19 @@ def reopen_finished(job: flow.Job, outside: Outside) -> None:
         flow.reset_record(job)
 
 
+def redo_if_edited(job: flow.Job, outside: Outside) -> None:
+    """止まった Issue の本文の人が書いた所が、前の実装の工程で読んだ時から変わっていれば、実装の工程へ戻す（#6252）。
+
+    `ndf queue` と `ndf run` が足す章では戻さない（`leftover.authored_hash`）。本文かモードの定義を読めなければ、知らせて続きから進める。"""
+    read = job.data.get(leftover.AUTHORED)
+    if read is None:
+        return
+    failure = "本文の書き換えを確かめられないので、続きから進める"
+    changed = lambda: flow.build_step(job) is not None and leftover.authored_hash(outside.issue(job.number)["body"]) != read  # noqa: E731
+    if call_or_say(job, failure, changed, otherwise=False):
+        flow.redo_build(job, "前の実装の工程の後に、Issue の本文が人の手で書き換えられた。今の本文の前提に合わせる")
+
+
 def _still_waits(job: flow.Job, outside: Outside) -> bool:
     """このマシンの記録の残りが確かめだけか。残りが無ければ偽。"""
     return (

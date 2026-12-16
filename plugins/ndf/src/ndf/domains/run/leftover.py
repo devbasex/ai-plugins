@@ -2,6 +2,7 @@
 
 マーカーは `ndf run` の PR の本文に置く。マージと同時にどのマシンからも読め、マージとマーカーの間に別のマシンが流す隙ができない。
 マーカーは残りの条件の一覧と、HTML コメントの中の「残りにコードの作業があるか」「Issue の条件のハッシュ値」である。
+本文の人が書いた所のハッシュ値（`authored_hash`）は、続きから始める Issue の本文が実装の後に人の手で変わったかを見分ける（#6252）。
 """
 
 from __future__ import annotations
@@ -13,10 +14,13 @@ from collections.abc import Mapping
 from typing import Any, Optional
 
 from ndf.core import issue_sections
+from ndf.domains.run import start_conditions
 from ndf.domains.run.outside import NO_COMMENTS
 
 # 記録と進み具合の行の項目の名前: 残りにコードの作業があるか・PR を書いた時点の Issue の条件のハッシュ値
 CODE, CONDITIONS = "unmet_code", "conditions"
+# 記録の項目の名前: 実装の工程が読んだ Issue の本文の、人が書いた所のハッシュ値（`authored_hash`。#6252）
+AUTHORED = "authored"
 # PR の本文の、残りの条件の一覧の前の 1 行
 _HEAD = "満たしていない受け入れ条件（Issue は開いたまま残す）:"
 _LIST = re.compile(rf"^{re.escape(_HEAD)}\n((?:- .*(?:\n|\Z))+)", re.MULTILINE)
@@ -24,6 +28,8 @@ _MARK = re.compile(r"<!-- ndf-run: code=(yes|no) conditions=([0-9a-f]+) -->")
 # 進み具合を書く Issue の本文の見出し
 PROGRESS_SECTION = "## 進行"
 # 残りの確かめが済んだことを人か AI が書く、Issue の本文の見出し `## 進行` の中身（#5906）
+# `ndf queue` と `ndf run` が Issue の本文へ足す章の見出しの頭（追記・閉じた理由・再発・ロックの取り直し・着手の条件）。人の書き換えと見分ける
+NDF_HEADINGS = ("## ndf queue", "## ndf run", "## 再発（", start_conditions.HEADING)
 _PROGRESS = re.compile(rf"^{re.escape(PROGRESS_SECTION)}[ \t]*\n(.*?)(?=^## |\Z)", re.MULTILINE | re.DOTALL)
 
 
@@ -38,6 +44,19 @@ def conditions_hash(body: str) -> str:
     text = body.removesuffix(NO_COMMENTS)  # `Outside.issue` が足した決まりは Issue に書かれた文でない
     blocks = [" ".join(block.split()) for block in issue_sections.criteria_blocks(text)]
     return hashlib.sha256(json.dumps([blocks, progress_of(text)], ensure_ascii=False).encode()).hexdigest()[:16]
+
+
+def authored_hash(body: str) -> str:
+    """Issue の本文のうち人が書いた所のハッシュ値。NDF が足す章（`NDF_HEADINGS` で始まる見出しから次の `## ` まで）と空白の違いでは変わらない。
+
+    実装の工程が読んだ本文と、続きから始める時の本文を比べ、人の手で変わったかを見分ける（#6252）。"""
+    kept, ours = [], False
+    for line in body.removesuffix(NO_COMMENTS).splitlines():
+        if line.startswith("## "):
+            ours = line.startswith(NDF_HEADINGS)
+        if not ours:
+            kept.append(line)
+    return hashlib.sha256(" ".join(" ".join(kept).split()).encode()).hexdigest()[:16]
 
 
 def waits(left: Mapping[str, Any], body: Optional[str]) -> bool:
