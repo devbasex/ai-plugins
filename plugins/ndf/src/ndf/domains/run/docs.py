@@ -138,6 +138,38 @@ def _explained(job: Job, answer: Answer, files: list[str]) -> dict[str, Any]:
     return {**note, "approval_material": later if built is None else {**built, **later}}
 
 
+def _targets(tree: Path, chapters: Sequence[Path], found: Match, drafts: Sequence[Path]) -> list[Path]:
+    """書き直させる対象（`docs/<対象>`）。受け持ちの無いファイルと下書きは、どの対象のものか分からないので、すべての対象を渡す。"""
+    every = found.unowned or drafts
+    return sorted({_target(c) for c in chapters if every or str(c.relative_to(tree)) in found.owned})
+
+
+def _owned_bullets(found: Match) -> str:
+    """書き直す詳細設計書と、それぞれが受け持つ変えたファイルの箇条書き。"""
+    return _bullets(f"{name}（変えたファイル: {', '.join(paths)}）" for name, paths in found.owned.items())
+
+
+def _shared_bullets(tree: Path, targets: Sequence[Path]) -> str:
+    """書き直させる対象の共通の文書の箇条書き。"""
+    return _bullets(str(p.relative_to(tree)) for t in targets for p in _shared_docs(t))
+
+
+def _layout(job: Job, targets: Sequence[Path]) -> str:
+    """文書の置き方の案内。断片で置く対象があれば断片の書き方、無ければ 1 本のファイルのまま直す。"""
+    if any((t / doc_parts.PARTS).is_dir() for t in targets):
+        return PARTS_GUIDE.format(number=job.number, remote=job.data["remote"])
+    return SINGLE_GUIDE
+
+
+def _drop_drafts(git: Git, tree: Path, drafts: Sequence[Path], draft_files: Sequence[str], written: Sequence[str]) -> list[str]:
+    """下書きを消して索引へ載せ、結果に足す行（`<下書き>/ を消した`）を返す。下書きが無ければ何もしない。"""
+    if not drafts:
+        return []
+    _remove_drafts(git, tree, drafts, draft_files, written)
+    git.run("add", "-A")
+    return [f"{d.relative_to(tree)}/ を消した" for d in drafts]
+
+
 def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """結果は記録の `docs` に 1 行で残す（直した文書の一覧・直さなかった理由・飛ばした理由）。"""
     tree = job.tree
@@ -159,20 +191,14 @@ def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         job.save(docs="文書だけの変更")
         return
     draft_files = _draft_files(tree, drafts)
-    # 受け持ちの無いファイルと下書きは、どの対象のものか分からないので、すべての対象を渡す
-    every = found.unowned or drafts
-    targets = sorted({_target(c) for c in chapters if every or str(c.relative_to(tree)) in found.owned})
+    targets = _targets(tree, chapters, found, drafts)
     prompt = skill_files.load_prompt(definition_file(step["prompt"]), job.say, tree).format(
         worktree=tree,
         since=since,
         number=job.number,
-        chapters=_bullets(f"{name}（変えたファイル: {', '.join(paths)}）" for name, paths in found.owned.items()),
-        shared=_bullets(str(p.relative_to(tree)) for t in targets for p in _shared_docs(t)),
-        layout=(
-            PARTS_GUIDE.format(number=job.number, remote=job.data["remote"])
-            if any((t / doc_parts.PARTS).is_dir() for t in targets)
-            else SINGLE_GUIDE
-        ),
+        chapters=_owned_bullets(found),
+        shared=_shared_bullets(tree, targets),
+        layout=_layout(job, targets),
         unowned=_bullets(found.unowned if chapters else []),  # 一式が無いリポジトリに一式を作らせない
         doubled=_bullets(f"{path}: {', '.join(names)}" for path, names in found.doubled.items()),
         drafts=_bullets(draft_files),
@@ -185,8 +211,5 @@ def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     git.run("add", "-A")
     written = _changed(git, since, [str(t.relative_to(tree)) for t in targets]) if targets else []
     explained = _explained(job, answer, list(written)) if explain else {}
-    if drafts:
-        _remove_drafts(git, tree, drafts, draft_files, written)
-        git.run("add", "-A")
-        written += [f"{d.relative_to(tree)}/ を消した" for d in drafts]
+    written += _drop_drafts(git, tree, drafts, draft_files, written)
     job.charge(answer.usd, answer.account, docs=", ".join(written) or answer.title, docs_asked=True, **explained)
