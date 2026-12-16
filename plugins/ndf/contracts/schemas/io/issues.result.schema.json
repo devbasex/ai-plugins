@@ -320,6 +320,38 @@
         "base": {
           "type": "string",
           "description": "基底のブランチ（settle）"
+        },
+        "blocked": {
+          "type": "integer",
+          "description": "渡せないものの数（handoff-check）"
+        },
+        "human": {
+          "type": "integer",
+          "description": "人が決めるものの数（handoff-check）"
+        },
+        "names": {
+          "type": "integer",
+          "description": "渡された内輪の名前の数（handoff-check）"
+        },
+        "undetectable": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "what"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "what": {
+                "type": "string"
+              }
+            }
+          },
+          "description": "形では見つけられない種類（handoff-check）。人が読んで確かめる"
         }
       }
     },
@@ -332,8 +364,18 @@
         "properties": {
           "kind": {
             "type": "string",
-            "const": "issue",
-            "description": "項目の種類（candidates・apply・settle）"
+            "enum": [
+              "issue",
+              "internal_name",
+              "url",
+              "local_path",
+              "secret",
+              "amount",
+              "percentage",
+              "email",
+              "honorific_name"
+            ],
+            "description": "項目の種類（candidates・apply・settle は issue。handoff-check は見つけたものの種類）"
           },
           "name": {
             "type": "string",
@@ -428,6 +470,26 @@
           "evidence": {
             "type": "string",
             "description": "証拠の種類（settle）"
+          },
+          "handling": {
+            "type": "string",
+            "enum": [
+              "cannot_pass",
+              "human_decides"
+            ],
+            "description": "扱い。cannot_pass は渡せない、human_decides は人が決める（handoff-check）"
+          },
+          "line": {
+            "type": "integer",
+            "description": "見つけた所の行。1 から数える（handoff-check）"
+          },
+          "column": {
+            "type": "integer",
+            "description": "見つけた所の列（文字の数）。1 から数える（handoff-check）"
+          },
+          "length": {
+            "type": "integer",
+            "description": "見つけた所の長さ（文字の数）。見つけた文字列は載せない（handoff-check）"
           }
         }
       }

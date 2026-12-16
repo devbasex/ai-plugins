@@ -9,8 +9,11 @@
     ndf issues depth-record --depth <review|overhaul> --event <timed_out|ran> [--left 12,34]
     ndf issues due <review|overhaul> [--manual]
     ndf issues settle --file <JSON> [--base <ブランチ>] [--dry-run]
+    ndf issues handoff-check --file <文> [--names <名前の一覧>]
 
-どのサブコマンドも `--repo`（省けば origin のリモート）と `--state-dir`（省けばメインディレクトリの保存先）を受ける。
+`handoff-check` のほかのサブコマンドは `--repo`（省けば origin のリモート）と `--state-dir`（省けばメインディレクトリの保存先）を受ける。
+`handoff-check` は外へ渡す文から、渡せないもの（内輪の名前・URL・パス・秘密の形）と人が決めるもの（金額・割合・メールアドレス・
+敬称の付いた名前）を見つける（`handoff`）。GitHub もファイルの書き込みも使わず、文と名前を結果にもログにも写さない。
 """
 
 from __future__ import annotations
@@ -37,6 +40,7 @@ from ndf.domains.backlog import (
     depth,
     due_decide,
     estimates_decide,
+    handoff,
     issues_gh,
     issues_redmine,
     model,
@@ -434,6 +438,28 @@ def cmd_settle(a: argparse.Namespace) -> dict[str, Any]:
     return result.result(TOOL, result.OK, summary, items, {"repo": repo, "base": base})
 
 
+def _handoff_input(path: str, what: str) -> str:
+    """文か名前の一覧のファイルを読む。読めない理由には中身を写さない（`UnicodeDecodeError` の文は中身の一部を持つ）。"""
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise Stop("invalid", f"{what}のファイルを UTF-8 で読めない（{type(exc).__name__}）: {path}") from None
+
+
+def cmd_handoff_check(a: argparse.Namespace) -> dict[str, Any]:
+    """外へ渡す文を調べる。渡せないものがあれば precondition で止まり、人が決めるものだけなら ok で並べる。"""
+    text = _handoff_input(a.file, "文")
+    names = handoff.names_from(_handoff_input(a.names, "名前の一覧")) if a.names else []
+    items = handoff.find(text, names)
+    blocked = sum(1 for i in items if i["handling"] == handoff.BLOCKED)
+    metrics = {"blocked": blocked, "human": len(items) - blocked, "names": len(names), "undetectable": handoff.undetectable()}
+    if blocked:
+        detail = f"渡せないもの {blocked} 件を消してから渡す（人が決めるもの {len(items) - blocked} 件）"
+        return result.stopped(TOOL, "precondition", detail, items=items, metrics=metrics)
+    summary = f"渡せないものは無い。人が決めるもの {len(items) - blocked} 件を並べた。形で見つけられない種類は人が読んで確かめる"
+    return result.result(TOOL, result.OK, summary, items, metrics)
+
+
 HANDLERS: dict[str, Callable[[argparse.Namespace], dict[str, Any]]] = {
     "candidates": cmd_candidates,
     "rank": cmd_rank,
@@ -443,6 +469,7 @@ HANDLERS: dict[str, Callable[[argparse.Namespace], dict[str, Any]]] = {
     "depth-record": cmd_depth_record,
     "due": cmd_due,
     "settle": cmd_settle,
+    "handoff-check": cmd_handoff_check,
 }
 
 
@@ -489,6 +516,11 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("--file", required=True, help='入力（{"settle": [...]}）')
     st.add_argument("--base", help="基底のブランチ（省けば既定のブランチ）")
     st.add_argument("--dry-run", action="store_true", help="確かめるだけで閉じない")
+    hc = sub.add_parser(
+        "handoff-check", help="外へ渡す文から、内輪の名前・URL・パス・秘密の形と、金額・割合・メールアドレス・敬称の付いた名前を見つける"
+    )
+    hc.add_argument("--file", required=True, help="調べる文のファイル（UTF-8）")
+    hc.add_argument("--names", help="内輪の名前（リポジトリ・フォルダ・プロジェクト）の一覧のファイル。1 行に 1 つ")
     return parser
 
 
