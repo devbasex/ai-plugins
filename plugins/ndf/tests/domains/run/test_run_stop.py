@@ -41,9 +41,9 @@ class Slow(Fake):
 
 
 def _areas(folder: Path, number: int) -> list[Path]:
-    """Issue `number` の一時領域（記録から読む）。"""
-    records = (json.loads(r.read_text()) for r in (folder / scratch.FOLDER).glob("*.json"))
-    return [Path(r["path"]) for r in records if r["issue"] == number]
+    """Issue `number` の一時領域（記録から読む）。並行して進むほかの Issue は工程の終わりに記録を消すので、その記録は読まない（#6346）。"""
+    records = (folder / scratch.FOLDER).glob(f"{scratch.PREFIX}{number}-*.json")
+    return [Path(json.loads(r.read_text())["path"]) for r in records]
 
 
 def _results(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
