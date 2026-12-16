@@ -40,15 +40,15 @@ def sub_issues(issue: Mapping[str, Any]) -> dict[str, int]:
 
 
 def facts_selection(number: int) -> str:
-    """Issue 1 件の題と blocked by の相手の、GraphQL の選択（`GitHub.aliased` へ渡す）。"""
-    return f"issue(number: {number}) {{ title blockedBy(first: 50) {{ nodes {{ number state html_url: url }} }} }}"
+    """Issue 1 件の題・状態と blocked by の相手の、GraphQL の選択（`GitHub.aliased` へ渡す）。"""
+    return f"issue(number: {number}) {{ title state blockedBy(first: 50) {{ nodes {{ number state html_url: url }} }} }}"
 
 
 def issue_fact(number: int, found: Mapping[str, Any]) -> dict[str, Any]:
-    """`facts_selection` の 1 件から、題と開いた blocked by の相手。読む権限の無い相手（null）は除く。"""
+    """`facts_selection` の 1 件から、題・閉じているかと開いた blocked by の相手。読む権限の無い相手（null）は除く。"""
     blockers = [b for b in found["blockedBy"]["nodes"] if b is not None and b["state"] == "OPEN"]
     by = [{"repo": issue_repo(b), "number": b["number"]} for b in blockers]
-    return {"issue": number, "title": found["title"], "blocked_by": by}
+    return {"issue": number, "title": found["title"], "closed": found["state"] == "CLOSED", "blocked_by": by}
 
 
 def blocking_count(issue: Mapping[str, Any]) -> int:
