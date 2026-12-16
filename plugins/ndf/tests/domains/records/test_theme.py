@@ -111,3 +111,13 @@ def test_a_language_added_to_the_headings_reads_the_same_sections() -> None:
     got = theme.read("theme.md", text, td.form(rows))
     assert got.sections == {"aim": "free time", "decisions": "- 2026-12-15 AI drafts"}
     assert got.missing == ["undecided", "next", "handed_off"] and got.unknown == []
+
+
+def test_a_repeated_heading_keeps_the_first_body_and_an_empty_head_value_is_missing() -> None:
+    # 現状固定: 同じセクションの見出しが 2 回出たら先の本文を使い、空の頭書きの値は欠けと数え、表の値と比べない
+    text = "---\nid: thm_r\nstatus: ''\n---\n## ねらい\n先\n\n# 題\n\n## ねらい\n後\n\n## 気になること\n\n- 末尾まで\n"
+    got = theme.read("theme.md", text, td.form(facts.rows("theme")))
+    assert (got.id, got.status, got.title) == ("thm_r", None, "題")
+    assert got.sections == {"aim": "先"}
+    assert got.unknown == [{"heading": "気になること", "text": "- 末尾まで"}]
+    assert got.missing == ["status", "decisions", "undecided", "next", "handed_off"] and got.invalid == []
