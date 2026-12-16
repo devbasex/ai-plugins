@@ -51,7 +51,7 @@ def test_戻る先のある工程では_そこから進め直し_却下の理由
     flow.drive(job, workflow, {"write": lambda *_: None, "approve": lambda *_: _raise(left.pop()) if left else None})
     assert job.data["status"] == "done"
     assert [t["step"] for t in job.data["times"]] == ["write", "approve", "write", "approve"]
-    assert job.data.get("feedback") == ("危険が無い" if key == "reject" else None)
+    assert job.data.get("feedback") == ("承認で却下された: 危険が無い" if key == "reject" else None)
     assert f"#7 {exc} → 書く\n" in capsys.readouterr().err
 
 

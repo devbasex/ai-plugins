@@ -16,6 +16,7 @@ AI を起動したアカウントは工程と一緒に記録の `accounts` へ�
 解いた衝突の回数は、再実行をまたいで `conflicts` へ数える（解き直しの多さを比べる材料）。
 承認の工程は、回答が無ければ `Waiting` を上げ、記録を `waiting` にして止まる（何を承認するかと読む材料は記録の `approval`）。
 回答（`answer`）は記録の `approvals` に残し、承認なら次の工程へ、却下なら工程の `reject` の工程（実装）へ理由（記録の `feedback`）を持って戻る。`reject` の無い工程なら止まる。
+承認を待っていない止まった Issue も、理由を渡して実装の工程へ戻せる（`redo_build`。`--reject` と、本文が人の手で変わった続き。#6252）。
 工程が `Unapproved`（承認した先頭とマージする先頭が違う）を上げたら、工程の `approve` の承認の工程へ戻り、もう一度承認を求める（#5851）。
 工程を始める前ごとに、今有効な NDF の導入のバージョンを読み（`upgrade`）、新しければ新しい工程を始めずに止まり、記録の `relaunch` と
 `upgrades` に残す（#5856）。呼んだ側（`cli`）は終了コードの表の `relaunch` で終わり、`--detach` の繰り返しが新しいバージョンで起動し直す。
@@ -61,6 +62,8 @@ TRANSIENT = "run.transient"
 Action = Callable[["Job", Mapping[str, Any], Optional[str]], None]
 # 工程の境目でバージョンを確かめる処理の DBOS の patch の名前（#5856）
 PATCH = "run-relaunch"
+# コードを書く工程の実装の名前（定義の `run`）。実装の工程からやり直すときの戻り先（#6252）
+BUILD = "ai"
 # 続きから進む前に作業場所が消えていたことを、流れの入力に載せる記録の項目（#6256）
 LOST_TREE = "lost_tree"
 # 記録の値の型（読めない形の記録を見分ける）
@@ -232,6 +235,37 @@ def answer(job: Job, approved: bool, reason: Optional[str] = None) -> None:
     job.save(answer=given, approvals=[*job.data["approvals"], given])
     keep(job)
     job.say(f"{job.data['approval']['what']}を{'承認した' if approved else '却下した'}")
+
+
+def build_step(job: Job) -> Optional[str]:
+    """止まった Issue を実装の工程からやり直せるなら、その工程（モードの定義でコードを書く `BUILD` の工程）。やり直せなければ None。
+
+    やり直せるのは、止まった（承認・マージを待っていない）Issue で、実装の工程か、その後の工程にいるものだけ。
+    流れている・落ちた実行の記録は書き換えない（回復で流し直す）。実装の前の工程なら、やり直さなくても実装へ進む。
+    記録のモードの定義を読めなければ `NotWaiting`。"""
+    if job.data.get("status") not in (STOPPED, USER_STOP) or "mode" not in job.data:
+        return None
+    try:
+        defined = _load_mode("", job.data["mode"])["steps"]
+    except Unreadable as exc:
+        raise NotWaiting(f"#{job.number} は実装の工程からやり直せない: {exc}") from exc
+    ids = [s["id"] for s in defined]
+    build = next((s["id"] for s in defined if s["run"] == BUILD), None)
+    return build if build is not None and job.data.get("step") in ids and ids.index(job.data["step"]) >= ids.index(build) else None
+
+
+def redo_build(job: Job, reason: str) -> None:
+    """止まった Issue を、理由 `reason` を持って実装の工程へ戻して記録に残す。作業場所はそのまま残し、実装の AI が読んで直すか捨てるかを決める。
+
+    やり直せない Issue なら `NotWaiting`。レビューと検証ブランチでの確かめは、直した後の実装でやり直す（#6252）。"""
+    to = build_step(job)
+    if to is None:
+        raise NotWaiting(
+            f"#{job.number} は実装の工程からやり直せない（状態: {job.data.get('status') or '未着手'}・工程: {job.data.get('step')}）"
+        )
+    job.save(step=to, feedback=reason, verify={}, **restart_review(job.data))
+    keep(job)
+    job.say(f"実装の工程からやり直す: {reason}")
 
 
 def first_record(number: int) -> dict[str, Any]:
@@ -559,7 +593,8 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
             _step_retrying(job, step["id"], lambda: actions[step["run"]](job, step, None))
         except Rejected as rejected:
             # 作り直すので、レビューと検証ブランチでの確かめも、直した後の実装でやり直す
-            _go_back(job, steps, step.get("reject"), rejected, feedback=rejected.reason, verify={}, **restart_review(job.data))
+            again = {"feedback": f"承認で却下された: {rejected.reason}", "verify": {}, **restart_review(job.data)}
+            _go_back(job, steps, step.get("reject"), rejected, **again)
             continue
         except Unapproved as stale:
             _go_back(job, steps, step.get("approve"), stale)

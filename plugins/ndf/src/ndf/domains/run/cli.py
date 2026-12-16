@@ -36,6 +36,8 @@ Issue は掛けたままにする（#5926）。ロックを取った後に Issue
 `--stop` は、別のプロセスが流している Issue に止める求めを書いてその子の組を止め、流している側が止まりを記録するのを待って返す（`stop`・`halt`）。
 止めた Issue の記録は `stopped_by_user` で、同じプロセスのほかの Issue は続く。`--detach` のセッションからは番号を外し、Issue が残らなければ閉じる。
 動いていない番号には何もせず、items の `result` の `not_running` で知らせる。同じ番号でもう一度実行すると、止まった工程から続く。
+止まった Issue に `--reject <理由>` を添えると、承認を待っていなくても、理由を渡して実装の工程からやり直す。続きから始める Issue の本文が、
+前の実装の工程の後に人の手で変わっていれば、止まった工程でなく実装の工程から流す（`ndf queue` と `ndf run` が足す章は数えない。#6252）。
 """
 
 from __future__ import annotations
@@ -74,7 +76,9 @@ def _parser() -> argparse.ArgumentParser:
         help="承認を待つ Issue（Issue を省いて --release と添えれば版上げの PR）を承認して続きから進む。利用者が回答した後にだけ打つ",
     )  # fmt: skip
     answer.add_argument(
-        "--reject", metavar="理由", help="承認を待つ Issue を却下し、理由を渡して実装からやり直す（hotfix・light は止まる）"
+        "--reject",
+        metavar="理由",
+        help="承認を待つ Issue を却下し、理由を渡して実装からやり直す（hotfix・light は止まる）。止まった Issue なら承認を待っていなくても実装からやり直す",
     )
     p.add_argument("--report", action="store_true", help="何も進めず、記録から Issue ごとの時間と費用を集計して出す。Issue を省けば全件")
     p.add_argument(
