@@ -119,7 +119,7 @@ jobs:
       #
       # 前提のコマンドの確認と git の身元の設定は、根の conftest.py が行う。前提を
       # ワークフローの側にも置くと、増えたときに片方だけが更新される
-      # 統括役の結合テスト（test_relay_hub.py::TestWithTmux）が tmux を使う。runner のイメージは tmux を
+      # 本物の tmux の中で中継を動かすテスト（plugins/ndf/tests/domains/relay/test_relay_tmux.py。#6329）などが tmux を使う。runner のイメージは tmux を
       # 載せると約束していないため、無いときだけ入れる（ある間は時間を足さない。#2346）。apt の索引が古いと
       # 取得で落ちるため、入れる経路では update を install の直前に打つ。版はログに残す
       - name: tmux

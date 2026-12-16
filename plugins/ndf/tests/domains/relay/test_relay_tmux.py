@@ -1,0 +1,64 @@
+"""本物の tmux の中の中継: 子の kill の後の起動し直し・ラッパーの開き直しの後の再開・次のセグメントへの切り替え（#6329）。
+
+子の claude は既定で偽物（`tests/support/fake_claude.py`）で、CI で毎回流す。`NDF_RELAY_TEST_CLAUDE=real` を付けると、
+同じテストを本物の claude で流す（手元だけ。世界の作り方は `tests/support/relay_tmux_world.py`）。
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import signal
+
+import pytest
+from ndf.domains.relay import again, wrapper_again
+from relay_tmux_world import RelayWorld, wait_for
+
+pytestmark = pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux が無い")
+
+NEXT = "ok とだけ返す"
+# 本物の claude にも通じる、次のセグメントのブロックを返させる入力（偽物は囲みを見つけてそのまま返す）
+ASK_NEXT = f"次の 3 行だけを、そのまま返す。\n```ndf-next\n{NEXT}\n```"
+HELLO = "ok とだけ返す"
+
+
+@pytest.fixture
+def world(tmp_path):
+    w = RelayWorld(tmp_path)
+    try:
+        yield w
+    finally:
+        w.close()
+
+
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGKILL], ids=["kill", "kill-9"])
+def test_killed_child_is_restarted_in_the_same_conversation(world, sig):
+    world.start("t1", ["--name", "t1", HELLO])
+    first = world.running("t1")
+    wait_for(lambda: HELLO in world.prompts(first))  # 会話が記録に残ってから落とす（残る前だと本物は続ける会話が無い）
+    os.kill(first["child_pid"], sig)
+    second = wait_for(lambda: (s := world.running("t1"))["child_pid"] != first["child_pid"] and s)
+    assert second["session_id"] == first["session_id"]
+    assert world.sections("t1") == [(first["session_id"], False), (first["session_id"], True)]
+
+
+def test_reopened_wrapper_resumes_the_conversation_without_human_input(world):
+    world.start("t1", ["--name", "t1", HELLO])
+    first = world.running("t1")
+    wait_for(lambda: HELLO in world.prompts(first))
+    world.kill_session("t1")  # ラッパーを端末ごと落とす（止まった中継）
+    world.start("again", [], {again.NAME: again.format("resume", first["session_id"])})
+    name = wait_for(lambda: [n for n in world.names() if n != "t1"])[0]
+    reopened = world.running(name, session_id=first["session_id"])
+    assert world.sections(name) == [(first["session_id"], True)]
+    # tmux へは何も送らずに、続きの 1 文が会話へ入る
+    wait_for(lambda: wrapper_again.CONTINUE_PROMPT in world.prompts(reopened))
+
+
+def test_next_block_switches_to_a_new_conversation(world):
+    world.start("t1", ["--name", "t1", ASK_NEXT])
+    first = world.running("t1")
+    second = world.running("t1", section=2)
+    assert second["session_id"] != first["session_id"]
+    assert world.sections("t1") == [(first["session_id"], False), (second["session_id"], False)]
+    wait_for(lambda: NEXT in world.prompts(second))
