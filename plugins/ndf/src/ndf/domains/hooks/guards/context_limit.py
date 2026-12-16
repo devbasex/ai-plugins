@@ -3,8 +3,9 @@
 会話の記録の末尾の最後の応答の文脈の量（token）が運用上限（`context_thresholds.lenient` の `limit`。`cwd` から見た設定の
 `relay.context_limit`・`NDF_CONTEXT_LIMIT`・上限の設定の `context.limit`。#3995・#6247）以上なら、引継ぎに要る呼び出し（メインディレクトリの引継ぎ文書の Read・Write・Edit、
 `params.pass_tools`、`params.pass_ndf` の `ndf` のコマンドだけのフォアグラウンド Bash）を除いて止める。`pass_ndf` だけの連結は
-拒否の文は、注入の上限で切られないよう先頭に `--cwd <メインディレクトリ>` での
-引継ぎ文書の確かめ方と終え方（中継の下は次のセグメントのブロック、外は ndf-next）を、後に背景の監視の止め方を書き、文脈の量を入れない。拒否は数えず、
+拒否の文は、先頭に利用者へ伝える 1 文（故障でなく会話の量の上限であること・いつ切り替わるか）と中継の下か外か（頭書きの
+`wrapper` の値）を、続けて注入の上限で切られないよう `--cwd <メインディレクトリ>` での引継ぎ文書の確かめ方と終え方（どちらも
+ndf-next のブロック。中継の下はラッパーが拾い、外は人が貼る）を、後に背景の監視の止め方を書き、今の文脈の量を入れない（#6349）。拒否は数えず、
 案内へ下げずに止め続ける（表の `deny_key` が `none`。#3995 の決定 6）。
 
 PostToolUse では、文脈の量が判断開始の値（`decide_from`）以上・運用上限未満なら、超えたことと役ごとの切りどころを
@@ -304,24 +305,25 @@ def _passes(ctx, params: dict) -> bool:
 
 
 def _reason(t: Thresholds, under_relay: bool, main: str, handoff_dir: str) -> str:
-    """運用上限の拒否の文（背景の監視の扱い・メインディレクトリ `main` の引継ぎ文書と確かめ方・終え方）。文脈の量は入れない。
+    """運用上限の拒否の文（利用者へ伝える 1 文・中継の下か外か・メインディレクトリ `main` の引継ぎ文書と確かめ方・終え方・
+    背景の監視の扱い）。今の文脈の量は入れない。
 
-    注入の上限で切られても検査のコマンドと終え方が残るよう、それらを先頭に置き、メインディレクトリは `--cwd` の 1 回だけ書く
+    利用者へ伝える 1 文の後は、注入の上限で切られても検査のコマンドと終え方が残るよう、それらを先に置き、メインディレクトリは `--cwd` の 1 回だけ書く
     （文書はその根から解く相対パス。CLI と `_ndf_args_pass` は相対パスを `--cwd` の worktree の根から解く）。
     `--cwd` の値と文書は、空白を含んでも Bash の 1 引数になるよう引用する（引用の 2 字を見込み、中継の外で空白を含む 243 字の
     メインディレクトリでも全文が注入の上限に収まるよう詰める）。保存か検査が失敗したら理由を伝えてブロックを出さない
     （今回の引継ぎが渡らないままセグメントを終えない）。
     """
-    end = "応答の最後に次のセグメントのブロックを書いて終える" if under_relay else "ndf-next のブロックを出して新しいセッションで続ける"
+    when = "引継ぎを書くと自動で新しい会話へ切り替わる。中継の下" if under_relay else "引継ぎの後のブロックを新しい会話へ貼る。中継の外"
+    wrapper = "ndf relay" if under_relay else "none"
     doc = shlex.quote(f"{handoff_dir.strip('/')}/<文書>.md")
     return (
-        f"文脈の量が運用上限（{t.limit} token）を超えた。引継ぎ文書を書き継ぎ、"
-        f"前景で ndf records --cwd {shlex.quote(main)} handoff check {doc} で確かめ、通れば{end}。"
-        "通らなければ理由を伝えてブロックを出さない。"
-        "文書は --cwd の下に絶対パスで書いて頭書きを付け、"
-        "状態は写さず ndf supervisor --status・ndf run --status で読むと書く。"
-        "背景の待ち・Monitor は TaskStop で止め、完了通知で確かめ、張り直す ndf supervisor --wait --after <番号> を書く。"
-        "ndf run とサブエージェントは止めずに終わりを待つ。"
+        f"利用者へ先に伝える: 故障でなく会話の量が上限（{t.limit} token）に達した。{when}（頭書きの wrapper: {wrapper}）。"
+        f"前景で ndf records --cwd {shlex.quote(main)} handoff check {doc} で引継ぎ文書を確かめ、"
+        "通れば最後に ndf-next のブロックを書いて終え、通らなければ出さない。"
+        "文書には状態を写さず ndf supervisor --status・ndf run --status で読むと書く。"
+        "背景の待ちは TaskStop で止め、張り直す ndf supervisor --wait --after <番号> を書く。"
+        "ndf run は止めない。サブエージェントは終わりを待つ。"
     )
 
 

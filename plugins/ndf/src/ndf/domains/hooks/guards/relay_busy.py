@@ -9,6 +9,10 @@ SessionStart（`startup`・`resume`）で 0 件を、作業を始める呼び出
 （`params.wait_commands`）だけでできている Monitor とバックグラウンドの Bash だけで、確かめきれないものはすべて作業とする
 （監視と取り違えると、引継ぎで作業を失う）。
 
+会話と分離して動かせる長い作業（`params.detach_commands`。今は `ndf run`）を `--detach` なしで背景で始める呼び出しは、記録せずに
+拒否し、前景で `--detach` を付けて打つよう伝える（#6349）。背景に残すと、ラッパーが終わりを待ち続け、運用上限を超えた会話が
+引継ぎのほかに何もできないまま切り替わらない。`--detach` で動かせば会話と別の tmux で動き、会話が切り替わっても止まらない。
+
 すべての PreToolUse に当たる `fail_closed` の行なので、対象外の呼び出しは、例外を上げうる処理（記録・構文解析・表の読み込み）
 より先に通す。作業を始め得ない呼び出し（Read・フォアグラウンドの Bash など）は、環境変数のコントラクトを読む会話の確かめ
 （`is_child`）よりも先に、Tool の名前と `run_in_background` だけで通す。
@@ -20,7 +24,7 @@ from pathlib import Path
 from typing import Any, Mapping, Optional
 
 from ndf.domains.hooks import tables
-from ndf.domains.hooks.context import HookContext, ShellCommand, only_commands
+from ndf.domains.hooks.context import HookContext, ShellCommand, only_commands, parse_shell
 from ndf.domains.hooks.guards.shell import background_call
 from ndf.domains.hooks.verdict import Verdict, deny
 from ndf.domains.relay import signals
@@ -29,6 +33,13 @@ GUARD_NAME = "relay-busy"
 BUSY_START_FAILED = (
     "バックグラウンドの作業の開始を記録できなかったので、この呼び出しを拒否した。もう一度呼び出す"
     "（記録が無いと、中継のラッパーが作業の途中で claude を終了させることがある）"
+)
+# 会話と分離して動かすフラグ（`ndf run --detach`）
+DETACH_FLAG = "--detach"
+RUN_IN_BACKGROUND = (
+    "中継の下では ndf run を背景で打たない（背景に残ると、会話の量が上限に達しても新しい会話へ切り替わらない）。"
+    f"前景で {DETACH_FLAG} を付けて打つ（例: ndf run 12 {DETACH_FLAG}）。会話と別の tmux で動き、会話が切り替わっても止まらない。"
+    "進みは ndf run --status で読む"
 )
 
 _recorded: Optional[dict] = None
@@ -50,6 +61,8 @@ def check(ctx, svc) -> Optional[Verdict]:
         return None
     if not _may_start(ctx.tool, ctx.tool_input) or not is_child(ctx.env, ctx.session_id):
         return None
+    if _undetached(ctx.tool_input, svc.params):
+        return deny(RUN_IN_BACKGROUND)
     if _starts_background(ctx.tool, ctx.tool_input, svc.params):
         return _record_start(ctx)
     _record_monitor(ctx)
@@ -130,6 +143,23 @@ def _may_start(tool: Any, tool_input: Any) -> bool:
     if tool == "Bash":
         return isinstance(tool_input, dict) and background_call(tool_input)
     return tool in ("Agent", "Monitor")
+
+
+def _undetached(tool_input: Any, params: Mapping[str, Any]) -> bool:
+    """`params.detach_commands` のどれかを `--detach` なしで動かすか（`bash -c` 系・`eval` の中も見る）。
+
+    読めない入力・表は偽（拒否せず、作業として記録する側へ進める）。例外を外へ出さない。
+    """
+    command = tool_input.get("command") if isinstance(tool_input, dict) else None
+    try:
+        names = [tuple(name.split()) for name in params["detach_commands"]]
+        commands = parse_shell(command).waits if isinstance(command, str) and names else ()
+    except Exception:  # noqa: BLE001,NDF401 利用者の入力: 読めないコマンドは作業として記録する（拒否すると背景の作業を始められない）
+        return False
+    return any(
+        any((cmd.body_name, *cmd.body_argv[1:])[: len(name)] == name for name in names) and DETACH_FLAG not in cmd.body_argv
+        for cmd in commands
+    )
 
 
 def _starts_background(tool: Any, tool_input: Any, params: Mapping[str, Any]) -> bool:
