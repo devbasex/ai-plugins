@@ -6,8 +6,7 @@ SessionStart（`startup`・`resume`）で 0 件を、作業を始める呼び出
 ラッパーが止まりで起動し直して監視を失わせない）。こちらは書けなくても拒否しない。
 
 バックグラウンドの作業 1 件は、待つべき作業と止めてよい監視に分ける。監視は、コマンドが待つだけの NDF のコマンド
-（`params.wait_commands`）だけでできている Monitor とバックグラウンドの Bash と、artifact の公開で自動で始まる見張り
-（`params.auto_watch_marks`。#6290）だけで、確かめきれないものはすべて作業とする
+（`params.wait_commands`）だけでできている Monitor とバックグラウンドの Bash だけで、確かめきれないものはすべて作業とする
 （監視と取り違えると、引継ぎで作業を失う）。
 
 すべての PreToolUse に当たる `fail_closed` の行なので、対象外の呼び出しは、例外を上げうる処理（記録・構文解析・表の読み込み）
@@ -162,21 +161,7 @@ def row_kind(task: Any, params: Mapping[str, Any]) -> str:
     """Stop の `background_tasks` の 1 行の種類（`task_kind` と同じ値）。辞書でない行は作業。例外を外へ出さない。"""
     if not isinstance(task, dict):
         return "work"
-    if _auto_watch(task, params):
-        return "monitor"
     return task_kind(task.get("type"), task.get("command"), params)
-
-
-def _auto_watch(task: dict, params: Mapping[str, Any]) -> bool:
-    """artifact の公開で Claude Code が自動で始める見張りか（#6290）。
-
-    コマンドを持たない Monitor で、説明が `params.auto_watch_marks` の文字列をすべて含むものだけ。自分では終わらず、
-    止めても見張りをもう一度始めればコメントを受け取れるので監視に数える。表を読めなければ偽（作業に数える）。
-    """
-    marks, description = params.get("auto_watch_marks"), task.get("description")
-    if task.get("type") != "monitor" or task.get("command") is not None or not isinstance(description, str):
-        return False
-    return isinstance(marks, list) and bool(marks) and all(isinstance(mark, str) and mark in description for mark in marks)
 
 
 def work_count(tasks: list, params: Mapping[str, Any]) -> tuple[int, int]:
