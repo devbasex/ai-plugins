@@ -156,6 +156,19 @@ def test_d12_settings_that_bring_other_credentials_refuse_the_registry_key(tmp_p
     assert probe.reason == "key_overridden"
 
 
+def test_d12_a_settings_file_that_cannot_be_pinned_drops_the_registry_key(tmp_path):
+    # 現状固定（#6284）: 照らせない設定ファイル（JSON の object でない）では、登録簿のキーの子も固定のファイルを照らせずに外す
+    store = register(tmp_path)
+    put_book(store)
+    path = tmp_path / "claude" / "settings.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("[]", encoding="utf-8")
+    _, environ, _ = child_env(tmp_path)
+    (probe,) = account_choice.fallbacks(account_choice.read_before(store), environ, None, tmp_path, ["claude"], frozenset())
+    assert (probe.name, probe.reason) == ("key:key-main", "key_pin")
+    assert str(path) in probe.stamps
+
+
 def test_d12_target_env_refuses_a_missing_or_off_key(tmp_path):
     store = register(tmp_path)
     s, _, env = child_env(tmp_path)
