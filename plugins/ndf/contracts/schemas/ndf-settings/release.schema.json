@@ -181,7 +181,7 @@
           "type": "integer",
           "minimum": 1,
           "default": 3,
-          "description": "同じ種類の失敗（同じ工程・同じ理由の止まり）がこの回数続いたら、その種類で止まった Issue を流すのをやめ、原因の Issue を起票する（#5893）"
+          "description": "同じ種類の失敗（同じ工程・同じ理由の止まり）がこの回数続いたら、その種類で止まった Issue を流すのをやめる（起票はしない。#5893）。NDF のバージョンが変わると、流すのをやめた Issue を流し直す（#6292）"
         },
         "patch_interval_hours": {
           "type": "number",

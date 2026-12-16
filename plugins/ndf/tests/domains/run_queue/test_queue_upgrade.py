@@ -14,7 +14,7 @@ from ndf.core import places
 from ndf.domains.queue import cli as queue_cli
 from ndf.domains.queue import plan, shape
 from ndf.domains.queue import world as world_mod
-from ndf.domains.run import detach, flow, halt, record
+from ndf.domains.run import detach, flow, halt, record, upgrade
 
 from .test_queue_plan import MAIN, Fake, answer
 
@@ -57,7 +57,7 @@ def test_どの工程の止まりでも周を終え_起動し直した後に判�
 def test_前のバージョンが同じ失敗として数えた止まりを計画から外し_止めていた_Issue_を流す(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    other = {"kind": "check: 落ちた", "step": "check", "reason": "落ちた", "issues": [9], "cause": 901}
+    other = {"kind": "check: 落ちた", "step": "check", "reason": "落ちた", "issues": [9], "version": upgrade.OWN_VERSION}
     entry = {
         **shape.new_entry(),
         "last": {"commit": "c1", "at": record.now()},

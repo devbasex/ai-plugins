@@ -33,6 +33,8 @@ USAGE_LIMIT = claude.Failure.USAGE_LIMIT.value
 LOGIN_MISSING, INPUT_WAIT, RELAUNCH_LIMIT, CHECK_MISSING = "login_missing", "input_wait", "relaunch_limit", "check_missing"
 NDF_FAULT, FOREIGN_CHILD = "ndf_fault", "foreign_child"
 KINDS = (LOGIN_MISSING, USAGE_LIMIT, INPUT_WAIT, RELAUNCH_LIMIT, CHECK_MISSING, NDF_FAULT, FOREIGN_CHILD)
+# AI が差分を作らずに終わった止まりの理由。原因は Issue ごとに違う（本文が足りない・もう直っているなど）ので、`ndf queue` は同じ失敗として数えない（#6292）
+NO_CHANGE = "AI が何も変えなかった"
 # コードの誤りでだけ起きる例外の型。外の失敗（`OSError`・`ValueError`・GitHub・git の例外など）と、これらを継いだ別の型は入れない（#6075）
 CODE_ERRORS = (TypeError, AttributeError, NameError, UnboundLocalError, KeyError, IndexError, AssertionError, NotImplementedError)
 

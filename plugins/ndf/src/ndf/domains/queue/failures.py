@@ -7,6 +7,11 @@
 
 NDF の新しいバージョンのための止まりも失敗ではない。前のバージョンの `ndf queue` が同じ失敗として数えた分は計画から外す
 （`release_version_stops`。#5966）。
+
+流すのをやめた種類には、数えた NDF のバージョンを残す。NDF のバージョンが変われば直った見込みがあるので、人の操作無しで
+その種類を外し、止めていた Issue を待ち行列の先頭へ戻す（`release_older_repeated`。#6292）。
+AI が何も変えなかったなど、原因が Issue ごとに違う理由（`_PER_ISSUE`）は種類に束ねず、止まりとして判断へ渡すだけにする。
+流すのをやめた種類に後から加わった Issue も、判断へ渡す出来事にする（知らせは `notices` が Issue の並びごとに出す）。
 """
 
 from __future__ import annotations
@@ -16,20 +21,24 @@ import sys
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.domains.queue.shape import FAILURES, REPEATED, VERIFYING, held_here, repeated_issues
-from ndf.domains.run import halt
+from ndf.domains.run import halt, stops, upgrade
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
 
 # 前のバージョンの `ndf queue` が失敗として計画に残した、新しいバージョンのための止まりの理由（`flow.Relaunch` の文）
 _VERSION_STOP = re.compile(r"NDF の新しいバージョン \S+ がある（動いているのは ")
-# 実行ごとに変わる値（色の制御文字・日時・時刻・大きさ・所要時間）と、比べるときの置き換え。上から順に置き換える（#6245）
+# 原因が Issue ごとに違う止まりの理由。同じ失敗として数えない（#6292）
+_PER_ISSUE = (stops.NO_CHANGE,)
+# 実行ごとに変わる値（色の制御文字・日時・時刻・大きさ・所要時間・Issue ごとのパスの番号）と、比べるときの置き換え。上から順に置き換える（#6245・#6292）
 _VARYING = (
     (re.compile(r"\x1b\[[0-9;?]*[A-Za-z]"), ""),
     (re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?"), "<日時>"),
     (re.compile(r"\b\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:\s?[AaPp][Mm])?"), "<時刻>"),
     (re.compile(r"~?\d+(?:\.\d+)?\s?(?:bytes?|[KMGT]i?B|B)\b"), "<大きさ>"),
     (re.compile(r"\b\d+(?:\.\d+)?\s?(?:ns|µs|us|ms|s|m|h)\b"), "<所要時間>"),
+    (re.compile(r"\d+(?:\.\d+)?\s?(?:秒|分|時間)"), "<所要時間>"),
+    (re.compile(r"(?<=/)\d+\b"), "<番号>"),
 )
 
 
@@ -49,19 +58,23 @@ def _same_failure_key(step: Optional[str], reason: Optional[str]) -> str:
 
 def count_failure(world: World, main: str, entry: dict[str, Any], number: int, step: Optional[str], reason: Optional[str]) -> list[str]:
     """止まりを種類ごとに数え、`queue.same_failures` 回に達したらその種類を流すのをやめる。判断へ渡す出来事を返す。"""
+    if _steady(reason) in _PER_ISSUE:
+        return []
     kind = _same_failure_key(step, reason)
     repeated = entry[REPEATED]
     for item in repeated:
-        if item["kind"] == kind:  # 流すのをやめた種類: 止まった Issue を加えるだけ
+        if item["kind"] == kind:  # 流すのをやめた種類: 止まった Issue を加える
+            if number in item["issues"]:
+                return []
             item["issues"] = sorted({*item["issues"], number})
-            return []
+            return [f"同じ失敗（{kind}）で流すのをやめた種類に #{number} が加わった"]
     failures = entry[FAILURES]
     failures.setdefault(kind, []).append(number)
     limit = int(world.limits(main)["same_failures"])
     if len(failures[kind]) < limit:
         return []
     issues = sorted(set(failures.pop(kind)))
-    repeated.append({"kind": kind, "step": step, "reason": reason, "issues": issues})
+    repeated.append({"kind": kind, "step": step, "reason": reason, "issues": issues, "version": upgrade.OWN_VERSION})
     message = f"同じ失敗（{kind}）が {limit} 回続いた。{' '.join(f'#{n}' for n in issues)} を流すのをやめた"
     print(message, file=sys.stderr, flush=True)
     return [message]
@@ -76,6 +89,22 @@ def release_version_stops(entry: dict[str, Any]) -> None:
         return
     entry[REPEATED] = [r for r in entry[REPEATED] if not _VERSION_STOP.search(r["kind"])]
     entry["stuck"] = [s for s in entry["stuck"] if not _VERSION_STOP.search(str(s["reason"]))]
+    _requeue(entry, freed)
+
+
+def release_older_repeated(entry: dict[str, Any]) -> None:
+    """ほかの NDF のバージョンが数えた、流すのをやめた種類を外し、止めていた Issue を待ち行列の先頭へ戻す（#6292）。"""
+    older = [r for r in entry[REPEATED] if r.get("version") != upgrade.OWN_VERSION]  # 前の形の計画の種類はバージョンを持たない
+    if not older:
+        return
+    freed = {n for r in older for n in r["issues"]}
+    entry[REPEATED] = [r for r in entry[REPEATED] if r not in older]
+    entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in freed]
+    _requeue(entry, freed)
+
+
+def _requeue(entry: dict[str, Any], freed: set[int]) -> None:
+    """外した Issue `freed` のうち、計画がほかの所で持たないものを待ち行列の先頭へ戻す。"""
     held = {*held_here(entry), *repeated_issues(entry), *(v["issue"] for v in entry[VERIFYING])}
     entry["queue"] = [*sorted(freed - held), *entry["queue"]]
 

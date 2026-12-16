@@ -1,0 +1,78 @@
+"""`ndf queue` の同じ失敗の繰り返し（`repeated`）から戻す道・種類のキーの揺れ・束ねない理由・後から加わった Issue の知らせ（#6292）。"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+from ndf.domains.queue import failures, notices, observe, plan, scope, settle, shape
+from ndf.domains.run import record, stops, upgrade
+
+from .test_queue_plan import MAIN, Fake, answer
+
+
+@pytest.fixture(autouse=True)
+def _close() -> Any:
+    yield
+    record.stop_dbos()
+
+
+def _repeated(issues: list[int], version: Any) -> dict[str, Any]:
+    return {"kind": "check: 落ちた", "step": "check", "reason": "落ちた", "issues": issues, "version": version}
+
+
+def test_NDF_のバージョンが変わると_流すのをやめた_Issue_を人の操作無しに待ち行列の先頭へ戻す() -> None:
+    kept = {**_repeated([5], upgrade.OWN_VERSION), "kind": "review: 別", "reason": "別"}
+    stuck = [{"issue": n, "state": "stopped", "step": "check", "reason": "落ちた"} for n in (1, 2)]
+    entry = {**shape.new_entry(), "queue": [4], "stuck": stuck, "repeated": [_repeated([1, 2], "0.0.1"), kept]}
+    observe.observe_repo(Fake([]), MAIN, entry, None)
+    assert (entry["repeated"], entry["queue"], entry["stuck"]) == ([kept], [1, 2, 4], [])
+
+
+def test_判断が流すのをやめた_Issue_を待ち行列へ入れても流さず_理由を残す() -> None:
+    entry = {**shape.new_entry(), scope.AUTHORS: scope.ALL, "repeated": [_repeated([3], upgrade.OWN_VERSION)]}
+    errors = settle.settle_answer(Fake([]), MAIN, entry, {"answer": answer(queue=[3, 4])}, [])
+    assert entry["queue"] == [4]
+    assert [e for e in errors if e.startswith("#3 ")] != []
+
+
+def test_AI_が何も変えなかった止まりは_回数を超えても種類に束ねず_ほかの_Issue_を止めない(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1, 2, 3])] + [answer(queue=[1, 2, 3])] * 2, concurrency=2)
+    plan.turn(tmp_path, world, [MAIN])
+    world.states[1] = ("stopped", "pr", stops.NO_CHANGE)
+    world.states[2] = ("stopped", "pr", stops.NO_CHANGE)  # 回数は 2
+    entry = plan.turn(tmp_path, world)["repos"][MAIN]
+    assert (entry["failures"], entry["repeated"]) == ({}, [])
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (
+            "工程 build が 20 分進んでいない（上限 20 分。最後に変わった時刻 2026-12-16T01:00:00+00:00）",
+            "工程 build が 21 分進んでいない（上限 20 分。最後に変わった時刻 2026-12-16T02:30:00+00:00）",
+        ),
+        (
+            "GitError: worktree add に失敗した: /work/repo/.worktrees/run/6088",
+            "GitError: worktree add に失敗した: /work/repo/.worktrees/run/6089",
+        ),
+    ],
+    ids=["日本語の経過時間", "Issue ごとのパス"],
+)
+def test_経過時間と_Issue_ごとのパスだけが違う理由は同じ失敗と数える(tmp_path: Path, first: str, second: str) -> None:
+    world = Fake([answer(queue=[1, 2, 3])] + [answer(queue=[1, 2, 3])] * 2, concurrency=2)
+    plan.turn(tmp_path, world, [MAIN])
+    world.states[1] = ("stopped", "build", first)
+    world.states[2] = ("stopped", "build", second)  # 回数は 2
+    entry = plan.turn(tmp_path, world)["repos"][MAIN]
+    assert [r["issues"] for r in entry["repeated"]] == [[1, 2]]
+
+
+def test_流すのをやめた種類に後から加わった_Issue_も判断へ渡し_人へ知らせ直す() -> None:
+    entry = {**shape.new_entry(), "repeated": [_repeated([1, 2], upgrade.OWN_VERSION)]}
+    before = {key for key, *_rest in notices._repo_notices(MAIN, entry)}
+    assert failures.count_failure(Fake([]), MAIN, entry, 3, "check", "落ちた") != []
+    after = notices._repo_notices(MAIN, entry)
+    assert [(key in before, text) for key, *_m, text in after] == [(False, "同じ失敗（check: 落ちた）で #1 #2 #3 を流すのをやめた")]
+    assert failures.count_failure(Fake([]), MAIN, entry, 3, "check", "落ちた") == []  # 同じ Issue の 2 回目は出来事にしない

@@ -33,6 +33,7 @@ from ndf.domains.run import (
     regenerate,
     reviews,
     room,
+    stops,
     terms,
 )
 from ndf.domains.run import switch as mode_switch
@@ -203,7 +204,7 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         if done.returncode != 0:  # hook の出力を直す工程へ渡す。理由は毎回変わる出力を含めず、同じ失敗と数えられる形にする（#6245）
             raise Failed("commit の hook が断った", f"## git commit の hook\n{(done.stdout + done.stderr).strip()}")
     if git.run("rev-list", "--count", f"{data['remote']}/{data['base']}..HEAD").strip() == "0":
-        raise Failed("AI が何も変えなかった")
+        raise Failed(stops.NO_CHANGE)
     while not prior.push(job, git):  # リモートの続きをマージした。合わせた結果は PR の CI が確かめる
         pass
     note = f"Docs: {pr_text.docs_line(data['docs'])}\n\n" if data.get("docs_asked") else ""

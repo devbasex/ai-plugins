@@ -219,7 +219,7 @@ def test_人への知らせは_リポジトリごとに質問_承認待ち_バ�
         (f"{MAIN}|approval|12", MAIN, "approval", "#12", "#12: 承認するか"),
         (f"{MAIN}|release|minor", MAIN, "approval", "minor", "出すか"),
         (
-            f"{MAIN}|repeated|check: 落ちた",
+            f"{MAIN}|repeated|check: 落ちた|#8 #9",
             MAIN,
             "failure",
             "#8",

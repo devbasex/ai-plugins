@@ -257,7 +257,11 @@ def settle_answer(
     errors += [f"#{n} は子の Issue を持ち、ndf run では終えられないので流さない" for n in answer["queue"] if n in parents]
     waiting = waiting_issues(entry)
     errors += [f"#{n} は本文の着手の条件が揃うのを待つので流さない" for n in answer["queue"] if n in waiting]
-    never = running | closed | asked | verifying | repeated_issues(entry) | approving | outside | parents | waiting
+    repeated = repeated_issues(entry)
+    errors += [
+        f"#{n} は同じ失敗の繰り返しで流すのをやめたので、NDF のバージョンが変わるまで流さない" for n in answer["queue"] if n in repeated
+    ]
+    never = running | closed | asked | verifying | repeated | approving | outside | parents | waiting
     kept = never | blocked
     ordered = dict.fromkeys([*answer["queue"], *_queued_before(entry, answer)])
     queue = _merge_all(world, main, entry, answer, [n for n in ordered if n not in kept], errors)
