@@ -385,6 +385,32 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "theme check",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "theme.md かその上のディレクトリ（下の theme.md をすべて読む）",
+          "x-ndf-positional": true
+        }
+      },
+      "required": [
+        "subcommand",
+        "paths"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "usage report",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },

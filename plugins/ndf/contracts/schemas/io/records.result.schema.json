@@ -203,7 +203,7 @@
           },
           "status": {
             "type": ["string", "null"],
-            "description": "引継ぎ文書の頭書きの状態（handoff list。頭書きに無ければ null）"
+            "description": "引継ぎ文書（handoff list）かテーマの文書（theme check）の頭書きの状態（頭書きに無ければ null）"
           },
           "purpose": {
             "type": ["string", "null"],
@@ -291,6 +291,48 @@
           "root": {
             "type": "string",
             "description": "行を見つけた作業場所（issues check）"
+          },
+          "theme_id": {
+            "type": ["string", "null"],
+            "description": "テーマの文書の頭書きの ID（theme check。無ければ null）"
+          },
+          "title": {
+            "type": ["string", "null"],
+            "description": "テーマの名前。最初の H1（theme check。無ければ null）"
+          },
+          "sections": {
+            "type": "object",
+            "additionalProperties": {"type": "string"},
+            "description": "テーマの文書のセクションの id（contracts/domains/theme.json の行）→ 本文（theme check）"
+          },
+          "missing_parts": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "テーマの文書に欠けた部品の id（theme.json の行。頭書きのキー・名前・セクション）（theme check）"
+          },
+          "unknown_sections": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["heading", "text"],
+              "properties": {"heading": {"type": "string"}, "text": {"type": "string"}}
+            },
+            "description": "theme.json の見出しの対応表に無い H2 の見出しと本文（theme check）"
+          },
+          "invalid_fields": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["field", "value", "allowed"],
+              "properties": {"field": {"type": "string"}, "value": {"type": "string"}, "allowed": {"type": "array", "items": {"type": "string"}}}
+            },
+            "description": "theme.json の取りうる値に無い頭書きの値（theme check）"
+          },
+          "duplicate_of": {
+            "type": "string",
+            "description": "同じ ID を先に持つテーマの文書のパス。パスの順で後のものにだけ置く（theme check）"
           }
         }
       }
