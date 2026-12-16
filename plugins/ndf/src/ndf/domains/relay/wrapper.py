@@ -22,6 +22,7 @@ import errno
 import functools
 import os
 import select
+import shutil
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -371,7 +372,7 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
             return ended
         # 引継ぎを頼む直前に止まった打ち直しは、止まる前と同じアカウントで起動できたときだけ引継ぎを頼む（#5250 の決定 6）
         handover = self.s.handover
-        text = switch_decide.HANDOVER_PROMPT if handover else prompt
+        text = self._handover_prompt() if handover else prompt
         ended = self._start(Launch(1, first, self._initial(at), text, self.s.first_resume, handover_to=handover), (launch, env))
         if ended is None and handover:
             sec = self._current()
@@ -620,7 +621,12 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
         if stopped != "stopped":
             return self._not_stopped(stopped, sec)
         choice = Choice(launch_target.named(sec.account), fixed=True)  # 同じ会話を別の認証で続けない
-        return self._relaunch(step, sec, choice, "cut", handover_asked=True)
+        return self._relaunch(step._replace(prompt=self._handover_prompt()), sec, choice, "cut", handover_asked=True)
+
+    def _handover_prompt(self) -> str:
+        """引継ぎを頼む 1 行。子へ渡す環境の PATH に `nd-doc` があれば、共有文書の URL と直し残しも頼む（#6332）。"""
+        path = self.s.environ.get("PATH")
+        return switch_decide.handover_prompt(bool(path) and shutil.which(switch_decide.SHARED_DOC_COMMAND, path=path) is not None)
 
     def _relaunch(self, step: switch_decide.Step, sec: Section, choice: Choice, reason: str, handover_asked: bool) -> Optional[Ended]:
         """子を止めた後に同じ会話を起動し直す。起動できたら、続きのセグメントに引継ぎを頼んだかを書く。"""

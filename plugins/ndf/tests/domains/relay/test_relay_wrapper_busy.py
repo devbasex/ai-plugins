@@ -8,7 +8,7 @@ from __future__ import annotations
 import pytest
 from ndf.domains.relay import accounts, registry, signals, switch_decide
 from ndf.domains.relay.account_decide import Pick
-from relay_children import FakeChild, register, rows_of
+from relay_children import FakeChild, make_settings, register, rows_of
 
 FULL = 800_000
 GUARD = Pick("switch", "work2", "閾値を越えた。work2 へ替える")
@@ -233,3 +233,21 @@ def test_9_12_the_wait_before_the_guard_does_not_remain_once_the_child_moves(gua
     p.look()
     p.look()
     assert p.state() == ("running", switch_decide.GUARD_POINT) and written == ["running"]
+
+
+@pytest.mark.parametrize("with_nd_doc", [True, False], ids=["nd-doc", "no-nd-doc"])
+def test_6332_the_handover_asks_for_shared_documents_only_when_nd_doc_is_on_the_path(tmp_path, patrol, with_nd_doc):
+    # #6332: 子へ渡す環境の PATH に nd-doc があれば共有文書も頼み、無ければ今と同じ文で頼む
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    if with_nd_doc:
+        tool = bin_dir / "nd-doc"
+        tool.write_text("#!/bin/sh\n", encoding="utf-8")
+        tool.chmod(0o755)
+    base = make_settings(tmp_path / "base").environ
+    p = patrol(environ={**base, "PATH": str(bin_dir)})
+    p.busy(1, "start")
+    p.busy(0)
+    over(p)
+    assert p.look().kind == "handover"
+    assert p.spawn.calls[1][0][-1] == switch_decide.handover_prompt(with_nd_doc)

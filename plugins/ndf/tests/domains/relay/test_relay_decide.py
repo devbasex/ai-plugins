@@ -733,3 +733,11 @@ def test_decide_result_carries_only_the_public_fields(monkeypatch, capsys, last_
     assert cli.main(["decide"]) == 0
     (item,) = last_result(capsys.readouterr().out)["items"]
     assert set(item) == {"kind", "reason", "prompt", "account"}
+
+
+def test_6332_handover_prompt_asks_for_the_shared_documents_only_where_nd_doc_exists():
+    # #6332: nd-doc のある会話では、共有文書の URL と直し残しを書くよう頼み、文書の確かめ方は変えない。無ければ今の文のまま
+    assert switch_decide.handover_prompt(False) == switch_decide.HANDOVER_PROMPT
+    shared = switch_decide.handover_prompt(True)
+    assert "nd-doc" in shared and "URL" in shared and "まだ直す所" in shared and "「共有文書」" in shared
+    assert shared.endswith(switch_decide.HANDOVER_PROMPT[-60:]) and "handoff check" in shared

@@ -16,17 +16,31 @@ from ndf.domains.relay.signals import Background
 
 # 文脈の量が上限を超えたときに中継が子へ送る 1 行（#2595。hook の外でも判定の機会を作る）。引継ぎ文書は会話が持つものだけを書き、
 # run・supervisor の状態は写さず読むコマンドを書く（#6136）
-HANDOVER_PROMPT = (
+_HANDOVER_WRITE = (
     "文脈の量が運用上限を超えたので、ラッパーが子を止めて起動し直した。この会話の引継ぎ文書（会話ごとに 1 本。"
     f"メインディレクトリの {identity.FIXED_WORDS['ndf_settings_dir']}/handoff の下）を絶対パスで書き継ぐ。"
     "頭書きに目的・中継の wrapper・最後に書いた時刻・状態・関係する Issue を書き、"
     "本文には利用者の指示と決定の経緯・次の段取り・会話の中の約束・運用の知見だけを書く。"
     "run・supervisor の状態（流している Issue・バージョン・費用など）は写さず、ndf supervisor --status・ndf run --status で読むことと、"
     "張り直す ndf supervisor --wait --after <番号> の行を書く。"
+)
+_HANDOVER_CHECK = (
     "ndf records --cwd <メインディレクトリの絶対パス> handoff check <文書の絶対パス> で確かめ、"
     "保存と検査が通ったときだけ次のセグメントのブロック（ndf-next）を出してセグメントを終える。"
     "通らなければブロックを出さずに理由を伝える"
 )
+HANDOVER_PROMPT = _HANDOVER_WRITE + _HANDOVER_CHECK
+# nd-factory の会話のコンテナに置かれる、共有文書（AI が作った文書を URL で渡して直し続ける）を出すコマンド（#6332）。
+# 次の会話が URL と直し残しを知らないと、利用者が URL を貼り直すことになる。artifact には関与しない（#6290）
+SHARED_DOC_COMMAND = "nd-doc"
+SHARED_DOC_NOTE = f"{SHARED_DOC_COMMAND} で共有文書を出していれば、文書ごとに URL とまだ直す所を「共有文書」のセクションに書く。"
+
+
+def handover_prompt(shared_docs: bool) -> str:
+    """引継ぎを頼む 1 行。`shared_docs` が真（会話の環境に `nd-doc` がある）なら共有文書の URL と直し残しも頼む（#6332）。"""
+    return _HANDOVER_WRITE + SHARED_DOC_NOTE + _HANDOVER_CHECK if shared_docs else HANDOVER_PROMPT
+
+
 # 上限で替えた先のアカウントで再開するときに送る 1 行（#3337）
 RESUME_PROMPT = "利用上限でアカウントを替えた。中断したところから続ける"
 # 見回りで閾値を越えて替えた先のアカウントで再開するときに送る 1 行（#3864 の決定 11）
