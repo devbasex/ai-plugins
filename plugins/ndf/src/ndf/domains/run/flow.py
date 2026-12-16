@@ -225,6 +225,12 @@ def restart_review(data: Mapping[str, Any]) -> dict[str, Any]:
     return {"review_done": False, "review_start": data["reviews"]}
 
 
+def approved(data: Mapping[str, Any]) -> bool:
+    """最後の回答が承認か。却下の後の作り直しは承認の前に戻っているので偽（#6350）。"""
+    given = data.get("approvals")
+    return bool(given) and bool(given[-1]["approved"])
+
+
 def takes_answer(job: Job) -> bool:
     """`--approve`・`--reject` の回答で進む承認を待っているか。GitHub の上の承認かマージを待つ Issue は、回答では進まない（#6011）。"""
     return job.data.get("status") == WAITING and on_github.KEY not in job.data["approval"]

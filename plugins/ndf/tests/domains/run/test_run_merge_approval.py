@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
 from strategy_fixture import section
 
-from ndf.domains.run import flow, steps
+from ndf.domains.run import flow, gate, steps
 from ndf.domains.run.outside import Behind
 
 from .conftest import git
@@ -59,25 +60,59 @@ def test_承認の後に作業ブランチへコミットが足されるとマ�
     assert (data["status"], data["step"]) == ("waiting", "approve_merge")
     assert "merge" not in outside.calls
     assert data["approval"]["head"] != shown and "承認した" in data["approval"]["reask"]
+    assert "+承認の外" in data["approval"]["reask"]  # 承認した差分から変わった所だけを見せる（#6350）
     data = approved_at(repo, outside, "approve_merge")  # 新しい先頭を承認すれば、その先頭でマージする
     assert (data["status"], outside.heads) == ("done", [data["merge_approved_head"]])
 
 
-def test_マージ先をマージして先頭が進めば_マージせずに承認へ戻る(repo: Path, tmp_path: Path) -> None:
-    outside = _light(repo, "early")
-    outside.merge_errors = [Behind("遅れている")]
-    run_with_mode(repo, outside)
-    other = tmp_path / "other"  # 承認を待つ間に、マージ先が進む
-    git(tmp_path, "clone", str(tmp_path / "origin.git"), str(other))
-    (other / "c.txt").write_text("別の変更\n")
+def _push_base(tmp_path: Path, name: str, text: str) -> None:
+    """承認を待つ間に、マージ先が進む。"""
+    other = tmp_path / "other"
+    if not other.exists():
+        git(tmp_path, "clone", str(tmp_path / "origin.git"), str(other))
+    (other / name).write_text(text)
     git(other, "add", "-A")
     git(other, "commit", "-m", "別の変更")
     git(other, "push")
+
+
+def test_マージ先をマージして先頭が進んでも_変えた中身が同じなら承認を引き継いでマージする(repo: Path, tmp_path: Path) -> None:
+    outside = _light(repo, "early")
+    outside.merge_errors = [Behind("遅れている")]
+    shown = run_with_mode(repo, outside)["approval"]["head"]
+    _push_base(tmp_path, "c.txt", "別の変更\n")
     data = approved_at(repo, outside, "approve_merge")
-    assert (data["status"], data["step"]) == ("waiting", "approve_merge")
-    assert outside.calls.count("merge") == 1 and "作業ブランチの先頭が" in data["approval"]["reask"]
-    data = approved_at(repo, outside, "approve_merge")
-    assert (data["status"], outside.heads[-1]) == ("done", data["merge_approved_head"])
+    assert data["status"] == "done" and len(data["approvals"]) == 1  # 聞き直さない（#6350）
+    assert outside.calls.count("merge") == 2 and outside.heads[-1] == data["merge_approved_head"] != shown
+
+
+def test_マージ先との衝突を解いた後も_変えた行が同じなら承認を引き継ぎ_違えば違う所だけを見せて聞き直す(repo: Path, tmp_path: Path) -> None:
+    """承認の後にマージ先と衝突し、解いたコミットを足した。比べるのは承認した差分と今の差分の、足した・消した行（#6350）。"""
+    (repo / "a.txt").write_text("0\n1\n")
+    git(repo, "commit", "-am", "2 行にする")
+    git(repo, "push")
+    git(repo, "switch", "-c", "work")
+    (repo / "a.txt").write_text("0\n承認した行\n")
+    git(repo, "commit", "-am", "承認する変更")
+    approved = git(repo, "rev-parse", "HEAD").strip()
+    _push_base(tmp_path, "a.txt", "マージ先の行\n1\n")  # 隣の行を変え、マージで衝突させる
+    git(repo, "fetch")
+    assert subprocess.run(["git", "merge", "origin/main"], cwd=repo, capture_output=True).returncode != 0
+    (repo / "a.txt").write_text("マージ先の行\n承認した行\n")
+    git(repo, "commit", "-am", "衝突を解く")
+    job = flow.Job.open(7, repo / ".ndf/run", repo, Fake(repo))
+    job.data.update(worktree=str(repo), remote="origin", base="main", merge_approved_head=approved)
+    head = git(repo, "rev-parse", "HEAD").strip()
+    gate.hold_to_approved(job, head)
+    assert job.data["merge_approved_head"] == head
+    (repo / "a.txt").write_text("マージ先の行\n解くときに変えた行\n")
+    git(repo, "commit", "-am", "承認の後に中身を変える")
+    moved = git(repo, "rev-parse", "HEAD").strip()
+    with pytest.raises(flow.Unapproved):
+        gate.hold_to_approved(job, moved)
+    assert job.data["merge_approved_head"] is None
+    assert "-+承認した行" in job.data["reask"] and "++解くときに変えた行" in job.data["reask"]  # 先頭の記号は承認した差分か今の差分か
+    assert "マージ先の行" not in job.data["reask"]  # 同じ所は見せない
 
 
 @pytest.mark.parametrize("phase", [None, "prod"])
