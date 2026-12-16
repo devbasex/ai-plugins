@@ -71,29 +71,81 @@ Host <リモートのホスト>
 
 **エディタのポート転送では代わりにならない。** あれはコンテナのポートを PC へ見せる向きで、PC のポートをコンテナへ届ける向きを持たない。
 
+エディタを使わず、利用者が PC のターミナルで転送だけを張っていてもよい。`ssh -N -R 9222:127.0.0.1:9222 <ホスト>` は上の `RemoteForward` と同じ働きをする。**転送は、この ssh が動いている間だけ効く。** 利用者が転送を張っていると伝えたら、そのコマンドの `<ホスト>` が 3 で中継を立てるホストである。
+
 ## 3. 経路 B だけ: ホストに中継を立てる
 
-sshd の既定（`GatewayPorts no`）では、転送はホストの `127.0.0.1` にしか開かない。ブリッジネットワークのコンテナからは届かないので、ホストのネットワークで動く中継を 1 つ立てる。docker のソケットが使えるときは次で足りる。
+sshd の既定（`GatewayPorts no`）では、転送はホストの `127.0.0.1` にしか開かない。ブリッジネットワークのコンテナからは届かないので、ホストのネットワークで動く中継を 1 つ立てる。
+
+### 中継をどこから立てるか
+
+中継は**ホストの Docker** に立てる。まずコンテナの中の `docker` がホストのものかを見る。
 
 ```bash
-# コンテナが属するネットワークのゲートウェイ（ホスト側の口）
-GW=$(docker network inspect "$(docker inspect "$(hostname)" --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{end}}')" --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}')
+docker inspect "$(hostname)" >/dev/null 2>&1 && echo "ホストの Docker（このコンテナが見える）" || echo "ホストの Docker ではない（DinD かソケットが無い）"
+```
+
+| 結果 | 中継を立てる場所 |
+| --- | --- |
+| このコンテナが見える | コンテナの中から、下の「コンテナの中から立てる」を実行する |
+| 見えない（nd-factory のセッションのコンテナのように、DinD の Docker を持つ・ソケットが無い） | コンテナの中の `docker run --network host` は、ホストではなく DinD の中に中継を作るので使わない。**ホストへ SSH できる場所**（利用者の PC、同じホストへ SSH できる別の開発コンテナ）から、下の「ホストへ SSH して立てる」を実行する。どこからも SSH できなければ、そのコマンドをホストの管理者に渡す |
+
+コンテナの中で、ホスト側の口（既定ゲートウェイ）とこのコンテナの名前・IP を取っておく。どちらの立て方でも使う。
+
+```bash
+while read -r iface dest gw _; do if [ "$dest" = 00000000 ]; then
+  printf 'GW=%d.%d.%d.%d\n' "0x${gw:6:2}" "0x${gw:4:2}" "0x${gw:2:2}" "0x${gw:0:2}"; fi; done < /proc/net/route
+hostname; hostname -i
+```
+
+### コンテナの中から立てる（ホストの Docker が使えるとき）
+
+```bash
+# コンテナが属するネットワークの名前とゲートウェイ（ホスト側の口）
+NET=$(docker inspect "$(hostname)" --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' | awk '{print $1}')
+GW=$(docker network inspect "$NET" --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}')
 # 接続を許すのはこのコンテナの IP だけ（同じネットワークの別のコンテナから届かせない）
 SELF_IP=$(docker inspect "$(hostname)" --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')
-[ -n "$GW" ] && [ -n "$SELF_IP" ] || { echo "ゲートウェイかこのコンテナの IP を引けません" >&2; exit 1; }
-docker run -d --name cdp-relay --restart unless-stopped --network host alpine/socat \
+[ -n "$NET" ] && [ -n "$GW" ] && [ -n "$SELF_IP" ] || { echo "ネットワークかゲートウェイかこのコンテナの IP を引けません" >&2; exit 1; }
+docker run -d --name "cdp-relay-$NET" --restart unless-stopped --network host alpine/socat \
   TCP-LISTEN:9222,bind="$GW",range="$SELF_IP/32",fork,reuseaddr TCP:127.0.0.1:9222
 ```
 
+### ホストへ SSH して立てる（DinD など、ホストの Docker が使えないとき）
+
+ホストの側で、コンテナの名前（`hostname` の値）から対象のコンテナを探し、同じ中継を立てる。DinD の Docker を動かす側のコンテナ（nd-factory の `…-docker`）は、ネットワークを共有するので hostname も同じになる。`NetworkMode` が `container:` のものは除く。
+
+```bash
+ssh <ホスト> 'set -e
+H=<コンテナの中の hostname の値>
+C=$(docker ps -q | xargs docker inspect --format "{{.Name}} {{.Config.Hostname}} {{.HostConfig.NetworkMode}}" \
+  | awk -v h="$H" "\$2==h && \$3 !~ /^container:/ {sub(\"/\",\"\",\$1); print \$1}")
+NET=$(docker inspect "$C" --format "{{range \$k,\$v := .NetworkSettings.Networks}}{{\$k}} {{end}}" | awk "{print \$1}")
+GW=$(docker network inspect "$NET" --format "{{range .IPAM.Config}}{{.Gateway}}{{end}}")
+IP=$(docker inspect "$C" --format "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}")
+[ -n "$C" ] && [ -n "$GW" ] && [ -n "$IP" ] || { echo "コンテナかゲートウェイか IP を引けません" >&2; exit 1; }
+echo "C=$C NET=$NET GW=$GW IP=$IP"
+docker run -d --name "cdp-relay-$NET" --restart unless-stopped --network host alpine/socat \
+  TCP-LISTEN:9222,bind="$GW",range="$IP/32",fork,reuseaddr TCP:127.0.0.1:9222'
+```
+
+`GW` はコンテナの中で取った既定ゲートウェイと一致するはずである。違えば、別のコンテナを見ているので止める。DinD の中で動くコンテナからの接続は、外側のコンテナの IP から届くので、`range` は外側のコンテナの IP でよい。
+
+### 中継の決まり
+
 - `bind` はブリッジのゲートウェイに限る。`0.0.0.0` にしない（VM の外へ 9222 が開く）
 - **`range` で接続元をこのコンテナの IP に限る。** ゲートウェイへの `bind` だけでは、同じネットワークの別のコンテナからも認証なしで届き、ログイン済みの Chrome の操作や Cookie の取得を許してしまう。`range` を外さない
-- docker のソケットが使えないときは、ホストで同じ socat（`range` を付けたもの）を動かしてもらうか、sshd に `GatewayPorts clientspecified` を足して `RemoteForward <ゲートウェイ>:9222 127.0.0.1:9222` にしたうえで、ホストのファイアウォールで 9222 への接続元をこのコンテナの IP に限ってもらう。どちらもホストの管理者に頼む
-- 中継は複数のコンテナで共有しない。既に `cdp-relay` があれば（`docker ps -a --filter name=cdp-relay`）、許している接続元を `docker inspect cdp-relay --format '{{join .Args " "}}'` の `range=` で確かめ、このコンテナの IP でなければ使わずに止めて報告する（別のコンテナのための中継を消さない）。コンテナを作り直して IP が変わったときも同じで、中継を作り直すかは利用者に確かめる（`ndf-ask:human-action`）
+- **中継の名前はネットワークごとに分ける**（`cdp-relay-<ネットワーク名>`）。ブリッジのゲートウェイはネットワークごとに違うので、ネットワークの違う中継は同じホストに並べて立てられる。立てる前に `docker ps -a --filter name=cdp-relay --format '{{.Names}}'` で既存の中継を見て、`docker inspect <名前> --format '{{join .Args " "}}'` で `bind=` と `range=` を確かめる
+  - 別のネットワーク（`bind=` が別のゲートウェイ）のための中継: 触らずに、このネットワークの中継を新しく立てる
+  - 同じゲートウェイで、`range=` にこのコンテナの IP が入っている: そのまま使う
+  - 同じゲートウェイで、`range=` にこのコンテナの IP が入っていない: 同じ口では待ち受けられない。使わずに止めて報告する（別のコンテナのための中継を消さない）
+- 中継は複数のコンテナで共有しない。コンテナを作り直して IP が変わったとき（nd-factory のセッションが替わったときなど）は、中継を作り直すかを利用者に確かめる（`ndf-ask:human-action`）
+- ホストに SSH できる場所がどこにも無ければ、ホストで上の socat（`range` を付けたもの）を動かしてもらうか、sshd に `GatewayPorts clientspecified` を足して `RemoteForward <ゲートウェイ>:9222 127.0.0.1:9222` にしたうえで、ホストのファイアウォールで 9222 への接続元をこのコンテナの IP に限ってもらう。どちらもホストの管理者に頼む
 
 ## 4. つながったか確かめる
 
 ```bash
-CDP_HOST=host.docker.internal   # 経路 B なら上の $GW、経路 C なら 127.0.0.1
+CDP_HOST=host.docker.internal   # 経路 B なら 3 の GW（コンテナの既定ゲートウェイ）、経路 C なら 127.0.0.1
 CDP_PORT=9222                   # 経路 C なら転送の空きポート
 curl -s -m 5 "http://$CDP_HOST:$CDP_PORT/json/version" -H 'Host: localhost:9222'
 ```
@@ -103,7 +155,7 @@ curl -s -m 5 "http://$CDP_HOST:$CDP_PORT/json/version" -H 'Host: localhost:9222'
 | 応答 | 意味 |
 | --- | --- |
 | `Browser` を含む JSON | つながった |
-| 空の応答・`socket hang up` | 経路 B で、中継は生きているが、その先（SSH の転送か Chrome）が無い。接続の張り直しと Chrome の起動を利用者に確かめてもらう（`ndf-ask:human-action`） |
+| 空の応答・`socket hang up` | 経路 B で、中継は生きているが、その先（SSH の転送か Chrome）が無い。接続の張り直し（`ssh -N -R` なら、その ssh が動いているか）と Chrome の起動を利用者に確かめてもらう（`ndf-ask:human-action`） |
 | 接続できない・名前が引けない | 経路の判定が違う。1 へ戻る |
 
 ## 5. 操作する（Playwright）
