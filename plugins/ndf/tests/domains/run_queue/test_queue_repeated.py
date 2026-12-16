@@ -30,6 +30,14 @@ def test_NDF_のバージョンが変わると_流すのをやめた_Issue_を�
     assert (entry["repeated"], entry["queue"], entry["stuck"]) == ([kept], [1, 2, 4], [])
 
 
+def test_NDF_のバージョンが変わって戻すとき_閉じた_Issue_は待ち行列に入らない() -> None:
+    world = Fake([])
+    world.closed.add(1)  # 流すのをやめた #1 は GitHub で閉じ、#2 は開いている
+    entry = {**shape.new_entry(), "queue": [4], "repeated": [_repeated([1, 2], "0.0.1")]}
+    observe.observe_repo(world, MAIN, entry, None)
+    assert (entry["repeated"], entry["queue"]) == ([], [2, 4])
+
+
 def test_判断が流すのをやめた_Issue_を待ち行列へ入れても流さず_理由を残す() -> None:
     entry = {**shape.new_entry(), scope.AUTHORS: scope.ALL, "repeated": [_repeated([3], upgrade.OWN_VERSION)]}
     errors = settle.settle_answer(Fake([]), MAIN, entry, {"answer": answer(queue=[3, 4])}, [])
