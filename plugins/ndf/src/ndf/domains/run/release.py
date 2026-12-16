@@ -83,8 +83,14 @@ class _Run:
     held: Optional[lock.Held]
 
     def keep_lock(self) -> None:
-        """版上げのロックの期限を延ばす。別のマシンに取り直されていれば、続けずに止まる。"""
-        if self.held is not None and not self.held.keep():
+        """版上げのロックの期限を延ばす。別のマシンに取り直されていれば、延ばせなければ、続けずに止まる。"""
+        if self.held is None:
+            return
+        try:
+            kept = self.held.keep()
+        except (lock.LockError, git.GitError) as exc:
+            raise ReleaseError(f"版上げのロックを延ばせないので進めない: {exc}") from exc
+        if not kept:
             raise ReleaseError("版上げのロックを別のマシンが取り直した（期限が切れていた）。そのマシンが続きを進める")
 
     @property
@@ -271,7 +277,10 @@ def _hold_for_approval(run: _Run, version: str, pull: github.Pull, approve: bool
 
     ブランチが別の設定は承認の設定（`approval`）を必ず持つので、フェーズを見ない（`Strategy.production_approval`。#6065）。
     人がマージする設定では、マージが承認を兼ねるので、ここでは止めない（`_land_pull` が待つ）。"""
-    project = destination.project_at(run.git.workdir(), run.tip)
+    try:
+        project = destination.project_at(run.git.workdir(), run.tip)
+    except destination.Failed as exc:  # 読めない設定を「承認なし」と取り違えない
+        raise ReleaseError(str(exc)) from exc
     if run.strategy.merge_actor == "human" or not destination.production_guarded(project):
         return
     if run.strategy.approval_via == "review":

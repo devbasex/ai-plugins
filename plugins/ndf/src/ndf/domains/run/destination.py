@@ -12,7 +12,7 @@ import threading
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf.adapters.git import Git
+from ndf.adapters.git import Git, GitError
 from ndf.core import branch_strategy, places
 from ndf.domains.run.flow import Job
 from ndf.domains.run.outside import Failed
@@ -55,13 +55,28 @@ def ref(job: Job) -> str:
 
 
 def project_at(main: Path, at: str) -> dict[str, Any]:
-    """ref `at` の `.ndf/project.json` の中身。無ければ空。"""
-    done = Git(main).attempt("show", f"{at}:{branch_strategy.PROJECT}")
-    return json.loads(done.stdout) if done.returncode == 0 else {}
+    """ref `at` の `.ndf/project.json` の中身。ref のコミットにファイルが無いときだけ空。
+
+    有るのに読めない（ref が無い・部分クローンで中身を取れない・JSON でない）ときは、既定（NDF がマージする・承認を問わない）へ倒さず `Failed`。"""
+    git = Git(main)
+    try:
+        commit = git.commit_or_none(at)
+        if commit is None:
+            raise Failed(f"`{at}` が無いので {branch_strategy.PROJECT} を読めない。取得してから実行する")
+        if not git.tree_entries(commit, branch_strategy.PROJECT):
+            return {}
+        found = json.loads(git.run("show", f"{commit}:{branch_strategy.PROJECT}"))
+    except GitError as exc:
+        raise Failed(f"`{at}` の {branch_strategy.PROJECT} を読めない（{exc}）") from exc
+    except ValueError as exc:
+        raise Failed(f"`{at}` の {branch_strategy.PROJECT} が JSON でない: {exc}") from exc
+    if not isinstance(found, dict):
+        raise Failed(f"`{at}` の {branch_strategy.PROJECT} の最上位が JSON の object でない")
+    return found
 
 
 def project(job: Job) -> dict[str, Any]:
-    """宛て先のブランチの `.ndf/project.json` の中身。無ければ空。"""
+    """宛て先のブランチの `.ndf/project.json` の中身。無ければ空、有るのに読めなければ `Failed`。"""
     return project_at(job.main, ref(job))
 
 

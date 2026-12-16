@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from strategy_fixture import section
 
 from ndf.domains.run import destination, flow
@@ -39,3 +40,16 @@ def test_ブランチ戦略の設定があれば宛て先のブランチの設�
         ["qa/epsilon"],
         "merge",
     )
+
+
+def test_宛て先の設定は無いときだけ空に倒れ_有るのに読めなければ止まる(repo: Path) -> None:
+    assert destination.project_at(repo, "origin/main")["test"]["suites"][0]["name"] == "l"
+    with pytest.raises(destination.Failed, match="読めない"):  # ref が無い
+        destination.project_at(repo, "origin/無い")
+    (repo / ".ndf/project.json").write_text("{壊れた")
+    git(repo, "commit", "-qam", "壊れた設定")
+    with pytest.raises(destination.Failed, match="JSON でない"):
+        destination.project_at(repo, "HEAD")
+    git(repo, "rm", "-q", ".ndf/project.json")
+    git(repo, "commit", "-qm", "設定を消す")
+    assert destination.project_at(repo, "HEAD") == {}

@@ -243,7 +243,11 @@ class World:
         except Failed as exc:  # 壊れた設定でも判断は止めず、既定ブランチで読んで理由を添える
             error, base = str(exc), self._base(main).branch
         repo_git.fetch_branch_or_raise(remote, base)
-        rules = judge_materials.repo_rules(destination.project_at(Path(main), f"{remote}/{base}"), base)
+        try:
+            project = destination.project_at(Path(main), f"{remote}/{base}")
+        except Failed as exc:  # 有るのに読めない設定は既定に倒さず、問う側に倒して理由を添える
+            error, project = str(exc), {}
+        rules = judge_materials.repo_rules(project, base)
         if error is None:
             return rules
         # 宛て先が分からなければ問う側に倒す（#6065）

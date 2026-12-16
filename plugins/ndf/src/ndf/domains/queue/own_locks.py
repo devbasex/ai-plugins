@@ -32,7 +32,7 @@ def tend_locks(
                 _drop_lock(repo_git, hub, remote, held)
             elif held.turn is not None:
                 lock.clear_turn(repo_git, remote, held)
-        except git.GitError as exc:
+        except (git.GitError, lock.LockError) as exc:
             print(f"#{number} のロックを延ばせない・外せない: {exc}", file=sys.stderr, flush=True)
 
 

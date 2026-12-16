@@ -210,6 +210,20 @@ def test_メインディレクトリの設定が壊れていれば_初期開発�
     assert rules["approval"]["production"] is True and "壊れている" in rules["error"]
 
 
+def test_宛て先の設定が有るのに読めなければ_既定に倒さず本番へ入れる前に問う(
+    repo: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    main, _first, _head = repo
+    world, _hub = _world(monkeypatch)
+
+    def unreadable(main: Path, at: str) -> dict:
+        raise world_mod.Failed(f"`{at}` の .ndf/project.json を読めない")
+
+    monkeypatch.setattr(world_mod.destination, "project_at", unreadable)
+    rules = world.rules(str(main))
+    assert rules["approval"]["production"] is True and "読めない" in rules["error"]
+
+
 def test_閉じた_Issue_だけを開き直す(monkeypatch: pytest.MonkeyPatch) -> None:
     world, hub = _world(monkeypatch)
     sent: list[Any] = []
