@@ -8,6 +8,8 @@
 バージョンごとの集計は、Issue の最後の工程を行った NDF のバージョン（記録の `times` の `version`。無い前の記録は None）で Issue を分けて足す。
 JSON のファイルに記録していた前の形の記録（`<保存先>/<番号>.json`）も、耐久ワークフローの記録の無い Issue なら読む。
 止まりから再開までの時間（#6068）は、記録の `resumes` から 1 回ごとに出す。再開していない止まりと承認待ちは数えない。
+週ごとの集計（#6304）は、Issue をマージした週（マージまで通っていなければ最後に終わった工程の週。ISO 8601 の週、UTC）で分けて足し、
+着手からマージまでの中央値・費用の中央値・手戻り率を、記録のある前の週と比べた差を添える。AI を使わない。
 手戻り率は、マージした Issue のうち、PR の本文（記録の `summary`）に原因の PR を `Caused-by: #<番号>` の行で書いたものの割合（#5801）。書かれていなければ数えないだけで止めない。
 進み具合（`ndf run --status`。#5864）は、流している途中に別のプロセスから記録を読むだけで返す。形のバージョンは `STATUS_VERSION`。
 """
@@ -90,6 +92,7 @@ def row(data: Mapping[str, Any], until: str) -> dict[str, Any]:
         steps[t["step"]] += _seconds(t["start"], t["end"])
     merged = [t for t in times if t["step"] == until and t["ok"]]
     lead = _seconds(data["times"][0]["start"], merged[-1]["end"]) if merged else None
+    ended = merged[-1]["end"] if merged else times[-1]["end"] if times else None
     return {
         "kind": "issue",
         "name": f"#{data['issue']}",
@@ -99,6 +102,7 @@ def row(data: Mapping[str, Any], until: str) -> dict[str, Any]:
         "steps": dict(steps),
         "breakdown": breakdown(data["times"]),
         "version": last_version(data["times"]),
+        "week": week_of(ended) if ended else None,
         "usd": data["usd"],
         "usd_estimated": data["usd_estimated"],
         "repairs": data["repairs"],
@@ -160,6 +164,34 @@ def per_version(items: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
         {"version": v, "issues": len(g), **medians(g), **time_and_stop_sums(g), "usd": round(sum(i["usd"] for i in g), 4)}
         for v, g in sorted(groups.items(), key=lambda kv: str(kv[0]))
     ]
+
+
+def week_of(moment: str) -> str:
+    """UTC の ISO 8601 の時刻が入る ISO 8601 の週（`2026-W51`）。"""
+    year, week, _ = datetime.fromisoformat(moment).astimezone(timezone.utc).isocalendar()
+    return f"{year}-W{week:02d}"
+
+
+# 週ごとに前の週と比べる MVV の数値（着手からマージまでの中央値・費用の中央値・手戻り率）
+WEEKLY_KEYS = ("lead_seconds_median", "usd_median", "rework_rate")
+
+
+def per_week(items: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """週ごとの Issue の数・費用の合計と中央値・手戻り率（`medians`）に、記録のある前の週との差（`change`）を添える。
+    週の分からない Issue（終わった工程が無い）は数えない。どちらかの週に値が無い数値の差は None。"""
+    groups: dict[str, list[Mapping[str, Any]]] = {}
+    for i in items:
+        if i["week"]:
+            groups.setdefault(i["week"], []).append(i)
+    out: list[dict[str, Any]] = []
+    for w, g in sorted(groups.items()):
+        got = {"week": w, "issues": len(g), "usd": round(sum(i["usd"] for i in g), 4), **medians(g)}
+        if out:
+            prev = out[-1]
+            got["compared_with"] = prev["week"]
+            got["change"] = {k: None if got[k] is None or prev[k] is None else round(got[k] - prev[k], 4) for k in WEEKLY_KEYS}
+        out.append(got)
+    return out
 
 
 # 進み具合の形のバージョン。項目を消すか意味を変えるときに上げ、足すだけなら上げない（nd-factory が読む公開の形）
@@ -328,4 +360,5 @@ COLUMNS = (
     ("工程ごと（分）", lambda r: " ".join(f"{k}={v / 60:.1f}" for k, v in r["steps"].items())),
     ("時間の内訳（分）", lambda r: " ".join(f"{k}={v / 60:.1f}" for k, v in r["breakdown"].items() if v)),
     ("バージョン", "version"),
+    ("週", "week"),
 )
