@@ -7,8 +7,11 @@ AI は起動するたびに中継のアカウントの登録簿から起動先�
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping, Sequence
-from contextlib import nullcontext
+import shutil
+import uuid
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager, nullcontext
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
@@ -68,8 +71,7 @@ def call_ai(prompt: str, cwd: Path, seconds: float, schema_name: str, launch: La
     call = claude.ClaudeCall(
         system=SYSTEM, permission=claude.Permission.TOOLS, tools=launch.tools, json_schema=schema, readable=launch.readable
     )
-    argv = claude.claude_args(call)
-    reply, lost, used = _call_usable(argv, prompt, cwd, seconds, launch)
+    reply, lost, used = _call_usable(call, prompt, cwd, seconds, launch)
     if not reply.ok:
         raise Failed(f"AI の呼び出しに失敗した: {reply.error}", spent=_failed_cost(reply, lost, used))
     if contracts.schema_errors(reply.answer, schema_name):
@@ -78,9 +80,10 @@ def call_ai(prompt: str, cwd: Path, seconds: float, schema_name: str, launch: La
 
 
 def _call_usable(
-    argv: Sequence[str], prompt: str, cwd: Path, seconds: float, launch: Launch
+    call: claude.ClaudeCall, prompt: str, cwd: Path, seconds: float, launch: Launch
 ) -> tuple[claude.ClaudeReply, float, Optional[str]]:
     """使える起動先に当たるまで、起動先を選び直して AI を呼ぶ。回答・使えなかった API キーの呼び出しの費用・起動したアカウントを返す。"""
+    argv = claude.claude_args(call)
     environ = child_process_env(launch.env)
     skip: set[str] = set()  # この呼び出しで使えなかった起動先
     stop: Optional[account.Unusable] = None  # アカウントの上限の停止理由（API キーで続けられなければこれで止まる）
@@ -91,7 +94,7 @@ def _call_usable(
             raise Failed(stop.line, note=stop.note, spent=(lost, 0.0, None))
         if isinstance(picked, account.Unusable):
             raise Failed(picked.line, note=picked.note, spent=(lost, 0.0, None))
-        reply = _launch(argv, prompt, seconds, cwd, launch, picked)
+        reply = _launch(call, prompt, seconds, cwd, launch, picked)
         used = reply.account if picked else None
         if picked and picked.key:
             if not account.settle_key(environ, picked.key, reply):
@@ -112,7 +115,7 @@ def _failed_cost(reply: claude.ClaudeReply, lost: float, used: Optional[str]) ->
 
 
 def _launch(
-    argv: Sequence[str], prompt: str, seconds: float, cwd: Path, launch: Launch, picked: Optional[account.Chosen]
+    call: claude.ClaudeCall, prompt: str, seconds: float, cwd: Path, launch: Launch, picked: Optional[account.Chosen]
 ) -> claude.ClaudeReply:
     """選んだ起動先で AI を 1 回起動する。API キーなら、動いている間は使用の届けを置く。"""
     env: dict[str, Optional[str]] = {**({} if launch.env is None else launch.env), **children.scratch_env()}
@@ -121,8 +124,34 @@ def _launch(
     store = reg.store_dir(reg.with_shared(os.environ))
     # 新しい組で起動して組を Issue ごとに記録し、ndf run が止まる・落ちた後に残った AI を止められるようにする（#5882）
     with account_budget.holding_key(store, picked.key) if picked and picked.key else nullcontext(), children.launches() as started:
-        options = claude.LaunchOptions(env=env, chosen=picked is not None, started=started, beat=_talk_beat(env, cwd))
-        return claude.call_claude(argv, prompt, seconds, cwd, options)
+        with _talk_kept(call, env, cwd) as (kept, beat):
+            options = claude.LaunchOptions(env=env, chosen=picked is not None, started=started, beat=beat)
+            return claude.call_claude(claude.claude_args(kept), prompt, seconds, cwd, options)
+
+
+@contextmanager
+def _talk_kept(
+    call: claude.ClaudeCall, env: Mapping[str, Optional[str]], cwd: Path
+) -> Iterator[tuple[claude.ClaudeCall, Optional[claude.Beat]]]:
+    """工程の動きを見張る間だけ、子に新しい会話の ID を渡して会話の記録を残させ、その伸びを読む処理（`_talk_beat`）を返す。
+
+    会話を残さない起動（`--no-session-persistence`）では記録が書かれず、動いている子を止まりと誤った（#6262）。
+    残した記録は、子が終わったら消す。見張りの外（`ndf queue` の判断など）は起動を変えず、読む処理は None。"""
+    if not pulse.watched():
+        yield call, _talk_beat(env, cwd)
+        return
+    session = claude.Session(str(uuid.uuid4()), False)
+    talk = observe.transcript_path(child_process_env(env), cwd.resolve(), session.id)
+    try:
+        yield replace(call, session=session), _talk_beat(env, cwd)
+    finally:
+        _drop_talk(talk)
+
+
+def _drop_talk(talk: Path) -> None:
+    """子に残させた会話の記録と、その隣のサブエージェントの記録を消す。無ければ何もしない。"""
+    talk.unlink(missing_ok=True)
+    shutil.rmtree(talk.with_suffix(""), ignore_errors=True)
 
 
 def _talk_beat(env: Mapping[str, Optional[str]], cwd: Path) -> Optional[claude.Beat]:
