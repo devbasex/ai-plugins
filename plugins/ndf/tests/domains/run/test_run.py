@@ -46,6 +46,8 @@ class Fake(Outside):
         self.waited: list[tuple[int, list[str]]] = []  # 本文の着手の条件に書いた Issue と残り（#6154）
         self.settled = False  # 本文の着手の条件が揃った後か（条件待ちのラベルが外れた）
         self.updated: list[tuple[int, str, str]] = []  # 出した PR へ書き直した題と本文（#6236）
+        self.finished: set[int] = set()  # マージ済みか閉じた PR（#6291）
+        self.next_pr = 70  # 次に出す PR の番号
 
     def ask(self, prompt: str, worktree: Path, step: object, env: Optional[dict] = None) -> Answer:
         self.calls.append("ask")
@@ -99,7 +101,10 @@ class Fake(Outside):
         number = branch.removeprefix("run/")
         assert body.startswith(f"Issue: https://github.com/o/r/issues/{number}\n\n{masked(self.summary)}")
         assert (f"Refs #{number}" if self.unmet else f"Closes #{number}") in body
-        return 70
+        return self.next_pr
+
+    def pull_open(self, pr: int) -> bool:
+        return pr not in self.finished
 
     def update_pr(self, pr: int, title: str, body: str) -> None:
         self.updated.append((pr, title, body))
@@ -346,6 +351,19 @@ def test_却下すると理由を渡して実装からやり直し_設計とレ�
     assert pr == 70 and body.rstrip().endswith("Closes #7") and "上限" not in body
     review = data["approval"]["verification"]["review"]
     assert (review["rounds"], review["fixes"], review["findings"][0]["handed_to_fix"]) == (3, 1, True)
+
+
+def test_前の_PR_がマージ済みなら_やり直しは書き換えずに新しい_PR_を出して記録を替える(repo: Path) -> None:
+    _with_phase(repo, "early")
+    outside = Fake(repo)
+    outside.unmet = ("続きの作業",)
+    run_with_mode(repo, outside)
+    outside = Fake(repo)
+    outside.finished, outside.next_pr = {70}, 71  # 人が 1 つ目の PR をマージした（#6291）
+    flow.answer(flow.Job.open(7, repo / ".ndf/run", repo, outside), False, "本文に次の作業を書いた")
+    data = run_with_mode(repo, outside)
+    assert (data["status"], data["step"], data["pr"]) == ("waiting", "approve_merge", 71)
+    assert outside.updated == [] and outside.calls.count("pr") == 1  # マージ済みの #70 の題と本文は書き換えない
 
 
 def test_文書の一式があれば_実物から書く設計に変えたファイルの章と共通の文書を渡す(repo: Path) -> None:
