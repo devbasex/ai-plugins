@@ -1,15 +1,15 @@
-"""`ndf queue` の同じ失敗の数え方: 止まりを種類ごとに数え、続いたらその種類を流すのをやめて人に知らせる。
+"""`ndf supervisor` の同じ失敗の数え方: 止まりを種類ごとに数え、続いたらその種類を流すのをやめて人に知らせる。
 
-同じ種類の失敗（同じ工程・同じ理由の止まり。時刻・所要時間など実行ごとに変わる値は除いて比べる）が `queue.same_failures` 回続いたら、その種類で止まった Issue を待ち行列へ戻さず、
+同じ種類の失敗（同じ工程・同じ理由の止まり。時刻・所要時間など実行ごとに変わる値は除いて比べる）が `queue.same_failures` 回続いたら、その種類で止まった Issue をキューへ戻さず、
 計画の `repeated` に残す（#5893）。続いたことだけでは原因が NDF のコードにあると確かめられないので、Issue は起票しない
 （起票は `ndf_bug`。#6075）。種類の違う Issue は流し続ける。人が `ndf run --stop` で止めたものは
 失敗ではないので、止まりとして判断へ渡すだけで数えない。前のバージョンが数えた分は計画から外す（`forget_user_stops`。#6017）。
 
-NDF の新しいバージョンのための止まりも失敗ではない。前のバージョンの `ndf queue` が同じ失敗として数えた分は計画から外す
+NDF の新しいバージョンのための止まりも失敗ではない。前のバージョンの `ndf supervisor` が同じ失敗として数えた分は計画から外す
 （`release_version_stops`。#5966）。
 
 流すのをやめた種類には、数えた NDF のバージョンを残す。NDF のバージョンが変われば直った見込みがあるので、人の操作無しで
-その種類を外し、止めていた Issue を待ち行列の先頭へ戻す（`release_older_repeated`。#6292）。
+その種類を外し、止めていた Issue をキューの先頭へ戻す（`release_older_repeated`。#6292）。
 AI が何も変えなかったなど、原因が Issue ごとに違う理由（`_PER_ISSUE`）は種類に束ねず、止まりとして判断へ渡すだけにする。
 流すのをやめた種類に後から加わった Issue も、判断へ渡す出来事にする（知らせは `notices` が Issue の並びごとに出す）。
 """
@@ -26,7 +26,7 @@ from ndf.domains.run import halt, stops, upgrade
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
 
-# 前のバージョンの `ndf queue` が失敗として計画に残した、新しいバージョンのための止まりの理由（`flow.Relaunch` の文）
+# 前のバージョンの `ndf supervisor` が失敗として計画に残した、新しいバージョンのための止まりの理由（`flow.Relaunch` の文）
 _VERSION_STOP = re.compile(r"NDF の新しいバージョン \S+ がある（動いているのは ")
 # 原因が Issue ごとに違う止まりの理由。同じ失敗として数えない（#6292）
 _PER_ISSUE = (stops.NO_CHANGE,)
@@ -81,7 +81,7 @@ def count_failure(world: World, main: str, entry: dict[str, Any], number: int, s
 
 
 def release_version_stops(entry: dict[str, Any]) -> None:
-    """新しいバージョンのための止まりを失敗の数と流すのをやめた種類から外し、止めていた Issue を待ち行列の先頭へ戻す（#5966）。"""
+    """新しいバージョンのための止まりを失敗の数と流すのをやめた種類から外し、止めていた Issue をキューの先頭へ戻す（#5966）。"""
     entry[FAILURES] = {kind: stops for kind, stops in entry[FAILURES].items() if not _VERSION_STOP.search(kind)}
     freed = {n for r in entry[REPEATED] if _VERSION_STOP.search(r["kind"]) for n in r["issues"]}
     freed |= {s["issue"] for s in entry["stuck"] if _VERSION_STOP.search(str(s["reason"]))}
@@ -93,7 +93,7 @@ def release_version_stops(entry: dict[str, Any]) -> None:
 
 
 def release_older_repeated(entry: dict[str, Any]) -> None:
-    """ほかの NDF のバージョンが数えた、流すのをやめた種類を外し、止めていた Issue を待ち行列の先頭へ戻す（#6292）。"""
+    """ほかの NDF のバージョンが数えた、流すのをやめた種類を外し、止めていた Issue をキューの先頭へ戻す（#6292）。"""
     older = [r for r in entry[REPEATED] if r.get("version") != upgrade.OWN_VERSION]  # 前の形の計画の種類はバージョンを持たない
     if not older:
         return
@@ -104,13 +104,13 @@ def release_older_repeated(entry: dict[str, Any]) -> None:
 
 
 def _requeue(entry: dict[str, Any], freed: set[int]) -> None:
-    """外した Issue `freed` のうち、計画がほかの所で持たないものを待ち行列の先頭へ戻す。"""
+    """外した Issue `freed` のうち、計画がほかの所で持たないものをキューの先頭へ戻す。"""
     held = {*held_here(entry), *repeated_issues(entry), *(v["issue"] for v in entry[VERIFYING])}
     entry["queue"] = [*sorted(freed - held), *entry["queue"]]
 
 
 def forget_user_stops(entry: dict[str, Any]) -> None:
-    """人の `ndf run --stop` による止まりを、失敗の数と流すのをやめた種類から外す。人が意図して止めたので待ち行列へは戻さず、
+    """人の `ndf run --stop` による止まりを、失敗の数と流すのをやめた種類から外す。人が意図して止めたのでキューへは戻さず、
     判断が入れたときに流す（#6017）。"""
     entry[FAILURES] = {kind: stops for kind, stops in entry[FAILURES].items() if not kind.endswith(_same_failure_key("", halt.REASON))}
     entry[REPEATED] = [r for r in entry[REPEATED] if r["reason"] != halt.REASON]

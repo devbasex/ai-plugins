@@ -73,13 +73,13 @@ def test_handoff_check_keeps_a_dated_heading_and_reports_missing_and_reversed_se
 
 
 def test_handoff_check_reports_a_missing_head_and_a_copy_of_the_queue_state(repo: Path, capsys, last_result) -> None:
-    # #6136: 頭書きの欠けと、run・queue の状態の写し（流している Issue の一覧など）を指摘する
+    # #6136: 頭書きの欠けと、run・supervisor の状態の写し（流している Issue の一覧など）を指摘する
     text = _handoff_body("- 続ける").removeprefix(_HANDOFF_HEAD) + "\n## 流している Issue\n\n- #6088 実装中\n"
     (repo / "handoff.md").write_text(text, encoding="utf-8")
     code, got = _run(capsys, last_result, "--cwd", str(repo), "handoff", "check", "handoff.md")
     assert code == 1 and got["cause"]["kind"] == "check_failed"
     found = [item["violation"] for item in got["items"]]
-    assert found[0].startswith("頭書きが無いか読めない") and found[1].startswith("run・queue の状態の写し: 流している Issue")
+    assert found[0].startswith("頭書きが無いか読めない") and found[1].startswith("run・supervisor の状態の写し: 流している Issue")
 
 
 def test_handoff_list_shows_the_live_memos_of_the_target_repo(repo: Path, capsys, last_result) -> None:

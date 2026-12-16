@@ -192,7 +192,7 @@ worktree（抑制コメントのキーはメインディレクトリ）・チー
 | キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
 | --- | --- | --- | --- | --- | --- |
 | `$schema` | string | — | — | 任意 | 編集のときの補完に使うスキーマの位置。読み手は参照しない |
-| `accountability` | array of object | — | — | 任意 | 説明責任のある所（開発方法論の A。外の監査人・認証機関・顧客とのコントラクトへ統制を示す責任のある所）の一覧。人が設定する。運用中（initial でないフェーズ）で、ndf queue が起票した改善の候補の変える見込みの所が paths に当たると、owner が決めるまで候補を流さない（#6304）。無ければ当たる所は無い |
+| `accountability` | array of object | — | — | 任意 | 説明責任のある所（開発方法論の A。外の監査人・認証機関・顧客とのコントラクトへ統制を示す責任のある所）の一覧。人が設定する。運用中（initial でないフェーズ）で、ndf supervisor が起票した改善の候補の変える見込みの所が paths に当たると、owner が決めるまで候補を流さない（#6304）。無ければ当たる所は無い |
 | `analysis` | Analysis か null | — | — | 任意 | 解析（M7）が書いた値の指紋。人は書かない。解析の記録は .ndf/analysis/project.json（git で追跡しない）にある |
 | `branch_strategy`（メインディレクトリから読む） | BranchStrategy | — | — | 任意 | ブランチ戦略の設定。ブランチの名前・リリース方式・リリース・承認・マージを 1 か所で持ち、ndf project branch-strategy だけが作る・更新する・移す・消す。工程の部品は ndf.core.branch_strategy で読む |
 | `budget` | Budget | — | — | 任意 | このリポジトリの件数の上限と、使われない依存の数え方。検査（ndf check の規則 budget）が読む。キーが無い項目は上限と比べない |
@@ -200,7 +200,7 @@ worktree（抑制コメントのキーはメインディレクトリ）・チー
 | `docs` | Docs か Unknown か null | — | — | 任意 | 差分の文書のファイルの分け方（文書・振る舞いを決める文書・テストが読む文書とそのテスト） |
 | `issues` | Issues か Unknown か null | — | — | 任意 | 課題の保存先（primary と others）。人が書き、解析（M7）は書かない |
 | `materials` | Materials か Unknown か null | — | — | 任意 | 材料の設定（見直しと大整理が読むニーズとシーズの調査の読み先・後回しのマイルストーン・原因の型・裏付けの計測） |
-| `phase` | string | — | `"initial"`・`"early"`・`"production"` | 任意 | リポジトリのフェーズ。initial（初期開発）は使うのが作る人だけ。early（立ち上げ）は作る人のほかに使う人が出てきた。production（運用中）は多くの人が業務で使っている。無ければ未設定で、ndf run と ndf queue は production と同じに扱う |
+| `phase` | string | — | `"initial"`・`"early"`・`"production"` | 任意 | リポジトリのフェーズ。initial（初期開発）は使うのが作る人だけ。early（立ち上げ）は作る人のほかに使う人が出てきた。production（運用中）は多くの人が業務で使っている。無ければ未設定で、ndf run と ndf supervisor は production と同じに扱う |
 | `test` | Test か Unknown か null | — | — | 任意 | テストの戦略（suites）。テストのコマンドの SSOT |
 | `toolchain` | Toolchain | — | — | 任意 | このリポジトリの CI が何で回すか。検査（ndf check の規則 toolchain）が読む。キーごとに独立して効き、無いキーは突き合わせない。NDF 自身が動く条件は配るコントラクト（contracts/data/toolchain.json）が持つ |
 | `version` | integer | — | `1` | 必須 | 設定の形のバージョン。読み手は知らないバージョンを読まない |
@@ -219,7 +219,7 @@ worktree・チーム・公開・[release.schema.json](../../contracts/schemas/nd
 | `$schema` | string | — | — | 任意 | 編集のときの補完に使うスキーマの位置。読み手は参照しない |
 | `bump_undistributed` | boolean | `false` | — | 任意 | リリース対象に関わらない変化だけのバージョンの単位もバージョンを上げるか |
 | `debt` | object | — | — | 任意 | ndf run --release の最後に、前のバージョンのタグから今のバージョンまでの負債を測る範囲と量（#5800）。どれかの量を超えたらリファクタリングの Issue を 1 件起票する。量の既定は仮の値で、何回か回してから決め直す。書かないキーは default |
-| `queue` | object | — | — | 任意 | ndf queue が判断を回す起点（#5880）。前に判断した時点のデフォルトブランチのコミットから、どれかを超えたら回す。人の要望・Issue の止まり・待ち行列が空いたときは値を待たずに回す。same_failures は同じ失敗の繰り返しを止める回数、patch_interval_hours は自動の PATCH の最短の間隔（#6076）、authors と go_label と trusted_authors は流してよい Issue の作成者（#6000・#6134）。既定は仮の値で、実績を見て決め直す。書かないキーは default |
+| `queue` | object | — | — | 任意 | ndf supervisor が判断を回す起点（#5880）。前に判断した時点のデフォルトブランチのコミットから、どれかを超えたら回す。人の要望・Issue の止まり・キューが空いたときは値を待たずに回す。same_failures は同じ失敗の繰り返しを止める回数、patch_interval_hours は自動の PATCH の最短の間隔（#6076）、authors と go_label と trusted_authors は流してよい Issue の作成者（#6000・#6134）。既定は仮の値で、実績を見て決め直す。書かないキーは default |
 | `steps` | array of object | — | — | 任意 | コマンドの並び。書いた順に実行し、最初に落ちたコマンドで止める。無ければ手順なし |
 | `undistributed` | array of string | — | — | 任意 | リリース対象に関わらないファイルの形（バージョンの単位の根からの gitignore の形）。テストのファイルの表（contracts/domains/test-files.json）から作る既定へ足す |
 | `version` | integer | — | `1` | 必須 | 設定の形のバージョン。読み手は知らないバージョンを読まない |
@@ -264,7 +264,7 @@ worktree・チーム・公開・[review.schema.json](../../contracts/schemas/ndf
 
 ## `.ndf/settings.json`（scoped-settings）
 
-worktree・チーム・内部（予告なく変えてよい）・[scoped-settings.schema.json](../../contracts/schemas/ndf-settings/scoped-settings.schema.json)。読む工程: `ndf settings`（効いている値と決めたスコープを返すとき）・`guard context-limit・ndf relay`（文脈の判断開始の値と運用上限（relay.context_*）を決めるとき）・`ndf relay`（名前つきのラッパーの数の上限（relay.max_named）を判定するとき）・`ndf queue`（同時に流す数・判断の間隔・リポジトリの優先と流してよい範囲（queue.*）を読むとき）・`ndf run`（直す回数の上限（run.repairs・run.conflicts）を起動のときに、工程の時間の上限・モデル・考える深さ（run.steps.*）を工程ごとに読むとき）・`hook の知らせ・ndf ask・ndf queue`（Slack の宛て先とメンション（notify.*）を読むとき）
+worktree・チーム・内部（予告なく変えてよい）・[scoped-settings.schema.json](../../contracts/schemas/ndf-settings/scoped-settings.schema.json)。読む工程: `ndf settings`（効いている値と決めたスコープを返すとき）・`guard context-limit・ndf relay`（文脈の判断開始の値と運用上限（relay.context_*）を決めるとき）・`ndf relay`（名前つきのラッパーの数の上限（relay.max_named）を判定するとき）・`ndf supervisor`（同時に流す数・判断の間隔・リポジトリの優先と流してよい範囲（queue.*）を読むとき）・`ndf run`（直す回数の上限（run.repairs・run.conflicts）を起動のときに、工程の時間の上限・モデル・考える深さ（run.steps.*）を工程ごとに読むとき）・`hook の知らせ・ndf ask・ndf supervisor`（Slack の宛て先とメンション（notify.*）を読むとき）
 
 複数の設定のスコープに置けるキー。ユーザー・所有PC・コンテナの設定ファイルも、ほかの設定のキーと合わせて同じ入れ子の形で書く
 
@@ -272,7 +272,7 @@ worktree・チーム・内部（予告なく変えてよい）・[scoped-setting
 | --- | --- | --- | --- | --- | --- |
 | `$schema` | string | — | — | 任意 | 編集のときの補完に使うスキーマの位置。読み手は参照しない |
 | `notify` | object | — | — | 任意 | 通知の設定。チャンネルと宛て先は公開リポジトリに残さないよう、リポジトリには置けない |
-| `queue` | object | — | — | 任意 | ndf queue の設定 |
+| `queue` | object | — | — | 任意 | ndf supervisor の設定 |
 | `relay` | object | — | — | 任意 | セッションの中継の設定 |
 | `run` | object | — | — | 任意 | ndf run の設定 |
 | `version` | integer | — | `1` | 必須 | 設定の形のバージョン。読み手は知らないバージョンを読まない |
@@ -281,15 +281,15 @@ worktree・チーム・内部（予告なく変えてよい）・[scoped-setting
 
 ## `.ndf/settings.local.json`（scoped-settings-local）
 
-メインディレクトリ（既定ブランチの worktree）・個人・内部（予告なく変えてよい）・[scoped-settings-local.schema.json](../../contracts/schemas/ndf-settings/scoped-settings-local.schema.json)。読む工程: `ndf settings・ndf queue`（その clone の値を共有設定に重ねるとき（リポジトリの優先と流してよい範囲など））
+メインディレクトリ（既定ブランチの worktree）・個人・内部（予告なく変えてよい）・[scoped-settings-local.schema.json](../../contracts/schemas/ndf-settings/scoped-settings-local.schema.json)。読む工程: `ndf settings・ndf supervisor`（その clone の値を共有設定に重ねるとき（リポジトリの優先と流してよい範囲など））
 
-その clone の値。git が追跡しない。共有設定（settings.json）と同じ形で書き、キーごとに置けるスコープに個人設定（local）があるものだけを使う（queue.priority・queue.scope など）。ndf settings set --scope local・ndf queue --priority・--scope が書く
+その clone の値。git が追跡しない。共有設定（settings.json）と同じ形で書き、キーごとに置けるスコープに個人設定（local）があるものだけを使う（queue.priority・queue.scope など）。ndf settings set --scope local・ndf supervisor --priority・--scope が書く
 
 | キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
 | --- | --- | --- | --- | --- | --- |
 | `$schema` | string | — | — | 任意 | 編集のときの補完に使うスキーマの位置。読み手は参照しない |
 | `notify` | notify | — | — | 任意 | 通知の設定 |
-| `queue` | queue | — | — | 任意 | ndf queue の設定（リポジトリの優先と流してよい範囲） |
+| `queue` | queue | — | — | 任意 | ndf supervisor の設定（リポジトリの優先と流してよい範囲） |
 | `relay` | relay | — | — | 任意 | セッションの中継の設定（個人設定に置けるのは文脈の 2 つの値） |
 | `run` | run | — | — | 任意 | ndf run の設定（個人設定に置けるのは工程ごとのモデルと考える深さ） |
 | `version` | integer | — | `1` | 任意 | 設定の形のバージョン。読み手は知らないバージョンを読まない |

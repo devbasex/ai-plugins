@@ -19,7 +19,7 @@ SID = "0f0e0d0c-0b0a-4908-8706-050403020100"
 LAUNCH = "a" * 32
 T0 = 1_795_000_000.0
 WORK = [{"type": "agent", "id": "x1"}]
-MONITOR = [{"type": "shell", "command": "ndf queue --wait"}]
+MONITOR = [{"type": "shell", "command": "ndf supervisor --wait"}]
 
 
 def stamp(at: float) -> str:

@@ -1,4 +1,4 @@
-"""`ndf queue` が流した `ndf run` の、NDF の新しいバージョンのための止まり: 失敗として数えず、新しいバージョンで起動し直して
+"""`ndf supervisor` が流した `ndf run` の、NDF の新しいバージョンのための止まり: 失敗として数えず、新しいバージョンで起動し直して
 止まった工程から続ける（#5966）。"""
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ def test_どの工程の止まりでも周を終え_起動し直した後に判�
     state = plan.turn(tmp_path, world)
     assert state["newer_version"] == MOVED
     assert world.calls == []  # 同じバージョンのまま流し直さない
-    world.moved = None  # 新しいバージョンの ndf queue が続ける
+    world.moved = None  # 新しいバージョンの ndf supervisor が続ける
     state = plan.turn(tmp_path, world)
     assert world.calls == [("launch", 1), ("launch", 2), ("launch", 3)]
     entry = state["repos"][MAIN]

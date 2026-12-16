@@ -1,4 +1,4 @@
-"""`ndf queue --wait`: 知らせる事象があればすぐ、無ければ上限の秒で戻り、前の待ちからの変化と次の待ちを返す（#5980）。"""
+"""`ndf supervisor --wait`: 知らせる事象があればすぐ、無ければ上限の秒で戻り、前の待ちからの変化と次の待ちを返す（#5980）。"""
 
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ def _limit(monkeypatch: pytest.MonkeyPatch, seconds: float) -> None:
 def _wait(capsys: pytest.CaptureFixture[str], *argv: str) -> dict[str, Any]:
     assert queue_cli.main(["--wait", *argv]) == 0
     got = _last(capsys)
-    schema = contracts.load_json(contracts.schema_path("io/queue.result"))
+    schema = contracts.load_json(contracts.schema_path("io/supervisor.result"))
     Draft202012Validator(schema["properties"]["metrics"]).validate(got["metrics"])
     Draft202012Validator(schema["properties"]["items"]).validate(got["items"])
     return got
@@ -71,7 +71,7 @@ def test_事象が無ければ上限の秒で戻り_終わった_Issue_だけで
     assert [(i["name"], i["result"]) for i in got["items"]] == [("#1", "done"), ("#2", "running")]
     assert "終わった: #1" in got["summary"] and "$0.50" in got["summary"]
     last = got["metrics"]["last_seq"]
-    assert got["next"]["argv"][1:] == ["queue", "--wait", "--after", str(last)]
+    assert got["next"]["argv"][1:] == ["supervisor", "--wait", "--after", str(last)]
     again = _wait(capsys, *got["next"]["argv"][3:])
     assert (again["metrics"]["after"], again["metrics"]["usd"]) == (last, 0)  # 前の待ちで返した変化は繰り返さない
     assert [i["result"] for i in again["items"]] == ["running"]
@@ -104,11 +104,11 @@ def test_待っている間に_Issue_が止まると上限を待たずに戻り_
     assert time.monotonic() - started < 30
     assert got["metrics"]["woke_by"] == "event"
     stuck = [(i["name"], i["reason"]) for i in got["items"] if i["result"] == "stuck"]
-    assert stuck == [("#1", "検査が落ちた")]  # 次の判断で待ち行列へ戻っても、止まったことが残る
+    assert stuck == [("#1", "検査が落ちた")]  # 次の判断でキューへ戻っても、止まったことが残る
     assert got["next"]["argv"][-1] == str(got["metrics"]["last_seq"])
 
 
-def test_計画を回すプロセスが居なければすぐに戻り_次の待ちを返さない(
+def test_スーパーバイザーが居なければすぐに戻り_次の待ちを返さない(
     repo: Path,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -126,7 +126,7 @@ def test_detach_の結果に最初の待ちのコマンドが載る(
     monkeypatch.setattr(detach, "tmux_missing", lambda _env: None)
     monkeypatch.setattr(detach, "start_detached", lambda *_a, **_k: detach.Launched("起動した", detach.Session("ndf-run-main-1", [])))
     assert queue_cli.main(["--detach"]) == 0
-    assert _last(capsys)["next"]["argv"][1:] == ["queue", "--wait", "--after", "0"]
+    assert _last(capsys)["next"]["argv"][1:] == ["supervisor", "--wait", "--after", "0"]
 
 
 def test_登録の無い会話で_detach_すると見張りが付かないことが結果に載る(
@@ -198,7 +198,7 @@ def test_起票できた_NDF_の不具合だけを事象に足す() -> None:
     assert _kinds(state) == [("ndf_bug", "#1")]
 
 
-def test_流せない待ち行列は理由に件数を添え_流しているかバージョンを出している間は流すものが無いとしない() -> None:
+def test_流せないキューは理由に件数を添え_流しているかバージョンを出している間は流すものが無いとしない() -> None:
     assert "2 件を流せない" in str(events.idle_reason(_state(queue=[1, 2]), False))
     assert events.idle_reason(_state(running=[1]), False) is None
     assert events.idle_reason(_state(), True) is None

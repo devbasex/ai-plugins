@@ -47,7 +47,7 @@ def test_まだ出さないの後に_PR_がマージされても質問が出ず_
         assert _settle(world, entry, [], release=level) == []
         assert (entry["release_ask"], entry["release"], entry["release_run"]) == (None, None, None)
     outlook = _outlook(entry)
-    assert outlook["state"] == "stopped" and "まだ出さない" in outlook["reason"] and "ndf queue --ask" in outlook["reason"]
+    assert outlook["state"] == "stopped" and "まだ出さない" in outlook["reason"] and "ndf supervisor --ask" in outlook["reason"]
 
 
 def test_版上げの_PR_の承認にまだ出さないと回答しても止めを残す() -> None:

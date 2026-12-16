@@ -1,6 +1,6 @@
-"""`ndf queue --wait`: 計画を見守る会話（オーガナイザー）が背景で打ち、知らせる事象か上限の秒で戻る待ち（#5980）。
+"""`ndf supervisor --wait`: 計画を見守る会話（オーガナイザー）が背景で打ち、知らせる事象か上限の秒で戻る待ち（#5980）。
 
-計画の記録を `queue.wait` の間隔で読み直し、番号 `--after` より後に待ちを終える事象（`events.WAKE`）が出るか、計画を回すプロセスが
+計画の記録を `queue.wait` の間隔で読み直し、番号 `--after` より後に待ちを終える事象（`events.WAKE`）が出るか、スーパーバイザーが
 居なくなれば、すぐに戻る。何も起きなければ上限の秒で戻る。上限は、会話がプロンプトのキャッシュの寿命（1 時間）の内で報告するための値で、
 戻るたびに前の待ちからの変化（番号より後のすべての事象）と、次に打つ待ち（`next`）を返す。何も進めず、外の口も読まない。
 """
@@ -12,12 +12,15 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
+from ndf import cli
 from ndf.contracts import limits, result
 from ndf.domains.queue import events, plan
 from ndf.domains.queue.shape import APPROVALS, RELEASE_ASK, REPEATED, VERIFYING, WAITING, initial, release_state
 
 LIMIT = "queue.wait"
-# 戻った理由: 知らせる事象・上限の秒・計画を回すプロセスが居ない
+# 次の待ちを打つサブコマンドの名前（`ndf supervisor`。SSOT は `cli.COMMANDS`）
+TOOL_NAME = cli.tool_of("ndf.domains.queue.cli")
+# 戻った理由: 知らせる事象・上限の秒・スーパーバイザーが居ない
 EVENT, TIMEOUT, GONE = "event", "timeout", "gone"
 # 要約に並べる事象の種類と見出し
 _LABELS = (
@@ -48,7 +51,7 @@ def _read(folder: Path) -> dict[str, Any]:
 
 def following_wait(after: int) -> dict[str, Any]:
     """番号 `after` の後から待つコマンド。"""
-    return result.command("queue", "--wait", "--after", str(after))
+    return result.command(TOOL_NAME, "--wait", "--after", str(after))
 
 
 def newest_seq(folder: Path) -> int:
@@ -62,7 +65,7 @@ def first_wait(folder: Path) -> dict[str, Any]:
 
 
 def wait_events(folder: Path, after: Optional[int], alive: Callable[[], bool]) -> Seen:
-    """知らせる事象が出る・計画を回すプロセスが居なくなる・上限の秒を過ぎるのどれかまで読み直す。
+    """知らせる事象が出る・スーパーバイザーが居なくなる・上限の秒を過ぎるのどれかまで読み直す。
 
     `after` を省けば今の最後の番号から待つ。計画の記録が作り直されて番号が戻っていれば、今の最後の番号から待つ。"""
     end = time.monotonic() + limits.seconds(LIMIT)
@@ -97,13 +100,13 @@ def _summary(seen: Seen, metrics: Mapping[str, Any]) -> str:
             parts.append(f"{label}: {' '.join(dict.fromkeys(names))}")
     parts += [e["reason"] for e in seen.found if e["kind"] in (events.IDLE, events.PAUSED)]
     changed = "。".join(parts) if parts else "前の待ちから変化は無い"
-    now = f"流している {metrics['running']} 件・待ち行列 {metrics['queued']} 件・回答を待つ質問 {metrics['asking']} 件"
-    gone = "計画を回しているプロセスが居ない（ndf queue --detach で回し直す）。" if seen.why == GONE else ""
+    now = f"流している {metrics['running']} 件・キュー {metrics['queued']} 件・回答を待つ質問 {metrics['asking']} 件"
+    gone = "計画を回しているプロセスが居ない（ndf supervisor --detach で回し直す）。" if seen.why == GONE else ""
     return f"{gone}{changed}。今は{now}。この間の判断の費用 ${metrics['usd']:.2f}"
 
 
 def wait_result(tool: str, seen: Seen) -> dict[str, Any]:
-    """状況報告の結果 JSON。計画を回すプロセスが居なければ、待っても何も起きないので `next` は null。"""
+    """状況報告の結果 JSON。スーパーバイザーが居なければ、待っても何も起きないので `next` は null。"""
     entries = list(seen.state["repos"].values())
     metrics = {
         "woke_by": seen.why,

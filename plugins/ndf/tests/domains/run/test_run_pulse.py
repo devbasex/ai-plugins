@@ -1,5 +1,5 @@
 """工程の中の動きを記録へ映す（#6211）: 子の AI の会話の記録が伸びる・CI と merge queue の状態が変わる間は、工程が長くても
-`ndf queue` が止まりとみなさず、ロックも切れない。何も変わらなければ `queue.stall` の秒の後に止まりになる。
+`ndf supervisor` が止まりとみなさず、ロックも切れない。何も変わらなければ `queue.stall` の秒の後に止まりになる。
 
 時刻は偽の時計で進める（本物の時間を待たない）。`pulse.clock` が経過、`flow.now` が記録の時刻、`lock._utc_now` がロックの時刻。"""
 
@@ -44,7 +44,7 @@ class Watched(Fake):
     """build（`ask`）と merge の工程が `minutes` 分かかり、その間 `TICK` 秒ごとに待つ口が読んだ値を `pulse` へ渡す偽物。
 
     `moving` が真なら値が毎回変わり（子の AI が書き続ける・CI が進む）、偽なら同じ値のまま。`seen` は値を渡すたびの、
-    `ndf queue` から見た止まりの理由（`run_progress.stalled_reason`）と経過の秒、`expires` はそのときのロックの期限。"""
+    `ndf supervisor` から見た止まりの理由（`run_progress.stalled_reason`）と経過の秒、`expires` はそのときのロックの期限。"""
 
     def __init__(self, main: Path, clock: Clock, minutes: int, moving: bool, slow: str) -> None:
         super().__init__(main)
@@ -138,7 +138,7 @@ def test_子の_AI_の会話の記録が伸びたら動きとして映し_秒の
         beat.call()  # 伸びていない
     assert limits.seconds(pulse.LIMIT) == 60
     assert moved == [70, 200]  # 10 秒と 80 秒の伸びは、前に映してから 60 秒経っていないので書かない（次の伸びでまとめて映す）
-    assert ai._talk_beat({}, work) is None  # 工程の外（`ndf queue` の判断など）では読まない
+    assert ai._talk_beat({}, work) is None  # 工程の外（`ndf supervisor` の判断など）では読まない
 
 
 def test_子の回答を待つ間は決まった秒ごとに打ち_期限を超えたら止める(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -186,7 +186,7 @@ def test_merge_queue_の位置か状態が変わると動きとして映す(monk
 class TalkingClaude:
     """会話の記録の扱いを本物の claude に合わせた偽物（#6262）。`--no-session-persistence` なら記録を書かず、`--session-id` なら
     設定のディレクトリの下のその会話の記録へ書く。`minutes` 分の間 `TICK` 秒ごとに、`moving` なら 1 歩ずつ書き、待つ側の処理
-    （`beat`）を打つ。`seen` は打つたびの、`ndf queue` から見た止まりの理由と経過の秒。"""
+    （`beat`）を打つ。`seen` は打つたびの、`ndf supervisor` から見た止まりの理由と経過の秒。"""
 
     def __init__(self, clock: Clock, minutes: int, moving: bool, row: dict[str, Any]) -> None:
         self.clock, self.minutes, self.moving, self.row = clock, minutes, moving, row

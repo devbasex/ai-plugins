@@ -1,4 +1,4 @@
-"""`ndf queue` の外の口のうち、デフォルトブランチから測る値と材料に載せる計画の現状固定テスト（#5957）。git は本物、GitHub は偽物を使う。"""
+"""`ndf supervisor` の外の口のうち、デフォルトブランチから測る値と材料に載せる計画の現状固定テスト（#5957）。git は本物、GitHub は偽物を使う。"""
 
 from __future__ import annotations
 

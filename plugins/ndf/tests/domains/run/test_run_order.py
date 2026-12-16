@@ -89,7 +89,7 @@ def test_押さえが外れるまで待ち_上限を過ぎたら止めずに進�
 
 
 def _stalled_after_hour(data: dict) -> Optional[str]:
-    """記録 `data` を 1 時間後に `ndf queue` が読んだときの止まりの理由（`queue.stall` は 20 分）。"""
+    """記録 `data` を 1 時間後に `ndf supervisor` が読んだときの止まりの理由（`queue.stall` は 20 分）。"""
     return run_progress.stalled_reason(report.status_row(data), datetime.now(timezone.utc) + timedelta(hours=1))
 
 

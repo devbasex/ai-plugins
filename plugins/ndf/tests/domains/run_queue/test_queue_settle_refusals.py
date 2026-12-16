@@ -1,4 +1,4 @@
-"""`ndf queue` の判断の回答のうち、閉じない・流さない Issue に理由を返す（`settle.settle_answer`）。"""
+"""`ndf supervisor` の判断の回答のうち、閉じない・流さない Issue に理由を返す（`settle.settle_answer`）。"""
 
 from __future__ import annotations
 

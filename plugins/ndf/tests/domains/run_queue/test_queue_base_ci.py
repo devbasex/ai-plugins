@@ -1,4 +1,4 @@
-"""`ndf queue` のデフォルトブランチの CI の見張り（`queue_guard`）: 閉じた直す Issue を開き直して流し、開けなければ続けて流さず、
+"""`ndf supervisor` のデフォルトブランチの CI の見張り（`queue_guard`）: 閉じた直す Issue を開き直して流し、開けなければ続けて流さず、
 定期実行・必須でないチェックの失敗ではマージを止めない（#6094）。外の口は `test_queue_plan` の偽物を使う。"""
 
 from __future__ import annotations
@@ -45,7 +45,7 @@ def test_直す_Issue_が閉じた後に別のチェックが落ちると_開き
     assert entry["base_red"] == {"branch": "main", "commit": "c9", "failed": ["e2e"], "issue": 900}
 
 
-def test_閉じた直す_Issue_は開き直せなければ待ち行列に置かず_続けて流さない(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_閉じた直す_Issue_は開き直せなければキューに置かず_続けて流さない(monkeypatch: pytest.MonkeyPatch) -> None:
     world = Fake([])
     world.red = {"branch": "main", "commit": "c9", "failed": ["pytest"], "loose": []}
     entry = _entry(queue=[900, 3], base_red={"branch": "main", "commit": "c9", "failed": ["pytest"], "issue": 900})
@@ -90,8 +90,8 @@ def test_現状固定_起票できなければ_標準エラーへ出し_次の�
     assert entry["base_loose"] is None and entry["base_red"]["issue"] is None
     assert bodies == [
         "デフォルトブランチ main の最新のコミット c9 で、必須でないか定期実行（schedule）で動いたチェックが"
-        "落ちている。ndf queue はほかの ndf run のマージを止めない。\n\n## 落ちたチェック\n\n- issues-stale\n",
-        "デフォルトブランチ main の最新のコミット c9 の CI が落ちている。直るまで ndf queue はほかの "
+        "落ちている。ndf supervisor はほかの ndf run のマージを止めない。\n\n## 落ちたチェック\n\n- issues-stale\n",
+        "デフォルトブランチ main の最新のコミット c9 の CI が落ちている。直るまで ndf supervisor はほかの "
         "ndf run のマージを止めている。\n\n## 落ちたチェック\n\n- pytest\n",
     ]
 

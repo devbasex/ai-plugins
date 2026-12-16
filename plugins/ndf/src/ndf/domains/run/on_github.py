@@ -2,7 +2,7 @@
 
 ブランチ戦略の設定の `merge.actor` が `human` なら NDF はマージを送らず、`approval.via` が `review` なら承認を GitHub のレビューで読む。
 どちらも `ndf run --approve` では進まない。既存の手続きを迂回しないためである。待ちの材料は `approval` の `on_github` に置く。
-`ndf run`（`gate`）・版上げ（`release`）・`ndf queue`（`queue.world`）が同じ判定を使う。
+`ndf run`（`gate`）・版上げ（`release`）・`ndf supervisor`（`queue.world`）が同じ判定を使う。
 """
 
 from __future__ import annotations

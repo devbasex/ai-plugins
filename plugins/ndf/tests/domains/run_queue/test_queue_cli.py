@@ -1,4 +1,4 @@
-"""`ndf queue` のコマンド: 状態を JSON で読み、要望を回っている計画へ届け、中断を求めると状態が中断済みになる（#5880）。"""
+"""`ndf supervisor` のコマンド: 状態を JSON で読み、要望を回っている計画へ届け、中断を求めると状態が中断済みになる（#5880）。"""
 
 from __future__ import annotations
 
@@ -143,7 +143,7 @@ def test_kill_9_で落ちた計画のプロセスの記録は_起動し直しを
 
 
 def _old_container_runner(folder: Path, monkeypatch: pytest.MonkeyPatch, machine: str) -> None:
-    """作り直す前のコンテナ（ホスト名だけが違う）の `ndf queue` が、`runner.json` を消す前にコンテナごと終わった跡を残す。"""
+    """作り直す前のコンテナ（ホスト名だけが違う）の `ndf supervisor` が、`runner.json` を消す前にコンテナごと終わった跡を残す。"""
     monkeypatch.setenv(lock.MACHINE_ENV, "machine-a")
     write_json(
         folder / queue_cli.runner.RUNNER,
@@ -254,7 +254,7 @@ def _wait(check: Any) -> None:
         time.sleep(0.1)
 
 
-# 偽の外の口で `ndf queue` を動かす、tmux の中の ndf。最初の判断で 1・2 を流し、中断の求めが来たら 1 は中断で止まる
+# 偽の外の口で `ndf supervisor` を動かす、tmux の中の ndf。最初の判断で 1・2 を流し、中断の求めが来たら 1 は中断で止まる
 _PAUSED_NDF = """#!{python}
 import sys
 from pathlib import Path
@@ -363,7 +363,7 @@ def test_stop_は_detach_の計画のプロセスと繰り返しを残さず_記
         start()
         _wait(lambda: resting(f"{plan.PREFIX}2"))
         row = queue_cli.runner.live_runner(folder)
-        assert _db_holders(folder / record.FILE) == [row["pid"]]  # 回している間は計画を回すプロセスが DB を開いている
+        assert _db_holders(folder / record.FILE) == [row["pid"]]  # 回している間はスーパーバイザーが DB を開いている
         assert queue_cli.main(["--stop", "--within", "30"]) == 0
         got = _last(capsys)
         assert (got["status"], got["metrics"]["runner"], got["metrics"]["loops"]) == ("ok", None, [])
@@ -425,7 +425,7 @@ def test_gh_の認証が切れると新しい_ndf_run_を始めず_状態に理�
     while (got := plan.last_cycle(folder)) is None or not got.data or not got.data["repos"][str(repo)]["auth"]:
         assert time.monotonic() < end, "待ちの上限を超えた"
         time.sleep(0.05)
-    marker = folder / detach.FOLDER / "ndf-run-main-1.json"  # `ndf queue --detach` が中で打つ `--detached` のマーカー
+    marker = folder / detach.FOLDER / "ndf-run-main-1.json"  # `ndf supervisor --detach` が中で打つ `--detached` のマーカー
     monkeypatch.setattr(queue_cli.record, "stop_dbos", lambda: None)
     alive = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
     try:
@@ -446,7 +446,7 @@ def test_gh_の認証が切れると新しい_ndf_run_を始めず_状態に理�
     assert world.calls == [("launch", 2)]
 
 
-def test_別のリポジトリで打つと回っている計画へ足し_状態にリポジトリごとの優先と待ち行列が出る(
+def test_別のリポジトリで打つと回っている計画へ足し_状態にリポジトリごとの優先とキューが出る(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     folder = places.prepare("ndf-queue", repo)

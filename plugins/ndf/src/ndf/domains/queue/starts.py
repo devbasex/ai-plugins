@@ -1,4 +1,4 @@
-"""`ndf queue` が流す `ndf run` を選ぶ: 起動するものの順・起動の結果の計画への写し。
+"""`ndf supervisor` が流す `ndf run` を選ぶ: 起動するものの順・起動の結果の計画への写し。
 
 アカウントの使用率（5 時間・7 日の窓。`World.usage`）は休みの読み直しのたびに読み、計画の `usage` に残す（#5891）。登録した
 すべてのアカウントが上限なら、新しい `ndf run`（続きとバージョンを出すものを含む）を始めず、いちばん早いリセットの時刻を
@@ -6,15 +6,15 @@
 `account_usage.NEAR_SLOTS` に減らす。リセットを過ぎると窓は 0% として読まれるので、次の読み直しで止めずに続きから流す。流している `ndf run` は止めない。
 
 判断の AI が NDF の不具合と回答し（`ndf_bugs`）、記録から確かめられた止まりは、NDF のリポジトリへ起票し（同じ題か同じ原因なら本文に追記）、止まった Issue の
-blocked by に足して待ち行列から外す（計画の `blocked` に入り、ほかの blocked by と同じく流さない）。起票元のラベルのある Issue（`foreign`）は、
-起票したリポジトリをこのマシンの計画が持てば待ち行列の先頭へ出し、持たなければ後ろに置いて、ほかに流す Issue が無くスロットが空いたときだけ
+blocked by に足してキューから外す（計画の `blocked` に入り、ほかの blocked by と同じく流さない）。起票元のラベルのある Issue（`foreign`）は、
+起票したリポジトリをこのマシンの計画が持てばキューの先頭へ出し、持たなければ後ろに置いて、ほかに流す Issue が無くスロットが空いたときだけ
 流す。起票から `queue.foreign` の秒を過ぎても開いていれば、ほかの Issue と同じ順で流す（#5897）。
 
-リポジトリの優先（clone の個人設定の `queue.priority`。小さいほど先。`ndf queue --priority`）は、周の読み直しで計画の `priority` に写す。
-空いたスロットは優先の高いリポジトリの待ち行列から埋め、流せる Issue が尽きたら次のリポジトリで埋める。優先の無いリポジトリは最後に置く。
+リポジトリの優先（clone の個人設定の `queue.priority`。小さいほど先。`ndf supervisor --priority`）は、周の読み直しで計画の `priority` に写す。
+空いたスロットは優先の高いリポジトリのキューから埋め、流せる Issue が尽きたら次のリポジトリで埋める。優先の無いリポジトリは最後に置く。
 優先はリポジトリの間の順だけを決め、ロック・blocked by・起票元の並べ方は変えない（#5947）。
 
-流してよい範囲（clone の個人設定の `queue.scope`。`ndf queue --scope`）の外の Issue は待ち行列から飛ばす。流していた Issue の続きと承認の回答は止めない（#5958）。
+流してよい範囲（clone の個人設定の `queue.scope`。`ndf supervisor --scope`）の外の Issue はキューから飛ばす。流していた Issue の続きと承認の回答は止めない（#5958）。
 """
 
 from __future__ import annotations
@@ -62,8 +62,8 @@ APPROVE_RELEASE = "approve_release"
 
 
 def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[tuple[str, int, str]]:
-    """これから起動するもの。止まった `ndf run` の続き・承認の回答を渡す続き・バージョンを出す・待ち行列の先頭の順。
-    待ち行列は優先の高いリポジトリから取る（`priority.by_priority`）。中断の間（`resting`）と、すべてのアカウントが上限の間は空。
+    """これから起動するもの。止まった `ndf run` の続き・承認の回答を渡す続き・バージョンを出す・キューの先頭の順。
+    キューは優先の高いリポジトリから取る（`priority.by_priority`）。中断の間（`resting`）と、すべてのアカウントが上限の間は空。
 
     続きと承認の回答も 1 件ずつスロットを使う。承認・質問への回答を渡す続きと、見回りで流し直す続き（`patrol`）は、
     人の手か見回りで復活したので、空きが無くても起動する（上限を一時的に超えてよい。#6098）。超えている間は新しい Issue を始めない。
@@ -91,7 +91,7 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
 
 
 def _queued_starts(state: Mapping[str, Any], world: World, ready: Mapping[str, Mapping[str, Any]], free: int) -> list[tuple[str, int, str]]:
-    """始めてよいリポジトリ `ready` の待ち行列から、`free` 本の空きで起動する Issue。"""
+    """始めてよいリポジトリ `ready` のキューから、`free` 本の空きで起動する Issue。"""
     out: list[tuple[str, int, str]] = []
     later: list[tuple[str, int, str]] = []
     own = {e["name"] for e in state["repos"].values() if e["name"]}
@@ -115,7 +115,7 @@ def _release_start(entry: Mapping[str, Any]) -> Optional[str]:
 
 
 def _first_in_queue(entry: Mapping[str, Any], own: set[str], free: int) -> tuple[list[int], list[int]]:
-    """リポジトリ 1 つの待ち行列から、`free` 本の空きで今起動する Issue と、空きが余ったときだけ起動する Issue（ほかのリポジトリが起票したもの）。
+    """リポジトリ 1 つのキューから、`free` 本の空きで今起動する Issue と、空きが余ったときだけ起動する Issue（ほかのリポジトリが起票したもの）。
     先頭のデフォルトブランチを直す Issue は空きを待たない。"""
     queue = entry["queue"]
     # 他のマシンが流している・開いた blocked by が残る・本文の着手の条件が揃っていない（#6154）

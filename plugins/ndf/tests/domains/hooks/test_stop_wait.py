@@ -414,7 +414,7 @@ BACKGROUND = {"background_tasks": [{"id": "agent-1", "type": "agent"}]}
 
 
 @pytest.mark.parametrize("reply", ["読み手役 5 件の結果を待つ。届いたら読んで次の工程へ進む。", "サブエージェントの完了を待ちます。"])
-def test_担当の完了待ちの報告は_バックグラウンドの作業があれば通る(tmp_path, monkeypatch, reply):
+def test_担当の終わりを待つ報告は_バックグラウンドの作業があれば通る(tmp_path, monkeypatch, reply):
     Judge(monkeypatch)
     got = _check(tmp_path, reply, FakeCounter(), **BACKGROUND)
     assert got.kind == "pass" and got.notes["judge"] == "skip:background"

@@ -1,4 +1,4 @@
-"""`ndf queue` の外の口（`world`）: 閉じる Issue には根拠の値を本文に残してから閉じ、起動した `ndf run` が動いている間は
+"""`ndf supervisor` の外の口（`world`）: 閉じる Issue には根拠の値を本文に残してから閉じ、起動した `ndf run` が動いている間は
 前の回の記録に関わらず流しているとみなす（#5880）。"""
 
 from __future__ import annotations
@@ -49,7 +49,7 @@ def test_閉じる_Issue_は根拠の値を本文に残してから閉じる(mon
         (
             "PATCH",
             "/repos/o/r/issues/5",
-            {"body": "元の本文\n\n## ndf queue が閉じた理由（fixed_elsewhere）\n\nPR 70 が a.py の同じ関数を直した"},
+            {"body": "元の本文\n\n## ndf supervisor が閉じた理由（fixed_elsewhere）\n\nPR 70 が a.py の同じ関数を直した"},
         ),
         ("close", 5),
     ]
@@ -188,7 +188,11 @@ def test_順序は_GitHub_の_blocked_by_へ足し_開いた_blocked_by_が残�
     assert hub.sent == [
         ("GET", "/repos/o/r/issues/1", None),
         ("DELETE", "/repos/o/r/issues/2/dependencies/blocked_by/9001", None),
-        ("PATCH", "/repos/o/r/issues/2", {"body": "元の本文\n\n## ndf queue が blocked by から #1 を外した理由\n\n1 の確かめに 2 が必要"}),
+        (
+            "PATCH",
+            "/repos/o/r/issues/2",
+            {"body": "元の本文\n\n## ndf supervisor が blocked by から #1 を外した理由\n\n1 の確かめに 2 が必要"},
+        ),
     ]
 
 
@@ -572,6 +576,6 @@ def test_同じ_Issue_の同じ工程の止まりへ判断が補足を_2_回書�
     for text in ("1 回目の補足", "2 回目の補足"):
         entry = {**shape.new_entry(), "stuck": [{"issue": 5, "state": "stopped", "step": "pr", "reason": "commit の hook が断った"}]}
         assert settle.settle_answer(world, "/repo", entry, {"answer": answer(append=[{"issue": 5, "text": text}])}, []) == []
-    assert hub.body.count("## ndf queue の追記") == 1 and "1 回目の補足" not in hub.body
+    assert hub.body.count("## ndf supervisor の追記") == 1 and "1 回目の補足" not in hub.body
     assert hub.body.startswith("元の本文\n\n## 着手の条件\n\n- human: 確かめる\n")
-    assert hub.body.endswith("## ndf queue の追記（工程 pr の止まり）\n\n2 回目の補足\n")
+    assert hub.body.endswith("## ndf supervisor の追記（工程 pr の止まり）\n\n2 回目の補足\n")

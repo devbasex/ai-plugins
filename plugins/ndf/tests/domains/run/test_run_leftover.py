@@ -150,7 +150,7 @@ def test_マーカーは_チェックとほかの章の追記では外れず_条
         "要約\n\n" + leftover.pull_note({"unmet": ["human: a\nb", "human: c"], "conditions": leftover.conditions_hash(BODY)})
     )
     assert left is not None and (left["unmet"], left["unmet_code"]) == (["human: a b", "human: c"], False)
-    same = [BODY, f"{BODY}\n\n{NO_COMMENTS}", BODY.replace("[ ]", "[x]"), f"{BODY}\n## ndf queue の追記\n\n補足\n"]
+    same = [BODY, f"{BODY}\n\n{NO_COMMENTS}", BODY.replace("[ ]", "[x]"), f"{BODY}\n## ndf supervisor の追記\n\n補足\n"]
     assert [leftover.waits(left, body) for body in same] == [True] * 4
     changed = [BODY.replace("一覧", "帳票"), f"{BODY}\n## 進行\n\n実機で落ちた\n"]
     assert [leftover.waits(left, body) for body in changed] == [False] * 2
@@ -214,14 +214,14 @@ def test_残りが確かめだけの_partial_は残りを本文の着手の条�
     outside = Shared(machines.places["a"], [])
     outside.code = code
     machines("a", outside)
-    assert outside.waited == written  # コードの作業が残れば ndf queue が続きを流すので、条件待ちにしない（#6154）
+    assert outside.waited == written  # コードの作業が残れば ndf supervisor が続きを流すので、条件待ちにしない（#6154）
 
 
 def test_着手の条件が揃った後の確かめだけの_Issue_は_マージ済みの_PR_と残りを_AI_に渡して流す(machines: Any) -> None:
     merged: list[Pull] = []
     machines("a", Shared(machines.places["a"], merged))
     outside = Shared(machines.places["b"], merged)
-    outside.settled, outside.unmet = True, ()  # ndf queue が条件待ちのラベルを外した（#6154）
+    outside.settled, outside.unmet = True, ()  # ndf supervisor が条件待ちのラベルを外した（#6154）
     data = machines("b", outside)
     assert (data["status"], data["unmet"], len(merged)) == (flow.DONE, [], 2)
     assert "close" in outside.calls and "PR #70 がマージ済みで" in outside.prompts[0]

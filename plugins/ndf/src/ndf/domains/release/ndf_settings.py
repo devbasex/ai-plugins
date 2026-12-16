@@ -10,7 +10,7 @@
 | `undistributed` | リリース対象に関わらないファイルの形（バージョンの単位の根からの gitignore の形）。テストのファイルの表から作る既定（`changes_decide.default_undistributed`）へ足す | 無し（既定だけ） |
 | `bump_undistributed` | リリース対象に関わらない変化だけのプラグインもバージョンを上げるか（#2217） | 偽 |
 | `debt` | `ndf run --release` の最後に負債を測る範囲と量（#5800。`domains.run.debt`）。`exclude` は既定へ足す（#5822） | スキーマの `default` |
-| `queue` | `ndf queue` が判断を回す起点の値（#5880。`domains.queue.trigger`）と、流してよい Issue の作成者（`authors`・`go_label`・`trusted_authors`。#6000・#6134。`domains.queue.authors`） | スキーマの `default` |
+| `queue` | `ndf supervisor` が判断を回す起点の値（#5880。`domains.queue.trigger`）と、流してよい Issue の作成者（`authors`・`go_label`・`trusted_authors`。#6000・#6134。`domains.queue.authors`） | スキーマの `default` |
 
 トークン消費の記録のような、リポジトリ固有のリリースの作業は設定の手順に書く（NDF は中身を知らない）。
 版数の保存先と版上げで書き換える追加のファイルは、ブランチ戦略の設定（`.ndf/project.json` の `branch_strategy` の

@@ -1,4 +1,4 @@
-"""`ndf queue` が読む、開いている Issue と PR の一覧の写し（#6155）。
+"""`ndf supervisor` が読む、開いている Issue と PR の一覧の写し（#6155）。
 
 SSOT は GitHub に置いたまま、読みの写しだけをこのプロセスが持つ。周の始めに `stale` で古いとし、周の中では同じ写しを使い回す
 （`world.World` の blocked・parents・in_scope・materials が 1 回の読みを分け合う）。

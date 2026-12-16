@@ -267,7 +267,7 @@ def _held_on_github(run: _Run, pull: github.Pull, wait: str, version: Optional[s
 
 
 def _release_material(run: _Run, version: str, pull: github.Pull, records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """`version` の版上げの PR の承認の材料。`ndf queue` は、人の回答が挙げたバージョンを `version` と照らす。"""
+    """`version` の版上げの PR の承認の材料。`ndf supervisor` は、人の回答が挙げたバージョンを `version` と照らす。"""
     numbers = _pulls_since(run, run.store(run.git.workdir()))
     return {"version": version, **gate.release_material("本番へのリリース", pull, run.hub.repo, numbers, records)}
 

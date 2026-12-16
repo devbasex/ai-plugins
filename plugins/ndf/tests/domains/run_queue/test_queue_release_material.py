@@ -1,4 +1,4 @@
-"""バージョンを出す質問の材料（#5996）: `ndf queue --status` に、利用者への影響・含む PR・バージョン種別の理由・元に戻す方法が出る。"""
+"""バージョンを出す質問の材料（#5996）: `ndf supervisor --status` に、利用者への影響・含む PR・バージョン種別の理由・元に戻す方法が出る。"""
 
 from __future__ import annotations
 

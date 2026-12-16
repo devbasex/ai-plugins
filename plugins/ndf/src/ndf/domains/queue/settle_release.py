@@ -1,4 +1,4 @@
-"""`ndf queue` の判断の回答のうち、バージョンを出す扱いを計画へ写す（`settle` から分けた。#6121）。
+"""`ndf supervisor` の判断の回答のうち、バージョンを出す扱いを計画へ写す（`settle` から分けた。#6121）。
 
 PATCH は出し、MINOR・MAJOR は質問（`RELEASE_ASK`）にする。人の「まだ出さない」は止め（`RELEASE_STOP`）に残す（#6110）。
 
@@ -81,7 +81,7 @@ def _release_question(level: str, version: str, scope: Mapping[str, Any]) -> str
     pulls = "".join(f" #{p['number']}" for p in scope["pulls"])
     return (
         f"{level} でバージョン {version} を出すか（前のバージョン {scope['since']} から {scope['lines']} 行・PR {len(scope['pulls'])} 本{pulls}）。"
-        f"ndf queue --ask でバージョンを挙げて回答する（例「{version} で出す」「{version} はまだ出さない」）"
+        f"ndf supervisor --ask でバージョンを挙げて回答する（例「{version} で出す」「{version} はまだ出さない」）"
     )
 
 

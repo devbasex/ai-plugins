@@ -366,7 +366,7 @@ export NDF_SUPERVISE_CLAUDE_FALLBACK='CLAUDE_CODE_USE_BEDROCK=1 AWS_PROFILE=<名
 
 ## API キーを登録する
 
-**登録簿の API キーを使うのは、`ndf run`・`ndf queue` などが起動する `claude -p` だけである。対話の会話（ラッパー）では使わない。** サブスクリプション（Max・Ultra・Team）の API クレジットで払えるのは `claude -p` と Agent SDK などで、対話の `claude` は残高があっても `Credit balance too low` で必ず断られるからである（#6230）。登録済みアカウントがすべて上限でも、ラッパーはキーで会話を起動せず、従量の接続があればそれで続け、無ければ上限が戻るのを待つ。
+**登録簿の API キーを使うのは、`ndf run`・`ndf supervisor` などが起動する `claude -p` だけである。対話の会話（ラッパー）では使わない。** サブスクリプション（Max・Ultra・Team）の API クレジットで払えるのは `claude -p` と Agent SDK などで、対話の `claude` は残高があっても `Credit balance too low` で必ず断られるからである（#6230）。登録済みアカウントがすべて上限でも、ラッパーはキーで会話を起動せず、従量の接続があればそれで続け、無ければ上限が戻るのを待つ。
 
 登録するのは、サブスクリプションにリンクした Console 組織の API キーである。Console 組織の作成・リンク・キーの発行は利用者が Console で行う。cross-review の担当の CLI には使わない。
 
