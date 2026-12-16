@@ -1,5 +1,5 @@
 """Issue の操作のうち、`ndf run` と `ndf queue` が使う起票・追記・依存の追加と削除と、閉じているかの読み取り、着手の条件の書き込みと読み取り、
-承認の前にマージしない指定（ラベル `ndf: approve-before-merge`）の読み書き。"""
+承認の前にマージしない指定（ラベル `ndf: approve-before-merge` か本文の文）の読み書き。"""
 
 from __future__ import annotations
 
@@ -8,10 +8,10 @@ from typing import Any
 
 from ndf import identity
 from ndf.adapters import github
-from ndf.domains.run import start_conditions
+from ndf.domains.run import approval_text, start_conditions
 
 # 承認の前にマージしない指定のラベル（#6300）。付いた Issue は、ndf run が PR を下書きで出し、マージの前に人の承認を待つ。
-# 本文の自然文はスクリプトが読まないので、人か `ndf queue`（`--ask` の要望を判断が読んだとき）がラベルを付けて指定する
+# 付けるのは人か `ndf queue`（`--ask` の要望を判断が読んだとき）。本文に書いた求めは、ラベルが無くても同じに扱う（#6334）
 APPROVAL_LABEL = f"{identity.FIXED_WORDS['workflow_namespace']}: approve-before-merge"
 
 
@@ -66,9 +66,9 @@ def start_settled(hub: github.GitHub, number: int) -> bool:
 
 
 def approval_required(hub: github.GitHub, number: int) -> bool:
-    """Issue に承認の前にマージしない指定（`APPROVAL_LABEL`）があるか（#6300）。"""
+    """Issue に承認の前にマージしない指定（`APPROVAL_LABEL`。#6300）か、本文にその求め（#6334）があるか。"""
     raw = hub.rest("GET", f"/repos/{hub.repo}/issues/{int(number)}")
-    return APPROVAL_LABEL in {label["name"] for label in raw["labels"]}
+    return APPROVAL_LABEL in {label["name"] for label in raw["labels"]} or approval_text.asks_approval(raw["body"])
 
 
 def require_approval(hub: github.GitHub, number: int) -> None:

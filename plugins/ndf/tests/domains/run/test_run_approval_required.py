@@ -1,6 +1,7 @@
 """Issue ごとの承認の前にマージしない指定（ラベル `ndf: approve-before-merge`。#6300）: 指定のある Issue は初期開発のフェーズでも
 PR を下書きで出し、マージの前に承認を待って止まる。`--approve` で下書きを外してマージし、`--reject` で実装の工程へ戻る。
-指定の無い Issue は下書きにせず、止まらずにマージする。"""
+指定の無い Issue は下書きにせず、止まらずにマージする。
+ラベルが無くても、本文か受け入れ条件に書いた求めは指定と同じに扱う（#6334）。"""
 
 from __future__ import annotations
 
@@ -8,7 +9,7 @@ import json
 from pathlib import Path
 
 import pytest
-from ndf.domains.run import advance, flow
+from ndf.domains.run import advance, flow, issues
 from ndf.domains.run import cli as run_cli
 
 from .conftest import git
@@ -96,3 +97,61 @@ def test_reject_の無い_light_の工程でも_指定のある_Issue_の却下�
     data = run_with_mode(repo, outside)
     assert (data["status"], data["step"]) == ("waiting", "approve_merge")  # 指定の無い Issue は止まる（test_run_characterization）
     assert "文言を見直す" in outside.prompts[0] and "merge" not in outside.calls
+
+
+class _IssueHub:
+    """ラベルの無い、本文が `body` の Issue だけを返す GitHub。"""
+
+    repo = "o/r"
+
+    def __init__(self, body: str | None) -> None:
+        self.body = body
+
+    def rest(self, method: str, path: str) -> dict:
+        return {"body": self.body, "labels": []}
+
+
+def _run_unlabeled(repo: Path, body: str | None) -> tuple[Fake, dict]:
+    """初期開発のフェーズで、ラベルの無い Issue を流す。指定の有無は本物の読み取りで決める。"""
+    _with_phase(repo, "initial")
+    outside = Fake(repo)
+    outside.approval_required = lambda number: issues.approval_required(_IssueHub(body), number)  # type: ignore[method-assign,arg-type]
+    return outside, run_with_mode(repo, outside)
+
+
+def test_ラベルが無くても_本文に承認の前にマージしないと書いた_Issue_は承認を待って止まる(repo: Path) -> None:
+    outside, data = _run_unlabeled(repo, "最初の PR は設計の文書だけにし、オーナーの承認の前にマージしない。")
+    assert (data["status"], data["step"]) == ("waiting", "approve_merge")
+    assert "merge" not in outside.calls and outside.drafts[0] == (70, True)
+    flow.answer(flow.Job.open(7, repo / ".ndf/run", repo, outside), True)
+    assert run_with_mode(repo, outside)["status"] == "done"
+    assert "merge" in outside.calls
+
+
+def test_本文が承認に触れるだけの_Issue_は止まらずにマージする(repo: Path) -> None:
+    outside, data = _run_unlabeled(repo, "承認の一覧の画面を直す。\n\n- [ ] 承認した申請だけが並ぶ")
+    assert data["status"] == "done" and outside.drafts == []
+
+
+@pytest.mark.parametrize(
+    ("body", "asks"),
+    [
+        ("## 受け入れ条件\r\n\r\n- [ ] オーナーが承認している\r\n- [ ] 表が出る", True),
+        ("- [ ] オーナーの承認を得てからマージする", True),
+        ("マージの前にオーナーの承認を得る", True),
+        ("オーナーの承認を待つ。それまでマージしない。", True),
+        ("承認なしのマージは禁止", True),
+        ("Do not merge this PR\nuntil the owner approves it.", True),
+        ("- [ ] The owner has approved the design", True),
+        ("Owner approval is required before merging.", True),
+        ("この機能は「承認の前にマージしない」指定を説明する", True),  # 引用か求めかを見分けず、待つ側に倒す
+        ("- [x] オーナーが承認している", False),  # もう満たした条件
+        ("承認の画面を直す。\n\nマージの一覧も直す。", False),
+        ("承認を待たずにマージする", False),
+        ("Approved requests are merged into one list.", False),
+        ("", False),
+        (None, False),
+    ],
+)
+def test_ラベルの無い_Issue_の指定の有無は本文の求めで決まる(body: str | None, asks: bool) -> None:
+    assert issues.approval_required(_IssueHub(body), 7) is asks  # type: ignore[arg-type]
