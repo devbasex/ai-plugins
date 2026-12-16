@@ -315,7 +315,18 @@ def _verify_body(job: Job, target: str) -> str:
 def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """CI を待ってマージする（人がマージする設定なら、人のマージを待つ。`gate.land`）。CI を待つ前に、マージの順番（`order`）を押さえ、
     変えたファイルの重なる先の PR と、デフォルトブランチの CI が落ちている間の止め（`order.wait_base`）があれば待つ。
-    順番は、マージされるまで（衝突を解く間・失敗を直す間も）押さえ続ける。"""
+    順番は、マージされるまで（衝突を解く間・失敗を直す間も）押さえ続ける。CI・検査の失敗を直す間だけは順番を譲る（`order.step_aside`。#6271）。"""
+    try:
+        _merge_in_turn(job, step)
+    except Conflict:
+        raise
+    except Failed:
+        order.step_aside(job)
+        raise
+    order.drop_turn(job)
+
+
+def _merge_in_turn(job: Job, step: Mapping[str, Any]) -> None:
     tree = job.tree
     while True:
         _push_checked(job, step, Git(tree))  # 前の実行が検査で止まり、push せずに残したマージも含む
@@ -330,11 +341,10 @@ def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
             queued = gate.land(job, step, job.data["pr"], head, checks)
             if queued:  # マージされるのを待ち始めた時刻（`ndf run --report` の merge queue の時間。#6070）
                 job.data["times"][-1]["queued"] = queued
-            break
+            return
         except Behind as behind:
             job.say(f"{behind} → マージ先を作業場所へマージする")
             _take_base(job, Git(tree), step["seconds"])
-    order.drop_turn(job)
 
 
 def _push_checked(job: Job, step: Mapping[str, Any], git: Git) -> None:

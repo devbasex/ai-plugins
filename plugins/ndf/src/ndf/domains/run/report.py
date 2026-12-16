@@ -21,13 +21,13 @@ import socket
 import statistics
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Optional
 
 from ndf import process_start
-from ndf.domains.run import detach, flow, leftover, record, step_progress, stops
+from ndf.domains.run import detach, flow, leftover, order, record, step_progress, stops
 
 
 # `ndf run` が Issue ごとに作るブランチ（作業ブランチと、検証ブランチへの PR の短命ブランチ `run/<番号>-for-<検証ブランチ>`）
@@ -214,6 +214,9 @@ def status_row(data: Mapping[str, Any]) -> dict[str, Any]:
         "started_at": data["times"][0]["start"] if data["times"] else None,
         "updated_at": data.get("updated_at"),
     }
+    if state == flow.RUNNING and data.get("waiting"):  # マージの前で先の PR などを待っている（#6271）
+        out["waiting"] = data["waiting"]
+        out["reason"] = order.waiting_text(data["waiting"], datetime.now(timezone.utc))
     if state == flow.WAITING:
         out["approval"] = data["approval"]
     if state == flow.PARTIAL:

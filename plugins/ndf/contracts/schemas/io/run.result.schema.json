@@ -91,6 +91,18 @@
           },
           "started_at": {"type": ["string", "null"], "description": "--status: 最初の工程を始めた時刻（UTC の ISO 8601）。まだ始めていなければ null"},
           "updated_at": {"type": "string", "description": "--status: 記録が最後に変わった時刻（UTC の ISO 8601）"},
+          "waiting": {
+            "type": "object",
+            "description": "--status: result が running で、マージの前で待っているとき: 待つ相手（kind が turn なら先にマージさせる PR の Issue、base ならデフォルトブランチの CI を直す Issue）と待ち始めた時刻。reason に相手と待った分を書く。待っている間は ndf queue が止まりとみなさない",
+            "required": ["kind", "issues", "since"],
+            "properties": {
+              "kind": {"enum": ["turn", "base"]},
+              "issues": {"type": "array", "items": {"type": "integer"}},
+              "since": {"type": "string", "description": "待ち始めた時刻（UTC の ISO 8601）"},
+              "reason": {"type": "string", "description": "kind が base のとき: マージを止めている理由"}
+            },
+            "additionalProperties": false
+          },
           "step_progress": {
             "type": "array",
             "description": "--status で Issue を 1 件だけ指したとき: 通る工程を通る順に並べた、工程ごとの経過。モードを決める前はその工程だけ。直す工程は、行ったときだけ、失敗を渡した工程の後に並ぶ。Issue の記録が無ければ項目ごと無い",

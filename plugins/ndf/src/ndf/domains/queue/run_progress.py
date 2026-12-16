@@ -1,6 +1,7 @@
 """`ndf run` の進み具合の行から、計画が読む Issue ごとの状態を決める。
 
 動いている `ndf run` の記録が `queue.stall` の秒より長く変わっていなければ、止まり（`shape.STALLED`）とする（#5892）。
+マージの前で先の PR やデフォルトブランチの CI の直しを待っている（記録の `waiting`）間は、止まりとしない（#6271）。
 """
 
 from __future__ import annotations
@@ -21,8 +22,9 @@ State = tuple[Optional[str], Optional[str], Optional[str]]
 
 
 def stalled_reason(row: Mapping[str, Any], now: datetime) -> Optional[str]:
-    """進み具合の 1 行（`report.status_row`）が、動いているのに記録が `queue.stall` の秒より長く変わっていなければ、その理由。ほかは None。"""
-    if row["result"] != flow.RUNNING or not row.get("updated_at"):
+    """進み具合の 1 行（`report.status_row`）が、動いているのに記録が `queue.stall` の秒より長く変わっていなければ、その理由。
+    マージの順番を待っている行と、ほかは None。"""
+    if row["result"] != flow.RUNNING or not row.get("updated_at") or row.get("waiting"):
         return None
     idle = (now - datetime.fromisoformat(row["updated_at"])).total_seconds()
     limit = limits.seconds(STALL)

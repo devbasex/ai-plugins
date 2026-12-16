@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import socket
 from pathlib import Path
 from typing import Any
@@ -15,7 +16,8 @@ from ndf.domains.queue import cli as queue_cli
 from ndf.domains.queue import observe, plan, shape, status
 from ndf.domains.queue import world as world_mod
 from ndf.domains.queue.pause import PAUSE
-from ndf.domains.run import record
+from ndf import process_start
+from ndf.domains.run import record, report
 
 from .test_queue_cli import repo  # noqa: F401 fixture
 from .test_queue_plan import MAIN, Fake, answer
@@ -58,6 +60,7 @@ def _items(folder: Path, monkeypatch: pytest.MonkeyPatch, usage: Any = None, **o
     state = {**shape.initial(), "usage": usage, "repos": {str(folder): {**shape.new_entry(), **over}}}
     monkeypatch.setattr(status.plan, "last_cycle", lambda _folder: plan.Cycle("queue-cycle-1", "SUCCESS", 1, state))
     monkeypatch.setattr(status, "stopping_runs", lambda _main, _entry: 0)
+    monkeypatch.setattr(status.places, "resolve", lambda kind, main: folder / kind)  # `folder` は git のリポジトリでない
     got = status.state_result("queue", folder, None)
     assert queue_cli.result.emit(got) == 0  # 結果のスキーマに通る（`tests/conftest.py` の確かめ）
     return got
@@ -79,6 +82,24 @@ def test_待っている理由を種類の値で出す(tmp_path: Path, monkeypat
     item = _items(tmp_path, monkeypatch, queue=[1], **over)["items"][0]
     assert (item["name"], item["result"], item["title"]) == ("#1", "queued", None)
     assert [w["kind"] for w in item["waits"]] == kinds
+
+
+def test_マージの順番を待っている_ndf_run_は_待っている_Issue_を理由に出す(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def running(issue: int, waiting: Any = None) -> dict[str, Any]:
+        pid = os.getpid()
+        return {
+            "issue": issue, "status": "running", "step": "merge", "reason": None, "usd": 0, "times": [], "updated_at": record.now(),
+            "pid": pid, "pid_start": process_start.recorded_start(pid), "host": socket.gethostname(), "waiting": waiting,
+        }  # fmt: skip
+
+    waiting = {"kind": "turn", "issues": [5], "since": record.now()}
+    rows = [running(6, waiting), running(7)]
+    monkeypatch.setattr(report, "issue_records", lambda folder, numbers: [r for r in rows if r["issue"] in numbers])
+    items = _items(tmp_path, monkeypatch, running=[6, 7])["items"]
+    assert [(i["name"], i["result"], i["reason"]) for i in items] == [
+        ("#6", "running", "#5 のマージを待っている（0 分）"),
+        ("#7", "running", None),
+    ]
 
 
 def test_中断中は待っている理由が中断になる(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
