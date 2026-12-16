@@ -102,7 +102,7 @@ def test_人の作業は本文の進行を書いても済む() -> None:
 def _status(folder: Path, monkeypatch: pytest.MonkeyPatch, entry: dict[str, Any]) -> list[dict[str, Any]]:
     state = {**shape.initial(), "repos": {str(folder): entry}}
     monkeypatch.setattr(status.plan, "last_cycle", lambda _folder: plan.Cycle("queue-cycle-1", "SUCCESS", 1, state))
-    monkeypatch.setattr(status, "_stopping", lambda _main, _entry: 0)
+    monkeypatch.setattr(status, "stopping_runs", lambda _main, _entry: 0)
     got = status.state_result("queue", folder, None)
     assert queue_cli.result.emit(got) == 0  # 結果のスキーマに通る
     return got["items"]

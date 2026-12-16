@@ -62,7 +62,7 @@
     {"id": "queue-priority", "location": "ndf-queue", "path": "priority.json", "kind": "exchange", "tracked": false, "writer": "ndf queue --priority（RN2。このマシンでのリポジトリの優先。#5947）", "ends": "kept"},
     {"id": "queue-scope", "location": "ndf-queue", "path": "scope.json", "kind": "exchange", "tracked": false, "writer": "ndf queue --scope（RN2。このマシンでのリポジトリの流してよい範囲。#5958）", "ends": "kept"},
     {"id": "queue-window", "location": "ndf-queue", "path": "window.json", "kind": "exchange", "tracked": false, "writer": "ndf queue（RN2。計画の窓口の会話の ID・打った所・見張りが次に待つ事象の番号。中継の下の Stop の起床の hook が読み、番号を進める。中継のラッパーは、窓口の会話を同じ中継で引き継いだ会話を起動したとき窓口をその会話へ移す。#6162・#6203）", "ends": "kept"},
-    {"id": "queue-pause", "location": "ndf-queue", "path": "pause.json", "kind": "exchange", "tracked": false, "writer": "ndf queue --pause（RN2。中断の指示と時間の上限。--resume が消す。#5880）", "ends": "run"},
+    {"id": "queue-pause", "location": "ndf-queue", "path": "pause.json", "kind": "exchange", "tracked": false, "writer": "ndf queue --pause・--stop（RN2。中断の指示と時間の上限。--resume と、止め終えた --stop が消す。#5880・#6254）", "ends": "run"},
     {"id": "ask-question", "location": "ndf-ask", "path": "<id>/question.json", "kind": "exchange", "tracked": false, "writer": "ndf ask open（RN3。判断の材料を持つ質問。#5995）", "ends": "kept"},
     {"id": "ask-settled", "location": "ndf-ask", "path": "<id>/settled.json", "kind": "exchange", "tracked": false, "writer": "ndf ask answer・retract（RN3。回答か取り下げ。先に書いた 1 つだけが効く。#5995）", "ends": "kept"},
     {"id": "ask-received", "location": "ndf-ask", "path": "<id>/received.json", "kind": "exchange", "tracked": false, "writer": "ndf ask wait と hook の ask-unread（RN3。待つ側が回答を受け取ったマーカー。#5995・#6001）", "ends": "kept"},

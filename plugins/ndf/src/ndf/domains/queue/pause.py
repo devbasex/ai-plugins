@@ -8,12 +8,21 @@
 from __future__ import annotations
 
 import json
+import sys
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional
 
+from ndf.core.json_files import write_json
+from ndf.domains.run import children, halt
+
 PAUSE = "pause.json"
+
+
+def write_request(folder: Path, within: Optional[float]) -> None:
+    """中断の求めを書く。`within` は時間の上限の秒（無ければ上限の無い中断）。"""
+    write_json(folder / PAUSE, {"at": time.time(), "until": None if within is None else time.time() + within})
 
 
 def paused(folder: Path) -> Optional[dict[str, Any]]:
@@ -31,3 +40,14 @@ def paused(folder: Path) -> Optional[dict[str, Any]]:
 def overdue(pause: Mapping[str, Any]) -> bool:
     """中断の時間の上限を過ぎたか。"""
     return pause["until"] is not None and time.time() >= float(pause["until"])
+
+
+def hold_runs(run_folder: Path, numbers: Sequence[int], overdue: bool) -> None:
+    """`ndf run` の記録の保存先 `run_folder` の Issue `numbers` に、中断で止まる求めを書く。`overdue` なら今の工程の子も止める。"""
+    for number in numbers:
+        halt.request_pause(run_folder, number)
+        if overdue:  # 急ぐとき: 今の工程を捨てて止める。記録は最後に済んだ工程まで残る
+            try:
+                children.stop_recorded(run_folder, number)
+            except children.Refused as exc:  # 別のホストの子は止められない。工程の境目で止まる
+                print(f"#{number} の子を止められない: {exc}", file=sys.stderr, flush=True)

@@ -51,13 +51,17 @@
           "type": "boolean",
           "description": "中断した所から続ける"
         },
+        "--stop": {
+          "type": "boolean",
+          "description": "止める。流している ndf run を工程の境目で止めてから、計画を回すプロセスと --detach の繰り返しを終わらせる。次の ndf queue（--detach）で続きから回る"
+        },
         "--leave": {
           "type": "boolean",
           "description": "打った所のリポジトリを計画から外す。流している ndf run は終わるまで流す"
         },
         "--within": {
           "type": "number",
-          "description": "--pause の時間の上限。過ぎたら今の工程を捨てて止める"
+          "description": "--pause・--stop の時間の上限。過ぎたら今の工程を捨てて止める"
         },
         "--after": {
           "type": "integer",

@@ -8,6 +8,7 @@
     ndf queue --ask "<要望>"                                       # 人の要望を送る（例「#123 を先に」「#45 はやらない」「#67 を承認する」）
     ndf queue --pause [--within <秒>]                              # 中断する。流している ndf run は工程の境目で止まる
     ndf queue --resume [--detach]                                 # 中断した所から続ける（マシンの再起動の後も同じ）
+    ndf queue --stop [--within <秒>]                               # 止める。ndf run を工程の境目で止め、計画を回すプロセスと繰り返しを終わらせる
     ndf queue --leave                                             # 打った所のリポジトリを計画から外す
 
 計画の SSOT は耐久ワークフロー（DBOS）の記録で、状態の保存先の `queue/` に 1 つ置く（マシンごとに 1 本。`plan`）。
@@ -31,6 +32,7 @@
 `--pause` の間は新しい判断と新しい `ndf run` を始めず、流している `ndf run` には工程の境目で止まる求めを書く。
 `--within` の秒を過ぎたら、今の工程を捨てて止める（再開でその工程からやり直す）。状態の `metrics.state` は
 `running`・`pausing`（止まるのを待つ Issue の数は `metrics.stopping`）・`paused` のどれか。
+`--stop` は中断で `ndf run` が止まってから、計画を回すプロセスと `--detach` の繰り返しを終わらせ、`runner.json` と中断の求めを消す（`stop`。#6254）。
 認証（gh・`claude auth status`・クラウド）が切れたリポジトリは、種類ごとに `kind` が `auth` の項目（`result` は `auth_stopped`）を出し、
 理由と、計画を回している tmux の画面へ入る `attach` のコマンドを添える（#5895。`--detach` で回していなければ null）。
 待機中の Issue（待ち行列の `queued` と、開いた blocked by が残って待ち行列に入らない `blocked`）の項目は、待っている理由を種類の値で
@@ -45,16 +47,13 @@ from __future__ import annotations
 import argparse
 import importlib
 import os
-import time
 from pathlib import Path
 from typing import Any, Optional
 
 from ndf import cli
 from ndf.contracts import limits, result
 from ndf.core import places
-from ndf.core.json_files import write_json
-from ndf.domains.queue import concurrency, plan, priority, runner, scope, status, wait
-from ndf.domains.queue.pause import PAUSE
+from ndf.domains.queue import concurrency, pause, plan, priority, runner, scope, status, stop, wait
 from ndf.domains.queue.shape import NEWER_VERSION
 from ndf.domains.relay import queue_window, signals
 from ndf.domains.run import detach, flow, record
@@ -98,23 +97,29 @@ def _parser() -> argparse.ArgumentParser:
     one.add_argument("--ask", metavar="要望", help="人の要望を送る。次の判断で反映する")
     one.add_argument("--pause", action="store_true", help="中断する。流している ndf run は工程の境目で止まる")
     one.add_argument("--resume", action="store_true", help="中断した所から続ける")
+    one.add_argument(
+        "--stop",
+        action="store_true",
+        help="止める。流している ndf run を工程の境目で止めてから、計画を回すプロセスと --detach の繰り返しを終わらせる。"
+        "次の ndf queue（--detach）で続きから回る",
+    )
     one.add_argument("--leave", action="store_true", help="打った所のリポジトリを計画から外す。流している ndf run は終わるまで流す")
-    p.add_argument("--within", type=float, metavar="秒", help="--pause の時間の上限。過ぎたら今の工程を捨てて止める")
+    p.add_argument("--within", type=float, metavar="秒", help="--pause・--stop の時間の上限。過ぎたら今の工程を捨てて止める")
     p.add_argument("--after", type=int, metavar="番号", help="--wait の、前の待ちが返した最後の事象の番号。省けば今の最後の番号")
     return p
 
 
 def _check_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     """一緒に渡せない引数を断る。"""
-    if args.within is not None and not args.pause:
-        parser.error("--within は --pause と一緒に渡す")
+    if args.within is not None and not (args.pause or args.stop):
+        parser.error("--within は --pause か --stop と一緒に渡す")
     if args.after is not None and not args.wait:
         parser.error("--after は --wait と一緒に渡す")
     for option, value in (("--priority", args.priority), ("--concurrency", args.concurrency)):
         if value is not None and value < 1:
             parser.error(f"{option} は 1 以上の整数を渡す")
     adding = args.concurrency is not None or args.priority is not None or "scope" in args
-    if adding and (args.ask is not None or any((args.status, args.wait, args.pause, args.leave))):
+    if adding and (args.ask is not None or any((args.status, args.wait, args.pause, args.stop, args.leave))):
         parser.error("--concurrency・--priority・--scope はリポジトリを計画へ加えるとき（--resume・--detach を含む）に渡す")
 
 
@@ -145,19 +150,13 @@ def _send_wish(folder: Path, main: Path, text: str) -> int:
 
 
 def _request_pause(folder: Path, within: Optional[float]) -> int:
-    write_json(folder / PAUSE, {"at": time.time(), "until": None if within is None else time.time() + within})
+    pause.write_request(folder, within)
     sent = plan.send_message(folder, {"kind": "pause"}, tries=1)
     note = ""
     if sent is None:  # 求めはファイルに残るので、起動中でも待たない
         starting = runner.starting(folder)
         note = "（計画はまだ起動中なので、最初の周から効く）" if starting else "（回っている計画が無いので、次に回したときから効く）"
     return result.emit(result.result(TOOL, result.OK, f"中断を求めた{note}。止まりは ndf queue --status の metrics.state で読める"))
-
-
-def _end_pause(folder: Path) -> None:
-    """中断の求めを消し、最後の周の休みを終わらせる。回すプロセスが無くても記録に残り、起動し直した周がすぐに読む（#5974）。"""
-    (folder / PAUSE).unlink(missing_ok=True)
-    plan.send_message(folder, {"kind": "resume"}, tries=1)
 
 
 # 窓口にした会話に起床の hook の登録が無い（中継の外か、Claude Code のバージョンが `cache.rewake` の `versions` に無い。#6180）
@@ -197,7 +196,7 @@ def _leave(folder: Path, main: Path) -> int:
 
 
 def _join(folder: Path, main: Path, other: dict[str, Any], resume: bool, warnings: list[str]) -> int:
-    """回っている計画へ、打った所のリポジトリを足す（再開は `_end_pause` が伝えてある）。"""
+    """回っている計画へ、打った所のリポジトリを足す（再開は `stop.end_pause` が伝えてある）。"""
     following = wait.first_wait(folder)
     sent = runner.send_or_wait(folder, {"kind": plan.JOIN, "repo": str(main)})
     if sent is None:
@@ -281,6 +280,8 @@ def _dispatch(argv: list[str]) -> int:
         return _send_wish(folder, main_dir, args.ask)
     if args.pause:
         return _request_pause(folder, args.within)
+    if args.stop:
+        return result.emit(stop.stop_result(TOOL, folder, args.within, os.environ))
     if args.leave:
         return _leave(folder, main_dir)
     warnings: list[str] = []
@@ -288,5 +289,5 @@ def _dispatch(argv: list[str]) -> int:
         warnings = _claim_window(folder, main_dir)
         _save_settings(args, folder, main_dir)
     if args.resume:
-        _end_pause(folder)
+        stop.end_pause(folder)
     return _start_in_tmux(args, argv, folder, main_dir, warnings) if args.detach else _serve(args, folder, main_dir, warnings)
