@@ -173,3 +173,31 @@ def test_the_steps_match_the_workflow_definitions_and_every_mode_has_the_same_va
     assert {k[2] for k in keys if k[3] == "seconds"} == timed
     assert {k[2] for k in keys if k[3] == "model"} == {k[2] for k in keys if k[3] == "effort"} == with_ai
     assert all(len(found) == 1 for found in values.values())
+
+
+# NOTE: 現状固定（#6266 のリファクタリングの前に、今の出力を期待値にした）。
+@pytest.mark.parametrize(
+    ("value", "schema", "expected"),
+    [
+        (True, {"type": "integer"}, "型が integer でない"),
+        (1, {"type": "boolean"}, "型が boolean でない"),
+        (1.5, {"type": "integer"}, "型が integer でない"),
+        (True, {}, None),
+        ("x", {"type": "string", "enum": ["a", "b"]}, "選べる値は a・b"),
+        (3, {"enum": [1, 2]}, "選べる値は 1・2"),
+        (0, {"type": "integer", "minimum": 1}, "1 以上でない"),
+        (1, {"exclusiveMinimum": 1}, "1 より大きくない"),
+        (9, {"maximum": 5}, "5 以下でない"),
+        (5, {"exclusiveMaximum": 5}, "5 より小さくない"),
+        (3, {"minimum": 1, "maximum": 5}, None),
+        ("ab", {"type": "string", "pattern": "^a$"}, "形が ^a$ に合わない"),
+        ("a", {"pattern": "^a$"}, None),
+        ([1, "x", -1], {"type": "array", "items": {"type": "integer", "minimum": 0}}, "型が integer でない"),
+        ([1, 2], {"items": {"type": "integer"}}, None),
+        (None, {"type": "null"}, None),
+        ({}, {"type": "object"}, None),
+        (5, {"pattern": "^a$"}, None),
+    ],
+)
+def test_shape_error_names_the_first_mismatch(value: Any, schema: dict[str, Any], expected: Any):
+    assert st.shape_error(value, schema) == expected
