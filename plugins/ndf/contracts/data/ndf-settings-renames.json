@@ -1,5 +1,5 @@
 {
-  "summary": "設定の項目の削除の表（#4882・#5120）。列は id・file（ndf-files の ID）・old（JSON Pointer）・new（null）。when（JSON Pointer → 値）を持つ行は、全部の値が一致する中身だけを消す。ndf settings migrate と設定を読む側の止める検査が読み、親のキーの行を子のキーの行より先に置く",
+  "summary": "設定の項目の削除の表（#4882・#5120・#6247）。列は id・file（ndf-files の ID）・old（JSON Pointer）・new（null）。when（JSON Pointer → 値）を持つ行は、全部の値が一致する中身だけを消す。ndf settings migrate と設定を読む側の止める検査が読み、親のキーの行を子のキーの行より先に置く",
   "rows": [
     {
       "id": "release-changelog",
@@ -38,6 +38,13 @@
         "/released/source": "changelog"
       },
       "issue": 4882
+    },
+    {
+      "id": "worktree-guard",
+      "file": "worktree",
+      "old": "/guard",
+      "new": null,
+      "issue": 6247
     }
   ]
 }

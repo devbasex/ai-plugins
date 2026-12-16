@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "ndf-settings/worktree.schema.json",
   "title": "worktree の運用の設定（.ndf/worktree.json）",
-  "description": "worktree の用意（書き込みの案内・メインディレクトリの追従・依存・ローカルの動作検証・テスト環境）の設定。メインディレクトリから読む。無ければ worktree の運用を使わない。スプリントの起点と PR のマージ先はブランチ戦略の設定（.ndf/project.json の branch_strategy）が持つ",
+  "description": "worktree の用意（メインディレクトリの追従・依存・ローカルの動作検証・テスト環境）の設定。メインディレクトリから読む。無ければ worktree の運用を使わない。スプリントの起点と PR のマージ先はブランチ戦略の設定（.ndf/project.json の branch_strategy）が持つ",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -62,23 +62,6 @@
       "pattern": "^[^-]",
       "default": "origin",
       "description": "取得・検証・差分の基準・送信に使う git のリモートの名前。未指定なら既定の名前を使う。- で始まる名前は受けない"
-    },
-    "guard": {
-      "type": "object",
-      "additionalProperties": true,
-      "properties": {
-        "allow_paths": {
-          "type": "array",
-          "description": "メインディレクトリで編集しても案内を出さないパス。末尾が / の項目は前方一致、それ以外は完全一致とその配下。空の配列は「何も許可しない」を意味する。未指定なら組み込みの既定を使う",
-          "items": {
-            "type": "string"
-          },
-          "x-ndf": {
-            "class": "guard"
-          }
-        }
-      },
-      "description": "メインディレクトリでの編集の案内（guard）。allow_paths は案内を出さないパス"
     },
     "follow_branch": {
       "type": "boolean",
@@ -460,12 +443,7 @@
   "examples": [
     {
       "version": 1,
-      "guard": {
-        "allow_paths": [
-          "issues/",
-          "docs/"
-        ]
-      }
+      "follow_branch": true
     }
   ]
 }
