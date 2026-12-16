@@ -106,6 +106,7 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `NDF_FACTORY_RUN` | service | flag | — | サービスの実行ジョブの中で動いているマーカー | 公開 |
 | `NDF_HOOK_OFF` | user | string | — | 止める guard の名前をカンマでつなぐ。all で全部を止める。無ければ全部の guard が働く。閾値はこの変数で受けず、上限の設定から読む | 内部（予告なく変えてよい） |
 | `NDF_HOST_PATHS` | user | string | — | ホストのパスの対応表。<開発コンテナの中のパス>=<ホストのパス> を ; で区切って並べる。あれば設定の testenv.host_paths を読まない | 内部（予告なく変えてよい） |
+| `NDF_IN_CONTAINER` | user | string | — | 1 ならコンテナの中とみなす（#6247）。/.dockerenv も /run/.containerenv も作らない実行環境で、起動する側が渡す。ndf settings が、書けるスコープ（コンテナの中は container、外は pc）を決めるのに読む | 内部（予告なく変えてよい） |
 | `NDF_ISSUE_REQUEST_FILE` | service | path | — | 作業のリポジトリと別の起票先への起票を、承認資料を書かずにリクエストの 1 行（{repo, title, body, labels} の JSON）として足すファイル。サービスが起票するかを決める。無ければ承認資料で止まる | 公開 |
 | `NDF_LAUNCHER_DIGEST` | ndf | string | — | ランチャー（cli/src/ndf_cli）が bin/ndf を起動するときに渡す、自分のパッケージの .py のファイルすべてのダイジェスト。本体は読んだ直後に自分の環境から外し、プラグインのランチャーと違えば入れ直しの 1 行を出す。無ければ確かめない | 内部（予告なく変えてよい） |
 | `NDF_LAUNCH_CODEX_EFFORT` | user | string | — | NDF が起動する Codex の推論の強さ（model_reasoning_effort）の一時的な上書き（#2944）。値は表 launch-experiments の codex の順位にあるものだけで、無い値は起動しない。効いた起動は実験に数えない。無ければ実験の割り付けか基準の組の値 | 内部（予告なく変えてよい） |

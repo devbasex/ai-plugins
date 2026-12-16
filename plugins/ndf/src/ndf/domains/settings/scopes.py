@@ -22,11 +22,11 @@ IO_FORMAT = 1
 SHAPE = ("type", "enum", "minimum", "exclusiveMinimum", "maximum", "exclusiveMaximum", "pattern", "description")
 
 
-def _stamp() -> dict[str, Any]:
+def stamp() -> dict[str, Any]:
     return {"format": IO_FORMAT, "ndf_version": identity.version_of(identity.ROOT)}
 
 
-def _opened(root: Path) -> core.Settings:
+def opened_at(root: Path) -> core.Settings:
     """`root` から見た設定。git のリポジトリの外なら、リポジトリと個人設定の無い設定。"""
     here = root.resolve()
     if not here.is_dir():
@@ -62,7 +62,7 @@ def _unused_item(one: core.Unused) -> dict[str, Any]:
     return {"scope": one.written.scope, "value": one.written.value, **path, "reason": one.reason}
 
 
-def _value_item(got: core.Resolved) -> dict[str, Any]:
+def value_item(got: core.Resolved) -> dict[str, Any]:
     item: dict[str, Any] = {"kind": "setting", "key": got.definition.key, "value": got.value, "scope": got.scope}
     if got.path is not None:
         item["path"] = got.path
@@ -72,7 +72,7 @@ def _value_item(got: core.Resolved) -> dict[str, Any]:
     return {**item, "applies": rules.applies, "pending": rules.pending, "unused": [_unused_item(u) for u in got.unused]}
 
 
-def _unknown_item(one: core.Unused) -> dict[str, Any]:
+def unknown_item(one: core.Unused) -> dict[str, Any]:
     """知らないキー。値は、この NDF が形も中身も知らないので返さない。"""
     return {"kind": "unknown-setting", "key": one.written.value, "scope": one.written.scope, "path": one.written.path, "reason": one.reason}
 
@@ -93,19 +93,19 @@ def _written_items(opened: core.Settings, scope: str) -> list[dict[str, Any]]:
 
 def schema() -> dict[str, Any]:
     items = [_definition_item(found) for found in core.definitions().values()]
-    return result.result(TOOL, result.OK, f"設定のキーは {len(items)} 個", items, _stamp())
+    return result.result(TOOL, result.OK, f"設定のキーは {len(items)} 個", items, stamp())
 
 
 def value_list(root: Path, scope: Optional[str]) -> dict[str, Any]:
     """効いている値の一覧。`scope` があれば、そのスコープに書いてある値の一覧。"""
     try:
-        opened = _opened(root)
+        opened = opened_at(root)
         if scope is None:
-            items = [_value_item(opened.resolve(key)) for key in core.definitions()]
+            items = [value_item(opened.resolve(key)) for key in core.definitions()]
         else:
             items = _written_items(opened, scope)
-        unknown = [_unknown_item(u) for u in opened.unknown() if scope in (None, u.written.scope)]
-        metrics = {**_stamp(), "revisions": opened.revisions, "copied": opened.copied()}
+        unknown = [unknown_item(u) for u in opened.unknown() if scope in (None, u.written.scope)]
+        metrics = {**stamp(), "revisions": opened.revisions, "copied": opened.copied()}
     except core.SettingsError as exc:
         return result.stopped(TOOL, "invalid", str(exc))
     note = f"。知らないキーが {len(unknown)} 個ある" if unknown else ""
@@ -115,11 +115,11 @@ def value_list(root: Path, scope: Optional[str]) -> dict[str, Any]:
 def got(root: Path, key: str) -> dict[str, Any]:
     """1 つのキーの値と出どころ。"""
     try:
-        opened = _opened(root)
+        opened = opened_at(root)
         found = opened.resolve(key)
     except core.SettingsError as exc:
         return result.stopped(TOOL, "invalid", str(exc))
     unread = found.definition.rules.pending and found.scope != core.LAUNCH
     note = "。この値を使う側は、まだこの設定を読まない" if unread else ""
     summary = f"{key} は {found.scope} の値が効く{note}"
-    return result.result(TOOL, result.OK, summary, [_value_item(found)], {**_stamp(), "revisions": opened.revisions})
+    return result.result(TOOL, result.OK, summary, [value_item(found)], {**stamp(), "revisions": opened.revisions})

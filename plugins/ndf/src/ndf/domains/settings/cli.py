@@ -1,9 +1,13 @@
 """サブコマンド `ndf settings`: 設定の定義と今効いている値を返し（`schema`・`list`・`get`。`scopes` が受け持つ。#6247）、
+1 つのスコープへ値を書き（`set`・`unset`・`receive`。`write` が受け持つ）、
 利用者の設定（`.ndf/`）を改名表に従って書き換える（キーの改名 #3613・項目の削除 #4882）。
 
     ndf settings schema                                            キーの定義の一覧
     ndf settings list [--scope <スコープ>] [--root <リポジトリ>]    効いている値・決めたスコープ・使わなかった値
     ndf settings get <キー> [--root <リポジトリ>]                   1 つのキーの同じもの
+    ndf settings set <キー> <値> --scope <スコープ> [--if-revision <ハッシュ>] [--by <人>] [--root <リポジトリ>]
+    ndf settings unset <キー> --scope <スコープ> [--if-revision <ハッシュ>] [--by <人>] [--root <リポジトリ>]
+    ndf settings receive --scope user|pc [--by <人>] < コピーの全体
 
     ndf settings migrate --root <リポジトリ>                       差分と差分のハッシュを示す（書かない）
     ndf settings migrate --root <リポジトリ> --apply <差分のハッシュ>  示した差分を承認した後に書く
@@ -21,7 +25,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -30,13 +34,10 @@ from ndf import cli, contracts
 from ndf.contracts import result
 from ndf.core import settings as core
 from ndf.domains.records import jsonfile
-from ndf.domains.settings import renames, scopes
+from ndf.domains.settings import renames, scopes, write
 from ndf.values import SHA256_HEX
 
 TOOL = cli.tool_of(__name__)
-# --apply の値の形（plan が返す sha256 の 16 進）
-# 書くときのインデント（人が書いた .ndf/ の実物と同じ）
-INDENT = 2
 # 書き換えの対象の設定のスキーマの保存先（contracts/schemas/ からの相対）
 SCHEMA_DIR = "ndf-settings"
 
@@ -52,17 +53,6 @@ class Target:
     migrated: dict[str, Any]
     patch: list[dict[str, Any]]
     old: int
-
-
-def _dump(data: Any) -> str:
-    return json.dumps(data, indent=INDENT, ensure_ascii=False) + "\n"
-
-
-def _write(path: Path, text: str) -> None:
-    """同じディレクトリの一時ファイルへ書いてから付け替える（書きかけのファイルを残さない）。"""
-    tmp = path.with_name(f".{path.name}.{os.getpid()}")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
 
 
 def _targets(root: Path) -> list[Target]:
@@ -106,7 +96,7 @@ def plan(root: Path) -> dict[str, Any]:
             "path": t.rel,
             "old_keys": t.old,
             "patch": t.patch,
-            "reindent": _dump(json.loads(t.text)) != t.text,
+            "reindent": write.settings_text(json.loads(t.text)) != t.text,
         }
         for t in changed
     ]
@@ -140,7 +130,7 @@ def apply(root: Path, digest: str) -> dict[str, Any]:
     written: list[dict[str, Any]] = []
     for t in changed:
         try:
-            _write(t.path, _dump(t.migrated))
+            write.replace_file(t.path, write.settings_text(t.migrated))
         except OSError as exc:
             done = "、".join(w["path"] for w in written) or "無し"
             return result.stopped(TOOL, "invalid", f"{t.rel} を書けない: {exc}。書き終えたファイル: {done}", items=written)
@@ -149,7 +139,9 @@ def apply(root: Path, digest: str) -> dict[str, Any]:
 
 
 def _parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog=f"ndf {TOOL}", description="設定の定義と今効いている値を返し、旧いキーを書き換える（改名と削除）")
+    p = argparse.ArgumentParser(
+        prog=f"ndf {TOOL}", description="設定の定義と今効いている値を返し、値を書き、旧いキーを書き換える（改名と削除）"
+    )
     sub = p.add_subparsers(dest="cmd", required=True)
     m = sub.add_parser("migrate", help="改名表に従い、旧いキーを持つ設定の差分を示す（--apply で承認した差分を書く）")
     m.add_argument("--root", required=True, help="リポジトリの根")
@@ -162,6 +154,22 @@ def _parser() -> argparse.ArgumentParser:
     g = sub.add_parser("get", help="1 つのキーの値と、決めたスコープ・使わなかった値を返す")
     g.add_argument("key", help="キーの名前（例: worktree.disk.free_floor_gib）")
     g.add_argument("--root", default=".", help=here)
+    writable = [s for s in core.SCOPES if s not in (core.DEFAULT, core.LAUNCH, core.USER)]
+    revision = "list が返したファイルの中身のハッシュ（SHA-256）。読んだ後にファイルが変わっていれば書かずに断る"
+    by = "書いた人として記録に残す名前。省けば OS の利用者の名前"
+    st = sub.add_parser("set", help="1 つのキーの値を、1 つのスコープのファイルへ確かめてから書く")
+    st.add_argument("key", help="キーの名前（例: worktree.follow_branch）")
+    st.add_argument("value", help="値。文字列のキーならそのまま、ほかは JSON として読む")
+    un = sub.add_parser("unset", help="1 つのキーの値を、1 つのスコープのファイルから消す")
+    un.add_argument("key", help="キーの名前（例: worktree.follow_branch）")
+    for one in (st, un):
+        one.add_argument("--scope", required=True, choices=writable, help="書くスコープ")
+        one.add_argument("--if-revision", help=revision)
+        one.add_argument("--by", help=by)
+        one.add_argument("--root", default=".", help=here)
+    rc = sub.add_parser("receive", help="ユーザーか所有PC の設定のコピーの全体を標準入力から受け取って置き換える")
+    rc.add_argument("--scope", required=True, choices=[core.USER, core.PC], help="置き換えるコピーのスコープ")
+    rc.add_argument("--by", help=by)
     return p
 
 
@@ -169,11 +177,17 @@ def main(argv: list[str]) -> int:
     args = _parser().parse_args(argv)
     if args.cmd == "schema":
         return result.emit(scopes.schema())
+    if args.cmd == "receive":
+        return result.emit(write.receive_copy(args.scope, sys.stdin.buffer.read(), args.by))
     root = Path(args.root)
     if args.cmd == "list":
         return result.emit(scopes.value_list(root, args.scope))
     if args.cmd == "get":
         return result.emit(scopes.got(root, args.key))
+    if args.cmd == "set":
+        return result.emit(write.set_value(root, args.key, args.value, args.scope, args.if_revision, args.by))
+    if args.cmd == "unset":
+        return result.emit(write.unset_value(root, args.key, args.scope, args.if_revision, args.by))
     if args.apply is None:
         return result.emit(plan(root))
     if not SHA256_HEX.fullmatch(args.apply):

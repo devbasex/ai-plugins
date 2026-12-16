@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "settings-changes.schema.json",
+  "title": "設定を書いた記録の 1 行",
+  "description": "ndf settings の set・unset・receive が書いた記録（表 ndf-files の settings-changes）の行（#6247）。誰が・いつ・どのスコープの何を変えたかを残す。リポジトリの値は git の履歴にも残る",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "at", "action", "by", "scope", "path", "ndf_version"],
+  "properties": {
+    "version": {"$ref": "common.schema.json#/$defs/version"},
+    "at": {"$ref": "common.schema.json#/$defs/time"},
+    "action": {"enum": ["set", "unset", "receive"], "description": "書いたコマンド"},
+    "by": {"type": "string", "minLength": 1, "description": "書いた人（--by。省けば OS の利用者の名前）"},
+    "scope": {"enum": ["user", "pc", "container", "repo", "local"], "description": "書いた設定のスコープ"},
+    "path": {"type": "string", "minLength": 1, "description": "書いたファイルの絶対パス"},
+    "key": {"type": "string", "description": "書いたキー（set・unset のとき）"},
+    "before": {"description": "前の値（set・unset で、前に値があったとき）"},
+    "after": {"description": "後の値（set のとき）"},
+    "revision_before": {"type": ["string", "null"], "description": "受け取る前のコピーのハッシュ（receive のとき。コピーが無ければ null）"},
+    "revision_after": {"type": "string", "description": "受け取った後のコピーのハッシュ（receive のとき）"},
+    "ndf_version": {"type": ["string", "null"], "description": "書いた NDF のバージョン"}
+  }
+}

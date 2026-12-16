@@ -345,10 +345,15 @@
 | `ndf settings get` | `key`（string・必須・位置）: キーの名前（例: worktree.disk.free_floor_gib）<br>`--root`（string・任意・既定 `"."`）: リポジトリの根。省けば今の場所。リポジトリの外なら、リポジトリと個人設定の無い結果を返す |
 | `ndf settings list` | `--scope`（string・任意・値 `default`・`user`・`pc`・`container`・`repo`・`local`・`launch`）: このスコープに書いてある値だけを返す<br>`--root`（string・任意・既定 `"."`）: リポジトリの根。省けば今の場所。リポジトリの外なら、リポジトリと個人設定の無い結果を返す |
 | `ndf settings migrate` | `--root`（string・必須）: リポジトリの根<br>`--apply`（string・任意）: 承認した差分のハッシュ（migrate が示した 64 桁の 16 進） |
+| `ndf settings receive` | `--scope`（string・必須・値 `user`・`pc`）: 置き換えるコピーのスコープ<br>`--by`（string・任意）: 書いた人として記録に残す名前。省けば OS の利用者の名前 |
 | `ndf settings schema` | 引数を受けない |
+| `ndf settings set` | `key`（string・必須・位置）: キーの名前（例: worktree.follow_branch）<br>`value`（string・必須・位置）: 値。文字列のキーならそのまま、ほかは JSON として読む<br>`--scope`（string・必須・値 `pc`・`container`・`repo`・`local`）: 書くスコープ<br>`--if-revision`（string・任意）: list が返したファイルの中身のハッシュ（SHA-256）。読んだ後にファイルが変わっていれば書かずに断る<br>`--by`（string・任意）: 書いた人として記録に残す名前。省けば OS の利用者の名前<br>`--root`（string・任意・既定 `"."`）: リポジトリの根。省けば今の場所。リポジトリの外なら、リポジトリと個人設定の無い結果を返す |
+| `ndf settings unset` | `key`（string・必須・位置）: キーの名前（例: worktree.follow_branch）<br>`--scope`（string・必須・値 `pc`・`container`・`repo`・`local`）: 書くスコープ<br>`--if-revision`（string・任意）: list が返したファイルの中身のハッシュ（SHA-256）。読んだ後にファイルが変わっていれば書かずに断る<br>`--by`（string・任意）: 書いた人として記録に残す名前。省けば OS の利用者の名前<br>`--root`（string・任意・既定 `"."`）: リポジトリの根。省けば今の場所。リポジトリの外なら、リポジトリと個人設定の無い結果を返す |
 
-結果の `metrics`: `copied`（object）・`digest`（string）・`files`（integer）・`format`（integer）・`ndf_version`（string か null）・`revisions`（object）。`items` の要素は次の 4 つの形のどれかである。各項目の意味は結果のスキーマにある。
+結果の `metrics`: `copied`（object）・`digest`（string）・`files`（integer）・`format`（integer）・`ndf_version`（string か null）・`revision`（string か null）・`revisions`（object）。`items` の要素は次の 6 つの形のどれかである。各項目の意味は結果のスキーマにある。
 
+- : 決まった項目を持たない
+- : 決まった項目を持たない
 - : 決まった項目を持たない
 - : 決まった項目を持たない
 - : 決まった項目を持たない

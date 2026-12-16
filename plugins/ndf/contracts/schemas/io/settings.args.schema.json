@@ -86,12 +86,130 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "receive",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--scope": {
+          "type": "string",
+          "enum": [
+            "user",
+            "pc"
+          ],
+          "description": "置き換えるコピーのスコープ"
+        },
+        "--by": {
+          "type": "string",
+          "description": "書いた人として記録に残す名前。省けば OS の利用者の名前"
+        }
+      },
+      "required": [
+        "subcommand",
+        "--scope"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "schema",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         }
       },
       "required": [
         "subcommand"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "set",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "key": {
+          "type": "string",
+          "description": "キーの名前（例: worktree.follow_branch）",
+          "x-ndf-positional": true
+        },
+        "value": {
+          "type": "string",
+          "description": "値。文字列のキーならそのまま、ほかは JSON として読む",
+          "x-ndf-positional": true
+        },
+        "--scope": {
+          "type": "string",
+          "enum": [
+            "pc",
+            "container",
+            "repo",
+            "local"
+          ],
+          "description": "書くスコープ"
+        },
+        "--if-revision": {
+          "type": "string",
+          "description": "list が返したファイルの中身のハッシュ（SHA-256）。読んだ後にファイルが変わっていれば書かずに断る"
+        },
+        "--by": {
+          "type": "string",
+          "description": "書いた人として記録に残す名前。省けば OS の利用者の名前"
+        },
+        "--root": {
+          "type": "string",
+          "default": ".",
+          "description": "リポジトリの根。省けば今の場所。リポジトリの外なら、リポジトリと個人設定の無い結果を返す"
+        }
+      },
+      "required": [
+        "subcommand",
+        "key",
+        "value",
+        "--scope"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "unset",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "key": {
+          "type": "string",
+          "description": "キーの名前（例: worktree.follow_branch）",
+          "x-ndf-positional": true
+        },
+        "--scope": {
+          "type": "string",
+          "enum": [
+            "pc",
+            "container",
+            "repo",
+            "local"
+          ],
+          "description": "書くスコープ"
+        },
+        "--if-revision": {
+          "type": "string",
+          "description": "list が返したファイルの中身のハッシュ（SHA-256）。読んだ後にファイルが変わっていれば書かずに断る"
+        },
+        "--by": {
+          "type": "string",
+          "description": "書いた人として記録に残す名前。省けば OS の利用者の名前"
+        },
+        "--root": {
+          "type": "string",
+          "default": ".",
+          "description": "リポジトリの根。省けば今の場所。リポジトリの外なら、リポジトリと個人設定の無い結果を返す"
+        }
+      },
+      "required": [
+        "subcommand",
+        "key",
+        "--scope"
       ]
     }
   ]

@@ -50,6 +50,7 @@
     {"id": "design-mock", "location": "issues", "path": "<n>/mock/<名前>", "kind": "document", "tracked": true, "writer": "設計の工程", "ends": "archived"},
     {"id": "archived-docs", "location": "issues-old", "path": "<name>.md", "kind": "document", "tracked": true, "writer": "クリーンアップの工程", "ends": "kept"},
     {"id": "tickets-root", "location": "state-root", "path": "tickets/", "kind": "record", "tracked": false, "writer": "チケットの読み書き（#5418。<所有者>/<リポジトリ>/ の下に、書き込みの記録 writes.jsonl・下書き drafts/・チケットのコピー copies/<接続先>/・受け入れ条件の確認の記録 acceptance/<接続先>/ を置く。所有者だけが読める）", "ends": "kept"},
+    {"id": "settings-changes", "location": "state-root", "path": "settings-changes.jsonl", "kind": "record", "tracked": false, "writer": "ndf settings の set・unset・receive（#6247。誰が・いつ・どのスコープの何を変えたか。追記だけ）", "ends": "kept"},
     {"id": "worker-append-lock", "location": "state-root", "path": "worker-append.lock", "kind": "exchange", "tracked": false, "writer": "worker の報告の追記（C5）", "ends": "kept"},
     {"id": "relay-hub-state", "location": "relay-hub", "path": "hub.json", "kind": "exchange", "tracked": false, "writer": "中継（M3）", "ends": "replaced"},
     {"id": "relay-hub-registry", "location": "relay-hub", "path": "registry.json", "kind": "exchange", "tracked": false, "writer": "中継（M3）", "ends": "replaced"},

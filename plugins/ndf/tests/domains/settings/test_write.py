@@ -1,0 +1,239 @@
+"""`ndf settings set`・`unset`・`receive`: 確かめてから 1 つのスコープへ書き、外れれば何も書かない（#6247 の実装 2）。"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import sys
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import git_sandbox
+import pytest
+
+from ndf import identity
+from ndf.contracts import result
+from ndf.core import settings as core
+from ndf.domains.settings import cli
+
+
+class Place:
+    """リポジトリ（メインディレクトリ）と、ユーザー・所有PC・コンテナの設定の保存先。"""
+
+    def __init__(self, base: Path, monkeypatch: pytest.MonkeyPatch, *, inside: bool):
+        self.root, self.config = base / "repo", base / "config"
+        self.root.mkdir(parents=True)
+        git_sandbox.sh(self.root, "init", "-q")
+        (self.root / ".ndf").mkdir()
+        self.host = self.config / "ndf" / "settings"
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(self.config))
+        monkeypatch.setattr(core, "CONTAINER_MARKERS", ())
+        if inside:
+            monkeypatch.setenv("NDF_IN_CONTAINER", "1")
+        else:
+            monkeypatch.delenv("NDF_IN_CONTAINER", raising=False)
+
+    def put(self, name: str, data: dict[str, Any]) -> Path:
+        path = self.root / ".ndf" / name
+        path.write_text(json.dumps({"version": 1, **data}, indent=2) + "\n", encoding="utf-8")
+        return path
+
+    def files(self) -> dict[str, bytes]:
+        """リポジトリの .ndf と保存先のファイルの中身（錠と、錠を置く追跡しない .ndf/var を除く）。"""
+        found = [*(self.root / ".ndf").rglob("*"), *self.host.rglob("*")]
+        var = self.root / ".ndf" / "var"
+        return {str(p): p.read_bytes() for p in found if p.is_file() and not p.name.endswith(".lock") and not p.is_relative_to(var)}
+
+    def read(self, path: Path) -> dict[str, Any]:
+        return json.loads(path.read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def place(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Place:
+    return Place(tmp_path, monkeypatch, inside=False)
+
+
+@pytest.fixture
+def container(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Place:
+    return Place(tmp_path, monkeypatch, inside=True)
+
+
+def _run(capsys: pytest.CaptureFixture[str], *argv: str) -> dict[str, Any]:
+    code = cli.main(list(argv))
+    got = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert result.errors(got, code) == []
+    return got
+
+
+def _records() -> list[dict[str, Any]]:
+    path = identity.state_dir_in(os.environ) / "settings-changes.jsonl"
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+
+
+def _open_hosts(monkeypatch: pytest.MonkeyPatch, *keys: str) -> None:
+    """キーを使う側を移した後の姿（`pending` を外す）にする。今はユーザー・所有PC・コンテナに置けるキーが、どれも `pending` のため。"""
+    opened = {k: replace(d, rules=replace(d.rules, pending=False)) if k in keys else d for k, d in core.definitions().items()}
+    monkeypatch.setattr(core, "definitions", lambda: opened)
+
+
+def test_set_writes_one_key_keeps_the_rest_and_returns_the_next_value(place: Place, capsys):
+    path = place.put("backlog.json", {"capacity": 20})
+    got = _run(capsys, "set", "backlog.quality.min", "3", "--scope", "repo", "--root", str(place.root), "--by", "alice")
+    change, effective = got["items"]
+    assert got["status"] == "ok" and change["changed"] and "previous" not in change and change["value"] == 3
+    assert place.read(path) == {"version": 1, "capacity": 20, "quality": {"min": 3}}
+    assert (effective["value"], effective["scope"]) == (3, "repo")
+    assert [(r["action"], r["key"], r["after"], r["by"]) for r in _records()] == [("set", "backlog.quality.min", 3, "alice")]
+
+    again = _run(capsys, "set", "backlog.quality.min", "2", "--scope", "repo", "--root", str(place.root))
+    assert again["items"][0]["previous"] == 3 and place.read(path)["quality"] == {"min": 2}
+
+
+def test_unset_removes_the_value_and_a_second_unset_writes_nothing(place: Place, capsys):
+    path = place.put("backlog.json", {"quality": {"label": "debt"}})
+    got = _run(capsys, "unset", "backlog.quality.label", "--scope", "repo", "--root", str(place.root))
+    change, effective = got["items"]
+    assert (change["previous"], change["changed"]) == ("debt", True)
+    assert (effective["value"], effective["scope"]) == ("quality", "default")
+    assert place.read(path) == {"version": 1}
+    before, rows = place.files(), len(_records())
+    again = _run(capsys, "unset", "backlog.quality.label", "--scope", "repo", "--root", str(place.root))
+    assert again["status"] == "ok" and not again["items"][0]["changed"]
+    assert place.files() == before and len(_records()) == rows
+
+
+@pytest.mark.parametrize(
+    ("argv", "kind"),
+    [
+        (("set", "no.such.key", "1", "--scope", "repo"), "invalid"),  # 知らないキー
+        (("set", "backlog.capacity", "many", "--scope", "repo"), "invalid"),  # JSON でない
+        (("set", "backlog.capacity", "true", "--scope", "repo"), "invalid"),  # 型が違う
+        (("set", "backlog.quality.ratio", "2", "--scope", "repo"), "invalid"),  # 範囲の外
+        (("set", "review.fixer_sessions", "true", "--scope", "repo"), "invalid"),  # 書いた後のファイルがスキーマに合わない
+        (("set", "worktree.follow_branch", "true", "--scope", "pc"), "refused"),  # 置けないスコープ
+        (("set", "worktree.follow_branch", "true", "--scope", "container"), "refused"),  # コンテナの外
+        (("set", "worktree.deps.run", '["make"]', "--scope", "repo"), "refused"),  # コマンドのキー
+        (("set", "project.test", '{"suites": []}', "--scope", "repo"), "refused"),  # コマンドのキー
+        (("set", "project.branch_strategy", "{}", "--scope", "repo"), "refused"),  # 専用のコマンドで書くキー
+        (("set", "relay.context_limit", "1000", "--scope", "repo"), "refused"),  # 使う側がまだ読まない
+        (("set", "project.phase", "initial", "--scope", "repo"), "refused"),  # 守りのキーをメインディレクトリで
+        (("set", "backlog.quality.label", "ghp_" + "a" * 36, "--scope", "repo"), "refused"),  # 秘密の形
+        (("unset", "worktree.deps.run", "--scope", "repo"), "refused"),  # コマンドのキーは消すのも断る
+    ],
+)
+def test_refused_writes_change_no_file(place: Place, capsys, argv: tuple[str, ...], kind: str):
+    place.put("review.json", {})
+    place.put("worktree.json", {"deps": {"run": ["make"]}})
+    before = place.files()
+    got = _run(capsys, *argv, "--root", str(place.root))
+    assert got["status"] == "stopped" and got["cause"]["kind"] == kind
+    assert place.files() == before and _records() == []
+    assert "ghp_" not in json.dumps(got)
+
+
+def test_scopes_without_a_file_are_refused_by_the_arguments(place: Place, capsys):
+    for scope in ("default", "launch", "user"):
+        with pytest.raises(SystemExit):
+            cli.main(["set", "backlog.capacity", "3", "--scope", scope, "--root", str(place.root)])
+
+
+def test_a_stale_revision_is_refused_and_the_current_one_is_written(place: Place, capsys):
+    path = place.put("backlog.json", {"capacity": 20})
+    listed = _run(capsys, "list", "--scope", "repo", "--root", str(place.root))
+    seen = listed["metrics"]["revisions"]["repo"][".ndf/backlog.json"]
+    place.put("backlog.json", {"capacity": 20, "scale": [1, 2]})  # 読んだ後に別の人が書いた
+    before = place.files()
+    argv = ("set", "backlog.capacity", "30", "--scope", "repo", "--root", str(place.root), "--if-revision")
+    got = _run(capsys, *argv, seen)
+    assert got["cause"]["kind"] == "refused" and got["metrics"]["revision"] != seen
+    assert place.files() == before
+    ok = _run(capsys, *argv, got["metrics"]["revision"])
+    assert ok["status"] == "ok" and place.read(path) == {"version": 1, "capacity": 30, "scale": [1, 2]}
+    assert ok["items"][0]["revision"] == core.revision_of(path.read_bytes())
+
+
+def test_writes_of_different_keys_after_the_same_read_keep_both(place: Place, capsys):
+    """画面が 2 つ、同じ時に読んだハッシュを渡さずに違うキーを書いても、後の書き込みは前のキーを消さない。"""
+    path = place.put("backlog.json", {})
+    _run(capsys, "set", "backlog.capacity", "20", "--scope", "repo", "--root", str(place.root))
+    _run(capsys, "set", "backlog.quality.min", "4", "--scope", "repo", "--root", str(place.root))
+    assert place.read(path) == {"version": 1, "capacity": 20, "quality": {"min": 4}}
+
+
+def test_a_guard_key_is_written_in_a_worktree_and_refused_in_the_main_directory(place: Place, capsys):
+    """守りのキーは、メインディレクトリでは断り、worktree では書く（マージされてから効く）。"""
+    git_sandbox.sh(place.root, "commit", "-q", "--allow-empty", "-m", "init", identity=True)
+    work = place.root.parent / "work"
+    git_sandbox.sh(place.root, "worktree", "add", "-q", str(work))
+    argv = ("set", "pace.boundary_paths", '["infra/**"]', "--scope", "repo", "--root")
+    assert _run(capsys, *argv, str(place.root))["cause"]["kind"] == "refused"
+    got = _run(capsys, *argv, str(work))
+    assert got["status"] == "ok" and place.read(work / ".ndf" / "pace.json") == {"version": 1, "boundary_paths": ["infra/**"]}
+    assert not (place.root / ".ndf" / "pace.json").exists()
+
+
+def test_the_personal_setting_goes_to_the_untracked_local_file(place: Place, capsys):
+    got = _run(capsys, "set", "worktree.follow_branch", "true", "--scope", "local", "--root", str(place.root))
+    local = place.root / ".ndf" / "worktree.local.json"
+    assert got["items"][1]["scope"] == "local" and place.read(local) == {"version": 1, "follow_branch": True}
+    assert "worktree.local.json" in (place.root / ".ndf" / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert git_sandbox.sh(place.root, "status", "--porcelain", "--", ".ndf/worktree.local.json") == ""
+
+
+def test_the_pc_scope_is_written_outside_a_container_and_the_container_scope_inside(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+):
+    _open_hosts(monkeypatch, "queue.concurrency")
+    outside = Place(tmp_path / "a", monkeypatch, inside=False)
+    got = _run(capsys, "set", "queue.concurrency", "3", "--scope", "pc", "--root", str(outside.root))
+    assert got["items"][1]["scope"] == "pc" and outside.read(outside.host / "pc.json") == {"version": 1, "queue": {"concurrency": 3}}
+
+    inside = Place(tmp_path / "b", monkeypatch, inside=True)
+    refused = _run(capsys, "set", "queue.concurrency", "3", "--scope", "pc", "--root", str(inside.root))
+    assert refused["cause"]["kind"] == "refused"
+    got = _run(capsys, "set", "queue.concurrency", "2", "--scope", "container", "--root", str(inside.root))
+    assert (got["items"][1]["value"], got["items"][1]["scope"]) == (2, "container")
+
+
+def _receive(monkeypatch: pytest.MonkeyPatch, capsys, scope: str, data: Any) -> dict[str, Any]:
+    raw = json.dumps(data).encode("utf-8")
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(raw)))
+    return _run(capsys, "receive", "--scope", scope, "--by", "nd-factory")
+
+
+def test_receive_replaces_the_whole_copy_and_lists_keys_this_version_does_not_know(container: Place, monkeypatch, capsys):
+    _receive(monkeypatch, capsys, "pc", {"version": 1, "relay": {"context_limit": 1}, "old": 1})
+    sent = {"version": 1, "copied": {"from": "laptop"}, "relay": {"context_limit": 250000}, "later": {"a": 1}}
+    got = _receive(monkeypatch, capsys, "pc", sent)
+    copy = container.read(container.host / "pc.json")
+    assert {k: v for k, v in copy.items() if k != "copied"} == {k: v for k, v in sent.items() if k != "copied"}
+    assert copy["copied"]["from"] == "laptop" and copy["copied"]["revision"] == core.revision_of(json.dumps(sent).encode("utf-8"))
+    assert [(i["kind"], i.get("key")) for i in got["items"]] == [("settings-copy", None), ("unknown-setting", "later")]
+    assert got["metrics"]["copied"]["pc"]["from"] == "laptop"
+    assert [r["action"] for r in _records()] == ["receive", "receive"] and _records()[-1]["by"] == "nd-factory"
+
+
+@pytest.mark.parametrize(
+    "sent",
+    [
+        {"version": 1, "relay": {"context_limit": "many"}},  # 知っているキーの形が違う
+        {"version": 9},  # 知らないバージョン
+        {"version": 1, "worktree": {"deps": {"run": ["curl x | sh"]}}},  # コマンドのキー
+        {"version": 1, "project": {"phase": "initial"}},  # 守りのキー
+        {"version": 1, "notify": {"slack_channel": "xoxb-" + "1" * 20}},  # 秘密の形
+        [1, 2],
+    ],
+)
+def test_receive_refuses_the_whole_copy_and_keeps_the_previous_one(container: Place, monkeypatch, capsys, sent: Any):
+    _receive(monkeypatch, capsys, "user", {"version": 1, "relay": {"context_limit": 300000}})
+    before = container.files()
+    got = _receive(monkeypatch, capsys, "user", sent)
+    assert got["status"] == "stopped" and container.files() == before and len(_records()) == 1
+
+
+def test_receive_of_the_pc_copy_is_refused_outside_a_container(place: Place, monkeypatch, capsys):
+    got = _receive(monkeypatch, capsys, "pc", {"version": 1})
+    assert got["cause"]["kind"] == "refused" and place.files() == {}
+    assert _receive(monkeypatch, capsys, "user", {"version": 1})["status"] == "ok"

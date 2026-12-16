@@ -3,6 +3,7 @@
   "seconds": 5,
   "read_by": [
     "ndf.core.issue_body",
-    "ndf.domains.records.jsonl"
+    "ndf.domains.records.jsonl",
+    "ndf.domains.settings.write"
   ]
 }

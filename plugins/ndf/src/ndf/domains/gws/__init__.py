@@ -8,16 +8,14 @@ from __future__ import annotations
 
 import subprocess
 from collections.abc import Sequence
-from pathlib import Path
 from typing import Any, Optional
 
 from ndf.contracts import exit_codes, limits, result
+from ndf.core.settings import CONTAINER_MARKERS
 from ndf.domains.gws import report_decide as rd
 
 # 結果の辞書と終了コードの組
 Outcome = tuple[dict[str, Any], int]
-# Docker と Podman がコンテナの中に置く目印のファイル。どれかがあればコンテナの中とみなす
-CONTAINER_MARKERS = (Path("/.dockerenv"), Path("/run/.containerenv"))
 
 
 class GwsStop(Exception):
