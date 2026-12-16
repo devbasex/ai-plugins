@@ -5,7 +5,7 @@
   "description": "1 つのリポジトリの状況を材料に、Issue のやる・やらない・まとめる・順番・バージョンを出すかを決めた回答（#5880）。作る・消すは ndf queue のスクリプトが行う",
   "type": "object",
   "additionalProperties": false,
-  "required": ["close", "merge", "append", "queue", "ask", "approvals", "blocked_by", "remove_blocked_by", "release", "release_answered", "release_until", "release_material", "ndf_bugs", "evidence"],
+  "required": ["close", "merge", "append", "queue", "drop", "ask", "approvals", "blocked_by", "remove_blocked_by", "release", "release_answered", "release_until", "release_material", "ndf_bugs", "evidence"],
   "properties": {
     "close": {
       "type": "array",
@@ -50,6 +50,19 @@
       "type": "array",
       "items": {"type": "integer"},
       "description": "新しい待ち行列。先頭から ndf run で流す。流している Issue・閉じる Issue・人に問う Issue・ndf run で終えられない Issue（子の Issue を持つ・変える所が別のリポジトリだけにある）は入れない。止まった Issue を実行し直すならここへ入れる"
+    },
+    "drop": {
+      "type": "array",
+      "description": "前の待ち行列（plan の queue）から外す Issue と理由。queue にもここにも無い前の待ち行列の Issue は、ndf queue が queue の後ろに残す（#6255）。外すものが無ければ空",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["issue", "why"],
+        "properties": {
+          "issue": {"type": "integer"},
+          "why": {"type": "string", "minLength": 1, "description": "外す理由（閉じた・まとめた・人の要望でやらない・流せなくなった など）"}
+        }
+      }
     },
     "ask": {
       "type": "array",

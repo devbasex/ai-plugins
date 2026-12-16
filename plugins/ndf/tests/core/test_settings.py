@@ -1,0 +1,175 @@
+"""設定のスコープごとの値から 1 つの値を解く部品（`ndf.core.settings`。#6247）。"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from ndf import contracts
+from ndf.core import settings as st
+
+
+class World:
+    """PC・コンテナの設定の保存先と、リポジトリ（メインディレクトリと worktree）。"""
+
+    def __init__(self, base: Path):
+        self.env = {"XDG_CONFIG_HOME": str(base / "config")}
+        self.main, self.top = base / "main", base / "work"
+
+    def put(self, scope: str, data: dict[str, Any], name: str = "settings") -> Path:
+        folders = {"repo": self.top / ".ndf", "main": self.main / ".ndf", "local": self.main / ".ndf"}
+        names = {"repo": name, "main": name, "local": f"{name}.local"}
+        folder = folders.get(scope, Path(self.env["XDG_CONFIG_HOME"]) / "ndf" / "settings")
+        path = folder / f"{names.get(scope, scope)}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"version": 1, **data}), encoding="utf-8")
+        return path
+
+    def get(self, key: str, **env: str) -> st.Resolved:
+        return st.Settings(self.top, self.main, {**self.env, **env}).resolve(key)
+
+
+@pytest.fixture
+def world(tmp_path: Path) -> World:
+    return World(tmp_path)
+
+
+def _unused(got: st.Resolved) -> list[tuple[str, Any, str]]:
+    return [(u.written.scope, u.written.value, u.reason) for u in got.unused]
+
+
+def test_the_scope_with_the_higher_priority_decides_the_value(world: World):
+    key, expected = "relay.context_limit", []
+    assert (world.get(key).value, world.get(key).scope) == (350000, "default")
+    for number, scope in enumerate(("user", "pc", "container", "repo", "local"), 1):
+        world.put(scope, {"relay": {"context_limit": number}})
+        expected.insert(0, (scope, number, "overridden"))
+        got = world.get(key)
+        assert (got.value, got.scope) == (number, scope)
+        assert _unused(got) == [*expected[1:], ("default", 350000, "overridden")]
+    got = world.get(key, NDF_CONTEXT_LIMIT="9")
+    assert (got.value, got.scope, got.path) == (9, "launch", "NDF_CONTEXT_LIMIT")
+
+
+def test_min_takes_the_strictest_written_value_and_ignores_the_default(world: World):
+    world.put("pc", {"run": {"repairs": 7}})
+    assert world.get("run.repairs").value == 7  # 既定の 3 より緩い値も選べる
+    world.put("user", {"run": {"repairs": 4}})
+    world.put("repo", {"run": {"repairs": 9}})
+    got = world.get("run.repairs")
+    assert (got.value, got.scope) == (4, "user")
+    assert _unused(got) == [("repo", 9, "overridden"), ("pc", 7, "overridden"), ("default", 3, "overridden")]
+
+
+def test_max_takes_the_largest_written_value():
+    found = st.definition("worktree.disk.free_floor_gib")
+    found = replace(found, rules=replace(found.rules, merge="max"))
+    got = st.settle(found, [st.Written("pc", 20, "pc.json"), st.Written("repo", 10, "worktree.json")])
+    assert (got.value, got.scope) == (20, "pc")
+
+
+def test_deep_merges_objects_key_by_key_and_drops_the_keys_kept_apart(world: World):
+    world.put("main", {"testenv": {"max_running": 1, "profiles": {"a": ["x"], "b": ["y"]}, "expose": {"enabled": False}}}, "worktree")
+    world.put("local", {"testenv": {"profiles": {"b": ["z"]}, "expose": {"enabled": True}}}, "worktree")
+    got = world.get("worktree.testenv")
+    assert got.value == {"max_running": 1, "profiles": {"a": ["x"], "b": ["z"]}}
+    assert (got.scope, got.merged) == ("local", ("repo", "local"))
+    expose = world.get("worktree.testenv.expose")
+    assert expose.value == {"enabled": False} and _unused(expose) == [("local", {"enabled": True}, "scope_not_allowed")]
+
+
+def test_a_value_in_a_scope_the_key_does_not_allow_is_not_used(world: World):
+    world.put("repo", {"queue": {"concurrency": 8}})
+    world.put("user", {"project": {"phase": "initial"}, "worktree": {"deps": {"run": ["rm -rf x"]}}})
+    got = world.get("queue.concurrency")
+    assert (got.value, got.scope) == (5, "default") and _unused(got) == [("repo", 8, "scope_not_allowed")]
+    assert world.get("project.phase").scope == world.get("worktree.deps.run").scope == "default"
+
+
+def test_main_keys_are_read_from_the_main_directory_and_others_from_the_worktree(world: World):
+    world.put("main", {"phase": "initial", "branch_strategy": {"kind": "main"}}, "project")
+    world.put("repo", {"phase": "production", "branch_strategy": {"kind": "work"}}, "project")
+    assert world.get("project.branch_strategy").value == {"kind": "main"}
+    assert world.get("project.phase").value == "production"
+
+
+def test_outside_a_repository_only_the_host_scopes_are_read(world: World):
+    world.put("pc", {"relay": {"context_limit": 250000}})
+    world.put("repo", {"relay": {"context_limit": 400000}})
+    assert st.Settings(None, None, world.env).resolve("relay.context_limit").value == 250000
+
+
+@pytest.mark.parametrize(
+    ("key", "data"),
+    [
+        ("relay.context_limit", {"relay": {"context_limit": 0}}),
+        ("relay.context_limit", {"relay": {"context_limit": True}}),
+        ("relay.context_limit", {"relay": 5}),
+        ("relay.context_limit", {"version": 2}),
+        ("run.steps.build.model", {"run": {"steps": {"build": {"model": "--danger"}}}}),
+        ("run.steps.build.effort", {"run": {"steps": {"build": {"effort": "huge"}}}}),
+    ],
+)
+def test_a_wrong_shape_or_version_stops_with_the_file_name(world: World, key: str, data: dict[str, Any]):
+    path = world.put("pc", data)
+    with pytest.raises(st.SettingsError, match=path.name):
+        world.get(key)
+
+
+def test_a_broken_file_stops_and_a_wrong_environment_value_is_ignored(world: World):
+    got = world.get("relay.context_limit", NDF_CONTEXT_LIMIT="many")
+    assert got.value == 350000 and ("launch", "many", "invalid") in _unused(got)
+    world.put("pc", {}).write_text("{", encoding="utf-8")
+    with pytest.raises(st.SettingsError, match="pc.json"):
+        world.get("relay.context_limit")
+
+
+def test_keys_this_version_does_not_know_are_listed(world: World):
+    world.put("pc", {"copied": {"from": "x"}, "relay": {"context_limit": 1, "later": 2}, "new": {"a": 1}})
+    settings = st.Settings(None, None, world.env)
+    assert [(u.written.scope, u.written.value) for u in settings.unknown()] == [("pc", "relay.later"), ("pc", "new")]
+    assert settings.copied() == {"pc": {"from": "x"}}
+    with pytest.raises(st.SettingsError):
+        settings.resolve("relay.later")
+
+
+def test_every_definition_uses_the_declared_words_and_has_a_readable_default():
+    for key, found in st.definitions().items():
+        rules = found.rules
+        assert set(rules.scopes) < set(st.SCOPES) and rules.merge in ("override", "deep", "min", "max"), key
+        assert rules.applies in ("now", "step", "launch") and rules.class_ in ("normal", "guard", "command"), key
+        default = st.default_of(found)
+        assert default is None or st.shape_error(default, found.schema) is None, key
+
+
+def test_command_and_guard_keys_stay_in_the_repository():
+    for key, found in st.definitions().items():
+        if found.rules.class_ != "normal":
+            assert not set(found.rules.scopes) & set(st.HOST_SCOPES), key
+        if found.rules.class_ == "command":
+            assert not found.settable, key
+
+
+def test_the_steps_match_the_workflow_definitions_and_every_mode_has_the_same_values():
+    timed, with_ai, values = set(), set(), {}
+    for path in (contracts.contracts_dir() / "workflow" / "run").glob("*.json"):
+        mode = json.loads(path.read_text(encoding="utf-8"))
+        if "steps" not in mode:
+            continue
+        steps = {**{s["id"]: s for s in mode["steps"]}, **mode["repair"]}
+        for name, step in steps.items():
+            if "seconds" in step:
+                timed.add(name)
+                values.setdefault(name, set()).add(step["seconds"])
+            if "prompt" in step:
+                with_ai.add(name)
+        for name in ("repairs", "conflicts", "concurrency"):
+            values.setdefault(name, set()).add(mode[name])
+    keys = [k.split(".") for k in st.definitions() if k.startswith("run.steps.")]
+    assert {k[2] for k in keys if k[3] == "seconds"} == timed
+    assert {k[2] for k in keys if k[3] == "model"} == {k[2] for k in keys if k[3] == "effort"} == with_ai
+    assert all(len(found) == 1 for found in values.values())

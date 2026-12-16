@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import git_sandbox
 import pytest
 from strategy_fixture import section
 from ndf import contracts
@@ -143,3 +144,67 @@ def test_issue_4882_migrate_keeps_released_read_from_tags(tmp_path: Path):
     assert [i["file"] for i in shown["items"]] == ["project", "release"]
     assert cli.apply(root, shown["metrics"]["digest"])["status"] == "ok"
     assert _read(root, "instructions.json")["released"] == released
+
+
+def _out(capsys: pytest.CaptureFixture[str], *argv: str) -> dict[str, Any]:
+    code = cli.main(list(argv))
+    got = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert result.errors(got, code) == []
+    return got
+
+
+def test_list_and_get_return_the_value_the_scope_and_the_unused_values(tmp_path: Path, monkeypatch, capsys):
+    root, folder = tmp_path / "repo", tmp_path / "config" / "ndf" / "settings"
+    root.mkdir()
+    git_sandbox.sh(root, "init", "-q")
+    for path, data in (
+        (folder / "user.json", {"relay": {"context_limit": 300000}, "project": {"phase": "initial"}, "later": 1}),
+        (folder / "pc.json", {"copied": {"from": "pc"}, "relay": {"context_limit": 250000}}),
+        (root / ".ndf" / "settings.json", {"relay": {"context_limit": 400000}}),
+        (root / ".ndf" / "worktree.json", {"disk": {"free_floor_gib": 10}}),
+    ):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"version": 1, **data}), encoding="utf-8")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.delenv("NDF_CONTEXT_LIMIT", raising=False)
+
+    got = _out(capsys, "get", "relay.context_limit", "--root", str(root))["items"][0]
+    assert (got["value"], got["scope"], got["path"], got["pending"]) == (400000, "repo", ".ndf/settings.json", True)
+    assert [(u["scope"], u["value"], u["reason"]) for u in got["unused"]] == [
+        ("pc", 250000, "overridden"),
+        ("user", 300000, "overridden"),
+        ("default", 350000, "overridden"),
+    ]
+
+    listed = _out(capsys, "list", "--root", str(root))
+    rows = {i["key"]: i for i in listed["items"]}
+    assert rows["relay.context_limit"] == got
+    assert (rows["worktree.disk.free_floor_gib"]["value"], rows["worktree.disk.free_floor_gib"]["scope"]) == (10, "repo")
+    assert rows["project.phase"]["unused"][0]["reason"] == "scope_not_allowed"
+    assert rows["later"]["reason"] == "unknown_key"
+    assert listed["metrics"]["copied"] == {"pc": {"from": "pc"}} and set(listed["metrics"]["revisions"]) == {"user", "pc", "repo"}
+
+    only = _out(capsys, "list", "--scope", "pc", "--root", str(root))["items"]
+    assert [(i["key"], i["value"]) for i in only] == [("relay.context_limit", 250000)]
+    assert _out(capsys, "get", "no.such.key", "--root", str(root))["cause"]["kind"] == "invalid"
+
+
+def test_outside_a_repository_the_repository_settings_are_not_read(tmp_path: Path, capsys):
+    _repo(tmp_path)
+    listed = _out(capsys, "list", "--root", str(tmp_path))
+    assert "repo" not in listed["metrics"]["revisions"]
+
+
+def test_schema_returns_every_key_with_what_a_screen_needs(capsys):
+    rows = {i["key"]: i for i in _out(capsys, "schema")["items"]}
+    limit = rows["relay.context_limit"]
+    assert (limit["type"], limit["minimum"], limit["default"], limit["unit"], limit["env"]) == (
+        "integer",
+        1,
+        350000,
+        "token",
+        "NDF_CONTEXT_LIMIT",
+    )
+    assert limit["description"] and limit["description_en"]
+    assert not rows["release.steps"]["settable"] and not rows["project.branch_strategy"]["settable"]
+    assert rows["review.fixer_sessions"]["settable"] and rows["review.fixer_sessions"]["scopes"] == ["repo"]

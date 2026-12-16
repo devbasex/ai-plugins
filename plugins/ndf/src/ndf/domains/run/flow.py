@@ -25,6 +25,8 @@ AI を起動したアカウントは工程と一緒に記録の `accounts` へ�
 工程の境目ごとに、マシン間のロック（`lock`）を掛けていれば期限を延ばして今の工程を書き、別のマシンに取り直されていれば止まる（#5926）。
 工程の中でも、子の AI の会話の記録が伸びた・CI と merge queue の状態が変わったら（`pulse`）、記録の `updated_at` を進めてロックを延ばす（#6211）。
 工程の境目・直す工程の前・工程が失敗したときに、外から止める求め（`ndf run --stop`。`halt`）を読み、あれば記録を `stopped_by_user` にして止まる（#5874）。
+続きから進むときに作業場所が消えていたら（片付け・人の削除・コンテナの作り直し）、作業場所を作る工程をもう一度行ってから続ける（#6256）。
+消えたかは流れを始める前に見て、記録の `lost_tree` として流れの入力に載せる。流れの中で見ると、落ちた実行の回復で工程の呼び出しの順がずれるため。
 """
 
 from __future__ import annotations
@@ -62,6 +64,8 @@ Action = Callable[["Job", Mapping[str, Any], Optional[str]], None]
 PATCH = "run-relaunch"
 # コードを書く工程の実装の名前（定義の `run`）。実装の工程からやり直すときの戻り先（#6252）
 BUILD = "ai"
+# 続きから進む前に作業場所が消えていたことを、流れの入力に載せる記録の項目（#6256）
+LOST_TREE = "lost_tree"
 # 記録の値の型（読めない形の記録を見分ける）
 _TYPES: dict[str, type | tuple[type, ...]] = {"usd": (int, float), "times": list, "repairs": int, "conflicts": int, "approvals": list}
 
@@ -392,6 +396,7 @@ def _step_retrying(job: Job, name: str, call: Callable[[], Any]) -> Any:
 
 def run(job: Job, choose: Callable[[Job, Mapping[str, Any]], str], actions: Mapping[str, Action]) -> None:
     """モードが記録に無ければ `choose` で決めて残し、そのモードの定義で最後まで進める。止まったら理由を記録して返る。流れは耐久ワークフローで流す。"""
+    _mark_lost_tree(job)
     record.run_turn(job, lambda j: _run(j, choose, actions))
 
 
@@ -422,6 +427,26 @@ def _run(job: Job, choose: Callable[[Job, Mapping[str, Any]], str], actions: Map
     _drive_from(job, workflow, actions)
 
 
+def _mark_lost_tree(job: Job) -> None:
+    """記録の作業場所が消えていれば、流れの入力（`job.data`）に `LOST_TREE` を載せる。流れの中の `_restore_tree` が読んで外す。"""
+    where = job.data.get("worktree")
+    job.data[LOST_TREE] = bool(where) and job.data.get("status") != DONE and not Path(where).exists()
+
+
+def _restore_tree(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) -> None:
+    """流れの入力が作業場所の消えたことを示し、今の工程が作業場所を作る工程より後なら、その工程をもう一度行う（#6256）。
+
+    作る工程は、リモートに残った作業ブランチを起点に選ぶ（`prior.start_point`）ので、push 済みの作業はそこから続く。"""
+    if not job.data.pop(LOST_TREE, False):
+        return
+    order = [s["id"] for s in workflow["steps"]]
+    making = next((s for s in workflow["steps"] if s["run"] == "prepare"), None)
+    if making is None or order.index(job.data["step"]) <= order.index(making["id"]):
+        return
+    job.say(f"作業場所 {job.data['worktree']} が無いので作り直す")
+    _step_retrying(job, making["id"], lambda: actions[making["run"]](job, making, None))
+
+
 def _load_mode(which: str, mode: str) -> dict[str, Any]:
     """モード `mode` の工程の定義。このバージョンに無い・読めないなら `Unreadable`。`which` は理由の文でモードの前に添える語。"""
     try:
@@ -432,6 +457,7 @@ def _load_mode(which: str, mode: str) -> dict[str, Any]:
 
 def drive(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) -> None:
     """記録の工程から最後まで進める。止まったら理由を記録して返る（例外を上げない）。流れは耐久ワークフローで流す。"""
+    _mark_lost_tree(job)
     record.run_turn(job, lambda j: _drive_from(j, workflow, actions))
 
 
@@ -555,6 +581,7 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
     job.save(status=RUNNING, reason=None, relaunch=None, **_resume_fields(job), step=job.data.get("step") or workflow["steps"][0]["id"])
     used = {"repair": 0, "conflict": 0}  # 直した回数と、衝突を解いた回数
     watch = durable_calls.patched(PATCH)  # 確かめを入れる前の形で記録した実行の回復では偽
+    _restore_tree(job, workflow, actions)
     while True:
         _check_halt(job)
         keep_lock(job)

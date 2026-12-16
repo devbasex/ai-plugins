@@ -342,9 +342,17 @@
 
 | 呼び方 | 引数 |
 | --- | --- |
+| `ndf settings get` | `key`（string・必須・位置）: キーの名前（例: worktree.disk.free_floor_gib）<br>`--root`（string・任意・既定 `"."`）: リポジトリの根。省けば今の場所。リポジトリの外なら、リポジトリと個人設定の無い結果を返す |
+| `ndf settings list` | `--scope`（string・任意・値 `default`・`user`・`pc`・`container`・`repo`・`local`・`launch`）: このスコープに書いてある値だけを返す<br>`--root`（string・任意・既定 `"."`）: リポジトリの根。省けば今の場所。リポジトリの外なら、リポジトリと個人設定の無い結果を返す |
 | `ndf settings migrate` | `--root`（string・必須）: リポジトリの根<br>`--apply`（string・任意）: 承認した差分のハッシュ（migrate が示した 64 桁の 16 進） |
+| `ndf settings schema` | 引数を受けない |
 
-結果の `metrics`: `digest`（string）・`files`（integer）。`items` の要素: `file`（string）・`kind`（const "settings-file"）・`old_keys`（integer）・`operations`（integer）・`patch`（array of object）・`path`（string）・`reindent`（boolean）
+結果の `metrics`: `copied`（object）・`digest`（string）・`files`（integer）・`format`（integer）・`ndf_version`（string か null）・`revisions`（object）。`items` の要素は次の 4 つの形のどれかである。各項目の意味は結果のスキーマにある。
+
+- : 決まった項目を持たない
+- : 決まった項目を持たない
+- : 決まった項目を持たない
+- : 決まった項目を持たない
 
 ## `ndf statusline`
 

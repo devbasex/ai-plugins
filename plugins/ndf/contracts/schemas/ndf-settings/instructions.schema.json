@@ -51,10 +51,12 @@
           "type": "string",
           "enum": [
             "tags"
-          ]
+          ],
+          "description": "出したバージョンの調べ方（tags は git のタグ）"
         },
         "pattern": {
-          "type": "string"
+          "type": "string",
+          "description": "出したバージョンを読み取る正規表現（名前つきの組 version）"
         }
       }
     },

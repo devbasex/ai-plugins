@@ -1,0 +1,425 @@
+"""設定のスコープごとの値から、キーごとに 1 つの値を解く（#6247。設計は docs/ndf/detail/settings-scope.md）。
+
+キーの定義は設定のスキーマ（`contracts/schemas/ndf-settings/`）のそのキーの所にあり、スコープ・重ね方などは注釈 `x-ndf` が持つ。
+キーの名前は `<設定ファイルの名前>.<ファイルの中の位置>`（`worktree.disk.free_floor_gib` など）で、`settings.json` のキーだけは
+ファイルの名前を付けない（`relay.context_limit` など）。hook からも読めるよう、標準ライブラリだけに依存する。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, field
+from functools import cache
+from pathlib import Path
+from typing import Any, NamedTuple, Optional
+
+from ndf import identity, place_paths
+
+# 設定のスコープ。後ろほど優先する
+DEFAULT, USER, PC, CONTAINER, REPO, LOCAL, LAUNCH = "default", "user", "pc", "container", "repo", "local", "launch"
+HOST_SCOPES = (USER, PC, CONTAINER)
+SCOPES = (DEFAULT, *HOST_SCOPES, REPO, LOCAL, LAUNCH)
+# 重ね方
+OVERRIDE, DEEP, MIN, MAX = "override", "deep", "min", "max"
+# 区分
+NORMAL, GUARD, COMMAND = "normal", "guard", "command"
+# 使わなかった理由
+OVERRIDDEN, NOT_ALLOWED, INVALID, UNKNOWN = "overridden", "scope_not_allowed", "invalid", "unknown_key"
+# スコープを持つ新しいキーのファイル。ユーザー・所有PC・コンテナのファイルも、このファイルのバージョンの決まりを使う
+SHARED_FILE = place_paths.name_in_place("scoped-settings")
+# リポジトリの設定の保存先（`.ndf`）
+SETTINGS_DIR = identity.FIXED_WORDS["ndf_settings_dir"]
+# キーに数えない最上位の項目（`copied` はユーザーと所有PC のコピーの出どころ）
+COPIED = "copied"
+META = ("version", "$schema", COPIED)
+_TYPES: dict[str, tuple[type, ...]] = {
+    "string": (str,),
+    "boolean": (bool,),
+    "integer": (int,),
+    "number": (int, float),
+    "array": (list,),
+    "object": (dict,),
+    "null": (type(None),),
+}
+
+
+class SettingsError(Exception):
+    """設定を読めない・バージョンを知らない・値の形が違う・キーを知らない。既定へ倒さずに止まる。"""
+
+
+@dataclass(frozen=True)
+class Rules:
+    """注釈 `x-ndf`。書かないときの値は、スコープを持つ前と同じ動き（リポジトリだけに置ける上書きのキー）になる。"""
+
+    scopes: tuple[str, ...] = (REPO,)
+    merge: str = OVERRIDE
+    applies: str = "step"
+    class_: str = NORMAL
+    writer: Optional[str] = None
+    unit: Optional[str] = None
+    description_en: Optional[str] = None
+    since: Optional[str] = None
+    env: Optional[str] = None
+    default_from: Optional[str] = None
+    pending: bool = False  # 値を使う側を、まだこの設定へ移していない
+
+
+@dataclass(frozen=True)
+class Definition:
+    """キー 1 つの定義。`file` は `.ndf/` の中のファイルの名前、`pointer` はその中の位置、`apart` は下の位置のうち別のキーとして扱うもの。"""
+
+    key: str
+    file: str
+    pointer: tuple[str, ...]
+    from_main: bool
+    schema: dict[str, Any]
+    rules: Rules
+    apart: tuple[str, ...] = ()
+
+    @property
+    def settable(self) -> bool:
+        """`ndf settings set` で書いてよいキーか。"""
+        return self.rules.class_ != COMMAND and self.rules.writer is None and not self.rules.pending
+
+
+class Written(NamedTuple):
+    """1 つのスコープに書いてある値。`path` はファイル（起動ごとでは環境変数の名前、既定では None）。"""
+
+    scope: str
+    value: Any
+    path: Optional[str]
+
+
+class Unused(NamedTuple):
+    written: Written
+    reason: str
+
+
+@dataclass(frozen=True)
+class Resolved:
+    """解いた値。`merged` は、重ねて 1 つの値にしたスコープ（優先の低い順。1 つだけなら空）。"""
+
+    definition: Definition
+    value: Any
+    scope: str
+    path: Optional[str]
+    unused: tuple[Unused, ...] = ()
+    merged: tuple[str, ...] = ()
+
+
+# --- キーの定義 ---
+
+
+def _read_contract(rel: str) -> Any:
+    return json.loads((place_paths.CONTRACTS_DIR / f"{rel}.json").read_text(encoding="utf-8"))
+
+
+def _rules(raw: Mapping[str, Any]) -> Rules:
+    given = {"class_" if k == "class" else k: tuple(v) if k == "scopes" else v for k, v in raw.items()}
+    return Rules(**given)
+
+
+def _keys_in(
+    node: dict[str, Any], defs: dict[str, Any], at: tuple[str, ...]
+) -> Iterator[tuple[tuple[str, ...], dict[str, Any], tuple[str, ...]]]:
+    """スキーマのキーの（位置, 定義, 別のキーとして扱う下の位置）。注釈 `x-ndf` を持つ項目と、下のキーを持たない項目が 1 つのキーになる。"""
+    if "$ref" in node:
+        node = {**defs[node["$ref"].rpartition("/")[2]], **{k: v for k, v in node.items() if k != "$ref"}}
+    props = node["properties"] if "properties" in node else {}
+    if at and ("x-ndf" in node or not props):
+        apart = {name: sub for name, sub in props.items() if "x-ndf" in sub}
+        yield at, node, tuple(apart)
+        props = apart
+    for name, sub in props.items():
+        if at or name not in META:
+            yield from _keys_in(sub, defs, (*at, name))
+
+
+@cache
+def _declared() -> dict[str, tuple[dict[str, Any], tuple[str, ...]]]:
+    """リポジトリの設定のファイルの名前→（スキーマ, メインディレクトリから読む最上位のキー）。"""
+    rows = _read_contract("domains/ndf-files")["rows"]
+    found = [
+        r
+        for r in rows
+        if r["kind"] == "ndf_settings" and r["tracked"] and place_paths.rel(r["location"]) == SETTINGS_DIR and r["path"].endswith(".json")
+    ]
+    return {
+        r["path"]: (_read_contract(f"schemas/ndf-settings/{r['id']}.schema"), tuple(r["main_keys"]) if "main_keys" in r else ())
+        for r in found
+    }
+
+
+@cache
+def definitions() -> dict[str, Definition]:
+    """この NDF が知る全部のキー（キーの名前の順）。"""
+    out = {}
+    for file, (schema, main_keys) in _declared().items():
+        prefix = () if file == SHARED_FILE else (file.removesuffix(".json"),)
+        defs = schema["$defs"] if "$defs" in schema else {}
+        for at, node, apart in _keys_in(schema, defs, ()):
+            key = ".".join((*prefix, *at))
+            out[key] = Definition(key, file, at, at[0] in main_keys, node, _rules(node["x-ndf"]) if "x-ndf" in node else Rules(), apart)
+    return dict(sorted(out.items()))
+
+
+def definition(key: str) -> Definition:
+    found = definitions().get(key)
+    if found is None:
+        raise SettingsError(f"知らないキー: {key}。キーの一覧は ndf settings schema が返す")
+    return found
+
+
+def default_of(found: Definition) -> Any:
+    """既定の値。`default_from`（`<contracts の表>#<位置>`）があればその値、無ければスキーマの `default`。どちらも無ければ None。"""
+    source = found.rules.default_from
+    if source is None:
+        return found.schema.get("default")
+    table, _, at = source.partition("#")
+    if table == "workflow/run":
+        return _workflow_value(at.format(parent=found.pointer[-2]).split("."))
+    return _read_contract(table)[at]
+
+
+@cache
+def _modes() -> tuple[dict[str, Any], ...]:
+    """`ndf run` の工程の定義（モードごと）。`steps` は直す工程（`repair`）も含めた、工程の名前 → 定義にする。"""
+    folder = place_paths.CONTRACTS_DIR / "workflow" / "run"
+    found = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(folder.glob("*.json"))]
+    return tuple({**m, "steps": {**{s["id"]: s for s in m["steps"]}, **m["repair"]}} for m in found if "steps" in m)
+
+
+def _workflow_value(at: list[str]) -> Any:
+    """工程の定義の値。どのモードも同じ値なので（テストが確かめる）、その位置を持つ最初のモードから読む。"""
+    for mode in _modes():
+        present, value = _value_at(mode, at)
+        if present:
+            return value
+    raise KeyError(".".join(at))
+
+
+# --- 値の形 ---
+
+
+def shape_error(value: Any, schema: Mapping[str, Any]) -> Optional[str]:
+    """型・選べる値・範囲・形（`pattern`）・配列の要素に合わなければその説明。スキーマの全体では確かめない（書くときに確かめる）。"""
+    kind = schema.get("type")  # 型を 1 つに決めていないキーは型を確かめない
+    if isinstance(kind, str) and not (isinstance(value, _TYPES[kind]) and (kind == "boolean" or not isinstance(value, bool))):
+        return f"型が {kind} でない"
+    if "enum" in schema and value not in schema["enum"]:
+        return f"選べる値は {'・'.join(map(str, schema['enum']))}"
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return _range_error(value, schema)
+    if isinstance(value, str) and "pattern" in schema and not re.search(schema["pattern"], value):
+        return f"形が {schema['pattern']} に合わない"
+    if isinstance(value, list) and isinstance(schema.get("items"), dict):
+        return next((e for e in (shape_error(v, schema["items"]) for v in value) if e is not None), None)
+    return None
+
+
+def _range_error(value: float, schema: Mapping[str, Any]) -> Optional[str]:
+    low, above = schema.get("minimum"), schema.get("exclusiveMinimum")
+    high, below = schema.get("maximum"), schema.get("exclusiveMaximum")
+    if (low is not None and value < low) or (above is not None and value <= above):
+        return f"{low} 以上でない" if low is not None else f"{above} より大きくない"
+    if (high is not None and value > high) or (below is not None and value >= below):
+        return f"{high} 以下でない" if high is not None else f"{below} より小さくない"
+    return None
+
+
+# --- 値を解く ---
+
+
+def scope_dir(env: Mapping[str, str]) -> Path:
+    """ユーザー・所有PC・コンテナの設定の保存先（`${XDG_CONFIG_HOME:-~/.config}/ndf/settings`）。"""
+    base = Path(env["XDG_CONFIG_HOME"]) if env.get("XDG_CONFIG_HOME") else Path.home() / ".config"
+    return base / f"{identity.FINAL_NAME}/settings"
+
+
+def _value_at(data: Any, at: tuple[str, ...] | list[str]) -> tuple[bool, Any]:
+    """`data` の位置 `at` の（有無, 値）。途中がオブジェクトでなければ `SettingsError`。"""
+    for depth, name in enumerate(at):
+        if not isinstance(data, dict):
+            raise SettingsError(f"{'.'.join(at[:depth])} がオブジェクトでない")
+        if name not in data:
+            return False, None
+        data = data[name]
+    return True, data
+
+
+def _deep(base: Any, over: Any) -> Any:
+    """オブジェクトは下のキーごとに重ね、ほかの値（配列を含む）は置き換える。"""
+    if not (isinstance(base, dict) and isinstance(over, dict)):
+        return over
+    return {**base, **{k: _deep(base[k], v) if k in base else v for k, v in over.items()}}
+
+
+def settle(found: Definition, usable: list[Written]) -> Resolved:
+    """置けるスコープに書かれた値（優先の低い順）を、重ね方で 1 つの値にする。既定は、どこにも書いていないときだけ使う。"""
+    default = default_of(found)
+    base = [] if default is None else [Written(DEFAULT, default, None)]
+    if not usable:
+        return Resolved(found, default, DEFAULT, None)
+    how = found.rules.merge
+    top = usable[-1]
+    if how == DEEP:
+        value = usable[0].value
+        for one in usable[1:]:
+            value = _deep(value, one.value)
+        scopes = tuple(w.scope for w in usable) if len(usable) > 1 else ()
+        return Resolved(found, value, top.scope, top.path, tuple(Unused(w, OVERRIDDEN) for w in base), scopes)
+    if how in (MIN, MAX):
+        pick = min if how == MIN else max
+        top = pick(reversed(usable), key=lambda w: w.value)
+    rest = [w for w in reversed([*base, *usable]) if w is not top]
+    return Resolved(found, top.value, top.scope, top.path, tuple(Unused(w, OVERRIDDEN) for w in rest))
+
+
+@dataclass
+class Settings:
+    """1 つの場所から見た設定。`top` は作業場所の根、`main` はメインディレクトリ（リポジトリの外ではどちらも None）。
+
+    読んだファイルは覚えるので、書き換えを読むには作り直す。
+    """
+
+    top: Optional[Path]
+    main: Optional[Path]
+    env: Mapping[str, str]
+    _files: dict[Path, Optional[dict[str, Any]]] = field(default_factory=dict)
+    # スコープ → 読んだファイルの表示のパス → 中身の SHA-256
+    revisions: dict[str, dict[str, str]] = field(default_factory=dict)
+
+    def resolve(self, key: str) -> Resolved:
+        """キーの値・決めたスコープ・使わなかった値。"""
+        found = definition(key)
+        usable, unused = [], []
+        for one in self.written(found):
+            reason = None
+            if one.scope not in found.rules.scopes:
+                reason = NOT_ALLOWED
+            elif (wrong := shape_error(one.value, found.schema)) is not None:
+                if one.scope != LAUNCH:
+                    raise SettingsError(f"{one.path} の {key} は形が違う（{wrong}）")
+                reason = INVALID  # 環境変数は、今の読み手も形の違う値を無視する
+            if reason is None:
+                usable.append(one)
+            else:
+                unused.append(Unused(one, reason))
+        got = settle(found, usable)
+        return Resolved(found, got.value, got.scope, got.path, (*got.unused, *unused), got.merged)
+
+    def written(self, found: Definition) -> list[Written]:
+        """キーがファイルと環境変数に書いてある値（優先の低い順）。置けないスコープの値と、形の違う値も含む。"""
+        out = []
+        for scope in (*HOST_SCOPES, REPO, LOCAL):
+            path = self._path(scope, found)
+            if path is None:
+                continue
+            data = self._load(scope, path, SHARED_FILE if scope in HOST_SCOPES else found.file)
+            if data is None:
+                continue
+            at = tuple(found.key.split(".")) if scope in HOST_SCOPES else found.pointer
+            try:
+                present, value = _value_at(data, at)
+            except SettingsError as exc:
+                raise SettingsError(f"{self.shown(path)} の {exc}") from None
+            if present and isinstance(value, dict) and found.apart:
+                value = {k: v for k, v in value.items() if k not in found.apart}
+                present = bool(value)
+            if present:
+                out.append(Written(scope, value, self.shown(path)))
+        name = found.rules.env
+        if name is not None and self.env.get(name):
+            out.append(Written(LAUNCH, _from_env(self.env[name], found.schema), name))
+        return out
+
+    def unknown(self) -> list[Unused]:
+        """ユーザー・所有PC・コンテナのファイルにある、この NDF が知らないキー（`value` はキーの名前）。"""
+        known = [tuple(key.split(".")) for key in definitions()]
+        out = []
+        for scope in HOST_SCOPES:
+            path = scope_dir(self.env) / f"{scope}.json"
+            data = self._load(scope, path, SHARED_FILE)
+            if data is None:
+                continue
+            names = _names_unknown({k: v for k, v in data.items() if k not in META}, (), known)
+            out += [Unused(Written(scope, name, self.shown(path)), UNKNOWN) for name in names]
+        return out
+
+    def copied(self) -> dict[str, Any]:
+        """ユーザーと所有PC のコピーの出どころ（`receive` が書く）。"""
+        files = {s: self._load(s, scope_dir(self.env) / f"{s}.json", SHARED_FILE) for s in HOST_SCOPES}
+        return {s: data[COPIED] for s, data in files.items() if data and COPIED in data}
+
+    def shown(self, path: Path) -> str:
+        """表示のパス。作業場所の中は根からの相対パス、ほか（worktree から見たメインディレクトリを含む）は絶対パス。"""
+        if self.top is not None and path.is_relative_to(self.top):
+            return path.relative_to(self.top).as_posix()
+        return str(path)
+
+    def _path(self, scope: str, found: Definition) -> Optional[Path]:
+        if scope in HOST_SCOPES:
+            return scope_dir(self.env) / f"{scope}.json"
+        if self.top is None or self.main is None:
+            return None
+        if scope == LOCAL:
+            return self.main / SETTINGS_DIR / f"{found.file.removesuffix('.json')}.local.json"
+        return (self.main if found.from_main else self.top) / SETTINGS_DIR / found.file
+
+    def _load(self, scope: str, path: Path, file: str) -> Optional[dict[str, Any]]:
+        """ファイルの中身。無ければ None（そのスコープに値が無い）。読めない・バージョンを知らなければ `SettingsError`。"""
+        if path in self._files:
+            return self._files[path]
+        data = None
+        try:
+            raw: Optional[bytes] = path.read_bytes()
+        except FileNotFoundError:
+            raw = None
+        except OSError as exc:
+            raise SettingsError(f"{self.shown(path)} が読めない（{exc}）") from exc
+        if raw is not None:
+            data = self._parse(raw, path, file, required=scope != LOCAL)
+            self.revisions.setdefault(scope, {})[self.shown(path)] = hashlib.sha256(raw).hexdigest()
+        self._files[path] = data
+        return data
+
+    def _parse(self, raw: bytes, path: Path, file: str, *, required: bool) -> dict[str, Any]:
+        try:
+            data = json.loads(raw)
+        except ValueError as exc:
+            raise SettingsError(f"{self.shown(path)} を JSON として読めない: {exc}") from exc
+        if not isinstance(data, dict):
+            raise SettingsError(f"{self.shown(path)} の最上位がオブジェクトでない")
+        schema = _declared()[file][0]
+        rule = schema["properties"].get("version")
+        need = "version" in data or (required and "required" in schema and "version" in schema["required"])
+        if rule is not None and need and data.get("version") not in rule["enum"]:
+            raise SettingsError(f"{self.shown(path)} の version {data.get('version')!r} を知らない（読めるのは {rule['enum']}）")
+        return data
+
+
+def _from_env(raw: str, schema: Mapping[str, Any]) -> Any:
+    """環境変数の値。文字列のキーならそのまま、ほかは JSON として読む。読めなければ文字列のまま返し、形の確かめで落とす。"""
+    if schema.get("type") == "string":
+        return raw
+    try:
+        return json.loads(raw)
+    except ValueError:
+        return raw
+
+
+def _names_unknown(data: Mapping[str, Any], at: tuple[str, ...], known: list[tuple[str, ...]]) -> list[str]:
+    out = []
+    for name, value in data.items():
+        here = (*at, name)
+        if here in known:
+            continue
+        below = [k for k in known if k[: len(here)] == here]
+        if not below:
+            out.append(".".join(here))
+        elif isinstance(value, dict):
+            out += _names_unknown(value, here, below)
+    return out
