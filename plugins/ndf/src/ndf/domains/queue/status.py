@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Optional
@@ -245,16 +246,17 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
     items += _auth_items(entries, runner)
     stopping = sum(stopping_runs(main, entry) for main, entry in entries.items())
     phase = "running" if pause is None else "pausing" if stopping else "paused"
-    ranks, allowed = priority.priorities(folder), scope.scopes(folder)
+    env = os.environ
     metrics = {
         "status_version": STATE_FORMAT,
         "state": phase,
         "stopping": stopping if pause is not None else 0,
         "cycle": state["cycle"],
-        concurrency.LIMIT: concurrency.saved_limit(folder) or state.get(concurrency.LIMIT),
+        concurrency.LIMIT: concurrency.saved_limit(env) or state.get(concurrency.LIMIT),
         "running": slots_used({"repos": entries}),
         "repos": [
-            {"repo": m, priority.RANK: ranks.get(m), scope.SCOPE: allowed.get(m), **_repo_metrics(m, e, state)} for m, e in entries.items()
+            {"repo": m, priority.RANK: priority.rank_of(m, env), scope.SCOPE: scope.scope_of(m, env), **_repo_metrics(m, e, state)}
+            for m, e in entries.items()
         ],
         "runner": runner,
         "usd": state["usd"],

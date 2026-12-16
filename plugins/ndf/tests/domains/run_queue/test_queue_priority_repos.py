@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ndf.domains.queue import plan, priority
+from ndf.domains.queue import plan
 from ndf.domains.run import record
 
 from .test_queue_plan import FAC, NDF, Marked, answer
@@ -38,8 +38,8 @@ class ByRepo(Marked):
 def test_優先の高いリポジトリに流せる_Issue_がある間は先に流し_無くなると低いリポジトリでスロットを埋める(tmp_path: Path) -> None:
     world = ByRepo({FAC: [answer(queue=[1, 2, 3]), answer()], NDF: [answer(queue=[20, 21])]}, concurrency=1)
     world.blockers[FAC] = [2]  # 優先が高くても、開いた blocked by が残る Issue は飛ばす
-    priority.set_priority(tmp_path, FAC, 1)
-    priority.set_priority(tmp_path, NDF, 2)
+    world.ranks[FAC] = 1
+    world.ranks[NDF] = 2
     plan.turn(tmp_path, world, [NDF, FAC])  # 加えた順は優先の低い方が先
     assert world.launched() == [(FAC, 1)]
     world.states[1] = ("done", None, None)
@@ -53,12 +53,12 @@ def test_優先の高いリポジトリに流せる_Issue_がある間は先に�
 
 def test_優先を変えると流している_Issue_を止めずに次から並びが変わる(tmp_path: Path) -> None:
     world = ByRepo({FAC: [answer(queue=[1, 2])], NDF: [answer(queue=[20, 21])]}, concurrency=2)
-    priority.set_priority(tmp_path, FAC, 1)  # 優先を決めていない NDF は後ろ
+    world.ranks[FAC] = 1  # 優先を決めていない NDF は後ろ
     plan.turn(tmp_path, world, [NDF, FAC])
     assert world.launched() == [(FAC, 1), (FAC, 2)]
     world.calls.clear()
-    priority.set_priority(tmp_path, FAC, 3)
-    priority.set_priority(tmp_path, NDF, 2)
+    world.ranks[FAC] = 3
+    world.ranks[NDF] = 2
     world.by_main[FAC] = [answer(queue=[4])]
     world.lines = 1200  # 変更の量が起点を超えて、両方の判断が回る
     world.by_main[NDF] = [answer(queue=[21, 20])]
@@ -73,7 +73,7 @@ def test_起票元の並べ方は優先の中で保ち_後ろに置く_Issue_は
     world = ByRepo({FAC: [answer(queue=[1])], NDF: [answer(queue=[20, 950, 960])]}, concurrency=4)
     now = datetime.now(timezone.utc).isoformat()
     world.foreign[NDF] = [{"issue": 950, "from": "o/else", "at": now}, {"issue": 960, "from": "o/fac", "at": now}]
-    priority.set_priority(tmp_path, NDF, 1)
-    priority.set_priority(tmp_path, FAC, 2)
+    world.ranks[NDF] = 1
+    world.ranks[FAC] = 2
     plan.turn(tmp_path, world, [FAC, NDF])
     assert world.launched() == [(NDF, 960), (NDF, 20), (FAC, 1), (NDF, 950)]

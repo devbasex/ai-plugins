@@ -10,11 +10,11 @@ blocked by に足して待ち行列から外す（計画の `blocked` に入り�
 起票したリポジトリをこのマシンの計画が持てば待ち行列の先頭へ出し、持たなければ後ろに置いて、ほかに流す Issue が無くスロットが空いたときだけ
 流す。起票から `queue.foreign` の秒を過ぎても開いていれば、ほかの Issue と同じ順で流す（#5897）。
 
-リポジトリの優先（`priority.json`。小さいほど先。`ndf queue --priority`）はマシンごとの値で、周の読み直しで計画の `priority` に写す。
+リポジトリの優先（clone の個人設定の `queue.priority`。小さいほど先。`ndf queue --priority`）は、周の読み直しで計画の `priority` に写す。
 空いたスロットは優先の高いリポジトリの待ち行列から埋め、流せる Issue が尽きたら次のリポジトリで埋める。優先の無いリポジトリは最後に置く。
 優先はリポジトリの間の順だけを決め、ロック・blocked by・起票元の並べ方は変えない（#5947）。
 
-流してよい範囲（`scope.json`。`ndf queue --scope`）の外の Issue は待ち行列から飛ばす。流していた Issue の続きと承認の回答は止めない（#5958）。
+流してよい範囲（clone の個人設定の `queue.scope`。`ndf queue --scope`）の外の Issue は待ち行列から飛ばす。流していた Issue の続きと承認の回答は止めない（#5958）。
 """
 
 from __future__ import annotations

@@ -1,7 +1,7 @@
 """サブコマンド `ndf queue`: マシンに 1 本の終わらない並行開発計画を保ち、状況を測って判断し、`ndf run` を流し続ける（#5880）。
 
     ndf queue [--concurrency <数>] [--account <名前>] [--detach]   # 打った所のリポジトリを計画に加え、計画を回し続ける
-    ndf queue --priority <数>                                     # 打った所のリポジトリのこのマシンでの優先（小さいほど先）を決めて加える
+    ndf queue --priority <数>                                     # 打った所のリポジトリの優先（小さいほど先）を決めて加える
     ndf queue --scope milestone:<題>|label:<名前>|all               # 打った所のリポジトリの流してよい範囲を決めて（all は外して）加える
     ndf queue --status                                            # 計画の状態を結果 JSON で出す（何も進めない）
     ndf queue --wait [--after <番号>]                              # 知らせる事象が出るか約 30 分で戻り、前の待ちからの変化を返す（背景で打つ）
@@ -14,10 +14,12 @@
 計画の SSOT は耐久ワークフロー（DBOS）の記録で、状態の保存先の `queue/` に 1 つ置く（マシンごとに 1 本。`plan`）。
 計画を回すプロセスはマシンに 1 つで、番号を `runner.json` に残す。別のプロセスが回していれば始めず、打った所のリポジトリを
 回っている周へメッセージで足す（`--resume` なら再開も伝える）。`--leave` は同じくメッセージで外す（#5917）。
-`--priority` はリポジトリの優先を `priority.json` に書く。別の値を渡せば変わり、流している Issue を止めずに次の起動から効く（#5947）。
-`--concurrency` は同時に流す数の上限を `concurrency.json` に書く。別の値を渡せば変わり、次の起動から効く。下げても流している
-`ndf run` は止めず、上限を下回るまで新しく始めない（#5997）。
-`--scope` は流してよい範囲を `scope.json` に書く。範囲の外の Issue は、`--ask` で名指しして流すと求めたもの（#6134）のほかは、
+`--priority` はリポジトリの優先を、その clone の個人設定の `queue.priority` に書く。別の値を渡せば変わり、流している Issue を止めずに
+次の起動から効く（#5947・#6247）。
+`--concurrency` は同時に流す数の上限を、この環境（コンテナか所有PC）の設定の `queue.concurrency` に書く。別の値を渡せば変わり、
+次の起動から効く。下げても流している `ndf run` は止めず、上限を下回るまで新しく始めない（#5997）。
+`--scope` は流してよい範囲を、その clone の個人設定の `queue.scope` に書く（`all` は消す）。どれも `ndf settings` で読み書きでき、
+前のバージョンが状態の保存先に覚えた値（`concurrency.json`・`priority.json`・`scope.json`）は初めて打ったときに設定へ移す。範囲の外の Issue は、`--ask` で名指しして流すと求めたもの（#6134）のほかは、
 判断の AI が選んでもスクリプトが流さず、閉じない。別の値を渡せば
 変わり、流している Issue を止めずに次の判断から効く（#5958）。
 起点（`.ndf/release.json` の `queue`。`trigger`）に当たったときだけ AI に判断させ、Issue を閉じる・まとめる・追記する・
@@ -52,11 +54,12 @@ from typing import Any, Optional
 
 from ndf import cli
 from ndf.contracts import limits, result
-from ndf.core import places
+from ndf.core import places, settings
 from ndf.domains.queue import concurrency, pause, plan, priority, runner, scope, status, stop, wait
 from ndf.domains.queue.shape import NEWER_VERSION
 from ndf.domains.relay import queue_window, signals
 from ndf.domains.run import detach, flow, record
+from ndf.domains.settings import write
 
 TOOL = cli.tool_of(__name__)
 
@@ -67,21 +70,22 @@ def _parser() -> argparse.ArgumentParser:
         "--concurrency",
         type=int,
         metavar="数",
-        help="マシン全体で同時に流す ndf run の数の上限（1 以上）。回っている計画にも別の値を渡すと、流しているものを止めずに変わる。"
-        "省けば前に決めた値、無ければ ndf run の工程の定義の concurrency",
+        help="この環境（コンテナか所有PC）で同時に流す ndf run の数の上限（1 以上）。設定の queue.concurrency に書く。"
+        "回っている計画にも別の値を渡すと、流しているものを止めずに変わる。省けば設定の値、無ければ ndf run の工程の定義の concurrency",
     )
     p.add_argument(
         "--priority",
         type=int,
         metavar="数",
-        help="打った所のリポジトリの、このマシンでの優先（1 以上。小さいほど先に流す）。別の値を渡すと変わる",
+        help="打った所のリポジトリの優先（1 以上。小さいほど先に流す）。その clone の個人設定の queue.priority に書く。別の値を渡すと変わる",
     )
     p.add_argument(
         "--scope",
         type=scope.parse_scope,
         default=argparse.SUPPRESS,  # all（None）と、渡さないことを分ける
         metavar="範囲",
-        help="打った所のリポジトリの、流してよい Issue の範囲（milestone:<題>・label:<名前>）。all で外す。別の値を渡すと変わる",
+        help="打った所のリポジトリの、流してよい Issue の範囲（milestone:<題>・label:<名前>）。その clone の個人設定の queue.scope に書く。"
+        "all で外す。別の値を渡すと変わる",
     )
     p.add_argument("--account", metavar="名前", help="判断の AI を起動する中継の登録済みアカウント。省けば起動ごとに登録簿から選ぶ")
     p.add_argument("--detach", action="store_true", help="会話と分離した tmux のセッションの中で動かし、すぐに戻る")
@@ -123,14 +127,21 @@ def _check_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> No
         parser.error("--concurrency・--priority・--scope はリポジトリを計画へ加えるとき（--resume・--detach を含む）に渡す")
 
 
-def _save_settings(args: argparse.Namespace, folder: Path, main: Path) -> None:
-    """渡された同時に流す数の上限・優先・流してよい範囲を残す。渡されない値は変えない。"""
+def _save_settings(args: argparse.Namespace, main: Path) -> None:
+    """渡された同時に流す数の上限・優先・流してよい範囲を設定に残す。渡されない値は変えない。"""
     if args.concurrency is not None:
-        concurrency.set_limit(folder, args.concurrency)
+        concurrency.set_limit(os.environ, args.concurrency)
     if args.priority is not None:
-        priority.set_priority(folder, str(main), args.priority)
+        priority.set_priority(str(main), args.priority, os.environ)
     if "scope" in args:
-        scope.set_scope(folder, str(main), args.scope)
+        scope.set_scope(str(main), args.scope, os.environ)
+
+
+def _adopt_old(folder: Path) -> None:
+    """前のバージョンが状態の保存先に覚えた上限・優先・範囲を設定へ移す（#6247）。"""
+    concurrency.adopt_old_limit(folder, os.environ)
+    priority.adopt_old_ranks(folder, os.environ)
+    scope.adopt_old_scopes(folder, os.environ)
 
 
 def _report_unsent(folder: Path, then: str) -> int:
@@ -262,6 +273,8 @@ def _start_in_tmux(args: argparse.Namespace, argv: list[str], folder: Path, main
 def main(argv: list[str]) -> int:
     try:
         return _dispatch(argv)
+    except (settings.SettingsError, write.Refused) as exc:
+        return result.emit(result.stopped(TOOL, "invalid", f"設定を読めない・書けない: {exc}"))
     finally:
         record.stop_dbos()
 
@@ -272,6 +285,7 @@ def _dispatch(argv: list[str]) -> int:
     _check_args(parser, args)
     main_dir = places.main_dir(Path.cwd())
     folder = places.prepare("ndf-queue", main_dir)
+    _adopt_old(folder)
     if args.status:
         return result.emit(status.state_result(TOOL, folder, runner.live_runner(folder)))
     if args.wait:
@@ -287,7 +301,7 @@ def _dispatch(argv: list[str]) -> int:
     warnings: list[str] = []
     if args.detached is None:  # tmux の中の起動し直しで、後から変えた値を戻さない
         warnings = _claim_window(folder, main_dir)
-        _save_settings(args, folder, main_dir)
+        _save_settings(args, main_dir)
     if args.resume:
         stop.end_pause(folder)
     return _start_in_tmux(args, argv, folder, main_dir, warnings) if args.detach else _serve(args, folder, main_dir, warnings)

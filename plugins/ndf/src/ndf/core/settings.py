@@ -27,7 +27,7 @@ OVERRIDE, DEEP, MIN, MAX = "override", "deep", "min", "max"
 # 区分
 NORMAL, GUARD, COMMAND = "normal", "guard", "command"
 # 使わなかった理由
-OVERRIDDEN, NOT_ALLOWED, INVALID, UNKNOWN = "overridden", "scope_not_allowed", "invalid", "unknown_key"
+OVERRIDDEN, NOT_ALLOWED, INVALID, UNKNOWN, REMOVED = "overridden", "scope_not_allowed", "invalid", "unknown_key", "removed"
 # スコープを持つ新しいキーのファイル。ユーザー・所有PC・コンテナのファイルも、このファイルのバージョンの決まりを使う
 SHARED_FILE = place_paths.name_in_place("scoped-settings")
 # リポジトリの設定の保存先（`.ndf`）
@@ -67,6 +67,7 @@ class Rules:
     description_en: Optional[str] = None
     since: Optional[str] = None
     env: Optional[str] = None
+    removed_env: Optional[str] = None  # 消した環境変数。残っていても使わず、`removed` として返す
     default_from: Optional[str] = None
     pending: bool = False  # 値を使う側を、まだこの設定へ移していない
 
@@ -248,6 +249,11 @@ def in_container(env: Mapping[str, str]) -> bool:
     return env.get(CONTAINER_ENV) == "1" or any(marker.exists() for marker in CONTAINER_MARKERS)
 
 
+def host_scope(env: Mapping[str, str]) -> str:
+    """この環境の設定を置くスコープ。コンテナの中ならコンテナ、外なら所有PC。"""
+    return CONTAINER if in_container(env) else PC
+
+
 def revision_of(raw: bytes) -> str:
     """ファイルの中身のハッシュ（SHA-256）。`list` が返し、書くときの `--if-revision` と比べる。"""
     return hashlib.sha256(raw).hexdigest()
@@ -327,6 +333,9 @@ class Settings:
                 usable.append(one)
             else:
                 unused.append(Unused(one, reason))
+        removed = found.rules.removed_env
+        if removed is not None and self.env.get(removed):
+            unused.append(Unused(Written(LAUNCH, self.env[removed], removed), REMOVED))
         got = settle(found, usable)
         return Resolved(found, got.value, got.scope, got.path, (*got.unused, *unused), got.merged)
 

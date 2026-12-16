@@ -117,7 +117,7 @@ def test_unset_removes_the_value_and_a_second_unset_writes_nothing(place: Place,
         (("set", "worktree.deps.run", '["make"]', "--scope", "repo"), "refused"),  # コマンドのキー
         (("set", "project.test", '{"suites": []}', "--scope", "repo"), "refused"),  # コマンドのキー
         (("set", "project.branch_strategy", "{}", "--scope", "repo"), "refused"),  # 専用のコマンドで書くキー
-        (("set", "relay.context_limit", "1000", "--scope", "repo"), "refused"),  # 使う側がまだ読まない
+        (("set", "run.repairs", "1", "--scope", "repo"), "refused"),  # 使う側がまだ読まない
         (("set", "project.phase", "initial", "--scope", "repo"), "refused"),  # 守りのキーをメインディレクトリで
         (("set", "backlog.quality.label", "ghp_" + "a" * 36, "--scope", "repo"), "refused"),  # 秘密の形
         (("unset", "worktree.deps.run", "--scope", "repo"), "refused"),  # コマンドのキーは消すのも断る

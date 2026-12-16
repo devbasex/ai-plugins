@@ -10,15 +10,15 @@
       "properties": {
         "--concurrency": {
           "type": "integer",
-          "description": "マシン全体で同時に流す ndf run の数の上限（1 以上）。回っている計画にも別の値を渡すと、流しているものを止めずに変わる。省けば前に決めた値、無ければ ndf run の工程の定義の concurrency"
+          "description": "この環境（コンテナか所有PC）で同時に流す ndf run の数の上限（1 以上）。設定の queue.concurrency に書く。回っている計画にも別の値を渡すと、流しているものを止めずに変わる。省けば設定の値、無ければ ndf run の工程の定義の concurrency"
         },
         "--priority": {
           "type": "integer",
-          "description": "打った所のリポジトリの、このマシンでの優先（1 以上。小さいほど先に流す）。別の値を渡すと変わる"
+          "description": "打った所のリポジトリの優先（1 以上。小さいほど先に流す）。その clone の個人設定の queue.priority に書く。別の値を渡すと変わる"
         },
         "--scope": {
           "type": "string",
-          "description": "打った所のリポジトリの、流してよい Issue の範囲（milestone:<題>・label:<名前>）。all で外す。別の値を渡すと変わる"
+          "description": "打った所のリポジトリの、流してよい Issue の範囲（milestone:<題>・label:<名前>）。その clone の個人設定の queue.scope に書く。all で外す。別の値を渡すと変わる"
         },
         "--account": {
           "type": "string",

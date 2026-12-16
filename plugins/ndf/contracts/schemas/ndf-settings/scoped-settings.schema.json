@@ -122,7 +122,6 @@
             "default_from": "limits/context.limit#count",
             "applies": "now",
             "since": "12.4.0",
-            "pending": true,
             "description_en": "Context size at which the session is handed over"
           }
         },
@@ -142,7 +141,6 @@
             "default_from": "limits/context.decide-from#count",
             "applies": "now",
             "since": "12.4.0",
-            "pending": true,
             "description_en": "Context size from which the session looks for a point to hand over"
           }
         },
@@ -159,8 +157,8 @@
             "default_from": "limits/relay.max-named#count",
             "applies": "now",
             "since": "12.4.0",
-            "pending": true,
-            "description_en": "Maximum number of named wrappers running at once"
+            "description_en": "Maximum number of named wrappers running at once",
+            "removed_env": "NDF_RELAY_MAX_NAMED"
           }
         }
       }
@@ -183,7 +181,6 @@
             "default_from": "workflow/run#concurrency",
             "applies": "now",
             "since": "12.4.0",
-            "pending": true,
             "description_en": "Maximum number of ndf run processes the queue keeps running in this environment"
           }
         },
@@ -200,7 +197,6 @@
             "default_from": "limits/queue.judge-interval#seconds",
             "applies": "now",
             "since": "12.4.0",
-            "pending": true,
             "description_en": "Minimum interval between AI decisions of the queue"
           }
         },
@@ -213,7 +209,6 @@
             ],
             "applies": "now",
             "since": "12.4.0",
-            "pending": true,
             "description_en": "Priority of the repository in the queue; smaller runs first"
           }
         },
@@ -227,7 +222,6 @@
             ],
             "applies": "now",
             "since": "12.4.0",
-            "pending": true,
             "description_en": "Issues the queue may run: milestone:<title> or label:<name>"
           }
         }
@@ -375,6 +369,18 @@
     {
       "by": "ndf settings",
       "when": "効いている値と決めたスコープを返すとき"
+    },
+    {
+      "by": "guard context-limit・ndf relay",
+      "when": "文脈の判断開始の値と運用上限（relay.context_*）を決めるとき"
+    },
+    {
+      "by": "ndf relay",
+      "when": "名前つきのラッパーの数の上限（relay.max_named）を判定するとき"
+    },
+    {
+      "by": "ndf queue",
+      "when": "同時に流す数・判断の間隔・リポジトリの優先と流してよい範囲（queue.*）を読むとき"
     }
   ],
   "examples": [

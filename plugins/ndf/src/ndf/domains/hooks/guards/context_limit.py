@@ -1,7 +1,7 @@
 """文脈の量の guard（SF12・#2595・#2789）。
 
-会話の記録の末尾の最後の応答の文脈の量（token）が運用上限（`context_thresholds.thresholds` の `limit`。上限の設定の
-`context.limit` と `NDF_CONTEXT_LIMIT`。#3995）以上なら、引継ぎに要る呼び出し（メインディレクトリの引継ぎ文書の Read・Write・Edit、
+会話の記録の末尾の最後の応答の文脈の量（token）が運用上限（`context_thresholds.lenient` の `limit`。`cwd` から見た設定の
+`relay.context_limit`・`NDF_CONTEXT_LIMIT`・上限の設定の `context.limit`。#3995・#6247）以上なら、引継ぎに要る呼び出し（メインディレクトリの引継ぎ文書の Read・Write・Edit、
 `params.pass_tools`、`params.pass_ndf` の `ndf` のコマンドだけのフォアグラウンド Bash）を除いて止める。`pass_ndf` だけの連結は
 拒否の文は、注入の上限で切られないよう先頭に `--cwd <メインディレクトリ>` での
 引継ぎ文書の確かめ方と終え方（中継の下は次のセグメントのブロック、外は ndf-next）を、後に背景の監視の止め方を書き、文脈の量を入れない。拒否は数えず、
@@ -27,12 +27,13 @@ from pathlib import Path
 from typing import Optional
 
 from ndf import identity, values
+from ndf.core import settings
 from ndf.domains.hooks import strict_shell, tables
 from ndf.domains.hooks.guards.shell import background_call
 from ndf.domains.hooks.maindir import _repo_root, main_dir_of
 from ndf.domains.hooks.transcript_tail import context_tokens
 from ndf.domains.hooks.verdict import Verdict, advise, deny, passing
-from ndf.domains.relay.context_thresholds import Thresholds, thresholds
+from ndf.domains.relay.context_thresholds import Thresholds, lenient
 from ndf.domains.relay.signals import keys_known, relay_dir
 from ndf.values import DQUOTE_ESCAPABLE
 
@@ -61,6 +62,19 @@ def _main(cwd: str) -> Optional[str]:
     root = _repo_root(Path(os.path.realpath(cwd)))
     main = main_dir_of(root) if root is not None else None
     return str(main) if main is not None and (main / identity.FIXED_WORDS["ndf_settings_dir"]).is_dir() else None
+
+
+def _thresholds(ctx) -> Thresholds:
+    """`cwd` から見た設定の 2 つの値。設定のファイルが読めなければ止めずに上限の設定の値で動く（出所の `unread`）。"""
+    root = _repo_root(Path(os.path.realpath(ctx.cwd)))
+    main = main_dir_of(root) if root is not None else None
+    opened = settings.Settings(root, main, ctx.env) if main is not None else settings.Settings(None, None, ctx.env)
+    return lenient(ctx.env, tables.policy_value, opened)
+
+
+def _settings_notes(t: Thresholds) -> dict[str, object]:
+    """計測に残すマーカー。設定のファイルが読めずに上限の設定の値で動いたときだけ理由を残す。"""
+    return {"settings_unread": t.sources["unread"]} if "unread" in t.sources else {}
 
 
 def _in_handoff(path: str, cwd: str, handoff_dir: str) -> bool:
@@ -374,14 +388,14 @@ def _post(ctx, svc) -> Verdict | None:
         tokens = context_tokens(ctx.transcript_tail)
         if tokens is None:
             return None
-    t = thresholds(ctx.env, tables.policy_value)
+    t = _thresholds(ctx)
     if not t.decide_from <= tokens < t.limit:
-        return passing(context_tokens=tokens)
+        return passing(context_tokens=tokens, **_settings_notes(t))
     if not checked and _main(ctx.cwd) is None:
         return None
     if svc.counter.bump(NOTICE_KEY) == 1:
         return advise(_notice(tokens, t))
-    return passing(context_tokens=tokens)
+    return passing(context_tokens=tokens, **_settings_notes(t))
 
 
 def check(ctx, svc) -> Verdict | None:
@@ -396,11 +410,11 @@ def check(ctx, svc) -> Verdict | None:
     if tokens is None:
         return None
     _remember(ctx, svc, tokens)
-    t = thresholds(ctx.env, tables.policy_value)
+    t = _thresholds(ctx)
     if tokens < t.limit or _passes(ctx, svc.params):
-        return passing(context_tokens=tokens)
+        return passing(context_tokens=tokens, **_settings_notes(t))
     # コントラクトの誤りで名前を引けなければ、拒否は保ったまま中継の外の案内にする（#4126 の決定 3）
     under = keys_known() and relay_dir(ctx.env) is not None
     # 引継ぎの手順はほかの guard の拒否より先に従い、連結で末尾（wait の行の扱い）が切れないよう単独で出す
     reason = _reason(t, under, main, svc.params["handoff_dir"])
-    return deny(reason, notes={"context_tokens": tokens, "under_relay": under}, sole=True)
+    return deny(reason, notes={"context_tokens": tokens, "under_relay": under, **_settings_notes(t)}, sole=True)

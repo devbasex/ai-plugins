@@ -44,8 +44,8 @@ from ndf.domains.queue import (
     account_state, authors, base_span, judge_materials, ndf_bug, open_list, pause, release_run, run_progress, start_waits, trigger,
 )  # fmt: skip
 from ndf.domains.queue.own_locks import tend_locks
-from ndf.domains.queue.priority import RANK
-from ndf.domains.queue.scope import AUTHORS, INSIDE, MILESTONE, NAMED, SCOPE, is_issue
+from ndf.domains.queue.priority import RANK, rank_of
+from ndf.domains.queue.scope import AUTHORS, INSIDE, MILESTONE, NAMED, SCOPE, is_issue, scope_of
 from ndf.domains.queue.shape import (
     ANSWERS,
     APPROVALS,
@@ -128,7 +128,7 @@ def _stocktake_due(entry: Mapping[str, Any]) -> bool:
 class World:
     """外の操作。`main` はリポジトリのメインディレクトリのパス（文字列）。テストは同じ名前の操作を持つ偽物に差し替える。
 
-    `concurrency` は、上限を決めていないとき（`concurrency.saved_limit` が無い）に同時に流す `ndf run` の数、`account` は AI を起動するアカウントの明示の名前。"""
+    `concurrency` は、上限を設定に書いていないとき（`concurrency.saved_limit` が無い）に同時に流す `ndf run` の数、`account` は AI を起動するアカウントの明示の名前。"""
 
     def __init__(self, concurrency: int, account: Optional[str] = None):
         self.concurrency, self.account = concurrency, account
@@ -324,6 +324,14 @@ class World:
         """Issue ごとの題と、開いた blocked by の相手（リポジトリと番号）。読めない番号は入らない。"""
         got = self._hub(main).aliased({str(n): judge_materials.facts_selection(n) for n in numbers})
         return [judge_materials.issue_fact(int(n), found) for n, found in got.items() if found is not None]
+
+    def rank(self, main: str) -> Optional[int]:
+        """リポジトリの優先（その clone の個人設定の `queue.priority`）。決めていなければ None。"""
+        return rank_of(main, os.environ)
+
+    def scope(self, main: str) -> Optional[dict[str, str]]:
+        """リポジトリの流してよい範囲（その clone の個人設定の `queue.scope`）。決めていなければ None。"""
+        return scope_of(main, os.environ)
 
     def in_scope(self, main: str, scope: Optional[Mapping[str, str]]) -> authors.Inside:
         """人が決めた範囲 `scope` と作成者（#6000）の両方で、流してよい範囲の中の開いている Issue。"""

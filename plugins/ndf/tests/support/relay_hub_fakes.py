@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from ndf.domains.relay import hub, registry
+from ndf.domains.relay import hub, named_cap, registry
 from ndf.domains.relay.tmux import Done
 
 VERSION = "11.0.0-dev.4"
@@ -66,11 +66,13 @@ def hub_context(tmp_path: Path, hold_lock) -> hub.Context:
     (root / "bin").mkdir(parents=True)
     (root / "bin" / "ndf").write_text("#!/bin/sh\n", encoding="utf-8")
     clock = Clock()
+    environ = {"NDF_STATE_HOME": str(tmp_path / "old"), "GIT_ASKPASS": "/vscode", "XDG_CONFIG_HOME": str(tmp_path / "config")}
+    named_cap.write_cap(environ, 2)
     return hub.Context(
         state_dir=tmp_path / "state",
         plugin_root=root,
         version=VERSION,
-        environ={"NDF_STATE_HOME": str(tmp_path / "old"), "GIT_ASKPASS": "/vscode", "NDF_RELAY_MAX_NAMED": "2"},
+        environ=environ,
         tmux=FakeTmux(tmp_path / "state", hold_lock),
         started=hub.Wait(1.0, 0.1),
         stop_wait=hub.Wait(1.0, 0.1),

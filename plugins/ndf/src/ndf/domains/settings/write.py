@@ -34,6 +34,8 @@ LOCK_LIMIT = "locks.append"
 NEW_FILE = {"version": 1}
 # 消すことを表す値（`write_value` へ渡す）
 UNSET: Any = object()
+# 前のバージョンが状態の保存先に覚えた値を移したときの、書いた記録の書いた人
+ADOPTED_BY = "ndf（前のバージョンの値を移した）"
 
 
 class Refused(Exception):
@@ -328,21 +330,40 @@ def _change_item(key: str, change: Change) -> dict[str, Any]:
     return {**item, "changed": change.changed, "revision": change.revision}
 
 
+def change_key(
+    opened: core.Settings, key: str, scope: str, value: Any, if_revision: Optional[str] = None, by: Optional[str] = None
+) -> Change:
+    """確かめてから、キー `key` の値 `value`（`UNSET` なら消す）をスコープ `scope` のファイルへ書き、変わったら記録を残す。
+
+    書けなければ `Refused`、今のファイルが読めないか形が違えば `core.SettingsError`。`ndf queue`・`ndf relay` が覚える値もここから書く。"""
+    found = core.definition(key)
+    opened.resolve(key)  # 今のファイルが読めて形が合うことを、書く前に確かめる
+    place = write_target(opened, found, scope)
+    if value is not UNSET:
+        check_value(value, found)
+    change = write_value(opened, found, place, value, if_revision)
+    if change.changed:
+        row = {"action": "set" if value is not UNSET else "unset", "scope": scope, "path": str(place.path), "key": key}
+        row |= {"before": change.previous} if change.existed else {}
+        row |= {"after": value} if value is not UNSET else {}
+        record_change(row, by)
+    return change
+
+
+def adopt(opened: core.Settings, key: str, scope: str, value: Any) -> bool:
+    """NDF の前のバージョンが状態の保存先に覚えた値を、設定へ移す。移す先に既に値があれば移す先の値を残す。移したら真。
+
+    NDF が自分で書いた値なので、利用者に確かめない。移せない値（形が違う）は `Refused`。"""
+    found = core.definition(key)
+    if any(w.scope == scope for w in opened.written(found)):
+        return False
+    return change_key(opened, key, scope, value, by=ADOPTED_BY).changed
+
+
 def _write_key(root: Path, key: str, scope: str, value: Any, if_revision: Optional[str], by: Optional[str]) -> dict[str, Any]:
     """`set` と `unset` の共通: 確かめて書き、記録を残し、前の値と次に効く値を返す。"""
     try:
-        opened = scopes.opened_at(root)
-        found = core.definition(key)
-        opened.resolve(key)  # 今のファイルが読めて形が合うことを、書く前に確かめる
-        place = write_target(opened, found, scope)
-        if value is not UNSET:
-            check_value(value, found)
-        change = write_value(opened, found, place, value, if_revision)
-        if change.changed:
-            row = {"action": "set" if value is not UNSET else "unset", "scope": scope, "path": str(place.path), "key": key}
-            row |= {"before": change.previous} if change.existed else {}
-            row |= {"after": value} if value is not UNSET else {}
-            record_change(row, by)
+        change = change_key(scopes.opened_at(root), key, scope, value, if_revision, by)
         now = scopes.opened_at(root)
         effective = now.resolve(key)
     except (Refused, core.SettingsError, internal.InternalError) as exc:

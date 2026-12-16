@@ -1,7 +1,8 @@
-"""文脈の切り替えの 2 つの値（判断開始の値・運用上限）を 1 つの規則で解く（#3995 の決定 1・5）。
+"""文脈の切り替えの 2 つの値（判断開始の値・運用上限）を 1 つの規則で解く（#3995 の決定 1・5・#6247）。
 
-値は上限の設定（`contracts/limits/context.decide-from.json`・`contracts/limits/context.limit.json`）だけに置き、環境変数
-`NDF_CONTEXT_LIMIT` が運用上限を替える。判断開始の値が運用上限を上回れば同じ値へ下げる。上限の設定の引き方は
+値は設定のキー `relay.context_decide_from`・`relay.context_limit` から引く（スコープの優先と、環境変数 `NDF_CONTEXT_LIMIT` が
+運用上限を替えることは `ndf.core.settings` が決める）。どこにも書いていなければ上限の設定（`contracts/limits/context.decide-from.json`・
+`contracts/limits/context.limit.json`）の値を使う。判断開始の値が運用上限を上回れば同じ値へ下げる。上限の設定の引き方は
 呼び出し元が渡す（hook と `ndf relay context` は検証を通さず直に読む `hooks.tables.policy_value`。上限の設定の形は `ndf check`
 と CI が確かめる。中継のラッパーは `ndf.contracts.limits.value`）。判定の記録の語
 （継続・拒否・再起動と再起動の理由）もここに置く。標準ライブラリだけに依存する。
@@ -9,13 +10,16 @@
 
 from __future__ import annotations
 
-import re
 from enum import StrEnum
-from typing import Any, Callable, Mapping, NamedTuple
+from typing import Any, Callable, Mapping, NamedTuple, Optional
+
+from ndf.core import settings as core
 
 DECIDE_FROM = "context.decide-from"  # 上限の設定の方針の名前（判断開始の値）
 LIMIT = "context.limit"  # 上限の設定の方針の名前（運用上限）
 DEFAULT, FROM_ENV = "default", "env"
+# 値の名前 → 設定のキー
+KEYS = {"decide_from": "relay.context_decide_from", "limit": "relay.context_limit"}
 MIN_SAMPLES = 3  # 見込みに使う中央値の標本の下限
 
 
@@ -40,7 +44,8 @@ class Reason(StrEnum):
 
 
 class Thresholds(NamedTuple):
-    """そのセッションで効く 2 つの値。`sources` は値ごとの出所（default・env）と、無視した環境変数（ignored）。"""
+    """そのセッションで効く 2 つの値。`sources` は値ごとの出所（default・env・決めたスコープ）と、無視した環境変数（ignored）・
+    読めなかった設定の理由（unread。hook だけ）。"""
 
     decide_from: int
     limit: int
@@ -50,28 +55,35 @@ class Thresholds(NamedTuple):
         return self._asdict()
 
 
-def _positive_int(raw: str | None) -> int | None:
-    """`raw` が正の整数（ASCII の数字だけ）ならその値、そうでなければ None。"""
-    if raw and re.fullmatch("[0-9]+", raw) and int(raw) > 0:
-        return int(raw)
-    return None
+def thresholds(environ: Mapping[str, str], value: Callable[[str, str], Any], opened: Optional[core.Settings] = None) -> Thresholds:
+    """設定の 2 つの値を解き、判断開始の値 ≤ 運用上限にそろえて返す。
 
-
-def thresholds(environ: Mapping[str, str], value: Callable[[str, str], Any]) -> Thresholds:
-    """上限の設定の 2 つの値に `NDF_CONTEXT_LIMIT` を重ね、判断開始の値 ≤ 運用上限にそろえて返す。
-
-    環境変数が正の整数（ASCII の数字だけ）でなければ既定のまま、出所の `ignored` に変数名だけを書く（生値は判定の記録と
-    標準出力へ渡さない。誤って入れた認証情報などを残さないため）。上限の設定に行が無ければ
-    `value` の例外をそのまま上げる。
+    `opened` は値を読む場所から見た設定（省けばリポジトリの無い、`environ` だけの設定）。出所は、どこにも書いていなければ
+    `default`、環境変数なら `env`、ほかは値を決めたスコープの名前。環境変数が正の整数でなければ既定のまま、出所の `ignored` に
+    変数名だけを書く（生値は判定の記録と標準出力へ渡さない。誤って入れた認証情報などを残さないため）。設定のファイルが読めなければ
+    `core.SettingsError`、上限の設定に行が無ければ `value` の例外をそのまま上げる。
     """
-    decide_from, limit = int(value(DECIDE_FROM, "count")), int(value(LIMIT, "count"))
-    sources = {"decide_from": DEFAULT, "limit": DEFAULT}
-    raw = environ.get("NDF_CONTEXT_LIMIT")  # 名前は環境変数の表（contracts/domains/env.json）が持つので定数に写さない
-    env_limit = _positive_int(raw)
-    if env_limit is not None:
-        limit, sources["limit"] = env_limit, FROM_ENV
-    elif raw:
-        sources["ignored"] = "NDF_CONTEXT_LIMIT"
+    opened = core.Settings(None, None, environ) if opened is None else opened
+    defaults = {"decide_from": int(value(DECIDE_FROM, "count")), "limit": int(value(LIMIT, "count"))}
+    got, sources = {}, {}
+    for name, key in KEYS.items():
+        found = opened.resolve(key)
+        if found.scope == core.DEFAULT:
+            got[name], sources[name] = defaults[name], DEFAULT
+        else:
+            got[name], sources[name] = int(found.value), FROM_ENV if found.scope == core.LAUNCH else found.scope
+        if any(u.reason == core.INVALID for u in found.unused):
+            sources["ignored"] = str(found.definition.rules.env)
+    decide_from, limit = got["decide_from"], got["limit"]
     if decide_from > limit:
         decide_from, sources["decide_from"] = limit, sources["limit"]
     return Thresholds(decide_from, limit, sources)
+
+
+def lenient(environ: Mapping[str, str], value: Callable[[str, str], Any], opened: core.Settings) -> Thresholds:
+    """hook の読み方: 設定のファイルが読めなければ止めずに上限の設定の値で動き、出所の `unread` に理由を残す（計測の記録へ渡す）。"""
+    try:
+        return thresholds(environ, value, opened)
+    except core.SettingsError as exc:
+        decide_from, limit = int(value(DECIDE_FROM, "count")), int(value(LIMIT, "count"))
+        return Thresholds(min(decide_from, limit), limit, {"decide_from": DEFAULT, "limit": DEFAULT, "unread": str(exc)})

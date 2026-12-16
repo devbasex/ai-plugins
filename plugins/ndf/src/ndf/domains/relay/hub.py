@@ -11,7 +11,7 @@
   頼む側は通常の起動を種別 `spawn-held` で頼み、旧版のハブに `held` を読まずに処理させない（r5-2）
 - 再起動は、止める前に上限を判定し、通ったときだけ止めてから起動する（#2753。`_over_cap` が対象を除いた本数で判定する）。上限は名前つきの
   ラッパーの数だけで、1 日の起動の回数を持たない（#3864 の決定 13。暴走止めはラッパーの再起動ループの検出が持つ）
-- 本数の上限は判定のたびにマシンの設定 → 頼む側が要求に載せた値（頼む側の環境変数 → 上限の設定）の順で読む（#3989 の決定 4）。
+- 本数の上限は判定のたびに設定の `relay.max_named` から読む（#3989 の決定 4・#6247）。
   上限で断った結果の `items` に `{"refusal": "max-named", "running", "cap"}` の項目を載せる
 - 置き換えの起動（`spawn --replace --seat <席>`。要求の種別は `replace`）は、止める前に対象を除いた本数で判定する。続きの起動（`--seated`）は、行を始める起動が
   登録簿に書いた席と同じ席なら本数を判定しない。席を書く前のバージョンが書いた行（`seat` のキーが無い）は、役が同じなら初回の
@@ -44,9 +44,9 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, NamedTuple, Optional, Union
 
 from ndf import identity
-from ndf.contracts import limits, named_cap
+from ndf.contracts import limits
 from ndf.core import places
-from ndf.domains.relay import hub_decide, observe, procinfo, registry, session_env, signals, switch_decide
+from ndf.domains.relay import hub_decide, named_cap, observe, procinfo, registry, session_env, signals, switch_decide
 from ndf.domains.relay.tmux import Tmux
 
 LOCK_FILE = "hub.lock"
@@ -116,8 +116,6 @@ class Context:
     save_wait: float = 0.0
     sleep: Callable[[float], None] = time.sleep
     monotonic: Callable[[], float] = time.monotonic
-    # 要求に載った頼む側の上限（マシンの設定が無いときに使う。`requester` が載せる）
-    fallback_cap: Optional[Union[named_cap.Cap, named_cap.NamedCapError]] = None
 
 
 def hub_dir(state_dir: Path) -> Path:
@@ -131,8 +129,6 @@ def submit(ctx: Context, request: Mapping[str, Any]) -> Outcome:
     """
     base = hub_dir(ctx.state_dir)
     payload = {**request, "plugin_root": str(ctx.plugin_root), "version": ctx.version}
-    if _carries_cap(request):
-        payload["cap"] = _requested_cap(ctx.environ)
     # 書いた要求のパスと、その結果のパス（再送のたびに新しい要求 ID へ切り替える）
     paths = [_write_request(base, payload)]
 
@@ -172,20 +168,6 @@ def _unknown_to_older_hub(request: Mapping[str, Any], data: Mapping[str, Any]) -
     """置き換えか通常の起動の要求を、その種別を知らない旧版のハブが断った回答か。"""
     kind = request.get("kind")
     return kind in RESENT_KINDS and data.get("cause") == "invalid" and data.get("summary") == f"{UNKNOWN_KIND}: {kind}"
-
-
-def _carries_cap(request: Mapping[str, Any]) -> bool:
-    """要求に頼む側の上限を載せるか（再起動と、席を指定しない起動）。"""
-    return request.get("kind") in ("restart", "spawn", HELD_SPAWN) or (request.get("kind") == REPLACE and not request.get("seated"))
-
-
-def _requested_cap(environ: Mapping[str, str]) -> dict[str, Any]:
-    """要求に載せる頼む側の上限（マシンの設定を読まない。解けなければ誤りの文。ハブはマシンの設定が無いときだけ使う）。"""
-    try:
-        got = named_cap.fallback(environ)
-    except named_cap.NamedCapError as exc:
-        return {"error": str(exc)}
-    return {"value": got.value, "source": got.source}
 
 
 def _wait_until(ctx: Context, wait: Wait, done: Callable[[], bool]) -> bool:
@@ -253,28 +235,16 @@ def handle(ctx: Context, req: Mapping[str, Any]) -> Outcome:
 
 
 def requester(ctx: Context, req: Mapping[str, Any]) -> Context:
-    """頼んだ側の導入（`plugin_root`・`version`）と上限（`cap`）に差し替えた `ctx`。リクエストに無い・形が違えばリレーハブ自身の値。"""
+    """頼んだ側の導入（`plugin_root`・`version`）に差し替えた `ctx`。リクエストに無い・形が違えばリレーハブ自身の値。"""
     root, version = req.get("plugin_root"), req.get("version")
     if isinstance(root, str) and root and isinstance(version, str) and version:
         ctx = dataclasses.replace(ctx, plugin_root=Path(root), version=version)
-    return dataclasses.replace(ctx, fallback_cap=_cap_of(req.get("cap")))
-
-
-def _cap_of(raw: object) -> Optional[Union[named_cap.Cap, named_cap.NamedCapError]]:
-    """要求の `cap`（`{"value", "source"}` か `{"error"}`）。無い・形が違えば None（ハブ自身の環境で読む）。"""
-    if not isinstance(raw, dict):
-        return None
-    if isinstance(raw.get("error"), str):
-        return named_cap.NamedCapError(raw["error"])
-    value, source = raw.get("value"), raw.get("source")
-    if isinstance(value, int) and not isinstance(value, bool) and value >= 1 and isinstance(source, str):
-        return named_cap.Cap(value, source)
-    return None
+    return ctx
 
 
 def _max_named(ctx: Context) -> int:
-    """判定のたびに読む本数の上限（マシンの設定 → 要求に載った頼む側の値。要求に無ければハブ自身の環境 → 上限の設定）。"""
-    return named_cap.read(ctx.environ, ctx.state_dir, ctx.fallback_cap).value
+    """判定のたびに読む本数の上限（設定の `relay.max_named`）。"""
+    return named_cap.read(ctx.environ).value
 
 
 def _next_name(taken: set[str]) -> str:

@@ -13,7 +13,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.domains.queue import account_usage, authors, events, observe, plan, settle, shape, starts, trigger
+from ndf.domains.queue import account_usage, authors, events, observe, plan, priority, settle, shape, starts, trigger
+from ndf.domains.queue import scope as scope_mod
 from ndf.domains.queue.pause import PAUSE
 from ndf.domains.run import halt, lock, record
 
@@ -77,6 +78,8 @@ class Fake:
         self.waiting: dict[int, dict[str, Any]] = {}  # 条件待ちのラベルの付いた Issue の本文の更新時刻と本文（#6154）
         self.closed_refs: set[tuple[Optional[str], int]] = set()  # 着手の条件で名指しした Issue のうち閉じたもの
         self.counts: dict[str, int] = {}  # 着手の条件の検索の件数
+        self.ranks: dict[str, int] = {}  # リポジトリの優先（clone の個人設定の queue.priority）
+        self.scopes: dict[str, dict[str, str]] = {}  # リポジトリの流してよい範囲（clone の個人設定の queue.scope）
 
     def limits(self, main: str) -> dict[str, Any]:
         return LIMITS
@@ -124,6 +127,14 @@ class Fake:
 
     def issue_facts(self, main: str, numbers: Any) -> list[dict[str, Any]]:
         return [{"issue": n, "title": f"題 {n}", "blocked_by": self.waiting_for.get(n, [])} for n in numbers]
+
+    def rank(self, main: str) -> Optional[int]:
+        """`ranks` に無ければ、本物と同じく clone の個人設定から読む（無い clone は決めていない）。"""
+        return self.ranks[main] if main in self.ranks else priority.rank_of(main, os.environ)
+
+    def scope(self, main: str) -> Optional[dict[str, str]]:
+        """`scopes` に無ければ、本物と同じく clone の個人設定から読む。"""
+        return self.scopes[main] if main in self.scopes else scope_mod.scope_of(main, os.environ)
 
     def in_scope(self, main: str, scope: Any) -> authors.Inside:
         """作成者でも範囲でも絞らないリポジトリ。"""

@@ -263,7 +263,7 @@ worktree・チーム・公開・[review.schema.json](../../contracts/schemas/ndf
 
 ## `.ndf/settings.json`（scoped-settings）
 
-worktree・チーム・内部（予告なく変えてよい）・[scoped-settings.schema.json](../../contracts/schemas/ndf-settings/scoped-settings.schema.json)。読む工程: `ndf settings`（効いている値と決めたスコープを返すとき）
+worktree・チーム・内部（予告なく変えてよい）・[scoped-settings.schema.json](../../contracts/schemas/ndf-settings/scoped-settings.schema.json)。読む工程: `ndf settings`（効いている値と決めたスコープを返すとき）・`guard context-limit・ndf relay`（文脈の判断開始の値と運用上限（relay.context_*）を決めるとき）・`ndf relay`（名前つきのラッパーの数の上限（relay.max_named）を判定するとき）・`ndf queue`（同時に流す数・判断の間隔・リポジトリの優先と流してよい範囲（queue.*）を読むとき）
 
 複数の設定のスコープに置けるキー。ユーザー・所有PC・コンテナの設定ファイルも、ほかの設定のキーと合わせて同じ入れ子の形で書く。x-ndf の pending が真のキーは、値を使う側をまだこの設定へ移していない（環境変数のほかのスコープに書いても、動きは変わらない）
 
@@ -277,6 +277,23 @@ worktree・チーム・内部（予告なく変えてよい）・[scoped-setting
 | `version` | integer | — | `1` | 必須 | 設定の形のバージョン。読み手は知らないバージョンを読まない |
 
 例: `{"version": 1, "relay": {"context_limit": 400000}}`
+
+## `.ndf/settings.local.json`（scoped-settings-local）
+
+メインディレクトリ（既定ブランチの worktree）・個人・内部（予告なく変えてよい）・[scoped-settings-local.schema.json](../../contracts/schemas/ndf-settings/scoped-settings-local.schema.json)。読む工程: `ndf settings・ndf queue`（その clone の値を共有設定に重ねるとき（リポジトリの優先と流してよい範囲など））
+
+その clone の値。git が追跡しない。共有設定（settings.json）と同じ形で書き、キーごとに置けるスコープに個人設定（local）があるものだけを使う（queue.priority・queue.scope など）。ndf settings set --scope local・ndf queue --priority・--scope が書く
+
+| キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
+| --- | --- | --- | --- | --- | --- |
+| `$schema` | string | — | — | 任意 | 編集のときの補完に使うスキーマの位置。読み手は参照しない |
+| `notify` | notify | — | — | 任意 | 通知の設定 |
+| `queue` | queue | — | — | 任意 | ndf queue の設定（リポジトリの優先と流してよい範囲） |
+| `relay` | relay | — | — | 任意 | セッションの中継の設定（個人設定に置けるのは文脈の 2 つの値） |
+| `run` | run | — | — | 任意 | ndf run の設定（個人設定に置けるのは工程ごとのモデルと考える深さ） |
+| `version` | integer | — | `1` | 任意 | 設定の形のバージョン。読み手は知らないバージョンを読まない |
+
+例: `{"version": 1, "queue": {"priority": 1, "scope": "milestone:03 今"}}`
 
 ## `.ndf/worktree.json`（worktree）
 

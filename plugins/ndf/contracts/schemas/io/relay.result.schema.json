@@ -69,11 +69,11 @@
         "source": {
           "type": "string",
           "enum": [
-            "machine",
-            "env",
-            "limits"
+            "pc",
+            "container",
+            "default"
           ],
-          "description": "上限の出所。マシンの設定・環境変数 NDF_RELAY_MAX_NAMED・上限の設定 relay.max-named（cap）"
+          "description": "上限を決めた設定のスコープ。所有PC・コンテナの設定 relay.max_named か、どこにも書いていなければ default（上限の設定 relay.max-named）（cap）"
         },
         "logs": {
           "type": "integer",

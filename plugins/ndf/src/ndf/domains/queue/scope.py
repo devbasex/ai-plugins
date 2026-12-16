@@ -1,4 +1,8 @@
-"""計画のリポジトリの流してよい範囲: マイルストーンかラベル 1 つをマシンごとに `scope.json` に持ち、範囲の中の Issue を見分ける（#5958）。"""
+"""計画のリポジトリの流してよい範囲: マイルストーンかラベル 1 つを、それぞれの clone の個人設定のキー `queue.scope`
+（`milestone:<題>`・`label:<名前>`）に持ち、範囲の中の Issue を見分ける（#5958・#6247）。
+
+前のバージョンが状態の保存先に覚えた値（`queue/scope.json`。メインディレクトリ → 範囲）は `adopt_old_scopes` がそれぞれの clone へ移して消す。
+"""
 
 from __future__ import annotations
 
@@ -7,10 +11,14 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf.core.json_files import read_json, write_json
+from ndf.core import settings
+from ndf.core.json_files import read_json
+from ndf.domains.queue.priority import repo_settings
+from ndf.domains.settings import write
 
-# リポジトリのメインディレクトリごとの流してよい範囲（`kind` は MILESTONE か LABEL、`name` は題か名前）
-FILE = "scope.json"
+KEY = "queue.scope"
+# 前のバージョンが状態の保存先に覚えた範囲のファイル（メインディレクトリ → 範囲。`kind` は MILESTONE か LABEL、`name` は題か名前）
+OLD_FILE = "scope.json"
 MILESTONE, LABEL = "milestone", "label"
 # 範囲を外す（すべての開いている Issue を流してよい）ときに渡す値
 ALL = "all"
@@ -30,16 +38,28 @@ def parse_scope(text: str) -> Optional[dict[str, str]]:
     return {"kind": kind, "name": name.strip()}
 
 
-def scopes(folder: Path) -> dict[str, dict[str, str]]:
-    """リポジトリの流してよい範囲（メインディレクトリ → 範囲）。決めていないリポジトリは入らない。"""
-    found = read_json(folder / FILE)
-    return {} if found is None else found
+def scope_of(main: str, env: Mapping[str, str]) -> Optional[dict[str, str]]:
+    """リポジトリの流してよい範囲。決めていなければ None。設定のファイルが読めなければ `settings.SettingsError`。"""
+    got = repo_settings(main, env).resolve(KEY)
+    return None if got.scope == settings.DEFAULT else parse_scope(str(got.value))
 
 
-def set_scope(folder: Path, main: str, scope: Optional[Mapping[str, str]]) -> None:
-    """リポジトリの流してよい範囲を決める（None なら外す）。回っている計画は次の読み直しで使う。"""
-    rest = {m: s for m, s in scopes(folder).items() if m != main}
-    write_json(folder / FILE, rest if scope is None else {**rest, main: dict(scope)})
+def _text(scope: Mapping[str, str]) -> str:
+    return f"{scope['kind']}:{scope['name']}"
+
+
+def set_scope(main: str, scope: Optional[Mapping[str, str]], env: Mapping[str, str]) -> None:
+    """リポジトリの流してよい範囲を、その clone の個人設定に書く（None なら消す）。回っている計画は次の読み直しで使う。"""
+    write.change_key(repo_settings(main, env), KEY, settings.LOCAL, write.UNSET if scope is None else _text(scope))
+
+
+def adopt_old_scopes(folder: Path, env: Mapping[str, str]) -> None:
+    """前のバージョンが覚えた範囲を、それぞれの clone の個人設定へ移して消す。移す先に値があれば移す先を残し、無くなった clone の値は捨てる。"""
+    found = read_json(folder / OLD_FILE)
+    for main, scope in ({} if found is None else found).items():
+        if Path(main).is_dir():
+            write.adopt(repo_settings(main, env), KEY, settings.LOCAL, _text(scope))
+    (folder / OLD_FILE).unlink(missing_ok=True)
 
 
 def is_issue(row: Mapping[str, Any]) -> bool:
