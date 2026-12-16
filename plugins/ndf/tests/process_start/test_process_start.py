@@ -46,7 +46,8 @@ def _reused(start: str) -> str:
 
 def _judged(tmp_path: Path, pid: int, start: Any) -> dict[str, bool]:
     """`pid` と `start` の記録を、生存を比べる所のそれぞれに読ませた判定。"""
-    run = {"status": flow.RUNNING, "pid": pid, "pid_start": start, "host": HOST, "issue": 1, "usd": 0, "times": []}
+    run = {"status": flow.RUNNING, "pid": pid, "pid_start": start, "host": HOST, "issue": 1, "times": []}
+    run |= {k: flow.first_record(1)[k] for k in flow.SPENT}
     write_json(tmp_path / queue_cli.runner.RUNNER, {"pid": pid, "pid_start": start, "host": HOST})
     area = {"path": str(tmp_path / f"{scratch.PREFIX}1-x"), "issue": 1, "pid": pid, "start": start, "host": HOST}
     write_json(tmp_path / scratch.FOLDER / f"{scratch.PREFIX}1-x.json", area)
