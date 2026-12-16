@@ -181,3 +181,82 @@ def test_merge_queue_の位置か状態が変わると動きとして映す(monk
     with pulse.watch_step(lambda: moved.append(clock.elapsed)):
         out.merge(70, "h", [], 5400, 100, "merge")
     assert moved == [200, 300]  # 3 → 2 と 2 → 1 の変化。同じ位置と状態のままの読み直しは数えない
+
+
+class TalkingClaude:
+    """会話の記録の扱いを本物の claude に合わせた偽物（#6262）。`--no-session-persistence` なら記録を書かず、`--session-id` なら
+    設定のディレクトリの下のその会話の記録へ書く。`minutes` 分の間 `TICK` 秒ごとに、`moving` なら 1 歩ずつ書き、待つ側の処理
+    （`beat`）を打つ。`seen` は打つたびの、`ndf queue` から見た止まりの理由と経過の秒。"""
+
+    def __init__(self, clock: Clock, minutes: int, moving: bool, row: dict[str, Any]) -> None:
+        self.clock, self.minutes, self.moving, self.row = clock, minutes, moving, row
+        self.seen: list[tuple[float, Optional[str]]] = []
+        self.argv: list[str] = []
+        self.talk: Optional[Path] = None
+
+    def __call__(self, argv: Any, prompt: str, timeout: float, cwd: Path, options: claude.LaunchOptions) -> claude.ClaudeReply:
+        self.argv = list(argv)
+        env = {k: v for k, v in (options.env or {}).items() if v is not None}
+        if "--session-id" in argv and "--no-session-persistence" not in argv:
+            self.talk = observe.transcript_path(env, cwd.resolve(), argv[argv.index("--session-id") + 1])
+            self.talk.parent.mkdir(parents=True, exist_ok=True)
+        assert options.beat is not None
+        options.beat.call()
+        for _ in range(self.minutes * 60 // TICK):
+            self.clock.elapsed += TICK
+            if self.talk is not None and self.moving:
+                with self.talk.open("a") as out:
+                    out.write('{"type": "assistant"}\n')
+            options.beat.call()
+            self.seen.append((self.clock.elapsed, run_progress.stalled_reason(self.row, self.clock.at())))
+        answer = {"summary": "s", "pr_title": "t", "blocked": None, "unmet": [], "unmet_code": False, "approval_material": None}
+        return claude.ClaudeReply(True, answer, "{}", 0.0, launched=True)
+
+
+def _call_watched(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, minutes: int, moving: bool) -> TalkingClaude:
+    """工程 build の見張りの中で、`ndf run` が子の AI を起動する口（`call_ai`）を通して偽の claude を `minutes` 分動かす。"""
+    from ndf.domains.run import account
+    from ndf.domains.run.outside import ANSWER_SCHEMA
+
+    clock = Clock(monkeypatch)
+    work, config = tmp_path / "work", tmp_path / "config"
+    work.mkdir()
+    row: dict[str, Any] = {"result": flow.RUNNING, "step": "build", "updated_at": clock.at().isoformat()}
+    child = TalkingClaude(clock, minutes, moving, row)
+    monkeypatch.setattr(account, "pick_account", lambda *a, **k: None)
+    monkeypatch.setattr(claude, "call_claude", child)
+    with pulse.watch_step(lambda: row.update(updated_at=clock.at().isoformat())):
+        ai.call_ai("q", work, 5400, ANSWER_SCHEMA, ai.Launch(None, "Read", env={"CLAUDE_CONFIG_DIR": str(config)}))
+    return child
+
+
+def test_会話を残さない起動の子も_書き続ける間は_20_分を超えても止まりにならず_終われば記録を消す(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    child = _call_watched(tmp_path, monkeypatch, 70, True)
+    assert "--no-session-persistence" not in child.argv and child.talk is not None  # 見張りの中では会話の記録を残させる
+    assert child.seen[-1][0] > limits.seconds(run_progress.STALL)
+    assert [at for at, why in child.seen if why is not None] == []
+    assert not child.talk.exists()  # 子が終わったら消す
+
+
+def test_会話の記録を残させた子が固まれば_queue_stall_の秒で止まりになる(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    child = _call_watched(tmp_path, monkeypatch, 30, False)
+    stall = limits.seconds(run_progress.STALL)
+    assert all(why is None for at, why in child.seen if at < stall)
+    late = [why for at, why in child.seen if at >= stall]
+    assert late and all(why is not None and "工程 build" in why for why in late)
+
+
+def test_見張りの外の子は今までどおり会話を残さずに起動する(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from ndf.domains.run import account
+    from ndf.domains.run.outside import ANSWER_SCHEMA
+
+    argvs: list[list[str]] = []
+    answer = {"summary": "s", "pr_title": "t", "blocked": None, "unmet": [], "unmet_code": False, "approval_material": None}
+    monkeypatch.setattr(account, "pick_account", lambda *a, **k: None)
+    monkeypatch.setattr(
+        claude, "call_claude", lambda argv, *a, **k: argvs.append(list(argv)) or claude.ClaudeReply(True, answer, "{}", 0.0)
+    )
+    ai.call_ai("q", tmp_path, 60, ANSWER_SCHEMA, ai.Launch(None, "Read"))
+    assert "--no-session-persistence" in argvs[0] and "--session-id" not in argvs[0]
