@@ -417,6 +417,14 @@
       "meaning": "テストを先に書いて実装する手順"
     },
     {
+      "id": "theme",
+      "args": [],
+      "ndf_settings": [],
+      "env": [],
+      "result": "none",
+      "meaning": "テーマの相談を 1 回に 1 つの質問で進め、決めたことと理由・次に考えることを theme.md に残す"
+    },
+    {
       "id": "worktree",
       "args": [],
       "ndf_settings": [

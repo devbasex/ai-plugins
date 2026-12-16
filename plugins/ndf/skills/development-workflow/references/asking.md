@@ -26,7 +26,7 @@ AI が決める例:
 
 ## 区分
 
-質問に区分を 1 つ付ける。`ndf ask` では JSON の `source`、`AskUserQuestion` では `metadata.source` に、同じ値を書く。区分の無い質問は出さない。
+質問に区分を 1 つ付ける。`ndf ask` では JSON の `source`、`AskUserQuestion` では `metadata.source` に、同じ値を書く。区分の無い質問は出さない。ただし、利用者が始めたテーマの相談（`theme` の Skill）は、利用者のテーマの中身を問うことが作業そのものなので、区分を付けずに `AskUserQuestion` で 1 つずつ問う。
 
 **`ndf-ask:` の質問は `ndf ask`、`ndf-gate:` の質問は `AskUserQuestion` で出す。** 出し方と例外は `decision-request` の Skill の「質問の出し方」が持つ。
 
