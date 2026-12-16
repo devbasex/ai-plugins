@@ -12,7 +12,7 @@ import git_sandbox
 import pytest
 
 from ndf.contracts import limits
-from ndf.core import disk_space, places
+from ndf.core import disk_space, places, settings
 
 GIB = 2**30
 Usage = namedtuple("Usage", "total used free")
@@ -116,6 +116,21 @@ def test_check_configured_floor_changes_verdict(repo, monkeypatch):
     assert got.low == () and got.readings[0].floor_gib == 8
     _settings(repo, {"version": 1, "disk": {"free_floor_gib": 12}})
     assert [r.floor_gib for r in disk_space.check([repo], repo).low] == [12]
+
+
+def test_the_larger_of_the_pc_and_repository_floors_is_used(repo, monkeypatch, tmp_path):
+    """所有PC の設定にも下限を書けて、リポジトリの値と大きい方が効く（#6247）。"""
+    monkeypatch.setattr(settings, "CONTAINER_MARKERS", ())
+    monkeypatch.delenv(settings.CONTAINER_ENV, raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    pc = tmp_path / "config" / "ndf" / "settings" / "pc.json"
+    pc.parent.mkdir(parents=True)
+    pc.write_text(json.dumps({"version": 1, "worktree": {"disk": {"free_floor_gib": 30}}}), encoding="utf-8")
+    assert disk_space.configured_floor(repo) == 30
+    _settings(repo, {"version": 1, "disk": {"free_floor_gib": 12}})
+    assert disk_space.configured_floor(repo) == 30
+    _settings(repo, {"version": 1, "disk": {"free_floor_gib": 40}})
+    assert disk_space.configured_floor(repo) == 40
 
 
 def test_check_equal_is_not_low_and_zero_reads_nothing(repo, monkeypatch):

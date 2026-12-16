@@ -38,7 +38,7 @@ def test_report_は止めた実行の費用と時間の内訳とバージョン�
     from ndf.domains.run import cli as run_cli
 
     class Killed(Fake):
-        def ask(self, prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
+        def ask(self, prompt: str, worktree: Path, step: object, env: Optional[dict] = None) -> Answer:
             raise Failed("AI の呼び出しに失敗した: 止めた", spent=(5.0, 5.0, None))  # 止めて結果を読めなかった AI
 
     stopped = drive(repo, Killed(repo), 8)

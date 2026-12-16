@@ -57,19 +57,29 @@ class Failed(Exception):
 
 
 class Launch(NamedTuple):
-    """AI の起動の選び方。`account` は明示したアカウントの名前（None なら登録簿から選ぶ）、`tools` は許す Tool、`readable` は閉じ込める作業場所、`env` は AI の環境へ重ねる値。"""
+    """AI の起動の選び方。`account` は明示したアカウントの名前（None なら登録簿から選ぶ）、`tools` は許す Tool、`readable` は閉じ込める作業場所、`env` は AI の環境へ重ねる値。
+
+    `model`・`effort` は工程の定義に重ねた設定（`run.steps.<工程>.model`・`effort`。#6247）で、None なら `claude` の既定。"""
 
     account: Optional[str]
     tools: str
     readable: tuple[Path, ...] = ()
     env: Optional[Mapping[str, str]] = None
+    model: Optional[str] = None
+    effort: Optional[str] = None
 
 
 def call_ai(prompt: str, cwd: Path, seconds: float, schema_name: str, launch: Launch) -> tuple[dict[str, Any], float, Optional[str]]:
     """AI を 1 回呼び、回答・費用・起動したアカウント（登録簿から選ばなければ None）を返す。"""
     schema = dict(contracts.load_schema(schema_name))
     call = claude.ClaudeCall(
-        system=SYSTEM, permission=claude.Permission.TOOLS, tools=launch.tools, json_schema=schema, readable=launch.readable
+        system=SYSTEM,
+        permission=claude.Permission.TOOLS,
+        tools=launch.tools,
+        json_schema=schema,
+        readable=launch.readable,
+        model=launch.model,
+        effort=launch.effort,
     )
     reply, lost, used = _call_usable(call, prompt, cwd, seconds, launch)
     if not reply.ok:

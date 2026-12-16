@@ -26,9 +26,20 @@ from typing import Any, Mapping, Optional
 
 from filelock import lock_descriptor, unlock_descriptor
 
+from ndf.core import settings
 from ndf.domains.hooks import tables
 
 SENDER_MODULE = "ndf.domains.hooks.sender"
+
+
+def lenient_notify_env(env: Mapping[str, str], cwd: Optional[str]) -> Mapping[str, str]:
+    """`env` に、`cwd` から見た設定の宛て先とメンション（`notify.*`。#6247）を環境変数の名前で重ねた写し。
+
+    送り手は、`kick` が渡すこの写しから宛て先を読む。hook は設定が読めなくても止めない決まりなので、読めなければ `env` のまま返す。"""
+    try:
+        return settings.notify_env(Path(cwd) if cwd else None, env)
+    except settings.SettingsError:
+        return env
 
 
 def notify_configured(env: Mapping[str, str]) -> bool:
@@ -57,7 +68,8 @@ def enqueue(state_dir: Path, kind: str, payload: dict[str, Any], env: Mapping[st
 
 
 def notify(state_dir: Path, kind: str, payload: dict[str, Any], env: Mapping[str, str]) -> bool:
-    """知らせの送り先があれば、通知を送信待ちへ書いて送り手を起動する。書いたら真。"""
+    """知らせの送り先があれば、通知を送信待ちへ書いて送り手を起動する。書いたら真。送り先は `payload` の `cwd` から見た設定も読む。"""
+    env = lenient_notify_env(env, payload.get("cwd"))
     if not notify_configured(env):
         return False
     enqueue(state_dir, kind, payload, env)

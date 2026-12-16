@@ -24,8 +24,8 @@ class Generated(Fake):
         self.other, self.base_files = other, base_files or {}
         self.merge_errors = [Behind("衝突")]
 
-    def ask(self, prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
-        answer = super().ask(prompt, worktree, seconds, env)
+    def ask(self, prompt: str, worktree: Path, step: object, env: Optional[dict] = None) -> Answer:
+        answer = super().ask(prompt, worktree, step, env)
         (worktree / "words/mine.txt").write_text("mine\n")
         subprocess.run(INDEX, shell=True, cwd=worktree, check=True)
         return answer
@@ -118,9 +118,9 @@ def test_生成のコマンドが落ちたら_マーカーを戻して_AI_に渡
     seen: list[str] = []
 
     class Broken(Generated):
-        def ask(self, prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
+        def ask(self, prompt: str, worktree: Path, step: object, env: Optional[dict] = None) -> Answer:
             seen.append((worktree / "index.md").read_text())
-            return super().ask(prompt, worktree, seconds, env)
+            return super().ask(prompt, worktree, step, env)
 
     outside = Broken(repo, other)
     data = drive(repo, outside)

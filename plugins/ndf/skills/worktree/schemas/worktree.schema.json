@@ -17,8 +17,16 @@
         "free_floor_gib": {
           "$ref": "#/$defs/free_floor_gib",
           "x-ndf": {
+            "scopes": [
+              "pc",
+              "container",
+              "repo"
+            ],
+            "merge": "max",
             "applies": "now",
-            "unit": "GiB"
+            "unit": "GiB",
+            "since": "12.4.0",
+            "description_en": "Minimum free disk space; new work stops below it. 0 skips the check"
           }
         }
       }

@@ -3,7 +3,8 @@
 worktree の作成と行を始めるレーンの起動の前に、worktree の保存先とステートマシンの DB の保存先を確かめ、空きが下限を
 下回っていれば新しい作業を止める（満杯になってから AI の作業と DB の書き込みが失敗するのを避ける）。
 
-- 下限は `.ndf/worktree.json`（メインディレクトリ）の `disk.free_floor_gib`。無ければファイルシステムの大きさに上限の設定
+- 下限は設定のキー `worktree.disk.free_floor_gib`（所有PC・コンテナ・メインディレクトリの `.ndf/worktree.json` のうち大きい値。#6247）。
+  どこにも無ければファイルシステムの大きさに上限の設定
   `worktree.disk-floor` の `ratio` を掛け、`min_gib` 以上・`max_gib` 以下に収めた値。0 は確かめない
 - 設定の形が違えば `FloorInvalid` で止める。既定の値に置き換えて進めない
 - 読めないディレクトリ（無く、在る親も読めない・権限が無い）は `unreadable` に理由と並べ、呼び手は警告にして進める
@@ -20,12 +21,13 @@ from typing import Any, Optional
 
 from ndf import contracts
 from ndf.contracts import limits
-from ndf.core import places
+from ndf.core import places, settings
 
 GIB = 2**30
 # 設定の値を確かめるスキーマの定義の並び（後ろへ定義の名前を足す）
 SETTINGS_DEFS = "schemas/ndf-settings/worktree.schema.json#/$defs/"
 FLOOR_LIMITS = "worktree.disk-floor"
+FLOOR_KEY = "worktree.disk.free_floor_gib"
 
 
 class FloorInvalid(Exception):
@@ -81,9 +83,12 @@ def worktree_setting(cwd: Path, keys: Sequence[str], schema_def: str) -> Optiona
 
 
 def configured_floor(cwd: Path) -> Optional[float]:
-    """設定 `disk.free_floor_gib` の値（無ければ None）。"""
-    got = worktree_setting(cwd, ("disk", "free_floor_gib"), "free_floor_gib")
-    return None if got is None else float(got)
+    """設定のキー `worktree.disk.free_floor_gib` の値（どこにも書いていなければ None）。読めない・形が違えば `FloorInvalid`。"""
+    try:
+        got = settings.opened_from(cwd, os.environ).resolve(FLOOR_KEY)
+    except settings.SettingsError as exc:
+        raise FloorInvalid(str(exc)) from None
+    return None if got.scope == settings.DEFAULT else float(got.value)
 
 
 def floor_gib(total_bytes: int, configured: Optional[float]) -> float:

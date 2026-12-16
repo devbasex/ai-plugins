@@ -227,9 +227,6 @@ def _notify_wait(state_dir: Path, ctx: Any, reason: Optional[str]) -> None:
     """変更要求の上限で通した Stop の待ちの知らせを送信待ちへ書く（docs/ndf/detail/hooks.md の「決めたことと理由」）。"""
     from ndf.domains.hooks import outbox
 
-    if not outbox.notify_configured(os.environ):
-        return
     shown = reason or ""  # noqa: NDF501 ファイル: 理由の無い変更要求は空
     text = f"変更要求の上限で止めずに通した: {shown}"
-    outbox.enqueue(state_dir, "wait", {"text": text, "cwd": ctx.cwd, "session_id": ctx.session_id}, os.environ)
-    outbox.kick(state_dir, os.environ)
+    outbox.notify(state_dir, "wait", {"text": text, "cwd": ctx.cwd, "session_id": ctx.session_id}, os.environ)

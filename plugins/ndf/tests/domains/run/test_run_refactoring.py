@@ -62,7 +62,7 @@ class Refactorer(TestsFirst):
         super().__init__(main)
         self.issue_text = {"title": TITLE, "body": "- `src/a.ts`: 4 本の PR"}
 
-    def ask(self, prompt: str, worktree: Path, seconds: float, env: dict | None = None):  # noqa: ANN201
+    def ask(self, prompt: str, worktree: Path, step: object, env: dict | None = None):  # noqa: ANN201
         self.prompts.append(prompt)
         if "現状固定テストだけ" in prompt:
             made = worktree / "tests/a.test.ts"

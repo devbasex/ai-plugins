@@ -181,7 +181,7 @@ def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     if explain:
         prompt += "\n" + job.prompt({"prompt": explain}, rules=step["rules"])
     with terms.render_after(tree):
-        answer = job.outside.ask(prompt, tree, step["seconds"])
+        answer = job.outside.ask(prompt, tree, step)
     git.run("add", "-A")
     written = _changed(git, since, [str(t.relative_to(tree)) for t in targets]) if targets else []
     explained = _explained(job, answer, list(written)) if explain else {}

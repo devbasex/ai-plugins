@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
@@ -17,6 +18,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf import identity, place_paths
+from ndf.adapters import git_layout
 
 # 設定のスコープ。後ろほど優先する
 DEFAULT, USER, PC, CONTAINER, REPO, LOCAL, LAUNCH = "default", "user", "pc", "container", "repo", "local", "launch"
@@ -34,6 +36,8 @@ SHARED_FILE = place_paths.name_in_place("scoped-settings")
 SETTINGS_DIR = identity.FIXED_WORDS["ndf_settings_dir"]
 # Docker と Podman がコンテナの中に置く目印のファイル。どれかがあればコンテナの中とみなす
 CONTAINER_MARKERS = (Path("/.dockerenv"), Path("/run/.containerenv"))
+# 通知の宛て先とメンションのキーの接頭辞（値を環境変数の名前で受け渡す。`notify_env`）
+NOTIFY_KEYS = "notify."
 # 目印を作らない実行環境で、起動する側がコンテナの中だと知らせる環境変数（値 1）
 CONTAINER_ENV = identity.env_name("in-container")
 # キーに数えない最上位の項目（`copied` はユーザーと所有PC のコピーの出どころ）
@@ -432,6 +436,33 @@ class Settings:
         if rule is not None and need and data.get("version") not in rule["enum"]:
             raise SettingsError(f"{self.shown(path)} の version {data.get('version')!r} を知らない（読めるのは {rule['enum']}）")
         return data
+
+
+def opened_from(cwd: Optional[Path], env: Mapping[str, str]) -> Settings:
+    """`cwd` を含むリポジトリのメインディレクトリから見た設定（git を起動しない）。
+
+    リポジトリと個人設定はメインディレクトリから読むので、リポジトリだけに置けるキーを作業場所ごとに変える読み手には使わない。
+    `cwd` が None・リポジトリの外・メインディレクトリを求められなければ、ユーザー・所有PC・コンテナと環境変数だけの設定。"""
+    here = None if cwd is None else Path(os.path.realpath(cwd))
+    base = next((b for b in ((here, *here.parents) if here is not None else ()) if (b / ".git").exists()), None)
+    main = git_layout.main_of(base) if base is not None else None
+    return Settings(main, main, env) if main is not None else Settings(None, None, env)
+
+
+def notify_env(cwd: Optional[Path], env: Mapping[str, str]) -> dict[str, str]:
+    """`env` の写しに、`cwd` から見た設定の通知の宛て先とメンション（`notify.*`）を、そのキーの環境変数の名前で重ねる。
+
+    宛て先を環境変数（`SLACK_CHANNEL_ID` など）で受け渡す読み手が、ほかのスコープに書いた値も同じ名前で読めるようにする。
+    環境変数はスコープの中で最も優先するので、`env` にある値はそのまま残る。値の無いキーは重ねない。設定のファイルが読めなければ `SettingsError`。"""
+    opened = opened_from(cwd, env)
+    out = dict(env)
+    for key, found in definitions().items():
+        name = found.rules.env
+        if key.startswith(NOTIFY_KEYS) and name is not None:
+            value = opened.resolve(key).value
+            if value is not None:
+                out[name] = str(value)
+    return out
 
 
 def _from_env(raw: str, schema: Mapping[str, Any]) -> Any:

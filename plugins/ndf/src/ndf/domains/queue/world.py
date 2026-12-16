@@ -16,7 +16,8 @@
 - 本文の `## 着手の条件` が揃うのを待つ Issue はラベル `ndf: waiting` で絞った一覧で読み、名指しした Issue の状態と検索の件数は 1 回の
   GraphQL で読む。揃ったらラベルを外す（`start_waits`。#6154）
 - 人へ知らせるときは `ndf notify` と同じ Slack の口（`notify.slack_settings`・`notify.slack_call`）で 1 回送る。設定は
-  環境変数とメインディレクトリから上の `.env` から読み、無ければ送らない（#5896）
+  環境変数とメインディレクトリから上の `.env` から読み、宛て先とメンションはどちらにも無ければ設定のキー `notify.*` から読む。
+  無ければ送らない（#5896・#6247）
 
 デフォルトブランチの範囲の読み方は `base_span`、認証とアカウントの使用率は `account_state`、`ndf run` の状態は `run_progress`、
 Issue の一覧とリポジトリの決まりは `judge_materials` に分け、ここは外の操作とつなぐだけにする。
@@ -38,6 +39,7 @@ from ndf import child_command, contracts
 from ndf.adapters import ci, git, github, github_actions, notify
 from ndf.contracts import limits
 from ndf.core import places
+from ndf.core import settings as core_settings
 from ndf.domains.backlog import issues_gh
 from ndf.domains.project import measure_ci
 from ndf.domains.queue import (
@@ -412,7 +414,7 @@ class World:
     def judge(self, main: str, materials: Mapping[str, Any]) -> tuple[dict[str, Any], float]:
         prompt = contracts.load_text(PROMPT).format(materials=json.dumps(materials, ensure_ascii=False, indent=1))
         outside = Outside(Path(main), self._git(main).remote_repo(), "", self.account)
-        answer, usd, _account = outside.decide(prompt, Path(main), limits.seconds(LIMIT), SCHEMA)
+        answer, usd, _account = outside.decide(prompt, Path(main), {"seconds": limits.seconds(LIMIT)}, SCHEMA)
         return answer, usd
 
     def close(self, main: str, number: int, why: str, evidence: str) -> None:
@@ -494,7 +496,8 @@ class World:
 
     def notify(self, main: str, kind: str, text: str) -> bool:
         """人へ 1 件知らせる。知らせの口（Slack）が設定されていなければ送らずに偽。送れなければ `PostError`。"""
-        settings = notify.slack_settings(Path(main), None, dict(os.environ))
+        env = core_settings.notify_env(Path(main), {**notify.env_file_values(Path(main), None), **os.environ})
+        settings = notify.slack_settings(Path(main), None, env)
         if settings is None:
             return False
         notice = notify.Notice(kind=kind, key=kind, text=f"{text}\n{main}", cwd=Path(main), created_at=time.time())
