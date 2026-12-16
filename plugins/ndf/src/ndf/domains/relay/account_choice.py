@@ -475,22 +475,48 @@ def verify(
         env, (cwd / config_dir).absolute(), cwd, argv, extra=account_effective.Extra(pin=helper is not None)
     )
     if (expected.get("NDF_CLAUDE_ACCOUNT") or "").startswith(KEY_PREFIX):  # noqa: NDF501 利用者の入力: 無い名前は登録簿のキーでない
-        if not (helper is not None and r.helper == helper and r.helper_origin == "--settings" and _key_ok(r, expected)):
-            return "key_overridden", r
-        if None in r.pins.values():
-            return "key_pin", r
-        return ("key_gate" if _gate_off(r, env, argv, cwd, key) else None), r
+        return (_key_child_reason(r, helper, expected) or ("key_gate" if _gate_off(r, env, argv, cwd, key) else None)), r
+    found = _metered_reason(r, helper, expected)
+    return (found or ("key_gate" if key is not None and _gate_off(r, env, argv, cwd, key) else None)), r
+
+
+def _key_child_reason(r: account_effective.Resolved, helper: Optional[str], expected: Mapping[str, str]) -> Optional[str]:
+    """登録簿のキーの子の、関所を除く外れの理由（`key_overridden`・`key_pin`）。外れが無ければ None。"""
+    if not (helper is not None and _settings_helper(r, helper) and _key_ok(r, expected)):
+        return "key_overridden"
+    if None in r.pins.values():
+        return "key_pin"
+    return None
+
+
+def _metered_reason(r: account_effective.Resolved, helper: Optional[str], expected: Mapping[str, str]) -> Optional[str]:
+    """従量の接続の子の、関所を除く外れの理由（`metered_overridden`・`key_pin`）。外れが無ければ None。"""
     want = _provider(expected)
-    same = all((r.env.get(k) or "") == (expected.get(k) or "") for k in _CHECKED_VALUES)  # noqa: NDF501 利用者の入力: 無いと空文字を同じに読む
-    if helper is None:
-        mine = r.helper is None
-    else:
-        mine = r.helper == helper and r.helper_origin == "--settings" and reg.declared_env(r.env) == reg.declared_env(expected)
+    same = _same_env_values(r, expected, _CHECKED_VALUES)
+    mine = _metered_helper(r, helper, expected)
     if not (want is not None and _provider(r.env) == want and same and mine and not r.unresolved):
-        return "metered_overridden", r
+        return "metered_overridden"
     if helper is not None and None in r.pins.values():
-        return "key_pin", r  # 照らせない設定ファイルでは最初の払い出しが拒まれる。旧子を止める前に候補から外す
-    return ("key_gate" if key is not None and _gate_off(r, env, argv, cwd, key) else None), r
+        return "key_pin"  # 照らせない設定ファイルでは最初の払い出しが拒まれる。旧子を止める前に候補から外す
+    return None
+
+
+def _settings_helper(r: account_effective.Resolved, helper: str) -> bool:
+    """実効の helper が合成した文字列 `helper` で、出所が `--settings` か。"""
+    return r.helper == helper and r.helper_origin == "--settings"
+
+
+def _metered_helper(r: account_effective.Resolved, helper: Optional[str], expected: Mapping[str, str]) -> bool:
+    """従量の接続の子の実効の helper が期待どおりか。合成しなければ helper が無く、合成すれば `--settings` の `helper` で、
+    helper が読む従量の接続の設定が期待値と同じ。"""
+    if helper is None:
+        return r.helper is None
+    return _settings_helper(r, helper) and reg.declared_env(r.env) == reg.declared_env(expected)
+
+
+def _same_env_values(r: account_effective.Resolved, expected: Mapping[str, str], keys: Sequence[str]) -> bool:
+    """変数 `keys` の実効値が期待値と同じか。"""
+    return all((r.env.get(k) or "") == (expected.get(k) or "") for k in keys)  # noqa: NDF501 利用者の入力: 無いと空文字を同じに読む
 
 
 def _key_ok(r: account_effective.Resolved, expected: Mapping[str, str]) -> bool:
@@ -502,7 +528,7 @@ def _key_ok(r: account_effective.Resolved, expected: Mapping[str, str]) -> bool:
         and all(reg.provider_on(r.env.get(k)) is False for k in reg.PROVIDER_ENV)
         and not any(r.env.get(k) for k in (*reg.AUTH_ENV, "ANTHROPIC_CUSTOM_HEADERS"))
         and (raw == "" or raw.rstrip("/") == account_effective.DEFAULT_API_URL)  # 空かは元の値で見る（`/` だけの値を空と読まない）
-        and all((r.env.get(k) or "") == (expected.get(k) or "") for k in _KEY_SAME)  # noqa: NDF501 利用者の入力: 無いと空文字を同じに読む
+        and _same_env_values(r, expected, _KEY_SAME)
     )
 
 
