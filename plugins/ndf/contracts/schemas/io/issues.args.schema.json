@@ -182,6 +182,28 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "handoff-check",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--file": {
+          "type": "string",
+          "description": "調べる文のファイル（UTF-8）"
+        },
+        "--names": {
+          "type": "string",
+          "description": "内輪の名前（リポジトリ・フォルダ・プロジェクト）の一覧のファイル。1 行に 1 つ"
+        }
+      },
+      "required": [
+        "subcommand",
+        "--file"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "rank",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
