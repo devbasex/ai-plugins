@@ -77,14 +77,16 @@ def test_ndf_settings_absent_broken_and_local_overrides(tmp_path: Path) -> None:
     with pytest.raises(ndf_settings.NdfSettingsError):
         ndf_settings.load(tmp_path)
     _write(tmp_path, "worktree.json", {"version": 1, "guard": {"allow_paths": ["x/"]}})
-    _write(tmp_path, "worktree.local.json", {"version": 1, "follow_branch": True, "remote": "other", "testenv": 3})
+    _write(tmp_path, "worktree.local.json", {"version": 1, "follow_branch": True, "remote": "other"})
     got = ndf_settings.load(tmp_path)
     assert got is not None
-    assert got.follow_branch is True
-    assert got.local_ignored == ("remote", "testenv")
-    _write(tmp_path, "worktree.local.json", "{broken")
-    broken = ndf_settings.load(tmp_path)
-    assert broken is not None and broken.follow_branch is False and len(broken.local_ignored) == 1
+    assert got.follow_branch is True and "remote" not in got.raw
+    assert got.local_ignored == ("remote",)
+    # 個人設定が読めない・形が違えば、ほかの設定と同じく既定へ倒さずに止まる
+    for broken in ("{broken", {"version": 1, "testenv": 3}):
+        _write(tmp_path, "worktree.local.json", broken)
+        with pytest.raises(ndf_settings.NdfSettingsError, match="worktree.local.json"):
+            ndf_settings.load(tmp_path)
 
 
 @pytest.mark.parametrize("kind", strategy_fixture.KINDS)

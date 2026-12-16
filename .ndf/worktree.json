@@ -1,18 +1,5 @@
 {
   "version": 1,
-  "guard": {
-    "allow_paths": [
-      "issues/",
-      "docs/",
-      ".claude/",
-      ".codex/",
-      ".kiro/",
-      ".agents/",
-      ".serena/",
-      ".ndf/",
-      ".gitignore"
-    ]
-  },
   "deps": {
     "uv_sync_args": [
       "--all-extras"

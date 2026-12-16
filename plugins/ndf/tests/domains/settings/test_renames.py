@@ -37,6 +37,7 @@ def test_rename_table_matches_the_schemas():
         "project-branch-strategy-reviews",
         "review-limits-rounds",
         "instructions-released-changelog",
+        "worktree-guard",
     ]
     for r in rows:
         if r.new is None:
