@@ -14,6 +14,7 @@ NDF の新しいバージョンのために止まった `ndf run`（`NEWER_VERSI
 止まりは種類ごとに数え、同じ失敗が続いたらその種類を流すのをやめる（`failures`。#5893）。
 
 動いているのに記録が決まった時間変わらない `ndf run`（`STALLED`）は、`ndf run --stop` と同じ口で止めてから止まりとして判断へ渡す（#5892）。
+止まりを確かめられなければ、プロセスが終わるまで流しているまま残し、スロットを空けない（#6295）。
 同じ Issue・同じ工程の止まりは一度だけ事象にして判断へ渡し、止まりでない状態を読むまでは事象にも判断の出来事にもしない（`noticed`。#6157）。
 
 マシン間の取り合いは GitHub だけで防ぐ（#5926）。周の初めに、リポジトリごとにマシン間のロック（`ndf run` が掛ける git ref。
@@ -411,7 +412,8 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     states = world.run_states(main, entry["running"])
     stalled = [n for n in entry["running"] if states[n][0] == STALLED]
     if stalled:  # 進まない `ndf run` は止めてから判断へ渡す。止まりの記録が残るので、判断で戻せば止まった工程から続く
-        world.stop(main, stalled)
+        # 止まりを確かめられない `ndf run` はまだ動いているので、流しているままスロットを空けない（次の周で読み直す。#6295）
+        states.update({n: (flow.RUNNING, None, None) for n in world.stop(main, stalled)})
     for n in [n for n in entry["running"] if states[n][0] == flow.WAITING]:
         _hold_approval(world, main, entry, n, states[n][1])
     fix = fix_of(entry)

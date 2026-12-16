@@ -68,7 +68,7 @@ from ndf.domains.queue.shape import (
 )
 from ndf.domains.release import ndf_settings
 from ndf.domains.run import (
-    children, debt, destination, flow, issues, lock, on_github, order, release, report, stop, stops, upgrade,
+    children, debt, destination, flow, halt, issues, lock, on_github, order, release, report, stop, stops, upgrade,
 )  # fmt: skip
 from ndf.domains.run.outside import Failed, Outside
 from ndf.domains.run.start_conditions import LABEL as WAITING_LABEL
@@ -125,6 +125,11 @@ def _stocktake_due(entry: Mapping[str, Any]) -> bool:
     if at is None:
         return True
     return (datetime.now(timezone.utc) - datetime.fromisoformat(at)).total_seconds() >= limits.seconds(STOCKTAKE)
+
+
+def _started_name(key: int) -> str:
+    """起動の表のキー `key` のプロセスを、計画のプロセスを起動し直した後も見分ける記録の名前（`release_run`）。"""
+    return release_run.STARTED if key == RELEASE else release_run.run_mark(key)
 
 
 class World:
@@ -257,9 +262,11 @@ class World:
         return places.resolve("ndf-run", Path(main))
 
     def _alive(self, main: str, key: int) -> bool:
-        """このプロセスが起動した `ndf run` が動いているか。"""
+        """計画が起動した `ndf run` が動いているか。計画のプロセスを起動し直した後は、起動の直後に書いた記録で見分ける（#6295）。"""
         proc = self._procs.get((main, key))
-        return proc is not None and proc.poll() is None
+        if proc is not None:
+            return proc.poll() is None
+        return release_run.started_alive(self._run_folder(main), _started_name(key))
 
     def _rows(self, main: str, numbers: Sequence[int]) -> list[dict[str, Any]]:
         """`numbers` の `ndf run` の進み具合の行。`numbers` が空なら、すべての記録を読まずに空。"""
@@ -370,11 +377,12 @@ class World:
     def hold(self, main: str, numbers: Sequence[int], overdue: bool) -> None:
         pause.hold_runs(self._run_folder(main), numbers, overdue)
 
-    def stop(self, main: str, numbers: Sequence[int]) -> None:
-        """`ndf run --stop` と同じ口で止める。止まりを確かめられなくても、工程の境目で止まる求めは残る。"""
-        _items, notes = stop.stop_issues(self._run_folder(main), list(numbers), os.environ)
+    def stop(self, main: str, numbers: Sequence[int]) -> list[int]:
+        """`ndf run --stop` と同じ口で止め、止まりを確かめられなかった Issue を返す。その Issue にも工程の境目で止まる求めは残る。"""
+        items, notes = stop.stop_issues(self._run_folder(main), list(numbers), os.environ)
         for note in notes:
             print(note, file=sys.stderr, flush=True)
+        return [int(item["name"][1:]) for item in items if item["result"] == halt.REQUESTED]
 
     def materials(self, main: str, entry: Mapping[str, Any], looked: Mapping[str, Any], wishes: Sequence[Any]) -> dict[str, Any]:
         """判断の材料。Issue ごとに最後の `ndf run` の結果（`partial` なら満たしていない受け入れ条件）と本文の `## 進行` を添え、
@@ -460,11 +468,15 @@ class World:
         self, main: str, key: int, *args: str,
         out: Union[int, IO[bytes]] = subprocess.DEVNULL, err: Union[int, IO[bytes]] = subprocess.DEVNULL,
     ) -> None:  # fmt: skip
+        """`ndf run` を起動し、すぐにプロセスの番号を記録する。起動の耐久ステップを流し直したとき、動いている 1 本目があれば 2 本目を起動しない（#6295）。"""
+        if self._alive(main, key):
+            return
         # AI のアカウントは ndf run が起動するたびに登録簿から選ぶ（#5857）
-        self._procs[(main, key)] = subprocess.Popen(
+        proc = self._procs[(main, key)] = subprocess.Popen(
             child_command.ndf_command("run", *args), cwd=main, start_new_session=True,
             stdin=subprocess.DEVNULL, stdout=out, stderr=err,
         )  # fmt: skip
+        release_run.note_started(self._run_folder(main), proc.pid, _started_name(key))
 
     def launch(self, main: str, number: int) -> None:
         self._start(main, number, str(number))
@@ -488,7 +500,6 @@ class World:
         folder = self._run_folder(main)
         with release_run.outputs(folder) as (out, err):
             self._start(main, RELEASE, "--release", level, *(["--approve"] if approve else []), out=out, err=err)
-        release_run.note_started(folder, self._procs[(main, RELEASE)].pid)
 
     def release_result(self, main: str) -> dict[str, Any]:
         """終わった版上げの結果（`release_run.ended_release`）。"""
@@ -510,6 +521,4 @@ class World:
         return True
 
     def releasing(self, main: str) -> bool:
-        if (main, RELEASE) in self._procs:
-            return self._alive(main, RELEASE)
-        return release_run.still_releasing(self._run_folder(main))
+        return self._alive(main, RELEASE)

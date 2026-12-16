@@ -256,7 +256,7 @@ def test_起動した版上げの出力から結果を読み_計画のプロセ�
     finally:
         world._procs[(main, world_mod.RELEASE)].kill()
         world._procs[(main, world_mod.RELEASE)].wait(30)
-    assert again.releasing(main) is False and release_run.still_releasing(tmp_path / "無い") is False
+    assert again.releasing(main) is False and release_run.started_alive(tmp_path / "無い") is False
 
 
 def test_承認した版上げの続きを起動するまで_次の判断はほかの版上げに置き換えない() -> None:
