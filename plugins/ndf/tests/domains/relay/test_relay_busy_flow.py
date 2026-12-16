@@ -30,7 +30,7 @@ def task(kind: str, command: str | None = None) -> dict:
 SUBAGENT = task("subagent")
 WAIT = task("shell", "ndf supervisor --wait --after 3")  # 監視を張り続けるオーガナイザーの形
 WATCHES = [task("monitor", "ndf supervisor --wait"), task("shell", "ndf ci watch")]
-RUN = task("shell", "ndf run 12")
+RUN = task("shell", "ndf run 12 --detach")  # 中継の下の ndf run は --detach で打つ（#6349）
 TRAIN = task("monitor", "python train.py | grep loss")
 
 

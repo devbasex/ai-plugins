@@ -207,7 +207,8 @@ def test_context_limit_under_the_relay_asks_for_the_next_section(tmp_path, monke
     relay.mkdir()
     monkeypatch.setenv("NDF_RELAY_DIR", str(relay))
     usage_transcript(tmp_path, 900000)
-    assert "次のセグメントのブロック" in deny_reason(call_entry("claude", "PreToolUse", bash(tmp_path, "ls")))
+    reason = deny_reason(call_entry("claude", "PreToolUse", bash(tmp_path, "ls")))
+    assert "自動で新しい会話へ切り替わる" in reason and "wrapper: ndf relay" in reason and "ndf-next" in reason
     assert records()[-1]["notes"]["under_relay"] is True
 
 
@@ -618,19 +619,23 @@ def test_hook_off_context_limit_neither_judges_nor_notifies(tmp_path, monkeypatc
 
 def test_context_limit_reason_tells_how_to_stop_the_watches_and_hand_over():
     # #3995 の 3995:8・テスト設計の 8・#6136: 監視を TaskStop で止め、queue の待ちを張り直す行を残し、状態はコマンドで読むと書き、
-    # ndf run とサブエージェントを待って終える
+    # ndf run は止めずサブエージェントを待って終える。#6349: 先頭は利用者へ伝える 1 文で、中継の下か外かと wrapper の値を書く
     t = thresholds({}, tables.policy_value)
-    for under, end in ((True, "次のセグメントのブロック"), (False, "ndf-next")):
+    for under, side in (
+        (True, "自動で新しい会話へ切り替わる。中継の下（頭書きの wrapper: ndf relay）"),
+        (False, "新しい会話へ貼る。中継の外（頭書きの wrapper: none）"),
+    ):
         text = context_limit._reason(t, under, "/work/repo", ".ndf/handoff/")
+        assert text.startswith("利用者へ先に伝える: 故障でなく会話の量が上限（") and side in text
         check = "ndf records --cwd /work/repo handoff check '.ndf/handoff/<文書>.md' "
         parts = (
             "ndf supervisor --status",
             "ndf run --status",
             "ndf supervisor --wait --after <番号>",
-            "頭書き",
-            "ndf run とサブエージェント",
+            "ndf run は止めない",
+            "サブエージェントは終わりを待つ",
         )
-        for part in ("TaskStop", check, *parts, end):
+        for part in ("TaskStop", check, *parts, "ndf-next のブロック"):
             assert part in text
         assert "ndf lanes" not in text and len(text) <= 600
 
@@ -654,7 +659,7 @@ def test_context_limit_reason_fits_the_budget_with_a_long_main_directory(tmp_pat
     reason = deny_reason(call_entry("claude", "PreToolUse", bash(main, "ls")))
     assert "全文:" not in reason and len(reason) <= 600
     assert f"ndf records --cwd {os.path.realpath(main)} handoff check '.ndf/handoff/<文書>.md' " in reason
-    assert ("次のセグメントのブロック" if under else "ndf-next") in reason and "ndf supervisor --wait --after" in reason
+    assert ("wrapper: ndf relay" if under else "wrapper: none") in reason and "ndf supervisor --wait --after" in reason
 
 
 def test_context_limit_reason_comes_alone_with_a_long_main_directory(tmp_path):
