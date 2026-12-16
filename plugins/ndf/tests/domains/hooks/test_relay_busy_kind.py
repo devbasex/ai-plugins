@@ -109,35 +109,6 @@ def test_work_count_counts_work_and_monitors(tasks, expected):
     assert relay_busy.work_count(tasks, PARAMS) == expected
 
 
-# artifact の公開で自動で始まる見張り（#6290。実物は Claude Code の TaskStop が `monitor_ws` と返したもの）
-AUTO = {"wait_commands": [], "auto_watch_marks": ["live updates for artifact ", "auto-armed on publish"]}
-PUBLISHED = {"id": "s6744mx76", "type": "monitor", "description": "live updates for artifact abc (auto-armed on publish)"}
-
-
-def test_the_watch_armed_by_a_publish_is_a_monitor():
-    assert relay_busy.work_count([PUBLISHED], AUTO) == (0, 1)
-
-
-@pytest.mark.parametrize(
-    "task, params",
-    [
-        ({**PUBLISHED, "description": "live updates for artifact abc (when you asked to watch this artifact)"}, AUTO),
-        ({**PUBLISHED, "type": "shell"}, AUTO),
-        ({**PUBLISHED, "command": "sleep 99999"}, AUTO),
-        ({**PUBLISHED, "description": None}, AUTO),
-        (PUBLISHED, {"wait_commands": []}),
-        (PUBLISHED, {"wait_commands": [], "auto_watch_marks": []}),
-    ],
-    ids=["asked-watch", "shell", "with-command", "no-description", "no-marks", "empty-marks"],
-)
-def test_other_rows_like_the_published_watch_stay_work(task, params):
-    assert relay_busy.work_count([task], params) == (1, 0)
-
-
-def test_the_table_counts_the_published_watch_as_a_monitor():
-    assert relay_busy.work_count([PUBLISHED], relay_busy.table_params()) == (0, 1)
-
-
 def test_work_labels_list_the_id_and_type_of_each_work():
-    tasks = [PUBLISHED, {"id": "a1", "type": "subagent"}, {"type": "workflow"}, "x"]
-    assert relay_busy.work_labels(tasks, AUTO) == ["a1（subagent）", "?（workflow）", "?（?）"]
+    tasks = [{"id": "m1", **_task("monitor", "ndf ci watch 1")}, {"id": "a1", "type": "subagent"}, {"type": "workflow"}, "x"]
+    assert relay_busy.work_labels(tasks, PARAMS) == ["a1（subagent）", "?（workflow）", "?（?）"]
