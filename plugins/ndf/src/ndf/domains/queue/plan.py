@@ -1,4 +1,4 @@
-"""`ndf queue` の本体: マシンに 1 本の終わらない並行開発計画を、耐久ワークフロー（DBOS）の周の連なりで保つ（#5880）。
+"""`ndf supervisor` の本体: マシンに 1 本の終わらない並行開発計画を、耐久ワークフロー（DBOS）の周の連なりで保つ（#5880）。
 
 記録の DB は状態の保存先の `queue/dbos.sqlite`（WAL。起動と停止は `ndf run` の記録と同じ `record`）。周ごとの実行の ID は
 `queue-cycle-<回>`。計画の SSOT はこの記録で、周ごとの実行のイベントに今の計画（`state`）を書く。次の周は前の周の最後の計画を入力に始める。
@@ -10,8 +10,8 @@
 2. 判断する（判断のサイクル。AI を使う）: 起点に当たり、前の判断から設定の `queue.judge_interval_seconds` の秒が経った（人の要望・範囲の変化・初めての判断は
    待たない）リポジトリごとに、材料を集めて AI に判断させる（`queue_judge`。回答の形は `workflow/queue/judge.schema.json`）。
    間隔を待つ間の出来事は計画の `unjudged` に貯めて次の判断へまとめて渡すので、確かめを短い間隔で回しても判断の回数は増えない（#6185）
-3. 実行する: Issue を閉じる・まとめ用の Issue を起票する・本文に追記する・待ち行列を並べ替える（`queue_apply`）。流している Issue は止めない
-4. 流す: スロットが空いていれば、止まった `ndf run` の続きと待ち行列の先頭から `ndf run` を 1 件ずつ起動する（`queue_start_run`）
+3. 実行する: Issue を閉じる・まとめ用の Issue を起票する・本文に追記する・キューを並べ替える（`queue_apply`）。流している Issue は止めない
+4. 流す: スロットが空いていれば、止まった `ndf run` の続きとキューの先頭から `ndf run` を 1 件ずつ起動する（`queue_start_run`）
 
 判断・実行・起動はそれぞれ耐久ステップなので、プロセスが落ちても同じコマンドで済んだステップを繰り返さずに続く。
 測った値と判断（根拠の値）はステップの出力と計画の `judgments` に残る。Issue・PR・リリースの状態は写しを持たず、そのつど GitHub から読む。
@@ -19,7 +19,7 @@
 流している `ndf run` が NDF の新しいバージョンのために止まったら、判断も起動もせずに周を終え、計画の `newer_version` に新しいバージョンを残す。
 呼んだ側（`cli`）が新しいバージョンで起動し直し、次の周が止まった工程から続ける（#5966）。
 
-リポジトリは別のディレクトリから回っている周へメッセージ（`join`）で足し、`leave` で外す（#5917）。外すと待ち行列を捨てて新しく
+リポジトリは別のディレクトリから回っている周へメッセージ（`join`）で足し、`leave` で外す（#5917）。外すとキューを捨てて新しく
 判断も起動もせず、流している `ndf run` が終わってから計画から消える。同時に流す数の上限（`concurrency`）はすべてのリポジトリで分け合う。
 
 この周の手順のほかは、計画の形（`shape`）・中断の求め（`pause`）・休みの間の読み取り（`observe`）・回答の実行（`settle`）・流すものの
@@ -395,7 +395,7 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
             entry[STOCKTAKE_AT] = record.now()
         judgment["errors"] = settle_answer(world, main, entry, judged, wishes)
         read_release_hold(world, main, entry)
-        read_facts(world, main, entry)  # 待ち行列に入った Issue の題を、次の周を待たずに出す
+        read_facts(world, main, entry)  # キューに入った Issue の題を、次の周を待たずに出す
     state["judgments"] = [*state["judgments"], judgment][-KEPT:]
     events.note_judged(state, main, judged)
     notify_people(world, state, paused(_ctx["folder"]))

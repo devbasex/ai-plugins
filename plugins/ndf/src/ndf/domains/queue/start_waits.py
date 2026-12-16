@@ -1,4 +1,4 @@
-"""`ndf queue` の条件待ち: 本文に `## 着手の条件`（`run.start_conditions`）を持ち、ラベル `ndf: waiting` の付いた Issue を、
+"""`ndf supervisor` の条件待ち: 本文に `## 着手の条件`（`run.start_conditions`）を持ち、ラベル `ndf: waiting` の付いた Issue を、
 条件が揃うまで流さない（#6154）。止まり・同じ失敗にも数えない。
 
 条件の SSOT は本文で、計画（DBOS）には読み取った条件・前回の評価の結果と時刻・本文の更新時刻を残す。読む量を抑えるため:
@@ -7,7 +7,7 @@
 - `after` の名指しした Issue の状態と `count` の検索の件数は、1 回の GraphQL にまとめて読む。`count` は条件ごとに `queue.count` の秒に 1 回まで
 - `human` は本文だけで決まる。行頭のチェックか、条件を初めて読んだ後に書かれた `## 進行` で揃う
 
-揃ったらラベルを外し、判断を待たずに待ち行列の先頭へ入れる（blocked by が閉じたときと同じ。#6068）。判断の AI は使わない。
+揃ったらラベルを外し、判断を待たずにキューの先頭へ入れる（blocked by が閉じたときと同じ。#6068）。判断の AI は使わない。
 ただし人の要望で人の作業を待たせた Issue（`people`）は、揃っても流さずに判断し直す（#6330）。
 """
 
@@ -157,7 +157,7 @@ def keep_people(entry: dict[str, Any]) -> None:
 
 
 def free_waits(entry: dict[str, Any], freed: Sequence[int]) -> None:
-    """条件が揃った Issue `freed` を条件待ちと確かめ待ちから外して待ち行列の先頭へ入れ、待っている Issue を待ち行列から外す。
+    """条件が揃った Issue `freed` を条件待ちと確かめ待ちから外してキューの先頭へ入れ、待っている Issue をキューから外す。
     流している・止まった・人に問うている・同じ失敗でやめた Issue は入れない。"""
     gone = set(freed)
     entry[WAITS] = [w for w in entry[WAITS] if w["issue"] not in gone]

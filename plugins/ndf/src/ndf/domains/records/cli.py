@@ -8,7 +8,7 @@
     ndf records docs html <ディレクトリ> --out <出力> [--include <パターン>]... [--title <題>] [--version <値>]
                           [--source-url <URL>] [--mermaid <コマンド>]   # 文書を目次と図つきの HTML のサイトにする（#6172）
     ndf records spec finalize --spec <F>... [--remove <設計>...] [--source-of <語>=<F>...] [-m <件名>]
-    ndf records handoff check <文書> [--trim --history <退避先>]   # 頭書き・セクションの形・run と queue の状態の写し・大きさを確かめる
+    ndf records handoff check <文書> [--trim --history <退避先>]   # 頭書き・セクションの形・run と supervisor の状態の写し・大きさを確かめる
     ndf records handoff list                       # 生きている引継ぎ文書（.ndf/handoff/ の直下）の目的・最後の更新を並べる
     ndf records theme check <パス>...              # テーマの文書（theme.md）を読み、欠けた部品・知らない見出し・重なった ID を返す（止めない）
     ndf records usage stop                         # SubagentStop の hook の入力（標準入力）を使用量ログへ 1 行書く

@@ -1,4 +1,4 @@
-"""`ndf queue` の同じ失敗の繰り返し（`repeated`）から戻す道・種類のキーの揺れ・束ねない理由・後から加わった Issue の知らせ（#6292）。"""
+"""`ndf supervisor` の同じ失敗の繰り返し（`repeated`）から戻す道・種類のキーの揺れ・束ねない理由・後から加わった Issue の知らせ（#6292）。"""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ def _repeated(issues: list[int], version: Any) -> dict[str, Any]:
     return {"kind": "check: 落ちた", "step": "check", "reason": "落ちた", "issues": issues, "version": version}
 
 
-def test_NDF_のバージョンが変わると_流すのをやめた_Issue_を人の操作無しに待ち行列の先頭へ戻す() -> None:
+def test_NDF_のバージョンが変わると_流すのをやめた_Issue_を人の操作無しにキューの先頭へ戻す() -> None:
     kept = {**_repeated([5], upgrade.OWN_VERSION), "kind": "review: 別", "reason": "別"}
     stuck = [{"issue": n, "state": "stopped", "step": "check", "reason": "落ちた"} for n in (1, 2)]
     entry = {**shape.new_entry(), "queue": [4], "stuck": stuck, "repeated": [_repeated([1, 2], "0.0.1"), kept]}
@@ -30,7 +30,7 @@ def test_NDF_のバージョンが変わると_流すのをやめた_Issue_を�
     assert (entry["repeated"], entry["queue"], entry["stuck"]) == ([kept], [1, 2, 4], [])
 
 
-def test_NDF_のバージョンが変わって戻すとき_閉じた_Issue_は待ち行列に入らない() -> None:
+def test_NDF_のバージョンが変わって戻すとき_閉じた_Issue_はキューに入らない() -> None:
     world = Fake([])
     world.closed.add(1)  # 流すのをやめた #1 は GitHub で閉じ、#2 は開いている
     entry = {**shape.new_entry(), "queue": [4], "repeated": [_repeated([1, 2], "0.0.1")]}
@@ -38,7 +38,7 @@ def test_NDF_のバージョンが変わって戻すとき_閉じた_Issue_は�
     assert (entry["repeated"], entry["queue"]) == ([], [2, 4])
 
 
-def test_判断が流すのをやめた_Issue_を待ち行列へ入れても流さず_理由を残す() -> None:
+def test_判断が流すのをやめた_Issue_をキューへ入れても流さず_理由を残す() -> None:
     entry = {**shape.new_entry(), scope.AUTHORS: scope.ALL, "repeated": [_repeated([3], upgrade.OWN_VERSION)]}
     errors = settle.settle_answer(Fake([]), MAIN, entry, {"answer": answer(queue=[3, 4])}, [])
     assert entry["queue"] == [4]

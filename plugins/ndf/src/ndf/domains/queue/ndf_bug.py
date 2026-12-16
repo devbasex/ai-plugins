@@ -1,4 +1,4 @@
-"""`ndf queue` が利用先で見つけた NDF 自身の不具合の起票（#5897）。
+"""`ndf supervisor` が利用先で見つけた NDF 自身の不具合の起票（#5897）。
 
 止まりの原因が NDF のコードにあると `ndf run` の止まりの記録（`stops.NDF_FAULT`）から確かめられたときだけ、NDF のリポジトリ（公開）へ
 起票し、開いている同じ題か同じ原因（`cause_line`）の Issue があれば追記する（#6075）。環境の値を外し、起票元のリポジトリを本文の先頭と
@@ -92,6 +92,6 @@ def report_bug(source_hub: github.GitHub, hub: github.GitHub, main: str, source:
         hub.rest("POST", f"/repos/{hub.repo}/issues/{number}/labels", {"labels": [from_label(repo)]})
     try:
         issues.add_blocker(source_hub, source, found["id"])
-    except github.GitHubError as exc:  # 依存が足せなくても起票は残す。止まった Issue はこの判断では待ち行列へ戻さない
+    except github.GitHubError as exc:  # 依存が足せなくても起票は残す。止まった Issue はこの判断ではキューへ戻さない
         print(f"#{source} の blocked by に {hub.repo}#{found['number']} を足せない: {exc}", file=sys.stderr, flush=True)
     return int(found["number"])

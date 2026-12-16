@@ -27,14 +27,14 @@
         "early",
         "production"
       ],
-      "description": "リポジトリのフェーズ。initial（初期開発）は使うのが作る人だけ。early（立ち上げ）は作る人のほかに使う人が出てきた。production（運用中）は多くの人が業務で使っている。無ければ未設定で、ndf run と ndf queue は production と同じに扱う",
+      "description": "リポジトリのフェーズ。initial（初期開発）は使うのが作る人だけ。early（立ち上げ）は作る人のほかに使う人が出てきた。production（運用中）は多くの人が業務で使っている。無ければ未設定で、ndf run と ndf supervisor は production と同じに扱う",
       "x-ndf": {
         "class": "guard"
       }
     },
     "accountability": {
       "type": "array",
-      "description": "説明責任のある所（開発方法論の A。外の監査人・認証機関・顧客とのコントラクトへ統制を示す責任のある所）の一覧。人が設定する。運用中（initial でないフェーズ）で、ndf queue が起票した改善の候補の変える見込みの所が paths に当たると、owner が決めるまで候補を流さない（#6304）。無ければ当たる所は無い",
+      "description": "説明責任のある所（開発方法論の A。外の監査人・認証機関・顧客とのコントラクトへ統制を示す責任のある所）の一覧。人が設定する。運用中（initial でないフェーズ）で、ndf supervisor が起票した改善の候補の変える見込みの所が paths に当たると、owner が決めるまで候補を流さない（#6304）。無ければ当たる所は無い",
       "items": {
         "type": "object",
         "additionalProperties": false,

@@ -20,7 +20,7 @@ BODY = (
 )
 FULL = (
     "## 利用者の指示と決定の経緯\n\n- a\n\n## 次にやること\n\n- d\n\n## 会話の中の約束\n\n- b\n\n"
-    "## 運用の知見\n\n- f\n\n## 状態の読み方\n\n- ndf queue --status を読む\n\n## 次に実行するコマンド\n\n- g\n"
+    "## 運用の知見\n\n- f\n\n## 状態の読み方\n\n- ndf supervisor --status を読む\n\n## 次に実行するコマンド\n\n- g\n"
 )
 
 
@@ -202,13 +202,13 @@ def test_trim_file_keeps_the_body_when_history_cannot_be_written(tmp_path: Path)
 
 
 @pytest.mark.parametrize(
-    "heading", ["現在地", "課題の順", "流している Issue", "確かめ待ちの Issue", "バージョンの予定", "費用（12-15）", "待ち行列"]
+    "heading", ["現在地", "課題の順", "流している Issue", "確かめ待ちの Issue", "バージョンの予定", "費用（12-15）", "キュー"]
 )
 def test_check_body_reports_a_section_that_copies_the_run_and_queue_state(heading: str) -> None:
-    # #6136: run・queue の状態は DBOS の記録と Issue の本文が持つ。写しのセクションは読むコマンドを添えて指摘する
+    # #6136: run・supervisor の状態は DBOS の記録と Issue の本文が持つ。写しのセクションは読むコマンドを添えて指摘する
     got = hd.check_body(FRONT + FULL + f"\n## {heading}\n\n- #6088 実装中\n", lambda p: True, LIMITS)
     assert len(got.violations) == 1
-    assert got.violations[0].startswith(f"run・queue の状態の写し: {heading}") and "ndf queue --status" in got.violations[0]
+    assert got.violations[0].startswith(f"run・supervisor の状態の写し: {heading}") and "ndf supervisor --status" in got.violations[0]
 
 
 def test_check_body_reports_a_missing_or_incomplete_head() -> None:

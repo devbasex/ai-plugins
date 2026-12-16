@@ -1,20 +1,20 @@
-"""`ndf queue` の判断の回答を実行し、計画へ写す: 閉じる・まとめる・追記する・並べ替える・バージョンを出す・NDF の不具合の起票・
+"""`ndf supervisor` の判断の回答を実行し、計画へ写す: 閉じる・まとめる・追記する・並べ替える・バージョンを出す・NDF の不具合の起票・
 改善の候補の起票（人が選ぶまで流さない。`improve`。#6304）。
 
 どれか 1 件の失敗は判断の記録の `errors` に残し、残りを続ける。
 
-待ち行列は回答の `queue` の順に並べ、前の待ち行列にあって回答が外す理由（`drop`）を書かなかった Issue をその後ろに残す（#6255）。
+キューは回答の `queue` の順に並べ、前のキューにあって回答が外す理由（`drop`）を書かなかった Issue をその後ろに残す（#6255）。
 
 `ndf run` が本番へのマージの承認を待つ（`waiting`）Issue は、止まりとして数えず、承認の材料を添えて計画の `approvals` に置き、
 人に問う（`--status` の asking）。人が `--ask` の要望で `#番号` を挙げて回答し、判断の AI が承認か却下かを読み取ったときだけ、
 回答（`answers`）にして `ndf run <番号> --approve`（却下なら `--reject <理由>`）で流し直す。要望の無い判断では回答を書かない（#5918）。
 
-`partial`（マージしたが満たしていない受け入れ条件が残った）で終わった Issue は、閉じず、流し直さず、待ち行列の外の
-確かめ待ち（`verifying`）に置く。判断の AI が閉じる・待ち行列へ入れると回答しても、スクリプトが行わない。Issue の本文の `## 進行` に
+`partial`（マージしたが満たしていない受け入れ条件が残った）で終わった Issue は、閉じず、流し直さず、キューの外の
+確かめ待ち（`verifying`）に置く。判断の AI が閉じる・キューへ入れると回答しても、スクリプトが行わない。Issue の本文の `## 進行` に
 人か AI が確かめの結果を書くと、材料で分かり、確かめ待ちを外れる（#5906）。残りにコードの作業があるか、マージの後に受け入れ条件が書き換えられた Issue は、
 材料が確かめ待ちに載せないので流し直せる（`leftover.waits`。#6059）。
 
-流してよい範囲の外の Issue は、判断の AI が回答しても閉じず、まとめず、待ち行列へ入れない。流している Issue はまとめず、
+流してよい範囲の外の Issue は、判断の AI が回答しても閉じず、まとめず、キューへ入れない。流している Issue はまとめず、
 承認・回答を待つ Issue は閉じない（#6235）。まとめ用の Issue は範囲へ入れる（#5958）。
 書き込み権限の無い人が作成した、流してよいラベルの無い Issue も範囲の外に入る（`authors`。#6000）。
 人の要望が `#番号` で名指しした Issue は範囲に入れ、判断が流すと決めれば、計画が持つ間は範囲の外でも流す（`named`。#6134）。
@@ -22,13 +22,13 @@
 人の要望が承認の前にマージしないと求めた Issue（回答の `require_approval`）には、その指定のラベル `ndf: approve-before-merge` を付ける。
 `ndf run` は PR を下書きで出し、マージの前に承認を待つ（#6300）。
 
-本文の `## 着手の条件` が揃うのを待つ Issue（`waits`）は、判断の AI が回答しても待ち行列へ入れない（#6154）。
+本文の `## 着手の条件` が揃うのを待つ Issue（`waits`）は、判断の AI が回答してもキューへ入れない（#6154）。
 
 人の要望が `#番号` で挙げて人の作業を待つと回答した Issue（回答の `wait_human`）は、本文の `## 着手の条件` に人の作業を書いて条件待ちにし、
 その判断から問わず流さない。条件待ちは本文とラベルが持つので、周の境とバージョンの更新の後も残る。本文の `## 進行` に結果が書かれたら、
 流さずに判断し直す（`people`。#6330）。
 
-子の Issue を持つ Issue は、`ndf run` では終えられないので、判断の AI が回答しても待ち行列へ入れない（#6127）。
+子の Issue を持つ Issue は、`ndf run` では終えられないので、判断の AI が回答してもキューへ入れない（#6127）。
 
 バージョンを出す扱いは `settle_release` にある。
 
@@ -92,11 +92,11 @@ def _settle_verifying(entry: dict[str, Any], judged: Mapping[str, Any]) -> set[i
 
 def _umbrella_body(merge: Mapping[str, Any]) -> str:
     members = "\n".join(f"- #{n}" for n in merge["issues"])
-    return f"{merge['body']}\n\n## まとめた Issue\n\n{members}\n\n## まとめた根拠（ndf queue）\n\n{merge['evidence']}\n"
+    return f"{merge['body']}\n\n## まとめた Issue\n\n{members}\n\n## まとめた根拠（ndf supervisor）\n\n{merge['evidence']}\n"
 
 
 def _bug_text(bug: Mapping[str, Any]) -> str:
-    return f"{bug['body']}\n\n## NDF の不具合と判断した根拠（ndf queue）\n\n{bug['evidence']}"
+    return f"{bug['body']}\n\n## NDF の不具合と判断した根拠（ndf supervisor）\n\n{bug['evidence']}"
 
 
 def _report_bugs(world: World, main: str, entry: dict[str, Any], answer: Mapping[str, Any], errors: list[str]) -> set[int]:
@@ -154,7 +154,7 @@ def _close_all(world: World, main: str, answer: Mapping[str, Any], kept: set[int
 
 
 def _merge_all(world: World, main: str, entry: dict[str, Any], answer: Mapping[str, Any], queue: list[int], errors: list[str]) -> list[int]:
-    """まとめ用の Issue を起票し、待ち行列の中の組をそれに置き換えた待ち行列を返す。流してよい範囲の外の Issue を含む組はまとめない。
+    """まとめ用の Issue を起票し、キューの中の組をそれに置き換えたキューを返す。流してよい範囲の外の Issue を含む組はまとめない。
     流している Issue を含む組もまとめない（元の Issue が流れ続け、同じ中身を 2 本流すことになる。#6235）。"""
     running = set(entry["running"])
     for merge in answer["merge"]:
@@ -212,7 +212,7 @@ def _append_all(world: World, main: str, entry: Mapping[str, Any], answer: Mappi
 def _unblock_candidates(entry: Mapping[str, Any], answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]]) -> list[int]:
     """blocked by が閉じたら流し直してよい Issue: 判断が流すと決めたもの・前から待つもの・止まったもの。
 
-    人が止めた Issue と、人の要望が挙げたのに判断が待ち行列へ入れなかった Issue は入れない。まとめた Issue は、まとめ用の Issue が流れる。"""
+    人が止めた Issue と、人の要望が挙げたのに判断がキューへ入れなかった Issue は入れない。まとめた Issue は、まとめ用の Issue が流れる。"""
     stuck = [s["issue"] for s in entry["stuck"] if s.get("state") != halt.USER_STOP]
     before = [n for n in (*entry[UNBLOCK], *entry["queue"], *stuck) if n not in _named(wishes)]
     merged = {n for m in answer["merge"] for n in m["issues"]}
@@ -231,7 +231,7 @@ def _outside_chosen(
 
 
 def _queued_before(entry: Mapping[str, Any], answer: Mapping[str, Any]) -> list[int]:
-    """前の待ち行列にあり、回答の `queue` にも外す理由（`drop`）にも無い Issue。判断の AI が書き漏らしても黙って消さず残す（#6255）。"""
+    """前のキューにあり、回答の `queue` にも外す理由（`drop`）にも無い Issue。判断の AI が書き漏らしても黙って消さず残す（#6255）。"""
     dropped = {d["issue"] for d in (answer["drop"] if "drop" in answer else [])}  # 前のバージョンの判断の回答は持たない
     return [n for n in entry["queue"] if n not in {*answer["queue"], *dropped}]
 
@@ -316,7 +316,7 @@ def settle_answer(
     _append_all(world, main, entry, answer, errors)
     entry["queue"], entry["asks"] = queue, asks
     entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in set(queue) | closed | blocked]
-    put_fix_first(entry)  # 判断の待ち行列でも、デフォルトブランチを直す Issue を先頭に保つ
+    put_fix_first(entry)  # 判断のキューでも、デフォルトブランチを直す Issue を先頭に保つ
     settle_release_answer(world, main, entry, judged, wishes, errors)
     _remove_blocked_by(world, main, removals, outside, errors)
     _add_blocked_by(world, main, entry, answer["blocked_by"], errors)

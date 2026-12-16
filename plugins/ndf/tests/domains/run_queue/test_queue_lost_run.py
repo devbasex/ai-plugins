@@ -1,4 +1,4 @@
-"""`ndf queue` は、running の記録を進めるプロセスが無い（落ちた・コンテナを作り直した）`ndf run` を、見張りの時間を待たずに
+"""`ndf supervisor` は、running の記録を進めるプロセスが無い（落ちた・コンテナを作り直した）`ndf run` を、見張りの時間を待たずに
 止まり（`lost`）として読み、次の周で止まった工程から続きを実行する（#6151）。"""
 
 from __future__ import annotations

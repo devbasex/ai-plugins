@@ -63,7 +63,6 @@ COMMANDS: dict[str, str] = {
     "notify": "ndf.adapters.notify",
     "places": "ndf.domains.places.cli",
     "project": "ndf.domains.project.cli",
-    "queue": "ndf.domains.queue.cli",
     "records": "ndf.domains.records.cli",
     "refactor": "ndf.domains.run.cross.refactor",
     "relay": "ndf.domains.relay.cli",
@@ -73,12 +72,16 @@ COMMANDS: dict[str, str] = {
     "self": "ndf.domains.entry.cli",
     "settings": "ndf.domains.settings.cli",
     "statusline": "ndf.domains.statusline.cli",
+    "supervisor": "ndf.domains.queue.cli",
     "test-slot": "ndf.testing.command",
     "tickets": "ndf.domains.tickets.cli",
     "training": "ndf.adapters.training",
     "worker": "ndf.core.worker",
     "worktree": "ndf.domains.worktree.cli",
 }
+# 改名の移行の間だけ受ける旧い名前 → 新しい名前（#6327）。旧い名前で呼ぶと新しい名前の案内を標準エラーへ 1 行書き、
+# 新しい名前のサブコマンドとして呼ぶ（結果 JSON は新しい名前の tool で標準出力へ出す）。消す時期は設計書の「ndf supervisor」にある
+ALIASES: dict[str, str] = {"queue": "supervisor"}
 # NDF 自身の開発のサブコマンド（使い方の表示に出さない。名前で呼べば動く。#3617 の決定 11）
 DEVELOPER_COMMANDS = frozenset({"check", "manifests", "samples"})
 # 結果 JSON を出さないサブコマンド（標準出力を置き換えた CLI に渡し、失敗は標準エラーだけに書く。#1959 の `ndf delegate-run`）
@@ -187,6 +190,13 @@ def _run(args: list[str]) -> int:
     if not args or args[0] in ("-h", "--help"):
         print(_usage(ident.name))
         return 0
+    if args[0] in ALIASES:
+        new = ALIASES[args[0]]
+        print(
+            f"{ident.name} {args[0]} は {ident.name} {new} に改名した。{ident.name} {new} で打つ（旧い名前は移行の間だけ受ける）",
+            file=sys.stderr,
+        )
+        args = [new, *args[1:]]
     module = COMMANDS.get(args[0])
     if module is None:
         return _unknown(ident, args[0])

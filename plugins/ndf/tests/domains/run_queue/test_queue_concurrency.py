@@ -1,4 +1,4 @@
-"""`ndf queue --concurrency`: 回っている計画を止めずに同時に流す数の上限を変え、起動し直しの後も残し、数え方を保つ（#5997）。"""
+"""`ndf supervisor --concurrency`: 回っている計画を止めずに同時に流す数の上限を変え、起動し直しの後も残し、数え方を保つ（#5997）。"""
 
 from __future__ import annotations
 

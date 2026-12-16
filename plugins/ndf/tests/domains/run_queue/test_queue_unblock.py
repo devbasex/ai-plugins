@@ -38,7 +38,7 @@ def test_止まった_Issue_は_blocked_by_が閉じたら_判断を回さずに
         return real(main, numbers)
 
     world.run_states = states  # type: ignore[method-assign]
-    world.answers = [answer()]  # 待ち行列が空いた出来事の判断（1 は材料で blocked のまま）
+    world.answers = [answer()]  # キューが空いた出来事の判断（1 は材料で blocked のまま）
     plan.turn(tmp_path, world)
     world.calls.clear()
     entry = plan.turn(tmp_path, world)["repos"][MAIN]
@@ -65,7 +65,7 @@ def test_流し直しを待つのは_流すと決めたか止まった_blocked_�
     assert _settled({UNBLOCK: [1]}, ask=[{"issue": 1, "question": "?", "why": "information"}]) == []
 
 
-def test_流している_Issue_は待ち行列へ重ねて戻さない() -> None:
+def test_流している_Issue_はキューへ重ねて戻さない() -> None:
     entry = {**new_entry(), UNBLOCK: [1, 2, 3], "blocked": [3], "running": [2], "queue": [4]}
     requeue_unblocked(entry)
     assert (entry["queue"], entry[UNBLOCK]) == ([1, 4], [3])

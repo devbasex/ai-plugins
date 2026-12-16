@@ -64,7 +64,7 @@ graph TD
     end
     subgraph 実行の基盤
         W[処理の本体]
-        Q[待ち行列]
+        Q[キュー]
     end
     CLI --> W --> Q
 ```

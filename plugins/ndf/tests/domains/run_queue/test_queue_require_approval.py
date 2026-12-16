@@ -1,4 +1,4 @@
-"""`ndf queue` の判断が、人の要望で承認の前にマージしないと決めた Issue（回答の `require_approval`）に指定のラベルを付ける（#6300）。"""
+"""`ndf supervisor` の判断が、人の要望で承認の前にマージしないと決めた Issue（回答の `require_approval`）に指定のラベルを付ける（#6300）。"""
 
 from __future__ import annotations
 

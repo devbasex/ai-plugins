@@ -1,4 +1,4 @@
-"""`ndf queue` のテストが共有する後始末。"""
+"""`ndf supervisor` のテストが共有する後始末。"""
 
 from __future__ import annotations
 

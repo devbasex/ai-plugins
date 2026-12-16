@@ -1,5 +1,5 @@
 {
-  "summary": "ndf queue が、ほかのリポジトリが NDF の不具合として起票した Issue を待ち行列の後ろに置き、空いたときだけ流す秒（#5897）。起票からこの秒を過ぎても開いていれば（起票したリポジトリの Issue が blocked by で止まったまま）、ほかの Issue と同じ順で流す。仮の値で、実績を見て決め直す",
+  "summary": "ndf supervisor が、ほかのリポジトリが NDF の不具合として起票した Issue をキューの後ろに置き、空いたときだけ流す秒（#5897）。起票からこの秒を過ぎても開いていれば（起票したリポジトリの Issue が blocked by で止まったまま）、ほかの Issue と同じ順で流す。仮の値で、実績を見て決め直す",
   "seconds": 86400,
   "read_by": [
     "ndf.domains.queue.starts"

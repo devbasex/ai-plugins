@@ -32,7 +32,7 @@ DBOS のバージョンと表のバージョン（SQLite の `dbos_migrations.ve
 表のバージョンが古いキーのファイルは、DBOS が一方向に移す前に `dbos/backup/<キーの名前>-schema<バージョン>.sqlite` へバックアップを取る。
 バックアップは `KEEP` の日数で消える。DBOS のバージョンを戻す手順:
 
-1. 戻すキーを使うプロセス（`ndf run`・`ndf queue`）を止める
+1. 戻すキーを使うプロセス（`ndf run`・`ndf supervisor`）を止める
 2. `pyproject.toml` と `uv.lock` の DBOS を前のバージョンへ戻す
 3. 戻すキーのファイル `dbos/<キーの名前>.sqlite` と `-wal`・`-shm` を消し、バックアップを `dbos/<キーの名前>.sqlite` の名前で置く
 4. 次の起動が前のバージョンでバックアップの時点から回復する。バックアップの後に進んだステップは流し直しになる

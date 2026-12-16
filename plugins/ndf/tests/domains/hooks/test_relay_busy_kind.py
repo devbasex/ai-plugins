@@ -79,14 +79,16 @@ def test_a_failure_of_the_parser_is_work(monkeypatch):
 @pytest.mark.parametrize(
     "command, expected",
     [
+        ("ndf supervisor --wait --after 12", "monitor"),
+        ("ndf supervisor --wait", "monitor"),
+        ("ndf supervisor 6136", "work"),
+        ("ndf supervisor --status", "work"),
         ("ndf queue --wait --after 12", "monitor"),
-        ("ndf queue --wait", "monitor"),
-        ("ndf queue 6136", "work"),
-        ("ndf queue --status", "work"),
     ],
 )
-def test_the_queue_wait_of_the_contract_is_a_monitor(command, expected):
-    # #6136: オーガナイザーが張る queue の待ちは監視なので、張ったままでも切りどころで切り替えられる
+def test_the_supervisor_wait_of_the_contract_is_a_monitor(command, expected):
+    # #6136: オーガナイザーが張る supervisor の待ちは監視なので、張ったままでも切りどころで切り替えられる。
+    # #6327: 前のバージョンが張った旧い名前（ndf queue）の待ちも、移行の間は監視と数える
     assert relay_busy.task_kind("shell", command, relay_busy.table_params()) == expected
 
 

@@ -1,4 +1,4 @@
-"""`ndf queue` の読み取りの失敗と、計画の項目の置き換えの現状固定テスト（#6046）。"""
+"""`ndf supervisor` の読み取りの失敗と、計画の項目の置き換えの現状固定テスト（#6046）。"""
 
 from __future__ import annotations
 
@@ -62,7 +62,7 @@ def test_同じ_Issue_の行は置き換えて最後に並べる() -> None:
         approvals=[{"issue": 3, "approval": {}}, {"issue": 9, "approval": {}}],
         answers=[{"issue": 9, "approved": False, "reason": "前"}, {"issue": 10}],
     )
-    assert observe.observe_repo(world, MAIN, entry, None) == ["#2 が止まった（stopped: 新しい理由）", "待ち行列が空いた"]
+    assert observe.observe_repo(world, MAIN, entry, None) == ["#2 が止まった（stopped: 新しい理由）", "キューが空いた"]
     assert entry["running"] == []
     assert entry["verifying"] == [{"issue": 7, "reason": "別"}, {"issue": 1, "reason": "新しい残り"}]
     assert entry["stuck"] == [{"issue": 8, "reason": "別"}, {"issue": 2, "state": "stopped", "step": "test", "reason": "新しい理由"}]
@@ -116,12 +116,12 @@ def test_起点と前のバージョンからの変更の量は_追加と削除�
 @pytest.mark.parametrize(
     ("states", "queue", "expected"),
     [
-        ({1: WAITING}, [], []),  # 承認待ちだけが終わったのは、待ち行列が空いたことに数えない
-        ({1: ("done", None, None)}, [5], []),  # 待ち行列が残る
-        ({1: ("done", None, None), 2: WAITING}, [], ["待ち行列が空いた"]),
+        ({1: WAITING}, [], []),  # 承認待ちだけが終わったのは、キューが空いたことに数えない
+        ({1: ("done", None, None)}, [5], []),  # キューが残る
+        ({1: ("done", None, None), 2: WAITING}, [], ["キューが空いた"]),
     ],
 )
-def test_待ち行列が空いた出来事は_承認待ち以外が終わり_待ち行列が空のときだけ出る(
+def test_キューが空いた出来事は_承認待ち以外が終わり_キューが空のときだけ出る(
     states: dict[int, tuple[Any, ...]], queue: list[int], expected: list[str]
 ) -> None:
     # 現状固定（#6171）: 構造を直す前の出力をそのまま期待値にした

@@ -166,7 +166,7 @@
     "queue": {
       "type": "object",
       "additionalProperties": false,
-      "description": "ndf queue の設定",
+      "description": "ndf supervisor の設定",
       "properties": {
         "concurrency": {
           "type": "integer",
@@ -375,7 +375,7 @@
       "when": "名前つきのラッパーの数の上限（relay.max_named）を判定するとき"
     },
     {
-      "by": "ndf queue",
+      "by": "ndf supervisor",
       "when": "同時に流す数・判断の間隔・リポジトリの優先と流してよい範囲（queue.*）を読むとき"
     },
     {
@@ -383,7 +383,7 @@
       "when": "直す回数の上限（run.repairs・run.conflicts）を起動のときに、工程の時間の上限・モデル・考える深さ（run.steps.*）を工程ごとに読むとき"
     },
     {
-      "by": "hook の知らせ・ndf ask・ndf queue",
+      "by": "hook の知らせ・ndf ask・ndf supervisor",
       "when": "Slack の宛て先とメンション（notify.*）を読むとき"
     }
   ],

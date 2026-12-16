@@ -110,7 +110,7 @@ def reopen_finished(job: flow.Job, outside: Outside) -> None:
 def redo_if_edited(job: flow.Job, outside: Outside) -> None:
     """止まった Issue の本文の人が書いた所が、前の実装の工程で読んだ時から変わっていれば、実装の工程へ戻す（#6252）。
 
-    `ndf queue` と `ndf run` が足す章では戻さない（`leftover.authored_hash`）。本文かモードの定義を読めなければ、知らせて続きから進める。"""
+    `ndf supervisor` と `ndf run` が足す章では戻さない（`leftover.authored_hash`）。本文かモードの定義を読めなければ、知らせて続きから進める。"""
     read = job.data.get(leftover.AUTHORED)
     if read is None:
         return
@@ -130,7 +130,7 @@ def _still_waits(job: flow.Job, outside: Outside) -> bool:
 
 
 def _stop_unlocked(job: flow.Job, reason: str) -> None:
-    """ロックを取れなかった Issue を止まりにする。初めて流す Issue は記録にも残す（`ndf queue` が理由を読む）。
+    """ロックを取れなかった Issue を止まりにする。初めて流す Issue は記録にも残す（`ndf supervisor` が理由を読む）。
     続きの Issue の記録は、止まった工程と承認待ちを失わないように変えない。"""
     first = "status" not in job.data
     job.data = {**job.data, "status": flow.STOPPED, "reason": reason, "step": job.data.get("step") or STEP}

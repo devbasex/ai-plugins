@@ -1,4 +1,4 @@
-"""デフォルトブランチの CI が落ちている間の `ndf queue`: マージを止めて直す Issue を流し、終わった直す Issue を続けて流し直さない（#5894・#6099）。"""
+"""デフォルトブランチの CI が落ちている間の `ndf supervisor`: マージを止めて直す Issue を流し、終わった直す Issue を続けて流し直さない（#5894・#6099）。"""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ def test_デフォルトブランチの_CI_が落ちている間はマージを�
     plan.turn(tmp_path, world, [MAIN])  # 1 を流している
     world.calls.clear()
     world.red = {"branch": "main", "commit": "c9", "failed": ["pytest"], "loose": []}
-    world.states[1] = ("stopped", "check", "検査が落ちた")  # 判断が回り、待ち行列を並べ替える
+    world.states[1] = ("stopped", "check", "検査が落ちた")  # 判断が回り、キューを並べ替える
     state = plan.turn(tmp_path, world)
     entry = state["repos"][MAIN]
     assert [c for c in world.calls if c[0] == "umbrella"] == [("umbrella", "デフォルトブランチ main の CI が落ちている")]

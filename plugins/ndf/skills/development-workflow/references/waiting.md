@@ -54,7 +54,7 @@
 | 既に起動したプロセス・書き終わりを待つファイル | 終わりを待つ until ループ（例: `until [ -s out.md ]; do sleep 5; done`）を `run_in_background: true` で起動する |
 | Pull Request のチェック | 今の状態は `gh pr view <番号> --json statusCheckRollup,reviewDecision,mergeable` を 1 回打って読む。待つときは下の `ndf ci watch` を `run_in_background: true` で起動する。PR の表示とチェックの照会を別々に続けて打たない |
 | 新しいコメントを 1 件ずつ | `Monitor` |
-| `ndf run`・`ndf queue` | `ndf run <番号>` か `ndf queue --wait` を `run_in_background: true` で 1 回起動し、完了通知で結果の JSON を読む |
+| `ndf run`・`ndf supervisor` | `ndf run <番号>` か `ndf supervisor --wait` を `run_in_background: true` で 1 回起動し、完了通知で結果の JSON を読む |
 | Pull Request の CI とマージ | `ndf ci watch --pr <PR 番号> --required <必須のチェック> --budget <秒>` を `run_in_background: true` で 1 回起動し、通れば `ndf ci merge --branch <head のブランチ>` でマージする。マージの承認を得た後に限る。起動の前に `gh pr view <PR 番号> --json statusCheckRollup,reviewDecision,mergeable` で、直すもの（失敗したチェック・未解決のスレッド）と衝突が無いかを 1 回で確かめる。チェックの照会と `gh pr merge` を手でつながない |
 
 ## バックグラウンドの作業を止める
@@ -66,7 +66,7 @@
 
 作業が残っていると、Stop hook（`relay-marker`）は次のセグメントのマーカー（`next.json`）を
 書かず、残っている件数を知らせて応答を続けさせる（変更要求）。作業を止めずに終わりを待ってから `ndf-next` を出し直す。
-監視（`ndf queue --wait`・`ndf ci watch` だけを実行するもの）は、残っていても切り替わる（[relay-background.md](relay-background.md) の「作業と監視を見分ける」）。
+監視（`ndf supervisor --wait`・`ndf ci watch` だけを実行するもの）は、残っていても切り替わる（[relay-background.md](relay-background.md) の「作業と監視を見分ける」）。
 
 ## hook
 

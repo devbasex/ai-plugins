@@ -28,8 +28,8 @@ def task(kind: str, command: str | None = None) -> dict:
 
 
 SUBAGENT = task("subagent")
-WAIT = task("shell", "ndf queue --wait --after 3")  # 監視を張り続けるオーガナイザーの形
-WATCHES = [task("monitor", "ndf queue --wait"), task("shell", "ndf ci watch")]
+WAIT = task("shell", "ndf supervisor --wait --after 3")  # 監視を張り続けるオーガナイザーの形
+WATCHES = [task("monitor", "ndf supervisor --wait"), task("shell", "ndf ci watch")]
 RUN = task("shell", "ndf run 12")
 TRAIN = task("monitor", "python train.py | grep loss")
 

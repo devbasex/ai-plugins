@@ -98,7 +98,7 @@ def test_4_点のそろった候補だけを起票し_そろわない候補と�
     assert [p["title"] for p in world.proposed] == ["改善の候補: レビューで差分を 1 回だけ読む"]
     assert len([e for e in errors if "起票しない" in e]) == 3
     assert entry[improve.DUG] == "2026-W50"
-    assert 701 in entry[INSIDE] and 701 not in entry["queue"]  # 選ばれるまで待ち行列に入れない
+    assert 701 in entry[INSIDE] and 701 not in entry["queue"]  # 選ばれるまでキューに入れない
     text = world.proposed[0]["body"]
     assert "費用の中央値（USD） = 1.5（2026-W50。前の週 2026-W49 から +0.5）" in text
     assert "src/ndf/review.py:120" in text and "U 開発者だけ / I 軽い / A ない / S 無い" in text

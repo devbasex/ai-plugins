@@ -491,7 +491,7 @@ _CHECK = "ndf records handoff check .ndf/handoff/x.md"
         ("main", "ndf records handoff other .ndf/handoff/x.md", False),
         ("main", "ndf relay context record --work 1 --out f", False),
         ("main", f"{_CHECK} && rm y", False),
-        ("main", "ndf queue --status", False),
+        ("main", "ndf supervisor --status", False),
         ("main", f"{_CHECK} > settings.json", False),
         ("main", f"{_CHECK} >> f", False),
         ("main", f"{_CHECK} >| f", False),
@@ -595,7 +595,7 @@ def test_context_limit_passes_the_handoff_calls_at_the_operating_limit(tmp_path)
     chains = [f"{record} {op} {check}" for op in ("&&", ";", "|")]
     for payload in (read, stop_task, *(bash(tmp_path, c) for c in (check, *chains))):
         assert deny_reason(call_entry("claude", "PreToolUse", payload)) is None
-    for payload in (bash(tmp_path, "ndf queue --status"), bash(tmp_path, check, run_in_background=True)):
+    for payload in (bash(tmp_path, "ndf supervisor --status"), bash(tmp_path, check, run_in_background=True)):
         assert deny_reason(call_entry("claude", "PreToolUse", payload)) is not None
 
 
@@ -623,7 +623,13 @@ def test_context_limit_reason_tells_how_to_stop_the_watches_and_hand_over():
     for under, end in ((True, "次のセグメントのブロック"), (False, "ndf-next")):
         text = context_limit._reason(t, under, "/work/repo", ".ndf/handoff/")
         check = "ndf records --cwd /work/repo handoff check '.ndf/handoff/<文書>.md' "
-        parts = ("ndf queue --status", "ndf run --status", "ndf queue --wait --after <番号>", "頭書き", "ndf run とサブエージェント")
+        parts = (
+            "ndf supervisor --status",
+            "ndf run --status",
+            "ndf supervisor --wait --after <番号>",
+            "頭書き",
+            "ndf run とサブエージェント",
+        )
         for part in ("TaskStop", check, *parts, end):
             assert part in text
         assert "ndf lanes" not in text and len(text) <= 600
@@ -648,14 +654,14 @@ def test_context_limit_reason_fits_the_budget_with_a_long_main_directory(tmp_pat
     reason = deny_reason(call_entry("claude", "PreToolUse", bash(main, "ls")))
     assert "全文:" not in reason and len(reason) <= 600
     assert f"ndf records --cwd {os.path.realpath(main)} handoff check '.ndf/handoff/<文書>.md' " in reason
-    assert ("次のセグメントのブロック" if under else "ndf-next") in reason and "ndf queue --wait --after" in reason
+    assert ("次のセグメントのブロック" if under else "ndf-next") in reason and "ndf supervisor --wait --after" in reason
 
 
 def test_context_limit_reason_comes_alone_with_a_long_main_directory(tmp_path):
     # #3995（r4-1・r6-1）: 引継ぎの手順だけを出し、230 字のメインディレクトリで 最後の文まで切らない
     main = tmp_path / ("m" * (230 - len(os.path.realpath(tmp_path / "m")) + 1))
     usage_transcript(main, 900000)
-    command = "ndf queue --status && ndf records handoff check .ndf/handoff/next.md"
+    command = "ndf supervisor --status && ndf records handoff check .ndf/handoff/next.md"
     reason = deny_reason(call_entry("claude", "PreToolUse", bash(main, command)))
     assert "全文:" not in reason and len(reason) <= 600 and reason.endswith("終わりを待つ。")
 

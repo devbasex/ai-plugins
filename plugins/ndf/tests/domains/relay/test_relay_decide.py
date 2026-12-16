@@ -108,8 +108,8 @@ def test_handover_prompt_asks_to_keep_the_wait_line_and_check_the_document():
     # #3995 の 3995:7・#6136: 求める文は queue の待ちを張り直す行・状態を読むコマンド・ndf records handoff check を含み、
     # 11 系の ndf lanes と背景の作業の終わりについて書かない
     prompt = switch_decide.HANDOVER_PROMPT
-    assert "ndf queue --wait --after <番号>" in prompt and "ndf records --cwd <メインディレクトリの絶対パス> handoff check" in prompt
-    assert "ndf queue --status" in prompt and "ndf run --status" in prompt and "頭書き" in prompt
+    assert "ndf supervisor --wait --after <番号>" in prompt and "ndf records --cwd <メインディレクトリの絶対パス> handoff check" in prompt
+    assert "ndf supervisor --status" in prompt and "ndf run --status" in prompt and "頭書き" in prompt
     assert "ndf lanes" not in prompt and "背景" not in prompt
 
 

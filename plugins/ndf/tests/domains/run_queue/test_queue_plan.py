@@ -1,4 +1,4 @@
-"""`ndf queue` の本体（`plan`）: 起点に当たったときだけ判断し、判断を実行して待ち行列の先頭から `ndf run` を流し、
+"""`ndf supervisor` の本体（`plan`）: 起点に当たったときだけ判断し、判断を実行してキューの先頭から `ndf run` を流し、
 落ちても済んだ判断と起動を繰り返さずに続く（#5880）。外の口（`World`）は偽物に差し替える。"""
 
 from __future__ import annotations
@@ -235,7 +235,7 @@ class Fake:
         return True
 
 
-def test_済んだ_Issue_を根拠つきで閉じ_まとめて_待ち行列の先頭からスロットの数だけ流し_スロットが空くと次を流す(tmp_path: Path) -> None:
+def test_済んだ_Issue_を根拠つきで閉じ_まとめて_キューの先頭からスロットの数だけ流し_スロットが空くと次を流す(tmp_path: Path) -> None:
     world = Fake([answer(close=[{"issue": 5, "why": "done", "evidence": "PR 70 が Closes #5"}], queue=[1, 2, 3, 4], merge=[
         {"issues": [3, 4], "title": "まとめ", "body": "同じ原因", "evidence": "a.py が重なる"}
     ])])  # fmt: skip
@@ -289,7 +289,7 @@ def test_止まった_Issue_と人の要望は値を待たずに次の判断で�
     world.states[1] = ("stopped", "check", "検査が落ちた")
     state = plan.turn(tmp_path, world)
     assert world.calls[0] == ("judge", ("出来事: #1 が止まった（stopped: 検査が落ちた）",))
-    assert state["repos"][MAIN]["stuck"] == []  # 実行し直すと決めた 1 は待ち行列へ戻る
+    assert state["repos"][MAIN]["stuck"] == []  # 実行し直すと決めた 1 はキューへ戻る
     assert state["repos"][MAIN]["queue"] == [2, 1]
     assert state["repos"][MAIN]["running"] == [3]
 
@@ -301,7 +301,7 @@ def test_工程が決まった時間進まない_ndf_run_は止めてから止�
     world.states[1] = (shape.STALLED, "build", "工程 build が 130 分進んでいない")
     state = plan.turn(tmp_path, world)
     assert world.calls[:2] == [("stop", (1,)), ("judge", ("出来事: #1 が止まった（no_progress: 工程 build が 130 分進んでいない）",))]
-    assert world.calls[2:] == [("launch", 3)]  # 止めた 1 の代わりに空いたスロットへ待ち行列の先頭を流す
+    assert world.calls[2:] == [("launch", 3)]  # 止めた 1 の代わりに空いたスロットへキューの先頭を流す
     entry = state["repos"][MAIN]
     assert (entry["running"], entry["queue"]) == ([2, 3], [])
 
@@ -593,7 +593,7 @@ def test_人が止めた_Issue_は何件でも同じ失敗として数えず_止
     assert [s["issue"] for s in entry["stuck"]] == [1, 2, 3]
 
 
-def test_計画に残る人の停止の数と流すのをやめた種類を外し_待ち行列へは判断が入れたときに流す() -> None:
+def test_計画に残る人の停止の数と流すのをやめた種類を外し_キューへは判断が入れたときに流す() -> None:
     kind, other = f"build: {halt.REASON}", "check: pytest が見つからない"
     stuck = [{"issue": n, "state": "stopped_by_user", "step": "build", "reason": halt.REASON} for n in (1, 2)]
     kept = {"kind": other, "step": "check", "reason": "pytest が見つからない", "issues": [3, 4], "version": upgrade.OWN_VERSION}
@@ -617,7 +617,7 @@ def test_partial_で終わった_Issue_は実装があっても閉じず流し�
     plan.turn(tmp_path, world, [MAIN])
     world.states[1] = ("partial", "merge", "実機で確かめる")
     world.calls.clear()
-    state = plan.turn(tmp_path, world)  # 1 が partial で終わり、待ち行列が空いたので判断する
+    state = plan.turn(tmp_path, world)  # 1 が partial で終わり、キューが空いたので判断する
     entry = state["repos"][MAIN]
     assert [c[0] for c in world.calls] == ["judge"]  # 判断が閉じる・流すと回答しても行わない
     assert (entry["running"], entry["queue"]) == ([], [])
@@ -636,7 +636,7 @@ def test_人に問うものができると1回だけ知らせ_回答が来るま
     ask = [{"issue": 7, "question": "どちらの形にするか"}]
     world = Fake([answer(ask=ask), answer(ask=ask), answer(), answer(ask=ask)], lines=1200)  # 毎回の周で判断が回る
     plan.turn(tmp_path, world, [MAIN])
-    assert world.notices == [("question", "#7: どちらの形にするか（ndf queue --ask で回答する）")]
+    assert world.notices == [("question", "#7: どちらの形にするか（ndf supervisor --ask で回答する）")]
     plan.turn(tmp_path, world)  # 回答が来ないまま同じ質問が残る
     assert len(world.notices) == 1
     plan.turn(tmp_path, world)  # 回答が来て質問が消えた
@@ -787,7 +787,7 @@ def test_回っている周へ足したリポジトリは判断して流し_外�
     while plan.last_cycle(tmp_path).data["repos"][OTHER]["leaving"] is not True:
         assert time.monotonic() < end
         time.sleep(0.05)
-    assert plan.last_cycle(tmp_path).data["repos"][OTHER]["queue"] == []  # 外すと待ち行列を捨て、流している 11 は残す
+    assert plan.last_cycle(tmp_path).data["repos"][OTHER]["queue"] == []  # 外すとキューを捨て、流している 11 は残す
     world.states[11] = ("done", None, None)
     while OTHER in plan.last_cycle(tmp_path).data["repos"]:
         assert time.monotonic() < end
@@ -902,7 +902,7 @@ def test_NDF_の不具合と判断した止まりは起票し_止まった_Issue
     assert entry["blocked"] == [3]  # GitHub の blocked by を読み直す前から流さない
     world.calls.clear()
     world.states[4] = ("done", None, None)
-    state = plan.turn(tmp_path, world)  # 待ち行列が空いて判断し直す。blocked by が残る 3 は流さない
+    state = plan.turn(tmp_path, world)  # キューが空いて判断し直す。blocked by が残る 3 は流さない
     assert [c for c in world.calls if c[0] == "launch"] == []
     assert (state["repos"][FAC]["queue"], state["repos"][FAC]["blocked"]) == ([], [3])
 
@@ -996,5 +996,5 @@ def test_人の回答が無い間は_AI_が承認と回答しても承認を書�
     assert not any(c[0] == "answer" for c in world.calls)
     assert [a["issue"] for a in entry["approvals"]] == [1] and entry["answers"] == []
     assert "#1 への承認の回答" in state["judgments"][-1]["errors"][0]
-    assert ("launch", 3) in world.calls  # 承認待ちの 1 は待ち行列へ戻さず、空いたスロットに 3 を流す
+    assert ("launch", 3) in world.calls  # 承認待ちの 1 はキューへ戻さず、空いたスロットに 3 を流す
     assert (entry["running"], entry["queue"]) == ([2, 3], [])

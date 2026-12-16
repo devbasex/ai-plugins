@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "schemas/io/queue.args.schema.json",
-  "title": "ndf queue の引数",
-  "description": "ndf queue が受ける引数。キーは引数の名前（オプションは -- の名前、位置引数は名前）。規約の生成が作り、手で直さない",
+  "$id": "schemas/io/supervisor.args.schema.json",
+  "title": "ndf supervisor の引数",
+  "description": "ndf supervisor が受ける引数。キーは引数の名前（オプションは -- の名前、位置引数は名前）。規約の生成が作り、手で直さない",
   "oneOf": [
     {
       "type": "object",
@@ -53,7 +53,7 @@
         },
         "--stop": {
           "type": "boolean",
-          "description": "止める。流している ndf run を工程の境目で止めてから、計画を回すプロセスと --detach の繰り返しを終わらせる。次の ndf queue（--detach）で続きから回る"
+          "description": "止める。流している ndf run を工程の境目で止めてから、スーパーバイザーと --detach の繰り返しを終わらせる。次の ndf supervisor（--detach）で続きから回る"
         },
         "--leave": {
           "type": "boolean",

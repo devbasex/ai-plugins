@@ -83,7 +83,7 @@ def _refuse_busy(jobs: Sequence[flow.Job]) -> list[flow.Job]:
 def _stop_previous_children(jobs: Sequence[flow.Job], folder: Path) -> list[flow.Job]:
     """前の回（kill されて落ちた回を含む）の子の組が残っていれば止める。ほかのマシンの記録が残る Issue は止まりにし、残りを返す。
 
-    止まりは Issue の記録に書かない（落ちた `lost` のまま）ので、止まりの記録に残し、`ndf run --status` と `ndf queue` が読む（#6184）。"""
+    止まりは Issue の記録に書かない（落ちた `lost` のまま）ので、止まりの記録に残し、`ndf run --status` と `ndf supervisor` が読む（#6184）。"""
     ready = []
     for job in jobs:
         try:

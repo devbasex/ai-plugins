@@ -364,7 +364,7 @@ Claude Code 本体が Bash を走らせる直前に「git がメインディレ�
 
 worktree は追跡されているファイルしか持たないため、`vendor/`・`node_modules/`・`.env` が無く、pre-commit や
 テストが落ちる。設定（`.ndf/worktree.json`）の `deps` に用意の仕方を書くと、NDF が worktree を作るとき
-（3 層の run と queue・cross-review・cross-refactoring・落ちたテストの見分け）と、`ndf worktree deps` を打ったときに
+（3 層の run と supervisor・cross-review・cross-refactoring・落ちたテストの見分け）と、`ndf worktree deps` を打ったときに
 メインディレクトリから依存物を用意する。書き方は [references/ndf-settings.md](references/ndf-settings.md) の `deps` にある。
 
 ```json

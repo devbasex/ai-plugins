@@ -28,8 +28,8 @@ _MARK = re.compile(r"<!-- ndf-run: code=(yes|no) conditions=([0-9a-f]+) -->")
 # 進み具合を書く Issue の本文の見出し
 PROGRESS_SECTION = "## 進行"
 # 残りの確かめが済んだことを人か AI が書く、Issue の本文の見出し `## 進行` の中身（#5906）
-# `ndf queue` と `ndf run` が Issue の本文へ足す章の見出しの頭（追記・閉じた理由・再発・ロックの取り直し・着手の条件）。人の書き換えと見分ける
-NDF_HEADINGS = ("## ndf queue", "## ndf run", "## 再発（", start_conditions.HEADING)
+# `ndf supervisor` と `ndf run` が Issue の本文へ足す章の見出しの頭（追記・閉じた理由・再発・ロックの取り直し・着手の条件）。人の書き換えと見分ける
+NDF_HEADINGS = ("## ndf supervisor", "## ndf run", "## 再発（", start_conditions.HEADING)
 _PROGRESS = re.compile(rf"^{re.escape(PROGRESS_SECTION)}[ \t]*\n(.*?)(?=^## |\Z)", re.MULTILINE | re.DOTALL)
 
 

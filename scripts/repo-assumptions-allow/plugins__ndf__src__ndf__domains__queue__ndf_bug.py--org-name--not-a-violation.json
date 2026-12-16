@@ -2,6 +2,6 @@
   "path": "plugins/ndf/src/ndf/domains/queue/ndf_bug.py",
   "name": "org-name",
   "kind": "not-a-violation",
-  "reason": "ndf queue が利用先で見つけた NDF 自身の不具合を起票する先（NDF の公開リポジトリ）。利用先の対象リポジトリの前提でなく、どのリポジトリで回しても同じ起票先になる（#5897）",
+  "reason": "ndf supervisor が利用先で見つけた NDF 自身の不具合を起票する先（NDF の公開リポジトリ）。利用先の対象リポジトリの前提でなく、どのリポジトリで回しても同じ起票先になる（#5897）",
   "count": 1
 }

@@ -38,7 +38,9 @@ def _settle_version(entry: dict[str, Any], known: str, version: str) -> None:
     answer, got = entry[RELEASE_ANSWER], version_decide.level_between(known, version)
     narrower = got is not None and version_decide.LEVELS.index(got) > version_decide.LEVELS.index(answer)
     if got is not None and got != answer:
-        follow = f"続けて {answer} で出す。止めるなら ndf queue --ask「まだ出さない」で回答する" if narrower else "回答した版上げは終える"
+        follow = (
+            f"続けて {answer} で出す。止めるなら ndf supervisor --ask「まだ出さない」で回答する" if narrower else "回答した版上げは終える"
+        )
         text = f"{answer} で出すという回答と違い、{got} の {version} が出た（前のバージョンは {known}）。{follow}"
         entry[RELEASE_MISMATCH] = {"version": version, "text": text}
     if narrower:
