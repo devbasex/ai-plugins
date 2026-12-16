@@ -31,8 +31,8 @@ class Shared(Fake):
         self.merged, self.unmet = merged, (LEFT,)
         self.issue_text = {"title": "直す", "body": body}
 
-    def ask(self, prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
-        got = super().ask(prompt, worktree, seconds, env)
+    def ask(self, prompt: str, worktree: Path, step: object, env: Optional[dict] = None) -> Answer:
+        got = super().ask(prompt, worktree, step, env)
         (worktree / "a.txt").write_text(f"{len(self.merged)} {prompt}\n")
         return got._replace(unmet_code=self.code)
 

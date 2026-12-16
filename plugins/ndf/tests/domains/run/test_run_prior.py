@@ -37,8 +37,8 @@ class World(Fake):
         self.sections: list[str] = []
         self.files: dict[str, str] = {}
 
-    def ask(self, prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
-        answer = super().ask(prompt, worktree, seconds, env)
+    def ask(self, prompt: str, worktree: Path, step: object, env: Optional[dict] = None) -> Answer:
+        answer = super().ask(prompt, worktree, step, env)
         if self.during is not None:
             during, self.during = self.during, None
             during()

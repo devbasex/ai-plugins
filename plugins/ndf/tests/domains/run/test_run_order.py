@@ -113,7 +113,7 @@ class Merging(Fake):
         super().__init__(main)
         self.number, self.line, self.hub, self.merging, self.waiting, self.merged = number, line, hub, merging, waiting, merged
 
-    def ask(self, prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
+    def ask(self, prompt: str, worktree: Path, step: object, env: Optional[dict] = None) -> Answer:
         answer_file = worktree / "a.txt"
         lines = [x for x in answer_file.read_text().splitlines() if not x.startswith(("<<<", "===", ">>>"))]
         lines[self.line] = f"#{self.number}"

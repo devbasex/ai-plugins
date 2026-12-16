@@ -68,9 +68,15 @@ class Outside:
     def __init__(self, main: Path, repo: str, tools: str, account: Optional[str] = None):
         self.main, self.repo, self.tools, self.account = main, repo, tools, account
 
-    def ask(self, prompt: str, worktree: Path, seconds: float, env: Optional[Mapping[str, str]] = None) -> Answer:
-        """AI を 1 回呼ぶ。`env` は AI の環境へ重ねる値。進められないと返したら `Failed`。"""
-        answer, usd, used = call_ai(prompt, worktree, seconds, ANSWER_SCHEMA, Launch(self.account, self.tools, env=env))
+    def _launch(
+        self, step: Mapping[str, Any], tools: str, readable: tuple[Path, ...] = (), env: Optional[Mapping[str, str]] = None
+    ) -> Launch:
+        """工程の定義 `step` のモデルと考える深さ（設定から重ねたもの。無ければ claude の既定）で起動する選び方。"""
+        return Launch(self.account, tools, readable, env, step.get("model"), step.get("effort"))
+
+    def ask(self, prompt: str, worktree: Path, step: Mapping[str, Any], env: Optional[Mapping[str, str]] = None) -> Answer:
+        """工程の定義 `step` の時間の上限・モデル・考える深さで AI を 1 回呼ぶ。`env` は AI の環境へ重ねる値。進められないと返したら `Failed`。"""
+        answer, usd, used = call_ai(prompt, worktree, step["seconds"], ANSWER_SCHEMA, self._launch(step, self.tools, env=env))
         if answer["blocked"]:
             raise Failed(f"AI が進められないと返した: {answer['blocked']}", spent=(usd, 0.0, used))
         unmet, material = tuple(answer["unmet"]), answer["approval_material"]
@@ -78,7 +84,7 @@ class Outside:
 
     def pick_mode(self, prompt: str, cwd: Path, step: Mapping[str, Any], schema: str) -> Mode:
         """モードを決める工程の定義 `step` の Tool と時間の上限、回答の形 `schema` で、AI にモードを 1 つ選ばせる。"""
-        answer, usd, used = call_ai(prompt, cwd, step["seconds"], schema, Launch(self.account, step["tools"]))
+        answer, usd, used = call_ai(prompt, cwd, step["seconds"], schema, self._launch(step, step["tools"]))
         return Mode(answer["mode"], answer["files"], answer["reason"], usd, used)
 
     def review(self, prompt: str, cwd: Path, step: Mapping[str, Any], schema: str) -> Review:
@@ -88,14 +94,15 @@ class Outside:
         指示が指す文書（`skill_files`）のディレクトリも読める場所にする。
         差分は指示に載せて渡すので、Bash は許さない。"""
         readable = (cwd, *(p for p in skill_files.roots().values() if p.is_dir()))
-        answer, usd, used = call_ai(prompt, cwd, step["seconds"], schema, Launch(self.account, READ_TOOLS, readable))
+        answer, usd, used = call_ai(prompt, cwd, step["seconds"], schema, self._launch(step, READ_TOOLS, readable))
         return Review(answer["findings"], usd, used)
 
-    def decide(self, prompt: str, cwd: Path, seconds: float, schema: str) -> tuple[dict[str, Any], float, Optional[str]]:
-        """読むだけの Tool で作業場所 `cwd` へ閉じ込めた AI に、回答の形 `schema` の判断を返させる（`ndf queue`。#5880）。
+    def decide(self, prompt: str, cwd: Path, step: Mapping[str, Any], schema: str) -> tuple[dict[str, Any], float, Optional[str]]:
+        """読むだけの Tool で作業場所 `cwd` へ閉じ込めた AI に、工程の定義 `step` の時間の上限・モデル・考える深さで、
+        回答の形 `schema` の判断を返させる（切り替えの工程と `ndf queue`。#5880）。
 
         回答・費用・起動したアカウントを返す。"""
-        return call_ai(prompt, cwd, seconds, schema, Launch(self.account, READ_TOOLS, (cwd,)))
+        return call_ai(prompt, cwd, step["seconds"], schema, self._launch(step, READ_TOOLS, (cwd,)))
 
     def command(self, command: str, worktree: Path, seconds: float, env: Optional[Mapping[str, str]] = None) -> Optional[str]:
         """検査のコマンドを流す。`env` は今の環境へ重ねる値。通れば None、落ちれば出力の末尾。"""

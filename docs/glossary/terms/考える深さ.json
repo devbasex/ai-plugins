@@ -1,0 +1,6 @@
+{
+  "term": "考える深さ",
+  "context": "ndf-workflow",
+  "meaning": "AI が応答を返す前にどれだけ推論するかの度合い。`claude` の effort に当たり、`ndf run` では工程ごとに設定のキー `run.steps.<工程>.effort` で選ぶ。書かなければ `claude` の既定",
+  "source": "plugins/ndf/src/ndf/domains/run/step_settings.py"
+}

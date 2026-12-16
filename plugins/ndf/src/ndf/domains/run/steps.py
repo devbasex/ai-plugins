@@ -131,7 +131,7 @@ def _ask(job: Job, step: Mapping[str, Any], failure: Optional[str], **extra: str
     if failure is None:  # 失敗を直す AI には、失敗の出力だけを渡す
         prompt += prior.prompt_note(job.data)
     with terms.render_after(tree):
-        answer = job.outside.ask(prompt, tree, step["seconds"], env=_compose_env(job))
+        answer = job.outside.ask(prompt, tree, step, env=_compose_env(job))
     job.charge(answer.usd, answer.account)
     return answer
 

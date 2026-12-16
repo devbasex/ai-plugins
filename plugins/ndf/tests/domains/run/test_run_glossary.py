@@ -37,12 +37,12 @@ def test_用語集の使い方を指示に載せ_AI_が足した語から文書�
     outside = Fake(repo)
     shown: dict[str, object] = {}
 
-    def ask(prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
+    def ask(prompt: str, worktree: Path, step: object, env: Optional[dict] = None) -> Answer:
         source = worktree / "glossary.json"
         g = json.loads(source.read_text(encoding="utf-8"))
         g["terms"].append({"context": "c", "term": "起動先", "meaning": "AI を起動するアカウント"})
         source.write_text(json.dumps(g, ensure_ascii=False), encoding="utf-8")
-        return Fake.ask(outside, prompt, worktree, seconds, env)
+        return Fake.ask(outside, prompt, worktree, step, env)
 
     def create_pr(branch: str, base: str, title: str, body: str) -> int:  # PR を出す時点の作業場所を確かめる
         worktree = Path(job.data["worktree"])
@@ -72,9 +72,9 @@ def test_AI_が用語集を壊したら作り直せない理由で止まる(repo
     _with_glossary(repo)
     outside = Fake(repo)
 
-    def ask(prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
+    def ask(prompt: str, worktree: Path, step: object, env: Optional[dict] = None) -> Answer:
         (worktree / "glossary.json").write_text("{", encoding="utf-8")
-        return Fake.ask(outside, prompt, worktree, seconds, env)
+        return Fake.ask(outside, prompt, worktree, step, env)
 
     outside.ask = ask  # type: ignore[method-assign]
     job = _drive(repo, outside)

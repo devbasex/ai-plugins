@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "ndf-settings/scoped-settings.schema.json",
   "title": "スコープを持つ設定（.ndf/settings.json）",
-  "description": "複数の設定のスコープに置けるキー。ユーザー・所有PC・コンテナの設定ファイルも、ほかの設定のキーと合わせて同じ入れ子の形で書く。x-ndf の pending が真のキーは、値を使う側をまだこの設定へ移していない（環境変数のほかのスコープに書いても、動きは変わらない）",
+  "description": "複数の設定のスコープに置けるキー。ユーザー・所有PC・コンテナの設定ファイルも、ほかの設定のキーと合わせて同じ入れ子の形で書く",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -22,7 +22,6 @@
         "unit": "秒",
         "default_from": "workflow/run#steps.{parent}.seconds",
         "since": "12.4.0",
-        "pending": true,
         "description_en": "Time limit of the step"
       }
     },
@@ -47,7 +46,6 @@
               "local"
             ],
             "since": "12.4.0",
-            "pending": true,
             "description_en": "Model used in the step"
           }
         },
@@ -70,7 +68,6 @@
               "local"
             ],
             "since": "12.4.0",
-            "pending": true,
             "description_en": "Reasoning effort used in the step"
           }
         }
@@ -248,7 +245,6 @@
             "unit": "回",
             "default_from": "workflow/run#repairs",
             "since": "12.4.0",
-            "pending": true,
             "description_en": "Maximum number of AI repair attempts"
           }
         },
@@ -268,7 +264,6 @@
             "unit": "回",
             "default_from": "workflow/run#conflicts",
             "since": "12.4.0",
-            "pending": true,
             "description_en": "Maximum number of AI merge-conflict resolutions"
           }
         },
@@ -339,7 +334,6 @@
             "env": "SLACK_CHANNEL_ID",
             "applies": "now",
             "since": "12.4.0",
-            "pending": true,
             "description_en": "Slack channel that receives notifications"
           }
         },
@@ -357,7 +351,6 @@
             "env": "SLACK_USER_MENTION",
             "applies": "now",
             "since": "12.4.0",
-            "pending": true,
             "description_en": "Slack mention added to notifications"
           }
         }
@@ -381,6 +374,14 @@
     {
       "by": "ndf queue",
       "when": "同時に流す数・判断の間隔・リポジトリの優先と流してよい範囲（queue.*）を読むとき"
+    },
+    {
+      "by": "ndf run",
+      "when": "直す回数の上限（run.repairs・run.conflicts）を起動のときに、工程の時間の上限・モデル・考える深さ（run.steps.*）を工程ごとに読むとき"
+    },
+    {
+      "by": "hook の知らせ・ndf ask・ndf queue",
+      "when": "Slack の宛て先とメンション（notify.*）を読むとき"
     }
   ],
   "examples": [

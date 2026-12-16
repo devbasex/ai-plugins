@@ -55,10 +55,10 @@ def test_流し直している途中で別の_ndf_run_が片付けても_作業�
     kept = []
 
     class Swept(Fake):
-        def ask(self, prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
+        def ask(self, prompt: str, worktree: Path, step: object, env: Optional[dict] = None) -> Answer:
             assert run_cli._sweep(merged) == []
             kept.append(worktree.exists() and "run/7" in git(merged, "branch", "--list", "run/7"))
-            return super().ask(prompt, worktree, seconds, env)
+            return super().ask(prompt, worktree, step, env)
 
     job = flow.Job.open(7, merged / ".ndf/run", merged, Swept(merged))
     job.data["mode_reason"] = "テスト"

@@ -6,7 +6,6 @@ import io
 import json
 import os
 import sys
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -72,12 +71,6 @@ def _records() -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
 
 
-def _open_hosts(monkeypatch: pytest.MonkeyPatch, *keys: str) -> None:
-    """キーを使う側を移した後の姿（`pending` を外す）にする。今はユーザー・所有PC・コンテナに置けるキーが、どれも `pending` のため。"""
-    opened = {k: replace(d, rules=replace(d.rules, pending=False)) if k in keys else d for k, d in core.definitions().items()}
-    monkeypatch.setattr(core, "definitions", lambda: opened)
-
-
 def test_set_writes_one_key_keeps_the_rest_and_returns_the_next_value(place: Place, capsys):
     path = place.put("backlog.json", {"capacity": 20})
     got = _run(capsys, "set", "backlog.quality.min", "3", "--scope", "repo", "--root", str(place.root), "--by", "alice")
@@ -117,7 +110,6 @@ def test_unset_removes_the_value_and_a_second_unset_writes_nothing(place: Place,
         (("set", "worktree.deps.run", '["make"]', "--scope", "repo"), "refused"),  # コマンドのキー
         (("set", "project.test", '{"suites": []}', "--scope", "repo"), "refused"),  # コマンドのキー
         (("set", "project.branch_strategy", "{}", "--scope", "repo"), "refused"),  # 専用のコマンドで書くキー
-        (("set", "run.repairs", "1", "--scope", "repo"), "refused"),  # 使う側がまだ読まない
         (("set", "project.phase", "initial", "--scope", "repo"), "refused"),  # 守りのキーをメインディレクトリで
         (("set", "backlog.quality.label", "ghp_" + "a" * 36, "--scope", "repo"), "refused"),  # 秘密の形
         (("unset", "worktree.deps.run", "--scope", "repo"), "refused"),  # コマンドのキーは消すのも断る
@@ -185,7 +177,6 @@ def test_the_personal_setting_goes_to_the_untracked_local_file(place: Place, cap
 def test_the_pc_scope_is_written_outside_a_container_and_the_container_scope_inside(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
 ):
-    _open_hosts(monkeypatch, "queue.concurrency")
     outside = Place(tmp_path / "a", monkeypatch, inside=False)
     got = _run(capsys, "set", "queue.concurrency", "3", "--scope", "pc", "--root", str(outside.root))
     assert got["items"][1]["scope"] == "pc" and outside.read(outside.host / "pc.json") == {"version": 1, "queue": {"concurrency": 3}}

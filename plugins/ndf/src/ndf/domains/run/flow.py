@@ -3,6 +3,7 @@
 始めにモードを決める工程（`mode`）でモードを記録の `mode` に残し、その名前の定義を読む。決めたモードは再実行でも決め直さない。
 途中の切り替えの工程（`switch`）が記録の `switch` に先のモードと工程を残したら、その定義へ移って続ける（`_switch`。#5739）。
 工程の並び・直す工程・回数（直す失敗と衝突で別々）はデータ（`contracts/workflow/run/<名前>.json`）が持ち、ここは読んで進めるだけにする。
+設定に書いた直す回数の上限と、工程ごとの時間の上限・モデル・考える深さは、定義へ重ねて使う（`step_settings`。#6247）。
 流れは耐久ワークフロー、工程（直す工程も）は耐久ステップで、記録は DBOS に残す（`record`。#5858）。
 次に行う工程は記録の `step` に残すので、もう一度実行すると、落ちた実行は済んだ工程を飛ばし、止まった実行は止まった工程から進む。
 AI を起動したアカウントは工程と一緒に記録の `accounts` へ足す（#5857）。
@@ -46,7 +47,7 @@ from ndf.adapters.git_parse import is_passing
 from ndf.adapters.github_limits import GitHubError
 from ndf.contracts import limits
 from ndf.core import durable_calls, durable_locks
-from ndf.domains.run import children, halt, leftover, lock, on_github, pulse, record, skill_files, stops, upgrade
+from ndf.domains.run import children, halt, leftover, lock, on_github, pulse, record, skill_files, step_settings, stops, upgrade
 from ndf.domains.run.outside import Conflict, Failed, Outside
 
 # 止まった結果の文で承認の打ち方を示すときに添える。会話の AI がうっかり承認を書かないため（#5851）
@@ -581,13 +582,15 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
     job.save(status=RUNNING, reason=None, relaunch=None, **_resume_fields(job), step=job.data.get("step") or workflow["steps"][0]["id"])
     used = {"repair": 0, "conflict": 0}  # 直した回数と、衝突を解いた回数
     watch = durable_calls.patched(PATCH)  # 確かめを入れる前の形で記録した実行の回復では偽
+    launched = step_settings.opened(job.main)  # 直す回数の上限は起動のときの設定で決める（#6247）
+    workflow = step_settings.with_counts(workflow, launched)
     _restore_tree(job, workflow, actions)
     while True:
         _check_halt(job)
         keep_lock(job)
         _check_version(job, watch)
         steps = {s["id"]: s for s in workflow["steps"]}
-        step = steps[job.data["step"]]
+        step = step_settings.with_step(job.data["step"], steps[job.data["step"]], step_settings.opened(job.main))
         job.say(step["label"])
         try:
             _step_retrying(job, step["id"], lambda: actions[step["run"]](job, step, None))
@@ -605,7 +608,7 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
         following = _next_workflow(job, workflow, step["id"])
         if following is None:
             return
-        workflow = following
+        workflow = step_settings.with_counts(following, launched)
 
 
 def _repair(
@@ -623,7 +626,7 @@ def _repair(
         raise Failed(f"{used[kind]} 回直しても通らない: {failed.reason}") from failed
     used[kind] += 1
     job.save(**{f"{kind}s": job.data[f"{kind}s"] + 1})  # 直した回数（repairs）と解いた衝突の回数（conflicts）
-    repair = workflow["repair"][step[kind]]
+    repair = step_settings.with_step(step[kind], workflow["repair"][step[kind]], step_settings.opened(job.main))
     job.say(f"{failed.reason} → {repair['label']}（{used[kind]}/{limit} 回目）")
     log = failed.log
     _step_retrying(job, step[kind], lambda: actions[repair["run"]](job, repair, log))

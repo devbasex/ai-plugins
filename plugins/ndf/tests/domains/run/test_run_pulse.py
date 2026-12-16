@@ -65,10 +65,10 @@ class Watched(Fake):
             if found is not None:
                 self.expires.append((self.clock.at(), datetime.fromisoformat(found.expires)))
 
-    def ask(self, prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
+    def ask(self, prompt: str, worktree: Path, step: object, env: Optional[dict] = None) -> Answer:
         if self.slow == "build":
             self._pass("ai")
-        return super().ask(prompt, worktree, seconds, env)
+        return super().ask(prompt, worktree, step, env)
 
     def merge(self, pr: int, head: str, checks: object, seconds: float, interval: float, method: Optional[str] = None) -> None:
         if self.slow == "merge":

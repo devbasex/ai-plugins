@@ -47,7 +47,7 @@ class Fake(Outside):
         self.settled = False  # 本文の着手の条件が揃った後か（条件待ちのラベルが外れた）
         self.updated: list[tuple[int, str, str]] = []  # 出した PR へ書き直した題と本文（#6236）
 
-    def ask(self, prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
+    def ask(self, prompt: str, worktree: Path, step: object, env: Optional[dict] = None) -> Answer:
         self.calls.append("ask")
         self.envs.append(env)
         self.prompts.append(prompt)
@@ -69,7 +69,7 @@ class Fake(Outside):
         self.prompts.append(prompt)
         return Mode("light" if "文言" in self.issue_text["title"] else "standard", ["a.txt"], "選んだ理由", 0.25)
 
-    def decide(self, prompt: str, cwd: Path, seconds: float, schema: str) -> tuple[dict, float, Optional[str]]:
+    def decide(self, prompt: str, cwd: Path, step: object, schema: str) -> tuple[dict, float, Optional[str]]:
         """切り替えの工程の AI の代わり。`switches` の向きを順に選ぶ。"""
         self.decided.append(prompt)
         return {"toward": self.switches.pop(0) if self.switches else "stay", "reason": "切り替えを決めた理由"}, 0.0, None
@@ -117,9 +117,9 @@ class TestsFirst(Fake):
 
     __test__ = False
 
-    def ask(self, prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
+    def ask(self, prompt: str, worktree: Path, step: object, env: Optional[dict] = None) -> Answer:
         before = (worktree / "a.txt").read_text()
-        answer = super().ask(prompt, worktree, seconds, env)
+        answer = super().ask(prompt, worktree, step, env)
         if "受け入れ条件を写したテストだけ" in prompt:
             (worktree / "a.txt").write_text(before)
             (worktree / "test_a.txt").write_text("テスト\n")
@@ -362,10 +362,10 @@ def test_文書の一式があれば_実物から書く設計に変えたファ�
     _strict(outside)
     written = outside.ask
 
-    def ask(prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
+    def ask(prompt: str, worktree: Path, step: object, env: Optional[dict] = None) -> Answer:
         if "設計と仕様の変化の説明" in prompt:
             (worktree / "docs/app/detail/a.md").write_text("# a\n決めたこと\n")
-        return written(prompt, worktree, seconds, env)
+        return written(prompt, worktree, step, env)
 
     outside.ask = ask  # type: ignore[method-assign]
     data = run_with_mode(repo, outside)
@@ -596,13 +596,13 @@ def test_変えたファイルから書き直す章を決めて_AI_に渡す(rep
     git(repo, "push")
     outside, bodies = Fake(repo), []
 
-    def ask(prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
+    def ask(prompt: str, worktree: Path, step: object, env: Optional[dict] = None) -> Answer:
         (worktree / "src/deep").mkdir(parents=True, exist_ok=True)
         (worktree / "src/deep/x.py").write_text("1\n")
         (worktree / "src/both.py").write_text("1\n")
         if outside.prompts:
             (worktree / "docs/app/detail/one.md").write_text("直した\n")
-        return Fake.ask(outside, prompt, worktree, seconds)
+        return Fake.ask(outside, prompt, worktree, step)
 
     def create_pr(branch: str, base: str, title: str, body: str) -> int:
         bodies.append(body)
@@ -629,13 +629,13 @@ def test_文書を_2000_件以上変えても_PR_を作れ_Docs_の行はディ�
     outside, bodies = Fake(repo), []
     many = 2_327
 
-    def ask(prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
+    def ask(prompt: str, worktree: Path, step: object, env: Optional[dict] = None) -> Answer:
         (worktree / "src").mkdir(exist_ok=True)
         (worktree / "src/x.py").write_text("1\n")
         if outside.prompts:  # 文書の工程
             for i in range(many):
                 (worktree / f"docs/app/detail/page-with-a-long-name-{i:05d}.md").write_text("書いた\n")
-        return Fake.ask(outside, prompt, worktree, seconds)
+        return Fake.ask(outside, prompt, worktree, step)
 
     def create_pr(branch: str, base: str, title: str, body: str) -> int:
         if len(body) > 65_536:
@@ -663,8 +663,8 @@ def test_PR_の本文と題とコミットは_その_Issue_のほかを閉じず
     job = flow.Job.open(7, folder, repo, outside)
     shown: dict[str, str] = {}
 
-    def ask(prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
-        return Fake.ask(outside, prompt, worktree, seconds)._replace(title="題 [ci skip] closes #5778")
+    def ask(prompt: str, worktree: Path, step: object, env: Optional[dict] = None) -> Answer:
+        return Fake.ask(outside, prompt, worktree, step)._replace(title="題 [ci skip] closes #5778")
 
     def create_pr(branch: str, base: str, title: str, body: str) -> int:
         shown.update(title=title, body=body, log=git(Path(job.data["worktree"]), "log", "--format=%B", "origin/main..HEAD"))
@@ -714,12 +714,12 @@ def test_断片の一式なら_先頭の断片の_covers_で章を決め_新し�
     git(repo, "push")
     outside = Fake(repo)
 
-    def ask(prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
+    def ask(prompt: str, worktree: Path, step: object, env: Optional[dict] = None) -> Answer:
         (worktree / "src").mkdir(exist_ok=True)
         (worktree / "src/x.py").write_text("1\n")
         if outside.prompts:
             (worktree / "docs/app/fragments/detail/one/00250-1.md").write_text("足した\n")
-        return Fake.ask(outside, prompt, worktree, seconds)
+        return Fake.ask(outside, prompt, worktree, step)
 
     outside.ask = ask  # type: ignore[method-assign]
     data = drive(repo, outside)
@@ -767,10 +767,10 @@ def test_下書きを_AI_に渡して一式へ写させ_同じ_PR_で消す(repo
     git(repo, "push")
     outside = Fake(repo)
 
-    def ask(prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
+    def ask(prompt: str, worktree: Path, step: object, env: Optional[dict] = None) -> Answer:
         if outside.prompts:  # 文書の工程: 下書きの決まったことを一式へ写す
             (worktree / "docs/app/detail/one.md").write_text("# one\n使用量ログを残す\n")
-        return Fake.ask(outside, prompt, worktree, seconds)
+        return Fake.ask(outside, prompt, worktree, step)
 
     folder = repo / ".ndf/run"
     folder.mkdir(exist_ok=True)

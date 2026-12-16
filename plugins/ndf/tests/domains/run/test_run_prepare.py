@@ -117,11 +117,11 @@ def test_止まった後に作業場所とブランチが消えても_流し直�
             super().__init__(main)
             self.stops = 1
 
-        def ask(self, prompt: str, worktree: Path, seconds: float, env: object = None) -> Answer:
+        def ask(self, prompt: str, worktree: Path, step: object, env: object = None) -> Answer:
             if self.stops:
                 self.stops -= 1
                 raise Failed("#700 のマージの後に始める")
-            return super().ask(prompt, worktree, seconds, env)  # type: ignore[arg-type]
+            return super().ask(prompt, worktree, step, env)  # type: ignore[arg-type]
 
     outside = StopsOnce(repo)
     assert drive(repo, outside)["step"] == "build"
