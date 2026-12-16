@@ -187,7 +187,7 @@ def _repo_items(main: str, entry: Mapping[str, Any], common: list[str]) -> list[
     return items + _release_items(main, entry)
 
 
-def _stopping(main: str, entry: Mapping[str, Any]) -> int:
+def stopping_runs(main: str, entry: Mapping[str, Any]) -> int:
     """まだ動いている `ndf run` の数（中断で止まるのを待つもの）。"""
     records = report.issue_records(places.resolve("ndf-run", Path(main)), entry["running"])
     return sum(1 for d in records if d["issue"] in entry["running"] and report.busy_elsewhere(d))
@@ -243,7 +243,7 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
     common += [ACCOUNT_LIMIT] if usage is not None and usage["state"] == LIMITED else []
     items = [item for main, entry in entries.items() for item in _repo_items(main, entry, common)]
     items += _auth_items(entries, runner)
-    stopping = sum(_stopping(main, entry) for main, entry in entries.items())
+    stopping = sum(stopping_runs(main, entry) for main, entry in entries.items())
     phase = "running" if pause is None else "pausing" if stopping else "paused"
     ranks, allowed = priority.priorities(folder), scope.scopes(folder)
     metrics = {

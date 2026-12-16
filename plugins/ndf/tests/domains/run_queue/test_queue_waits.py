@@ -57,7 +57,7 @@ def test_計画を回した後の_status_は外の口を読まずに題と並び
 def _items(folder: Path, monkeypatch: pytest.MonkeyPatch, usage: Any = None, **over: Any) -> dict[str, Any]:
     state = {**shape.initial(), "usage": usage, "repos": {str(folder): {**shape.new_entry(), **over}}}
     monkeypatch.setattr(status.plan, "last_cycle", lambda _folder: plan.Cycle("queue-cycle-1", "SUCCESS", 1, state))
-    monkeypatch.setattr(status, "_stopping", lambda _main, _entry: 0)
+    monkeypatch.setattr(status, "stopping_runs", lambda _main, _entry: 0)
     got = status.state_result("queue", folder, None)
     assert queue_cli.result.emit(got) == 0  # 結果のスキーマに通る（`tests/conftest.py` の確かめ）
     return got

@@ -41,7 +41,7 @@ from ndf.core import places
 from ndf.domains.backlog import issues_gh
 from ndf.domains.project import measure_ci
 from ndf.domains.queue import (
-    account_state, authors, base_span, judge_materials, ndf_bug, open_list, release_run, run_progress, start_waits, trigger,
+    account_state, authors, base_span, judge_materials, ndf_bug, open_list, pause, release_run, run_progress, start_waits, trigger,
 )  # fmt: skip
 from ndf.domains.queue.own_locks import tend_locks
 from ndf.domains.queue.priority import RANK
@@ -66,7 +66,7 @@ from ndf.domains.queue.shape import (
 )
 from ndf.domains.release import ndf_settings
 from ndf.domains.run import (
-    children, debt, destination, flow, halt, issues, lock, on_github, order, release, report, stop, stops, upgrade,
+    children, debt, destination, flow, issues, lock, on_github, order, release, report, stop, stops, upgrade,
 )  # fmt: skip
 from ndf.domains.run.outside import Failed, Outside
 from ndf.domains.run.start_conditions import LABEL as WAITING_LABEL
@@ -354,14 +354,7 @@ class World:
         return int(hub.rest("GET", f"/repos/{hub.repo}/issues/{int(number)}")["id"])
 
     def hold(self, main: str, numbers: Sequence[int], overdue: bool) -> None:
-        folder = self._run_folder(main)
-        for number in numbers:
-            halt.request_pause(folder, number)
-            if overdue:  # 急ぐとき: 今の工程を捨てて止める。記録は最後に済んだ工程まで残る
-                try:
-                    children.stop_recorded(folder, number)
-                except children.Refused as exc:  # 別のホストの子は止められない。工程の境目で止まる
-                    print(f"#{number} の子を止められない: {exc}", file=sys.stderr, flush=True)
+        pause.hold_runs(self._run_folder(main), numbers, overdue)
 
     def stop(self, main: str, numbers: Sequence[int]) -> None:
         """`ndf run --stop` と同じ口で止める。止まりを確かめられなくても、工程の境目で止まる求めは残る。"""

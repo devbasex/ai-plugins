@@ -22,7 +22,7 @@ TOLD = {
 
 def _asked(folder: Path, world: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:
     plan.turn(folder, world, [MAIN])
-    monkeypatch.setattr(status, "_stopping", lambda main, entry: 0)
+    monkeypatch.setattr(status, "stopping_runs", lambda main, entry: 0)
     capsys.readouterr()
     result.emit(status.state_result("queue", folder, None))  # 出力は fixture `_checked_emit` がコントラクトのスキーマと照らす
     return next(i for i in last_result(capsys.readouterr().out)["items"] if i["kind"] == "release")

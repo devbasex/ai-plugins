@@ -111,6 +111,6 @@ def test_ほかのマシンの子の記録で始めなかった_Issue_は起動�
     (stuck,) = state["repos"][MAIN]["stuck"]
     assert (stuck["issue"], stuck["state"]) == (4, flow.STOPPED) and "daa2909ab3a8" in stuck["reason"]
     monkeypatch.setattr(status.plan, "last_cycle", lambda _folder: plan.Cycle("queue-cycle-1", "SUCCESS", 1, state))
-    monkeypatch.setattr(status, "_stopping", lambda _main, _entry: 0)
+    monkeypatch.setattr(status, "stopping_runs", lambda _main, _entry: 0)
     (item,) = [i for i in status.state_result("queue", tmp_path, None)["items"] if i.get("name") == "#4"]
     assert item["result"] == "stuck" and "daa2909ab3a8" in item["reason"]

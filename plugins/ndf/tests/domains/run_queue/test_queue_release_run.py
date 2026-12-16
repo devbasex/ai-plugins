@@ -47,7 +47,7 @@ class Releasing(Fake):
 
 
 def _items(state: dict[str, Any], monkeypatch: pytest.MonkeyPatch, folder: Path) -> list[dict[str, Any]]:
-    monkeypatch.setattr(status, "_stopping", lambda main, entry: 0)
+    monkeypatch.setattr(status, "stopping_runs", lambda main, entry: 0)
     return [i for i in status.state_result("queue", folder, None)["items"] if i["kind"] == "release"]
 
 

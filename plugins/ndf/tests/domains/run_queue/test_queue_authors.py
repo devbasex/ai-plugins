@@ -177,7 +177,7 @@ class Public(Fake):
 def test_外の人の_Issue_は判断の_AI_が選んでも流さず閉じず_状態に件数が出て_ラベルを付けると流れる(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(status, "_stopping", lambda *_args: 0)
+    monkeypatch.setattr(status, "stopping_runs", lambda *_args: 0)
     hub = Hub([row(1, "writer", "MEMBER"), row(4, "outsider", "NONE")])
     world = Public([answer(queue=[4, 1], close=[{"issue": 4, "why": "done", "evidence": "e"}]), answer(queue=[4])], hub)
     state = plan.turn(tmp_path, world, [MAIN])

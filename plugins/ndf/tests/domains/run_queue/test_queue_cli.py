@@ -18,13 +18,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import psutil
 import pytest
 from ndf import identity, process_start
 from ndf.core import places
 from ndf.core.json_files import write_json
 from ndf.domains.queue import cli as queue_cli
-from ndf.domains.queue import plan, priority, wait
-from ndf.domains.run import detach, lock, record
+from ndf.domains.queue import plan, priority, status, wait
+from ndf.domains.run import children, detach, halt, lock, record
 
 from .test_queue_plan import Fake, answer
 
@@ -322,6 +323,78 @@ def test_中断してプロセスを終わらせた後の_resume_detach_で_休�
         shutil.rmtree(sockets, ignore_errors=True)
 
 
+def _db_holders(db: Path) -> list[int]:
+    """記録の DB（WAL を含む）を開いている、このテストのほかのプロセスの番号。"""
+    names = {str(db), f"{db}-wal", f"{db}-shm"}
+    found = []
+    for proc in psutil.process_iter(["pid"]):
+        try:
+            if proc.pid != os.getpid() and any(f.path in names for f in proc.open_files()):
+                found.append(proc.pid)
+        except psutil.Error:  # 読めない・終わったプロセスは数えない
+            continue
+    return found
+
+
+@pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux が無い")
+def test_stop_は_detach_の計画のプロセスと繰り返しを残さず_記録の_DB_を開くプロセスも無く_次の_detach_で続きから回る(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sockets = tempfile.mkdtemp(prefix="ndfq")  # tmux のソケットのパスの長さの上限に収める
+    monkeypatch.setenv("TMUX_TMPDIR", sockets)
+    monkeypatch.delenv("TMUX", raising=False)
+    exe, log = tmp_path / "paused-ndf", tmp_path / "log"
+    exe.write_text(_PAUSED_NDF.format(python=sys.executable, path=[str(Path(__file__).parents[3]), *sys.path], log=str(log)))
+    exe.chmod(0o755)
+    monkeypatch.setattr(identity, "entrypoint", lambda _root: exe)
+    folder = places.prepare("ndf-queue", repo)
+    names: list[str] = []
+
+    def start() -> None:
+        assert queue_cli.main(["--concurrency", "2", "--detach"]) == 0
+        names.append(_last(capsys)["items"][0]["name"])
+
+    def resting(cycle: str) -> bool:
+        found = plan.last_cycle(folder)
+        return found is not None and found.workflow_id == cycle and found.status in plan.durable.WAITING and bool(found.data)
+
+    try:
+        start()
+        _wait(lambda: resting(f"{plan.PREFIX}2"))
+        row = queue_cli.runner.live_runner(folder)
+        assert _db_holders(folder / record.FILE) == [row["pid"]]  # 回している間は計画を回すプロセスが DB を開いている
+        assert queue_cli.main(["--stop", "--within", "30"]) == 0
+        got = _last(capsys)
+        assert (got["status"], got["metrics"]["runner"], got["metrics"]["loops"]) == ("ok", None, [])
+        assert process_start.still_running(row["pid"], row["pid_start"]) is False  # 終わった（回収前の終わったプロセスを含む）
+        assert not detach.server(os.environ, names[0]).has(names[0])  # 繰り返しも残らない
+        assert _db_holders(folder / record.FILE) == []
+        assert not (folder / queue_cli.runner.RUNNER).exists() and not (folder / queue_cli.pause.PAUSE).exists()
+        (tmp_path / "stopped").touch()  # 中断で 1・2 が止まった
+        start()  # --resume 無しで続きから回る
+        _wait(lambda: len(log.read_text().split()) >= 5)
+        assert log.read_text().split()[:5] == ["judge", "1", "2", "1", "2"]  # 判断し直さずに、止めた 1・2 の続きを流す
+    finally:
+        for name in names:
+            detach.server(os.environ, name).kill(name)
+        shutil.rmtree(sockets, ignore_errors=True)
+
+
+def test_stop_は_within_の秒を過ぎると_止まっていない_ndf_run_の今の工程を捨てて止める(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    places.prepare("ndf-queue", repo)
+    ended = plan.Cycle("queue-cycle-1", "SUCCESS", 1, {"repos": {str(repo): {"running": [7]}}})
+    monkeypatch.setattr(plan, "last_cycle", lambda _folder: ended)
+    stopped: list[int] = []
+    monkeypatch.setattr(children, "stop_recorded", lambda _folder, number: stopped.append(number) or [])
+    monkeypatch.setattr(status, "stopping_runs", lambda _main, entry: 0 if stopped else len(entry["running"]))
+    assert queue_cli.main(["--stop", "--within", "0"]) == 0
+    got = _last(capsys)
+    assert (got["status"], got["metrics"]["forced"], stopped) == ("ok", True, [7])
+    assert halt.reason_of(places.resolve("ndf-run", repo), 7) == halt.PAUSE_REASON  # 再開で続きを起動する止まりとして残る
+
+
 def test_状態に確かめ待ちの_Issue_と残りの条件が出る(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     folder = places.prepare("ndf-queue", repo)
     world = Fake([answer(queue=[1]), answer(close=[{"issue": 1, "why": "done", "evidence": "実装がある"}])], concurrency=1)
@@ -425,13 +498,13 @@ def test_優先と上限は_1_以上で_計画へ加えるときだけ受け取�
 @pytest.mark.parametrize(
     ("argv", "why"),
     [
-        (["--within", "60"], "--within は --pause と一緒に渡す"),
+        (["--within", "60"], "--within は --pause か --stop と一緒に渡す"),
         (["--after", "3"], "--after は --wait と一緒に渡す"),
         (["--priority", "0"], "--priority は 1 以上の整数を渡す"),
         (["--concurrency", "0"], "--concurrency は 1 以上の整数を渡す"),
         *(
             (["--priority", "1", *one], "--concurrency・--priority・--scope はリポジトリを計画へ加えるとき")
-            for one in (["--status"], ["--wait"], ["--ask", "x"], ["--pause"], ["--leave"])
+            for one in (["--status"], ["--wait"], ["--ask", "x"], ["--pause"], ["--stop"], ["--leave"])
         ),
         (["--concurrency", "2", "--status"], "--concurrency・--priority・--scope はリポジトリを計画へ加えるとき"),
         (["--scope", "all", "--status"], "--concurrency・--priority・--scope はリポジトリを計画へ加えるとき"),
