@@ -282,7 +282,7 @@ sys.exit(cli.main(sys.argv[2:]))
 
 
 @pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux が無い")
-def test_中断してプロセスを終わらせた後の_resume_detach_で_休みの間隔を待たずに続きと空いたスロットの_Issue_を流す(
+def test_中断してコンテナを作り直した後の_resume_detach_で_休みの間隔を待たずに続きと空いたスロットの_Issue_を流す(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     sockets = tempfile.mkdtemp(prefix="ndfq")  # tmux のソケットのパスの長さの上限に収める
@@ -313,6 +313,7 @@ def test_中断してプロセスを終わらせた後の_resume_detach_で_休�
         time.sleep(1)
         detach.server(os.environ, names[0]).kill(names[0])
         _wait(lambda: queue_cli.runner.live_runner(folder) is None)
+        _old_container_runner(folder, monkeypatch, "machine-a")  # ホスト名が変わり、マシンの名前と記録の DB は残る（#6140）
         (tmp_path / "stopped").touch()  # 計画が読まないうちに、中断で 1・2 が止まった
         start("--resume", "--concurrency", "3")
         _wait(lambda: len(log.read_text().split()) >= 6)

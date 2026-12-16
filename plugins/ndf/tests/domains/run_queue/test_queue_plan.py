@@ -47,6 +47,7 @@ def answer(**over: Any) -> dict[str, Any]:
         "ask": [],
         "approvals": [],
         "require_approval": [],
+        "wait_human": [],
         "blocked_by": [],
         "remove_blocked_by": [],
         "release": None,
