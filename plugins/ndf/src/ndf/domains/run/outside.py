@@ -188,6 +188,10 @@ class Outside:
         found = hub.open_pulls_of_head(branch, 1)
         return found[0].number if found else hub.create_pull(branch, base, title, body)
 
+    def pull_open(self, pr: int) -> bool:
+        """PR が開いているか（マージ済みか閉じていれば偽。#6291）。"""
+        return self._hub().pull(pr).state == "open"
+
     def update_pr(self, pr: int, title: str, body: str) -> None:
         """出した PR の題と本文を、今の記録から作り直したものへ書き換える（#6236）。"""
         self._hub().edit_pull(pr, title, body)
@@ -232,7 +236,7 @@ class Outside:
         hub = self._hub()
         found = hub.pull(pr)
         if found.merged:
-            return True
+            return self._landed(hub, found, head)
         if found.state != "open":
             raise Failed(f"#{pr} がマージされずに閉じられた")
         pull = self._ready(hub, pr, head, seconds, interval)
@@ -252,7 +256,18 @@ class Outside:
                 raise Failed(f"#{pr} は {head} を push したが、PR はまだ {pull.head_sha} を指している")
             time.sleep(interval)
             pull = hub.pull(pr)
-        return None if pull.merged else pull
+        return None if pull.merged and self._landed(hub, pull, head) else pull
+
+    @staticmethod
+    def _landed(hub: github.GitHub, pull: github.Pull, head: str) -> bool:
+        """マージ済みの PR `pull` が作業ブランチの先頭 `head` を含むか（人が上へ足したコミットごとのマージも含む）。
+
+        含まなければ、`head` は入っていないので済んだと扱わずに `Failed`（前の PR がマージされた後の続きの作業。#6291）。"""
+        if pull.head_sha == head or hub.compare_contains(head, pull.head_sha):
+            return True
+        raise Failed(
+            f"#{pull.number} はマージ済みだが、作業ブランチの先頭 {head[:12]} を含まない（PR の先頭は {pull.head_sha[:12]}）。新しいコミットは入っていない"
+        )
 
     def ci_checks(self, commit: str) -> list[ci.Check]:
         """コミット `commit` の CI のチェックごとの最新の実行。"""

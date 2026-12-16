@@ -51,6 +51,24 @@ def test_a_work_left_asks_for_a_change_counting_only_the_work(relay_child, tmp_p
     assert signals.read_next(relay_child) is None
 
 
+def test_a_work_left_names_its_id_and_type(relay_child, tmp_path):
+    out = ended(tmp_path, [SUBAGENT, WATCH])
+    assert "a1（subagent）" in out["reason"] and "b1" not in out["reason"]
+
+
+def test_only_the_watch_armed_by_a_publish_left_writes_the_next_section(relay_child, tmp_path):
+    # #6290: artifact の公開で自動で始まる見張りだけが残る（実物の `activity.json` の行に、説明を足したもの）
+    published = {
+        "id": "s6744mx76",
+        "type": "monitor",
+        "status": "running",
+        "description": "live updates for artifact abc (auto-armed on publish)",
+    }
+    assert ended(tmp_path, [published]) is None
+    assert signals.read_next(relay_child)["block"] == "/goal 次のセグメント"
+    assert busy(relay_child) == (0, 1, "stop")
+
+
 def unobserved(cwd, tasks):
     """一覧を観測できなかった Stop（`tasks` が `absent` なら項目が無い）。"""
     payload = stop(cwd, FENCE, session_id="s1", background_tasks=tasks)

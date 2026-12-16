@@ -10,7 +10,7 @@
 - DBOS の実行者はプロセスごとに分け、起動のときに別のプロセスの途中の実行を拾わない（拾うのは同じコマンドを打ったとき）
 - 流し直し（resume・fork）は、プロセスごとのキュー（名前は実行者と同じ）へ入れ、プロセスは自分のキューだけを聞く。
   DBOS の内部のキューはどのプロセスも取り出すため、並行する別の Issue の run が実行を拾い、本体が無く `KeyError` で失敗させていた（#6186）
-- 記録の DB の混雑（`StoreBusy`）だけは、耐久ステップの中でリトライする
+- 工程の中で記録の DB が混んで（`StoreBusy`）イベントを書けなくても、工程をやり直さずに次の書き込みへ回す（AI を二重に呼ばない。#6293）
 - 読むだけの操作は DBOS を起動せず、書き込みの排他も取らない（WAL の読み手は書き手を待たない）
 - 期間を過ぎて実行を消した Issue（`retention`）は、同じ DB の退避の表 `ARCHIVE` に最後の記録を残し、読み出しはそこから読む
 """
@@ -27,6 +27,7 @@ import threading
 import uuid
 from collections.abc import Callable, Iterable
 from contextlib import closing
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, NamedTuple, Optional, Protocol
@@ -61,6 +62,10 @@ _opened: Optional[Path] = None
 # このプロセスが聞く記録の DB のキュー（実行者と同じ名前）。流し直す実行はここへ入れ、ほかのプロセスに拾わせない
 _queue: Optional[str] = None
 _lock = threading.Lock()
+# 工程（`act`）の中か。工程の中の記録の書き込みは混雑で工程を止めない（Issue ごとのスレッドで別々に持つ）
+_acting: ContextVar[bool] = ContextVar("ndf_run_acting", default=False)
+# 今の工程が前に途中で落ちたときの記録（`interrupted`）
+_interrupted: ContextVar[Optional[dict[str, Any]]] = ContextVar("ndf_run_interrupted", default=None)
 
 
 class Last(NamedTuple):
@@ -169,9 +174,41 @@ def read_all(folder: Path) -> dict[int, dict[str, Any]]:
 
 
 def write_event(data: dict[str, Any]) -> None:
-    """耐久ワークフローの中なら、今の記録を実行のイベントへ書く。外（実行を始める前の回答など）では何もしない。"""
-    if durable.current_id() is not None:
+    """耐久ワークフローの中なら、今の記録を実行のイベントへ書く。外（実行を始める前の回答など）では何もしない。
+
+    工程（`act`）の中で記録の DB が混んで書けなければ、工程を止めずに次の書き込みへ回す。イベントは毎回記録の全体を書き、
+    工程の出力（`data`）も記録の全体なので、書けなかった分は後の書き込みと工程の出力が残す。
+    工程をやり直すと、AI をもう一度呼び、費用も二重に数えるためである（#6293）。"""
+    if durable.current_id() is None:
+        return
+    try:
         durable_calls.set_event(EVENT, data)
+    except durable_locks.StoreBusy as exc:
+        if not _acting.get():
+            raise
+        print(f"記録の DB が混んでいて工程の進みを書けない（次の書き込みで書き直す）: {exc}", file=sys.stderr, flush=True)
+
+
+def interrupted() -> Optional[dict[str, Any]]:
+    """今の工程が、前に途中で落ちたときにイベントへ書いていた記録。落ちた工程の流し直しでなければ None。
+
+    回復では、工程は前の工程の出力から始まるので、工程の中の進み（マージした PR など）はここから読む（#6293）。"""
+    return _interrupted.get()
+
+
+def _interrupted_of(folder: Path, name: str) -> Optional[dict[str, Any]]:
+    """流れている実行のイベントの記録が、工程 `name` を始めて終えていない所なら、その記録。
+
+    耐久ワークフローの外（実行の ID が無い）では、書いたイベントも無いので読まない（`write_event` と同じ）。"""
+    workflow_id = durable.current_id()
+    if workflow_id is None:
+        return None
+    with durable.records_reader(database_url(folder)) as client:
+        found = client.get_event(str(workflow_id), EVENT, timeout_seconds=0)
+    if not isinstance(found, dict) or not found["times"]:  # 記録は始めから `times` を持つ（`flow.first_record`）
+        return None
+    last = found["times"][-1]
+    return found if last["step"] == name and last["end"] is None else None
 
 
 def run_turn(job: Job, body: Optional[Body]) -> None:
@@ -209,22 +246,26 @@ def issue_workflow(number: int, data: dict[str, Any]) -> dict[str, Any]:
     return job.data
 
 
-@durable.retrying_step(durable_locks.StoreBusy.kind)
+@durable.step
 def act(job: Job, name: str, call: Callable[[], Any]) -> dict[str, Any]:
     """工程 `name` を行う耐久ステップ。始まりと終わりの時刻・通ったか・行った NDF のバージョンを記録の `times` へ足す。
 
-    出力は工程の後の記録（`data`）・工程の値（`value`）・失敗（`error`）。混雑（`StoreBusy`）だけは外へ出してリトライさせる。"""
-    entry: dict[str, Any] = {"step": name, "start": now(), "end": None, "ok": False, "version": upgrade.OWN_VERSION}
-    job.data["times"].append(entry)
-    job.save()
-    value, error = None, None
+    出力は工程の後の記録（`data`）・工程の値（`value`）・失敗（`error`）。工程の中の記録の書き込みは混雑で止めない（`write_event`）。
+    始める前に、同じ工程が途中で落ちたときの記録を読んでおく（`interrupted`。始めの書き込みで上書きされるため）。"""
+    token, before = _acting.set(True), _interrupted.set(_interrupted_of(job.folder, name))
     try:
-        value = call()
-        entry["ok"] = True
-    except durable_locks.StoreBusy:
-        raise
-    except Exception as exc:  # noqa: BLE001 外部コマンド: 工程の失敗は記録に残し、流れ（flow）が出力から読み戻して扱う
-        error = exc
-    entry["end"] = now()
-    job.save()
-    return {"data": job.data, "value": value, "error": error}
+        entry: dict[str, Any] = {"step": name, "start": now(), "end": None, "ok": False, "version": upgrade.OWN_VERSION}
+        job.data["times"].append(entry)
+        job.save()
+        value, error = None, None
+        try:
+            value = call()
+            entry["ok"] = True
+        except Exception as exc:  # noqa: BLE001 外部コマンド: 工程の失敗は記録に残し、流れ（flow）が出力から読み戻して扱う
+            error = exc
+        entry["end"] = now()
+        job.save()
+        return {"data": job.data, "value": value, "error": error}
+    finally:
+        _acting.reset(token)
+        _interrupted.reset(before)

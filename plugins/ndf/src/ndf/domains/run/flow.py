@@ -47,7 +47,7 @@ from ndf.adapters.git import Git, GitError
 from ndf.adapters.git_parse import is_passing
 from ndf.adapters.github_limits import GitHubError
 from ndf.contracts import limits
-from ndf.core import durable_calls, durable_locks
+from ndf.core import durable_calls
 from ndf.domains.run import children, halt, leftover, lock, on_github, pulse, record, skill_files, step_settings, stops, upgrade
 from ndf.domains.run.outside import Conflict, Failed, Outside
 
@@ -353,8 +353,6 @@ def _step(job: Job, name: str, call: Callable[[], Any]) -> Any:
                 guessed = {"usd_estimated": round(job.data["usd_estimated"] + failed.estimated, 4)} if failed.estimated else {}
                 job.charge(failed.usd, failed.account, **guessed)
             raise
-        except durable_locks.StoreBusy:  # 混雑は耐久ステップがリトライする
-            raise
         except Exception as exc:  # どの失敗でも、記録に残せる形にして流れへ返す
             raise Failed(f"{type(exc).__name__}: {exc}", note=stops.fault_note(exc), transient=_is_transient(exc)) from exc
 
@@ -368,11 +366,11 @@ def _step(job: Job, name: str, call: Callable[[], Any]) -> Any:
 def _record_progress(job: Job) -> None:
     """工程の中で動きがあった。記録の最後に変わった時刻を進め、ロックを延ばす（#6211）。
 
-    記録の DB の混雑・ロックの書き込みの失敗では工程を止めず、次の動きで書き直す。"""
+    記録の DB の混雑（`record.write_event`）・ロックの書き込みの失敗では工程を止めず、次の動きで書き直す。"""
     try:
         job.save()
         keep_lock(job)
-    except (durable_locks.StoreBusy, GitError) as exc:
+    except GitError as exc:
         job.say(f"工程の進みを記録できない（次の動きで書き直す）: {exc}")
 
 

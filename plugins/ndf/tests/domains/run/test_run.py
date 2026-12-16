@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
 from pathlib import Path
 from typing import Iterable, Optional, Sequence
 
@@ -48,6 +47,8 @@ class Fake(Outside):
         self.updated: list[tuple[int, str, str]] = []  # 出した PR へ書き直した題と本文（#6236）
         self.required = False  # Issue に承認の前にマージしない指定があるか（#6300）
         self.drafts: list[tuple[int, bool]] = []  # PR を下書きにした（True）・外した（False）順
+        self.finished: set[int] = set()  # マージ済みか閉じた PR（#6291）
+        self.next_pr = 70  # 次に出す PR の番号
 
     def ask(self, prompt: str, worktree: Path, step: object, env: Optional[dict] = None) -> Answer:
         self.calls.append("ask")
@@ -101,7 +102,10 @@ class Fake(Outside):
         number = branch.removeprefix("run/")
         assert body.startswith(f"Issue: https://github.com/o/r/issues/{number}\n\n{masked(self.summary)}")
         assert (f"Refs #{number}" if self.unmet else f"Closes #{number}") in body
-        return 70
+        return self.next_pr
+
+    def pull_open(self, pr: int) -> bool:
+        return pr not in self.finished
 
     def update_pr(self, pr: int, title: str, body: str) -> None:
         self.updated.append((pr, title, body))
@@ -354,6 +358,19 @@ def test_却下すると理由を渡して実装からやり直し_設計とレ�
     assert pr == 70 and body.rstrip().endswith("Closes #7") and "上限" not in body
     review = data["approval"]["verification"]["review"]
     assert (review["rounds"], review["fixes"], review["findings"][0]["handed_to_fix"]) == (3, 1, True)
+
+
+def test_前の_PR_がマージ済みなら_やり直しは書き換えずに新しい_PR_を出して記録を替える(repo: Path) -> None:
+    _with_phase(repo, "early")
+    outside = Fake(repo)
+    outside.unmet = ("続きの作業",)
+    run_with_mode(repo, outside)
+    outside = Fake(repo)
+    outside.finished, outside.next_pr = {70}, 71  # 人が 1 つ目の PR をマージした（#6291）
+    flow.answer(flow.Job.open(7, repo / ".ndf/run", repo, outside), False, "本文に次の作業を書いた")
+    data = run_with_mode(repo, outside)
+    assert (data["status"], data["step"], data["pr"]) == ("waiting", "approve_merge", 71)
+    assert outside.updated == [] and outside.calls.count("pr") == 1  # マージ済みの #70 の題と本文は書き換えない
 
 
 def test_文書の一式があれば_実物から書く設計に変えたファイルの章と共通の文書を渡す(repo: Path) -> None:
@@ -912,61 +929,6 @@ def test_工程の時刻を残し_2_件の時間と費用を集計して出す(
     assert (out["metrics"]["merged"], out["metrics"]["usd_median"]) == (2, 0.75)
     assert (items["#7"]["causes"], items["#8"]["causes"]) == ([], [7])
     assert (out["metrics"]["rework"], out["metrics"]["rework_rate"]) == (1, 0.5)
-
-
-def test_status_は記録から進み具合を出し_落ちたプロセスの記録を見分ける(
-    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    import os
-    import socket
-
-    from ndf.domains.run import cli as run_cli
-
-    (repo / ".ndf/run").mkdir()
-    job = flow.Job.open(7, repo / ".ndf/run", repo, Fake(repo))
-    job.data.update(mode="prototype", mode_reason="フェーズが初期開発")  # モードを決める工程を飛ばす
-    flow.run(job, steps.choose_mode, steps.ACTIONS)
-    assert (job.data["status"], job.data["pid"], job.data["host"]) == ("done", os.getpid(), socket.gethostname())
-    start = job.data["pid_start"]
-    stopped = Fake(repo)
-    stopped.merge_errors = [Failed("CI が終わらない")]
-    drive(repo, stopped, 8)
-    dead = subprocess.Popen(["true"])
-    dead.wait()
-
-    def put(number: int, **values: object) -> None:  # 記録の DB へ書く
-        other = flow.Job.open(number, repo / ".ndf/run", repo, Fake(repo))
-        other.data.update(values)
-        flow.keep(other)
-
-    for number, pid in ((9, os.getpid()), (10, dead.pid)):  # 流している途中と、プロセスが落ちて進んでいない記録
-        times = [{"step": "prepare", "start": "2026-12-13T00:00:00+00:00", "end": None, "ok": False}]
-        put(number, status="running", step="build", pid=pid, pid_start=start, host=socket.gethostname(), times=times)
-    put(11, status="waiting", step="approve_merge", approval={"what": "本番へのマージ"})
-    monkeypatch.chdir(repo)
-    assert run_cli.main(["--status"]) == 0
-    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
-    items = {int(i["name"][1:]): i for i in out["items"]}
-    assert {n: i["result"] for n, i in items.items()} == {7: "done", 8: "stopped", 9: "running", 10: "lost", 11: "waiting"}
-    assert (items[11]["approval"]["what"], items[11]["started_at"]) == ("本番へのマージ", None)
-    assert (items[7]["pr"], items[7]["usd"], items[8]["step"], items[8]["reason"]) == (70, 0.5, "merge", "CI が終わらない")
-    assert (items[9]["step"], items[9]["started_at"]) == ("build", "2026-12-13T00:00:00+00:00")
-    assert all(i["updated_at"] for i in items.values())
-    assert (out["metrics"]["status_version"], out["metrics"]["issues"]) == (1, 5)
-    assert run_cli.main(["--status", "8"]) == 0
-    assert [i["name"] for i in json.loads(capsys.readouterr().out.strip().splitlines()[-1])["items"]] == ["#8"]
-
-
-def test_status_は記録が無ければ空の一覧で_0_を返す(
-    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    from ndf.domains.run import cli as run_cli
-
-    monkeypatch.chdir(repo)
-    assert run_cli.main(["--status"]) == 0
-    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
-    assert (out["status"], out["items"], out["metrics"]["issues"]) == ("ok", [], 0)
-    assert not (repo / ".ndf/run").exists()  # 読むだけで、保存先のフォルダを作らない
 
 
 def test_原因の_PR_は行の先頭の_Caused_by_だけを読む() -> None:

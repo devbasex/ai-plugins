@@ -3,7 +3,7 @@
 中継の下で最後の応答が次のセグメントのブロック（囲みの名前は表の `params.fence`）を持てば、次のセグメントのマーカー
 （`next.json`）を書く。`/goal` の続き（`stop_hook_active` が真）でも同じに書く。作業が残る間はマーカーを書かずに
 変更要求、終わるのを待たせる（変更要求はセッションの数え手が利用者の入力ごとに数える）。監視だけが残るならマーカーを書く
-（次のセグメントを始めるラッパーが、子とともに監視を止める。作業と監視の分け方は `relay_busy.task_kind`）。
+（次のセグメントを始めるラッパーが、子とともに監視を止める。作業と監視の分け方は `relay_busy.row_kind`）。
 一覧を観測できなかった Stop では、起動ごとの記録に作業が残る間、同じくマーカーを書かずに変更要求する（記録が無ければ書く）。
 
 中継の下では、どの戻りより前に活動（バックグラウンドの作業の一覧とセッション）を `activity.json` へ書く（#4036）。入力の
@@ -34,7 +34,7 @@ def check(ctx, svc) -> Verdict | None:
     block = blocks.last_block(ctx.last_reply, svc.params["fence"]) if ctx.last_reply else None
     if block is None:
         return passing(**notes)
-    return _mark(ctx, directory, block, counted if counted is not None else _remaining(ctx, directory, tasks), notes)
+    return _mark(ctx, directory, block, counted if counted is not None else _remaining(ctx, directory, tasks), tasks, notes)
 
 
 def _write_stop(ctx, directory: Path, tasks) -> tuple[tuple[int, int] | None, dict]:
@@ -48,18 +48,26 @@ def _write_stop(ctx, directory: Path, tasks) -> tuple[tuple[int, int] | None, di
     return (work, monitors), {"relay_busy": relay_busy.record_count(ctx.env, ctx.session_id, work, "stop", monitors)}
 
 
-def _mark(ctx, directory: Path, block: str, counted: tuple[int, int], notes: dict) -> Verdict:
-    """次のセグメントのマーカーを書く。作業が残る間は書かずに変更要求する。"""
+def _mark(ctx, directory: Path, block: str, counted: tuple[int, int], tasks, notes: dict) -> Verdict:
+    """次のセグメントのマーカーを書く。作業が残る間は書かずに変更要求し、残る作業の ID と種類を添える（#6290）。"""
     work, monitors = counted
     if work:
         return pushback(
-            f"バックグラウンドの作業が {work} 件残っているため、次のセグメントへ切り替えない（ほかに監視 {monitors} 件。監視は残っていてもよい）。"
-            "作業が終わるのを待ってから、次のセグメントのブロックをもう一度書いて応答を終える",
+            f"バックグラウンドの作業が {work} 件残っているため、次のセグメントへ切り替えない（{_which(tasks)}。"
+            f"ほかに監視 {monitors} 件。監視は残っていてもよい）。"
+            "作業が終わるのを待つか、必要の無い作業を止めてから、次のセグメントのブロックをもう一度書いて応答を終える",
             notes,
         )
     wait = float(tables.policy_value("hook.counter-lock", "seconds"))
     written = signals.write_next(directory, ctx.session_id, block, ctx.stop_hook_active, wait, signals.relay_launch(ctx.env))
     return passing(relay_next=written, goal_active=ctx.stop_hook_active, **notes)
+
+
+def _which(tasks) -> str:
+    """変更要求に添える、残る作業の「ID（種類）」の並び。一覧を観測できなかった Stop では分からないと書く。"""
+    if not isinstance(tasks, list):
+        return "この応答では作業の一覧を観測できず、ID と種類は分からない"
+    return "残っている作業: " + "、".join(relay_busy.work_labels(tasks, relay_busy.table_params()))
 
 
 def _remaining(ctx, directory: Path, tasks) -> tuple[int, int]:

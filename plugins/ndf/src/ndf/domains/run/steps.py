@@ -29,6 +29,7 @@ from ndf.domains.run import (
     order,
     pr_text,
     prior,
+    record,
     refactoring,
     regenerate,
     reviews,
@@ -213,9 +214,12 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     shown = [Part(mode), Part(reviews.review_note(data)), Part(note)]
     body = pr_text.within_limit([Part(_issue_line(job), keep=True), *told, *shown, Part(f"{_close_line(job)}\n", keep=True)])
     title, body = _harmless(job, data["title"]), _harmless(job, body)
-    if "pr" in data:  # 却下の後の作り直しと満たせなかった条件を、出した PR にも映す（`Closes` のまま閉じさせない。#6236）
-        job.outside.update_pr(data["pr"], title, body)
-        return
+    if "pr" in data:
+        # 却下の後の作り直しと満たせなかった条件を、出した PR にも映す（`Closes` のまま閉じさせない。#6236）
+        if job.outside.pull_open(data["pr"]):
+            job.outside.update_pr(data["pr"], title, body)
+            return
+        job.say(f"PR #{data['pr']} はマージ済みか閉じているので書き換えず、新しい PR を出す")  # 続きの作業を別の PR にする（#6291）
     job.save(pr=job.outside.create_pr(data["branch"], data["base"], title, body))
     if job.outside.approval_required(job.number):  # 承認の前にマージしない指定の Issue は下書きで出す。外すのは承認の工程（#6300）
         job.outside.set_draft(data["pr"], True)
@@ -249,11 +253,15 @@ def _close_line(job: Job) -> str:
 def verify(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """ブランチ戦略の設定の検証ブランチ（`branches.verify`）ごとに、作業ブランチのコミットを cherry-pick した PR を出してマージし、デプロイを待つ。
 
-    進みは記録の `verify`（検証ブランチ → `pr`・`merged`・`deploy`）に残し、もう一度実行すると終わった所を飛ばす。設定が無ければ何もしない。"""
+    進みは記録の `verify`（検証ブランチ → `pr`・`merged`・`deploy`）に残し、もう一度実行すると終わった所を飛ばす。設定が無ければ何もしない。
+    工程の途中で落ちた実行の回復では、落ちる前に書いた進みから続ける（マージ済みの PR を作り直さない。#6293）。"""
     strategy = destination.base_strategy(job)
     if strategy is None or not strategy.verify_branches:
         job.skip()
         return
+    before = record.interrupted()
+    if before is not None and "verify" in before:
+        job.data["verify"] = before["verify"]
     done: dict[str, dict[str, Any]] = job.data.setdefault("verify", {})
     for target in strategy.verify_branches:
         name = target["branch"]

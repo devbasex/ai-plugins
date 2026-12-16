@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from typing import Optional
 
 import pytest
 from ndf.domains.run import children, flow, outcome, record
@@ -64,3 +65,30 @@ def test_記録の_DB_が混んでいても_report_と_status_と状態の読み
     assert [(i["name"], i["result"], i["pr"]) for i in progress["items"]] == [("#7", "done", 70)]
     assert (state["result"], state["pr"]) == ("done", 70)
     assert record._opened is None  # 読むだけでは DBOS を起動しない
+
+
+def test_AI_を呼んだ後に記録の_DB_が混んでも_AI_を呼び直さず費用も_1_回分だけ数える(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from ndf.core import durable_locks
+    from ndf.domains.run.outside import Answer
+
+    real = record.durable_calls.set_event
+    left = {"busy": 0}
+
+    def crowded(key: str, value: object) -> None:
+        if left["busy"] > 0:  # busy_timeout を超えて書けなかった
+            left["busy"] -= 1
+            raise durable_locks.StoreBusy("記録の DB が混んでいて書けなかった: OperationalError")
+        real(key, value)
+
+    class Crowded(Fake):
+        def ask(self, prompt: str, worktree: Path, step: object, env: Optional[dict] = None) -> Answer:
+            answer = super().ask(prompt, worktree, step, env)
+            left["busy"] = 3  # 費用を足す書き込みと、その後の工程の書き込みが混雑で落ちる
+            return answer
+
+    monkeypatch.setattr(record.durable_calls, "set_event", crowded)
+    outside = Crowded(repo)
+    data = drive(repo, outside)
+    assert (data["status"], outside.calls) == ("done", ["ask", "check", "pr", "merge", "close"])  # AI は 1 回だけ
+    assert data["usd"] == 0.5  # 1 回分の費用
+    assert record.read(repo / ".ndf/run", 7)["usd"] == 0.5
