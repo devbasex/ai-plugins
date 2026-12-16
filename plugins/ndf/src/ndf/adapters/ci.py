@@ -166,11 +166,6 @@ def _fulfils(check_name: str, key: str) -> bool:
     return _short_name(check_name) == key if _SHARD.search(key) else bare_name(check_name) == key
 
 
-def fulfils(check_name: str, required: str) -> bool:
-    """チェックが必須のチェック `required` に当たるか（`read` と同じ検証。発行元の検証もこれで揃える。#3506）。"""
-    return _fulfils(check_name, required_key(required))
-
-
 def is_test_check(name: str, tests: Iterable[str]) -> bool:
     """チェックがテストのチェックか。名前の一致か、分割ジョブ（`pytest (1/2)`）の一致で数える（#3153）。"""
     return bare_name(name) in bare_names(tests)
@@ -617,11 +612,6 @@ class WatchResult:
         """停止理由の種類。ランナーの割り当ての待ちだけで上限を超えた `ci_pending` は `infra_wait`。"""
         kind = classifier.cause(self.reading)
         return "infra_wait" if kind == "ci_pending" and self.runner_exhausted else kind
-
-
-def check_wait_interval() -> float:
-    """方針 `test-triage.check-wait` の最初の間隔の秒（`poll` を使わずに 1 回だけ待つ呼び手が使う）。"""
-    return float(limits.policy("test-triage.check-wait").interval)
 
 
 def poll(
