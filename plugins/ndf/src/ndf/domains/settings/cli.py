@@ -1,4 +1,9 @@
-"""サブコマンド `ndf settings`: 利用者の設定（`.ndf/`）を改名表に従って書き換える（キーの改名 #3613・項目の削除 #4882）。
+"""サブコマンド `ndf settings`: 設定の定義と今効いている値を返し（`schema`・`list`・`get`。`scopes` が受け持つ。#6247）、
+利用者の設定（`.ndf/`）を改名表に従って書き換える（キーの改名 #3613・項目の削除 #4882）。
+
+    ndf settings schema                                            キーの定義の一覧
+    ndf settings list [--scope <スコープ>] [--root <リポジトリ>]    効いている値・決めたスコープ・使わなかった値
+    ndf settings get <キー> [--root <リポジトリ>]                   1 つのキーの同じもの
 
     ndf settings migrate --root <リポジトリ>                       差分と差分のハッシュを示す（書かない）
     ndf settings migrate --root <リポジトリ> --apply <差分のハッシュ>  示した差分を承認した後に書く
@@ -23,8 +28,9 @@ from typing import Any
 
 from ndf import cli, contracts
 from ndf.contracts import result
+from ndf.core import settings as core
 from ndf.domains.records import jsonfile
-from ndf.domains.settings import renames
+from ndf.domains.settings import renames, scopes
 from ndf.values import SHA256_HEX
 
 TOOL = cli.tool_of(__name__)
@@ -143,17 +149,31 @@ def apply(root: Path, digest: str) -> dict[str, Any]:
 
 
 def _parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog=f"ndf {TOOL}", description="利用者の設定の旧いキーを書き換える（改名と削除）")
+    p = argparse.ArgumentParser(prog=f"ndf {TOOL}", description="設定の定義と今効いている値を返し、旧いキーを書き換える（改名と削除）")
     sub = p.add_subparsers(dest="cmd", required=True)
     m = sub.add_parser("migrate", help="改名表に従い、旧いキーを持つ設定の差分を示す（--apply で承認した差分を書く）")
     m.add_argument("--root", required=True, help="リポジトリの根")
     m.add_argument("--apply", help="承認した差分のハッシュ（migrate が示した 64 桁の 16 進）")
+    sub.add_parser("schema", help="この NDF が知る全部のキーの定義（型・既定・説明・置けるスコープ・重ね方・効く時点）を返す")
+    here = "リポジトリの根。省けば今の場所。リポジトリの外なら、リポジトリと個人設定の無い結果を返す"
+    ls = sub.add_parser("list", help="今効いている値と、決めたスコープ・使わなかった値を返す")
+    ls.add_argument("--scope", choices=core.SCOPES, help="このスコープに書いてある値だけを返す")
+    ls.add_argument("--root", default=".", help=here)
+    g = sub.add_parser("get", help="1 つのキーの値と、決めたスコープ・使わなかった値を返す")
+    g.add_argument("key", help="キーの名前（例: worktree.disk.free_floor_gib）")
+    g.add_argument("--root", default=".", help=here)
     return p
 
 
 def main(argv: list[str]) -> int:
     args = _parser().parse_args(argv)
+    if args.cmd == "schema":
+        return result.emit(scopes.schema())
     root = Path(args.root)
+    if args.cmd == "list":
+        return result.emit(scopes.value_list(root, args.scope))
+    if args.cmd == "get":
+        return result.emit(scopes.got(root, args.key))
     if args.apply is None:
         return result.emit(plan(root))
     if not SHA256_HEX.fullmatch(args.apply):

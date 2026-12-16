@@ -17,38 +17,397 @@
       "description": "ndf settings の計測値",
       "additionalProperties": false,
       "properties": {
-        "files": {"type": "integer", "description": "差分のある設定ファイルの数（--apply のときは書いたファイルの数）"},
-        "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "差分のハッシュ（差分を示したときだけ）。承認した後に --apply へ渡す"}
+        "files": {
+          "type": "integer",
+          "description": "差分のある設定ファイルの数（--apply のときは書いたファイルの数）"
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "差分のハッシュ（差分を示したときだけ）。承認した後に --apply へ渡す"
+        },
+        "format": {
+          "type": "integer",
+          "description": "schema・list・get の入出力の形のバージョン。項目を足すだけなら上げない"
+        },
+        "ndf_version": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "NDF のバージョン"
+        },
+        "revisions": {
+          "type": "object",
+          "description": "読んだ設定ファイルの中身のハッシュ（スコープ → ファイル → SHA-256）",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "copied": {
+          "type": "object",
+          "description": "ユーザーと所有PC のコピーの出どころ（スコープ → ファイルの copied）"
+        }
       }
     },
     "items": {
       "type": "array",
-      "description": "設定ファイルごとの差分か、書いた設定ファイル",
+      "description": "設定ファイルごとの差分か書いた設定ファイル（migrate）、キーの定義（schema）、値（list・get）",
       "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["kind", "file", "path"],
-        "properties": {
-          "kind": {"const": "settings-file"},
-          "file": {"type": "string", "description": "設定ファイル（表 ndf-files の ID）"},
-          "path": {"type": "string", "description": "リポジトリの根からの相対パス"},
-          "old_keys": {"type": "integer", "description": "旧いキーの位置の数（差分を示したときだけ）"},
-          "patch": {
-            "type": "array",
-            "description": "JSON Patch（RFC 6902）の操作の列（差分を示したときだけ）。move・replace・remove の直前に元の位置の今の値を持つ test を置く",
-            "items": {
-              "type": "object",
-              "required": ["op", "path"],
-              "properties": {
-                "op": {"enum": ["test", "move", "replace", "remove"]},
-                "path": {"type": "string"},
-                "from": {"type": "string"},
-                "value": {}
+        "oneOf": [
+          {
+            "$ref": "#/$defs/settings_file"
+          },
+          {
+            "$ref": "#/$defs/definition"
+          },
+          {
+            "$ref": "#/$defs/setting"
+          },
+          {
+            "$ref": "#/$defs/unknown"
+          }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "settings_file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "file",
+        "path"
+      ],
+      "properties": {
+        "kind": {
+          "const": "settings-file"
+        },
+        "file": {
+          "type": "string",
+          "description": "設定ファイル（表 ndf-files の ID）"
+        },
+        "path": {
+          "type": "string",
+          "description": "リポジトリの根からの相対パス"
+        },
+        "old_keys": {
+          "type": "integer",
+          "description": "旧いキーの位置の数（差分を示したときだけ）"
+        },
+        "patch": {
+          "type": "array",
+          "description": "JSON Patch（RFC 6902）の操作の列（差分を示したときだけ）。move・replace・remove の直前に元の位置の今の値を持つ test を置く",
+          "items": {
+            "type": "object",
+            "required": [
+              "op",
+              "path"
+            ],
+            "properties": {
+              "op": {
+                "enum": [
+                  "test",
+                  "move",
+                  "replace",
+                  "remove"
+                ]
+              },
+              "path": {
+                "type": "string"
+              },
+              "from": {
+                "type": "string"
+              },
+              "value": {}
+            }
+          }
+        },
+        "reindent": {
+          "type": "boolean",
+          "description": "書き換えるとインデントが 2 にそろう（差分の操作の列には載らない空白の変化）"
+        },
+        "operations": {
+          "type": "integer",
+          "description": "当てた操作の数（--apply のときだけ）"
+        }
+      }
+    },
+    "definition": {
+      "type": "object",
+      "description": "キーの定義（schema のとき）",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "key",
+        "description",
+        "default",
+        "scopes",
+        "merge",
+        "applies",
+        "class",
+        "settable",
+        "pending"
+      ],
+      "properties": {
+        "kind": {
+          "const": "setting-definition"
+        },
+        "key": {
+          "type": "string",
+          "description": "キーの名前"
+        },
+        "type": {
+          "description": "値の型（JSON Schema の type）。型を 1 つに決めていないキーには無い"
+        },
+        "enum": {
+          "type": "array",
+          "description": "選べる値"
+        },
+        "minimum": {
+          "type": "number"
+        },
+        "exclusiveMinimum": {
+          "type": "number"
+        },
+        "maximum": {
+          "type": "number"
+        },
+        "exclusiveMaximum": {
+          "type": "number"
+        },
+        "pattern": {
+          "type": "string",
+          "description": "値の形（正規表現）"
+        },
+        "description": {
+          "type": "string",
+          "description": "日本語の説明"
+        },
+        "description_en": {
+          "type": "string",
+          "description": "英語の説明"
+        },
+        "default": {
+          "description": "既定の値。決まった値が無ければ null"
+        },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "default",
+              "user",
+              "pc",
+              "container",
+              "repo",
+              "local",
+              "launch"
+            ],
+            "description": "設定のスコープ"
+          },
+          "description": "置けるスコープ"
+        },
+        "merge": {
+          "enum": [
+            "override",
+            "deep",
+            "min",
+            "max"
+          ],
+          "description": "重ね方。上書き・下のキーごとに重ねる・小さい方・大きい方"
+        },
+        "applies": {
+          "enum": [
+            "now",
+            "step",
+            "launch"
+          ],
+          "description": "効く時点。now は次に読むとき、step は次の工程から、launch は次の起動から"
+        },
+        "class": {
+          "enum": [
+            "normal",
+            "guard",
+            "command"
+          ],
+          "description": "区分。guard は承認・許可・見張りの範囲を決める値、command は実行の中身を決める値"
+        },
+        "settable": {
+          "type": "boolean",
+          "description": "ndf settings で書いてよいキーか"
+        },
+        "pending": {
+          "type": "boolean",
+          "description": "値を使う側を、まだこの設定へ移していない。環境変数のほかのスコープに書いても、動きは変わらない"
+        },
+        "writer": {
+          "type": "string",
+          "description": "このキーを書く専用のコマンド"
+        },
+        "unit": {
+          "type": "string",
+          "description": "値の数え方"
+        },
+        "since": {
+          "type": "string",
+          "description": "追加されたバージョン"
+        },
+        "env": {
+          "type": "string",
+          "description": "起動ごとの値を読む環境変数"
+        }
+      }
+    },
+    "setting": {
+      "type": "object",
+      "description": "効いている値か、--scope のスコープに書いてある値",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "key",
+        "value",
+        "scope",
+        "pending"
+      ],
+      "properties": {
+        "kind": {
+          "const": "setting"
+        },
+        "key": {
+          "type": "string",
+          "description": "キーの名前"
+        },
+        "value": {
+          "description": "値。決まった値が無ければ null"
+        },
+        "scope": {
+          "enum": [
+            "default",
+            "user",
+            "pc",
+            "container",
+            "repo",
+            "local",
+            "launch"
+          ],
+          "description": "値を決めたスコープ。重ねた値では、重ねたうちで最も優先するスコープ"
+        },
+        "path": {
+          "type": "string",
+          "description": "値のあるファイル（作業場所の中は根からの相対パス、ほかは絶対パス）か、環境変数の名前。既定の値には無い"
+        },
+        "applies": {
+          "enum": [
+            "now",
+            "step",
+            "launch"
+          ],
+          "description": "効く時点。now は次に読むとき、step は次の工程から、launch は次の起動から"
+        },
+        "pending": {
+          "type": "boolean",
+          "description": "値を使う側を、まだこの設定へ移していない。環境変数のほかのスコープに書いても、動きは変わらない"
+        },
+        "merged": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "default",
+              "user",
+              "pc",
+              "container",
+              "repo",
+              "local",
+              "launch"
+            ],
+            "description": "設定のスコープ"
+          },
+          "description": "重ねて 1 つの値にしたスコープ（優先の低い順。2 つ以上のときだけ）"
+        },
+        "unused": {
+          "type": "array",
+          "description": "使わなかった値（--scope のときは無い）",
+          "items": {
+            "type": "object",
+            "description": "使わなかった値",
+            "additionalProperties": false,
+            "required": [
+              "scope",
+              "value",
+              "reason"
+            ],
+            "properties": {
+              "scope": {
+                "enum": [
+                  "default",
+                  "user",
+                  "pc",
+                  "container",
+                  "repo",
+                  "local",
+                  "launch"
+                ],
+                "description": "設定のスコープ"
+              },
+              "value": {},
+              "path": {
+                "type": "string",
+                "description": "値のあるファイル（作業場所の中は根からの相対パス、ほかは絶対パス）か、環境変数の名前。既定の値には無い"
+              },
+              "reason": {
+                "enum": [
+                  "overridden",
+                  "scope_not_allowed",
+                  "invalid"
+                ],
+                "description": "overridden は重ね方で負けた、scope_not_allowed は置けないスコープ、invalid は形の違う環境変数"
               }
             }
-          },
-          "reindent": {"type": "boolean", "description": "書き換えるとインデントが 2 にそろう（差分の操作の列には載らない空白の変化）"},
-          "operations": {"type": "integer", "description": "当てた操作の数（--apply のときだけ）"}
+          }
+        }
+      }
+    },
+    "unknown": {
+      "type": "object",
+      "description": "この NDF が知らないキー",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "key",
+        "scope",
+        "path",
+        "reason"
+      ],
+      "properties": {
+        "kind": {
+          "const": "unknown-setting"
+        },
+        "key": {
+          "type": "string",
+          "description": "キーの名前"
+        },
+        "scope": {
+          "enum": [
+            "default",
+            "user",
+            "pc",
+            "container",
+            "repo",
+            "local",
+            "launch"
+          ],
+          "description": "設定のスコープ"
+        },
+        "path": {
+          "type": "string",
+          "description": "値のあるファイル（作業場所の中は根からの相対パス、ほかは絶対パス）か、環境変数の名前。既定の値には無い"
+        },
+        "reason": {
+          "const": "unknown_key"
         }
       }
     }

@@ -21,6 +21,7 @@
       "description": "設定の形のバージョン。読み手は知らないバージョンを読まない"
     },
     "steps": {
+      "x-ndf": {"class": "command"},
       "type": "array",
       "description": "コマンドの並び。書いた順に実行し、最初に落ちたコマンドで止める。無ければ手順なし",
       "items": {
@@ -189,6 +190,7 @@
           "description": "自動の PATCH を、前のバージョンから何時間は出さずにまとめるか（#6076）。0 なら待たない。利用先が待っている直しがあるときと、人が出すと回答したときは待たない"
         },
         "authors": {
+          "x-ndf": {"class": "guard"},
           "type": "string",
           "enum": [
             "auto",
@@ -199,12 +201,14 @@
           "description": "だれが作成した Issue を流してよいか（#6000）。write は書き込み権限のある人と ndf queue 自身だけ、all はだれでも、auto は公開リポジトリなら write でほかは all。write では、ほかの人（bot を含む）の Issue は、trusted_authors の一覧にあるか、go_label のラベルを付けたときだけ流す"
         },
         "go_label": {
+          "x-ndf": {"class": "guard"},
           "type": "string",
           "minLength": 1,
           "default": "ndf: go",
           "description": "流してよいラベルの名前（#6000）。書き込み権限のある人が付けたときだけ効き、付けた後に本文か題が変わると、付け直すまで効かない"
         },
         "trusted_authors": {
+          "x-ndf": {"class": "guard"},
           "type": "array",
           "items": {
             "type": "string",

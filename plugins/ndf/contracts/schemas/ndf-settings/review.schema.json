@@ -129,15 +129,18 @@
       "properties": {
         "code": {
           "type": "string",
-          "pattern": "^(?![^\\n]*\\n)(?!(?:[^/]*/)*\\.\\.?/)[^/'\\x00-\\x1f\\x7f:]+(?:/[^/'\\x00-\\x1f\\x7f:]+)*/$"
+          "pattern": "^(?![^\\n]*\\n)(?!(?:[^/]*/)*\\.\\.?/)[^/'\\x00-\\x1f\\x7f:]+(?:/[^/'\\x00-\\x1f\\x7f:]+)*/$",
+          "description": "コピーの重複を調べるコードのパス"
         },
         "readme": {
           "type": "string",
-          "pattern": "^(?![^\\n]*\\n)(?!(?:[^/]*/)*\\.\\.?(?:/|$))[^/'\\x00-\\x1f\\x7f:]+(?:/[^/'\\x00-\\x1f\\x7f:]+)*$"
+          "pattern": "^(?![^\\n]*\\n)(?!(?:[^/]*/)*\\.\\.?(?:/|$))[^/'\\x00-\\x1f\\x7f:]+(?:/[^/'\\x00-\\x1f\\x7f:]+)*$",
+          "description": "コピーの重複の規則を書いた文書のパス"
         },
         "section": {
           "type": "string",
-          "pattern": "^(?![^\\n]*\\n)#{1,6} [^'\\x00-\\x1f\\x7f]*[^'\\s\\x00-\\x1f\\x7f][^'\\x00-\\x1f\\x7f]*$"
+          "pattern": "^(?![^\\n]*\\n)#{1,6} [^'\\x00-\\x1f\\x7f]*[^'\\s\\x00-\\x1f\\x7f][^'\\x00-\\x1f\\x7f]*$",
+          "description": "規則の文書の見出し"
         }
       }
     },
@@ -148,25 +151,30 @@
       "properties": {
         "design_rounds": {
           "type": "integer",
-          "minimum": 1
+          "minimum": 1,
+          "description": "設計 PR の通常ラウンドの数の上限。今の実装は読んで確かめるだけで使わない"
         },
         "code_rounds": {
           "type": "integer",
-          "minimum": 1
+          "minimum": 1,
+          "description": "設計 PR 以外の通常ラウンドの数の上限。今の実装は読んで確かめるだけで使わない"
         },
         "extension_rounds": {
           "type": "integer",
-          "minimum": 1
+          "minimum": 1,
+          "description": "予備延長枠の基本の大きさ（ラウンドの数）。今の実装は読んで確かめるだけで使わない"
         },
         "seconds": {
           "type": "number",
           "exclusiveMinimum": 0,
-          "maximum": 1.7976931348623157e+308
+          "maximum": 1.7976931348623157e+308,
+          "description": "ラウンドにかかった時間の合計の上限（秒）。今の実装は読んで確かめるだけで使わない"
         },
         "usd": {
           "type": "number",
           "exclusiveMinimum": 0,
-          "maximum": 1.7976931348623157e+308
+          "maximum": 1.7976931348623157e+308,
+          "description": "計測できた Claude の費用の合計の上限（米ドル）。今の実装は読んで確かめるだけで使わない"
         }
       }
     },
