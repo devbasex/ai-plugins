@@ -83,7 +83,8 @@ Pull Request の差分）、**捨てても復元できる**。新しい会話で
 - **止める口は `NDF_HOOK_OFF=context-limit`（か `all`）である。** 判定も知らせもしない。動いている会話の環境は
   変わらないので、claude を起動し直して効かせる
 - **運用上限は環境変数 `NDF_CONTEXT_LIMIT`（正の整数）で替える。** guard・ラッパー・`ndf relay context resolve` の
-  3 つに効く。判断開始の値がそれを上回れば同じ値へ下げる。正の整数でなければ無視する。いま効く 2 つの値と
+  3 つに効く。判断開始の値がそれを上回れば同じ値へ下げる。正の整数でなければ無視する。
+  設定 `relay.context_limit` をどこかのスコープに書いてあれば、小さい方が効く（上げるには書いた値も変える）。いま効く 2 つの値と
   出所（`default`・`env`）は `ndf relay context resolve` で見る
 
 Codex / Kiro / agy には hook を置かない。切ってよい点で 1 行を出す規約だけで守る

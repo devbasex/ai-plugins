@@ -43,16 +43,47 @@ def _unused(got: st.Resolved) -> list[tuple[str, Any, str]]:
 
 
 def test_the_scope_with_the_higher_priority_decides_the_value(world: World):
-    key, expected = "relay.context_limit", []
-    assert (world.get(key).value, world.get(key).scope) == (350000, "default")
-    for number, scope in enumerate(("user", "pc", "container", "repo", "local"), 1):
-        world.put(scope, {"relay": {"context_limit": number}})
-        expected.insert(0, (scope, number, "overridden"))
+    key, expected = "run.steps.build.model", []
+    assert (world.get(key).value, world.get(key).scope) == (None, "default")
+    for scope in ("user", "pc", "container", "repo", "local"):
+        world.put(scope, {"run": {"steps": {"build": {"model": f"model-{scope}"}}}})
+        expected.insert(0, (scope, f"model-{scope}", "overridden"))
         got = world.get(key)
-        assert (got.value, got.scope) == (number, scope)
-        assert _unused(got) == [*expected[1:], ("default", 350000, "overridden")]
-    got = world.get(key, NDF_CONTEXT_LIMIT="9")
-    assert (got.value, got.scope, got.path) == (9, "launch", "NDF_CONTEXT_LIMIT")
+        assert (got.value, got.scope) == (f"model-{scope}", scope)
+        assert _unused(got) == expected[1:]
+    world.put("local", {"notify": {"slack_channel": "C1"}})
+    got = world.get("notify.slack_channel", SLACK_CHANNEL_ID="C2")
+    assert (got.value, got.scope, got.path) == ("C2", "launch", "SLACK_CHANNEL_ID")
+
+
+@pytest.mark.parametrize("key", ["relay.context_limit", "relay.context_decide_from"])
+@pytest.mark.parametrize("lowered", ["pc", "container"])
+def test_issue_6253_a_context_limit_lowered_on_the_pc_wins_over_the_repository(world: World, key: str, lowered: str):
+    name = key.split(".")[1]
+    world.put("repo", {"relay": {name: 400000}})
+    assert world.get(key).value == 400000  # ほかに書いていなければ、リポジトリから既定より上げられる
+    world.put(lowered, {"relay": {name: 250000}})
+    world.put("local", {"relay": {name: 250000}})
+    got = world.get(key)
+    default = st.default_of(got.definition)
+    assert (got.value, got.scope) == (250000, "local")  # 同じ値なら優先するスコープの値
+    assert _unused(got) == [("repo", 400000, "larger"), (lowered, 250000, "overridden"), ("default", default, "overridden")]
+
+
+@pytest.mark.parametrize(("raw", "value", "scope"), [("200000", 200000, "launch"), ("600000", 250000, "pc")])
+def test_issue_6253_the_launch_value_lowers_the_context_limit_but_does_not_raise_it(world: World, raw: str, value: int, scope: str):
+    world.put("pc", {"relay": {"context_limit": 250000}})
+    got = world.get("relay.context_limit", NDF_CONTEXT_LIMIT=raw)
+    assert (got.value, got.scope) == (value, scope)
+
+
+@pytest.mark.parametrize(("pc", "repo", "scope", "lost"), [(9000, 60, "pc", "repo"), (60, 9000, "repo", "pc")])
+def test_issue_6253_the_longer_time_limit_of_a_step_wins(world: World, pc: int, repo: int, scope: str, lost: str):
+    world.put("pc", {"run": {"steps": {"build": {"seconds": pc}}}})
+    world.put("repo", {"run": {"steps": {"build": {"seconds": repo}}}})
+    got = world.get("run.steps.build.seconds")
+    assert (got.value, got.scope) == (9000, scope)
+    assert _unused(got)[0] == (lost, 60, "smaller")
 
 
 def test_min_takes_the_strictest_written_value_and_ignores_the_default(world: World):
@@ -62,7 +93,7 @@ def test_min_takes_the_strictest_written_value_and_ignores_the_default(world: Wo
     world.put("repo", {"run": {"repairs": 9}})
     got = world.get("run.repairs")
     assert (got.value, got.scope) == (4, "user")
-    assert _unused(got) == [("repo", 9, "overridden"), ("pc", 7, "overridden"), ("default", 3, "overridden")]
+    assert _unused(got) == [("repo", 9, "larger"), ("pc", 7, "larger"), ("default", 3, "overridden")]
 
 
 def test_max_takes_the_largest_written_value():
