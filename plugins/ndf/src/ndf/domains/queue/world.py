@@ -68,7 +68,8 @@ from ndf.domains.queue.shape import (
 )
 from ndf.domains.release import ndf_settings
 from ndf.domains.run import (
-    children, debt, destination, flow, halt, issues, lock, on_github, order, outcome, release, report, stop, stops, upgrade,
+    children, debt, destination, flow, halt, issues, leftover, lock, on_github, order, outcome, release, report, stop, stops,
+    upgrade,
 )  # fmt: skip
 from ndf.domains.run.outside import Failed, Outside
 from ndf.domains.run.start_conditions import LABEL as WAITING_LABEL
@@ -373,6 +374,14 @@ class World:
     def require_approval(self, main: str, number: int) -> None:
         """Issue に承認の前にマージしない指定（ラベル `ndf: approve-before-merge`）を付ける（#6300）。"""
         issues.require_approval(self._hub(main), number)
+
+    def wait_for_people(self, main: str, number: int, work: str) -> Optional[str]:
+        """人の作業 `work` を本文の `## 着手の条件` に書き、条件待ちのラベルを付け、書く前の本文の `## 進行` を返す（#6330）。
+        計画が条件を読む前に人が結果を書いても、揃ったと分かるよう、比べる元にする。"""
+        hub = self._hub(main)
+        before = leftover.progress_of(hub.issue_body(number).body)
+        issues.wait_on(hub, number, [work])
+        return before
 
     def _issue_id(self, hub: github.GitHub, number: int) -> int:
         """Issue の依存の REST が受け取る id。"""

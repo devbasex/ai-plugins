@@ -62,6 +62,8 @@ PARENTS = "parents"
 # 計画のリポジトリの、本文の `## 着手の条件` が揃うのを待つ Issue（ラベル `ndf: waiting`）の項目。読み取った条件・前回の評価の結果と時刻・
 # 本文の更新時刻を持ち、本文が変わらない間は読み直さない（`start_waits`。#6154）
 WAITS = "waits"
+# 計画のリポジトリの、人の要望が人の作業を待つと回答して条件待ちにした Issue の項目。条件が揃っても流さず、判断し直す（#6330）
+PEOPLE = "people"
 # 計画のリポジトリの、事象にして判断へ渡した `STALLED` の止まり（Issue・種類・工程）の項目と、同じ止まりをもう一度読んだ止まりの行のフラグ。
 # 同じ止まりは事象にも判断の出来事にもしない。止まりでない状態を読んだら外す（#6157）
 NOTICED, KNOWN = "noticed", "known"
@@ -98,6 +100,7 @@ def new_entry() -> dict[str, Any]:
     `patrol` は続きのうち、見回りで流し直すもの（スロットの空きを待たない。#6098）。
     `facts` は計画に出る Issue の題と開いた blocked by の相手、`facts_at` はそれを読んだ時刻（#5998）。
     `waits` は本文の `## 着手の条件` が揃うのを待つ Issue（#6154）。
+    `people` は人の要望が人の作業を待つと回答して条件待ちにした Issue で、条件が揃ったら流さずに判断し直す（#6330）。
     `noticed` は事象にして判断へ渡した、記録が変わらない止まり（#6157）。
     `stocktake_at` は開いている Issue のすべてを判断へ渡した棚卸しの時刻（無ければ None で、次の判断が棚卸し。#6155）。
     `unjudged` は判断の最短の間隔を待つ間に見つけた、まだ判断へ渡していない出来事（#6185）。"""
@@ -107,7 +110,7 @@ def new_entry() -> dict[str, Any]:
         FAILURES: {}, REPEATED: [], VERIFYING: [], APPROVALS: [], ANSWERS: [], BASE_RED: None, BASE_LOOSE: None, "leaving": False,
         "auth": {}, "locked": [], "blocked": [], UNBLOCK: [], "name": None, "foreign": [], priority.RANK: None, "version": None,
         SCOPE: None, AUTHORS: None, INSIDE: [], OUTSIDE: 0, FACTS: [], FACTS_AT: None, RETRIED: [],
-        PATROL: [], PARENTS: [], NAMED: [], WAITS: [], NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
+        PATROL: [], PARENTS: [], NAMED: [], WAITS: [], PEOPLE: [], NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
     }  # fmt: skip
 
 

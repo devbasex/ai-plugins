@@ -5,7 +5,7 @@
   "description": "1 つのリポジトリの状況を材料に、Issue のやる・やらない・まとめる・順番・バージョンを出すかを決めた回答（#5880）。作る・消すは ndf queue のスクリプトが行う",
   "type": "object",
   "additionalProperties": false,
-  "required": ["close", "merge", "append", "queue", "drop", "ask", "approvals", "require_approval", "blocked_by", "remove_blocked_by", "release", "release_answered", "release_until", "release_material", "ndf_bugs", "improvements", "evidence"],
+  "required": ["close", "merge", "append", "queue", "drop", "ask", "approvals", "require_approval", "wait_human", "blocked_by", "remove_blocked_by", "release", "release_answered", "release_until", "release_material", "ndf_bugs", "improvements", "evidence"],
   "properties": {
     "close": {
       "type": "array",
@@ -96,6 +96,19 @@
       "type": "array",
       "items": {"type": "integer"},
       "description": "人の要望（wishes）が、承認の前にマージしない・PR を下書きで出すと #番号 で求めた Issue。ndf queue がラベル ndf: approve-before-merge を付け、ndf run は PR を下書きで出してマージの前に承認を待つ（#6300）。要望が無ければ空"
+    },
+    "wait_human": {
+      "type": "array",
+      "description": "人の要望（wishes）が #番号 で挙げて、人の作業（実機の確認など）を待つ・結果が本文に書かれるまでもう一度問わない・流さないと回答した Issue。ndf queue が本文の ## 着手の条件 に人の作業を書いてラベル ndf: waiting を付け、本文の ## 進行 に結果が書かれるまで問わず流さない。書かれたら流さずに判断し直す（#6330）。要望が無ければ空",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["issue", "work"],
+        "properties": {
+          "issue": {"type": "integer"},
+          "work": {"type": "string", "minLength": 1, "description": "待つ人の作業（要望に書かれたこと）"}
+        }
+      }
     },
     "blocked_by": {
       "type": "array",
