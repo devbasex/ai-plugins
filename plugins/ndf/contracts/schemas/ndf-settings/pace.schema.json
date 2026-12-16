@@ -25,6 +25,9 @@
       "description": "レッドラインのパス（触れる変更は人の承認が要る）の glob",
       "items": {
         "type": "string"
+      },
+      "x-ndf": {
+        "class": "guard"
       }
     }
   },

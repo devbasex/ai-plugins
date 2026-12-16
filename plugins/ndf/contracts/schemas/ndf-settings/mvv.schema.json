@@ -25,11 +25,17 @@
       "default": "mvv.md",
       "minLength": 1,
       "type": "string",
-      "description": "body（このリポジトリの設定にある最上位のキー）"
+      "description": "body（このリポジトリの設定にある最上位のキー）",
+      "x-ndf": {
+        "class": "guard"
+      }
     },
     "settings": {
       "$ref": "#/$defs/MvvSettings",
-      "description": "settings（このリポジトリの設定にある最上位のキー）"
+      "description": "settings（このリポジトリの設定にある最上位のキー）",
+      "x-ndf": {
+        "class": "guard"
+      }
     },
     "versions": {
       "items": {
@@ -37,7 +43,10 @@
       },
       "minItems": 1,
       "type": "array",
-      "description": "versions（このリポジトリの設定にある最上位のキー）"
+      "description": "versions（このリポジトリの設定にある最上位のキー）",
+      "x-ndf": {
+        "class": "guard"
+      }
     }
   },
   "x-ndf-location": "worktree",

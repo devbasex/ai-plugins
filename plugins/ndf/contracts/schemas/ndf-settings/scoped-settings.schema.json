@@ -1,0 +1,388 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ndf-settings/scoped-settings.schema.json",
+  "title": "スコープを持つ設定（.ndf/settings.json）",
+  "description": "複数の設定のスコープに置けるキー。ユーザー・所有PC・コンテナの設定ファイルも、ほかの設定のキーと合わせて同じ入れ子の形で書く。x-ndf の pending が真のキーは、値を使う側をまだこの設定へ移していない（環境変数のほかのスコープに書いても、動きは変わらない）",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version"
+  ],
+  "$defs": {
+    "seconds": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "工程の時間の上限",
+      "x-ndf": {
+        "scopes": [
+          "pc",
+          "container",
+          "repo"
+        ],
+        "unit": "秒",
+        "default_from": "workflow/run#steps.{parent}.seconds",
+        "since": "12.4.0",
+        "pending": true,
+        "description_en": "Time limit of the step"
+      }
+    },
+    "ai_step": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "AI を呼ぶ工程の設定",
+      "properties": {
+        "seconds": {
+          "$ref": "#/$defs/seconds"
+        },
+        "model": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/\\[\\]-]*$",
+          "description": "工程で使うモデルの名前。無ければ claude の既定",
+          "x-ndf": {
+            "scopes": [
+              "user",
+              "pc",
+              "container",
+              "repo",
+              "local"
+            ],
+            "since": "12.4.0",
+            "pending": true,
+            "description_en": "Model used in the step"
+          }
+        },
+        "effort": {
+          "type": "string",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "description": "工程で使う考える深さ（effort）。無ければ claude の既定",
+          "x-ndf": {
+            "scopes": [
+              "user",
+              "pc",
+              "container",
+              "repo",
+              "local"
+            ],
+            "since": "12.4.0",
+            "pending": true,
+            "description_en": "Reasoning effort used in the step"
+          }
+        }
+      }
+    },
+    "plain_step": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "AI を呼ばない工程の設定",
+      "properties": {
+        "seconds": {
+          "$ref": "#/$defs/seconds"
+        }
+      }
+    }
+  },
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "編集のときの補完に使うスキーマの位置。読み手は参照しない"
+    },
+    "version": {
+      "type": "integer",
+      "enum": [
+        1
+      ],
+      "description": "設定の形のバージョン。読み手は知らないバージョンを読まない"
+    },
+    "relay": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "セッションの中継の設定",
+      "properties": {
+        "context_limit": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "文脈の運用上限。これ以上になると引継ぎへ切り替える",
+          "x-ndf": {
+            "scopes": [
+              "user",
+              "pc",
+              "container",
+              "repo",
+              "local",
+              "launch"
+            ],
+            "unit": "token",
+            "env": "NDF_CONTEXT_LIMIT",
+            "default_from": "limits/context.limit#count",
+            "applies": "now",
+            "since": "12.4.0",
+            "pending": true,
+            "description_en": "Context size at which the session is handed over"
+          }
+        },
+        "context_decide_from": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "判断開始の値。文脈がこれ以上になると、次のカットポイントで切り替える。運用上限を上回れば運用上限まで下げる",
+          "x-ndf": {
+            "scopes": [
+              "user",
+              "pc",
+              "container",
+              "repo",
+              "local"
+            ],
+            "unit": "token",
+            "default_from": "limits/context.decide-from#count",
+            "applies": "now",
+            "since": "12.4.0",
+            "pending": true,
+            "description_en": "Context size from which the session looks for a point to hand over"
+          }
+        },
+        "max_named": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "名前つきのラッパーを同時に動かす数の上限",
+          "x-ndf": {
+            "scopes": [
+              "pc",
+              "container"
+            ],
+            "unit": "本",
+            "default_from": "limits/relay.max-named#count",
+            "applies": "now",
+            "since": "12.4.0",
+            "pending": true,
+            "description_en": "Maximum number of named wrappers running at once"
+          }
+        }
+      }
+    },
+    "queue": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "ndf queue の設定",
+      "properties": {
+        "concurrency": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "同時に流す ndf run の数の上限。環境（PC かコンテナ）ごとに数える",
+          "x-ndf": {
+            "scopes": [
+              "pc",
+              "container"
+            ],
+            "unit": "件",
+            "default_from": "workflow/run#concurrency",
+            "applies": "now",
+            "since": "12.4.0",
+            "pending": true,
+            "description_en": "Maximum number of ndf run processes the queue keeps running in this environment"
+          }
+        },
+        "judge_interval_seconds": {
+          "type": "number",
+          "minimum": 0,
+          "description": "AI の判断を回す最短の間隔",
+          "x-ndf": {
+            "scopes": [
+              "pc",
+              "container"
+            ],
+            "unit": "秒",
+            "default_from": "limits/queue.judge-interval#seconds",
+            "applies": "now",
+            "since": "12.4.0",
+            "pending": true,
+            "description_en": "Minimum interval between AI decisions of the queue"
+          }
+        },
+        "priority": {
+          "type": "integer",
+          "description": "リポジトリの優先。小さいほど先に流し、無ければ最後に流す",
+          "x-ndf": {
+            "scopes": [
+              "local"
+            ],
+            "applies": "now",
+            "since": "12.4.0",
+            "pending": true,
+            "description_en": "Priority of the repository in the queue; smaller runs first"
+          }
+        },
+        "scope": {
+          "type": "string",
+          "pattern": "^(milestone|label):.*\\S",
+          "description": "流してよい Issue の範囲（milestone:<題> か label:<名前>）。無ければ全部の Issue",
+          "x-ndf": {
+            "scopes": [
+              "local"
+            ],
+            "applies": "now",
+            "since": "12.4.0",
+            "pending": true,
+            "description_en": "Issues the queue may run: milestone:<title> or label:<name>"
+          }
+        }
+      }
+    },
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "ndf run の設定",
+      "properties": {
+        "repairs": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "AI が失敗を直す回数の上限",
+          "x-ndf": {
+            "scopes": [
+              "user",
+              "pc",
+              "container",
+              "repo"
+            ],
+            "merge": "min",
+            "applies": "launch",
+            "unit": "回",
+            "default_from": "workflow/run#repairs",
+            "since": "12.4.0",
+            "pending": true,
+            "description_en": "Maximum number of AI repair attempts"
+          }
+        },
+        "conflicts": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "AI がマージ先との衝突を解く回数の上限",
+          "x-ndf": {
+            "scopes": [
+              "user",
+              "pc",
+              "container",
+              "repo"
+            ],
+            "merge": "min",
+            "applies": "launch",
+            "unit": "回",
+            "default_from": "workflow/run#conflicts",
+            "since": "12.4.0",
+            "pending": true,
+            "description_en": "Maximum number of AI merge-conflict resolutions"
+          }
+        },
+        "steps": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "工程ごとの設定。キーは工程の定義（contracts/workflow/run/）の工程の名前",
+          "properties": {
+            "write_tests": {
+              "$ref": "#/$defs/ai_step"
+            },
+            "build": {
+              "$ref": "#/$defs/ai_step"
+            },
+            "switch_build": {
+              "$ref": "#/$defs/ai_step"
+            },
+            "docs": {
+              "$ref": "#/$defs/ai_step"
+            },
+            "write_design": {
+              "$ref": "#/$defs/ai_step"
+            },
+            "review": {
+              "$ref": "#/$defs/ai_step"
+            },
+            "switch_deploy": {
+              "$ref": "#/$defs/ai_step"
+            },
+            "fix": {
+              "$ref": "#/$defs/ai_step"
+            },
+            "fix_commit": {
+              "$ref": "#/$defs/ai_step"
+            },
+            "resolve": {
+              "$ref": "#/$defs/ai_step"
+            },
+            "check": {
+              "$ref": "#/$defs/plain_step"
+            },
+            "verify": {
+              "$ref": "#/$defs/plain_step"
+            },
+            "merge": {
+              "$ref": "#/$defs/plain_step"
+            }
+          }
+        }
+      }
+    },
+    "notify": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "通知の設定。チャンネルと宛て先は公開リポジトリに残さないよう、リポジトリには置けない",
+      "properties": {
+        "slack_channel": {
+          "type": "string",
+          "description": "通知を送る Slack のチャンネル。無ければ通知しない",
+          "x-ndf": {
+            "scopes": [
+              "user",
+              "pc",
+              "container",
+              "local",
+              "launch"
+            ],
+            "env": "SLACK_CHANNEL_ID",
+            "applies": "now",
+            "since": "12.4.0",
+            "pending": true,
+            "description_en": "Slack channel that receives notifications"
+          }
+        },
+        "slack_mention": {
+          "type": "string",
+          "description": "通知に付ける Slack のメンション",
+          "x-ndf": {
+            "scopes": [
+              "user",
+              "pc",
+              "container",
+              "local",
+              "launch"
+            ],
+            "env": "SLACK_USER_MENTION",
+            "applies": "now",
+            "since": "12.4.0",
+            "pending": true,
+            "description_en": "Slack mention added to notifications"
+          }
+        }
+      }
+    }
+  },
+  "x-ndf-location": "worktree",
+  "x-ndf-read-by": [
+    {
+      "by": "ndf settings",
+      "when": "効いている値と決めたスコープを返すとき"
+    }
+  ],
+  "examples": [
+    {
+      "version": 1,
+      "relay": {
+        "context_limit": 400000
+      }
+    }
+  ]
+}

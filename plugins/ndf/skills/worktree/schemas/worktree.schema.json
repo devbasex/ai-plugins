@@ -15,7 +15,11 @@
       "description": "ディスクの空きの下限（#5008）。worktree の作成の前に、worktree の保存先とステートマシンの DB の保存先のファイルシステムごとに確かめ、下回れば止める",
       "properties": {
         "free_floor_gib": {
-          "$ref": "#/$defs/free_floor_gib"
+          "$ref": "#/$defs/free_floor_gib",
+          "x-ndf": {
+            "applies": "now",
+            "unit": "GiB"
+          }
         }
       }
     },
@@ -60,6 +64,9 @@
           "description": "メインディレクトリで編集しても案内を出さないパス。末尾が / の項目は前方一致、それ以外は完全一致とその配下。空の配列は「何も許可しない」を意味する。未指定なら組み込みの既定を使う",
           "items": {
             "type": "string"
+          },
+          "x-ndf": {
+            "class": "guard"
           }
         }
       },
@@ -68,7 +75,13 @@
     "follow_branch": {
       "type": "boolean",
       "default": false,
-      "description": "true のときだけ、セッション開始 hook がメインディレクトリのブランチを稼働中のworktree（1 つだけのとき）か、ブランチ戦略の設定の branches.base が指すコミットへ detached HEAD で追従させる。既定ではメインディレクトリの HEAD を動かさない。真偽値以外は false と同じ"
+      "description": "true のときだけ、セッション開始 hook がメインディレクトリのブランチを稼働中のworktree（1 つだけのとき）か、ブランチ戦略の設定の branches.base が指すコミットへ detached HEAD で追従させる。既定ではメインディレクトリの HEAD を動かさない。真偽値以外は false と同じ",
+      "x-ndf": {
+        "scopes": [
+          "repo",
+          "local"
+        ]
+      }
     },
     "disk": {
       "$ref": "#/$defs/disk",
@@ -84,6 +97,9 @@
           "description": "メインディレクトリからハードリンクで複製するパス（使えない配置では実体の複製）。worktree の中でその場で書き換えないパスだけを置く。複製元が無ければ失敗にする",
           "items": {
             "type": "string"
+          },
+          "x-ndf": {
+            "class": "command"
           }
         },
         "copy_as_real": {
@@ -91,6 +107,9 @@
           "description": "実体で複製するパス。worktree の中で書き換えるもの。copy_from_main の内側を指してよい。複製元が無ければ失敗にする",
           "items": {
             "type": "string"
+          },
+          "x-ndf": {
+            "class": "command"
           }
         },
         "run": {
@@ -98,11 +117,17 @@
           "description": "複製の後に worktree を作業ディレクトリにして sh -c で順に走らせるコマンド。1 つでも 0 以外なら止める",
           "items": {
             "type": "string"
+          },
+          "x-ndf": {
+            "class": "command"
           }
         },
         "uv_sync_args": {
           "$ref": "#/$defs/uv_sync_args",
-          "description": "worktree を作った直後に打つ uv sync --frozen の後ろへ足す引数（例: --all-extras）"
+          "description": "worktree を作った直後に打つ uv sync --frozen の後ろへ足す引数（例: --all-extras）",
+          "x-ndf": {
+            "class": "command"
+          }
         }
       }
     },
@@ -201,7 +226,15 @@
           "description": "動作確認に使うコマンド。検証が通ったときだけ実行する"
         }
       },
-      "description": "ローカルの動作の確かめ（compose）の設定。個人設定の値を重ねる"
+      "description": "ローカルの動作の確かめ（compose）の設定。個人設定の値を重ねる",
+      "x-ndf": {
+        "scopes": [
+          "repo",
+          "local"
+        ],
+        "merge": "deep",
+        "class": "command"
+      }
     },
     "testenv": {
       "type": "object",
@@ -355,6 +388,9 @@
               "description": "1 つの接頭辞の DB とキャッシュのキーを消すコマンド。メインディレクトリで sh -c で打ち、NDF_STORE_PREFIX / NDF_STORE_PROJECT / prefix_env の環境変数が渡る。消す対象が無くても 0 で終わるように書く",
               "minLength": 1
             }
+          },
+          "x-ndf": {
+            "class": "command"
           }
         },
         "expose": {
@@ -385,10 +421,21 @@
               "type": "string",
               "description": "公開の口を閉じるコマンド。open_command と同じ環境変数（NDF_EXPOSE_URL / NDF_EXPOSE_HOST / NDF_EXPOSE_ENVIRONMENT / NDF_EXPOSE_SLOT）が渡る"
             }
+          },
+          "x-ndf": {
+            "class": "command"
           }
         }
       },
-      "description": "テスト環境（ポートの採番・ゴールデンのタグ・リセット）の設定。個人設定の値を重ねる"
+      "description": "テスト環境（ポートの採番・ゴールデンのタグ・リセット）の設定。個人設定の値を重ねる",
+      "x-ndf": {
+        "scopes": [
+          "repo",
+          "local"
+        ],
+        "merge": "deep",
+        "class": "command"
+      }
     }
   },
   "x-ndf-location": "main",

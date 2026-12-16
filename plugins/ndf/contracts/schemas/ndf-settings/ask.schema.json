@@ -28,13 +28,19 @@
         "advise",
         "off"
       ],
-      "default": "enforce"
+      "default": "enforce",
+      "x-ndf": {
+        "class": "guard"
+      }
     },
     "allow": {
       "type": "array",
       "description": "許す区分（既定は cost・irreversible・human-action・legal）",
       "items": {
         "type": "string"
+      },
+      "x-ndf": {
+        "class": "guard"
       }
     },
     "cost": {
@@ -48,7 +54,10 @@
           "default": 0
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-ndf": {
+        "class": "guard"
+      }
     },
     "extra": {
       "type": "array",
@@ -71,6 +80,9 @@
           "name",
           "description"
         ]
+      },
+      "x-ndf": {
+        "class": "guard"
       }
     }
   },

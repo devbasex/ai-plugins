@@ -22,7 +22,10 @@
         ]
       },
       "minItems": 1,
-      "uniqueItems": true
+      "uniqueItems": true,
+      "x-ndf": {
+        "class": "guard"
+      }
     }
   },
   "x-ndf-location": "main",

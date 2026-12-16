@@ -261,6 +261,23 @@ worktree・チーム・公開・[review.schema.json](../../contracts/schemas/ndf
 
 例: `{"allowed": ["claude", "codex"]}`
 
+## `.ndf/settings.json`（scoped-settings）
+
+worktree・チーム・内部（予告なく変えてよい）・[scoped-settings.schema.json](../../contracts/schemas/ndf-settings/scoped-settings.schema.json)。読む工程: `ndf settings`（効いている値と決めたスコープを返すとき）
+
+複数の設定のスコープに置けるキー。ユーザー・所有PC・コンテナの設定ファイルも、ほかの設定のキーと合わせて同じ入れ子の形で書く。x-ndf の pending が真のキーは、値を使う側をまだこの設定へ移していない（環境変数のほかのスコープに書いても、動きは変わらない）
+
+| キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
+| --- | --- | --- | --- | --- | --- |
+| `$schema` | string | — | — | 任意 | 編集のときの補完に使うスキーマの位置。読み手は参照しない |
+| `notify` | object | — | — | 任意 | 通知の設定。チャンネルと宛て先は公開リポジトリに残さないよう、リポジトリには置けない |
+| `queue` | object | — | — | 任意 | ndf queue の設定 |
+| `relay` | object | — | — | 任意 | セッションの中継の設定 |
+| `run` | object | — | — | 任意 | ndf run の設定 |
+| `version` | integer | — | `1` | 必須 | 設定の形のバージョン。読み手は知らないバージョンを読まない |
+
+例: `{"version": 1, "relay": {"context_limit": 400000}}`
+
 ## `.ndf/worktree.json`（worktree）
 
 メインディレクトリ（既定ブランチの worktree）（抑制コメントのキーはメインディレクトリ）・チーム・公開・[worktree.schema.json](../../contracts/schemas/ndf-settings/worktree.schema.json)。読む工程: `ndf worktree`（worktree を作る・片付ける・環境を用意するとき）・`ndf release-steps`（本番チャネルとリリースの範囲を決めるとき）

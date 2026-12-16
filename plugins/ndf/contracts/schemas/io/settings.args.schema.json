@@ -9,6 +9,61 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "get",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "key": {
+          "type": "string",
+          "description": "キーの名前（例: worktree.disk.free_floor_gib）",
+          "x-ndf-positional": true
+        },
+        "--root": {
+          "type": "string",
+          "default": ".",
+          "description": "リポジトリの根。省けば今の場所。リポジトリの外なら、リポジトリと個人設定の無い結果を返す"
+        }
+      },
+      "required": [
+        "subcommand",
+        "key"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "list",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--scope": {
+          "type": "string",
+          "enum": [
+            "default",
+            "user",
+            "pc",
+            "container",
+            "repo",
+            "local",
+            "launch"
+          ],
+          "description": "このスコープに書いてある値だけを返す"
+        },
+        "--root": {
+          "type": "string",
+          "default": ".",
+          "description": "リポジトリの根。省けば今の場所。リポジトリの外なら、リポジトリと個人設定の無い結果を返す"
+        }
+      },
+      "required": [
+        "subcommand"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "migrate",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
@@ -24,6 +79,19 @@
       "required": [
         "subcommand",
         "--root"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "schema",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        }
+      },
+      "required": [
+        "subcommand"
       ]
     }
   ]
