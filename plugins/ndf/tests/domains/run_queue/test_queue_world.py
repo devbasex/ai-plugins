@@ -147,20 +147,20 @@ def test_材料は_Issue_ごとの最後の_ndf_run_の結果と_partial_の残�
     monkeypatch.setattr(world, "_run_folder", lambda main: tmp_path)
     monkeypatch.setattr(world, "rules", lambda main: judge_materials.repo_rules({}, "main"))
     rows = [
-        {"name": "#5", "result": "partial", "reason": None, "pr": 70, "unmet": ["実機で確かめる"]},
-        {"name": "#6", "result": "partial", "reason": None, "pr": 71, "unmet": ["a", "b"]},
+        {"name": "#5", "result": "partial", "reason": None, "pr": 70, "unmet": ["human: 実機で確かめる"]},
+        {"name": "#6", "result": "partial", "reason": None, "pr": 71, "unmet": ["human: a", "human: b"]},
     ]
     monkeypatch.setattr(
         world_mod.report, "progress_rows", lambda folder, numbers=(): [r for r in rows if not numbers or int(r["name"][1:]) in numbers]
     )
     got = world.materials("/repo", {"last": None}, {"reasons": [], "metrics": None}, [])
-    assert got["issues"][0]["run"] == {"result": "partial", "pr": 70, "unmet": ["実機で確かめる"]}
+    assert got["issues"][0]["run"] == {"result": "partial", "pr": 70, "unmet": ["human: 実機で確かめる"]}
     assert got["issues"][0]["progress"] == "実機で確かめた"
     assert got["verifying"] == [
-        {"issue": 5, "reason": "実機で確かめる", "progress": "実機で確かめた"},
-        {"issue": 6, "reason": "a / b", "progress": None},
+        {"issue": 5, "reason": "human: 実機で確かめる", "progress": "実機で確かめた"},
+        {"issue": 6, "reason": "human: a / human: b", "progress": None},
     ]
-    assert world.run_states("/repo", [6]) == {6: ("partial", None, "a / b")}
+    assert world.run_states("/repo", [6]) == {6: ("partial", None, "human: a / human: b")}
 
 
 def test_順序は_GitHub_の_blocked_by_へ足し_開いた_blocked_by_が残る_Issue_を読む(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -199,6 +199,7 @@ def test_順序は_GitHub_の_blocked_by_へ足し_開いた_blocked_by_が残�
         ({}, "x\n\n## 進行\n\n確かめた\n", ["o/r#1"], []),  # 確かめが済み、閉じるのを待つ
         ({}, "x\n\n## 着手の条件\n\n- after: #9\n", ["o/r#1"], [2]),  # 着手の条件が揃い、確かめを流す（#6154）
         ({"unmet_code": True}, "x", ["o/r#1"], [2]),  # 残りにコードの作業がある
+        ({"unmet": ["未実装", "human: 実機で確かめる"]}, "x", ["o/r#1"], [2]),  # 条件の形で書かれていない未実装の行が残る（#6312）
         ({"result": "running"}, "x", ["o/r#1"], [2]),
         ({}, "x", ["o/r#1", "o/r#3"], [2]),  # ほかの相手が残る
         ({}, "x", ["o/other#1"], [2]),  # 番号が同じ別のリポジトリの Issue
@@ -216,7 +217,7 @@ def test_blocked_by_の相手がマージ済みで確かめだけ残る_Issue_�
     hub.aliased = lambda selections: {"2": {"title": "t", "blockedBy": {"nodes": nodes}}}  # type: ignore[attr-defined]
     world = world_mod.World(1)
     monkeypatch.setattr(world, "_hub", lambda main: hub)
-    merged = {"name": "#1", "result": "partial", "pr": 70, "unmet": ["実機で確かめる"], **row}
+    merged = {"name": "#1", "result": "partial", "pr": 70, "unmet": ["human: 実機で確かめる"], **row}
     monkeypatch.setattr(world, "_rows", lambda main, numbers: [merged] if 1 in numbers else [])
     assert world.blocked("/repo") == blocked
 
@@ -522,19 +523,24 @@ def test_材料に起票元のラベルのある_Issue_と_開いた_blocked_by_
     assert {i["number"]: i["milestone"] for i in got["issues"]} == {5: None, 6: "03 今", 7: None}
 
 
+# 人にしかできない確かめの残り
+LEFT = "human: 実機で動く"
+
+
 @pytest.mark.parametrize(
-    "code, body, waiting",
+    "code, body, unmet, waiting",
     [
-        (False, "## 受け入れ条件\n\n- [x] 実機で動く\n", [{"issue": 5, "reason": "残り", "progress": None}]),
-        (True, "## 受け入れ条件\n\n- [ ] 実機で動く\n", []),
-        (False, "## 受け入れ条件\n\n- [ ] 実機で動く\n- [ ] 一覧にも出す\n", []),
+        (False, "## 受け入れ条件\n\n- [x] 実機で動く\n", [LEFT], [{"issue": 5, "reason": LEFT, "progress": None}]),
+        (True, "## 受け入れ条件\n\n- [ ] 実機で動く\n", [LEFT], []),
+        (False, "## 受け入れ条件\n\n- [ ] 実機で動く\n- [ ] 一覧にも出す\n", [LEFT], []),
+        (False, "## 受け入れ条件\n\n- [ ] 実機で動く\n", ["選ぶ口が未実装", LEFT], []),
     ],
-    ids=["残りが確かめだけ", "残りがコードの作業", "条件が書き換えられた"],
+    ids=["残りが確かめだけ", "残りがコードの作業", "条件が書き換えられた", "未実装の行と人の確かめが混ざる"],
 )
-def test_流し直せる_partial_は確かめ待ちに入れない(code: bool, body: str, waiting: list[Any]) -> None:
+def test_流し直せる_partial_は確かめ待ちに入れない(code: bool, body: str, unmet: list[str], waiting: list[Any]) -> None:
     issue = {"number": 5, "title": "t", "labels": [], "body": body, "html_url": "https://github.com/o/r/issues/5", **BY}
     conditions = leftover.conditions_hash("## 受け入れ条件\n\n- [ ] 実機で動く\n")
-    row = {"name": "#5", "result": "partial", "pr": 70, "unmet": ["残り"], "unmet_code": code, "conditions": conditions}
+    row = {"name": "#5", "result": "partial", "pr": 70, "unmet": unmet, "unmet_code": code, "conditions": conditions}
     assert judge_materials.open_issues([issue], [row])[1] == waiting
 
 

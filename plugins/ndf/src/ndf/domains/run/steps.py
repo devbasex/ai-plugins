@@ -420,7 +420,7 @@ def wrap_up(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     条件の揃った周で流す（#6154）。書けなくても片付けは続ける（`ndf queue` は確かめ待ちとして残す）。"""
     if job.data.get("unmet"):
         job.say(f"満たしていない受け入れ条件が {len(job.data['unmet'])} 件あるので Issue を閉じない")
-        if not job.data.get(leftover.CODE):
+        if not leftover.code_left(job.data):
             _wait_on(job)
     else:
         job.outside.close_issue(job.number)
