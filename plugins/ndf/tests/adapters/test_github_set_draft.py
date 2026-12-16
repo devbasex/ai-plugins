@@ -1,4 +1,4 @@
-"""`GitHub.set_draft`: PR を下書きにする・外す。もうその状態なら mutation を送らない（#6300）。"""
+"""`GitHub.set_draft`: PR を下書きにする・外す。もうその状態なら mutation を送らない（#6300）。`GitHub.is_draft`: 今の状態を読む（#6361）。"""
 
 from __future__ import annotations
 
@@ -38,3 +38,8 @@ def test_下書きの状態を変えるときだけ_mutation_を送る(now: bool
     hub = _Hub(now)
     github.GitHub.set_draft(hub, 70, want)  # type: ignore[arg-type]
     assert hub.sent == sent
+
+
+@pytest.mark.parametrize("now", [True, False])
+def test_PR_が下書きかを読む(now: bool) -> None:
+    assert github.GitHub.is_draft(_Hub(now), 70) is now  # type: ignore[arg-type]

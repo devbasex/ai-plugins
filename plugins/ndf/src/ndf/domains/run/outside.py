@@ -219,6 +219,10 @@ class Outside:
         """PR を下書きにするか、下書きを外す（#6300）。"""
         self._hub().set_draft(pr, draft)
 
+    def is_draft(self, pr: int) -> bool:
+        """PR が下書きか（#6361）。"""
+        return self._hub().is_draft(pr)
+
     def merge(
         self, pr: int, head: str, checks: Sequence[str], seconds: float, interval: float, method: Optional[str] = None
     ) -> Optional[str]:
