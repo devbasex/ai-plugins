@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from typing import Any
+from typing import Any, Optional
 
 from ndf import identity
 from ndf.adapters import github
@@ -65,10 +65,14 @@ def start_settled(hub: github.GitHub, number: int) -> bool:
     return start_conditions.conditions_settled(raw["body"], (label["name"] for label in raw["labels"]))
 
 
-def approval_required(hub: github.GitHub, number: int) -> bool:
-    """Issue に承認の前にマージしない指定（`APPROVAL_LABEL`。#6300）か、本文にその求め（#6334）があるか。"""
+def approval_required(hub: github.GitHub, number: int) -> Optional[str]:
+    """Issue に承認の前にマージしない指定（`APPROVAL_LABEL`。#6300）か、本文にその求め（#6334）があれば、その出どころ
+    （ラベルか、当たった本文の文。#6359）。どちらも無ければ None。"""
     raw = hub.rest("GET", f"/repos/{hub.repo}/issues/{int(number)}")
-    return APPROVAL_LABEL in {label["name"] for label in raw["labels"]} or approval_text.asks_approval(raw["body"])
+    if APPROVAL_LABEL in {label["name"] for label in raw["labels"]}:
+        return f"ラベル `{APPROVAL_LABEL}` による指定"
+    line = approval_text.asking_line(raw["body"])
+    return None if line is None else f"本文の文「{line}」"
 
 
 def require_approval(hub: github.GitHub, number: int) -> None:
