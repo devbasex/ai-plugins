@@ -28,6 +28,9 @@
 その判断から問わず流さない。条件待ちは本文とラベルが持つので、周の境とバージョンの更新の後も残る。本文の `## 進行` に結果が書かれたら、
 流さずに判断し直す（`people`。#6330）。
 
+同じ失敗の繰り返しで流すのをやめた Issue は、人の要望が `#番号` で挙げ、判断が流すと決めたときだけ、その種類を外してキューへ戻す。
+閉じた Issue は戻さない（`failures.release_named_repeated`。#6364）。
+
 子の Issue を持つ Issue は、`ndf run` では終えられないので、判断の AI が回答してもキューへ入れない（#6127）。
 
 バージョンを出す扱いは `settle_release` にある。
@@ -41,6 +44,7 @@ from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from ndf.domains.queue import improve
+from ndf.domains.queue.failures import release_named_repeated
 from ndf.domains.queue.scope import INSIDE, NAMED, SCOPE
 from ndf.domains.queue.settle_release import collect_failure as _collect_failure
 from ndf.domains.queue.settle_release import named_issues as _named
@@ -49,6 +53,7 @@ from ndf.domains.queue.start_waits import people_row
 from ndf.domains.queue.shape import (
     ANSWERS,
     APPROVALS,
+    FACTS,
     PARENTS,
     PEOPLE,
     UNBLOCK,
@@ -306,8 +311,11 @@ def settle_answer(
     parents = set(entry.setdefault(PARENTS, []))  # 前の形の計画の途中の周には項目が無い
     _add_refusals(errors, answer["queue"], parents, "は子の Issue を持ち、ndf run では終えられないので流さない")
     _add_refusals(errors, answer["queue"], waiting, "は本文の着手の条件が揃うのを待つので流さない")
+    shut = closed | {f["issue"] for f in entry[FACTS] if f.get("closed")}
+    release_named_repeated(entry, _named(wishes) & set(answer["queue"]), shut)  # 人が流し直すと頼んだ種類は数え直す（#6364）
     repeated = repeated_issues(entry)
-    _add_refusals(errors, answer["queue"], repeated, "は同じ失敗の繰り返しで流すのをやめたので、NDF のバージョンが変わるまで流さない")
+    why = "は同じ失敗の繰り返しで流すのをやめたので、NDF のバージョンが変わるか、人の要望が番号を挙げて流し直すと頼むまで流さない"
+    _add_refusals(errors, answer["queue"], repeated, why)
     never = running | closed | asked | verifying | repeated | approving | outside | parents | waiting
     kept = never | blocked
     ordered = dict.fromkeys([*answer["queue"], *_queued_before(entry, answer)])
