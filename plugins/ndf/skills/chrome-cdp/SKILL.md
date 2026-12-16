@@ -102,7 +102,7 @@ hostname; hostname -i
 
 ```bash
 # コンテナが属するネットワークの名前とゲートウェイ（ホスト側の口）
-NET=$(docker inspect "$(hostname)" --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' | awk '{print $1}')
+NET=$(docker inspect "$(hostname)" --format '{{range $k,$v := .NetworkSettings.Networks}}{{println $k}}{{end}}' | head -n 1)
 GW=$(docker network inspect "$NET" --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}')
 # 接続を許すのはこのコンテナの IP だけ（同じネットワークの別のコンテナから届かせない）
 SELF_IP=$(docker inspect "$(hostname)" --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')
@@ -119,8 +119,10 @@ docker run -d --name "cdp-relay-$NET" --restart unless-stopped --network host al
 ssh <ホスト> 'set -e
 H=<コンテナの中の hostname の値>
 C=$(docker ps -q | xargs docker inspect --format "{{.Name}} {{.Config.Hostname}} {{.HostConfig.NetworkMode}}" \
-  | awk -v h="$H" "\$2==h && \$3 !~ /^container:/ {sub(\"/\",\"\",\$1); print \$1}")
-NET=$(docker inspect "$C" --format "{{range \$k,\$v := .NetworkSettings.Networks}}{{\$k}} {{end}}" | awk "{print \$1}")
+  | while read -r name host mode; do
+      if [ "$host" = "$H" ]; then case "$mode" in container:*) ;; *) echo "${name#/}" ;; esac; fi
+    done)
+NET=$(docker inspect "$C" --format "{{range \$k,\$v := .NetworkSettings.Networks}}{{println \$k}}{{end}}" | head -n 1)
 GW=$(docker network inspect "$NET" --format "{{range .IPAM.Config}}{{.Gateway}}{{end}}")
 IP=$(docker inspect "$C" --format "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}")
 [ -n "$C" ] && [ -n "$GW" ] && [ -n "$IP" ] || { echo "コンテナかゲートウェイか IP を引けません" >&2; exit 1; }
