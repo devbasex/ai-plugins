@@ -39,7 +39,7 @@ def test_killed_child_is_restarted_in_the_same_conversation(world, sig):
     os.kill(first["child_pid"], sig)
     second = wait_for(lambda: (s := world.running("t1"))["child_pid"] != first["child_pid"] and s)
     assert second["session_id"] == first["session_id"]
-    assert world.sections("t1") == [(first["session_id"], False), (first["session_id"], True)]
+    assert world.sections("t1", 2) == [(first["session_id"], False), (first["session_id"], True)]
 
 
 def test_reopened_wrapper_resumes_the_conversation_without_human_input(world):
@@ -50,7 +50,7 @@ def test_reopened_wrapper_resumes_the_conversation_without_human_input(world):
     world.start("again", [], {again.NAME: again.format("resume", first["session_id"])})
     name = wait_for(lambda: [n for n in world.names() if n != "t1"])[0]
     reopened = world.running(name, session_id=first["session_id"])
-    assert world.sections(name) == [(first["session_id"], True)]
+    assert world.sections(name, 1) == [(first["session_id"], True)]
     # tmux へは何も送らずに、続きの 1 文が会話へ入る
     wait_for(lambda: wrapper_again.CONTINUE_PROMPT in world.prompts(reopened))
 
@@ -60,5 +60,5 @@ def test_next_block_switches_to_a_new_conversation(world):
     first = world.running("t1")
     second = world.running("t1", section=2)
     assert second["session_id"] != first["session_id"]
-    assert world.sections("t1") == [(first["session_id"], False), (second["session_id"], False)]
+    assert world.sections("t1", 2) == [(first["session_id"], False), (second["session_id"], False)]
     wait_for(lambda: NEXT in world.prompts(second))
