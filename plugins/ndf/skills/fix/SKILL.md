@@ -1,6 +1,6 @@
 ---
 name: fix
-description: "Resolve the review comments on a PR: classify, fix, reply and resolve each thread, as pr-review --fix does. Run only when the user explicitly types it（PRの指摘を直す・/ndf:fix）."
+description: "Resolve the review comments on a PR: classify, fix, reply and resolve each thread, as pr-review --fix does. Use when the user explicitly types /ndf:fix（PRの指摘を直す・/ndf:fix）."
 argument-hint: "[PR番号] [--classify-only] [--severity-min critical|major]"
 disable-model-invocation: true
 allowed-tools:

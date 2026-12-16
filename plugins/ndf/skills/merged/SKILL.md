@@ -1,6 +1,6 @@
 ---
 name: merged
-description: "After a PR was merged, fast-forward the main directory to the base branch, then clean up worktrees and branches with ndf worktree merged and ndf worktree sweep. Run only when the user explicitly types it（マージ後の片付け・/ndf:merged）."
+description: "Clean up after a PR was merged: update the main directory to the base branch and remove merged worktrees and branches. Use when the user explicitly types /ndf:merged（マージ後の片付け・メインディレクトリを最新にする）."
 argument-hint: "[PR番号...]"
 disable-model-invocation: true
 allowed-tools:

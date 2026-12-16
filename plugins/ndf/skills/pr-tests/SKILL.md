@@ -1,6 +1,6 @@
 ---
 name: pr-tests
-description: "Run the test plan written in a PR body and post the results to the PR. Run only when the user explicitly types it（PRのテストを流す・/ndf:pr-tests）."
+description: "Run the test plan written in a PR body and post the results to the PR. Use when the user explicitly types /ndf:pr-tests（PRのテストを流す・/ndf:pr-tests）."
 argument-hint: "[PR番号]"
 disable-model-invocation: true
 allowed-tools:

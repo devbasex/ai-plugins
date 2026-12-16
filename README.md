@@ -202,15 +202,15 @@ ndf に入るもの:
 ### NDF の Skill の一覧
 
 **NDFプラグイン v12.3.15** に入る Skill の数は、AI ツールごとに違います。
-Claude Code向け core 35個、Codex向け core 31個です（配る先は [manifests/skills.json](./plugins/ndf/manifests/skills.json) が決めます）。
-元Skills（35個）の内訳は次のとおりです。
-  - Pull Request とレビュー (2): pr, pr-review
+Claude Code向け core 38個、Codex向け core 34個です（配る先は [manifests/skills.json](./plugins/ndf/manifests/skills.json) が決めます）。
+元Skills（38個）の内訳は次のとおりです。
+  - Pull Request とレビュー (4): pr, pr-review, fix, pr-tests
   - 開発の進め方 (14): development-workflow, requirements-design, design, document-rebuild, document-sources, document-drafting, tdd-cycle, refactoring, quality-gates, release, release-verification, out-of-scope, backlog-refinement, layout-review
   - 原則と書き方 (6): ndf-policies, decision-request, problem-solving, logging-guidelines, document-style, ml-model-structure
   - 品質と実行環境 (4): qa-security-scan, docker-container-access, chrome-cdp, official-skills-autoloader
   - 外部サービス (1): document-systems
   - 複数の AI によるレビューとリファクタリング (3): cross-review, cross-refactoring, external-ai
-  - 作業場所 (1): worktree
+  - 作業場所 (2): worktree, merged
   - 運用 (4): skill-stats, statusline, install-wrapper, restart
 
 ## もっと知る
