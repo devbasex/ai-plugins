@@ -581,9 +581,7 @@ def fallbacks(
     extra = {str(source): account_effective.stat_stamp(source)} if source is not None else {}  # 通ったか外れたかによらず依存先に入れる
     path = str(reg.book_path(read.store))
     # 元の `--settings` と登録簿は 1 回だけ読み、名前ごとに違う helper の合成と確かめだけを当てる
-    book = _book(read.store) if read.registry else None
-    on = read.keys and book is not None and reg.use_on(book)
-    names = sorted(n for n, row in book["keys"].items() if not account_budget.is_spent(row, time.time())) if on else []
+    book, names = _live_keys(read)
     gated = bool(names) or (metered is not None and _is_key(metered))
     src = _source(argv, cwd) if gated else ({}, False)
 
@@ -599,11 +597,7 @@ def fallbacks(
         env = session_env.child_env(environ, Path(), reg.METERED, decided=True)  # 起動先を確定した子の環境（状態の保存先を読まない）
         got = _build(env, metered, cwd, argv, [], src)
         # 設定が `PATH` を重ねれば、実際の子と同じくその `PATH` で `claude` を解く
-        own = (
-            exe_in(got.child)
-            if not isinstance(got, str) and got.helper is not None and got.child.get("PATH") != environ.get("PATH")
-            else None
-        )
+        own = exe_in(got.child) if _own_path(got, environ) else None
         out.append(_probe(reg.METERED, got, {**read.stamps, **extra}, cwd, environ, own or exe_of))
     for name in names:
         target = f"{KEY_PREFIX}{name}"
@@ -612,6 +606,18 @@ def fallbacks(
             got = _key_build(env, name, book, argv, [], src)
             out.append(_probe(target, got, {path: read.stamps.get(path), **extra}, cwd, environ, exe_of))
     return out
+
+
+def _live_keys(read: Read) -> tuple[Optional[dict], list[str]]:
+    """登録簿（読まない起動は None）と、候補に並べる API キーの名前（`off` でなく使い切っていないもの。キーを渡せない起動は空）。"""
+    book = _book(read.store) if read.registry else None
+    on = read.keys and book is not None and reg.use_on(book)
+    return book, (sorted(n for n, row in book["keys"].items() if not account_budget.is_spent(row, time.time())) if on else [])
+
+
+def _own_path(got: Union[Made, str], environ: Mapping[str, str]) -> bool:
+    """合成した helper の設定が `PATH` を重ねたか（実際の子と同じく、その `PATH` で `claude` を解き直す）。"""
+    return not isinstance(got, str) and got.helper is not None and got.child.get("PATH") != environ.get("PATH")
 
 
 def _probe(
