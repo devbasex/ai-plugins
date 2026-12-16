@@ -1,6 +1,6 @@
 """文脈の切り替えの 2 つの値（判断開始の値・運用上限）を 1 つの規則で解く（#3995 の決定 1・5・#6247）。
 
-値は設定のキー `relay.context_decide_from`・`relay.context_limit` から引く（スコープの優先と、環境変数 `NDF_CONTEXT_LIMIT` が
+値は設定のキー `relay.context_decide_from`・`relay.context_limit` から引く（スコープの重ね方と、環境変数 `NDF_CONTEXT_LIMIT` が
 運用上限を替えることは `ndf.core.settings` が決める）。どこにも書いていなければ上限の設定（`contracts/limits/context.decide-from.json`・
 `contracts/limits/context.limit.json`）の値を使う。判断開始の値が運用上限を上回れば同じ値へ下げる。上限の設定の引き方は
 呼び出し元が渡す（hook と `ndf relay context` は検証を通さず直に読む `hooks.tables.policy_value`。上限の設定の形は `ndf check`

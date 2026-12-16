@@ -19,6 +19,7 @@
           "container",
           "repo"
         ],
+        "merge": "max",
         "unit": "秒",
         "default_from": "workflow/run#steps.{parent}.seconds",
         "since": "12.4.0",
@@ -114,6 +115,7 @@
               "local",
               "launch"
             ],
+            "merge": "min",
             "unit": "token",
             "env": "NDF_CONTEXT_LIMIT",
             "default_from": "limits/context.limit#count",
@@ -134,6 +136,7 @@
               "repo",
               "local"
             ],
+            "merge": "min",
             "unit": "token",
             "default_from": "limits/context.decide-from#count",
             "applies": "now",

@@ -149,13 +149,23 @@ def _repo_with(tmp_path: Path, body: str) -> settings.Settings:
     return settings.Settings(root, root, {"XDG_CONFIG_HOME": str(tmp_path / "config")})
 
 
-def test_values_written_in_a_scope_are_used_and_the_env_still_wins(tmp_path):
+def test_values_written_in_a_scope_are_used_and_a_lower_env_lowers_them(tmp_path):
     opened = _repo_with(tmp_path, json.dumps({"version": 1, "relay": {"context_limit": 400_000, "context_decide_from": 320_000}}))
     got = thresholds({}, limits.value, opened)
     assert (got.decide_from, got.limit, got.sources) == (320_000, 400_000, {"decide_from": "repo", "limit": "repo"})
     env = {**opened.env, "NDF_CONTEXT_LIMIT": "250000"}
     got = thresholds(env, limits.value, settings.Settings(opened.top, opened.main, env))
     assert (got.decide_from, got.limit, got.sources) == (250_000, 250_000, {"decide_from": "env", "limit": "env"})
+
+
+@pytest.mark.parametrize("scope", ["pc", "container"])
+def test_issue_6253_a_limit_lowered_on_the_pc_is_used_over_the_repository(tmp_path, scope):
+    opened = _repo_with(tmp_path, json.dumps({"version": 1, "relay": {"context_limit": 400_000}}))
+    written = settings.scope_dir(opened.env) / f"{scope}.json"
+    written.parent.mkdir(parents=True)
+    written.write_text(json.dumps({"version": 1, "relay": {"context_limit": 250_000}}), encoding="utf-8")
+    got = thresholds({}, limits.value, opened)
+    assert (got.decide_from, got.limit, got.sources["limit"]) == (250_000, 250_000, scope)
 
 
 def test_a_broken_settings_file_stops_the_command_but_the_hook_runs_with_the_defaults(tmp_path):

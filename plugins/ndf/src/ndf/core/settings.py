@@ -30,6 +30,7 @@ OVERRIDE, DEEP, MIN, MAX = "override", "deep", "min", "max"
 NORMAL, GUARD, COMMAND = "normal", "guard", "command"
 # 使わなかった理由
 OVERRIDDEN, NOT_ALLOWED, INVALID, UNKNOWN, REMOVED = "overridden", "scope_not_allowed", "invalid", "unknown_key", "removed"
+LARGER, SMALLER = "larger", "smaller"  # 小さい方・大きい方で比べて負けた値
 # スコープを持つ新しいキーのファイル。ユーザー・所有PC・コンテナのファイルも、このファイルのバージョンの決まりを使う
 SHARED_FILE = place_paths.name_in_place("scoped-settings")
 # リポジトリの設定の保存先（`.ndf`）
@@ -307,11 +308,13 @@ def settle(found: Definition, usable: list[Written]) -> Resolved:
             value = _deep(value, one.value)
         scopes = tuple(w.scope for w in usable) if len(usable) > 1 else ()
         return Resolved(found, value, top.scope, top.path, tuple(Unused(w, OVERRIDDEN) for w in base), scopes)
+    lost = OVERRIDDEN
     if how in (MIN, MAX):
-        pick = min if how == MIN else max
+        pick, lost = (min, LARGER) if how == MIN else (max, SMALLER)
         top = pick(reversed(usable), key=lambda w: w.value)
-    rest = [w for w in reversed([*base, *usable]) if w is not top]
-    return Resolved(found, top.value, top.scope, top.path, tuple(Unused(w, OVERRIDDEN) for w in rest))
+    # 効いた値と同じ値は、比べてではなく優先の順で負けている
+    rest = [Unused(w, OVERRIDDEN if w.value == top.value else lost) for w in reversed(usable) if w is not top]
+    return Resolved(found, top.value, top.scope, top.path, (*rest, *(Unused(w, OVERRIDDEN) for w in base)))
 
 
 @dataclass

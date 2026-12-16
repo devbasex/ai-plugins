@@ -374,11 +374,13 @@
               "reason": {
                 "enum": [
                   "overridden",
+                  "larger",
+                  "smaller",
                   "scope_not_allowed",
                   "invalid",
                   "removed"
                 ],
-                "description": "overridden は重ね方で負けた、scope_not_allowed は置けないスコープ、invalid は形の違う環境変数、removed は消した環境変数（path が変数の名前）"
+                "description": "overridden は優先の順で負けた、larger は小さい方を使うキーで大きくて負けた、smaller は大きい方を使うキーで小さくて負けた、scope_not_allowed は置けないスコープ、invalid は形の違う環境変数、removed は消した環境変数（path が変数の名前）"
               }
             }
           }

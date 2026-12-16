@@ -169,10 +169,10 @@ def test_list_and_get_return_the_value_the_scope_and_the_unused_values(tmp_path:
     monkeypatch.delenv("NDF_CONTEXT_LIMIT", raising=False)
 
     got = _out(capsys, "get", "relay.context_limit", "--root", str(root))["items"][0]
-    assert (got["value"], got["scope"], got["path"], got["pending"]) == (400000, "repo", ".ndf/settings.json", False)
+    assert (got["value"], got["scope"], got["path"], got["pending"]) == (250000, "pc", str(folder / "pc.json"), False)
     assert [(u["scope"], u["value"], u["reason"]) for u in got["unused"]] == [
-        ("pc", 250000, "overridden"),
-        ("user", 300000, "overridden"),
+        ("repo", 400000, "larger"),
+        ("user", 300000, "larger"),
         ("default", 350000, "overridden"),
     ]
 
