@@ -37,14 +37,17 @@ env | grep -qE '^REMOTE_CONTAINERS=' && echo "Dev Containers の中"
 
 | 経路 | 当たる環境 | 利用者の PC までの道 |
 | --- | --- | --- |
-| A. 同じ PC の Docker | Docker Desktop（macOS / Windows）の上のコンテナ。`host.docker.internal` が引ける | コンテナ → `host.docker.internal:9222` → Chrome |
+| A. 同じ PC の Docker | Docker Desktop（macOS / Windows）の上のコンテナで、エディタと Chrome も同じ PC にある。`host.docker.internal` が引ける | コンテナ → `host.docker.internal:9222` → Chrome |
 | B. リモートのホスト | クラウドの VM（EC2 など）の上のコンテナに、エディタが SSH でつないでいる。`host.docker.internal` が引けない | Chrome ← SSH の `RemoteForward` ← ホストの `127.0.0.1:9222` ← 中継コンテナ ← コンテナ |
+| C. 別の PC の WSL | エディタと Chrome の PC（Windows）がコンテナのホストと別の PC で、ホストの 9222 が使用中（ホストの Chrome など）。`RemoteForward 9222` は番号がぶつかる。Windows の WSL に sshd がある | コンテナの `127.0.0.1:<空きポート>` → ホスト（踏み台）→ WSL の sshd → Chrome。手順は [references/wsl-ssh-route.md](references/wsl-ssh-route.md) で、下の 2 の Chrome の起動のほかは 3・4 を読まない |
 
-どちらにも当たらない（ホストへ SSH していない・PC から VM へ届く経路が無い）ときは、ここで止めて、当たらなかった理由を報告する（構成の選択は問わない）。**Tailscale などで 9222 をネットワークへ開く案は採らない**（下の「安全のための決まり」）。
+ホストの 9222 が使用中かは、ホストで `curl -s -m 5 http://127.0.0.1:9222/json/version` が応答するか（または `ss -ltn 'sport = :9222'` に待ち受けがあるか）で見る。
+
+どれにも当たらない（ホストへ SSH していない・PC から VM へ届く経路が無い）ときは、ここで止めて、当たらなかった理由を報告する（構成の選択は問わない）。**Tailscale などで 9222 をネットワークへ開く案は採らない**（下の「安全のための決まり」）。
 
 ## 2. 利用者の PC 側の設定（利用者が行う）
 
-利用者に頼む（問うときの `metadata.source` は `ndf-ask:human-action`）。利用者の PC で動くエージェント（WSL の Claude など）がいるなら、[references/local-side-setup.md](references/local-side-setup.md) をそのまま指示書として渡す。
+利用者に頼む（問うときの `metadata.source` は `ndf-ask:human-action`）。利用者の PC で動くエージェント（WSL の Claude など）がいるなら、[references/local-side-setup.md](references/local-side-setup.md) をそのまま指示書として渡す（経路 B のための指示書で、`RemoteForward` を足すので経路 C では渡さない）。
 
 ### Chrome を専用プロファイルで起動する
 
@@ -90,8 +93,9 @@ docker run -d --name cdp-relay --restart unless-stopped --network host alpine/so
 ## 4. つながったか確かめる
 
 ```bash
-CDP_HOST=host.docker.internal   # 経路 B なら上の $GW
-curl -s -m 5 "http://$CDP_HOST:9222/json/version" -H 'Host: localhost:9222'
+CDP_HOST=host.docker.internal   # 経路 B なら上の $GW、経路 C なら 127.0.0.1
+CDP_PORT=9222                   # 経路 C なら転送の空きポート
+curl -s -m 5 "http://$CDP_HOST:$CDP_PORT/json/version" -H 'Host: localhost:9222'
 ```
 
 **Host ヘッダを `localhost:9222` に上書きする。** Chrome は Host が IP でも localhost でもない接続を拒む（`Host header is specified and is not an IP address or localhost`）。WebSocket の接続も同じ。上書きが要るのは `host.docker.internal` のような名前で接続するときで、IP（経路 B の中継など）で接続するなら上書きしなくても通る。上書きしても害はないので、下の手順は常に上書きする。
@@ -110,7 +114,7 @@ Node の `fetch` は Host ヘッダを変えられないので、エンドポイ
 const http = require('http');
 const { chromium } = require('playwright'); // または '@playwright/test'
 
-const CDP = { host: process.env.CDP_HOST, port: 9222 };
+const CDP = { host: process.env.CDP_HOST, port: Number(process.env.CDP_PORT || 9222) };
 const HOST = 'localhost:9222';
 
 function wsEndpoint() {
@@ -121,6 +125,7 @@ function wsEndpoint() {
       res.on('end', () => {
         const ws = new URL(JSON.parse(body).webSocketDebuggerUrl);
         ws.hostname = CDP.host;
+        ws.port = String(CDP.port);
         resolve(ws.toString());
       });
     }).on('error', reject);
@@ -154,7 +159,7 @@ Chrome の起動のしかたによっては、ブラウザ全体への命令が�
 ```js
 const WebSocket = require('ws');                         // Node 標準の WebSocket は Host を変えられない
 const page = (await getJson('/json/list')).find((t) => t.type === 'page');   // getJson は Host を上書きした http.get
-const u = new URL(page.webSocketDebuggerUrl); u.hostname = CDP.host;
+const u = new URL(page.webSocketDebuggerUrl); u.hostname = CDP.host; u.port = String(CDP.port);
 const ws = new WebSocket(u.toString(), { headers: { Host: 'localhost:9222' } });
 ws.on('open', () => ws.send(JSON.stringify({ id: 1, method: 'Network.getCookies', params: { urls: [`${origin}/`] } })));
 // 応答の cookies を storageState の形（name・value・domain・path・expires（session なら -1）・httpOnly・secure・sameSite）へ直して保存する
@@ -173,6 +178,6 @@ Playwright のテストでは `use: { storageState: '.auth/state.json' }` で読
 
 ## 完了報告に書くこと
 
-- 使った経路（A / B）と、立てた・使った中継（名前と待ち受けアドレス）
+- 使った経路（A / B / C）と、立てた・使った中継か転送（名前と待ち受けアドレス）。経路 C は転送を切ったか
 - 取り出した Cookie の origin と件数（値は書かない）
 - 利用者に頼んだ設定と、まだ済んでいないもの
