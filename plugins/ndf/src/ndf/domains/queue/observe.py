@@ -42,7 +42,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.contracts import limits
 from ndf.domains.queue import start_waits, trigger
-from ndf.domains.queue.failures import count_failure, forget_user_stops, release_version_stops
+from ndf.domains.queue.failures import count_failure, forget_user_stops, release_older_repeated, release_version_stops
 from ndf.domains.queue.pause import overdue
 from ndf.domains.queue.scope import AUTHORS, INSIDE, OUTSIDE, SCOPE
 from ndf.domains.queue.shape import (
@@ -403,6 +403,7 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     """1 つのリポジトリの流している `ndf run` の状態を読んで計画を直し、判断へ渡す出来事を返す。"""
     release_version_stops(entry)
     forget_user_stops(entry)
+    release_older_repeated(entry)
     _read_shared(world, main, entry)
     world.sweep_scratch(main)
     _observe_release(world, main, entry)

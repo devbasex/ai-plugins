@@ -16,7 +16,7 @@ import pytest
 from ndf.domains.queue import account_usage, authors, events, observe, plan, priority, settle, shape, starts, trigger
 from ndf.domains.queue import scope as scope_mod
 from ndf.domains.queue.pause import PAUSE
-from ndf.domains.run import halt, lock, record
+from ndf.domains.run import halt, lock, record, upgrade
 
 MAIN = "/repo/a"
 MATERIAL = {"what": "本番へのマージ", "pulls": ["https://github.com/o/r/pull/9"], "head": "abc", "risks": ["無し"]}
@@ -536,7 +536,13 @@ def test_同じ工程_同じ理由の止まりが回数に達すると_その種
     state = plan.turn(tmp_path, world)
     entry = state["repos"][MAIN]
     assert entry["repeated"] == [
-        {"kind": "check: pytest が見つからない", "step": "check", "reason": "pytest が見つからない", "issues": [1, 2]}
+        {
+            "kind": "check: pytest が見つからない",
+            "step": "check",
+            "reason": "pytest が見つからない",
+            "issues": [1, 2],
+            "version": upgrade.OWN_VERSION,
+        }
     ]
     assert 1 not in entry["queue"] + entry["running"] and 2 not in entry["queue"] + entry["running"]  # AI が戻しても流さない
     world.states[3] = ("stopped", "check", "pytest が見つからない")  # 同じ種類の 3 回目も加える
@@ -560,7 +566,7 @@ def test_人が止めた_Issue_は何件でも同じ失敗として数えず_止
 def test_計画に残る人の停止の数と流すのをやめた種類を外し_待ち行列へは判断が入れたときに流す() -> None:
     kind, other = f"build: {halt.REASON}", "check: pytest が見つからない"
     stuck = [{"issue": n, "state": "stopped_by_user", "step": "build", "reason": halt.REASON} for n in (1, 2)]
-    kept = {"kind": other, "step": "check", "reason": "pytest が見つからない", "issues": [3, 4], "cause": 901}
+    kept = {"kind": other, "step": "check", "reason": "pytest が見つからない", "issues": [3, 4], "version": upgrade.OWN_VERSION}
     entry = {
         **shape.new_entry(),
         "stuck": stuck,

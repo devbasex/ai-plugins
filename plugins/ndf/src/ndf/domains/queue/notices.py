@@ -53,10 +53,10 @@ def _repo_notices(main: str, entry: Mapping[str, Any]) -> list[tuple[str, str, s
     for w in (w for w in entry[WAITS] if start_waits.human_work_of(w)):  # 人の作業が変われば、もう一度知らせる
         what = start_waits.human_work_text(w)
         out.append((f"{main}|human|{w['issue']}|{what}", main, "question", f"#{w['issue']}", f"#{w['issue']} の人の作業待ち: {what}"))
-    for r in entry[REPEATED]:
+    for r in entry[REPEATED]:  # 後から Issue が加われば、もう一度知らせる（#6292）
         numbers = " ".join(f"#{n}" for n in r["issues"])
         text = f"同じ失敗（{r['kind']}）で {numbers} を流すのをやめた"
-        out.append((f"{main}|repeated|{r['kind']}", main, "failure", f"#{r['issues'][0]}", text))
+        out.append((f"{main}|repeated|{r['kind']}|{numbers}", main, "failure", f"#{r['issues'][0]}", text))
     return out
 
 
