@@ -211,9 +211,8 @@ def _workflow_value(at: list[str]) -> Any:
 
 def shape_error(value: Any, schema: Mapping[str, Any]) -> Optional[str]:
     """型・選べる値・範囲・形（`pattern`）・配列の要素に合わなければその説明。スキーマの全体では確かめない（書くときに確かめる）。"""
-    kind = schema.get("type")  # 型を 1 つに決めていないキーは型を確かめない
-    if isinstance(kind, str) and not (isinstance(value, _TYPES[kind]) and (kind == "boolean" or not isinstance(value, bool))):
-        return f"型が {kind} でない"
+    if (wrong := _type_error(value, schema.get("type"))) is not None:
+        return wrong
     if "enum" in schema and value not in schema["enum"]:
         return f"選べる値は {'・'.join(map(str, schema['enum']))}"
     if isinstance(value, (int, float)) and not isinstance(value, bool):
@@ -223,6 +222,14 @@ def shape_error(value: Any, schema: Mapping[str, Any]) -> Optional[str]:
     if isinstance(value, list) and isinstance(schema.get("items"), dict):
         return next((e for e in (shape_error(v, schema["items"]) for v in value) if e is not None), None)
     return None
+
+
+def _type_error(value: Any, kind: Any) -> Optional[str]:
+    """型が合わなければその説明。型を 1 つに決めていないキーは確かめない。真偽値は boolean の型にだけ合う。"""
+    if not isinstance(kind, str):
+        return None
+    fits = isinstance(value, _TYPES[kind]) and (kind == "boolean" or not isinstance(value, bool))
+    return None if fits else f"型が {kind} でない"
 
 
 def _range_error(value: float, schema: Mapping[str, Any]) -> Optional[str]:
