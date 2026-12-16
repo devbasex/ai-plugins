@@ -77,6 +77,12 @@ def owned_by_issue(folder: Path, number: int) -> Iterator[None]:
         scratch.close_scratch(made)
 
 
+def issue_place() -> Optional[tuple[Path, int]]:
+    """今の工程の記録の保存先と Issue の番号。Issue の工程の外なら None。"""
+    owner = _owner.get()
+    return None if owner is None else (owner.folder, owner.number)
+
+
 def scratch_env() -> dict[str, str]:
     """今の工程の子の環境へ重ねる、専用の一時領域の値。Issue の工程の外なら空。"""
     owner = _owner.get()

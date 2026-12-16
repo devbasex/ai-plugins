@@ -62,6 +62,8 @@ class LastOne(Generic[_Key, _Value]):
 
 # GitHub Actions の workflow を置くディレクトリ（`ndf project protect` が docs のブランチを守る workflow を探す）
 WORKFLOWS_DIR = ".github/workflows"
+# Claude Code の hook の入力の、Tool の引数のキー（hook と `ndf run` の Bash の前の hook が読む）
+TOOL_INPUT = "tool_input"
 # GitHub Actions の中で動いていることを示す環境変数（値は `true`）
 ACTIONS_ENV = "GITHUB_ACTIONS"
 # CD の組み立て（`ndf release-steps assemble`）が、作った PR の番号・ブランチ・HEAD を実行の結果へ残す注記（annotation）の文の頭。

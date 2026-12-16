@@ -5,8 +5,8 @@
 `contracts/limits/launch.wait.llm-cli.json` で、越えたら `NoSlot` を送って起動しない。
 
 スロットを持つ実行（テストのスロットの中など。環境変数 `NDF_TEST_SLOT_HELD`）の子孫は、親のスロットの中で動くので取らず待たない。
-取ったスロットは子へ渡す環境変数（`slot_pool.PARENT_ENV`）で受け継がせ、CLI が動かすテストは CLI の重みを含めて数える
-（CLI の持つ分でテストが自分を待たない）。
+取ったスロットは子へ渡す環境変数（`slot_pool.PARENT_ENV`）で受け継がせる。テストは CLI の持つ分で待たない（`slot_pool.take` の
+`uncounted`。#6374）。
 
     with launch_slot.held("claude") as slot_env:   # 取れるまで待つ。越えたら NoSlot
         proc = subprocess.Popen(..., env={**env, **slot_env})
@@ -31,7 +31,7 @@ from ndf.contracts import limits
 from ndf.testing import limits as test_limits
 from ndf.testing import machine, slots
 
-KIND = "llm-cli"
+KIND = slot_pool.CLI_KIND
 WAIT_POLICY = "launch.wait.llm-cli"
 
 ReadMemory = Callable[[], Optional[int]]

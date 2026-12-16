@@ -7,8 +7,8 @@
 オーナーのプロセスが消えるとカーネルがロックを解くので、ロックの取れる記述は数えない。取る判定は保存先の
 `pool.lock` の中で行い、2 つの起動が同じ空きを数えない。
 
-スロットを持つ起動（LLM の CLI）の子孫は、環境変数 `NDF_LAUNCH_SLOT_PARENT` で親のスロットを受け継ぐ。子孫が取るスロット（CLI が
-動かすテスト）は親の重みを自分の重みに含めて数え、親とほかの CLI の持つ分で待たない（`take` の `absorbed`）。
+スロットを持つ起動（LLM の CLI）の子孫は、環境変数 `NDF_LAUNCH_SLOT_PARENT` で親のスロットを受け継ぐ。テストは CLI の中で動くかに
+関わらず、CLI の持つ分で待たず、ほかのテストの分だけで待つ（`take` の `uncounted`。#6374）。
 
     taken = slot_pool.take(directory, capacity_mib, slot_pool.weight_mib("llm-cli"), {"pid": os.getpid()})
     if taken is not None:          # 空きが無ければ None（呼び手が待つ）
@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 import os
 import threading
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -39,6 +39,8 @@ WEIGHT_POLICY = "launch.weight."
 POOL_LOCK_POLICY = "launch.slot-lock"
 # スロットを持つ起動の子孫が受け継ぐ環境変数。値は親のスロットのパスの頭（`slot-<番号>`）
 PARENT_ENV = "NDF_LAUNCH_SLOT_PARENT"
+# LLM の CLI の起動の種類（記述の `kind`）。テストは CLI の分を数えずに取る（`take` の `uncounted`。#6374）
+CLI_KIND = "llm-cli"
 
 
 def weight_mib(kind: str) -> int:
@@ -115,19 +117,6 @@ def parent_env(directory: Path, index: int) -> dict[str, str]:
     return {PARENT_ENV: str(slot_path(directory, index))}
 
 
-def parent_index(directory: Path, environ: Mapping[str, str]) -> int | None:
-    """`environ` が受け継いだ親のスロットのうち、保存先 `directory` にあるものの番号。無い・別の保存先なら None。"""
-    value = environ.get(PARENT_ENV)
-    if not value:
-        return None
-    path = Path(value)
-    try:
-        same = path.parent.resolve() == directory.resolve()
-    except OSError:  # noqa: NDF401 ファイル: パスを解けなければ親のスロットとして扱わない
-        return None
-    return slot_index(path) if same else None
-
-
 @dataclass
 class Taken:
     """取ったスロット。`release` で記述を消してロックを返す。"""
@@ -169,20 +158,13 @@ def _weight(description: Mapping[str, object]) -> int:
     return value if is_int(value) else 0
 
 
-def _counted(owners: Mapping[int, Mapping[str, object]], absorbed: int | None) -> dict[int, Mapping[str, object]]:
-    """取る判定で数えるオーナー。親のスロット `absorbed` と、親と同じ種類（`kind`）のほかのオーナーは数えない。
+def _counted(owners: Mapping[int, Mapping[str, object]], uncounted: Collection[str]) -> list[Mapping[str, object]]:
+    """取る判定で数えるオーナーの記述。種類（`kind`）が `uncounted` のオーナーは数えない。
 
-    子孫の重みは親の分を含み、ほかの同じ種類の起動（ほかの LLM の CLI）は配下のテストの重みで数えられる。
-    親の分やほかの CLI の分で待つと、CLI どうしが互いの配下のテストを待ち合って止まる。
+    テストが CLI の分で待つと、CLI の配下のテストが自分の親やほかの CLI を待ち合って止まり、`max_runs` が 1 なら CLI が 1 本でも
+    動く間は検査の工程のテストが流れない（#6374）。
     """
-    if absorbed not in owners:
-        return dict(owners)
-    kind = owners[absorbed].get("kind")
-    return {
-        index: description
-        for index, description in owners.items()
-        if index != absorbed and (kind is None or description.get("kind") != kind)
-    }
+    return [description for description in owners.values() if description.get("kind") not in uncounted]
 
 
 def held_mib(directory: Path) -> int:
@@ -196,21 +178,20 @@ def take(
     weight: int,
     owner: Mapping[str, object],
     *,
-    absorbed: int | None = None,
+    uncounted: Collection[str] = (),
     lock_seconds: float | None = None,
 ) -> Taken | None:
     """重み `weight`（MiB）のスロットを取る。生きたオーナーの重みと足して容量を超えれば None。
 
-    オーナーが 1 つも無ければ容量を超える重みでも取る（重い起動 1 本が永く待たない）。`absorbed` は親のスロットの番号で、
-    その重みと、親と同じ種類（`kind`）のほかのオーナーの重みは数えない（子孫の重みが親の分を含む。親やほかの CLI の
-    持つ分で子孫が待たない）。「オーナーが無ければ取る」も数えるオーナーだけで見る。
+    オーナーが 1 つも無ければ容量を超える重みでも取る（重い起動 1 本が永く待たない）。`uncounted` は数えない種類（`kind`）で、
+    テストは CLI の分で待たない（#6374）。「オーナーが無ければ取る」も数えるオーナーだけで見る。
     `lock_seconds` は排他を待つ上限の秒（0 なら待たない。省けば設定の上限）。
     排他を待ちきれないときは `filelock.Timeout`、保存先へ書けないときは `OSError` を送る。
     """
     with lock(directory / POOL_LOCK).acquire(timeout=pool_lock_seconds() if lock_seconds is None else lock_seconds):
         owners = _live_owners(directory)
-        counted = _counted(owners, absorbed)
-        if counted and sum(_weight(description) for description in counted.values()) + weight > capacity_mib:
+        counted = _counted(owners, uncounted)
+        if counted and sum(_weight(description) for description in counted) + weight > capacity_mib:
             return None
         index, held = _lock_free_index(directory, set(owners))
         taken = Taken(directory, index, weight, held)
