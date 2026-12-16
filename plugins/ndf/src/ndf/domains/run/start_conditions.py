@@ -104,13 +104,17 @@ def conditions_section(unmet: Iterable[str]) -> str:
     return f"{HEADING}\n\n" + "\n".join(_rendered(item) for item in unmet) + "\n"
 
 
+def typed(item: str) -> bool:
+    """満たせなかった受け入れ条件の 1 行 `item` が、条件の形（`after:`・`count:`・`human:`）で読めるか。"""
+    text = " ".join(item.split())
+    parsed = condition_of(f"- {text}")
+    return parsed is not None and text.startswith(f"{parsed['kind']}:")
+
+
 def _rendered(item: str) -> str:
     """条件の 1 行。種類の読めた行はそのまま、ほかは `human` の行にする。"""
     text = " ".join(item.split())
-    parsed = condition_of(f"- {text}")
-    if parsed is not None and text.startswith(f"{parsed['kind']}:"):
-        return f"- {text}"
-    return f"- {HUMAN}: {text}"
+    return f"- {text}" if typed(text) else f"- {HUMAN}: {text}"
 
 
 def put_section(body: str, section: str, heading: str = HEADING) -> str:

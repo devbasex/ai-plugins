@@ -18,7 +18,7 @@ from .conftest import git
 from .test_run import Fake, _with_phase
 
 BODY = "表を出す\n\n## 受け入れ条件\n\n- [ ] 一覧に出る\n- [ ] 実機で見える\n"
-LEFT = "実機で見える"
+LEFT = "human: 実機で見える"
 
 
 class Shared(Fake):
@@ -146,8 +146,10 @@ def test_マージ済みの_PR_を読めなければ_流さずに止まる(machi
 
 
 def test_マーカーは_チェックとほかの章の追記では外れず_条件か進行の書き換えで外れる() -> None:
-    left = leftover.read_note("要約\n\n" + leftover.pull_note({"unmet": ["a\nb", "c"], "conditions": leftover.conditions_hash(BODY)}))
-    assert left is not None and (left["unmet"], left["unmet_code"]) == (["a b", "c"], False)
+    left = leftover.read_note(
+        "要約\n\n" + leftover.pull_note({"unmet": ["human: a\nb", "human: c"], "conditions": leftover.conditions_hash(BODY)})
+    )
+    assert left is not None and (left["unmet"], left["unmet_code"]) == (["human: a b", "human: c"], False)
     same = [BODY, f"{BODY}\n\n{NO_COMMENTS}", BODY.replace("[ ]", "[x]"), f"{BODY}\n## ndf queue の追記\n\n補足\n"]
     assert [leftover.waits(left, body) for body in same] == [True] * 4
     changed = [BODY.replace("一覧", "帳票"), f"{BODY}\n## 進行\n\n実機で落ちた\n"]
@@ -155,8 +157,8 @@ def test_マーカーは_チェックとほかの章の追記では外れず_条
 
 
 def test_マーカーの無い前のバージョンの_PR_は_一覧だけを読み_進行が書かれるまで待つ() -> None:
-    old = leftover.read_note("要約\r\n\r\n満たしていない受け入れ条件（Issue は開いたまま残す）:\r\n- 実機\r\n\r\nRefs #7\r\n")
-    assert old == {"unmet": ["実機"], "unmet_code": False, "conditions": None}
+    old = leftover.read_note("要約\r\n\r\n満たしていない受け入れ条件（Issue は開いたまま残す）:\r\n- human: 実機\r\n\r\nRefs #7\r\n")
+    assert old == {"unmet": ["human: 実機"], "unmet_code": False, "conditions": None}
     assert leftover.waits(old, BODY) and not leftover.waits(old, f"{BODY}\n## 進行\n\n確かめた\n")
     assert leftover.read_note("要約\n\nCloses #7\n") is None
 
@@ -173,6 +175,36 @@ def test_最後にマージした_PR_は_開いた_PR_とフォークの同名�
     monkeypatch.setattr(Outside, "_hub", lambda self: Reader())
     found = Outside(tmp_path, "o/r", "").merged_pull("run/7")
     assert found is not None and found.number == 2
+
+
+@pytest.mark.parametrize("who", ["a", "b"])
+def test_未実装の行と人の確かめが混ざった残りは_AI_がコードの作業なしと回答しても確かめ待ちにせず続きを流す(
+    machines: Any, who: str
+) -> None:
+    merged: list[Pull] = []
+    first = Shared(machines.places["a"], merged)
+    first.unmet = ("選ぶ口と流す制御が未実装", LEFT)  # AI は unmet_code を偽で返した（#6312 の起点の #6304）
+    assert machines("a", first)["status"] == flow.DONE
+    assert first.waited == []  # 未実装の行があるので条件待ちにしない
+    assert "code=yes" in merged[0].body
+    outside = Shared(machines.places[who], merged)
+    outside.unmet = (LEFT,)
+    data = machines(who, outside)
+    assert (data["status"], data["unmet"], len(merged)) == (flow.DONE, [LEFT], 2)
+    assert "PR #70 がマージ済みで" in outside.prompts[0] and "- 選ぶ口と流す制御が未実装" in outside.prompts[0]
+
+
+@pytest.mark.parametrize(
+    ("unmet", "code", "left"),
+    [
+        (["human: 実機で見える", "after: #5", "count: `is:issue label:x` >= 3"], False, False),
+        (["human: 実機で見える", "未実装"], False, True),
+        (["after: 番号の無い行"], False, True),
+        (["human: 実機で見える"], True, True),
+    ],
+)
+def test_残りのコードの作業は_条件の形で書かれていない行があれば有る(unmet: list[str], code: bool, left: bool) -> None:
+    assert leftover.code_left({"unmet": unmet, leftover.CODE: code}) is left
 
 
 @pytest.mark.parametrize(("code", "written"), [(False, [(7, [LEFT])]), (True, [])])

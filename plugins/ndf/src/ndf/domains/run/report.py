@@ -253,7 +253,7 @@ def status_row(data: Mapping[str, Any]) -> dict[str, Any]:
         out["approval"] = data["approval"]
     if state == flow.PARTIAL:
         out["unmet"] = data["unmet"]
-        out[leftover.CODE] = bool(data.get(leftover.CODE))
+        out[leftover.CODE] = leftover.code_left(data)
         out[leftover.CONDITIONS] = data.get(leftover.CONDITIONS)
     if (moved := detach.relaunching(data)) is not None:
         out[NEWER_VERSION] = moved

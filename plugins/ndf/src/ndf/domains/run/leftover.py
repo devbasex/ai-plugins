@@ -59,12 +59,20 @@ def authored_hash(body: str) -> str:
     return hashlib.sha256(" ".join(" ".join(kept).split()).encode()).hexdigest()[:16]
 
 
-def waits(left: Mapping[str, Any], body: Optional[str]) -> bool:
-    """残り `left`（`unmet_code`・`conditions`）のある Issue を流さずに確かめを待つか。`body` は今の Issue の本文。
+def code_left(left: Mapping[str, Any]) -> bool:
+    """残り `left`（`unmet`・`unmet_code`）にコードの作業があるか。AI がコードの作業があると回答したか、条件の形
+    （`after:`・`count:`・`human:`）で書かれていない行（「未実装」など）が 1 つでもあれば真（#6312）。
 
-    残りにコードの作業があるか、マージした後に受け入れ条件か `## 進行` が書き換えられていれば偽。
+    確かめ待ちは人の作業か名指しした Issue・検索を待つ状態なので、形の無い行を待たせると作られないまま残る。"""
+    return bool(left.get(CODE)) or not all(start_conditions.typed(u) for u in left["unmet"])
+
+
+def waits(left: Mapping[str, Any], body: Optional[str]) -> bool:
+    """残り `left`（`unmet`・`unmet_code`・`conditions`）のある Issue を流さずに確かめを待つか。`body` は今の Issue の本文。
+
+    残りにコードの作業があるか（`code_left`）、マージした後に受け入れ条件か `## 進行` が書き換えられていれば偽。
     条件のハッシュ値を持たない前のバージョンの残りは、`## 進行` が書かれるまで待つ。"""
-    if left.get(CODE):
+    if code_left(left):
         return False
     if left.get(CONDITIONS) is None:
         return not progress_of(body)
@@ -77,7 +85,7 @@ def pull_note(data: Mapping[str, Any]) -> str:
     note = f"{_HEAD}\n{lines}"
     if data.get(CONDITIONS) is None:  # 前のバージョンが書き始めた記録
         return note
-    return f"{note}\n\n<!-- ndf-run: code={'yes' if data.get(CODE) else 'no'} conditions={data[CONDITIONS]} -->"
+    return f"{note}\n\n<!-- ndf-run: code={'yes' if code_left(data) else 'no'} conditions={data[CONDITIONS]} -->"
 
 
 def read_note(pull_body: str) -> Optional[dict[str, Any]]:
