@@ -153,6 +153,11 @@ def waiting_issues(entry: Mapping[str, Any]) -> set[int]:
     return {w["issue"] for w in entry[WAITS]}
 
 
+def verifying_issues(entry: Mapping[str, Any]) -> set[int]:
+    """partial で終わった確かめ待ちの Issue。"""
+    return {v["issue"] for v in entry[VERIFYING]}
+
+
 def held_here(entry: Mapping[str, Any]) -> list[int]:
     """このマシンの計画が持つ Issue。"""
     asked = [*entry["asks"], *entry[APPROVALS], *entry[ANSWERS]]  # 承認を待つ・回答を渡す前の Issue も、このマシンが流し直す
@@ -161,7 +166,7 @@ def held_here(entry: Mapping[str, Any]) -> list[int]:
 
 def shown_issues(entry: Mapping[str, Any]) -> list[int]:
     """`--status` に出る Issue（題を読むもの）。"""
-    others = [*(v["issue"] for v in entry[VERIFYING]), *locked_issues(entry), *repeated_issues(entry), *waiting_issues(entry)]
+    others = [*verifying_issues(entry), *locked_issues(entry), *repeated_issues(entry), *waiting_issues(entry)]
     return list(dict.fromkeys([*held_here(entry), *entry["blocked"], *others]))
 
 
@@ -173,7 +178,7 @@ def requeue_unblocked(entry: dict[str, Any]) -> None:
         return
     entry[UNBLOCK] = [n for n in waiting if n in blocked]
     entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in freed]
-    held = {*held_here(entry), *repeated_issues(entry), *(v["issue"] for v in entry[VERIFYING]), *waiting_issues(entry)}
+    held = {*held_here(entry), *repeated_issues(entry), *verifying_issues(entry), *waiting_issues(entry)}
     entry["queue"] = [*(n for n in freed if n not in held), *entry["queue"]]
 
 
