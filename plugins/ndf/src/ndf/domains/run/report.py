@@ -29,7 +29,7 @@ from types import MappingProxyType
 from typing import Any, Optional
 
 from ndf import process_start
-from ndf.domains.run import detach, flow, leftover, order, record, step_progress, stops
+from ndf.domains.run import detach, flow, leftover, order, queued, record, step_progress, stops
 
 
 # `ndf run` が Issue ごとに作るブランチ（作業ブランチと、検証ブランチへの PR の短命ブランチ `run/<番号>-for-<検証ブランチ>`）
@@ -275,12 +275,16 @@ def progress_rows(
 
     `notes` は Issue ごとの止まりの記録（`stops.read`）で、ある Issue には `stop` に添える。Issue の記録が無い Issue は、
     止まりの記録だけから止まりの行を作る（`--detach` で始める前に止まった。#5875）。
-    `with_steps` なら、記録のある Issue に工程ごとの経過を `step_progress` で添える（#5999）。"""
+    `with_steps` なら、記録のある Issue に工程ごとの経過を `step_progress` で添える（#5999）。
+    待たせているプロセスが動いている待機の記録（`queued`）のある Issue は、前の回の記録があっても待機の行にする（#6343）。"""
     rows = {}
     for data in issue_records(folder, numbers):
         got = rows[data["issue"]] = status_row(data)
         if with_steps:
             got["step_progress"] = step_progress.step_rows(data, got["result"])
+    waiting = {n: note for n, note in queued.read(folder, numbers).items() if _alive(note)}
+    for number, place in queued.positions(waiting).items():
+        rows[number] = _queued_row(rows.get(number), number, place, waiting[number])
     for number, note in notes.items():
         rows[number] = with_stop(rows[number], note) if number in rows else _stop_only_row(number, note)
     return [rows[n] for n in sorted(rows)]
@@ -293,6 +297,18 @@ def with_stop(row: Mapping[str, Any], note: Mapping[str, Any]) -> dict[str, Any]
     if row["result"] == LOST and note.get("kind") == stops.FOREIGN_CHILD:
         out.update(result=flow.STOPPED, reason=note.get("detail"))
     return out
+
+
+def _queued_row(row: Optional[Mapping[str, Any]], number: int, place: int, note: Mapping[str, Any]) -> dict[str, Any]:
+    """まだ始めていない Issue の進み具合の 1 行。`place` は待っている中の並び順（次に始まるものが 1）。前の回の記録の行 `row` が
+    あれば、モード・PR・費用・始まりだけを引き継ぎ、前の回の状態に付く項目（承認の材料など）は持ち込まない。"""
+    kept = {k: row[k] for k in ("mode", "pr", "usd", "started_at")} if row else {"mode": None, "pr": None, "usd": 0, "started_at": None}
+    # 状態の語は ndf supervisor --status の待機と同じ queued
+    return {
+        "kind": "issue", "name": f"#{number}", "result": "queued", "step": None,
+        "reason": f"同時に流す数のスロットが空くのを待っている（{place} 番目）", **kept,
+        "position": place, "updated_at": note.get("at"),
+    }  # fmt: skip
 
 
 def _stop_only_row(number: int, note: Mapping[str, Any]) -> dict[str, Any]:

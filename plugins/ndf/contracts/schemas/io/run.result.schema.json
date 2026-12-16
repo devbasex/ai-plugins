@@ -49,11 +49,12 @@
         "properties": {
           "kind": {"const": "issue"},
           "name": {"type": "string", "description": "Issue の番号（#<番号>）"},
-          "result": {"type": "string", "enum": ["done", "partial", "skipped_closed", "stopped", "running", "waiting", "lost", "stopped_by_user", "requested", "not_running", "refused"], "description": "最後まで進んだか、マージしたが満たしていない受け入れ条件が残り Issue を開いたまま残したか（partial）、始める前に Issue が閉じていたので流さなかったか（skipped_closed）、途中で止まったか、承認の工程で回答を待っているか（waiting）、人が --stop で止めたか（stopped_by_user。失敗の stopped・異常終了の lost と別）。--report では、進めている途中で終わった記録の running もある。--status では進めている途中の running と、進めていたプロセスが落ちて進んでいない lost もある。--stop では、止めた stopped_by_user・止める求めを書いたが待ちの上限までに止まりを確かめられない requested・動いていないので何もしていない not_running・別のホストで動いていて止められない refused"},
+          "result": {"type": "string", "enum": ["done", "partial", "skipped_closed", "stopped", "running", "waiting", "lost", "queued", "stopped_by_user", "requested", "not_running", "refused"], "description": "最後まで進んだか、マージしたが満たしていない受け入れ条件が残り Issue を開いたまま残したか（partial）、始める前に Issue が閉じていたので流さなかったか（skipped_closed）、途中で止まったか、承認の工程で回答を待っているか（waiting）、人が --stop で止めたか（stopped_by_user。失敗の stopped・異常終了の lost と別）。--report では、進めている途中で終わった記録の running もある。--status では進めている途中の running と、進めていたプロセスが落ちて進んでいない lost と、渡されたが同時に流す数のスロットが空かずにまだ始めていない queued（待機）もある。--stop では、止めた stopped_by_user・止める求めを書いたが待ちの上限までに止まりを確かめられない requested・動いていないので何もしていない not_running・別のホストで動いていて止められない refused"},
           "pr": {"type": ["integer", "null"], "description": "PR の番号。まだ無ければ null"},
           "usd": {"type": "number", "description": "AI の費用（USD）"},
           "mode": {"type": ["string", "null"], "description": "通したモード（工程の定義の名前）。モードを決める前なら null"},
           "docs": {"type": ["string", "null"], "description": "直した文書の一覧か、直さなかった・飛ばした理由。工程 docs の前なら null"},
+          "position": {"type": "integer", "minimum": 1, "description": "--status: result が queued のとき: 同じ ndf run が待たせている Issue の中の並び順（次に始まるものが 1）"},
           "newer_version": {"type": "object", "description": "--status: result が stopped で、NDF の新しいバージョンのために止まったとき: from・to・entrypoint（metrics.relaunch と同じ形）"},
           "unmet": {"type": "array", "items": {"type": "string"}, "description": "result が partial のとき: AI が満たせなかったと返した受け入れ条件"},
           "unmet_code": {"type": "boolean", "description": "--status: result が partial のとき: 残りにコードの作業があるか。真なら ndf run で続きを流せる"},
