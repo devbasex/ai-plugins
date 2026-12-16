@@ -255,13 +255,14 @@ def read_facts(world: World, main: str, entry: dict[str, Any]) -> None:
 
 
 def drop_closed(entry: dict[str, Any]) -> None:
-    """読んだ題の行が閉じていると示す Issue を、止まり（`stuck`）と人への質問（`asks`）から外す。閉じた Issue には回答のしようがなく、
-    判断の材料にも残さない（題の行も外す。#6313）。"""
+    """読んだ題の行が閉じていると示す Issue を、止まり（`stuck`）と人への質問（`asks`）と待ち行列から外す。閉じた Issue には回答のしようがなく、
+    流さないので、判断の材料にも残さない（題の行も外す。#6313）。流すのをやめた種類から戻した Issue も、閉じていればここで外れる（#6322）。"""
     closed = {f["issue"] for f in entry[FACTS] if f.get("closed")}
-    held = {*(s["issue"] for s in entry["stuck"]), *(a["issue"] for a in entry["asks"])}
+    held = {*(s["issue"] for s in entry["stuck"]), *(a["issue"] for a in entry["asks"]), *entry["queue"]}
     gone = closed & held
     if not gone:
         return
+    entry["queue"] = [n for n in entry["queue"] if n not in gone]
     entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in gone]
     entry["asks"] = [a for a in entry["asks"] if a["issue"] not in gone]
     entry[FACTS] = [f for f in entry[FACTS] if f["issue"] not in gone]

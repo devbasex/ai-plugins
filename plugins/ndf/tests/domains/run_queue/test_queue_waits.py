@@ -151,3 +151,12 @@ def test_止まり_質問の_Issue_が閉じたら次のサイクルで計画と
     assert [s["issue"] for s in entry["stuck"]] == [2]
     assert [a["issue"] for a in entry["asks"]] == [4]
     assert [f["issue"] for f in entry["facts"]] == [2, 4]  # 判断の材料（計画の題の行）にも閉じた Issue を残さない
+
+
+def test_待ち行列の_Issue_が閉じたら次のサイクルで待ち行列から消える() -> None:
+    world = Fake([])
+    world.closed.add(1)  # 待ち行列の #1 は GitHub で閉じ、#2 は開いている
+    entry = {**shape.new_entry(), "queue": [1, 2]}
+    observe.observe_repo(world, MAIN, entry, None)
+    assert entry["queue"] == [2]
+    assert [f["issue"] for f in entry["facts"]] == [2]
