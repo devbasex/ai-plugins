@@ -81,3 +81,9 @@ def test_変えるファイルと設定の一覧から説明責任のある所�
     project = {"change_control": {"accountability": rows}}
     assert procedures.touched_controls(project, ["infra/main.tf", "README.md"]) == ["権限"]
     assert procedures.touched_controls(project, ["README.md"]) == []
+
+
+def test_初期開発のモードの_1_行は判定していない影響と仕様の変化を値で載せない() -> None:
+    text = procedures.mode_text(procedures.decided(users="initial"))
+    assert "重大" not in text and "影響と仕様の変化は初期開発なので判定しない" in text
+    assert "重大" in procedures.mode_text(procedures.decided(users="production", impact="critical"))

@@ -124,6 +124,9 @@ class Hub:
     def in_merge_queue(self, _number: int) -> bool:
         return False
 
+    def viewer(self) -> SimpleNamespace:
+        return SimpleNamespace(login="someone")
+
     def workflow_runs(self, *_: object) -> list[dict]:
         return self.runs
 
@@ -391,6 +394,36 @@ def test_head_moved_after_asking_is_not_approved(made: SimpleNamespace) -> None:
     with pytest.raises(run_release.ApprovalWaiting) as again:
         run_release.release("patch", made.work, approve=True)
     assert "先頭が cccccccccccc に変わった" in again.value.approval["reask"]
+    assert made.hub.merges == []
+
+
+def _set_local(made: SimpleNamespace, **control: object) -> None:
+    """手元の worktree の `.ndf/project.json` の変更管理の設定だけを書き換える（コミットしない）。"""
+    project = json.loads((made.work / ".ndf/project.json").read_text())
+    _write(made.work, ".ndf/project.json", project | {"change_control": control})
+
+
+def test_approver_is_checked_against_the_pushed_settings_not_the_local_file(made: SimpleNamespace) -> None:
+    """責任者でない人が手元の設定に自分を書いても、版上げの承認は記録されない。"""
+    _set_local(made, service_owners=["Owner"])
+    _develop_to_main(made, "production")
+    with pytest.raises(run_release.ApprovalWaiting):
+        run_release.release("patch", made.work)
+    _set_local(made, service_owners=["someone"])
+    with pytest.raises(run_release.ReleaseError, match="サービスの責任者（Owner）だけ"):
+        run_release.release("patch", made.work, approve=True)
+    assert made.hub.merges == []
+
+
+def test_freeze_stops_a_bump_into_production_even_when_source_is_production(made: SimpleNamespace) -> None:
+    """版上げの元と宛て先が同じ本番ブランチでも、変更を止める期間なら本番へ出さない。"""
+    project = json.loads((made.work / ".ndf/project.json").read_text())
+    freeze = {"from": "2000-01-01", "to": "2999-12-31", "reason": "決算"}
+    _write(made.work, ".ndf/project.json", project | {"phase": "production", "change_control": {"freezes": [freeze]}})
+    git_sandbox.sh(made.work, "commit", "-qam", "Merge pull request #6 from o/faster")
+    git_sandbox.sh(made.work, "push", "-q", "origin", "main")
+    with pytest.raises(run_release.ReleaseError, match="決算"):
+        run_release.release("patch", made.work)
     assert made.hub.merges == []
 
 

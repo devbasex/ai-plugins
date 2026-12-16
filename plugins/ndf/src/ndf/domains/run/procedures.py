@@ -65,8 +65,16 @@ def of_record(mode: Any, users: Optional[str] = None) -> Mode:
 
 
 def mode_text(mode: Mapping[str, str]) -> str:
-    """人が読むモードの 1 行（例: 利用者=作る人だけ・影響=通常）。"""
-    return "・".join(f"{axis['label']}={axis['values'][mode[name]]['label']}" for name, axis in procedure_table()["axes"].items())
+    """人が読むモードの 1 行（例: 利用者=作る人だけ・影響=通常）。
+
+    利用者が初期開発なら、影響と仕様の変化は判定せず「分からないとき」の値を持つだけなので、載せずに判定していないと書く
+    （載せると、文言だけの変更でも重大な変更に見える）。"""
+    unjudged = (IMPACT, SPEC_CHANGE) if mode.get(USERS) == INITIAL else ()
+    axes = procedure_table()["axes"]
+    shown = [f"{axis['label']}={axis['values'][mode[name]]['label']}" for name, axis in axes.items() if name not in unjudged]
+    if unjudged:
+        shown.append(f"{'と'.join(axes[name]['label'] for name in unjudged)}は初期開発なので判定しない")
+    return "・".join(shown)
 
 
 def axis_choices(axis: str) -> str:

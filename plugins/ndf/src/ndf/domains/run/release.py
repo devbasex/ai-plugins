@@ -122,7 +122,7 @@ def _release_locked(level: str, held: lock.Held, repo: Path, runs: Sequence[Mapp
         run.keep_lock()
         _await_ci(run, pull)
         run.keep_lock()
-        _hold_for_approval(run, repo, pull, approve)
+        _hold_for_approval(run, pull, approve)
         pull = _land_pull(run, pull)
     run.keep_lock()
     released = _await_release(run, version, pull)
@@ -236,14 +236,19 @@ def _remove_place(run: _Run, path: Path) -> None:
         run.git.run("worktree", "remove", "--force", str(path))
 
 
-def _hold_for_approval(run: _Run, repo: Path, pull: github.Pull, approve: bool) -> None:
-    """運用中のフェーズで、開発のブランチから本番ブランチへ入る版上げの PR は、承認した先頭でなければ `ApprovalWaiting` で止まる。"""
-    phase = branch_strategy.repo_phase(repo)
-    if run.source == run.target or not gate.guarded(phase):
+def _hold_for_approval(run: _Run, pull: github.Pull, approve: bool) -> None:
+    """運用中のフェーズで本番ブランチへ入る版上げの PR は、変更を止める期間なら止まる。開発のブランチから入るものは、承認した先頭でなければ `ApprovalWaiting` で止まる。
+
+    フェーズとサービスの責任者は、手元の worktree でなく、取得した版上げの元の先頭（`run.tip`。ブランチ戦略と同じ所）の
+    `.ndf/project.json` から読む（手元のファイルを書き換えるだけで承認できないようにする。Issue の承認がリモートの中身で照らすのと同じ）。"""
+    project = destination.project_at(run.git.workdir(), run.tip)
+    phase = branch_strategy.project_phase(project)
+    if not gate.guarded(phase):
         return
-    project = destination.config_in(repo)
     try:
         gate.check_freeze(project, phase != "early")  # 変更を止める期間は、業務で使う多くの利用者のいるフェーズだけに効く
+        if run.source == run.target:
+            return
         if approve:
             gate.check_approver(project, lambda: run.hub.viewer().login)
     except (flow.NotApprover, Failed) as exc:
