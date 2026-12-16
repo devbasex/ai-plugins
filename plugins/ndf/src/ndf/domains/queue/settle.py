@@ -2,6 +2,8 @@
 
 どれか 1 件の失敗は判断の記録の `errors` に残し、残りを続ける。
 
+待ち行列は回答の `queue` の順に並べ、前の待ち行列にあって回答が外す理由（`drop`）を書かなかった Issue をその後ろに残す（#6255）。
+
 `ndf run` が本番へのマージの承認を待つ（`waiting`）Issue は、止まりとして数えず、承認の材料を添えて計画の `approvals` に置き、
 人に問う（`--status` の asking）。人が `--ask` の要望で `#番号` を挙げて回答し、判断の AI が承認か却下かを読み取ったときだけ、
 回答（`answers`）にして `ndf run <番号> --approve`（却下なら `--reject <理由>`）で流し直す。要望の無い判断では回答を書かない（#5918）。
@@ -206,6 +208,12 @@ def _outside_chosen(
     return outside
 
 
+def _queued_before(entry: Mapping[str, Any], answer: Mapping[str, Any]) -> list[int]:
+    """前の待ち行列にあり、回答の `queue` にも外す理由（`drop`）にも無い Issue。判断の AI が書き漏らしても黙って消さず残す（#6255）。"""
+    dropped = {d["issue"] for d in (answer["drop"] if "drop" in answer else [])}  # 前のバージョンの判断の回答は持たない
+    return [n for n in entry["queue"] if n not in {*answer["queue"], *dropped}]
+
+
 def named_with(entry: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]]) -> list[int]:
     """この判断の間に、名指しとして範囲に入れる Issue: 計画に残るものと、届いた要望が `#番号` で挙げたもの。"""
     return sorted(named_in_plan(entry) | _named(wishes))
@@ -251,7 +259,8 @@ def settle_answer(
     errors += [f"#{n} は本文の着手の条件が揃うのを待つので流さない" for n in answer["queue"] if n in waiting]
     never = running | closed | asked | verifying | repeated_issues(entry) | approving | outside | parents | waiting
     kept = never | blocked
-    queue = _merge_all(world, main, entry, answer, [n for n in dict.fromkeys(answer["queue"]) if n not in kept], errors)
+    ordered = dict.fromkeys([*answer["queue"], *_queued_before(entry, answer)])
+    queue = _merge_all(world, main, entry, answer, [n for n in ordered if n not in kept], errors)
     _append_all(world, main, entry, answer, errors)
     entry["queue"], entry["asks"] = queue, asks
     entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in set(queue) | closed | blocked]

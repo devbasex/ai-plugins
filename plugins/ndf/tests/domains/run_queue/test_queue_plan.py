@@ -42,6 +42,7 @@ def answer(**over: Any) -> dict[str, Any]:
         "merge": [],
         "append": [],
         "queue": [],
+        "drop": [],
         "ask": [],
         "approvals": [],
         "blocked_by": [],
