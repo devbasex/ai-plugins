@@ -75,10 +75,13 @@ class Outside:
         return Launch(self.account, tools, readable, env, step.get("model"), step.get("effort"))
 
     def ask(self, prompt: str, worktree: Path, step: Mapping[str, Any], env: Optional[Mapping[str, str]] = None) -> Answer:
-        """工程の定義 `step` の時間の上限・モデル・考える深さで AI を 1 回呼ぶ。`env` は AI の環境へ重ねる値。進められないと返したら `Failed`。"""
+        """工程の定義 `step` の時間の上限・モデル・考える深さで AI を 1 回呼ぶ。`env` は AI の環境へ重ねる値。進められないと返したら `Failed`。
+
+        `blocked` が空白だけ（改行など）なら理由が無いので、進められたと扱う（#6339）。"""
         answer, usd, used = call_ai(prompt, worktree, step["seconds"], ANSWER_SCHEMA, self._launch(step, self.tools, env=env))
-        if answer["blocked"]:
-            raise Failed(f"AI が進められないと返した: {answer['blocked']}", spent=(usd, 0.0, used))
+        blocked = answer["blocked"]  # 回答の形で文字列か null
+        if blocked is not None and blocked.strip():
+            raise Failed(f"AI が進められないと返した: {blocked.strip()}", spent=(usd, 0.0, used))
         unmet, material = tuple(answer["unmet"]), answer["approval_material"]
         return Answer(answer["summary"], answer["pr_title"], usd, unmet, used, material, answer["unmet_code"])
 
