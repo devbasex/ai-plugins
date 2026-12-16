@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import re
 from pathlib import Path
 
 import git_sandbox
@@ -14,7 +15,7 @@ from ndf import cli
 from ndf.domains.hooks import budget, context, dispatch, maindir, tables
 from ndf.domains.hooks.guards import ask, context_limit, process_wait, sleep
 from ndf.domains.records import cli as records_cli
-from ndf.domains.relay import signals
+from ndf.domains.relay import signals, switch_decide
 from ndf.domains.relay.context_thresholds import thresholds
 
 from ._hooks import advise_text, bash, call_entry, deny_reason, ndf_repo, records, sample, stop, usage_transcript
@@ -598,6 +599,54 @@ def test_context_limit_passes_the_handoff_calls_at_the_operating_limit(tmp_path)
         assert deny_reason(call_entry("claude", "PreToolUse", payload)) is None
     for payload in (bash(tmp_path, "ndf supervisor --status"), bash(tmp_path, check, run_in_background=True)):
         assert deny_reason(call_entry("claude", "PreToolUse", payload)) is not None
+
+
+@pytest.mark.parametrize(
+    ("query", "passes"),
+    [
+        ("select:TaskStop", True),
+        ("select:WebFetch", False),
+        ("select:TaskStop,WebFetch", False),
+        ("TaskStop", False),
+        (None, False),
+    ],
+)
+def test_context_limit_loads_only_task_stop_at_the_operating_limit(tmp_path, query, passes):
+    # #6376: 遅延読み込みの TaskStop は読み込めないと使えない。ほかの Tool を求める ToolSearch は止める
+    usage_transcript(tmp_path, 350_000)
+    payload = sample("claude", "PreToolUse", tmp_path, tool_name="ToolSearch", tool_input={"query": query, "max_results": 5})
+    assert (deny_reason(call_entry("claude", "PreToolUse", payload)) is None) is passes
+
+
+# 案内の文にあるが、会話が上限の後に打つのではない `ndf` の字面（引継ぎ文書か頭書きに書く値・止めない対象）
+_NOT_CALLED = {"ndf relay", "ndf supervisor --status", "ndf run --status", "ndf supervisor --wait --after 1", "ndf run"}
+
+
+def _asked_calls(text, main):
+    """案内の文が求める呼び出し（Tool の名前と入力）。文にある Tool の名前と、`_NOT_CALLED` のほかの `ndf` のコマンド。"""
+    for mark, value in (("<文書>", "next"), ("<番号>", "1"), ("<メインディレクトリの絶対パス>", str(main))):
+        text = text.replace(mark, value)
+    text = text.replace("<文書の絶対パス>", f"{main}/.ndf/handoff/next.md")
+    commands = {found.strip() for found in re.findall(r"ndf [ -~]+", text)} - _NOT_CALLED
+    tools = set(re.findall(r"(?<![A-Za-z:])(?:[A-Z][a-z]+){2,}", text)) - {"ToolSearch"}
+    loads = set(re.findall(r"select:[A-Za-z,]+", text))
+    return (
+        [("Bash", {"command": command}) for command in sorted(commands)]
+        + [(tool, {}) for tool in sorted(tools)]
+        + [("ToolSearch", {"query": query}) for query in sorted(loads)]
+    )
+
+
+def test_every_call_the_guidance_asks_for_passes_at_the_operating_limit(tmp_path):
+    # #6376: 拒否の文とラッパーが引継ぎを頼む文が求める呼び出しは、どれも上限の後に通る。文に操作を足して通す一覧に足さなければ落ちる
+    usage_transcript(tmp_path, 350_000)
+    (tmp_path / ".ndf" / "handoff").mkdir()
+    reason = deny_reason(call_entry("claude", "PreToolUse", bash(tmp_path, "ls")))
+    asked = _asked_calls(reason, tmp_path)
+    assert [tool for tool, _ in asked] == ["Bash", "TaskStop", "ToolSearch"]
+    for tool, tool_input in asked + _asked_calls(switch_decide.handover_prompt(True), tmp_path):
+        payload = sample("claude", "PreToolUse", tmp_path, tool_name=tool, tool_input=tool_input)
+        assert deny_reason(call_entry("claude", "PreToolUse", payload)) is None, (tool, tool_input)
 
 
 def test_context_limit_keeps_denying_different_calls(tmp_path):
