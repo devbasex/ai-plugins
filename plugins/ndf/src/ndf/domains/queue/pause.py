@@ -1,4 +1,4 @@
-"""`ndf queue` の中断の求め（計画の保存先の `pause.json`）。
+"""`ndf supervisor` の中断の求め（計画の保存先の `pause.json`）。
 
 中断（`pause.json` がある）の間は、新しい判断と新しい `ndf run` を始めず、流している `ndf run` に工程の境目で止まる求め（`ndf run --stop` と
 同じ `halt`）を書く。時間の上限を過ぎたら今の工程の子を止める。中断で止まった（理由が `halt.PAUSE_REASON`）`ndf run` は計画に残し、

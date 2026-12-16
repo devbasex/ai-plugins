@@ -320,10 +320,14 @@
     },
     {
       "term": "キュー",
-      "context": "ndf-supervise",
-      "meaning": "プランを空いたスロットへ順に流す `supervise.py queue`。終わると結果を done へ書く",
+      "context": "ndf-parallel",
+      "meaning": "ndf supervisor が持つ、優先の順に 1 本に並んだ Issue の列（英語は queue）。スロットが空くたびに先頭から ndf run を流す。役（スーパーバイザー）の名前には使わない。GitHub の merge queue・投稿キュー・耐久キューとは別のもの",
       "code": "queue",
-      "source": "plugins/ndf/skills/development-workflow/references/glossary.md"
+      "source": "docs/ndf/detail/queue.md",
+      "deprecated": [
+        "待ち行列",
+        "コンベア"
+      ]
     },
     {
       "term": "キューの続き",
@@ -1047,7 +1051,7 @@
     {
       "term": "スロット",
       "context": "ndf-agent-cli",
-      "meaning": "同時に流せる本数の 1 つ分。1 ラウンドで 1 つの CLI プロセスが 1 つを占める",
+      "meaning": "同時に流せる場所の 1 つ分（英語は slot）。ndf supervisor では同時に流す ndf run の 1 本、cross 系では 1 ラウンドで 1 つの CLI プロセスが 1 つを占める",
       "code": "slot",
       "source": "docs/ndf/detail/queue.md",
       "deprecated_standalone": [
@@ -1146,11 +1150,15 @@
       "source": "plugins/ndf/skills/development-workflow/references/glossary.md"
     },
     {
-      "term": "supervisor",
-      "context": "ndf-workflow",
-      "meaning": "1 つのフェーズを通す役割。supervise.py が主に担い、supervise.py で対応できないとき（プランのテンプレートが無いときなど）だけサブエージェント（ndf:supervisor）が代行する。人間へ問わない",
+      "term": "スーパーバイザー",
+      "context": "ndf-parallel",
+      "meaning": "Issue を監視し、スロットが空くたびにキューの先頭から ndf run を流す役（英語は supervisor）。コマンドは ndf supervisor で、マシンに 1 つだけ動く。旧い名前の ndf queue は移行の間だけ別名として受ける",
       "code": "supervisor",
-      "source": "plugins/ndf/skills/development-workflow/references/glossary.md"
+      "source": "docs/ndf/detail/queue.md",
+      "deprecated": [
+        "計画を回すプロセス",
+        "スケジューラー"
+      ]
     },
     {
       "term": "worker",
@@ -3131,7 +3139,7 @@
     {
       "term": "耐久キュー",
       "context": "ndf-durable",
-      "meaning": "DBOS の register_queue で作る、同時の本数と分割を持つ待ち行列。supervise.py queue（キュー）とは別の語",
+      "meaning": "DBOS の register_queue で作る、同時の本数と分割を持つキュー。ndf supervisor が持つ Issue のキューとは別の語",
       "code": "durable_queue",
       "source": "https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild-libraries.md"
     },
@@ -3487,7 +3495,7 @@
     {
       "term": "定期実行",
       "context": "ndf-ci-test",
-      "meaning": "ワークフローの実行のうち、起動のイベントが schedule のもの。ndf queue はデフォルトブランチの先頭でこれと必須でないチェックが落ちても、Issue にするだけでマージを止めない（#6094）",
+      "meaning": "ワークフローの実行のうち、起動のイベントが schedule のもの。ndf supervisor はデフォルトブランチの先頭でこれと必須でないチェックが落ちても、Issue にするだけでマージを止めない（#6094）",
       "code": "schedule"
     },
     {
@@ -5160,7 +5168,7 @@
     {
       "term": "オーガナイザー",
       "context": "ndf-parallel",
-      "meaning": "--parallel <計画名> で起動した conductor の役割。レーンの承認待ちをリクエストとして受けて問うか自分で決め、回答を送る（設計の承認ではレーンのリポジトリで設計 Pull Request をマージする）。レーンの起動・再起動・監視とリリースのまとめは耐久ワークフローが行う。人との窓口は計画ごとにオーガナイザー 1 つ。リレーハブとは別。並列開発計画のまとめ役はオーケストレーターと呼ばない。開発者ごとの手元のマシンでは手元で起動しない。ndf queue では、計画を見守り、ndf queue --wait が戻るたびに利用者へ報告する会話を指す",
+      "meaning": "--parallel <計画名> で起動した conductor の役割。レーンの承認待ちをリクエストとして受けて問うか自分で決め、回答を送る（設計の承認ではレーンのリポジトリで設計 Pull Request をマージする）。レーンの起動・再起動・監視とリリースのまとめは耐久ワークフローが行う。人との窓口は計画ごとにオーガナイザー 1 つ。リレーハブとは別。並列開発計画のまとめ役はオーケストレーターと呼ばない。開発者ごとの手元のマシンでは手元で起動しない。ndf supervisor では、計画を見守り、ndf supervisor --wait が戻るたびに利用者へ報告する会話を指す",
       "source": "docs/ndf/detail/relay.md"
     },
     {
@@ -9122,14 +9130,14 @@
     {
       "term": "確かめ待ち",
       "context": "ndf-parallel",
-      "meaning": "ndf queue で、ndf run が partial（マージしたが満たしていない受け入れ条件が残った）で終わった Issue を、閉じず流し直さず待ち行列の外に置いた状態。Issue の本文の `## 進行` に確かめの結果が書かれるか、受け入れ条件が書き換えられると外れる。残りにコードの作業がある Issue は入れない",
+      "meaning": "ndf supervisor で、ndf run が partial（マージしたが満たしていない受け入れ条件が残った）で終わった Issue を、閉じず流し直さずキューの外に置いた状態。Issue の本文の `## 進行` に確かめの結果が書かれるか、受け入れ条件が書き換えられると外れる。残りにコードの作業がある Issue は入れない",
       "source": "plugins/ndf/src/ndf/domains/queue/settle.py",
       "code": "verifying"
     },
     {
       "term": "Issue のロック",
       "context": "ndf-parallel",
-      "meaning": "ndf run が工程を始めるときに Issue に掛け、done・partial と、掛けた後に Issue が閉じていたときに外す、マシン間の期限つきのマーカー（git ref refs/ndf/lock/<番号>）。指すコミットにマシンの名前・掛けた時刻・期限・今の工程・最後に進んだ時刻を持つ。待ち行列に並べただけの Issue には掛けず、止まった Issue のものは延ばさない。期限の切れたロックは別のマシンが取り直す",
+      "meaning": "ndf run が工程を始めるときに Issue に掛け、done・partial と、掛けた後に Issue が閉じていたときに外す、マシン間の期限つきのマーカー（git ref refs/ndf/lock/<番号>）。指すコミットにマシンの名前・掛けた時刻・期限・今の工程・最後に進んだ時刻を持つ。キューに並べただけの Issue には掛けず、止まった Issue のものは延ばさない。期限の切れたロックは別のマシンが取り直す",
       "source": "plugins/ndf/src/ndf/domains/run/lock.py",
       "code": "refs/ndf/lock"
     },
@@ -9150,14 +9158,14 @@
     {
       "term": "Issue の依存（blocked by）",
       "context": "ndf-parallel",
-      "meaning": "GitHub の Issue の依存の機能で、ある Issue が前提にする別の Issue を指すリンク。ndf queue は判断の AI が見つけた意味の依存をここへ足し、外すと決めたものは理由を本文に残して外す。開いた blocked by が残る Issue は流さない。相手がすべて確かめ待ちの Issue なら待たない",
+      "meaning": "GitHub の Issue の依存の機能で、ある Issue が前提にする別の Issue を指すリンク。ndf supervisor は判断の AI が見つけた意味の依存をここへ足し、外すと決めたものは理由を本文に残して外す。開いた blocked by が残る Issue は流さない。相手がすべて確かめ待ちの Issue なら待たない",
       "source": "plugins/ndf/src/ndf/domains/queue/observe.py",
       "code": "blocked_by"
     },
     {
       "term": "起票元",
       "context": "ndf-parallel",
-      "meaning": "ndf queue が利用先のリポジトリで見つけた NDF の不具合を NDF のリポジトリへ起票したときの、起票したリポジトリ（owner/name）。本文の先頭とラベル `ndf: from <リポジトリ>` に残し、マシンの名前は使わない。起票元を計画に持つマシンはその Issue を先に流し、ほかのマシンは空いたときだけ流す",
+      "meaning": "ndf supervisor が利用先のリポジトリで見つけた NDF の不具合を NDF のリポジトリへ起票したときの、起票したリポジトリ（owner/name）。本文の先頭とラベル `ndf: from <リポジトリ>` に残し、マシンの名前は使わない。起票元を計画に持つマシンはその Issue を先に流し、ほかのマシンは空いたときだけ流す",
       "source": "plugins/ndf/src/ndf/domains/queue/ndf_bug.py",
       "code": "from_label"
     },
@@ -9178,21 +9186,21 @@
     {
       "term": "リポジトリの優先",
       "context": "ndf-parallel",
-      "meaning": "ndf queue の計画にあるリポジトリの、空いたスロットを埋める順（1 以上の整数。小さいほど先）。`ndf queue --priority` でマシンごとに決め、ほかのマシンと共有しない。決めていないリポジトリは最後に置く。リポジトリの中の Issue の順は変えない",
+      "meaning": "ndf supervisor の計画にあるリポジトリの、空いたスロットを埋める順（1 以上の整数。小さいほど先）。`ndf supervisor --priority` でマシンごとに決め、ほかのマシンと共有しない。決めていないリポジトリは最後に置く。リポジトリの中の Issue の順は変えない",
       "source": "plugins/ndf/src/ndf/domains/queue/priority.py",
       "code": "priority"
     },
     {
       "term": "同時に流す数の上限",
       "context": "ndf-parallel",
-      "meaning": "ndf queue の計画が、すべてのリポジトリを合わせて同時に流す ndf run の数の上限（1 以上の整数）。`ndf queue --concurrency` でマシンごとに決め、回っている計画を止めずに変えられる。承認待ちと止まった Issue は数えない",
+      "meaning": "ndf supervisor の計画が、すべてのリポジトリを合わせて同時に流す ndf run の数の上限（1 以上の整数）。`ndf supervisor --concurrency` でマシンごとに決め、回っている計画を止めずに変えられる。承認待ちと止まった Issue は数えない",
       "source": "plugins/ndf/src/ndf/domains/queue/concurrency.py",
       "code": "concurrency"
     },
     {
       "term": "流してよい範囲",
       "context": "ndf-parallel",
-      "meaning": "ndf queue の計画にあるリポジトリで、流す・閉じる・まとめることを許す Issue の範囲（マイルストーン 1 つかラベル 1 つ）。`ndf queue --scope` で人がマシンごとに決め、外すまで残る。範囲の外の Issue は、判断の AI が選んでもスクリプトが流さない。決めていないリポジトリはすべての開いている Issue が範囲に入る。設定 `queue.authors` で絞っている間（公開リポジトリの既定）は、書き込み権限のある人と ndf queue 自身が作成した Issue と、信頼する作成者（設定 `queue.trusted_authors`）の Issue と、流してよいラベルの効く Issue だけが入る。人が要望（`ndf queue --ask`）で名指しして流すと決めた Issue は、どちらの範囲の外でも入る",
+      "meaning": "ndf supervisor の計画にあるリポジトリで、流す・閉じる・まとめることを許す Issue の範囲（マイルストーン 1 つかラベル 1 つ）。`ndf supervisor --scope` で人がマシンごとに決め、外すまで残る。範囲の外の Issue は、判断の AI が選んでもスクリプトが流さない。決めていないリポジトリはすべての開いている Issue が範囲に入る。設定 `queue.authors` で絞っている間（公開リポジトリの既定）は、書き込み権限のある人と ndf supervisor 自身が作成した Issue と、信頼する作成者（設定 `queue.trusted_authors`）の Issue と、流してよいラベルの効く Issue だけが入る。人が要望（`ndf supervisor --ask`）で名指しして流すと決めた Issue は、どちらの範囲の外でも入る",
       "source": "plugins/ndf/src/ndf/domains/queue/scope.py",
       "code": "scope"
     },
@@ -9213,7 +9221,7 @@
     {
       "term": "計画の事象",
       "context": "ndf-parallel",
-      "meaning": "ndf queue の計画に起きた変化（Issue が終わった・止まった、人に問う、バージョンを出した、流しているものが無くなったなど）を、番号の順に計画の記録へ残したもの。ndf queue --wait が前の待ちの番号より後を読み、オーガナイザーの状況報告にする",
+      "meaning": "ndf supervisor の計画に起きた変化（Issue が終わった・止まった、人に問う、バージョンを出した、流しているものが無くなったなど）を、番号の順に計画の記録へ残したもの。ndf supervisor --wait が前の待ちの番号より後を読み、オーガナイザーの状況報告にする",
       "source": "plugins/ndf/src/ndf/domains/queue/events.py",
       "code": "events"
     },
@@ -9258,7 +9266,7 @@
     {
       "term": "待っている理由",
       "context": "ndf-parallel",
-      "meaning": "ndf queue --status が、待機中の Issue（待ち行列のものと、開いた blocked by が残って待ち行列に入らないもの）に種類の値で出す、まだ流し始めない理由。空き待ち（slot）・blocked by の完了待ち（blocked_by）・アカウントの上限（account_limit）・認証切れ（auth）・中断中（paused）・ほかのマシンが流している（other_machine）で、当たるものをすべて並べる",
+      "meaning": "ndf supervisor --status が、まだ流していない Issue（キューで待機するものと、開いた blocked by が残ってキューに入らない前工程待ちのもの）に種類の値で出す、まだ流し始めない理由。待機（slot）・前工程待ち（blocked_by）・アカウントの上限（account_limit）・認証切れ（auth）・中断中（paused）・ほかのマシンが流している（other_machine）で、当たるものをすべて並べる",
       "source": "plugins/ndf/src/ndf/domains/queue/status.py",
       "code": "waits"
     },
@@ -9295,14 +9303,14 @@
     {
       "term": "見回りで流し直す続き",
       "context": "ndf-parallel",
-      "meaning": "`ndf queue` が休みの読み直しで見つけた、必須のチェックが現れずに止まった `ndf run` を、判断を待たずに止まった工程から起動する続き。承認の回答を渡す続きと同じく、スロットの空きを待たずに起動し、一時的に上限を超えてよい",
+      "meaning": "`ndf supervisor` が休みの読み直しで見つけた、必須のチェックが現れずに止まった `ndf run` を、判断を待たずに止まった工程から起動する続き。承認の回答を渡す続きと同じく、スロットの空きを待たずに起動し、一時的に上限を超えてよい",
       "code": "patrol",
       "source": "docs/ndf/detail/queue.md"
     },
     {
       "term": "まだ出さないの止め",
       "context": "ndf-parallel",
-      "meaning": "`ndf queue` の計画に残す、人がバージョンを出すかの質問に「まだ出さない」と回答したことと、添えた条件（閉じるのを待つ Issue の番号）。人が出すと回答するまで、同じリポジトリではもう一度問わず、出さない。条件の Issue が閉じると外れ、1 回だけもう一度問う",
+      "meaning": "`ndf supervisor` の計画に残す、人がバージョンを出すかの質問に「まだ出さない」と回答したことと、添えた条件（閉じるのを待つ Issue の番号）。人が出すと回答するまで、同じリポジトリではもう一度問わず、出さない。条件の Issue が閉じると外れ、1 回だけもう一度問う",
       "code": "release_stop",
       "source": "docs/ndf/detail/queue.md"
     }

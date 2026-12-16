@@ -1,4 +1,4 @@
-"""`ndf queue` の条件待ち: 本文に `## 着手の条件`（`run.start_conditions`）を持ち、ラベル `ndf: waiting` の付いた Issue を、
+"""`ndf supervisor` の条件待ち: 本文に `## 着手の条件`（`run.start_conditions`）を持ち、ラベル `ndf: waiting` の付いた Issue を、
 条件が揃うまで流さない（#6154）。止まり・同じ失敗にも数えない。
 
 条件の SSOT は本文で、計画（DBOS）には読み取った条件・前回の評価の結果と時刻・本文の更新時刻を残す。読む量を抑えるため:
@@ -7,7 +7,8 @@
 - `after` の名指しした Issue の状態と `count` の検索の件数は、1 回の GraphQL にまとめて読む。`count` は条件ごとに `queue.count` の秒に 1 回まで
 - `human` は本文だけで決まる。行頭のチェックか、条件を初めて読んだ後に書かれた `## 進行` で揃う
 
-揃ったらラベルを外し、判断を待たずに待ち行列の先頭へ入れる（blocked by が閉じたときと同じ。#6068）。判断の AI は使わない。
+揃ったらラベルを外し、判断を待たずにキューの先頭へ入れる（blocked by が閉じたときと同じ。#6068）。判断の AI は使わない。
+ただし人の要望で人の作業を待たせた Issue（`people`）は、揃っても流さずに判断し直す（#6330）。
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 from typing import Any, Optional
 
-from ndf.domains.queue.shape import VERIFYING, WAITS, held_here, repeated_issues, waiting_issues
+from ndf.domains.queue.shape import PEOPLE, UNJUDGED, VERIFYING, WAITS, held_here, repeated_issues, waiting_issues
 from ndf.domains.run import leftover
 from ndf.domains.run.start_conditions import AFTER, COUNT, HEADING, HUMAN, LABEL, reached, read_conditions, with_repo
 
@@ -127,8 +128,36 @@ def human_work_text(row: Mapping[str, Any]) -> str:
     return f"{' / '.join(c['text'] for c in human_work_of(row))}。{HUMAN_DONE}"
 
 
+def people_row(number: int, work: str, progress: Optional[str]) -> dict[str, Any]:
+    """人の要望で人の作業 `work` を待たせた Issue の、条件待ちの行。`progress` は待たせる前の `## 進行` で、次に本文を読んだときに
+    比べる元になる（計画が条件を読む前に人が結果を書いても揃う。#6330）。更新時刻を持たないので、次の周が本文を読み直す。"""
+    return {
+        "issue": number,
+        "updated_at": None,
+        "progress": progress,
+        "awaiting": [{"kind": HUMAN, "text": work, "checked": False, "met": False}],
+    }
+
+
+def rejudge_people(entry: dict[str, Any], freed: Sequence[int]) -> list[int]:
+    """条件が揃った Issue `freed` のうち、人の要望で人の作業を待たせた Issue（`people`）を流さずに条件待ちから外し、判断へ渡す出来事にする。
+    残りの番号を返す。人の結果を読んで閉じるか流すかを決めるのは判断で、流し直しても AI が変えるものが無いことがあるためである（#6330）。"""
+    people = set(entry[PEOPLE])
+    back = [n for n in freed if n in people]
+    entry[WAITS] = [w for w in entry[WAITS] if w["issue"] not in back]
+    entry[PEOPLE] = [n for n in entry[PEOPLE] if n not in back]
+    entry[UNJUDGED] = [*entry[UNJUDGED], *(f"#{n} の人の作業の結果が本文に書かれた" for n in back)]
+    return [n for n in freed if n not in people]
+
+
+def keep_people(entry: dict[str, Any]) -> None:
+    """人の作業を待たせた Issue のうち、条件待ちから外れたもの（人がラベルを外した・閉じた）を `people` から外す。"""
+    waiting = waiting_issues(entry)
+    entry[PEOPLE] = [n for n in entry[PEOPLE] if n in waiting]
+
+
 def free_waits(entry: dict[str, Any], freed: Sequence[int]) -> None:
-    """条件が揃った Issue `freed` を条件待ちと確かめ待ちから外して待ち行列の先頭へ入れ、待っている Issue を待ち行列から外す。
+    """条件が揃った Issue `freed` を条件待ちと確かめ待ちから外してキューの先頭へ入れ、待っている Issue をキューから外す。
     流している・止まった・人に問うている・同じ失敗でやめた Issue は入れない。"""
     gone = set(freed)
     entry[WAITS] = [w for w in entry[WAITS] if w["issue"] not in gone]

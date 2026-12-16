@@ -1,9 +1,9 @@
-"""`ndf queue` の休みの間の読み取り: 流している `ndf run` の状態・マシン間で共有するもの・デフォルトブランチの CI・認証・使用率を計画へ写す。
+"""`ndf supervisor` の休みの間の読み取り: 流している `ndf run` の状態・マシン間で共有するもの・デフォルトブランチの CI・認証・使用率を計画へ写す。
 
 外の読み取りの失敗では計画を止めず、前の値のまま次の読み直しに任せる。
 
 デフォルトブランチの最新のコミットの CI が落ちている間は（`queue_guard`。周の休みの間も読み直す）、直す Issue のほかの `ndf run` の
-マージを止める求め（`order.hold_merges`）を書き、直す Issue（無ければ起票。題が同じなら作らない）を待ち行列の先頭に入れ、バージョンを出さない。
+マージを止める求め（`order.hold_merges`）を書き、直す Issue（無ければ起票。題が同じなら作らない）をキューの先頭に入れ、バージョンを出さない。
 直す Issue は計画の `base_red` に 1 件だけ持つ。CI が通ったら求めを消し、止めたマージが続く（#5894）。
 止めるのは定期実行（schedule）でない必須のチェックが落ちたときだけで、ほかの落ちたチェックは開いた Issue にするだけにする（`base_loose`）。
 直す Issue が閉じていれば開き直し、落ちたチェックが変わったら本文に今の失敗を書く。開けなければ流さない（#6094）。
@@ -19,18 +19,18 @@ NDF の新しいバージョンのために止まった `ndf run`（`NEWER_VERSI
 
 マシン間の取り合いは GitHub だけで防ぐ（#5926）。周の初めに、リポジトリごとにマシン間のロック（`ndf run` が掛ける git ref。
 `domains.run.lock`）を 1 回で読み、他のマシンが流している Issue（計画の `locked`）を流さない。このマシンのロックのうち、`ndf run` が
-動いている Issue のものだけをここで延ばし、閉じた Issue のものは外す。止まった・並べただけの Issue のものは期限で外れる（`own_locks`。#5994・#6127）。取り合いに負けた `ndf run` は止まりにせず待ち行列へ戻し、ロックが外れたら流す。
+動いている Issue のものだけをここで延ばし、閉じた Issue のものは外す。止まった・並べただけの Issue のものは期限で外れる（`own_locks`。#5994・#6127）。取り合いに負けた `ndf run` は止まりにせずキューへ戻し、ロックが外れたら流す。
 意味の順序は GitHub の Issue の依存（blocked by）で共有する。判断の AI が見つけた順序（回答の `blocked_by`）を依存へ足し、
 開いた blocked by が残る Issue（計画の `blocked`）は流さない。判断の AI が外すと決めた依存（回答の `remove_blocked_by`）は外す。
 相手がすべて、マージ済みで確かめだけが残る Issue なら待たない（#6117）。
-流すと決めた・止まった Issue（計画の `unblock`）は、blocked by がすべて閉じたら、判断を待たずに待ち行列の先頭へ戻す（#6068）。
+流すと決めた・止まった Issue（計画の `unblock`）は、blocked by がすべて閉じたら、判断を待たずにキューの先頭へ戻す（#6068）。
 
 本文の `## 着手の条件` が揃うのを待つ Issue（ラベル `ndf: waiting`）は、周ごとに読む量を抑えて条件を確かめ、揃うまで流さず、
-揃ったらラベルを外して判断を待たずに待ち行列の先頭へ入れる（`start_waits`。#6154）。
+揃ったらラベルを外して判断を待たずにキューの先頭へ入れる（`start_waits`。#6154）。
 
 認証（gh・`claude auth status`・クラウド）は休みの読み直しのたびに確かめる（#5895）。切れたリポジトリは判断と新しい `ndf run`（続きと
 バージョンを出すものを含む）を始めず、計画の `auth` に種類と理由を残す（状態には attach のコマンドと一緒に出る）。流している `ndf run` は
-止めず、ほかのリポジトリは流し続ける。認証を直すと、次の読み直しで止めた所（待ち行列・続き）から進む。
+止めず、ほかのリポジトリは流し続ける。認証を直すと、次の読み直しで止めた所（キュー・続き）から進む。
 """
 
 from __future__ import annotations
@@ -96,7 +96,7 @@ def _sort_run(
     """流している Issue 1 件の状態を計画へ写す。計画に残すか（流し続ける・続きを起動する）と、判断へ渡す出来事を返す。
 
     中断で止まったものは、再開の後に初めて読んでも止まりにせず続きを起動する（止まりの理由で個別の `--stop` と見分ける。#5974）。
-    他のマシンがロックを持つ Issue で止まったのは取り合いに負けたので、止まりにせず待ち行列の先頭へ戻す（ロックが外れたら流す）。
+    他のマシンがロックを持つ Issue で止まったのは取り合いに負けたので、止まりにせずキューの先頭へ戻す（ロックが外れたら流す）。
     必須のチェックが現れずに止まったものは、`retries` 回までは続きを起動し、超えたら止まりにする（#6061）。
     スロットを待つ続きは続きのまま残し、動き出したか終わったものは続きから外す（スロットの数を実際に合わせる。#5976）。
     見回りで流し直す続き（`CHECK_MISSING`）は `patrol` にも置き、スロットの空きを待たずに起動させる（#6098）。"""
@@ -157,7 +157,7 @@ def _hold_approval(world: World, main: str, entry: dict[str, Any], number: int, 
     question = (
         f"{note['how']}。済むと、回答なしで続きを流す"
         if note is not None
-        else "本番へのマージを承認するか（何を承認するかと材料は approval）。ndf queue --ask で回答する"
+        else "本番へのマージを承認するか（何を承認するかと材料は approval）。ndf supervisor --ask で回答する"
         f"（例「#{number} を承認する」「#{number} を却下する。理由: …」）"
     )
     replace_row(entry, APPROVALS, {"issue": number, "step": step, "question": question, "approval": material})
@@ -211,7 +211,8 @@ def _read_shared(world: World, main: str, entry: dict[str, Any]) -> None:
 
 
 def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
-    """本文の `## 着手の条件` が揃うのを待つ Issue を読み、揃ったものをラベルを外して待ち行列の先頭へ入れる（#6154）。
+    """本文の `## 着手の条件` が揃うのを待つ Issue を読み、揃ったものをラベルを外してキューの先頭へ入れる（#6154）。
+    人の要望で人の作業を待たせた Issue は、キューへ入れずに判断し直す（#6330）。
     読めなければ前の値のまま続け、ラベルを外せなかった Issue は次の周で外し直す。"""
     with _keep_previous("条件待ちの Issue を読めない"):
         waits = start_waits.refreshed_waits(world.waiting_rows(main), entry[WAITS])
@@ -219,12 +220,13 @@ def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
         if refs or queries:
             start_waits.mark_reads(waits, *world.condition_states(main, refs, queries), record.now())
         entry[WAITS] = waits
+        start_waits.keep_people(entry)
     freed: list[int] = []
     for row in [w for w in entry[WAITS] if not start_waits.unmet_of(w)]:
         with _keep_previous(f"#{row['issue']} の条件待ちのラベルを外せない"):
             world.unlabel_waiting(main, row["issue"])
             freed.append(row["issue"])
-    start_waits.free_waits(entry, freed)
+    start_waits.free_waits(entry, start_waits.rejudge_people(entry, freed))
 
 
 def read_scope(world: World, main: str, entry: dict[str, Any]) -> None:
@@ -255,7 +257,7 @@ def read_facts(world: World, main: str, entry: dict[str, Any]) -> None:
 
 
 def drop_closed(entry: dict[str, Any]) -> None:
-    """読んだ題の行が閉じていると示す Issue を、止まり（`stuck`）と人への質問（`asks`）と待ち行列から外す。閉じた Issue には回答のしようがなく、
+    """読んだ題の行が閉じていると示す Issue を、止まり（`stuck`）と人への質問（`asks`）とキューから外す。閉じた Issue には回答のしようがなく、
     流さないので、判断の材料にも残さない（題の行も外す。#6313）。流すのをやめた種類から戻した Issue も、閉じていればここで外れる（#6322）。"""
     closed = {f["issue"] for f in entry[FACTS] if f.get("closed")}
     held = {*(s["issue"] for s in entry["stuck"]), *(a["issue"] for a in entry["asks"]), *entry["queue"]}
@@ -274,7 +276,7 @@ def _failed_list(names: Sequence[str]) -> str:
 
 def _fix_body(red: Mapping[str, Any]) -> str:
     return (
-        f"デフォルトブランチ {red['branch']} の最新のコミット {red['commit']} の CI が落ちている。直るまで ndf queue はほかの "
+        f"デフォルトブランチ {red['branch']} の最新のコミット {red['commit']} の CI が落ちている。直るまで ndf supervisor はほかの "
         f"ndf run のマージを止めている。\n\n## 落ちたチェック\n\n{_failed_list(red['failed'])}\n"
     )
 
@@ -282,7 +284,7 @@ def _fix_body(red: Mapping[str, Any]) -> str:
 def _loose_body(red: Mapping[str, Any], loose: Sequence[str]) -> str:
     return (
         f"デフォルトブランチ {red['branch']} の最新のコミット {red['commit']} で、必須でないか定期実行（schedule）で動いたチェックが"
-        f"落ちている。ndf queue はほかの ndf run のマージを止めない。\n\n## 落ちたチェック\n\n{_failed_list(loose)}\n"
+        f"落ちている。ndf supervisor はほかの ndf run のマージを止めない。\n\n## 落ちたチェック\n\n{_failed_list(loose)}\n"
     )
 
 
@@ -337,7 +339,7 @@ def guard_repo(world: World, main: str, entry: dict[str, Any]) -> None:
         return
     before = entry[BASE_RED]
     fix = _open_fix(world, main, entry, red)
-    if before is not None and before["issue"] not in (None, fix):  # 開けなかった・置き換えた直す Issue を待ち行列に残さない
+    if before is not None and before["issue"] not in (None, fix):  # 開けなかった・置き換えた直す Issue をキューに残さない
         drop_number(entry, "queue", before["issue"])
     entry[BASE_RED] = {**{k: v for k, v in red.items() if k != LOOSE}, "issue": fix}
     if before is not None and before.get(FIX_ENDED) and (before["commit"], before["failed"]) == (red["commit"], red["failed"]):
@@ -385,7 +387,7 @@ def _observe_release(world: World, main: str, entry: dict[str, Any]) -> None:
         name = f"#{pull.rsplit('/', 1)[1]}"
         got["reason"] = (
             f"版上げの PR {pull} を本番へマージするか（バージョン {got['approval']['version']}。何を承認するかと材料は approval）。"
-            f"ndf queue --ask で回答する（例「{name} を承認する」「{name} はまだ出さない」）"
+            f"ndf supervisor --ask で回答する（例「{name} を承認する」「{name} はまだ出さない」）"
         )
     entry[RELEASE_RUN] = release_row(level, **got)
 
@@ -404,13 +406,13 @@ def _settle_runs(world: World, main: str, entry: dict[str, Any], states: Mapping
     entry["running"] = [n for n in running if sorted_runs[n][0]]
     entry[RETRIED] = [n for n in entry[RETRIED] if n in entry["running"]]
     if _queue_freed(entry, running, failed, states):
-        happened.append("待ち行列が空いた")
+        happened.append("キューが空いた")
     return happened
 
 
 def _queue_freed(entry: Mapping[str, Any], running: Sequence[int], failed: Iterable[int], states: Mapping[int, tuple[Any, ...]]) -> bool:
-    """前に流していた `running` のうち、止まり `failed` でも承認待ちでもないものが終わり、待ち行列が空になったか。"""
-    known = {s["issue"] for s in entry["stuck"] if s.get(KNOWN)}  # 知らせた止まりと同じ止まりは、待ち行列が空いたことにも数えない
+    """前に流していた `running` のうち、止まり `failed` でも承認待ちでもないものが終わり、キューが空になったか。"""
+    known = {s["issue"] for s in entry["stuck"] if s.get(KNOWN)}  # 知らせた止まりと同じ止まりは、キューが空いたことにも数えない
     ended = set(running) - {*entry["running"], *failed, *known}
     return any(states[n][0] != flow.WAITING for n in ended) and not entry["queue"]
 

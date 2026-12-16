@@ -1,24 +1,24 @@
 ---
 name: development-workflow
-description: "Take issues from code to merge and release with ndf run / ndf queue, in any repository phase and branch strategy. Use when starting or continuing development work（Issue を進めて・開発を始める・工程の振り分け）."
+description: "Take issues from code to merge and release with ndf run / ndf supervisor, in any repository phase and branch strategy. Use when starting or continuing development work（Issue を進めて・開発を始める・工程の振り分け）."
 ---
 
 # 開発ワークフローの振り分け
 
-**開発は、リポジトリのフェーズ（`.ndf/project.json` の `phase`）とブランチ戦略によらず、`ndf run` か `ndf queue` で進める。**
+**開発は、リポジトリのフェーズ（`.ndf/project.json` の `phase`）とブランチ戦略によらず、`ndf run` か `ndf supervisor` で進める。**
 この Skill の仕事は、Issue の番号を決めてコマンドを打ち、承認の質問を利用者へ渡し、結果を報告することである。モード・工程・承認の要否はスクリプトが Issue と設定から決めるので、会話では判定しない。
 
 ```bash
 ndf run 5741 5742 --concurrency 5   # 決まった Issue を、作業場所 → コード → 検査 → PR → CI とマージ → 片付け まで進める
-ndf queue --detach                  # 開いている Issue から選んで、待ち行列を流し続ける
+ndf supervisor --detach                  # 開いている Issue から選んで、キューを流し続ける
 ```
 
 - リクエストが Issue になっていなければ、要点だけの短い Issue を起票してから打つ
 - 長く動くので `ndf run` は Bash の `run_in_background` で打ち、完了の通知を待つ。結果には、Issue ごとのマージした PR か、止まった工程と理由が載る。止まったら理由を利用者に伝え、直せるものは直して同じコマンドを打つと続きから進む
-- **承認で止まったら（結果の `waiting`）、`approval` の材料と PR の URL を見せて `AskUserQuestion` で聞く（人のいない実行では聞かず、[asking.md](references/asking.md) の「人のいない実行」のとおりに終える）。** 利用者が回答した後にだけ `ndf run <番号> --approve`（却下は `--reject <理由>`）を打つ。`on_github` があれば、GitHub での人のマージかレビューの承認を待ち、済んだら同じコマンドを打つ。`ndf queue` の承認は `ndf queue --ask "#<番号> を承認する"` で渡す
+- **承認で止まったら（結果の `waiting`）、`approval` の材料と PR の URL を見せて `AskUserQuestion` で聞く（人のいない実行では聞かず、[asking.md](references/asking.md) の「人のいない実行」のとおりに終える）。** 利用者が回答した後にだけ `ndf run <番号> --approve`（却下は `--reject <理由>`）を打つ。`on_github` があれば、GitHub での人のマージかレビューの承認を待ち、済んだら同じコマンドを打つ。`ndf supervisor` の承認は `ndf supervisor --ask "#<番号> を承認する"` で渡す
 - バージョンを出すのは `ndf run --release <patch|minor|major>` で、Issue の番号と一緒に渡せばマージの後に出す。版上げの PR の承認は `ndf run --release <幅> --approve` で渡す
-- `ndf queue` を打った会話が計画の窓口になる。中継の下（環境変数 `NDF_RELAY_REWAKE` が `1`）の窓口の会話では、会話が止まるたびに Stop の hook が `ndf queue --wait` を張り、事象か約 30 分で `【ndf-queue】` で始まる起床の文に結果を載せて会話を起床させる。**`--wait` を自分では張らず、起床のたびに要約を利用者へ短く報告する**
-- 中継の外では、`ndf queue --detach` の後に結果の `next`（`ndf queue --wait`）を Bash の `run_in_background`（`timeout` は 2400000）で打つ。知らせる事象が出るか約 30 分で戻るので、**戻るたびに要約を利用者へ短く報告し、結果の `next` を同じ形で実行する**。`next` が無ければ計画を回すプロセスが居ないので、利用者へ伝えて回し直す
+- `ndf supervisor` を打った会話が計画の窓口になる。中継の下（環境変数 `NDF_RELAY_REWAKE` が `1`）の窓口の会話では、会話が止まるたびに Stop の hook が `ndf supervisor --wait` を張り、事象か約 30 分で `【ndf-queue】` で始まる起床の文に結果を載せて会話を起床させる。**`--wait` を自分では張らず、起床のたびに要約を利用者へ短く報告する**
+- 中継の外では、`ndf supervisor --detach` の後に結果の `next`（`ndf supervisor --wait`）を Bash の `run_in_background`（`timeout` は 2400000）で打つ。知らせる事象が出るか約 30 分で戻るので、**戻るたびに要約を利用者へ短く報告し、結果の `next` を同じ形で実行する**。`next` が無ければスーパーバイザーが居ないので、利用者へ伝えて回し直す
 - スクリプトが求める承認のほかに人へ聞くのは、検証用の環境の外に残る取り返しのつかない操作の直前だけである
 
 ## `ndf run` が扱わない作業

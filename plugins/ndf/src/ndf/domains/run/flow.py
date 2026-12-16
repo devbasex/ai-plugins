@@ -300,7 +300,7 @@ def keep(job: Job) -> None:
 
 
 def skip_closed(job: Job) -> None:
-    """閉じている Issue を流さずに終え、記録に残す（`ndf queue` が待ち行列へ戻さない。#5979）。"""
+    """閉じている Issue を流さずに終え、記録に残す（`ndf supervisor` がキューへ戻さない。#5979）。"""
     _finish_unrun(job, status=CLOSED, reason="Issue が閉じているので流さない")
     job.say("は閉じているので流さない")
 
@@ -308,7 +308,7 @@ def skip_closed(job: Job) -> None:
 def skip_verifying(job: Job, left: Mapping[str, Any]) -> None:
     """マージ済みの PR の残りが確かめだけの Issue を流さずに終え、PR と残り `left` を記録に残す。
 
-    記録は PR を出したマシンと同じ `partial` になるので、このマシンの `ndf queue` も確かめ待ちに置く（#6059）。"""
+    記録は PR を出したマシンと同じ `partial` になるので、このマシンの `ndf supervisor` も確かめ待ちに置く（#6059）。"""
     reason = f"PR #{left['pr']} がマージ済みで、残りは確かめだけなので流さない"
     _finish_unrun(job, status=DONE, reason=reason, **left)
     job.say(reason)

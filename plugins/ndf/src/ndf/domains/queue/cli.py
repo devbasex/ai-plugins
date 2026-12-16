@@ -1,18 +1,18 @@
-"""サブコマンド `ndf queue`: マシンに 1 本の終わらない並行開発計画を保ち、状況を測って判断し、`ndf run` を流し続ける（#5880）。
+"""サブコマンド `ndf supervisor`: マシンに 1 本の終わらない並行開発計画を保ち、状況を測って判断し、`ndf run` を流し続ける（#5880）。
 
-    ndf queue [--concurrency <数>] [--account <名前>] [--detach]   # 打った所のリポジトリを計画に加え、計画を回し続ける
-    ndf queue --priority <数>                                     # 打った所のリポジトリの優先（小さいほど先）を決めて加える
-    ndf queue --scope milestone:<題>|label:<名前>|all               # 打った所のリポジトリの流してよい範囲を決めて（all は外して）加える
-    ndf queue --status                                            # 計画の状態を結果 JSON で出す（何も進めない）
-    ndf queue --wait [--after <番号>]                              # 知らせる事象が出るか約 30 分で戻り、前の待ちからの変化を返す（背景で打つ）
-    ndf queue --ask "<要望>"                                       # 人の要望を送る（例「#123 を先に」「#45 はやらない」「#67 を承認する」）
-    ndf queue --pause [--within <秒>]                              # 中断する。流している ndf run は工程の境目で止まる
-    ndf queue --resume [--detach]                                 # 中断した所から続ける（マシンの再起動の後も同じ）
-    ndf queue --stop [--within <秒>]                               # 止める。ndf run を工程の境目で止め、計画を回すプロセスと繰り返しを終わらせる
-    ndf queue --leave                                             # 打った所のリポジトリを計画から外す
+    ndf supervisor [--concurrency <数>] [--account <名前>] [--detach]   # 打った所のリポジトリを計画に加え、計画を回し続ける
+    ndf supervisor --priority <数>                                     # 打った所のリポジトリの優先（小さいほど先）を決めて加える
+    ndf supervisor --scope milestone:<題>|label:<名前>|all               # 打った所のリポジトリの流してよい範囲を決めて（all は外して）加える
+    ndf supervisor --status                                            # 計画の状態を結果 JSON で出す（何も進めない）
+    ndf supervisor --wait [--after <番号>]                              # 知らせる事象が出るか約 30 分で戻り、前の待ちからの変化を返す（背景で打つ）
+    ndf supervisor --ask "<要望>"                                       # 人の要望を送る（例「#123 を先に」「#45 はやらない」「#67 を承認する」）
+    ndf supervisor --pause [--within <秒>]                              # 中断する。流している ndf run は工程の境目で止まる
+    ndf supervisor --resume [--detach]                                 # 中断した所から続ける（マシンの再起動の後も同じ）
+    ndf supervisor --stop [--within <秒>]                               # 止める。ndf run を工程の境目で止め、スーパーバイザーと繰り返しを終わらせる
+    ndf supervisor --leave                                             # 打った所のリポジトリを計画から外す
 
 計画の SSOT は耐久ワークフロー（DBOS）の記録で、状態の保存先の `queue/` に 1 つ置く（マシンごとに 1 本。`plan`）。
-計画を回すプロセスはマシンに 1 つで、番号を `runner.json` に残す。別のプロセスが回していれば始めず、打った所のリポジトリを
+スーパーバイザーはマシンに 1 つで、番号を `runner.json` に残す。別のプロセスが回していれば始めず、打った所のリポジトリを
 回っている周へメッセージで足す（`--resume` なら再開も伝える）。`--leave` は同じくメッセージで外す（#5917）。
 `--priority` はリポジトリの優先を、その clone の個人設定の `queue.priority` に書く。別の値を渡せば変わり、流している Issue を止めずに
 次の起動から効く（#5947・#6247）。
@@ -23,21 +23,21 @@
 判断の AI が選んでもスクリプトが流さず、閉じない。別の値を渡せば
 変わり、流している Issue を止めずに次の判断から効く（#5958）。
 起点（`.ndf/release.json` の `queue`。`trigger`）に当たったときだけ AI に判断させ、Issue を閉じる・まとめる・追記する・
-待ち行列を並べ替える・バージョンを出すをスクリプトが行い、スロットが空くたびに待ち行列の先頭から `ndf run` を流す。
+キューを並べ替える・バージョンを出すをスクリプトが行い、スロットが空くたびにキューの先頭から `ndf run` を流す。
 流した `ndf run` が NDF の新しいバージョンのために止まったら、終了コードの表の `relaunch` で終わる。`--detach` なら新しいバージョンで
 起動し直し、止まった工程から続ける。起動し直せなければ理由を返し、同じバージョンのまま流し直さない（#5966）。
-`ndf queue` を打った会話は計画の窓口になり（`relay.queue_window`。#6162）、中継の下では会話が止まるたびに Stop の起床の hook が `--wait` を張る。
+`ndf supervisor` を打った会話は計画の窓口になり（`relay.queue_window`。#6162）、中継の下では会話が止まるたびに Stop の起床の hook が `--wait` を張る。
 中継の外では、`--wait` は計画を見守る会話（オーガナイザー）が背景で打つ（`wait`。#5980）。戻るたびに結果の要約を利用者へ短く報告し、結果の `next`
-（次の `--wait`）を背景で実行する。`next` が無ければ計画を回すプロセスが居ないので、利用者へ伝える。最初の `--wait` は `--detach` の結果の `next` にある。
+（次の `--wait`）を背景で実行する。`next` が無ければスーパーバイザーが居ないので、利用者へ伝える。最初の `--wait` は `--detach` の結果の `next` にある。
 `--detach` は `ndf run --detach` と同じく、専用の tmux のサーバーの中で動かしてすぐに戻る。
 要望・中断・再開は回っている周へ DBOS のメッセージで届け、休んでいる計画を進める。
 `--pause` の間は新しい判断と新しい `ndf run` を始めず、流している `ndf run` には工程の境目で止まる求めを書く。
 `--within` の秒を過ぎたら、今の工程を捨てて止める（再開でその工程からやり直す）。状態の `metrics.state` は
 `running`・`pausing`（止まるのを待つ Issue の数は `metrics.stopping`）・`paused` のどれか。
-`--stop` は中断で `ndf run` が止まってから、計画を回すプロセスと `--detach` の繰り返しを終わらせ、`runner.json` と中断の求めを消す（`stop`。#6254）。
+`--stop` は中断で `ndf run` が止まってから、スーパーバイザーと `--detach` の繰り返しを終わらせ、`runner.json` と中断の求めを消す（`stop`。#6254）。
 認証（gh・`claude auth status`・クラウド）が切れたリポジトリは、種類ごとに `kind` が `auth` の項目（`result` は `auth_stopped`）を出し、
 理由と、計画を回している tmux の画面へ入る `attach` のコマンドを添える（#5895。`--detach` で回していなければ null）。
-待機中の Issue（待ち行列の `queued` と、開いた blocked by が残って待ち行列に入らない `blocked`）の項目は、待っている理由を種類の値で
+まだ流していない Issue（キューで待機する `queued` と、開いた blocked by が残ってキューに入らない前工程待ちの `blocked`）の項目は、待っている理由を種類の値で
 `waits` に並べる（`status`）。題と blocked by の相手は周が読んで計画に残した値で、読んだ時刻は `metrics.repos` の `facts_at`（#5998）。
 `metrics.repos` の `next_release` は次のバージョンを出す見込み（`status.release_outlook`。判断の結果と理由）で、利用先の会話が読む（#5938）。
 アカウントの使用率で同時に流す数を絞っている間は `metrics.usage` に絞り方（`limited`・`near`）・同時に流す数・いちばん早いリセットの
@@ -104,8 +104,8 @@ def _parser() -> argparse.ArgumentParser:
     one.add_argument(
         "--stop",
         action="store_true",
-        help="止める。流している ndf run を工程の境目で止めてから、計画を回すプロセスと --detach の繰り返しを終わらせる。"
-        "次の ndf queue（--detach）で続きから回る",
+        help="止める。流している ndf run を工程の境目で止めてから、スーパーバイザーと --detach の繰り返しを終わらせる。"
+        "次の ndf supervisor（--detach）で続きから回る",
     )
     one.add_argument("--leave", action="store_true", help="打った所のリポジトリを計画から外す。流している ndf run は終わるまで流す")
     p.add_argument("--within", type=float, metavar="秒", help="--pause・--stop の時間の上限。過ぎたら今の工程を捨てて止める")
@@ -149,7 +149,7 @@ def _report_unsent(folder: Path, then: str) -> int:
     if runner.starting(folder):
         why = f"計画はまだ起動中で、{limits.seconds(runner.START_LIMIT):g} 秒待っても周が始まらない。少し待ってもう一度打つ"
     else:
-        why = f"回っている計画が無い。ndf queue で計画を回してから{then}"
+        why = f"回っている計画が無い。ndf supervisor で計画を回してから{then}"
     return result.emit(result.stopped(TOOL, "precondition", why))
 
 
@@ -167,18 +167,18 @@ def _request_pause(folder: Path, within: Optional[float]) -> int:
     if sent is None:  # 求めはファイルに残るので、起動中でも待たない
         starting = runner.starting(folder)
         note = "（計画はまだ起動中なので、最初の周から効く）" if starting else "（回っている計画が無いので、次に回したときから効く）"
-    return result.emit(result.result(TOOL, result.OK, f"中断を求めた{note}。止まりは ndf queue --status の metrics.state で読める"))
+    return result.emit(result.result(TOOL, result.OK, f"中断を求めた{note}。止まりは ndf supervisor --status の metrics.state で読める"))
 
 
 # 窓口にした会話に起床の hook の登録が無い（中継の外か、Claude Code のバージョンが `cache.rewake` の `versions` に無い。#6180）
 NO_WATCH = (
     "この会話には起床の hook の登録が無い（中継の外か、Claude Code のバージョンが cache.rewake の versions に無い）ので、"
-    "会話が止まっても計画の見張りは付かない。next の ndf queue --wait を自分で背景で打つ"
+    "会話が止まっても計画の見張りは付かない。next の ndf supervisor --wait を自分で背景で打つ"
 )
 
 
 def _wait_and_report(folder: Path, after: Optional[int]) -> int:
-    """知らせる事象か上限の秒まで待って返す。計画を回すプロセスが居なければ、窓口を外す（見張りを付けない。#6162）。"""
+    """知らせる事象か上限の秒まで待って返す。スーパーバイザーが居なければ、窓口を外す（見張りを付けない。#6162）。"""
     seen = wait.wait_events(folder, after, lambda: runner.starting(folder))
     if seen.why == wait.GONE:
         queue_window.close_window(folder)
@@ -244,7 +244,7 @@ def _hand_over(moved: dict[str, Any], mark: Optional[str]) -> int:
     `bin/ndf` をその隣へ書く。新しい `bin/ndf` を実行できなければ起動し直さず、理由を返す（#5966）。"""
     why, entry = f"NDF の新しいバージョン {moved['to']} がある（動いているのは {moved['from']}）。", moved["entrypoint"]
     if not os.access(entry, os.X_OK):
-        why += f"{entry} を実行できないので起動し直せない。NDF を入れ直してから ndf queue をもう一度打つ"
+        why += f"{entry} を実行できないので起動し直せない。NDF を入れ直してから ndf supervisor をもう一度打つ"
         return result.emit(result.stopped(TOOL, "precondition", why, metrics={NEWER_VERSION: moved}))
     if mark is None:
         why += f"--detach で動かしていないので自分では起動し直さない。{entry} で同じ引数で実行すると、止まった工程から続く"

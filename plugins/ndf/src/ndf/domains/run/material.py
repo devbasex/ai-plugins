@@ -3,7 +3,7 @@
 どの項目も `state` を持ち、値がある（`known`）・無いと確かめた（`none`。何が無いかは `detail`）・取れなかった（`unavailable`。理由は
 `reason`）を分ける。空の欄を「問題なし」と読ませないためである。文の材料は AI の回答の `approval_material`（`workflow/run/answer.schema.json`）から、
 CI・レビュー・変更の量は GitHub・記録・git から読む。読めなくても承認は止めず、取れなかったと書く。
-形は `contracts/schemas/approval-material.schema.json`。`ndf queue` のバージョンを出す質問（`release_ask`）の項目も同じ形で組む。
+形は `contracts/schemas/approval-material.schema.json`。`ndf supervisor` のバージョンを出す質問（`release_ask`）の項目も同じ形で組む。
 """
 
 from __future__ import annotations

@@ -68,7 +68,7 @@ def test_2_つの_queue_が同じリポジトリを回しても同じ_Issue_を�
     assert [(lk["issue"], lk["machine"]) for lk in state["repos"][MAIN]["locked"]] == [(1, "a")]
 
 
-def test_取り合いに負けた_queue_は止まりにせず待ち行列へ戻して次の_Issue_へ進む(tmp_path: Path, origin: Path) -> None:
+def test_取り合いに負けた_queue_は止まりにせずキューへ戻して次の_Issue_へ進む(tmp_path: Path, origin: Path) -> None:
     a = Machine(origin, "a", [answer(queue=[1])])
     b = Machine(origin, "b", [answer(queue=[1, 2])])
     plan.turn(tmp_path / "qa", a, [MAIN])
@@ -82,7 +82,7 @@ def test_取り合いに負けた_queue_は止まりにせず待ち行列へ戻�
     assert (entry["running"], entry["queue"], entry["stuck"]) == ([2], [1], [])  # 1 はロックが外れたら流す
 
 
-def test_並べた後に別のマシンが閉じた_Issue_は_ロックが外れても待ち行列へ戻らず判断も回さない(tmp_path: Path, origin: Path) -> None:
+def test_並べた後に別のマシンが閉じた_Issue_は_ロックが外れてもキューへ戻らず判断も回さない(tmp_path: Path, origin: Path) -> None:
     b = Machine(origin, "b", [answer(queue=[1, 2, 3])])
     theirs = lock.take_lock(b.g, "origin", 1, "a").lock
     assert theirs is not None
@@ -104,7 +104,7 @@ def test_並べた後に別のマシンが閉じた_Issue_は_ロックが外れ
 def test_並べただけの_Issue_にはロックが掛からない(tmp_path: Path, origin: Path) -> None:
     a = Machine(origin, "a", [answer(queue=[1, 2, 3])])
     plan.turn(tmp_path / "qa", a, [MAIN])
-    assert set(lock.read_locks(a.g, "origin")) == {1}  # 流している 1 だけ。待ち行列の 2・3 には掛けない
+    assert set(lock.read_locks(a.g, "origin")) == {1}  # 流している 1 だけ。キューの 2・3 には掛けない
 
 
 def test_期限の切れたロックが多数あっても_queue_が取り直すのは空いたスロットの数まで(tmp_path: Path, origin: Path) -> None:

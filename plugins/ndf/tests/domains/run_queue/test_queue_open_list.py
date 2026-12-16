@@ -1,4 +1,4 @@
-"""`ndf queue` の開いている Issue の一覧と判断の材料（#6155）: 開いた Issue が数百件でも、一覧の取得は周に 1 回（2 周目からは
+"""`ndf supervisor` の開いている Issue の一覧と判断の材料（#6155）: 開いた Issue が数百件でも、一覧の取得は周に 1 回（2 周目からは
 差分だけ）で、判断の AI へ渡す材料は流せる候補の数に比例し、開いた Issue の総数に比例しない。"""
 
 from __future__ import annotations

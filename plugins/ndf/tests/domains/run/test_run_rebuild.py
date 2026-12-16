@@ -74,9 +74,7 @@ def test_ndf_queue_の追記だけなら_止まった工程から続く(run, rep
     first = _outside(repo)
     first.failing = 99
     assert run(first)["step"] == "check"
-    added = (
-        f"{BODY}\n## ndf queue の追記（工程 check の止まり）\n\n検査の出力を読む\n\n## ndf run がロックを取り直した\n\n- 前のオーナー: a\n"
-    )
+    added = f"{BODY}\n## ndf supervisor の追記（工程 check の止まり）\n\n検査の出力を読む\n\n## ndf run がロックを取り直した\n\n- 前のオーナー: a\n"
     again = _outside(repo, added)
     assert run(again)["status"] == "done"
     assert again.calls == ["check", "pr", "merge", "close"]

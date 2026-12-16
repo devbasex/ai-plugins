@@ -134,7 +134,7 @@ def sessions(folder: Path, environ: Mapping[str, str]) -> list[Session]:
 
 
 def any_alive(folder: Path, environ: Mapping[str, str]) -> bool:
-    """記録の保存先 `folder` に残したセッションのどれかのサーバーが動いているか（Issue を持たない `ndf queue` のセッションも数える）。"""
+    """記録の保存先 `folder` に残したセッションのどれかのサーバーが動いているか（Issue を持たない `ndf supervisor` のセッションも数える）。"""
     return any(server(environ, path.stem).has(path.stem) for path in (folder / FOLDER).glob(f"{PREFIX}*.json"))
 
 
@@ -223,7 +223,7 @@ def start_detached(
 ) -> Launched:
     """`argv`（`--detach` を除いた `ndf <sub>` の引数）を、新しく起動した専用の tmux のサーバーの中の繰り返しで動かす。
 
-    `sub` は打つサブコマンド（`ndf queue --detach` は `queue`。#5880）。承認の回答は最初の 1 回だけに付ける（`split_answer`。#5876）。"""
+    `sub` は打つサブコマンド（`ndf supervisor --detach` は `supervisor`。#5880）。承認の回答は最初の 1 回だけに付ける（`split_answer`。#5876）。"""
     busy = [s for s in sessions(folder, environ) if set(s.issues) & set(issues)]
     if busy:
         names = ", ".join(f"{s.name}（{s.attach}）" for s in busy)

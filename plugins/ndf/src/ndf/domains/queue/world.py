@@ -1,4 +1,4 @@
-"""`ndf queue` の外の口: git・GitHub・AI・`ndf run` の起動（#5880）。
+"""`ndf supervisor` の外の口: git・GitHub・AI・`ndf run` の起動（#5880）。
 
 - Issue・PR の状態は写しを持たず、そのつど GitHub から読む。ただし開いている Issue の一覧は、周の中で 1 回だけ読んで使い回し、2 周目からは
   差分だけを読む（`open_list`。SSOT は GitHub のまま、読みの写しだけを持つ。#6155）。`ndf run` の状態は各リポジトリの `ndf run` の記録（`.ndf/run`）から読む
@@ -68,7 +68,8 @@ from ndf.domains.queue.shape import (
 )
 from ndf.domains.release import ndf_settings
 from ndf.domains.run import (
-    children, debt, destination, flow, halt, issues, lock, on_github, order, outcome, release, report, stop, stops, upgrade,
+    children, debt, destination, flow, halt, issues, leftover, lock, on_github, order, outcome, release, report, stop, stops,
+    upgrade,
 )  # fmt: skip
 from ndf.domains.run.outside import Failed, Outside
 from ndf.domains.run.start_conditions import LABEL as WAITING_LABEL
@@ -368,11 +369,19 @@ class World:
         """`issue` の blocked by から `by` を外し、外した理由を `issue` の本文に残す（#6117）。"""
         hub = self._hub(main)
         issues.remove_blocker(hub, issue, self._issue_id(hub, by))
-        issues.append_to_body(hub, issue, f"## ndf queue が blocked by から #{by} を外した理由\n\n{evidence}")
+        issues.append_to_body(hub, issue, f"## ndf supervisor が blocked by から #{by} を外した理由\n\n{evidence}")
 
     def require_approval(self, main: str, number: int) -> None:
         """Issue に承認の前にマージしない指定（ラベル `ndf: approve-before-merge`）を付ける（#6300）。"""
         issues.require_approval(self._hub(main), number)
+
+    def wait_for_people(self, main: str, number: int, work: str) -> Optional[str]:
+        """人の作業 `work` を本文の `## 着手の条件` に書き、条件待ちのラベルを付け、書く前の本文の `## 進行` を返す（#6330）。
+        計画が条件を読む前に人が結果を書いても、揃ったと分かるよう、比べる元にする。"""
+        hub = self._hub(main)
+        before = leftover.progress_of(hub.issue_body(number).body)
+        issues.wait_on(hub, number, [work])
+        return before
 
     def _issue_id(self, hub: github.GitHub, number: int) -> int:
         """Issue の依存の REST が受け取る id。"""
@@ -438,7 +447,7 @@ class World:
         return answer, usd
 
     def close(self, main: str, number: int, why: str, evidence: str) -> None:
-        issues.append_to_body(self._hub(main), number, f"## ndf queue が閉じた理由（{why}）\n\n{evidence}")
+        issues.append_to_body(self._hub(main), number, f"## ndf supervisor が閉じた理由（{why}）\n\n{evidence}")
         self._hub(main).close_issue(number)
 
     def umbrella(self, main: str, title: str, body: str) -> int:
@@ -454,7 +463,7 @@ class World:
 
     def propose(self, main: str, title: str, body: str, conditions: Sequence[str]) -> int:
         """改善の候補を起票し、本文の `## 着手の条件` に `conditions` を書いて条件待ちのラベルを付け、番号を返す（#6304）。
-        条件が揃うまで ndf queue は流さない（`start_waits`）。"""
+        条件が揃うまで ndf supervisor は流さない（`start_waits`）。"""
         number = self.umbrella(main, title, body)
         issues.wait_on(self._hub(main), number, conditions)
         return number
@@ -462,9 +471,9 @@ class World:
     def append(self, main: str, number: int, text: str, step: Optional[str] = None) -> None:
         """補足 `text` を本文へ追記する。止まった工程 `step` があれば、同じ工程への前の追記を置き換える（本文に積まない。#6245）。"""
         if step is None:
-            issues.append_to_body(self._hub(main), number, f"## ndf queue の追記\n\n{text}")
+            issues.append_to_body(self._hub(main), number, f"## ndf supervisor の追記\n\n{text}")
             return
-        heading = f"## ndf queue の追記（工程 {step} の止まり）"
+        heading = f"## ndf supervisor の追記（工程 {step} の止まり）"
         issues.put_in_body(self._hub(main), number, heading, f"{heading}\n\n{text}\n")
 
     def _ndf_hub(self) -> github.GitHub:

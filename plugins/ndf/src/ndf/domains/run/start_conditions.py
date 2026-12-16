@@ -1,7 +1,7 @@
 """Issue の本文の `## 着手の条件` と、条件待ちの目印のラベル `ndf: waiting`（#6154）。
 
 `ndf run` が `partial` で終え、残りが確かめだけのとき、満たせなかった受け入れ条件をこの形で本文に書き、ラベルを付ける。
-`ndf queue` はラベルの付いた Issue の条件を読み、揃うまで流さず、揃ったらラベルを外して流す（`queue.start_waits`）。
+`ndf supervisor` はラベルの付いた Issue の条件を読み、揃うまで流さず、揃ったらラベルを外して流す（`queue.start_waits`）。
 人もこの形で書き、ラベルを付ければ同じに扱われる。条件は 1 行に 1 つで、全部が揃ったら着手できる:
 
 - `after: owner/repo#番号`（`#番号` なら同じリポジトリ。Issue の URL も可）: 名指しした Issue が閉じた。種類の名前を `closed` にしないのは、
@@ -23,7 +23,7 @@ from typing import Any, Optional
 from ndf import identity
 
 HEADING = "## 着手の条件"
-# 条件待ちの目印のラベル。`ndf run` と人が付け、条件が揃ったら `ndf queue` が外す
+# 条件待ちの目印のラベル。`ndf run` と人が付け、条件が揃ったら `ndf supervisor` が外す
 LABEL = f"{identity.FIXED_WORDS['workflow_namespace']}: waiting"
 # 条件の種類: 名指しした Issue が閉じた・検索の件数が達した・人の作業が済んだ
 AFTER, COUNT, HUMAN = "after", "count", "human"
@@ -95,7 +95,7 @@ def read_conditions(body: Optional[str]) -> list[dict[str, Any]]:
 
 
 def conditions_settled(body: Optional[str], labels: Iterable[str]) -> bool:
-    """本文に `## 着手の条件` があり、条件待ちのラベルが外れているか（`ndf queue` が揃ったと確かめた後）。"""
+    """本文に `## 着手の条件` があり、条件待ちのラベルが外れているか（`ndf supervisor` が揃ったと確かめた後）。"""
     return conditions_text(body) is not None and LABEL not in set(labels)
 
 

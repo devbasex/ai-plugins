@@ -1,4 +1,4 @@
-"""`ndf queue` の確かめのサイクル（AI を使わない）と判断のサイクル（AI を使う）を分ける（#6185）。
+"""`ndf supervisor` の確かめのサイクル（AI を使わない）と判断のサイクル（AI を使う）を分ける（#6185）。
 
 確かめのサイクルは `queue.rest` の間隔ごとに `ndf run` の状態を読み、終わった run の後に次を起動する。AI の判断は前の判断から
 `queue.judge-interval` の秒が経つまで呼ばず、その間の出来事は次の判断へまとめて渡す。"""
@@ -71,7 +71,7 @@ def test_確かめのサイクルを何回回しても_判断の間隔の内は�
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     world = Fake([answer(queue=[1]), answer()], concurrency=1)
-    plan.turn(tmp_path, world, [MAIN])  # 初めての判断で 1 を流す（待ち行列は空）
+    plan.turn(tmp_path, world, [MAIN])  # 初めての判断で 1 を流す（キューは空）
     # 1 が止まった後、5 回の確かめのサイクルは間隔の内で、6 回目に間隔が経つ
     _judge_interval(monkeypatch, iter([HOUR] * 5 + [0] * 100))
     world.calls.clear()

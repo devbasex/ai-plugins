@@ -1,4 +1,4 @@
-"""`ndf queue` の流してよい範囲: 範囲の外の Issue を流さず閉じず、判断の繰り返しと起動し直しの後も残り、変えると次の判断から効く（#5958）。"""
+"""`ndf supervisor` の流してよい範囲: 範囲の外の Issue を流さず閉じず、判断の繰り返しと起動し直しの後も残り、変えると次の判断から効く（#5958）。"""
 
 from __future__ import annotations
 
@@ -103,7 +103,7 @@ def test_範囲を変えて_Issue_を読めない間は流さず_デフォルト
     assert world.launched() == [900]
 
 
-def test_範囲の外の_Issue_が待ち行列に残っていても起動しない() -> None:
+def test_範囲の外の_Issue_がキューに残っていても起動しない() -> None:
     entry = {**shape.new_entry(), "queue": [2, 1], "scope": NOW, "in_scope": [1]}
     assert starts.plan_starts({**shape.initial(), "repos": {MAIN: entry}}, Fake([]), False) == [(MAIN, 1, "start")]
 

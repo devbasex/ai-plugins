@@ -4,7 +4,7 @@
 記録」など）と「前の会話の進み」は退避先へ移し、本体にはテンプレートのセクションだけを残す。本文に書いたパス（「作成済み」と
 書いたファイル）が無ければ、書いた直後と読む時点の両方で気付けるよう違反にする。
 
-役割を分ける（#6136）。計画・待ち行列・実行・バージョン・費用は DBOS の記録（`ndf queue --status`・`ndf run --status`）、Issue ごとの決定は
+役割を分ける（#6136）。計画・キュー・実行・バージョン・費用は DBOS の記録（`ndf supervisor --status`・`ndf run --status`）、Issue ごとの決定は
 Issue の本文が持つ。引継ぎ文書はそれらに無いもの（利用者の指示と決定の経緯・次の段取り・会話の中の約束・運用の知見）だけを持ち、
 状態は読むコマンドだけを書く。状態の写しを置くセクション（見出しの頭が `STATE_HEADS`）は違反にする。
 引継ぎ文書の先頭の頭書き（`---` で囲んだ YAML）は、目的・中継の wrapper・最後に書いた時刻・状態・関係する Issue を持つ。
@@ -40,10 +40,10 @@ REQUIRED_SECTIONS = (
     "次にやること",
     "次に実行するコマンド",
 )
-# run・queue の状態の写しを置くセクションの見出しの頭。状態は DBOS の記録と Issue の本文から読む（#6136）
-STATE_HEADS = ("課題の順", "現在地", "今の会話の進み", "流している", "実行中", "確かめ待ち", "待ち行列", "バージョン", "費用")
+# run・supervisor の状態の写しを置くセクションの見出しの頭。状態は DBOS の記録と Issue の本文から読む（#6136）
+STATE_HEADS = ("課題の順", "現在地", "今の会話の進み", "流している", "実行中", "確かめ待ち", "キュー", "バージョン", "費用")
 # 状態の写しの違反に添える読み方
-STATE_READ = "ndf queue --status・ndf run --status と Issue の本文の「進行」で読み、文書には読むコマンドだけを書く"
+STATE_READ = "ndf supervisor --status・ndf run --status と Issue の本文の「進行」で読み、文書には読むコマンドだけを書く"
 # 頭書きの必須のキー（目的・中継の wrapper・最後に書いた時刻・状態・関係する Issue）と値の型。並び（関係する Issue）は空でよく、
 # 文字は空を欠けとする。下は状態の値（続いている・終わった）
 HEAD_KEYS: dict[str, type] = {"purpose": str, "wrapper": str, "written_at": str, "status": str, "issues": list}
@@ -140,7 +140,7 @@ def _order_violations(names: list[str]) -> list[str]:
 
 
 def state_head(heading: str) -> bool:
-    """見出しの文が run・queue の状態の写しを置くセクションか（頭が `STATE_HEADS` のどれか）。"""
+    """見出しの文が run・supervisor の状態の写しを置くセクションか（頭が `STATE_HEADS` のどれか）。"""
     return heading.startswith(STATE_HEADS)
 
 
@@ -185,7 +185,9 @@ def check_body(text: str, present: Callable[[str], bool], limits: Limits) -> Che
     mapped = [(h, section_of(h)) for h, _ in sections(text) if h is not None]
     for h, n in mapped:
         if n is None:
-            violations.append(f"run・queue の状態の写し: {h}（{STATE_READ}）" if state_head(h) else f"テンプレートに無いセクション: {h}")
+            violations.append(
+                f"run・supervisor の状態の写し: {h}（{STATE_READ}）" if state_head(h) else f"テンプレートに無いセクション: {h}"
+            )
     names = [n for _, n in mapped if n is not None]
     violations += [f"セクションが重なる: {n}" for n in sorted(n for n, c in Counter(names).items() if c > 1)]
     violations += [f"必須のセクションが無い: {n}" for n in REQUIRED_SECTIONS if n not in names]

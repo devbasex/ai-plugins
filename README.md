@@ -69,7 +69,7 @@ NDF は、要求・設計・テスト・レビュー・リリースという開�
 
 まず **ndf** を Install します。使っている AI ツールの手順を 1 つ選んでください。
 
-**先に、次のツールをマシンに用意します。** git・gh・claude（Claude Code）・uv・jq・sed・curl が無いと、NDF はほとんど動きません。`ndf queue` には tmux、cross-review には codex か kiro-cli が必要です。Web アプリケーションならクラウドの CLI（aws か gcloud）、Issue の管理が Redmine なら redmine-cli も必要です。ツールごとに、何に使うか・最低のバージョン・入れ方を [NDF を運用するのに必要なツール](./plugins/ndf/docs/prerequisites.md) にまとめました。
+**先に、次のツールをマシンに用意します。** git・gh・claude（Claude Code）・uv・jq・sed・curl が無いと、NDF はほとんど動きません。`ndf supervisor` には tmux、cross-review には codex か kiro-cli が必要です。Web アプリケーションならクラウドの CLI（aws か gcloud）、Issue の管理が Redmine なら redmine-cli も必要です。ツールごとに、何に使うか・最低のバージョン・入れ方を [NDF を運用するのに必要なツール](./plugins/ndf/docs/prerequisites.md) にまとめました。
 
 ### Claude Code
 
@@ -155,12 +155,12 @@ Issue #123 の実装からマージまでを進め、止まるのは本番へ出
 /ndf:development-workflow #120 #130
 ```
 
-開いている Issue を任せて流し続けるときは、「`ndf queue` で流し続けて」と頼みます。AI が開いている Issue から順番を決め、空きができるたびに次を流します。端末で直接打つこともできます（tmux が必要です）。
+開いている Issue を任せて流し続けるときは、「`ndf supervisor` で流し続けて」と頼みます。スーパーバイザー（`ndf supervisor`）が開いている Issue を優先の順にキューへ並べ、スロットが空くたびに次を流します。旧い名前の `ndf queue` も移行の間は同じように動き、新しい名前を標準エラーで案内します。端末で直接打つこともできます（tmux が必要です）。
 
 ```bash
-ndf queue --detach          # 待ち行列を流し始める
-ndf queue --status          # 今の状態と、回答を待っている質問を見る
-ndf queue --ask "#120 を承認する"   # 要望と承認を伝える
+ndf supervisor --detach          # キューを流し始める
+ndf supervisor --status          # 今の状態と、回答を待っている質問を見る
+ndf supervisor --ask "#120 を承認する"   # 要望と承認を伝える
 ```
 
 仕組みの詳細は [docs/ndf/detail/queue.md](https://github.com/devbasex/ai-plugins/blob/docs/docs/ndf/detail/queue.md) にあります。

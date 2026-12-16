@@ -1,4 +1,4 @@
-"""`ndf queue` の流してよい範囲のうち、Issue の作成者で決まる分: 公開リポジトリでは書き込み権限の無い人の Issue を流さず、
+"""`ndf supervisor` の流してよい範囲のうち、Issue の作成者で決まる分: 公開リポジトリでは書き込み権限の無い人の Issue を流さず、
 流してよいラベルを付けると流れ、付けた後に本文か題が変わると流れない（#6000）。"""
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from ndf.domains.run import issues, record
 
 from .test_queue_plan import MAIN, Fake, _turn_with_wish, answer
 
-ME = 42  # ndf queue の GitHub の token の利用者
+ME = 42  # ndf supervisor の GitHub の token の利用者
 T1, T2, T3 = "2026-12-14T01:00:00Z", "2026-12-14T02:00:00Z", "2026-12-14T03:00:00Z"
 LIMITS = {"authors": "auto", "go_label": "ndf: go", "trusted_authors": []}
 
@@ -88,7 +88,7 @@ ROWS = [
     row(3, "reader", "COLLABORATOR"),  # 共同作業者でも read だけ
     row(4, "outsider", "NONE"),
     row(5, "past", "CONTRIBUTOR"),
-    row(6, "ndf-app[bot]", "NONE", user_id=ME),  # ndf queue 自身が GitHub App の token で作成した
+    row(6, "ndf-app[bot]", "NONE", user_id=ME),  # ndf supervisor 自身が GitHub App の token で作成した
     row(7, "dependabot[bot]", "NONE"),
     row(8, "owner", "OWNER", html_url="https://github.com/o/r/pull/8"),
 ]
@@ -194,7 +194,7 @@ def test_外の人の_Issue_は判断の_AI_が選んでも流さず閉じず_�
     assert world.launched() == [1, 4]
 
 
-def test_要望で名指しした範囲の外の_Issue_は次の判断で待ち行列に入り_本文が変わっても止まっても流れる(tmp_path: Path) -> None:
+def test_要望で名指しした範囲の外の_Issue_は次の判断でキューに入り_本文が変わっても止まっても流れる(tmp_path: Path) -> None:
     hub = Hub([row(1, "writer", "MEMBER"), row(4, "github-actions[bot]", "NONE"), row(5, "outsider", "NONE")])
     world = Public([answer(queue=[1]), answer(queue=[4, 5]), answer(queue=[4])], hub)
     plan.turn(tmp_path, world, [MAIN])

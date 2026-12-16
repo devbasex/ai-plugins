@@ -1,15 +1,15 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "workflow/queue/judge.schema.json",
-  "title": "ndf queue が判断を求める AI の回答",
-  "description": "1 つのリポジトリの状況を材料に、Issue のやる・やらない・まとめる・順番・バージョンを出すかを決めた回答（#5880）。作る・消すは ndf queue のスクリプトが行う",
+  "title": "ndf supervisor が判断を求める AI の回答",
+  "description": "1 つのリポジトリの状況を材料に、Issue のやる・やらない・まとめる・順番・バージョンを出すかを決めた回答（#5880）。作る・消すは ndf supervisor のスクリプトが行う",
   "type": "object",
   "additionalProperties": false,
-  "required": ["close", "merge", "append", "queue", "drop", "ask", "approvals", "require_approval", "blocked_by", "remove_blocked_by", "release", "release_answered", "release_until", "release_material", "ndf_bugs", "improvements", "evidence"],
+  "required": ["close", "merge", "append", "queue", "drop", "ask", "approvals", "require_approval", "wait_human", "blocked_by", "remove_blocked_by", "release", "release_answered", "release_until", "release_material", "ndf_bugs", "improvements", "evidence"],
   "properties": {
     "close": {
       "type": "array",
-      "description": "閉じる Issue。根拠の値（指す PR・変わったファイル）を evidence に書く。ndf queue が本文に残してから閉じる。運用中のフェーズでは、wishes が #番号 で挙げていない Issue は閉じずに人に問う",
+      "description": "閉じる Issue。根拠の値（指す PR・変わったファイル）を evidence に書く。ndf supervisor が本文に残してから閉じる。運用中のフェーズでは、wishes が #番号 で挙げていない Issue は閉じずに人に問う",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -23,7 +23,7 @@
     },
     "merge": {
       "type": "array",
-      "description": "まとめて流す Issue の組。ndf queue がまとめ用の Issue を起票し、待ち行列の中の組をそれに置き換える",
+      "description": "まとめて流す Issue の組。ndf supervisor がまとめ用の Issue を起票し、キューの中の組をそれに置き換える",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -49,11 +49,11 @@
     "queue": {
       "type": "array",
       "items": {"type": "integer"},
-      "description": "新しい待ち行列。先頭から ndf run で流す。流している Issue・閉じる Issue・人に問う Issue・ndf run で終えられない Issue（子の Issue を持つ・変える所が別のリポジトリだけにある）は入れない。止まった Issue を実行し直すならここへ入れる"
+      "description": "新しいキュー。先頭から ndf run で流す。流している Issue・閉じる Issue・人に問う Issue・ndf run で終えられない Issue（子の Issue を持つ・変える所が別のリポジトリだけにある）は入れない。止まった Issue を実行し直すならここへ入れる"
     },
     "drop": {
       "type": "array",
-      "description": "前の待ち行列（plan の queue）から外す Issue と理由。queue にもここにも無い前の待ち行列の Issue は、ndf queue が queue の後ろに残す（#6255）。外すものが無ければ空",
+      "description": "前のキュー（plan の queue）から外す Issue と理由。queue にもここにも無い前のキューの Issue は、ndf supervisor が queue の後ろに残す（#6255）。外すものが無ければ空",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -95,11 +95,24 @@
     "require_approval": {
       "type": "array",
       "items": {"type": "integer"},
-      "description": "人の要望（wishes）が、承認の前にマージしない・PR を下書きで出すと #番号 で求めた Issue。ndf queue がラベル ndf: approve-before-merge を付け、ndf run は PR を下書きで出してマージの前に承認を待つ（#6300）。要望が無ければ空"
+      "description": "人の要望（wishes）が、承認の前にマージしない・PR を下書きで出すと #番号 で求めた Issue。ndf supervisor がラベル ndf: approve-before-merge を付け、ndf run は PR を下書きで出してマージの前に承認を待つ（#6300）。要望が無ければ空"
+    },
+    "wait_human": {
+      "type": "array",
+      "description": "人の要望（wishes）が #番号 で挙げて、人の作業（実機の確認など）を待つ・結果が本文に書かれるまでもう一度問わない・流さないと回答した Issue。ndf supervisor が本文の ## 着手の条件 に人の作業を書いてラベル ndf: waiting を付け、本文の ## 進行 に結果が書かれるまで問わず流さない。書かれたら流さずに判断し直す（#6330）。要望が無ければ空",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["issue", "work"],
+        "properties": {
+          "issue": {"type": "integer"},
+          "work": {"type": "string", "minLength": 1, "description": "待つ人の作業（要望に書かれたこと）"}
+        }
+      }
     },
     "blocked_by": {
       "type": "array",
-      "description": "見つけた意味の順序。issue は by の結果を前提にする。ndf queue が GitHub の Issue の依存（blocked by）へ足し、by が閉じるまでどのマシンの queue も issue を流さない。既にある依存は書かない。外すのは remove_blocked_by",
+      "description": "見つけた意味の順序。issue は by の結果を前提にする。ndf supervisor が GitHub の Issue の依存（blocked by）へ足し、by が閉じるまでどのマシンの queue も issue を流さない。既にある依存は書かない。外すのは remove_blocked_by",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -113,7 +126,7 @@
     },
     "remove_blocked_by": {
       "type": "array",
-      "description": "外す依存。ndf queue が GitHub の issue の blocked by から by を外し、evidence を issue の本文に残す。流すなら issue を queue にも入れる。外すものが無ければ空",
+      "description": "外す依存。ndf supervisor が GitHub の issue の blocked by から by を外し、evidence を issue の本文に残す。流すなら issue を queue にも入れる。外すものが無ければ空",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -125,9 +138,9 @@
         }
       }
     },
-    "release": {"type": ["string", "null"], "enum": ["patch", "minor", "major", null], "description": "バージョンを出すならそのバージョン種別。出さなければ null。patch は ndf queue がそのまま出し、minor・major は人に問う（plan の release_ask）。版数を持たないリポジトリ（rules.release.versioned が false）は本番へ出すなら patch"},
+    "release": {"type": ["string", "null"], "enum": ["patch", "minor", "major", null], "description": "バージョンを出すならそのバージョン種別。出さなければ null。patch は ndf supervisor がそのまま出し、minor・major は人に問う（plan の release_ask）。版数を持たないリポジトリ（rules.release.versioned が false）は本番へ出すなら patch"},
     "release_answered": {"type": "boolean", "description": "plan の release_ask（バージョンを出すかの質問）か release_run（版上げの PR の承認待ち）への人の回答が、質問のバージョンか PR を挙げて wishes にあるか、質問も承認待ちも無いときに自動の PATCH を今すぐ出す・まだ出さない、またはバージョン種別か次のバージョンを挙げて出すという要望が wishes にあれば true。release はその回答のバージョン種別（まだ出さないなら null）。回答が無ければ false"},
-    "release_until": {"type": ["integer", "null"], "description": "人がまだ出さないと回答し、ある Issue の完了（マージ）までと条件を添えたときの、その Issue の番号。ndf queue はその Issue が閉じるか人が出すと回答するまでもう一度問わない（plan の release_stop）。条件が無いか、まだ出さないの回答でなければ null"},
+    "release_until": {"type": ["integer", "null"], "description": "人がまだ出さないと回答し、ある Issue の完了（マージ）までと条件を添えたときの、その Issue の番号。ndf supervisor はその Issue が閉じるか人が出すと回答するまでもう一度問わない（plan の release_stop）。条件が無いか、まだ出さないの回答でなければ null"},
     "release_material": {
       "type": ["object", "null"],
       "additionalProperties": false,
@@ -161,7 +174,7 @@
     },
     "ndf_bugs": {
       "type": "array",
-      "description": "材料の ndf_faults にある止まりのうち、NDF の不具合と判断した Issue。ndf_faults に無い Issue は起票しない（#6075）。ndf queue が NDF のリポジトリ（公開）へ起票し（同じ題か同じ原因の開いた Issue があれば本文に追記）、止まった Issue の blocked by に足して、直しが閉じるまで流さない（#5897）。queue には入れない",
+      "description": "材料の ndf_faults にある止まりのうち、NDF の不具合と判断した Issue。ndf_faults に無い Issue は起票しない（#6075）。ndf supervisor が NDF のリポジトリ（公開）へ起票し（同じ題か同じ原因の開いた Issue があれば本文に追記）、止まった Issue の blocked by に足して、直しが閉じるまで流さない（#5897）。queue には入れない",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -176,13 +189,13 @@
     },
     "improvements": {
       "type": "array",
-      "description": "材料の improve（前の週より悪くなった MVV の数値）について、原因をコードと記録で確かめた改善の候補（#6304）。improve が null なら空。ndf queue が 4 点のそろった候補だけを起票し、人が選ぶまで流さない。そろわない候補・ずれていない数値の候補は起票しない",
+      "description": "材料の improve（前の週より悪くなった MVV の数値）について、原因をコードと記録で確かめた改善の候補（#6304）。improve が null なら空。ndf supervisor が 4 点のそろった候補だけを起票し、人が選ぶまで流さない。そろわない候補・ずれていない数値の候補は起票しない",
       "items": {
         "type": "object",
         "additionalProperties": false,
         "required": ["metric", "cause", "expected", "axes", "paths", "title", "body"],
         "properties": {
-          "metric": {"type": "string", "minLength": 1, "description": "動かしたい数値。improve の drifted の metric のどれか（ほかは ndf queue が起票しない）。今の値は ndf queue が材料から書く"},
+          "metric": {"type": "string", "minLength": 1, "description": "動かしたい数値。improve の drifted の metric のどれか（ほかは ndf supervisor が起票しない）。今の値は ndf supervisor が材料から書く"},
           "cause": {"type": "string", "minLength": 1, "description": "原因の file:line か、記録の数値"},
           "expected": {"type": "string", "minLength": 1, "description": "何がどれだけ良くなる見込みか"},
           "axes": {
@@ -198,7 +211,7 @@
             }
           },
           "paths": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}, "description": "変える見込みのファイル（リポジトリの根からのパス）"},
-          "title": {"type": "string", "minLength": 1, "description": "Issue の題（ndf queue が「改善の候補: 」を頭に付ける）"},
+          "title": {"type": "string", "minLength": 1, "description": "Issue の題（ndf supervisor が「改善の候補: 」を頭に付ける）"},
           "body": {"type": "string", "minLength": 1, "description": "何をどう変えるか"}
         }
       }

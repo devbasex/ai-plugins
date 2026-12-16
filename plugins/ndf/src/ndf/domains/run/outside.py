@@ -99,7 +99,7 @@ class Outside:
 
     def decide(self, prompt: str, cwd: Path, step: Mapping[str, Any], schema: str) -> tuple[dict[str, Any], float, Optional[str]]:
         """読むだけの Tool で作業場所 `cwd` へ閉じ込めた AI に、工程の定義 `step` の時間の上限・モデル・考える深さで、
-        回答の形 `schema` の判断を返させる（切り替えの工程と `ndf queue`。#5880）。
+        回答の形 `schema` の判断を返させる（切り替えの工程と `ndf supervisor`。#5880）。
 
         回答・費用・起動したアカウントを返す。"""
         return call_ai(prompt, cwd, step["seconds"], schema, self._launch(step, READ_TOOLS, (cwd,)))

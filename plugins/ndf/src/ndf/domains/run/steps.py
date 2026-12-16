@@ -416,8 +416,8 @@ def wrap_up(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     作業場所を消す前に、検査がそこで立てた compose の環境（コンテナ・ネットワーク・ボリューム・イメージ）を消す（#5859）。
     途中で止まった Issue の環境は、再開に使うので消さない。
 
-    残りが確かめだけ（コードの作業が無い）なら、残りを本文の `## 着手の条件` に書いて条件待ちのラベルを付け、`ndf queue` が
-    条件の揃った周で流す（#6154）。書けなくても片付けは続ける（`ndf queue` は確かめ待ちとして残す）。"""
+    残りが確かめだけ（コードの作業が無い）なら、残りを本文の `## 着手の条件` に書いて条件待ちのラベルを付け、`ndf supervisor` が
+    条件の揃った周で流す（#6154）。書けなくても片付けは続ける（`ndf supervisor` は確かめ待ちとして残す）。"""
     if job.data.get("unmet"):
         job.say(f"満たしていない受け入れ条件が {len(job.data['unmet'])} 件あるので Issue を閉じない")
         if not leftover.code_left(job.data):

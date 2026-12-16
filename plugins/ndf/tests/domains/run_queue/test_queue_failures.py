@@ -1,4 +1,4 @@
-"""`ndf queue` の外の操作・起動の失敗と、状態の項目の並びの現状固定テスト（#5942）。"""
+"""`ndf supervisor` の外の操作・起動の失敗と、状態の項目の並びの現状固定テスト（#5942）。"""
 
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ def _breaks(world: Fake, monkeypatch: pytest.MonkeyPatch, *names: str) -> Fake:
     return world
 
 
-def test_判断の実行がすべて失敗しても理由を残し_残りの待ち行列を流す(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_判断の実行がすべて失敗しても理由を残し_残りのキューを流す(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     got = answer(
         close=[{"issue": 5, "why": "done", "evidence": "根拠"}],
         merge=[{"issues": [1, 2], "title": "まとめ", "body": "原因", "evidence": "根拠"}],
@@ -145,7 +145,7 @@ def test_判断が済めば基準点は材料を読み始めた時刻で_その�
     assert judge_materials.changed_after({"updated_at": created[0]}, since)
 
 
-def test_起動に失敗した_Issue_は待ち行列から止まりへ移る(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_起動に失敗した_Issue_はキューから止まりへ移る(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     state = plan.turn(tmp_path, _breaks(Fake([answer(queue=[1])]), monkeypatch, "launch"), [MAIN])
     entry = state["repos"][MAIN]
     assert (entry["running"], entry["queue"]) == ([], [])
@@ -215,7 +215,7 @@ def test_人への知らせは_リポジトリごとに質問_承認待ち_バ�
     }
     state = {**initial(), "repos": {MAIN: entry}}
     assert notices._notices(state, {"at": 0, "until": None}) == [
-        (f"{MAIN}|ask|4", MAIN, "question", "#4", "#4: どちらか（ndf queue --ask で回答する）"),
+        (f"{MAIN}|ask|4", MAIN, "question", "#4", "#4: どちらか（ndf supervisor --ask で回答する）"),
         (f"{MAIN}|approval|12", MAIN, "approval", "#12", "#12: 承認するか"),
         (f"{MAIN}|release|minor", MAIN, "approval", "minor", "出すか"),
         (
@@ -225,7 +225,7 @@ def test_人への知らせは_リポジトリごとに質問_承認待ち_バ�
             "#8",
             "同じ失敗（check: 落ちた）で #8 #9 を流すのをやめた",
         ),
-        ("paused", MAIN, "done", "queue", "中断が済んだ。流している ndf run はすべて止まった。ndf queue --resume で続ける"),
+        ("paused", MAIN, "done", "queue", "中断が済んだ。流している ndf run はすべて止まった。ndf supervisor --resume で続ける"),
     ]
 
 
@@ -298,7 +298,7 @@ def test_detach_は起動したセッションの行と次の待ちを返し_起
     monkeypatch.setattr(detach, "start_detached", lambda *_args, **_kw: detach.Launched("始めた", detach.Session("ndf-run-a-1", [])))
     assert queue_cli.main(["--detach"]) == 0
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
-    assert (out["summary"], out["metrics"], out["next"]["argv"][1:3]) == ("始めた", {}, ["queue", "--wait"])
+    assert (out["summary"], out["metrics"], out["next"]["argv"][1:3]) == ("始めた", {}, ["supervisor", "--wait"])
     assert [(i["kind"], i["name"], i["result"]) for i in out["items"]] == [("session", "ndf-run-a-1", "started")]
     monkeypatch.setattr(detach, "start_detached", lambda *_args, **_kw: detach.Launched("作れない"))
     assert queue_cli.main(["--detach"]) == exit_codes.code_of("precondition")

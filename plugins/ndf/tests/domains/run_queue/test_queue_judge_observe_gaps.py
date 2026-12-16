@@ -1,4 +1,4 @@
-"""`ndf queue` の判断と観測の取りこぼし（#6235）: 判断が閉じた必須でないチェックの Issue を開き直さない・承認と回答を待つ Issue を閉じない・
+"""`ndf supervisor` の判断と観測の取りこぼし（#6235）: 判断が閉じた必須でないチェックの Issue を開き直さない・承認と回答を待つ Issue を閉じない・
 流している Issue をまとめない・新しい周の始まりに古い事象を返さない・周の終わり際のメッセージを捨てない。外の口は `test_queue_plan` の偽物を使う。"""
 
 from __future__ import annotations
@@ -122,8 +122,8 @@ def test_周が最後に読んだ後に届いた要望は_次の周が読む(tmp
     assert [c for c in world.calls if c[0] == "judge"]  # 次の周が要望を読んで判断した
 
 
-def test_前の待ち行列にあり回答の_queue_にも外す理由にも無い_Issue_は判断の後も残る() -> None:
-    entry = _entry(queue=[6229, 5779, 6129])  # 07:38 の判断の待ち行列（#6255 の実例）
+def test_前のキューにあり回答の_queue_にも外す理由にも無い_Issue_は判断の後も残る() -> None:
+    entry = _entry(queue=[6229, 5779, 6129])  # 07:38 の判断のキュー（#6255 の実例）
     drop = [{"issue": 5779, "why": "人の要望でやらない"}]
     _, errors = _settle(entry, queue=[6234, 6235, 6236], drop=drop)  # 07:41 の判断は要望の 3 件だけを返した
     assert entry["queue"] == [6234, 6235, 6236, 6229, 6129] and errors == []

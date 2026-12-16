@@ -1,14 +1,14 @@
-"""`ndf queue --stop`: 計画を止め、計画を回すプロセスと `--detach` の繰り返しを終わらせる（#6254）。
+"""`ndf supervisor --stop`: 計画を止め、スーパーバイザーと `--detach` の繰り返しを終わらせる（#6254）。
 
 記録の DB を開いたままのプロセスを残さずに計画を止める口（DB の圧縮の前など。#6234）。人が `runner.json` の `attach` から
 tmux のサーバーの名前を読んで閉じ、プロセスが終わったかを見る手順の代わりである。
 
-1. `--pause` と同じ中断を求め、流している `ndf run` に工程の境目で止まる求めを書く（計画を回すプロセスが居なくても届くよう、ここでも書く）
+1. `--pause` と同じ中断を求め、流している `ndf run` に工程の境目で止まる求めを書く（スーパーバイザーが居なくても届くよう、ここでも書く）
 2. 止まるのを待つ。`--within` の秒を過ぎたら今の工程の子を止め、止まりの記録を `run.stop` の秒まで待つ
-3. `--detach` の tmux のセッション（繰り返し）を閉じ、計画を回すプロセスが残れば SIGTERM を送って、終わるのを `run.stop` の秒まで待つ。
+3. `--detach` の tmux のセッション（繰り返し）を閉じ、スーパーバイザーが残れば SIGTERM を送って、終わるのを `run.stop` の秒まで待つ。
    繰り返しを先に閉じるのは、プロセスだけを止めると繰り返しが起動し直すためである（#5966）
 4. 終わったら `runner.json` を消し、`--resume` と同じく中断の求めを消して再開のメッセージを最後の周へ残す。中断で止めた `ndf run` は
-   記録の停止理由で見分けられるので、次の `ndf queue`（`--detach`）が `--resume` 無しで、休みの間隔を待たずに続きから流す
+   記録の停止理由で見分けられるので、次の `ndf supervisor`（`--detach`）が `--resume` 無しで、休みの間隔を待たずに続きから流す
 """
 
 from __future__ import annotations
@@ -71,7 +71,7 @@ def _alive_sessions(folder: Path, environ: Mapping[str, str]) -> list[str]:
 
 
 def end_runner(folder: Path, environ: Mapping[str, str]) -> tuple[Optional[dict[str, Any]], list[str]]:
-    """`--detach` の繰り返しを閉じ、計画を回すプロセスを終わらせる。残ったプロセスの記録（無ければ None）と、残ったセッションの名前を返す。"""
+    """`--detach` の繰り返しを閉じ、スーパーバイザーを終わらせる。残ったプロセスの記録（無ければ None）と、残ったセッションの名前を返す。"""
     for name in _alive_sessions(folder, environ):
         detach.server(environ, name).kill(name)
     left = runner.live_runner(folder)
@@ -98,10 +98,10 @@ def stop_result(tool: str, folder: Path, within: Optional[float], environ: Mappi
     metrics = {"runner": left, "loops": sessions, "forced": forced}
     if left is not None or sessions:
         where = f"pid {left['pid']}・{left.get('host')}" if left is not None else "、".join(sessions)
-        why = f"計画を回すプロセスか繰り返し（{where}）が終わらない。中断の求めは残したので、新しい判断と ndf run は始めない"
+        why = f"スーパーバイザーか繰り返し（{where}）が終わらない。中断の求めは残したので、新しい判断と ndf run は始めない"
         return result.stopped(tool, "precondition", why, metrics=metrics)
-    end_pause(folder)  # 次の ndf queue が --resume 無しで続きから回す
-    said = "計画を止めた。計画を回すプロセスと --detach の繰り返しは残っていない。ndf queue（--detach）で続きから回る"
+    end_pause(folder)  # 次の ndf supervisor が --resume 無しで続きから回す
+    said = "計画を止めた。スーパーバイザーと --detach の繰り返しは残っていない。ndf supervisor（--detach）で続きから回る"
     if forced:
         said += "。--within の秒を過ぎたので、止まっていなかった ndf run は今の工程を捨てて止めた"
     return result.result(tool, result.OK, said, metrics=metrics)

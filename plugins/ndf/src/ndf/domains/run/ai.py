@@ -1,4 +1,4 @@
-"""`ndf run`・`ndf queue` が AI（`claude -p`）を 1 回呼ぶ: 起動先のアカウントの選び直しと、新しい組での実行。
+"""`ndf run`・`ndf supervisor` が AI（`claude -p`）を 1 回呼ぶ: 起動先のアカウントの選び直しと、新しい組での実行。
 
 AI は起動するたびに中継のアカウントの登録簿から起動先を選び直し（`account`）、利用上限に当たれば替え先で 1 回だけ実行し直す（#5857）。
 替え先のアカウントが無ければ登録簿の API キーで、それも無ければ、上限が戻る時刻を添えた `Failed` で止まる（#5935）。使ったアカウントは回答の `account` で返し、工程ごとに記録へ残す。
@@ -146,7 +146,7 @@ def _talk_kept(
     """工程の動きを見張る間だけ、子に新しい会話の ID を渡して会話の記録を残させ、その伸びを読む処理（`_talk_beat`）を返す。
 
     会話を残さない起動（`--no-session-persistence`）では記録が書かれず、動いている子を止まりと誤った（#6262）。
-    残した記録は、子が終わったら消す。見張りの外（`ndf queue` の判断など）は起動を変えず、読む処理は None。"""
+    残した記録は、子が終わったら消す。見張りの外（`ndf supervisor` の判断など）は起動を変えず、読む処理は None。"""
     if not pulse.watched():
         yield call, _talk_beat(env, cwd)
         return
@@ -167,7 +167,7 @@ def _drop_talk(talk: Path) -> None:
 def _talk_beat(env: Mapping[str, Optional[str]], cwd: Path) -> Optional[claude.Beat]:
     """子の回答を待つ間に、子の会話の記録の大きさを読んで `pulse` へ渡す処理（伸びていれば動いている。#6211）。
 
-    `ndf run` の工程の外（`ndf queue` の判断など）では None。"""
+    `ndf run` の工程の外（`ndf supervisor` の判断など）では None。"""
     if not pulse.watched():
         return None
     folder = observe.transcripts_dir(child_process_env(env), cwd.resolve())

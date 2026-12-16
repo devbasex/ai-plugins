@@ -197,3 +197,50 @@ def test_every_subcommand_reports_its_table_name_as_tool():
 def test_tool_of_rejects_a_module_outside_the_table():
     with pytest.raises(LookupError):
         cli.tool_of("ndf.no_such_command")
+
+
+# `ndf queue` の操作のすべての引数の形（`ndf supervisor` の引数の定義と同じ並び。#6327）
+SUPERVISOR_OPERATIONS = [
+    [],
+    ["--concurrency", "2", "--account", "work", "--detach"],
+    ["--priority", "1"],
+    ["--scope", "label:ndf"],
+    ["--status"],
+    ["--wait", "--after", "3"],
+    ["--ask", "#123 を先に"],
+    ["--pause", "--within", "60"],
+    ["--resume", "--detach"],
+    ["--resume", "--detached", "/tmp/mark"],  # 前のバージョンが起動した --detach の繰り返しが打つ形
+    ["--stop", "--within", "60"],
+    ["--leave"],
+]
+
+
+@pytest.mark.parametrize("argv", SUPERVISOR_OPERATIONS)
+def test_old_name_queue_passes_every_operation_to_supervisor_and_guides_on_stderr(monkeypatch, capsys, argv):
+    # #6327: 旧い名前は移行の間だけ別名で、引数を変えずに ndf supervisor へ渡す。案内は標準エラーだけに書く
+    calls = []
+    _fake_subcommand(monkeypatch, lambda a: calls.append(a) or 0)
+    monkeypatch.setitem(cli.COMMANDS, "supervisor", "fake_sub")
+
+    assert cli.main(["queue", *argv]) == 0
+    assert calls == [argv]
+    out = capsys.readouterr()
+    assert out.out == "" and "ndf supervisor に改名した" in out.err
+
+
+def test_old_name_queue_keeps_the_result_json_alone_on_stdout(state_home, capsys):
+    # #6327: 結果 JSON を読む呼び出し側（nd-factory・--detach の繰り返し）は、旧い名前でも標準出力の 1 行を JSON として読める
+    assert cli.main(["supervisor", "--status"]) == 0
+    new = capsys.readouterr()
+    assert cli.main(["queue", "--status"]) == 0
+    old = capsys.readouterr()
+    lines = old.out.strip().splitlines()
+    report = json.loads(lines[-1])
+    assert len(lines) == 1 and (report["tool"], report["status"]) == ("supervisor", "ok")
+    assert json.loads(new.out.strip())["tool"] == "supervisor"
+    assert "改名" not in new.err and "ndf supervisor に改名した" in old.err
+
+
+def test_aliases_point_only_to_commands_in_the_table():
+    assert all(new in cli.COMMANDS and old not in cli.COMMANDS for old, new in cli.ALIASES.items())

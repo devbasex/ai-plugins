@@ -734,7 +734,7 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
         return None
 
     def _section_started(self, req: Launch, account: Optional[str]) -> None:
-        """起動したセグメントを記録し、窓口の会話を同じ中継で引き継いだ会話なら窓口を移す（ndf queue を実行し直さなくても見張りが付く。#6203）。"""
+        """起動したセグメントを記録し、窓口の会話を同じ中継で引き継いだ会話なら窓口を移す（ndf supervisor を実行し直さなくても見張りが付く。#6203）。"""
         self._log({"kind": "section", "section": req.number, "session_id": req.session_id, "account": account, "resume": req.resume})
         state = self.s.state_dir
         queue_window.take_over(queue_window.folder_of(state), req.session_id, lambda: registry.sessions_before(state, req.session_id))

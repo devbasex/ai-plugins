@@ -46,13 +46,13 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `pace` | `ndf` repo:.ndf | `pace.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `project` | `ndf` repo:.ndf | `project.json` | ndf_settings | 追跡 | 人と解析（M7） | kept | 内部（予告なく変えてよい） |
 | `project-analysis` | `analysis` repo:.ndf/analysis | `project.json` | record | — | 解析（M7） | replaced | 内部（予告なく変えてよい） |
-| `queue-concurrency` | `ndf-queue` state:queue | `concurrency.json` | exchange | — | ndf queue --concurrency（RN2。このマシンで同時に流す ndf run の数の上限。#5997） | kept | 内部（予告なく変えてよい） |
-| `queue-pause` | `ndf-queue` state:queue | `pause.json` | exchange | — | ndf queue --pause・--stop（RN2。中断の指示と時間の上限。--resume と、止め終えた --stop が消す。#5880・#6254） | run | 内部（予告なく変えてよい） |
-| `queue-priority` | `ndf-queue` state:queue | `priority.json` | exchange | — | ndf queue --priority（RN2。このマシンでのリポジトリの優先。#5947） | kept | 内部（予告なく変えてよい） |
-| `queue-record` | `ndf-queue` state:queue | `dbos.sqlite` | record | — | ndf queue（RN2。マシンに 1 本の並行開発計画の判断と起動の耐久ワークフローの記録。#5880） | kept | 内部（予告なく変えてよい） |
-| `queue-runner` | `ndf-queue` state:queue | `runner.json` | exchange | — | ndf queue（RN2。計画を回しているプロセスの番号・開始時刻・ホスト名。#5880） | run | 内部（予告なく変えてよい） |
-| `queue-scope` | `ndf-queue` state:queue | `scope.json` | exchange | — | ndf queue --scope（RN2。このマシンでのリポジトリの流してよい範囲。#5958） | kept | 内部（予告なく変えてよい） |
-| `queue-window` | `ndf-queue` state:queue | `window.json` | exchange | — | ndf queue（RN2。計画の窓口の会話の ID・打った所・見張りが次に待つ事象の番号。中継の下の Stop の起床の hook が読み、番号を進める。中継のラッパーは、窓口の会話を同じ中継で引き継いだ会話を起動したとき窓口をその会話へ移す。#6162・#6203） | kept | 内部（予告なく変えてよい） |
+| `queue-concurrency` | `ndf-queue` state:queue | `concurrency.json` | exchange | — | ndf supervisor --concurrency（RN2。このマシンで同時に流す ndf run の数の上限。#5997） | kept | 内部（予告なく変えてよい） |
+| `queue-pause` | `ndf-queue` state:queue | `pause.json` | exchange | — | ndf supervisor --pause・--stop（RN2。中断の指示と時間の上限。--resume と、止め終えた --stop が消す。#5880・#6254） | run | 内部（予告なく変えてよい） |
+| `queue-priority` | `ndf-queue` state:queue | `priority.json` | exchange | — | ndf supervisor --priority（RN2。このマシンでのリポジトリの優先。#5947） | kept | 内部（予告なく変えてよい） |
+| `queue-record` | `ndf-queue` state:queue | `dbos.sqlite` | record | — | ndf supervisor（RN2。マシンに 1 本の並行開発計画の判断と起動の耐久ワークフローの記録。#5880） | kept | 内部（予告なく変えてよい） |
+| `queue-runner` | `ndf-queue` state:queue | `runner.json` | exchange | — | ndf supervisor（RN2。計画を回しているプロセスの番号・開始時刻・ホスト名。#5880） | run | 内部（予告なく変えてよい） |
+| `queue-scope` | `ndf-queue` state:queue | `scope.json` | exchange | — | ndf supervisor --scope（RN2。このマシンでのリポジトリの流してよい範囲。#5958） | kept | 内部（予告なく変えてよい） |
+| `queue-window` | `ndf-queue` state:queue | `window.json` | exchange | — | ndf supervisor（RN2。計画の窓口の会話の ID・打った所・見張りが次に待つ事象の番号。中継の下の Stop の起床の hook が読み、番号を進める。中継のラッパーは、窓口の会話を同じ中継で引き継いだ会話を起動したとき窓口をその会話へ移す。#6162・#6203） | kept | 内部（予告なく変えてよい） |
 | `relay-auth-held` | `relay-accounts` state:relay/accounts | `held.json` | measured | — | 中継のラッパー（M3b） | replaced | 内部（予告なく変えてよい） |
 | `relay-busy` | `relay-wrappers` state:relay/wrappers | `<名前>/busy-<起動>.json` | exchange | — | 子の会話の SessionStart・PreToolUse・Stop の hook（M3a）。中継のラッパーはほかの起動のものを消す | run | 内部（予告なく変えてよい） |
 | `relay-cache-log` | `relay-wrappers` state:relay/wrappers | `<名前>/cache-log.jsonl` | record | — | 子の会話の Stop の起床の hook と UserPromptSubmit の guard（#4068） | cleanup | 内部（予告なく変えてよい） |
@@ -80,7 +80,7 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `run-record` | `ndf-run` main:.ndf/run | `dbos.sqlite` | record | — | ndf run（RN1。Issue ごとの耐久ワークフローの記録。#5858） | kept | 内部（予告なく変えてよい） |
 | `runtime-policy` | `ndf` repo:.ndf | `runtimes.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `scoped-settings` | `ndf` repo:.ndf | `settings.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
-| `scoped-settings-local` | `ndf-main` main:.ndf | `settings.local.json` | ndf_settings | — | 人・ndf settings set --scope local・ndf queue --priority・--scope（その clone の値。settings.json のキーを上書きする。#6247） | kept | 内部（予告なく変えてよい） |
+| `scoped-settings-local` | `ndf-main` main:.ndf | `settings.local.json` | ndf_settings | — | 人・ndf settings set --scope local・ndf supervisor --priority・--scope（その clone の値。settings.json のキーを上書きする。#6247） | kept | 内部（予告なく変えてよい） |
 | `scratch` | `ndf-tmp` repo:.ndf/tmp | `<id>/` | record | — | 各サブコマンド | run | 内部（予告なく変えてよい） |
 | `settings-changes` | `state-root` state:. | `settings-changes.jsonl` | record | — | ndf settings の set・unset・receive（#6247。誰が・いつ・どのスコープの何を変えたか。追記だけ） | kept | 内部（予告なく変えてよい） |
 | `tickets-root` | `state-root` state:. | `tickets/` | record | — | チケットの読み書き（#5418。<所有者>/<リポジトリ>/ の下に、書き込みの記録 writes.jsonl・下書き drafts/・チケットのコピー copies/<接続先>/・受け入れ条件の確認の記録 acceptance/<接続先>/ を置く。所有者だけが読める） | kept | 内部（予告なく変えてよい） |

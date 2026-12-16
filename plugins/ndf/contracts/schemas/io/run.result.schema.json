@@ -94,7 +94,7 @@
           "updated_at": {"type": "string", "description": "--status: 記録が最後に変わった時刻（UTC の ISO 8601）"},
           "waiting": {
             "type": "object",
-            "description": "--status: result が running で、マージの前で待っているとき: 待つ相手（kind が turn なら先にマージさせる PR の Issue、base ならデフォルトブランチの CI を直す Issue）と待ち始めた時刻。reason に相手と待った分を書く。待っている間は ndf queue が止まりとみなさない",
+            "description": "--status: result が running で、マージの前で待っているとき: 待つ相手（kind が turn なら先にマージさせる PR の Issue、base ならデフォルトブランチの CI を直す Issue）と待ち始めた時刻。reason に相手と待った分を書く。待っている間は ndf supervisor が止まりとみなさない",
             "required": ["kind", "issues", "since"],
             "properties": {
               "kind": {"enum": ["turn", "base"]},

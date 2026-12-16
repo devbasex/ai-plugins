@@ -288,7 +288,7 @@ def progress_rows(
 
 def with_stop(row: Mapping[str, Any], note: Mapping[str, Any]) -> dict[str, Any]:
     """進み具合の行に止まりの記録を添える。ほかのマシンの子の記録で始めなかった Issue は、記録が落ちた（`lost`）ままなので、
-    止まりと理由に替える（`ndf queue` が続きを起動し直し続けない。#6184）。"""
+    止まりと理由に替える（`ndf supervisor` が続きを起動し直し続けない。#6184）。"""
     out = {**row, "stop": dict(note)}
     if row["result"] == LOST and note.get("kind") == stops.FOREIGN_CHILD:
         out.update(result=flow.STOPPED, reason=note.get("detail"))

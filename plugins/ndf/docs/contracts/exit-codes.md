@@ -19,7 +19,7 @@
 | `pause` | 20〜29 | gate | 判断待ち |
 | `deps_missing` | 69 | stopped | 依存の欠け |
 | `infra_wait` | 75 | stopped | 一時的な失敗・基盤待ち |
-| `relaunch` | 76 | stopped | バージョンを探し直して起動し直す（ndf run・ndf queue の --detach の繰り返しが読む） |
+| `relaunch` | 76 | stopped | バージョンを探し直して起動し直す（ndf run・ndf supervisor の --detach の繰り返しが読む） |
 
 ## 停止理由
 
@@ -57,7 +57,7 @@
 | `precondition` | 前提が無い（設定・認証・対象のファイル） | configuration | 3（precondition） | human | — | — |
 | `push_rejected` | push 前の検査（pre-push の hook）が push を断った | validation | 1（failed） | step | — | — |
 | `refused` | 不変条件で操作を断った | validation | 1（failed） | human | — | — |
-| `relaunch` | NDF の導入に動いているコードより新しいバージョンがあるので、新しい工程を始めずに終えた。metrics.relaunch（ndf queue は metrics.newer_version）の bin/ndf で同じ引数で実行すると、新しいバージョンで続きから進む（ndf run・ndf queue の --detach の繰り返しは自分で起動し直す） | runtime | 76（relaunch） | conductor | — | — |
+| `relaunch` | NDF の導入に動いているコードより新しいバージョンがあるので、新しい工程を始めずに終えた。metrics.relaunch（ndf supervisor は metrics.newer_version）の bin/ndf で同じ引数で実行すると、新しいバージョンで続きから進む（ndf run・ndf supervisor の --detach の繰り返しは自分で起動し直す） | runtime | 76（relaunch） | conductor | — | — |
 | `samples_mismatch` | 見本が本物の公開の記述と食い違う（相手の API の形が変わったか、見本が古い） | validation | 1（failed） | step | — | — |
 | `spin` | 中継のラッパーが再起動ループの検出（起動から間もないセグメントの続き）に当たり、次のセグメントを起動せずに止まった | runtime | 1（failed） | human | — | — |
 | `store_broken` | 記録の DB（DBOS のキーのファイル）が quick_check を通らない・ジャーナルに書けない。壊れたキーのファイルは broken/ へ移した | runtime | 2（unreadable） | human | — | — |
