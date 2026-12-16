@@ -61,7 +61,7 @@ def layout_from_settings(raw: Any) -> gd.Layout:
 
 
 def load(root: Path, lay: gd.Layout) -> dict[str, Any]:
-    """SSOT と語の断片を読む。contexts と terms の配列が無い・断片が 1 つの語でなければ `GlossaryError`。"""
+    """SSOT と語の断片を読む。contexts と terms の配列が無い・断片が 1 つの語でない・語の context が contexts に無ければ `GlossaryError`。"""
     g = _read_json(root / lay.source)
     if not isinstance(g, dict) or not isinstance(g.get("contexts"), list) or not isinstance(g.get("terms"), list):
         raise GlossaryError(f"{lay.source} に contexts と terms の配列が無い")
@@ -69,7 +69,14 @@ def load(root: Path, lay: gd.Layout) -> dict[str, Any]:
     for f, term in parts:
         if not isinstance(term, dict) or not isinstance(term.get("term"), str) or not isinstance(term.get("context"), str):
             raise GlossaryError(f"{f} が 1 つの語（term と context を持つ object）でない")
-    return {**g, "terms": [*g["terms"], *(term for _, term in parts)]}
+    terms = [*g["terms"], *(term for _, term in parts)]
+    known = {c.get("id") for c in g["contexts"] if isinstance(c, dict)}
+    unknown = sorted({f"{t.get('term')}（{t.get('context')}）" for t in terms if t.get("context") not in known})
+    if unknown:
+        raise GlossaryError(
+            f"{lay.source} の contexts に無いコンテキストの語がある: {', '.join(unknown)}。使えるのは {', '.join(sorted(map(str, known)))}"
+        )
+    return {**g, "terms": terms}
 
 
 def term_files(root: Path, lay: gd.Layout) -> list[Path]:

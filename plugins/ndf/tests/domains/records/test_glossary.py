@@ -185,6 +185,13 @@ def test_load_rejects_a_term_part_that_is_not_one_term(tmp_path: Path) -> None:
         glossary.load(root, glossary.layout(root))
 
 
+def test_load_rejects_a_term_whose_context_is_not_in_contexts(tmp_path: Path) -> None:
+    root = _root(tmp_path, _g(), terms_dir="words")
+    _part(root, "語", context="ndf-run")
+    with pytest.raises(glossary.GlossaryError, match="ndf-run"):
+        glossary.load(root, glossary.layout(root))
+
+
 def test_two_branches_adding_terms_merge_without_conflict(tmp_path: Path) -> None:
     root = _root(tmp_path, _g(), terms_dir="words")
     (root / ".gitignore").write_text("/docs/\n", encoding="utf-8")
