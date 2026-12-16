@@ -120,3 +120,10 @@ def test_周が最後に読んだ後に届いた要望は_次の周が読む(tmp
     world.calls.clear()
     plan.turn(tmp_path, world)
     assert [c for c in world.calls if c[0] == "judge"]  # 次の周が要望を読んで判断した
+
+
+def test_前の待ち行列にあり回答の_queue_にも外す理由にも無い_Issue_は判断の後も残る() -> None:
+    entry = _entry(queue=[6229, 5779, 6129])  # 07:38 の判断の待ち行列（#6255 の実例）
+    drop = [{"issue": 5779, "why": "人の要望でやらない"}]
+    _, errors = _settle(entry, queue=[6234, 6235, 6236], drop=drop)  # 07:41 の判断は要望の 3 件だけを返した
+    assert entry["queue"] == [6234, 6235, 6236, 6229, 6129] and errors == []
