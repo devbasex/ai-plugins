@@ -28,7 +28,7 @@
         },
         "format": {
           "type": "integer",
-          "description": "schema・list・get の入出力の形のバージョン。項目を足すだけなら上げない"
+          "description": "schema・list・get・set・unset・receive の入出力の形のバージョン。項目を足すだけなら上げない"
         },
         "ndf_version": {
           "type": [
@@ -50,12 +50,19 @@
         "copied": {
           "type": "object",
           "description": "ユーザーと所有PC のコピーの出どころ（スコープ → ファイルの copied）"
+        },
+        "revision": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "--if-revision で断ったときの、今のファイルの中身のハッシュ（ファイルが無ければ null）"
         }
       }
     },
     "items": {
       "type": "array",
-      "description": "設定ファイルごとの差分か書いた設定ファイル（migrate）、キーの定義（schema）、値（list・get）",
+      "description": "設定ファイルごとの差分か書いた設定ファイル（migrate）、キーの定義（schema）、値（list・get）、書いた結果と次に効く値（set・unset）、置き換えたコピー（receive）",
       "items": {
         "oneOf": [
           {
@@ -69,6 +76,12 @@
           },
           {
             "$ref": "#/$defs/unknown"
+          },
+          {
+            "$ref": "#/$defs/change"
+          },
+          {
+            "$ref": "#/$defs/copy"
           }
         ]
       }
@@ -408,6 +421,92 @@
         },
         "reason": {
           "const": "unknown_key"
+        }
+      }
+    },
+    "change": {
+      "type": "object",
+      "description": "set・unset で書いた結果",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "key",
+        "scope",
+        "path",
+        "changed",
+        "revision"
+      ],
+      "properties": {
+        "kind": {
+          "const": "setting-change"
+        },
+        "key": {
+          "type": "string",
+          "description": "キーの名前"
+        },
+        "scope": {
+          "enum": [
+            "default",
+            "user",
+            "pc",
+            "container",
+            "repo",
+            "local",
+            "launch"
+          ],
+          "description": "書いたスコープ"
+        },
+        "path": {
+          "type": "string",
+          "description": "書いたファイルの絶対パス"
+        },
+        "previous": {
+          "description": "前の値。前に値が無ければ無い"
+        },
+        "value": {
+          "description": "書いた値（set のとき）"
+        },
+        "changed": {
+          "type": "boolean",
+          "description": "ファイルを書き換えたか。同じ値を書いた・消す値が無かったときは偽"
+        },
+        "revision": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "書いた後のファイルの中身のハッシュ（SHA-256）。次の --if-revision に渡す。ファイルが無ければ null"
+        }
+      }
+    },
+    "copy": {
+      "type": "object",
+      "description": "receive で置き換えたコピー",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "scope",
+        "path",
+        "revision"
+      ],
+      "properties": {
+        "kind": {
+          "const": "settings-copy"
+        },
+        "scope": {
+          "enum": [
+            "user",
+            "pc"
+          ],
+          "description": "置き換えたコピーのスコープ"
+        },
+        "path": {
+          "type": "string",
+          "description": "置き換えたファイルの絶対パス"
+        },
+        "revision": {
+          "type": "string",
+          "description": "置き換えた後のファイルの中身のハッシュ（SHA-256）"
         }
       }
     }

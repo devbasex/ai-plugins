@@ -78,6 +78,7 @@ KINDS: dict[str, Kind] = {
     "context-records": Kind(contracts.schema_path("internal/context-records"), (_decision_v1, dict)),
     "experiment": Kind(contracts.schema_path("internal/experiment"), (dict, dict)),
     "experiment-weights": Kind(contracts.schema_path("internal/experiment-weights"), (dict, dict)),
+    "settings-changes": Kind(contracts.schema_path("internal/settings-changes"), (dict, dict)),
 }
 
 

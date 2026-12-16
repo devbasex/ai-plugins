@@ -1,0 +1,390 @@
+"""`ndf settings set`・`unset`・`receive`: 1 つのスコープのファイルへ値を書き、書いた記録を残す（#6247。設計は docs/ndf/detail/settings-scope.md）。
+
+書く前に、キー・スコープ・値の形・秘密の形・ファイルの中身のハッシュを確かめ、1 つでも外れれば何も書かない。書くときは、ファイルごとの排他の中で
+読み直し、渡したキーだけを替えて、一時ファイルから置き換える（違うキーを同時に書いても互いを消さない）。値を解くのは `ndf.core.settings`。
+"""
+
+from __future__ import annotations
+
+import getpass
+import hashlib
+import json
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Optional
+
+from filelock import FileLock
+from jsonschema import Draft202012Validator
+
+from ndf import contracts, identity
+from ndf.adapters import secret_lines
+from ndf.contracts import internal, limits, result
+from ndf.core import places
+from ndf.core import settings as core
+from ndf.domains.records import jsonl
+from ndf.domains.settings import scopes
+
+# 書くときのインデント（人が書いた .ndf/ の実物と同じ）
+INDENT = 2
+# 排他の待ちの上限（短い書き込み）
+LOCK_LIMIT = "locks.append"
+# 新しく作るファイルの中身（どのスコープのファイルも、形のバージョンを持つ）
+NEW_FILE = {"version": 1}
+# 消すことを表す値（`write_value` へ渡す）
+UNSET: Any = object()
+
+
+class Refused(Exception):
+    """書かずに断る。`kind` は停止理由の種類（`refused` は決まりで断った、`invalid` は入力の誤り）。`revision` は断ったときのファイルの中身のハッシュ。"""
+
+    def __init__(self, kind: str, detail: str, revision: Optional[str] = None) -> None:
+        super().__init__(detail)
+        self.kind = kind
+        self.detail = detail
+        self.revision = revision
+
+
+@dataclass(frozen=True)
+class Target:
+    """書く先: スコープ・ファイル・ファイルの中の位置・ファイルの全体を確かめるスキーマ（リポジトリのファイルだけ）。"""
+
+    scope: str
+    path: Path
+    at: tuple[str, ...]
+    whole: Optional[dict[str, Any]]
+
+
+@dataclass(frozen=True)
+class Change:
+    """書いた結果。`existed` は前に値があったか。`changed` が偽なら、ファイルを書いていない（同じ値・消す値が無い）。"""
+
+    target: Target
+    previous: Any
+    existed: bool
+    value: Any
+    changed: bool
+    revision: Optional[str]
+
+
+def settings_text(data: Any) -> str:
+    return json.dumps(data, indent=INDENT, ensure_ascii=False) + "\n"
+
+
+def replace_file(path: Path, text: str) -> None:
+    """同じディレクトリの一時ファイルへ書いてから付け替える（書きかけのファイルを読ませない）。"""
+    tmp = path.with_name(f".{path.name}.{os.getpid()}")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+# --- 書く先 ---
+
+
+def write_target(opened: core.Settings, found: core.Definition, scope: str) -> Target:
+    """キー `found` をスコープ `scope` に書くときの書く先。書けなければ `Refused`。"""
+    _scope_writable(opened, scope)
+    key, rules = found.key, found.rules
+    if scope not in rules.scopes:
+        raise Refused("refused", f"{key} は {scope} に置けない（置けるスコープ: {'・'.join(rules.scopes)}）")
+    if rules.class_ == core.COMMAND:
+        where = f"{core.SETTINGS_DIR}/{found.file}"
+        raise Refused("refused", f"{key} はコマンドになるキーなので ndf settings から書けない。人が {where} を直し、Pull Request で入れる")
+    if rules.writer is not None:
+        raise Refused("refused", f"{key} は {rules.writer} で書く")
+    if rules.pending:
+        raise Refused("refused", f"{key} を使う側は、まだこの設定を読まない。読み手を移したバージョンから書ける")
+    if rules.class_ == core.GUARD and scope == core.REPO and opened.top == opened.main:
+        detail = f"{key} は守りのキーなので、メインディレクトリでは書かない（Pull Request を通らずに効くため）。worktree で書き、マージする"
+        raise Refused("refused", detail)
+    if scope in core.HOST_SCOPES:
+        return Target(scope, core.scope_dir(opened.env) / f"{scope}.json", tuple(key.split(".")), None)
+    assert opened.top is not None and opened.main is not None
+    if scope == core.LOCAL:
+        return Target(scope, _local_file(opened.main, found.file), found.pointer, None)
+    return Target(scope, opened.top / core.SETTINGS_DIR / found.file, found.pointer, core.file_schema(found.file))
+
+
+def _scope_writable(opened: core.Settings, scope: str) -> None:
+    """スコープ `scope` のファイルを、この場所から `set`・`unset` で書けるか。書けなければ `Refused`。"""
+    inside = core.in_container(opened.env)
+    reasons = {
+        core.DEFAULT: "既定の値は NDF のリリース対象が持ち、書き換えない",
+        core.LAUNCH: "起動ごとの値はファイルに書かず、環境変数か引数で渡す",
+        core.USER: "ユーザーの設定は外の管理の場が SSOT で、ndf settings receive --scope user だけが置き換える",
+    }
+    if inside:
+        reasons[core.PC] = "コンテナの中の所有PC の設定はコピーで、PC で書いて ndf settings receive --scope pc で渡す"
+    else:
+        reasons[core.CONTAINER] = "コンテナの外なので、コンテナのスコープが無い（PC の値は --scope pc で書く）"
+    if scope in (core.REPO, core.LOCAL) and opened.top is None:
+        reasons[scope] = "リポジトリの外なので、リポジトリと個人設定のスコープが無い"
+    if scope in reasons:
+        raise Refused("refused", f"{scope} には書けない: {reasons[scope]}")
+
+
+def _local_file(main: Path, file: str) -> Path:
+    """個人設定のファイル（`.ndf/<名前>.local.json`）。git から外す行を `.ndf/.gitignore` に用意する。表に無いファイルは書かない。"""
+    name = f"{file.removesuffix('.json')}.local.json"
+    row = next((r for r in _ndf_files() if r["location"] == "ndf-main" and r["path"] == name and not r["tracked"]), None)
+    if row is None:
+        raise Refused("refused", f"個人設定のファイル {name} を git から外す決まりが無いので書かない")
+    try:
+        return places.prepare_file(row["id"], main)
+    except places.PlaceError as exc:
+        raise Refused("invalid", f"{name} を git から外せない: {exc}") from exc
+
+
+def _ndf_files() -> list[dict[str, Any]]:
+    return contracts.load_json("domains/ndf-files.json")["rows"]
+
+
+# --- 値 ---
+
+
+def parse_value(raw: str, found: core.Definition) -> Any:
+    """引数の値。文字列のキーならそのまま、ほかは JSON として読む。読めなければ `Refused`（invalid）。"""
+    if found.schema.get("type") == "string":
+        return raw
+    try:
+        return json.loads(raw)
+    except ValueError as exc:
+        raise Refused("invalid", f"{found.key} の値を JSON として読めない（{exc.msg}）") from exc
+
+
+def check_value(value: Any, found: core.Definition) -> None:
+    """値が秘密の形でなく、キーのスキーマの全体に合うか。外れれば `Refused`。値は文に出さない。"""
+    if _has_secret(value):
+        raise Refused("refused", f"{found.key} の値が秘密（token・API キー）の形に当たるので書かない。秘密は今の保存先のまま使う")
+    errors = _value_errors(value, found)
+    if errors:
+        raise Refused("invalid", f"{found.key} の値がスキーマに合わない: {'; '.join(errors)}")
+
+
+def _value_errors(value: Any, found: core.Definition) -> list[str]:
+    schema = core.file_schema(found.file)
+    node = {**found.schema, "$defs": schema["$defs"]} if "$defs" in schema else found.schema
+    errors = contracts.validator_errors(Draft202012Validator(node), value)
+    wrong = core.shape_error(value, found.schema)
+    return errors if wrong is None or errors else [wrong]
+
+
+def _has_secret(value: Any) -> bool:
+    if isinstance(value, str):
+        return bool(secret_lines.SECRET_VALUE.search(value))
+    if isinstance(value, dict):
+        return any(_has_secret(k) or _has_secret(v) for k, v in value.items())
+    if isinstance(value, list):
+        return any(_has_secret(v) for v in value)
+    return False
+
+
+# --- ファイル ---
+
+
+def _file_lock(path: Path, main: Optional[Path]) -> FileLock:
+    """ファイル `path` の排他。リポジトリのファイル（`main` を渡す）の錠は `.ndf/var/locks` に置き、追跡する `.ndf/` に残さない。"""
+    if main is not None:
+        folder = places.prepare_locks(main)
+        name = f"settings-{hashlib.sha256(str(path).encode()).hexdigest()[:16]}.lock"
+    else:
+        folder = path.parent
+        folder.mkdir(parents=True, exist_ok=True)
+        name = f".{path.name}.lock"
+    return FileLock(str(folder / name), timeout=limits.seconds(LOCK_LIMIT))
+
+
+def _load_for_write(path: Path) -> tuple[Optional[bytes], dict[str, Any]]:
+    """ファイルの中身（無ければ None と新しいファイルの中身）。JSON のオブジェクトでなければ `Refused`。"""
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return None, dict(NEW_FILE)
+    try:
+        data = json.loads(raw)
+    except ValueError as exc:
+        raise Refused("invalid", f"{path} の JSON が壊れている: {exc}") from exc
+    if not isinstance(data, dict):
+        raise Refused("invalid", f"{path} の最上位がオブジェクトでない")
+    return raw, data
+
+
+def _with_value(data: dict[str, Any], at: tuple[str, ...], value: Any) -> dict[str, Any]:
+    """`data` の位置 `at` に `value` を置いた写し。途中のオブジェクトは作る。"""
+    if len(at) == 1:
+        return {**data, at[0]: value}
+    below = data[at[0]] if at[0] in data else {}
+    if not isinstance(below, dict):
+        raise Refused("invalid", f"{at[0]} がオブジェクトでない")
+    return {**data, at[0]: _with_value(below, at[1:], value)}
+
+
+def _removed_at(data: dict[str, Any], at: tuple[str, ...]) -> dict[str, Any]:
+    """`data` から位置 `at` を除いた写し。空になった途中のオブジェクトも除く。"""
+    if len(at) == 1:
+        return {k: v for k, v in data.items() if k != at[0]}
+    below = _removed_at(data[at[0]], at[1:])
+    return {k: v for k, v in data.items() if k != at[0]} if not below else {**data, at[0]: below}
+
+
+def write_value(opened: core.Settings, found: core.Definition, place: Target, value: Any, if_revision: Optional[str]) -> Change:
+    """書く先 `place` の位置へ `value` を置く（`value` が `UNSET` なら除く）。ファイルの中身のハッシュが `if_revision` と違えば `Refused`。"""
+    with _file_lock(place.path, opened.main if place.scope in (core.REPO, core.LOCAL) else None):
+        raw, data = _load_for_write(place.path)
+        revision = None if raw is None else core.revision_of(raw)
+        if if_revision is not None and if_revision != revision:
+            shown = "無い" if revision is None else revision
+            raise Refused("refused", f"{place.path} は読んだ後に変わった（今のハッシュ: {shown}）。読み直してから書く", revision)
+        existed, previous = core.value_at(data, place.at)
+        if value is UNSET:
+            after = _removed_at(data, place.at) if existed else data
+        else:
+            after = _with_value(data, place.at, value)
+        if after == data and raw is not None:
+            return Change(place, previous, existed, value, False, revision)
+        if place.whole is not None:
+            errors = contracts.validator_errors(Draft202012Validator(place.whole), after)
+            if errors:
+                raise Refused("invalid", f"書いた後の {place.path} がスキーマに合わない: {'; '.join(errors)}")
+        text = settings_text(after)
+        place.path.parent.mkdir(parents=True, exist_ok=True)
+        replace_file(place.path, text)
+        return Change(place, previous, existed, value, True, core.revision_of(text.encode("utf-8")))
+
+
+# --- 受け取る ---
+
+
+def check_copy(data: Any) -> list[str]:
+    """`receive` が受け取る中身を確かめ、この NDF が知らないキーの名前を返す。外れれば `Refused`（何も書かない）。"""
+    if not isinstance(data, dict):
+        raise Refused("invalid", "受け取った中身の最上位がオブジェクトでない")
+    allowed = core.file_schema(core.SHARED_FILE)["properties"]["version"]["enum"]
+    if data.get("version") not in allowed:
+        raise Refused("invalid", f"受け取った中身の version {data.get('version')!r} を知らない（読めるのは {allowed}）")
+    if core.COPIED in data and not isinstance(data[core.COPIED], dict):
+        raise Refused("invalid", f"受け取った中身の {core.COPIED} がオブジェクトでない")
+    if _has_secret(data):
+        raise Refused("refused", "受け取った中身に秘密（token・API キー）の形に当たる値があるので書かない。秘密は今の保存先のまま使う")
+    for key, found in core.definitions().items():
+        try:
+            present, value = core.value_at(data, key.split("."))
+        except core.SettingsError as exc:
+            raise Refused("invalid", f"受け取った中身の {exc}") from exc
+        if not present:
+            continue
+        if found.rules.class_ != core.NORMAL:
+            raise Refused("refused", f"{key} は守りかコマンドのキーなので、ユーザー・所有PC・コンテナに置けない")
+        errors = _value_errors(value, found)
+        if errors:
+            raise Refused("invalid", f"受け取った中身の {key} がスキーマに合わない: {'; '.join(errors)}")
+    return core.unknown_names(data)
+
+
+def receive_scope(scope: str, env: Mapping[str, str]) -> Path:
+    """`receive` でコピーを置き換えるファイル。所有PC のコピーはコンテナの中だけに置く（外では pc.json が SSOT）。"""
+    if scope == core.PC and not core.in_container(env):
+        raise Refused("refused", "コンテナの外では pc.json が所有PC の設定の SSOT なので、受け取らない。ndf settings set --scope pc で書く")
+    return core.scope_dir(env) / f"{scope}.json"
+
+
+def replace_copy(path: Path, data: dict[str, Any], raw: bytes, at: str) -> tuple[Optional[str], str]:
+    """コピーの全体を置き換え、（前のハッシュ, 後のハッシュ）を返す。`copied` に、SSOT のハッシュ（受け取った中身のハッシュ）と受け取った時刻を足す。"""
+    copied = {**(data[core.COPIED] if core.COPIED in data else {}), "revision": core.revision_of(raw), "received_at": at}
+    text = settings_text({**data, core.COPIED: copied})
+    with _file_lock(path, None):
+        before = path.read_bytes() if path.exists() else None
+        replace_file(path, text)
+    return (None if before is None else core.revision_of(before)), core.revision_of(text.encode("utf-8"))
+
+
+# --- 記録 ---
+
+
+def record_change(row: Mapping[str, Any], by: Optional[str]) -> None:
+    """書いた記録へ 1 行足す。"""
+    path = places.file_path("settings-changes", Path.cwd())
+    full = {**row, "by": by or getpass.getuser(), "ndf_version": identity.version_of(identity.ROOT)}
+    jsonl.append_locked(path, full, kind="settings-changes")
+
+
+# --- 結果 ---
+
+
+def _refusal(exc: Exception) -> dict[str, Any]:
+    if isinstance(exc, Refused):
+        metrics = {} if exc.revision is None else {"metrics": {**scopes.stamp(), "revision": exc.revision}}
+        return result.stopped(scopes.TOOL, exc.kind, exc.detail, **metrics)
+    return result.stopped(scopes.TOOL, "invalid", str(exc))
+
+
+def _change_item(key: str, change: Change) -> dict[str, Any]:
+    item: dict[str, Any] = {"kind": "setting-change", "key": key, "scope": change.target.scope, "path": str(change.target.path)}
+    if change.existed:
+        item["previous"] = change.previous
+    if change.value is not UNSET:
+        item["value"] = change.value
+    return {**item, "changed": change.changed, "revision": change.revision}
+
+
+def _write_key(root: Path, key: str, scope: str, value: Any, if_revision: Optional[str], by: Optional[str]) -> dict[str, Any]:
+    """`set` と `unset` の共通: 確かめて書き、記録を残し、前の値と次に効く値を返す。"""
+    try:
+        opened = scopes.opened_at(root)
+        found = core.definition(key)
+        opened.resolve(key)  # 今のファイルが読めて形が合うことを、書く前に確かめる
+        place = write_target(opened, found, scope)
+        if value is not UNSET:
+            check_value(value, found)
+        change = write_value(opened, found, place, value, if_revision)
+        if change.changed:
+            row = {"action": "set" if value is not UNSET else "unset", "scope": scope, "path": str(place.path), "key": key}
+            row |= {"before": change.previous} if change.existed else {}
+            row |= {"after": value} if value is not UNSET else {}
+            record_change(row, by)
+        now = scopes.opened_at(root)
+        effective = now.resolve(key)
+    except (Refused, core.SettingsError, internal.InternalError) as exc:
+        return _refusal(exc)
+    verb = "書いた" if change.changed else "書き換えるものが無かった"
+    summary = f"{key} を {scope} に{verb}。次に効くのは {effective.scope} の値"
+    items = [_change_item(key, change), scopes.value_item(effective)]
+    return result.result(scopes.TOOL, result.OK, summary, items, {**scopes.stamp(), "revisions": now.revisions})
+
+
+def set_value(root: Path, key: str, raw: str, scope: str, if_revision: Optional[str] = None, by: Optional[str] = None) -> dict[str, Any]:
+    """キー `key` の値 `raw`（文字列のキーならそのまま、ほかは JSON）を、スコープ `scope` のファイルへ書く。"""
+    try:
+        value = parse_value(raw, core.definition(key))
+    except (Refused, core.SettingsError) as exc:
+        return _refusal(exc)
+    return _write_key(root, key, scope, value, if_revision, by)
+
+
+def unset_value(root: Path, key: str, scope: str, if_revision: Optional[str] = None, by: Optional[str] = None) -> dict[str, Any]:
+    """キー `key` の値を、スコープ `scope` のファイルから消す。値が無ければ何も書かない。"""
+    return _write_key(root, key, scope, UNSET, if_revision, by)
+
+
+def receive_copy(scope: str, raw: bytes, by: Optional[str] = None) -> dict[str, Any]:
+    """ユーザーか所有PC の設定のコピーの全体 `raw` を確かめて置き換える。知っているキーの形が違えば、全体を断り前のコピーを残す。"""
+    env = os.environ
+    try:
+        path = receive_scope(scope, env)
+        try:
+            data = json.loads(raw)
+        except ValueError as exc:
+            raise Refused("invalid", f"受け取った中身の JSON が壊れている: {exc}") from exc
+        unknown = check_copy(data)
+        before, after = replace_copy(path, data, raw, jsonl.now())
+        record_change({"action": "receive", "scope": scope, "path": str(path), "revision_before": before, "revision_after": after}, by)
+        opened = core.Settings(None, None, env)
+        listed = [scopes.unknown_item(u) for u in opened.unknown() if u.written.scope == scope]
+        copied = opened.copied()
+    except (Refused, core.SettingsError, internal.InternalError) as exc:
+        return _refusal(exc)
+    note = f"。この NDF が知らないキーが {len(unknown)} 個あり、使わない" if unknown else ""
+    item = {"kind": "settings-copy", "scope": scope, "path": str(path), "revision": after}
+    metrics = {**scopes.stamp(), "revisions": opened.revisions, "copied": copied}
+    return result.result(scopes.TOOL, result.OK, f"{scope} の設定のコピーを置き換えた{note}", [item, *listed], metrics)

@@ -32,6 +32,10 @@ OVERRIDDEN, NOT_ALLOWED, INVALID, UNKNOWN = "overridden", "scope_not_allowed", "
 SHARED_FILE = place_paths.name_in_place("scoped-settings")
 # リポジトリの設定の保存先（`.ndf`）
 SETTINGS_DIR = identity.FIXED_WORDS["ndf_settings_dir"]
+# Docker と Podman がコンテナの中に置く目印のファイル。どれかがあればコンテナの中とみなす
+CONTAINER_MARKERS = (Path("/.dockerenv"), Path("/run/.containerenv"))
+# 目印を作らない実行環境で、起動する側がコンテナの中だと知らせる環境変数（値 1）
+CONTAINER_ENV = identity.env_name("in-container")
 # キーに数えない最上位の項目（`copied` はユーザーと所有PC のコピーの出どころ）
 COPIED = "copied"
 META = ("version", "$schema", COPIED)
@@ -195,7 +199,7 @@ def _modes() -> tuple[dict[str, Any], ...]:
 def _workflow_value(at: list[str]) -> Any:
     """工程の定義の値。どのモードも同じ値なので（テストが確かめる）、その位置を持つ最初のモードから読む。"""
     for mode in _modes():
-        present, value = _value_at(mode, at)
+        present, value = value_at(mode, at)
         if present:
             return value
     raise KeyError(".".join(at))
@@ -239,7 +243,22 @@ def scope_dir(env: Mapping[str, str]) -> Path:
     return base / f"{identity.FINAL_NAME}/settings"
 
 
-def _value_at(data: Any, at: tuple[str, ...] | list[str]) -> tuple[bool, Any]:
+def in_container(env: Mapping[str, str]) -> bool:
+    """コンテナの中か（目印のファイルがあるか、`NDF_IN_CONTAINER=1`）。"""
+    return env.get(CONTAINER_ENV) == "1" or any(marker.exists() for marker in CONTAINER_MARKERS)
+
+
+def revision_of(raw: bytes) -> str:
+    """ファイルの中身のハッシュ（SHA-256）。`list` が返し、書くときの `--if-revision` と比べる。"""
+    return hashlib.sha256(raw).hexdigest()
+
+
+def file_schema(file: str) -> dict[str, Any]:
+    """リポジトリの設定のファイル `file`（`settings.json` など）のスキーマ。"""
+    return _declared()[file][0]
+
+
+def value_at(data: Any, at: tuple[str, ...] | list[str]) -> tuple[bool, Any]:
     """`data` の位置 `at` の（有無, 値）。途中がオブジェクトでなければ `SettingsError`。"""
     for depth, name in enumerate(at):
         if not isinstance(data, dict):
@@ -323,7 +342,7 @@ class Settings:
                 continue
             at = tuple(found.key.split(".")) if scope in HOST_SCOPES else found.pointer
             try:
-                present, value = _value_at(data, at)
+                present, value = value_at(data, at)
             except SettingsError as exc:
                 raise SettingsError(f"{self.shown(path)} の {exc}") from None
             if present and isinstance(value, dict) and found.apart:
@@ -338,15 +357,13 @@ class Settings:
 
     def unknown(self) -> list[Unused]:
         """ユーザー・所有PC・コンテナのファイルにある、この NDF が知らないキー（`value` はキーの名前）。"""
-        known = [tuple(key.split(".")) for key in definitions()]
         out = []
         for scope in HOST_SCOPES:
             path = scope_dir(self.env) / f"{scope}.json"
             data = self._load(scope, path, SHARED_FILE)
             if data is None:
                 continue
-            names = _names_unknown({k: v for k, v in data.items() if k not in META}, (), known)
-            out += [Unused(Written(scope, name, self.shown(path)), UNKNOWN) for name in names]
+            out += [Unused(Written(scope, name, self.shown(path)), UNKNOWN) for name in unknown_names(data)]
         return out
 
     def copied(self) -> dict[str, Any]:
@@ -382,7 +399,7 @@ class Settings:
             raise SettingsError(f"{self.shown(path)} が読めない（{exc}）") from exc
         if raw is not None:
             data = self._parse(raw, path, file, required=scope != LOCAL)
-            self.revisions.setdefault(scope, {})[self.shown(path)] = hashlib.sha256(raw).hexdigest()
+            self.revisions.setdefault(scope, {})[self.shown(path)] = revision_of(raw)
         self._files[path] = data
         return data
 
@@ -393,7 +410,7 @@ class Settings:
             raise SettingsError(f"{self.shown(path)} を JSON として読めない: {exc}") from exc
         if not isinstance(data, dict):
             raise SettingsError(f"{self.shown(path)} の最上位がオブジェクトでない")
-        schema = _declared()[file][0]
+        schema = file_schema(file)
         rule = schema["properties"].get("version")
         need = "version" in data or (required and "required" in schema and "version" in schema["required"])
         if rule is not None and need and data.get("version") not in rule["enum"]:
@@ -409,6 +426,12 @@ def _from_env(raw: str, schema: Mapping[str, Any]) -> Any:
         return json.loads(raw)
     except ValueError:
         return raw
+
+
+def unknown_names(data: Mapping[str, Any]) -> list[str]:
+    """ユーザー・所有PC・コンテナの形のファイルの中身にある、この NDF が知らないキーの名前。"""
+    known = [tuple(key.split(".")) for key in definitions()]
+    return _names_unknown({k: v for k, v in data.items() if k not in META}, (), known)
 
 
 def _names_unknown(data: Mapping[str, Any], at: tuple[str, ...], known: list[tuple[str, ...]]) -> list[str]:
