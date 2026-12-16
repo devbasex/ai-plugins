@@ -180,6 +180,19 @@
       "meaning": "外部の AI ランタイム（codex・agy・kiro）を呼ぶ手順"
     },
     {
+      "id": "fix",
+      "args": [
+        "",
+        ".*"
+      ],
+      "ndf_settings": [
+        "review"
+      ],
+      "env": [],
+      "result": "none",
+      "meaning": "人が打つエントリポイント。pr-review --fix と同じく、Pull Request のレビューの指摘を振り分けて直す"
+    },
+    {
       "id": "install-wrapper",
       "args": [
         "install",
@@ -206,6 +219,19 @@
       "env": [],
       "result": "none",
       "meaning": "ログのレベルの選び方と、秘密と個人の情報をログに出さない規則"
+    },
+    {
+      "id": "merged",
+      "args": [
+        "",
+        "[1-9][0-9]*"
+      ],
+      "ndf_settings": [
+        "worktree"
+      ],
+      "env": [],
+      "result": "none",
+      "meaning": "人が打つエントリポイント。ndf worktree merged でメインディレクトリへベースブランチを fast-forward でマージし、マージ済みの Pull Request の作業場所とブランチを片付けてから ndf worktree sweep を打つ。引数は Pull Request の番号（省いてよい）"
     },
     {
       "id": "ml-model-structure",
@@ -268,6 +294,17 @@
       "env": [],
       "result": "report",
       "meaning": "Pull Request かブランチをレビューし、承認か変更の要求を判定する。`--fix` では Pull Request のレビューの指摘を振り分けて直し、返信して決着させる"
+    },
+    {
+      "id": "pr-tests",
+      "args": [
+        "",
+        "[1-9][0-9]*"
+      ],
+      "ndf_settings": [],
+      "env": [],
+      "result": "none",
+      "meaning": "人が打つエントリポイント。Pull Request の本文のテストの計画を流し、結果を Pull Request のコメントに書く。引数は Pull Request の番号（無ければ今のブランチの Pull Request）"
     },
     {
       "id": "problem-solving",
