@@ -212,6 +212,7 @@ def _read_shared(world: World, main: str, entry: dict[str, Any]) -> None:
 
 def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
     """本文の `## 着手の条件` が揃うのを待つ Issue を読み、揃ったものをラベルを外して待ち行列の先頭へ入れる（#6154）。
+    人の要望で人の作業を待たせた Issue は、待ち行列へ入れずに判断し直す（#6330）。
     読めなければ前の値のまま続け、ラベルを外せなかった Issue は次の周で外し直す。"""
     with _keep_previous("条件待ちの Issue を読めない"):
         waits = start_waits.refreshed_waits(world.waiting_rows(main), entry[WAITS])
@@ -219,12 +220,13 @@ def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
         if refs or queries:
             start_waits.mark_reads(waits, *world.condition_states(main, refs, queries), record.now())
         entry[WAITS] = waits
+        start_waits.keep_people(entry)
     freed: list[int] = []
     for row in [w for w in entry[WAITS] if not start_waits.unmet_of(w)]:
         with _keep_previous(f"#{row['issue']} の条件待ちのラベルを外せない"):
             world.unlabel_waiting(main, row["issue"])
             freed.append(row["issue"])
-    start_waits.free_waits(entry, freed)
+    start_waits.free_waits(entry, start_waits.rejudge_people(entry, freed))
 
 
 def read_scope(world: World, main: str, entry: dict[str, Any]) -> None:
