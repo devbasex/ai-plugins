@@ -113,6 +113,11 @@ allowed-tools:
 題とキーワードを公式ドキュメントの語と突き合わせる手順を `document-rebuild` の
 [keyword-check.md](../document-rebuild/references/keyword-check.md) が持つ。
 
+### 5. 利用者に見せる
+
+書き上げた文書は、`document-style` の[ルール 13](../document-style/SKILL.md#13-人に見せる報告比較図は相手が開ける形で渡す)のとおりに、URL かファイルのパスで示す。
+提出先への投稿はここでは行わない（`release` が持つ）。
+
 ## 範囲外の課題を見つけたとき
 
 執筆の過程で、この文書の範囲外の課題（別の文書の誤り、手順の不備など）に気づいたら、

@@ -31,7 +31,7 @@ description: "Run an OWASP Top 10 review of code, auth, and data protection. Use
 1. 対象コードを特定
 2. 設計書の「セキュリティ」のセクションを読み、コードと照らす（下の「設計と照らす」）
 3. 該当するチェックリストを適用
-4. 脆弱性を発見したらレポート作成
+4. 脆弱性を発見したらレポート作成。ファイルに書いたら、`document-style` の[ルール 13](../document-style/SKILL.md#13-人に見せる報告比較図は相手が開ける形で渡す)のとおりに、URL かファイルのパスで示す
 5. 修正方法を提案
 
 ### 設計と照らす

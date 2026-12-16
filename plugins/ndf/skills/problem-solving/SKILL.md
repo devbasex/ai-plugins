@@ -195,6 +195,10 @@ SQLクエリ結果をそのまま貼り、「コードを読んだ推測」と�
 「無い」「影響しない」と否定的な結論を書くときに添える証跡と、調査結果のテンプレートは
 [references/negative-claims.md](references/negative-claims.md) にある。
 
+### レポートの見せ方
+
+ファイルに書いたレポートは、`document-style` の[ルール 13](../document-style/SKILL.md#13-人に見せる報告比較図は相手が開ける形で渡す)のとおりに、URL かファイルのパスで示す。
+
 ## 関連スキル
 
 - [references/negative-claims.md](references/negative-claims.md) — 否定的な結論に添える証跡と、調査結果のテンプレート

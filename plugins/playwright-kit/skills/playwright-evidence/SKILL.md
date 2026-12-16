@@ -6,6 +6,7 @@ allowed-tools:
   - Bash(python *)
   - Bash(uv *)
   - Bash(pytest *)
+  - Bash(nd-doc *)
 ---
 
 # Playwright 証跡とレポート
@@ -41,6 +42,11 @@ report:
   test_plan_link: "./test-plan.md"
   phase_labels: {}
 ```
+
+## 利用者への見せ方
+
+`nd-doc` コマンドがあれば（`command -v nd-doc`）、`nd-doc publish reports/<run-id>/report.md` で出し、返った URL を示す。
+無いか、失敗したとき（保存先が決まっていないなど）は、`report.md` のパスを示す。出すのは `report.md` だけで、動画・trace・HAR はパスのまま示す。
 
 ## エビデンスと共有するときの注意
 

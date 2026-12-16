@@ -451,6 +451,14 @@
       },
       {
         "paths": [
+          "plugins/ndf/skills/document-style/SKILL.md"
+        ],
+        "tests": [
+          "scripts/tests/test_show_document_snippet.py"
+        ]
+      },
+      {
+        "paths": [
           "plugins/playwright-kit/skills/playwright-planning/docs/03-test-techniques.md",
           "plugins/playwright-kit/skills/playwright-planning/docs/checklists/checklist-cart-checkout.md",
           "plugins/playwright-kit/skills/playwright-planning/docs/checklists/checklist-common.md",
