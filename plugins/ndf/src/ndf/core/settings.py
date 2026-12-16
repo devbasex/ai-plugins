@@ -1,4 +1,4 @@
-"""設定のスコープごとの値から、キーごとに 1 つの値を解く（#6247。設計は docs/ndf/detail/settings-scope.md）。
+"""設定のスコープごとの値から、キーごとに 1 つの値を解く（#6247。設計は docs/ndf/detail/settings.md）。
 
 キーの定義は設定のスキーマ（`contracts/schemas/ndf-settings/`）のそのキーの所にあり、スコープ・重ね方などは注釈 `x-ndf` が持つ。
 キーの名前は `<設定ファイルの名前>.<ファイルの中の位置>`（`worktree.disk.free_floor_gib` など）で、`settings.json` のキーだけは

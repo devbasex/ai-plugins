@@ -1,4 +1,4 @@
-"""`ndf settings set`・`unset`・`receive`: 1 つのスコープのファイルへ値を書き、書いた記録を残す（#6247。設計は docs/ndf/detail/settings-scope.md）。
+"""`ndf settings set`・`unset`・`receive`: 1 つのスコープのファイルへ値を書き、書いた記録を残す（#6247。設計は docs/ndf/detail/settings.md）。
 
 書く前に、キー・スコープ・値の形・秘密の形・ファイルの中身のハッシュを確かめ、1 つでも外れれば何も書かない。書くときは、ファイルごとの排他の中で
 読み直し、渡したキーだけを替えて、一時ファイルから置き換える（違うキーを同時に書いても互いを消さない）。値を解くのは `ndf.core.settings`。
