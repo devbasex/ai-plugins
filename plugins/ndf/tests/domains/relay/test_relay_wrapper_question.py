@@ -21,6 +21,7 @@ from ndf.domains.relay import (
     wrapper_launch,
 )
 from ndf.domains.relay.account_decide import Usage
+from ndf.domains.relay.idle_compaction import SETTINGS as IDLE_OFF
 from relay_children import (
     LIMIT_LINE,
     AskingChild,
@@ -242,7 +243,7 @@ def test_i6_handover_restarts_the_same_conversation_without_writing_to_the_child
     ended, spawn, w = run_wrapper(tmp_path, [first, FakeChild([], 0)])
     assert ended.cause == ""
     (one, one_env), (two, two_env) = spawn.calls
-    assert two == [wrapper.CLAUDE, "--resume", one[2], "--model", "x", switch_decide.HANDOVER_PROMPT]
+    assert two == [wrapper.CLAUDE, "--resume", one[2], "--settings", IDLE_OFF, "--model", "x", switch_decide.HANDOVER_PROMPT]
     assert first.written == [] and first.alive is False
     assert w.section.number == 1 and w.section.handover_asked is True
     assert one_env["NDF_RELAY_LAUNCH"] != two_env["NDF_RELAY_LAUNCH"]
@@ -344,7 +345,7 @@ def test_an_answer_resumes_the_same_conversation_with_the_line_as_the_first_inpu
     ended, spawn, w = run_wrapper(tmp_path, [first, no_work(FakeChild([], 0))])
     assert ended.cause == "" and first.wrote == "written" and len(spawn.calls) == 2
     (one, _), (two, _) = spawn.calls
-    assert two == [wrapper.CLAUDE, "--resume", one[2], "--model", "x", "質問「好きな色は？」への回答: 青"]
+    assert two == [wrapper.CLAUDE, "--resume", one[2], "--settings", IDLE_OFF, "--model", "x", "質問「好きな色は？」への回答: 青"]
     assert first.killed is not None and first.killed[1] is False  # 起動の記録と質問のファイルを外してから止めた
     assert not (w.dir / signals.ANSWER_FILE).exists()
     got = signals.read_answer_result(w.dir)

@@ -10,6 +10,7 @@ import time
 
 from ndf.domains.relay import accounts, claude_args, wrapper
 from ndf.domains.relay.account_decide import Usage
+from ndf.domains.relay.idle_compaction import SETTINGS as IDLE_OFF
 from relay_children import FakeChild, put_usages, register, run_wrapper
 
 USER_SETTINGS = json.dumps({"env": {"X": "1"}})
@@ -45,10 +46,10 @@ def test_user_settings_stay_once_on_the_first_launch_and_on_resume(tmp_path):
 
 
 def test_no_settings_are_added_while_no_version_is_listed(tmp_path):
-    # 実装の PR ではバージョンの一覧が空なので、どの子にも起床の hook の登録を渡さない
+    # 実装の PR ではバージョンの一覧が空なので、どの子にも起床の hook の登録を渡さない（空いている間の自動圧縮の停止だけ。#6289）
     _, spawn, _ = run_wrapper(tmp_path, [FakeChild([LIMITED], None), FakeChild([], 0)], _switching(tmp_path))
     for argv, env in spawn.calls:
-        assert _settings_of(argv) == [] and "NDF_RELAY_REWAKE" not in env
+        assert _settings_of(argv) == [IDLE_OFF] and "NDF_RELAY_REWAKE" not in env
     assert wrapper.CLAUDE == spawn.calls[0][0][0]
 
 
@@ -90,8 +91,8 @@ def test_only_listed_versions_get_the_registration(tmp_path, gate, version, adde
     argv, env, w = _first(
         tmp_path, environ={"NDF_RELAY_REWAKE": "1", "CLAUDE_CONFIG_DIR": str(tmp_path / "claude"), "NDF_STATE_HOME": str(tmp_path / "old")}
     )
-    want = [json.dumps(registration.rewake_settings())] if added else []
-    assert _settings_of(argv) == want
+    want = {**json.loads(IDLE_OFF), **(registration.rewake_settings() if added else {})}
+    assert [json.loads(v) for v in _settings_of(argv)] == [want]
     assert (env.get("NDF_RELAY_REWAKE") == "1") is added and ("NDF_RELAY_REWAKE" in env) is added
     row = rows_of(w, "account")[0]
     assert (row["rewake"], row["claude_version"], row["rewake_ready"]) == (added, version, True)
@@ -140,7 +141,7 @@ def test_user_settings_win_even_for_a_listed_version(tmp_path, gate, user):
 def test_unreachable_wake_adds_nothing_and_logs_why(tmp_path, gate, monkeypatch):
     monkeypatch.setattr(registration, "rewake_unreachable", lambda: "届かない")
     argv, env, w = _first(tmp_path)
-    assert _settings_of(argv) == [] and "NDF_RELAY_REWAKE" not in env
+    assert _settings_of(argv) == [IDLE_OFF] and "NDF_RELAY_REWAKE" not in env
     assert rows_of(w, "rewake_off")[0]["reason"] == "届かない"
 
 
@@ -152,13 +153,13 @@ def test_unreadable_plugin_root_starts_without_the_registration(tmp_path, gate, 
 
     monkeypatch.setattr(registration, "rewake_settings", unreadable)
     argv, env, w = _first(tmp_path)
-    assert _settings_of(argv) == [] and "NDF_RELAY_REWAKE" not in env
+    assert _settings_of(argv) == [IDLE_OFF] and "NDF_RELAY_REWAKE" not in env
     assert "FileNotFoundError" in rows_of(w, "rewake_off")[0]["reason"]
 
 
-def test_merged_settings_keep_one_settings_with_the_key_hooks():
+def test_with_settings_keeps_one_settings_with_the_key_hooks():
     key = json.dumps({"apiKeyHelper": "h", "hooks": {"ConfigChange": [{"hooks": []}]}})
-    got = account_choice.merged_settings(["claude", "--settings", key, "--session-id", "s"], json.dumps(registration.rewake_settings()))
+    got = account_choice.with_settings(["claude", "--settings", key, "--session-id", "s"], json.dumps(registration.rewake_settings()))
     assert got.count("--settings") == 1
     merged = json.loads(got[2])
     assert (
