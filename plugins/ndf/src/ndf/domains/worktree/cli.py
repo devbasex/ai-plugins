@@ -5,7 +5,7 @@
     ndf worktree list                               # 保存先 .worktrees/ の下の worktree の一覧
     ndf worktree cleanup [--dry-run]                # マージ済みのブランチの worktree を片付ける
     ndf worktree session                            # メインディレクトリの逸脱を伝え、設定で有効ならブランチを追従する
-    ndf worktree merged <PR番号>... [--snapshot <JSON>]   # マージの後のクリーンアップ（worktree・ブランチ・マージ）
+    ndf worktree merged [PR番号...] [--snapshot <JSON>]   # マージの後のクリーンアップ（worktree・ブランチ・マージ）
     ndf worktree trash --ref <コミット> [--yes --only <退避先>...]   # 本番に出た退避先を挙げる（承認した名前だけ消す）
     ndf worktree sweep                              # マージ・クローズの後に残ったブランチ・worktree・退避先を片付ける（ndf run の始めに毎回呼ぶ）
     ndf worktree init [--force] | check             # 設定を作る・設定の状態を出す
@@ -89,7 +89,7 @@ def _parser() -> argparse.ArgumentParser:
     k.add_argument(cli.DRY_RUN, action="store_true", help="判断だけを出し、何も消さない")
     sub.add_parser("session", help=COMMANDS["session"])
     m = sub.add_parser("merged", help=COMMANDS["merged"])
-    m.add_argument("prs", nargs="+", type=int, metavar="PR番号")
+    m.add_argument("prs", nargs="*", type=int, metavar="PR番号")
     m.add_argument(
         "--snapshot",
         type=Path,

@@ -129,8 +129,10 @@ Claude Code では `/ndf:<Skill 名>` と打って呼びます。**Skill** は�
 | 課題（GitHub の Issue や、Redmine などの課題管理ツールのチケット）を、実装からマージまで進める | `/ndf:development-workflow #<課題番号>` |
 | 変更をコミットして Pull Request を出す | `/ndf:pr` |
 | Pull Request を 2 つの AI にレビューさせ、指摘が出なくなるまで直す | `/ndf:cross-review <PR番号>` |
-| Pull Request に付いたレビューコメントに対応する | `/ndf:pr-review --fix <PR番号>` |
+| Pull Request に付いたレビューコメントに対応する | `/ndf:fix <PR番号>`（`/ndf:pr-review --fix <PR番号>` と同じ） |
+| Pull Request の本文に書いたテストの計画を流し、結果を Pull Request に書く | `/ndf:pr-tests <PR番号>` |
 | 作業用の git worktree を用意する | `/ndf:worktree` |
+| マージの後に、メインディレクトリを最新にして worktree とブランチを片付ける | `/ndf:merged [PR番号]` |
 
 呼ばなくても、依頼に合う Skill を AI が選んで使うことがあります（例: 「PR を作って」）。
 

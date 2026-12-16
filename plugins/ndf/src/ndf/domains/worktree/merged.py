@@ -204,7 +204,7 @@ def after_merge(main_dir: Path, numbers: list[int], hub: PullsReader, snapshot: 
     decl = ndf_settings.load(main_dir)  # 旧いキーの残る worktree の設定では片付けない
     limit = decl.max_running if decl is not None else None
     strategy = strategy_of(main_dir, snapshot)
-    pulls = hub.pulls(numbers)
+    pulls = hub.pulls(numbers) if numbers else {}  # 番号を省いたときはメインディレクトリのマージと見回りだけ
     rec = Record()
     base = strategy.base
     remote = main.remote()  # エントリポイントで 1 回だけ求める（PR ごとに `git worktree list` を打たない）
