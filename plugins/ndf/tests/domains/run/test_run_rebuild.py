@@ -70,6 +70,26 @@ def test_本文が人の手で変わった_Issue_の続きを始めると_実装
     assert "Issue の本文が人の手で書き換えられた" in again.prompts[0]
 
 
+def test_マージの承認が済んだ_Issue_は_本文が変わっても実装からやり直さず_止まった工程から続く(run, repo: Path) -> None:
+    """承認した中身を書き換えない（#6350）。却下の後なら承認の前に戻っているので、やり直す。"""
+    first = _outside(repo)
+    first.failing = 99
+    assert run(first)["step"] == "check"
+    job = flow.Job.open(7, repo / ".ndf/run", repo, first)
+    job.data["approvals"] = [{"step": "approve_merge", "approved": True, "reason": None, "at": "2026-12-16T13:00:00+00:00"}]
+    flow.keep(job)
+    again = _outside(repo, BODY.replace("一覧に出る", "一覧に出ない"))
+    assert run(again)["status"] == "done"
+    assert again.calls == ["check", "pr", "merge", "close"]
+
+
+def test_承認が済んだかは最後の回答で決まり_却下の後は済んでいない() -> None:
+    given = {"step": "approve_merge", "reason": None, "at": "2026-12-16T13:00:00+00:00"}
+    assert flow.approved({"approvals": [{**given, "approved": True}]})
+    assert not flow.approved({"approvals": [{**given, "approved": True}, {**given, "approved": False}]})
+    assert not flow.approved({"approvals": []})
+
+
 def test_ndf_queue_の追記だけなら_止まった工程から続く(run, repo: Path) -> None:
     first = _outside(repo)
     first.failing = 99
