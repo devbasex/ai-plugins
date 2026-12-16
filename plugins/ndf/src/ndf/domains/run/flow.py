@@ -67,6 +67,10 @@ Action = Callable[["Job", Mapping[str, Any], Optional[str]], None]
 PATCH = "run-relaunch"
 # コードを書く工程の実装の名前（定義の `run`）。実装の工程からやり直すときの戻り先（#6252）
 BUILD = "ai"
+# CI の落ちたジョブを再実行する工程の名前と実装の名前（#6362）。定義の並びには無く、直す工程の AI の回答で入る
+RERUN = "rerun_ci"
+# 直す工程の AI が、CI の再実行で直る失敗と見分けた理由を持つ記録の項目（再実行を頼むと空に戻る）
+RERUN_REASON = "ci_rerun"
 # 続きから進む前に作業場所が消えていたことを、流れの入力に載せる記録の項目（#6256）
 LOST_TREE = "lost_tree"
 # 記録の使用量の項目（`charge` が足し、もう一度流すときも引き継いで累計にする。#6351）
@@ -651,7 +655,8 @@ def _repair(
 ) -> None:
     """失敗した工程 `step` を直す工程で直し、記録の工程を直した後の工程にする。直せない・上限なら失敗を上げる。
 
-    `used` は直した回数と衝突を解いた回数で、ここで数える。"""
+    `used` は直した回数と衝突を解いた回数で、ここで数える。
+    直す工程の AI が CI の再実行で直る失敗と返したら（記録の `ci_rerun`）、落ちたジョブを再実行し、失敗した工程からやり直す（#6362）。"""
     kind = "conflict" if isinstance(failed, Conflict) and "conflict" in step else "repair"
     _check_halt(job)  # 止める求めで子が止まった失敗を直しに回さない
     if failed.log is None or kind not in step:
@@ -665,4 +670,9 @@ def _repair(
     job.say(f"{failed.reason} → {repair['label']}（{used[kind]}/{limit} 回目）")
     log = failed.log
     _step_retrying(job, step[kind], lambda: actions[repair["run"]](job, repair, log))
-    job.save(step=repair["then"])
+    if job.data.get(RERUN_REASON) is None:
+        job.save(step=repair["then"])
+        return
+    used[kind] -= 1  # 直していないので、直した回数に数えない。再実行の回数の上限は `ci_rerun` が持つ
+    job.save(**{f"{kind}s": job.data[f"{kind}s"] - 1})
+    _step_retrying(job, RERUN, lambda: actions[RERUN](job, step, log))

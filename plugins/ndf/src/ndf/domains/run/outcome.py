@@ -39,6 +39,8 @@ def job_item(job: flow.Job) -> dict[str, Any]:
     row = {"kind": "issue", "name": f"#{job.number}", "result": state, "pr": data.get("pr")}
     row |= {**{k: data[k] for k in flow.SPENT}, spend.USED: spend.used_line(data)}
     row["docs"], row["mode"] = data.get("docs"), data.get("mode")
+    if data.get("ci_reruns"):
+        row["ci_reruns"] = data["ci_reruns"]
     if state == flow.PARTIAL:
         return {**row, "unmet": data["unmet"]}
     if state in (flow.DONE, flow.CLOSED):

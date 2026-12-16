@@ -13,7 +13,9 @@
 検査のコマンド:
 {checks}
 
-返すもの: summary は直した中身、pr_title は直した中身の 1 行で、どちらも Issue と同じ言語で書く。直せないときだけ blocked に理由を書き、ほかは null にする。unmet は空にし、approval_material は null にする。
+返すもの: summary は直した中身、pr_title は直した中身の 1 行で、どちらも Issue と同じ言語で書く。直せないときだけ blocked に理由を書き、ほかは null にする。
+
+CI のジョブだけが落ち、落ちたどのジョブのログからも、原因がこのリポジトリの外の一時的な失敗（道具の取得の 504・通信の切れなど）と言えるときは、作業場所を何も変えず、ci_rerun にそう見分けた根拠（ログの該当する所）を書き、blocked は null にする。落ちたジョブの再実行は ndf run が行う。コードかテストが原因のジョブ（結果が揺れるテストを含む）が 1 つでもあれば ci_rerun は null にして、コードを直す。unmet は空にし、approval_material は null にする。
 
 # 失敗の記録
 
