@@ -28,11 +28,18 @@
 
 Windows の LAN の IP は変わる。エディタは踏み台へ SSH でつないでいるので、踏み台の 22 番の接続元を見ると今の IP が分かる。
 
+使うコマンドは踏み台の OS で変わる。`ssh <踏み台> uname -s` が `Linux` なら Linux の行、`Darwin` なら macOS の行を使う（macOS には `ss` が無く、`ss: command not found` で止まる）。
+
+| 踏み台の OS | 打つもの | 接続元の読み方 |
+| --- | --- | --- |
+| Linux | `ssh <踏み台> "ss -tnH state established '( sport = :22 )'"` | 右の列が接続元 |
+| macOS | 下のコードブロック | 接続元の IP だけが 1 行に 1 つ出る |
+
 ```bash
-ssh <踏み台> "ss -tnH state established '( sport = :22 )'"
+ssh <踏み台> "netstat -anp tcp" | awk '$4 ~ /\.22$/ && $6=="ESTABLISHED" && $5 !~ /^127\./ {sub(/\.[0-9]+$/,"",$5); print $5}' | sort -u
 ```
 
-右の列（接続元）のうち、コンテナ自身の接続を除いたものが Windows の IP である。候補が複数あるときは、次のホストキーの検証で違う相手を弾く。
+接続元のうち、コンテナ自身の接続を除いたものが Windows の IP である。候補が複数あるときは、次のホストキーの検証で違う相手を弾く。
 
 ## 2. ホストキーを記録して検証する
 
