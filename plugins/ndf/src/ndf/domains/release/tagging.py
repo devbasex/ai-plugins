@@ -235,6 +235,10 @@ class _Reads:
             self.got[key] = store.read(self.repo_git, rev, unit)
         return self.got[key]
 
+    def versions(self, store: Optional[store_mod.VersionStore], rev: str) -> dict[str, Optional[str]]:
+        """保存先 `store` で読んだ `rev` の版数（ユニットの名前 → 版数）。版数をファイルで持たない保存先（None）なら空。"""
+        return {u.name: self.read(store, rev, u) for u in store.units_at(self.repo_git, rev)} if store is not None else {}
+
     def changed_units(
         self, store: store_mod.VersionStore, found: list[store_mod.Unit], before: str, after: str, changed: Optional[set[str]]
     ) -> list[tuple[store_mod.Unit, str]]:
@@ -281,7 +285,7 @@ def bundle_drift(
     作らないときと接尾辞の付いた版数（開発版）は数えない（PR 5197 の r3-7）。同じコミット・版数のパス・読み方の読み取りは 1 回に
     まとめる（`_Reads`。PR 5197 の r3-9）。"""
     changed = _paths_between(repo_git, before, after)
-    settled = changed is not None and not any(p.startswith(f"{branch_strategy.DECL_DIR}/") for p in changed)
+    settled = _settings_kept(changed)
     now_strategy = before_strategy if settled and before_strategy is not None else branch_strategy.load_at_commit(repo_git, after)
     store = _files_store(repo_git, repo_name, now_strategy)
     registry = plugins_mod.MARKETPLACE.as_posix()
@@ -295,19 +299,39 @@ def bundle_drift(
     else:
         reads = _Reads(repo_git)
         was_strategy = before_strategy or (now_strategy if settled else branch_strategy.load_at_commit(repo_git, before))
-        was = _files_store(repo_git, repo_name, was_strategy)
-        old = {u.name: reads.read(was, before, u) for u in was.units_at(repo_git, before)} if was is not None else {}
+        old = reads.versions(_files_store(repo_git, repo_name, was_strategy), before)
         if store is None:  # 版数をファイルで持たない保存先へ切り替えた
-            return [(store_mod.Unit(name, ""), NO_VERSION) for name, version in old.items() if version is not None]
+            return _all_removed(old)
         found = store.units_at(repo_git, after)
         candidates = reads.changed_units(store, found, before, after, changed) if _tags_of(now_strategy) else []
-        published = {u: v for u, v in candidates if not version_decide.is_dev(v)}  # 公開と同じ条件（`_released`）
+        published = _released_only(candidates)
         read = reads.read
+    return _drifted([(unit, read(store, after, unit)) for unit in found], old, published)
+
+
+def _all_removed(old: Mapping[str, Optional[str]]) -> list[tuple[store_mod.Unit, str]]:
+    """版数を持っていたユニットすべてを、版数が無くなった（`NO_VERSION`）とする。"""
+    return [(store_mod.Unit(name, ""), NO_VERSION) for name, version in old.items() if version is not None]
+
+
+def _released_only(candidates: Sequence[tuple[store_mod.Unit, str]]) -> dict[store_mod.Unit, str]:
+    """公開の候補のうち、接尾辞の付いた版数（開発版）でないもの。公開と同じ条件（`_released`）。"""
+    return {u: v for u, v in candidates if not version_decide.is_dev(v)}
+
+
+def _settings_kept(changed: Optional[set[str]]) -> bool:
+    """変わったパス（`changed`）が読めて、その中に設定（`.ndf/`）のファイルが無いか。"""
+    return changed is not None and not any(p.startswith(f"{branch_strategy.DECL_DIR}/") for p in changed)
+
+
+def _drifted(
+    now: Sequence[tuple[store_mod.Unit, Optional[str]]], old: Mapping[str, Optional[str]], published: Mapping[store_mod.Unit, str]
+) -> list[tuple[store_mod.Unit, str]]:
+    """ユニットごとの新しい版数（`now`）が前の版数（`old`。名前 → 版数）と違うか、公開がタグを作る候補（`published`）にあるもの。"""
     out = []
-    for unit in found:
-        now = read(store, after, unit)
-        if now != old.get(unit.name):
-            out.append((unit, now if now is not None else NO_VERSION))
+    for unit, version in now:
+        if version != old.get(unit.name):
+            out.append((unit, version if version is not None else NO_VERSION))
         elif unit in published:
             out.append((unit, published[unit]))
     return out
