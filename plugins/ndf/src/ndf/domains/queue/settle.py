@@ -1,4 +1,5 @@
-"""`ndf queue` の判断の回答を実行し、計画へ写す: 閉じる・まとめる・追記する・並べ替える・バージョンを出す・NDF の不具合の起票。
+"""`ndf queue` の判断の回答を実行し、計画へ写す: 閉じる・まとめる・追記する・並べ替える・バージョンを出す・NDF の不具合の起票・
+改善の候補の起票（人が選ぶまで流さない。`improve`。#6304）。
 
 どれか 1 件の失敗は判断の記録の `errors` に残し、残りを続ける。
 
@@ -35,6 +36,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
+from ndf.domains.queue import improve
 from ndf.domains.queue.scope import INSIDE, NAMED, SCOPE
 from ndf.domains.queue.settle_release import collect_failure as _collect_failure
 from ndf.domains.queue.settle_release import named_issues as _named
@@ -288,4 +290,5 @@ def settle_answer(
     _add_blocked_by(world, main, entry, answer["blocked_by"], errors)
     entry[UNBLOCK] = [n for n in candidates if n in entry["blocked"] and n not in never]
     _keep_named(entry, named_before, answer, wishes)
+    improve.settle_improvements(world, main, entry, judged, errors)
     return errors

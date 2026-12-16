@@ -32,6 +32,43 @@
         "class": "guard"
       }
     },
+    "accountability": {
+      "type": "array",
+      "description": "説明責任のある所（開発方法論の A。外の監査人・認証機関・顧客とのコントラクトへ統制を示す責任のある所）の一覧。人が設定する。運用中（initial でないフェーズ）で、ndf queue が起票した改善の候補の変える見込みの所が paths に当たると、owner が決めるまで候補を流さない（#6304）。無ければ当たる所は無い",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "paths",
+          "control",
+          "owner"
+        ],
+        "properties": {
+          "paths": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "当たるファイルの glob（例: src/billing/**）"
+          },
+          "control": {
+            "type": "string",
+            "minLength": 1,
+            "description": "統制の名前（例: IT 業務処理統制「請求額の計算」）"
+          },
+          "owner": {
+            "type": "string",
+            "minLength": 1,
+            "description": "その所のオーナーで、変えるかを決める部門（例: 経理）"
+          }
+        }
+      },
+      "x-ndf": {
+        "class": "guard"
+      }
+    },
     "branch_strategy": {
       "$ref": "#/$defs/BranchStrategy",
       "description": "ブランチ戦略の設定。ブランチの名前・リリース方式・リリース・承認・マージを 1 か所で持ち、ndf project branch-strategy だけが作る・更新する・移す・消す。工程の部品は ndf.core.branch_strategy で読む",

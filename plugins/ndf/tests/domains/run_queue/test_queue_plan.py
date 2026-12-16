@@ -54,6 +54,7 @@ def answer(**over: Any) -> dict[str, Any]:
         "release_until": None,
         "release_material": None,
         "ndf_bugs": [],
+        "improvements": [],
         "evidence": "値",
         **over,
     }
@@ -82,6 +83,7 @@ class Fake:
         self.ranks: dict[str, int] = {}  # リポジトリの優先（clone の個人設定の queue.priority）
         self.scopes: dict[str, dict[str, str]] = {}  # リポジトリの流してよい範囲（clone の個人設定の queue.scope）
         self.unstoppable: set[int] = set()  # 止める求めを書いても止まりを確かめられない Issue
+        self.weeks = lambda main: []  # 週ごとの MVV の数値（空なら改善の候補を掘らない。#6304）
 
     def limits(self, main: str) -> dict[str, Any]:
         return LIMITS

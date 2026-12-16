@@ -27,11 +27,13 @@ from ndf.domains.project.items import MEASURED, QUESTION, obj, seq, value_digest
 from ndf.domains.project.secret import has_secret, mask, redact
 
 # 解析が測る設定の項目（スキーマの並びの順）。外すのは人が書く項目（検査が読む toolchain・budget と、課題の保存先を使う所が読む
-# 課題の保存先 issues（#3780）を含む）・解析の記録・形のバージョン・非推奨のキーと、ndf project branch-strategy だけが書くブランチ戦略の設定
+# 課題の保存先 issues（#3780）と、ndf queue が読む説明責任のある所 accountability（#6304）を含む）・解析の記録・形のバージョン・
+# 非推奨のキーと、ndf project branch-strategy だけが書くブランチ戦略の設定
 ITEM_KEYS = tuple(
     k
     for k, v in contracts.load_json(check.SCHEMA)["properties"].items()
-    if k not in ("$schema", "version", "phase", "docs", "issues", "analysis", "workflow", "branch_strategy", "toolchain", "budget")
+    if k not in ("$schema", "version", "phase", "accountability", "docs", "issues", "analysis", "workflow", "branch_strategy")
+    and k not in ("toolchain", "budget")
     and not v.get("deprecated")
 )
 SECRET_REASON = "秘密の形"
