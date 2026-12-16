@@ -130,6 +130,20 @@ def _bridged(hub: GitHub, unversioned: Sequence[_Found], seeds: Sequence[_Found]
     return sorted(kept, key=lambda f: f.at)
 
 
+def _bridged_from(hub: GitHub, unversioned: Sequence[_Found], select: Selection, commit: Optional[str]) -> list[_Found]:
+    """手順 3 の起点（`--version` の値、無ければ `--release`・`--unit` の一致と、コミット `commit` の記録）から広げた記録。"""
+    by_value = select._replace(release=None, unit=None) if select.version is not None else select._replace(version=None)
+    return _bridged(hub, unversioned, [f for f in unversioned if by_value.takes(f.value) or f.value.commit == commit])
+
+
+def _trusted_corrections(
+    hub: GitHub, fixes: Sequence[_Found], pairs: Mapping[str, str], select: Selection
+) -> list[record_decide.Correction]:
+    """手順 4。値と組のコミットに合う訂正のうち、信用する書き手のもの（合うものの書き手だけを照会する）。"""
+    matching = [f for f in fixes if pairs.get(f.value.version) == f.value.commit and select.version in (None, f.value.version)]
+    return [f.value for f in matching if hub.trusts_strict(f.authored)]
+
+
 def candidates(
     hub: GitHub, number: int, select: Selection, commit: Optional[str] = None, comments: Optional[Sequence[Authored]] = None
 ) -> Candidates:
@@ -147,13 +161,9 @@ def candidates(
     versioned, unversioned, checks, fixes = _sorted_comments(hub.comments(number) if comments is None else comments)  # 手順 1・2
     kept_versioned = [f for f in versioned if select.takes(f.value) and hub.trusts_strict(f.authored)]
     kept_checks = [f.value for f in checks if select.takes_check(f.value) and hub.trusts_strict(f.authored)]
-    # 手順 3
-    by_value = select._replace(release=None, unit=None) if select.version is not None else select._replace(version=None)
-    kept = _bridged(hub, unversioned, [f for f in unversioned if by_value.takes(f.value) or f.value.commit == commit])
+    kept = _bridged_from(hub, unversioned, select, commit)  # 手順 3
     pairs, valid = record_decide.value_pairs([f.value for f in sorted([*kept_versioned, *kept], key=lambda f: f.at)])
-    # 手順 4
-    matching = [f for f in fixes if pairs.get(f.value.version) == f.value.commit and select.version in (None, f.value.version)]
-    corrections = [f.value for f in matching if hub.trusts_strict(f.authored)]
+    corrections = _trusted_corrections(hub, fixes, pairs, select)  # 手順 4
     authoritative = {v: t for v in pairs if (t := record_decide.authoritative_targets(valid, corrections, v)) is not None}
     return Candidates([r for r in valid if select.takes(r)], authoritative, corrections, kept_checks, valid)
 

@@ -83,8 +83,8 @@ def lines_without_head(text: str) -> list[str]:
     return lines
 
 
-def read_theme(path: str, text: str, heads: Sequence[tuple[int, int, str]], shape: Form) -> Theme:
-    """theme.md の本文 `text` を読む。`heads` は `lines_without_head` の行の ATX の見出し（0 始まりの行の番号・深さ・字）の出た順。"""
+def _read_fields(text: str, shape: Form) -> tuple[dict[str, Optional[str]], list[str], list[dict[str, Any]]]:
+    """頭書きの値（項目の id → 値。空は None）と、欠けた項目の id と、表の値に無い値。"""
     head = hd.parse_head(text).values
     values = {fid: _head_text(head.get(key)) for fid, key, _ in shape.fields}
     missing = [fid for fid, _, _ in shape.fields if values[fid] is None]
@@ -93,23 +93,34 @@ def read_theme(path: str, text: str, heads: Sequence[tuple[int, int, str]], shap
         for fid, _, allowed in shape.fields
         if allowed and values[fid] is not None and values[fid] not in allowed
     ]
-    lines = lines_without_head(text)
-    title = next((h[2].strip() for h in heads if h[1] == 1), None)
-    if title is None:
-        missing.append(shape.title)
+    return values, missing, invalid
+
+
+def _read_sections(lines: Sequence[str], heads: Sequence[tuple[int, int, str]], shape: Form) -> tuple[dict[str, str], list[dict[str, str]]]:
+    """深さ 2 の見出しで分けた本文（次の深さ 1 か 2 の見出しの前まで）。表のセクションは先に出たものを使い、表に無い見出しは本文と返す。"""
     sections: dict[str, str] = {}
     unknown: list[dict[str, str]] = []
     tops = [h for h in heads if h[1] <= 2]
-    for i, (line, level, heading) in enumerate(tops):
+    ends = [h[0] for h in tops[1:]] + [len(lines)]
+    for (line, level, heading), end in zip(tops, ends):
         if level != 2:
             continue
-        end = tops[i + 1][0] if i + 1 < len(tops) else len(lines)
         body = "\n".join(lines[line + 1 : end]).strip("\n")
         sid = shape.headings.get(heading.strip())
         if sid is None:
             unknown.append({"heading": heading.strip(), "text": body})
         else:
             sections.setdefault(sid, body)
+    return sections, unknown
+
+
+def read_theme(path: str, text: str, heads: Sequence[tuple[int, int, str]], shape: Form) -> Theme:
+    """theme.md の本文 `text` を読む。`heads` は `lines_without_head` の行の ATX の見出し（0 始まりの行の番号・深さ・字）の出た順。"""
+    values, missing, invalid = _read_fields(text, shape)
+    title = next((h[2].strip() for h in heads if h[1] == 1), None)
+    if title is None:
+        missing.append(shape.title)
+    sections, unknown = _read_sections(lines_without_head(text), heads, shape)
     missing += [sid for sid in shape.sections if sid not in sections]
     return Theme(path, values.get("id"), values.get("status"), title, sections, missing, unknown, invalid)
 

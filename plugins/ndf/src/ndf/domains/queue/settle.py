@@ -242,6 +242,11 @@ def _keep_named(entry: dict[str, Any], before: set[int], answer: Mapping[str, An
     entry[NAMED] = sorted((before | (_named(wishes) & set(answer["queue"]))) & held)
 
 
+def _add_refusals(errors: list[str], chosen: Sequence[int], held: set[int], why: str) -> None:
+    """判断が選んだ Issue（`chosen`）のうち `held` に入るものを、選んだ順に理由 `why` を添えて `errors` へ足す。"""
+    errors += [f"#{n} {why}" for n in chosen if n in held]
+
+
 def settle_answer(
     world: World, main: str, entry: dict[str, Any], judged: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]]
 ) -> list[str]:
@@ -254,11 +259,12 @@ def settle_answer(
     entry[NAMED] = named_with(entry, wishes)  # この判断の間は、名指しした Issue をすべて範囲に入れる
     candidates = _unblock_candidates(entry, answer, wishes)
     verifying = _settle_verifying(entry, judged)
-    errors += [f"#{c['issue']} は partial で確かめ待ちなので閉じない" for c in answer["close"] if c["issue"] in verifying]
+    closing = [c["issue"] for c in answer["close"]]
+    _add_refusals(errors, closing, verifying, "は partial で確かめ待ちなので閉じない")
     removals = answer["remove_blocked_by"] if "remove_blocked_by" in answer else []  # 前のバージョンの判断の回答は持たない
     outside = _outside_chosen(entry, answer, removals, errors)
     approving = {a["issue"] for a in (*entry[APPROVALS], *entry[ANSWERS])}  # 承認・回答を待つ Issue も閉じない（#6235）
-    errors += [f"#{c['issue']} は承認か回答を待つので閉じない" for c in answer["close"] if c["issue"] in approving]
+    _add_refusals(errors, closing, approving, "は承認か回答を待つので閉じない")
     untouched = running | verifying | outside | approving
     questions = _close_questions(judged, wishes, untouched)
     unclosed = {q["issue"] for q in questions}
@@ -269,13 +275,11 @@ def settle_answer(
     _settle_approvals(entry, answer, wishes, errors)
     blocked = set(entry["blocked"]) | _report_bugs(world, main, entry, answer, errors)
     parents = set(entry.setdefault(PARENTS, []))  # 前の形の計画の途中の周には項目が無い
-    errors += [f"#{n} は子の Issue を持ち、ndf run では終えられないので流さない" for n in answer["queue"] if n in parents]
+    _add_refusals(errors, answer["queue"], parents, "は子の Issue を持ち、ndf run では終えられないので流さない")
     waiting = waiting_issues(entry)
-    errors += [f"#{n} は本文の着手の条件が揃うのを待つので流さない" for n in answer["queue"] if n in waiting]
+    _add_refusals(errors, answer["queue"], waiting, "は本文の着手の条件が揃うのを待つので流さない")
     repeated = repeated_issues(entry)
-    errors += [
-        f"#{n} は同じ失敗の繰り返しで流すのをやめたので、NDF のバージョンが変わるまで流さない" for n in answer["queue"] if n in repeated
-    ]
+    _add_refusals(errors, answer["queue"], repeated, "は同じ失敗の繰り返しで流すのをやめたので、NDF のバージョンが変わるまで流さない")
     never = running | closed | asked | verifying | repeated | approving | outside | parents | waiting
     kept = never | blocked
     ordered = dict.fromkeys([*answer["queue"], *_queued_before(entry, answer)])
