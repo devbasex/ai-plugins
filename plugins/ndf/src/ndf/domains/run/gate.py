@@ -129,7 +129,7 @@ def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
     工程の `explicit` が真（初期開発のモード）なら、フェーズを見ず、承認の明示の設定があるときだけ待つ。
     承認を版上げの PR で取る設定と、人がマージする設定（マージが承認を兼ね、材料はマージの工程が見せる）では待たない。
     承認を GitHub のレビューで取る設定では、回答でなく、先頭を承認したレビューを待つ。
-    Issue に承認の前にマージしない指定（ラベル `ndf: approve-before-merge`）があれば、フェーズ・モード・設定・マージ先によらず、
+    Issue に承認の前にマージしない指定（ラベル `ndf: approve-before-merge` か本文の文）があれば、フェーズ・モード・設定・マージ先によらず、
     PR を下書きにして回答（`ndf run <番号> --approve`）を待ち、承認で下書きを外す（#6300）。"""
     held = job.outside.approval_required(job.number)
     if not held and not _approval_needed(job, step):

@@ -197,7 +197,7 @@ class Outside:
         self._hub().edit_pull(pr, title, body)
 
     def approval_required(self, number: int) -> bool:
-        """Issue に承認の前にマージしない指定（ラベル `ndf: approve-before-merge`）があるか（#6300）。"""
+        """Issue に承認の前にマージしない指定（ラベル `ndf: approve-before-merge` か本文の文）があるか（#6300）。"""
         return issues.approval_required(self._hub(), number)
 
     def set_draft(self, pr: int, draft: bool) -> None:
