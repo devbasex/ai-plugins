@@ -54,7 +54,7 @@ _KIND = {
     **dict.fromkeys(("mode", "build", "docs", "write_tests", "write_design", "review", "switch_build", "switch_deploy"), AI),
     **dict.fromkeys(("fix", "resolve"), AI),
     "check": CHECK,
-    **dict.fromkeys(("merge", "verify", "deploy"), CI),
+    **dict.fromkeys(("merge", "rerun_ci", "verify", "deploy"), CI),
 }
 
 

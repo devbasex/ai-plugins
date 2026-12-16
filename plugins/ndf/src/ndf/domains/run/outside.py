@@ -40,6 +40,7 @@ class Answer(NamedTuple):
     account: Optional[str] = None  # 起動したアカウント（登録簿から選ばなければ None）
     material: Optional[dict[str, Any]] = None  # 承認の材料（`approval_material`）。書かない工程では None
     unmet_code: bool = False  # `unmet` に、コードを書けば満たせる条件があるか（#6059）
+    ci_rerun: Optional[str] = None  # 直す工程が、コードでなく CI の再実行で直る失敗と見分けた理由（#6362）
 
 
 class Mode(NamedTuple):
@@ -60,6 +61,11 @@ class Behind(Exception):
     """PR がマージ先と衝突しているか、マージ先より遅れている。"""
 
 
+def check_heading(check: ci.Check) -> str:
+    """失敗の記録で、落ちたチェック 1 件のログの前に置く見出し。"""
+    return f"## {check.name}: {check.conclusion}\n"
+
+
 class Outside:
     """`main` はメインディレクトリ、`repo` は `<所有者>/<リポジトリ>`、`tools` は AI に許す Tool。
 
@@ -78,13 +84,18 @@ class Outside:
     def ask(self, prompt: str, worktree: Path, step: Mapping[str, Any], env: Optional[Mapping[str, str]] = None) -> Answer:
         """工程の定義 `step` の時間の上限・モデル・考える深さで AI を 1 回呼ぶ。`env` は AI の環境へ重ねる値。進められないと返したら `Failed`。
 
-        `blocked` が空白だけ（改行など）なら理由が無いので、進められたと扱う（#6339）。"""
+        `blocked` が空白だけ（改行など）なら理由が無いので、進められたと扱う（#6339）。
+        直す工程（定義に `then` を持つ）が `ci_rerun` を返したら、`blocked` にも理由があっても止まらない（#6362）。"""
         answer, spent, used = call_ai(prompt, worktree, step["seconds"], ANSWER_SCHEMA, self._launch(step, self.tools, env=env))
         blocked = answer["blocked"]  # 回答の形で文字列か null
-        if blocked is not None and blocked.strip():
+        rerun = answer.get("ci_rerun") if "then" in step else None
+        wants_rerun = rerun is not None and bool(rerun.strip())
+        if blocked is not None and blocked.strip() and not wants_rerun:
             raise Failed(f"AI が進められないと返した: {blocked.strip()}", spent=spent, account=used)
         unmet, material = tuple(answer["unmet"]), answer["approval_material"]
-        return Answer(answer["summary"], answer["pr_title"], spent, unmet, used, material, answer["unmet_code"])
+        return Answer(
+            answer["summary"], answer["pr_title"], spent, unmet, used, material, answer["unmet_code"], rerun if wants_rerun else None
+        )
 
     def pick_mode(self, prompt: str, cwd: Path, step: Mapping[str, Any], schema: str) -> Mode:
         """モードを決める工程の定義 `step` の Tool と時間の上限、回答の形 `schema` で、AI にモードを 1 つ選ばせる。"""
@@ -308,7 +319,7 @@ class Outside:
         reading = ci.Watch(ci.watch_head(hub, pull.head_sha, list(checks), []), seconds, on_round=on_round).run().reading
         failed = [*reading.failed_tests, *reading.failed_other]
         if failed:
-            logs = [f"## {c.name}: {c.conclusion}\n{hub.job_log(c.job)[-TAIL:] if c.job else ''}" for c in failed]
+            logs = [f"{check_heading(c)}{hub.job_log(c.job)[-TAIL:] if c.job else ''}" for c in failed]
             raise Failed(f"#{pull.number} の CI が {len(failed)} 件落ちた", "\n\n".join(logs))
         if reading.verdict == ci.Verdict.MISSING:
             raise Failed(
