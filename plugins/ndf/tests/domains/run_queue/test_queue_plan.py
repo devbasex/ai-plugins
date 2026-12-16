@@ -80,6 +80,7 @@ class Fake:
         self.counts: dict[str, int] = {}  # 着手の条件の検索の件数
         self.ranks: dict[str, int] = {}  # リポジトリの優先（clone の個人設定の queue.priority）
         self.scopes: dict[str, dict[str, str]] = {}  # リポジトリの流してよい範囲（clone の個人設定の queue.scope）
+        self.unstoppable: set[int] = set()  # 止める求めを書いても止まりを確かめられない Issue
 
     def limits(self, main: str) -> dict[str, Any]:
         return LIMITS
@@ -150,8 +151,9 @@ class Fake:
     def hold(self, main: str, numbers: Any, overdue: bool) -> None:
         self.calls.append(("hold", tuple(numbers), overdue))
 
-    def stop(self, main: str, numbers: Any) -> None:
+    def stop(self, main: str, numbers: Any) -> list[int]:
         self.calls.append(("stop", tuple(numbers)))
+        return [n for n in numbers if n in self.unstoppable]
 
     def materials(self, main: str, entry: Any, looked: Any, wishes: Any) -> dict[str, Any]:
         return {"reasons": looked["reasons"], "requests": [w["text"] for w in wishes]}
@@ -295,6 +297,27 @@ def test_工程が決まった時間進まない_ndf_run_は止めてから止�
     assert world.calls[2:] == [("launch", 3)]  # 止めた 1 の代わりに空いたスロットへ待ち行列の先頭を流す
     entry = state["repos"][MAIN]
     assert (entry["running"], entry["queue"]) == ([2, 3], [])
+
+
+def test_止まりを確かめられない_ndf_run_はスロットを空けず_次の周で止まりを確かめてから判断へ渡す(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1, 2, 3]), answer(queue=[2, 3])], concurrency=2)
+    state = plan.turn(tmp_path, world, [MAIN])
+    world.calls.clear()
+    world.states[1] = (shape.STALLED, "build", "工程 build が 130 分進んでいない")
+    world.unstoppable = {1}  # 止める求めは書いたが、プロセスはまだ動いている
+    entry = state["repos"][MAIN]
+    assert observe.observe_repo(world, MAIN, entry, None) == []  # 止まりとして判断へ渡さない
+    assert world.calls == [("stop", (1,))]
+    assert (entry["running"], entry["queue"], entry["stuck"]) == ([1, 2], [3], [])  # 1 のスロットを空けず、3 は待つ
+    assert shape.slots_used(state) == 2
+    world.unstoppable = set()  # 次の周で止まりを確かめた
+    state = plan.turn(tmp_path, world)
+    assert world.calls[1:] == [
+        ("stop", (1,)),
+        ("judge", ("出来事: #1 が止まった（no_progress: 工程 build が 130 分進んでいない）",)),
+        ("launch", 3),
+    ]
+    assert state["repos"][MAIN]["running"] == [2, 3]
 
 
 def _observe_stall(world: Fake, state: dict[str, Any], number: int) -> list[str]:

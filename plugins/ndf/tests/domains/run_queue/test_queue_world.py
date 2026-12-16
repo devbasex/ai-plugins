@@ -15,7 +15,7 @@ from strategy_fixture import section
 from ndf.contracts import facts
 from ndf.domains.queue import account_state, account_usage, judge_materials, ndf_bug, run_progress, settle, shape
 from ndf.domains.queue import world as world_mod
-from ndf.domains.run import leftover
+from ndf.domains.run import halt, leftover
 
 from .test_queue_plan import FAULT, answer
 
@@ -100,9 +100,39 @@ def test_動いている_ndf_run_の記録が決まった時間変わらなけ�
     assert got[5] == ("running", "check", None)
     assert got[6] == ("waiting", "approve", "承認待ち")  # 承認待ちは進まなくても止まりにしない
     stopped: list[Any] = []
-    monkeypatch.setattr(world_mod.stop, "stop_issues", lambda folder, numbers, environ: (stopped.append((folder, numbers)) or [], []))
-    world.stop("/repo", [4])
-    assert stopped == [(tmp_path, [4])]
+    items = [halt.stop_item(4, halt.REQUESTED, "確かめられない"), halt.stop_item(5, halt.USER_STOP, halt.REASON)]
+    monkeypatch.setattr(world_mod.stop, "stop_issues", lambda folder, numbers, environ: (stopped.append((folder, numbers)) or items, []))
+    assert world.stop("/repo", [4, 5]) == [4]  # 止まりを確かめられなかった Issue だけを返す
+    assert stopped == [(tmp_path, [4, 5])]
+
+
+def test_計画のプロセスを起動し直しても_起動した_ndf_run_が動いていれば_同じ_Issue_の_2_本目を起動しない(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started: list[tuple[str, ...]] = []
+
+    def command(*args: str) -> list[str]:
+        started.append(args)
+        return [sys.executable, "-c", "import time; time.sleep(60)"]
+
+    monkeypatch.setattr(world_mod.child_command, "ndf_command", command)
+    monkeypatch.setattr(world_mod.World, "_run_folder", lambda self, _main: tmp_path / "run")
+    first = world_mod.World(1)
+    first.launch(str(tmp_path), 7)
+    again = world_mod.World(1)  # 起動の結果を記録する前に落ち、起動のステップを流し直した計画のプロセス
+    try:
+        again.launch(str(tmp_path), 7)
+        again.answer(str(tmp_path), 7, True, None)
+        assert started == [("run", "7")]
+    finally:
+        first._procs[(str(tmp_path), 7)].kill()
+        first._procs[(str(tmp_path), 7)].wait(30)
+    again.launch(str(tmp_path), 7)  # 1 本目が終われば続きを起動する
+    try:
+        assert started == [("run", "7"), ("run", "7")]
+    finally:
+        again._procs[(str(tmp_path), 7)].kill()
+        again._procs[(str(tmp_path), 7)].wait(30)
 
 
 def test_材料は_Issue_ごとの最後の_ndf_run_の結果と_partial_の残りの条件と_進行を持つ(

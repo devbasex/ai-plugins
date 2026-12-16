@@ -2,6 +2,9 @@
 
 版上げは Issue を持たず、`ndf run` の記録に残らない。そこで標準出力（結果 JSON）・標準エラー・プロセスの番号を `ndf run` の記録の保存先に
 書かせ、`ndf queue` を起動し直しても続きから読めるようにする。計画には状態（`shape.RELEASE_RUN`）だけを残す。
+
+`ndf queue` が起動した `ndf run`（Issue ごと）も、起動の直後にプロセスの番号を同じ保存先へ書く（`run_mark`）。起動の耐久ステップの
+結果を記録する前に計画のプロセスが落ちると、再開でステップを流し直すので、動いている 1 本目をこの記録で見つけて 2 本目を起動しない（#6295）。
 """
 
 from __future__ import annotations
@@ -28,15 +31,21 @@ def outputs(folder: Path) -> Iterator[tuple[IO[bytes], IO[bytes]]]:
         yield out, err
 
 
-def note_started(folder: Path, pid: int) -> None:
-    write_json(folder / STARTED, {"pid": pid, "start": process_start.recorded_start(pid)})
+def run_mark(number: int) -> str:
+    """`ndf queue` が起動した Issue `number` の `ndf run` のプロセスの記録の名前。"""
+    return f"queue-run-{number}.json"
 
 
-def still_releasing(folder: Path) -> bool:
-    """起動した版上げが動いているか。`ndf queue` を起動し直した後も、記録の番号と開始時刻で見分ける。"""
+def note_started(folder: Path, pid: int, name: str = STARTED) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    write_json(folder / name, {"pid": pid, "start": process_start.recorded_start(pid)})
+
+
+def started_alive(folder: Path, name: str = STARTED) -> bool:
+    """記録 `name` のプロセス（既定は版上げ）が動いているか。`ndf queue` を起動し直した後も、記録の番号と開始時刻で見分ける。"""
     try:
-        got = json.loads((folder / STARTED).read_text(encoding="utf-8"))
-    except (OSError, ValueError):  # noqa: NDF401 ファイル: 記録が無ければ、版上げを起動していない
+        got = json.loads((folder / name).read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # noqa: NDF401 ファイル: 記録が無ければ、起動していない
         return False
     return got["start"] is not None and process_start.still_running(got["pid"], got["start"]) is not False
 
