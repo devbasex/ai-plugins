@@ -19,9 +19,10 @@ from ndf import contracts
 from ndf.adapters import claude
 from ndf.adapters.run_log import child_process_env, redact_output
 from ndf.contracts import limits
-from ndf.domains.relay import account_budget, observe
+from ndf.domains.relay import account_budget, account_decide, observe
 from ndf.domains.relay import account_registry as reg
 from ndf.domains.run import account, children, pulse
+from ndf.domains.run.spend import Spend, of_reply
 
 SYSTEM = "あなたは、渡された作業場所の中だけでコードを書く開発者です。頼まれたことだけを行い、決められた JSON で返します。"
 # 記録に残し `ndf run --status <番号>` で返す、失敗した工程の出力の末尾の文字数（工程 1 つごと。#5999）
@@ -32,8 +33,8 @@ class Failed(Exception):
     """工程の失敗。`log` があれば AI に渡して直させる。無ければ、その Issue はここで止まる。
 
     `note` は止まりの記録の種類と値（`stops`。利用上限・ログインが無いなど。#5875）。
-    `usd` は失敗するまでに AI に掛かった費用、`estimated` はそのうち費用を読めずに見込み（`account_budget.call_usd`）で数えた額、
-    `account` は AI を起動したアカウント（流れが記録の費用へ足す。止めた実行の費用を 0 にしない。#6070）。
+    `spent` は失敗するまでに AI に掛かった使用量（額を読めなければ見込み `account_budget.call_usd` で数える）、
+    `account` は AI を起動したアカウント（流れが記録の使用量へ足す。止めた実行の使用量を 0 にしない。#6070・#6351）。
     `transient` は一時的な失敗か（同じ工程を決まった回数までリトライする。`flow`。#6068）。"""
 
     def __init__(
@@ -41,12 +42,13 @@ class Failed(Exception):
         reason: str,
         log: Optional[str] = None,
         note: Optional[dict[str, Any]] = None,
-        spent: tuple[float, float, Optional[str]] = (0.0, 0.0, None),
+        spent: Spend = Spend(),
         transient: bool = False,
+        account: Optional[str] = None,
     ):
         super().__init__(reason)
         self.reason, self.log, self.note, self.transient = reason, log, note, transient
-        self.usd, self.estimated, self.account = spent
+        self.spent, self.account = spent, account
 
     def kept_output(self) -> Optional[dict[str, Any]]:
         """記録に残す出力の末尾（`text`）と、上限で切ったか（`truncated`）。出力が無ければ None。切れ目で秘密の形が崩れないよう、伏せてから切る。"""
@@ -69,8 +71,8 @@ class Launch(NamedTuple):
     effort: Optional[str] = None
 
 
-def call_ai(prompt: str, cwd: Path, seconds: float, schema_name: str, launch: Launch) -> tuple[dict[str, Any], float, Optional[str]]:
-    """AI を 1 回呼び、回答・費用・起動したアカウント（登録簿から選ばなければ None）を返す。"""
+def call_ai(prompt: str, cwd: Path, seconds: float, schema_name: str, launch: Launch) -> tuple[dict[str, Any], Spend, Optional[str]]:
+    """AI を 1 回呼び、回答・使用量・起動したアカウント（登録簿から選ばなければ None）を返す。"""
     schema = dict(contracts.load_schema(schema_name))
     call = claude.ClaudeCall(
         system=SYSTEM,
@@ -81,47 +83,58 @@ def call_ai(prompt: str, cwd: Path, seconds: float, schema_name: str, launch: La
         model=launch.model,
         effort=launch.effort,
     )
-    reply, lost, used = _call_usable(call, prompt, cwd, seconds, launch)
+    reply, spent, used = _call_usable(call, prompt, cwd, seconds, launch)
     if not reply.ok:
-        raise Failed(f"AI の呼び出しに失敗した: {reply.error}", spent=_failed_cost(reply, lost, used))
+        raise Failed(f"AI の呼び出しに失敗した: {reply.error}", spent=spent, account=used)
     if contracts.schema_errors(reply.answer, schema_name):
-        raise Failed(f"AI の回答が決まった形でない: {reply.raw[-500:]}", spent=(reply.cost + lost, 0.0, used))
-    return reply.answer, reply.cost + lost, used
+        raise Failed(f"AI の回答が決まった形でない: {reply.raw[-500:]}", spent=spent, account=used)
+    return reply.answer, spent, used
 
 
 def _call_usable(
     call: claude.ClaudeCall, prompt: str, cwd: Path, seconds: float, launch: Launch
-) -> tuple[claude.ClaudeReply, float, Optional[str]]:
-    """使える起動先に当たるまで、起動先を選び直して AI を呼ぶ。回答・使えなかった API キーの呼び出しの費用・起動したアカウントを返す。"""
+) -> tuple[claude.ClaudeReply, Spend, Optional[str]]:
+    """使える起動先に当たるまで、起動先を選び直して AI を呼ぶ。回答・すべての起動の使用量・起動したアカウントを返す。"""
     argv = claude.claude_args(call)
     environ = child_process_env(launch.env)
     skip: set[str] = set()  # この呼び出しで使えなかった起動先
     stop: Optional[account.Unusable] = None  # アカウントの上限の停止理由（API キーで続けられなければこれで止まる）
-    lost = 0.0  # 使えなかった API キーの呼び出しの費用
+    lost = Spend()  # 使えなかった API キーの呼び出しの使用量
     while True:
         picked = account.pick_account(environ, cwd, argv, launch.account, skip)
         if stop is not None and not (isinstance(picked, account.Chosen) and picked.key):
-            raise Failed(stop.line, note=stop.note, spent=(lost, 0.0, None))
+            raise Failed(stop.line, note=stop.note, spent=lost)
         if isinstance(picked, account.Unusable):
-            raise Failed(picked.line, note=picked.note, spent=(lost, 0.0, None))
+            raise Failed(picked.line, note=picked.note, spent=lost)
         reply = _launch(call, prompt, seconds, cwd, launch, picked)
         used = reply.account if picked else None
+        metered = _metered(environ, picked, used)
+        spent = of_reply(reply, metered)
         if picked and picked.key:
             if not account.settle_key(environ, picked.key, reply):
-                return reply, lost, used
-            lost += reply.cost
+                return reply, lost + spent + _guess(reply, metered), used
+            lost += spent
         elif picked and reply.failure is claude.Failure.USAGE_LIMIT:
             stop = account.limited(environ, used or picked.name)
             skip.add(used or picked.name)
         else:
-            return reply, lost, used
+            return reply, lost + spent + _guess(reply, metered), used
         skip.add(picked.name)
 
 
-def _failed_cost(reply: claude.ClaudeReply, lost: float, used: Optional[str]) -> tuple[float, float, Optional[str]]:
-    """失敗した呼び出しの費用（費用・見込みで数えた額・アカウント）。起動したが結果を読めずに終わった（止めた・期限切れ）呼び出しは見込みの費用で数える。"""
-    guess = account_budget.call_usd() if reply.launched and reply.session_cost_usd is None and not reply.cost else 0.0
-    return reply.cost + lost + guess, guess, used
+def _metered(environ: Mapping[str, str], picked: Optional[account.Chosen], used: Optional[str]) -> bool:
+    """従量の接続（API キー・Bedrock）で起動したか。登録簿から選ばなければ、起動した環境の設定で決める（#6351）。"""
+    if picked is None:
+        return reg.metered_kind(environ) is not None
+    return account_decide.metered(used or picked.name)
+
+
+def _guess(reply: claude.ClaudeReply, metered: bool) -> Spend:
+    """起動したが結果を読めずに終わった（止めた・期限切れ）呼び出しの、見込みの額。成功した・額を読めた・起動しなかった呼び出しは 0。"""
+    if reply.ok or not reply.launched or reply.session_cost_usd is not None or reply.cost:
+        return Spend()
+    guess = account_budget.call_usd()
+    return Spend(guess, guess, guess if metered else 0.0)
 
 
 def _launch(

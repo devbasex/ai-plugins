@@ -27,8 +27,10 @@
         },
         "usd": {
           "type": "number",
-          "description": "読めた範囲の AI の費用（ドル）"
-        }
+          "description": "読めた範囲の AI の費用（API の単価で換算したドル。機械が読む値）"
+        },
+        "usd_metered": {"$ref": "../../schemas/usage.schema.json#/$defs/usd_metered"},
+        "tokens": {"$ref": "../../schemas/usage.schema.json#/$defs/tokens"}
       }
     },
     "items": {

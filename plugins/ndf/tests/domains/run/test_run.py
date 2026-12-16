@@ -11,6 +11,7 @@ from ndf.adapters.github import Pull
 from ndf.adapters.secret_lines import redact
 from ndf.domains.run import flow, steps
 from ndf.domains.run.outside import Answer, Failed, Mode, Outside, Review
+from ndf.domains.run.spend import Spend
 from strategy_fixture import section
 
 from .conftest import git
@@ -55,7 +56,7 @@ class Fake(Outside):
         self.envs.append(env)
         self.prompts.append(prompt)
         (worktree / "a.txt").write_text(f"{len(self.prompts)}\n")
-        return Answer(self.summary, "題", 0.5, self.unmet)
+        return Answer(self.summary, "題", Spend(0.5), self.unmet)
 
     def command(self, command: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Optional[str]:
         self.calls.append("check")
@@ -70,17 +71,17 @@ class Fake(Outside):
         """AI の代わりに、文言だけの Issue は light、ほかは standard を選ぶ。"""
         self.calls.append("mode")
         self.prompts.append(prompt)
-        return Mode("light" if "文言" in self.issue_text["title"] else "standard", ["a.txt"], "選んだ理由", 0.25)
+        return Mode("light" if "文言" in self.issue_text["title"] else "standard", ["a.txt"], "選んだ理由", Spend(0.25))
 
-    def decide(self, prompt: str, cwd: Path, step: object, schema: str) -> tuple[dict, float, Optional[str]]:
+    def decide(self, prompt: str, cwd: Path, step: object, schema: str) -> tuple[dict, Spend, Optional[str]]:
         """切り替えの工程の AI の代わり。`switches` の向きを順に選ぶ。"""
         self.decided.append(prompt)
-        return {"toward": self.switches.pop(0) if self.switches else "stay", "reason": "切り替えを決めた理由"}, 0.0, None
+        return {"toward": self.switches.pop(0) if self.switches else "stay", "reason": "切り替えを決めた理由"}, Spend(), None
 
     def review(self, prompt: str, cwd: Path, step: object, schema: str) -> Review:
         self.calls.append("review")
         self.prompts.append(prompt)
-        return Review(self.findings.pop(0) if self.findings else [], 0.125)
+        return Review(self.findings.pop(0) if self.findings else [], Spend(0.125))
 
     def close_issue(self, number: int) -> None:
         self.calls.append("close")
@@ -462,7 +463,7 @@ def test_レビューの_AI_が作業場所を変えたら変更を捨てて止�
         outside.calls.append("review")
         (cwd / "a.txt").write_text("書き換えた\n")
         (cwd / "new.txt").write_text("足した\n")
-        return Review([], 0.125)
+        return Review([], Spend(0.125))
 
     outside.review = scribble  # type: ignore[method-assign]
     data = run_with_mode(repo, outside)
@@ -479,7 +480,7 @@ def test_レビューの_AI_は読むだけの_Tool_で作業場所へ閉じ込�
 
     def fake_call(args: list[str], prompt: str, seconds: float, cwd: Path, options: object) -> object:
         seen.append(args)
-        return type("Reply", (), {"ok": True, "answer": {"findings": []}, "cost": 0.1, "raw": "", "error": None})()
+        return claude.ClaudeReply(True, {"findings": []}, "", 0.1)
 
     monkeypatch.setattr(claude, "call_claude", fake_call)
     Outside(tmp_path, "o/r", "Read,Edit,Write,Bash").review("p", tmp_path, {"seconds": 1}, "workflow/run/review.schema.json")
@@ -516,7 +517,7 @@ def test_上限まで指摘が残れば初期開発の外では止まり_再実�
 
 
 def _strict(outside: Fake) -> None:
-    outside.pick_mode = lambda *args: Mode("strict", ["a.txt"], "公開したコントラクトを変える", 0.25)  # type: ignore[method-assign]
+    outside.pick_mode = lambda *args: Mode("strict", ["a.txt"], "公開したコントラクトを変える", Spend(0.25))  # type: ignore[method-assign]
 
 
 def test_初期開発のフェーズでは上限まで残った指摘を_PR_に残して進む(repo: Path) -> None:

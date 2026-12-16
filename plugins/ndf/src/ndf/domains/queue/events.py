@@ -11,6 +11,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
 from ndf.domains.queue.shape import APPROVALS, KNOWN, REPEATED, VERIFYING, slots_used
+from ndf.domains.run.spend import Spend
 
 EVENTS, VERSION, IDLE = "events", "version", "idle"
 KEPT = 500
@@ -34,9 +35,12 @@ def last_number(state: Mapping[str, Any]) -> int:
     return int(events[-1]["seq"]) if events else 0
 
 
-def add_event(state: dict[str, Any], kind: str, repo: Optional[str], name: str, reason: Optional[str] = None, usd: float = 0.0) -> None:
-    """事象を 1 件足す。`name` は Issue の番号（`#<番号>`）・バージョンなど。"""
-    event = {"seq": last_number(state) + 1, "kind": kind, "repo": repo, "name": name, "reason": reason, "usd": usd}
+def add_event(
+    state: dict[str, Any], kind: str, repo: Optional[str], name: str, reason: Optional[str] = None, used: Optional[Mapping[str, Any]] = None
+) -> None:
+    """事象を 1 件足す。`name` は Issue の番号（`#<番号>`）・バージョンなど。`used` は判断の使用量（`Spend.fields` の項目）。"""
+    spent = Spend().fields() if used is None else {k: used[k] for k in Spend().fields()}
+    event = {"seq": last_number(state) + 1, "kind": kind, "repo": repo, "name": name, "reason": reason, **spent}
     state[EVENTS] = [*events_of(state), event][-KEPT:]
 
 
@@ -61,8 +65,8 @@ def note_notice(state: dict[str, Any], main: str, kind: str, name: str, text: st
 
 
 def note_judged(state: dict[str, Any], main: str, judged: Mapping[str, Any]) -> None:
-    """判断 1 回の費用と、起票した NDF の不具合（起票できた止まりは計画の `blocked` に入る）を足す。"""
-    add_event(state, JUDGED, main, "judge", judged.get("error"), judged["usd"])
+    """判断 1 回の使用量と、起票した NDF の不具合（起票できた止まりは計画の `blocked` に入る）を足す。"""
+    add_event(state, JUDGED, main, "judge", judged.get("error"), judged)
     for bug in judged["answer"]["ndf_bugs"] if "answer" in judged else []:
         if bug["issue"] in state["repos"][main]["blocked"]:
             add_event(state, NDF_BUG, main, f"#{bug['issue']}", bug["title"])

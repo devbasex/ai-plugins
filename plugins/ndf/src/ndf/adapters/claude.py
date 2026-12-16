@@ -30,7 +30,7 @@ from typing import Any, Callable, Mapping, NamedTuple, Optional, Protocol, Seque
 from ndf import identity, process_group
 from ndf.adapters import claude_gate, claude_precheck, cli_floor, launch_slot, transcript
 from ndf.adapters.agents import ai_child_env, claude_body, claude_denials, credit_low, spend_limit, usage_limit
-from ndf.adapters.run_log import child_process_env, record_cost
+from ndf.adapters.run_log import child_process_env
 from ndf.contracts import facts, limits
 from ndf.values import CLAUDE_COST_KEY
 
@@ -944,5 +944,4 @@ def _read_answer(proc: subprocess.Popen, prompt: str, timeout: float, beat: Opti
     if proc.returncode != 0 and not stdout.strip():
         limit = Failure.CREDIT_LOW if credit_low(stderr) else Failure.USAGE_LIMIT if _limit_text(stderr) else None
         return ClaudeReply.failed(stderr, f"claude が終了コード {proc.returncode} で終えた: {stderr[:200]}", failure=limit)
-    record_cost(stdout)
     return parse_reply(stdout)

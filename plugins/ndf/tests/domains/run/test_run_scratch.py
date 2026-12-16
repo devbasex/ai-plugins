@@ -200,7 +200,7 @@ def test_AI_にも一時領域を渡す(tmp_path: Path, monkeypatch: pytest.Monk
 
     def fake_call(args, prompt, seconds, cwd, options):
         seen.append({k: options.env[k] for k in scratch.NAMES})
-        return type("Reply", (), {"ok": True, "answer": {"findings": []}, "cost": 0.1, "raw": "", "error": None, "account": None})()
+        return claude.ClaudeReply(True, {"findings": []}, "", 0.1)
 
     monkeypatch.setattr(claude, "call_claude", fake_call)
     with children.owned_by_issue(tmp_path / "run", 7):

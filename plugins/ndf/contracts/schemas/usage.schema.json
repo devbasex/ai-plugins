@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "usage.schema.json",
+  "title": "AI の使用量の項目",
+  "description": "ndf run・ndf supervisor・ndf review run・ndf refactor run の結果が同じ形で出す、AI の使用量の項目（#6351）。人が読む報告はトークンの量で出し、ドルは従量の接続（API キー・Bedrock）で払った額だけを出す。usd は API の単価で換算した額で、機械が読むために残す",
+  "$defs": {
+    "tokens": {
+      "type": "object",
+      "description": "トークンの量（前の起動の分を含む累計）。入力 input_tokens・出力 output_tokens・キャッシュの書き込み cache_creation_input_tokens・キャッシュの読み取り cache_read_input_tokens と、量を読めなかった呼び出しの数 unread（0 でなければ、量は読めた範囲）",
+      "additionalProperties": false,
+      "required": ["input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "unread"],
+      "properties": {
+        "input_tokens": {"type": "integer", "minimum": 0},
+        "output_tokens": {"type": "integer", "minimum": 0},
+        "cache_creation_input_tokens": {"type": "integer", "minimum": 0},
+        "cache_read_input_tokens": {"type": "integer", "minimum": 0},
+        "unread": {"type": "integer", "minimum": 0}
+      }
+    },
+    "usd_metered": {"type": "number", "description": "usd のうち、従量の接続（API キー・Bedrock）で実際に払った額（USD）。サブスクリプションのアカウントだけなら 0"},
+    "used": {"type": "string", "description": "人が読む使用量の 1 行（例: 1.8M トークン（ほかにキャッシュの読み取り 42M））。従量の費用があればドルを、量を読めなかった呼び出しがあれば読めた範囲であることを添える"}
+  }
+}

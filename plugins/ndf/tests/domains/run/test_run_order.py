@@ -21,6 +21,7 @@ from ndf.contracts import result
 from ndf.domains.queue import own_locks, run_progress
 from ndf.domains.run import claims, flow, lock, order, record, report
 from ndf.domains.run.outside import Answer, Behind, Failed
+from ndf.domains.run.spend import Spend
 
 from .conftest import git
 from .test_run import Fake, drive
@@ -178,7 +179,7 @@ class Merging(Fake):
         lines[self.line] = f"#{self.number}"
         answer_file.write_text("\n".join(lines) + "\n")
         self.calls.append("ask")
-        return Answer("要約", "題", 0.5)
+        return Answer("要約", "題", Spend(0.5))
 
     def merge(self, pr: int, head: str, checks: object, seconds: float, interval: float, method: Optional[str] = None) -> None:
         self.calls.append("merge")

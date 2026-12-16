@@ -72,6 +72,7 @@ from ndf.domains.run import (
     upgrade,
 )  # fmt: skip
 from ndf.domains.run.outside import Failed, Outside
+from ndf.domains.run.spend import Spend
 from ndf.domains.run.start_conditions import LABEL as WAITING_LABEL
 
 PROMPT = "workflow/queue/judge.md"
@@ -440,11 +441,11 @@ class World:
         """`ndf run --report` と同じ、週ごとの MVV の数値と前の週との差（`report.per_week`。改善の候補を掘る材料。#6304）。"""
         return report.per_week(report.rows(self._run_folder(main), flow.load(outcome.WORKFLOW)["lead_until"]))
 
-    def judge(self, main: str, materials: Mapping[str, Any]) -> tuple[dict[str, Any], float]:
+    def judge(self, main: str, materials: Mapping[str, Any]) -> tuple[dict[str, Any], Spend]:
         prompt = contracts.load_text(PROMPT).format(materials=json.dumps(materials, ensure_ascii=False, indent=1))
         outside = Outside(Path(main), self._git(main).remote_repo(), "", self.account)
-        answer, usd, _account = outside.decide(prompt, Path(main), {"seconds": limits.seconds(LIMIT)}, SCHEMA)
-        return answer, usd
+        answer, spent, _account = outside.decide(prompt, Path(main), {"seconds": limits.seconds(LIMIT)}, SCHEMA)
+        return answer, spent
 
     def close(self, main: str, number: int, why: str, evidence: str) -> None:
         issues.append_to_body(self._hub(main), number, f"## ndf supervisor が閉じた理由（{why}）\n\n{evidence}")

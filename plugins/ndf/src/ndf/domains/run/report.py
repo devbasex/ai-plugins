@@ -29,7 +29,7 @@ from types import MappingProxyType
 from typing import Any, Optional
 
 from ndf import process_start
-from ndf.domains.run import detach, flow, leftover, order, queued, record, step_progress, stops
+from ndf.domains.run import detach, flow, leftover, order, queued, record, spend, step_progress, stops
 
 
 # `ndf run` が Issue ごとに作るブランチ（作業ブランチと、検証ブランチへの PR の短命ブランチ `run/<番号>-for-<検証ブランチ>`）
@@ -103,8 +103,7 @@ def row(data: Mapping[str, Any], until: str) -> dict[str, Any]:
         "breakdown": breakdown(data["times"]),
         "version": last_version(data["times"]),
         "week": week_of(ended) if ended else None,
-        "usd": data["usd"],
-        "usd_estimated": data["usd_estimated"],
+        **{k: data[k] for k in flow.SPENT},
         "repairs": data["repairs"],
         "resume_seconds": [_seconds(r["stopped_at"], r["resumed_at"]) for r in data["resumes"]],
         "causes": causes(data["summary"]) if "summary" in data else [],  # AI が書く前に止まった記録には本文が無い
@@ -201,6 +200,14 @@ def per_week(items: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
 
 # 進み具合の形のバージョン。項目を消すか意味を変えるときに上げ、足すだけなら上げない（nd-factory が読む公開の形）
 STATUS_VERSION = 1
+# 使用量の無い進み具合の行の、使用量の項目の値（#6351）
+NOTHING_USED: dict[str, Any] = {k: flow.first_record(0)[k] for k in flow.SPENT}
+# 表の使用量の列（キャッシュの読み取りと、従量の接続で払った額を分ける。1 つのセルに収めると表の幅で注記が切れる）
+USED_COLUMNS: tuple[Any, ...] = (
+    ("トークン", spend.tokens_cell),
+    ("キャッシュの読み取り", spend.cache_cell),
+    ("従量の費用", spend.paid_cell),
+)
 # 記録は進行中のままで、進めていたプロセスが無い（落ちた・Ctrl+C）
 LOST = "lost"
 # NDF の新しいバージョンのために止まった `ndf run` の、進み具合に添える値（動いていた・新しいバージョンと `bin/ndf`）のキー（#5966）
@@ -247,7 +254,7 @@ def status_row(data: Mapping[str, Any]) -> dict[str, Any]:
         "step": data.get("step"),
         "reason": data.get("reason"),
         "pr": data.get("pr"),
-        "usd": data["usd"],
+        **{k: data[k] for k in flow.SPENT},
         "started_at": data["times"][0]["start"] if data["times"] else None,
         "updated_at": data.get("updated_at"),
     }
@@ -301,8 +308,12 @@ def with_stop(row: Mapping[str, Any], note: Mapping[str, Any]) -> dict[str, Any]
 
 def _queued_row(row: Optional[Mapping[str, Any]], number: int, place: int, note: Mapping[str, Any]) -> dict[str, Any]:
     """まだ始めていない Issue の進み具合の 1 行。`place` は待っている中の並び順（次に始まるものが 1）。前の回の記録の行 `row` が
-    あれば、モード・PR・費用・始まりだけを引き継ぎ、前の回の状態に付く項目（承認の材料など）は持ち込まない。"""
-    kept = {k: row[k] for k in ("mode", "pr", "usd", "started_at")} if row else {"mode": None, "pr": None, "usd": 0, "started_at": None}
+    あれば、モード・PR・使用量・始まりだけを引き継ぎ、前の回の状態に付く項目（承認の材料など）は持ち込まない。"""
+    kept = (
+        {k: row[k] for k in ("mode", "pr", *flow.SPENT, "started_at")}
+        if row
+        else {"mode": None, "pr": None, **NOTHING_USED, "started_at": None}
+    )
     # 状態の語は ndf supervisor --status の待機と同じ queued
     return {
         "kind": "issue", "name": f"#{number}", "result": "queued", "step": None,
@@ -315,7 +326,7 @@ def _stop_only_row(number: int, note: Mapping[str, Any]) -> dict[str, Any]:
     """Issue の記録が無く、止まりの記録だけがある Issue の進み具合の 1 行。"""
     return {
         "kind": "issue", "name": f"#{number}", "result": flow.STOPPED, "mode": None, "step": None, "reason": note.get("detail"),
-        "pr": None, "usd": 0, "started_at": None, "updated_at": note.get("at"), "stop": dict(note),
+        "pr": None, **NOTHING_USED, "started_at": None, "updated_at": note.get("at"), "stop": dict(note),
     }  # fmt: skip
 
 
@@ -325,7 +336,7 @@ STATUS_COLUMNS = (
     ("工程", "step"),
     ("理由", "reason"),
     ("PR", "pr"),
-    ("費用（USD）", "usd"),
+    *USED_COLUMNS,
     ("最後に変わった時刻", "updated_at"),
 )
 
@@ -359,13 +370,19 @@ def minutes(seconds: Optional[float]) -> str:
 
 
 def release_note(items: Sequence[Mapping[str, Any]], pulls: Sequence[int]) -> str:
-    """リリースの PR の本文に載せる、そのリリースに入った Issue（PR の番号で選ぶ）の時間と費用の中央値。入った Issue が無ければ空。"""
-    got = medians([i for i in items if i["pr"] in set(pulls)])
+    """リリースの PR の本文に載せる、そのリリースに入った Issue（PR の番号で選ぶ）の時間とトークンの量の中央値。入った Issue が無ければ空。
+
+    ドルは API の単価の換算でサブスクリプションの実態と合わないので、従量の接続で払った額があるときだけ合計を添える（#6351）。"""
+    chosen = [i for i in items if i["pr"] in set(pulls)]
+    got = medians(chosen)
     if not got["merged"]:
         return ""
+    done = [i for i in chosen if i["lead_seconds"] is not None]
+    used = spend.short_count(round(statistics.median(spend.main_tokens(i) for i in done)))
+    paid = spend.total(done)[spend.PAID]
     return (
         f"## ndf run の実測\n\n{got['merged']} 件の Issue: 着手からマージまでの中央値 {minutes(got['lead_seconds_median'])}、"
-        f"費用の中央値 ${got['usd_median']}"
+        f"トークンの量の中央値 {used}（キャッシュの読み取りを除く）" + (f"、従量の費用の合計 ${paid:.2f}" if paid else "")
     )
 
 
@@ -374,7 +391,7 @@ COLUMNS = (
     ("結果", "result"),
     ("PR", "pr"),
     ("着手からマージ", lambda r: minutes(r["lead_seconds"])),
-    ("費用（USD）", "usd"),
+    *USED_COLUMNS,
     ("直した回数", "repairs"),
     ("止まりから再開", lambda r: " ".join(minutes(s) for s in r["resume_seconds"]) or "-"),
     ("原因の PR", lambda r: " ".join(f"#{n}" for n in r["causes"]) or "-"),

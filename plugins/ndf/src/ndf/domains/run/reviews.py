@@ -32,7 +32,7 @@ def _review_untouched(job: Job, step: Mapping[str, Any], prompt: str) -> tuple[R
     found = job.outside.review(prompt, job.tree, step, definition_file(step["schema"]))
     git.run("add", "-A")
     if git.run("write-tree").strip() != tree:
-        job.charge(found.usd, found.account)
+        job.charge(found.spent, found.account)
         git.run("read-tree", "-u", "--reset", tree)
         raise Failed("レビューの AI が作業場所を変えたので、変更を捨てて止まった")
     return found, tree
@@ -58,7 +58,7 @@ def review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     found, tree = _review_untouched(job, step, prompt)
     must = [f for f in found.findings if f["severity"] in step["must"]]
     kept = [*past, *({**f, "round": rounds} for f in found.findings)]
-    job.charge(found.usd, found.account, reviews=rounds, review_findings=kept, review_tree=tree)
+    job.charge(found.spent, found.account, reviews=rounds, review_findings=kept, review_tree=tree)
     text = "\n".join(review_line(f) for f in must)
     if must and here < step["rounds"]:
         job.save(review_fixes=job.data["review_fixes"] + 1, review_fixed=[*_fixed_rounds(job.data), rounds])

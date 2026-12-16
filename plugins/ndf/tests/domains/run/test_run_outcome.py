@@ -11,16 +11,24 @@ import pytest
 from ndf.contracts import causes, exit_codes
 from ndf.domains.run import advance, detach, flow, release
 from ndf.domains.run import cli as run_cli
+from ndf.domains.run.spend import Spend
+
+# サブスクリプションのアカウントだけで流した Issue の使用量（トークンを読めた呼び出しが無い）
+NOTHING = {"usd_estimated": 0.0, "usd_metered": 0.0, "tokens": Spend().tokens_record()}
+NOTHING_TEXT = Spend().line()
+# 結果の metrics の使用量の合計（換算の額の後に足す項目）
+NO_TOTAL = {"usd_metered": 0.0, "tokens": Spend().tokens_record(), "used": NOTHING_TEXT}
 
 
 def _job(number: int, status: str, **data: Any) -> Any:
-    job = SimpleNamespace(number=number, data={"status": status, "usd": 0.5, **data})
+    job = SimpleNamespace(number=number, data={"status": status, "usd": 0.5, **NOTHING, **data})
     job.save = job.data.update
     return job
 
 
 def _row(number: int, result: str, **extra: Any) -> dict[str, Any]:
-    return {"kind": "issue", "name": f"#{number}", "result": result, "pr": None, "usd": 0.5, "docs": None, "mode": None, **extra}
+    used = {**NOTHING, "used": NOTHING_TEXT}
+    return {"kind": "issue", "name": f"#{number}", "result": result, "pr": None, "usd": 0.5, **used, "docs": None, "mode": None, **extra}
 
 
 @pytest.fixture
@@ -57,7 +65,7 @@ def test_止まった_Issue_があれば_種類ごとの行と足りないもの
         _row(3, flow.STOPPED, **stopped, worktree=None, disk={"free": 1}),
         _row(4, flow.WAITING, step="approve_merge", reason="待つ", worktree=None, approval={"what": "本番"}),
     ]
-    assert out["metrics"] == {"done": 1, "stopped": 2, flow.CLOSED: 1, "usd": 2.0}
+    assert out["metrics"] == {"done": 1, "stopped": 2, flow.CLOSED: 1, "usd": 2.0, **NO_TOTAL}
     assert out["gaps"] == [
         {"kind": "check", "name": "#3", "reason": "検査が落ちた"},
         {"kind": "approve_merge", "name": "#4", "reason": "待つ"},
@@ -73,7 +81,9 @@ def test_終われば残った条件と閉じていた件数を要約に書き_�
     code, out = run(jobs, "--release", "minor")
     assert code == 0
     assert out["items"][1] == _row(2, flow.PARTIAL, unmet=["実機で確かめる"])
-    assert out["metrics"] == {"done": 2, "stopped": 0, flow.CLOSED: 1, "usd": 1.5, "partial": 1, "release": {"version": "1.2.4"}}
+    assert out["metrics"] == {
+        "done": 2, "stopped": 0, flow.CLOSED: 1, "usd": 1.5, **NO_TOTAL, "partial": 1, "release": {"version": "1.2.4"}
+    }  # fmt: skip
     assert out["summary"] == (
         "2 件の Issue をマージした（うち 1 件は満たしていない受け入れ条件が残り、Issue を開いたまま残した。残りは items の unmet）"
         "（ほかに 1 件は Issue が閉じているので流していない）"
@@ -117,5 +127,5 @@ def test_新しいバージョンのために止まった_Issue_があれば_起
     moved = {"from": "1.0.0", "to": "1.0.1", "entrypoint": "/new/bin/ndf"}
     code, out = run([_job(1, flow.STOPPED, step="check", reason="新しいバージョン", relaunch=moved)], "--release", "patch")
     assert code == causes.exit_code("relaunch")
-    assert out["metrics"] == {"done": 0, "stopped": 1, flow.CLOSED: 0, "usd": 0.5, "relaunch": moved}
+    assert out["metrics"] == {"done": 0, "stopped": 1, flow.CLOSED: 0, "usd": 0.5, **NO_TOTAL, "relaunch": moved}
     assert "gaps" not in out and out["cause"]["detail"].startswith("NDF の新しいバージョン 1.0.1 がある（動いているのは 1.0.0）")

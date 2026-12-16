@@ -36,7 +36,7 @@ def test_AI_は新しい組で起動し_組は呼び出しの間だけ記録さ�
         options.started(4242)
         seen.append((options.new_group, [json.loads(p.read_text())["pid"] for p in _records(folder, 7)]))
         answer = {"findings": []}
-        return type("Reply", (), {"ok": True, "answer": answer, "cost": 0.1, "raw": "", "error": None, "account": None})()
+        return claude.ClaudeReply(True, answer, "", 0.1)
 
     monkeypatch.setattr(claude, "call_claude", fake_call)
     with children.owned_by_issue(folder, 7):
