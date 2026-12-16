@@ -23,6 +23,7 @@ from ndf.domains.run import destination
 from ndf.domains.run.ai import Failed, Launch, call_ai
 from ndf.domains.run.flow import definition_file
 from ndf.domains.run.outside import Outside
+from ndf.domains.run.spend import Spend
 from ndf.domains.run.steps import check_commands
 from ndf.domains.worktree import deps
 
@@ -110,25 +111,25 @@ def checks(tree: Path) -> Optional[str]:
     return "\n\n".join(logs) if logs else None
 
 
-def fix(tree: Path, why: str, items: str) -> tuple[dict[str, Any], float]:
-    """Claude Code に作業場所を直させ、回答と費用を返す。`why` は直す理由、`items` は直すものの一覧の文。"""
+def fix(tree: Path, why: str, items: str) -> tuple[dict[str, Any], Spend]:
+    """Claude Code に作業場所を直させ、回答と使用量を返す。`why` は直す理由、`items` は直すものの一覧の文。"""
     commands = "・".join(check_commands(destination.config_in(tree))) or "設定に無い"
     prompt = contracts.load_text(FIX_PROMPT).format(worktree=tree, why=why, checks=commands, items=items)
-    answer, usd, _ = call_ai(prompt, tree, limits.seconds(FIX_LIMIT), FIX_SCHEMA, Launch(None, WRITE_TOOLS))
-    return answer, usd
+    answer, spent, _ = call_ai(prompt, tree, limits.seconds(FIX_LIMIT), FIX_SCHEMA, Launch(None, WRITE_TOOLS))
+    return answer, spent
 
 
-def checked(tree: Path) -> float:
-    """手元の検査を通す。落ちれば決まった回数まで Claude Code に直させ、直し切れなければ `Stop`（test_failed）。直しの費用を返す。"""
-    spent = 0.0
+def checked(tree: Path) -> Spend:
+    """手元の検査を通す。落ちれば決まった回数まで Claude Code に直させ、直し切れなければ `Stop`（test_failed）。直しの使用量を返す。"""
+    spent = Spend()
     for attempt in range(int(limits.value(FIX_ATTEMPTS, "count")) + 1):
         log = checks(tree)
         if log is None:
             return spent
         if attempt == int(limits.value(FIX_ATTEMPTS, "count")):
             raise Stop("test_failed", f"手元の検査が直らない:\n{log[-LOG_TAIL // 4 :]}")
-        _, usd = fix(tree, "手元の検査が落ちた。push の前に通す", f"## 検査の出力\n\n```\n{log[-LOG_TAIL:]}\n```")
-        spent += usd
+        _, used = fix(tree, "手元の検査が落ちた。push の前に通す", f"## 検査の出力\n\n```\n{log[-LOG_TAIL:]}\n```")
+        spent += used
     return spent
 
 

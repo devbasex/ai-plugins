@@ -11,6 +11,7 @@ from ndf import identity
 from ndf.domains.release import ndf_settings
 from ndf.domains.run import codemetrics as cm
 from ndf.domains.run import debt, flow, refactoring, steps
+from ndf.domains.run.spend import Spend
 
 from .conftest import git
 from .test_run import Fake, TestsFirst
@@ -71,7 +72,7 @@ class Refactorer(TestsFirst):
         elif "項目ごとにコミットする" in prompt:
             (worktree / "src/a.ts").write_text("function a() {}\n")
             git(worktree, "commit", "-qam", "Refactor: inline — src/a.ts#a\n\nItem-Id: I-001")
-        return steps.Answer("要約", "題", 0.5, ())
+        return steps.Answer("要約", "題", Spend(0.5), ())
 
 
 def _drive(repo: Path, outside: Fake, mode: str) -> dict:

@@ -15,6 +15,7 @@ ndf supervisor --detach                  # 開いている Issue から選んで
 
 - リクエストが Issue になっていなければ、要点だけの短い Issue を起票してから打つ
 - 長く動くので `ndf run` は Bash の `run_in_background` で打ち、完了の通知を待つ。結果には、Issue ごとのマージした PR か、止まった工程と理由が載る。止まったら理由を利用者に伝え、直せるものは直して同じコマンドを打つと続きから進む
+- **使用量はトークンの量で報告する。** 結果の `used`（例: `1.8M トークン（ほかにキャッシュの読み取り 42M）`）か `tokens` を写し、`usd` は API の単価で換算した額なので、サブスクリプション（Max などの月額のコントラクト）のアカウントではドルで報告しない。ドルは、従量の接続（API キー・Bedrock）で払った `usd_metered` があるときだけ添える
 - **承認で止まったら（結果の `waiting`）、`approval` の材料と PR の URL を見せて `AskUserQuestion` で聞く（人のいない実行では聞かず、[asking.md](references/asking.md) の「人のいない実行」のとおりに終える）。** 利用者が回答した後にだけ `ndf run <番号> --approve`（却下は `--reject <理由>`）を打つ。`on_github` があれば、GitHub での人のマージかレビューの承認を待ち、済んだら同じコマンドを打つ。`ndf supervisor` の承認は `ndf supervisor --ask "#<番号> を承認する"` で渡す
 - バージョンを出すのは `ndf run --release <patch|minor|major>` で、Issue の番号と一緒に渡せばマージの後に出す。版上げの PR の承認は `ndf run --release <幅> --approve` で渡す
 - `ndf supervisor` を打った会話が計画の窓口になる。中継の下（環境変数 `NDF_RELAY_REWAKE` が `1`）の窓口の会話では、会話が止まるたびに Stop の hook が `ndf supervisor --wait` を張り、事象か約 30 分で `【ndf-queue】` で始まる起床の文に結果を載せて会話を起床させる。**`--wait` を自分では張らず、起床のたびに要約を利用者へ短く報告する**

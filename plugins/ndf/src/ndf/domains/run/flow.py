@@ -7,7 +7,7 @@
 流れは耐久ワークフロー、工程（直す工程も）は耐久ステップで、記録は DBOS に残す（`record`。#5858）。
 次に行う工程は記録の `step` に残すので、もう一度実行すると、落ちた実行は済んだ工程を飛ばし、止まった実行は止まった工程から進む。
 AI を起動したアカウントは工程と一緒に記録の `accounts` へ足す（#5857）。
-失敗・止めた工程でも、そこまでに AI に掛かった費用（`Failed.usd`）を記録の `usd` へ足し、見込みで数えた分は `usd_estimated` にも足す（#6070）。
+失敗・止めた工程でも、そこまでに AI に掛かった使用量（`Failed.spent`）を記録へ足す（#6070）。使用量の項目は `charge` が書く。
 工程を行うたびに、始まりと終わりの時刻（UTC の ISO 8601）・通ったかを記録の `times` へ足し、直した回数を `repairs` へ数える（`ndf run --report` が集計する）。
 一時的な失敗（参照の更新のぶつかり・GitHub の一時的な誤り・merge queue からの外れ）は、上限の設定 `run.transient` の回数まで、同じ工程をその場でリトライする（`_step_retrying`。#6068）。
 止まった時刻は記録の `stopped_at` に、止まりから再開までは `resumes` に残す（`--report` が中央値を出す。承認待ちは数えない。#6068）。
@@ -48,8 +48,9 @@ from ndf.adapters.git_parse import is_passing
 from ndf.adapters.github_limits import GitHubError
 from ndf.contracts import limits
 from ndf.core import durable_calls
-from ndf.domains.run import children, halt, leftover, lock, on_github, pulse, record, skill_files, step_settings, stops, upgrade
+from ndf.domains.run import children, halt, leftover, lock, on_github, pulse, record, skill_files, spend, step_settings, stops, upgrade
 from ndf.domains.run.outside import Conflict, Failed, Outside
+from ndf.domains.run.spend import Spend
 
 # 止まった結果の文で承認の打ち方を示すときに添える。会話の AI がうっかり承認を書かないため（#5851）
 ANSWER_HINT = "利用者が回答した後にだけ --approve（却下なら --reject <理由>）を添える"
@@ -68,6 +69,8 @@ PATCH = "run-relaunch"
 BUILD = "ai"
 # 続きから進む前に作業場所が消えていたことを、流れの入力に載せる記録の項目（#6256）
 LOST_TREE = "lost_tree"
+# 記録の使用量の項目（`charge` が足し、もう一度流すときも引き継いで累計にする。#6351）
+SPENT = spend.RECORDED
 # 記録の値の型（読めない形の記録を見分ける）
 _TYPES: dict[str, type | tuple[type, ...]] = {"usd": (int, float), "times": list, "repairs": int, "conflicts": int, "approvals": list}
 
@@ -185,12 +188,17 @@ class Job:
         """今の工程を、することが無いので省いたと記録する（`ndf run --status <番号>` が済みと見分ける）。"""
         self.data["times"][-1]["skipped"] = True
 
-    def charge(self, usd: float, account: Optional[str] = None, **values: Any) -> None:
-        """AI の費用 `usd` を記録の `usd` へ足し、ほかの値と一緒に残す。
+    def charge(self, spent: Spend, account: Optional[str] = None, **values: Any) -> None:
+        """AI の使用量 `spent` を記録へ足し、ほかの値と一緒に残す。続けて流しても累計になる（#6351）。
 
+        記録の項目は `spend.charged` が決める（換算の額・見込みで数えた額・従量の接続で払った額・トークンの量）。
         `account` は AI を起動したアカウントで、あれば工程と一緒に記録の `accounts` へ足す（費用の集計と照らす。#5857）。"""
         used = [*self.data["accounts"], {"step": self.data.get("step"), "account": account}] if account else None
-        self.save(usd=round(self.data["usd"] + usd, 4), **values, **({"accounts": used} if used else {}))
+        self.save(
+            **spend.charged(self.data, spent),
+            **values,
+            **({"accounts": used} if used else {}),
+        )
 
     def prompt(self, step: Mapping[str, Any], **values: Any) -> str:
         """工程の指示（`step` の `prompt`）へ、Issue の番号・題・本文と `values` を差し込む。続きから流す Issue の本文には、マージ済みの PR と残りを足す。
@@ -275,8 +283,7 @@ def first_record(number: int) -> dict[str, Any]:
     """まだ実行の無い Issue の記録。"""
     return {
         "issue": number,
-        "usd": 0.0,
-        "usd_estimated": 0.0,
+        **spend.charged(None, Spend()),
         "times": [],
         "repairs": 0,
         "conflicts": 0,
@@ -315,8 +322,9 @@ def skip_verifying(job: Job, left: Mapping[str, Any]) -> None:
 
 
 def reset_record(job: Job) -> None:
-    """終わった Issue の記録を、費用だけを引き継いで始めからに戻す（開いている Issue をもう一度流す。#6059・#6099）。"""
-    job.data = {**first_record(job.number), "usd": job.data["usd"], "accounts": job.data["accounts"]}
+    """終わった Issue の記録を、使用量だけを引き継いで始めからに戻す（開いている Issue をもう一度流す。#6059・#6099・#6351）。"""
+    kept = {k: job.data[k] for k in (*SPENT, "accounts")}
+    job.data = {**first_record(job.number), **kept}
 
 
 def _finish_unrun(job: Job, **values: Any) -> None:
@@ -349,9 +357,8 @@ def _step(job: Job, name: str, call: Callable[[], Any]) -> Any:
         except Failed as failed:
             if (kept := failed.kept_output()) is not None:
                 outputs[name] = kept
-            if failed.usd:  # 失敗・止めた工程でも、そこまでに AI に掛かった費用を残す（#6070）
-                guessed = {"usd_estimated": round(job.data["usd_estimated"] + failed.estimated, 4)} if failed.estimated else {}
-                job.charge(failed.usd, failed.account, **guessed)
+            if failed.spent != Spend():  # 失敗・止めた工程でも、そこまでに AI に掛かった使用量を残す（#6070）
+                job.charge(failed.spent, failed.account)
             raise
         except Exception as exc:  # どの失敗でも、記録に残せる形にして流れへ返す
             raise Failed(f"{type(exc).__name__}: {exc}", note=stops.fault_note(exc), transient=_is_transient(exc)) from exc

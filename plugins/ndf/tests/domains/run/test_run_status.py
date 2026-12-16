@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
+from typing import Optional
 
 import pytest
-from ndf.domains.run import flow, steps
+from ndf.domains.run import flow, report, steps
 from ndf.domains.run.outside import Failed
 
 from .test_run import Fake, drive
@@ -66,3 +67,37 @@ def test_status_は記録が無ければ空の一覧で_0_を返す(
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert (out["status"], out["items"], out["metrics"]["issues"]) == ("ok", [], 0)
     assert not (repo / ".ndf/run").exists()  # 読むだけで、保存先のフォルダを作らない
+
+
+def test_status_は_Issue_ごとにトークンの内訳を出し_続けて流すと累計になる(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """サブスクリプションのアカウントだけで流した Issue は、トークンの量で読め、端末の文にドルが出ない（#6351）。"""
+    from ndf.contracts import text_view
+    from ndf.domains.records.usage_decide import Usage
+    from ndf.domains.run import cli as run_cli
+    from ndf.domains.run.outside import Answer
+    from ndf.domains.run.spend import Spend
+
+    class Counted(Fake):
+        stop_once = True
+
+        def ask(self, prompt: str, worktree: Path, step: object, env: Optional[dict] = None) -> Answer:
+            if self.stop_once:  # 1 回目の実行は、トークンを読めた呼び出しと読めなかった呼び出しの後に止まる
+                self.stop_once = False
+                raise Failed("AI の呼び出しに失敗した: 止めた", spent=Spend(0.2, tokens=Usage(10, 20, 30, 400)) + Spend(5.0, 5.0, unread=1))
+            super().ask(prompt, worktree, step, env)
+            return Answer("要約", "題", Spend(0.5, tokens=Usage(1, 2, 3, 4)))
+
+    outside = Counted(repo)
+    assert drive(repo, outside)["status"] == "stopped"
+    assert drive(repo, outside)["status"] == "done"  # 同じ Issue を続けて流す
+    monkeypatch.chdir(repo)
+    assert run_cli.main(["--status", "7"]) == 0
+    (item,) = json.loads(capsys.readouterr().out.strip().splitlines()[-1])["items"]
+    assert item["tokens"] == {
+        "input_tokens": 11, "output_tokens": 22, "cache_creation_input_tokens": 33, "cache_read_input_tokens": 404, "unread": 1,
+    }  # fmt: skip
+    assert (item["usd"], item["usd_metered"]) == (5.7, 0.0)  # 機械が読む換算の額は残る
+    text = text_view.render_text({"summary": "s", "items": [item], "metrics": {}}, report.STATUS_COLUMNS)
+    assert "66（読めない呼び出し 1 件を除く）" in text and "$" not in text  # 0 と見せず、読めた範囲と分かる

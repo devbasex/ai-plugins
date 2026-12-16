@@ -13,18 +13,31 @@ from typing import Any, Optional
 from ndf import cli
 from ndf.contracts import result
 from ndf.core import places
-from ndf.domains.run import detach, flow, on_github, report
+from ndf.domains.run import detach, flow, on_github, report, spend
 
 TOOL = cli.tool_of(f"{__package__}.cli")
 # 同時に進める数・AI に許す Tool・集計の最終工程を読む定義（どのモードの定義も同じ値を持つ）
 WORKFLOW = "prototype"
+# 端末の文の Issue の表の列（使用量はトークンの量で出し、API の単価で換算したドルは出さない。#6351）
+COLUMNS = (
+    ("Issue", "name"),
+    ("結果", "result"),
+    ("PR", "pr"),
+    *report.USED_COLUMNS,
+    ("文書", "docs"),
+    ("工程", "step"),
+    ("理由", "reason"),
+    ("作業場所", "worktree"),
+)
 
 
 def job_item(job: flow.Job) -> dict[str, Any]:
-    """進めた Issue 1 件の、結果の items の行。"""
+    """進めた Issue 1 件の、結果の items の行。使用量は機械が読む換算の額 `usd` と、トークンの量 `tokens`・従量の接続で払った額
+    `usd_metered`・人が読む 1 行 `used`（サブスクリプションのアカウントだけならドルを書かない。#6351）。"""
     data = job.data
     state = flow.issue_result(data)
-    row = {"kind": "issue", "name": f"#{job.number}", "result": state, "pr": data.get("pr"), "usd": data["usd"]}
+    row = {"kind": "issue", "name": f"#{job.number}", "result": state, "pr": data.get("pr")}
+    row |= {**{k: data[k] for k in flow.SPENT}, spend.USED: spend.used_line(data)}
     row["docs"], row["mode"] = data.get("docs"), data.get("mode")
     if state == flow.PARTIAL:
         return {**row, "unmet": data["unmet"]}
@@ -68,7 +81,7 @@ def _relaunch_stop(jobs: Sequence[flow.Job], fields: Mapping[str, Any], mark: Op
         f"{moved['entrypoint']} で同じ引数で実行すると、新しいバージョンで続きから進む"
     )
     fields = {**fields, "metrics": {**fields["metrics"], "relaunch": moved}}
-    return result.emit(detach.relaunch_result(TOOL, detail, moved["entrypoint"], mark, **fields))
+    return result.emit(detach.relaunch_result(TOOL, detail, moved["entrypoint"], mark, **fields), columns=COLUMNS)
 
 
 def _release_stop(exc: Exception, level: str, summary: str, fields: Mapping[str, Any]) -> int:
@@ -76,19 +89,18 @@ def _release_stop(exc: Exception, level: str, summary: str, fields: Mapping[str,
     ほかは失敗の理由。`fields` は結果に添える items・metrics・warnings、`summary` はマージした Issue の要約。"""
     if not hasattr(exc, "approval"):
         detail = f"{summary}が、リリースに失敗した: {exc}" if fields["items"] else f"リリースに失敗した: {exc}"
-        return result.emit(result.stopped(TOOL, "unknown", detail, **fields))
+        return result.emit(result.stopped(TOOL, "unknown", detail, **fields), columns=COLUMNS)
     fields["metrics"]["release"] = {"approval": exc.approval}
     how = f"済んだ後に --release {level}" if on_github.KEY in exc.approval else f"利用者が承認した後にだけ --release {level} --approve"
     detail = f"{exc}。{how}（Issue の番号は省く）を添えてもう一度実行すると続きから進む"
     gaps = [{"kind": "release", "name": exc.approval["pr"], "reason": str(exc)}]
-    return result.emit(result.stopped(TOOL, "incomplete", detail, gaps=gaps, **fields))
+    return result.emit(result.stopped(TOOL, "incomplete", detail, gaps=gaps, **fields), columns=COLUMNS)
 
 
 def _counts_of(items: Sequence[Mapping[str, Any]], stopped: int) -> dict[str, Any]:
-    """進めた Issue の行 `items` の件数と費用。`stopped` は止まった Issue の件数。"""
+    """進めた Issue の行 `items` の件数と使用量（`job_item` と同じ項目の和）。`stopped` は止まった Issue の件数。"""
     closed = sum(1 for i in items if i["result"] == flow.CLOSED)
-    usd = round(sum(i["usd"] for i in items), 4)
-    return {"done": len(items) - stopped - closed, "stopped": stopped, flow.CLOSED: closed, "usd": usd}
+    return {"done": len(items) - stopped - closed, "stopped": stopped, flow.CLOSED: closed, **spend.total(items)}
 
 
 def _already_released(jobs: Sequence[flow.Job]) -> bool:
@@ -110,7 +122,7 @@ def conclude(jobs: Sequence[flow.Job], notes: Sequence[str], main: Path, level: 
     if left:
         gaps = [{"kind": i["step"], "name": i["name"], "reason": i["reason"]} for i in left]
         detail = f"{len(items)} 件のうち {len(left)} 件が止まった。理由を直して（承認待ちなら、{flow.ANSWER_HINT}）同じコマンドをもう一度実行すると続きから進む"
-        return result.emit(result.stopped(TOOL, "incomplete", detail, gaps=gaps, **fields))
+        return result.emit(result.stopped(TOOL, "incomplete", detail, gaps=gaps, **fields), columns=COLUMNS)
     partial = metrics["partial"] = sum(1 for i in items if i["result"] == flow.PARTIAL)
     summary = _finished_summary(metrics["done"], partial, metrics[flow.CLOSED]) if items else "リリースした"
     if level is not None and not _already_released(jobs):
@@ -118,4 +130,4 @@ def conclude(jobs: Sequence[flow.Job], notes: Sequence[str], main: Path, level: 
             metrics["release"] = _release(level, main, jobs, approve and not jobs)
         except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、マージした Issue の結果を添えて止まる
             return _release_stop(exc, level, summary, fields)
-    return result.emit(result.result(TOOL, result.OK, summary, **fields))
+    return result.emit(result.result(TOOL, result.OK, summary, **fields), columns=COLUMNS)

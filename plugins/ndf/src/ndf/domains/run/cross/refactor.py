@@ -29,6 +29,7 @@ from ndf.domains.run import debt, destination, refactoring
 from ndf.domains.run.ai import Launch, call_ai
 from ndf.domains.run.codemetrics import Snapshot
 from ndf.domains.run.cross import seats, work
+from ndf.domains.run.spend import Spend
 from ndf.domains.run.steps import check_commands
 
 TOOL = cli.tool_of(__name__)
@@ -105,13 +106,13 @@ def run(main: Path, base: Optional[str], scope: Sequence[str], reviewers: Sequen
             worktree=tree, scope="・".join(scope) or "リポジトリ全体", metrics=_hotspots(before, settings), **paths
         )
         reads = seats.ask(chosen, seats.Question(prompt, "items", PROPOSE_SCHEMA), tree, logs, "propose")
-        usd = sum(r.usd for r in reads)
+        used = sum((r.spent for r in reads), Spend())
         warnings = [f"提案を返さなかった相手役 {g}" for g in seats.missing(reads)]
         if not seats.answered(reads):
             raise work.Stop("precondition", "どの相手役も提案を返さなかった: " + " / ".join(seats.missing(reads)))
         proposals = merged(reads)
         if not proposals:
-            return result.result(TOOL, result.OK, "直す提案が無かった", metrics={"proposals": 0, "usd": round(usd, 4)}, warnings=warnings)
+            return result.result(TOOL, result.OK, "直す提案が無かった", metrics={"proposals": 0, **used.fields()}, warnings=warnings)
         answer, spent, _ = call_ai(
             contracts.load_text(IMPLEMENT).format(
                 worktree=tree,
@@ -124,24 +125,24 @@ def run(main: Path, base: Optional[str], scope: Sequence[str], reviewers: Sequen
             IMPLEMENT_SCHEMA,
             Launch(None, work.WRITE_TOOLS),
         )
-        usd += spent + work.checked(tree)
+        used += spent + work.checked(tree)
         if not work.commit_all(tree, "Refactor: 検査を通す直し", start):
-            metrics = {"proposals": len(proposals), "usd": round(usd, 4)}
+            metrics = {"proposals": len(proposals), **used.fields()}
             return result.result(TOOL, result.OK, "適用した提案が無かった", answer["items"], metrics, warnings=warnings)
         touched = set(nul_paths(git.run("diff", "--name-only", "-z", start, "HEAD")))
         table = refactoring.table(before, debt.snapshot(git, "HEAD", settings), settings, touched)
         branch = f"refactor/{time.strftime('%Y%m%d-%H%M%S')}"
         work.push(tree, branch)
-    body = _body(answer, proposals, table, usd)
+    body = _body(answer, proposals, table, used)
     number = work.create_pr(main, branch, base, answer["title"], body)
-    metrics = {"proposals": len(proposals), "usd": round(usd, 4)}
+    metrics = {"proposals": len(proposals), **used.fields()}
     outputs = {"pr": number, "branch": branch}
     return result.result(
         TOOL, result.OK, f"リファクタリングの PR #{number} を出した", answer["items"], metrics, outputs=outputs, warnings=warnings
     )
 
 
-def _body(answer: dict[str, Any], proposals: Sequence[dict[str, Any]], table: str, usd: float) -> str:
+def _body(answer: dict[str, Any], proposals: Sequence[dict[str, Any]], table: str, used: Spend) -> str:
     by_id = {p["id"]: p for p in proposals}
     rows = [
         f"| {i['id']} | `{by_id[i['id']]['path']}#{by_id[i['id']]['symbol']}` | {by_id[i['id']]['smell']} | {i['status']} | {i['reason']} |"
@@ -162,6 +163,6 @@ def _body(answer: dict[str, Any], proposals: Sequence[dict[str, Any]], table: st
             "",
             table,
             "",
-            f"`ndf refactor run` が作った PR。読めた範囲の費用: ${usd:.2f}。CI を待ってマージするのは `ndf ci watch` と `ndf ci merge`。",
+            f"`ndf refactor run` が作った PR。読めた範囲の使用量: {used.line()}。CI を待ってマージするのは `ndf ci watch` と `ndf ci merge`。",
         ]
     )

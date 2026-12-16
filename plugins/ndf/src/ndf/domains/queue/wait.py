@@ -15,6 +15,7 @@ from typing import Any, NamedTuple, Optional
 from ndf import cli
 from ndf.contracts import limits, result
 from ndf.domains.queue import events, plan
+from ndf.domains.run import spend
 from ndf.domains.queue.shape import APPROVALS, RELEASE_ASK, REPEATED, VERIFYING, WAITING, initial, release_state
 
 LIMIT = "queue.wait"
@@ -102,7 +103,7 @@ def _summary(seen: Seen, metrics: Mapping[str, Any]) -> str:
     changed = "。".join(parts) if parts else "前の待ちから変化は無い"
     now = f"流している {metrics['running']} 件・キュー {metrics['queued']} 件・回答を待つ質問 {metrics['asking']} 件"
     gone = "計画を回しているプロセスが居ない（ndf supervisor --detach で回し直す）。" if seen.why == GONE else ""
-    return f"{gone}{changed}。今は{now}。この間の判断の費用 ${metrics['usd']:.2f}"
+    return f"{gone}{changed}。今は{now}。この間の判断の使用量 {metrics[spend.USED]}"
 
 
 def wait_result(tool: str, seen: Seen) -> dict[str, Any]:
@@ -115,7 +116,8 @@ def wait_result(tool: str, seen: Seen) -> dict[str, Any]:
         "running": sum(len(e["running"]) for e in entries),
         "queued": sum(len(e["queue"]) for e in entries),
         "asking": sum(len(e["asks"]) + len(e[APPROVALS]) + (e[RELEASE_ASK] is not None) + (release_state(e) == WAITING) for e in entries),
-        "usd": round(sum(e["usd"] for e in seen.found), 4),
+        # 前のバージョンが書いた事象には、従量の額とトークンの量が無いので 0 と数える（#6351）
+        **spend.total({**spend.charged(None, spend.Spend()), **e} for e in seen.found),
     }
     items = [_item(e) for e in seen.found if e["kind"] != events.JUDGED]
     items += [

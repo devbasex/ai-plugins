@@ -18,6 +18,7 @@ from ndf.adapters import agents
 from ndf.contracts import limits
 from ndf.core.converge import participants
 from ndf.domains.run.ai import Failed, Launch, call_ai
+from ndf.domains.run.spend import Spend
 
 
 class Question(NamedTuple):
@@ -34,7 +35,7 @@ class Read(NamedTuple):
     seat: str
     items: Optional[list[dict[str, Any]]]
     note: str = ""
-    usd: float = 0.0
+    spent: Spend = Spend()
 
 
 def choose(main: Path, requested: Sequence[str]) -> tuple[str, ...]:
@@ -64,10 +65,10 @@ def ask(seats: Sequence[str], question: Question, tree: Path, logs: Path, tag: s
 
 def _claude(seat: str, question: Question, tree: Path, logs: Path, seconds: float) -> Read:
     try:
-        answer, usd, _ = call_ai(question.prompt, tree, seconds, question.schema, Launch(None, participants.READ_TOOLS, (tree, logs)))
+        answer, spent, _ = call_ai(question.prompt, tree, seconds, question.schema, Launch(None, participants.READ_TOOLS, (tree, logs)))
     except Failed as exc:
-        return Read(seat, None, exc.reason, exc.usd)
-    return Read(seat, answer[question.key], usd=usd)
+        return Read(seat, None, exc.reason, exc.spent)
+    return Read(seat, answer[question.key], spent=spent)
 
 
 def _other(seat: str, question: Question, tree: Path, stem: Path, seconds: float) -> Read:

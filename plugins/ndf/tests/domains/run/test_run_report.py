@@ -7,9 +7,9 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.adapters import claude
-from ndf.domains.run import ai, report, upgrade
+from ndf.domains.run import flow, report, upgrade
 from ndf.domains.run.outside import Answer, Failed
+from ndf.domains.run.spend import Spend
 
 from .test_run import Fake, drive
 
@@ -39,7 +39,7 @@ def test_report_は止めた実行の費用と時間の内訳とバージョン�
 
     class Killed(Fake):
         def ask(self, prompt: str, worktree: Path, step: object, env: Optional[dict] = None) -> Answer:
-            raise Failed("AI の呼び出しに失敗した: 止めた", spent=(5.0, 5.0, None))  # 止めて結果を読めなかった AI
+            raise Failed("AI の呼び出しに失敗した: 止めた", spent=Spend(5.0, 5.0))  # 止めて結果を読めなかった AI
 
     stopped = drive(repo, Killed(repo), 8)
     assert (stopped["status"], stopped["usd"], stopped["usd_estimated"]) == ("stopped", 5.0, 5.0)  # 費用を 0 にしない
@@ -60,14 +60,6 @@ def test_report_は止めた実行の費用と時間の内訳とバージョン�
     assert (versions[None]["issues"], versions[upgrade.OWN_VERSION]["issues"]) == (1, 2)
     assert versions[upgrade.OWN_VERSION]["stopped_usd"] == 5.0
     assert sum(w["issues"] for w in out["metrics"]["by_week"]) == 3  # 週ごとの比べも同じ口から出る（#6304）
-
-
-def test_結果を読めずに終わった_AI_の呼び出しは見込みの費用で数える() -> None:
-    killed = claude.ClaudeReply.failed("", "claude が終了コード -15 で終えた")._replace(launched=True)
-    assert ai._failed_cost(killed, 0.0, "a") == (5.0, 5.0, "a")  # 方針の call.usd
-    read = claude.ClaudeReply.failed("{}", "誤り", 1.25)._replace(launched=True, session_cost_usd=1.25)
-    assert ai._failed_cost(read, 0.5, None) == (1.75, 0.0, None)
-    assert ai._failed_cost(claude.ClaudeReply.failed("", "起動しない"), 0.0, None) == (0.0, 0.0, None)
 
 
 def test_マージの工程はマージされるのを待ち始めた時刻を残し_内訳で_merge_queue_に分ける(repo: Path) -> None:
@@ -106,8 +98,7 @@ def _merged(issue: int, day: str, minutes: int, usd: float, summary: str = "") -
         {"step": "build", "start": f"2026-12-{day}T00:00:00+00:00", "end": f"2026-12-{day}T00:01:00+00:00", "ok": True},
         {"step": "merge", "start": f"2026-12-{day}T00:01:00+00:00", "end": end, "ok": True},
     ]
-    return {"issue": issue, "status": "done", "pr": issue * 10, "times": times, "usd": usd, "usd_estimated": 0.0,
-            "repairs": 0, "resumes": [], "summary": summary}  # fmt: skip
+    return {**flow.first_record(issue), "status": "done", "pr": issue * 10, "times": times, "usd": usd, "summary": summary}
 
 
 def test_週ごとにマージした週で分け_前の週と中央値と手戻り率を比べる() -> None:

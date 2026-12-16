@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from ndf.domains.run.ai import Failed
 from ndf.domains.run.cross import refactor, review, seats, work
+from ndf.domains.run.spend import Spend
 
 from .conftest import git
 
@@ -70,9 +71,9 @@ def _fake(monkeypatch: pytest.MonkeyPatch, reply: Reply) -> tuple[GitHub, list[s
     """GitHub と AI を差し替える。`reply(回答の形, 作業場所, 指示)` が回答を返す。呼ばれた回答の形を順に記録する。"""
     hub, calls = GitHub(), []
 
-    def call_ai(prompt: str, cwd: Path, seconds: float, schema: str, launch: Any) -> tuple[dict[str, Any], float, None]:
+    def call_ai(prompt: str, cwd: Path, seconds: float, schema: str, launch: Any) -> tuple[dict[str, Any], Spend, None]:
         calls.append(schema)
-        return reply(schema, cwd, prompt), 0.25, None
+        return reply(schema, cwd, prompt), Spend(0.25), None  # サブスクリプションのアカウントの呼び出し（換算の額だけがある）
 
     for name in ("pull", "comment", "create_pr"):
         monkeypatch.setattr(work, name, getattr(hub, name))
@@ -108,6 +109,7 @@ def test_相手役の指摘を直して_push_し_次のラウンドで指摘が�
     assert _origin(repo, "feat") == "2\n"
     (comment,) = hub.comments
     assert "| 1 | claude・claude-2 | 1 | 直した 1・見送った 0 |" in comment and "| 2 | claude・claude-2 | 0 | — |" in comment
+    assert "読めた範囲の使用量: 0 トークン" in comment and "$" not in comment  # サブスクリプションだけならドルを書かない（#6351）
 
 
 def test_直す_AI_が何も変えなければ_同じ指摘を回さずに終わり_見送りの理由を記録する(
@@ -227,6 +229,7 @@ def test_提案を重なりの多い順にまとめ_適用した変更を新し�
     assert created["head"] == branch and created["base"] == "main"
     assert "| P-1 | `src/a.ts#a` | duplication | done | まとめた |" in body
     assert refactor.refactoring.PR_HEAD in body and "| 最大のファイルの行数 |" in body
+    assert "読めた範囲の使用量: 0 トークン" in body and "$" not in body  # サブスクリプションだけならドルを書かない（#6351）
     git(repo, "fetch", "-q", "origin")
     assert "Item-Id: P-1" in git(repo, "log", "-1", "--format=%B", f"origin/{branch}")
 

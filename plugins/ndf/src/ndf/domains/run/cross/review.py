@@ -24,6 +24,7 @@ from ndf.adapters.git import Git
 from ndf.contracts import limits, result
 from ndf.core.converge import oscillation
 from ndf.domains.run.cross import seats, work
+from ndf.domains.run.spend import Spend
 
 TOOL = cli.tool_of(__name__)
 MAX_ROUNDS = "cross-review.max-rounds"
@@ -80,7 +81,7 @@ def run(main: Path, number: int, reviewers: Sequence[str], max_rounds: int) -> d
     name = f"review-pr-{number}"
     logs = work.logs(main, name)
     handled: list[dict[str, Any]] = []
-    rows, usd, warnings = [], 0.0, []
+    rows, used, warnings = [], Spend(), []
     end = ""
     with work.worktree(main, name, pull.head) as tree:
         for round_no in range(1, max_rounds + 1):  # noqa: NDF201 上限: ラウンドの上限（cross-review.max-rounds。既定 3 回）
@@ -97,7 +98,7 @@ def run(main: Path, number: int, reviewers: Sequence[str], max_rounds: int) -> d
                 earlier=_earlier(handled),
             )
             reads = seats.ask(chosen, seats.Question(prompt, "findings", SCHEMA), tree, logs, f"round-{round_no}")
-            usd += sum(r.usd for r in reads)
+            used = sum((r.spent for r in reads), used)
             gone = seats.missing(reads)
             warnings += [f"ラウンド {round_no} で結果を返さなかった相手役 {g}" for g in gone]
             if len(gone) == len(reads):
@@ -109,7 +110,7 @@ def run(main: Path, number: int, reviewers: Sequence[str], max_rounds: int) -> d
                 break
             before = git.run("rev-parse", "HEAD").strip()
             answer, spent = work.fix(tree, "PR のレビューの指摘", "\n".join(f"- {_finding_line(f)}" for f in findings))
-            usd += spent + work.checked(tree)
+            used += spent + work.checked(tree)
             now = _handled(findings, answer)
             handled += now
             fixed = sum(1 for f in now if f["action"] == "fixed")
@@ -120,22 +121,22 @@ def run(main: Path, number: int, reviewers: Sequence[str], max_rounds: int) -> d
                 end = "直す AI が何も変えなかった（残りは理由を添えて見送った）"
                 break
             work.push(tree, pull.head)
-    body = _comment(rows, handled, end or f"ラウンドの上限（{max_rounds} 回）に当たった", usd)
+    body = _comment(rows, handled, end or f"ラウンドの上限（{max_rounds} 回）に当たった", used)
     work.comment(main, number, body)
-    metrics = {"rounds": len(rows), "findings": len(handled), "usd": round(usd, 4)}
+    metrics = {"rounds": len(rows), "findings": len(handled), **used.fields()}
     shown = {"items": handled, "metrics": metrics, "outputs": {"pr": number}, "warnings": warnings}
     if not end:
         return result.stopped(TOOL, "fix_limit", f"PR #{number} は {max_rounds} ラウンドで指摘が無くならなかった", **shown)
     return result.result(TOOL, result.OK, f"PR #{number}: {end}（{len(rows)} ラウンド）", **shown)
 
 
-def _comment(rows: Sequence[str], handled: Sequence[dict[str, Any]], end: str, usd: float) -> str:
+def _comment(rows: Sequence[str], handled: Sequence[dict[str, Any]], end: str, used: Spend) -> str:
     declined = [f"{_finding_line(f)} → {f['reason']}" for f in handled if f["action"] == "declined"]
     return "\n".join(
         [
             "## cross-review の記録",
             "",
-            f"終わり方: {end}。読めた範囲の費用: ${usd:.2f}",
+            f"終わり方: {end}。読めた範囲の使用量: {used.line()}",
             "",
             "| ラウンド | 相手役 | 指摘 | 扱い |",
             "| --- | --- | --- | --- |",

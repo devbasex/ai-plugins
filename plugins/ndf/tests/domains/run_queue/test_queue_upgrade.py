@@ -80,7 +80,7 @@ def test_前のバージョンが同じ失敗として数えた止まりを計�
 
 def test_記録の起動し直しの値は自分と同じバージョンの止まりだけを返す(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     data = {
-        "issue": 4, "status": "stopped", "step": "docs", "reason": REASON, "usd": 0, "times": [], "relaunch": MOVED,
+        **flow.first_record(4), "issue": 4, "status": "stopped", "step": "docs", "reason": REASON, "times": [], "relaunch": MOVED,
     }  # fmt: skip
     world = world_mod.World(1)
     monkeypatch.setattr(world, "_run_folder", lambda main: tmp_path)
@@ -135,7 +135,7 @@ def test_起動し直せずに止まった計画は状態に理由が出る(
 
 
 def test_止まりの記録の種類から_必須のチェックが現れない止まりを見分ける(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    data = {"issue": 4, "status": "stopped", "step": "merge", "reason": "現れない", "usd": 0, "times": []}
+    data = {**flow.first_record(4), "issue": 4, "status": "stopped", "step": "merge", "reason": "現れない", "times": []}
     world = world_mod.World(1)
     monkeypatch.setattr(world, "_run_folder", lambda main: tmp_path)
     monkeypatch.setattr(world_mod.report, "issue_records", lambda folder, numbers: [data])
@@ -157,7 +157,7 @@ def test_止まりの記録の種類から_必須のチェックが現れない�
 def test_NDF_のコードの誤りで止まった記録だけを_NDF_の不具合の根拠にする(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: str, reason: str, extra: dict[str, Any], error: Any
 ) -> None:
-    data = {"issue": 4, "status": status, "step": "merge", "reason": reason, "usd": 0, "times": [], **extra}
+    data = {**flow.first_record(4), "issue": 4, "status": status, "step": "merge", "reason": reason, "times": [], **extra}
     world = world_mod.World(1)
     monkeypatch.setattr(world, "_run_folder", lambda main: tmp_path)
     monkeypatch.setattr(world_mod.report, "issue_records", lambda folder, numbers: [data])

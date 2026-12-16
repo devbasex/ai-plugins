@@ -54,7 +54,7 @@ from ndf import cli, identity
 from ndf.adapters import git, github
 from ndf.contracts import result
 from ndf.core import places
-from ndf.domains.run import advance, detach, flow, halt, login, outcome, record, report, retention, stop, stops
+from ndf.domains.run import advance, detach, flow, halt, login, outcome, record, report, retention, spend, stop, stops
 from ndf.domains.worktree import sweep
 
 TOOL = cli.tool_of(__name__)
@@ -126,11 +126,11 @@ def _report(numbers: list[int], main: Path) -> int:
         **report.resume_medians(items),
         **report.time_and_stop_sums(items),
         "issues": len(items),
-        "usd": round(sum(i["usd"] for i in items), 4),
+        **spend.total(items),
         "by_version": report.per_version(items),
         "by_week": report.per_week(items),
     }
-    summary = f"{len(items)} 件の Issue の時間の内訳と費用と手戻り率を集計した"
+    summary = f"{len(items)} 件の Issue の時間の内訳と使用量と手戻り率を集計した"
     return result.emit(result.result(TOOL, result.OK, summary, items=items, metrics=metrics), columns=report.COLUMNS)
 
 
