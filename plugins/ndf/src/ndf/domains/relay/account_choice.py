@@ -669,14 +669,7 @@ def _sweep_in(fd: int) -> None:
         names = os.listdir(fd)
     except OSError:  # noqa: NDF401 ファイル: 列挙できない保存先の残骸は次の起動で消す
         return
-    temps = [n for n in names if n.endswith(".json") and not n.endswith(PIN_SUFFIX) and _owner_ended(n[: -len(".json")])]
-    stems = {
-        s
-        for n in names
-        if (s := n[: -len(PIN_SUFFIX)] if n.endswith(PIN_SUFFIX) else n[: -len(PIN_OK_SUFFIX)] if n.endswith(PIN_OK_SUFFIX) else None)
-        is not None
-        and _owner_ended(s)
-    }
+    temps, stems = _sweep_candidates(names)
     if not temps and not stems:
         return
     sweep = procinfo.sweep_cmdlines()
@@ -685,9 +678,35 @@ def _sweep_in(fd: int) -> None:
     cmdlines, since = sweep
     if since is not None and not procinfo.shuts_out_others(fd):
         return
+    _sweep_temps(fd, temps, since, cmdlines)
+    _sweep_pins(fd, stems, since, cmdlines)
+
+
+def _sweep_candidates(names: list[str]) -> tuple[list[str], set[str]]:
+    """消す候補。オーナーの終わった合成の一時ファイルの名前と、固定のファイルの名前の幹。"""
+    temps = [n for n in names if n.endswith(".json") and not n.endswith(PIN_SUFFIX) and _owner_ended(n[: -len(".json")])]
+    stems = {s for n in names if (s := _pin_stem(n)) is not None and _owner_ended(s)}
+    return temps, stems
+
+
+def _pin_stem(name: str) -> Optional[str]:
+    """固定のファイル（`PIN_SUFFIX`）か、その確かめのファイル（`PIN_OK_SUFFIX`）の名前の幹。どちらでもなければ None。"""
+    if name.endswith(PIN_SUFFIX):
+        return name[: -len(PIN_SUFFIX)]
+    if name.endswith(PIN_OK_SUFFIX):
+        return name[: -len(PIN_OK_SUFFIX)]
+    return None
+
+
+def _sweep_temps(fd: int, temps: list[str], since: Optional[float], cmdlines: list[list[str]]) -> None:
+    """合成の一時ファイルのうち、外したプロセスより後に作られ、起動引数に載っていないものを消す。"""
     for n in temps:
         if not _candidate_blocked(n[: -len(".json")], since) and not _named(n, cmdlines):
             made_files.unlink_at(fd, n)
+
+
+def _sweep_pins(fd: int, stems: set[str], since: Optional[float], cmdlines: list[list[str]]) -> None:
+    """固定のファイルとその確かめのファイルのうち、合成の一時ファイルが残っておらず、起動引数に載っていないものを消す。"""
     for stem in sorted(stems):
         pin = f"{stem}{PIN_SUFFIX}"
         if _candidate_blocked(stem, since) or _exists_at(fd, f"{stem}.json"):
