@@ -247,5 +247,5 @@ def test_子の_Issue_を持つ_Issue_は_すべて閉じていても_一覧の�
     ]
     world = world_mod.World(1)
     monkeypatch.setattr(world, "_hub", lambda _main: None)
-    monkeypatch.setattr(world_mod.judge_materials, "open_rows", lambda _hub: rows)
+    monkeypatch.setattr(world_mod.trackers.GitHubIssues, "open_rows", lambda _self: rows)
     assert world.parents(MAIN) == [1]

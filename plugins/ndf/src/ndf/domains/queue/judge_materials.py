@@ -10,13 +10,13 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import datetime
 from typing import Any, Optional
 
-from ndf.adapters import github
 from ndf.adapters.github import Authored
 from ndf.core import branch_strategy
 from ndf.domains.queue.ndf_bug import filed_from
 from ndf.domains.queue.scope import ALL, AUTHORS, INSIDE, SCOPE, is_issue, milestone_title
 from ndf.domains.queue.shape import RELEASE_PR, VERSIONED
 from ndf.domains.run import destination, flow, leftover, start_conditions
+from ndf.domains.run.trackers import Tracker
 
 # 材料に載せる本文の文字数（1 件ごと）。全文は AI が読める
 BODY = 300
@@ -39,27 +39,10 @@ def sub_issues(issue: Mapping[str, Any]) -> dict[str, int]:
     return {k: int(summary[k]) if summary else 0 for k in ("total", "completed")}
 
 
-def facts_selection(number: int) -> str:
-    """Issue 1 件の題・状態と blocked by の相手の、GraphQL の選択（`GitHub.aliased` へ渡す）。"""
-    return f"issue(number: {number}) {{ title state blockedBy(first: 50) {{ nodes {{ number state html_url: url }} }} }}"
-
-
-def issue_fact(number: int, found: Mapping[str, Any]) -> dict[str, Any]:
-    """`facts_selection` の 1 件から、題・閉じているかと開いた blocked by の相手。読む権限の無い相手（null）は除く。"""
-    blockers = [b for b in found["blockedBy"]["nodes"] if b is not None and b["state"] == "OPEN"]
-    by = [{"repo": issue_repo(b), "number": b["number"]} for b in blockers]
-    return {"issue": number, "title": found["title"], "closed": found["state"] == "CLOSED", "blocked_by": by}
-
-
 def blocking_count(issue: Mapping[str, Any]) -> int:
     """Issue の一覧の 1 件を blocked by に持つ、開いた Issue の数。"""
     summary = issue.get("issue_dependencies_summary")
     return int(summary["blocking"]) if summary else 0
-
-
-def issue_repo(issue: Mapping[str, Any]) -> str:
-    """Issue の `html_url` から `owner/repo`。"""
-    return "/".join(issue["html_url"].split("/")[3:5])
 
 
 def unmet_text(row: Mapping[str, Any]) -> str:
@@ -130,11 +113,6 @@ def changed_after(row: Mapping[str, Any], since: Optional[str]) -> bool:
     return datetime.fromisoformat(str(row["updated_at"])) >= datetime.fromisoformat(since)
 
 
-def open_rows(hub: github.GitHub) -> list[dict[str, Any]]:
-    """開いている Issue と PR の一覧（REST の行）。"""
-    return hub.pages(f"/repos/{hub.repo}/issues", {"state": "open", "per_page": 100})
-
-
 def _verifying_row(issue: Mapping[str, Any], row: Mapping[str, Any]) -> Optional[dict[str, Any]]:
     """`ndf run` の進み具合の行 `row` から、Issue の確かめ待ちの行。確かめ待ちでなければ None。`progress` は確かめが済んだときの `## 進行`。
 
@@ -149,24 +127,23 @@ def _verifying_row(issue: Mapping[str, Any], row: Mapping[str, Any]) -> Optional
 
 
 def blocked_issues(
-    hub: github.GitHub, opened: Sequence[Mapping[str, Any]], read_progress: Callable[[list[int]], Sequence[Mapping[str, Any]]]
+    issues: Tracker, opened: Sequence[Mapping[str, Any]], read_progress: Callable[[list[int]], Sequence[Mapping[str, Any]]]
 ) -> list[int]:
-    """開いている Issue `opened` のうち、開いた blocked by を待つもの。
+    """開いている Issue `opened` のうち、開いた blocked by を待つもの。`issues` は Issue の管理先のアダプター。
 
     相手がすべて、マージ済みで確かめだけが残る同じリポジトリの Issue なら待たない。確かめに後の Issue が必要なことがあり、
     待ち合うためである（#6117）。`read_progress` は番号を渡して `ndf run` の進み具合の行を読む。読めない相手があれば待つ。"""
     counts = {i["number"]: open_blockers(i) for i in opened if open_blockers(i) > 0}
     if not counts:
         return []
-    facts = hub.aliased({str(n): facts_selection(n) for n in counts})
-    blockers = {int(n): [] if found is None else issue_fact(int(n), found)["blocked_by"] for n, found in facts.items()}
+    blockers = {int(n): [] for n in counts} | {f["issue"]: f["blocked_by"] for f in issues.issue_facts(list(counts))}
     by_number = {i["number"]: i for i in opened}
-    near = {b["number"] for by in blockers.values() for b in by if b["repo"] == hub.repo and b["number"] in by_number}
+    near = {b["number"] for by in blockers.values() for b in by if b["repo"] == issues.repo and b["number"] in by_number}
     rows = {int(r["name"][1:]): r for r in read_progress(sorted(near))}
     merged = {n for n in near if n in rows and _verifying_row(by_number[n], rows[n]) is not None}
 
     def waits(number: int) -> bool:
-        passed = [b for b in blockers[number] if b["repo"] == hub.repo and b["number"] in merged]
+        passed = [b for b in blockers[number] if b["repo"] == issues.repo and b["number"] in merged]
         return len(passed) < counts[number]
 
     return [n for n in counts if waits(n)]

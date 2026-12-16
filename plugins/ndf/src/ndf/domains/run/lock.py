@@ -23,7 +23,6 @@ import json
 import os
 import socket
 import sys
-import urllib.parse
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
@@ -256,15 +255,6 @@ def took_over_text(old: Lock, who: str) -> str:
         f"- 取り直したマシン: {who}\n"
         f"- 期限が切れたので、前のオーナーのマシンが落ちたものとして続ける。push 済みのブランチがあればそこから続ける\n"
     )
-
-
-def mark_issue(hub: Any, number: int, who: str, on: bool) -> None:
-    """Issue のラベル `ndf: running (<マシン>)` を付ける・外す（補助。失敗は呼び手が知らせるだけにする）。"""
-    name = running_label(who)
-    if on:
-        hub.rest("POST", f"/repos/{hub.repo}/issues/{int(number)}/labels", {"labels": [name]})
-    else:
-        hub.rest("DELETE", f"/repos/{hub.repo}/issues/{int(number)}/labels/{urllib.parse.quote(name, safe='')}")
 
 
 @dataclass

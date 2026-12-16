@@ -43,7 +43,7 @@ from ndf.core import branch_strategy, places
 from ndf.domains.project import measure_ci
 from ndf.domains.release import assemble, forms_decide, gather, included_decide, names_decide, ndf_settings, notes_decide, record_decide
 from ndf.domains.release import version_decide, version_store
-from ndf.domains.run import debt, deploys, destination, gate, issues, lock, on_github, report
+from ndf.domains.run import debt, deploys, destination, gate, lock, on_github, report, trackers
 from ndf.domains.worktree import repo as worktrees
 
 T = TypeVar("T")
@@ -442,7 +442,8 @@ def _check_debt(run: _Run, version: str, pull: github.Pull) -> dict[str, Any]:
             title = debt.TITLE.format(unit=run.unit.name, version=version)
             span = f"{run.unit.name} の前のバージョン（{since[:12]}）から v{version}（{until[:12]}）"
             text = debt.body(measured, reasons, span, settings, debt.refactoring_bugs(run.hub, measured.pulls))
-            out["issue"] = issues.file_issue(run.hub, title, text, run.git.run("show", "-s", "--format=%cI", until).strip())
+            filed = trackers.open_tracker(Path(run.git.workdir()), lambda: run.hub, run.hub.repo)
+            out["issue"] = filed.file(title, text, run.git.run("show", "-s", "--format=%cI", until).strip())
         return out
     except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、出したバージョンの結果は返す
         return {"error": f"{type(exc).__name__}: {exc}"}

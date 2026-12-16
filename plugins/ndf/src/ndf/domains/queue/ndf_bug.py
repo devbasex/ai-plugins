@@ -16,7 +16,8 @@ from typing import Any, NamedTuple, Optional
 from ndf import identity
 from ndf.adapters import github, publish
 from ndf.domains.queue.scope import is_issue
-from ndf.domains.run import issues
+from ndf.domains.run.issues import GitHubIssues
+from ndf.domains.run.trackers import Tracker
 
 # NDF 自身の不具合を起票するリポジトリ（公開。#5897）
 NDF_REPO = "devbasex/ai-plugins"
@@ -72,13 +73,14 @@ def _publishable(hub: github.GitHub, main: str, *texts: str) -> list[str]:
     return safe
 
 
-def report_bug(source_hub: github.GitHub, hub: github.GitHub, main: str, source: int, bug: Bug) -> int:
+def report_bug(source_issues: Tracker, hub: github.GitHub, main: str, source: int, bug: Bug) -> int:
     """止まりの記録で確かめた NDF の不具合 `bug` を、NDF のリポジトリ（公開。`hub`）へ起票し、番号を返す。
     同じ題か同じ原因の開いた Issue があれば、起票せず本文に追記する。
 
     題と本文から利用先の環境の値を落とし（`_publishable`）、起票元のリポジトリを本文の先頭とラベル（`from_label`）に残す。
-    止まった利用先（`source_hub`）の Issue `source` の blocked by に起票した Issue を足し、直しが閉じるまで流さない（#5897）。"""
-    repo = source_hub.repo
+    止まった利用先の Issue の管理先（`source_issues`）の Issue `source` の blocked by に起票した Issue を足し、直しが閉じるまで流さない（#5897）。
+    管理先が blocked by を持たなければ（Redmine）足さない。"""
+    repo = source_issues.repo
     safe_title, safe_text = _publishable(hub, main, bug.title, bug.text)
     cause = cause_line(bug.fault)
     body = ndf_bug_body(repo, source, cause, safe_text)
@@ -88,10 +90,10 @@ def report_bug(source_hub: github.GitHub, hub: github.GitHub, main: str, source:
     else:
         number = int(found["number"])
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        issues.append_to_body(hub, number, f"## 再発（{now}）\n\n{body}")
+        GitHubIssues.of(hub).append(number, f"## 再発（{now}）\n\n{body}")
         hub.rest("POST", f"/repos/{hub.repo}/issues/{number}/labels", {"labels": [from_label(repo)]})
     try:
-        issues.add_blocker(source_hub, source, found["id"])
+        source_issues.add_blocker(source, found["id"])
     except github.GitHubError as exc:  # 依存が足せなくても起票は残す。止まった Issue はこの判断ではキューへ戻さない
         print(f"#{source} の blocked by に {hub.repo}#{found['number']} を足せない: {exc}", file=sys.stderr, flush=True)
     return int(found["number"])

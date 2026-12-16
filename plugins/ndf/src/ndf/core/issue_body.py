@@ -274,7 +274,7 @@ def _human_text(split: SplitBody) -> str:
     return _BLOCK.sub(_OLD_BLOCK, split.before + split.after)
 
 
-def _store_view(description: str) -> str:
+def store_view(description: str) -> str:
     """`read` が返す形（GitHub の本文と同じ形）。"""
     split = split_body(description)
     return join_body(SplitBody(_human_text(split), split.sections, ""))
@@ -315,7 +315,7 @@ class RedmineBodies:
     def read(self, number: int) -> str:
         found = self.io.ticket(number)
         self._read[number] = found
-        return _store_view(found.description)
+        return store_view(found.description)
 
     def read_many(self, numbers: Iterable[int]) -> dict[int, Optional[str]]:
         """番号の順に `read` と同じ文を返す。Redmine に無いチケット（404）は None、ほかの失敗は例外のまま返す。"""
@@ -323,7 +323,7 @@ class RedmineBodies:
 
     def _body_or_none(self, number: int) -> Optional[str]:
         try:
-            return _store_view(self.io.ticket(number).description)
+            return store_view(self.io.ticket(number).description)
         except RedmineError as exc:
             if exc.kind is Kind.not_found:
                 return None
@@ -337,7 +337,7 @@ class RedmineBodies:
         base = self._read.pop(number, None) or self.io.ticket(number)
         split = split_body(base.description)
         result = self.io.update_body(number, _with_sections(split, _sections_in(body, split)), base)
-        return Written(_store_view("" if result.body is None else result.body), result.overwritten)
+        return Written(store_view("" if result.body is None else result.body), result.overwritten)
 
 
 def body_store(main: Path, io_of: Callable[[Path], TicketIO]) -> BodyStore:

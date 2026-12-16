@@ -19,12 +19,11 @@ from typing import Any, Optional
 
 from ndf.domains.queue.shape import PEOPLE, UNJUDGED, VERIFYING, WAITS, held_here, repeated_issues, waiting_issues
 from ndf.domains.run import leftover
-from ndf.domains.run.start_conditions import AFTER, COUNT, HEADING, HUMAN, LABEL, reached, read_conditions, with_repo
+from ndf.domains.run.issues import Ref
+from ndf.domains.run.start_conditions import AFTER, COUNT, HEADING, HUMAN, LABEL, reached, read_conditions
 
 # `count` の検索を読み直す最短の秒の設定
 COUNT_EVERY = "queue.count"
-# 名指しした Issue（リポジトリ。同じリポジトリなら None・番号）
-Ref = tuple[Optional[str], int]
 # 本文に条件が 1 つも無い、ラベルだけの Issue に置く人の作業
 NO_CONDITIONS = f"本文に `{HEADING}` を書くか、ラベル `{LABEL}` を外す"
 # 人の作業が済んだことの書き方（`--status` と知らせに添える）
@@ -70,32 +69,6 @@ def due_reads(waits: Sequence[Mapping[str, Any]], now: datetime, every: float) -
         if c.get("checked_at") is None or (now - datetime.fromisoformat(c["checked_at"])).total_seconds() >= every
     ]
     return refs, list(dict.fromkeys(c["query"] for c in late))
-
-
-def condition_query(refs: Sequence[Ref], queries: Sequence[str], repo: str) -> tuple[str, dict[str, Any]]:
-    """名指しした Issue の状態と検索の件数を 1 回で読む GraphQL と変数。`repo` はこのリポジトリ（owner/name）。"""
-    parts, params, values = [], [], {}
-    for i, (owner_name, number) in enumerate(refs):
-        owner, name = (owner_name or repo).split("/", 1)
-        params += [f"$o{i}: String!", f"$n{i}: String!", f"$i{i}: Int!"]
-        values.update({f"o{i}": owner, f"n{i}": name, f"i{i}": number})
-        parts.append(f"c{i}: repository(owner: $o{i}, name: $n{i}) {{ issue(number: $i{i}) {{ state }} }}")
-    for i, query in enumerate(queries):
-        params.append(f"$q{i}: String!")
-        values[f"q{i}"] = with_repo(query, repo)
-        parts.append(f"s{i}: search(query: $q{i}, type: ISSUE, first: 1) {{ issueCount }}")
-    return f"query({', '.join(params)}) {{ {' '.join(parts)} }}", values
-
-
-def condition_answer(data: Mapping[str, Any], refs: Sequence[Ref], queries: Sequence[str]) -> tuple[dict[Ref, bool], dict[str, int]]:
-    """`condition_query` の応答から、名指しした Issue → 閉じたか、検索 → 件数。読めなかったもの（権限が無い・無い番号）は入らない。"""
-    closed = {}
-    for i, ref in enumerate(refs):
-        found = data.get(f"c{i}")
-        if found is not None and found.get("issue") is not None:
-            closed[ref] = found["issue"]["state"] == "CLOSED"
-    counts = {q: int(data[f"s{i}"]["issueCount"]) for i, q in enumerate(queries) if data.get(f"s{i}") is not None}
-    return closed, counts
 
 
 def mark_reads(waits: Sequence[Mapping[str, Any]], closed: Mapping[Ref, bool], counts: Mapping[str, int], at: str) -> None:

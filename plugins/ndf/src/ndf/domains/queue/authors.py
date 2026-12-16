@@ -71,16 +71,31 @@ def _numbers_allowed(hub: GitHub, rows: Sequence[Mapping[str, Any]], limits: Map
     return writers | {n for n in marked if label_holds(nodes[n], label, lambda who: hub.permission(who) in WRITE_PERMISSIONS)}
 
 
+def effective_rule(hub: Optional[GitHub], limits: Mapping[str, Any]) -> str:
+    """効いている値。作成者を確かめる GitHub `hub` が無い管理先（Redmine。#6347）では作成者で絞らない（`ALL`）。"""
+    return ALL if hub is None else authors_rule(hub, limits)
+
+
+def reusable(hub: Optional[GitHub], limits: Mapping[str, Any]) -> Callable[[dict[str, Any]], bool]:
+    """同じ題の Issue を起票の代わりに使ってよいか。作成者で絞るリポジトリでは、外の人が作成した Issue を使わない（#6000）。"""
+    rule = effective_rule(hub, limits)
+    return lambda row: rule != WRITE or (hub is not None and written_by_trusted(hub, row, limits))
+
+
 def read_inside(
-    hub: GitHub, open_rows: Callable[[], Sequence[Mapping[str, Any]]], scope: Optional[Mapping[str, str]], limits: Mapping[str, Any]
+    hub: Optional[GitHub],
+    open_rows: Callable[[], Sequence[Mapping[str, Any]]],
+    scope: Optional[Mapping[str, str]],
+    limits: Mapping[str, Any],
 ) -> Inside:
-    """開いている Issue の一覧（REST。`open_rows`）から、人が決めた範囲 `scope` と作成者の両方で、流してよい範囲の中の Issue を選ぶ。"""
-    rule = authors_rule(hub, limits)
+    """開いている Issue の一覧（REST の行の形。`open_rows`）から、人が決めた範囲 `scope` と作成者の両方で、流してよい範囲の中の Issue を選ぶ。
+    `hub` は作成者を確かめる GitHub（管理先の `trust_source`）。"""
+    rule = effective_rule(hub, limits)
     if scope is None and rule == ALL:
         return Inside(rule, [], 0)
     opened = [r for r in open_rows() if is_issue(r)]
     rows = [r for r in opened if scope is None or scope_covers(scope, r)]
-    if rule == WRITE:
+    if rule == WRITE and hub is not None:
         allowed = _numbers_allowed(hub, rows, limits)
         rows = [r for r in rows if r["number"] in allowed]
     return Inside(rule, sorted(r["number"] for r in rows), len(opened) - len(rows))

@@ -12,7 +12,7 @@ from ndf.core import places
 from ndf.domains.queue import cli as queue_cli
 from ndf.domains.queue import authors, plan, scope, shape, starts
 from ndf.domains.queue import world as world_mod
-from ndf.domains.run import record
+from ndf.domains.run import issues, record
 
 from .test_queue_plan import MAIN, Fake, answer
 
@@ -159,7 +159,7 @@ def test_範囲の中の_Issue_は一覧のマイルストーンとラベルで�
 
     world, label = world_mod.World(1), {"kind": "label", "name": "go"}
     monkeypatch.setattr(world, "_hub", lambda main: Hub())
-    monkeypatch.setattr(world_mod.issues_gh, "milestones", lambda hub: {"03 今": 7})
+    monkeypatch.setattr(issues.issues_gh, "milestones", lambda hub: {"03 今": 7})
     monkeypatch.setattr(world, "limits", lambda main: {"authors": "all", "go_label": "ndf: go"})
     assert (world.in_scope("/repo", NOW), world.in_scope("/repo", label)) == (("all", [1], 2), ("all", [2], 2))
     world.put_in_scope("/repo", 9, NOW)

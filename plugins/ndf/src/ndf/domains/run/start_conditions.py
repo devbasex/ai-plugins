@@ -48,13 +48,15 @@ def _section_pattern(heading: str) -> re.Pattern[str]:
     return re.compile(rf"^{re.escape(heading)}[ \t]*\n(.*?)(?=^## |\Z)", re.MULTILINE | re.DOTALL)
 
 
-_SECTION = _section_pattern(HEADING)
+def section_text(body: Optional[str], heading: str) -> Optional[str]:
+    """本文の見出し `heading` の章の中身（次の `## ` の見出しまで）。見出しが無ければ None。"""
+    found = _section_pattern(heading).search(body) if body else None
+    return None if found is None else found[1].strip()
 
 
 def conditions_text(body: Optional[str]) -> Optional[str]:
     """本文の `## 着手の条件` の中身（次の `## ` の見出しまで）。見出しが無ければ None。"""
-    found = _SECTION.search(body) if body else None
-    return None if found is None else found[1].strip()
+    return section_text(body, HEADING)
 
 
 def _named_issue(rest: str) -> Optional[dict[str, Any]]:
@@ -124,6 +126,12 @@ def put_section(body: str, section: str, heading: str = HEADING) -> str:
         return f"{body.rstrip()}\n\n{section}" if body.strip() else section
     tail = body[found.end() :]
     return body[: found.start()] + section + (f"\n{tail}" if tail else "")
+
+
+def drop_section(body: str, heading: str) -> str:
+    """本文 `body` から見出し `heading` の章を消す。無ければそのまま。"""
+    found = _section_pattern(heading).search(body)
+    return body if found is None else (body[: found.start()] + body[found.end() :]).rstrip() + "\n"
 
 
 def with_repo(query: str, repo: str) -> str:

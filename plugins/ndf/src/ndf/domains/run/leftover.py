@@ -15,7 +15,7 @@ from typing import Any, Optional
 
 from ndf.core import issue_sections
 from ndf.domains.run import start_conditions
-from ndf.domains.run.outside import NO_COMMENTS
+from ndf.domains.run.issues import NO_COMMENTS
 
 # 記録と進み具合の行の項目の名前: 残りにコードの作業があるか・PR を書いた時点の Issue の条件のハッシュ値
 CODE, CONDITIONS = "unmet_code", "conditions"

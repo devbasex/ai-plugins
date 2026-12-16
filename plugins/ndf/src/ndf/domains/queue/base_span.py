@@ -10,6 +10,7 @@ from ndf.adapters import git, github
 from ndf.domains.queue import judge_materials
 from ndf.domains.queue.ndf_bug import filed_from
 from ndf.domains.release import gather
+from ndf.domains.run.issues import issue_repo
 from ndf.domains.run.outside import Failed
 
 
@@ -70,9 +71,9 @@ def downstream(hub: github.GitHub, since: str, at: str) -> list[dict[str, Any]]:
         if not judge_materials.blocking_count(i):
             continue
         waiting = [
-            {"repo": judge_materials.issue_repo(w), "number": w["number"], "title": w["title"]}
+            {"repo": issue_repo(w), "number": w["number"], "title": w["title"]}
             for w in hub.pages(f"/repos/{hub.repo}/issues/{int(i['number'])}/dependencies/blocking", {"per_page": 100})
-            if w["state"] == "open" and judge_materials.issue_repo(w) != hub.repo
+            if w["state"] == "open" and issue_repo(w) != hub.repo
         ]
         if waiting:
             out.append({"issue": i["number"], "title": i["title"], "since": since, "waiting": waiting})
