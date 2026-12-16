@@ -104,6 +104,10 @@ class Table:
     allocation: Mapping[str, Any]
     arms: Mapping[str, Mapping[str, tuple[Mapping[str, str], ...]]]
 
+    def arms_of(self, stage: Optional[str], runtime: str) -> tuple[Mapping[str, str], ...]:
+        """工程 `stage` のランタイム `runtime` の選択肢。工程が無いか、表に無ければ空。"""
+        return self.arms[stage][runtime] if stage is not None and runtime in self.arms[stage] else ()
+
 
 @dataclass(frozen=True)
 class Choice:
@@ -310,6 +314,14 @@ class _Manual:
     @property
     def given(self) -> bool:
         return self.model is not None or self.effort is not None or self.inherited is not None
+
+    def over(self, base: Optional[Mapping[str, str]]) -> tuple[tuple[Optional[str], Source], tuple[Optional[str], Source]]:
+        """モデルと effort の値と出所。指定があればそれ、無ければ基準の組 `base` の値。effort を引き継ぐなら effort は None。"""
+        model = self.model if self.model is not None else _from_arm(base, "model", Source.BASE)
+        effort = self.effort if self.effort is not None else _from_arm(base, "effort", Source.BASE)
+        if self.inherited is not None:
+            effort = (None, Source.ENVIRONMENT)
+        return model, effort
 
 
 def _manual(
@@ -817,6 +829,22 @@ def _checked(runtime: str, req: Request, env: Mapping[str, str]) -> tuple[Table,
     return table(), _manual(runtime, req.argument, env, req.argument_at)
 
 
+def _held_mode(req: Request, env: Mapping[str, str]) -> Request:
+    """`mode` が無ければ、プランの実行が渡す環境変数の工程のモードを入れる（空の値は読まない）。"""
+    held = identity.env_name("workflow-mode")
+    if req.mode is None and held in env and env[held] != "":
+        return replace(req, mode=env[held])
+    return req
+
+
+def _unrecorded(choice: Choice, req: Request, manual: _Manual, got: Table, now: datetime) -> Choice:
+    """実験の記録を読み書きしない起動の値。工程の無い修正担当の手動指定（I2）は、記録の保存先があれば止める。"""
+    if choice.stage is None and choice.store is not None and manual.given and req.charge_to is not None:
+        nowhere = Where("", "", choice.runtime, "")
+        _halt_manual(_Unit(None, req.mode, (), got.allocation, False, got.enabled, nowhere, now, choice.store), req.charge_to)
+    return choice if manual.given or req.retry is None or choice.stage is None else _raised_once(choice)
+
+
 def launch_choice(
     layer: str,
     name: str,
@@ -833,28 +861,19 @@ def launch_choice(
     `request` は `Request` の欄（`unit`・`charge_to`・`retry`・`mode`・`argument`・`argument_at`・`repo_key`）。起動のたびに最初に月の掃除をする。
     `unit` の無い起動と工程の無い起動は、実験の記録を読み書きしない。
     """
-    req = Request(**request)
     env = os.environ if environ is None else environ
-    held = identity.env_name("workflow-mode")
-    if req.mode is None and held in env and env[held] != "":
-        req = replace(req, mode=env[held])
+    req = _held_mode(Request(**request), env)
     stage = stage_of(layer, name)
     got, manual = _checked(runtime, req, env)
-    arms = got.arms[stage][runtime] if stage is not None and runtime in got.arms[stage] else ()
+    arms = got.arms_of(stage, runtime)
     base = arms[0] if arms else None
     now = utc_now()
     store = _prepared_store(env, now, got.allocation["window_days"])
-    model, model_source = manual.model if manual.model is not None else _from_arm(base, "model", Source.BASE)
-    effort, effort_source = manual.effort if manual.effort is not None else _from_arm(base, "effort", Source.BASE)
-    if manual.inherited is not None:
-        effort, effort_source = None, Source.ENVIRONMENT
+    (model, model_source), (effort, effort_source) = manual.over(base)
     extra = dict(unit=req.unit, base_arm=base, inherited_effort=manual.inherited, retry=None if manual.given else req.retry, store=store)
     choice = Choice(layer, name, runtime, stage, req.mode, model, effort, model_source, effort_source, **extra)
-    if stage is None and store is not None and manual.given and req.charge_to is not None:  # 修正担当の手動指定（I2）
-        nowhere = Where("", "", runtime, "")
-        _halt_manual(_Unit(None, req.mode, (), got.allocation, False, got.enabled, nowhere, now, store), req.charge_to)
     if stage is None or store is None or (req.unit is None and req.charge_to is None):
-        return choice if manual.given or req.retry is None or stage is None else _raised_once(choice)
+        return _unrecorded(choice, req, manual, got, now)
     metric = metric_of(stage)
     key = req.repo_key if req.repo_key is not None else repo_ident.repo_key(cwd)
     where = Where(key, stage, runtime, compatibility_key(arms, metric))

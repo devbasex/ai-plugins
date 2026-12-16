@@ -312,6 +312,25 @@ def _dropped_fields(arm: int, cut: Mapping[int, datetime], refused: Mapping[int,
     return {"dropped": dropped, "dropped_until": internal.stamp(until.timestamp())}
 
 
+def _assign_modes(assigned: Sequence[Mapping[str, Any]]) -> dict[str, str]:
+    """割り付け ID → 割り付けたときの工程のモード（モードの無い割り付けは出さない）。"""
+    return {aid: a["mode"] for aid, a in model_choice.assigns(assigned).items() if "mode" in a}
+
+
+def _put_probability(item: dict, probs: Optional[Sequence[float]], unfit: bool, arm: int) -> None:
+    """組 `arm` の確率を `item` に足す。floor が組の数に合わない（`unfit`）なら確率を出さず、理由を注記に足す。"""
+    if unfit:
+        item["note"] = f"{item['note']}・{FLOOR_UNFIT}"
+    elif probs is not None:
+        item["probability"] = probs[arm]
+
+
+def _mode_counts(modes: Mapping[str, str], used: Sequence[Any], arm: int) -> dict[str, int]:
+    """組 `arm` の記録（`used`）を、割り付けのモード（`modes` は割り付け ID → モード）ごとに数える。0 件のモードは出さない。"""
+    counts = {m: sum(modes.get(u.assign_id) == m for u in used if u.arm == arm) for m in sorted(set(modes.values()))}
+    return {m: n for m, n in counts.items() if n}
+
+
 def _key_items(where: model_choice.Where, assigned: Sequence[Mapping[str, Any]], rec: _Records) -> list[dict]:
     """キー 1 つの組ごとの値。打ち切りの判定 → 候補 → 段階と確率（出現率の計算と同じ順）を、期間の終わりの時点で計算し直す。"""
     arms, allocation, end = assigned[0]["arms"], rec.allocation, rec.span.end
@@ -325,26 +344,22 @@ def _key_items(where: model_choice.Where, assigned: Sequence[Mapping[str, Any]],
     entry = ad.probabilities(recent, cands, allocation, random.Random(seed))
     shared = entry.best if units == recent else None  # 同じ単位なら最良である確率の標本を引き直さない
     judge = ad.judgement(units, cands, allocation, random.Random(seed), best=shared)
-    phase = "uniform" if unpriced else entry.phase
+    # 確率は adaptive の段階だけが持つ
+    phase, probs = ("uniform", None) if unpriced else (entry.phase, entry.probs)
     # 過去のキーは今の設定より組が多いことがある。floor × 候補の数が 1 を超えると出現率の式が負になるので、出さずに理由を添える
-    probs = None if unpriced else entry.probs  # 確率は adaptive の段階だけが持つ
     unfit = probs is not None and allocation["floor"] * len(cands) > 1
     used = ad.comparable(units, cands)
     stats = [ad.weighted([u for u in used if u.arm == i]) for i in range(len(arms))]
     base_roi = _roi(stats[0])
-    modes = {aid: a["mode"] for aid, a in model_choice.assigns(assigned).items() if "mode" in a}
+    modes = _assign_modes(assigned)
     best = judge.best  # 期間の単位から求めた値だけを出す（出現率の計算に使う直近の単位の値は混ぜない）
     items = []
     for i, arm in enumerate(arms):
         item = _arm_item(where, arm, stats[i], base_roi) | {"arm": i, "phase": phase, "verdict": str(judge.verdict)}
-        item["modes"] = {m: sum(modes.get(u.assign_id) == m for u in used if u.arm == i) for m in sorted(set(modes.values()))}
-        item["modes"] = {m: n for m, n in item["modes"].items() if n}
+        item["modes"] = _mode_counts(modes, used, i)
         item["note"] = _arm_note(phase, judge.verdict) if stats[i].units else NO_RECORDS
         item |= {"best": best[i]} if best is not None else {}
-        if unfit:
-            item["note"] = f"{item['note']}・{FLOOR_UNFIT}"
-        elif probs is not None:
-            item["probability"] = probs[i]
+        _put_probability(item, probs, unfit, i)
         item |= {"leader": True} if judge.leader == i else {}
         item |= _dropped_fields(i, cut, refused, end) if i not in cands else {}
         items.append(item | ({"unpriced_models": unpriced} if unpriced else {}))

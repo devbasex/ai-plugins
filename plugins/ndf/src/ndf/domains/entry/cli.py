@@ -463,46 +463,27 @@ class _Work:
         return result.emit(result.result(TOOL, result.OK, summary, items=rows, metrics=metrics, warnings=self.warnings))
 
     def uninstall(self) -> int:
-        touch = not self.place.devbase or places.dir_owner(self.place) == places.OWNED
-        if self.place.devbase and touch and not self.args.dry_run:
-            places.record_pythons(self.place)
+        touch = self.uninstall_touch()
         receipt = places.receipt_of(self.place.tool_dir)
         snap = uv_snapshot(self.place, receipt, install=False)
         ndf_path = receipt.paths[0] if receipt.paths else None
         items, run = self.uninstall_plan(touch, receipt, snap)
         gone = run or receipt.state == "no-env"
         pythons = self.place.devbase and touch
-        rc = places.remove_rc(self.place, False, self.acl)
-        swept = legacy.sweep(self.environ, "plan", tool_dir=self.place.tool_dir)
-        py = places.drop_pythons(self.place, False, gone) if pythons else []
-        planned = [*items, *rc, *swept, *py]
-        self.show([f"ndf self uninstall: {item.action}: {item.path}（{item.reason}）" for item in planned] + [UNLINK_NOTE])
+        planned, rc = self.uninstall_preview(items, gone, pythons)
         if self.args.dry_run:
             return self.emit(planned, "変える前の表示だけを出した（何も変えていない）", ndf_path=ndf_path)
         # uv の撤去を見送って環境を残したときは、ndf.sh・rc の 1 行・古いエントリポイントの片付けは続け、部分完了で返す
         kept_env = touch and not run and receipt.state != "no-env"
         gaps = [{"kind": "uninstall", "name": str(self.place.tool_dir / legacy.UV_TOOL), "reason": KEPT_ENV}] if kept_env else []
         if run:
-            gone = self.uv_uninstall(snap)
-            if not gone:
-                items, gaps = _after_uv_failure(items)
-                gaps = gaps or [
-                    {"kind": "uninstall", "name": "uv tool uninstall", "reason": "失敗した（消すと予告したものは残っていない）"}
-                ]
-        # uv の撤去が失敗して導入が残ったら、それが使う ndf.sh・rc の 1 行を外さない（撤去を確かめてから外す）
-        remained = any(item.action == "kept" and item.reason == UV_FAILED_LEFT for item in items)
-        rc = [_keep_shell(item) for item in rc] if remained else places.remove_rc(self.place, True, self.acl)
+            gone, items, gaps = self.uv_removal(snap, items)
+        rc, remained = self.shell_removal(rc, items)
         swept = legacy.sweep(self.environ, "apply", tool_dir=self.place.tool_dir)
         self.old_warning(swept)
-        # uv の撤去を妨げたパスを片付けの後に確かめ直す。片付けで消えたものは予告の kept を外し、残ったものだけを案内する
-        blockers = [(path, o.kind) for path, o in snap.owners if o.kind in UV_KEEP] if kept_env else []
-        left = [(path, kind) for path, kind in blockers if os.path.lexists(path)]
-        cleared = {path for path, _ in blockers} - {path for path, _ in left}
-        items = [item for item in items if not (item.action == "kept" and item.path in cleared)]
-        py = places.drop_pythons(self.place, True, gone) if pythons else []
-        if self.place.devbase:
-            self.warnings.append(SHARED)
-            items.append(Leftover(self.place.lock, "kept", "ほかのコンテナとの排他に使うので残す"))
+        items, left = _recheck_blockers(snap, items) if kept_env else (items, [])
+        py = self.python_removal(pythons, True, gone)
+        self.keep_shared_lock(items)
         cleanup = [*rc, *swept, *py]
         done = [*items, *cleanup]
         if gaps:
@@ -510,6 +491,45 @@ class _Work:
             summary = self.partial_summary(why, cleanup, left, remained)
             return self.emit(done, summary, ndf_path=ndf_path, gaps=gaps)
         return self.emit(done, f"入れた ndf を外した。{_cleanup_counts(cleanup)}", ndf_path=ndf_path)
+
+    def uninstall_touch(self) -> bool:
+        """`.ndf` の下に触れてよいか（devbase では NDF のマーカーがあるときだけ）。触れて変えるなら、先に Python の記録を取る。"""
+        touch = not self.place.devbase or places.dir_owner(self.place) == places.OWNED
+        if self.place.devbase and touch and not self.args.dry_run:
+            places.record_pythons(self.place)
+        return touch
+
+    def uninstall_preview(self, items: list[Leftover], gone: bool, pythons: bool) -> tuple[list[Leftover], list[Leftover]]:
+        """変える前に、消すものと残すものの予告を出す。予告の全体と、外す予定の ndf.sh・rc の 1 行を返す。"""
+        rc = places.remove_rc(self.place, False, self.acl)
+        swept = legacy.sweep(self.environ, "plan", tool_dir=self.place.tool_dir)
+        py = self.python_removal(pythons, False, gone)
+        planned = [*items, *rc, *swept, *py]
+        self.show([f"ndf self uninstall: {item.action}: {item.path}（{item.reason}）" for item in planned] + [UNLINK_NOTE])
+        return planned, rc
+
+    def shell_removal(self, rc: list[Leftover], items: list[Leftover]) -> tuple[list[Leftover], bool]:
+        """ndf.sh・rc の 1 行を外す。uv の撤去が失敗して導入が残ったら、それが使うので外さない（撤去を確かめてから外す）。"""
+        remained = any(item.action == "kept" and item.reason == UV_FAILED_LEFT for item in items)
+        return ([_keep_shell(item) for item in rc] if remained else places.remove_rc(self.place, True, self.acl)), remained
+
+    def python_removal(self, pythons: bool, apply: bool, gone: bool) -> list[Leftover]:
+        """NDF が入れた Python の片付け（`pythons` が偽なら何もしない）。`apply` が偽なら予告だけ。"""
+        return places.drop_pythons(self.place, apply, gone) if pythons else []
+
+    def keep_shared_lock(self, items: list[Leftover]) -> None:
+        """devbase では、ほかのコンテナとの排他に使うロックを残したと `items` に足し、共有の注意を出す。"""
+        if self.place.devbase:
+            self.warnings.append(SHARED)
+            items.append(Leftover(self.place.lock, "kept", "ほかのコンテナとの排他に使うので残す"))
+
+    def uv_removal(self, snap: Snapshot, items: list[Leftover]) -> tuple[bool, list[Leftover], list[dict]]:
+        """uv の撤去を打つ。消せたか・失敗で残ったものを直した予告・撤去が終わらなかった項目（gaps）を返す。"""
+        if self.uv_uninstall(snap):
+            return True, items, []
+        items, gaps = _after_uv_failure(items)
+        gaps = gaps or [{"kind": "uninstall", "name": "uv tool uninstall", "reason": "失敗した（消すと予告したものは残っていない）"}]
+        return False, items, gaps
 
     def partial_summary(self, why: str, cleanup: list[Leftover], left: list[tuple[Path, str]], remained: bool) -> str:
         """uv の環境を残した撤去の要約。残した理由・実際に消した数と残した数・絶対パスでの打ち直し方を組む。
@@ -574,6 +594,14 @@ class _Work:
         if proc.returncode != 0:
             self.warnings.append(f"uv tool uninstall が失敗した: {_uv_error(proc, self.place, _rerun_line(self.args))}")
         return proc.returncode == 0
+
+
+def _recheck_blockers(snap: Snapshot, items: list[Leftover]) -> tuple[list[Leftover], list[tuple[Path, str]]]:
+    """uv の撤去を妨げたパスを片付けの後に確かめ直す。片付けで消えたものは予告の kept を外し、残ったものだけを案内に返す。"""
+    blockers = [(path, o.kind) for path, o in snap.owners if o.kind in UV_KEEP]
+    left = [(path, kind) for path, kind in blockers if os.path.lexists(path)]
+    cleared = {path for path, _ in blockers} - {path for path, _ in left}
+    return [item for item in items if not (item.action == "kept" and item.path in cleared)], left
 
 
 def _self_status(environ: dict[str, str]) -> int:

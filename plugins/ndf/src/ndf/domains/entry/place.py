@@ -677,9 +677,26 @@ def _rc_plan(place: Place, line: str) -> tuple[list[Leftover], list[tuple[Path, 
         first[key] = []
         plan.append((real, got, first[key]))
     hidden = [p for p in plan if p[1] is not None and p[1].ident[-1] > 1 + len(p[2]) and not _has_rc_line(p[1].data, line)]
-    for real, _, aliases in hidden:
-        unreadable += [Leftover(name, "kept", f"{KEEP_RC_HIDDEN_LINK}: {line}") for name in (real, *aliases)]
+    unreadable += _kept_names(hidden, f"{KEEP_RC_HIDDEN_LINK}: {line}")
     return unreadable, [p for p in plan if p not in hidden]
+
+
+def _kept_names(entries: list[tuple[Path, Any, list[Path]]], reason: str) -> list[Leftover]:
+    """足す先（`_rc_plan` の計画の行）の実体と、同じ実体のほかの名前すべてを `kept` にする。"""
+    return [Leftover(name, "kept", reason) for real, _, aliases in entries for name in (real, *aliases)]
+
+
+def _needs_line(got: Any, line: str) -> bool:
+    """読んだ本文 `got` に 1 行が無いか（無いファイルにも足す）。"""
+    return got is None or not _has_rc_line(got.data, line)
+
+
+def _drop_unshown(
+    plan: list[tuple[Path, Any, list[Path]]], line: str, shown: frozenset[Path]
+) -> tuple[list[Leftover], list[tuple[Path, Any, list[Path]]]]:
+    """足す先の実体を指す名前が 1 つでも表示（`shown`）で足すと示していなければ、その実体には足さず手で足す案内にする。"""
+    unshown = [p for p in plan if _needs_line(p[1], line) and not {p[0], *p[2]} <= shown]
+    return _kept_names(unshown, f"{KEEP_RC_UNSHOWN}: {line}"), [p for p in plan if p not in unshown]
 
 
 def _add_lines(place: Place, apply: bool, sh: Leftover, verify: Any = None, shown: frozenset[Path] | None = None) -> list[Leftover]:
@@ -693,11 +710,9 @@ def _add_lines(place: Place, apply: bool, sh: Leftover, verify: Any = None, show
     line = rc_line(place.rc_file)
     unreadable, plan = _rc_plan(place, line)
     if shown is not None:
-        unshown = [p for p in plan if (p[1] is None or not _has_rc_line(p[1].data, line)) and not {p[0], *p[2]} <= shown]
-        for real, _, aliases in unshown:
-            unreadable += [Leftover(name, "kept", f"{KEEP_RC_UNSHOWN}: {line}") for name in (real, *aliases)]
-        plan = [p for p in plan if p not in unshown]
-    adding = [real for real, got, _ in plan if got is None or not _has_rc_line(got.data, line)]
+        unshown, plan = _drop_unshown(plan, line, shown)
+        unreadable += unshown
+    adding = [real for real, got, _ in plan if _needs_line(got, line)]
     why = verify() if verify is not None and (adding or unreadable) else None
     if why is not None:
         return [Leftover(sh.path, "kept", why)]

@@ -475,22 +475,48 @@ def verify(
         env, (cwd / config_dir).absolute(), cwd, argv, extra=account_effective.Extra(pin=helper is not None)
     )
     if (expected.get("NDF_CLAUDE_ACCOUNT") or "").startswith(KEY_PREFIX):  # noqa: NDF501 利用者の入力: 無い名前は登録簿のキーでない
-        if not (helper is not None and r.helper == helper and r.helper_origin == "--settings" and _key_ok(r, expected)):
-            return "key_overridden", r
-        if None in r.pins.values():
-            return "key_pin", r
-        return ("key_gate" if _gate_off(r, env, argv, cwd, key) else None), r
+        return (_key_child_reason(r, helper, expected) or ("key_gate" if _gate_off(r, env, argv, cwd, key) else None)), r
+    found = _metered_reason(r, helper, expected)
+    return (found or ("key_gate" if key is not None and _gate_off(r, env, argv, cwd, key) else None)), r
+
+
+def _key_child_reason(r: account_effective.Resolved, helper: Optional[str], expected: Mapping[str, str]) -> Optional[str]:
+    """登録簿のキーの子の、関所を除く外れの理由（`key_overridden`・`key_pin`）。外れが無ければ None。"""
+    if not (helper is not None and _settings_helper(r, helper) and _key_ok(r, expected)):
+        return "key_overridden"
+    if None in r.pins.values():
+        return "key_pin"
+    return None
+
+
+def _metered_reason(r: account_effective.Resolved, helper: Optional[str], expected: Mapping[str, str]) -> Optional[str]:
+    """従量の接続の子の、関所を除く外れの理由（`metered_overridden`・`key_pin`）。外れが無ければ None。"""
     want = _provider(expected)
-    same = all((r.env.get(k) or "") == (expected.get(k) or "") for k in _CHECKED_VALUES)  # noqa: NDF501 利用者の入力: 無いと空文字を同じに読む
-    if helper is None:
-        mine = r.helper is None
-    else:
-        mine = r.helper == helper and r.helper_origin == "--settings" and reg.declared_env(r.env) == reg.declared_env(expected)
+    same = _same_env_values(r, expected, _CHECKED_VALUES)
+    mine = _metered_helper(r, helper, expected)
     if not (want is not None and _provider(r.env) == want and same and mine and not r.unresolved):
-        return "metered_overridden", r
+        return "metered_overridden"
     if helper is not None and None in r.pins.values():
-        return "key_pin", r  # 照らせない設定ファイルでは最初の払い出しが拒まれる。旧子を止める前に候補から外す
-    return ("key_gate" if key is not None and _gate_off(r, env, argv, cwd, key) else None), r
+        return "key_pin"  # 照らせない設定ファイルでは最初の払い出しが拒まれる。旧子を止める前に候補から外す
+    return None
+
+
+def _settings_helper(r: account_effective.Resolved, helper: str) -> bool:
+    """実効の helper が合成した文字列 `helper` で、出所が `--settings` か。"""
+    return r.helper == helper and r.helper_origin == "--settings"
+
+
+def _metered_helper(r: account_effective.Resolved, helper: Optional[str], expected: Mapping[str, str]) -> bool:
+    """従量の接続の子の実効の helper が期待どおりか。合成しなければ helper が無く、合成すれば `--settings` の `helper` で、
+    helper が読む従量の接続の設定が期待値と同じ。"""
+    if helper is None:
+        return r.helper is None
+    return _settings_helper(r, helper) and reg.declared_env(r.env) == reg.declared_env(expected)
+
+
+def _same_env_values(r: account_effective.Resolved, expected: Mapping[str, str], keys: Sequence[str]) -> bool:
+    """変数 `keys` の実効値が期待値と同じか。"""
+    return all((r.env.get(k) or "") == (expected.get(k) or "") for k in keys)  # noqa: NDF501 利用者の入力: 無いと空文字を同じに読む
 
 
 def _key_ok(r: account_effective.Resolved, expected: Mapping[str, str]) -> bool:
@@ -502,7 +528,7 @@ def _key_ok(r: account_effective.Resolved, expected: Mapping[str, str]) -> bool:
         and all(reg.provider_on(r.env.get(k)) is False for k in reg.PROVIDER_ENV)
         and not any(r.env.get(k) for k in (*reg.AUTH_ENV, "ANTHROPIC_CUSTOM_HEADERS"))
         and (raw == "" or raw.rstrip("/") == account_effective.DEFAULT_API_URL)  # 空かは元の値で見る（`/` だけの値を空と読まない）
-        and all((r.env.get(k) or "") == (expected.get(k) or "") for k in _KEY_SAME)  # noqa: NDF501 利用者の入力: 無いと空文字を同じに読む
+        and _same_env_values(r, expected, _KEY_SAME)
     )
 
 
@@ -555,9 +581,7 @@ def fallbacks(
     extra = {str(source): account_effective.stat_stamp(source)} if source is not None else {}  # 通ったか外れたかによらず依存先に入れる
     path = str(reg.book_path(read.store))
     # 元の `--settings` と登録簿は 1 回だけ読み、名前ごとに違う helper の合成と確かめだけを当てる
-    book = _book(read.store) if read.registry else None
-    on = read.keys and book is not None and reg.use_on(book)
-    names = sorted(n for n, row in book["keys"].items() if not account_budget.is_spent(row, time.time())) if on else []
+    book, names = _live_keys(read)
     gated = bool(names) or (metered is not None and _is_key(metered))
     src = _source(argv, cwd) if gated else ({}, False)
 
@@ -573,11 +597,7 @@ def fallbacks(
         env = session_env.child_env(environ, Path(), reg.METERED, decided=True)  # 起動先を確定した子の環境（状態の保存先を読まない）
         got = _build(env, metered, cwd, argv, [], src)
         # 設定が `PATH` を重ねれば、実際の子と同じくその `PATH` で `claude` を解く
-        own = (
-            exe_in(got.child)
-            if not isinstance(got, str) and got.helper is not None and got.child.get("PATH") != environ.get("PATH")
-            else None
-        )
+        own = exe_in(got.child) if _own_path(got, environ) else None
         out.append(_probe(reg.METERED, got, {**read.stamps, **extra}, cwd, environ, own or exe_of))
     for name in names:
         target = f"{KEY_PREFIX}{name}"
@@ -586,6 +606,18 @@ def fallbacks(
             got = _key_build(env, name, book, argv, [], src)
             out.append(_probe(target, got, {path: read.stamps.get(path), **extra}, cwd, environ, exe_of))
     return out
+
+
+def _live_keys(read: Read) -> tuple[Optional[dict], list[str]]:
+    """登録簿（読まない起動は None）と、候補に並べる API キーの名前（`off` でなく使い切っていないもの。キーを渡せない起動は空）。"""
+    book = _book(read.store) if read.registry else None
+    on = read.keys and book is not None and reg.use_on(book)
+    return book, (sorted(n for n, row in book["keys"].items() if not account_budget.is_spent(row, time.time())) if on else [])
+
+
+def _own_path(got: Union[Made, str], environ: Mapping[str, str]) -> bool:
+    """合成した helper の設定が `PATH` を重ねたか（実際の子と同じく、その `PATH` で `claude` を解き直す）。"""
+    return not isinstance(got, str) and got.helper is not None and got.child.get("PATH") != environ.get("PATH")
 
 
 def _probe(
@@ -669,14 +701,7 @@ def _sweep_in(fd: int) -> None:
         names = os.listdir(fd)
     except OSError:  # noqa: NDF401 ファイル: 列挙できない保存先の残骸は次の起動で消す
         return
-    temps = [n for n in names if n.endswith(".json") and not n.endswith(PIN_SUFFIX) and _owner_ended(n[: -len(".json")])]
-    stems = {
-        s
-        for n in names
-        if (s := n[: -len(PIN_SUFFIX)] if n.endswith(PIN_SUFFIX) else n[: -len(PIN_OK_SUFFIX)] if n.endswith(PIN_OK_SUFFIX) else None)
-        is not None
-        and _owner_ended(s)
-    }
+    temps, stems = _sweep_candidates(names)
     if not temps and not stems:
         return
     sweep = procinfo.sweep_cmdlines()
@@ -685,9 +710,35 @@ def _sweep_in(fd: int) -> None:
     cmdlines, since = sweep
     if since is not None and not procinfo.shuts_out_others(fd):
         return
+    _sweep_temps(fd, temps, since, cmdlines)
+    _sweep_pins(fd, stems, since, cmdlines)
+
+
+def _sweep_candidates(names: list[str]) -> tuple[list[str], set[str]]:
+    """消す候補。オーナーの終わった合成の一時ファイルの名前と、固定のファイルの名前の幹。"""
+    temps = [n for n in names if n.endswith(".json") and not n.endswith(PIN_SUFFIX) and _owner_ended(n[: -len(".json")])]
+    stems = {s for n in names if (s := _pin_stem(n)) is not None and _owner_ended(s)}
+    return temps, stems
+
+
+def _pin_stem(name: str) -> Optional[str]:
+    """固定のファイル（`PIN_SUFFIX`）か、その確かめのファイル（`PIN_OK_SUFFIX`）の名前の幹。どちらでもなければ None。"""
+    if name.endswith(PIN_SUFFIX):
+        return name[: -len(PIN_SUFFIX)]
+    if name.endswith(PIN_OK_SUFFIX):
+        return name[: -len(PIN_OK_SUFFIX)]
+    return None
+
+
+def _sweep_temps(fd: int, temps: list[str], since: Optional[float], cmdlines: list[list[str]]) -> None:
+    """合成の一時ファイルのうち、外したプロセスより後に作られ、起動引数に載っていないものを消す。"""
     for n in temps:
         if not _candidate_blocked(n[: -len(".json")], since) and not _named(n, cmdlines):
             made_files.unlink_at(fd, n)
+
+
+def _sweep_pins(fd: int, stems: set[str], since: Optional[float], cmdlines: list[list[str]]) -> None:
+    """固定のファイルとその確かめのファイルのうち、合成の一時ファイルが残っておらず、起動引数に載っていないものを消す。"""
     for stem in sorted(stems):
         pin = f"{stem}{PIN_SUFFIX}"
         if _candidate_blocked(stem, since) or _exists_at(fd, f"{stem}.json"):
