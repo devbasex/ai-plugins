@@ -40,7 +40,8 @@ def _context_resolve(args: argparse.Namespace) -> int:
         return result.emit(result.stopped(TOOL, "invalid", str(exc)))
     summary = f"判断開始の値 {got.decide_from} / 運用上限 {got.limit}"
     metrics = {"decide_from": got.decide_from, "limit": got.limit}
-    return result.emit(result.result(TOOL, result.OK, summary, items=[got.as_dict()], metrics=metrics))
+    warnings = context_thresholds.auto_compact_first(got, tables.policy_value)
+    return result.emit(result.result(TOOL, result.OK, summary, items=[got.as_dict()], metrics=metrics, warnings=warnings))
 
 
 def _context_record(args: argparse.Namespace) -> int:

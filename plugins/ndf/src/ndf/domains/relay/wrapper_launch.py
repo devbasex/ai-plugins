@@ -29,6 +29,7 @@ from ndf.domains.relay import (
     account_dir,
     account_fresh,
     accounts,
+    idle_compaction,
     key_helper,
     launch_inputs,
     launch_target,
@@ -196,6 +197,14 @@ class LaunchSteps:
             return RewakePlan()
         return RewakePlan(True, versions, settings, cli_floor.resolve(CLAUDE, env, self.s.cwd))
 
+    def _idle_off(self, argv: list[str]) -> list[str]:
+        """子の `--settings` に `idleCompaction: false` を足す（#6289）。利用者の値に従って足さないときは、その出所を記録に残す。"""
+        why = idle_compaction.kept((*self.s.args, *self.s.first_args), self.s.environ, self.s.cwd)
+        if why is not None:
+            self._log({"kind": "idle_compaction", "reason": why})
+            return argv
+        return account_choice.with_settings(argv, idle_compaction.SETTINGS)
+
     def _gate_before(self, name: Optional[str], req: Launch, env: Mapping[str, str], decl: Any) -> Gate:
         """候補の実行ファイルを解き、下限の確かめと同じ実行ファイルなら記録からバージョンを読む。前提が無ければ何も解かない。"""
         if not self.rewake.ready:
@@ -247,7 +256,7 @@ class LaunchSteps:
         version = self._gate_after(g, key)
         if self.rewake.settings is None or version not in self.rewake.versions:
             return built, False, version
-        return (account_choice.merged_settings if key else account_choice.with_settings)(built, self.rewake.settings), True, version
+        return account_choice.with_settings(built, self.rewake.settings), True, version
 
     def _rewake_child(self, launch: str, env: Mapping[str, str], on: bool, version: Optional[str]) -> dict[str, str]:
         """子の環境の `NDF_RELAY_REWAKE` を登録の有無にそろえ、バージョンを起動の行のために残す。

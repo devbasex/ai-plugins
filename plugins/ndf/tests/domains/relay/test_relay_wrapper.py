@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 from ndf.domains.relay import accounts, again, markers, registry, signals, stop_signal, switch_decide, wrapper, wrapper_again
 from ndf.domains.relay.account_decide import Usage
+from ndf.domains.relay.idle_compaction import SETTINGS as IDLE_OFF
 from ndf.domains.relay.plugin_update import Target, Updated
 from relay_children import (
     LIMIT_LINE,
@@ -44,7 +45,7 @@ def test_next_block_starts_a_new_session_with_the_block_and_a_relay_mark(tmp_pat
     ended, spawn, w = run_wrapper(tmp_path, [first, FakeChild([], 0)], prepare, markers={0: "/goal 次のセグメント"})
     assert ended.cause == "" and "書かずに終わった" in ended.reason
     (first, first_env), (second, second_env) = spawn.calls
-    assert first[:2] == [wrapper.CLAUDE, "--session-id"] and first[3:] == ["--model", "x", "最初の 1 行"]
+    assert first[:2] == [wrapper.CLAUDE, "--session-id"] and first[3:] == ["--settings", IDLE_OFF, "--model", "x", "最初の 1 行"]
     assert second[0:2] == [wrapper.CLAUDE, "--session-id"] and second[-1] == "/goal 次のセグメント" and second[2] != first[2]
     # カットポイントで使用率が高くても、上限に当たっていなければ同じアカウントで次のセグメントを始める（#5933）
     assert (first_env["NDF_CLAUDE_ACCOUNT"], second_env["NDF_CLAUDE_ACCOUNT"]) == ("team", "team")
@@ -463,8 +464,19 @@ def test_first_only_args_and_resume_stay_on_the_first_section(tmp_path):
         first_resume=True,
     )
     (first, _), (second, _) = spawn.calls
-    assert first == [wrapper.CLAUDE, "--resume", "11111111-1111-1111-1111-111111111111", "--model", "x", "-n", "作業", "最初の 1 行"]
-    assert second[1] == "--session-id" and second[2] != first[2] and second[3:] == ["--model", "x", "/goal 次"]
+    assert first == [
+        wrapper.CLAUDE,
+        "--resume",
+        "11111111-1111-1111-1111-111111111111",
+        "--settings",
+        IDLE_OFF,
+        "--model",
+        "x",
+        "-n",
+        "作業",
+        "最初の 1 行",
+    ]
+    assert second[1] == "--session-id" and second[2] != first[2] and second[3:] == ["--settings", IDLE_OFF, "--model", "x", "/goal 次"]
 
 
 # --- プラグインの更新と起動先の確認（#3812） ---

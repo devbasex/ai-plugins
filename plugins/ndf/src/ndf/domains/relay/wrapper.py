@@ -701,7 +701,7 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
         signals.drop_other_busy(self.dir, launch)  # 今の起動の記録は子の SessionStart の hook が書く（#4049）
         self.rewake = self._rewake_plan(env)  # 起床の hook の登録の前提（#4068）
         try:
-            got = self._launch_target(req, [CLAUDE, *head, *self.s.args, *once], launch)
+            got = self._launch_target(req, self._idle_off([CLAUDE, *head, *self.s.args, *once]), launch)
         except Halt as halt:
             got = halt.ended
         if not isinstance(got, Launched):

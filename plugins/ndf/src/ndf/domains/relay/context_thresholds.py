@@ -17,6 +17,10 @@ from ndf.core import settings as core
 
 DECIDE_FROM = "context.decide-from"  # 上限の設定の方針の名前（判断開始の値）
 LIMIT = "context.limit"  # 上限の設定の方針の名前（運用上限）
+AUTO_COMPACT = "context.auto-compact"  # 上限の設定の方針の名前（Claude Code の通常の自動圧縮が動く量。#6289）
+AUTO_COMPACT_FIRST = (
+    "運用上限 {limit} が Claude Code の自動圧縮の動く量（約 {auto}）以上なので、中継の切り替えより先に自動圧縮が動き、切り替えは起きない"
+)
 DEFAULT, FROM_ENV = "default", "env"
 # 値の名前 → 設定のキー
 KEYS = {"decide_from": "relay.context_decide_from", "limit": "relay.context_limit"}
@@ -78,6 +82,12 @@ def thresholds(environ: Mapping[str, str], value: Callable[[str, str], Any], ope
     if decide_from > limit:
         decide_from, sources["decide_from"] = limit, sources["limit"]
     return Thresholds(decide_from, limit, sources)
+
+
+def auto_compact_first(got: Thresholds, value: Callable[[str, str], Any]) -> list[str]:
+    """運用上限が通常の自動圧縮の動く量以上なら、切り替えが起きないことを知らせる 1 文（#6289）。下回れば空。"""
+    auto = int(value(AUTO_COMPACT, "count"))
+    return [AUTO_COMPACT_FIRST.format(limit=got.limit, auto=auto)] if got.limit >= auto else []
 
 
 def lenient(environ: Mapping[str, str], value: Callable[[str, str], Any], opened: core.Settings) -> Thresholds:

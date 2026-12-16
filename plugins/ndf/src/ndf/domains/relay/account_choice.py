@@ -390,17 +390,16 @@ def _decl_or_read(store: Path, env: Mapping[str, str], decl: Union[Decl, str, No
 
 
 def with_settings(argv: list[str], settings: str) -> list[str]:
-    """起動の引数の頭（`claude` と `--session-id`・`--resume` の 2 語）の直後に `--settings <JSON>` を差し込む。"""
-    return [*argv[:3], "--settings", settings, *argv[3:]]
-
-
-def merged_settings(argv: list[str], settings: str) -> list[str]:
-    """キーの子の 1 つの `--settings` の JSON の `hooks.Stop` に、起床の hook の登録を足す（`--settings` を 2 つにしない）。"""
+    """起動の引数の頭（`claude` と `--session-id`・`--resume` の 2 語）の直後に `--settings <JSON>` を差し込む。中継が足した `--settings`
+    （キーの子の合成も含む）が既にあれば、その JSON に重ねる（2 つにしない。`hooks` は出来事ごとに後ろへ足す。#6289）。"""
+    if "--settings" not in argv:
+        return [*argv[:3], "--settings", settings, *argv[3:]]
     at = argv.index("--settings") + 1
-    got = json.loads(argv[at])
-    hooks = got.setdefault("hooks", {})
-    hooks["Stop"] = [*hooks.get("Stop", []), *json.loads(settings)["hooks"]["Stop"]]  # noqa: NDF502 利用者の入力: Stop の無い設定は空の並び
-    return [*argv[:at], json.dumps(got), *argv[at + 1 :]]
+    got, add = json.loads(argv[at]), json.loads(settings)
+    for event, groups in add.pop("hooks", {}).items():
+        hooks = got.setdefault("hooks", {})
+        hooks[event] = [*hooks.get(event, []), *groups]  # noqa: NDF502 利用者の入力: その出来事の無い設定は空の並び
+    return [*argv[:at], json.dumps({**got, **add}), *argv[at + 1 :]]
 
 
 def has_settings(args: Sequence[str]) -> bool:

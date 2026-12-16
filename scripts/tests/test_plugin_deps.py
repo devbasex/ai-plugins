@@ -2436,6 +2436,8 @@ DYNAMIC_TAILS = {
     # 判断の入力（`launch_inputs.Reader`）が起動できるかを確かめる起動引数。`_start` と同じ `args` の並び
     ("domains/relay/wrapper.py", "__init__"): None,
     ("domains/relay/cli.py", "_passthrough"): None,
+    # 子の `idleCompaction` の実効値を読むための起動引数（起動はしない）。`_start` と同じ `args` の並び（#6289）
+    ("domains/relay/idle_compaction.py", "kept"): None,
 }
 # claude のトップレベルの引数を組み立てるモジュール（語の並びの頭に実行ファイルを置かない引数の字面）
 CLAUDE_TOP_MODULES = ("adapters/claude.py", "domains/relay/wrapper.py")
