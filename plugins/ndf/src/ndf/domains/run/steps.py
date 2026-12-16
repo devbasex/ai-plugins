@@ -93,6 +93,7 @@ def prepare(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         if created:
             for note in room.ensure_room(job, [tree.parent, job.folder]):
                 job.say(note)
+            git.run("worktree", "prune")  # 消された作業場所の登録が残っていると、同じ場所へ作れない（#6256）
             git.run("worktree", "add", "--no-track", "-B", branch, str(tree), prior.start_point(job, git, branch))
     job.save(branch=branch, worktree=str(tree))
     if created:
