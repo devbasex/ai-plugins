@@ -8,8 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from ndf.contracts import named_cap
-from ndf.domains.relay import hub, registry
+from ndf.domains.relay import hub, named_cap, registry
 from relay_hub_fakes import hub_context
 
 
@@ -39,13 +38,13 @@ def test_4044_a_restart_counts_the_held_lanes_without_its_own_target(ctx):
 
 def _lanes_with_one_stopped(ctx):
     """上限 2 で、実行中の行を持つレーン lane-a・lane-b の席を書き、lane-a のラッパーだけを止める。別の名前の other は登録簿にあり止まっている。"""
-    named_cap.write(ctx.state_dir, 3)
+    named_cap.write_cap(ctx.environ, 3)
     _spawned(ctx, "other")
     assert hub.submit(ctx, _replace("lane-a", seat="lane:x:a")).ok
     assert hub.submit(ctx, _replace("lane-b", seat="lane:x:b")).ok
     assert hub.submit(ctx, {"kind": "stop", "name": "other"}).ok
     assert hub.submit(ctx, {"kind": "stop", "name": "lane-a"}).ok
-    named_cap.write(ctx.state_dir, 2)
+    named_cap.write_cap(ctx.environ, 2)
     return ["lane-a", "lane-b"]
 
 
@@ -65,7 +64,7 @@ def test_4044_a_plain_spawn_counts_the_stopped_lane_and_the_continuation_stays_w
 
 def test_4044_a_plain_spawn_with_room_left_goes_through(ctx):
     """held に無い名前の通常の起動は、held と動いているラッパーを合わせても空きがあれば通る。"""
-    named_cap.write(ctx.state_dir, 3)
+    named_cap.write_cap(ctx.environ, 3)
     _spawned(ctx, "t1")
     assert hub.submit(ctx, {"kind": "spawn", "name": "t2", "held": ["t1", "stopped-lane"]}).ok
 
@@ -83,7 +82,7 @@ def test_4044_a_restart_of_another_stopped_name_is_refused_and_the_lanes_own_res
 def test_4044_a_plain_spawn_of_a_held_name_is_refused_and_keeps_the_seat(ctx):
     """held の名前の通常の起動は、空きがあっても断り、登録簿の席を変えない。その後の同じ席の続きの起動は通る（#4044 の決定 1）。"""
     held = _lanes_with_one_stopped(ctx)
-    named_cap.write(ctx.state_dir, 5)
+    named_cap.write_cap(ctx.environ, 5)
     got = hub.submit(ctx, {"kind": "spawn", "name": "lane-a", "held": held})
     assert (got.ok, got.cause, got.items) == (False, "refused", [])
     assert "ndf relay restart lane-a" in got.summary and not ctx.tmux.has("lane-a")
@@ -95,7 +94,7 @@ def test_4044_a_plain_spawn_of_a_registered_name_is_refused_when_the_names_are_u
     """頼む側が名前を読めなかった（held_unknown）通常の起動は、登録簿にある名前なら空きがあっても断り、席と起動引数を残す。
     別の名前は今の本数の判定で通る（PR 5137 の r1-1）。"""
     _lanes_with_one_stopped(ctx)
-    named_cap.write(ctx.state_dir, 5)
+    named_cap.write_cap(ctx.environ, 5)
     before = registry.read_registry(hub.hub_dir(ctx.state_dir))["lane-a"]
     got = hub.submit(ctx, {"kind": "spawn", "name": "lane-a", "args": ["--other"], "held_unknown": True})
     assert (got.ok, got.cause, got.items) == (False, "refused", [])
@@ -106,7 +105,7 @@ def test_4044_a_plain_spawn_of_a_registered_name_is_refused_when_the_names_are_u
 
 def _two_running(ctx):
     """上限 2 で、実行中の行を持つレーン lane-a・lane-b のラッパーが動いている。lane-b は待機レーン（#5151）。"""
-    named_cap.write(ctx.state_dir, 2)
+    named_cap.write_cap(ctx.environ, 2)
     assert hub.submit(ctx, _replace("lane-a", seat="lane:x:a")).ok
     assert hub.submit(ctx, _replace("lane-b", seat="lane:x:b")).ok
     return ["lane-a", "lane-b"]
@@ -136,7 +135,7 @@ def test_5151_a_plain_spawn_of_a_standby_name_is_still_refused_and_keeps_the_sea
     """I7: 待機レーンの名前も held に残るので、その名前の通常の起動は空きがあっても断り、登録の席を変えない。"""
     held = _two_running(ctx)
     assert hub.submit(ctx, {"kind": "stop", "name": "lane-b"}).ok
-    named_cap.write(ctx.state_dir, 5)
+    named_cap.write_cap(ctx.environ, 5)
     got = hub.submit(ctx, {"kind": hub.HELD_SPAWN, "name": "lane-b", "args": ["--other"], "held": held, "standby": ["lane-b"]})
     assert (got.ok, got.cause, got.items) == (False, "refused", [])
     assert registry.read_registry(hub.hub_dir(ctx.state_dir))["lane-b"]["seat"] == "lane:x:b"
@@ -158,7 +157,7 @@ def test_5151_a_target_also_named_in_standby_is_subtracted_only_once(ctx):
     """対象が standby にもあっても 1 回だけ引く。lane-a の置き換えは、lane-b を数えて上限 2 に収まり、lane-c は断る。"""
     held = _two_running(ctx)
     assert hub.submit(ctx, {**_replace("lane-a", seat="lane:x:a"), "held": held, "standby": ["lane-a"]}).ok
-    named_cap.write(ctx.state_dir, 1)
+    named_cap.write_cap(ctx.environ, 1)
     got = hub.submit(ctx, {**_replace("lane-a", seat="lane:x:a"), "held": held, "standby": ["lane-a"]})
     assert got.cause == "refused" and got.items == [{"refusal": "max-named", "running": 1, "cap": 1}]
 

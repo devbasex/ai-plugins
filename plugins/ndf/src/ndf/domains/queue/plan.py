@@ -7,7 +7,7 @@
 
 1. 休む（確かめのサイクル。AI を使わない）: 流している `ndf run` の状態を読み（`queue_observe`）、起点を測る（`queue_look`。`trigger`）。
    判断の時期が来た・空いたスロットと流せる Issue があれば進む。無ければメッセージ（人の要望・中断・再開）を `queue.rest` の間隔まで待って読み直す
-2. 判断する（判断のサイクル。AI を使う）: 起点に当たり、前の判断から `queue.judge-interval` の秒が経った（人の要望・範囲の変化・初めての判断は
+2. 判断する（判断のサイクル。AI を使う）: 起点に当たり、前の判断から設定の `queue.judge_interval_seconds` の秒が経った（人の要望・範囲の変化・初めての判断は
    待たない）リポジトリごとに、材料を集めて AI に判断させる（`queue_judge`。回答の形は `workflow/queue/judge.schema.json`）。
    間隔を待つ間の出来事は計画の `unjudged` に貯めて次の判断へまとめて渡すので、確かめを短い間隔で回しても判断の回数は増えない（#6185）
 3. 実行する: Issue を閉じる・まとめ用の Issue を起票する・本文に追記する・待ち行列を並べ替える（`queue_apply`）。流している Issue は止めない
@@ -29,6 +29,7 @@
 from __future__ import annotations
 
 import copy
+import os
 import re
 import time
 from collections.abc import Mapping, Sequence
@@ -37,12 +38,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
 from ndf.contracts import limits
-from ndf.core import durable, durable_calls
+from ndf.core import durable, durable_calls, settings
 from ndf.domains.queue import account_usage, concurrency, events, priority, release_answer, trigger
 from ndf.domains.queue.notices import notify_people
 from ndf.domains.queue.observe import guard_repo, look_repo, observe_repo, read_facts, read_release_hold, read_scope, read_usage
 from ndf.domains.queue.pause import paused
-from ndf.domains.queue.scope import INSIDE, NAMED, SCOPE, scopes
+from ndf.domains.queue.scope import INSIDE, NAMED, SCOPE
 from ndf.domains.queue.settle import named_with, settle_answer
 from ndf.domains.queue.shape import (
     AGAIN,
@@ -71,7 +72,9 @@ if TYPE_CHECKING:
 TOPIC = "queue-message"
 PREFIX = "queue-cycle-"
 LIMIT = "queue.rest"
-# AI の判断の最短の間隔（#6185）
+# AI の判断の最短の間隔の設定のキー（#6247）
+JUDGE_KEY = "queue.judge_interval_seconds"
+# 設定に書いていないときの、AI の判断の最短の間隔（#6185）
 JUDGE_INTERVAL = "queue.judge-interval"
 # 記録の DB に残す終わった周の数（#6234）
 KEEP = "queue.keep-cycles"
@@ -260,12 +263,11 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
     if state[NEWER_VERSION] is not None:
         return state, {}
     happened: dict[str, list[str]] = {}
-    state[concurrency.LIMIT] = concurrency.saved_limit(_ctx["folder"]) or world.concurrency
-    ranks, allowed = priority.priorities(_ctx["folder"]), scopes(_ctx["folder"])
+    state[concurrency.LIMIT] = concurrency.saved_limit(os.environ) or world.concurrency
     for main, entry in state["repos"].items():
-        entry[priority.RANK] = ranks.get(main)
-        if entry.get(SCOPE) != allowed.get(main):  # 前の範囲の Issue を残さない（読めない間は何も流さない）
-            entry[SCOPE], entry[INSIDE] = allowed.get(main), []
+        entry[priority.RANK], allowed = world.rank(main), world.scope(main)
+        if entry.get(SCOPE) != allowed:  # 前の範囲の Issue を残さない（読めない間は何も流さない）
+            entry[SCOPE], entry[INSIDE] = allowed, []
         before = list(entry["running"])
         happened[main] = observe_repo(world, main, entry, pause)
         events.note_ended(state, main, before)
@@ -278,6 +280,12 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
             happened.pop(main)
     notify_people(world, state, pause)
     return state, happened
+
+
+def judge_gap() -> float:
+    """AI の判断の最短の間隔の秒。設定に書いていなければ上限の設定の値。"""
+    got = settings.Settings(None, None, os.environ).resolve(JUDGE_KEY)
+    return limits.seconds(JUDGE_INTERVAL) if got.scope == settings.DEFAULT else float(got.value)
 
 
 @durable.step
@@ -296,7 +304,7 @@ def queue_look(state: Mapping[str, Any], happened: Mapping[str, list[str]]) -> d
     world: World = _ctx["world"]
     pause = paused(_ctx["folder"])
     at = datetime.now(timezone.utc)
-    gap = limits.seconds(JUDGE_INTERVAL)
+    gap = judge_gap()
     repos: dict[str, Any] = {}
     for main, entry in state["repos"].items():
         if entry["leaving"]:

@@ -37,8 +37,8 @@ from typing import Any, Callable, Mapping, Optional
 from ndf import cli, identity
 from ndf.adapters import cli_floor
 from ndf.adapters.claude import CLAUDE
-from ndf.contracts import causes, limits, named_cap, result
-from ndf.core import places
+from ndf.contracts import causes, limits, result
+from ndf.core import places, settings
 from ndf.domains.relay import (
     account_choice,
     account_decide,
@@ -51,6 +51,7 @@ from ndf.domains.relay import (
     context_thresholds,
     hub,
     markers,
+    named_cap,
     notice,
     plugin_update,
     registry,
@@ -64,6 +65,7 @@ from ndf.domains.relay import (
 )
 from ndf.domains.relay import account_registry, cli_account, cli_cache, cli_context, procinfo
 from ndf.domains.relay.tmux import Tmux
+from ndf.domains.settings import scopes
 
 # 結果 JSON の tool の名前はサブコマンドの名前（SSOT は `cli.COMMANDS`）
 TOOL = cli.tool_of(__name__)
@@ -76,7 +78,7 @@ COMMANDS = {
     "restart": "名前つきのラッパーを再起動する（止める前に上限を判定する）",
     "stop": "名前つきのラッパーを止める（--all ですべて）",
     "ls": "名前つきのラッパーの一覧と状態",
-    "cap": "同時に動かすラッパーの数の上限（マシンの設定）を出す・書く（--named）・消す（--clear）",
+    "cap": "同時に動かすラッパーの数の上限（設定の relay.max_named）を出す・書く（--named）・消す（--clear）",
     "answer": "名前つきのラッパーで開いている質問へ回答の 1 行を渡し、ラッパーが会話へ入力するのを待つ",
     "mark": "子へ入力を送る前に中継のマーカーを立てる",
     "decide": "セグメントの状態の JSON（標準入力）から次の手を出す",
@@ -281,15 +283,16 @@ def _hub(args: argparse.Namespace) -> int:
 
 
 def _cap(args: argparse.Namespace) -> int:
-    """`ndf relay cap [--named <数> | --clear]`: マシンの設定の上限を書く・消す。引数なしなら今の値と出所を出す（#3989 の決定 4）。"""
-    state_dir = identity.load().state_dir
+    """`ndf relay cap [--named <数> | --clear]`: この環境のスコープ（コンテナか所有PC）の設定 `relay.max_named` を書く・消す。
+
+    引数なしなら今の値と決めたスコープを出す（#3989 の決定 4・#6247）。"""
     if args.named is not None:
         if args.named < 1:
             return result.emit(result.stopped(TOOL, "invalid", f"上限は 1 以上の整数にする: {args.named}"))
-        named_cap.write(state_dir, args.named)
+        named_cap.write_cap(os.environ, args.named)
     elif args.clear:
-        named_cap.write(state_dir, None)
-    got = named_cap.read(os.environ, state_dir)
+        named_cap.write_cap(os.environ, None)
+    got = named_cap.read(os.environ)
     verb = "書いた" if args.named is not None else "消した" if args.clear else "読んだ"
     summary = f"同時に動かす数の上限 {got.value}（出所 {got.source}）を{verb}"
     return result.emit(result.result(TOOL, result.OK, summary, metrics={"value": got.value, "source": got.source}))
@@ -348,6 +351,12 @@ def _cwd(environ: Mapping[str, str]) -> tuple[Path, Optional[str]]:
         return Path(label), label
 
 
+def _context_limit(environ: Mapping[str, str], cwd: Path, cwd_lost: Optional[str]) -> int:
+    """作業ディレクトリから見た設定の運用上限（消えていればリポジトリの無い設定）。設定のファイルが読めなければ `SettingsError`。"""
+    opened = settings.Settings(None, None, environ) if cwd_lost else scopes.opened_at(cwd)
+    return context_thresholds.thresholds(environ, limits.value, opened).limit
+
+
 def _session_args(rest: list[str], parsed: Optional[claude_args.Parsed]) -> dict[str, Any]:
     """`wrapper.Settings` のうちセッションごとの引数の 4 項目。`parsed` が無ければ `rest` をすべてのセッションに付ける。"""
     if not parsed:
@@ -391,7 +400,7 @@ def wrapper_settings(
         quiet=limits.seconds("relay.quiet"),
         stall=limits.seconds("relay.stall"),
         spin=hub.spin_of(environ),
-        context_limit=context_thresholds.thresholds(environ, limits.value).limit,
+        context_limit=_context_limit(environ, cwd, cwd_lost),
         need=account_choice.need(account_lease.TALK),
         transcript_bytes=int(limits.value("relay.transcript-tail", "count")),
         update=updater,
@@ -567,8 +576,8 @@ def _parser() -> argparse.ArgumentParser:
         "--if-absent", action="store_true", help="置き換えの対象が動いていれば、止めも起動もせずに成功で返す（消えたラッパーの起動し直し）"
     )
     cap = p["cap"].add_mutually_exclusive_group()
-    cap.add_argument("--named", type=int, help="マシンの設定の上限を書く（1 以上の整数）")
-    cap.add_argument("--clear", action="store_true", help="マシンの設定を消す（環境変数 → 上限の設定に戻る）")
+    cap.add_argument("--named", type=int, help="この環境（コンテナか所有PC）の設定 relay.max_named に上限を書く（1 以上の整数）")
+    cap.add_argument("--clear", action="store_true", help="この環境の設定 relay.max_named を消す（ほかのスコープか上限の設定に戻る）")
     p["ls"].add_argument("--activity", action="store_true", help="動いている行に conductor の活動（turn_done・moved・background）も載せる")
     p["restart"].add_argument("name")
     stop = p["stop"].add_mutually_exclusive_group(required=True)
@@ -666,6 +675,7 @@ def main(argv: list[str]) -> int:
             print("引数を読めない（引数は表示しない）。キーの値は標準入力か --key-file で渡す", file=sys.stderr)
         return causes.exit_code("invalid") if exc.code else 0
     try:
+        named_cap.adopt_old_cap(os.environ, identity.load().state_dir)  # 前のバージョンの ndf relay cap の値を設定へ移す（#6247）
         return HANDLERS[args.action](args)
     except (
         accounts.AccountError,
@@ -674,5 +684,6 @@ def main(argv: list[str]) -> int:
         registry.RegistryError,
         limits.EnvError,
         named_cap.NamedCapError,
+        settings.SettingsError,
     ) as exc:
         return result.emit(result.stopped(TOOL, "invalid", str(exc)))

@@ -8,12 +8,15 @@ from __future__ import annotations
 import argparse
 import os
 import time
+from pathlib import Path
 from typing import Any, Callable, Optional
 
 from ndf import cli
 from ndf.contracts import result
+from ndf.core import settings
 from ndf.domains.hooks import tables
 from ndf.domains.relay import context_records, context_report, context_thresholds
+from ndf.domains.settings import scopes
 
 # 結果 JSON の tool の名前はサブコマンドの名前（SSOT は `cli.COMMANDS`）
 TOOL = cli.tool_of(f"{__package__}.cli")
@@ -25,8 +28,16 @@ CONTEXT_COMMANDS = {
 }
 
 
+def _here() -> context_thresholds.Thresholds:
+    """今の場所から見た設定の 2 つの値。設定のファイルが読めなければ `settings.SettingsError`。"""
+    return context_thresholds.thresholds(os.environ, tables.policy_value, scopes.opened_at(Path.cwd()))
+
+
 def _context_resolve(args: argparse.Namespace) -> int:
-    got = context_thresholds.thresholds(os.environ, tables.policy_value)
+    try:
+        got = _here()
+    except settings.SettingsError as exc:
+        return result.emit(result.stopped(TOOL, "invalid", str(exc)))
     summary = f"判断開始の値 {got.decide_from} / 運用上限 {got.limit}"
     metrics = {"decide_from": got.decide_from, "limit": got.limit}
     return result.emit(result.result(TOOL, result.OK, summary, items=[got.as_dict()], metrics=metrics))
@@ -37,7 +48,10 @@ def _context_record(args: argparse.Namespace) -> int:
     raw_sid = os.environ.get("CLAUDE_CODE_SESSION_ID")
     sid = raw_sid if raw_sid else None  # noqa: NDF501 利用者の入力: 空の CLAUDE_CODE_SESSION_ID は未設定と同じ
     work = context_records.recorded_work(args.work, sid)
-    applied = context_thresholds.thresholds(os.environ, tables.policy_value)
+    try:
+        applied = _here()
+    except settings.SettingsError as exc:
+        return result.emit(result.stopped(TOOL, "invalid", str(exc)))
     row = context_records.record_row(sid, work, applied, args.event, args.reason)
     try:
         context_records.append(context_records.repo_key(root), row, os.environ)

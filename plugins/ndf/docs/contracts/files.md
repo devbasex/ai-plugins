@@ -80,6 +80,7 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `run-record` | `ndf-run` main:.ndf/run | `dbos.sqlite` | record | — | ndf run（RN1。Issue ごとの耐久ワークフローの記録。#5858） | kept | 内部（予告なく変えてよい） |
 | `runtime-policy` | `ndf` repo:.ndf | `runtimes.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `scoped-settings` | `ndf` repo:.ndf | `settings.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
+| `scoped-settings-local` | `ndf-main` main:.ndf | `settings.local.json` | ndf_settings | — | 人・ndf settings set --scope local・ndf queue --priority・--scope（その clone の値。settings.json のキーを上書きする。#6247） | kept | 内部（予告なく変えてよい） |
 | `scratch` | `ndf-tmp` repo:.ndf/tmp | `<id>/` | record | — | 各サブコマンド | run | 内部（予告なく変えてよい） |
 | `settings-changes` | `state-root` state:. | `settings-changes.jsonl` | record | — | ndf settings の set・unset・receive（#6247。誰が・いつ・どのスコープの何を変えたか。追記だけ） | kept | 内部（予告なく変えてよい） |
 | `tickets-root` | `state-root` state:. | `tickets/` | record | — | チケットの読み書き（#5418。<所有者>/<リポジトリ>/ の下に、書き込みの記録 writes.jsonl・下書き drafts/・チケットのコピー copies/<接続先>/・受け入れ条件の確認の記録 acceptance/<接続先>/ を置く。所有者だけが読める） | kept | 内部（予告なく変えてよい） |

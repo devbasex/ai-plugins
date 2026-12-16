@@ -461,7 +461,8 @@ def test_別のリポジトリで打つと回っている計画へ足し_状態�
     monkeypatch.chdir(other)
     monkeypatch.setattr(queue_cli.record, "stop_dbos", lambda: None)
     monkeypatch.setattr(queue_cli.runner, "live_runner", lambda _folder: {"pid": 1, "host": "h"})  # 別のプロセスが回している
-    monkeypatch.setattr(places, "prepare", lambda name, cwd, env=None: folder)  # 状態の保存先はマシンに 1 つ
+    real_prepare = places.prepare  # 状態の保存先はマシンに 1 つ（ほかの保存先は打った所のリポジトリのもの）
+    monkeypatch.setattr(places, "prepare", lambda name, cwd, env=None: folder if name == "ndf-queue" else real_prepare(name, cwd, env))
     assert queue_cli.main(["--priority", "1"]) == 0
     assert _last(capsys)["status"] == "ok"
     resting.join(60)
@@ -477,7 +478,8 @@ def test_優先は別の値を渡すと変わり_tmux_の中の起動し直し�
     monkeypatch.setattr(queue_cli, "_serve", lambda *_args: 0)
     for argv in (["--priority", "2"], ["--priority", "1"], ["--priority", "2", "--detached", "m.json"], []):
         assert queue_cli.main(argv) == 0
-    assert priority.priorities(folder) == {str(repo): 1}
+    assert priority.rank_of(str(repo), os.environ) == 1
+    assert not (folder / priority.OLD_FILE).exists()
 
 
 @pytest.mark.parametrize(

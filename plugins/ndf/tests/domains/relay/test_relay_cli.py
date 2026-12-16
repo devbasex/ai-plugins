@@ -12,6 +12,7 @@ import pytest
 from ndf import cli as top
 from ndf import identity, process_start
 from ndf.contracts import causes, limits
+from ndf.core import settings
 from ndf.domains.relay import (
     accounts,
     cli,
@@ -140,35 +141,51 @@ def test_hub_context_has_no_start_limit():
     assert not hasattr(ctx, "max_starts")
 
 
-def test_env_override_must_be_a_positive_integer(monkeypatch, capsys, last_result):
-    monkeypatch.setenv("NDF_RELAY_MAX_NAMED", "many")
-    assert cli.main(["cap"]) == causes.exit_code("invalid")
-    assert "NDF_RELAY_MAX_NAMED" in last_result(capsys.readouterr().out)["summary"]
+def _host_file() -> Path:
+    """この環境のスコープ（コンテナか所有PC）の設定のファイル。"""
+    return settings.scope_dir(os.environ) / f"{settings.host_scope(os.environ)}.json"
+
+
+def test_cap_writes_reads_and_clears_the_setting(monkeypatch, capsys, last_result):
+    """`ndf relay cap` は設定の relay.max_named を書き、次の読みが使う。消した環境変数は使わない。`--clear` で上限の設定に戻る（#6247）。"""
+    monkeypatch.setenv("NDF_RELAY_MAX_NAMED", "2")
+    scope = settings.host_scope(os.environ)
+    assert cli.main(["cap"]) == 0 and last_result(capsys.readouterr().out)["metrics"] == {"value": 6, "source": "default"}
+    assert cli.main(["cap", "--named", "4"]) == 0 and last_result(capsys.readouterr().out)["metrics"] == {"value": 4, "source": scope}
+    assert json.loads(_host_file().read_text(encoding="utf-8"))["relay"] == {"max_named": 4}
+    assert cli.main(["cap"]) == 0 and last_result(capsys.readouterr().out)["metrics"]["value"] == 4
+    assert cli.main(["cap", "--clear"]) == 0 and last_result(capsys.readouterr().out)["metrics"] == {"value": 6, "source": "default"}
     # ls は上限を読まない
     assert cli.main(["ls"]) == 0
-
-
-def test_cap_writes_reads_and_clears_the_machine_setting(monkeypatch, capsys, last_result):
-    """`ndf relay cap` の値を次の読みが使い、環境変数より先に読む。`--clear` で環境変数に戻る（#3989 の受け入れ条件 10）。"""
-    monkeypatch.setenv("NDF_RELAY_MAX_NAMED", "2")
-    assert cli.main(["cap"]) == 0 and last_result(capsys.readouterr().out)["metrics"] == {"value": 2, "source": "env"}
-    assert cli.main(["cap", "--named", "4"]) == 0 and last_result(capsys.readouterr().out)["metrics"] == {"value": 4, "source": "machine"}
-    assert cli.main(["cap"]) == 0 and last_result(capsys.readouterr().out)["metrics"]["value"] == 4
-    assert cli.main(["cap", "--clear"]) == 0 and last_result(capsys.readouterr().out)["metrics"] == {"value": 2, "source": "env"}
 
 
 @pytest.mark.parametrize("argv", [["cap", "--named", "0"], ["cap", "--named", "3", "--clear"], ["cap", "--named", "x"]])
 def test_cap_refuses_bad_arguments(capsys, argv):
     assert cli.main(argv) == causes.exit_code("invalid")
-    assert not (identity.load().state_dir / "relay" / "hub" / "cap.json").exists()
+    assert not _host_file().exists()
 
 
-def test_a_broken_machine_setting_is_an_invalid_result(capsys, last_result):
+def test_a_broken_setting_is_an_invalid_result(capsys, last_result):
+    _host_file().parent.mkdir(parents=True, exist_ok=True)
+    _host_file().write_text("broken", encoding="utf-8")
+    assert cli.main(["cap"]) == causes.exit_code("invalid")
+    assert str(_host_file()) in last_result(capsys.readouterr().out)["summary"]
+
+
+@pytest.mark.parametrize(
+    ("old", "written", "after"),
+    [('{"version": 1, "max_named": 3}', None, 3), ('{"version": 1, "max_named": 3}', 5, 5), ("broken", None, 6)],
+)
+def test_the_old_machine_setting_moves_into_the_setting_once(capsys, last_result, old, written, after):
+    """前のバージョンの ndf relay cap の値は、この環境のスコープへ移して消す。移す先に値があれば移す先を残し、壊れた値は移さない（#6247）。"""
+    if written is not None:
+        assert cli.main(["cap", "--named", str(written)]) == 0
     path = identity.load().state_dir / "relay" / "hub" / "cap.json"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("broken", encoding="utf-8")
-    assert cli.main(["cap"]) == causes.exit_code("invalid")
-    assert "マシンの設定" in last_result(capsys.readouterr().out)["summary"]
+    path.write_text(old, encoding="utf-8")
+    capsys.readouterr()
+    assert cli.main(["cap"]) == 0 and last_result(capsys.readouterr().out)["metrics"]["value"] == after
+    assert not path.exists()
 
 
 @pytest.mark.parametrize(

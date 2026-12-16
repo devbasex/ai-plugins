@@ -522,11 +522,11 @@
         },
         "--named": {
           "type": "integer",
-          "description": "マシンの設定の上限を書く（1 以上の整数）"
+          "description": "この環境（コンテナか所有PC）の設定 relay.max_named に上限を書く（1 以上の整数）"
         },
         "--clear": {
           "type": "boolean",
-          "description": "マシンの設定を消す（環境変数 → 上限の設定に戻る）"
+          "description": "この環境の設定 relay.max_named を消す（ほかのスコープか上限の設定に戻る）"
         }
       },
       "required": [

@@ -213,6 +213,8 @@ def _isolated_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.delenv(OK_TOOLS_OUT_ENV, raising=False)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    # ユーザー・所有PC・コンテナの設定（`<XDG_CONFIG_HOME>/ndf/settings`）は、テストを流す人のものを読まない（#6247）
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     # エントリポイント（`ndf.cli`）がサブコマンドの前に旧い保存先（`<CLAUDE_CONFIG_DIR>/<名前>/state` など）を退避しうるため
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
     # SessionStart が PATH のエントリポイント（`ndf-relay`・`ndf`）を置き直すため、テストを流す人の `~/.local/bin` へ書かない

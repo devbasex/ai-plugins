@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import threading
 from pathlib import Path
@@ -70,7 +71,7 @@ def test_回っている計画の上限を上げると_休みを終えて空い�
 def test_上限を下げても流している_ndf_run_は止まらず_下回るまで新しく始めない(tmp_path: Path) -> None:
     world = Fake([answer(queue=[1, 2, 3, 4, 5])], concurrency=3)
     state = plan.turn(tmp_path, world, [MAIN])
-    concurrency.set_limit(tmp_path, 2)
+    concurrency.set_limit(os.environ, 2)
     for number in (1, 2):
         world.calls.clear()
         assert starts.plan_starts({**state, concurrency.LIMIT: 2}, world, False) == []  # 3 件・2 件が流れている間は始めない

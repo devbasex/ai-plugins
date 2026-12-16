@@ -11,8 +11,8 @@ import os
 
 import pytest
 
-from ndf.contracts import limits, named_cap
-from ndf.domains.relay import hub, registry
+from ndf.contracts import limits
+from ndf.domains.relay import hub, named_cap, registry
 from relay_hub_fakes import VERSION, bare, replace_request, spawned
 
 
@@ -23,7 +23,7 @@ def test_4575_a_wrapper_of_another_major_blocks_spawn_and_restart(ctx):
     """現状固定: メジャーバージョンの違うラッパーが動いていれば、起動も再起動も断る。"""
     spawned(ctx, "t1", "t2")
     registry.write_state(registry.wrapper_dir(ctx.state_dir, "t2"), {"version": "10.9.0", "state": "running"})
-    named_cap.write(ctx.state_dir, 3)
+    named_cap.write_cap(ctx.environ, 3)
     spawn = hub.submit(ctx, {"kind": "spawn", "name": "t3"})
     restart = hub.submit(ctx, {"kind": "restart", "name": "t1"})
     assert spawn.cause == restart.cause == "precondition" and "t2（10.9.0）" in spawn.summary
@@ -79,7 +79,7 @@ def test_4575_a_wrapper_that_never_records_its_version_is_refused_at_the_deadlin
 
 def test_4575_the_cap_counts_a_wrapper_that_recorded_its_version_while_waiting(ctx, hold_lock):
     """記録を待つ間にバージョンを書いたラッパーは、本数の上限でも数える（待った後の一覧で上限を判定する）。"""
-    named_cap.write(ctx.state_dir, 1)
+    named_cap.write_cap(ctx.environ, 1)
     fd = bare(hold_lock, ctx, "t2")
 
     def sleep(seconds):
@@ -141,10 +141,10 @@ def test_4575_a_wrapper_that_ended_without_starting_is_answered_without_waiting(
 
 def test_4575_a_restart_of_an_unrecorded_target_does_not_pass_the_cap_twice(ctx):
     """バージョンが未記録の対象は上限の集計に入らないので、差し引かない（上限 2 で他が 2 本なら断る）。"""
-    named_cap.write(ctx.state_dir, 3)
+    named_cap.write_cap(ctx.environ, 3)
     spawned(ctx, "t1", "t2", "t3")
     (registry.wrapper_dir(ctx.state_dir, "t1") / registry.STATE_FILE).unlink()
-    named_cap.write(ctx.state_dir, 2)
+    named_cap.write_cap(ctx.environ, 2)
     got = hub.submit(ctx, {"kind": "restart", "name": "t1"})
     assert got.cause == "refused" and got.items[0]["refusal"] == named_cap.REFUSAL and len(ctx.tmux.started) == 3
 

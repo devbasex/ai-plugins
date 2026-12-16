@@ -17,8 +17,9 @@ from pathlib import Path
 import psutil
 import pytest
 
-from ndf.contracts import limits, named_cap
-from ndf.domains.relay import hub, registry, switch_decide
+from ndf.contracts import limits
+from ndf.core import settings
+from ndf.domains.relay import hub, named_cap, registry, switch_decide
 from ndf.domains.relay.tmux import Done, Tmux, new_session_args
 from relay_hub_fakes import VERSION, replace_request, spawned
 
@@ -75,7 +76,7 @@ def test_a_hub_on_the_old_install_launches_with_the_requesters_install(ctx, tmp_
 @pytest.mark.parametrize("req", [{}, {"plugin_root": "", "version": "x"}, {"plugin_root": "/p", "version": 1}])
 def test_a_request_without_a_usable_install_uses_the_hubs_own(ctx, req):
     got = hub.requester(ctx, req)
-    assert (got.plugin_root, got.version, got.fallback_cap) == (ctx.plugin_root, ctx.version, None)
+    assert (got.plugin_root, got.version) == (ctx.plugin_root, ctx.version)
 
 
 def test_spawn_that_never_comes_up_is_not_reported_as_started(ctx):
@@ -111,7 +112,7 @@ def _fill(ctx, names):
 
 def test_i15_restart_of_a_running_target_at_the_named_limit_goes_through(ctx):
     # 決定 13・I15: 上限 4 本で 4 本が動いているとき、動いている対象の restart は進める（対象を除いて 3 本、足して 4 本）
-    named_cap.write(ctx.state_dir, 4)
+    named_cap.write_cap(ctx.environ, 4)
     _fill(ctx, ("t1", "t2", "t3", "t4"))
     got = hub.submit(ctx, {"kind": "restart", "name": "t1"})
     assert got.ok, got.summary
@@ -120,10 +121,10 @@ def test_i15_restart_of_a_running_target_at_the_named_limit_goes_through(ctx):
 
 def test_i15_restart_of_a_stopped_target_over_the_named_limit_is_refused(ctx):
     # 決定 13・I15: 上限 4 本で対象を除く 4 本が動き、対象が止まっているとき、対象の restart は断る（足して 5 本）
-    named_cap.write(ctx.state_dir, 5)
+    named_cap.write_cap(ctx.environ, 5)
     _fill(ctx, ("t1", "t2", "t3", "t4", "t5"))
     assert hub.submit(ctx, {"kind": "stop", "name": "t1"}).ok
-    named_cap.write(ctx.state_dir, 4)
+    named_cap.write_cap(ctx.environ, 4)
     got = hub.submit(ctx, {"kind": "restart", "name": "t1"})
     assert (got.ok, got.cause) == (False, "refused") and "4 本" in got.summary
     assert not ctx.tmux.has("t1") and len(ctx.tmux.started) == 5
@@ -311,53 +312,40 @@ def test_a_cap_refusal_names_the_count_and_the_cap(ctx):
 def test_the_machine_setting_is_read_at_each_decision(ctx):
     """マシンの設定を書くと次の判定から使い、下げても動いているラッパーは止めない（受け入れ条件 10）。"""
     spawned(ctx, "t1", "t2")
-    named_cap.write(ctx.state_dir, 3)
+    named_cap.write_cap(ctx.environ, 3)
     assert hub.submit(ctx, {"kind": "spawn", "name": "t3"}).ok
-    named_cap.write(ctx.state_dir, 1)
+    named_cap.write_cap(ctx.environ, 1)
     assert hub.submit(ctx, {"kind": "spawn", "name": "t4"}).items[0]["cap"] == 1
     assert sorted(r.name for r in registry.running(ctx.state_dir)) == ["t1", "t2", "t3"]
 
 
-def test_the_requesters_environment_decides_when_the_machine_setting_is_absent(ctx):
-    """ハブを兼ねたプロセスの環境に変数が無くても、要求に載った頼む側の値（8）で判定する（受け入れ条件 7）。"""
+def test_the_removed_environment_variable_does_not_change_the_cap(ctx):
+    """消した環境変数 NDF_RELAY_MAX_NAMED が残っていても使わず、設定の上限（2）で判定する（#6247）。"""
     requester = dataclasses.replace(ctx, environ={**ctx.environ, "NDF_RELAY_MAX_NAMED": "8"})
-    hub_env = {k: v for k, v in ctx.environ.items() if k != "NDF_RELAY_MAX_NAMED"}
-    hub_ctx = dataclasses.replace(ctx, environ=hub_env)
-    for i in range(6):
-        hub.signals.replace_json(
-            hub.hub_dir(ctx.state_dir) / hub.REQUESTS_DIR / f"{i:03d}.json",
-            {"kind": "spawn", "name": f"t{i + 1}", "cap": {"value": 8, "source": "env"}},
-        )
-    assert hub.drain(hub_ctx)
-    real = hub.drain
-    hub.drain = lambda _c: real(hub_ctx)
-    try:
-        assert hub.submit(requester, {"kind": "spawn", "name": "t7"}).ok
-    finally:
-        hub.drain = real
-
-
-def test_a_cleared_machine_setting_falls_back_to_the_requesters_value_not_the_cleared_one(ctx, monkeypatch):
-    """マシンの設定 6・頼む側の環境 2 で要求を書き、drain の前に消すと、ハブは 2 で判定する（受け入れ条件 10）。"""
     spawned(ctx, "t1", "t2")
-    named_cap.write(ctx.state_dir, 6)
-    assert hub.submit(ctx, {"kind": "spawn", "name": "t3"}).ok
+    got = hub.submit(requester, {"kind": "spawn", "name": "t3"})
+    assert got.cause == "refused" and got.items == [{"refusal": "max-named", "running": 2, "cap": 2}]
+
+
+def test_a_cleared_setting_falls_back_to_the_limits_value_at_the_next_decision(ctx, monkeypatch):
+    """設定 1 で要求を書き、drain の前に消すと、ハブは上限の設定の値（6）で判定する（受け入れ条件 10）。"""
+    spawned(ctx, "t1", "t2")
+    named_cap.write_cap(ctx.environ, 1)
     real = hub.drain
     calls = []
 
     def late_drain(c):
         if not calls:
             calls.append(1)
-            named_cap.write(ctx.state_dir, None)
+            named_cap.write_cap(ctx.environ, None)
         return real(c)
 
     monkeypatch.setattr(hub, "drain", late_drain)
-    got = hub.submit(ctx, {"kind": "spawn", "name": "t4"})
-    assert got.cause == "refused" and got.items == [{"refusal": "max-named", "running": 3, "cap": 2}]
+    assert hub.submit(ctx, {"kind": "spawn", "name": "t3"}).ok
+    assert named_cap.read(ctx.environ) == named_cap.Cap(6, "default")
 
 
-def test_the_request_carries_the_requesters_fallback_and_not_the_machine_setting(ctx, monkeypatch):
-    named_cap.write(ctx.state_dir, 6)
+def test_the_request_does_not_carry_a_cap(ctx, monkeypatch):
     seen = []
     monkeypatch.setattr(
         hub,
@@ -365,21 +353,17 @@ def test_the_request_carries_the_requesters_fallback_and_not_the_machine_setting
         lambda c: seen.extend(json.loads(p.read_text()) for p in (hub.hub_dir(c.state_dir) / hub.REQUESTS_DIR).glob("*.json")) or False,
     )
     hub.submit(dataclasses.replace(ctx, hub_wait=hub.Wait(0.0, 0.1)), {"kind": "spawn", "name": "t1"})
-    assert seen[0]["cap"] == {"value": 2, "source": "env"}
+    assert "cap" not in seen[0]
 
 
-def test_a_broken_requester_env_is_used_only_without_the_machine_setting(ctx):
-    broken = dataclasses.replace(ctx, environ={**ctx.environ, "NDF_RELAY_MAX_NAMED": "1.5"})
-    got = hub.submit(broken, {"kind": "spawn", "name": "t1"})
-    assert got.cause == "invalid" and "NDF_RELAY_MAX_NAMED" in got.summary
-    named_cap.write(ctx.state_dir, 6)
-    assert hub.submit(broken, {"kind": "spawn", "name": "t1"}).ok
+def _host_file(ctx) -> Path:
+    """この環境のスコープ（コンテナか所有PC）の設定のファイル。"""
+    return settings.scope_dir(ctx.environ) / f"{settings.host_scope(ctx.environ)}.json"
 
 
 def test_a_broken_machine_setting_answers_invalid_and_later_requests_are_handled(ctx):
     spawned(ctx, "t1")
-    path = named_cap.path(ctx.state_dir)
-    path.write_text("[]", encoding="utf-8")
+    _host_file(ctx).write_text("[]", encoding="utf-8")
     requests = hub.hub_dir(ctx.state_dir) / hub.REQUESTS_DIR
     hub.signals.replace_json(requests / "001.json", {"kind": "spawn", "name": "t2"})
     hub.signals.replace_json(requests / "002.json", {"kind": "stop", "name": "t1"})
@@ -392,28 +376,28 @@ def test_a_broken_machine_setting_answers_invalid_and_later_requests_are_handled
 
 def test_a_replacing_start_is_judged_before_the_target_is_stopped(ctx):
     """上限 2 で 3 本が動くと置き換えは対象を止めずに断り、上限 3 なら対象を止めてから起動する（受け入れ条件 7）。"""
-    named_cap.write(ctx.state_dir, 3)
+    named_cap.write_cap(ctx.environ, 3)
     spawned(ctx, "t1", "t2", "t3")
-    named_cap.write(ctx.state_dir, 2)
+    named_cap.write_cap(ctx.environ, 2)
     got = hub.submit(ctx, replace_request("t1"))
     assert got.cause == "refused" and got.items == [{"refusal": "max-named", "running": 2, "cap": 2}]
     assert ctx.tmux.has("t1") and len(ctx.tmux.started) == 3
-    named_cap.write(ctx.state_dir, 3)
+    named_cap.write_cap(ctx.environ, 3)
     assert hub.submit(ctx, replace_request("t1")).ok
     assert len(ctx.tmux.started) == 4 and registry.read_registry(hub.hub_dir(ctx.state_dir))["t1"]["seat"] == "lane:x:r1"
 
 
 def test_a_continuing_start_keeps_its_seat_even_over_the_cap(ctx):
     """3 本が動く間に上限を 2 へ下げても、同じ席の続きの起動は通り、元を止めてから起動して 3 本のまま（受け入れ条件 7）。"""
-    named_cap.write(ctx.state_dir, 3)
+    named_cap.write_cap(ctx.environ, 3)
     spawned(ctx, "t2", "t3")
     assert hub.submit(ctx, replace_request("t1")).ok
-    named_cap.write(ctx.state_dir, 2)
+    named_cap.write_cap(ctx.environ, 2)
     assert hub.submit(ctx, replace_request("t1", seated=True)).ok
     assert len(registry.running(ctx.state_dir)) == 3 and len(ctx.tmux.started) == 4
     # 止まっていても登録簿に席があれば通る。壊れた上限の設定でも続きの起動は上限を読まない
     assert hub.submit(ctx, {"kind": "stop", "name": "t1"}).ok
-    named_cap.path(ctx.state_dir).write_text("broken", encoding="utf-8")
+    _host_file(ctx).write_text("broken", encoding="utf-8")
     assert hub.submit(ctx, replace_request("t1", seated=True)).ok
 
 
@@ -464,33 +448,33 @@ def test_listing_shows_a_wrapper_outside_the_registry(ctx, hold_lock):
 
 # 現状固定（I-002）: 上限の断りの項目の running は対象を除いた本数。対象が止まっていれば除かない
 def test_a_restart_refused_by_the_cap_names_the_count_without_the_running_target(ctx):
-    named_cap.write(ctx.state_dir, 3)
+    named_cap.write_cap(ctx.environ, 3)
     spawned(ctx, "t1", "t2", "t3")
-    named_cap.write(ctx.state_dir, 2)
+    named_cap.write_cap(ctx.environ, 2)
     got = hub.submit(ctx, {"kind": "restart", "name": "t1"})
     assert got.cause == "refused" and got.items == [{"refusal": "max-named", "running": 2, "cap": 2}]
     assert ctx.tmux.has("t1") and len(ctx.tmux.started) == 3
 
 
 def test_a_restart_of_a_stopped_target_counts_every_running_wrapper(ctx):
-    named_cap.write(ctx.state_dir, 3)
+    named_cap.write_cap(ctx.environ, 3)
     spawned(ctx, "t1", "t2", "t3")
     assert hub.submit(ctx, {"kind": "stop", "name": "t1"}).ok
-    named_cap.write(ctx.state_dir, 1)
+    named_cap.write_cap(ctx.environ, 1)
     got = hub.submit(ctx, {"kind": "restart", "name": "t1"})
     assert got.cause == "refused" and got.items == [{"refusal": "max-named", "running": 2, "cap": 1}]
-    named_cap.write(ctx.state_dir, 3)
+    named_cap.write_cap(ctx.environ, 3)
     assert hub.submit(ctx, {"kind": "restart", "name": "t1"}).ok
 
 
 # 現状固定（I-001）: restart の上限の断りの理由は、対象を除いた本数と上限を書き、対象を止めないことを添える
 @pytest.mark.parametrize("stopped, cap, others", [(False, 2, 2), (True, 1, 2)])
 def test_a_restart_refused_by_the_cap_says_the_others_and_keeps_the_target(ctx, stopped, cap, others):
-    named_cap.write(ctx.state_dir, 3)
+    named_cap.write_cap(ctx.environ, 3)
     spawned(ctx, "t1", "t2", "t3")
     if stopped:
         assert hub.submit(ctx, {"kind": "stop", "name": "t1"}).ok
-    named_cap.write(ctx.state_dir, cap)
+    named_cap.write_cap(ctx.environ, cap)
     got = hub.submit(ctx, {"kind": "restart", "name": "t1"})
     assert (got.ok, got.cause) == (False, "refused")
     assert got.summary == f"対象を除いて {others} 本が動いており、上限 {cap} 本を超える。対象は止めない"
@@ -500,14 +484,14 @@ def test_a_restart_refused_by_the_cap_says_the_others_and_keeps_the_target(ctx, 
 
 # 現状固定（I-001）: バージョンが未記録の対象は数えも差し引きもしない（他の 2 本だけを数え、上限 3 なら通る）
 def test_a_restart_of_an_unrecorded_target_counts_only_the_others(ctx):
-    named_cap.write(ctx.state_dir, 3)
+    named_cap.write_cap(ctx.environ, 3)
     spawned(ctx, "t1", "t2", "t3")
     (registry.wrapper_dir(ctx.state_dir, "t1") / registry.STATE_FILE).unlink()
-    named_cap.write(ctx.state_dir, 2)
+    named_cap.write_cap(ctx.environ, 2)
     got = hub.submit(ctx, {"kind": "restart", "name": "t1"})
     assert got.summary == "対象を除いて 2 本が動いており、上限 2 本を超える。対象は止めない"
     assert got.items == [{"refusal": "max-named", "running": 2, "cap": 2}] and ctx.tmux.has("t1")
-    named_cap.write(ctx.state_dir, 3)
+    named_cap.write_cap(ctx.environ, 3)
     assert hub.submit(ctx, {"kind": "restart", "name": "t1"}).ok
 
 
@@ -516,7 +500,7 @@ def test_a_replacing_start_of_a_name_not_running_counts_every_running_wrapper(ct
     got = hub.submit(ctx, replace_request("t3"))
     assert got.cause == "refused" and got.items == [{"refusal": "max-named", "running": 2, "cap": 2}]
     assert hub.submit(ctx, {"kind": "stop", "name": "t1"}).ok
-    named_cap.write(ctx.state_dir, 1)
+    named_cap.write_cap(ctx.environ, 1)
     got = hub.submit(ctx, replace_request("t1"))
     assert got.cause == "refused" and got.items == [{"refusal": "max-named", "running": 1, "cap": 1}]
 

@@ -1,4 +1,5 @@
-"""計画が同時に流す `ndf run` の数の上限: マシンごとの値を `concurrency.json` に持ち、回っている計画を止めずに変える（#5997）。"""
+"""計画が同時に流す `ndf run` の数の上限: 設定のキー `queue.concurrency`（所有PC・コンテナ）に持ち、回っている計画を止めずに変える
+（#5997・#6247）。前のバージョンが状態の保存先に覚えた値（`queue/concurrency.json`）は `adopt_old_limit` が設定へ移して消す。"""
 
 from __future__ import annotations
 
@@ -6,25 +7,37 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
-from ndf.core.json_files import read_json, write_json
+from ndf.core import settings
+from ndf.core.json_files import read_json
+from ndf.domains.settings import write
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
 
-CONCURRENCY = "concurrency.json"
-# 計画の、この周で使う上限の項目
+KEY = "queue.concurrency"
+# 前のバージョンが状態の保存先に覚えた上限のファイル
+OLD_FILE = "concurrency.json"
+# 計画の、この周で使う上限の項目（前のバージョンのファイルの項目も同じ名前）
 LIMIT = "concurrency"
 
 
-def saved_limit(folder: Path) -> Optional[int]:
-    """`--concurrency` で決めた上限。決めていなければ None。"""
-    found = read_json(folder / CONCURRENCY)
-    return None if found is None else int(found[LIMIT])
+def saved_limit(env: Mapping[str, str]) -> Optional[int]:
+    """設定に書いた上限。どこにも書いていなければ None。設定のファイルが読めなければ `settings.SettingsError`。"""
+    got = settings.Settings(None, None, env).resolve(KEY)
+    return None if got.scope == settings.DEFAULT else int(got.value)
 
 
-def set_limit(folder: Path, limit: int) -> None:
-    """上限を決める。回っている計画は次の読み直しで使う。"""
-    write_json(folder / CONCURRENCY, {LIMIT: limit})
+def set_limit(env: Mapping[str, str], limit: int) -> None:
+    """この環境のスコープ（コンテナか所有PC）に上限を書く。回っている計画は次の読み直しで使う。"""
+    write.change_key(settings.Settings(None, None, env), KEY, settings.host_scope(env), limit)
+
+
+def adopt_old_limit(folder: Path, env: Mapping[str, str]) -> None:
+    """前のバージョンが覚えた上限があれば、この環境のスコープへ移して消す。移す先に値があれば移す先を残す。"""
+    found = read_json(folder / OLD_FILE)
+    if found is not None and LIMIT in found:
+        write.adopt(settings.Settings(None, None, env), KEY, settings.host_scope(env), found[LIMIT])
+    (folder / OLD_FILE).unlink(missing_ok=True)
 
 
 def effective_limit(state: Mapping[str, Any], world: World) -> int:

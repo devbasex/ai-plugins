@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
 
 from ndf.contracts import limits
+from ndf.core import settings
 from ndf.domains.hooks import tables
 from ndf.domains.relay import cli, context_thresholds
 from ndf.domains.relay.context_thresholds import thresholds
@@ -134,3 +136,41 @@ def test_the_restart_policy_module_is_gone():
 
 def test_the_restart_policy_setting_schema_is_gone():
     assert not (PLUGIN_ROOT / "contracts" / "schemas" / "ndf-settings" / "context.schema.json").exists()
+
+
+# --- 設定のスコープから読む（#6247 の実装の順の 3） ---
+
+
+def _repo_with(tmp_path: Path, body: str) -> settings.Settings:
+    """`.ndf/settings.json` に `body` を書いたリポジトリから見た設定（メインディレクトリで見る）。"""
+    root = tmp_path / "repo"
+    (root / ".ndf").mkdir(parents=True)
+    (root / ".ndf" / "settings.json").write_text(body, encoding="utf-8")
+    return settings.Settings(root, root, {"XDG_CONFIG_HOME": str(tmp_path / "config")})
+
+
+def test_values_written_in_a_scope_are_used_and_the_env_still_wins(tmp_path):
+    opened = _repo_with(tmp_path, json.dumps({"version": 1, "relay": {"context_limit": 400_000, "context_decide_from": 320_000}}))
+    got = thresholds({}, limits.value, opened)
+    assert (got.decide_from, got.limit, got.sources) == (320_000, 400_000, {"decide_from": "repo", "limit": "repo"})
+    env = {**opened.env, "NDF_CONTEXT_LIMIT": "250000"}
+    got = thresholds(env, limits.value, settings.Settings(opened.top, opened.main, env))
+    assert (got.decide_from, got.limit, got.sources) == (250_000, 250_000, {"decide_from": "env", "limit": "env"})
+
+
+def test_a_broken_settings_file_stops_the_command_but_the_hook_runs_with_the_defaults(tmp_path):
+    opened = _repo_with(tmp_path, "{")
+    with pytest.raises(settings.SettingsError):
+        thresholds({}, limits.value, opened)
+    got = context_thresholds.lenient({}, tables.policy_value, opened)
+    assert (got.decide_from, got.limit, got.sources["limit"]) == (300_000, 350_000, "default")
+    assert "settings.json" in got.sources["unread"]
+
+
+def test_resolve_reads_the_repository_setting(tmp_path, monkeypatch, capsys):
+    root = _repo_with(tmp_path, json.dumps({"version": 1, "relay": {"context_limit": 200_000}})).top
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=root, check=True)
+    monkeypatch.chdir(root)
+    got = _resolve(monkeypatch, capsys, None)
+    assert got["metrics"] == {"decide_from": 200_000, "limit": 200_000}
+    assert got["items"][0]["sources"] == {"decide_from": "repo", "limit": "repo"}

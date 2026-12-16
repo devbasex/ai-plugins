@@ -54,7 +54,7 @@ def test_範囲をマイルストーンに決めると_ほかのマイルスト�
     )
     titles = {1: "03 今", 2: "04 後", 3: None, 4: "03 今", 5: "04 後", 6: None, 7: "03 今", 8: "03 今"}
     world = Scoped([got], titles)
-    scope.set_scope(tmp_path, MAIN, NOW)
+    world.scopes[MAIN] = NOW
     state = plan.turn(tmp_path, world, [MAIN])
     assert world.launched() == [1, 900]  # まとめ用の Issue は範囲へ入れて流す
     assert [c[1] for c in world.calls if c[0] == "close"] == [4]
@@ -65,7 +65,7 @@ def test_範囲をマイルストーンに決めると_ほかのマイルスト�
 
 def test_範囲は判断を繰り返しても起動し直しても残る(tmp_path: Path) -> None:
     world = Scoped([answer(queue=[1, 2]), answer(queue=[2, 3]), answer(queue=[2, 4])], {1: "03 今", 2: "04 後", 3: "03 今", 4: "03 今"})
-    scope.set_scope(tmp_path, MAIN, NOW)
+    world.scopes[MAIN] = NOW
     plan.turn(tmp_path, world, [MAIN])
     world.states[1] = ("done", None, None)
     plan.turn(tmp_path, world)
@@ -78,11 +78,11 @@ def test_範囲は判断を繰り返しても起動し直しても残る(tmp_pat
 
 def test_範囲を変えると流している_Issue_を止めずに次の判断から効く(tmp_path: Path) -> None:
     world = Scoped([answer(queue=[1, 2, 3]), answer(queue=[3, 2])], {1: "03 今", 2: "04 後", 3: "03 今"}, concurrency=1)
-    scope.set_scope(tmp_path, MAIN, NOW)
+    world.scopes[MAIN] = NOW
     plan.turn(tmp_path, world, [MAIN])
     assert world.launched() == [1]
     world.concurrency = 3
-    scope.set_scope(tmp_path, MAIN, LATER)
+    world.scopes[MAIN] = LATER
     state = plan.turn(tmp_path, world)
     assert world.calls[-2:] == [("judge", ("出来事: 流してよい範囲が変わった",)), ("launch", 2)]
     assert state["repos"][MAIN]["running"] == [1, 2]
@@ -98,7 +98,7 @@ def test_範囲を変えて_Issue_を読めない間は流さず_デフォルト
     world = Scoped([answer(queue=[1])], {1: "03 今"})
     monkeypatch.setattr(world, "in_scope", broken)
     world.red = {"branch": "main", "commit": "c", "failed": ["lint"], "loose": []}
-    scope.set_scope(tmp_path, MAIN, NOW)
+    world.scopes[MAIN] = NOW
     plan.turn(tmp_path, world, [MAIN])
     assert world.launched() == [900]
 

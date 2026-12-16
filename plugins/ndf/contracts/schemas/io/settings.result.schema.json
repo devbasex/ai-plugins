@@ -375,9 +375,10 @@
                 "enum": [
                   "overridden",
                   "scope_not_allowed",
-                  "invalid"
+                  "invalid",
+                  "removed"
                 ],
-                "description": "overridden は重ね方で負けた、scope_not_allowed は置けないスコープ、invalid は形の違う環境変数"
+                "description": "overridden は重ね方で負けた、scope_not_allowed は置けないスコープ、invalid は形の違う環境変数、removed は消した環境変数（path が変数の名前）"
               }
             }
           }
