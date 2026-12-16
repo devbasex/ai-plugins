@@ -145,6 +145,10 @@ class Hub:
         self.decision, self.kind, self.sent = decision, kind, 0
         self.row = SimpleNamespace(number=70, merged=False, state="open", head_sha="a" * 40, mergeable=True)
         self.approvals: list[str] = []
+        self.contains = True  # PR の先頭が作業ブランチの先頭を含むか
+
+    def compare_contains(self, base: str, head: str) -> bool:
+        return self.contains
 
     def pull(self, number: int) -> Any:
         return self.row
@@ -194,6 +198,20 @@ def test_人のマージを読み_閉じられた_PR_では止まる(monkeypatch
     hub.row.merged, hub.row.state = False, "closed"
     with pytest.raises(Failed, match="閉じられた"):
         out.merged_by_human(70, "a" * 40, [], 60, 1)
+    assert hub.sent == 0
+
+
+@pytest.mark.parametrize("human", [True, False])
+def test_作業ブランチの先頭を含まないマージ済みの_PR_は_済んだと扱わない(monkeypatch: pytest.MonkeyPatch, human: bool) -> None:
+    hub, out = Hub(None), Outside(Path("."), "o/r", "Read")
+    monkeypatch.setattr(out, "_hub", lambda: hub)
+    # 前の PR がマージされた後の続き（#6291）
+    hub.row.merged, hub.row.state, hub.row.head_sha, hub.contains = True, "closed", "b" * 40, False
+    with pytest.raises(Failed, match="含まない"):
+        if human:
+            out.merged_by_human(70, "a" * 40, [], 60, 1)
+        else:
+            out.merge(70, "a" * 40, [], 60, 1)
     assert hub.sent == 0
 
 

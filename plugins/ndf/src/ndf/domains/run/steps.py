@@ -212,9 +212,12 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     shown = [Part(mode), Part(reviews.review_note(data)), Part(note)]
     body = pr_text.within_limit([Part(_issue_line(job), keep=True), *told, *shown, Part(f"{_close_line(job)}\n", keep=True)])
     title, body = _harmless(job, data["title"]), _harmless(job, body)
-    if "pr" in data:  # 却下の後の作り直しと満たせなかった条件を、出した PR にも映す（`Closes` のまま閉じさせない。#6236）
-        job.outside.update_pr(data["pr"], title, body)
-        return
+    if "pr" in data:
+        # 却下の後の作り直しと満たせなかった条件を、出した PR にも映す（`Closes` のまま閉じさせない。#6236）
+        if job.outside.pull_open(data["pr"]):
+            job.outside.update_pr(data["pr"], title, body)
+            return
+        job.say(f"PR #{data['pr']} はマージ済みか閉じているので書き換えず、新しい PR を出す")  # 続きの作業を別の PR にする（#6291）
     job.save(pr=job.outside.create_pr(data["branch"], data["base"], title, body))
     job.say(f"PR #{data['pr']} を出した")
 
