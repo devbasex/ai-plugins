@@ -197,9 +197,14 @@ def interrupted() -> Optional[dict[str, Any]]:
 
 
 def _interrupted_of(folder: Path, name: str) -> Optional[dict[str, Any]]:
-    """流れている実行のイベントの記録が、工程 `name` を始めて終えていない所なら、その記録。"""
+    """流れている実行のイベントの記録が、工程 `name` を始めて終えていない所なら、その記録。
+
+    耐久ワークフローの外（実行の ID が無い）では、書いたイベントも無いので読まない（`write_event` と同じ）。"""
+    workflow_id = durable.current_id()
+    if workflow_id is None:
+        return None
     with durable.records_reader(database_url(folder)) as client:
-        found = client.get_event(str(durable.current_id()), EVENT, timeout_seconds=0)
+        found = client.get_event(str(workflow_id), EVENT, timeout_seconds=0)
     if not isinstance(found, dict) or not found["times"]:  # 記録は始めから `times` を持つ（`flow.first_record`）
         return None
     last = found["times"][-1]
