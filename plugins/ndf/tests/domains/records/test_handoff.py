@@ -243,3 +243,13 @@ def test_list_memos_shows_live_memos_with_the_purpose_and_the_last_update(tmp_pa
 
 def test_list_memos_without_the_folder_is_empty(tmp_path: Path) -> None:
     assert handoff.list_memos(tmp_path / "none") == []
+
+
+def test_6332_the_shared_documents_section_passes_the_check_and_stays_in_the_body() -> None:
+    # #6332: nd-doc で出した文書の URL と直し残しを書く「共有文書」は、運用の知見と状態の読み方の間に置く任意のセクション
+    shared = "## 共有文書\n\n- https://example.com/d/1 : 2 章の図がまだ\n\n"
+    text = FULL.replace("## 状態の読み方\n", shared + "## 状態の読み方\n")
+    assert hd.check_body(FRONT + text, lambda p: True, LIMITS).passed
+    assert hd.trim(text) == (text, [])
+    swapped = FULL.replace("## 運用の知見\n", shared + "## 運用の知見\n")
+    assert "セクションの順が逆: 運用の知見 が 共有文書 より前にある" in hd.check_body(FRONT + swapped, lambda p: True, LIMITS).violations
