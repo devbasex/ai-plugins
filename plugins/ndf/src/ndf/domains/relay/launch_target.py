@@ -78,6 +78,7 @@ class Choice(NamedTuple):
     `last` が真なら `names` が尽きたら `fallback` も既定のログインも起動せずに止める（認証に失敗した今のアカウントへ戻さない）。
     `rows` は `names` の上限を判定する今回の取得の結果の行（None は記録で判定する）。`hold` は、登録済みの OAuth の候補が
     1 件以上ある最初のセグメントか。真なら既定のログインへ替えたときに起動時のプロンプトと先行入力を送らない（#5215）。
+    `takeover` は、`names` で同じ会話を開けなかったときに、新しい会話へ引き継いで起動する要求（None は引き継がない。#6360）。
     """
 
     names: tuple[str, ...]
@@ -86,6 +87,7 @@ class Choice(NamedTuple):
     last: bool = False
     rows: Optional[tuple[account_decide.Usage, ...]] = None
     hold: bool = False
+    takeover: Optional[Choice] = None
 
 
 @dataclass(frozen=True)
