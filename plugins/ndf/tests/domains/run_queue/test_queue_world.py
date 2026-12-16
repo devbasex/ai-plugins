@@ -214,7 +214,7 @@ def test_blocked_by_の相手がマージ済みで確かめだけ残る_Issue_�
     hub.pages = lambda path, params: opened  # type: ignore[attr-defined]
     pairs = [b.split("#") for b in blockers]
     nodes = [{"number": int(n), "state": "OPEN", "html_url": f"https://github.com/{repo}/issues/{n}"} for repo, n in pairs]
-    hub.aliased = lambda selections: {"2": {"title": "t", "blockedBy": {"nodes": nodes}}}  # type: ignore[attr-defined]
+    hub.aliased = lambda selections: {"2": {"title": "t", "state": "OPEN", "blockedBy": {"nodes": nodes}}}  # type: ignore[attr-defined]
     world = world_mod.World(1)
     monkeypatch.setattr(world, "_hub", lambda main: hub)
     merged = {"name": "#1", "result": "partial", "pr": 70, "unmet": ["human: 実機で確かめる"], **row}

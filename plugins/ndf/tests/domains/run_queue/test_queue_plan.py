@@ -128,7 +128,7 @@ class Fake:
         self.waiting.pop(number)
 
     def issue_facts(self, main: str, numbers: Any) -> list[dict[str, Any]]:
-        return [{"issue": n, "title": f"題 {n}", "blocked_by": self.waiting_for.get(n, [])} for n in numbers]
+        return [{"issue": n, "title": f"題 {n}", "closed": n in self.closed, "blocked_by": self.waiting_for.get(n, [])} for n in numbers]
 
     def rank(self, main: str) -> Optional[int]:
         """`ranks` に無ければ、本物と同じく clone の個人設定から読む（無い clone は決めていない）。"""

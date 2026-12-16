@@ -251,6 +251,20 @@ def read_facts(world: World, main: str, entry: dict[str, Any]) -> None:
     with _keep_previous("Issue の題と blocked by を読めない"):
         entry[FACTS] = world.issue_facts(main, numbers)
         entry[FACTS_AT] = record.now()
+        drop_closed(entry)
+
+
+def drop_closed(entry: dict[str, Any]) -> None:
+    """読んだ題の行が閉じていると示す Issue を、止まり（`stuck`）と人への質問（`asks`）から外す。閉じた Issue には回答のしようがなく、
+    判断の材料にも残さない（題の行も外す。#6313）。"""
+    closed = {f["issue"] for f in entry[FACTS] if f.get("closed")}
+    held = {*(s["issue"] for s in entry["stuck"]), *(a["issue"] for a in entry["asks"])}
+    gone = closed & held
+    if not gone:
+        return
+    entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in gone]
+    entry["asks"] = [a for a in entry["asks"] if a["issue"] not in gone]
+    entry[FACTS] = [f for f in entry[FACTS] if f["issue"] not in gone]
 
 
 def _failed_list(names: Sequence[str]) -> str:

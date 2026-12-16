@@ -133,8 +133,21 @@ def test_題と開いた_blocked_by_の相手を_GraphQL_でまとめて読む(m
         def aliased(self, selections: dict[str, str]) -> dict[str, Any]:
             assert list(selections) == ["1", "2"]
             nodes = [node(7, "OPEN", "o/other"), node(6, "CLOSED", "o/r"), None, node(8, "OPEN", "o/r")]
-            return {"1": {"title": "直す", "blockedBy": {"nodes": nodes}}, "2": None}
+            return {"1": {"title": "直す", "state": "OPEN", "blockedBy": {"nodes": nodes}}, "2": None}
 
     world = world_mod.World(1)
     monkeypatch.setattr(world, "_hub", lambda main: Hub())
-    assert world.issue_facts("/repo", [1, 2]) == [{"issue": 1, "title": "直す", "blocked_by": [FAR, NEAR]}]
+    assert world.issue_facts("/repo", [1, 2]) == [{"issue": 1, "title": "直す", "closed": False, "blocked_by": [FAR, NEAR]}]
+
+
+def test_止まり_質問の_Issue_が閉じたら次のサイクルで計画と質問から消える() -> None:
+    world = Fake([])
+    world.closed.add(1)  # 止まった #1 と質問の #3 は GitHub で閉じ、止まった #2 と質問の #4 は開いている
+    world.closed.add(3)
+    stuck = [{"issue": n, "state": "stopped", "step": "check", "reason": "落ちた"} for n in (1, 2)]
+    asks = [{"issue": n, "question": "実機で確かめたか", "why": "human"} for n in (3, 4)]
+    entry = {**shape.new_entry(), "stuck": stuck, "asks": asks}
+    observe.observe_repo(world, MAIN, entry, None)
+    assert [s["issue"] for s in entry["stuck"]] == [2]
+    assert [a["issue"] for a in entry["asks"]] == [4]
+    assert [f["issue"] for f in entry["facts"]] == [2, 4]  # 判断の材料（計画の題の行）にも閉じた Issue を残さない
