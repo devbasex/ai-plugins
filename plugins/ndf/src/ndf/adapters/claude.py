@@ -106,6 +106,7 @@ class ClaudeCall:
     行にする（結果をファイルで受け、標準出力を読まない担当だけが使う。無進捗の監視が作業中の担当を止まりと誤らない。#3945）。
     `readable` は作業ディレクトリのほかに読める場所で、`tools` の権限でだけ渡す。渡すと読める場所を限った起動になる（#3955）。
     `model`・`effort` は選んだ値で、None なら引数を足さない（#2944）。
+    `settings` は最小構成の起動に `--settings` で足す設定（`ndf run` の AI の Bash の前の hook。#6374）で、None なら足さない。
     """
 
     system: str
@@ -117,6 +118,7 @@ class ClaudeCall:
     effort: Optional[str] = None
     stream: bool = False
     readable: tuple[Path, ...] = ()
+    settings: Optional[dict] = None
 
     def __post_init__(self) -> None:
         if (self.permission is Permission.TOOLS) != bool(self.tools):
@@ -297,6 +299,8 @@ def claude_args(call: ClaudeCall, root: Optional[Path] = None, base: Sequence[st
         args = _full_args(call, root if root is not None else identity.load().root)
     else:
         args = minimal_args(call.system, call.stream, call.session) + permission_args(call.permission, call.tools, call.readable)
+        if call.settings is not None:
+            args += ["--settings", json.dumps(call.settings, ensure_ascii=False)]
     if call.json_schema is not None:
         # CLI（2.1.332 で実測）は最上位の `$schema` を解決できずに拒むので、渡すときだけ外す（#2912）
         sent = {k: v for k, v in call.json_schema.items() if k != "$schema"}
@@ -687,6 +691,8 @@ class LaunchOptions:
       自分が落ちた後に残った組を止められるようにする（`ndf run`。#5882）。省けば渡さない
     - `beat`: 子の回答を待つ間に、決まった秒（`Beat.every`）ごとに打つ処理（`Beat.call`）。呼び手が子の動き（会話の記録の伸び）を
       読み、自分の記録へ映す（`ndf run`。#6211）。None なら待つ間に何も打たない
+    - `paused`: 子の回答を待つ間に、期限に数えない秒（子のテストがスロットを待った秒。#6374）の合計を返す。期限はその分だけ延びる。
+      None なら延ばさない
     """
 
     slot_wait: Optional[float] = None
@@ -700,6 +706,7 @@ class LaunchOptions:
     chosen: bool = False
     started: Callable[[int], None] = lambda pid: None
     beat: Optional["Beat"] = None
+    paused: Optional[Callable[[], float]] = None
 
 
 class Beat(NamedTuple):
@@ -803,7 +810,7 @@ def _launch_once(run: AccountRun, prompt: str, timeout: float, cwd: Optional[Pat
             if isinstance(proc, ClaudeReply):
                 return proc
             launched = True
-            return _timed(_talk(proc, prompt, claude_precheck.time_left(options.left, timeout), options.beat), at, started)
+            return _timed(_talk(proc, prompt, claude_precheck.time_left(options.left, timeout), options.beat, options.paused), at, started)
     except launch_slot.NotLaunched as exc:
         return ClaudeReply.failed("", exc.detail, failure=Failure(claude_precheck.slot_failure(options.left, exc.kind)))
     finally:
@@ -899,7 +906,7 @@ def _run_claude(
     except OSError as exc:
         return _launch_failed(exc)
     options.started(proc.pid)
-    return _talk(proc, prompt, claude_precheck.time_left(options.left, timeout), options.beat)  # 起動の後に残りを測り直す
+    return _talk(proc, prompt, claude_precheck.time_left(options.left, timeout), options.beat, options.paused)  # 起動の後に残りを測り直す
 
 
 def _launch_failed(exc: OSError) -> ClaudeReply:  # 子を起動できなかったときの回答
@@ -907,33 +914,42 @@ def _launch_failed(exc: OSError) -> ClaudeReply:  # 子を起動できなかっ�
 
 
 def _talk(
-    proc: subprocess.Popen, prompt: str, timeout: float, beat: Optional[Beat] = None
+    proc: subprocess.Popen, prompt: str, timeout: float, beat: Optional[Beat] = None, paused: Optional[Callable[[], float]] = None
 ) -> ClaudeReply:  # 起動した子の回答（`launched` が真）にする
-    return _read_answer(proc, prompt, timeout, beat)._replace(launched=True)
+    return _read_answer(proc, prompt, timeout, beat, paused)._replace(launched=True)
 
 
-def _wait_answer(proc: subprocess.Popen, prompt: str, timeout: float, beat: Optional[Beat]) -> Optional[tuple[str, str]]:
+def _wait_answer(
+    proc: subprocess.Popen, prompt: str, timeout: float, beat: Optional[Beat], paused: Optional[Callable[[], float]] = None
+) -> Optional[tuple[str, str]]:
     """質問を渡して子の終わりを待ち、標準出力と標準エラーを返す。期限を超えたら None。`beat` があれば、待つ間にその秒ごとに打つ。
 
+    `paused` があれば、期限をその秒（子のテストがスロットを待った秒）だけ延ばし、期限に当たるたびに読み直す（#6374）。
     2 回目からの読み直しは質問を送り直さない（`communicate` は読みかけの出力を失わない）。"""
-    deadline, left = time.monotonic() + timeout, timeout
+    start = time.monotonic()
+    extra = (lambda: 0.0) if paused is None else paused
+    left = timeout
     sent: Optional[str] = prompt
     while True:
         try:
             return proc.communicate(sent, timeout=left if beat is None else min(left, beat.every))
         except subprocess.TimeoutExpired:
-            if beat is None or time.monotonic() >= deadline:
+            deadline = start + timeout + extra()
+            if (beat is None and paused is None) or time.monotonic() >= deadline:
                 return None
         sent = None
-        if beat is not None:  # 期限の前に待ちが切れるのは、打つ処理があるときだけ
+        if beat is not None:  # 期限の前に待ちが切れるのは、打つ処理か期限に数えない秒があるときだけ
             beat.call()
         left = max(0.0, deadline - time.monotonic())
 
 
-def _read_answer(proc: subprocess.Popen, prompt: str, timeout: float, beat: Optional[Beat] = None) -> ClaudeReply:
-    """質問を標準入力で渡して回答を読む。期限を超えたら組ごと止めて回収する。`beat` があれば、待つ間にその秒ごとに打つ。"""
+def _read_answer(
+    proc: subprocess.Popen, prompt: str, timeout: float, beat: Optional[Beat] = None, paused: Optional[Callable[[], float]] = None
+) -> ClaudeReply:
+    """質問を標準入力で渡して回答を読む。期限を超えたら組ごと止めて回収する。`beat` があれば、待つ間にその秒ごとに打つ。
+    `paused` があれば、その秒だけ期限を延ばす。"""
     try:
-        got = _wait_answer(proc, prompt, timeout, beat)
+        got = _wait_answer(proc, prompt, timeout, beat, paused)
     except BaseException:  # 中断・入出力の例外でも組を止めて回収してから送り直す（届けは呼び出し元が回収の後に消す）
         _stop(proc)
         raise

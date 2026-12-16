@@ -16,7 +16,11 @@ PARALLEL_FLAGS = ("-n", "--numprocesses", "-j", "--jobs", "--parallel", "--maxWo
 _SHORT_PARALLEL_FLAGS = tuple(flag for flag in PARALLEL_FLAGS if not flag.startswith("--"))
 # 後ろの語へコマンドの位置を渡すラッパーと起動の語
 WRAPPERS = frozenset({"env", "timeout", "nice", "nohup", "time", "exec", "command", "stdbuf", "ionice", "xargs"})
-LAUNCHERS = frozenset({"uv", "uvx", "python", "python3", "npx", "pnpm", "yarn", "npm", "bunx", "poetry", "pipx"})
+# コンテナの実行系の既定のコマンド（`ndf.domains.worktree.container` もこの値を使う）
+DOCKER = "docker"
+# コンテナの中で打つ語（`docker compose run … <runner>`）も、後ろの語へコマンドの位置を渡す（#6374）
+CONTAINER_LAUNCHERS = frozenset({DOCKER, "docker-compose", "podman"})
+LAUNCHERS = frozenset({"uv", "uvx", "python", "python3", "npx", "pnpm", "yarn", "npm", "bunx", "poetry", "pipx"}) | CONTAINER_LAUNCHERS
 # シェルの区切り（単純コマンドの境）とリダイレクトを作る文字
 _SEPARATOR_CHARS = frozenset(";&|()\n")
 _REDIRECT_CHARS = frozenset("<>&|")
@@ -147,11 +151,12 @@ def is_test_suite(suite: Mapping[str, object]) -> bool:
     return suite.get("kind") != "lint"
 
 
-def classify(command: str | Sequence[str], suites: Iterable[Mapping[str, object]]) -> str | None:
+def classify(command: str | Sequence[str], suites: Iterable[Mapping[str, object]], *, scoped: bool = False) -> str | None:
     """重い処理なら種類（`whole` / `scope`）、重くなければ None を返す。
 
     `command` は文字列（シェルのコマンド）か語の並び（そのまま 1 つの単純コマンドとして読む）。
     `suites` は設定のうちテストの suite（`kind` が `lint` でないもの）を渡す。
+    `scoped` が真なら、並列の指定の無い範囲のテスト（`runner` がコマンドの位置にあるもの）も `scope` にする（#6374）。
     """
     suite_list = [s for s in suites if is_test_suite(s)]
     if isinstance(command, str):
@@ -161,17 +166,17 @@ def classify(command: str | Sequence[str], suites: Iterable[Mapping[str, object]
     else:
         commands = [list(command)]
     for words in commands:
-        kind = _classify_words(words, suite_list)
+        kind = _classify_words(words, suite_list, scoped)
         if kind:
             return kind
     return None
 
 
-def _classify_words(words: list[str], suites: list[Mapping[str, object]]) -> str | None:
+def _classify_words(words: list[str], suites: list[Mapping[str, object]], scoped: bool) -> str | None:
     if any(_matches_declared(words, s) for s in suites):
         return WHOLE
     for suite in suites:
-        kind = _classify_runner(words, suite)
+        kind = _classify_runner(words, suite, scoped)
         if kind:
             return kind
     return None
@@ -206,8 +211,8 @@ def _targets_whole(args: Sequence[str]) -> bool:
     return all(t == "." for t in _targets(args))
 
 
-def _classify_runner(words: list[str], suite: Mapping[str, object]) -> str | None:
-    """`runner` がコマンドの位置にあれば、並列の指定で SCOPE、対象が全体なら WHOLE。どちらでもなければ None。"""
+def _classify_runner(words: list[str], suite: Mapping[str, object], scoped: bool) -> str | None:
+    """`runner` がコマンドの位置にあれば、並列の指定で SCOPE、対象が全体なら WHOLE。どちらでもなければ `scoped` なら SCOPE、ほかは None。"""
     args = _runner_args(words, suite)
     if args is None:
         return None
@@ -215,8 +220,8 @@ def _classify_runner(words: list[str], suite: Mapping[str, object]) -> str | Non
         return SCOPE
     if _targets_whole(args):
         return WHOLE
-    return None
+    return SCOPE if scoped else None
 
 
-def is_heavy(command: str | Sequence[str], suites: Iterable[Mapping[str, object]]) -> bool:
-    return classify(command, suites) is not None
+def is_heavy(command: str | Sequence[str], suites: Iterable[Mapping[str, object]], *, scoped: bool = False) -> bool:
+    return classify(command, suites, scoped=scoped) is not None

@@ -1,0 +1,126 @@
+"""`ndf run` の工程のテストとテストのスロット（#6374）: 検査の工程も AI と同じスロットで待ち、待った時間は AI の時間の上限に数えない。"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+
+from ndf.adapters import claude
+from ndf.domains.run import ai, children, order, test_waits
+from ndf.domains.run.ai import Failed
+from ndf.domains.run.outside import Outside
+from ndf.testing import limits as limits_mod
+from ndf.testing import slots, wait_marks
+from ndf.testing.limits import Limits
+
+NUMBER = 6374
+
+
+@pytest.fixture
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """runner が `fakerun`（呼ばれたらマーカーのファイルを書く）のプロジェクト。スロットは 1 本で、待たずに 1 度だけ取りに行く。"""
+    root = tmp_path / "project"
+    (root / ".ndf").mkdir(parents=True)
+    suites = [{"name": "fake", "runner": "fakerun", "command": "fakerun ."}]
+    (root / ".ndf" / "project.json").write_text(json.dumps({"test": {"suites": suites}}))
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "fakerun"
+    fake.write_text('#!/bin/sh\necho ran >> "$FAKERUN_OUT"\n')
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    monkeypatch.setenv("FAKERUN_OUT", str(tmp_path / "ran.txt"))
+    monkeypatch.setenv(slots.SLOTS_DIR_ENV, str(tmp_path / "slots"))
+    for name in (slots.HELD_ENV, slots.CI_ENV):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(limits_mod, "load_limits", lambda cwd, **_: Limits(1, 1, 0))
+    return root
+
+
+def test_check_step_test_and_ai_test_count_the_same_slot(project, tmp_path):
+    outside = Outside(tmp_path, "o/r", "Read")
+    # AI のテスト（`ndf test-slot run` が取るのと同じスロット）が持つ間、検査の工程のテストは流れない
+    with slots.gate("fakerun .", project, options=slots.GateOptions(environ=dict(os.environ))):
+        with pytest.raises(Failed) as stopped:
+            outside.command("fakerun .", project, 30)
+    assert stopped.value.transient  # 落ちた検査でなく、同じ工程を繰り返す一時的な失敗
+    assert not (tmp_path / "ran.txt").exists()
+
+    assert outside.command("fakerun .", project, 30) is None
+    assert (tmp_path / "ran.txt").read_text() == "ran\n"
+
+
+def test_check_step_runs_without_a_slot_when_the_slot_setting_is_broken(project, tmp_path, monkeypatch):
+    def broken(cwd, **_):
+        raise limits_mod.SlotConfigError("設定が読めない", ["x"])
+
+    monkeypatch.setattr(limits_mod, "load_limits", broken)
+
+    assert Outside(tmp_path, "o/r", "Read").command("fakerun .", project, 30) is None
+    assert (tmp_path / "ran.txt").read_text() == "ran\n"
+
+
+class _SlowAnswer:
+    """1 回目の読みは期限切れ、2 回目に回答を返す claude の子。"""
+
+    pid = returncode = 0
+    stdin = stdout = stderr = None
+
+    def __init__(self) -> None:
+        self.reads = 0
+
+    def communicate(self, sent=None, timeout=None):
+        self.reads += 1
+        if self.reads == 1:
+            raise subprocess.TimeoutExpired("claude", timeout)
+        return json.dumps({"result": "{}"}), ""
+
+
+def test_time_waited_for_the_test_slot_does_not_time_the_ai_out(tmp_path, monkeypatch):
+    stopped: list = []
+    monkeypatch.setattr(claude.process_group, "stop_group", lambda proc, **_: stopped.append(proc))
+    with children.owned_by_issue(tmp_path / "records", NUMBER), test_waits.call_marks() as (env, paused):
+        assert paused is not None
+        with wait_marks.marking(env) as mark:  # AI のテストが 600 秒スロットを待った
+            mark.done(600)
+        assert paused() == pytest.approx(600)
+        reply = claude._read_answer(_SlowAnswer(), "p", 0.0, None, paused)
+    assert reply.ok and not stopped
+
+    timed_out = claude._read_answer(_SlowAnswer(), "p", 0.0, None, None)  # 待ちを数えなければ時間切れ
+    assert timed_out.failure is claude.Failure.TIMEOUT and stopped
+
+
+def test_status_shows_waiting_for_a_test_only_while_the_test_waits(tmp_path):
+    folder = tmp_path / "records"
+    with children.owned_by_issue(folder, NUMBER), test_waits.call_marks() as (env, _paused):
+        with wait_marks.marking(env):
+            got = test_waits.waiting(folder, NUMBER)
+            assert got is not None and got["kind"] == test_waits.KIND
+            assert order.waiting_text(got, datetime.now(timezone.utc)).startswith("テストのスロットの待機")
+        assert test_waits.waiting(folder, NUMBER) is None
+
+
+def test_a_mark_left_by_a_dead_process_is_neither_waiting_nor_paused(tmp_path):
+    # 待っていたプロセスが落ちて待ち終わりを書けなくても、ロックが解けるので待ちとして数え続けない
+    place = test_waits.marks_folder(tmp_path, NUMBER)
+    place.mkdir(parents=True)
+    (place / f"{wait_marks.PREFIX}1-dead.json").write_text(json.dumps({"start": 0.0}))
+
+    assert wait_marks.paused_seconds(place) == 0.0
+    assert test_waits.waiting(tmp_path, NUMBER) is None
+
+
+def test_ai_allowed_to_use_bash_is_launched_with_the_bash_hook_only():
+    call = claude.ClaudeCall(system="s", permission=claude.Permission.TOOLS, tools="Read,Bash", settings=ai._test_gate("Read,Bash"))
+    argv = claude.claude_args(call)
+
+    settings = json.loads(argv[argv.index("--settings") + 1])
+    assert list(settings["hooks"]) == ["PreToolUse"] and settings["hooks"]["PreToolUse"][0]["matcher"] == "Bash"
+    assert argv[argv.index("--setting-sources") + 1] == ""  # ほかの設定とプラグインの hook は今までどおり読まない
+    assert ai._test_gate("Read,Grep") is None

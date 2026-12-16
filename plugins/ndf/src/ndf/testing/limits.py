@@ -26,6 +26,8 @@ FLOOR_MIN_MIB = 2 * 1024
 FLOOR_RATIO = 0.10
 # 待ちの上限の既定の方針（contracts/limits/）
 WAIT_POLICY = "test-slots.wait"
+# 並列の指定の無い範囲のテストもスロットに入れるかのキー（真偽値。既定は入れない。#6374）
+SCOPED_KEY = "scoped"
 
 
 def test_weight_mib() -> int:
@@ -87,6 +89,18 @@ def load_limits(cwd: Path, *, cpus: int | None = None, total_mib: int | None = N
     if errors:
         raise SlotConfigError(f"設定の値が誤っている: {path}", errors)
     return dataclasses.replace(base, **{key: value for key, value in values.items() if value is not None})
+
+
+def load_scoped(cwd: Path) -> bool:
+    """設定の `test_slots.scoped`（範囲のテストもスロットに入れるか）。無ければ偽。真偽値でなければ `SlotConfigError`。"""
+    path = find_setting(cwd, RESOURCES_FILE)
+    section = None if path is None else _section(path)
+    if section is None or SCOPED_KEY not in section:
+        return False
+    value = section[SCOPED_KEY]
+    if not isinstance(value, bool):
+        raise SlotConfigError(f"設定の値が誤っている: {path}", [f"{path}: {SECTION}.{SCOPED_KEY} は真偽値にする（今の値: {value!r}）"])
+    return value
 
 
 def _section(path: Path) -> dict | None:
