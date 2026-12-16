@@ -109,6 +109,16 @@ Codex では `"${CODEX_HOME:-$HOME/.codex}"/plugins/cache/*/ndf/` の下の、�
 | `settings` | 利用先の設定を新しいキーへ書き換える（`migrate`） |
 | `project` | プロジェクトの設定（`.ndf/project.json`）とブランチ戦略の作成。導入の後に `protect` で GitHub の保護（ruleset）を作る（手順は [project-analysis.md](skills/development-workflow/references/project-analysis.md) の「GitHub の保護を作る」） |
 
+### Issue ごとに承認の前にマージしない指定
+
+リポジトリ全体の設定は変えずに、ある Issue だけ人が中身を見てからマージしたいときは、Issue にラベル `ndf: approve-before-merge` を付けます。
+付いた Issue は、フェーズ・モード・承認の設定によらず、`ndf run` が PR をドラフト PR で出し、マージの前に人の回答を待って止まります。
+
+```bash
+ndf run 120 --approve                        # 承認: ドラフトを外してマージへ進む
+ndf run 120 --reject "端数の扱いを切り捨てに"   # 却下: 理由を持って実装の工程から作り直し、もう一度止まる
+```
+
 ## Hooks
 
 hook は Claude Code と Codex のどちらも `hooks/entry.py` の 1 つのエントリポイントから呼ばれ、事象と Tool が当たる guard を順に動かします。
