@@ -1,6 +1,6 @@
-"""`ndf queue` の計画の事象: 計画に起きた変化を番号の順に計画の `events` へ残す（#5980）。
+"""`ndf supervisor` の計画の事象: 計画に起きた変化を番号の順に計画の `events` へ残す（#5980）。
 
-`ndf queue --wait` が、渡された番号より後の事象を読んで前の待ちからの変化を組む。待ちを終えるのは `WAKE` の事象だけで、
+`ndf supervisor --wait` が、渡された番号より後の事象を読んで前の待ちからの変化を組む。待ちを終えるのは `WAKE` の事象だけで、
 ほか（終わった Issue・確かめ待ち・判断の費用）は次に戻るときの報告に載る。番号は 1 から増え、直近の `KEPT` 件だけを残す。
 計画の前と後を比べるだけの純粋な関数で、外の操作は持たない。耐久ワークフローの流し直しで変わらないよう、時刻は持たない。
 """
@@ -14,7 +14,7 @@ from ndf.domains.queue.shape import APPROVALS, KNOWN, REPEATED, VERIFYING, slots
 
 EVENTS, VERSION, IDLE = "events", "version", "idle"
 KEPT = 500
-# 事象の種類。質問・止まり・同じ失敗・確かめ待ちは `ndf queue --status` の項目の result と同じ語
+# 事象の種類。質問・止まり・同じ失敗・確かめ待ちは `ndf supervisor --status` の項目の result と同じ語
 ASKING, STUCK, DONE = "asking", "stuck", "done"
 RELEASED, NDF_BUG, PAUSED, JUDGED = "released", "ndf_bug", "paused", "judged"
 # 待ちを終える事象
@@ -43,7 +43,7 @@ def add_event(state: dict[str, Any], kind: str, repo: Optional[str], name: str, 
 def note_ended(state: dict[str, Any], main: str, before: Sequence[int]) -> None:
     """流していた Issue（`before`）のうち流し終えたものを、終わった・確かめ待ち・止まったに分けて足す。
 
-    承認待ちは人への知らせ（`note_notice`）が足し、取り合いに負けて待ち行列へ戻った Issue と、前に足した止まりと同じ止まり（#6157）は変化としない。"""
+    承認待ちは人への知らせ（`note_notice`）が足し、取り合いに負けてキューへ戻った Issue と、前に足した止まりと同じ止まり（#6157）は変化としない。"""
     entry = state["repos"][main]
     reasons = {STUCK: {s["issue"]: s["reason"] for s in entry["stuck"]}, VERIFYING: {v["issue"]: v["reason"] for v in entry[VERIFYING]}}
     known = {s["issue"] for s in entry["stuck"] if s.get(KNOWN)}
@@ -81,7 +81,7 @@ def idle_reason(state: Mapping[str, Any], releasing: bool) -> Optional[str]:
     if releasing or slots_used(state) > 0:
         return None
     queued = sum(len(e["queue"]) for e in state["repos"].values())
-    return f"何も流していない。待ち行列の {queued} 件を流せない" if queued else "何も流していない。待ち行列も空"
+    return f"何も流していない。キューの {queued} 件を流せない" if queued else "何も流していない。キューも空"
 
 
 def _measured_version(seen: Mapping[str, Any]) -> Optional[str]:

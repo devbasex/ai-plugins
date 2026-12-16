@@ -1,4 +1,4 @@
-"""GitHub Actions の実行の読み取り（`ndf queue` が、コミットに対する定時の実行を見分けるのに使う。#6094）。
+"""GitHub Actions の実行の読み取り（`ndf supervisor` が、コミットに対する定時の実行を見分けるのに使う。#6094）。
 
 `adapters/github.py` の `GitHub` の REST の 1 回の要求（`rest`）で送り、子のプロセスは起動しない。
 """

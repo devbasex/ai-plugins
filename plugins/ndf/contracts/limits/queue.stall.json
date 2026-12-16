@@ -1,5 +1,5 @@
 {
-  "summary": "ndf queue が、流している ndf run の記録が変わらないまま過ぎたら止まりとして扱う秒（#5892・#6211）。記録は工程の境目のほか、工程の中で子の AI の会話の記録が伸びたときと、CI・merge queue の状態が変わったときにも進む（run.pulse）ので、工程の秒（build・merge の 5400）には縛られない。AI の出力も CI の状態もこの秒だけ変わらなければ異常とみなす。run.pulse の seconds より十分に長くする",
+  "summary": "ndf supervisor が、流している ndf run の記録が変わらないまま過ぎたら止まりとして扱う秒（#5892・#6211）。記録は工程の境目のほか、工程の中で子の AI の会話の記録が伸びたときと、CI・merge queue の状態が変わったときにも進む（run.pulse）ので、工程の秒（build・merge の 5400）には縛られない。AI の出力も CI の状態もこの秒だけ変わらなければ異常とみなす。run.pulse の seconds より十分に長くする",
   "seconds": 1200,
   "read_by": [
     "ndf.domains.queue.run_progress"

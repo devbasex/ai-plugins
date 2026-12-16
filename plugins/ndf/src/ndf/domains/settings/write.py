@@ -335,7 +335,7 @@ def change_key(
 ) -> Change:
     """確かめてから、キー `key` の値 `value`（`UNSET` なら消す）をスコープ `scope` のファイルへ書き、変わったら記録を残す。
 
-    書けなければ `Refused`、今のファイルが読めないか形が違えば `core.SettingsError`。`ndf queue`・`ndf relay` が覚える値もここから書く。"""
+    書けなければ `Refused`、今のファイルが読めないか形が違えば `core.SettingsError`。`ndf supervisor`・`ndf relay` が覚える値もここから書く。"""
     found = core.definition(key)
     opened.resolve(key)  # 今のファイルが読めて形が合うことを、書く前に確かめる
     place = write_target(opened, found, scope)

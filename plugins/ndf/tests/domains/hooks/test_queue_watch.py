@@ -1,4 +1,4 @@
-"""計画の見張り（`hooks/queue_watch.py`）: 窓口の会話の Stop で起床の hook が `ndf queue --wait` を張る（#6162）。
+"""計画の見張り（`hooks/queue_watch.py`）: 窓口の会話の Stop で起床の hook が `ndf supervisor --wait` を張る（#6162）。
 
 `--wait` の起動は差し替えの Popen で置き換え、実際には待たない。
 """
@@ -24,7 +24,7 @@ LAUNCH = "a" * 32
 
 
 class FakeWait:
-    """差し替えの `ndf queue --wait`。`out` が None の間は戻らない（`communicate` が時間切れを上げる）。"""
+    """差し替えの `ndf supervisor --wait`。`out` が None の間は戻らない（`communicate` が時間切れを上げる）。"""
 
     def __init__(self, out=None, during=None):
         self.out, self.during, self.argv, self.killed = out, during, None, False
@@ -87,13 +87,13 @@ def test_window_conversation_wakes_on_event_with_the_wait_result(world, monkeypa
     fake = use_wait(monkeypatch, FakeWait(result_of(7)))
     code, err = stop(world)
     assert code == 2
-    assert fake.argv[1:] == ["queue", "--wait", "--after", "4"]
+    assert fake.argv[1:] == ["supervisor", "--wait", "--after", "4"]
     assert fake.cwd == str(tmp_path)
     assert "人に問う: #1" in err and '"last_seq": 7' in err
 
 
 def test_after_continues_from_the_previous_wait(world, monkeypatch, tmp_path):
-    """次の見張りは、前に会話へ渡した結果の最後の番号から待つ。同じ会話が `ndf queue` をもう一度実行しても戻らない。"""
+    """次の見張りは、前に会話へ渡した結果の最後の番号から待つ。同じ会話が `ndf supervisor` をもう一度実行しても戻らない。"""
     window.claim(world["folder"], SID, tmp_path, 4)
     use_wait(monkeypatch, FakeWait(result_of(7)))
     stop(world)
@@ -155,7 +155,7 @@ def test_leave_releases_only_own_window(world, monkeypatch, tmp_path):
 
 
 def test_stopped_plan_closes_the_window_after_telling(world, monkeypatch, tmp_path, capsys):
-    """計画を回すプロセスが居ないと `--wait` が返したら、知らせを渡し、窓口を外して次の Stop から見張りを付けない。"""
+    """スーパーバイザーが居ないと `--wait` が返したら、知らせを渡し、窓口を外して次の Stop から見張りを付けない。"""
     from ndf.domains.queue import cli, wait
 
     window.claim(world["folder"], SID, tmp_path, 3)
@@ -176,10 +176,11 @@ def test_gone_result_is_still_handed_after_the_window_closed(world, monkeypatch,
     assert code == 2 and '"woke_by": "gone"' in err
 
 
-def test_own_background_wait_prevents_a_second_wait(world, monkeypatch, tmp_path):
+@pytest.mark.parametrize("name", ["supervisor", "queue"])  # 旧い名前は前のバージョンが張った待ち（#6327）
+def test_own_background_wait_prevents_a_second_wait(world, monkeypatch, tmp_path, name):
     window.claim(world["folder"], SID, tmp_path, 0)
     fake = use_wait(monkeypatch, FakeWait(result_of(1)))
-    assert stop(world, tasks=[{"type": "shell", "command": "ndf queue --wait --after 3"}]) == (0, "")
+    assert stop(world, tasks=[{"type": "shell", "command": f"ndf {name} --wait --after 3"}]) == (0, "")
     assert fake.argv is None
 
 
@@ -201,7 +202,7 @@ def test_second_watch_in_the_same_conversation_is_not_started(world, monkeypatch
 
 
 def test_claim_from_queue_command(monkeypatch, tmp_path):
-    """`ndf queue` は打った会話を窓口に書き、会話の外で打ったなら変えない。"""
+    """`ndf supervisor` は打った会話を窓口に書き、会話の外で打ったなら変えない。"""
     from ndf.domains.queue import cli
 
     monkeypatch.setattr(cli.wait, "newest_seq", lambda _folder: 5)

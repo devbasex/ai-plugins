@@ -1,4 +1,4 @@
-"""Issue の操作のうち、`ndf run` と `ndf queue` が使う起票・追記・依存の追加と削除と、閉じているかの読み取り、着手の条件の書き込みと読み取り、
+"""Issue の操作のうち、`ndf run` と `ndf supervisor` が使う起票・追記・依存の追加と削除と、閉じているかの読み取り、着手の条件の書き込みと読み取り、
 承認の前にマージしない指定（ラベル `ndf: approve-before-merge`）の読み書き。"""
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from ndf.adapters import github
 from ndf.domains.run import start_conditions
 
 # 承認の前にマージしない指定のラベル（#6300）。付いた Issue は、ndf run が PR を下書きで出し、マージの前に人の承認を待つ。
-# 本文の自然文はスクリプトが読まないので、人か `ndf queue`（`--ask` の要望を判断が読んだとき）がラベルを付けて指定する
+# 本文の自然文はスクリプトが読まないので、人か `ndf supervisor`（`--ask` の要望を判断が読んだとき）がラベルを付けて指定する
 APPROVAL_LABEL = f"{identity.FIXED_WORDS['workflow_namespace']}: approve-before-merge"
 
 

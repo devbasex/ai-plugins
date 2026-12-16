@@ -1,4 +1,4 @@
-"""`ndf queue` の改善の候補（#6304）: MVV の数値のずれから判断の AI が掘った候補を、人が選ぶまで流さない Issue にする。
+"""`ndf supervisor` の改善の候補（#6304）: MVV の数値のずれから判断の AI が掘った候補を、人が選ぶまで流さない Issue にする。
 
 1. 測る（AI を使わない）: `ndf run --report` の週ごとの比べ（`report.per_week`）のうち、終わった最後の週で前の週より悪くなった数値
    （着手からマージまでの中央値・費用の中央値・手戻り率。どれも大きいほど悪い）を判断の材料 `improve` に載せる。同じ週は 1 回だけ載せる
@@ -109,7 +109,7 @@ def issue_text(candidate: Mapping[str, Any], found: Mapping[str, Any], hits: Seq
     days = round(limits.seconds(REMEASURE) / 86400)
     return (
         f"{candidate['body']}\n\n"
-        "## 改善の候補（ndf queue）\n\n"
+        "## 改善の候補（ndf supervisor）\n\n"
         f"- 動かしたい数値: {name} = {worse['value']}（{found['week']}。前の週 {found['compared_with']} から {worse['change']:+g}）\n"
         f"- 原因: {candidate['cause']}\n"
         f"- 見込み: {candidate['expected']}\n"

@@ -57,7 +57,7 @@ codex plugin marketplace add https://github.com/devbasex/ai-plugins
 codex plugin add ndf@ai-plugins
 ```
 
-### コンテナで動かすとき（再起動の後も `ndf queue`・`ndf run` を続ける）
+### コンテナで動かすとき（再起動の後も `ndf supervisor`・`ndf run` を続ける）
 
 コンテナを作り直した後も止まった工程から続けるには、状態の保存先（`NDF_STATE_HOME`）を永続化し、マシンの名前（`NDF_MACHINE`）を
 固定します。何をどう扱うかと、GitHub の側で用意する保護（`ndf project protect`）は [NDF の前提](docs/prerequisites.md) の

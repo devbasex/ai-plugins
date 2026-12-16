@@ -1,6 +1,6 @@
-"""計画の見張り: 中継の下の窓口の会話が止まるたびに、Stop の起床の hook が `ndf queue --wait` を張る（#6162）。
+"""計画の見張り: 中継の下の窓口の会話が止まるたびに、Stop の起床の hook が `ndf supervisor --wait` を張る（#6162）。
 
-窓口（`relay.queue_window`）は `ndf queue` のコマンドが書く。hook はその記録の会話の ID と自分の会話を比べるだけで、記録が無い・
+窓口（`relay.queue_window`）は `ndf supervisor` のコマンドが書く。hook はその記録の会話の ID と自分の会話を比べるだけで、記録が無い・
 別の会話ならすぐに抜け、`--wait` を起動せず、GitHub も DB も読まない。計画が止まれば `--wait` が知らせて窓口を外すので、次の Stop から
 見張りは付かない。
 
@@ -24,7 +24,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, NamedTuple, Optional, TextIO
 
-from ndf import identity
+from ndf import cli, identity
 from ndf.contracts import limits, result
 from ndf.domains.hooks import tables
 from ndf.domains.relay import queue_window, signals
@@ -34,10 +34,11 @@ LIMIT = "queue.watch"
 # 同じ会話の見張りが居ることを示すロックのファイル（握っている間は別の見張りを始めない。プロセスが終われば解ける）
 LOCK_PREFIX = "queue-watch-"
 # AI が自分で張った待ちのコマンド
-_OWN_WAIT = re.compile(r"\bqueue\s+--wait\b")
+# 旧い名前 `queue` は改名の移行の間だけ受ける（`cli.ALIASES`。#6327）
+_OWN_WAIT = re.compile(r"\b(?:supervisor|queue)\s+--wait\b")
 # 起床の文（`result` に `--wait` の結果 JSON を埋める）
 WAKE_TEXT = (
-    "【ndf-queue】計画の見張りの hook が張った ndf queue --wait が戻った。要約を利用者へ短く報告する。"
+    "【ndf-queue】計画の見張りの hook が張った ndf supervisor --wait が戻った。要約を利用者へ短く報告する。"
     "次の待ちは hook が張るので、自分では張らない。\n{result}"
 )
 
@@ -68,7 +69,7 @@ def watch_of(relay_dir: Path, launch: str, session: str, tasks: Any) -> Optional
 
 
 def _own_wait(tasks: Any) -> bool:
-    """AI が自分で張った背景の `ndf queue --wait` が生きているか（移行の間に待ちを 2 本張らない）。"""
+    """AI が自分で張った背景の `ndf supervisor --wait` が生きているか（移行の間に待ちを 2 本張らない）。"""
     commands = [t.get("command") for t in tasks if isinstance(t, dict)] if isinstance(tasks, list) else []
     return any(isinstance(c, str) and _OWN_WAIT.search(c) for c in commands)
 
@@ -91,7 +92,7 @@ def still_window(w: Watch) -> bool:
 
 
 def queue_wait_argv(w: Watch) -> list[str]:
-    return [str(tables.PLUGIN_ROOT / "bin" / result.ENTRY), "queue", "--wait", "--after", str(w.after)]
+    return [str(tables.PLUGIN_ROOT / "bin" / result.ENTRY), cli.tool_of("ndf.domains.queue.cli"), "--wait", "--after", str(w.after)]
 
 
 def _open_wait(argv: list[str], cwd: str) -> subprocess.Popen[str]:

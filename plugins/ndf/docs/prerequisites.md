@@ -23,7 +23,7 @@ NDF を初めて入れるときに、マシンに用意しておくツールの�
 
 | ツール | 必要とする機能 | 最低のバージョン | 備考 |
 | --- | --- | --- | --- |
-| tmux | Agent Wrapper（中継）の名前つきのラッパー、`ndf run --detach`・`ndf queue`（会話と分離して動かす） | 記載なし | 名前つきのラッパーは `tmux -L ndf-lanes`、`--detach` と queue は実行ごとの専用のサーバー（`tmux -L ndf-run-<名前>`）で動く |
+| tmux | Agent Wrapper（中継）の名前つきのラッパー、`ndf run --detach`・`ndf supervisor`（会話と分離して動かす） | 記載なし | 名前つきのラッパーは `tmux -L ndf-lanes`、`--detach` と supervisor は実行ごとの専用のサーバー（`tmux -L ndf-run-<名前>`）で動く |
 | codex（Codex CLI） | cross-review・cross-refactoring の既定のレビュー役、`external-ai` | 0.122.0 | `npm install -g @openai/codex` の後に `codex login` |
 | kiro-cli | cross-review・cross-refactoring の既定のレビュー役、`external-ai` | 記載なし（2.18.0・2.24.1 で確かめた） | 認証は `kiro-cli whoami` で確かめる |
 | agy（Antigravity CLI） | cross-review・cross-refactoring で名指ししたときのレビュー役（`--reviewer agy`） | 記載なし | 認証は `agy models` で確かめる |
@@ -48,16 +48,16 @@ NDF は、プロジェクトの CI・デプロイ・Issue 管理の操作を、�
 ## マシン（コンテナ）の前提
 
 **コンテナで NDF を動かすときは、状態の保存先を永続化し、マシンの名前を固定する。** コンテナを作り直した後も
-`ndf queue --resume` と `ndf run` で止まった工程から続けるためである。どちらも作り直しで変わらないようにする。
+`ndf supervisor --resume` と `ndf run` で止まった工程から続けるためである。どちらも作り直しで変わらないようにする。
 
 | 何を | 既定 | 必要な扱い | 変わると起きること |
 | --- | --- | --- | --- |
-| 状態の保存先（`NDF_STATE_HOME`、無ければ `XDG_STATE_HOME`、どちらも無ければ `~/.local/state`。その下の `ndf/`） | `~/.local/state/ndf` | 永続する volume へ向ける。マシン（コンテナ）ごとに別にし、ほかのコンテナと共有しない | `ndf queue` の計画の記録 `queue/dbos.sqlite` が消え、`ndf queue --status` が `0 件の Issue が計画にある` になる。計画は最初から作り直しになる |
+| 状態の保存先（`NDF_STATE_HOME`、無ければ `XDG_STATE_HOME`、どちらも無ければ `~/.local/state`。その下の `ndf/`） | `~/.local/state/ndf` | 永続する volume へ向ける。マシン（コンテナ）ごとに別にし、ほかのコンテナと共有しない | `ndf supervisor` の計画の記録 `queue/dbos.sqlite` が消え、`ndf supervisor --status` が `0 件の Issue が計画にある` になる。計画は最初から作り直しになる |
 | マシンの名前（`NDF_MACHINE`） | ホスト名 | 作り直しでも同じ値に固定する | Issue のロック（`refs/ndf/lock/<番号>`）が前の名前のまま残り、別のマシンが流しているものとして、期限（上限の設定 `run.lock`、7200 秒）まで同じ Issue を流せない |
 
 - `ndf run` の記録は、状態の保存先ではなくリポジトリの `.ndf/run/dbos.sqlite` にある。リポジトリの作業場所（clone）が永続する場所にあれば、
   作り直しでも残る（2026-12-15 の作り直しで確かめた。#6140）
-- 状態の保存先は、マシンに 1 本の `ndf queue` が複数のリポジトリを回すため、リポジトリの中ではなくマシンごとの場所に置く。
+- 状態の保存先は、マシンに 1 本の `ndf supervisor` が複数のリポジトリを回すため、リポジトリの中ではなくマシンごとの場所に置く。
   複数のコンテナで共有する場所（例: devbase の `~/.claude`）に向けると、別のマシンの計画と記録が混ざる
 - 永続化するのは `NDF_STATE_HOME` が指す場所だけにする。`~/.local` を丸ごと永続化すると `bin`・`share` がイメージのバージョンとずれ、
   `XDG_STATE_HOME` を永続の場所へ向けると Claude Code などほかのツールのロックまで残る

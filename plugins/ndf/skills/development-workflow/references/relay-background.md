@@ -1,7 +1,7 @@
 # バックグラウンドの作業が残る claude を止めずに待つ（Claude Code だけ）
 
 **中継のラッパーは、自分が起動した claude（子）にバックグラウンドの作業が残っている間、次の 3 つの理由では子を止めずに、作業の終わりを待つ。**
-子を止めると、サブエージェントや待ち行列（`ndf queue`）の実行も一緒に終了し、その成果が失われうるためである。
+子を止めると、サブエージェントやキュー（`ndf supervisor`）の実行も一緒に終了し、その成果が失われうるためである。
 
 - 会話の文脈の量が運用上限を超えたので、引継ぎを求める
 - 子の出力と端末への入力が止まったので、同じ会話を起動し直す
@@ -28,8 +28,8 @@ NDF はこれを、止めると成果を失う**作業**と、待つだけなの
 
 | 種類 | 当てはまるもの | 例 |
 | --- | --- | --- |
-| 監視 | 実行するコマンドが、待つだけのコマンド（`ndf queue --wait`・`ndf ci watch`）だけの、Monitor とバックグラウンドの Bash。待つだけのコマンドどうしを `;`・`&&`・`\|\|` でつないでもよい。`timeout` を前に置くことと、出力をファイルへリダイレクトすることもできる | `ndf queue --wait`、`timeout 590 ndf ci watch --pr 12 --required check > wait.log 2>&1` |
-| 作業 | 監視に当てはまらないものすべて | Agent、`ndf run 12`、`cd <場所> && ndf queue --wait`、`ndf queue --wait \| tail -1`、`until` や `for` のループ、`npm run build \| grep warn` を実行する Monitor |
+| 監視 | 実行するコマンドが、待つだけのコマンド（`ndf supervisor --wait`・`ndf ci watch`）だけの、Monitor とバックグラウンドの Bash。待つだけのコマンドどうしを `;`・`&&`・`\|\|` でつないでもよい。`timeout` を前に置くことと、出力をファイルへリダイレクトすることもできる | `ndf supervisor --wait`、`timeout 590 ndf ci watch --pr 12 --required check > wait.log 2>&1` |
+| 作業 | 監視に当てはまらないものすべて | Agent、`ndf run 12`、`cd <場所> && ndf supervisor --wait`、`ndf supervisor --wait \| tail -1`、`until` や `for` のループ、`npm run build \| grep warn` を実行する Monitor |
 
 **監視だと確かめられないものは作業として扱う。** 作業を監視と取り違えると成果を失うが、監視を作業と取り違えても、待つ時間が延びるだけで済むためである。
 会話は、待つだけのコマンドを、ほかのコマンドとつながず、パイプにも渡さずに実行する（`timeout` は付けてよい）。

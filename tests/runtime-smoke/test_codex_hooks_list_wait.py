@@ -1,7 +1,7 @@
 """codex-hooks-list.py の `wait_for_hooks_list` の今の振る舞いを固定する（現状固定テスト）。
 
 `main` の経路は assert-characterization.sh（test_hook_definitions_characterization.py）がスタブの app-server で固定する。
-ここは応答を待つ関数だけを、行の待ち行列と読み終わりの印を直接渡して呼ぶ。
+ここは応答を待つ関数だけを、行のキューと読み終わりの印を直接渡して呼ぶ。
 """
 
 from __future__ import annotations

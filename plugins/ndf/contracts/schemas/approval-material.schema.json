@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "approval-material.schema.json",
   "title": "承認の材料の項目",
-  "description": "人が承認で読む項目の形。ndf run --status と ndf queue --status が同じ形で出す。どの項目も state で、値がある・無いと確かめた・取れなかったを分ける。前の形の記録にはこの項目が無い",
+  "description": "人が承認で読む項目の形。ndf run --status と ndf supervisor --status が同じ形で出す。どの項目も state で、値がある・無いと確かめた・取れなかったを分ける。前の形の記録にはこの項目が無い",
   "$defs": {
     "state": {
       "enum": ["known", "none", "unavailable"],

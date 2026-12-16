@@ -1,4 +1,4 @@
-"""`ndf queue --status` の待機中の Issue: 題と並び順と待っている理由を種類の値で出し、外の口を読まない（#5998）。"""
+"""`ndf supervisor --status` の待機中の Issue: 題と並び順と待っている理由を種類の値で出し、外の口を読まない（#5998）。"""
 
 from __future__ import annotations
 
@@ -53,7 +53,7 @@ def test_計画を回した後の_status_は外の口を読まずに題と並び
     ]
     metrics = got["metrics"]["repos"][0]
     assert metrics["blocked_total"] == 1 and metrics["facts_at"] is not None
-    assert metrics["queue"] == [2, 3]  # blocked by で流せない Issue は待ち行列に数えない
+    assert metrics["queue"] == [2, 3]  # blocked by で流せない Issue はキューに数えない
 
 
 def _items(folder: Path, monkeypatch: pytest.MonkeyPatch, usage: Any = None, **over: Any) -> dict[str, Any]:
@@ -153,9 +153,9 @@ def test_止まり_質問の_Issue_が閉じたら次のサイクルで計画と
     assert [f["issue"] for f in entry["facts"]] == [2, 4]  # 判断の材料（計画の題の行）にも閉じた Issue を残さない
 
 
-def test_待ち行列の_Issue_が閉じたら次のサイクルで待ち行列から消える() -> None:
+def test_キューの_Issue_が閉じたら次のサイクルでキューから消える() -> None:
     world = Fake([])
-    world.closed.add(1)  # 待ち行列の #1 は GitHub で閉じ、#2 は開いている
+    world.closed.add(1)  # キューの #1 は GitHub で閉じ、#2 は開いている
     entry = {**shape.new_entry(), "queue": [1, 2]}
     observe.observe_repo(world, MAIN, entry, None)
     assert entry["queue"] == [2]

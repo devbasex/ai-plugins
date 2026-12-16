@@ -1,4 +1,4 @@
-"""`ndf queue` は、GitHub の上の承認かマージを待つ `ndf run` を、済んだら人の回答なしで続きから流す（#6011）。"""
+"""`ndf supervisor` は、GitHub の上の承認かマージを待つ `ndf run` を、済んだら人の回答なしで続きから流す（#6011）。"""
 
 from __future__ import annotations
 

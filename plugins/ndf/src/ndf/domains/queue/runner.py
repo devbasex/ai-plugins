@@ -50,7 +50,7 @@ def live_runner(folder: Path) -> Optional[dict[str, Any]]:
 
 
 def starting(folder: Path) -> bool:
-    """計画を回すプロセスか、それを起動する tmux のセッションが動いているか。周へ届かないときに、起動中かを見分ける。"""
+    """スーパーバイザーか、それを起動する tmux のセッションが動いているか。周へ届かないときに、起動中かを見分ける。"""
     return live_runner(folder) is not None or detach.any_alive(folder, os.environ)
 
 

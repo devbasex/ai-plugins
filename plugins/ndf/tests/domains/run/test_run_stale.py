@@ -65,7 +65,7 @@ def test_Issue_を流していない_ndf_run_の_tmux_のサーバーだけを�
 
 
 def test_queue_のサーバーとほかのリポジトリのサーバーは閉じない(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """`ndf queue --detach` のサーバーは queue の記録の保存先にマーカーがあり、`ndf run` の記録に Issue が無くても閉じない。
+    """`ndf supervisor --detach` のサーバーは queue の記録の保存先にマーカーがあり、`ndf run` の記録に Issue が無くても閉じない。
     リポジトリ `ai` の前置き `ndf-run-ai-` は、リポジトリ `ai-plugins` のサーバーに当たらない（#6236）。"""
     sockets = tmp_path / "tmux" / f"tmux-{os.getuid()}"
     sockets.mkdir(parents=True)

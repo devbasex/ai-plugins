@@ -1,4 +1,4 @@
-"""`ndf queue` が人へ知らせるもの（質問・承認待ち・版上げの失敗・同じ失敗の繰り返し・中断の完了）を計画から選び、1 回だけ知らせる（#5896）。
+"""`ndf supervisor` が人へ知らせるもの（質問・承認待ち・版上げの失敗・同じ失敗の繰り返し・中断の完了）を計画から選び、1 回だけ知らせる（#5896）。
 
 人に問うもの（判断の `asks`・バージョンを出すかの `release_ask`・版上げの PR の承認 `release_run`・回答と違うバージョン種別で出たバージョン `release_mismatch`。待ち通知）・版上げの失敗・同じ失敗の繰り返し（`repeated`）・中断の完了・本文の着手の条件に残る人の作業（#6154）は、状態に出すのに加えて
 既存の知らせの口（`ndf notify` の Slack）で知らせる（#5896）。知らせたものは計画の `notified` にキーで残し、回答が来て消えるまで
@@ -34,7 +34,7 @@ def _repo_notices(main: str, entry: Mapping[str, Any]) -> list[tuple[str, str, s
     """リポジトリ `main` の計画 `entry` で人へ知らせるもの（形は `_notices` と同じ）。"""
     out: list[tuple[str, str, str, str, str]] = []
     for key, kind, rows, how in (
-        ("ask", "question", entry["asks"], "（ndf queue --ask で回答する）"),
+        ("ask", "question", entry["asks"], "（ndf supervisor --ask で回答する）"),
         ("approval", "approval", entry[APPROVALS], ""),
     ):
         out += [(f"{main}|{key}|{a['issue']}", main, kind, f"#{a['issue']}", f"#{a['issue']}: {a['question']}{how}") for a in rows]
@@ -67,14 +67,16 @@ def _notices(state: Mapping[str, Any], pause: Any) -> list[tuple[str, str, str, 
         out += _repo_notices(main, entry)
     if pause is not None and state["repos"] and slots_used(state) == 0:
         first = next(iter(state["repos"]))
-        out.append(("paused", first, "done", "queue", "中断が済んだ。流している ndf run はすべて止まった。ndf queue --resume で続ける"))
+        out.append(
+            ("paused", first, "done", "queue", "中断が済んだ。流している ndf run はすべて止まった。ndf supervisor --resume で続ける")
+        )
     return out
 
 
 def notify_people(world: World, state: dict[str, Any], pause: Any) -> None:
     """まだ知らせていないものだけを知らせ、`notified` を今の知らせのキーに置き換える（消えたキーは次に出たらまた知らせる）。
 
-    知らせの口が無い・送れないときも知らせ済みとして扱い、計画は止めない（状態には `ndf queue --status` で出ている）。"""
+    知らせの口が無い・送れないときも知らせ済みとして扱い、計画は止めない（状態には `ndf supervisor --status` で出ている）。"""
     done = set(state["notified"])
     current = _notices(state, pause)
     for key, main, kind, name, text in current:

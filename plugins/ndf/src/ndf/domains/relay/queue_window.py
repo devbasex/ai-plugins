@@ -1,12 +1,12 @@
 """計画の窓口: 人への報告と人の質問を受け持つ会話（オーガナイザー）の記録（#6162）。
 
-`ndf queue` のコマンドが、打った会話のセッション ID（`CLAUDE_CODE_SESSION_ID`）を計画ごとに 1 つだけ `window.json` に書く。
-別の会話が `ndf queue` を打てば窓口はその会話へ移り、中継のラッパーが会話を起動したとき、その会話が窓口の会話を
-同じ中継で引き継ぐ（同じラッパーの次の会話・実行し直した中継で開き直した会話）なら、ラッパーが窓口を移す（`take_over`。#6203）。`--leave` は打った会話が窓口なら外し、計画を回すプロセスが居なくなったと
+`ndf supervisor` のコマンドが、打った会話のセッション ID（`CLAUDE_CODE_SESSION_ID`）を計画ごとに 1 つだけ `window.json` に書く。
+別の会話が `ndf supervisor` を打てば窓口はその会話へ移り、中継のラッパーが会話を起動したとき、その会話が窓口の会話を
+同じ中継で引き継ぐ（同じラッパーの次の会話・実行し直した中継で開き直した会話）なら、ラッパーが窓口を移す（`take_over`。#6203）。`--leave` は打った会話が窓口なら外し、スーパーバイザーが居なくなったと
 `--wait` が知らせたら外す。hook や AI は窓口を推して決めない。
 
 中継の下の会話の Stop の起床の hook（`hooks.queue_watch`）は、このファイルだけを読んで、自分の会話が窓口かを見分ける。
-窓口なら `ndf queue --wait` を張り、知らせで会話を起床させる。記録は計画の周の始めに計画（DBOS）の `window` へも写す。
+窓口なら `ndf supervisor --wait` を張り、知らせで会話を起床させる。記録は計画の周の始めに計画（DBOS）の `window` へも写す。
 """
 
 from __future__ import annotations
@@ -65,7 +65,7 @@ def leave_window(folder: Path, session: Optional[str]) -> bool:
 
 
 def close_window(folder: Path) -> None:
-    """窓口を外す（計画を回すプロセスが居ない）。"""
+    """窓口を外す（スーパーバイザーが居ない）。"""
     (folder / WINDOW).unlink(missing_ok=True)
 
 

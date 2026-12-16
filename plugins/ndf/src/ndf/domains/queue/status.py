@@ -1,6 +1,6 @@
-"""`ndf queue --status` の結果: 計画の記録と中断の求めから、項目と数を組む。何も進めず、外の口（GitHub・AI）も読まない。
+"""`ndf supervisor --status` の結果: 計画の記録と中断の求めから、項目と数を組む。何も進めず、外の口（GitHub・AI）も読まない。
 
-待機中の Issue（待ち行列のものと、開いた blocked by が残って待ち行列に入らないもの）には、待っている理由を種類の値で `waits` に並べる。
+まだ流していない Issue（キューで待機するものと、開いた blocked by が残ってキューに入らない前工程待ちのもの）には、待っている理由を種類の値で `waits` に並べる。
 本文の `## 着手の条件` が揃うのを待つ Issue は、人の作業が残れば人の作業待ち（`human_work`。reason は人がすることと済んだことの書き方）、
 ほかは条件待ち（`waiting_on`。reason は揃っていない条件）として出す（#6154）。
 流している Issue がマージの前で先の PR などを待っていれば、reason に待っている相手と時間を出す（#6271）。
@@ -51,11 +51,11 @@ from ndf.domains.run import material, report
 AUTH_STOPPED = "auth_stopped"
 # 状態の形のバージョン。項目を消すか意味を変えるときに上げ、足すだけなら上げない
 STATE_FORMAT = 1
-# 待っている理由の種類: 空き待ち（ほかの理由が無い）・blocked by の完了待ち・アカウントの上限・認証切れ・中断中・ほかのマシンが流している
+# 待っている理由の種類: 待機（ほかの理由が無い）・前工程待ち（blocked by）・アカウントの上限・認証切れ・中断中・ほかのマシンが流している
 SLOT, BLOCKED_BY, ACCOUNT_LIMIT, AUTH, PAUSED, OTHER_MACHINE = "slot", "blocked_by", "account_limit", "auth", "paused", "other_machine"
 # 本文の着手の条件が揃うのを待つ Issue の項目の result: 人の作業が残る・ほかの条件だけが残る（#6154）
 HUMAN_WORK, WAITING_ON = "human_work", "waiting_on"
-# blocked by で待ち行列に入らない Issue の項目の result と、リポジトリごとに出す件数の上限（全体の件数は `blocked_total`）
+# blocked by でキューに入らない Issue の項目の result と、リポジトリごとに出す件数の上限（全体の件数は `blocked_total`）
 BLOCKED, BLOCKED_SHOWN = "blocked", 20
 
 
@@ -64,7 +64,7 @@ def stop_text(stop: Mapping[str, Any]) -> str:
     until = f"か、#{stop['until']} が閉じると 1 回だけもう一度問う" if stop["until"] is not None else ""
     return (
         "人が「まだ出さない」と回答したので、バージョンを出すかをもう一度問わず、出さない。"
-        f"解くには ndf queue --ask で出すと回答する（例「minor で出す」「本番へ出す」）{until}"
+        f"解くには ndf supervisor --ask で出すと回答する（例「minor で出す」「本番へ出す」）{until}"
     )
 
 
@@ -78,7 +78,7 @@ _OF_RELEASE_RUN = {
 
 
 def release_outlook(state: Mapping[str, Any], main: str) -> dict[str, Any]:
-    """リポジトリ 1 つの次のバージョンを出す見込み（`ndf queue --status` で利用先の会話が読む。#5938）。
+    """リポジトリ 1 つの次のバージョンを出す見込み（`ndf supervisor --status` で利用先の会話が読む。#5938）。
 
     `state` は見込みの種類: `asking`（人の回答を待つ。版上げの PR の承認を含む）・`running`（版上げが動いている）・`failed`（直近の版上げが失敗した）・`starting`（次に起動する）・`held`（デフォルトブランチの CI・認証・前のバージョンからの最短の間隔で止めている）・
     `not_yet`（直近の判断は出さないと決めた）・`stopped`（人が「まだ出さない」と回答したのでもう一度問わない。#6110）・`unjudged`（まだ判断していない）。
@@ -118,7 +118,7 @@ def _blocked_only(entry: Mapping[str, Any]) -> list[int]:
 
 
 def _waiting_reasons(entry: Mapping[str, Any], number: int, common: list[str]) -> list[dict[str, Any]]:
-    """待機中の Issue が待っている理由のすべて。`common` は計画の全体にかかる理由の種類。"""
+    """まだ流していない Issue が待っている理由のすべて。`common` は計画の全体にかかる理由の種類。"""
     kinds = [*common, *([AUTH] if entry["auth"] else []), *([OTHER_MACHINE] if number in locked_issues(entry) else [])]
     waits: list[dict[str, Any]] = [{"kind": kind} for kind in kinds]
     if number in entry["blocked"]:

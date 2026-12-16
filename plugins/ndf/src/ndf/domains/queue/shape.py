@@ -1,4 +1,4 @@
-"""`ndf queue` の計画の形: 計画とリポジトリごとの項目の初めの値、項目で使う語、項目だけから決まる読み方。
+"""`ndf supervisor` の計画の形: 計画とリポジトリごとの項目の初めの値、項目で使う語、項目だけから決まる読み方。
 
 計画は耐久ワークフローの記録（JSON）にそのまま残るので、項目は辞書で持つ。外の操作と中断の求めは持たない。
 """
@@ -82,7 +82,7 @@ def initial() -> dict[str, Any]:
 
 
 def new_entry() -> dict[str, Any]:
-    """リポジトリ 1 つの計画。`last` は前に判断した時点、`queue` は待ち行列、`running` は流している Issue。
+    """リポジトリ 1 つの計画。`last` は前に判断した時点、`queue` はキュー、`running` は流している Issue。
 
     `failures` は失敗の種類ごとの止まった Issue、`repeated` は回数に達して流すのをやめた種類と止まった Issue、
     `verifying` は partial で終わった確かめ待ちの Issue、`approvals` は承認を待つ Issue と材料、`answers` は渡す前の人の回答、
@@ -171,7 +171,7 @@ def shown_issues(entry: Mapping[str, Any]) -> list[int]:
 
 
 def requeue_unblocked(entry: dict[str, Any]) -> None:
-    """blocked by がすべて閉じた Issue を、判断を待たずに待ち行列の先頭へ戻す（#6068）。"""
+    """blocked by がすべて閉じた Issue を、判断を待たずにキューの先頭へ戻す（#6068）。"""
     waiting, blocked = entry.setdefault(UNBLOCK, []), set(entry["blocked"])  # 前の形の計画の途中の周には項目が無い
     freed = [n for n in waiting if n not in blocked]
     if not freed:
@@ -203,8 +203,8 @@ def outside_scope(entry: Mapping[str, Any], numbers: Iterable[int]) -> set[int]:
 
 
 def put_fix_first(entry: dict[str, Any]) -> None:
-    """直す Issue を待ち行列の先頭に 1 件だけ置く（流しているなら置かない）。
-    同じコミットの同じ失敗で流し終えた Issue は、流し直しても変わらないので置かない（判断が待ち行列へ入れれば流す。#6099）。"""
+    """直す Issue をキューの先頭に 1 件だけ置く（流しているなら置かない）。
+    同じコミットの同じ失敗で流し終えた Issue は、流し直しても変わらないので置かない（判断がキューへ入れれば流す。#6099）。"""
     fix = fix_of(entry)
     if fix is None or entry[BASE_RED].get(FIX_ENDED):
         return
