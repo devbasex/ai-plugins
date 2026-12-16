@@ -5,7 +5,7 @@
   "description": "1 つのリポジトリの状況を材料に、Issue のやる・やらない・まとめる・順番・バージョンを出すかを決めた回答（#5880）。作る・消すは ndf queue のスクリプトが行う",
   "type": "object",
   "additionalProperties": false,
-  "required": ["close", "merge", "append", "queue", "drop", "ask", "approvals", "blocked_by", "remove_blocked_by", "release", "release_answered", "release_until", "release_material", "ndf_bugs", "evidence"],
+  "required": ["close", "merge", "append", "queue", "drop", "ask", "approvals", "require_approval", "blocked_by", "remove_blocked_by", "release", "release_answered", "release_until", "release_material", "ndf_bugs", "evidence"],
   "properties": {
     "close": {
       "type": "array",
@@ -91,6 +91,11 @@
           "reason": {"type": ["string", "null"], "description": "却下の理由（要望に書かれた理由）。承認なら null"}
         }
       }
+    },
+    "require_approval": {
+      "type": "array",
+      "items": {"type": "integer"},
+      "description": "人の要望（wishes）が、承認の前にマージしない・PR を下書きで出すと #番号 で求めた Issue。ndf queue がラベル ndf: approve-before-merge を付け、ndf run は PR を下書きで出してマージの前に承認を待つ（#6300）。要望が無ければ空"
     },
     "blocked_by": {
       "type": "array",

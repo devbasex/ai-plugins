@@ -18,6 +18,9 @@
 書き込み権限の無い人が作成した、流してよいラベルの無い Issue も範囲の外に入る（`authors`。#6000）。
 人の要望が `#番号` で名指しした Issue は範囲に入れ、判断が流すと決めれば、計画が持つ間は範囲の外でも流す（`named`。#6134）。
 
+人の要望が承認の前にマージしないと求めた Issue（回答の `require_approval`）には、その指定のラベル `ndf: approve-before-merge` を付ける。
+`ndf run` は PR を下書きで出し、マージの前に承認を待つ（#6300）。
+
 本文の `## 着手の条件` が揃うのを待つ Issue（`waits`）は、判断の AI が回答しても待ち行列へ入れない（#6154）。
 
 子の Issue を持つ Issue は、`ndf run` では終えられないので、判断の AI が回答しても待ち行列へ入れない（#6127）。
@@ -179,6 +182,16 @@ def _remove_blocked_by(world: World, main: str, found: Sequence[Mapping[str, Any
             world.unblock(main, item["issue"], item["by"], item["evidence"])
 
 
+def _require_approvals(world: World, main: str, entry: Mapping[str, Any], answer: Mapping[str, Any], errors: list[str]) -> None:
+    """人の要望が承認の前にマージしないと求めた Issue に、その指定のラベルを付ける（#6300）。流してよい範囲の外の Issue には触れない。"""
+    wanted = answer["require_approval"] if "require_approval" in answer else []  # 前のバージョンの判断の回答は持たない
+    outside = outside_scope(entry, wanted)
+    errors += [f"#{n} は流してよい範囲の外なので、承認の前にマージしない指定を付けない" for n in sorted(outside)]
+    for number in (n for n in wanted if n not in outside):
+        with _collect_failure(errors, f"#{number} に承認の前にマージしない指定を付けられない"):
+            world.require_approval(main, number)
+
+
 def _append_all(world: World, main: str, entry: Mapping[str, Any], answer: Mapping[str, Any], errors: list[str]) -> None:
     """判断の AI が返した補足を Issue の本文へ追記する。止まった Issue へは、止まった工程を添えて前の補足を置き換えさせる（#6245）。"""
     steps = {s["issue"]: s.get("step") for s in entry["stuck"]}
@@ -265,6 +278,7 @@ def settle_answer(
     kept = never | blocked
     ordered = dict.fromkeys([*answer["queue"], *_queued_before(entry, answer)])
     queue = _merge_all(world, main, entry, answer, [n for n in ordered if n not in kept], errors)
+    _require_approvals(world, main, entry, answer, errors)  # 流し始める前に付ける
     _append_all(world, main, entry, answer, errors)
     entry["queue"], entry["asks"] = queue, asks
     entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in set(queue) | closed | blocked]

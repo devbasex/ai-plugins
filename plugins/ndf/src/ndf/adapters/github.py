@@ -69,6 +69,9 @@ PULLS_PER_HEAD = 5
 TOKEN_ENV = ("GH_TOKEN", "GITHUB_TOKEN")
 # GitHub App の bot の login の末尾（`<アプリの slug>[bot]`。commit status の書き手からアプリを引く。#3506）
 BOT_SUFFIX = "[bot]"
+# PR を下書きにする・下書きを外す（REST には口が無い。#6300）
+DRAFT_MUTATION = "mutation($id: ID!) { convertPullRequestToDraft(input: {pullRequestId: $id}) { clientMutationId } }"
+READY_MUTATION = "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { clientMutationId } }"
 
 
 def token() -> str:
@@ -524,6 +527,13 @@ class GitHub:
     def edit_pull(self, number: int, title: str, body: str) -> None:
         """PR `number` の題と本文を書き換える。"""
         self.rest("PATCH", f"/repos/{self.repo}/pulls/{int(number)}", {"title": title, "body": body})
+
+    def set_draft(self, number: int, draft: bool) -> None:
+        """PR `number` を下書き（draft）にするか、下書きを外す。もうその状態なら何もしない（もう一度実行しても同じ結果。#6300）。"""
+        raw = self.rest("GET", f"/repos/{self.repo}/pulls/{int(number)}")
+        if bool(raw["draft"]) == draft:
+            return
+        self.graphql(DRAFT_MUTATION if draft else READY_MUTATION, {"id": raw["node_id"]})
 
     def _limited_to(self, timeout: Optional[float]) -> GitHub:
         """時間の上限を `timeout` 秒にした同じリポジトリの読み書き（None なら自分）。"""

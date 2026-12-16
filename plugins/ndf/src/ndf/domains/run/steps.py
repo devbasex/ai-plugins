@@ -217,6 +217,8 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         job.outside.update_pr(data["pr"], title, body)
         return
     job.save(pr=job.outside.create_pr(data["branch"], data["base"], title, body))
+    if job.outside.approval_required(job.number):  # 承認の前にマージしない指定の Issue は下書きで出す。外すのは承認の工程（#6300）
+        job.outside.set_draft(data["pr"], True)
     job.say(f"PR #{data['pr']} を出した")
 
 

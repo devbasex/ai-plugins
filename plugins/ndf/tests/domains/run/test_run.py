@@ -46,6 +46,8 @@ class Fake(Outside):
         self.waited: list[tuple[int, list[str]]] = []  # 本文の着手の条件に書いた Issue と残り（#6154）
         self.settled = False  # 本文の着手の条件が揃った後か（条件待ちのラベルが外れた）
         self.updated: list[tuple[int, str, str]] = []  # 出した PR へ書き直した題と本文（#6236）
+        self.required = False  # Issue に承認の前にマージしない指定があるか（#6300）
+        self.drafts: list[tuple[int, bool]] = []  # PR を下書きにした（True）・外した（False）順
 
     def ask(self, prompt: str, worktree: Path, step: object, env: Optional[dict] = None) -> Answer:
         self.calls.append("ask")
@@ -103,6 +105,12 @@ class Fake(Outside):
 
     def update_pr(self, pr: int, title: str, body: str) -> None:
         self.updated.append((pr, title, body))
+
+    def approval_required(self, number: int) -> bool:
+        return self.required
+
+    def set_draft(self, pr: int, draft: bool) -> None:
+        self.drafts.append((pr, draft))
 
     def merge(self, pr: int, head: str, checks: object, seconds: float, interval: float, method: Optional[str] = None) -> None:
         self.calls.append("merge")

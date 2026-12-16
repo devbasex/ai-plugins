@@ -192,6 +192,14 @@ class Outside:
         """出した PR の題と本文を、今の記録から作り直したものへ書き換える（#6236）。"""
         self._hub().edit_pull(pr, title, body)
 
+    def approval_required(self, number: int) -> bool:
+        """Issue に承認の前にマージしない指定（ラベル `ndf: approve-before-merge`）があるか（#6300）。"""
+        return issues.approval_required(self._hub(), number)
+
+    def set_draft(self, pr: int, draft: bool) -> None:
+        """PR を下書きにするか、下書きを外す（#6300）。"""
+        self._hub().set_draft(pr, draft)
+
     def merge(
         self, pr: int, head: str, checks: Sequence[str], seconds: float, interval: float, method: Optional[str] = None
     ) -> Optional[str]:

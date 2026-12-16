@@ -1,12 +1,18 @@
-"""Issue の操作のうち、`ndf run` と `ndf queue` が使う起票・追記・依存の追加と削除と、閉じているかの読み取り、着手の条件の書き込みと読み取り。"""
+"""Issue の操作のうち、`ndf run` と `ndf queue` が使う起票・追記・依存の追加と削除と、閉じているかの読み取り、着手の条件の書き込みと読み取り、
+承認の前にマージしない指定（ラベル `ndf: approve-before-merge`）の読み書き。"""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from typing import Any
 
+from ndf import identity
 from ndf.adapters import github
 from ndf.domains.run import start_conditions
+
+# 承認の前にマージしない指定のラベル（#6300）。付いた Issue は、ndf run が PR を下書きで出し、マージの前に人の承認を待つ。
+# 本文の自然文はスクリプトが読まないので、人か `ndf queue`（`--ask` の要望を判断が読んだとき）がラベルを付けて指定する
+APPROVAL_LABEL = f"{identity.FIXED_WORDS['workflow_namespace']}: approve-before-merge"
 
 
 def file_issue(
@@ -57,3 +63,14 @@ def start_settled(hub: github.GitHub, number: int) -> bool:
     """本文の `## 着手の条件` が揃った後か（条件があり、条件待ちのラベルが外れている。#6154）。"""
     raw = hub.rest("GET", f"/repos/{hub.repo}/issues/{int(number)}")
     return start_conditions.conditions_settled(raw["body"], (label["name"] for label in raw["labels"]))
+
+
+def approval_required(hub: github.GitHub, number: int) -> bool:
+    """Issue に承認の前にマージしない指定（`APPROVAL_LABEL`）があるか（#6300）。"""
+    raw = hub.rest("GET", f"/repos/{hub.repo}/issues/{int(number)}")
+    return APPROVAL_LABEL in {label["name"] for label in raw["labels"]}
+
+
+def require_approval(hub: github.GitHub, number: int) -> None:
+    """Issue に承認の前にマージしない指定（`APPROVAL_LABEL`）を付ける（#6300）。"""
+    hub.rest("POST", f"/repos/{hub.repo}/issues/{int(number)}/labels", {"labels": [APPROVAL_LABEL]})

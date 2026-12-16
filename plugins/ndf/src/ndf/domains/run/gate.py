@@ -18,7 +18,7 @@ from ndf.adapters import github
 from ndf.adapters.git import Git
 from ndf.adapters.github_pulls import pull_url
 from ndf.domains.run import destination, material, on_github
-from ndf.domains.run.flow import Job, Unapproved, Waiting, take_answer
+from ndf.domains.run.flow import Job, Rejected, Unapproved, Waiting, take_answer
 from ndf.domains.run.reviews import review_line
 
 # 危険が 1 つも無いときも、空の欄にせず何を確かめたかを書く
@@ -128,30 +128,45 @@ def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
     回答の後に作業ブランチの先頭が、止まったときに見せた先頭（記録の `approval.head`）から進んでいれば、承認にせず、もう一度承認を求める。
     工程の `explicit` が真（初期開発のモード）なら、フェーズを見ず、承認の明示の設定があるときだけ待つ。
     承認を版上げの PR で取る設定と、人がマージする設定（マージが承認を兼ね、材料はマージの工程が見せる）では待たない。
-    承認を GitHub のレビューで取る設定では、回答でなく、先頭を承認したレビューを待つ。"""
-    judge = destination.explicit_approval if step.get("explicit") else destination.production_guarded
-    if not judge(destination.project(job)) or job.data["base"] != destination.production(job):
-        job.skip()
-        return
-    if destination.approved_at_release(job) or destination.merges_by_human(job):
+    承認を GitHub のレビューで取る設定では、回答でなく、先頭を承認したレビューを待つ。
+    Issue に承認の前にマージしない指定（ラベル `ndf: approve-before-merge`）があれば、フェーズ・モード・設定・マージ先によらず、
+    PR を下書きにして回答（`ndf run <番号> --approve`）を待ち、承認で下書きを外す（#6300）。"""
+    held = job.outside.approval_required(job.number)
+    if not held and not _approval_needed(job, step):
         job.skip()
         return
     head = Git(job.tree).rev_parse("HEAD")
     if job.data.get("merge_approved_head") == head:
         return
     targets = destination.verify_targets(job)
-    if destination.reviewed_on_github(job):
+    if not held and destination.reviewed_on_github(job):
         if not job.outside.reviewed(job.data["pr"], head):
             raise _waiting_on_github(job, on_github.REVIEW, step["what"], job.data["pr"], head)
         job.save(merge_approved_head=head, reask=None)
         return
-    if not take_answer(job, step):
+    if held:  # 指定が PR を出した後に付いたときも、待つ間は下書きにしておく
+        job.outside.set_draft(job.data["pr"], True)
+    try:
+        answered = take_answer(job, step)
+    except Rejected as rejected:  # 指定で求めた承認の却下は、工程の `reject` が無くても実装の工程へ戻す
+        raise Rejected(rejected.reason, held) from rejected
+    if not answered:
         raise _merge_waiting(job, step["what"], head, targets)
     shown = job.data["approval"]["head"]
     if shown != head:
         job.save(reask=f"承認した {shown[:12]} の後に作業ブランチへコミットが足された（今の先頭は {head[:12]}）")
         raise _merge_waiting(job, step["what"], head, targets)
+    if held:
+        job.outside.set_draft(job.data["pr"], False)
     job.save(merge_approved_head=head, reask=None)
+
+
+def _approval_needed(job: Job, step: Mapping[str, Any]) -> bool:
+    """設定とフェーズで、この PR のマージの前に `approve_merge` が承認を待つか（Issue ごとの指定は見ない）。"""
+    judge = destination.explicit_approval if step.get("explicit") else destination.production_guarded
+    if not judge(destination.project(job)) or job.data["base"] != destination.production(job):
+        return False
+    return not (destination.approved_at_release(job) or destination.merges_by_human(job))
 
 
 def hold_to_approved(job: Job, head: str) -> None:
