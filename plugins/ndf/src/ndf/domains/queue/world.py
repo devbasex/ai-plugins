@@ -68,7 +68,7 @@ from ndf.domains.queue.shape import (
 )
 from ndf.domains.release import ndf_settings
 from ndf.domains.run import (
-    children, debt, destination, flow, halt, issues, lock, on_github, order, release, report, stop, stops, upgrade,
+    children, debt, destination, flow, halt, issues, lock, on_github, order, outcome, release, report, stop, stops, upgrade,
 )  # fmt: skip
 from ndf.domains.run.outside import Failed, Outside
 from ndf.domains.run.start_conditions import LABEL as WAITING_LABEL
@@ -427,6 +427,10 @@ class World:
             "foreign": foreign,
         }
 
+    def weeks(self, main: str) -> list[dict[str, Any]]:
+        """`ndf run --report` と同じ、週ごとの MVV の数値と前の週との差（`report.per_week`。改善の候補を掘る材料。#6304）。"""
+        return report.per_week(report.rows(self._run_folder(main), flow.load(outcome.WORKFLOW)["lead_until"]))
+
     def judge(self, main: str, materials: Mapping[str, Any]) -> tuple[dict[str, Any], float]:
         prompt = contracts.load_text(PROMPT).format(materials=json.dumps(materials, ensure_ascii=False, indent=1))
         outside = Outside(Path(main), self._git(main).remote_repo(), "", self.account)
@@ -447,6 +451,13 @@ class World:
             hub, title, body, after, lambda row: rule != authors.WRITE or authors.written_by_trusted(hub, row, limits_now)
         )
         return int(url.rsplit("/", 1)[1])
+
+    def propose(self, main: str, title: str, body: str, conditions: Sequence[str]) -> int:
+        """改善の候補を起票し、本文の `## 着手の条件` に `conditions` を書いて条件待ちのラベルを付け、番号を返す（#6304）。
+        条件が揃うまで ndf queue は流さない（`start_waits`）。"""
+        number = self.umbrella(main, title, body)
+        issues.wait_on(self._hub(main), number, conditions)
+        return number
 
     def append(self, main: str, number: int, text: str, step: Optional[str] = None) -> None:
         """補足 `text` を本文へ追記する。止まった工程 `step` があれば、同じ工程への前の追記を置き換える（本文に積まない。#6245）。"""

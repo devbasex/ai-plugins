@@ -172,8 +172,13 @@ def week_of(moment: str) -> str:
     return f"{year}-W{week:02d}"
 
 
-# 週ごとに前の週と比べる MVV の数値（着手からマージまでの中央値・費用の中央値・手戻り率）
-WEEKLY_KEYS = ("lead_seconds_median", "usd_median", "rework_rate")
+# 週ごとに前の週と比べる MVV の数値（着手からマージまでの中央値・費用の中央値・手戻り率）と、人が読む名前
+WEEKLY_NAMES = {
+    "lead_seconds_median": "着手からマージまでの中央値（秒）",
+    "usd_median": "費用の中央値（USD）",
+    "rework_rate": "手戻り率",
+}
+WEEKLY_KEYS = tuple(WEEKLY_NAMES)
 
 
 def per_week(items: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:

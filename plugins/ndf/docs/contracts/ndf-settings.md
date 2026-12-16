@@ -192,6 +192,7 @@ worktree（抑制コメントのキーはメインディレクトリ）・チー
 | キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
 | --- | --- | --- | --- | --- | --- |
 | `$schema` | string | — | — | 任意 | 編集のときの補完に使うスキーマの位置。読み手は参照しない |
+| `accountability` | array of object | — | — | 任意 | 説明責任のある所（開発方法論の A。外の監査人・認証機関・顧客とのコントラクトへ統制を示す責任のある所）の一覧。人が設定する。運用中（initial でないフェーズ）で、ndf queue が起票した改善の候補の変える見込みの所が paths に当たると、owner が決めるまで候補を流さない（#6304）。無ければ当たる所は無い |
 | `analysis` | Analysis か null | — | — | 任意 | 解析（M7）が書いた値の指紋。人は書かない。解析の記録は .ndf/analysis/project.json（git で追跡しない）にある |
 | `branch_strategy`（メインディレクトリから読む） | BranchStrategy | — | — | 任意 | ブランチ戦略の設定。ブランチの名前・リリース方式・リリース・承認・マージを 1 か所で持ち、ndf project branch-strategy だけが作る・更新する・移す・消す。工程の部品は ndf.core.branch_strategy で読む |
 | `budget` | Budget | — | — | 任意 | このリポジトリの件数の上限と、使われない依存の数え方。検査（ndf check の規則 budget）が読む。キーが無い項目は上限と比べない |

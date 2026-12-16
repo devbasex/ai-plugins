@@ -38,10 +38,11 @@
    `plan` の `unblock` は、流すと決めた・止まった Issue のうち、開いた blocked by が閉じるのを待つもの。閉じると、ndf queue が判断を待たずに待ち行列の先頭へ戻して流す
 11. 他のマシンが流している Issue（`plan` の `locked`）: queue に入れても流れない。ロックが外れたら流れる。`step` はそのマシンの今の工程、`progressed_at` は最後に進んだ時刻（null なら不明）
 12. NDF の不具合（`ndf_bugs`）: 原因が NDF のコードにあると記録から確かめられた止まり（`ndf_faults`。`error` は例外の型、`where` は落ちた NDF の関数）で、NDF の誤りと判断したものだけを、利用先で回避して終わらせず ndf_bugs に入れる。`ndf_faults` に無い止まり（人の停止・新しいバージョン・一時的な失敗・利用先の失敗など）は入れない（入れても起票しない）。5 のとおりに扱う。ndf queue が NDF のリポジトリ（公開）へ起票し、止まった Issue をその直しが閉じるまで流さない。同じ題か同じ原因の開いた Issue があれば追記になる。同じ形の不具合には同じ題を付ける。本文には利用先の業務の中身・組織名・環境の値を書かない。`foreign` は、ほかのリポジトリ（`from`）が NDF の不具合として起票した Issue で、ndf queue が並べ方を決める
+13. 改善の候補（`improvements`）: 材料の `improve` は、`ndf run --report` の週ごとの比べで、終わった最後の週（`week`）が前の週（`compared_with`）より悪くなった MVV の数値（`drifted` の `metric`・今の値 `value`・差 `change`）。null なら improvements は空にする。null でなければ、ずれた数値ごとに原因をリポジトリのコードと記録で確かめ、確かめられた候補だけを書く。候補には、動かしたい数値（`metric`）・原因の file:line か記録の数値（`cause`）・何がどれだけ良くなる見込みか（`expected`）・開発方法論の軸の判定（`axes`。U はどの利用者の何に効くか、I は誤ったときの害、A は `rules.accountability` の `paths` に当たる所に触れるか、S は利用者から見える振る舞いの変化）・変える見込みのファイル（`paths`）をそろえる。根拠の数値を持たない思いつきは書かない。ndf queue がそろった候補だけを Issue にし、人が選ぶまで（運用中で `rules.accountability` に当たる所に触れるなら、そのオーナーの部門が決めるまで）流さないので、queue には入れない。題が「改善の候補: 」で始まる Issue も、人が選ぶまで ndf queue が流さない
 
 人に問うのは、AI が持たない情報（業務の優先度・お金・外部との約束など）が必要なときと、フェーズとモードの決まり（`rules` の `phase`・`approval`）で承認が必要なときだけにする。フェーズ・ブランチ・承認・リリースの形は `rules` を使い、`.ndf/project.json` を読み直さない（`rules` は宛て先のブランチ `rules.base` にコミットされた設定。`rules.error` があれば設定が壊れている）。材料から決められることは自分で決める。流している Issue（`running`）は止めない・queue に入れない。
 
-返すもの: close・merge・append・queue・drop・ask・approvals・require_approval・blocked_by・remove_blocked_by・release・release_answered・release_material・ndf_bugs・evidence。根拠の値と文は、Issue と同じ言語で書く。
+返すもの: close・merge・append・queue・drop・ask・approvals・require_approval・blocked_by・remove_blocked_by・release・release_answered・release_material・ndf_bugs・improvements・evidence。根拠の値と文は、Issue と同じ言語で書く。
 
 # 材料
 

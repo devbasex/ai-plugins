@@ -286,6 +286,12 @@ def test_フェーズが_production_の設定からフェーズと承認の決�
     assert got["rules"] == rules
 
 
+def test_ndf_run_の記録が無ければ_改善の候補を掘る週ごとの比べは空(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    world = world_mod.World(1)
+    monkeypatch.setattr(world, "_run_folder", lambda main: tmp_path)
+    assert world.weeks("/repo") == []
+
+
 def test_設定の無いリポジトリでも決まりと材料が作れ_宛て先のブランチがそのまま本番になる(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -297,6 +303,7 @@ def test_設定の無いリポジトリでも決まりと材料が作れ_宛て�
         "verify": [],
         "approval": {"production": True, "target": None, "via": None},  # フェーズが無ければ運用中と同じに扱う（#6012）
         "release": None,
+        "accountability": [],  # 説明責任のある所の設定が無い（#6304）
     }
     assert judge_materials.repo_rules({"phase": "prod"}, "main") == rules  # 選択肢の外の値も、無いときと同じ
     assert judge_materials.repo_rules({"phase": "initial"}, "main")["approval"]["production"] is False
