@@ -579,7 +579,15 @@ def _go_back(job: Job, steps: Mapping[str, Mapping[str, Any]], to: Optional[str]
 
 
 def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) -> None:
-    job.save(status=RUNNING, reason=None, relaunch=None, **_resume_fields(job), step=job.data.get("step") or workflow["steps"][0]["id"])
+    # 落ちたプロセスが残したマージの待ち（`order` の `waiting`）は消す。残ると、固まっても止まりと見分けられない
+    job.save(
+        status=RUNNING,
+        reason=None,
+        relaunch=None,
+        waiting=None,
+        **_resume_fields(job),
+        step=job.data.get("step") or workflow["steps"][0]["id"],
+    )
     used = {"repair": 0, "conflict": 0}  # 直した回数と、衝突を解いた回数
     watch = durable_calls.patched(PATCH)  # 確かめを入れる前の形で記録した実行の回復では偽
     launched = step_settings.opened(job.main)  # 直す回数の上限は起動のときの設定で決める（#6247）

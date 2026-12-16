@@ -6,6 +6,8 @@
 解けるので重なりに数えない。待つのは順番を付けるためだけで、止めない・失敗にしない（上限の時間を過ぎたら知らせて進む）。
 押さえは、その Issue が進行中（`running`）でプロセスが生きているときだけ効く。生死は pid と開始時刻で見る（pid の使い回しを生きているとみなさない。#6233）。
 記録はマシンごとにあるので、押さえは Issue のロック（`lock`）にも書き、ほかのマシンの押さえはロックから読む。
+CI・検査の失敗を直す間は押さえに `fixing` を付けて順番を譲り、後の PR を先にマージさせる。押さえた時刻は残すので、直して戻れば列の元の位置に着く（#6271）。
+待つ間は、待っている相手と待ち始めた時刻を記録の `waiting` に残す。`ndf queue` は待っている `ndf run` を止まりとみなさず、`--status` が相手を出す（#6271）。
 
 デフォルトブランチの CI が落ちている間は、`ndf queue` が記録の保存先の `merge-hold.json` に止める求め（pid・開始時刻・ホスト・マシン・直す Issue・理由）を書く（#5894）。
 直す Issue のほかの `ndf run` は、マージの前にこれを読み、求めが消えるまで待つ（上限で進まない）。求めは書いたプロセスが生きているときだけ効く（ほかのマシンの求めは確かめられないので効くとみなし、同じマシンの作り直す前のコンテナの求めは効かない）。
@@ -20,6 +22,8 @@ import socket
 import time
 from collections.abc import Sequence
 from pathlib import Path
+from collections.abc import Mapping
+from datetime import datetime
 from typing import Any, Optional
 
 from ndf import process_start
@@ -30,6 +34,8 @@ from ndf.domains.run.flow import RUNNING, Halted, Job, now
 
 # デフォルトブランチの CI が落ちている間の、マージを止める求め（記録の保存先の中）
 BASE_HOLD = "merge-hold.json"
+# 記録の `waiting` の `kind`: 先の PR のマージを待つ・デフォルトブランチの CI の直しを待つ
+TURN, BASE = "turn", "base"
 
 
 def pr_files(job: Job) -> list[str]:
@@ -46,6 +52,15 @@ def claim_turn(job: Job, files: Sequence[str]) -> None:
     pid = os.getpid()
     job.save(hold={"pid": pid, "start": process_start.recorded_start(pid), "files": sorted(files), "since": since})
     share_turn(job, {"since": since, "files": sorted(files)})
+
+
+def step_aside(job: Job) -> None:
+    """CI・検査の失敗を直す間、押さえに `fixing` を付けて順番を譲る。直して `claim_turn` で押さえ直すと外れる。押さえていなければ何もしない。"""
+    held = job.data.get("hold")
+    if held is None:
+        return
+    job.save(hold={**held, "fixing": True})
+    share_turn(job, {"since": held["since"], "files": held["files"], "fixing": True})
 
 
 def drop_turn(job: Job) -> None:
@@ -82,31 +97,45 @@ def _live_claims(job: Job) -> dict[int, dict[str, Any]]:
 
 
 def ahead(job: Job, files: Sequence[str]) -> list[int]:
-    """先にマージさせる Issue の番号。変えたファイルが重なる押さえ。自分も押さえていれば、先に押さえたものだけ。"""
+    """先にマージさせる Issue の番号。変えたファイルが重なり、失敗を直していない押さえ。自分も押さえていれば、先に押さえたものだけ。"""
     mine, touched = job.data.get("hold"), set(files)
-    rows = {n: h for n, h in _live_claims(job).items() if touched & set(h["files"])}
+    rows = {n: h for n, h in _live_claims(job).items() if touched & set(h["files"]) and not h.get("fixing")}
     return sorted(n for n, h in rows.items() if not mine or (h["since"], n) < (mine["since"], job.number))
 
 
 def wait_turn(job: Job, files: Sequence[str], seconds: float, interval: float) -> None:
     """先にマージさせる Issue が無くなるまで待つ。`seconds` を過ぎたら知らせて進む（止めない）。待つ間も `ndf run --stop` の求めで止まる。"""
-    deadline, told = time.monotonic() + seconds, None
-    while (first := ahead(job, files)) and not _fixes_base(job):
-        if halt.requested(job.folder, job.number):
-            raise Halted()
-        if time.monotonic() >= deadline:
-            job.say(f"{seconds:g} 秒待っても {_issue_list(first)} がマージされない → 待たずに進む")
-            break
-        if first != told:
-            job.say(f"変えたファイルの重なる {_issue_list(first)} を先にマージさせる → 待つ")
-            told = first
-        time.sleep(interval)
+    deadline, told, since = time.monotonic() + seconds, None, now()
+    try:
+        while (first := ahead(job, files)) and not _fixes_base(job):
+            if halt.requested(job.folder, job.number):
+                raise Halted()
+            if time.monotonic() >= deadline:
+                job.say(f"{seconds:g} 秒待っても {_issue_list(first)} がマージされない → 待たずに進む")
+                break
+            if first != told:
+                job.say(f"変えたファイルの重なる {_issue_list(first)} を先にマージさせる → 待つ")
+                job.save(waiting={"kind": TURN, "issues": first, "since": since})
+                told = first
+            time.sleep(interval)
+    finally:
+        if told is not None:
+            job.save(waiting=None)
     if told is not None:
         claim_turn(job, files)  # 待つ間に近づいたロックの期限を延ばす
 
 
 def _issue_list(numbers: Sequence[int]) -> str:
     return "・".join(f"#{n}" for n in numbers)
+
+
+def waiting_text(waiting: Mapping[str, Any], at: datetime) -> str:
+    """記録の `waiting` を、待っている相手と待った分で書く。"""
+    spent = f"{(at - datetime.fromisoformat(waiting['since'])).total_seconds() / 60:.0f} 分"
+    if waiting["kind"] == TURN:
+        return f"{_issue_list(waiting['issues'])} のマージを待っている（{spent}）"
+    fixer = f"{_issue_list(waiting['issues'])} が直すのを" if waiting["issues"] else "直るのを"
+    return f"{waiting['reason']} → {fixer}待っている（{spent}）"
 
 
 # --- デフォルトブランチの CI が落ちている間のマージの止め（#5894） ------------------------------
@@ -155,11 +184,18 @@ def merges_held(folder: Path, number: int) -> Optional[str]:
 
 def wait_base(job: Job, interval: float) -> None:
     """マージを止める求めが消えるまで待つ。上限で進まない。待つ間も `ndf run --stop` の求めで止まる。"""
-    told = None
-    while (reason := merges_held(job.folder, job.number)) is not None:
-        if halt.requested(job.folder, job.number):
-            raise Halted()
-        if reason != told:
-            job.say(f"{reason} → マージを止めて待つ")
-            told = reason
-        time.sleep(interval)
+    told, since = None, now()
+    try:
+        while (reason := merges_held(job.folder, job.number)) is not None:
+            if halt.requested(job.folder, job.number):
+                raise Halted()
+            if reason != told:
+                job.say(f"{reason} → マージを止めて待つ")
+                held = _base_hold(job.folder)  # 直す Issue の無い求め（`fix` が None）もある
+                fixer = [held["fix"]] if held is not None and held["fix"] is not None else []
+                job.save(waiting={"kind": BASE, "issues": fixer, "since": since, "reason": reason})
+                told = reason
+            time.sleep(interval)
+    finally:
+        if told is not None:
+            job.save(waiting=None)

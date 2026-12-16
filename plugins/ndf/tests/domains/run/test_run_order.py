@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Optional
@@ -15,9 +17,10 @@ from typing import Optional
 import pytest
 from ndf import process_start
 from ndf.adapters import git as git_adapter
-from ndf.domains.queue import own_locks
-from ndf.domains.run import claims, flow, lock, order, record
-from ndf.domains.run.outside import Answer, Behind
+from ndf.contracts import result
+from ndf.domains.queue import own_locks, run_progress
+from ndf.domains.run import claims, flow, lock, order, record, report
+from ndf.domains.run.outside import Answer, Behind, Failed
 
 from .conftest import git
 from .test_run import Fake, drive
@@ -83,6 +86,62 @@ def test_押さえが外れるまで待ち_上限を過ぎたら止めずに進�
 
     _record(tmp_path, 509, ["a.txt"])
     order.wait_turn(_job(tmp_path), ["a.txt"], 0, 5)  # 上限 0 秒: 待たずに進み、失敗にしない
+
+
+def _stalled_after_hour(data: dict) -> Optional[str]:
+    """記録 `data` を 1 時間後に `ndf queue` が読んだときの止まりの理由（`queue.stall` は 20 分）。"""
+    return run_progress.stalled_reason(report.status_row(data), datetime.now(timezone.utc) + timedelta(hours=1))
+
+
+def test_順番を待つ間は_queue_stall_を超えても止まりにならず_status_に待つ相手が出て_待ち終えたら本当の止まりは今までどおり(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _record(tmp_path, 509, ["a.txt"])
+    job = _job(tmp_path)
+    job.save(
+        status="running", step="merge", pid=os.getpid(), pid_start=process_start.recorded_start(os.getpid()), host=socket.gethostname()
+    )
+    seen: list[tuple[Optional[str], Optional[str]]] = []
+
+    def sleep(seconds: float) -> None:  # 待つ間に読み、読んだ後に #509 がマージされる
+        row = report.status_row(job.data)
+        assert result.emit(result.result("run", result.OK, "進み具合", items=[row])) == 0  # `ndf run --status` の形に通る
+        seen.append((_stalled_after_hour(job.data), row["reason"]))
+        _put(tmp_path, 509, status="done", hold=None)
+
+    _swap_sleep(monkeypatch, sleep)
+    order.wait_turn(job, ["a.txt"], 3600, 5)
+    ((stalled, reason),) = seen
+    assert stalled is None and reason is not None and reason.startswith("#509 のマージを待っている")
+    assert job.data["waiting"] is None
+    assert _stalled_after_hour(job.data) is not None  # 待っていない ndf run は、記録が変わらなければ止まり
+
+
+def test_CI_の失敗を直す間は順番を譲り_直したら押さえた時刻のまま列へ戻る(repo: Path) -> None:
+    outside = Fake(repo)
+    outside.merge_errors = [Failed("CI の e2e が落ちた", "ログ")]
+    folder = repo / ".ndf/run"
+    later = flow.Job.open(8, folder, repo, outside)  # 後から押さえた、CI の通った PR
+    later.data["hold"] = {"pid": os.getpid(), "files": ["a.txt"], "since": "2999-01-01T00:00:00+00:00"}
+    seen: list[tuple[str, list[int]]] = []
+    since: list[str] = []
+    real_merge, real_ask = outside.merge, outside.ask
+
+    def merge(pr: int, *args: object, **kw: object) -> None:
+        since.append(record.read(folder, 7)["hold"]["since"])
+        seen.append(("merge", order.ahead(later, ["a.txt"])))
+        real_merge(pr, *args, **kw)  # type: ignore[arg-type]
+
+    def ask(prompt: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Answer:
+        if since:  # CI の失敗を直す間
+            seen.append(("fix", order.ahead(later, ["a.txt"])))
+        return real_ask(prompt, worktree, seconds, env)
+
+    outside.merge, outside.ask = merge, ask  # type: ignore[method-assign]
+    data = drive(repo, outside)
+    assert (data["status"], data["repairs"]) == ("done", 1)
+    assert seen == [("merge", [7]), ("fix", []), ("merge", [7])]  # 直す間だけ後の PR が先にマージできる
+    assert since[0] == since[1]
 
 
 def test_merge_の工程に着いた_PR_はマージまで押さえ_重なる_Issue_を待たせ_マージしたら外す(repo: Path) -> None:

@@ -3,6 +3,7 @@
 待機中の Issue（待ち行列のものと、開いた blocked by が残って待ち行列に入らないもの）には、待っている理由を種類の値で `waits` に並べる。
 本文の `## 着手の条件` が揃うのを待つ Issue は、人の作業が残れば人の作業待ち（`human_work`。reason は人がすることと済んだことの書き方）、
 ほかは条件待ち（`waiting_on`。reason は揃っていない条件）として出す（#6154）。
+流している Issue がマージの前で先の PR などを待っていれば、reason に待っている相手と時間を出す（#6271）。
 題と blocked by の相手は周が計画に残した値（`shape.FACTS`）で、読んだ時刻を `metrics.repos` の `facts_at` に出す（#5998）。"""
 
 from __future__ import annotations
@@ -177,8 +178,11 @@ def _repo_items(main: str, entry: Mapping[str, Any], common: list[str]) -> list[
         items.append({**asked, "approval": a["approval"]})
     holders = {f"#{lk['issue']}": {k: lk.get(k) for k in ("machine", "step", "progressed_at")} for lk in entry["locked"]}
     titles = {f"#{f['issue']}": f["title"] for f in entry[FACTS]}
+    merging = merge_waits(main, entry)
     for item in items:
         item["title"] = titles.get(item["name"])
+        if item["result"] == "running" and item["name"] in merging:
+            item["reason"] = merging[item["name"]]
         if item["result"] == "locked":
             item["holder"] = holders[item["name"]]
         if item["result"] in ("queued", BLOCKED):
@@ -186,6 +190,12 @@ def _repo_items(main: str, entry: Mapping[str, Any], common: list[str]) -> list[
             item["position"] = entry["queue"].index(number) + 1 if item["result"] == "queued" else None
             item["waits"] = _waiting_reasons(entry, number, common)
     return items + _release_items(main, entry)
+
+
+def merge_waits(main: str, entry: Mapping[str, Any]) -> dict[str, str]:
+    """流している Issue のうち、マージの前で先の PR などを待っているものの、待っている相手と時間（#6271）。"""
+    rows = report.progress_rows(places.resolve("ndf-run", Path(main)), entry["running"]) if entry["running"] else []
+    return {r["name"]: r["reason"] for r in rows if r.get("waiting")}
 
 
 def stopping_runs(main: str, entry: Mapping[str, Any]) -> int:
