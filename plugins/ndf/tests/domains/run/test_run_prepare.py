@@ -90,3 +90,72 @@ def test_commit_の_hook_に要る道具が無ければ_AI_を呼ぶ前に止め
     (tools / "ndf-test-leak-scan").chmod(0o755)
     monkeypatch.setenv("PATH", f"{tools}:{os.environ['PATH']}")
     assert drive(repo, outside)["status"] == "done"
+
+
+def _drop_tree(repo: Path, swept: bool, number: int = 7) -> None:
+    """作業場所のディレクトリが消えた。`swept` なら片付けのように worktree の登録とローカルの作業ブランチも消し、
+    偽なら人がディレクトリだけを消したように、登録とブランチを残す。"""
+    import shutil
+
+    shutil.rmtree(repo / f".worktrees/run/{number}")
+    if swept:
+        git(repo, "worktree", "prune")
+        git(repo, "branch", "-D", f"run/{number}")
+
+
+def _stepped(data: dict) -> list[str]:
+    return [row["step"] for row in data["times"]]
+
+
+def test_止まった後に作業場所とブランチが消えても_流し直すと作り直して続きから進む(repo: Path) -> None:
+    from ndf.domains.run.outside import Answer, Failed
+
+    class StopsOnce(Fake):
+        """1 回目のコードを書く工程で止まる AI。"""
+
+        def __init__(self, main: Path):
+            super().__init__(main)
+            self.stops = 1
+
+        def ask(self, prompt: str, worktree: Path, seconds: float, env: object = None) -> Answer:
+            if self.stops:
+                self.stops -= 1
+                raise Failed("#700 のマージの後に始める")
+            return super().ask(prompt, worktree, seconds, env)  # type: ignore[arg-type]
+
+    outside = StopsOnce(repo)
+    assert drive(repo, outside)["step"] == "build"
+    _drop_tree(repo, swept=True)
+    data = drive(repo, outside)
+    assert data["status"] == "done", data.get("reason")
+    assert _stepped(data)[:4] == ["prepare", "build", "prepare", "build"]  # 止まった工程の前に作業場所をもう一度作った
+    assert outside.heads and git(repo, "merge-base", "--is-ancestor", "origin/main", outside.heads[-1]) == ""
+
+
+@pytest.mark.parametrize("swept", [True, False])
+def test_push_済みの作業ブランチの_PR_が開いていれば_作業場所はそのブランチから作り直す(repo: Path, swept: bool) -> None:
+    from ndf.domains.run.outside import Failed
+
+    outside = Fake(repo)
+    outside.merge_errors = [Failed("CI が終わらない")]
+    first = drive(repo, outside)
+    assert first["step"] == "merge"
+    pushed = git(repo.parent / "origin.git", "rev-parse", "run/7").strip()
+    _drop_tree(repo, swept)
+    again = Fake(repo)  # 開いた PR の作業ブランチは、マージ済みの PR の先頭ではない
+    data = drive(repo, again)
+    assert data["status"] == "done", data.get("reason")
+    assert again.heads == [pushed] and data["prior"] == pushed
+
+
+def test_作業場所が残っていれば_流し直しても作り直さない(repo: Path) -> None:
+    from ndf.domains.run.outside import Failed
+
+    outside = Fake(repo)
+    outside.merge_errors = [Failed("CI が終わらない")]
+    first = drive(repo, outside)
+    head = git(Path(first["worktree"]), "rev-parse", "HEAD").strip()
+    again = Fake(repo)
+    data = drive(repo, again)
+    assert data["status"] == "done" and again.calls == ["merge", "close"]
+    assert _stepped(data).count("prepare") == 1 and again.heads == [head]
