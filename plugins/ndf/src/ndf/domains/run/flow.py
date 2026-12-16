@@ -334,7 +334,7 @@ now = record.now
 def _step(job: Job, name: str, call: Callable[[], Any]) -> Any:
     """工程 `name` を耐久ステップで行い、記録を工程の後の記録にして値を返す。工程の失敗はここで上げ直す。
 
-    回復で済んだ工程は流さず、記録した出力から記録と失敗を戻す。流れ（`_walk`）の外の型の失敗は `Failed` にして記録する。"""
+    回復で済んだ工程は流さず、記録した出力から記録と失敗を戻す（進めるプロセス `_owner` は今のまま）。流れ（`_walk`）の外の型の失敗は `Failed` にして記録する。"""
 
     def guarded() -> Any:
         outputs = job.data.setdefault("outputs", {})  # この項目を持たない前のバージョンの記録も続ける
@@ -357,10 +357,16 @@ def _step(job: Job, name: str, call: Callable[[], Any]) -> Any:
             raise Failed(f"{type(exc).__name__}: {exc}", note=stops.fault_note(exc), transient=_is_transient(exc)) from exc
 
     out = record.act(job, name, guarded)
-    job.data = out["data"]
+    # 回復で戻す出力は落ちたプロセスが書いたものなので、進めるプロセスは今のものを残す（残さないと `--status` が lost と返す。#6353）
+    job.data = {**out["data"], **_owner()}
     if out["error"] is not None:
         raise out["error"]
     return out["value"]
+
+
+def _owner() -> dict[str, Any]:
+    """記録を進めるこのプロセスの番号・開始時刻・ホスト名（記録の `pid`・`pid_start`・`host`）。"""
+    return dict(pid=os.getpid(), pid_start=process_start.recorded_start(os.getpid()), host=socket.gethostname())
 
 
 def _record_progress(job: Job) -> None:
@@ -406,7 +412,7 @@ def _run(job: Job, choose: Callable[[Job, Mapping[str, Any]], str], actions: Map
         job.say("は終わっている")
         return
     # 別のプロセスが、落ちて進んでいない記録を見分ける（`ndf run --status`）。開始時刻で pid の使い回しと区別する
-    job.save(pid=os.getpid(), pid_start=process_start.recorded_start(os.getpid()), host=socket.gethostname(), **_resume_fields(job))
+    job.save(**_owner(), **_resume_fields(job))
     if "mode" not in job.data:
         step = load("mode")
         job.save(status=RUNNING, reason=None, step=step["id"])
