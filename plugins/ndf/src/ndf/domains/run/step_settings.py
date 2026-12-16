@@ -1,4 +1,4 @@
-"""`ndf run` が設定から読む値（#6247。設計は docs/ndf/detail/settings-scope.md）。
+"""`ndf run` が設定から読む値（#6247。設計は docs/ndf/detail/settings.md）。
 
 直す回数の上限（`run.repairs`・`run.conflicts`）は起動のときに、工程の時間の上限・モデル・考える深さ（`run.steps.<工程>.*`）は
 工程を始めるたびに、工程の定義へ重ねる。どこにも書いていない値は重ねないので、工程の定義の値のまま（モデルと考える深さは
