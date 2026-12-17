@@ -144,36 +144,44 @@ def _split(waits: list[Wait], since: Optional[float]) -> tuple[list[Wait], int, 
 
 def _wakes(waits: list[Wait]) -> dict[str, Any]:
     """起床の回数・記録の欠け・当たりの率・`d` と実費の中央値。"""
-    ages = {label: [0, 0] for label in (*(f"{m}m" for m in AGE_BUCKETS), OVER)}
     ids: set = set()
     unmatched = orphan = preempted = 0
-    ds: list[float] = []
-    costs: list[float] = []
+    woke: list[tuple[Row, Row]] = []
     for wait in waits:
         wakes, results = _by_id(wait, "wake"), _by_id(wait, "wake_result")
         ids |= {(id(wait), i) for i in (*wakes, *results)}
         unmatched += sum(1 for i in wakes if i not in results)
         orphan += sum(1 for i in results if i not in wakes)
         preempted += sum(1 for r in results.values() if r.get("outcome") == "preempted")
-        for i, r in results.items():
-            if i not in wakes or r.get("outcome") != "woke":
-                continue
-            if r.get("hit") is not None:
-                cell = ages[_bucket(_field_number(wakes[i], "age"))]
-                cell[0] += 1
-                cell[1] += r.get("hit") is True
-            if r.get("priced") is True:
-                ds.append(_write_cost(r))
-                costs.append(_cost(r))
+        woke += _matched_woke(wakes, results)
+    priced = [r for _, r in woke if r.get("priced") is True]
+    ds = [_write_cost(r) for r in priced]
+    costs = [_cost(r) for r in priced]
     return {
         "wakes": len(ids),
-        "hit_rate_by_age": {k: {"wakes": n, "hits": h, "rate": h / n if n else None} for k, (n, h) in ages.items()},
+        "hit_rate_by_age": _hit_rate_by_age(woke),
         "d_median": median(ds) if ds else None,
         "wake_cost_median": median(costs) if costs else None,
         "unmatched_wakes": unmatched,
         "orphan_results": orphan,
         "preempted_wakes": preempted,
     }
+
+
+def _matched_woke(wakes: dict[Any, Row], results: dict[Any, Row]) -> list[tuple[Row, Row]]:
+    """待ち 1 つの、対のある起床の `wake` の行と、結果が `woke` の `wake_result` の行の組。"""
+    return [(wakes[i], r) for i, r in results.items() if i in wakes and r.get("outcome") == "woke"]
+
+
+def _hit_rate_by_age(woke: list[tuple[Row, Row]]) -> dict[str, dict[str, Any]]:
+    """対のある起床（`_matched_woke`）の、起床の時点の経過時間の区分ごとの当たりの率。`hit` の無い結果は数えない。"""
+    ages = {label: [0, 0] for label in (*(f"{m}m" for m in AGE_BUCKETS), OVER)}
+    for wake, r in woke:
+        if r.get("hit") is not None:
+            cell = ages[_bucket(_field_number(wake, "age"))]
+            cell[0] += 1
+            cell[1] += r.get("hit") is True
+    return {k: {"wakes": n, "hits": h, "rate": h / n if n else None} for k, (n, h) in ages.items()}
 
 
 def by_version(rows: list[Row], since: Optional[float]) -> dict[str, dict[str, Any]]:
