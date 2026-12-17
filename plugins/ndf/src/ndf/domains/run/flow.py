@@ -322,6 +322,12 @@ def skip_closed(job: Job) -> None:
     job.say("は閉じているので流さない")
 
 
+def hand_over(job: Job, reason: str) -> None:
+    """作業を別の Issue へ引き継いで、流さずに終え、記録に残す（即時修正から Issue への切り替え。#6393）。"""
+    _finish_unrun(job, status=CLOSED, reason=reason)
+    job.say(reason)
+
+
 def skip_verifying(job: Job, left: Mapping[str, Any]) -> None:
     """マージ済みの PR の残りが確かめだけの Issue を流さずに終え、PR と残り `left` を記録に残す。
 

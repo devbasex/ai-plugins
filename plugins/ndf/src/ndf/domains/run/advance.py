@@ -13,7 +13,7 @@ from typing import Optional
 
 from ndf.adapters import git
 from ndf.core import places
-from ndf.domains.run import children, claims, flow, halt, outcome, queued, report, steps, stops
+from ndf.domains.run import children, claims, flow, halt, outcome, queued, quickfix, report, steps, stops
 from ndf.domains.run.outside import Outside
 
 
@@ -34,8 +34,8 @@ def run_all(
 
     `account` は AI を起動するアカウントの明示の名前（`--account`）。"""
     workflow, folder = flow.load(outcome.WORKFLOW), places.prepare("ndf-run", main)
-    outside = Outside(main, git.Git(main).remote_repo(), workflow["tools"], account)
-    jobs = [flow.Job.open(n, folder, main, outside) for n in dict.fromkeys(numbers)]
+    outside = make_outside(main, account)
+    jobs = [_opened(n, folder, main, outside) for n in dict.fromkeys(numbers)]
     if answer is not None:
         _answer_all(jobs, *answer)
     ready = _stop_previous_children(_refuse_busy(jobs), folder)
@@ -47,8 +47,21 @@ def run_all(
     queued.write(folder, [j.number for j in ready])  # スロットが空くまで始めない Issue も `--status` に待機で出す（#6343）
     pool = ThreadPoolExecutor(max_workers=concurrency or workflow["concurrency"])
     with children.handling_signals():  # SIGTERM・SIGHUP を受けたら、起動した子を止めてから終わる
-        _advance_all(pool, ready, main, outside)
+        _advance_all(pool, ready, main)
     return jobs
+
+
+def make_outside(main: Path, account: Optional[str] = None) -> Outside:
+    """`ndf run` の外の口。`account` は AI を起動するアカウントの明示の名前（`--account`）。"""
+    return Outside(main, git.Git(main).remote_repo(), flow.load(outcome.WORKFLOW)["tools"], account)
+
+
+def _opened(number: int, folder: Path, main: Path, outside: Outside) -> flow.Job:
+    """記録を読んだ作業。即時修正の記録（番号は PR の番号）なら、PR を Issue の代わりに読み書きする口を持たせる（#6393）。"""
+    job = flow.Job.open(number, folder, main, outside)
+    if quickfix.is_fix(job.data):
+        job.outside = outside.pulls_as_issues()
+    return job
 
 
 def _answer_all(jobs: Sequence[flow.Job], approved: bool, reason: Optional[str]) -> None:
@@ -99,25 +112,26 @@ def _stop_previous_children(jobs: Sequence[flow.Job], folder: Path) -> list[flow
     return ready
 
 
-def _claim_and_run(job: flow.Job, main: Path, outside: Outside) -> None:
+def _claim_and_run(job: flow.Job, main: Path) -> None:
     """Issue 1 件を進める。ロックは流し始めるときに掛け、終わったらすぐ外す（順番を待つ Issue には掛けない。#5994）。"""
+    outside = job.outside
     queued.dequeue(job.folder, [job.number])  # 流し始めたので待機から外す
     claims.reopen_finished(job, outside)
     if job.data.get("status") != flow.DONE and claims.lock_all([job], main, outside):
         return
     claims.redo_if_edited(job, outside)
     try:
-        flow.run(job, steps.choose_mode, steps.ACTIONS)
+        flow.run(job, steps.choose_mode, quickfix.actions_of(job))
     finally:
         claims.unlock_finished([job], outside)
 
 
-def _advance_all(pool: ThreadPoolExecutor, jobs: list[flow.Job], main: Path, outside: Outside) -> None:
+def _advance_all(pool: ThreadPoolExecutor, jobs: list[flow.Job], main: Path) -> None:
     """止まっていない Issue を並べて進め、すべて終わるまで待つ。Ctrl+C なら起動した子を止め、始めていない Issue へ進まない。
 
     途中で終わっても、始めなかった Issue を待機のまま残さない。"""
     try:
-        futures = [pool.submit(_claim_and_run, job, main, outside) for job in jobs]
+        futures = [pool.submit(_claim_and_run, job, main) for job in jobs]
         for future in futures:
             future.result()
     except KeyboardInterrupt:  # Ctrl+C は新しい組で動く子に届かないので、止めてから伝える

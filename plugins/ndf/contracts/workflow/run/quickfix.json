@@ -1,0 +1,23 @@
+{
+  "summary": "ndf run の工程の定義（Issue を起票しない即時修正。ndf run --fix <ブランチ> が、会話が直してコミットしたブランチから PR を出して流す。#6393）。項目の意味は prototype.json の summary と同じ。記録と承認とロックの番号は PR の番号。コードを書く工程とモードを決める工程は持たない（直しは会話が済ませている）。adopt はブランチを開いた作業場所を使い（無ければ作り）、push は直す工程の変更をコミットして push する（PR の本文は書き換えない。経緯は会話が書いた本文に残す）。tidy は Issue を閉じずに片付ける（作業場所は自分が作ったときだけ消す）。approve_merge は hotfix と同じく、承認が必要なリポジトリでは本番へのマージの前に人の承認を待つ。マージの順番（merge の工程）は Issue の記録と同じ列に並ぶので、ndf supervisor が流す作業と変えたファイルが重なれば待つ",
+  "concurrency": 5,
+  "tools": "Read,Edit,Write,Bash,Grep,Glob",
+  "repairs": 3,
+  "conflicts": 5,
+  "lead_until": "merge",
+  "steps": [
+    {"id": "prepare", "label": "直しのブランチの作業場所を用意する", "run": "adopt"},
+    {"id": "check", "label": "検査を流す", "run": "check", "seconds": 1200, "repair": "fix"},
+    {"id": "push", "label": "直しを push する", "run": "push", "repair": "fix_commit", "conflict": "resolve"},
+    {"id": "verify", "label": "検証ブランチへ出してデプロイを待つ", "run": "verify", "seconds": 5400, "interval": 30},
+    {"id": "approve_merge", "label": "本番へのマージの承認を待つ", "run": "approve_merge", "what": "本番へのマージ"},
+    {"id": "merge", "label": "CI を待ってマージする", "run": "merge", "seconds": 5400, "interval": 30, "repair": "fix", "conflict": "resolve", "approve": "approve_merge"},
+    {"id": "deploy", "label": "本番へのデプロイの結果を待つ", "run": "deploy"},
+    {"id": "close", "label": "片付ける", "run": "tidy"}
+  ],
+  "repair": {
+    "fix": {"label": "AI が失敗を直す", "run": "ai", "prompt": "fix.md", "seconds": 3600, "then": "check"},
+    "fix_commit": {"label": "AI が commit の hook の失敗を直す", "run": "ai", "prompt": "fix.md", "seconds": 3600, "then": "push"},
+    "resolve": {"label": "AI がマージ先との衝突を解く", "run": "ai", "prompt": "fix.md", "seconds": 3600, "then": "check"}
+  }
+}

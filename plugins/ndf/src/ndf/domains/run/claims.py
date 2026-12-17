@@ -173,6 +173,18 @@ def _skip_closed(job: flow.Job, outside: Outside) -> bool:
     return False
 
 
+def let_go(job: flow.Job, main: Path, outside: Outside) -> None:
+    """このマシンが掛けたままのロックを外す（流さずに終える Issue。#6393）。保存先が分からなければ知らせて進める（期限で外れる）。"""
+    try:
+        repo_git = git.Git(main)
+        remote = repo_git.remote()
+    except git.GitError as exc:
+        job.say(f"ロックを外せない（期限で外れる）: {exc}")
+        return
+    _hold_own_lock(job, repo_git, remote, lock.machine())
+    _release_lock(job, outside)
+
+
 def unlock_finished(jobs: list[flow.Job], outside: Outside) -> None:
     """終わった（done・partial）Issue のロックを外す。止まった Issue は掛けたままにし（同じマシンで続ける）、
     マージの順番の押さえだけを消す（ほかのマシンを待たせない。#6083）。"""
