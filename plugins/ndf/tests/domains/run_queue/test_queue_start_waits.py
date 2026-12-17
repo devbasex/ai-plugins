@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ndf.domains.queue import notices, observe, plan, shape, start_waits, status
+from ndf.domains.queue import events, notices, observe, plan, shape, start_waits, status, wait
 from ndf.domains.queue import cli as queue_cli
 from ndf.domains.run import record
 
@@ -127,4 +127,32 @@ def test_人の作業待ちは_1_回だけ知らせ_済むまで繰り返さな�
     state = {**shape.initial(), "repos": {MAIN: _waiting(world)}}
     notices.notify_people(world, state, None)  # type: ignore[arg-type]
     notices.notify_people(world, state, None)  # type: ignore[arg-type]
-    assert [(kind, "macOS の実機で手順を行う" in text) for kind, text in world.notices] == [("question", True)]
+    assert [(kind, "macOS の実機で手順を行う" in text) for kind, text in world.notices] == [("human_work", True)]
+
+
+def test_本文に人の作業だけが残る_Issue_は判断が問うと返しても_status_と_wait_で人の作業待ちに出す(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = [{"issue": 5, "question": "実機で確かめたか", "why": "information"}]
+    world = Fake([answer(ask=asked)])
+    world.waiting[5] = {"updated_at": "t1", "body": HUMAN}
+    state = plan.turn(tmp_path, world, [MAIN])
+    entry = state["repos"][MAIN]
+    assert entry["asks"] == []
+    assert state["judgments"][-1]["errors"] == ["#5 は本文の着手の条件が揃うのを待つので問わない"]
+    assert [i["result"] for i in _status(tmp_path, monkeypatch, entry)] == [status.HUMAN_WORK]
+    assert [kind for kind, _text in world.notices] == ["human_work"]  # 質問・承認待ち（question・approval）の知らせを送らない
+    found = events.events_of(state)
+    seen = wait.Seen(state, found, 0, events.last_number(state), "event")
+    items = [i for i in wait.wait_result("queue", seen)["items"] if i["name"] == "#5"]
+    assert [i["result"] for i in items] == [events.HUMAN_WORK]
+
+
+def test_前に問うと残した質問も_本文の人の作業を待つ_Issue_は_status_で問わない(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    world = Fake([])
+    world.waiting[5] = {"updated_at": "t1", "body": HUMAN}
+    entry = _waiting(world)
+    entry["asks"] = [{"issue": 5, "question": "実機で確かめたか", "why": "information"}]
+    assert [i["result"] for i in _status(tmp_path, monkeypatch, entry)] == [status.HUMAN_WORK]
+    assert notices._repo_notices(MAIN, entry)[0][2] == "human_work"
+    assert len(notices._repo_notices(MAIN, entry)) == 1

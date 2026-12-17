@@ -17,11 +17,13 @@ EVENTS, VERSION, IDLE = "events", "version", "idle"
 KEPT = 500
 # 事象の種類。質問・止まり・同じ失敗・確かめ待ちは `ndf supervisor --status` の項目の result と同じ語
 ASKING, STUCK, DONE = "asking", "stuck", "done"
+# 人の作業待ち（本文の `human:` の行）。人が回答すれば進む質問（asking）と分ける（#6423）
+HUMAN_WORK = "human_work"
 RELEASED, NDF_BUG, PAUSED, JUDGED = "released", "ndf_bug", "paused", "judged"
 # 待ちを終える事象
-WAKE = frozenset({ASKING, STUCK, REPEATED, NDF_BUG, RELEASED, IDLE, PAUSED})
+WAKE = frozenset({ASKING, HUMAN_WORK, STUCK, REPEATED, NDF_BUG, RELEASED, IDLE, PAUSED})
 # 人への知らせの種類（`notices`）→ 事象の種類
-_OF_NOTICE = {"question": ASKING, "approval": ASKING, "failure": REPEATED, "release_failed": STUCK, "done": PAUSED}
+_OF_NOTICE = {"question": ASKING, "approval": ASKING, HUMAN_WORK: HUMAN_WORK, "failure": REPEATED, "release_failed": STUCK, "done": PAUSED}
 
 
 def events_of(state: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -60,7 +62,7 @@ def note_ended(state: dict[str, Any], main: str, before: Sequence[int]) -> None:
 
 
 def note_notice(state: dict[str, Any], main: str, kind: str, name: str, text: str) -> None:
-    """人への知らせ（質問・承認待ち・同じ失敗・中断の完了）を足す。"""
+    """人への知らせ（質問・承認待ち・人の作業待ち・同じ失敗・中断の完了）を足す。"""
     add_event(state, _OF_NOTICE[kind], main, name, text)
 
 
