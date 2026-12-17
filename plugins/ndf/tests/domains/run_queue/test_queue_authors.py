@@ -246,7 +246,7 @@ def test_まとめ用の_Issue_は外の人が同じ題で作成したものを�
 
 
 def test_起票は使い回せるかを渡さなければ同じ題の_Issue_を使う() -> None:
-    assert issues.file_issue(Hub([row(4, "outsider", "NONE", title="t")]), "t", "b", "").endswith("/4")
+    assert issues.GitHubIssues.of(Hub([row(4, "outsider", "NONE", title="t")])).file("t", "b", "").endswith("/4")
 
 
 def test_判断の材料に作成者とリポジトリとの関係が載る() -> None:

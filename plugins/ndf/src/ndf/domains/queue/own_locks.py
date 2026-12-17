@@ -12,12 +12,13 @@ from collections.abc import Mapping
 from dataclasses import replace
 from typing import Any
 
-from ndf.adapters import git, github
-from ndf.domains.run import issues, lock
+from ndf.adapters import git
+from ndf.domains.run import lock
+from ndf.domains.run.trackers import Tracker
 
 
 def tend_locks(
-    repo_git: git.Git, hub: github.GitHub, remote: str, own: Mapping[int, lock.Lock], active: Mapping[int, Mapping[str, Any]]
+    repo_git: git.Git, issues: Tracker, remote: str, own: Mapping[int, lock.Lock], active: Mapping[int, Mapping[str, Any]]
 ) -> None:
     """`own`（このマシンのロック）のうち、`active`（今動いている `ndf run` の Issue → 進み具合の行。記録がまだ無ければ空）のものだけを延ばし、
     今の工程と最後に進んだ時刻を書く。
@@ -28,8 +29,8 @@ def tend_locks(
         try:
             if number in active:
                 lock.renew(repo_git, remote, _with_progress(held, active[number]))
-            elif _is_closed(hub, number):
-                _drop_lock(repo_git, hub, remote, held)
+            elif _is_closed(issues, number):
+                _drop_lock(repo_git, issues, remote, held)
             elif held.turn is not None:
                 lock.clear_turn(repo_git, remote, held)
         except (git.GitError, lock.LockError) as exc:
@@ -41,20 +42,20 @@ def _with_progress(held: lock.Lock, row: Mapping[str, Any]) -> lock.Lock:
     return replace(held, step=row.get("step") or held.step, progressed_at=row.get("updated_at") or held.progressed_at)
 
 
-def _is_closed(hub: github.GitHub, number: int) -> bool:
+def _is_closed(issues: Tracker, number: int) -> bool:
     """Issue が閉じているか。読めなければ開いているとみなす（開いている Issue のロックを、期限より前に外さない）。"""
     try:
-        return issues.is_closed(hub, number)
-    except Exception as exc:  # noqa: BLE001 外部コマンド: GitHub のどの失敗でも、ロックを残して次の周で読み直す
+        return issues.is_closed(number)
+    except Exception as exc:  # noqa: BLE001 外部コマンド: 管理先のどの失敗でも、ロックを残して次の周で読み直す
         print(f"#{number} の状態を読めないので、開いているとみなす: {exc}", file=sys.stderr, flush=True)
         return False
 
 
-def _drop_lock(repo_git: git.Git, hub: github.GitHub, remote: str, held: lock.Lock) -> None:
+def _drop_lock(repo_git: git.Git, issues: Tracker, remote: str, held: lock.Lock) -> None:
     if not lock.unlock(repo_git, remote, held):
         return  # 外せなければ次の周でやり直す
     print(f"#{held.number} は閉じているのでロックを外した", file=sys.stderr, flush=True)
     try:
-        lock.mark_issue(hub, held.number, held.machine, False)
+        issues.mark_running(held.number, held.machine, False)
     except Exception as exc:  # noqa: BLE001 外部コマンド: ラベルは補助なので、外せなくても続ける
         print(f"#{held.number} のラベルを外せない: {exc}", file=sys.stderr, flush=True)

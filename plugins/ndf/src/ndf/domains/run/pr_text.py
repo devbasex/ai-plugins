@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from dataclasses import dataclass
+from typing import Optional
 
 from ndf.adapters.github_pulls import issue_number_in
 from ndf.contracts.closing import defuse
@@ -67,8 +68,9 @@ def within_limit(parts: list[Part], limit: int = LIMIT) -> str:
     return "".join([*texts[:at], SHRUNK, *texts[at:]])
 
 
-def harmless(text: str, repo: str, number: int) -> str:
+def harmless(text: str, repo: str, number: Optional[int]) -> str:
     """`ndf run` が書く PR の題・本文・コミットのメッセージ `text` から、リポジトリ `repo` の Issue `number` のほかを閉じる closing keywords の語と、
-    CI を飛ばすマーカーを外す（`closed: #5778` → `#5778`、`[skip ci]` → `skip ci`。`skip-checks: true` の行は消す）。"""
-    kept = defuse(text, lambda ref: issue_number_in(ref, repo) == number)
+    CI を飛ばすマーカーを外す（`closed: #5778` → `#5778`、`[skip ci]` → `skip ci`。`skip-checks: true` の行は消す）。
+    `number` が None（Issue の管理先が GitHub Issues でない。#6347）なら、closing keywords をすべて外す。"""
+    kept = defuse(text, lambda ref: number is not None and issue_number_in(ref, repo) == number)
     return _SKIP_TRAILER.sub("", _SKIP_MARK.sub(lambda m: m.group(1), kept))

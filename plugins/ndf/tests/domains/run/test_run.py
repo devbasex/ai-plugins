@@ -84,7 +84,7 @@ class Fake(Outside):
         self.prompts.append(prompt)
         return Review(self.findings.pop(0) if self.findings else [], Spend(0.125))
 
-    def close_issue(self, number: int) -> None:
+    def close_issue(self, number: int, note: str = "") -> None:
         self.calls.append("close")
 
     def wait_on(self, number: int, unmet: Sequence[str]) -> None:

@@ -1,6 +1,7 @@
 """`ndf supervisor` の外の口: git・GitHub・AI・`ndf run` の起動（#5880）。
 
-- Issue・PR の状態は写しを持たず、そのつど GitHub から読む。ただし開いている Issue の一覧は、周の中で 1 回だけ読んで使い回し、2 周目からは
+- Issue（チケット）の読み書きは Issue の管理先のアダプター（`trackers.open_tracker`。GitHub Issues か Redmine。#6347）へ渡し、PR・CI は GitHub で読む
+- Issue・PR の状態は写しを持たず、そのつど管理先と GitHub から読む。ただし開いている Issue の一覧は、周の中で 1 回だけ読んで使い回し、2 周目からは
   差分だけを読む（`open_list`。SSOT は GitHub のまま、読みの写しだけを持つ。#6155）。`ndf run` の状態は各リポジトリの `ndf run` の記録（`.ndf/run`）から読む
 - AI は読むだけの Tool でメインディレクトリへ閉じ込めて呼ぶ（`Outside.decide`）。指示は `workflow/queue/judge.md`。材料の Issue は流せる候補だけにし、
   流せないものは番号と件数だけを載せる。すべての Issue は `queue.stocktake` の秒ごとの棚卸しの周に渡す（#6155）
@@ -40,7 +41,6 @@ from ndf.adapters import ci, git, github, github_actions, notify
 from ndf.contracts import limits
 from ndf.core import places
 from ndf.core import settings as core_settings
-from ndf.domains.backlog import issues_gh
 from ndf.domains.project import measure_ci
 from ndf.domains.queue import (
     account_state, authors, base_span, judge_materials, ndf_bug, open_list, pause, release_run, run_progress, start_waits, trigger,
@@ -68,12 +68,11 @@ from ndf.domains.queue.shape import (
 )
 from ndf.domains.release import ndf_settings
 from ndf.domains.run import (
-    children, debt, destination, flow, halt, issues, leftover, lock, on_github, order, outcome, release, report, stop, stops,
+    children, debt, destination, flow, halt, leftover, lock, on_github, order, outcome, release, report, stop, stops, trackers,
     upgrade,
 )  # fmt: skip
 from ndf.domains.run.outside import Failed, Outside
 from ndf.domains.run.spend import Spend
-from ndf.domains.run.start_conditions import LABEL as WAITING_LABEL
 
 PROMPT = "workflow/queue/judge.md"
 SCHEMA = "workflow/queue/judge.schema.json"
@@ -150,14 +149,18 @@ class World:
     def _hub(self, main: str) -> github.GitHub:
         return github.GitHub(self._git(main).remote_repo(), github.client())
 
+    def _issues(self, main: str) -> trackers.Tracker:
+        """リポジトリの Issue の管理先のアダプター（GitHub Issues か Redmine。#6347）。"""
+        return trackers.open_tracker(Path(main), lambda: self._hub(main))
+
     def fresh_issues(self) -> None:
         """次に読む開いている Issue の一覧を、GitHub と合わせてから使う（周の始めと、流す前の読み直しで呼ぶ）。"""
         for found in self._lists.values():
             found.stale()
 
-    def _open_rows(self, main: str, hub: github.GitHub) -> list[dict[str, Any]]:
+    def _open_rows(self, main: str, issues: trackers.Tracker) -> list[dict[str, Any]]:
         """開いている Issue と PR の一覧（`open_list.OpenList`）。周の中では同じ写しを使い回す。"""
-        return self._lists.setdefault(main, open_list.OpenList()).rows(hub)
+        return self._lists.setdefault(main, open_list.OpenList()).rows(issues)
 
     def limits(self, main: str) -> Mapping[str, Any]:
         return ndf_settings.load(Path(main)).queue
@@ -204,15 +207,11 @@ class World:
 
     def issue_closed(self, main: str, number: int) -> bool:
         """Issue が閉じているか（「まだ出さない」に添えた条件が満ちたか。#6110）。"""
-        return issues.is_closed(self._hub(main), number)
+        return self._issues(main).is_closed(number)
 
     def reopen(self, main: str, number: int) -> bool:
         """Issue が閉じていれば開き直す。開き直したか（#6094）。"""
-        hub = self._hub(main)
-        if not issues.is_closed(hub, number):
-            return False
-        hub.rest("PATCH", f"/repos/{hub.repo}/issues/{int(number)}", {"state": "open"})
-        return True
+        return self._issues(main).reopen(number)
 
     def hold_merges(self, main: str, fix: Optional[int], reason: str) -> None:
         order.hold_merges(self._run_folder(main), fix, reason)
@@ -305,40 +304,36 @@ class World:
             states = run_progress.read_states(rows, list(own), lambda number: self._alive(main, number))
             found_rows = {int(r["name"][1:]): r for r in rows}
             active = {n: found_rows[n] if n in found_rows else {} for n in own if states[n][0] == flow.RUNNING}
-            tend_locks(repo_git, self._hub(main), remote, own, active)
+            tend_locks(repo_git, self._issues(main), remote, own, active)
         return lock.running_elsewhere(found, who)
 
     def blocked(self, main: str) -> list[int]:
         """開いた blocked by を待つ、開いている Issue（`judge_materials.blocked_issues`）。"""
-        hub = self._hub(main)
-        return judge_materials.blocked_issues(hub, self._open_rows(main, hub), lambda numbers: self._rows(main, numbers))
+        issues = self._issues(main)
+        return judge_materials.blocked_issues(issues, self._open_rows(main, issues), lambda numbers: self._rows(main, numbers))
 
     def parents(self, main: str) -> list[int]:
         """子の Issue を持つ、開いている Issue。"""
-        return [row["number"] for row in self._open_rows(main, self._hub(main)) if judge_materials.sub_issues(row)["total"]]
+        return [row["number"] for row in self._open_rows(main, self._issues(main)) if judge_materials.sub_issues(row)["total"]]
 
     def waiting_rows(self, main: str) -> list[dict[str, Any]]:
         """ラベル `ndf: waiting` の付いた開いている Issue の番号・本文の更新時刻・本文（#6154）。"""
-        hub = self._hub(main)
-        rows = hub.pages(f"/repos/{hub.repo}/issues", {"state": "open", "labels": WAITING_LABEL, "per_page": 100})
+        rows = self._issues(main).waiting_rows()
         return [{"number": r["number"], "updated_at": r["updated_at"], "body": r["body"]} for r in rows if is_issue(r)]
 
     def condition_states(
         self, main: str, refs: Sequence[start_waits.Ref], queries: Sequence[str]
     ) -> tuple[dict[start_waits.Ref, bool], dict[str, int]]:
-        """名指しした Issue が閉じたかと、検索の件数を 1 回の GraphQL で読む（`start_waits.condition_query`）。"""
-        hub = self._hub(main)
-        query, variables = start_waits.condition_query(refs, queries, hub.repo)
-        return start_waits.condition_answer(hub.graphql(query, variables), refs, queries)
+        """名指しした Issue が閉じたかと、検索の件数（GitHub は 1 回の GraphQL で読む）。"""
+        return self._issues(main).condition_states(refs, queries)
 
     def unlabel_waiting(self, main: str, number: int) -> None:
         """条件が揃った Issue から、ラベル `ndf: waiting` を外す。"""
-        issues_gh.remove_label(self._hub(main), number, WAITING_LABEL)
+        self._issues(main).unlabel_waiting(number)
 
     def issue_facts(self, main: str, numbers: Sequence[int]) -> list[dict[str, Any]]:
         """Issue ごとの題と、開いた blocked by の相手（リポジトリと番号）。読めない番号は入らない。"""
-        got = self._hub(main).aliased({str(n): judge_materials.facts_selection(n) for n in numbers})
-        return [judge_materials.issue_fact(int(n), found) for n, found in got.items() if found is not None]
+        return self._issues(main).issue_facts(numbers)
 
     def rank(self, main: str) -> Optional[int]:
         """リポジトリの優先（その clone の個人設定の `queue.priority`）。決めていなければ None。"""
@@ -350,43 +345,39 @@ class World:
 
     def in_scope(self, main: str, scope: Optional[Mapping[str, str]]) -> authors.Inside:
         """人が決めた範囲 `scope` と作成者（#6000）の両方で、流してよい範囲の中の開いている Issue。"""
-        hub = self._hub(main)
-        return authors.read_inside(hub, lambda: self._open_rows(main, hub), scope, self.limits(main))
+        issues = self._issues(main)
+        return authors.read_inside(issues.trust_source(), lambda: self._open_rows(main, issues), scope, self.limits(main))
 
     def put_in_scope(self, main: str, number: int, scope: Mapping[str, str]) -> None:
         """Issue を流してよい範囲へ入れる（マイルストーンを付けるか、ラベルを足す）。"""
-        hub = self._hub(main)
+        issues = self._issues(main)
         if scope["kind"] == MILESTONE:
-            issues_gh.set_milestone(hub, number, issues_gh.milestones(hub)[scope["name"]])
+            issues.set_milestone(number, scope["name"])
         else:
-            issues_gh.add_labels(hub, number, [scope["name"]])
+            issues.add_label(number, scope["name"])
 
     def block(self, main: str, issue: int, by: int) -> None:
         """`issue` の blocked by に `by` を足す。"""
-        hub = self._hub(main)
-        issues.add_blocker(hub, issue, self._issue_id(hub, by))
+        issues = self._issues(main)
+        issues.add_blocker(issue, issues.issue_id(by))
 
     def unblock(self, main: str, issue: int, by: int, evidence: str) -> None:
         """`issue` の blocked by から `by` を外し、外した理由を `issue` の本文に残す（#6117）。"""
-        hub = self._hub(main)
-        issues.remove_blocker(hub, issue, self._issue_id(hub, by))
-        issues.append_to_body(hub, issue, f"## ndf supervisor が blocked by から #{by} を外した理由\n\n{evidence}")
+        issues = self._issues(main)
+        issues.remove_blocker(issue, issues.issue_id(by))
+        issues.append(issue, f"## ndf supervisor が blocked by から #{by} を外した理由\n\n{evidence}")
 
     def require_approval(self, main: str, number: int) -> None:
         """Issue に承認の前にマージしない指定（ラベル `ndf: approve-before-merge`）を付ける（#6300）。"""
-        issues.require_approval(self._hub(main), number)
+        self._issues(main).require_approval(number)
 
     def wait_for_people(self, main: str, number: int, work: str) -> Optional[str]:
         """人の作業 `work` を本文の `## 着手の条件` に書き、条件待ちのラベルを付け、書く前の本文の `## 進行` を返す（#6330）。
         計画が条件を読む前に人が結果を書いても、揃ったと分かるよう、比べる元にする。"""
-        hub = self._hub(main)
-        before = leftover.progress_of(hub.issue_body(number).body)
-        issues.wait_on(hub, number, [work])
+        issues = self._issues(main)
+        before = leftover.progress_of(issues.body(number))
+        issues.wait_on(number, [work])
         return before
-
-    def _issue_id(self, hub: github.GitHub, number: int) -> int:
-        """Issue の依存の REST が受け取る id。"""
-        return int(hub.rest("GET", f"/repos/{hub.repo}/issues/{int(number)}")["id"])
 
     def hold(self, main: str, numbers: Sequence[int], overdue: bool) -> None:
         pause.hold_runs(self._run_folder(main), numbers, overdue)
@@ -404,11 +395,11 @@ class World:
 
         棚卸しの周（`stocktake`）でなければ、`issues` には流せる候補だけを載せ、流せない Issue は `held` に理由ごとの番号と件数だけを
         載せる。本文の先頭は、前の判断（`last`）の後に変わった Issue だけに付ける（#6155）。"""
-        hub = self._hub(main)
+        hub, issues = self._hub(main), self._issues(main)
         folder = self._run_folder(main)
         rows = report.progress_rows(folder)
         faults = run_progress.confirmed_faults(rows, stops.read(folder))
-        listed = self._open_rows(main, hub)
+        listed = self._open_rows(main, issues)
         stocktake = _stocktake_due(entry)
         held = {} if stocktake else judge_materials.held_issues(entry, [r["number"] for r in listed if is_issue(r)])
         since = None if stocktake or entry["last"] is None else entry["last"]["at"]
@@ -448,34 +439,31 @@ class World:
         return answer, spent
 
     def close(self, main: str, number: int, why: str, evidence: str) -> None:
-        issues.append_to_body(self._hub(main), number, f"## ndf supervisor が閉じた理由（{why}）\n\n{evidence}")
-        self._hub(main).close_issue(number)
+        issues = self._issues(main)
+        issues.append(number, f"## ndf supervisor が閉じた理由（{why}）\n\n{evidence}")
+        issues.close(number, f"ndf supervisor が閉じた（{why}）")
 
     def umbrella(self, main: str, title: str, body: str) -> int:
         after = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(timespec="seconds")
-        hub = self._hub(main)
-        limits_now = self.limits(main)
-        rule = authors.authors_rule(hub, limits_now)
+        issues = self._issues(main)
         # 同じ題を 2 度起票しない。作成者で絞るリポジトリでは、外の人が同じ題で作成した Issue を自分のものとして使わない（#6000）
-        url = issues.file_issue(
-            hub, title, body, after, lambda row: rule != authors.WRITE or authors.written_by_trusted(hub, row, limits_now)
-        )
+        url = issues.file(title, body, after, authors.reusable(issues.trust_source(), self.limits(main)))
         return int(url.rsplit("/", 1)[1])
 
     def propose(self, main: str, title: str, body: str, conditions: Sequence[str]) -> int:
         """改善の候補を起票し、本文の `## 着手の条件` に `conditions` を書いて条件待ちのラベルを付け、番号を返す（#6304）。
         条件が揃うまで ndf supervisor は流さない（`start_waits`）。"""
         number = self.umbrella(main, title, body)
-        issues.wait_on(self._hub(main), number, conditions)
+        self._issues(main).wait_on(number, conditions)
         return number
 
     def append(self, main: str, number: int, text: str, step: Optional[str] = None) -> None:
         """補足 `text` を本文へ追記する。止まった工程 `step` があれば、同じ工程への前の追記を置き換える（本文に積まない。#6245）。"""
         if step is None:
-            issues.append_to_body(self._hub(main), number, f"## ndf supervisor の追記\n\n{text}")
+            self._issues(main).append(number, f"## ndf supervisor の追記\n\n{text}")
             return
         heading = f"## ndf supervisor の追記（工程 {step} の止まり）"
-        issues.put_in_body(self._hub(main), number, heading, f"{heading}\n\n{text}\n")
+        self._issues(main).put_in_body(number, heading, f"{heading}\n\n{text}\n")
 
     def _ndf_hub(self) -> github.GitHub:
         return github.GitHub(ndf_bug.NDF_REPO, github.client())
@@ -487,7 +475,7 @@ class World:
 
     def report_ndf(self, main: str, source: int, fault: Mapping[str, Any], title: str, text: str) -> int:
         """止まりの記録 `fault` で確かめた NDF の不具合を NDF のリポジトリへ起票し、番号を返す（`ndf_bug.report_bug`）。"""
-        return ndf_bug.report_bug(self._hub(main), self._ndf_hub(), main, source, ndf_bug.Bug(fault, title, text))
+        return ndf_bug.report_bug(self._issues(main), self._ndf_hub(), main, source, ndf_bug.Bug(fault, title, text))
 
     def _start(
         self, main: str, key: int, *args: str,

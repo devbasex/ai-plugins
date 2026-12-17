@@ -149,7 +149,7 @@ def _run_unlabeled(repo: Path, body: str | None) -> tuple[Fake, dict]:
     """初期開発のフェーズで、ラベルの無い Issue を流す。指定の有無は本物の読み取りで決める。"""
     _with_phase(repo, "initial")
     outside = Fake(repo)
-    outside.approval_required = lambda number: issues.approval_required(_IssueHub(body), number)  # type: ignore[method-assign,arg-type]
+    outside.approval_required = lambda number: issues.GitHubIssues.of(_IssueHub(body)).approval_required(number)  # type: ignore[method-assign,arg-type]
     return outside, run_with_mode(repo, outside)
 
 
@@ -201,4 +201,4 @@ def test_本文が承認に触れるだけの_Issue_は止まらずにマージ�
     ],
 )
 def test_ラベルの無い_Issue_の指定の有無は本文の求めで決まる(body: str | None, asks: bool) -> None:
-    assert (issues.approval_required(_IssueHub(body), 7) is not None) is asks  # type: ignore[arg-type]
+    assert (issues.GitHubIssues.of(_IssueHub(body)).approval_required(7) is not None) is asks  # type: ignore[arg-type]

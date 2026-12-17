@@ -19,6 +19,7 @@ from ndf.adapters.github_merge import MERGE_QUEUE_PENDING, MergeOutcome
 from ndf.domains.run import lock
 from ndf.domains.run import release as run_release
 from ndf.domains.records.usage_decide import Usage
+from ndf.domains.run.issues import GitHubIssues
 from ndf.domains.run.spend import Spend
 
 PLUGIN = "plugins/sample/.claude-plugin/plugin.json"
@@ -465,7 +466,7 @@ def test_debt_over_the_limit_files_one_refactoring_issue(made: SimpleNamespace) 
     assert issue["title"] == "リファクタリング: sample v1.2.4 までに溜まった複雑さと重複を減らす"
     assert "+18" in issue["body"] and "`src/a.py`: 1 本の PR" in issue["body"] and "v1.2.4" in issue["body"]
     # 同じバージョンで 2 件は作らない
-    assert run_release.issues.file_issue(made.hub, issue["title"], "", "") == issue["html_url"]
+    assert GitHubIssues.of(made.hub).file(issue["title"], "", "") == issue["html_url"]
     assert len(made.hub.issues) == 1
 
 
