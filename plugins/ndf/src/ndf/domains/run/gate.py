@@ -96,11 +96,13 @@ def merge_material(job_data: Mapping[str, Any], repo: str, what: str, head: str,
     return out
 
 
-def _merge_waiting(job: Job, what: str, head: str, targets: Sequence[str]) -> Waiting:
-    """承認の材料へ、変わる動作・影響する範囲・確認結果などの項目（`material`）を足して待つ。"""
+def _merge_waiting(job: Job, what: str, head: str, targets: Sequence[str], asked_by: Optional[str] = None) -> Waiting:
+    """承認の材料へ、変わる動作・影響する範囲・確認結果などの項目（`material`）を足して待つ。
+    Issue の指定で待つときは、その出どころ（ラベルか当たった本文の文）を `asked_by` に出す（#6359）。"""
     out = merge_material(job.data, job.outside.repo, what, head, targets)
     risks = [r for r in out["risks"] if r != NO_RISK]
-    return Waiting({**out, **material.merge_items(job, head, risks)})
+    asked = {"asked_by": asked_by} if asked_by else {}
+    return Waiting({**out, **asked, **material.merge_items(job, head, risks)})
 
 
 def release_material(
@@ -166,7 +168,8 @@ def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
     承認を版上げの PR で取る設定と、人がマージする設定（マージが承認を兼ね、材料はマージの工程が見せる）では待たない。
     承認を GitHub のレビューで取る設定では、回答でなく、先頭を承認したレビューを待つ。
     Issue に承認の前にマージしない指定（ラベル `ndf: approve-before-merge` か本文の文）があれば、フェーズ・モード・設定・マージ先によらず、
-    PR を下書きにして回答（`ndf run <番号> --approve`）を待ち、承認で下書きを外す（#6300）。待つ間に指定が外れたら、回答を待たずに外す（#6361）。"""
+    PR を下書きにして回答（`ndf run <番号> --approve`）を待ち、承認で下書きを外す（#6300）。待つ間に指定が外れたら、回答を待たずに外す（#6361）。
+    待つ材料の `asked_by` に指定の出どころを出す（#6359）。"""
     held = job.outside.approval_required(job.number)
     if not held:
         _release_draft(job)
@@ -189,12 +192,12 @@ def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
     except Rejected as rejected:  # 指定で求めた承認の却下は、工程の `reject` が無くても実装の工程へ戻す
         raise Rejected(rejected.reason, held) from rejected
     if not answered:
-        raise _merge_waiting(job, step["what"], head, targets)
+        raise _merge_waiting(job, step["what"], head, targets, held)
     shown = job.data["approval"]["head"]
     moved = None if shown == head else _changed_since(job, shown, head)
     if moved is not None:
         job.save(reask=f"承認した {shown[:12]} の後に作業ブランチへコミットが足された（今の先頭は {head[:12]}）{moved}")
-        raise _merge_waiting(job, step["what"], head, targets)
+        raise _merge_waiting(job, step["what"], head, targets, held)
     _release_draft(job)
     job.save(merge_approved_head=head, reask=None)
 

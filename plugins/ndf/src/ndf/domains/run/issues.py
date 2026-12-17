@@ -143,10 +143,14 @@ class GitHubIssues:
         raw = self._raw(number)
         return start_conditions.conditions_settled(raw["body"], (label["name"] for label in raw["labels"]))
 
-    def approval_required(self, number: int) -> bool:
-        """Issue に承認の前にマージしない指定（`APPROVAL_LABEL`。#6300）か、本文にその求め（#6334）があるか。"""
+    def approval_required(self, number: int) -> Optional[str]:
+        """Issue に承認の前にマージしない指定（`APPROVAL_LABEL`。#6300）か、本文にその求め（#6334）があれば、その出どころ
+        （ラベルか、当たった本文の文。#6359）。どちらも無ければ None。"""
         raw = self._raw(number)
-        return APPROVAL_LABEL in {label["name"] for label in raw["labels"]} or approval_text.asks_approval(raw["body"])
+        if APPROVAL_LABEL in {label["name"] for label in raw["labels"]}:
+            return f"ラベル `{APPROVAL_LABEL}` による指定"
+        line = approval_text.asking_line(raw["body"])
+        return None if line is None else f"本文の文「{line}」"
 
     # --- 書き込み ---
 

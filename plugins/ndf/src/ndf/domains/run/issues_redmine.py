@@ -128,10 +128,13 @@ class RedmineIssues:
         body = self.body(number)
         return start_conditions.conditions_settled(body, marks_of(body))
 
-    def approval_required(self, number: int) -> bool:
-        """承認の前にマージしないマーカーか、本文にその求めがあるか。"""
+    def approval_required(self, number: int) -> Optional[str]:
+        """承認の前にマージしないマーカーか、本文にその求めがあれば、その出どころ（マーカーか、当たった本文の文。#6359）。無ければ None。"""
         body = self.body(number)
-        return APPROVAL_LABEL in marks_of(body) or approval_text.asks_approval(body)
+        if APPROVAL_LABEL in marks_of(body):
+            return f"マーカー `{APPROVAL_LABEL}` による指定"
+        line = approval_text.asking_line(body)
+        return None if line is None else f"本文の文「{line}」"
 
     # --- 書き込み ---
 
