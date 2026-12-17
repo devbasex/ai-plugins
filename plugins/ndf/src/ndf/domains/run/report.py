@@ -22,7 +22,7 @@ import re
 import socket
 import statistics
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from types import MappingProxyType
@@ -308,6 +308,32 @@ def with_stop(row: Mapping[str, Any], note: Mapping[str, Any]) -> dict[str, Any]
     if row["result"] == LOST and note.get("kind") == stops.FOREIGN_CHILD:
         out.update(result=flow.STOPPED, reason=note.get("detail"))
     return out
+
+
+# 「AI が何も変えなかった」で止まった後に Issue が閉じた（`ndf supervisor` か人が、作るものが残っていないと判断した）。
+# 済みで、人の対処は必要ない（#6392）
+CLOSED_AFTER_STOP = "closed_after_stop"
+
+
+def no_change_stops(items: Sequence[Mapping[str, Any]]) -> list[int]:
+    """「AI が何も変えなかった」（止まりの記録の `stops.NO_CHANGE_KIND`）で止まったままの Issue の番号。閉じたかを読む相手。
+    止まりの記録の理由が今の停止理由と違う（前の回の記録）ものは入れない。"""
+    return [
+        int(i["name"][1:])
+        for i in items
+        if i["result"] == flow.STOPPED and "stop" in i and i["stop"]["kind"] == stops.NO_CHANGE_KIND and i["stop"]["detail"] == i["reason"]
+    ]
+
+
+def close_settled(items: Sequence[Mapping[str, Any]], closed: Collection[int]) -> list[dict[str, Any]]:
+    """`no_change_stops` の Issue のうち閉じた `closed` の行を、止まりでなく済み（`CLOSED_AFTER_STOP`）にする。理由に前の停止理由を残す。"""
+    settled = set(closed) & set(no_change_stops(items))
+    return [
+        {**i, "result": CLOSED_AFTER_STOP, "reason": f"止まった後に Issue が閉じた（前の停止理由: {i['reason']}）"}
+        if int(i["name"][1:]) in settled
+        else dict(i)
+        for i in items
+    ]
 
 
 def _queued_row(row: Optional[Mapping[str, Any]], number: int, place: int, note: Mapping[str, Any]) -> dict[str, Any]:

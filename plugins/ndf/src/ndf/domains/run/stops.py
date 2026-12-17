@@ -13,6 +13,7 @@
 | `check_missing` | CI の実行がすべて終わっても、必須のチェックが現れない | `checks` |
 | `ndf_fault` | NDF のコードの誤り（`CODE_ERRORS` の例外）で工程が落ちた | `error`・`where` |
 | `foreign_child` | 前の回の子の記録がほかのマシンのもので、止めたかを確かめられないので始めなかった（#6184） | `host` |
+| `no_change` | AI が差分を作らずに終わった。作るものが残っていないかを `ndf supervisor` が判断する前で、人の対処が必要な失敗と違う（#6392） | なし |
 
 `relaunch_limit` は tmux の中のシェルの繰り返し（`detach.LOOP`）が同じ形で書く。同じ番号で `ndf run` を始め直すと消す。
 """
@@ -31,8 +32,8 @@ FOLDER = "stops"
 # 利用上限は、AI の起動の失敗（`claude.Failure`）と同じ値
 USAGE_LIMIT = claude.Failure.USAGE_LIMIT.value
 LOGIN_MISSING, INPUT_WAIT, RELAUNCH_LIMIT, CHECK_MISSING = "login_missing", "input_wait", "relaunch_limit", "check_missing"
-NDF_FAULT, FOREIGN_CHILD = "ndf_fault", "foreign_child"
-KINDS = (LOGIN_MISSING, USAGE_LIMIT, INPUT_WAIT, RELAUNCH_LIMIT, CHECK_MISSING, NDF_FAULT, FOREIGN_CHILD)
+NDF_FAULT, FOREIGN_CHILD, NO_CHANGE_KIND = "ndf_fault", "foreign_child", "no_change"
+KINDS = (LOGIN_MISSING, USAGE_LIMIT, INPUT_WAIT, RELAUNCH_LIMIT, CHECK_MISSING, NDF_FAULT, FOREIGN_CHILD, NO_CHANGE_KIND)
 # AI が差分を作らずに終わった止まりの理由。原因は Issue ごとに違う（本文が足りない・もう直っているなど）ので、`ndf supervisor` は同じ失敗として数えない（#6292）
 NO_CHANGE = "AI が何も変えなかった"
 # コードの誤りでだけ起きる例外の型。外の失敗（`OSError`・`ValueError`・GitHub・git の例外など）と、これらを継いだ別の型は入れない（#6075）
@@ -57,6 +58,10 @@ def missing_note(checks: Sequence[str]) -> dict[str, Any]:
 
 def foreign_child_note(host: str) -> dict[str, Any]:
     return {"kind": FOREIGN_CHILD, "host": host}
+
+
+def no_change_note() -> dict[str, Any]:
+    return {"kind": NO_CHANGE_KIND}
 
 
 def fault_note(exc: BaseException) -> Optional[dict[str, Any]]:
