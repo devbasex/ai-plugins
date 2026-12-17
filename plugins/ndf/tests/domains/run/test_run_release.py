@@ -406,6 +406,33 @@ def test_stopped_sync_is_finished_by_the_next_run(made: SimpleNamespace) -> None
     assert [c["base"] for c in made.hub.created] == ["main", "develop", "main", "develop"]
 
 
+def test_remaining_names_the_steps_left_after_a_failed_release_and_is_empty_when_done(made: SimpleNamespace) -> None:
+    """失敗した版上げの残りの工程を、何も書かず待たずに読む。戻す PR が残れば挙げ、済めば空（#6384）。"""
+    _develop_to_main(made)
+    made.hub.refusal = lambda: None
+    with pytest.raises(run_release.ReleaseError, match="main を develop へ戻せない"):
+        _approved(made)
+    created = list(made.hub.created)
+    assert run_release.remaining(made.work) == ["main を develop へ戻す PR のマージ"]
+    assert made.hub.created == created  # 読むだけで PR を作らない
+    made.hub.refusal = None
+    assert _approved(made)["version"] == "1.2.4"
+    assert run_release.remaining(made.work) == []
+
+
+def test_remaining_names_a_deploy_that_has_not_passed(made: SimpleNamespace) -> None:
+    """版上げの PR の後のデプロイが通っていなければ、残りの工程に挙げる（#6384）。"""
+    _unversioned(made)
+    _develop_to_main(made)
+    made.hub.deployed["conclusion"] = "failure"
+    with pytest.raises(run_release.ReleaseError, match="デプロイを確かめられない"):
+        _approved(made)
+    sync, deploy = run_release.remaining(made.work)  # デプロイで止まったので、戻す PR もまだ残る
+    assert sync == "main を develop へ戻す PR のマージ" and "失敗（failure）" in deploy
+    made.hub.deployed["conclusion"] = "success"
+    assert run_release.remaining(made.work) == [sync]
+
+
 def test_sync_is_sent_again_when_production_moved(made: SimpleNamespace) -> None:
     """戻す PR の先頭が動いて断られたら、新しい先頭で 1 度だけ送り直す。"""
     _develop_to_main(made)

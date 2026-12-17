@@ -40,8 +40,9 @@ def awaited(strategy: branch_strategy.Strategy, bumped: bool) -> list[Mapping[st
     ]
 
 
-def undelivered(hub: GitHub, git: Git, remote: str, pull: Pull, rows: Sequence[Mapping[str, Any]]) -> list[str]:
-    """マージ済みの PR `pull` を本番ブランチへ入れた push のデプロイを届け先 `rows` ごとに待ち、通らなかったものの理由を返す。すべて通れば空。"""
+def undelivered(hub: GitHub, git: Git, remote: str, pull: Pull, rows: Sequence[Mapping[str, Any]], wait: bool = True) -> list[str]:
+    """マージ済みの PR `pull` を本番ブランチへ入れた push のデプロイを届け先 `rows` ごとに待ち、通らなかったものの理由を返す。すべて通れば空。
+    `wait` が偽なら CD の完了を待たず、まだ動いているものも通らなかったものに数える（`release.remaining`。#6384）。"""
     push = _landing_push(hub, git, remote, pull)
     if any(r.get("paths") for r in rows):  # 変えたファイルが届け先の paths に当たらなければ、CD は動かない
         base, _ = record_unversioned.pull_base(hub, git, pull.number, pull.merge_sha)
@@ -51,7 +52,7 @@ def undelivered(hub: GitHub, git: Git, remote: str, pull: Pull, rows: Sequence[M
     commands = any(r["result"].get("command") for r in rows)
     with delivery_confirm.after_tree(reach, git, push.after) if commands else nullcontext() as tree:
         reach = reach._replace(workdir=tree)
-        found = [(r, delivery_confirm.confirm_delivery(reach, r, push.after, observed=False, wait=True, runnable=True)) for r in rows]
+        found = [(r, delivery_confirm.confirm_delivery(reach, r, push.after, observed=False, wait=wait, runnable=True)) for r in rows]
     return [f"{r['target']}（{_result_source(r)}。コミット {push.after[:12]}）: {got.reason}" for r, got in found if got.state != "ok"]
 
 

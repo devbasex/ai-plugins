@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from typing import Any, Optional
 
@@ -44,6 +45,8 @@ RELEASE_STOP = "release_stop"
 # 失敗した。完了は計画に残さない（#6010）
 RELEASE_RUN = "release_run"
 RUNNING, WAITING, APPROVED, FAILED, DONE = "running", "waiting", "approved", "failed", "done"
+# 失敗した版上げの理由が挙げる PR（`#番号` か PR の URL）。`ndf run --release` の理由の `#番号` は PR である
+_REASON_PULL = re.compile(r"(?:#|/pull/)(\d+)(?!\d)")
 # 判断の材料のリリースの形で、バージョンを持つか・版上げの PR を作るか（`judge_materials` が書き、`settle` が読む）
 VERSIONED, RELEASE_PR = "versioned", "release_pr"
 # 計画のリポジトリの、デフォルトブランチの CI が落ちている間の値（ブランチ・直す Issue など）の項目
@@ -141,6 +144,11 @@ def release_state(entry: Mapping[str, Any]) -> Optional[str]:
     """起動した版上げの状態。無ければ None。"""
     run = entry.get(RELEASE_RUN)  # 前の形の計画の途中の周には項目が無い
     return None if run is None else str(run["state"])
+
+
+def failed_pulls(reason: str) -> list[int]:
+    """失敗した版上げの理由 `reason` が挙げた PR の番号（出た順・重なりなし。#6384）。"""
+    return list(dict.fromkeys(int(n) for n in _REASON_PULL.findall(reason)))
 
 
 def locked_issues(entry: Mapping[str, Any]) -> set[int]:

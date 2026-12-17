@@ -27,6 +27,14 @@ class Releasing(Fake):
         super().__init__(answers)
         self.results, self.rules = list(results), SPLIT if rules is None else rules
         self.active = False
+        self.merged: set[int] = set()  # マージ済みの PR
+        self.left: list[str] = []  # 出した版上げの残りの工程
+
+    def pull_merged(self, main: str, number: int) -> bool:
+        return number in self.merged
+
+    def release_left(self, main: str) -> list[str]:
+        return list(self.left)
 
     def release(self, main: str, level: str, approve: bool = False) -> None:
         super().release(main, level, approve)
@@ -101,6 +109,51 @@ def test_承認の後に先頭が変わればもう一度質問し_失敗すれ�
     event = next(e for e in state["events"] if e["kind"] == "stuck")
     assert (event["name"], wait._item(event)["kind"]) == ("patch", "release")  # `--wait` もすぐに戻る
     assert len(world.released()) == 3  # 失敗した版上げを、判断を待たずに起動し直さない
+
+
+SYNC_FAILED = {
+    "state": "failed",
+    "reason": "main を develop へ戻せない（https://github.com/o/r/pull/20。直して同じコマンドを実行し直すと続きから進む）: #20 をマージできない: 衝突",
+}
+
+
+def _failed(tmp_path: Path) -> Releasing:
+    """patch の版上げが、戻す PR #20 をマージできずに失敗した計画。"""
+    world = Releasing([answer(release="patch"), answer()], [SYNC_FAILED])
+    plan.turn(tmp_path, world, [MAIN])
+    assert _turn_with_wish(tmp_path, world, "#1 を先に")["repos"][MAIN]["release_run"]["state"] == "failed"
+    return world
+
+
+def test_失敗の理由の_PR_がマージされ_残りの工程が済んでいれば_次の見回りで失敗を消す(tmp_path: Path) -> None:
+    world = _failed(tmp_path)
+    world.answers = [answer()]
+    assert _turn_with_wish(tmp_path, world, "#1 を先に")["repos"][MAIN]["release_run"]["state"] == "failed"  # まだマージされていない
+    world.merged, world.answers = {20}, [answer()]
+    assert _turn_with_wish(tmp_path, world, "#1 を先に")["repos"][MAIN]["release_run"] is None
+    assert len(world.released()) == 1  # 消すだけで、版上げを起動し直さない
+
+
+def test_失敗の理由の_PR_がマージされても_残りの工程があれば消さず_何が残るかを理由に出す(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = _failed(tmp_path)
+    world.merged, world.left, world.answers = {20}, ["v12.2.1 の GitHub Release"], [answer()]
+    state = _turn_with_wish(tmp_path, world, "#1 を先に")
+    run = state["repos"][MAIN]["release_run"]
+    assert run["state"] == "failed" and "#20 はマージ済み" in run["reason"] and "v12.2.1 の GitHub Release" in run["reason"]
+    (item,) = _items(state, monkeypatch, tmp_path)
+    assert (item["result"], item["reason"]) == ("stuck", run["reason"])
+    world.left, world.answers = [], [answer()]  # 理由に PR を残すので、次の見回りでも確かめ直す
+    assert _turn_with_wish(tmp_path, world, "#1 を先に")["repos"][MAIN]["release_run"] is None
+
+
+def test_失敗した版上げを_ask_で対処済みと回答すれば消し_版上げは起動しない(tmp_path: Path) -> None:
+    world = _failed(tmp_path)
+    world.answers = [answer(release_resolved=True)]
+    state = _turn_with_wish(tmp_path, world, "失敗した版上げは手で直したので対処済み")
+    assert state["repos"][MAIN]["release_run"] is None
+    assert len(world.released()) == 1
 
 
 def test_版上げが終われば計画から外れ_起動できなければ失敗として知らせる(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

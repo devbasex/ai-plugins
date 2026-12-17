@@ -18,6 +18,8 @@ from ndf.domains.queue import scope as scope_mod
 from ndf.domains.queue.pause import PAUSE
 from ndf.domains.run import halt, lock, record, spend, upgrade
 
+from ._judge_answer import answer
+
 MAIN = "/repo/a"
 MATERIAL = {"what": "本番へのマージ", "pulls": ["https://github.com/o/r/pull/9"], "head": "abc", "risks": ["無し"]}
 WAITING = ("waiting", "approve_merge", "本番へのマージの承認を待っている")
@@ -35,30 +37,6 @@ def _close() -> Any:
 def _quick_rest(monkeypatch: pytest.MonkeyPatch) -> None:
     real = plan.limits.value
     monkeypatch.setattr(plan.limits, "value", lambda name, key: 0.05 if name == plan.LIMIT else real(name, key))
-
-
-def answer(**over: Any) -> dict[str, Any]:
-    return {
-        "close": [],
-        "merge": [],
-        "append": [],
-        "queue": [],
-        "drop": [],
-        "ask": [],
-        "approvals": [],
-        "require_approval": [],
-        "wait_human": [],
-        "blocked_by": [],
-        "remove_blocked_by": [],
-        "release": None,
-        "release_answered": False,
-        "release_until": None,
-        "release_material": None,
-        "ndf_bugs": [],
-        "improvements": [],
-        "evidence": "値",
-        **over,
-    }
 
 
 class Fake:

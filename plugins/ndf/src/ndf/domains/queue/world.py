@@ -538,6 +538,14 @@ class World:
         """終わった版上げの結果（`release_run.ended_release`）。"""
         return release_run.ended_release(self._run_folder(main))
 
+    def pull_merged(self, main: str, number: int) -> bool:
+        """PR がマージ済みか（失敗した版上げの理由の PR。#6384）。"""
+        return bool(self._hub(main).pull(number).merged)
+
+    def release_left(self, main: str) -> list[str]:
+        """出した版上げの残りの工程（`release.remaining`。済んでいれば空。#6384）。"""
+        return release.remaining(Path(main))
+
     def next_versions(self, main: str) -> dict[str, str]:
         """バージョン種別ごとの、次に出るバージョン。"""
         return release.next_versions(Path(main))
