@@ -18,7 +18,7 @@ from ndf.adapters import claude, launch_slot
 from ndf.contracts import facts
 from ndf.domains.relay import account_budget, account_choice, account_decide, accounts, plan_claude
 from ndf.domains.relay import account_registry as reg
-from ndf.domains.run import ai, flow, login
+from ndf.domains.run import account, ai, flow, login
 from ndf.domains.run.outside import Failed, Outside
 from ndf.domains.run.spend import Spend
 from relay_children import put_book, put_usage, put_usages, register
@@ -240,6 +240,28 @@ def test_projects_を直せないアカウントしか無ければ_起動せず�
         broken.chmod(0o700)
 
     assert "work1（" in stop.value.reason and "設定ディレクトリへ書けない" in stop.value.reason and _calls(fake) == []
+
+
+# NOTE: 現状固定（#6414 のリファクタリングの前の出力）。この呼び出しで使えなかった起動先（skip）と明示の名前の組み合わせ。
+@pytest.mark.parametrize(
+    ("wanted", "skip", "expected"),
+    [
+        (None, set(), "work1"),
+        (None, {"work1"}, "work2"),
+        (None, {"work1", "work2"}, None),
+        ("work2", {"work1"}, "work2"),
+        ("work1", {"work1"}, "Unusable"),
+    ],
+)
+def test_現状固定_使えなかった起動先を外し_明示の名前と合わせて選ぶ(tmp_path: Path, fake: Path, wanted, skip, expected) -> None:
+    register(tmp_path, "work1", "work2")
+    put_usage(tmp_path, "work1", 10)
+    put_usage(tmp_path, "work2", 50)
+
+    got = account.pick_account(dict(os.environ), tmp_path / "work", [], wanted, frozenset(skip))
+
+    shown = type(got).__name__ if isinstance(got, account.Unusable) else getattr(got, "name", got)
+    assert shown == expected
 
 
 def test_CLAUDE_CONFIG_DIR_がアカウントのディレクトリを指し共有の変数が無くても_共有の登録簿から選ぶ(
