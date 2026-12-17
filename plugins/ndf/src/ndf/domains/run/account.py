@@ -103,9 +103,7 @@ def _choose_once(
     """`pick_account` の 1 回の選び。`left_out` の名前は選ばず、理由の符号のある名前は起動の前の確かめに外れたものとして扱う。"""
     store = reg.store_dir(environ)
     state, now = identity.load().state_dir, time.time()
-    found = account_choice.ready_reasons(environ, store, state, now, cwd, list(argv))
-    reasons = {**found, **{n: why for n, why in left_out.items() if why is not None}}
-    names = [n for n, why in reasons.items() if why is None and n not in left_out]
+    reasons, names = _launchable(account_choice.ready_reasons(environ, store, state, now, cwd, list(argv)), left_out)
     skip = frozenset(left_out)
     if wanted is not None and wanted not in names:
         return _not_ready(environ, store, wanted, cwd, argv, now)
@@ -122,6 +120,12 @@ def _choose_once(
     if account_decide.metered(picked):
         return _key_chosen(environ, store, state, picked)
     return Chosen(picked, _overlay(environ, store, state, loaded[picked], cwd, argv))
+
+
+def _launchable(found: Mapping[str, Any], left_out: Mapping[str, Optional[str]]) -> tuple[dict[str, Any], list[str]]:
+    """起動の前の確かめの理由 `found` に `left_out` の理由を重ねた値と、そのうち理由が無く外してもいない名前。"""
+    reasons = {**found, **{n: why for n, why in left_out.items() if why is not None}}
+    return reasons, [n for n, why in reasons.items() if why is None and n not in left_out]
 
 
 def _first_choice(
