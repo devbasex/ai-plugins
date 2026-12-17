@@ -71,6 +71,9 @@ BUILD = "ai"
 RERUN = "rerun_ci"
 # 直す工程の AI が、CI の再実行で直る失敗と見分けた理由を持つ記録の項目（再実行を頼むと空に戻る）
 RERUN_REASON = "ci_rerun"
+# 承認の後にマージを CI で断られ、承認を有効なまま直す工程へ渡したときの、承認した先頭を持つ記録の項目（#6391）。
+# 直した後の承認の工程が、聞き直さずに承認を今の先頭へ移す。実装の工程からやり直すときは消す
+KEPT_APPROVAL = "approval_kept_through_ci_fix"
 # 続きから進む前に作業場所が消えていたことを、流れの入力に載せる記録の項目（#6256）
 LOST_TREE = "lost_tree"
 # 記録の使用量の項目（`charge` が足し、もう一度流すときも引き継いで累計にする。#6351）
@@ -284,7 +287,7 @@ def redo_build(job: Job, reason: str) -> None:
         raise NotWaiting(
             f"#{job.number} は実装の工程からやり直せない（状態: {job.data.get('status') or '未着手'}・工程: {job.data.get('step')}）"
         )
-    job.save(step=to, feedback=reason, verify={}, **restart_review(job.data))
+    job.save(step=to, feedback=reason, verify={}, **{KEPT_APPROVAL: None}, **restart_review(job.data))
     keep(job)
     job.say(f"実装の工程からやり直す: {reason}")
 

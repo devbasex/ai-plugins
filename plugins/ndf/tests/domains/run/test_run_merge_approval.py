@@ -10,7 +10,7 @@ import pytest
 from strategy_fixture import section
 
 from ndf.domains.run import flow, gate, steps
-from ndf.domains.run.outside import Behind
+from ndf.domains.run.outside import Behind, Failed
 
 from .conftest import git
 from .test_run import Fake, _with_phase, approved_at, run_with_mode
@@ -63,6 +63,43 @@ def test_承認の後に作業ブランチへコミットが足されるとマ�
     assert "+承認の外" in data["approval"]["reask"]  # 承認した差分から変わった所だけを見せる（#6350）
     data = approved_at(repo, outside, "approve_merge")  # 新しい先頭を承認すれば、その先頭でマージする
     assert (data["status"], outside.heads) == ("done", [data["merge_approved_head"]])
+
+
+class FailingCi(Fake):
+    """承認を求める前に読む必須の CI の検査が、`ci_failing` 回だけ落ちている GitHub。"""
+
+    __test__ = False
+
+    def __init__(self, main: Path):
+        super().__init__(main)
+        self.ci_failing = 0
+
+    def refuse_failed_checks(self, pr: int, head: str, checks: object) -> None:
+        self.ci_failing -= 1
+        if self.ci_failing >= 0:
+            raise Failed(f"#{pr} の CI が 1 件落ちた", "## test: failure\nCI で落ちたテストのログ")
+
+
+def test_必須の_CI_の検査が落ちている_PR_では承認を求めずに直す工程へ戻り_直した後に承認を求める(repo: Path) -> None:
+    _with_phase(repo, "production")
+    outside = FailingCi(repo)
+    outside.issue_text = LIGHT
+    outside.ci_failing = 1
+    data = run_with_mode(repo, outside)
+    assert (data["status"], data["step"]) == ("waiting", "approve_merge")
+    assert data["repairs"] == 1 and "CI で落ちたテストのログ" in outside.prompts[-1]  # 直す AI に CI のログを渡した
+    assert data["approval"]["head"] == _head(data)  # 承認を求めるのは直した後の先頭
+    assert "merge" not in outside.calls
+
+
+def test_承認の後にマージが_CI_で断られたら_承認を有効なまま直し_直した先頭を聞き直さずにマージする(repo: Path) -> None:
+    outside = _light(repo, "production")
+    shown = run_with_mode(repo, outside)["approval"]["head"]
+    outside.merge_errors = [Failed("#70 の CI が 1 件落ちた", "## test: failure\nCI で落ちたテストのログ")]
+    data = approved_at(repo, outside, "approve_merge")
+    assert data["status"] == "done", data.get("reason")
+    assert len(data["approvals"]) == 1 and data["repairs"] == 1  # 同じ承認を聞き直さない
+    assert outside.heads[0] == shown and outside.heads[-1] == data["merge_approved_head"] != shown
 
 
 def _push_base(tmp_path: Path, name: str, text: str) -> None:

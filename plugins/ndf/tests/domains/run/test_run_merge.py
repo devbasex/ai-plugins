@@ -213,3 +213,31 @@ def test_名前の違う集計のジョブを待ってマージし_実行が終�
         out.merge(641, "new", ["e2e"], 60, 1)
     assert stopped.value.note == {"kind": "check_missing", "checks": ["e2e"]}
     assert merged == []
+
+
+# conftest が GitHub を読まない偽物へ差し替える前の、承認の前に CI の落ちを読む本物（#6391）
+_REFUSE_FAILED_CHECKS = Outside.refuse_failed_checks
+
+
+@pytest.mark.parametrize("conclusion", ["failure", "success", None])
+def test_承認の前の_CI_の読みは待たずに_落ちた必須の検査だけをログ付きで失敗にする(
+    monkeypatch: pytest.MonkeyPatch, conclusion: Optional[str]
+) -> None:
+    from types import SimpleNamespace
+
+    done = {"status": "completed", "started_at": "2026-12-18T01:00:00Z", "completed_at": "2026-12-18T01:05:00Z"}
+    run = {
+        "id": 3,
+        "name": "test",
+        "conclusion": conclusion,
+        **(done if conclusion else {"status": "in_progress", "started_at": "", "completed_at": ""}),
+    }
+    hub = SimpleNamespace(check_runs=lambda sha: [run], job_log=lambda job: "落ちたテストのログ", rest=lambda *a, **k: {"check_suites": []})
+    out = Outside(Path("."), "o/r", "Read")
+    monkeypatch.setattr(out, "_hub", lambda: hub)
+    if conclusion != "failure":  # 通った・まだ動いている検査では止めない（待つのはマージの工程）
+        _REFUSE_FAILED_CHECKS(out, 70, "new", ["test"])
+        return
+    with pytest.raises(Failed) as failed:
+        _REFUSE_FAILED_CHECKS(out, 70, "new", ["test"])
+    assert failed.value.log is not None and "落ちたテストのログ" in failed.value.log
