@@ -833,6 +833,13 @@ def test_report_wakes_pins_hits_and_prices_only_for_matched_woke_results():
     ]
     got = cli_cache.report(rows)
     empty = {"wakes": 0, "hits": 0, "rate": None}
-    assert got["hit_rate_by_age"] == {"30m": empty, "45m": empty, "50m": {"wakes": 1, "hits": 0, "rate": 0.0}, "55m": empty, "60m": empty, "60m+": empty}
+    assert got["hit_rate_by_age"] == {
+        "30m": empty,
+        "45m": empty,
+        "50m": {"wakes": 1, "hits": 0, "rate": 0.0},
+        "55m": empty,
+        "60m": empty,
+        "60m+": empty,
+    }
     assert (got["wakes"], got["unmatched_wakes"], got["orphan_results"], got["preempted_wakes"]) == (4, 0, 1, 1)
     assert (got["d_median"], got["wake_cost_median"]) == (2550.0, 12550.0)
