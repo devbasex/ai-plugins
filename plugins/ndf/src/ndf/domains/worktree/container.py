@@ -20,10 +20,11 @@ from typing import Optional
 
 from ndf.adapters.git import Completed
 from ndf.testing.testenv import within
+from ndf.testing.weight import DOCKER as _DEFAULT_DOCKER
 
 # 実行系のコマンドを差し替える環境変数と、その既定
 DOCKER_ENV = "NDF_DOCKER_COMMAND"
-DOCKER = "docker"
+DOCKER = _DEFAULT_DOCKER
 # compose のプロジェクトのラベル
 PROJECT_LABEL = "com.docker.compose.project"
 SERVICE_LABEL = "com.docker.compose.service"

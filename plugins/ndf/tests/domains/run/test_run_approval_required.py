@@ -1,7 +1,8 @@
 """Issue ごとの承認の前にマージしない指定（ラベル `ndf: approve-before-merge`。#6300）: 指定のある Issue は初期開発のフェーズでも
 PR を下書きで出し、マージの前に承認を待って止まる。`--approve` で下書きを外してマージし、`--reject` で実装の工程へ戻る。
 指定の無い Issue は下書きにせず、止まらずにマージする。
-ラベルが無くても、本文か受け入れ条件に書いた求めは指定と同じに扱う（#6334）。"""
+ラベルが無くても、本文か受け入れ条件に書いた求めは指定と同じに扱う（#6334）。
+下書きを外すのは `ndf run` が下書きにした PR だけで、待つ間に指定が外れたときも外す。人が下書きにした PR は理由を示して止まる（#6361）。"""
 
 from __future__ import annotations
 
@@ -100,6 +101,36 @@ def test_reject_の無い_light_の工程でも_指定のある_Issue_の却下�
     data = run_with_mode(repo, outside)
     assert (data["status"], data["step"]) == ("waiting", "approve_merge")  # 指定の無い Issue は止まる（test_run_characterization）
     assert "文言を見直す" in outside.prompts[0] and "merge" not in outside.calls
+
+
+def test_待つ間に指定が外れたら_流し直すと下書きを外してマージする(held: Fake, capsys: pytest.CaptureFixture[str]) -> None:
+    assert run_cli.main(["7"]) != 0
+    assert held.draft and "merge" not in held.calls
+    assert run_cli.main(["7"]) != 0  # 指定が残っている間は、流し直しても下書きのまま待つ
+    assert _last(capsys)["items"][0]["result"] == "waiting"
+    assert held.draft and "merge" not in held.calls
+    held.required = False
+    assert run_cli.main(["7"]) == 0
+    assert _last(capsys)["status"] == "ok"
+    assert held.drafts == [(70, True), (70, False)] and held.calls[-2:] == ["merge", "close"]
+
+
+@pytest.mark.parametrize("required", [False, True])
+def test_人が下書きにした_PR_は_承認しても外さず_理由を示して止まり_人が外せば続きからマージする(repo: Path, required: bool) -> None:
+    _with_phase(repo, "initial")
+    outside = Fake(repo)
+    outside.required, outside.draft = required, True
+    data = run_with_mode(repo, outside)
+    if required:
+        assert (data["status"], data["step"]) == ("waiting", "approve_merge")
+        flow.answer(flow.Job.open(7, repo / ".ndf/run", repo, outside), True)
+        data = run_with_mode(repo, outside)
+    assert (data["status"], data["step"]) == ("stopped", "merge")
+    assert "PR #70 は下書きなのでマージしない" in data["reason"]
+    assert outside.drafts == [] and "merge" not in outside.calls  # CI の待ち（merge の中）へ入らない
+    outside.draft = False
+    assert run_with_mode(repo, outside)["status"] == "done"
+    assert "merge" in outside.calls
 
 
 class _IssueHub:

@@ -48,14 +48,29 @@ Pull Request の差分）、**捨てても復元できる**。新しい会話で
 
 判断開始の値の手前から運用上限以上へ一度に越えたときは知らせが出ず、止める理由の文が知らせを兼ねる。
 
-**運用上限でも通す呼び出し（引継ぎに要る呼び出し）は次の 3 種類だけである**（`contracts/hooks/guards.json` の
+**運用上限でも通す呼び出し（引継ぎに要る呼び出し）は次の表のものだけである**（`contracts/hooks/guards.json` の
 `context-limit` の `params`）。Skill・Agent・`ndf relay notice`・`gh`・`git` とほかの `ndf` のコマンドは止まる。
 
 | Tool | 通す条件 |
 | --- | --- |
 | Read・Write・Edit | リンクと `..` を解いた実際の先が、作業ディレクトリを含むリポジトリのメインディレクトリの `.ndf/handoff/` の直下のファイル（worktree の中から打っても同じ文書に当たる） |
 | TaskStop | いつでも |
+| ToolSearch | `query` が `select:TaskStop` だけのとき（TaskStop は遅延読み込みで、読み込まないと使えない）。ほかの Tool を求めるもの・語での検索は止める |
 | Bash | 前景で、単純なコマンドがどれも `ndf records [--cwd <メインディレクトリ>] handoff check <本体> [--trim] [--history <履歴>]` か `ndf relay context record …` で、本体と履歴が上の `.ndf/handoff/` の直下にある（`&&` でつないでよい）。変数の展開・コマンド置換・ファイルへのリダイレクト（`2>&1` と `/dev/null` へ向けるのはよい）・ヒアドキュメント・背景の起動を含めば止める |
+
+**通すか止めるかは、会話の切り替えに必要かで決める**（#6376）。上限の後の呼び出しは 1 回ごとに大きな文脈を読み直すので、
+新しい会話で同じにできることは止める。
+
+| 操作 | 扱い | 理由 |
+| --- | --- | --- |
+| 引継ぎ文書の Read・Write・Edit、`handoff check`・`handoff list` | 通す | 引継ぎ文書を見つけ、書き、確かめないと切り替えられない |
+| `ndf relay context record` | 通す | 引継ぎの開始と再起動の記録は、この会話にしか書けない |
+| TaskStop と、それだけを読み込む ToolSearch | 通す | 背景の作業が残ると Stop の hook が切り替えを断る。終わらない作業は止めるほかに手が無い |
+| 利用者に頼まれた起票（`gh issue create` など） | 止める | 頼まれた内容と本文の材料を引継ぎ文書の「次にやること」に書けば、新しい会話が重複を確かめてから起票できる。hook は、その場で頼まれた起票かを見分けられない |
+| 状態の読み取り（`ndf supervisor --status`・`ndf run --status`・`gh` と `git` の読み取り） | 止める | 状態は引継ぎ文書に写さず、新しい会話がコマンドで読む。出力が文脈をさらに増やす |
+| TaskOutput など背景の出力の読み取り、Skill・Agent・ほかの Tool | 止める | 切り替えに必要でなく、作業を続ければ文脈が増える |
+
+**判断開始の値の知らせは、TaskStop を ToolSearch の `select:TaskStop` で先に読み込み、頼まれた起票を上限の前に済ませるよう求める。**
 
 **止める理由の文は、利用者へ伝える 1 文から始まる。** 故障ではなく会話の量が上限に達したことと、いつ切り替わるか
 （中継の下は引継ぎを書けば自動で、外はブロックを新しい会話へ貼ったとき）を伝え、続けて中継の下か外か（頭書きの `wrapper` に
@@ -65,7 +80,7 @@ Pull Request の差分）、**捨てても復元できる**。新しい会話で
 次の手はその後に書く。引継ぎ文書を書き、前景で `ndf records --cwd <メインディレクトリ> handoff check`
 で確かめ、通れば応答の最後に `ndf-next` のブロックを書いて終える（中継の下はラッパーが拾い、外は人が新しい会話へ貼る）。
 通らなければブロックを出さない。続けて、run・supervisor の状態は写さず
-`ndf supervisor --status`・`ndf run --status` で読むと書くこと、背景の待ちを TaskStop で止め、
+`ndf supervisor --status`・`ndf run --status` で読むと書くこと、背景の待ちと残った Bash を TaskStop で止め（読み込みは ToolSearch の `select:TaskStop`）、
 張り直す `ndf supervisor --wait --after <番号>` の行を文書に残すこと、`ndf run` は止めず、サブエージェントは終わりを待つことを
 書く。今の文脈の量は書かない。オーガナイザーの切りどころは、`ndf supervisor --wait` の結果を報告し終えた時点か、待ちを TaskStop で
 止めた時点である。待ちは監視なので、張ったままでも切り替えは止まらない。
@@ -73,7 +88,7 @@ Pull Request の差分）、**捨てても復元できる**。新しい会話で
 **運用上限で止められたら、通す呼び出しだけで引継ぎを終える。** ラッパーが同じ会話を引継ぎを頼む文で起動し直した
 ときも同じである（[relay.md](relay.md) の「承認ゲートを越えない守り」の表の 6）。
 
-1. バックグラウンドの監視を TaskStop で止め、完了通知で確かめる。`ndf run` は止めず、サブエージェントは止めずに終わりを待つ。
+1. バックグラウンドの監視と、終わらないか不要な Bash を TaskStop で止め、完了通知で確かめる（TaskStop を読み込んでいなければ、先に ToolSearch の `select:TaskStop`）。`ndf run` は止めず、サブエージェントは止めずに終わりを待つ。
    中継の下では、`ndf run` は前景で `--detach` を付けて動かしている（背景では打てない。[relay-background.md](relay-background.md)）ので、終わりを待たない
 2. `ndf relay context record --event 引継ぎ開始 --work "<課題番号の並び>"` を打つ
 3. 引継ぎ文書がすでにあれば Read してから Write / Edit で更新する（Claude Code は読んでいないファイルの上書きを断る）。

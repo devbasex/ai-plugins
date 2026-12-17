@@ -16,10 +16,12 @@ from ndf import process_group
 from ndf.adapters import ci, github, github_merge, publish
 from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.project import measure_ci
-from ndf.domains.run import children, issues, lock, on_github, pulse, record, skill_files, stops
+from ndf.domains.run import children, issues, lock, on_github, pulse, record, skill_files, stops, test_waits
 from ndf.domains.run.ai import Failed, Launch, call_ai
 from ndf.domains.run.spend import Spend
 from ndf.domains.worktree import container, ndf_settings, testenv_sweep
+from ndf.testing import limits as test_limits
+from ndf.testing import slots, wait_marks
 
 ANSWER_SCHEMA = "workflow/run/answer.schema.json"
 # 公開リポジトリの Issue の材料に足す決まり（#6000）
@@ -120,14 +122,30 @@ class Outside:
         return call_ai(prompt, cwd, step["seconds"], schema, self._launch(step, READ_TOOLS, (cwd,)))
 
     def command(self, command: str, worktree: Path, seconds: float, env: Optional[Mapping[str, str]] = None) -> Optional[str]:
-        """検査のコマンドを流す。`env` は今の環境へ重ねる値。通れば None、落ちれば出力の末尾。"""
+        """検査のコマンドを流す。`env` は今の環境へ重ねる値。通れば None、落ちれば出力の末尾。
+
+        テストは AI が打つテストと同じスロットで待つ（#6374）。待った時間は `seconds` に数えない。待ちを諦めた・メモリで止めたら、
+        落ちた検査でなく一時的な失敗（`Failed` の `transient`）にする。スロットの設定が壊れていれば、スロットを取らずに流す。"""
+        marks = {**os.environ, **test_waits.marks_env()}
+        try:
+            with wait_marks.marking(marks) as mark, slots.gate(command, worktree) as held:
+                mark.done(held.waited_seconds)
+                return self._command(command, worktree, seconds, {**({} if env is None else env), **held.env}, held)
+        except test_limits.SlotConfigError:
+            return self._command(command, worktree, seconds, env, slots.Held())
+        except slots.Stopped as exc:
+            raise Failed(f"検査のテストを流せなかった: {exc.summary()}", transient=True) from exc
+
+    def _command(self, command: str, worktree: Path, seconds: float, env: Optional[Mapping[str, str]], held: slots.Held) -> Optional[str]:
+        """検査のコマンドを 1 本流す（スロットを持つなら、その下で）。"""
         with children.launches() as started:
             proc = subprocess.Popen(
                 command, shell=True, cwd=worktree, text=True, errors="replace", start_new_session=True,
                 env={**os.environ, **({} if env is None else env), **children.scratch_env()},
-                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, preexec_fn=held.preexec,
             )  # fmt: skip
             started(proc.pid)
+            held.watch(proc)
             try:
                 out, _ = proc.communicate(timeout=seconds)
             except subprocess.TimeoutExpired:
@@ -218,6 +236,10 @@ class Outside:
     def set_draft(self, pr: int, draft: bool) -> None:
         """PR を下書きにするか、下書きを外す（#6300）。"""
         self._hub().set_draft(pr, draft)
+
+    def is_draft(self, pr: int) -> bool:
+        """PR が下書きか（#6361）。"""
+        return self._hub().is_draft(pr)
 
     def merge(
         self, pr: int, head: str, checks: Sequence[str], seconds: float, interval: float, method: Optional[str] = None

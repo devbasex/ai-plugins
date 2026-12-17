@@ -31,16 +31,16 @@ def test_an_empty_pool_takes_a_launch_heavier_than_the_capacity(tmp_path):
     taken.release()
 
 
-def test_a_child_of_a_cli_does_not_wait_for_other_clis(tmp_path):
-    """CLI A・B が並んでも、A の配下のテストは B の重みで待たない（互いの配下のテストを待ち合わない）。"""
-    cli = {**OWNER, "kind": "llm-cli"}
+def test_a_test_does_not_wait_for_clis_but_for_other_tests(tmp_path):
+    """CLI A・B が並んでも、テストは CLI の重みで待たない（互いの配下のテストを待ち合わない）。ほかのテストの重みでは待つ。"""
+    cli = {**OWNER, "kind": slot_pool.CLI_KIND}
     a = slot_pool.take(tmp_path, 1024, 64, cli)
     b = slot_pool.take(tmp_path, 1024, 64, cli)
     assert a is not None and b is not None
-    child = slot_pool.take(tmp_path, 1024, 1024, OWNER, absorbed=a.index)
-    assert child is not None
-    assert slot_pool.take(tmp_path, 1024, 1024, OWNER, absorbed=b.index) is None  # テストの重みを持つオーナーでは待つ
-    for taken in (child, b, a):
+    test = slot_pool.take(tmp_path, 1024, 1024, OWNER, uncounted=(slot_pool.CLI_KIND,))
+    assert test is not None
+    assert slot_pool.take(tmp_path, 1024, 1024, OWNER, uncounted=(slot_pool.CLI_KIND,)) is None  # テストの重みを持つオーナーでは待つ
+    for taken in (test, b, a):
         taken.release()
 
 

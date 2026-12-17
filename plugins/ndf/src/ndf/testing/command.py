@@ -19,7 +19,7 @@ import signal
 import subprocess
 import sys
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from types import FrameType
 
@@ -27,7 +27,7 @@ from ndf import cli, identity, process_group
 from ndf.contracts import causes, result
 from ndf.testing import declared
 from ndf.testing import limits as limits_mod
-from ndf.testing import machine, records, slots, weight
+from ndf.testing import machine, records, slots, wait_marks, weight
 
 # 結果 JSON の tool の名前はサブコマンドの名前（SSOT は `cli.COMMANDS`）
 TOOL = cli.tool_of(__name__)
@@ -48,12 +48,14 @@ def parse_period(text: str) -> float:
     return int(match.group(1)) * _UNIT_SECONDS[match.group(2)]
 
 
-def _load_limits(cwd: Path, wait_limit: int | None) -> limits_mod.Limits:
-    """設定の上限を読み、`--wait-limit` があれば待ちの上限を上書きする。誤った設定は `SlotConfigError` を送る。"""
+def _load_limits(cwd: Path, wait_limit: int | None) -> tuple[limits_mod.Limits, bool]:
+    """設定の上限と、範囲のテストもスロットに入れるか（`test_slots.scoped`）を読む。`--wait-limit` があれば待ちの上限を上書きする。
+
+    誤った設定は `SlotConfigError` を送る。"""
     limits = limits_mod.load_limits(cwd)
     if wait_limit is not None:
         limits = dataclasses.replace(limits, wait_limit_seconds=wait_limit)
-    return limits
+    return limits, limits_mod.load_scoped(cwd)
 
 
 @contextmanager
@@ -101,16 +103,19 @@ def _stopped_from(exc: slots.Stopped, again: dict | None = None) -> int:
 def _run(command: str, wait_limit: int | None) -> int:
     cwd = Path.cwd()
     try:
-        limits = _load_limits(cwd, wait_limit)
+        limits, scoped = _load_limits(cwd, wait_limit)
     except limits_mod.SlotConfigError as exc:
         return _stopped("invalid", str(exc), items=[{"detail": item} for item in exc.items])
     # スロットの記録の種類は AI の直接の実行（direct）。重くなければスロットを取らない（設定の suites を空で渡す）
-    kind = slots.DIRECT if weight.is_heavy(command, declared.load_suites(cwd)) else None
+    kind = slots.DIRECT if weight.is_heavy(command, declared.load_suites(cwd), scoped=scoped) else None
     started: list[subprocess.Popen] = []
-    with _forwarding_signals(lambda: started[-1] if started else None) as interrupted:
+    # 待つ間はマーカーを置き、呼び手（`ndf run`）が待ちを AI の時間の上限に数えず、`--status` で見せられるようにする（#6374）
+    marks = wait_marks.marking() if kind else nullcontext(wait_marks.Mark())
+    with _forwarding_signals(lambda: started[-1] if started else None) as interrupted, marks as mark:
         options = slots.GateOptions(kind=kind, suites=[], limits=limits, interrupted=lambda: bool(interrupted))
         try:
             with slots.gate(command, cwd, options=options) as held:
+                mark.done(held.waited_seconds)
                 code = _run_child(command, held, interrupted, started)
         except slots.Stopped as exc:
             return _stopped_from(exc, _again(command, wait_limit))

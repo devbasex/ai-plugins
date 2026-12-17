@@ -9,20 +9,21 @@ from __future__ import annotations
 import os
 import shutil
 import uuid
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-from ndf import contracts
+from ndf import contracts, identity
 from ndf.adapters import claude
 from ndf.adapters.run_log import child_process_env, redact_output
-from ndf.contracts import limits
+from ndf.contracts import limits, result
 from ndf.domains.relay import account_budget, account_decide, observe
 from ndf.domains.relay import account_registry as reg
-from ndf.domains.run import account, children, pulse
+from ndf.domains.run import account, children, pulse, test_waits
 from ndf.domains.run.spend import Spend, of_reply
+from ndf.testing import bash_gate
 
 SYSTEM = "あなたは、渡された作業場所の中だけでコードを書く開発者です。頼まれたことだけを行い、決められた JSON で返します。"
 # 記録に残し `ndf run --status <番号>` で返す、失敗した工程の出力の末尾の文字数（工程 1 つごと。#5999）
@@ -82,6 +83,7 @@ def call_ai(prompt: str, cwd: Path, seconds: float, schema_name: str, launch: La
         readable=launch.readable,
         model=launch.model,
         effort=launch.effort,
+        settings=_test_gate(launch.tools),
     )
     reply, spent, used = _call_usable(call, prompt, cwd, seconds, launch)
     if not reply.ok:
@@ -89,6 +91,13 @@ def call_ai(prompt: str, cwd: Path, seconds: float, schema_name: str, launch: La
     if contracts.schema_errors(reply.answer, schema_name):
         raise Failed(f"AI の回答が決まった形でない: {reply.raw[-500:]}", spent=spent, account=used)
     return reply.answer, spent, used
+
+
+def _test_gate(tools: str) -> Optional[dict[str, Any]]:
+    """Bash を許す起動に渡す、テストをスロットに入れる Bash の前の hook の設定（#6374）。Bash を許さなければ None。"""
+    if bash_gate.TOOL not in tools.split(","):
+        return None
+    return bash_gate.settings(identity.ROOT / "bin" / result.ENTRY)
 
 
 def _call_usable(
@@ -146,27 +155,29 @@ def _launch(
         env.update(picked.env)
     store = reg.store_dir(reg.with_shared(os.environ))
     # 新しい組で起動して組を Issue ごとに記録し、ndf run が止まる・落ちた後に残った AI を止められるようにする（#5882）
+    # 子のテストがスロットを待った秒は、時間の上限に数えない（#6374）
     with account_budget.holding_key(store, picked.key) if picked and picked.key else nullcontext(), children.launches() as started:
-        with _talk_kept(call, env, cwd) as (kept, beat):
-            options = claude.LaunchOptions(env=env, chosen=picked is not None, started=started, beat=beat)
+        with test_waits.call_marks() as (wait_env, paused), _talk_kept(call, env, cwd, paused) as (kept, beat):
+            env.update(wait_env)
+            options = claude.LaunchOptions(env=env, chosen=picked is not None, started=started, beat=beat, paused=paused)
             return claude.call_claude(claude.claude_args(kept), prompt, seconds, cwd, options)
 
 
 @contextmanager
 def _talk_kept(
-    call: claude.ClaudeCall, env: Mapping[str, Optional[str]], cwd: Path
+    call: claude.ClaudeCall, env: Mapping[str, Optional[str]], cwd: Path, paused: Optional[Callable[[], float]] = None
 ) -> Iterator[tuple[claude.ClaudeCall, Optional[claude.Beat]]]:
     """工程の動きを見張る間だけ、子に新しい会話の ID を渡して会話の記録を残させ、その伸びを読む処理（`_talk_beat`）を返す。
 
     会話を残さない起動（`--no-session-persistence`）では記録が書かれず、動いている子を止まりと誤った（#6262）。
     残した記録は、子が終わったら消す。見張りの外（`ndf supervisor` の判断など）は起動を変えず、読む処理は None。"""
     if not pulse.watched():
-        yield call, _talk_beat(env, cwd)
+        yield call, _talk_beat(env, cwd, paused)
         return
     session = claude.Session(str(uuid.uuid4()), False)
     talk = observe.transcript_path(child_process_env(env), cwd.resolve(), session.id)
     try:
-        yield replace(call, session=session), _talk_beat(env, cwd)
+        yield replace(call, session=session), _talk_beat(env, cwd, paused)
     finally:
         _drop_talk(talk)
 
@@ -177,14 +188,16 @@ def _drop_talk(talk: Path) -> None:
     shutil.rmtree(talk.with_suffix(""), ignore_errors=True)
 
 
-def _talk_beat(env: Mapping[str, Optional[str]], cwd: Path) -> Optional[claude.Beat]:
-    """子の回答を待つ間に、子の会話の記録の大きさを読んで `pulse` へ渡す処理（伸びていれば動いている。#6211）。
+def _talk_beat(env: Mapping[str, Optional[str]], cwd: Path, paused: Optional[Callable[[], float]] = None) -> Optional[claude.Beat]:
+    """子の回答を待つ間に、子の会話の記録の大きさと、子のテストがスロットを待った秒を読んで `pulse` へ渡す処理
+    （伸びていれば動いている。#6211。テストのスロットの待機の間も止まりと誤らない。#6374）。
 
     `ndf run` の工程の外（`ndf supervisor` の判断など）では None。"""
     if not pulse.watched():
         return None
     folder = observe.transcripts_dir(child_process_env(env), cwd.resolve())
-    return claude.Beat(limits.value(pulse.LIMIT, "interval"), lambda: pulse.seen(("ai", _talk_size(folder))))
+    waited = (lambda: 0) if paused is None else (lambda: int(paused()))
+    return claude.Beat(limits.value(pulse.LIMIT, "interval"), lambda: pulse.seen(("ai", _talk_size(folder), waited())))
 
 
 def _talk_size(folder: Path) -> int:
