@@ -134,7 +134,7 @@ def _release_locked(level: str, held: lock.Held, repo: Path, runs: Sequence[Mapp
         _await_ci(run, pull)
         run.keep_lock()
         _hold_for_approval(run, version, pull, approve)
-        pull = _land_pull(run, pull, version)
+        pull = _land_pull(run, pull, version, run.strategy.merge_commit)
     run.keep_lock()
     released = _await_release(run, version, pull)
     run.keep_lock()
@@ -313,9 +313,10 @@ def _await_ci(run: _Run, pull: github.Pull) -> None:
         raise ReleaseError(f"#{pull.number} の CI が通らない（{reading.verdict}）: {', '.join(names)}")
 
 
-def _land_pull(run: _Run, pull: github.Pull, version: Optional[str], method: Optional[str] = None) -> github.Pull:
+def _land_pull(run: _Run, pull: github.Pull, version: Optional[str], method: str) -> github.Pull:
     """マージを送り、マージキューがあれば入るまで待って、マージ済みの PR を返す。`version` は版上げの PR のバージョン（本番ブランチを
-    戻す PR なら None）。`method` を省けば許された方式から選ぶ。
+    戻す PR なら None）。`method` はマージの方式（版上げの PR は設定の `merge.commit`。省いて許された方式の先頭の squash を選ぶと、
+    本番ブランチと開発のブランチの履歴が切れ、戻す PR が衝突する。#6400）。
 
     人がマージする設定と、レビューの承認が足りない PR では、マージせずに `ApprovalWaiting`。"""
     if run.strategy.merge_actor == "human":

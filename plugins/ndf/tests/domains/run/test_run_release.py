@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import time
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
@@ -15,7 +16,7 @@ import pytest
 from strategy_fixture import section
 
 from ndf.adapters import github
-from ndf.adapters.github_merge import MERGE_QUEUE_PENDING, MergeOutcome
+from ndf.adapters.github_merge import MERGE_COMMIT, MERGE_QUEUE_PENDING, MergeOutcome
 from ndf.domains.run import lock
 from ndf.domains.run import release as run_release
 from ndf.domains.records.usage_decide import Usage
@@ -38,6 +39,7 @@ class Hub:
         self.released: set[str] = set()
         self.created: list[dict] = []
         self.merges: list[int] = []
+        self.methods: dict[int, str | None] = {}  # PR ごとに送られたマージの方式
         self.conclusion = "success"
         self.runs: list[dict] = []
         self.deployed = {"status": "completed", "conclusion": "success"}  # 版上げの PR のマージで動いたデプロイ
@@ -118,9 +120,14 @@ class Hub:
             if self.refusal is not None:
                 self.refusal()
                 return MergeOutcome(False, "refused", "衝突している", expect_head)
+        self.methods[number] = method
         if git_sandbox.sh(self.origin, "branch", "--list", pr.head_ref):  # ブランチを送った PR は本物のマージをする
-            tree = git_sandbox.sh(self.origin, "merge-tree", "--write-tree", pr.base_ref, pr.head_ref, strip=True)
-            parents = ("-p", pr.base_ref, "-p", pr.head_ref)
+            try:
+                tree = git_sandbox.sh(self.origin, "merge-tree", "--write-tree", pr.base_ref, pr.head_ref, strip=True)
+            except subprocess.CalledProcessError:  # GitHub は衝突した PR のマージを 405 で断る
+                return MergeOutcome(False, "refused", "衝突している", expect_head)
+            # 方式を省けば、GitHub は許された方式の先頭（squash）を選び、元のブランチを親に持たないコミットを作る
+            parents = ("-p", pr.base_ref, "-p", pr.head_ref) if method == MERGE_COMMIT else ("-p", pr.base_ref)
             subject = f"Merge pull request #{number} from o/{pr.head_ref}"
             made = git_sandbox.sh(self.origin, "commit-tree", tree, *parents, "-m", subject, strip=True, identity=True)
             git_sandbox.sh(self.origin, "update-ref", f"refs/heads/{pr.base_ref}", made)
@@ -319,11 +326,11 @@ def test_bumps_on_base_and_targets_production(made: SimpleNamespace, strategy: s
     assert git_sandbox.sh(made.origin, "rev-parse", "release/v1.2.4^").strip() == develop
 
 
-def _merge_into_develop(made: SimpleNamespace, number: int) -> None:
-    """develop の今の先頭へ、ファイルを 1 つ足す PR を入れる。"""
+def _merge_into_develop(made: SimpleNamespace, number: int, path: str = "", text: str = "x") -> None:
+    """develop の今の先頭へ、ファイル `path`（省けば `<number>.txt`）を `text` にする PR を入れる。"""
     git_sandbox.sh(made.work, "fetch", "-q", "origin")
     git_sandbox.sh(made.work, "checkout", "-q", "--detach", "origin/develop")
-    (made.work / f"{number}.txt").write_text("x", encoding="utf-8")
+    (made.work / (path or f"{number}.txt")).write_text(text, encoding="utf-8")
     git_sandbox.sh(made.work, "add", "-A")
     git_sandbox.sh(made.work, "commit", "-qm", f"Merge pull request #{number} from o/more")
     git_sandbox.sh(made.work, "push", "-q", "origin", "HEAD:refs/heads/develop")
@@ -410,6 +417,33 @@ def test_sync_is_sent_again_when_production_moved(made: SimpleNamespace) -> None
     made.hub.refusal = move
     assert _approved(made)["version"] == "1.2.4"
     assert made.hub.merges == [9, 10, 10]
+
+
+def test_bump_lands_with_the_declared_method_and_sync_merges_after_develop_moved(
+    made: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """版上げの PR を設定の `merge.commit`（merge）でマージし、main と develop の履歴をつなぐ。出した後に develop が同じファイルを
+    変えても、main を develop へ戻す PR は衝突せずにマージされ、次のバージョンの承認の材料はその後に入った PR だけを数える（#6400）。"""
+    _develop_to_main(made)
+    _merge_into_develop(made, 7)
+    sent = made.hub.merge
+
+    def develop_moves(number: int, expect_head: str, method: str | None = None) -> MergeOutcome:
+        out = sent(number, expect_head, method)
+        if made.hub.pull(number).head_ref == "release/v1.2.4":  # 版上げの PR をマージした後、戻す前に develop へ #8 が入る
+            _merge_into_develop(made, 8, "7.txt", "y")
+        return out
+
+    monkeypatch.setattr(made.hub, "merge", develop_moves)
+    assert _approved(made)["version"] == "1.2.4"
+    bump = next(p for p in made.hub.prs if p.head_ref == "release/v1.2.4")
+    assert made.hub.methods[bump.number] == "merge"
+    git_sandbox.sh(made.origin, "merge-base", "--is-ancestor", "release/v1.2.4", "main")
+    git_sandbox.sh(made.origin, "merge-base", "--is-ancestor", "main", "develop")
+    assert git_sandbox.sh(made.origin, "show", "develop:7.txt") == "y"
+    with pytest.raises(run_release.ApprovalWaiting) as asked:
+        run_release.release("patch", made.work)
+    assert asked.value.approval["pulls"] == ["https://github.com/o/r/pull/8"]
 
 
 def test_pull_requests_are_asked_with_title_head_base_and_body(made: SimpleNamespace) -> None:
