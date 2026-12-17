@@ -1,12 +1,15 @@
 name: Docs pages
 
 # main へのマージの後に、文書の断片（docs/<対象>/fragments/）と用語集から文書を組み立て、目次と図つきの HTML にして
-# GitHub Pages へ出す（#6172）。ブランチへ push しないので、ブランチを CI 以外から守る仕組み（#6150）は要らない。
+# GitHub Pages へ出す（#6172）。同じ HTML を docs-html のブランチにも置く（#6388）。ブランチのファイルを Contents の読み取りで
+# 開く文書ビューア（devbasex/nd-factory#721）は、ブランチに無い Pages の成果物を開けないため。
 #
 # - Pages の中身: 組み立てた NDF の文書と用語集の HTML だけを、サイトのルートに置く。前の方式（main の /docs をそのまま配信）の
 #   URL は残さない（2026-12-15 の利用者の判断）。リポジトリの設定の Pages の Source は「GitHub Actions」
 # - HTML は `ndf records docs html` が作る。mermaid の図は mermaid-cli が ubuntu の Chrome で SVG に描き、ページへ埋め込む
 #   （JavaScript を止めても読める）
+# - docs-html のブランチへ書くのはこの workflow だけ。毎回 main の先頭から作り直した 1 つのコミットで置き換える。docs のブランチと
+#   同じく ruleset で守らない（main から作り直す生成物の保存先、#6150）。GITHUB_TOKEN の push は workflow を起動しない
 # - 組み立てた Markdown は docs-branch.yml が docs のブランチにも置く（AI が git show で読む）
 on:
   push:
@@ -28,7 +31,7 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
       pages: write
       id-token: write
     environment:
@@ -66,6 +69,19 @@ jobs:
             > "$RUNNER_TEMP/html.json" || true
           jq '{status, summary}' "$RUNNER_TEMP/html.json"
           jq -e '.status == "ok"' "$RUNNER_TEMP/html.json" > /dev/null
+      - name: Push the HTML to the docs-html branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          out="$(mktemp -d)"
+          cp -R _site/. "$out/"
+          cd "$out"
+          git init -q -b docs-html
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "docs: ${GITHUB_SHA} から組み立てた文書の HTML"
+          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:docs-html
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: _site
