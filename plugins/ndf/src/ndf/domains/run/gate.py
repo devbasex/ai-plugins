@@ -131,22 +131,23 @@ def release_material(
 
 
 def hold_draft(job: Job) -> None:
-    """PR を下書きにし、`ndf run` が下書きにした PR の番号を記録の `drafted` に残す。もう下書きなら何もしない（人が下書きにしたものを自分のものと数えない。#6361）。
+    """PR を下書きにし、`ndf run` が下書きにしたマーカー（ラベル `ndf: drafted`）を PR に付ける。もう下書きなら何もしない（人が下書きにしたものを自分のものと数えない。#6361）。
 
-    下書きにする前に記録する。操作の後に通信が失敗してリトライしても、自分が下書きにしたことを失わないためである。"""
+    マーカーは実行の記録でなく PR に置く。ロックを取り直した別のマシンも、自分たちが下書きにした PR と見分けられるようにするためである（#6395）。
+    下書きにする前にマーカーを付ける。操作の後に通信が失敗してリトライしても、自分が下書きにしたことを失わないためである。"""
     pr = job.data["pr"]
     if job.outside.is_draft(pr):
         return
-    job.save(drafted=pr)
+    job.outside.mark_drafted(pr, True)
     job.outside.set_draft(pr, True)
 
 
 def _release_draft(job: Job) -> None:
-    """`ndf run` が下書きにした PR（記録の `drafted`）なら、下書きを外す。人が下書きにした PR は外さない（#6361）。"""
+    """`ndf run` が下書きにしたマーカー（ラベル `ndf: drafted`）のある PR なら、下書きを外してマーカーも消す。人が下書きにした PR は外さない（#6361・#6395）。"""
     pr = job.data["pr"]
-    if job.data.get("drafted") == pr:
+    if job.outside.drafted_by_run(pr):
         job.outside.set_draft(pr, False)
-        job.save(drafted=None)
+        job.outside.mark_drafted(pr, False)
 
 
 def refuse_draft(job: Job) -> None:
@@ -155,7 +156,7 @@ def refuse_draft(job: Job) -> None:
     if destination.merges_by_human(job) or not job.outside.is_draft(pr):
         return
     raise Failed(
-        f"PR #{pr} は下書きなのでマージしない（ndf run が下書きにした記録が無いので、自動では外さない）。"
+        f"PR #{pr} は下書きなのでマージしない（ndf run が下書きにしたマーカーのラベルが無いので、自動では外さない）。"
         f"マージしてよければ、下書きを外して（gh pr ready {pr}）ndf run {job.number} を実行し直す"
     )
 
