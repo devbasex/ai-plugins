@@ -133,6 +133,25 @@ def test_人が下書きにした_PR_は_承認しても外さず_理由を示�
     assert "merge" in outside.calls
 
 
+def test_別のマシンが下書きにした_PR_は_ロックを取り直したマシンが承認の後に下書きを外してマージする(repo: Path) -> None:
+    """前のマシンの実行の記録（`.ndf/run`）は無く、PR の下書きとマーカーのラベルだけが残っている（#6395）。"""
+    _with_phase(repo, "initial")
+    outside = Fake(repo)
+    outside.required, outside.draft, outside.marked = LABELED, True, True
+    assert run_with_mode(repo, outside)["step"] == "approve_merge"
+    flow.answer(flow.Job.open(7, repo / ".ndf/run", repo, outside), True)
+    data = run_with_mode(repo, outside)
+    assert data["status"] == "done"
+    assert outside.drafts == [(70, False)] and not outside.marked and outside.calls[-2:] == ["merge", "close"]
+
+
+def test_ndf_run_が下書きにすると_PR_にマーカーを付け_外すとマーカーも消す(held: Fake) -> None:
+    run_cli.main(["7"])
+    assert held.draft and held.marked
+    run_cli.main(["7", "--approve"])
+    assert not held.draft and not held.marked
+
+
 class _IssueHub:
     """ラベルの無い、本文が `body` の Issue だけを返す GitHub。"""
 

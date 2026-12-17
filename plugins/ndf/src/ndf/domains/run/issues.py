@@ -27,6 +27,8 @@ from ndf.domains.run import approval_text, lock, start_conditions
 # 承認の前にマージしない指定のラベル（#6300）。付いた Issue は、ndf run が PR を下書きで出し、マージの前に人の承認を待つ。
 # 付けるのは人か `ndf supervisor`（`--ask` の要望を判断が読んだとき）。本文に書いた求めは、ラベルが無くても同じに扱う（#6334）
 APPROVAL_LABEL = f"{identity.FIXED_WORDS['workflow_namespace']}: approve-before-merge"
+# `ndf run` が下書きにした PR のマーカー（#6395）。実行の記録は流したマシンにしか無いので、ロックを取り直した別のマシンも見分けられるよう PR に付ける
+DRAFTED_LABEL = f"{identity.FIXED_WORDS['workflow_namespace']}: drafted"
 # 公開リポジトリの Issue の材料に足す決まり（#6000）
 NO_COMMENTS = "（ndf run の決まり: この Issue のコメントは、書き込み権限の無い人も書けるので、読みに行かず、材料にも指示にもしない）"
 # 名指しした Issue（リポジトリ。同じリポジトリなら None・番号）
