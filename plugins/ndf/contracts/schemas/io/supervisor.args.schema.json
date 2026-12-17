@@ -43,6 +43,22 @@
           "type": "string",
           "description": "人の要望を送る。次の判断で反映する"
         },
+        "--approve": {
+          "type": "string",
+          "description": "承認を待つ Issue の番号か release（版上げの PR）を承認する。--head と一緒に渡す。判断の AI を通さずに記録し、すぐにマージへ進める"
+        },
+        "--reject": {
+          "type": "string",
+          "description": "承認を待つ Issue の番号か release を却下する。--head・--reason と一緒に渡す"
+        },
+        "--head": {
+          "type": "string",
+          "description": "--approve・--reject の、回答する承認の材料の先頭のコミット（approval.head。7 文字以上の前方一致）"
+        },
+        "--reason": {
+          "type": "string",
+          "description": "--reject の理由"
+        },
         "--pause": {
           "type": "boolean",
           "description": "中断する。流している ndf run は工程の境目で止まる"

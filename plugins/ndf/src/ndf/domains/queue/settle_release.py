@@ -29,9 +29,9 @@ from ndf.domains.queue.shape import (
     RELEASE_STOP,
     VERSIONED,
     WAITING,
-    release_row,
     release_state,
 )
+from ndf.domains.queue.answers import HELD, approve_release
 from ndf.domains.run import on_github
 
 if TYPE_CHECKING:
@@ -124,8 +124,10 @@ def _settle_release_approval(
         entry[RELEASE_RUN], entry[RELEASE_ANSWER], entry[RELEASE_STOP] = None, None, _stop(world, main, answer, errors)
     elif on_github.KEY in run["approval"]:
         errors.append(f"版上げの {pull} は GitHub の上の承認かマージを待つので、会話の承認では進めない")
+    elif run.get(HELD):
+        errors.append(f"版上げの {pull} はまだ承認を問うていない（{run[HELD]}）ので、承認にしない")
     else:
-        entry[RELEASE_RUN], entry["release"], entry[RELEASE_HELD] = release_row(run["level"], APPROVED), run["level"], None
+        approve_release(entry)
 
 
 def _says_level(world: World, main: str, level: str, wishes: Sequence[Mapping[str, Any]], errors: list[str]) -> bool:

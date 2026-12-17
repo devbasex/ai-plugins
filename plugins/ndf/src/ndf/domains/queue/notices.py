@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from ndf.domains.queue import start_waits
+from ndf.domains.queue.answers import HELD
 from ndf.domains.queue.events import note_notice
 from ndf.domains.queue.shape import (
     APPROVALS,
@@ -35,14 +36,14 @@ def _repo_notices(main: str, entry: Mapping[str, Any]) -> list[tuple[str, str, s
     out: list[tuple[str, str, str, str, str]] = []
     for key, kind, rows, how in (
         ("ask", "question", entry["asks"], "（ndf supervisor --ask で回答する）"),
-        ("approval", "approval", entry[APPROVALS], ""),
+        ("approval", "approval", [a for a in entry[APPROVALS] if not a.get(HELD)], ""),  # まだ問わない承認は知らせない（#6399）
     ):
         out += [(f"{main}|{key}|{a['issue']}", main, kind, f"#{a['issue']}", f"#{a['issue']}: {a['question']}{how}") for a in rows]
     if (ask := entry.get(RELEASE_ASK)) is not None:
         out.append((f"{main}|release|{ask['level']}", main, "approval", ask["level"], ask["question"]))
     if (gap := entry.get(RELEASE_MISMATCH)) is not None:
         out.append((f"{main}|release-mismatch|{gap['version']}", main, "question", gap["version"], gap["text"]))
-    if release_state(entry) == WAITING:
+    if release_state(entry) == WAITING and not entry[RELEASE_RUN].get(HELD):
         run = entry[RELEASE_RUN]  # 承認の後に先頭が変わってもう一度質問するときも知らせるよう、キーに先頭を入れる
         key = f"{main}|release_approval|{run['approval']['pr']}|{run['approval']['head']}"
         out.append((key, main, "approval", run["level"], run["reason"]))

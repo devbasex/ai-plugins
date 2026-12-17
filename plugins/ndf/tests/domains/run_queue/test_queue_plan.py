@@ -85,6 +85,7 @@ class Fake:
         self.scopes: dict[str, dict[str, str]] = {}  # リポジトリの流してよい範囲（clone の個人設定の queue.scope）
         self.unstoppable: set[int] = set()  # 止める求めを書いても止まりを確かめられない Issue
         self.weeks = lambda main: []  # 週ごとの MVV の数値（空なら改善の候補を掘らない。#6304）
+        self.unready: Optional[str] = None  # 承認をまだ問わない理由（PR の先頭・CI・衝突。#6399）。None なら問う
 
     def limits(self, main: str) -> dict[str, Any]:
         return LIMITS
@@ -187,6 +188,9 @@ class Fake:
 
     def approval(self, main: str, number: int) -> dict[str, Any]:
         return dict(MATERIAL)
+
+    def approval_unready(self, main: str, material: Any) -> Optional[str]:
+        return self.unready
 
     def answer(self, main: str, number: int, approved: bool, reason: Optional[str]) -> None:
         self.calls.append(("answer", number, approved, reason))
@@ -765,8 +769,6 @@ def test_スロットを待つ続きは再開の後も残り_動き出したか�
 
 
 def test_回っている周へ足したリポジトリは判断して流し_外すと流し終えてから計画から消える(tmp_path: Path) -> None:
-    import threading
-
     world = Fake([answer(queue=[1]), answer(queue=[11, 12]), answer(), answer()], concurrency=1)
     plan.turn(tmp_path, world, [MAIN])
     done: list[dict[str, Any]] = []
@@ -943,8 +945,6 @@ def _wait_for(folder: Path, done: Any) -> None:
 
 
 def test_承認待ちの_Issue_は材料を添えて人に質問し_要望で承認すると_approve_を付けて流し直しマージまで進む(tmp_path: Path) -> None:
-    import threading
-
     approve = [{"issue": 1, "approved": True, "reason": None}]
     world = Fake([answer(queue=[1, 2]), answer(approvals=approve)], concurrency=2)
     plan.turn(tmp_path, world, [MAIN])
@@ -956,7 +956,7 @@ def test_承認待ちの_Issue_は材料を添えて人に質問し_要望で承
     _wait_for(tmp_path, lambda data: data["repos"][MAIN]["approvals"])
     entry = plan.last_cycle(tmp_path).data["repos"][MAIN]
     assert [(a["issue"], a["approval"]) for a in entry["approvals"]] == [(1, MATERIAL)]  # 承認の材料を添えて質問する
-    assert "#1 を承認する" in entry["approvals"][0]["question"]
+    assert "--approve 1 --head abc" in entry["approvals"][0]["question"]  # 決まった形の回答のコマンドを添える（#6399）
     assert (entry["running"], entry["failures"]) == ([2], {})  # 失敗として数えない
     assert world.calls == []  # 人の回答が無い間は判断も流し直しもしない
     assert plan.send_message(tmp_path, {"kind": "request", "repo": MAIN, "text": "#1 を承認する", "at": "t"}) is not None
@@ -970,8 +970,6 @@ def test_承認待ちの_Issue_は材料を添えて人に質問し_要望で承
 
 
 def test_却下の回答は理由を添えて_reject_で流し直す(tmp_path: Path) -> None:
-    import threading
-
     reject = [{"issue": 1, "approved": False, "reason": "文言を直す"}]
     world = Fake([answer(queue=[1]), answer(approvals=reject)], concurrency=1)
     plan.turn(tmp_path, world, [MAIN])

@@ -62,7 +62,7 @@ def test_版上げの_PR_の承認待ちを人に質問し_PR_を挙げた承認
     assert PULL in state["judgments"][-1]["errors"][-1]
     (item,) = _items(state, monkeypatch, tmp_path)
     assert (item["name"], item["result"], item["approval"]) == ("patch", "asking", APPROVAL)
-    assert "#19 を承認する" in item["reason"]
+    assert "--approve release --head" in item["reason"]  # 決まった形の回答のコマンドを添える（#6399）
     assert status.release_outlook(state, MAIN)["state"] == "asking"
     assert [kind for kind, text in world.notices if PULL in text] == ["approval"]  # 1 回だけ知らせる
     assert wait.wait_result("queue", wait.Seen(state, [], 0, 0, wait.EVENT))["metrics"]["asking"] == 1
@@ -173,7 +173,7 @@ def test_承認が必要な_trunk_でも_PATCH_は起動の前に問わず_版�
     world = Releasing([answer(release="patch"), answer()], [WAITING], rules)
     assert plan.turn(tmp_path, world, [MAIN])["repos"][MAIN]["release_ask"] is None
     assert world.released() == [("release", "patch")]
-    assert "#19 を承認する" in _turn_with_wish(tmp_path, world, "#1 を先に")["repos"][MAIN]["release_run"]["reason"]
+    assert "--approve release --head" in _turn_with_wish(tmp_path, world, "#1 を先に")["repos"][MAIN]["release_run"]["reason"]
 
 
 @pytest.mark.parametrize(("phase", "level", "other", "wish"), [
