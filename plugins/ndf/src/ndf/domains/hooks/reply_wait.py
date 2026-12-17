@@ -294,18 +294,20 @@ def _requests(asks: list[str], below: list[ProseLine]) -> bool:
     求めると読む。直下の本文は見ない（「はい、」で始まる FAQ の回答か判断の材料かは、語の形で決めずモデルへ回す）。
     """
     bullets = [line for line in below if line.bullet]
-    for sentence in asks:
-        core = _core(sentence).rstrip("?？")
-        if any(w in core for w in _PERMISSION_ASKS) or _user_wait(core):
-            return True
-        if core.endswith("ましょうか") or (core.startswith("このまま") and core.endswith("ますか")):
-            return True
-        if any(w in core for w in REPLY_WORDS + APPROVAL_WORDS) and any(w in core for w in WAIT_CONTAINS):
-            return True
-        options = any(_OPTION_ITEM.match(line.text) for line in bullets)
-        if bullets and _CHOICE_ASK.search(core) and (_PICK_ACT.search(core) or options):
-            return True
-    return sum(1 for line in bullets if _OPTION_ITEM.match(line.text)) >= 2
+    options = sum(1 for line in bullets if _OPTION_ITEM.match(line.text))
+    return any(_requested(_core(s).rstrip("?？"), bool(bullets), options > 0) for s in asks) or options >= 2
+
+
+def _requested(core: str, bulleted: bool, options: bool) -> bool:
+    """見出しの文 1 つ（末尾を除いた `core`）が承認・選択を明示的に求めるか。`bulleted` は直下に箇条書きがあるか、
+    `options` はそのどれかが案の形か。"""
+    if any(w in core for w in _PERMISSION_ASKS) or _user_wait(core):
+        return True
+    if core.endswith("ましょうか") or (core.startswith("このまま") and core.endswith("ますか")):
+        return True
+    if any(w in core for w in REPLY_WORDS + APPROVAL_WORDS) and any(w in core for w in WAIT_CONTAINS):
+        return True
+    return bulleted and bool(_CHOICE_ASK.search(core)) and bool(_PICK_ACT.search(core) or options)
 
 
 def _answered(heading: str, below: list[ProseLine]) -> bool:
