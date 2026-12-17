@@ -152,6 +152,22 @@ def next_versions(repo: Path) -> dict[str, str]:
     return {level: version_decide.next_version(current, level, version_decide.PRODUCTION) for level in version_decide.LEVELS}
 
 
+def remaining(repo: Path) -> list[str]:
+    """出した版上げの残りの工程（本番ブランチを戻す・GitHub Release・デプロイ）。済んでいれば空。何も書かず、版上げのロックも取らず、待たない。
+
+    `ndf supervisor` が、失敗した版上げの理由の PR が後からマージされたときに、失敗を消してよいかを確かめるのに使う（#6384）。"""
+    run = _start_run(repo, None)
+    left = [f"{run.target} を {run.strategy.base} へ戻す PR のマージ"] if _sync_due(run) else []
+    current = _current_version(run, run.store(run.git.workdir()))
+    pull = _pull(run, current)
+    if pull is None or not pull.merged:
+        return left
+    if _release_url(run, current) is None:
+        left.append(f"v{current} の GitHub Release")
+    rows = deploys.awaited(run.strategy, bumped=True)
+    return left + (deploys.undelivered(run.hub, run.git, run.remote, pull, rows, wait=False) if rows else [])
+
+
 def _start_run(repo: Path, held: Optional[lock.Held]) -> _Run:
     """版上げの PR の元と宛て先のブランチとタグを取得し、元の先頭の設定からバージョンを上げるユニット（`release.plugin`。無ければ先頭のユニット）を決める。"""
     main_dir, remote = git.Git(repo).main_and_remote()
@@ -341,13 +357,9 @@ def _sync_back(run: _Run) -> bool:
     """本番ブランチを開発のブランチへ戻す PR をマージする。戻したら真、戻す必要が無ければ偽。
 
     方式は merge commit にする（squash・rebase では祖先の関係が切れ、次の版上げの PR が衝突する）。マージキューがあればその方式に従う。"""
+    if not _sync_due(run):
+        return False
     base = run.strategy.base
-    if not branch_strategy.route_of(run.strategy).sync or base == run.target:
-        return False
-    for name in (run.target, base):
-        gather.fetch(run.git, run.remote, name)
-    if run.git.is_ancestor(f"{run.remote}/{run.target}", f"{run.remote}/{base}"):
-        return False
     run.keep_lock()
     pull = _sync_pull(run, base)
     try:
@@ -368,6 +380,16 @@ def _sync_back(run: _Run) -> bool:
         where = pull_url(run.hub.repo, pull.number)
         raise ReleaseError(f"{run.target} を {base} へ戻せない（{where}。直して同じコマンドを実行し直すと続きから進む）: {exc}") from exc
     return True
+
+
+def _sync_due(run: _Run) -> bool:
+    """本番ブランチを開発のブランチへ戻す必要があるか（戻すリリース方式で、本番ブランチの先頭が開発のブランチに入っていない）。"""
+    base = run.strategy.base
+    if not branch_strategy.route_of(run.strategy).sync or base == run.target:
+        return False
+    for name in (run.target, base):
+        gather.fetch(run.git, run.remote, name)
+    return not run.git.is_ancestor(f"{run.remote}/{run.target}", f"{run.remote}/{base}")
 
 
 def _merge_sync(run: _Run, pull: github.Pull) -> None:

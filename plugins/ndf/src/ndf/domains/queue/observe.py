@@ -28,6 +28,9 @@ NDF の新しいバージョンのために止まった `ndf run`（`NEWER_VERSI
 本文の `## 着手の条件` が揃うのを待つ Issue（ラベル `ndf: waiting`）は、周ごとに読む量を抑えて条件を確かめ、揃うまで流さず、
 揃ったらラベルを外して判断を待たずにキューの先頭へ入れる（`start_waits`。#6154）。
 
+失敗した版上げは、理由が挙げた PR がすべてマージ済みになったら、見回りで残りの工程（本番ブランチを戻す・GitHub Release・デプロイ）を
+確かめ、済んでいれば計画から外し、残っていれば何が残るかを理由にする。人が手で直した後も失敗と出続けないためである（#6384）。
+
 認証（gh・`claude auth status`・クラウド）は休みの読み直しのたびに確かめる（#5895）。切れたリポジトリは判断と新しい `ndf run`（続きと
 バージョンを出すものを含む）を始めず、計画の `auth` に種類と理由を残す（状態には attach のコマンドと一緒に出る）。流している `ndf run` は
 止めず、ほかのリポジトリは流し続ける。認証を直すと、次の読み直しで止めた所（キュー・続き）から進む。
@@ -54,6 +57,7 @@ from ndf.domains.queue.shape import (
     CHECK_MISSING,
     DONE,
     FACTS,
+    FAILED,
     FACTS_AT,
     FINISHED,
     FIX_ENDED,
@@ -74,6 +78,7 @@ from ndf.domains.queue.shape import (
     WAITS,
     drop_number,
     drop_row,
+    failed_pulls,
     fix_of,
     locked_issues,
     named_in_plan,
@@ -404,6 +409,27 @@ def _observe_release(world: World, main: str, entry: dict[str, Any]) -> None:
     entry[RELEASE_RUN] = release_row(level, **got)
 
 
+def _recheck_failed_release(world: World, main: str, entry: dict[str, Any]) -> None:
+    """失敗した版上げの理由が挙げた PR がすべてマージ済みになったら、残りの工程を確かめる。済んでいれば失敗を外し、残っていれば
+    何が残るかを理由にする（理由に PR を残し、次の見回りでも確かめ直す）。理由が PR を挙げていなければ何もしない（#6384）。"""
+    if release_state(entry) != FAILED:
+        return
+    run = entry[RELEASE_RUN]
+    pulls = failed_pulls(str(run["reason"]))
+    if not pulls:
+        return
+    with _keep_previous(f"失敗した版上げの理由の {' '.join(f'#{n}' for n in pulls)} を読めない"):
+        if not all(world.pull_merged(main, n) for n in pulls):
+            return
+        left = world.release_left(main)
+        if not left:
+            entry[RELEASE_RUN] = None
+            return
+        named = " ".join(f"#{n}" for n in pulls)
+        reason = f"{named} はマージ済みだが、版上げの残りの工程がある: {' / '.join(left)}"
+        entry[RELEASE_RUN] = release_row(run["level"], FAILED, reason)
+
+
 def _settle_runs(world: World, main: str, entry: dict[str, Any], states: Mapping[int, tuple[Any, ...]]) -> list[str]:
     """流している `ndf run` の状態 `states` から、終わったもの・止まったものを計画へ写し、判断へ渡す出来事を返す。"""
     running, happened = entry["running"], []
@@ -437,6 +463,7 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     _read_shared(world, main, entry)
     world.sweep_scratch(main)
     _observe_release(world, main, entry)
+    _recheck_failed_release(world, main, entry)
     read_release_hold(world, main, entry)
     states = world.run_states(main, entry["running"])
     stalled = [n for n in entry["running"] if states[n][0] == STALLED]
