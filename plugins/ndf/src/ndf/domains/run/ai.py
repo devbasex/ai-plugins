@@ -13,10 +13,12 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, NamedTuple, Optional
+from typing import Any, NamedTuple, Optional, Union
 
 from ndf import contracts, identity
 from ndf.adapters import claude
+from ndf.adapters.git import Git
+from ndf.adapters.git_parse import GitError
 from ndf.adapters.run_log import child_process_env, redact_output
 from ndf.contracts import limits, result
 from ndf.domains.relay import account_budget, account_decide, observe
@@ -197,17 +199,41 @@ def _talk_beat(env: Mapping[str, Optional[str]], cwd: Path, paused: Optional[Cal
         return None
     folder = observe.transcripts_dir(child_process_env(env), cwd.resolve())
     waited = (lambda: 0) if paused is None else (lambda: int(paused()))
-    return claude.Beat(limits.value(pulse.LIMIT, "interval"), lambda: pulse.seen(("ai", _talk_size(folder), waited())))
+    return claude.Beat(limits.value(pulse.LIMIT, "interval"), lambda: pulse.seen(("ai", *_activity(folder, cwd), waited())))
+
+
+def _activity(folder: Path, cwd: Path) -> tuple[int, Optional[tuple[int, int]]]:
+    """子の動きのしるし: 会話の記録の大きさと、記録がまだ無ければ作業場所で変えたファイルの数と更新の時刻（`_work_stamp`）。
+
+    設定ディレクトリの `projects` が壊れていると、子は記録を書けないまま動き続ける。記録だけを見ると動いている子を止まりと誤った（#6383）。"""
+    size = _talk_size(folder)
+    return (size, None) if size else (0, _work_stamp(cwd))
 
 
 def _talk_size(folder: Path) -> int:
     """`folder` の下の会話の記録（サブエージェントのものも）の大きさの合計。"""
-    return sum(_size(path) for path in folder.rglob("*.jsonl"))
+    return sum(_stat_or_gone(path).st_size for path in folder.rglob("*.jsonl"))
 
 
-def _size(path: Path) -> int:
-    """ファイルの大きさ。読む間に消えていれば 0（動きに数えないだけでよい）。"""
+def _work_stamp(cwd: Path) -> Optional[tuple[int, int]]:
+    """作業場所の未コミットの変更のファイル（git が無視するものを除く）の数と、最も新しい更新の時刻（ナノ秒）。git で読めなければ None。"""
     try:
-        return path.stat().st_size
-    except FileNotFoundError:  # noqa: NDF401 ファイル: 読む間に消えた会話の記録は、動きに数えないだけでよい
-        return 0
+        paths = Git(cwd).status_paths()
+    except GitError:  # noqa: NDF401 ファイル: git の作業場所でなければ、このしるしを使わないだけでよい（会話の記録で見る）
+        return None
+    return len(paths), max((_stat_or_gone(cwd / p).st_mtime_ns for p in paths), default=0)
+
+
+def _stat_or_gone(path: Path) -> Union[os.stat_result, _Gone]:
+    """ファイルの `stat`。読む間に消えていれば大きさも時刻も 0（動きに数えないだけでよい）。"""
+    try:
+        return path.stat()
+    except FileNotFoundError:
+        return _Gone()
+
+
+class _Gone(NamedTuple):
+    """読む間に消えたファイルの `stat` の代わり。"""
+
+    st_size: int = 0
+    st_mtime_ns: int = 0

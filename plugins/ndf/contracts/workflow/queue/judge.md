@@ -24,6 +24,7 @@
    minor・major は ndf supervisor が人に質問し（`plan` の `release_ask`）、回答するまで出さない。`wishes` にその質問への回答（例「12.3.0 で出す」「12.3.0 はまだ出さない」。質問のバージョンは `next_versions`）があれば、回答のバージョン種別を release に、`release_answered` を true にする（まだ出さないなら release は null）。要望がそのバージョンを挙げていなければ、ndf supervisor は受け取らない。質問が出る前でも、`wishes` がバージョン種別（例「minor で出す」）か次のバージョンを挙げて出すと決めていれば、そのバージョン種別を release に、`release_answered` を true にする（ndf supervisor は問わずに出す）
    `plan` の `release_answer` は、人が回答したバージョン種別。そのバージョンが出るまで ndf supervisor が持ち続け、別の種別を返しても回答の種別で出すので、新しい回答が `wishes` に無ければ release は null でよい。`release_run` が failed で理由が直ったと確かめられたときだけ、その種別を release に書く（ndf supervisor はもう一度問わずに起動し直す）
    `plan` の `release_run` は ndf supervisor が起動した版上げ。`state` が waiting（版上げの PR の承認待ち）で、`wishes` がその PR（`approval` の `pr`）かバージョン（`approval` の `version`）を挙げて承認と回答していれば、release を `release_run` の `level`、`release_answered` を true にする。まだ出さないと回答していれば release を null、`release_answered` を true にする。`approval` に `on_github` があれば、人が GitHub でレビューかマージをするのを待っていて、済めば ndf supervisor が続けるので、承認とは読まず、まだ出さないという回答だけを読む。関係の無い要望を回答と読まない。failed（失敗。理由は `reason`）なら、理由が直ったと確かめられたときだけ、もう一度出すと決める
+   `release_run` が failed で、`wishes` が人が原因を直して対処済みと回答していれば（例「失敗した版上げは対処済み」）、`release_resolved` を true にする（ndf supervisor が失敗を消す。版上げは起動しない）。関係の無い要望を対処済みと読まない。それ以外は false
    まだ出さないの回答は ndf supervisor が `plan` の `release_stop` に残し、人が出すと回答するか、添えた条件の Issue（`until`）が閉じるまでもう一度問わない。回答に「#123 がマージされるまで」のような条件があれば、その番号を `release_until` に書く（無ければ null）。`release_stop` がある間も release は材料のとおりに決めてよい
    自動の patch は、前のバージョンから間が無ければ ndf supervisor が待たせてまとめて出す（`plan` の `release` が出すと決めたバージョン種別、`release_held` が待たせている理由）。間隔を理由に release を null にしない。`wishes` が今すぐ出す・まだ出さないと求めていれば、質問（`release_ask`）も版上げの PR の承認待ちも無いときに限り、バージョンを挙げていなくても `release_answered` を true にする（まだ出さないなら release は null）
    release を null にしないときは、人がその質問で読む release_material（利用者への影響・バージョン種別の理由・元に戻す方法）も書く。`unreleased` の `pulls` が、前のバージョン（`since`）の後に入った PR（`error` があれば読めなかった）。release が null なら release_material も null にする
@@ -43,7 +44,7 @@
 
 人に問うのは、AI が持たない情報（業務の優先度・お金・外部との約束など）が必要なときと、フェーズとモードの決まり（`rules` の `phase`・`approval`）で承認が必要なときだけにする。フェーズ・ブランチ・承認・リリースの形は `rules` を使い、`.ndf/project.json` を読み直さない（`rules` は宛て先のブランチ `rules.base` にコミットされた設定。`rules.error` があれば設定が壊れている）。材料から決められることは自分で決める。流している Issue（`running`）は止めない・queue に入れない。
 
-返すもの: close・merge・append・queue・drop・ask・approvals・require_approval・wait_human・blocked_by・remove_blocked_by・release・release_answered・release_material・ndf_bugs・improvements・evidence。根拠の値と文は、Issue と同じ言語で書く。
+返すもの: close・merge・append・queue・drop・ask・approvals・require_approval・wait_human・blocked_by・remove_blocked_by・release・release_answered・release_until・release_resolved・release_material・ndf_bugs・improvements・evidence。根拠の値と文は、Issue と同じ言語で書く。
 
 # 材料
 

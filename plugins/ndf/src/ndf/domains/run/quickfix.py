@@ -156,7 +156,7 @@ def adopt(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
 def push(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """直す工程が変えたファイルをコミットして push する。PR の本文は書き換えない（経緯は会話が書いた本文に残す）。"""
     git = Git(job.tree)
-    steps.commit_pending(job, git, job.data["commit"])
+    steps.commit_pending(job, git, lambda: job.data["commit"])
     while not prior.push(job, git):  # リモートの続きをマージした。合わせた結果は PR の CI が確かめる
         pass
 

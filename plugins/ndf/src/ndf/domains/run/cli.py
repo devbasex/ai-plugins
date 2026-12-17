@@ -60,7 +60,22 @@ from ndf import cli, identity
 from ndf.adapters import git, github
 from ndf.contracts import result
 from ndf.core import places
-from ndf.domains.run import advance, detach, flow, halt, login, outcome, quickfix, record, report, retention, spend, stop, stops
+from ndf.domains.run import (
+    advance,
+    detach,
+    flow,
+    halt,
+    login,
+    outcome,
+    quickfix,
+    record,
+    report,
+    retention,
+    spend,
+    stop,
+    stops,
+    trackers,
+)
 from ndf.domains.run.outside import Failed
 from ndf.domains.worktree import sweep
 
@@ -155,6 +170,8 @@ def _progress(numbers: list[int], main: Path) -> int:
     folder = places.resolve("ndf-run", main)
     one = len(set(numbers)) == 1  # 工程ごとの経過と出力の末尾は、1 件を指したときだけ返す（一覧を重くしない。#5999）
     items = report.progress_rows(folder, numbers, stops.read(folder, numbers), with_steps=one)
+    closed, warnings = _closed_issues(main, report.no_change_stops(items))
+    items = report.close_settled(items, closed)
     attached = {n: s for s in detach.sessions(folder, os.environ) for n in s.issues}
     for item in items:
         if int(item["name"][1:]) in attached:  # --detach で動かしている。人が tmux につないで画面を見る・入力に回答する
@@ -162,7 +179,18 @@ def _progress(numbers: list[int], main: Path) -> int:
     metrics = {"status_version": report.STATUS_VERSION, "issues": len(items)}
     summary = f"{len(items)} 件の Issue の進み具合を出した"
     columns = (*report.STATUS_COLUMNS, report.STEP_COLUMN) if one else report.STATUS_COLUMNS
-    return result.emit(result.result(TOOL, result.OK, summary, items=items, metrics=metrics), columns=columns)
+    return result.emit(result.result(TOOL, result.OK, summary, items=items, metrics=metrics, warnings=warnings), columns=columns)
+
+
+def _closed_issues(main: Path, numbers: list[int]) -> tuple[set[int], list[str]]:
+    """Issue `numbers` のうち閉じたものと、読めなかったときの知らせ。読めなければ止まりのまま出す（#6392）。"""
+    if not numbers:
+        return set(), []
+    try:
+        tracker = trackers.open_tracker(main, lambda: github.GitHub(git.Git(main).remote_repo(), github.client()))
+        return {f["issue"] for f in tracker.issue_facts(numbers) if f["closed"]}, []
+    except Exception as exc:  # noqa: BLE001 ネットワーク: Issue の管理先のどの失敗でも、進み具合は止まりのまま出して知らせる
+        return set(), [f"Issue が閉じたかを読めず、止まりのまま出した: {exc}"]
 
 
 def _stop_issues(numbers: list[int], main: Path) -> int:

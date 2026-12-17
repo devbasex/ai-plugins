@@ -49,6 +49,8 @@ from ndf.domains.queue.own_locks import tend_locks
 from ndf.domains.queue.priority import RANK, rank_of
 from ndf.domains.queue.scope import AUTHORS, INSIDE, MILESTONE, NAMED, SCOPE, is_issue, scope_of
 from ndf.domains.queue.shape import (
+    APPROVE_OPTION,
+    REJECT_OPTION,
     ANSWERS,
     APPROVALS,
     FACTS,
@@ -498,13 +500,31 @@ class World:
         """承認を待つ `ndf run` の、何を承認するかと読む材料（記録の `approval`）。記録が無ければ空。"""
         return next((dict(row["approval"]) for row in self._rows(main, [number]) if "approval" in row), {})
 
+    def approval_unready(self, main: str, material: Mapping[str, Any]) -> Optional[str]:
+        """承認をまだ問わない理由: PR の今の先頭が材料の先頭（`head`）と違う・マージ先と衝突している・必須のチェックが通っていない。
+        揃っていれば None。PR は材料の `pr`（版上げ）か `pulls` の先頭（Issue）の URL（#6399）。"""
+        urls = [material[k] for k in ("pr",) if k in material] or [*(material["pulls"] if "pulls" in material else [])]
+        shown = material.get("head")
+        if not urls or shown is None:
+            return "承認の材料に PR か先頭が無い"
+        url = urls[0]
+        hub = self._hub(main)
+        pull = hub.pull(int(str(url).rsplit("/", 1)[1]))
+        if pull.head_sha != shown:
+            return f"PR の今の先頭 {pull.head_sha[:12]} は材料の先頭 {str(shown)[:12]} と違う"
+        if pull.mergeable is False:
+            return "PR がマージ先と衝突している"
+        required = measure_ci.required_contexts(hub.branch_rules(pull.base_ref))
+        verdict = ci.read(hub.check_runs(pull.head_sha), required, []).verdict
+        return None if verdict == ci.Verdict.PASSED else f"PR の必須のチェックが通っていない（{verdict}）"
+
     def settled_on_github(self, main: str, note: Mapping[str, Any]) -> bool:
         """`ndf run` が待つ、GitHub の上の承認かマージ（承認の材料の `on_github`）が済んだか（#6011）。"""
         return on_github.settled(self._hub(main), dict(note))
 
     def answer(self, main: str, number: int, approved: bool, reason: Optional[str]) -> None:
         """人の回答を添えて `ndf run` の続きを起動する。却下には理由（`plan` が必ず添える）を渡す。"""
-        self._start(main, number, str(number), *(["--approve"] if approved else ["--reject", str(reason)]))
+        self._start(main, number, str(number), *([APPROVE_OPTION] if approved else [REJECT_OPTION, str(reason)]))
 
     def release(self, main: str, level: str, approve: bool = False) -> None:
         """版上げを起動する。`approve` なら、人が承認した版上げの PR の続きを進める。動いていれば 2 本目を起動しない。"""
@@ -512,11 +532,19 @@ class World:
             return
         folder = self._run_folder(main)
         with release_run.outputs(folder) as (out, err):
-            self._start(main, RELEASE, "--release", level, *(["--approve"] if approve else []), out=out, err=err)
+            self._start(main, RELEASE, "--release", level, *([APPROVE_OPTION] if approve else []), out=out, err=err)
 
     def release_result(self, main: str) -> dict[str, Any]:
         """終わった版上げの結果（`release_run.ended_release`）。"""
         return release_run.ended_release(self._run_folder(main))
+
+    def pull_merged(self, main: str, number: int) -> bool:
+        """PR がマージ済みか（失敗した版上げの理由の PR。#6384）。"""
+        return bool(self._hub(main).pull(number).merged)
+
+    def release_left(self, main: str) -> list[str]:
+        """出した版上げの残りの工程（`release.remaining`。済んでいれば空。#6384）。"""
+        return release.remaining(Path(main))
 
     def next_versions(self, main: str) -> dict[str, str]:
         """バージョン種別ごとの、次に出るバージョン。"""

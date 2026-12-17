@@ -28,6 +28,9 @@ NDF の新しいバージョンのために止まった `ndf run`（`NEWER_VERSI
 本文の `## 着手の条件` が揃うのを待つ Issue（ラベル `ndf: waiting`）は、周ごとに読む量を抑えて条件を確かめ、揃うまで流さず、
 揃ったらラベルを外して判断を待たずにキューの先頭へ入れる（`start_waits`。#6154）。
 
+失敗した版上げは、理由が挙げた PR がすべてマージ済みになったら、見回りで残りの工程（本番ブランチを戻す・GitHub Release・デプロイ）を
+確かめ、済んでいれば計画から外し、残っていれば何が残るかを理由にする。人が手で直した後も失敗と出続けないためである（#6384）。
+
 認証（gh・`claude auth status`・クラウド）は休みの読み直しのたびに確かめる（#5895）。切れたリポジトリは判断と新しい `ndf run`（続きと
 バージョンを出すものを含む）を始めず、計画の `auth` に種類と理由を残す（状態には attach のコマンドと一緒に出る）。流している `ndf run` は
 止めず、ほかのリポジトリは流し続ける。認証を直すと、次の読み直しで止めた所（キュー・続き）から進む。
@@ -42,7 +45,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.contracts import limits
-from ndf.domains.queue import start_waits, trigger
+from ndf.domains.queue import answers, start_waits, trigger
 from ndf.domains.queue.failures import count_failure, forget_user_stops, release_older_repeated, release_version_stops
 from ndf.domains.queue.pause import overdue
 from ndf.domains.queue.scope import AUTHORS, INSIDE, OUTSIDE, SCOPE
@@ -54,6 +57,7 @@ from ndf.domains.queue.shape import (
     CHECK_MISSING,
     DONE,
     FACTS,
+    FAILED,
     FACTS_AT,
     FINISHED,
     FIX_ENDED,
@@ -74,6 +78,7 @@ from ndf.domains.queue.shape import (
     WAITS,
     drop_number,
     drop_row,
+    failed_pulls,
     fix_of,
     locked_issues,
     named_in_plan,
@@ -112,7 +117,7 @@ def _sort_run(
     if got == flow.PARTIAL:  # 確かめ待ちへ置く。判断は回さない（次の判断の材料に載る）
         replace_row(entry, VERIFYING, {"issue": number, "reason": reason})
         return False, None
-    if got in FINISHED or got == flow.WAITING:  # 承認待ちは人に問う（`_hold_approval`）。失敗として数えず、判断も回さない
+    if got in FINISHED or got == flow.WAITING:  # 承認待ちは人に問う（`answers.ask_issue`）。失敗として数えず、判断も回さない
         return False, None
     if got in (report.LOST, NEWER_VERSION) or (got == halt.USER_STOP and reason == halt.PAUSE_REASON):
         entry[AGAIN].append(number)
@@ -148,19 +153,6 @@ def _put_stuck(entry: dict[str, Any], row: dict[str, Any], known: bool) -> tuple
         entry[NOTICED].append({k: row[k] for k in ("issue", "state", "step")})
     replace_row(entry, "stuck", row)
     return False, f"#{row['issue']} が止まった（{row['state']}: {row['reason']}）"
-
-
-def _hold_approval(world: World, main: str, entry: dict[str, Any], number: int, step: Optional[str]) -> None:
-    """承認を待つ `ndf run` を、承認の材料（`ndf run` の記録の `approval`。差分・確かめの結果・PR）を添えて人に問う。"""
-    material = world.approval(main, number)
-    note = material.get(on_github.KEY)
-    question = (
-        f"{note['how']}。済むと、回答なしで続きを流す"
-        if note is not None
-        else "本番へのマージを承認するか（何を承認するかと材料は approval）。ndf supervisor --ask で回答する"
-        f"（例「#{number} を承認する」「#{number} を却下する。理由: …」）"
-    )
-    replace_row(entry, APPROVALS, {"issue": number, "step": step, "question": question, "approval": material})
 
 
 def _resume_settled(world: World, main: str, entry: dict[str, Any]) -> None:
@@ -394,14 +386,31 @@ def _observe_release(world: World, main: str, entry: dict[str, Any]) -> None:
     entry["release"] = None
     if got["state"] == WAITING and on_github.KEY in got["approval"]:
         got["reason"] = f"{level} の版上げ: {got['approval'][on_github.KEY]['how']}。済むと、回答なしで続きを流す"
-    elif got["state"] == WAITING:  # 回答の照らし合わせに、材料の PR とバージョンを使う
-        pull = got["approval"]["pr"]
-        name = f"#{pull.rsplit('/', 1)[1]}"
-        got["reason"] = (
-            f"版上げの PR {pull} を本番へマージするか（バージョン {got['approval']['version']}。何を承認するかと材料は approval）。"
-            f"ndf supervisor --ask で回答する（例「{name} を承認する」「{name} はまだ出さない」）"
-        )
+    elif got["state"] == WAITING:  # 問うのは PR の先頭・CI・衝突が揃ってから（#6399）
+        entry[RELEASE_RUN] = answers.ask_release(world, main, level, got)
+        return
     entry[RELEASE_RUN] = release_row(level, **got)
+
+
+def _recheck_failed_release(world: World, main: str, entry: dict[str, Any]) -> None:
+    """失敗した版上げの理由が挙げた PR がすべてマージ済みになったら、残りの工程を確かめる。済んでいれば失敗を外し、残っていれば
+    何が残るかを理由にする（理由に PR を残し、次の見回りでも確かめ直す）。理由が PR を挙げていなければ何もしない（#6384）。"""
+    if release_state(entry) != FAILED:
+        return
+    run = entry[RELEASE_RUN]
+    pulls = failed_pulls(str(run["reason"]))
+    if not pulls:
+        return
+    with _keep_previous(f"失敗した版上げの理由の {' '.join(f'#{n}' for n in pulls)} を読めない"):
+        if not all(world.pull_merged(main, n) for n in pulls):
+            return
+        left = world.release_left(main)
+        if not left:
+            entry[RELEASE_RUN] = None
+            return
+        named = " ".join(f"#{n}" for n in pulls)
+        reason = f"{named} はマージ済みだが、版上げの残りの工程がある: {' / '.join(left)}"
+        entry[RELEASE_RUN] = release_row(run["level"], FAILED, reason)
 
 
 def _settle_runs(world: World, main: str, entry: dict[str, Any], states: Mapping[int, tuple[Any, ...]]) -> list[str]:
@@ -437,6 +446,7 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     _read_shared(world, main, entry)
     world.sweep_scratch(main)
     _observe_release(world, main, entry)
+    _recheck_failed_release(world, main, entry)
     read_release_hold(world, main, entry)
     states = world.run_states(main, entry["running"])
     stalled = [n for n in entry["running"] if states[n][0] == STALLED]
@@ -445,12 +455,13 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
         states.update({n: (flow.RUNNING, None, None) for n in world.stop(main, stalled)})
     # 他のマシンがロックを取った Issue の承認待ちは古い先頭のものなので問わない（`_sort_run` がキューへ戻す。#6396）
     for n in [n for n in entry["running"] if states[n][0] == flow.WAITING and n not in locked_issues(entry)]:
-        _hold_approval(world, main, entry, n, states[n][1])
+        replace_row(entry, APPROVALS, answers.ask_issue(world, main, n, states[n][1]))
     fix = fix_of(entry)
     if fix in entry["running"] and states[fix][0] in FINISHED:
         entry[BASE_RED][FIX_ENDED] = True
     happened = _settle_runs(world, main, entry, states)
     _resume_settled(world, main, entry)
+    answers.recheck(world, main, entry)
     if pause is not None and entry["running"]:
         world.hold(main, entry["running"], overdue(pause))
     return happened

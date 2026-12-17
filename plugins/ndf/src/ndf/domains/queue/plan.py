@@ -31,6 +31,7 @@ from __future__ import annotations
 import copy
 import os
 import re
+import sys
 import time
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
@@ -39,7 +40,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
 from ndf.contracts import limits
 from ndf.core import durable, durable_calls, settings
-from ndf.domains.queue import account_usage, concurrency, events, improve, priority, release_answer, trigger
+from ndf.domains.queue import account_usage, answers, concurrency, events, improve, priority, release_answer, trigger
 from ndf.domains.queue.notices import notify_people
 from ndf.domains.queue.observe import guard_repo, look_repo, observe_repo, read_facts, read_release_hold, read_scope, read_usage
 from ndf.domains.queue.pause import paused
@@ -179,12 +180,18 @@ def _publish(state: Mapping[str, Any]) -> None:
 
 
 def _absorb(state: dict[str, Any], message: Any) -> None:
-    """メッセージを計画へ入れる。リポジトリを足す・外す、要望は次の判断で反映し、ほか（中断・再開）は休みを終えるだけ。
+    """メッセージを計画へ入れる。リポジトリを足す・外す、要望は次の判断で反映し、承認の回答は判断を通さずにその場で書く（#6399）。
+    ほか（中断・再開）は休みを終えるだけ。
 
     要望と足すメッセージは、そのリポジトリが計画に無ければ足す（外している途中なら戻す）。"""
-    if not isinstance(message, dict) or message.get("kind") not in ("request", JOIN, LEAVE):
+    if not isinstance(message, dict) or message.get("kind") not in ("request", JOIN, LEAVE, answers.ANSWER):
         return
     main = str(message["repo"])
+    if message["kind"] == answers.ANSWER:
+        why = "計画に無い" if main not in state["repos"] else answers.record_answer(state["repos"][main], message)
+        if why is not None:  # 送る前にコマンドが確かめているので、送った後に待ちが変わったときだけ
+            print(f"{main} の {answers.target_name(message['target'])} への承認の回答を記録しない: {why}", file=sys.stderr, flush=True)
+        return
     if message["kind"] == LEAVE:
         if main in state["repos"]:
             dropped = {"queue": [], UNBLOCK: [], "release": None, RELEASE_ASK: None, RELEASE_ANSWER: None, RELEASE_RUN: None}

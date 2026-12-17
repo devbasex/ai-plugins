@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from typing import Any, Optional
 
@@ -29,6 +30,8 @@ RETRIED = "retried"
 PATROL = "patrol"
 # 計画のリポジトリの承認待ち（材料を添えて人に質問する Issue）と、`ndf run` へ渡す前の人の回答の項目
 APPROVALS, ANSWERS = "approvals", "answers"
+# 承認・却下のオプション（`ndf supervisor` と、回答を渡す `ndf run` で同じ名前。#6399）
+APPROVE_OPTION, REJECT_OPTION = "--approve", "--reject"
 # 計画のリポジトリの、確かめ待ち・同じ失敗で流すのをやめた種類・失敗の種類ごとの止まった Issue・バージョンを出すかの質問の項目
 VERIFYING, REPEATED, FAILURES, RELEASE_ASK = "verifying", "repeated", "failures", "release_ask"
 # 自動の PATCH を前のバージョンから最短の間隔が過ぎるまで待たせている理由の項目。待たせていなければ None（#6076）
@@ -42,6 +45,8 @@ RELEASE_STOP = "release_stop"
 # 失敗した。完了は計画に残さない（#6010）
 RELEASE_RUN = "release_run"
 RUNNING, WAITING, APPROVED, FAILED, DONE = "running", "waiting", "approved", "failed", "done"
+# 失敗した版上げの理由が挙げる PR（`#番号` か PR の URL）。`ndf run --release` の理由の `#番号` は PR である
+_REASON_PULL = re.compile(r"(?:#|/pull/)(\d+)(?!\d)")
 # 判断の材料のリリースの形で、バージョンを持つか・版上げの PR を作るか（`judge_materials` が書き、`settle` が読む）
 VERSIONED, RELEASE_PR = "versioned", "release_pr"
 # 計画のリポジトリの、デフォルトブランチの CI が落ちている間の値（ブランチ・直す Issue など）の項目
@@ -139,6 +144,11 @@ def release_state(entry: Mapping[str, Any]) -> Optional[str]:
     """起動した版上げの状態。無ければ None。"""
     run = entry.get(RELEASE_RUN)  # 前の形の計画の途中の周には項目が無い
     return None if run is None else str(run["state"])
+
+
+def failed_pulls(reason: str) -> list[int]:
+    """失敗した版上げの理由 `reason` が挙げた PR の番号（出た順・重なりなし。#6384）。"""
+    return list(dict.fromkeys(int(n) for n in _REASON_PULL.findall(reason)))
 
 
 def locked_issues(entry: Mapping[str, Any]) -> set[int]:
