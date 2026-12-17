@@ -196,6 +196,52 @@ def test_上限でないアカウントが起動の前の確かめで外れた�
     assert "利用上限" not in reason and "work2（" in reason and "projects" in reason and _calls(fake) == []
 
 
+def test_projects_がリンク切れのアカウントは_起動の前に共有の_projects_へ付け替えて使う(tmp_path: Path, fake: Path) -> None:
+    store = register(tmp_path, "work1")
+    (store / "work1" / "projects").symlink_to(tmp_path / "gone" / "projects")  # 無い場所を指す（#6383）
+
+    got = _review(tmp_path, Outside(tmp_path, "o/r", "Read"))
+
+    projects = store / "work1" / "projects"
+    assert got.account == "work1" and [c["account"] for c in _calls(fake)] == ["work1"]
+    assert projects.resolve() == (tmp_path / "claude" / "projects").resolve() and os.access(projects, os.W_OK)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root は書けない権限のディレクトリにも symlink を張れる")
+def test_projects_を直せないアカウントは使わず_名前と理由を出して別のアカウントで起動する(
+    tmp_path: Path, fake: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = register(tmp_path, "work1", "work2")
+    put_usage(tmp_path, "work1", 10)
+    put_usage(tmp_path, "work2", 50)
+    broken = store / "work1"
+    (broken / "projects").symlink_to(tmp_path / "gone" / "projects")
+    broken.chmod(0o500)  # 付け替えられない
+    try:
+        got = _review(tmp_path, Outside(tmp_path, "o/r", "Read"))
+    finally:
+        broken.chmod(0o700)
+
+    assert got.account == "work2" and [c["account"] for c in _calls(fake)] == ["work2"]
+    told = capsys.readouterr().err
+    assert "work1 を使わない" in told and "設定ディレクトリへ書けない" in told
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root は書けない権限のディレクトリにも symlink を張れる")
+def test_projects_を直せないアカウントしか無ければ_起動せず名前と理由で止まる(tmp_path: Path, fake: Path) -> None:
+    store = register(tmp_path, "work1")
+    broken = store / "work1"
+    (broken / "projects").symlink_to(tmp_path / "gone" / "projects")
+    broken.chmod(0o500)
+    try:
+        with pytest.raises(Failed) as stop:
+            _review(tmp_path, Outside(tmp_path, "o/r", "Read"))
+    finally:
+        broken.chmod(0o700)
+
+    assert "work1（" in stop.value.reason and "設定ディレクトリへ書けない" in stop.value.reason and _calls(fake) == []
+
+
 def test_CLAUDE_CONFIG_DIR_がアカウントのディレクトリを指し共有の変数が無くても_共有の登録簿から選ぶ(
     tmp_path: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
