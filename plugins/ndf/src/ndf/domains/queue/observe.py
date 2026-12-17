@@ -25,6 +25,9 @@ NDF の新しいバージョンのために止まった `ndf run`（`NEWER_VERSI
 相手がすべて、マージ済みで確かめだけが残る Issue なら待たない（#6117）。
 流すと決めた・止まった Issue（計画の `unblock`）は、blocked by がすべて閉じたら、判断を待たずにキューの先頭へ戻す（#6068）。
 
+会話で回答を受ける承認待ち（`approvals`）は、Issue が閉じたか、承認する PR が外でマージされたか閉じられたら外し、その理由を判断へ渡す出来事にする。
+人の承認（`answers`）とは記録せず、続きも起動しない。読めなければ外さずに残す（#6390）。
+
 本文の `## 着手の条件` が揃うのを待つ Issue（ラベル `ndf: waiting`）は、周ごとに読む量を抑えて条件を確かめ、揃うまで流さず、
 揃ったらラベルを外して判断を待たずにキューの先頭へ入れる（`start_waits`。#6154）。
 
@@ -163,13 +166,40 @@ def _hold_approval(world: World, main: str, entry: dict[str, Any], number: int, 
     replace_row(entry, APPROVALS, {"issue": number, "step": step, "question": question, "approval": material})
 
 
-def _resume_settled(world: World, main: str, entry: dict[str, Any]) -> None:
+def _ended_outside(world: World, main: str, entry: Mapping[str, Any], row: Mapping[str, Any]) -> Optional[str]:
+    """会話で回答を受ける承認待ちの Issue が閉じたか、承認する PR が外でマージされたか閉じられたか（人へ見せる文）。どれでもなければ None（#6390）。"""
+    if any(f["issue"] == row["issue"] and f.get("closed") for f in entry[FACTS]):
+        return f"Issue #{row['issue']} が閉じた"
+    material = row["approval"]
+    for url in material["pulls"] if "pulls" in material else []:  # 記録の無い `ndf run` の材料は空
+        ended = world.pull_ended(main, url)
+        if ended is not None:
+            return ended
+    return None
+
+
+def _drop_ended(world: World, main: str, entry: dict[str, Any], row: Mapping[str, Any]) -> Optional[str]:
+    """外で済んだ承認待ちを外し、判断へ渡す出来事を返す。人の承認（`answers`）とは記録せず、続きも起動しない（#6390）。
+    読めなければ外さずに残す（次の周で読み直す）。"""
+    with _keep_previous(f"#{row['issue']} の Issue と PR の状態を読めない"):
+        ended = _ended_outside(world, main, entry, row)
+        if ended is not None:
+            drop_row(entry, APPROVALS, row["issue"])
+            return f"#{row['issue']} の承認待ちを外した（{ended}。人の承認ではない）"
+    return None
+
+
+def _resume_settled(world: World, main: str, entry: dict[str, Any]) -> list[str]:
     """GitHub の上の承認かマージを待つ `ndf run` と版上げのうち、済んだものの続きを起動する（人の回答も判断も待たない。#6011）。
+    会話で回答を受ける承認待ちは、Issue が閉じたか PR が外でマージされたか閉じられたら外し、判断へ渡す出来事を返す（#6390）。
 
     版上げの続きには `--approve` を付けない。GitHub の上の手続きが済んだことを、会話の承認の代わりにしないためである。"""
+    happened: list[str] = []
     for row in list(entry[APPROVALS]):
         note = row["approval"].get(on_github.KEY)
         if note is None:
+            dropped = _drop_ended(world, main, entry, row)
+            happened += [] if dropped is None else [dropped]
             continue
         with _keep_previous(f"#{row['issue']} の PR の承認とマージを読めない"):
             if world.settled_on_github(main, note):
@@ -178,10 +208,11 @@ def _resume_settled(world: World, main: str, entry: dict[str, Any]) -> None:
                 entry[AGAIN].append(row["issue"])
     run = entry[RELEASE_RUN]
     if release_state(entry) != WAITING or on_github.KEY not in run["approval"]:
-        return
+        return happened
     with _keep_previous(f"版上げが待つ {run['approval']['pr']} の承認とマージを読めない"):
         if world.settled_on_github(main, run["approval"][on_github.KEY]):
             entry[RELEASE_RUN], entry["release"], entry[RELEASE_HELD] = None, run["level"], None
+    return happened
 
 
 @contextmanager
@@ -437,7 +468,7 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     if fix in entry["running"] and states[fix][0] in FINISHED:
         entry[BASE_RED][FIX_ENDED] = True
     happened = _settle_runs(world, main, entry, states)
-    _resume_settled(world, main, entry)
+    happened += _resume_settled(world, main, entry)
     if pause is not None and entry["running"]:
         world.hold(main, entry["running"], overdue(pause))
     return happened
