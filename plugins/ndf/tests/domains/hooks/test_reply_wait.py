@@ -327,3 +327,20 @@ def test_read_prose_lists_the_headings_left_to_the_model():
 def test_a_wait_in_the_parentheses_of_a_set_closing_is_not_a_closing_report():
     text = "対応が完了しました。引き続きよろしくお願いします（このままマージしてよいですか）。"
     assert reply_wait.reply_kind(text) != "closing_report"
+
+
+@pytest.mark.parametrize(
+    ("text", "kind"),
+    [
+        # 現状固定（#6382）: 見出しの質問が明示的に求めるかの各分岐
+        ("## 起票しましょうか？\nこの不具合は再現できました。\n以上です。", "heading_wait"),
+        ("## ご返答をお待ちしています\n修正を反映しました。\n以上です。", "heading_wait"),
+        ("## どちらの案で進めますか？\n案 A と案 B はどちらもテスト済みです。", "report"),
+        ("## どちらがよいですか？\n- 案 A\n- 先に直す", "heading_wait"),
+        ("## どちらがよいですか？\n- 先に直す\n- 後で直す", "report"),
+        ("## 結果はどうでしたか？\n- 案 A\n- 案 B", "heading_wait"),
+        ("## 結果はどうでしたか？\n- 案 A\n- 後で直す", "report"),
+    ],
+)
+def test_each_way_a_heading_requests_the_user_is_pinned(text, kind):
+    assert reply_wait.reply_kind(text) == kind
