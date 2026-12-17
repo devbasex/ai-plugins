@@ -18,7 +18,7 @@ from ndf.adapters.transcript import read_tail
 from ndf.domains.hooks import reply_wait, strict_shell, tables
 from ndf.domains.hooks.transcript_tail import asked_since_prompt, last_assistant_text, last_assistant_uuid
 from ndf.domains.hooks.transcript_tail import last_tool_result as _last_tool_result
-from ndf.values import DQUOTE_ESCAPABLE
+from ndf.values import DQUOTE_ESCAPABLE, TOOL_INPUT
 
 # 待ちのループ（本体と条件の位置を持たせる。`until` も `while_statement` として読まれる。`for` は数えない）
 _WAIT_LOOPS = frozenset({"while_statement"})
@@ -41,8 +41,6 @@ _EXPANDING = re.compile(r"[$`*?\[{~]")
 # `only_commands` が中の文を読むシェル（`zsh` は `-c` でも起動ファイルを読む）と、起動ファイルを読まないオプション
 # `-c` の引数をスクリプトとして読むシェル
 _SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
-# hook の入力の、Tool の引数のキー
-TOOL_INPUT = "tool_input"
 _STEADY_SHELLS = _SHELLS - {"zsh"}
 _STEADY_OPTION = re.compile(r"-[cefuvx]+|--norc|--noprofile")
 

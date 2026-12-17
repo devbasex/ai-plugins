@@ -115,7 +115,7 @@ ndf relay ls | jq -c '.items[] | select(.state == "waiting") | {name, reason}'
 待ちが長いときは、次の順で確かめる。**子を起動し直すと、残っている作業は失われる。**
 
 1. 子の画面（名前つきのラッパーは `tmux -L ndf-lanes attach -t <名前>`）で、作業が進んでいるかを見る。進んでいれば待つ
-2. 終わらない作業だけを止めたいときは、その会話に、`TaskStop` で該当の作業を止めるよう頼む（運用上限を超えた会話でも、hook は `TaskStop` を拒否しない。
+2. 終わらない作業だけを止めたいときは、その会話に、`TaskStop` で該当の作業を止めるよう頼む（運用上限を超えた会話でも、hook は `TaskStop` と、それを読み込む ToolSearch の `select:TaskStop` を拒否しない。
    task id は作業を始めたときの応答にある）。応答が終わると件数が書き直され、0 件ならラッパーの待ちが終わる
 3. 会話が応答しないときは、`ndf relay restart <名前>` で起動し直す。そのラッパーを始めたときの最初の入力で、新しい会話が始まる。
    端末で `claude` を打って始めたラッパー（`ndf relay ls` の `registered` が偽）は `ndf relay restart` の対象にならない。`/exit` するか Ctrl-C を 2 回押して終え、`claude` を打ち直す

@@ -5,12 +5,15 @@
 人が一度で判断でき、空の欄を「問題なし」と読まないようにするためである（11 系の `ndf-release-approval-materials.md` を継承）。
 承認の工程（`approve_merge`）は承認した先頭を記録の `merge_approved_head` に残し、マージの工程はその先頭でだけマージする。
 先頭が進んでいれば `hold_to_approved` が `Unapproved` を上げて承認へ戻す。
+ただし、承認した先頭と今の先頭でマージ先から変えた中身（`_change_lines`）が同じなら、足したのはマージ先のマージと衝突の解消だけなので、
+承認を今の先頭へ引き継ぐ。違えば、違う所だけを `reask` に添えて聞き直す（#6350）。
 承認を取る PR・承認の取り方・マージする主体は、ブランチ戦略の設定の `approval.target`・`approval.via`・`merge.actor` に従う（#6011）。
 GitHub の上の承認かマージを待つときは、材料の `on_github` に何を待つかを書いて止まり、次の実行が GitHub を読み直して続ける（`on_github`）。
 """
 
 from __future__ import annotations
 
+import difflib
 from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
@@ -18,12 +21,15 @@ from ndf.adapters import github
 from ndf.adapters.git import Git
 from ndf.adapters.github_pulls import pull_url
 from ndf.domains.run import destination, material, on_github
+from ndf.domains.run.ai import Failed
 from ndf.domains.run.flow import Job, Rejected, Unapproved, Waiting, take_answer
 from ndf.domains.run.reviews import review_line
 
 # 危険が 1 つも無いときも、空の欄にせず何を確かめたかを書く
 NO_RISK = "未検証の危険: 残したレビューの指摘・満たしていない受け入れ条件・検証環境で確かめていない変更のどれも無い"
 NO_DEPLOY = "検証環境で確かめた結果は無い（理由は risks）"
+# 聞き直すときに見せる、承認した差分から変わった所の行数の上限
+SHOWN_LINES = 80
 
 
 def into(branch: str) -> str:
@@ -122,6 +128,36 @@ def release_material(
     }
 
 
+def hold_draft(job: Job) -> None:
+    """PR を下書きにし、`ndf run` が下書きにした PR の番号を記録の `drafted` に残す。もう下書きなら何もしない（人が下書きにしたものを自分のものと数えない。#6361）。
+
+    下書きにする前に記録する。操作の後に通信が失敗してリトライしても、自分が下書きにしたことを失わないためである。"""
+    pr = job.data["pr"]
+    if job.outside.is_draft(pr):
+        return
+    job.save(drafted=pr)
+    job.outside.set_draft(pr, True)
+
+
+def _release_draft(job: Job) -> None:
+    """`ndf run` が下書きにした PR（記録の `drafted`）なら、下書きを外す。人が下書きにした PR は外さない（#6361）。"""
+    pr = job.data["pr"]
+    if job.data.get("drafted") == pr:
+        job.outside.set_draft(pr, False)
+        job.save(drafted=None)
+
+
+def refuse_draft(job: Job) -> None:
+    """下書きの PR は、マージの順番と CI を待つ前に理由を示して止める。人がマージする設定では、下書きを外すのもその人なので止めない（#6361）。"""
+    pr = job.data["pr"]
+    if destination.merges_by_human(job) or not job.outside.is_draft(pr):
+        return
+    raise Failed(
+        f"PR #{pr} は下書きなのでマージしない（ndf run が下書きにした記録が無いので、自動では外さない）。"
+        f"マージしてよければ、下書きを外して（gh pr ready {pr}）ndf run {job.number} を実行し直す"
+    )
+
+
 def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """承認が必要なリポジトリ（`destination.production_guarded`）で本番ブランチへマージする前に、承認を待つ。承認した先頭（記録の `merge_approved_head`）がそのままなら、もう一度は求めない。
 
@@ -130,8 +166,10 @@ def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
     承認を版上げの PR で取る設定と、人がマージする設定（マージが承認を兼ね、材料はマージの工程が見せる）では待たない。
     承認を GitHub のレビューで取る設定では、回答でなく、先頭を承認したレビューを待つ。
     Issue に承認の前にマージしない指定（ラベル `ndf: approve-before-merge` か本文の文）があれば、フェーズ・モード・設定・マージ先によらず、
-    PR を下書きにして回答（`ndf run <番号> --approve`）を待ち、承認で下書きを外す（#6300）。"""
+    PR を下書きにして回答（`ndf run <番号> --approve`）を待ち、承認で下書きを外す（#6300）。待つ間に指定が外れたら、回答を待たずに外す（#6361）。"""
     held = job.outside.approval_required(job.number)
+    if not held:
+        _release_draft(job)
     if not held and not _approval_needed(job, step):
         job.skip()
         return
@@ -145,7 +183,7 @@ def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
         job.save(merge_approved_head=head, reask=None)
         return
     if held:  # 指定が PR を出した後に付いたときも、待つ間は下書きにしておく
-        job.outside.set_draft(job.data["pr"], True)
+        hold_draft(job)
     try:
         answered = take_answer(job, step)
     except Rejected as rejected:  # 指定で求めた承認の却下は、工程の `reject` が無くても実装の工程へ戻す
@@ -153,11 +191,11 @@ def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
     if not answered:
         raise _merge_waiting(job, step["what"], head, targets)
     shown = job.data["approval"]["head"]
-    if shown != head:
-        job.save(reask=f"承認した {shown[:12]} の後に作業ブランチへコミットが足された（今の先頭は {head[:12]}）")
+    moved = None if shown == head else _changed_since(job, shown, head)
+    if moved is not None:
+        job.save(reask=f"承認した {shown[:12]} の後に作業ブランチへコミットが足された（今の先頭は {head[:12]}）{moved}")
         raise _merge_waiting(job, step["what"], head, targets)
-    if held:
-        job.outside.set_draft(job.data["pr"], False)
+    _release_draft(job)
     job.save(merge_approved_head=head, reask=None)
 
 
@@ -172,9 +210,34 @@ def _approval_needed(job: Job, step: Mapping[str, Any]) -> bool:
 def hold_to_approved(job: Job, head: str) -> None:
     """承認した先頭と違う先頭はマージしない。承認を消して `Unapproved` で承認の工程へ戻る。"""
     approved = job.data.get("merge_approved_head")
-    if approved is not None and approved != head:
-        job.save(merge_approved_head=None, reask=f"承認した {approved[:12]} の後に作業ブランチの先頭が {head[:12]} に進んだ")
-        raise Unapproved(job.data["reask"])
+    if approved is None or approved == head:
+        return
+    moved = _changed_since(job, approved, head)
+    if moved is None:
+        job.save(merge_approved_head=head)
+        job.say(f"承認した {approved[:12]} の後はマージ先のマージだけで、変えた中身は同じ → 承認を {head[:12]} へ引き継ぐ")
+        return
+    job.save(merge_approved_head=None, reask=f"承認した {approved[:12]} の後に作業ブランチの先頭が {head[:12]} に進んだ{moved}")
+    raise Unapproved(job.data["reask"])
+
+
+def _change_lines(git: Git, base: str, commit: str) -> list[str]:
+    """`commit` がマージ先 `base` から変えた中身: 分岐点からの差分の、ファイル名と足した・消した行。
+
+    行番号と前後の行は除くので、マージ先をマージして位置がずれても同じになる。"""
+    diff = git.diff_between(git.merge_base(base, commit), commit, "-U0", "--no-color", "--no-ext-diff")
+    return [line for line in diff.splitlines() if not line.startswith(("@@", "index "))]
+
+
+def _changed_since(job: Job, approved: str, head: str) -> Optional[str]:
+    """承認した先頭 `approved` から今の先頭 `head` で、マージ先から変えた中身が変わった所（聞き直しで見せる文）。同じなら None。"""
+    git, base = Git(job.tree), f"{job.data['remote']}/{job.data['base']}"
+    before, after = _change_lines(git, base, approved), _change_lines(git, base, head)
+    if before == after:
+        return None
+    moved = list(difflib.unified_diff(before, after, "承認した差分", "今の差分", n=0, lineterm=""))
+    cut = f"\n…（ほか {len(moved) - SHOWN_LINES} 行）" if len(moved) > SHOWN_LINES else ""
+    return "。承認した差分から変わった所:\n" + "\n".join(moved[:SHOWN_LINES]) + cut
 
 
 def _waiting_on_github(job: Job, wait: str, what: str, pr: int, head: str) -> Waiting:

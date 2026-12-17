@@ -248,6 +248,27 @@ def test_11_a_next_block_with_only_a_watch_left_switches_even_after_the_handover
     assert p.spawn.calls[2][0][-1] == "/goal 次" and p.sec.number == 2
 
 
+def test_a_background_bash_left_at_the_operating_limit_is_stopped_and_the_child_switches(child, tmp_path):
+    # #6376: 上限に達した会話が、TaskStop を読み込んで残った Bash を止め、引継ぎ文書を書いて次のセグメントへ切り替わるまで
+    p, hooks = child()
+    (tmp_path / ".git").mkdir(exist_ok=True)
+    (tmp_path / ".ndf" / "handoff").mkdir(parents=True)
+    line = {"type": "assistant", "message": {"usage": {"input_tokens": FULL}}}
+    (tmp_path / "transcript.jsonl").write_text(json.dumps(line) + "\n", encoding="utf-8")
+    hooks.session()
+    assert hooks.denied({"tool_name": "Bash", "tool_input": {"command": "ls"}})
+    assert "t1（shell）" in hooks.stop(task("shell", "npm run dev"), reply=FENCE)["reason"]
+    assert p.later(10.0).kind == "wait_background"
+    for name, given in (
+        ("ToolSearch", {"query": "select:TaskStop", "max_results": 1}),
+        ("TaskStop", {"task_id": "t1"}),
+        ("Write", {"file_path": str(tmp_path / ".ndf/handoff/next.md"), "content": "# 引き継ぎ\n"}),
+    ):
+        assert not hooks.denied({"tool_name": name, "tool_input": given})
+    assert hooks.stop(reply=FENCE) is None
+    assert p.later(10.0).kind == "switch" and p.spawn.calls[-1][0][-1] == "/goal 次"
+
+
 def test_12_the_guard_moves_an_organizer_and_tells_to_rearm_its_watch(patrol, tmp_path, monkeypatch):
     register(tmp_path, "work1", "work2")
     accounts.use(tmp_path / "state", "work1")

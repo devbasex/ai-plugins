@@ -88,9 +88,17 @@ def test_test_slot_under_a_cli_counts_the_cli_weight_as_its_own(pool, tmp_path):
         assert slot_pool.PARENT_ENV in slot_env
         with slots.gate("pytest .", tmp_path, options=slots.GateOptions(environ=slot_env, **options)) as held:
             assert held.index is not None
-        stranger = slots.GateOptions(environ={}, **{**options, "limits": test_limits.Limits(1, 1, 0)})
-        with pytest.raises(slots.Stopped), slots.gate("pytest .", tmp_path, options=stranger):
-            pytest.fail("CLI の外のテストが CLI のスロットを数えずに取った")
+
+
+def test_a_test_outside_the_cli_waits_for_tests_but_not_for_running_clis(pool, tmp_path):
+    # max_runs が 1 でも、検査の工程のテスト（CLI の外）は動いている CLI の分で待たず、ほかのテストだけを待つ（#6374）
+    options = dict(kind="whole", limits=test_limits.Limits(1, 1, 0), directory=pool, poll=0.01, read_memory=lambda: PLENTY_MIB)
+    with launch_slot.held("claude", read_memory=lambda: PLENTY_MIB) as slot_env:
+        with slots.gate("pytest .", tmp_path, options=slots.GateOptions(environ={}, **options)) as held:
+            assert held.index is not None
+        with slots.gate("pytest .", tmp_path, options=slots.GateOptions(environ=slot_env, **options)):
+            with pytest.raises(slots.Stopped), slots.gate("pytest .", tmp_path, options=slots.GateOptions(environ={}, **options)):
+                pytest.fail("CLI の外のテストが、ほかのテストを待たずに取った")
 
 
 def test_gate_rechecks_the_cache_after_taking_the_slot(pool, monkeypatch):

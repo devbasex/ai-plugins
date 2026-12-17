@@ -4,7 +4,9 @@
 記録（`record`）の `hold` へ実際に変えたファイル・pid・時刻を書いて順番を押さえ、マージされるまで押さえ続ける。
 先に押さえた PR と変えたファイルが重なれば待つ。重ならない PR は待たない。マージで作り直すファイル（`regenerate`）は、AI を呼ばずに
 解けるので重なりに数えない。待つのは順番を付けるためだけで、止めない・失敗にしない（上限の時間を過ぎたら知らせて進む）。
-押さえは、その Issue が進行中（`running`）でプロセスが生きているときだけ効く。生死は pid と開始時刻で見る（pid の使い回しを生きているとみなさない。#6233）。
+押さえは、その Issue が進行中（`running`）でプロセスが生きているときに効く。生死は pid と開始時刻で見る（pid の使い回しを生きているとみなさない。#6233）。
+マージの承認が済んだ後に、聞き直しかマージを待って止まった Issue（`waiting`）の押さえも、プロセスによらず効く。承認が済んでマージを待つ PR を、
+同じファイルに触る PR が追い越して衝突させ、承認を聞き直させないためである。マージの承認が済んだ PR は、再実行しても列の位置を保つ（#6350）。
 記録はマシンごとにあるので、押さえは Issue のロック（`lock`）にも書き、ほかのマシンの押さえはロックから読む。
 CI・検査の失敗を直す間は押さえに `fixing` を付けて順番を譲り、後の PR を先にマージさせる。押さえた時刻は残すので、直して戻れば列の元の位置に着く（#6271）。
 待つ間は、待っている相手と待ち始めた時刻を記録の `waiting` に残す。`ndf supervisor` は待っている `ndf run` を止まりとみなさず、`--status` が相手を出す（#6271）。
@@ -29,8 +31,8 @@ from typing import Any, Optional
 from ndf import process_start
 from ndf.adapters.git import Git, GitError
 from ndf.core.json_files import write_json
-from ndf.domains.run import halt, lock, record, regenerate
-from ndf.domains.run.flow import RUNNING, Halted, Job, now
+from ndf.domains.run import halt, lock, record, regenerate, test_waits
+from ndf.domains.run.flow import RUNNING, WAITING, Halted, Job, approved, now
 
 # デフォルトブランチの CI が落ちている間の、マージを止める求め（記録の保存先の中）
 BASE_HOLD = "merge-hold.json"
@@ -46,9 +48,10 @@ def pr_files(job: Job) -> list[str]:
 def claim_turn(job: Job, files: Sequence[str]) -> None:
     """マージの順番を押さえる。押さえ直しても始めの時刻は変えない（順番を保つ）。
 
-    別のプロセスが書いた押さえは、止まっていた間に後の PR が進んでいるので、列の最後に付け直す。"""
+    別のプロセスが書いた押さえは、止まっていた間に後の PR が進んでいるので、列の最後に付け直す。ただしマージの承認が済んだ PR は位置を保つ。"""
     held = job.data.get("hold")
-    since = held["since"] if held and held["pid"] == os.getpid() else now()
+    kept = held and (held["pid"] == os.getpid() or job.data.get("merge_approved_head"))
+    since = held["since"] if kept else now()
     pid = os.getpid()
     job.save(hold={"pid": pid, "start": process_start.recorded_start(pid), "files": sorted(files), "since": since})
     share_turn(job, {"since": since, "files": sorted(files)})
@@ -81,9 +84,7 @@ def share_turn(job: Job, turn: Optional[dict[str, Any]]) -> None:
 def _live_claims(job: Job) -> dict[int, dict[str, Any]]:
     """ほかの Issue の効いている押さえ（Issue の番号 → 押さえ）。このマシンの記録にある Issue は記録で、ほかはロックで見る。"""
     rows = record.read_all(job.folder)
-    found = {
-        number: data["hold"] for number, data in rows.items() if data.get("hold") and data.get("status") == RUNNING and _alive(data["hold"])
-    }
+    found = {number: data["hold"] for number, data in rows.items() if data.get("hold") and _in_force(data)}
     if job.held is not None:
         try:
             shared = lock.read_turns(job.held.g, job.held.remote)
@@ -94,6 +95,13 @@ def _live_claims(job: Job) -> dict[int, dict[str, Any]]:
         found |= {n: held.turn for n, held in shared.items() if held.turn and (held.machine != who or n not in rows)}
     found.pop(job.number, None)
     return found
+
+
+def _in_force(data: Mapping[str, Any]) -> bool:
+    """押さえが効いているか: 進行中でプロセスが生きているか、マージの承認が済んだ後に待っている（却下の後の待ちは効かない）。"""
+    if data.get("status") == WAITING:
+        return approved(data)
+    return data.get("status") == RUNNING and _alive(data["hold"])
 
 
 def ahead(job: Job, files: Sequence[str]) -> list[int]:
@@ -134,6 +142,8 @@ def waiting_text(waiting: Mapping[str, Any], at: datetime) -> str:
     spent = f"{(at - datetime.fromisoformat(waiting['since'])).total_seconds() / 60:.0f} 分"
     if waiting["kind"] == TURN:
         return f"{_issue_list(waiting['issues'])} のマージを待っている（{spent}）"
+    if waiting["kind"] == test_waits.KIND:  # 子のテストがテストのスロットを待っている（#6374）
+        return f"テストのスロットの待機（{spent}）"
     fixer = f"{_issue_list(waiting['issues'])} が直すのを" if waiting["issues"] else "直るのを"
     return f"{waiting['reason']} → {fixer}待っている（{spent}）"
 

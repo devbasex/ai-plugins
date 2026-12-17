@@ -383,9 +383,10 @@ def _give_back(taken: slot_pool.Taken | None, *, quiet: bool = False) -> None:
 def _take_free_slot(ctx: SlotContext, held: Held) -> slot_pool.Taken | None:
     """テスト 1 本の重みでスロットを取り、オーナーを仮に書く。空きが無い・判定の排他を待ちきれなければ None。"""
     try:
-        env = os.environ if ctx.options.environ is None else ctx.options.environ
-        parent = slot_pool.parent_index(ctx.directory, env)  # LLM の CLI が動かすテストは CLI のスロットを含めて数える
-        taken = slot_pool.take(ctx.directory, ctx.limits.capacity_mib, limits_mod.test_weight_mib(), _owner(None, ctx.cwd), absorbed=parent)
+        # テストはテストの分だけを数える。CLI の分も数えると、`max_runs` が 1 のとき CLI が 1 本でも動く間は検査の工程のテストが流れない（#6374）
+        taken = slot_pool.take(
+            ctx.directory, ctx.limits.capacity_mib, limits_mod.test_weight_mib(), _owner(None, ctx.cwd), uncounted=(slot_pool.CLI_KIND,)
+        )
     except Timeout:  # noqa: NDF401 ファイル: ほかの起動が判定の排他を持ち続けている間は空いていないとして待つ
         return None
     if taken is not None:

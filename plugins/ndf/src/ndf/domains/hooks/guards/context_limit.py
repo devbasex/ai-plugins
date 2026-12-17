@@ -2,7 +2,7 @@
 
 会話の記録の末尾の最後の応答の文脈の量（token）が運用上限（`context_thresholds.lenient` の `limit`。`cwd` から見た設定の
 `relay.context_limit`・`NDF_CONTEXT_LIMIT`・上限の設定の `context.limit`。#3995・#6247）以上なら、引継ぎに要る呼び出し（メインディレクトリの引継ぎ文書の Read・Write・Edit、
-`params.pass_tools`、`params.pass_ndf` の `ndf` のコマンドだけのフォアグラウンド Bash）を除いて止める。`pass_ndf` だけの連結は
+`params.pass_tools` とその 1 つだけを読み込む ToolSearch（#6376）、`params.pass_ndf` の `ndf` のコマンドだけのフォアグラウンド Bash）を除いて止める。
 拒否の文は、先頭に利用者へ伝える 1 文（故障でなく会話の量の上限であること・いつ切り替わるか）と中継の下か外か（頭書きの
 `wrapper` の値）を、続けて注入の上限で切られないよう `--cwd <メインディレクトリ>` での引継ぎ文書の確かめ方と終え方（どちらも
 ndf-next のブロック。中継の下はラッパーが拾い、外は人が貼る）を、後に背景の監視の止め方を書き、今の文脈の量を入れない（#6349）。拒否は数えず、
@@ -295,18 +295,20 @@ def _handoff_bash(ctx, params: dict) -> bool:
 
 
 def _passes(ctx, params: dict) -> bool:
-    """運用上限以上でも通す呼び出し（引継ぎ文書の Read・Write・Edit、`pass_tools`、`pass_ndf` だけの Bash）か。"""
+    """運用上限以上でも通す呼び出し（引継ぎ文書の Read・Write・Edit、`pass_tools` とその読み込み、`pass_ndf` だけの Bash）か。"""
     if ctx.tool in ("Read", "Write", "Edit"):
         path = ctx.tool_input.get("file_path")
         return isinstance(path, str) and _in_handoff(path, ctx.cwd, params["handoff_dir"])
     if ctx.tool in params["pass_tools"]:
         return True
+    if ctx.tool == "ToolSearch":  # 遅延読み込みの Tool は、読み込めなければ通しても使えない（#6376）
+        return ctx.tool_input.get("query") in [f"select:{name}" for name in params["pass_tools"]]
     return ctx.tool == "Bash" and handoff_bash(ctx, params)
 
 
 def _reason(t: Thresholds, under_relay: bool, main: str, handoff_dir: str) -> str:
     """運用上限の拒否の文（利用者へ伝える 1 文・中継の下か外か・メインディレクトリ `main` の引継ぎ文書と確かめ方・終え方・
-    背景の監視の扱い）。今の文脈の量は入れない。
+    背景の監視と Bash の止め方）。今の文脈の量は入れない。
 
     利用者へ伝える 1 文の後は、注入の上限で切られても検査のコマンドと終え方が残るよう、それらを先に置き、メインディレクトリは `--cwd` の 1 回だけ書く
     （文書はその根から解く相対パス。CLI と `_ndf_args_pass` は相対パスを `--cwd` の worktree の根から解く）。
@@ -314,15 +316,15 @@ def _reason(t: Thresholds, under_relay: bool, main: str, handoff_dir: str) -> st
     メインディレクトリでも全文が注入の上限に収まるよう詰める）。保存か検査が失敗したら理由を伝えてブロックを出さない
     （今回の引継ぎが渡らないままセグメントを終えない）。
     """
-    when = "引継ぎを書くと自動で新しい会話へ切り替わる。中継の下" if under_relay else "引継ぎの後のブロックを新しい会話へ貼る。中継の外"
+    when = "引継ぎを書くと自動で新しい会話へ切り替わる。中継の下" if under_relay else "引継ぎを書きブロックを新しい会話へ貼る。中継の外"
     wrapper = "ndf relay" if under_relay else "none"
     doc = shlex.quote(f"{handoff_dir.strip('/')}/<文書>.md")
     return (
         f"利用者へ先に伝える: 故障でなく会話の量が上限（{t.limit} token）に達した。{when}（頭書きの wrapper: {wrapper}）。"
-        f"前景で ndf records --cwd {shlex.quote(main)} handoff check {doc} で引継ぎ文書を確かめ、"
-        "通れば最後に ndf-next のブロックを書いて終え、通らなければ出さない。"
-        "文書には状態を写さず ndf supervisor --status・ndf run --status で読むと書く。"
-        "背景の待ちは TaskStop で止め、張り直す ndf supervisor --wait --after <番号> を書く。"
+        f"前景で ndf records --cwd {shlex.quote(main)} handoff check {doc} が通ったら ndf-next のブロックで終える。"
+        "状態は ndf supervisor --status・ndf run --status で読むと書く。"
+        "背景の待ち・Bash は TaskStop（読込は ToolSearch select:TaskStop）で止め、"
+        "張り直す ndf supervisor --wait --after <番号> を書く。"
         "ndf run は止めない。サブエージェントは終わりを待つ。"
     )
 
@@ -336,6 +338,8 @@ def _notice(tokens: int, t: Thresholds) -> str:
         "オーガナイザーは ndf supervisor --wait の結果を報告し終えた時点か、待ちを TaskStop で止めた時点で切る"
         "（待ちは監視なので、張ったままでも切り替えは止まらない）。run・supervisor の状態は文書に写さない。"
         "運用上限に達すると、引継ぎに要る呼び出しのほかは止まる。"
+        "TaskStop を読み込んでいなければ、今のうちに ToolSearch の select:TaskStop で読み込む。"
+        "利用者に頼まれた起票も上限の前に済ませ、残れば引継ぎ文書に書く。"
     )
 
 

@@ -84,3 +84,33 @@ def test_流すのをやめた種類に後から加わった_Issue_も判断へ�
     after = notices._repo_notices(MAIN, entry)
     assert [(key in before, text) for key, *_m, text in after] == [(False, "同じ失敗（check: 落ちた）で #1 #2 #3 を流すのをやめた")]
     assert failures.count_failure(Fake([]), MAIN, entry, 3, "check", "落ちた") == []  # 同じ Issue の 2 回目は出来事にしない
+
+
+def _wish(text: str) -> list[dict[str, Any]]:
+    return [{"kind": "request", "repo": MAIN, "text": text}]
+
+
+def test_人が流し直すと頼むと_流すのをやめた種類を外し_止めていた_Issue_をキューへ戻す() -> None:
+    entry = {**shape.new_entry(), scope.AUTHORS: scope.ALL, "queue": [4], "repeated": [_repeated([2, 3], upgrade.OWN_VERSION)]}
+    errors = settle.settle_answer(Fake([]), MAIN, entry, {"answer": answer(queue=[3, 4])}, _wish("#3 を流し直す"))
+    assert (entry["repeated"], entry["queue"], errors) == ([], [3, 4, 2], [])
+
+
+def test_流し直した後に同じ失敗がまた続けば_今と同じ回数でやめる() -> None:
+    entry = {**shape.new_entry(), scope.AUTHORS: scope.ALL, "repeated": [_repeated([2, 3], upgrade.OWN_VERSION)]}
+    settle.settle_answer(Fake([]), MAIN, entry, {"answer": answer(queue=[2, 3])}, _wish("#2 を流し直す"))
+    events = [failures.count_failure(Fake([]), MAIN, entry, n, "check", "落ちた") for n in (2, 3)]  # 回数は 2
+    assert (events[0], [r["issues"] for r in entry["repeated"]]) == ([], [[2, 3]])
+
+
+def test_人の頼みが無ければ_判断がキューへ入れても_バージョンが変わるまで流さない() -> None:
+    entry = {**shape.new_entry(), scope.AUTHORS: scope.ALL, "repeated": [_repeated([3], upgrade.OWN_VERSION)]}
+    settle.settle_answer(Fake([]), MAIN, entry, {"answer": answer(queue=[3, 4])}, _wish("#4 を先に"))
+    assert (entry["queue"], shape.repeated_issues(entry)) == ([4], {3})
+
+
+def test_流し直すとき_閉じた_Issue_はキューへ戻さず_repeated_からも消す() -> None:
+    facts = [{"issue": 1, "title": "題 1", "closed": True, "blocked_by": []}]
+    entry = {**shape.new_entry(), scope.AUTHORS: scope.ALL, "facts": facts, "repeated": [_repeated([1, 2, 3], upgrade.OWN_VERSION)]}
+    settle.settle_answer(Fake([]), MAIN, entry, {"answer": answer(queue=[2])}, _wish("#2 を流し直す"))
+    assert (entry["repeated"], entry["queue"]) == ([], [2, 3])

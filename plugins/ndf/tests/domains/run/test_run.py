@@ -48,6 +48,7 @@ class Fake(Outside):
         self.updated: list[tuple[int, str, str]] = []  # 出した PR へ書き直した題と本文（#6236）
         self.required = False  # Issue に承認の前にマージしない指定があるか（#6300）
         self.drafts: list[tuple[int, bool]] = []  # PR を下書きにした（True）・外した（False）順
+        self.draft = False  # PR が今、下書きか（#6361）
         self.finished: set[int] = set()  # マージ済みか閉じた PR（#6291）
         self.next_pr = 70  # 次に出す PR の番号
 
@@ -116,6 +117,10 @@ class Fake(Outside):
 
     def set_draft(self, pr: int, draft: bool) -> None:
         self.drafts.append((pr, draft))
+        self.draft = draft
+
+    def is_draft(self, pr: int) -> bool:
+        return self.draft
 
     def merge(self, pr: int, head: str, checks: object, seconds: float, interval: float, method: Optional[str] = None) -> None:
         self.calls.append("merge")

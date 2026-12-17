@@ -120,6 +120,9 @@ ndf run 120 --approve                        # 承認: ドラフトを外して�
 ndf run 120 --reject "端数の扱いを切り捨てに"   # 却下: 理由を持って実装の工程から作り直し、もう一度止まる
 ```
 
+待つ間に指定が不要になったら、ラベルか本文の文を消して `ndf run 120` を実行し直すと、ドラフトが外れます。
+人がドラフトにした PR は、`ndf run` が自動では外さず、マージの前に理由を示して止まります（人がマージする設定では、止まらずに人のマージを待ちます）。マージしてよければ、ドラフトを外して `ndf run 120` を実行し直します。
+
 ## Hooks
 
 hook は Claude Code と Codex のどちらも `hooks/entry.py` の 1 つのエントリポイントから呼ばれ、事象と Tool が当たる guard を順に動かします。
@@ -127,7 +130,7 @@ guard の一覧と順序は `contracts/hooks/guards.json`、閾値は `contracts
 
 | guard | 事象 | すること |
 | --- | --- | --- |
-| `context-limit` | PreToolUse・PostToolUse | 文脈の量が判断開始の値（既定 300,000）以上なら利用者の入力ごとに 1 度知らせ、運用上限（既定 350,000。`NDF_CONTEXT_LIMIT`）以上なら引継ぎに要る呼び出し（引継ぎ文書の Read・Write・Edit、TaskStop、`ndf records handoff check` と `ndf relay context record` だけの Bash）を除いて止め続ける。サブエージェントは見ない |
+| `context-limit` | PreToolUse・PostToolUse | 文脈の量が判断開始の値（既定 300,000）以上なら利用者の入力ごとに 1 度知らせ、運用上限（既定 350,000。`NDF_CONTEXT_LIMIT`）以上なら引継ぎに要る呼び出し（引継ぎ文書の Read・Write・Edit、TaskStop とその読み込み（ToolSearch の `select:TaskStop`）、`ndf records handoff check` と `ndf relay context record` だけの Bash）を除いて止め続ける。サブエージェントは見ない |
 | `heredoc` | PreToolUse（Bash） | 区切りを引用符で囲まないヒアドキュメントの本文にコマンド置換があるか、文書の引数（`--body`・`--title`・`git` の `-m` など）の二重引用符の中にバッククォートがあれば止める |
 | `sleep` | PreToolUse（Bash） | 前景のループの中の `sleep` と前景の長い `sleep` の待ちを止め、Monitor か背景の起動を勧める |
 | `process-wait` | PreToolUse（Bash） | `pgrep -f` / `pkill -f` をループで繰り返す待ちを止め、完了マーカーのファイルか Monitor で待つよう勧める |
@@ -257,14 +260,14 @@ Codex へ配る Skill のうち frontmatter が `disable-model-invocation: true`
 ```text
 $CODEX_HOME/plugins/cache/<marketplace>/<plugin>/<version>/skills/<skill>/SKILL.md
 # 既定 ($CODEX_HOME=~/.codex) の例:
-# ~/.codex/plugins/cache/ai-plugins/ndf/12.4.1/skills/statusline/SKILL.md
+# ~/.codex/plugins/cache/ai-plugins/ndf/12.4.3/skills/statusline/SKILL.md
 ```
 
 実体のパスは `codex plugin list` で確かめます。
 
 ```bash
 codex plugin list | grep 'ndf@ai-plugins'
-# => ndf@ai-plugins  installed, enabled  12.4.1  <path>
+# => ndf@ai-plugins  installed, enabled  12.4.3  <path>
 ```
 
 Claude Code では `disable-model-invocation: true` とスラッシュコマンドで同じ役割を果たします。
