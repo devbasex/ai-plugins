@@ -16,13 +16,15 @@ from ndf.domains.run import cli as run_cli
 from .conftest import git
 from .test_run import Fake, Hub, _with_phase, run_with_mode
 
+LABELED = f"ラベル `{issues.APPROVAL_LABEL}` による指定"
+
 
 @pytest.fixture
 def held(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Fake:
     """初期開発のフェーズのリポジトリで、承認の前にマージしない指定のある Issue。CLI はこの偽物を使う。"""
     _with_phase(repo, "initial")
     outside = Fake(repo)
-    outside.required = True
+    outside.required = LABELED
     monkeypatch.chdir(repo)
     monkeypatch.setattr(advance, "Outside", lambda main, name, tools, account=None: outside)
     monkeypatch.setattr(run_cli.git.Git, "remote_repo", lambda self: "o/r")
@@ -41,6 +43,7 @@ def test_指定のある_Issue_は初期開発でも_PR_を下書きで出し_�
     assert run_cli.main(["7"]) != 0
     item = _last(capsys)["items"][0]
     assert (item["result"], item["step"], item["mode"]) == ("waiting", "approve_merge", "prototype")
+    assert item["approval"]["asked_by"] == LABELED  # 待つ理由がラベルの指定だと分かる（#6359）
     assert "merge" not in held.calls
     assert held.drafts[0] == (70, True)  # 出した直後に下書きにする
     assert (70, False) not in held.drafts
@@ -75,7 +78,7 @@ def test_指定の無い_Issue_は下書きにせず_承認を待たずにマー
 def test_指定のある_Issue_は承認した先頭から進めば_もう一度下書きにして承認を待つ(repo: Path) -> None:
     _with_phase(repo, "initial")
     outside = Fake(repo)
-    outside.required = True
+    outside.required = LABELED
     assert run_with_mode(repo, outside)["step"] == "approve_merge"
     job = flow.Job.open(7, repo / ".ndf/run", repo, outside)
     flow.answer(job, True)
@@ -90,7 +93,7 @@ def test_指定のある_Issue_は承認した先頭から進めば_もう一度
 def test_reject_の無い_light_の工程でも_指定のある_Issue_の却下は実装の工程へ戻る(repo: Path) -> None:
     _with_phase(repo, "early")
     outside = Fake(repo)
-    outside.required = True
+    outside.required = LABELED
     outside.issue_text = {"title": "文言を直す", "body": "画面の文言だけを変える"}
     assert run_with_mode(repo, outside)["mode"] == "light"
     flow.answer(flow.Job.open(7, repo / ".ndf/run", repo, outside), False, "文言を見直す")
@@ -151,12 +154,19 @@ def _run_unlabeled(repo: Path, body: str | None) -> tuple[Fake, dict]:
 
 
 def test_ラベルが無くても_本文に承認の前にマージしないと書いた_Issue_は承認を待って止まる(repo: Path) -> None:
-    outside, data = _run_unlabeled(repo, "最初の PR は設計の文書だけにし、オーナーの承認の前にマージしない。")
+    outside, data = _run_unlabeled(repo, "## 方針\n\n最初の PR は設計の文書だけにし、\nオーナーの承認の前にマージしない。\n\n表を足す。")
     assert (data["status"], data["step"]) == ("waiting", "approve_merge")
+    # 待つ理由に当たった文を出す（#6359）
+    assert data["approval"]["asked_by"] == "本文の文「最初の PR は設計の文書だけにし、 オーナーの承認の前にマージしない。」"
     assert "merge" not in outside.calls and outside.drafts[0] == (70, True)
     flow.answer(flow.Job.open(7, repo / ".ndf/run", repo, outside), True)
     assert run_with_mode(repo, outside)["status"] == "done"
     assert "merge" in outside.calls
+
+
+def test_承認の後にマージした記録だけの_Issue_は止まらずにマージする(repo: Path) -> None:
+    outside, data = _run_unlabeled(repo, "## 経緯\n\n- 2026-12-16: 設計 PR を、オーナーの承認の後にマージした")
+    assert data["status"] == "done" and outside.drafts == [] and "merge" in outside.calls
 
 
 def test_本文が承認に触れるだけの_Issue_は止まらずにマージする(repo: Path) -> None:
@@ -179,10 +189,16 @@ def test_本文が承認に触れるだけの_Issue_は止まらずにマージ�
         ("- [x] オーナーが承認している", False),  # もう満たした条件
         ("承認の画面を直す。\n\nマージの一覧も直す。", False),
         ("承認を待たずにマージする", False),
+        # 済んだ出来事の記録は求めではない（#6359）
+        ("2026-12-16: 設計 PR を、オーナーの承認の後にマージした", False),
+        ("設計 PR は承認を受けてマージ済み", False),
+        ("承認を得てからマージしました。", False),
+        ("承認の後にマージする", True),
+        ("承認の後にマージしたい", True),
         ("Approved requests are merged into one list.", False),
         ("", False),
         (None, False),
     ],
 )
 def test_ラベルの無い_Issue_の指定の有無は本文の求めで決まる(body: str | None, asks: bool) -> None:
-    assert issues.approval_required(_IssueHub(body), 7) is asks  # type: ignore[arg-type]
+    assert (issues.approval_required(_IssueHub(body), 7) is not None) is asks  # type: ignore[arg-type]

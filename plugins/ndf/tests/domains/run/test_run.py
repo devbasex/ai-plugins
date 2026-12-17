@@ -46,7 +46,7 @@ class Fake(Outside):
         self.waited: list[tuple[int, list[str]]] = []  # 本文の着手の条件に書いた Issue と残り（#6154）
         self.settled = False  # 本文の着手の条件が揃った後か（条件待ちのラベルが外れた）
         self.updated: list[tuple[int, str, str]] = []  # 出した PR へ書き直した題と本文（#6236）
-        self.required = False  # Issue に承認の前にマージしない指定があるか（#6300）
+        self.required: Optional[str] = None  # Issue の承認の前にマージしない指定の出どころ。無ければ None（#6300・#6359）
         self.drafts: list[tuple[int, bool]] = []  # PR を下書きにした（True）・外した（False）順
         self.draft = False  # PR が今、下書きか（#6361）
         self.finished: set[int] = set()  # マージ済みか閉じた PR（#6291）
@@ -112,7 +112,7 @@ class Fake(Outside):
     def update_pr(self, pr: int, title: str, body: str) -> None:
         self.updated.append((pr, title, body))
 
-    def approval_required(self, number: int) -> bool:
+    def approval_required(self, number: int) -> Optional[str]:
         return self.required
 
     def set_draft(self, pr: int, draft: bool) -> None:
