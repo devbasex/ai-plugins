@@ -89,7 +89,8 @@ REASONS = {
     "auth_unresolved": "認証の上書きを確かめる設定が読めないか、値が解けない。その設定を直す",
     "not_registered": "登録が無いか account.json が読めない。ndf relay account add {name} で登録し直す",
     "needs_relogin": "登録し直しが要る `needs_relogin` が立っている（登録し直しの途中で止まったか、認証が取り消された）。ndf relay account add {name} で登録し直す",
-    "projects_not_shared": "アカウントの projects が共有の projects でない実体。中身を共有側へ移して消す",
+    "projects_not_shared": "アカウントの projects が共有の projects でない実体か、付け替えても共有の projects を指さない。中身を共有側へ移して消すか、共有の projects を直す",
+    "projects_unwritable": "アカウントの projects（共有の projects）へ書けない。会話の記録が残らない。共有の projects の権限を直す",
     "lock_timeout": "アカウントの排他を取れない（別のレーンが用意か書き戻しの途中）",
     "refresh_busy": "トークンの更新を待つ期限までに、更新が終わらないか、アカウントの排他を取り直せない。認証ファイルを読まずに見送る",
     "io_error": "アカウントの設定ディレクトリへ書けない（symlink・共有側の作成・権限の補正）",
@@ -778,6 +779,25 @@ def prepare(store: Path, name: str, environ: Mapping[str, str], launch: Launch) 
         if found is None:
             found = time.monotonic()
         time.sleep(0.1)
+
+
+def relink(store: Path, name: str, environ: Mapping[str, str]) -> Optional[str]:
+    """アカウントの排他の中で共有の項目への symlink を `link_shared` で付け替え、`projects` が共有の `projects` で書けるかを確かめる。
+
+    `ndf run` が子を起動する前に打つ（その道は `prepare` を通らない）。`projects` がリンク切れのままだと、子は会話の記録を書けずに
+    動き続け、動いている子を止まりと誤った（#6383）。使えなければ理由の符号（`lock_timeout`・`io_error`・`projects_not_shared`・
+    `projects_unwritable`）、使えれば None。"""
+    w = _where(store, name, environ)
+    try:
+        with reg.locked(store, name):
+            links = link_shared(w.shared, w.account)
+    except reg.AccountLockTimeout:  # noqa: NDF401 ファイル: 排他を取れなければこのアカウントを飛ばす（呼び手が理由を出して次の候補へ）
+        return "lock_timeout"
+    except OSError:  # noqa: NDF401 ファイル: 付け替えられなければこのアカウントを飛ばす（呼び手が理由を出して次の候補へ）
+        return "io_error"
+    if not links.projects_shared:
+        return "projects_not_shared"
+    return None if os.access(w.account / "projects", os.W_OK | os.X_OK) else "projects_unwritable"
 
 
 def _settle_locked(w: _Where, generation: str) -> Optional[str]:
