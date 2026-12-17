@@ -9,6 +9,8 @@
 承認を今の先頭へ引き継ぐ。違えば、違う所だけを `reask` に添えて聞き直す（#6350）。
 承認を取る PR・承認の取り方・マージする主体は、ブランチ戦略の設定の `approval.target`・`approval.via`・`merge.actor` に従う（#6011）。
 GitHub の上の承認かマージを待つときは、材料の `on_github` に何を待つかを書いて止まり、次の実行が GitHub を読み直して続ける（`on_github`）。
+必須の CI の検査が落ちている先頭では承認を求めず、直す工程へ渡す。承認の後にマージを CI で断られたら、承認を有効なまま直す工程へ渡し、
+直した後の先頭へ承認を移して聞き直さない（#6391）。
 """
 
 from __future__ import annotations
@@ -19,10 +21,12 @@ from typing import Any, Optional
 
 from ndf.adapters import github
 from ndf.adapters.git import Git
+from ndf.adapters.github_limits import GitHubError
 from ndf.adapters.github_pulls import pull_url
 from ndf.domains.run import destination, material, on_github
 from ndf.domains.run.ai import Failed
-from ndf.domains.run.flow import Job, Rejected, Unapproved, Waiting, take_answer
+from ndf.domains.run.flow import KEPT_APPROVAL, Job, Rejected, Unapproved, Waiting, take_answer
+from ndf.testing import means
 from ndf.domains.run.reviews import review_line
 
 # 危険が 1 つも無いときも、空の欄にせず何を確かめたかを書く
@@ -169,7 +173,9 @@ def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
     承認を GitHub のレビューで取る設定では、回答でなく、先頭を承認したレビューを待つ。
     Issue に承認の前にマージしない指定（ラベル `ndf: approve-before-merge` か本文の文）があれば、フェーズ・モード・設定・マージ先によらず、
     PR を下書きにして回答（`ndf run <番号> --approve`）を待ち、承認で下書きを外す（#6300）。待つ間に指定が外れたら、回答を待たずに外す（#6361）。
-    待つ材料の `asked_by` に指定の出どころを出す（#6359）。"""
+    待つ材料の `asked_by` に指定の出どころを出す（#6359）。
+    承認の後にマージを CI で断られて直した後（記録の `KEPT_APPROVAL`）は、聞き直さずに承認を今の先頭へ移す。
+    まだ承認の無い先頭の必須の CI の検査が落ちていれば、承認を求めずに `Failed` で直す工程へ渡す（#6391）。"""
     held = job.outside.approval_required(job.number)
     if not held:
         _release_draft(job)
@@ -177,11 +183,12 @@ def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
         job.skip()
         return
     head = Git(job.tree).rev_parse("HEAD")
-    if job.data.get("merge_approved_head") == head:
+    if _approved_already(job, head):
         return
     targets = destination.verify_targets(job)
     if not held and destination.reviewed_on_github(job):
         if not job.outside.reviewed(job.data["pr"], head):
+            _refuse_failed_ci(job, head)
             raise _waiting_on_github(job, on_github.REVIEW, step["what"], job.data["pr"], head)
         job.save(merge_approved_head=head, reask=None)
         return
@@ -192,6 +199,7 @@ def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
     except Rejected as rejected:  # 指定で求めた承認の却下は、工程の `reject` が無くても実装の工程へ戻す
         raise Rejected(rejected.reason, held) from rejected
     if not answered:
+        _refuse_failed_ci(job, head)
         raise _merge_waiting(job, step["what"], head, targets, held)
     shown = job.data["approval"]["head"]
     moved = None if shown == head else _changed_since(job, shown, head)
@@ -200,6 +208,28 @@ def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
         raise _merge_waiting(job, step["what"], head, targets, held)
     _release_draft(job)
     job.save(merge_approved_head=head, reask=None)
+
+
+def _approved_already(job: Job, head: str) -> bool:
+    """先頭 `head` をもう承認したか。承認の後にマージを CI で断られて直した後なら、承認を `head` へ移して真（#6391）。"""
+    if job.data.get("merge_approved_head") == head:
+        return True
+    kept = job.data.get(KEPT_APPROVAL)
+    if not kept:
+        return False
+    job.save(merge_approved_head=head, reask=None, **{KEPT_APPROVAL: None})
+    job.say(f"承認した {kept[:12]} はマージを CI で断られて直した → 承認を有効なまま {head[:12]} へ移す")
+    return True
+
+
+def _refuse_failed_ci(job: Job, head: str) -> None:
+    """承認を求める前に、先頭 `head` の必須の CI の検査を待たずに読み、落ちていれば `Failed` で直す工程へ渡す（#6391）。
+    GitHub を読めなければ、知らせて承認を求める（承認の材料の CI の欄が読めなかったことを示す）。"""
+    checks = means.decide(destination.config_in(job.tree)).required
+    try:
+        job.outside.refuse_failed_checks(job.data["pr"], head, checks)
+    except GitHubError as exc:
+        job.say(f"承認を求める前に CI の結果を読めない（{exc}）→ 読めないまま承認を求める")
 
 
 def _approval_needed(job: Job, step: Mapping[str, Any]) -> bool:
@@ -254,6 +284,12 @@ def _waiting_on_github(job: Job, wait: str, what: str, pr: int, head: str) -> Wa
     return Waiting({**found, on_github.KEY: note})
 
 
+def _keep_approval(job: Job, pr: int, head: str, failed: Failed) -> None:
+    """承認した先頭 `head` の Issue の PR のマージを CI で断られ、直す工程へ渡す（ログがある）なら、承認を有効なまま残す（#6391）。"""
+    if failed.log is not None and pr == job.data["pr"] and job.data.get("merge_approved_head") == head:
+        job.save(**{KEPT_APPROVAL: head})
+
+
 def land(job: Job, step: Mapping[str, Any], pr: int, head: str, checks: Sequence[str]) -> Optional[str]:
     """PR `pr` を先頭 `head` でマージする。人がマージする設定ならマージを送らず、マージされていなければ必須のチェックが通った後に待つ。
     レビューの承認が足りずにマージできないときも、直す工程へ渡さずに待つ。
@@ -265,6 +301,9 @@ def land(job: Job, step: Mapping[str, Any], pr: int, head: str, checks: Sequence
         return None
     try:
         return job.outside.merge(pr, head, checks, step["seconds"], step["interval"], destination.merge_commit(job))
+    except Failed as failed:
+        _keep_approval(job, pr, head, failed)
+        raise
     except on_github.ReviewMissing as short:
         job.say(str(short))
         raise _waiting_on_github(job, on_github.REVIEW, "PR のマージ", pr, head) from short

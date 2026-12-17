@@ -69,6 +69,14 @@ def check_heading(check: ci.Check) -> str:
     return f"## {check.name}: {check.conclusion}\n"
 
 
+def _refuse_failed(hub: github.GitHub, pr: int, reading: ci.Reading) -> None:
+    """読んだ必須のチェックに落ちたものがあれば、落ちたジョブのログの末尾を添えて `Failed`（直す工程が読む）。"""
+    failed = [*reading.failed_tests, *reading.failed_other]
+    if failed:
+        logs = [f"{check_heading(c)}{hub.job_log(c.job)[-TAIL:] if c.job else ''}" for c in failed]
+        raise Failed(f"#{pr} の CI が {len(failed)} 件落ちた", "\n\n".join(logs))
+
+
 class Outside:
     """`main` はメインディレクトリ、`repo` は `<所有者>/<リポジトリ>`、`tools` は AI に許す Tool。
 
@@ -340,10 +348,7 @@ class Outside:
         if not checks:
             return
         reading = ci.Watch(ci.watch_head(hub, pull.head_sha, list(checks), []), seconds, on_round=on_round).run().reading
-        failed = [*reading.failed_tests, *reading.failed_other]
-        if failed:
-            logs = [f"{check_heading(c)}{hub.job_log(c.job)[-TAIL:] if c.job else ''}" for c in failed]
-            raise Failed(f"#{pull.number} の CI が {len(failed)} 件落ちた", "\n\n".join(logs))
+        _refuse_failed(hub, pull.number, reading)
         if reading.verdict == ci.Verdict.MISSING:
             raise Failed(
                 f"#{pull.number} の必須のチェック {', '.join(reading.missing)} が現れない（CI の実行はすべて終わっている）",
@@ -351,6 +356,15 @@ class Outside:
             )
         if reading.verdict != ci.Verdict.PASSED:
             raise Failed(f"#{pull.number} の CI が終わらない: {', '.join([*reading.running, *reading.queued, *reading.missing])}")
+
+    def refuse_failed_checks(self, pr: int, head: str, checks: Sequence[str]) -> None:
+        """先頭 `head` の必須のチェックを待たずに 1 回読み、落ちたものがあればログを添えて `Failed`（承認を求める前に直す工程へ渡す。#6391）。
+
+        動いている・まだ現れないチェックは見ない（終わるのを待つのはマージの工程）。"""
+        if not checks:
+            return
+        hub = self._hub()
+        _refuse_failed(hub, pr, ci.read_head_checks(hub, head, list(checks), []))
 
     def _await_queue(self, hub: github.GitHub, pr: int, seconds: float, interval: float) -> None:
         """PR がマージされるまで待つ。merge queue から外されたら `Failed`。"""
