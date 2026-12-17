@@ -278,6 +278,19 @@ def _add_refusals(errors: list[str], chosen: Sequence[int], held: set[int], why:
     errors += [f"#{n} {why}" for n in chosen if n in held]
 
 
+def _settle_repeated(
+    entry: dict[str, Any], answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], closed: set[int], errors: list[str]
+) -> set[int]:
+    """同じ失敗の繰り返しで流すのをやめた Issue を返す。人の要望が `#番号` で挙げ、判断が流すと決めた種類は数え直す（#6364）。
+    判断が選んでもやめた Issue は、理由を `errors` へ足す。`closed` はこの判断で閉じた Issue。"""
+    shut = closed | {f["issue"] for f in entry[FACTS] if f.get("closed")}
+    release_named_repeated(entry, _named(wishes) & set(answer["queue"]), shut)
+    repeated = repeated_issues(entry)
+    why = "は同じ失敗の繰り返しで流すのをやめたので、NDF のバージョンが変わるか、人の要望が番号を挙げて流し直すと頼むまで流さない"
+    _add_refusals(errors, answer["queue"], repeated, why)
+    return repeated
+
+
 def settle_answer(
     world: World, main: str, entry: dict[str, Any], judged: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]]
 ) -> list[str]:
@@ -311,11 +324,7 @@ def settle_answer(
     parents = set(entry.setdefault(PARENTS, []))  # 前の形の計画の途中の周には項目が無い
     _add_refusals(errors, answer["queue"], parents, "は子の Issue を持ち、ndf run では終えられないので流さない")
     _add_refusals(errors, answer["queue"], waiting, "は本文の着手の条件が揃うのを待つので流さない")
-    shut = closed | {f["issue"] for f in entry[FACTS] if f.get("closed")}
-    release_named_repeated(entry, _named(wishes) & set(answer["queue"]), shut)  # 人が流し直すと頼んだ種類は数え直す（#6364）
-    repeated = repeated_issues(entry)
-    why = "は同じ失敗の繰り返しで流すのをやめたので、NDF のバージョンが変わるか、人の要望が番号を挙げて流し直すと頼むまで流さない"
-    _add_refusals(errors, answer["queue"], repeated, why)
+    repeated = _settle_repeated(entry, answer, wishes, closed, errors)
     never = running | closed | asked | verifying | repeated | approving | outside | parents | waiting
     kept = never | blocked
     ordered = dict.fromkeys([*answer["queue"], *_queued_before(entry, answer)])
