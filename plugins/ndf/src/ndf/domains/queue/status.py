@@ -17,6 +17,7 @@ from ndf.contracts import result
 from ndf.core import places
 from ndf.domains.queue import concurrency, plan, priority, scope, start_waits
 from ndf.domains.queue.account_usage import LIMITED, RESETS
+from ndf.domains.queue.answers import HELD
 from ndf.domains.queue.pause import paused
 from ndf.domains.queue.shape import (
     ANSWERS,
@@ -49,6 +50,8 @@ from ndf.domains.run import material, report
 
 # 認証が切れて判断と新しい ndf run を止めている項目の result
 AUTH_STOPPED = "auth_stopped"
+# 承認を待つが、PR の先頭・CI・衝突が揃うまで問わない項目の result（#6399）
+APPROVAL_HELD = "approval_held"
 # 状態の形のバージョン。項目を消すか意味を変えるときに上げ、足すだけなら上げない
 STATE_FORMAT = 1
 # 待っている理由の種類: 待機（ほかの理由が無い）・前工程待ち（blocked by）・アカウントの上限・認証切れ・中断中・ほかのマシンが流している
@@ -165,7 +168,8 @@ def _release_items(main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
         items.append({**asked, **scope, **material.release_items(ask)})
     if (run := entry[RELEASE_RUN]) is not None:
         approval = {"approval": run["approval"]} if run["state"] == WAITING else {}
-        row = {"kind": "release", "name": run["level"], "repo": main, "result": _OF_RELEASE_RUN[run["state"]][1]}
+        shown = APPROVAL_HELD if run.get(HELD) else _OF_RELEASE_RUN[run["state"]][1]
+        row = {"kind": "release", "name": run["level"], "repo": main, "result": shown}
         items.append({**row, "reason": run["reason"], **approval})
     return items
 
@@ -173,8 +177,9 @@ def _release_items(main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
 def _repo_items(main: str, entry: Mapping[str, Any], common: list[str]) -> list[dict[str, Any]]:
     """リポジトリ 1 つの Issue とバージョンを出す質問の項目。`common` は計画の全体にかかる待っている理由の種類。"""
     items = [{"kind": "issue", "name": f"#{n}", "repo": main, "result": kind, "reason": why} for kind, n, why in _issue_rows(entry)]
-    for a in entry[APPROVALS]:  # 承認待ち: 承認の材料（`ndf run` の記録の approval）を添えて問う（#5918）
-        asked = {"kind": "issue", "name": f"#{a['issue']}", "repo": main, "result": "asking", "reason": a["question"]}
+    for a in entry[APPROVALS]:  # 承認待ち: 承認の材料（`ndf run` の記録の approval）を添えて問う（#5918）。揃うまでは問わない（#6399）
+        held = APPROVAL_HELD if a.get(HELD) else "asking"
+        asked = {"kind": "issue", "name": f"#{a['issue']}", "repo": main, "result": held, "reason": a["question"]}
         items.append({**asked, "approval": a["approval"]})
     holders = {f"#{lk['issue']}": {k: lk.get(k) for k in ("machine", "step", "progressed_at")} for lk in entry["locked"]}
     titles = {f"#{f['issue']}": f["title"] for f in entry[FACTS]}

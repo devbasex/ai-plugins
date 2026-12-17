@@ -42,7 +42,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.contracts import limits
-from ndf.domains.queue import start_waits, trigger
+from ndf.domains.queue import answers, start_waits, trigger
 from ndf.domains.queue.failures import count_failure, forget_user_stops, release_older_repeated, release_version_stops
 from ndf.domains.queue.pause import overdue
 from ndf.domains.queue.scope import AUTHORS, INSIDE, OUTSIDE, SCOPE
@@ -112,7 +112,7 @@ def _sort_run(
     if got == flow.PARTIAL:  # 確かめ待ちへ置く。判断は回さない（次の判断の材料に載る）
         replace_row(entry, VERIFYING, {"issue": number, "reason": reason})
         return False, None
-    if got in FINISHED or got == flow.WAITING:  # 承認待ちは人に問う（`_hold_approval`）。失敗として数えず、判断も回さない
+    if got in FINISHED or got == flow.WAITING:  # 承認待ちは人に問う（`answers.ask_issue`）。失敗として数えず、判断も回さない
         return False, None
     if got in (report.LOST, NEWER_VERSION) or (got == halt.USER_STOP and reason == halt.PAUSE_REASON):
         entry[AGAIN].append(number)
@@ -148,19 +148,6 @@ def _put_stuck(entry: dict[str, Any], row: dict[str, Any], known: bool) -> tuple
         entry[NOTICED].append({k: row[k] for k in ("issue", "state", "step")})
     replace_row(entry, "stuck", row)
     return False, f"#{row['issue']} が止まった（{row['state']}: {row['reason']}）"
-
-
-def _hold_approval(world: World, main: str, entry: dict[str, Any], number: int, step: Optional[str]) -> None:
-    """承認を待つ `ndf run` を、承認の材料（`ndf run` の記録の `approval`。差分・確かめの結果・PR）を添えて人に問う。"""
-    material = world.approval(main, number)
-    note = material.get(on_github.KEY)
-    question = (
-        f"{note['how']}。済むと、回答なしで続きを流す"
-        if note is not None
-        else "本番へのマージを承認するか（何を承認するかと材料は approval）。ndf supervisor --ask で回答する"
-        f"（例「#{number} を承認する」「#{number} を却下する。理由: …」）"
-    )
-    replace_row(entry, APPROVALS, {"issue": number, "step": step, "question": question, "approval": material})
 
 
 def _resume_settled(world: World, main: str, entry: dict[str, Any]) -> None:
@@ -394,13 +381,9 @@ def _observe_release(world: World, main: str, entry: dict[str, Any]) -> None:
     entry["release"] = None
     if got["state"] == WAITING and on_github.KEY in got["approval"]:
         got["reason"] = f"{level} の版上げ: {got['approval'][on_github.KEY]['how']}。済むと、回答なしで続きを流す"
-    elif got["state"] == WAITING:  # 回答の照らし合わせに、材料の PR とバージョンを使う
-        pull = got["approval"]["pr"]
-        name = f"#{pull.rsplit('/', 1)[1]}"
-        got["reason"] = (
-            f"版上げの PR {pull} を本番へマージするか（バージョン {got['approval']['version']}。何を承認するかと材料は approval）。"
-            f"ndf supervisor --ask で回答する（例「{name} を承認する」「{name} はまだ出さない」）"
-        )
+    elif got["state"] == WAITING:  # 問うのは PR の先頭・CI・衝突が揃ってから（#6399）
+        entry[RELEASE_RUN] = answers.ask_release(world, main, level, got)
+        return
     entry[RELEASE_RUN] = release_row(level, **got)
 
 
@@ -445,12 +428,13 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
         states.update({n: (flow.RUNNING, None, None) for n in world.stop(main, stalled)})
     # 他のマシンがロックを取った Issue の承認待ちは古い先頭のものなので問わない（`_sort_run` がキューへ戻す。#6396）
     for n in [n for n in entry["running"] if states[n][0] == flow.WAITING and n not in locked_issues(entry)]:
-        _hold_approval(world, main, entry, n, states[n][1])
+        replace_row(entry, APPROVALS, answers.ask_issue(world, main, n, states[n][1]))
     fix = fix_of(entry)
     if fix in entry["running"] and states[fix][0] in FINISHED:
         entry[BASE_RED][FIX_ENDED] = True
     happened = _settle_runs(world, main, entry, states)
     _resume_settled(world, main, entry)
+    answers.recheck(world, main, entry)
     if pause is not None and entry["running"]:
         world.hold(main, entry["running"], overdue(pause))
     return happened

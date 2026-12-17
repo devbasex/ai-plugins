@@ -29,6 +29,8 @@ RETRIED = "retried"
 PATROL = "patrol"
 # 計画のリポジトリの承認待ち（材料を添えて人に質問する Issue）と、`ndf run` へ渡す前の人の回答の項目
 APPROVALS, ANSWERS = "approvals", "answers"
+# 承認・却下のオプション（`ndf supervisor` と、回答を渡す `ndf run` で同じ名前。#6399）
+APPROVE_OPTION, REJECT_OPTION = "--approve", "--reject"
 # 計画のリポジトリの、確かめ待ち・同じ失敗で流すのをやめた種類・失敗の種類ごとの止まった Issue・バージョンを出すかの質問の項目
 VERIFYING, REPEATED, FAILURES, RELEASE_ASK = "verifying", "repeated", "failures", "release_ask"
 # 自動の PATCH を前のバージョンから最短の間隔が過ぎるまで待たせている理由の項目。待たせていなければ None（#6076）
