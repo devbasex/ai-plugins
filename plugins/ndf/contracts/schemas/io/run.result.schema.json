@@ -52,7 +52,7 @@
         "properties": {
           "kind": {"const": "issue"},
           "name": {"type": "string", "description": "Issue の番号（#<番号>）"},
-          "result": {"type": "string", "enum": ["done", "partial", "skipped_closed", "stopped", "running", "waiting", "lost", "queued", "stopped_by_user", "requested", "not_running", "refused"], "description": "最後まで進んだか、マージしたが満たしていない受け入れ条件が残り Issue を開いたまま残したか（partial）、始める前に Issue が閉じていたので流さなかったか（skipped_closed）、途中で止まったか、承認の工程で回答を待っているか（waiting）、人が --stop で止めたか（stopped_by_user。失敗の stopped・異常終了の lost と別）。--report では、進めている途中で終わった記録の running もある。--status では進めている途中の running と、進めていたプロセスが落ちて進んでいない lost と、渡されたが同時に流す数のスロットが空かずにまだ始めていない queued（待機）もある。--stop では、止めた stopped_by_user・止める求めを書いたが待ちの上限までに止まりを確かめられない requested・動いていないので何もしていない not_running・別のホストで動いていて止められない refused"},
+          "result": {"type": "string", "enum": ["done", "partial", "skipped_closed", "closed_after_stop", "stopped", "running", "waiting", "lost", "queued", "stopped_by_user", "requested", "not_running", "refused"], "description": "最後まで進んだか、マージしたが満たしていない受け入れ条件が残り Issue を開いたまま残したか（partial）、始める前に Issue が閉じていたので流さなかったか（skipped_closed）、途中で止まったか、承認の工程で回答を待っているか（waiting）、人が --stop で止めたか（stopped_by_user。失敗の stopped・異常終了の lost と別）。--report では、進めている途中で終わった記録の running もある。--status では進めている途中の running と、進めていたプロセスが落ちて進んでいない lost と、渡されたが同時に流す数のスロットが空かずにまだ始めていない queued（待機）もあり、AI が何も変えなかった（stop.kind が no_change）で止まった後に Issue が閉じたもの（closed_after_stop。済みで人の対処は必要ない）は stopped でなく closed_after_stop で出す。--stop では、止めた stopped_by_user・止める求めを書いたが待ちの上限までに止まりを確かめられない requested・動いていないので何もしていない not_running・別のホストで動いていて止められない refused"},
           "pr": {"type": ["integer", "null"], "description": "PR の番号。まだ無ければ null"},
           "usd": {"type": "number", "description": "API の単価で換算した AI の費用（USD）。機械が読む値で、人が読む報告には tokens と usd_metered を使う"},
           "usd_metered": {"$ref": "../../schemas/usage.schema.json#/$defs/usd_metered"},
@@ -158,7 +158,7 @@
             "required": ["issue", "kind", "detail", "at"],
             "properties": {
               "issue": {"type": "integer"},
-              "kind": {"enum": ["login_missing", "usage_limit", "input_wait", "relaunch_limit", "check_missing", "ndf_fault", "foreign_child"], "description": "ログインが無い・見ている設定のディレクトリが違う（login_missing）・利用上限で替え先が無い（usage_limit）・工程が端末の入力を待っている（input_wait）・--detach の繰り返しが起動し直しの上限で諦めた（relaunch_limit）・CI の実行がすべて終わっても必須のチェックが現れない（check_missing）・NDF のコードの誤りで工程が落ちた（ndf_fault）・前の回の子の記録がほかのマシンのもので始めなかった（foreign_child）"},
+              "kind": {"enum": ["login_missing", "usage_limit", "input_wait", "relaunch_limit", "check_missing", "ndf_fault", "foreign_child", "no_change"], "description": "ログインが無い・見ている設定のディレクトリが違う（login_missing）・利用上限で替え先が無い（usage_limit）・工程が端末の入力を待っている（input_wait）・--detach の繰り返しが起動し直しの上限で諦めた（relaunch_limit）・CI の実行がすべて終わっても必須のチェックが現れない（check_missing）・NDF のコードの誤りで工程が落ちた（ndf_fault）・前の回の子の記録がほかのマシンのもので始めなかった（foreign_child）・AI が何も変えなかった。作るものが残っていないかを ndf supervisor が判断する前で、人の対処が必要な失敗と違う（no_change）"},
               "detail": {"type": "string", "description": "人が読む理由の文。見分けには kind を使う"},
               "at": {"type": "string", "description": "書いた時刻（UTC の ISO 8601）"},
               "config_dir": {"type": "string", "description": "login_missing: 見ている設定のディレクトリ"},
