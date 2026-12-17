@@ -53,7 +53,7 @@ def _claim_issue(job: flow.Job, repo_git: git.Git, remote: str, who: str, outsid
     if got.lock is None:
         holder = got.holder
         reason = f"他のマシン {holder.machine} が流している（ロックの期限 {holder.expires}）" if holder else "他のマシンが流している"
-        _stop_unlocked(job, reason)
+        _stop_unlocked(job, reason, taken_over=True)
         return False
     job.held = lock.Held(repo_git, remote, got.lock)
     closed = _issue_closed(job, outside)
@@ -134,12 +134,17 @@ def _still_waits(job: flow.Job, outside: Outside) -> bool:
     )
 
 
-def _stop_unlocked(job: flow.Job, reason: str) -> None:
+def _stop_unlocked(job: flow.Job, reason: str, taken_over: bool = False) -> None:
     """ロックを取れなかった Issue を止まりにする。初めて流す Issue は記録にも残す（`ndf supervisor` が理由を読む）。
-    続きの Issue の記録は、止まった工程と承認待ちを失わないように変えない。"""
+    続きの Issue の記録は、止まった工程と承認待ちを失わないように変えない。
+
+    ただし別のマシンがロックを持つ（`taken_over`）承認待ちの記録は、止まりと理由にして残す。先頭はそのマシンが進めるので、
+    このマシンの古い先頭の承認の質問を出し続けると、承認しても戻ってくるうえ本物の質問と並ぶため（#6396）。
+    止まった工程は変えないので、ロックが外れて続きを流せば、承認の工程が今の先頭で材料を作り直して聞き直す。"""
     first = "status" not in job.data
+    stale = taken_over and job.data.get("status") == flow.WAITING
     job.data = {**job.data, "status": flow.STOPPED, "reason": reason, "step": job.data.get("step") or STEP}
-    if first:
+    if first or stale:
         flow.keep(job)
     job.say(f"止まった: {reason}")
 
