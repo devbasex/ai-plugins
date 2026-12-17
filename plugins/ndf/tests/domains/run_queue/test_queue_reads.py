@@ -128,3 +128,18 @@ def test_キューが空いた出来事は_承認待ち以外が終わり_キュ
     world = Fake([])
     world.states = states
     assert observe.observe_repo(world, MAIN, _entry(running=sorted(states), queue=queue), None) == expected
+
+
+def test_他のマシンがロックを取った_Issue_の承認の質問は出さず_出した質問も外してキューの先頭へ戻す(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """古い先頭の承認の質問を残すと、承認しても戻ってきて本物の質問と並ぶ（#6396）。他のマシンの行（locked）だけが出る。"""
+    world = Fake([])
+    taken = {n: SimpleNamespace(machine="b", step="approve_merge", progressed_at="t") for n in (3, 9)}
+    monkeypatch.setattr(world, "locks", lambda main: taken)
+    world.states = {3: WAITING, 4: WAITING}
+    entry = _entry(running=[3, 4], queue=[5], approvals=[{"issue": 9, "approval": {}}, {"issue": 7, "approval": {}}])
+    observe.observe_repo(world, MAIN, entry, None)
+    assert [a["issue"] for a in entry["approvals"]] == [7, 4]  # このマシンだけが流す Issue の質問は残る
+    assert entry["queue"] == [3, 9, 5]  # ロックが外れたら流す
+    assert [(lk["issue"], lk["machine"]) for lk in entry["locked"]] == [(3, "b"), (9, "b")]
