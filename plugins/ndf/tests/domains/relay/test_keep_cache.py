@@ -815,3 +815,24 @@ def test_reusable_looking_back_uses_only_the_latest_line_of_each_earlier_call():
         call("m2", text("b"), usage=use(read=300), at=T0 + 20),
     )
     assert _alive(rows, T0 + 21) == keep_cache.CacheLeft(False, "no-write")
+
+
+def test_report_wakes_pins_hits_and_prices_only_for_matched_woke_results():
+    # 現状固定（#6382）: 対の無い起床の結果・取り合いで負けた起床は率と中央値に入らず、`hit` の無い起床は率だけから外れる
+    later = T0 + 10_000
+    rows = [
+        start(),
+        wake("a", 1700),
+        woke("a", 1710, hit=None, w1h=500),
+        woke("z", 1720, w1h=9_000_000),
+        wake("p", 1800),
+        woke("p", 1810, outcome="preempted", w1h=7_000_000),
+        start(later),
+        wake("b", 13_000, later),
+        woke("b", 13_010, later, hit=False, w1h=2_000),
+    ]
+    got = cli_cache.report(rows)
+    empty = {"wakes": 0, "hits": 0, "rate": None}
+    assert got["hit_rate_by_age"] == {"30m": empty, "45m": empty, "50m": {"wakes": 1, "hits": 0, "rate": 0.0}, "55m": empty, "60m": empty, "60m+": empty}
+    assert (got["wakes"], got["unmatched_wakes"], got["orphan_results"], got["preempted_wakes"]) == (4, 0, 1, 1)
+    assert (got["d_median"], got["wake_cost_median"]) == (2550.0, 12550.0)
