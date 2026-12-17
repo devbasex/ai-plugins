@@ -166,6 +166,13 @@ def waiting_issues(entry: Mapping[str, Any]) -> set[int]:
     return {w["issue"] for w in entry[WAITS]}
 
 
+def open_asks(entry: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """人に問う質問（`asks`）のうち、本文の `## 着手の条件` が揃うのを待つ Issue を除いたもの。条件待ちの Issue は人の作業待ち・
+    条件待ちとして出し、判断の AI が問うと返しても asking にしない（#6423）。"""
+    waiting = waiting_issues(entry)
+    return [a for a in entry["asks"] if a["issue"] not in waiting]
+
+
 def verifying_issues(entry: Mapping[str, Any]) -> set[int]:
     """partial で終わった確かめ待ちの Issue。"""
     return {v["issue"] for v in entry[VERIFYING]}

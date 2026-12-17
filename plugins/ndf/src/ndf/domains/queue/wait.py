@@ -16,7 +16,7 @@ from ndf import cli
 from ndf.contracts import limits, result
 from ndf.domains.queue import events, plan
 from ndf.domains.run import spend
-from ndf.domains.queue.shape import APPROVALS, RELEASE_ASK, REPEATED, VERIFYING, WAITING, initial, release_state
+from ndf.domains.queue.shape import APPROVALS, RELEASE_ASK, REPEATED, VERIFYING, WAITING, initial, open_asks, release_state
 
 LIMIT = "queue.wait"
 # 次の待ちを打つサブコマンドの名前（`ndf supervisor`。SSOT は `cli.COMMANDS`）
@@ -32,6 +32,7 @@ _LABELS = (
     (REPEATED, "同じ失敗が続いた（止まった Issue は reason）"),
     (events.NDF_BUG, "NDF の不具合として起票した"),
     (events.ASKING, "人に問う"),
+    (events.HUMAN_WORK, "人の作業待ち"),
 )
 
 
@@ -115,7 +116,9 @@ def wait_result(tool: str, seen: Seen) -> dict[str, Any]:
         "last_seq": seen.last,
         "running": sum(len(e["running"]) for e in entries),
         "queued": sum(len(e["queue"]) for e in entries),
-        "asking": sum(len(e["asks"]) + len(e[APPROVALS]) + (e[RELEASE_ASK] is not None) + (release_state(e) == WAITING) for e in entries),
+        "asking": sum(
+            len(open_asks(e)) + len(e[APPROVALS]) + (e[RELEASE_ASK] is not None) + (release_state(e) == WAITING) for e in entries
+        ),
         # 前のバージョンが書いた事象には、従量の額とトークンの量が無いので 0 と数える（#6351）
         **spend.total({**spend.charged(None, spend.Spend()), **e} for e in seen.found),
     }

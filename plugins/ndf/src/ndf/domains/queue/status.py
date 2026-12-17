@@ -21,6 +21,7 @@ from ndf.domains.ask import verify
 from ndf.domains.queue import concurrency, plan, priority, scope, start_waits
 from ndf.domains.queue.account_usage import LIMITED, RESETS
 from ndf.domains.queue.answers import HELD
+from ndf.domains.queue.events import HUMAN_WORK
 from ndf.domains.queue.pause import paused
 from ndf.domains.queue.shape import (
     ANSWERS,
@@ -43,6 +44,7 @@ from ndf.domains.queue.shape import (
     initial,
     locked_issues,
     new_entry,
+    open_asks,
     outside_scope,
     repeated_issues,
     shown_issues,
@@ -60,7 +62,7 @@ STATE_FORMAT = 1
 # 待っている理由の種類: 待機（ほかの理由が無い）・前工程待ち（blocked by）・アカウントの上限・認証切れ・中断中・ほかのマシンが流している
 SLOT, BLOCKED_BY, ACCOUNT_LIMIT, AUTH, PAUSED, OTHER_MACHINE = "slot", "blocked_by", "account_limit", "auth", "paused", "other_machine"
 # 本文の着手の条件が揃うのを待つ Issue の項目の result: 人の作業が残る・ほかの条件だけが残る（#6154）
-HUMAN_WORK, WAITING_ON = "human_work", "waiting_on"
+WAITING_ON = "waiting_on"
 # blocked by でキューに入らない Issue の項目の result と、リポジトリごとに出す件数の上限（全体の件数は `blocked_total`）
 BLOCKED, BLOCKED_SHOWN = "blocked", 20
 
@@ -145,7 +147,7 @@ def _issue_rows(entry: Mapping[str, Any]) -> list[tuple[str, int, Optional[str]]
     rows += [(BLOCKED, n, None) for n in _blocked_only(entry)[:BLOCKED_SHOWN]]
     repeated = repeated_issues(entry)  # 流すのをやめた Issue は、判断を待つ止まりと重ねて出さない
     rows += [("stuck", s["issue"], s["reason"]) for s in entry["stuck"] if s["issue"] not in repeated]
-    rows += [("asking", a["issue"], a["question"]) for a in entry["asks"]]
+    rows += [("asking", a["issue"], a["question"]) for a in open_asks(entry)]  # 条件待ちの Issue は問わない（#6423）
     waiting = waiting_issues(entry)  # 条件待ちの Issue は、確かめ待ちと重ねて出さない
     rows += [(VERIFYING, v["issue"], v["reason"]) for v in entry[VERIFYING] if v["issue"] not in waiting]  # 確かめ待ち: reason は残りの条件
     rows += [_waiting_item(w) for w in entry[WAITS]]

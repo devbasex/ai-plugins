@@ -23,6 +23,7 @@
 `ndf run` は PR を下書きで出し、マージの前に承認を待つ（#6300）。
 
 本文の `## 着手の条件` が揃うのを待つ Issue（`waits`）は、判断の AI が回答してもキューへ入れない（#6154）。
+人に問う（`ask`）と回答しても、閉じる前に問う質問になっても問わず、人の作業待ち・条件待ちのまま出す（#6423）。
 
 人の要望が `#番号` で挙げて人の作業を待つと回答した Issue（回答の `wait_human`）は、本文の `## 着手の条件` に人の作業を書いて条件待ちにし、
 その判断から問わず流さない。条件待ちは本文とラベルが持つので、周の境とバージョンの更新の後も残る。本文の `## 進行` に結果が書かれたら、
@@ -317,7 +318,9 @@ def settle_answer(
     untouched = running | verifying | outside | approving | (people - _named(wishes))  # 人の作業を待つ Issue は、人が挙げたときだけ閉じる
     questions = _close_questions(judged, wishes, untouched)
     unclosed = {q["issue"] for q in questions}
-    asks = [*(a for a in answer["ask"] if a["issue"] not in unclosed | waiting), *questions]
+    asking = [*(a for a in answer["ask"] if a["issue"] not in unclosed), *questions]  # 条件待ちは問わない（人の作業待ちで出す。#6423）
+    _add_refusals(errors, list(dict.fromkeys(a["issue"] for a in asking)), waiting, "は本文の着手の条件が揃うのを待つので問わない")
+    asks = [a for a in asking if a["issue"] not in waiting]
     closed = _close_all(world, main, answer, untouched | unclosed, errors)
     asked = {a["issue"] for a in asks}
     _settle_marks(entry, judged)

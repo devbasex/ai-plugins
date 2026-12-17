@@ -1,6 +1,6 @@
 """`ndf supervisor` が人へ知らせるもの（質問・承認待ち・版上げの失敗・同じ失敗の繰り返し・中断の完了）を計画から選び、1 回だけ知らせる（#5896）。
 
-人に問うもの（判断の `asks`・バージョンを出すかの `release_ask`・版上げの PR の承認 `release_run`・回答と違うバージョン種別で出たバージョン `release_mismatch`。待ち通知）・版上げの失敗・同じ失敗の繰り返し（`repeated`）・中断の完了・本文の着手の条件に残る人の作業（#6154）は、状態に出すのに加えて
+人に問うもの（判断の `asks`・バージョンを出すかの `release_ask`・版上げの PR の承認 `release_run`・回答と違うバージョン種別で出たバージョン `release_mismatch`。待ち通知）・版上げの失敗・同じ失敗の繰り返し（`repeated`）・中断の完了・本文の着手の条件に残る人の作業（#6154。人に問うものと分けた種類 `human_work` で知らせる。#6423）は、状態に出すのに加えて
 既存の知らせの口（`ndf notify` の Slack）で知らせる（#5896）。知らせたものは計画の `notified` にキーで残し、回答が来て消えるまで
 同じ知らせを繰り返さない。知らせの口が設定されていなければ、状態に出すだけで計画は止めない。知らせるものは計画の事象にも足す（`events`）。
 """
@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from ndf.domains.queue import start_waits
 from ndf.domains.queue.answers import HELD
-from ndf.domains.queue.events import note_notice
+from ndf.domains.queue.events import HUMAN_WORK, note_notice
 from ndf.domains.queue.shape import (
     APPROVALS,
     FAILED,
@@ -23,6 +23,7 @@ from ndf.domains.queue.shape import (
     REPEATED,
     WAITING,
     WAITS,
+    open_asks,
     release_state,
     slots_used,
 )
@@ -35,7 +36,7 @@ def _repo_notices(main: str, entry: Mapping[str, Any]) -> list[tuple[str, str, s
     """リポジトリ `main` の計画 `entry` で人へ知らせるもの（形は `_notices` と同じ）。"""
     out: list[tuple[str, str, str, str, str]] = []
     for key, kind, rows, how in (
-        ("ask", "question", entry["asks"], "（ndf supervisor --ask で回答する）"),
+        ("ask", "question", open_asks(entry), "（ndf supervisor --ask で回答する）"),
         ("approval", "approval", [a for a in entry[APPROVALS] if not a.get(HELD)], ""),  # まだ問わない承認は知らせない（#6399）
     ):
         out += [(f"{main}|{key}|{a['issue']}", main, kind, f"#{a['issue']}", f"#{a['issue']}: {a['question']}{how}") for a in rows]
@@ -53,7 +54,7 @@ def _repo_notices(main: str, entry: Mapping[str, Any]) -> list[tuple[str, str, s
         out.append((f"{main}|release_failed|{run['reason']}", main, "release_failed", run["level"], text))
     for w in (w for w in entry[WAITS] if start_waits.human_work_of(w)):  # 人の作業が変われば、もう一度知らせる
         what = start_waits.human_work_text(w)
-        out.append((f"{main}|human|{w['issue']}|{what}", main, "question", f"#{w['issue']}", f"#{w['issue']} の人の作業待ち: {what}"))
+        out.append((f"{main}|human|{w['issue']}|{what}", main, HUMAN_WORK, f"#{w['issue']}", f"#{w['issue']} の人の作業待ち: {what}"))
     for r in entry[REPEATED]:  # 後から Issue が加われば、もう一度知らせる（#6292）
         numbers = " ".join(f"#{n}" for n in r["issues"])
         text = f"同じ失敗（{r['kind']}）で {numbers} を流すのをやめた"

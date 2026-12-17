@@ -245,7 +245,7 @@ def test_人への知らせは_バージョン種別の食い違い_版上げの
     assert notices._notices(state, None) == [
         ("/a|release-mismatch|v2.0.0", "/a", "question", "v2.0.0", "種別が違う"),
         ("/a|release_approval|https://x/pull/3|abc", "/a", "approval", "minor", "承認するか"),
-        (f"/a|human|7|{what}", "/a", "question", "#7", f"#7 の人の作業待ち: {what}"),
+        (f"/a|human|7|{what}", "/a", "human_work", "#7", f"#7 の人の作業待ち: {what}"),
         ("/b|release_failed|落ちた", "/b", "release_failed", "patch", "patch の版上げ（ndf run --release）が失敗した: 落ちた"),
     ]
 
