@@ -10,7 +10,7 @@
 
 | 呼び方 | 引数 |
 | --- | --- |
-| `ndf ask answer` | `id`（string・必須・位置）: 質問の ID<br>`--option`（string・任意）: 選んだ選択肢の名前<br>`--note`（string・任意）: 回答の文。どの選択肢でもない回答は、これだけを渡す<br>`--by`（string・任意）: 回答した人の名前 |
+| `ndf ask answer` | `id`（string・必須・位置）: 質問の ID<br>`--option`（string・任意）: 選んだ選択肢の名前<br>`--note`（string・任意）: 回答の文。どの選択肢でもない回答は、これだけを渡す<br>`--by`（string・任意）: 回答した人の名前<br>`--step`（integer・任意）: 検証リクエストの「期待と違う」で、違った手順の番号<br>`--later`（boolean・任意）: 検証リクエストの「できない」の理由を「後で」にする |
 | `ndf ask list` | `--all`（boolean・任意）: 回答済みと取り下げたものも並べる |
 | `ndf ask open` | `--file`（string・任意）: 質問の JSON のファイル（形は schemas/ask.schema.json の input）。省けば標準入力 |
 | `ndf ask retract` | `id`（string・必須・位置）: 質問の ID<br>`--reason`（string・必須）: 取り下げる理由 |

@@ -1,0 +1,99 @@
+"""`ndf supervisor` の検証リクエストの後処理: 人の回答で、対象の Issue を変える（#6389）。
+
+回答は `ndf ask answer`（か画面）が状態の保存先に残す。ここはサイクルごとにまだ Issue へ写していない回答を読み、次を行ってから
+結果のファイル（`ask-applied`）を書く。書いた回答は読み直さない。
+
+| 回答 | 対象の Issue に行うこと |
+| --- | --- |
+| 期待どおり | 着手の条件の行（リクエストの `condition`）にチェックと回答した人・日時を書く。条件がすべてチェック済みなら Issue を閉じる |
+| 期待と違う | 不具合として起票し、結果の行に起票した Issue の URL を書く（起票した Issue の本文は元の Issue を指す） |
+| できない | 結果の行に理由を書く |
+
+どの回答も、本文の `## 検証リクエストの結果` に 1 行を足す。途中で失敗しても、同じ回答で始めからやり直すと同じ結果になる
+（チェック済みの行・同じ結果の行・同じ題の起票を重ねない）。
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any, Protocol
+
+from ndf.core import places
+from ndf.domains.ask import files, verify
+from ndf.domains.run import start_conditions
+
+RESULTS = "## 検証リクエストの結果"
+
+
+class Issues(Protocol):
+    """Issue の管理先（`run.trackers.Tracker`）のうち、ここが使う口。"""
+
+    def link(self, number: int) -> str: ...
+
+    def body(self, number: int) -> str: ...
+
+    def file(self, title: str, text: str, after: str) -> str: ...
+
+    def put_in_body(self, number: int, heading: str, section: str) -> None: ...
+
+    def is_closed(self, number: int) -> bool: ...
+
+    def close(self, number: int, note: str) -> None: ...
+
+
+def unapplied(main: str) -> list[dict[str, Any]]:
+    """リポジトリ `main` から出し、回答が来て、まだ Issue を変えていない検証リクエスト（出した順）。"""
+    folder = places.resolve("ndf-ask", Path(main))
+    names = os.listdir(folder) if folder.is_dir() else []
+    found = [q for n in names if (q := files.question_at(folder, n)) is not None]
+    rows = [q for q in found if q.get("kind") == verify.KIND and q["repo"] == main and q["state"] == files.ANSWERED and q["issue"] is None]
+    return sorted(rows, key=lambda q: q["asked_at"])
+
+
+def change_issue(question: Mapping[str, Any], issues: Issues) -> dict[str, Any]:
+    """回答で対象の Issue を変え、変えた結果（`ask.schema.json` の `applied`）を返す。"""
+    answer, request = question["answer"], question["request"]
+    number = int(request["target"]["ref"].lstrip("#"))
+    stamp = f"{answer['by'] or '回答した人の名前なし'}・{answer['at']}"
+    filed = _file_bug(question, issues, number) if answer["option"] == verify.DIFFERENT else None
+    body = issues.body(number)
+    checked = None
+    if answer["option"] == verify.AS_EXPECTED and "condition" in request:
+        checked = start_conditions.check_condition(body, request["condition"], f"{verify.AS_EXPECTED}: {stamp}")
+    if checked is not None and checked != body:
+        issues.put_in_body(number, start_conditions.HEADING, _section_of(checked, start_conditions.HEADING))
+        body = issues.body(number)
+    extra = "".join(f" {v}" for v in (answer["note"], filed and f"不具合: {filed}") if v)
+    line = f"- {answer['option']}: {request['title']}（{stamp}）{extra}"
+    results = start_conditions.section_text(body, RESULTS)
+    kept = [] if results is None else results.splitlines()
+    if line not in kept:
+        issues.put_in_body(number, RESULTS, f"{RESULTS}\n\n" + "\n".join([*kept, line]) + "\n")
+    closed = checked is not None and start_conditions.all_checked(checked) and not issues.is_closed(number)
+    if closed:
+        issues.close(number, f"検証リクエスト「{request['title']}」が期待どおりで、着手の条件がすべて済んだ")
+    return {"issue": issues.link(number), "checked": checked is not None, "closed": closed, "filed": filed, "at": files.now()}
+
+
+def keep_result(main: str, ident: str, applied: Mapping[str, Any]) -> None:
+    """Issue を変えた結果を残す。以後のサイクルはこの回答を読まない。"""
+    files.publish_record(files.question_file(places.resolve("ndf-ask", Path(main)), files.APPLIED, ident), applied)
+
+
+def _file_bug(question: Mapping[str, Any], issues: Issues, number: int) -> str:
+    """「期待と違う」を不具合として起票し、URL を返す。同じ題の Issue をリクエストの後に作っていれば、作らずにその URL。"""
+    answer, request = question["answer"], question["request"]
+    step = request["steps"][answer["step"] - 1]
+    text = (
+        f"検証リクエストの手順 {answer['step']} が期待と違った。\n\n- 元の Issue: {issues.link(number)}\n"
+        f"- 開く所: {step['open']}\n- すること: {step['do']}\n- 期待: {step['expect']}\n- 起きたこと: {answer['note']}\n\n"
+        f"{verify.request_text(question)}"
+    )
+    return issues.file(f"検証で期待と違った: {request['title']}", text, question["asked_at"])
+
+
+def _section_of(body: str, heading: str) -> str:
+    """本文の見出し `heading` の章を、見出しごと返す（`put_in_body` へ渡す形）。"""
+    return f"{heading}\n\n{start_conditions.section_text(body, heading)}\n"

@@ -4,7 +4,8 @@
 本文の `## 着手の条件` が揃うのを待つ Issue は、人の作業が残れば人の作業待ち（`human_work`。reason は人がすることと済んだことの書き方）、
 ほかは条件待ち（`waiting_on`。reason は揃っていない条件）として出す（#6154）。
 流している Issue がマージの前で先の PR などを待っていれば、reason に待っている相手と時間を出す（#6271）。
-題と blocked by の相手は周が計画に残した値（`shape.FACTS`）で、読んだ時刻を `metrics.repos` の `facts_at` に出す（#5998）。"""
+題と blocked by の相手は周が計画に残した値（`shape.FACTS`）で、読んだ時刻を `metrics.repos` の `facts_at` に出す（#5998）。
+回答を待つ検証リクエスト（`ndf ask`）は、計画の外でも `verification` の項目に出し、reason に回答の仕方を書く（#6389）。"""
 
 from __future__ import annotations
 
@@ -15,6 +16,8 @@ from typing import Any, Optional
 
 from ndf.contracts import result
 from ndf.core import places
+from ndf.domains.ask import store as ask_store
+from ndf.domains.ask import verify
 from ndf.domains.queue import concurrency, plan, priority, scope, start_waits
 from ndf.domains.queue.account_usage import LIMITED, RESETS
 from ndf.domains.queue.answers import HELD
@@ -219,6 +222,24 @@ def _auth_items(entries: Mapping[str, Mapping[str, Any]], runner: Optional[Mappi
     ]
 
 
+def _request_items() -> list[dict[str, Any]]:
+    """回答を待つ検証リクエストの項目。name は ID、reason は 1 文と回答の仕方。"""
+    folder = places.resolve("ndf-ask", Path.cwd())
+    found = ask_store.questions(folder, False) if folder.is_dir() else []
+    return [
+        {
+            "kind": verify.KIND,
+            "name": q["id"],
+            "repo": q["repo"],
+            "result": "asking",
+            "title": q["request"]["title"],
+            "reason": f"{q['question']}。{verify.answer_guide(q['id'])}",
+        }
+        for q in found
+        if q.get("kind") == verify.KIND
+    ]
+
+
 def _repo_metrics(main: str, entry: Mapping[str, Any], state: Mapping[str, Any]) -> dict[str, Any]:
     """リポジトリ 1 つの状態の値（優先と流してよい範囲の設定は呼び手が足す）。"""
     return {
@@ -258,7 +279,7 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
     common = [PAUSED] if pause is not None else []
     common += [ACCOUNT_LIMIT] if usage is not None and usage["state"] == LIMITED else []
     items = [item for main, entry in entries.items() for item in _repo_items(main, entry, common)]
-    items += _auth_items(entries, runner)
+    items += _auth_items(entries, runner) + _request_items()
     stopping = sum(stopping_runs(main, entry) for main, entry in entries.items())
     phase = "running" if pause is None else "pausing" if stopping else "paused"
     env = os.environ

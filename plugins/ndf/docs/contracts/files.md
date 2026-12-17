@@ -10,6 +10,7 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `archived-docs` | `issues-old` repo:issues/old | `<name>.md` | document | 追跡 | クリーンアップの工程 | kept | 内部（予告なく変えてよい） |
 | `ask` | `ndf` repo:.ndf | `ask.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
+| `ask-applied` | `ndf-ask` state:ask | `<id>/applied.json` | exchange | — | ndf supervisor（RN2。検証リクエストの回答で対象の Issue を変えた結果。書いた後は同じ回答で Issue を変え直さない。#6389） | kept | 内部（予告なく変えてよい） |
 | `ask-journal` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `ask.jsonl` | record | — | 人への質問の守り（M3a） | kept | 公開 |
 | `ask-question` | `ndf-ask` state:ask | `<id>/question.json` | exchange | — | ndf ask open（RN3。判断の材料を持つ質問。#5995） | kept | 内部（予告なく変えてよい） |
 | `ask-received` | `ndf-ask` state:ask | `<id>/received.json` | exchange | — | ndf ask wait と hook の ask-unread（RN3。待つ側が回答を受け取ったマーカー。#5995・#6001） | kept | 内部（予告なく変えてよい） |

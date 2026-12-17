@@ -45,13 +45,13 @@
     },
     "items": {
       "type": "array",
-      "description": "--status: 計画にある Issue と、人に問うているバージョンを出す判断と起動した版上げ（release）と、切れた認証（auth）。tmux で動かし始めたとき（--detach）はそのセッション。--wait: 前の待ちからの事象（番号の順）と、流している Issue",
+      "description": "--status: 計画にある Issue と、人に問うているバージョンを出す判断と起動した版上げ（release）と、切れた認証（auth）と、回答を待つ検証リクエスト（verification。title は題、reason に回答の仕方）。tmux で動かし始めたとき（--detach）はそのセッション。--wait: 前の待ちからの事象（番号の順）と、流している Issue",
       "items": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "kind": {"enum": ["issue", "release", "session", "auth", "queue"]},
-          "name": {"type": "string", "description": "Issue の番号（#<番号>）・バージョン種別（patch・minor・major）・セッションの名前・切れた認証の種類（gh・claude・cloud）・出したバージョンのタグ（--wait）・計画の全体の事象は queue（--wait）"},
+          "kind": {"enum": ["issue", "release", "session", "auth", "queue", "verification"]},
+          "name": {"type": "string", "description": "Issue の番号（#<番号>）・バージョン種別（patch・minor・major）・セッションの名前・回答を待つ検証リクエストの ID（ndf ask）・切れた認証の種類（gh・claude・cloud）・出したバージョンのタグ（--wait）・計画の全体の事象は queue（--wait）"},
           "repo": {"type": "string", "description": "リポジトリのメインディレクトリ"},
           "result": {"type": "string", "enum": ["running", "queued", "blocked", "locked", "stuck", "asking", "approval_held", "answered", "verifying", "waiting_on", "human_work", "repeated", "started", "auth_stopped", "done", "released", "ndf_bug", "idle", "paused"], "description": "流している・キューにある・開いた blocked by が残ってキューに入らない（リポジトリごとに 20 件まで）・他のマシンが流している・止まって判断を待つ・人に問うている（承認待ちの Issue を含む）・承認を待つが PR の今の先頭が材料の先頭と同じで CI が通り衝突が無くなるまで問わない（reason に理由）・人の承認の回答を ndf run へ渡す前・確かめ待ち（ndf run が partial で終わり、閉じず流し直さない）・本文の着手の条件が揃うのを待つ（人の作業は残っていない）・本文の着手の条件に人の作業が残る・同じ失敗が続いて流すのをやめた（name は止まった Issue）・tmux で動かし始めた・認証が切れてそのリポジトリの判断と新しい ndf run を止めている。--wait だけの語: 終わった・バージョンを出した・NDF の不具合を起票した・流しているものが無くなった・中断が済んだ"},
           "reason": {"type": ["string", "null"], "description": "停止理由か、人に問うている内容か、確かめ待ちの残りの受け入れ条件か、着手の条件のうち揃っていないものか、人がすることと済んだことの書き方か、同じ失敗の種類か、認証が切れた理由と直し方か、--wait の事象の内容"},
