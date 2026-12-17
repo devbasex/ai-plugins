@@ -1,0 +1,7 @@
+{
+  "summary": "ndf supervisor が進まない ndf run（バージョンの入れ替えで止める前のバージョンのものを含む）に止める求めを書いてから、工程の境目に来なければ緊急停止へ切り替えるまでの秒（#6425）。--within を渡さないときの既定",
+  "seconds": 300,
+  "read_by": [
+    "ndf.domains.queue.world"
+  ]
+}

@@ -51,7 +51,7 @@ from ndf.domains.queue.shape import (
     slots_used,
     waiting_issues,
 )
-from ndf.domains.run import material, report
+from ndf.domains.run import material, report, stops
 
 # 認証が切れて判断と新しい ndf run を止めている項目の result
 AUTH_STOPPED = "auth_stopped"
@@ -189,10 +189,13 @@ def _repo_items(main: str, entry: Mapping[str, Any], common: list[str]) -> list[
     holders = {f"#{lk['issue']}": {k: lk.get(k) for k in ("machine", "step", "progressed_at")} for lk in entry["locked"]}
     titles = {f"#{f['issue']}": f["title"] for f in entry[FACTS]}
     merging = merge_waits(main, entry)
+    stopped_now = emergency_stops(main, entry)
     for item in items:
         item["title"] = titles.get(item["name"])
         if item["result"] == "running" and item["name"] in merging:
             item["reason"] = merging[item["name"]]
+        if item["result"] in ("running", "stuck") and item["name"] in stopped_now:
+            item["reason"] = stopped_now[item["name"]]
         if item["result"] == "locked":
             item["holder"] = holders[item["name"]]
         if item["result"] in ("queued", BLOCKED):
@@ -206,6 +209,16 @@ def merge_waits(main: str, entry: Mapping[str, Any]) -> dict[str, str]:
     """流している Issue のうち、マージの前で先の PR などを待っているものの、待っている相手と時間（#6271）。"""
     rows = report.progress_rows(places.resolve("ndf-run", Path(main)), entry["running"]) if entry["running"] else []
     return {r["name"]: r["reason"] for r in rows if r.get("waiting")}
+
+
+def emergency_stops(main: str, entry: Mapping[str, Any]) -> dict[str, str]:
+    """流している・止まった Issue のうち、緊急停止で止めたもの（止まりの記録の `stops.EMERGENCY`）の、理由と止めた工程（#6425）。"""
+    numbers = [*entry["running"], *(s["issue"] for s in entry["stuck"])]
+    try:
+        notes = stops.read(places.resolve("ndf-run", Path(main)), numbers) if numbers else {}
+    except places.PlaceError:  # ファイル: 消えたリポジトリの止まりの記録は読めない。ほかの項目はそのまま出す
+        return {}
+    return {f"#{n}": f"{note['detail']}（止めた工程: {note.get('step')}）" for n, note in notes.items() if note["kind"] == stops.EMERGENCY}
 
 
 def stopping_runs(main: str, entry: Mapping[str, Any]) -> int:

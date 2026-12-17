@@ -1,13 +1,14 @@
 """`ndf supervisor` の中断の求め（計画の保存先の `pause.json`）。
 
 中断（`pause.json` がある）の間は、新しい判断と新しい `ndf run` を始めず、流している `ndf run` に工程の境目で止まる求め（`ndf run --stop` と
-同じ `halt`）を書く。時間の上限を過ぎたら今の工程の子を止める。中断で止まった（理由が `halt.PAUSE_REASON`）`ndf run` は計画に残し、
+同じ `halt`）を書く。時間の上限を過ぎたら、工程の境目を待たずに止める（緊急停止。#6425）。中断で止まった（理由が `halt.PAUSE_REASON`）`ndf run` は計画に残し、
 再開で続きを起動する。人が `ndf run --stop` で個別に止めたものは、中断の間でも止まりとして判断へ渡す。
 """
 
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 from collections.abc import Mapping, Sequence
@@ -15,7 +16,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.core.json_files import write_json
-from ndf.domains.run import children, halt
+from ndf.domains.run import halt
+from ndf.domains.run import stop as run_stop
 
 PAUSE = "pause.json"
 
@@ -43,11 +45,15 @@ def overdue(pause: Mapping[str, Any]) -> bool:
 
 
 def hold_runs(run_folder: Path, numbers: Sequence[int], overdue: bool) -> None:
-    """`ndf run` の記録の保存先 `run_folder` の Issue `numbers` に、中断で止まる求めを書く。`overdue` なら今の工程の子も止める。"""
+    """`ndf run` の記録の保存先 `run_folder` の Issue `numbers` に、中断で止まる求めを書く。`overdue` なら工程の境目を待たずに止める。"""
     for number in numbers:
         halt.request_pause(run_folder, number)
-        if overdue:  # 急ぐとき: 今の工程を捨てて止める。記録は最後に済んだ工程まで残る
-            try:
-                children.stop_recorded(run_folder, number)
-            except children.Refused as exc:  # 別のホストの子は止められない。工程の境目で止まる
-                print(f"#{number} の子を止められない: {exc}", file=sys.stderr, flush=True)
+    if not overdue:
+        return
+    # 時間の上限を過ぎた: 工程の境目を待たずに止める（緊急停止。#6425）。再開で、止めた工程の頭からやり直す
+    items, notes = run_stop.stop_now(run_folder, list(numbers), os.environ, halt.PAUSE_NOW_REASON)
+    for item in items:
+        if item["result"] == halt.REQUESTED:
+            notes.append(f"{item['name']} を緊急停止できない: {item['reason']}")
+    for note in notes:
+        print(note, file=sys.stderr, flush=True)

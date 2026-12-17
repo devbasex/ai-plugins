@@ -447,6 +447,12 @@ def fork(workflow_id: str, start_step: int, new_id: str, queue_name: str | None 
     return handle.get_result()
 
 
+def cancel(workflow_id: str) -> None:
+    """耐久ワークフロー `workflow_id` を取り消す（`CANCELLED`。回復でも流し直さない）。"""
+    _load()
+    DBOS.cancel_workflow(workflow_id)
+
+
 def result(workflow_id: str) -> Any:
     """耐久ワークフローが終わるまで待ち、結果を返す（回復で流れている途中のものも待つ）。"""
     _load()

@@ -9,6 +9,8 @@
 - 求めには書いた側（コマンド・PID・会話）を残し、止まりの記録の `halted_by` に写す。求めが消えた・読めない・書いた側の無い求めは、
   人が止めたと確かめられないので `stopped_by_user` にせず、理由を添えた `stopped` で止める（#6397）
 - 記録の `step` は止まった工程のままなので、同じ番号でもう一度実行すると止まった工程から続く。もう一度実行したときは前の求めを消してから始める
+- 緊急停止（`--stop --now`。#6425）は工程の境目を待たない。止める側が、求めに緊急停止したこと（`now`）・止めた工程（`step`）・時刻を書き、
+  流している `ndf run` のプロセスと子を止める（`stop.stop_now`）。進める側は求めを読まずに終わるので、止まりの記録（`stops`）にも残す
 """
 
 from __future__ import annotations
@@ -36,6 +38,19 @@ UNKNOWN_REASON = (
 )
 # `ndf supervisor --pause` の中断で止めた理由。計画はこの理由で個別の `--stop` と見分け、再開で続きを起動する（#5974）
 PAUSE_REASON = "ndf supervisor --pause の中断で止めた。ndf supervisor --resume で、止まった工程から続く"
+# 緊急停止（工程の境目を待たずにプロセスごと止めた。#6425）の理由。人の `--stop --now`・中断と停止の `--within` 切れ・進まない `ndf run`
+NOW_REASON = (
+    "人が ndf run --stop --now で、工程の境目を待たずに止めた（緊急停止）。同じ番号でもう一度実行すると、止めた工程の頭からやり直す"
+)
+# 中断・停止の緊急停止は、中断で止めたもの（`PAUSE_REASON`）と同じく、計画が再開で続きを起動する
+PAUSE_NOW_REASON = (
+    "ndf supervisor の中断・停止で --within の秒を過ぎても工程の境目に来ないので、工程の境目を待たずに止めた（緊急停止）。"
+    "ndf supervisor --resume で、止めた工程の頭から続く"
+)
+STALL_NOW_REASON = (
+    "ndf supervisor が止める求めを書いてから決まった秒を過ぎても工程の境目に来ないので、工程の境目を待たずに止めた（緊急停止）。"
+    "同じ番号でもう一度実行すると、止めた工程の頭からやり直す"
+)
 # `--stop` の結果の items の result（止めたものは USER_STOP）: 求めは書いたが待ちの上限までに止まりを確かめられない・動いていない
 REQUESTED, NOT_RUNNING = "requested", "not_running"
 
@@ -50,9 +65,24 @@ def writer() -> dict[str, Any]:
     return {"command": shlex.join(sys.argv), "pid": os.getpid(), "session": session}
 
 
-def request(folder: Path, number: int, reason: str = REASON) -> None:
-    """Issue `number` を止める求めを、書いた側（`writer`）を添えて書く。`reason` は止まりの記録に残る理由。"""
-    write_json(_path(folder, number), {"issue": number, "at": time.time(), "reason": reason, "by": writer()})
+def request(folder: Path, number: int, reason: str = REASON, **extra: Any) -> None:
+    """Issue `number` を止める求めを、書いた側（`writer`）を添えて書く。`reason` は止まりの記録に残る理由、`extra` は緊急停止の値。
+
+    書き直しても、最初に求めた時刻（`since`）は残す（`ndf supervisor` が緊急停止へ切り替える時を数える。#6425）。"""
+    at = time.time()
+    since = requested_since(folder, number)
+    write_json(
+        _path(folder, number),
+        {"issue": number, "at": at, "since": at if since is None else since, "reason": reason, "by": writer(), **extra},
+    )
+
+
+def requested_since(folder: Path, number: int) -> Optional[float]:
+    """Issue `number` を最初に止めると求めた時刻（`time.time`）。求めが無い・読めなければ None。"""
+    try:
+        return float(json.loads(_path(folder, number).read_text(encoding="utf-8"))["since"])
+    except (OSError, ValueError, KeyError, TypeError):  # noqa: NDF401 ファイル: 消えた・壊れた求めは、書いた時刻が分からない
+        return None
 
 
 def request_pause(folder: Path, number: int) -> None:
@@ -62,13 +92,13 @@ def request_pause(folder: Path, number: int) -> None:
 
 
 def read(folder: Path, number: int) -> Optional[dict[str, Any]]:
-    """Issue `number` を止める求めの理由（`reason`）と書いた側（`by`）。消えた・読めない・どちらかが無い求めは None。"""
+    """Issue `number` を止める求めの理由（`reason`）と書いた側（`by`）と緊急停止か（`now`）。消えた・読めない・理由か書いた側が無い求めは None。"""
     try:
         got = json.loads(_path(folder, number).read_text(encoding="utf-8"))
         reason, by = got["reason"], got["by"]
     except (OSError, ValueError, KeyError, TypeError):  # noqa: NDF401 ファイル: 消えた・壊れた求めは、呼び手が書いた側の分からない止まりとして記録する
         return None
-    return {"reason": str(reason), "by": by} if isinstance(by, dict) else None
+    return {"reason": str(reason), "by": by, "now": got.get("now") is True} if isinstance(by, dict) else None
 
 
 def requested(folder: Path, number: int) -> bool:

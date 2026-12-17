@@ -384,11 +384,12 @@ def test_中断の間は判断も起動もせず_流している_ndf_run_に止�
     assert state["repos"][MAIN]["running"] == [1, 3]
 
 
-def test_中断で止まった_ndf_run_は再開の後に読んでも続きを起動し_人が個別に止めたものは判断へ渡す(tmp_path: Path) -> None:
+@pytest.mark.parametrize("paused", [halt.PAUSE_REASON, halt.PAUSE_NOW_REASON], ids=["工程の境目", "緊急停止"])
+def test_中断で止まった_ndf_run_は再開の後に読んでも続きを起動し_人が個別に止めたものは判断へ渡す(tmp_path: Path, paused: str) -> None:
     world = Fake([answer(queue=[1, 2]), answer()], concurrency=2)
     plan.turn(tmp_path, world, [MAIN])
     world.calls.clear()
-    world.states[1] = ("stopped_by_user", "run", halt.PAUSE_REASON)
+    world.states[1] = ("stopped_by_user", "run", paused)
     world.states[2] = ("stopped_by_user", "run", halt.REASON)
     state = plan.turn(tmp_path, world)  # 計画が中断の間に止まりを読まないまま再開した
     assert world.calls == [("judge", (f"出来事: #2 が止まった（stopped_by_user: {halt.REASON}）",)), ("launch", 1)]

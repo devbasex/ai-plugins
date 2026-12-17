@@ -36,7 +36,7 @@
 `--detach` は `ndf run --detach` と同じく、専用の tmux のサーバーの中で動かしてすぐに戻る。
 要望・中断・再開は回っている周へ DBOS のメッセージで届け、休んでいる計画を進める。
 `--pause` の間は新しい判断と新しい `ndf run` を始めず、流している `ndf run` には工程の境目で止まる求めを書く。
-`--within` の秒を過ぎたら、今の工程を捨てて止める（再開でその工程からやり直す）。状態の `metrics.state` は
+`--within` の秒を過ぎたら、工程の境目を待たずに `ndf run` のプロセスと子を止める（緊急停止。再開でその工程の頭からやり直す。#6425）。状態の `metrics.state` は
 `running`・`pausing`（止まるのを待つ Issue の数は `metrics.stopping`）・`paused` のどれか。
 `--stop` は中断で `ndf run` が止まってから、スーパーバイザーと `--detach` の繰り返しを終わらせ、`runner.json` と中断の求めを消す（`stop`。#6254）。
 認証（gh・`claude auth status`・クラウド）が切れたリポジトリは、種類ごとに `kind` が `auth` の項目（`result` は `auth_stopped`）を出し、
@@ -135,7 +135,12 @@ def _parser() -> argparse.ArgumentParser:
         "次の ndf supervisor（--detach）で続きから回る",
     )
     one.add_argument("--leave", action="store_true", help="打った所のリポジトリを計画から外す。流している ndf run は終わるまで流す")
-    p.add_argument("--within", type=float, metavar="秒", help="--pause・--stop の時間の上限。過ぎたら今の工程を捨てて止める")
+    p.add_argument(
+        "--within",
+        type=float,
+        metavar="秒",
+        help="--pause・--stop の時間の上限。過ぎたら工程の境目を待たずに ndf run のプロセスと子を止める（緊急停止）",
+    )
     p.add_argument("--after", type=int, metavar="番号", help="--wait の、前の待ちが返した最後の事象の番号。省けば今の最後の番号")
     return p
 

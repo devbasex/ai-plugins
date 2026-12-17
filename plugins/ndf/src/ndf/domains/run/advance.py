@@ -41,6 +41,7 @@ def run_all(
     ready = _stop_previous_children(_refuse_busy(jobs), folder)
     for left in children.sweep_scratch(folder):  # 前の回の子を止めた後に、落ちた回の一時領域を消す
         say(f"落ちた実行の一時領域 {left} を消せない")
+    _restart_emergency(ready, folder)
     for job in ready:  # もう一度実行した Issue は、前の --stop の求めと止まりの記録を残さない
         halt.withdraw_request(folder, job.number)
     stops.unset(folder, [j.number for j in ready])
@@ -110,6 +111,16 @@ def _stop_previous_children(jobs: Sequence[flow.Job], folder: Path) -> list[flow
             job.say(f"前の回の子のプロセスの組 {', '.join(map(str, stopped))} が残っていたので止めた")
         ready.append(job)
     return ready
+
+
+def _restart_emergency(jobs: Sequence[flow.Job], folder: Path) -> None:
+    """緊急停止（`--stop --now`）で止めた Issue を、止めた工程の頭からやり直す記録にする（#6425）。止まりの記録は呼び手が消す。"""
+    notes = stops.read(folder, [j.number for j in jobs])
+    for job in jobs:
+        note = notes.get(job.number)
+        if note is not None and note["kind"] == stops.EMERGENCY:
+            flow.after_emergency(job, note)
+            job.say(f"緊急停止で止めた工程 {job.data['step']} の頭からやり直す")
 
 
 def _claim_and_run(job: flow.Job, main: Path) -> None:
