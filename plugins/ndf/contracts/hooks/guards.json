@@ -138,8 +138,22 @@
       "fail_closed": false
     },
     {
+      "name": "human-action",
+      "summary": "会話を起動した画面（NDF_ASK_SCREEN）があるとき、人の操作を待つコマンド（params.commands。gh auth refresh など）を前景で打つ呼び出しを止め、Bash の run_in_background で裏で流すよう返す。会話が止まり、画面から文を送っても進まなくなるのを防ぐ（#6387）",
+      "module": "ndf.domains.hooks.guards.human_action",
+      "events": ["PreToolUse"],
+      "tools": ["Bash"],
+      "order": 32,
+      "strict": false,
+      "suggests": [{"tool": "Bash", "input": {"command": "gh auth refresh -s project", "run_in_background": true}}],
+      "deny_key": "command",
+      "limits": [],
+      "params": {"commands": ["gh auth refresh", "gh auth login"]},
+      "fail_closed": false
+    },
+    {
       "name": "ask-redirect",
-      "summary": "会話を起動した画面（NDF_ASK_SCREEN）があるとき、判断の区分（ndf-ask:）の付いた AskUserQuestion を止め、ndf ask open で出し直すよう返す。区分の無い質問・承認ゲートの質問・複数を選ぶ質問は通す。同じ質問の拒否が上限を超えたら通し、ndf ask を使えないときも質問できるようにする（#6001）",
+      "summary": "会話を起動した画面（NDF_ASK_SCREEN）があるとき、AskUserQuestion を止め、ndf ask open で出し直すよう返す。区分（ndf-ask:）の付いた質問のほか、区分の無い質問とほかのプラグインの質問も止める（#6387）。承認ゲートの質問・複数を選ぶ質問は通す。同じ質問の拒否が上限を超えたら通し、ndf ask を使えないときも質問できるようにする（#6001）",
       "module": "ndf.domains.hooks.guards.ask_redirect",
       "events": ["PreToolUse"],
       "tools": ["AskUserQuestion"],
