@@ -104,6 +104,15 @@
           },
           "started_at": {"type": ["string", "null"], "description": "--status: 最初の工程を始めた時刻（UTC の ISO 8601）。まだ始めていなければ null"},
           "updated_at": {"type": "string", "description": "--status: 記録が最後に変わった時刻（UTC の ISO 8601）"},
+          "halted_by": {
+            "type": ["object", "null"],
+            "description": "--status: result が stopped_by_user のとき: 止める求めを書いた側（コマンド command・PID pid・Claude の会話 session）。書いた側の無い前のバージョンの記録は null。書いた側の分からない求めで止まったときは stopped_by_user にせず stopped で記録する",
+            "properties": {
+              "command": {"type": "string"},
+              "pid": {"type": "integer"},
+              "session": {"type": ["string", "null"]}
+            }
+          },
           "waiting": {
             "type": "object",
             "description": "--status: result が running で、マージの前で待っているとき: 待つ相手（kind が turn なら先にマージさせる PR の Issue、base ならデフォルトブランチの CI を直す Issue）と待ち始めた時刻。kind が test_slot なら、工程の子（AI か検査）のテストがテストのスロットを待っている（issues は空。reason は「テストのスロットの待機」）。reason に相手と待った分を書く。待っている間は ndf supervisor が止まりとみなさない",

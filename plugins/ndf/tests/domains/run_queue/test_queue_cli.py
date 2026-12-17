@@ -393,7 +393,7 @@ def test_stop_は_within_の秒を過ぎると_止まっていない_ndf_run_の
     assert queue_cli.main(["--stop", "--within", "0"]) == 0
     got = _last(capsys)
     assert (got["status"], got["metrics"]["forced"], stopped) == ("ok", True, [7])
-    assert halt.reason_of(places.resolve("ndf-run", repo), 7) == halt.PAUSE_REASON  # 再開で続きを起動する止まりとして残る
+    assert halt.read(places.resolve("ndf-run", repo), 7)["reason"] == halt.PAUSE_REASON  # 再開で続きを起動する止まりとして残る
 
 
 def test_状態に確かめ待ちの_Issue_と残りの条件が出る(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:

@@ -6,12 +6,17 @@
   `--detach` のセッションのマーカーからその番号を外し、外して空になったセッションは、進める側が止まりを記録して抜けるのを待ってから閉じる
 - 進める側は、工程の境目・直す工程の前・工程が失敗したときに求めを読み、あればその Issue だけを `stopped_by_user` で止めて求めを消す。
   求めのある Issue の子は、起動した直後にその場で止める（`children.launches`）。ほかの Issue は同じプロセスのまま続ける
+- 求めには書いた側（コマンド・PID・会話）を残し、止まりの記録の `halted_by` に写す。求めが消えた・読めない・書いた側の無い求めは、
+  人が止めたと確かめられないので `stopped_by_user` にせず、理由を添えた `stopped` で止める（#6397）
 - 記録の `step` は止まった工程のままなので、同じ番号でもう一度実行すると止まった工程から続く。もう一度実行したときは前の求めを消してから始める
 """
 
 from __future__ import annotations
 
 import json
+import os
+import shlex
+import sys
 import time
 from pathlib import Path
 from typing import Any, Mapping, Optional, Sequence
@@ -24,6 +29,11 @@ LIMIT = "run.stop"
 # 記録の状態と結果の items の result: 人が `--stop` で止めた
 USER_STOP = "stopped_by_user"
 REASON = "人が ndf run --stop で止めた。同じ番号でもう一度実行すると、止まった工程から続く"
+# 止める求めはあったが、消えた・読めない・書いた側が無いときの止まりの理由（人が止めたとは記録しない。#6397）
+UNKNOWN_REASON = (
+    "止める求めを読めない（消えた・壊れている・書いた側が無い）ので、だれが止めたか分からない。"
+    "人の ndf run --stop とは確かめられない。同じ番号でもう一度実行すると、止まった工程から続く"
+)
 # `ndf supervisor --pause` の中断で止めた理由。計画はこの理由で個別の `--stop` と見分け、再開で続きを起動する（#5974）
 PAUSE_REASON = "ndf supervisor --pause の中断で止めた。ndf supervisor --resume で、止まった工程から続く"
 # `--stop` の結果の items の result（止めたものは USER_STOP）: 求めは書いたが待ちの上限までに止まりを確かめられない・動いていない
@@ -34,9 +44,15 @@ def _path(folder: Path, number: int) -> Path:
     return folder / FOLDER / f"{number}.json"
 
 
+def writer() -> dict[str, Any]:
+    """求めを書いた側: このプロセスのコマンド・PID・Claude の会話（会話の外なら None）。"""
+    session = os.environ.get("CLAUDE_CODE_SESSION_ID") or None  # noqa: NDF501 利用者の入力: 空の CLAUDE_CODE_SESSION_ID は会話の外と同じ
+    return {"command": shlex.join(sys.argv), "pid": os.getpid(), "session": session}
+
+
 def request(folder: Path, number: int, reason: str = REASON) -> None:
-    """Issue `number` を止める求めを書く。`reason` は止まりの記録に残る理由。"""
-    write_json(_path(folder, number), {"issue": number, "at": time.time(), "reason": reason})
+    """Issue `number` を止める求めを、書いた側（`writer`）を添えて書く。`reason` は止まりの記録に残る理由。"""
+    write_json(_path(folder, number), {"issue": number, "at": time.time(), "reason": reason, "by": writer()})
 
 
 def request_pause(folder: Path, number: int) -> None:
@@ -45,12 +61,14 @@ def request_pause(folder: Path, number: int) -> None:
         request(folder, number, PAUSE_REASON)
 
 
-def reason_of(folder: Path, number: int) -> str:
-    """Issue `number` を止める求めの理由。求めが消えた・理由の無い求めは、人の `--stop` とみなす。"""
+def read(folder: Path, number: int) -> Optional[dict[str, Any]]:
+    """Issue `number` を止める求めの理由（`reason`）と書いた側（`by`）。消えた・読めない・どちらかが無い求めは None。"""
     try:
-        return str(json.loads(_path(folder, number).read_text(encoding="utf-8"))["reason"])
-    except (OSError, ValueError, KeyError):  # 読めない求めでも止まりは記録する
-        return REASON
+        got = json.loads(_path(folder, number).read_text(encoding="utf-8"))
+        reason, by = got["reason"], got["by"]
+    except (OSError, ValueError, KeyError, TypeError):  # noqa: NDF401 ファイル: 消えた・壊れた求めは、呼び手が書いた側の分からない止まりとして記録する
+        return None
+    return {"reason": str(reason), "by": by} if isinstance(by, dict) else None
 
 
 def requested(folder: Path, number: int) -> bool:

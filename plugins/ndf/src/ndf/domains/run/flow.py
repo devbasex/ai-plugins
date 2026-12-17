@@ -516,11 +516,20 @@ def _resume_fields(job: Job) -> dict[str, Any]:
 
 
 def _record_stop(job: Job, exc: Exception) -> None:
-    if isinstance(exc, Halted) or halt.requested(job.folder, job.number):  # 止める求めで子が止まって工程が失敗したのも、人が止めたとする
-        reason = halt.reason_of(job.folder, job.number)
-        job.save(status=USER_STOP, reason=reason, stopped_at=now())
+    if isinstance(exc, Halted) or halt.requested(
+        job.folder, job.number
+    ):  # 止める求めで子が止まって工程が失敗したのも、求めで止まったとする
+        asked = halt.read(job.folder, job.number)
         halt.withdraw_request(job.folder, job.number)
-        job.say(f"止まった（{job.data.get('step')}）: {reason}")
+        if asked is None:  # 書いた側が分からない止まりを、人が止めたと記録しない（#6397）
+            job.save(status=STOPPED, reason=halt.UNKNOWN_REASON, halted_by=None, stopped_at=now())
+            job.say(f"止まった（{job.data.get('step')}）: {halt.UNKNOWN_REASON}")
+            return
+        by = asked["by"]
+        job.save(status=USER_STOP, reason=asked["reason"], halted_by=by, stopped_at=now())
+        job.say(
+            f"止まった（{job.data.get('step')}）: {asked['reason']}（求めを書いた側: {by.get('command')}・PID {by.get('pid')}・会話 {by.get('session')}）"
+        )
         return
     if isinstance(exc, Unreadable):
         reason = (
