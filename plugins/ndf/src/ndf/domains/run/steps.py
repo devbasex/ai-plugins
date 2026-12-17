@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 import shutil
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any, Optional
 
 from ndf.adapters.git import MERGE_HEAD, Git
@@ -83,9 +83,7 @@ def missing_commit_tools(project: Mapping[str, Any]) -> list[str]:
 
 def prepare(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """作業場所を作り依存を用意する。commit の hook に要る道具が足りなければ、何も作らずに止まる（#5812）。"""
-    missing = missing_commit_tools(destination.config_in(job.main))
-    if missing:
-        raise Failed(f"commit の hook に要る道具が PATH に無い: {', '.join(missing)}。入れてからもう一度実行する")
+    refuse_missing_tools(job)
     git, branch = Git(job.main), f"run/{job.number}"
     tree = places.resolve("worktrees", job.main) / branch
     destination.ref(job)
@@ -99,6 +97,19 @@ def prepare(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
             git.run("worktree", "prune")  # 消された作業場所の登録が残っていると、同じ場所へ作れない（#6256）
             git.run("worktree", "add", "--no-track", "-B", branch, str(tree), prior.start_point(job, git, branch))
     job.save(branch=branch, worktree=str(tree))
+    ready_deps(job, created)
+
+
+def refuse_missing_tools(job: Job) -> None:
+    """commit の hook に要る道具が PATH に無ければ、何も作らずに止まる（#5812）。"""
+    missing = missing_commit_tools(destination.config_in(job.main))
+    if missing:
+        raise Failed(f"commit の hook に要る道具が PATH に無い: {', '.join(missing)}。入れてからもう一度実行する")
+
+
+def ready_deps(job: Job, created: bool) -> None:
+    """記録の作業場所の依存を用意する。作ったばかりの作業場所なら、`.venv` を uv のキャッシュと共有する。"""
+    tree = job.tree
     if created:
         shared = uv_share.sync_venv(tree)
         if shared.warning() is not None:
@@ -202,11 +213,7 @@ def check(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
 
 def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     git, data = Git(job.tree), job.data
-    git.run("add", "-A")
-    if git.run("status", "--porcelain") or git.has_ref(MERGE_HEAD):
-        done = git.attempt("commit", "-m", _harmless(job, f"{data['commit']}\n\nRefs {job.outside.tracker().ref(job.number)}"))
-        if done.returncode != 0:  # hook の出力を直す工程へ渡す。理由は毎回変わる出力を含めず、同じ失敗と数えられる形にする（#6245）
-            raise Failed("commit の hook が断った", f"## git commit の hook\n{(done.stdout + done.stderr).strip()}")
+    commit_pending(job, git, lambda: f"{data['commit']}\n\nRefs {job.outside.tracker().ref(job.number)}")
     if git.run("rev-list", "--count", f"{data['remote']}/{data['base']}..HEAD").strip() == "0":
         raise Failed(stops.NO_CHANGE, note=stops.no_change_note())
     while not prior.push(job, git):  # リモートの続きをマージした。合わせた結果は PR の CI が確かめる
@@ -222,6 +229,17 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     if job.outside.approval_required(job.number):  # 承認の前にマージしない指定の Issue は下書きで出す。外すのは承認の工程（#6300）
         gate.hold_draft(job)
     job.say(f"PR #{data['pr']} を出した")
+
+
+def commit_pending(job: Job, git: Git, message: Callable[[], str]) -> None:
+    """作業場所の変更（とマージの途中の結果）があれば `message()` でコミットする。hook が断ったら、出力を直す工程へ渡す。
+
+    文はコミットするときだけ組む（Issue の参照を引くのは、変更があるときだけにする）。"""
+    git.run("add", "-A")
+    if git.run("status", "--porcelain") or git.has_ref(MERGE_HEAD):
+        done = git.attempt("commit", "-m", _harmless(job, message()))
+        if done.returncode != 0:  # hook の出力を直す工程へ渡す。理由は毎回変わる出力を含めず、同じ失敗と数えられる形にする（#6245）
+            raise Failed("commit の hook が断った", f"## git commit の hook\n{(done.stdout + done.stderr).strip()}")
 
 
 def _pull_text(job: Job) -> tuple[str, str]:
@@ -446,12 +464,20 @@ def wrap_up(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
             _wait_on(job)
     else:
         job.outside.close_issue(job.number, f"ndf run が {pull_url(job.outside.repo, job.data['pr'])} をマージして終えた。")
+    clean_up(job)
+
+
+def clean_up(job: Job, own_tree: bool = True) -> None:
+    """検査が立てた compose の環境・作業ブランチ（手元とリモート）を消す。`own_tree` なら作業場所も消す（#5859）。
+
+    作業場所を消す前に compose の環境を消す。`own_tree` が偽（ほかの会話が開いた作業場所）なら作業場所は残す。"""
     for said in job.outside.drop_compose(job.tree):
         job.say(said)
     git, branch = Git(job.main), job.data["branch"]
     with _SHARED:
-        git.attempt("worktree", "remove", "--force", job.data["worktree"])
-        git.attempt("branch", "-D", branch)
+        if own_tree:
+            git.attempt("worktree", "remove", "--force", job.data["worktree"])
+        git.attempt("branch", "-D", branch)  # 残した作業場所が開いているブランチは消えない
         git.attempt("push", job.data["remote"], "--delete", branch)  # GitHub がマージの後に消していれば失敗する
 
 

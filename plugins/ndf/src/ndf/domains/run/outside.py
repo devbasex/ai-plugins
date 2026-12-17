@@ -7,6 +7,7 @@ AI の起動（アカウントの選び直しと、新しい組での実行）�
 
 from __future__ import annotations
 
+import copy
 import os
 import subprocess
 import time
@@ -78,6 +79,14 @@ class Outside:
 
     def __init__(self, main: Path, repo: str, tools: str, account: Optional[str] = None):
         self.main, self.repo, self.tools, self.account = main, repo, tools, account
+        self._pulls_as_issues = False
+
+    def pulls_as_issues(self) -> "Outside":
+        """Issue の代わりに PR を読み書きする写し。即時修正（`quickfix`）の記録の番号は PR の番号なので、
+        Issue の管理先（Redmine など）でなく、コードのリポジトリの GitHub で読む（#6393）。"""
+        twin = copy.copy(self)
+        twin._pulls_as_issues = True
+        return twin
 
     def _launch(
         self, step: Mapping[str, Any], tools: str, readable: tuple[Path, ...] = (), env: Optional[Mapping[str, str]] = None
@@ -177,7 +186,9 @@ class Outside:
         return github.GitHub(self.repo, github.client())
 
     def tracker(self) -> trackers.Tracker:
-        """Issue の管理先のアダプター（`trackers.open_tracker`）。"""
+        """Issue の管理先のアダプター（`trackers.open_tracker`）。即時修正の写しなら、PR を読み書きする GitHub の口。"""
+        if self._pulls_as_issues:
+            return issues.GitHubIssues(self._hub, self.repo)
         return trackers.open_tracker(self.main, self._hub, self.repo)
 
     def issue(self, number: int) -> dict[str, Any]:
