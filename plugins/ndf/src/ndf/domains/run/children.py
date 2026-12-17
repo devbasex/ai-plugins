@@ -183,10 +183,15 @@ def stop_live() -> list[int]:
 def handling_signals() -> Iterator[None]:
     """この中で SIGTERM・SIGHUP を受けたら、子の組を止めてから既定の動作に戻して同じシグナルで終わる。抜けたら元の処理に戻す。
 
-    メインのスレッドの外では処理を替えられないので、何もしない。"""
+    メインのスレッドの外では処理を替えられないので、何もしない。
+    止めている途中のフラグ（`stop_live` が立てる）はこの中の 1 回の実行のもので、抜けるときに消す。残すと、同じプロセスで後に
+    起動する子がその場で止められる。"""
     _closing.clear()
     if threading.current_thread() is not threading.main_thread():
-        yield
+        try:
+            yield
+        finally:
+            _closing.clear()
         return
     before = {sig: signal.signal(sig, _on_signal) for sig in SIGNALS}
     try:
@@ -194,6 +199,7 @@ def handling_signals() -> Iterator[None]:
     finally:
         for sig, handler in before.items():
             signal.signal(sig, handler)
+        _closing.clear()
 
 
 def _on_signal(signum: int, _frame: Any) -> None:

@@ -102,3 +102,16 @@ def test_作り直す前のコンテナの子の記録は_マシンの名前が�
     job = flow.Job(7, folder, tmp_path, Outside(tmp_path, "o/r", "Read"), flow.first_record(7))
     assert advance._stop_previous_children([job], folder) == [job]
     assert _records(folder, 7) == [] and stops.read(folder, [7]) == {}
+
+
+def test_Ctrl_C_で止めた実行を抜けた後に起動した子は止めない() -> None:
+    with children.handling_signals():  # 1 回の実行の中で Ctrl+C を受け、起動した子を止めた
+        children.stop_live()
+    proc = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    try:
+        with children.launches() as started:  # 同じプロセスの次の実行が起動した子
+            started(proc.pid)
+            with pytest.raises(subprocess.TimeoutExpired):  # その場で止められていない
+                proc.wait(timeout=0.5)
+    finally:
+        process_group.stop_group(proc)
