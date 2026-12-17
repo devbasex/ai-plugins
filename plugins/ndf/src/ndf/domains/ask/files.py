@@ -17,7 +17,8 @@ from ndf.core.json_files import read_json
 from ndf.safe_write import publish_new
 
 WAITING, ANSWERED, RETRACTED, TIMEOUT = "waiting", "answered", "retracted", "timeout"
-QUESTION, SETTLED, RECEIVED = "ask-question", "ask-settled", "ask-received"
+QUESTION, SETTLED, RECEIVED, APPLIED = "ask-question", "ask-settled", "ask-received", "ask-applied"
+VERIFICATION = "verification"  # 検証リクエストの `kind`（#6389）
 
 
 def question_file(folder: Path, row: str, ident: str) -> Path:
@@ -39,12 +40,15 @@ def _read(path: Path) -> dict[str, Any]:
 
 
 def viewed(folder: Path, row: Mapping[str, Any]) -> dict[str, Any]:
-    """残した質問に、今の状態（回答・取り下げ・受け取り）を足す。"""
+    """残した質問に、今の状態（回答・取り下げ・受け取り）を足す。検証リクエストには、回答で対象の Issue を変えた結果（`issue`）も足す。"""
     settled = _read(question_file(folder, SETTLED, row["id"]))
     received = _read(question_file(folder, RECEIVED, row["id"]))
     state = next((s for s in (ANSWERED, RETRACTED) if s in settled), WAITING)
     answer = settled.get(ANSWERED)
-    return {**row, "state": state, "answer": answer, "retracted": settled.get(RETRACTED), "delivered_at": received.get("at")}
+    viewed = {**row, "state": state, "answer": answer, "retracted": settled.get(RETRACTED), "delivered_at": received.get("at")}
+    if row.get("kind") == VERIFICATION:
+        viewed["issue"] = read_json(question_file(folder, APPLIED, row["id"]))
+    return viewed
 
 
 def question_at(folder: Path, name: str) -> Optional[dict[str, Any]]:

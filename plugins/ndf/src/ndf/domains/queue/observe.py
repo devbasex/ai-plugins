@@ -45,7 +45,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.contracts import limits
-from ndf.domains.queue import answers, start_waits, trigger
+from ndf.domains.queue import answers, start_waits, trigger, verifications
 from ndf.domains.queue.failures import count_failure, forget_user_stops, release_older_repeated, release_version_stops
 from ndf.domains.queue.pause import overdue
 from ndf.domains.queue.scope import AUTHORS, INSIDE, OUTSIDE, SCOPE
@@ -198,6 +198,7 @@ def _read_shared(world: World, main: str, entry: dict[str, Any]) -> None:
     with _keep_previous("子の Issue を持つ Issue を読めない"):
         entry[PARENTS] = sorted(world.parents(main))
         entry["queue"] = [n for n in entry["queue"] if n not in entry[PARENTS]]
+    apply_verifications(world, main)
     read_waits(world, main, entry)
     read_facts(world, main, entry)
     read_scope(world, main, entry)
@@ -212,6 +213,14 @@ def _drop_taken_approvals(entry: dict[str, Any]) -> None:
         drop_row(entry, APPROVALS, number)
         if number not in entry["queue"]:
             entry["queue"].insert(0, number)
+
+
+def apply_verifications(world: World, main: str) -> None:
+    """人が回答した検証リクエストで対象の Issue を変え、結果を残す（#6389）。変えられなければ次のサイクルでやり直す。
+    条件待ちを読む前に行い、チェックを付けた条件をこのサイクルで揃ったと読む。"""
+    for question in verifications.unapplied(main):
+        with _keep_previous(f"検証リクエスト {question['id']} の回答で Issue を変えられない"):
+            verifications.keep_result(main, question["id"], world.apply_verification(main, question))
 
 
 def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:

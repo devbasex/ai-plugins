@@ -134,6 +134,30 @@ def drop_section(body: str, heading: str) -> str:
     return body if found is None else (body[: found.start()] + body[found.end() :]).rstrip() + "\n"
 
 
+def check_condition(body: str, text: str, note: str) -> Optional[str]:
+    """本文の `## 着手の条件` の、文が `text` の行（`human: ` を省いてもよい）の先頭を `- [x]` にし、末尾に `note` を足した本文。
+    行が無ければ None。チェック済みの行は変えない（同じ回答を 2 回記録しても 1 回と同じ）。"""
+    found = _section_pattern(HEADING).search(body)
+    if found is None:
+        return None
+    wanted = {" ".join(text.split()), f"{HUMAN}: {' '.join(text.split())}"}
+    lines = found[1].split("\n")
+    for i, line in enumerate(lines):
+        parsed = condition_of(line)
+        if parsed is not None and parsed["kind"] == HUMAN and any(parsed["text"].startswith(w) for w in wanted):
+            if not parsed["checked"]:
+                lines[i] = f"- [x] {parsed['text']}（{note}）"
+            section = f"{HEADING}\n" + "\n".join(lines)
+            return body[: found.start()] + section + body[found.end() :]
+    return None
+
+
+def all_checked(body: Optional[str]) -> bool:
+    """本文の `## 着手の条件` に条件があり、どれも行頭のチェックが付いているか（残りの条件が無い）。"""
+    found = read_conditions(body)
+    return bool(found) and all(c["checked"] for c in found)
+
+
 def with_repo(query: str, repo: str) -> str:
     """検索 `query` を、範囲の絞りが無ければリポジトリ `repo`（owner/name）に絞る。"""
     return query if _SCOPED.search(query) else f"repo:{repo} {query}"

@@ -69,7 +69,7 @@
     "PL1": {"issue": 4243, "packages": ["ndf.core.places", "ndf.core.disk_space", "ndf.core.settings", "ndf.core.uv_share", "ndf.domains.places", "ndf.place_paths"], "needs": ["X0", "D1", "AD1", "LS1"], "order": 3, "lane": "l3500", "closed": false},
     "EN1": {"issue": 5214, "packages": ["ndf.domains.entry"], "needs": ["X0", "D1", "M3b", "S1e"], "order": 9, "lane": "l5214", "closed": false},
     "RN1": {"issue": 5741, "packages": ["ndf.domains.run"], "needs": ["X0", "X1", "D1", "AD1", "B1", "M2", "M8", "S1e"], "order": 9, "lane": "l5741", "closed": false},
-    "RN2": {"issue": 5880, "packages": ["ndf.domains.queue"], "needs": ["X0", "D1", "AD1", "B1", "M2", "S1e", "RN1"], "order": 10, "lane": "l5880", "closed": false},
+    "RN2": {"issue": 5880, "packages": ["ndf.domains.queue"], "needs": ["X0", "D1", "AD1", "B1", "M2", "S1e", "RN1", "RN3"], "order": 10, "lane": "l5880", "closed": false},
     "RN3": {"issue": 5995, "packages": ["ndf.domains.ask"], "needs": ["X0", "D1", "AD1", "AD3", "C2", "M3a", "PL1"], "order": 6, "lane": "l5995", "closed": false}
   },
   "tables": {

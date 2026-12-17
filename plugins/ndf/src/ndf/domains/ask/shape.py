@@ -14,6 +14,8 @@ from ndf import contracts
 from ndf.domains.ask.evidence import EvidenceError, collect_evidence
 
 SCHEMA = "schemas/ask.schema.json"
+# 確かめる形: 質問・検証リクエスト（#6389）
+INPUT, REQUEST = "#/$defs/input", "#/$defs/verification_input"
 MISSING, INVALID = "missing", "invalid"
 # AskUserQuestion の質問の見出し（12 字まで）と、推奨の選択肢の名前に足す語
 _HEADER, _RECOMMENDED = "判断", "（推奨）"
@@ -24,11 +26,12 @@ def shape_version() -> int:
     return int(contracts.load_schema(SCHEMA)["$defs"]["question"]["properties"]["version"]["const"])
 
 
-def problems(given: Any) -> list[dict[str, str]]:
-    """質問の誤り（種類・項目の場所・理由）。空の文字列と空の配列も、欠けた項目に数える。空の並びなら正しい。"""
-    schema = {**contracts.load_schema(SCHEMA), "$ref": "#/$defs/input"}
+def problems(given: Any, form: str = INPUT) -> list[dict[str, str]]:
+    """質問（`form` が `INPUT`）か検証リクエスト（`REQUEST`）の誤り（種類・項目の場所・理由）。空の文字列と空の配列も、
+    欠けた項目に数える。空の並びなら正しい。"""
+    schema = {k: v for k, v in contracts.load_schema(SCHEMA).items() if k != "anyOf"} | {"$ref": form}
     found = [row for error in Draft202012Validator(schema).iter_errors(given) for row in _rows(error)]
-    if not found:
+    if not found and form == INPUT:
         found = _conflicts(given)
     return sorted({row["name"]: row for row in found}.values(), key=lambda row: row["name"])
 

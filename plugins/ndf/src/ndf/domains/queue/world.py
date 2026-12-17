@@ -44,6 +44,7 @@ from ndf.core import settings as core_settings
 from ndf.domains.project import measure_ci
 from ndf.domains.queue import (
     account_state, authors, base_span, judge_materials, ndf_bug, open_list, pause, release_run, run_progress, start_waits, trigger,
+    verifications,
 )  # fmt: skip
 from ndf.domains.queue.own_locks import tend_locks
 from ndf.domains.queue.priority import RANK, rank_of
@@ -328,6 +329,10 @@ class World:
     ) -> tuple[dict[start_waits.Ref, bool], dict[str, int]]:
         """名指しした Issue が閉じたかと、検索の件数（GitHub は 1 回の GraphQL で読む）。"""
         return self._issues(main).condition_states(refs, queries)
+
+    def apply_verification(self, main: str, question: Mapping[str, Any]) -> dict[str, Any]:
+        """人が回答した検証リクエストで対象の Issue を変え、変えた結果を返す（#6389）。"""
+        return verifications.change_issue(question, self._issues(main))
 
     def unlabel_waiting(self, main: str, number: int) -> None:
         """条件が揃った Issue から、ラベル `ndf: waiting` を外す。"""

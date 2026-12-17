@@ -2,8 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "schemas/ask.schema.json",
   "title": "判断の材料を持つ質問",
-  "description": "ndf ask が受け取る質問（$defs の input）と、状態の保存先に残して結果 JSON で返す質問（$defs の question）の形。利用先の画面は question で検証する。項目を消すか意味を変えるときに version を上げ、任意の項目を足すだけなら上げない",
-  "$ref": "#/$defs/question",
+  "description": "ndf ask が受け取る質問（$defs の input）と検証リクエスト（$defs の verification_input）、状態の保存先に残して結果 JSON で返す質問（$defs の question）と検証リクエスト（$defs の verification）の形。利用先の画面は question か verification で検証する。項目を消すか意味を変えるときに version を上げ、任意の項目を足すだけなら上げない",
   "$defs": {
     "option": {
       "type": "object",
@@ -274,6 +273,14 @@
           "type": "string",
           "format": "date-time",
           "description": "回答を受けた時刻（UTC）"
+        },
+        "step": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "description": "検証リクエストの「期待と違う」で、違った手順の番号（1 から）。ほかは null"
         }
       }
     },
@@ -548,6 +555,359 @@
           "description": "待つ側（ndf ask wait）が回答を受け取った時刻（UTC）。まだなら null"
         }
       }
+    },
+    "step": {
+      "type": "object",
+      "description": "検証リクエストの手順 1 つ。1 手順に 1 操作",
+      "additionalProperties": false,
+      "required": [
+        "open",
+        "do",
+        "expect"
+      ],
+      "properties": {
+        "open": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "開く所（画面・メニュー・コマンドを打つ所）"
+        },
+        "do": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "すること（操作 1 つ）"
+        },
+        "expect": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "こうなれば正しい（見て分かる結果）"
+        }
+      }
+    },
+    "target": {
+      "type": "object",
+      "description": "検証リクエストの対象",
+      "additionalProperties": false,
+      "required": [
+        "ref",
+        "title",
+        "version"
+      ],
+      "properties": {
+        "ref": {
+          "type": "string",
+          "pattern": "^#\\d+$",
+          "description": "Issue か PR の番号（#<番号>。検証リクエストを出したリポジトリのもの）。回答の後に、この Issue を変える"
+        },
+        "title": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "Issue か PR の題"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "確かめるバージョン"
+        }
+      }
+    },
+    "verification_input": {
+      "type": "object",
+      "description": "ndf ask open に渡す検証リクエスト（書式の SSOT は Skill development-workflow の references/verification-request.md）",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "title",
+        "target",
+        "purpose",
+        "why_you",
+        "cost",
+        "preparation",
+        "steps",
+        "rollback"
+      ],
+      "properties": {
+        "kind": {
+          "const": "verification",
+          "description": "検証リクエストであることのマーカー"
+        },
+        "title": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "何を確かめるか（1 文）"
+        },
+        "target": {
+          "$ref": "#/$defs/target"
+        },
+        "purpose": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "目的。済むと何が進むか（1〜2 文）"
+        },
+        "why_you": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "あなたにお願いする理由（本人のログインが必要・権限を持つのが本人だけ など）"
+        },
+        "cost": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "かかる時間と影響（目安の時間と、止まるもの・変わるもの。無ければ「無し」）"
+        },
+        "preparation": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "準備（始める前に必要なもの。無ければ「無し」）"
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/step"
+          },
+          "description": "手順（番号の順）。どの手順も開く所・すること・こうなれば正しいを持つ"
+        },
+        "rollback": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "戻し方（途中でやめるときと、終わった後に元へ戻す方法。無ければ「不要」）"
+        },
+        "condition": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "回答が「期待どおり」のときにチェックを付ける、対象の Issue の本文の `## 着手の条件` の行の文（`human: …`）。無ければチェックを付けない"
+        }
+      }
+    },
+    "request": {
+      "type": "object",
+      "description": "検証リクエストの書式の欄",
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "target",
+        "purpose",
+        "why_you",
+        "cost",
+        "preparation",
+        "steps",
+        "rollback"
+      ],
+      "properties": {
+        "title": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "何を確かめるか（1 文）"
+        },
+        "target": {
+          "$ref": "#/$defs/target"
+        },
+        "purpose": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "目的。済むと何が進むか（1〜2 文）"
+        },
+        "why_you": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "あなたにお願いする理由（本人のログインが必要・権限を持つのが本人だけ など）"
+        },
+        "cost": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "かかる時間と影響（目安の時間と、止まるもの・変わるもの。無ければ「無し」）"
+        },
+        "preparation": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "準備（始める前に必要なもの。無ければ「無し」）"
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/step"
+          },
+          "description": "手順（番号の順）。どの手順も開く所・すること・こうなれば正しいを持つ"
+        },
+        "rollback": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "戻し方（途中でやめるときと、終わった後に元へ戻す方法。無ければ「不要」）"
+        },
+        "condition": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "回答が「期待どおり」のときにチェックを付ける、対象の Issue の本文の `## 着手の条件` の行の文（`human: …`）。無ければチェックを付けない"
+        }
+      }
+    },
+    "verification": {
+      "type": "object",
+      "description": "状態の保存先に残した検証リクエストと、今の状態。回答は options の 3 つのどれか",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "id",
+        "kind",
+        "source",
+        "question",
+        "request",
+        "options",
+        "repo",
+        "session",
+        "asked_at",
+        "state",
+        "answer",
+        "retracted",
+        "delivered_at",
+        "issue"
+      ],
+      "properties": {
+        "version": {
+          "const": 1,
+          "description": "この形のバージョン"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$",
+          "description": "質問の ID"
+        },
+        "kind": {
+          "const": "verification",
+          "description": "検証リクエストであることのマーカー"
+        },
+        "source": {
+          "const": "ndf-ask:verification",
+          "description": "質問の区分"
+        },
+        "question": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "一覧に出す 1 文（検証リクエスト: <題>）"
+        },
+        "request": {
+          "$ref": "#/$defs/request"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/option"
+          },
+          "description": "回答（期待どおり・期待と違う・できない）と、回答の後に NDF がすること"
+        },
+        "repo": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "質問を出した所のリポジトリのメインディレクトリ"
+        },
+        "session": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "質問を出した会話のセッションの ID。分からなければ null"
+        },
+        "asked_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "質問を残した時刻（UTC）"
+        },
+        "state": {
+          "enum": [
+            "waiting",
+            "answered",
+            "retracted"
+          ],
+          "description": "回答を待っている・回答が来た・取り下げた"
+        },
+        "answer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/answer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "回答。無ければ null"
+        },
+        "retracted": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/retraction"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "取り下げ。していなければ null"
+        },
+        "delivered_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time",
+          "description": "待つ側（ndf ask wait）が回答を受け取った時刻（UTC）。まだなら null"
+        },
+        "issue": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/applied"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "回答で ndf supervisor が対象の Issue を変えた結果。まだ変えていなければ null"
+        }
+      }
+    },
+    "applied": {
+      "type": "object",
+      "description": "回答で対象の Issue を変えた結果",
+      "additionalProperties": false,
+      "required": [
+        "issue",
+        "checked",
+        "closed",
+        "filed",
+        "at"
+      ],
+      "properties": {
+        "issue": {
+          "type": "string",
+          "description": "対象の Issue の URL"
+        },
+        "checked": {
+          "type": "boolean",
+          "description": "着手の条件の行にチェックを付けたか"
+        },
+        "closed": {
+          "type": "boolean",
+          "description": "残りの条件が無くなり Issue を閉じたか"
+        },
+        "filed": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "「期待と違う」で起票した不具合の Issue の URL。ほかは null"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Issue を変えた時刻（UTC）"
+        }
+      }
     }
-  }
+  },
+  "anyOf": [
+    {
+      "$ref": "#/$defs/question"
+    },
+    {
+      "$ref": "#/$defs/verification"
+    }
+  ]
 }
