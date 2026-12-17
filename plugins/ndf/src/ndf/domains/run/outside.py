@@ -17,8 +17,9 @@ from typing import Any, NamedTuple, Optional
 from ndf import process_group
 from ndf.adapters import ci, github, github_merge
 from ndf.core.converge.participants import READ_TOOLS
+from ndf.domains.backlog import issues_gh
 from ndf.domains.project import measure_ci
-from ndf.domains.run import children, on_github, pulse, record, skill_files, stops, test_waits, trackers
+from ndf.domains.run import children, issues, on_github, pulse, record, skill_files, stops, test_waits, trackers
 from ndf.domains.run.ai import Failed, Launch, call_ai
 from ndf.domains.run.issues import NO_COMMENTS as NO_COMMENTS  # テストと前の呼び手が読む
 from ndf.domains.run.spend import Spend
@@ -241,6 +242,17 @@ class Outside:
     def is_draft(self, pr: int) -> bool:
         """PR が下書きか（#6361）。"""
         return self._hub().is_draft(pr)
+
+    def drafted_by_run(self, pr: int) -> bool:
+        """PR に `ndf run` が下書きにしたマーカー（ラベル `ndf: drafted`）があるか（#6395）。"""
+        return issues.DRAFTED_LABEL in issues_gh.issue(self._hub(), pr)["labels"]
+
+    def mark_drafted(self, pr: int, on: bool) -> None:
+        """PR に `ndf run` が下書きにしたマーカー（ラベル `ndf: drafted`）を付ける・外す（#6395）。"""
+        if on:
+            issues_gh.add_labels(self._hub(), pr, [issues.DRAFTED_LABEL])
+        else:
+            issues_gh.remove_label(self._hub(), pr, issues.DRAFTED_LABEL)
 
     def merge(
         self, pr: int, head: str, checks: Sequence[str], seconds: float, interval: float, method: Optional[str] = None

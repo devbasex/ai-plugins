@@ -263,6 +263,8 @@ def status_row(data: Mapping[str, Any]) -> dict[str, Any]:
         out["reason"] = order.waiting_text(data["waiting"], datetime.now(timezone.utc))
     if state == flow.WAITING:
         out["approval"] = data["approval"]
+    if state == flow.USER_STOP:  # 止める求めを書いた側（#6397）
+        out["halted_by"] = data.get("halted_by")
     if state == flow.PARTIAL:
         out["unmet"] = data["unmet"]
         out[leftover.CODE] = leftover.code_left(data)

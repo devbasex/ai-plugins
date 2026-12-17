@@ -186,6 +186,7 @@ def _read_shared(world: World, main: str, entry: dict[str, Any]) -> None:
     with _keep_previous("ロックを読めない"):
         others = sorted(world.locks(main).items())
         entry["locked"] = [{"issue": n, "machine": lk.machine, "step": lk.step, "progressed_at": lk.progressed_at} for n, lk in others]
+        _drop_taken_approvals(entry)
     with _keep_previous("Issue の依存を読めない"):
         entry["blocked"] = sorted(world.blocked(main))
         requeue_unblocked(entry)
@@ -195,6 +196,17 @@ def _read_shared(world: World, main: str, entry: dict[str, Any]) -> None:
     read_waits(world, main, entry)
     read_facts(world, main, entry)
     read_scope(world, main, entry)
+
+
+def _drop_taken_approvals(entry: dict[str, Any]) -> None:
+    """他のマシンがロックを取った Issue の承認の質問を外し、キューの先頭へ戻す（ロックが外れたら流す。#6396）。
+
+    先頭はロックを持つマシンが進めるので、このマシンの記録の承認の材料は古い先頭のままである。質問を残すと、承認しても先頭が
+    合わずに戻ってくるうえ、本物の質問と並ぶ。Issue は計画の `locked` として、続けているマシンの名前と一緒に出る。"""
+    for number in [row["issue"] for row in entry[APPROVALS] if row["issue"] in locked_issues(entry)]:
+        drop_row(entry, APPROVALS, number)
+        if number not in entry["queue"]:
+            entry["queue"].insert(0, number)
 
 
 def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
@@ -414,7 +426,8 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     if stalled:  # 進まない `ndf run` は止めてから判断へ渡す。止まりの記録が残るので、判断で戻せば止まった工程から続く
         # 止まりを確かめられない `ndf run` はまだ動いているので、流しているままスロットを空けない（次の周で読み直す。#6295）
         states.update({n: (flow.RUNNING, None, None) for n in world.stop(main, stalled)})
-    for n in [n for n in entry["running"] if states[n][0] == flow.WAITING]:
+    # 他のマシンがロックを取った Issue の承認待ちは古い先頭のものなので問わない（`_sort_run` がキューへ戻す。#6396）
+    for n in [n for n in entry["running"] if states[n][0] == flow.WAITING and n not in locked_issues(entry)]:
         replace_row(entry, APPROVALS, answers.ask_issue(world, main, n, states[n][1]))
     fix = fix_of(entry)
     if fix in entry["running"] and states[fix][0] in FINISHED:
