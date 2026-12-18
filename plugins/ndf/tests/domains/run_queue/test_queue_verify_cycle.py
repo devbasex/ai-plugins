@@ -13,6 +13,7 @@ from typing import Any, Optional
 import pytest
 from ndf.domains.queue import plan, scope, shape, starts, verify_cycle, verify_plan, verify_results, verify_run, verify_steps
 from ndf.domains.run import record
+from ndf.domains.run.ai import Failed
 from ndf.domains.run import start_conditions as sc
 
 from .test_queue_plan import MAIN, Fake, _close, _quick_rest, _turn_with_wish, answer  # noqa: F401 自動で使う fixture も持ち込む
@@ -306,3 +307,46 @@ def test_ndf_verify_のサブコマンドは確かめの_Issue_を流して結�
 def test_手順の知らない行と待つものの無い待つステップは外す() -> None:
     got = verify_run.settle_plan([{"kind": "wait", "cap": 10}, {"kind": "ai", "do": "見る", "rows": [RESTART, "知らない行"]}], [RESTART])
     assert got == [{"kind": "ai", "do": "見る", "rows": [RESTART]}]
+
+
+def test_手順の行は番号でも_check_と環境の前置きを落とした文でも確かめの_Issue_の行へ当てる() -> None:
+    bare_status = STATUS.removeprefix("check: ")  # 「trial-session: 再開した後の…」（#6463 で AI が返した形）
+    bare_restart = RESTART.removeprefix("check: trial-session: ")
+    got = verify_run.settle_plan(
+        [{"kind": "ai", "do": "見る", "rows": ["R2", f"  {bare_restart} "]}, {"kind": "ai", "do": "続き", "rows": [bare_status]}],
+        [RESTART, STATUS],
+    )
+    assert got == [{"kind": "ai", "do": "見る", "rows": [STATUS, RESTART]}, {"kind": "ai", "do": "続き", "rows": [STATUS]}]
+
+
+def test_手順のどの_AI_のステップにも入らなかった行は捨てず_その行だけの_AI_のステップを足す() -> None:
+    got = verify_run.settle_plan(
+        [{"kind": "wait", "seconds": 60, "cap": 120}, {"kind": "ai", "do": "見る", "rows": ["写し違えた行"]}], [RESTART]
+    )
+    assert got == [
+        {"kind": "wait", "seconds": 60, "cap": 120},
+        {"kind": "ai", "do": "試し用のセッションを止めて再開し、実行が続くことを見る", "rows": [RESTART]},
+    ]
+
+
+@pytest.mark.usefixtures("_dbos_closed")
+def test_ndf_verify_は手順の_AI_が前置きを落とした行も確かめて元の_Issue_へ書く(tmp_path: Path) -> None:
+    issues = _verify_issues()
+    outside = Outside(issues, [{"kind": "ai", "do": "見る", "rows": [RESTART.removeprefix("check: "), "R2"]}])
+    got = verify_run.run_verify(tmp_path, 201, outside)["metrics"]["verify"]
+    assert outside.asked == ["見る"] and {r["result"] for r in got["results"]} == {"passed"}
+    assert sc.read_conditions(issues.bodies[101])[0]["checked"] and sc.read_conditions(issues.bodies[102])[0]["checked"]
+
+
+class FailingPlan(Outside):
+    def plan(self, environment: str, about: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+        raise Failed("利用上限に達した")
+
+
+@pytest.mark.usefixtures("_dbos_closed")
+def test_ndf_verify_は手順を作れなかった行を原因の分かる理由で確かめられなかったと書く(tmp_path: Path) -> None:
+    issues = _verify_issues()
+    got = verify_run.run_verify(tmp_path, 201, FailingPlan(issues, []))["metrics"]["verify"]
+    assert {r["result"] for r in got["results"]} == {"unverified"} and 201 in issues.closed
+    assert "手順の AI が失敗した: 利用上限に達した" in issues.bodies[101]
+    assert "AI の回答にこの行が無い" not in issues.bodies[101]
