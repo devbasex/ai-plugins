@@ -7,7 +7,8 @@
 流している Issue がマージの前で先の PR などを待っていれば、reason に待っている相手と時間を出す（#6271）。
 記録が古いままなら、待っている相手でなく固まっていることと最後に工程を記録した時刻を出す（#6424）。
 題と blocked by の相手は周が計画に残した値（`shape.FACTS`）で、読んだ時刻を `metrics.repos` の `facts_at` に出す（#5998）。
-回答を待つ検証リクエスト（`ndf ask`）は、計画の外でも `verification` の項目に出し、reason に回答の仕方を書く（#6389）。"""
+回答を待つ検証リクエスト（`ndf ask`）は、計画の外でも `verification` の項目に出し、reason に回答の仕方を書く（#6389）。
+棚卸しは、待たせている・流しているものと最後に終わったものの結果（直した件数・閉じた件数・人の判断待ち）を `stocktake` の項目に出す（#6439）。"""
 
 from __future__ import annotations
 
@@ -21,7 +22,7 @@ from ndf.contracts import result
 from ndf.core import places
 from ndf.domains.ask import store as ask_store
 from ndf.domains.ask import verify
-from ndf.domains.queue import concurrency, decisions, plan, priority, run_progress, scope, start_waits
+from ndf.domains.queue import concurrency, decisions, plan, priority, run_progress, scope, start_waits, stocktake
 from ndf.domains.queue.account_usage import LIMITED, RESETS
 from ndf.domains.queue.answers import HELD
 from ndf.domains.queue.events import HUMAN_WORK
@@ -222,7 +223,7 @@ def _repo_items(main: str, entry: Mapping[str, Any], common: list[str]) -> list[
             number = int(item["name"][1:])
             item["position"] = entry["queue"].index(number) + 1 if item["result"] == "queued" else None
             item["waits"] = _waiting_reasons(entry, number, common)
-    return items + _release_items(main, entry)
+    return items + _release_items(main, entry) + stocktake.status_items(main, entry)
 
 
 def running_reasons(main: str, entry: Mapping[str, Any]) -> dict[str, str]:

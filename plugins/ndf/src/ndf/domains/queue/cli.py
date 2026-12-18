@@ -59,7 +59,7 @@ from typing import Any, Optional
 from ndf import cli
 from ndf.contracts import limits, result
 from ndf.core import places, settings
-from ndf.domains.queue import answers, concurrency, pause, plan, priority, runner, scope, status, stop, wait
+from ndf.domains.queue import answers, concurrency, pause, plan, priority, runner, scope, status, stocktake_run, stop, wait
 from ndf.domains.queue.shape import APPROVE_OPTION, NEWER_VERSION, REJECT_OPTION
 from ndf.domains.relay import queue_window, signals
 from ndf.domains.run import detach, flow, record
@@ -135,6 +135,8 @@ def _parser() -> argparse.ArgumentParser:
         "次の ndf supervisor（--detach）で続きから回る",
     )
     one.add_argument("--leave", action="store_true", help="打った所のリポジトリを計画から外す。流している ndf run は終わるまで流す")
+    # 計画が子プロセスで起動する棚卸し（`stocktake_run`。#6439）。人は打たない
+    one.add_argument(stocktake_run.OPTION, action="store_true", help=argparse.SUPPRESS)
     p.add_argument(
         "--within",
         type=float,
@@ -350,13 +352,8 @@ def main(argv: list[str]) -> int:
         record.stop_dbos()
 
 
-def _dispatch(argv: list[str]) -> int:
-    parser = _parser()
-    args = parser.parse_args(argv)
-    _check_args(parser, args)
-    main_dir = places.main_dir(Path.cwd())
-    folder = places.prepare("ndf-queue", main_dir)
-    _adopt_old(folder)
+def _answer_once(args: argparse.Namespace, folder: Path, main_dir: Path) -> Optional[int]:
+    """計画を回さずに 1 回で終わる操作（状態・待ち・要望・回答・中断・止める・外す）を行い、終了コードを返す。ほかの操作なら None。"""
     if args.status:
         return result.emit(status.state_result(TOOL, folder, runner.live_runner(folder)))
     if args.wait:
@@ -371,6 +368,21 @@ def _dispatch(argv: list[str]) -> int:
         return result.emit(stop.stop_result(TOOL, folder, args.within, os.environ))
     if args.leave:
         return _leave(folder, main_dir)
+    return None
+
+
+def _dispatch(argv: list[str]) -> int:
+    parser = _parser()
+    args = parser.parse_args(argv)
+    _check_args(parser, args)
+    main_dir = places.main_dir(Path.cwd())
+    if args.stocktake:
+        return result.emit(stocktake_run.main(main_dir))
+    folder = places.prepare("ndf-queue", main_dir)
+    _adopt_old(folder)
+    done = _answer_once(args, folder, main_dir)
+    if done is not None:
+        return done
     warnings: list[str] = []
     if args.detached is None:  # tmux の中の起動し直しで、後から変えた値を戻さない
         warnings = _claim_window(folder, main_dir)

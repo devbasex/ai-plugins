@@ -40,7 +40,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
 from ndf.contracts import limits
 from ndf.core import durable, durable_calls, settings
-from ndf.domains.queue import account_usage, answers, concurrency, events, improve, priority, release_answer, trigger
+from ndf.domains.queue import account_usage, answers, concurrency, events, improve, priority, release_answer, stocktake, trigger
 from ndf.domains.queue.notices import notify_people
 from ndf.domains.queue.observe import guard_repo, look_repo, observe_repo, read_facts, read_release_hold, read_scope, read_usage
 from ndf.domains.queue.pause import paused
@@ -55,6 +55,7 @@ from ndf.domains.queue.shape import (
     RELEASE_RUN,
     START,
     STOCKTAKE_AT,
+    STOCKTAKE_RUN,
     UNBLOCK,
     UNJUDGED,
     VERIFYING,
@@ -219,6 +220,7 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
         state = _with_looked(state, looked)
         _hold_unjudged(state, happened)
         release_answer.follow_releases(state, looked)
+        stocktake.note_releases(state, looked)  # 前のバージョンを書き換える前に、差分の棚卸しの起点にする（#6439）
         events.note_looked(state, looked)
         _publish(state)
         if looked["wake"]:
@@ -233,6 +235,7 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
     for main, number, kind in queue_plan_starts(state):
         entry = state["repos"][main]
         told = answer_reason(entry, number) if kind == REJECT else entry["release"] if kind == APPROVE_RELEASE else None
+        told = entry[STOCKTAKE_RUN][stocktake.SINCE] if kind == stocktake.KIND else told
         failed = queue_start_run(main, number, kind, told)
         state = settle_start(state, main, number, kind, failed)
         if number or failed is None:  # 版上げを起動できなかったことは、人への知らせ（`notices`）が事象に足す
@@ -278,6 +281,7 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
             entry[SCOPE], entry[INSIDE] = allowed, []
         before = list(entry["running"])
         happened[main] = observe_repo(world, main, entry, pause)
+        stocktake.observe(world, state, main, entry)
         events.note_ended(state, main, before)
     for main in [m for m, e in state["repos"].items() if e["leaving"]]:  # 外すリポジトリは続きを起動せず、流し終えたら消す
         entry = state["repos"][main]
@@ -423,8 +427,8 @@ def queue_plan_starts(state: Mapping[str, Any]) -> list[tuple[str, int, str]]:
 
 @durable.step
 def queue_start_run(main: str, number: int, kind: str, told: Optional[str] = None) -> Optional[str]:
-    """`ndf run` を 1 件起動する（`kind` がバージョンの幅なら `ndf run --release`、承認の回答なら `--approve`・`--reject <理由>`）。
-    `told` は却下の理由か、承認した版上げの幅。起動できなければ理由。"""
+    """`ndf run` を 1 件起動する（`kind` がバージョンの幅なら `ndf run --release`、承認の回答なら `--approve`・`--reject <理由>`、
+    棚卸しなら棚卸しの子プロセス。#6439）。`told` は却下の理由か、承認した版上げの幅か、棚卸しの差分の起点。起動できなければ理由。"""
     world: World = _ctx["world"]
     try:
         if kind in (START, AGAIN):
@@ -433,6 +437,8 @@ def queue_start_run(main: str, number: int, kind: str, told: Optional[str] = Non
             world.answer(main, number, kind == APPROVE, told)
         elif kind == APPROVE_RELEASE:
             world.release(main, str(told), approve=True)
+        elif kind == stocktake.KIND:
+            world.stocktake(main, str(told))
         else:
             world.release(main, kind)
     except Exception as exc:  # noqa: BLE001 外部コマンド: 起動の失敗はその Issue の止まりとして判断へ渡す

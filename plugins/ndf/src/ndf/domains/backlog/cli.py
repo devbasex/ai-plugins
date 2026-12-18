@@ -395,18 +395,21 @@ def cmd_depth_record(a: argparse.Namespace) -> dict[str, Any]:
     return result.result(TOOL, result.OK, f"{a.depth} の {a.event} を記録した（残り {len(row['left'])} 件）", metrics=row)
 
 
-def cmd_due(a: argparse.Namespace) -> dict[str, Any]:
-    """見直し・大整理を起動するか。起動しなければ not_applicable で止まる（読み手は status で分ける）。"""
-    repo = _repo(a)
-    sd = _sd(a, repo)
+def due_now(sd: Path, name: str, manual: bool = False) -> tuple[list[str], dict[str, Any]]:
+    """深さ `name`（見直し・大整理）を起動する条件と判定に使った値（`due_decide.due`）。`sd` は状態の保存先。
+    `ndf supervisor` の棚卸し（#6439）も同じ判定を使う。設定の形が違えば `Stop`。"""
     decl = ndf_settings()
-    depth.depth_seconds(decl, a.depth)  # 設定の形を確かめる
+    depth.depth_seconds(decl, name)  # 設定の形を確かめる
     try:
-        cfg = due_decide.settings(a.depth, depth.depth_entry(decl, a.depth))
+        cfg = due_decide.settings(name, depth.depth_entry(decl, name))
     except ValueError as exc:
         raise Stop("invalid", str(exc)) from exc
-    metrics = _previous_metrics(sd)
-    trig, values = due_decide.due(a.depth, state.read_lines(sd, "backlog-depths"), metrics, cfg, a.manual)
+    return due_decide.due(name, state.read_lines(sd, "backlog-depths"), _previous_metrics(sd), cfg, manual)
+
+
+def cmd_due(a: argparse.Namespace) -> dict[str, Any]:
+    """見直し・大整理を起動するか。起動しなければ not_applicable で止まる（読み手は status で分ける）。"""
+    trig, values = due_now(_sd(a, _repo(a)), a.depth, a.manual)
     out = {"depth": a.depth, "trigger": trig, "values": values}
     if not trig:
         return result.stopped(TOOL, "not_applicable", f"{a.depth} は起動しない（{json.dumps(values, ensure_ascii=False)}）", metrics=out)

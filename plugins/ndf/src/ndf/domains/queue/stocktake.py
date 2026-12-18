@@ -1,0 +1,163 @@
+"""`ndf supervisor` が棚卸しを流す時期と結果（#6439）。
+
+Skill `backlog-refinement` は差分の棚卸しをリリースごとに、見直しと大整理を起動の判定つきで流すと決めているが、起動する所が無かった。
+そこで計画が次の時期に差分の棚卸しを待たせ（`STOCKTAKE_RUN` の `due`）、スロットが空いたら子プロセス（`stocktake_run`）で流す。
+
+| リポジトリ | 流す時期 | 差分の起点 |
+| --- | --- | --- |
+| バージョンを持つ | 新しいバージョン（タグ）が出たのを測った後 | 前のバージョン（前のリリースのタグ） |
+| バージョンを持たない（`rules.release.versioned` が偽か、リリースの形が無い） | 設定のキー `queue.stocktake_interval_seconds` の秒ごと | 前の基準を測ったときのデフォルトブランチの先頭 |
+
+流している棚卸しは AI を呼ぶので、同時に流す数の上限に 1 本と数え（`shape.slots_used`）、スロットが空いたときだけ起動する。流している
+`ndf run` は止めない。見直しと大整理の判定、1 つのリポジトリにつき 1 本の排他は子プロセスが持つ。
+
+終わった棚卸しの結果（直した件数・閉じた件数・人の判断待ち）は `STOCKTAKE_LAST` に残して `--status` に出し、事象にして `--wait` に出す。
+人の判断待ち（承認の要る反映）は、1 件ずつ `ndf ask` の質問にしてオーナーへ出す。承認の回答は次の棚卸しへ渡す（`World.stocktake`）。
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from collections.abc import Mapping
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING, Any, Optional
+
+from ndf.contracts import limits
+from ndf.core import settings
+from ndf.domains.queue import events
+from ndf.domains.queue.stocktake_run import SINCE, empty_result
+from ndf.domains.queue.shape import RUNNING, STOCKTAKE_LAST, STOCKTAKE_RUN, STOCKTAKE_SINCE, stocktaking
+
+if TYPE_CHECKING:
+    from ndf.domains.queue.world import World
+
+# 起動の種類・事象の種類・項目の種類（`ndf supervisor` の --status と --wait の items の kind）
+KIND = events.STOCKTAKE
+# 待たせている棚卸しの状態（流しているものは `shape.RUNNING`）
+DUE = "due"
+# 間隔の設定のキーと、書いていないときの上限の設定
+SETTING = "queue.stocktake_interval_seconds"
+INTERVAL = "queue.stocktake-interval"
+
+
+def interval() -> float:
+    """リリースを持たないリポジトリで差分の棚卸しを流す間隔の秒。設定に書いていなければ上限の設定の値。"""
+    got = settings.Settings(None, None, os.environ).resolve(SETTING)
+    return limits.seconds(INTERVAL) if got.scope == settings.DEFAULT else float(got.value)
+
+
+def _due(since: str, why: str) -> dict[str, Any]:
+    return {"state": DUE, SINCE: since, "why": why}
+
+
+def note_releases(state: dict[str, Any], looked: Mapping[str, Any]) -> None:
+    """測った値で新しいバージョンが出ていれば、前のバージョンを起点に差分の棚卸しを待たせる。`events.note_looked` が
+    前のバージョンを書き換える前に呼ぶ。待たせている・流している棚卸しがあれば重ねない。"""
+    for main, seen in looked["repos"].items():
+        entry = state["repos"][main]
+        version = events.new_version(entry, seen)
+        if version is not None and entry.get(STOCKTAKE_RUN) is None:
+            since = str(entry[events.VERSION])
+            entry[STOCKTAKE_RUN] = _due(since, f"バージョン {version} が出た（差分の起点は前のバージョン {since}）")
+
+
+def observe(world: World, state: dict[str, Any], main: str, entry: dict[str, Any]) -> None:
+    """終わった棚卸しの結果を読み、リリースを持たないリポジトリでは間隔が過ぎたら次の棚卸しを待たせる。"""
+    now = datetime.now(timezone.utc)
+    _read_ended(world, state, main, entry, now)
+    if not entry["leaving"]:
+        _schedule_by_interval(world, main, entry, now)
+
+
+def _read_ended(world: World, state: dict[str, Any], main: str, entry: dict[str, Any], now: datetime) -> None:
+    """流していた棚卸しが終わっていれば、結果を計画と事象に残し、人の判断待ちを `ndf ask` の質問にする。"""
+    if not stocktaking(entry) or world.stocktaking(main):
+        return
+    got = world.stocktake_result(main)
+    entry[STOCKTAKE_RUN] = None
+    entry[STOCKTAKE_LAST] = {"at": now.isoformat(timespec="seconds"), **got}
+    events.note_stocktake(state, main, got["error"] is None, _depth_names(got), result_text(got), counts(got))
+    failed = []
+    for row in got["pending"]:
+        try:
+            world.ask_stocktake(main, row)
+        except Exception as exc:  # noqa: BLE001 外部コマンド: 1 件の質問を残せなくても、ほかの質問と計画は続ける
+            failed.append(f"#{row['issue']}: {type(exc).__name__}: {exc}")
+        events.add_event(state, events.ASKING, main, f"#{row['issue']}", pending_text(row))
+    if failed:
+        print(
+            f"{main} の棚卸しの人の判断待ち {len(failed)} 件を ndf ask の質問にできない: {' / '.join(failed[:10])}",
+            file=sys.stderr,
+            flush=True,
+        )
+
+
+def _schedule_by_interval(world: World, main: str, entry: dict[str, Any], now: datetime) -> None:
+    """リリースを持たないリポジトリで、前の基準から間隔が過ぎたら、基準のコミットを起点に差分の棚卸しを待たせる。
+    初めて見たリポジトリは、今を基準にするだけで流さない。バージョンを持つリポジトリは基準だけを進める（版上げの後に流す）。"""
+    since: Optional[Mapping[str, Any]] = entry.get(STOCKTAKE_SINCE)
+    if entry.get(STOCKTAKE_RUN) is not None or world.stocktaking(main):  # 動いている間は基準を測らない
+        return
+    if since is not None and (now - datetime.fromisoformat(since["at"])).total_seconds() < interval():
+        return
+    try:
+        head = world.head(main)
+        unversioned = since is not None and not world.versioned(main)
+    except Exception as exc:  # noqa: BLE001 外部コマンド: git・GitHub のどの失敗でも、計画は止めずに次の周で測り直す
+        print(f"{main} の棚卸しの間隔の基準を測れない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+        return
+    if since is not None and unversioned:
+        entry[STOCKTAKE_RUN] = _due(str(since["commit"]), f"リリースを持たないので、前の基準（{since['at']}）から間隔が過ぎた")
+    entry[STOCKTAKE_SINCE] = {"at": now.isoformat(timespec="seconds"), "commit": head}
+
+
+def startable(main: str, entry: Mapping[str, Any], world: World) -> bool:
+    """待たせている棚卸しを起動するか（空きの数は呼び手が見る）。このマシンで動いていれば 2 本目を起動しない。"""
+    run = entry.get(STOCKTAKE_RUN)
+    return run is not None and run["state"] == DUE and not world.stocktaking(main)
+
+
+def settle_launch(state: dict[str, Any], main: str, failed: Optional[str]) -> None:
+    """起動の結果を計画へ写す。起動できなければ待たせた棚卸しを捨て、理由を結果と事象に残す（次の時期にまた流す）。"""
+    entry = state["repos"][main]
+    run = entry[STOCKTAKE_RUN]
+    if failed is None:
+        entry[STOCKTAKE_RUN] = {**run, "state": RUNNING}
+        return
+    entry[STOCKTAKE_RUN] = None
+    got = {**empty_result(run[SINCE]), "error": f"棚卸しを起動できない: {failed}"}
+    entry[STOCKTAKE_LAST] = {**got, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    events.note_stocktake(state, main, False, _depth_names(got), result_text(got), counts(got))
+
+
+def counts(got: Mapping[str, Any]) -> dict[str, Any]:
+    """項目に添える棚卸しの結果の値（`--wait` は、事象がこの値を持つかで棚卸しの項目と見分ける）。"""
+    return {"fixed": got["fixed"], "closed": got["closed"], "pending": [dict(p) for p in got["pending"]]}
+
+
+def _depth_names(got: Mapping[str, Any]) -> str:
+    return "・".join(row["depth"] for row in got["depths"]) or KIND
+
+
+def result_text(got: Mapping[str, Any]) -> str:
+    """棚卸しの結果の 1 文。"""
+    said = f"棚卸し（{_depth_names(got)}。差分の起点 {got[SINCE]}）: 直した {got['fixed']} 件・閉じた {got['closed']} 件・人の判断待ち {len(got['pending'])} 件"
+    return said if got["error"] is None else f"{said}。止まった: {got['error']}"
+
+
+def pending_text(row: Mapping[str, Any]) -> str:
+    """人の判断待ち 1 件の文。"""
+    return f"棚卸しが {row['action']} にするかを問う: {row['reason']}。ndf ask で回答する"
+
+
+def status_items(main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """`--status` の棚卸しの項目: 待たせている・流している棚卸しと、最後に終わった棚卸しの結果。"""
+    items = []
+    if (run := entry.get(STOCKTAKE_RUN)) is not None:
+        shown = "running" if run["state"] == RUNNING else "queued"
+        items.append({"kind": KIND, "name": "diff", "repo": main, "result": shown, "reason": run["why"]})
+    if (last := entry.get(STOCKTAKE_LAST)) is not None:
+        shown = "done" if last["error"] is None else "stuck"
+        items.append({"kind": KIND, "name": _depth_names(last), "repo": main, "result": shown, "reason": result_text(last), **counts(last)})
+    return items

@@ -192,6 +192,21 @@
             "description_en": "Minimum interval between AI decisions of the queue"
           }
         },
+        "stocktake_interval_seconds": {
+          "type": "number",
+          "minimum": 0,
+          "description": "リリースを持たないリポジトリで差分の棚卸しを流す間隔",
+          "x-ndf": {
+            "scopes": [
+              "pc"
+            ],
+            "unit": "秒",
+            "default_from": "limits/queue.stocktake-interval#seconds",
+            "applies": "now",
+            "since": "12.4.10",
+            "description_en": "Interval of the diff stocktake for repositories without releases"
+          }
+        },
         "priority": {
           "type": "integer",
           "description": "リポジトリの優先。小さいほど先に流し、無ければ最後に流す",
