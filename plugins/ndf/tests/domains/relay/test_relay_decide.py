@@ -741,3 +741,51 @@ def test_6332_handover_prompt_asks_for_the_shared_documents_only_where_nd_doc_ex
     shared = switch_decide.handover_prompt(True)
     assert "nd-doc" in shared and "URL" in shared and "まだ直す所" in shared and "「共有文書」" in shared
     assert shared.endswith(switch_decide.HANDOVER_PROMPT[-60:]) and "handoff check" in shared
+
+
+# --- 引継ぎで背景の作業を待つ上限（#6436） ---
+
+WAITED = {"background_limit": 1200.0, "background_waited": 1200.0}
+
+
+def test_6436_a_child_with_only_monitors_is_told_the_monitors_stopped_and_handed_over_at_once():
+    got = switch_decide.decide(state(background=WATCHING, **OVER))
+    assert got.kind == "handover" and got.busy == "zero"
+    assert got.prompt == switch_decide.MONITOR_STOPPED.format(monitors=1) + switch_decide.HANDOVER_PROMPT
+
+
+@pytest.mark.parametrize("found", [WORKING, STARTED, None], ids=["working", "started", "unknown"])
+def test_6436_the_handover_stops_the_works_after_the_wait_limit(found):
+    assert switch_decide.decide(state(background=found, **OVER, background_limit=1200.0, background_waited=1199.0)).kind == (
+        "wait_background"
+    )
+    got = switch_decide.decide(state(background=found, **OVER, **WAITED))
+    assert (got.kind, got.busy) == ("handover", None)
+    assert got.prompt == switch_decide.BACKGROUND_STOPPED.format(limit=1200.0) + switch_decide.HANDOVER_PROMPT
+    assert "1200 秒" in got.reason
+
+
+def test_6436_a_zero_limit_keeps_waiting():
+    got = switch_decide.decide(state(background=WORKING, **OVER, background_waited=99_999.0))
+    assert got.kind == "wait_background"
+
+
+def test_6436_the_guard_switch_after_the_wait_limit_still_tells_to_rearm_the_watches():
+    got = switch_decide.decide(state(background=WORKING, **AT_GUARD, **WAITED))
+    assert (got.kind, got.busy, got.account) == ("account", None, GUARD.account)
+    stopped = switch_decide.BACKGROUND_STOPPED.format(limit=1200.0)
+    assert got.prompt == f"{switch_decide.GUARD_RESUME_PROMPT}。{stopped}{switch_decide.MONITOR_RESUME}"
+
+
+def test_6436_the_record_is_still_read_after_the_wait_limit():
+    # 上限を超えても、作業が終わっていれば記録で確かめて読み直し付きの手を打つ
+    assert switch_decide.needs_background(state(background=None, **OVER, **WAITED)) is True
+    assert switch_decide.decide(state(background=IDLE, **OVER, **WAITED)).busy == "zero"
+
+
+@pytest.mark.parametrize(
+    "changes, pressed",
+    [(OVER, True), ({**OVER, "idle_seconds": 0.0}, True), ({**OVER, "handover_asked": True}, False), (AT_GUARD, True), ({}, False)],
+)
+def test_6436_the_wait_is_counted_only_while_a_handover_or_a_guard_switch_is_pending(changes, pressed):
+    assert switch_decide.background_pressed(state(**changes)) is pressed

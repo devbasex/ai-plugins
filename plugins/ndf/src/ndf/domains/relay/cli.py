@@ -399,6 +399,7 @@ def wrapper_settings(
         tick=limits.value("relay.tick", "interval"),
         quiet=limits.seconds("relay.quiet"),
         stall=limits.seconds("relay.stall"),
+        background_wait=limits.seconds("relay.background-wait"),
         spin=hub.spin_of(environ),
         context_limit=_context_limit(environ, cwd, cwd_lost),
         need=account_choice.need(account_lease.TALK),

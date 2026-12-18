@@ -57,6 +57,17 @@ MONITOR_RESUME = (
     "結果を受け取っていないか読めなければ、ndf supervisor --status で今の状態を読み、打ったときと同じコマンド（--after も同じ値）を打つ。"
     "ほかの監視は、打ったときと同じコマンドを打つ"
 )
+# 引継ぎで監視だけが残る子へ、引継ぎを頼む文の前に送る 1 行（#6436。子を止めると監視も終わる）
+MONITOR_STOPPED = (
+    "バックグラウンドの監視 {monitors} 件は、ラッパーが子を止めたので終わった。この会話では監視を張り直さずに引継ぎを書き、"
+    "張り直すコマンドは引継ぎ文書に書く。"
+)
+# 待つ上限を超えて子を止めたときに、引継ぎか切り替えの文の前に送る 1 行（#6436）
+BACKGROUND_STOPPED = (
+    "バックグラウンドの作業が {limit:g} 秒（relay.background-wait）待っても終わらなかったので、ラッパーが子を止め、"
+    "作業も止まった。止まった作業は、結果を確かめてからやり直す。"
+)
+BACKGROUND_OVER = "バックグラウンドの作業を {waited:g} 秒待ち、上限 {limit:g} 秒を超えた"
 # 止めるものも待つものも無い見回りの理由
 ACTIVE = "子が動いている"
 # 見回りの替えで、止めてよい時点を待つ理由（I13）
@@ -111,6 +122,8 @@ class SectionState:
     - `metered`: 今の起動先が従量の接続か（見回りで戻るときの 1 行を選ぶ。#3864 の決定 8）
     - `background`: 今の起動のバックグラウンドの作業の記録。None は不明か、読んでいない（`needs_background`。#4049）
     - `answer_line`: 開いている質問と同じ ID の回答の 1 行（`answer.json`。無ければ None。#4304）
+    - `background_waited`・`background_limit`: バックグラウンドの作業を待ち始めてからの秒・引継ぎと見回りの替えで待つ上限の秒
+      （`relay.background-wait`。0 なら上限を置かない。#6436）
     """
 
     question: bool
@@ -138,6 +151,8 @@ class SectionState:
     metered: bool = False
     background: Optional[Background] = None
     answer_line: Optional[str] = None
+    background_waited: float = 0.0
+    background_limit: float = 0.0
 
 
 class Step(NamedTuple):
@@ -216,8 +231,17 @@ def _spin_or(state: SectionState, step: Step) -> Step:
 
 def needs_background(state: SectionState) -> bool:
     """この見回りで選ばれる判定が、バックグラウンドの作業の件数を要るか（要る見回りだけ記録を読む。#4049）。"""
-    step = decide(replace(state, background=None))
+    step = decide(replace(state, background=None, background_waited=0.0))
     return step.kind == "wait_background" or step.busy is not None
+
+
+def background_pressed(state: SectionState) -> bool:
+    """バックグラウンドの作業を待つ上限を数える見回りか（引継ぎを頼む前の文脈の上限か、見回りの替え先がある。#6436）。
+
+    静かかどうかは見ない（待つ間に監視の知らせで子が応答しても、数え始めた時刻を戻さない）。
+    """
+    pick = state.guard_pick
+    return (_context_over(state) and not state.handover_asked) or (pick is not None and pick.kind == "switch")
 
 
 def decide(state: SectionState) -> Step:
@@ -282,10 +306,26 @@ def _guard(state: SectionState) -> Optional[Step]:
         return Step("active", GUARD_POINT)
     if state.background is None and _stalled(state):
         return None
-    if state.background is None or state.background.count:
-        return _wait_background(state.background)
     prompt = GUARD_BACK_PROMPT if state.metered else GUARD_RESUME_PROMPT
+    if state.background is None or state.background.count:
+        if not _waited_out(state):
+            return _wait_background(state.background)
+        note, reason = _stopped_note(state)
+        return _spin_or(
+            state, Step("account", f"{pick.reason}。{reason}", prompt=f"{prompt}。{note}{MONITOR_RESUME}", account=pick.account)
+        )
     return _spin_or(state, Step("account", pick.reason, prompt=f"{prompt}。{MONITOR_RESUME}", account=pick.account, busy="zero"))
+
+
+def _waited_out(state: SectionState) -> bool:
+    """バックグラウンドの作業を待った秒が上限に達したか（上限 0 は待ち続ける。#6436）。"""
+    return state.background_limit > 0 and state.background_waited >= state.background_limit
+
+
+def _stopped_note(state: SectionState) -> tuple[str, str]:
+    """待つ上限を超えて子を止めるときの（子へ送る 1 行, 理由）。"""
+    limit = state.background_limit
+    return BACKGROUND_STOPPED.format(limit=limit), BACKGROUND_OVER.format(waited=state.background_waited, limit=limit)
 
 
 def _wait_background(found: Optional[Background]) -> Step:
@@ -333,11 +373,16 @@ def _stalled(state: SectionState) -> bool:
 def _alive(state: SectionState, quiet: bool) -> Step:
     """動いている子の手。作業が残る子は止めない。止まりでは監視だけの子も止めない（#4049 の決定 4・9）。"""
     ask, stalled, found = _context_over(state) and quiet and not state.handover_asked, _stalled(state), state.background
+    reason = f"文脈の量 {state.context_tokens} が上限 {state.context_limit} を超えた"
+    if ask and (found is None or found.count) and _waited_out(state):
+        # 待つ上限を超えた: 記録を読み直さずに子を止め、止めたことを伝えて引継ぎを頼む（#6436）
+        note, over = _stopped_note(state)
+        return _spin_or(state, Step("handover", f"{reason}。{over}", prompt=note + HANDOVER_PROMPT))
     if found is not None and found.count and (ask or stalled):
         return _wait_background(found)
     if ask and found is not None:
-        reason = f"文脈の量 {state.context_tokens} が上限 {state.context_limit} を超えた"
-        return _spin_or(state, Step("handover", reason, prompt=HANDOVER_PROMPT, busy="zero"))
+        note = MONITOR_STOPPED.format(monitors=found.monitors) if found.monitors else ""
+        return _spin_or(state, Step("handover", reason, prompt=note + HANDOVER_PROMPT, busy="zero"))
     if stalled and found is not None and found.monitors:
         return Step("wait_background", MONITOR_WAIT.format(**found._asdict()))
     if stalled:

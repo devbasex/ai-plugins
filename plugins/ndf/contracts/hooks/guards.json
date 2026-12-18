@@ -204,7 +204,7 @@
       "suggests": [],
       "deny_key": "none",
       "limits": ["hook.counter-lock"],
-      "params": {"wait_commands": ["ndf supervisor --wait", "ndf queue --wait", "ndf ci watch"], "detach_commands": ["ndf run"]},
+      "params": {"wait_commands": ["ndf supervisor --wait", "ndf queue --wait", "ndf ci watch", "gh event listen", "gh pr checks --watch"], "detach_commands": ["ndf run"]},
       "fail_closed": true
     },
     {
