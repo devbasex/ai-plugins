@@ -19,7 +19,7 @@
           "until": {"type": "string", "minLength": 1, "description": "待つステップの、済んだら終了コード 0 で終わる読むだけのコマンド"},
           "cap": {"type": "number", "minimum": 0, "description": "待つステップの待つ長さの上限の秒"},
           "do": {"type": "string", "minLength": 1, "description": "AI のステップですること"},
-          "rows": {"type": "array", "items": {"type": "string"}, "description": "AI のステップで確かめる行の文"}
+          "rows": {"type": "array", "items": {"type": "string"}, "description": "AI のステップで確かめる行の番号（R1 など）"}
         }
       }
     }

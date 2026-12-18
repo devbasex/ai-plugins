@@ -19,6 +19,7 @@ AI のステップの回答は、そのステップを終えたその時に元�
 from __future__ import annotations
 
 import argparse
+import re
 import subprocess
 from collections import Counter
 from collections.abc import Mapping, Sequence
@@ -32,7 +33,7 @@ from ndf.adapters.git import Git
 from ndf.contracts import limits, result
 from ndf.core import durable, durable_calls, places, settings
 from ndf.domains.queue import stocktake_run, verify_plan, verify_results, verify_steps
-from ndf.domains.run import record, step_settings, trackers, upgrade
+from ndf.domains.run import record, start_conditions, step_settings, trackers, upgrade
 from ndf.domains.run.ai import Failed, Launch, call_ai
 
 TOOL = cli.tool_of(__name__)
@@ -46,6 +47,9 @@ POLL = "verify.poll"
 PROBE = "verify.probe"
 # AI のステップに許す Tool（棚卸しと同じ。環境の操作は届く手段のコマンドを Bash で打つ）
 TOOLS = stocktake_run.TOOLS
+# 手順の AI へ渡す行の番号（`R1` から）と、AI が返した行の文から番号を読む形
+ROW_ID = "R{}"
+_ROW_ID = re.compile(r"^\s*R(\d+)\b")
 # 記録の保存先（`ndf run` の記録の保存先の下）・回の ID の頭・結果の metrics のキー
 FOLDER, PREFIX, KEY = "verify", "verify-", "verify"
 _ctx: dict[str, Any] = {}
@@ -128,7 +132,12 @@ def verify_workflow(number: int, job: Optional[dict[str, Any]]) -> dict[str, Any
     """確かめの Issue の 1 回。入力は前の回の記録（初めてなら None）、出力は状態・記録・この回に書いた結果・次に起動してよい時刻。"""
     environment, rows = verify_plan.verify_issue_rows(verify_read(number))
     if job is None:
-        job = verify_steps.new_job(verify_make_plan(environment, rows))
+        made = verify_make_plan(environment, rows)
+        # 前のバージョンが記録した手順（リスト）を回復するときも読めるようにする（呼び出しの順は変わらない）
+        made = {"steps": made, "reason": None} if isinstance(made, list) else made
+        job = verify_steps.new_job(made["steps"])
+        for row in rows if made["reason"] is not None else []:
+            job["answers"][str(row["text"])] = verify_results.unverified_answer(str(row["text"]), made["reason"])
     texts = [str(r["text"]) for r in rows]
     written: list[dict[str, Any]] = []
 
@@ -169,28 +178,59 @@ def _environment_about(environment: str) -> Mapping[str, Any]:
 
 
 @durable.step
-def verify_make_plan(environment: str, rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """手順を AI に作らせ、スクリプトの決まりで直す。設定に無い環境・AI が失敗したときは、手順を空にする（行は全部確かめられなかったになる）。"""
+def verify_make_plan(environment: str, rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """手順を AI に作らせ、スクリプトの決まりで直す。手順（`steps`）と、手順を作れなかった理由（`reason`。作れたら None）を返す。
+    設定に無い環境・AI が失敗したときは、手順を空にし、行は全部その理由で確かめられなかったになる。"""
+    if not rows:
+        return {"steps": [], "reason": None}
     about = _ctx["outside"].environment(environment)
-    if about is None or not rows:
-        return []
+    if about is None:
+        return {"steps": [], "reason": f"手順に入らなかった（環境 {environment} が設定の verify.environments に無い）"}
     try:
         steps = _ctx["outside"].plan(environment, about, rows)
-    except Failed:
-        return []
-    return settle_plan(steps, [str(r["text"]) for r in rows])
+    except Failed as exc:
+        return {"steps": [], "reason": f"手順に入らなかった（手順の AI が失敗した: {exc.reason}）"}
+    return {"steps": settle_plan(steps, [str(r["text"]) for r in rows]), "reason": None}
+
+
+def _bare(text: str) -> str:
+    """行の文から `check: <環境>:` の前置きと前後の空白を除いた、確かめること。"""
+    found = start_conditions.condition_of(f"- {text.strip()}")
+    return str(found["what"]).strip() if found is not None and found["kind"] == start_conditions.CHECK else text.strip()
+
+
+def _same_row(said: str, text: str) -> bool:
+    """AI が写した文 `said` が行 `text` か。`check: ` も `<環境>: ` も、前置きの片方か両方を落としていても当てる。"""
+    found = start_conditions.condition_of(f"- {text.strip()}")
+    if found is None or found["kind"] != start_conditions.CHECK:
+        return said.strip() == text.strip()
+    rest = said.strip().removeprefix(f"{start_conditions.CHECK}:").strip()
+    rest = rest.removeprefix(f"{found['environment']}:").strip()
+    return rest == str(found["what"]).strip()
+
+
+def match_row(said: str, texts: Sequence[str]) -> Optional[str]:
+    """手順の AI が `rows` に書いた 1 件 `said` を確かめの Issue の行の文へ当てる。番号（`R1` など）で指していれば番号で、
+    指していなければ `check: <環境>:` の前置きと前後の空白を除いた文で照らす。当たらなければ None。"""
+    found = _ROW_ID.match(said)
+    if found is not None and 1 <= int(found[1]) <= len(texts):
+        return texts[int(found[1]) - 1]
+    return next((t for t in texts if _same_row(said, t)), None)
 
 
 def settle_plan(steps: Sequence[Mapping[str, Any]], texts: Sequence[str]) -> list[dict[str, Any]]:
-    """AI の手順を直す: 知らない種類のステップ・待つものの無い待つステップを外し、AI のステップの行を確かめの Issue の行だけにする。"""
+    """AI の手順を直す: 知らない種類のステップ・待つものの無い待つステップを外し、AI のステップの行を確かめの Issue の行（`match_row`）
+    だけにする。どの AI のステップにも入らなかった行は捨てず、行ごとに 1 つの AI のステップを末尾に足す。"""
     out: list[dict[str, Any]] = []
     for step in steps:
         if step["kind"] == verify_steps.WAIT and ("seconds" in step or "until" in step):
             out.append({k: step[k] for k in ("kind", "seconds", "until", "cap") if k in step})
         elif step["kind"] == verify_steps.AI:
-            kept = [t for t in step["rows"] if t in texts]
+            kept = list(dict.fromkeys(t for t in (match_row(str(r), texts) for r in step["rows"]) if t is not None))
             if kept:
                 out.append({"kind": verify_steps.AI, "do": str(step["do"]), "rows": kept})
+    planned = {t for step in out if step["kind"] == verify_steps.AI for t in step["rows"]}
+    out.extend({"kind": verify_steps.AI, "do": _bare(t), "rows": [t]} for t in texts if t not in planned)
     return out
 
 
@@ -253,7 +293,7 @@ class RealOutside:
         return self._environments.get(name)
 
     def plan(self, environment: str, about: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-        shown = "\n".join(f"- {r['text']}" for r in rows)
+        shown = "\n".join(f"- {ROW_ID.format(i)}: {r['text']}" for i, r in enumerate(rows, 1))
         prompt = contracts.load_text(PLAN_PROMPT).format(environment=environment, about=dict(about), rows=shown)
         answer, _spent, _account = call_ai(prompt, self.main, ai_seconds(), PLAN_SCHEMA, Launch(None, "Read,Grep,Glob", (self.main,)))
         return list(answer["steps"])
