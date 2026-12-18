@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/verify/step.schema.json",
+  "title": "ndf verify の AI のステップの回答",
+  "description": "AI のステップで確かめた行ごとの結果（#6386）。スクリプトが証拠を確かめてから元の Issue に書く",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["rows"],
+  "properties": {
+    "rows": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["row", "result", "evidence", "shots", "reason", "watch", "watch_failed"],
+        "properties": {
+          "row": {"type": "string", "minLength": 1, "description": "確かめた行の文"},
+          "result": {"type": "string", "enum": ["passed", "failed", "unverified", "difficult"]},
+          "evidence": {"type": "string", "description": "見たもの（出力の抜き書き）"},
+          "shots": {"type": "array", "items": {"type": "string"}, "description": "画面の写しのファイルのパス"},
+          "reason": {"type": "string", "description": "通らなかった・確かめられなかった・検証困難の理由"},
+          "watch": {"type": "array", "items": {"type": "string"}, "description": "検証困難の、正しく終わったことを検知する count: の行"},
+          "watch_failed": {"type": "array", "items": {"type": "string"}, "description": "検証困難の、期待と違ったことを検知する count: の行"}
+        }
+      }
+    }
+  }
+}

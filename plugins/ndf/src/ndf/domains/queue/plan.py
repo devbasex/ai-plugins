@@ -40,7 +40,18 @@ from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
 from ndf.contracts import limits
 from ndf.core import durable, durable_calls, settings
-from ndf.domains.queue import account_usage, answers, concurrency, events, improve, priority, release_answer, stocktake, trigger
+from ndf.domains.queue import (
+    account_usage,
+    answers,
+    concurrency,
+    events,
+    improve,
+    priority,
+    release_answer,
+    stocktake,
+    trigger,
+    verify_cycle,
+)
 from ndf.domains.queue.notices import notify_people
 from ndf.domains.queue.observe import guard_repo, look_repo, observe_repo, read_facts, read_release_hold, read_scope, read_usage
 from ndf.domains.queue.pause import paused
@@ -282,6 +293,7 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
         before = list(entry["running"])
         happened[main] = observe_repo(world, main, entry, pause)
         stocktake.observe(world, state, main, entry)
+        verify_cycle.observe_verify(world, main, entry)  # 条件待ちを読んだ後に、check: の行を確かめの Issue にまとめる（#6386）
         events.note_ended(state, main, before)
     for main in [m for m, e in state["repos"].items() if e["leaving"]]:  # 外すリポジトリは続きを起動せず、流し終えたら消す
         entry = state["repos"][main]
@@ -428,17 +440,19 @@ def queue_plan_starts(state: Mapping[str, Any]) -> list[tuple[str, int, str]]:
 @durable.step
 def queue_start_run(main: str, number: int, kind: str, told: Optional[str] = None) -> Optional[str]:
     """`ndf run` を 1 件起動する（`kind` がバージョンの幅なら `ndf run --release`、承認の回答なら `--approve`・`--reject <理由>`、
-    棚卸しなら棚卸しの子プロセス。#6439）。`told` は却下の理由か、承認した版上げの幅か、棚卸しの差分の起点。起動できなければ理由。"""
+    棚卸しなら棚卸しの子プロセス。#6439。確かめの Issue なら `ndf verify`。#6386）。`told` は却下の理由か、承認した版上げの幅か、棚卸しの差分の起点。起動できなければ理由。"""
     world: World = _ctx["world"]
+    # 計画が起動する子プロセス（棚卸し・確かめ）
+    children = {stocktake.KIND: lambda: world.stocktake(main, str(told)), verify_cycle.KIND: lambda: world.verify(main, number)}
     try:
-        if kind in (START, AGAIN):
+        if kind in children:
+            children[kind]()
+        elif kind in (START, AGAIN):
             world.launch(main, number)
         elif kind in (APPROVE, REJECT):
             world.answer(main, number, kind == APPROVE, told)
         elif kind == APPROVE_RELEASE:
             world.release(main, str(told), approve=True)
-        elif kind == stocktake.KIND:
-            world.stocktake(main, str(told))
         else:
             world.release(main, kind)
     except Exception as exc:  # noqa: BLE001 外部コマンド: 起動の失敗はその Issue の止まりとして判断へ渡す

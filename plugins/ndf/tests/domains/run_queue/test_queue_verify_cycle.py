@@ -1,0 +1,290 @@
+"""`ndf supervisor` の確かめのサイクルと `ndf verify`（#6386）: `check:` の行を集めて仕分け、環境ごとに確かめの Issue を起票し、
+確かめのスロットの空いたときに新しい Issue より先に `ndf verify` を流し、手順のステップごとに結果を元の Issue へ書いて続きから進む。
+外の口（`World` と `ndf verify` の Outside）と AI は偽物に差し替える。"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Optional
+
+import pytest
+from ndf.domains.queue import plan, scope, shape, starts, verify_cycle, verify_plan, verify_results, verify_run, verify_steps
+from ndf.domains.run import record
+from ndf.domains.run import start_conditions as sc
+
+from .test_queue_plan import MAIN, Fake, _close, _quick_rest, _turn_with_wish, answer  # noqa: F401 自動で使う fixture も持ち込む
+from .test_queue_verify import CONTEXT, ENVIRONMENTS, LOGIN, RESTART, SCREEN, STATUS, Issues, _body
+
+AT = datetime(2026, 12, 18, 9, 0, tzinfo=timezone.utc)
+
+
+class Verifying(Fake):
+    """確かめのスロットと環境を持ち、仕分け・起票・`ndf verify` の起動を記録する外の口。`active` は流れている `ndf verify` の Issue。"""
+
+    def __init__(self, slots: int = 1, concurrency: int = 2) -> None:
+        super().__init__([answer() for _ in range(6)], concurrency)
+        self.slots, self.active, self.sorted_calls, self.filed = slots, set(), 0, 200
+        self.sort = verify_plan.VERIFIABLE
+        self.results: dict[int, Optional[dict[str, Any]]] = {}
+        self.verify_settings = lambda main: (self.slots, ENVIRONMENTS)
+
+    def sort_rows(self, main: str, rows: Sequence[Mapping[str, Any]], environments: Any) -> dict[str, dict[str, Any]]:
+        self.sorted_calls += 1
+        return {verify_plan.line_key(r): {"sort": self.sort, "reason": "環境で見られる"} for r in rows}
+
+    def apply_sort(self, main: str, row: Mapping[str, Any], sorted_: Mapping[str, Any]) -> dict[str, Any]:
+        self.calls.append(("apply_sort", row["issue"], sorted_["sort"]))
+        return {}
+
+    def file_verify(self, main: str, environment: str, rows: Sequence[Mapping[str, Any]]) -> int:
+        self.filed += 1
+        self.calls.append(("file_verify", environment, tuple(r["issue"] for r in rows), self.filed))
+        return self.filed
+
+    def extend_verify(self, main: str, number: int, environment: str, rows: Sequence[Mapping[str, Any]]) -> None:
+        self.calls.append(("extend_verify", number, tuple(r["issue"] for r in rows)))
+
+    def verify(self, main: str, number: int) -> None:
+        self.calls.append(("verify", number))
+        self.active.add(number)
+
+    def verifying(self, main: str, number: int) -> bool:
+        return number in self.active
+
+    def verify_result(self, main: str, number: int) -> Optional[dict[str, Any]]:
+        return self.results.get(number)
+
+    def watch_rows(self, main: str) -> list[dict[str, Any]]:
+        return []
+
+    def watch_counts(self, main: str, queries: Sequence[str]) -> dict[str, int]:
+        return {}
+
+    def settle_watch(self, main: str, number: int, verdict: str) -> None:
+        self.calls.append(("settle_watch", number, verdict))
+
+    def of(self, kind: str) -> list[tuple[Any, ...]]:
+        return [c for c in self.calls if c[0] == kind]
+
+
+def _waiting(world: Fake, bodies: Mapping[int, str]) -> None:
+    world.waiting = {n: {"updated_at": "t1", "body": b} for n, b in bodies.items()}
+
+
+# --- ndf supervisor が手の空いたときに自動で流す ---
+
+
+def test_ndf_supervisor_は_check_の行を環境ごとの確かめの_Issue_にまとめ_空いたスロットで自動で_ndf_verify_を流す(tmp_path: Path) -> None:
+    world = Verifying(slots=1)
+    _waiting(world, {101: _body(RESTART), 102: _body(STATUS, LOGIN), 103: _body(SCREEN)})
+    state = plan.turn(tmp_path, world, [MAIN])
+    filed = {c[1]: c[2] for c in world.of("file_verify")}
+    assert filed == {"trial-session": (101, 102), "staging-screen": (103,)}  # 複数の Issue の行を環境ごとに 1 件へまとめる
+    assert world.of("verify") == [("verify", 201)]  # 確かめのスロット 1 つの中で、1 件ずつ流す
+    assert shape.slots_used(state) == 1  # AI のステップの ndf verify も上限に数える
+    _turn_with_wish(tmp_path, world, "続ける")
+    assert world.sorted_calls == 1 and len(world.of("file_verify")) == 2  # 仕分けは使い回し、同じ行を 2 度起票しない
+    world.active.clear()
+    tried = [{"issue": n, "text": t, "result": "unverified"} for n, t in ((101, RESTART), (102, STATUS))]
+    world.results[201] = {"state": verify_steps.FINISHED, "results": tried, "retry_at": None}
+    state = plan.turn(tmp_path, world)  # 流せる確かめの Issue があるので、休まずに起動する
+    assert world.of("verify") == [("verify", 201), ("verify", 202)]  # 終わると次の確かめの Issue を人の指示なしに流す
+    assert [r["issue"] for r in verify_cycle.verify_of(state["repos"][MAIN])["runs"]] == [202]
+
+
+def test_確かめのスロットの数を_0_にすると確かめを流さず_人の作業待ちに残す(tmp_path: Path) -> None:
+    world = Verifying(slots=0)
+    _waiting(world, {101: _body(RESTART)})
+    plan.turn(tmp_path, world, [MAIN])
+    assert world.sorted_calls == 0 and world.of("file_verify") == [] and world.of("verify") == []
+
+
+def _entry(runs: list[dict[str, Any]], queue: Sequence[int] = (), slots: int = 2) -> dict[str, Any]:
+    entry = shape.new_entry()
+    entry["queue"], entry[scope.AUTHORS] = list(queue), scope.ALL
+    entry[shape.VERIFY] = {**verify_cycle.new_verify(), "slots": slots, "envs": ENVIRONMENTS, "runs": runs}
+    return entry
+
+
+def _run(number: int, environment: str, state: str = verify_cycle.QUEUED, retry_at: Optional[str] = None) -> dict[str, Any]:
+    return {"issue": number, "environment": environment, "rows": [], "state": state, "retry_at": retry_at, "tries": 0}
+
+
+def _starts(entry: dict[str, Any], concurrency: int) -> list[tuple[int, str]]:
+    world = Fake([], concurrency)
+    state = {**shape.initial(), "repos": {MAIN: entry}}
+    return [(n, k) for _main, n, k in starts.plan_starts(state, world, False)]
+
+
+def test_空いたスロットは確かめのスロットまで確かめの_Issue_が新しい_Issue_より先に取り_残りを新しい_Issue_に使う() -> None:
+    entry = _entry([_run(201, "trial-session"), _run(202, "staging-screen"), _run(203, "staging-screen")], queue=[5, 6, 7])
+    got = _starts(entry, concurrency=4)
+    assert got == [(201, verify_cycle.KIND), (202, verify_cycle.KIND), (5, shape.START), (6, shape.START)]  # 確かめは 2 つまで
+    assert _starts(_entry([], queue=[5, 6, 7]), concurrency=3) == [(5, shape.START), (6, shape.START), (7, shape.START)]
+
+
+def test_待つステップの_ndf_verify_は上限に数えず_待ち終わると新しい確かめの_Issue_より先に続きを流す() -> None:
+    later = (AT + timedelta(hours=1)).isoformat()
+    runs = [
+        _run(202, "staging-screen"),
+        _run(201, "trial-session", shape.WAITING, AT.isoformat()),
+        _run(204, "trial-session", shape.WAITING, later),
+    ]
+    entry = _entry(runs, slots=1)
+    assert shape.slots_used({"repos": {MAIN: entry}}) == 0
+    assert verify_cycle.picks(entry, limit=3, free=3, now=AT) == [201]  # 続きを先に。まだ待つ #204 は流さない
+    assert verify_cycle.picks(entry, limit=3, free=3, now=AT - timedelta(minutes=1)) == [202]
+
+
+def test_確かめの_Issue_と切り出した_Issue_は_ndf_run_で流さない() -> None:
+    entry = _entry([_run(201, "trial-session", shape.RUNNING)], queue=[201, 900, 5], slots=1)
+    entry[shape.VERIFY]["watch"] = [900]
+    assert _starts(entry, concurrency=3) == [(5, shape.START)]
+
+
+def test_確かめられなかった行は_verify_retry_の秒が過ぎるまで集め直さない() -> None:
+    world = Verifying(slots=1)
+    entry = shape.new_entry()
+    entry[shape.WAITS] = [{"issue": 101, "updated_at": "t", "progress": None, "awaiting": sc.read_conditions(_body(RESTART))}]
+    for c in entry[shape.WAITS][0]["awaiting"]:
+        c["met"] = False
+    entry[shape.VERIFY] = {**verify_cycle.new_verify(), "runs": [_run(201, "trial-session", shape.RUNNING)]}
+    world.results[201] = {
+        "state": verify_steps.FINISHED,
+        "retry_at": None,
+        "results": [{"issue": 101, "text": RESTART, "result": "unverified"}],
+    }
+    verify_cycle.observe_verify(world, MAIN, entry)
+    assert world.of("file_verify") == [] and verify_cycle.verify_of(entry)["runs"] == []
+
+
+# --- check: だけが残っていた Issue は ndf run で流し直さない ---
+
+
+def test_check_の行が全部済んだ_Issue_は_ndf_run_へ流さずに閉じる(tmp_path: Path) -> None:
+    world = Verifying(slots=0)
+    _waiting(world, {101: _body(f"[x] {RESTART}", "[x] human: 済んだ"), 102: _body("[x] human: 済んだ")})
+    state = plan.turn(tmp_path, world, [MAIN])
+    assert [c[1] for c in world.of("close")] == [101]
+    assert 101 not in state["repos"][MAIN]["queue"] and ("launch", 101) not in world.calls
+    assert ("unlabel", 102) in world.calls  # check: の無い Issue は今までどおり揃ったら流す
+
+
+# --- 仕分けを元の Issue へ書く ---
+
+
+def test_人にしかできない行は_human_に書き換え_作業は切り出し_手段が足りない行は環境ごとに_1_件へまとめる() -> None:
+    work = "check: trial-session: 要望を起票する"
+    pc = "check: pc-2: 0.4.3 に更新した PC で起動できることを見る"
+    pc2 = "check: pc-2: 同じ PC で設定が残ることを見る"
+    issues = Issues({101: _body(RESTART, work), 103: _body(pc, pc2)})
+
+    def apply(number: int, text: str, sort: str) -> dict[str, Any]:
+        found = sc.condition_of(f"- {text}")
+        assert found is not None
+        row = {"issue": number, "text": text, "environment": found["environment"], "what": found["what"]}
+        return verify_results.apply_sort(issues, row, verify_plan.settle_sort(row, {"sort": sort, "reason": "根拠"}, ENVIRONMENTS), CONTEXT)
+
+    apply(101, RESTART, verify_plan.PEOPLE)
+    apply(101, work, verify_plan.WORK)
+    assert [(c["kind"], c["text"]) for c in sc.read_conditions(issues.bodies[101])] == [
+        ("human", "human: 試し用のセッションを止めて再開し、実行が続くことを見る")
+    ]
+    apply(103, pc, verify_plan.VERIFIABLE)  # 設定に無い環境は手段が足りないに直る
+    apply(103, pc2, verify_plan.LACKING)
+    titles = [t for t, _ in issues.filed]
+    assert titles.count("確かめの手段が足りない: 環境 pc-2") == 1 and len(titles) == 2
+    assert len(sc.read_conditions(issues.bodies[103])) == 2 and 103 not in issues.closed  # 手段を待つ行は残す
+
+
+def test_切り出した_Issue_は検知の行が成り立てば閉じ_期待と違ったことを見る行が成り立てば不具合にする() -> None:
+    body = f"x\n\n## 着手の条件\n\n- count: `label:ok` >= 1\n\n{verify_results.WATCH_FAILED}\n\n- count: `label:ng` >= 1\n"
+    assert verify_results.watch_queries(body) == ["label:ok", "label:ng"]
+    assert verify_results.watch_verdict(body, {"label:ok": 0, "label:ng": 0}) is None
+    assert verify_results.watch_verdict(body, {"label:ok": 1, "label:ng": 0}) == verify_results.PASSED
+    assert verify_results.watch_verdict(body, {"label:ok": 1, "label:ng": 2}) == verify_results.FAILED
+
+
+# --- ndf verify ---
+
+
+class Outside:
+    """`ndf verify` の外の口の代わり。手順と AI のステップの回答を返し、呼ばれたステップを覚える。`stop_at` のステップで落ちる。"""
+
+    def __init__(self, issues: Issues, steps: list[dict[str, Any]], stop_at: Optional[int] = None) -> None:
+        self.issues, self.version, self.steps, self.stop_at = issues, "12.4.11", steps, stop_at
+        self.asked: list[str] = []
+        self.planned = 0
+
+    def environment(self, name: str) -> Optional[Mapping[str, Any]]:
+        return ENVIRONMENTS.get(name)
+
+    def plan(self, environment: str, about: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+        self.planned += 1
+        return self.steps
+
+    def step(self, environment: str, about: Mapping[str, Any], step: Mapping[str, Any]) -> list[dict[str, Any]]:
+        if step["do"] == self.stop_at:
+            raise RuntimeError("止まった")
+        self.asked.append(str(step["do"]))
+        return [
+            {"row": t, "result": "passed", "evidence": f"{step['do']} で見た", "shots": [], "reason": "", "watch": [], "watch_failed": []}
+            for t in step["rows"]
+        ]
+
+    def probe(self, command: str) -> bool:
+        return False
+
+    def exists(self, path: str) -> bool:
+        return True
+
+
+def _verify_issues() -> Issues:
+    rows = [{"issue": 101, "text": RESTART}, {"issue": 102, "text": STATUS}]
+    return Issues({101: _body(RESTART), 102: _body(STATUS, LOGIN), 201: verify_plan.verify_issue_text("trial-session", rows)})
+
+
+@pytest.fixture
+def _dbos_closed() -> Any:
+    yield
+    record.stop_dbos()
+
+
+@pytest.mark.usefixtures("_dbos_closed")
+def test_ndf_verify_は止まっても済んだステップをやり直さず続きから進み_済んだら確かめの_Issue_を閉じる(tmp_path: Path) -> None:
+    issues = _verify_issues()
+    steps = [{"kind": "ai", "do": "止めて再開", "rows": [RESTART]}, {"kind": "ai", "do": "状態を見る", "rows": [STATUS, LOGIN]}]
+    first = Outside(issues, steps, stop_at="状態を見る")
+    with pytest.raises(RuntimeError):
+        verify_run.run_verify(tmp_path, 201, first)
+    assert sc.read_conditions(issues.bodies[101])[0]["checked"]  # 済んだステップの結果は、その時に書いてある
+    again = Outside(issues, steps)
+    got = verify_run.run_verify(tmp_path, 201, again)
+    assert (first.asked, again.asked, again.planned) == (["止めて再開"], ["状態を見る"], 0)
+    assert got["metrics"]["verify"]["state"] == verify_steps.FINISHED and 201 in issues.closed
+    assert [(c["kind"], c["checked"]) for c in sc.read_conditions(issues.bodies[102])] == [
+        ("check", True),
+        ("human", False),
+    ]  # human: には付けない
+    once_more = Outside(issues, steps)
+    verify_run.run_verify(tmp_path, 201, once_more)
+    assert once_more.asked == []  # もう一度実行しても確かめ直さない
+
+
+@pytest.mark.usefixtures("_dbos_closed")
+def test_ndf_verify_は待つステップで回を終え_次に起動してよい時刻を返す(tmp_path: Path) -> None:
+    issues = _verify_issues()
+    steps = [{"kind": "wait", "seconds": 3600, "cap": 7200}, {"kind": "ai", "do": "見る", "rows": [RESTART, STATUS]}]
+    outside = Outside(issues, steps)
+    got = verify_run.run_verify(tmp_path, 201, outside)["metrics"]["verify"]
+    assert got["state"] == verify_steps.WAITING and got["retry_at"] is not None and outside.asked == []
+    assert 201 not in issues.closed
+    verify_run.run_verify(tmp_path, 201, outside)
+    assert outside.planned == 1  # 続きは前の回の手順を使う
+
+
+def test_手順の知らない行と待つものの無い待つステップは外す() -> None:
+    got = verify_run.settle_plan([{"kind": "wait", "cap": 10}, {"kind": "ai", "do": "見る", "rows": [RESTART, "知らない行"]}], [RESTART])
+    assert got == [{"kind": "ai", "do": "見る", "rows": [RESTART]}]

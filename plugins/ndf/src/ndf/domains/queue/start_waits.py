@@ -10,6 +10,7 @@
 - `check` も本文だけで決まる。AI が環境で確かめて付けた行頭のチェックで揃う（`queue.verify_results`。#6386）
 
 揃ったらラベルを外し、判断を待たずにキューの先頭へ入れる（blocked by が閉じたときと同じ。#6068）。判断の AI は使わない。
+ただし `check:` の行を持つ Issue は、マージ後の確かめが残っていただけなので、流さずに閉じる（`verified`。#6386）。
 ただし人の要望で人の作業を待たせた Issue（`people`）は、揃っても流さずに判断し直す（#6330）。
 """
 
@@ -28,6 +29,8 @@ from ndf.domains.run.start_conditions import AFTER, CHECK, COUNT, DECIDE, HEADIN
 COUNT_EVERY = "queue.count"
 # 本文に条件が 1 つも無い、ラベルだけの Issue に置く人の作業
 NO_CONDITIONS = f"本文に `{HEADING}` を書くか、ラベル `{LABEL}` を外す"
+# マージ後の確かめが済んだ Issue を閉じる理由（#6386）
+VERIFIED = "マージ後の確かめが済んだ"
 # 人の作業が済んだことの書き方（`--status` と知らせに添える）
 HUMAN_DONE = "済んだら、その行の先頭を `- [x]` にするか、本文の `## 進行` に結果を書く"
 
@@ -88,6 +91,11 @@ def mark_reads(waits: Sequence[Mapping[str, Any]], closed: Mapping[Ref, bool], c
 def unmet_of(row: Mapping[str, Any]) -> list[dict[str, Any]]:
     """まだ揃っていない条件。"""
     return [c for c in row["awaiting"] if not c["met"]]
+
+
+def verified(row: Mapping[str, Any]) -> bool:
+    """条件に `check:` の行を持つか。持つ Issue はマージ後の確かめだけが残っていたので、揃っても `ndf run` へ流し直さずに閉じる（#6386）。"""
+    return any(c["kind"] == CHECK for c in row["awaiting"])
 
 
 def human_work_of(row: Mapping[str, Any]) -> list[dict[str, Any]]:

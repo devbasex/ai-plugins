@@ -248,6 +248,7 @@ def ask_decisions(world: World, main: str, entry: Mapping[str, Any]) -> None:
 
 def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
     """本文の `## 着手の条件` が揃うのを待つ Issue を読み、揃ったものをラベルを外してキューの先頭へ入れる（#6154）。
+    `check:` の行を持っていた Issue は、マージ後の確かめが済んだので、キューへ入れずに閉じる（#6386）。
     人の要望で人の作業を待たせた Issue は、キューへ入れずに判断し直す（#6330）。
     読めなければ前の値のまま続け、ラベルを外せなかった Issue は次の周で外し直す。"""
     with _keep_previous("条件待ちの Issue を読めない"):
@@ -259,6 +260,11 @@ def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
         start_waits.keep_people(entry)
     freed: list[int] = []
     for row in [w for w in entry[WAITS] if not start_waits.unmet_of(w)]:
+        if start_waits.verified(row):  # マージ後の確かめ（check:）が残っていた Issue は ndf run へ流し直さずに閉じる（#6386）
+            with _keep_previous(f"#{row['issue']} の確かめが済んだが閉じられない"):
+                world.close(main, row["issue"], start_waits.VERIFIED, "着手の条件がすべて済んだ（`check:` の行は ndf verify が確かめた）")
+                entry[WAITS] = [w for w in entry[WAITS] if w["issue"] != row["issue"]]
+            continue
         with _keep_previous(f"#{row['issue']} の条件待ちのラベルを外せない"):
             world.unlabel_waiting(main, row["issue"])
             freed.append(row["issue"])
