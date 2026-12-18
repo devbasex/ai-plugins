@@ -35,6 +35,7 @@ from ndf.domains.run import (
     regenerate,
     reviews,
     room,
+    step_settings,
     stops,
     terms,
 )
@@ -139,6 +140,7 @@ def _ask(job: Job, step: Mapping[str, Any], failure: Optional[str], **extra: str
         commits=step["commits"] if "commits" in step else NO_COMMITS,
         rules=step.get("rules"),  # テストと実装の工程だけが持ち、直す工程の指示は使わない
         glossary=terms.guide(tree),
+        environments=", ".join(step_settings.environment_names(step_settings.opened(job.main))) or "設定に無い（verify.environments）",
         **paths,
         **extra,
     )

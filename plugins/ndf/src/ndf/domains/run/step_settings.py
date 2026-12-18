@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from ndf.core import settings
+from ndf.domains.run import start_conditions
 
 # 起動のときに重ねるキー（`run.<工程の定義の最上位の項目>`。設定のスキーマの `run` の直下で、工程ごとの `steps` を除く）
 RUN = "run."
@@ -43,6 +44,11 @@ def with_counts(workflow: Mapping[str, Any], found: settings.Settings) -> dict[s
             if present:
                 out[name] = value
     return out
+
+
+def environment_names(found: settings.Settings) -> list[str]:
+    """確かめに使える環境の名前（`verify.environments`。#6386）。build の AI が `check:` の行に書く。"""
+    return sorted(found.resolve(start_conditions.ENVIRONMENTS_KEY).value)
 
 
 def with_step(name: str, step: Mapping[str, Any], found: settings.Settings) -> dict[str, Any]:
