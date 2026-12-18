@@ -439,13 +439,33 @@ def test_利用者へ判断を求める本文は_バックグラウンドの作�
 
 
 def test_5823_the_body_question_of_the_incident_is_pushed_back_toward_ask_user_question(tmp_path, monkeypatch):
-    """2026-12-13 の本文の質問（「この形でよければ進めます」）にルールだけで変更を要求し、AskUserQuestion で出し直させる。"""
+    """2026-12-13 の本文の質問（「この形でよければ進めます」）にルールだけで変更を要求する。"""
     judge = Judge(monkeypatch)
     got = _check(tmp_path, "方針を 2 つにまとめた。\n\nこの形でよければ進めます。")
     assert got.kind == "pushback" and got.notes["judge"] == "rule" and judge.asked == []
-    assert "AskUserQuestion で" in got.reason and "decision-request" in got.reason
-    assert "問わずに決め、決めたことと理由を報告に書く" in got.reason
-    assert "ndf-gate" not in got.reason and "asking.md" not in got.reason
+
+
+def test_6465_the_reason_narrows_what_to_ask_before_how_to_ask():
+    """変更要求の文は 11 系の筋で、問える範囲 → 当たらなければ決めて続ける → 当たるときだけ区分を付けて出す → 待っていない文は
+    書き換える、の順に並ぶ（#6465。質問が多すぎるとのオーナーの指摘）。"""
+    text = stop_wait.reason()
+    steps = [
+        "人へ問えるのは承認ゲートと",
+        "当たらなければ人へ回さず推奨の案で決め、決めたことと理由を報告に 1 行で書いて続ける",
+        "当たるときだけ、区分を付けて AskUserQuestion",
+        "質問の形の文を書き換えて終える",
+    ]
+    assert all(step in text for step in steps)
+    assert [text.index(step) for step in steps] == sorted(text.index(step) for step in steps)
+    assert "ndf ask" in text
+
+
+def test_6465_the_reason_points_to_the_categories_of_asking_md_without_copying_them():
+    """区分の一覧は写さず、asking.md の「区分」を指す（区分の SSOT は asking.md）。"""
+    text = stop_wait.reason()
+    assert "references/asking.md の「区分」" in text
+    assert not any(name in text for name in ("ndf-gate:", "ndf-ask:", "redline", "irreversible", "legal", "cost"))
+    assert "中継" not in text and "オーガナイザー" not in text
 
 
 def test_5823_a_child_launched_by_ndf_is_passed_without_judging(tmp_path, monkeypatch):
