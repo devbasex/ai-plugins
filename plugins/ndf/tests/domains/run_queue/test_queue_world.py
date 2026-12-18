@@ -99,11 +99,32 @@ def test_動いている_ndf_run_の記録が決まった時間変わらなけ�
     assert got[4][:2] == (shape.STALLED, "build") and "工程 build" in str(got[4][2])
     assert got[5] == ("running", "check", None)
     assert got[6] == ("waiting", "approve", "承認待ち")  # 承認待ちは進まなくても止まりにしない
+    world._procs.clear()  # 計画の外で起動した ndf run（計画が起動したものは `test_止めた後も残る計画が起動した_ndf_run_は組ごと終わらせる`）
     stopped: list[Any] = []
     items = [halt.stop_item(4, halt.REQUESTED, "確かめられない"), halt.stop_item(5, halt.USER_STOP, halt.REASON)]
     monkeypatch.setattr(world_mod.stop, "stop_issues", lambda folder, numbers, environ: (stopped.append((folder, numbers)) or items, []))
     assert world.stop("/repo", [4, 5]) == [4]  # 止まりを確かめられなかった Issue だけを返す
     assert stopped == [(tmp_path, [4, 5])]
+
+
+@pytest.mark.parametrize("result", [halt.REQUESTED, halt.NOT_RUNNING])
+def test_止めた後も残る計画が起動した_ndf_run_は組ごと終わらせ_止まったものとして返す(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, result: str
+) -> None:
+    """記録が前のプロセスのままなら `--stop` は動いていないと読む（`not_running`）。どちらも計画が起動したプロセスは固まっている（#6424）。"""
+    world = world_mod.World(1)
+    monkeypatch.setattr(world, "_run_folder", lambda main: tmp_path)
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
+    world._procs[("/repo", 1023)] = proc
+    monkeypatch.setattr(
+        world_mod.stop, "stop_issues", lambda folder, numbers, environ: ([halt.stop_item(1023, result, "固まっている")], [])
+    )
+    try:
+        assert world.stop("/repo", [1023]) == []
+        assert proc.poll() is not None
+    finally:
+        proc.kill()
+        proc.wait()
 
 
 def test_計画のプロセスを起動し直しても_起動した_ndf_run_が動いていれば_同じ_Issue_の_2_本目を起動しない(

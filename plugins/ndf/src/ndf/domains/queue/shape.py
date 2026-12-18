@@ -21,10 +21,13 @@ STALLED = "no_progress"
 NEWER_VERSION = report.NEWER_VERSION
 # CI の実行がすべて終わっても必須のチェックが現れずに止まった `ndf run` の状態。失敗に数えず、続きから流し直す（#6061）
 CHECK_MISSING = stops.CHECK_MISSING
-STUCK = frozenset({flow.STOPPED, flow.WAITING, halt.USER_STOP, STALLED, CHECK_MISSING})
+# 記録の変わらない `ndf run`（`STALLED`）を止めたら、工程の境目に来ずにプロセスごと終わった（固まっていた）状態。
+# `CHECK_MISSING` と同じ回数まで、判断を待たずに止まった工程から流し直す（#6424）
+FROZEN = "frozen"
+STUCK = frozenset({flow.STOPPED, flow.WAITING, halt.USER_STOP, STALLED, CHECK_MISSING, FROZEN})
 # 止まった `ndf run` の続きを起動する種類（計画のリポジトリの、続きを待つ Issue の項目も同じ語）と、新しく流す種類
 AGAIN, START = "again", "start"
-# 計画のリポジトリの、`CHECK_MISSING` で流し直した Issue の項目（流し直しごとに 1 つ並べ、回数を数える）
+# 計画のリポジトリの、`CHECK_MISSING`・`FROZEN` で流し直した Issue の項目（流し直しごとに 1 つ並べ、回数を数える）
 RETRIED = "retried"
 # 計画のリポジトリの、見回りで流し直す続き（`AGAIN` のうち `CHECK_MISSING` で流し直すもの）の項目。スロットの空きを待たずに起動する（#6098）
 PATROL = "patrol"

@@ -1,7 +1,10 @@
 """`ndf run` の進み具合の行から、計画が読む Issue ごとの状態を決める。
 
-動いている `ndf run` の記録が `queue.stall` の秒より長く変わっていなければ、止まり（`shape.STALLED`）とする（#5892）。
-マージの前で先の PR やデフォルトブランチの CI の直しを待っている（記録の `waiting`）間は、止まりとしない（#6271）。
+動いている `ndf run` の記録が `queue.stall` の秒より長く変わっていなければ、固まった止まり（`shape.STALLED`）とする（#5892）。
+マージの前で先の PR やデフォルトブランチの CI の直しを待っている（記録の `waiting`）間も、待つ側が記録の時刻を進め続けるので（`order`）、
+記録が古いままなら待っているのでなく固まっている（#6424）。記録を進めるプロセスが落ちたと読める（`lost`）記録でも、計画が起動した
+`ndf run` が動いていれば、起動し直した後に工程を 1 つも記録していないので、同じく固まっているとみなす（#6424）。
+工程の子がテストのスロットを待つ間（`test_waits`）は、子が待っていることをマーカーが示すので、止まりとしない（#6374）。
 """
 
 from __future__ import annotations
@@ -13,7 +16,7 @@ from typing import Any, Callable, Optional
 from ndf.contracts import limits
 from ndf.domains.queue.judge_materials import unmet_text
 from ndf.domains.queue.shape import CHECK_MISSING, NEWER_VERSION, STALLED
-from ndf.domains.run import flow, stops
+from ndf.domains.run import flow, report, stops, test_waits
 
 # 動いている `ndf run` を止まりとして扱う、記録が変わらない秒
 STALL = "queue.stall"
@@ -21,16 +24,26 @@ STALL = "queue.stall"
 State = tuple[Optional[str], Optional[str], Optional[str]]
 
 
-def stalled_reason(row: Mapping[str, Any], now: datetime) -> Optional[str]:
-    """進み具合の 1 行（`report.status_row`）が、動いているのに記録が `queue.stall` の秒より長く変わっていなければ、その理由。
-    マージの順番を待っている行と、ほかは None。"""
-    if row["result"] != flow.RUNNING or not row.get("updated_at") or row.get("waiting"):
+def stalled_reason(row: Mapping[str, Any], now: datetime, alive: bool = False) -> Optional[str]:
+    """進み具合の 1 行（`report.status_row`）が、動いているのに記録が `queue.stall` の秒より長く変わっていなければ、固まっている理由。
+    `alive` は計画が起動した `ndf run` が動いているかで、真なら落ちたと読める（`lost`）行も見る。ほかは None。"""
+    looked = (flow.RUNNING, report.LOST) if alive else (flow.RUNNING,)
+    if row["result"] not in looked or not row.get("updated_at") or _waits_test_slot(row):
         return None
     idle = (now - datetime.fromisoformat(row["updated_at"])).total_seconds()
     limit = limits.seconds(STALL)
     if idle < limit:
         return None
-    return f"工程 {row['step']} が {idle / 60:.0f} 分進んでいない（上限 {limit / 60:.0f} 分。最後に変わった時刻 {row['updated_at']}）"
+    return (
+        f"固まっている: 工程 {row['step']} が {idle / 60:.0f} 分進んでいない"
+        f"（上限 {limit / 60:.0f} 分。最後に工程を記録した時刻 {row['updated_at']}）"
+    )
+
+
+def _waits_test_slot(row: Mapping[str, Any]) -> bool:
+    """工程の子がテストのスロットを待っているか（`test_waits`）。"""
+    waiting = row.get("waiting")
+    return isinstance(waiting, Mapping) and waiting.get("kind") == test_waits.KIND
 
 
 def confirmed_faults(rows: Sequence[Mapping[str, Any]], notes: Mapping[int, Mapping[str, Any]]) -> dict[int, Mapping[str, Any]]:
@@ -55,7 +68,7 @@ def read_states(
 
 
 def _progress_state(row: Optional[Mapping[str, Any]], alive: bool, now: datetime, unseen: bool) -> State:
-    idle = None if row is None else stalled_reason(row, now)
+    idle = None if row is None else stalled_reason(row, now, alive)
     if row is not None and idle is not None:
         return STALLED, row.get("step"), idle
     if alive:

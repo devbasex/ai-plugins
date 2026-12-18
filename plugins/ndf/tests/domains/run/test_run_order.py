@@ -19,7 +19,7 @@ from ndf import process_start
 from ndf.adapters import git as git_adapter
 from ndf.contracts import result
 from ndf.domains.queue import own_locks, run_progress
-from ndf.domains.run import claims, flow, lock, order, record, report
+from ndf.domains.run import claims, flow, lock, order, pulse, record, report
 from ndf.domains.run.outside import Answer, Behind, Failed
 from ndf.domains.run.spend import Spend
 
@@ -109,12 +109,7 @@ def test_押さえが外れるまで待ち_上限を過ぎたら止めずに進�
     order.wait_turn(_job(tmp_path), ["a.txt"], 0, 5)  # 上限 0 秒: 待たずに進み、失敗にしない
 
 
-def _stalled_after_hour(data: dict) -> Optional[str]:
-    """記録 `data` を 1 時間後に `ndf supervisor` が読んだときの止まりの理由（`queue.stall` は 20 分）。"""
-    return run_progress.stalled_reason(report.status_row(data), datetime.now(timezone.utc) + timedelta(hours=1))
-
-
-def test_順番を待つ間は_queue_stall_を超えても止まりにならず_status_に待つ相手が出て_待ち終えたら本当の止まりは今までどおり(
+def test_順番を待つ間は記録の時刻が進み続けて_queue_stall_を超えても止まりにならず_status_に待つ相手が出る(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _record(tmp_path, 509, ["a.txt"])
@@ -122,20 +117,36 @@ def test_順番を待つ間は_queue_stall_を超えても止まりにならず_
     job.save(
         status="running", step="merge", pid=os.getpid(), pid_start=process_start.recorded_start(os.getpid()), host=socket.gethostname()
     )
+    t0, elapsed = datetime(2026, 12, 17, tzinfo=timezone.utc), [0.0]
+    monkeypatch.setattr(pulse, "clock", lambda: elapsed[0])
+    monkeypatch.setattr(flow, "now", lambda: (t0 + timedelta(seconds=elapsed[0])).isoformat(timespec="seconds"))
     seen: list[tuple[Optional[str], Optional[str]]] = []
 
-    def sleep(seconds: float) -> None:  # 待つ間に読み、読んだ後に #509 がマージされる
+    def sleep(seconds: float) -> None:  # 偽の時計で 30 秒ずつ 1 時間待つ間に読み、最後に #509 がマージされる
+        elapsed[0] += seconds
         row = report.status_row(job.data)
         assert result.emit(result.result("run", result.OK, "進み具合", items=[row])) == 0  # `ndf run --status` の形に通る
-        seen.append((_stalled_after_hour(job.data), row["reason"]))
-        _put(tmp_path, 509, status="done", hold=None)
+        seen.append((run_progress.stalled_reason(row, t0 + timedelta(seconds=elapsed[0])), row["reason"]))
+        if elapsed[0] >= 3600:
+            _put(tmp_path, 509, status="done", hold=None)
 
     _swap_sleep(monkeypatch, sleep)
-    order.wait_turn(job, ["a.txt"], 3600, 5)
-    ((stalled, reason),) = seen
-    assert stalled is None and reason is not None and reason.startswith("#509 のマージを待っている")
+    with pulse.watch_step(job.save):  # 工程の中の動きを記録へ映す口（`flow._record_progress`）と同じく記録を書く
+        order.wait_turn(job, ["a.txt"], 7200, 30)
+    assert len(seen) == 120 and [s for s, _ in seen] == [None] * 120  # 1 時間待っても止まりにならない
+    assert all(r is not None and r.startswith("#509 のマージを待っている") for _, r in seen)
     assert job.data["waiting"] is None
-    assert _stalled_after_hour(job.data) is not None  # 待っていない ndf run は、記録が変わらなければ止まり
+
+
+def test_順番を待つ記録の_waiting_があっても記録が古いままなら_固まっているとして最後に工程を記録した時刻を出す(tmp_path: Path) -> None:
+    job = _job(tmp_path)
+    old = "2026-12-17T19:32:00+00:00"
+    job.data.update(
+        status="running", step="merge", pid=os.getpid(), pid_start=process_start.recorded_start(os.getpid()), host=socket.gethostname(),
+        waiting={"kind": "turn", "issues": [509], "since": old}, updated_at=old,
+    )  # fmt: skip
+    got = run_progress.stalled_reason(report.status_row(job.data), datetime.fromisoformat(old) + timedelta(minutes=77))
+    assert got is not None and got.startswith("固まっている") and "merge" in got and old in got
 
 
 def test_CI_の失敗を直す間は順番を譲り_直したら押さえた時刻のまま列へ戻る(repo: Path) -> None:

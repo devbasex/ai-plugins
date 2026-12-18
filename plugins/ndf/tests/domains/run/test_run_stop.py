@@ -5,6 +5,9 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import socket
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -14,6 +17,7 @@ import pytest
 from ndf import process_group, process_start
 from ndf.domains.run import advance, children, detach, flow, halt, scratch
 from ndf.domains.run import cli as run_cli
+from ndf.domains.run import stop as stop_mod
 from ndf.domains.run.outside import Outside
 
 from .test_run import Fake, _with_phase
@@ -199,3 +203,45 @@ def test_書いた側の分からない求めで止まると_人が止めたと�
     flow._record_stop(job, flow.Halted())
     assert (job.data["status"], job.data["reason"], job.data["halted_by"]) == (flow.STOPPED, halt.UNKNOWN_REASON, None)
     assert not halt.requested(folder, 7)
+
+
+def _frozen_records(monkeypatch: pytest.MonkeyPatch, pid: int, numbers: list[int]) -> None:
+    """Issue `numbers` を、工程の境目に来ないプロセス `pid` が merge の工程で流している記録にし、止まりを待たない。"""
+    records = [
+        {**flow.first_record(n), "issue": n, "status": flow.RUNNING, "step": "merge", "updated_at": "2026-12-17T19:32:00+00:00",
+         "pid": pid, "pid_start": process_start.recorded_start(pid), "host": socket.gethostname()}
+        for n in numbers
+    ]  # fmt: skip
+    monkeypatch.setattr(
+        stop_mod.report, "issue_records", lambda folder, wanted=(): [r for r in records if not wanted or r["issue"] in wanted]
+    )
+    monkeypatch.setattr(stop_mod.halt, "wait_end", time.monotonic)
+
+
+def test_待ちの上限までに工程の境目に来ないプロセスは終わらせ_lost_と最後に記録が変わった時刻を返す(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    frozen = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        _frozen_records(monkeypatch, frozen.pid, [1023])
+        items, _notes = stop_mod.stop_issues(tmp_path, [1023], {})
+        assert frozen.wait(10) is not None  # 終わった
+    finally:
+        frozen.kill()
+        frozen.wait()
+    [item] = items
+    assert item["result"] == run_cli.report.LOST and "2026-12-17T19:32:00+00:00" in item["reason"] and "merge" in item["reason"]
+    assert not halt.requested(tmp_path, 1023)
+
+
+def test_止めない_Issue_も流すプロセスは終わらせず_求めを残す(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    frozen = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        _frozen_records(monkeypatch, frozen.pid, [1023, 1045])
+        items, _notes = stop_mod.stop_issues(tmp_path, [1023], {})
+        assert frozen.poll() is None  # 1045 を道連れにしない
+    finally:
+        frozen.kill()
+        frozen.wait()
+    assert [i["result"] for i in items] == [halt.REQUESTED]
+    assert halt.requested(tmp_path, 1023)

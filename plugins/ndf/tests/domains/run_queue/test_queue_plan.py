@@ -62,6 +62,7 @@ class Fake:
         self.ranks: dict[str, int] = {}  # リポジトリの優先（clone の個人設定の queue.priority）
         self.scopes: dict[str, dict[str, str]] = {}  # リポジトリの流してよい範囲（clone の個人設定の queue.scope）
         self.unstoppable: set[int] = set()  # 止める求めを書いても止まりを確かめられない Issue
+        self.frozen: set[int] = set()  # 止めると工程の境目に来ずにプロセスごと終わる（記録が lost と読める）Issue（#6424）
         self.weeks = lambda main: []  # 週ごとの MVV の数値（空なら改善の候補を掘らない。#6304）
         self.unready: Optional[str] = None  # 承認をまだ問わない理由（PR の先頭・CI・衝突。#6399）。None なら問う
 
@@ -139,6 +140,8 @@ class Fake:
 
     def stop(self, main: str, numbers: Any) -> list[int]:
         self.calls.append(("stop", tuple(numbers)))
+        for n in set(numbers) & self.frozen:
+            self.states[n] = ("lost", self.states[n][1], "進めていたプロセスが無い")
         return [n for n in numbers if n in self.unstoppable]
 
     def materials(self, main: str, entry: Any, looked: Any, wishes: Any) -> dict[str, Any]:
@@ -307,6 +310,21 @@ def test_止まりを確かめられない_ndf_run_はスロットを空けず_�
         ("launch", 3),
     ]
     assert state["repos"][MAIN]["running"] == [2, 3]
+
+
+def test_起動し直した後に工程を記録せず固まった_ndf_run_は止めて判断を待たずに流し直し_続けば固まった時刻を理由に止まりとする() -> None:
+    world, entry = Fake([]), _entry(running=[1023], queue=[1129])
+    world.frozen = {1023}
+    why = "固まっている: 工程 merge が 77 分進んでいない（上限 20 分。最後に工程を記録した時刻 2026-12-17T19:32:00+00:00）"
+    for _ in range(LIMITS["same_failures"]):  # 流し直すたびに、また固まる
+        world.states[1023] = (shape.STALLED, "merge", why)
+        assert observe.observe_repo(world, MAIN, entry, None) == []  # 判断を待たない
+        assert (entry["running"], entry["again"], entry["stuck"]) == ([1023], [1023], [])
+        entry["again"], entry[shape.PATROL] = [], []  # 続きを起動した
+    world.states[1023] = (shape.STALLED, "merge", why)
+    assert observe.observe_repo(world, MAIN, entry, None) == [f"#1023 が止まった（frozen: {why}）"]
+    assert entry["running"] == [] and entry["stuck"] == [{"issue": 1023, "state": "frozen", "step": "merge", "reason": why}]
+    assert [c for c in world.calls if c[0] == "stop"] == [("stop", (1023,))] * 3
 
 
 def _observe_stall(world: Fake, state: dict[str, Any], number: int) -> list[str]:

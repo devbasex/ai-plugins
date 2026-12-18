@@ -223,6 +223,12 @@ def _alive(data: Mapping[str, Any]) -> bool:
     return process_start.still_running(data["pid"], data.get("pid_start")) is not False
 
 
+def owner_confirmed(data: Mapping[str, Any]) -> bool:
+    """記録を進めていたプロセスが、このホストで動いていると確かめられるか。確かめられない記録は偽（`_alive` と違い、動いているとみなさない）。"""
+    here = "pid" in data and data.get("host") == socket.gethostname()
+    return here and process_start.still_running(data["pid"], data.get("pid_start")) is True
+
+
 def busy_elsewhere(data: Mapping[str, Any]) -> bool:
     """記録が進行中で、進めているのがこのプロセスでない動いているプロセスか（同じ Issue を 2 つのプロセスで進めない。#5855）。"""
     mine = data.get("pid") == os.getpid() and data.get("host") == socket.gethostname()
