@@ -119,7 +119,7 @@ def _sort_run(
         return False, None
     if got in FINISHED or got == flow.WAITING:  # 承認待ちは人に問う（`answers.ask_issue`）。失敗として数えず、判断も回さない
         return False, None
-    if got in (report.LOST, NEWER_VERSION) or (got == halt.USER_STOP and reason == halt.PAUSE_REASON):
+    if got in (report.LOST, NEWER_VERSION) or (got == halt.USER_STOP and reason in (halt.PAUSE_REASON, halt.PAUSE_NOW_REASON)):
         entry[AGAIN].append(number)
         return True, None
     if got == CHECK_MISSING and (waited or entry[RETRIED].count(number) < retries):

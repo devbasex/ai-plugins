@@ -19,7 +19,7 @@
         "repos": {"type": "array", "description": "--status: 計画にあるリポジトリごとのキュー（repo・priority・scope・authors・outside・queue・running・leaving・blocked_total・facts_at・next_release。priority はこのマシンでの優先で、小さいほど先、決めていなければ null。scope は人が決めた流してよい範囲で、決めていなければ null。authors は効いている作成者の絞り方（write・all。まだ読めていなければ null で、何も流さない）。outside は流してよい範囲の外なので流さない開いている Issue の件数。leaving は外している途中で、流している ndf run が終わると消える。blocked_total は items の blocked を切る前の全体の件数。facts_at は items の title と waits の blocked by の相手を GitHub から読んだ時刻（ISO 8601。まだ読んでいなければ null）。next_release は次のバージョンを出す見込み）"},
         "runner": {"type": ["object", "null"], "description": "--status: 計画を回しているプロセス（pid・pid_start・host・attach）。無ければ null。--stop: 終わらずに残ったプロセス。止まれば null"},
         "loops": {"type": "array", "items": {"type": "string"}, "description": "--stop: 閉じても残った --detach の繰り返し（tmux のセッションの名前）。止まれば空"},
-        "forced": {"type": "boolean", "description": "--stop: --within の秒を過ぎ、止まっていなかった ndf run の今の工程を捨てて止めたか"},
+        "forced": {"type": "boolean", "description": "--stop: --within の秒を過ぎ、止まっていなかった ndf run を工程の境目を待たずに止めたか（緊急停止）"},
         "usd": {"type": "number", "description": "--status: 判断の AI の費用の合計（API の単価で換算した USD）。--wait: 前の待ちからの判断の AI の費用（同じ）"},
         "usd_metered": {"$ref": "../../schemas/usage.schema.json#/$defs/usd_metered", "description": "--wait: 前の待ちからの判断の AI のうち、従量の接続で払った額（USD）"},
         "tokens": {"$ref": "../../schemas/usage.schema.json#/$defs/tokens", "description": "--wait: 前の待ちからの判断の AI のトークンの量"},

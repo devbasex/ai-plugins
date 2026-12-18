@@ -4,7 +4,7 @@
 tmux のサーバーの名前を読んで閉じ、プロセスが終わったかを見る手順の代わりである。
 
 1. `--pause` と同じ中断を求め、流している `ndf run` に工程の境目で止まる求めを書く（スーパーバイザーが居なくても届くよう、ここでも書く）
-2. 止まるのを待つ。`--within` の秒を過ぎたら今の工程の子を止め、止まりの記録を `run.stop` の秒まで待つ
+2. 止まるのを待つ。`--within` の秒を過ぎたら工程の境目を待たずに `ndf run` のプロセスと子を止め（緊急停止。#6425）、止まりを `run.stop` の秒まで待つ
 3. `--detach` の tmux のセッション（繰り返し）を閉じ、スーパーバイザーが残れば SIGTERM を送って、終わるのを `run.stop` の秒まで待つ。
    繰り返しを先に閉じるのは、プロセスだけを止めると繰り返しが起動し直すためである（#5966）
 4. 終わったら `runner.json` を消し、`--resume` と同じく中断の求めを消して再開のメッセージを最後の周へ残す。中断で止めた `ndf run` は
@@ -103,5 +103,5 @@ def stop_result(tool: str, folder: Path, within: Optional[float], environ: Mappi
     end_pause(folder)  # 次の ndf supervisor が --resume 無しで続きから回す
     said = "計画を止めた。スーパーバイザーと --detach の繰り返しは残っていない。ndf supervisor（--detach）で続きから回る"
     if forced:
-        said += "。--within の秒を過ぎたので、止まっていなかった ndf run は今の工程を捨てて止めた"
+        said += "。--within の秒を過ぎたので、止まっていなかった ndf run は工程の境目を待たずに止めた（緊急停止）"
     return result.result(tool, result.OK, said, metrics=metrics)

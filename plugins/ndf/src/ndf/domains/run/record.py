@@ -211,6 +211,18 @@ def _interrupted_of(folder: Path, name: str) -> Optional[dict[str, Any]]:
     return found if last["step"] == name and last["end"] is None else None
 
 
+def discard_unfinished(folder: Path, number: int) -> bool:
+    """Issue `number` の途中で終わった（`PENDING` など）最後の実行を取り消し、次の実行を最後の記録から新しい回で始めさせる。取り消したか。
+
+    緊急停止で止めた工程を、流し直し（DBOS が済んだステップを飛ばし、落ちた工程の途中の記録を読む）でなく頭からやり直すために使う（#6425）。"""
+    launch_for(folder)
+    last = _latest_runs(folder, [number]).get(number)
+    if last is None or last.status not in durable.WAITING:
+        return False
+    durable.cancel(last.workflow_id)
+    return True
+
+
 def run_turn(job: Job, body: Optional[Body]) -> None:
     """`job` の続きを耐久ワークフローで流し、終えた記録を `job.data` に戻す。`body` が None なら今の記録を残すだけ。
 

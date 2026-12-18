@@ -3,8 +3,10 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -104,6 +106,42 @@ def test_動いている_ndf_run_の記録が決まった時間変わらなけ�
     monkeypatch.setattr(world_mod.stop, "stop_issues", lambda folder, numbers, environ: (stopped.append((folder, numbers)) or items, []))
     assert world.stop("/repo", [4, 5]) == [4]  # 止まりを確かめられなかった Issue だけを返す
     assert stopped == [(tmp_path, [4, 5])]
+
+
+def test_進まない_ndf_run_に止める求めを書いてから決まった秒を過ぎたら緊急停止へ切り替える(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = world_mod.World(1)
+    monkeypatch.setattr(world, "_run_folder", lambda main: tmp_path)
+    halt.request(tmp_path, 4)  # 前の周で止める求めを書いたが、工程の境目に来ない
+    old = {**json.loads((tmp_path / halt.FOLDER / "4.json").read_text())}
+    old["since"] = old["at"] = time.time() - world_mod.limits.seconds(world_mod.STOP_NOW) - 1
+    (tmp_path / halt.FOLDER / "4.json").write_text(json.dumps(old))
+    halt.request(tmp_path, 5)  # 今の周で初めて求める
+    calls: list[tuple[str, list[int], Any]] = []
+    now_items = [halt.stop_item(4, halt.USER_STOP, halt.STALL_NOW_REASON)]
+    monkeypatch.setattr(
+        world_mod.stop, "stop_now", lambda folder, numbers, environ, reason: (calls.append(("now", numbers, reason)), (now_items, []))[1]
+    )
+    monkeypatch.setattr(
+        world_mod.stop, "stop_issues", lambda folder, numbers, environ: (calls.append(("stop", numbers, None)), ([], []))[1]
+    )
+    assert world.stop("/repo", [4, 5]) == []
+    assert calls == [("now", [4], halt.STALL_NOW_REASON), ("stop", [5], None)]
+
+
+def test_状態の項目に緊急停止の理由と止めた工程が出る(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from ndf.domains.queue import status
+    from ndf.domains.run import stops
+
+    folder = tmp_path / "run"
+    monkeypatch.setattr(status.places, "resolve", lambda name, main: folder)
+    stops.write(
+        folder, [4], stops.emergency_note("merge", {"command": "ndf supervisor --pause", "pid": 1, "session": None}), halt.PAUSE_NOW_REASON
+    )
+    stops.write(folder, [5], stops.no_change_note(), stops.NO_CHANGE)
+    got = status.emergency_stops("/repo", {"running": [4, 5], "stuck": []})
+    assert got == {"#4": f"{halt.PAUSE_NOW_REASON}（止めた工程: merge）"}
 
 
 def test_計画のプロセスを起動し直しても_起動した_ndf_run_が動いていれば_同じ_Issue_の_2_本目を起動しない(
