@@ -5,7 +5,9 @@
 見たうえで軽いモデル（`reply_judge.ask`）へ渡す（#4000 の決定 1・5・6・10・11）。条件は詳細設計の「処理の手順」の
 表の順に見て、最初に当たった 1 つを notes の `judge` に書く。本文は notes に入れない。
 
-この会話が `ndf ask` で出した質問の回答をまだ受け取っていなければ、回答待ちの正しい終わりとして判定せずに通す（#6001）。
+この会話が `ndf ask` で出した質問の回答がまだ来ていなければ、回答待ちの正しい終わりとして判定せずに通す（#6001）。
+ただし本文に回答待ちを伝えるだけでない待ちの文（ほかの質問）があれば、ルールの待ちとして変更を要求する。回答が来て
+受け取っていない質問は、通す理由にしない（回答は guard `ask-unread` が渡す。#6451）。
 NDF が非対話で起動した AI の子（`NDF_AI_CHILD`）の応答は、人が回答しないので判定せずに通す（#5823）。
 別の場所（ほかのセッション・レーン）の待ちを報告しただけの応答と、定型の結び（「引き続きよろしくお願いします。」）の前が
 完了の報告だけの応答は、モデルを呼ばずに通す。見出しで承認・選択を明示的に求め、後に本文が続く応答（`heading_wait`）は
@@ -22,7 +24,7 @@ from dataclasses import replace
 from typing import Optional
 
 from ndf.domains.ask import files
-from ndf.domains.hooks import budget, reply_judge
+from ndf.domains.hooks import budget, reply_judge, reply_wait
 from ndf.domains.hooks.verdict import Verdict, passing, pushback
 
 # 変更要求の文（#4000 の受け入れ条件 11・#5823）。10 系の `relay_lib/mark.py` の `WAIT_REASON` を出発点にした。質問の
@@ -122,6 +124,13 @@ def _ask_model(svc, text: str, seconds: float) -> tuple[str, bool, Optional[repl
     return f"fallback:{judged.failure}", False, judged
 
 
+def _asks_besides(ctx) -> tuple[str, ...]:
+    """本文のルールの待ちの文のうち、`ndf ask` の回答待ちを伝えるだけでない文（ほかの質問）。`prose_wait` でなければ空（#6451）。"""
+    if ctx.last_reply_kind != "prose_wait":
+        return ()
+    return tuple(s for s in ctx.reply_reading.matched if not reply_wait.announces_wait(s))
+
+
 def check(ctx, svc) -> Verdict:
     # NDF が非対話で起動した AI の子（コントラクト domains/env.json の `NDF_AI_CHILD`）。子の応答を読むのは呼んだ側で、人は
     # 回答しない。2026-12-04〜12 の変更要求の誤検知の型（呼んだ側への「次にすること」）から足した（#5823）
@@ -131,8 +140,12 @@ def check(ctx, svc) -> Verdict:
         return _result("none", "skip:empty", False)
     if ctx.asked_this_turn:
         return _result(None, "skip:asked", False)
-    if files.unreceived_questions(svc.state_dir, ctx.session_id):
-        return _result(None, "skip:ask_open", False)
+    asking = [q["id"] for q in files.unreceived_questions(svc.state_dir, ctx.session_id) if q["state"] == files.WAITING]
+    if asking:
+        besides = _asks_besides(ctx)
+        if not besides:
+            return passing(**_judge_notes("skip:ask_open"), asks=asking)
+        return _result("prose_wait", "rule", True, matched=besides)
     # ルールだけで決まる判定: 本文の種類 → （`judge`, 変更要求か）
     by_rule = {
         "elsewhere_wait": ("skip:elsewhere", False),
