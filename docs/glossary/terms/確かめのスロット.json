@@ -1,0 +1,6 @@
+{
+  "term": "確かめのスロット",
+  "context": "ndf-parallel",
+  "meaning": "同時に流す数の上限（queue.concurrency）の中で、確かめの残りがある間だけ ndf verify に使えるスロットの数（設定のキー verify.slots）。その中では確かめを新しい Issue より先に流し、それを超えては流さない（#6386 の設計）",
+  "source": "docs/ndf/detail/queue-verify.md"
+}
