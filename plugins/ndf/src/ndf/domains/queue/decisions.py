@@ -139,9 +139,11 @@ def apply_answer(answered: Mapping[str, Any], issues: verifications.Issues) -> d
     checked = start_conditions.check_condition(body, condition, f"{option}: {stamp}")
     if checked is not None and checked != body:
         issues.put_in_body(number, HEADING, f"{HEADING}\n\n{start_conditions.section_text(checked, HEADING)}\n")
-    _add_to_section(issues, number, leftover.PROGRESS_SECTION, f"- {option}: {condition}（{stamp}）" + (f" {note}" if note else ""))
+    start_conditions.add_line(
+        issues, number, leftover.PROGRESS_SECTION, f"- {option}: {condition}（{stamp}）" + (f" {note}" if note else "")
+    )
     if option == CHANGE and note:
-        _add_to_section(issues, number, FIXES, f"- {note}（{stamp}）")
+        start_conditions.add_line(issues, number, FIXES, f"- {note}（{stamp}）")
     closed = option == DROP and not issues.is_closed(number)
     if closed:
         issues.close(number, f"決めること「{condition}」に「{DROP}」と回答があった")
@@ -155,14 +157,6 @@ def apply_answer(answered: Mapping[str, Any], issues: verifications.Issues) -> d
         "after": leftover.progress_of(issues.body(number)),
         "at": files.now(),
     }
-
-
-def _add_to_section(issues: verifications.Issues, number: int, heading: str, line: str) -> None:
-    """本文の見出し `heading` の章の末尾に `line` を足す。同じ行があれば足さない。"""
-    found = start_conditions.section_text(issues.body(number), heading)
-    kept = [] if not found else found.splitlines()
-    if line not in kept:
-        issues.put_in_body(number, heading, f"{heading}\n\n" + "\n".join([*kept, line]) + "\n")
 
 
 def keep_applied(main: str, ident: str, applied: Mapping[str, Any]) -> None:

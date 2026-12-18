@@ -73,6 +73,10 @@
           "type": "string",
           "description": "即時修正の条件を外れた PR（番号を 1 つ渡す）を、経緯と直しのコミットを引き継いで Issue へ切り替える"
         },
+        "--restart": {
+          "type": "boolean",
+          "description": "止まった実行の開いた PR を閉じ、作業場所とブランチを消し、記録を新しく始めて最初の工程から流す。動いている実行と PR がマージ済みの実行には断る"
+        },
         "--detach": {
           "type": "boolean",
           "description": "会話と分離した tmux のセッションの中で動かし、すぐに戻る。tmux が必要"

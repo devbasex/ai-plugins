@@ -22,7 +22,7 @@ from __future__ import annotations
 import operator
 import re
 from collections.abc import Callable, Iterable, Mapping
-from typing import Any, Optional
+from typing import Any, Optional, Protocol
 
 from ndf import identity
 
@@ -155,6 +155,22 @@ def put_section(body: str, section: str, heading: str = HEADING) -> str:
         return f"{body.rstrip()}\n\n{section}" if body.strip() else section
     tail = body[found.end() :]
     return body[: found.start()] + section + (f"\n{tail}" if tail else "")
+
+
+class _Sections(Protocol):
+    """本文を読み、章を置き換えられる Issue の管理先（`trackers.Tracker`・`verifications.Issues`）。"""
+
+    def body(self, number: int) -> str: ...
+
+    def put_in_body(self, number: int, heading: str, section: str) -> None: ...
+
+
+def add_line(issues: _Sections, number: int, heading: str, line: str) -> None:
+    """Issue `number` の本文の見出し `heading` の章の末尾に `line` を足す。同じ行があれば足さない。"""
+    found = section_text(issues.body(number), heading)
+    kept = [] if not found else found.splitlines()
+    if line not in kept:
+        issues.put_in_body(number, heading, f"{heading}\n\n" + "\n".join([*kept, line]) + "\n")
 
 
 def drop_section(body: str, heading: str) -> str:

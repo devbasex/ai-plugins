@@ -13,7 +13,7 @@ from typing import Optional
 
 from ndf.adapters import git
 from ndf.core import places
-from ndf.domains.run import children, claims, flow, halt, outcome, queued, quickfix, report, steps, stops
+from ndf.domains.run import children, claims, flow, halt, outcome, queued, quickfix, report, restart, steps, stops
 from ndf.domains.run.outside import Outside
 
 
@@ -29,10 +29,12 @@ def run_all(
     main: Path,
     answer: Optional[tuple[bool, Optional[str]]] = None,
     account: Optional[str] = None,
+    from_start: bool = False,
 ) -> list[flow.Job]:
     """Issue を進める。`answer`（承認か・却下の理由）を渡せば、先にどの Issue にも回答を記録する（待っていなければ `flow.NotWaiting`）。
 
-    `account` は AI を起動するアカウントの明示の名前（`--account`）。"""
+    `account` は AI を起動するアカウントの明示の名前（`--account`）。`from_start`（`--restart`）なら、作業場所・ブランチ・開いた PR を
+    片付けて最初の工程から流す。断る Issue（動いている・PR がマージ済み）は流さずに止まりで返す（`restart`。#6481）。"""
     workflow, folder = flow.load(outcome.WORKFLOW), places.prepare("ndf-run", main)
     outside = make_outside(main, account)
     jobs = [_opened(n, folder, main, outside) for n in dict.fromkeys(numbers)]
@@ -42,6 +44,8 @@ def run_all(
     for left in children.sweep_scratch(folder):  # 前の回の子を止めた後に、落ちた回の一時領域を消す
         say(f"落ちた実行の一時領域 {left} を消せない")
     _restart_emergency(ready, folder)
+    if from_start:
+        ready = _restart_all(ready)
     for job in ready:  # もう一度実行した Issue は、前の --stop の求めと止まりの記録を残さない
         halt.withdraw_request(folder, job.number)
     stops.unset(folder, [j.number for j in ready])
@@ -121,6 +125,20 @@ def _restart_emergency(jobs: Sequence[flow.Job], folder: Path) -> None:
         if note is not None and note["kind"] == stops.EMERGENCY:
             flow.after_emergency(job, note)
             job.say(f"緊急停止で止めた工程 {job.data['step']} の頭からやり直す")
+
+
+def _restart_all(jobs: Sequence[flow.Job]) -> list[flow.Job]:
+    """最初からやり直す Issue を片付けて記録を始めからに戻し、残りを返す。断る Issue は理由を持った止まりにする（記録は変えない）。"""
+    ready = []
+    for job in jobs:
+        refused = restart.refused_reason(job)
+        if refused is not None:
+            _skip_this_time(job, refused)
+            job.say(f"止まった: {refused}")
+            continue
+        restart.start_over(job)
+        ready.append(job)
+    return ready
 
 
 def _claim_and_run(job: flow.Job, main: Path) -> None:

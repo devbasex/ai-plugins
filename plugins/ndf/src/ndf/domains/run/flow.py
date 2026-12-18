@@ -166,6 +166,8 @@ class Job:
     data: dict[str, Any] = field(default_factory=dict)
     # マシン間のロック（`lock`）。掛けていなければ None。工程の境目で延ばす（#5926）
     held: Optional[lock.Held] = None
+    # `--restart` で片付けたもの（作業場所・ブランチ・閉じた PR）。この回の結果の items にだけ出し、記録には残さない（#6481）
+    restarted: Optional[dict[str, Any]] = None
 
     @classmethod
     def open(cls, number: int, folder: Path, main: Path, outside: Outside) -> "Job":

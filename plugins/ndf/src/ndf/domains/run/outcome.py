@@ -41,6 +41,8 @@ def job_item(job: flow.Job) -> dict[str, Any]:
     row["docs"], row["mode"] = data.get("docs"), data.get("mode")
     if data.get("ci_reruns"):
         row["ci_reruns"] = data["ci_reruns"]
+    if job.restarted is not None:
+        row["restarted"] = job.restarted
     if state == flow.PARTIAL:
         return {**row, "unmet": data["unmet"]}
     if state in (flow.DONE, flow.CLOSED):

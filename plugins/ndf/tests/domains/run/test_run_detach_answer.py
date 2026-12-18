@@ -60,6 +60,9 @@ def test_回答の無い起動は空の回答を足さない(tmp_path: Path) -> 
         (["7", "--rej=遅い", "--account", "a"], ["7", "--account", "a"], "--reject=遅い"),
         (["--release", "minor", "--approve"], ["--release", "minor"], "--approve"),
         (["7", "--account", "a"], ["7", "--account", "a"], ""),
+        (["7", "--restart"], ["7"], "--restart"),  # 最初からのやり直しも起動し直しに付けない（#6481）
+        (["7", "--rest"], ["7"], "--restart"),
+        (["--resume"], ["--resume"], ""),  # ndf supervisor の --resume は取らない
     ],
 )
 def test_回答を引数から外し_1_語の回答に分ける(argv: list[str], rest: list[str], first: str) -> None:
