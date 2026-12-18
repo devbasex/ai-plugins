@@ -35,10 +35,21 @@ class BusySteps:
     """`Wrapper` のバックグラウンドの作業の手。属性と `_write_state` は `Wrapper` が持つ。"""
 
     dir: Path
+    s: Any  # `wrapper.Settings`
+    clock: Callable[[], float]
     _write_state: Callable[[str, str], None]
 
     def _with_background(self, sec: Section, state: switch_decide.SectionState) -> switch_decide.SectionState:
-        """選ばれる判定が件数を要る見回りだけ、今の起動の記録を読んで状態へ足す。"""
+        """選ばれる判定が件数を要る見回りだけ、今の起動の記録を読んで状態へ足す。
+
+        引継ぎか見回りの替えで作業を待ち始めた時刻をセグメントに残し、待った秒と上限（`relay.background-wait`）も足す（#6436）。
+        """
+        if not switch_decide.background_pressed(state):
+            sec.background_since = None
+        elif sec.background_since is None:
+            sec.background_since = self.clock()
+        if sec.background_since is not None:
+            state = replace(state, background_waited=self.clock() - sec.background_since, background_limit=self.s.background_wait)
         if not switch_decide.needs_background(state):
             return state
         found = signals.read_busy(self.dir, sec.launch, sec.session_id)

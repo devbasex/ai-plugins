@@ -182,9 +182,18 @@ def task_kind(kind: Any, command: Any, params: Mapping[str, Any]) -> str:
 
 
 def _waits_only(cmd: ShellCommand, waits: list[tuple[str, ...]]) -> bool:
-    """ラッパーを外したコマンドの先頭が、待つコマンドのどれかか（1 語目はパスを外した名前で比べる）。"""
+    """ラッパーを外したコマンドが、待つコマンドのどれかか（1 語目はパスを外した名前で比べる）。
+
+    待つコマンドの `-` で始まらない語は先頭から並びどおりに比べ、`-` で始まる語（`--wait` など）は残りの引数のどこにあってもよい
+    （`gh pr checks 12 --watch` も待つコマンドに数える。#6436）。
+    """
     words = (cmd.body_name, *cmd.body_argv[1:])
-    return any(wait and words[: len(wait)] == wait for wait in waits)
+    return any(wait and _words_match(words, wait) for wait in waits)
+
+
+def _words_match(words: tuple[str, ...], wait: tuple[str, ...]) -> bool:
+    head = next((i for i, word in enumerate(wait) if word.startswith("-")), len(wait))
+    return words[:head] == wait[:head] and all(flag in words[head:] for flag in wait[head:])
 
 
 def row_kind(task: Any, params: Mapping[str, Any]) -> str:

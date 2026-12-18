@@ -138,6 +138,8 @@ class Settings:
     # 打ち直しの環境変数の値の種類と、`+handover:` の後のアカウントの名前（`again`。#5250）
     again: Optional[str] = None
     handover: Optional[str] = None
+    # 引継ぎと見回りの替えでバックグラウンドの作業を待つ上限の秒（`relay.background-wait`。0 は待ち続ける。#6436）
+    background_wait: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -214,6 +216,7 @@ class Section:
     answer: Optional[dict[str, Any]] = None
     answering: Optional[str] = None
     answering_attempt: Optional[str] = None  # その回答の試行の ID（結果に同じ ID を書く。#5151）
+    background_since: Optional[float] = None  # 引継ぎか見回りの替えでバックグラウンドの作業を待ち始めた時刻（`clock`。#6436）
 
 
 @dataclass(frozen=True)
@@ -642,7 +645,9 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
         if stopped != "stopped":
             return self._not_stopped(stopped, sec)
         choice = Choice(launch_target.named(sec.account), fixed=True)  # 同じ会話を別の認証で続けない
-        return self._relaunch(step._replace(prompt=self._handover_prompt()), sec, choice, "cut", handover_asked=True)
+        # 判断が引継ぎの文の前に置いた 1 行（止めた監視・作業の知らせ。#6436）は残し、引継ぎの文だけを会話の環境に合わせる
+        note = step.prompt.removesuffix(switch_decide.HANDOVER_PROMPT)
+        return self._relaunch(step._replace(prompt=note + self._handover_prompt()), sec, choice, "cut", handover_asked=True)
 
     def _handover_prompt(self) -> str:
         """引継ぎを頼む 1 行。子へ渡す環境の PATH に `nd-doc` があれば、共有文書の URL と直し残しも頼む（#6332）。"""
