@@ -18,6 +18,8 @@ from strategy_fixture import section
 
 from ndf.adapters import github
 from ndf.adapters.github_merge import MERGE_COMMIT, MERGE_QUEUE_PENDING, MergeOutcome
+from ndf.core import places
+from ndf.domains.queue import release_run
 from ndf.domains.run import lock
 from ndf.domains.run import release as run_release
 from ndf.domains.records.usage_decide import Usage
@@ -570,8 +572,12 @@ def test_production_phase_waits_for_approval_before_merging_into_production(made
     assert approval["recommend"]["choice"] == "approve"
     with pytest.raises(run_release.ApprovalWaiting):
         run_release.release("patch", made.work)  # 回答が無ければ止まり続ける
+    # 手で打った版上げの承認待ちも ndf supervisor が承認の行に載せられるよう、幅と材料を記録に残す（#6475）
+    folder = places.resolve("ndf-run", made.work)
+    assert release_run.waiting_by_hand(folder, run_release.APPROVAL_FILE) == {"level": "patch", "approval": approval}
     assert run_release.release("patch", made.work, approve=True)["version"] == "1.2.4"
     assert made.hub.merges == [9, 10]  # 10 は main を develop へ戻す PR
+    assert release_run.waiting_by_hand(folder, run_release.APPROVAL_FILE) is None  # 承認した後は載せない
 
 
 @pytest.mark.parametrize("strategy", ["merge_base_branch", "release_branch"])

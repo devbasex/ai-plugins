@@ -114,6 +114,12 @@ def decisions_text(row: Mapping[str, Any], done: Mapping[Key, Mapping[str, Any]]
     return " / ".join(parts)
 
 
+def decision_ids(row: Mapping[str, Any], done: Mapping[Key, Mapping[str, Any]]) -> list[str]:
+    """決まっていない `decide:` の行のうち、質問を出したものの `ndf ask` の ID（行の順。#6475）。"""
+    found = (done.get((row["issue"], c["text"])) for c in start_waits.decisions_of(row))
+    return [q["id"] for q in found if q is not None]
+
+
 def unapplied_decisions(main: str) -> list[dict[str, Any]]:
     """回答が来て、まだ Issue を変えていない決めることの質問（出した順）。"""
     folder = _folder(main)

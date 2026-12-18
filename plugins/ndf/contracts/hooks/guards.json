@@ -153,7 +153,7 @@
     },
     {
       "name": "ask-redirect",
-      "summary": "会話を起動した画面（NDF_ASK_SCREEN）があるとき、AskUserQuestion を止め、ndf ask open で出し直すよう返す。区分（ndf-ask:）の付いた質問のほか、区分の無い質問とほかのプラグインの質問も止める（#6387）。承認ゲートの質問・複数を選ぶ質問は通す。同じ質問の拒否が上限を超えたら通し、ndf ask を使えないときも質問できるようにする（#6001）",
+      "summary": "会話を起動した画面（NDF_ASK_SCREEN）があるとき、AskUserQuestion を止め、ndf ask open で出し直すよう返す。区分（ndf-ask:）の付いた質問のほか、区分の無い質問とほかのプラグインの質問も止める（#6387）。承認ゲート（ndf-gate:）の質問も止め、ndf run の承認待ちとして画面に出し ndf supervisor --approve・--reject で回答する道を案内する（#6475）。複数を選ぶ質問は通す。同じ質問の拒否が上限を超えたら通し、ndf ask を使えないときも質問できるようにする（#6001）",
       "module": "ndf.domains.hooks.guards.ask_redirect",
       "events": ["PreToolUse"],
       "tools": ["AskUserQuestion"],

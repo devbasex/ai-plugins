@@ -189,6 +189,9 @@ class Fake:
     def releasing(self, main: str) -> bool:
         return False
 
+    def waiting_release(self, main: str) -> Optional[dict[str, Any]]:
+        return None
+
     def release_hold(self, main: str) -> Optional[str]:
         return self.hold_reason
 
@@ -429,19 +432,6 @@ def test_流している_Issue_が_5_件あっても判断が_patch_を出すと
     assert [c for c in world.calls if c[0] in ("launch", "release")] == [("release", "patch"), ("launch", 6)]
     entry = state["repos"][MAIN]
     assert (len(entry["running"]), entry["release"], entry["release_ask"]) == (5, None, None)  # patch は問わない
-
-
-def test_版上げが動いている間は_2_本目の版上げを起動せず_終わったら起動する(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    world = Fake([answer(queue=[1, 2], release="patch")], concurrency=2)
-    monkeypatch.setattr(world, "releasing", lambda main: True)
-    state = plan.turn(tmp_path, world, [MAIN])
-    assert not any(c[0] == "release" for c in world.calls)
-    assert state["repos"][MAIN]["release"] == "patch"  # 判断は残り、動いている版上げが終わってから起動する
-    monkeypatch.setattr(world, "releasing", lambda main: False)
-    world.states[1] = ("done", None, None)
-    state = plan.turn(tmp_path, world)
-    assert ("release", "patch") in world.calls
-    assert state["repos"][MAIN]["release"] is None
 
 
 @pytest.mark.parametrize("level", ["minor", "major"])

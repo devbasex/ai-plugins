@@ -137,7 +137,7 @@ def _release_locked(level: str, held: lock.Held, repo: Path, runs: Sequence[Mapp
         run.keep_lock()
         _await_ci(run, pull)
         run.keep_lock()
-        _hold_for_approval(run, version, pull, approve)
+        _hold_for_approval(run, level, version, pull, approve)
         pull = _land_pull(run, pull, version, run.strategy.merge_commit)
     release_checks.move_on_release(run.hub, version)
     run.keep_lock()
@@ -366,8 +366,10 @@ def _staged_issues(run: _Run, numbers: Sequence[int]) -> list[dict[str, Any]]:
     return [found[n] for n in sorted(found)]
 
 
-def _hold_for_approval(run: _Run, version: str, pull: github.Pull, approve: bool) -> None:
+def _hold_for_approval(run: _Run, level: str, version: str, pull: github.Pull, approve: bool) -> None:
     """承認が必要なリポジトリの版上げの PR は、承認した先頭でなければ `ApprovalWaiting` で止まる。
+
+    承認を待つ記録には、幅 `level` と承認の材料も残す。手で打った版上げの承認待ちも、`ndf supervisor` が承認の行に載せる（#6475）。
 
     ブランチが別の設定は承認の設定（`approval`）を必ず持つので、フェーズを見ない（`Strategy.production_approval`。#6065）。
     人がマージする設定では、マージが承認を兼ねるので、ここでは止めない（`_land_pull` が待つ）。"""
@@ -391,7 +393,8 @@ def _hold_for_approval(run: _Run, version: str, pull: github.Pull, approve: bool
     material = _release_material(run, version, pull, report.issue_records(folder))
     if held.get("pr") == pull.number and not same:
         material["reask"] = f"承認を求めた {str(held['head'])[:12]} の後に版上げの PR の先頭が {pull.head_sha[:12]} に変わった"
-    path.write_text(json.dumps({"pr": pull.number, "head": pull.head_sha, "approved": False}) + "\n", encoding="utf-8")
+    waiting = {"pr": pull.number, "head": pull.head_sha, "approved": False, "level": level, "approval": material}
+    path.write_text(json.dumps(waiting, ensure_ascii=False) + "\n", encoding="utf-8")
     raise ApprovalWaiting(material)
 
 

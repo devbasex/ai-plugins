@@ -606,6 +606,13 @@ class World:
         """終わった版上げの結果（`release_run.ended_release`）。"""
         return release_run.ended_release(self._run_folder(main))
 
+    def waiting_release(self, main: str) -> Optional[dict[str, Any]]:
+        """手で打った版上げの承認待ち（`release_run.waiting_by_hand`）。版上げの PR が外でマージされたか閉じられていれば None（#6475）。"""
+        got = release_run.waiting_by_hand(self._run_folder(main), release.APPROVAL_FILE)
+        if got is None or self.pull_ended(main, str(got["approval"]["pr"])) is not None:
+            return None
+        return got
+
     def pull_merged(self, main: str, number: int) -> bool:
         """PR がマージ済みか（失敗した版上げの理由の PR。#6384）。"""
         return bool(self._hub(main).pull(number).merged)

@@ -8,6 +8,7 @@
 記録が古いままなら、待っている相手でなく固まっていることと最後に工程を記録した時刻を出す（#6424）。
 題と blocked by の相手は周が計画に残した値（`shape.FACTS`）で、読んだ時刻を `metrics.repos` の `facts_at` に出す（#5998）。
 回答を待つ検証リクエスト（`ndf ask`）は、計画の外でも `verification` の項目に出し、reason に回答の仕方を書く（#6389）。
+`ndf ask` の質問を指す asking の行（決めることの質問・検証リクエスト）は、その ID を `asks` に持つ（#6475）。
 棚卸しは、待たせている・流しているものと最後に終わったものの結果（直した件数・閉じた件数・人の判断待ち）を `stocktake` の項目に出す（#6439）。"""
 
 from __future__ import annotations
@@ -200,10 +201,10 @@ def _release_items(main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 def _repo_items(main: str, entry: Mapping[str, Any], common: list[str]) -> list[dict[str, Any]]:
     """リポジトリ 1 つの Issue とバージョンを出す質問の項目。`common` は計画の全体にかかる待っている理由の種類。"""
-    items = [
-        {"kind": "issue", "name": f"#{n}", "repo": main, "result": kind, "reason": why}
-        for kind, n, why in _issue_rows(entry, _decision_questions(main, entry))
-    ]
+    asked = _decision_questions(main, entry)
+    items = [{"kind": "issue", "name": f"#{n}", "repo": main, "result": kind, "reason": why} for kind, n, why in _issue_rows(entry, asked)]
+    # 決めることを待つ Issue の行は、指す `ndf ask` の質問の ID を項目に持つ（#6475）
+    asks = {f"#{w['issue']}": decisions.decision_ids(w, asked) for w in entry[WAITS] if start_waits.decisions_of(w)}
     for a in entry[APPROVALS]:  # 承認待ち: 承認の材料（`ndf run` の記録の approval）を添えて問う（#5918）。揃うまでは問わない（#6399）
         held = APPROVAL_HELD if a.get(HELD) else "asking"
         asked = {"kind": "issue", "name": f"#{a['issue']}", "repo": main, "result": held, "reason": a["question"]}
@@ -214,6 +215,8 @@ def _repo_items(main: str, entry: Mapping[str, Any], common: list[str]) -> list[
     stopped_now = emergency_stops(main, entry)
     for item in items:
         item["title"] = titles.get(item["name"])
+        if item["result"] == "asking" and asks.get(item["name"]):
+            item["asks"] = asks[item["name"]]
         if item["result"] == "running" and item["name"] in merging:
             item["reason"] = merging[item["name"]]
         if item["result"] in ("running", "stuck") and item["name"] in stopped_now:
@@ -274,6 +277,7 @@ def _request_items() -> list[dict[str, Any]]:
             "result": "asking",
             "title": q["request"]["title"],
             "reason": f"{q['question']}。{verify.answer_guide(q['id'])}",
+            "asks": [q["id"]],
         }
         for q in found
         if q.get("kind") == verify.KIND

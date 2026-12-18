@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import os
 import sys
 from pathlib import Path
 from typing import Any, Optional
@@ -109,6 +111,57 @@ def test_承認の後に先頭が変わればもう一度質問し_失敗すれ�
     event = next(e for e in state["events"] if e["kind"] == "stuck")
     assert (event["name"], wait._item(event)["kind"]) == ("patch", "release")  # `--wait` もすぐに戻る
     assert len(world.released()) == 3  # 失敗した版上げを、判断を待たずに起動し直さない
+
+
+def test_版上げが動いている間は_2_本目の版上げを起動せず_終わったら起動する(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    world = Fake([answer(queue=[1, 2], release="patch")], concurrency=2)
+    monkeypatch.setattr(world, "releasing", lambda main: True)
+    state = plan.turn(tmp_path, world, [MAIN])
+    assert not any(c[0] == "release" for c in world.calls)
+    assert state["repos"][MAIN]["release"] == "patch"  # 判断は残り、動いている版上げが終わってから起動する
+    monkeypatch.setattr(world, "releasing", lambda main: False)
+    world.states[1] = ("done", None, None)
+    state = plan.turn(tmp_path, world)
+    assert ("release", "patch") in world.calls
+    assert state["repos"][MAIN]["release"] is None
+
+
+LOCK_FAILED = {"state": "failed", "reason": "このマシンの別のプロセスが版上げを進めている"}
+
+
+def test_手で打った版上げが承認ゲートで止まれば_ロックの失敗で上書きせず_承認の材料つきの質問に出す(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """手で打った `ndf run --release patch` がロックを持つ間に計画の版上げが失敗しても、承認待ちを asking に載せる（#6475）。"""
+    by_hand: list[dict[str, Any]] = []
+    world = Releasing([answer(release="patch"), answer(), answer(release_answered=True)], [LOCK_FAILED])
+    monkeypatch.setattr(world, "waiting_release", lambda _main: by_hand[0] if by_hand else None)
+    plan.turn(tmp_path, world, [MAIN])
+    by_hand.append({"level": "patch", "approval": APPROVAL})
+    state = _turn_with_wish(tmp_path, world, "#1 を先に")
+    assert state["repos"][MAIN]["release_run"]["state"] == "waiting"
+    (item,) = _items(state, monkeypatch, tmp_path)
+    assert (item["name"], item["result"], item["approval"]) == ("patch", "asking", APPROVAL)
+    assert "--approve release --head abc" in item["reason"]
+    assert [kind for kind, text in world.notices if PULL in text] == ["approval"]
+    # 人が「まだ出さない」と回答した後は、同じ承認待ちを載せ直さない
+    assert _turn_with_wish(tmp_path, world, f"{PULL} はまだ出さない")["repos"][MAIN]["release_run"] is None
+    world.answers = [answer()]
+    assert _turn_with_wish(tmp_path, world, "#1 を先に")["repos"][MAIN]["release_run"] is None
+
+
+def test_手で打った版上げの承認待ちは_計画が起動した版上げの結果より後に書いたものだけを読む(tmp_path: Path) -> None:
+    record = tmp_path / "release-approval.json"
+    record.write_text(json.dumps({"pr": 19, "head": "abc", "approved": False, "level": "minor", "approval": APPROVAL}), encoding="utf-8")
+    assert release_run.waiting_by_hand(tmp_path, record.name) == {"level": "minor", "approval": APPROVAL}
+    out = tmp_path / release_run.OUT
+    out.write_text("{}\n", encoding="utf-8")
+    os.utime(out, (record.stat().st_mtime + 1,) * 2)  # 計画が起動した版上げが書いた記録は、その結果が計画へ写す
+    assert release_run.waiting_by_hand(tmp_path, record.name) is None
+    # 前のバージョンの NDF の記録は材料を持たない
+    record.write_text(json.dumps({"pr": 19, "head": "abc", "approved": False}), encoding="utf-8")
+    os.utime(record, (out.stat().st_mtime + 1,) * 2)
+    assert release_run.waiting_by_hand(tmp_path, record.name) is None
 
 
 SYNC_FAILED = {

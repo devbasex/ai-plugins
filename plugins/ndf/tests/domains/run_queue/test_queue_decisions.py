@@ -89,7 +89,7 @@ def test_status_は決めることの残る_Issue_を質問にして回答の仕
     got = status.state_result("queue", main, None)
     assert queue_cli.result.emit(got) == 0  # 結果のスキーマに通る
     (item,) = [i for i in got["items"] if i["kind"] == "issue"]
-    assert (item["name"], item["result"]) == ("#123", "asking")
+    assert (item["name"], item["result"], item["asks"]) == ("#123", "asking", [asked["id"]])  # 指す質問の ID を項目に持つ（#6475）
     assert f"ndf ask answer {asked['id']} --option {decisions.APPROVE}" in item["reason"]
     kinds = [n[2] for n in notices._repo_notices(str(main), entry)]
     assert kinds == ["question", "human_work"]

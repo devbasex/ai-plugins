@@ -75,6 +75,7 @@ from ndf.domains.queue.shape import (
     PATROL,
     RELEASE_HELD,
     RELEASE_RUN,
+    RELEASE_STOP,
     RETRIED,
     RUNNING,
     STALLED,
@@ -461,6 +462,20 @@ def _observe_release(world: World, main: str, entry: dict[str, Any]) -> None:
     entry[RELEASE_RUN] = release_row(level, **got)
 
 
+def _adopt_release_by_hand(world: World, main: str, entry: dict[str, Any]) -> None:
+    """手で打った版上げ（`ndf run --release`）が承認ゲートで止まっていれば、承認待ちとして計画に載せる（#6475）。
+
+    起動した版上げが無いか失敗したとき（手で打った版上げがロックを持つ間に起動した版上げは、ロックを取れずに失敗する）だけ載せ、
+    人の「まだ出さない」の止めがあれば載せない。承認の回答は、起動した版上げの承認待ちと同じく `ndf supervisor --approve release` で受ける。"""
+    if release_state(entry) not in (None, FAILED) or entry[RELEASE_STOP] is not None or world.releasing(main):
+        return
+    with _keep_previous("手で打った版上げの承認待ちを読めない"):
+        got = world.waiting_release(main)
+        if got is not None:
+            entry[RELEASE_RUN] = answers.ask_release(world, main, got["level"], {"state": WAITING, "approval": got["approval"]})
+            entry["release"] = None
+
+
 def _recheck_failed_release(world: World, main: str, entry: dict[str, Any]) -> None:
     """失敗した版上げの理由が挙げた PR がすべてマージ済みになったら、残りの工程を確かめる。済んでいれば失敗を外し、残っていれば
     何が残るかを理由にする（理由に PR を残し、次の見回りでも確かめ直す）。理由が PR を挙げていなければ何もしない（#6384）。"""
@@ -516,6 +531,7 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     world.sweep_scratch(main)
     _observe_release(world, main, entry)
     _recheck_failed_release(world, main, entry)
+    _adopt_release_by_hand(world, main, entry)
     read_release_hold(world, main, entry)
     states = world.run_states(main, entry["running"])
     stalled = [n for n in entry["running"] if states[n][0] == STALLED]

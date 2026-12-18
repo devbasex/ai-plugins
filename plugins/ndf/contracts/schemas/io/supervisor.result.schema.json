@@ -90,6 +90,7 @@
             "required": ["machine", "step", "progressed_at"],
             "properties": {"machine": {"type": "string"}, "step": {"type": ["string", "null"]}, "progressed_at": {"type": ["string", "null"]}}
           },
+          "asks": {"type": "array", "items": {"type": "string"}, "description": "asking（決めることを待つ Issue・回答を待つ検証リクエスト）: 指す ndf ask の質問の ID。利用先が同じ判断かを見分ける（#6475）"},
           "since": {"type": ["string", "null"], "description": "release: 前のバージョン（タグ。無ければ最初のコミット）。測れなければ null"},
           "lines": {"type": ["integer", "null"], "description": "release: 前のバージョンからの変更の量（行）。測れなければ null"},
           "pulls": {"type": "array", "description": "release: 前のバージョンから入る PR（number・title）"},
