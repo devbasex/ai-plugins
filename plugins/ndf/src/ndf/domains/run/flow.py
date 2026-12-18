@@ -19,6 +19,7 @@ AI を起動したアカウントは工程と一緒に記録の `accounts` へ�
 回答（`answer`）は記録の `approvals` に残し、承認なら次の工程へ、却下なら工程の `reject` の工程（実装）へ理由（記録の `feedback`）を持って戻る。`reject` の無い工程なら止まる。
 ただし Issue の承認の前にマージしない指定で求めた承認の却下は、`reject` が無くても実装の工程へ戻る（#6300）。
 承認を待っていない止まった Issue も、理由を渡して実装の工程へ戻せる（`redo_build`。`--reject` と、本文が人の手で変わった続き。#6252）。
+工程が `Settled` を上げたら、残りの工程を行わずに記録を終わり（`done`）にする（流し直した Issue がマージ済みの PR で済んでいた。#6457）。
 工程が `Unapproved`（承認した先頭とマージする先頭が違う）を上げたら、工程の `approve` の承認の工程へ戻り、もう一度承認を求める（#5851）。
 工程を始める前ごとに、今有効な NDF の導入のバージョンを読み（`upgrade`）、新しければ新しい工程を始めずに止まり、記録の `relaunch` と
 `upgrades` に残す（#5856）。呼んだ側（`cli`）は終了コードの表の `relaunch` で終わり、`--detach` の繰り返しが新しいバージョンで起動し直す。
@@ -102,6 +103,10 @@ class Rejected(Exception):
 
     def __reduce__(self) -> tuple[Any, ...]:
         return (Rejected, (self.reason, self.required))  # 工程の失敗として記録へ書き、回復で読み戻す
+
+
+class Settled(Exception):
+    """工程が、残りの工程を行わずに Issue を終えた（流し直した Issue の実装と受け入れ条件が、マージ済みの PR で揃っていた。#6457）。"""
 
 
 class Unapproved(Exception):
@@ -384,6 +389,8 @@ def _step(job: Job, name: str, call: Callable[[], Any]) -> Any:
                 return call()
         except (Waiting, Rejected, Unapproved):
             job.data["times"][-1]["held"] = True  # 工程の失敗でなく、人の承認のために進まなかった
+            raise
+        except Settled:
             raise
         except Failed as failed:
             if (kept := failed.kept_output()) is not None:
@@ -678,6 +685,10 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
         except Unapproved as stale:
             _go_back(job, steps, step.get("approve"), stale)
             continue
+        except Settled as settled:
+            job.save(status=DONE, reason=str(settled))
+            job.say(f"終わった: {settled}")
+            return
         except Failed as failed:
             _repair(job, workflow, actions, step, failed, used)
             continue

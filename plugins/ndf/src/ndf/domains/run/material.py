@@ -142,6 +142,12 @@ def _design(job: flow.Job) -> Item:
     return none_item(f"設計を書く工程を通っていない（モード {job.data.get('mode')}）") if found is None else known_item(**found)
 
 
+def answered_criteria(data: Mapping[str, Any]) -> list[Item]:
+    """記録 `data` の承認の材料の、受け入れ条件ごとの可否（`criterion`・`met`・`test`）。書かなかったら空（#6457）。"""
+    found = _told(data.get("approval_material")).criteria
+    return [] if found is None else found
+
+
 def merge_items(job: flow.Job, head: str, risks: Sequence[str]) -> dict[str, Item]:
     """本番へのマージの承認の材料。`risks` は NDF が見つけた未検証の危険。"""
     told = _told(job.data.get("approval_material"))
