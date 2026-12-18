@@ -266,7 +266,7 @@ worktree・チーム・公開・[review.schema.json](../../contracts/schemas/ndf
 
 worktree・チーム・内部（予告なく変えてよい）・[scoped-settings.schema.json](../../contracts/schemas/ndf-settings/scoped-settings.schema.json)。読む工程: `ndf settings`（効いている値と決めたスコープを返すとき）・`guard context-limit・ndf relay`（文脈の判断開始の値と運用上限（relay.context_*）を決めるとき）・`ndf relay`（名前つきのラッパーの数の上限（relay.max_named）を判定するとき）・`ndf supervisor`（同時に流す数・判断の間隔・リポジトリの優先と流してよい範囲（queue.*）を読むとき）・`ndf run`（直す回数の上限（run.repairs・run.conflicts）を起動のときに、工程の時間の上限・モデル・考える深さ（run.steps.*）を工程ごとに読むとき）・`hook の知らせ・ndf ask・ndf supervisor`（Slack の宛て先とメンション（notify.*）を読むとき）
 
-複数の設定のスコープに置けるキー。ユーザー・所有PC・コンテナの設定ファイルも、ほかの設定のキーと合わせて同じ入れ子の形で書く
+複数の設定のスコープに置けるキー。ユーザー・所有PC の設定ファイルも、ほかの設定のキーと合わせて同じ入れ子の形で書く
 
 | キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
 | --- | --- | --- | --- | --- | --- |

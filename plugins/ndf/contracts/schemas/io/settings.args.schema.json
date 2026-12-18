@@ -42,7 +42,6 @@
             "default",
             "user",
             "pc",
-            "container",
             "repo",
             "local",
             "launch"
@@ -142,9 +141,9 @@
           "type": "string",
           "enum": [
             "pc",
-            "container",
             "repo",
-            "local"
+            "local",
+            "container"
           ],
           "description": "書くスコープ"
         },
@@ -186,9 +185,9 @@
           "type": "string",
           "enum": [
             "pc",
-            "container",
             "repo",
-            "local"
+            "local",
+            "container"
           ],
           "description": "書くスコープ"
         },

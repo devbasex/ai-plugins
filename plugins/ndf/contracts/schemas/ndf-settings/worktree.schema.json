@@ -19,7 +19,6 @@
           "x-ndf": {
             "scopes": [
               "pc",
-              "container",
               "repo"
             ],
             "merge": "max",

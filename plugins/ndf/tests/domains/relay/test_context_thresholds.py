@@ -158,7 +158,7 @@ def test_values_written_in_a_scope_are_used_and_a_lower_env_lowers_them(tmp_path
     assert (got.decide_from, got.limit, got.sources) == (250_000, 250_000, {"decide_from": "env", "limit": "env"})
 
 
-@pytest.mark.parametrize("scope", ["pc", "container"])
+@pytest.mark.parametrize("scope", ["user", "pc"])
 def test_issue_6253_a_limit_lowered_on_the_pc_is_used_over_the_repository(tmp_path, scope):
     opened = _repo_with(tmp_path, json.dumps({"version": 1, "relay": {"context_limit": 400_000}}))
     written = settings.scope_dir(opened.env) / f"{scope}.json"

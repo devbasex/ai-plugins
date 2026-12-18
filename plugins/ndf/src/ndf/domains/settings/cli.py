@@ -154,7 +154,8 @@ def _parser() -> argparse.ArgumentParser:
     g = sub.add_parser("get", help="1 つのキーの値と、決めたスコープ・使わなかった値を返す")
     g.add_argument("key", help="キーの名前（例: worktree.disk.free_floor_gib）")
     g.add_argument("--root", default=".", help=here)
-    writable = [s for s in core.SCOPES if s not in (core.DEFAULT, core.LAUNCH, core.USER)]
+    # 廃止したコンテナのスコープも受け、移す先を案内して断る（#6435）
+    writable = [s for s in core.SCOPES if s not in (core.DEFAULT, core.LAUNCH, core.USER)] + [core.CONTAINER]
     revision = "list が返したファイルの中身のハッシュ（SHA-256）。読んだ後にファイルが変わっていれば書かずに断る"
     by = "書いた人として記録に残す名前。省けば OS の利用者の名前"
     st = sub.add_parser("set", help="1 つのキーの値を、1 つのスコープのファイルへ確かめてから書く")

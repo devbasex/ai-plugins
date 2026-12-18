@@ -1,4 +1,4 @@
-"""`ndf supervisor` の値を設定から読む: 同時に流す数・判断の間隔は所有PC かコンテナ、優先と範囲は clone の個人設定。
+"""`ndf supervisor` の値を設定から読む: 同時に流す数・判断の間隔は所有PC、優先と範囲は clone の個人設定。
 前のバージョンが状態の保存先に覚えた値は、初めて打ったときに設定へ移して消す（#6247）。"""
 
 from __future__ import annotations
@@ -36,8 +36,7 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _host_set(key: str, value: Any) -> None:
-    opened = settings.Settings(None, None, os.environ)
-    write.change_key(opened, key, settings.host_scope(os.environ), value)
+    write.remember(os.environ, key, value)
 
 
 def test_何も書かなければ前と同じ値で動く(repo: Path) -> None:
@@ -84,8 +83,29 @@ def test_移す先に値があれば移す先を残す(repo: Path) -> None:
     assert not (folder / concurrency.OLD_FILE).exists() and not (folder / priority.OLD_FILE).exists()
 
 
+@pytest.mark.parametrize("inside", ["0", "1"])
+def test_concurrency_はコンテナの中でも外でも所有PC_に書く(repo: Path, monkeypatch: pytest.MonkeyPatch, inside: str) -> None:
+    """コンテナのスコープは廃止した（#6435）。コンテナを作り直しても消えない所有PC に書き、コンテナのファイルを作らない。"""
+    monkeypatch.setattr(settings, "CONTAINER_MARKERS", ())
+    monkeypatch.setenv(settings.CONTAINER_ENV, inside)
+    assert queue_cli.main(["--concurrency", "4"]) == 0
+    got = settings.Settings(None, None, os.environ).resolve(concurrency.KEY)
+    assert (got.value, got.scope) == (4, settings.PC)
+    assert not settings.retired_path(os.environ).exists()
+
+
+def test_コンテナのスコープに残った上限を所有PC_へ移して消す(repo: Path) -> None:
+    left = settings.retired_path(os.environ)
+    left.parent.mkdir(parents=True, exist_ok=True)
+    left.write_text(json.dumps({"version": 1, "queue": {"concurrency": 7}}), encoding="utf-8")
+    assert queue_cli.main(["--status"]) == 0
+    assert concurrency.saved_limit(os.environ) == 7
+    assert settings.Settings(None, None, os.environ).resolve(concurrency.KEY).scope == settings.PC
+    assert json.loads(left.read_text(encoding="utf-8")) == {"version": 1}
+
+
 def test_置けないスコープの値は使わない(repo: Path) -> None:
-    # 同時に流す数は所有PC とコンテナだけに置ける。リポジトリに書いても使わない
+    # 同時に流す数は所有PC だけに置ける。リポジトリに書いても使わない
     (repo / ".ndf").mkdir(exist_ok=True)
     (repo / ".ndf" / "settings.json").write_text(json.dumps({"version": 1, "queue": {"concurrency": 9}}), encoding="utf-8")
     assert concurrency.saved_limit(os.environ) is None

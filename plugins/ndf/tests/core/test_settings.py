@@ -14,7 +14,7 @@ from ndf.core import settings as st
 
 
 class World:
-    """PC・コンテナの設定の保存先と、リポジトリ（メインディレクトリと worktree）。"""
+    """所有PC の設定の保存先と、リポジトリ（メインディレクトリと worktree）。"""
 
     def __init__(self, base: Path):
         self.env = {"XDG_CONFIG_HOME": str(base / "config")}
@@ -45,7 +45,7 @@ def _unused(got: st.Resolved) -> list[tuple[str, Any, str]]:
 def test_the_scope_with_the_higher_priority_decides_the_value(world: World):
     key, expected = "run.steps.build.model", []
     assert (world.get(key).value, world.get(key).scope) == (None, "default")
-    for scope in ("user", "pc", "container", "repo", "local"):
+    for scope in ("user", "pc", "repo", "local"):
         world.put(scope, {"run": {"steps": {"build": {"model": f"model-{scope}"}}}})
         expected.insert(0, (scope, f"model-{scope}", "overridden"))
         got = world.get(key)
@@ -57,7 +57,7 @@ def test_the_scope_with_the_higher_priority_decides_the_value(world: World):
 
 
 @pytest.mark.parametrize("key", ["relay.context_limit", "relay.context_decide_from"])
-@pytest.mark.parametrize("lowered", ["pc", "container"])
+@pytest.mark.parametrize("lowered", ["user", "pc"])
 def test_issue_6253_a_context_limit_lowered_on_the_pc_wins_over_the_repository(world: World, key: str, lowered: str):
     name = key.split(".")[1]
     world.put("repo", {"relay": {name: 400000}})
@@ -126,6 +126,14 @@ def test_main_keys_are_read_from_the_main_directory_and_others_from_the_worktree
     world.put("repo", {"phase": "production", "branch_strategy": {"kind": "work"}}, "project")
     assert world.get("project.branch_strategy").value == {"kind": "main"}
     assert world.get("project.phase").value == "production"
+
+
+def test_a_value_left_in_the_retired_container_scope_is_not_used(world: World):
+    """コンテナのスコープは廃止した（#6435）。container.json の値は効かず、`retired` がキーの名前を返す。"""
+    world.put("container", {"queue": {"concurrency": 2}})
+    opened = st.Settings(world.top, world.main, world.env)
+    assert opened.resolve("queue.concurrency").scope == "default"
+    assert [(u.written.scope, u.written.value, u.reason) for u in opened.retired()] == [("container", "queue.concurrency", "scope_retired")]
 
 
 def test_outside_a_repository_only_the_host_scopes_are_read(world: World):

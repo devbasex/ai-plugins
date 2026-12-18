@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "ndf-settings/scoped-settings.schema.json",
   "title": "スコープを持つ設定（.ndf/settings.json）",
-  "description": "複数の設定のスコープに置けるキー。ユーザー・所有PC・コンテナの設定ファイルも、ほかの設定のキーと合わせて同じ入れ子の形で書く",
+  "description": "複数の設定のスコープに置けるキー。ユーザー・所有PC の設定ファイルも、ほかの設定のキーと合わせて同じ入れ子の形で書く",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -16,7 +16,6 @@
       "x-ndf": {
         "scopes": [
           "pc",
-          "container",
           "repo"
         ],
         "merge": "max",
@@ -42,7 +41,6 @@
             "scopes": [
               "user",
               "pc",
-              "container",
               "repo",
               "local"
             ],
@@ -64,7 +62,6 @@
             "scopes": [
               "user",
               "pc",
-              "container",
               "repo",
               "local"
             ],
@@ -110,7 +107,6 @@
             "scopes": [
               "user",
               "pc",
-              "container",
               "repo",
               "local",
               "launch"
@@ -132,7 +128,6 @@
             "scopes": [
               "user",
               "pc",
-              "container",
               "repo",
               "local"
             ],
@@ -150,8 +145,7 @@
           "description": "名前つきのラッパーを同時に動かす数の上限",
           "x-ndf": {
             "scopes": [
-              "pc",
-              "container"
+              "pc"
             ],
             "unit": "本",
             "default_from": "limits/relay.max-named#count",
@@ -174,8 +168,7 @@
           "description": "同時に流す ndf run の数の上限。環境（PC かコンテナ）ごとに数える",
           "x-ndf": {
             "scopes": [
-              "pc",
-              "container"
+              "pc"
             ],
             "unit": "件",
             "default_from": "workflow/run#concurrency",
@@ -190,8 +183,7 @@
           "description": "AI の判断を回す最短の間隔",
           "x-ndf": {
             "scopes": [
-              "pc",
-              "container"
+              "pc"
             ],
             "unit": "秒",
             "default_from": "limits/queue.judge-interval#seconds",
@@ -240,7 +232,6 @@
             "scopes": [
               "user",
               "pc",
-              "container",
               "repo"
             ],
             "merge": "min",
@@ -259,7 +250,6 @@
             "scopes": [
               "user",
               "pc",
-              "container",
               "repo"
             ],
             "merge": "min",
@@ -330,7 +320,6 @@
             "scopes": [
               "user",
               "pc",
-              "container",
               "local",
               "launch"
             ],
@@ -347,7 +336,6 @@
             "scopes": [
               "user",
               "pc",
-              "container",
               "local",
               "launch"
             ],
