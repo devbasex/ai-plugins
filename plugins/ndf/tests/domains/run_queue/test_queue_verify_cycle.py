@@ -350,3 +350,13 @@ def test_ndf_verify_は手順を作れなかった行を原因の分かる理由
     assert {r["result"] for r in got["results"]} == {"unverified"} and 201 in issues.closed
     assert "手順の AI が失敗した: 利用上限に達した" in issues.bodies[101]
     assert "AI の回答にこの行が無い" not in issues.bodies[101]
+
+
+@pytest.mark.usefixtures("_dbos_closed")
+def test_ndf_verify_は前のバージョンが記録した手順のリストからも続きを進める(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    issues = _verify_issues()
+    outside = Outside(issues, [])
+    old = [{"kind": "ai", "do": "見る", "rows": [RESTART, STATUS]}]  # 前のバージョンの手順を作るステップの出力（リスト）
+    monkeypatch.setattr(verify_run, "verify_make_plan", lambda _environment, _rows: old)
+    got = verify_run.run_verify(tmp_path, 201, outside)["metrics"]["verify"]
+    assert outside.asked == ["見る"] and {r["result"] for r in got["results"]} == {"passed"}

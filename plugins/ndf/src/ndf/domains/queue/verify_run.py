@@ -133,6 +133,8 @@ def verify_workflow(number: int, job: Optional[dict[str, Any]]) -> dict[str, Any
     environment, rows = verify_plan.verify_issue_rows(verify_read(number))
     if job is None:
         made = verify_make_plan(environment, rows)
+        # 前のバージョンが記録した手順（リスト）を回復するときも読めるようにする（呼び出しの順は変わらない）
+        made = {"steps": made, "reason": None} if isinstance(made, list) else made
         job = verify_steps.new_job(made["steps"])
         for row in rows if made["reason"] is not None else []:
             job["answers"][str(row["text"])] = verify_results.unverified_answer(str(row["text"]), made["reason"])
