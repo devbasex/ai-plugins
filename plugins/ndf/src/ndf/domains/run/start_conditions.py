@@ -55,14 +55,15 @@ _COUNT = re.compile(rf"^`([^`]+)`\s*({'|'.join(re.escape(op) for op in sorted(CO
 
 
 def _section_pattern(heading: str) -> re.Pattern[str]:
-    """本文の見出し `heading` の章（次の `## ` の見出しまで）に当たる形。"""
-    return re.compile(rf"^{re.escape(heading)}[ \t]*\n(.*?)(?=^## |\Z)", re.MULTILINE | re.DOTALL)
+    """本文の見出し `heading` の章（次の `## ` の見出しまで）に当たる形。GitHub の画面で書き換えた本文の改行（`\\r\\n`）でも当たる。
+    当たらないと、章を書くたびに同じ見出しを末尾に足してしまう（#6437）。"""
+    return re.compile(rf"^{re.escape(heading)}[ \t]*\r?\n(.*?)(?=^## |\Z)", re.MULTILINE | re.DOTALL)
 
 
 def section_text(body: Optional[str], heading: str) -> Optional[str]:
-    """本文の見出し `heading` の章の中身（次の `## ` の見出しまで）。見出しが無ければ None。"""
+    """本文の見出し `heading` の章の中身（次の `## ` の見出しまで。改行は `\\n` にそろえる）。見出しが無ければ None。"""
     found = _section_pattern(heading).search(body) if body else None
-    return None if found is None else found[1].strip()
+    return None if found is None else found[1].replace("\r\n", "\n").strip()
 
 
 def conditions_text(body: Optional[str]) -> Optional[str]:

@@ -133,6 +133,20 @@ def test_回答は_1_回だけ_Issue_へ写す(main: Path) -> None:
     assert world.issues.bodies[123].count("- 変更要求:") == 1 and decisions.unapplied_decisions(str(main)) == []
 
 
+def test_画面で書き換えた改行の本文でも_回答は進行の見出し_1_つに_1_回だけ書き_2_回のサイクルと写し直しで重ねない(main: Path) -> None:
+    # GitHub の画面で書き換えた本文は改行が `\r\n` になる。見出しを読めないと `## 進行` を末尾にもう 1 つ足していた（#6453）
+    world = World(f"{BODY}\n## 進行\n\n- 済み: 前の作業\n".replace("\n", "\r\n"))
+    entry = _cycle(world, main)
+    _answer(main, decisions.APPROVE)
+    entry = _cycle(world, main, entry)
+    entry = _cycle(world, main, entry)
+    (asked,) = decisions.asked(str(main)).values()
+    decisions.apply_answer(asked, world.issues)  # 写した記録を残す前に落ち、次のサイクルで写し直したとき
+    body = world.issues.bodies[123]
+    assert body.count("## 進行") == 1 and body.count(f"- 承認する: {DECIDE}") == 1 and "- 済み: 前の作業" in body
+    assert body.count(f"- [x] {DECIDE}") == 1 and entry["queue"] == [123]
+
+
 def test_決めることの回答を進行に書いても_同じ_Issue_の_human_の行は人の作業待ちのまま(main: Path) -> None:
     world = World(f"{BODY}- human: 実機で見る\n")
     entry = _cycle(world, main)
