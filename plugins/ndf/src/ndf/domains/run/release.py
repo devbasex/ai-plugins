@@ -41,9 +41,9 @@ from ndf.adapters.publish import Publisher
 from ndf.contracts import limits
 from ndf.core import branch_strategy, places
 from ndf.domains.project import measure_ci
-from ndf.domains.release import assemble, forms_decide, gather, included_decide, names_decide, ndf_settings, notes_decide, record_decide
-from ndf.domains.release import version_decide, version_store
-from ndf.domains.run import debt, deploys, destination, gate, lock, on_github, report, trackers
+from ndf.domains.release import assemble, forms_decide, gather, included_decide, materials_decide, names_decide, ndf_settings, notes_decide
+from ndf.domains.release import record_decide, version_decide, version_store
+from ndf.domains.run import debt, deploys, destination, gate, lock, on_github, report, step_settings, trackers
 from ndf.domains.worktree import repo as worktrees
 
 T = TypeVar("T")
@@ -324,17 +324,32 @@ def _release_material(run: _Run, version: str, pull: github.Pull, records: Seque
     """`version` の版上げの PR の承認の材料。`ndf supervisor` は、人の回答が挙げたバージョンを `version` と照らす。"""
     numbers = _pulls_since(run, run.store(run.git.workdir()))
     unrecorded = _pull_checks(run, numbers, records)
-    return {"version": version, **gate.release_material("本番へのリリース", pull, run.hub.repo, numbers, records, unrecorded)}
+    material = gate.release_material("本番へのリリース", pull, run.hub.repo, numbers, records, unrecorded)
+    if step_settings.settled_on_staging(step_settings.opened(run.git.workdir())):
+        material = gate.with_staging(material, _staged_issues(run, numbers))
+    return {"version": version, **material}
+
+
+def _issues_closed_by(run: _Run, facts: Sequence[materials_decide.PullFact]) -> dict[int, list[dict[str, Any]]]:
+    """PR ごとの、本文が閉じる Issue の番号・状態・本文（読めない Issue は落とす）。"""
+    linked = {f.number: closing_keyword_issues(f.body, run.hub.repo) for f in facts}
+    wanted = sorted({n for found in linked.values() for n in found})
+    issues = run.hub.nodes(wanted, "issue", "number state body") if wanted else {}
+    return {pr: [issues[n] for n in found if issues.get(n)] for pr, found in linked.items()}
 
 
 def _pull_checks(run: _Run, numbers: Sequence[int], records: Sequence[Mapping[str, Any]]) -> dict[int, gate.Unrecorded]:
     """`ndf run` の記録の無い含む PR の、CI・本文と、本文が閉じる Issue の状態と本文（#6422）。"""
     recorded = {r["pr"] for r in records if r.get("pr") is not None}
     facts = gather.pull_facts(run.hub, [n for n in numbers if n not in recorded])
-    linked = {f.number: closing_keyword_issues(f.body, run.hub.repo) for f in facts}
-    wanted = sorted({n for found in linked.values() for n in found})
-    issues = run.hub.nodes(wanted, "issue", "number state body") if wanted else {}
-    return {f.number: gate.Unrecorded(f.tally, f.body, [issues[n] for n in linked[f.number] if issues.get(n)]) for f in facts}
+    closed = _issues_closed_by(run, facts)
+    return {f.number: gate.Unrecorded(f.tally, f.body, closed[f.number]) for f in facts}
+
+
+def _staged_issues(run: _Run, numbers: Sequence[int]) -> list[dict[str, Any]]:
+    """含む PR が閉じる Issue（番号の順。重ねない）。検証環境での確認の証跡を読む（#6454）。"""
+    found = {i["number"]: i for issues in _issues_closed_by(run, gather.pull_facts(run.hub, numbers)).values() for i in issues}
+    return [found[n] for n in sorted(found)]
 
 
 def _hold_for_approval(run: _Run, version: str, pull: github.Pull, approve: bool) -> None:

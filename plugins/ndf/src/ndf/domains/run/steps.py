@@ -133,6 +133,7 @@ def _ask(job: Job, step: Mapping[str, Any], failure: Optional[str], **extra: str
     scoped = [s[SCOPE_KEY] for s in json_pointer.value_of(project, SUITES, []) if s.get("kind") != "lint" and SCOPE_KEY in s]
     commands = [*check_commands(project), *(f"{c}（{{paths}} は触った所のテスト）" for c in scoped)]
     step, paths = refactoring.step_for(step, job.outside.issue(job.number)["title"], tree)
+    found = step_settings.opened(job.main)
     prompt = job.prompt(
         step,
         worktree=tree,
@@ -141,7 +142,8 @@ def _ask(job: Job, step: Mapping[str, Any], failure: Optional[str], **extra: str
         commits=step["commits"] if "commits" in step else NO_COMMITS,
         rules=step.get("rules"),  # テストと実装の工程だけが持ち、直す工程の指示は使わない
         glossary=terms.guide(tree),
-        environments=", ".join(step_settings.environment_names(step_settings.opened(job.main))) or "設定に無い（verify.environments）",
+        environments=", ".join(step_settings.environment_names(found)) or "設定に無い（verify.environments）",
+        settle_rule=step_settings.settle_rule(found),
         **paths,
         **extra,
     )
