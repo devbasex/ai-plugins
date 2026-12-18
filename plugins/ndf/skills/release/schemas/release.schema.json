@@ -157,7 +157,7 @@
     "queue": {
       "type": "object",
       "additionalProperties": false,
-      "description": "ndf supervisor が判断を回す起点（#5880）。前に判断した時点のデフォルトブランチのコミットから、どれかを超えたら回す。人の要望・Issue の止まり・キューが空いたときは値を待たずに回す。same_failures は同じ失敗の繰り返しを止める回数、patch_interval_hours は自動の PATCH の最短の間隔（#6076）、authors と go_label と trusted_authors は流してよい Issue の作成者（#6000・#6134）。既定は仮の値で、実績を見て決め直す。書かないキーは default",
+      "description": "ndf supervisor が判断を回す起点（#5880）。前に判断した時点のデフォルトブランチのコミットから、どれかを超えたら回す。人の要望・Issue の止まり・キューが空いたときは値を待たずに回す。same_failures は同じ失敗の繰り返しを止める回数、ci_time_ratio は CI のジョブの所要時間を知らせる上限の割合（#6484）、patch_interval_hours は自動の PATCH の最短の間隔（#6076）、authors と go_label と trusted_authors は流してよい Issue の作成者（#6000・#6134）。既定は仮の値で、実績を見て決め直す。書かないキーは default",
       "properties": {
         "changed_lines": {
           "type": "integer",
@@ -182,6 +182,13 @@
           "minimum": 1,
           "default": 3,
           "description": "同じ種類の失敗（同じ工程・同じ理由の止まり）がこの回数続いたら、その種類で止まった Issue を流すのをやめる（起票はしない。#5893）。NDF のバージョンが変わると、流すのをやめた Issue を流し直す（#6292）"
+        },
+        "ci_time_ratio": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "default": 0.667,
+          "description": "デフォルトブランチの CI のジョブの直近 5 回の所要時間の中央値が、ワークフローの timeout-minutes のこの割合を超えたら（時間切れで取り消された回があるときも）、ndf supervisor がジョブの名前・中央値・上限・時間切れと失敗の回数を書いた Issue を 1 つ起票する。同じジョブで開いた Issue があれば本文を直すだけにする（#6484）。既定は 2/3"
         },
         "patch_interval_hours": {
           "type": "number",

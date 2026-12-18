@@ -45,8 +45,8 @@ from ndf.core import places
 from ndf.core import settings as core_settings
 from ndf.domains.project import measure_ci
 from ndf.domains.queue import (
-    account_state, authors, base_span, decisions, judge_materials, ndf_bug, open_list, pause, release_run, run_progress, start_waits,
-    stocktake_asks, stocktake_run, trigger, verifications, verify_plan, verify_results, verify_run,
+    account_state, authors, base_span, ci_jobs, decisions, judge_materials, ndf_bug, open_list, pause, release_run, run_progress,
+    start_waits, stocktake_asks, stocktake_run, trigger, verifications, verify_plan, verify_results, verify_run,
 )  # fmt: skip
 from ndf.domains.queue.own_locks import tend_locks
 from ndf.domains.queue.priority import RANK, rank_of
@@ -224,6 +224,23 @@ class World:
         scheduled = {r["check_suite_id"] for r in github_actions.commit_runs(hub, head) if r["event"] == SCHEDULE}
         holding = [c.name for c in failed if c.name in required and c.suite not in scheduled]
         return {"branch": branch, "commit": head, "failed": holding, LOOSE: [c.name for c in failed if c.name not in holding]}
+
+    def recent_ci_jobs(self, main: str, seen: Optional[int]) -> Optional[dict[str, Any]]:
+        """デフォルトブランチの最新の終わった実行が `seen` から変わっていれば、その ID（`run`）・ブランチ・ワークフローごとに直近の実行の
+        ジョブの行（新しい順。`ci_jobs.job_rows`）。上限は最新の実行のコミットのワークフローから読む。変わっていなければ None（#6484）。"""
+        _git, branch, _head = self._base(main)
+        hub = self._hub(main)
+        runs = github_actions.branch_runs(hub, branch)
+        if not runs or runs[0]["id"] == seen:
+            return None
+        texts: dict[str, Optional[str]] = {}
+        rows: list[dict[str, Any]] = []
+        for run in ci_jobs.recent_runs(runs):
+            path = str(run["path"]).partition("@")[0]
+            if path not in texts:
+                texts[path] = hub.files_at([runs[0]["head_sha"]], path)[0][0]
+            rows += ci_jobs.job_rows(run, hub.run_jobs(run["id"]), texts[path])
+        return {"run": runs[0]["id"], "branch": branch, "jobs": rows}
 
     def issue_closed(self, main: str, number: int) -> bool:
         """Issue が閉じているか（「まだ出さない」に添えた条件が満ちたか。#6110）。"""
@@ -521,6 +538,10 @@ class World:
             return
         heading = f"## ndf supervisor の追記（工程 {step} の止まり）"
         self._issues(main).put_in_body(number, heading, f"{heading}\n\n{text}\n")
+
+    def rewrite(self, main: str, number: int, heading: str, section: str) -> None:
+        """本文の見出し `heading` の章を `section` に置き換える（無ければ足す。#6484）。"""
+        self._issues(main).put_in_body(number, heading, section)
 
     def _ndf_hub(self) -> github.GitHub:
         return github.GitHub(ndf_bug.NDF_REPO, github.client())

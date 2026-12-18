@@ -65,6 +65,7 @@ class Fake:
         self.frozen: set[int] = set()  # 止めると工程の境目に来ずにプロセスごと終わる（記録が lost と読める）Issue（#6424）
         self.weeks = lambda main: []  # 週ごとの MVV の数値（空なら改善の候補を掘らない。#6304）
         self.unready: Optional[str] = None  # 承認をまだ問わない理由（PR の先頭・CI・衝突。#6399）。None なら問う
+        self.ci: Optional[dict[str, Any]] = None  # 新しい実行のジョブの行（None なら変わっていない。#6484）
         self.verify_settings = lambda main: (0, {})  # 確かめのスロットと環境。0 なら確かめのサイクル（#6386）は何もしない
 
     def limits(self, main: str) -> dict[str, Any]:
@@ -206,6 +207,12 @@ class Fake:
 
     def base_ci(self, main: str) -> Optional[dict[str, Any]]:
         return self.red
+
+    def recent_ci_jobs(self, main: str, seen: Optional[int]) -> Optional[dict[str, Any]]:
+        return None if self.ci is None or self.ci["run"] == seen else self.ci
+
+    def rewrite(self, main: str, number: int, heading: str, section: str) -> None:
+        self.calls.append(("rewrite", number, section))
 
     def hold_merges(self, main: str, fix: Optional[int], reason: str) -> None:
         self.calls.append(("hold_merges", fix))
