@@ -248,6 +248,22 @@ def session_args(session: Optional[Session]) -> list[str]:
     return ["--resume" if session.resume else "--session-id", session.id]
 
 
+def retry_session_id(session_id: str) -> str:
+    """替え先で実行し直す起動に渡す新しい会話の ID。元の ID から決まるので、記録を消す呼び手も同じ ID を求められる（#6474）。"""
+    return str(uuid.uuid5(uuid.NAMESPACE_OID, session_id))
+
+
+def _retry_argv(argv: Sequence[str]) -> list[str]:
+    """実行し直しの起動引数。新しく始める会話（`--session-id <ID>`）は `retry_session_id` へ付け替える。
+
+    1 回目の起動が会話の記録を作った後なので、同じ ID の 2 回目は「Session ID … is already in use」で落ちる（#6474）。"""
+    got = list(argv)
+    for at in range(len(got) - 1):
+        if got[at] == "--session-id":
+            got[at + 1] = retry_session_id(got[at + 1])
+    return got
+
+
 def minimal_args(system: str, stream: bool = False, session: Optional[Session] = None) -> list[str]:
     """最小構成（設定・MCP・スラッシュコマンドを読まない）の `claude -p` の引数。`stream` なら逐次の出力。
 
@@ -771,10 +787,14 @@ def _accounted(
     reply = _prefaced(got, prompt, timeout, cwd, options)._replace(account=got.env.get("NDF_CLAUDE_ACCOUNT"))
     if reply.failure is not Failure.USAGE_LIMIT or not options.switch_account:
         return reply
-    again = checks.retry(base.argv, base.env, where, keys)
+    again = checks.retry(_retry_argv(base.argv), base.env, where, keys)
     if again is None:
         return reply
-    return _prefaced(again, prompt, timeout, cwd, options)._replace(account=again.env.get("NDF_CLAUDE_ACCOUNT"))
+    second = _prefaced(again, prompt, timeout, cwd, options)._replace(account=again.env.get("NDF_CLAUDE_ACCOUNT"))
+    if second.ok:
+        return second
+    # 実行し直しも失敗したら、1 回目の失敗（使用量の上限）も理由に残す（#6474）
+    return second._replace(error=f"{second.error}（替え先で実行し直す前: {reply.error}）")
 
 
 def _prefaced(run: AccountRun, prompt: str, timeout: float, cwd: Optional[Path], options: LaunchOptions) -> ClaudeReply:

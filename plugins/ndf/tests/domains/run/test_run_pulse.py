@@ -282,3 +282,29 @@ def test_見張りの外の子は今までどおり会話を残さずに起動�
     )
     ai.call_ai("q", tmp_path, 60, ANSWER_SCHEMA, ai.Launch(None, "Read"))
     assert "--no-session-persistence" in argvs[0] and "--session-id" not in argvs[0]
+
+
+def test_替え先で実行し直した子の会話の記録も_終われば消す(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#6474: 実行し直しは新しい会話の ID（`retry_session_id`）で記録を作る。見張りが終われば 1 回目と実行し直しの両方を消す。"""
+    from ndf.domains.run import account
+    from ndf.domains.run.outside import ANSWER_SCHEMA
+
+    work, config = tmp_path / "work", tmp_path / "config"
+    work.mkdir()
+    talks: list[Path] = []
+
+    def retried(argv: Any, prompt: str, timeout: float, cwd: Path, options: claude.LaunchOptions) -> claude.ClaudeReply:
+        env = {k: v for k, v in (options.env or {}).items() if v is not None}
+        first = argv[argv.index("--session-id") + 1]
+        for sid in (first, claude.retry_session_id(first)):
+            talks.append(observe.transcript_path(env, cwd.resolve(), sid))
+            talks[-1].parent.mkdir(parents=True, exist_ok=True)
+            talks[-1].write_text('{"type": "assistant"}\n')
+        answer = {"summary": "s", "pr_title": "t", "blocked": None, "unmet": [], "unmet_code": False, "approval_material": None}
+        return claude.ClaudeReply(True, answer, "{}", 0.0, launched=True)
+
+    monkeypatch.setattr(account, "pick_account", lambda *a, **k: None)
+    monkeypatch.setattr(claude, "call_claude", retried)
+    with pulse.watch_step(lambda: None):
+        ai.call_ai("q", work, 5400, ANSWER_SCHEMA, ai.Launch(None, "Read", env={"CLAUDE_CONFIG_DIR": str(config)}))
+    assert len(talks) == 2 and not any(t.exists() for t in talks)

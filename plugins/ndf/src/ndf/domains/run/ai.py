@@ -172,16 +172,17 @@ def _talk_kept(
     """工程の動きを見張る間だけ、子に新しい会話の ID を渡して会話の記録を残させ、その伸びを読む処理（`_talk_beat`）を返す。
 
     会話を残さない起動（`--no-session-persistence`）では記録が書かれず、動いている子を止まりと誤った（#6262）。
-    残した記録は、子が終わったら消す。見張りの外（`ndf supervisor` の判断など）は起動を変えず、読む処理は None。"""
+    残した記録は、子が終わったら消す（替え先で実行し直した起動の記録も）。見張りの外（`ndf supervisor` の判断など）は起動を変えず、読む処理は None。"""
     if not pulse.watched():
         yield call, _talk_beat(env, cwd, paused)
         return
     session = claude.Session(str(uuid.uuid4()), False)
-    talk = observe.transcript_path(child_process_env(env), cwd.resolve(), session.id)
+    talks = [observe.transcript_path(child_process_env(env), cwd.resolve(), i) for i in (session.id, claude.retry_session_id(session.id))]
     try:
         yield replace(call, session=session), _talk_beat(env, cwd, paused)
     finally:
-        _drop_talk(talk)
+        for talk in talks:  # 替え先で実行し直した起動の記録も消す（#6474）
+            _drop_talk(talk)
 
 
 def _drop_talk(talk: Path) -> None:
