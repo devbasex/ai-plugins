@@ -43,6 +43,7 @@ from ndf.core import durable, durable_calls, settings
 from ndf.domains.queue import (
     account_usage,
     answers,
+    ci_time,
     concurrency,
     events,
     improve,
@@ -314,11 +315,13 @@ def judge_gap() -> float:
 
 @durable.step
 def queue_guard(state: dict[str, Any]) -> dict[str, Any]:
-    """デフォルトブランチの CI が落ちていればマージを止めて直す Issue を先頭に入れ、通っていれば止めを外す（#5894）。"""
+    """デフォルトブランチの CI が落ちていればマージを止めて直す Issue を先頭に入れ、通っていれば止めを外す（#5894）。
+    ジョブの所要時間が上限に近ければ Issue にする（`ci_time`。#6484）。"""
     world: World = _ctx["world"]
     state = copy.deepcopy(state)
     for main, entry in state["repos"].items():
         guard_repo(world, main, entry)
+        ci_time.watch_ci_time(world, main, entry)
     return state
 
 

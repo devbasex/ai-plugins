@@ -119,7 +119,8 @@ def new_entry() -> dict[str, Any]:
     `unjudged` は判断の最短の間隔を待つ間に見つけた、まだ判断へ渡していない出来事（#6185）。
     `stocktake_run` は待たせている・流している棚卸し、`stocktake_last` は最後に終わった棚卸しの結果、
     `stocktake_since` はリリースを持たないリポジトリで次の棚卸しまでの間隔を数える基準（`stocktake`。#6439）。
-    `verify` は確かめのサイクルの値（`verify_cycle.new_verify`。無ければ None で、初めて読むときに作る。#6386）。"""
+    `verify` は確かめのサイクルの値（`verify_cycle.new_verify`。無ければ None で、初めて読むときに作る。#6386）。
+    `ci_time` は CI の時間の見張りの値（最後に読んだ実行と、ジョブごとに起票した Issue。無ければ None。`ci_time`。#6484）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
         RELEASE_HELD: None, RELEASE_STOP: None, RELEASE_RUN: None, RELEASE_ANSWER: None, RELEASE_MISMATCH: None,
@@ -127,7 +128,7 @@ def new_entry() -> dict[str, Any]:
         "auth": {}, "locked": [], "blocked": [], UNBLOCK: [], "name": None, "foreign": [], priority.RANK: None, "version": None,
         SCOPE: None, AUTHORS: None, INSIDE: [], OUTSIDE: 0, FACTS: [], FACTS_AT: None, RETRIED: [],
         PATROL: [], PARENTS: [], NAMED: [], WAITS: [], PEOPLE: [], NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
-        STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None,
+        STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None,
     }  # fmt: skip
 
 

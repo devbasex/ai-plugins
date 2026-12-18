@@ -153,7 +153,8 @@ def _on_pull_request(on: Any) -> bool:
     return isinstance(on, dict) and PULL_REQUEST_RULE in on
 
 
-def _workflow_doc(yaml: YAML, text: str) -> dict:
+def workflow_doc(yaml: YAML, text: str) -> dict:
+    """workflow の YAML の本文を読んだ object。読めなければ空。"""
     try:
         return obj(yaml.load(text))
     except YAMLError:  # 読めない workflow はチェックの候補にしない（空として扱う）
@@ -165,7 +166,7 @@ def workflow_checks(texts: Mapping[str, str]) -> list[str]:
     yaml = YAML(typ="safe")
     names: set[str] = set()
     for text in texts.values():
-        doc = _workflow_doc(yaml, text)
+        doc = workflow_doc(yaml, text)
         # YAML 1.1 の読み手は `on` を真偽値の True として読む
         if not _on_pull_request(doc["on"] if "on" in doc else doc.get(True)):
             continue
