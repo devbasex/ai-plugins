@@ -299,3 +299,17 @@ def test_版上げのロックは_マシンをまたいで_1_つだけ取れ_終
         assert held.keep()
     with lock.hold_release(b):
         pass
+
+
+def test_棚卸しのロックは_マシンをまたいで_1_つだけ取れ_版上げとも_Issue_とも混ざらない(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    b = _clone(repo, "b").workdir()
+    monkeypatch.setenv(lock.MACHINE_ENV, "a")
+    with lock.hold_stocktake(repo) as held, lock.hold_release(repo):  # 版上げと棚卸しは別のロック（#6439）
+        assert lock.read_locks(held.g, "origin") == {}
+        monkeypatch.setenv(lock.MACHINE_ENV, "b")
+        with pytest.raises(lock.LockError, match="他のマシン a が棚卸しを進めている"), lock.hold_stocktake(b):
+            pytest.fail("別のマシンの 2 本目が走った")
+    with lock.hold_stocktake(b):
+        pass

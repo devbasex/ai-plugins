@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.contracts import limits
-from ndf.domains.queue import concurrency, priority
+from ndf.domains.queue import concurrency, priority, stocktake
 from ndf.domains.queue.account_usage import LIMITED
 from ndf.domains.queue.shape import (
     AGAIN,
@@ -72,7 +72,9 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
 
     バージョンを出す `ndf run --release` は、流している Issue を待たずに起動する。版上げの PR は main から切って
     バージョンの数字だけを変えるので流している PR とぶつからず、流している PR は後からマージされて次のバージョンに入る（#5938）。
-    版上げが動いている間は 2 本目を起動しない。自動の PATCH は、前のバージョンから最短の間隔が過ぎるまで起動しない（`RELEASE_HELD`。#6076）。"""
+    版上げが動いている間は 2 本目を起動しない。自動の PATCH は、前のバージョンから最短の間隔が過ぎるまで起動しない（`RELEASE_HELD`。#6076）。
+
+    待たせている棚卸し（`stocktake`）は、続きの後・キューの前に、空きがあるときだけ 1 本として起動する（#6439）。"""
     usage = state.get("usage")
     if resting or (usage is not None and usage["state"] == LIMITED):
         return []
@@ -87,6 +89,9 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
         kind = _release_start(entry)
         if kind is not None and not world.releasing(main):
             out.append((main, 0, kind))
+        if free > 0 and not entry["leaving"] and stocktake.startable(main, entry, world):  # 棚卸しも 1 本と数え、空きを待つ（#6439）
+            out.append((main, 0, stocktake.KIND))
+            free -= 1
     return out + _queued_starts(state, world, ready, free)
 
 
@@ -180,6 +185,9 @@ def settle_start(state: dict[str, Any], main: str, number: int, kind: str, faile
         drop_row(entry, ANSWERS, number)
         if failed is None:
             entry["running"].append(number)
+    elif kind == stocktake.KIND:
+        stocktake.settle_launch(state, main, failed)
+        return state
     else:  # バージョンを出す。起動できなければ版上げの失敗として残す
         entry[RELEASE_RUN] = release_row(entry["release"], RUNNING if failed is None else FAILED, failed)
         entry["release"] = None

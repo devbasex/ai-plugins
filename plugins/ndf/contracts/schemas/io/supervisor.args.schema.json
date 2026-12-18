@@ -75,6 +75,9 @@
           "type": "boolean",
           "description": "打った所のリポジトリを計画から外す。流している ndf run は終わるまで流す"
         },
+        "--stocktake": {
+          "type": "boolean"
+        },
         "--within": {
           "type": "number",
           "description": "--pause・--stop の時間の上限。過ぎたら工程の境目を待たずに ndf run のプロセスと子を止める（緊急停止）"

@@ -1,0 +1,239 @@
+"""`ndf supervisor` が棚卸しを流す（#6439）: 版上げの後（リリースを持たないリポジトリは決まった間隔ごと）に差分の棚卸しを 1 回流し、
+見直し・大整理は起動の判定どおりに大整理を先に流し、同時に流す数の上限に数え、人の判断待ちを `ndf ask` の質問にして、結果を
+`--status` と `--wait` に出す。外の口（`World`）と棚卸しの AI は偽物に差し替える。"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Optional
+
+import pytest
+from ndf.contracts import result
+from ndf.core import places
+from ndf.domains.ask import store
+from ndf.domains.queue import events, plan, shape, starts, status, stocktake, stocktake_asks, stocktake_run, trigger, wait
+from ndf.domains.run import lock, spend
+
+from .test_queue_plan import MAIN, Fake, _close, _quick_rest, _turn_with_wish, answer  # noqa: F401 自動で使う fixture も持ち込む
+
+DONE = {"since": "v1.0.0", "depths": [{"depth": "diff"}], "fixed": 3, "closed": 1, "error": None,
+        "pending": [{"issue": 12, "action": "やらない", "reason": "目的が無くなった", "depth": "diff"}]}  # fmt: skip
+
+
+class Stocktaking(Fake):
+    """測るたびに `version` のバージョンを返し、棚卸しの起動と結果を記録する外の口。`active` の間は棚卸しが動いている。"""
+
+    def __init__(self, concurrency: int = 2, has_versions: bool = True) -> None:
+        super().__init__([answer() for _ in range(6)], concurrency)
+        self.version: Optional[str] = "v1.0.0"
+        self.has_versions, self.active, self.result = has_versions, False, dict(DONE)
+        self.asked: list[dict[str, Any]] = []
+
+    def measure(self, main: str, last: Any) -> trigger.Measured:
+        return trigger.Measured("c1", 0, 0, self.version)
+
+    def versioned(self, main: str) -> bool:
+        return self.has_versions
+
+    def head(self, main: str) -> str:
+        return "c1"
+
+    def stocktaking(self, main: str) -> bool:
+        return self.active
+
+    def stocktake(self, main: str, since: str) -> None:
+        self.calls.append(("stocktake", since))
+        self.active = True
+
+    def stocktake_result(self, main: str) -> dict[str, Any]:
+        return dict(self.result)
+
+    def ask_stocktake(self, main: str, row: Any) -> None:
+        self.asked.append(dict(row))
+
+    def started(self) -> list[tuple[Any, ...]]:
+        return [c for c in self.calls if c[0] == "stocktake"]
+
+
+def test_版上げの後に前のバージョンを起点に差分の棚卸しを_1_回だけ流し_結果を_status_と_wait_に出す(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = Stocktaking()
+    plan.turn(tmp_path, world, [MAIN])
+    assert world.started() == []  # バージョンが出るまでは流さない
+    world.version = "v1.0.1"
+    state = plan.turn(tmp_path, world)
+    assert world.started() == [("stocktake", "v1.0.0")]
+    assert shape.slots_used(state) == 1  # 流している棚卸しも同時に流す数に数える
+    monkeypatch.setattr(status, "stopping_runs", lambda main, entry: 0)
+    (item,) = [i for i in status.state_result("queue", tmp_path, None)["items"] if i["kind"] == stocktake.KIND]
+    assert item["result"] == "running"
+    world.active = False  # 棚卸しが終わった
+    state = _turn_with_wish(tmp_path, world, "続ける")
+    assert world.started() == [("stocktake", "v1.0.0")]  # 同じバージョンでは 2 回流さない
+    assert world.asked == DONE["pending"]  # 人の判断待ちを ndf ask の質問にする
+    (item,) = [i for i in status.state_result("queue", tmp_path, None)["items"] if i["kind"] == stocktake.KIND]
+    assert (item["result"], item["fixed"], item["closed"], item["pending"]) == ("done", 3, 1, DONE["pending"])
+    found = [e for e in events.events_of(state) if e["repo"] == MAIN and e["kind"] in (events.STOCKTAKE, events.ASKING)]
+    items = wait.wait_result("queue", wait.Seen(state, found, 0, events.last_number(state), wait.EVENT))["items"]
+    assert [(i["kind"], i["name"], i["result"]) for i in items if i["kind"] != "issue" or i["result"] == "asking"] == [
+        (stocktake.KIND, "diff", "done"),
+        ("issue", "#12", "asking"),
+    ]
+    assert (items[0]["fixed"], items[0]["closed"]) == (3, 1)
+
+
+def test_棚卸しは空いたスロットだけを使い_流れている_ndf_run_を止めない(tmp_path: Path) -> None:
+    world = Stocktaking(concurrency=1)
+    world.answers = [answer(queue=[1, 2])] + [answer() for _ in range(5)]
+    plan.turn(tmp_path, world, [MAIN])
+    assert ("launch", 1) in world.calls
+    world.version = "v1.0.1"
+    state = _turn_with_wish(tmp_path, world, "続ける")
+    assert world.started() == [] and not any(c[0] == "stop" for c in world.calls)  # スロットが空くまで待たせる
+    assert state["repos"][MAIN][shape.STOCKTAKE_RUN]["state"] == stocktake.DUE
+    world.states[1] = ("done", None, None)
+    state = plan.turn(tmp_path, world)
+    assert world.started() == [("stocktake", "v1.0.0")]
+    assert ("launch", 2) not in world.calls and state["repos"][MAIN]["queue"] == [2]  # 棚卸しが 1 本を使う
+
+
+def test_起動できなければ待たせた棚卸しを捨て_理由を結果に残す() -> None:
+    state = shape.initial()
+    entry = state["repos"][MAIN] = shape.new_entry()
+    entry[shape.STOCKTAKE_RUN] = {"state": stocktake.DUE, "since": "v1.0.0", "why": "版上げ"}
+    starts.settle_start(state, MAIN, 0, stocktake.KIND, "起動できない")
+    assert entry[shape.STOCKTAKE_RUN] is None
+    assert "起動できない" in entry[shape.STOCKTAKE_LAST]["error"]
+    assert events.events_of(state)[-1]["kind"] == events.STUCK
+
+
+def test_リリースを持たないリポジトリは設定の間隔ごとに前の基準のコミットから流す(monkeypatch: pytest.MonkeyPatch) -> None:
+    world = Stocktaking(has_versions=False)
+    state = shape.initial()
+    entry = state["repos"][MAIN] = shape.new_entry()
+    stocktake.observe(world, state, MAIN, entry)
+    assert entry[shape.STOCKTAKE_RUN] is None and entry[shape.STOCKTAKE_SINCE]["commit"] == "c1"  # 初めは基準を置くだけ
+    monkeypatch.setattr(stocktake, "interval", lambda: 3600.0)
+    stocktake.observe(world, state, MAIN, entry)
+    assert entry[shape.STOCKTAKE_RUN] is None  # 間隔が過ぎていない
+    past = datetime.now(timezone.utc) - timedelta(hours=2)
+    entry[shape.STOCKTAKE_SINCE] = {"at": past.isoformat(timespec="seconds"), "commit": "c0"}
+    stocktake.observe(world, state, MAIN, entry)
+    assert (entry[shape.STOCKTAKE_RUN]["state"], entry[shape.STOCKTAKE_RUN]["since"]) == (stocktake.DUE, "c0")
+    world.has_versions = True  # バージョンを持つリポジトリは、間隔では流さない
+    entry[shape.STOCKTAKE_RUN] = None
+    entry[shape.STOCKTAKE_SINCE] = {"at": past.isoformat(timespec="seconds"), "commit": "c0"}
+    stocktake.observe(world, state, MAIN, entry)
+    assert entry[shape.STOCKTAKE_RUN] is None
+
+
+def test_間隔は設定のキーで変えられ_書かなければ上限の設定の値(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert stocktake.interval() == stocktake.limits.seconds(stocktake.INTERVAL)
+    monkeypatch.setattr(stocktake.settings, "Settings", lambda *_args: _Resolved(120))
+    assert stocktake.interval() == 120.0
+
+
+class _Resolved:
+    def __init__(self, value: float) -> None:
+        self.value = value
+
+    def resolve(self, key: str) -> Any:
+        assert key == stocktake.SETTING
+        return type("Got", (), {"scope": "pc", "value": self.value})()
+
+
+# --- 子プロセス（`ndf supervisor --stocktake`） ---------------------------------------------
+
+
+@pytest.fixture
+def records(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    folder = tmp_path / "records"
+    monkeypatch.setattr(stocktake_run, "_inputs_folder", lambda main: folder)
+    stocktake_run.write_inputs(folder, "v1.0.0", [7], None)
+    return folder
+
+
+@contextmanager
+def _held(main: Path) -> Iterator[Any]:
+    yield type("Held", (), {"keep": lambda self: True})()
+
+
+def _ai(blocked: Optional[str] = None) -> tuple[list[tuple[str, str, tuple[int, ...]]], stocktake_run.Ask]:
+    asked: list[tuple[str, str, tuple[int, ...]]] = []
+
+    def ask(name: str, since: str, approved: Sequence[int]) -> tuple[dict[str, Any], spend.Spend]:
+        asked.append((name, since, tuple(approved)))
+        pending = [{"issue": 9, "action": "前倒し", "reason": "利用先が待つ"}] if name == "review" else []
+        return {"fixed": 1, "closed": 0, "pending": pending, "summary": "済んだ", "blocked": blocked}, spend.Spend(0.1)
+
+    return asked, ask
+
+
+def test_差分の棚卸しの後に判定し_両方起動するなら大整理を先に流す(records: Path) -> None:
+    asked, ask = _ai()
+    got = stocktake_run.stocktake(Path("/repo"), ask, lambda name: ["count"], _held)
+    assert [a[0] for a in asked] == ["diff", "overhaul", "review"]
+    assert asked[0] == ("diff", "v1.0.0", (7,))  # 起点と、人が承認した番号を渡す
+    body = got["metrics"][stocktake_run.KEY]
+    assert (got["status"], body["fixed"], body["pending"][0]["issue"], body["pending"][0]["depth"]) == (result.OK, 3, 9, "review")
+
+
+def test_起動しない深さは流さず_差分の棚卸しが止まれば判定も打たない(records: Path) -> None:
+    asked, ask = _ai()
+    judged: list[str] = []
+    got = stocktake_run.stocktake(Path("/repo"), ask, lambda name: judged.append(name) or ([] if name == "overhaul" else ["carry"]), _held)
+    assert ([a[0] for a in asked], judged) == (["diff", "review"], ["overhaul", "review"])
+    assert got["status"] == result.OK
+    asked, ask = _ai(blocked="gh の認証が切れている")
+    judged.clear()
+    got = stocktake_run.stocktake(Path("/repo"), ask, lambda name: judged.append(name) or ["count"], _held)
+    assert ([a[0] for a in asked], judged, got["status"]) == (["diff"], [], result.STOPPED)
+
+
+def test_ほかのマシンが棚卸しのロックを持てば_何もせずに止まる(records: Path) -> None:
+    asked, ask = _ai()
+
+    @contextmanager
+    def taken(main: Path) -> Iterator[Any]:
+        raise lock.LockError("他のマシン b が棚卸しを進めている")
+        yield
+
+    got = stocktake_run.stocktake(Path("/repo"), ask, lambda name: ["count"], taken)
+    assert asked == [] and got["status"] == result.STOPPED and "他のマシン b" in got["summary"]
+
+
+def test_終わった棚卸しの結果を出力から読み_落ちたら標準エラーを理由にする(tmp_path: Path) -> None:
+    (tmp_path / stocktake_run.ERR).write_text("Traceback\nKeyError: x\n", encoding="utf-8")
+    assert "KeyError: x" in stocktake_run.ended(tmp_path)["error"]
+    body = {"since": "v1", "depths": [], "fixed": 2, "closed": 1, "pending": [], "usd": 0.1}
+    line = result.result(stocktake_run.TOOL, result.OK, "済んだ", metrics={stocktake_run.KEY: body})
+    (tmp_path / stocktake_run.OUT).write_text(f"{__import__('json').dumps(line)}\n", encoding="utf-8")
+    got = stocktake_run.ended(tmp_path)
+    assert (got["fixed"], got["closed"], got["error"]) == (2, 1, None)
+
+
+# --- 人の判断待ちの質問（`ndf ask`） ---------------------------------------------------------
+
+
+def test_人の判断待ちは_1_件ずつ質問にし_同じ質問を_2_度出さず_承認は次の棚卸しへ_1_回だけ渡す(tmp_path: Path) -> None:
+    main = str(tmp_path)
+    row = {"issue": 12, "action": "やらない", "reason": "目的が無くなった", "depth": "review"}
+    link = "https://github.com/o/r/issues/12"
+    assert stocktake_asks.keep_stocktake_question(main, row, link)
+    assert not stocktake_asks.keep_stocktake_question(main, row, link)
+    assert stocktake_asks.keep_stocktake_question(main, {**row, "issue": 13}, link.replace("12", "13"))
+    folder = places.prepare("ndf-ask", tmp_path)
+    asked = {q["question"]: q for q in store.questions(folder, True)}
+    assert set(asked) == {"#12 をやらないにするか", "#13 をやらないにするか"}
+    store.settle(
+        folder, asked["#12 をやらないにするか"]["id"], store.ANSWERED, {"option": stocktake_asks.APPROVE, "note": None, "by": "オーナー"}
+    )
+    store.settle(
+        folder, asked["#13 をやらないにするか"]["id"], store.ANSWERED, {"option": stocktake_asks.REJECT, "note": None, "by": "オーナー"}
+    )
+    assert stocktake_asks.take_approved(main) == [12]
+    assert stocktake_asks.take_approved(main) == []  # 渡した回答は次から渡さない

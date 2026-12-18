@@ -20,8 +20,10 @@ ASKING, STUCK, DONE = "asking", "stuck", "done"
 # 人の作業待ち（本文の `human:` の行）。人が回答すれば進む質問（asking）と分ける（#6423）
 HUMAN_WORK = "human_work"
 RELEASED, NDF_BUG, PAUSED, JUDGED = "released", "ndf_bug", "paused", "judged"
+# 棚卸しが終わった（#6439）
+STOCKTAKE = "stocktake"
 # 待ちを終える事象
-WAKE = frozenset({ASKING, HUMAN_WORK, STUCK, REPEATED, NDF_BUG, RELEASED, IDLE, PAUSED})
+WAKE = frozenset({ASKING, HUMAN_WORK, STUCK, REPEATED, NDF_BUG, RELEASED, IDLE, PAUSED, STOCKTAKE})
 # 人への知らせの種類（`notices`）→ 事象の種類
 _OF_NOTICE = {"question": ASKING, "approval": ASKING, HUMAN_WORK: HUMAN_WORK, "failure": REPEATED, "release_failed": STUCK, "done": PAUSED}
 
@@ -44,6 +46,12 @@ def add_event(
     spent = Spend().fields() if used is None else {k: used[k] for k in Spend().fields()}
     event = {"seq": last_number(state) + 1, "kind": kind, "repo": repo, "name": name, "reason": reason, **spent}
     state[EVENTS] = [*events_of(state), event][-KEPT:]
+
+
+def note_stocktake(state: dict[str, Any], main: str, done: bool, name: str, reason: str, found: Mapping[str, Any]) -> None:
+    """棚卸しの結果を足す。終わったら `STOCKTAKE`、止まったら `STUCK`。`found` は `--wait` の項目に写す結果の値（直した件数など。#6439）。"""
+    add_event(state, STOCKTAKE if done else STUCK, main, name, reason)
+    state[EVENTS][-1].update(found)
 
 
 def note_ended(state: dict[str, Any], main: str, before: Sequence[int]) -> None:

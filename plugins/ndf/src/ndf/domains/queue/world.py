@@ -44,8 +44,8 @@ from ndf.core import places
 from ndf.core import settings as core_settings
 from ndf.domains.project import measure_ci
 from ndf.domains.queue import (
-    account_state, authors, base_span, decisions, judge_materials, ndf_bug, open_list, pause, release_run, run_progress, start_waits, trigger,
-    verifications,
+    account_state, authors, base_span, decisions, judge_materials, ndf_bug, open_list, pause, release_run, run_progress, start_waits,
+    stocktake_asks, stocktake_run, trigger, verifications,
 )  # fmt: skip
 from ndf.domains.queue.own_locks import tend_locks
 from ndf.domains.queue.priority import RANK, rank_of
@@ -68,6 +68,7 @@ from ndf.domains.queue.shape import (
     STOCKTAKE_AT,
     UNBLOCK,
     VERIFYING,
+    VERSIONED,
     WAITS,
 )
 from ndf.domains.release import ndf_settings
@@ -89,6 +90,10 @@ STOCKTAKE = "queue.stocktake"
 SCHEDULE = "schedule"
 # バージョンを出す `ndf run --release` を起動したときの、このプロセスの起動の表のキー
 RELEASE = 0
+# 棚卸し（`ndf supervisor --stocktake`）を起動したときの、このプロセスの起動の表のキー（#6439）
+STOCKTAKE_KEY = -1
+# 棚卸しの子プロセスを起動するサブコマンドと引数
+STOCKTAKE_ARGS = (stocktake_run.TOOL, stocktake_run.OPTION)
 # 判断の材料に載せる、リポジトリの計画の項目
 PLAN_KEYS = (
     RANK,
@@ -136,6 +141,8 @@ def _stocktake_due(entry: Mapping[str, Any]) -> bool:
 
 def _started_name(key: int) -> str:
     """起動の表のキー `key` のプロセスを、計画のプロセスを起動し直した後も見分ける記録の名前（`release_run`）。"""
+    if key == STOCKTAKE_KEY:
+        return stocktake_run.STARTED
     return release_run.STARTED if key == RELEASE else release_run.run_mark(key)
 
 
@@ -523,13 +530,15 @@ class World:
     def _start(
         self, main: str, key: int, *args: str,
         out: Union[int, IO[bytes]] = subprocess.DEVNULL, err: Union[int, IO[bytes]] = subprocess.DEVNULL,
+        command: Sequence[str] = ("run",),
     ) -> None:  # fmt: skip
-        """`ndf run` を起動し、すぐにプロセスの番号を記録する。起動の耐久ステップを流し直したとき、動いている 1 本目があれば 2 本目を起動しない（#6295）。"""
+        """`ndf run`（`command` が棚卸しなら `ndf supervisor --stocktake`）を起動し、すぐにプロセスの番号を記録する。
+        起動の耐久ステップを流し直したとき、動いている 1 本目があれば 2 本目を起動しない（#6295）。"""
         if self._alive(main, key):
             return
         # AI のアカウントは ndf run が起動するたびに登録簿から選ぶ（#5857）
         proc = self._procs[(main, key)] = subprocess.Popen(
-            child_command.ndf_command("run", *args), cwd=main, start_new_session=True,
+            child_command.ndf_command(*command, *args), cwd=main, start_new_session=True,
             stdin=subprocess.DEVNULL, stdout=out, stderr=err,
         )  # fmt: skip
         release_run.note_started(self._run_folder(main), proc.pid, _started_name(key))
@@ -604,3 +613,33 @@ class World:
 
     def releasing(self, main: str) -> bool:
         return self._alive(main, RELEASE)
+
+    def stocktaking(self, main: str) -> bool:
+        """このマシンで棚卸しが動いているか（#6439）。"""
+        return self._alive(main, STOCKTAKE_KEY)
+
+    def stocktake(self, main: str, since_ref: str) -> None:
+        """差分の起点 `since_ref` で棚卸しを起動する。人が `ndf ask` で承認した反映の番号と、AI を起動するアカウントの明示の名前を添える。動いていれば 2 本目を起動しない。"""
+        if self.stocktaking(main):
+            return
+        folder = self._run_folder(main)
+        stocktake_run.write_inputs(folder, since_ref, stocktake_asks.take_approved(main), self.account)
+        with (folder / stocktake_run.OUT).open("wb") as out, (folder / stocktake_run.ERR).open("wb") as err:
+            self._start(main, STOCKTAKE_KEY, out=out, err=err, command=STOCKTAKE_ARGS)
+
+    def stocktake_result(self, main: str) -> dict[str, Any]:
+        """終わった棚卸しの結果（`stocktake_run.ended`）。"""
+        return stocktake_run.ended(self._run_folder(main))
+
+    def ask_stocktake(self, main: str, row: Mapping[str, Any]) -> None:
+        """棚卸しの人の判断待ち 1 件を `ndf ask` の質問にする（同じ質問は 2 度出さない）。"""
+        stocktake_asks.keep_stocktake_question(main, row, self._issues(main).link(int(row["issue"])))
+
+    def head(self, main: str) -> str:
+        """デフォルトブランチの今の先頭のコミット（取得してから読む）。"""
+        return self._base(main).head
+
+    def versioned(self, main: str) -> bool:
+        """リポジトリがバージョンを持つか。リリースの形が無いか、`versioned` が偽なら持たない（#6439）。"""
+        form = self.rules(main).get("release")
+        return form is not None and form[VERSIONED] is not False

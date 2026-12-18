@@ -61,17 +61,21 @@ def to_ask(waits: Sequence[Mapping[str, Any]], done: Mapping[Key, Any]) -> list[
 def decision_question(main: str, number: int, link: str, condition: str) -> dict[str, Any]:
     """Issue `number` の決めること `condition` を聞く質問（`ask.schema.json` の `question` の、ID と状態の前まで）。"""
     what = condition.split(":", 1)[1].strip()
-    issue = {"kind": "issue", "ref": link, "url": link, "note": "決めることを書いた Issue", "excerpt": condition}
     return {
         "source": SOURCE,
         "question": f"#{number}: {what}",
         "blocked": f"#{number} は、本文の `{HEADING}` のこの行が決まるまで流れない",
         "findings": [f"#{number} の本文の `{HEADING}` に `{condition}` が残っている"],
-        "evidence": [{**issue, "clipped": False, "redacted": False}, *_file_evidence(what, Path(main))],
+        "evidence": [issue_evidence(link, "決めることを書いた Issue", condition), *_file_evidence(what, Path(main))],
         "options": [dict(o) for o in OPTIONS],
         "recommendation": {"option": APPROVE, "reason": "スクリプトは中身を判断しない。根拠を読み、直す所が無ければ承認する"},
         DECIDE: {"issue": number, "condition": condition},
     }
+
+
+def issue_evidence(link: str, note: str, excerpt: str) -> dict[str, Any]:
+    """質問の根拠の Issue 1 つ（`ask.schema.json` の `evidence`。抜粋は渡した文で、切らず伏せない）。"""
+    return {"kind": "issue", "ref": link, "url": link, "note": note, "excerpt": excerpt, "clipped": False, "redacted": False}
 
 
 def _file_evidence(text: str, main: Path) -> list[dict[str, Any]]:

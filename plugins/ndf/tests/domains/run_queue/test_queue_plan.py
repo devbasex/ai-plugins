@@ -212,6 +212,10 @@ class Fake:
     def issue_closed(self, main: str, number: int) -> bool:
         return number in self.closed
 
+    def stocktaking(self, main: str) -> bool:
+        """棚卸しが動いている扱いにし、ほかのテストの周に棚卸しの起動を混ぜない（棚卸しは `test_queue_stocktake` が確かめる）。"""
+        return True
+
     def reopen(self, main: str, number: int) -> bool:
         if number not in self.closed:
             return False
