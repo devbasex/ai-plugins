@@ -224,6 +224,10 @@ class Outside:
         """本文の `## 着手の条件` が揃った後か（#6154）。"""
         return self.tracker().start_settled(number)
 
+    def check_criteria(self, number: int, done: Mapping[str, str]) -> None:
+        """本文の受け入れ条件のうち、確かめた条件 `done` の行にチェック（`- [x]`）を付ける（#6457）。"""
+        self.tracker().check_criteria(number, done)
+
     def append_to_issue(self, number: int, section: str) -> None:
         """Issue の本文の末尾にセクションを足す。"""
         self.tracker().append(number, section)

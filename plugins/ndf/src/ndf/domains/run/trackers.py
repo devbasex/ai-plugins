@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional, Protocol
 
@@ -44,6 +44,8 @@ class Tracker(Protocol):
     def append(self, number: int, section: str) -> None: ...
 
     def put_in_body(self, number: int, heading: str, section: str) -> None: ...
+
+    def check_criteria(self, number: int, done: Mapping[str, str]) -> None: ...
 
     def close(self, number: int, note: str) -> None: ...
 

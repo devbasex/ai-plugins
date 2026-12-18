@@ -22,7 +22,7 @@ from ndf import identity
 from ndf.adapters import github, publish
 from ndf.adapters.github_pulls import issue_link
 from ndf.domains.backlog import issues_gh
-from ndf.domains.run import approval_text, lock, start_conditions
+from ndf.domains.run import approval_text, criteria_marks, lock, start_conditions
 
 # 承認の前にマージしない指定のラベル（#6300）。付いた Issue は、ndf run が PR を下書きで出し、マージの前に人の承認を待つ。
 # 付けるのは人か `ndf supervisor`（`--ask` の要望を判断が読んだとき）。本文に書いた求めは、ラベルが無くても同じに扱う（#6334）
@@ -177,6 +177,12 @@ class GitHubIssues:
         """Issue の本文の見出し `heading` の章を `section` に置き換える。無ければ末尾に足す（同じ章を積まない。#6245）。"""
         body = self.body(number)
         self.hub.rest("PATCH", self._path(number), {"body": start_conditions.put_section(body, section, heading)})
+
+    def check_criteria(self, number: int, done: Mapping[str, str]) -> None:
+        """本文の受け入れ条件のうち、確かめた条件 `done`（`criteria_marks.tested_criteria`）の行の先頭を `- [x]` にする（#6457）。"""
+        changed = criteria_marks.checked_body(self.body(number), done)
+        if changed is not None:
+            self.hub.rest("PATCH", self._path(number), {"body": changed})
 
     def close(self, number: int, note: str) -> None:
         """Issue を閉じる。`note` は書かない（マージした PR の `Closes` が Issue のタイムラインに残る）。"""
