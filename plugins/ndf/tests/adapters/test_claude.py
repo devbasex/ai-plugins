@@ -160,3 +160,38 @@ def test_issue_4000_switch_account_controls_the_retry_on_the_usage_limit(monkeyp
     got = claude.call_claude(["claude"], "q", 30, options=claude.LaunchOptions(switch_account=switch))
 
     assert got.failure is claude.Failure.USAGE_LIMIT and len(launched) == expected and checks.retried == expected - 1
+
+
+def _limited_then(monkeypatch, second: claude.ClaudeReply) -> list[list[str]]:
+    """中継を継いだ起動の 1 回目が使用量の上限で、替え先の 2 回目が `second` を返す偽の起動。打った起動引数を順に返す。"""
+    launched: list[list[str]] = []
+    replies = iter([claude.ClaudeReply.failed("", "上限に達した", failure=claude.Failure.USAGE_LIMIT), second])
+
+    def fake(run, prompt, timeout, cwd, options):
+        launched.append(list(run.argv))
+        return next(replies)
+
+    monkeypatch.setattr(claude, "relay_checks", LimitedChecks())
+    monkeypatch.setattr(claude, "_prefaced", fake)
+    monkeypatch.setenv("NDF_CLAUDE_ACCOUNT", "work1")
+    monkeypatch.setenv("NDF_RELAY_DIR", "/tmp/relay")
+    return launched
+
+
+def test_issue_6474_the_retry_on_another_account_starts_a_new_session(monkeypatch):
+    """#6474: 替え先で実行し直す起動は、1 回目と違う会話の ID で新しく始める（同じ ID は「already in use」で落ちる）。"""
+    launched = _limited_then(monkeypatch, claude.ClaudeReply(True, {}, "{}", 0.0))
+
+    got = claude.call_claude(claude.claude_args(claude.ClaudeCall("s", session=claude.Session("s-1", False))), "q", 30)
+
+    first, second = (argv[argv.index("--session-id") + 1] for argv in launched)
+    assert got.ok and first == "s-1" and second == claude.retry_session_id("s-1") != first
+
+
+def test_issue_6474_a_failed_retry_keeps_the_first_usage_limit_in_the_reason(monkeypatch):
+    """#6474: 実行し直しも失敗したら、理由に 1 回目の失敗（使用量の上限）も残す。"""
+    _limited_then(monkeypatch, claude.ClaudeReply.failed("", "Session ID is already in use"))
+
+    got = claude.call_claude(["claude"], "q", 30)
+
+    assert not got.ok and "already in use" in got.error and "上限に達した" in got.error
