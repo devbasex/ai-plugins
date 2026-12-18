@@ -1,0 +1,7 @@
+{
+  "term": "バージョンの形",
+  "context": "ndf-release",
+  "meaning": "ブランチ戦略の設定 release.version_form で選ぶ、版上げのバージョンの付け方。semver（既定）は上げる幅で上げ、datetime は版上げの元になるブランチの先頭のコミットの時刻を日本時間の YYYY.MM.DD-HHMM にする",
+  "code": "version_form",
+  "source": "plugins/ndf/src/ndf/domains/release/version_decide.py"
+}

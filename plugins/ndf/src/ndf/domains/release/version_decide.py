@@ -10,6 +10,9 @@
 出し済みのバージョン（本番ブランチのバージョンとタグのバージョンのうち大きい方）より大きくない次のバージョンは、出し済みのバージョンを同じ幅で上げたバージョンへ
 繰り上げる（`clear_of`。既にある版数で組まない。#2554）。
 
+設定の `release.version_form` が `datetime` なら、上げる幅を使わず、版上げの起点のコミットの時刻（日本時間）を
+`YYYY.MM.DD-HHMM` の形にしたバージョンを出す（`datetime_version`。#6422）。この形も `parse` で読み、日付と時刻の順に並ぶ。
+
 リリースブランチ・タグの名前は、設定の書式から `names_decide` が作る。
 """
 
@@ -17,6 +20,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
+from datetime import datetime, timedelta, timezone
 from typing import NamedTuple, Optional
 
 import semver
@@ -30,6 +34,12 @@ CHANNELS = (PRODUCTION, DEV)
 DEV_LABEL = "dev"
 # タグの名前の末尾のバージョン（前に付く部分はタグの書式によって変わるので見ない）
 _VERSION_TAIL = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
+# バージョンの形（設定の `release.version_form`。無ければ `SEMVER`）
+SEMVER, DATETIME = "semver", "datetime"
+# 日付と時刻のバージョン（`YYYY.MM.DD-HHMM`。日本時間）
+DATETIME_FORM = r"\d{4}\.\d{2}\.\d{2}-\d{4}"
+_DATETIME = re.compile(rf"^{DATETIME_FORM}$")
+_JST = timezone(timedelta(hours=9))
 
 
 class VersionError(ValueError):
@@ -46,22 +56,48 @@ class Planned(NamedTuple):
 
 
 def parse(text: str) -> semver.Version:
-    """バージョンを読む。読めなければ `VersionError`。"""
+    """バージョンを読む。読めなければ `VersionError`。日付と時刻の形は、比べられるよう (年, 月×100+日, 時分) の版数にする。"""
+    if is_datetime(text):
+        day, clock = text.strip().split("-")
+        year, month, date = (int(part) for part in day.split("."))
+        return semver.Version(year, month * 100 + date, int(clock))
     try:
         return semver.Version.parse(text.strip())
     except (ValueError, TypeError) as exc:
         raise VersionError(f"バージョンとして読めない: {text!r}（{exc}）") from None
 
 
+def is_datetime(text: str) -> bool:
+    """日付と時刻の形（`YYYY.MM.DD-HHMM`）のバージョンか。"""
+    return _DATETIME.match(text.strip()) is not None
+
+
+def is_version(text: str) -> bool:
+    """Semantic Versioning か日付と時刻の形のバージョンか。"""
+    return is_datetime(text) or semver.Version.is_valid(text)
+
+
+def normal(text: str) -> str:
+    """読めることを確かめた、正規の形のバージョン。読めなければ `VersionError`。"""
+    return text.strip() if is_datetime(text) else str(parse(text))
+
+
+def datetime_version(committed: str) -> str:
+    """コミットの時刻（ISO 8601。`git show --format=%cI`）を日本時間にした、日付と時刻のバージョン。"""
+    return datetime.fromisoformat(committed.strip()).astimezone(_JST).strftime("%Y.%m.%d-%H%M")
+
+
 def base_of(text: str) -> str:
-    """接尾辞を除いた基底のバージョン（`1.2.3-dev.4` → `1.2.3`）。"""
+    """接尾辞を除いた基底のバージョン（`1.2.3-dev.4` → `1.2.3`）。日付と時刻の形はそのまま。"""
+    if is_datetime(text):
+        return text.strip()
     v = parse(text)
     return str(semver.Version(v.major, v.minor, v.patch))
 
 
 def is_dev(text: str) -> bool:
-    """接尾辞のあるバージョン（開発版）か。"""
-    return parse(text).prerelease is not None
+    """接尾辞のあるバージョン（開発版）か。日付と時刻の形は開発版でない。"""
+    return not is_datetime(text) and parse(text).prerelease is not None
 
 
 def _dev_number(v: semver.Version) -> int:
@@ -99,8 +135,8 @@ def next_version(current: str, level: str, channel: str) -> str:
 
 def highest(versions: Iterable[str]) -> Optional[str]:
     """バージョンのうち、基底が最も大きいものの基底（無ければ None）。"""
-    bases = [parse(base_of(v)) for v in versions]
-    return str(max(bases)) if bases else None
+    bases = [base_of(v) for v in versions]
+    return max(bases, key=parse) if bases else None
 
 
 def clear_of(planned: str, shipped: Optional[str], level: str, channel: str) -> str:

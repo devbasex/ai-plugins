@@ -152,6 +152,12 @@ class Strategy:
         return self.version_store.get("kind") != "none"
 
     @property
+    def version_form(self) -> str:
+        """バージョンの形（`release.version_form`。無ければ `semver`。#6422）。"""
+        release = self.section["release"]
+        return str(release["version_form"]) if "version_form" in release else "semver"
+
+    @property
     def release_plugin(self) -> Optional[str]:
         """版数を持つプラグインの名前（`release.plugin`。無ければ None）。"""
         return self.section["release"].get("plugin")

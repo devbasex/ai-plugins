@@ -11,7 +11,8 @@ from typing import Any
 import pytest
 from ndf import process_start
 from ndf.adapters import git
-from ndf.domains.run import advance, flow, gate, halt, steps, stops
+from ndf.domains.release.checks_decide import Tally
+from ndf.domains.run import advance, flow, gate, halt, leftover, steps, stops
 from ndf.domains.run.outside import Outside
 
 from .test_run import Fake, _with_phase, run_with_mode
@@ -139,12 +140,18 @@ def test_版上げの_PR_の承認の材料は_無いものを名前で書く() 
             "#71: 検証環境のデプロイの記録が無い",
             "#72: ndf run の記録が無いので、検証環境で確かめたかが分からない",
         ],
+        "recommend": {
+            "choice": "fix",
+            "reason": "含む PR に直すコードが 1 件ある",
+            "fixes": ["#70: 残りにコードの作業がある。Issue の続きを ndf run で流す"],
+        },
     }
     assert gate.release_material("本番へのリリース", pull, "o/r", [], records) == {
         **common,
         "pulls": ["含む PR は見つからなかった（版上げのコミットだけ）"],
         "deploys_checked": [gate.NO_DEPLOY],
         "risks": [gate.NO_RISK],
+        "recommend": {"choice": "approve", "reason": "直すコードも、確かめていない変更も無い"},
     }
 
 
@@ -190,3 +197,38 @@ def test_工程の名前から実装を引く表は_定義の使う名前をす�
     for name in ("prototype", "hotfix", "light", "standard", "strict"):
         workflow = flow.load(name)
         assert {s["run"] for s in [*workflow["steps"], *workflow["repair"].values()]} <= set(steps.ACTIONS)
+
+
+def _tally(failed: tuple[str, ...] = (), pending: tuple[str, ...] = ()) -> Tally:
+    return Tally(1, 0, failed, pending)
+
+
+WAITING_BODY = "## 着手の条件\n\n- human: 実機で画面を確かめる\n- [x] human: 文言を確かめた\n"
+
+
+@pytest.mark.parametrize(
+    ("facts", "risks"),
+    [
+        (gate.Unrecorded(_tally(), "", []), []),  # 確かめが必要でない PR
+        (gate.Unrecorded(_tally(), "", [{"state": "OPEN", "body": WAITING_BODY}]), ["#7: 確かめていない: human: 実機で画面を確かめる"]),
+        (gate.Unrecorded(_tally(), "", [{"state": "CLOSED", "body": WAITING_BODY}]), []),  # Issue が閉じた
+        (gate.Unrecorded(_tally(), "", [{"state": "OPEN", "body": WAITING_BODY + "## 進行\n\n実機で確かめた\n"}]), []),
+        (gate.Unrecorded(_tally(pending=("test",)), "", []), ["#7: CI が終わっていない（test）"]),
+    ],
+    ids=["nothing", "human_left", "closed", "progress", "ci_running"],
+)
+def test_記録の無い_PR_は_PR_と_Issue_から確かめていないものだけを危険に出す(facts: gate.Unrecorded, risks: list[str]) -> None:
+    pull: Any = SimpleNamespace(number=9, head_sha="abc", base_ref="main")
+    got = gate.release_material("本番へのリリース", pull, "o/r", [7], [], {7: facts})
+    assert got["risks"] == (risks or [gate.NO_RISK])
+    assert got["recommend"]["choice"] == "approve"
+
+
+def test_記録の無い_PR_の_CI_の失敗と残りのコードの作業は_直す推奨にする() -> None:
+    pull: Any = SimpleNamespace(number=9, head_sha="abc", base_ref="main")
+    body = "要約\n\n" + leftover.pull_note({"unmet": ["未実装の画面"], "unmet_code": True, "conditions": "0" * 16})
+    unrecorded = {7: gate.Unrecorded(_tally(failed=("lint",)), "", []), 8: gate.Unrecorded(_tally(), body, [])}
+    got = gate.release_material("本番へのリリース", pull, "o/r", [7, 8], [], unrecorded)
+    assert got["risks"] == ["#8: 確かめていない: 未実装の画面"]
+    assert got["recommend"]["choice"] == "fix"
+    assert [f.split(":")[0] for f in got["recommend"]["fixes"]] == ["#7", "#8"]

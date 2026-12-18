@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any, Optional, TypeVar
 
 from ndf.adapters import ci, git, github, github_merge
-from ndf.adapters.github_pulls import pull_url
+from ndf.adapters.github_pulls import closing_keyword_issues, pull_url
 from ndf.adapters.publish import Publisher
 from ndf.contracts import limits
 from ndf.core import branch_strategy, places
@@ -120,8 +120,7 @@ def _release_locked(level: str, held: lock.Held, repo: Path, runs: Sequence[Mapp
     version, pull = current, _pull(run, current)
     released = _release_url(run, current)
     if pull is None or not pull.merged or released is not None:
-        version = version_decide.next_version(current, level, version_decide.PRODUCTION)
-        pull = _pull(run, version)
+        version, pull = _next_pull(run, current, level)
         if pull is None:
             numbers = _pulls_since(run, store)
             if not numbers and released is not None:
@@ -149,7 +148,27 @@ def next_versions(repo: Path) -> dict[str, str]:
     """バージョン種別ごとの、次に出るバージョン。何も書かず、版上げのロックも取らない。"""
     run = _start_run(repo, None)
     current = _current_version(run, run.store(run.git.workdir()))
-    return {level: version_decide.next_version(current, level, version_decide.PRODUCTION) for level in version_decide.LEVELS}
+    return {level: _next_version(run, current, level) for level in version_decide.LEVELS}
+
+
+def _next_version(run: _Run, current: str, level: str) -> str:
+    """次のバージョン。日付と時刻の形の設定では、幅によらず版上げの元になるブランチの先頭のコミットの時刻（日本時間）にする（#6422）。"""
+    if run.strategy.version_form == version_decide.DATETIME:
+        return version_decide.datetime_version(run.git.run("show", "-s", "--format=%cI", run.tip))
+    return version_decide.next_version(current, level, version_decide.PRODUCTION)
+
+
+def _next_pull(run: _Run, current: str, level: str) -> tuple[str, Optional[github.Pull]]:
+    """次のバージョンとその版上げの PR（無ければ None）。日付と時刻の形の設定では、元の先頭が進んでもバージョンが変わるので、
+    開いた版上げの PR があればそのバージョンを続ける（2 つ目の版上げの PR を作らない）。"""
+    if run.strategy.version_form == version_decide.DATETIME:
+        rows = run.hub.pages(f"/repos/{run.hub.repo}/pulls", {"state": "open", "base": run.target})
+        opened = [run.hub.pull(int(r["number"])) for r in rows if run.formats.is_release_branch(str(r["head"]["ref"]))]
+        own = [p for p in opened if not p.cross_repository]
+        if own:
+            return run.formats.version_of_branch(own[0].head_ref), own[0]
+    version = _next_version(run, current, level)
+    return version, _pull(run, version)
 
 
 def remaining(repo: Path) -> list[str]:
@@ -223,13 +242,32 @@ def _release_url(run: _Run, version: str) -> Optional[str]:
 def _pulls_since(run: _Run, store: version_store.VersionStore) -> list[int]:
     """元になるブランチに入り、まだ出していない PR の番号。
 
-    元が宛て先と同じ（`trunk` など）なら前のバージョンのタグから後、違えば（`merge_base_branch`・`release_branch`）宛て先の先頭から後（`since_decide`）。"""
+    元が宛て先と同じ（`trunk` など）なら前のバージョンのタグから後、違えば（`merge_base_branch`・`release_branch`）前のリリースが
+    含めた元のブランチのコミットから後（`_released_point`）。"""
     if run.source != run.target:
-        since = run.git.rev_parse(f"{run.remote}/{run.target}")
+        since = _released_point(run, store)
     else:
         published = gather.RemoteTags(run.git, run.remote)
         since = gather.prev_releases(run.git, store, run.formats, [run.unit], run.tip, published)[run.unit.name]
     return gather.included(run.git, since, run.tip, run.strategy.production, run.formats)
+
+
+def _released_point(run: _Run, store: version_store.VersionStore) -> str:
+    """元のブランチのうち、前のリリース（本番ブランチの先頭のバージョンの版上げの PR）が含めた所。
+
+    版上げの PR の先頭と元の先頭の merge-base である。版上げの PR を squash でマージした履歴や、本番ブランチを `-s ours` で
+    戻した履歴では、本番ブランチの先頭から数えると、前のリリースより前に入った PR まで含めるためである（#6422）。
+    前の版上げの PR が無い・先頭を取得できなければ、本番ブランチの先頭から数える。"""
+    production = f"{run.remote}/{run.target}"
+    head = run.git.rev_parse(production)
+    shipped = store.read(run.git, production, run.unit) if run.strategy.has_version_number else _current_version(run, store)
+    last = _pull(run, shipped) if shipped else None
+    if last is None or not last.merged:
+        return head
+    try:
+        return run.git.merge_base(gather.reachable_end(run.git, run.remote, last.number, last.head_sha), run.tip)
+    except git.GitError:  # 前の版上げの PR の先頭が読めなければ、本番ブランチの先頭から数える
+        return head
 
 
 def _open_bump_pull(run: _Run, version: str, numbers: list[int], measured: str) -> github.Pull:
@@ -285,7 +323,18 @@ def _held_on_github(run: _Run, pull: github.Pull, wait: str, version: Optional[s
 def _release_material(run: _Run, version: str, pull: github.Pull, records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """`version` の版上げの PR の承認の材料。`ndf supervisor` は、人の回答が挙げたバージョンを `version` と照らす。"""
     numbers = _pulls_since(run, run.store(run.git.workdir()))
-    return {"version": version, **gate.release_material("本番へのリリース", pull, run.hub.repo, numbers, records)}
+    unrecorded = _pull_checks(run, numbers, records)
+    return {"version": version, **gate.release_material("本番へのリリース", pull, run.hub.repo, numbers, records, unrecorded)}
+
+
+def _pull_checks(run: _Run, numbers: Sequence[int], records: Sequence[Mapping[str, Any]]) -> dict[int, gate.Unrecorded]:
+    """`ndf run` の記録の無い含む PR の、CI・本文と、本文が閉じる Issue の状態と本文（#6422）。"""
+    recorded = {r["pr"] for r in records if r.get("pr") is not None}
+    facts = gather.pull_facts(run.hub, [n for n in numbers if n not in recorded])
+    linked = {f.number: closing_keyword_issues(f.body, run.hub.repo) for f in facts}
+    wanted = sorted({n for found in linked.values() for n in found})
+    issues = run.hub.nodes(wanted, "issue", "number state body") if wanted else {}
+    return {f.number: gate.Unrecorded(f.tally, f.body, [issues[n] for n in linked[f.number] if issues.get(n)]) for f in facts}
 
 
 def _hold_for_approval(run: _Run, version: str, pull: github.Pull, approve: bool) -> None:
