@@ -140,7 +140,7 @@ def test_状態に回答を待つ検証リクエストと回答の仕方が出�
     waiting = store.keep_question(folder, verify.stored(given), main, None)
     assert queue_cli.main(["--status"]) == 0
     items = json.loads(capsys.readouterr().out.strip().splitlines()[-1])["items"]
-    assert [(i["kind"], i["name"], i["result"], i["title"]) for i in items] == [
-        ("verification", waiting["id"], "asking", "AWS にログインできること")
+    assert [(i["kind"], i["name"], i["result"], i["title"], i["asks"]) for i in items] == [
+        ("verification", waiting["id"], "asking", "AWS にログインできること", [waiting["id"]])
     ]
     assert f"ndf ask answer {waiting['id']} --option 期待どおり" in items[0]["reason"]

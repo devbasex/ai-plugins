@@ -2,9 +2,8 @@
 
 止めるのは、会話を起動した画面（質問の受け手。環境変数のキー `ask-screen`）があるときの質問である。区分（`ndf-ask:`）の
 付いた質問に加え、区分の無い質問とほかのプラグインの質問も止める。画面から回答できない質問で会話が止まるのを防ぐためである。
-次の質問は標準のまま通す。
-
-- 承認ゲート（`ndf-gate:`）の質問と、複数を選ぶ質問。`ndf ask` が受けない
+承認ゲート（`ndf-gate:`）の質問も止め、`ndf run` の承認待ちとして画面に出す道（`ndf supervisor --status` の承認の行と、
+`ndf supervisor --approve`・`--reject`）を案内する（#6475）。複数を選ぶ質問は `ndf ask` が受けないので、標準のまま通す。
 
 `ndf ask` で出せないときに質問できない状態を作らないよう、同じ質問の拒否は束ね役（`dispatch`）が数え、上限の後は通す。
 """
@@ -31,15 +30,21 @@ UNSORTED_REASON = (
     "`ndf ask` が失敗して出せないときだけ、同じ質問を通るまで AskUserQuestion で呼び直す。"
 )
 
+GATE_REASON = (
+    "この会話には質問の受け手（画面）があり、承認ゲート（{source}）を AskUserQuestion で問わない。"
+    "承認は `ndf run` の承認待ちとして画面に出る（`ndf supervisor --status` の asking の行の approval）。"
+    "問わずに応答を終え、画面の回答が `ndf supervisor --approve`・`--reject` で届くのを待つ"
+    "（道は Skill development-workflow の references/asking.md の「画面がある会話」）。"
+)
+
 
 def check(ctx, svc) -> Optional[Verdict]:
     if not ctx.env.get(identity.env_name("ask-screen")):
         return None
     source, questions = signals.question_source(ctx.tool_input), ctx.tool_input.get("questions")
     kind = ask.kind_of(source)
-    if kind == ask.GATE or not isinstance(questions, list):
+    if not isinstance(questions, list) or reading_decide.has_multi_select(questions):
         return None
-    if reading_decide.has_multi_select(questions):
-        return None
-    reason = REASON.format(source=source) if kind == ask.ASK else UNSORTED_REASON
+    reasons = {ask.GATE: GATE_REASON, ask.ASK: REASON}
+    reason = reasons[kind].format(source=source) if kind in reasons else UNSORTED_REASON
     return deny(reason, key=reading_decide.question_key(questions))

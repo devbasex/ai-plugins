@@ -47,11 +47,13 @@ def test_区分の無い質問とほかのプラグインの質問も止め_ndf_
     assert deny_reason(_call(tmp_path, source)) == ask_redirect.UNSORTED_REASON
 
 
-def test_承認ゲートの質問は通る(tmp_path):
-    assert _call(tmp_path, "ndf-gate:2") is None
+def test_承認ゲートの質問も止め_画面の承認の道を案内する(tmp_path):
+    reason = deny_reason(_call(tmp_path, "ndf-gate:2"))
+    assert reason == ask_redirect.GATE_REASON.format(source="ndf-gate:2")
+    assert "ndf supervisor --approve" in reason and "ndf ask open" not in reason
 
 
-@pytest.mark.parametrize("source", ["ndf-ask:cost", None])
+@pytest.mark.parametrize("source", ["ndf-ask:cost", None, "ndf-gate:2"])
 def test_受け手が無ければ質問は通る(tmp_path, monkeypatch, source):
     monkeypatch.delenv("NDF_ASK_SCREEN")
     assert _call(tmp_path, source) is None

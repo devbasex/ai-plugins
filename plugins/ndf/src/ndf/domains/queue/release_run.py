@@ -13,7 +13,7 @@ import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import IO, Any
+from typing import IO, Any, Optional
 
 from ndf import process_start
 from ndf.contracts import result
@@ -57,6 +57,24 @@ def written_last(path: Path) -> str:
     except OSError:  # noqa: NDF401 ファイル: 起動の前に落ちた版上げは書いていない
         return ""
     return next((line.strip() for line in reversed(lines) if line.strip()), "")
+
+
+def waiting_by_hand(folder: Path, approval_file: str) -> Optional[dict[str, Any]]:
+    """手で打った版上げ（`ndf supervisor` が起動していない `ndf run --release`）が承認ゲートで止まっていれば、その幅と承認の材料（#6475）。
+
+    `approval_file` は版上げが承認を待つ記録の名前。まだ承認していない記録のうち、`ndf supervisor` が起動した版上げの結果（`OUT`）より
+    後に書いたものだけを返す。起動した版上げが書いた記録は、その結果（`ended_release`）が先に計画へ写すためである。"""
+    path = folder / approval_file
+    try:
+        held, written = json.loads(path.read_text(encoding="utf-8")), path.stat().st_mtime
+    except (OSError, ValueError):  # noqa: NDF401 ファイル: 承認を待つ版上げが無ければ記録も無い
+        return None
+    if held.get("approved") or "approval" not in held or "level" not in held:  # 前のバージョンの NDF の記録は材料を持たない
+        return None
+    out = folder / OUT
+    if out.is_file() and out.stat().st_mtime >= written:
+        return None
+    return {"level": held["level"], "approval": held["approval"]}
 
 
 def ended_release(folder: Path) -> dict[str, Any]:

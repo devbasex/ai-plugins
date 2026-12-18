@@ -136,7 +136,7 @@ guard の一覧と順序は `contracts/hooks/guards.json`、閾値は `contracts
 | `process-wait` | PreToolUse（Bash） | `pgrep -f` / `pkill -f` をループで繰り返す待ちを止め、完了マーカーのファイルか Monitor で待つよう勧める |
 | `human-action` | PreToolUse（Bash） | 会話を起動した画面（`NDF_ASK_SCREEN`）があるとき、人の操作を待つコマンド（`gh auth refresh`・`gh auth login`）を前景で打つ呼び出しを止め、`run_in_background` で裏で流すよう返す |
 | `ask-forward` | PreToolUse（AskUserQuestion） | 質問を中継へ渡し、待ちの知らせを送信待ちへ書く |
-| `ask-redirect` | PreToolUse（AskUserQuestion） | 会話を起動した画面（`NDF_ASK_SCREEN`）があるとき、承認ゲートと複数を選ぶ質問のほかは止め、`ndf ask` で出し直すよう返す |
+| `ask-redirect` | PreToolUse（AskUserQuestion） | 会話を起動した画面（`NDF_ASK_SCREEN`）があるとき、複数を選ぶ質問のほかは止め、`ndf ask` で出し直すよう返す。承認ゲート（`ndf-gate:`）は `ndf run` の承認待ちとして画面に出す道を返す |
 | `ask-unread` | SessionStart | 会話を再開したとき、止まっている間に届いた `ndf ask` の回答を 1 回だけ渡す |
 | `stop-wait` | Stop | 最後の応答が AskUserQuestion を使わずに本文で回答を待つなら書き直しを求める。`ndf ask` の回答待ちは通す。NDF が非対話で起動した子の会話は見ない |
 | `relay-busy` | SessionStart・PreToolUse | 中継の下で、バックグラウンドの作業と監視の開始を記録する。作業の開始を記録できないときは、その呼び出しを拒否する |
