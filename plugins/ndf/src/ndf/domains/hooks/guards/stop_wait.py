@@ -27,13 +27,14 @@ from ndf.domains.ask import files
 from ndf.domains.hooks import budget, reply_judge, reply_wait
 from ndf.domains.hooks.verdict import Verdict, passing, pushback
 
-# 変更要求の文（#4000 の受け入れ条件 11・#5823）。10 系の `relay_lib/mark.py` の `WAIT_REASON` を出発点にした。質問の
-# 出し方の決まりは写さず Skill `decision-request` を指す。`{matched}` はルールで止めたときだけ当たった文を入れ、軽いモデルで
-# 止めたときは空にする
+# 変更要求の文（#4000 の受け入れ条件 11・#5823・#6465）。11 系の文の筋に戻し、問ってよいものを先に絞って、区分に
+# 当たらない判断は問わずに決めさせる。区分の一覧は写さず development-workflow の references/asking.md の「区分」を指す。
+# `{matched}` はルールで止めたときだけ当たった文を入れ、軽いモデルで止めたときは空にする
 REASON = (
     "本文で人の回答を待って終えた{matched}。本文の質問は返事が漏れ、判断待ちのまま残る。"
-    "判断を求めるなら AskUserQuestion で質問し直す（材料は本文に書いてよい。推奨を 1 番目の選択肢にする。Skill decision-request）。"
-    "材料から 1 つに決まるなら問わずに決め、決めたことと理由を報告に書く。"
+    "人へ問えるのは承認ゲートと、development-workflow の references/asking.md の「区分」に当たる質問だけである。"
+    "当たらなければ人へ回さず推奨の案で決め、決めたことと理由を報告に 1 行で書いて続ける。"
+    "当たるときだけ、区分を付けて AskUserQuestion（metadata.source）か ndf ask（source）で出し直す（材料は本文に書いてよい）。"
     "人の回答を待っていない（引用・ほかの場所の待ちの報告）なら、質問の形の文を書き換えて終える。"
 )
 # 計測と待ちの知らせへ渡す理由。応答の本文（当たった文）を含めない
