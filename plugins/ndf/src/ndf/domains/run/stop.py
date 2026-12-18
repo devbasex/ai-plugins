@@ -3,6 +3,10 @@
 求めのファイルの読み書きと、進める側が求めを読む決まりは `halt` が持つ。ここは止める側の手順（止められるかの見分け・
 `--detach` のセッションからの番号の外し・止まりの待ち・空になったセッションの片付け）だけを持つ。結果 JSON は `cli` が出す。
 
+待ちの上限までに工程の境目に来ない（固まった）プロセスは、そのプロセスが流す Issue をすべて止めるときに限り、SIGTERM から猶予の後の
+SIGKILL まで送って終わらせる。記録は工程の途中の `running` のまま残るので、`--status` は `lost` と出し、同じ番号でもう一度実行すると
+その工程から続く（#6424）。ほかの Issue も流すプロセスは終わらせず、求めを残す（`requested`）。
+
 緊急停止（`--stop --now`。`stop_now`。#6425）は工程の境目を待たず、流している `ndf run` のプロセスと子孫・記録の子の組を、SIGTERM から
 決まった秒（`run.stop-now`）の後の SIGKILL まで止める。止めたこと・工程・時刻は止める求め（`halt`）と止まりの記録（`stops`）に残し、
 同じ番号でもう一度実行すると、`flow.after_emergency` が途中の工程の実行を捨てて、止めた工程の頭からやり直す。
@@ -11,8 +15,12 @@
 
 from __future__ import annotations
 
+import contextlib
+from collections.abc import Collection
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, Optional
+
+import psutil
 
 from ndf import process_group
 from ndf.contracts import limits
@@ -28,8 +36,9 @@ def stop_issues(folder: Path, numbers: list[int], environ: Mapping[str, str]) ->
     for data in busy:
         halt.request(folder, data["issue"])
     until = halt.wait_end()
-    for data in busy:
-        items.append(_await_halt(folder, data["issue"], until))
+    stopping = [data["issue"] for data in busy]
+    for number in stopping:
+        items.append(_await_halt(folder, number, until, stopping))
     return items, _close_emptied(folder, environ, emptied, until)
 
 
@@ -96,8 +105,9 @@ def _stop_now_one(folder: Path, data: Mapping[str, Any], reason: str) -> dict[st
     return {**halt.stop_item(number, halt.USER_STOP, reason, pids), "step": step}
 
 
-def _await_halt(folder: Path, number: int, until: float) -> dict[str, Any]:
-    """Issue `number` の子の組を止めながら、流している側が止まりを記録するのを `until` まで待ち、結果の items の 1 件を返す。"""
+def _await_halt(folder: Path, number: int, until: float, stopping: Collection[int]) -> dict[str, Any]:
+    """Issue `number` の子の組を止めながら、流している側が止まりを記録するのを `until` まで待ち、結果の items の 1 件を返す。
+    待ちの上限までに止まらなければ、固まったプロセスを終わらせる（`_end_frozen`。`stopping` は同じ呼び出しで止める Issue）。"""
     pids: list[int] = []
 
     def settled() -> bool:
@@ -106,6 +116,10 @@ def _await_halt(folder: Path, number: int, until: float) -> dict[str, Any]:
         return not report.busy_elsewhere(data)
 
     if not halt.wait_until(settled, until):
+        [data] = report.issue_records(folder, [number])
+        ended = _end_frozen(folder, data, stopping)
+        if ended is not None:
+            return halt.stop_item(number, report.LOST, ended, pids)
         return halt.stop_item(
             number, halt.REQUESTED, "止める求めを書いたが、待ちの上限までに止まりを確かめられない。次の工程の境目で止まる", pids
         )
@@ -114,3 +128,31 @@ def _await_halt(folder: Path, number: int, until: float) -> dict[str, Any]:
         return halt.stop_item(number, halt.USER_STOP, halt.REASON, pids)
     halt.withdraw_request(folder, number)
     return halt.stop_item(number, halt.NOT_RUNNING, f"止める前に終わった（状態: {halt.state_of(data)}）", pids)
+
+
+def _end_frozen(folder: Path, data: Optional[Mapping[str, Any]], stopping: Collection[int]) -> Optional[str]:
+    """工程の境目に来ないまま待ちの上限を過ぎた記録 `data` のプロセスを終わらせ、items の理由を返す。終わらせないなら None。
+
+    終わらせるのは、このホストで動いていると確かめられ、流している Issue がすべて `stopping` に入るプロセスだけ（ほかの Issue を道連れにしない）。"""
+    if data is None or not report.busy_elsewhere(data) or not report.owner_confirmed(data):
+        return None
+    pid = data["pid"]
+    if any(report.owner_confirmed(other) and other["pid"] == pid and other["issue"] not in stopping for other in _in_progress(folder)):
+        return None
+    grace = limits.seconds(process_group.STOP_TREE)
+    with contextlib.suppress(psutil.NoSuchProcess):  # noqa: NDF402 外部コマンド: 送る前に終わったプロセスは終わらせたのと同じ
+        proc = psutil.Process(pid)
+        proc.terminate()
+        if psutil.wait_procs([proc], timeout=grace)[1]:
+            proc.kill()
+            psutil.wait_procs([proc], timeout=grace)
+    halt.withdraw_request(folder, data["issue"])
+    return (
+        f"止める求めを書いたが、待ちの上限までに工程の境目に来ない（固まっている。最後に工程を記録した時刻 {data.get('updated_at')}）ので、"
+        f"プロセス {pid} を終わらせた。記録は工程 {data.get('step')} のまま残り、同じ番号でもう一度実行すると、その工程から続く"
+    )
+
+
+def _in_progress(folder: Path) -> list[dict[str, Any]]:
+    """記録の保存先 `folder` の、進めている途中の Issue の記録。"""
+    return [d for d in report.issue_records(folder) if d.get("status") == flow.RUNNING]

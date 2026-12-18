@@ -37,7 +37,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import IO, Any, Optional, Union
 
-from ndf import child_command, contracts
+from ndf import child_command, contracts, process_group
 from ndf.adapters import ci, git, github, github_actions, notify
 from ndf.contracts import limits
 from ndf.core import places
@@ -395,7 +395,9 @@ class World:
     def stop(self, main: str, numbers: Sequence[int]) -> list[int]:
         """`ndf run --stop` と同じ口で止め、止まりを確かめられなかった Issue を返す。その Issue にも工程の境目で止まる求めは残る。
 
-        最初に求めてから `queue.stop-now` の秒を過ぎた Issue は、工程の境目を待たずに止める（緊急停止。#6425）。"""
+        最初に求めてから `queue.stop-now` の秒を過ぎた Issue は、工程の境目を待たずに止める（緊急停止。#6425）。
+        止めた後も計画が起動した `ndf run` が残っていれば、記録を書かずに固まっている（記録が前のプロセスのままで `--stop` が
+        動いていないと読んだものを含む）ので、猶予の後に組ごと終わらせる（#6424）。"""
         folder = self._run_folder(main)
         late = [
             n for n in numbers if (since := halt.requested_since(folder, n)) is not None and time.time() - since >= limits.seconds(STOP_NOW)
@@ -405,7 +407,21 @@ class World:
         items, notes = items + asked[0], notes + asked[1]
         for note in notes:
             print(note, file=sys.stderr, flush=True)
-        return [int(item["name"][1:]) for item in items if item["result"] == halt.REQUESTED]
+        left = {int(item["name"][1:]): item["result"] for item in items if item["result"] in (halt.REQUESTED, halt.NOT_RUNNING)}
+        ended = {n for n in left if self._end_own(main, n)}
+        return [n for n, got in left.items() if got == halt.REQUESTED and n not in ended]
+
+    def _end_own(self, main: str, number: int) -> bool:
+        """計画が起動した Issue `number` の `ndf run` を、猶予の間に終わらなければ組ごと終わらせる。終わったか（起動したものが無ければ偽）。"""
+        proc = self._procs.get((main, number))
+        if proc is None or proc.poll() is not None:
+            return proc is not None
+        try:
+            proc.wait(timeout=limits.seconds(process_group.STOP_TREE))
+        except subprocess.TimeoutExpired:
+            print(f"#{number} の ndf run が工程の境目に来ないので、プロセス {proc.pid} を終わらせる", file=sys.stderr, flush=True)
+            process_group.stop_group(proc)
+        return True
 
     def materials(self, main: str, entry: Mapping[str, Any], looked: Mapping[str, Any], wishes: Sequence[Any]) -> dict[str, Any]:
         """判断の材料。Issue ごとに最後の `ndf run` の結果（`partial` なら満たしていない受け入れ条件）と本文の `## 進行` を添え、

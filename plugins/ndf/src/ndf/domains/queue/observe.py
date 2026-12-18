@@ -15,6 +15,8 @@ NDF の新しいバージョンのために止まった `ndf run`（`NEWER_VERSI
 
 動いているのに記録が決まった時間変わらない `ndf run`（`STALLED`）は、`ndf run --stop` と同じ口で止めてから止まりとして判断へ渡す（#5892）。
 止まりを確かめられなければ、プロセスが終わるまで流しているまま残し、スロットを空けない（#6295）。
+止めた `ndf run` が工程の境目に来ずにプロセスごと終わった（固まっていた。`FROZEN`）なら、判断を待たずに止まった工程から流し直す。
+流し直すのは `CHECK_MISSING` と同じく `queue.same_failures` 回までで、超えたら止まりとして判断へ渡す（#6424）。
 同じ Issue・同じ工程の止まりは一度だけ事象にして判断へ渡し、止まりでない状態を読むまでは事象にも判断の出来事にもしない（`noticed`。#6157）。
 
 マシン間の取り合いは GitHub だけで防ぐ（#5926）。周の初めに、リポジトリごとにマシン間のロック（`ndf run` が掛ける git ref。
@@ -56,6 +58,7 @@ from ndf.domains.queue.shape import (
     BASE_RED,
     CHECK_MISSING,
     DONE,
+    FROZEN,
     FACTS,
     FAILED,
     FACTS_AT,
@@ -122,7 +125,7 @@ def _sort_run(
     if got in (report.LOST, NEWER_VERSION) or (got == halt.USER_STOP and reason in (halt.PAUSE_REASON, halt.PAUSE_NOW_REASON)):
         entry[AGAIN].append(number)
         return True, None
-    if got == CHECK_MISSING and (waited or entry[RETRIED].count(number) < retries):
+    if got in (CHECK_MISSING, FROZEN) and (waited or entry[RETRIED].count(number) < retries):
         if not waited:  # スロットを待つ間に読み直しても、流し直した回数に数えない
             entry[RETRIED].append(number)
         entry[AGAIN].append(number)
@@ -425,7 +428,7 @@ def _recheck_failed_release(world: World, main: str, entry: dict[str, Any]) -> N
 def _settle_runs(world: World, main: str, entry: dict[str, Any], states: Mapping[int, tuple[Any, ...]]) -> list[str]:
     """流している `ndf run` の状態 `states` から、終わったもの・止まったものを計画へ写し、判断へ渡す出来事を返す。"""
     running, happened = entry["running"], []
-    retries = int(world.limits(main)["same_failures"]) if any(states[n][0] == CHECK_MISSING for n in running) else 0
+    retries = int(world.limits(main)["same_failures"]) if any(states[n][0] in (CHECK_MISSING, FROZEN) for n in running) else 0
     sorted_runs = {n: _sort_run(entry, n, *states[n], retries) for n in running}
     failed = {n: event for n, (_keep, event) in sorted_runs.items() if event is not None}
     happened += failed.values()
@@ -461,7 +464,9 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     stalled = [n for n in entry["running"] if states[n][0] == STALLED]
     if stalled:  # 進まない `ndf run` は止めてから判断へ渡す。止まりの記録が残るので、判断で戻せば止まった工程から続く
         # 止まりを確かめられない `ndf run` はまだ動いているので、流しているままスロットを空けない（次の周で読み直す。#6295）
-        states.update({n: (flow.RUNNING, None, None) for n in world.stop(main, stalled)})
+        unconfirmed = world.stop(main, stalled)
+        states.update({n: (flow.RUNNING, None, None) for n in unconfirmed})
+        _mark_frozen(world, main, [n for n in stalled if n not in unconfirmed], states)
     # 他のマシンがロックを取った Issue の承認待ちは古い先頭のものなので問わない（`_sort_run` がキューへ戻す。#6396）
     for n in [n for n in entry["running"] if states[n][0] == flow.WAITING and n not in locked_issues(entry)]:
         replace_row(entry, APPROVALS, answers.ask_issue(world, main, n, states[n][1]))
@@ -474,6 +479,17 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     if pause is not None and entry["running"]:
         world.hold(main, entry["running"], overdue(pause))
     return happened
+
+
+def _mark_frozen(world: World, main: str, stopped: Sequence[int], states: dict[int, tuple[Any, ...]]) -> None:
+    """止めた `stopped` のうち、工程の境目に来ずにプロセスごと終わった（記録が落ちたと読める `lost`）ものを、固まっていた（`FROZEN`）にする。
+    理由は止まりの理由（固まったことと、最後に工程を記録した時刻）のまま残す（#6424）。"""
+    if not stopped:
+        return
+    after = world.run_states(main, stopped)
+    for n in stopped:
+        if after[n][0] == report.LOST:
+            states[n] = (FROZEN, *states[n][1:])
 
 
 def look_repo(world: World, main: str, entry: Mapping[str, Any], happened: Sequence[str], at: datetime, resting: bool) -> dict[str, Any]:

@@ -4,6 +4,7 @@
 本文の `## 着手の条件` が揃うのを待つ Issue は、人の作業が残れば人の作業待ち（`human_work`。reason は人がすることと済んだことの書き方）、
 ほかは条件待ち（`waiting_on`。reason は揃っていない条件）として出す（#6154）。
 流している Issue がマージの前で先の PR などを待っていれば、reason に待っている相手と時間を出す（#6271）。
+記録が古いままなら、待っている相手でなく固まっていることと最後に工程を記録した時刻を出す（#6424）。
 題と blocked by の相手は周が計画に残した値（`shape.FACTS`）で、読んだ時刻を `metrics.repos` の `facts_at` に出す（#5998）。
 回答を待つ検証リクエスト（`ndf ask`）は、計画の外でも `verification` の項目に出し、reason に回答の仕方を書く（#6389）。"""
 
@@ -11,6 +12,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
@@ -18,7 +20,7 @@ from ndf.contracts import result
 from ndf.core import places
 from ndf.domains.ask import store as ask_store
 from ndf.domains.ask import verify
-from ndf.domains.queue import concurrency, plan, priority, scope, start_waits
+from ndf.domains.queue import concurrency, plan, priority, run_progress, scope, start_waits
 from ndf.domains.queue.account_usage import LIMITED, RESETS
 from ndf.domains.queue.answers import HELD
 from ndf.domains.queue.events import HUMAN_WORK
@@ -188,7 +190,7 @@ def _repo_items(main: str, entry: Mapping[str, Any], common: list[str]) -> list[
         items.append({**asked, "approval": a["approval"]})
     holders = {f"#{lk['issue']}": {k: lk.get(k) for k in ("machine", "step", "progressed_at")} for lk in entry["locked"]}
     titles = {f"#{f['issue']}": f["title"] for f in entry[FACTS]}
-    merging = merge_waits(main, entry)
+    merging = running_reasons(main, entry)
     stopped_now = emergency_stops(main, entry)
     for item in items:
         item["title"] = titles.get(item["name"])
@@ -205,10 +207,13 @@ def _repo_items(main: str, entry: Mapping[str, Any], common: list[str]) -> list[
     return items + _release_items(main, entry)
 
 
-def merge_waits(main: str, entry: Mapping[str, Any]) -> dict[str, str]:
-    """流している Issue のうち、マージの前で先の PR などを待っているものの、待っている相手と時間（#6271）。"""
+def running_reasons(main: str, entry: Mapping[str, Any]) -> dict[str, str]:
+    """流している Issue のうち、マージの前で先の PR などを待っているものの、待っている相手と時間（#6271）。
+    記録が `queue.stall` の秒より古いままのものは、待っているのでなく固まっていることと、最後に工程を記録した時刻（#6424）。"""
     rows = report.progress_rows(places.resolve("ndf-run", Path(main)), entry["running"]) if entry["running"] else []
-    return {r["name"]: r["reason"] for r in rows if r.get("waiting")}
+    at = datetime.now(timezone.utc)
+    reasons = {r["name"]: run_progress.stalled_reason(r, at) or (r["reason"] if r.get("waiting") else None) for r in rows}
+    return {name: why for name, why in reasons.items() if why is not None}
 
 
 def emergency_stops(main: str, entry: Mapping[str, Any]) -> dict[str, str]:
