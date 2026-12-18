@@ -4,6 +4,8 @@
 引用や説明の文も区別せず、求めに読める形があれば当てる。読めるのは日本語と英語だけで、ほかの言語ではラベルを付ける。
 ただし「承認の後にマージした」のような済んだ出来事の記録は当てない。承認は先頭のコミットに結び付くので、誤読は衝突を解くたびの
 聞き直しになる（#6359）。誤読を読んだ人が見分けられるよう、当たった文を返す。
+この Issue と別の番号を名指しした文（例「リリースの PR #12 は利用者の承認を待っているので、マージしない」）は、その番号についての文なので当てない。
+求めの後に打ち消しの文（例「この Issue への指示ではない。無効とする」）があれば、それより前の求めを当てない。誤読を本文の追記で直せるようにするためである（#6390）。
 """
 
 from __future__ import annotations
@@ -38,15 +40,30 @@ _ASKS = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 
+# 番号の名指し: `#12` と、Issue か PR の URL の末尾の番号
+_NUMBERS = re.compile(r"#(\d+)|/(?:pull|issues)/(\d+)")
+# 前の求めを打ち消す文（例「この Issue への指示ではない。無効とする」）
+_ANNULS = re.compile(
+    r"(?:指示|求め|指定)では(?:ない|ありません)|無効(?:とする|にする|とします|にします)"
+    r"|\b(?:is|are) not (?:an )?instructions?\b|\bdisregard\b",
+    re.IGNORECASE,
+)
 
-def asking_line(body: Optional[str]) -> Optional[str]:
-    """本文 `body` のうち、承認の前にマージしないことを求めている行（前後の空白を除く）。求めが無いか本文が無ければ None。"""
+
+def _names_other(line: str, number: int) -> bool:
+    """行が、この Issue `number` と別の番号を名指ししているか。"""
+    return any(int(a or b) != number for a, b in _NUMBERS.findall(line))
+
+
+def asking_line(body: Optional[str], number: int) -> Optional[str]:
+    """Issue `number` の本文 `body` のうち、承認の前にマージしないことを求めている行（前後の空白を除く）。求めが無いか本文が無ければ None。
+    別の番号を名指しした行は当てず、打ち消しの文があればそれより前の求めを当てない（#6390）。"""
     if not body:
         return None
-    text = _SOFT_BREAK.sub(" ", body.replace("\r\n", "\n"))
-    found = _ASKS.search(text)
-    if found is None:
-        return None
-    start = text.rfind("\n", 0, found.start()) + 1
-    end = text.find("\n", found.end())
-    return text[start : end if end >= 0 else len(text)].strip()
+    asked: Optional[str] = None
+    for line in _SOFT_BREAK.sub(" ", body.replace("\r\n", "\n")).split("\n"):
+        if _ANNULS.search(line):
+            asked = None
+        elif asked is None and _ASKS.search(line) and not _names_other(line, number):
+            asked = line.strip()
+    return asked

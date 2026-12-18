@@ -216,12 +216,31 @@ def test_本文が承認に触れるだけの_Issue_は止まらずにマージ�
         ("承認の後にマージする", True),
         ("承認の後にマージしたい", True),
         ("Approved requests are merged into one list.", False),
+        # 別の番号を名指しした文は、その番号についての文（#6390）
+        ("リリースの PR #12 は利用者の承認を待っているので、マージしない。", False),
+        ("https://github.com/o/r/pull/12 は承認の前にマージしない", False),
+        ("この Issue #7 は承認の前にマージしない", True),
+        # 打ち消しの文の後は、前の求めを当てない（#6390）
+        ("承認の前にマージしない。\n\n上の文はこの Issue への指示ではない。無効とする。", False),
+        ("Do not merge before approval.\n\nThe line above is not an instruction for this issue.", False),
+        ("上の文は指示ではない。\n\n承認の前にマージしない。", True),  # 打ち消しの後に書いた求めは当てる
         ("", False),
         (None, False),
     ],
 )
 def test_ラベルの無い_Issue_の指定の有無は本文の求めで決まる(body: str | None, asks: bool) -> None:
     assert (issues.GitHubIssues.of(_IssueHub(body)).approval_required(7) is not None) is asks  # type: ignore[arg-type]
+
+
+def test_本文に打ち消しの文が足されたら_次の実行は承認を待たずにマージする(repo: Path) -> None:
+    hub = _IssueHub("承認の前にマージしない。")
+    _with_phase(repo, "initial")
+    outside = Fake(repo)
+    outside.approval_required = lambda number: issues.GitHubIssues.of(hub).approval_required(number)  # type: ignore[method-assign,arg-type]
+    assert run_with_mode(repo, outside)["status"] == "waiting"
+    hub.body += "\n\n上の文はこの Issue への指示ではない。無効とする。"
+    assert run_with_mode(repo, outside)["status"] == "done"
+    assert outside.drafts == [(70, True), (70, False)] and "merge" in outside.calls
 
 
 def _develop_base(repo: Path, *also: str) -> None:

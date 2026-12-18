@@ -151,7 +151,7 @@ class GitHubIssues:
         raw = self._raw(number)
         if APPROVAL_LABEL in {label["name"] for label in raw["labels"]}:
             return f"ラベル `{APPROVAL_LABEL}` による指定"
-        line = approval_text.asking_line(raw["body"])
+        line = approval_text.asking_line(raw["body"], number)
         return None if line is None else f"本文の文「{line}」"
 
     # --- 書き込み ---
