@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -283,6 +284,23 @@ def test_ndf_verify_は待つステップで回を終え_次に起動してよ�
     assert 201 not in issues.closed
     verify_run.run_verify(tmp_path, 201, outside)
     assert outside.planned == 1  # 続きは前の回の手順を使う
+
+
+@pytest.mark.usefixtures("_dbos_closed")
+def test_ndf_verify_のサブコマンドは確かめの_Issue_を流して結果_JSON_を出す(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    issues = _verify_issues()
+    outside = Outside(issues, [{"kind": "ai", "do": "見る", "rows": [RESTART, STATUS]}])
+    monkeypatch.setattr(verify_run.places, "main_dir", lambda _cwd: tmp_path)
+    monkeypatch.setattr(verify_run, "verify_folder", lambda _main: tmp_path / "verify")
+    monkeypatch.setattr(verify_run, "RealOutside", lambda _main: outside)
+    with capsys.disabled():  # DBOS のログの出力先が、テストの後に閉じる capsys のストリームを掴まない
+        record.launch_for(tmp_path / "verify")
+    assert verify_run.main(["201"]) == 0
+    got = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert (got["tool"], got["status"], got["metrics"]["verify"]["state"]) == ("verify", "ok", verify_steps.FINISHED)
+    assert 201 in issues.closed
 
 
 def test_手順の知らない行と待つものの無い待つステップは外す() -> None:
