@@ -82,6 +82,8 @@ UNJUDGED = "unjudged"
 # 計画のリポジトリの、棚卸し（Skill `backlog-refinement` を無人で流す子プロセス。#6439）の項目: 待たせている・流している棚卸し
 # （状態・差分の起点・理由。無ければ None）・最後に終わった棚卸しの結果・リリースを持たないリポジトリの間隔の基準（時刻とコミット）
 STOCKTAKE_RUN, STOCKTAKE_LAST, STOCKTAKE_SINCE = "stocktake_run", "stocktake_last", "stocktake_since"
+# 計画のリポジトリの、確かめのサイクル（`verify_cycle`。#6386）の項目: 設定の値・確かめの Issue・仕分け・切り出した Issue。無ければ None
+VERIFY = "verify_cycle"
 
 
 def initial() -> dict[str, Any]:
@@ -116,7 +118,8 @@ def new_entry() -> dict[str, Any]:
     `stocktake_at` は開いている Issue のすべてを判断へ渡した棚卸しの時刻（無ければ None で、次の判断が棚卸し。#6155）。
     `unjudged` は判断の最短の間隔を待つ間に見つけた、まだ判断へ渡していない出来事（#6185）。
     `stocktake_run` は待たせている・流している棚卸し、`stocktake_last` は最後に終わった棚卸しの結果、
-    `stocktake_since` はリリースを持たないリポジトリで次の棚卸しまでの間隔を数える基準（`stocktake`。#6439）。"""
+    `stocktake_since` はリリースを持たないリポジトリで次の棚卸しまでの間隔を数える基準（`stocktake`。#6439）。
+    `verify` は確かめのサイクルの値（`verify_cycle.new_verify`。無ければ None で、初めて読むときに作る。#6386）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
         RELEASE_HELD: None, RELEASE_STOP: None, RELEASE_RUN: None, RELEASE_ANSWER: None, RELEASE_MISMATCH: None,
@@ -124,7 +127,7 @@ def new_entry() -> dict[str, Any]:
         "auth": {}, "locked": [], "blocked": [], UNBLOCK: [], "name": None, "foreign": [], priority.RANK: None, "version": None,
         SCOPE: None, AUTHORS: None, INSIDE: [], OUTSIDE: 0, FACTS: [], FACTS_AT: None, RETRIED: [],
         PATROL: [], PARENTS: [], NAMED: [], WAITS: [], PEOPLE: [], NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
-        STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None,
+        STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None,
     }  # fmt: skip
 
 
@@ -247,6 +250,13 @@ def stocktaking(entry: Mapping[str, Any]) -> bool:
     return run is not None and run["state"] == RUNNING
 
 
+def verifying(entry: Mapping[str, Any]) -> int:
+    """AI のステップを流している `ndf verify` の数（#6386）。待つステップで止めているものは数えない。"""
+    got = entry.get(VERIFY)  # 前の形の計画の途中の周には項目が無い
+    return 0 if not got else sum(1 for run in got["runs"] if run["state"] == RUNNING)
+
+
 def slots_used(state: Mapping[str, Any]) -> int:
-    """流している `ndf run` の数（続きを待つものは数えない）。流している棚卸しも AI を呼ぶので 1 本に数える（#6439）。"""
-    return sum(len(e["running"]) - len(e[AGAIN]) + stocktaking(e) for e in state["repos"].values())
+    """流している `ndf run` の数（続きを待つものは数えない）。流している棚卸しも AI を呼ぶので 1 本に数える（#6439）。
+    AI のステップを流している `ndf verify` も 1 本ずつ数える（#6386）。"""
+    return sum(len(e["running"]) - len(e[AGAIN]) + stocktaking(e) + verifying(e) for e in state["repos"].values())

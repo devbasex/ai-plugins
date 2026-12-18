@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schemas/io/verify.args.schema.json",
+  "title": "ndf verify の引数",
+  "description": "ndf verify が受ける引数。キーは引数の名前（オプションは -- の名前、位置引数は名前）。規約の生成が作り、手で直さない",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "issue": {
+          "type": "integer",
+          "description": "確かめの Issue の番号（ndf supervisor が環境ごとに起票する）",
+          "x-ndf-positional": true
+        }
+      },
+      "required": [
+        "issue"
+      ]
+    }
+  ]
+}

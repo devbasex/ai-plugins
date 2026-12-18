@@ -8,7 +8,8 @@
 | 待つ（`wait`） | 時間の経過（`seconds`）か、読み取りのコマンドの成功（`until`）を、上限（`cap` の秒）まで待つ。AI を呼ばない | 返す |
 | AI（`ai`） | 環境を操作して見る。AI を呼び、行ごとの結果を受け取る | 使う |
 
-記録（`job`）は `steps`・`done`（済んだステップの数）・`waiting_since`（待ち始めた時刻）・`answers`（行の文 → 回答）を持つ。
+記録（`job`）は `steps`・`done`（済んだステップの数）・`waiting_since`（待ち始めた時刻）・`answers`（行の文 → 回答）・
+`written`（元の Issue へ結果を書いた行の文）を持つ。
 済んだステップは行わず、`done` の次から進む。待ち始めた時刻は残し、続きで数え直さない。待つ長さが、ステップの上限と
 `contracts/limits/verify.wait.json` の秒の短いほうを超えたら、まだ回答の無い行を確かめられなかったとして記録して手順を終える。
 """
@@ -16,7 +17,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Optional
 
 from ndf.contracts import limits
@@ -31,7 +32,7 @@ FINISHED, WAITING = "finished", "waiting"
 
 def new_job(steps: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """手順 `steps` を始める前の記録。"""
-    return {"steps": [dict(s) for s in steps], "done": 0, "waiting_since": None, "answers": {}}
+    return {"steps": [dict(s) for s in steps], "done": 0, "waiting_since": None, "answers": {}, "written": []}
 
 
 def holds_slot(job: Mapping[str, Any]) -> bool:
@@ -42,6 +43,15 @@ def holds_slot(job: Mapping[str, Any]) -> bool:
 def wait_cap(step: Mapping[str, Any]) -> float:
     """待つステップの長さの上限の秒。"""
     return min(float(step["cap"]), limits.seconds(WAIT_LIMIT))
+
+
+def resume_at(job: Mapping[str, Any], now: datetime, poll: float) -> str:
+    """待つステップの `ndf verify` を、次に起動して見直す時刻。時間の経過を待つなら待ち終わる時刻、読み取りのコマンドを待つなら
+    `poll` 秒の後。どちらも上限を超えたことを書くため、待つ長さの上限の時刻より後にしない。"""
+    step = job["steps"][job["done"]]
+    since = datetime.fromisoformat(job["waiting_since"])
+    due = since + timedelta(seconds=float(step["seconds"])) if "seconds" in step else now + timedelta(seconds=poll)
+    return min(due, since + timedelta(seconds=wait_cap(step))).isoformat()
 
 
 def proceed(

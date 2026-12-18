@@ -1,0 +1,7 @@
+{
+  "summary": "ndf verify の待つステップが読み取りのコマンドの成功を待つとき、ndf supervisor が続きを起動して読み直す間隔の秒（#6386）",
+  "seconds": 300,
+  "read_by": [
+    "ndf.domains.queue.verify_run"
+  ]
+}

@@ -58,6 +58,7 @@ class Issues:
             if found == title:
                 return self.link(900 + i)
         self.filed.append((title, text))
+        self.bodies[900 + len(self.filed) - 1] = text
         return self.link(900 + len(self.filed) - 1)
 
     def put_in_body(self, number: int, heading: str, section: str) -> None:

@@ -22,7 +22,7 @@ from ndf.contracts import result
 from ndf.core import places
 from ndf.domains.ask import store as ask_store
 from ndf.domains.ask import verify
-from ndf.domains.queue import concurrency, decisions, plan, priority, run_progress, scope, start_waits, stocktake
+from ndf.domains.queue import concurrency, decisions, plan, priority, run_progress, scope, start_waits, stocktake, verify_cycle
 from ndf.domains.queue.account_usage import LIMITED, RESETS
 from ndf.domains.queue.answers import HELD
 from ndf.domains.queue.events import HUMAN_WORK
@@ -53,6 +53,7 @@ from ndf.domains.queue.shape import (
     repeated_issues,
     shown_issues,
     slots_used,
+    verifying,
     waiting_issues,
 )
 from ndf.domains.run import material, report, stops
@@ -329,6 +330,10 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
         "cycle": state["cycle"],
         concurrency.LIMIT: concurrency.saved_limit(env) or state.get(concurrency.LIMIT),
         "running": slots_used({"repos": entries}),
+        # 確かめのスロットの設定の値・AI のステップの ndf verify の数・待つステップの ndf verify の数（#6386）
+        "verify_slots": max((int(verify_cycle.verify_of(e)["slots"]) for e in entries.values()), default=0),
+        "verifying": sum(verifying(e) for e in entries.values()),
+        "verify_waiting": sum(verify_cycle.verify_waiting_count(e) for e in entries.values()),
         "repos": [
             {"repo": m, priority.RANK: priority.rank_of(m, env), scope.SCOPE: scope.scope_of(m, env), **_repo_metrics(m, e, state)}
             for m, e in entries.items()
