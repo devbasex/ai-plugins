@@ -28,7 +28,7 @@ from ndf import identity
 from ndf.domains.queue import verify_plan
 from ndf.domains.run import start_conditions
 
-RESULTS = "## 確かめの結果"
+RESULTS = start_conditions.RESULTS_HEADING
 # 行ごとの結果
 PASSED, FAILED, UNVERIFIED, DIFFICULT = "passed", "failed", "unverified", "difficult"
 RESULT_WORDS = {PASSED: "通った", FAILED: "通らなかった", UNVERIFIED: "確かめられなかった", DIFFICULT: "検証困難"}

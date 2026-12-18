@@ -606,6 +606,42 @@ def test_pull_without_a_record_is_read_from_its_issue(made: SimpleNamespace) -> 
     assert again.value.approval["risks"] == [run_release.gate.NO_RISK]
 
 
+STAGED_BODY = (
+    "## 着手の条件\n\n"
+    "- [x] check: qa: 一覧の画面を開き、件数が出ることを見る\n"
+    "- check: qa: 保存した後に一覧へ戻ることを見る\n\n"
+    "## 確かめの結果\n\n"
+    "- 2026-12-18 ndf 12.4.11 qa #201: 通った（件数 12 が出た）\n"
+)
+
+
+def test_issue_6454_staging_のリポジトリは版上げの_PR_の承認資料に検証環境での確認の証跡が載る(made: SimpleNamespace) -> None:
+    """verify.settled_at が staging なら、含む PR が閉じる Issue の済んだ行・残った行・確かめの結果を承認資料に載せ、残った行を危険に出す。"""
+    _develop_to_main(made, "production")
+    _write(made.work, ".ndf/settings.json", {"version": 1, "verify": {"settled_at": "staging"}})
+    made.hub.bodies[6] = "## 利用者向けの変化\n\n- 速くなる\n\nCloses #3\n"
+    made.hub.issue_rows[3] = {"number": 3, "state": "CLOSED", "body": STAGED_BODY}
+    with pytest.raises(run_release.ApprovalWaiting) as waiting:
+        run_release.release("patch", made.work)
+    approval = waiting.value.approval
+    assert approval["staging_checks"] == {
+        "done": ["#3: check: qa: 一覧の画面を開き、件数が出ることを見る"],
+        "left": ["#3: check: qa: 保存した後に一覧へ戻ることを見る"],
+        "evidence": ["#3: - 2026-12-18 ndf 12.4.11 qa #201: 通った（件数 12 が出た）"],
+    }
+    assert approval["risks"] == ["検証環境で確かめていない: #3: check: qa: 保存した後に一覧へ戻ることを見る"]
+
+
+def test_issue_6454_既定の_release_のリポジトリは版上げの_PR_の承認資料に検証環境の証跡を足さない(made: SimpleNamespace) -> None:
+    _develop_to_main(made, "production")
+    made.hub.bodies[6] = "## 利用者向けの変化\n\n- 速くなる\n\nCloses #3\n"
+    made.hub.issue_rows[3] = {"number": 3, "state": "CLOSED", "body": STAGED_BODY}
+    with pytest.raises(run_release.ApprovalWaiting) as waiting:
+        run_release.release("patch", made.work)
+    assert "staging_checks" not in waiting.value.approval
+    assert waiting.value.approval["risks"] == [run_release.gate.NO_RISK]
+
+
 def test_trunk_asks_on_the_bump_pull_when_the_target_is_release_pr(made: SimpleNamespace) -> None:
     """運用中の trunk で approval.target が release_pr なら、版上げの PR で承認を取る（#6011）。"""
     _declare(made, "production")
