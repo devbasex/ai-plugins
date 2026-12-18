@@ -219,6 +219,66 @@
         }
       }
     },
+    "verify": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "ndf verify（マージ後に残る確かめを環境ごとにまとめて流す）の設定",
+      "properties": {
+        "slots": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 1,
+          "description": "queue.concurrency の上限の中で、確かめの残りがある間だけ確かめに使える数。0 なら確かめを流さない。queue.concurrency 以上の値は queue.concurrency より 1 小さい数として使う",
+          "x-ndf": {
+            "scopes": [
+              "pc"
+            ],
+            "unit": "件",
+            "applies": "now",
+            "since": "12.4.11",
+            "description_en": "Slots within queue.concurrency that verification runs may take while verifications remain"
+          }
+        },
+        "environments": {
+          "type": "object",
+          "default": {},
+          "description": "AI が確かめに使える環境。名前ごとに about（AI に渡す説明）・reach（届く手段）・parallel（同じ環境で同時に流してよい確かめの Issue の数）を書く",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "about",
+              "reach",
+              "parallel"
+            ],
+            "properties": {
+              "about": {
+                "type": "string",
+                "minLength": 1
+              },
+              "reach": {
+                "type": "string",
+                "minLength": 1
+              },
+              "parallel": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          "x-ndf": {
+            "scopes": [
+              "pc",
+              "repo"
+            ],
+            "merge": "deep",
+            "applies": "now",
+            "since": "12.4.11",
+            "description_en": "Environments the AI may use to verify conditions: about, reach and parallel per name"
+          }
+        }
+      }
+    },
     "run": {
       "type": "object",
       "additionalProperties": false,
@@ -364,7 +424,11 @@
     },
     {
       "by": "ndf supervisor",
-      "when": "同時に流す数・判断の間隔・リポジトリの優先と流してよい範囲（queue.*）を読むとき"
+      "when": "同時に流す数・判断の間隔・リポジトリの優先と流してよい範囲（queue.*）と、確かめのスロットと環境（verify.*）を読むとき"
+    },
+    {
+      "by": "ndf run",
+      "when": "build の AI へ確かめに使える環境の名前（verify.environments）を渡すとき"
     },
     {
       "by": "ndf run",

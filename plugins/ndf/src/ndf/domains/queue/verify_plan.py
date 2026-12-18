@@ -1,0 +1,109 @@
+"""`ndf verify` の確かめを集めて仕分け、環境ごとにまとめ、空いたスロットで流すものを選ぶ（#6386。設計は
+docs/ndf/detail/queue-verify.md の「流れ」「仕分け」「上限と確かめのスロット」）。
+
+設定を読む `configured` のほかは、計画の値と設定から決まる関数で、Issue・AI・時計に触れない。
+
+- 集める: 条件待ちの Issue（`queue.start_waits` の行）の、チェックの無い `check:` の行。同じ Issue の `after:`・`count:` が揃っていない行は集めない
+- 仕分ける: AI が返した仕分けの名前（決まった 6 つ）を、スクリプトが直す。設定に無い環境の「確かめられる」は「手段が足りない」に、
+  理由の無い「検証困難」は「確かめられる」に戻す。仕分けは行の文のハッシュ値ごとに使い回し、新しい行と文が変わった行だけを AI に渡す
+- まとめる: 「確かめられる」行を環境ごとに 1 つの確かめの Issue にまとめる
+- 選ぶ: 確かめのスロット `verify.slots`（上限 `queue.concurrency` の中）と環境の `parallel` を超えずに、流せる確かめの Issue を選ぶ。
+  違う環境は並列に、同じ環境は `parallel` を超えない数まで流す。残りの空きは新しい Issue（`ndf run`）に使う
+"""
+
+from __future__ import annotations
+
+import hashlib
+from collections import Counter
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from ndf.core import settings
+from ndf.domains.run.start_conditions import AFTER, CHECK, COUNT, ENVIRONMENTS_KEY
+
+SLOTS_KEY = "verify.slots"
+# 仕分けの名前（AI はこの中から選ぶ）
+VERIFIABLE, WORK, LACKING, PEOPLE, DUPLICATE, DIFFICULT = "verifiable", "work", "lacking", "people", "duplicated", "difficult"
+SORTS = (VERIFIABLE, WORK, LACKING, PEOPLE, DUPLICATE, DIFFICULT)
+
+
+def configured(found: settings.Settings) -> tuple[int, dict[str, Any]]:
+    """設定の確かめのスロットの数と環境。読めなければ `settings.SettingsError`（既定へ倒さない）。"""
+    return int(found.resolve(SLOTS_KEY).value), dict(found.resolve(ENVIRONMENTS_KEY).value)
+
+
+def line_key(row: Mapping[str, Any]) -> str:
+    """行（`issue`・`text`）の仕分けを使い回すキー。行の文が変われば変わる。"""
+    return hashlib.sha256(f"{row['issue']}\n{' '.join(str(row['text']).split())}".encode()).hexdigest()[:16]
+
+
+def checkable_rows(waits: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """条件待ちの行 `waits` から、確かめる `check:` の行（`issue`・`text`・`environment`・`what`）。
+    同じ Issue の `after:`・`count:` がまだ揃っていなければ、その Issue の行は集めない。"""
+    out = []
+    for wait in waits:
+        awaiting = wait["awaiting"]
+        if any(c["kind"] in (AFTER, COUNT) and not c["met"] for c in awaiting):
+            continue
+        out += [
+            {"issue": wait["issue"], "text": c["text"], "environment": c["environment"], "what": c["what"]}
+            for c in awaiting
+            if c["kind"] == CHECK and not c["met"]
+        ]
+    return out
+
+
+def unsorted_rows(rows: Sequence[Mapping[str, Any]], sorted_: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """まだ仕分けていない行（新しい行と文が変わった行）。無ければ AI を呼ばない。"""
+    return [r for r in rows if line_key(r) not in sorted_]
+
+
+def settle_sort(row: Mapping[str, Any], answer: Mapping[str, Any], environments: Mapping[str, Any]) -> dict[str, Any]:
+    """AI の仕分け `answer`（`sort`・`reason`）を、スクリプトの決まりで直した仕分け。"""
+    sort, reason = answer["sort"], str(answer["reason"]).strip()
+    if sort not in SORTS:
+        sort, reason = PEOPLE, f"知らない仕分け {sort!r} を返したので、人にしかできない行として残す"
+    if sort == DIFFICULT and not reason:
+        sort = VERIFIABLE
+    if sort == VERIFIABLE and row["environment"] not in environments:
+        sort, reason = LACKING, f"環境 {row['environment']} が設定（{ENVIRONMENTS_KEY}）に無い"
+    return {"sort": sort, "reason": reason}
+
+
+def by_environment(rows: Sequence[Mapping[str, Any]], sorted_: Mapping[str, Mapping[str, Any]]) -> dict[str, list[Mapping[str, Any]]]:
+    """「確かめられる」に仕分けた行を、環境ごとにまとめる（確かめの Issue 1 件ぶんずつ）。環境の並びは行の並びの順。"""
+    out: dict[str, list[Mapping[str, Any]]] = {}
+    for row in rows:
+        found = sorted_.get(line_key(row))
+        if found is not None and found["sort"] == VERIFIABLE:
+            out.setdefault(row["environment"], []).append(row)
+    return out
+
+
+def effective_slots(slots: int, concurrency: int) -> int:
+    """確かめに使える数。上限 `concurrency` の全部を確かめに使わないよう、`concurrency - 1` を超えない。"""
+    return max(0, min(slots, concurrency - 1))
+
+
+def pick_verify_runs(
+    pending: Sequence[Mapping[str, Any]],
+    running: Sequence[Mapping[str, Any]],
+    environments: Mapping[str, Mapping[str, Any]],
+    slots: int,
+    free: int,
+) -> list[Mapping[str, Any]]:
+    """流せる確かめの Issue `pending`（`issue`・`environment`。キューの順）のうち、空き `free` で今流すもの。
+
+    `running` は AI のステップを流している確かめの Issue（待つステップのものは数えない）。流す数は確かめのスロット `slots` から
+    `running` を引いた数と `free` を超えず、同じ環境は設定の `parallel` を超えない。選ばなかった空きは新しい Issue に使う。"""
+    room = min(free, slots - len(running))
+    busy = Counter(run["environment"] for run in running)
+    out: list[Mapping[str, Any]] = []
+    for item in pending:
+        if len(out) >= room:
+            break
+        env = item["environment"]
+        if env in environments and busy[env] < int(environments[env]["parallel"]):
+            busy[env] += 1
+            out.append(item)
+    return out

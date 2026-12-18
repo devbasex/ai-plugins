@@ -7,6 +7,7 @@
 - `after` の名指しした Issue の状態と `count` の検索の件数は、1 回の GraphQL にまとめて読む。`count` は条件ごとに `queue.count` の秒に 1 回まで
 - `human` は本文だけで決まる。行頭のチェックか、条件を初めて読んだ後に書かれた `## 進行` で揃う
 - `decide` も本文だけで決まる。行頭のチェックで揃う。人へは `ndf ask` の質問で聞き、回答でチェックを付ける（`queue.decisions`。#6437）
+- `check` も本文だけで決まる。AI が環境で確かめて付けた行頭のチェックで揃う（`queue.verify_results`。#6386）
 
 揃ったらラベルを外し、判断を待たずにキューの先頭へ入れる（blocked by が閉じたときと同じ。#6068）。判断の AI は使わない。
 ただし人の要望で人の作業を待たせた Issue（`people`）は、揃っても流さずに判断し直す（#6330）。
@@ -21,7 +22,7 @@ from typing import Any, Optional
 from ndf.domains.queue.shape import PEOPLE, UNJUDGED, VERIFYING, WAITS, held_here, repeated_issues, waiting_issues
 from ndf.domains.run import leftover
 from ndf.domains.run.issues import Ref
-from ndf.domains.run.start_conditions import AFTER, COUNT, DECIDE, HEADING, HUMAN, LABEL, reached, read_conditions
+from ndf.domains.run.start_conditions import AFTER, CHECK, COUNT, DECIDE, HEADING, HUMAN, LABEL, reached, read_conditions
 
 # `count` の検索を読み直す最短の秒の設定
 COUNT_EVERY = "queue.count"
@@ -51,10 +52,10 @@ def _wait_row(row: Mapping[str, Any], old: Optional[Mapping[str, Any]]) -> dict[
     found = read_conditions(row["body"]) or [{"kind": HUMAN, "text": NO_CONDITIONS, "checked": False}]
     for c in found:
         c["met"] = (c["kind"] == HUMAN and (c["checked"] or (bool(progress) and progress != first))) or (
-            c["kind"] == DECIDE and c["checked"]
+            c["kind"] in (DECIDE, CHECK) and c["checked"]
         )
         prev = kept.get((c["kind"], c["text"]))
-        if c["kind"] not in (HUMAN, DECIDE) and prev is not None:  # 前に読んだ同じ条件の評価を引き継ぐ
+        if c["kind"] not in (HUMAN, DECIDE, CHECK) and prev is not None:  # 前に読んだ同じ条件の評価を引き継ぐ
             c.update({k: prev[k] for k in ("met", "found", "checked_at") if k in prev})
     return {"issue": row["number"], "updated_at": row["updated_at"], "progress": first, "awaiting": found}
 
