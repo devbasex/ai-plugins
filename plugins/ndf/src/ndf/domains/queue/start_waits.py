@@ -6,6 +6,7 @@
 - 本文はラベルで絞った開いている Issue の一覧（REST 1 回）で読み、更新時刻（`updated_at`）が前の周と同じ Issue は読み直さない
 - `after` の名指しした Issue の状態と `count` の検索の件数は、1 回の GraphQL にまとめて読む。`count` は条件ごとに `queue.count` の秒に 1 回まで
 - `human` は本文だけで決まる。行頭のチェックか、条件を初めて読んだ後に書かれた `## 進行` で揃う
+- `decide` も本文だけで決まる。行頭のチェックで揃う。人へは `ndf ask` の質問で聞き、回答でチェックを付ける（`queue.decisions`。#6437）
 
 揃ったらラベルを外し、判断を待たずにキューの先頭へ入れる（blocked by が閉じたときと同じ。#6068）。判断の AI は使わない。
 ただし人の要望で人の作業を待たせた Issue（`people`）は、揃っても流さずに判断し直す（#6330）。
@@ -20,7 +21,7 @@ from typing import Any, Optional
 from ndf.domains.queue.shape import PEOPLE, UNJUDGED, VERIFYING, WAITS, held_here, repeated_issues, waiting_issues
 from ndf.domains.run import leftover
 from ndf.domains.run.issues import Ref
-from ndf.domains.run.start_conditions import AFTER, COUNT, HEADING, HUMAN, LABEL, reached, read_conditions
+from ndf.domains.run.start_conditions import AFTER, COUNT, DECIDE, HEADING, HUMAN, LABEL, reached, read_conditions
 
 # `count` の検索を読み直す最短の秒の設定
 COUNT_EVERY = "queue.count"
@@ -49,9 +50,11 @@ def _wait_row(row: Mapping[str, Any], old: Optional[Mapping[str, Any]]) -> dict[
     kept = {} if old is None else {(c["kind"], c["text"]): c for c in old["awaiting"]}
     found = read_conditions(row["body"]) or [{"kind": HUMAN, "text": NO_CONDITIONS, "checked": False}]
     for c in found:
-        c["met"] = c["kind"] == HUMAN and (c["checked"] or (bool(progress) and progress != first))
+        c["met"] = (c["kind"] == HUMAN and (c["checked"] or (bool(progress) and progress != first))) or (
+            c["kind"] == DECIDE and c["checked"]
+        )
         prev = kept.get((c["kind"], c["text"]))
-        if c["kind"] != HUMAN and prev is not None:  # 前に読んだ同じ条件の評価を引き継ぐ
+        if c["kind"] not in (HUMAN, DECIDE) and prev is not None:  # 前に読んだ同じ条件の評価を引き継ぐ
             c.update({k: prev[k] for k in ("met", "found", "checked_at") if k in prev})
     return {"issue": row["number"], "updated_at": row["updated_at"], "progress": first, "awaiting": found}
 
@@ -91,6 +94,11 @@ def human_work_of(row: Mapping[str, Any]) -> list[dict[str, Any]]:
     return [c for c in unmet_of(row) if c["kind"] == HUMAN]
 
 
+def decisions_of(row: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """まだ決まっていない、人が決めること（`decide`）。"""
+    return [c for c in unmet_of(row) if c["kind"] == DECIDE]
+
+
 def wait_text(row: Mapping[str, Any]) -> str:
     """まだ揃っていない条件を 1 つの文にする。検索は前に読んだ件数を添える。"""
     return " / ".join(f"{c['text']}（今 {c['found']} 件）" if "found" in c else c["text"] for c in unmet_of(row))
@@ -99,6 +107,15 @@ def wait_text(row: Mapping[str, Any]) -> str:
 def human_work_text(row: Mapping[str, Any]) -> str:
     """人がすることと、済んだことの書き方。"""
     return f"{' / '.join(c['text'] for c in human_work_of(row))}。{HUMAN_DONE}"
+
+
+def keep_baseline(waits: Sequence[dict[str, Any]], number: int, before: Optional[str], after: Optional[str]) -> None:
+    """本文の `## 進行` を `before` から `after` へ書き換えた Issue `number` の、人の作業が済んだかを比べる元を `after` へ進める。
+    ndf supervisor が書いた決めることの回答（#6437）で、同じ Issue の `human:` の行まで済んだと読まないためである。
+    比べる元が `before` と違う（人が先に結果を書いた）なら変えない。"""
+    for w in waits:
+        if w["issue"] == number and w["progress"] == before:
+            w["progress"] = after
 
 
 def people_row(number: int, work: str, progress: Optional[str]) -> dict[str, Any]:

@@ -2,7 +2,8 @@
 
 まだ流していない Issue（キューで待機するものと、開いた blocked by が残ってキューに入らない前工程待ちのもの）には、待っている理由を種類の値で `waits` に並べる。
 本文の `## 着手の条件` が揃うのを待つ Issue は、人の作業が残れば人の作業待ち（`human_work`。reason は人がすることと済んだことの書き方）、
-ほかは条件待ち（`waiting_on`。reason は揃っていない条件）として出す（#6154）。
+ほかは条件待ち（`waiting_on`。reason は揃っていない条件）として出す（#6154）。決めるだけの `decide:` の行が残れば、人の作業より先に
+質問（`asking`。reason は決めることと回答の仕方）として出す（#6437）。
 流している Issue がマージの前で先の PR などを待っていれば、reason に待っている相手と時間を出す（#6271）。
 記録が古いままなら、待っている相手でなく固まっていることと最後に工程を記録した時刻を出す（#6424）。
 題と blocked by の相手は周が計画に残した値（`shape.FACTS`）で、読んだ時刻を `metrics.repos` の `facts_at` に出す（#5998）。
@@ -20,7 +21,7 @@ from ndf.contracts import result
 from ndf.core import places
 from ndf.domains.ask import store as ask_store
 from ndf.domains.ask import verify
-from ndf.domains.queue import concurrency, plan, priority, run_progress, scope, start_waits
+from ndf.domains.queue import concurrency, decisions, plan, priority, run_progress, scope, start_waits
 from ndf.domains.queue.account_usage import LIMITED, RESETS
 from ndf.domains.queue.answers import HELD
 from ndf.domains.queue.events import HUMAN_WORK
@@ -142,8 +143,9 @@ def _holder_text(locked: Mapping[str, Any]) -> str:
     return f"他のマシン {locked['machine']} が流している（工程: {step}・最後に進んだ時刻: {at}）"
 
 
-def _issue_rows(entry: Mapping[str, Any]) -> list[tuple[str, int, Optional[str]]]:
-    """リポジトリ 1 つの Issue の（項目の result・番号・理由）。承認待ち（`APPROVALS`）は材料を添えるので入れない。"""
+def _issue_rows(entry: Mapping[str, Any], asked: Mapping[decisions.Key, Mapping[str, Any]]) -> list[tuple[str, int, Optional[str]]]:
+    """リポジトリ 1 つの Issue の（項目の result・番号・理由）。承認待ち（`APPROVALS`）は材料を添えるので入れない。
+    `asked` は出した決めることの質問（`decisions.asked`）。"""
     rows = [("running", n, None) for n in entry["running"]]
     rows += [("queued", n, None) for n in entry["queue"]]
     rows += [(BLOCKED, n, None) for n in _blocked_only(entry)[:BLOCKED_SHOWN]]
@@ -152,15 +154,28 @@ def _issue_rows(entry: Mapping[str, Any]) -> list[tuple[str, int, Optional[str]]
     rows += [("asking", a["issue"], a["question"]) for a in open_asks(entry)]  # 条件待ちの Issue は問わない（#6423）
     waiting = waiting_issues(entry)  # 条件待ちの Issue は、確かめ待ちと重ねて出さない
     rows += [(VERIFYING, v["issue"], v["reason"]) for v in entry[VERIFYING] if v["issue"] not in waiting]  # 確かめ待ち: reason は残りの条件
-    rows += [_waiting_item(w) for w in entry[WAITS]]
+    rows += [_waiting_item(w, asked) for w in entry[WAITS]]
     rows += [("locked", lk["issue"], _holder_text(lk)) for lk in entry["locked"]]
     rows += [(REPEATED, n, f"同じ失敗: {r['kind']}") for r in entry[REPEATED] for n in r["issues"]]
     rows += [("answered", a["issue"], "承認した" if a["approved"] else f"却下した: {a['reason']}") for a in entry[ANSWERS]]
     return rows
 
 
-def _waiting_item(row: Mapping[str, Any]) -> tuple[str, int, str]:
-    """本文の着手の条件が揃うのを待つ Issue 1 件の（項目の result・番号・理由）。人の作業が残れば人がすることを理由にする。"""
+def _decision_questions(main: str, entry: Mapping[str, Any]) -> dict[decisions.Key, dict[str, Any]]:
+    """出した決めることの質問。決めることを待つ Issue が無ければ、状態の保存先を読まない。"""
+    if not any(start_waits.decisions_of(w) for w in entry[WAITS]):
+        return {}
+    try:
+        return decisions.asked(main)
+    except places.PlaceError:  # ファイル: 消えたリポジトリの質問は読めない。回答の仕方を添えずに出す
+        return {}
+
+
+def _waiting_item(row: Mapping[str, Any], asked: Mapping[decisions.Key, Mapping[str, Any]]) -> tuple[str, int, str]:
+    """本文の着手の条件が揃うのを待つ Issue 1 件の（項目の result・番号・理由）。決めることが残れば質問にして決めることと回答の仕方を、
+    人の作業が残れば人がすることを理由にする。"""
+    if start_waits.decisions_of(row):
+        return "asking", row["issue"], f"決めることを待つ: {decisions.decisions_text(row, asked)}"
     if start_waits.human_work_of(row):
         return HUMAN_WORK, row["issue"], start_waits.human_work_text(row)
     return WAITING_ON, row["issue"], f"着手の条件が揃うのを待つ: {start_waits.wait_text(row)}"
@@ -183,7 +198,10 @@ def _release_items(main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 def _repo_items(main: str, entry: Mapping[str, Any], common: list[str]) -> list[dict[str, Any]]:
     """リポジトリ 1 つの Issue とバージョンを出す質問の項目。`common` は計画の全体にかかる待っている理由の種類。"""
-    items = [{"kind": "issue", "name": f"#{n}", "repo": main, "result": kind, "reason": why} for kind, n, why in _issue_rows(entry)]
+    items = [
+        {"kind": "issue", "name": f"#{n}", "repo": main, "result": kind, "reason": why}
+        for kind, n, why in _issue_rows(entry, _decision_questions(main, entry))
+    ]
     for a in entry[APPROVALS]:  # 承認待ち: 承認の材料（`ndf run` の記録の approval）を添えて問う（#5918）。揃うまでは問わない（#6399）
         held = APPROVAL_HELD if a.get(HELD) else "asking"
         asked = {"kind": "issue", "name": f"#{a['issue']}", "repo": main, "result": held, "reason": a["question"]}
