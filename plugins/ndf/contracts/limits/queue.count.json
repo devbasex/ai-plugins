@@ -2,6 +2,7 @@
   "summary": "ndf supervisor が、Issue の本文の `## 着手の条件` の `count`（GitHub の検索の件数）を検索し直す最短の秒（#6154）。本文が変わらない間は、この秒を過ぎるまで同じ検索をしない",
   "seconds": 3600,
   "read_by": [
-    "ndf.domains.queue.observe"
+    "ndf.domains.queue.observe",
+    "ndf.domains.queue.verify_cycle"
   ]
 }

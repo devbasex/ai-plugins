@@ -19,12 +19,12 @@ blocked by に足してキューから外す（計画の `blocked` に入り、�
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.contracts import limits
-from ndf.domains.queue import concurrency, priority
+from ndf.domains.queue import concurrency, priority, stocktake, verify_cycle
 from ndf.domains.queue.account_usage import LIMITED
 from ndf.domains.queue.shape import (
     AGAIN,
@@ -59,6 +59,11 @@ FOREIGN = "queue.foreign"
 APPROVE, REJECT = "approve", "reject"
 # 人が承認した版上げの PR の続きを起動する種類（`ndf run --release <幅> --approve`。#6010）
 APPROVE_RELEASE = "approve_release"
+# 計画が起動する子プロセスの種類 → 起動の結果を計画へ写す口（棚卸し #6439・確かめ #6386）
+_CHILDREN: dict[str, Callable[[dict[str, Any], str, int, Optional[str]], None]] = {
+    stocktake.KIND: lambda state, main, _number, failed: stocktake.settle_launch(state, main, failed),
+    verify_cycle.KIND: verify_cycle.settle_verify_launch,
+}
 
 
 def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[tuple[str, int, str]]:
@@ -72,12 +77,16 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
 
     バージョンを出す `ndf run --release` は、流している Issue を待たずに起動する。版上げの PR は main から切って
     バージョンの数字だけを変えるので流している PR とぶつからず、流している PR は後からマージされて次のバージョンに入る（#5938）。
-    版上げが動いている間は 2 本目を起動しない。自動の PATCH は、前のバージョンから最短の間隔が過ぎるまで起動しない（`RELEASE_HELD`。#6076）。"""
+    版上げが動いている間は 2 本目を起動しない。自動の PATCH は、前のバージョンから最短の間隔が過ぎるまで起動しない（`RELEASE_HELD`。#6076）。
+
+    待たせている棚卸し（`stocktake`）は、続きの後・キューの前に、空きがあるときだけ 1 本として起動する（#6439）。
+    確かめの Issue（`verify_cycle`）は、棚卸しの後・キューの前に、確かめのスロットと空きの中で 1 件ずつ `ndf verify` として起動する（#6386）。"""
     usage = state.get("usage")
     if resting or (usage is not None and usage["state"] == LIMITED):
         return []
     out: list[tuple[str, int, str]] = []
-    free = (concurrency.effective_limit(state, world) if usage is None else usage["slots"]) - slots_used(state)
+    limit = concurrency.effective_limit(state, world) if usage is None else usage["slots"]
+    free = limit - slots_used(state)
     # 認証が切れたリポジトリは始めない
     ready = {main: entry for main, entry in priority.by_priority(state["repos"]) if not entry.get("auth")}
     for main, entry in ready.items():
@@ -87,6 +96,13 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
         kind = _release_start(entry)
         if kind is not None and not world.releasing(main):
             out.append((main, 0, kind))
+        if free > 0 and not entry["leaving"] and stocktake.startable(main, entry, world):  # 棚卸しも 1 本と数え、空きを待つ（#6439）
+            out.append((main, 0, stocktake.KIND))
+            free -= 1
+        if free > 0 and not entry["leaving"]:  # 確かめは確かめのスロットまで、新しい Issue より先に取る（#6386）
+            verified = verify_cycle.picks(entry, limit, free)
+            out += [(main, number, verify_cycle.KIND) for number in verified]
+            free -= len(verified)
     return out + _queued_starts(state, world, ready, free)
 
 
@@ -119,7 +135,10 @@ def _first_in_queue(entry: Mapping[str, Any], own: set[str], free: int) -> tuple
     先頭のデフォルトブランチを直す Issue は空きを待たない。"""
     queue = entry["queue"]
     # 他のマシンが流している・開いた blocked by が残る・本文の着手の条件が揃っていない（#6154）
-    skip = locked_issues(entry) | set(entry["blocked"]) | outside_scope(entry, queue) | waiting_issues(entry)
+    # 確かめの Issue と切り出した Issue は ndf run で流さない（#6386）
+    skip = (
+        locked_issues(entry) | set(entry["blocked"]) | outside_scope(entry, queue) | waiting_issues(entry) | verify_cycle.verify_held(entry)
+    )
     started: list[int] = []
     fix = fix_of(entry)
     if fix is not None and queue[:1] == [fix] and fix not in skip:
@@ -166,6 +185,9 @@ def answer_reason(entry: Mapping[str, Any], number: int) -> Optional[str]:
 
 def settle_start(state: dict[str, Any], main: str, number: int, kind: str, failed: Optional[str]) -> dict[str, Any]:
     """起動の結果を計画へ写す（耐久ステップの出力から決まるので、回復でも同じ計画になる）。"""
+    if kind in _CHILDREN:  # 計画が起動する子プロセス（棚卸し・確かめ）
+        _CHILDREN[kind](state, main, number, failed)
+        return state
     entry = state["repos"][main]
     if kind == AGAIN:
         drop_number(entry, AGAIN, number)

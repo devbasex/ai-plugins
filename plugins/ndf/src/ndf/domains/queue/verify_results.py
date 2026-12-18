@@ -1,0 +1,274 @@
+"""`ndf verify` の確かめの結果を元の Issue へ書く（#6386。設計は docs/ndf/detail/queue-verify.md の「確かめの結果」「検証困難」）。
+
+AI は行ごとの結果（決まった形の JSON）を返すだけで、本文を書くのはここである。結果は 4 つ:
+
+| 結果 | 元の Issue にすること |
+| --- | --- |
+| 通った | `check:` の行の先頭を `- [x]` にし、`## 確かめの結果` に日時・NDF のバージョン・環境・確かめの Issue・見たものを書く。条件が全部済めば閉じる |
+| 通らなかった | 不具合の Issue を起票し、`## 確かめの結果` にその URL を書く。行にはチェックを付けない |
+| 確かめられなかった | `## 確かめの結果` に理由を書いて行を残す |
+| 検証困難 | 行をチェックを付けずに外し、`## 確かめの結果` に理由を書く。残りの条件が全部済めば閉じる。起きたことを検知する `count:` の行があれば、別の Issue に切り出す（ラベル `ndf: watch`） |
+
+- 証拠の無い「通った」（見たものが空・画面の写しのファイルが無い）は、確かめられなかったとして書く
+- チェックを付けるのは確かめの Issue に入れた `check:` の行だけで、`human:`・`decide:` の行には AI が何を返しても付けない
+- 結果は `## 進行` でなく `## 確かめの結果` に書く。`## 進行` の書き換えは人の作業（`human:`）が済んだこととして読まれるためである
+- 同じ結果を 2 回書いても 1 回と同じになる（チェック済みの行・同じ結果の行・同じ題の起票を重ねない）
+
+AI が確かめられない行の仕分け（`verify_plan` の 5 つ）も、ここが元の Issue へ書く（`apply_sort`）。切り出した Issue（`ndf: watch`）は、
+`## 着手の条件` の `count:` が全部成り立てば閉じ、`## 期待と違ったことを見る行` の `count:` が 1 つでも成り立てば不具合を起票する（`watch_verdict`）。
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any, Optional, Protocol
+
+from ndf import identity
+from ndf.domains.queue import verify_plan
+from ndf.domains.run import start_conditions
+
+RESULTS = start_conditions.RESULTS_HEADING
+# 行ごとの結果
+PASSED, FAILED, UNVERIFIED, DIFFICULT = "passed", "failed", "unverified", "difficult"
+RESULT_WORDS = {PASSED: "通った", FAILED: "通らなかった", UNVERIFIED: "確かめられなかった", DIFFICULT: "検証困難"}
+# AI が確かめられない行の仕分けの語（`verify_plan` の仕分けの名前 → 結果の行の語）
+SORT_WORDS = {
+    verify_plan.WORK: "作業として切り出した",
+    verify_plan.LACKING: "手段が足りない",
+    verify_plan.PEOPLE: "人にしかできない",
+    verify_plan.DUPLICATE: "重複としてまとめた",
+}
+# 切り出した Issue の、起きて期待と違ったことを見る行の見出し
+WATCH_FAILED = "## 期待と違ったことを見る行"
+# 検証困難から切り出した、起きたことを検知して閉じる Issue の目印のラベル（キューに入れない）
+WATCH_LABEL = f"{identity.FIXED_WORDS['workflow_namespace']}: watch"
+NO_EVIDENCE = "通ったと返したが、見たもの（出力の抜き書きか画面の写し）が無い"
+_NUMBER = re.compile(r"(\d+)$")
+
+
+class Issues(Protocol):
+    """Issue の管理先（`run.trackers.Tracker`）のうち、ここが使う口。"""
+
+    def link(self, number: int) -> str: ...
+
+    def body(self, number: int) -> str: ...
+
+    def file(self, title: str, text: str, after: str) -> str: ...
+
+    def put_in_body(self, number: int, heading: str, section: str) -> None: ...
+
+    def is_closed(self, number: int) -> bool: ...
+
+    def close(self, number: int, note: str) -> None: ...
+
+    def add_label(self, number: int, name: str) -> None: ...
+
+
+def _watch_lines(lines: Any) -> list[str]:
+    """検知の行のうち、`count:` の形で書けたもの。"""
+    return [str(w) for w in lines if start_conditions.typed(str(w)) and str(w).startswith(f"{start_conditions.COUNT}:")]
+
+
+def judged(answer: Mapping[str, Any], exists: Callable[[str], bool]) -> dict[str, Any]:
+    """AI の行の回答 `answer`（`row`・`result`・`evidence`・`shots`・`reason`・`watch`）を、スクリプトが確かめた結果にする。証拠の無い「通った」と、写しのファイル（`exists` で見る）が
+    無い「通った」は、確かめられなかったにする。知らない結果も確かめられなかったにする（通ったことにしない）。"""
+    out = dict(answer)
+    if answer["result"] not in RESULT_WORDS:
+        return {**out, "result": UNVERIFIED, "reason": f"知らない結果: {answer['result']}"}
+    if answer["result"] == PASSED and (not str(answer["evidence"]).strip() or not all(exists(str(s)) for s in answer["shots"])):
+        return {**out, "result": UNVERIFIED, "reason": NO_EVIDENCE}
+    if answer["result"] == DIFFICULT and not str(answer["reason"]).strip():
+        return {**out, "result": UNVERIFIED, "reason": "検証困難と返したが、何が難しいかの理由が無い"}
+    return out
+
+
+def apply_result(issues: Issues, row: Mapping[str, Any], answer: Mapping[str, Any], context: Mapping[str, Any]) -> dict[str, Any]:
+    """確かめの Issue に入れた行 `row`（`issue`・`text`）へ、確かめた結果 `answer`（`judged` の後）を書く。
+
+    `context` は `at`（日時）・`version`（NDF のバージョン）・`environment`・`verify_issue`（確かめの Issue の番号。仕分けで書くときは None）・`since`（起票の重複を
+    探す起点の時刻）。書いた結果（`result`・`checked`・`closed`・`filed`）を返す。"""
+    number, result = int(row["issue"]), answer["result"]
+    body = issues.body(number)
+    where = "仕分け" if context["verify_issue"] is None else f"確かめの Issue #{context['verify_issue']}"
+    stamp = f"{context['at']}・NDF {context['version']}・環境 {context['environment']}・{where}"
+    filed: Optional[str] = None
+    checked = False
+    if result == PASSED:
+        changed = start_conditions.check_condition(body, row["text"], f"確かめた: {stamp}", (start_conditions.CHECK,))
+        if changed is not None and changed != body:
+            section = start_conditions.conditions_text(changed)
+            issues.put_in_body(number, start_conditions.HEADING, f"{start_conditions.HEADING}\n\n{section}\n")
+            checked = True
+    elif result == FAILED:
+        filed = issues.file(f"確かめで通らなかった: {row['text']}", _failure_text(issues, row, answer, stamp), context["since"])
+    elif result == DIFFICULT:
+        _drop_row(issues, number, body, row["text"])
+        filed = _cut_watch(issues, row, answer, context["since"])
+    extra = "".join(f" {v}" for v in (answer["evidence"] if result == PASSED else answer["reason"], filed and f"→ {filed}") if v)
+    add_result_line(issues, number, f"- {RESULT_WORDS[result]}: {row['text']}（{stamp}）{extra}")
+    closed = _close_if_done(issues, number, row["text"])
+    return {"result": result, "checked": checked, "closed": closed, "filed": filed}
+
+
+def _failure_text(issues: Issues, row: Mapping[str, Any], answer: Mapping[str, Any], stamp: str) -> str:
+    return (
+        f"マージ後の確かめ（ndf verify）で、条件が通らなかった。\n\n- 元の Issue: {issues.link(int(row['issue']))}\n"
+        f"- 条件: {row['text']}\n- 確かめ: {stamp}\n- 起きたこと: {answer['reason']}\n- 見たもの: {answer['evidence']}\n"
+    )
+
+
+def _cut_watch(issues: Issues, row: Mapping[str, Any], answer: Mapping[str, Any], since: str) -> Optional[str]:
+    """検証困難の行を、起きたことを検知する `count:` の行で書いた別の Issue に切り出す（ラベル `ndf: watch`）。検知の行が無ければ切り出さない。"""
+    watch = _watch_lines(answer["watch"])
+    if not watch:
+        return None
+    failed = _watch_lines(answer["watch_failed"] if "watch_failed" in answer else [])
+    marks = f"\n{WATCH_FAILED}\n\n" + "".join(f"- {w}\n" for w in failed) if failed else ""
+    text = (
+        f"検証困難として外した条件を、実際に起きたことで確かめる（ndf verify）。\n\n- 元の Issue: {issues.link(int(row['issue']))}\n"
+        f"- 条件: {row['text']}\n- 難しい理由: {answer['reason']}\n\n{start_conditions.conditions_section(watch)}{marks}"
+    )
+    url = issues.file(f"起きたことで確かめる: {row['text']}", text, since)
+    found = _NUMBER.search(url)
+    if found is not None:
+        issues.add_label(int(found[1]), WATCH_LABEL)
+    return url
+
+
+def _drop_row(issues: Issues, number: int, body: str, text: str, instead: Optional[str] = None) -> None:
+    """本文の `## 着手の条件` から、文が `text` の `check:` の行を外す（`instead` があれば、その行に置き換える）。"""
+    section = start_conditions.conditions_text(body)
+    if section is None:
+        return
+    lines = section.splitlines()
+    kept = [
+        line
+        if not (
+            (c := start_conditions.condition_of(line)) is not None and c["kind"] == start_conditions.CHECK and c["text"].startswith(text)
+        )
+        else f"- {instead}"
+        if instead is not None
+        else None
+        for line in lines
+    ]
+    kept = [line for line in kept if line is not None]
+    if kept != lines:
+        issues.put_in_body(number, start_conditions.HEADING, f"{start_conditions.HEADING}\n\n" + "\n".join(kept) + "\n")
+
+
+def add_result_line(issues: Issues, number: int, line: str, heading: str = RESULTS) -> None:
+    """本文の見出し `heading` の章に 1 行足す（同じ行があれば足さない）。"""
+    body = issues.body(number)
+    found = start_conditions.section_text(body, heading)
+    kept = [] if found is None else found.splitlines()
+    if line not in kept:
+        issues.put_in_body(number, heading, f"{heading}\n\n" + "\n".join([*kept, line]) + "\n")
+
+
+def _close_if_done(issues: Issues, number: int, text: str) -> bool:
+    """条件が全部済んだ（チェック済みか、外して残りが無い）元の Issue を閉じる。閉じたか。"""
+    body = issues.body(number)
+    left = start_conditions.read_conditions(body)
+    if start_conditions.conditions_text(body) is None or any(not c["checked"] for c in left) or issues.is_closed(number):
+        return False
+    issues.close(number, f"マージ後の確かめ（{text}）が済み、着手の条件がすべて済んだ")
+    return True
+
+
+def write_answers(
+    issues: Issues,
+    rows: Sequence[Mapping[str, Any]],
+    answers: Sequence[Mapping[str, Any]],
+    context: Mapping[str, Any],
+    exists: Callable[[str], bool],
+) -> list[dict[str, Any]]:
+    """確かめの Issue の行 `rows` へ、AI の回答 `answers`（行の文 `row` ごと）を書く。確かめの Issue に入れていない行（`human:` など）への
+    回答は読まない。回答の無い行は、確かめられなかったとして書く。"""
+    by_text = {str(a["row"]): a for a in answers}
+    out = []
+    for row in rows:
+        answer = by_text[row["text"]] if row["text"] in by_text else unverified_answer(row["text"], "AI の回答にこの行が無い")
+        out.append(apply_result(issues, row, judged(answer, exists), context))
+    return out
+
+
+def unverified_answer(text: str, reason: str) -> dict[str, Any]:
+    """行 `text` を確かめられなかったとする回答。"""
+    return {"row": text, "result": UNVERIFIED, "evidence": "", "shots": [], "reason": reason, "watch": []}
+
+
+def apply_sort(issues: Issues, row: Mapping[str, Any], sorted_: Mapping[str, Any], context: Mapping[str, Any]) -> dict[str, Any]:
+    """AI が確かめられない行 `row`（`issue`・`text`・`environment`・`what`）へ、直した仕分け `sorted_`（`sort`・`reason`・`watch`・`watch_failed`）を書く。
+
+    | 仕分け | 元の Issue にすること |
+    | --- | --- |
+    | 人にしかできない | 行を `human:` に書き換える |
+    | 検証困難 | `apply_result` の検証困難と同じ（行を外し、検知の行があれば切り出す） |
+    | 手段が足りない | 環境ごとに 1 件の Issue にまとめて行を足し、行は残す |
+    | 作業 | 作業の Issue を起票して行を外す |
+    | 重複 | 行を外す |
+
+    `context` は `at`・`version`・`since`。書いた結果（`sort`・`closed`・`filed`）を返す。"""
+    sort, number, text = sorted_["sort"], int(row["issue"]), str(row["text"])
+    if sort == verify_plan.DIFFICULT:
+        watch = {"watch": sorted_["watch"], "watch_failed": sorted_["watch_failed"]}
+        answer = {**unverified_answer(text, str(sorted_["reason"])), "result": DIFFICULT, **watch}
+        got = apply_result(issues, row, answer, {**context, "environment": row["environment"], "verify_issue": None})
+        return {"sort": sort, "closed": got["closed"], "filed": got["filed"]}
+    filed: Optional[str] = None
+    body = issues.body(number)
+    if sort == verify_plan.PEOPLE:
+        _drop_row(issues, number, body, text, f"{start_conditions.HUMAN}: {row['what']}")
+    elif sort == verify_plan.LACKING:
+        filed = issues.file(f"確かめの手段が足りない: 環境 {row['environment']}", _lacking_text(row), context["since"])
+        found = _NUMBER.search(filed)
+        if found is not None:
+            add_result_line(issues, int(found[1]), f"- {issues.link(number)}: {text}", "## 手段を待つ行")
+    elif sort == verify_plan.WORK:
+        filed = issues.file(f"確かめから切り出した作業: {row['what']}", _work_text(issues, row, sorted_), context["since"])
+        _drop_row(issues, number, body, text)
+    else:
+        _drop_row(issues, number, body, text)
+    note = "".join(f" {v}" for v in (str(sorted_["reason"]).strip(), filed and f"→ {filed}") if v)
+    add_result_line(issues, number, f"- {SORT_WORDS[sort]}: {text}（{context['at']}・NDF {context['version']}・仕分け）{note}")
+    return {"sort": sort, "closed": _close_if_done(issues, number, text), "filed": filed}
+
+
+def _lacking_text(row: Mapping[str, Any]) -> str:
+    return (
+        f"マージ後の確かめ（ndf verify）で、環境 `{row['environment']}` へ届く手段が無い。設定の `verify.environments` に環境と届く手段"
+        "（`reach`）を書くと、下の行が確かめの Issue に集まる。\n"
+    )
+
+
+def _work_text(issues: Issues, row: Mapping[str, Any], sorted_: Mapping[str, Any]) -> str:
+    return (
+        f"マージ後の確かめ（ndf verify）の仕分けで、確認でなく作業だった条件。\n\n- 元の Issue: {issues.link(int(row['issue']))}\n"
+        f"- 条件: {row['text']}\n- 仕分けの根拠: {sorted_['reason']}\n"
+    )
+
+
+def watch_queries(body: str) -> list[str]:
+    """切り出した Issue の本文の、検知の検索（`## 着手の条件` と `## 期待と違ったことを見る行` の `count:`）。"""
+    rows = [*start_conditions.read_conditions(body), *_failure_marks(body)]
+    return list(dict.fromkeys(c["query"] for c in rows if c["kind"] == start_conditions.COUNT))
+
+
+def _failure_marks(body: str) -> list[dict[str, Any]]:
+    section = start_conditions.section_text(body, WATCH_FAILED)
+    lines = [] if section is None else section.splitlines()
+    return [c for c in (start_conditions.condition_of(line) for line in lines) if c is not None]
+
+
+def watch_verdict(body: str, counts: Mapping[str, int]) -> Optional[str]:
+    """切り出した Issue の検知の結果: 期待と違ったことを見る行が 1 つでも成り立てば `FAILED`、正しく終わったことの行が全部成り立てば
+    `PASSED`、どちらでもなければ None（待ち続ける）。読めていない検索は成り立たないとする。"""
+
+    def met(c: Mapping[str, Any]) -> bool:
+        return c["kind"] == start_conditions.COUNT and c["query"] in counts and start_conditions.reached(c, counts[c["query"]])
+
+    if any(met(c) for c in _failure_marks(body)):
+        return FAILED
+    passed = start_conditions.read_conditions(body)
+    return PASSED if passed and all(met(c) for c in passed) else None

@@ -215,7 +215,6 @@
               "default",
               "user",
               "pc",
-              "container",
               "repo",
               "local",
               "launch"
@@ -302,7 +301,6 @@
             "default",
             "user",
             "pc",
-            "container",
             "repo",
             "local",
             "launch"
@@ -332,7 +330,6 @@
               "default",
               "user",
               "pc",
-              "container",
               "repo",
               "local",
               "launch"
@@ -359,7 +356,6 @@
                   "default",
                   "user",
                   "pc",
-                  "container",
                   "repo",
                   "local",
                   "launch"
@@ -389,7 +385,7 @@
     },
     "unknown": {
       "type": "object",
-      "description": "この NDF が知らないキー",
+      "description": "この NDF が知らないキー（unknown_key）か、廃止したコンテナのスコープ（container.json）に残っている値のキー（scope_retired。値は使わない）",
       "additionalProperties": false,
       "required": [
         "kind",
@@ -423,7 +419,10 @@
           "description": "値のあるファイル（作業場所の中は根からの相対パス、ほかは絶対パス）か、環境変数の名前。既定の値には無い"
         },
         "reason": {
-          "const": "unknown_key"
+          "enum": [
+            "unknown_key",
+            "scope_retired"
+          ]
         }
       }
     },
@@ -452,7 +451,6 @@
             "default",
             "user",
             "pc",
-            "container",
             "repo",
             "local",
             "launch"

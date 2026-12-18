@@ -44,8 +44,8 @@ from ndf.core import places
 from ndf.core import settings as core_settings
 from ndf.domains.project import measure_ci
 from ndf.domains.queue import (
-    account_state, authors, base_span, judge_materials, ndf_bug, open_list, pause, release_run, run_progress, start_waits, trigger,
-    verifications,
+    account_state, authors, base_span, decisions, judge_materials, ndf_bug, open_list, pause, release_run, run_progress, start_waits,
+    stocktake_asks, stocktake_run, trigger, verifications, verify_plan, verify_results, verify_run,
 )  # fmt: skip
 from ndf.domains.queue.own_locks import tend_locks
 from ndf.domains.queue.priority import RANK, rank_of
@@ -68,6 +68,7 @@ from ndf.domains.queue.shape import (
     STOCKTAKE_AT,
     UNBLOCK,
     VERIFYING,
+    VERSIONED,
     WAITS,
 )
 from ndf.domains.release import ndf_settings
@@ -89,6 +90,14 @@ STOCKTAKE = "queue.stocktake"
 SCHEDULE = "schedule"
 # バージョンを出す `ndf run --release` を起動したときの、このプロセスの起動の表のキー
 RELEASE = 0
+# 棚卸し（`ndf supervisor --stocktake`）を起動したときの、このプロセスの起動の表のキー（#6439）
+STOCKTAKE_KEY = -1
+# 棚卸しの子プロセスを起動するサブコマンドと引数
+STOCKTAKE_ARGS = (stocktake_run.TOOL, stocktake_run.OPTION)
+# `ndf verify <確かめの Issue>` を起動したときの、このプロセスの起動の表のキーの起点（キーは起点から Issue の番号を引いた値。#6386）
+VERIFY_KEY = -1_000_000
+# 確かめのサイクルの仕分けの AI の指示と回答の形
+SORT_PROMPT, SORT_SCHEMA = "workflow/verify/sort.md", "workflow/verify/sort.schema.json"
 # 判断の材料に載せる、リポジトリの計画の項目
 PLAN_KEYS = (
     RANK,
@@ -136,6 +145,10 @@ def _stocktake_due(entry: Mapping[str, Any]) -> bool:
 
 def _started_name(key: int) -> str:
     """起動の表のキー `key` のプロセスを、計画のプロセスを起動し直した後も見分ける記録の名前（`release_run`）。"""
+    if key == STOCKTAKE_KEY:
+        return stocktake_run.STARTED
+    if key <= VERIFY_KEY:
+        return f"verify-{VERIFY_KEY - key}.json"
     return release_run.STARTED if key == RELEASE else release_run.run_mark(key)
 
 
@@ -337,6 +350,15 @@ class World:
         """人が回答した検証リクエストで対象の Issue を変え、変えた結果を返す（#6389）。"""
         return verifications.change_issue(question, self._issues(main))
 
+    def apply_decision(self, main: str, question: Mapping[str, Any]) -> dict[str, Any]:
+        """人が回答した決めることの質問で対象の Issue を変え、変えた結果を返す（#6437）。"""
+        return decisions.apply_answer(question, self._issues(main))
+
+    def ask_decision(self, main: str, number: int, condition: str) -> None:
+        """Issue `number` の決めること `condition` を `ndf ask` の質問にして残す（#6437）。"""
+        link = self._issues(main).link(number)
+        decisions.keep_decision(main, decisions.decision_question(main, number, link, condition))
+
     def unlabel_waiting(self, main: str, number: int) -> None:
         """条件が揃った Issue から、ラベル `ndf: waiting` を外す。"""
         self._issues(main).unlabel_waiting(number)
@@ -514,13 +536,15 @@ class World:
     def _start(
         self, main: str, key: int, *args: str,
         out: Union[int, IO[bytes]] = subprocess.DEVNULL, err: Union[int, IO[bytes]] = subprocess.DEVNULL,
+        command: Sequence[str] = ("run",),
     ) -> None:  # fmt: skip
-        """`ndf run` を起動し、すぐにプロセスの番号を記録する。起動の耐久ステップを流し直したとき、動いている 1 本目があれば 2 本目を起動しない（#6295）。"""
+        """`ndf run`（`command` が棚卸しなら `ndf supervisor --stocktake`）を起動し、すぐにプロセスの番号を記録する。
+        起動の耐久ステップを流し直したとき、動いている 1 本目があれば 2 本目を起動しない（#6295）。"""
         if self._alive(main, key):
             return
         # AI のアカウントは ndf run が起動するたびに登録簿から選ぶ（#5857）
         proc = self._procs[(main, key)] = subprocess.Popen(
-            child_command.ndf_command("run", *args), cwd=main, start_new_session=True,
+            child_command.ndf_command(*command, *args), cwd=main, start_new_session=True,
             stdin=subprocess.DEVNULL, stdout=out, stderr=err,
         )  # fmt: skip
         release_run.note_started(self._run_folder(main), proc.pid, _started_name(key))
@@ -595,3 +619,118 @@ class World:
 
     def releasing(self, main: str) -> bool:
         return self._alive(main, RELEASE)
+
+    def stocktaking(self, main: str) -> bool:
+        """このマシンで棚卸しが動いているか（#6439）。"""
+        return self._alive(main, STOCKTAKE_KEY)
+
+    def stocktake(self, main: str, since_ref: str) -> None:
+        """差分の起点 `since_ref` で棚卸しを起動する。人が `ndf ask` で承認した反映の番号と、AI を起動するアカウントの明示の名前を添える。動いていれば 2 本目を起動しない。"""
+        if self.stocktaking(main):
+            return
+        folder = self._run_folder(main)
+        stocktake_run.write_inputs(folder, since_ref, stocktake_asks.take_approved(main), self.account)
+        with (folder / stocktake_run.OUT).open("wb") as out, (folder / stocktake_run.ERR).open("wb") as err:
+            self._start(main, STOCKTAKE_KEY, out=out, err=err, command=STOCKTAKE_ARGS)
+
+    def stocktake_result(self, main: str) -> dict[str, Any]:
+        """終わった棚卸しの結果（`stocktake_run.ended`）。"""
+        return stocktake_run.ended(self._run_folder(main))
+
+    def ask_stocktake(self, main: str, row: Mapping[str, Any]) -> None:
+        """棚卸しの人の判断待ち 1 件を `ndf ask` の質問にする（同じ質問は 2 度出さない）。"""
+        stocktake_asks.keep_stocktake_question(main, row, self._issues(main).link(int(row["issue"])))
+
+    def head(self, main: str) -> str:
+        """デフォルトブランチの今の先頭のコミット（取得してから読む）。"""
+        return self._base(main).head
+
+    def versioned(self, main: str) -> bool:
+        """リポジトリがバージョンを持つか。リリースの形が無いか、`versioned` が偽なら持たない（#6439）。"""
+        form = self.rules(main).get("release")
+        return form is not None and form[VERSIONED] is not False
+
+    # --- マージ後の確かめ（`verify_cycle`。#6386） ---
+
+    def verify_settings(self, main: str) -> tuple[int, dict[str, Any]]:
+        """確かめのスロットの数と環境（`verify.slots`・`verify.environments`）。読めなければ `SettingsError`。"""
+        return verify_plan.configured(core_settings.Settings(Path(main), Path(main), os.environ))
+
+    def sort_rows(self, main: str, rows: Sequence[Mapping[str, Any]], environments: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+        """`check:` の行を AI に 1 回で仕分けさせ、行のキー（`verify_plan.line_key`）→ 仕分けの回答を返す。"""
+        shown = "\n".join(f"- key={verify_plan.line_key(r)} #{r['issue']}: {r['text']}" for r in rows)
+        prompt = contracts.load_text(SORT_PROMPT).format(environments=json.dumps(dict(environments), ensure_ascii=False), rows=shown)
+        outside = Outside(Path(main), self._git(main).remote_repo(), "", self.account)
+        answer, _spent, _account = outside.decide(prompt, Path(main), {"seconds": verify_run.ai_seconds()}, SORT_SCHEMA)
+        return {str(a["key"]): dict(a) for a in answer["rows"]}
+
+    def _verify_context(self) -> dict[str, Any]:
+        at = datetime.now(timezone.utc)
+        since = (at - timedelta(days=7)).isoformat(timespec="seconds")
+        return {"at": at.isoformat(timespec="minutes"), "version": upgrade.OWN_VERSION or "不明", "since": since}
+
+    def apply_sort(self, main: str, row: Mapping[str, Any], sorted_: Mapping[str, Any]) -> dict[str, Any]:
+        """AI が確かめられない行の仕分けを元の Issue へ書く（`verify_results.apply_sort`）。"""
+        return verify_results.apply_sort(self._issues(main), row, sorted_, self._verify_context())
+
+    def file_verify(self, main: str, environment: str, rows: Sequence[Mapping[str, Any]]) -> int:
+        """環境 `environment` の確かめの Issue を起票し、ラベル `ndf: verify` を付けて番号を返す。"""
+        issues = self._issues(main)
+        url = issues.file(
+            verify_plan.verify_issue_title(environment), verify_plan.verify_issue_text(environment, rows), self._verify_context()["since"]
+        )
+        number = int(url.rsplit("/", 1)[1])
+        issues.add_label(number, verify_plan.VERIFY_LABEL)
+        return number
+
+    def extend_verify(self, main: str, number: int, environment: str, rows: Sequence[Mapping[str, Any]]) -> None:
+        """流していない確かめの Issue の確かめる行を `rows` に書き換える。"""
+        text = verify_plan.verify_issue_text(environment, rows)
+        section = text[text.index(verify_plan.ROWS_HEADING) :]
+        self._issues(main).put_in_body(number, verify_plan.ROWS_HEADING, section)
+
+    def verify(self, main: str, number: int) -> None:
+        """確かめの Issue `number` を `ndf verify` で流す。動いていれば 2 本目を起動しない。"""
+        if self.verifying(main, number):
+            return
+        folder = self._run_folder(main)
+        folder.mkdir(parents=True, exist_ok=True)
+        with (folder / f"verify-{number}.out").open("wb") as out, (folder / f"verify-{number}.err").open("wb") as err:
+            self._start(main, VERIFY_KEY - number, str(number), out=out, err=err, command=(verify_run.TOOL,))
+
+    def verifying(self, main: str, number: int) -> bool:
+        """このマシンで確かめの Issue `number` の `ndf verify` が動いているか。"""
+        return self._alive(main, VERIFY_KEY - number)
+
+    def verify_result(self, main: str, number: int) -> Optional[dict[str, Any]]:
+        """終わった `ndf verify` の結果（結果 JSON の metrics の `verify`）。結果を出さずに落ちていれば None。"""
+        try:
+            got = json.loads(release_run.written_last(self._run_folder(main) / f"verify-{number}.out"))
+            return dict(got["metrics"][verify_run.KEY])
+        except (ValueError, KeyError, TypeError):  # noqa: NDF401 ファイル: 落ちた ndf verify は結果 JSON を出さない
+            return None
+
+    def watch_rows(self, main: str) -> list[dict[str, Any]]:
+        """検証困難から切り出した、開いている Issue（ラベル `ndf: watch`）の番号と本文。"""
+        issues = self._issues(main)
+        rows = self._open_rows(main, issues)
+        marked = [r for r in rows if is_issue(r) and any(label["name"] == verify_results.WATCH_LABEL for label in r["labels"])]
+        return [{"number": r["number"], "body": "" if r["body"] is None else r["body"]} for r in marked]
+
+    def watch_counts(self, main: str, queries: Sequence[str]) -> dict[str, int]:
+        """検知の検索の件数（条件待ちの `count:` と同じ 1 回の読み取り）。"""
+        return self._issues(main).condition_states([], queries)[1]
+
+    def settle_watch(self, main: str, number: int, verdict: str) -> None:
+        """切り出した Issue の検知の結果を書く。正しく終わったら閉じ、期待と違ったら不具合を起票して指す（同じ題は 2 度起票しない）。"""
+        issues = self._issues(main)
+        if verdict == verify_results.PASSED:
+            self.close(main, number, "起きたことで確かめた", "`## 着手の条件` の検知の行が全部成り立った")
+            return
+        title = f"起きたことで確かめて、期待と違った（#{number}）"
+        url = issues.file(
+            title,
+            f"切り出した Issue {issues.link(number)} の `{verify_results.WATCH_FAILED}` が成り立った。\n",
+            self._verify_context()["since"],
+        )
+        verify_results.add_result_line(issues, number, f"- 期待と違った: → {url}")

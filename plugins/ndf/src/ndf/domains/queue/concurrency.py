@@ -1,5 +1,6 @@
-"""計画が同時に流す `ndf run` の数の上限: 設定のキー `queue.concurrency`（所有PC・コンテナ）に持ち、回っている計画を止めずに変える
-（#5997・#6247）。前のバージョンが状態の保存先に覚えた値（`queue/concurrency.json`）は `adopt_old_limit` が設定へ移して消す。"""
+"""計画が同時に流す `ndf run` の数の上限: 設定のキー `queue.concurrency`（所有PC）に持ち、回っている計画を止めずに変える
+（#5997・#6247）。前のバージョンが状態の保存先に覚えた値（`queue/concurrency.json`）と、廃止したコンテナのスコープに書いた値（#6435）は
+`adopt_old_limit` が所有PC へ移して消す。"""
 
 from __future__ import annotations
 
@@ -28,15 +29,16 @@ def saved_limit(env: Mapping[str, str]) -> Optional[int]:
 
 
 def set_limit(env: Mapping[str, str], limit: int) -> None:
-    """この環境のスコープ（コンテナか所有PC）に上限を書く。回っている計画は次の読み直しで使う。"""
-    write.change_key(settings.Settings(None, None, env), KEY, settings.host_scope(env), limit)
+    """所有PC に上限を書く（コンテナの中では所有PC のコピー）。回っている計画は次の読み直しで使う。"""
+    write.remember(env, KEY, limit)
 
 
 def adopt_old_limit(folder: Path, env: Mapping[str, str]) -> None:
-    """前のバージョンが覚えた上限があれば、この環境のスコープへ移して消す。移す先に値があれば移す先を残す。"""
+    """前のバージョンが覚えた上限とコンテナのスコープの上限があれば、所有PC へ移して消す。移す先に値があれば移す先を残す。"""
+    write.adopt_retired(env, KEY)
     found = read_json(folder / OLD_FILE)
     if found is not None and LIMIT in found:
-        write.adopt(settings.Settings(None, None, env), KEY, settings.host_scope(env), found[LIMIT])
+        write.adopt(settings.Settings(None, None, env), KEY, settings.PC, found[LIMIT])
     (folder / OLD_FILE).unlink(missing_ok=True)
 
 

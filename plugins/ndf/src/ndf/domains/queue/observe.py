@@ -47,7 +47,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.contracts import limits
-from ndf.domains.queue import answers, start_waits, trigger, verifications
+from ndf.domains.queue import answers, decisions, start_waits, trigger, verifications
 from ndf.domains.queue.failures import count_failure, forget_user_stops, release_older_repeated, release_version_stops
 from ndf.domains.queue.pause import overdue
 from ndf.domains.queue.scope import AUTHORS, INSIDE, OUTSIDE, SCOPE
@@ -202,7 +202,9 @@ def _read_shared(world: World, main: str, entry: dict[str, Any]) -> None:
         entry[PARENTS] = sorted(world.parents(main))
         entry["queue"] = [n for n in entry["queue"] if n not in entry[PARENTS]]
     apply_verifications(world, main)
+    apply_decisions(world, main, entry)
     read_waits(world, main, entry)
+    ask_decisions(world, main, entry)
     read_facts(world, main, entry)
     read_scope(world, main, entry)
 
@@ -226,8 +228,27 @@ def apply_verifications(world: World, main: str) -> None:
             verifications.keep_result(main, question["id"], world.apply_verification(main, question))
 
 
+def apply_decisions(world: World, main: str, entry: dict[str, Any]) -> None:
+    """人が回答した決めることの質問で対象の Issue を変え、結果を残す（#6437）。変えられなければ次のサイクルでやり直す。
+    条件待ちを読む前に行い、チェックを付けた行をこのサイクルで揃ったと読む。"""
+    for question in decisions.unapplied_decisions(main):
+        with _keep_previous(f"決めることの質問 {question['id']} の回答で Issue を変えられない"):
+            applied = world.apply_decision(main, question)
+            start_waits.keep_baseline(entry[WAITS], applied["number"], applied["before"], applied["after"])
+            decisions.keep_applied(main, question["id"], applied)
+
+
+def ask_decisions(world: World, main: str, entry: Mapping[str, Any]) -> None:
+    """条件待ちの Issue に残る、まだ質問を出していない `decide:` の行を、`ndf ask` の質問にして 1 回だけ出す（#6437）。
+    出せなければ次のサイクルで出し直す。"""
+    for number, condition in decisions.to_ask(entry[WAITS], decisions.asked(main)):
+        with _keep_previous(f"#{number} の決めることを質問にできない"):
+            world.ask_decision(main, number, condition)
+
+
 def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
     """本文の `## 着手の条件` が揃うのを待つ Issue を読み、揃ったものをラベルを外してキューの先頭へ入れる（#6154）。
+    `check:` の行を持っていた Issue は、マージ後の確かめが済んだので、キューへ入れずに閉じる（#6386）。
     人の要望で人の作業を待たせた Issue は、キューへ入れずに判断し直す（#6330）。
     読めなければ前の値のまま続け、ラベルを外せなかった Issue は次の周で外し直す。"""
     with _keep_previous("条件待ちの Issue を読めない"):
@@ -239,6 +260,11 @@ def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
         start_waits.keep_people(entry)
     freed: list[int] = []
     for row in [w for w in entry[WAITS] if not start_waits.unmet_of(w)]:
+        if start_waits.verified(row):  # マージ後の確かめ（check:）が残っていた Issue は ndf run へ流し直さずに閉じる（#6386）
+            with _keep_previous(f"#{row['issue']} の確かめが済んだが閉じられない"):
+                world.close(main, row["issue"], start_waits.VERIFIED, "着手の条件がすべて済んだ（`check:` の行は ndf verify が確かめた）")
+                entry[WAITS] = [w for w in entry[WAITS] if w["issue"] != row["issue"]]
+            continue
         with _keep_previous(f"#{row['issue']} の条件待ちのラベルを外せない"):
             world.unlabel_waiting(main, row["issue"])
             freed.append(row["issue"])

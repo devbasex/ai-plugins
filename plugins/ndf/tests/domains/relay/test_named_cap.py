@@ -1,4 +1,4 @@
-"""上限の値を設定の relay.max_named から読み、消した環境変数を使わず、この環境のスコープへ書く（#3989 の決定 4・#6247）。"""
+"""上限の値を設定の relay.max_named から読み、消した環境変数を使わず、所有PC へ書く（#3989 の決定 4・#6247・#6435）。"""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ def env(tmp_path):
 
 
 def _host_file(env):
-    return settings.scope_dir(env) / f"{settings.host_scope(env)}.json"
+    return settings.scope_dir(env) / "pc.json"
 
 
 def test_the_setting_comes_before_the_limits_and_the_removed_env_is_not_used(env):
@@ -25,7 +25,7 @@ def test_the_setting_comes_before_the_limits_and_the_removed_env_is_not_used(env
     assert named_cap.read({**env, "NDF_RELAY_MAX_NAMED": "2"}) == Cap(6, "default")
     named_cap.write_cap(env, 4)
     assert json.loads(_host_file(env).read_text())["relay"] == {"max_named": 4}
-    assert named_cap.read(env) == Cap(4, settings.host_scope(env))
+    assert named_cap.read(env) == Cap(4, "pc")
     # 同じプロセスの次の読みが書いた値を返す（持ち越さない）
     named_cap.write_cap(env, 1)
     assert named_cap.read(env).value == 1
@@ -72,3 +72,26 @@ def test_the_old_machine_setting_moves_once_and_is_removed(env, tmp_path, old, w
     assert named_cap.read(env).value == after and not path.exists()
     named_cap.adopt_old_cap(env, tmp_path / "state")  # 2 回目は移すものが無い
     assert named_cap.read(env).value == after
+
+
+@pytest.mark.parametrize("inside", ["0", "1"])
+def test_the_cap_goes_to_the_pc_scope_inside_and_outside_a_container(env, monkeypatch, inside):
+    """コンテナのスコープは廃止した（#6435）。コンテナの中でも、所有PC（のコピー）に書く。"""
+    monkeypatch.setattr(settings, "CONTAINER_MARKERS", ())
+    here = {**env, settings.CONTAINER_ENV: inside}
+    named_cap.write_cap(here, 3)
+    assert named_cap.read(here) == Cap(3, "pc")
+    assert not (settings.scope_dir(here) / "container.json").exists()
+
+
+@pytest.mark.parametrize(("pc", "after"), [(None, 2), (5, 5)])
+def test_the_cap_left_in_the_retired_container_scope_moves_to_the_pc_scope(env, tmp_path, pc, after):
+    """前のバージョンがコンテナのスコープに書いた上限は、所有PC へ移して消す。所有PC に値があれば所有PC を残す（#6435）。"""
+    if pc is not None:
+        named_cap.write_cap(env, pc)
+    left = settings.scope_dir(env) / "container.json"
+    left.parent.mkdir(parents=True, exist_ok=True)
+    left.write_text(json.dumps({"version": 1, "relay": {"max_named": 2}, "run": {"repairs": 1}}), encoding="utf-8")
+    named_cap.adopt_old_cap(env, tmp_path / "state")
+    assert named_cap.read(env) == Cap(after, "pc")
+    assert json.loads(left.read_text(encoding="utf-8")) == {"version": 1, "run": {"repairs": 1}}

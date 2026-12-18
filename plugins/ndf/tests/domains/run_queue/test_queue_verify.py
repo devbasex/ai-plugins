@@ -1,0 +1,264 @@
+"""マージ後に残る `check:` の確かめを、環境ごとにまとめて流し、結果を元の Issue に書く（#6386）。"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+import pytest
+from ndf import contracts
+from ndf.domains.queue import start_waits, verify_plan, verify_results, verify_steps
+from ndf.domains.run import start_conditions as sc
+
+AT = datetime(2026, 12, 18, 9, 0, tzinfo=timezone.utc)
+CONTEXT = {
+    "at": "2026-12-18T09:00Z",
+    "version": "12.4.11",
+    "environment": "trial-session",
+    "verify_issue": 201,
+    "since": "2026-12-18T00:00Z",
+}
+ENVIRONMENTS = {
+    "trial-session": {"about": "試し用のセッション", "reach": "ndf verify session", "parallel": 1},
+    "staging-screen": {"about": "検証環境の画面", "reach": "playwright", "parallel": 2},
+}
+RESTART = "check: trial-session: 試し用のセッションを止めて再開し、実行が続くことを見る"
+STATUS = "check: trial-session: 再開した後の `ndf run --status` に止まりが出ないことを見る"
+SCREEN = "check: staging-screen: 一覧の画面を開き、件数が出ることを見る"
+LOGIN = "human: 本人のアカウントでログインし直す"
+
+
+def _answer(row: str, result: str, **given: Any) -> dict[str, Any]:
+    """AI の行の回答（決まった形の JSON の 1 行）。"""
+    return {"row": row, "result": result, "evidence": "", "shots": [], "reason": "", "watch": [], **given}
+
+
+def _body(*rows: str) -> str:
+    return "直す\n\n## 着手の条件\n\n" + "".join(f"- {r}\n" for r in rows) + "\n## 進行\n\nマージした\n"
+
+
+class Issues:
+    """Issue の管理先の代わり。本文・閉じた Issue・起票を覚える。"""
+
+    def __init__(self, bodies: Mapping[int, str]) -> None:
+        self.bodies = dict(bodies)
+        self.closed: set[int] = set()
+        self.filed: list[tuple[str, str]] = []
+        self.labels: dict[int, list[str]] = {}
+
+    def link(self, number: int) -> str:
+        return f"https://github.com/o/r/issues/{number}"
+
+    def body(self, number: int) -> str:
+        return self.bodies[number]
+
+    def file(self, title: str, text: str, after: str) -> str:
+        for i, (found, _) in enumerate(self.filed):
+            if found == title:
+                return self.link(900 + i)
+        self.filed.append((title, text))
+        self.bodies[900 + len(self.filed) - 1] = text
+        return self.link(900 + len(self.filed) - 1)
+
+    def put_in_body(self, number: int, heading: str, section: str) -> None:
+        self.bodies[number] = sc.put_section(self.bodies[number], section, heading)
+
+    def is_closed(self, number: int) -> bool:
+        return number in self.closed
+
+    def close(self, number: int, note: str) -> None:
+        self.closed.add(number)
+
+    def add_label(self, number: int, name: str) -> None:
+        self.labels.setdefault(number, []).append(name)
+
+
+def _waits(bodies: Mapping[int, str]) -> list[dict[str, Any]]:
+    rows = [{"number": n, "updated_at": "t1", "body": b} for n, b in bodies.items()]
+    return start_waits.refreshed_waits(rows, [])
+
+
+def _sorted_all(rows: Sequence[Mapping[str, Any]], sort: str = verify_plan.VERIFIABLE) -> dict[str, Any]:
+    return {verify_plan.line_key(r): verify_plan.settle_sort(r, {"sort": sort, "reason": "環境で見られる"}, ENVIRONMENTS) for r in rows}
+
+
+# --- 条件の形と ndf run ---
+
+
+def test_check_の行は環境の名前と確かめることを持ち_条件の形に数え_チェックが付くまで揃わない() -> None:
+    got = sc.read_conditions(_body(RESTART, LOGIN, "check: 環境の名前が無い"))
+    assert [(c["kind"], c.get("environment")) for c in got] == [("check", "trial-session"), ("human", None), ("human", None)]
+    assert sc.typed(SCREEN) is True
+    waits = _waits({101: _body(RESTART), 102: _body(f"[x] {RESTART}")})
+    assert [start_waits.unmet_of(w) != [] for w in waits] == [True, False]
+    assert start_waits.human_work_of(waits[0]) == []  # 人の作業として知らせない
+
+
+def test_ndf_run_は環境で確かめられる条件を_check_で書き_同じ趣旨の行を重ねない() -> None:
+    section = sc.conditions_section([SCREEN, f"{SCREEN}。", "check:  staging-screen:  一覧の画面を開き 件数が出ることを見る", LOGIN, LOGIN])
+    assert [(c["kind"], c["text"]) for c in sc.read_conditions(section)] == [("check", SCREEN), ("human", LOGIN)]
+    text = (contracts.contracts_dir() / "workflow/run/build.md").read_text(encoding="utf-8")
+    assert "`check: <環境の名前>: 確かめること`" in text and "{environments}" in text
+    assert "AI が環境で確かめられることは human でなく check で書く" in text
+
+
+# --- 集めて環境ごとにまとめ、流す ---
+
+
+def test_複数の_Issue_の条件を環境ごとの確かめにまとめ_揃っていない_Issue_の行は集めない() -> None:
+    bodies = {
+        101: _body(RESTART),
+        102: _body(STATUS, LOGIN),
+        103: _body(SCREEN, "check: pc-2: 0.4.3 に更新した PC で起動できることを見る"),
+        104: _body("after: o/r#1", "check: trial-session: まだ集めない"),
+    }
+    rows = verify_plan.checkable_rows(_waits(bodies))
+    assert [r["issue"] for r in rows] == [101, 102, 103, 103]
+    sorted_ = _sorted_all(rows)
+    groups = verify_plan.by_environment(rows, sorted_)
+    assert {env: [r["issue"] for r in found] for env, found in groups.items()} == {"trial-session": [101, 102], "staging-screen": [103]}
+    assert sorted_[verify_plan.line_key(rows[3])]["sort"] == verify_plan.LACKING  # 設定に無い環境は手段が足りない
+    assert verify_plan.unsorted_rows(rows, sorted_) == []  # 仕分けを使い回し、次の周は AI を呼ばない
+
+
+def test_違う環境は並列に流し_同じ環境は_parallel_を超えずに順番に流す() -> None:
+    pending = [
+        {"issue": 201, "environment": "trial-session"},
+        {"issue": 202, "environment": "trial-session"},
+        {"issue": 203, "environment": "staging-screen"},
+    ]
+    first = verify_plan.pick_verify_runs(pending, [], ENVIRONMENTS, slots=3, free=3)
+    assert [p["issue"] for p in first] == [201, 203]  # 202 は同じ環境の 201 が終わるまで待つ
+    after = verify_plan.pick_verify_runs([pending[1]], [first[1]], ENVIRONMENTS, slots=3, free=1)
+    assert [p["issue"] for p in after] == [202]
+    two = [{"issue": 204, "environment": "staging-screen"}, {"issue": 205, "environment": "staging-screen"}]
+    assert len(verify_plan.pick_verify_runs(two, [], ENVIRONMENTS, slots=3, free=3)) == 2  # parallel が 2 の環境
+
+
+def test_空いたスロットは確かめのスロットまで確かめが先に取り_超えると新しい_Issue_に回す() -> None:
+    pending = [{"issue": 201, "environment": "trial-session"}, {"issue": 203, "environment": "staging-screen"}]
+    slots = verify_plan.effective_slots(2, concurrency=7)
+    assert len(verify_plan.pick_verify_runs(pending, [], ENVIRONMENTS, slots, free=1)) == 1  # 1 つ空けば確かめが先に取る
+    running = [{"issue": 200, "environment": "x"}, {"issue": 199, "environment": "y"}]
+    assert verify_plan.pick_verify_runs(pending, running, ENVIRONMENTS, slots, free=3) == []  # 確かめのスロットに達した
+    assert verify_plan.pick_verify_runs([], [], ENVIRONMENTS, slots, free=7) == []  # 確かめが無ければ全部を ndf run に
+    assert verify_plan.effective_slots(9, concurrency=3) == 2 and verify_plan.effective_slots(1, concurrency=1) == 0
+
+
+# --- 結果を元の Issue に書く ---
+
+
+def test_証拠のある通ったは_check_の行にチェックを付け_全部済めば元の_Issue_を閉じる() -> None:
+    issues = Issues({101: _body(RESTART)})
+    rows = [{"issue": 101, "text": RESTART}]
+    got = verify_results.write_answers(issues, rows, [_answer(RESTART, "passed", evidence="exit=0 run continued")], CONTEXT, lambda p: True)
+    assert got[0]["checked"] is True and got[0]["closed"] is True
+    assert sc.all_checked(issues.bodies[101]) and "exit=0 run continued" in issues.bodies[101]
+    assert sc.section_text(issues.bodies[101], "## 進行") == "マージした"  # 人の作業が済んだこととして読まれる `## 進行` は書かない
+    verify_results.write_answers(issues, rows, [_answer(RESTART, "passed", evidence="exit=0 run continued")], CONTEXT, lambda p: True)
+    assert sc.section_text(issues.bodies[101], verify_results.RESULTS).count("\n") == 0  # 2 回書いても 1 回と同じ
+
+
+@pytest.mark.parametrize("answer", [{"evidence": ""}, {"evidence": "画面を見た", "shots": ["/tmp/無い.png"]}, {"evidence": "  "}])
+def test_証拠の無い通ったは確かめられなかったとして書き_チェックを付けない(answer: dict[str, Any]) -> None:
+    issues = Issues({101: _body(RESTART)})
+    got = verify_results.write_answers(
+        issues, [{"issue": 101, "text": RESTART}], [_answer(RESTART, "passed", **answer)], CONTEXT, lambda p: False
+    )
+    assert (got[0]["result"], got[0]["checked"], got[0]["closed"]) == ("unverified", False, False)
+    assert not sc.read_conditions(issues.bodies[101])[0]["checked"]
+
+
+def test_AI_が人にしかできない行を通ったと返しても_本文の行は変わらない() -> None:
+    body = _body(STATUS, LOGIN)
+    issues = Issues({102: body})
+    rows = [{"issue": 102, "text": STATUS}]
+    answers = [_answer(LOGIN, "passed", evidence="ログインした"), _answer(STATUS, "passed", evidence="止まりなし")]
+    verify_results.write_answers(issues, rows, answers, CONTEXT, lambda p: True)
+    checked = {c["text"]: c["checked"] for c in sc.read_conditions(issues.bodies[102])}
+    assert checked[LOGIN] is False and 102 not in issues.closed
+    verify_results.apply_result(
+        issues, {"issue": 102, "text": LOGIN}, _answer(LOGIN, "passed", evidence="x"), CONTEXT
+    )  # 行として渡されても
+    assert {c["text"]: c["checked"] for c in sc.read_conditions(issues.bodies[102])}[LOGIN] is False
+
+
+def test_通らなかった条件は不具合の_Issue_を起票し_元の_Issue_からたどれる() -> None:
+    issues = Issues({103: _body(SCREEN)})
+    rows = [{"issue": 103, "text": SCREEN}]
+    answer = [_answer(SCREEN, "failed", evidence="件数の欄が空", reason="件数が出ない")]
+    got = verify_results.write_answers(issues, rows, answer, CONTEXT, lambda p: True)
+    verify_results.write_answers(issues, rows, answer, CONTEXT, lambda p: True)  # 次の周で同じ結果でも 2 件にしない
+    assert len(issues.filed) == 1 and issues.link(103) in issues.filed[0][1]
+    assert got[0]["filed"] in sc.section_text(issues.bodies[103], verify_results.RESULTS)
+    assert not sc.read_conditions(issues.bodies[103])[0]["checked"] and 103 not in issues.closed
+
+
+def test_検証困難は行を外して元の_Issue_を閉じ_起きたことを検知する_Issue_を切り出す() -> None:
+    long = "check: trial-session: 24 時間触らずに置いた後、再ログインを求めることを見る"
+    issues = Issues({104: _body(long)})
+    answer = _answer(
+        long,
+        "difficult",
+        reason="24 時間の放置に試し用のセッションを丸 1 日占める",
+        watch=["count: `is:issue label:relogin` >= 1", "人が見る"],
+    )
+    got = verify_results.write_answers(issues, [{"issue": 104, "text": long}], [answer], CONTEXT, lambda p: True)
+    assert got[0]["closed"] is True and sc.read_conditions(issues.bodies[104]) == []
+    assert "丸 1 日占める" in sc.section_text(issues.bodies[104], verify_results.RESULTS)
+    ((title, text),) = issues.filed
+    assert [c["kind"] for c in sc.read_conditions(text)] == ["count"] and issues.labels == {900: [verify_results.WATCH_LABEL]}
+    row = {"issue": 104, "text": long, "environment": "trial-session"}
+    assert (
+        verify_plan.settle_sort(row, {"sort": "difficult", "reason": " "}, ENVIRONMENTS)["sort"] == verify_plan.VERIFIABLE
+    )  # 理由が空なら戻す
+
+
+# --- ステップと続き ---
+
+
+class Ai:
+    """AI のステップの代わり。呼ばれたステップの番号を覚え、`stop_at` で止まる（落ちた実行の代わり）。"""
+
+    def __init__(self, stop_at: int | None = None) -> None:
+        self.called: list[int] = []
+        self.stop_at = stop_at
+
+    def __call__(self, index: int, step: Mapping[str, Any]) -> list[dict[str, Any]]:
+        if index == self.stop_at:
+            raise RuntimeError("止まった")
+        self.called.append(index)
+        return [_answer(step["row"], "passed", evidence=f"step {index}")]
+
+
+def test_途中で止まった確かめの続きは_済んだステップを行わず次のステップから進む() -> None:
+    saved: list[dict[str, Any]] = []
+    job = verify_steps.new_job([{"kind": "ai", "row": RESTART}, {"kind": "ai", "row": STATUS}])
+    first = Ai(stop_at=1)
+    with pytest.raises(RuntimeError):
+        verify_steps.proceed(job, [RESTART, STATUS], first, lambda c: True, AT, lambda j: saved.append(dict(j)))
+    resumed = saved[-1]
+    again = Ai()
+    assert verify_steps.proceed(resumed, [RESTART, STATUS], again, lambda c: True, AT, lambda j: None) == verify_steps.FINISHED
+    assert (first.called, again.called) == ([0], [1]) and set(resumed["answers"]) == {RESTART, STATUS}
+    verify_steps.proceed(resumed, [RESTART, STATUS], again, lambda c: True, AT, lambda j: None)  # もう一度実行しても確かめ直さない
+    assert again.called == [1]
+
+
+def test_待つステップの間はスロットを返し_待ち終わると続きから_AI_を呼ぶ() -> None:
+    job = verify_steps.new_job([{"kind": "wait", "seconds": 3600, "cap": 7200}, {"kind": "ai", "row": RESTART}])
+    ai = Ai()
+    assert verify_steps.proceed(job, [RESTART], ai, lambda c: False, AT, lambda j: None) == verify_steps.WAITING
+    assert verify_steps.holds_slot(job) is False and ai.called == []
+    assert verify_steps.proceed(job, [RESTART], ai, lambda c: False, AT + timedelta(minutes=30), lambda j: None) == verify_steps.WAITING
+    assert verify_steps.proceed(job, [RESTART], ai, lambda c: False, AT + timedelta(hours=1), lambda j: None) == verify_steps.FINISHED
+    assert ai.called == [1]  # 待ち始めた時刻を数え直さない
+
+
+def test_上限を超えて待つと後の行を確かめられなかったとして手順を終える() -> None:
+    job = verify_steps.new_job([{"kind": "wait", "until": "test -f /tmp/ready", "cap": 600}, {"kind": "ai", "row": RESTART}])
+    ai = Ai()
+    verify_steps.proceed(job, [RESTART], ai, lambda c: False, AT, lambda j: None)
+    assert verify_steps.proceed(job, [RESTART], ai, lambda c: False, AT + timedelta(seconds=601), lambda j: None) == verify_steps.FINISHED
+    assert ai.called == [] and job["answers"][RESTART]["result"] == verify_results.UNVERIFIED

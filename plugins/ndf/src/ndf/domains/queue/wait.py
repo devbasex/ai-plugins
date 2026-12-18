@@ -23,6 +23,8 @@ LIMIT = "queue.wait"
 TOOL_NAME = cli.tool_of("ndf.domains.queue.cli")
 # 戻った理由: 知らせる事象・上限の秒・スーパーバイザーが居ない
 EVENT, TIMEOUT, GONE = "event", "timeout", "gone"
+# 棚卸しの事象が持つ結果の値（直した件数・閉じた件数・人の判断待ち。#6439）
+STOCKTAKE_KEYS = frozenset({"fixed", "closed", "pending"})
 # 要約に並べる事象の種類と見出し
 _LABELS = (
     (events.RELEASED, "出したバージョン"),
@@ -87,9 +89,13 @@ def wait_events(folder: Path, after: Optional[int], alive: Callable[[], bool]) -
 
 
 def _item(event: Mapping[str, Any]) -> dict[str, Any]:
+    repo = {} if event["repo"] is None else {"repo": event["repo"]}
+    if STOCKTAKE_KEYS <= event.keys():  # 棚卸しの結果（#6439）
+        found = {k: event[k] for k in STOCKTAKE_KEYS}
+        result = events.DONE if event["kind"] == events.STOCKTAKE else event["kind"]
+        return {"kind": events.STOCKTAKE, "name": event["name"], **repo, "result": result, "reason": event["reason"], **found}
     released = event["kind"] in (events.RELEASED, events.ASKING, events.STUCK)
     kind = "issue" if event["name"].startswith("#") else "release" if released else "queue"
-    repo = {} if event["repo"] is None else {"repo": event["repo"]}
     return {"kind": kind, "name": event["name"], **repo, "result": event["kind"], "reason": event["reason"]}
 
 
@@ -100,7 +106,7 @@ def _summary(seen: Seen, metrics: Mapping[str, Any]) -> str:
         names = [e["name"] for e in seen.found if e["kind"] == kind]
         if names:
             parts.append(f"{label}: {' '.join(dict.fromkeys(names))}")
-    parts += [e["reason"] for e in seen.found if e["kind"] in (events.IDLE, events.PAUSED)]
+    parts += [e["reason"] for e in seen.found if e["kind"] in (events.IDLE, events.PAUSED, events.STOCKTAKE)]
     changed = "。".join(parts) if parts else "前の待ちから変化は無い"
     now = f"流している {metrics['running']} 件・キュー {metrics['queued']} 件・回答を待つ質問 {metrics['asking']} 件"
     gone = "計画を回しているプロセスが居ない（ndf supervisor --detach で回し直す）。" if seen.why == GONE else ""

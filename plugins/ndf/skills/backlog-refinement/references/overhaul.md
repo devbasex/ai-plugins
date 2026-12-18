@@ -25,8 +25,8 @@
 
 ## 付け直しと戻し
 
-大方針は先に起票し（1 回目の `apply`）、番号が付いてから付け直す（2 回目の `apply`）。2 回目の plan には
-`"depth": "overhaul"`・`"policy_verdict": "follow"`（1 回目の MVV 判定）と `reparent` を書く。
+大方針は先に起票し（1 回目の `apply`）、番号が付いてから付け直す（2 回目の `apply`）。1 回目の MVV 判定が
+「従う」のときだけ、2 回目の plan に `reparent` を書く。
 判定が「従う」以外なら付け直しへ進まず（`not_reparented`）、大方針は `needs-decision` を付けて人の判断待ちに置く。
 新しい承認ゲートは作らない。
 

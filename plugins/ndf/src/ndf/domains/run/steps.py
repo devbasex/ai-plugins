@@ -21,6 +21,7 @@ from ndf.domains.run import (
     children,
     ci_rerun,
     compose,
+    criteria_marks,
     debt,
     deploys,
     destination,
@@ -35,15 +36,16 @@ from ndf.domains.run import (
     regenerate,
     reviews,
     room,
+    step_settings,
     stops,
     terms,
 )
 from ndf.domains.run import switch as mode_switch
 from ndf.domains.run.claims import call_or_say
 from ndf.domains.run.docs import docs
-from ndf.domains.run.flow import RERUN_REASON, Action, Job, definition_file
+from ndf.domains.run.flow import RERUN_REASON, Action, Job, Settled, definition_file
 from ndf.domains.run.gate import approve_merge
-from ndf.domains.run.outside import Answer, Behind, Conflict, Failed
+from ndf.domains.run.outside import NO_COMMENTS, Answer, Behind, Conflict, Failed
 from ndf.domains.run.pr_text import Part
 from ndf.domains.worktree import deps
 from ndf.testing import means
@@ -131,6 +133,7 @@ def _ask(job: Job, step: Mapping[str, Any], failure: Optional[str], **extra: str
     scoped = [s[SCOPE_KEY] for s in json_pointer.value_of(project, SUITES, []) if s.get("kind") != "lint" and SCOPE_KEY in s]
     commands = [*check_commands(project), *(f"{c}（{{paths}} は触った所のテスト）" for c in scoped)]
     step, paths = refactoring.step_for(step, job.outside.issue(job.number)["title"], tree)
+    found = step_settings.opened(job.main)
     prompt = job.prompt(
         step,
         worktree=tree,
@@ -139,6 +142,8 @@ def _ask(job: Job, step: Mapping[str, Any], failure: Optional[str], **extra: str
         commits=step["commits"] if "commits" in step else NO_COMMITS,
         rules=step.get("rules"),  # テストと実装の工程だけが持ち、直す工程の指示は使わない
         glossary=terms.guide(tree),
+        environments=", ".join(step_settings.environment_names(found)) or "設定に無い（verify.environments）",
+        settle_rule=step_settings.settle_rule(found),
         **paths,
         **extra,
     )
@@ -215,7 +220,7 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     git, data = Git(job.tree), job.data
     commit_pending(job, git, lambda: f"{data['commit']}\n\nRefs {job.outside.tracker().ref(job.number)}")
     if git.run("rev-list", "--count", f"{data['remote']}/{data['base']}..HEAD").strip() == "0":
-        raise Failed(stops.NO_CHANGE, note=stops.no_change_note())
+        _settle_unchanged(job)
     while not prior.push(job, git):  # リモートの続きをマージした。合わせた結果は PR の CI が確かめる
         pass
     title, body = _pull_text(job)
@@ -229,6 +234,30 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     if gate.approval_asked(job):  # 承認の前にマージしない指定の Issue は下書きで出す。外すのは承認の工程（#6300）
         gate.hold_draft(job)
     job.say(f"PR #{data['pr']} を出した")
+
+
+def _settle_unchanged(job: Job) -> None:
+    """AI が何も変えなかった Issue を、受け入れ条件がマージ済みの PR とテストで満たされていれば閉じて終える（`flow.Settled`。#6457）。
+
+    満たされているとは、本文の `## 受け入れ条件` の章のチェックの無い行がすべて、AI が満たしたとテストの名前を添えて回答した条件で、
+    AI が満たせないと回答した条件が無く、この Issue の作業ブランチからマージした PR があることである。満たせば行にチェックを付け、
+    根拠（PR とテストの名前）を本文の章に書いて閉じる。満たされない行があれば、その行を理由に添えて今まで通り止まる。"""
+    body = job.outside.issue(job.number)["body"].removesuffix(NO_COMMENTS)
+    done = criteria_marks.tested_criteria(material.answered_criteria(job.data))
+    left = criteria_marks.left_criteria(body, done, job.data["unmet"])
+    if left:
+        raise Failed(f"{stops.NO_CHANGE}（満たされない受け入れ条件: {' / '.join(left)}）", note=stops.no_change_note())
+    if not criteria_marks.open_criteria(body):  # 判定する行が無い
+        raise Failed(stops.NO_CHANGE, note=stops.no_change_note())
+    merged = job.outside.merged_pull(job.data["branch"])
+    if merged is None:
+        raise Failed(f"{stops.NO_CHANGE}（受け入れ条件は満たされているが、マージした PR が見つからない）", note=stops.no_change_note())
+    url = pull_url(job.outside.repo, merged.number)
+    why = criteria_marks.grounds(body, done, url)
+    job.outside.check_criteria(job.number, done)
+    job.outside.append_to_issue(job.number, why)
+    job.outside.close_issue(job.number, why)
+    raise Settled(f"受け入れ条件がマージ済みの {url} とテストで満たされているので、Issue を閉じた")
 
 
 def commit_pending(job: Job, git: Git, message: Callable[[], str]) -> None:
@@ -458,6 +487,9 @@ def wrap_up(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
 
     残りが確かめだけ（コードの作業が無い）なら、残りを本文の `## 着手の条件` に書いて条件待ちのラベルを付け、`ndf supervisor` が
     条件の揃った周で流す（#6154）。書けなくても片付けは続ける（`ndf supervisor` は確かめ待ちとして残す）。"""
+    done = criteria_marks.tested_criteria(material.answered_criteria(job.data))
+    if done:  # PR の本文で確かめたと書いた受け入れ条件の行にチェックを付ける。付けられなくても片付けは続ける（#6457）
+        call_or_say(job, "確かめた受け入れ条件の行にチェックを付けられない", lambda: job.outside.check_criteria(job.number, done))
     if job.data.get("unmet"):
         job.say(f"満たしていない受け入れ条件が {len(job.data['unmet'])} 件あるので Issue を閉じない")
         if not leftover.code_left(job.data):

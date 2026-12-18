@@ -3,7 +3,7 @@
 worktree の作成と行を始めるレーンの起動の前に、worktree の保存先とステートマシンの DB の保存先を確かめ、空きが下限を
 下回っていれば新しい作業を止める（満杯になってから AI の作業と DB の書き込みが失敗するのを避ける）。
 
-- 下限は設定のキー `worktree.disk.free_floor_gib`（所有PC・コンテナ・メインディレクトリの `.ndf/worktree.json` のうち大きい値。#6247）。
+- 下限は設定のキー `worktree.disk.free_floor_gib`（所有PC・メインディレクトリの `.ndf/worktree.json` のうち大きい値。#6247）。
   どこにも無ければファイルシステムの大きさに上限の設定
   `worktree.disk-floor` の `ratio` を掛け、`min_gib` 以上・`max_gib` 以下に収めた値。0 は確かめない
 - 設定の形が違えば `FloorInvalid` で止める。既定の値に置き換えて進めない

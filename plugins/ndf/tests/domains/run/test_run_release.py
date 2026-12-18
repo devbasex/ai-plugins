@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import time
 from collections.abc import Callable
@@ -50,6 +51,7 @@ class Hub:
         self.refusal: Callable[[], object] | None = None  # 戻す PR のマージを断るときに呼ぶ関数
         self.bodies: dict[int, str] = {}  # 含む PR の本文（無ければ変更点だけ）
         self.issue_rows: dict[int, dict] = {}  # 番号ごとの Issue（`state`・`body`）
+        self.comments: dict[int, list[str]] = {}  # Issue ごとに書いたコメント
 
     def add_pr(self, version: str, merged: bool) -> github.Pull:
         pr = github.Pull(len(self.prs) + 9, "open", merged, "a" * 40, f"release/v{version}", "main", "", "clean", "t", "OWNER", "b" * 40)
@@ -70,8 +72,18 @@ class Hub:
 
     def rest(self, method: str, path: str, payload: dict | None = None) -> dict:
         if method == "POST" and path.endswith("/issues"):
-            self.issues.append({**(payload or {}), "html_url": f"https://example.invalid/issues/{len(self.issues) + 1}"})
+            number = 100 + len(self.issues)
+            self.issues.append(
+                {**(payload or {}), "number": number, "state": "open", "html_url": f"https://example.invalid/issues/{number}"}
+            )
             return self.issues[-1]
+        if (issue := re.fullmatch(r"/repos/o/r/issues/(\d+)(/comments)?", path)) is not None:  # 元の Issue を読む・コメントする・閉じる
+            row = self.issue_rows[int(issue[1])]
+            if issue[2]:
+                self.comments.setdefault(int(issue[1]), []).append(payload["body"])
+            elif method == "PATCH":
+                row["state"] = payload["state"].upper()
+            return {"state": row["state"].lower()}
         if method == "POST":
             self.created.append(payload or {})
             if payload["head"] == "main":
@@ -89,7 +101,7 @@ class Hub:
     def pages(self, path: str, query: dict) -> list[dict]:
         if path.endswith("/pulls"):  # 開いた PR の一覧（REST の一覧は merged を持たない）
             return [{"number": p.number, "head": {"ref": p.head_ref}} for p in self.prs if not p.merged and p.base_ref == query["base"]]
-        return self.issues
+        return [i for i in self.issues if "labels" not in query or query["labels"] in i.get("labels", [])]
 
     def pulls_by_head(self, branches: list[str]) -> dict[str, list[github.Pull]]:
         return {b: [p for p in self.prs if p.head_ref == b] for b in branches}
@@ -604,6 +616,53 @@ def test_pull_without_a_record_is_read_from_its_issue(made: SimpleNamespace) -> 
     with pytest.raises(run_release.ApprovalWaiting) as again:
         run_release.release("patch", made.work)
     assert again.value.approval["risks"] == [run_release.gate.NO_RISK]
+
+
+def test_checks_left_in_included_issues_move_to_one_issue_and_the_originals_close_on_release(made: SimpleNamespace) -> None:
+    """含む PR が閉じずに残した Issue の確認を「v<バージョン> の確認」に集め、版上げのマージと同時に元の Issue を閉じる（#6453）。"""
+    made.hub.bodies[5] = "## 利用者向けの変化\n\n- 速くなる\n\nRefs #3\n"
+    labels = {"nodes": [{"name": run_release.release_checks.start_conditions.LABEL}]}
+    made.hub.issue_rows[3] = {"number": 3, "state": "OPEN", "body": "## 着手の条件\n\n- human: 実機で画面を見る\n", "labels": labels}
+    run_release.release("patch", made.work)
+    (summary,) = made.hub.issues
+    assert summary["title"] == "v1.2.4 の確認" and "- human: 実機で画面を見る（#3・PR #5）" in summary["body"]
+    assert made.hub.issue_rows[3]["state"] == "CLOSED" and f"#{summary['number']}" in made.hub.comments[3][0]
+
+
+STAGED_BODY = (
+    "## 着手の条件\n\n"
+    "- [x] check: qa: 一覧の画面を開き、件数が出ることを見る\n"
+    "- check: qa: 保存した後に一覧へ戻ることを見る\n\n"
+    "## 確かめの結果\n\n"
+    "- 2026-12-18 ndf 12.4.11 qa #201: 通った（件数 12 が出た）\n"
+)
+
+
+def test_issue_6454_staging_のリポジトリは版上げの_PR_の承認資料に検証環境での確認の証跡が載る(made: SimpleNamespace) -> None:
+    """verify.settled_at が staging なら、含む PR が閉じる Issue の済んだ行・残った行・確かめの結果を承認資料に載せ、残った行を危険に出す。"""
+    _develop_to_main(made, "production")
+    _write(made.work, ".ndf/settings.json", {"version": 1, "verify": {"settled_at": "staging"}})
+    made.hub.bodies[6] = "## 利用者向けの変化\n\n- 速くなる\n\nCloses #3\n"
+    made.hub.issue_rows[3] = {"number": 3, "state": "CLOSED", "body": STAGED_BODY}
+    with pytest.raises(run_release.ApprovalWaiting) as waiting:
+        run_release.release("patch", made.work)
+    approval = waiting.value.approval
+    assert approval["staging_checks"] == {
+        "done": ["#3: check: qa: 一覧の画面を開き、件数が出ることを見る"],
+        "left": ["#3: check: qa: 保存した後に一覧へ戻ることを見る"],
+        "evidence": ["#3: - 2026-12-18 ndf 12.4.11 qa #201: 通った（件数 12 が出た）"],
+    }
+    assert approval["risks"] == ["検証環境で確かめていない: #3: check: qa: 保存した後に一覧へ戻ることを見る"]
+
+
+def test_issue_6454_既定の_release_のリポジトリは版上げの_PR_の承認資料に検証環境の証跡を足さない(made: SimpleNamespace) -> None:
+    _develop_to_main(made, "production")
+    made.hub.bodies[6] = "## 利用者向けの変化\n\n- 速くなる\n\nCloses #3\n"
+    made.hub.issue_rows[3] = {"number": 3, "state": "CLOSED", "body": STAGED_BODY}
+    with pytest.raises(run_release.ApprovalWaiting) as waiting:
+        run_release.release("patch", made.work)
+    assert "staging_checks" not in waiting.value.approval
+    assert waiting.value.approval["risks"] == [run_release.gate.NO_RISK]
 
 
 def test_trunk_asks_on_the_bump_pull_when_the_target_is_release_pr(made: SimpleNamespace) -> None:

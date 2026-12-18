@@ -21,8 +21,11 @@ from ndf import identity, place_paths
 from ndf.adapters import git_layout
 
 # 設定のスコープ。後ろほど優先する
-DEFAULT, USER, PC, CONTAINER, REPO, LOCAL, LAUNCH = "default", "user", "pc", "container", "repo", "local", "launch"
-HOST_SCOPES = (USER, PC, CONTAINER)
+DEFAULT, USER, PC, REPO, LOCAL, LAUNCH = "default", "user", "pc", "repo", "local", "launch"
+HOST_SCOPES = (USER, PC)
+# 廃止したコンテナのスコープ（#6435）。コンテナはセッションに紐づいて短命なので、コンテナごとに設定を持たない。
+# 残っている `container.json` の値は使わず、`retired` が案内する
+CONTAINER = "container"
 SCOPES = (DEFAULT, *HOST_SCOPES, REPO, LOCAL, LAUNCH)
 # 重ね方
 OVERRIDE, DEEP, MIN, MAX = "override", "deep", "min", "max"
@@ -30,8 +33,9 @@ OVERRIDE, DEEP, MIN, MAX = "override", "deep", "min", "max"
 NORMAL, GUARD, COMMAND = "normal", "guard", "command"
 # 使わなかった理由
 OVERRIDDEN, NOT_ALLOWED, INVALID, UNKNOWN, REMOVED = "overridden", "scope_not_allowed", "invalid", "unknown_key", "removed"
+RETIRED = "scope_retired"  # 廃止したスコープに残っている値
 LARGER, SMALLER = "larger", "smaller"  # 小さい方・大きい方で比べて負けた値
-# スコープを持つ新しいキーのファイル。ユーザー・所有PC・コンテナのファイルも、このファイルのバージョンの決まりを使う
+# スコープを持つ新しいキーのファイル。ユーザー・所有PC のファイルも、このファイルのバージョンの決まりを使う
 SHARED_FILE = place_paths.name_in_place("scoped-settings")
 # リポジトリの設定の保存先（`.ndf`）
 SETTINGS_DIR = identity.FIXED_WORDS["ndf_settings_dir"]
@@ -251,7 +255,7 @@ def _range_error(value: float, schema: Mapping[str, Any]) -> Optional[str]:
 
 
 def scope_dir(env: Mapping[str, str]) -> Path:
-    """ユーザー・所有PC・コンテナの設定の保存先（`${XDG_CONFIG_HOME:-~/.config}/ndf/settings`）。"""
+    """ユーザー・所有PC の設定の保存先（`${XDG_CONFIG_HOME:-~/.config}/ndf/settings`）。"""
     base = Path(env["XDG_CONFIG_HOME"]) if env.get("XDG_CONFIG_HOME") else Path.home() / ".config"
     return base / f"{identity.FINAL_NAME}/settings"
 
@@ -261,9 +265,9 @@ def in_container(env: Mapping[str, str]) -> bool:
     return env.get(CONTAINER_ENV) == "1" or any(marker.exists() for marker in CONTAINER_MARKERS)
 
 
-def host_scope(env: Mapping[str, str]) -> str:
-    """この環境の設定を置くスコープ。コンテナの中ならコンテナ、外なら所有PC。"""
-    return CONTAINER if in_container(env) else PC
+def retired_path(env: Mapping[str, str]) -> Path:
+    """廃止したコンテナのスコープのファイル。"""
+    return scope_dir(env) / f"{CONTAINER}.json"
 
 
 def revision_of(raw: bytes) -> str:
@@ -379,7 +383,7 @@ class Settings:
         return out
 
     def unknown(self) -> list[Unused]:
-        """ユーザー・所有PC・コンテナのファイルにある、この NDF が知らないキー（`value` はキーの名前）。"""
+        """ユーザー・所有PC のファイルにある、この NDF が知らないキー（`value` はキーの名前）。"""
         out = []
         for scope in HOST_SCOPES:
             path = scope_dir(self.env) / f"{scope}.json"
@@ -388,6 +392,15 @@ class Settings:
                 continue
             out += [Unused(Written(scope, name, self.shown(path)), UNKNOWN) for name in unknown_names(data)]
         return out
+
+    def retired(self) -> list[Unused]:
+        """廃止したコンテナのスコープのファイル（`container.json`）に残っている値のキー（`value` はキーの名前）。値は使わない。"""
+        path = retired_path(self.env)
+        data = self._load(CONTAINER, path, SHARED_FILE)
+        if data is None:
+            return []
+        names = [key for key in definitions() if value_at(data, key.split("."))[0]] + unknown_names(data)
+        return [Unused(Written(CONTAINER, name, self.shown(path)), RETIRED) for name in sorted(names)]
 
     def copied(self) -> dict[str, Any]:
         """ユーザーと所有PC のコピーの出どころ（`receive` が書く）。"""
@@ -445,7 +458,7 @@ def opened_from(cwd: Optional[Path], env: Mapping[str, str]) -> Settings:
     """`cwd` を含むリポジトリのメインディレクトリから見た設定（git を起動しない）。
 
     リポジトリと個人設定はメインディレクトリから読むので、リポジトリだけに置けるキーを作業場所ごとに変える読み手には使わない。
-    `cwd` が None・リポジトリの外・メインディレクトリを求められなければ、ユーザー・所有PC・コンテナと環境変数だけの設定。"""
+    `cwd` が None・リポジトリの外・メインディレクトリを求められなければ、ユーザー・所有PC と環境変数だけの設定。"""
     here = None if cwd is None else Path(os.path.realpath(cwd))
     base = next((b for b in ((here, *here.parents) if here is not None else ()) if (b / ".git").exists()), None)
     main = git_layout.main_of(base) if base is not None else None
@@ -479,7 +492,7 @@ def _from_env(raw: str, schema: Mapping[str, Any]) -> Any:
 
 
 def unknown_names(data: Mapping[str, Any]) -> list[str]:
-    """ユーザー・所有PC・コンテナの形のファイルの中身にある、この NDF が知らないキーの名前。"""
+    """ユーザー・所有PC の形のファイルの中身にある、この NDF が知らないキーの名前。"""
     known = [tuple(key.split(".")) for key in definitions()]
     return _names_unknown({k: v for k, v in data.items() if k not in META}, (), known)
 

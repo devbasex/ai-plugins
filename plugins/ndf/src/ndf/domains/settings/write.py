@@ -84,9 +84,9 @@ def replace_file(path: Path, text: str) -> None:
 # --- 書く先 ---
 
 
-def write_target(opened: core.Settings, found: core.Definition, scope: str) -> Target:
-    """キー `found` をスコープ `scope` に書くときの書く先。書けなければ `Refused`。"""
-    _scope_writable(opened, scope)
+def write_target(opened: core.Settings, found: core.Definition, scope: str, own: bool = False) -> Target:
+    """キー `found` をスコープ `scope` に書くときの書く先。書けなければ `Refused`。`own` は NDF のコマンドが自分で覚える値（`_scope_writable`）。"""
+    _scope_writable(opened, scope, own)
     key, rules = found.key, found.rules
     if scope not in rules.scopes:
         raise Refused("refused", f"{key} は {scope} に置けない（置けるスコープ: {'・'.join(rules.scopes)}）")
@@ -108,18 +108,18 @@ def write_target(opened: core.Settings, found: core.Definition, scope: str) -> T
     return Target(scope, opened.top / core.SETTINGS_DIR / found.file, found.pointer, core.file_schema(found.file))
 
 
-def _scope_writable(opened: core.Settings, scope: str) -> None:
-    """スコープ `scope` のファイルを、この場所から `set`・`unset` で書けるか。書けなければ `Refused`。"""
-    inside = core.in_container(opened.env)
+def _scope_writable(opened: core.Settings, scope: str, own: bool) -> None:
+    """スコープ `scope` のファイルを、この場所から `set`・`unset` で書けるか。書けなければ `Refused`。
+
+    `own`（`ndf supervisor --concurrency`・`ndf relay cap` が覚える値）は、コンテナの中でも所有PC のコピーへ書く。次の `receive` で PC の値に戻る。"""
     reasons = {
         core.DEFAULT: "既定の値は NDF のリリース対象が持ち、書き換えない",
         core.LAUNCH: "起動ごとの値はファイルに書かず、環境変数か引数で渡す",
         core.USER: "ユーザーの設定は外の管理の場が SSOT で、ndf settings receive --scope user だけが置き換える",
+        core.CONTAINER: scopes.RETIRED_GUIDE,
     }
-    if inside:
+    if core.in_container(opened.env) and not own:
         reasons[core.PC] = "コンテナの中の所有PC の設定はコピーで、PC で書いて ndf settings receive --scope pc で渡す"
-    else:
-        reasons[core.CONTAINER] = "コンテナの外なので、コンテナのスコープが無い（PC の値は --scope pc で書く）"
     if scope in (core.REPO, core.LOCAL) and opened.top is None:
         reasons[scope] = "リポジトリの外なので、リポジトリと個人設定のスコープが無い"
     if scope in reasons:
@@ -277,7 +277,7 @@ def check_copy(data: Any) -> list[str]:
         if not present:
             continue
         if found.rules.class_ != core.NORMAL:
-            raise Refused("refused", f"{key} は守りかコマンドのキーなので、ユーザー・所有PC・コンテナに置けない")
+            raise Refused("refused", f"{key} は守りかコマンドのキーなので、ユーザー・所有PC に置けない")
         errors = _value_errors(value, found)
         if errors:
             raise Refused("invalid", f"受け取った中身の {key} がスキーマに合わない: {'; '.join(errors)}")
@@ -335,15 +335,31 @@ def change_key(
 ) -> Change:
     """確かめてから、キー `key` の値 `value`（`UNSET` なら消す）をスコープ `scope` のファイルへ書き、変わったら記録を残す。
 
-    書けなければ `Refused`、今のファイルが読めないか形が違えば `core.SettingsError`。`ndf supervisor`・`ndf relay` が覚える値もここから書く。"""
+    書けなければ `Refused`、今のファイルが読めないか形が違えば `core.SettingsError`。"""
     found = core.definition(key)
     opened.resolve(key)  # 今のファイルが読めて形が合うことを、書く前に確かめる
-    place = write_target(opened, found, scope)
+    return _commit(opened, found, write_target(opened, found, scope), value, if_revision, by)
+
+
+def remember(env: Mapping[str, str], key: str, value: Any) -> Change:
+    """NDF のコマンド（`ndf supervisor --concurrency`・`ndf relay cap`）が覚える値を、所有PC へ書く（`UNSET` なら消す）。
+
+    コンテナの中では所有PC のコピーへ書き、次の `ndf settings receive --scope pc` で PC の値に戻る（#6435）。書けなければ `Refused`。"""
+    opened = core.Settings(None, None, env)
+    found = core.definition(key)
+    opened.resolve(key)
+    return _commit(opened, found, write_target(opened, found, core.PC, own=True), value, None, None)
+
+
+def _commit(
+    opened: core.Settings, found: core.Definition, place: Target, value: Any, if_revision: Optional[str], by: Optional[str]
+) -> Change:
+    """確かめた書く先 `place` へ値を書き、変わったら記録を残す。"""
     if value is not UNSET:
         check_value(value, found)
     change = write_value(opened, found, place, value, if_revision)
     if change.changed:
-        row = {"action": "set" if value is not UNSET else "unset", "scope": scope, "path": str(place.path), "key": key}
+        row = {"action": "set" if value is not UNSET else "unset", "scope": place.scope, "path": str(place.path), "key": found.key}
         row |= {"before": change.previous} if change.existed else {}
         row |= {"after": value} if value is not UNSET else {}
         record_change(row, by)
@@ -353,11 +369,28 @@ def change_key(
 def adopt(opened: core.Settings, key: str, scope: str, value: Any) -> bool:
     """NDF の前のバージョンが状態の保存先に覚えた値を、設定へ移す。移す先に既に値があれば移す先の値を残す。移したら真。
 
-    NDF が自分で書いた値なので、利用者に確かめない。移せない値（形が違う）は `Refused`。"""
+    NDF が自分で書いた値なので、利用者に確かめない（コンテナの中でも所有PC のコピーへ移す）。移せない値（形が違う）は `Refused`。"""
     found = core.definition(key)
     if any(w.scope == scope for w in opened.written(found)):
         return False
-    return change_key(opened, key, scope, value, by=ADOPTED_BY).changed
+    opened.resolve(key)
+    return _commit(opened, found, write_target(opened, found, scope, own=True), value, None, ADOPTED_BY).changed
+
+
+def adopt_retired(env: Mapping[str, str], key: str) -> bool:
+    """廃止したコンテナのスコープのファイルに NDF のコマンドが覚えたキー `key` の値があれば、所有PC へ移し、コンテナのファイルから消す（#6435）。
+
+    所有PC に既に値があれば所有PC の値を残す。移したら真。移せない値（形が違う・ファイルが壊れている）は `Refused`。"""
+    path = core.retired_path(env)
+    raw, data = _load_for_write(path)
+    at = tuple(key.split("."))
+    present, value = core.value_at(data, at)
+    if raw is None or not present:
+        return False
+    opened = core.Settings(None, None, env)
+    moved = adopt(opened, key, core.PC, value)
+    _commit(opened, core.definition(key), Target(core.CONTAINER, path, at, None), UNSET, None, ADOPTED_BY)
+    return moved
 
 
 def _write_key(root: Path, key: str, scope: str, value: Any, if_revision: Optional[str], by: Optional[str]) -> dict[str, Any]:

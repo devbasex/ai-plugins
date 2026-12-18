@@ -1,0 +1,164 @@
+"""`ndf supervisor` の決めるだけの条件: 本文の `## 着手の条件` に残る `decide:` の行を、`ndf ask` の質問で人へ 1 回だけ聞き、
+回答で Issue を変える（#6437）。
+
+設計の承認・方針の選択のような、人が決めれば進む条件を、人の作業待ち（`human:`）に埋もれさせず、質問（asking）として出すためである。
+質問は行ごとに 1 回だけ出す。出したかは状態の保存先の質問（`decide` に Issue と行の文を持つ）から読むので、周の境と
+バージョンの更新の後も出し直さない。回答はサイクルの始めに Issue へ写し、写した結果のファイル（`ask-applied`）を書く。
+
+| 回答 | 対象の Issue に行うこと |
+| --- | --- |
+| 承認する | 行にチェックと回答した人・日時を付け、回答を `## 進行` に書く。ほかの条件が揃っていれば、このサイクルで流れる |
+| 変更要求（選択肢の無い文だけの回答も） | 上と同じに加え、直す所（回答の文）を本文の `## 直す所` に写す。流れた `ndf run` が本文から読む |
+| 作らない | 行にチェックを付け、回答を `## 進行` に書き、Issue を閉じる |
+
+途中で落ちても、同じ回答で始めからやり直すと同じ結果になる（チェック済みの行・同じ行・閉じた Issue を重ねない）。
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+from ndf.core import places
+from ndf.domains.ask import files, store
+from ndf.domains.ask.evidence import EvidenceError, collect_evidence
+from ndf.domains.queue import start_waits, verifications
+from ndf.domains.run import leftover, start_conditions
+from ndf.domains.run.start_conditions import DECIDE, HEADING
+
+SOURCE = "ndf-ask:decision"
+APPROVE, CHANGE, DROP = "承認する", "変更要求", "作らない"
+OPTIONS = (
+    {"label": APPROVE, "changes": "行にチェックを付け、回答を本文の `## 進行` に書く。ほかの条件が揃っていれば Issue を流す"},
+    {"label": CHANGE, "changes": "直す所を --note に書く。本文の `## 直す所` に写し、行にチェックを付けて Issue を流す"},
+    {"label": DROP, "changes": "行にチェックを付け、回答を本文の `## 進行` に書き、Issue を閉じる"},
+)
+FIXES = "## 直す所"
+# 決めることの文の中の、ファイルらしい語（拡張子を持つパス）。リポジトリにあれば根拠に添える
+_PATH = re.compile(r"[\w./-]+\.[A-Za-z0-9]+")
+
+Key = tuple[int, str]
+
+
+def _folder(main: str) -> Path:
+    return places.resolve("ndf-ask", Path(main))
+
+
+def asked(main: str) -> dict[Key, dict[str, Any]]:
+    """リポジトリ `main` から出した決めることの質問（取り下げ・回答済みも含む。出した順）。（Issue の番号・行の文）→ 質問。"""
+    folder = _folder(main)
+    found = store.questions(folder, True) if folder.is_dir() else []
+    return {(q[DECIDE]["issue"], q[DECIDE]["condition"]): q for q in found if q.get(DECIDE) is not None and q["repo"] == main}
+
+
+def to_ask(waits: Sequence[Mapping[str, Any]], done: Mapping[Key, Any]) -> list[Key]:
+    """まだ質問を出していない、決まっていない `decide:` の行（Issue の番号・行の文）。"""
+    return [(w["issue"], c["text"]) for w in waits for c in start_waits.decisions_of(w) if (w["issue"], c["text"]) not in done]
+
+
+def decision_question(main: str, number: int, link: str, condition: str) -> dict[str, Any]:
+    """Issue `number` の決めること `condition` を聞く質問（`ask.schema.json` の `question` の、ID と状態の前まで）。"""
+    what = condition.split(":", 1)[1].strip()
+    return {
+        "source": SOURCE,
+        "question": f"#{number}: {what}",
+        "blocked": f"#{number} は、本文の `{HEADING}` のこの行が決まるまで流れない",
+        "findings": [f"#{number} の本文の `{HEADING}` に `{condition}` が残っている"],
+        "evidence": [issue_evidence(link, "決めることを書いた Issue", condition), *_file_evidence(what, Path(main))],
+        "options": [dict(o) for o in OPTIONS],
+        "recommendation": {"option": APPROVE, "reason": "スクリプトは中身を判断しない。根拠を読み、直す所が無ければ承認する"},
+        DECIDE: {"issue": number, "condition": condition},
+    }
+
+
+def issue_evidence(link: str, note: str, excerpt: str) -> dict[str, Any]:
+    """質問の根拠の Issue 1 つ（`ask.schema.json` の `evidence`。抜粋は渡した文で、切らず伏せない）。"""
+    return {"kind": "issue", "ref": link, "url": link, "note": note, "excerpt": excerpt, "clipped": False, "redacted": False}
+
+
+def _file_evidence(text: str, main: Path) -> list[dict[str, Any]]:
+    """決めることの文が挙げたファイルのうち、リポジトリにあって読めるものの始めの抜粋。"""
+    return [e for p in dict.fromkeys(_PATH.findall(text)) if (main / p).is_file() for e in _file_excerpt(p, main)]
+
+
+def _file_excerpt(path: str, main: Path) -> list[dict[str, Any]]:
+    """ファイル `path` の始めの抜粋（読めなければ空）。"""
+    try:
+        count = max(1, len((main / path).read_text(encoding="utf-8", errors="replace").splitlines()))
+        return [collect_evidence({"kind": "file", "ref": f"{path}:1-{count}", "note": "決める対象のファイル"}, main)]
+    except (OSError, EvidenceError):  # ファイル: 読めないファイルは根拠に添えず、Issue の根拠だけで聞く
+        return []
+
+
+def keep_decision(main: str, question: Mapping[str, Any]) -> str:
+    """質問を状態の保存先に残し、ID を返す。"""
+    return str(store.keep_question(places.prepare("ndf-ask", Path(main)), question, Path(main), None)["id"])
+
+
+def decision_guide(ident: str) -> str:
+    """回答の仕方の 1 文（`ndf supervisor --status` に出す）。"""
+    return (
+        f"`ndf ask show {ident}` で根拠を読み、`ndf ask answer {ident} --option {APPROVE}`"
+        f"・`--option {CHANGE} --note <直す所>`・`--option {DROP}` のどれかで回答する"
+    )
+
+
+def decisions_text(row: Mapping[str, Any], done: Mapping[Key, Mapping[str, Any]]) -> str:
+    """決まっていない `decide:` の行と、回答の仕方。質問をまだ出していなければ、次のサイクルで出すと書く。"""
+    parts = []
+    for c in start_waits.decisions_of(row):
+        q = done.get((row["issue"], c["text"]))
+        parts.append(f"{c['text']}（{'次のサイクルで質問を出す' if q is None else decision_guide(q['id'])}）")
+    return " / ".join(parts)
+
+
+def unapplied_decisions(main: str) -> list[dict[str, Any]]:
+    """回答が来て、まだ Issue を変えていない決めることの質問（出した順）。"""
+    folder = _folder(main)
+    return [
+        q for q in asked(main).values() if q["state"] == files.ANSWERED and not files.question_file(folder, files.APPLIED, q["id"]).exists()
+    ]
+
+
+def apply_answer(answered: Mapping[str, Any], issues: verifications.Issues) -> dict[str, Any]:
+    """回答で対象の Issue を変え、変えた結果を返す。`before`・`after` は変える前と後の本文の `## 進行`。"""
+    answer, decided = answered["answer"], answered[DECIDE]
+    number, condition = int(decided["issue"]), decided["condition"]
+    option, note = answer["option"] or CHANGE, answer["note"]
+    stamp = f"{answer['by'] or '回答した人の名前なし'}・{answer['at']}"
+    body = issues.body(number)
+    before = leftover.progress_of(body)
+    checked = start_conditions.check_condition(body, condition, f"{option}: {stamp}")
+    if checked is not None and checked != body:
+        issues.put_in_body(number, HEADING, f"{HEADING}\n\n{start_conditions.section_text(checked, HEADING)}\n")
+    _add_to_section(issues, number, leftover.PROGRESS_SECTION, f"- {option}: {condition}（{stamp}）" + (f" {note}" if note else ""))
+    if option == CHANGE and note:
+        _add_to_section(issues, number, FIXES, f"- {note}（{stamp}）")
+    closed = option == DROP and not issues.is_closed(number)
+    if closed:
+        issues.close(number, f"決めること「{condition}」に「{DROP}」と回答があった")
+    return {
+        "issue": issues.link(number),
+        "number": number,
+        "option": option,
+        "checked": checked is not None,
+        "closed": closed,
+        "before": before,
+        "after": leftover.progress_of(issues.body(number)),
+        "at": files.now(),
+    }
+
+
+def _add_to_section(issues: verifications.Issues, number: int, heading: str, line: str) -> None:
+    """本文の見出し `heading` の章の末尾に `line` を足す。同じ行があれば足さない。"""
+    found = start_conditions.section_text(issues.body(number), heading)
+    kept = [] if not found else found.splitlines()
+    if line not in kept:
+        issues.put_in_body(number, heading, f"{heading}\n\n" + "\n".join([*kept, line]) + "\n")
+
+
+def keep_applied(main: str, ident: str, applied: Mapping[str, Any]) -> None:
+    """Issue を変えた結果を残す。以後のサイクルはこの回答を読まない。"""
+    files.publish_record(files.question_file(_folder(main), files.APPLIED, ident), applied)

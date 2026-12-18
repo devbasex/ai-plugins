@@ -65,6 +65,7 @@ class Fake:
         self.frozen: set[int] = set()  # 止めると工程の境目に来ずにプロセスごと終わる（記録が lost と読める）Issue（#6424）
         self.weeks = lambda main: []  # 週ごとの MVV の数値（空なら改善の候補を掘らない。#6304）
         self.unready: Optional[str] = None  # 承認をまだ問わない理由（PR の先頭・CI・衝突。#6399）。None なら問う
+        self.verify_settings = lambda main: (0, {})  # 確かめのスロットと環境。0 なら確かめのサイクル（#6386）は何もしない
 
     def limits(self, main: str) -> dict[str, Any]:
         return LIMITS
@@ -211,6 +212,10 @@ class Fake:
 
     def issue_closed(self, main: str, number: int) -> bool:
         return number in self.closed
+
+    def stocktaking(self, main: str) -> bool:
+        """棚卸しが動いている扱いにし、ほかのテストの周に棚卸しの起動を混ぜない（棚卸しは `test_queue_stocktake` が確かめる）。"""
+        return True
 
     def reopen(self, main: str, number: int) -> bool:
         if number not in self.closed:

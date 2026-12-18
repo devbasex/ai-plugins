@@ -447,6 +447,15 @@ def _asks_reply(sentence: str) -> bool:
     return any(w in core for w in REPLY_WORDS + APPROVAL_WORDS)
 
 
+def announces_wait(sentence: str) -> bool:
+    """回答を待っていると伝えるだけの文か（「回答をお待ちしています。」）。質問の形・リクエストの語を含む文は外す。
+
+    guard `stop-wait` が、`ndf ask` の回答待ちの質問があるときに、待ちの文がその回答待ちを伝えるだけかを見る（#6451）。
+    """
+    core = _core(sentence)
+    return _user_wait(core) and not _ends_as_question(sentence, core) and not _wait_hits(core)
+
+
 def _heading_kinds(lines: list[ProseLine]) -> dict[int, str | None]:
     """見出しの行の位置ごとの種類（`_heading_kind`）。1 回の判定で 1 回だけ求め、`_waits` と `_closing_report` へ渡す。"""
     return {i: _heading_kind(lines, i) for i, line in enumerate(lines) if line.heading}

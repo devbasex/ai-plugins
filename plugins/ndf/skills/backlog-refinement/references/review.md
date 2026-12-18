@@ -40,8 +40,6 @@
 | 上限 | 1 回の見直しで `depths.review.issue_limit`（既定 5）件まで。超えた分は `not_created` として報告に載る |
 | MVV 判定 | 本文をプロジェクト MVV の本文（`.ndf/mvv.md`）と照らして判定し、結果を `mvv_verdict` に書く。`follow` 以外は `needs-decision` が付き、順位付けへ入れない（見積に `waiting_decision: true` を付ける） |
 
-plan には `"depth": "review"` を書く。
-
 ## 報告
 
 最後に結果 JSON（[結果のコントラクト](../../../contracts/schemas/result.schema.json) の形）の報告を、この回の `candidates`・`rank`・`apply` の

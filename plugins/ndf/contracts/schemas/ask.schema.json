@@ -553,6 +553,27 @@
           ],
           "format": "date-time",
           "description": "待つ側（ndf ask wait）が回答を受け取った時刻（UTC）。まだなら null"
+        },
+        "decide": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "issue",
+            "condition"
+          ],
+          "description": "ndf supervisor が本文の着手の条件の decide: の行から出した質問のとき、その Issue と行（回答で ndf supervisor が Issue を変える。#6437）",
+          "properties": {
+            "issue": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "決めることを書いた Issue の番号"
+            },
+            "condition": {
+              "type": "string",
+              "pattern": "^decide:",
+              "description": "本文の ## 着手の条件 の行の文（decide: …）"
+            }
+          }
         }
       }
     },
