@@ -15,6 +15,7 @@ import time
 from collections.abc import Callable
 from typing import Optional
 
+import psutil
 from ndf.contracts import limits
 
 log = logging.getLogger(__name__)
@@ -115,6 +116,46 @@ def stop_detached_group(pgid: int, *, grace_key: str = STOP_TREE) -> None:
         grace,
         interval,
     )
+
+
+def stop_process_tree(pid: int, grace: float) -> list[int]:
+    """自分の子でないプロセス `pid` と、その子孫（新しい組で起動した子の組を含む）を止め、止めたプロセスの番号を返す（#6425）。
+
+    `pid` へ SIGTERM を送り、猶予 `grace` の秒の間にプロセスと子孫が終わらなければ、残りと子孫が先頭の組へ SIGKILL を送る。
+    `pid` の組（tmux の中の繰り返しのシェルと同じことがある）へは送らない。プロセスが無ければ何もせず空を返す。
+    """
+    try:
+        top = psutil.Process(pid)
+        tree = [top, *top.children(recursive=True)]
+    except psutil.Error:  # 外部コマンド: 読む前に終わった
+        return []
+    leaders = [p.pid for p in tree[1:] if _leads_group(p.pid)]
+    signal_process(pid, signal.SIGTERM)
+    _gone, left = psutil.wait_procs(tree, timeout=grace)
+    if left:
+        log.warning("猶予の間に終わらないプロセスへ SIGKILL を送る", extra={"pids": [p.pid for p in left], "grace_seconds": grace})
+    for proc in left:
+        signal_process(proc.pid, signal.SIGKILL)
+    for leader in leaders:
+        signal_group(leader, signal.SIGKILL)
+    psutil.wait_procs(left, timeout=grace)
+    return [p.pid for p in tree]
+
+
+def signal_process(pid: int, sig: int) -> None:
+    """プロセス `pid` へだけ `sig` を送る。既に終わっていれば何もしない。"""
+    try:
+        os.kill(pid, sig)
+    except ProcessLookupError:  # noqa: S110 外部コマンド: 既に終わっていれば送る先が無い
+        pass
+
+
+def _leads_group(pid: int) -> bool:
+    """プロセス `pid` が自分の組の先頭か（新しいセッションで起動した子）。終わっていれば偽。"""
+    try:
+        return os.getpgid(pid) == pid
+    except ProcessLookupError:  # noqa: NDF401 外部コマンド: 既に終わった
+        return False
 
 
 def _grace(grace_key: str) -> tuple[float, float]:

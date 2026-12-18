@@ -24,8 +24,8 @@ from ndf import identity, process_start
 from ndf.core import places
 from ndf.core.json_files import write_json
 from ndf.domains.queue import cli as queue_cli
-from ndf.domains.queue import plan, priority, status, wait
-from ndf.domains.run import children, detach, halt, lock, record
+from ndf.domains.queue import pause, plan, priority, status, wait
+from ndf.domains.run import detach, halt, lock, record
 
 from .test_queue_plan import Fake, answer
 
@@ -381,18 +381,18 @@ def test_stop_は_detach_の計画のプロセスと繰り返しを残さず_記
         shutil.rmtree(sockets, ignore_errors=True)
 
 
-def test_stop_は_within_の秒を過ぎると_止まっていない_ndf_run_の今の工程を捨てて止める(
+def test_stop_は_within_の秒を過ぎると_止まっていない_ndf_run_を工程の境目を待たずに緊急停止する(
     repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     places.prepare("ndf-queue", repo)
     ended = plan.Cycle("queue-cycle-1", "SUCCESS", 1, {"repos": {str(repo): {"running": [7]}}})
     monkeypatch.setattr(plan, "last_cycle", lambda _folder: ended)
-    stopped: list[int] = []
-    monkeypatch.setattr(children, "stop_recorded", lambda _folder, number: stopped.append(number) or [])
+    stopped: list[tuple[list[int], str]] = []
+    monkeypatch.setattr(pause.run_stop, "stop_now", lambda _folder, numbers, _env, reason: (stopped.append((numbers, reason)), ([], []))[1])
     monkeypatch.setattr(status, "stopping_runs", lambda _main, entry: 0 if stopped else len(entry["running"]))
     assert queue_cli.main(["--stop", "--within", "0"]) == 0
     got = _last(capsys)
-    assert (got["status"], got["metrics"]["forced"], stopped) == ("ok", True, [7])
+    assert (got["status"], got["metrics"]["forced"], stopped) == ("ok", True, [([7], halt.PAUSE_NOW_REASON)])
     assert halt.read(places.resolve("ndf-run", repo), 7)["reason"] == halt.PAUSE_REASON  # 再開で続きを起動する止まりとして残る
 
 

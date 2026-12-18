@@ -5,6 +5,7 @@
     ndf run --status [<Issue の番号>...]
     ndf run <Issue の番号>... --detach   # 会話と分離した tmux のセッションの中で動かし、すぐに戻る（#5855）
     ndf run --stop <Issue の番号>...      # 流している Issue を止める（#5874）
+    ndf run --stop --now <Issue の番号>...  # 工程の境目を待たずに止める（緊急停止。#6425）
     ndf run --fix <ブランチ> --body-file <経緯のファイル> [--title <題>]   # 起票せずに即時修正の PR を出して流す（#6393）
     ndf run <PR の番号> --to-issue <理由>  # 即時修正の条件を外れた PR を Issue へ切り替える（#6393）
 
@@ -41,6 +42,9 @@ Issue は掛けたままにする（#5926）。ロックを取った後に Issue
 止めた Issue の記録は `stopped_by_user` で、同じプロセスのほかの Issue は続く。`--detach` のセッションからは番号を外し、Issue が残らなければ閉じる。
 動いていない番号には何もせず、items の `result` の `not_running` で知らせる。同じ番号でもう一度実行すると、止まった工程から続く。
 待ちの上限までに工程の境目に来ない（固まった）プロセスは、流す Issue がすべて止める番号なら終わらせ、items の `result` の `lost` で知らせる（#6424）。
+`--now` を添えると、工程の境目を待たずに、流している `ndf run` のプロセスと子（AI・検査・gh）を SIGTERM から決まった秒の後の SIGKILL まで
+止める（緊急停止。`stop.stop_now`）。同じ番号でもう一度実行すると、途中の工程の記録を捨てて止めた工程の頭からやり直す。作業場所の変更は残す。
+`--status` は緊急停止で止めた Issue を `stopped_by_user` で出し、`stop`（`kind` が `emergency_stop`）に止めた工程を添える。
 `--fix` は、会話が直してコミットしたブランチを push して PR を出し、PR の番号で記録を作って検査・CI・マージ・片付けまで流す（`quickfix`）。
 PR の本文（`--body-file`）に経緯の見出しが揃わない・再発を防ぐテストも再現手順も無ければ、PR を出さずに `precondition` で止まる。
 続き・承認の回答・`--status`・`--stop` は、PR の番号を Issue の番号の代わりに渡す。`--to-issue` は PR の経緯を写して起票し、直しのコミットを
@@ -113,6 +117,10 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--stop", action="store_true",
         help="別のプロセスが流している Issue の AI・検査・起動し直しを止める。同じ番号でもう一度実行すると止まった工程から続く",
+    )  # fmt: skip
+    p.add_argument(
+        "--now", action="store_true",
+        help="--stop を工程の境目を待たずに行う（緊急停止）。ndf run のプロセスと子を止め、同じ番号でもう一度実行すると止めた工程の頭からやり直す",
     )  # fmt: skip
     p.add_argument(
         "--fix", metavar="ブランチ",
@@ -194,9 +202,9 @@ def _closed_issues(main: Path, numbers: list[int]) -> tuple[set[int], list[str]]
         return set(), [f"Issue が閉じたかを読めず、止まりのまま出した: {exc}"]
 
 
-def _stop_issues(numbers: list[int], main: Path) -> int:
-    """別のプロセスが流している Issue を止める（`stop`）。動いていない番号には何もせず、結果の items で知らせる。"""
-    items, notes = stop.stop_issues(places.resolve("ndf-run", main), numbers, os.environ)
+def _stop_issues(numbers: list[int], main: Path, now: bool = False) -> int:
+    """別のプロセスが流している Issue を止める（`stop`）。`now` なら工程の境目を待たない。動いていない番号には何もせず、結果の items で知らせる。"""
+    items, notes = (stop.stop_now if now else stop.stop_issues)(places.resolve("ndf-run", main), numbers, os.environ)
     done = sum(1 for i in items if i["result"] == halt.USER_STOP)
     summary = f"{len(items)} 件のうち {done} 件を止めた"
     metrics = {"issues": len(items), halt.USER_STOP: done}
@@ -276,11 +284,13 @@ def _aside(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Optiona
         if len(args.issues) != 1:
             parser.error("--to-issue には即時修正の PR の番号を 1 つ渡す")
         return _to_issue(args.issues[0], args.to_issue, places.main_dir(Path.cwd()), args.account)
+    if args.now and not args.stop:
+        parser.error("--now は --stop と一緒に渡す")
     if not args.stop:
         return None
     if not args.issues:
         parser.error("--stop には止める Issue の番号を渡す")
-    return _stop_issues(args.issues, places.main_dir(Path.cwd()))
+    return _stop_issues(args.issues, places.main_dir(Path.cwd()), args.now)
 
 
 def _main_body(argv: list[str]) -> int:

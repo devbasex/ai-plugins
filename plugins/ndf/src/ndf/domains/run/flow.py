@@ -27,6 +27,7 @@ AI を起動したアカウントは工程と一緒に記録の `accounts` へ�
 工程の境目ごとに、マシン間のロック（`lock`）を掛けていれば期限を延ばして今の工程を書き、別のマシンに取り直されていれば止まる（#5926）。
 工程の中でも、子の AI の会話の記録が伸びた・CI と merge queue の状態が変わったら（`pulse`）、記録の `updated_at` を進めてロックを延ばす（#6211）。
 工程の境目・直す工程の前・工程が失敗したときに、外から止める求め（`ndf run --stop`。`halt`）を読み、あれば記録を `stopped_by_user` にして止まる（#5874）。
+緊急停止（`--stop --now`）で止めた Issue は、もう一度実行すると途中の工程の実行を捨て、止めた工程の頭からやり直す（`after_emergency`。#6425）。
 続きから進むときに作業場所が消えていたら（片付け・人の削除・コンテナの作り直し）、作業場所を作る工程をもう一度行ってから続ける（#6256）。
 消えたかは流れを始める前に見て、記録の `lost_tree` として流れの入力に載せる。流れの中で見ると、落ちた実行の回復で工程の呼び出しの順がずれるため。
 """
@@ -337,6 +338,20 @@ def skip_verifying(job: Job, left: Mapping[str, Any]) -> None:
     job.say(reason)
 
 
+def after_emergency(job: Job, note: Mapping[str, Any]) -> None:
+    """緊急停止の止まりの記録 `note`（`stops.EMERGENCY`）のある Issue の記録を、止めた工程の頭からやり直せる形にして残す（#6425）。
+
+    途中の工程の実行（DBOS）は流し直さずに取り消し、止めた工程の時刻を閉じ、記録を人の止まりにして新しい回で残す。
+    作業場所の未コミットの変更は触らない。"""
+    record.discard_unfinished(job.folder, job.number)
+    times = job.data["times"]
+    if times and times[-1]["end"] is None:  # 閉じないと、次の回が途中で落ちた工程と取り違えて、途中の記録を読む
+        times[-1].update(end=note["at"], ok=False)
+    step = note.get("step") or job.data.get("step")
+    job.data.update(status=USER_STOP, reason=note["detail"], halted_by=note.get("by"), stopped_at=note["at"], step=step)
+    keep(job)
+
+
 def reset_record(job: Job) -> None:
     """終わった Issue の記録を、使用量だけを引き継いで始めからに戻す（開いている Issue をもう一度流す。#6059・#6099・#6351）。"""
     kept = {k: job.data[k] for k in (*SPENT, "accounts")}
@@ -526,7 +541,8 @@ def _record_stop(job: Job, exc: Exception) -> None:
         job.folder, job.number
     ):  # 止める求めで子が止まって工程が失敗したのも、求めで止まったとする
         asked = halt.read(job.folder, job.number)
-        halt.withdraw_request(job.folder, job.number)
+        if asked is None or not asked["now"]:  # 緊急停止の求めは halts に残す（もう一度実行したときに消す。#6425）
+            halt.withdraw_request(job.folder, job.number)
         if asked is None:  # 書いた側が分からない止まりを、人が止めたと記録しない（#6397）
             job.save(status=STOPPED, reason=halt.UNKNOWN_REASON, halted_by=None, stopped_at=now())
             job.say(f"止まった（{job.data.get('step')}）: {halt.UNKNOWN_REASON}")

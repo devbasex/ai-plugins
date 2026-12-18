@@ -8,12 +8,13 @@
 - 閉じる・追記するときは、根拠の値を本文の末尾へ足してから行う
 - `ndf run` は Issue ごとに新しいセッションの子プロセスで起動し、終わるのを待たない（このプロセスが落ちても `ndf run` は続く）
 - 承認を待つ `ndf run` の材料は記録の `approval` から読み、人の回答は `ndf run <番号> --approve`（却下なら `--reject <理由>`）で渡す（#5918）
-- 中断の間は、流している Issue に `ndf run --stop` と同じ止める求め（`halt`）を書き、時間の上限を過ぎたら子の組を止める
+- 中断の間は、流している Issue に `ndf run --stop` と同じ止める求め（`halt`）を書き、時間の上限を過ぎたら工程の境目を待たずに止める（緊急停止。#6425）
 - マシン間のロック（`domains.run.lock`）は `git fetch` の 1 回で読み、このマシンの動いている `ndf run` のロックを延ばし、閉じた Issue のロックを外す（`own_locks`。#5926）
 - 意味の順序は GitHub の Issue の依存（REST の `/issues/{番号}/dependencies/blocked_by`）へ足し、判断が外すと決めたものを外す。開いた blocked by の数は
   Issue の一覧の `issue_dependencies_summary.blocked_by` で読む
 - 流してよい範囲の中の Issue も、開いている Issue の一覧のマイルストーン・ラベルと作成者から読む（#5958。作成者は `authors`。#6000）
-- 止まりとみなした `ndf run` を止めるのは `ndf run --stop` と同じ口（`stop.stop_issues`）で行う（#5892）
+- 止まりとみなした `ndf run` を止めるのは `ndf run --stop` と同じ口（`stop.stop_issues`）で行う（#5892）。最初に求めてから `queue.stop-now` の秒を
+  過ぎても工程の境目に来なければ、`ndf run --stop --now` と同じ口（`stop.stop_now`）で緊急停止する（バージョンの入れ替えで止める前のバージョンのものも同じ。#6425）
 - 本文の `## 着手の条件` が揃うのを待つ Issue はラベル `ndf: waiting` で絞った一覧で読み、名指しした Issue の状態と検索の件数は 1 回の
   GraphQL で読む。揃ったらラベルを外す（`start_waits`。#6154）
 - 人へ知らせるときは `ndf notify` と同じ Slack の口（`notify.slack_settings`・`notify.slack_call`）で 1 回送る。設定は
@@ -80,6 +81,8 @@ from ndf.domains.run.spend import Spend
 PROMPT = "workflow/queue/judge.md"
 SCHEMA = "workflow/queue/judge.schema.json"
 LIMIT = "queue.judge"
+# 進まない `ndf run` に止める求めを書いてから、緊急停止へ切り替えるまでの秒の方針（#6425）
+STOP_NOW = "queue.stop-now"
 # 判断の AI へ開いている Issue のすべてを渡す棚卸しの間隔の秒の方針（#6155）
 STOCKTAKE = "queue.stocktake"
 # 定期実行の起動のイベント。このイベントで動いたチェックの失敗では、デフォルトブランチのマージを止めない（#6094）
@@ -392,9 +395,16 @@ class World:
     def stop(self, main: str, numbers: Sequence[int]) -> list[int]:
         """`ndf run --stop` と同じ口で止め、止まりを確かめられなかった Issue を返す。その Issue にも工程の境目で止まる求めは残る。
 
+        最初に求めてから `queue.stop-now` の秒を過ぎた Issue は、工程の境目を待たずに止める（緊急停止。#6425）。
         止めた後も計画が起動した `ndf run` が残っていれば、記録を書かずに固まっている（記録が前のプロセスのままで `--stop` が
         動いていないと読んだものを含む）ので、猶予の後に組ごと終わらせる（#6424）。"""
-        items, notes = stop.stop_issues(self._run_folder(main), list(numbers), os.environ)
+        folder = self._run_folder(main)
+        late = [
+            n for n in numbers if (since := halt.requested_since(folder, n)) is not None and time.time() - since >= limits.seconds(STOP_NOW)
+        ]
+        items, notes = stop.stop_now(folder, late, os.environ, halt.STALL_NOW_REASON) if late else ([], [])
+        asked = stop.stop_issues(folder, [n for n in numbers if n not in late], os.environ)
+        items, notes = items + asked[0], notes + asked[1]
         for note in notes:
             print(note, file=sys.stderr, flush=True)
         left = {int(item["name"][1:]): item["result"] for item in items if item["result"] in (halt.REQUESTED, halt.NOT_RUNNING)}

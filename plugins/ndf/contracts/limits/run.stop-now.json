@@ -1,0 +1,8 @@
+{
+  "summary": "緊急停止（ndf run --stop --now と、ndf supervisor の --within 切れの切り替え）が、流している ndf run へ SIGTERM を送ってから、終わらないプロセスと子の組へ SIGKILL を送るまでの猶予の秒と、終わりを見る間隔（#6425）。ndf run は SIGTERM で子の組を procs.stop-tree の秒ずつ止めてから終わるので、それより長くする",
+  "seconds": 10,
+  "interval": 0.1,
+  "read_by": [
+    "ndf.domains.run.stop"
+  ]
+}
