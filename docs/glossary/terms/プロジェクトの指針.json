@@ -1,0 +1,7 @@
+{
+  "term": "プロジェクトの指針",
+  "context": "ndf-workflow",
+  "meaning": "リポジトリの `.ndf/policy.md`。オーナーが決めた判断の基準とやってよいことを書き、ワーカー・レフェリー・オーガナイザーのどれにも読ませる。MVV に反してはならず、食い違えば MVV を採る。コードの書き方は持たない（`AGENTS.md` などが持つ）",
+  "code": "policy",
+  "source": "docs/ndf/detail/roles.md"
+}

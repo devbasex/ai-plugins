@@ -1,0 +1,7 @@
+{
+  "term": "レフェリー",
+  "context": "ndf-workflow",
+  "meaning": "3 つの役の 1 つ。`ndf supervisor`（スーパーバイザー）のスクリプトと判断の AI で、計画の順・同時に流す数・止まった実行の対処・確かめ・棚卸しを持つ。ワーカーが上げた `decide:` をプロジェクトの指針と MVV で決め、決まらないものだけをオーガナイザーへ上げる。コマンドの名前はスーパーバイザーのまま",
+  "code": "referee",
+  "source": "docs/ndf/detail/roles.md"
+}

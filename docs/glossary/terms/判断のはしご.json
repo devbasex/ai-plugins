@@ -1,0 +1,7 @@
+{
+  "term": "判断のはしご",
+  "context": "ndf-workflow",
+  "meaning": "判断を、決められる一番下の役で決め、決められないときだけワーカー → レフェリー → オーガナイザー → 人の順に 1 つずつ上の役へ上げる決まり。人に届くのは設計の承認・リリースの承認・取り返しのつかない操作の 3 つだけで、`decide:` と `human:` を人へ直に流さない",
+  "code": "decision_ladder",
+  "source": "docs/ndf/detail/roles.md"
+}
