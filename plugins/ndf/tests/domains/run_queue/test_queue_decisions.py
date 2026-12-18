@@ -1,0 +1,142 @@
+"""`ndf supervisor` の決めるだけの条件: 本文の `decide:` の行を質問にして 1 回だけ出し、回答で Issue を変えて流す（#6437）。"""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+from typing import Any, Optional
+
+import pytest
+from ndf.core import places
+from ndf.domains.ask import store
+from ndf.domains.queue import decisions, notices, observe, plan, shape, start_waits, status
+from ndf.domains.queue import cli as queue_cli
+
+from .test_queue_plan import Fake, _quick_rest  # noqa: F401 周の休みを短くする
+from .test_queue_verifications import Issues
+
+DECIDE = "decide: オーナーが docs/design.md の設計を承認する"
+BODY = f"本文\n\n## 着手の条件\n\n- {DECIDE}\n"
+
+
+@pytest.fixture
+def main(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    repo = tmp_path / "main"
+    (repo / "docs").mkdir(parents=True)
+    (repo / "docs/design.md").write_text("# 設計\n\n仕分けの表\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, check=True)
+    monkeypatch.chdir(repo)
+    return repo
+
+
+class World(Fake):
+    """条件待ちの Issue 123 を持つ偽の外の口。質問と回答は本物の状態の保存先に残し、本文は偽の Issue の管理先が持つ。"""
+
+    def __init__(self, body: str = BODY) -> None:
+        super().__init__([])
+        self.issues = Issues(body)
+
+    def waiting_rows(self, main: str) -> list[dict[str, Any]]:
+        body = self.issues.bodies[123]
+        return [] if 123 in self.issues.closed else [{"number": 123, "updated_at": str(hash(body)), "body": body}]
+
+    def unlabel_waiting(self, main: str, number: int) -> None:
+        self.calls.append(("unlabel", number))
+
+    def ask_decision(self, main: str, number: int, condition: str) -> None:
+        decisions.keep_decision(main, decisions.decision_question(main, number, self.issues.link(number), condition))
+
+    def apply_decision(self, main: str, question: dict[str, Any]) -> dict[str, Any]:
+        return decisions.apply_answer(question, self.issues)
+
+
+def _cycle(world: World, main: Path, entry: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    """休みの読み直しのうち、回答を写す・条件待ちを読む・質問を出すを 1 回行う。"""
+    entry = entry if entry is not None else {**shape.new_entry(), "authors": "all"}
+    observe.apply_decisions(world, str(main), entry)  # type: ignore[arg-type]
+    observe.read_waits(world, str(main), entry)  # type: ignore[arg-type]
+    observe.ask_decisions(world, str(main), entry)  # type: ignore[arg-type]
+    return entry
+
+
+def _answer(main: Path, option: Optional[str], note: Optional[str] = None) -> None:
+    folder = places.prepare("ndf-ask", main)
+    (asked,) = decisions.asked(str(main)).values()
+    store.settle(folder, asked["id"], store.ANSWERED, {"option": option, "note": note, "by": "オーナー"})
+
+
+def test_decide_の行は質問を_1_回だけ出し_選択肢と根拠のファイルを添え_周をまたいでも出し直さない(main: Path) -> None:
+    world = World()
+    entry = _cycle(world, main)
+    entry = _cycle(world, main, entry)
+    _cycle(world, main)  # 計画の値が無くなっても（起動し直し）、出した質問は状態の保存先から読む
+    (asked,) = decisions.asked(str(main)).values()
+    assert asked["decide"] == {"issue": 123, "condition": DECIDE} and asked["state"] == store.WAITING
+    assert [o["label"] for o in asked["options"]] == [decisions.APPROVE, decisions.CHANGE, decisions.DROP]
+    assert [e["kind"] for e in asked["evidence"]] == ["issue", "file"] and "仕分けの表" in asked["evidence"][1]["excerpt"]
+    assert entry["queue"] == [] and start_waits.decisions_of(entry[shape.WAITS][0])
+
+
+def test_status_は決めることの残る_Issue_を質問にして回答の仕方を添え_質問として知らせる(
+    main: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = World(f"{BODY}- human: 実機で見る\n")
+    entry = _cycle(world, main)
+    (asked,) = decisions.asked(str(main)).values()
+    state = {**shape.initial(), "repos": {str(main): entry}}
+    monkeypatch.setattr(status.plan, "last_cycle", lambda _folder: plan.Cycle("queue-cycle-1", "SUCCESS", 1, state))
+    monkeypatch.setattr(status, "stopping_runs", lambda _main, _entry: 0)
+    got = status.state_result("queue", main, None)
+    assert queue_cli.result.emit(got) == 0  # 結果のスキーマに通る
+    (item,) = [i for i in got["items"] if i["kind"] == "issue"]
+    assert (item["name"], item["result"]) == ("#123", "asking")
+    assert f"ndf ask answer {asked['id']} --option {decisions.APPROVE}" in item["reason"]
+    kinds = [n[2] for n in notices._repo_notices(str(main), entry)]
+    assert kinds == ["question", "human_work"]
+
+
+def test_承認すると行にチェックを付けて回答を進行に書き_そのサイクルで流す(main: Path) -> None:
+    world = World()
+    entry = _cycle(world, main)
+    _answer(main, decisions.APPROVE)
+    entry = _cycle(world, main, entry)
+    body = world.issues.bodies[123]
+    assert f"- [x] {DECIDE}（承認する: オーナー・" in body
+    assert f"## 進行\n\n- 承認する: {DECIDE}（オーナー・" in body
+    assert (entry[shape.WAITS], entry["queue"], world.calls) == ([], [123], [("unlabel", 123)])
+
+
+def test_変更要求と直す所を本文に写して流す(main: Path) -> None:
+    world = World()
+    entry = _cycle(world, main)
+    _answer(main, decisions.CHANGE, "表の 3 行目の語を直す")
+    entry = _cycle(world, main, entry)
+    assert "## 直す所\n\n- 表の 3 行目の語を直す（オーナー・" in world.issues.bodies[123]
+    assert entry["queue"] == [123]
+
+
+def test_作らないと回答を進行に書いて閉じ_流さない(main: Path) -> None:
+    world = World()
+    entry = _cycle(world, main)
+    _answer(main, decisions.DROP)
+    entry = _cycle(world, main, entry)
+    assert world.issues.closed == [123] and "- 作らない: decide:" in world.issues.bodies[123]
+    assert (entry[shape.WAITS], entry["queue"]) == ([], [])
+
+
+def test_回答は_1_回だけ_Issue_へ写す(main: Path) -> None:
+    world = World()
+    entry = _cycle(world, main)
+    _answer(main, decisions.CHANGE, "直す")
+    _cycle(world, main, entry)
+    _cycle(world, main, entry)
+    assert world.issues.bodies[123].count("- 変更要求:") == 1 and decisions.unapplied_decisions(str(main)) == []
+
+
+def test_決めることの回答を進行に書いても_同じ_Issue_の_human_の行は人の作業待ちのまま(main: Path) -> None:
+    world = World(f"{BODY}- human: 実機で見る\n")
+    entry = _cycle(world, main)
+    _answer(main, decisions.APPROVE)
+    entry = _cycle(world, main, entry)
+    (row,) = entry[shape.WAITS]
+    assert [c["text"] for c in start_waits.human_work_of(row)] == ["human: 実機で見る"] and entry["queue"] == []

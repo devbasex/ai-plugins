@@ -8,6 +8,8 @@
   GitHub が PR の本文やコミットのメッセージの `closed: #番号` を Issue を閉じる指示（closing keywords）と読むため（#6229）
 - `count: \\`検索\\` >= 件数`: GitHub の Issue の検索の件数がしきい値に達した（`repo:` などの絞りが無ければこのリポジトリに絞る）
 - `human: 人がすること`: 人が行頭のチェックを付けた（`- [x] human: …`）か、本文の `## 進行` を書いた
+- `decide: 決めること（選択肢か、承認する対象のファイル・PR）`: 人が `ndf supervisor` の質問（`queue.decisions`）に回答したか、
+  行頭のチェックを付けた。設計の承認・方針の選択のような、人が決めれば進む条件である（#6437）
 
 形の読めない行は、人がすることの文として `human` にする。本文に条件があってラベルの無い Issue は、条件が揃った後なので、
 残りが確かめだけの `partial` でも流す（`conditions_settled`）。
@@ -25,8 +27,8 @@ from ndf import identity
 HEADING = "## 着手の条件"
 # 条件待ちの目印のラベル。`ndf run` と人が付け、条件が揃ったら `ndf supervisor` が外す
 LABEL = f"{identity.FIXED_WORDS['workflow_namespace']}: waiting"
-# 条件の種類: 名指しした Issue が閉じた・検索の件数が達した・人の作業が済んだ
-AFTER, COUNT, HUMAN = "after", "count", "human"
+# 条件の種類: 名指しした Issue が閉じた・検索の件数が達した・人の作業が済んだ・人が決めた
+AFTER, COUNT, HUMAN, DECIDE = "after", "count", "human", "decide"
 # 件数の比べ方
 COMPARE: dict[str, Callable[[int, int], bool]] = {
     ">=": operator.ge,
@@ -38,7 +40,7 @@ COMPARE: dict[str, Callable[[int, int], bool]] = {
 # 検索の範囲をすでに絞っている修飾子。どれも無ければこのリポジトリに絞る
 _SCOPED = re.compile(r"(?:^|\s)(?:repo|org|user):")
 _LINE = re.compile(r"^\s*[-*]\s+(?:\[([ xX])\]\s+)?(.*\S)\s*$")
-_KIND = re.compile(rf"^({AFTER}|{COUNT}|{HUMAN}):\s*(.*)$")
+_KIND = re.compile(rf"^({AFTER}|{COUNT}|{HUMAN}|{DECIDE}):\s*(.*)$")
 _REF = re.compile(r"^(?:https://github\.com/([\w.-]+/[\w.-]+)/issues/|([\w.-]+/[\w.-]+)#|#)(\d+)$")
 _COUNT = re.compile(rf"^`([^`]+)`\s*({'|'.join(re.escape(op) for op in sorted(COMPARE, key=len, reverse=True))})\s*(\d+)$")
 
@@ -69,7 +71,12 @@ def _search_count(rest: str) -> Optional[dict[str, Any]]:
     return None if found is None else {"query": found[1].strip(), "op": found[2], "threshold": int(found[3])}
 
 
-_READ: dict[str, Callable[[str], Optional[dict[str, Any]]]] = {AFTER: _named_issue, COUNT: _search_count, HUMAN: lambda rest: {}}
+_READ: dict[str, Callable[[str], Optional[dict[str, Any]]]] = {
+    AFTER: _named_issue,
+    COUNT: _search_count,
+    HUMAN: lambda rest: {},
+    DECIDE: lambda rest: {},
+}
 
 
 def condition_of(line: str) -> Optional[dict[str, Any]]:
@@ -107,7 +114,7 @@ def conditions_section(unmet: Iterable[str]) -> str:
 
 
 def typed(item: str) -> bool:
-    """満たせなかった受け入れ条件の 1 行 `item` が、条件の形（`after:`・`count:`・`human:`）で読めるか。"""
+    """満たせなかった受け入れ条件の 1 行 `item` が、条件の形（`after:`・`count:`・`human:`・`decide:`）で読めるか。"""
     text = " ".join(item.split())
     parsed = condition_of(f"- {text}")
     return parsed is not None and text.startswith(f"{parsed['kind']}:")
@@ -135,7 +142,7 @@ def drop_section(body: str, heading: str) -> str:
 
 
 def check_condition(body: str, text: str, note: str) -> Optional[str]:
-    """本文の `## 着手の条件` の、文が `text` の行（`human: ` を省いてもよい）の先頭を `- [x]` にし、末尾に `note` を足した本文。
+    """本文の `## 着手の条件` の、文が `text` の行（`human: ` を省いてもよい。`decide:` の行も）の先頭を `- [x]` にし、末尾に `note` を足した本文。
     行が無ければ None。チェック済みの行は変えない（同じ回答を 2 回記録しても 1 回と同じ）。"""
     found = _section_pattern(HEADING).search(body)
     if found is None:
@@ -144,7 +151,7 @@ def check_condition(body: str, text: str, note: str) -> Optional[str]:
     lines = found[1].split("\n")
     for i, line in enumerate(lines):
         parsed = condition_of(line)
-        if parsed is not None and parsed["kind"] == HUMAN and any(parsed["text"].startswith(w) for w in wanted):
+        if parsed is not None and parsed["kind"] in (HUMAN, DECIDE) and any(parsed["text"].startswith(w) for w in wanted):
             if not parsed["checked"]:
                 lines[i] = f"- [x] {parsed['text']}（{note}）"
             section = f"{HEADING}\n" + "\n".join(lines)

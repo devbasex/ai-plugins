@@ -44,7 +44,7 @@ from ndf.core import places
 from ndf.core import settings as core_settings
 from ndf.domains.project import measure_ci
 from ndf.domains.queue import (
-    account_state, authors, base_span, judge_materials, ndf_bug, open_list, pause, release_run, run_progress, start_waits, trigger,
+    account_state, authors, base_span, decisions, judge_materials, ndf_bug, open_list, pause, release_run, run_progress, start_waits, trigger,
     verifications,
 )  # fmt: skip
 from ndf.domains.queue.own_locks import tend_locks
@@ -336,6 +336,15 @@ class World:
     def apply_verification(self, main: str, question: Mapping[str, Any]) -> dict[str, Any]:
         """人が回答した検証リクエストで対象の Issue を変え、変えた結果を返す（#6389）。"""
         return verifications.change_issue(question, self._issues(main))
+
+    def apply_decision(self, main: str, question: Mapping[str, Any]) -> dict[str, Any]:
+        """人が回答した決めることの質問で対象の Issue を変え、変えた結果を返す（#6437）。"""
+        return decisions.apply_answer(question, self._issues(main))
+
+    def ask_decision(self, main: str, number: int, condition: str) -> None:
+        """Issue `number` の決めること `condition` を `ndf ask` の質問にして残す（#6437）。"""
+        link = self._issues(main).link(number)
+        decisions.keep_decision(main, decisions.decision_question(main, number, link, condition))
 
     def unlabel_waiting(self, main: str, number: int) -> None:
         """条件が揃った Issue から、ラベル `ndf: waiting` を外す。"""
