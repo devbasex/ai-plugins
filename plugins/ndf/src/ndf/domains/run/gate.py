@@ -143,6 +143,37 @@ def _unrecorded_items(number: int, facts: Unrecorded) -> tuple[list[str], list[s
     return risks, fixes
 
 
+class StagingRows(NamedTuple):
+    """検証環境での確認の証跡: 済んだ行・残った行・`ndf verify` が書いた確かめの結果（どれも `#<Issue>: <行>`）。"""
+
+    done: list[str]
+    left: list[str]
+    evidence: list[str]
+
+
+def staging_rows(issues: Sequence[Mapping[str, Any]]) -> StagingRows:
+    """検証環境で確かめたら済みとするリポジトリ（`verify.settled_at` が `staging`。#6454）の、含む PR が閉じる Issue `issues` の
+    `## 着手の条件` の行（チェックの有無で済んだ・残った）と `## 確かめの結果` の行。"""
+    got = StagingRows([], [], [])
+    for issue in issues:
+        number, body = issue["number"], issue.get("body")
+        for row in start_conditions.read_conditions(body):
+            (got.done if row["checked"] else got.left).append(f"#{number}: {row['text']}")
+        found = start_conditions.section_text(body, start_conditions.RESULTS_HEADING)
+        if found is not None:
+            got.evidence.extend(f"#{number}: {line.strip()}" for line in found.splitlines() if line.strip())
+    return got
+
+
+def _staging_items(rows: StagingRows) -> dict[str, list[str]]:
+    """承認の材料の `staging_checks`。無い欄は空にせず、何が無いかを書く。"""
+    return {
+        "done": _named(rows.done, "検証環境で確かめた行は無い"),
+        "left": _named(rows.left, "検証環境で確かめていない行は無い"),
+        "evidence": _named(rows.evidence, "確かめの結果は書かれていない"),
+    }
+
+
 def _recommend(risks: Sequence[str], fixes: Sequence[str]) -> dict[str, Any]:
     """承認してよいか（`approve`）、直すべきか（`fix`。`fixes` に直す中身）の推奨と理由。"""
     if fixes:
@@ -196,6 +227,16 @@ def release_material(
         **_landing_items(pull.head_sha, pull.base_ref, deploys, risks),
         "recommend": _recommend(risks, fixes),
     }
+
+
+def with_staging(material: Mapping[str, Any], issues: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """版上げの PR の承認の材料 `material` に、検証環境で確かめたら済みとするリポジトリの確認の証跡（含む PR が閉じる Issue `issues` の
+    `staging_rows`）を `staging_checks` として足し、残った行を未検証の危険にも出す（#6454）。危険に同じ行が既にあれば重ねない。"""
+    rows = staging_rows(issues)
+    known = [r for r in material["risks"] if r != NO_RISK]
+    risks = known + [f"検証環境で確かめていない: {r}" for r in rows.left if not any(r.split(": ", 1)[1] in k for k in known)]
+    recommend = material["recommend"] if material["recommend"]["choice"] == "fix" else _recommend(risks, [])
+    return {**material, "risks": _named(risks, NO_RISK), "staging_checks": _staging_items(rows), "recommend": recommend}
 
 
 def hold_draft(job: Job) -> None:

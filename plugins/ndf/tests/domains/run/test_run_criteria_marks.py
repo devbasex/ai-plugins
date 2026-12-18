@@ -1,0 +1,161 @@
+"""受け入れ条件の行のチェック（#6457）: マージの後に確かめた条件を `- [x]` に写し、流し直して AI が何も変えなかった Issue は、
+条件がマージ済みの PR とテストで満たされていれば閉じ、満たされない行があればその行を理由に添えて止まる。
+
+実例は devbasex/nd-factory#1016・#995: `human:` の行が済んで流し直すと、テストで確かめる行が `[ ]` のまま残り、
+「AI が何も変えなかった」で止まった。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, Mapping, Optional
+
+from ndf.adapters.github import Pull
+from ndf.domains.queue import failures
+from ndf.domains.run import criteria_marks, flow, issues, stops
+from ndf.domains.run.outside import Answer
+from ndf.domains.run.spend import Spend
+
+from .test_run import Fake, drive
+
+BODY = """## 何が困るか
+
+止まる
+
+## 受け入れ条件
+
+- [ ] マージの後、行が `[x]` になる（単体テスト）
+- [ ] 流し直すと閉じる（単体テスト）
+- human: 開発役が見る
+
+## 着手の条件
+
+- [ ] human: 開発役が見る
+"""
+
+MET = [
+    {"criterion": "マージの後、行が `[x]` になる", "met": True, "test": "test_マージの後にチェックが付く"},
+    {"criterion": "流し直すと閉じる（単体テスト）", "met": True, "test": "test_流し直すと閉じる"},
+    {"criterion": "開発役が見る", "met": False, "test": "人が確かめる"},
+]
+
+
+class _Issue(Fake):
+    """本文とチェックを持つ Issue の管理先の偽物。`changes` が偽なら AI は何も変えない。"""
+
+    __test__ = False
+
+    def __init__(self, main: Path, criteria: list[dict], changes: bool = True) -> None:
+        super().__init__(main)
+        self.issue_text = {"title": "直す", "body": BODY}
+        self.criteria, self.changes = criteria, changes
+        self.appended: list[str] = []
+        self.merged_pr: Optional[Pull] = Pull(60, "closed", True, "abc", "run/7", "main", "", "", "u", "MEMBER")
+
+    def ask(self, prompt: str, worktree: Path, step: object, env: Optional[dict] = None) -> Answer:
+        if self.changes:
+            return super().ask(prompt, worktree, step, env)._replace(material={"criteria": self.criteria})
+        self.calls.append("ask")
+        return Answer(self.summary, "題", Spend(0.5), self.unmet, material={"criteria": self.criteria})
+
+    def check_criteria(self, number: int, done: Mapping[str, str]) -> None:
+        changed = criteria_marks.checked_body(self.issue_text["body"], done)
+        if changed is not None:
+            self.issue_text = {**self.issue_text, "body": changed}
+
+    def append_to_issue(self, number: int, section: str) -> None:
+        self.appended.append(section)
+
+    def merged_pull(self, branch: str) -> Optional[Pull]:
+        return self.merged_pr
+
+
+def test_マージの後_確かめたと書いた受け入れ条件の行が_x_になり_ほかの行は変えない(repo: Path) -> None:
+    outside = _Issue(repo, MET)
+    outside.unmet = ("human: 開発役が見る",)
+    data = drive(repo, outside)
+    assert data["status"] == flow.DONE
+    body = outside.issue_text["body"]
+    assert "- [x] マージの後、行が `[x]` になる（単体テスト）" in body
+    assert "- [x] 流し直すと閉じる（単体テスト）" in body
+    assert "- [ ] human: 開発役が見る" in body  # 着手の条件の行は人の確かめを待つ
+    assert outside.waited == [(7, ["human: 開発役が見る"])]
+
+
+class _BodyHub:
+    """本文を読み書きする GitHub の偽物。"""
+
+    repo = "o/r"
+
+    def __init__(self, body: str) -> None:
+        self.body = body
+        self.patches: list[dict[str, Any]] = []
+
+    def issue_body(self, number: int) -> SimpleNamespace:
+        return SimpleNamespace(body=self.body)
+
+    def rest(self, method: str, path: str, payload: dict[str, Any]) -> dict:
+        assert (method, path) == ("PATCH", "/repos/o/r/issues/7")
+        self.patches.append(payload)
+        self.body = payload["body"]
+        return {}
+
+
+def test_GitHub_の_Issue_の本文の受け入れ条件の行にチェックを付け_変える行が無ければ書かない() -> None:
+    hub = _BodyHub(BODY)
+    tracker = issues.GitHubIssues.of(hub)  # type: ignore[arg-type]
+    tracker.check_criteria(7, criteria_marks.tested_criteria(MET))
+    assert criteria_marks.open_criteria(hub.body) == []
+    assert hub.body.replace("- [x]", "- [ ]", 2) == BODY
+    tracker.check_criteria(7, criteria_marks.tested_criteria(MET))
+    assert len(hub.patches) == 1
+
+
+def test_満たしていないと回答した条件とテストの無い条件にはチェックを付けない() -> None:
+    done = criteria_marks.tested_criteria([{"criterion": "流し直すと閉じる", "met": True, "test": ""}, *MET[2:]])
+    assert criteria_marks.checked_body(BODY, done) is None
+
+
+def test_受け入れ条件が実装とテストで満たされた_Issue_を流し直すと_止まらずに根拠を書いて閉じる(repo: Path) -> None:
+    outside = _Issue(repo, MET, changes=False)
+    data = drive(repo, outside)
+    assert (data["status"], data["step"]) == (flow.DONE, "pr")
+    assert "close" in outside.calls and "pr" not in outside.calls and "merge" not in outside.calls
+    assert criteria_marks.open_criteria(outside.issue_text["body"]) == []
+    [why] = outside.appended
+    assert "https://github.com/o/r/pull/60" in why
+    assert "test_マージの後にチェックが付く" in why and "test_流し直すと閉じる" in why
+
+
+def test_満たされない行が残れば今まで通り止まり_どの行かを理由に書く(repo: Path) -> None:
+    outside = _Issue(repo, MET[1:], changes=False)
+    data = drive(repo, outside)
+    assert (data["status"], data["step"]) == (flow.STOPPED, "pr")
+    assert data["reason"].startswith(stops.NO_CHANGE)
+    assert "マージの後、行が `[x]` になる（単体テスト）" in data["reason"]
+    assert "close" not in outside.calls and outside.appended == []
+    assert criteria_marks.open_criteria(outside.issue_text["body"]) == criteria_marks.open_criteria(BODY)
+
+
+def test_AI_が満たせないと回答した条件が残れば止まる(repo: Path) -> None:
+    outside = _Issue(repo, MET, changes=False)
+    outside.unmet = ("性能を測る",)
+    data = drive(repo, outside)
+    assert data["status"] == flow.STOPPED and "性能を測る" in data["reason"]
+    assert "close" not in outside.calls
+
+
+def test_マージした_PR_が無ければ閉じずに止まる(repo: Path) -> None:
+    outside = _Issue(repo, MET, changes=False)
+    outside.merged_pr = None
+    data = drive(repo, outside)
+    assert data["status"] == flow.STOPPED and data["reason"].startswith(stops.NO_CHANGE)
+    assert "close" not in outside.calls
+
+
+def test_満たされない行を添えた止まりも_同じ失敗として数えない() -> None:
+    entry = {"failures": [], "repeated": []}
+    reason = f"{stops.NO_CHANGE}（満たされない受け入れ条件: a）"
+    assert failures.count_failure(None, "m", entry, 7, "pr", reason) == []  # type: ignore[arg-type]
+    assert entry == {"failures": [], "repeated": []}

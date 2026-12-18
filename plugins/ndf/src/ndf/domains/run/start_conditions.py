@@ -27,6 +27,8 @@ from typing import Any, Optional
 from ndf import identity
 
 HEADING = "## 着手の条件"
+# `ndf verify` が確かめの結果（日時・環境・見たもの）を書く見出し（#6386）
+RESULTS_HEADING = "## 確かめの結果"
 # 条件待ちの目印のラベル。`ndf run` と人が付け、条件が揃ったら `ndf supervisor` が外す
 LABEL = f"{identity.FIXED_WORDS['workflow_namespace']}: waiting"
 # 条件の種類: 名指しした Issue が閉じた・検索の件数が達した・人の作業が済んだ・人が決めた・AI が環境で確かめた

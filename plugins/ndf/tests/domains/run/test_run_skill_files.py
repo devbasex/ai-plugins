@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
 import pytest
 from ndf.contracts import contracts_dir
-from ndf.domains.run import flow, skill_files
+from ndf.domains.run import flow, skill_files, step_settings
 from ndf.domains.run.outside import Outside
 
 from .test_run import Fake, run_with_mode
@@ -105,3 +106,27 @@ def test_issue_5775_MVV_のあるリポジトリでは_工程の_AI_に_MVV_の�
     assert data["step"] == "approve_merge", data.get("reason")
     told = [p for p in outside.prompts if f"/{skill_files.mvv_file()}（このプロジェクトの MVV）" in p]
     assert len(told) >= 2  # 実装の工程とレビューの工程
+
+
+# --- 確認を済みとする時点（#6454。staging のリポジトリはリリースの後に確かめる行を作らせない） ----------------------------
+
+
+def _build_prompts(outside: Fake) -> list[str]:
+    return [p for p in outside.prompts if p.startswith("次の Issue をこの作業場所で実装してください。")]
+
+
+def test_issue_6454_staging_のリポジトリでは_build_の_AI_にリリース後の確認の行を書かせない(repo: Path) -> None:
+    (repo / ".ndf/settings.json").write_text(json.dumps({"version": 1, "verify": {"settled_at": "staging"}}))
+    outside = Fake(repo)
+    run_with_mode(repo, outside)
+    built = _build_prompts(outside)
+    assert built and all(step_settings.SETTLE_RULES[step_settings.STAGING] in p for p in built)
+    assert "リリースの後にもう一度確かめる行" in step_settings.SETTLE_RULES[step_settings.STAGING]
+
+
+def test_issue_6454_既定の_release_のリポジトリでは_build_の指示を変えない(repo: Path) -> None:
+    outside = Fake(repo)
+    run_with_mode(repo, outside)
+    built = _build_prompts(outside)
+    assert built and all(step_settings.SETTLE_RULES[step_settings.STAGING] not in p for p in built)
+    assert all("どれにも分けられないものは human にする。unmet_code は" in p for p in built)

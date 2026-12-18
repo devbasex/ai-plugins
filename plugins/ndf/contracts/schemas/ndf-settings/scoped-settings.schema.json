@@ -291,6 +291,23 @@
             "since": "12.4.11",
             "description_en": "Environments the AI may use to verify conditions: about, reach and parallel per name"
           }
+        },
+        "settled_at": {
+          "type": "string",
+          "enum": [
+            "release",
+            "staging"
+          ],
+          "default": "release",
+          "description": "確認を済みとする時点。release はリリースして配ったバージョンで確かめる（今の動き）。staging は本番のリリースの前に検証環境で確かめたら済みとし、リリースの後に確かめる行と Issue を作らず、版上げの PR の承認資料に検証環境での確認の証跡（済んだ行と残った行）を載せる",
+          "x-ndf": {
+            "scopes": [
+              "repo"
+            ],
+            "applies": "now",
+            "since": "12.4.12",
+            "description_en": "When a verification counts as done: release (verify the released version) or staging (verify on the staging environment before release)"
+          }
         }
       }
     },
@@ -444,6 +461,10 @@
     {
       "by": "ndf run",
       "when": "build の AI へ確かめに使える環境の名前（verify.environments）を渡すとき"
+    },
+    {
+      "by": "ndf run",
+      "when": "build の AI へ確認を済みとする時点を渡すときと、版上げの PR の承認資料に検証環境での確認の証跡を載せるか決めるとき（verify.settled_at）"
     },
     {
       "by": "ndf run",
