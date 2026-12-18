@@ -524,6 +524,10 @@ class GitHub:
         """PR を作り、番号を返す。"""
         return int(self.rest("POST", f"/repos/{self.repo}/pulls", {"head": head, "base": base, "title": title, "body": body})["number"])
 
+    def close_pull(self, number: int) -> None:
+        """PR `number` をマージせずに閉じる（閉じていても失敗しない）。"""
+        self.rest("PATCH", f"/repos/{self.repo}/pulls/{int(number)}", {"state": "closed"})
+
     def edit_pull(self, number: int, title: str, body: str) -> None:
         """PR `number` の題と本文を書き換える。"""
         self.rest("PATCH", f"/repos/{self.repo}/pulls/{int(number)}", {"title": title, "body": body})

@@ -20,7 +20,7 @@ from ndf.adapters import ci, github, github_merge
 from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.backlog import issues_gh
 from ndf.domains.project import measure_ci
-from ndf.domains.run import children, issues, on_github, pulse, record, skill_files, stops, test_waits, trackers
+from ndf.domains.run import children, issues, leftover, on_github, pulse, record, skill_files, start_conditions, stops, test_waits, trackers
 from ndf.domains.run.ai import Failed, Launch, call_ai
 from ndf.domains.run.issues import NO_COMMENTS as NO_COMMENTS  # テストと前の呼び手が読む
 from ndf.domains.run.spend import Spend
@@ -241,6 +241,14 @@ class Outside:
     def pull_open(self, pr: int) -> bool:
         """PR が開いているか（マージ済みか閉じていれば偽。#6291）。"""
         return self._hub().pull(pr).state == "open"
+
+    def close_pull(self, pr: int) -> None:
+        """PR をマージせずに閉じる（`--restart`。#6481）。"""
+        self._hub().close_pull(pr)
+
+    def add_progress(self, number: int, line: str) -> None:
+        """Issue の本文の `## 進行` の末尾に 1 行足す（`start_conditions.add_line`。#6481）。"""
+        start_conditions.add_line(self.tracker(), number, leftover.PROGRESS_SECTION, line)
 
     def update_pr(self, pr: int, title: str, body: str) -> None:
         """出した PR の題と本文を、今の記録から作り直したものへ書き換える（#6236）。"""

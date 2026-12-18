@@ -65,6 +65,17 @@
             "description": "一時的な失敗と見分けて CI の落ちたジョブを再実行した回ごとの、先頭のコミット head・見分けた理由 reason・落ちていた必須のチェック checks・再実行した実行 runs（id・再実行の回 attempt・落ちた回の URL failed）。再実行していなければ無い",
             "items": {"type": "object", "required": ["head", "reason", "checks", "runs"]}
           },
+          "restarted": {
+            "type": "object",
+            "description": "--restart で最初の工程からやり直したとき: 片付けたもの。消した作業場所 worktree・消したブランチ branch（手元とリモート）・閉じた PR の番号 closed_pr。無かったものは null",
+            "additionalProperties": false,
+            "required": ["worktree", "branch", "closed_pr"],
+            "properties": {
+              "worktree": {"type": ["string", "null"]},
+              "branch": {"type": ["string", "null"]},
+              "closed_pr": {"type": ["integer", "null"]}
+            }
+          },
           "position": {"type": "integer", "minimum": 1, "description": "--status: result が queued のとき: 同じ ndf run が待たせている Issue の中の並び順（次に始まるものが 1）"},
           "newer_version": {"type": "object", "description": "--status: result が stopped で、NDF の新しいバージョンのために止まったとき: from・to・entrypoint（metrics.relaunch と同じ形）"},
           "unmet": {"type": "array", "items": {"type": "string"}, "description": "result が partial のとき: AI が満たせなかったと返した受け入れ条件"},

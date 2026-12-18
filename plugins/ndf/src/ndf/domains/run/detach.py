@@ -7,7 +7,7 @@
   抜けてセッションとサーバーを閉じる。起動し直しの回数は `run.detach` の `count` まで。
   表の `relaunch` で終われば、`ndf run` が導入の記録から探してマーカーの隣（`<マーカー>.next`）へ書いた新しいバージョンの `bin/ndf` で、
   回数に数えずに同じ引数で起動し直す（#5856）。新しい `bin/ndf` が書かれていなければ異常として数える
-- 承認の回答（`--approve`・`--reject`）は最初の 1 回だけに付け、起動し直し（バージョンの更新でも）には付けない（#5876）。
+- 承認の回答（`--approve`・`--reject`）と最初からのやり直し（`--restart`。#6481）は最初の 1 回だけに付け、起動し直し（バージョンの更新でも）には付けない（#5876）。
   付けたままだと、回答を使った後に落ちたとき、人が読んでいない次の承認を通してしまう。回答を記録へ書いた後に落ちたなら、
   承認の工程が記録の回答を 1 回だけ使う（工程が違えば使わない）。書く前に落ちたなら、起動し直しは承認待ちで止まる
 - `--detached` の `ndf run` は、Issue を始める前にログインを確かめる（`login`）
@@ -200,10 +200,12 @@ def tmux_missing(environ: Mapping[str, str]) -> Optional[str]:
 
 
 def split_answer(argv: Sequence[str]) -> tuple[list[str], str]:
-    """`argv` を、承認の回答（`--approve`・`--reject <理由>`。略した形・`=` の形を含む）を除いた引数と、
-    最初の 1 回だけに付ける 1 語の回答（`--approve`・`--reject=<理由>`。無ければ空）に分ける（#5876）。
+    """`argv` を、承認の回答（`--approve`・`--reject <理由>`。略した形・`=` の形を含む）と `--restart` を除いた引数と、
+    最初の 1 回だけに付ける 1 語（`--approve`・`--reject=<理由>`・`--restart`。無ければ空）に分ける（#5876・#6481）。
+    `--restart` は回答と一緒に渡せない（`cli` が断る）ので、1 語に収まる。
 
-    argparse が受けた後の引数なので、`--ap` 以上なら `--approve`、`--rej` 以上なら `--reject` の略（`--a`・`--re` は他と紛れて通らない）。"""
+    argparse が受けた後の引数なので、`--ap` 以上なら `--approve`、`--rej` 以上なら `--reject`、`--rest` 以上なら `--restart` の略
+    （`--a`・`--re` は他と紛れて通らない。`--res` は `ndf supervisor` の `--resume` の略なので取らない）。"""
     rest: list[str] = []
     answer = ""
     tokens = iter(argv)
@@ -213,6 +215,8 @@ def split_answer(argv: Sequence[str]) -> tuple[list[str], str]:
             answer = "--approve"
         elif len(name) >= len("--rej") and "--reject".startswith(name):
             answer = f"--reject={value if eq else next(tokens, '')}"
+        elif len(name) >= len("--rest") and "--restart".startswith(name):
+            answer = "--restart"
         else:
             rest.append(token)
     return rest, answer

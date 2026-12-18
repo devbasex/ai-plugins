@@ -8,6 +8,7 @@
     ndf run --stop --now <Issue の番号>...  # 工程の境目を待たずに止める（緊急停止。#6425）
     ndf run --fix <ブランチ> --body-file <経緯のファイル> [--title <題>]   # 起票せずに即時修正の PR を出して流す（#6393）
     ndf run <PR の番号> --to-issue <理由>  # 即時修正の条件を外れた PR を Issue へ切り替える（#6393）
+    ndf run <Issue の番号>... --restart   # 止まった実行の作業場所・ブランチ・PR を片付けて最初の工程から流す（#6481）
 
 AI は起動するたびに中継のアカウントの登録簿から起動先を選び直し、利用上限に当たれば替え先で実行し直す（`--account` で明示の名前を先に置く。#5857）。
 始めに Issue ごとにモードを決め、その工程の定義で進める（初期開発のフェーズなら prototype、ほかは AI が hotfix・light・standard・strict から選ぶ）。
@@ -51,6 +52,9 @@ PR の本文（`--body-file`）に経緯の見出しが揃わない・再発を�
 Issue の作業ブランチへ引き継いで PR を閉じる。
 止まった Issue に `--reject <理由>` を添えると、承認を待っていなくても、理由を渡して実装の工程からやり直す。続きから始める Issue の本文が、
 前の実装の工程の後に人の手で変わっていれば、止まった工程でなく実装の工程から流す（`ndf supervisor` と `ndf run` が足す章は数えない。#6252）。
+`--restart` は、止まった実行の開いた PR を閉じ、作業場所とブランチ（手元とリモート）を消し、記録を使用量だけ引き継いで始めからに戻して、
+最初の工程から流す（`restart`）。動いている実行・PR がマージ済みの実行には断り、理由を止まりで返す。片付けたものは items の `restarted` に並べ、
+Issue の `## 進行` に 1 行残す。`--detach` の起動し直しには付けない（承認の回答と同じく最初の 1 回だけ。#6481）。
 """
 
 from __future__ import annotations
@@ -131,6 +135,10 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--to-issue", metavar="理由",
         help="即時修正の条件を外れた PR（番号を 1 つ渡す）を、経緯と直しのコミットを引き継いで Issue へ切り替える",
+    )  # fmt: skip
+    p.add_argument(
+        "--restart", action="store_true",
+        help="止まった実行の開いた PR を閉じ、作業場所とブランチを消し、記録を新しく始めて最初の工程から流す。動いている実行と PR がマージ済みの実行には断る",
     )  # fmt: skip
     p.add_argument("--detach", action="store_true", help="会話と分離した tmux のセッションの中で動かし、すぐに戻る。tmux が必要")
     # --detach の tmux の中の繰り返しが、繰り返しのマーカーのファイルを添えて打つ
@@ -273,6 +281,8 @@ def _answer_of(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Opt
     answer = (True, None) if args.approve else (False, args.reject) if args.reject is not None else None
     if answer is not None and not args.issues and not (args.approve and args.release is not None):
         parser.error("--reject には Issue の番号を、--approve には Issue の番号か --release を渡す")
+    if args.restart and (not args.issues or answer is not None or args.fix is not None):
+        parser.error("--restart には Issue の番号を渡し、--approve・--reject・--fix と一緒に渡さない")
     return answer
 
 
@@ -314,7 +324,7 @@ def _main_body(argv: list[str]) -> int:
         except (quickfix.Refused, Failed, OSError) as exc:
             return result.emit(result.stopped(TOOL, "precondition", f"即時修正を始められない: {exc}"))
     try:
-        jobs = advance.run_all(args.issues, args.concurrency, main_dir, answer, args.account) if args.issues else []
+        jobs = advance.run_all(args.issues, args.concurrency, main_dir, answer, args.account, args.restart) if args.issues else []
     except flow.NotWaiting as exc:
         parser.error(str(exc))
     return outcome.conclude(jobs, notes, main_dir, args.release, args.approve, args.detached)

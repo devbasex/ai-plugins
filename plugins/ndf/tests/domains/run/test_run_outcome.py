@@ -21,7 +21,7 @@ NO_TOTAL = {"usd_metered": 0.0, "tokens": Spend().tokens_record(), "used": NOTHI
 
 
 def _job(number: int, status: str, **data: Any) -> Any:
-    job = SimpleNamespace(number=number, data={"status": status, "usd": 0.5, **NOTHING, **data})
+    job = SimpleNamespace(number=number, restarted=None, data={"status": status, "usd": 0.5, **NOTHING, **data})
     job.save = job.data.update
     return job
 
