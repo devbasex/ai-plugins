@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "verify.result.schema.json",
+  "title": "ndf verify の結果 JSON",
+  "description": "ndf verify が標準出力の最後の 1 行に出す結果 JSON。共通の欄は結果のコントラクト（result.schema.json）が持ち、ここは metrics と items の形だけを足す。metrics と items の要素は閉じていて、載せた項目のほかの項目を持つと通らない",
+  "allOf": [
+    {
+      "$ref": "../result.schema.json"
+    }
+  ],
+  "properties": {
+    "tool": {
+      "const": "verify"
+    },
+    "metrics": {
+      "type": "object",
+      "description": "ndf verify の計測値",
+      "additionalProperties": false,
+      "properties": {
+        "verify": {
+          "type": "object",
+          "description": "確かめの Issue の番号 issue・状態 state（finished は行が全部終わった、waiting は待つステップで止めた）・次に起動してよい時刻 retry_at（waiting のときだけ）・この回に元の Issue へ書いた行ごとの結果 results（issue・text・result・checked・closed・filed）"
+        }
+      }
+    },
+    "items": {
+      "type": "array",
+      "description": "ndf verify の項目の並び（使わない）",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    }
+  }
+}

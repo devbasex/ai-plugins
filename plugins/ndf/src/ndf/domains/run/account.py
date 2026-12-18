@@ -41,6 +41,7 @@ NOT_READY_LINE = "アカウント {name} で起動できない（{why}）。設�
 LIMIT_LINE = "アカウント {name} が利用上限に当たり、替え先が無い。上限が戻るのは {at}。その後に同じコマンドを実行すれば続きから進む"
 UNKNOWN_RESET = "分からない時刻"
 REFUSED_LINE = "起動できるアカウントが無い。上限でないアカウントが起動の前の確かめで外れた: {refused}"
+SKIPPED_LINE = "アカウント {name} を使わない（{why}）。ほかのアカウントを選び直す"
 
 
 class Chosen(NamedTuple):
@@ -72,14 +73,38 @@ def pick_account(
     アカウントの戻る時刻を添えた `Unusable`（`usage_limit`。既定のログインへ落とさない）。上限でないアカウントが起動の前の確かめ
     （`account_dir.ready`）で外れて候補が無ければ、外れたアカウントの名前と理由を並べた `Unusable`（`login_missing`。#5913）。
     `CLAUDE_CONFIG_DIR` が登録済みアカウントの設定ディレクトリを指す環境でも、共有の登録簿から選ぶ（`account_registry.with_shared`）。
+
+    選んだ登録済みアカウントは、共有の項目への symlink を付け替えて `projects` に書けるかを確かめる（`account_dir.relink`。#6383）。
+    使えなければ名前と理由を標準エラーの 1 行で出し、そのアカウントを外して選び直す。
     """
     environ = reg.with_shared(environ)
     store = reg.store_dir(environ)
     if not reg.names(store):
         return None
+    left_out: dict[str, Optional[str]] = dict.fromkeys(skip)  # 外す名前と、付け替えても使えなかった理由の符号
+    while True:
+        got = _choose_once(environ, cwd, argv, wanted, left_out)
+        if not isinstance(got, Chosen) or got.key:
+            return got
+        code = account_dir.relink(store, got.name, environ)
+        if code is None:
+            return got
+        why = launch_target.why_of(code, got.name)
+        if got.name == wanted:
+            config = reg.account_dir(store, wanted).absolute()
+            return Unusable(NOT_READY_LINE.format(name=wanted, why=why, config=config), stops.login_note(config))
+        left_out[got.name] = code
+        print(SKIPPED_LINE.format(name=got.name, why=why), file=sys.stderr)
+
+
+def _choose_once(
+    environ: Mapping[str, str], cwd: Path, argv: Sequence[str], wanted: Optional[str], left_out: Mapping[str, Optional[str]]
+) -> Union[Chosen, Unusable, None]:
+    """`pick_account` の 1 回の選び。`left_out` の名前は選ばず、理由の符号のある名前は起動の前の確かめに外れたものとして扱う。"""
+    store = reg.store_dir(environ)
     state, now = identity.load().state_dir, time.time()
-    reasons = account_choice.ready_reasons(environ, store, state, now, cwd, list(argv))
-    names = [n for n, why in reasons.items() if why is None and n not in skip]
+    reasons, names = _launchable(account_choice.ready_reasons(environ, store, state, now, cwd, list(argv)), left_out)
+    skip = frozenset(left_out)
     if wanted is not None and wanted not in names:
         return _not_ready(environ, store, wanted, cwd, argv, now)
     loaded = account_choice.loaded(store)
@@ -95,6 +120,12 @@ def pick_account(
     if account_decide.metered(picked):
         return _key_chosen(environ, store, state, picked)
     return Chosen(picked, _overlay(environ, store, state, loaded[picked], cwd, argv))
+
+
+def _launchable(found: Mapping[str, Any], left_out: Mapping[str, Optional[str]]) -> tuple[dict[str, Any], list[str]]:
+    """起動の前の確かめの理由 `found` に `left_out` の理由を重ねた値と、そのうち理由が無く外してもいない名前。"""
+    reasons = {**found, **{n: why for n, why in left_out.items() if why is not None}}
+    return reasons, [n for n, why in reasons.items() if why is None and n not in left_out]
 
 
 def _first_choice(

@@ -5,7 +5,9 @@
     ndf supervisor --scope milestone:<題>|label:<名前>|all               # 打った所のリポジトリの流してよい範囲を決めて（all は外して）加える
     ndf supervisor --status                                            # 計画の状態を結果 JSON で出す（何も進めない）
     ndf supervisor --wait [--after <番号>]                              # 知らせる事象が出るか約 30 分で戻り、前の待ちからの変化を返す（背景で打つ）
-    ndf supervisor --ask "<要望>"                                       # 人の要望を送る（例「#123 を先に」「#45 はやらない」「#67 を承認する」）
+    ndf supervisor --ask "<要望>"                                       # 人の要望を送る（例「#123 を先に」「#45 はやらない」）
+    ndf supervisor --approve <番号|release> --head <コミット>             # 承認を待つ Issue か版上げの PR を承認する（判断の AI を通さない）
+    ndf supervisor --reject <番号|release> --head <コミット> --reason <理由>  # 却下する
     ndf supervisor --pause [--within <秒>]                              # 中断する。流している ndf run は工程の境目で止まる
     ndf supervisor --resume [--detach]                                 # 中断した所から続ける（マシンの再起動の後も同じ）
     ndf supervisor --stop [--within <秒>]                               # 止める。ndf run を工程の境目で止め、スーパーバイザーと繰り返しを終わらせる
@@ -16,7 +18,7 @@
 回っている周へメッセージで足す（`--resume` なら再開も伝える）。`--leave` は同じくメッセージで外す（#5917）。
 `--priority` はリポジトリの優先を、その clone の個人設定の `queue.priority` に書く。別の値を渡せば変わり、流している Issue を止めずに
 次の起動から効く（#5947・#6247）。
-`--concurrency` は同時に流す数の上限を、この環境（コンテナか所有PC）の設定の `queue.concurrency` に書く。別の値を渡せば変わり、
+`--concurrency` は同時に流す数の上限を、所有PC の設定の `queue.concurrency` に書く。別の値を渡せば変わり、
 次の起動から効く。下げても流している `ndf run` は止めず、上限を下回るまで新しく始めない（#5997）。
 `--scope` は流してよい範囲を、その clone の個人設定の `queue.scope` に書く（`all` は消す）。どれも `ndf settings` で読み書きでき、
 前のバージョンが状態の保存先に覚えた値（`concurrency.json`・`priority.json`・`scope.json`）は初めて打ったときに設定へ移す。範囲の外の Issue は、`--ask` で名指しして流すと求めたもの（#6134）のほかは、
@@ -29,10 +31,12 @@
 `ndf supervisor` を打った会話は計画の窓口になり（`relay.queue_window`。#6162）、中継の下では会話が止まるたびに Stop の起床の hook が `--wait` を張る。
 中継の外では、`--wait` は計画を見守る会話（オーガナイザー）が背景で打つ（`wait`。#5980）。戻るたびに結果の要約を利用者へ短く報告し、結果の `next`
 （次の `--wait`）を背景で実行する。`next` が無ければスーパーバイザーが居ないので、利用者へ伝える。最初の `--wait` は `--detach` の結果の `next` にある。
+`--approve`・`--reject` は承認の回答を、対象と問うた材料の先頭（`approval.head`）と一緒に受け、判断の AI を通さずに計画へ書く（`answers`。#6399）。
+先頭が今の待ちの先頭と違う・承認を待っていない・まだ問うていなければ、送らずに理由を返す。承認した Issue は、周がその場で `ndf run --approve` を起動してマージへ進める。
 `--detach` は `ndf run --detach` と同じく、専用の tmux のサーバーの中で動かしてすぐに戻る。
 要望・中断・再開は回っている周へ DBOS のメッセージで届け、休んでいる計画を進める。
 `--pause` の間は新しい判断と新しい `ndf run` を始めず、流している `ndf run` には工程の境目で止まる求めを書く。
-`--within` の秒を過ぎたら、今の工程を捨てて止める（再開でその工程からやり直す）。状態の `metrics.state` は
+`--within` の秒を過ぎたら、工程の境目を待たずに `ndf run` のプロセスと子を止める（緊急停止。再開でその工程の頭からやり直す。#6425）。状態の `metrics.state` は
 `running`・`pausing`（止まるのを待つ Issue の数は `metrics.stopping`）・`paused` のどれか。
 `--stop` は中断で `ndf run` が止まってから、スーパーバイザーと `--detach` の繰り返しを終わらせ、`runner.json` と中断の求めを消す（`stop`。#6254）。
 認証（gh・`claude auth status`・クラウド）が切れたリポジトリは、種類ごとに `kind` が `auth` の項目（`result` は `auth_stopped`）を出し、
@@ -55,13 +59,35 @@ from typing import Any, Optional
 from ndf import cli
 from ndf.contracts import limits, result
 from ndf.core import places, settings
-from ndf.domains.queue import concurrency, pause, plan, priority, runner, scope, status, stop, wait
-from ndf.domains.queue.shape import NEWER_VERSION
+from ndf.domains.queue import answers, concurrency, pause, plan, priority, runner, scope, status, stocktake_run, stop, wait
+from ndf.domains.queue.shape import APPROVE_OPTION, NEWER_VERSION, REJECT_OPTION
 from ndf.domains.relay import queue_window, signals
 from ndf.domains.run import detach, flow, record
 from ndf.domains.settings import write
 
 TOOL = cli.tool_of(__name__)
+
+
+def _add_answer_options(p: argparse.ArgumentParser, one: Any) -> None:
+    """承認の回答の引数（#6399）。`one` は一緒に渡せない操作の組。"""
+    one.add_argument(
+        APPROVE_OPTION,
+        type=_answer_target,
+        metavar="対象",
+        help="承認を待つ Issue の番号か release（版上げの PR）を承認する。--head と一緒に渡す。判断の AI を通さずに記録し、すぐにマージへ進める",
+    )
+    one.add_argument(
+        REJECT_OPTION,
+        type=_answer_target,
+        metavar="対象",
+        help="承認を待つ Issue の番号か release を却下する。--head・--reason と一緒に渡す",
+    )
+    p.add_argument(
+        "--head",
+        metavar="コミット",
+        help="--approve・--reject の、回答する承認の材料の先頭のコミット（approval.head。7 文字以上の前方一致）",
+    )
+    p.add_argument("--reason", metavar="理由", help="--reject の理由")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -70,7 +96,7 @@ def _parser() -> argparse.ArgumentParser:
         "--concurrency",
         type=int,
         metavar="数",
-        help="この環境（コンテナか所有PC）で同時に流す ndf run の数の上限（1 以上）。設定の queue.concurrency に書く。"
+        help="この環境で同時に流す ndf run の数の上限（1 以上）。所有PC の設定の queue.concurrency に書く。"
         "回っている計画にも別の値を渡すと、流しているものを止めずに変わる。省けば設定の値、無ければ ndf run の工程の定義の concurrency",
     )
     p.add_argument(
@@ -99,6 +125,7 @@ def _parser() -> argparse.ArgumentParser:
         "背景で打ち、戻るたびに利用者へ短く報告して next を実行する",
     )
     one.add_argument("--ask", metavar="要望", help="人の要望を送る。次の判断で反映する")
+    _add_answer_options(p, one)
     one.add_argument("--pause", action="store_true", help="中断する。流している ndf run は工程の境目で止まる")
     one.add_argument("--resume", action="store_true", help="中断した所から続ける")
     one.add_argument(
@@ -108,13 +135,40 @@ def _parser() -> argparse.ArgumentParser:
         "次の ndf supervisor（--detach）で続きから回る",
     )
     one.add_argument("--leave", action="store_true", help="打った所のリポジトリを計画から外す。流している ndf run は終わるまで流す")
-    p.add_argument("--within", type=float, metavar="秒", help="--pause・--stop の時間の上限。過ぎたら今の工程を捨てて止める")
+    # 計画が子プロセスで起動する棚卸し（`stocktake_run`。#6439）。人は打たない
+    one.add_argument(stocktake_run.OPTION, action="store_true", help=argparse.SUPPRESS)
+    p.add_argument(
+        "--within",
+        type=float,
+        metavar="秒",
+        help="--pause・--stop の時間の上限。過ぎたら工程の境目を待たずに ndf run のプロセスと子を止める（緊急停止）",
+    )
     p.add_argument("--after", type=int, metavar="番号", help="--wait の、前の待ちが返した最後の事象の番号。省けば今の最後の番号")
     return p
 
 
+def _answer_target(text: str) -> answers.Target:
+    """回答の対象: Issue の番号（`#` を付けてもよい）か `release`。"""
+    if text == answers.RELEASE:
+        return text
+    digits = text.removeprefix("#")
+    if not digits.isdigit():
+        raise argparse.ArgumentTypeError(f"Issue の番号か {answers.RELEASE} を渡す: {text}")
+    return int(digits)
+
+
+def _check_answer_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """承認の回答の引数の組を確かめる。"""
+    answering = args.approve is not None or args.reject is not None
+    if answering != (args.head is not None):
+        parser.error("--head は --approve か --reject と一緒に渡す（どちらにも必要）")
+    if (args.reject is not None) != (args.reason is not None):
+        parser.error("--reason は --reject と一緒に渡す（--reject には必要）")
+
+
 def _check_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     """一緒に渡せない引数を断る。"""
+    _check_answer_args(parser, args)
     if args.within is not None and not (args.pause or args.stop):
         parser.error("--within は --pause か --stop と一緒に渡す")
     if args.after is not None and not args.wait:
@@ -123,7 +177,8 @@ def _check_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> No
         if value is not None and value < 1:
             parser.error(f"{option} は 1 以上の整数を渡す")
     adding = args.concurrency is not None or args.priority is not None or "scope" in args
-    if adding and (args.ask is not None or any((args.status, args.wait, args.pause, args.stop, args.leave))):
+    others = (args.ask, args.approve, args.reject)
+    if adding and (any(o is not None for o in others) or any((args.status, args.wait, args.pause, args.stop, args.leave))):
         parser.error("--concurrency・--priority・--scope はリポジトリを計画へ加えるとき（--resume・--detach を含む）に渡す")
 
 
@@ -158,6 +213,24 @@ def _send_wish(folder: Path, main: Path, text: str) -> int:
     if sent is None:
         return _report_unsent(folder, "送る")
     return result.emit(result.result(TOOL, result.OK, f"要望を {sent} へ送った。次の判断で反映する", metrics={"sent_to": sent}))
+
+
+def _send_answer(folder: Path, main: Path, args: argparse.Namespace) -> int:
+    """承認の回答を、今の計画で確かめてから回っている周へ送る。受けなければ送らずに理由を返す（#6399）。"""
+    approved = args.approve is not None
+    target = args.approve if approved else args.reject
+    found = plan.last_cycle(folder)
+    entry = found.data["repos"].get(str(main)) if found is not None and found.data else None
+    why = f"計画に {main} が無い" if entry is None else answers.answer_refusal(entry, target, args.head)
+    if why is not None:
+        return result.emit(result.stopped(TOOL, "precondition", f"{answers.target_name(target)} への回答を記録しない: {why}"))
+    message = {"kind": answers.ANSWER, "repo": str(main), "target": target, "head": args.head, "approved": approved}
+    sent = runner.send_or_wait(folder, {**message, "reason": args.reason, "at": record.now()})
+    if sent is None:
+        return _report_unsent(folder, "回答する")
+    what = "承認" if approved else "却下"
+    summary = f"{answers.target_name(target)} の{what}を {sent} へ送った。判断を待たずに ndf run へ渡す"
+    return result.emit(result.result(TOOL, result.OK, summary, metrics={"sent_to": sent}))
 
 
 def _request_pause(folder: Path, within: Optional[float]) -> int:
@@ -279,25 +352,37 @@ def main(argv: list[str]) -> int:
         record.stop_dbos()
 
 
-def _dispatch(argv: list[str]) -> int:
-    parser = _parser()
-    args = parser.parse_args(argv)
-    _check_args(parser, args)
-    main_dir = places.main_dir(Path.cwd())
-    folder = places.prepare("ndf-queue", main_dir)
-    _adopt_old(folder)
+def _answer_once(args: argparse.Namespace, folder: Path, main_dir: Path) -> Optional[int]:
+    """計画を回さずに 1 回で終わる操作（状態・待ち・要望・回答・中断・止める・外す）を行い、終了コードを返す。ほかの操作なら None。"""
     if args.status:
         return result.emit(status.state_result(TOOL, folder, runner.live_runner(folder)))
     if args.wait:
         return _wait_and_report(folder, args.after)
     if args.ask is not None:
         return _send_wish(folder, main_dir, args.ask)
+    if args.approve is not None or args.reject is not None:
+        return _send_answer(folder, main_dir, args)
     if args.pause:
         return _request_pause(folder, args.within)
     if args.stop:
         return result.emit(stop.stop_result(TOOL, folder, args.within, os.environ))
     if args.leave:
         return _leave(folder, main_dir)
+    return None
+
+
+def _dispatch(argv: list[str]) -> int:
+    parser = _parser()
+    args = parser.parse_args(argv)
+    _check_args(parser, args)
+    main_dir = places.main_dir(Path.cwd())
+    if args.stocktake:
+        return result.emit(stocktake_run.main(main_dir))
+    folder = places.prepare("ndf-queue", main_dir)
+    _adopt_old(folder)
+    done = _answer_once(args, folder, main_dir)
+    if done is not None:
+        return done
     warnings: list[str] = []
     if args.detached is None:  # tmux の中の起動し直しで、後から変えた値を戻さない
         warnings = _claim_window(folder, main_dir)

@@ -1,0 +1,7 @@
+{
+  "summary": "ndf supervisor が流す差分の棚卸し（Skill backlog-refinement の --depth diff）の AI の 1 回の呼び出しの上限の秒（#6439）。見直し・大整理は ndf issues depth-limits の秒を使う。見直しの既定（1800 秒）に合わせた仮の値で、実測を見て決め直す",
+  "seconds": 1800,
+  "read_by": [
+    "ndf.domains.queue.stocktake_run"
+  ]
+}

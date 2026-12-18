@@ -15,12 +15,13 @@ from __future__ import annotations
 
 import difflib
 from collections.abc import Mapping, Sequence
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 
 from ndf.adapters import github
 from ndf.adapters.git import Git
 from ndf.adapters.github_pulls import pull_url
-from ndf.domains.run import destination, material, on_github
+from ndf.domains.release.checks_decide import Tally
+from ndf.domains.run import destination, leftover, material, on_github, start_conditions
 from ndf.domains.run.ai import Failed
 from ndf.domains.run.flow import Job, Rejected, Unapproved, Waiting, take_answer
 from ndf.domains.run.reviews import review_line
@@ -105,14 +106,109 @@ def _merge_waiting(job: Job, what: str, head: str, targets: Sequence[str], asked
     return Waiting({**out, **asked, **material.merge_items(job, head, risks)})
 
 
+class Unrecorded(NamedTuple):
+    """`ndf run` の記録の無い含む PR の、検証の状態を読む材料: PR の最後のコミットの CI・PR の本文・閉じる Issue（`number`・`state`・`body`）。"""
+
+    tally: Tally
+    body: str
+    issues: Sequence[Mapping[str, Any]]
+
+
+def _settled(issue: Mapping[str, Any]) -> bool:
+    """Issue の確かめが済んだか（閉じたか、本文の `## 進行` に結果が書かれた）。"""
+    return github.text_of(issue.get("state")).upper() == "CLOSED" or bool(leftover.progress_of(issue.get("body")))
+
+
+def _unrecorded_items(number: int, facts: Unrecorded) -> tuple[list[str], list[str]]:
+    """記録の無い PR `number` の (未検証の危険, 直す中身)。確かめが済んだもの・確かめが必要でないもの（CI が通り、残りの条件も
+    人の確かめの行も無い）は出さない。"""
+    risks, fixes = [], []
+    if facts.tally.failed:
+        fixes.append(f"#{number}: CI が通っていない（{', '.join(facts.tally.failed)}）。直す PR を足す")
+    if facts.tally.pending:
+        risks.append(f"#{number}: CI が終わっていない（{', '.join(facts.tally.pending)}）")
+    if facts.issues and all(_settled(i) for i in facts.issues):
+        return risks, fixes
+    note = leftover.read_note(facts.body)
+    left = list(note["unmet"]) if note else []
+    for issue in (i for i in facts.issues if not _settled(i)):
+        left += [
+            c["text"]
+            for c in start_conditions.read_conditions(issue.get("body"))
+            if c["kind"] == start_conditions.HUMAN and not c["checked"]
+        ]
+    risks += [f"#{number}: 確かめていない: {text}" for text in dict.fromkeys(left)]
+    if note and note[leftover.CODE]:
+        fixes.append(f"#{number}: 残りにコードの作業がある。Issue の続きを ndf run で流す")
+    return risks, fixes
+
+
+class StagingRows(NamedTuple):
+    """検証環境での確認の証跡: 済んだ行・残った行・`ndf verify` が書いた確かめの結果（どれも `#<Issue>: <行>`）。"""
+
+    done: list[str]
+    left: list[str]
+    evidence: list[str]
+
+
+def staging_rows(issues: Sequence[Mapping[str, Any]]) -> StagingRows:
+    """検証環境で確かめたら済みとするリポジトリ（`verify.settled_at` が `staging`。#6454）の、含む PR が閉じる Issue `issues` の
+    `## 着手の条件` の行（チェックの有無で済んだ・残った）と `## 確かめの結果` の行。"""
+    got = StagingRows([], [], [])
+    for issue in issues:
+        number, body = issue["number"], issue.get("body")
+        for row in start_conditions.read_conditions(body):
+            (got.done if row["checked"] else got.left).append(f"#{number}: {row['text']}")
+        found = start_conditions.section_text(body, start_conditions.RESULTS_HEADING)
+        if found is not None:
+            got.evidence.extend(f"#{number}: {line.strip()}" for line in found.splitlines() if line.strip())
+    return got
+
+
+def _staging_items(rows: StagingRows) -> dict[str, list[str]]:
+    """承認の材料の `staging_checks`。無い欄は空にせず、何が無いかを書く。"""
+    return {
+        "done": _named(rows.done, "検証環境で確かめた行は無い"),
+        "left": _named(rows.left, "検証環境で確かめていない行は無い"),
+        "evidence": _named(rows.evidence, "確かめの結果は書かれていない"),
+    }
+
+
+def _recommend(risks: Sequence[str], fixes: Sequence[str]) -> dict[str, Any]:
+    """承認してよいか（`approve`）、直すべきか（`fix`。`fixes` に直す中身）の推奨と理由。"""
+    if fixes:
+        return {"choice": "fix", "reason": f"含む PR に直すコードが {len(fixes)} 件ある", "fixes": list(fixes)}
+    if risks:
+        return {
+            "choice": "approve",
+            "reason": f"直すコードは無い。人の確かめが {len(risks)} 件残る（risks）。出してよいかはその結果で決める",
+        }
+    return {"choice": "approve", "reason": "直すコードも、確かめていない変更も無い"}
+
+
 def release_material(
-    what: str, pull: github.Pull, repo: str, numbers: Sequence[int], records: Sequence[Mapping[str, Any]]
+    what: str,
+    pull: github.Pull,
+    repo: str,
+    numbers: Sequence[int],
+    records: Sequence[Mapping[str, Any]],
+    unrecorded: Optional[Mapping[int, Unrecorded]] = None,
 ) -> dict[str, Any]:
-    """版上げの PR `pull` を本番ブランチへマージする前に読む材料。`numbers` は含む PR、`records` は `ndf run` の記録（`report.issue_records`）。"""
+    """版上げの PR `pull` を本番ブランチへマージする前に読む材料。`numbers` は含む PR、`records` は `ndf run` の記録（`report.issue_records`）。
+
+    記録の無い PR は、`unrecorded` の PR と Issue から検証の状態を読み（#6422）、読めなかった PR だけを記録が無いと書く。
+    材料の `recommend` は、承認してよいか直すべきかの推奨と理由である。"""
     by_pr = {r["pr"]: r for r in records if r.get("pr") is not None}
-    deploys, risks = [], []
+    deploys: list[str] = []
+    risks: list[str] = []
+    fixes: list[str] = []
     for number in numbers:
         data = by_pr.get(number)
+        if data is None and unrecorded is not None and number in unrecorded:
+            more, fix = _unrecorded_items(number, unrecorded[number])
+            risks += more
+            fixes += fix
+            continue
         if data is None:
             risks.append(f"#{number}: ndf run の記録が無いので、検証環境で確かめたかが分からない")
             continue
@@ -122,31 +218,45 @@ def release_material(
         else:
             risks.append(f"#{number}: 検証環境のデプロイの記録が無い")
         risks += [f"#{number} の満たしていない受け入れ条件: {u}" for u in _listed(data, "unmet")]
+        if _listed(data, "unmet") and leftover.code_left(data):
+            fixes.append(f"#{number}: 残りにコードの作業がある。Issue の続きを ndf run で流す")
     return {
         "what": what,
         "pr": pull_url(repo, pull.number),
         "pulls": _named([pull_url(repo, n) for n in numbers], "含む PR は見つからなかった（版上げのコミットだけ）"),
         **_landing_items(pull.head_sha, pull.base_ref, deploys, risks),
+        "recommend": _recommend(risks, fixes),
     }
 
 
-def hold_draft(job: Job) -> None:
-    """PR を下書きにし、`ndf run` が下書きにした PR の番号を記録の `drafted` に残す。もう下書きなら何もしない（人が下書きにしたものを自分のものと数えない。#6361）。
+def with_staging(material: Mapping[str, Any], issues: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """版上げの PR の承認の材料 `material` に、検証環境で確かめたら済みとするリポジトリの確認の証跡（含む PR が閉じる Issue `issues` の
+    `staging_rows`）を `staging_checks` として足し、残った行を未検証の危険にも出す（#6454）。危険に同じ行が既にあれば重ねない。"""
+    rows = staging_rows(issues)
+    known = [r for r in material["risks"] if r != NO_RISK]
+    risks = known + [f"検証環境で確かめていない: {r}" for r in rows.left if not any(r.split(": ", 1)[1] in k for k in known)]
+    recommend = material["recommend"] if material["recommend"]["choice"] == "fix" else _recommend(risks, [])
+    return {**material, "risks": _named(risks, NO_RISK), "staging_checks": _staging_items(rows), "recommend": recommend}
 
-    下書きにする前に記録する。操作の後に通信が失敗してリトライしても、自分が下書きにしたことを失わないためである。"""
+
+def hold_draft(job: Job) -> None:
+    """PR を下書きにし、`ndf run` が下書きにしたマーカー（ラベル `ndf: drafted`）を PR に付ける。もう下書きなら何もしない（人が下書きにしたものを自分のものと数えない。#6361）。
+
+    マーカーは実行の記録でなく PR に置く。ロックを取り直した別のマシンも、自分たちが下書きにした PR と見分けられるようにするためである（#6395）。
+    下書きにする前にマーカーを付ける。操作の後に通信が失敗してリトライしても、自分が下書きにしたことを失わないためである。"""
     pr = job.data["pr"]
     if job.outside.is_draft(pr):
         return
-    job.save(drafted=pr)
+    job.outside.mark_drafted(pr, True)
     job.outside.set_draft(pr, True)
 
 
 def _release_draft(job: Job) -> None:
-    """`ndf run` が下書きにした PR（記録の `drafted`）なら、下書きを外す。人が下書きにした PR は外さない（#6361）。"""
+    """`ndf run` が下書きにしたマーカー（ラベル `ndf: drafted`）のある PR なら、下書きを外してマーカーも消す。人が下書きにした PR は外さない（#6361・#6395）。"""
     pr = job.data["pr"]
-    if job.data.get("drafted") == pr:
+    if job.outside.drafted_by_run(pr):
         job.outside.set_draft(pr, False)
-        job.save(drafted=None)
+        job.outside.mark_drafted(pr, False)
 
 
 def refuse_draft(job: Job) -> None:
@@ -155,7 +265,7 @@ def refuse_draft(job: Job) -> None:
     if destination.merges_by_human(job) or not job.outside.is_draft(pr):
         return
     raise Failed(
-        f"PR #{pr} は下書きなのでマージしない（ndf run が下書きにした記録が無いので、自動では外さない）。"
+        f"PR #{pr} は下書きなのでマージしない（ndf run が下書きにしたマーカーのラベルが無いので、自動では外さない）。"
         f"マージしてよければ、下書きを外して（gh pr ready {pr}）ndf run {job.number} を実行し直す"
     )
 

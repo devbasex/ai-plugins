@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/verify/plan.schema.json",
+  "title": "ndf verify の手順の AI の回答",
+  "description": "確かめの Issue の手順（#6386）。待つステップと AI のステップの並び",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["steps"],
+  "properties": {
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind"],
+        "properties": {
+          "kind": {"type": "string", "enum": ["wait", "ai"]},
+          "seconds": {"type": "number", "minimum": 0, "description": "待つステップの待つ秒"},
+          "until": {"type": "string", "minLength": 1, "description": "待つステップの、済んだら終了コード 0 で終わる読むだけのコマンド"},
+          "cap": {"type": "number", "minimum": 0, "description": "待つステップの待つ長さの上限の秒"},
+          "do": {"type": "string", "minLength": 1, "description": "AI のステップですること"},
+          "rows": {"type": "array", "items": {"type": "string"}, "description": "AI のステップで確かめる行の文"}
+        }
+      }
+    }
+  }
+}

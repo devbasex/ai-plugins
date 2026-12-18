@@ -4,11 +4,13 @@
     ndf ask wait <ID>                                   # 回答を待つ（会話が背景の Bash で打つ）
     ndf ask list [--all]                                # 回答を待っている質問を並べる（--all は終わったものも）
     ndf ask show <ID>                                   # 質問を 1 つ読む
-    ndf ask answer <ID> [--option <名前>] [--note <文>]  # 回答する
+    ndf ask answer <ID> [--option <名前>] [--note <文>]  # 回答する（検証リクエストは --step <番号>・--later も）
     ndf ask retract <ID> --reason <理由>                # 取り下げる
 
+`open` は検証リクエスト（`kind` が `verification`。人にしかできない確認の手順。`verify`）も受ける。
 `open` は必須の項目が欠けていれば、欠けた項目を返して質問を出さない。根拠の抜粋は参照先の実物から取る（`evidence`）。
 画面を持つ受け手が無ければ（環境変数 `ask-screen` の行）質問を残さず、`AskUserQuestion` で聞くための入力を返す。
+検証リクエストは画面が無くても残し、回答の仕方を結果の要約と `ndf supervisor --status` に出す。回答は人だけが記録する。
 回答は承認の代わりにならない。マージとリリースの承認は `ndf run <番号> --approve`・`--reject` で行う。
 """
 
@@ -24,7 +26,7 @@ from typing import Any, Optional
 from ndf import cli, identity
 from ndf.contracts import result
 from ndf.core import places
-from ndf.domains.ask import files, shape, store
+from ndf.domains.ask import files, shape, store, verify
 from ndf.domains.hooks import outbox
 
 TOOL = cli.tool_of(__name__)
@@ -43,6 +45,8 @@ def _parser() -> argparse.ArgumentParser:
     answered.add_argument("--option", metavar="名前", help="選んだ選択肢の名前")
     answered.add_argument("--note", metavar="文", help="回答の文。どの選択肢でもない回答は、これだけを渡す")
     answered.add_argument("--by", metavar="名前", help="回答した人の名前")
+    answered.add_argument("--step", metavar="番号", type=int, help="検証リクエストの「期待と違う」で、違った手順の番号")
+    answered.add_argument("--later", action="store_true", help="検証リクエストの「できない」の理由を「後で」にする")
     retracted = sub.add_parser("retract", help="質問を取り下げる。後から来た回答は受けない")
     retracted.add_argument("id", help="質問の ID")
     retracted.add_argument("--reason", metavar="理由", required=True, help="取り下げる理由")
@@ -72,6 +76,8 @@ def _open_question(args: argparse.Namespace) -> int:
         given = _read_input(args.file)
     except ValueError as exc:
         return result.emit(result.stopped(TOOL, "invalid", str(exc)))
+    if verify.is_request(given):
+        return _open_request(given)
     bad = shape.problems(given)
     question = given
     if not bad:
@@ -85,6 +91,21 @@ def _open_question(args: argparse.Namespace) -> int:
     kept = store.keep_question(places.prepare("ndf-ask", Path.cwd()), question, places.main_dir(Path.cwd()), session)
     _notify_waiting(kept, session)
     why = f"質問 {kept['id']} を出した。next を Bash の run_in_background（timeout は 7200000）で打ち、回答が来たら続きを始める"
+    return _emit_question(kept, why, following=_next_wait(kept["id"]), receiver="screen")
+
+
+def _open_request(given: dict[str, Any]) -> int:
+    """検証リクエストを出す。画面の有無にかかわらず残し、回答の仕方を要約に書く（会話が人へ伝える）。"""
+    bad = shape.problems(given, shape.REQUEST)
+    if bad:
+        return _report_bad(bad)
+    session = os.environ.get("CLAUDE_CODE_SESSION_ID")
+    kept = store.keep_question(places.prepare("ndf-ask", Path.cwd()), verify.stored(given), places.main_dir(Path.cwd()), session)
+    _notify_waiting(kept, session)
+    why = (
+        f"検証リクエスト {kept['id']} を出した。人へ検証リクエストを出したことと回答の仕方を伝える: {verify.answer_guide(kept['id'])}。"
+        "next を Bash の run_in_background（timeout は 7200000）で打ち、回答が来たら続きを始める"
+    )
     return _emit_question(kept, why, following=_next_wait(kept["id"]), receiver="screen")
 
 
@@ -126,7 +147,23 @@ def _settle(folder: Path, ident: str, state: str, value: dict[str, Any]) -> int:
     return result.emit(result.stopped(TOOL, "precondition", f"質問 {ident} は{now}なので受けない", items=[got.question]))
 
 
+def _answer_request(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -> int:
+    """検証リクエストに回答する。同じ回答を 2 回渡しても 1 回だけ効く。"""
+    note = verify.LATER if args.later and args.option == verify.CANNOT and args.note is None else args.note
+    if verify.ai_session(os.environ):
+        return result.emit(result.stopped(TOOL, "refused", verify.HUMAN_ONLY))
+    refused = verify.answer_problem(question, args.option, note, args.step)
+    if refused is not None:
+        return result.emit(result.stopped(TOOL, "invalid", refused))
+    # 対象の Issue は、回答を記録した後に ndf supervisor がサイクルごとに変える（queue.verifications）
+    return _settle(folder, args.id, store.ANSWERED, {"option": args.option, "note": note, "by": args.by, "step": args.step})
+
+
 def _answer(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -> int:
+    if question.get("kind") == verify.KIND:
+        return _answer_request(folder, args, question)
+    if args.step is not None or args.later:
+        return result.emit(result.stopped(TOOL, "invalid", "--step と --later は検証リクエストにだけ渡す"))
     option, note = args.option, args.note
     labels = [o["label"] for o in question["options"]]
     if option is None and (note is None or not note.strip()):
@@ -164,6 +201,8 @@ def main(argv: list[str]) -> int:
     if question is None:
         return result.emit(result.stopped(TOOL, "precondition", f"質問が無い: {args.id}"))
     if args.action == "show":
+        if question.get("kind") == verify.KIND:
+            return _emit_question(question, f"{verify.request_text(question)}\n状態: {question['state']}。{verify.answer_guide(args.id)}")
         return _emit_question(question, f"{question['question']}（{question['state']}）")
     if args.action == "answer":
         return _answer(folder, args, question)

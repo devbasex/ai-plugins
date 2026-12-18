@@ -5,6 +5,9 @@
     ndf run --status [<Issue の番号>...]
     ndf run <Issue の番号>... --detach   # 会話と分離した tmux のセッションの中で動かし、すぐに戻る（#5855）
     ndf run --stop <Issue の番号>...      # 流している Issue を止める（#5874）
+    ndf run --stop --now <Issue の番号>...  # 工程の境目を待たずに止める（緊急停止。#6425）
+    ndf run --fix <ブランチ> --body-file <経緯のファイル> [--title <題>]   # 起票せずに即時修正の PR を出して流す（#6393）
+    ndf run <PR の番号> --to-issue <理由>  # 即時修正の条件を外れた PR を Issue へ切り替える（#6393）
 
 AI は起動するたびに中継のアカウントの登録簿から起動先を選び直し、利用上限に当たれば替え先で実行し直す（`--account` で明示の名前を先に置く。#5857）。
 始めに Issue ごとにモードを決め、その工程の定義で進める（初期開発のフェーズなら prototype、ほかは AI が hotfix・light・standard・strict から選ぶ）。
@@ -38,6 +41,14 @@ Issue は掛けたままにする（#5926）。ロックを取った後に Issue
 `--stop` は、別のプロセスが流している Issue に止める求めを書いてその子の組を止め、流している側が止まりを記録するのを待って返す（`stop`・`halt`）。
 止めた Issue の記録は `stopped_by_user` で、同じプロセスのほかの Issue は続く。`--detach` のセッションからは番号を外し、Issue が残らなければ閉じる。
 動いていない番号には何もせず、items の `result` の `not_running` で知らせる。同じ番号でもう一度実行すると、止まった工程から続く。
+待ちの上限までに工程の境目に来ない（固まった）プロセスは、流す Issue がすべて止める番号なら終わらせ、items の `result` の `lost` で知らせる（#6424）。
+`--now` を添えると、工程の境目を待たずに、流している `ndf run` のプロセスと子（AI・検査・gh）を SIGTERM から決まった秒の後の SIGKILL まで
+止める（緊急停止。`stop.stop_now`）。同じ番号でもう一度実行すると、途中の工程の記録を捨てて止めた工程の頭からやり直す。作業場所の変更は残す。
+`--status` は緊急停止で止めた Issue を `stopped_by_user` で出し、`stop`（`kind` が `emergency_stop`）に止めた工程を添える。
+`--fix` は、会話が直してコミットしたブランチを push して PR を出し、PR の番号で記録を作って検査・CI・マージ・片付けまで流す（`quickfix`）。
+PR の本文（`--body-file`）に経緯の見出しが揃わない・再発を防ぐテストも再現手順も無ければ、PR を出さずに `precondition` で止まる。
+続き・承認の回答・`--status`・`--stop` は、PR の番号を Issue の番号の代わりに渡す。`--to-issue` は PR の経緯を写して起票し、直しのコミットを
+Issue の作業ブランチへ引き継いで PR を閉じる。
 止まった Issue に `--reject <理由>` を添えると、承認を待っていなくても、理由を渡して実装の工程からやり直す。続きから始める Issue の本文が、
 前の実装の工程の後に人の手で変わっていれば、止まった工程でなく実装の工程から流す（`ndf supervisor` と `ndf run` が足す章は数えない。#6252）。
 """
@@ -54,7 +65,23 @@ from ndf import cli, identity
 from ndf.adapters import git, github
 from ndf.contracts import result
 from ndf.core import places
-from ndf.domains.run import advance, detach, flow, halt, login, outcome, record, report, retention, spend, stop, stops
+from ndf.domains.run import (
+    advance,
+    detach,
+    flow,
+    halt,
+    login,
+    outcome,
+    quickfix,
+    record,
+    report,
+    retention,
+    spend,
+    stop,
+    stops,
+    trackers,
+)
+from ndf.domains.run.outside import Failed
 from ndf.domains.worktree import sweep
 
 TOOL = cli.tool_of(__name__)
@@ -90,6 +117,20 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--stop", action="store_true",
         help="別のプロセスが流している Issue の AI・検査・起動し直しを止める。同じ番号でもう一度実行すると止まった工程から続く",
+    )  # fmt: skip
+    p.add_argument(
+        "--now", action="store_true",
+        help="--stop を工程の境目を待たずに行う（緊急停止）。ndf run のプロセスと子を止め、同じ番号でもう一度実行すると止めた工程の頭からやり直す",
+    )  # fmt: skip
+    p.add_argument(
+        "--fix", metavar="ブランチ",
+        help="起票せずに即時修正する。直しをコミットしたブランチを push して PR を出し、PR の番号で検査・CI・マージ・片付けまで進める",
+    )  # fmt: skip
+    p.add_argument("--body-file", metavar="ファイル", help="--fix の PR の本文（経緯: 何が起きたか・原因・確かめたこと）")
+    p.add_argument("--title", metavar="題", help="--fix の PR の題。省けばブランチの最後のコミットの題")
+    p.add_argument(
+        "--to-issue", metavar="理由",
+        help="即時修正の条件を外れた PR（番号を 1 つ渡す）を、経緯と直しのコミットを引き継いで Issue へ切り替える",
     )  # fmt: skip
     p.add_argument("--detach", action="store_true", help="会話と分離した tmux のセッションの中で動かし、すぐに戻る。tmux が必要")
     # --detach の tmux の中の繰り返しが、繰り返しのマーカーのファイルを添えて打つ
@@ -138,6 +179,8 @@ def _progress(numbers: list[int], main: Path) -> int:
     folder = places.resolve("ndf-run", main)
     one = len(set(numbers)) == 1  # 工程ごとの経過と出力の末尾は、1 件を指したときだけ返す（一覧を重くしない。#5999）
     items = report.progress_rows(folder, numbers, stops.read(folder, numbers), with_steps=one)
+    closed, warnings = _closed_issues(main, report.no_change_stops(items))
+    items = report.close_settled(items, closed)
     attached = {n: s for s in detach.sessions(folder, os.environ) for n in s.issues}
     for item in items:
         if int(item["name"][1:]) in attached:  # --detach で動かしている。人が tmux につないで画面を見る・入力に回答する
@@ -145,16 +188,40 @@ def _progress(numbers: list[int], main: Path) -> int:
     metrics = {"status_version": report.STATUS_VERSION, "issues": len(items)}
     summary = f"{len(items)} 件の Issue の進み具合を出した"
     columns = (*report.STATUS_COLUMNS, report.STEP_COLUMN) if one else report.STATUS_COLUMNS
-    return result.emit(result.result(TOOL, result.OK, summary, items=items, metrics=metrics), columns=columns)
+    return result.emit(result.result(TOOL, result.OK, summary, items=items, metrics=metrics, warnings=warnings), columns=columns)
 
 
-def _stop_issues(numbers: list[int], main: Path) -> int:
-    """別のプロセスが流している Issue を止める（`stop`）。動いていない番号には何もせず、結果の items で知らせる。"""
-    items, notes = stop.stop_issues(places.resolve("ndf-run", main), numbers, os.environ)
+def _closed_issues(main: Path, numbers: list[int]) -> tuple[set[int], list[str]]:
+    """Issue `numbers` のうち閉じたものと、読めなかったときの知らせ。読めなければ止まりのまま出す（#6392）。"""
+    if not numbers:
+        return set(), []
+    try:
+        tracker = trackers.open_tracker(main, lambda: github.GitHub(git.Git(main).remote_repo(), github.client()))
+        return {f["issue"] for f in tracker.issue_facts(numbers) if f["closed"]}, []
+    except Exception as exc:  # noqa: BLE001 ネットワーク: Issue の管理先のどの失敗でも、進み具合は止まりのまま出して知らせる
+        return set(), [f"Issue が閉じたかを読めず、止まりのまま出した: {exc}"]
+
+
+def _stop_issues(numbers: list[int], main: Path, now: bool = False) -> int:
+    """別のプロセスが流している Issue を止める（`stop`）。`now` なら工程の境目を待たない。動いていない番号には何もせず、結果の items で知らせる。"""
+    items, notes = (stop.stop_now if now else stop.stop_issues)(places.resolve("ndf-run", main), numbers, os.environ)
     done = sum(1 for i in items if i["result"] == halt.USER_STOP)
     summary = f"{len(items)} 件のうち {done} 件を止めた"
     metrics = {"issues": len(items), halt.USER_STOP: done}
     return result.emit(result.result(TOOL, result.OK, summary, items=items, metrics=metrics, warnings=notes))
+
+
+def _to_issue(number: int, reason: str, main: Path, account: Optional[str]) -> int:
+    """即時修正の PR `number` を Issue へ切り替える（`quickfix.to_issue`）。"""
+    outside = advance.make_outside(main, account)
+    job = flow.Job.open(number, places.prepare("ndf-run", main), main, outside.pulls_as_issues())
+    try:
+        issue = quickfix.to_issue(job, outside.tracker(), reason)
+    except quickfix.Refused as exc:
+        return result.emit(result.stopped(TOOL, "precondition", str(exc)))
+    item = {"name": f"#{number}", "result": flow.CLOSED, "issue": issue, "reason": job.data.get("reason")}
+    summary = f"即時修正の PR #{number} を Issue #{issue} へ切り替えた。ndf run {issue} で続ける"
+    return result.emit(result.result(TOOL, result.OK, summary, items=[item], metrics={"issues": 1}))
 
 
 def _detach(argv: list[str], numbers: list[int], main: Path) -> int:
@@ -199,8 +266,10 @@ def main(argv: list[str]) -> int:
 
 def _answer_of(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Optional[tuple[bool, Optional[str]]]:
     """引数の組み合わせを確かめ、承認の回答（承認か・却下の理由）を返す。回答が無ければ None。"""
-    if not args.issues and args.release is None:
-        parser.error("Issue の番号か --release を渡す")
+    if args.fix is not None and args.body_file is None:
+        parser.error("--fix には PR の本文（経緯）のファイルを --body-file で渡す")
+    if not args.issues and args.release is None and args.fix is None:
+        parser.error("Issue の番号か --release か --fix を渡す")
     answer = (True, None) if args.approve else (False, args.reject) if args.reject is not None else None
     if answer is not None and not args.issues and not (args.approve and args.release is not None):
         parser.error("--reject には Issue の番号を、--approve には Issue の番号か --release を渡す")
@@ -211,11 +280,17 @@ def _aside(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Optiona
     """Issue を進めない口（`--status`・`--report`・`--stop`）なら行って終了コードを返す。どれでもなければ None。"""
     if args.status or args.report:
         return (_progress if args.status else _report)(args.issues, places.main_dir(Path.cwd()))
+    if args.to_issue is not None:
+        if len(args.issues) != 1:
+            parser.error("--to-issue には即時修正の PR の番号を 1 つ渡す")
+        return _to_issue(args.issues[0], args.to_issue, places.main_dir(Path.cwd()), args.account)
+    if args.now and not args.stop:
+        parser.error("--now は --stop と一緒に渡す")
     if not args.stop:
         return None
     if not args.issues:
         parser.error("--stop には止める Issue の番号を渡す")
-    return _stop_issues(args.issues, places.main_dir(Path.cwd()))
+    return _stop_issues(args.issues, places.main_dir(Path.cwd()), args.now)
 
 
 def _main_body(argv: list[str]) -> int:
@@ -231,6 +306,13 @@ def _main_body(argv: list[str]) -> int:
     if early is not None:
         return early
     notes = _sweep(main_dir) + _prune(main_dir)
+    if args.fix is not None:
+        try:
+            outside = advance.make_outside(main_dir, args.account).pulls_as_issues()
+            story = Path(args.body_file).read_text(encoding="utf-8")
+            args.issues = [*args.issues, quickfix.open_pull(main_dir, outside, args.fix, story, args.title)]
+        except (quickfix.Refused, Failed, OSError) as exc:
+            return result.emit(result.stopped(TOOL, "precondition", f"即時修正を始められない: {exc}"))
     try:
         jobs = advance.run_all(args.issues, args.concurrency, main_dir, answer, args.account) if args.issues else []
     except flow.NotWaiting as exc:

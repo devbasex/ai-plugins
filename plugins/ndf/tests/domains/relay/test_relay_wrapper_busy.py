@@ -251,3 +251,25 @@ def test_6332_the_handover_asks_for_shared_documents_only_when_nd_doc_is_on_the_
     over(p)
     assert p.look().kind == "handover"
     assert p.spawn.calls[1][0][-1] == switch_decide.handover_prompt(with_nd_doc)
+
+
+def test_6436_the_handover_stops_the_works_after_the_wait_limit_and_tells_the_child(patrol):
+    # #6436: 引継ぎで作業を待つ上限を超えたら、子を止め、止めたことを伝えて引継ぎを頼む。待ちの間に子が応答しても数え直さない
+    p = patrol(background_wait=100.0)
+    p.busy(1)
+    over(p)
+    assert p.look().kind == "wait_background"
+    p.says()
+    p.later(50.0)
+    assert p.later(10.0).kind == "wait_background" and len(p.spawn.calls) == 1
+    assert p.later(50.0).kind == "handover" and len(p.spawn.calls) == 2
+    stopped = switch_decide.BACKGROUND_STOPPED.format(limit=100.0)
+    assert p.spawn.calls[1][0][-1] == stopped + switch_decide.HANDOVER_PROMPT
+
+
+def test_6436_a_child_with_only_watches_is_handed_over_at_once_with_the_stop_line(patrol):
+    p = patrol(background_wait=100.0)
+    p.busy(0, "stop", 2)
+    over(p)
+    assert p.look().kind == "handover" and len(p.spawn.calls) == 2
+    assert p.spawn.calls[1][0][-1] == switch_decide.MONITOR_STOPPED.format(monitors=2) + switch_decide.HANDOVER_PROMPT

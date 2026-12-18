@@ -10,7 +10,7 @@
 
 | 呼び方 | 引数 |
 | --- | --- |
-| `ndf ask answer` | `id`（string・必須・位置）: 質問の ID<br>`--option`（string・任意）: 選んだ選択肢の名前<br>`--note`（string・任意）: 回答の文。どの選択肢でもない回答は、これだけを渡す<br>`--by`（string・任意）: 回答した人の名前 |
+| `ndf ask answer` | `id`（string・必須・位置）: 質問の ID<br>`--option`（string・任意）: 選んだ選択肢の名前<br>`--note`（string・任意）: 回答の文。どの選択肢でもない回答は、これだけを渡す<br>`--by`（string・任意）: 回答した人の名前<br>`--step`（integer・任意）: 検証リクエストの「期待と違う」で、違った手順の番号<br>`--later`（boolean・任意）: 検証リクエストの「できない」の理由を「後で」にする |
 | `ndf ask list` | `--all`（boolean・任意）: 回答済みと取り下げたものも並べる |
 | `ndf ask open` | `--file`（string・任意）: 質問の JSON のファイル（形は schemas/ask.schema.json の input）。省けば標準入力 |
 | `ndf ask retract` | `id`（string・必須・位置）: 質問の ID<br>`--reason`（string・必須）: 取り下げる理由 |
@@ -257,7 +257,7 @@
 | `ndf relay account use` | `name`（string・必須・位置） |
 | `ndf relay answer` | `name`（string・必須・位置）: 回答を渡す名前つきのラッパー<br>`--tool-use-id`（string・必須）: 開いている質問の ID（AskUserQuestion の tool_use_id）<br>`--line`（string・`--withdraw` とどちらか一方が必須）: 会話へ入力する回答の 1 行（- で始まる行は断る）<br>`--withdraw`（string・`--line` とどちらか一方が必須）: 結果が未確定（pending）の回答の要求を、その試行の ID で取り下げる<br>`--require-cache`（boolean・任意）: 会話のキャッシュが生きていると確かめられたときだけ渡す（失効か不明なら子を止めない） |
 | `ndf relay cache report` | `--since`（string・任意）: この日時（ISO 8601）以後に始まった待ちと、以後の Stop の行だけを集計する |
-| `ndf relay cap` | `--named`（integer・任意）: この環境（コンテナか所有PC）の設定 relay.max_named に上限を書く（1 以上の整数）<br>`--clear`（boolean・任意）: この環境の設定 relay.max_named を消す（ほかのスコープか上限の設定に戻る） |
+| `ndf relay cap` | `--named`（integer・任意）: 所有PC の設定 relay.max_named に上限を書く（1 以上の整数）<br>`--clear`（boolean・任意）: この環境の設定 relay.max_named を消す（ほかのスコープか上限の設定に戻る） |
 | `ndf relay context calibrate` | `--days`（integer・任意・既定 `30`）: 較正に使う直近の日数 |
 | `ndf relay context record` | `--verdict`（string・任意・値 `再起動`）: 再起動の行を書く（--reason と組む）<br>`--event`（string・任意・値 `引継ぎ開始`・`復元完了`）: マーカーの行を書く<br>`--reason`（string・任意・値 `容量`・`運用上限`・`費用`・`独立性`・`手動`・`カットポイント`・`待ち`）: 再起動の理由<br>`--work`（string・必須）: 作業の識別子（課題番号の並び） |
 | `ndf relay context report` | `--work`（string・任意）: 集計する作業の識別子<br>`--all`（boolean・任意）: 記録にあるすべての作業を集計する<br>`--since`（string・任意）: この日（YYYY-MM-DD）以降の判定の行だけを読む<br>`--from`（string・任意）: この時刻（ISO 8601）からの呼び出しと行だけを数える<br>`--until`（string・任意）: この時刻（ISO 8601）までの呼び出しと行だけを数える |
@@ -302,7 +302,7 @@
 
 | 呼び方 | 引数 |
 | --- | --- |
-| `ndf run` | `issues`（array of integer・任意・位置）: Issue の番号<br>`--concurrency`（integer・任意）: 同時に進める Issue の数。省けば工程の定義の concurrency<br>`--account`（string・任意）: AI を起動する中継の登録済みアカウント。省けば起動ごとに登録簿から選ぶ<br>`--release`（string・任意・値 `patch`・`minor`・`major`）: すべての Issue が終わったら、この幅でバージョンを上げて出す。Issue を省けばリリースだけを行う<br>`--approve`（boolean・任意）: 承認を待つ Issue（Issue を省いて --release と添えれば版上げの PR）を承認して続きから進む。利用者が回答した後にだけ打つ<br>`--reject`（string・任意）: 承認を待つ Issue を却下し、理由を渡して実装からやり直す（hotfix・light は止まる）。止まった Issue なら承認を待っていなくても実装からやり直す<br>`--report`（boolean・任意）: 何も進めず、記録から Issue ごとの時間と費用を集計して出す。Issue を省けば全件<br>`--status`（boolean・任意）: 何も進めず、記録から Issue ごとの進み具合を出す。流している途中に別のプロセスから打てる。Issue を省けば全件。1 件だけ渡すと工程ごとの経過と失敗した出力の末尾も出す<br>`--stop`（boolean・任意）: 別のプロセスが流している Issue の AI・検査・起動し直しを止める。同じ番号でもう一度実行すると止まった工程から続く<br>`--detach`（boolean・任意）: 会話と分離した tmux のセッションの中で動かし、すぐに戻る。tmux が必要<br>`--detached`（string・任意） |
+| `ndf run` | `issues`（array of integer・任意・位置）: Issue の番号<br>`--concurrency`（integer・任意）: 同時に進める Issue の数。省けば工程の定義の concurrency<br>`--account`（string・任意）: AI を起動する中継の登録済みアカウント。省けば起動ごとに登録簿から選ぶ<br>`--release`（string・任意・値 `patch`・`minor`・`major`）: すべての Issue が終わったら、この幅でバージョンを上げて出す。Issue を省けばリリースだけを行う<br>`--approve`（boolean・任意）: 承認を待つ Issue（Issue を省いて --release と添えれば版上げの PR）を承認して続きから進む。利用者が回答した後にだけ打つ<br>`--reject`（string・任意）: 承認を待つ Issue を却下し、理由を渡して実装からやり直す（hotfix・light は止まる）。止まった Issue なら承認を待っていなくても実装からやり直す<br>`--report`（boolean・任意）: 何も進めず、記録から Issue ごとの時間と費用を集計して出す。Issue を省けば全件<br>`--status`（boolean・任意）: 何も進めず、記録から Issue ごとの進み具合を出す。流している途中に別のプロセスから打てる。Issue を省けば全件。1 件だけ渡すと工程ごとの経過と失敗した出力の末尾も出す<br>`--stop`（boolean・任意）: 別のプロセスが流している Issue の AI・検査・起動し直しを止める。同じ番号でもう一度実行すると止まった工程から続く<br>`--now`（boolean・任意）: --stop を工程の境目を待たずに行う（緊急停止）。ndf run のプロセスと子を止め、同じ番号でもう一度実行すると止めた工程の頭からやり直す<br>`--fix`（string・任意）: 起票せずに即時修正する。直しをコミットしたブランチを push して PR を出し、PR の番号で検査・CI・マージ・片付けまで進める<br>`--body-file`（string・任意）: --fix の PR の本文（経緯: 何が起きたか・原因・確かめたこと）<br>`--title`（string・任意）: --fix の PR の題。省けばブランチの最後のコミットの題<br>`--to-issue`（string・任意）: 即時修正の条件を外れた PR（番号を 1 つ渡す）を、経緯と直しのコミットを引き継いで Issue へ切り替える<br>`--detach`（boolean・任意）: 会話と分離した tmux のセッションの中で動かし、すぐに戻る。tmux が必要<br>`--detached`（string・任意） |
 
 結果の `metrics`: `breakdown_seconds`（object）・`by_version`（array of object）・`by_week`（array of object）・`done`（integer）・`issues`（integer）・`lead_seconds_median`（number か null）・`merged`（integer）・`partial`（integer）・`relaunch`（object）・`release`（object）・`resume_seconds_median`（number か null）・`resumes`（integer）・`rework`（integer）・`rework_rate`（number か null）・`skipped_closed`（integer）・`status_version`（integer）・`stopped`（integer）・`stopped_by_user`（integer）・`stopped_usd`（number）・`tokens`（object）・`usd`（number）・`usd_estimated`（number）・`usd_median`（number か null）・`usd_metered`（number）・`used`（string）。`items` の要素: `approval`（object）・`breakdown`（object）・`causes`（array of integer）・`children`（array of integer）・`ci_reruns`（array of object）・`conditions`（string か null）・`docs`（string か null）・`halted_by`（object か null）・`kind`（const "issue"）・`lead_seconds`（integer か null）・`mode`（string か null）・`name`（string）・`newer_version`（object）・`position`（integer）・`pr`（integer か null）・`reason`（string か null）・`repairs`（integer）・`result`（string）・`resume_seconds`（array of integer）・`started_at`（string か null）・`step`（string か null）・`step_progress`（array of object）・`steps`（object）・`stop`（object）・`tokens`（object）・`unmet`（array of string）・`unmet_code`（boolean）・`updated_at`（string）・`usd`（number）・`usd_estimated`（number）・`usd_metered`（number）・`used`（string）・`version`（string か null）・`waiting`（object）・`week`（string か null）・`worktree`（string か null）
 
@@ -335,12 +335,12 @@
 | 呼び方 | 引数 |
 | --- | --- |
 | `ndf settings get` | `key`（string・必須・位置）: キーの名前（例: worktree.disk.free_floor_gib）<br>`--root`（string・任意・既定 `"."`）: リポジトリの根。省けば今の場所。リポジトリの外なら、リポジトリと個人設定の無い結果を返す |
-| `ndf settings list` | `--scope`（string・任意・値 `default`・`user`・`pc`・`container`・`repo`・`local`・`launch`）: このスコープに書いてある値だけを返す<br>`--root`（string・任意・既定 `"."`）: リポジトリの根。省けば今の場所。リポジトリの外なら、リポジトリと個人設定の無い結果を返す |
+| `ndf settings list` | `--scope`（string・任意・値 `default`・`user`・`pc`・`repo`・`local`・`launch`）: このスコープに書いてある値だけを返す<br>`--root`（string・任意・既定 `"."`）: リポジトリの根。省けば今の場所。リポジトリの外なら、リポジトリと個人設定の無い結果を返す |
 | `ndf settings migrate` | `--root`（string・必須）: リポジトリの根<br>`--apply`（string・任意）: 承認した差分のハッシュ（migrate が示した 64 桁の 16 進） |
 | `ndf settings receive` | `--scope`（string・必須・値 `user`・`pc`）: 置き換えるコピーのスコープ<br>`--by`（string・任意）: 書いた人として記録に残す名前。省けば OS の利用者の名前 |
 | `ndf settings schema` | 引数を受けない |
-| `ndf settings set` | `key`（string・必須・位置）: キーの名前（例: worktree.follow_branch）<br>`value`（string・必須・位置）: 値。文字列のキーならそのまま、ほかは JSON として読む<br>`--scope`（string・必須・値 `pc`・`container`・`repo`・`local`）: 書くスコープ<br>`--if-revision`（string・任意）: list が返したファイルの中身のハッシュ（SHA-256）。読んだ後にファイルが変わっていれば書かずに断る<br>`--by`（string・任意）: 書いた人として記録に残す名前。省けば OS の利用者の名前<br>`--root`（string・任意・既定 `"."`）: リポジトリの根。省けば今の場所。リポジトリの外なら、リポジトリと個人設定の無い結果を返す |
-| `ndf settings unset` | `key`（string・必須・位置）: キーの名前（例: worktree.follow_branch）<br>`--scope`（string・必須・値 `pc`・`container`・`repo`・`local`）: 書くスコープ<br>`--if-revision`（string・任意）: list が返したファイルの中身のハッシュ（SHA-256）。読んだ後にファイルが変わっていれば書かずに断る<br>`--by`（string・任意）: 書いた人として記録に残す名前。省けば OS の利用者の名前<br>`--root`（string・任意・既定 `"."`）: リポジトリの根。省けば今の場所。リポジトリの外なら、リポジトリと個人設定の無い結果を返す |
+| `ndf settings set` | `key`（string・必須・位置）: キーの名前（例: worktree.follow_branch）<br>`value`（string・必須・位置）: 値。文字列のキーならそのまま、ほかは JSON として読む<br>`--scope`（string・必須・値 `pc`・`repo`・`local`・`container`）: 書くスコープ<br>`--if-revision`（string・任意）: list が返したファイルの中身のハッシュ（SHA-256）。読んだ後にファイルが変わっていれば書かずに断る<br>`--by`（string・任意）: 書いた人として記録に残す名前。省けば OS の利用者の名前<br>`--root`（string・任意・既定 `"."`）: リポジトリの根。省けば今の場所。リポジトリの外なら、リポジトリと個人設定の無い結果を返す |
+| `ndf settings unset` | `key`（string・必須・位置）: キーの名前（例: worktree.follow_branch）<br>`--scope`（string・必須・値 `pc`・`repo`・`local`・`container`）: 書くスコープ<br>`--if-revision`（string・任意）: list が返したファイルの中身のハッシュ（SHA-256）。読んだ後にファイルが変わっていれば書かずに断る<br>`--by`（string・任意）: 書いた人として記録に残す名前。省けば OS の利用者の名前<br>`--root`（string・任意・既定 `"."`）: リポジトリの根。省けば今の場所。リポジトリの外なら、リポジトリと個人設定の無い結果を返す |
 
 結果の `metrics`: `copied`（object）・`digest`（string）・`files`（integer）・`format`（integer）・`ndf_version`（string か null）・`revision`（string か null）・`revisions`（object）。`items` の要素は次の 6 つの形のどれかである。各項目の意味は結果のスキーマにある。
 
@@ -370,9 +370,9 @@
 
 | 呼び方 | 引数 |
 | --- | --- |
-| `ndf supervisor` | `--concurrency`（integer・任意）: この環境（コンテナか所有PC）で同時に流す ndf run の数の上限（1 以上）。設定の queue.concurrency に書く。回っている計画にも別の値を渡すと、流しているものを止めずに変わる。省けば設定の値、無ければ ndf run の工程の定義の concurrency<br>`--priority`（integer・任意）: 打った所のリポジトリの優先（1 以上。小さいほど先に流す）。その clone の個人設定の queue.priority に書く。別の値を渡すと変わる<br>`--scope`（string・任意）: 打った所のリポジトリの、流してよい Issue の範囲（milestone:<題>・label:<名前>）。その clone の個人設定の queue.scope に書く。all で外す。別の値を渡すと変わる<br>`--account`（string・任意）: 判断の AI を起動する中継の登録済みアカウント。省けば起動ごとに登録簿から選ぶ<br>`--detach`（boolean・任意）: 会話と分離した tmux のセッションの中で動かし、すぐに戻る<br>`--detached`（string・任意）<br>`--status`（boolean・任意）: 何も進めず、計画の状態を出す<br>`--wait`（boolean・任意）: 人に問う・止まった・バージョンを出したなどの事象が出るか上限の秒（約 30 分）で戻り、前の待ちからの変化と次の待ち（next）を返す。背景で打ち、戻るたびに利用者へ短く報告して next を実行する<br>`--ask`（string・任意）: 人の要望を送る。次の判断で反映する<br>`--pause`（boolean・任意）: 中断する。流している ndf run は工程の境目で止まる<br>`--resume`（boolean・任意）: 中断した所から続ける<br>`--stop`（boolean・任意）: 止める。流している ndf run を工程の境目で止めてから、スーパーバイザーと --detach の繰り返しを終わらせる。次の ndf supervisor（--detach）で続きから回る<br>`--leave`（boolean・任意）: 打った所のリポジトリを計画から外す。流している ndf run は終わるまで流す<br>`--within`（number・任意）: --pause・--stop の時間の上限。過ぎたら今の工程を捨てて止める<br>`--after`（integer・任意）: --wait の、前の待ちが返した最後の事象の番号。省けば今の最後の番号 |
+| `ndf supervisor` | `--concurrency`（integer・任意）: この環境で同時に流す ndf run の数の上限（1 以上）。所有PC の設定の queue.concurrency に書く。回っている計画にも別の値を渡すと、流しているものを止めずに変わる。省けば設定の値、無ければ ndf run の工程の定義の concurrency<br>`--priority`（integer・任意）: 打った所のリポジトリの優先（1 以上。小さいほど先に流す）。その clone の個人設定の queue.priority に書く。別の値を渡すと変わる<br>`--scope`（string・任意）: 打った所のリポジトリの、流してよい Issue の範囲（milestone:<題>・label:<名前>）。その clone の個人設定の queue.scope に書く。all で外す。別の値を渡すと変わる<br>`--account`（string・任意）: 判断の AI を起動する中継の登録済みアカウント。省けば起動ごとに登録簿から選ぶ<br>`--detach`（boolean・任意）: 会話と分離した tmux のセッションの中で動かし、すぐに戻る<br>`--detached`（string・任意）<br>`--status`（boolean・任意）: 何も進めず、計画の状態を出す<br>`--wait`（boolean・任意）: 人に問う・止まった・バージョンを出したなどの事象が出るか上限の秒（約 30 分）で戻り、前の待ちからの変化と次の待ち（next）を返す。背景で打ち、戻るたびに利用者へ短く報告して next を実行する<br>`--ask`（string・任意）: 人の要望を送る。次の判断で反映する<br>`--approve`（string・任意）: 承認を待つ Issue の番号か release（版上げの PR）を承認する。--head と一緒に渡す。判断の AI を通さずに記録し、すぐにマージへ進める<br>`--reject`（string・任意）: 承認を待つ Issue の番号か release を却下する。--head・--reason と一緒に渡す<br>`--head`（string・任意）: --approve・--reject の、回答する承認の材料の先頭のコミット（approval.head。7 文字以上の前方一致）<br>`--reason`（string・任意）: --reject の理由<br>`--pause`（boolean・任意）: 中断する。流している ndf run は工程の境目で止まる<br>`--resume`（boolean・任意）: 中断した所から続ける<br>`--stop`（boolean・任意）: 止める。流している ndf run を工程の境目で止めてから、スーパーバイザーと --detach の繰り返しを終わらせる。次の ndf supervisor（--detach）で続きから回る<br>`--leave`（boolean・任意）: 打った所のリポジトリを計画から外す。流している ndf run は終わるまで流す<br>`--stocktake`（boolean・任意）<br>`--within`（number・任意）: --pause・--stop の時間の上限。過ぎたら工程の境目を待たずに ndf run のプロセスと子を止める（緊急停止）<br>`--after`（integer・任意）: --wait の、前の待ちが返した最後の事象の番号。省けば今の最後の番号 |
 
-結果の `metrics`: `after`（integer）・`asking`（integer）・`concurrency`（integer か null）・`cycle`（integer）・`forced`（boolean）・`judgments`（array）・`last_seq`（integer）・`loops`（array of string）・`newer_version`（object か null）・`queued`（integer）・`repos`（array）・`runner`（object か null）・`running`（integer）・`sent_to`（string）・`state`（string）・`status_version`（integer）・`stopping`（integer）・`tokens`（object）・`usage`（object か null）・`usd`（number）・`usd_metered`（number）・`used`（string）・`wishes`（array）・`woke_by`（string）。`items` の要素: `approval`（object）・`attach`（string か null）・`holder`（object）・`included_pulls`（object）・`kind`（—）・`level_reason`（object）・`lines`（integer か null）・`name`（string）・`position`（integer か null）・`pulls`（array）・`reason`（string か null）・`repo`（string）・`result`（string）・`rollback`（object）・`server`（string）・`session`（string）・`since`（string か null）・`title`（string か null）・`user_impact`（object）・`waits`（array of object）
+結果の `metrics`: `after`（integer）・`asking`（integer）・`concurrency`（integer か null）・`cycle`（integer）・`forced`（boolean）・`judgments`（array）・`last_seq`（integer）・`loops`（array of string）・`newer_version`（object か null）・`queued`（integer）・`repos`（array）・`runner`（object か null）・`running`（integer）・`sent_to`（string）・`state`（string）・`status_version`（integer）・`stocktake`（object）・`stopping`（integer）・`tokens`（object）・`usage`（object か null）・`usd`（number）・`usd_metered`（number）・`used`（string）・`verify_slots`（integer）・`verify_waiting`（integer）・`verifying`（integer）・`wishes`（array）・`woke_by`（string）。`items` の要素: `approval`（object）・`attach`（string か null）・`closed`（integer）・`fixed`（integer）・`holder`（object）・`included_pulls`（object）・`kind`（—）・`level_reason`（object）・`lines`（integer か null）・`name`（string）・`pending`（array）・`position`（integer か null）・`pulls`（array）・`reason`（string か null）・`repo`（string）・`result`（string）・`rollback`（object）・`server`（string）・`session`（string）・`since`（string か null）・`title`（string か null）・`user_impact`（object）・`waits`（array of object）
 
 ## `ndf test-slot`
 
@@ -411,6 +411,16 @@
 | `ndf training check` | `--runtime`（array of string・任意・値 `claude`・`codex`）: 確かめる担当（既定は確かめる口のある担当すべて） |
 
 結果の `metrics`: 決まった項目を持たない。`items` の要素: `checked_at`（string）・`reason`（string）・`rewrites`（array of object）・`runtime`（string）・`training`（boolean か null）
+
+## `ndf verify`
+
+内部（予告なく変えてよい）。[引数のスキーマ](../../contracts/schemas/io/verify.args.schema.json)・[結果のスキーマ](../../contracts/schemas/io/verify.result.schema.json)
+
+| 呼び方 | 引数 |
+| --- | --- |
+| `ndf verify` | `issue`（integer・必須・位置）: 確かめの Issue の番号（ndf supervisor が環境ごとに起票する） |
+
+結果の `metrics`: `verify`（object）。`items` の要素: 決まった項目を持たない
 
 ## `ndf worker`
 

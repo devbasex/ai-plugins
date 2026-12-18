@@ -28,6 +28,14 @@
         "--by": {
           "type": "string",
           "description": "回答した人の名前"
+        },
+        "--step": {
+          "type": "integer",
+          "description": "検証リクエストの「期待と違う」で、違った手順の番号"
+        },
+        "--later": {
+          "type": "boolean",
+          "description": "検証リクエストの「できない」の理由を「後で」にする"
         }
       },
       "required": [

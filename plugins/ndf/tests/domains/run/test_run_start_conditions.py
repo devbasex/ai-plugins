@@ -49,3 +49,20 @@ def test_検索は範囲の絞りが無ければこのリポジトリに絞り_�
     assert sc.with_repo("org:o is:issue", "o/r") == "org:o is:issue"
     condition = sc.condition_of("- count: `is:issue` >= 10")
     assert condition is not None and (sc.reached(condition, 9), sc.reached(condition, 10)) == (False, True)
+
+
+def test_決めるだけの行は_decide_として読み_条件の形に数え_チェックを付けられる() -> None:
+    body = "## 着手の条件\n\n- decide: オーナーが docs/design.md の設計を承認する\n- human: 実機で見る\n"
+    got = sc.read_conditions(body)
+    assert [(c["kind"], c["checked"]) for c in got] == [("decide", False), ("human", False)]
+    assert sc.typed("decide: 方針 A か B を選ぶ") is True
+    checked = sc.check_condition(body, "decide: オーナーが docs/design.md の設計を承認する", "承認する: オーナー")
+    assert checked is not None and [c["checked"] for c in sc.read_conditions(checked)] == [True, False]
+
+
+def test_build_の指示は設計の承認と方針の選択を_decide_で書かせる() -> None:
+    from ndf import contracts
+
+    text = (contracts.contracts_dir() / "workflow/run/build.md").read_text(encoding="utf-8")
+    assert "`decide: 決めること（選択肢か、承認する対象のファイル・PR）`" in text
+    assert "設計の承認・方針の選択は human でなく decide で書く" in text

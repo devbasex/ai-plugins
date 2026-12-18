@@ -50,7 +50,7 @@ def started_alive(folder: Path, name: str = STARTED) -> bool:
     return got["start"] is not None and process_start.still_running(got["pid"], got["start"]) is not False
 
 
-def _written_last(path: Path) -> str:
+def written_last(path: Path) -> str:
     """ファイルの最後の空でない行。無ければ空。"""
     try:
         lines = path.read_text(encoding="utf-8", errors="replace").split("\n")
@@ -62,10 +62,10 @@ def _written_last(path: Path) -> str:
 def ended_release(folder: Path) -> dict[str, Any]:
     """終わった版上げの結果。`state` は承認待ち（`approval` に材料）・失敗（`reason` に理由）・完了のどれか。"""
     try:
-        got = json.loads(_written_last(folder / OUT))
+        got = json.loads(written_last(folder / OUT))
         status, summary, release = got["status"], got["summary"], got["metrics"].get("release")
     except (ValueError, KeyError, TypeError):  # noqa: NDF401 落ちた版上げは結果 JSON を出さない
-        return {"state": FAILED, "reason": f"ndf run --release が結果を出さずに終わった: {_written_last(folder / ERR) or '標準エラーも空'}"}
+        return {"state": FAILED, "reason": f"ndf run --release が結果を出さずに終わった: {written_last(folder / ERR) or '標準エラーも空'}"}
     if status == result.OK:
         return {"state": DONE}
     if release is not None and "approval" in release:

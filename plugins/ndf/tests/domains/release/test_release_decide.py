@@ -231,3 +231,27 @@ def test_issue_5119_assembled_merge_is_the_merge_of_a_release_pull_or_a_bundle_p
     assert included_decide.numbers([f"{title} (#91)"], ("main",), names.is_assembled_branch) == []
     # PR 5197 の r1-18: 番号の並びでない `Bundle: ` の題の通常の PR は数える
     assert included_decide.numbers(["Bundle: Update dependencies (#92)", "Bundle: #12 を直した (#93)"], ("main",)) == [92, 93]
+
+
+@pytest.mark.parametrize(
+    ("committed", "want"),
+    [
+        ("2027-01-05T00:03:00+00:00", "2027.01.05-0903"),
+        ("2027-01-04T23:59:00+09:00", "2027.01.04-2359"),
+        ("2026-12-31T15:00:00Z", "2027.01.01-0000"),
+    ],
+)
+def test_issue_6422_datetime_version_is_the_commit_time_in_japan(committed: str, want: str) -> None:
+    assert version_decide.datetime_version(committed) == want
+
+
+def test_issue_6422_datetime_versions_are_read_ordered_and_named() -> None:
+    """日付と時刻のバージョンも、名前・題から読み戻せ、日付と時刻の順に並び、前の版数より大きい。"""
+    assert version_decide.highest(["0.0.14", "2027.01.05-0903", "2026.12.31-2359"]) == "2027.01.05-0903"
+    assert version_decide.highest(["2027.01.05-0903", "2027.01.05-1000"]) == "2027.01.05-1000"
+    assert not version_decide.is_dev("2027.01.05-0903")
+    assert PLUGIN_NAMES.branch_of("2027.01.05-0903") == "release/v2027.01.05-0903"
+    assert PLUGIN_NAMES.branch_version("release/v2027.01.05-0903") == "2027.01.05-0903"
+    assert PLUGIN_NAMES.tag_of("app", "2027.01.05-0903") == "app--v2027.01.05-0903"
+    assert PLUGIN_NAMES.version_of_tag("app", "app--v2027.01.05-0903") == "2027.01.05-0903"
+    assert included_decide.released_version("Release: app v2027.01.05-0903 (#9)") == "2027.01.05-0903"

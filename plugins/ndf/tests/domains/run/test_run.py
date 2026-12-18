@@ -49,6 +49,7 @@ class Fake(Outside):
         self.required: Optional[str] = None  # Issue の承認の前にマージしない指定の出どころ。無ければ None（#6300・#6359）
         self.drafts: list[tuple[int, bool]] = []  # PR を下書きにした（True）・外した（False）順
         self.draft = False  # PR が今、下書きか（#6361）
+        self.marked = False  # PR に ndf run が下書きにしたマーカー（ラベル）があるか（#6395）
         self.finished: set[int] = set()  # マージ済みか閉じた PR（#6291）
         self.next_pr = 70  # 次に出す PR の番号
 
@@ -121,6 +122,12 @@ class Fake(Outside):
 
     def is_draft(self, pr: int) -> bool:
         return self.draft
+
+    def drafted_by_run(self, pr: int) -> bool:
+        return self.marked
+
+    def mark_drafted(self, pr: int, on: bool) -> None:
+        self.marked = on
 
     def merge(self, pr: int, head: str, checks: object, seconds: float, interval: float, method: Optional[str] = None) -> None:
         self.calls.append("merge")

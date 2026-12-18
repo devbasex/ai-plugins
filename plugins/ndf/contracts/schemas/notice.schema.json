@@ -11,6 +11,7 @@
       "oneOf": [
         {"const": "question", "title": "回答待ち"},
         {"const": "approval", "title": "承認待ち"},
+        {"const": "human_work", "title": "人の作業待ち"},
         {"const": "done", "title": "完了"},
         {"const": "release_failed", "title": "版上げの失敗"},
         {"const": "failure", "title": "同じ失敗の繰り返し"}

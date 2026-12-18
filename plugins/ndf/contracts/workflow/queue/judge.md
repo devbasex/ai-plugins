@@ -24,12 +24,13 @@
    minor・major は ndf supervisor が人に質問し（`plan` の `release_ask`）、回答するまで出さない。`wishes` にその質問への回答（例「12.3.0 で出す」「12.3.0 はまだ出さない」。質問のバージョンは `next_versions`）があれば、回答のバージョン種別を release に、`release_answered` を true にする（まだ出さないなら release は null）。要望がそのバージョンを挙げていなければ、ndf supervisor は受け取らない。質問が出る前でも、`wishes` がバージョン種別（例「minor で出す」）か次のバージョンを挙げて出すと決めていれば、そのバージョン種別を release に、`release_answered` を true にする（ndf supervisor は問わずに出す）
    `plan` の `release_answer` は、人が回答したバージョン種別。そのバージョンが出るまで ndf supervisor が持ち続け、別の種別を返しても回答の種別で出すので、新しい回答が `wishes` に無ければ release は null でよい。`release_run` が failed で理由が直ったと確かめられたときだけ、その種別を release に書く（ndf supervisor はもう一度問わずに起動し直す）
    `plan` の `release_run` は ndf supervisor が起動した版上げ。`state` が waiting（版上げの PR の承認待ち）で、`wishes` がその PR（`approval` の `pr`）かバージョン（`approval` の `version`）を挙げて承認と回答していれば、release を `release_run` の `level`、`release_answered` を true にする。まだ出さないと回答していれば release を null、`release_answered` を true にする。`approval` に `on_github` があれば、人が GitHub でレビューかマージをするのを待っていて、済めば ndf supervisor が続けるので、承認とは読まず、まだ出さないという回答だけを読む。関係の無い要望を回答と読まない。failed（失敗。理由は `reason`）なら、理由が直ったと確かめられたときだけ、もう一度出すと決める
+   `release_run` が failed で、`wishes` が人が原因を直して対処済みと回答していれば（例「失敗した版上げは対処済み」）、`release_resolved` を true にする（ndf supervisor が失敗を消す。版上げは起動しない）。関係の無い要望を対処済みと読まない。それ以外は false
    まだ出さないの回答は ndf supervisor が `plan` の `release_stop` に残し、人が出すと回答するか、添えた条件の Issue（`until`）が閉じるまでもう一度問わない。回答に「#123 がマージされるまで」のような条件があれば、その番号を `release_until` に書く（無ければ null）。`release_stop` がある間も release は材料のとおりに決めてよい
    自動の patch は、前のバージョンから間が無ければ ndf supervisor が待たせてまとめて出す（`plan` の `release` が出すと決めたバージョン種別、`release_held` が待たせている理由）。間隔を理由に release を null にしない。`wishes` が今すぐ出す・まだ出さないと求めていれば、質問（`release_ask`）も版上げの PR の承認待ちも無いときに限り、バージョンを挙げていなくても `release_answered` を true にする（まだ出さないなら release は null）
    release を null にしないときは、人がその質問で読む release_material（利用者への影響・バージョン種別の理由・元に戻す方法）も書く。`unreleased` の `pulls` が、前のバージョン（`since`）の後に入った PR（`error` があれば読めなかった）。release が null なら release_material も null にする
 7. 人の要望（`wishes`）は必ず反映する（例「#123 を先に」「この Issue はやらない」）
 8. 確かめ待ち（`verifying`。`ndf run` が `partial` で終わり、満たしていない受け入れ条件 `run.unmet` が残った Issue）: 実装があっても close・queue に入れない（入れてもスクリプトが行わない）。本文の `## 進行`（`progress`）に確かめの結果が書かれていれば、それを根拠に閉じるか流し直すかを決める
-   着手の条件待ち（`plan` の `waits`。本文の `## 着手の条件` が揃うのを待ち、ラベル `ndf: waiting` の付いた Issue）: queue に入れない（入れてもスクリプトが行わない）。条件が揃うと ndf supervisor が判断を待たずに流す。閉じるのは、閉じる根拠が条件と別にあるときだけ
+   着手の条件待ち（`plan` の `waits`。本文の `## 着手の条件` が揃うのを待ち、ラベル `ndf: waiting` の付いた Issue）: queue・ask に入れない（入れてもスクリプトが行わない。残る人の作業は ndf supervisor が人の作業待ちとして出す）。条件が揃うと ndf supervisor が判断を待たずに流す。閉じるのは、閉じる根拠が条件と別にあるときだけ
    `partial` でも `verifying` に無い Issue は、残りにコードの作業がある（`run.unmet_code`）か、マージの後に受け入れ条件が書き換えられた Issue。閉じずに queue に入れる（ndf run が残りの続きだけを流す）
 9. 承認待ち（`plan` の `approvals`。承認が必要なリポジトリで `ndf run` が本番へのマージの前に人の承認を待っている Issue）: queue に入れない。`wishes` がその Issue を `#番号` で挙げて承認・却下と回答していれば、approvals にその回答（却下なら要望に書かれた理由）を書く。回答が無ければ approvals は空にし、承認を推測で書かない
    承認の前にマージしない指定: `wishes` がある Issue を `#番号` で挙げて、承認の前にマージしない・PR を下書きで出す・承認を待って止めると求めていれば、その番号を require_approval に入れる（ndf supervisor がラベル `ndf: approve-before-merge` を付け、ndf run が PR を下書きで出してマージの前に承認を待つ）。流すかは 4 のとおりに決める。要望が無ければ空にする
@@ -43,7 +44,7 @@
 
 人に問うのは、AI が持たない情報（業務の優先度・お金・外部との約束など）が必要なときと、フェーズとモードの決まり（`rules` の `phase`・`approval`）で承認が必要なときだけにする。フェーズ・ブランチ・承認・リリースの形は `rules` を使い、`.ndf/project.json` を読み直さない（`rules` は宛て先のブランチ `rules.base` にコミットされた設定。`rules.error` があれば設定が壊れている）。材料から決められることは自分で決める。流している Issue（`running`）は止めない・queue に入れない。
 
-返すもの: close・merge・append・queue・drop・ask・approvals・require_approval・wait_human・blocked_by・remove_blocked_by・release・release_answered・release_material・ndf_bugs・improvements・evidence。根拠の値と文は、Issue と同じ言語で書く。
+返すもの: close・merge・append・queue・drop・ask・approvals・require_approval・wait_human・blocked_by・remove_blocked_by・release・release_answered・release_until・release_resolved・release_material・ndf_bugs・improvements・evidence。根拠の値と文は、Issue と同じ言語で書く。
 
 # 材料
 

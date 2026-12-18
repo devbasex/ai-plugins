@@ -3,8 +3,10 @@
   "seconds": 3,
   "interval": 0.1,
   "read_by": [
+    "ndf.domains.queue.world",
     "ndf.domains.relay.account_login",
     "ndf.domains.run.scratch",
+    "ndf.domains.run.stop",
     "ndf.process_group"
   ]
 }

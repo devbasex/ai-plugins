@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+import subprocess
 import time
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
@@ -15,7 +17,7 @@ import pytest
 from strategy_fixture import section
 
 from ndf.adapters import github
-from ndf.adapters.github_merge import MERGE_QUEUE_PENDING, MergeOutcome
+from ndf.adapters.github_merge import MERGE_COMMIT, MERGE_QUEUE_PENDING, MergeOutcome
 from ndf.domains.run import lock
 from ndf.domains.run import release as run_release
 from ndf.domains.records.usage_decide import Usage
@@ -38,6 +40,7 @@ class Hub:
         self.released: set[str] = set()
         self.created: list[dict] = []
         self.merges: list[int] = []
+        self.methods: dict[int, str | None] = {}  # PR ごとに送られたマージの方式
         self.conclusion = "success"
         self.runs: list[dict] = []
         self.deployed = {"status": "completed", "conclusion": "success"}  # 版上げの PR のマージで動いたデプロイ
@@ -46,6 +49,9 @@ class Hub:
         self.decision: str | None = None  # GitHub の reviewDecision
         self.approvals: list[str] = []  # レビューで承認したコミット
         self.refusal: Callable[[], object] | None = None  # 戻す PR のマージを断るときに呼ぶ関数
+        self.bodies: dict[int, str] = {}  # 含む PR の本文（無ければ変更点だけ）
+        self.issue_rows: dict[int, dict] = {}  # 番号ごとの Issue（`state`・`body`）
+        self.comments: dict[int, list[str]] = {}  # Issue ごとに書いたコメント
 
     def add_pr(self, version: str, merged: bool) -> github.Pull:
         pr = github.Pull(len(self.prs) + 9, "open", merged, "a" * 40, f"release/v{version}", "main", "", "clean", "t", "OWNER", "b" * 40)
@@ -66,13 +72,25 @@ class Hub:
 
     def rest(self, method: str, path: str, payload: dict | None = None) -> dict:
         if method == "POST" and path.endswith("/issues"):
-            self.issues.append({**(payload or {}), "html_url": f"https://example.invalid/issues/{len(self.issues) + 1}"})
+            number = 100 + len(self.issues)
+            self.issues.append(
+                {**(payload or {}), "number": number, "state": "open", "html_url": f"https://example.invalid/issues/{number}"}
+            )
             return self.issues[-1]
+        if (issue := re.fullmatch(r"/repos/o/r/issues/(\d+)(/comments)?", path)) is not None:  # 元の Issue を読む・コメントする・閉じる
+            row = self.issue_rows[int(issue[1])]
+            if issue[2]:
+                self.comments.setdefault(int(issue[1]), []).append(payload["body"])
+            elif method == "PATCH":
+                row["state"] = payload["state"].upper()
+            return {"state": row["state"].lower()}
         if method == "POST":
             self.created.append(payload or {})
             if payload["head"] == "main":
                 return {"number": self.add_sync().number}
-            return {"number": self.add_pr(payload["head"].removeprefix("release/v"), merged=False).number}
+            pr = self.add_pr(payload["head"].removeprefix("release/v"), merged=False)._replace(title=payload["title"])
+            self.prs[-1] = pr
+            return {"number": pr.number}
         tag = path.rpartition("/")[2]
         if tag not in self.released:
             raise github.GitHubError("Not Found", 404)
@@ -80,8 +98,10 @@ class Hub:
 
     create_pull = github.GitHub.create_pull
 
-    def pages(self, _path: str, _query: dict) -> list[dict]:
-        return self.issues
+    def pages(self, path: str, query: dict) -> list[dict]:
+        if path.endswith("/pulls"):  # 開いた PR の一覧（REST の一覧は merged を持たない）
+            return [{"number": p.number, "head": {"ref": p.head_ref}} for p in self.prs if not p.merged and p.base_ref == query["base"]]
+        return [i for i in self.issues if "labels" not in query or query["labels"] in i.get("labels", [])]
 
     def pulls_by_head(self, branches: list[str]) -> dict[str, list[github.Pull]]:
         return {b: [p for p in self.prs if p.head_ref == b] for b in branches}
@@ -89,8 +109,10 @@ class Hub:
     def pull(self, number: int) -> github.Pull:
         return next(p for p in self.prs if p.number == number)
 
-    def nodes(self, numbers: list[int], *_: object, **__: object) -> dict[int, dict]:
-        return {n: {"title": f"変更 {n}", "body": "## 利用者向けの変化\n\n- 速くなる\n"} for n in numbers}
+    def nodes(self, numbers: list[int], node: str, *_: object, **__: object) -> dict[int, dict]:
+        if node == "issue":
+            return {n: self.issue_rows.get(n, {}) for n in numbers}
+        return {n: {"title": f"変更 {n}", "body": self.bodies.get(n, "## 利用者向けの変化\n\n- 速くなる\n")} for n in numbers}
 
     def visibilities(self, repos: list[str]) -> dict[str, str]:
         return {r: "PUBLIC" for r in repos}
@@ -118,13 +140,19 @@ class Hub:
             if self.refusal is not None:
                 self.refusal()
                 return MergeOutcome(False, "refused", "衝突している", expect_head)
+        self.methods[number] = method
         if git_sandbox.sh(self.origin, "branch", "--list", pr.head_ref):  # ブランチを送った PR は本物のマージをする
-            tree = git_sandbox.sh(self.origin, "merge-tree", "--write-tree", pr.base_ref, pr.head_ref, strip=True)
-            parents = ("-p", pr.base_ref, "-p", pr.head_ref)
-            subject = f"Merge pull request #{number} from o/{pr.head_ref}"
+            try:
+                tree = git_sandbox.sh(self.origin, "merge-tree", "--write-tree", pr.base_ref, pr.head_ref, strip=True)
+            except subprocess.CalledProcessError:  # GitHub は衝突した PR のマージを 405 で断る
+                return MergeOutcome(False, "refused", "衝突している", expect_head)
+            # 方式を省けば、GitHub は許された方式の先頭（squash）を選び、元のブランチを親に持たないコミットを作る
+            parents = ("-p", pr.base_ref, "-p", pr.head_ref) if method == MERGE_COMMIT else ("-p", pr.base_ref)
+            subject = f"Merge pull request #{number} from o/{pr.head_ref}" if method == MERGE_COMMIT else f"{pr.title} (#{number})"
             made = git_sandbox.sh(self.origin, "commit-tree", tree, *parents, "-m", subject, strip=True, identity=True)
+            pr = pr._replace(head_sha=self._tip(pr.head_ref))  # マージした PR の先頭は本物のコミット
             git_sandbox.sh(self.origin, "update-ref", f"refs/heads/{pr.base_ref}", made)
-        self.prs[self.prs.index(pr)] = pr._replace(merged=True, merge_sha=self._tip(pr.base_ref))
+        self.prs[[p.number for p in self.prs].index(number)] = pr._replace(merged=True, merge_sha=self._tip(pr.base_ref))
         if self.cd and pr.head_ref != "main":
             self.released.add(f"sample--v{pr.head_ref.removeprefix('release/v')}")
         return MergeOutcome(False, MERGE_QUEUE_PENDING, "", expect_head)
@@ -319,11 +347,11 @@ def test_bumps_on_base_and_targets_production(made: SimpleNamespace, strategy: s
     assert git_sandbox.sh(made.origin, "rev-parse", "release/v1.2.4^").strip() == develop
 
 
-def _merge_into_develop(made: SimpleNamespace, number: int) -> None:
-    """develop の今の先頭へ、ファイルを 1 つ足す PR を入れる。"""
+def _merge_into_develop(made: SimpleNamespace, number: int, path: str = "", text: str = "x") -> None:
+    """develop の今の先頭へ、ファイル `path`（省けば `<number>.txt`）を `text` にする PR を入れる。"""
     git_sandbox.sh(made.work, "fetch", "-q", "origin")
     git_sandbox.sh(made.work, "checkout", "-q", "--detach", "origin/develop")
-    (made.work / f"{number}.txt").write_text("x", encoding="utf-8")
+    (made.work / (path or f"{number}.txt")).write_text(text, encoding="utf-8")
     git_sandbox.sh(made.work, "add", "-A")
     git_sandbox.sh(made.work, "commit", "-qm", f"Merge pull request #{number} from o/more")
     git_sandbox.sh(made.work, "push", "-q", "origin", "HEAD:refs/heads/develop")
@@ -399,6 +427,33 @@ def test_stopped_sync_is_finished_by_the_next_run(made: SimpleNamespace) -> None
     assert [c["base"] for c in made.hub.created] == ["main", "develop", "main", "develop"]
 
 
+def test_remaining_names_the_steps_left_after_a_failed_release_and_is_empty_when_done(made: SimpleNamespace) -> None:
+    """失敗した版上げの残りの工程を、何も書かず待たずに読む。戻す PR が残れば挙げ、済めば空（#6384）。"""
+    _develop_to_main(made)
+    made.hub.refusal = lambda: None
+    with pytest.raises(run_release.ReleaseError, match="main を develop へ戻せない"):
+        _approved(made)
+    created = list(made.hub.created)
+    assert run_release.remaining(made.work) == ["main を develop へ戻す PR のマージ"]
+    assert made.hub.created == created  # 読むだけで PR を作らない
+    made.hub.refusal = None
+    assert _approved(made)["version"] == "1.2.4"
+    assert run_release.remaining(made.work) == []
+
+
+def test_remaining_names_a_deploy_that_has_not_passed(made: SimpleNamespace) -> None:
+    """版上げの PR の後のデプロイが通っていなければ、残りの工程に挙げる（#6384）。"""
+    _unversioned(made)
+    _develop_to_main(made)
+    made.hub.deployed["conclusion"] = "failure"
+    with pytest.raises(run_release.ReleaseError, match="デプロイを確かめられない"):
+        _approved(made)
+    sync, deploy = run_release.remaining(made.work)  # デプロイで止まったので、戻す PR もまだ残る
+    assert sync == "main を develop へ戻す PR のマージ" and "失敗（failure）" in deploy
+    made.hub.deployed["conclusion"] = "success"
+    assert run_release.remaining(made.work) == [sync]
+
+
 def test_sync_is_sent_again_when_production_moved(made: SimpleNamespace) -> None:
     """戻す PR の先頭が動いて断られたら、新しい先頭で 1 度だけ送り直す。"""
     _develop_to_main(made)
@@ -410,6 +465,33 @@ def test_sync_is_sent_again_when_production_moved(made: SimpleNamespace) -> None
     made.hub.refusal = move
     assert _approved(made)["version"] == "1.2.4"
     assert made.hub.merges == [9, 10, 10]
+
+
+def test_bump_lands_with_the_declared_method_and_sync_merges_after_develop_moved(
+    made: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """版上げの PR を設定の `merge.commit`（merge）でマージし、main と develop の履歴をつなぐ。出した後に develop が同じファイルを
+    変えても、main を develop へ戻す PR は衝突せずにマージされ、次のバージョンの承認の材料はその後に入った PR だけを数える（#6400）。"""
+    _develop_to_main(made)
+    _merge_into_develop(made, 7)
+    sent = made.hub.merge
+
+    def develop_moves(number: int, expect_head: str, method: str | None = None) -> MergeOutcome:
+        out = sent(number, expect_head, method)
+        if made.hub.pull(number).head_ref == "release/v1.2.4":  # 版上げの PR をマージした後、戻す前に develop へ #8 が入る
+            _merge_into_develop(made, 8, "7.txt", "y")
+        return out
+
+    monkeypatch.setattr(made.hub, "merge", develop_moves)
+    assert _approved(made)["version"] == "1.2.4"
+    bump = next(p for p in made.hub.prs if p.head_ref == "release/v1.2.4")
+    assert made.hub.methods[bump.number] == "merge"
+    git_sandbox.sh(made.origin, "merge-base", "--is-ancestor", "release/v1.2.4", "main")
+    git_sandbox.sh(made.origin, "merge-base", "--is-ancestor", "main", "develop")
+    assert git_sandbox.sh(made.origin, "show", "develop:7.txt") == "y"
+    with pytest.raises(run_release.ApprovalWaiting) as asked:
+        run_release.release("patch", made.work)
+    assert asked.value.approval["pulls"] == ["https://github.com/o/r/pull/8"]
 
 
 def test_pull_requests_are_asked_with_title_head_base_and_body(made: SimpleNamespace) -> None:
@@ -483,7 +565,9 @@ def test_production_phase_waits_for_approval_before_merging_into_production(made
         "a" * 40,
     )
     assert approval["into"] == "承認すると main へマージし、本番へ反映され得る"
-    assert approval["risks"] == ["#6: ndf run の記録が無いので、検証環境で確かめたかが分からない"]  # 無い材料は名前で書く
+    # 記録の無い #6 は PR と Issue から読み、CI も残りの確かめも無いので危険に出さない（#6422）。無い材料は名前で書く
+    assert approval["risks"] == [run_release.gate.NO_RISK]
+    assert approval["recommend"]["choice"] == "approve"
     with pytest.raises(run_release.ApprovalWaiting):
         run_release.release("patch", made.work)  # 回答が無ければ止まり続ける
     assert run_release.release("patch", made.work, approve=True)["version"] == "1.2.4"
@@ -517,6 +601,68 @@ def _declare(made: SimpleNamespace, phase: str, **over: dict) -> None:
     _write(made.work, ".ndf/project.json", {**project, "phase": phase})
     git_sandbox.sh(made.work, "commit", "-qam", "Merge pull request #6 from o/faster")
     git_sandbox.sh(made.work, "push", "-q", "origin", "main")
+
+
+def test_pull_without_a_record_is_read_from_its_issue(made: SimpleNamespace) -> None:
+    """ndf run の記録の無い PR は、閉じる Issue の人の確かめの行から危険を読み、Issue が閉じたら出さない（#6422）。"""
+    _develop_to_main(made, "production")
+    made.hub.bodies[6] = "## 利用者向けの変化\n\n- 速くなる\n\nCloses #3\n"
+    made.hub.issue_rows[3] = {"number": 3, "state": "OPEN", "body": "## 着手の条件\n\n- human: 実機で画面を確かめる\n"}
+    with pytest.raises(run_release.ApprovalWaiting) as waiting:
+        run_release.release("patch", made.work)
+    assert waiting.value.approval["risks"] == ["#6: 確かめていない: human: 実機で画面を確かめる"]
+    assert waiting.value.approval["recommend"]["choice"] == "approve"
+    made.hub.issue_rows[3]["state"] = "CLOSED"
+    with pytest.raises(run_release.ApprovalWaiting) as again:
+        run_release.release("patch", made.work)
+    assert again.value.approval["risks"] == [run_release.gate.NO_RISK]
+
+
+def test_checks_left_in_included_issues_move_to_one_issue_and_the_originals_close_on_release(made: SimpleNamespace) -> None:
+    """含む PR が閉じずに残した Issue の確認を「v<バージョン> の確認」に集め、版上げのマージと同時に元の Issue を閉じる（#6453）。"""
+    made.hub.bodies[5] = "## 利用者向けの変化\n\n- 速くなる\n\nRefs #3\n"
+    labels = {"nodes": [{"name": run_release.release_checks.start_conditions.LABEL}]}
+    made.hub.issue_rows[3] = {"number": 3, "state": "OPEN", "body": "## 着手の条件\n\n- human: 実機で画面を見る\n", "labels": labels}
+    run_release.release("patch", made.work)
+    (summary,) = made.hub.issues
+    assert summary["title"] == "v1.2.4 の確認" and "- human: 実機で画面を見る（#3・PR #5）" in summary["body"]
+    assert made.hub.issue_rows[3]["state"] == "CLOSED" and f"#{summary['number']}" in made.hub.comments[3][0]
+
+
+STAGED_BODY = (
+    "## 着手の条件\n\n"
+    "- [x] check: qa: 一覧の画面を開き、件数が出ることを見る\n"
+    "- check: qa: 保存した後に一覧へ戻ることを見る\n\n"
+    "## 確かめの結果\n\n"
+    "- 2026-12-18 ndf 12.4.11 qa #201: 通った（件数 12 が出た）\n"
+)
+
+
+def test_issue_6454_staging_のリポジトリは版上げの_PR_の承認資料に検証環境での確認の証跡が載る(made: SimpleNamespace) -> None:
+    """verify.settled_at が staging なら、含む PR が閉じる Issue の済んだ行・残った行・確かめの結果を承認資料に載せ、残った行を危険に出す。"""
+    _develop_to_main(made, "production")
+    _write(made.work, ".ndf/settings.json", {"version": 1, "verify": {"settled_at": "staging"}})
+    made.hub.bodies[6] = "## 利用者向けの変化\n\n- 速くなる\n\nCloses #3\n"
+    made.hub.issue_rows[3] = {"number": 3, "state": "CLOSED", "body": STAGED_BODY}
+    with pytest.raises(run_release.ApprovalWaiting) as waiting:
+        run_release.release("patch", made.work)
+    approval = waiting.value.approval
+    assert approval["staging_checks"] == {
+        "done": ["#3: check: qa: 一覧の画面を開き、件数が出ることを見る"],
+        "left": ["#3: check: qa: 保存した後に一覧へ戻ることを見る"],
+        "evidence": ["#3: - 2026-12-18 ndf 12.4.11 qa #201: 通った（件数 12 が出た）"],
+    }
+    assert approval["risks"] == ["検証環境で確かめていない: #3: check: qa: 保存した後に一覧へ戻ることを見る"]
+
+
+def test_issue_6454_既定の_release_のリポジトリは版上げの_PR_の承認資料に検証環境の証跡を足さない(made: SimpleNamespace) -> None:
+    _develop_to_main(made, "production")
+    made.hub.bodies[6] = "## 利用者向けの変化\n\n- 速くなる\n\nCloses #3\n"
+    made.hub.issue_rows[3] = {"number": 3, "state": "CLOSED", "body": STAGED_BODY}
+    with pytest.raises(run_release.ApprovalWaiting) as waiting:
+        run_release.release("patch", made.work)
+    assert "staging_checks" not in waiting.value.approval
+    assert waiting.value.approval["risks"] == [run_release.gate.NO_RISK]
 
 
 def test_trunk_asks_on_the_bump_pull_when_the_target_is_release_pr(made: SimpleNamespace) -> None:
@@ -629,3 +775,80 @@ def test_release_stops_before_the_merge_when_the_lock_was_retaken(made: SimpleNa
     with pytest.raises(run_release.ReleaseError, match="別のマシンが取り直した"):
         run_release.release("patch", made.work)
     assert made.hub.merges == []
+
+
+def _squashed(made: SimpleNamespace) -> None:
+    """版上げの PR を squash でマージする設定にする（この後の `_develop_to_main` がコミットして develop へ送る）。"""
+    project = json.loads((made.work / ".ndf/project.json").read_text())
+    project["branch_strategy"]["merge"]["commit"] = "squash"
+    _write(made.work, ".ndf/project.json", project)
+
+
+def _ours_into_develop() -> Callable[[SimpleNamespace], None]:
+    """戻す PR を断り、代わりに人が main を develop へ `-s ours` でマージした履歴にする。"""
+
+    def merge(made: SimpleNamespace) -> None:
+        tree = git_sandbox.sh(made.origin, "rev-parse", "develop^{tree}", strip=True)
+        message = "Merge branch 'main' into develop"
+        made_sha = git_sandbox.sh(made.origin, "commit-tree", tree, "-p", "develop", "-p", "main", "-m", message, strip=True, identity=True)
+        git_sandbox.sh(made.origin, "update-ref", "refs/heads/develop", made_sha)
+
+    return merge
+
+
+@pytest.mark.parametrize("back", ["sync_pull", "ours"])
+def test_next_release_counts_only_pulls_after_the_squashed_release(made: SimpleNamespace, back: str) -> None:
+    """版上げの PR を squash でマージした後も、次の版上げが含む PR は、前のリリースの後に develop へ入ったものだけになる。
+    main を戻す PR でマージした履歴と、`-s ours` で戻した履歴の両方で同じ（#6422）。"""
+    _squashed(made)
+    if back == "ours":
+        _unversioned(made)  # `-s ours` は develop の版数を戻さないので、版数を本番ブランチの題から数える設定で確かめる
+    _develop_to_main(made)
+    if back == "ours":
+        made.hub.refusal = lambda: _ours_into_develop()(made)
+        with pytest.raises(run_release.ReleaseError, match="main を develop へ戻せない"):
+            _approved(made)
+        made.hub.refusal = None
+    else:
+        _approved(made)
+    assert not git_sandbox.sh(made.origin, "branch", "--contains", "develop~1", "--list", "main")  # main は develop の履歴を祖先に持たない
+    _merge_into_develop(made, 7)
+    with pytest.raises(run_release.ApprovalWaiting) as asked:
+        run_release.release("patch", made.work)
+    assert asked.value.approval["pulls"] == ["https://github.com/o/r/pull/7"]
+
+
+def _date_versions(made: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, committed: str) -> None:
+    """main の設定を日付と時刻のバージョンにし、`committed`（UTC）の時刻のコミットで #6 を入れる。"""
+    project = json.loads((made.work / ".ndf/project.json").read_text())
+    project["branch_strategy"]["release"]["version_form"] = "datetime"
+    _write(made.work, ".ndf/project.json", project)
+    monkeypatch.setenv("GIT_COMMITTER_DATE", committed)
+    git_sandbox.sh(made.work, "commit", "-qam", "Merge pull request #6 from o/faster")
+    monkeypatch.delenv("GIT_COMMITTER_DATE")
+    git_sandbox.sh(made.work, "push", "-q", "origin", "main")
+
+
+def test_datetime_version_is_the_commit_time_in_japan(made: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    """設定の `version_form` が datetime なら、幅によらず版上げの起点のコミットの時刻を日本時間の `YYYY.MM.DD-HHMM` にして出す（#6422）。"""
+    _date_versions(made, monkeypatch, "2027-01-05T00:03:00+00:00")
+    assert run_release.next_versions(made.work) == dict.fromkeys(("major", "minor", "patch"), "2027.01.05-0903")
+    got = run_release.release("major", made.work)
+    assert got["version"] == "2027.01.05-0903"
+    assert got["release"] == "https://example.invalid/sample--v2027.01.05-0903"
+    assert made.hub.created[0]["title"] == "Release: sample v2027.01.05-0903"
+    assert json.loads(git_sandbox.sh(made.origin, "show", f"main:{PLUGIN}"))["version"] == "2027.01.05-0903"
+
+
+def test_open_datetime_release_is_continued_after_the_base_moved(made: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    """日付と時刻のバージョンで、版上げの PR を開いた後に元の先頭が進んでも、2 つ目の版上げの PR を作らずに開いた PR を続ける。"""
+    _date_versions(made, monkeypatch, "2027-01-05T00:03:00+00:00")
+    made.hub.conclusion = "failure"
+    with pytest.raises(run_release.ReleaseError):
+        run_release.release("patch", made.work)
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2027-01-06T00:00:00+00:00")  # main へ別の PR が入り、先頭のコミットの時刻が変わる
+    git_sandbox.sh(made.work, "commit", "-q", "--allow-empty", "-m", "Merge pull request #7 from o/more")
+    git_sandbox.sh(made.work, "push", "-q", "origin", "main")
+    made.hub.conclusion = "success"
+    assert run_release.release("patch", made.work)["version"] == "2027.01.05-0903"
+    assert len(made.hub.created) == 1

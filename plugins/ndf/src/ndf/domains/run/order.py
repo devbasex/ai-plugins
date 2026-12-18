@@ -9,7 +9,8 @@
 同じファイルに触る PR が追い越して衝突させ、承認を聞き直させないためである。マージの承認が済んだ PR は、再実行しても列の位置を保つ（#6350）。
 記録はマシンごとにあるので、押さえは Issue のロック（`lock`）にも書き、ほかのマシンの押さえはロックから読む。
 CI・検査の失敗を直す間は押さえに `fixing` を付けて順番を譲り、後の PR を先にマージさせる。押さえた時刻は残すので、直して戻れば列の元の位置に着く（#6271）。
-待つ間は、待っている相手と待ち始めた時刻を記録の `waiting` に残す。`ndf supervisor` は待っている `ndf run` を止まりとみなさず、`--status` が相手を出す（#6271）。
+待つ間は、待っている相手と待ち始めた時刻を記録の `waiting` に残し、`--status` が相手を出す（#6271）。待つ間も読み直すたびに工程の中の動きとして
+知らせ（`pulse`）、記録の最後に変わった時刻を進める。`ndf supervisor` は、待っているのに記録が古いままの `ndf run` を固まったとみなす（#6424）。
 
 デフォルトブランチの CI が落ちている間は、`ndf supervisor` が記録の保存先の `merge-hold.json` に止める求め（pid・開始時刻・ホスト・マシン・直す Issue・理由）を書く（#5894）。
 直す Issue のほかの `ndf run` は、マージの前にこれを読み、求めが消えるまで待つ（上限で進まない）。求めは書いたプロセスが生きているときだけ効く（ほかのマシンの求めは確かめられないので効くとみなし、同じマシンの作り直す前のコンテナの求めは効かない）。
@@ -31,7 +32,7 @@ from typing import Any, Optional
 from ndf import process_start
 from ndf.adapters.git import Git, GitError
 from ndf.core.json_files import write_json
-from ndf.domains.run import halt, lock, record, regenerate, test_waits
+from ndf.domains.run import halt, lock, pulse, record, regenerate, test_waits
 from ndf.domains.run.flow import RUNNING, WAITING, Halted, Job, approved, now
 
 # デフォルトブランチの CI が落ちている間の、マージを止める求め（記録の保存先の中）
@@ -125,6 +126,7 @@ def wait_turn(job: Job, files: Sequence[str], seconds: float, interval: float) -
                 job.say(f"変えたファイルの重なる {_issue_list(first)} を先にマージさせる → 待つ")
                 job.save(waiting={"kind": TURN, "issues": first, "since": since})
                 told = first
+            pulse.seen(time.monotonic())  # 待っているのも動きに数え、記録の時刻を進める
             time.sleep(interval)
     finally:
         if told is not None:
@@ -205,6 +207,7 @@ def wait_base(job: Job, interval: float) -> None:
                 fixer = [held["fix"]] if held is not None and held["fix"] is not None else []
                 job.save(waiting={"kind": BASE, "issues": fixer, "since": since, "reason": reason})
                 told = reason
+            pulse.seen(time.monotonic())
             time.sleep(interval)
     finally:
         if told is not None:

@@ -19,7 +19,7 @@ from ndf.domains.settings import cli
 
 
 class Place:
-    """リポジトリ（メインディレクトリ）と、ユーザー・所有PC・コンテナの設定の保存先。"""
+    """リポジトリ（メインディレクトリ）と、ユーザー・所有PC の設定の保存先。"""
 
     def __init__(self, base: Path, monkeypatch: pytest.MonkeyPatch, *, inside: bool):
         self.root, self.config = base / "repo", base / "config"
@@ -106,7 +106,7 @@ def test_unset_removes_the_value_and_a_second_unset_writes_nothing(place: Place,
         (("set", "backlog.quality.ratio", "2", "--scope", "repo"), "invalid"),  # 範囲の外
         (("set", "review.fixer_sessions", "true", "--scope", "repo"), "invalid"),  # 書いた後のファイルがスキーマに合わない
         (("set", "worktree.follow_branch", "true", "--scope", "pc"), "refused"),  # 置けないスコープ
-        (("set", "worktree.follow_branch", "true", "--scope", "container"), "refused"),  # コンテナの外
+        (("set", "queue.concurrency", "3", "--scope", "container"), "refused"),  # 廃止したコンテナのスコープ
         (("set", "worktree.deps.run", '["make"]', "--scope", "repo"), "refused"),  # コマンドのキー
         (("set", "project.test", '{"suites": []}', "--scope", "repo"), "refused"),  # コマンドのキー
         (("set", "project.branch_strategy", "{}", "--scope", "repo"), "refused"),  # 専用のコマンドで書くキー
@@ -174,9 +174,7 @@ def test_the_personal_setting_goes_to_the_untracked_local_file(place: Place, cap
     assert git_sandbox.sh(place.root, "status", "--porcelain", "--", ".ndf/worktree.local.json") == ""
 
 
-def test_the_pc_scope_is_written_outside_a_container_and_the_container_scope_inside(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
-):
+def test_the_pc_scope_is_written_outside_a_container_and_refused_inside(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
     outside = Place(tmp_path / "a", monkeypatch, inside=False)
     got = _run(capsys, "set", "queue.concurrency", "3", "--scope", "pc", "--root", str(outside.root))
     assert got["items"][1]["scope"] == "pc" and outside.read(outside.host / "pc.json") == {"version": 1, "queue": {"concurrency": 3}}
@@ -184,8 +182,31 @@ def test_the_pc_scope_is_written_outside_a_container_and_the_container_scope_ins
     inside = Place(tmp_path / "b", monkeypatch, inside=True)
     refused = _run(capsys, "set", "queue.concurrency", "3", "--scope", "pc", "--root", str(inside.root))
     assert refused["cause"]["kind"] == "refused"
-    got = _run(capsys, "set", "queue.concurrency", "2", "--scope", "container", "--root", str(inside.root))
-    assert (got["items"][1]["value"], got["items"][1]["scope"]) == (2, "container")
+
+
+@pytest.mark.parametrize("inside", [False, True])
+def test_the_retired_container_scope_is_refused_with_where_to_write_instead(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, inside: bool
+):
+    """コンテナのスコープは廃止した（#6435）。コンテナの中でも外でも、書かずに断り、移す先（所有PC・repo・local）を案内する。"""
+    where = Place(tmp_path, monkeypatch, inside=inside)
+    for argv in (("set", "queue.concurrency", "2"), ("unset", "queue.concurrency")):
+        got = _run(capsys, *argv, "--scope", "container", "--root", str(where.root))
+        assert got["cause"]["kind"] == "refused"
+        assert all(f"--scope {s}" in got["cause"]["detail"] for s in ("pc", "repo", "local"))
+    assert where.files() == {} and _records() == []
+
+
+def test_values_left_in_the_retired_container_scope_are_not_used_and_listed(container: Place, capsys):
+    """既存の container.json の値は効かせず、`list` がキーの名前と移す先の案内を返す（#6435）。"""
+    container.host.mkdir(parents=True)
+    (container.host / "container.json").write_text(json.dumps({"version": 1, "relay": {"context_limit": 1000}, "later": 1}))
+    got = _run(capsys, "list", "--root", str(container.root))
+    effective = next(i for i in got["items"] if i.get("key") == "relay.context_limit")
+    assert effective["scope"] == "default"
+    retired = [(i["key"], i["scope"]) for i in got["items"] if i.get("reason") == "scope_retired"]
+    assert retired == [("later", "container"), ("relay.context_limit", "container")]
+    assert "--scope pc" in got["summary"]
 
 
 def _receive(monkeypatch: pytest.MonkeyPatch, capsys, scope: str, data: Any) -> dict[str, Any]:

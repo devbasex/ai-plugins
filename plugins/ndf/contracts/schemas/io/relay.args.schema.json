@@ -522,7 +522,7 @@
         },
         "--named": {
           "type": "integer",
-          "description": "この環境（コンテナか所有PC）の設定 relay.max_named に上限を書く（1 以上の整数）"
+          "description": "所有PC の設定 relay.max_named に上限を書く（1 以上の整数）"
         },
         "--clear": {
           "type": "boolean",

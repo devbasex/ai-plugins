@@ -59,11 +59,14 @@
     },
     "items": {
       "type": "array",
-      "description": "質問（断った open では、項目ごとの誤り）",
+      "description": "質問か検証リクエスト（断った open では、項目ごとの誤り）",
       "items": {
         "anyOf": [
           {
             "$ref": "schemas/ask.schema.json#/$defs/question"
+          },
+          {
+            "$ref": "schemas/ask.schema.json#/$defs/verification"
           },
           {
             "$ref": "schemas/ask.schema.json#/$defs/draft"

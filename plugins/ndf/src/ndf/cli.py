@@ -76,6 +76,7 @@ COMMANDS: dict[str, str] = {
     "test-slot": "ndf.testing.command",
     "tickets": "ndf.domains.tickets.cli",
     "training": "ndf.adapters.training",
+    "verify": "ndf.domains.queue.verify_run",
     "worker": "ndf.core.worker",
     "worktree": "ndf.domains.worktree.cli",
 }

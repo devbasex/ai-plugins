@@ -1,0 +1,7 @@
+{
+  "summary": "ndf verify の待つステップの読み取りのコマンドを 1 回打つときの上限の秒（#6386）。過ぎたら、まだ済んでいないとして待ち続ける",
+  "seconds": 60,
+  "read_by": [
+    "ndf.domains.queue.verify_run"
+  ]
+}

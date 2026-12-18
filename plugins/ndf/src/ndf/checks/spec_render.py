@@ -146,34 +146,37 @@ def leaves(tree: ArgTree, path: tuple[str, ...] = (), inherited: tuple[Arg, ...]
 def args_schema(command: CommandSpec) -> dict[str, Any]:
     """引数の木を、下位の命令の道ごとの `oneOf` の枝を持つ JSON Schema にする。"""
     assert command.args is not None
-    branches = []
-    for path, args in leaves(command.args):
-        props: dict[str, Any] = {}
-        if path:
-            props["subcommand"] = {"const": " ".join(path), "description": "下位の命令（入れ子は空白でつなぐ）"}
-        props |= {a.name: _arg_schema(a) for a in args}
-        required = (["subcommand"] if path else []) + [a.name for a in args if a.required]
-        branch = {"type": "object", "additionalProperties": False, "properties": props}
-        if required:
-            branch["required"] = required
-        dependent = {a.name: list(a.requires) for a in args if a.requires}
-        if dependent:
-            branch["dependentRequired"] = dependent
-        excluded = {a.name: {"not": {"anyOf": [{"required": [n]} for n in a.excludes]}} for a in args if a.excludes}
-        if excluded:
-            branch["dependentSchemas"] = excluded
-        groups = list(dict.fromkeys(a.one_of for a in args if a.one_of))
-        if groups:
-            exactly = [{"oneOf": [{"required": [n]} for n in g]} for g in groups]
-            branch |= exactly[0] if len(exactly) == 1 else {"allOf": exactly}
-        branches.append(branch)
     return {
         "$schema": JSON_SCHEMA,
         "$id": f"{IO_SCHEMA_DIR}/{io_schema_rel(command.name, 'args')}",
         "title": f"ndf {command.name} の引数",
         "description": f"ndf {command.name} が受ける引数。キーは引数の名前（オプションは -- の名前、位置引数は名前）。規約の生成が作り、手で直さない",
-        "oneOf": branches,
+        "oneOf": [_path_branch(path, args) for path, args in leaves(command.args)],
     }
+
+
+def _path_branch(path: tuple[str, ...], args: tuple[Arg, ...]) -> dict[str, Any]:
+    """下位の命令の道 1 つの枝。空の `required`・依存・排他・どれか 1 つの組は書かない。"""
+    props: dict[str, Any] = {}
+    if path:
+        props["subcommand"] = {"const": " ".join(path), "description": "下位の命令（入れ子は空白でつなぐ）"}
+    props |= {a.name: _arg_schema(a) for a in args}
+    branch: dict[str, Any] = {"type": "object", "additionalProperties": False, "properties": props}
+    optional = {
+        "required": (["subcommand"] if path else []) + [a.name for a in args if a.required],
+        "dependentRequired": {a.name: list(a.requires) for a in args if a.requires},
+        "dependentSchemas": {a.name: {"not": {"anyOf": [{"required": [n]} for n in a.excludes]}} for a in args if a.excludes},
+    }
+    return branch | {key: value for key, value in optional.items() if value} | _exactly_one(args)
+
+
+def _exactly_one(args: tuple[Arg, ...]) -> dict[str, Any]:
+    """どれか 1 つだけを渡す組（`one_of`）の制約。組が無ければ空、1 組なら `oneOf`、2 組以上なら `allOf` で並べる。"""
+    groups = list(dict.fromkeys(a.one_of for a in args if a.one_of))
+    exactly = [{"oneOf": [{"required": [n]} for n in g]} for g in groups]
+    if not exactly:
+        return {}
+    return exactly[0] if len(exactly) == 1 else {"allOf": exactly}
 
 
 # --- 型の語 ---

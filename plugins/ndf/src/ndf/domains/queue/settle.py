@@ -23,6 +23,7 @@
 `ndf run` は PR を下書きで出し、マージの前に承認を待つ（#6300）。
 
 本文の `## 着手の条件` が揃うのを待つ Issue（`waits`）は、判断の AI が回答してもキューへ入れない（#6154）。
+人に問う（`ask`）と回答しても、閉じる前に問う質問になっても問わず、人の作業待ち・条件待ちのまま出す（#6423）。
 
 人の要望が `#番号` で挙げて人の作業を待つと回答した Issue（回答の `wait_human`）は、本文の `## 着手の条件` に人の作業を書いて条件待ちにし、
 その判断から問わず流さない。条件待ちは本文とラベルが持つので、周の境とバージョンの更新の後も残る。本文の `## 進行` に結果が書かれたら、
@@ -44,6 +45,7 @@ from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from ndf.domains.queue import improve
+from ndf.domains.queue.answers import HELD
 from ndf.domains.queue.failures import release_named_repeated
 from ndf.domains.queue.scope import INSIDE, NAMED, SCOPE
 from ndf.domains.queue.settle_release import collect_failure as _collect_failure
@@ -77,7 +79,8 @@ if TYPE_CHECKING:
 def _settle_approvals(entry: dict[str, Any], answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], errors: list[str]) -> None:
     """承認待ちへの回答を計画へ写す。回答とみなすのは、この判断に届いた人の要望が `#番号` で挙げた、承認を待つ Issue だけ。
     要望の無い判断で AI が回答しても、承認を書かない（AI が回答を作らない）。"""
-    waiting = {a["issue"] for a in entry[APPROVALS] if on_github.KEY not in a["approval"]}  # GitHub の上で待つものは回答で進まない
+    # GitHub の上で待つもの・まだ問わないもの（#6399）は回答で進まない
+    waiting = {a["issue"] for a in entry[APPROVALS] if on_github.KEY not in a["approval"] and not a.get(HELD)}
     named = _named(wishes)
     for item in answer[APPROVALS]:
         number = item["issue"]
@@ -315,7 +318,9 @@ def settle_answer(
     untouched = running | verifying | outside | approving | (people - _named(wishes))  # 人の作業を待つ Issue は、人が挙げたときだけ閉じる
     questions = _close_questions(judged, wishes, untouched)
     unclosed = {q["issue"] for q in questions}
-    asks = [*(a for a in answer["ask"] if a["issue"] not in unclosed | waiting), *questions]
+    asking = [*(a for a in answer["ask"] if a["issue"] not in unclosed), *questions]  # 条件待ちは問わない（人の作業待ちで出す。#6423）
+    _add_refusals(errors, list(dict.fromkeys(a["issue"] for a in asking)), waiting, "は本文の着手の条件が揃うのを待つので問わない")
+    asks = [a for a in asking if a["issue"] not in waiting]
     closed = _close_all(world, main, answer, untouched | unclosed, errors)
     asked = {a["issue"] for a in asks}
     _settle_marks(entry, judged)

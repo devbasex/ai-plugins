@@ -1,0 +1,7 @@
+{
+  "term": "検証リクエスト",
+  "context": "ndf-workflow",
+  "meaning": "人にしかできない確認（本人のログイン・本人だけが持つ権限での操作）を、決まった書式の手順で人へ出すもの。ndf ask open で出し、人が期待どおり・期待と違う・できないのどれかで回答し、ndf supervisor が回答で対象の Issue を変える。操作が無く決めるだけのものは質問で出す",
+  "source": "plugins/ndf/skills/development-workflow/references/verification-request.md",
+  "code": "verification"
+}

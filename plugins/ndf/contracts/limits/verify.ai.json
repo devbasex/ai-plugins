@@ -1,0 +1,7 @@
+{
+  "summary": "ndf verify と確かめのサイクルが AI を 1 回呼ぶときの上限の秒（仕分け・手順・AI のステップ。#6386）。棚卸しの AI に合わせた仮の値で、実測を見て決め直す",
+  "seconds": 1800,
+  "read_by": [
+    "ndf.domains.queue.verify_run"
+  ]
+}

@@ -16,6 +16,9 @@
 開発のブランチへ戻す PR をマージする（`_sync_back`。#6008）。戻さないと次も同じバージョンを作ろうとするためである。戻す前に
 止まった実行の続きは、次の実行が始めに戻す。バージョンを持たない設定は、本番ブランチに入った版上げのコミットの題から数える。
 
+版上げの PR を作ったら、含む PR の Issue に残った確認を「v<バージョン> の確認」の Issue 1 つにまとめ、マージの後に元の Issue を閉じて
+前のバージョンのまとめの残りを移す（`release_checks`。#6453）。承認の材料には、まとめの残りの数（`confirmations`）を載せる。
+
 出した後に、前のバージョンから今のバージョンまでの負債を測り、決めた量を超えたらリファクタリングの Issue を 1 件起票する（`debt`。#5800）。
 
 承認を版上げの PR で取る設定では、CI の後・マージの前に人の承認を待つ（`ApprovalWaiting`。#5851・#6065・#6011）。版上げの PR が開発の
@@ -36,14 +39,14 @@ from pathlib import Path
 from typing import Any, Optional, TypeVar
 
 from ndf.adapters import ci, git, github, github_merge
-from ndf.adapters.github_pulls import pull_url
+from ndf.adapters.github_pulls import closing_keyword_issues, pull_url
 from ndf.adapters.publish import Publisher
 from ndf.contracts import limits
 from ndf.core import branch_strategy, places
 from ndf.domains.project import measure_ci
-from ndf.domains.release import assemble, forms_decide, gather, included_decide, names_decide, ndf_settings, notes_decide, record_decide
-from ndf.domains.release import version_decide, version_store
-from ndf.domains.run import debt, deploys, destination, gate, lock, on_github, report, trackers
+from ndf.domains.release import assemble, forms_decide, gather, included_decide, materials_decide, names_decide, ndf_settings, notes_decide
+from ndf.domains.release import record_decide, version_decide, version_store
+from ndf.domains.run import debt, deploys, destination, gate, lock, on_github, release_checks, report, step_settings, trackers
 from ndf.domains.worktree import repo as worktrees
 
 T = TypeVar("T")
@@ -120,21 +123,23 @@ def _release_locked(level: str, held: lock.Held, repo: Path, runs: Sequence[Mapp
     version, pull = current, _pull(run, current)
     released = _release_url(run, current)
     if pull is None or not pull.merged or released is not None:
-        version = version_decide.next_version(current, level, version_decide.PRODUCTION)
-        pull = _pull(run, version)
+        version, pull = _next_pull(run, current, level)
         if pull is None:
             numbers = _pulls_since(run, store)
             if not numbers and released is not None:
                 last = _pull(run, current)
+                release_checks.move_on_release(run.hub, current)  # 確認を移さずに止まった実行の続き
                 _await_deploys(run, last)  # デプロイが落ちて止まった実行の続きを、出し終えたことにしない
                 return _released_row(run, current, last, released)
             pull = _open_bump_pull(run, version, numbers, report.release_note(runs, numbers))
     if not pull.merged:
+        _gather_checks(run, version)
         run.keep_lock()
         _await_ci(run, pull)
         run.keep_lock()
         _hold_for_approval(run, version, pull, approve)
-        pull = _land_pull(run, pull, version)
+        pull = _land_pull(run, pull, version, run.strategy.merge_commit)
+    release_checks.move_on_release(run.hub, version)
     run.keep_lock()
     released = _await_release(run, version, pull)
     run.keep_lock()
@@ -149,7 +154,43 @@ def next_versions(repo: Path) -> dict[str, str]:
     """バージョン種別ごとの、次に出るバージョン。何も書かず、版上げのロックも取らない。"""
     run = _start_run(repo, None)
     current = _current_version(run, run.store(run.git.workdir()))
-    return {level: version_decide.next_version(current, level, version_decide.PRODUCTION) for level in version_decide.LEVELS}
+    return {level: _next_version(run, current, level) for level in version_decide.LEVELS}
+
+
+def _next_version(run: _Run, current: str, level: str) -> str:
+    """次のバージョン。日付と時刻の形の設定では、幅によらず版上げの元になるブランチの先頭のコミットの時刻（日本時間）にする（#6422）。"""
+    if run.strategy.version_form == version_decide.DATETIME:
+        return version_decide.datetime_version(run.git.run("show", "-s", "--format=%cI", run.tip))
+    return version_decide.next_version(current, level, version_decide.PRODUCTION)
+
+
+def _next_pull(run: _Run, current: str, level: str) -> tuple[str, Optional[github.Pull]]:
+    """次のバージョンとその版上げの PR（無ければ None）。日付と時刻の形の設定では、元の先頭が進んでもバージョンが変わるので、
+    開いた版上げの PR があればそのバージョンを続ける（2 つ目の版上げの PR を作らない）。"""
+    if run.strategy.version_form == version_decide.DATETIME:
+        rows = run.hub.pages(f"/repos/{run.hub.repo}/pulls", {"state": "open", "base": run.target})
+        opened = [run.hub.pull(int(r["number"])) for r in rows if run.formats.is_release_branch(str(r["head"]["ref"]))]
+        own = [p for p in opened if not p.cross_repository]
+        if own:
+            return run.formats.version_of_branch(own[0].head_ref), own[0]
+    version = _next_version(run, current, level)
+    return version, _pull(run, version)
+
+
+def remaining(repo: Path) -> list[str]:
+    """出した版上げの残りの工程（本番ブランチを戻す・GitHub Release・デプロイ）。済んでいれば空。何も書かず、版上げのロックも取らず、待たない。
+
+    `ndf supervisor` が、失敗した版上げの理由の PR が後からマージされたときに、失敗を消してよいかを確かめるのに使う（#6384）。"""
+    run = _start_run(repo, None)
+    left = [f"{run.target} を {run.strategy.base} へ戻す PR のマージ"] if _sync_due(run) else []
+    current = _current_version(run, run.store(run.git.workdir()))
+    pull = _pull(run, current)
+    if pull is None or not pull.merged:
+        return left
+    if _release_url(run, current) is None:
+        left.append(f"v{current} の GitHub Release")
+    rows = deploys.awaited(run.strategy, bumped=True)
+    return left + (deploys.undelivered(run.hub, run.git, run.remote, pull, rows, wait=False) if rows else [])
 
 
 def _start_run(repo: Path, held: Optional[lock.Held]) -> _Run:
@@ -207,13 +248,32 @@ def _release_url(run: _Run, version: str) -> Optional[str]:
 def _pulls_since(run: _Run, store: version_store.VersionStore) -> list[int]:
     """元になるブランチに入り、まだ出していない PR の番号。
 
-    元が宛て先と同じ（`trunk` など）なら前のバージョンのタグから後、違えば（`merge_base_branch`・`release_branch`）宛て先の先頭から後（`since_decide`）。"""
+    元が宛て先と同じ（`trunk` など）なら前のバージョンのタグから後、違えば（`merge_base_branch`・`release_branch`）前のリリースが
+    含めた元のブランチのコミットから後（`_released_point`）。"""
     if run.source != run.target:
-        since = run.git.rev_parse(f"{run.remote}/{run.target}")
+        since = _released_point(run, store)
     else:
         published = gather.RemoteTags(run.git, run.remote)
         since = gather.prev_releases(run.git, store, run.formats, [run.unit], run.tip, published)[run.unit.name]
     return gather.included(run.git, since, run.tip, run.strategy.production, run.formats)
+
+
+def _released_point(run: _Run, store: version_store.VersionStore) -> str:
+    """元のブランチのうち、前のリリース（本番ブランチの先頭のバージョンの版上げの PR）が含めた所。
+
+    版上げの PR の先頭と元の先頭の merge-base である。版上げの PR を squash でマージした履歴や、本番ブランチを `-s ours` で
+    戻した履歴では、本番ブランチの先頭から数えると、前のリリースより前に入った PR まで含めるためである（#6422）。
+    前の版上げの PR が無い・先頭を取得できなければ、本番ブランチの先頭から数える。"""
+    production = f"{run.remote}/{run.target}"
+    head = run.git.rev_parse(production)
+    shipped = store.read(run.git, production, run.unit) if run.strategy.has_version_number else _current_version(run, store)
+    last = _pull(run, shipped) if shipped else None
+    if last is None or not last.merged:
+        return head
+    try:
+        return run.git.merge_base(gather.reachable_end(run.git, run.remote, last.number, last.head_sha), run.tip)
+    except git.GitError:  # 前の版上げの PR の先頭が読めなければ、本番ブランチの先頭から数える
+        return head
 
 
 def _open_bump_pull(run: _Run, version: str, numbers: list[int], measured: str) -> github.Pull:
@@ -243,6 +303,14 @@ def _open_bump_pull(run: _Run, version: str, numbers: list[int], measured: str) 
     return run.hub.pull(run.hub.create_pull(branch, run.target, title, body))
 
 
+def _gather_checks(run: _Run, version: str) -> None:
+    """`version` に含む PR の Issue に残った確認を、まとめの Issue（「v<バージョン> の確認」）に 1 つにまとめる（#6453）。もうあれば何もしない。
+    まとめの Issue は、版上げの PR のマージを検索の件数で待ってから確かめ始める。"""
+    numbers = _pulls_since(run, run.store(run.git.workdir()))
+    gate = f"is:pr is:merged head:{run.formats.branch_of(version)}"
+    release_checks.gather_into(run.hub, version, gate, {f.number: f.body for f in gather.pull_facts(run.hub, numbers)})
+
+
 def _write_version(run: _Run, path: Path, version: str) -> None:
     """`path` の保存先へバージョンを書き、リリースの設定（`.ndf/release.json`）の手順を流す。"""
     run.store(path).write(run.unit, version)
@@ -269,7 +337,33 @@ def _held_on_github(run: _Run, pull: github.Pull, wait: str, version: Optional[s
 def _release_material(run: _Run, version: str, pull: github.Pull, records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """`version` の版上げの PR の承認の材料。`ndf supervisor` は、人の回答が挙げたバージョンを `version` と照らす。"""
     numbers = _pulls_since(run, run.store(run.git.workdir()))
-    return {"version": version, **gate.release_material("本番へのリリース", pull, run.hub.repo, numbers, records)}
+    unrecorded = _pull_checks(run, numbers, records)
+    material = gate.release_material("本番へのリリース", pull, run.hub.repo, numbers, records, unrecorded)
+    if step_settings.settled_on_staging(step_settings.opened(run.git.workdir())):
+        material = gate.with_staging(material, _staged_issues(run, numbers))
+    return {"version": version, **material, "confirmations": release_checks.confirmations_note(run.hub, version)}
+
+
+def _issues_closed_by(run: _Run, facts: Sequence[materials_decide.PullFact]) -> dict[int, list[dict[str, Any]]]:
+    """PR ごとの、本文が閉じる Issue の番号・状態・本文（読めない Issue は落とす）。"""
+    linked = {f.number: closing_keyword_issues(f.body, run.hub.repo) for f in facts}
+    wanted = sorted({n for found in linked.values() for n in found})
+    issues = run.hub.nodes(wanted, "issue", "number state body") if wanted else {}
+    return {pr: [issues[n] for n in found if issues.get(n)] for pr, found in linked.items()}
+
+
+def _pull_checks(run: _Run, numbers: Sequence[int], records: Sequence[Mapping[str, Any]]) -> dict[int, gate.Unrecorded]:
+    """`ndf run` の記録の無い含む PR の、CI・本文と、本文が閉じる Issue の状態と本文（#6422）。"""
+    recorded = {r["pr"] for r in records if r.get("pr") is not None}
+    facts = gather.pull_facts(run.hub, [n for n in numbers if n not in recorded])
+    closed = _issues_closed_by(run, facts)
+    return {f.number: gate.Unrecorded(f.tally, f.body, closed[f.number]) for f in facts}
+
+
+def _staged_issues(run: _Run, numbers: Sequence[int]) -> list[dict[str, Any]]:
+    """含む PR が閉じる Issue（番号の順。重ねない）。検証環境での確認の証跡を読む（#6454）。"""
+    found = {i["number"]: i for issues in _issues_closed_by(run, gather.pull_facts(run.hub, numbers)).values() for i in issues}
+    return [found[n] for n in sorted(found)]
 
 
 def _hold_for_approval(run: _Run, version: str, pull: github.Pull, approve: bool) -> None:
@@ -313,9 +407,10 @@ def _await_ci(run: _Run, pull: github.Pull) -> None:
         raise ReleaseError(f"#{pull.number} の CI が通らない（{reading.verdict}）: {', '.join(names)}")
 
 
-def _land_pull(run: _Run, pull: github.Pull, version: Optional[str], method: Optional[str] = None) -> github.Pull:
+def _land_pull(run: _Run, pull: github.Pull, version: Optional[str], method: str) -> github.Pull:
     """マージを送り、マージキューがあれば入るまで待って、マージ済みの PR を返す。`version` は版上げの PR のバージョン（本番ブランチを
-    戻す PR なら None）。`method` を省けば許された方式から選ぶ。
+    戻す PR なら None）。`method` はマージの方式（版上げの PR は設定の `merge.commit`。省いて許された方式の先頭の squash を選ぶと、
+    本番ブランチと開発のブランチの履歴が切れ、戻す PR が衝突する。#6400）。
 
     人がマージする設定と、レビューの承認が足りない PR では、マージせずに `ApprovalWaiting`。"""
     if run.strategy.merge_actor == "human":
@@ -341,13 +436,9 @@ def _sync_back(run: _Run) -> bool:
     """本番ブランチを開発のブランチへ戻す PR をマージする。戻したら真、戻す必要が無ければ偽。
 
     方式は merge commit にする（squash・rebase では祖先の関係が切れ、次の版上げの PR が衝突する）。マージキューがあればその方式に従う。"""
+    if not _sync_due(run):
+        return False
     base = run.strategy.base
-    if not branch_strategy.route_of(run.strategy).sync or base == run.target:
-        return False
-    for name in (run.target, base):
-        gather.fetch(run.git, run.remote, name)
-    if run.git.is_ancestor(f"{run.remote}/{run.target}", f"{run.remote}/{base}"):
-        return False
     run.keep_lock()
     pull = _sync_pull(run, base)
     try:
@@ -368,6 +459,16 @@ def _sync_back(run: _Run) -> bool:
         where = pull_url(run.hub.repo, pull.number)
         raise ReleaseError(f"{run.target} を {base} へ戻せない（{where}。直して同じコマンドを実行し直すと続きから進む）: {exc}") from exc
     return True
+
+
+def _sync_due(run: _Run) -> bool:
+    """本番ブランチを開発のブランチへ戻す必要があるか（戻すリリース方式で、本番ブランチの先頭が開発のブランチに入っていない）。"""
+    base = run.strategy.base
+    if not branch_strategy.route_of(run.strategy).sync or base == run.target:
+        return False
+    for name in (run.target, base):
+        gather.fetch(run.git, run.remote, name)
+    return not run.git.is_ancestor(f"{run.remote}/{run.target}", f"{run.remote}/{base}")
 
 
 def _merge_sync(run: _Run, pull: github.Pull) -> None:

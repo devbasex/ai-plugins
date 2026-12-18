@@ -8,6 +8,10 @@
   GitHub が PR の本文やコミットのメッセージの `closed: #番号` を Issue を閉じる指示（closing keywords）と読むため（#6229）
 - `count: \\`検索\\` >= 件数`: GitHub の Issue の検索の件数がしきい値に達した（`repo:` などの絞りが無ければこのリポジトリに絞る）
 - `human: 人がすること`: 人が行頭のチェックを付けた（`- [x] human: …`）か、本文の `## 進行` を書いた
+- `decide: 決めること（選択肢か、承認する対象のファイル・PR）`: 人が `ndf supervisor` の質問（`queue.decisions`）に回答したか、
+  行頭のチェックを付けた。設計の承認・方針の選択のような、人が決めれば進む条件である（#6437）
+- `check: <環境の名前>: 確かめること`: AI が環境（設定の `verify.environments`）で確かめて、行頭のチェックを付けた（#6386）。
+  人にしかできないことは `human:` に書き、AI が環境で確かめられることを `human:` にしない
 
 形の読めない行は、人がすることの文として `human` にする。本文に条件があってラベルの無い Issue は、条件が揃った後なので、
 残りが確かめだけの `partial` でも流す（`conditions_settled`）。
@@ -23,10 +27,12 @@ from typing import Any, Optional
 from ndf import identity
 
 HEADING = "## 着手の条件"
+# `ndf verify` が確かめの結果（日時・環境・見たもの）を書く見出し（#6386）
+RESULTS_HEADING = "## 確かめの結果"
 # 条件待ちの目印のラベル。`ndf run` と人が付け、条件が揃ったら `ndf supervisor` が外す
 LABEL = f"{identity.FIXED_WORDS['workflow_namespace']}: waiting"
-# 条件の種類: 名指しした Issue が閉じた・検索の件数が達した・人の作業が済んだ
-AFTER, COUNT, HUMAN = "after", "count", "human"
+# 条件の種類: 名指しした Issue が閉じた・検索の件数が達した・人の作業が済んだ・人が決めた・AI が環境で確かめた
+AFTER, COUNT, HUMAN, DECIDE, CHECK = "after", "count", "human", "decide", "check"
 # 件数の比べ方
 COMPARE: dict[str, Callable[[int, int], bool]] = {
     ">=": operator.ge,
@@ -35,10 +41,15 @@ COMPARE: dict[str, Callable[[int, int], bool]] = {
     "<": operator.lt,
     "==": operator.eq,
 }
+# `check:` の行が名指しする環境の設定のキー（名前 → about・reach・parallel）
+ENVIRONMENTS_KEY = "verify.environments"
 # 検索の範囲をすでに絞っている修飾子。どれも無ければこのリポジトリに絞る
 _SCOPED = re.compile(r"(?:^|\s)(?:repo|org|user):")
 _LINE = re.compile(r"^\s*[-*]\s+(?:\[([ xX])\]\s+)?(.*\S)\s*$")
-_KIND = re.compile(rf"^({AFTER}|{COUNT}|{HUMAN}):\s*(.*)$")
+_KIND = re.compile(rf"^({AFTER}|{COUNT}|{HUMAN}|{DECIDE}|{CHECK}):\s*(.*)$")
+_ENV = re.compile(r"^([\w.-]+):\s*(\S.*)$")
+# 同じ趣旨の行を見分けるときに除く文字（空白と句読点）
+_NOISE = re.compile(r"[\s、。，．,.・:：;；!！?？「」『』（）()]+")
 _REF = re.compile(r"^(?:https://github\.com/([\w.-]+/[\w.-]+)/issues/|([\w.-]+/[\w.-]+)#|#)(\d+)$")
 _COUNT = re.compile(rf"^`([^`]+)`\s*({'|'.join(re.escape(op) for op in sorted(COMPARE, key=len, reverse=True))})\s*(\d+)$")
 
@@ -69,14 +80,26 @@ def _search_count(rest: str) -> Optional[dict[str, Any]]:
     return None if found is None else {"query": found[1].strip(), "op": found[2], "threshold": int(found[3])}
 
 
-_READ: dict[str, Callable[[str], Optional[dict[str, Any]]]] = {AFTER: _named_issue, COUNT: _search_count, HUMAN: lambda rest: {}}
+def _environment_check(rest: str) -> Optional[dict[str, Any]]:
+    found = _ENV.match(rest)
+    return None if found is None else {"environment": found[1], "what": found[2].strip()}
+
+
+_READ: dict[str, Callable[[str], Optional[dict[str, Any]]]] = {
+    AFTER: _named_issue,
+    COUNT: _search_count,
+    HUMAN: lambda rest: {},
+    DECIDE: lambda rest: {},
+    CHECK: _environment_check,
+}
 
 
 def condition_of(line: str) -> Optional[dict[str, Any]]:
     """条件の 1 行（`- ` か `* ` で始まる）を条件にする。箇条でなければ None。形の読めない行は、その文の `human` にする。
 
     どの条件も `kind`・`text`（チェックを除いた行の文）・`checked`（行頭のチェックが付いているか）を持ち、`after` は `repo`
-    （同じリポジトリなら None）と `number`、`count` は `query`・`op`・`threshold` を足す。"""
+    （同じリポジトリなら None）と `number`、`count` は `query`・`op`・`threshold`、`check` は `environment`（環境の名前）と
+    `what`（確かめること）を足す。環境の名前の無い `check:` は形の読めない行として `human` にする。"""
     found = _LINE.match(line)
     if found is None:
         return None
@@ -102,12 +125,17 @@ def conditions_settled(body: Optional[str], labels: Iterable[str]) -> bool:
 
 
 def conditions_section(unmet: Iterable[str]) -> str:
-    """満たせなかった受け入れ条件 `unmet` を `## 着手の条件` の章にする。条件の形で書かれていない行は `human` にする。"""
-    return f"{HEADING}\n\n" + "\n".join(_rendered(item) for item in unmet) + "\n"
+    """満たせなかった受け入れ条件 `unmet` を `## 着手の条件` の章にする。条件の形で書かれていない行は `human` にする。
+    空白と句読点を除いた文が前の行と同じ行は足さない（同じ趣旨の行を重ねない。#6386）。"""
+    rows: dict[str, str] = {}
+    for item in unmet:
+        row = _rendered(item)
+        rows.setdefault(_NOISE.sub("", row), row)
+    return f"{HEADING}\n\n" + "\n".join(rows.values()) + "\n"
 
 
 def typed(item: str) -> bool:
-    """満たせなかった受け入れ条件の 1 行 `item` が、条件の形（`after:`・`count:`・`human:`）で読めるか。"""
+    """満たせなかった受け入れ条件の 1 行 `item` が、条件の形（`after:`・`count:`・`human:`・`decide:`・`check:`）で読めるか。"""
     text = " ".join(item.split())
     parsed = condition_of(f"- {text}")
     return parsed is not None and text.startswith(f"{parsed['kind']}:")
@@ -132,6 +160,31 @@ def drop_section(body: str, heading: str) -> str:
     """本文 `body` から見出し `heading` の章を消す。無ければそのまま。"""
     found = _section_pattern(heading).search(body)
     return body if found is None else (body[: found.start()] + body[found.end() :]).rstrip() + "\n"
+
+
+def check_condition(body: str, text: str, note: str, kinds: tuple[str, ...] = (HUMAN, DECIDE)) -> Optional[str]:
+    """本文の `## 着手の条件` の、種類が `kinds`（既定は人の回答で済む `human:`・`decide:`）で文が `text` の行（`human: ` を省いてもよい）の
+    先頭を `- [x]` にし、末尾に `note` を足した本文。行が無ければ None。チェック済みの行は変えない（同じ回答を 2 回記録しても 1 回と同じ）。
+    AI の確かめ（`ndf verify`）は `kinds` を `check:` だけにし、人にしかできない行にチェックを付けない（#6386）。"""
+    found = _section_pattern(HEADING).search(body)
+    if found is None:
+        return None
+    wanted = {" ".join(text.split()), f"{HUMAN}: {' '.join(text.split())}"}
+    lines = found[1].split("\n")
+    for i, line in enumerate(lines):
+        parsed = condition_of(line)
+        if parsed is not None and parsed["kind"] in kinds and any(parsed["text"].startswith(w) for w in wanted):
+            if not parsed["checked"]:
+                lines[i] = f"- [x] {parsed['text']}（{note}）"
+            section = f"{HEADING}\n" + "\n".join(lines)
+            return body[: found.start()] + section + body[found.end() :]
+    return None
+
+
+def all_checked(body: Optional[str]) -> bool:
+    """本文の `## 着手の条件` に条件があり、どれも行頭のチェックが付いているか（残りの条件が無い）。"""
+    found = read_conditions(body)
+    return bool(found) and all(c["checked"] for c in found)
 
 
 def with_repo(query: str, repo: str) -> str:

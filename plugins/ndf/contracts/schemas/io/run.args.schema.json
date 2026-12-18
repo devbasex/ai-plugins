@@ -53,6 +53,26 @@
           "type": "boolean",
           "description": "別のプロセスが流している Issue の AI・検査・起動し直しを止める。同じ番号でもう一度実行すると止まった工程から続く"
         },
+        "--now": {
+          "type": "boolean",
+          "description": "--stop を工程の境目を待たずに行う（緊急停止）。ndf run のプロセスと子を止め、同じ番号でもう一度実行すると止めた工程の頭からやり直す"
+        },
+        "--fix": {
+          "type": "string",
+          "description": "起票せずに即時修正する。直しをコミットしたブランチを push して PR を出し、PR の番号で検査・CI・マージ・片付けまで進める"
+        },
+        "--body-file": {
+          "type": "string",
+          "description": "--fix の PR の本文（経緯: 何が起きたか・原因・確かめたこと）"
+        },
+        "--title": {
+          "type": "string",
+          "description": "--fix の PR の題。省けばブランチの最後のコミットの題"
+        },
+        "--to-issue": {
+          "type": "string",
+          "description": "即時修正の条件を外れた PR（番号を 1 つ渡す）を、経緯と直しのコミットを引き継いで Issue へ切り替える"
+        },
         "--detach": {
           "type": "boolean",
           "description": "会話と分離した tmux のセッションの中で動かし、すぐに戻る。tmux が必要"

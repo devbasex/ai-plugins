@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 
 # 前のバージョンの `ndf supervisor` が失敗として計画に残した、新しいバージョンのための止まりの理由（`flow.Relaunch` の文）
 _VERSION_STOP = re.compile(r"NDF の新しいバージョン \S+ がある（動いているのは ")
-# 原因が Issue ごとに違う止まりの理由。同じ失敗として数えない（#6292）
+# 原因が Issue ごとに違う止まりの理由の頭。後ろに満たされない受け入れ条件が続くことがある（#6457）。同じ失敗として数えない（#6292）
 _PER_ISSUE = (stops.NO_CHANGE,)
 # 実行ごとに変わる値（色の制御文字・日時・時刻・大きさ・所要時間・Issue ごとのパスの番号）と、比べるときの置き換え。上から順に置き換える（#6245・#6292）
 _VARYING = (
@@ -60,7 +60,7 @@ def _same_failure_key(step: Optional[str], reason: Optional[str]) -> str:
 
 def count_failure(world: World, main: str, entry: dict[str, Any], number: int, step: Optional[str], reason: Optional[str]) -> list[str]:
     """止まりを種類ごとに数え、`queue.same_failures` 回に達したらその種類を流すのをやめる。判断へ渡す出来事を返す。"""
-    if _steady(reason) in _PER_ISSUE:
+    if reason is not None and reason.startswith(_PER_ISSUE):
         return []
     kind = _same_failure_key(step, reason)
     repeated = entry[REPEATED]

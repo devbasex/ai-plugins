@@ -18,6 +18,8 @@ from ndf.domains.queue import scope as scope_mod
 from ndf.domains.queue.pause import PAUSE
 from ndf.domains.run import halt, lock, record, spend, upgrade
 
+from ._judge_answer import answer
+
 MAIN = "/repo/a"
 MATERIAL = {"what": "本番へのマージ", "pulls": ["https://github.com/o/r/pull/9"], "head": "abc", "risks": ["無し"]}
 WAITING = ("waiting", "approve_merge", "本番へのマージの承認を待っている")
@@ -35,30 +37,6 @@ def _close() -> Any:
 def _quick_rest(monkeypatch: pytest.MonkeyPatch) -> None:
     real = plan.limits.value
     monkeypatch.setattr(plan.limits, "value", lambda name, key: 0.05 if name == plan.LIMIT else real(name, key))
-
-
-def answer(**over: Any) -> dict[str, Any]:
-    return {
-        "close": [],
-        "merge": [],
-        "append": [],
-        "queue": [],
-        "drop": [],
-        "ask": [],
-        "approvals": [],
-        "require_approval": [],
-        "wait_human": [],
-        "blocked_by": [],
-        "remove_blocked_by": [],
-        "release": None,
-        "release_answered": False,
-        "release_until": None,
-        "release_material": None,
-        "ndf_bugs": [],
-        "improvements": [],
-        "evidence": "値",
-        **over,
-    }
 
 
 class Fake:
@@ -84,7 +62,10 @@ class Fake:
         self.ranks: dict[str, int] = {}  # リポジトリの優先（clone の個人設定の queue.priority）
         self.scopes: dict[str, dict[str, str]] = {}  # リポジトリの流してよい範囲（clone の個人設定の queue.scope）
         self.unstoppable: set[int] = set()  # 止める求めを書いても止まりを確かめられない Issue
+        self.frozen: set[int] = set()  # 止めると工程の境目に来ずにプロセスごと終わる（記録が lost と読める）Issue（#6424）
         self.weeks = lambda main: []  # 週ごとの MVV の数値（空なら改善の候補を掘らない。#6304）
+        self.unready: Optional[str] = None  # 承認をまだ問わない理由（PR の先頭・CI・衝突。#6399）。None なら問う
+        self.verify_settings = lambda main: (0, {})  # 確かめのスロットと環境。0 なら確かめのサイクル（#6386）は何もしない
 
     def limits(self, main: str) -> dict[str, Any]:
         return LIMITS
@@ -160,6 +141,8 @@ class Fake:
 
     def stop(self, main: str, numbers: Any) -> list[int]:
         self.calls.append(("stop", tuple(numbers)))
+        for n in set(numbers) & self.frozen:
+            self.states[n] = ("lost", self.states[n][1], "進めていたプロセスが無い")
         return [n for n in numbers if n in self.unstoppable]
 
     def materials(self, main: str, entry: Any, looked: Any, wishes: Any) -> dict[str, Any]:
@@ -187,6 +170,9 @@ class Fake:
 
     def approval(self, main: str, number: int) -> dict[str, Any]:
         return dict(MATERIAL)
+
+    def approval_unready(self, main: str, material: Any) -> Optional[str]:
+        return self.unready
 
     def answer(self, main: str, number: int, approved: bool, reason: Optional[str]) -> None:
         self.calls.append(("answer", number, approved, reason))
@@ -226,6 +212,10 @@ class Fake:
 
     def issue_closed(self, main: str, number: int) -> bool:
         return number in self.closed
+
+    def stocktaking(self, main: str) -> bool:
+        """棚卸しが動いている扱いにし、ほかのテストの周に棚卸しの起動を混ぜない（棚卸しは `test_queue_stocktake` が確かめる）。"""
+        return True
 
     def reopen(self, main: str, number: int) -> bool:
         if number not in self.closed:
@@ -327,6 +317,21 @@ def test_止まりを確かめられない_ndf_run_はスロットを空けず_�
     assert state["repos"][MAIN]["running"] == [2, 3]
 
 
+def test_起動し直した後に工程を記録せず固まった_ndf_run_は止めて判断を待たずに流し直し_続けば固まった時刻を理由に止まりとする() -> None:
+    world, entry = Fake([]), _entry(running=[1023], queue=[1129])
+    world.frozen = {1023}
+    why = "固まっている: 工程 merge が 77 分進んでいない（上限 20 分。最後に工程を記録した時刻 2026-12-17T19:32:00+00:00）"
+    for _ in range(LIMITS["same_failures"]):  # 流し直すたびに、また固まる
+        world.states[1023] = (shape.STALLED, "merge", why)
+        assert observe.observe_repo(world, MAIN, entry, None) == []  # 判断を待たない
+        assert (entry["running"], entry["again"], entry["stuck"]) == ([1023], [1023], [])
+        entry["again"], entry[shape.PATROL] = [], []  # 続きを起動した
+    world.states[1023] = (shape.STALLED, "merge", why)
+    assert observe.observe_repo(world, MAIN, entry, None) == [f"#1023 が止まった（frozen: {why}）"]
+    assert entry["running"] == [] and entry["stuck"] == [{"issue": 1023, "state": "frozen", "step": "merge", "reason": why}]
+    assert [c for c in world.calls if c[0] == "stop"] == [("stop", (1023,))] * 3
+
+
 def _observe_stall(world: Fake, state: dict[str, Any], number: int) -> list[str]:
     """`number` を流し直した周 1 つ分の読み取り。判断へ渡す出来事を返し、事象は `state` に残る。"""
     entry = state["repos"][MAIN]
@@ -402,11 +407,12 @@ def test_中断の間は判断も起動もせず_流している_ndf_run_に止�
     assert state["repos"][MAIN]["running"] == [1, 3]
 
 
-def test_中断で止まった_ndf_run_は再開の後に読んでも続きを起動し_人が個別に止めたものは判断へ渡す(tmp_path: Path) -> None:
+@pytest.mark.parametrize("paused", [halt.PAUSE_REASON, halt.PAUSE_NOW_REASON], ids=["工程の境目", "緊急停止"])
+def test_中断で止まった_ndf_run_は再開の後に読んでも続きを起動し_人が個別に止めたものは判断へ渡す(tmp_path: Path, paused: str) -> None:
     world = Fake([answer(queue=[1, 2]), answer()], concurrency=2)
     plan.turn(tmp_path, world, [MAIN])
     world.calls.clear()
-    world.states[1] = ("stopped_by_user", "run", halt.PAUSE_REASON)
+    world.states[1] = ("stopped_by_user", "run", paused)
     world.states[2] = ("stopped_by_user", "run", halt.REASON)
     state = plan.turn(tmp_path, world)  # 計画が中断の間に止まりを読まないまま再開した
     assert world.calls == [("judge", (f"出来事: #2 が止まった（stopped_by_user: {halt.REASON}）",)), ("launch", 1)]
@@ -765,8 +771,6 @@ def test_スロットを待つ続きは再開の後も残り_動き出したか�
 
 
 def test_回っている周へ足したリポジトリは判断して流し_外すと流し終えてから計画から消える(tmp_path: Path) -> None:
-    import threading
-
     world = Fake([answer(queue=[1]), answer(queue=[11, 12]), answer(), answer()], concurrency=1)
     plan.turn(tmp_path, world, [MAIN])
     done: list[dict[str, Any]] = []
@@ -943,8 +947,6 @@ def _wait_for(folder: Path, done: Any) -> None:
 
 
 def test_承認待ちの_Issue_は材料を添えて人に質問し_要望で承認すると_approve_を付けて流し直しマージまで進む(tmp_path: Path) -> None:
-    import threading
-
     approve = [{"issue": 1, "approved": True, "reason": None}]
     world = Fake([answer(queue=[1, 2]), answer(approvals=approve)], concurrency=2)
     plan.turn(tmp_path, world, [MAIN])
@@ -956,7 +958,7 @@ def test_承認待ちの_Issue_は材料を添えて人に質問し_要望で承
     _wait_for(tmp_path, lambda data: data["repos"][MAIN]["approvals"])
     entry = plan.last_cycle(tmp_path).data["repos"][MAIN]
     assert [(a["issue"], a["approval"]) for a in entry["approvals"]] == [(1, MATERIAL)]  # 承認の材料を添えて質問する
-    assert "#1 を承認する" in entry["approvals"][0]["question"]
+    assert "--approve 1 --head abc" in entry["approvals"][0]["question"]  # 決まった形の回答のコマンドを添える（#6399）
     assert (entry["running"], entry["failures"]) == ([2], {})  # 失敗として数えない
     assert world.calls == []  # 人の回答が無い間は判断も流し直しもしない
     assert plan.send_message(tmp_path, {"kind": "request", "repo": MAIN, "text": "#1 を承認する", "at": "t"}) is not None
@@ -970,8 +972,6 @@ def test_承認待ちの_Issue_は材料を添えて人に質問し_要望で承
 
 
 def test_却下の回答は理由を添えて_reject_で流し直す(tmp_path: Path) -> None:
-    import threading
-
     reject = [{"issue": 1, "approved": False, "reason": "文言を直す"}]
     world = Fake([answer(queue=[1]), answer(approvals=reject)], concurrency=1)
     plan.turn(tmp_path, world, [MAIN])

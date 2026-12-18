@@ -102,6 +102,21 @@ def test_マージの順番を待っている_ndf_run_は_待っている_Issue_
     ]
 
 
+def test_マージを待つ_ndf_run_の記録が古いままなら_理由は待っている相手でなく固まっていることと最後に工程を記録した時刻(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pid, old = os.getpid(), "2026-12-17T19:32:00+00:00"
+    row = {
+        **flow.first_record(1023), "issue": 1023, "status": "running", "step": "merge", "reason": None, "times": [], "updated_at": old,
+        "pid": pid, "pid_start": process_start.recorded_start(pid), "host": socket.gethostname(),
+        "waiting": {"kind": "turn", "issues": [1001], "since": old},
+    }  # fmt: skip
+    monkeypatch.setattr(report, "issue_records", lambda folder, numbers: [row])
+    (item,) = _items(tmp_path, monkeypatch, running=[1023])["items"]
+    assert (item["name"], item["result"]) == ("#1023", "running")
+    assert item["reason"].startswith("固まっている") and old in item["reason"] and "マージを待っている" not in item["reason"]
+
+
 def test_中断中は待っている理由が中断になる(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     write_json(tmp_path / PAUSE, {"at": 0, "until": None})
     assert _items(tmp_path, monkeypatch, queue=[1])["items"][0]["waits"] == [{"kind": "paused"}]

@@ -29,9 +29,9 @@ from ndf.domains.queue.shape import (
     RELEASE_STOP,
     VERSIONED,
     WAITING,
-    release_row,
     release_state,
 )
+from ndf.domains.queue.answers import HELD, approve_release
 from ndf.domains.run import on_github
 
 if TYPE_CHECKING:
@@ -124,8 +124,10 @@ def _settle_release_approval(
         entry[RELEASE_RUN], entry[RELEASE_ANSWER], entry[RELEASE_STOP] = None, None, _stop(world, main, answer, errors)
     elif on_github.KEY in run["approval"]:
         errors.append(f"版上げの {pull} は GitHub の上の承認かマージを待つので、会話の承認では進めない")
+    elif run.get(HELD):
+        errors.append(f"版上げの {pull} はまだ承認を問うていない（{run[HELD]}）ので、承認にしない")
     else:
-        entry[RELEASE_RUN], entry["release"], entry[RELEASE_HELD] = release_row(run["level"], APPROVED), run["level"], None
+        approve_release(entry)
 
 
 def _says_level(world: World, main: str, level: str, wishes: Sequence[Mapping[str, Any]], errors: list[str]) -> bool:
@@ -227,7 +229,8 @@ def settle_release_answer(
     質問の無い自動の PATCH は承認が必要ないので、今すぐ出す・まだ出さないという要望はバージョンを挙げなくても受け取る。
     質問が出る前に届いた MINOR・MAJOR の回答は、要望がバージョン種別か次のバージョンを挙げていれば受け取り、問わずに出す。
     「まだ出さない」は添えた条件（`release_until`）と一緒に `RELEASE_STOP` へ残し、人が出すと回答するか条件の Issue が閉じるまで、
-    もう一度問わず出さない。条件が満ちた判断で 1 回だけもう一度問う（#6110）。"""
+    もう一度問わず出さない。条件が満ちた判断で 1 回だけもう一度問う（#6110）。
+    失敗した版上げは、人が `--ask` で対処済みと回答し、判断の AI が `release_resolved` で示したら計画から外す（#6384）。"""
     entry.setdefault(RELEASE_ASK, None)
     entry.setdefault(RELEASE_STOP, None)
     entry.setdefault(RELEASE_ANSWER, None)
@@ -235,6 +238,8 @@ def settle_release_answer(
     level = answer["release"]
     if release_disabled(judged):
         return _drop_release(entry, level, errors)
+    if release_state(entry) == FAILED and wishes and answer.get("release_resolved"):
+        entry[RELEASE_RUN] = None  # 人が対処済みと回答した失敗は消す。続く版上げは判断の種別のとおりに決める（#6384）
     if release_state(entry) == WAITING:
         return _settle_release_approval(world, main, entry, answer, wishes, errors)
     if release_state(entry) == APPROVED:

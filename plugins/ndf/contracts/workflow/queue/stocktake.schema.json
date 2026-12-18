@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/queue/stocktake.schema.json",
+  "title": "ndf supervisor が流す棚卸しの AI の回答",
+  "description": "Skill backlog-refinement を無人の経路で 1 つの深さだけ流した結果（#6439）。承認の要る反映は行わず pending に載せる",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["fixed", "closed", "pending", "summary", "blocked"],
+  "properties": {
+    "fixed": {"type": "integer", "minimum": 0, "description": "本文を直した Issue の数"},
+    "closed": {"type": "integer", "minimum": 0, "description": "閉じた Issue の数"},
+    "pending": {
+      "type": "array",
+      "description": "人の判断待ち（承認の要る反映）",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["issue", "action", "reason"],
+        "properties": {
+          "issue": {"type": "integer", "minimum": 1},
+          "action": {"type": "string", "enum": ["やらない", "前倒し", "後ろ倒し", "そのほか"], "description": "承認の要る反映の種類"},
+          "reason": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "summary": {"type": "string", "minLength": 1},
+    "blocked": {"type": ["string", "null"]}
+  }
+}

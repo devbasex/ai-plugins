@@ -114,3 +114,20 @@ def test_work_count_counts_work_and_monitors(tasks, expected):
 def test_work_labels_list_the_id_and_type_of_each_work():
     tasks = [{"id": "m1", **_task("monitor", "ndf ci watch 1")}, {"id": "a1", "type": "subagent"}, {"type": "workflow"}, "x"]
     assert relay_busy.work_labels(tasks, PARAMS) == ["a1（subagent）", "?（workflow）", "?（?）"]
+
+
+@pytest.mark.parametrize(
+    "command, kind",
+    [
+        ("gh event listen --resource https://github.com/o/r/pull/12 --timeout 3h", "monitor"),
+        ("gh pr checks 12 --watch", "monitor"),
+        ("gh pr checks --watch --fail-fast 12", "monitor"),
+        ("ndf supervisor --after 5 --wait", "monitor"),
+        ("gh pr checks 12", "work"),
+        ("gh pr view 12", "work"),
+        ("gh event listen --resource x | tail -1", "work"),
+    ],
+)
+def test_6436_gh_event_listen_and_gh_pr_checks_watch_are_monitors_in_the_guard_table(command, kind):
+    # #6436: 表（contracts/hooks/guards.json）の wait_commands で、gh の待つだけのコマンドを監視に数える。`-` の語は引数のどこにあってもよい
+    assert relay_busy.task_kind("shell", command, relay_busy.table_params()) == kind

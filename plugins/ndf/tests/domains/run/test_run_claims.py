@@ -90,6 +90,31 @@ def test_負けたら理由を残して進めない(
     assert _said(capsys) == [f"#7 止まった: {reason}"]
 
 
+def test_別のマシンがロックを持つ承認待ちの記録は_止まりと理由にして残し_承認の質問として出さない(
+    tmp_path: Path, claimed: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """古い先頭の承認の質問が残ると、承認しても戻ってくる（#6396）。止まった工程と承認の材料は変えない。"""
+    monkeypatch.setattr(lock, "take_lock", lambda *a: lock.Got(None, holder=OLD))
+    kept: list[dict[str, Any]] = []
+    monkeypatch.setattr(flow, "keep", lambda job: kept.append(dict(job.data)))
+    job = _job(tmp_path, status=flow.WAITING, step="approve_merge", approval={"what": "マージ", "head": "54f8d991"})
+    assert claims.lock_all([job], tmp_path, _outside()) == {7}
+    reason = "他のマシン b が流している（ロックの期限 切れた）"
+    assert kept == [{"status": flow.STOPPED, "reason": reason, "step": "approve_merge", "approval": {"what": "マージ", "head": "54f8d991"}}]
+    assert not flow.takes_answer(job)  # 古い先頭への --approve は受けない
+
+
+@pytest.mark.parametrize("status", [flow.STOPPED, flow.RUNNING])
+def test_承認待ちでない続きの記録は_ロックを取れなくても書き換えない(
+    tmp_path: Path, claimed: None, monkeypatch: pytest.MonkeyPatch, status: str
+) -> None:
+    monkeypatch.setattr(lock, "take_lock", lambda *a: lock.Got(None, holder=OLD))
+    kept: list[dict[str, Any]] = []
+    monkeypatch.setattr(flow, "keep", lambda job: kept.append(dict(job.data)))
+    assert claims.lock_all([_job(tmp_path, status=status, step="merge")], tmp_path, _outside()) == {7}
+    assert kept == []
+
+
 def test_状態もラベルも本文も触れなくても_ロックを取り直して進める(
     tmp_path: Path, claimed: None, capsys: pytest.CaptureFixture[str]
 ) -> None:

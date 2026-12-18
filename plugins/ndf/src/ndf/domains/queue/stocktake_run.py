@@ -1,0 +1,192 @@
+"""`ndf supervisor` が起動する棚卸しの子プロセス（`ndf supervisor --stocktake`）: 棚卸しを無人で 1 回流す（#6439）。
+
+1 つのリポジトリにつき同時に 1 本だけ流すよう、マシン間の棚卸しのロック（`lock.hold_stocktake`）を取ってから始める。取れなければ
+何もせずに止まる（ほかのマシンの計画が流している）。ロックは AI が動いている間、`run.pulse` の秒ごとに延ばす。
+
+1. 差分の棚卸し（Skill `backlog-refinement` の `--depth diff`。`--since-ref` は呼び手が入力に書いた起点）を流す
+2. 見直しと大整理を起動するか（`ndf issues due review|overhaul` と同じ判定）を見て、起動するものだけを流す。両方なら大整理を先にする
+
+深さごとに AI（`Bash` で `ndf issues` を打つ）を 1 回呼び、直した件数・閉じた件数・人の判断待ち（承認の要る反映）を回答させる。
+承認の要る反映は無人の経路の決まりどおり行わせず、`ndf supervisor` が人の判断待ちを `ndf ask` の質問にする。
+
+入力（起点と、人が承認した番号）は `ndf supervisor` が状態の保存先の `IN` に書き、結果 JSON は標準出力の最後の 1 行に出す
+（`ndf supervisor` が `OUT` へ向けて読む）。
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import AbstractContextManager
+from pathlib import Path
+from typing import Any, Optional
+
+from ndf import cli, contracts
+from ndf.adapters.git import Git, GitError
+from ndf.contracts import limits, result
+from ndf.core import places
+from ndf.domains.backlog import cli as backlog_cli
+from ndf.domains.backlog import depth, state
+from ndf.domains.backlog.cli_input import ndf_settings
+from ndf.domains.backlog.model import DIFF, OVERHAUL, REVIEW
+from ndf.domains.queue import events, release_run
+from ndf.domains.run import lock, pulse, skill_files
+from ndf.domains.run.ai import Failed, Launch, call_ai
+from ndf.domains.run.spend import Spend
+
+# 結果 JSON の tool と、計画がこの子プロセスを起動するオプション（`ndf supervisor --stocktake`）
+TOOL = cli.tool_of(f"{__package__}.cli")
+OPTION = "--stocktake"
+PROMPT = "workflow/queue/stocktake.md"
+SCHEMA = "workflow/queue/stocktake.schema.json"
+# 差分の棚卸しの AI の 1 回の秒の上限の方針（見直し・大整理は `ndf issues depth-limits` の秒）
+LIMIT = "queue.stocktake-run"
+# AI に許す Tool（Skill の手順で `ndf issues` を打ち、リポジトリを読む）
+TOOLS = "Bash,Read,Grep,Glob"
+# `ndf supervisor` が書く入力・起動したプロセスの記録・標準出力・標準エラーのファイル（`ndf run` の記録の保存先の中）
+IN, STARTED, OUT, ERR = "stocktake-run.in.json", "stocktake-run.json", "stocktake-run.out", "stocktake-run.err"
+# 結果の metrics のキー
+KEY = events.STOCKTAKE
+# 差分の起点のキー（入力・結果・計画の項目で同じ名前）
+SINCE = "since"
+# 入力の、AI を起動するアカウントの明示の名前のキー（無ければ None で、起動ごとに登録簿から選ぶ）
+ACCOUNT = "ai_account"
+
+# 深さ・起点・承認した番号 → AI の回答と使用量
+Ask = Callable[[str, str, Sequence[int]], tuple[dict[str, Any], Spend]]
+
+
+def _inputs_folder(main: Path) -> Path:
+    """入力と出力を置く、`ndf run` の記録の保存先。"""
+    return places.resolve("ndf-run", main)
+
+
+def write_inputs(folder: Path, since_ref: str, approved: Sequence[int], account: Optional[str]) -> None:
+    """起動する棚卸しの入力（差分の起点・人が承認した番号・AI を起動するアカウントの明示の名前）を書く。"""
+    folder.mkdir(parents=True, exist_ok=True)
+    got = {SINCE: since_ref, "approved": list(approved), ACCOUNT: account}
+    (folder / IN).write_text(json.dumps(got, ensure_ascii=False), encoding="utf-8")
+
+
+def read_inputs(main: Path) -> dict[str, Any]:
+    """`ndf supervisor` が書いた入力。"""
+    return dict(json.loads((_inputs_folder(main) / IN).read_text(encoding="utf-8")))
+
+
+def stocktake(main: Path, ask: Ask, due: Callable[[str], list[str]], hold: Callable[[Path], AbstractContextManager[Any]]) -> dict[str, Any]:
+    """棚卸しを 1 回流し、結果 JSON を返す。`ask` は深さ 1 つを AI に流させる口、`due` は深さを起動する条件（空なら起動しない）、
+    `hold` はリポジトリの棚卸しのロック。"""
+    inputs = read_inputs(main)
+    since, approved = str(inputs[SINCE]), [int(n) for n in inputs["approved"]]
+    rows: list[dict[str, Any]] = []
+    spent = Spend()
+    try:
+        with hold(main) as held, pulse.watch_step(lambda: _keep_lock(held)):
+            for name in _depths(rows, due):
+                row, used = _run_depth(ask, name, since, approved)
+                rows.append(row)
+                spent += used
+    except lock.LockError as exc:
+        return result.stopped(TOOL, "precondition", f"棚卸しを始めない: {exc}", metrics={KEY: _totals(since, rows, spent)})
+    metrics = {KEY: _totals(since, rows, spent)}
+    failed = next((r for r in rows if r["error"] is not None), None)
+    if failed is not None:
+        return result.stopped(TOOL, "precondition", f"{failed['depth']} の棚卸しが止まった: {failed['error']}", metrics=metrics)
+    got = metrics[KEY]
+    said = f"棚卸し（{'・'.join(r['depth'] for r in rows)}）: 直した {got['fixed']} 件・閉じた {got['closed']} 件・人の判断待ち {len(got['pending'])} 件"
+    return result.result(TOOL, result.OK, said, metrics=metrics)
+
+
+def _keep_lock(held: lock.Held) -> None:
+    """AI が動いている間、棚卸しのロックを延ばす。"""
+    held.keep()
+
+
+def _depths(rows: list[dict[str, Any]], due: Callable[[str], list[str]]) -> Iterator[str]:
+    """流す深さの順: 差分の棚卸しの後に、見直しと大整理の起動の判定を打ち、起動するものを大整理・見直しの順に流す（両方を先に判定する）。
+    前の深さが止まれば、その先は流さない。判定が設定の誤りなどで打てなければ、理由を行に残して止める。"""
+    yield DIFF
+    if rows[-1]["error"] is not None:
+        return
+    try:
+        later = [name for name in (OVERHAUL, REVIEW) if due(name)]
+    except (backlog_cli.Stop, depth.DepthError, state.StateError, GitError) as exc:
+        rows.append({**_depth_row("due"), "error": f"見直し・大整理を起動するかを決められない: {exc}"})
+        return
+    for name in later:
+        if rows[-1]["error"] is not None:
+            return
+        yield name
+
+
+def _depth_row(name: str) -> dict[str, Any]:
+    return {"depth": name, "fixed": 0, "closed": 0, "pending": [], "summary": None, "error": None}
+
+
+def _run_depth(ask: Ask, name: str, since: str, approved: Sequence[int]) -> tuple[dict[str, Any], Spend]:
+    """深さ `name` を 1 回流した行と使用量。AI が進められないと返した・失敗したら `error` に理由を残す。"""
+    row = _depth_row(name)
+    try:
+        answer, spent = ask(name, since, approved)
+    except Failed as exc:
+        return {**row, "error": exc.reason}, exc.spent
+    row.update({k: answer[k] for k in ("fixed", "closed", "pending", "summary")})
+    blocked = answer["blocked"]
+    if blocked is not None and blocked.strip():
+        row["error"] = blocked.strip()
+    return row, spent
+
+
+def _totals(since: str, rows: Sequence[dict[str, Any]], spent: Spend) -> dict[str, Any]:
+    """結果の metrics の棚卸しの値: 深さごとの行と、その合計。"""
+    return {
+        SINCE: since,
+        "depths": list(rows),
+        "fixed": sum(r["fixed"] for r in rows),
+        "closed": sum(r["closed"] for r in rows),
+        "pending": [{**p, "depth": r["depth"]} for r in rows for p in r["pending"]],
+        "usd": spent.fields()["usd"],
+    }
+
+
+def empty_result(since: Optional[str]) -> dict[str, Any]:
+    """何も流せなかった棚卸しの結果の形。"""
+    return {SINCE: since, "depths": [], "fixed": 0, "closed": 0, "pending": [], "error": None}
+
+
+def ended(folder: Path) -> dict[str, Any]:
+    """終わった棚卸しの結果（`empty_result` の形）。止まっていれば `error` に理由。結果を出さずに落ちたら標準エラーの最後の行を理由にする。"""
+    try:
+        got = json.loads(release_run.written_last(folder / OUT))
+        body, status, summary = got["metrics"][KEY], got["status"], got["summary"]
+        out = {k: body[k] for k in (SINCE, "depths", "fixed", "closed", "pending")}
+    except (ValueError, KeyError, TypeError):  # noqa: NDF401 落ちた棚卸しは結果 JSON を出さない
+        reason = f"棚卸しが結果を出さずに終わった: {release_run.written_last(folder / ERR) or '標準エラーも空'}"
+        return {**empty_result(None), "error": reason}
+    return {**out, "error": None if status == result.OK else summary}
+
+
+def ai_ask(main: Path, account: Optional[str]) -> Ask:
+    """深さ 1 つを AI に流させる口。差分の棚卸しの秒は `queue.stocktake-run`、見直し・大整理は `ndf issues depth-limits` の秒。"""
+    skill = skill_files.root() / "backlog-refinement" / "SKILL.md"
+
+    def ask(name: str, since: str, approved: Sequence[int]) -> tuple[dict[str, Any], Spend]:
+        seconds = limits.seconds(LIMIT) if name == DIFF else depth.depth_seconds(ndf_settings(), name)
+        shown = ", ".join(str(n) for n in approved) or "なし"
+        prompt = contracts.load_text(PROMPT).format(depth=name, skill=skill, since_ref=since, approved=shown)
+        answer, spent, _account = call_ai(prompt, main, seconds, SCHEMA, Launch(account, TOOLS, (main, skill.parent.parent)))
+        return answer, spent
+
+    return ask
+
+
+def due_of(main: Path) -> Callable[[str], list[str]]:
+    """深さを起動する条件（`ndf issues due` と同じ判定。起動しなければ空）。"""
+    saved = state.state_dir(main, Git(main).remote_repo())
+    return lambda name: backlog_cli.due_now(saved, name)[0]
+
+
+def main(main_dir: Path) -> dict[str, Any]:
+    """`ndf supervisor --stocktake` の本体。"""
+    account = read_inputs(main_dir)[ACCOUNT]
+    return stocktake(main_dir, ai_ask(main_dir, account), due_of(main_dir), lock.hold_stocktake)

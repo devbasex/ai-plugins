@@ -7,6 +7,7 @@ AI の起動（アカウントの選び直しと、新しい組での実行）�
 
 from __future__ import annotations
 
+import copy
 import os
 import subprocess
 import time
@@ -17,8 +18,9 @@ from typing import Any, NamedTuple, Optional
 from ndf import process_group
 from ndf.adapters import ci, github, github_merge
 from ndf.core.converge.participants import READ_TOOLS
+from ndf.domains.backlog import issues_gh
 from ndf.domains.project import measure_ci
-from ndf.domains.run import children, on_github, pulse, record, skill_files, stops, test_waits, trackers
+from ndf.domains.run import children, issues, on_github, pulse, record, skill_files, stops, test_waits, trackers
 from ndf.domains.run.ai import Failed, Launch, call_ai
 from ndf.domains.run.issues import NO_COMMENTS as NO_COMMENTS  # テストと前の呼び手が読む
 from ndf.domains.run.spend import Spend
@@ -77,6 +79,14 @@ class Outside:
 
     def __init__(self, main: Path, repo: str, tools: str, account: Optional[str] = None):
         self.main, self.repo, self.tools, self.account = main, repo, tools, account
+        self._pulls_as_issues = False
+
+    def pulls_as_issues(self) -> "Outside":
+        """Issue の代わりに PR を読み書きする写し。即時修正（`quickfix`）の記録の番号は PR の番号なので、
+        Issue の管理先（Redmine など）でなく、コードのリポジトリの GitHub で読む（#6393）。"""
+        twin = copy.copy(self)
+        twin._pulls_as_issues = True
+        return twin
 
     def _launch(
         self, step: Mapping[str, Any], tools: str, readable: tuple[Path, ...] = (), env: Optional[Mapping[str, str]] = None
@@ -176,7 +186,9 @@ class Outside:
         return github.GitHub(self.repo, github.client())
 
     def tracker(self) -> trackers.Tracker:
-        """Issue の管理先のアダプター（`trackers.open_tracker`）。"""
+        """Issue の管理先のアダプター（`trackers.open_tracker`）。即時修正の写しなら、PR を読み書きする GitHub の口。"""
+        if self._pulls_as_issues:
+            return issues.GitHubIssues(self._hub, self.repo)
         return trackers.open_tracker(self.main, self._hub, self.repo)
 
     def issue(self, number: int) -> dict[str, Any]:
@@ -212,6 +224,10 @@ class Outside:
         """本文の `## 着手の条件` が揃った後か（#6154）。"""
         return self.tracker().start_settled(number)
 
+    def check_criteria(self, number: int, done: Mapping[str, str]) -> None:
+        """本文の受け入れ条件のうち、確かめた条件 `done` の行にチェック（`- [x]`）を付ける（#6457）。"""
+        self.tracker().check_criteria(number, done)
+
     def append_to_issue(self, number: int, section: str) -> None:
         """Issue の本文の末尾にセクションを足す。"""
         self.tracker().append(number, section)
@@ -241,6 +257,17 @@ class Outside:
     def is_draft(self, pr: int) -> bool:
         """PR が下書きか（#6361）。"""
         return self._hub().is_draft(pr)
+
+    def drafted_by_run(self, pr: int) -> bool:
+        """PR に `ndf run` が下書きにしたマーカー（ラベル `ndf: drafted`）があるか（#6395）。"""
+        return issues.DRAFTED_LABEL in issues_gh.issue(self._hub(), pr)["labels"]
+
+    def mark_drafted(self, pr: int, on: bool) -> None:
+        """PR に `ndf run` が下書きにしたマーカー（ラベル `ndf: drafted`）を付ける・外す（#6395）。"""
+        if on:
+            issues_gh.add_labels(self._hub(), pr, [issues.DRAFTED_LABEL])
+        else:
+            issues_gh.remove_label(self._hub(), pr, issues.DRAFTED_LABEL)
 
     def merge(
         self, pr: int, head: str, checks: Sequence[str], seconds: float, interval: float, method: Optional[str] = None

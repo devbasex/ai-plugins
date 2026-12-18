@@ -15,6 +15,8 @@ NDF の新しいバージョンのために止まった `ndf run`（`NEWER_VERSI
 
 動いているのに記録が決まった時間変わらない `ndf run`（`STALLED`）は、`ndf run --stop` と同じ口で止めてから止まりとして判断へ渡す（#5892）。
 止まりを確かめられなければ、プロセスが終わるまで流しているまま残し、スロットを空けない（#6295）。
+止めた `ndf run` が工程の境目に来ずにプロセスごと終わった（固まっていた。`FROZEN`）なら、判断を待たずに止まった工程から流し直す。
+流し直すのは `CHECK_MISSING` と同じく `queue.same_failures` 回までで、超えたら止まりとして判断へ渡す（#6424）。
 同じ Issue・同じ工程の止まりは一度だけ事象にして判断へ渡し、止まりでない状態を読むまでは事象にも判断の出来事にもしない（`noticed`。#6157）。
 
 マシン間の取り合いは GitHub だけで防ぐ（#5926）。周の初めに、リポジトリごとにマシン間のロック（`ndf run` が掛ける git ref。
@@ -31,6 +33,9 @@ NDF の新しいバージョンのために止まった `ndf run`（`NEWER_VERSI
 本文の `## 着手の条件` が揃うのを待つ Issue（ラベル `ndf: waiting`）は、周ごとに読む量を抑えて条件を確かめ、揃うまで流さず、
 揃ったらラベルを外して判断を待たずにキューの先頭へ入れる（`start_waits`。#6154）。
 
+失敗した版上げは、理由が挙げた PR がすべてマージ済みになったら、見回りで残りの工程（本番ブランチを戻す・GitHub Release・デプロイ）を
+確かめ、済んでいれば計画から外し、残っていれば何が残るかを理由にする。人が手で直した後も失敗と出続けないためである（#6384）。
+
 認証（gh・`claude auth status`・クラウド）は休みの読み直しのたびに確かめる（#5895）。切れたリポジトリは判断と新しい `ndf run`（続きと
 バージョンを出すものを含む）を始めず、計画の `auth` に種類と理由を残す（状態には attach のコマンドと一緒に出る）。流している `ndf run` は
 止めず、ほかのリポジトリは流し続ける。認証を直すと、次の読み直しで止めた所（キュー・続き）から進む。
@@ -45,7 +50,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.contracts import limits
-from ndf.domains.queue import start_waits, trigger
+from ndf.domains.queue import answers, decisions, start_waits, trigger, verifications
 from ndf.domains.queue.failures import count_failure, forget_user_stops, release_older_repeated, release_version_stops
 from ndf.domains.queue.pause import overdue
 from ndf.domains.queue.scope import AUTHORS, INSIDE, OUTSIDE, SCOPE
@@ -56,7 +61,9 @@ from ndf.domains.queue.shape import (
     BASE_RED,
     CHECK_MISSING,
     DONE,
+    FROZEN,
     FACTS,
+    FAILED,
     FACTS_AT,
     FINISHED,
     FIX_ENDED,
@@ -77,6 +84,7 @@ from ndf.domains.queue.shape import (
     WAITS,
     drop_number,
     drop_row,
+    failed_pulls,
     fix_of,
     locked_issues,
     named_in_plan,
@@ -115,12 +123,12 @@ def _sort_run(
     if got == flow.PARTIAL:  # 確かめ待ちへ置く。判断は回さない（次の判断の材料に載る）
         replace_row(entry, VERIFYING, {"issue": number, "reason": reason})
         return False, None
-    if got in FINISHED or got == flow.WAITING:  # 承認待ちは人に問う（`_hold_approval`）。失敗として数えず、判断も回さない
+    if got in FINISHED or got == flow.WAITING:  # 承認待ちは人に問う（`answers.ask_issue`）。失敗として数えず、判断も回さない
         return False, None
-    if got in (report.LOST, NEWER_VERSION) or (got == halt.USER_STOP and reason == halt.PAUSE_REASON):
+    if got in (report.LOST, NEWER_VERSION) or (got == halt.USER_STOP and reason in (halt.PAUSE_REASON, halt.PAUSE_NOW_REASON)):
         entry[AGAIN].append(number)
         return True, None
-    if got == CHECK_MISSING and (waited or entry[RETRIED].count(number) < retries):
+    if got in (CHECK_MISSING, FROZEN) and (waited or entry[RETRIED].count(number) < retries):
         if not waited:  # スロットを待つ間に読み直しても、流し直した回数に数えない
             entry[RETRIED].append(number)
         entry[AGAIN].append(number)
@@ -151,19 +159,6 @@ def _put_stuck(entry: dict[str, Any], row: dict[str, Any], known: bool) -> tuple
         entry[NOTICED].append({k: row[k] for k in ("issue", "state", "step")})
     replace_row(entry, "stuck", row)
     return False, f"#{row['issue']} が止まった（{row['state']}: {row['reason']}）"
-
-
-def _hold_approval(world: World, main: str, entry: dict[str, Any], number: int, step: Optional[str]) -> None:
-    """承認を待つ `ndf run` を、承認の材料（`ndf run` の記録の `approval`。差分・確かめの結果・PR）を添えて人に問う。"""
-    material = world.approval(main, number)
-    note = material.get(on_github.KEY)
-    question = (
-        f"{note['how']}。済むと、回答なしで続きを流す"
-        if note is not None
-        else "本番へのマージを承認するか（何を承認するかと材料は approval）。ndf supervisor --ask で回答する"
-        f"（例「#{number} を承認する」「#{number} を却下する。理由: …」）"
-    )
-    replace_row(entry, APPROVALS, {"issue": number, "step": step, "question": question, "approval": material})
 
 
 def _ended_outside(world: World, main: str, entry: Mapping[str, Any], row: Mapping[str, Any]) -> Optional[str]:
@@ -230,19 +225,61 @@ def _read_shared(world: World, main: str, entry: dict[str, Any]) -> None:
     with _keep_previous("ロックを読めない"):
         others = sorted(world.locks(main).items())
         entry["locked"] = [{"issue": n, "machine": lk.machine, "step": lk.step, "progressed_at": lk.progressed_at} for n, lk in others]
+        _drop_taken_approvals(entry)
     with _keep_previous("Issue の依存を読めない"):
         entry["blocked"] = sorted(world.blocked(main))
         requeue_unblocked(entry)
     with _keep_previous("子の Issue を持つ Issue を読めない"):
         entry[PARENTS] = sorted(world.parents(main))
         entry["queue"] = [n for n in entry["queue"] if n not in entry[PARENTS]]
+    apply_verifications(world, main)
+    apply_decisions(world, main, entry)
     read_waits(world, main, entry)
+    ask_decisions(world, main, entry)
     read_facts(world, main, entry)
     read_scope(world, main, entry)
 
 
+def _drop_taken_approvals(entry: dict[str, Any]) -> None:
+    """他のマシンがロックを取った Issue の承認の質問を外し、キューの先頭へ戻す（ロックが外れたら流す。#6396）。
+
+    先頭はロックを持つマシンが進めるので、このマシンの記録の承認の材料は古い先頭のままである。質問を残すと、承認しても先頭が
+    合わずに戻ってくるうえ、本物の質問と並ぶ。Issue は計画の `locked` として、続けているマシンの名前と一緒に出る。"""
+    for number in [row["issue"] for row in entry[APPROVALS] if row["issue"] in locked_issues(entry)]:
+        drop_row(entry, APPROVALS, number)
+        if number not in entry["queue"]:
+            entry["queue"].insert(0, number)
+
+
+def apply_verifications(world: World, main: str) -> None:
+    """人が回答した検証リクエストで対象の Issue を変え、結果を残す（#6389）。変えられなければ次のサイクルでやり直す。
+    条件待ちを読む前に行い、チェックを付けた条件をこのサイクルで揃ったと読む。"""
+    for question in verifications.unapplied(main):
+        with _keep_previous(f"検証リクエスト {question['id']} の回答で Issue を変えられない"):
+            verifications.keep_result(main, question["id"], world.apply_verification(main, question))
+
+
+def apply_decisions(world: World, main: str, entry: dict[str, Any]) -> None:
+    """人が回答した決めることの質問で対象の Issue を変え、結果を残す（#6437）。変えられなければ次のサイクルでやり直す。
+    条件待ちを読む前に行い、チェックを付けた行をこのサイクルで揃ったと読む。"""
+    for question in decisions.unapplied_decisions(main):
+        with _keep_previous(f"決めることの質問 {question['id']} の回答で Issue を変えられない"):
+            applied = world.apply_decision(main, question)
+            start_waits.keep_baseline(entry[WAITS], applied["number"], applied["before"], applied["after"])
+            decisions.keep_applied(main, question["id"], applied)
+
+
+def ask_decisions(world: World, main: str, entry: Mapping[str, Any]) -> None:
+    """条件待ちの Issue に残る、まだ質問を出していない `decide:` の行を、`ndf ask` の質問にして 1 回だけ出す（#6437）。
+    出せなければ次のサイクルで出し直す。"""
+    for number, condition in decisions.to_ask(entry[WAITS], decisions.asked(main)):
+        with _keep_previous(f"#{number} の決めることを質問にできない"):
+            world.ask_decision(main, number, condition)
+
+
 def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
     """本文の `## 着手の条件` が揃うのを待つ Issue を読み、揃ったものをラベルを外してキューの先頭へ入れる（#6154）。
+    `check:` の行を持っていた Issue は、マージ後の確かめが済んだので、キューへ入れずに閉じる（#6386）。
     人の要望で人の作業を待たせた Issue は、キューへ入れずに判断し直す（#6330）。
     読めなければ前の値のまま続け、ラベルを外せなかった Issue は次の周で外し直す。"""
     with _keep_previous("条件待ちの Issue を読めない"):
@@ -254,6 +291,11 @@ def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
         start_waits.keep_people(entry)
     freed: list[int] = []
     for row in [w for w in entry[WAITS] if not start_waits.unmet_of(w)]:
+        if start_waits.verified(row):  # マージ後の確かめ（check:）が残っていた Issue は ndf run へ流し直さずに閉じる（#6386）
+            with _keep_previous(f"#{row['issue']} の確かめが済んだが閉じられない"):
+                world.close(main, row["issue"], start_waits.VERIFIED, "着手の条件がすべて済んだ（`check:` の行は ndf verify が確かめた）")
+                entry[WAITS] = [w for w in entry[WAITS] if w["issue"] != row["issue"]]
+            continue
         with _keep_previous(f"#{row['issue']} の条件待ちのラベルを外せない"):
             world.unlabel_waiting(main, row["issue"])
             freed.append(row["issue"])
@@ -413,20 +455,37 @@ def _observe_release(world: World, main: str, entry: dict[str, Any]) -> None:
     entry["release"] = None
     if got["state"] == WAITING and on_github.KEY in got["approval"]:
         got["reason"] = f"{level} の版上げ: {got['approval'][on_github.KEY]['how']}。済むと、回答なしで続きを流す"
-    elif got["state"] == WAITING:  # 回答の照らし合わせに、材料の PR とバージョンを使う
-        pull = got["approval"]["pr"]
-        name = f"#{pull.rsplit('/', 1)[1]}"
-        got["reason"] = (
-            f"版上げの PR {pull} を本番へマージするか（バージョン {got['approval']['version']}。何を承認するかと材料は approval）。"
-            f"ndf supervisor --ask で回答する（例「{name} を承認する」「{name} はまだ出さない」）"
-        )
+    elif got["state"] == WAITING:  # 問うのは PR の先頭・CI・衝突が揃ってから（#6399）
+        entry[RELEASE_RUN] = answers.ask_release(world, main, level, got)
+        return
     entry[RELEASE_RUN] = release_row(level, **got)
+
+
+def _recheck_failed_release(world: World, main: str, entry: dict[str, Any]) -> None:
+    """失敗した版上げの理由が挙げた PR がすべてマージ済みになったら、残りの工程を確かめる。済んでいれば失敗を外し、残っていれば
+    何が残るかを理由にする（理由に PR を残し、次の見回りでも確かめ直す）。理由が PR を挙げていなければ何もしない（#6384）。"""
+    if release_state(entry) != FAILED:
+        return
+    run = entry[RELEASE_RUN]
+    pulls = failed_pulls(str(run["reason"]))
+    if not pulls:
+        return
+    with _keep_previous(f"失敗した版上げの理由の {' '.join(f'#{n}' for n in pulls)} を読めない"):
+        if not all(world.pull_merged(main, n) for n in pulls):
+            return
+        left = world.release_left(main)
+        if not left:
+            entry[RELEASE_RUN] = None
+            return
+        named = " ".join(f"#{n}" for n in pulls)
+        reason = f"{named} はマージ済みだが、版上げの残りの工程がある: {' / '.join(left)}"
+        entry[RELEASE_RUN] = release_row(run["level"], FAILED, reason)
 
 
 def _settle_runs(world: World, main: str, entry: dict[str, Any], states: Mapping[int, tuple[Any, ...]]) -> list[str]:
     """流している `ndf run` の状態 `states` から、終わったもの・止まったものを計画へ写し、判断へ渡す出来事を返す。"""
     running, happened = entry["running"], []
-    retries = int(world.limits(main)["same_failures"]) if any(states[n][0] == CHECK_MISSING for n in running) else 0
+    retries = int(world.limits(main)["same_failures"]) if any(states[n][0] in (CHECK_MISSING, FROZEN) for n in running) else 0
     sorted_runs = {n: _sort_run(entry, n, *states[n], retries) for n in running}
     failed = {n: event for n, (_keep, event) in sorted_runs.items() if event is not None}
     happened += failed.values()
@@ -456,22 +515,38 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     _read_shared(world, main, entry)
     world.sweep_scratch(main)
     _observe_release(world, main, entry)
+    _recheck_failed_release(world, main, entry)
     read_release_hold(world, main, entry)
     states = world.run_states(main, entry["running"])
     stalled = [n for n in entry["running"] if states[n][0] == STALLED]
     if stalled:  # 進まない `ndf run` は止めてから判断へ渡す。止まりの記録が残るので、判断で戻せば止まった工程から続く
         # 止まりを確かめられない `ndf run` はまだ動いているので、流しているままスロットを空けない（次の周で読み直す。#6295）
-        states.update({n: (flow.RUNNING, None, None) for n in world.stop(main, stalled)})
-    for n in [n for n in entry["running"] if states[n][0] == flow.WAITING]:
-        _hold_approval(world, main, entry, n, states[n][1])
+        unconfirmed = world.stop(main, stalled)
+        states.update({n: (flow.RUNNING, None, None) for n in unconfirmed})
+        _mark_frozen(world, main, [n for n in stalled if n not in unconfirmed], states)
+    # 他のマシンがロックを取った Issue の承認待ちは古い先頭のものなので問わない（`_sort_run` がキューへ戻す。#6396）
+    for n in [n for n in entry["running"] if states[n][0] == flow.WAITING and n not in locked_issues(entry)]:
+        replace_row(entry, APPROVALS, answers.ask_issue(world, main, n, states[n][1]))
     fix = fix_of(entry)
     if fix in entry["running"] and states[fix][0] in FINISHED:
         entry[BASE_RED][FIX_ENDED] = True
     happened = _settle_runs(world, main, entry, states)
     happened += _resume_settled(world, main, entry)
+    answers.recheck(world, main, entry)
     if pause is not None and entry["running"]:
         world.hold(main, entry["running"], overdue(pause))
     return happened
+
+
+def _mark_frozen(world: World, main: str, stopped: Sequence[int], states: dict[int, tuple[Any, ...]]) -> None:
+    """止めた `stopped` のうち、工程の境目に来ずにプロセスごと終わった（記録が落ちたと読める `lost`）ものを、固まっていた（`FROZEN`）にする。
+    理由は止まりの理由（固まったことと、最後に工程を記録した時刻）のまま残す（#6424）。"""
+    if not stopped:
+        return
+    after = world.run_states(main, stopped)
+    for n in stopped:
+        if after[n][0] == report.LOST:
+            states[n] = (FROZEN, *states[n][1:])
 
 
 def look_repo(world: World, main: str, entry: Mapping[str, Any], happened: Sequence[str], at: datetime, resting: bool) -> dict[str, Any]:

@@ -519,6 +519,13 @@
                 }
               ]
             },
+            "version_form": {
+              "enum": [
+                "semver",
+                "datetime"
+              ],
+              "description": "バージョンの形。semver（既定）は上げる幅で上げる。datetime は版上げの起点のコミットの時刻（日本時間）を YYYY.MM.DD-HHMM にする"
+            },
             "tag": {
               "anyOf": [
                 {

@@ -1,0 +1,299 @@
+"""`ndf verify <確かめの Issue>`: 環境ごとにまとめた確かめを、手順のステップごとに流して結果を元の Issue に書く（#6386。設計は
+docs/ndf/detail/queue-verify.md の「流れ」の 4〜7 と「続きから進む」）。
+
+`ndf supervisor` が確かめのスロットの空いたときに新しいセッションの子で起動する。人が打ってもよい。工程はここが進め、AI は次の 2 か所だけで呼ぶ。
+
+| AI を呼ぶ所 | 返すもの（決まった形の JSON） |
+| --- | --- |
+| 手順（初めて流すときに 1 回） | ステップの並び。待つステップ（`seconds` か `until` と上限 `cap`）か、AI のステップ（すること `do` と確かめる行 `rows`） |
+| AI のステップ（ステップごとに 1 回。実装した会話を使い回さない） | 行ごとの結果・証拠・理由（`verify_results.judged` が直す） |
+
+記録は `ndf run` の記録の保存先の `verify/` の DBOS に、確かめの Issue ごとの回（`verify-<番号>-<回>`）で残す。手順・AI のステップ・
+結果の書き込みは耐久ステップなので、途中で落ちた回を流し直しても、済んだステップの AI を呼び直さない。待つステップに来たら回を終え（`waiting`。
+次に起動してよい時刻 `retry_at` を添える）、次の回が前の回の記録（`job`）から続ける。済んだ確かめの Issue でもう一度実行しても、確かめ直さない。
+
+AI のステップの回答は、そのステップを終えたその時に元の Issue へ書く（`verify_results.write_answers`）。全部のステップが済んだら、回答の無い行を
+確かめられなかったとして書き、確かめの Issue を閉じる。
+"""
+
+from __future__ import annotations
+
+import argparse
+import subprocess
+from collections import Counter
+from collections.abc import Mapping, Sequence
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Optional, Protocol
+
+from ndf import cli, contracts
+from ndf.adapters import github
+from ndf.adapters.git import Git
+from ndf.contracts import limits, result
+from ndf.core import durable, durable_calls, places, settings
+from ndf.domains.queue import stocktake_run, verify_plan, verify_results, verify_steps
+from ndf.domains.run import record, step_settings, trackers, upgrade
+from ndf.domains.run.ai import Failed, Launch, call_ai
+
+TOOL = cli.tool_of(__name__)
+PLAN_PROMPT, PLAN_SCHEMA = "workflow/verify/plan.md", "workflow/verify/plan.schema.json"
+STEP_PROMPT, STEP_SCHEMA = "workflow/verify/step.md", "workflow/verify/step.schema.json"
+# AI の 1 回の呼び出しの上限の秒
+AI_LIMIT = "verify.ai"
+# 読み取りのコマンドを待つステップを読み直す間隔の秒
+POLL = "verify.poll"
+# 読み取りのコマンドを 1 回打つ上限の秒
+PROBE = "verify.probe"
+# AI のステップに許す Tool（棚卸しと同じ。環境の操作は届く手段のコマンドを Bash で打つ）
+TOOLS = stocktake_run.TOOLS
+# 記録の保存先（`ndf run` の記録の保存先の下）・回の ID の頭・結果の metrics のキー
+FOLDER, PREFIX, KEY = "verify", "verify-", "verify"
+_ctx: dict[str, Any] = {}
+
+
+class Outside(Protocol):
+    """`ndf verify` の外の口。テストは差し替える。"""
+
+    issues: verify_results.Issues
+    version: str
+
+    def environment(self, name: str) -> Optional[Mapping[str, Any]]: ...
+
+    def plan(self, environment: str, about: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]: ...
+
+    def step(self, environment: str, about: Mapping[str, Any], step: Mapping[str, Any]) -> list[dict[str, Any]]: ...
+
+    def probe(self, command: str) -> bool: ...
+
+    def exists(self, path: str) -> bool: ...
+
+
+def ai_seconds() -> float:
+    """AI の 1 回の呼び出しの上限の秒（`ndf supervisor` の仕分けも同じ秒）。"""
+    return limits.seconds(AI_LIMIT)
+
+
+def verify_folder(main: Path) -> Path:
+    """記録の保存先。"""
+    return places.resolve("ndf-run", main) / FOLDER
+
+
+def _turns(folder: Path, number: int) -> list[tuple[int, Any]]:
+    """確かめの Issue `number` の回（回の数と行）を古い順に。"""
+    if not durable.schema_of(folder / record.FILE):
+        return []
+    head = f"{PREFIX}{number}-"
+    with durable.records_reader(record.database_url(folder)) as client:
+        rows = client.list_workflows(workflow_id_prefix=[head], load_input=False, load_output=True)
+    return sorted(((int(r.workflow_id[len(head) :]), r) for r in rows if r.workflow_id[len(head) :].isdigit()), key=lambda t: t[0])
+
+
+def _saved_job(folder: Path, workflow_id: str) -> Optional[dict[str, Any]]:
+    """結果を出さずに終わった（落ちた）回が最後に残した記録。続きはそのステップから進める。"""
+    with durable.records_reader(record.database_url(folder)) as client:
+        found = client.get_event(workflow_id, record.EVENT, timeout_seconds=0)
+    return dict(found) if found else None
+
+
+def run_verify(folder: Path, number: int, outside: Outside) -> dict[str, Any]:
+    """確かめの Issue `number` を 1 回流し、結果 JSON を返す。前の回が待つステップで終わっていれば、その記録から続ける。"""
+    record.launch_for(folder)
+    _ctx.update(outside=outside)
+    turns = _turns(folder, number)
+    last = turns[-1][1] if turns else None
+    if last is not None and last.status in durable.WAITING:
+        got = durable_calls.resume_unfinished(last.workflow_id)
+    elif last is not None and last.output is not None and last.output["state"] == verify_steps.FINISHED:
+        got = last.output  # 済んだ確かめは確かめ直さない
+    else:
+        job = None if last is None else last.output["job"] if last.output is not None else _saved_job(folder, last.workflow_id)
+        got = durable.start(verify_workflow, f"{PREFIX}{number}-{len(turns) + 1}", number, job)
+    return _verify_result(number, got)
+
+
+def _verify_result(number: int, got: Mapping[str, Any]) -> dict[str, Any]:
+    counts = Counter(str(row["result"]) for row in got["results"])
+    shown = "・".join(f"{verify_results.RESULT_WORDS[k]} {v} 行" for k, v in sorted(counts.items())) or "書いた結果なし"
+    said = (
+        f"確かめの Issue #{number}: {shown}"
+        if got["state"] == verify_steps.FINISHED
+        else f"確かめの Issue #{number}: 待つステップで止めた（次は {got['retry_at']}）"
+    )
+    metrics = {KEY: {"issue": number, "state": got["state"], "retry_at": got["retry_at"], "results": list(got["results"])}}
+    return result.result(TOOL, result.OK, said, metrics=metrics)
+
+
+@durable.workflow
+def verify_workflow(number: int, job: Optional[dict[str, Any]]) -> dict[str, Any]:
+    """確かめの Issue の 1 回。入力は前の回の記録（初めてなら None）、出力は状態・記録・この回に書いた結果・次に起動してよい時刻。"""
+    environment, rows = verify_plan.verify_issue_rows(verify_read(number))
+    if job is None:
+        job = verify_steps.new_job(verify_make_plan(environment, rows))
+    texts = [str(r["text"]) for r in rows]
+    written: list[dict[str, Any]] = []
+
+    def ask(index: int, step: Mapping[str, Any]) -> list[dict[str, Any]]:
+        answers = verify_ask(environment, index, step)
+        written.extend(verify_write(number, environment, [r for r in rows if r["text"] in step["rows"]], answers))
+        return answers
+
+    now = datetime.fromisoformat(verify_now())
+    state = verify_steps.proceed(job, texts, ask, verify_probe, now, lambda saved: durable_calls.set_event(record.EVENT, dict(saved)))
+    retry_at = None
+    if state == verify_steps.WAITING:
+        retry_at = verify_steps.resume_at(job, now, limits.seconds(POLL))
+    else:
+        answered = {str(r["text"]) for r in written} | set(job["written"])
+        rest = [r for r in rows if r["text"] not in answered]
+        written.extend(verify_write(number, environment, rest, [job["answers"][r["text"]] for r in rest if r["text"] in job["answers"]]))
+        verify_close(number, written)
+    job["written"] = sorted({*job["written"], *(str(r["text"]) for r in written)})
+    return {"state": state, "job": job, "results": written, "retry_at": retry_at}
+
+
+@durable.step
+def verify_read(number: int) -> str:
+    """確かめの Issue の本文。"""
+    return _ctx["outside"].issues.body(number)
+
+
+@durable.step
+def verify_now() -> str:
+    """この回の時刻（流し直しても同じ時刻を使う）。"""
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _environment_about(environment: str) -> Mapping[str, Any]:
+    found = _ctx["outside"].environment(environment)
+    return {} if found is None else found
+
+
+@durable.step
+def verify_make_plan(environment: str, rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """手順を AI に作らせ、スクリプトの決まりで直す。設定に無い環境・AI が失敗したときは、手順を空にする（行は全部確かめられなかったになる）。"""
+    about = _ctx["outside"].environment(environment)
+    if about is None or not rows:
+        return []
+    try:
+        steps = _ctx["outside"].plan(environment, about, rows)
+    except Failed:
+        return []
+    return settle_plan(steps, [str(r["text"]) for r in rows])
+
+
+def settle_plan(steps: Sequence[Mapping[str, Any]], texts: Sequence[str]) -> list[dict[str, Any]]:
+    """AI の手順を直す: 知らない種類のステップ・待つものの無い待つステップを外し、AI のステップの行を確かめの Issue の行だけにする。"""
+    out: list[dict[str, Any]] = []
+    for step in steps:
+        if step["kind"] == verify_steps.WAIT and ("seconds" in step or "until" in step):
+            out.append({k: step[k] for k in ("kind", "seconds", "until", "cap") if k in step})
+        elif step["kind"] == verify_steps.AI:
+            kept = [t for t in step["rows"] if t in texts]
+            if kept:
+                out.append({"kind": verify_steps.AI, "do": str(step["do"]), "rows": kept})
+    return out
+
+
+@durable.step
+def verify_ask(environment: str, index: int, step: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """AI のステップを 1 つ流し、行ごとの回答を返す。AI が失敗したら、ステップの行を確かめられなかったとする。"""
+    try:
+        return _ctx["outside"].step(environment, _environment_about(environment), step)
+    except Failed as exc:
+        return [verify_results.unverified_answer(t, f"AI のステップ {index + 1} が失敗した: {exc.reason}") for t in step["rows"]]
+
+
+@durable.step
+def verify_probe(command: str) -> bool:
+    """待つステップの読み取りのコマンドが成功したか。"""
+    return bool(_ctx["outside"].probe(command))
+
+
+@durable.step
+def verify_write(
+    number: int, environment: str, rows: Sequence[Mapping[str, Any]], answers: Sequence[Mapping[str, Any]]
+) -> list[dict[str, Any]]:
+    """行の結果を元の Issue に書き、書いた結果（行の文を添える）を返す。"""
+    if not rows:
+        return []
+    outside = _ctx["outside"]
+    at = datetime.now(timezone.utc)
+    context = {
+        "at": at.isoformat(timespec="minutes"),
+        "version": outside.version,
+        "environment": environment,
+        "verify_issue": number,
+        "since": (at - timedelta(days=7)).isoformat(timespec="seconds"),
+    }
+    got = verify_results.write_answers(outside.issues, rows, answers, context, outside.exists)
+    return [{"issue": r["issue"], "text": r["text"], **g} for r, g in zip(rows, got)]
+
+
+@durable.step
+def verify_close(number: int, written: Sequence[Mapping[str, Any]]) -> None:
+    """行が全部終わった確かめの Issue に結果の数を書いて閉じる。"""
+    issues = _ctx["outside"].issues
+    if issues.is_closed(number):
+        return
+    shown = "\n".join(f"- {verify_results.RESULT_WORDS[r['result']]}: #{r['issue']} {r['text']}" for r in written) or "- 確かめる行が無い"
+    issues.put_in_body(number, "## 進行", f"## 進行\n\n{shown}\n")
+    issues.close(number, "確かめる行が全部終わった（ndf verify）")
+
+
+class RealOutside:
+    """`ndf verify` の本物の外の口。"""
+
+    def __init__(self, main: Path) -> None:
+        self.main = main
+        self.issues = trackers.open_tracker(main, lambda: github.GitHub(record_repo(main), github.client()))
+        self.version = upgrade.OWN_VERSION or "不明"
+        self._environments = verify_plan.configured(step_settings.opened(main))[1]
+
+    def environment(self, name: str) -> Optional[Mapping[str, Any]]:
+        return self._environments.get(name)
+
+    def plan(self, environment: str, about: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+        shown = "\n".join(f"- {r['text']}" for r in rows)
+        prompt = contracts.load_text(PLAN_PROMPT).format(environment=environment, about=dict(about), rows=shown)
+        answer, _spent, _account = call_ai(prompt, self.main, ai_seconds(), PLAN_SCHEMA, Launch(None, "Read,Grep,Glob", (self.main,)))
+        return list(answer["steps"])
+
+    def step(self, environment: str, about: Mapping[str, Any], step: Mapping[str, Any]) -> list[dict[str, Any]]:
+        shown = "\n".join(f"- {t}" for t in step["rows"])
+        prompt = contracts.load_text(STEP_PROMPT).format(environment=environment, about=dict(about), do=step["do"], rows=shown)
+        answer, _spent, _account = call_ai(prompt, self.main, ai_seconds(), STEP_SCHEMA, Launch(None, TOOLS, (self.main,)))
+        return list(answer["rows"])
+
+    def probe(self, command: str) -> bool:
+        try:
+            done = subprocess.run(["bash", "-c", command], cwd=self.main, capture_output=True, timeout=limits.seconds(PROBE), check=False)
+        except subprocess.TimeoutExpired:  # noqa: NDF401 外部コマンド: 読み取りが終わらなければ、まだ済んでいないとして待ち続ける
+            return False
+        return done.returncode == 0
+
+    def exists(self, path: str) -> bool:
+        return Path(path).is_file()
+
+
+def record_repo(main: Path) -> str:
+    """メインディレクトリの GitHub のリポジトリ（owner/name）。"""
+    return Git(main).remote_repo()
+
+
+def _parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog=f"ndf {TOOL}", description="環境ごとにまとめたマージ後の確かめ（確かめの Issue）を流し、結果を元の Issue に書く"
+    )
+    p.add_argument("issue", type=int, help="確かめの Issue の番号（ndf supervisor が環境ごとに起票する）")
+    return p
+
+
+def main(argv: list[str]) -> int:
+    args = _parser().parse_args(argv)
+    main_dir = places.main_dir(Path.cwd())
+    try:
+        return result.emit(run_verify(verify_folder(main_dir), args.issue, RealOutside(main_dir)))
+    except settings.SettingsError as exc:
+        return result.emit(result.stopped(TOOL, "invalid", f"設定を読めない: {exc}"))
+    finally:
+        record.stop_dbos()

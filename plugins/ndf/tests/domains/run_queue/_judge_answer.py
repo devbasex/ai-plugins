@@ -1,0 +1,30 @@
+"""`ndf supervisor` の判断の AI の回答（`workflow/queue/judge.schema.json`）の偽物。項目の既定値に、テストが変える値を重ねる。"""
+
+from __future__ import annotations
+
+from typing import Any
+
+
+def answer(**over: Any) -> dict[str, Any]:
+    return {
+        "close": [],
+        "merge": [],
+        "append": [],
+        "queue": [],
+        "drop": [],
+        "ask": [],
+        "approvals": [],
+        "require_approval": [],
+        "wait_human": [],
+        "blocked_by": [],
+        "remove_blocked_by": [],
+        "release": None,
+        "release_answered": False,
+        "release_until": None,
+        "release_resolved": False,
+        "release_material": None,
+        "ndf_bugs": [],
+        "improvements": [],
+        "evidence": "値",
+        **over,
+    }

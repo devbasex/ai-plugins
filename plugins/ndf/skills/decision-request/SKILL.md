@@ -34,7 +34,8 @@ description: "Before asking the user to decide or approve, lay out the findings,
 
 - **区分 `ndf-ask:` の付く質問は、`ndf ask` で出す。** 下の「`ndf ask` で聞く」に従う。画面を持つ利用先が起動した会話（環境変数 `NDF_ASK_SCREEN` がある）では画面に並び、無ければ AskUserQuestion へそのまま渡せる入力が返る
 - **次の質問は、画面があっても AskUserQuestion で聞く。** 承認ゲート（`ndf-gate:<番号>`）・複数を選ぶ質問
-- 画面のある会話で、`ndf ask` で出す質問を AskUserQuestion で呼ぶと、hook の guard `ask-redirect` が止めて出し直しを求める。`ndf ask` が失敗して出せないときだけ、同じ質問を AskUserQuestion で呼び直す（同じ拒否が続くと通る）
+- 画面のある会話で、承認ゲートと複数を選ぶ質問のほかを AskUserQuestion で呼ぶと、区分の無い質問も含めて hook の guard `ask-redirect` が止めて出し直しを求める。区分の無い質問は、区分の表から `ndf-ask:<名前>` を選んで出す。`ndf ask` が失敗して出せないときだけ、同じ質問を AskUserQuestion で呼び直す（同じ拒否が続くと通る）
+- **人に操作してもらう確認（本人のログインなど）は、質問でなく検証リクエストで出す。** 書式は `development-workflow` の [verification-request.md](../development-workflow/references/verification-request.md) にある。決めるだけのものは質問で出す
 - **推奨を 1 番目の選択肢にする。** 承認ゲートでも並びだけを入れ替える
 - **例外は認可コードの入力の待ちだけ。** 認可の URL を本文に出して、貼られるコードを待つ（AskUserQuestion を通さない）
 

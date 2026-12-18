@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from typing import Any, Optional
 
@@ -20,15 +21,20 @@ STALLED = "no_progress"
 NEWER_VERSION = report.NEWER_VERSION
 # CI の実行がすべて終わっても必須のチェックが現れずに止まった `ndf run` の状態。失敗に数えず、続きから流し直す（#6061）
 CHECK_MISSING = stops.CHECK_MISSING
-STUCK = frozenset({flow.STOPPED, flow.WAITING, halt.USER_STOP, STALLED, CHECK_MISSING})
+# 記録の変わらない `ndf run`（`STALLED`）を止めたら、工程の境目に来ずにプロセスごと終わった（固まっていた）状態。
+# `CHECK_MISSING` と同じ回数まで、判断を待たずに止まった工程から流し直す（#6424）
+FROZEN = "frozen"
+STUCK = frozenset({flow.STOPPED, flow.WAITING, halt.USER_STOP, STALLED, CHECK_MISSING, FROZEN})
 # 止まった `ndf run` の続きを起動する種類（計画のリポジトリの、続きを待つ Issue の項目も同じ語）と、新しく流す種類
 AGAIN, START = "again", "start"
-# 計画のリポジトリの、`CHECK_MISSING` で流し直した Issue の項目（流し直しごとに 1 つ並べ、回数を数える）
+# 計画のリポジトリの、`CHECK_MISSING`・`FROZEN` で流し直した Issue の項目（流し直しごとに 1 つ並べ、回数を数える）
 RETRIED = "retried"
 # 計画のリポジトリの、見回りで流し直す続き（`AGAIN` のうち `CHECK_MISSING` で流し直すもの）の項目。スロットの空きを待たずに起動する（#6098）
 PATROL = "patrol"
 # 計画のリポジトリの承認待ち（材料を添えて人に質問する Issue）と、`ndf run` へ渡す前の人の回答の項目
 APPROVALS, ANSWERS = "approvals", "answers"
+# 承認・却下のオプション（`ndf supervisor` と、回答を渡す `ndf run` で同じ名前。#6399）
+APPROVE_OPTION, REJECT_OPTION = "--approve", "--reject"
 # 計画のリポジトリの、確かめ待ち・同じ失敗で流すのをやめた種類・失敗の種類ごとの止まった Issue・バージョンを出すかの質問の項目
 VERIFYING, REPEATED, FAILURES, RELEASE_ASK = "verifying", "repeated", "failures", "release_ask"
 # 自動の PATCH を前のバージョンから最短の間隔が過ぎるまで待たせている理由の項目。待たせていなければ None（#6076）
@@ -42,6 +48,8 @@ RELEASE_STOP = "release_stop"
 # 失敗した。完了は計画に残さない（#6010）
 RELEASE_RUN = "release_run"
 RUNNING, WAITING, APPROVED, FAILED, DONE = "running", "waiting", "approved", "failed", "done"
+# 失敗した版上げの理由が挙げる PR（`#番号` か PR の URL）。`ndf run --release` の理由の `#番号` は PR である
+_REASON_PULL = re.compile(r"(?:#|/pull/)(\d+)(?!\d)")
 # 判断の材料のリリースの形で、バージョンを持つか・版上げの PR を作るか（`judge_materials` が書き、`settle` が読む）
 VERSIONED, RELEASE_PR = "versioned", "release_pr"
 # 計画のリポジトリの、デフォルトブランチの CI が落ちている間の値（ブランチ・直す Issue など）の項目
@@ -71,6 +79,11 @@ NOTICED, KNOWN = "noticed", "known"
 STOCKTAKE_AT = "stocktake_at"
 # 計画のリポジトリの、判断の最短の間隔を待つ間に確かめのサイクルが見つけた出来事の項目。次の判断へまとめて渡し、判断したら空にする（#6185）
 UNJUDGED = "unjudged"
+# 計画のリポジトリの、棚卸し（Skill `backlog-refinement` を無人で流す子プロセス。#6439）の項目: 待たせている・流している棚卸し
+# （状態・差分の起点・理由。無ければ None）・最後に終わった棚卸しの結果・リリースを持たないリポジトリの間隔の基準（時刻とコミット）
+STOCKTAKE_RUN, STOCKTAKE_LAST, STOCKTAKE_SINCE = "stocktake_run", "stocktake_last", "stocktake_since"
+# 計画のリポジトリの、確かめのサイクル（`verify_cycle`。#6386）の項目: 設定の値・確かめの Issue・仕分け・切り出した Issue。無ければ None
+VERIFY = "verify_cycle"
 
 
 def initial() -> dict[str, Any]:
@@ -103,7 +116,10 @@ def new_entry() -> dict[str, Any]:
     `people` は人の要望が人の作業を待つと回答して条件待ちにした Issue で、条件が揃ったら流さずに判断し直す（#6330）。
     `noticed` は事象にして判断へ渡した、記録が変わらない止まり（#6157）。
     `stocktake_at` は開いている Issue のすべてを判断へ渡した棚卸しの時刻（無ければ None で、次の判断が棚卸し。#6155）。
-    `unjudged` は判断の最短の間隔を待つ間に見つけた、まだ判断へ渡していない出来事（#6185）。"""
+    `unjudged` は判断の最短の間隔を待つ間に見つけた、まだ判断へ渡していない出来事（#6185）。
+    `stocktake_run` は待たせている・流している棚卸し、`stocktake_last` は最後に終わった棚卸しの結果、
+    `stocktake_since` はリリースを持たないリポジトリで次の棚卸しまでの間隔を数える基準（`stocktake`。#6439）。
+    `verify` は確かめのサイクルの値（`verify_cycle.new_verify`。無ければ None で、初めて読むときに作る。#6386）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
         RELEASE_HELD: None, RELEASE_STOP: None, RELEASE_RUN: None, RELEASE_ANSWER: None, RELEASE_MISMATCH: None,
@@ -111,6 +127,7 @@ def new_entry() -> dict[str, Any]:
         "auth": {}, "locked": [], "blocked": [], UNBLOCK: [], "name": None, "foreign": [], priority.RANK: None, "version": None,
         SCOPE: None, AUTHORS: None, INSIDE: [], OUTSIDE: 0, FACTS: [], FACTS_AT: None, RETRIED: [],
         PATROL: [], PARENTS: [], NAMED: [], WAITS: [], PEOPLE: [], NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
+        STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None,
     }  # fmt: skip
 
 
@@ -141,6 +158,11 @@ def release_state(entry: Mapping[str, Any]) -> Optional[str]:
     return None if run is None else str(run["state"])
 
 
+def failed_pulls(reason: str) -> list[int]:
+    """失敗した版上げの理由 `reason` が挙げた PR の番号（出た順・重なりなし。#6384）。"""
+    return list(dict.fromkeys(int(n) for n in _REASON_PULL.findall(reason)))
+
+
 def locked_issues(entry: Mapping[str, Any]) -> set[int]:
     """他のマシンが流している Issue。"""
     return {lk["issue"] for lk in entry["locked"]}
@@ -154,6 +176,13 @@ def repeated_issues(entry: Mapping[str, Any]) -> set[int]:
 def waiting_issues(entry: Mapping[str, Any]) -> set[int]:
     """本文の `## 着手の条件` が揃うのを待つ Issue（#6154）。"""
     return {w["issue"] for w in entry[WAITS]}
+
+
+def open_asks(entry: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """人に問う質問（`asks`）のうち、本文の `## 着手の条件` が揃うのを待つ Issue を除いたもの。条件待ちの Issue は人の作業待ち・
+    条件待ちとして出し、判断の AI が問うと返しても asking にしない（#6423）。"""
+    waiting = waiting_issues(entry)
+    return [a for a in entry["asks"] if a["issue"] not in waiting]
 
 
 def verifying_issues(entry: Mapping[str, Any]) -> set[int]:
@@ -215,6 +244,19 @@ def put_fix_first(entry: dict[str, Any]) -> None:
     entry["queue"] = rest if fix in entry["running"] else [fix, *rest]
 
 
+def stocktaking(entry: Mapping[str, Any]) -> bool:
+    """棚卸しを流しているか（#6439）。"""
+    run = entry.get(STOCKTAKE_RUN)  # 前の形の計画の途中の周には項目が無い
+    return run is not None and run["state"] == RUNNING
+
+
+def verifying(entry: Mapping[str, Any]) -> int:
+    """AI のステップを流している `ndf verify` の数（#6386）。待つステップで止めているものは数えない。"""
+    got = entry.get(VERIFY)  # 前の形の計画の途中の周には項目が無い
+    return 0 if not got else sum(1 for run in got["runs"] if run["state"] == RUNNING)
+
+
 def slots_used(state: Mapping[str, Any]) -> int:
-    """流している `ndf run` の数（続きを待つものは数えない）。"""
-    return sum(len(e["running"]) - len(e[AGAIN]) for e in state["repos"].values())
+    """流している `ndf run` の数（続きを待つものは数えない）。流している棚卸しも AI を呼ぶので 1 本に数える（#6439）。
+    AI のステップを流している `ndf verify` も 1 本ずつ数える（#6386）。"""
+    return sum(len(e["running"]) - len(e[AGAIN]) + stocktaking(e) + verifying(e) for e in state["repos"].values())

@@ -16,13 +16,15 @@ from ndf import cli
 from ndf.contracts import limits, result
 from ndf.domains.queue import events, plan
 from ndf.domains.run import spend
-from ndf.domains.queue.shape import APPROVALS, RELEASE_ASK, REPEATED, VERIFYING, WAITING, initial, release_state
+from ndf.domains.queue.shape import APPROVALS, RELEASE_ASK, REPEATED, VERIFYING, WAITING, initial, open_asks, release_state
 
 LIMIT = "queue.wait"
 # 次の待ちを打つサブコマンドの名前（`ndf supervisor`。SSOT は `cli.COMMANDS`）
 TOOL_NAME = cli.tool_of("ndf.domains.queue.cli")
 # 戻った理由: 知らせる事象・上限の秒・スーパーバイザーが居ない
 EVENT, TIMEOUT, GONE = "event", "timeout", "gone"
+# 棚卸しの事象が持つ結果の値（直した件数・閉じた件数・人の判断待ち。#6439）
+STOCKTAKE_KEYS = frozenset({"fixed", "closed", "pending"})
 # 要約に並べる事象の種類と見出し
 _LABELS = (
     (events.RELEASED, "出したバージョン"),
@@ -32,6 +34,7 @@ _LABELS = (
     (REPEATED, "同じ失敗が続いた（止まった Issue は reason）"),
     (events.NDF_BUG, "NDF の不具合として起票した"),
     (events.ASKING, "人に問う"),
+    (events.HUMAN_WORK, "人の作業待ち"),
 )
 
 
@@ -86,9 +89,13 @@ def wait_events(folder: Path, after: Optional[int], alive: Callable[[], bool]) -
 
 
 def _item(event: Mapping[str, Any]) -> dict[str, Any]:
+    repo = {} if event["repo"] is None else {"repo": event["repo"]}
+    if STOCKTAKE_KEYS <= event.keys():  # 棚卸しの結果（#6439）
+        found = {k: event[k] for k in STOCKTAKE_KEYS}
+        result = events.DONE if event["kind"] == events.STOCKTAKE else event["kind"]
+        return {"kind": events.STOCKTAKE, "name": event["name"], **repo, "result": result, "reason": event["reason"], **found}
     released = event["kind"] in (events.RELEASED, events.ASKING, events.STUCK)
     kind = "issue" if event["name"].startswith("#") else "release" if released else "queue"
-    repo = {} if event["repo"] is None else {"repo": event["repo"]}
     return {"kind": kind, "name": event["name"], **repo, "result": event["kind"], "reason": event["reason"]}
 
 
@@ -99,7 +106,7 @@ def _summary(seen: Seen, metrics: Mapping[str, Any]) -> str:
         names = [e["name"] for e in seen.found if e["kind"] == kind]
         if names:
             parts.append(f"{label}: {' '.join(dict.fromkeys(names))}")
-    parts += [e["reason"] for e in seen.found if e["kind"] in (events.IDLE, events.PAUSED)]
+    parts += [e["reason"] for e in seen.found if e["kind"] in (events.IDLE, events.PAUSED, events.STOCKTAKE)]
     changed = "。".join(parts) if parts else "前の待ちから変化は無い"
     now = f"流している {metrics['running']} 件・キュー {metrics['queued']} 件・回答を待つ質問 {metrics['asking']} 件"
     gone = "計画を回しているプロセスが居ない（ndf supervisor --detach で回し直す）。" if seen.why == GONE else ""
@@ -115,7 +122,9 @@ def wait_result(tool: str, seen: Seen) -> dict[str, Any]:
         "last_seq": seen.last,
         "running": sum(len(e["running"]) for e in entries),
         "queued": sum(len(e["queue"]) for e in entries),
-        "asking": sum(len(e["asks"]) + len(e[APPROVALS]) + (e[RELEASE_ASK] is not None) + (release_state(e) == WAITING) for e in entries),
+        "asking": sum(
+            len(open_asks(e)) + len(e[APPROVALS]) + (e[RELEASE_ASK] is not None) + (release_state(e) == WAITING) for e in entries
+        ),
         # 前のバージョンが書いた事象には、従量の額とトークンの量が無いので 0 と数える（#6351）
         **spend.total({**spend.charged(None, spend.Spend()), **e} for e in seen.found),
     }

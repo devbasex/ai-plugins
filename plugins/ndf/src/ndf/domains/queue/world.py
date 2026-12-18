@@ -8,12 +8,13 @@
 - 閉じる・追記するときは、根拠の値を本文の末尾へ足してから行う
 - `ndf run` は Issue ごとに新しいセッションの子プロセスで起動し、終わるのを待たない（このプロセスが落ちても `ndf run` は続く）
 - 承認を待つ `ndf run` の材料は記録の `approval` から読み、人の回答は `ndf run <番号> --approve`（却下なら `--reject <理由>`）で渡す（#5918）
-- 中断の間は、流している Issue に `ndf run --stop` と同じ止める求め（`halt`）を書き、時間の上限を過ぎたら子の組を止める
+- 中断の間は、流している Issue に `ndf run --stop` と同じ止める求め（`halt`）を書き、時間の上限を過ぎたら工程の境目を待たずに止める（緊急停止。#6425）
 - マシン間のロック（`domains.run.lock`）は `git fetch` の 1 回で読み、このマシンの動いている `ndf run` のロックを延ばし、閉じた Issue のロックを外す（`own_locks`。#5926）
 - 意味の順序は GitHub の Issue の依存（REST の `/issues/{番号}/dependencies/blocked_by`）へ足し、判断が外すと決めたものを外す。開いた blocked by の数は
   Issue の一覧の `issue_dependencies_summary.blocked_by` で読む
 - 流してよい範囲の中の Issue も、開いている Issue の一覧のマイルストーン・ラベルと作成者から読む（#5958。作成者は `authors`。#6000）
-- 止まりとみなした `ndf run` を止めるのは `ndf run --stop` と同じ口（`stop.stop_issues`）で行う（#5892）
+- 止まりとみなした `ndf run` を止めるのは `ndf run --stop` と同じ口（`stop.stop_issues`）で行う（#5892）。最初に求めてから `queue.stop-now` の秒を
+  過ぎても工程の境目に来なければ、`ndf run --stop --now` と同じ口（`stop.stop_now`）で緊急停止する（バージョンの入れ替えで止める前のバージョンのものも同じ。#6425）
 - 本文の `## 着手の条件` が揃うのを待つ Issue はラベル `ndf: waiting` で絞った一覧で読み、名指しした Issue の状態と検索の件数は 1 回の
   GraphQL で読む。揃ったらラベルを外す（`start_waits`。#6154）
 - 人へ知らせるときは `ndf notify` と同じ Slack の口（`notify.slack_settings`・`notify.slack_call`）で 1 回送る。設定は
@@ -36,7 +37,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import IO, Any, Optional, Union
 
-from ndf import child_command, contracts
+from ndf import child_command, contracts, process_group
 from ndf.adapters import ci, git, github, github_actions, notify
 from ndf.adapters.github_pulls import pull_url
 from ndf.contracts import limits
@@ -44,12 +45,15 @@ from ndf.core import places
 from ndf.core import settings as core_settings
 from ndf.domains.project import measure_ci
 from ndf.domains.queue import (
-    account_state, authors, base_span, judge_materials, ndf_bug, open_list, pause, release_run, run_progress, start_waits, trigger,
+    account_state, authors, base_span, decisions, judge_materials, ndf_bug, open_list, pause, release_run, run_progress, start_waits,
+    stocktake_asks, stocktake_run, trigger, verifications, verify_plan, verify_results, verify_run,
 )  # fmt: skip
 from ndf.domains.queue.own_locks import tend_locks
 from ndf.domains.queue.priority import RANK, rank_of
 from ndf.domains.queue.scope import AUTHORS, INSIDE, MILESTONE, NAMED, SCOPE, is_issue, scope_of
 from ndf.domains.queue.shape import (
+    APPROVE_OPTION,
+    REJECT_OPTION,
     ANSWERS,
     APPROVALS,
     FACTS,
@@ -65,6 +69,7 @@ from ndf.domains.queue.shape import (
     STOCKTAKE_AT,
     UNBLOCK,
     VERIFYING,
+    VERSIONED,
     WAITS,
 )
 from ndf.domains.release import ndf_settings
@@ -78,12 +83,22 @@ from ndf.domains.run.spend import Spend
 PROMPT = "workflow/queue/judge.md"
 SCHEMA = "workflow/queue/judge.schema.json"
 LIMIT = "queue.judge"
+# 進まない `ndf run` に止める求めを書いてから、緊急停止へ切り替えるまでの秒の方針（#6425）
+STOP_NOW = "queue.stop-now"
 # 判断の AI へ開いている Issue のすべてを渡す棚卸しの間隔の秒の方針（#6155）
 STOCKTAKE = "queue.stocktake"
 # 定期実行の起動のイベント。このイベントで動いたチェックの失敗では、デフォルトブランチのマージを止めない（#6094）
 SCHEDULE = "schedule"
 # バージョンを出す `ndf run --release` を起動したときの、このプロセスの起動の表のキー
 RELEASE = 0
+# 棚卸し（`ndf supervisor --stocktake`）を起動したときの、このプロセスの起動の表のキー（#6439）
+STOCKTAKE_KEY = -1
+# 棚卸しの子プロセスを起動するサブコマンドと引数
+STOCKTAKE_ARGS = (stocktake_run.TOOL, stocktake_run.OPTION)
+# `ndf verify <確かめの Issue>` を起動したときの、このプロセスの起動の表のキーの起点（キーは起点から Issue の番号を引いた値。#6386）
+VERIFY_KEY = -1_000_000
+# 確かめのサイクルの仕分けの AI の指示と回答の形
+SORT_PROMPT, SORT_SCHEMA = "workflow/verify/sort.md", "workflow/verify/sort.schema.json"
 # 判断の材料に載せる、リポジトリの計画の項目
 PLAN_KEYS = (
     RANK,
@@ -131,6 +146,10 @@ def _stocktake_due(entry: Mapping[str, Any]) -> bool:
 
 def _started_name(key: int) -> str:
     """起動の表のキー `key` のプロセスを、計画のプロセスを起動し直した後も見分ける記録の名前（`release_run`）。"""
+    if key == STOCKTAKE_KEY:
+        return stocktake_run.STARTED
+    if key <= VERIFY_KEY:
+        return f"verify-{VERIFY_KEY - key}.json"
     return release_run.STARTED if key == RELEASE else release_run.run_mark(key)
 
 
@@ -328,6 +347,19 @@ class World:
         """名指しした Issue が閉じたかと、検索の件数（GitHub は 1 回の GraphQL で読む）。"""
         return self._issues(main).condition_states(refs, queries)
 
+    def apply_verification(self, main: str, question: Mapping[str, Any]) -> dict[str, Any]:
+        """人が回答した検証リクエストで対象の Issue を変え、変えた結果を返す（#6389）。"""
+        return verifications.change_issue(question, self._issues(main))
+
+    def apply_decision(self, main: str, question: Mapping[str, Any]) -> dict[str, Any]:
+        """人が回答した決めることの質問で対象の Issue を変え、変えた結果を返す（#6437）。"""
+        return decisions.apply_answer(question, self._issues(main))
+
+    def ask_decision(self, main: str, number: int, condition: str) -> None:
+        """Issue `number` の決めること `condition` を `ndf ask` の質問にして残す（#6437）。"""
+        link = self._issues(main).link(number)
+        decisions.keep_decision(main, decisions.decision_question(main, number, link, condition))
+
     def unlabel_waiting(self, main: str, number: int) -> None:
         """条件が揃った Issue から、ラベル `ndf: waiting` を外す。"""
         self._issues(main).unlabel_waiting(number)
@@ -384,11 +416,35 @@ class World:
         pause.hold_runs(self._run_folder(main), numbers, overdue)
 
     def stop(self, main: str, numbers: Sequence[int]) -> list[int]:
-        """`ndf run --stop` と同じ口で止め、止まりを確かめられなかった Issue を返す。その Issue にも工程の境目で止まる求めは残る。"""
-        items, notes = stop.stop_issues(self._run_folder(main), list(numbers), os.environ)
+        """`ndf run --stop` と同じ口で止め、止まりを確かめられなかった Issue を返す。その Issue にも工程の境目で止まる求めは残る。
+
+        最初に求めてから `queue.stop-now` の秒を過ぎた Issue は、工程の境目を待たずに止める（緊急停止。#6425）。
+        止めた後も計画が起動した `ndf run` が残っていれば、記録を書かずに固まっている（記録が前のプロセスのままで `--stop` が
+        動いていないと読んだものを含む）ので、猶予の後に組ごと終わらせる（#6424）。"""
+        folder = self._run_folder(main)
+        late = [
+            n for n in numbers if (since := halt.requested_since(folder, n)) is not None and time.time() - since >= limits.seconds(STOP_NOW)
+        ]
+        items, notes = stop.stop_now(folder, late, os.environ, halt.STALL_NOW_REASON) if late else ([], [])
+        asked = stop.stop_issues(folder, [n for n in numbers if n not in late], os.environ)
+        items, notes = items + asked[0], notes + asked[1]
         for note in notes:
             print(note, file=sys.stderr, flush=True)
-        return [int(item["name"][1:]) for item in items if item["result"] == halt.REQUESTED]
+        left = {int(item["name"][1:]): item["result"] for item in items if item["result"] in (halt.REQUESTED, halt.NOT_RUNNING)}
+        ended = {n for n in left if self._end_own(main, n)}
+        return [n for n, got in left.items() if got == halt.REQUESTED and n not in ended]
+
+    def _end_own(self, main: str, number: int) -> bool:
+        """計画が起動した Issue `number` の `ndf run` を、猶予の間に終わらなければ組ごと終わらせる。終わったか（起動したものが無ければ偽）。"""
+        proc = self._procs.get((main, number))
+        if proc is None or proc.poll() is not None:
+            return proc is not None
+        try:
+            proc.wait(timeout=limits.seconds(process_group.STOP_TREE))
+        except subprocess.TimeoutExpired:
+            print(f"#{number} の ndf run が工程の境目に来ないので、プロセス {proc.pid} を終わらせる", file=sys.stderr, flush=True)
+            process_group.stop_group(proc)
+        return True
 
     def materials(self, main: str, entry: Mapping[str, Any], looked: Mapping[str, Any], wishes: Sequence[Any]) -> dict[str, Any]:
         """判断の材料。Issue ごとに最後の `ndf run` の結果（`partial` なら満たしていない受け入れ条件）と本文の `## 進行` を添え、
@@ -481,13 +537,15 @@ class World:
     def _start(
         self, main: str, key: int, *args: str,
         out: Union[int, IO[bytes]] = subprocess.DEVNULL, err: Union[int, IO[bytes]] = subprocess.DEVNULL,
+        command: Sequence[str] = ("run",),
     ) -> None:  # fmt: skip
-        """`ndf run` を起動し、すぐにプロセスの番号を記録する。起動の耐久ステップを流し直したとき、動いている 1 本目があれば 2 本目を起動しない（#6295）。"""
+        """`ndf run`（`command` が棚卸しなら `ndf supervisor --stocktake`）を起動し、すぐにプロセスの番号を記録する。
+        起動の耐久ステップを流し直したとき、動いている 1 本目があれば 2 本目を起動しない（#6295）。"""
         if self._alive(main, key):
             return
         # AI のアカウントは ndf run が起動するたびに登録簿から選ぶ（#5857）
         proc = self._procs[(main, key)] = subprocess.Popen(
-            child_command.ndf_command("run", *args), cwd=main, start_new_session=True,
+            child_command.ndf_command(*command, *args), cwd=main, start_new_session=True,
             stdin=subprocess.DEVNULL, stdout=out, stderr=err,
         )  # fmt: skip
         release_run.note_started(self._run_folder(main), proc.pid, _started_name(key))
@@ -498,6 +556,24 @@ class World:
     def approval(self, main: str, number: int) -> dict[str, Any]:
         """承認を待つ `ndf run` の、何を承認するかと読む材料（記録の `approval`）。記録が無ければ空。"""
         return next((dict(row["approval"]) for row in self._rows(main, [number]) if "approval" in row), {})
+
+    def approval_unready(self, main: str, material: Mapping[str, Any]) -> Optional[str]:
+        """承認をまだ問わない理由: PR の今の先頭が材料の先頭（`head`）と違う・マージ先と衝突している・必須のチェックが通っていない。
+        揃っていれば None。PR は材料の `pr`（版上げ）か `pulls` の先頭（Issue）の URL（#6399）。"""
+        urls = [material[k] for k in ("pr",) if k in material] or [*(material["pulls"] if "pulls" in material else [])]
+        shown = material.get("head")
+        if not urls or shown is None:
+            return "承認の材料に PR か先頭が無い"
+        url = urls[0]
+        hub = self._hub(main)
+        pull = hub.pull(int(str(url).rsplit("/", 1)[1]))
+        if pull.head_sha != shown:
+            return f"PR の今の先頭 {pull.head_sha[:12]} は材料の先頭 {str(shown)[:12]} と違う"
+        if pull.mergeable is False:
+            return "PR がマージ先と衝突している"
+        required = measure_ci.required_contexts(hub.branch_rules(pull.base_ref))
+        verdict = ci.read(hub.check_runs(pull.head_sha), required, []).verdict
+        return None if verdict == ci.Verdict.PASSED else f"PR の必須のチェックが通っていない（{verdict}）"
 
     def settled_on_github(self, main: str, note: Mapping[str, Any]) -> bool:
         """`ndf run` が待つ、GitHub の上の承認かマージ（承認の材料の `on_github`）が済んだか（#6011）。"""
@@ -516,7 +592,7 @@ class World:
 
     def answer(self, main: str, number: int, approved: bool, reason: Optional[str]) -> None:
         """人の回答を添えて `ndf run` の続きを起動する。却下には理由（`plan` が必ず添える）を渡す。"""
-        self._start(main, number, str(number), *(["--approve"] if approved else ["--reject", str(reason)]))
+        self._start(main, number, str(number), *([APPROVE_OPTION] if approved else [REJECT_OPTION, str(reason)]))
 
     def release(self, main: str, level: str, approve: bool = False) -> None:
         """版上げを起動する。`approve` なら、人が承認した版上げの PR の続きを進める。動いていれば 2 本目を起動しない。"""
@@ -524,11 +600,19 @@ class World:
             return
         folder = self._run_folder(main)
         with release_run.outputs(folder) as (out, err):
-            self._start(main, RELEASE, "--release", level, *(["--approve"] if approve else []), out=out, err=err)
+            self._start(main, RELEASE, "--release", level, *([APPROVE_OPTION] if approve else []), out=out, err=err)
 
     def release_result(self, main: str) -> dict[str, Any]:
         """終わった版上げの結果（`release_run.ended_release`）。"""
         return release_run.ended_release(self._run_folder(main))
+
+    def pull_merged(self, main: str, number: int) -> bool:
+        """PR がマージ済みか（失敗した版上げの理由の PR。#6384）。"""
+        return bool(self._hub(main).pull(number).merged)
+
+    def release_left(self, main: str) -> list[str]:
+        """出した版上げの残りの工程（`release.remaining`。済んでいれば空。#6384）。"""
+        return release.remaining(Path(main))
 
     def next_versions(self, main: str) -> dict[str, str]:
         """バージョン種別ごとの、次に出るバージョン。"""
@@ -547,3 +631,118 @@ class World:
 
     def releasing(self, main: str) -> bool:
         return self._alive(main, RELEASE)
+
+    def stocktaking(self, main: str) -> bool:
+        """このマシンで棚卸しが動いているか（#6439）。"""
+        return self._alive(main, STOCKTAKE_KEY)
+
+    def stocktake(self, main: str, since_ref: str) -> None:
+        """差分の起点 `since_ref` で棚卸しを起動する。人が `ndf ask` で承認した反映の番号と、AI を起動するアカウントの明示の名前を添える。動いていれば 2 本目を起動しない。"""
+        if self.stocktaking(main):
+            return
+        folder = self._run_folder(main)
+        stocktake_run.write_inputs(folder, since_ref, stocktake_asks.take_approved(main), self.account)
+        with (folder / stocktake_run.OUT).open("wb") as out, (folder / stocktake_run.ERR).open("wb") as err:
+            self._start(main, STOCKTAKE_KEY, out=out, err=err, command=STOCKTAKE_ARGS)
+
+    def stocktake_result(self, main: str) -> dict[str, Any]:
+        """終わった棚卸しの結果（`stocktake_run.ended`）。"""
+        return stocktake_run.ended(self._run_folder(main))
+
+    def ask_stocktake(self, main: str, row: Mapping[str, Any]) -> None:
+        """棚卸しの人の判断待ち 1 件を `ndf ask` の質問にする（同じ質問は 2 度出さない）。"""
+        stocktake_asks.keep_stocktake_question(main, row, self._issues(main).link(int(row["issue"])))
+
+    def head(self, main: str) -> str:
+        """デフォルトブランチの今の先頭のコミット（取得してから読む）。"""
+        return self._base(main).head
+
+    def versioned(self, main: str) -> bool:
+        """リポジトリがバージョンを持つか。リリースの形が無いか、`versioned` が偽なら持たない（#6439）。"""
+        form = self.rules(main).get("release")
+        return form is not None and form[VERSIONED] is not False
+
+    # --- マージ後の確かめ（`verify_cycle`。#6386） ---
+
+    def verify_settings(self, main: str) -> tuple[int, dict[str, Any]]:
+        """確かめのスロットの数と環境（`verify.slots`・`verify.environments`）。読めなければ `SettingsError`。"""
+        return verify_plan.configured(core_settings.Settings(Path(main), Path(main), os.environ))
+
+    def sort_rows(self, main: str, rows: Sequence[Mapping[str, Any]], environments: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+        """`check:` の行を AI に 1 回で仕分けさせ、行のキー（`verify_plan.line_key`）→ 仕分けの回答を返す。"""
+        shown = "\n".join(f"- key={verify_plan.line_key(r)} #{r['issue']}: {r['text']}" for r in rows)
+        prompt = contracts.load_text(SORT_PROMPT).format(environments=json.dumps(dict(environments), ensure_ascii=False), rows=shown)
+        outside = Outside(Path(main), self._git(main).remote_repo(), "", self.account)
+        answer, _spent, _account = outside.decide(prompt, Path(main), {"seconds": verify_run.ai_seconds()}, SORT_SCHEMA)
+        return {str(a["key"]): dict(a) for a in answer["rows"]}
+
+    def _verify_context(self) -> dict[str, Any]:
+        at = datetime.now(timezone.utc)
+        since = (at - timedelta(days=7)).isoformat(timespec="seconds")
+        return {"at": at.isoformat(timespec="minutes"), "version": upgrade.OWN_VERSION or "不明", "since": since}
+
+    def apply_sort(self, main: str, row: Mapping[str, Any], sorted_: Mapping[str, Any]) -> dict[str, Any]:
+        """AI が確かめられない行の仕分けを元の Issue へ書く（`verify_results.apply_sort`）。"""
+        return verify_results.apply_sort(self._issues(main), row, sorted_, self._verify_context())
+
+    def file_verify(self, main: str, environment: str, rows: Sequence[Mapping[str, Any]]) -> int:
+        """環境 `environment` の確かめの Issue を起票し、ラベル `ndf: verify` を付けて番号を返す。"""
+        issues = self._issues(main)
+        url = issues.file(
+            verify_plan.verify_issue_title(environment), verify_plan.verify_issue_text(environment, rows), self._verify_context()["since"]
+        )
+        number = int(url.rsplit("/", 1)[1])
+        issues.add_label(number, verify_plan.VERIFY_LABEL)
+        return number
+
+    def extend_verify(self, main: str, number: int, environment: str, rows: Sequence[Mapping[str, Any]]) -> None:
+        """流していない確かめの Issue の確かめる行を `rows` に書き換える。"""
+        text = verify_plan.verify_issue_text(environment, rows)
+        section = text[text.index(verify_plan.ROWS_HEADING) :]
+        self._issues(main).put_in_body(number, verify_plan.ROWS_HEADING, section)
+
+    def verify(self, main: str, number: int) -> None:
+        """確かめの Issue `number` を `ndf verify` で流す。動いていれば 2 本目を起動しない。"""
+        if self.verifying(main, number):
+            return
+        folder = self._run_folder(main)
+        folder.mkdir(parents=True, exist_ok=True)
+        with (folder / f"verify-{number}.out").open("wb") as out, (folder / f"verify-{number}.err").open("wb") as err:
+            self._start(main, VERIFY_KEY - number, str(number), out=out, err=err, command=(verify_run.TOOL,))
+
+    def verifying(self, main: str, number: int) -> bool:
+        """このマシンで確かめの Issue `number` の `ndf verify` が動いているか。"""
+        return self._alive(main, VERIFY_KEY - number)
+
+    def verify_result(self, main: str, number: int) -> Optional[dict[str, Any]]:
+        """終わった `ndf verify` の結果（結果 JSON の metrics の `verify`）。結果を出さずに落ちていれば None。"""
+        try:
+            got = json.loads(release_run.written_last(self._run_folder(main) / f"verify-{number}.out"))
+            return dict(got["metrics"][verify_run.KEY])
+        except (ValueError, KeyError, TypeError):  # noqa: NDF401 ファイル: 落ちた ndf verify は結果 JSON を出さない
+            return None
+
+    def watch_rows(self, main: str) -> list[dict[str, Any]]:
+        """検証困難から切り出した、開いている Issue（ラベル `ndf: watch`）の番号と本文。"""
+        issues = self._issues(main)
+        rows = self._open_rows(main, issues)
+        marked = [r for r in rows if is_issue(r) and any(label["name"] == verify_results.WATCH_LABEL for label in r["labels"])]
+        return [{"number": r["number"], "body": "" if r["body"] is None else r["body"]} for r in marked]
+
+    def watch_counts(self, main: str, queries: Sequence[str]) -> dict[str, int]:
+        """検知の検索の件数（条件待ちの `count:` と同じ 1 回の読み取り）。"""
+        return self._issues(main).condition_states([], queries)[1]
+
+    def settle_watch(self, main: str, number: int, verdict: str) -> None:
+        """切り出した Issue の検知の結果を書く。正しく終わったら閉じ、期待と違ったら不具合を起票して指す（同じ題は 2 度起票しない）。"""
+        issues = self._issues(main)
+        if verdict == verify_results.PASSED:
+            self.close(main, number, "起きたことで確かめた", "`## 着手の条件` の検知の行が全部成り立った")
+            return
+        title = f"起きたことで確かめて、期待と違った（#{number}）"
+        url = issues.file(
+            title,
+            f"切り出した Issue {issues.link(number)} の `{verify_results.WATCH_FAILED}` が成り立った。\n",
+            self._verify_context()["since"],
+        )
+        verify_results.add_result_line(issues, number, f"- 期待と違った: → {url}")

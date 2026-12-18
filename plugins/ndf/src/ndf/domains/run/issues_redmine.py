@@ -154,6 +154,9 @@ class RedmineIssues:
         """NDF のまとまりの見出し `heading` の章を `section` に置き換える。無ければ末尾に足す。"""
         self._rewrite(number, lambda body: start_conditions.put_section(body, section, heading))
 
+    def check_criteria(self, number: int, done: Mapping[str, str]) -> None:
+        """何もしない。受け入れ条件は人の文（説明の NDF のまとまりの外）にあり、書き換えない。根拠は閉じるときの注記に書く（#6457）。"""
+
     def close(self, number: int, note: str) -> None:
         """チケットを終了の状態（`statuses.done`）にし、`note` を同じ更新の注記に書く。閉じていれば送らない。"""
         issues_redmine.close_with_comment(self.ctx, number, note, issues_redmine.DONE, _keyed_origin(note))

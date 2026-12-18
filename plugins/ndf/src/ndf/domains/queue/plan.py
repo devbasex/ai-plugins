@@ -31,6 +31,7 @@ from __future__ import annotations
 import copy
 import os
 import re
+import sys
 import time
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
@@ -39,7 +40,18 @@ from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
 from ndf.contracts import limits
 from ndf.core import durable, durable_calls, settings
-from ndf.domains.queue import account_usage, concurrency, events, improve, priority, release_answer, trigger
+from ndf.domains.queue import (
+    account_usage,
+    answers,
+    concurrency,
+    events,
+    improve,
+    priority,
+    release_answer,
+    stocktake,
+    trigger,
+    verify_cycle,
+)
 from ndf.domains.queue.notices import notify_people
 from ndf.domains.queue.observe import guard_repo, look_repo, observe_repo, read_facts, read_release_hold, read_scope, read_usage
 from ndf.domains.queue.pause import paused
@@ -54,6 +66,7 @@ from ndf.domains.queue.shape import (
     RELEASE_RUN,
     START,
     STOCKTAKE_AT,
+    STOCKTAKE_RUN,
     UNBLOCK,
     UNJUDGED,
     VERIFYING,
@@ -179,12 +192,18 @@ def _publish(state: Mapping[str, Any]) -> None:
 
 
 def _absorb(state: dict[str, Any], message: Any) -> None:
-    """メッセージを計画へ入れる。リポジトリを足す・外す、要望は次の判断で反映し、ほか（中断・再開）は休みを終えるだけ。
+    """メッセージを計画へ入れる。リポジトリを足す・外す、要望は次の判断で反映し、承認の回答は判断を通さずにその場で書く（#6399）。
+    ほか（中断・再開）は休みを終えるだけ。
 
     要望と足すメッセージは、そのリポジトリが計画に無ければ足す（外している途中なら戻す）。"""
-    if not isinstance(message, dict) or message.get("kind") not in ("request", JOIN, LEAVE):
+    if not isinstance(message, dict) or message.get("kind") not in ("request", JOIN, LEAVE, answers.ANSWER):
         return
     main = str(message["repo"])
+    if message["kind"] == answers.ANSWER:
+        why = "計画に無い" if main not in state["repos"] else answers.record_answer(state["repos"][main], message)
+        if why is not None:  # 送る前にコマンドが確かめているので、送った後に待ちが変わったときだけ
+            print(f"{main} の {answers.target_name(message['target'])} への承認の回答を記録しない: {why}", file=sys.stderr, flush=True)
+        return
     if message["kind"] == LEAVE:
         if main in state["repos"]:
             dropped = {"queue": [], UNBLOCK: [], "release": None, RELEASE_ASK: None, RELEASE_ANSWER: None, RELEASE_RUN: None}
@@ -212,6 +231,7 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
         state = _with_looked(state, looked)
         _hold_unjudged(state, happened)
         release_answer.follow_releases(state, looked)
+        stocktake.note_releases(state, looked)  # 前のバージョンを書き換える前に、差分の棚卸しの起点にする（#6439）
         events.note_looked(state, looked)
         _publish(state)
         if looked["wake"]:
@@ -226,6 +246,7 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
     for main, number, kind in queue_plan_starts(state):
         entry = state["repos"][main]
         told = answer_reason(entry, number) if kind == REJECT else entry["release"] if kind == APPROVE_RELEASE else None
+        told = entry[STOCKTAKE_RUN][stocktake.SINCE] if kind == stocktake.KIND else told
         failed = queue_start_run(main, number, kind, told)
         state = settle_start(state, main, number, kind, failed)
         if number or failed is None:  # 版上げを起動できなかったことは、人への知らせ（`notices`）が事象に足す
@@ -271,6 +292,8 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
             entry[SCOPE], entry[INSIDE] = allowed, []
         before = list(entry["running"])
         happened[main] = observe_repo(world, main, entry, pause)
+        stocktake.observe(world, state, main, entry)
+        verify_cycle.observe_verify(world, main, entry)  # 条件待ちを読んだ後に、check: の行を確かめの Issue にまとめる（#6386）
         events.note_ended(state, main, before)
     for main in [m for m, e in state["repos"].items() if e["leaving"]]:  # 外すリポジトリは続きを起動せず、流し終えたら消す
         entry = state["repos"][main]
@@ -416,11 +439,15 @@ def queue_plan_starts(state: Mapping[str, Any]) -> list[tuple[str, int, str]]:
 
 @durable.step
 def queue_start_run(main: str, number: int, kind: str, told: Optional[str] = None) -> Optional[str]:
-    """`ndf run` を 1 件起動する（`kind` がバージョンの幅なら `ndf run --release`、承認の回答なら `--approve`・`--reject <理由>`）。
-    `told` は却下の理由か、承認した版上げの幅。起動できなければ理由。"""
+    """`ndf run` を 1 件起動する（`kind` がバージョンの幅なら `ndf run --release`、承認の回答なら `--approve`・`--reject <理由>`、
+    棚卸しなら棚卸しの子プロセス。#6439。確かめの Issue なら `ndf verify`。#6386）。`told` は却下の理由か、承認した版上げの幅か、棚卸しの差分の起点。起動できなければ理由。"""
     world: World = _ctx["world"]
+    # 計画が起動する子プロセス（棚卸し・確かめ）
+    children = {stocktake.KIND: lambda: world.stocktake(main, str(told)), verify_cycle.KIND: lambda: world.verify(main, number)}
     try:
-        if kind in (START, AGAIN):
+        if kind in children:
+            children[kind]()
+        elif kind in (START, AGAIN):
             world.launch(main, number)
         elif kind in (APPROVE, REJECT):
             world.answer(main, number, kind == APPROVE, told)

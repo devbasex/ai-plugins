@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/verify/sort.schema.json",
+  "title": "ndf supervisor の確かめのサイクルの仕分けの AI の回答",
+  "description": "check: の行ごとの仕分け（#6386）。スクリプトが verify_plan.settle_sort で直してから扱う",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["rows"],
+  "properties": {
+    "rows": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["key", "sort", "reason", "watch", "watch_failed"],
+        "properties": {
+          "key": {"type": "string", "minLength": 1},
+          "sort": {"type": "string", "enum": ["verifiable", "work", "lacking", "people", "duplicated", "difficult"]},
+          "reason": {"type": "string"},
+          "watch": {"type": "array", "items": {"type": "string"}},
+          "watch_failed": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    }
+  }
+}

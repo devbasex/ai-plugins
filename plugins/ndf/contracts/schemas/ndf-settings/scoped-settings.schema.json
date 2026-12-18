@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "ndf-settings/scoped-settings.schema.json",
   "title": "スコープを持つ設定（.ndf/settings.json）",
-  "description": "複数の設定のスコープに置けるキー。ユーザー・所有PC・コンテナの設定ファイルも、ほかの設定のキーと合わせて同じ入れ子の形で書く",
+  "description": "複数の設定のスコープに置けるキー。ユーザー・所有PC の設定ファイルも、ほかの設定のキーと合わせて同じ入れ子の形で書く",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -16,7 +16,6 @@
       "x-ndf": {
         "scopes": [
           "pc",
-          "container",
           "repo"
         ],
         "merge": "max",
@@ -42,7 +41,6 @@
             "scopes": [
               "user",
               "pc",
-              "container",
               "repo",
               "local"
             ],
@@ -64,7 +62,6 @@
             "scopes": [
               "user",
               "pc",
-              "container",
               "repo",
               "local"
             ],
@@ -110,7 +107,6 @@
             "scopes": [
               "user",
               "pc",
-              "container",
               "repo",
               "local",
               "launch"
@@ -132,7 +128,6 @@
             "scopes": [
               "user",
               "pc",
-              "container",
               "repo",
               "local"
             ],
@@ -150,8 +145,7 @@
           "description": "名前つきのラッパーを同時に動かす数の上限",
           "x-ndf": {
             "scopes": [
-              "pc",
-              "container"
+              "pc"
             ],
             "unit": "本",
             "default_from": "limits/relay.max-named#count",
@@ -174,8 +168,7 @@
           "description": "同時に流す ndf run の数の上限。環境（PC かコンテナ）ごとに数える",
           "x-ndf": {
             "scopes": [
-              "pc",
-              "container"
+              "pc"
             ],
             "unit": "件",
             "default_from": "workflow/run#concurrency",
@@ -190,14 +183,28 @@
           "description": "AI の判断を回す最短の間隔",
           "x-ndf": {
             "scopes": [
-              "pc",
-              "container"
+              "pc"
             ],
             "unit": "秒",
             "default_from": "limits/queue.judge-interval#seconds",
             "applies": "now",
             "since": "12.4.0",
             "description_en": "Minimum interval between AI decisions of the queue"
+          }
+        },
+        "stocktake_interval_seconds": {
+          "type": "number",
+          "minimum": 0,
+          "description": "リリースを持たないリポジトリで差分の棚卸しを流す間隔",
+          "x-ndf": {
+            "scopes": [
+              "pc"
+            ],
+            "unit": "秒",
+            "default_from": "limits/queue.stocktake-interval#seconds",
+            "applies": "now",
+            "since": "12.4.10",
+            "description_en": "Interval of the diff stocktake for repositories without releases"
           }
         },
         "priority": {
@@ -227,6 +234,83 @@
         }
       }
     },
+    "verify": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "ndf verify（マージ後に残る確かめを環境ごとにまとめて流す）の設定",
+      "properties": {
+        "slots": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 1,
+          "description": "queue.concurrency の上限の中で、確かめの残りがある間だけ確かめに使える数。0 なら確かめを流さない。queue.concurrency 以上の値は queue.concurrency より 1 小さい数として使う",
+          "x-ndf": {
+            "scopes": [
+              "pc"
+            ],
+            "unit": "件",
+            "applies": "now",
+            "since": "12.4.11",
+            "description_en": "Slots within queue.concurrency that verification runs may take while verifications remain"
+          }
+        },
+        "environments": {
+          "type": "object",
+          "default": {},
+          "description": "AI が確かめに使える環境。名前ごとに about（AI に渡す説明）・reach（届く手段）・parallel（同じ環境で同時に流してよい確かめの Issue の数）を書く",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "about",
+              "reach",
+              "parallel"
+            ],
+            "properties": {
+              "about": {
+                "type": "string",
+                "minLength": 1
+              },
+              "reach": {
+                "type": "string",
+                "minLength": 1
+              },
+              "parallel": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          "x-ndf": {
+            "scopes": [
+              "pc",
+              "repo"
+            ],
+            "merge": "deep",
+            "applies": "now",
+            "since": "12.4.11",
+            "description_en": "Environments the AI may use to verify conditions: about, reach and parallel per name"
+          }
+        },
+        "settled_at": {
+          "type": "string",
+          "enum": [
+            "release",
+            "staging"
+          ],
+          "default": "release",
+          "description": "確認を済みとする時点。release はリリースして配ったバージョンで確かめる（今の動き）。staging は本番のリリースの前に検証環境で確かめたら済みとし、リリースの後に確かめる行と Issue を作らず、版上げの PR の承認資料に検証環境での確認の証跡（済んだ行と残った行）を載せる",
+          "x-ndf": {
+            "scopes": [
+              "repo"
+            ],
+            "applies": "now",
+            "since": "12.4.12",
+            "description_en": "When a verification counts as done: release (verify the released version) or staging (verify on the staging environment before release)"
+          }
+        }
+      }
+    },
     "run": {
       "type": "object",
       "additionalProperties": false,
@@ -240,7 +324,6 @@
             "scopes": [
               "user",
               "pc",
-              "container",
               "repo"
             ],
             "merge": "min",
@@ -259,7 +342,6 @@
             "scopes": [
               "user",
               "pc",
-              "container",
               "repo"
             ],
             "merge": "min",
@@ -330,7 +412,6 @@
             "scopes": [
               "user",
               "pc",
-              "container",
               "local",
               "launch"
             ],
@@ -347,7 +428,6 @@
             "scopes": [
               "user",
               "pc",
-              "container",
               "local",
               "launch"
             ],
@@ -376,7 +456,15 @@
     },
     {
       "by": "ndf supervisor",
-      "when": "同時に流す数・判断の間隔・リポジトリの優先と流してよい範囲（queue.*）を読むとき"
+      "when": "同時に流す数・判断の間隔・リポジトリの優先と流してよい範囲（queue.*）と、確かめのスロットと環境（verify.*）を読むとき"
+    },
+    {
+      "by": "ndf run",
+      "when": "build の AI へ確かめに使える環境の名前（verify.environments）を渡すとき"
+    },
+    {
+      "by": "ndf run",
+      "when": "build の AI へ確認を済みとする時点を渡すときと、版上げの PR の承認資料に検証環境での確認の証跡を載せるか決めるとき（verify.settled_at）"
     },
     {
       "by": "ndf run",

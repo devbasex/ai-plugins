@@ -242,7 +242,7 @@ def _assembled(commits: Sequence[Mapping[str, Any]], head: str) -> Optional[tupl
     return None
 
 
-def _reachable_end(repo_git: git_mod.Git, remote: str, number: int, sha: str) -> str:
+def reachable_end(repo_git: git_mod.Git, remote: str, number: int, sha: str) -> str:
     """コミット `sha` を手元に置く。無ければ版上げの PR の head（`refs/pull/<番号>/head`。ブランチを消した後も読める）を取得する。"""
     if repo_git.commit_or_none(sha) is not None:
         return sha
@@ -261,7 +261,7 @@ def outside_span(scope: Scope, hub: GitHub, kind: SpanKind, lookup: BumpLookup, 
     1. 本番ブランチの first-parent で最も新しいリモートの正式タグ（`_newest_release`）。無ければ `representative_since`
     2. そのタグのコミットで本番へ入った版上げの PR（`record.bump_pull`。探す途中で読んだ PR のコミットは読み直さない）と、その組み立てのコミット（`_assembled`）。
        どちらかが無ければ（手で上げたタグ）タグのコミットから集め、除く番号は空
-    3. 組み立てのコミットの第 1 親（直前の終点。`_reachable_end` で手元に置く）と範囲の終点の merge-base から集め、直前の含む PR の番号を除く
+    3. 組み立てのコミットの第 1 親（直前の終点。`reachable_end` で手元に置く）と範囲の終点の merge-base から集め、直前の含む PR の番号を除く
 
     API・git の失敗と `record.ManyBumpPulls` はそのまま送出する（I2）。"""
     kept = OutsideSpan(representative_since, frozenset())
@@ -276,7 +276,7 @@ def outside_span(scope: Scope, hub: GitHub, kind: SpanKind, lookup: BumpLookup, 
     built = _assembled(bump.release_commits(hub), bump.pull.head_sha) if bump is not None else None
     if bump is None or built is None:
         return OutsideSpan(sha, frozenset())
-    end = _reachable_end(scope.repo_git, lookup.remote, bump.pull.number, built[0])
+    end = reachable_end(scope.repo_git, lookup.remote, bump.pull.number, built[0])
     return OutsideSpan(scope.repo_git.merge_base(end, scope.until), frozenset(built[1]))
 
 
