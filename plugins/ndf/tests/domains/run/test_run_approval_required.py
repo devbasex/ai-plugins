@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 
 import pytest
+from strategy_fixture import section
 from ndf.domains.run import advance, flow, issues
 from ndf.domains.run import cli as run_cli
 
@@ -221,3 +222,37 @@ def test_本文が承認に触れるだけの_Issue_は止まらずにマージ�
 )
 def test_ラベルの無い_Issue_の指定の有無は本文の求めで決まる(body: str | None, asks: bool) -> None:
     assert (issues.GitHubIssues.of(_IssueHub(body)).approval_required(7) is not None) is asks  # type: ignore[arg-type]
+
+
+def _develop_base(repo: Path, *also: str) -> None:
+    """運用中のフェーズで、`branches.base` が develop・本番が main・承認を版上げの PR で取るリポジトリ。設定を `also` のブランチへも push する。"""
+    _with_phase(repo, "production")
+    path = repo / ".ndf/project.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "branch_strategy": section("web-develop")}))
+    git(repo, "commit", "-qam", "develop の始め")
+    for branch in ("develop", *also):
+        git(repo, "push", "-q", "origin", f"HEAD:refs/heads/{branch}")
+
+
+def test_承認を版上げの_PR_で取るリポジトリでは_base_への工程の_PR_は指定があっても承認を問わずにマージする(repo: Path) -> None:
+    """nd-factory#1023: 本文の「develop へのマージは承認しない」を指定と読んでも、develop への PR に承認を問わない（#6434）。"""
+    _develop_base(repo)
+    outside = Fake(repo)
+    outside.required = "本文の文「develop へのマージは承認しない決まりなので、#1023 は承認を問わない」"
+    data = run_with_mode(repo, outside)
+    assert (data["status"], data["base"]) == ("done", "develop")
+    assert "approval" not in data and outside.drafts == [] and "merge" in outside.calls
+
+
+def test_本番でないブランチへのマージの承認の材料は_マージ先を書き_本番へのマージと書かない(repo: Path) -> None:
+    """記録のマージ先（sprint）が今の `branches.base`（develop）と違う PR は、指定どおり承認を待ち、材料にマージ先を書く（#6434）。"""
+    _develop_base(repo, "sprint")
+    outside = Fake(repo)
+    outside.required = LABELED
+    (repo / ".ndf/run").mkdir(exist_ok=True)
+    job = flow.Job.open(7, repo / ".ndf/run", repo, outside)
+    job.save(remote="origin", base="sprint")
+    flow.keep(job)
+    data = run_with_mode(repo, outside)
+    assert (data["status"], data["step"], data["base"]) == ("waiting", "approve_merge", "sprint")
+    assert (data["approval"]["what"], data["approval"]["into"]) == ("sprint へのマージ", "sprint へマージする")

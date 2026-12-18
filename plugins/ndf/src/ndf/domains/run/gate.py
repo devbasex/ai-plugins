@@ -101,6 +101,8 @@ def _merge_waiting(job: Job, what: str, head: str, targets: Sequence[str], asked
     """承認の材料へ、変わる動作・影響する範囲・確認結果などの項目（`material`）を足して待つ。
     Issue の指定で待つときは、その出どころ（ラベルか当たった本文の文）を `asked_by` に出す（#6359）。"""
     out = merge_material(job.data, job.outside.repo, what, head, targets)
+    if job.data["base"] != destination.production(job):
+        out["into"] = f"{job.data['base']} へマージする"
     risks = [r for r in out["risks"] if r != NO_RISK]
     asked = {"asked_by": asked_by} if asked_by else {}
     return Waiting({**out, **asked, **material.merge_items(job, head, risks)})
@@ -238,8 +240,9 @@ def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
     承認を GitHub のレビューで取る設定では、回答でなく、先頭を承認したレビューを待つ。
     Issue に承認の前にマージしない指定（ラベル `ndf: approve-before-merge` か本文の文）があれば、フェーズ・モード・設定・マージ先によらず、
     PR を下書きにして回答（`ndf run <番号> --approve`）を待ち、承認で下書きを外す（#6300）。待つ間に指定が外れたら、回答を待たずに外す（#6361）。
-    待つ材料の `asked_by` に指定の出どころを出す（#6359）。"""
-    held = job.outside.approval_required(job.number)
+    待つ材料の `asked_by` に指定の出どころを出す（#6359）。
+    ただし承認を版上げの PR で取る設定で、マージ先が `branches.base` のIssue の PR は、指定があっても問わない（承認は版上げの PR で取る。#6434）。"""
+    held = approval_asked(job)
     if not held:
         _release_draft(job)
     if not held and not _approval_needed(job, step):
@@ -248,10 +251,10 @@ def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
     head = Git(job.tree).rev_parse("HEAD")
     if job.data.get("merge_approved_head") == head:
         return
-    targets = destination.verify_targets(job)
+    targets, what = destination.verify_targets(job), _merge_what(job, step)
     if not held and destination.reviewed_on_github(job):
         if not job.outside.reviewed(job.data["pr"], head):
-            raise _waiting_on_github(job, on_github.REVIEW, step["what"], job.data["pr"], head)
+            raise _waiting_on_github(job, on_github.REVIEW, what, job.data["pr"], head)
         job.save(merge_approved_head=head, reask=None)
         return
     if held:  # 指定が PR を出した後に付いたときも、待つ間は下書きにしておく
@@ -261,14 +264,29 @@ def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
     except Rejected as rejected:  # 指定で求めた承認の却下は、工程の `reject` が無くても実装の工程へ戻す
         raise Rejected(rejected.reason, held) from rejected
     if not answered:
-        raise _merge_waiting(job, step["what"], head, targets, held)
+        raise _merge_waiting(job, what, head, targets, held)
     shown = job.data["approval"]["head"]
     moved = None if shown == head else _changed_since(job, shown, head)
     if moved is not None:
         job.save(reask=f"承認した {shown[:12]} の後に作業ブランチへコミットが足された（今の先頭は {head[:12]}）{moved}")
-        raise _merge_waiting(job, step["what"], head, targets, held)
+        raise _merge_waiting(job, what, head, targets, held)
     _release_draft(job)
     job.save(merge_approved_head=head, reask=None)
+
+
+def _merge_what(job: Job, step: Mapping[str, Any]) -> str:
+    """承認の材料の `what`。本番でないブランチへのマージを「本番へのマージ」と書かず、マージ先を書く（#6434）。"""
+    base = job.data["base"]
+    return step["what"] if base == destination.production(job) else f"{base} へのマージ"
+
+
+def approval_asked(job: Job) -> Optional[str]:
+    """Issue の承認の前にマージしない指定の出どころ（無ければ None）。承認を版上げの PR で取る設定で、
+    この PR のマージ先が `branches.base`（Issue の PR）なら、指定があっても None にする（#6434）。"""
+    found = destination.base_strategy(job)
+    if found is not None and destination.approved_at_release(job) and job.data["base"] == found.base:
+        return None
+    return job.outside.approval_required(job.number)
 
 
 def _approval_needed(job: Job, step: Mapping[str, Any]) -> bool:
@@ -318,8 +336,6 @@ def _waiting_on_github(job: Job, wait: str, what: str, pr: int, head: str) -> Wa
     if pr != job.data["pr"]:
         return Waiting({"what": what, "pulls": [note["url"]], "head": head, on_github.KEY: note})
     found = _merge_waiting(job, what, head, destination.verify_targets(job)).approval
-    if job.data["base"] != destination.production(job):
-        found["into"] = f"{job.data['base']} へマージする"
     return Waiting({**found, on_github.KEY: note})
 
 
