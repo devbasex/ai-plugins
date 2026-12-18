@@ -1,0 +1,7 @@
+{
+  "term": "推奨",
+  "context": "ndf-release",
+  "meaning": "版上げの PR の承認の材料に NDF が添える、承認してよい（approve）か直す（fix）かの判断と理由。fix なら直す中身（CI の落ちた PR・残りにコードの作業がある PR）を挙げる",
+  "code": "recommend",
+  "source": "plugins/ndf/src/ndf/domains/run/gate.py"
+}

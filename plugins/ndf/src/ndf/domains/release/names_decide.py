@@ -18,8 +18,6 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Optional
 
-import semver
-
 from ndf.core import branch_strategy
 from ndf.domains.release import version_decide
 
@@ -81,7 +79,7 @@ def fits_branch_form(fmt: str, name: str) -> bool:
 
 def _read(fmt: str, unit: str, name: str) -> Optional[str]:
     m = _pattern(fmt, unit).fullmatch(name)
-    if m is None or "version" not in m.groupdict() or not semver.Version.is_valid(m.group("version")):
+    if m is None or "version" not in m.groupdict() or not version_decide.is_version(m.group("version")):
         return None
     return m.group("version")
 
@@ -117,14 +115,14 @@ class NameFormats:
         """タグの名前を書式で読んだ (単位, バージョン)。単位を知らないタグ（消したプラグインのタグ）も読む。書式が単位を持たなければ
         単位は空文字。合わない・タグを作らない書式なら None。"""
         m = None if self.tag is None else _pattern(self.tag, None).fullmatch(name)
-        if m is None or "version" not in m.groupdict() or not semver.Version.is_valid(m.group("version")):
+        if m is None or "version" not in m.groupdict() or not version_decide.is_version(m.group("version")):
             return None
         groups = m.groupdict()
         return (groups["plugin"] if "plugin" in groups else ""), groups["version"]
 
     def branch_of(self, version: str) -> str:
         """リリースブランチの名前。"""
-        return _fill(self.branch, "", str(version_decide.parse(version)))
+        return _fill(self.branch, "", version_decide.normal(version))
 
     def branch_version(self, name: str) -> Optional[str]:
         """名前がリリースブランチの書式に合えばそのバージョン。合わなければ None。"""

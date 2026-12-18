@@ -19,7 +19,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Collection, Iterable
 
-import semver
+from ndf.domains.release import version_decide
 
 # リリースの単位のマージの件名の形の SSOT（件名を組む `units.merge_subject` がここを読む。`units` は git を読むので判断のモジュールから読まない）
 UNIT_MERGE_SUBJECT = "Merge {unit} into {branch}"
@@ -93,7 +93,7 @@ def numbers(subjects: Iterable[str], skipped: Collection[str] = (), is_release: 
 def released_version(subject: str) -> str | None:
     """件名が版上げのコミットかリリースの PR の squash の題（`RELEASE_TITLE`）なら、そのバージョン。ほかは None。"""
     m = _RELEASED.match(subject)
-    return m.group("version") if m is not None and semver.Version.is_valid(m.group("version")) else None
+    return m.group("version") if m is not None and version_decide.is_version(m.group("version")) else None
 
 
 def is_unit_merge(subject: str, is_release: Callable[[str], bool]) -> bool:
