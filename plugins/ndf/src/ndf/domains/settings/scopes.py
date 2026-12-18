@@ -20,6 +20,12 @@ TOOL = cli.tool_of("ndf.domains.settings.cli")
 IO_FORMAT = 1
 # スキーマからそのまま返す、値の形の決まり
 SHAPE = ("type", "enum", "minimum", "exclusiveMinimum", "maximum", "exclusiveMaximum", "pattern", "description")
+# 廃止したコンテナのスコープ（#6435）の値を移す先の案内（書こうとしたとき・残っている値を返すとき）
+RETIRED_GUIDE = (
+    "コンテナのスコープは廃止した（コンテナはセッションに紐づいて短命で、作り直すと値が消えるため）。"
+    "マシンで決める値は所有PC に書く（コンテナの外は --scope pc、中は PC の pc.json に書いて ndf settings receive --scope pc で渡す）。"
+    "リポジトリで決める値は --scope repo、その clone だけの値は --scope local で書く"
+)
 
 
 def stamp() -> dict[str, Any]:
@@ -73,7 +79,7 @@ def value_item(got: core.Resolved) -> dict[str, Any]:
 
 
 def unknown_item(one: core.Unused) -> dict[str, Any]:
-    """知らないキー。値は、この NDF が形も中身も知らないので返さない。"""
+    """知らないキーか、廃止したスコープに残っている値のキー（`reason` で分ける）。値は返さない。"""
     return {"kind": "unknown-setting", "key": one.written.value, "scope": one.written.scope, "path": one.written.path, "reason": one.reason}
 
 
@@ -105,11 +111,14 @@ def value_list(root: Path, scope: Optional[str]) -> dict[str, Any]:
         else:
             items = _written_items(opened, scope)
         unknown = [unknown_item(u) for u in opened.unknown() if scope in (None, u.written.scope)]
+        retired = [unknown_item(u) for u in opened.retired()] if scope is None else []
         metrics = {**stamp(), "revisions": opened.revisions, "copied": opened.copied()}
     except core.SettingsError as exc:
         return result.stopped(TOOL, "invalid", str(exc))
     note = f"。知らないキーが {len(unknown)} 個ある" if unknown else ""
-    return result.result(TOOL, result.OK, f"設定の値は {len(items)} 個{note}", [*items, *unknown], metrics)
+    if retired:
+        note += f"。廃止したコンテナのスコープに {len(retired)} 個の値があり、使わない（{RETIRED_GUIDE}）"
+    return result.result(TOOL, result.OK, f"設定の値は {len(items)} 個{note}", [*items, *unknown, *retired], metrics)
 
 
 def got(root: Path, key: str) -> dict[str, Any]:

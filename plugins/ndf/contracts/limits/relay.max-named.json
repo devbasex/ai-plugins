@@ -1,5 +1,5 @@
 {
-  "summary": "名前つきのラッパーの同時の数の上限の既定。設定 relay.max_named（所有PC・コンテナ。ndf relay cap が書く）が無いときに使う。並列 6 本の実測に合わせる",
+  "summary": "名前つきのラッパーの同時の数の上限の既定。設定 relay.max_named（所有PC。ndf relay cap が書く）が無いときに使う。並列 6 本の実測に合わせる",
   "count": 6,
   "read_by": [
     "ndf.domains.relay.named_cap"

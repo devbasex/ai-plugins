@@ -70,10 +70,9 @@
           "type": "string",
           "enum": [
             "pc",
-            "container",
             "default"
           ],
-          "description": "上限を決めた設定のスコープ。所有PC・コンテナの設定 relay.max_named か、どこにも書いていなければ default（上限の設定 relay.max-named）（cap）"
+          "description": "上限を決めた設定のスコープ。所有PC の設定 relay.max_named か、どこにも書いていなければ default（上限の設定 relay.max-named）（cap）"
         },
         "logs": {
           "type": "integer",

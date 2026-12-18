@@ -18,7 +18,7 @@
 回っている周へメッセージで足す（`--resume` なら再開も伝える）。`--leave` は同じくメッセージで外す（#5917）。
 `--priority` はリポジトリの優先を、その clone の個人設定の `queue.priority` に書く。別の値を渡せば変わり、流している Issue を止めずに
 次の起動から効く（#5947・#6247）。
-`--concurrency` は同時に流す数の上限を、この環境（コンテナか所有PC）の設定の `queue.concurrency` に書く。別の値を渡せば変わり、
+`--concurrency` は同時に流す数の上限を、所有PC の設定の `queue.concurrency` に書く。別の値を渡せば変わり、
 次の起動から効く。下げても流している `ndf run` は止めず、上限を下回るまで新しく始めない（#5997）。
 `--scope` は流してよい範囲を、その clone の個人設定の `queue.scope` に書く（`all` は消す）。どれも `ndf settings` で読み書きでき、
 前のバージョンが状態の保存先に覚えた値（`concurrency.json`・`priority.json`・`scope.json`）は初めて打ったときに設定へ移す。範囲の外の Issue は、`--ask` で名指しして流すと求めたもの（#6134）のほかは、
@@ -96,7 +96,7 @@ def _parser() -> argparse.ArgumentParser:
         "--concurrency",
         type=int,
         metavar="数",
-        help="この環境（コンテナか所有PC）で同時に流す ndf run の数の上限（1 以上）。設定の queue.concurrency に書く。"
+        help="この環境で同時に流す ndf run の数の上限（1 以上）。所有PC の設定の queue.concurrency に書く。"
         "回っている計画にも別の値を渡すと、流しているものを止めずに変わる。省けば設定の値、無ければ ndf run の工程の定義の concurrency",
     )
     p.add_argument(

@@ -1,11 +1,11 @@
 """同時に動かす名前つきのラッパーとレーンの数の上限（#3989 の決定 4・#6247）。
 
-上限の値は判定のたびに設定のキー `relay.max_named`（所有PC・コンテナに置ける）から読み、どこにも書いていなければ上限の設定
+上限の値は判定のたびに設定のキー `relay.max_named`（所有PC に置ける）から読み、どこにも書いていなければ上限の設定
 `relay.max-named` の値を使う。値を持ち越さないので、動いている耐久ワークフローとリレーハブも次の判定から新しい値を使う。
 消した環境変数 `NDF_RELAY_MAX_NAMED` が残っていても使わない（`ndf settings get` が `removed` として返す）。
 
-前のバージョンが状態の保存先に覚えた値（`<状態の保存先>/relay/hub/cap.json`。前の `ndf relay cap` が書いた）は、`adopt_old_cap` が
-この環境のスコープ（コンテナの中ならコンテナ、外なら所有PC）へ移して消す。
+前のバージョンが状態の保存先に覚えた値（`<状態の保存先>/relay/hub/cap.json`。前の `ndf relay cap` が書いた）と、廃止したコンテナの
+スコープに書いた値（#6435）は、`adopt_old_cap` が所有PC（コンテナの中では所有PC のコピー）へ移して消す。
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ class NamedCapError(contracts.ContractError):
 
 
 class Cap(NamedTuple):
-    """上限の値と、値を決めたスコープ（`pc`・`container`・`default`）。"""
+    """上限の値と、値を決めたスコープ（`pc`・`default`）。"""
 
     value: int
     source: str
@@ -58,19 +58,22 @@ def read(environ: Mapping[str, str]) -> Cap:
 
 
 def write_cap(environ: Mapping[str, str], value: Optional[int]) -> None:
-    """この環境のスコープに上限を書く。`None` なら消す（ほかのスコープか上限の設定に戻る）。書けなければ `NamedCapError`。"""
-    opened = settings.Settings(None, None, environ)
+    """所有PC（コンテナの中では所有PC のコピー）に上限を書く。`None` なら消す（ほかのスコープか上限の設定に戻る）。書けなければ `NamedCapError`。"""
     try:
-        write.change_key(opened, KEY, settings.host_scope(environ), write.UNSET if value is None else value)
+        write.remember(environ, KEY, write.UNSET if value is None else value)
     except (write.Refused, settings.SettingsError) as exc:
         raise NamedCapError(str(exc)) from exc
 
 
 def adopt_old_cap(environ: Mapping[str, str], state_dir: Path) -> None:
-    """前のバージョンのマシンの設定があれば、この環境のスコープへ移して消す。移す先に値があれば移す先を残す。
+    """前のバージョンのマシンの設定とコンテナのスコープの値があれば、所有PC へ移して消す。移す先に値があれば移す先を残す。
 
     前のバージョンは 1 以上の整数だけを書いたので、読めない・形の違うファイルは壊れたものとして移さずに消す。設定のファイルが読めなければ
     `NamedCapError` で止め、前のバージョンのファイルを残す。"""
+    try:
+        write.adopt_retired(environ, KEY)
+    except (write.Refused, settings.SettingsError) as exc:
+        raise NamedCapError(f"コンテナのスコープの上限を所有PC へ移せない: {exc}") from exc
     path = old_path(state_dir)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -81,7 +84,7 @@ def adopt_old_cap(environ: Mapping[str, str], state_dir: Path) -> None:
     value = data.get("max_named") if isinstance(data, dict) else None
     if isinstance(value, int) and not isinstance(value, bool) and value >= 1:
         try:
-            write.adopt(settings.Settings(None, None, environ), KEY, settings.host_scope(environ), value)
+            write.adopt(settings.Settings(None, None, environ), KEY, settings.PC, value)
         except (write.Refused, settings.SettingsError) as exc:
             raise NamedCapError(f"前のバージョンの上限 {path} を設定へ移せない: {exc}") from exc
     path.unlink(missing_ok=True)

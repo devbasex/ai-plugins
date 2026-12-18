@@ -142,14 +142,14 @@ def test_hub_context_has_no_start_limit():
 
 
 def _host_file() -> Path:
-    """この環境のスコープ（コンテナか所有PC）の設定のファイル。"""
-    return settings.scope_dir(os.environ) / f"{settings.host_scope(os.environ)}.json"
+    """所有PC の設定のファイル（コンテナの中でもここに書く。#6435）。"""
+    return settings.scope_dir(os.environ) / f"{settings.PC}.json"
 
 
 def test_cap_writes_reads_and_clears_the_setting(monkeypatch, capsys, last_result):
     """`ndf relay cap` は設定の relay.max_named を書き、次の読みが使う。消した環境変数は使わない。`--clear` で上限の設定に戻る（#6247）。"""
     monkeypatch.setenv("NDF_RELAY_MAX_NAMED", "2")
-    scope = settings.host_scope(os.environ)
+    scope = settings.PC
     assert cli.main(["cap"]) == 0 and last_result(capsys.readouterr().out)["metrics"] == {"value": 6, "source": "default"}
     assert cli.main(["cap", "--named", "4"]) == 0 and last_result(capsys.readouterr().out)["metrics"] == {"value": 4, "source": scope}
     assert json.loads(_host_file().read_text(encoding="utf-8"))["relay"] == {"max_named": 4}

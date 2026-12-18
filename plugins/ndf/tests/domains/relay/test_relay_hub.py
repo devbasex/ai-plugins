@@ -357,8 +357,8 @@ def test_the_request_does_not_carry_a_cap(ctx, monkeypatch):
 
 
 def _host_file(ctx) -> Path:
-    """この環境のスコープ（コンテナか所有PC）の設定のファイル。"""
-    return settings.scope_dir(ctx.environ) / f"{settings.host_scope(ctx.environ)}.json"
+    """所有PC の設定のファイル（コンテナの中でもここに書く。#6435）。"""
+    return settings.scope_dir(ctx.environ) / f"{settings.PC}.json"
 
 
 def test_a_broken_machine_setting_answers_invalid_and_later_requests_are_handled(ctx):

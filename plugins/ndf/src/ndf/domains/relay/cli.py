@@ -283,7 +283,7 @@ def _hub(args: argparse.Namespace) -> int:
 
 
 def _cap(args: argparse.Namespace) -> int:
-    """`ndf relay cap [--named <数> | --clear]`: この環境のスコープ（コンテナか所有PC）の設定 `relay.max_named` を書く・消す。
+    """`ndf relay cap [--named <数> | --clear]`: 所有PC の設定 `relay.max_named` を書く・消す。
 
     引数なしなら今の値と決めたスコープを出す（#3989 の決定 4・#6247）。"""
     if args.named is not None:
@@ -577,7 +577,7 @@ def _parser() -> argparse.ArgumentParser:
         "--if-absent", action="store_true", help="置き換えの対象が動いていれば、止めも起動もせずに成功で返す（消えたラッパーの起動し直し）"
     )
     cap = p["cap"].add_mutually_exclusive_group()
-    cap.add_argument("--named", type=int, help="この環境（コンテナか所有PC）の設定 relay.max_named に上限を書く（1 以上の整数）")
+    cap.add_argument("--named", type=int, help="所有PC の設定 relay.max_named に上限を書く（1 以上の整数）")
     cap.add_argument("--clear", action="store_true", help="この環境の設定 relay.max_named を消す（ほかのスコープか上限の設定に戻る）")
     p["ls"].add_argument("--activity", action="store_true", help="動いている行に conductor の活動（turn_done・moved・background）も載せる")
     p["restart"].add_argument("name")
