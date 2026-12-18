@@ -16,6 +16,9 @@
 開発のブランチへ戻す PR をマージする（`_sync_back`。#6008）。戻さないと次も同じバージョンを作ろうとするためである。戻す前に
 止まった実行の続きは、次の実行が始めに戻す。バージョンを持たない設定は、本番ブランチに入った版上げのコミットの題から数える。
 
+版上げの PR を作ったら、含む PR の Issue に残った確認を「v<バージョン> の確認」の Issue 1 つにまとめ、マージの後に元の Issue を閉じて
+前のバージョンのまとめの残りを移す（`release_checks`。#6453）。承認の材料には、まとめの残りの数（`confirmations`）を載せる。
+
 出した後に、前のバージョンから今のバージョンまでの負債を測り、決めた量を超えたらリファクタリングの Issue を 1 件起票する（`debt`。#5800）。
 
 承認を版上げの PR で取る設定では、CI の後・マージの前に人の承認を待つ（`ApprovalWaiting`。#5851・#6065・#6011）。版上げの PR が開発の
@@ -43,7 +46,7 @@ from ndf.core import branch_strategy, places
 from ndf.domains.project import measure_ci
 from ndf.domains.release import assemble, forms_decide, gather, included_decide, names_decide, ndf_settings, notes_decide, record_decide
 from ndf.domains.release import version_decide, version_store
-from ndf.domains.run import debt, deploys, destination, gate, lock, on_github, report, trackers
+from ndf.domains.run import debt, deploys, destination, gate, lock, on_github, release_checks, report, trackers
 from ndf.domains.worktree import repo as worktrees
 
 T = TypeVar("T")
@@ -125,15 +128,18 @@ def _release_locked(level: str, held: lock.Held, repo: Path, runs: Sequence[Mapp
             numbers = _pulls_since(run, store)
             if not numbers and released is not None:
                 last = _pull(run, current)
+                release_checks.move_on_release(run.hub, current)  # 確認を移さずに止まった実行の続き
                 _await_deploys(run, last)  # デプロイが落ちて止まった実行の続きを、出し終えたことにしない
                 return _released_row(run, current, last, released)
             pull = _open_bump_pull(run, version, numbers, report.release_note(runs, numbers))
     if not pull.merged:
+        _gather_checks(run, version)
         run.keep_lock()
         _await_ci(run, pull)
         run.keep_lock()
         _hold_for_approval(run, version, pull, approve)
         pull = _land_pull(run, pull, version, run.strategy.merge_commit)
+    release_checks.move_on_release(run.hub, version)
     run.keep_lock()
     released = _await_release(run, version, pull)
     run.keep_lock()
@@ -297,6 +303,14 @@ def _open_bump_pull(run: _Run, version: str, numbers: list[int], measured: str) 
     return run.hub.pull(run.hub.create_pull(branch, run.target, title, body))
 
 
+def _gather_checks(run: _Run, version: str) -> None:
+    """`version` に含む PR の Issue に残った確認を、まとめの Issue（「v<バージョン> の確認」）に 1 つにまとめる（#6453）。もうあれば何もしない。
+    まとめの Issue は、版上げの PR のマージを検索の件数で待ってから確かめ始める。"""
+    numbers = _pulls_since(run, run.store(run.git.workdir()))
+    gate = f"is:pr is:merged head:{run.formats.branch_of(version)}"
+    release_checks.gather_into(run.hub, version, gate, {f.number: f.body for f in gather.pull_facts(run.hub, numbers)})
+
+
 def _write_version(run: _Run, path: Path, version: str) -> None:
     """`path` の保存先へバージョンを書き、リリースの設定（`.ndf/release.json`）の手順を流す。"""
     run.store(path).write(run.unit, version)
@@ -324,7 +338,8 @@ def _release_material(run: _Run, version: str, pull: github.Pull, records: Seque
     """`version` の版上げの PR の承認の材料。`ndf supervisor` は、人の回答が挙げたバージョンを `version` と照らす。"""
     numbers = _pulls_since(run, run.store(run.git.workdir()))
     unrecorded = _pull_checks(run, numbers, records)
-    return {"version": version, **gate.release_material("本番へのリリース", pull, run.hub.repo, numbers, records, unrecorded)}
+    material = gate.release_material("本番へのリリース", pull, run.hub.repo, numbers, records, unrecorded)
+    return {"version": version, **material, "confirmations": release_checks.confirmations_note(run.hub, version)}
 
 
 def _pull_checks(run: _Run, numbers: Sequence[int], records: Sequence[Mapping[str, Any]]) -> dict[int, gate.Unrecorded]:

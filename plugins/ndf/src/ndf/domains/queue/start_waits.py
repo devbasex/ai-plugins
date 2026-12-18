@@ -10,7 +10,7 @@
 - `check` も本文だけで決まる。AI が環境で確かめて付けた行頭のチェックで揃う（`queue.verify_results`。#6386）
 
 揃ったらラベルを外し、判断を待たずにキューの先頭へ入れる（blocked by が閉じたときと同じ。#6068）。判断の AI は使わない。
-ただし `check:` の行を持つ Issue は、マージ後の確かめが残っていただけなので、流さずに閉じる（`verified`。#6386）。
+ただし `check:` の行を持つ Issue と、バージョンごとの確認のまとめ（`run.release_checks`。#6453）は、確認が残っていただけなので、流さずに閉じる（`verified`。#6386）。
 ただし人の要望で人の作業を待たせた Issue（`people`）は、揃っても流さずに判断し直す（#6330）。
 """
 
@@ -21,7 +21,7 @@ from datetime import datetime
 from typing import Any, Optional
 
 from ndf.domains.queue.shape import PEOPLE, UNJUDGED, VERIFYING, WAITS, held_here, repeated_issues, waiting_issues
-from ndf.domains.run import leftover
+from ndf.domains.run import leftover, release_checks
 from ndf.domains.run.issues import Ref
 from ndf.domains.run.start_conditions import AFTER, CHECK, COUNT, DECIDE, HEADING, HUMAN, LABEL, reached, read_conditions
 
@@ -60,7 +60,8 @@ def _wait_row(row: Mapping[str, Any], old: Optional[Mapping[str, Any]]) -> dict[
         prev = kept.get((c["kind"], c["text"]))
         if c["kind"] not in (HUMAN, DECIDE, CHECK) and prev is not None:  # 前に読んだ同じ条件の評価を引き継ぐ
             c.update({k: prev[k] for k in ("met", "found", "checked_at") if k in prev})
-    return {"issue": row["number"], "updated_at": row["updated_at"], "progress": first, "awaiting": found}
+    confirms = row["body"] is not None and release_checks.MARK in row["body"]
+    return {"issue": row["number"], "updated_at": row["updated_at"], "progress": first, "awaiting": found, "confirms": confirms}
 
 
 def _open_of_kind(waits: Iterable[Mapping[str, Any]], kind: str) -> list[dict[str, Any]]:
@@ -94,8 +95,9 @@ def unmet_of(row: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 
 def verified(row: Mapping[str, Any]) -> bool:
-    """条件に `check:` の行を持つか。持つ Issue はマージ後の確かめだけが残っていたので、揃っても `ndf run` へ流し直さずに閉じる（#6386）。"""
-    return any(c["kind"] == CHECK for c in row["awaiting"])
+    """条件に `check:` の行を持つか、バージョンごとの確認のまとめ（`confirms`。#6453）か。どちらも確認だけが残っていたので、揃っても `ndf run` へ
+    流し直さずに閉じる（#6386）。`confirms` の無い行は、この項目を足す前の計画に残った行である。"""
+    return bool(row.get("confirms")) or any(c["kind"] == CHECK for c in row["awaiting"])
 
 
 def human_work_of(row: Mapping[str, Any]) -> list[dict[str, Any]]:
