@@ -1,0 +1,7 @@
+{
+  "term": "ワーカー",
+  "context": "ndf-workflow",
+  "meaning": "3 つの役の 1 つ。`ndf run` のスクリプトと工程ごとの AI（`claude -p`）で、1 つの Issue を設計・実装・テスト・PR・CI・マージまで進める。推す案が 1 つに決まる方針は決めて PR に理由を書き、推す案が割れる方針だけを `decide:` でレフェリーへ上げる。アプリのキューを読む処理（キューとワーカー）とは別の語",
+  "code": "worker",
+  "source": "docs/ndf/detail/roles.md"
+}
