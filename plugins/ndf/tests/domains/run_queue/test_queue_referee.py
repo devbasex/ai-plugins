@@ -193,7 +193,8 @@ def test_判断の_AI_の指示はレフェリーの_Skill_の文書と_MVV_を�
     from ndf.domains.queue import world
     from ndf.domains.run import skill_files
 
-    (main / ".ndf").mkdir()
-    (main / ".ndf/mvv.md").write_text("# MVV\n", encoding="utf-8")
+    mvv = main / skill_files.mvv_file()
+    mvv.parent.mkdir(parents=True, exist_ok=True)
+    mvv.write_text("# MVV\n", encoding="utf-8")
     prompt = skill_files.load_prompt(world.PROMPT, lambda _line: None, main).format(materials="{}", policy="")
-    assert "backlog-refinement/references/referee.md" in prompt and str(main / ".ndf/mvv.md") in prompt
+    assert "backlog-refinement/references/referee.md" in prompt and str(mvv) in prompt
