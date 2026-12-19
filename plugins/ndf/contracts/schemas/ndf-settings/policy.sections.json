@@ -1,0 +1,36 @@
+{
+  "summary": "Markdown の設定 policy.md（policy。プロジェクトの指針）のセクションの並び。人（オーナー）が書き、ndf run の工程の AI と ndf supervisor の判断の AI の指示に本文を入れる（先頭の 8000 文字まで。#6489）。セクションは表題のほかは決めず、判断の基準を 1 項目 1 行の箇条書きで書く",
+  "owner": "設定を読む子（初版は #6489。ndf.domains.run.skill_files）",
+  "columns": {
+    "order": {
+      "type": "integer",
+      "summary": "セクションの順番（1 から）"
+    },
+    "level": {
+      "type": "integer",
+      "summary": "見出しの深さ（# の数）"
+    },
+    "heading": {
+      "type": "string",
+      "summary": "セクションの見出しの語"
+    },
+    "required": {
+      "type": "boolean",
+      "summary": "必ず置くセクションか"
+    },
+    "meaning": {
+      "type": "string",
+      "summary": "セクションが持つもの"
+    }
+  },
+  "rows": [
+    {
+      "id": "title",
+      "order": 1,
+      "level": 1,
+      "heading": "<プロジェクト名> のプロジェクトの指針",
+      "required": false,
+      "meaning": "表題と、その下にオーナーが決めた判断の基準とやってよいことの箇条書き。MVV に反してはならず、コードの書き方・手順・コマンドは書かない"
+    }
+  ]
+}

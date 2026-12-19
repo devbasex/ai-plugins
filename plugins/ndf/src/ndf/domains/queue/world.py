@@ -74,8 +74,8 @@ from ndf.domains.queue.shape import (
 )
 from ndf.domains.release import ndf_settings
 from ndf.domains.run import (
-    children, debt, destination, flow, halt, leftover, lock, on_github, order, outcome, release, report, stop, stops, trackers,
-    upgrade,
+    children, debt, destination, flow, halt, leftover, lock, on_github, order, outcome, release, report, skill_files, stop, stops,
+    trackers, upgrade,
 )  # fmt: skip
 from ndf.domains.run.outside import Failed, Outside
 from ndf.domains.run.spend import Spend
@@ -507,7 +507,10 @@ class World:
         return report.per_week(report.rows(self._run_folder(main), flow.load(outcome.WORKFLOW)["lead_until"]))
 
     def judge(self, main: str, materials: Mapping[str, Any]) -> tuple[dict[str, Any], Spend]:
-        prompt = contracts.load_text(PROMPT).format(materials=json.dumps(materials, ensure_ascii=False, indent=1))
+        """判断の AI に材料を渡して回答を受ける。メインディレクトリにプロジェクトの指針があれば、その本文も指示に入れる（#6489）。"""
+        policy = skill_files.policy_section(Path(main), lambda line: print(line, file=sys.stderr, flush=True))
+        shown = json.dumps(materials, ensure_ascii=False, indent=1)
+        prompt = contracts.load_text(PROMPT).format(materials=shown, policy=policy)
         outside = Outside(Path(main), self._git(main).remote_repo(), "", self.account)
         answer, spent, _account = outside.decide(prompt, Path(main), {"seconds": limits.seconds(LIMIT)}, SCHEMA)
         return answer, spent

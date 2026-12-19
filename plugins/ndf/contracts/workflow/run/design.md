@@ -6,6 +6,7 @@
 - Issue の見込みでなく、実際に作ったものを書く。作業の経過は書かない
 - 書き直す詳細設計書が無ければ、文書は作らず、下の返すものだけを書く
 - {mvv_rule}
+- {policy_rule}
 - {skills_rule}
   - {skills}/design/references/decision-criteria.md: 決めたことと捨てた案を書くとき（いつも）
   - {skills}/design/references/deliverables.md: 変更の中身に応じて何を説明するかを決めるとき（書き先と文書の作り方は当たらない）
