@@ -25,6 +25,14 @@ WINDOW = "window.json"
 KEY = "window"
 # 窓口の会話に計画の見張りが付くか（起床の hook の登録があるか。#6506）
 WATCHED = "watched"
+# 中継が窓口の会話を最初の入力なしで開き直すとき、最初の入力として送る 1 文。送らなければ会話は 1 回も応答せず、Stop の起床の hook が
+# 計画の見張りを張らない（止める前の見張りは止めたときに終わっている。#6528）
+RESUME_PROMPT = (
+    "中継がこの会話（計画の窓口）を開き直した。前の計画の見張り（ndf supervisor --wait）は終わっている。"
+    "ndf supervisor --status で今の状態を読み、処理していない変化を利用者へ短く報告して止まる。"
+    "次の見張りは会話が止まったときに hook が張るので、自分では張らない（--status が見張りは付かないと言うときだけ、"
+    "ndf supervisor --wait を自分で背景で打つ）"
+)
 
 
 def folder_of(state_dir: Path) -> Path:
@@ -78,6 +86,19 @@ def move_after(folder: Path, session: str, after: int) -> None:
     found = read_window(folder)
     if found is not None and found["session"] == session:
         signals.replace_json(folder / WINDOW, {**found, "after": after})
+
+
+def resume_prompt(folder: Path, session: str) -> Optional[str]:
+    """`session` の会話が窓口なら、開き直した会話へ最初の入力として送る 1 文。窓口でなければ None（余分な入力を足さない）。"""
+    found = read_window(folder)
+    return RESUME_PROMPT if found is not None and found["session"] == session else None
+
+
+def set_watched(folder: Path, session: str, watched: bool) -> None:
+    """窓口が `session` のままなら、開き直した会話に見張りが付くか（起床の hook の登録を渡したか）を書き直す（#6528）。"""
+    found = read_window(folder)
+    if found is not None and found["session"] == session:
+        signals.replace_json(folder / WINDOW, {**found, WATCHED: watched})
 
 
 def take_over(folder: Path, session: str, earlier: Callable[[], Collection[str]], watched: Optional[bool] = None) -> bool:
