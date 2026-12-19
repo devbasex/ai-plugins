@@ -9,13 +9,14 @@
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from ndf.core import places
-from ndf.domains.ask import files, store, window
+from ndf.domains.ask import files, intake, store, window
 from ndf.domains.queue import events
 from ndf.domains.queue.decisions import issue_evidence
 
@@ -65,12 +66,24 @@ def stocktake_question(row: Mapping[str, Any], link: str) -> dict[str, Any]:
 
 
 def keep_stocktake_question(main: str, row: Mapping[str, Any], link: str) -> bool:
-    """質問を状態の保存先に残す。同じ質問がもう出ていれば出さない。出したか。"""
+    """質問を状態の保存先に残す。同じ質問がもう回答を待っていれば出さない。出したか。窓口が画面なら、オーガナイザーの受け付けに置く。"""
     asked = stocktake_question(row, link)
-    if any(q["question"] == asked["question"] and q["state"] == files.WAITING for q in _stocktake_asked(main)):
+    # 人へ出すとき文は直るので、出したときの文（`question.json`）で比べる（#6518）
+    folder = _ask_folder(main)
+    waiting = [q for q in _stocktake_asked(main) if q["state"] == files.WAITING]
+    if any(files.kept_row(folder, q["id"])["question"] == asked["question"] for q in waiting):
         return False
-    window.put_question(asked, Path(main), Path(main))
+    window.put_question(asked, Path(main), Path(main), intake=intake.entry(os.environ, int(row["issue"])))
     return True
+
+
+def _target_issue(question: Mapping[str, Any]) -> Optional[int]:
+    """質問が指す Issue の番号。受け付けの欄が持てばそれを、無ければ質問の文の先頭から読む（人へ出すとき文は直る。#6518）。"""
+    held = question.get("intake")
+    if held is not None and held["issue"] is not None:
+        return int(held["issue"])
+    got = _ISSUE.match(question["question"])
+    return None if got is None else int(got[1])
 
 
 def take_approved(main: str) -> list[int]:
@@ -79,9 +92,10 @@ def take_approved(main: str) -> list[int]:
     out = []
     for q in _stocktake_asked(main):
         applied = files.question_file(folder, files.APPLIED, q["id"])
-        if q["state"] != files.ANSWERED or applied.exists() or (got := _ISSUE.match(q["question"])) is None:
+        number = _target_issue(q)
+        if q["state"] != files.ANSWERED or applied.exists() or number is None:
             continue
         if q["answer"]["option"] == APPROVE:
-            out.append(int(got[1]))
+            out.append(number)
         files.publish_record(applied, {"used_by": events.STOCKTAKE, "at": files.now()})
     return sorted(set(out))

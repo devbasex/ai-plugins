@@ -59,7 +59,8 @@ def test_session_start_puts_the_catalog_with_the_declared_commands(tmp_path):
     text = _start(_repo(tmp_path, {"nd-doc": NDF_DOC}))
     assert organizer.SESSION_HEAD in text
     for row in organizer.catalog()["commands"].values():
-        assert f"`{row['command']}`" in text
+        # 画面（screen）だけの行は、画面の無い会話に出ない
+        assert (f"`{row['command']}`" in text) == (row["window"] != "screen")
     assert "- 設計書を画面で開く: `nd-doc open <パス>`" in text
 
 
@@ -93,10 +94,11 @@ def test_rows_are_chosen_by_the_window(tmp_path, env, shown, hidden):
 
 
 def test_supervisor_result_adds_one_line_per_event(tmp_path):
-    """4 つの出来事に、目録で時機を指定したコマンドを 1 行ずつ添える。設定した手段も出来事の行に入る。"""
+    """出来事に、目録で時機を指定したコマンドを 1 行ずつ添える。設定した手段も出来事の行に入る。
+    受け付け（intake）のコマンドは画面だけの行なので、画面の無い会話には添えない。"""
     lines = _lines(_supervisor(_repo(tmp_path, {"nd-doc": NDF_DOC}), ALL_EVENTS))
     heads = organizer.catalog()["events"]
-    assert [line.split(": `", 1)[0] for line in lines] == [f"{organizer.HEAD}{heads[e]['head']}" for e in heads]
+    assert [line.split(": `", 1)[0] for line in lines] == [f"{organizer.HEAD}{heads[e]['head']}" for e in heads if e != "intake"]
     approval, escalated, human, newer = lines
     assert "`ndf supervisor --approve <対象> --head <先頭>`" in approval and "`nd-doc open <パス>`" in approval
     assert '`ndf supervisor --ask "<要望>"`' in escalated and '`ndf supervisor --ask "<要望>"`' in human
@@ -120,3 +122,11 @@ def test_approval_without_material_is_not_an_approval_gate(tmp_path):
     """人に問うている行でも、承認の材料が無ければ承認ゲートとしない（質問の回答待ち）。"""
     result = {"items": [{"kind": "issue", "name": "#1", "result": "asking"}], "metrics": {}}
     assert organizer.found_events(result) == []
+
+
+def test_screen_conversation_is_told_to_triage_when_the_intake_has_questions(tmp_path):
+    """受け付けに捌くのを待つ質問があれば、画面の会話に受け付けを読むコマンドを添える（#6518）。無ければ添えない。"""
+    rows = organizer.catalog_rows(_repo(tmp_path), {"NDF_ASK_SCREEN": "1"})
+    head = organizer.catalog()["events"]["intake"]["head"]
+    assert organizer.hint_lines({"items": [], "metrics": {"intake": 2}}, rows) == f"{organizer.HEAD}{head}: `ndf ask list --intake`"
+    assert organizer.hint_lines({"items": [], "metrics": {"intake": 0}}, rows) == ""

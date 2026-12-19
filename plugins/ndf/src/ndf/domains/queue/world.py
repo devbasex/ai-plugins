@@ -387,6 +387,10 @@ class World:
         if not decisions.decide_in_issue(self._issues(main), number, condition, choice, reason):
             raise ValueError(f"#{number} の本文の着手の条件に「{condition}」の行が無い")
 
+    def note_progress(self, main: str, number: int, line: str) -> None:
+        """Issue `number` の本文の `## 進行` に `line` を 1 行足す。同じ行があれば足さない（#6518）。"""
+        start_conditions.add_line(self._issues(main), number, leftover.PROGRESS_SECTION, line)
+
     def referee_check(self, main: str, number: int, condition: str, environment: str) -> None:
         """Issue `number` の `human:` の行 `condition` を `check: <environment>:` の行に書き換える（#6488）。"""
         issues = self._issues(main)

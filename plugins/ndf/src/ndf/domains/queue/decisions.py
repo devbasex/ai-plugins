@@ -16,13 +16,14 @@
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from ndf.core import places
-from ndf.domains.ask import files, store, window
+from ndf.domains.ask import files, intake, store, window
 from ndf.domains.ask.evidence import EvidenceError, collect_evidence
 from ndf.domains.queue import start_waits, verifications
 from ndf.domains.run import design_gate, leftover, start_conditions
@@ -40,6 +41,8 @@ FIXES = "## 直す所"
 CONDITION = "condition"
 # レフェリーが決めたことを本文の `## 進行` と行のチェックに残すときの頭（#6488）
 DECIDED = "レフェリーが決めた"
+# 人だけが回答する決めること（オーガナイザーが代わりに承認しない。#6518）の、行の文に含まれる語
+GATE_WORDS = (design_gate.NAME, "リリースの承認", "取り返しのつかない")
 # 決めることの文の中の、ファイルらしい語（拡張子を持つパス）。リポジトリにあれば根拠に添える
 _PATH = re.compile(r"[\w./-]+\.[A-Za-z0-9]+")
 
@@ -115,9 +118,17 @@ def _file_excerpt(path: str, main: Path) -> list[dict[str, Any]]:
         return []
 
 
+def is_gate(condition: str) -> bool:
+    """決めることの行が、人だけが回答する承認（設計の承認・リリースの承認・取り返しのつかない操作）か。"""
+    found = start_conditions.condition_of(f"- {condition}")
+    return (found is not None and "design" in found) or any(word in condition for word in GATE_WORDS)
+
+
 def keep_decision(main: str, question: Mapping[str, Any]) -> str:
-    """質問を状態の保存先に残し、ID を返す。"""
-    return str(window.put_question(question, Path(main), Path(main))["id"])
+    """質問を状態の保存先に残し、ID を返す。窓口が画面なら、オーガナイザーの受け付けに置く（#6518）。"""
+    decided = question[DECIDE]
+    held = intake.entry(os.environ, decided["issue"], is_gate(decided[CONDITION]))
+    return str(window.put_question(question, Path(main), Path(main), intake=held)["id"])
 
 
 def decision_guide(ident: str) -> str:
@@ -133,14 +144,18 @@ def decisions_text(row: Mapping[str, Any], done: Mapping[Key, Mapping[str, Any]]
     parts = []
     for c in start_waits.decisions_of(row):
         q = done.get((row["issue"], c["text"]))
-        parts.append(f"{c['text']}（{'次のサイクルで質問を出す' if q is None else decision_guide(q['id'])}）")
+        guide = (
+            "次のサイクルで質問を出す" if q is None else decision_guide(q["id"]) if intake.shown(q) else "オーガナイザーの受け付けにある"
+        )
+        parts.append(f"{c['text']}（{guide}）")
     return " / ".join(parts)
 
 
 def decision_ids(row: Mapping[str, Any], done: Mapping[Key, Mapping[str, Any]]) -> list[str]:
-    """決まっていない `decide:` の行のうち、質問を出したものの `ndf ask` の ID（行の順。#6475）。"""
+    """決まっていない `decide:` の行のうち、質問を出して画面に出すものの `ndf ask` の ID（行の順。#6475）。
+    オーガナイザーの受け付けにある質問は画面に出さない（#6518）。"""
     found = (done.get((row["issue"], c["text"])) for c in start_waits.decisions_of(row))
-    return [q["id"] for q in found if q is not None]
+    return [q["id"] for q in found if q is not None and intake.shown(q)]
 
 
 def unapplied_decisions(main: str) -> list[dict[str, Any]]:

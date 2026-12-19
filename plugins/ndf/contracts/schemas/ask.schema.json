@@ -627,6 +627,45 @@
               "description": "本文の ## 着手の条件 の行の文（decide: …）"
             }
           }
+        },
+        "intake": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "issue",
+            "gate"
+          ],
+          "description": "窓口が画面（screen）のとき、ndf supervisor がオーガナイザーの受け付けに置いた質問（#6518）。held の質問は、オーガナイザーが ndf ask forward で人へ出すか、ask.intake の秒を過ぎるまで画面の一覧（ndf ask list）に出ない",
+          "properties": {
+            "state": {
+              "enum": [
+                "held",
+                "forwarded"
+              ],
+              "description": "オーガナイザーが捌くのを待つ（held）・形を直して人へ出した（forwarded）"
+            },
+            "issue": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "description": "オーガナイザーが回答した・取り下げたときに 1 行残す Issue の番号。無ければ null"
+            },
+            "gate": {
+              "type": "boolean",
+              "description": "人だけが回答する質問（設計の承認）か。真ならオーガナイザーは回答できず、人へ出すか取り下げる"
+            },
+            "language": {
+              "type": "string",
+              "description": "人へ出した文の言語（forwarded のとき）"
+            },
+            "forwarded_at": {
+              "type": "string",
+              "format": "date-time",
+              "description": "人へ出した時刻（UTC。forwarded のとき）"
+            }
+          }
         }
       }
     },

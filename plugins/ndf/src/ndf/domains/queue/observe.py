@@ -47,9 +47,12 @@ import sys
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.contracts import limits
+from ndf.core import places
+from ndf.domains.ask import intake
 from ndf.domains.queue import answers, decisions, referee, start_waits, trigger, verifications
 from ndf.domains.queue.failures import count_failure, forget_user_stops, release_older_repeated, release_version_stops
 from ndf.domains.queue.pause import overdue
@@ -236,6 +239,7 @@ def _read_shared(world: World, main: str, entry: dict[str, Any]) -> None:
         entry["queue"] = [n for n in entry["queue"] if n not in entry[PARENTS]]
     apply_verifications(world, main)
     apply_decisions(world, main, entry)
+    note_intake(world, main)
     read_waits(world, main, entry)
     ask_decisions(world, main, entry)
     read_facts(world, main, entry)
@@ -269,6 +273,16 @@ def apply_decisions(world: World, main: str, entry: dict[str, Any]) -> None:
             applied = world.apply_decision(main, question)
             start_waits.keep_baseline(entry[WAITS], applied["number"], applied["before"], applied["after"])
             decisions.keep_applied(main, question["id"], applied)
+
+
+def note_intake(world: World, main: str) -> None:
+    """オーガナイザーが受け付けで回答した・取り下げた質問を、Issue の本文の `## 進行` に 1 行残す（#6518）。
+    決めることへの回答は `apply_decisions` が回答の行を残すので、ここでは残さない。残せなければ次のサイクルでやり直す。"""
+    with _keep_previous("オーガナイザーが捌いた質問を Issue に残せない"):
+        folder = places.resolve("ndf-ask", Path(main))
+        for question in intake.unnoted(folder, main):
+            world.note_progress(main, question["intake"]["issue"], intake.settled_line(question))
+            intake.keep_noted(folder, question["id"])
 
 
 def ask_decisions(world: World, main: str, entry: dict[str, Any]) -> None:
