@@ -1,6 +1,6 @@
 """`AskUserQuestion` を止め、`ndf ask` で出し直させる guard（#6001・#6387）。
 
-止めるのは、会話を起動した画面（質問の受け手。環境変数のキー `ask-screen`）があるときの質問である。区分（`ndf-ask:`）の
+止めるのは、会話を起動した画面（質問の受け手。人との窓口の判定 `window_kind` が `screen` を選ぶ）があるときの質問である。区分（`ndf-ask:`）の
 付いた質問に加え、区分の無い質問とほかのプラグインの質問も止める。画面から回答できない質問で会話が止まるのを防ぐためである。
 承認ゲート（`ndf-gate:`）の質問も止め、`ndf run` の承認待ちとして画面に出す道（`ndf supervisor --status` の承認の行と、
 `ndf supervisor --approve`・`--reject`）を案内する（#6475）。複数を選ぶ質問は `ndf ask` が受けないので、標準のまま通す。
@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from ndf import identity
+from ndf.domains.ask import window_kind
 from ndf.domains.hooks.guards import ask
 from ndf.domains.hooks.verdict import Verdict, deny
 from ndf.domains.records import reading_decide
@@ -39,7 +39,7 @@ GATE_REASON = (
 
 
 def check(ctx, svc) -> Optional[Verdict]:
-    if not ctx.env.get(identity.env_name("ask-screen")):
+    if window_kind.asks_in_conversation(ctx.env):
         return None
     source, questions = signals.question_source(ctx.tool_input), ctx.tool_input.get("questions")
     kind = ask.kind_of(source)

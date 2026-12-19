@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from ndf.core import places
-from ndf.domains.ask import files, store
+from ndf.domains.ask import files, store, window
 from ndf.domains.ask.evidence import EvidenceError, collect_evidence
 from ndf.domains.queue import start_waits, verifications
 from ndf.domains.run import leftover, start_conditions
@@ -94,7 +94,7 @@ def _file_excerpt(path: str, main: Path) -> list[dict[str, Any]]:
 
 def keep_decision(main: str, question: Mapping[str, Any]) -> str:
     """質問を状態の保存先に残し、ID を返す。"""
-    return str(store.keep_question(places.prepare("ndf-ask", Path(main)), question, Path(main), None)["id"])
+    return str(window.put_question(question, Path(main), Path(main))["id"])
 
 
 def decision_guide(ident: str) -> str:

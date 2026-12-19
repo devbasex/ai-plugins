@@ -9,7 +9,8 @@
 
 `open` は検証リクエスト（`kind` が `verification`。人にしかできない確認の手順。`verify`）も受ける。
 `open` は必須の項目が欠けていれば、欠けた項目を返して質問を出さない。根拠の抜粋は参照先の実物から取る（`evidence`）。
-画面を持つ受け手が無ければ（環境変数 `ask-screen` の行）質問を残さず、`AskUserQuestion` で聞くための入力を返す。
+問う・回答を待つ・知らせるは、人との窓口のアダプター（`window`）の口を通す。窓口が `cli`（画面が無い）なら質問を残さず、
+`AskUserQuestion` で聞くための入力を返す。質問の `links` は、`cli` では本文に書く行、`screen` では質問の欄で見せる。
 検証リクエストは画面が無くても残し、回答の仕方を結果の要約と `ndf supervisor --status` に出す。回答は人だけが記録する。
 回答は承認の代わりにならない。マージとリリースの承認は `ndf run <番号> --approve`・`--reject` で行う。
 """
@@ -23,11 +24,10 @@ import sys
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf import cli, identity
+from ndf import cli
 from ndf.contracts import result
 from ndf.core import places
-from ndf.domains.ask import files, shape, store, verify
-from ndf.domains.hooks import outbox
+from ndf.domains.ask import files, shape, store, verify, window
 
 TOOL = cli.tool_of(__name__)
 
@@ -76,46 +76,15 @@ def _open_question(args: argparse.Namespace) -> int:
         given = _read_input(args.file)
     except ValueError as exc:
         return result.emit(result.stopped(TOOL, "invalid", str(exc)))
-    if verify.is_request(given):
-        return _open_request(given)
-    bad = shape.problems(given)
+    request = verify.is_request(given)
+    bad = shape.problems(given, shape.REQUEST) if request else shape.problems(given)
     question = given
-    if not bad:
+    if not bad and not request:
         question, bad = shape.with_excerpts(given, Path.cwd())
     if bad:
         return _report_bad(bad)
-    if not os.environ.get(identity.env_name("ask-screen")):
-        why = "質問の受け手（画面）が無いので、質問を残していない。材料（items）を応答の本文に書いてから、metrics.ask_user_question を入力にして AskUserQuestion で聞く"
-        return _emit_question(question, why, receiver="none", ask_user_question=shape.standard_question(question))
-    session = os.environ.get("CLAUDE_CODE_SESSION_ID")
-    kept = store.keep_question(places.prepare("ndf-ask", Path.cwd()), question, places.main_dir(Path.cwd()), session)
-    _notify_waiting(kept, session)
-    why = f"質問 {kept['id']} を出した。next を Bash の run_in_background（timeout は 7200000）で打ち、回答が来たら続きを始める"
-    return _emit_question(kept, why, following=_next_wait(kept["id"]), receiver="screen")
-
-
-def _open_request(given: dict[str, Any]) -> int:
-    """検証リクエストを出す。画面の有無にかかわらず残し、回答の仕方を要約に書く（会話が人へ伝える）。"""
-    bad = shape.problems(given, shape.REQUEST)
-    if bad:
-        return _report_bad(bad)
-    session = os.environ.get("CLAUDE_CODE_SESSION_ID")
-    kept = store.keep_question(places.prepare("ndf-ask", Path.cwd()), verify.stored(given), places.main_dir(Path.cwd()), session)
-    _notify_waiting(kept, session)
-    why = (
-        f"検証リクエスト {kept['id']} を出した。人へ検証リクエストを出したことと回答の仕方を伝える: {verify.answer_guide(kept['id'])}。"
-        "next を Bash の run_in_background（timeout は 7200000）で打ち、回答が来たら続きを始める"
-    )
-    return _emit_question(kept, why, following=_next_wait(kept["id"]), receiver="screen")
-
-
-def _notify_waiting(question: dict[str, Any], session: Optional[str]) -> None:
-    """AskUserQuestion の質問と同じ待ちの知らせを送信待ちへ書く。書けなくても、出した質問は取り消さない。"""
-    payload = {"text": question["question"], "cwd": str(Path.cwd()), "session_id": session}
-    try:
-        outbox.notify(identity.load().state_dir, "question", payload, os.environ)
-    except OSError:  # noqa: NDF401 ファイル: 知らせを書けなくても、質問は画面に並んでいる
-        return
+    asked = window.of(os.environ).ask(question)
+    return _emit_question(asked.item, asked.summary, following=asked.next, **asked.metrics)
 
 
 def _report_bad(bad: list[dict[str, str]]) -> int:
@@ -124,10 +93,6 @@ def _report_bad(bad: list[dict[str, str]]) -> int:
     wrong = "。".join(f"{row['name']}: {row['reason']}" for row in bad if row["kind"] != shape.MISSING)
     metrics = {"ask_version": shape.shape_version(), "missing": missing}
     return result.emit(result.stopped(TOOL, "invalid", f"質問を出していない。{lacks}{wrong}", items=bad, metrics=metrics))
-
-
-def _next_wait(ident: str) -> dict[str, Any]:
-    return result.command(TOOL, "wait", ident)
 
 
 def _list(folder: Path, every: bool) -> int:
@@ -173,12 +138,12 @@ def _answer(folder: Path, args: argparse.Namespace, question: dict[str, Any]) ->
     return _settle(folder, args.id, store.ANSWERED, {"option": option, "note": note, "by": args.by})
 
 
-def _wait_reply(folder: Path, ident: str) -> int:
-    question, why, delivered = store.wait_answer(folder, ident)
+def _wait_reply(ident: str) -> int:
+    question, why, delivered = window.of(os.environ).receive(ident)
     metrics = {"woke_by": why, "delivered": delivered}
     if why == store.TIMEOUT:
         summary = f"質問 {ident} の回答はまだ無い。next を同じ形で打って待ち直す"
-        return _emit_question(question, summary, following=_next_wait(ident), **metrics)
+        return _emit_question(question, summary, following=result.command(TOOL, "wait", ident), **metrics)
     if why == store.RETRACTED:
         return _emit_question(question, f"質問 {ident} は取り下げられた: {question['retracted']['reason']}", **metrics)
     answer = question["answer"]
@@ -208,4 +173,4 @@ def main(argv: list[str]) -> int:
         return _answer(folder, args, question)
     if args.action == "retract":
         return _settle(folder, args.id, store.RETRACTED, {"reason": args.reason})
-    return _wait_reply(folder, args.id)
+    return _wait_reply(args.id)

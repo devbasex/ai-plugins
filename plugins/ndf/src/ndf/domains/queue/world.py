@@ -17,7 +17,7 @@
   過ぎても工程の境目に来なければ、`ndf run --stop --now` と同じ口（`stop.stop_now`）で緊急停止する（バージョンの入れ替えで止める前のバージョンのものも同じ。#6425）
 - 本文の `## 着手の条件` が揃うのを待つ Issue はラベル `ndf: waiting` で絞った一覧で読み、名指しした Issue の状態と検索の件数は 1 回の
   GraphQL で読む。揃ったらラベルを外す（`start_waits`。#6154）
-- 人へ知らせるときは `ndf notify` と同じ Slack の口（`notify.slack_settings`・`notify.slack_call`）で 1 回送る。設定は
+- 人へ知らせるときは、人との窓口のアダプター（`ask.window`）の知らせる口で、`ndf notify` と同じ Slack の口へ 1 回送る。設定は
   環境変数とメインディレクトリから上の `.env` から読み、宛て先とメンションはどちらにも無ければ設定のキー `notify.*` から読む。
   無ければ送らない（#5896・#6247）
 
@@ -38,11 +38,12 @@ from pathlib import Path
 from typing import IO, Any, Optional, Union
 
 from ndf import child_command, contracts, process_group
-from ndf.adapters import ci, git, github, github_actions, notify
+from ndf.adapters import ci, git, github, github_actions
 from ndf.adapters.github_pulls import pull_url
 from ndf.contracts import limits
 from ndf.core import places
 from ndf.core import settings as core_settings
+from ndf.domains.ask import window
 from ndf.domains.project import measure_ci
 from ndf.domains.queue import (
     account_state, authors, base_span, ci_jobs, decisions, judge_materials, ndf_bug, open_list, pause, release_run, run_progress,
@@ -650,15 +651,8 @@ class World:
         return release.next_versions(Path(main))
 
     def notify(self, main: str, kind: str, text: str) -> bool:
-        """人へ 1 件知らせる。知らせの口（Slack）が設定されていなければ送らずに偽。送れなければ `PostError`。"""
-        env = core_settings.notify_env(Path(main), {**notify.env_file_values(Path(main), None), **os.environ})
-        settings = notify.slack_settings(Path(main), None, env)
-        if settings is None:
-            return False
-        notice = notify.Notice(kind=kind, key=kind, text=f"{text}\n{main}", cwd=Path(main), created_at=time.time())
-        payload = {"channel": settings.channel, "text": notice.message(settings.mention)}
-        notify.slack_call("chat.postMessage", payload, settings, limits.seconds("notify.slack"))
-        return True
+        """人へ 1 件、人との窓口の知らせる口で知らせる。知らせの口（Slack）が設定されていなければ送らずに偽。送れなければ `PostError`。"""
+        return window.of(os.environ, Path(main)).notify(kind, text)
 
     def releasing(self, main: str) -> bool:
         return self._alive(main, RELEASE)

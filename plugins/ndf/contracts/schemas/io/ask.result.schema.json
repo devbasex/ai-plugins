@@ -39,6 +39,13 @@
           "type": "object",
           "description": "open で受け手が無いとき: AskUserQuestion へそのまま渡す入力。材料（items の質問）は、呼ぶ前の応答の本文に書く"
         },
+        "link_lines": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "open で受け手が無いとき: 質問の links を本文に 1 行ずつ書く文（見出し: URL）"
+        },
         "applied": {
           "type": "boolean",
           "description": "answer・retract: この呼び出しで効いたか。同じ回答か取り下げが先に効いていれば false"

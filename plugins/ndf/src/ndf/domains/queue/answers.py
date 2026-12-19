@@ -18,8 +18,9 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, Optional, Union
+from typing import TYPE_CHECKING, Any, Optional
 
+from ndf.domains.ask import window
 from ndf.domains.queue.shape import (
     ANSWERS,
     APPROVALS,
@@ -39,26 +40,16 @@ from ndf.domains.run import on_github
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
 
-# 回答のメッセージの種類と、版上げの PR を指す対象の名前
-ANSWER, RELEASE = "answer", "release"
+# 回答のメッセージの種類と、版上げの PR を指す対象の名前（対象の名前と回答のコマンドの文は、人との窓口のアダプターが持つ）
+ANSWER, RELEASE = "answer", window.RELEASE
 # 承認の行・版上げの項目の、承認をまだ問わない理由の項目（問えるなら None）
 HELD = "held"
 # 回答の先頭を前方一致で比べる最短の文字数
 SHORTEST_HEAD = 7
 
-Target = Union[int, str]
-
-
-def target_name(target: Target) -> str:
-    return "版上げの PR" if target == RELEASE else f"#{target}"
-
-
-def how_to_answer(target: Target, head: str) -> str:
-    """承認の質問に添える、回答のコマンド。"""
-    return (
-        f"ndf supervisor --approve {target} --head {head} で承認し、"
-        f"却下は ndf supervisor --reject {target} --head {head} --reason <理由> で回答する"
-    )
+Target = window.Target
+target_name = window.target_name
+how_to_answer = window.supervisor_answer
 
 
 def _unready(world: World, main: str, material: Mapping[str, Any]) -> Optional[str]:

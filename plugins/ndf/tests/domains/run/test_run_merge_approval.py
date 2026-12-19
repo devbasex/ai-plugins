@@ -197,11 +197,16 @@ def test_版上げの_PR_の承認を待つと材料を返し_Issue_を省いた
         return {"version": "1.2.4"}
 
     monkeypatch.chdir(repo)
+    monkeypatch.setenv("NDF_ASK_SCREEN", "1")
     monkeypatch.setattr(run_cli, "_sweep", lambda main: [])
     monkeypatch.setattr(run_release, "release", release)
     assert run_cli.main(["--release", "patch"]) != 0
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert out["metrics"]["release"]["approval"]["pr"] == "https://github.com/o/r/pull/9"
+    # 画面のある会話では AskUserQuestion の入力を返さず、承認待ちの行を 1 行だけ返す（#6475・#6487）
+    ask = out["metrics"]["release"]["ask"]
+    assert (ask["window"], "ask_user_question" in ask) == ("screen", False)
+    assert "\n" not in ask["approval_line"] and "ndf supervisor --approve release" in ask["approval_line"]
     assert "利用者が承認した後にだけ --release patch --approve" in out["cause"]["detail"]
     assert run_cli.main(["--release", "patch", "--approve"]) == 0
     assert asked == [False, True]
