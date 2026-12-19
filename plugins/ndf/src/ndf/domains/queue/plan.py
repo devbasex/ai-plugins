@@ -416,7 +416,7 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
     if "error" in judged:
         judgment["error"] = judged["error"]
     else:
-        entry["last"] = {"commit": seen["metrics"]["commit"], "at": judged["began"], SCOPE: entry.get(SCOPE)}
+        entry["last"] = {"commit": seen["metrics"]["commit"], "at": judged["began"], SCOPE: entry.get(SCOPE), INSIDE: list(entry[INSIDE])}
         wishes = [w for w in state["wishes"] if w["repo"] == main]
         state["wishes"] = [w for w in state["wishes"] if w["repo"] != main]
         entry[UNJUDGED] = []  # 貯めた出来事は、この判断へ渡した
