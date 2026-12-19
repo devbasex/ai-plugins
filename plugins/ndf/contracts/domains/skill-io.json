@@ -50,6 +50,18 @@
       "meaning": "開いている課題を読み、重複と古いものを整理して優先順位を付ける。課題 1 件の見積もりと、出した変更の振り返りの手順も参照に持つ"
     },
     {
+      "id": "butler",
+      "args": [],
+      "ndf_settings": [
+        "handoff",
+        "mvv-body",
+        "policy"
+      ],
+      "env": [],
+      "result": "none",
+      "meaning": "バトラーの会話で、オーガナイザーの受け付けの質問を自分で回答する・人へ出す・取り下げるのどれかに捌く"
+    },
+    {
       "id": "chrome-cdp",
       "args": [],
       "ndf_settings": [],
@@ -387,18 +399,6 @@
       "env": [],
       "result": "block",
       "meaning": "再開のコマンドで claude を再起動する（中継の下では応答の末尾の ndf-next ブロックで切り替える）"
-    },
-    {
-      "id": "secretary",
-      "args": [],
-      "ndf_settings": [
-        "handoff",
-        "mvv-body",
-        "policy"
-      ],
-      "env": [],
-      "result": "none",
-      "meaning": "セクレタリーの会話で、オーガナイザーの受け付けの質問を自分で回答する・人へ出す・取り下げるのどれかに捌く"
     },
     {
       "id": "skill-stats",

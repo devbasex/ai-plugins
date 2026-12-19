@@ -9,6 +9,7 @@
 | Skill | 公開か | 引数の形 | /goal の終わりの条件 | 読む設定 | 読む環境変数 | 結果 | 意味 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `backlog-refinement` | 内部（予告なく変えてよい） | （引数なし）<br>`.*` | — | `backlog`・`estimate`・`issue-items`・`project`・`worktree` | — | none | 開いている課題を読み、重複と古いものを整理して優先順位を付ける。課題 1 件の見積もりと、出した変更の振り返りの手順も参照に持つ |
+| `butler` | 内部（予告なく変えてよい） | 引数を受けない | — | `handoff`・`mvv-body`・`policy` | — | none | バトラーの会話で、オーガナイザーの受け付けの質問を自分で回答する・人へ出す・取り下げるのどれかに捌く |
 | `chrome-cdp` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | 開発コンテナから利用者の Chrome へ CDP で繋ぎ、ログインと目視の確かめをする |
 | `cross-refactoring` | 内部（予告なく変えてよい） | （引数なし）<br>`.*` | — | `estimate`・`project` | — | report | 複数の AI ランタイムで同じ範囲をリファクタリングし、テストの通るものを採る |
 | `cross-review` | 内部（予告なく変えてよい） | （引数なし）<br>`.*` | — | `project` | — | report | 複数の AI ランタイムで Pull Request をレビューし、指摘が無くなるまで修正と再レビューを回す |
@@ -42,7 +43,6 @@
 | `release-verification` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | リリースしたバージョンを実際に使って受け入れ条件を確かめる |
 | `requirements-design` | 内部（予告なく変えてよい） | 引数を受けない | — | `glossary`・`issue-items` | — | none | 課題から要求と受け入れ条件をまとめる |
 | `restart` | 内部（予告なく変えてよい） | （引数なし）<br>`.*` | — | `handoff` | — | block | 再開のコマンドで claude を再起動する（中継の下では応答の末尾の ndf-next ブロックで切り替える） |
-| `secretary` | 内部（予告なく変えてよい） | 引数を受けない | — | `handoff`・`mvv-body`・`policy` | — | none | セクレタリーの会話で、オーガナイザーの受け付けの質問を自分で回答する・人へ出す・取り下げるのどれかに捌く |
 | `skill-stats` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | Skill の使われ方を集計する |
 | `statusline` | 内部（予告なく変えてよい） | `status`<br>`set`<br>`restore` | — | — | — | none | Claude Code の statusline を切り替える・戻す・状態を見る |
 | `tdd-cycle` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | テストを先に書いて実装する手順 |

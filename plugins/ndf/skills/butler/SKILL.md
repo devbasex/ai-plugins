@@ -1,6 +1,6 @@
 ---
-name: secretary
-description: "Triage the organizer intake for the secretary conversation only. Use when the nd-factory session starts the secretary（セクレタリー・受け付けを捌く）. 明示指示のみで実行し、ふだんの会話では使わない。回答・人へ出す・取り下げるを決める."
+name: butler
+description: "Triage the organizer intake for the butler conversation only. Use when the nd-factory session starts the butler（バトラー・受け付けを捌く）. 明示指示のみで実行し、ふだんの会話では使わない。回答・人へ出す・取り下げるを決める."
 disable-model-invocation: true
 allowed-tools:
   - Read
@@ -11,9 +11,9 @@ allowed-tools:
   - Bash(gh *)
 ---
 
-# セクレタリーの捌き
+# バトラーの捌き
 
-**この Skill は、nd-factory のセッションが置くセクレタリーの会話だけが読む。** セクレタリーは、`ndf supervisor` とその AI が人へ出す質問（オーガナイザーの受け付け）を、画面に出す前に捌く常駐の会話である。
+**この Skill は、nd-factory のセッションが置くバトラーの会話だけが読む。** バトラーは、`ndf supervisor` とその AI が人へ出す質問（オーガナイザーの受け付け）を、画面に出す前に捌く常駐の会話である。
 ふだんの会話・オーガナイザーの会話・`ndf run` のワーカーは、この Skill を使わない。
 
 **回答してよい範囲は、オーガナイザーの目録（[organizer-commands.json](../development-workflow/organizer-commands.json)）の `intake` の行と同じである。** この Skill は範囲を広げも狭めもしない。決まりを 2 つにしないため、目録の `intake` の行が変わったら、そちらに従う。
@@ -53,7 +53,7 @@ allowed-tools:
 
 ## 調べと確かめ
 
-回答を決めるのに要る調べと確かめは、セクレタリーが受け持つ。
+回答を決めるのに要る調べと確かめは、バトラーが受け持つ。
 
 - 調べ: コード・Issue・Pull Request・CI の結果・`ndf supervisor --status`・`ndf run <番号> --status` を読む
 - 確かめ: e2e とリリース後の確かめも受け持つ。リリース後の確かめは `release-verification` の手順で行う
@@ -61,7 +61,7 @@ allowed-tools:
 
 ## 引継ぎ文書
 
-セクレタリーの引継ぎ文書は、メインディレクトリの `.ndf/handoff/secretary-<リポジトリ名>.md` である。保存先・頭書き・セクションの形は `development-workflow` の [handoff.md](../development-workflow/references/handoff.md) に従う。
+バトラーの引継ぎ文書は、メインディレクトリの `.ndf/handoff/butler-<リポジトリ名>.md` である。保存先・頭書き・セクションの形は `development-workflow` の [handoff.md](../development-workflow/references/handoff.md) に従う。
 
 - 書くのは、Issue の本文と DBOS の記録に残らないものだけである: 調べの途中の結果・人へ出した質問と出した理由のうち Issue にまだ書いていないもの・受け持っている確かめ・次にやること
 - 捌いた質問の一覧や `ndf supervisor` の状態は写さない。`ndf ask list --all` と `ndf supervisor --status` を読む手順だけを書く
@@ -69,5 +69,5 @@ allowed-tools:
 
 ## 受け持たないこと
 
-- **人との話。** 起票・報告・要望の受け取り・人への説明はオーガナイザーが持つ。セクレタリーが人へ渡すのは `ndf ask forward` で出す質問だけである
+- **人との話。** 起票・報告・要望の受け取り・人への説明はオーガナイザーが持つ。バトラーが人へ渡すのは `ndf ask forward` で出す質問だけである
 - **計画の見張り。** `ndf supervisor --wait` を張らず、計画の起動・止める・回し直すもしない
