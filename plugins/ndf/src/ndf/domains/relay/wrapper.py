@@ -25,7 +25,7 @@ import select
 import shutil
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, BinaryIO, Callable, ClassVar, Mapping, Optional
@@ -725,6 +725,7 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
         missing = missing or self._refuse_old_claude(env)
         if missing is not None:
             return missing
+        req = self._window_resumed(req)
         begun = self.wall.now()  # 子が記録を書くより前（認証の失敗の確かめは、この時刻より後の記録だけを読む）
         head = ["--resume", req.session_id] if req.resume else ["--session-id", req.session_id]
         once = self.s.first_args if req.number == 1 else ()
@@ -772,7 +773,16 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
         self._log({"kind": "section", "section": req.number, "session_id": req.session_id, "account": account, "resume": req.resume})
         state = self.s.state_dir
         before, watched = (lambda: registry.sessions_before(state, req.session_id)), self.rewake_used.get("watch") is True
-        queue_window.take_over(queue_window.folder_of(state), req.session_id, before, watched)
+        folder = queue_window.folder_of(state)
+        if not queue_window.take_over(folder, req.session_id, before, watched):
+            queue_window.set_watched(folder, req.session_id, watched)  # 窓口の会話そのものを開き直した（#6528）
+
+    def _window_resumed(self, req: Launch) -> Launch:
+        """窓口の会話を最初の入力なしで開き直すなら、最初の入力に `RESUME_PROMPT` を載せる（人が打たなくても見張りが付く。#6528）。"""
+        if not req.resume or req.prompt:
+            return req
+        said = queue_window.resume_prompt(queue_window.folder_of(self.s.state_dir), req.session_id)
+        return req if said is None else replace(req, prompt=said)
 
     def _env_for(self, account: Optional[str], launch: str, session_id: str) -> dict[str, str]:
         """起動先を確定した子の環境の基になる環境（`child_env(decided=True)`・起動先の NDF の `PATH`・起動の ID・会話の ID）。"""
